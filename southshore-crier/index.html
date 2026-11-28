@@ -1,0 +1,427 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Southshore Crier Event</title>
+<meta name="description" content="Ablauf des Southshore-Crier-Events auf Blizzards WoW-Classic-Servern, rekonstruiert aus Sniffs: Karte, Zeitleiste, Rufe, Spawns und Sniffs zum Download.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600&family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: field report — the map and a scrubbable timeline are the hero, the chronological log and findings follow */
+:root{
+  --bg:#eceee9; --panel:#fafbf8; --ink:#1b211e; --muted:#58625d; --line:#d1d7d2; --chip:#e1e5e0;
+  --crier:#9c6606; --assassin:#5f3fbf; --guard:#1a5fa3; --mag:#0a7060; --death:#ad2f28; --focus:#1a5fa3;
+  --m-crier:#f2b632; --m-assassin:#7b55e0; --m-guard:#2c7fd0; --m-mag:#11a089; --m-death:#d63a2f; --m-ink:#2a1d0c; --m-halo:#fff7e3;
+  --f-display:"Cinzel", Georgia, "Times New Roman", serif;
+  --f-body:"Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --f-mono:"JetBrains Mono", ui-monospace, Consolas, "Courier New", monospace;
+}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]){ --bg:#121517; --panel:#1a1f22; --ink:#e6ebe7; --muted:#a1aba6; --line:#2c3337; --chip:#242a2e; --crier:#e6b24a; --assassin:#a990f6; --guard:#6badef; --mag:#4cc6b0; --death:#ef7a70; --focus:#6badef; color-scheme:dark } }
+:root[data-theme="dark"]{ --bg:#121517; --panel:#1a1f22; --ink:#e6ebe7; --muted:#a1aba6; --line:#2c3337; --chip:#242a2e; --crier:#e6b24a; --assassin:#a990f6; --guard:#6badef; --mag:#4cc6b0; --death:#ef7a70; --focus:#6badef; color-scheme:dark }
+*{box-sizing:border-box}
+:root{color-scheme:light}html{-webkit-text-size-adjust:100%}body{margin:0}img{max-width:100%}[hidden]{display:none!important}
+.back{font:500 .78rem var(--f-mono);color:var(--muted);text-decoration:none}.back:hover{color:var(--ink)}
+.dlbtn{display:inline-block;font:600 .8rem var(--f-body);border:1px solid var(--line);border-radius:8px;padding:5px 12px;color:var(--ink);text-decoration:none;white-space:nowrap}.dlbtn:hover{background:var(--chip)}.dlbtn:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.method a{color:inherit}
+body{background:var(--bg);color:var(--ink);font:15px/1.6 var(--f-body);padding-left:max(16px,env(safe-area-inset-left,0px));padding-right:max(16px,env(safe-area-inset-right,0px));padding-block:28px 56px}
+.wrap{max-width:1140px;margin:0 auto;display:grid;gap:30px}
+h1,h2{font-family:var(--f-display);font-weight:600;text-wrap:balance;margin:0;letter-spacing:.01em}
+h1{font-size:clamp(1.9rem,4.4vw,2.8rem);line-height:1.1}
+h2{font-size:1.25rem}
+h3{font-size:.8rem;margin:0;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:600}
+.mono{font-family:var(--f-mono);font-variant-numeric:tabular-nums}
+header{display:grid;gap:14px}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.kicker{font:500 .74rem/1.4 var(--f-mono);text-transform:uppercase;letter-spacing:.1em;color:var(--muted)}
+.lead{max-width:68ch;margin:0;color:var(--ink);font-size:1.02rem}
+.lang{display:flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.lang button{font:600 .75rem var(--f-mono);border:0;background:transparent;color:var(--muted);padding:6px 12px;cursor:pointer}
+.lang button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
+.facts{display:flex;flex-wrap:wrap;gap:8px}
+.fact{background:var(--chip);border-radius:8px;padding:6px 12px;display:grid;line-height:1.3}
+.fact b{font:600 1rem var(--f-mono)}
+.fact span{font-size:.75rem;color:var(--muted)}
+.reco{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:20px;align-items:start}
+@media (max-width:860px){.reco{grid-template-columns:minmax(0,1fr)}}
+.mapbox{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:8px}
+.mapbox svg{display:block;width:100%;height:auto;border-radius:6px}
+.maplbl{font:600 13px var(--f-body);fill:var(--m-ink);stroke:var(--m-halo);stroke-width:4px;paint-order:stroke;stroke-linejoin:round}
+.maplbl.s{font-size:11px;font-weight:500}
+.side{display:grid;gap:14px}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px;display:grid;gap:10px;min-width:0}
+.clock{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}
+.clock .t{font:500 2rem var(--f-mono);font-variant-numeric:tabular-nums}
+.clock .u{color:var(--muted);font-size:.85rem}
+.bubble{border-left:3px solid var(--crier);padding:4px 0 4px 12px;display:flex;gap:12px;align-items:flex-start;min-height:92px}
+.bbody{display:grid;gap:3px;min-width:0}
+.avs{display:flex;flex:none}
+.ava{position:relative;border-radius:50%;overflow:hidden;background:var(--chip);border:2px solid var(--line);flex:none}
+.ava img{position:absolute;width:230%;max-width:none;left:-65%;top:7%}
+.ev{display:flex;gap:12px;align-items:flex-start}
+.evt{min-width:0}
+.bubble .who{font:600 .72rem var(--f-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.bubble q{font-size:1rem;font-weight:500;quotes:"„" "“"}
+:root[lang="en"] .bubble q{quotes:"“" "”"}
+.bubble .tr{color:var(--muted);font-size:.86rem}
+.bubble.empty{color:var(--muted);font-size:.9rem}
+.state{list-style:none;margin:0;padding:0;display:grid;gap:4px;font-size:.88rem}
+.state li{display:flex;gap:8px;align-items:center}
+.dot{width:10px;height:10px;border-radius:50%;flex:none;display:inline-block}
+.sq{width:10px;height:10px;border-radius:2px;flex:none;display:inline-block}
+.happen{font-size:.9rem;border-top:1px solid var(--line);padding-top:8px}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 14px;font-size:.84rem}
+.legend div{display:flex;gap:8px;align-items:center}
+.inset{margin:0;display:grid;gap:4px}
+.inset svg{width:100%;height:auto;border-radius:6px;display:block}
+.inset figcaption{font-size:.75rem;color:var(--muted)}
+.bars{display:grid;gap:18px}
+.ctrl{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.ctrl button{font:600 .85rem var(--f-body);border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:8px;padding:7px 14px;cursor:pointer}
+.ctrl button.primary{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.ctrl .speed{font:500 .8rem var(--f-mono);color:var(--muted)}
+.bar{display:grid;gap:6px}
+.bar .head{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.track{position:relative;height:46px;border-radius:8px;background:var(--chip);cursor:pointer;touch-action:none;outline:none}
+.track:focus-visible{box-shadow:0 0 0 2px var(--focus)}
+.phase{position:absolute;top:0;bottom:0;border-radius:8px}
+.mk{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;border:2px solid var(--panel);padding:0;cursor:pointer}
+.mk.chat{border-radius:4px;transform:rotate(45deg)}
+.mk:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.tick{position:absolute;top:4px;width:2px;height:10px;margin-left:-1px;border-radius:1px}
+.cursor{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--ink);pointer-events:none}
+.cursor::after{content:"";position:absolute;top:-4px;left:-4px;width:10px;height:10px;border-radius:50%;background:var(--ink)}
+.scale{position:relative;height:16px;font:500 .7rem var(--f-mono);color:var(--muted)}
+.scale span{position:absolute;transform:translateX(-50%);white-space:nowrap}
+.scale span:first-child{transform:none}
+.scale span:last-child{transform:translateX(-100%)}
+.zoomnote{font-size:.78rem;color:var(--muted)}
+.logwrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+th{text-align:left;font:600 .72rem var(--f-mono);text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:6px 10px;border-bottom:1px solid var(--line)}
+td{padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+tr.row{cursor:pointer}
+tr.row:hover td,tr.row:focus-visible td{background:var(--chip)}
+tr.row.active td{background:var(--chip)}
+tr.row:focus-visible{outline:2px solid var(--focus);outline-offset:-2px}
+td.tm{font-family:var(--f-mono);white-space:nowrap;font-variant-numeric:tabular-nums}
+td .q{display:block;font-weight:500;margin-top:2px}
+td .q::before{content:"„"} td .q::after{content:"“"}
+:root[lang="en"] td .q::before{content:"“"} :root[lang="en"] td .q::after{content:"”"}
+td .tr,td .note{display:block;color:var(--muted);font-size:.82rem}
+.badge{display:inline-block;font:500 .7rem var(--f-mono);background:var(--chip);border-radius:6px;padding:2px 7px;white-space:nowrap;margin:0 4px 4px 0}
+.cat{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;vertical-align:1px}
+.two{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px}
+.two ul,.later ul{margin:0;padding-left:1.1rem;display:grid;gap:6px}
+.cmp td:first-child{font-weight:600}
+.cmp td{min-width:140px}
+.method{color:var(--muted);font-size:.86rem;max-width:80ch}
+.method p{margin:0 0 8px}
+section{display:grid;gap:12px}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+
+<div class="wrap">
+<header>
+  <div class="top">
+    <div style="display:grid;gap:4px"><a class="back" id="back-link" href="../">← oroxzy.github.io</a><div class="kicker" data-k="kicker"></div></div>
+    <div class="lang" role="group" aria-label="Sprache / Language">
+      <button id="lang-de" type="button" aria-pressed="true">DE</button>
+      <button id="lang-en" type="button" aria-pressed="false">EN</button>
+    </div>
+  </div>
+  <h1>Southshore Crier Event</h1>
+  <p class="lead" data-k="lead"></p>
+  <div class="facts" id="facts"></div>
+</header>
+
+<section class="reco" aria-labelledby="h-map">
+  <div class="mapbox">
+    <svg id="map" viewBox="0 0 700 750" role="img" aria-labelledby="h-map"></svg>
+  </div>
+  <div class="side">
+    <div class="panel" aria-live="polite">
+      <h2 id="h-map" data-k="nowTitle"></h2>
+      <div class="clock"><span class="t" id="clock">0:48,7</span><span class="u" data-k="afterSpawn"></span></div>
+      <div class="bubble" id="bubble"></div>
+      <ul class="state" id="state"></ul>
+      <div class="happen" id="happen"></div>
+    </div>
+    <div class="panel">
+      <h3 data-k="legendTitle"></h3>
+      <div class="legend" id="legend"></div>
+      <figure class="inset">
+        <svg viewBox="0 0 1002 668" role="img" aria-label="Hillsbrad Foothills"><image href="hillsbrad_full.png" width="1002" height="668"/><rect x="425" y="280" width="140" height="150" fill="none" stroke="#d63a2f" stroke-width="6" rx="4"/></svg>
+        <figcaption data-k="insetCap"></figcaption>
+      </figure>
+    </div>
+  </div>
+</section>
+
+<section class="bars panel" aria-labelledby="h-bars">
+  <h2 id="h-bars" data-k="barsTitle"></h2>
+  <div class="ctrl">
+    <button id="play" class="primary" type="button"></button>
+    <button id="reset" type="button"></button>
+    <span class="speed" id="speed"></span>
+  </div>
+  <div class="bar" id="bar1"></div>
+  <div class="bar" id="bar2"></div>
+  <div class="zoomnote" data-k="zoomNote"></div>
+</section>
+
+<section aria-labelledby="h-log">
+  <h2 id="h-log" data-k="logTitle"></h2>
+  <div class="logwrap panel" style="padding:4px 6px"><table><thead><tr><th data-k="colTime"></th><th data-k="colWhat"></th><th data-k="colSrc"></th></tr></thead><tbody id="log"></tbody></table></div>
+</section>
+
+<section class="two">
+  <div class="panel"><h2 data-k="stableTitle"></h2><ul id="stable"></ul></div>
+  <div class="panel"><h2 data-k="varTitle"></h2><ul id="variable"></ul></div>
+</section>
+
+<section aria-labelledby="h-cmp">
+  <h2 id="h-cmp" data-k="cmpTitle"></h2>
+  <div class="logwrap panel cmp" style="padding:4px 6px"><table><thead><tr><th></th><th data-k="cmpBliz"></th><th>vmangos</th></tr></thead><tbody id="cmp"></tbody></table></div>
+</section>
+
+<section class="later panel" aria-labelledby="h-later">
+  <h2 id="h-later" data-k="laterTitle"></h2>
+  <ul id="later"></ul>
+</section>
+
+<section aria-labelledby="h-dl" id="downloads">
+  <h2 id="h-dl">Sniffs zum Download</h2>
+  <p id="dl-intro" class="lead" style="font-size:.95rem"></p>
+  <div class="logwrap panel" style="padding:4px 6px"><table><thead><tr id="dl-head"></tr></thead><tbody id="dl-body"></tbody></table></div>
+  <p id="dl-clean" class="method" style="margin:0"></p>
+</section>
+
+<footer class="method" aria-labelledby="h-method">
+  <h3 id="h-method" data-k="methodTitle" style="margin-bottom:6px"></h3>
+  <div id="method"></div>
+  <p><a id="issue-link" href="https://github.com/vmangos/core/issues/599">vmangos/core#599</a></p>
+</footer>
+</div>
+
+<script>
+const MAPT={L:1066.6666,R:-2133.3333,T:400,B:-1733.3333,cx:425,cy:280,s:5};
+const P=(x,y)=>[((MAPT.L-y)/(MAPT.L-MAPT.R)*1002-MAPT.cx)*MAPT.s,((MAPT.T-x)/(MAPT.T-MAPT.B)*668-MAPT.cy)*MAPT.s];
+const CRIER=[[0,-576.59,-555.62],[1.22,-576.59,-555.62],[2.83,-584.44,-565.83],[4.05,-590.5,-573.35],[8.91,-627.74,-566.76],[12.16,-652.49,-561.35],[15.41,-677.95,-565.58],[17.03,-690.35,-569.41],[21.91,-724.11,-551.86],[26.78,-761.85,-546.55],[33.27,-809.56,-529.01],[34.89,-821.23,-524.99],[39.77,-856.33,-532.72],[41.38,-858.69,-531.15],[43.02,-858.95,-532.1],[47.88,-858.33,-531.25],[49.5,-854.83,-531.02],[52.75,-854.98,-530.49],[57.61,-855.06,-529.68]];
+const DEATH_T=57.61,GONE_T=60.84,GUARD_T=48.69;
+const GUARDS=[[-863.81,-496.4],[-863.39,-494.44],[-787.6,-505.66],[-787.57,-504.36],[-852.27,-560.18],[-850.75,-561.89],[-874.75,-573.9],[-877.42,-574.22]];
+const MAG=[-860.98,-473.7],GATHER=[-864.5,-474.8];
+const ENTRY9=[[-863.7,-419.4],[-776.1,-528.1],[-799.7,-581.6],[-778.7,-447.7],[-838.0,-508.2],[-724.6,-627.2],[-768.5,-523.2],[-781.3,-441.7]];
+const TRACKS=[
+ {d:'16.9.',p:[[30,-778.2,-440.8],[367,-810.1,-507.8]]},
+ {d:'16.9.',p:[[30,-781.3,-441.7],[367,-810.3,-508.8]]},
+ {d:'16.9.',p:[[221,-775,-525],[226,-777.8,-529],[237,-792.9,-533.6],[246,-805.2,-532.3],[259,-824,-525.9],[268,-837.2,-525.7],[276,-848.5,-529.5],[281,-855.6,-529.2],[286,-860.3,-524.4],[291,-861.8,-517.5],[306,-862.1,-496],[315,-872.4,-490.5],[326,-874.2,-478.4],[333,-864.7,-473.9],[420,-864.7,-473.9]]},
+ {d:'16.9.',p:[[221,-776.4,-525.4],[226,-778.5,-527],[231,-781.5,-529.9],[236,-787.5,-532.4],[241,-793.9,-533.5],[246,-802.1,-532.8],[250,-808.8,-531.7],[254,-813.5,-530.2],[259,-821.3,-527],[263,-826.8,-525.9],[267,-831.8,-525.7],[272,-838.1,-526.1],[276,-845.2,-528.2],[280,-850.2,-529.7],[285,-856,-528.4],[289,-860.7,-523.6],[293,-861.8,-518.1],[298,-862,-511.1],[302,-862,-503.9],[306,-862,-499],[325,-875.7,-482.4],[330,-871,-476.9],[338,-864.6,-474.4],[420,-864.6,-474.4]]},
+ {d:'16.9.',p:[[245,-837.4,-504.9],[284,-837.3,-504],[291,-836.9,-506.4],[296,-836.8,-504],[302,-838.1,-513.2],[309,-843.3,-520.5],[322,-847.8,-523.5]]},
+ {d:'16.9.',p:[[284,-837.1,-501.7],[288,-836.8,-505.7],[293,-836.8,-505],[298,-837,-505.3],[302,-837.7,-509.6],[306,-838.2,-514],[311,-842.9,-520.1],[315,-847.7,-524.1],[319,-848,-524],[323,-856.5,-520.2],[329,-858.9,-514]]},
+ {d:'16.9.',p:[[380,-726,-627.1],[384,-723.9,-627.5]]},
+ {d:'16.9.',p:[[380,-723.2,-626.8]]},
+ {d:'9.9.',p:[[120,-863.7,-419.4],[274,-840.2,-520.3]]},
+ {d:'9.9.',p:[[120,-862.2,-420.1],[277,-836.6,-530.3]]},
+ {d:'9.9.',p:[[198,-776.1,-528.1],[239,-774.1,-527.1],[267,-775,-529.1]]},
+ {d:'9.9.',p:[[198,-776.4,-526.2],[239,-774.8,-529.1],[267,-775.5,-526.3],[314,-797.9,-577.7]]},
+ {d:'9.9.',p:[[319,-799.7,-581.6],[436,-864.6,-474.3],[460,-864.6,-474.3]]},
+ {d:'9.9.',p:[[319,-799.7,-581.6],[436,-866.2,-475.4],[460,-866.2,-475.4]]},
+ {d:'9.9.',p:[[601,-778.7,-447.7],[656,-828.7,-500.5]]},
+ {d:'9.9.',p:[[641,-838,-508.2]]},
+ {d:'9.9.',p:[[658,-834.9,-502.4]]},
+ {d:'9.9.',p:[[688,-857.8,-529.7]]},
+ {d:'9.9.',p:[[821,-724.6,-627.2]]},
+ {d:'9.9.',p:[[821,-721.9,-625.3],[849,-722.6,-627.2]]},
+ {d:'9.9.',p:[[853,-837.5,-508.7]]},
+ {d:'9.9.',p:[[856,-836.4,-523.8]]},
+ {d:'9.9.',p:[[970,-768.5,-523.2],[974,-771,-527.8],[1053,-773.9,-527.8],[1068,-784.3,-539.6]]},
+ {d:'9.9.',p:[[970,-766.4,-521.1],[976,-771,-527.9],[1043,-775.7,-525.3],[1053,-775.3,-527.2],[1068,-784.4,-539.6]]},
+ {d:'8.9.',p:[[2818,-841.2,-524.4],[2853,-837,-501.1],[2866,-837,-501.1]]},
+ {d:'8.9.',p:[[2818,-845.2,-529.5],[2840,-845.2,-529.5]]},
+ {d:'8.9.',p:[[2818,-843.4,-524.6],[2840,-843.4,-524.6]]},
+ {d:'8.9.',p:[[2818,-840.7,-524.5],[2855,-816.9,-515.4],[2863,-816.9,-515.4]]},
+ {d:'8.9.',p:[[2818,-845.4,-529],[2846,-845.4,-529]]},
+ {d:'8.9.',p:[[2819,-845.5,-527.7],[2840,-845.5,-527.7]]},
+ {d:'8.9.',p:[[2855,-814.4,-514.2],[2863,-814.4,-514.2]]},
+ {d:'8.9.',p:[[2824,-865.3,-536.1],[2836,-865.3,-536.1]]}
+];
+const PAIRS9=[287,334,443,657,667,808,870,1084],PAIRS16=[343];
+const CAT={crier:'--crier',assassin:'--assassin',guard:'--guard',mag:'--mag',death:'--death',pair:'--assassin',end:'--death'};
+const IMG={crier:['npc_crier.webp'],mag:['npc_magistrate.webp'],guard:['npc_guard.webp','npc_guard2.webp'],assassin:['npc_assassin_m.webp','npc_assassin_f.webp']};
+const NPCNAME={crier:'Southshore Crier',mag:'Magistrate Henry Maleb',guard:'Southshore Guard',assassin:'Shadowy Assassin'};
+function npcOf(e){if(e.who)return e.who;return {crier:'crier',death:'crier',guard:'guard',mag:'mag',assassin:'assassin',pair:'assassin',end:'assassin'}[e.c]}
+function avatars(kind,size,col,single){const box=document.createElement('div');box.className='avs';(single?IMG[kind].slice(0,1):IMG[kind]).forEach((src,i)=>{const d=document.createElement('div');d.className='ava';d.style.width=d.style.height=size+'px';d.style.borderColor=`var(${col})`;if(i)d.style.marginLeft=Math.round(-size*0.35)+'px';const im=document.createElement('img');im.src=src;im.alt=i?'':NPCNAME[kind];im.decoding='async';d.append(im);box.append(d)});return box}
+const E=[
+ {t:0,c:'crier',s:'16.09.2021',de:'Crier spawnt auf dem Weg nördlich der Stadt',en:'Crier spawns on the road north of town',nde:'CreateObject2 bei −576,6 / −555,6 / 33,5',nen:'CreateObject2 at −576.6 / −555.6 / 33.5'},
+ {t:1.31,c:'crier',chat:'YELL',who:'crier',s:'16.09.2021',q:'Help me! Help! Assassins in the hills! To arms! To arms!',trde:'Hilfe! Hilfe! Assassinen in den Hügeln! Zu den Waffen! Zu den Waffen!',de:'Crier ruft und rennt los',en:'Crier yells and starts running'},
+ {t:5,c:'assassin',s:'16.09. · 09.09. · 08.09.',de:'8 Assassinen spawnen getarnt außerhalb der Stadt, 4 Paare',en:'8 assassins spawn stealthed outside town, 4 pairs',nde:'Spawnzeit aus der GUID: 1–5 s nach dem Crier',nen:'Spawn time from the GUID: 1–5 s after the Crier'},
+ {t:30.4,c:'assassin',s:'16.09.2021',de:'Erstes Paar am Nordwestrand gesichtet',en:'First pair spotted at the north-west edge'},
+ {t:39.77,c:'crier',s:'16.09.2021',de:'Crier erreicht die Stadtmitte',en:'Crier reaches the town centre',nde:'38,6 s Laufzeit ab dem Losrennen',nen:'38.6 s of running'},
+ {t:39.86,c:'crier',chat:'SAY',who:'crier',s:'16.09.2021',q:'Hear ye! Hear ye! *pant pant* Be warned citizens of Southshore: assassins are heading to our fair town!',trde:'Hört, hört! *keuch* Seid gewarnt, Bürger von Southshore: Assassinen sind auf dem Weg in unsere schöne Stadt!',de:'Warnung an die Stadt',en:'Warning to the town'},
+ {t:47.98,c:'crier',chat:'SAY',who:'crier',s:'16.09.2021',q:'Guards to your posts! They must be after the Magistrate again. He must be protected! They could come from any direction!',trde:'Wachen, auf eure Posten! Sie sind bestimmt wieder hinter dem Magistrat her. Er muss beschützt werden! Sie könnten aus jeder Richtung kommen!',de:'Aufruf an die Wachen',en:'Call to the guards'},
+ {t:48.69,c:'guard',s:'16.09.2021',de:'8 Wachen spawnen an 4 Stellen',en:'8 guards spawn at 4 spots',nde:'CreateObject2, 0,7 s nach dem Ruf',nen:'CreateObject2, 0.7 s after the call'},
+ {t:57.61,c:'death',s:'16.09. · 09.09.',de:'Crier wirkt „Touch of the Black Claw“ (2596) auf sich selbst und stirbt',en:'Crier casts "Touch of the Black Claw" (2596) on himself and dies'},
+ {t:57.72,c:'crier',chat:'EMOTE',who:'crier',s:'16.09.2021',q:'The Southshore Crier grabs the back of his neck and his eyes go wide.',trde:'Der Ausrufer von Southshore greift sich an den Nacken und reißt die Augen auf.',de:'Emote beim Tod',en:'Emote on death'},
+ {t:57.72,c:'crier',chat:'SAY',who:'crier',s:'16.09.2021',q:'Assassins... save... th... Magistraaa...',trde:'Assassinen… rettet… den… Magistraaa…',de:'Letzte Worte',en:'Last words'},
+ {t:60.84,c:'crier',s:'16.09.2021',de:'Leiche verschwindet',en:'Corpse despawns',nde:'am 09.09. nach 5 s',nen:'on 9 Sep after 5 s'},
+ {t:120,c:'assassin',s:'09.09.2021',de:'Paar im Nordwesten oberhalb des Rathauses gesichtet',en:'Pair spotted north-west above the town hall'},
+ {t:139,c:'death',s:'09.09.2021',de:'Am 09.09. stirbt der Crier erst nach 2:19 min',en:'On 9 Sep the Crier dies only after 2:19',nde:'Er lief 77 s später los, danach gleicher Ablauf',nen:'He set off 77 s later, the rest is identical'},
+ {t:221,c:'assassin',s:'16.09.2021',de:'Zwei Assassinen kommen von Osten über die Hauptstraße',en:'Two assassins come in from the east along the main road'},
+ {t:287,c:'pair',s:'09.09.2021',de:'Erstes Nachzügler-Paar spawnt',en:'First follow-up pair spawns',nde:'danach weitere bei 5:34, 7:23, 10:57, 11:07, 13:28, 14:30, 18:04',nen:'more at 5:34, 7:23, 10:57, 11:07, 13:28, 14:30, 18:04'},
+ {t:333.4,c:'mag',chat:'SAY',who:'mag',s:'16.09.2021',q:"More agents of the Syndicate I'll wager! You'll never take back Alterac... or Southshore!",trde:'Noch mehr Agenten des Syndikats, wette ich! Alterac bekommt ihr nie zurück… und Southshore auch nicht!',de:'Assassinen erreichen den Magistrat',en:'Assassins reach the Magistrate'},
+ {t:343,c:'pair',s:'16.09.2021',de:'Weiteres Paar spawnt, gesichtet am Südostrand',en:'Another pair spawns, seen at the south-east edge'},
+ {t:436,c:'mag',s:'09.09.2021',de:'Am 09.09. erreichen die Assassinen den Magistrat nach 7:16 min',en:'On 9 Sep the assassins reach the Magistrate after 7:16'},
+ {t:1084,c:'pair',s:'09.09.2021',de:'Letztes beobachtetes Nachzügler-Paar (das 8.)',en:'Last observed follow-up pair (the 8th)'},
+ {t:2818,c:'assassin',s:'08.09.2021',de:'Assassinen kämpfen in der Stadtmitte gegen Wachen',en:'Assassins fight guards in the town centre'},
+ {t:2823.6,c:'assassin',chat:'SAY',who:'assassin',s:'08.09.2021',q:'The meddlers shall pay for their interference. Retreat to the shadows!',trde:'Die Störenfriede werden für ihre Einmischung bezahlen. Rückzug in die Schatten!',de:'Rückzugsruf',en:'Retreat call',nde:'Text 633, Variante „Magistrat lebt“',nen:'Text 633, the "Magistrate alive" variant'},
+ {t:2865,c:'end',s:'08.09.2021',de:'Assassinen verschwinden, Event vorbei',en:'Assassins vanish, event over',nde:'rund 48 min nach dem Crier-Spawn',nen:'about 48 min after the Crier spawned'}
+];
+const STR={
+de:{kicker:'Hillsbrad Foothills · WoW Classic Era · aus Sniffs rekonstruiert',
+lead:'Ein Ausrufer rennt nach Southshore, warnt vor Assassinen und bricht in der Stadtmitte tot zusammen. Danach schleichen Assassinen des Syndikats zum Magistrat. So läuft das Event auf Blizzards Servern ab, zusammengesetzt aus allen Sniffs, in denen es vorkommt.',
+facts:[['58 s','Crier lebt'],['8 + Paare','Assassinen'],['8 nach 49 s','Wachen'],['~48 min','Dauer'],['≥ 2 h','Abstand, unregelmäßig']],
+nowTitle:'Was gerade passiert',afterSpawn:'nach dem Crier-Spawn',legendTitle:'Karte',insetCap:'Ausschnitt in Hillsbrad (Weltkarte aus den Client-Daten)',
+barsTitle:'Zeitleiste',zoomNote:'Oben die erste Minute in Sekunden, unten das ganze Event in Minuten. Klick oder Ziehen auf einer Leiste springt zu diesem Zeitpunkt.',
+bar1:'Die erste Minute · Crier',bar2:'Das ganze Event · 0 bis 50 min',play:'Abspielen',pause:'Pause',reset:'Auf 0',speed1:'Echtzeit',speed2:'30-fach',
+logTitle:'Ablauf Schritt für Schritt',colTime:'Zeit',colWhat:'Was passiert',colSrc:'Sniff',
+stableTitle:'In allen Sniffs gleich',varTitle:'Schwankt zwischen den Tagen',cmpTitle:'Blizzard und vmangos im Vergleich',cmpBliz:'Blizzard (Sniffs)',
+laterTitle:'Wenn das Event hängen bleibt',methodTitle:'Quellen und Methode',
+crier:'Crier',guards:'Wachen',assassins:'Assassinen sichtbar',notYet:'noch nicht da',runs:'läuft',inTown:'in der Stadtmitte',dead:'tot',gone:'weg',none:'keine',spawned:'gespawnt',nobody:'Gerade sagt niemand etwas.',
+whoCrier:'Southshore Crier',whoMag:'Magistrat Henry Maleb',whoAss:'Shadowy Assassin',
+lg:[['crier','dot','Crier und sein Weg'],['assassin','dot','Assassine, Zahl = Sniff-Tag'],['guard','sq','Wache'],['mag','dot','Magistrat Henry Maleb'],['death','x','Sterbeort des Criers'],['assassin','ring','Erstsichtung von Assassinen'],['assassin','gather','Sammelpunkt am Magistrat']],
+stable:['Spawnpunkt und Weg des Criers sind immer gleich, die 19 Wegpunkte decken sich mit vmangos.','Der Crier stirbt in der Stadtmitte durch seinen eigenen Zauber „Touch of the Black Claw“ (2596).','8 Assassinen spawnen 1 bis 5 s nach dem Crier, in Paaren außerhalb der Stadt.','Ziel der Assassinen ist der Magistrat. Sie sammeln sich bei −864,5 / −474,5, gesehen an 6 verschiedenen Tagen.','Über rund 18 Minuten spawnen weitere Paare an den Ortsrändern.'],
+variable:['Startverzögerung des Criers: 1 s am 16.09., 77 s am 09.09.','Ankunft der Assassinen am Magistrat: nach 5:33 min (16.09.) bzw. 7:16 min (09.09.).','Ende: Am 08.09. Rückzug nach 47 min. An anderen Tagen standen Assassinen noch 2 h bis 42 h später da.','Abstand zwischen zwei Events: unregelmäßig, wo prüfbar mindestens etwa 2 h.'],
+cmp:[['Assassinen spawnen','1 bis 5 s nach dem Crier, außerhalb der Stadt','alle auf einmal beim Tod des Criers'],['Nachzügler','weitere Paare über ~18 min','keine'],['Wachen','8 an 4 Stellen, 0,7 s nach „Guards to your posts!“','12 an 6 Stellen'],['Dauer','~48 min (08.09.)','35 min'],['Takt','unregelmäßig, mindestens ~2 h','fest alle 120 min'],['Weg des Criers','19 Wegpunkte','gleiche Wegpunkte']],
+later:['09.09., 1 h 59 min nach dem Start: 5 Assassinen sind noch da, 3 davon stehen am Magistrat.','10.09., 13,5 h nach dem Start: Der Crier steckt mit 1033 von 1163 HP im Kampf auf dem Weg fest, zwei Assassinen neben ihm. Trotzdem spawnen neue Assassinen-Gruppen (11.09. um 06:54 und 14:31).','12.09., 42,9 h nach dem Start: Assassinen vom 10.09. stehen noch am Ufer, die Gruppe vom 11.09. am Magistrat.','08.04.2023 (Build 1.14.3), 29:55 min nach dem Start: 4 Assassinen stehen am Magistrat.','PTR, 26.10.2022: Der Crier lebt 11 h nach seinem Spawn noch.'],
+method:['Sniffs mit ymir auf einem EU-Realm (Serverzeit Europe/Paris), Build 1.13.7.39692, ausgewertet mit WowPacketParser. Rufe und Spawns stammen aus SMSG_CHAT und SMSG_UPDATE_OBJECT: CreateObject2 heißt echter Spawn, CreateObject1 heißt nur ins Sichtfeld gekommen.','Spawnzeiten, die der Sniffer nicht live sah, stammen aus der Creature-GUID: Low & 0x7FFFFF ist die Unix-Zeit des Spawns modulo 2²³, Low >> 23 der Index in der Spawn-Gruppe. Am 16.09. weicht das um 2 s vom live gesehenen Spawn ab.','Zeit 0 ist jeweils der Crier-Spawn des jeweiligen Tages. Positionen gibt es nur, wo der Sniffer die NPCs sehen konnte. Die Ankunftszeiten der Assassinen auf der Karte sind Sichtungen, keine Spawnorte.','Karte: Hillsbrad-Weltkarte und Gebiets-Overlays aus den Client-Daten (WorldMapArea 24), umgerechnet über deren Kartengrenzen. Ein Kartenpixel entspricht etwa 3,2 Yards.','Sniffs: 08.09.2021 (Ende), 09.09.2021 (Mitte), 16.09.2021 (kompletter Start), 09. bis 12.09.2021 (hängende Events), 08.04.2023, PTR 26.10.2022.','NPC-Bilder: Modell-Renders von Wowhead, Display-IDs 3664 (Crier), 3665 (Magistrat), 3705 und 3708 (Wache), 3627 und 3634 (Assassinen).'],
+mapLbl:{spawn:'Crier-Spawn',center:'Stadtmitte',mag:'Magistrat',gather:'Sammelpunkt',yd:'50 Yards',n:'N'}},
+en:{kicker:'Hillsbrad Foothills · WoW Classic Era · reconstructed from sniffs',
+lead:'A town crier runs into Southshore, warns of assassins and drops dead in the town centre. Syndicate assassins then sneak up on the Magistrate. This is how the event plays out on Blizzard\'s servers, pieced together from every sniff that contains it.',
+facts:[['58 s','Crier lives'],['8 + pairs','assassins'],['8 after 49 s','guards'],['~48 min','duration'],['≥ 2 h','gap, irregular']],
+nowTitle:'What is happening',afterSpawn:'after the Crier spawned',legendTitle:'Map',insetCap:'Section of Hillsbrad (world map from the client data)',
+barsTitle:'Timeline',zoomNote:'Top: the first minute in seconds. Bottom: the whole event in minutes. Click or drag on a bar to jump to that moment.',
+bar1:'The first minute · Crier',bar2:'The whole event · 0 to 50 min',play:'Play',pause:'Pause',reset:'Back to 0',speed1:'real time',speed2:'30×',
+logTitle:'Step by step',colTime:'Time',colWhat:'What happens',colSrc:'Sniff',
+stableTitle:'The same in every sniff',varTitle:'Varies between days',cmpTitle:'Blizzard and vmangos compared',cmpBliz:'Blizzard (sniffs)',
+laterTitle:'When the event gets stuck',methodTitle:'Sources and method',
+crier:'Crier',guards:'Guards',assassins:'Assassins in view',notYet:'not there yet',runs:'running',inTown:'in the town centre',dead:'dead',gone:'gone',none:'none',spawned:'spawned',nobody:'Nobody is speaking right now.',
+whoCrier:'Southshore Crier',whoMag:'Magistrate Henry Maleb',whoAss:'Shadowy Assassin',
+lg:[['crier','dot','Crier and his route'],['assassin','dot','Assassin, number = sniff day'],['guard','sq','Guard'],['mag','dot','Magistrate Henry Maleb'],['death','x','Where the Crier dies'],['assassin','ring','First sighting of assassins'],['assassin','gather','Gathering point at the Magistrate']],
+stable:['The Crier\'s spawn point and route never change; the 19 waypoints match vmangos.','The Crier dies in the town centre from his own spell "Touch of the Black Claw" (2596).','8 assassins spawn 1 to 5 s after the Crier, in pairs outside town.','The assassins head for the Magistrate and gather at −864.5 / −474.5, seen on 6 different days.','More pairs spawn at the edges of town over about 18 minutes.'],
+variable:['The Crier\'s start delay: 1 s on 16 Sep, 77 s on 9 Sep.','Assassins reach the Magistrate after 5:33 (16 Sep) or 7:16 (9 Sep).','End: retreat after 47 min on 8 Sep. On other days assassins were still there 2 h to 42 h later.','Gap between two events: irregular, at least about 2 h wherever it could be checked.'],
+cmp:[['Assassins spawn','1 to 5 s after the Crier, outside town','all at once when the Crier dies'],['Follow-up pairs','more pairs over ~18 min','none'],['Guards','8 at 4 spots, 0.7 s after "Guards to your posts!"','12 at 6 spots'],['Duration','~48 min (8 Sep)','35 min'],['Timer','irregular, at least ~2 h','fixed every 120 min'],['Crier route','19 waypoints','same waypoints']],
+later:['9 Sep, 1 h 59 min after the start: 5 assassins are still there, 3 of them at the Magistrate.','10 Sep, 13.5 h after the start: the Crier is stuck in combat on the road at 1033 of 1163 HP, two assassins next to him. New assassin groups still spawn (11 Sep at 06:54 and 14:31).','12 Sep, 42.9 h after the start: assassins from 10 Sep still stand at the shore, the group from 11 Sep at the Magistrate.','8 Apr 2023 (build 1.14.3), 29:55 after the start: 4 assassins stand at the Magistrate.','PTR, 26 Oct 2022: the Crier is still alive 11 h after spawning.'],
+method:['Sniffed with ymir on an EU realm (server time Europe/Paris), build 1.13.7.39692, parsed with WowPacketParser. Yells and spawns come from SMSG_CHAT and SMSG_UPDATE_OBJECT: CreateObject2 means a real spawn, CreateObject1 means it only came into view.','Spawn times the sniffer did not see live come from the creature GUID: Low & 0x7FFFFF is the unix time of the spawn modulo 2²³, Low >> 23 is the index within the spawn group. On 16 Sep this is 2 s off the spawn seen live.','Time 0 is that day\'s Crier spawn. Positions exist only where the sniffer could see the NPCs. Assassin positions on the map are sightings, not spawn points.','Map: Hillsbrad world map and area overlays from the client data (WorldMapArea 24), converted using its map bounds. One map pixel is about 3.2 yards.','Sniffs: 8 Sep 2021 (end), 9 Sep 2021 (middle), 16 Sep 2021 (full start), 9 to 12 Sep 2021 (stuck events), 8 Apr 2023, PTR 26 Oct 2022.','NPC images: model renders from Wowhead, display IDs 3664 (Crier), 3665 (Magistrate), 3705 and 3708 (guard), 3627 and 3634 (assassins).'],
+mapLbl:{spawn:'Crier spawn',center:'Town centre',mag:'Magistrate',gather:'Gathering point',yd:'50 yards',n:'N'}}};
+let lang='de';try{const v=localStorage.getItem('crier-lang');if(v==='en'||v==='de')lang=v}catch(e){}
+const S=()=>STR[lang];
+const cssv=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt=(t,dec)=>{const neg=t<0;t=Math.abs(t);const m=Math.floor(t/60),s=t-m*60;const ss=dec?s.toFixed(1):String(Math.floor(s));const [a,b]=ss.split('.');let out=m+':'+a.padStart(2,'0')+(b!==undefined?(lang==='de'?',':'.')+b:'');return (neg?'−':'')+out};
+let T=48.7,playing=false,last=0;
+const svg=document.getElementById('map');const NS='http://www.w3.org/2000/svg';
+function el(tag,attrs,parent){const e=document.createElementNS(NS,tag);for(const k in attrs)e.setAttribute(k,attrs[k]);if(parent)parent.appendChild(e);return e}
+function crierPos(t){if(t<0||t>GONE_T)return null;if(t>=DEATH_T)return CRIER[CRIER.length-1].slice(1);for(let i=0;i<CRIER.length-1;i++){const a=CRIER[i],b=CRIER[i+1];if(t>=a[0]&&t<=b[0]){const f=(t-a[0])/((b[0]-a[0])||1);return [a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f]}}return CRIER[CRIER.length-1].slice(1)}
+function trackPos(tr,t){const p=tr.p;if(t<p[0][0])return null;for(let i=0;i<p.length;i++){const a=p[i],b=p[i+1];if(b&&t>=a[0]&&t<=b[0]){if(b[0]-a[0]<=25){const f=(t-a[0])/((b[0]-a[0])||1);return [a[1]+(b[1]-a[1])*f,a[2]+(b[2]-a[2])*f]}return t-a[0]<=12?[a[1],a[2]]:null}if(!b)return t-a[0]<=12?[a[1],a[2]]:null}return null}
+let dyn;
+function buildMap(){svg.innerHTML='';const L=S().mapLbl;
+ el('title',{},svg).textContent='Southshore';
+ el('image',{href:'southshore_crop.png',width:700,height:750,preserveAspectRatio:'none'},svg);
+ const route=CRIER.map(c=>P(c[1],c[2]).map(v=>v.toFixed(1)).join(',')).join(' ');
+ el('polyline',{points:route,fill:'none',stroke:'var(--m-halo)','stroke-width':8,'stroke-linejoin':'round','stroke-linecap':'round',opacity:.85},svg);
+ el('polyline',{points:route,fill:'none',stroke:'var(--m-crier)','stroke-width':4,'stroke-dasharray':'10 7','stroke-linejoin':'round','stroke-linecap':'round'},svg);
+ [[0,'0 s',12,-10],[17.03,'17 s',12,4],[33.27,'33 s',-8,-14],[39.77,'40 s',-46,22]].forEach(([t,l,dx,dy])=>{const c=CRIER.find(r=>r[0]===t)||CRIER[0];const [x,y]=P(c[1],c[2]);el('circle',{cx:x,cy:y,r:4,fill:'var(--m-crier)',stroke:'var(--m-ink)','stroke-width':1.5},svg);const tx=el('text',{x:x+dx,y:y+dy,class:'maplbl s'},svg);tx.textContent=l});
+ let [sx,sy]=P(-576.59,-555.62);el('circle',{cx:sx,cy:sy,r:12,fill:'none',stroke:'var(--m-halo)','stroke-width':6},svg);el('circle',{cx:sx,cy:sy,r:12,fill:'none',stroke:'var(--m-crier)','stroke-width':3},svg);el('text',{x:sx+18,y:sy+22,class:'maplbl'},svg).textContent=L.spawn;
+ ENTRY9.forEach(([x,y])=>{const [px,py]=P(x,y);el('circle',{cx:px,cy:py,r:7,fill:'none',stroke:'var(--m-halo)','stroke-width':5},svg);el('circle',{cx:px,cy:py,r:7,fill:'none',stroke:'var(--m-assassin)','stroke-width':2.2},svg)});
+ const [gx,gy]=P(GATHER[0],GATHER[1]);el('circle',{cx:gx,cy:gy,r:22,fill:'none',stroke:'var(--m-halo)','stroke-width':6},svg);el('circle',{cx:gx,cy:gy,r:22,fill:'none',stroke:'var(--m-assassin)','stroke-width':2.5,'stroke-dasharray':'5 4'},svg);el('text',{x:gx-112,y:gy+40,class:'maplbl'},svg).textContent=L.gather;
+ const [mx,my]=P(MAG[0],MAG[1]);el('circle',{cx:mx,cy:my,r:8,fill:'var(--m-mag)',stroke:'var(--m-halo)','stroke-width':3},svg);el('text',{x:mx+14,y:my-12,class:'maplbl'},svg).textContent=L.mag;
+ const [cx,cy]=P(-855.06,-529.68);el('text',{x:cx-30,y:cy+34,class:'maplbl s'},svg).textContent=L.center;
+ const yd=50/((MAPT.L-MAPT.R)/1002)*MAPT.s;el('rect',{x:16,y:706,width:yd+24,height:30,rx:5,fill:'var(--m-halo)',opacity:.85},svg);el('line',{x1:28,y1:726,x2:28+yd,y2:726,stroke:'var(--m-ink)','stroke-width':3},svg);el('line',{x1:28,y1:719,x2:28,y2:731,stroke:'var(--m-ink)','stroke-width':2},svg);el('line',{x1:28+yd,y1:719,x2:28+yd,y2:731,stroke:'var(--m-ink)','stroke-width':2},svg);el('text',{x:28,y:717,class:'maplbl s'},svg).textContent=L.yd;
+ el('path',{d:'M672 22 L680 44 L672 39 L664 44 Z',fill:'var(--m-ink)',stroke:'var(--m-halo)','stroke-width':2},svg);el('text',{x:666,y:62,class:'maplbl s'},svg).textContent=L.n;
+ dyn=el('g',{},svg)}
+function drawDyn(){dyn.innerHTML='';
+ TRACKS.forEach(tr=>{const pts=tr.p.filter(q=>q[0]<=T);if(pts.length<2||T-pts[0][0]>600)return;const seg=[];for(let i=0;i<pts.length;i++){seg.push(P(pts[i][1],pts[i][2]).map(v=>v.toFixed(1)).join(','))}el('polyline',{points:seg.join(' '),fill:'none',stroke:'var(--m-assassin)','stroke-width':2,opacity:.55,'stroke-dasharray':'3 4'},dyn)});
+ if(T>=GUARD_T)GUARDS.forEach(([x,y])=>{const [px,py]=P(x,y);el('rect',{x:px-6,y:py-6,width:12,height:12,rx:2,fill:'var(--m-guard)',stroke:'var(--m-halo)','stroke-width':2.5},dyn)});
+ if(T>=DEATH_T){const [px,py]=P(-855.06,-529.68);el('path',{d:`M${px-9} ${py-9}L${px+9} ${py+9}M${px+9} ${py-9}L${px-9} ${py+9}`,stroke:'var(--m-halo)','stroke-width':8,'stroke-linecap':'round'},dyn);el('path',{d:`M${px-9} ${py-9}L${px+9} ${py+9}M${px+9} ${py-9}L${px-9} ${py+9}`,stroke:'var(--m-death)','stroke-width':4,'stroke-linecap':'round'},dyn)}
+ let n=0;const days=new Set();
+ TRACKS.forEach(tr=>{const p=trackPos(tr,T);if(!p)return;n++;days.add(tr.d);const [px,py]=P(p[0],p[1]);el('circle',{cx:px,cy:py,r:7,fill:'var(--m-assassin)',stroke:'var(--m-halo)','stroke-width':2.5},dyn);el('text',{x:px+9,y:py-8,class:'maplbl s'},dyn).textContent=tr.d});
+ const cp=crierPos(T);if(cp&&T<DEATH_T){const [px,py]=P(cp[0],cp[1]);el('circle',{cx:px,cy:py,r:10,fill:'var(--m-crier)',stroke:'var(--m-ink)','stroke-width':2.5},dyn)}
+ const ch=lastChat();if(ch&&T-ch.t<=(T<65?7:40)){let pos=ch.who==='mag'?MAG:ch.who==='assassin'?[-845.4,-529]:crierPos(ch.t);if(pos){const [px,py]=P(pos[0],pos[1]);const txt=ch.q.length>30?ch.q.slice(0,29)+'…':ch.q;const w=Math.min(300,txt.length*7.2+20);let bx=Math.min(690-w,Math.max(10,px-w/2)),by=py-52;if(by<8)by=py+18;el('rect',{x:bx,y:by,width:w,height:28,rx:8,fill:'var(--m-halo)',stroke:'var(--m-ink)','stroke-width':1.5},dyn);el('text',{x:bx+10,y:by+19,class:'maplbl s',style:'stroke-width:0'},dyn).textContent=txt}}
+ return {n,days:[...days]}}
+function lastChat(){let c=null;for(const e of E){if(e.chat&&e.t<=T+0.001)c=e}return c}
+function lastEvent(){let c=null;for(const e of E){if(e.t<=T+0.001)c=e}return c}
+function renderNow(info){const s=S();document.getElementById('clock').textContent=fmt(T,T<65);
+ const ch=lastChat(),b=document.getElementById('bubble');
+ const show=ch&&T-ch.t<=(T<65?10:60),key=(show?E.indexOf(ch):'none')+lang;
+ if(b.dataset.key!==key){b.dataset.key=key;
+ if(show){const who=ch.who==='mag'?s.whoMag:ch.who==='assassin'?s.whoAss:s.whoCrier;b.className='bubble';b.style.borderLeftColor=`var(${CAT[ch.c]})`;b.innerHTML='';const body=document.createElement('div');body.className='bbody';const w=document.createElement('div');w.className='who';w.textContent=`${who} · ${ch.chat} · ${ch.s}`;const q=document.createElement('q');q.textContent=ch.q;body.append(w,q);if(lang==='de'){const tr=document.createElement('div');tr.className='tr';tr.textContent=ch.trde;body.append(tr)}b.append(avatars(npcOf(ch),64,CAT[ch.c],true),body)}
+ else{b.className='bubble empty';b.style.borderLeftColor='var(--line)';b.textContent=s.nobody}}
+ const crState=T<0?s.notYet:T<1.22?s.spawned:T<39.77?s.runs:T<DEATH_T?s.inTown:T<GONE_T?s.dead:s.gone;
+ const st=document.getElementById('state');st.innerHTML='';
+ [[`var(--crier)`,'dot',s.crier,crState],[`var(--guard)`,'sq',s.guards,T>=GUARD_T?'8':s.none],[`var(--assassin)`,'dot',s.assassins,info.n?`${info.n} (${info.days.join(', ')})`:s.none]].forEach(([c,shape,l,v])=>{const li=document.createElement('li');const d=document.createElement('span');d.className=shape;d.style.background=c;const tx=document.createElement('span');tx.textContent=`${l}: `;const vb=document.createElement('b');vb.textContent=v;tx.append(vb);li.append(d,tx);st.append(li)});
+ const le=lastEvent(),h=document.getElementById('happen');h.innerHTML='';if(le){const tm=document.createElement('span');tm.className='mono';tm.textContent=fmt(le.t,le.t<65)+'  ';const tx=document.createElement('span');tx.textContent=le[lang];h.append(tm,tx)}
+ document.querySelectorAll('#log tr.row').forEach(r=>r.classList.toggle('active',le&&+r.dataset.i===E.indexOf(le)))}
+const BARS=[{id:'bar1',max:65,ticks:[0,10,20,30,40,50,60],lab:t=>t+' s'},{id:'bar2',max:3000,ticks:[0,600,1200,1800,2400,3000],lab:t=>(t/60)+' min'}];
+function buildBars(){const s=S();BARS.forEach((B,bi)=>{const box=document.getElementById(B.id);box.innerHTML='';const head=document.createElement('div');head.className='head';const h=document.createElement('h3');h.textContent=bi?s.bar2:s.bar1;head.append(h);box.append(head);
+ const tr=document.createElement('div');tr.className='track';tr.tabIndex=0;tr.setAttribute('role','slider');tr.setAttribute('aria-label',bi?s.bar2:s.bar1);tr.setAttribute('aria-valuemin','0');tr.setAttribute('aria-valuemax',String(B.max));
+ const pct=t=>Math.max(0,Math.min(100,t/B.max*100));
+ const ph=(a,b,c,op)=>{const d=document.createElement('div');d.className='phase';d.style.left=pct(a)+'%';d.style.width=(pct(b)-pct(a))+'%';d.style.background=`var(${c})`;d.style.opacity=op;tr.append(d)};
+ if(!bi){ph(0,GONE_T,'--crier',.18);ph(5,65,'--assassin',.10)}else{ph(5,2865,'--assassin',.12);ph(0,GONE_T,'--crier',.5);ph(0,65,'--ink',.06)}
+ if(bi){PAIRS9.forEach(t=>{const k=document.createElement('div');k.className='tick';k.style.left=pct(t)+'%';k.style.background='var(--assassin)';tr.append(k)});PAIRS16.forEach(t=>{const k=document.createElement('div');k.className='tick';k.style.left=pct(t)+'%';k.style.background='var(--assassin)';k.style.top='32px';tr.append(k)})}
+ E.forEach((e,i)=>{if(!bi&&e.t>B.max)return;if(bi&&e.t<65&&!['crier','death'].includes(e.c)&&e.t!==0)return;if(bi&&e.t<65&&e.t!==0&&e.t!==57.61)return;const m=document.createElement('button');m.type='button';m.className='mk'+(e.chat?' chat':'');m.style.left=pct(e.t)+'%';m.style.background=`var(${CAT[e.c]})`;const lbl=`${fmt(e.t,e.t<65)} · ${e[lang]}${e.chat?' · “'+e.q+'”':''}`;m.title=lbl;m.setAttribute('aria-label',lbl);m.addEventListener('click',ev=>{ev.stopPropagation();setT(e.t)});tr.append(m)});
+ const cur=document.createElement('div');cur.className='cursor';tr.append(cur);B.cur=cur;B.tr=tr;
+ const fromX=x=>{const r=tr.getBoundingClientRect();return Math.max(0,Math.min(1,(x-r.left)/r.width))*B.max};
+ let drag=false;tr.addEventListener('pointerdown',ev=>{if(ev.target.classList.contains('mk'))return;drag=true;tr.setPointerCapture(ev.pointerId);setT(fromX(ev.clientX))});
+ tr.addEventListener('pointermove',ev=>{if(drag)setT(fromX(ev.clientX))});tr.addEventListener('pointerup',()=>drag=false);tr.addEventListener('pointercancel',()=>drag=false);
+ tr.addEventListener('keydown',ev=>{const st=bi?30:1;if(ev.key==='ArrowRight'){setT(Math.min(B.max,T+st));ev.preventDefault()}else if(ev.key==='ArrowLeft'){setT(Math.max(0,T-st));ev.preventDefault()}else if(ev.key==='Home'){setT(0);ev.preventDefault()}else if(ev.key==='End'){setT(B.max);ev.preventDefault()}});
+ box.append(tr);const sc=document.createElement('div');sc.className='scale';B.ticks.forEach(t=>{const sp=document.createElement('span');sp.style.left=pct(t)+'%';sp.textContent=B.lab(t);sc.append(sp)});box.append(sc)})}
+function renderBars(){BARS.forEach(B=>{const p=Math.max(0,Math.min(100,T/B.max*100));B.cur.style.left=p+'%';B.cur.style.opacity=T>B.max?.35:1;B.tr.setAttribute('aria-valuenow',String(Math.round(Math.min(T,B.max))));B.tr.setAttribute('aria-valuetext',fmt(T,T<65))})}
+function setT(t){T=Math.max(0,Math.min(3000,t));update()}
+function update(){const info=drawDyn();renderNow(info);renderBars();const s=S();document.getElementById('speed').textContent=playing?(T<65?s.speed1:s.speed2):''}
+function buildText(){const s=S();document.documentElement.lang=lang;document.querySelectorAll('[data-k]').forEach(n=>{n.textContent=s[n.dataset.k]});
+ const f=document.getElementById('facts');f.innerHTML='';s.facts.forEach(([v,l])=>{const d=document.createElement('div');d.className='fact';const b=document.createElement('b');b.textContent=v;const sp=document.createElement('span');sp.textContent=l;d.append(b,sp);f.append(d)});
+ const lg=document.getElementById('legend');lg.innerHTML='';s.lg.forEach(([c,shape,l])=>{const d=document.createElement('div');const ic=document.createElementNS(NS,'svg');ic.setAttribute('width','18');ic.setAttribute('height','18');ic.setAttribute('viewBox','0 0 18 18');ic.setAttribute('aria-hidden','true');const col=`var(--m-${c==='mag'?'mag':c})`;
+  if(shape==='dot'){if(c==='crier'){el('line',{x1:1,y1:9,x2:17,y2:9,stroke:col,'stroke-width':3,'stroke-dasharray':'4 3'},ic);el('circle',{cx:9,cy:9,r:4.5,fill:col,stroke:'var(--m-ink)','stroke-width':1.5},ic)}else el('circle',{cx:9,cy:9,r:6,fill:col,stroke:'var(--ink)','stroke-width':.8},ic)}
+  else if(shape==='sq')el('rect',{x:3,y:3,width:12,height:12,rx:2,fill:col},ic);
+  else if(shape==='x')el('path',{d:'M3 3L15 15M15 3L3 15',stroke:col,'stroke-width':3.5,'stroke-linecap':'round'},ic);
+  else if(shape==='ring')el('circle',{cx:9,cy:9,r:6,fill:'none',stroke:col,'stroke-width':2.2},ic);
+  else el('circle',{cx:9,cy:9,r:7,fill:'none',stroke:col,'stroke-width':2,'stroke-dasharray':'3 2'},ic);
+  const t=document.createElement('span');t.textContent=l;d.append(ic);if(shape==='dot'||shape==='sq')d.append(avatars(c,28,'--line'));d.append(t);lg.append(d)});
+ const log=document.getElementById('log');log.innerHTML='';E.forEach((e,i)=>{const tr=document.createElement('tr');tr.className='row';tr.tabIndex=0;tr.dataset.i=i;const a=document.createElement('td');a.className='tm';a.textContent=fmt(e.t,e.t<65);const b=document.createElement('td');const ev=document.createElement('div');ev.className='ev';ev.append(avatars(npcOf(e),40,CAT[e.c]));const tx=document.createElement('div');tx.className='evt';tx.append(document.createTextNode(e[lang]));if(e.chat){const q=document.createElement('span');q.className='q';q.textContent=e.q;tx.append(q);if(lang==='de'){const t2=document.createElement('span');t2.className='tr';t2.textContent=e.trde;tx.append(t2)}}const nt=e['n'+lang];if(nt){const n2=document.createElement('span');n2.className='note';n2.textContent=nt;tx.append(n2)}ev.append(tx);b.append(ev);const c=document.createElement('td');e.s.split(' · ').forEach(x=>{const bd=document.createElement('span');bd.className='badge';bd.textContent=x;c.append(bd)});tr.append(a,b,c);tr.addEventListener('click',()=>{setT(e.t);document.querySelector('.reco').scrollIntoView({behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth',block:'start'})});tr.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();tr.click()}});log.append(tr)});
+ const fill=(id,arr)=>{const u=document.getElementById(id);u.innerHTML='';arr.forEach(x=>{const li=document.createElement('li');li.textContent=x;u.append(li)})};fill('stable',s.stable);fill('variable',s.variable);fill('later',s.later);
+ const cmp=document.getElementById('cmp');cmp.innerHTML='';s.cmp.forEach(r=>{const tr=document.createElement('tr');r.forEach(x=>{const td=document.createElement('td');td.textContent=x;tr.append(td)});cmp.append(tr)});
+ const m=document.getElementById('method');m.innerHTML='';s.method.forEach(x=>{const p=document.createElement('p');p.textContent=x;m.append(p)});
+ document.getElementById('play').textContent=playing?s.pause:s.play;document.getElementById('reset').textContent=s.reset;
+ document.getElementById('lang-de').setAttribute('aria-pressed',lang==='de');document.getElementById('lang-en').setAttribute('aria-pressed',lang==='en');
+ buildMap();buildBars();update()}
+function setLang(l){lang=l;try{localStorage.setItem('crier-lang',l)}catch(e){}buildText()}
+document.getElementById('lang-de').addEventListener('click',()=>setLang('de'));document.getElementById('lang-en').addEventListener('click',()=>setLang('en'));
+function loop(ts){if(!playing)return;const dt=Math.min(.1,(ts-last)/1000);last=ts;const sp=T<65?1:30;T=Math.min(3000,T+dt*sp);if(T>=3000)playing=false;update();if(!playing)document.getElementById('play').textContent=S().play;requestAnimationFrame(loop)}
+document.getElementById('play').addEventListener('click',()=>{playing=!playing;if(playing){if(T>=2999)T=0;last=performance.now();requestAnimationFrame(loop)}document.getElementById('play').textContent=playing?S().pause:S().play;update()});
+document.getElementById('reset').addEventListener('click',()=>{playing=false;document.getElementById('play').textContent=S().play;setT(0)});
+const DL=[
+ {f:'southshore_alrerac_mindcontrol_part_1_1.13.7.39692_2021-09-08_18-35-50.pkt.zip',d:'08.09.2021',den:'8 Sep 2021',b:'1.13.7.39692',mb:3.43,de:'Ende des Events: Kampf in der Stadtmitte, Rückzugsruf nach 47 min',en:'End of the event: fight in the town centre, retreat call after 47 min'},
+ {f:'southshore_alrerac_mindcontrol_part_2_1.13.7.39692_2021-09-09_18-36-24.pkt.zip',d:'09.09.2021',den:'9 Sep 2021',b:'1.13.7.39692',mb:1.15,de:'Mitte: Crier unterwegs und sein Tod, Assassinen ziehen zum Magistrat, Nachzügler-Paare, danach 1 h Warten am Spawn',en:'Middle: Crier on his way and his death, assassins head for the Magistrate, follow-up pairs, then 1 h of waiting at the spawn'},
+ {f:'random_silithyst_farm_1.13.7.39692_2021-09-09_21-01-54.pkt.zip',d:'09.09.2021',den:'9 Sep 2021',b:'1.13.7.39692',mb:0.77,de:'Weiter am Crier-Spawn gewartet bis 21:08, Assassinen 2 h nach dem Start noch in der Stadt',en:'Kept waiting at the Crier spawn until 21:08, assassins still in town 2 h after the start'},
+ {f:'hillsbrad_mincontrol_and_waypoints_1.13.7.39692_2021-09-10_18-42-38.pkt.zip',d:'10.09.2021',den:'10 Sep 2021',b:'1.13.7.39692',mb:2.13,de:'Am Crier-Spawn gewartet von 21:13 bis 21:21, kein Crier (er kam um 21:39)',en:'Waited at the Crier spawn from 21:13 to 21:21, no Crier (he came at 21:39)'},
+ {f:'arathi_foraken_courier_fozruk_waypoints_hammerfall_troll_event_1.13.7.39692_2021-09-11_11-05-11.pkt.zip',d:'11.09.2021',den:'11 Sep 2021',b:'1.13.7.39692',mb:1.92,de:'Hängendes Event: Crier 13,5 h nach dem Start im Kampf festgesteckt, Assassinen am Magistrat',en:'Stuck event: Crier stuck in combat 13.5 h after the start, assassins at the Magistrate'},
+ {f:'Silverpine_Forest_Mindcontrol_part1_1.13.7.39692_2021-09-12_16-29-37.pkt.zip',d:'12.09.2021',den:'12 Sep 2021',b:'1.13.7.39692',mb:0.69,de:'Assassinen 42,9 h nach dem Start noch da, Gruppe vom 11.09. am Magistrat',en:'Assassins still there 42.9 h after the start, group from 11 Sep at the Magistrate'},
+ {f:'southshore_crier_event_some_rare_waypoints_1.13.7.39692_2021-09-16_19-32-54.pkt.zip',d:'16.09.2021',den:'16 Sep 2021',b:'1.13.7.39692',mb:1.20,de:'Kompletter Start: Crier-Spawn live, alle Rufe, Wachen, Tod und Laufwege der Assassinen, vorher 1 h 50 min am Spawn gewartet',en:'Full start: Crier spawn seen live, all yells, guards, death and assassin routes, after 1 h 50 min of waiting at the spawn'},
+ {f:'dump_1.14.3.45437_2022-10-26_17-56-23.pkt.zip',d:'26.10.2022',den:'26 Oct 2022',b:'1.14.3.45437 (PTR)',mb:0.67,de:'PTR: Crier 11 h nach seinem Spawn noch am Leben',en:'PTR: Crier still alive 11 h after spawning'},
+ {f:'Nightelf_druid_35-36_southshore_1.14.3.48611_2023-04-08_08-35-45.pkt.zip',d:'08.04.2023',den:'8 Apr 2023',b:'1.14.3.48611',mb:1.89,de:'4 Assassinen am Magistrat, 30 min nach dem Start',en:'4 assassins at the Magistrate, 30 min after the start'}];
+const DLSTR={
+de:{title:'Sniffs zum Download',intro:'Alle Sniffs, in denen das Event vorkommt. Format: ymir .pkt v3.1, lesbar mit WowPacketParser.',clean:'Bereinigt: Flüstern, Chat von Spielern, Freundes- und Charakterliste, Gilde, Gruppe, Post, Account-, Login- und Verschlüsselungs-Pakete sowie Pakete, die WowPacketParser nicht kennt, wurden entfernt, der Session-Key ist genullt. Alle NPC-Daten (Spawns, Bewegungen, NPC-Rufe, Zauber) sind unverändert.',date:'Datum',build:'Build',what:'Inhalt',size:'Größe',dl:'Download',issue:'Diskussion dazu: vmangos/core#599',back:'← oroxzy.github.io'},
+en:{title:'Download the sniffs',intro:'Every sniff that contains the event. Format: ymir .pkt v3.1, readable with WowPacketParser.',clean:'Cleaned: whispers, player chat, friends and character lists, guild, group, mail, account, login and encryption packets, and packets WowPacketParser does not know were removed, and the session key is zeroed. All NPC data (spawns, movement, NPC yells, spells) is unchanged.',date:'Date',build:'Build',what:'Contents',size:'Size',dl:'Download',issue:'Discussion: vmangos/core#599',back:'← oroxzy.github.io'}};
+function buildDownloads(){const s=DLSTR[lang];document.getElementById('h-dl').textContent=s.title;document.getElementById('dl-intro').textContent=s.intro;document.getElementById('dl-clean').textContent=s.clean;
+ const head=document.getElementById('dl-head');head.innerHTML='';[s.date,s.build,s.what,s.size,''].forEach(x=>{const th=document.createElement('th');th.textContent=x;head.append(th)});
+ const tb=document.getElementById('dl-body');tb.innerHTML='';DL.forEach(r=>{const tr=document.createElement('tr');const c=(t,cls)=>{const td=document.createElement('td');if(cls)td.className=cls;td.textContent=t;tr.append(td);return td};c(lang==='de'?r.d:r.den,'tm');c(r.b,'tm');const w=c(r[lang]);const fn=document.createElement('span');fn.className='note';fn.textContent=r.f;w.append(fn);c((lang==='de'?r.mb.toFixed(2).replace('.',','):r.mb.toFixed(2))+' MB','tm');const td=document.createElement('td');const a=document.createElement('a');a.href='sniffs/'+r.f;a.setAttribute('download','');a.className='dlbtn';a.textContent=s.dl;td.append(a);tr.append(td);tb.append(tr)});
+ const is=document.getElementById('issue-link');is.textContent=s.issue;const bk=document.getElementById('back-link');bk.textContent=s.back}
+const _buildTextOrig=buildText;buildText=function(){_buildTextOrig();buildDownloads()};
+
+buildText();
+</script>
+</body>
+</html>
