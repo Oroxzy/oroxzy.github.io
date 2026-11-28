@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="1.5 1.6 29 23">
+  <!-- BeamSmith: Motiv des Desktop-Icons (Last, Träger auf zwei Lagern, Momentenfläche), flach wie das StatiCulator-Logo -->
+  <defs>
+    <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="moment" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#f45b32" stop-opacity="0.75"/>
+      <stop offset="1" stop-color="#f45b32" stop-opacity="0.35"/>
+    </linearGradient>
+  </defs>
+  <!-- Last -->
+  <path d="M14.85 2.6h2.3v4.4h2.75L16 11.05 12.1 7h2.75z" fill="#ff941c" stroke="#c2410c" stroke-width="0.45" stroke-linejoin="round"/>
+  <!-- Momentenfläche mit Schraffur -->
+  <path d="M7.4 14.6Q16 29.4 24.6 14.6z" fill="url(#moment)"/>
+  <g stroke="#f45b32" stroke-width="0.45" stroke-opacity="0.7">
+    <path d="M11.1 14.6v4.9M13.55 14.6v6.3M16 14.6v6.9M18.45 14.6v6.3M20.9 14.6v4.9"/>
+  </g>
+  <path d="M7.4 14.6Q16 29.4 24.6 14.6" fill="none" stroke="#e8461f" stroke-width="1.5" stroke-linecap="round"/>
+  <!-- Träger und Lager -->
+  <rect x="2.6" y="11.6" width="26.8" height="3.1" rx="0.9" fill="url(#beam)" stroke="#0b3a6e" stroke-width="0.45"/>
+  <path d="M5.7 14.7 3.2 19.1h5z" fill="#0ea5e9" stroke="#0b3a6e" stroke-width="0.45" stroke-linejoin="round"/>
+  <path d="M26.3 14.7 23.8 19.1h5z" fill="#38bdf8" stroke="#0b3a6e" stroke-width="0.45" stroke-linejoin="round"/>
+</svg>

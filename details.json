@@ -1,50 +1,39 @@
 {
   "BeamSmith": {
-    "tagline": "Träger modellieren, Lager optimieren, Profile auswählen und Nachweise als PDF dokumentieren.",
+    "tagline": "Durchlaufträger im Browser rechnen und den Lösungsweg Schritt für Schritt verstehen.",
     "features": [
-      "Balken und Durchlaufträger mit mehreren Auflagern modellieren",
-      "Festlager, Gelenklager, Rollenlager und Einspannungen setzen",
-      "Lager und Lasten direkt in der Trägergrafik ziehen und an relevanten Positionen einrasten lassen",
-      "Punktlasten sowie konstante oder linear veränderliche Linienlasten eingeben",
-      "Auflagerreaktionen, Querkraft, Moment und Verformung anzeigen",
-      "Diagramme mit Zahlenwerten, hervorgehobenen Maximalwerten und glatter Darstellung prüfen",
-      "Querkraftflächen mit der Maus abfahren und auswerten und ihren Beitrag zur Momentenänderung nachvollziehen",
-      "Mit gedrückter Umschalttaste Werte und Abstände an beliebigen Trägerpositionen prüfen",
-      "Lagerpositionen automatisch für kleinere Lagerkräfte, Querkräfte, Biegemomente oder Verformungen optimieren",
-      "Ausgangs- und Optimierungsergebnis vergleichen und die neue Lageranordnung erst nach Prüfung übernehmen",
-      "Stahl-, Holz- und Spundwandprofile aus einer integrierten Profilbibliothek auswählen",
-      "Profile nach Kategorie, Familie, Güte, Suchtext und Ausnutzung filtern",
-      "Eigengewicht eines gewählten Profils automatisch als Last berücksichtigen",
-      "Momentennachweise und Stützennachweise nachvollziehbar darstellen",
-      "Nachweise mit Modell, Diagrammen, Profilwerten und Rechenweg als PDF exportieren",
-      "Oberfläche, Rechenwege und Nachweise in sieben Sprachen verwenden",
-      "Projekte speichern, laden und klassische Beamax-Dateien importieren"
+      "Träger mit beliebig vielen Gelenk- und Rollenlagern und Einspannungen an den Trägerenden",
+      "Lager, Lasten und das Trägerende direkt in der Skizze ziehen, mit Einrasten",
+      "Einzellasten, Strecken-, Trapez- und Dreieckslasten nach unten oder oben, Eigengewicht",
+      "Lagerkräfte, Einspannmomente, Querkraft, Moment und Biegelinie mit Extremwerten",
+      "Lösungsweg wie in einer Musterlösung: Gleichgewicht beim Träger auf zwei Lagern und beim Kragarm, Dreimomentengleichung bei Durchlaufträgern",
+      "Erklärmodus mit „Warum?“-Hinweisen zu jedem Schritt",
+      "Herleitung zu jedem Wert im Diagramm (Haken „Herleitung zeigen“): Querkraft nach dem Schnittprinzip, Moment aus den Querkraftflächen, Durchbiegung als Summe der Anteile jeder Last",
+      "Eigene Lösung prüfen: Lagerkräfte, Stütz- und Einspannmomente eintippen und sofort sehen, ob sie stimmen",
+      "Trägernachweis mit Profilliste nach Ausnutzung (IPE, HEA, HEB, HEM, UPE, UPN, Hohlprofile, Holz), Eigengewicht und „Profil übernehmen“",
+      "Stützennachweis auf Knicken in Stahl (Knicklinien, Vergleich mit SZS C4) und Holz",
+      "Vermassung wie im Bauplan, Zeichnen im Massstab, Bild speichern",
+      "Dark Mode, Druck und PDF, Link teilen, Speichern und Öffnen (.bmxj)"
     ],
     "inputs": [
-      "Trägerlänge, Materialwerte, Querschnittswerte und optional manuelle Modellwerte",
-      "Auflagerpositionen und Lagertypen",
-      "Punktlasten, Linienlasten, Trapezlasten und Eigengewicht",
-      "Optimierungsziel für Lagerkraft, Querkraft, Biegemoment oder Verformung",
-      "Profilwahl, Stahlgüte, Holzparameter, Knicklänge und Nachweisoptionen"
+      "Trägerlänge, E, I und A oder ein Profil",
+      "Lagerart und Lage der Lager",
+      "Einzellasten und Streckenlasten mit eigenen Namen",
+      "Profilreihe, Güte oder Holzklasse, Lastbeiwert, Stützenlänge und Eulerfall"
     ],
     "outputs": [
-      "Auflagerreaktionen",
-      "Querkraft-, Momenten- und Verformungsdiagramme",
-      "Interaktive Positionswerte und Flächenzusammenhänge in den Diagrammen",
-      "Vorher-Nachher-Vergleich optimierter Lagerpositionen und massgebender Maximalwerte",
-      "Profil- und Ausnutzungslisten",
-      "Träger- und Stützennachweise",
-      "A4-PDF-Nachweisblätter"
+      "Lagerkräfte und Einspannmomente mit vollständigem Rechenweg",
+      "Querkraft-, Momentenfläche und Biegelinie",
+      "Profilwahl mit Ausnutzung und Nachbarprofilen",
+      "Knickwiderstand mit Rechenweg und Tabellenvergleich"
     ],
     "useCases": [
-      "Trägerideen schnell plausibilisieren",
-      "Zusammenhang zwischen Querkraftfläche und Momentenänderung untersuchen",
-      "Lagerpositionen für unterschiedliche Bemessungsziele untersuchen und verbessern",
-      "Profile für Unterrichts- und Übungsaufgaben vergleichen",
-      "Momenten- und Verformungsverläufe sichtbar machen",
-      "Nachweise nachvollziehbar dokumentieren"
+      "Durchlaufträger und eingespannte Träger nachrechnen",
+      "Die Dreimomentengleichung Schritt für Schritt nachvollziehen",
+      "Übungen und Prüfungsaufgaben der Baustatik kontrollieren",
+      "Träger und Stützen schnell vorbemessen"
     ],
-    "notes": "BeamSmith ist als Lern-, Schul- und Auswahlhilfe gedacht und ersetzt keine fachkundige Prüfung."
+    "notes": "BeamSmith ist eine Lern- und Auswahlhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline."
   },
   "TrigoBro": {
     "tagline": "Dreiecke lösen, fehlende Werte ergänzen und Rechenschritte verstehen.",
