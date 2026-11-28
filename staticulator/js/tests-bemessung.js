@@ -3,8 +3,11 @@ import { solve, internalForces } from './statik.js';
 import { deflection, steelColumn, steelAxis, timberColumn, steelBeam, timberBeam, maxSpan, kcTableRow, steelTension, timberTension, STEEL_GRADES, TIMBER } from './bemessung.js';
 import { PROFILES } from '../data/profiles.js';
 import { GRIDS, TABLE } from '../data/c4.js';
-import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
+import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
 import { termsBox } from './design-terms.js';
+import { renderDesignHtml, defaultDesign } from './design-ui.js';
+import { stepOutline, outlineErrors } from '../shared/steps.js';
+import { EXAMPLES } from './examples.js';
 
 const C4 = { GRIDS, TABLE };
 const profile = (name) => PROFILES.find((p) => p.n === name);
@@ -134,7 +137,70 @@ function tensionTests() {
 }
 
 export function runDesignTests() {
-  return [deflectionTests(), columnTests(), beamDesignTests(), tensionTests(), sketchTests(), ...courseTests()];
+  return [deflectionTests(), columnTests(), beamDesignTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests()];
+}
+
+// Lösungsweg der Bemessung: dieselbe Form wie in BeamSmith Web. Jeder Nachweis (Träger, Stütze, Zugstab in Stahl
+// und Holz) als HTML ohne Browser: Schritte 1 … n lückenlos, jeder auch im Prüfungsmodus mit Inhalt, am Schluss
+// „Nachweis“ mit  … < 1.0 ✓  bzw.  … > 1.0 ✕  passend zum Ergebniskopf.
+function solutionFormTests() {
+  const checks = [];
+  const tables = { profiles: PROFILES, c4: C4 };
+  const lastOf = (model) => {
+    const result = solve({ pivot: 'B', ...model });
+    return { result, forces: result.ok ? internalForces(result) : null };
+  };
+  const example = (title) => EXAMPLES.find((e) => e.title.startsWith(title)).model;
+  const field = example('Übung 5');
+  const cantilevers = example('Lernaufgabe 2, Aufgabe 4');
+  const columns = example('Lernaufgabe 4, Aufgabe 2');
+  const hanger = example('Lernaufgabe 1, Aufgabe 3');
+  // Stützen mit Horizontalkraft: Biegung aus A_x zum Vergleich, Kopf „⚠ Nur Knicken geprüft“
+  const sway = { ...columns, supports: [{ name: 'A', type: 'fest', x: 3, z: -6 }, { name: 'B', type: 'rolle', x: 13, z: -5 }], loads: [...columns.loads, { kind: 'F', dir: 'right', value: 30, x: 0, z: null, name: 'H' }] };
+  const cases = [
+    ['Stahlträger (Biegung, Querkraft, Durchbiegung nicht erfüllt)', field, (d) => {}, 6],
+    ['Stahlträger mit γ_F und Spannweite', field, (d) => { d.beam.gamma = 1.5; d.beam.qSpan = 20; }, 7],
+    ['Stahlträger von Hand (ohne Durchbiegung)', field, (d) => { d.beam.source = 'manual'; d.beam.M = 80; d.beam.V = 40; }, 5],
+    ['Stahlträger zu schwach', field, (d) => { d.beam.profile = 'IPE 200'; }, 6],
+    ['Holzträger', field, (d) => { d.beam.material = 'timber'; }, 8],
+    ['Holzträger mit Auflagerlänge (Querdruck nicht erfüllt)', field, (d) => { d.beam.material = 'timber'; d.beam.lA = 60; d.beam.exposure = 'partial'; }, 8],
+    ['Holzträger mit Kragarmen', cantilevers, (d) => { d.beam.material = 'timber'; d.beam.b = 200; }, 8],
+    ['Stahlstütze aus der Skizze', columns, (d) => { d.tab = 'column'; }, 7],
+    ['Stahlstütze von Hand (HEB 200, 850 kN, 5 m)', columns, (d) => { d.tab = 'column'; d.column.source = 'direct'; d.column.N = 850; d.column.L = 5; d.column.profile = 'HEB 200'; }, 7],
+    ['Stahlstütze zu schwach', columns, (d) => { d.tab = 'column'; d.column.profile = 'HEB 120'; }, 7],
+    ['Stahlstütze mit Horizontalkraft', sway, (d) => { d.tab = 'column'; d.column.support = 'A'; }, 8],
+    ['Holzstütze', columns, (d) => { d.tab = 'column'; d.column.material = 'timber'; }, 7],
+    ['Holzstütze rund, k_c nach Formel, bewittert', columns, (d) => { d.tab = 'column'; d.column.material = 'timber'; d.column.shape = 'round'; d.column.kcTable = false; d.column.exposure = 'partial'; }, 7],
+    ['Holzstütze zu schwach', columns, (d) => { d.tab = 'column'; d.column.material = 'timber'; d.column.b = 100; d.column.h = 100; }, 7],
+    ['Holzstütze mit Horizontalkraft', sway, (d) => { d.tab = 'column'; d.column.support = 'A'; d.column.material = 'timber'; }, 8],
+    ['Zugstab Stahl', hanger, (d) => { d.tab = 'column'; }, 4],
+    ['Zugstab Stahl zu schwach', hanger, (d) => { d.tab = 'column'; d.column.family = 'IPE'; d.column.profile = 'IPE 80'; d.column.gamma = 1.5; }, 4],
+    ['Zugstab Holz', hanger, (d) => { d.tab = 'column'; d.column.material = 'timber'; }, 5],
+  ];
+  for (const [title, model, edit, count] of cases) {
+    const d = defaultDesign();
+    edit(d);
+    const out = renderDesignHtml(d, lastOf(model), { tables });
+    const outline = stepOutline(out.steps);
+    const state = (out.top.match(/class="d-head (good|warn|bad)"/) || [])[1];
+    const good = state ? state !== 'bad' : null;
+    const errors = outlineErrors(outline, good);
+    if (outline.steps.length !== count) errors.push(`${outline.steps.length} statt ${count} Schritte`);
+    if (good === null) errors.push('Ergebniskopf fehlt');
+    else if (!out.top.includes(state === 'good' ? '✓ Nachweis erfüllt' : state === 'bad' ? '✕ Nachweis nicht erfüllt' : '⚠ Nur')) errors.push('Ergebniskopf ohne „✓ Nachweis erfüllt“, „✕ Nachweis nicht erfüllt“ bzw. „⚠ …“');
+    checks.push({ ok: !errors.length, text: `${title}: ${outline.steps.map((s) => `${s.number}. ${s.title}`).join(', ')} – ${outline.proofs.map((p) => `${p.label ? `${p.label} ` : ''}${p.value} ${p.rel} 1.0`).join('; ')}${errors.length ? ` (${errors.join('; ')})` : ''}` });
+  }
+  // Erklärmodus: dieselben Schritte, „Warum?“-Boxen dazu
+  const d = defaultDesign();
+  d.tab = 'column';
+  const plainSteps = stepOutline(renderDesignHtml(d, lastOf(columns), { tables }).steps).steps.map((s) => s.title);
+  const explained = renderDesignHtml(d, lastOf(columns), { tables, explain: true }).steps;
+  const whyCount = (explained.match(/<details class="why">/g) || []).length;
+  checks.push({ ok: JSON.stringify(stepOutline(explained).steps.map((s) => s.title)) === JSON.stringify(plainSteps) && whyCount >= 5, text: `Erklärmodus Stahlstütze: gleiche Schritte, ${whyCount} „Warum?“-Boxen` });
+  // Keine Vergleiche „≤ … ✓“ mit Balken mehr in den Zwischenschritten, keine alten Seitentexte im Untertitel
+  const all = cases.map(([, model, edit]) => { const x = defaultDesign(); edit(x); return renderDesignHtml(x, lastOf(model), { tables }).steps; }).join('');
+  checks.push({ ok: !all.includes('d-check-line') && !all.includes('d-bar') && !all.includes('HBT S. 52</span></h3>') && !/sol-hint">[^<]*HBT 2021/.test(all), text: 'Zwischenschritte ohne Vergleichszeile und Balken, Seitenangaben als Marke statt im Untertitel' });
+  return { title: 'Lösungsweg der Bemessung: Form', source: 'shared/steps.js (stepOutline, outlineErrors), design-ui.js (renderDesignHtml)', checks };
 }
 
 // Musterlösungen aus dem Unterricht (Baustatik, Bauschule): Knicken Stahl (C4/21, C4/06), Knicken Holz (HBT 2021),

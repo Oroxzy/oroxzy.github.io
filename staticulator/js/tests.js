@@ -2,6 +2,7 @@
 import { EXAMPLES } from './examples.js';
 import { solve, internalForces } from './statik.js';
 import { runDesignTests } from './tests-bemessung.js';
+import { tableGroups } from './tests-tables.js';
 import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
 
@@ -166,6 +167,7 @@ export function renderTests(target) {
   for (const group of runDesignTests()) results.push({ example: { title: `Bemessung: ${group.title}`, source: group.source }, checks: group.checks });
   results.push({ example: { title: 'Herleitung am Cursor: Tabellenformeln der Biegelinie', source: 'Einfeldträger, Bautabellen' }, checks: tableDeflectionChecks() });
   results.push({ example: { title: 'Trapez- und Dreieckslasten (Stichproben)', source: 'Sollwerte aus unabhängiger numerischer Integration' }, checks: trapezChecks() });
+  for (const group of tableGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
   let passed = 0;
   let failed = 0;
   const rows = [];

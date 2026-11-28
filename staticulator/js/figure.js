@@ -5,8 +5,8 @@
 // die erste Position aus einer Kandidatenliste, die nichts überdeckt.
 // Ziehbare Elemente tragen data-drag="art:index" (siehe app.js).
 import { axisZAt, isNum } from './statik.js';
-import { label, measure, escapeHtml } from './format.js';
-import { DIM_STYLE, dimSlash, dimLine, extLine } from './dimension.js';
+import { label, measure, escapeHtml } from '../shared/format.js';
+import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
 
 export const COLORS = {
   axis: '#1f2933',

@@ -1,6 +1,6 @@
 // „Eigene Lösung prüfen“: Lagerkräfte und Momente aus der Handrechnung eintragen und mit der Rechnung der App
 // vergleichen. Rückmeldung pro Wert: stimmt, fast (Rundung), Richtung falsch oder daneben (mit Abweichung).
-import { parseNumber, fixed, escapeHtml, htmlName } from './format.js';
+import { parseNumber, fixed, escapeHtml, htmlName } from '../shared/format.js';
 
 const $ = (id) => document.getElementById(id);
 let ctx = null; // { getLast, getDecimals }

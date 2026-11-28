@@ -1,20 +1,10 @@
 // Lösungsweg im Stil der Musterlösungen (ΣH = 0, ΣM = 0 (DP), ΣV = 0, Kontrolle).
-import { fixed, measure, escapeHtml, texName, htmlName, length } from './format.js';
+import { fixed, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
+import { tex, unit, step, why } from '../shared/steps.js';
 
-export function tex(source, display = false) {
-  if (typeof window !== 'undefined' && window.katex) {
-    return window.katex.renderToString(source, {
-      throwOnError: false,
-      displayMode: display,
-      strict: 'ignore',
-      // \htmlData markiert Glieder für den Hover (Last und Hebelarm in der Skizze)
-      trust: (context) => context.command === '\\htmlData',
-    });
-  }
-  return `<code>${escapeHtml(source)}</code>`;
-}
+// Bausteine aus shared/steps.js, hier weitergereicht (andere Module holen sie aus solution.js)
+export { tex, unit, step, why };
 
-const unit = (u) => `\\,\\text{${u}}`;
 const CW_COLOR = '#1d4ed8';
 const CCW_COLOR = '#c2410c';
 const ROTATE_CW = `{\\color{${CW_COLOR}}\\curvearrowright}`;
@@ -46,10 +36,6 @@ function resultLine(name, value, decimals, positiveDir, negativeDir, unitText = 
   return `${texName(name)} = ${n(value, decimals)}${unit(unitText)}\\ \\Rightarrow\\ \\underline{\\underline{${n(magnitude, decimals)}${unit(unitText)}\\ ${arrowTex[dir]}}}`;
 }
 
-export function step(number, title, hint, bodyHtml) {
-  return `<section class="sol-step"><h3><span class="sol-num">${number}</span>${title}${hint ? `<span class="sol-hint">${hint}</span>` : ''}</h3>${bodyHtml}</section>`;
-}
-
 // Resultierende einer Streckenlast als Produkt: Rechteck (q · l), Dreieck einer Trapezlast (½ · Δq · l)
 function qProduct(term, decimals) {
   return term.half
@@ -71,11 +57,6 @@ function forceBody(term, decimals) {
 const mark = (key, body) => `\\htmlData{term=${key}}{${body}}`;
 
 // ---------- Erklärmodus: „Warum?“-Boxen mit den Werten der Aufgabe ----------
-
-export function why(summary, paragraphs) {
-  return `<details class="why"><summary><span class="why-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z"/><rect x="9" y="19.2" width="6" height="1.6" rx="0.8"/><rect x="10" y="21.6" width="4" height="1.4" rx="0.7"/></svg></span><span>${summary}</span></summary>`
-    + `${paragraphs.filter(Boolean).map((p) => `<p>${p}</p>`).join('')}</details>`;
-}
 
 function explainH(result, decimals) {
   const h = result.steps.h;
