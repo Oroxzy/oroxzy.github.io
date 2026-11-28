@@ -5,6 +5,7 @@ import { EXAMPLES } from './examples.js';
 import { solve, internalForces } from './statik.js';
 import { runDesignTests } from './tests-bemessung.js';
 import { runCoreTests } from './tests-core.js';
+import { tableGroups } from './tests-tables.js';
 import { crossCheck, stiffnessSolve } from './tests-crosscheck.js';
 import { cutForces, shearAreas, deflectionParts, tableDeflection } from './cursor-derive.js';
 import { buildBeamLine } from './beam-line.js';
@@ -259,6 +260,7 @@ export function allTestGroups() {
   groups.push({ title: 'Sonderfälle aus der Prüfrunde', source: 'Vorzeichenwechsel wie der Desktop-Kern, Lösungsweg, Desktop-Datei', checks: specialChecks() });
   groups.push({ title: 'Trapez- und Dreieckslasten (Stichproben)', source: 'Sollwerte aus unabhängiger numerischer Integration (StatiCulator)', checks: trapezChecks() });
   for (const group of runDesignTests()) groups.push({ title: `Bemessung: ${group.title}`, source: group.source || '', checks: group.checks });
+  groups.push(...tableGroups());
   return groups;
 }
 

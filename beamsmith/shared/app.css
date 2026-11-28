@@ -21,6 +21,9 @@ html, body {
   color: var(--text);
   font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
+/* Umbruchpunkte (schmale Fenster) sind Container-Abfragen auf body statt @media: Mit dem Schrift-Zoom
+   (shared/ui-prefs.js, CSS zoom auf <html>) wird body schmaler, @media merkt das nicht. */
+body { container: app / inline-size; }
 
 button, input, select { font: inherit; color: inherit; }
 
@@ -143,9 +146,11 @@ label.cell input { width: 100%; min-width: 46px; text-align: right; }
 .chip span:not(.chip-name) { color: var(--muted); font-size: 12px; }
 .chip strong { color: var(--green); font-size: 14px; }
 
-/* Lösungsweg als Übersicht (js/step-list.js): pro Schritt eine Zeile mit Titel links und Ergebnis rechts,
-   die Rechnung klappt per Klick darunter auf. Ruhig gehalten: schwarze Titel, graue Nummern und Linien. */
-.sol-step { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); align-items: center; column-gap: 16px; border-top: 1px solid var(--line); }
+/* Lösungsweg als Übersicht (shared/step-list.js): pro Schritt eine Zeile, Titel links in einer Spalte von
+   höchstens 300 px (bei schmaler Karte 40 %), das Ergebnis linksbündig direkt daneben – auch bei breiten Fenstern bleibt so alles
+   beieinander (wie die Wertspalte in den Musterlösungen). Die Rechnung klappt per Klick darunter auf und ist
+   höchstens 900 px breit. Ruhig gehalten: schwarze Titel, graue Nummern und Linien. */
+.sol-step { display: grid; grid-template-columns: minmax(0, min(300px, 40%)) minmax(0, 1fr); align-items: center; column-gap: 24px; border-top: 1px solid var(--line); }
 .sol-step:last-of-type { border-bottom: 1px solid var(--line); }
 .sol-step h3 { position: relative; margin: 0; padding: 11px 0 11px 54px; color: var(--text); font-size: 14.5px; font-weight: 600; line-height: 1.3; }
 .sol-step.sol-acc:not(.sol-flat) h3 { cursor: pointer; user-select: none; }
@@ -160,16 +165,18 @@ label.cell input { width: 100%; min-width: 46px; text-align: right; }
 .sol-hint { display: block; margin-top: 1px; color: var(--muted); font-weight: 400; font-size: 12px; }
 .sol-step.sol-acc:not(.is-open) .sol-hint { display: none; }
 /* immer sichtbar: das Ergebnis des Schritts */
-.sol-key { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; padding: 6px 2px 6px 0; }
+.sol-key { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; padding: 6px 2px 6px 0; }
 /* KaTeX ragt mit einem Hilfselement 2 px über den Rand: Scrollbalken ausblenden (Wischen geht weiter) */
 .sol-key > * { max-width: 100%; margin: 0; padding: 3px 4px 3px 0; scrollbar-width: none; }
 .sol-key > *::-webkit-scrollbar { display: none; }
-.sol-key .d-check-line { justify-content: flex-end; gap: 2px 10px; }
+.sol-key .d-check-line { justify-content: flex-start; gap: 2px 10px; }
 .sol-key .sol-eq { color: var(--text); }
 /* aufklappbar: die Rechnung, mit grauer Linie links */
-.sol-body { display: none; grid-column: 1 / -1; min-width: 0; margin: 0 0 14px 54px; padding: 4px 0 4px 16px; border-left: 2px solid #cbd5e1; }
+.sol-body { display: none; grid-column: 1 / -1; min-width: 0; max-width: 900px; margin: 0 0 14px 54px; padding: 4px 0 4px 16px; border-left: 2px solid #cbd5e1; }
 .sol-step.is-open > .sol-body { display: block; }
 .sol-step.is-open .sol-key-clone { display: none; }
+/* Ergebnisse in der Rechnung: nur im Prüfungsmodus sichtbar (sonst stehen sie in der Ergebnisspalte) */
+html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 .sol-eq, .sol-res { overflow-x: auto; overflow-y: hidden; padding: 3px 0; font-size: 15px; }
 .sol-res { color: var(--green); font-size: 15.5px; }
 .sol-res .katex .underline-line { border-bottom-color: transparent; }
@@ -177,13 +184,18 @@ label.cell input { width: 100%; min-width: 46px; text-align: right; }
 .sol-list { margin: 2px 0 4px; padding-left: 18px; }
 .sol-details { margin: 6px 0 2px; overflow-x: auto; }
 @media screen { html[data-theme="dark"] .sol-body { border-left-color: #3b4656; } }
-@media (max-width: 640px) {
+/* Schritt „Nachweis“: die Zeilen unter dem Titel über die ganze Breite (wie die Schlusszeile auf dem Blatt;
+   neben dem Titel würden lange Zeilen bei mittlerer Fensterbreite abgeschnitten) */
+.sol-step:has(.sol-proof) { grid-template-columns: minmax(0, 1fr); }
+.sol-step:has(.sol-proof) > h3 { padding-bottom: 2px; }
+.sol-step:has(.sol-proof) > .sol-key { padding: 0 0 10px 54px; }
+@container app (max-width: 640px) {
   /* schmal: Ergebnis unter dem Titel */
   .sol-step { grid-template-columns: minmax(0, 1fr); }
   .sol-step h3 { padding: 10px 0 2px 46px; }
   .sol-chev { left: 0; top: 12px; }
   .sol-num { left: 18px; top: 10px; }
-  .sol-key { align-items: flex-start; padding: 0 0 8px 46px; }
+  .sol-key, .sol-step:has(.sol-proof) > .sol-key { align-items: flex-start; padding: 0 0 8px 46px; }
   .sol-key .d-check-line { justify-content: flex-start; }
   .sol-body { margin-left: 4px; padding-left: 10px; }
 }
@@ -219,7 +231,7 @@ label.cell input { width: 100%; min-width: 46px; text-align: right; }
   z-index: 20;
 }
 
-@media (max-width: 980px) {
+@container app (max-width: 980px) {
   .layout { grid-template-columns: minmax(0, 1fr); padding: 12px; }
   .inputs { position: static; max-height: none; overflow: visible; }
   .topbar { position: static; padding: 10px 12px; }
@@ -664,7 +676,7 @@ table.grid tr[data-index] td button { cursor: pointer; }
   html[data-theme="dark"] .figure-box [fill="#64748b"] { fill: #a3b0c2; }
 }
 /* Touch: grössere Ziele auf Tablet und Handy */
-@media (max-width: 980px) {
+@container app (max-width: 980px) {
   button, select, input[type="text"], .d-seg button, .d-tabs button { min-height: 40px; }
   button.icon { min-width: 40px; min-height: 40px; }
   input[type="checkbox"], input[type="radio"] { width: 20px; height: 20px; }
@@ -687,7 +699,7 @@ table.grid tr[data-index] td button { cursor: pointer; }
   html[data-theme="dark"] .d-head.warn { background: #2a2410; border-color: #6b5420; }
   html[data-theme="dark"] .d-head.warn .d-verdict, html[data-theme="dark"] .d-caution { color: #fbbf24; }
 }
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .d-head-eta { margin-left: 0; }
 }
 
@@ -714,7 +726,7 @@ table.grid tr[data-index] td button { cursor: pointer; }
 .sec-buckle-text { fill: #dc2626; font-weight: 700; }
 .sec-buckle-arrow { fill: none; stroke: #dc2626; stroke-width: 1.6; stroke-linecap: butt; }
 .sec-buckle-head { fill: #dc2626; }
-@media (max-width: 640px) { .d-sec { flex-basis: 100%; } }
+@container app (max-width: 640px) { .d-sec { flex-basis: 100%; } }
 @media screen {
   html[data-theme="dark"] .sec-steel { fill: #475569; stroke: #cbd5e1; }
   html[data-theme="dark"] .sec-wood { fill: #5c4326; stroke: #d6a35c; }
@@ -739,7 +751,7 @@ table.grid tr[data-index] td button { cursor: pointer; }
 .d-terms dl > div { display: contents; }
 .d-terms dt { color: #1e3a8a; font-weight: 700; white-space: nowrap; }
 .d-terms dd { margin: 0; line-height: 1.45; }
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .d-terms { margin-left: 0; }
   .d-terms dl { grid-template-columns: 1fr; gap: 0; }
   .d-terms dd { margin-bottom: 4px; }
@@ -766,6 +778,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .view-menu > summary::after { content: "▾"; color: var(--muted); font-size: 11px; }
 .view-menu[open] > summary { border-color: var(--accent); }
 .view-menu-panel { position: absolute; top: calc(100% + 5px); left: 0; z-index: 30; display: grid; gap: 8px; min-width: 230px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16); }
+.view-menu-panel.to-left { left: auto; right: 0; }
 .view-menu-panel label { justify-content: space-between; }
 .view-menu-panel label.check { justify-content: flex-start; }
 .figure-tools .selection-hint { margin-left: auto; }
@@ -787,7 +800,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 @media print { .figure-peek { display: none !important; } }
 
 /* Handy: Eingabetabellen passen in die Breite (Richtungsfeld nicht zusammendrücken, kleinere Lösch-Knöpfe) */
-@media (max-width: 480px) {
+@container app (max-width: 480px) {
   table.grid td { padding: 3px 1px; }
   table.grid td.dir { width: 46px; min-width: 46px; }
   table.grid td.dir select { min-width: 44px; }
@@ -803,7 +816,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
   .name-input[type="text"] { width: 42px; }
 }
 /* Menü „Ansicht“ auf schmalen Bildschirmen: an der Werkzeugleiste ausgerichtet, nicht am Knopf (sonst ragt es rechts hinaus) */
-@media (max-width: 640px) {
+@container app (max-width: 640px) {
   .figure-tools { position: relative; }
   .view-menu { position: static; }
   .view-menu-panel { left: 0; right: 0; min-width: 0; }
@@ -865,7 +878,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .dp-table { border-collapse: collapse; margin: 2px 0 4px; }
 .dp-table td { padding: 1px 10px 1px 0; vertical-align: baseline; }
 .dp-table td:nth-child(2) { white-space: nowrap; }
-@media (max-width: 520px) { .dp-shape { display: none; } }
+@container app (max-width: 520px) { .dp-shape { display: none; } }
 .dp-shape { min-width: 9em; color: var(--muted); font-size: 12px; }
 /* Biegelinie: Anteil jeder Last als Balken (blau nach unten, orange nach oben) */
 .dp-wtable td { vertical-align: middle; }
@@ -895,7 +908,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .d-top-sec { flex: 0 0 240px; margin: 2px 0 0; padding: 8px 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); text-align: center; }
 .d-top-sec .sec-svg { display: block; width: 100%; max-width: 224px; height: auto; margin: 0 auto; }
 .d-top-sec figcaption { margin-top: 2px; color: var(--text); font-size: 12.8px; font-weight: 600; }
-@media (max-width: 640px) { .d-top-sec { flex: 1 1 100%; } }
+@container app (max-width: 640px) { .d-top-sec { flex: 1 1 100%; } }
 .d-cand-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; margin: 8px 0 6px; color: var(--muted); font-size: 12.5px; }
 .d-cand-tools label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
 .d-cand-scroll { max-height: 290px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
@@ -1004,7 +1017,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .self-check-actions .primary { border-color: var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; }
 .self-check-summary { margin: 8px 0 0; font-weight: 600; }
 .self-check-summary:empty { display: none; }
-@media (max-width: 640px) { .self-check-row { grid-template-columns: 56px 1fr 32px; } .self-check-verdict { grid-column: 1 / -1; } }
+@container app (max-width: 640px) { .self-check-row { grid-template-columns: 56px 1fr 32px; } .self-check-verdict { grid-column: 1 / -1; } }
 @media print { .self-check { display: none !important; } }
 @media screen { html[data-theme="dark"] .self-check-actions .primary { color: #0f141b; } html[data-theme="dark"] .self-check-verdict.near { color: #fbbf24; } }
 
@@ -1023,7 +1036,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
   .sol-step h3 { padding: 8px 0 1px 26px; font-size: 12.5px; }
   .sol-num { left: 0; top: 8px; width: 22px; font-size: 12.5px; }
   .sol-hint { font-size: 10.5px; }
-  .sol-key { align-items: flex-start; padding: 0 0 4px 26px; }
+  .sol-key, .sol-step:has(.sol-proof) > .sol-key { align-items: flex-start; padding: 0 0 4px 26px; }
   .sol-key .d-check-line { justify-content: flex-start; }
   .sol-body { margin: 0 0 8px 26px; padding: 2px 0 2px 10px; }
   .sol-eq, .sol-res { padding: 2px 0; font-size: 12.5px; }
@@ -1049,3 +1062,47 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
   .sol-note-inline { font-size: 10.5px; }
 }
 @media print { #designResult button { display: none !important; } }
+
+/* ---------- Schrift-Zoom (shared/ui-prefs.js): A− 100 % A+ in der Kopfzeile ---------- */
+.zoom-buttons { display: inline-flex; }
+.zoom-buttons button { padding: 4px 9px; font-size: 13px; line-height: 1.45; }
+.zoom-buttons button:first-child { border-radius: 8px 0 0 8px; }
+.zoom-buttons button + button { margin-left: -1px; }
+.zoom-buttons button:last-child { border-radius: 0 8px 8px 0; }
+.zoom-buttons .zoom-value { min-width: 56px; border-radius: 0; font-variant-numeric: tabular-nums; }
+@media print { html { zoom: 1 !important; } .zoom-buttons { display: none !important; } }
+
+/* ---------- Lösungsweg: Übersicht · Prüfung · Erklärt (shared/ui-prefs.js) ---------- */
+.mode-switch button { padding: 4px 12px; }
+@media print { .mode-switch { display: none !important; } }
+/* Prüfungsmodus: nur was man abschreibt – Nummer, Titel, Angaben, Formelzeilen, Ergebnisse, Nachweis,
+   Seitenangaben. Ohne graue Untertitel, Erklärungen, „Warum?“, Begriffe, Balken und Zusatztabellen. Das
+   Ergebnis steht wie auf dem Blatt am Ende der Rechnung. Gilt auch beim Drucken. */
+html[data-sol-mode="exam"] .sol-step { grid-template-columns: minmax(0, 1fr); }
+html[data-sol-mode="exam"] .sol-step h3 { cursor: default; padding-bottom: 2px; }
+html[data-sol-mode="exam"] :is(.sol-chev, .sol-hint, .sol-note:not(.sol-given), .sol-note-inline, .why, .d-terms, .d-bar, .d-eta, .sol-key-clone, .sol-details, .d-sec figcaption) { display: none !important; }
+html[data-sol-mode="exam"] .sol-body { order: 2; display: block; margin: 0 0 0 54px; padding: 0; border-left: none; }
+/* Ergebnisspalte weg: die Ergebnisse stehen an ihrer Stelle in der Rechnung (.sol-in-key) */
+html[data-sol-mode="exam"] .sol-step:not(.sol-flat) > .sol-key { display: none; }
+html[data-sol-mode="exam"] .sol-step.sol-flat > .sol-key { padding: 0 0 10px 54px; }
+html[data-sol-mode="exam"] .sol-note.sol-given { color: var(--text); }
+@container app (max-width: 640px) {
+  html[data-sol-mode="exam"] .sol-body { margin-left: 46px; }
+  html[data-sol-mode="exam"] .sol-step.sol-flat > .sol-key { padding-left: 46px; }
+}
+
+/* ---------- Angaben, Seitenangaben, Nachweis (shared/steps.js) ---------- */
+.sol-given { color: var(--text); }
+/* Seitenangabe wie „HBT; S. 52“ in der Musterlösung: kleine Marke am Ende der Zeile, voller Titel als Tooltip */
+.sol-src { display: inline-block; margin-left: 10px; padding: 0 7px; border: 1px solid var(--line); border-radius: 6px; background: var(--soft); color: var(--muted); font-size: 11.5px; font-weight: 600; line-height: 1.6; white-space: nowrap; vertical-align: middle; cursor: help; }
+:is(.sol-eq, .sol-res).sol-with-src { display: flex; flex-wrap: wrap; align-items: center; row-gap: 2px; }
+:is(.sol-eq, .sol-res).sol-with-src > .sol-src { margin-left: 12px; }
+/* Schlusszeile „N_d / N_K,Rd = 850 / 877 = 0.97 < 1.0 ✓“: grün, nicht erfüllt rot */
+.sol-proof { font-size: 15.5px; }
+.sol-proof.bad { color: var(--red); }
+/* Bezeichnung vor der Formel (Biegung, Querkraft …); auf schmalen Bildschirmen steht die Formel darunter */
+.sol-proof-label { display: inline-block; margin-right: 8px; font-size: 14px; font-weight: 600; }
+@media print {
+  .sol-src { border-color: #9aa5b1; background: none; color: #334155; }
+  .sol-proof { font-size: 12.5px; }
+}

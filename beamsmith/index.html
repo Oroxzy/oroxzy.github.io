@@ -30,43 +30,54 @@
       var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     } catch (e) { /* ohne Speicher: hell */ }
+    // Schriftgrösse und Stufe des Lösungswegs (gemeinsam mit der anderen App, shared/ui-prefs.js)
+    try {
+      var zoom = parseFloat(localStorage.getItem('baustatik-web-zoom'));
+      if (zoom >= 0.9 && zoom <= 1.5 && zoom !== 1) document.documentElement.style.zoom = String(zoom);
+      var mode = localStorage.getItem('baustatik-web-solution-mode');
+      document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
+    } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="css/app.css?v=202611281953">
+<link rel="stylesheet" href="shared/app.css?v=202611282149">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202611281953",
-    "./js/beam-core.js": "./js/beam-core.js?v=202611281953",
-    "./js/beam-line.js": "./js/beam-line.js?v=202611281953",
-    "./js/bemessung.js": "./js/bemessung.js?v=202611281953",
-    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202611281953",
-    "./js/design-terms.js": "./js/design-terms.js?v=202611281953",
-    "./js/design-ui.js": "./js/design-ui.js?v=202611281953",
-    "./js/desktop-file.js": "./js/desktop-file.js?v=202611281953",
-    "./js/diagrams.js": "./js/diagrams.js?v=202611281953",
-    "./js/dimension.js": "./js/dimension.js?v=202611281953",
-    "./js/examples.js": "./js/examples.js?v=202611281953",
-    "./js/export-image.js": "./js/export-image.js?v=202611281953",
-    "./js/figure.js": "./js/figure.js?v=202611281953",
-    "./js/format.js": "./js/format.js?v=202611281953",
-    "./js/section-svg.js": "./js/section-svg.js?v=202611281953",
-    "./js/self-check.js": "./js/self-check.js?v=202611281953",
-    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202611281953",
-    "./js/solution.js": "./js/solution.js?v=202611281953",
-    "./js/statik.js": "./js/statik.js?v=202611281953",
-    "./js/step-list.js": "./js/step-list.js?v=202611281953",
-    "./js/three-moment.js": "./js/three-moment.js?v=202611281953",
-    "./data/c4.js": "./data/c4.js?v=202611281953",
-    "./data/profiles.js": "./data/profiles.js?v=202611281953"
+    "./js/app.js": "./js/app.js?v=202611282149",
+    "./js/beam-core.js": "./js/beam-core.js?v=202611282149",
+    "./js/beam-line.js": "./js/beam-line.js?v=202611282149",
+    "./js/bemessung.js": "./js/bemessung.js?v=202611282149",
+    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202611282149",
+    "./js/design-terms.js": "./js/design-terms.js?v=202611282149",
+    "./js/design-ui.js": "./js/design-ui.js?v=202611282149",
+    "./js/desktop-file.js": "./js/desktop-file.js?v=202611282149",
+    "./js/examples.js": "./js/examples.js?v=202611282149",
+    "./js/figure.js": "./js/figure.js?v=202611282149",
+    "./js/self-check.js": "./js/self-check.js?v=202611282149",
+    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202611282149",
+    "./js/solution.js": "./js/solution.js?v=202611282149",
+    "./js/statik.js": "./js/statik.js?v=202611282149",
+    "./js/three-moment.js": "./js/three-moment.js?v=202611282149",
+    "./shared/diagrams.js": "./shared/diagrams.js?v=202611282149",
+    "./shared/dimension.js": "./shared/dimension.js?v=202611282149",
+    "./shared/export-image.js": "./shared/export-image.js?v=202611282149",
+    "./shared/format.js": "./shared/format.js?v=202611282149",
+    "./shared/section-svg.js": "./shared/section-svg.js?v=202611282149",
+    "./shared/sources.js": "./shared/sources.js?v=202611282149",
+    "./shared/span.js": "./shared/span.js?v=202611282149",
+    "./shared/step-list.js": "./shared/step-list.js?v=202611282149",
+    "./shared/steps.js": "./shared/steps.js?v=202611282149",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611282149",
+    "./data/c4.js": "./data/c4.js?v=202611282149",
+    "./data/profiles.js": "./data/profiles.js?v=202611282149"
   }
 }
 </script>
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202611281953"></script>
+<script type="module" src="js/app.js?v=202611282149"></script>
 </head>
 <body>
 <header class="topbar">
@@ -87,6 +98,7 @@
     <button type="button" id="openButton">Öffnen</button>
     <input type="file" id="fileInput" accept=".bmxj,.json,application/json" hidden>
     <button type="button" id="printButton">Drucken / PDF</button>
+    <span id="zoomControl"></span>
     <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel">◐ Auto</button>
   </nav>
 </header>
@@ -239,7 +251,7 @@
     </section>
     <section class="card">
       <div class="card-head"><h2>Lösungsweg</h2>
-        <div class="card-tools"><button type="button" class="small" id="stepsToggle" hidden>Alle aufklappen</button><label class="explain-toggle" title="Zu jedem Schritt erklären, warum er so gemacht wird"><input type="checkbox" id="explainCheck"> Schritt für Schritt erklären</label></div>
+        <div class="card-tools"><div id="solMode"></div></div>
       </div>
       <details id="selfCheck" class="self-check" hidden>
         <summary>Eigene Lösung prüfen</summary>

@@ -2,7 +2,7 @@
 // Gleicher Stil wie der Träger auf zwei Lagern (solution.js): Schritte mit Gleichung, doppelt unterstrichenem
 // Ergebnis und im Erklärmodus „Warum?“-Boxen mit den Werten der Aufgabe.
 import { tex, step, why, unit, n, joinSigned, resultLine, forceBody, qLabel, CW_COLOR, CCW_COLOR } from './solution.js';
-import { fixed, measure, escapeHtml, texName, htmlName, length } from './format.js';
+import { fixed, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
 
 const turn = (sign, body) => `{\\color{${sign > 0 ? CW_COLOR : CCW_COLOR}}${sign > 0 ? '\\curvearrowright' : '\\curvearrowleft'}\\, ${body}}`;
 const momentArrow = (value) => (value > 0 ? `{\\color{${CW_COLOR}}\\circlearrowright}` : `{\\color{${CCW_COLOR}}\\circlearrowleft}`);

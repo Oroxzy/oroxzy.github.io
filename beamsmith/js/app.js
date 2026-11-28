@@ -2,15 +2,17 @@
 import { solve, internalForces, resolveModel, axisZAt, SUPPORT_TYPES, SUPPORT_TEXT, DEFAULT_BEAM, indeterminacy } from './statik.js';
 import { fromDesktopFile, toDesktopFile, isDesktopFile } from './desktop-file.js';
 import { renderFigure, arrowHeadPath } from './figure.js';
-import { DIM_STYLE, dimSlash, dimLine } from './dimension.js';
-import { renderDiagrams, renderDeflection } from './diagrams.js';
+import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
+import { renderDiagrams, renderDeflection } from '../shared/diagrams.js';
 import { buildBeamLine, lineDeflectionAt, lineMarks } from './beam-line.js';
 import { renderSolution, renderMessages } from './solution.js';
 import { EXAMPLES, exampleById, emptyModel } from './examples.js';
-import { parseNumber, plain, escapeHtml, label, fixed, htmlName, length } from './format.js';
+import { parseNumber, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
 import { initDesign, updateDesign, renderDesignForm, sanitizeDesign } from './design-ui.js';
-import { enhanceSteps, anyClosed, setAllSteps, resetSteps } from './step-list.js';
-import { exportImage } from './export-image.js';
+import { enhanceSteps, resetSteps } from '../shared/step-list.js';
+import { initZoom, initModeSwitch } from '../shared/ui-prefs.js';
+import { fitToSpan, restoreFrom } from '../shared/span.js';
+import { exportImage } from '../shared/export-image.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { shearDerivation, momentDerivation, shearAreas, deflectionDerivation } from './cursor-derive.js';
 
@@ -361,7 +363,97 @@ function setHtml(element, html) {
   element.innerHTML = html;
 }
 
+// ---------- Lager und Lasten nur auf dem Träger (shared/span.js) ----------
+// Was ausserhalb der Trägerachse läge, rückt aufs Trägerende (Streckenlasten werden abgeschnitten). Beim
+// Ziehen eines Achsknotens und beim Tippen der Länge bzw. eines Achspunkts zählt der Stand vor der Änderung
+// (drag.snapshot bzw. spanBase): Wird der Träger wieder länger, liegt alles wieder an seinem alten Platz.
+const SPAN_FIELDS = '#beamTable input[data-field="L"], #axisTable input[data-field="x"]';
+const POSITION_FIELDS = '#supportTable input[data-field="x"], #loadTable input[data-field="x"], #loadTable input[data-field="x1"], #loadTable input[data-field="x2"]';
+// Stand beim Fokus auf ein Lagefeld: { model, base, kind, index, field }. kind null = Länge bzw. Achspunkt
+// (alles darf zurückkommen), sonst Lager oder Last, deren getipptes Feld als einziges vom Stand abweicht.
+let spanBase = null;
+let nudgeSeries = null; // Pfeiltasten am Trägerende bzw. an Achspunkten (siehe nudgeSelection)
+
+function spanTarget(element) {
+  if (!element || !element.matches) return null;
+  if (element.matches(SPAN_FIELDS)) return { kind: null };
+  if (!element.matches(POSITION_FIELDS)) return null;
+  const row = element.closest('tr[data-index]');
+  if (!row) return null;
+  return { kind: element.closest('#supportTable') ? 'support' : 'load', index: Number(row.dataset.index), field: element.dataset.field };
+}
+
+function startSpanEdit(element) {
+  const target = spanTarget(element);
+  spanBase = target ? { model: state.model, base: clone(state.model), ...target } : null;
+}
+
+// field: das Eingabefeld, das gerade getippt wird (beim change das verlassene Feld; sonst das aktive)
+function keepOnBeam(field = document.activeElement) {
+  const range = axisXRange();
+  let base = null;
+  let keep;
+  if (drag && (drag.kind === 'P' || drag.kind === 'Am')) {
+    base = drag.snapshot;
+    // was am gezogenen Knoten hängt, wandert mit (moveAttached) und wird nicht zurückgesetzt
+    const attached = drag.attached;
+    keep = (kind, index, end) => {
+      if (!attached) return false;
+      if (kind === 'support') return attached.supports.some((x) => x.i === index);
+      if (!attached.loads.some((x) => x.i === index)) return false;
+      const b = base.loads[index];
+      return end === 'x' || end === 'z' || (b && attached.hit(b[end]));
+    };
+  } else if (!drag && spanBase && spanBase.model === state.model
+    && spanBase.base.supports.length === state.model.supports.length && spanBase.base.loads.length === state.model.loads.length) {
+    // nur solange genau dieses Feld aktiv ist (die Tabelle kann neu gezeichnet worden sein)
+    const active = spanTarget(field);
+    if (active && active.kind === spanBase.kind && active.index === spanBase.index && active.field === spanBase.field) {
+      base = spanBase.base;
+      if (spanBase.kind) {
+        const sb = spanBase;
+        keep = (kind, index, end) => kind === sb.kind && index === sb.index && end === sb.field;
+      }
+    }
+  } else if (!drag && nudgeSeries && nudgeSeries.model === state.model && nudgeSeries.after === JSON.stringify(state.model)) {
+    return []; // schon beim Tastendruck begrenzt
+  }
+  if (base) restoreFrom(state.model, base, keep);
+  return fitToSpan(state.model, range.min, range.max, base);
+}
+
+function spanMessage(moved) {
+  const auto = autoLabels();
+  const names = moved.map((m) => (m.kind === 'support'
+    ? `Lager ${state.model.supports[m.index].name}`
+    : (state.model.loads[m.index].name || '').trim() || auto[m.index]));
+  return `Nur auf dem Träger möglich – ans Trägerende gesetzt: ${names.join(', ')}.`;
+}
+
+// Tabellen neu zeichnen, wenn Lage oder Werte nicht mehr zum Eingetippten passen; Fokus bleibt im Feld
+function refreshPositionTables() {
+  const active = document.activeElement;
+  const row = active && active.closest && active.closest('tr[data-index]');
+  const table = row && row.closest('table');
+  const keep = row && table ? { table: table.id, index: row.dataset.index, field: active.dataset.field, action: active.dataset.action } : null;
+  renderSupportTable();
+  renderLoadTable();
+  if (keep && (keep.field || keep.action)) {
+    const inner = keep.field ? `[data-field="${keep.field}"]` : `[data-action="${keep.action}"]`;
+    const again = document.querySelector(`#${keep.table} tr[data-index="${keep.index}"] ${inner}`);
+    if (again && again !== active) again.focus();
+  }
+}
+
 function update() {
+  const moved = keepOnBeam();
+  state.spanMoved = moved;
+  // Hinweis nur, wenn gerade niemand tippt oder zieht (sonst beim Loslassen bzw. Verlassen des Feldes)
+  const typing = document.activeElement && document.activeElement.matches && document.activeElement.matches('.inputs input');
+  if (moved.length && !drag && !typing && !spanBase) {
+    refreshPositionTables();
+    toast(spanMessage(moved), 5000);
+  }
   const model = state.model;
   const result = solve(model);
   const resolved = result.resolved || resolveModel(model);
@@ -382,7 +474,7 @@ function update() {
   setHtml($('solution'), renderSolution(result, forces, state.decimals, { explain: state.view.explain }));
   $('solution').querySelectorAll('details > summary').forEach((s) => { if (openSections.includes(s.textContent)) s.parentElement.open = true; });
   // Übersicht: pro Schritt Titel und Ergebnis, die Rechnung zum Aufklappen
-  enhanceSteps($('solution'), { explain: state.view.explain, changed: updateStepsToggle });
+  enhanceSteps($('solution'), { explain: state.view.explain });
   setHtml($('messages'), renderMessages(result));
   const example = exampleById(state.exampleId);
   const title = (model.title || '').trim();
@@ -396,14 +488,6 @@ function update() {
   updateSelfCheck();
   storeModel();
   recordHistory();
-}
-
-// Knopf „Alle aufklappen / Alle zuklappen“ im Kopf des Lösungswegs
-function updateStepsToggle() {
-  const button = $('stepsToggle');
-  if (!button) return;
-  button.hidden = !document.querySelector('section.sol-step.sol-acc:not(.sol-flat)');
-  button.textContent = anyClosed() ? 'Alle aufklappen' : 'Alle zuklappen';
 }
 
 // ---------- Rückgängig / Wiederholen ----------
@@ -862,8 +946,9 @@ function revealRow(ref) {
   if (!row || !box || box.scrollHeight <= box.clientHeight + 1) return;
   const rowBox = row.getBoundingClientRect();
   const view = box.getBoundingClientRect();
-  if (rowBox.top < view.top) box.scrollTop -= view.top - rowBox.top + 10;
-  else if (rowBox.bottom > view.bottom) box.scrollTop += rowBox.bottom - view.bottom + 10;
+  const z = pageZoom();
+  if (rowBox.top < view.top) box.scrollTop -= (view.top - rowBox.top + 10) / z;
+  else if (rowBox.bottom > view.bottom) box.scrollTop += (rowBox.bottom - view.bottom + 10) / z;
 }
 
 function figurePointerDown(event) {
@@ -986,6 +1071,8 @@ function captureGhost(refs) {
 
 function startDrag(event, key) {
   if (!key || event.button !== 0 || !state.layout) return;
+  // Ziehen in der Skizze beendet das Tippen der Länge (das Feld behält beim Ziehen den Fokus)
+  spanBase = null;
   const [kind, indexText, extraText] = key.split(':');
   const index = Number(indexText);
   const svg = $('figure').querySelector('svg');
@@ -1277,11 +1364,14 @@ function endDrag(event) {
   if (!drag || (event && event.pointerId !== drag.pointerId)) return;
   removeGhost();
   const moved = drag.moved;
+  // die letzte Bewegung ist evtl. noch nicht gerechnet (nächstes Bild): jetzt mit dem Stand vor dem Ziehen
+  if (moved && (drag.kind === 'P' || drag.kind === 'Am')) state.spanMoved = keepOnBeam();
   drag = null;
   state.guide = null;
   state.dragInfo = '';
   const svg = $('figure').querySelector('svg');
   if (svg) svg.classList.remove('dragging');
+  if (moved && state.spanMoved && state.spanMoved.length) toast(spanMessage(state.spanMoved), 5000);
   if (moved) {
     $('exampleSelect').value = '';
     if (sortSupports()) renderPivotSelect();
@@ -1293,10 +1383,31 @@ function endDrag(event) {
 }
 
 // Pfeiltasten: gewählte Elemente um (dx, dz) verschieben; Achsknoten nehmen ihre Lager und Lasten mit.
+// Pfeiltasten am Trägerende bzw. an Achspunkten: eine Serie von Schritten rechnet wie das Ziehen vom Stand
+// davor aus, damit abgeschnittene Lasten beim Zurückgehen wieder ganz sind. Jede andere Änderung beginnt eine
+// neue Serie.
 function nudgeSelection(dx, dz) {
+  const axisMove = state.selection.some((ref) => ref.startsWith('P:') || ref.startsWith('A:'));
+  if (!axisMove) {
+    nudgeSeries = null;
+    nudgeApply(dx, dz);
+    return;
+  }
+  const key = state.selection.join(',');
+  const same = nudgeSeries && nudgeSeries.model === state.model && nudgeSeries.key === key && nudgeSeries.after === JSON.stringify(state.model);
+  if (!same) nudgeSeries = { model: state.model, key, base: clone(state.model), dx: 0, dz: 0, after: null };
+  nudgeSeries.dx = roundMm(nudgeSeries.dx + dx);
+  nudgeSeries.dz = roundMm(nudgeSeries.dz + (dz || 0));
+  const base = nudgeSeries.base;
+  base.axis.forEach((p, i) => { if (state.model.axis[i]) Object.assign(state.model.axis[i], { x: p.x, z: p.z }); });
+  restoreFrom(state.model, base);
+  nudgeApply(nudgeSeries.dx, nudgeSeries.dz, base);
+}
+
+function nudgeApply(dx, dz, base = null) {
   // BeamSmith: gerader Träger, nur waagrecht verschieben
   dz = 0;
-  if (!dx) return;
+  if (!dx && !base) return;
   const svg = $('figure').querySelector('svg');
   const moveZ = (item) => {
     if (!dz) return;
@@ -1340,9 +1451,19 @@ function nudgeSelection(dx, dz) {
       if (ends.length === 2) moveNodes(ends, true);
     }
   }
+  // Serie (Pfeiltasten am Trägerende): gleich begrenzen, mit dem Stand vor der Serie
+  if (base) {
+    const range = axisXRange();
+    fitToSpan(state.model, range.min, range.max, base);
+  }
   state.exampleId = '';
   $('exampleSelect').value = '';
-  if (sortSupports()) renderPivotSelect();
+  // neue Reihenfolge der Lager: die Serie passt nicht mehr zum Stand davor
+  if (sortSupports()) {
+    renderPivotSelect();
+    nudgeSeries = null;
+  }
+  if (nudgeSeries) nudgeSeries.after = JSON.stringify(state.model);
   renderBeamTable();
   renderSupportTable();
   renderLoadTable();
@@ -1383,8 +1504,9 @@ function openDimEditor(textElement) {
   input.className = 'dim-editor';
   input.setAttribute('aria-label', 'Mass in m');
   input.value = plain(roundMm(Math.abs(info.vb - info.va)));
-  input.style.left = `${box.left + box.width / 2 + window.scrollX}px`;
-  input.style.top = `${box.top + box.height / 2 + window.scrollY}px`;
+  const z = pageZoom();
+  input.style.left = `${(box.left + box.width / 2 + window.scrollX) / z}px`;
+  input.style.top = `${(box.top + box.height / 2 + window.scrollY) / z}px`;
   document.body.appendChild(input);
   dimEditor = { input, info };
   input.addEventListener('keydown', (event) => {
@@ -2354,7 +2476,11 @@ function showFigurePeek(event) {
   // Gegenüber dem Mauszeiger, damit das Fenster die Formel nicht verdeckt
   const atTop = peekPointerY > window.innerHeight / 2;
   peek.classList.toggle('at-top', atTop);
-  peek.style.top = atTop ? `${top + 10}px` : '';
+  // mit Schrift-Zoom gleich gross wie bei 100 % (sonst verdeckt es Zeiger und Formel)
+  const z = pageZoom();
+  peek.style.top = atTop ? `${(top + 10) / z}px` : '';
+  peek.style.width = z === 1 ? '' : `${Math.min(760, window.innerWidth - 28) / z}px`;
+  copy.style.maxHeight = z === 1 ? '' : `${(window.innerHeight * 0.42) / z}px`;
   peek.replaceChildren(copy);
   peek.hidden = false;
 }
@@ -2395,21 +2521,26 @@ function drawSelectionLever() {
 }
 
 // Tooltip neben dem Zeiger, immer mit 8 px Abstand im Bild (rechts und unten; sonst über dem Zeiger)
+// Schrift-Zoom (CSS zoom auf <html>, shared/ui-prefs.js): Mauszeiger, getBoundingClientRect und Fenstergrösse
+// sind Bildschirm-Pixel, style.left/top und offsetWidth dagegen Pixel der gezoomten Seite – mit z umrechnen
+const pageZoom = () => document.documentElement.currentCSSZoom || 1;
+
 function positionTip(event) {
   const tip = $('termTip');
   if (tip.hidden) return;
+  const z = pageZoom();
   const viewW = document.documentElement.clientWidth;
   const viewH = document.documentElement.clientHeight;
   // zuerst links ansetzen, damit die Breite nach dem Umbruch gemessen wird
   tip.style.left = '8px';
   tip.style.top = '0px';
-  const w = tip.offsetWidth;
-  const h = tip.offsetHeight;
+  const w = tip.offsetWidth * z;
+  const h = tip.offsetHeight * z;
   const left = Math.max(8, Math.min(viewW - w - 8, event.clientX + 14));
   let top = event.clientY + 18;
   if (top + h > viewH - 8) top = Math.max(8, event.clientY - h - 12);
-  tip.style.left = `${left}px`;
-  tip.style.top = `${top}px`;
+  tip.style.left = `${left / z}px`;
+  tip.style.top = `${top / z}px`;
 }
 
 // ---------- Mauszeiger in der V- und M-Fläche ----------
@@ -2782,6 +2913,7 @@ function deriveSketchAt(x, side) {
 // die M-Fläche, bei V die V-Fläche – davon nur der Teil links vom Cursor samt Plakette und Tangente, und nie
 // den Zeiger selbst. Mehrere Lagen werden bewertet (verdeckte Fläche), bei Gleichstand gilt die Reihenfolge.
 function placeDerivePanel(panel, kind, event) {
+  const z = pageZoom();
   const vw = document.documentElement.clientWidth;
   const vh = window.innerHeight;
   const topbar = document.querySelector('.topbar');
@@ -2795,8 +2927,8 @@ function placeDerivePanel(panel, kind, event) {
   const keepTop = rects.length ? Math.min(...rects.map((r) => r.top)) : cy;
   const keepBottom = rects.length ? Math.max(...rects.map((r) => r.bottom)) : cy;
   const bestPlace = () => {
-    const w = panel.offsetWidth;
-    const h = panel.offsetHeight;
+    const w = panel.offsetWidth * z;
+    const h = panel.offsetHeight * z;
     const nearX = cx - w / 2;
     const candidates = [
       [nearX, keepBottom + 8], // unter den Flächen
@@ -2829,8 +2961,8 @@ function placeDerivePanel(panel, kind, event) {
     if (compact.cost < best.cost) best = compact;
     else panel.classList.remove('compact');
   }
-  panel.style.left = `${Math.round(best.box.x)}px`;
-  panel.style.top = `${Math.round(best.box.y)}px`;
+  panel.style.left = `${Math.round(best.box.x / z)}px`;
+  panel.style.top = `${Math.round(best.box.y / z)}px`;
 }
 
 function hideDerivePanel() {
@@ -3019,6 +3151,24 @@ function init() {
       scheduleUpdate();
     },
   });
+  // vor dem ersten Zeichnen, damit die Schritte gleich richtig offen oder zu sind.
+  // Lösungsweg: Übersicht (zu) · Prüfung (offen, ohne Erklärungen) · Erklärt (offen, mit „Warum?“-Boxen).
+  // Gilt für beide Apps (gemeinsamer Speicher); ein altes „Schritt für Schritt erklären“ wird übernommen.
+  const solMode = initModeSwitch($('solMode'), (mode) => {
+    state.view.explain = mode === 'explain';
+    storeModel();
+    scheduleUpdate();
+  }, state.view.explain ? 'explain' : 'overview');
+  state.view.explain = solMode === 'explain';
+  // Schriftgrösse (A− 100 % A+): Skizze und Diagramme neu zeichnen, weil sich die Breite ändert
+  initZoom($('zoomControl'), () => scheduleUpdate());
+  // Menü „Ansicht“: ragt es rechts hinaus (mittlere Fensterbreite, Schrift-Zoom), nach links aufklappen
+  document.querySelectorAll('.view-menu').forEach((menu) => menu.addEventListener('toggle', () => {
+    const panel = menu.querySelector('.view-menu-panel');
+    if (!menu.open || !panel) return;
+    panel.classList.remove('to-left');
+    if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
+  }));
   update();
   // KaTeX wird als normales Skript geladen; falls es noch fehlt, nach dem Laden neu setzen.
   if (!window.katex) window.addEventListener('load', update, { once: true });
@@ -3042,8 +3192,37 @@ function init() {
       scheduleUpdate();
     }
   });
+  inputs.addEventListener('focusin', (event) => {
+    if (spanTarget(event.target)) startSpanEdit(event.target);
+  });
+  // nach dem Verlassen des Feldes gilt der neue Stand (change kommt vorher und zeigt, was verschoben wurde)
+  inputs.addEventListener('focusout', (event) => {
+    if (spanTarget(event.target)) spanBase = null;
+  });
   inputs.addEventListener('change', (event) => {
     const target = event.target;
+    if (target.matches(SPAN_FIELDS) || target.matches(POSITION_FIELDS)) {
+      const moved = keepOnBeam(target);
+      // Enter: Feld bleibt aktiv, weiteres Tippen geht vom neuen Stand aus
+      spanBase = null;
+      if (document.activeElement === target) startSpanEdit(target);
+      // beim Tippen schon begrenzt (update): dann steht im Feld noch die eingetippte Zahl
+      const row = target.closest('tr[data-index]');
+      const item = row && target.matches(POSITION_FIELDS)
+        ? (target.closest('#supportTable') ? state.model.supports : state.model.loads)[Number(row.dataset.index)]
+        : null;
+      const typed = parseNumber(target.value);
+      const clipped = item && Number.isFinite(typed) && Number.isFinite(item[target.dataset.field]) && Math.abs(item[target.dataset.field] - typed) > 1e-9;
+      if (moved.length || clipped) {
+        toast(spanMessage(moved.length ? moved : [{ kind: target.closest('#supportTable') ? 'support' : 'load', index: Number(row.dataset.index) }]), 5000);
+        // erst nach dem Fokuswechsel (Tab) neu zeichnen, sonst ginge der Fokus mit der alten Zeile verloren
+        setTimeout(() => {
+          refreshPositionTables();
+          if (spanBase) startSpanEdit(document.activeElement);
+        }, 0);
+        scheduleUpdate();
+      }
+    }
     if (target.matches('select[data-field]')) {
       setField(target);
       state.exampleId = '';
@@ -3244,15 +3423,6 @@ function init() {
     hideDiagramCursor();
   });
   $('scaleCheck').checked = state.view.scaleMode;
-  // Alle Schritte des Lösungswegs auf- oder zuklappen
-  $('stepsToggle').addEventListener('click', () => setAllSteps(anyClosed()));
-  // Erklärmodus im Lösungsweg: „Warum?“-Boxen je Schritt
-  $('explainCheck').checked = state.view.explain;
-  $('explainCheck').addEventListener('change', (event) => {
-    state.view.explain = event.target.checked;
-    storeModel();
-    scheduleUpdate();
-  });
   initTermHover();
   initDiagramCursor();
   initSelfCheck({ getLast: () => state.last, getDecimals: () => state.decimals });

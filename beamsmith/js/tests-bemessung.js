@@ -1,7 +1,7 @@
 // Prüft die Bemessung (bemessung.js) gegen die Desktop-App BeamSmith: Referenzwerte aus dem Selbsttest
 // (BeamAnalysisSelfTest, C4BucklingLookupMessage) und Handrechnungen nach den Formeln der Profilbibliothek
 // (ProfileLibraryWindow) und des Stützenfinders (ColumnFinderWindow).
-import { solve } from './statik.js';
+import { solve, internalForces } from './statik.js';
 import {
   buildLibrary, beamCheck, beamCandidates, c4Lookup, columnCheck, columnCandidates, axisBuckling, bucklingCurve, candidateSortsBefore,
   naturalCompare, matchesFilter, presetAllows, beamFilterContext, beamFilterOptions, columnFilterOptions, columnCategoryAllowed,
@@ -10,8 +10,10 @@ import {
 } from './bemessung.js';
 import { PROFILES, SOURCES } from '../data/profiles.js';
 import { GRIDS, TABLE } from '../data/c4.js';
-import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
+import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
 import { termsBox } from './design-terms.js';
+import { renderDesignHtml, defaultDesign } from './design-ui.js';
+import { stepOutline, outlineErrors } from '../shared/steps.js';
 
 const C4 = { GRIDS, TABLE };
 let library = null;
@@ -273,17 +275,72 @@ function sketchTests() {
   checks.push({ ok: wood.every((s) => s.startsWith('<svg') && !/NaN|undefined/.test(s)), text: 'Holzskizzen ohne NaN' });
   const annotated = (source) => `<annotation encoding="application/x-tex">${source.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</annotation>`;
   const seen = new Set();
-  const first = termsBox(annotated(String.raw`M_d = |M_{max}| \cdot \gamma_F \cdot \gamma_M = 45 \cdot 1.5 \cdot 1.05`) + annotated(String.raw`M_R = \frac{W_{el,y} \cdot f_y}{10^6}`), seen);
+  const first = termsBox(annotated(String.raw`M_d = |M_{max}| \cdot \gamma_F \cdot \gamma_{M1} = 45 \cdot 1.5 \cdot 1.05`) + annotated(String.raw`M_R = \frac{W_{el,y} \cdot f_y}{10^6}`), seen);
   const names = [...first.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-  const again = termsBox(annotated(String.raw`\eta = \frac{M_d}{M_R}`), seen);
+  const again = termsBox(annotated(String.raw`\dfrac{M_d}{M_R} = \dfrac{70.9}{130.9} = 0.54 < 1.0 \qquad W_{el,y,erf} = 301.6`), seen);
   const againNames = [...again.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-  checks.push({ ok: names.join(' ') === 'Md Mmax γF γM MR Wel fy' && againNames.join(' ') === 'η', text: `Begriffe Träger: ${names.join(', ')}; danach nur noch neue: ${againNames.join(', ')}` });
-  const col = termsBox(annotated(String.raw`N_{Ed} = R_k \cdot \gamma_Q = 6.57 \cdot 1.5`) + annotated(String.raw`L_{cr} = k \cdot L = 1 \cdot 3000`) + annotated(String.raw`\bar{\lambda} = 0.9,\quad \chi = 0.6,\quad N_{Rd} = \min(N_{b,Rd,calc}, N_{Rd,\mathrm{tab}})`), new Set());
+  checks.push({ ok: names.join(' ') === 'Md Mmax γF γM1 MR Wel fy' && againNames.join(' ') === 'Werf', text: `Begriffe Träger: ${names.join(', ')}; danach nur noch neue: ${againNames.join(', ')}` });
+  const col = termsBox(annotated(String.raw`N_d = R_k \cdot \gamma_F = 6.57 \cdot 1.5`) + annotated(String.raw`L_{K} = \beta \cdot L = 1 \cdot 3000`) + annotated(String.raw`\bar{\lambda}_{K,z} = 0.9,\quad \chi_{K,z} = 0.6,\quad N_{K,Rd,z} = \min(N_{K,Rd,calc}, N_{K,Rd,tab})`), new Set());
   const cnames = [...col.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-  checks.push({ ok: cnames.join(' ') === 'NEd Rk γQ Lcr k λ̄ χ NRd Nb,Rd,calc NRd,tab', text: `Begriffe Stütze: ${cnames.join(', ')}` });
+  checks.push({ ok: cnames.join(' ') === 'Nd Rk γF LK β λ̄K χK NK,Rd NK,Rd,calc NK,Rd,tab', text: `Begriffe Stütze: ${cnames.join(', ')}` });
   return { title: 'Skizzen und Begriffe', source: 'section-svg.js, design-terms.js', checks };
 }
 
+// ---------- Lösungsweg: dieselbe Form wie in StatiCulator Web ----------
+
+// Jeder Nachweis (Träger und Stütze, Stahl und Holz) als HTML ohne Browser: Schritte 1 … n lückenlos, jeder auch
+// im Prüfungsmodus mit Inhalt, am Schluss „Nachweis“ mit  … < 1.0 ✓  bzw.  … > 1.0 ✕  passend zum Ergebniskopf.
+function solutionFormTests() {
+  const checks = [];
+  const model = {
+    axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }],
+    beam: { E: 210000, I: 8360, A: 53.8 },
+    supports: [{ name: 'A', type: 'fest', x: 0, z: null }, { name: 'B', type: 'rolle', x: 6, z: null }],
+    loads: [{ kind: 'q', dir: 'down', value: 10, x1: 0, x2: 6, name: '' }],
+    pivot: 'B',
+  };
+  const result = solve(model);
+  const last = { result, forces: internalForces(result) };
+  const tables = { library: lib(), c4: C4 };
+  const cases = [
+    ['Träger Stahl, M_R/M_d', (d) => { d.beam.family = 'IPE'; }, 4],
+    ['Träger Stahl, M_Rd/M_d, zu schwach', (d) => { d.beam.family = 'IPE'; d.beam.mode = 'mrd'; d.beam.onlyFit = false; d.beam.profile = 'IPE 160|S235'; }, 4],
+    ['Träger Stahl, 2x Profil mit Eigengewicht', (d) => { d.beam.family = 'HEA'; d.beam.double = true; d.beam.selfWeight = true; }, 4],
+    ['Träger Holz', (d) => { d.beam.category = 'Holz'; d.beam.family = ''; d.beam.grade = 'GL24h'; }, 5],
+    ['Träger Holz um z, zu schwach', (d) => { d.beam.category = 'Holz'; d.beam.family = ''; d.beam.grade = 'GL24h'; d.beam.axis = 'z'; d.beam.onlyFit = false; d.beam.profile = '160 x 400|GL24h'; }, 5],
+    ['Stütze Stahl aus Auflager', (d) => { d.tab = 'column'; }, 7],
+    ['Stütze Stahl, zu schwach', (d) => { d.tab = 'column'; d.column.source = 'manual'; d.column.N = 3000; d.column.profile = 'HEB 200|S235'; }, 7],
+    ['Stütze Stahl, Rohr', (d) => { d.tab = 'column'; d.column.category = ''; d.column.family = 'RRW'; d.column.grade = 'S355'; d.column.L = 4.5; }, 7],
+    ['Stütze Holz', (d) => { d.tab = 'column'; d.column.category = 'Holz'; d.column.family = ''; d.column.grade = 'GL24h'; }, 7],
+    ['Stütze Holz bewittert, zu schwach', (d) => { d.tab = 'column'; d.column.category = 'Holz'; d.column.family = ''; d.column.grade = 'C24'; d.column.exposure = 2; d.column.source = 'manual'; d.column.N = 400; d.column.profile = '120 x 120|C24'; }, 7],
+  ];
+  for (const [title, edit, count] of cases) {
+    const d = defaultDesign();
+    edit(d);
+    const out = renderDesignHtml(d, last, { tables, model });
+    const outline = stepOutline(out.steps);
+    const good = /class="d-head good"/.test(out.top) ? true : /class="d-head bad"/.test(out.top) ? false : null;
+    const errors = outlineErrors(outline, good);
+    if (outline.steps.length !== count) errors.push(`${outline.steps.length} statt ${count} Schritte`);
+    if (good === null) errors.push('Ergebniskopf weder erfüllt noch nicht erfüllt');
+    if (good !== null && !out.top.includes(good ? '✓ Nachweis erfüllt' : '✕ Nachweis nicht erfüllt')) errors.push('Ergebniskopf ohne „✓ Nachweis erfüllt“ bzw. „✕ Nachweis nicht erfüllt“');
+    checks.push({ ok: !errors.length, text: `${title}: ${outline.steps.map((s) => `${s.number}. ${s.title}`).join(', ')} – ${outline.proofs.map((p) => `${p.value} ${p.rel} 1.0`).join('; ')}${errors.length ? ` (${errors.join('; ')})` : ''}` });
+  }
+  // Erklärmodus: dieselben Schritte, die „Warum?“-Boxen und Begriffe kommen dazu
+  const d = defaultDesign();
+  d.tab = 'column';
+  const plainOut = stepOutline(renderDesignHtml(d, last, { tables, model }).steps);
+  const explained = renderDesignHtml(d, last, { tables, model, explain: true }).steps;
+  const explainedOut = stepOutline(explained);
+  checks.push({ ok: JSON.stringify(plainOut.steps.map((s) => s.title)) === JSON.stringify(explainedOut.steps.map((s) => s.title)) && (explained.match(/<details class="why">/g) || []).length >= 4 && explainedOut.proofLines === 1,
+    text: `Erklärmodus Stütze: gleiche Schritte, ${(explained.match(/<details class="why">/g) || []).length} „Warum?“-Boxen` });
+  // Formelzeichen wie im Unterricht: keine Desktop-Namen mehr im Lösungsweg
+  const all = cases.map(([, edit]) => { const x = defaultDesign(); edit(x); return renderDesignHtml(x, last, { tables, model }).steps; }).join('');
+  const old = ['N_{Ed}', 'M_{Ed}', 'N_{Rd}', 'N_{b,Rd', 'L_{cr}', 'W_{req', '\\gamma_M ', '\\gamma_M}', 'Ausnutzung'].filter((s) => all.includes(s));
+  checks.push({ ok: old.length === 0 && all.includes('N_{K,Rd}') && all.includes('\\chi_{K'), text: `Formelzeichen N_d, N_K,Rd, L_K, χ_K, γ_M1 statt N_Ed, N_Rd, L_cr, χ, γ_M${old.length ? ` – noch da: ${old.join(', ')}` : ''}` });
+  return { title: 'Lösungsweg der Bemessung: Form', source: 'shared/steps.js (stepOutline, outlineErrors), design-ui.js (renderDesignHtml)', checks };
+}
+
 export function runDesignTests() {
-  return [c4Tests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), columnSteelTests(), columnTimberTests(), sortTests(), filterTests(), sketchTests()];
+  return [c4Tests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), columnSteelTests(), columnTimberTests(), sortTests(), filterTests(), sketchTests(), solutionFormTests()];
 }

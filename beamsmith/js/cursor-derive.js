@@ -3,7 +3,7 @@
 // M als Summe der Querkraftflächen vom Trägeranfang bis zum Schnitt (dM/dx = V), dazu die Momentensumme
 // links vom Schnitt als Kontrolle. Reine Rechnung und HTML, das Zeichnen macht app.js.
 import { tex as renderTex } from './solution.js';
-import { fixed, texName, htmlName, length } from './format.js';
+import { fixed, texName, htmlName, length } from '../shared/format.js';
 import { solve, internalForces } from './statik.js';
 
 const EPS = 1e-9;

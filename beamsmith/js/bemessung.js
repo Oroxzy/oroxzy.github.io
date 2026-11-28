@@ -482,12 +482,12 @@ export function beamCandidates({ library, filter, axis = 'y', double = false, se
 
 // ---------- Stützennachweis ----------
 
-// Eulerfälle des Stützenfinders: Knicklänge L_cr = k · L
+// Eulerfälle des Stützenfinders: Knicklänge L_K = β · L (k ist der Knicklängenbeiwert β der Desktop-App)
 export const EULER_CASES = [
-  { id: 1, k: 2, name: 'Fall 1: eingespannt-frei', text: 'Fall 1: eingespannt-frei. Die Stütze ist unten eingespannt und oben frei; deshalb wird mit k = 2 gerechnet.' },
-  { id: 2, k: 1, name: 'Fall 2: gelenk-gelenk', text: 'Fall 2: gelenk-gelenk. Beide Enden sind gelenkig gehalten; deshalb wird mit k = 1 gerechnet.' },
-  { id: 3, k: 0.7, name: 'Fall 3: eingespannt-gelenk', text: 'Fall 3: eingespannt-gelenkig. Ein Ende ist eingespannt, das andere ist seitlich gehalten und gelenkig gelagert; deshalb wird mit k = 0.7 gerechnet.' },
-  { id: 4, k: 0.5, name: 'Fall 4: eingespannt-eingespannt', text: 'Fall 4: eingespannt-eingespannt. Beide Enden sind gegen Verdrehung und seitliche Verschiebung gehalten; deshalb wird mit k = 0.5 gerechnet.' },
+  { id: 1, k: 2, name: 'Fall 1: unten eingespannt, oben frei', text: 'Die Stütze ist unten eingespannt und oben frei; deshalb wird mit β = 2 gerechnet.' },
+  { id: 2, k: 1, name: 'Fall 2: beidseitig gelenkig', text: 'Beide Enden sind gelenkig gehalten; deshalb wird mit β = 1 gerechnet.' },
+  { id: 3, k: 0.7, name: 'Fall 3: unten eingespannt, oben gelenkig', text: 'Ein Ende ist eingespannt, das andere ist seitlich gehalten und gelenkig gelagert; deshalb wird mit β = 0.7 gerechnet.' },
+  { id: 4, k: 0.5, name: 'Fall 4: beidseitig eingespannt', text: 'Beide Enden sind gegen Verdrehung und seitliche Verschiebung gehalten; deshalb wird mit β = 0.5 gerechnet.' },
 ];
 
 // Witterung (η_w) für Holzstützen
