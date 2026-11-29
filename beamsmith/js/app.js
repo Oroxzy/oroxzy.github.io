@@ -13,7 +13,7 @@ import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch } from '../shared/ui-prefs.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
 import { exportImage } from '../shared/export-image.js';
-import { flash, changedItems } from '../shared/flash.js';
+import { flash, flashFigure, changedItems } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { shearDerivation, momentDerivation, shearAreas, deflectionDerivation } from './cursor-derive.js';
 
@@ -553,8 +553,8 @@ function stepHistory(back) {
   renderInputs();
   update();
   updateHistoryButtons();
-  // was zurückgesetzt bzw. wiederholt wurde, leuchtet kurz auf
-  flashChanges(before);
+  // was zurückgesetzt bzw. wiederholt wurde, ploppt in Tabelle und Skizze kurz auf
+  flashChanges(before, { figure: true });
   toast(back ? 'Rückgängig gemacht' : 'Wiederholt');
 }
 
@@ -749,6 +749,10 @@ function drawFigure() {
     if (Math.abs(shift) > 0.01) window.scrollBy(0, shift * (svg.getBoundingClientRect().width / figure.layout.width));
   }
   applyHighlight();
+  if (figurePop) {
+    if (Date.now() - figurePop.at < 1000) flashFigure($('figure'), figurePop.refs);
+    figurePop = null;
+  }
   // Schatten der alten Lage (gestrichelt) unter allen Formen, solange gezogen wird
   if (drag && drag.moved && drag.ghost && svg && !svg.querySelector(':scope > .drag-ghost')) {
     const ghost = document.createElementNS(SVG_NS, 'g');
@@ -797,6 +801,16 @@ function findRow(ref) {
 
 // Kurz aufleuchten lassen, was sich gegenüber before (Modell vor der Aktion) geändert hat (shared/flash.js, gleich wie
 // StatiCulator Web): Zeilen der Lager und Lasten, in der Karte „Träger“ L (Trägerende), E, I, A, g, Eigengewicht, Profil
+// Tabelle → Skizze: Elemente der Skizze aufploppen lassen (shared/flash.js). Die Skizze wird oft erst im nächsten Bild
+// neu gezeichnet: dann dort noch einmal (drawFigure), aber nur kurz danach
+let figurePop = null;
+function popFigure(refs) {
+  const list = refs.filter(Boolean);
+  if (!list.length) return;
+  figurePop = { refs: list, at: Date.now() };
+  flashFigure($('figure'), list);
+}
+
 function flashChanges(before, options = {}) {
   const changed = changedItems(before, state.model);
   const beamTable = $('beamTable');
@@ -811,6 +825,14 @@ function flashChanges(before, options = {}) {
     else if (['E', 'I', 'A', 'g'].includes(key)) targets.push(beamTable.querySelector(`input[data-field="${key}"]`));
   }
   flash(targets, options);
+  // figure: auch die Elemente der Skizze (Rückgängig/Wiederholen), nicht wenn die Änderung aus der Skizze kommt
+  if (options.figure) {
+    popFigure([
+      ...changed.axis.map((p) => `P:${state.model.axis.indexOf(p)}`),
+      ...changed.supports.map((x) => `S:${state.model.supports.indexOf(x)}`),
+      ...changed.loads.map((l) => `L:${state.model.loads.indexOf(l)}`),
+    ]);
+  }
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1739,6 +1761,7 @@ function handleAction(action, button) {
     const rows = document.querySelectorAll(`#${tableId} tr[data-index]`);
     const fieldInput = rows.length ? rows[rows.length - 1].querySelector(`input[data-field="${field}"]`) : null;
     if (fieldInput) { fieldInput.focus(); fieldInput.select(); }
+    if (rows.length) popFigure([rowRef(rows[rows.length - 1])]);
   };
   switch (action) {
     case 'add-support':
@@ -3248,6 +3271,12 @@ function init() {
   // nach dem Verlassen des Feldes gilt der neue Stand (change kommt vorher und zeigt, was verschoben wurde)
   inputs.addEventListener('focusout', (event) => {
     if (spanTarget(event.target)) spanBase = null;
+  });
+  // Tabelle → Skizze: das geänderte Element ploppt in der Skizze auf (gleich in beiden Apps)
+  inputs.addEventListener('change', (event) => {
+    const row = event.target.closest && event.target.closest('tr[data-index]');
+    const ref = row && rowRef(row);
+    if (ref) popFigure([ref]);
   });
   inputs.addEventListener('change', (event) => {
     const target = event.target;

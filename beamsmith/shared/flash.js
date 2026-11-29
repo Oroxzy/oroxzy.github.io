@@ -1,7 +1,8 @@
-// Kurzes Aufleuchten, gleich in BeamSmith Web und StatiCulator Web: zeigt, wo sich durch eine Aktion an anderer Stelle
+// Kurzes Aufploppen, gleich in BeamSmith Web und StatiCulator Web: zeigt, wo sich durch eine Aktion an anderer Stelle
 // etwas geändert hat – Lager oder Last in der Skizze gezogen oder mit den Pfeiltasten verschoben (Zeile der Tabelle),
-// Rückgängig/Wiederholen, „Profil übernehmen“ (Felder der Karte „Träger“), Auflagerkraft übernommen (Feld N).
-// Aussehen in shared/app.css (.flash; bei „Bewegung reduzieren“ nur ein kurzer Rahmen).
+// in der Tabelle geändert oder neu (Element in der Skizze), Rückgängig/Wiederholen (beides), „Profil übernehmen“
+// (Felder der Karte „Träger“), Auflagerkraft übernommen (Feld N).
+// Aussehen in shared/app.css (.flash; bei „Bewegung reduzieren“ ohne Springen und Ausblenden).
 
 const DURATION = 1500; // ms, wie die Animation in app.css
 
@@ -24,6 +25,14 @@ export function flash(targets, { scroll = false } = {}) {
     el.flashTimer = setTimeout(() => el.classList.remove('flash'), DURATION + 100);
   }
   if (scroll && list.length) reveal(list[0]);
+}
+
+// Elemente der Skizze aufploppen lassen (Tabelle → Skizze). root: Behälter der Skizze (#figure); refs wie die Zeilen
+// der Tabellen und data-ref der Skizze, z. B. ['S:1', 'L:0', 'P:1']. Beschriftungen (.lbl) ploppen mit.
+export function flashFigure(root, refs) {
+  const svg = root && root.querySelector && root.querySelector('svg');
+  if (!svg || !refs || !refs.length) return;
+  flash(refs.flatMap((ref) => [...svg.querySelectorAll(`[data-ref="${ref}"]`)]));
 }
 
 // ins Bild holen, nur wenn nötig; die Kopfzeile oben ist fest, darum mittig
