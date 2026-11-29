@@ -313,22 +313,8 @@ export function solverCaseExplanation(caseName) {
   }
 }
 
-// Fall mit Erklärung für die Anzeige. Abweichung vom Desktop: Passt die Eingabe nicht zum Fall, den der Rechenkern
-// meldet (SSS ohne drei eingegebene Seiten, z. B. a, γ, U oder r, R; SAS ohne zwei Seiten und einen Winkel;
-// ASA/AAS ohne Seite oder ohne zwei Winkel), entsteht der Fall erst nach den ersten Schritten. „drei Seiten sind
-// bekannt“ stimmte dann nicht mit dem überein, was eingegeben ist.
-export function solutionCaseExplanation(solution, given) {
-  const caseName = trimmed(solution && solution.caseName);
-  const n = counts(given || {});
-  if (caseName === 'SSS' && n.sides < 3) return 'Seite-Seite-Seite: nach den ersten Schritten sind drei Seiten bekannt (weiter wie SSS).';
-  if (caseName === 'SAS' && (n.sides < 2 || n.angles < 1)) {
-    return 'Seite-Winkel-Seite: nach den ersten Schritten sind zwei Seiten und der eingeschlossene Winkel bekannt (weiter wie SAS).';
-  }
-  if (caseName === 'ASA/AAS' && (n.sides < 1 || n.angles < 2)) {
-    return 'Winkel-Seite-Winkel oder Winkel-Winkel-Seite: nach den ersten Schritten sind zwei Winkel und eine Seite bekannt (weiter wie ASA/AAS).';
-  }
-  return solverCaseExplanation(caseName);
-}
+// Der Rechenkern meldet SSS, SAS, ASA/AAS und SSA nur, wenn die Ausgangswerte dieser Route eingegeben sind; sonst
+// „Propagation“. Darum passt die Erklärung oben (wie im Desktop) ohne Abgleich mit der Eingabe.
 
 const inputTolerance = (reference) => relativeTolerance(reference);
 
@@ -353,7 +339,7 @@ export function solverMatrix(solution, failureMessage, given) {
         card('Gesamt', 'Mehrdeutig', 'Mehr als ein Dreieck passt zu den Angaben.', 'status-warn');
       } else {
         let caseDetail = `Fall ${auto(solution.caseName)}`;
-        const explanation = solutionCaseExplanation(solution, g);
+        const explanation = solverCaseExplanation(solution.caseName);
         if (trimmed(explanation)) caseDetail += `: ${explanation}`;
         card('Gesamt', 'Eindeutig lösbar', caseDetail, 'status-ok');
       }
@@ -393,9 +379,11 @@ export function solverMatrix(solution, failureMessage, given) {
 
 // Teile von Meldungen, die auf unvereinbare bzw. unmögliche Angaben zeigen (failureAdvice)
 const CONTRADICTION_PARTS = ['zu gross', 'zu groß', 'zu klein', 'muss grösser', 'unmöglich', 'keine reellen', 'kein gültiges', 'keine gültige',
-  'keine positiven', 'kein rechtwinkliges', 'größer als Seite', 'kleiner als 90°'];
+  'keine positiven', 'kein rechtwinkliges', 'größer als Seite', 'kleiner als 90°', 'kleiner als die Kathete'];
 
-export function failureAdvice(message, given) {
+export function failureAdvice(fullMessage, given) {
+  // Ein zitierter Schritt („… und Winkel γ berechnet.“) zählt nicht: der Rat richtet sich nach der Meldung (wie Desktop).
+  const message = String(fullMessage ?? '').split('„')[0];
   const g = given || {};
   const n = counts(g);
   const hasScale = g.area > 0 || g.perimeter > 0 || g.semiperimeter > 0 || g.inradius > 0 || g.circumradius > 0;
@@ -707,7 +695,7 @@ function classificationStepsHtml(solution, ctx) {
 
 // Zeile „Fall: SSS – …“ (ShowSolutionOutput)
 function caseLineHtml(solution, ctx) {
-  let solutionText = solutionCaseExplanation(solution, ctx.given);
+  let solutionText = solverCaseExplanation(solution.caseName);
   if (ctx.coreOnly) solutionText = trimmed(solutionText) ? `${solutionText} Modus Nur Seiten/Winkel ist aktiv.` : 'Modus Nur Seiten/Winkel ist aktiv.';
   // eine Textzeile (bricht wie Fliesstext um; als zwei Flex-Teile begann die Erklärung sonst auf einer eigenen
   // Zeile mit dem Strich)

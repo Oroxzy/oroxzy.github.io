@@ -692,7 +692,9 @@ export class MainWindow {
   }
 
   applyFailureFieldHighlights(message) {
-    const m = String(message ?? '');
+    // Nur der Teil vor einem zitierten Schritt („Seite c aus Höhe zu b und α berechnet.“): dessen Grössen sollen nicht
+    // zusätzlich rot werden (wie Desktop).
+    const m = String(message ?? '').split('„')[0];
     const has = (part) => m.toLowerCase().includes(part.toLowerCase());
     if (has('R ≥ 2r') || has('R = 2r') || (has('Inkreis') && has('Umkreis'))) this.highlightCircleRelationFields();
     if (has('Inkreis')) this.highlightConflictFields(this.incircleInputFields());

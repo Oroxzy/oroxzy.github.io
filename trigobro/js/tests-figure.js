@@ -367,7 +367,7 @@ export async function testGroups() {
     const inSvg = renderTriangleSvg({ ...BASE, solution: solutionFromSides(3, 4, 5), hoverKey: 'incircle', texts: { incircle: 'Inkreis' } });
     check(inSvg.includes('>Inkreis<') && inSvg.includes(`r = ${expectedNumber(1, 3)}`) && inSvg.includes(`= ${expectedNumber(2 * Math.PI, 3)}`), 'Inkreis-Badge: Titel, r, U_i = 2πr');
     check(/>A<\/text>/.test(svg) && />B<\/text>/.test(svg) && />C<\/text>/.test(svg), 'Ecken A, B, C beschriftet');
-    check((svg.match(/class="dim-tick"/g) || []).length === 6 && (svg.match(/class="dim-ext"/g) || []).length === 6, 'Vermassung: je Seite 2 Hilfslinien und 2 Schrägstriche (shared/dimension.js)');
+    check(!/class="dim-(tick|ext|line)"/.test(svg) && !svg.includes('tri-dim'), 'keine Masslinien: Seiten tragen ihre Beschriftung direkt (wie Desktop)');
     const hints = renderTriangleSvg({ ...BASE, solution, showHints: true, offsetX: -3, rotationDegrees: 12.5 });
     check(hints.includes('X: -3.00, Y: 0.00, Rotation: 12.50°'), 'showHints: Lageangabe wie DrawHints');
     // Lageangabe als belegtes Rechteck: auf schmalen Skizzen (375 px) liegt kein Badge darüber

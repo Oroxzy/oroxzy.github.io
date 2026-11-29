@@ -7,7 +7,7 @@
 import { MainWindow, NullView, inputNumberText, sanitizeModel, uiTextTable, FIELDS, autoFieldDisplayText, startupSequence } from './app.js';
 import {
   renderOutput, keysForText, scrollKeysForText, themeClassForText, resultSourceForLabel, resultOfFormula, orderedSolutionSteps, givenInputs,
-  failureAdvice, solutionCaseExplanation,
+  failureAdvice, solverCaseExplanation,
 } from './solution.js';
 import { explainKind } from './explain.js';
 import { convertAngle } from './converter.js';
@@ -646,7 +646,7 @@ async function reviewChecks() {
   check(ssa && ssa.includes('sin β = 1, also β = 90° – genau ein rechtwinkliges Dreieck') && !/spitz\)|stumpf\)/.test(ssa), 'E1: SSW a = 4, b = 8, α = 30°: nur β = 90°, weder „spitz“ noch „stumpf“');
   boxes = explainedBoxes(typedWindow([['InputSideA', '4'], ['InputSideB', '8'], ['InputAngleAlpha', '30']], { decimals: 8 }));
   ssa = boxes.find((b) => b.includes('sin β = 8 · sin 30° / 4 = 1'));
-  check(ssa && ssa.includes('β = 90° (bis auf Rundung)') && !ssa.includes('genau β = 90°'), 'E1: bei 8 Stellen „90° (bis auf Rundung)“ statt „genau 90°“');
+  check(ssa && ssa.includes('sin β = 1, also β = 90° – genau ein rechtwinkliges Dreieck') && !ssa.includes('bis auf Rundung'), 'E1: bei 8 Stellen ebenfalls genau 90° (der Kern setzt β = 90° statt 89.99999915°)');
 
   // E2: Fläche + zwei Seiten, Lösung 2
   win = typedWindow([['InputSideA', '5'], ['InputSideB', '6'], ['InputArea', '12']]);
@@ -657,19 +657,35 @@ async function reviewChecks() {
   check(boxes.some((b) => b.includes('Warum 180° − γ?') && b.includes('ausser bei 90°, wo sie zusammenfallen') && !b.includes('Gültig ist diese zweite Lösung nur')),
     'E2: Supplement-Box bei Fläche + zwei Seiten: beide Winkel möglich ausser bei 90°');
 
-  // E3: Höhen- und Umkreisroute: nur der spitze Winkel
+  // E3: Höhen- und Umkreisroute: arcsin liefert den spitzen Winkel, der stumpfe ist Lösung 2 (Kern-Runde 2)
   boxes = explainedBoxes(typedWindow([['InputSideA', '5'], ['InputSideB', '6'], ['InputHeightA', '4']]));
   const heightBox = boxes.find((b) => b.includes('sin γ = 4 / 6 = 0.667'));
-  check(heightBox && heightBox.includes('TrigoBro rechnet hier nur das spitze aus') && !heightBox.includes('entscheidet die übrige Rechnung')
-    && heightBox.includes('bildet mit der Seite b ein rechtwinkliges Dreieck (bei stumpfem γ liegt es ausserhalb'), 'E3: a = 5, b = 6, hₐ = 4: ehrlicher arcsin-Hinweis und Höhe im (ggf. äusseren) rechtwinkligen Dreieck');
+  check(heightBox && heightBox.includes('Diese Lösung rechnet mit dem spitzen, die andere mit dem stumpfen') && !heightBox.includes('entscheidet die übrige Rechnung')
+    && heightBox.includes('bildet mit der Seite b ein rechtwinkliges Dreieck (bei stumpfem γ liegt es ausserhalb'), 'E3: a = 5, b = 6, hₐ = 4: arcsin-Hinweis nennt Lösung 1 (spitz) und 2 (stumpf), Höhe im (ggf. äusseren) rechtwinkligen Dreieck');
+  check(boxes.some((b) => b.includes('Warum 180° − γ?') && b.includes('Höhe und Seite liefern nur sin γ = Höhe / Seite.')), 'E3: a = 5, b = 6, hₐ = 4: Lösung 2 mit Supplement-Box „Höhe und Seite liefern nur sin γ“');
   boxes = explainedBoxes(typedWindow([['InputSideA', '5'], ['InputSideB', '7'], ['InputCircumradius', '4']]));
-  check(boxes.filter((b) => b.includes('Warum sin α = a / 2R?')).every((b) => b.includes('TrigoBro rechnet hier nur das spitze aus')) && boxes.some((b) => b.includes('Warum sin α = a / 2R?')),
-    'E3: a = 5, b = 7, R = 4: arcsin-Hinweis „nur das spitze“ in den Umkreis-Boxen');
+  const circumBoxes = boxes.filter((b) => /Warum sin [αβγ] = [abc] \/ 2R\?/.test(b));
+  check(circumBoxes.length >= 2 && circumBoxes.every((b) => b.includes('Achtung: arcsin liefert nur den spitzen Winkel.'))
+    && circumBoxes.some((b) => b.includes('ergibt er hier aber kein passendes Dreieck')) && circumBoxes.some((b) => b.includes('Diese Lösung rechnet mit dem spitzen, die andere mit dem stumpfen'))
+    && circumBoxes.some((b) => b.includes('Diese Lösung rechnet mit dem stumpfen, die andere mit dem spitzen')),
+  'E3: a = 5, b = 7, R = 4: Umkreis-Boxen: α nur spitz, β spitz in Lösung 1 und stumpf in Lösung 2');
+  // Titel und Text mit Winkel und Seite des Schritts; im stumpfen Zweig arcsin (spitz) und 180° − …
+  win = typedWindow([['InputSideA', '5'], ['InputSideB', '7'], ['InputCircumradius', '4']]);
+  win.selectSolutionIndex(2);
+  boxes = explainedBoxes(win);
+  const betaCircumBox = boxes.find((b) => b.startsWith('Warum sin β = b / 2R?'));
+  check(betaCircumBox && betaCircumBox.includes('Aus dem erweiterten Sinussatz b / sin β = 2R folgt sin β = b / 2R') && betaCircumBox.includes('sin β = 7 / (2 · 4) = 0.875, β = arcsin(0.875) = 61.045°, stumpf: β = 180° − 61.045° = 118.955°')
+    && !boxes.some((b) => b.includes('0.875, β = 118.955°')) && boxes.some((b) => b.startsWith('Warum sin α = a / 2R?')),
+  'E3: a = 5, b = 7, R = 4, Lösung 2: Box „Warum sin β = b / 2R?“ mit β = arcsin(0.875) = 61.045°, stumpf 180° − 61.045° = 118.955°');
 
   // E4: numerischer Weg
-  boxes = explainedBoxes(typedWindow([['InputSideA', '3'], ['InputHeightC', '2.4']], { right: true }));
+  boxes = explainedBoxes(typedWindow([['InputHeightC', '2.4'], ['InputInradius', '1']], { right: true }));
   check(boxes.some((b) => b.includes('Für diese Kombination hat die App keinen direkten Formelweg hinterlegt')) && !boxes.some((b) => b.includes('gibt es keine Formel')),
-    'E4: numerischer Weg (rechtwinklig a = 3, h_c = 2.4): „keinen direkten Formelweg hinterlegt“');
+    'E4: numerischer Weg (rechtwinklig h_c = 2.4, r = 1): „keinen direkten Formelweg hinterlegt“');
+  win = typedWindow([['InputSideA', '3'], ['InputHeightC', '2.4']], { right: true });
+  boxes = explainedBoxes(win);
+  check(win.currentSolution && win.currentSolution.traceSteps.some((s) => s.title === 'β aus h_c und Kathete a berechnet.') && !boxes.some((b) => b.includes('keinen direkten Formelweg')) && boxes.some((b) => b.includes('sin β = 2.4 / 3 = 0.8')),
+    'E4: rechtwinklig a = 3, h_c = 2.4: direkter Weg über sin β = h_c / a (kein numerischer Weg mehr)');
 
   // E5: Ratschlag auf der Fehlerseite und Box
   const advice = (message) => failureAdvice(message, {});
@@ -677,10 +693,16 @@ async function reviewChecks() {
     && advice('Fehler: Für ein rechtwinkliges Dreieck werden mindestens zwei verwertbare Angaben benötigt, darunter eine Seite.').startsWith('Es fehlen Angaben'),
   'E5: „mindestens drei/zwei verwertbare Angaben“ → „Es fehlen Angaben …“ (nicht „Prüfe die Winkel“)');
   const contradiction = ['Fehler: Seite a ist für den Umfang zu gross.', 'Fehler: Die Hypotenuse c muss grösser als Kathete a sein.', 'Fehler: Inkreisradius r und Umkreisradius R sind unmöglich. Für jedes Dreieck gilt R ≥ 2r. Hier ist R = 1 und 2r = 2.',
-    'Fehler: Die Angaben ergeben keine reellen Seiten b und c.', 'Fehler: Die drei Höhen ergeben kein gültiges Dreieck.']
+    'Fehler: Die Angaben ergeben keine reellen Seiten b und c.', 'Fehler: Die drei Höhen ergeben kein gültiges Dreieck.', 'Fehler: h_c muss kleiner als die Kathete a sein.']
     .filter((message) => !advice(message).startsWith('Mindestens eine Eingabe ist rechnerisch unvereinbar'));
   check(!contradiction.length, `E5: Widersprüche (zu gross, muss grösser, unmöglich, keine reellen, kein gültiges) → Rat für unvereinbare Angaben${contradiction.length ? ` – nicht: ${contradiction.join(' | ')}` : ''}`);
   check(advice('Fehler: Alpha und Beta müssen in einem rechtwinkligen Dreieck kleiner als 90° sein.').startsWith('Prüfe die Winkel'), 'E5: „Alpha und Beta … kleiner als 90°“ → Rat zu den Winkeln');
+  // Widerspruch mit zitiertem Schritt: Rat und rote Felder richten sich nach dem Teil vor „…“ (wie Desktop)
+  win = typedWindow([['InputSideA', '3'], ['InputAngleBeta', '40'], ['InputAngleGamma', '60'], ['InputCircumradius', '3']]);
+  const quotedConflict = String(win.output.message ?? '');
+  check(quotedConflict.includes('aus dem Schritt „Seiten aus Umkreisradius R und den Winkeln') && advice(quotedConflict).startsWith('Mindestens eine Eingabe ist rechnerisch unvereinbar')
+    && win.marks.InputSideA === 'invalid' && win.marks.InputCircumradius !== 'invalid' && win.marks.InputAngleBeta !== 'invalid',
+  `E5: Widerspruch mit Schritt „… und den Winkeln …“: Rat für unvereinbare Angaben, nur Seite a rot (${quotedConflict})`);
   boxes = explainedBoxes(typedWindow([['InputAngleAlpha', '95'], ['InputSideC', '5']], { right: true }));
   check(boxes.some((b) => b.includes('Warum passen die Winkel nicht?')), 'E5: Box zu „Alpha und Beta … kleiner als 90°“: „Warum passen die Winkel nicht?“');
   setLanguage('en');
@@ -699,30 +721,49 @@ async function reviewChecks() {
     check(boxes.some((b) => b.includes(line) && b.includes('Dreiecksungleichung der Kehrwerte')), `E6: Höhen ${ha}, ${hb}, ${hc}: ${line}`);
   }
 
-  // E7: Summe und Produkt mit den Zahlen der Aufgabe (gegen S und P des Rechenkerns)
+  // E7: Summe und Produkt: die Herleitung mit den Zahlen der Aufgabe steht in der Formel des Rechenkerns, die Box
+  // begründet sie und nennt S (und P) mit denselben Werten
   const sumProductCases = [
-    ['a = 5, α = 30°, U = 20', [['InputSideA', '5'], ['InputAngleAlpha', '30'], ['InputPerimeter', '20']], false, 'S = 20 − 5 = 15, P = (15² − 5²) / (2 · (1 + cos 30°)) = 53.59'],
-    ['F = 10, U = 20, a = 6', [['InputArea', '10'], ['InputPerimeter', '20'], ['InputSideA', '6']], false, 's = 20 / 2 = 10, S = 20 − 6 = 14, P = 10 · 4 + 10² / (10 · 4) = 42.5'],
-    ['F = 10, a = 5, α = 30°', [['InputArea', '10'], ['InputSideA', '5'], ['InputAngleAlpha', '30']], false, 'P = 2 · 10 / sin 30° = 40, S = √(5² + 2 · 40 · (1 + cos 30°)) = 13.202'],
-    ['F = 10, U = 20, α = 30°', [['InputArea', '10'], ['InputPerimeter', '20'], ['InputAngleAlpha', '30']], false, 'P = 2 · 10 / sin 30° = 40, S = (20² + 2 · 40 · (1 + cos 30°)) / (2 · 20) = 13.732'],
-    ['rechtwinklig c = 10, F = 20', [['InputSideC', '10'], ['InputArea', '20']], true, 'S = √(10² + 4 · 20) = 13.416, P = 2 · 20 = 40'],
+    ['a = 5, α = 30°, U = 20', [['InputSideA', '5'], ['InputAngleAlpha', '30'], ['InputPerimeter', '20']], false,
+      'S=\\text{20}-\\text{5}=\\text{15},\\quad P=\\frac{\\text{15}^2-\\text{5}^2}{2(1+\\cos(30^{\\circ}))}=\\text{53.59}', 'P = (S² − a²) / (2(1 + cos α))'],
+    ['F = 10, U = 20, a = 6', [['InputArea', '10'], ['InputPerimeter', '20'], ['InputSideA', '6']], false,
+      's=\\frac{\\text{20}}{2}=\\text{10},\\quad S=\\text{20}-\\text{6}=\\text{14},\\quad P=\\text{10}\\cdot \\text{4}+\\frac{\\text{10}^2}{\\text{10}\\cdot \\text{4}}=\\text{42.5}', 'P = s(s − a) + F² / (s(s − a))'],
+    ['F = 10, a = 5, α = 30°', [['InputArea', '10'], ['InputSideA', '5'], ['InputAngleAlpha', '30']], false,
+      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\sqrt{\\text{5}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}=\\text{13.202}', 'S = √(a² + 2P(1 + cos α))'],
+    ['F = 10, U = 20, α = 30°', [['InputArea', '10'], ['InputPerimeter', '20'], ['InputAngleAlpha', '30']], false,
+      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\frac{\\text{20}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}{2\\cdot \\text{20}}=\\text{13.732}', 'S = (U² + 2P(1 + cos α)) / (2U)'],
+    ['rechtwinklig c = 10, F = 20', [['InputSideC', '10'], ['InputArea', '20']], true, 'S=\\sqrt{\\text{10}^2+4\\cdot \\text{20}}=\\text{13.416}', 'a + b = √(c² + 4F)'],
   ];
-  for (const [id, entries, right, line] of sumProductCases) {
+  for (const [id, entries, right, coreTex, reason] of sumProductCases) {
     win = typedWindow(entries, { right });
-    const sumSteps = win.currentSolution ? orderedSolutionSteps(win.currentSolution, '', win.outputCtx).filter((s) => /S\^2-(?:4P|8F)/.test(s.symbolicFormula)) : [];
+    // Schritte beider Lösungen (die vertauschte Lösung 2 hat ihre eigenen Summe/Produkt-Schritte)
+    const shown = win.currentSolution ? [win.currentSolution, win.currentSolution.alternativeSolution].filter(Boolean) : [];
+    const sumSteps = shown.flatMap((solution) => orderedSolutionSteps(solution, '', win.outputCtx).filter((s) => /S\^2-(?:4P|8F)/.test(s.symbolicFormula)));
     boxes = explainedBoxes(win).filter((b) => b.startsWith('Zwei Seiten aus Summe und Produkt?'));
-    const coreS = sumSteps.map((s) => (/S=\\text\{([^{}]+)\}/.exec(s.substitutedFormula) || [])[1]);
-    check(sumSteps.length >= 1 && boxes.length === sumSteps.length && boxes.every((b) => b.includes(line)) && coreS.every((value) => value && line.includes(`= ${value}`)),
-      `E7: ${id}: ${line} (S des Rechenkerns ${coreS.join(', ')})`);
+    // S aus der Herleitung im Rechenkern („S=\text{20}-\text{5}=\text{15}“ bzw. „S=\sqrt{…}=\text{13.202}“)
+    const coreS = sumSteps.map((s) => (/(?:^|,\\quad )S=(?:[^,]*?=)?\\text\{([^{}]+)\}(?=,|$)/.exec(s.substitutedFormula) || [])[1]);
+    check(sumSteps.length >= 1 && sumSteps.every((s) => s.substitutedFormula.startsWith(coreTex)) && boxes.length === sumSteps.length
+      && boxes.every((b, i) => b.includes(reason) && b.includes(`Hier: S = ${coreS[i]}`)),
+    `E7: ${id}: Herleitung im Rechenkern (${coreTex}), Box mit „${reason}“ und S = ${coreS.join(', ')}`);
   }
 
-  // E8: Massstab mit eingesetzten Werten
-  boxes = explainedBoxes(typedWindow([['InputArea', '20'], ['InputAngleAlpha', '50'], ['InputAngleBeta', '60']]));
-  check(boxes.some((b) => b.includes('m = √(2 · 20 / (sin 50° · sin 60° · sin 70°)) = 8.01, a = m · sin 50° = 6.136')), 'E8: F = 20, α = 50°, β = 60°: m = 8.01, a = m · sin 50° = 6.136');
+  // E7b: Prüfschritt S² − 8F (rechtwinklig, Produkt der Katheten P = 2F): die Box nennt P = 2F und F
+  win = typedWindow([['InputSideC', '5'], ['InputHeightC', '3']], { right: true });
+  boxes = explainedBoxes(win).filter((b) => b.startsWith('Zwei Seiten aus Summe und Produkt?'));
+  check(win.output.kind === 'failure' && boxes.length === 1 && boxes[0].includes('P = a · b = 2F') && boxes[0].includes('darum S² − 4P = S² − 8F')
+    && boxes[0].includes('Hier: S = 7.416, F = 7.5') && boxes[0].includes('S² − 8F darf nicht negativ sein') && !boxes[0].includes('S² − 4P darf'),
+  `E7b: rechtwinklig c = 5, h_c = 3: Prüfschritt-Box mit P = 2F, S² − 8F und F = 7.5${boxes.length ? '' : ' – keine Box'}`);
+
+  // E8: Massstab: die Formel des Rechenkerns zeigt m mit eingesetzten Werten, die Box begründet m und nennt den Wert
+  win = typedWindow([['InputArea', '20'], ['InputAngleAlpha', '50'], ['InputAngleBeta', '60']]);
+  boxes = explainedBoxes(win);
+  const areaScaleStep = orderedSolutionSteps(win.currentSolution, '', win.outputCtx).find((s) => s.title === 'Seite a aus Fläche F und Winkeln berechnet.');
+  check(areaScaleStep && areaScaleStep.substitutedFormula === 'm=\\sqrt{\\frac{2\\cdot \\text{20}}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}}=\\text{8.01},\\quad a=\\text{8.01}\\cdot\\sin(50^{\\circ})=\\text{6.136}'
+    && boxes.some((b) => b.includes('m = √(2F / (sin α · sin β · sin γ))') && b.includes('Hier: m = 8.01, a = 6.136')), 'E8: F = 20, α = 50°, β = 60°: m = 8.01, a = m · sin 50° = 6.136 (Formel und Box)');
   boxes = explainedBoxes(typedWindow([['InputPerimeter', '20'], ['InputAngleAlpha', '50'], ['InputAngleBeta', '60']]));
-  check(boxes.some((b) => b.includes('m = 20 / (sin 50° + sin 60° + sin 70°) = 7.777, b = m · sin 60° = 6.735')), 'E8: U = 20: m = U / (Σ sin) = 7.777');
+  check(boxes.some((b) => b.includes('m = U / (sin α + sin β + sin γ)') && b.includes('Hier: m = 7.777, b = 6.735')), 'E8: U = 20: m = U / (Σ sin) = 7.777');
   boxes = explainedBoxes(typedWindow([['InputInradius', '1.5'], ['InputAngleAlpha', '50'], ['InputAngleBeta', '60']]));
-  check(boxes.some((b) => b.includes('m = 1.5 · (sin 50° + sin 60° + sin 70°) / (sin 50° · sin 60° · sin 70°) = 6.188')), 'E8: r = 1.5: m = r · Σ sin / Π sin = 6.188');
+  check(boxes.some((b) => b.includes('m = r · (sin α + sin β + sin γ) / (sin α · sin β · sin γ)') && b.includes('Hier: m = 6.188')), 'E8: r = 1.5: m = r · Σ sin / Π sin = 6.188');
 
   // E9: Wortlaut
   boxes = explainedBoxes(typedWindow([['InputSideA', '8'], ['InputSideB', '6'], ['InputAngleAlpha', '50']]));
@@ -733,21 +774,24 @@ async function reviewChecks() {
   const sideKindBox = boxes.find((b) => b.startsWith('Wie erkennt man die Seitenart?'));
   check(sideKindBox && sideKindBox.includes('→ ungleichseitig') && !sideKindBox.includes('rechtwinklig'), 'E9: Seitenart-Box nur „ungleichseitig“ (ohne „rechtwinklig“)');
 
-  // E10: Falletikett passend zur Eingabe
+  // E10: Falletikett passend zur Eingabe (im Rechenkern: „Propagation“, wenn die Route nicht von Eingaben ausgeht)
   const caseText = (entries) => {
     const w = typedWindow(entries);
-    return w.currentSolution ? `${w.currentSolution.caseName}: ${solutionCaseExplanation(w.currentSolution, w.outputCtx.given)}` : '–';
+    return w.currentSolution ? `${w.currentSolution.caseName}: ${solverCaseExplanation(w.currentSolution.caseName)}` : '–';
   };
+  const propagationText = 'Propagation: schrittweise Ableitung: Zusatzwerte liefern nach und nach genug Angaben.';
   const derivedSss = caseText([['InputSideA', '5'], ['InputAngleGamma', '40'], ['InputPerimeter', '20']]);
-  check(derivedSss === 'SSS: Seite-Seite-Seite: nach den ersten Schritten sind drei Seiten bekannt (weiter wie SSS).', `E10: a, γ, U: ${derivedSss}`);
-  check(caseText([['InputInradius', '1'], ['InputCircumradius', '2']]).includes('nach den ersten Schritten sind drei Seiten bekannt'), 'E10: r = 1, R = 2: SSS nach den ersten Schritten');
+  check(derivedSss === propagationText, `E10: a, γ, U: ${derivedSss}`);
+  check(caseText([['InputInradius', '1'], ['InputCircumradius', '2']]) === propagationText, 'E10: r = 1, R = 2: Propagation statt SSS');
+  check(caseText([['InputSideA', '5'], ['InputCircumradius', '5'], ['InputAngleBeta', '40']]) === propagationText, 'E10: a, R, β: Propagation statt SSS');
   check(caseText([['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5']]) === 'SSS: Seite-Seite-Seite: drei Seiten sind bekannt.', 'E10: drei eingegebene Seiten: „drei Seiten sind bekannt“ wie bisher');
-  check(caseText([['InputSideA', '5'], ['InputSideB', '6'], ['InputHeightA', '4']]).startsWith('SAS: Seite-Winkel-Seite: nach den ersten Schritten'), 'E10: SAS ohne eingegebenen Winkel: nach den ersten Schritten');
+  check(caseText([['InputSideA', '5'], ['InputSideB', '6'], ['InputHeightA', '4']]) === propagationText, 'E10: SAS ohne eingegebenen Winkel: Propagation');
+  check(caseText([['InputSideA', '5'], ['InputHeightA', '4'], ['InputAngleBeta', '50']]) === propagationText, 'E10: a, h_a, β: Propagation statt SAS');
   check(caseText([['InputSideB', '4'], ['InputSideC', '5'], ['InputAngleAlpha', '60']]) === 'SAS: Seite-Winkel-Seite: zwei Seiten und der eingeschlossene Winkel sind bekannt.', 'E10: SAS mit zwei Seiten und Winkel unverändert');
   win = typedWindow([['InputSideA', '5'], ['InputAngleGamma', '40'], ['InputPerimeter', '20']]);
   setLanguage('en');
   const englishSummary = plainText(cardsHtml(win));
-  check(englishSummary.includes('Side-side-side: after the first steps all three sides are known (continues as SSS).') && englishSummary.includes('Case SSS: Side-side-side: after the first steps'),
+  check(englishSummary.includes('Case: Propagation – stepwise derivation: derived values gradually provide enough information.') && englishSummary.includes('Case Propagation: stepwise derivation: derived values gradually provide enough information.'),
     'E10: englisch in der Fallzeile und in „Lage der Angaben“');
   setLanguage('de');
 

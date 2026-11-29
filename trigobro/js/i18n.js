@@ -370,6 +370,14 @@ const ENGLISH_CASES = [
   ['Gegenwinkel über Sinussatz', 'Opposite angle via sine rule'],
   ['Zweiter möglicher Gegenwinkel', 'Second possible opposite angle'],
   ['Winkelangaben normalisieren', 'Normalize angle values'],
+  ['Inkreisradius normalisieren', 'Normalize inradius'],
+  ['Umkreisradius normalisieren', 'Normalize circumradius'],
+  ['Inkreisradius aus Durchmesser', 'Incircle radius from the diameter'],
+  ['Umkreisradius aus Durchmesser', 'Circumcircle radius from the diameter'],
+  ['Maximale Fläche im Umkreis', 'Maximum area in the circumcircle'],
+  ['Seite und Umkreisradius', 'Side and circumradius'],
+  ['Umfang und Halbumfang', 'Perimeter and semiperimeter'],
+  ['Dreiecksungleichung', 'Triangle inequality'],
   ['Dreiecksart', 'Triangle type'],
   ['Seiten/Winkel', 'Sides/angles'],
   ['Gesamt', 'Overall'],
@@ -519,10 +527,53 @@ const ENGLISH_PARTS = [
   ['Kein Dreieck möglich.', 'No triangle possible.'],
   ['SSA: zweite Lösung mit dem Supplementwinkel.', 'SSA: second solution with the supplementary angle.'],
   ['Fläche und zwei Seiten: zweite Lösung mit dem Supplementwinkel.', 'Area and two sides: second solution with the supplementary angle.'],
+  ['Höhe und Seite: zweite Lösung mit dem Supplementwinkel.', 'Height and side: second solution with the supplementary angle.'],
+  ['Umkreisradius und Seite: zweite Lösung mit dem Supplementwinkel.', 'Circumradius and side: second solution with the supplementary angle.'],
+  ['Zweite Lösung mit dem Supplementwinkel vorhanden.', 'Second solution with the supplementary angle available.'],
+  ['Dies ist die zweite mögliche Lösung mit dem Supplementwinkel.', 'This is the second possible solution with the supplementary angle.'],
+  ['Zweite Lösung mit vertauschten Seiten vorhanden.', 'Second solution with swapped sides available.'],
+  ['Dies ist die zweite mögliche Lösung mit vertauschten Seiten.', 'This is the second possible solution with swapped sides.'],
+  ['Der allgemeine Gleichungslöser hat mehrere passende Dreiecke gefunden; Lösung 2 zeigt ein weiteres.', 'The general equation solver found several matching triangles; solution 2 shows another one.'],
+  ['Dies ist ein weiteres passendes Dreieck des allgemeinen Gleichungslösers.', 'This is another matching triangle from the general equation solver.'],
+  ['Durch Vertauschen von b und c entstehen weitere Lösungen.', 'Swapping b and c gives further solutions.'],
+  ['Durch Vertauschen von a und c entstehen weitere Lösungen.', 'Swapping a and c gives further solutions.'],
+  ['Durch Vertauschen von a und b entstehen weitere Lösungen.', 'Swapping a and b gives further solutions.'],
+  ['Es gibt weitere passende Dreiecke; angezeigt werden zwei davon.', 'There are further matching triangles; two of them are shown.'],
+  ['Kathete b = h_a (Höhe zu a ist im rechtwinkligen Dreieck die Kathete b).', 'Leg b = h_a (in a right triangle the height to a is leg b).'],
+  ['Kathete a = h_b (Höhe zu b ist im rechtwinkligen Dreieck die Kathete a).', 'Leg a = h_b (in a right triangle the height to b is leg a).'],
+  ['h_c muss kleiner als die Kathete a sein.', 'h_c must be smaller than leg a.'],
+  ['h_c muss kleiner als die Kathete b sein.', 'h_c must be smaller than leg b.'],
   ['Katheten a und b vertauscht beschriftet.', 'Legs a and b labelled the other way round.'],
+  ['Summe S und Produkt P der Seiten b und c geprüft.', 'Sum S and product P of sides b and c checked.'],
+  ['Summe S und Produkt P der Seiten a und c geprüft.', 'Sum S and product P of sides a and c checked.'],
+  ['Summe S und Produkt P der Seiten a und b geprüft.', 'Sum S and product P of sides a and b checked.'],
+  ['Summe S und Produkt P der Katheten a und b geprüft.', 'Sum S and product P of legs a and b checked.'],
   ['Hypotenuse c aus Fläche F und Umfang U berechnet.', 'Hypotenuse c calculated from area F and perimeter U.'],
   ['Dritter Winkel über Winkelsumme berechnet.', 'Third angle calculated from the angle sum.'],
   // Schritt-Titel "X aus Y berechnet." in englischer Wortstellung "X calculated from Y.".
+  // Zusammengesetzte Titel aus SetSidesFromPerimeterIncludedAngle, SetSidesFromAreaPerimeterIncludedAngle
+  // und SetDerivedAngleFromHeightRatio (vor den kürzeren Formen mit " und Seite " bzw. " und Winkel ").
+  [' aus Umfang U, Seite c und Winkel α berechnet.', ' calculated from perimeter U, side c and angle α.'],
+  [' aus Umfang U, Seite b und Winkel α berechnet.', ' calculated from perimeter U, side b and angle α.'],
+  [' aus Umfang U, Seite c und Winkel β berechnet.', ' calculated from perimeter U, side c and angle β.'],
+  [' aus Umfang U, Seite a und Winkel β berechnet.', ' calculated from perimeter U, side a and angle β.'],
+  [' aus Umfang U, Seite b und Winkel γ berechnet.', ' calculated from perimeter U, side b and angle γ.'],
+  [' aus Umfang U, Seite a und Winkel γ berechnet.', ' calculated from perimeter U, side a and angle γ.'],
+  [' aus Umfang U, Seite c und Seite b berechnet.', ' calculated from perimeter U, side c and side b.'],
+  [' aus Umfang U, Seite b und Seite c berechnet.', ' calculated from perimeter U, side b and side c.'],
+  [' aus Umfang U, Seite c und Seite a berechnet.', ' calculated from perimeter U, side c and side a.'],
+  [' aus Umfang U, Seite a und Seite c berechnet.', ' calculated from perimeter U, side a and side c.'],
+  [' aus Umfang U, Seite b und Seite a berechnet.', ' calculated from perimeter U, side b and side a.'],
+  [' aus Umfang U, Seite a und Seite b berechnet.', ' calculated from perimeter U, side a and side b.'],
+  [' aus Fläche F, Umfang U und Winkel α berechnet.', ' calculated from area F, perimeter U and angle α.'],
+  [' aus Fläche F, Umfang U und Winkel β berechnet.', ' calculated from area F, perimeter U and angle β.'],
+  [' aus Fläche F, Umfang U und Winkel γ berechnet.', ' calculated from area F, perimeter U and angle γ.'],
+  [' aus h_a und Seite c berechnet.', ' calculated from h_a and side c.'],
+  [' aus h_a und Seite b berechnet.', ' calculated from h_a and side b.'],
+  [' aus h_b und Seite c berechnet.', ' calculated from h_b and side c.'],
+  [' aus h_b und Seite a berechnet.', ' calculated from h_b and side a.'],
+  [' aus h_c und Seite b berechnet.', ' calculated from h_c and side b.'],
+  [' aus h_c und Seite a berechnet.', ' calculated from h_c and side a.'],
   [' aus Fläche F, Umkreisradius R und den Seiten b, c berechnet.', ' calculated from area F, circumradius R and sides b, c.'],
   [' aus Fläche F, Umkreisradius R und den Seiten a, c berechnet.', ' calculated from area F, circumradius R and sides a, c.'],
   [' aus Fläche F, Umkreisradius R und den Seiten a, b berechnet.', ' calculated from area F, circumradius R and sides a, b.'],
@@ -533,6 +584,8 @@ const ENGLISH_PARTS = [
   [' aus Fläche F, Umfang U und Seite a berechnet.', ' calculated from area F, perimeter U and side a.'],
   [' aus Inkreisradius r und Kathete b berechnet.', ' calculated from inradius r and leg b.'],
   [' aus Inkreisradius r und Kathete a berechnet.', ' calculated from inradius r and leg a.'],
+  [' aus h_c und Kathete a berechnet.', ' calculated from h_c and leg a.'],
+  [' aus h_c und Kathete b berechnet.', ' calculated from h_c and leg b.'],
   [' aus Fläche F und Inkreisradius r berechnet.', ' calculated from area F and inradius r.'],
   [' aus Umfang U und den Seiten b, c berechnet.', ' calculated from perimeter U and sides b, c.'],
   [' aus Umfang U und den Seiten a, c berechnet.', ' calculated from perimeter U and sides a, c.'],
@@ -633,7 +686,7 @@ const ENGLISH_PARTS = [
   ['R = 2r wäre gleichseitig, passt aber nicht zum rechtwinkligen Dreieck.', 'R = 2r would be equilateral, but does not match the right-angled triangle.'],
   ['Umfang U und Halbumfang s widersprechen sich. Es muss U = 2s gelten.', 'Perimeter U and semiperimeter s contradict each other. U = 2s must hold.'],
   ['Diese Kombination aus Angaben kann nicht eindeutig berechnet werden.', 'This combination of inputs cannot be calculated uniquely.'],
-  ['Diese Angaben bestimmen das Dreieck nicht eindeutig. Es bleiben mehrere passende Dreiecke moeglich.', 'These inputs do not determine the triangle uniquely. Several matching triangles remain possible.'],
+  ['Diese Angaben bestimmen das Dreieck nicht eindeutig. Es bleiben mehrere passende Dreiecke möglich.', 'These inputs do not determine the triangle uniquely. Several matching triangles remain possible.'],
   ['r und R bestimmen ein Dreieck nicht eindeutig. Nur im Sonderfall R = 2r ist das Dreieck gleichseitig; bei R > 2r gibt es mehrere mögliche Dreiecke. Ergänze z. B. eine Seite, zwei Winkel, Fläche oder Umfang.', 'r and R do not determine a triangle uniquely. Only in the special case R = 2r is the triangle equilateral; for R > 2r there are several possible triangles. Add, for example, a side, two angles, area or perimeter.'],
   ['Eine Seite, ihr Gegenwinkel und der Umkreisradius bestimmen das Dreieck nicht eindeutig. Diese drei Angaben hängen über Seite = 2R sin(Gegenwinkel) zusammen; ergänze z. B. noch einen weiteren Winkel, eine weitere Seite, eine Höhe, Fläche oder Umfang.', 'A side, its opposite angle and the circumradius do not determine the triangle uniquely. These three values are linked by side = 2R sin(opposite angle); add, for example, another angle, another side, a height, area or perimeter.'],
   ['Maß- und Kreiswerte legen die Größe fest, aber ohne genug Seiten- oder Winkelinformation nicht eindeutig die Form. Ergänze mindestens eine Seite mit passenden Winkeln, zwei Winkel oder weitere Seitenangaben.', 'Size and circle values fix the size, but without enough side or angle information they do not determine the shape uniquely. Add at least one side with matching angles, two angles or more side values.'],
@@ -668,10 +721,17 @@ const ENGLISH_PARTS = [
   ['Die Angaben ergeben keinen gültigen Winkel', 'The inputs do not give a valid angle'],
   ['Die Angaben widersprechen sich bei Seite', 'The inputs contradict each other for side'],
   ['Die Angaben widersprechen sich bei Winkel', 'The inputs contradict each other for angle'],
+  ['Die Angaben widersprechen sich bei Fläche F', 'The inputs contradict each other for area F'],
+  ['Die Angaben widersprechen sich bei Umfang U', 'The inputs contradict each other for perimeter U'],
+  ['Die Angaben widersprechen sich bei Halbumfang s', 'The inputs contradict each other for semiperimeter s'],
+  ['Die Angaben widersprechen sich bei Inkreisradius r', 'The inputs contradict each other for inradius r'],
   ['Die Angaben widersprechen sich.', 'The inputs contradict each other.'],
   [' eingegeben, berechnet wäre ', ' as entered, but the calculation gives '],
   [', berechnet wäre ', ', calculated: '],
   ['Eingegeben ist ', 'Entered: '],
+  ['Bekannt ist ', 'Known: '],
+  [', aus dem Schritt „', '; the step “'],
+  ['“ folgt ', '” gives '],
   [', aus der Lösung folgt ', ', the solution gives '],
   [' passt nicht zur berechneten Lösung.', ' does not match the calculated solution.'],
   ['Der eingegebene Winkel (', 'The entered angle ('],
@@ -758,7 +818,7 @@ const ENGLISH_PARTS = [
   ['Dies ist die zweite mögliche Beschriftung der Katheten.', 'This is the second possible labelling of the legs.'],
   ['Die beiden Katheten können ohne eine Angabe zu a, b, Alpha oder Beta vertauscht beschriftet werden.', 'Without a value for a, b, Alpha or Beta, the two legs can be labelled the other way round.'],
   ['Dieser Wert ist Teil der gefundenen Seiten a, b und c.', 'This value is part of the found sides a, b and c.'],
-  ['Der allgemeine Gleichungsloeser hat mehrere passende Dreiecke gefunden; angezeigt wird eine gueltige Loesung.', 'The general equation solver found several matching triangles; one valid solution is shown.'],
+  ['Der allgemeine Gleichungslöser hat mehrere passende Dreiecke gefunden; angezeigt wird eine gültige Lösung.', 'The general equation solver found several matching triangles; one valid solution is shown.'],
   ['Numerischer Lösungsweg.', 'Numerical solution path.'],
   ['Zielwerte aus deinen Eingaben: ', 'Target values from your inputs: '],
   ['deine Eingaben', 'your inputs'],
@@ -1113,7 +1173,7 @@ const FORMULA_REPLACEMENTS = [
   ['\\text{nur, wenn dadurch ein gültiger dritter Winkel bleibt}', '\\text{only if this leaves a valid third angle}'],
   ['\\text{ nur, wenn dadurch ein gültiger dritter Winkel bleibt}', '\\text{ only if this leaves a valid third angle}'],
   ['\\text{zwei bekannte Winkel}', '\\text{two known angles}'],
-  ['\\text{ aus numerischer Loesung}', '\\text{ from numerical solution}'],
+  ['\\text{ aus numerischer Lösung}', '\\text{ from numerical solution}'],
   ['\\text{Zielwerte}', '\\text{target values}'],
   ['\\text{Suche}', '\\text{search}'],
   ['\\text{ Starts}', '\\text{ starts}'],
@@ -1131,7 +1191,7 @@ const FORMULA_PATTERNS = FORMULA_REPLACEMENTS.map(([find, replacement]) => [new 
 // =================================================================================================================
 // Texte, die die Web-Fassung erst zur Laufzeit zusammensetzt und die die Desktop-Übersetzung nur teilweise kennt:
 // das Protokoll des Winkelparsers mit den eingesetzten Werten („Dezimalwert direkt aus Eingabe: 50“), die Meldung
-// zum Maximalwert einer Einheit, die Statuszeile „Noch hilfreich: …“ und einzelne Titel der Direktwerte.
+// zum Maximalwert einer Einheit, die Statuszeile „Noch hilfreich: …“ und ein Ratschlag, den es nur im Web gibt.
 // Sie greifen in auto() VOR den Desktop-Einträgen, aber nur auf diese vollständigen Formen (mit Werten bzw. als
 // ganzer Text). Die einzelnen Literale des Desktops ergeben darum dasselbe wie vorher – das prüft tests-i18n.js gegen
 // tests-i18n-fixtures.js; ändert ein Zusatz dort ein Ergebnis, ist er hier falsch gefasst. Übersetzte Stellen
@@ -1162,19 +1222,12 @@ const WEB_SUGGESTIONS = new Map([
 ]);
 const WEB_SUGGESTION_PATTERN = `(?:${[...WEB_SUGGESTIONS.keys()].map(escapeRegExp).join('|')})`;
 
-// ganze Texte, exakt (mit Gross-/Kleinschreibung): Titel, die js/app.js aus Teilen zusammensetzt, und Ratschläge,
-// die es nur im Web gibt (js/solution.js failureAdvice)
+// ganze Texte, exakt (mit Gross-/Kleinschreibung): Ratschläge, die es nur im Web gibt (js/solution.js failureAdvice).
+// „Inkreisradius/Umkreisradius aus Durchmesser“ übersetzt inzwischen L10n.xojo_code selbst.
 const WEB_CASES = new Map([
-  ['Inkreisradius aus Durchmesser', 'Incircle radius from the diameter'],
-  ['Umkreisradius aus Durchmesser', 'Circumcircle radius from the diameter'],
   ['Es fehlen Angaben: Ein Dreieck braucht drei unabhängige Werte, darunter mindestens eine Länge.',
     'Data is missing: a triangle needs three independent values, at least one of them a length.'],
 ]);
-
-// Seitenname im Titel: „Seite b“ → „side b“, „Winkel γ“ → „angle γ“
-function webPartName(kind, name) {
-  return `${kind === 'Seite' ? 'side' : 'angle'} ${name}`;
-}
 
 // Zeilen bzw. Sätze mit eingesetzten Werten: [RegExp, Ersatz (Funktion mit den Gruppen des Treffers)]
 const WEB_PATTERNS = [
@@ -1200,21 +1253,8 @@ const WEB_PATTERNS = [
     }
     return `Still useful: ${items.join(', ')}`;
   }],
-  // Fall nach den ersten Schritten (js/solution.js solutionCaseExplanation), auch in „Fall SSS: …“
-  [/Seite-Seite-Seite: nach den ersten Schritten sind drei Seiten bekannt \(weiter wie SSS\)\./g,
-    () => 'Side-side-side: after the first steps all three sides are known (continues as SSS).'],
-  [/Seite-Winkel-Seite: nach den ersten Schritten sind zwei Seiten und der eingeschlossene Winkel bekannt \(weiter wie SAS\)\./g,
-    () => 'Side-angle-side: after the first steps two sides and the included angle are known (continues as SAS).'],
-  [/Winkel-Seite-Winkel oder Winkel-Winkel-Seite: nach den ersten Schritten sind zwei Winkel und eine Seite bekannt \(weiter wie ASA\/AAS\)\./g,
-    () => 'Angle-side-angle or angle-angle-side: after the first steps two angles and one side are known (continues as ASA/AAS).'],
-  // Schritttitel, die der Rechenkern mit Werten zusammensetzt (keine Literale des Desktops); die Desktop-Übersetzung
-  // stellt dort „calculated“ ans Ende („Side b from Perimeter U, side a and angle γ calculated.“). Nur ganze Zeilen.
-  [/^Seite ([abc]) aus Umfang U, Seite ([abc]) und (Seite|Winkel) ([abcαβγ]) berechnet\.$/gm,
-    (m, side, known, kind, name) => `Side ${side} calculated from perimeter U, side ${known} and ${webPartName(kind, name)}.`],
-  [/^Seite ([abc]) aus Fläche F, Umfang U und Winkel ([αβγ]) berechnet\.$/gm,
-    (m, side, angle) => `Side ${side} calculated from area F, perimeter U and angle ${angle}.`],
-  [/^([αβγ]) aus h_([abc]) und Seite ([abc]) berechnet\.$/gm,
-    (m, angle, height, side) => `${angle} calculated from h_${height} and side ${side}.`],
+  // Nicht mehr hier: der Fall „nach den ersten Schritten“ (der Rechenkern meldet dann „Propagation“) und die
+  // zusammengesetzten Schritttitel „Seite b aus Umfang U, Seite a und Winkel γ berechnet.“ usw. (L10n.xojo_code).
 ];
 
 function webToken(index) {

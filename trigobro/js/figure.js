@@ -1,6 +1,7 @@
 // Dreiecksskizze als SVG – Port von TriangleCanvasRenderer.xojo_code (TrigoBro 15.3.0, Xojo-Canvas) im Stil von
 // StatiCulator Web: 1:1 in der Kartenbreite (1 SVG-Einheit = 1 px), Haarlinien, schlanke gefüllte Pfeilspitzen,
-// Vermassung der Seiten nach SIA 400 / DIN 1356 (shared/dimension.js), Farben über CSS-Variablen (css/figure.css,
+// Seitenbeschriftung „a = …“ direkt an der Seite wie im Desktop (keine Masslinien: bei schrägen Dreiecksseiten
+// machen sie die Skizze nur unruhig), Farben über CSS-Variablen (css/figure.css,
 // Hell/Dunkel; die Attribute tragen die hellen Farben für Export, Druck und Node).
 //
 // Ablauf wie Draw im Desktop: Wasserzeichen, Guards, Massstab und Lage (B links unten, C rechts, A oben), Spiegeln
@@ -10,7 +11,6 @@
 // Eingabefelder und Lösungsweg sich gegenseitig hervorheben.
 import { formatNumber, fromRadians, formatForUnit, shortSymbol } from './angle.js';
 import { t, text } from './i18n.js';
-import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
 import { escapeHtml } from '../shared/format.js';
 
 const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
@@ -107,7 +107,7 @@ const DIM_LINE = 0.12;
 const DIM_SHAPE = 0.09;
 const DIM_LABEL = 0.16;
 
-// Vermassung der Seiten: Masslinie im Abstand DIM_OFFSET parallel zur Seite, ausserhalb des Dreiecks.
+// Grundabstand der Eckbeschriftung (A, B, C) von der Ecke
 const DIM_OFFSET = 18;
 
 // ---------- Texte ----------
@@ -625,39 +625,14 @@ function arrowSvg(from, to, color, width = 1, head = 7, attrs = '') {
     + `<path class="tri-radius-head" d="${arrowHeadPath(to.x, to.y, angle, head)}" fill="${color}" stroke="${color}" stroke-width="0.5" stroke-linejoin="miter"/>`;
 }
 
-// Schrägstrich der Masslinie: 45° zur Leserichtung; waagrecht und senkrecht wie shared/dimension.js.
-function dimTick(p, direction) {
-  if (Math.abs(direction.y) < 1e-9) return dimSlash(p.x, p.y, false);
-  if (Math.abs(direction.x) < 1e-9) return dimSlash(p.x, p.y, true);
-  const u = rotateVector(direction, -Math.PI / 4);
-  const half = DIM_STYLE.slash * Math.SQRT2;
-  return `<line class="dim-tick" ${lineAttrs(sub(p, mul(u, half)), add(p, mul(u, half)))} stroke="${DIM_STYLE.term}" stroke-width="${DIM_STYLE.slashWidth}"/>`;
-}
-
-// Mass einer Seite p–q, Masslinie auf der vom Gegenpunkt abgewandten Seite.
-function sideDimension(p, q, opposite) {
+// Lage einer Seite p–q für ihre Beschriftung: Richtung, Normale nach aussen (vom Gegenpunkt weg) und Mitte.
+function sideGeometry(p, q, opposite) {
   const length = dist(p, q);
   if (!(length > 1e-6)) return null;
   const dir = pt((q.x - p.x) / length, (q.y - p.y) / length);
   let normal = pt(dir.y, -dir.x);
   if ((opposite.x - p.x) * normal.x + (opposite.y - p.y) * normal.y > 0) normal = mul(normal, -1);
-  const p1 = add(p, mul(normal, DIM_OFFSET));
-  const q1 = add(q, mul(normal, DIM_OFFSET));
-  const extFromP = add(p, mul(normal, DIM_STYLE.gap));
-  const extToP = add(p, mul(normal, DIM_OFFSET + DIM_STYLE.extOver));
-  const extFromQ = add(q, mul(normal, DIM_STYLE.gap));
-  const extToQ = add(q, mul(normal, DIM_OFFSET + DIM_STYLE.extOver));
-  const lineFrom = sub(p1, mul(dir, DIM_STYLE.lineOver));
-  const lineTo = add(q1, mul(dir, DIM_STYLE.lineOver));
-  const svg = extLine(extFromP.x, extFromP.y, extToP.x, extToP.y)
-    + extLine(extFromQ.x, extFromQ.y, extToQ.x, extToQ.y)
-    + dimLine(lineFrom.x, lineFrom.y, lineTo.x, lineTo.y)
-    + dimTick(p1, dir)
-    + dimTick(q1, dir);
-  return {
-    svg, dir, normal, p1, q1, center: mid(p1, q1),
-    segments: [[extFromP, extToP], [extFromQ, extToQ], [lineFrom, lineTo]],
-  };
+  return { dir, normal, center: mid(p, q) };
 }
 
 // ---------- SVG ----------
@@ -857,7 +832,7 @@ export function renderTriangleSvg(state) {
     heights.push({ ...h, foot: footPoint });
   }
 
-  // Dreieck (DrawTriangle) mit Vermassung der Seiten
+  // Dreieck (DrawTriangle)
   const sideDefs = [
     { key: 'a', p: B, q: C, opposite: A, value: layout.aOrig },
     { key: 'b', p: C, q: A, opposite: B, value: layout.bOrig },
@@ -865,16 +840,14 @@ export function renderTriangleSvg(state) {
   ];
   const sides = [];
   for (const side of sideDefs) {
-    const dimension = sideDimension(side.p, side.q, side.opposite);
+    const geometry = sideGeometry(side.p, side.q, side.opposite);
     const width = r(pen(side.key, 1.5, 3.2) * 10) / 10;
     shapes.push(`<g class="tri-side k-${side.key}${stateClass(side.key)}" data-key="${side.key}" pointer-events="none"${dimAttr(side.key, DIM_LINE)}>`
       + `<line class="tri-line" ${lineAttrs(side.p, side.q)} stroke="${COLORS.line}" stroke-width="${width}" stroke-linecap="round"${crisp(side.p, side.q)}/>`
-      + (dimension ? `<g class="tri-dim">${dimension.svg}</g>` : '')
       + '</g>');
     hits.push(`<line class="tri-hit" data-key="${side.key}" ${lineAttrs(side.p, side.q)} stroke="transparent" stroke-width="12" stroke-linecap="round"/>`);
     placer.segment(side.p, side.q, 2, 2);
-    if (dimension) for (const [p, q] of dimension.segments) placer.segment(p, q, 1, 1);
-    sides.push({ ...side, dimension });
+    sides.push({ ...side, geometry });
   }
 
   // ---------- Beschriftungen ----------
@@ -939,7 +912,7 @@ export function renderTriangleSvg(state) {
       + `<text x="${r(rect.x + rect.w / 2)}" y="${r(rect.y + rect.h / 2 + size * 0.36)}" text-anchor="middle" font-size="${size}" font-weight="700" fill="${COLORS.text}" paint-order="stroke" stroke="${COLORS.halo}" stroke-width="3" stroke-linejoin="round">${v.name}</text></g>`);
   }
 
-  // Seiten (DrawSideLabels): Masszahl „a = …“ über der Masslinie
+  // Seiten (DrawSideLabels): „a = …“ direkt neben der Seite, zuerst aussen in der Mitte
   const desktopSide = {
     a: layout.rot(pt((layout.pre.B.x + layout.pre.C.x) / 2, layout.pre.B.y + 20)),
     b: layout.rot(mid(layout.pre.C, layout.pre.A)),
@@ -948,13 +921,13 @@ export function renderTriangleSvg(state) {
   for (const side of sides) {
     const spec = singleBadge(side.key, side.key, `${side.key} = ${fmt(side.value)}`);
     const candidates = [];
-    if (side.dimension) {
-      const { normal, dir, center } = side.dimension;
-      const offset = DIM_STYLE.textGap - 1 + halfExtent(normal, spec.w, spec.h);
-      const above = add(center, mul(normal, offset));
+    if (side.geometry) {
+      const { normal, dir, center } = side.geometry;
+      const offset = 5 + halfExtent(normal, spec.w, spec.h);
+      const outside = add(center, mul(normal, offset));
       const slide = spec.w / 2 + 10;
-      candidates.push(above, add(above, mul(dir, slide)), add(above, mul(dir, -slide)), add(center, mul(normal, offset + spec.h + 4)));
-      candidates.push(add(mid(side.p, side.q), mul(normal, -(6 + halfExtent(normal, spec.w, spec.h)))));
+      candidates.push(outside, add(outside, mul(dir, slide)), add(outside, mul(dir, -slide)), add(center, mul(normal, offset + spec.h + 4)));
+      candidates.push(add(center, mul(normal, -offset)));
     }
     candidates.push(desktopSide[side.key]);
     placeBadge(spec, candidates);

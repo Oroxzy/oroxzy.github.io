@@ -18,15 +18,44 @@ import { BOOKS } from './sources.js';
 
 export function tex(source, display = false) {
   if (typeof window !== 'undefined' && window.katex) {
-    return window.katex.renderToString(source, {
+    const render = (part) => window.katex.renderToString(part, {
       throwOnError: false,
       displayMode: display,
       strict: 'ignore',
       // \htmlData markiert Glieder für den Hover (Last und Hebelarm in der Skizze)
       trust: (context) => context.command === '\\htmlData',
     });
+    // Mehrere Werte in einer Zeile („M_max = …,\qquad M_min = …“): jeder Wert für sich und ohne Umbruch – die
+    // Zeile bricht nur zwischen den Werten um, nie hinter einem „=“ mitten in einem Wert
+    const parts = display ? [source] : texParts(source);
+    if (parts.length < 2) return render(source);
+    return parts.map((part) => `<span class="tex-part">${render(part)}</span>`).join(' ');
   }
   return `<code>${escapeHtml(source)}</code>`;
+}
+
+// TeX an „,\qquad“ ausserhalb von Klammern teilen; das Komma bleibt beim linken Teil
+export function texParts(source) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  const s = String(source);
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') {
+      i++; // Befehl bzw. maskiertes Zeichen (\{ \} \\): das nächste Zeichen zählt nicht als Klammer
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') depth = Math.max(0, depth - 1);
+    else if (c === ',' && depth === 0 && s.startsWith('\\qquad', i + 1) && !/[a-zA-Z]/.test(s[i + 7] || '')) {
+      parts.push(s.slice(start, i + 1));
+      start = i + 7;
+      i += 6;
+    }
+  }
+  parts.push(s.slice(start));
+  return parts.map((p) => p.trim()).filter(Boolean);
 }
 
 // Einheit hinter einer Zahl; Hochzahlen wie in „N/mm^2“ werden echt hochgestellt
@@ -45,6 +74,15 @@ export const given = (html) => `<p class="sol-note sol-given">${html}</p>`;
 export const underlined = (source) => `\\underline{\\underline{${source}}}`;
 // TeX: Haken bzw. Kreuz hinter einer Bedingung (grün erfüllt, rot nicht erfüllt)
 export const checkMark = (good) => (good ? '\\ {\\color{#15803d}\\checkmark}' : '\\ {\\color{#b91c1c}\\times}');
+
+// TeX: „=“ oder „≈“ vor einem Ergebnis. Gerechnet wird immer mit den genauen Werten; die Zeile zeigt die eingesetzten
+// Zahlen aber gerundet. Ergibt die Rechnung mit den gezeigten Zahlen (calc) nicht genau das gezeigte Ergebnis
+// (shown, Text wie „38.98“), steht „≈“ – z. B. 73.13 − 34.14 ≈ 38.98, weil genau 73.125 − 34.141 = 38.984.
+export function relation(calc, shown) {
+  const text = String(shown);
+  const digits = (text.split('.')[1] || '').length;
+  return Number.isFinite(calc) && fixed(calc, digits) === fixed(Number(text), digits) ? '=' : '\\approx';
+}
 
 // ---------- Seitenangaben ----------
 // ref: { book: 'C4' | 'C5' | 'HBT', page: '39' | '38/39' | null, what: 'HEB, S235, Knicken um y', lookup } (sources.js)
@@ -84,11 +122,13 @@ export function why(summary, paragraphs) {
 
 // ---------- Nachweis: Verhältnis < 1.0 ----------
 
-// Verhältnis mit zwei Stellen; knapp um 1 so viele Stellen, dass „1.00 > 1.0“ nicht vorkommt
+// Verhältnis mit zwei Stellen; knapp um 1 so viele Stellen, dass weder „1.00 > 1.0“ noch „1.00 ≤ 1.0“ (bei 0.997)
+// vorkommt: erfüllt heisst strikt „< 1.0“, „≤“ nur, wenn es auch mit vier Stellen 1.0000 ergibt
 export function ratioText(eta) {
   if (!Number.isFinite(eta)) return '–';
   let digits = 2;
   while (digits < 4 && eta > 1 && Number(fixed(eta, digits)) <= 1) digits++;
+  while (digits < 4 && eta < 1 && Number(fixed(eta, digits)) >= 1) digits++;
   return fixed(eta, digits);
 }
 
@@ -101,7 +141,8 @@ export function proofTex(item) {
   const digits = item.digits ?? 1;
   const value = (v) => (typeof v === 'string' ? v : fixed(v, digits));
   const label = item.label ? `\\text{${item.label}:}\\quad ` : '';
-  return `${label}\\dfrac{${item.numName}}{${item.denName}} = \\dfrac{${value(item.num)}}{${value(item.den)}} = ${underlined(shown)} ${rel} 1.0${checkMark(good)}`;
+  // „0.50 < 1.0 ✓“ in Klammern: KaTeX bricht nur zwischen den Gleichheitszeichen um, nicht vor „1.0“
+  return `${label}\\dfrac{${item.numName}}{${item.denName}} = \\dfrac{${value(item.num)}}{${value(item.den)}} = {${underlined(shown)} ${rel} 1.0${checkMark(good)}}`;
 }
 
 // Bezeichnung (Biegung, Querkraft …) als Text vor der Formel: so bricht eine lange Zeile auf schmalen
@@ -149,8 +190,11 @@ const decodeHtml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(
 const plainText = (html) => decodeHtml(html.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
 
 // TeX-Quelltext einer Formel: aus der KaTeX-Annotation (Browser) bzw. aus <code> (ohne KaTeX, z. B. in Node)
+// (eine an „,\qquad“ geteilte Zeile hat mehrere Annotationen: wieder zusammensetzen)
 function texSource(html) {
-  const m = html.match(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/) || html.match(/<code>([\s\S]*?)<\/code>/);
+  const parts = [...html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)].map((m) => decodeHtml(m[1]));
+  if (parts.length) return parts.join('\\qquad ');
+  const m = html.match(/<code>([\s\S]*?)<\/code>/);
   return m ? decodeHtml(m[1]) : '';
 }
 

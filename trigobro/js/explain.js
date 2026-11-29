@@ -89,7 +89,7 @@ function formulaNumbers(substituted) {
 // Winkel der zweiten Lösung heissen in den Formeln \beta_2 usw.; (?:_2)? lässt das zu
 const P = {
   angleSum: /^\\(alpha|beta|gamma)=(?:\\pi|180\^\{\\circ\})-\\(alpha|beta|gamma)(?:_2)?-\\(alpha|beta|gamma)(?:_2)?/,
-  complement: /^\\(alpha|beta)=\\frac\{\\pi\}\{2\}-\\(alpha|beta)/,
+  complement: /^\\(alpha|beta)=(?:\\frac\{\\pi\}\{2\}|90\^\{\\circ\})-\\(alpha|beta)/,
   sineSide: /^([abc])=([abc])\\frac\{\\sin\(\\(alpha|beta|gamma)(?:_2)?\)\}\{\\sin\(\\(alpha|beta|gamma)(?:_2)?\)\}/,
   ssa: /^\\(alpha|beta|gamma)=\\arcsin\\left\(\\frac\{([abc])\\sin\(\\(alpha|beta|gamma)\)\}\{([abc])\}\\right\)/,
   cosSide: /^([abc])=\\sqrt\{([abc])\^2\+([abc])\^2-2[abc][abc]\\cos\(\\(alpha|beta|gamma)(?:_2)?\)\}/,
@@ -172,8 +172,7 @@ function classify(item, x) {
   if ((m = match('areaFromHeight'))) return { kind: 'areaFromHeight', m };
   if ((m = match('areaAngle'))) return { kind: 'areaAngle', m };
   if ((m = match('legFromArea'))) return { kind: 'legFromArea', m };
-  if (T('und Winkeln') || T('den Winkeln') || (T('Hypotenuse c aus') && T('und α') && !T('Inkreisradius'))
-    || ((T('Kathete a aus') || T('Kathete b aus')) && (T('Fläche F und α') || T('Umfang U und α')))) {
+  if (T('und Winkeln') || T('den Winkeln') || (T('Hypotenuse c aus') && T('und α') && !T('Inkreisradius'))) {
     return { kind: 'scale' };
   }
   if (match('sumProduct')) return { kind: 'sumProduct' };
@@ -506,13 +505,21 @@ const BUILDERS = {
     const [, angle, side] = c.m;
     const S = V.get(side);
     const R = V.get('circumradius');
-    const line = S !== null && R !== null ? `sin ${GREEK[angle]} = ${V.num(S)} / (2 · ${V.num(R)}) = ${V.ratio(S / (2 * R))}` : V.list([side, 'circumradius']);
-    const acute = S !== null && R !== null ? Math.asin(Math.min(1, S / (2 * R))) : null;
-    return why(L('Warum sin α = a / 2R?', 'Why sin α = a / 2R?'), [
-      L('Aus dem erweiterten Sinussatz a / sin α = 2R folgt sin α = a / 2R. Jede Seite ist eine Sehne des Umkreises, darum gilt immer a ≤ 2R.',
-        'The extended law of sines a / sin α = 2R gives sin α = a / 2R. Every side is a chord of the circumcircle, so a ≤ 2R always holds.'),
-      here(`${line}, ${V.eq(angle) || ''}`.replace(/, $/, '')),
-      asinNote(V, angle, acute),
+    const t = GREEK[angle];
+    // Winkel und Seite des Schritts; arcsin gibt den spitzen Wert, im stumpfen Zweig steht 180° − … dahinter (wie bei
+    // der Höhen-Box)
+    let line = V.list([side, 'circumradius']);
+    let acute = null;
+    if (S !== null && R !== null) {
+      acute = Math.asin(Math.min(1, S / (2 * R)));
+      line = `sin ${t} = ${V.num(S)} / (2 · ${V.num(R)}) = ${V.ratio(S / (2 * R))}, ${t} = arcsin(${V.ratio(S / (2 * R))}) = ${V.deg(acute)}`
+        + (chosenObtuse(V, angle, acute) ? `, ${L('stumpf', 'obtuse')}: ${t} = 180° − ${V.deg(acute)} = ${V.deg(Math.PI - acute)}` : '');
+    }
+    return why(L(`Warum sin ${t} = ${side} / 2R?`, `Why sin ${t} = ${side} / 2R?`), [
+      L(`Aus dem erweiterten Sinussatz ${side} / sin ${t} = 2R folgt sin ${t} = ${side} / 2R. Jede Seite ist eine Sehne des Umkreises, darum gilt immer ${side} ≤ 2R.`,
+        `The extended law of sines ${side} / sin ${t} = 2R gives sin ${t} = ${side} / 2R. Every side is a chord of the circumcircle, so ${side} ≤ 2R always holds.`),
+      here(line),
+      asinNote(V, angle, acute, x),
     ]);
   },
 
@@ -588,13 +595,13 @@ const BUILDERS = {
     const [, angle, heightSide, side] = c.m;
     const h = V.get(HEIGHT_OF[heightSide]);
     const S = V.get(side);
-    if (h === null || S === null) return heightTrigBox(V, heightSide, angle, side, V.list([HEIGHT_OF[heightSide], side]), asinNote(V, angle, null));
+    if (h === null || S === null) return heightTrigBox(V, heightSide, angle, side, V.list([HEIGHT_OF[heightSide], side]), asinNote(V, angle, null, x));
     const acute = Math.asin(Math.min(1, h / S));
     const obtuse = chosenObtuse(V, angle, acute);
     const t = GREEK[angle];
     const line = `sin ${t} = ${V.num(h)} / ${V.num(S)} = ${V.ratio(h / S)}, ${t} = arcsin(${V.ratio(h / S)}) = ${V.deg(acute)}`
       + (obtuse ? `, ${L('stumpf', 'obtuse')}: ${t} = 180° − ${V.deg(acute)} = ${V.deg(Math.PI - acute)}` : '');
-    return heightTrigBox(V, heightSide, angle, side, line, asinNote(V, angle, acute));
+    return heightTrigBox(V, heightSide, angle, side, line, asinNote(V, angle, acute, x));
   },
 
   areaAngle(item, x, V, c) {
@@ -725,29 +732,33 @@ const BUILDERS = {
 
   sumProduct(item, x, V) {
     const sub = String(item.substitutedFormula ?? '');
-    const S = /S=\\text\{([^{}]+)\}/.exec(sub);
-    const Pm = /P=\\text\{([^{}]+)\}/.exec(sub);
+    // Wert am Ende der Teile „S=…“ und „P=…“ (der Rechenkern setzt die Herleitung davor: S=\text{20}-\text{5}=\text{15})
+    const S = /(?:^|,\\quad )S=(?:[^,]*?=)?\\text\{([^{}]+)\}(?=,|$)/.exec(sub);
+    const Pm = /(?:^|,\\quad )P=(?:[^,]*?=)?\\text\{([^{}]+)\}(?=,|$)/.exec(sub);
     const target = (/^([abc])=/.exec(String(item.symbolicFormula ?? '').trim()) || [])[1];
     const result = target ? V.eq(target) : '';
     const title = plainTitle(item.title);
-    // Herleitung von S und P je nach Schritt, mit den Zahlen der Aufgabe (sonst nur S und P aus der Formel)
-    const derivation = sumProductDerivation(title, V);
+    // Die Herleitung von S und P mit Zahlen steht in der Formel darüber (Rechenkern); hier die Begründung und die Werte
+    // Rechtwinklig mit der Fläche: P = a · b = 2F, darum steht in der Formel S² − 8F statt S² − 4P
+    const withArea = /S\^2-8F/.test(String(item.symbolicFormula ?? ''));
+    const Fm = /(?:^|,\\quad )F=\\text\{([^{}]+)\}(?=,|$)/.exec(sub);
     const parts = [];
-    if (derivation.line) {
-      parts.push(derivation.line);
-    } else {
-      if (S) parts.push(`S = ${S[1]}`);
-      if (Pm) parts.push(`P = ${Pm[1]}`);
-    }
+    if (S) parts.push(`S = ${S[1]}`);
+    if (Pm) parts.push(`P = ${Pm[1]}`);
+    if (withArea && Fm) parts.push(`F = ${Fm[1]}`);
     if (result) parts.push(result);
-    const source = derivation.source;
+    const source = sumProductSource(title);
     return why(L('Zwei Seiten aus Summe und Produkt?', 'Two sides from their sum and product?'), [
       L('Hier sind zwei Seiten unbekannt, aber ihre Summe S und ihr Produkt P lassen sich aus den Angaben berechnen (z. B. Summe aus dem Umfang, Produkt aus der Fläche). Zwei Zahlen mit Summe S und Produkt P sind die Lösungen von x² − S·x + P = 0, also x = (S ± √(S² − 4P)) / 2.',
         'Two sides are unknown here, but their sum S and their product P follow from the data (e.g. the sum from the perimeter, the product from the area). Two numbers with sum S and product P are the solutions of x² − S·x + P = 0, i.e. x = (S ± √(S² − 4P)) / 2.'),
+      withArea ? L('Im rechtwinkligen Dreieck ist das Produkt der Katheten P = a · b = 2F (die Fläche ist F = a · b / 2), darum S² − 4P = S² − 8F.',
+        'In a right triangle the product of the legs is P = a · b = 2F (the area is F = a · b / 2), so S² − 4P = S² − 8F.') : '',
       source,
       here(parts.join(', ')) || here(V.list(['a', 'b', 'c'])),
-      check('S² − 4P darf nicht negativ sein, sonst gibt es keine solchen Seiten. Das Plus gibt die längere, das Minus die kürzere der beiden Seiten.',
-        'S² − 4P must not be negative, otherwise no such sides exist. The plus sign gives the longer, the minus sign the shorter of the two sides.'),
+      withArea ? check('S² − 8F darf nicht negativ sein, sonst gibt es keine solchen Katheten. Das Plus gibt die längere, das Minus die kürzere der beiden Katheten.',
+        'S² − 8F must not be negative, otherwise no such legs exist. The plus sign gives the longer, the minus sign the shorter of the two legs.')
+        : check('S² − 4P darf nicht negativ sein, sonst gibt es keine solchen Seiten. Das Plus gibt die längere, das Minus die kürzere der beiden Seiten.',
+          'S² − 4P must not be negative, otherwise no such sides exist. The plus sign gives the longer, the minus sign the shorter of the two sides.'),
     ]);
   },
 
@@ -794,11 +805,16 @@ const BUILDERS = {
     if (x.right || has(title, 'Hypotenuse') || has(title, 'Kathete')) {
       how += ` ${L('Im rechtwinkligen Dreieck ist m = c (die Hypotenuse), denn sin γ = 1: a = c · sin α, b = c · cos α.', 'In a right triangle m = c (the hypotenuse), because sin γ = 1: a = c · sin α, b = c · cos α.')}`;
     }
+    // Steht der Massstab mit Zahlen schon in der Formel des Rechenkerns (m=…=\text{8.01},\quad a=…), nennt die Box nur
+    // noch m und die Seite; sonst (rechtwinklige Hypotenuse) rechnet scaleLine die Zeile selbst.
+    const coreScale = /^m=.*?=\\text\{([^{}]+)\},\\quad /.exec(String(item.substitutedFormula ?? '').trim());
+    const target = (/(?:Seite|Kathete|Hypotenuse) ([abc])/.exec(title) || [])[1];
+    const line = coreScale ? [`m = ${coreScale[1]}`, target ? V.eq(target) : ''].filter(Boolean).join(', ') : scaleLine(title, measure, V);
     return why(L('Warum reichen Winkel und eine Grösse?', 'Why are angles plus one measure enough?'), [
       L('Die Winkel legen die Form fest, aber nicht die Grösse: Alle Dreiecke mit diesen Winkeln sind ähnlich, ihre Seiten verhalten sich wie sin α : sin β : sin γ. Eine einzige Grösse bestimmt den Massstab m, dann ist a = m · sin α, b = m · sin β, c = m · sin γ.',
         'The angles fix the shape, but not the size: all triangles with these angles are similar, their sides are in the ratio sin α : sin β : sin γ. A single measure fixes the scale m, then a = m · sin α, b = m · sin β, c = m · sin γ.'),
       how,
-      here(scaleLine(title, measure, V)),
+      here(line),
     ]);
   },
 
@@ -880,12 +896,16 @@ const BUILDERS = {
     const lines = [];
     if (second !== null) lines.push(`${t}₂ = 180° − ${V.deg(Math.PI - second)} = ${V.deg(second)}`);
     if (second !== null && others.length === 2) lines.push(`${L('Winkelsumme', 'angle sum')} ${V.deg(second)} + ${V.deg(others[0])} + ${V.deg(others[1])} = 180°`);
+    // Quelle des Sinuswerts: Fläche, Höhe und Seite, Seite und Umkreisradius oder Sinussatz (SSA)
+    let source = L(`Der Sinussatz liefert nur sin ${t}.`, `The law of sines only gives sin ${t}.`);
+    if (has(item.title, 'Höhe und Seite')) source = L(`Höhe und Seite liefern nur sin ${t} = Höhe / Seite.`, `Height and side only give sin ${t} = height / side.`);
+    else if (has(item.title, 'Umkreisradius und Seite')) source = L(`Der erweiterte Sinussatz liefert nur sin ${t} = Seite / 2R.`, `The extended law of sines only gives sin ${t} = side / 2R.`);
     return why(L(`Warum 180° − ${t}?`, `Why 180° − ${t}?`), [
       fromArea
         ? L(`Die Flächenformel liefert nur sin ${t}. Ein Winkel und sein Supplementwinkel 180° − ${t} haben denselben Sinus – ein spitzes und ein stumpfes Dreieck mit diesen Seiten haben dieselbe Fläche.`,
           `The area formula only gives sin ${t}. An angle and its supplement 180° − ${t} have the same sine – an acute and an obtuse triangle with these sides have the same area.`)
-        : L(`Der Sinussatz liefert nur sin ${t}. Ein Winkel und sein Supplementwinkel 180° − ${t} haben denselben Sinus; der Taschenrechner zeigt mit arcsin nur den spitzen. Die zweite Lösung nimmt den stumpfen.`,
-          `The law of sines only gives sin ${t}. An angle and its supplement 180° − ${t} have the same sine; arcsin on a pocket calculator only shows the acute one. The second solution takes the obtuse one.`),
+        : L(`${source} Ein Winkel und sein Supplementwinkel 180° − ${t} haben denselben Sinus; der Taschenrechner zeigt mit arcsin nur den spitzen. Die zweite Lösung nimmt den stumpfen.`,
+          `${source} An angle and its supplement 180° − ${t} have the same sine; arcsin on a pocket calculator only shows the acute one. The second solution takes the obtuse one.`),
       here(lines.join('; ')),
       fromArea
         ? L('Bei zwei Seiten und eingeschlossenem Winkel sind beide Winkel möglich – ausser bei 90°, wo sie zusammenfallen.',
@@ -1086,113 +1106,67 @@ function scaleLine(title, measure, V) {
   return line;
 }
 
-// Summe S und Produkt P der beiden gesuchten Seiten (Schritte von addSumProductSideStep/addSumAreaSideStep im
-// Rechenkern): { source (Herleitung allgemein), line (mit den Zahlen der Aufgabe) }. Die Formeln sind dieselben wie in
-// trig-core.js (applyPerimeterOppositeAngleRelations, applyAreaPerimeterSideRelations,
-// applyAreaOppositeAngleRelations, setSidesFromAreaPerimeterIncludedAngle, Rechtwinklig).
-function sumProductDerivation(title, V) {
-  const g = V.g;
-  const value = (key) => (g[key] > 0 ? g[key] : V.get(key));
-  const perimeter = () => (g.perimeter > 0 ? g.perimeter : g.semiperimeter > 0 ? 2 * g.semiperimeter : V.get('perimeter'));
-  const n = V.num;
-  const cosText = (w) => `cos ${V.deg(w)}`;
+// Warum S und P so aussehen (Schritte von addSumProductSideStep/addSumAreaSideStep im Rechenkern), allgemein in
+// Worten. Die Herleitung mit den Zahlen der Aufgabe steht seit Kern-Runde 1 in der eingesetzten Formel des Schritts
+// (trig-core.js: areaPerimeterSideSumProductTex usw.), darum hier nur noch die Begründung.
+function sumProductSource(title) {
   const pair = (known) => ['a', 'b', 'c'].filter((side) => side !== known);
   let m;
   // Umfang, eine Seite und ihr Gegenwinkel: S = U − a, P = (S² − a²) / (2(1 + cos α))
   if ((m = /aus Umfang U, Seite ([abc]) und ([αβγ]) berechnet/.exec(title))) {
     const [known, greek] = [m[1], m[2]];
     const [p, q] = pair(known);
-    const U = perimeter();
-    const k = value(known);
-    const w = value(ANGLE_FROM_GREEK[greek]);
     const source = L(`Der Umfang liefert die Summe der beiden gesuchten Seiten: S = ${p} + ${q} = U − ${known}. Im Kosinussatz ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek} ist ${p}² + ${q}² = S² − 2P, also ${known}² = S² − 2P(1 + cos ${greek}) und damit P = (S² − ${known}²) / (2(1 + cos ${greek})).`,
       `The perimeter gives the sum of the two unknown sides: S = ${p} + ${q} = U − ${known}. In the law of cosines ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek}, ${p}² + ${q}² = S² − 2P, so ${known}² = S² − 2P(1 + cos ${greek}) and therefore P = (S² − ${known}²) / (2(1 + cos ${greek})).`);
-    if (U === null || k === null || w === null) return { source, line: '' };
-    const S = U - k;
-    const P = (S * S - k * k) / (2 * (1 + Math.cos(w)));
-    return { source, line: `S = ${n(U)} − ${n(k)} = ${n(S)}, P = (${n(S)}² − ${n(k)}²) / (2 · (1 + ${cosText(w)})) = ${n(P)}` };
+    return source;
   }
   // Fläche, Umfang und eine Seite: S = U − a, P = s(s − a) + F² / (s(s − a))
   if ((m = /aus Fläche F, Umfang U und Seite ([abc]) berechnet/.exec(title))) {
     const known = m[1];
     const [p, q] = pair(known);
-    const U = perimeter();
-    const F = value('area');
-    const k = value(known);
     const source = L(`Der Umfang liefert S = ${p} + ${q} = U − ${known}. In der Heron-Formel F² = s(s − ${known})(s − ${p})(s − ${q}) ist (s − ${p})(s − ${q}) = s² − s · S + P = P − s(s − ${known}) (wegen S = 2s − ${known}). Daraus folgt P = s(s − ${known}) + F² / (s(s − ${known})).`,
       `The perimeter gives S = ${p} + ${q} = U − ${known}. In Heron’s formula F² = s(s − ${known})(s − ${p})(s − ${q}), (s − ${p})(s − ${q}) = s² − s · S + P = P − s(s − ${known}) (because S = 2s − ${known}). This gives P = s(s − ${known}) + F² / (s(s − ${known})).`);
-    if (U === null || F === null || k === null) return { source, line: '' };
-    const s = U / 2;
-    const S = U - k;
-    const base = s * (s - k);
-    return { source, line: `s = ${n(U)} / 2 = ${n(s)}, S = ${n(U)} − ${n(k)} = ${n(S)}, P = ${n(s)} · ${n(s - k)} + ${n(F)}² / (${n(s)} · ${n(s - k)}) = ${n(base + F * F / base)}` };
+    return source;
   }
   // Fläche, eine Seite und ihr Gegenwinkel: P = 2F / sin α, S = √(a² + 2P(1 + cos α))
   if ((m = /aus Fläche F, Seite ([abc]) und ([αβγ]) berechnet/.exec(title))) {
     const [known, greek] = [m[1], m[2]];
     const [p, q] = pair(known);
-    const F = value('area');
-    const k = value(known);
-    const w = value(ANGLE_FROM_GREEK[greek]);
     const source = L(`Aus F = ½ · ${p} · ${q} · sin ${greek} folgt P = ${p} · ${q} = 2F / sin ${greek}. Der Kosinussatz ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek} = S² − 2P(1 + cos ${greek}) liefert dann S = √(${known}² + 2P(1 + cos ${greek})).`,
       `F = ½ · ${p} · ${q} · sin ${greek} gives P = ${p} · ${q} = 2F / sin ${greek}. The law of cosines ${known}² = ${p}² + ${q}² − 2${p}${q} · cos ${greek} = S² − 2P(1 + cos ${greek}) then gives S = √(${known}² + 2P(1 + cos ${greek})).`);
-    if (F === null || k === null || w === null) return { source, line: '' };
-    const P = 2 * F / Math.sin(w);
-    const S = Math.sqrt(k * k + 2 * P * (1 + Math.cos(w)));
-    return { source, line: `P = 2 · ${n(F)} / sin ${V.deg(w)} = ${n(P)}, S = √(${n(k)}² + 2 · ${n(P)} · (1 + ${cosText(w)})) = ${n(S)}` };
+    return source;
   }
   // Fläche, Umfang und der Winkel zwischen den gesuchten Seiten: P = 2F / sin α, S = (U² + 2P(1 + cos α)) / (2U)
   if ((m = /aus Fläche F, Umfang U und Winkel ([αβγ]) berechnet/.exec(title))) {
     const greek = m[1];
     const opposite = SIDE_OF[ANGLE_FROM_GREEK[greek]];
     const [p, q] = pair(opposite);
-    const U = perimeter();
-    const F = value('area');
-    const w = value(ANGLE_FROM_GREEK[greek]);
     const source = L(`Aus F = ½ · ${p} · ${q} · sin ${greek} folgt P = ${p} · ${q} = 2F / sin ${greek}. Mit ${opposite} = U − S wird der Kosinussatz zu (U − S)² = S² − 2P(1 + cos ${greek}), also S = (U² + 2P(1 + cos ${greek})) / (2U).`,
       `F = ½ · ${p} · ${q} · sin ${greek} gives P = ${p} · ${q} = 2F / sin ${greek}. With ${opposite} = U − S the law of cosines becomes (U − S)² = S² − 2P(1 + cos ${greek}), so S = (U² + 2P(1 + cos ${greek})) / (2U).`);
-    if (U === null || F === null || w === null) return { source, line: '' };
-    const P = 2 * F / Math.sin(w);
-    const S = (U * U + 2 * P * (1 + Math.cos(w))) / (2 * U);
-    return { source, line: `P = 2 · ${n(F)} / sin ${V.deg(w)} = ${n(P)}, S = (${n(U)}² + 2 · ${n(P)} · (1 + ${cosText(w)})) / (2 · ${n(U)}) = ${n(S)}` };
+    return source;
   }
   // rechtwinklig
   if (has(title, 'Inkreisradius')) {
-    const c = value('c');
-    const r = value('inradius');
-    const source = L('Im rechtwinkligen Dreieck gilt für den Inkreis r = (a + b − c) / 2, also S = a + b = c + 2r; das Produkt folgt mit Pythagoras: P = a · b = ((a + b)² − c²) / 2.',
-      'In a right triangle the incircle gives r = (a + b − c) / 2, so S = a + b = c + 2r; the product follows with Pythagoras: P = a · b = ((a + b)² − c²) / 2.');
-    if (c === null || r === null) return { source, line: '' };
-    const S = c + 2 * r;
-    return { source, line: `S = ${n(c)} + 2 · ${n(r)} = ${n(S)}, P = (${n(S)}² − ${n(c)}²) / 2 = ${n((S * S - c * c) / 2)}` };
+    const source = L('Im rechtwinkligen Dreieck gilt für den Inkreis r = (a + b − c) / 2, also S = a + b = c + 2r; das Produkt folgt mit Pythagoras: P = a · b = ((a + b)² − c²) / 2 = 2r(c + r).',
+      'In a right triangle the incircle gives r = (a + b − c) / 2, so S = a + b = c + 2r; the product follows with Pythagoras: P = a · b = ((a + b)² − c²) / 2 = 2r(c + r).');
+    return source;
   }
   if (has(title, 'Hypotenuse c und Fläche')) {
-    const c = value('c');
-    const F = value('area');
     const source = L('Im rechtwinkligen Dreieck ist a · b = 2F, und aus (a + b)² = a² + b² + 2ab = c² + 4F folgt die Summe a + b = √(c² + 4F).',
       'In a right triangle a · b = 2F, and (a + b)² = a² + b² + 2ab = c² + 4F gives the sum a + b = √(c² + 4F).');
-    if (c === null || F === null) return { source, line: '' };
-    return { source, line: `S = √(${n(c)}² + 4 · ${n(F)}) = ${n(Math.sqrt(c * c + 4 * F))}, P = 2 · ${n(F)} = ${n(2 * F)}` };
+    return source;
   }
   if (has(title, 'Fläche F und Umfang U')) {
-    const c = V.get('c');
-    const U = perimeter();
-    const F = value('area');
     const source = L('Im rechtwinkligen Dreieck ist das Produkt der Katheten a · b = 2F, ihre Summe a + b = U − c.',
       'In a right triangle the product of the legs is a · b = 2F, their sum a + b = U − c.');
-    if (c === null || U === null || F === null) return { source, line: '' };
-    return { source, line: `S = ${n(U)} − ${n(c)} = ${n(U - c)}, P = 2 · ${n(F)} = ${n(2 * F)}` };
+    return source;
   }
   if (has(title, 'Umfang U und Hypotenuse c')) {
-    const c = value('c');
-    const U = perimeter();
     const source = L('Im rechtwinkligen Dreieck ist die Summe der Katheten a + b = U − c, und mit Pythagoras a² + b² = c² folgt das Produkt P = a · b = ((a + b)² − c²) / 2.',
       'In a right triangle the sum of the legs is a + b = U − c, and Pythagoras a² + b² = c² gives the product P = a · b = ((a + b)² − c²) / 2.');
-    if (c === null || U === null) return { source, line: '' };
-    const S = U - c;
-    return { source, line: `S = ${n(U)} − ${n(c)} = ${n(S)}, P = (${n(S)}² − ${n(c)}²) / 2 = ${n((S * S - c * c) / 2)}` };
+    return source;
   }
-  return { source: '', line: '' };
+  return '';
 }
 
 function circleFacts(r) {
@@ -1234,16 +1208,28 @@ function chosenObtuse(V, angle, acute) {
   return acute !== null && current !== null && current > Math.PI / 2 && Math.abs(current - acute) > relativeTolerance(Math.PI);
 }
 
-// arcsin bei Höhen- und Umkreisrouten: Der Rechenkern nimmt den spitzen Winkel (und setzt nur einen Hinweis auf ein
-// mögliches zweites Dreieck); den stumpfen nur, wenn mit dem spitzen kein positiver dritter Winkel bliebe
-function asinNote(V, angle, acute) {
+// arcsin bei Höhen- und Umkreisrouten: Der Rechenkern rechnet den spitzen und den stumpfen Winkel; passen beide, sind
+// es Lösung 1 und 2 (die andere Lösung hat dann den anderen Winkel mit demselben Sinus), sonst gilt der passende
+function asinNote(V, angle, acute, x) {
   const t = GREEK[angle];
-  if (chosenObtuse(V, angle, acute)) {
-    return L(`Achtung: arcsin liefert nur den spitzen Winkel. Mit ihm bliebe hier kein positiver dritter Winkel, darum gilt der stumpfe 180° − ${t}; er hat denselben Sinus.`,
-      `Careful: arcsin only gives the acute angle. With it no positive third angle would be left here, so the obtuse 180° − ${t} applies; it has the same sine.`);
+  const current = V.get(angle);
+  const other = x && x.solution ? x.solution.alternativeSolution : null;
+  const otherAngle = other ? other[angle] : null;
+  const pair = current !== null && otherAngle != null && Math.abs(otherAngle - current) > relativeTolerance(Math.PI)
+    && Math.abs(Math.sin(otherAngle) - Math.sin(current)) <= 0.000001;
+  if (pair) {
+    return current > Math.PI / 2
+      ? L(`Achtung: arcsin liefert nur den spitzen Winkel. Auch 180° − ${t} hat denselben Sinus und ergibt hier ein zweites Dreieck: Diese Lösung rechnet mit dem stumpfen, die andere mit dem spitzen.`,
+        `Careful: arcsin only gives the acute angle. 180° − ${t} has the same sine and gives a second triangle here: this solution uses the obtuse one, the other solution the acute one.`)
+      : L(`Achtung: arcsin liefert nur den spitzen Winkel. Auch 180° − ${t} hat denselben Sinus und ergibt hier ein zweites Dreieck: Diese Lösung rechnet mit dem spitzen, die andere mit dem stumpfen.`,
+        `Careful: arcsin only gives the acute angle. 180° − ${t} has the same sine and gives a second triangle here: this solution uses the acute one, the other solution the obtuse one.`);
   }
-  return L(`Achtung: arcsin liefert nur den spitzen Winkel. Auch 180° − ${t} hat denselben Sinus; bleibt damit ein positiver dritter Winkel, gibt es ein zweites Dreieck. TrigoBro rechnet hier nur das spitze aus.`,
-    `Careful: arcsin only gives the acute angle. 180° − ${t} has the same sine; if that still leaves a positive third angle, there is a second triangle. TrigoBro only calculates the acute one here.`);
+  if (chosenObtuse(V, angle, acute)) {
+    return L(`Achtung: arcsin liefert nur den spitzen Winkel. Mit ihm passt hier kein Dreieck zu den übrigen Angaben, darum gilt der stumpfe 180° − ${t}; er hat denselben Sinus.`,
+      `Careful: arcsin only gives the acute angle. With it no triangle fits the other data here, so the obtuse 180° − ${t} applies; it has the same sine.`);
+  }
+  return L(`Achtung: arcsin liefert nur den spitzen Winkel. Auch 180° − ${t} hat denselben Sinus; mit den übrigen Angaben ergibt er hier aber kein passendes Dreieck.`,
+    `Careful: arcsin only gives the acute angle. 180° − ${t} has the same sine, but with the other data it gives no matching triangle here.`);
 }
 
 function ssaBox(V, x, m) {

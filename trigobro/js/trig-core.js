@@ -75,6 +75,25 @@ export class TriangleSolution {
 let activeDecimalPlaces = 4;
 let activeTraceSteps = [];
 let numericSmoothResiduals = false;
+// Eingaben des laufenden Solve-Aufrufs (0 = nicht eingegeben), für die Widerspruchsmeldungen
+let activeGivenA = 0;
+let activeGivenB = 0;
+let activeGivenC = 0;
+let activeGivenAlpha = 0;
+let activeGivenBeta = 0;
+let activeGivenGamma = 0;
+let activeGivenArea = 0;
+let activeGivenPerimeter = 0;
+let activeGivenSemiperimeter = 0;
+let activeGivenInradius = 0;
+// Zweige der allgemeinen Route (SolveGeneralTriangle): obtuseSineAngle ('', 'α', 'β', 'γ') nimmt bei Höhe/Seite
+// und Seite/Umkreisradius für diesen Winkel den stumpfen Wert 180° − arcsin; swapSumProductRoots gibt der ersten
+// Summe/Produkt-Seite die kleinere Wurzel. sineChoiceAngles und sumProductChoice merken, wo ein Lauf zwei
+// Werte zur Wahl hatte.
+let obtuseSineAngle = '';
+let sineChoiceAngles = '';
+let sumProductChoice = false;
+let swapSumProductRoots = false;
 
 class Ref {
   constructor(value) {
@@ -341,6 +360,7 @@ function setDerivedAngleFromHeightRatio(angleValue, otherAngle1, otherAngle2, he
   const primaryAngle = asin(clampTrig(raw));
   const secondaryAngle = kPi - primaryAngle;
   let chosenAngle = primaryAngle;
+  let sineChoice = false;
 
   if (otherAngle1 > 0 && otherAngle2 > 0) {
     const remainingAngle = kPi - otherAngle1 - otherAngle2;
@@ -350,7 +370,7 @@ function setDerivedAngleFromHeightRatio(angleValue, otherAngle1, otherAngle2, he
     }
 
     angleValue.v = remainingAngle;
-    addStep(steps, angleName + ' als letzter Winkel aus Winkelsumme und ' + heightName + ' / ' + sideName + ' bestätigt.', angleFormula + '=\\pi-\\left(\\text{zwei bekannte Winkel}\\right),\\quad\\sin(' + angleFormula + ')=\\frac{' + heightName + '}{' + sideName + '}', angleFormula + '=180^{\\circ}-' + traceAngleTex(otherAngle1) + '-' + traceAngleTex(otherAngle2) + '=' + traceAngleTex(remainingAngle));
+    addStep(steps, angleName + ' als letzter Winkel aus Winkelsumme und ' + heightName + ' / ' + sideName + ' bestätigt.', angleFormula + '=180^{\\circ}-\\left(\\text{zwei bekannte Winkel}\\right),\\quad\\sin(' + angleFormula + ')=\\frac{' + heightName + '}{' + sideName + '}', angleFormula + '=180^{\\circ}-' + traceAngleTex(otherAngle1) + '-' + traceAngleTex(otherAngle2) + '=' + traceAngleTex(remainingAngle));
     return true;
   }
 
@@ -363,9 +383,21 @@ function setDerivedAngleFromHeightRatio(angleValue, otherAngle1, otherAngle2, he
       message.v = 'Fehler: ' + heightName + ', Seite ' + sideName + ' und die bekannten Winkel ergeben kein gültiges Dreieck.';
       return false;
     }
-    if (primaryValid && secondaryValid && raw < 1 - relativeTolerance(1) && xTrim(ambiguous.v) === '') ambiguous.v = 'Zweite Lösung möglich, weil Höhe und Seite über den Sinus zwei Winkel liefern können.';
-  } else if (raw < 1 - relativeTolerance(1) && xTrim(ambiguous.v) === '') {
-    ambiguous.v = 'Zweite Lösung möglich, weil Höhe und Seite über den Sinus zwei Winkel liefern können.';
+    if (primaryValid && secondaryValid && raw < 1 - relativeTolerance(1)) sineChoice = true;
+  } else if (raw < 1 - relativeTolerance(1)) {
+    sineChoice = true;
+  }
+
+  if (sineChoice) {
+    if (!textContains(sineChoiceAngles, angleName)) sineChoiceAngles = sineChoiceAngles + angleName;
+    if (xTrim(ambiguous.v) === '') ambiguous.v = 'Zweite Lösung möglich, weil Höhe und Seite über den Sinus zwei Winkel liefern können.';
+    // Zweig mit stumpfem Winkel: arcsin liefert den spitzen, der Supplementwinkel hat denselben Sinus.
+    if (textEquals(obtuseSineAngle, angleName)) {
+      angleValue.v = secondaryAngle;
+      addStep(steps, angleName + ' aus ' + heightName + ' und Seite ' + sideName + ' berechnet.', angleFormula + '=\\arcsin\\left(\\frac{' + heightName + '}{' + sideName + '}\\right)', angleFormula + '=\\arcsin\\left(\\frac{' + traceSideTex(heightValue) + '}{' + traceSideTex(sideValue) + '}\\right)=' + traceAngleTex(primaryAngle));
+      addStep(steps, 'Höhe und Seite: zweite Lösung mit dem Supplementwinkel.', angleFormula + '_2=180^{\\circ}-' + angleFormula, angleFormula + '_2=180^{\\circ}-' + traceAngleTex(primaryAngle) + '=' + traceAngleTex(secondaryAngle));
+      return true;
+    }
   }
 
   angleValue.v = chosenAngle;
@@ -436,11 +468,11 @@ function applyAreaWithTwoSides(a, b, c, alpha, beta, gamma, areaInput, steps, me
         const alternativeSteps = ref(steps.v);
         addStep(alternativeSteps, 'Fläche und zwei Seiten: zweite Lösung mit dem Supplementwinkel.', '\\alpha_2=180^{\\circ}-\\alpha', '\\alpha_2=180^{\\circ}-' + traceAngleTex(alpha.v) + '=' + traceAngleTex(alpha2));
         addStep(alternativeSteps, 'Seite a mit Kosinussatz aus b, c und α berechnet.', 'a=\\sqrt{b^2+c^2-2bc\\cos(\\alpha_2)}', 'a=\\sqrt{' + traceSideTex(b.v) + '^2+' + traceSideTex(c.v) + '^2-2\\cdot ' + traceSideTex(b.v) + '\\cdot ' + traceSideTex(c.v) + '\\cos(' + traceAngleTex(alpha2) + ')}=' + traceSideTex(a2));
-        const traceAlpha = ref(0);
+        const traceAlpha = ref(alpha2);
         const traceBeta = ref(0);
         const traceGamma = ref(0);
-        computeAnglesFromSides(traceAlpha, traceBeta, traceGamma, a2, b.v, c.v, alternativeSteps);
-        alternativeSolution.v = success(a2, b.v, c.v, alpha2, beta2, gamma2, 'SAS', alternativeSteps.v, 'Dies ist die zweite mögliche Lösung aus Fläche und zwei Seiten.');
+        computeAnglesFromSides(traceAlpha, traceBeta, traceGamma, a2, b.v, c.v, alternativeSteps, true);
+        alternativeSolution.v = success(a2, b.v, c.v, alpha2, beta2, gamma2, 'Propagation', alternativeSteps.v, 'Dies ist die zweite mögliche Lösung aus Fläche und zwei Seiten.');
         trimActiveTraceSteps(alternativeTraceBase);
         alternativeSolution.v.solutionIndex = 2;
         if (alternativeSolution.v.success && xTrim(ambiguous.v) === '') ambiguous.v = 'Zweite Lösung aus Fläche und zwei Seiten vorhanden.';
@@ -467,10 +499,10 @@ function applyAreaWithTwoSides(a, b, c, alpha, beta, gamma, areaInput, steps, me
         addStep(alternativeSteps, 'Fläche und zwei Seiten: zweite Lösung mit dem Supplementwinkel.', '\\beta_2=180^{\\circ}-\\beta', '\\beta_2=180^{\\circ}-' + traceAngleTex(beta.v) + '=' + traceAngleTex(beta2));
         addStep(alternativeSteps, 'Seite b mit Kosinussatz aus a, c und β berechnet.', 'b=\\sqrt{a^2+c^2-2ac\\cos(\\beta_2)}', 'b=\\sqrt{' + traceSideTex(a.v) + '^2+' + traceSideTex(c.v) + '^2-2\\cdot ' + traceSideTex(a.v) + '\\cdot ' + traceSideTex(c.v) + '\\cos(' + traceAngleTex(beta2) + ')}=' + traceSideTex(b2));
         const traceAlpha = ref(0);
-        const traceBeta = ref(0);
+        const traceBeta = ref(beta2);
         const traceGamma = ref(0);
-        computeAnglesFromSides(traceAlpha, traceBeta, traceGamma, a.v, b2, c.v, alternativeSteps);
-        alternativeSolution.v = success(a.v, b2, c.v, alpha2, beta2, gamma2, 'SAS', alternativeSteps.v, 'Dies ist die zweite mögliche Lösung aus Fläche und zwei Seiten.');
+        computeAnglesFromSides(traceAlpha, traceBeta, traceGamma, a.v, b2, c.v, alternativeSteps, true);
+        alternativeSolution.v = success(a.v, b2, c.v, alpha2, beta2, gamma2, 'Propagation', alternativeSteps.v, 'Dies ist die zweite mögliche Lösung aus Fläche und zwei Seiten.');
         trimActiveTraceSteps(alternativeTraceBase);
         alternativeSolution.v.solutionIndex = 2;
         if (alternativeSolution.v.success && xTrim(ambiguous.v) === '') ambiguous.v = 'Zweite Lösung aus Fläche und zwei Seiten vorhanden.';
@@ -498,9 +530,9 @@ function applyAreaWithTwoSides(a, b, c, alpha, beta, gamma, areaInput, steps, me
         addStep(alternativeSteps, 'Seite c mit Kosinussatz aus a, b und γ berechnet.', 'c=\\sqrt{a^2+b^2-2ab\\cos(\\gamma_2)}', 'c=\\sqrt{' + traceSideTex(a.v) + '^2+' + traceSideTex(b.v) + '^2-2\\cdot ' + traceSideTex(a.v) + '\\cdot ' + traceSideTex(b.v) + '\\cos(' + traceAngleTex(gamma2) + ')}=' + traceSideTex(c2));
         const traceAlpha = ref(0);
         const traceBeta = ref(0);
-        const traceGamma = ref(0);
-        computeAnglesFromSides(traceAlpha, traceBeta, traceGamma, a.v, b.v, c2, alternativeSteps);
-        alternativeSolution.v = success(a.v, b.v, c2, alpha2, beta2, gamma2, 'SAS', alternativeSteps.v, 'Dies ist die zweite mögliche Lösung aus Fläche und zwei Seiten.');
+        const traceGamma = ref(gamma2);
+        computeAnglesFromSides(traceAlpha, traceBeta, traceGamma, a.v, b.v, c2, alternativeSteps, true);
+        alternativeSolution.v = success(a.v, b.v, c2, alpha2, beta2, gamma2, 'Propagation', alternativeSteps.v, 'Dies ist die zweite mögliche Lösung aus Fläche und zwei Seiten.');
         trimActiveTraceSteps(alternativeTraceBase);
         alternativeSolution.v.solutionIndex = 2;
         if (alternativeSolution.v.success && xTrim(ambiguous.v) === '') ambiguous.v = 'Zweite Lösung aus Fläche und zwei Seiten vorhanden.';
@@ -538,7 +570,11 @@ function setDerivedAngle(angleValue, derivedValue, angleName, stepText, steps, m
 
   if (angleValue.v > 0) {
     if (abs(angleValue.v - derivedValue) > angleTolerance(kPi)) {
-      message.v = 'Fehler: Die Angaben widersprechen sich bei Winkel ' + angleName + '. Eingegeben ist ' + cstr(angleValue.v * 180 / kPi) + '°, berechnet wäre ' + cstr(derivedValue * 180 / kPi) + '°.';
+      message.v = 'Fehler: Die Angaben widersprechen sich bei Winkel ' + angleName + '. ' + conflictKnownText(angleName) + angleName + ' = ' + conflictNumber(angleValue.v * 180 / kPi, derivedValue * 180 / kPi) + '°, aus dem Schritt „' + stepText + '“ folgt ' + angleName + ' = ' + conflictNumber(derivedValue * 180 / kPi, angleValue.v * 180 / kPi) + '°.';
+      let angleSymbol = '\\alpha';
+      if (textEquals(angleName, 'β')) angleSymbol = '\\beta';
+      if (textEquals(angleName, 'γ')) angleSymbol = '\\gamma';
+      addConflictStep(steps, stepText, angleSymbol, conflictNumber(derivedValue * 180 / kPi, angleValue.v * 180 / kPi) + '^{\\circ}', conflictNumber(angleValue.v * 180 / kPi, derivedValue * 180 / kPi) + '^{\\circ}');
       return false;
     }
     return true;
@@ -549,8 +585,8 @@ function setDerivedAngle(angleValue, derivedValue, angleName, stepText, steps, m
   return true;
 }
 
-// ByRef: steps
-function addSumProductSideStep(steps, sideName, sideValue, sumValue, productValue, usePlusRoot, stepText) {
+// ByRef: steps. sumProductSymbolic/-Substituted: Herleitung von S und P durch den Aufrufer ('' = nur die Werte).
+function addSumProductSideStep(steps, sideName, sideValue, sumValue, productValue, usePlusRoot, stepText, sumProductSymbolic, sumProductSubstituted) {
   let title;
   let rootSign = '-';
   if (usePlusRoot) rootSign = '+';
@@ -561,13 +597,16 @@ function addSumProductSideStep(steps, sideName, sideValue, sumValue, productValu
     title = 'Seite ' + sideName + ' berechnet.';
   }
 
-  const symbolicFormula = sideName + '=\\frac{S' + rootSign + '\\sqrt{S^2-4P}}{2}';
-  const substitutedFormula = 'S=' + traceSideTex(sumValue) + ',\\quad P=' + traceSideTex(productValue) + ',\\quad ' + sideName + '=\\frac{' + traceSideTex(sumValue) + rootSign + '\\sqrt{' + traceSideTex(sumValue) + '^2-4\\cdot ' + traceSideTex(productValue) + '}}{2}=' + traceSideTex(sideValue);
+  let symbolicFormula = sideName + '=\\frac{S' + rootSign + '\\sqrt{S^2-4P}}{2}';
+  if (xTrim(sumProductSymbolic) !== '') symbolicFormula = symbolicFormula + ',\\quad ' + sumProductSymbolic;
+  let derivation = 'S=' + traceSideTex(sumValue) + ',\\quad P=' + traceSideTex(productValue);
+  if (xTrim(sumProductSubstituted) !== '') derivation = sumProductSubstituted;
+  const substitutedFormula = derivation + ',\\quad ' + sideName + '=\\frac{' + traceSideTex(sumValue) + rootSign + '\\sqrt{' + traceSideTex(sumValue) + '^2-4\\cdot ' + traceSideTex(productValue) + '}}{2}=' + traceSideTex(sideValue);
   addStep(steps, title, symbolicFormula, substitutedFormula);
 }
 
-// ByRef: steps
-function addSumAreaSideStep(steps, sideName, sideValue, sumValue, areaValue, usePlusRoot, stepText) {
+// ByRef: steps. Wie addSumProductSideStep, mit P = 2F (darum S² − 8F); sumSymbolic/-Substituted: Herleitung von S.
+function addSumAreaSideStep(steps, sideName, sideValue, sumValue, areaValue, usePlusRoot, stepText, sumSymbolic, sumSubstituted) {
   let title;
   let rootSign = '-';
   if (usePlusRoot) rootSign = '+';
@@ -578,13 +617,59 @@ function addSumAreaSideStep(steps, sideName, sideValue, sumValue, areaValue, use
     title = 'Seite ' + sideName + ' berechnet.';
   }
 
-  const symbolicFormula = sideName + '=\\frac{S' + rootSign + '\\sqrt{S^2-8F}}{2}';
-  const substitutedFormula = 'S=' + traceSideTex(sumValue) + ',\\quad F=' + traceSideTex(areaValue) + ',\\quad ' + sideName + '=\\frac{' + traceSideTex(sumValue) + rootSign + '\\sqrt{' + traceSideTex(sumValue) + '^2-8\\cdot ' + traceSideTex(areaValue) + '}}{2}=' + traceSideTex(sideValue);
+  let symbolicFormula = sideName + '=\\frac{S' + rootSign + '\\sqrt{S^2-8F}}{2}';
+  if (xTrim(sumSymbolic) !== '') symbolicFormula = symbolicFormula + ',\\quad ' + sumSymbolic;
+  let derivation = 'S=' + traceSideTex(sumValue);
+  if (xTrim(sumSubstituted) !== '') derivation = sumSubstituted;
+  const substitutedFormula = derivation + ',\\quad F=' + traceSideTex(areaValue) + ',\\quad ' + sideName + '=\\frac{' + traceSideTex(sumValue) + rootSign + '\\sqrt{' + traceSideTex(sumValue) + '^2-8\\cdot ' + traceSideTex(areaValue) + '}}{2}=' + traceSideTex(sideValue);
   addStep(steps, title, symbolicFormula, substitutedFormula);
+}
+
+// ByRef: steps. Schritt vor dem Abbruch, wenn S² − 4P (bzw. S² − 8F) negativ ist und es darum keine reellen Seiten
+// gibt; mit der Herleitung von S und P wie in den Seitenschritten.
+function addSumProductCheckStep(steps, title, sumValue, productValue, productFactor, productSymbol, sumProductSymbolic, sumProductSubstituted) {
+  const discriminant = sq(sumValue) - productFactor * productValue;
+  const discriminantSymbol = 'S^2-' + cstrInt(productFactor) + productSymbol;
+  let symbolicFormula = discriminantSymbol + '<0';
+  if (xTrim(sumProductSymbolic) !== '') symbolicFormula = symbolicFormula + ',\\quad ' + sumProductSymbolic;
+  let derivation = 'S=' + traceSideTex(sumValue) + ',\\quad ' + productSymbol + '=' + traceSideTex(productValue);
+  if (xTrim(sumProductSubstituted) !== '') derivation = sumProductSubstituted;
+  const substitutedFormula = derivation + ',\\quad ' + discriminantSymbol + '=' + traceSideTex(sumValue) + '^2-' + cstrInt(productFactor) + '\\cdot ' + traceSideTex(productValue) + '=\\text{' + conflictNumber(discriminant, 0) + '}<0';
+  addStep(steps, title, symbolicFormula, substitutedFormula);
+}
+
+// Herleitung von Summe S und Produkt P der zwei gesuchten Seiten für die Summe/Produkt-Schritte, je Route.
+// ByRef: symbolicFormula, substitutedFormula.
+// Fläche F, Umfang U und Seite k: s = U/2, S = U − k, P = s(s − k) + F² / (s(s − k))
+function areaPerimeterSideSumProductTex(knownName, knownValue, areaValue, perimeter, sumValue, productValue, symbolicFormula, substitutedFormula) {
+  const semiperimeter = perimeter / 2;
+  symbolicFormula.v = 's=\\frac{U}{2},\\quad S=U-' + knownName + ',\\quad P=s(s-' + knownName + ')+\\frac{F^2}{s(s-' + knownName + ')}';
+  substitutedFormula.v = 's=\\frac{' + traceSideTex(perimeter) + '}{2}=' + traceSideTex(semiperimeter) + ',\\quad S=' + traceSideTex(perimeter) + '-' + traceSideTex(knownValue) + '=' + traceSideTex(sumValue) + ',\\quad P=' + traceSideTex(semiperimeter) + '\\cdot ' + traceSideTex(semiperimeter - knownValue) + '+\\frac{' + traceSideTex(areaValue) + '^2}{' + traceSideTex(semiperimeter) + '\\cdot ' + traceSideTex(semiperimeter - knownValue) + '}=' + traceSideTex(productValue);
+}
+
+// ByRef: symbolicFormula, substitutedFormula. Fläche F, Seite k und Gegenwinkel θ: P = 2F / sin θ,
+// S = √(k² + 2P(1 + cos θ))
+function areaOppositeAngleSumProductTex(knownName, knownValue, angleFormula, angleValue, areaValue, sumValue, productValue, symbolicFormula, substitutedFormula) {
+  symbolicFormula.v = 'P=\\frac{2F}{\\sin(' + angleFormula + ')},\\quad S=\\sqrt{' + knownName + '^2+2P(1+\\cos(' + angleFormula + '))}';
+  substitutedFormula.v = 'P=\\frac{2\\cdot ' + traceSideTex(areaValue) + '}{\\sin(' + traceAngleTex(angleValue) + ')}=' + traceSideTex(productValue) + ',\\quad S=\\sqrt{' + traceSideTex(knownValue) + '^2+2\\cdot ' + traceSideTex(productValue) + '(1+\\cos(' + traceAngleTex(angleValue) + '))}=' + traceSideTex(sumValue);
+}
+
+// ByRef: symbolicFormula, substitutedFormula. Fläche F, Umfang U und eingeschlossener Winkel θ: P = 2F / sin θ,
+// S = (U² + 2P(1 + cos θ)) / (2U)
+function areaPerimeterAngleSumProductTex(angleFormula, angleValue, areaValue, perimeter, sumValue, productValue, symbolicFormula, substitutedFormula) {
+  symbolicFormula.v = 'P=\\frac{2F}{\\sin(' + angleFormula + ')},\\quad S=\\frac{U^2+2P(1+\\cos(' + angleFormula + '))}{2U}';
+  substitutedFormula.v = 'P=\\frac{2\\cdot ' + traceSideTex(areaValue) + '}{\\sin(' + traceAngleTex(angleValue) + ')}=' + traceSideTex(productValue) + ',\\quad S=\\frac{' + traceSideTex(perimeter) + '^2+2\\cdot ' + traceSideTex(productValue) + '(1+\\cos(' + traceAngleTex(angleValue) + '))}{2\\cdot ' + traceSideTex(perimeter) + '}=' + traceSideTex(sumValue);
+}
+
+// ByRef: symbolicFormula, substitutedFormula. Umfang U, Seite k und Gegenwinkel θ: S = U − k,
+// P = (S² − k²) / (2(1 + cos θ))
+function perimeterOppositeAngleSumProductTex(knownName, knownValue, angleFormula, angleValue, perimeter, sumValue, productValue, symbolicFormula, substitutedFormula) {
+  symbolicFormula.v = 'S=U-' + knownName + ',\\quad P=\\frac{S^2-' + knownName + '^2}{2(1+\\cos(' + angleFormula + '))}';
+  substitutedFormula.v = 'S=' + traceSideTex(perimeter) + '-' + traceSideTex(knownValue) + '=' + traceSideTex(sumValue) + ',\\quad P=\\frac{' + traceSideTex(sumValue) + '^2-' + traceSideTex(knownValue) + '^2}{2(1+\\cos(' + traceAngleTex(angleValue) + '))}=' + traceSideTex(productValue);
 }
 
 // ByRef: firstSide, secondSide, ambiguous, steps, message
-function setTwoDerivedSidesFromSumProduct(firstSide, secondSide, sumValue, productValue, firstName, secondName, stepText, ambiguousText, ambiguous, steps, message) {
+function setTwoDerivedSidesFromSumProduct(firstSide, secondSide, sumValue, productValue, firstName, secondName, stepText, ambiguousText, ambiguous, steps, message, sumProductSymbolic, sumProductSubstituted) {
   if (!valueIsFinite(sumValue) || !valueIsFinite(productValue) || sumValue <= 0 || productValue <= 0) {
     message.v = 'Fehler: Die Angaben ergeben keine gültigen Seiten ' + firstName + ' und ' + secondName + '.';
     return false;
@@ -592,14 +677,24 @@ function setTwoDerivedSidesFromSumProduct(firstSide, secondSide, sumValue, produ
 
   let normalizedProduct = (productValue / sumValue) / sumValue;
   if (!valueIsFinite(normalizedProduct) || normalizedProduct > 0.25 + relativeTolerance(0.25)) {
+    if (valueIsFinite(normalizedProduct)) addSumProductCheckStep(steps, 'Summe S und Produkt P der Seiten ' + firstName + ' und ' + secondName + ' geprüft.', sumValue, productValue, 4, 'P', sumProductSymbolic, sumProductSubstituted);
     message.v = 'Fehler: Die Angaben ergeben keine reellen Seiten ' + firstName + ' und ' + secondName + '.';
     return false;
   }
   if (normalizedProduct > 0.25) normalizedProduct = 0.25;
 
   const root = sumValue * sqrt(1 - 4 * normalizedProduct);
-  const firstValue = (sumValue + root) / 2;
-  const secondValue = productValue / firstValue;
+  let firstValue = (sumValue + root) / 2;
+  let secondValue = productValue / firstValue;
+  // Zweig mit vertauschten Wurzeln: die erste Seite bekommt (S − √(S² − 4P))/2.
+  const rootChoice = (root > relativeTolerance(sumValue));
+  let firstUsesPlusRoot = true;
+  if (rootChoice && swapSumProductRoots) {
+    const largerRoot = firstValue;
+    firstValue = secondValue;
+    secondValue = largerRoot;
+    firstUsesPlusRoot = false;
+  }
   if (!valueIsFinite(root) || !valueIsFinite(firstValue) || !valueIsFinite(secondValue) || firstValue <= 0 || secondValue <= 0) {
     message.v = 'Fehler: Die Angaben ergeben keine darstellbaren Seiten ' + firstName + ' und ' + secondName + '.';
     return false;
@@ -609,10 +704,13 @@ function setTwoDerivedSidesFromSumProduct(firstSide, secondSide, sumValue, produ
   const needsSecond = (secondSide.v === 0);
   if (!setDerivedSide(firstSide, firstValue, firstName, stepText, steps, message, false)) return false;
   if (!setDerivedSide(secondSide, secondValue, secondName, stepText, steps, message, false)) return false;
-  if (needsFirst) addSumProductSideStep(steps, firstName, firstSide.v, sumValue, productValue, true, stepText);
-  if (needsSecond) addSumProductSideStep(steps, secondName, secondSide.v, sumValue, productValue, false, stepText);
+  if (needsFirst) addSumProductSideStep(steps, firstName, firstSide.v, sumValue, productValue, firstUsesPlusRoot, stepText, sumProductSymbolic, sumProductSubstituted);
+  if (needsSecond) addSumProductSideStep(steps, secondName, secondSide.v, sumValue, productValue, !firstUsesPlusRoot, stepText, sumProductSymbolic, sumProductSubstituted);
 
-  if (root > relativeTolerance(sumValue) && xTrim(ambiguous.v) === '') ambiguous.v = ambiguousText;
+  if (rootChoice) {
+    sumProductChoice = true;
+    if (xTrim(ambiguous.v) === '') ambiguous.v = ambiguousText;
+  }
   return true;
 }
 
@@ -632,7 +730,10 @@ function applyAreaPerimeterSideRelations(a, b, c, areaInput, perimeterInput, sem
     const sumBC = perimeter - a.v;
     const q = sq(areaInput) / (s * (s - a.v));
     const productBC = q + sq(s) - a.v * s;
-    return setTwoDerivedSidesFromSumProduct(b, c, sumBC, productBC, 'b', 'c', 'Seiten b und c aus Fläche F, Umfang U und Seite a berechnet.', 'Zweite Lösung durch Vertauschen von b und c möglich.', ambiguous, steps, message);
+    const derivationSymbolic = ref('');
+    const derivationSubstituted = ref('');
+    areaPerimeterSideSumProductTex('a', a.v, areaInput, perimeter, sumBC, productBC, derivationSymbolic, derivationSubstituted);
+    return setTwoDerivedSidesFromSumProduct(b, c, sumBC, productBC, 'b', 'c', 'Seiten b und c aus Fläche F, Umfang U und Seite a berechnet.', 'Zweite Lösung durch Vertauschen von b und c möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v);
   }
 
   if (b.v > 0 && a.v === 0 && c.v === 0) {
@@ -643,7 +744,10 @@ function applyAreaPerimeterSideRelations(a, b, c, areaInput, perimeterInput, sem
     const sumAC = perimeter - b.v;
     const q = sq(areaInput) / (s * (s - b.v));
     const productAC = q + sq(s) - b.v * s;
-    return setTwoDerivedSidesFromSumProduct(a, c, sumAC, productAC, 'a', 'c', 'Seiten a und c aus Fläche F, Umfang U und Seite b berechnet.', 'Zweite Lösung durch Vertauschen von a und c möglich.', ambiguous, steps, message);
+    const derivationSymbolic = ref('');
+    const derivationSubstituted = ref('');
+    areaPerimeterSideSumProductTex('b', b.v, areaInput, perimeter, sumAC, productAC, derivationSymbolic, derivationSubstituted);
+    return setTwoDerivedSidesFromSumProduct(a, c, sumAC, productAC, 'a', 'c', 'Seiten a und c aus Fläche F, Umfang U und Seite b berechnet.', 'Zweite Lösung durch Vertauschen von a und c möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v);
   }
 
   if (c.v > 0 && a.v === 0 && b.v === 0) {
@@ -654,7 +758,10 @@ function applyAreaPerimeterSideRelations(a, b, c, areaInput, perimeterInput, sem
     const sumAB = perimeter - c.v;
     const q = sq(areaInput) / (s * (s - c.v));
     const productAB = q + sq(s) - c.v * s;
-    return setTwoDerivedSidesFromSumProduct(a, b, sumAB, productAB, 'a', 'b', 'Seiten a und b aus Fläche F, Umfang U und Seite c berechnet.', 'Zweite Lösung durch Vertauschen von a und b möglich.', ambiguous, steps, message);
+    const derivationSymbolic = ref('');
+    const derivationSubstituted = ref('');
+    areaPerimeterSideSumProductTex('c', c.v, areaInput, perimeter, sumAB, productAB, derivationSymbolic, derivationSubstituted);
+    return setTwoDerivedSidesFromSumProduct(a, b, sumAB, productAB, 'a', 'b', 'Seiten a und b aus Fläche F, Umfang U und Seite c berechnet.', 'Zweite Lösung durch Vertauschen von a und b möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v);
   }
 
   return true;
@@ -676,7 +783,10 @@ function applyAreaOppositeAngleRelations(a, b, c, alpha, beta, gamma, areaInput,
       message.v = 'Fehler: Fläche F, Seite a und α ergeben keine gültigen Seiten b und c.';
       return false;
     }
-    return setTwoDerivedSidesFromSumProduct(b, c, sqrt(sumSquaredBC), productBC, 'b', 'c', 'Seiten b und c aus Fläche F, Seite a und α berechnet.', 'Zweite Lösung durch Vertauschen von b und c möglich.', ambiguous, steps, message);
+    const derivationSymbolic = ref('');
+    const derivationSubstituted = ref('');
+    areaOppositeAngleSumProductTex('a', a.v, '\\alpha', alpha, areaInput, sqrt(sumSquaredBC), productBC, derivationSymbolic, derivationSubstituted);
+    return setTwoDerivedSidesFromSumProduct(b, c, sqrt(sumSquaredBC), productBC, 'b', 'c', 'Seiten b und c aus Fläche F, Seite a und α berechnet.', 'Zweite Lösung durch Vertauschen von b und c möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v);
   }
 
   if (b.v > 0 && beta > 0 && a.v === 0 && c.v === 0) {
@@ -691,7 +801,10 @@ function applyAreaOppositeAngleRelations(a, b, c, alpha, beta, gamma, areaInput,
       message.v = 'Fehler: Fläche F, Seite b und β ergeben keine gültigen Seiten a und c.';
       return false;
     }
-    return setTwoDerivedSidesFromSumProduct(a, c, sqrt(sumSquaredAC), productAC, 'a', 'c', 'Seiten a und c aus Fläche F, Seite b und β berechnet.', 'Zweite Lösung durch Vertauschen von a und c möglich.', ambiguous, steps, message);
+    const derivationSymbolic = ref('');
+    const derivationSubstituted = ref('');
+    areaOppositeAngleSumProductTex('b', b.v, '\\beta', beta, areaInput, sqrt(sumSquaredAC), productAC, derivationSymbolic, derivationSubstituted);
+    return setTwoDerivedSidesFromSumProduct(a, c, sqrt(sumSquaredAC), productAC, 'a', 'c', 'Seiten a und c aus Fläche F, Seite b und β berechnet.', 'Zweite Lösung durch Vertauschen von a und c möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v);
   }
 
   if (c.v > 0 && gamma > 0 && a.v === 0 && b.v === 0) {
@@ -706,7 +819,10 @@ function applyAreaOppositeAngleRelations(a, b, c, alpha, beta, gamma, areaInput,
       message.v = 'Fehler: Fläche F, Seite c und γ ergeben keine gültigen Seiten a und b.';
       return false;
     }
-    return setTwoDerivedSidesFromSumProduct(a, b, sqrt(sumSquaredAB), productAB, 'a', 'b', 'Seiten a und b aus Fläche F, Seite c und γ berechnet.', 'Zweite Lösung durch Vertauschen von a und b möglich.', ambiguous, steps, message);
+    const derivationSymbolic = ref('');
+    const derivationSubstituted = ref('');
+    areaOppositeAngleSumProductTex('c', c.v, '\\gamma', gamma, areaInput, sqrt(sumSquaredAB), productAB, derivationSymbolic, derivationSubstituted);
+    return setTwoDerivedSidesFromSumProduct(a, b, sqrt(sumSquaredAB), productAB, 'a', 'b', 'Seiten a und b aus Fläche F, Seite c und γ berechnet.', 'Zweite Lösung durch Vertauschen von a und b möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v);
   }
 
   return true;
@@ -729,7 +845,10 @@ function setSidesFromAreaPerimeterIncludedAngle(oppositeSide, firstAdjacentSide,
   }
 
   const needsOpposite = (oppositeSide.v === 0);
-  if (!setTwoDerivedSidesFromSumProduct(firstAdjacentSide, secondAdjacentSide, sumAdjacent, productAdjacent, firstAdjacentName, secondAdjacentName, 'Seiten ' + firstAdjacentName + ' und ' + secondAdjacentName + ' aus Fläche F, Umfang U und Winkel ' + angleName + ' berechnet.', 'Zweite Lösung durch Vertauschen von ' + firstAdjacentName + ' und ' + secondAdjacentName + ' möglich.', ambiguous, steps, message)) return false;
+  const derivationSymbolic = ref('');
+  const derivationSubstituted = ref('');
+  areaPerimeterAngleSumProductTex(angleFormula, angleValue, areaInput, perimeter, sumAdjacent, productAdjacent, derivationSymbolic, derivationSubstituted);
+  if (!setTwoDerivedSidesFromSumProduct(firstAdjacentSide, secondAdjacentSide, sumAdjacent, productAdjacent, firstAdjacentName, secondAdjacentName, 'Seiten ' + firstAdjacentName + ' und ' + secondAdjacentName + ' aus Fläche F, Umfang U und Winkel ' + angleName + ' berechnet.', 'Zweite Lösung durch Vertauschen von ' + firstAdjacentName + ' und ' + secondAdjacentName + ' möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v)) return false;
   if (!setDerivedSide(oppositeSide, derivedOpposite, oppositeName, 'Seite ' + oppositeName + ' aus Umfang U und den Seiten ' + firstAdjacentName + ', ' + secondAdjacentName + ' berechnet.', steps, message, false)) return false;
 
   if (needsOpposite) addStep(steps, 'Seite ' + oppositeName + ' aus Fläche F, Umfang U und Winkel ' + angleName + ' berechnet.', oppositeName + '=U-(' + firstAdjacentName + '+' + secondAdjacentName + ')', oppositeName + '=' + traceSideTex(perimeter) + '-(' + traceSideTex(firstAdjacentSide.v) + '+' + traceSideTex(secondAdjacentSide.v) + ')=' + traceSideTex(oppositeSide.v));
@@ -756,12 +875,16 @@ function applyAreaPerimeterAngleRelations(a, b, c, alpha, beta, gamma, areaInput
 }
 
 // ByRef: a, b, c, ambiguous, steps, message
-function applyInradiusPerimeterSideRelations(a, b, c, inradiusInput, perimeterInput, semiperimeterInput, ambiguous, steps, message) {
+function applyInradiusPerimeterSideRelations(a, b, c, areaInput, inradiusInput, perimeterInput, semiperimeterInput, ambiguous, steps, message) {
   let perimeter = perimeterInput;
   if (perimeter === 0 && semiperimeterInput > 0) perimeter = 2 * semiperimeterInput;
   if (inradiusInput <= 0 || perimeter <= 0) return true;
 
   const areaFromInradius = inradiusInput * perimeter / 2;
+  // F = r·s steht in der Herleitung des Produkts P der zwei gesuchten Seiten; ist F noch unbekannt, bekommt die
+  // Fläche hier ihren eigenen Schritt (die Route rechnet nur mit genau einer bekannten Seite).
+  const knownSides = (a.v > 0 ? 1 : 0) + (b.v > 0 ? 1 : 0) + (c.v > 0 ? 1 : 0);
+  if (areaInput === 0 && knownSides === 1) addStep(steps, 'Fläche F aus Inkreisradius r und Halbumfang s berechnet.', 'F=r\\cdot s', 'F=' + traceSideTex(inradiusInput) + '\\cdot ' + traceSideTex(perimeter / 2) + '=' + traceSideTex(areaFromInradius));
   return applyAreaPerimeterSideRelations(a, b, c, areaFromInradius, perimeter, perimeter / 2, ambiguous, steps, message);
 }
 
@@ -814,7 +937,11 @@ function applyPerimeterOppositeAngleRelations(a, b, c, alpha, beta, gamma, perim
       message.v = 'Fehler: Umfang U, Seite a und α ergeben kein gültiges Dreieck.';
       return false;
     }
-    return setTwoDerivedSidesFromSumProduct(b, c, sumBC, (sq(sumBC) - sq(a.v)) / divisorAlpha, 'b', 'c', 'Seiten b und c aus Umfang U, Seite a und α berechnet.', 'Zweite Lösung durch Vertauschen von b und c möglich.', ambiguous, steps, message);
+    const productBC = (sq(sumBC) - sq(a.v)) / divisorAlpha;
+    const derivationSymbolic = ref('');
+    const derivationSubstituted = ref('');
+    perimeterOppositeAngleSumProductTex('a', a.v, '\\alpha', alpha, perimeter, sumBC, productBC, derivationSymbolic, derivationSubstituted);
+    return setTwoDerivedSidesFromSumProduct(b, c, sumBC, productBC, 'b', 'c', 'Seiten b und c aus Umfang U, Seite a und α berechnet.', 'Zweite Lösung durch Vertauschen von b und c möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v);
   }
 
   if (b.v > 0 && beta > 0 && a.v === 0 && c.v === 0) {
@@ -828,7 +955,11 @@ function applyPerimeterOppositeAngleRelations(a, b, c, alpha, beta, gamma, perim
       message.v = 'Fehler: Umfang U, Seite b und β ergeben kein gültiges Dreieck.';
       return false;
     }
-    return setTwoDerivedSidesFromSumProduct(a, c, sumAC, (sq(sumAC) - sq(b.v)) / divisorBeta, 'a', 'c', 'Seiten a und c aus Umfang U, Seite b und β berechnet.', 'Zweite Lösung durch Vertauschen von a und c möglich.', ambiguous, steps, message);
+    const productAC = (sq(sumAC) - sq(b.v)) / divisorBeta;
+    const derivationSymbolic = ref('');
+    const derivationSubstituted = ref('');
+    perimeterOppositeAngleSumProductTex('b', b.v, '\\beta', beta, perimeter, sumAC, productAC, derivationSymbolic, derivationSubstituted);
+    return setTwoDerivedSidesFromSumProduct(a, c, sumAC, productAC, 'a', 'c', 'Seiten a und c aus Umfang U, Seite b und β berechnet.', 'Zweite Lösung durch Vertauschen von a und c möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v);
   }
 
   if (c.v > 0 && gamma > 0 && a.v === 0 && b.v === 0) {
@@ -842,7 +973,11 @@ function applyPerimeterOppositeAngleRelations(a, b, c, alpha, beta, gamma, perim
       message.v = 'Fehler: Umfang U, Seite c und γ ergeben kein gültiges Dreieck.';
       return false;
     }
-    return setTwoDerivedSidesFromSumProduct(a, b, sumAB, (sq(sumAB) - sq(c.v)) / divisorGamma, 'a', 'b', 'Seiten a und b aus Umfang U, Seite c und γ berechnet.', 'Zweite Lösung durch Vertauschen von a und b möglich.', ambiguous, steps, message);
+    const productAB = (sq(sumAB) - sq(c.v)) / divisorGamma;
+    const derivationSymbolic = ref('');
+    const derivationSubstituted = ref('');
+    perimeterOppositeAngleSumProductTex('c', c.v, '\\gamma', gamma, perimeter, sumAB, productAB, derivationSymbolic, derivationSubstituted);
+    return setTwoDerivedSidesFromSumProduct(a, b, sumAB, productAB, 'a', 'b', 'Seiten a und b aus Umfang U, Seite c und γ berechnet.', 'Zweite Lösung durch Vertauschen von a und b möglich.', ambiguous, steps, message, derivationSymbolic.v, derivationSubstituted.v);
   }
 
   if (c.v > 0 && alpha > 0 && a.v === 0 && b.v === 0) {
@@ -905,8 +1040,7 @@ function applyCircumradiusAngleRelations(a, b, c, alpha, beta, gamma, circumradi
       message.v = 'Fehler: Seite a ist für den Umkreisradius R zu gross.';
       return false;
     }
-    if (!setDerivedAngle(alpha, asin(clampTrig(rawAlpha)), 'α', 'α aus Seite a und Umkreisradius R berechnet.', steps, message)) return false;
-    if (rawAlpha < 1 - relativeTolerance(1) && xTrim(ambiguous.v) === '') ambiguous.v = 'Zweite Lösung möglich, weil ein Sinuswert zwei Winkel liefern kann.';
+    if (!setDerivedAngleFromCircumradius(alpha, beta.v, gamma.v, rawAlpha, a.v, circumradiusInput, 'α', '\\alpha', 'a', ambiguous, steps, message)) return false;
   }
   if (b.v > 0 && beta.v === 0) {
     const rawBeta = b.v / (2 * circumradiusInput);
@@ -914,8 +1048,7 @@ function applyCircumradiusAngleRelations(a, b, c, alpha, beta, gamma, circumradi
       message.v = 'Fehler: Seite b ist für den Umkreisradius R zu gross.';
       return false;
     }
-    if (!setDerivedAngle(beta, asin(clampTrig(rawBeta)), 'β', 'β aus Seite b und Umkreisradius R berechnet.', steps, message)) return false;
-    if (rawBeta < 1 - relativeTolerance(1) && xTrim(ambiguous.v) === '') ambiguous.v = 'Zweite Lösung möglich, weil ein Sinuswert zwei Winkel liefern kann.';
+    if (!setDerivedAngleFromCircumradius(beta, alpha.v, gamma.v, rawBeta, b.v, circumradiusInput, 'β', '\\beta', 'b', ambiguous, steps, message)) return false;
   }
   if (c.v > 0 && gamma.v === 0) {
     const rawGamma = c.v / (2 * circumradiusInput);
@@ -923,47 +1056,82 @@ function applyCircumradiusAngleRelations(a, b, c, alpha, beta, gamma, circumradi
       message.v = 'Fehler: Seite c ist für den Umkreisradius R zu gross.';
       return false;
     }
-    if (!setDerivedAngle(gamma, asin(clampTrig(rawGamma)), 'γ', 'γ aus Seite c und Umkreisradius R berechnet.', steps, message)) return false;
-    if (rawGamma < 1 - relativeTolerance(1) && xTrim(ambiguous.v) === '') ambiguous.v = 'Zweite Lösung möglich, weil ein Sinuswert zwei Winkel liefern kann.';
+    if (!setDerivedAngleFromCircumradius(gamma, alpha.v, beta.v, rawGamma, c.v, circumradiusInput, 'γ', '\\gamma', 'c', ambiguous, steps, message)) return false;
   }
 
   return true;
 }
 
-// ByRef: steps
-function addScaleFromAnglesSideStep(steps, sideName, sideValue, angleFormula, angleValue, scale, scaleSource) {
+// ByRef: angleValue, ambiguous, steps, message. Winkel aus Seite / (2R): arcsin liefert den spitzen Winkel, der
+// Supplementwinkel hat denselben Sinus. Lässt er mit den bekannten Winkeln noch ein Dreieck zu, gibt es zwei Werte
+// zur Wahl (Hinweis, Zweig); im Zweig obtuseSineAngle gilt der stumpfe.
+function setDerivedAngleFromCircumradius(angleValue, otherAngle1, otherAngle2, rawValue, sideValue, circumradiusInput, angleName, angleFormula, sideName, ambiguous, steps, message) {
+  const kPi = piValue();
+  const primaryAngle = asin(clampTrig(rawValue));
+  const secondaryAngle = kPi - primaryAngle;
+  const stepText = angleName + ' aus Seite ' + sideName + ' und Umkreisradius R berechnet.';
+  const sineChoice = (rawValue < 1 - relativeTolerance(1) && otherAngle1 + otherAngle2 + secondaryAngle < kPi);
+
+  if (sineChoice && textEquals(obtuseSineAngle, angleName)) {
+    angleValue.v = secondaryAngle;
+    addStep(steps, stepText, angleFormula + '=\\arcsin\\left(\\frac{' + sideName + '}{2R}\\right)', angleFormula + '=\\arcsin\\left(\\frac{' + traceSideTex(sideValue) + '}{2\\cdot ' + traceSideTex(circumradiusInput) + '}\\right)=' + traceAngleTex(primaryAngle));
+    addStep(steps, 'Umkreisradius und Seite: zweite Lösung mit dem Supplementwinkel.', angleFormula + '_2=180^{\\circ}-' + angleFormula, angleFormula + '_2=180^{\\circ}-' + traceAngleTex(primaryAngle) + '=' + traceAngleTex(secondaryAngle));
+  } else {
+    if (!setDerivedAngle(angleValue, primaryAngle, angleName, stepText, steps, message)) return false;
+  }
+
+  if (sineChoice) {
+    if (!textContains(sineChoiceAngles, angleName)) sineChoiceAngles = sineChoiceAngles + angleName;
+    if (xTrim(ambiguous.v) === '') ambiguous.v = 'Zweite Lösung möglich, weil ein Sinuswert zwei Winkel liefern kann.';
+  }
+  return true;
+}
+
+// ByRef: steps. scaleMeasure: der Wert, aus dem der Massstab m kommt (R, U, s, F oder r); die Herleitung von m steht
+// mit den Winkeln vor der Seite.
+function addScaleFromAnglesSideStep(steps, sideName, sideValue, angleFormula, angleValue, scale, scaleSource, alpha, beta, gamma, scaleMeasure) {
   let title;
   let symbolicFormula;
+  let scaleFormula = '';
+  let scaleFactor = traceSideTex(scale);
   const sineSum = '\\sin(\\alpha)+\\sin(\\beta)+\\sin(\\gamma)';
   const sineProduct = '\\sin(\\alpha)\\sin(\\beta)\\sin(\\gamma)';
+  const sineSumValues = '\\sin(' + traceAngleTex(alpha) + ')+\\sin(' + traceAngleTex(beta) + ')+\\sin(' + traceAngleTex(gamma) + ')';
+  const sineProductValues = '\\sin(' + traceAngleTex(alpha) + ')\\sin(' + traceAngleTex(beta) + ')\\sin(' + traceAngleTex(gamma) + ')';
 
   switch (String(scaleSource).toLowerCase()) {
     case 'circumradius':
       title = 'Seite ' + sideName + ' aus Umkreisradius R berechnet.';
       symbolicFormula = sideName + '=2R\\sin(' + angleFormula + ')';
+      scaleFactor = '2\\cdot ' + traceSideTex(scaleMeasure);
       break;
     case 'perimeter':
       title = 'Seite ' + sideName + ' aus Umfang U und Winkeln berechnet.';
-      symbolicFormula = sideName + '=\\frac{U\\sin(' + angleFormula + ')}{' + sineSum + '}';
+      symbolicFormula = sideName + '=m\\sin(' + angleFormula + '),\\quad m=\\frac{U}{' + sineSum + '}';
+      scaleFormula = 'm=\\frac{' + traceSideTex(scaleMeasure) + '}{' + sineSumValues + '}=' + traceSideTex(scale);
       break;
     case 'semiperimeter':
       title = 'Seite ' + sideName + ' aus Halbumfang s und Winkeln berechnet.';
-      symbolicFormula = sideName + '=\\frac{2s\\sin(' + angleFormula + ')}{' + sineSum + '}';
+      symbolicFormula = sideName + '=m\\sin(' + angleFormula + '),\\quad m=\\frac{2s}{' + sineSum + '}';
+      scaleFormula = 'm=\\frac{2\\cdot ' + traceSideTex(scaleMeasure) + '}{' + sineSumValues + '}=' + traceSideTex(scale);
       break;
     case 'area':
       title = 'Seite ' + sideName + ' aus Fläche F und Winkeln berechnet.';
-      symbolicFormula = sideName + '=\\sqrt{\\frac{2F}{' + sineProduct + '}}\\sin(' + angleFormula + ')';
+      symbolicFormula = sideName + '=m\\sin(' + angleFormula + '),\\quad m=\\sqrt{\\frac{2F}{' + sineProduct + '}}';
+      scaleFormula = 'm=\\sqrt{\\frac{2\\cdot ' + traceSideTex(scaleMeasure) + '}{' + sineProductValues + '}}=' + traceSideTex(scale);
       break;
     case 'inradius':
       title = 'Seite ' + sideName + ' aus Inkreisradius r und Winkeln berechnet.';
-      symbolicFormula = sideName + '=\\frac{r(' + sineSum + ')}{' + sineProduct + '}\\sin(' + angleFormula + ')';
+      symbolicFormula = sideName + '=m\\sin(' + angleFormula + '),\\quad m=\\frac{r(' + sineSum + ')}{' + sineProduct + '}';
+      scaleFormula = 'm=\\frac{' + traceSideTex(scaleMeasure) + '(' + sineSumValues + ')}{' + sineProductValues + '}=' + traceSideTex(scale);
       break;
     default:
       title = 'Seite ' + sideName + ' aus Winkeln berechnet.';
       symbolicFormula = sideName + '=m\\sin(' + angleFormula + ')';
   }
 
-  const substitutedFormula = sideName + '=' + traceSideTex(scale) + '\\cdot\\sin(' + traceAngleTex(angleValue) + ')=' + traceSideTex(sideValue);
+  let substitutedFormula = sideName + '=' + scaleFactor + '\\cdot\\sin(' + traceAngleTex(angleValue) + ')=' + traceSideTex(sideValue);
+  if (scaleFormula !== '') substitutedFormula = scaleFormula + ',\\quad ' + substitutedFormula;
   addStep(steps, title, symbolicFormula, substitutedFormula);
 }
 
@@ -979,19 +1147,23 @@ function applyScaleFromAngles(a, b, c, alpha, beta, gamma, areaInput, perimeterI
   let scale = 0;
   let stepText = '';
   let scaleSource = '';
+  let scaleMeasure = 0;
 
   if (circumradiusInput > 0) {
     scale = 2 * circumradiusInput;
     stepText = 'Seiten aus Umkreisradius R und den Winkeln über a = 2R sin(α) berechnet.';
     scaleSource = 'circumradius';
+    scaleMeasure = circumradiusInput;
   } else if (perimeterInput > 0) {
     scale = perimeterInput / sumSines;
     stepText = 'Seiten aus Umfang U und den Winkeln über den Sinussatz berechnet.';
     scaleSource = 'perimeter';
+    scaleMeasure = perimeterInput;
   } else if (semiperimeterInput > 0) {
     scale = (2 * semiperimeterInput) / sumSines;
     stepText = 'Seiten aus Halbumfang s und den Winkeln über den Sinussatz berechnet.';
     scaleSource = 'semiperimeter';
+    scaleMeasure = semiperimeterInput;
   } else if (areaInput > 0) {
     if (sinProduct <= 0) {
       message.v = 'Fehler: Die Fläche kann mit diesen Winkeln nicht skaliert werden.';
@@ -1004,6 +1176,7 @@ function applyScaleFromAngles(a, b, c, alpha, beta, gamma, areaInput, perimeterI
     }
     stepText = 'Seiten aus Fläche F und den Winkeln über die Sinussatz-Skala berechnet.';
     scaleSource = 'area';
+    scaleMeasure = areaInput;
   } else if (inradiusInput > 0) {
     if (sinProduct <= 0) {
       message.v = 'Fehler: Der Inkreisradius kann mit diesen Winkeln nicht skaliert werden.';
@@ -1012,6 +1185,7 @@ function applyScaleFromAngles(a, b, c, alpha, beta, gamma, areaInput, perimeterI
     scale = inradiusInput * sumSines / sinProduct;
     stepText = 'Seiten aus Inkreisradius r und den Winkeln über die Sinussatz-Skala berechnet.';
     scaleSource = 'inradius';
+    scaleMeasure = inradiusInput;
   }
 
   if (scale <= 0) return true;
@@ -1022,9 +1196,9 @@ function applyScaleFromAngles(a, b, c, alpha, beta, gamma, areaInput, perimeterI
   if (!setDerivedSide(a, scale * sinAlpha, 'a', stepText, steps, message, false)) return false;
   if (!setDerivedSide(b, scale * sinBeta, 'b', stepText, steps, message, false)) return false;
   if (!setDerivedSide(c, scale * sinGamma, 'c', stepText, steps, message, false)) return false;
-  if (needsA) addScaleFromAnglesSideStep(steps, 'a', a.v, '\\alpha', alpha, scale, scaleSource);
-  if (needsB) addScaleFromAnglesSideStep(steps, 'b', b.v, '\\beta', beta, scale, scaleSource);
-  if (needsC) addScaleFromAnglesSideStep(steps, 'c', c.v, '\\gamma', gamma, scale, scaleSource);
+  if (needsA) addScaleFromAnglesSideStep(steps, 'a', a.v, '\\alpha', alpha, scale, scaleSource, alpha, beta, gamma, scaleMeasure);
+  if (needsB) addScaleFromAnglesSideStep(steps, 'b', b.v, '\\beta', beta, scale, scaleSource, alpha, beta, gamma, scaleMeasure);
+  if (needsC) addScaleFromAnglesSideStep(steps, 'c', c.v, '\\gamma', gamma, scale, scaleSource, alpha, beta, gamma, scaleMeasure);
 
   return true;
 }
@@ -1061,14 +1235,28 @@ function completeAngles(alpha, beta, gamma, steps, message) {
   return true;
 }
 
-// ByRef: alpha, beta, gamma, steps
-function computeAnglesFromSides(alpha, beta, gamma, a, b, c, steps) {
+// ByRef: alpha, beta, gamma, steps. skipKnownAngles: Ein Winkel, der vorher schon bekannt war (eingegeben oder in
+// einem früheren Schritt bestimmt) und zum Kosinussatz passt, bekommt keinen eigenen Schritt; gerechnet wird gleich.
+// Sind alle drei Winkel eingegeben, bleiben die drei Schritte als Kontrolle (sonst wäre der Lösungsweg leer).
+function computeAnglesFromSides(alpha, beta, gamma, a, b, c, steps, skipKnownAngles = false) {
+  const kPi = piValue();
+  const knownAlpha = alpha.v;
+  const knownBeta = beta.v;
+  const knownGamma = gamma.v;
   alpha.v = angleFromSides(a, b, c);
   beta.v = angleFromSides(b, a, c);
   gamma.v = angleFromSides(c, a, b);
-  addStep(steps, 'Winkel Alpha mit Kosinussatz aus drei Seiten berechnet.', '\\alpha=\\arccos\\left(\\frac{b^2+c^2-a^2}{2bc}\\right)', '\\alpha=\\arccos\\left(\\frac{' + traceSideTex(b) + '^2+' + traceSideTex(c) + '^2-' + traceSideTex(a) + '^2}{2\\cdot ' + traceSideTex(b) + '\\cdot ' + traceSideTex(c) + '}\\right)=' + traceAngleTex(alpha.v));
-  addStep(steps, 'Winkel Beta mit Kosinussatz aus drei Seiten berechnet.', '\\beta=\\arccos\\left(\\frac{a^2+c^2-b^2}{2ac}\\right)', '\\beta=\\arccos\\left(\\frac{' + traceSideTex(a) + '^2+' + traceSideTex(c) + '^2-' + traceSideTex(b) + '^2}{2\\cdot ' + traceSideTex(a) + '\\cdot ' + traceSideTex(c) + '}\\right)=' + traceAngleTex(beta.v));
-  addStep(steps, 'Winkel Gamma mit Kosinussatz aus drei Seiten berechnet.', '\\gamma=\\arccos\\left(\\frac{a^2+b^2-c^2}{2ab}\\right)', '\\gamma=\\arccos\\left(\\frac{' + traceSideTex(a) + '^2+' + traceSideTex(b) + '^2-' + traceSideTex(c) + '^2}{2\\cdot ' + traceSideTex(a) + '\\cdot ' + traceSideTex(b) + '}\\right)=' + traceAngleTex(gamma.v));
+  let showAlpha = !(skipKnownAngles && knownAlpha > 0 && abs(knownAlpha - alpha.v) <= angleTolerance(kPi));
+  let showBeta = !(skipKnownAngles && knownBeta > 0 && abs(knownBeta - beta.v) <= angleTolerance(kPi));
+  let showGamma = !(skipKnownAngles && knownGamma > 0 && abs(knownGamma - gamma.v) <= angleTolerance(kPi));
+  if (!showAlpha && !showBeta && !showGamma && activeGivenAlpha > 0 && activeGivenBeta > 0 && activeGivenGamma > 0) {
+    showAlpha = true;
+    showBeta = true;
+    showGamma = true;
+  }
+  if (showAlpha) addStep(steps, 'Winkel Alpha mit Kosinussatz aus drei Seiten berechnet.', '\\alpha=\\arccos\\left(\\frac{b^2+c^2-a^2}{2bc}\\right)', '\\alpha=\\arccos\\left(\\frac{' + traceSideTex(b) + '^2+' + traceSideTex(c) + '^2-' + traceSideTex(a) + '^2}{2\\cdot ' + traceSideTex(b) + '\\cdot ' + traceSideTex(c) + '}\\right)=' + traceAngleTex(alpha.v));
+  if (showBeta) addStep(steps, 'Winkel Beta mit Kosinussatz aus drei Seiten berechnet.', '\\beta=\\arccos\\left(\\frac{a^2+c^2-b^2}{2ac}\\right)', '\\beta=\\arccos\\left(\\frac{' + traceSideTex(a) + '^2+' + traceSideTex(c) + '^2-' + traceSideTex(b) + '^2}{2\\cdot ' + traceSideTex(a) + '\\cdot ' + traceSideTex(c) + '}\\right)=' + traceAngleTex(beta.v));
+  if (showGamma) addStep(steps, 'Winkel Gamma mit Kosinussatz aus drei Seiten berechnet.', '\\gamma=\\arccos\\left(\\frac{a^2+b^2-c^2}{2ab}\\right)', '\\gamma=\\arccos\\left(\\frac{' + traceSideTex(a) + '^2+' + traceSideTex(b) + '^2-' + traceSideTex(c) + '^2}{2\\cdot ' + traceSideTex(a) + '\\cdot ' + traceSideTex(b) + '}\\right)=' + traceAngleTex(gamma.v));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1528,7 +1716,7 @@ function numericRefineCandidate(logX, logY, logZ, g, bestScore, evaluationCount,
   let damping = 0.001;
   const stepSize = 0.00001;
 
-  for (let iteration = 1; iteration <= 22; iteration++) {
+  for (let iteration = 1; iteration <= 80; iteration++) {
     iterationCount.v = iterationCount.v + 1;
     const baseResiduals = [];
     evaluationCount.v = evaluationCount.v + 1;
@@ -1588,7 +1776,7 @@ function numericRefineCandidate(logX, logY, logZ, g, bestScore, evaluationCount,
       logZ.v = trialZ;
       bestScore.v = trialScore;
       damping = damping * 0.3;
-      if (bestScore.v < 0.000000000000000001) break;
+      if (bestScore.v < 0.000000000000000000000001) break;
     } else {
       damping = damping * 10;
       if (damping > 1000000000000) break;
@@ -1644,6 +1832,37 @@ function numericOptimizeCandidate(logX, logY, logZ, g, bestScore, evaluationCoun
   }
 
   numericRefineCandidate(logX, logY, logZ, g, bestScore, evaluationCount, iterationCount);
+}
+
+// Ein Kandidat mit extremem Seitenverhältnis (grösste Seite über dem 1e6-fachen der kleinsten) ist entartet: Bei
+// abhängigen Angaben (z. B. b, α und h_c = b·sin α) läuft die Suche sonst zu einem Dreieck mit einem Winkel nahe 0°
+// und riesigen Seiten.
+function numericCandidateIsUsable(sideA, sideB, sideC) {
+  const smallest = min(sideA, min(sideB, sideC));
+  const largest = max(sideA, max(sideB, sideC));
+  return smallest > 0 && largest <= 1000000 * smallest;
+}
+
+// Hinweis, wenn es mehr als die zwei angezeigten Lösungen gibt (1 und 2, extra ist eine weitere): Ist die weitere ein
+// Spiegelbild einer angezeigten, nennt er die vertauschten Seiten.
+function moreSolutionsHint(sideA1, sideB1, sideC1, sideA2, sideB2, sideC2, extraA, extraB, extraC) {
+  for (let shownIndex = 1; shownIndex <= 2; shownIndex++) {
+    let shownA = sideA1;
+    let shownB = sideB1;
+    let shownC = sideC1;
+    if (shownIndex === 2) {
+      shownA = sideA2;
+      shownB = sideB2;
+      shownC = sideC2;
+    }
+    if (numericSameSideSet(shownA, shownB, shownC, extraA, extraB, extraC)) {
+      const tolerance = max(0.00001, max(shownA, max(shownB, shownC)) * 0.001);
+      if (abs(shownA - extraA) <= tolerance) return 'Durch Vertauschen von b und c entstehen weitere Lösungen.';
+      if (abs(shownB - extraB) <= tolerance) return 'Durch Vertauschen von a und c entstehen weitere Lösungen.';
+      if (abs(shownC - extraC) <= tolerance) return 'Durch Vertauschen von a und b entstehen weitere Lösungen.';
+    }
+  }
+  return 'Es gibt weitere passende Dreiecke; angezeigt werden zwei davon.';
 }
 
 function numericSameSideSet(sideA1, sideB1, sideC1, sideA2, sideB2, sideC2) {
@@ -1870,6 +2089,27 @@ void numericConstraintFormulas;
 void numericSolvedFormulas;
 
 // ByRef: steps, numericSolution, message
+// Vorschritte aus der Propagation, die einen Winkel mit arcsin bestimmen (aus Umkreisradius, Höhe oder Fläche und
+// Seiten), liefern den spitzen Wert. Hat die numerische Lösung dort den stumpfen Winkel, passt der Schritt nicht zu
+// ihr und fällt aus ihrem Lösungsweg; die Numerik rechnet ohnehin direkt aus den Eingaben.
+function numericRemoveObtuseAsinSteps(solution) {
+  if (solution === null) return;
+  const kPi = piValue();
+  let numericStepIndex = -1;
+  for (let stepIndex = 0; stepIndex < solution.traceSteps.length; stepIndex++) {
+    if (numericStepIndex < 0 && textEquals(solution.traceSteps[stepIndex].title, 'Numerischer Lösungsweg.')) numericStepIndex = stepIndex;
+  }
+  for (let stepIndex = numericStepIndex - 1; stepIndex >= 0; stepIndex--) {
+    const stepInfo = solution.traceSteps[stepIndex];
+    const angleName = textNthField(stepInfo.title, ' aus ', 1);
+    let angleValue = 0;
+    if (textEquals(angleName, 'α')) angleValue = solution.alpha;
+    if (textEquals(angleName, 'β')) angleValue = solution.beta;
+    if (textEquals(angleName, 'γ')) angleValue = solution.gamma;
+    if (angleValue > kPi / 2 + angleTolerance(kPi) && textContains(stepInfo.symbolicFormula, '\\arcsin')) solution.traceSteps.splice(stepIndex, 1);
+  }
+}
+
 function trySolveNumericFallback(givenA, givenB, givenC, givenAlpha, givenBeta, givenGamma, givenHeightA, givenHeightB, givenHeightC, givenArea, givenPerimeter, givenSemiperimeter, givenInradius, givenCircumradius, forceRight, steps, numericSolution, message) {
   numericSolution.v = null;
   message.v = '';
@@ -1939,7 +2179,7 @@ function trySolveNumericFallback(givenA, givenB, givenC, givenAlpha, givenBeta, 
     const score = ref(0);
     const maxResidual = ref(0);
     if (numericResidualsForSides(sideA.v, sideB.v, sideC.v, g, score, maxResidual)) {
-      if (maxResidual.v <= 0.000001) {
+      if (maxResidual.v <= 0.000001 && numericCandidateIsUsable(sideA.v, sideB.v, sideC.v)) {
         let isNewCandidate = true;
         for (let candidateIndex = 0; candidateIndex < candidateA.length; candidateIndex++) {
           if (numericSameTriangle(sideA.v, sideB.v, sideC.v, candidateA[candidateIndex], candidateB[candidateIndex], candidateC[candidateIndex])) {
@@ -1963,11 +2203,67 @@ function trySolveNumericFallback(givenA, givenB, givenC, givenAlpha, givenBeta, 
     }
   }
 
+  // Gespiegelte Beschriftungen der gefundenen Dreiecke: Behandeln die Angaben zwei Seiten gleich, ist auch das
+  // Spiegelbild eine Lösung, die die Suche nicht immer von selbst trifft.
+  const foundCount = candidateA.length;
+  for (let foundIndex = 0; foundIndex < foundCount; foundIndex++) {
+    for (let swapIndex = 1; swapIndex <= 3; swapIndex++) {
+      let mirroredA = candidateA[foundIndex];
+      let mirroredB = candidateB[foundIndex];
+      let mirroredC = candidateC[foundIndex];
+      if (swapIndex === 1) {
+        mirroredA = candidateB[foundIndex];
+        mirroredB = candidateA[foundIndex];
+      } else if (swapIndex === 2) {
+        mirroredA = candidateC[foundIndex];
+        mirroredC = candidateA[foundIndex];
+      } else {
+        mirroredB = candidateC[foundIndex];
+        mirroredC = candidateB[foundIndex];
+      }
+      const mirroredScore = ref(0);
+      const mirroredMaxResidual = ref(0);
+      if (numericResidualsForSides(mirroredA, mirroredB, mirroredC, g, mirroredScore, mirroredMaxResidual)) {
+        if (mirroredMaxResidual.v <= 0.000001) {
+          let isNewMirror = true;
+          for (let mirrorCandidateIndex = 0; mirrorCandidateIndex < candidateA.length; mirrorCandidateIndex++) {
+            if (numericSameTriangle(mirroredA, mirroredB, mirroredC, candidateA[mirrorCandidateIndex], candidateB[mirrorCandidateIndex], candidateC[mirrorCandidateIndex])) isNewMirror = false;
+          }
+          if (isNewMirror) {
+            candidateA.push(mirroredA);
+            candidateB.push(mirroredB);
+            candidateC.push(mirroredC);
+            candidateScore.push(mirroredScore.v);
+          }
+        }
+      }
+    }
+  }
+
   if (candidateA.length - 1 < 0) return false;
 
+  // Lösung 1 bleibt das beste gesuchte Dreieck (die Spiegelbilder kommen nur als Lösung 2 in Frage).
   let bestIndex = 0;
-  for (let bestCandidateIndex = 1; bestCandidateIndex < candidateScore.length; bestCandidateIndex++) {
+  for (let bestCandidateIndex = 1; bestCandidateIndex < foundCount; bestCandidateIndex++) {
     if (candidateScore[bestCandidateIndex] < candidateScore[bestIndex]) bestIndex = bestCandidateIndex;
+  }
+  // Das nächstbeste, vom besten verschiedene Dreieck wird Lösung 2; ein formverschiedenes (nicht nur mit vertauschten
+  // Seiten) hat Vorrang.
+  let secondIndex = -1;
+  for (let secondPass = 1; secondPass <= 2; secondPass++) {
+    if (secondIndex < 0) {
+      for (let secondCandidateIndex = 0; secondCandidateIndex < candidateScore.length; secondCandidateIndex++) {
+        let secondIsUsable = (secondCandidateIndex !== bestIndex);
+        if (secondIsUsable && secondPass === 1) secondIsUsable = !numericSameSideSet(candidateA[bestIndex], candidateB[bestIndex], candidateC[bestIndex], candidateA[secondCandidateIndex], candidateB[secondCandidateIndex], candidateC[secondCandidateIndex]);
+        if (secondIsUsable) {
+          if (secondIndex < 0) {
+            secondIndex = secondCandidateIndex;
+          } else if (candidateScore[secondCandidateIndex] < candidateScore[secondIndex]) {
+            secondIndex = secondCandidateIndex;
+          }
+        }
+      }
+    }
   }
 
   const solvedA = candidateA[bestIndex];
@@ -1986,7 +2282,7 @@ function trySolveNumericFallback(givenA, givenB, givenC, givenAlpha, givenBeta, 
   if (numericIndependentRank(log(solvedExcessX.v), log(solvedExcessY.v), log(solvedExcessZ.v), g) < 3) {
     isolatedTangentSolution = true;
     if (numericHasNeighbourSolution(solvedA, solvedB, solvedC, g, numericEvaluationCount, numericIterationCount)) {
-      message.v = 'Fehler: Diese Angaben bestimmen das Dreieck nicht eindeutig. Es bleiben mehrere passende Dreiecke moeglich.';
+      message.v = 'Fehler: Diese Angaben bestimmen das Dreieck nicht eindeutig. Es bleiben mehrere passende Dreiecke möglich.';
       return false;
     }
   }
@@ -2006,16 +2302,18 @@ function trySolveNumericFallback(givenA, givenB, givenC, givenAlpha, givenBeta, 
   }
 
   let ambiguityText = '';
-  if (candidateA.length - 1 > 0 && !isolatedTangentSolution) ambiguityText = 'Der allgemeine Gleichungsloeser hat mehrere passende Dreiecke gefunden; angezeigt wird eine gueltige Loesung.';
+  if (candidateA.length - 1 > 0 && !isolatedTangentSolution) ambiguityText = 'Der allgemeine Gleichungslöser hat mehrere passende Dreiecke gefunden; angezeigt wird eine gültige Lösung.';
 
+  const traceUboundBeforeNumericSteps = activeTraceSteps.length - 1;
+  const stepsBeforeNumericSteps = steps.v;
   const numericSummarySymbolic = ref('');
   const numericSummarySubstituted = ref('');
   numericSearchSummaryFormulas(g, solvedA, solvedB, solvedC, solvedAlpha.v, solvedBeta.v, solvedGamma.v, numericStartCount, numericEvaluationCount.v, numericIterationCount.v, numericSummarySymbolic, numericSummarySubstituted);
   addStep(steps, 'Numerischer Lösungsweg.', numericSummarySymbolic.v, numericSummarySubstituted.v, numericTargetDetail(g, numericStartCount, numericEvaluationCount.v, numericIterationCount.v));
 
-  if (givenA === 0) addStep(steps, 'Seite a aus numerischer Lösung übernommen.', 'a\\text{ aus numerischer Loesung}', 'a=' + traceSideTex(solvedA), 'Dieser Wert ist Teil der gefundenen Seiten a, b und c.');
-  if (givenB === 0) addStep(steps, 'Seite b aus numerischer Lösung übernommen.', 'b\\text{ aus numerischer Loesung}', 'b=' + traceSideTex(solvedB), 'Dieser Wert ist Teil der gefundenen Seiten a, b und c.');
-  if (givenC === 0) addStep(steps, 'Seite c aus numerischer Lösung übernommen.', 'c\\text{ aus numerischer Loesung}', 'c=' + traceSideTex(solvedC), 'Dieser Wert ist Teil der gefundenen Seiten a, b und c.');
+  if (givenA === 0) addStep(steps, 'Seite a aus numerischer Lösung übernommen.', 'a\\text{ aus numerischer Lösung}', 'a=' + traceSideTex(solvedA), 'Dieser Wert ist Teil der gefundenen Seiten a, b und c.');
+  if (givenB === 0) addStep(steps, 'Seite b aus numerischer Lösung übernommen.', 'b\\text{ aus numerischer Lösung}', 'b=' + traceSideTex(solvedB), 'Dieser Wert ist Teil der gefundenen Seiten a, b und c.');
+  if (givenC === 0) addStep(steps, 'Seite c aus numerischer Lösung übernommen.', 'c\\text{ aus numerischer Lösung}', 'c=' + traceSideTex(solvedC), 'Dieser Wert ist Teil der gefundenen Seiten a, b und c.');
   computeAnglesFromSides(solvedAlpha, solvedBeta, solvedGamma, solvedA, solvedB, solvedC, steps);
 
   let caseName = 'Numerisch';
@@ -2030,6 +2328,51 @@ function trySolveNumericFallback(givenA, givenB, givenC, givenAlpha, givenBeta, 
   numericSolution.v.numericEvaluationCount = numericEvaluationCount.v;
   numericSolution.v.numericIterationCount = numericIterationCount.v;
   numericSolution.v.numericCandidateCount = candidateA.length;
+  numericRemoveObtuseAsinSteps(numericSolution.v);
+
+  // Ein zweites gefundenes Dreieck wird Lösung 2 mit eigenem Lösungsweg, wenn es alle Angaben erfüllt.
+  if (secondIndex >= 0 && !isolatedTangentSolution) {
+    const secondA = candidateA[secondIndex];
+    const secondB = candidateB[secondIndex];
+    const secondC = candidateC[secondIndex];
+    const secondAlpha = ref(numericAngleAlpha(secondA, secondB, secondC));
+    const secondBeta = ref(numericAngleBeta(secondA, secondB, secondC));
+    const secondGamma = ref(numericAngleGamma(secondA, secondB, secondC));
+    trimActiveTraceSteps(traceUboundBeforeNumericSteps);
+    const secondSteps = ref(stepsBeforeNumericSteps);
+    const secondSummarySymbolic = ref('');
+    const secondSummarySubstituted = ref('');
+    numericSearchSummaryFormulas(g, secondA, secondB, secondC, secondAlpha.v, secondBeta.v, secondGamma.v, numericStartCount, numericEvaluationCount.v, numericIterationCount.v, secondSummarySymbolic, secondSummarySubstituted);
+    addStep(secondSteps, 'Numerischer Lösungsweg.', secondSummarySymbolic.v, secondSummarySubstituted.v, numericTargetDetail(g, numericStartCount, numericEvaluationCount.v, numericIterationCount.v));
+    if (givenA === 0) addStep(secondSteps, 'Seite a aus numerischer Lösung übernommen.', 'a\\text{ aus numerischer Lösung}', 'a=' + traceSideTex(secondA), 'Dieser Wert ist Teil der gefundenen Seiten a, b und c.');
+    if (givenB === 0) addStep(secondSteps, 'Seite b aus numerischer Lösung übernommen.', 'b\\text{ aus numerischer Lösung}', 'b=' + traceSideTex(secondB), 'Dieser Wert ist Teil der gefundenen Seiten a, b und c.');
+    if (givenC === 0) addStep(secondSteps, 'Seite c aus numerischer Lösung übernommen.', 'c\\text{ aus numerischer Lösung}', 'c=' + traceSideTex(secondC), 'Dieser Wert ist Teil der gefundenen Seiten a, b und c.');
+    computeAnglesFromSides(secondAlpha, secondBeta, secondGamma, secondA, secondB, secondC, secondSteps);
+    const secondSolution = success(secondA, secondB, secondC, secondAlpha.v, secondBeta.v, secondGamma.v, caseName, secondSteps.v, 'Dies ist ein weiteres passendes Dreieck des allgemeinen Gleichungslösers.');
+    trimActiveTraceSteps(traceUboundBeforeNumericSteps);
+    if (secondSolution !== null && secondSolution.success) {
+      secondSolution.solutionIndex = 2;
+      secondSolution.numericStartCount = numericStartCount;
+      secondSolution.numericEvaluationCount = numericEvaluationCount.v;
+      secondSolution.numericIterationCount = numericIterationCount.v;
+      secondSolution.numericCandidateCount = candidateA.length;
+      numericRemoveObtuseAsinSteps(secondSolution);
+      attachValidatedAlternative(numericSolution.v, secondSolution, givenA, givenB, givenC, givenAlpha, givenBeta, givenGamma, givenHeightA, givenHeightB, givenHeightC, givenArea, givenPerimeter, givenSemiperimeter, givenInradius, givenCircumradius, validationMessage);
+      if (numericSolution.v.alternativeSolution !== null) {
+        numericSolution.v.ambiguousMessage = 'Der allgemeine Gleichungslöser hat mehrere passende Dreiecke gefunden; Lösung 2 zeigt ein weiteres.';
+        // Mehr als zwei gefundene Dreiecke: Angezeigt werden zwei, ein Hinweis nennt die weiteren.
+        let extraIndex = -1;
+        for (let extraCandidateIndex = 0; extraCandidateIndex < candidateA.length; extraCandidateIndex++) {
+          if (extraIndex < 0 && extraCandidateIndex !== bestIndex && extraCandidateIndex !== secondIndex) extraIndex = extraCandidateIndex;
+        }
+        if (extraIndex >= 0) {
+          const moreText = moreSolutionsHint(solvedA, solvedB, solvedC, secondA, secondB, secondC, candidateA[extraIndex], candidateB[extraIndex], candidateC[extraIndex]);
+          numericSolution.v.ambiguousMessage = numericSolution.v.ambiguousMessage + ' ' + moreText;
+          secondSolution.ambiguousMessage = secondSolution.ambiguousMessage + ' ' + moreText;
+        }
+      }
+    }
+  }
   return true;
 }
 
@@ -2162,7 +2505,7 @@ function addAngleCosineFormulaSteps(steps, solution) {
 }
 
 function addCommonAdditionalFormulaSteps(steps, solution) {
-  addFormulaStep(steps, 'Fläche über Heron', 'F=\\sqrt{s(s-a)(s-b)(s-c)}', 's=\\frac{' + traceSideTex(solution.a) + '+' + traceSideTex(solution.b) + '+' + traceSideTex(solution.c) + '}{2}=' + traceSideTex(solution.semiperimeter) + ',\\quad F=' + traceSideTex(solution.area));
+  addFormulaStep(steps, 'Fläche über Heron', 'F=\\sqrt{s(s-a)(s-b)(s-c)}', 's=\\frac{' + traceSideTex(solution.a) + '+' + traceSideTex(solution.b) + '+' + traceSideTex(solution.c) + '}{2}=' + traceSideTex(solution.semiperimeter) + ',\\quad F=\\sqrt{' + traceSideTex(solution.semiperimeter) + '\\cdot ' + traceSideTex(solution.semiperimeter - solution.a) + '\\cdot ' + traceSideTex(solution.semiperimeter - solution.b) + '\\cdot ' + traceSideTex(solution.semiperimeter - solution.c) + '}=' + traceSideTex(solution.area));
   addFormulaStep(steps, 'Fläche über Seite und Höhe', 'F=\\frac{a\\cdot h_a}{2}', 'F=\\frac{' + traceSideTex(solution.a) + '\\cdot ' + traceSideTex(solution.heightA) + '}{2}=' + traceSideTex(solution.area));
   addFormulaStep(steps, 'Fläche über zwei Seiten und Winkel', 'F=\\frac{1}{2}bc\\sin(\\alpha)', 'F=\\frac{1}{2}\\cdot ' + traceSideTex(solution.b) + '\\cdot ' + traceSideTex(solution.c) + '\\cdot\\sin(' + traceAngleTex(solution.alpha) + ')=' + traceSideTex(solution.area));
   addFormulaStep(steps, 'Sinussatz', '\\frac{a}{\\sin(\\alpha)}=\\frac{b}{\\sin(\\beta)}=\\frac{c}{\\sin(\\gamma)}=2R', '\\frac{' + traceSideTex(solution.a) + '}{\\sin(' + traceAngleTex(solution.alpha) + ')}=\\frac{' + traceSideTex(solution.b) + '}{\\sin(' + traceAngleTex(solution.beta) + ')}=\\frac{' + traceSideTex(solution.c) + '}{\\sin(' + traceAngleTex(solution.gamma) + ')}=' + traceSideTex(2 * solution.circumradius));
@@ -2171,12 +2514,84 @@ function addCommonAdditionalFormulaSteps(steps, solution) {
 }
 
 function addRightTriangleFormulaSteps(steps, solution) {
-  addFormulaStep(steps, 'Rechter Winkel', '\\gamma=\\frac{\\pi}{2}', '\\gamma=' + traceAngleTex(solution.gamma));
+  addFormulaStep(steps, 'Rechter Winkel', '\\gamma=90^{\\circ}', '\\gamma=' + traceAngleTex(solution.gamma));
   addFormulaStep(steps, 'Pythagoras', 'c=\\sqrt{a^2+b^2}', 'c=\\sqrt{' + traceSideTex(solution.a) + '^2+' + traceSideTex(solution.b) + '^2}=' + traceSideTex(solution.c));
   addFormulaStep(steps, 'Kathete a', 'a=c\\sin(\\alpha)', 'a=' + traceSideTex(solution.c) + '\\cdot\\sin(' + traceAngleTex(solution.alpha) + ')=' + traceSideTex(solution.a));
   addFormulaStep(steps, 'Kathete b', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(solution.c) + '\\cdot\\cos(' + traceAngleTex(solution.alpha) + ')=' + traceSideTex(solution.b));
   addFormulaStep(steps, 'Winkel Alpha', '\\alpha=\\arcsin\\left(\\frac{a}{c}\\right)', '\\alpha=\\arcsin\\left(\\frac{' + traceSideTex(solution.a) + '}{' + traceSideTex(solution.c) + '}\\right)=' + traceAngleTex(solution.alpha));
-  addFormulaStep(steps, 'Winkel Beta', '\\beta=\\frac{\\pi}{2}-\\alpha', '\\beta=90^{\\circ}-' + traceAngleTex(solution.alpha) + '=' + traceAngleTex(solution.beta));
+  addFormulaStep(steps, 'Winkel Beta', '\\beta=90^{\\circ}-\\alpha', '\\beta=90^{\\circ}-' + traceAngleTex(solution.alpha) + '=' + traceAngleTex(solution.beta));
+}
+
+// Zusatzformeln SSA: Sinussatz mit dem gegebenen Paar aus dem SSA-Schritt des Lösungswegs und der zweite mögliche
+// Gegenwinkel 180° − θ₁ (gerechnet mit den Werten dieser Lösung).
+function addSsaFormulaSteps(steps, solution) {
+  let ssaFormula = '';
+  for (const stepInfo of solution.traceSteps) {
+    if (stepInfo !== null && xTrim(ssaFormula) === '' && textContains(stepInfo.title, 'SSA: ') && textContains(stepInfo.title, ' über Sinussatz berechnet')) ssaFormula = stepInfo.symbolicFormula;
+  }
+
+  let angleSymbol = '';
+  let sideSymbol = '';
+  let sideValue = 0;
+  let knownAngleSymbol = '';
+  let knownAngleValue = 0;
+  let oppositeSymbol = '';
+  let oppositeValue = 0;
+  if (textEquals(ssaFormula, '\\beta=\\arcsin\\left(\\frac{b\\sin(\\alpha)}{a}\\right)')) {
+    angleSymbol = '\\beta';
+    sideSymbol = 'b';
+    sideValue = solution.b;
+    knownAngleSymbol = '\\alpha';
+    knownAngleValue = solution.alpha;
+    oppositeSymbol = 'a';
+    oppositeValue = solution.a;
+  } else if (textEquals(ssaFormula, '\\gamma=\\arcsin\\left(\\frac{c\\sin(\\alpha)}{a}\\right)')) {
+    angleSymbol = '\\gamma';
+    sideSymbol = 'c';
+    sideValue = solution.c;
+    knownAngleSymbol = '\\alpha';
+    knownAngleValue = solution.alpha;
+    oppositeSymbol = 'a';
+    oppositeValue = solution.a;
+  } else if (textEquals(ssaFormula, '\\alpha=\\arcsin\\left(\\frac{a\\sin(\\beta)}{b}\\right)')) {
+    angleSymbol = '\\alpha';
+    sideSymbol = 'a';
+    sideValue = solution.a;
+    knownAngleSymbol = '\\beta';
+    knownAngleValue = solution.beta;
+    oppositeSymbol = 'b';
+    oppositeValue = solution.b;
+  } else if (textEquals(ssaFormula, '\\gamma=\\arcsin\\left(\\frac{c\\sin(\\beta)}{b}\\right)')) {
+    angleSymbol = '\\gamma';
+    sideSymbol = 'c';
+    sideValue = solution.c;
+    knownAngleSymbol = '\\beta';
+    knownAngleValue = solution.beta;
+    oppositeSymbol = 'b';
+    oppositeValue = solution.b;
+  } else if (textEquals(ssaFormula, '\\alpha=\\arcsin\\left(\\frac{a\\sin(\\gamma)}{c}\\right)')) {
+    angleSymbol = '\\alpha';
+    sideSymbol = 'a';
+    sideValue = solution.a;
+    knownAngleSymbol = '\\gamma';
+    knownAngleValue = solution.gamma;
+    oppositeSymbol = 'c';
+    oppositeValue = solution.c;
+  } else if (textEquals(ssaFormula, '\\beta=\\arcsin\\left(\\frac{b\\sin(\\gamma)}{c}\\right)')) {
+    angleSymbol = '\\beta';
+    sideSymbol = 'b';
+    sideValue = solution.b;
+    knownAngleSymbol = '\\gamma';
+    knownAngleValue = solution.gamma;
+    oppositeSymbol = 'c';
+    oppositeValue = solution.c;
+  }
+  if (angleSymbol === '' || oppositeValue <= 0) return;
+
+  const firstAngle = asin(clampTrig(sideValue * sin(knownAngleValue) / oppositeValue));
+  const secondAngle = piValue() - firstAngle;
+  addFormulaStep(steps, 'Gegenwinkel über Sinussatz', angleSymbol + '_1=\\arcsin\\left(\\frac{' + sideSymbol + '\\sin(' + knownAngleSymbol + ')}{' + oppositeSymbol + '}\\right)', angleSymbol + '_1=\\arcsin\\left(\\frac{' + traceSideTex(sideValue) + '\\sin(' + traceAngleTex(knownAngleValue) + ')}{' + traceSideTex(oppositeValue) + '}\\right)=' + traceAngleTex(firstAngle));
+  addFormulaStep(steps, 'Zweiter möglicher Gegenwinkel', angleSymbol + '_2=180^{\\circ}-' + angleSymbol + '_1', angleSymbol + '_2=180^{\\circ}-' + traceAngleTex(firstAngle) + '=' + traceAngleTex(secondAngle) + '\\quad\\text{ nur, wenn dadurch ein gültiger dritter Winkel bleibt}');
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2205,8 +2620,7 @@ export function additionalFormulaSteps(solution, decimalPlaces) {
       addFormulaStep(steps, 'Seiten aus Sinussatz', 'a=m\\sin(\\alpha),\\quad b=m\\sin(\\beta),\\quad c=m\\sin(\\gamma)', 'a=' + traceSideTex(solution.a) + ',\\quad b=' + traceSideTex(solution.b) + ',\\quad c=' + traceSideTex(solution.c));
       break;
     case 'ssa':
-      addFormulaStep(steps, 'Gegenwinkel über Sinussatz', '\\theta=\\arcsin\\left(\\frac{y\\sin(\\alpha)}{a}\\right)', '\\sin(\\theta)=\\frac{y\\sin(' + traceAngleTex(solution.alpha) + ')}{' + traceSideTex(solution.a) + '}');
-      addFormulaStep(steps, 'Zweiter möglicher Gegenwinkel', '\\theta_2=180^{\\circ}-\\theta_1', '\\theta_2 \\text{ nur, wenn dadurch ein gültiger dritter Winkel bleibt}');
+      addSsaFormulaSteps(steps, solution);
       break;
     case 'rechtwinklig':
       addRightTriangleFormulaSteps(steps, solution);
@@ -2459,6 +2873,44 @@ function resetActiveTraceSteps() {
   activeTraceSteps.length = 0;
 }
 
+// Eingabewert zu einem Namen aus den Widerspruchsmeldungen (a, α, Fläche F …); 0 = nicht eingegeben.
+function activeGivenValue(name) {
+  if (textEquals(name, 'a')) return activeGivenA;
+  if (textEquals(name, 'b')) return activeGivenB;
+  if (textEquals(name, 'c')) return activeGivenC;
+  if (textEquals(name, 'α')) return activeGivenAlpha;
+  if (textEquals(name, 'β')) return activeGivenBeta;
+  if (textEquals(name, 'γ')) return activeGivenGamma;
+  if (textEquals(name, 'Fläche F')) return activeGivenArea;
+  if (textEquals(name, 'Umfang U')) return activeGivenPerimeter;
+  if (textEquals(name, 'Halbumfang s')) return activeGivenSemiperimeter;
+  if (textEquals(name, 'Inkreisradius r')) return activeGivenInradius;
+  return 0;
+}
+
+// „Eingegeben ist“ nur für einen eingegebenen Wert, sonst „Bekannt ist“ (abgeleitet).
+function conflictKnownText(name) {
+  if (activeGivenValue(name) > 0) return 'Eingegeben ist ';
+  return 'Bekannt ist ';
+}
+
+// Zahl für Meldungen mit den eingestellten Dezimalstellen. Sähen beide Werte gleich aus, kommen Stellen dazu
+// (höchstens 15), bis sie sich unterscheiden.
+function conflictNumber(value, otherValue) {
+  let places = activeDecimalPlaces;
+  for (let extraPass = 1; extraPass <= 15; extraPass++) {
+    if (places < 15 && formatNumber(value, places) === formatNumber(otherValue, places)) places = places + 1;
+  }
+  return formatNumber(value, places);
+}
+
+// ByRef: steps. Widerspruch: Der Schritt, aus dem der abweichende Wert folgt, kommt mit beiden Werten als letzter
+// Schritt in den Lösungsweg (die Meldung nennt ihn; die Fehlerseite zeigt nur gesetzte eingesetzte Formeln). Die
+// allgemeine Formel ergänzt CopyActiveTraceSteps aus dem Titel.
+function addConflictStep(steps, stepText, symbolTex, derivedTex, knownTex) {
+  addStep(steps, stepText, '', symbolTex + '=' + derivedTex + '\\neq ' + knownTex);
+}
+
 // ByRef: targetValue, steps, message
 function setDerivedValue(targetValue, derivedValue, targetName, stepText, steps, message) {
   if (!valueIsFinite(derivedValue) || derivedValue <= 0) {
@@ -2468,7 +2920,9 @@ function setDerivedValue(targetValue, derivedValue, targetName, stepText, steps,
 
   if (targetValue.v > 0) {
     if (abs(targetValue.v - derivedValue) > relativeTolerance(max(targetValue.v, derivedValue))) {
-      message.v = 'Fehler: Die Angaben widersprechen sich. ' + targetName + ' ist ' + cstr(targetValue.v) + ' eingegeben, berechnet wäre ' + cstr(derivedValue) + '.';
+      const targetSymbol = textNthField(targetName, ' ', 2);
+      message.v = 'Fehler: Die Angaben widersprechen sich bei ' + targetName + '. ' + conflictKnownText(targetName) + targetSymbol + ' = ' + conflictNumber(targetValue.v, derivedValue) + ', aus dem Schritt „' + stepText + '“ folgt ' + targetSymbol + ' = ' + conflictNumber(derivedValue, targetValue.v) + '.';
+      addConflictStep(steps, stepText, targetSymbol, '\\text{' + conflictNumber(derivedValue, targetValue.v) + '}', '\\text{' + conflictNumber(targetValue.v, derivedValue) + '}');
       return false;
     }
     return true;
@@ -2488,7 +2942,8 @@ function setDerivedSide(sideValue, derivedValue, sideName, stepText, steps, mess
 
   if (sideValue.v > 0) {
     if (abs(sideValue.v - derivedValue) > relativeTolerance(max(sideValue.v, derivedValue))) {
-      message.v = 'Fehler: Die Angaben widersprechen sich bei Seite ' + sideName + '. Eingegeben ist ' + cstr(sideValue.v) + ', berechnet wäre ' + cstr(derivedValue) + '.';
+      message.v = 'Fehler: Die Angaben widersprechen sich bei Seite ' + sideName + '. ' + conflictKnownText(sideName) + sideName + ' = ' + conflictNumber(sideValue.v, derivedValue) + ', aus dem Schritt „' + stepText + '“ folgt ' + sideName + ' = ' + conflictNumber(derivedValue, sideValue.v) + '.';
+      addConflictStep(steps, stepText, sideName, '\\text{' + conflictNumber(derivedValue, sideValue.v) + '}', '\\text{' + conflictNumber(sideValue.v, derivedValue) + '}');
       return false;
     }
     return true;
@@ -2513,7 +2968,7 @@ function validateInputRelations(a, b, c, areaInput, perimeterInput, semiperimete
   if (inradiusInput > 0 && circumradiusInput > 0) {
     const minimumCircumradius = 2 * inradiusInput;
     if (circumradiusInput < minimumCircumradius - relativeTolerance(minimumCircumradius)) {
-      message.v = 'Fehler: Inkreisradius r und Umkreisradius R sind unmöglich. Für jedes Dreieck gilt R ≥ 2r. Hier ist R = ' + cstr(circumradiusInput) + ' und 2r = ' + cstr(minimumCircumradius) + '.';
+      message.v = 'Fehler: Inkreisradius r und Umkreisradius R sind unmöglich. Für jedes Dreieck gilt R ≥ 2r. Hier ist R = ' + conflictNumber(circumradiusInput, minimumCircumradius) + ' und 2r = ' + conflictNumber(minimumCircumradius, circumradiusInput) + '.';
       return false;
     }
     if (isRightTriangle && abs(circumradiusInput - minimumCircumradius) <= relativeTolerance(minimumCircumradius)) {
@@ -2658,7 +3113,7 @@ function applyGeneralPropagationPass(S, ambiguous, areaAlternativeSolution, step
   if (!applyHeightAngleRelations(alpha, beta, gamma, a.v, b.v, c.v, heightA.v, heightB.v, heightC.v, ambiguous, steps, message)) return false;
   if (!completeAngles(alpha, beta, gamma, steps, message)) return false;
   if (!applyAreaPerimeterAngleRelations(a, b, c, alpha.v, beta.v, gamma.v, areaInput.v, perimeterInput.v, semiperimeterInput.v, ambiguous, steps, message)) return false;
-  if (!applyInradiusPerimeterSideRelations(a, b, c, inradiusInput.v, perimeterInput.v, semiperimeterInput.v, ambiguous, steps, message)) return false;
+  if (!applyInradiusPerimeterSideRelations(a, b, c, areaInput.v, inradiusInput.v, perimeterInput.v, semiperimeterInput.v, ambiguous, steps, message)) return false;
   if (!applyPerimeterOppositeAngleRelations(a, b, c, alpha.v, beta.v, gamma.v, perimeterInput.v, semiperimeterInput.v, ambiguous, steps, message)) return false;
   if (!applyAreaOppositeAngleRelations(a, b, c, alpha.v, beta.v, gamma.v, areaInput.v, ambiguous, steps, message)) return false;
   if (!applyPerimeterDerivedSide(a, b, c, perimeterInput.v, semiperimeterInput.v, steps, message)) return false;
@@ -2753,13 +3208,13 @@ function traceSymbolicFormulaForTitle(title) {
   if (has('α aus Fläche F und den Seiten b, c')) return '\\alpha=\\arcsin\\left(\\frac{2F}{bc}\\right)';
   if (has('β aus Fläche F und den Seiten a, c')) return '\\beta=\\arcsin\\left(\\frac{2F}{ac}\\right)';
   if (has('γ aus Fläche F und den Seiten a, b')) return '\\gamma=\\arcsin\\left(\\frac{2F}{ab}\\right)';
-  if (has('α über Winkelsumme')) return '\\alpha=\\pi-\\beta-\\gamma';
-  if (has('β über Winkelsumme')) return '\\beta=\\pi-\\alpha-\\gamma';
-  if (has('γ über Winkelsumme')) return '\\gamma=\\pi-\\alpha-\\beta';
-  if (has('β = 90° - α')) return '\\beta=\\frac{\\pi}{2}-\\alpha';
-  if (has('α = 90° - β')) return '\\alpha=\\frac{\\pi}{2}-\\beta';
+  if (has('α über Winkelsumme')) return '\\alpha=180^{\\circ}-\\beta-\\gamma';
+  if (has('β über Winkelsumme')) return '\\beta=180^{\\circ}-\\alpha-\\gamma';
+  if (has('γ über Winkelsumme')) return '\\gamma=180^{\\circ}-\\alpha-\\beta';
+  if (has('β = 90° - α')) return '\\beta=90^{\\circ}-\\alpha';
+  if (has('α = 90° - β')) return '\\alpha=90^{\\circ}-\\beta';
   if (has('Winkel mit Kosinussatz')) return '\\begin{aligned}\\alpha&=\\arccos\\left(\\frac{b^2+c^2-a^2}{2bc}\\right)\\\\\\beta&=\\arccos\\left(\\frac{a^2+c^2-b^2}{2ac}\\right)\\\\\\gamma&=\\arccos\\left(\\frac{a^2+b^2-c^2}{2ab}\\right)\\end{aligned}';
-  if (has('Dritten Winkel über Winkelsumme und Seiten über Sinussatz')) return '\\begin{aligned}\\alpha+\\beta+\\gamma&=\\pi\\\\\\frac{a}{\\sin(\\alpha)}&=\\frac{b}{\\sin(\\beta)}=\\frac{c}{\\sin(\\gamma)}\\end{aligned}';
+  if (has('Dritten Winkel über Winkelsumme und Seiten über Sinussatz')) return '\\begin{aligned}\\alpha+\\beta+\\gamma&=180^{\\circ}\\\\\\frac{a}{\\sin(\\alpha)}&=\\frac{b}{\\sin(\\beta)}=\\frac{c}{\\sin(\\gamma)}\\end{aligned}';
   if (has('Seite c mit Kosinussatz aus a, b und γ')) return 'c=\\sqrt{a^2+b^2-2ab\\cos(\\gamma)}';
   if (has('Seite b mit Kosinussatz aus a, c und β')) return 'b=\\sqrt{a^2+c^2-2ac\\cos(\\beta)}';
   if (has('Seite a mit Kosinussatz aus b, c und α')) return 'a=\\sqrt{b^2+c^2-2bc\\cos(\\alpha)}';
@@ -3030,15 +3485,15 @@ function validateKnownHeights(givenHeightA, givenHeightB, givenHeightC, solvedA,
   const solvedHeightC = stableTwiceQuotient(area, solvedC);
 
   if (givenHeightA > 0 && abs(givenHeightA - solvedHeightA) > relativeTolerance(max(givenHeightA, solvedHeightA))) {
-    message.v = 'Fehler: Die eingegebene Höhe zu a passt nicht zur berechneten Lösung. Eingegeben ist ' + cstr(givenHeightA) + ', aus der Lösung folgt ' + cstr(solvedHeightA) + '.';
+    message.v = 'Fehler: Die eingegebene Höhe zu a passt nicht zur berechneten Lösung. Eingegeben ist ' + conflictNumber(givenHeightA, solvedHeightA) + ', aus der Lösung folgt ' + conflictNumber(solvedHeightA, givenHeightA) + '.';
     return false;
   }
   if (givenHeightB > 0 && abs(givenHeightB - solvedHeightB) > relativeTolerance(max(givenHeightB, solvedHeightB))) {
-    message.v = 'Fehler: Die eingegebene Höhe zu b passt nicht zur berechneten Lösung. Eingegeben ist ' + cstr(givenHeightB) + ', aus der Lösung folgt ' + cstr(solvedHeightB) + '.';
+    message.v = 'Fehler: Die eingegebene Höhe zu b passt nicht zur berechneten Lösung. Eingegeben ist ' + conflictNumber(givenHeightB, solvedHeightB) + ', aus der Lösung folgt ' + conflictNumber(solvedHeightB, givenHeightB) + '.';
     return false;
   }
   if (givenHeightC > 0 && abs(givenHeightC - solvedHeightC) > relativeTolerance(max(givenHeightC, solvedHeightC))) {
-    message.v = 'Fehler: Die eingegebene Höhe zu c passt nicht zur berechneten Lösung. Eingegeben ist ' + cstr(givenHeightC) + ', aus der Lösung folgt ' + cstr(solvedHeightC) + '.';
+    message.v = 'Fehler: Die eingegebene Höhe zu c passt nicht zur berechneten Lösung. Eingegeben ist ' + conflictNumber(givenHeightC, solvedHeightC) + ', aus der Lösung folgt ' + conflictNumber(solvedHeightC, givenHeightC) + '.';
     return false;
   }
 
@@ -3057,23 +3512,23 @@ function validateKnownDerived(givenArea, givenPerimeter, givenSemiperimeter, giv
   if (sin(solvedAlpha) !== 0) circumradius = solvedA / (2 * sin(solvedAlpha));
 
   if (givenArea > 0 && abs(givenArea - area) > relativeTolerance(max(givenArea, area))) {
-    message.v = 'Fehler: Die eingegebene Fläche F passt nicht zur berechneten Lösung. Eingegeben ist F = ' + cstr(givenArea) + ', aus der Lösung folgt F = ' + cstr(area) + '.';
+    message.v = 'Fehler: Die eingegebene Fläche F passt nicht zur berechneten Lösung. Eingegeben ist F = ' + conflictNumber(givenArea, area) + ', aus der Lösung folgt F = ' + conflictNumber(area, givenArea) + '.';
     return false;
   }
   if (givenPerimeter > 0 && abs(givenPerimeter - perimeter) > relativeTolerance(max(givenPerimeter, perimeter))) {
-    message.v = 'Fehler: Der eingegebene Umfang U passt nicht zur berechneten Lösung. Eingegeben ist U = ' + cstr(givenPerimeter) + ', aus der Lösung folgt U = ' + cstr(perimeter) + '.';
+    message.v = 'Fehler: Der eingegebene Umfang U passt nicht zur berechneten Lösung. Eingegeben ist U = ' + conflictNumber(givenPerimeter, perimeter) + ', aus der Lösung folgt U = ' + conflictNumber(perimeter, givenPerimeter) + '.';
     return false;
   }
   if (givenSemiperimeter > 0 && abs(givenSemiperimeter - semiperimeter) > relativeTolerance(max(givenSemiperimeter, semiperimeter))) {
-    message.v = 'Fehler: Der eingegebene Halbumfang s passt nicht zur berechneten Lösung. Eingegeben ist s = ' + cstr(givenSemiperimeter) + ', aus der Lösung folgt s = ' + cstr(semiperimeter) + '.';
+    message.v = 'Fehler: Der eingegebene Halbumfang s passt nicht zur berechneten Lösung. Eingegeben ist s = ' + conflictNumber(givenSemiperimeter, semiperimeter) + ', aus der Lösung folgt s = ' + conflictNumber(semiperimeter, givenSemiperimeter) + '.';
     return false;
   }
   if (givenInradius > 0 && abs(givenInradius - inradius) > relativeTolerance(max(givenInradius, inradius))) {
-    message.v = 'Fehler: Die eingegebene Inkreisangabe passt nicht zur berechneten Lösung. Eingegeben ist r = ' + cstr(givenInradius) + ', aus der Lösung folgt r = ' + cstr(inradius) + '.';
+    message.v = 'Fehler: Die eingegebene Inkreisangabe passt nicht zur berechneten Lösung. Eingegeben ist r = ' + conflictNumber(givenInradius, inradius) + ', aus der Lösung folgt r = ' + conflictNumber(inradius, givenInradius) + '.';
     return false;
   }
   if (givenCircumradius > 0 && abs(givenCircumradius - circumradius) > relativeTolerance(max(givenCircumradius, circumradius))) {
-    message.v = 'Fehler: Die eingegebene Umkreisangabe passt nicht zur berechneten Lösung. Eingegeben ist R = ' + cstr(givenCircumradius) + ', aus der Lösung folgt R = ' + cstr(circumradius) + '.';
+    message.v = 'Fehler: Die eingegebene Umkreisangabe passt nicht zur berechneten Lösung. Eingegeben ist R = ' + conflictNumber(givenCircumradius, circumradius) + ', aus der Lösung folgt R = ' + conflictNumber(circumradius, givenCircumradius) + '.';
     return false;
   }
 
@@ -3084,27 +3539,27 @@ function validateKnownDerived(givenArea, givenPerimeter, givenSemiperimeter, giv
 function validateKnownValues(givenA, givenB, givenC, givenAlpha, givenBeta, givenGamma, solvedA, solvedB, solvedC, solvedAlpha, solvedBeta, solvedGamma, message) {
   const kPi = piValue();
   if (givenA > 0 && abs(givenA - solvedA) > relativeTolerance(max(givenA, solvedA))) {
-    message.v = 'Fehler: Die eingegebene Seite a passt nicht zur berechneten Lösung. Eingegeben ist a = ' + cstr(givenA) + ', aus der Lösung folgt a = ' + cstr(solvedA) + '.';
+    message.v = 'Fehler: Die eingegebene Seite a passt nicht zur berechneten Lösung. Eingegeben ist a = ' + conflictNumber(givenA, solvedA) + ', aus der Lösung folgt a = ' + conflictNumber(solvedA, givenA) + '.';
     return false;
   }
   if (givenB > 0 && abs(givenB - solvedB) > relativeTolerance(max(givenB, solvedB))) {
-    message.v = 'Fehler: Die eingegebene Seite b passt nicht zur berechneten Lösung. Eingegeben ist b = ' + cstr(givenB) + ', aus der Lösung folgt b = ' + cstr(solvedB) + '.';
+    message.v = 'Fehler: Die eingegebene Seite b passt nicht zur berechneten Lösung. Eingegeben ist b = ' + conflictNumber(givenB, solvedB) + ', aus der Lösung folgt b = ' + conflictNumber(solvedB, givenB) + '.';
     return false;
   }
   if (givenC > 0 && abs(givenC - solvedC) > relativeTolerance(max(givenC, solvedC))) {
-    message.v = 'Fehler: Die eingegebene Seite c passt nicht zur berechneten Lösung. Eingegeben ist c = ' + cstr(givenC) + ', aus der Lösung folgt c = ' + cstr(solvedC) + '.';
+    message.v = 'Fehler: Die eingegebene Seite c passt nicht zur berechneten Lösung. Eingegeben ist c = ' + conflictNumber(givenC, solvedC) + ', aus der Lösung folgt c = ' + conflictNumber(solvedC, givenC) + '.';
     return false;
   }
   if (givenAlpha > 0 && abs(givenAlpha - solvedAlpha) > angleTolerance(kPi)) {
-    message.v = 'Fehler: Der eingegebene Winkel Alpha passt nicht zur berechneten Lösung. Eingegeben ist α = ' + cstr(givenAlpha * 180 / kPi) + '°, aus der Lösung folgt α = ' + cstr(solvedAlpha * 180 / kPi) + '°.';
+    message.v = 'Fehler: Der eingegebene Winkel Alpha passt nicht zur berechneten Lösung. Eingegeben ist α = ' + conflictNumber(givenAlpha * 180 / kPi, solvedAlpha * 180 / kPi) + '°, aus der Lösung folgt α = ' + conflictNumber(solvedAlpha * 180 / kPi, givenAlpha * 180 / kPi) + '°.';
     return false;
   }
   if (givenBeta > 0 && abs(givenBeta - solvedBeta) > angleTolerance(kPi)) {
-    message.v = 'Fehler: Der eingegebene Winkel Beta passt nicht zur berechneten Lösung. Eingegeben ist β = ' + cstr(givenBeta * 180 / kPi) + '°, aus der Lösung folgt β = ' + cstr(solvedBeta * 180 / kPi) + '°.';
+    message.v = 'Fehler: Der eingegebene Winkel Beta passt nicht zur berechneten Lösung. Eingegeben ist β = ' + conflictNumber(givenBeta * 180 / kPi, solvedBeta * 180 / kPi) + '°, aus der Lösung folgt β = ' + conflictNumber(solvedBeta * 180 / kPi, givenBeta * 180 / kPi) + '°.';
     return false;
   }
   if (givenGamma > 0 && abs(givenGamma - solvedGamma) > angleTolerance(kPi)) {
-    message.v = 'Fehler: Der eingegebene Winkel Gamma passt nicht zur berechneten Lösung. Eingegeben ist γ = ' + cstr(givenGamma * 180 / kPi) + '°, aus der Lösung folgt γ = ' + cstr(solvedGamma * 180 / kPi) + '°.';
+    message.v = 'Fehler: Der eingegebene Winkel Gamma passt nicht zur berechneten Lösung. Eingegeben ist γ = ' + conflictNumber(givenGamma * 180 / kPi, solvedGamma * 180 / kPi) + '°, aus der Lösung folgt γ = ' + conflictNumber(solvedGamma * 180 / kPi, givenGamma * 180 / kPi) + '°.';
     return false;
   }
 
@@ -3133,6 +3588,16 @@ function solverInputsAreFinite(a, b, c, alpha, beta, gamma, heightA, heightB, he
 export function solveTriangle(a, b, c, alpha, beta, gamma, isRightTriangle, dezimalstellen, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput) {
   resetActiveTraceSteps();
   activeDecimalPlaces = max(0, min(15, dezimalstellen));
+  activeGivenA = a;
+  activeGivenB = b;
+  activeGivenC = c;
+  activeGivenAlpha = alpha;
+  activeGivenBeta = beta;
+  activeGivenGamma = gamma;
+  activeGivenArea = areaInput;
+  activeGivenPerimeter = perimeterInput;
+  activeGivenSemiperimeter = semiperimeterInput;
+  activeGivenInradius = inradiusInput;
 
   if (!solverInputsAreFinite(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput)) {
     return fail('Fehler: NaN oder unendliche Eingabewerte sind nicht gültig.');
@@ -3215,9 +3680,11 @@ function trySolveGeneralCoreRoute(a, b, c, alpha, beta, gamma, G, currentArea, c
 
   if (knownSides === 3) {
     if (!isTriangleInequalityValid(a.v, b.v, c.v)) return null;
-    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps);
+    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps, true);
     if (!validateAll(G, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return null;
+    // Fall nur dann SSS, wenn die drei Seiten eingegeben sind; sonst kamen sie erst aus der Propagation.
     let sideCaseName = 'SSS';
+    if (G.givenA === 0 || G.givenB === 0 || G.givenC === 0) sideCaseName = 'Propagation';
     if (G.givenA === 0 && G.givenB === 0 && G.givenC === 0 && G.givenAlpha === 0 && G.givenBeta === 0 && G.givenGamma === 0 && G.givenHeightA > 0 && G.givenHeightB > 0 && G.givenHeightC > 0 && G.givenArea === 0 && G.givenPerimeter === 0 && G.givenSemiperimeter === 0 && G.givenInradius === 0 && G.givenCircumradius === 0) sideCaseName = 'HHH';
     return success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, sideCaseName, steps.v, ambiguous.v);
   }
@@ -3239,25 +3706,33 @@ function trySolveGeneralCoreRoute(a, b, c, alpha, beta, gamma, G, currentArea, c
     let knownSideValue = 0;
     let knownAngleFormula = '';
     let knownAngleValue = 0;
+    let knownSideIsGiven = false;
     if (a.v > 0 && sin(alpha.v) !== 0) {
       scale = a.v / sin(alpha.v);
       knownSideName = 'a';
       knownSideValue = a.v;
       knownAngleFormula = '\\alpha';
       knownAngleValue = alpha.v;
+      knownSideIsGiven = (G.givenA > 0);
     } else if (b.v > 0 && sin(beta.v) !== 0) {
       scale = b.v / sin(beta.v);
       knownSideName = 'b';
       knownSideValue = b.v;
       knownAngleFormula = '\\beta';
       knownAngleValue = beta.v;
+      knownSideIsGiven = (G.givenB > 0);
     } else if (c.v > 0 && sin(gamma.v) !== 0) {
       scale = c.v / sin(gamma.v);
       knownSideName = 'c';
       knownSideValue = c.v;
       knownAngleFormula = '\\gamma';
       knownAngleValue = gamma.v;
+      knownSideIsGiven = (G.givenC > 0);
     }
+    // ASA/AAS nur mit zwei eingegebenen Winkeln und eingegebener Seite; sonst „Propagation“.
+    const givenAngleCount = (G.givenAlpha > 0 ? 1 : 0) + (G.givenBeta > 0 ? 1 : 0) + (G.givenGamma > 0 ? 1 : 0);
+    let angleCaseName = 'ASA/AAS';
+    if (givenAngleCount < 2 || !knownSideIsGiven) angleCaseName = 'Propagation';
 
     if (scale > 0) {
       if (needsA) a.v = scale * sin(alpha.v);
@@ -3267,7 +3742,7 @@ function trySolveGeneralCoreRoute(a, b, c, alpha, beta, gamma, G, currentArea, c
       if (needsB) addSsaSideStep(steps, 'b', b.v, knownSideName, knownSideValue, '\\beta', beta.v, knownAngleFormula, knownAngleValue);
       if (needsC) addSsaSideStep(steps, 'c', c.v, knownSideName, knownSideValue, '\\gamma', gamma.v, knownAngleFormula, knownAngleValue);
       if (!validateAll(G, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return null;
-      return success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'ASA/AAS', steps.v, ambiguous.v);
+      return success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, angleCaseName, steps.v, ambiguous.v);
     }
 
     if (a.v === 0 || b.v === 0 || c.v === 0) {
@@ -3275,7 +3750,8 @@ function trySolveGeneralCoreRoute(a, b, c, alpha, beta, gamma, G, currentArea, c
       if (!applyScaleFromAngles(a, b, c, alpha.v, beta.v, gamma.v, currentArea, currentPerimeter, currentSemiperimeter, currentInradius, currentCircumradius, steps, scaleMessage)) return null;
       if (a.v > 0 && b.v > 0 && c.v > 0) {
         if (!validateAll(G, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return null;
-        return success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'ASA/AAS', steps.v, ambiguous.v);
+        // Seiten aus R, U, s, F oder r statt aus einer eingegebenen Seite
+        return success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'Propagation', steps.v, ambiguous.v);
       }
     }
   }
@@ -3283,9 +3759,11 @@ function trySolveGeneralCoreRoute(a, b, c, alpha, beta, gamma, G, currentArea, c
   if (a.v > 0 && b.v > 0 && gamma.v > 0 && c.v === 0) {
     c.v = sideFromIncludedAngle(a.v, b.v, gamma.v);
     addStep(steps, 'Seite c mit Kosinussatz aus a, b und γ berechnet.', 'c=\\sqrt{a^2+b^2-2ab\\cos(\\gamma)}', 'c=\\sqrt{' + traceSideTex(a.v) + '^2+' + traceSideTex(b.v) + '^2-2\\cdot ' + traceSideTex(a.v) + '\\cdot ' + traceSideTex(b.v) + '\\cos(' + traceAngleTex(gamma.v) + ')}=' + traceSideTex(c.v));
-    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps);
+    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps, true);
     if (!validateAll(G, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return null;
-    const sasSolution1 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'SAS', steps.v, ambiguous.v);
+    let sasCaseName1 = 'SAS';
+    if (G.givenA === 0 || G.givenB === 0 || G.givenGamma === 0) sasCaseName1 = 'Propagation';
+    const sasSolution1 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, sasCaseName1, steps.v, ambiguous.v);
     attachValidatedAlternative(sasSolution1, areaAlternativeSolution.v, G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, validationMessage);
     return sasSolution1;
   }
@@ -3293,9 +3771,11 @@ function trySolveGeneralCoreRoute(a, b, c, alpha, beta, gamma, G, currentArea, c
   if (a.v > 0 && c.v > 0 && beta.v > 0 && b.v === 0) {
     b.v = sideFromIncludedAngle(a.v, c.v, beta.v);
     addStep(steps, 'Seite b mit Kosinussatz aus a, c und β berechnet.', 'b=\\sqrt{a^2+c^2-2ac\\cos(\\beta)}', 'b=\\sqrt{' + traceSideTex(a.v) + '^2+' + traceSideTex(c.v) + '^2-2\\cdot ' + traceSideTex(a.v) + '\\cdot ' + traceSideTex(c.v) + '\\cos(' + traceAngleTex(beta.v) + ')}=' + traceSideTex(b.v));
-    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps);
+    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps, true);
     if (!validateAll(G, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return null;
-    const sasSolution2 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'SAS', steps.v, ambiguous.v);
+    let sasCaseName2 = 'SAS';
+    if (G.givenA === 0 || G.givenC === 0 || G.givenBeta === 0) sasCaseName2 = 'Propagation';
+    const sasSolution2 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, sasCaseName2, steps.v, ambiguous.v);
     attachValidatedAlternative(sasSolution2, areaAlternativeSolution.v, G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, validationMessage);
     return sasSolution2;
   }
@@ -3303,9 +3783,11 @@ function trySolveGeneralCoreRoute(a, b, c, alpha, beta, gamma, G, currentArea, c
   if (b.v > 0 && c.v > 0 && alpha.v > 0 && a.v === 0) {
     a.v = sideFromIncludedAngle(b.v, c.v, alpha.v);
     addStep(steps, 'Seite a mit Kosinussatz aus b, c und α berechnet.', 'a=\\sqrt{b^2+c^2-2bc\\cos(\\alpha)}', 'a=\\sqrt{' + traceSideTex(b.v) + '^2+' + traceSideTex(c.v) + '^2-2\\cdot ' + traceSideTex(b.v) + '\\cdot ' + traceSideTex(c.v) + '\\cos(' + traceAngleTex(alpha.v) + ')}=' + traceSideTex(a.v));
-    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps);
+    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps, true);
     if (!validateAll(G, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return null;
-    const sasSolution3 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'SAS', steps.v, ambiguous.v);
+    let sasCaseName3 = 'SAS';
+    if (G.givenB === 0 || G.givenC === 0 || G.givenAlpha === 0) sasCaseName3 = 'Propagation';
+    const sasSolution3 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, sasCaseName3, steps.v, ambiguous.v);
     attachValidatedAlternative(sasSolution3, areaAlternativeSolution.v, G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, validationMessage);
     return sasSolution3;
   }
@@ -3339,9 +3821,14 @@ function finishSsaSolutions(G, a, b, c, alpha, beta, gamma, ambiguous, steps, al
     if (!validateKnownDerived(G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, alt.a, alt.b, alt.c, alt.alpha, validationMessage)) alternativeSolution.v = null;
   }
   if (alternativeSolution.v === null && textEquals(ambiguous.v, 'Zweite mögliche SSA-Lösung vorhanden.')) ambiguous.v = '';
+  // SSA nur, wenn zwei Seiten und ein nicht eingeschlossener Winkel eingegeben sind; sonst „Propagation“.
+  const givenSsaTriple = (G.givenAlpha > 0 && G.givenA > 0 && (G.givenB > 0 || G.givenC > 0)) || (G.givenBeta > 0 && G.givenB > 0 && (G.givenA > 0 || G.givenC > 0)) || (G.givenGamma > 0 && G.givenC > 0 && (G.givenA > 0 || G.givenB > 0));
+  let ssaCaseName = 'SSA';
+  if (!givenSsaTriple) ssaCaseName = 'Propagation';
+  if (alternativeSolution.v !== null) alternativeSolution.v.caseName = ssaCaseName;
 
   if (primaryIsValid) {
-    const solution = success(a, b, c, alpha, beta, gamma, 'SSA', steps, ambiguous.v);
+    const solution = success(a, b, c, alpha, beta, gamma, ssaCaseName, steps, ambiguous.v);
     if (alternativeSolution.v !== null) {
       solution.alternativeSolution = alternativeSolution.v;
       alternativeSolution.v.alternativeSolution = solution;
@@ -3483,7 +3970,7 @@ function trySolveGeneralDirectRoute(a0, b0, c0, alpha0, beta0, gamma0, heightA0,
     if (!applyHeightAngleRelations(alpha, beta, gamma, a.v, b.v, c.v, heightA.v, heightB.v, heightC.v, ambiguous, steps, message)) return null;
     if (!completeAngles(alpha, beta, gamma, steps, message)) return null;
     if (!applyAreaPerimeterAngleRelations(a, b, c, alpha.v, beta.v, gamma.v, areaInput.v, perimeterInput.v, semiperimeterInput.v, ambiguous, steps, message)) return null;
-    if (!applyInradiusPerimeterSideRelations(a, b, c, inradiusInput.v, perimeterInput.v, semiperimeterInput.v, ambiguous, steps, message)) return null;
+    if (!applyInradiusPerimeterSideRelations(a, b, c, areaInput.v, inradiusInput.v, perimeterInput.v, semiperimeterInput.v, ambiguous, steps, message)) return null;
     if (!applyPerimeterOppositeAngleRelations(a, b, c, alpha.v, beta.v, gamma.v, perimeterInput.v, semiperimeterInput.v, ambiguous, steps, message)) return null;
     if (!applyAreaOppositeAngleRelations(a, b, c, alpha.v, beta.v, gamma.v, areaInput.v, ambiguous, steps, message)) return null;
     if (!applyPerimeterDerivedSide(a, b, c, perimeterInput.v, semiperimeterInput.v, steps, message)) return null;
@@ -3525,12 +4012,20 @@ function solveGeneralTriangle(a, b, c, alpha, beta, gamma, heightA, heightB, hei
     return fail('Fehler: Jeder Dreieckswinkel muss kleiner als 180 Grad sein.');
   }
 
-  resetActiveTraceSteps();
-  const directSolution = trySolveGeneralDirectRoute(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput);
-  if (directSolution !== null && directSolution.success) return directSolution;
+  // Erst der Standardzweig (spitze Sinuswinkel, grössere Wurzel zuerst) auf geschlossenem Weg. Hatte er zwei Werte
+  // zur Wahl oder ist er gescheitert, rechnen die anderen Zweige. Der numerische Fallback läuft erst danach und nur,
+  // wenn kein geschlossener Weg gelingt.
+  obtuseSineAngle = '';
+  swapSumProductRoots = false;
+  sineChoiceAngles = '';
+  sumProductChoice = false;
+  let closedSolution = solveGeneralTriangleClosedRoute(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput);
+  if (closedSolution !== null && !closedSolution.success) closedSolution = null;
+  if (xTrim(sineChoiceAngles) !== '' || sumProductChoice) closedSolution = solveGeneralTriangleBranches(closedSolution, a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput);
+  if (closedSolution !== null) return closedSolution;
 
   resetActiveTraceSteps();
-  const exhaustiveSolution = solveGeneralTriangleExhaustive(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput);
+  const exhaustiveSolution = solveGeneralTriangleExhaustive(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput, true);
   if (exhaustiveSolution !== null && exhaustiveSolution.success) return exhaustiveSolution;
   // Eine verletzte Dreiecksungleichung der (gegebenen oder abgeleiteten) Seiten ist endgültig.
   // Die Numerik würde sonst z. B. bei a+b=c ein fast entartetes Dreieck als Lösung ausgeben.
@@ -3547,7 +4042,111 @@ function solveGeneralTriangle(a, b, c, alpha, beta, gamma, heightA, heightB, hei
   return fail('Fehler: Diese Kombination aus Angaben kann nicht eindeutig berechnet werden.');
 }
 
-function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heightA0, heightB0, heightC0, areaInput0, perimeterInput0, semiperimeterInput0, inradiusInput0, circumradiusInput0) {
+// Weitere Zweige nach dem Standardlauf: 1–3 je Winkel mit zwei Sinuswerten der stumpfe (höchstens ein Winkel kann
+// stumpf sein), 4 die vertauschten Summe/Produkt-Wurzeln, 5–7 beides zusammen. Ein Zweig läuft nur, wenn ein
+// bisheriger Lauf an dieser Stelle zwei Werte zur Wahl hatte. Alle gültigen, voneinander verschiedenen Ergebnisse
+// werden gesammelt; Lösung 2 ist bevorzugt ein formverschiedenes Dreieck (nicht nur mit vertauschten Seiten), weitere
+// nennt ein Hinweis. Ohne zweite Lösung entfällt der Hinweis auf sie. standardSolution ist Nil, wenn der Standardlauf
+// scheiterte; dann ist der erste gelungene Zweig die Lösung.
+function solveGeneralTriangleBranches(standardSolution, a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput) {
+  let primarySolution = standardSolution;
+  let primaryBranchAngle = '';
+  const validationMessage = ref('');
+  const otherSolutions = [];
+  const otherBranchAngles = [];
+
+  for (let branchIndex = 1; branchIndex <= 7; branchIndex++) {
+    // Hat die Lösung schon aus ihrer eigenen Route eine zweite (SSA, Fläche und zwei Seiten), bleibt dieses Paar.
+    if (primarySolution !== null && primarySolution.alternativeSolution !== null && otherSolutions.length - 1 < 0) break;
+    let branchAngle = '';
+    if (branchIndex === 1 || branchIndex === 5) branchAngle = 'α';
+    if (branchIndex === 2 || branchIndex === 6) branchAngle = 'β';
+    if (branchIndex === 3 || branchIndex === 7) branchAngle = 'γ';
+    const branchSwap = (branchIndex >= 4);
+    let runBranch = true;
+    if (xTrim(branchAngle) !== '' && !textContains(sineChoiceAngles, branchAngle)) runBranch = false;
+    if (branchSwap && !sumProductChoice) runBranch = false;
+    if (runBranch) {
+      obtuseSineAngle = branchAngle;
+      swapSumProductRoots = branchSwap;
+      const branchSolution = solveGeneralTriangleClosedRoute(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput);
+      obtuseSineAngle = '';
+      swapSumProductRoots = false;
+
+      let branchIsValid = (branchSolution !== null);
+      if (branchIsValid) branchIsValid = branchSolution.success;
+      if (branchIsValid) branchIsValid = validateKnownValues(a, b, c, alpha, beta, gamma, branchSolution.a, branchSolution.b, branchSolution.c, branchSolution.alpha, branchSolution.beta, branchSolution.gamma, validationMessage);
+      if (branchIsValid) branchIsValid = validateKnownHeights(heightA, heightB, heightC, branchSolution.a, branchSolution.b, branchSolution.c, validationMessage);
+      if (branchIsValid) branchIsValid = validateKnownDerived(areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput, branchSolution.a, branchSolution.b, branchSolution.c, branchSolution.alpha, validationMessage);
+      if (branchIsValid) {
+        if (primarySolution === null) {
+          primarySolution = branchSolution;
+          primaryBranchAngle = branchAngle;
+        } else {
+          let isNewSolution = !numericSameTriangle(primarySolution.a, primarySolution.b, primarySolution.c, branchSolution.a, branchSolution.b, branchSolution.c);
+          for (const otherSolution of otherSolutions) {
+            if (numericSameTriangle(otherSolution.a, otherSolution.b, otherSolution.c, branchSolution.a, branchSolution.b, branchSolution.c)) isNewSolution = false;
+          }
+          if (isNewSolution) {
+            otherSolutions.push(branchSolution);
+            otherBranchAngles.push(branchAngle);
+          }
+        }
+      }
+    }
+  }
+
+  if (primarySolution !== null && otherSolutions.length - 1 >= 0) {
+    // Lösung 2: das erste formverschiedene Ergebnis, sonst das erste (dann nur mit vertauschten Seiten)
+    let secondIndex = -1;
+    for (let otherIndex = 0; otherIndex < otherSolutions.length; otherIndex++) {
+      if (secondIndex < 0 && !numericSameSideSet(primarySolution.a, primarySolution.b, primarySolution.c, otherSolutions[otherIndex].a, otherSolutions[otherIndex].b, otherSolutions[otherIndex].c)) secondIndex = otherIndex;
+    }
+    if (secondIndex < 0) secondIndex = 0;
+    const secondSolution = otherSolutions[secondIndex];
+    // Gleicher stumpfer Winkel wie Lösung 1: Die Lösungen unterscheiden sich nur in den vertauschten Seiten.
+    if (textEquals(otherBranchAngles[secondIndex], primaryBranchAngle)) {
+      primarySolution.ambiguousMessage = 'Zweite Lösung mit vertauschten Seiten vorhanden.';
+      secondSolution.ambiguousMessage = 'Dies ist die zweite mögliche Lösung mit vertauschten Seiten.';
+    } else {
+      primarySolution.ambiguousMessage = 'Zweite Lösung mit dem Supplementwinkel vorhanden.';
+      secondSolution.ambiguousMessage = 'Dies ist die zweite mögliche Lösung mit dem Supplementwinkel.';
+    }
+    // Mehr als zwei Lösungen: Angezeigt werden zwei, ein Hinweis nennt die weiteren.
+    if (otherSolutions.length - 1 > 0) {
+      let extraIndex = 0;
+      if (secondIndex === 0) extraIndex = 1;
+      const extraSolution = otherSolutions[extraIndex];
+      const moreText = moreSolutionsHint(primarySolution.a, primarySolution.b, primarySolution.c, secondSolution.a, secondSolution.b, secondSolution.c, extraSolution.a, extraSolution.b, extraSolution.c);
+      primarySolution.ambiguousMessage = primarySolution.ambiguousMessage + ' ' + moreText;
+      secondSolution.ambiguousMessage = secondSolution.ambiguousMessage + ' ' + moreText;
+    }
+    secondSolution.solutionIndex = 2;
+    primarySolution.alternativeSolution = secondSolution;
+    secondSolution.alternativeSolution = primarySolution;
+  }
+
+  // Ohne zweite Lösung bleibt kein Hinweis auf sie stehen.
+  if (primarySolution !== null && primarySolution.alternativeSolution === null) {
+    if (textContains(primarySolution.ambiguousMessage, 'Zweite Lösung möglich, weil') || textContains(primarySolution.ambiguousMessage, 'Zweite Lösung durch Vertauschen von')) primarySolution.ambiguousMessage = '';
+  }
+  return primarySolution;
+}
+
+// Geschlossener Rechenweg ohne numerischen Fallback: die direkte Route, sonst die vollständige Propagation. Den Zweig
+// wählen obtuseSineAngle und swapSumProductRoots.
+function solveGeneralTriangleClosedRoute(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput) {
+  resetActiveTraceSteps();
+  const directSolution = trySolveGeneralDirectRoute(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput);
+  if (directSolution !== null && directSolution.success) return directSolution;
+
+  resetActiveTraceSteps();
+  return solveGeneralTriangleExhaustive(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput, false);
+}
+
+// allowNumeric: False im geschlossenen Rechenweg (SolveGeneralTriangleClosedRoute); der numerische Fallback läuft dann
+// erst in SolveGeneralTriangle.
+function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heightA0, heightB0, heightC0, areaInput0, perimeterInput0, semiperimeterInput0, inradiusInput0, circumradiusInput0, allowNumeric) {
   const kPi = piValue();
   const steps = ref('');
   const ambiguous = ref('');
@@ -3576,10 +4175,12 @@ function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heigh
   }
 
   if (knownSides + knownAngles < 3 || knownSides < 1) {
-    const earlyNumericSolution = ref(null);
-    const earlyNumericMessage = ref('');
-    if (trySolveNumericFallback(G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, false, steps, earlyNumericSolution, earlyNumericMessage)) return earlyNumericSolution.v;
-    if (xTrim(earlyNumericMessage.v) !== '') return fail(earlyNumericMessage.v, steps.v);
+    if (allowNumeric) {
+      const earlyNumericSolution = ref(null);
+      const earlyNumericMessage = ref('');
+      if (trySolveNumericFallback(G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, false, steps, earlyNumericSolution, earlyNumericMessage)) return earlyNumericSolution.v;
+      if (xTrim(earlyNumericMessage.v) !== '') return fail(earlyNumericMessage.v, steps.v);
+    }
 
     if (inradiusInput.v > 0 && circumradiusInput.v > 0 && circumradiusInput.v > 2 * inradiusInput.v + relativeTolerance(2 * inradiusInput.v)) {
       return fail('Fehler: r und R bestimmen ein Dreieck nicht eindeutig. Nur im Sonderfall R = 2r ist das Dreieck gleichseitig; bei R > 2r gibt es mehrere mögliche Dreiecke. Ergänze z. B. eine Seite, zwei Winkel, Fläche oder Umfang.', steps.v);
@@ -3594,11 +4195,12 @@ function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heigh
     if (!isTriangleInequalityValid(a.v, b.v, c.v)) {
       return fail('Fehler: Die Seitenlängen verletzen die Dreiecksungleichung.');
     }
-    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps);
+    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps, true);
     if (!validateKnownValues(G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownHeights(G.givenHeightA, G.givenHeightB, G.givenHeightC, a.v, b.v, c.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownDerived(G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, a.v, b.v, c.v, alpha.v, validationMessage)) return fail(validationMessage.v, steps.v);
     let sideCaseName = 'SSS';
+    if (G.givenA === 0 || G.givenB === 0 || G.givenC === 0) sideCaseName = 'Propagation';
     if (heightOnlyInput) sideCaseName = 'HHH';
     return success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, sideCaseName, steps.v, ambiguous.v);
   }
@@ -3613,15 +4215,15 @@ function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heigh
   if (knownAngles >= 2) {
     if (alpha.v === 0) {
       alpha.v = kPi - beta.v - gamma.v;
-      addStep(steps, 'α über Winkelsumme berechnet.', '\\alpha=\\pi-\\beta-\\gamma', '\\alpha=' + traceAngleTex(kPi) + '-' + traceAngleTex(beta.v) + '-' + traceAngleTex(gamma.v) + '=' + traceAngleTex(alpha.v));
+      addStep(steps, 'α über Winkelsumme berechnet.', '\\alpha=180^{\\circ}-\\beta-\\gamma', '\\alpha=' + traceAngleTex(kPi) + '-' + traceAngleTex(beta.v) + '-' + traceAngleTex(gamma.v) + '=' + traceAngleTex(alpha.v));
     }
     if (beta.v === 0) {
       beta.v = kPi - alpha.v - gamma.v;
-      addStep(steps, 'β über Winkelsumme berechnet.', '\\beta=\\pi-\\alpha-\\gamma', '\\beta=' + traceAngleTex(kPi) + '-' + traceAngleTex(alpha.v) + '-' + traceAngleTex(gamma.v) + '=' + traceAngleTex(beta.v));
+      addStep(steps, 'β über Winkelsumme berechnet.', '\\beta=180^{\\circ}-\\alpha-\\gamma', '\\beta=' + traceAngleTex(kPi) + '-' + traceAngleTex(alpha.v) + '-' + traceAngleTex(gamma.v) + '=' + traceAngleTex(beta.v));
     }
     if (gamma.v === 0) {
       gamma.v = kPi - alpha.v - beta.v;
-      addStep(steps, 'γ über Winkelsumme berechnet.', '\\gamma=\\pi-\\alpha-\\beta', '\\gamma=' + traceAngleTex(kPi) + '-' + traceAngleTex(alpha.v) + '-' + traceAngleTex(beta.v) + '=' + traceAngleTex(gamma.v));
+      addStep(steps, 'γ über Winkelsumme berechnet.', '\\gamma=180^{\\circ}-\\alpha-\\beta', '\\gamma=' + traceAngleTex(kPi) + '-' + traceAngleTex(alpha.v) + '-' + traceAngleTex(beta.v) + '=' + traceAngleTex(gamma.v));
     }
 
     if (alpha.v <= 0 || beta.v <= 0 || gamma.v <= 0) {
@@ -3633,25 +4235,32 @@ function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heigh
     let knownSideValue = 0;
     let knownAngleFormula = '';
     let knownAngleValue = 0;
+    let knownSideIsGiven = false;
     if (a.v > 0 && sin(alpha.v) !== 0) {
       scale = a.v / sin(alpha.v);
       knownSideName = 'a';
       knownSideValue = a.v;
       knownAngleFormula = '\\alpha';
       knownAngleValue = alpha.v;
+      knownSideIsGiven = (G.givenA > 0);
     } else if (b.v > 0 && sin(beta.v) !== 0) {
       scale = b.v / sin(beta.v);
       knownSideName = 'b';
       knownSideValue = b.v;
       knownAngleFormula = '\\beta';
       knownAngleValue = beta.v;
+      knownSideIsGiven = (G.givenB > 0);
     } else if (c.v > 0 && sin(gamma.v) !== 0) {
       scale = c.v / sin(gamma.v);
       knownSideName = 'c';
       knownSideValue = c.v;
       knownAngleFormula = '\\gamma';
       knownAngleValue = gamma.v;
+      knownSideIsGiven = (G.givenC > 0);
     }
+    const givenAngleCount = (G.givenAlpha > 0 ? 1 : 0) + (G.givenBeta > 0 ? 1 : 0) + (G.givenGamma > 0 ? 1 : 0);
+    let angleCaseName = 'ASA/AAS';
+    if (givenAngleCount < 2 || !knownSideIsGiven) angleCaseName = 'Propagation';
 
     if (scale <= 0) {
       return fail('Fehler: Bei zwei Winkeln muss mindestens eine passende Seite bekannt sein.');
@@ -3669,17 +4278,19 @@ function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heigh
     if (!validateKnownValues(G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownHeights(G.givenHeightA, G.givenHeightB, G.givenHeightC, a.v, b.v, c.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownDerived(G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, a.v, b.v, c.v, alpha.v, validationMessage)) return fail(validationMessage.v, steps.v);
-    return success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'ASA/AAS', steps.v, ambiguous.v);
+    return success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, angleCaseName, steps.v, ambiguous.v);
   }
 
   if (a.v > 0 && b.v > 0 && gamma.v > 0) {
     c.v = sideFromIncludedAngle(a.v, b.v, gamma.v);
     addStep(steps, 'Seite c mit Kosinussatz aus a, b und γ berechnet.');
-    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps);
+    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps, true);
     if (!validateKnownValues(G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownHeights(G.givenHeightA, G.givenHeightB, G.givenHeightC, a.v, b.v, c.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownDerived(G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, a.v, b.v, c.v, alpha.v, validationMessage)) return fail(validationMessage.v, steps.v);
-    const sasSolution1 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'SAS', steps.v, ambiguous.v);
+    let sasCaseName1 = 'SAS';
+    if (G.givenA === 0 || G.givenB === 0 || G.givenGamma === 0) sasCaseName1 = 'Propagation';
+    const sasSolution1 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, sasCaseName1, steps.v, ambiguous.v);
     attachValidatedAlternative(sasSolution1, areaAlternativeSolution.v, G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, validationMessage);
     return sasSolution1;
   }
@@ -3687,11 +4298,13 @@ function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heigh
   if (a.v > 0 && c.v > 0 && beta.v > 0) {
     b.v = sideFromIncludedAngle(a.v, c.v, beta.v);
     addStep(steps, 'Seite b mit Kosinussatz aus a, c und β berechnet.');
-    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps);
+    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps, true);
     if (!validateKnownValues(G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownHeights(G.givenHeightA, G.givenHeightB, G.givenHeightC, a.v, b.v, c.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownDerived(G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, a.v, b.v, c.v, alpha.v, validationMessage)) return fail(validationMessage.v, steps.v);
-    const sasSolution2 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'SAS', steps.v, ambiguous.v);
+    let sasCaseName2 = 'SAS';
+    if (G.givenA === 0 || G.givenC === 0 || G.givenBeta === 0) sasCaseName2 = 'Propagation';
+    const sasSolution2 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, sasCaseName2, steps.v, ambiguous.v);
     attachValidatedAlternative(sasSolution2, areaAlternativeSolution.v, G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, validationMessage);
     return sasSolution2;
   }
@@ -3699,11 +4312,13 @@ function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heigh
   if (b.v > 0 && c.v > 0 && alpha.v > 0) {
     a.v = sideFromIncludedAngle(b.v, c.v, alpha.v);
     addStep(steps, 'Seite a mit Kosinussatz aus b, c und α berechnet.');
-    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps);
+    computeAnglesFromSides(alpha, beta, gamma, a.v, b.v, c.v, steps, true);
     if (!validateKnownValues(G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownHeights(G.givenHeightA, G.givenHeightB, G.givenHeightC, a.v, b.v, c.v, validationMessage)) return fail(validationMessage.v, steps.v);
     if (!validateKnownDerived(G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, a.v, b.v, c.v, alpha.v, validationMessage)) return fail(validationMessage.v, steps.v);
-    const sasSolution3 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, 'SAS', steps.v, ambiguous.v);
+    let sasCaseName3 = 'SAS';
+    if (G.givenB === 0 || G.givenC === 0 || G.givenAlpha === 0) sasCaseName3 = 'Propagation';
+    const sasSolution3 = success(a.v, b.v, c.v, alpha.v, beta.v, gamma.v, sasCaseName3, steps.v, ambiguous.v);
     attachValidatedAlternative(sasSolution3, areaAlternativeSolution.v, G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, validationMessage);
     return sasSolution3;
   }
@@ -3713,10 +4328,12 @@ function solveGeneralTriangleExhaustive(a0, b0, c0, alpha0, beta0, gamma0, heigh
     return finishSsaSolutions(G, a.v, b.v, c.v, alpha.v, beta.v, gamma.v, ambiguous, steps.v, alternativeSolution, validationMessage, true);
   }
 
-  const numericSolution = ref(null);
-  const numericMessage = ref('');
-  if (trySolveNumericFallback(G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, false, steps, numericSolution, numericMessage)) return numericSolution.v;
-  if (xTrim(numericMessage.v) !== '') return fail(numericMessage.v, steps.v);
+  if (allowNumeric) {
+    const numericSolution = ref(null);
+    const numericMessage = ref('');
+    if (trySolveNumericFallback(G.givenA, G.givenB, G.givenC, G.givenAlpha, G.givenBeta, G.givenGamma, G.givenHeightA, G.givenHeightB, G.givenHeightC, G.givenArea, G.givenPerimeter, G.givenSemiperimeter, G.givenInradius, G.givenCircumradius, false, steps, numericSolution, numericMessage)) return numericSolution.v;
+    if (xTrim(numericMessage.v) !== '') return fail(numericMessage.v, steps.v);
+  }
 
   return fail('Fehler: Diese Kombination aus Angaben kann nicht eindeutig berechnet werden.', steps.v);
 }
@@ -3755,24 +4372,25 @@ function orientRightLegsFromKnownAngle(a, b, c, alpha, beta, givenA, givenB, ste
 
   const needsA = (a.v === 0);
   const needsB = (b.v === 0);
-  if (!setDerivedSide(a, expectedA, 'a', 'Kathete a aus Hypotenuse und Winkel berechnet.', steps, message, false)) return false;
-  if (!setDerivedSide(b, expectedB, 'b', 'Kathete b aus Hypotenuse und Winkel berechnet.', steps, message, false)) return false;
+  let legAngleName = 'Beta';
+  if (usesAlpha) legAngleName = 'Alpha';
+  if (!setDerivedSide(a, expectedA, 'a', 'Kathete a aus Hypotenuse c und ' + legAngleName + ' berechnet.', steps, message, false)) return false;
+  if (!setDerivedSide(b, expectedB, 'b', 'Kathete b aus Hypotenuse c und ' + legAngleName + ' berechnet.', steps, message, false)) return false;
 
-  if (correctedLabels || needsA || needsB) {
-    if (usesAlpha) {
-      addStep(steps, 'Kathete a aus Hypotenuse c und Alpha berechnet.', 'a=c\\sin(\\alpha)', 'a=' + traceSideTex(c) + '\\cdot\\sin(' + traceAngleTex(alpha) + ')=' + traceSideTex(a.v));
-      addStep(steps, 'Kathete b aus Hypotenuse c und Alpha berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c) + '\\cdot\\cos(' + traceAngleTex(alpha) + ')=' + traceSideTex(b.v));
-    } else {
-      addStep(steps, 'Kathete a aus Hypotenuse c und Beta berechnet.', 'a=c\\cos(\\beta)', 'a=' + traceSideTex(c) + '\\cdot\\cos(' + traceAngleTex(beta) + ')=' + traceSideTex(a.v));
-      addStep(steps, 'Kathete b aus Hypotenuse c und Beta berechnet.', 'b=c\\sin(\\beta)', 'b=' + traceSideTex(c) + '\\cdot\\sin(' + traceAngleTex(beta) + ')=' + traceSideTex(b.v));
-    }
+  // Eine eingegebene oder schon bestimmte Kathete bekommt keinen Schritt (ausser die Bezeichnung wurde getauscht).
+  if (usesAlpha) {
+    if (correctedLabels || needsA) addStep(steps, 'Kathete a aus Hypotenuse c und Alpha berechnet.', 'a=c\\sin(\\alpha)', 'a=' + traceSideTex(c) + '\\cdot\\sin(' + traceAngleTex(alpha) + ')=' + traceSideTex(a.v));
+    if (correctedLabels || needsB) addStep(steps, 'Kathete b aus Hypotenuse c und Alpha berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c) + '\\cdot\\cos(' + traceAngleTex(alpha) + ')=' + traceSideTex(b.v));
+  } else {
+    if (correctedLabels || needsA) addStep(steps, 'Kathete a aus Hypotenuse c und Beta berechnet.', 'a=c\\cos(\\beta)', 'a=' + traceSideTex(c) + '\\cdot\\cos(' + traceAngleTex(beta) + ')=' + traceSideTex(a.v));
+    if (correctedLabels || needsB) addStep(steps, 'Kathete b aus Hypotenuse c und Beta berechnet.', 'b=c\\sin(\\beta)', 'b=' + traceSideTex(c) + '\\cdot\\sin(' + traceAngleTex(beta) + ')=' + traceSideTex(b.v));
   }
 
   return true;
 }
 
 // ByRef: a, b, steps, message
-function setRightLegsFromSumProduct(a, b, sumAB, productAB, alpha, beta, stepText, steps, message) {
+function setRightLegsFromSumProduct(a, b, sumAB, productAB, alpha, beta, stepText, steps, message, sumProductSymbolic, sumProductSubstituted) {
   if (!valueIsFinite(sumAB) || !valueIsFinite(productAB) || sumAB <= 0 || productAB <= 0) {
     message.v = 'Fehler: Die Angaben ergeben keine gültigen Katheten.';
     return false;
@@ -3780,6 +4398,7 @@ function setRightLegsFromSumProduct(a, b, sumAB, productAB, alpha, beta, stepTex
 
   let normalizedProduct = (productAB / sumAB) / sumAB;
   if (!valueIsFinite(normalizedProduct) || normalizedProduct > 0.25 + relativeTolerance(0.25)) {
+    if (valueIsFinite(normalizedProduct)) addSumProductCheckStep(steps, 'Summe S und Produkt P der Katheten a und b geprüft.', sumAB, productAB, 4, 'P', sumProductSymbolic, sumProductSubstituted);
     message.v = 'Fehler: Die Angaben ergeben keine reellen Katheten.';
     return false;
   }
@@ -3810,13 +4429,13 @@ function setRightLegsFromSumProduct(a, b, sumAB, productAB, alpha, beta, stepTex
   const needsB = (b.v === 0);
   if (!setDerivedSide(a, derivedA, 'a', stepText, steps, message, false)) return false;
   if (!setDerivedSide(b, derivedB, 'b', stepText, steps, message, false)) return false;
-  if (needsA) addSumProductSideStep(steps, 'a', a.v, sumAB, productAB, aUsesPlusRoot, stepText);
-  if (needsB) addSumProductSideStep(steps, 'b', b.v, sumAB, productAB, !aUsesPlusRoot, stepText);
+  if (needsA) addSumProductSideStep(steps, 'a', a.v, sumAB, productAB, aUsesPlusRoot, stepText, sumProductSymbolic, sumProductSubstituted);
+  if (needsB) addSumProductSideStep(steps, 'b', b.v, sumAB, productAB, !aUsesPlusRoot, stepText, sumProductSymbolic, sumProductSubstituted);
   return true;
 }
 
-// ByRef: a, b, steps, message
-function setRightLegsFromSumArea(a, b, sumAB, areaValue, alpha, beta, stepText, steps, message) {
+// ByRef: a, b, steps, message. sumSymbolic/-Substituted: Herleitung von S.
+function setRightLegsFromSumArea(a, b, sumAB, areaValue, alpha, beta, stepText, steps, message, sumSymbolic, sumSubstituted) {
   if (!valueIsFinite(sumAB) || !valueIsFinite(areaValue) || sumAB <= 0 || areaValue <= 0) {
     message.v = 'Fehler: Die Angaben ergeben keine gültigen Katheten.';
     return false;
@@ -3831,6 +4450,11 @@ function setRightLegsFromSumArea(a, b, sumAB, areaValue, alpha, beta, stepText, 
   }
   let normalizedProduct = productOverSum / sumAB;
   if (!valueIsFinite(normalizedProduct) || normalizedProduct > 0.25 + relativeTolerance(0.25)) {
+    if (valueIsFinite(normalizedProduct)) {
+      let checkSubstituted = '';
+      if (xTrim(sumSubstituted) !== '') checkSubstituted = sumSubstituted + ',\\quad F=' + traceSideTex(areaValue);
+      addSumProductCheckStep(steps, 'Summe S und Produkt P der Katheten a und b geprüft.', sumAB, areaValue, 8, 'F', sumSymbolic, checkSubstituted);
+    }
     message.v = 'Fehler: Die Angaben ergeben keine reellen Katheten.';
     return false;
   }
@@ -3861,8 +4485,8 @@ function setRightLegsFromSumArea(a, b, sumAB, areaValue, alpha, beta, stepText, 
   const needsB = (b.v === 0);
   if (!setDerivedSide(a, derivedA, 'a', stepText, steps, message, false)) return false;
   if (!setDerivedSide(b, derivedB, 'b', stepText, steps, message, false)) return false;
-  if (needsA) addSumAreaSideStep(steps, 'a', a.v, sumAB, areaValue, aUsesPlusRoot, stepText);
-  if (needsB) addSumAreaSideStep(steps, 'b', b.v, sumAB, areaValue, !aUsesPlusRoot, stepText);
+  if (needsA) addSumAreaSideStep(steps, 'a', a.v, sumAB, areaValue, aUsesPlusRoot, stepText, sumSymbolic, sumSubstituted);
+  if (needsB) addSumAreaSideStep(steps, 'b', b.v, sumAB, areaValue, !aUsesPlusRoot, stepText, sumSymbolic, sumSubstituted);
   return true;
 }
 
@@ -3912,11 +4536,29 @@ function solveRightTriangle(a0, b0, c0, alpha0, beta0, gamma0, heightA0, heightB
   if (alpha.v < 0 || beta.v < 0) {
     return fail('Fehler: Der angegebene Winkel ist zu gross für ein rechtwinkliges Dreieck.');
   }
+  // Ohne Länge (nur Winkel) gibt es keinen Massstab: sonst lieferte die Numerik bei passenden Winkeln ein
+  // Dreieck beliebiger Grösse. Erst nach den Winkelprüfungen, damit deren Meldungen sichtbar bleiben.
+  if (a.v === 0 && b.v === 0 && c.v === 0 && heightA.v === 0 && heightB.v === 0 && heightC.v === 0 && areaInput.v === 0 && perimeterInput.v === 0 && semiperimeterInput.v === 0 && inradiusInput.v === 0 && circumradiusInput.v === 0) {
+    return fail('Fehler: Für ein rechtwinkliges Dreieck werden mindestens zwei verwertbare Angaben benötigt, darunter eine Seite.', steps.v);
+  }
 
   const heightMessage = ref('');
   if (!validateInputRelations(a.v, b.v, c.v, areaInput.v, perimeterInput.v, semiperimeterInput.v, inradiusInput.v, circumradiusInput.v, true, validationMessage)) return fail(validationMessage.v);
   if (!applyDirectMeasureRelations(a, b, c, alpha, beta, gamma, heightA, heightB, heightC, areaInput, perimeterInput, semiperimeterInput, inradiusInput, circumradiusInput, steps, validationMessage)) return fail(validationMessage.v, steps.v);
   if (!validateInputRelations(a.v, b.v, c.v, areaInput.v, perimeterInput.v, semiperimeterInput.v, inradiusInput.v, circumradiusInput.v, true, validationMessage)) return fail(validationMessage.v, steps.v);
+
+  // Die Höhe zu a ist im rechtwinkligen Dreieck die Kathete b (h_a = b·sin γ = b), die Höhe zu b die Kathete a. So
+  // sind die Katheten beschriftet, bevor Summe/Produkt-Routen sie nur über einen Winkel zuordnen.
+  if (heightA.v > 0) {
+    const needsBFromHeight = (b.v === 0);
+    if (!setDerivedSide(b, heightA.v, 'b', 'Kathete b = h_a (Höhe zu a ist im rechtwinkligen Dreieck die Kathete b).', steps, validationMessage, false)) return fail(validationMessage.v, steps.v);
+    if (needsBFromHeight) addStep(steps, 'Kathete b = h_a (Höhe zu a ist im rechtwinkligen Dreieck die Kathete b).', 'b=h_a', 'b=' + traceSideTex(b.v));
+  }
+  if (heightB.v > 0) {
+    const needsAFromHeight = (a.v === 0);
+    if (!setDerivedSide(a, heightB.v, 'a', 'Kathete a = h_b (Höhe zu b ist im rechtwinkligen Dreieck die Kathete a).', steps, validationMessage, false)) return fail(validationMessage.v, steps.v);
+    if (needsAFromHeight) addStep(steps, 'Kathete a = h_b (Höhe zu b ist im rechtwinkligen Dreieck die Kathete a).', 'a=h_b', 'a=' + traceSideTex(a.v));
+  }
 
   let rightPerimeter = perimeterInput.v;
   if (rightPerimeter === 0 && semiperimeterInput.v > 0) rightPerimeter = 2 * semiperimeterInput.v;
@@ -3945,7 +4587,8 @@ function solveRightTriangle(a0, b0, c0, alpha0, beta0, gamma0, heightA0, heightB
     c.v = semiperimeterFromArea - inradiusFromArea;
     if (c.v <= 0) return fail('Fehler: Fläche F und Umfang U ergeben keine gültige Hypotenuse.', steps.v);
     addStep(steps, 'Hypotenuse c aus Fläche F und Umfang U berechnet.', 'c=s-r=\\frac{U}{2}-\\frac{2F}{U}', 'c=\\frac{' + traceSideTex(rightPerimeter) + '}{2}-\\frac{2\\cdot ' + traceSideTex(areaInput.v) + '}{' + traceSideTex(rightPerimeter) + '}=' + traceSideTex(c.v));
-    if (!setRightLegsFromSumProduct(a, b, rightPerimeter - c.v, 2 * areaInput.v, alpha.v, beta.v, 'Katheten a und b aus Fläche F und Umfang U berechnet.', steps, heightMessage)) return fail(heightMessage.v, steps.v);
+    const legSumSubstituted = 'S=' + traceSideTex(rightPerimeter) + '-' + traceSideTex(c.v) + '=' + traceSideTex(rightPerimeter - c.v) + ',\\quad P=2\\cdot ' + traceSideTex(areaInput.v) + '=' + traceSideTex(2 * areaInput.v);
+    if (!setRightLegsFromSumProduct(a, b, rightPerimeter - c.v, 2 * areaInput.v, alpha.v, beta.v, 'Katheten a und b aus Fläche F und Umfang U berechnet.', steps, heightMessage, 'S=U-c,\\quad P=2F', legSumSubstituted)) return fail(heightMessage.v, steps.v);
   }
 
   if (a.v === 0 && b.v === 0 && c.v === 0 && alpha.v > 0) {
@@ -3957,29 +4600,30 @@ function solveRightTriangle(a0, b0, c0, alpha0, beta0, gamma0, heightA0, heightB
       a.v = c.v * sinAlpha;
       b.v = c.v * cosAlpha;
       addStep(steps, 'Hypotenuse c aus Fläche F und α berechnet.', 'c=\\sqrt{\\frac{2F}{\\sin(\\alpha)\\cos(\\alpha)}}', 'c=\\sqrt{\\frac{2\\cdot ' + traceSideTex(areaInput.v) + '}{\\sin(' + traceAngleTex(alpha.v) + ')\\cos(' + traceAngleTex(alpha.v) + ')}}=' + traceSideTex(c.v));
-      addStep(steps, 'Kathete a aus Fläche F und α berechnet.', 'a=c\\sin(\\alpha)', 'a=' + traceSideTex(c.v) + '\\cdot\\sin(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(a.v));
-      addStep(steps, 'Kathete b aus Fläche F und α berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(b.v));
+      addStep(steps, 'Kathete a aus Hypotenuse c und Alpha berechnet.', 'a=c\\sin(\\alpha)', 'a=' + traceSideTex(c.v) + '\\cdot\\sin(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(a.v));
+      addStep(steps, 'Kathete b aus Hypotenuse c und Alpha berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(b.v));
     } else if (rightPerimeter > 0) {
       c.v = rightPerimeter / (sinAlpha + cosAlpha + 1);
       a.v = c.v * sinAlpha;
       b.v = c.v * cosAlpha;
       addStep(steps, 'Hypotenuse c aus Umfang U und α berechnet.', 'c=\\frac{U}{\\sin(\\alpha)+\\cos(\\alpha)+1}', 'c=\\frac{' + traceSideTex(rightPerimeter) + '}{\\sin(' + traceAngleTex(alpha.v) + ')+\\cos(' + traceAngleTex(alpha.v) + ')+1}=' + traceSideTex(c.v));
-      addStep(steps, 'Kathete a aus Umfang U und α berechnet.', 'a=c\\sin(\\alpha)', 'a=' + traceSideTex(c.v) + '\\cdot\\sin(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(a.v));
-      addStep(steps, 'Kathete b aus Umfang U und α berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(b.v));
+      addStep(steps, 'Kathete a aus Hypotenuse c und Alpha berechnet.', 'a=c\\sin(\\alpha)', 'a=' + traceSideTex(c.v) + '\\cdot\\sin(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(a.v));
+      addStep(steps, 'Kathete b aus Hypotenuse c und Alpha berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(b.v));
     } else if (inradiusInput.v > 0) {
       c.v = inradiusInput.v * (sinAlpha + cosAlpha + 1) / (sinAlpha * cosAlpha);
       a.v = c.v * sinAlpha;
       b.v = c.v * cosAlpha;
       addStep(steps, 'Hypotenuse c aus Inkreisradius r und α berechnet.', 'c=\\frac{r(\\sin(\\alpha)+\\cos(\\alpha)+1)}{\\sin(\\alpha)\\cos(\\alpha)}', 'c=\\frac{' + traceSideTex(inradiusInput.v) + '(\\sin(' + traceAngleTex(alpha.v) + ')+\\cos(' + traceAngleTex(alpha.v) + ')+1)}{\\sin(' + traceAngleTex(alpha.v) + ')\\cos(' + traceAngleTex(alpha.v) + ')}=' + traceSideTex(c.v));
-      addStep(steps, 'Kathete a aus Inkreisradius r und α berechnet.', 'a=c\\sin(\\alpha)', 'a=' + traceSideTex(c.v) + '\\cdot\\sin(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(a.v));
-      addStep(steps, 'Kathete b aus Inkreisradius r und α berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(b.v));
+      addStep(steps, 'Kathete a aus Hypotenuse c und Alpha berechnet.', 'a=c\\sin(\\alpha)', 'a=' + traceSideTex(c.v) + '\\cdot\\sin(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(a.v));
+      addStep(steps, 'Kathete b aus Hypotenuse c und Alpha berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(b.v));
     }
   }
 
   if (c.v > 0 && a.v === 0 && b.v === 0 && areaInput.v > 0) {
     const areaComponent = 2 * sqrt(areaInput.v);
     const sumFromAreaAndC = stableHypotenuse(c.v, areaComponent);
-    if (!setRightLegsFromSumArea(a, b, sumFromAreaAndC, areaInput.v, alpha.v, beta.v, 'Katheten a und b aus Hypotenuse c und Fläche F berechnet.', steps, heightMessage)) return fail(heightMessage.v, steps.v);
+    const legSumFromAreaSubstituted = 'S=\\sqrt{' + traceSideTex(c.v) + '^2+4\\cdot ' + traceSideTex(areaInput.v) + '}=' + traceSideTex(sumFromAreaAndC);
+    if (!setRightLegsFromSumArea(a, b, sumFromAreaAndC, areaInput.v, alpha.v, beta.v, 'Katheten a und b aus Hypotenuse c und Fläche F berechnet.', steps, heightMessage, 'S=\\sqrt{c^2+4F}', legSumFromAreaSubstituted)) return fail(heightMessage.v, steps.v);
   }
 
   if (areaInput.v > 0) {
@@ -4011,14 +4655,16 @@ function solveRightTriangle(a0, b0, c0, alpha0, beta0, gamma0, heightA0, heightB
       const sumAB = rightPerimeter - c.v;
       if (sumAB <= 0) return fail('Fehler: Der Umfang ist für Hypotenuse c zu klein.', steps.v);
       const productAB = (sq(sumAB) - sq(c.v)) / 2;
-      if (!setRightLegsFromSumProduct(a, b, sumAB, productAB, alpha.v, beta.v, 'Katheten a und b aus Umfang U und Hypotenuse c berechnet.', steps, heightMessage)) return fail(heightMessage.v, steps.v);
+      const legSumFromPerimeterSubstituted = 'S=' + traceSideTex(rightPerimeter) + '-' + traceSideTex(c.v) + '=' + traceSideTex(sumAB) + ',\\quad P=\\frac{' + traceSideTex(sumAB) + '^2-' + traceSideTex(c.v) + '^2}{2}=' + traceSideTex(productAB);
+      if (!setRightLegsFromSumProduct(a, b, sumAB, productAB, alpha.v, beta.v, 'Katheten a und b aus Umfang U und Hypotenuse c berechnet.', steps, heightMessage, 'S=U-c,\\quad P=\\frac{S^2-c^2}{2}', legSumFromPerimeterSubstituted)) return fail(heightMessage.v, steps.v);
     }
   }
 
   if (inradiusInput.v > 0 && c.v > 0 && a.v === 0 && b.v === 0) {
     const sumABFromR = c.v + 2 * inradiusInput.v;
     const productABFromR = 2 * inradiusInput.v * (c.v + inradiusInput.v);
-    if (!setRightLegsFromSumProduct(a, b, sumABFromR, productABFromR, alpha.v, beta.v, 'Katheten a und b aus Inkreisradius r und Hypotenuse c berechnet.', steps, heightMessage)) return fail(heightMessage.v, steps.v);
+    const legSumFromInradiusSubstituted = 'S=' + traceSideTex(c.v) + '+2\\cdot ' + traceSideTex(inradiusInput.v) + '=' + traceSideTex(sumABFromR) + ',\\quad P=2\\cdot ' + traceSideTex(inradiusInput.v) + '(' + traceSideTex(c.v) + '+' + traceSideTex(inradiusInput.v) + ')=' + traceSideTex(productABFromR);
+    if (!setRightLegsFromSumProduct(a, b, sumABFromR, productABFromR, alpha.v, beta.v, 'Katheten a und b aus Inkreisradius r und Hypotenuse c berechnet.', steps, heightMessage, 'S=c+2r,\\quad P=2r(c+r)', legSumFromInradiusSubstituted)) return fail(heightMessage.v, steps.v);
   }
 
   // Summe/Produkt-Routen liefern die beiden Katheten ohne Bezeichnung. Bekannte Winkel
@@ -4049,6 +4695,25 @@ function solveRightTriangle(a0, b0, c0, alpha0, beta0, gamma0, heightA0, heightB
     addStep(steps, 'Kathete a mit Pythagoras berechnet.');
   }
 
+  // Höhe zu c und eine Kathete ohne Winkel: Die Höhe ist die Gegenkathete im Teildreieck, sin β = h_c / a bzw.
+  // sin α = h_c / b. Mit dem Winkel laufen danach die üblichen Schritte.
+  if (alpha.v === 0 && beta.v === 0 && heightC.v > 0 && c.v === 0) {
+    // h_c ist im Teildreieck Gegenkathete zur Hypotenuse a bzw. b und darum immer kürzer als beide Katheten.
+    if (a.v > 0 && b.v === 0 && a.v - heightC.v <= relativeTolerance(a.v)) return fail('Fehler: h_c muss kleiner als die Kathete a sein.', steps.v);
+    if (b.v > 0 && a.v === 0 && b.v - heightC.v <= relativeTolerance(b.v)) return fail('Fehler: h_c muss kleiner als die Kathete b sein.', steps.v);
+    if (a.v > 0 && b.v === 0 && a.v - heightC.v > relativeTolerance(a.v)) {
+      beta.v = asin(clampTrig(heightC.v / a.v));
+      addStep(steps, 'β aus h_c und Kathete a berechnet.', '\\beta=\\arcsin\\left(\\frac{h_c}{a}\\right)', '\\beta=\\arcsin\\left(\\frac{' + traceSideTex(heightC.v) + '}{' + traceSideTex(a.v) + '}\\right)=' + traceAngleTex(beta.v));
+      alpha.v = kPi / 2 - beta.v;
+      addStep(steps, 'α = 90° - β.');
+    } else if (b.v > 0 && a.v === 0 && b.v - heightC.v > relativeTolerance(b.v)) {
+      alpha.v = asin(clampTrig(heightC.v / b.v));
+      addStep(steps, 'α aus h_c und Kathete b berechnet.', '\\alpha=\\arcsin\\left(\\frac{h_c}{b}\\right)', '\\alpha=\\arcsin\\left(\\frac{' + traceSideTex(heightC.v) + '}{' + traceSideTex(b.v) + '}\\right)=' + traceAngleTex(alpha.v));
+      beta.v = kPi / 2 - alpha.v;
+      addStep(steps, 'β = 90° - α.');
+    }
+  }
+
   if (alpha.v > 0 || beta.v > 0) {
     if (a.v > 0 && alpha.v > 0) {
       const needsBFromAAlpha = (b.v === 0);
@@ -4056,9 +4721,9 @@ function solveRightTriangle(a0, b0, c0, alpha0, beta0, gamma0, heightA0, heightB
       const derivedCFromAAlpha = a.v / sin(alpha.v);
       const derivedBFromAAlpha = derivedCFromAAlpha * cos(alpha.v);
       if (!setDerivedSide(c, derivedCFromAAlpha, 'c', 'Hypotenuse c aus Kathete a und Alpha berechnet.', steps, heightMessage, false)) return fail(heightMessage.v, steps.v);
-      if (!setDerivedSide(b, derivedBFromAAlpha, 'b', 'Kathete b aus Kathete a und Alpha berechnet.', steps, heightMessage, false)) return fail(heightMessage.v, steps.v);
+      if (!setDerivedSide(b, derivedBFromAAlpha, 'b', 'Kathete b aus Hypotenuse c und Alpha berechnet.', steps, heightMessage, false)) return fail(heightMessage.v, steps.v);
       if (needsCFromAAlpha) addStep(steps, 'Hypotenuse c aus Kathete a und Alpha berechnet.', 'c=\\frac{a}{\\sin(\\alpha)}', 'c=\\frac{' + traceSideTex(a.v) + '}{\\sin(' + traceAngleTex(alpha.v) + ')}=' + traceSideTex(c.v));
-      if (needsBFromAAlpha) addStep(steps, 'Kathete b aus Kathete a und Alpha berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(b.v));
+      if (needsBFromAAlpha) addStep(steps, 'Kathete b aus Hypotenuse c und Alpha berechnet.', 'b=c\\cos(\\alpha)', 'b=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(alpha.v) + ')=' + traceSideTex(b.v));
     } else if (b.v > 0 && alpha.v > 0) {
       const needsAFromBAlpha = (a.v === 0);
       const needsCFromBAlpha = (c.v === 0);
@@ -4081,18 +4746,18 @@ function solveRightTriangle(a0, b0, c0, alpha0, beta0, gamma0, heightA0, heightB
       const derivedCFromABeta = a.v / cos(beta.v);
       const derivedBFromABeta = derivedCFromABeta * sin(beta.v);
       if (!setDerivedSide(c, derivedCFromABeta, 'c', 'Hypotenuse c aus Kathete a und Beta berechnet.', steps, heightMessage, false)) return fail(heightMessage.v, steps.v);
-      if (!setDerivedSide(b, derivedBFromABeta, 'b', 'Kathete b aus Kathete a und Beta berechnet.', steps, heightMessage, false)) return fail(heightMessage.v, steps.v);
+      if (!setDerivedSide(b, derivedBFromABeta, 'b', 'Kathete b aus Hypotenuse c und Beta berechnet.', steps, heightMessage, false)) return fail(heightMessage.v, steps.v);
       if (needsCFromABeta) addStep(steps, 'Hypotenuse c aus Kathete a und Beta berechnet.', 'c=\\frac{a}{\\cos(\\beta)}', 'c=\\frac{' + traceSideTex(a.v) + '}{\\cos(' + traceAngleTex(beta.v) + ')}=' + traceSideTex(c.v));
-      if (needsBFromABeta) addStep(steps, 'Kathete b aus Kathete a und Beta berechnet.', 'b=c\\sin(\\beta)', 'b=' + traceSideTex(c.v) + '\\cdot\\sin(' + traceAngleTex(beta.v) + ')=' + traceSideTex(b.v));
+      if (needsBFromABeta) addStep(steps, 'Kathete b aus Hypotenuse c und Beta berechnet.', 'b=c\\sin(\\beta)', 'b=' + traceSideTex(c.v) + '\\cdot\\sin(' + traceAngleTex(beta.v) + ')=' + traceSideTex(b.v));
     } else if (b.v > 0 && beta.v > 0) {
       const needsAFromBBeta = (a.v === 0);
       const needsCFromBBeta = (c.v === 0);
       const derivedCFromBBeta = b.v / sin(beta.v);
       const derivedAFromBBeta = derivedCFromBBeta * cos(beta.v);
       if (!setDerivedSide(c, derivedCFromBBeta, 'c', 'Hypotenuse c aus Kathete b und Beta berechnet.', steps, heightMessage, false)) return fail(heightMessage.v, steps.v);
-      if (!setDerivedSide(a, derivedAFromBBeta, 'a', 'Kathete a aus Kathete b und Beta berechnet.', steps, heightMessage, false)) return fail(heightMessage.v, steps.v);
+      if (!setDerivedSide(a, derivedAFromBBeta, 'a', 'Kathete a aus Hypotenuse c und Beta berechnet.', steps, heightMessage, false)) return fail(heightMessage.v, steps.v);
       if (needsCFromBBeta) addStep(steps, 'Hypotenuse c aus Kathete b und Beta berechnet.', 'c=\\frac{b}{\\sin(\\beta)}', 'c=\\frac{' + traceSideTex(b.v) + '}{\\sin(' + traceAngleTex(beta.v) + ')}=' + traceSideTex(c.v));
-      if (needsAFromBBeta) addStep(steps, 'Kathete a aus Kathete b und Beta berechnet.', 'a=c\\cos(\\beta)', 'a=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(beta.v) + ')=' + traceSideTex(a.v));
+      if (needsAFromBBeta) addStep(steps, 'Kathete a aus Hypotenuse c und Beta berechnet.', 'a=c\\cos(\\beta)', 'a=' + traceSideTex(c.v) + '\\cdot\\cos(' + traceAngleTex(beta.v) + ')=' + traceSideTex(a.v));
     } else if (c.v > 0 && beta.v > 0) {
       const needsAFromCBeta = (a.v === 0);
       const needsBFromCBeta = (b.v === 0);
@@ -4209,6 +4874,15 @@ function addSsaSideStep(steps, sideName, sideValue, knownSideName, knownSideValu
 // ByRef: a, b, c, alpha, beta, gamma, ambiguous, steps, alternativeSolution.
 // Wie im Desktop bleiben bei einem verworfenen Zweig (dritter Winkel zu klein) die bereits
 // gesetzten Winkel stehen; die folgenden Zweige prüfen dann auf diese Werte.
+// Winkel der SSA-Route aus dem Sinuswert. Fiele der Supplementwinkel mit ihm zusammen (Sinus innerhalb der
+// Toleranz bei 1), ist er genau 90°.
+function ssaSineAngle(raw) {
+  const kPi = piValue();
+  const primaryAngle = asin(clampTrig(raw));
+  if (abs((kPi - primaryAngle) - primaryAngle) <= relativeTolerance(kPi)) return kPi / 2;
+  return primaryAngle;
+}
+
 function trySolveSsa(a, b, c, alpha, beta, gamma, ambiguous, steps, alternativeSolution) {
   const kPi = piValue();
   alternativeSolution.v = null;
@@ -4220,7 +4894,7 @@ function trySolveSsa(a, b, c, alpha, beta, gamma, ambiguous, steps, alternativeS
   if (alpha.v > 0 && a.v > 0 && b.v > 0 && beta.v === 0) {
     const raw = b.v * sin(alpha.v) / a.v;
     if (abs(raw) <= 1 + relativeTolerance(1)) {
-      beta.v = asin(clampTrig(raw));
+      beta.v = ssaSineAngle(raw);
       gamma.v = kPi - alpha.v - beta.v;
       if (gamma.v > minAngle) {
         c.v = a.v * sin(gamma.v) / sin(alpha.v);
@@ -4248,7 +4922,7 @@ function trySolveSsa(a, b, c, alpha, beta, gamma, ambiguous, steps, alternativeS
   if (alpha.v > 0 && a.v > 0 && c.v > 0 && gamma.v === 0) {
     const raw = c.v * sin(alpha.v) / a.v;
     if (abs(raw) <= 1 + relativeTolerance(1)) {
-      gamma.v = asin(clampTrig(raw));
+      gamma.v = ssaSineAngle(raw);
       beta.v = kPi - alpha.v - gamma.v;
       if (beta.v > minAngle) {
         b.v = a.v * sin(beta.v) / sin(alpha.v);
@@ -4276,7 +4950,7 @@ function trySolveSsa(a, b, c, alpha, beta, gamma, ambiguous, steps, alternativeS
   if (beta.v > 0 && b.v > 0 && a.v > 0 && alpha.v === 0) {
     const raw = a.v * sin(beta.v) / b.v;
     if (abs(raw) <= 1 + relativeTolerance(1)) {
-      alpha.v = asin(clampTrig(raw));
+      alpha.v = ssaSineAngle(raw);
       gamma.v = kPi - alpha.v - beta.v;
       if (gamma.v > minAngle) {
         c.v = b.v * sin(gamma.v) / sin(beta.v);
@@ -4304,7 +4978,7 @@ function trySolveSsa(a, b, c, alpha, beta, gamma, ambiguous, steps, alternativeS
   if (beta.v > 0 && b.v > 0 && c.v > 0 && gamma.v === 0) {
     const raw = c.v * sin(beta.v) / b.v;
     if (abs(raw) <= 1 + relativeTolerance(1)) {
-      gamma.v = asin(clampTrig(raw));
+      gamma.v = ssaSineAngle(raw);
       alpha.v = kPi - beta.v - gamma.v;
       if (alpha.v > minAngle) {
         a.v = b.v * sin(alpha.v) / sin(beta.v);
@@ -4332,7 +5006,7 @@ function trySolveSsa(a, b, c, alpha, beta, gamma, ambiguous, steps, alternativeS
   if (gamma.v > 0 && c.v > 0 && a.v > 0 && alpha.v === 0) {
     const raw = a.v * sin(gamma.v) / c.v;
     if (abs(raw) <= 1 + relativeTolerance(1)) {
-      alpha.v = asin(clampTrig(raw));
+      alpha.v = ssaSineAngle(raw);
       beta.v = kPi - alpha.v - gamma.v;
       if (beta.v > minAngle) {
         b.v = c.v * sin(beta.v) / sin(gamma.v);
@@ -4360,7 +5034,7 @@ function trySolveSsa(a, b, c, alpha, beta, gamma, ambiguous, steps, alternativeS
   if (gamma.v > 0 && c.v > 0 && b.v > 0 && beta.v === 0) {
     const raw = b.v * sin(gamma.v) / c.v;
     if (abs(raw) <= 1 + relativeTolerance(1)) {
-      beta.v = asin(clampTrig(raw));
+      beta.v = ssaSineAngle(raw);
       alpha.v = kPi - beta.v - gamma.v;
       if (alpha.v > minAngle) {
         a.v = c.v * sin(alpha.v) / sin(gamma.v);

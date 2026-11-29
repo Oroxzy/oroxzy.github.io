@@ -1,7 +1,7 @@
 /* Dreiecksskizze (js/figure.js): Farben über Variablen, hell wie TrigoBro Desktop, dunkel nur am Bildschirm
    (html[data-theme="dark"] wie shared/app.css), Ausdruck immer hell. Die SVG-Elemente tragen die hellen Farben
-   zusätzlich als Attribut (Export, Druck ohne CSS, Node); diese Regeln gehen vor. Masslinien (dim-line, dim-ext,
-   dim-tick) färbt shared/app.css. */
+   zusätzlich als Attribut (Export, Druck ohne CSS, Node); diese Regeln gehen vor. Die Seiten tragen ihre
+   Beschriftung direkt (keine Masslinien). */
 
 .tri-figure {
   --tri-line: var(--text, #1f2933);
@@ -65,7 +65,7 @@
 .tri-figure .tri-extension { stroke: var(--tri-extension); }
 .tri-figure .tri-badge-text { fill: var(--tri-text); }
 .tri-figure .tri-vertex text { fill: var(--tri-text); stroke: var(--tri-halo); }
-.tri-figure .tri-dim, .tri-figure .tri-watermark, .tri-figure .tri-hint, .tri-figure .tri-bounds { pointer-events: none; }
+.tri-figure .tri-watermark, .tri-figure .tri-hint, .tri-figure .tri-bounds { pointer-events: none; }
 
 @media screen {
   html[data-theme="dark"] .tri-figure {
