@@ -73,7 +73,7 @@ export function defaultDesign() {
     beam: {
       preset: 'beam', category: '', family: 'IPE', grade: 'S235', search: '',
       axis: 'y', double: false, selfWeight: false, onlyFit: true, profile: '',
-      gamma: 1, plastic: true, limit: 400, sls: false, exposure: 'dry', lA: null,
+      gamma: 1, plastic: true, limit: 400, sls: false, exposure: 'dry', lA: null, qSpan: null,
     },
     // Stütze (Stützenfinder): N_d aus einem Auflager (R_k · γ_F) oder von Hand (N · γ_F, gammaN), Länge, Eulerfall
     // oder eigenes β, um die schwache Achse z anders gehalten (eigene Länge L_z, Fall bzw. β_z) wie in StatiCulator Web,
@@ -113,6 +113,8 @@ export function sanitizeDesign(raw) {
     sls: b.sls === true,
     exposure: pick(b.exposure, TIMBER_EXPOSURE.map((e) => e.id), 'dry'),
     lA: num(b.lA, 10, 2000, null),
+    // grösste Spannweite für diese Gleichlast q_d (kN/m), wie StatiCulator Web; leer = kein Schritt
+    qSpan: num(b.qSpan, 0.001, 1e5, null),
   });
   const c = raw.column && typeof raw.column === 'object' ? raw.column : {};
   // Zustand der früheren Bemessungskarte (mit „material“): dort war gamma der Lastbeiwert γ_F = 1 der Bemessungswerte
@@ -259,6 +261,8 @@ function beamForm(d) {
     + checkField('beam.selfWeight', 'Eigengewicht', b.selfWeight, 'Das System wird für jedes Profil mit seinem Eigengewicht g_k und seinem EI neu gerechnet')
     + '</div>');
   rows.push(`<div class="d-row">${selectField('beam.limit', 'Durchbiegung', DEFLECTION_LIMITS, b.limit)}${checkField('beam.sls', 'Profil auch nach Durchbiegung wählen', b.sls, 'Die Durchbiegung zählt dann auch für die Ausnutzung in der Liste und für die automatische Wahl')}</div>`);
+  // wie StatiCulator Web: grösste Spannweite eines Einfeldträgers mit Gleichlast q_d für das gewählte Profil
+  rows.push(`<div class="d-row">${inputField('beam.qSpan', 'Grösste Spannweite für q<sub>d</sub> =', b.qSpan, { unit: 'kN/m', placeholder: 'optional' })}<span class="d-hint">Einfeldträger mit Gleichlast: l aus V<sub>Rd</sub> und M<sub>Rd</sub> des gewählten Querschnitts</span></div>`);
   if (context.mayIncludeTimber) {
     rows.push(`<div class="d-row">${selectField('beam.exposure', 'Feuchte (Holz)', TIMBER_EXPOSURE.map((e) => [e.id, e.text]), b.exposure)}${inputField('beam.lA', 'Auflagerlänge l<sub>A</sub>', b.lA, { unit: 'mm', placeholder: 'berechnen' })}</div>`);
   }
@@ -751,6 +755,8 @@ function beamResult(d, last) {
     const section = r.section;
     steps = steelBeamSteps({
       actions, decimals, profile: section, name: nameText, chosen: r.r, grade: r.grade, fy: r.fy, plastic: b.plastic, hint, limit: b.limit,
+      // Spannweite eines Einfeldträgers; bei Spundwand und Larssen (Werte je Meter Wand) nicht sinnvoll
+      qSpan: isPerMetreWall(p) ? 0 : b.qSpan,
       sketch: p.outline || String(p.family).trim().toUpperCase() === 'ROR' ? sketchOf(p) : undefined, perMetre: isPerMetreWall(p), perMetreFrom: p.perMetreFrom,
       gradeNote: String(r.gradeText).includes('*') ? `${escapeHtml(p.name)} hat keine eigene Güte: gerechnet mit ${escapeHtml(r.grade)} (Anzeige ${escapeHtml(r.gradeText)}).` : '',
     }, beamHooks);
@@ -780,7 +786,7 @@ function beamResult(d, last) {
       : `Aus der Profilliste: der leichteste passende Querschnitt${b.sls ? ', auch nach Durchbiegung' : ''} (Brettschichtholz in Lamellen zu 40 mm, Vollholz in Schritten von 20 mm).${lead}${flat}`;
     steps = timberBeamSteps({
       actions, decimals, material, grade: r.grade, etaW: exposure.factor, exposureText: escapeHtml(exposure.text.split(':')[0]),
-      b: bw, h: hw, hM, hV, auto: !manual, heightNote, r: tb, EI: r.EI, bearing, lA: b.lA, limit: b.limit, axis,
+      b: bw, h: hw, hM, hV, auto: !manual, heightNote, r: tb, EI: r.EI, bearing, lA: b.lA, limit: b.limit, axis, qSpan: b.qSpan,
       bearingNote: actions.clamps.length ? `An der Einspannung ${actions.clamps.map(escapeHtml).join(', ')} ist der Querdruck nicht nachgewiesen.` : '',
     }, beamHooks);
     sketch = timberSectionSvg({ shape: 'rect', b: bw, h: hw }, { title: `${p.name} ${p.grade}` });
@@ -1074,7 +1080,7 @@ function readValue(element) {
 const FIELD_RANGES = {
   'column.gamma': [1e-9, 10], 'column.N': [1e-9, 1e7], 'column.L': [1e-9, 200],
   'column.gammaN': [0.1, 10], 'column.beta': [0.1, 10], 'column.betaZ': [0.1, 10], 'column.Lz': [0.01, 200],
-  'beam.gamma': [0.1, 10], 'beam.lA': [10, 2000],
+  'beam.gamma': [0.1, 10], 'beam.lA': [10, 2000], 'beam.qSpan': [1e-3, 1e5],
 };
 const REQUIRED = ['column.gamma', 'column.L'];
 
