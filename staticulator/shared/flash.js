@@ -1,10 +1,10 @@
-// Kurzes Aufploppen, gleich in BeamSmith Web und StatiCulator Web: zeigt, wo sich durch eine Aktion an anderer Stelle
+// Kurzes Aufblitzen, gleich in BeamSmith Web und StatiCulator Web: zeigt, wo sich durch eine Aktion an anderer Stelle
 // etwas geändert hat – Lager oder Last in der Skizze gezogen oder mit den Pfeiltasten verschoben (Zeile der Tabelle),
 // in der Tabelle geändert oder neu (Element in der Skizze), Rückgängig/Wiederholen (beides), „Profil übernehmen“
 // (Felder der Karte „Träger“), Auflagerkraft übernommen (Feld N).
-// Aussehen in shared/app.css (.flash; bei „Bewegung reduzieren“ ohne Springen und Ausblenden).
+// Aussehen in shared/app.css (.flash: neongrüne Umrandung blitzt zweimal auf; nur mit Bewegung zusätzlich ein Hüpfer).
 
-const DURATION = 1500; // ms, wie die Animation in app.css
+const DURATION = 1600; // ms, wie die Animation in app.css
 
 const asList = (targets) => {
   if (!targets) return [];
@@ -12,7 +12,7 @@ const asList = (targets) => {
   return [targets];
 };
 
-// Elemente kurz aufleuchten lassen. scroll: das erste ins Bild holen, wenn es nicht sichtbar ist (z. B. die Karte
+// Elemente kurz aufblitzen lassen. scroll: das erste ins Bild holen, wenn es nicht sichtbar ist (z. B. die Karte
 // „Träger“ nach „Profil übernehmen“ weiter unten auf der Seite)
 export function flash(targets, { scroll = false } = {}) {
   if (typeof document === 'undefined') return;
@@ -27,8 +27,8 @@ export function flash(targets, { scroll = false } = {}) {
   if (scroll && list.length) reveal(list[0]);
 }
 
-// Elemente der Skizze aufploppen lassen (Tabelle → Skizze). root: Behälter der Skizze (#figure); refs wie die Zeilen
-// der Tabellen und data-ref der Skizze, z. B. ['S:1', 'L:0', 'P:1']. Beschriftungen (.lbl) ploppen mit.
+// Elemente der Skizze aufblitzen lassen (Tabelle → Skizze). root: Behälter der Skizze (#figure); refs wie die Zeilen
+// der Tabellen und data-ref der Skizze, z. B. ['S:1', 'L:0', 'P:1']. Beschriftungen (.lbl) blitzen mit.
 export function flashFigure(root, refs) {
   const svg = root && root.querySelector && root.querySelector('svg');
   if (!svg || !refs || !refs.length) return;
