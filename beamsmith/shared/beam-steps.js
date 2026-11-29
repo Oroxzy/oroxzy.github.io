@@ -9,7 +9,7 @@
 // Alle Werte sind selbst gerechnet (Profilwerte aus steel-sections.js, Holz aus timber-values.js); Seitenangaben
 // (C5, HBT) stehen nur als Marke zum Nachschlagen an der Zeile. Profilwerte in den Einheiten von beam-check.js
 // (A cm², I cm⁴, W cm³, Masse mm).
-import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, checkMark, lookupRef, ratioText } from './steps.js';
+import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, checkMark, lookupRef, ratioText, percentText } from './steps.js';
 import { fixed, escapeHtml, length } from './format.js';
 import { c5Page, hbtPage } from './sources.js';
 import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
@@ -47,6 +47,17 @@ export function withSketch(svg, caption, body) {
 
 export function failText(fails) {
   return fails.length ? `<br><b class="d-warn">Nicht erfüllt: ${fails.join(', ')}</b>` : '';
+}
+
+// Nur die Durchbiegung fehlt (Biegung, Querkraft usw. erfüllt): Kopf orange statt rot, damit ein automatisch
+// gewähltes Profil nicht wie ein Fehler aussieht. sls: serviceabilityChecks (eta der massgebenden Durchbiegung)
+export function deflectionOnlyText(sls) {
+  return `Tragsicherheit erfüllt, Durchbiegung ${percentText(sls.eta)} %`;
+}
+
+// Knopf darunter: „mit Durchbiegung wählen → IPE 300“ (die Apps setzen damit „auch nach Durchbiegung wählen“)
+export function deflectionChoice(name = '') {
+  return `<br><button type="button" class="small" data-sls-choose title="Profil so wählen, dass auch die Durchbiegung eingehalten ist">mit Durchbiegung wählen${name ? ` → ${escapeHtml(name)}` : ''}</button>`;
 }
 
 // Massgebender Nachweis: der mit der grössten Ausnutzung. list: [[Name, η], …]
@@ -127,7 +138,7 @@ export function deflectionStep(number, sls, EItext, limit, material, gamma, step
   let body = eq(EItext);
   for (const c of sls.checks) {
     const direction = c.cantilever ? `\\ \\text{nach ${c.up ? 'oben' : 'unten'}}` : c.up ? '\\ \\text{nach oben}' : '';
-    body += res(`w_{\\text{${c.what}}} = ${uu(f(c.w * 1000, 1), 'mm')}${direction}\\ {(x = ${f(c.x, 2)}\\,\\text{m})},\\qquad w_{zul} = \\frac{${c.cantilever ? `2 \\cdot ${f(c.length * 1000, 0)}` : f(c.length * 1000, 0)}}{${limit}} = ${length(c.allowed * 1000, 1)}${unit('mm')}`);
+    body += res(`w_{\\text{${c.what}}} = ${uu(f(c.w * 1000, 1), 'mm')}${direction}\\ {(x = ${f(c.x, 2)}\\,\\text{m})},\\qquad w_{zul} = \\dfrac{${c.cantilever ? `2 \\cdot ${f(c.length * 1000, 0)}` : f(c.length * 1000, 0)}}{${limit}} = ${length(c.allowed * 1000, 1)}${unit('mm')}`);
   }
   const loads = Math.abs((gamma || 1) - 1) > 1e-9
     ? 'mit den Lasten des Systems ohne Lastbeiwert (charakteristisch)'
@@ -149,8 +160,8 @@ export function spanStep(number, qd, mRd, vRd, step) {
   if (!(qd > 0)) return '';
   const s = maxSpan(mRd, vRd, qd);
   let body = '';
-  if (vRd) body += eq(`l_V = \\frac{2 \\cdot V_{Rd}}{q_d} = \\frac{2 \\cdot ${f(vRd, 1)}}{${f(qd, 2)}} = ${f(s.lV, 2)}${unit('m')}`);
-  body += eq(`l_M = \\sqrt{\\frac{8 \\cdot M_{Rd}}{q_d}} = \\sqrt{\\frac{8 \\cdot ${f(mRd, 1)}}{${f(qd, 2)}}} = ${f(s.lM, 2)}${unit('m')}`);
+  if (vRd) body += eq(`l_V = \\dfrac{2 \\cdot V_{Rd}}{q_d} = \\dfrac{2 \\cdot ${f(vRd, 1)}}{${f(qd, 2)}} = ${f(s.lV, 2)}${unit('m')}`);
+  body += eq(`l_M = \\sqrt{\\dfrac{8 \\cdot M_{Rd}}{q_d}} = \\sqrt{\\dfrac{8 \\cdot ${f(mRd, 1)}}{${f(qd, 2)}}} = ${f(s.lM, 2)}${unit('m')}`);
   body += res(`l_{\\max} = ${uu(f(s.l, 2), 'm')}\\quad (\\text{${s.governs === 'V' ? 'Schub' : 'Biegung'} massgebend})`);
   body += note('Aus V<sub>d</sub> = q<sub>d</sub>·l/2 ≤ V<sub>Rd</sub> und M<sub>d</sub> = q<sub>d</sub>·l²/8 ≤ M<sub>Rd</sub>. Die Durchbiegung ist dabei nicht berücksichtigt.');
   return step(number, 'Grösste Spannweite', `Einfeldträger, q<sub>d</sub> = ${f(qd, 2)} kN/m`, body);
@@ -189,7 +200,7 @@ export function steelBeamSteps(input, hooks) {
   n++;
   html += step(n++, 'Erforderliches Widerstandsmoment', '',
     given(`f<sub>y</sub> = ${fy} N/mm² = ${f(fy / 10, 1)} kN/cm², γ<sub>M1</sub> = ${GAMMA_M1} (SIA 263)`)
-    + res(`${wErfName} = \\frac{M_d \\cdot \\gamma_{M1}}{f_y} = \\frac{${f(actions.Md * 100, 1)}\\,\\text{kNcm${m}} \\cdot ${GAMMA_M1}}{${f(fy / 10, 1)}\\,\\text{kN/cm}^2} = ${uu(f(wErf, 1), `cm^3${m}`)}`)
+    + res(`${wErfName} = \\dfrac{M_d \\cdot \\gamma_{M1}}{f_y} = \\dfrac{${f(actions.Md * 100, 1)}\\,\\text{kNcm${m}} \\cdot ${GAMMA_M1}}{${f(fy / 10, 1)}\\,\\text{kN/cm}^2} = ${uu(f(wErf, 1), `cm^3${m}`)}`)
     + note(resistanceNote(chosen))
     + (input.gradeNote ? note(input.gradeNote) : ''));
   const enough = chosen.W >= wErf - 1e-9;
@@ -216,10 +227,10 @@ export function steelBeamSteps(input, hooks) {
       givenSrc(`Profilwerte ${escapeHtml(p.n)}${per}: ${sectionKind(p) === 'CHS' ? `D = ${mm(p.h)} mm, t = ${mm(p.t)} mm` : `h = ${f(p.h, 0)} mm, b = ${f(p.b, 0)} mm`}${bar ? `, t<sub>f</sub> = ${mm(p.tf)} mm` : ''}, ${values}, ${f(p.g, 1)} ${perM ? 'kg/m²' : 'kg/m'}`, ref)
       + wallLine
       + (cls ? given(chosen.class4 ? `<b class="d-warn">${cls}</b>` : cls) : '')
-      + (bar ? eq(`\\bar{W}_y = \\frac{I_y}{(h - t_f)/2} = \\frac{${f(I, 0)}}{(${f(p.h / 10, 2)} - ${f(p.tf / 10, 2)})/2} = ${f(chosen.wBar, 1)}${unit('cm^3')}`) : '')
+      + (bar ? eq(`\\bar{W}_y = \\dfrac{I_y}{(h - t_f)/2} = \\dfrac{${f(I, 0)}}{(${f(p.h / 10, 2)} - ${f(p.tf / 10, 2)})/2} = ${f(chosen.wBar, 1)}${unit('cm^3')}`) : '')
       + eq(wLine)
       // kNcm aus dem gezeigten W (eine Stelle), damit die Zeile mit den gezeigten Zahlen aufgeht
-      + resRef(`M_{Rd} = \\frac{${W} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(chosen.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f((Number(f(chosen.W, 1)) * fy) / 10 / GAMMA_M1, 0)}\\,\\text{kNcm${m}} = ${uu(f(chosen.mRd, 1), `kNm${m}`)}`, rdRef)
+      + resRef(`M_{Rd} = \\dfrac{${W} \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${f(chosen.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f((Number(f(chosen.W, 1)) * fy) / 10 / GAMMA_M1, 0)}\\,\\text{kNcm${m}} = ${uu(f(chosen.mRd, 1), `kNm${m}`)}`, rdRef)
       + (count > 1 ? note(`${count} gleiche Profile nebeneinander tragen gemeinsam: W, A<sub>v</sub>, I und das Eigengewicht zählen ${count}-fach.`) : '')
       + (perM ? note('Spundwand: Alle Querschnittswerte gelten für einen 1 m breiten Wandstreifen; die Lasten im System sind ebenfalls je Meter Wand.') : '')));
   if (chosen.vRd) html += shearStep(n++, input, p, chosen, axis, count, ref, step, rdRef);
@@ -254,12 +265,12 @@ function shearStep(number, input, p, chosen, axis, count, ref, step, rdRef = nul
   let line;
   let how;
   if (kind === 'CHS') {
-    line = `${one} = \\frac{2 \\cdot A}{\\pi} = \\frac{2 \\cdot ${f(p.A, 2)}}{\\pi} = ${cm2}`;
+    line = `${one} = \\dfrac{2 \\cdot A}{\\pi} = \\dfrac{2 \\cdot ${f(p.A, 2)}}{\\pi} = ${cm2}`;
     how = 'Rundrohr: A<sub>v</sub> = 2 · A / π (SIA 263 / EN 1993-1-1 6.2.6).';
   } else if (kind === 'RHS') {
     line = axis === 'z'
-      ? `${one} = \\frac{A \\cdot b}{b + h} = \\frac{${f(p.A, 2)} \\cdot ${f(p.b, 0)}}{${f(p.b, 0)} + ${f(p.h, 0)}} = ${cm2}`
-      : `${one} = \\frac{A \\cdot h}{b + h} = \\frac{${f(p.A, 2)} \\cdot ${f(p.h, 0)}}{${f(p.b, 0)} + ${f(p.h, 0)}} = ${cm2}`;
+      ? `${one} = \\dfrac{A \\cdot b}{b + h} = \\dfrac{${f(p.A, 2)} \\cdot ${f(p.b, 0)}}{${f(p.b, 0)} + ${f(p.h, 0)}} = ${cm2}`
+      : `${one} = \\dfrac{A \\cdot h}{b + h} = \\dfrac{${f(p.A, 2)} \\cdot ${f(p.h, 0)}}{${f(p.b, 0)} + ${f(p.h, 0)}} = ${cm2}`;
     how = `Hohlprofil: Die beiden Wände in Richtung der Querkraft tragen, A<sub>v</sub> = A · ${axis === 'z' ? 'b' : 'h'} / (b + h) (SIA 263 / EN 1993-1-1 6.2.6).`;
   } else if (axis === 'z') {
     line = `${one} = 2 \\cdot b \\cdot t_f = 2 \\cdot ${mm(p.b)} \\cdot ${mm(p.tf)} = ${f(chosen.avOne * 100, 0)}\\,\\text{mm}^2 = ${cm2}`;
@@ -281,8 +292,8 @@ function shearStep(number, input, p, chosen, axis, count, ref, step, rdRef = nul
   const sketch = input.sketch || steelSectionSvg(p, axis === 'z' ? {} : { highlight: 'shear' });
   return step(number, 'Querkraft', '', withSketch(sketch, caption,
     area
-    + eq(`A_{v,erf} = \\frac{V_d \\cdot \\gamma_{M1} \\cdot \\sqrt{3}}{f_y} = \\frac{${f(actions.Vd, decimals)} \\cdot ${GAMMA_M1} \\cdot \\sqrt{3}}{${f(fy / 10, 1)}} = ${f(avErf, 2)}${unit('cm^2')}\\ ${av >= avErf - 1e-9 ? '\\le' : '>'}\\ ${avName} = ${f(av, 2)}${unit('cm^2')}`)
-    + resRef(`V_{Rd} = \\frac{${avName} \\cdot f_y}{\\sqrt{3} \\cdot \\gamma_{M1}} = \\frac{${f(av, 2)} \\cdot ${f(fy / 10, 1)}}{\\sqrt{3} \\cdot ${GAMMA_M1}} = ${uu(f(chosen.vRd, 1), 'kN')}`, rdRef)
+    + eq(`A_{v,erf} = \\dfrac{V_d \\cdot \\gamma_{M1} \\cdot \\sqrt{3}}{f_y} = \\dfrac{${f(actions.Vd, decimals)} \\cdot ${GAMMA_M1} \\cdot \\sqrt{3}}{${f(fy / 10, 1)}} = ${f(avErf, 2)}${unit('cm^2')}\\ ${av >= avErf - 1e-9 ? '\\le' : '>'}\\ ${avName} = ${f(av, 2)}${unit('cm^2')}`)
+    + resRef(`V_{Rd} = \\dfrac{${avName} \\cdot f_y}{\\sqrt{3} \\cdot \\gamma_{M1}} = \\dfrac{${f(av, 2)} \\cdot ${f(fy / 10, 1)}}{\\sqrt{3} \\cdot ${GAMMA_M1}} = ${uu(f(chosen.vRd, 1), 'kN')}`, rdRef)
     + note(`${how} Querdruck und Kippen werden hier nicht untersucht (Druckgurt gehalten angenommen).`)));
 }
 
@@ -319,16 +330,16 @@ export function timberBeamSteps(input, hooks) {
   body += note(`Bemessungswerte nach SIA 265: f<sub>d</sub> = f<sub>k</sub> / γ<sub>M</sub> mit den charakteristischen Werten nach EN 338 (Vollholz, γ<sub>M</sub> = 1.7) bzw. EN 14080 (Brettschichtholz, γ<sub>M</sub> = 1.5); f<sub>v,d</sub> und f<sub>c,90,d</sub> sind Festwerte SIA 265 wie im Skript${etaW < 1 ? '; bei Feuchte mit η<sub>w</sub> abgemindert' : ''}. Die Marke zeigt, wo man die Werte in den Holzbautabellen vergleichen kann.`);
   html += step(n++, 'Festigkeiten', escapeHtml(material.text), body);
   html += step(n++, 'Erforderliche Höhe', `b = ${f(b, 0)} mm angenommen`,
-    eq(`h_M = \\sqrt{\\frac{6 \\cdot M_d}{f_{m,d} \\cdot b}} = \\sqrt{\\frac{6 \\cdot ${f(actions.Md, decimals)} \\cdot 10^6}{${f(fmd, 2)} \\cdot ${f(b, 0)}}} = ${f(hM, 1)}${unit('mm')}`)
-    + eq(`h_V = \\frac{1.5 \\cdot V_d}{f_{v,d} \\cdot b} = \\frac{1.5 \\cdot ${f(actions.Vd, decimals)} \\cdot 10^3}{${f(fvd, 2)} \\cdot ${f(b, 0)}} = ${f(hV, 1)}${unit('mm')}`)
+    eq(`h_M = \\sqrt{\\dfrac{6 \\cdot M_d}{f_{m,d} \\cdot b}} = \\sqrt{\\dfrac{6 \\cdot ${f(actions.Md, decimals)} \\cdot 10^6}{${f(fmd, 2)} \\cdot ${f(b, 0)}}} = ${f(hM, 1)}${unit('mm')}`)
+    + eq(`h_V = \\dfrac{1.5 \\cdot V_d}{f_{v,d} \\cdot b} = \\dfrac{1.5 \\cdot ${f(actions.Vd, decimals)} \\cdot 10^3}{${f(fvd, 2)} \\cdot ${f(b, 0)}} = ${f(hV, 1)}${unit('mm')}`)
     + res(`\\text{gewählt${auto ? '' : ' (von Hand)'}: } b/h = ${uu(`${f(b, 0)}/${f(h, 0)}`, 'mm')}`)
     + note(heightNote));
   const W = `W_${axis}`;
   html += step(n++, 'Biegung', '', withSketch(timberSectionSvg({ shape: 'rect', b, h }), `b/h = ${f(b, 0)}/${f(h, 0)} mm · Biegung um ${axis}: die Höhe h zählt im Quadrat.`,
-    eq(`${W} = \\frac{b \\cdot h^2}{6} = \\frac{${f(b, 0)} \\cdot ${f(h, 0)}^2}{6} = ${f(r.W / 1e6, 3)} \\cdot 10^6${unit('mm^3')}`)
+    eq(`${W} = \\dfrac{b \\cdot h^2}{6} = \\dfrac{${f(b, 0)} \\cdot ${f(h, 0)}^2}{6} = ${f(r.W / 1e6, 3)} \\cdot 10^6${unit('mm^3')}`)
     + res(`M_{Rd} = ${W} \\cdot f_{m,d} = ${f(r.W / 1e6, 3)} \\cdot 10^6 \\cdot ${f(r.fmd, 2)}\\,\\text{Nmm} = ${uu(f(r.mRd, 1), 'kNm')}`)));
   html += step(n++, 'Schub', 'am Auflager',
-    res(`V_{Rd} = \\frac{b \\cdot h \\cdot f_{v,d}}{1.5} = \\frac{${f(b, 0)} \\cdot ${f(h, 0)} \\cdot ${f(fvd, 2)}}{1.5}\\,\\text{N} = ${uu(f(r.vRd, 1), 'kN')}`)
+    res(`V_{Rd} = \\dfrac{b \\cdot h \\cdot f_{v,d}}{1.5} = \\dfrac{${f(b, 0)} \\cdot ${f(h, 0)} \\cdot ${f(fvd, 2)}}{1.5}\\,\\text{N} = ${uu(f(r.vRd, 1), 'kN')}`)
     + note('Im Rechteck ist die Schubspannung τ<sub>d</sub> = 1.5 · V<sub>d</sub> / (b · h) in der Mitte am grössten; umgestellt nach V folgt V<sub>Rd</sub>.'));
   const bearingProofs = [];
   const bearings = bearing ? bearing.list : [];
@@ -337,18 +348,18 @@ export function timberBeamSteps(input, hooks) {
     const lAGiven = bearing.lAGiven;
     let body2 = givenSrc(`f<sub>c,90,d</sub> = ${f(fc90d, 2)} N/mm² (Festwert SIA 265, „generell“${etaW < 1 ? `, mit η<sub>w</sub> = ${etaW}` : ''})`, lookupRef(HBT_PLAIN));
     if (lAGiven) {
-      body2 += bearings.map((x) => res(`\\sigma_{c,90,d,${x.name}} = \\frac{${x.name}_d}{b \\cdot l_A} = \\frac{${f(x.Rd, decimals)} \\cdot 10^3}{${f(b, 0)} \\cdot ${f(input.lA, 0)}} = ${uu(f(x.sigma, 2), 'N/mm^2')}`)).join('');
+      body2 += bearings.map((x) => res(`\\sigma_{c,90,d,${x.name}} = \\dfrac{${x.name}_d}{b \\cdot l_A} = \\dfrac{${f(x.Rd, decimals)} \\cdot 10^3}{${f(b, 0)} \\cdot ${f(input.lA, 0)}} = ${uu(f(x.sigma, 2), 'N/mm^2')}`)).join('');
       body2 += note(`Erforderlich wären l<sub>A</sub> ≥ ${f(bearing.lAerfMax, 0)} mm.`);
       bearings.forEach((x) => bearingProofs.push(proofItem(`Querdruck ${x.name}`, `\\sigma_{c,90,d,${x.name}}`, 'f_{c,90,d}', x.sigma, fc90d, x.eta, 2)));
     } else {
-      body2 += bearings.map((x) => res(`l_{A,${x.name}} \\ge \\frac{${x.name}_d}{b \\cdot f_{c,90,d}} = \\frac{${f(x.Rd, decimals)} \\cdot 10^3}{${f(b, 0)} \\cdot ${f(fc90d, 2)}} = ${uu(f(x.lAerf, 0), 'mm')}`)).join('');
+      body2 += bearings.map((x) => res(`l_{A,${x.name}} \\ge \\dfrac{${x.name}_d}{b \\cdot f_{c,90,d}} = \\dfrac{${f(x.Rd, decimals)} \\cdot 10^3}{${f(b, 0)} \\cdot ${f(fc90d, 2)}} = ${uu(f(x.lAerf, 0), 'mm')}`)).join('');
       body2 += note('Aus σ<sub>c,90,d</sub> = A<sub>d</sub> / (b · l<sub>A</sub>) ≤ f<sub>c,90,d</sub>: So lang muss das Auflager mindestens sein. Mit einer eingegebenen Auflagerlänge wird stattdessen die Pressung nachgewiesen.');
     }
     if (input.bearingNote) body2 += note(input.bearingNote);
     html += step(n++, 'Querdruck am Auflager', lAGiven ? `l<sub>A</sub> = ${f(input.lA, 0)} mm` : 'nötige Auflagerlänge', body2);
   }
   if (limit && r.sls) {
-    const EItext = `E_{0,mean} \\cdot I_${axis} = ${f(material.E, 0)}\\,\\text{N/mm}^2 \\cdot \\frac{${f(b, 0)} \\cdot ${f(h, 0)}^3}{12} = ${f(EI, 0)}${unit('kNm^2')}`;
+    const EItext = `E_{0,mean} \\cdot I_${axis} = ${f(material.E, 0)}\\,\\text{N/mm}^2 \\cdot \\dfrac{${f(b, 0)} \\cdot ${f(h, 0)}^3}{12} = ${f(EI, 0)}${unit('kNm^2')}`;
     html += deflectionStep(n++, r.sls, EItext, limit, 'timber', actions.gamma, step);
   }
   if (qSpan > 0) html += spanStep(n++, qSpan, r.mRd, r.vRd, step);

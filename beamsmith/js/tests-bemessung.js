@@ -103,7 +103,8 @@ function dataTests() {
   const solid = timber.filter((p) => p.family === 'Vollholz Rechteck');
   const glulam = timber.filter((p) => p.family === 'Brettschichtholz Rechteck');
   checks.push({ ok: solid.length === 4 * 82 && glulam.length === 7 * 8 * 28 && solid.every((p) => p.h >= p.b), text: `Holzquerschnitte: ${solid.length} Vollholz (h ≥ b), ${glulam.length} Brettschichtholz` });
-  checks.push({ ok: lib().length === PROFILES.reduce((n, p) => n + (p.s ? p.s.length : 1), 0) + timber.length, text: `Bibliothek: ${lib().length} Profile (je Güte ein Eintrag, dazu Holz)` });
+  // je Güte ein Eintrag; Profile mit S235 zusätzlich in S275 (wie StatiCulator Web)
+  checks.push({ ok: lib().length === PROFILES.reduce((n, p) => n + (p.s ? p.s.length + (p.s.includes('S235') && !p.s.includes('S275') ? 1 : 0) : 1), 0) + timber.length && lib().some((p) => p.key === 'IPE 200|S275'), text: `Bibliothek: ${lib().length} Profile (je Güte ein Eintrag, I/H auch in S275, dazu Holz)` });
   return { title: 'Profiltabellen', source: 'tools/profiles-to-web.mjs: Auswahl aus data/profiles.db, Werte aus shared/steel-sections.js bzw. den Herstellerkatalogen', checks };
 }
 
@@ -521,7 +522,7 @@ function filterTests() {
   checks.push({ ok: ctxAll.mayIncludeTimber && !ctxAll.onlyTimber && !ctxSteel.mayIncludeTimber && ctxWood.onlyTimber, text: 'Holz in der Liste: bei „Alle“ möglich, mit Stahlgüte nie, Kategorie Holz nur Holz' });
   const bo = beamFilterOptions(lib(), { preset: 'beam', category: '', family: 'IPE' });
   const co = columnFilterOptions(lib(), { category: 'Holz', family: '' });
-  checks.push({ ok: bo.categories.join(',') === 'Holz,I/H-Profil,U-Profil' && bo.grades.join(',') === 'S235,S355,S460' && co.grades.includes('GL24h') && !co.grades.includes('S235'), text: `Auswahllisten: Kategorien ${bo.categories.join(', ')}; Klassen Holz ohne Stahlgüten` });
+  checks.push({ ok: bo.categories.join(',') === 'Holz,I/H-Profil,U-Profil' && bo.grades.join(',') === 'S235,S275,S355,S460' && co.grades.includes('GL24h') && !co.grades.includes('S235'), text: `Auswahllisten: Kategorien ${bo.categories.join(', ')}; Klassen Holz ohne Stahlgüten` });
   const g = (name, grade, filter) => beamGrade(find(name, grade), filter);
   checks.push({ ok: g('HEB 200', 'S460', 'S235').grade === 'S460' && g('RRW 100x10', '', '').gradeText === 'S355*' && g('RRW 100x10', '', 'S235').grade === 'S235' && g('120 x 240', 'C24', '').gradeText === 'C24', text: 'Güte im Trägernachweis: die des Profils, ohne eigene die gewählte, bei „Alle“ S355 (Anzeige S355*); Holz mit seiner Klasse' });
   return { title: 'Filter und Auswahllisten', source: 'SteelProfileLibrary.LoadProfiles, ProfileLibraryWindow, ColumnFinderWindow', checks };
@@ -698,11 +699,16 @@ function solutionFormTests() {
     edit(d);
     const out = renderDesignHtml(d, own ? lastOf(own) : last, { tables, model: own || model });
     const outline = stepOutline(out.steps);
-    const good = /class="d-head good"/.test(out.top) ? true : /class="d-head bad"/.test(out.top) ? false : null;
+    // orange („⚠ Tragsicherheit erfüllt, Durchbiegung …“): nur die Durchbiegung ist nicht erfüllt
+    const warn = /class="d-head warn"/.test(out.top);
+    const good = /class="d-head good"/.test(out.top) ? true : /class="d-head bad"/.test(out.top) || warn ? false : null;
     const errors = outlineErrors(outline, good);
     if (outline.steps.length !== count) errors.push(`${outline.steps.length} statt ${count} Schritte`);
     if (good === null) errors.push('Ergebniskopf weder erfüllt noch nicht erfüllt');
-    if (good !== null && !out.top.includes(good ? '✓ Nachweis erfüllt' : '✕ Nachweis nicht erfüllt')) errors.push('Ergebniskopf ohne „✓ Nachweis erfüllt“ bzw. „✕ Nachweis nicht erfüllt“');
+    if (good !== null && !warn && !out.top.includes(good ? '✓ Nachweis erfüllt' : '✕ Nachweis nicht erfüllt')) errors.push('Ergebniskopf ohne „✓ Nachweis erfüllt“ bzw. „✕ Nachweis nicht erfüllt“');
+    if (warn && !out.top.includes('⚠ Tragsicherheit erfüllt, Durchbiegung')) errors.push('oranger Kopf ohne „Tragsicherheit erfüllt“');
+    if (warn && outline.proofs.some((p) => p.rel === '>' && !/Durchbiegung/.test(p.label))) errors.push('oranger Kopf, obwohl nicht nur die Durchbiegung fehlt');
+    if (warn && !out.top.includes('data-sls-choose')) errors.push('oranger Kopf ohne Knopf „mit Durchbiegung wählen“');
     checks.push({ ok: !errors.length, text: `${title}: ${outline.steps.map((s) => `${s.number}. ${s.title}`).join(', ')} – ${outline.proofs.map((p) => `${p.value} ${p.rel} 1.0`).join('; ')}${errors.length ? ` (${errors.join('; ')})` : ''}` });
   }
   // Spundwand: Einheiten je Meter Wand, Hinweis zum Wandstreifen, Umriss als Skizze; Rundrohr als Ring

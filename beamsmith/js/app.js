@@ -11,7 +11,7 @@ import { EXAMPLES, exampleById, emptyModel } from './examples.js';
 import { parseNumber, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
 import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, designBeamLine } from './design-ui.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
-import { initZoom, initModeSwitch } from '../shared/ui-prefs.js';
+import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
 import { exportImage } from '../shared/export-image.js';
 import { flash, flashFigure, changedItems } from '../shared/flash.js';
@@ -2496,6 +2496,9 @@ function drawLever(info) {
     let ly = Math.max(py + 26, (lowP ?? py) + 14, (lowF ?? fy) + 14);
     if (Number.isFinite(dims.dimY)) ly = Math.min(ly, dims.dimY - 34);
     parts.push(line(fx, Math.min(fy, ly), fx, Math.max(fy, ly) + DIM_STYLE.extOver, 'lv-action'));
+    // Pfeil und Wirkungslinie der gewählten Last freihalten: die Plakette mit dem Moment kommt daneben, nicht darauf
+    const top = Math.min(fy, ly) - 62;
+    placed.push({ x: fx - 7, y: top, width: 14, height: Math.max(fy, ly) - top + 4 });
     if (Math.abs(fx - px) > 2) {
       // Hilfslinie am Drehpunkt erst unter Lager und Reaktion, damit sie das Lagersymbol nicht kreuzt
       const helpFrom = Math.min(ly - 8, (lowP ?? py) + 4);
@@ -3379,6 +3382,7 @@ function init() {
   state.view.explain = solMode === 'explain';
   // Schriftgrösse (A− 100 % A+): Skizze und Diagramme neu zeichnen, weil sich die Breite ändert
   initZoom($('zoomControl'), () => scheduleUpdate());
+  initJumpBar();
   // Menü „Ansicht“: ragt es rechts hinaus (mittlere Fensterbreite, Schrift-Zoom), nach links aufklappen
   document.querySelectorAll('.view-menu').forEach((menu) => menu.addEventListener('toggle', () => {
     const panel = menu.querySelector('.view-menu-panel');

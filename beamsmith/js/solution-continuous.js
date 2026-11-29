@@ -183,11 +183,11 @@ export function continuousBlocks(result, decimals, explain) {
           const l = len(span.l);
           const LText = n(item.L, decimals);
           const calc = (Number(F) * Number(a) * Number(b) * (Number(l) + Number(b))) / Number(l);
-          body += `<div class="sol-eq">${tex(`${texName(item.label)}:\\ \\mathcal{L} = \\frac{F\\,a\\,b\\,(l + b)}{l} = \\frac{${F} \\cdot ${a} \\cdot ${b} \\cdot (${l} + ${b})}{${l}} ${relation(calc, LText)} ${LText},\\quad \\mathcal{R} = \\frac{F\\,a\\,b\\,(l + a)}{l} = ${n(item.R, decimals)}`)}</div>`;
+          body += `<div class="sol-eq">${tex(`${texName(item.label)}:\\ \\mathcal{L} = \\dfrac{F\\,a\\,b\\,(l + b)}{l} = \\dfrac{${F} \\cdot ${a} \\cdot ${b} \\cdot (${l} + ${b})}{${l}} ${relation(calc, LText)} ${LText},\\quad \\mathcal{R} = \\dfrac{F\\,a\\,b\\,(l + a)}{l} = ${n(item.R, decimals)}`)}</div>`;
         } else if (item.full && item.uniform) {
           const LText = n(item.L, decimals);
           const calc = (Number(len(item.q)) * Number(len(span.l)) ** 3) / 4;
-          body += `<div class="sol-eq">${tex(`${texName(item.label)}:\\ \\mathcal{L} = \\mathcal{R} = \\frac{q\\,l^3}{4} = \\frac{${len(item.q)} \\cdot ${len(span.l)}^3}{4} ${relation(calc, LText)} ${LText}`)}</div>`;
+          body += `<div class="sol-eq">${tex(`${texName(item.label)}:\\ \\mathcal{L} = \\mathcal{R} = \\dfrac{q\\,l^3}{4} = \\dfrac{${len(item.q)} \\cdot ${len(span.l)}^3}{4} ${relation(calc, LText)} ${LText}`)}</div>`;
         } else {
           const what = item.uniform ? `q = ${len(item.q1)}` : `q = ${len(item.q1)} \\ldots ${len(item.q2)}`;
           body += `<div class="sol-eq">${tex(`${texName(item.label)}\\ (${what}\\,\\text{kN/m},\\ x = ${len(item.c)} \\ldots ${len(item.d)}\\,\\text{m}):\\ \\mathcal{L} = ${n(item.L, decimals)},\\quad \\mathcal{R} = ${n(item.R, decimals)}`)}</div>`;
@@ -300,8 +300,8 @@ export function continuousBlocks(result, decimals, explain) {
       const VrText = n(span.Vr, decimals);
       body += `<h4 class="sol-sub">Feld ${span.number} (${escapeHtml(span.left)}–${escapeHtml(span.right)})</h4>`;
       body += `<div class="sol-eq">${tex(`A_0 = ${A0},\\ B_0 = ${B0}\\,\\text{kN}\\quad\\text{(einfacher Balken)}`)}</div>`;
-      body += `<div class="sol-eq">${tex(`V_{${span.number},${span.left}} = A_0 + \\frac{${texName(`M_${span.right}`)} - ${texName(`M_${span.left}`)}}{${lSym(span)}} = ${A0} + \\frac{${mr} - ${ml}}{${l}} ${relation(Number(A0) + shift, VlText)} ${VlText}${unit('kN')}`)}</div>`;
-      body += `<div class="sol-eq">${tex(`V_{${span.number},${span.right}} = B_0 - \\frac{${texName(`M_${span.right}`)} - ${texName(`M_${span.left}`)}}{${lSym(span)}} = ${B0} - \\frac{${mr} - ${ml}}{${l}} ${relation(Number(B0) - shift, VrText)} ${VrText}${unit('kN')}`)}</div>`;
+      body += `<div class="sol-eq">${tex(`V_{${span.number},${span.left}} = A_0 + \\dfrac{${texName(`M_${span.right}`)} - ${texName(`M_${span.left}`)}}{${lSym(span)}} = ${A0} + \\dfrac{${mr} - ${ml}}{${l}} ${relation(Number(A0) + shift, VlText)} ${VlText}${unit('kN')}`)}</div>`;
+      body += `<div class="sol-eq">${tex(`V_{${span.number},${span.right}} = B_0 - \\dfrac{${texName(`M_${span.right}`)} - ${texName(`M_${span.left}`)}}{${lSym(span)}} = ${B0} - \\dfrac{${mr} - ${ml}}{${l}} ${relation(Number(B0) - shift, VrText)} ${VrText}${unit('kN')}`)}</div>`;
     }
     body += '<h4 class="sol-sub">Lagerkräfte</h4>';
     for (const sp of supports) {

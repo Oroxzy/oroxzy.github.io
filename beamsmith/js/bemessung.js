@@ -13,7 +13,7 @@
 import { steelBeam, timberBeam, timberBearings, serviceabilityChecks, TIMBER_BEAM } from '../shared/beam-check.js';
 import {
   steelColumn as sharedSteelColumn, timberColumn as sharedTimberColumn, columnCurve, TIMBER_COLUMN,
-  steelTension as sharedSteelTension, timberTension as sharedTimberTension,
+  steelTension as sharedSteelTension, timberTension as sharedTimberTension, slenderLast,
 } from '../shared/column-check.js';
 import { profileGeometry } from '../shared/steel-sections.js';
 import { ALPHA } from '../shared/steel-buckling.js';
@@ -107,7 +107,11 @@ export function buildLibrary(PROFILES, SOURCES = []) {
       E: 0, fmk: 0, doc: source.doc || '', table: source.table || '', pages: raw.p || '',
       massBasis: raw.mb || '', outline: raw.gp ? { path: raw.gp, viewBox: raw.gv } : null,
     };
-    for (const grade of raw.s && raw.s.length ? raw.s : ['']) list.push({ ...base, grade });
+    // Profile mit eigener Güte (IPE, HEA, HEB, HEM: S235, S355, S460 aus dem Profil-Cache) auch in S275 wie in
+    // StatiCulator Web; gerechnet wird ohnehin mit f_y der Güte, eine C4/C5-Seite gibt es für S275 nicht
+    const grades = raw.s && raw.s.length ? [...raw.s] : [''];
+    if (grades.includes('S235') && !grades.includes('S275')) grades.splice(grades.indexOf('S235') + 1, 0, 'S275');
+    for (const grade of grades) list.push({ ...base, grade });
   }
   list.push(...timberProfiles());
   list.forEach((p, index) => {
@@ -244,7 +248,7 @@ export function beamFilterOptions(library, { preset, category, family, material 
   const categories = unique(allowed.map((p) => p.category)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   const families = unique(allowed.filter((p) => !category || p.category === category).map((p) => p.family));
   const grades = unique(allowed.filter((p) => (!category || p.category === category) && (!family || p.family === family) && p.grade).map((p) => p.grade));
-  if (!beamFilterContext({ preset, category, family, grade: '', material }).onlyTimber) for (const g of ['S235', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
+  if (!beamFilterContext({ preset, category, family, grade: '', material }).onlyTimber) for (const g of ['S235', 'S275', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
   return { categories, families, grades };
 }
 
@@ -254,7 +258,7 @@ export function columnFilterOptions(library, { category, family, material = '' }
   const categories = unique(allowed.map((p) => p.category)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   const families = unique(allowed.filter((p) => !category || p.category === category).map((p) => p.family)).sort();
   const grades = unique(allowed.filter((p) => (!category || p.category === category) && (!family || p.family === family) && p.grade).map((p) => p.grade)).sort();
-  if (String(category).trim().toLowerCase() !== 'holz' && material !== 'timber') for (const g of ['S235', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
+  if (String(category).trim().toLowerCase() !== 'holz' && material !== 'timber') for (const g of ['S235', 'S275', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
   return { categories, families, grades };
 }
 
@@ -667,8 +671,10 @@ export function columnCandidates({ library, filter, NEd, lcrMM, exposureFactor =
     }
     (result.ok ? fitting : failing).push(result);
   }
+  // passende nach Gewicht, aber zu schlanke (λ_K > 200, Holz λ > 150) erst danach: gewählt wird das leichteste, das
+  // auch die Schlankheitsgrenze einhält (gleich wie StatiCulator Web, shared/column-check.js)
   const rows = [
-    ...stableSort(fitting, compareForFitting),
+    ...slenderLast(stableSort(fitting, compareForFitting)),
     ...(onlyFit ? [] : stableSort(failing, (a, b) => a.eta - b.eta || effectiveArea(a.profile) - effectiveArea(b.profile))),
   ];
   return { rows, lightest: fitting.length ? rows[0] : null, unsupported, scanned };

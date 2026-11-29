@@ -787,7 +787,7 @@ table.grid tr[data-index] td button { cursor: pointer; }
 .sec-dim { stroke: #64748b; stroke-width: 0.9; }
 .sec-text { fill: #475569; font-size: 11px; }
 .sec-text.dim-text { fill: #334155; font-size: 12px; font-variant-numeric: tabular-nums; }
-.sec-small { font-size: 10px; }
+.sec-small { font-size: 11px; }
 .sec-axis { stroke: #94a3b8; stroke-width: 1; stroke-dasharray: 7 3 1.5 3; }
 .sec-axis-label { fill: #64748b; font-size: 12px; font-style: italic; }
 .sec-buckle { stroke: #dc2626; stroke-width: 2; }
@@ -871,6 +871,8 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 /* Handy: Eingabetabellen passen in die Breite (Richtungsfeld nicht zusammendrücken, kleinere Lösch-Knöpfe) */
 @container app (max-width: 480px) {
   table.grid td { padding: 3px 1px; }
+  /* Name (A, F1): Abstand zum blauen Balken der gewählten Zeile */
+  table.grid td.label { padding-left: 6px; }
   table.grid td.dir { width: 46px; min-width: 46px; }
   table.grid td.dir select { min-width: 44px; }
   table.grid td.tools { width: 32px; }
@@ -1202,3 +1204,25 @@ html[data-sol-mode="exam"] .sol-note.sol-given { color: var(--text); }
   .sol-src { border-color: #9aa5b1; background: none; color: #334155; }
   .sol-proof { font-size: 12.5px; }
 }
+
+/* Handy und Tablet (Prüfrunde C14, C17, C18): Tippflächen um 40 px, Lagerkarten nebeneinander, Untertitel lesbar */
+@media screen and (max-width: 980px) {
+  :is(.figure-tools, .diagram-tools, .d-cand-tools, .view-menu-panel) label.check { display: inline-flex; align-items: center; min-height: 40px; }
+  /* Links und aufklappbare Zeilen: grössere Fläche zum Tippen, ohne die Zeile höher zu machen */
+  .brand .home-link, .drag-help > summary, .sol-details > summary { display: inline-block; padding-block: 11px; margin-block: -11px; }
+}
+@media screen and (max-width: 480px) {
+  .sol-summary .chip { min-width: 0; flex: 1 1 140px; }
+  /* Die Flächen werden am Handy verkleinert gezeigt: Untertitel („+ unten, − oben“) grösser setzen (diagrams.js) */
+  svg.diagram .dg-sub { font-size: 14px; }
+}
+
+/* Handy und Tablet (Prüfrunde C10): Sprungleiste zu den Abschnitten, klebt oben; die leere Titelkarte fällt weg */
+.jump-bar { display: none; }
+@container app (max-width: 980px) {
+  .jump-bar { display: flex; gap: 4px; position: sticky; top: 0; z-index: 6; overflow-x: auto; padding: 6px 12px; background: var(--card); border-bottom: 1px solid var(--line); box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06); scrollbar-width: none; }
+  .jump-bar button { flex: 0 0 auto; min-height: 36px; padding: 4px 9px; font-size: 13px; }
+  .inputs, .results > .card { scroll-margin-top: 58px; }
+  .result-head:has(#summary:empty):has(#messages:empty) { display: none; }
+}
+@media print { .jump-bar { display: none !important; } }

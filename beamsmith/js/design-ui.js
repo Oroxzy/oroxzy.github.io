@@ -28,7 +28,7 @@ import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
 // Trägernachweis gemeinsam mit StatiCulator Web
 import { TIMBER_BEAM, TIMBER_EXPOSURE, DEFLECTION_LIMITS, timberHeights, governingDeflection } from '../shared/beam-check.js';
 import {
-  failText, governingText, deflectionText, deflectionCell, actionsStep, steelBeamSteps, timberBeamSteps,
+  failText, deflectionOnlyText, deflectionChoice, governingText, deflectionText, deflectionCell, actionsStep, steelBeamSteps, timberBeamSteps,
 } from '../shared/beam-steps.js';
 // Stützennachweis gemeinsam mit StatiCulator Web
 import { columnLengths, steelGeometry } from '../shared/column-check.js';
@@ -805,14 +805,21 @@ function beamResult(d, last) {
     sketch = timberSectionSvg({ shape: 'rect', b: bw, h: hw }, { title: `${p.name} ${p.grade}` });
     caption = `b/h = ${fixed(bw, 0)}/${fixed(hw, 0)} mm`;
   }
+  // Nur die Durchbiegung fehlt: Tragsicherheit erfüllt – orange statt rot, mit Knopf „mit Durchbiegung wählen“
+  // (gleich wie StatiCulator Web, shared/beam-steps.js)
+  const strength = r.parts.filter(([name]) => name !== 'Durchbiegung');
+  const slsOnly = !r.all && fails.length === 1 && !!sls && !sls.good;
+  const other = slsOnly ? better() : null;
   const top = designHead({
     title,
-    eta: r.etaAll,
-    state: r.all ? 'good' : 'bad',
-    govern: governingText(r.parts),
+    eta: slsOnly ? Math.max(...strength.map(([, eta]) => eta)) : r.etaAll,
+    state: r.all ? 'good' : slsOnly ? 'warn' : 'bad',
+    warn: slsOnly ? deflectionOnlyText(sls) : '',
+    govern: governingText(slsOnly ? strength : r.parts),
     detail: `${detail}${r.gk > 0 ? ` · g<sub>k</sub> = ${fixed(r.gk, 3)} ${isPerMetreWall(p) ? 'kN/m²' : 'kN/m'}` : ''}`
       + ` <button type="button" class="small" data-apply title="E, I und A dieses Profils${b.selfWeight ? ' und sein Eigengewicht' : ''} in die Karte „Träger“ übernehmen (wie in der Desktop-App)">Profil übernehmen</button>`
-      + `${lines}${cautions.length ? `<br><span class="d-caution">${cautions.join(' · ')}</span>` : ''}${failText(fails)}`,
+      + `${lines}${cautions.length ? `<br><span class="d-caution">${cautions.join(' · ')}</span>` : ''}`
+      + (slsOnly ? deflectionChoice(other && other !== r ? `${other.label}${other.profile.timber ? ` ${other.profile.grade}` : ''}` : '') : failText(fails)),
   });
   return { top: resultTop(top, table, sketch, caption), steps, part: `Träger in ${steel ? 'Stahl' : 'Holz'}` };
 }
@@ -1261,6 +1268,15 @@ export function initDesign(context) {
     }
     if (event.target.closest('[data-apply]')) {
       applyChosenProfile();
+      return;
+    }
+    // „mit Durchbiegung wählen“: auch nach Durchbiegung wählen, das Profil wieder automatisch (wie StatiCulator Web)
+    if (event.target.closest('[data-sls-choose]')) {
+      const d = ctx.getDesign();
+      d.beam.sls = true;
+      d.beam.profile = '';
+      renderDesignForm();
+      changed();
       return;
     }
     const tab = event.target.closest('[data-tab]');
