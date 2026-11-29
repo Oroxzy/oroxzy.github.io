@@ -202,7 +202,10 @@ function sameColumnTests() {
     const d = defaultDesign();
     const x = c.design;
     d.tab = 'column';
-    Object.assign(d.column, { source: 'direct', N: x.N, L: x.L, euler: x.euler, gamma: 1 });
+    Object.assign(d.column, {
+      source: 'direct', N: x.N, gamma: x.gamma ?? 1, L: x.L, euler: x.euler, beta: x.beta ?? null,
+      zOwn: !!x.zOwn, Lz: x.Lz ?? null, eulerZ: x.eulerZ ?? 2, betaZ: x.betaZ ?? null,
+    });
     if (x.material === 'steel') Object.assign(d.column, { material: 'steel', family: x.family, grade: x.grade, profile: x.profile });
     else Object.assign(d.column, { material: 'timber', timber: x.timber, shape: 'rect', b: x.b, h: x.h, exposure: x.exposure, kcTable: x.table });
     return renderDesignHtml(d, { result, forces: result.ok ? internalForces(result) : null }, { tables, explain: !!opts.explain }).steps;
