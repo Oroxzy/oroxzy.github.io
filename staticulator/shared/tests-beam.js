@@ -50,6 +50,16 @@ export const BEAM_OUTLINE_CASES = [
     blocks: ["res res note", "given res note", "given+src eq res sketch", "eq+src eq res note sketch", "eq res note", "eq eq res note", "proof proof proof"],
   },
   {
+    // Schnittgrössen von Hand: ohne System keine Durchbiegung (und beim Holz kein Querdruck)
+    id: 'steel-manual', title: 'Stahl IPE 300 S235, Schnittgrössen von Hand M_d = 80 kNm, V_d = 40 kN',
+    system: { length: 6, supports: [['fest', 0], ['rolle', 6]], loads: [{ q: 10, x1: 0, x2: 6 }] },
+    design: { material: 'steel', family: 'IPE', profile: 'IPE 300', grade: 'S235', plastic: true, gamma: 1, limit: 400, source: 'manual', M: 80, V: 40 },
+    steps: ['Bemessungsschnittgrössen', 'Erforderliches Widerstandsmoment', 'Gewählt: IPE 300', 'Querkraft', 'Nachweis'],
+    // 80 / 140.6 = 0.57; 40 / 332 = 0.12
+    proofs: [['Biegung', '0.57'], ['Querkraft', '0.12']],
+    blocks: null,
+  },
+  {
     id: 'steel-class3', title: 'Stahl HEA 260 S355, plastisch gewählt: Querschnittsklasse 3 → elastisch',
     system: { length: 6, supports: [['fest', 0], ['rolle', 6]], loads: [{ q: 10, x1: 0, x2: 6 }] },
     design: { material: 'steel', family: 'HEA', profile: 'HEA 260', grade: 'S355', plastic: true, gamma: 1, limit: 400 },
@@ -147,9 +157,10 @@ export function explainTexts(html) {
 }
 
 // Erklärmodus gleich in beiden Apps: jeder Schritt mit „Warum?“-Box, Fingerabdruck von Boxen und Begriffen
-// (want: Sollwert oder null). Liefert die Fehler und den Fingerabdruck.
-export function explainErrors(html, want) {
-  const steps = explainTexts(html);
+// (want: Sollwert oder null; from: erst ab diesem Schritt, z. B. 1 beim Zugstab, dessen erster Schritt der App gehört).
+// Liefert die Fehler und den Fingerabdruck.
+export function explainErrors(html, want, from = 0) {
+  const steps = explainTexts(html).slice(from);
   const errors = [];
   const missing = steps.filter((s) => !s.why).map((s) => s.title);
   if (missing.length) errors.push(`ohne „Warum?“-Box: ${missing.join(', ')}`);
@@ -160,7 +171,7 @@ export function explainErrors(html, want) {
 
 // Sollwerte des Fingerabdrucks im Erklärmodus je Fall; null = nicht prüfen
 export const BEAM_EXPLAIN_HASH = {
-  steel: '9e7cdd0a', 'steel-cantilever': '47f5aea0', 'steel-elastic': '8c6ce428', 'steel-span': '727698e4', 'steel-class3': '776e68b3', timber: '9574f437', 'timber-bearing': '9574f437',
+  steel: '9e7cdd0a', 'steel-cantilever': '47f5aea0', 'steel-elastic': '8c6ce428', 'steel-span': '727698e4', 'steel-manual': '02f32686', 'steel-class3': '776e68b3', timber: '9574f437', 'timber-bearing': '9574f437',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)

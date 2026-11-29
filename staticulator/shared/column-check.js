@@ -178,6 +178,23 @@ export function timberColumnAxis(material, section, Lk, axis, etaW = 1, table = 
   return { axis, Lk, A: section.A, i, lambda, lambdaRel, used, betaC, k, kc, fc0d, nRd };
 }
 
+// ---------- Zugstab (gleich in beiden Apps) ----------
+// Ein gezogener Stab knickt nicht: nur der Querschnitt, im Bruttoquerschnitt (Anschluss mit Nettoquerschnitt separat).
+
+// Stahl, SIA 263: N_t,Rd = A · f_y / γ_M1. profile in cm (A cm²), fy N/mm², Nd kN; A_erf in cm²
+export function steelTension({ profile, fy, grade = '', Nd }) {
+  const nRd = (profile.A * (fy / 10)) / GAMMA_M1;
+  return { profile, grade, fy, nRd, aErf: (Nd * GAMMA_M1) / (fy / 10), Nd, eta: Nd / nRd, ok: Nd <= nRd + 1e-9 };
+}
+
+// Holz, SIA 265: N_t,Rd = f_t,0,d · η_w · A (A in mm², kN); material { ft0d, … } wie TIMBER_COLUMN; A_erf in mm²
+export function timberTension({ material, shape = 'rect', b, h, d, Nd, etaW = 1 }) {
+  const section = timberSection(shape, b, h, d);
+  const ft0d = material.ft0d * etaW;
+  const nRd = (ft0d * section.A) / 1000;
+  return { material, section, b, h, d, ft0d, nRd, aErf: (Nd * 1000) / ft0d, Nd, eta: Nd / nRd, ok: Nd <= nRd + 1e-9 };
+}
+
 // Holzstütze: beide Achsen, massgebend der kleinere Widerstand (bei Gleichstand y)
 export function timberColumn({ material, shape = 'rect', b, h, d, LkY, LkZ, Nd, etaW = 1, table = false }) {
   const section = timberSection(shape, b, h, d);

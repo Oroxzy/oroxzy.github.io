@@ -12,6 +12,7 @@ import {
   steelGeometry as sharedGeometry, columnCurve, curveReason as sharedCurveReason, steelChi as sharedChi, steelEffective as sharedEffective,
   steelColumnAxis, steelColumn as sharedSteelColumn, kcTableRow as sharedKcTableRow, kcValue, timberSection as sharedTimberSection,
   timberColumnAxis, timberColumn as sharedTimberColumn, CURVE_ALPHA as SHARED_ALPHA, EULER_TEXT,
+  steelTension as sharedSteelTension, timberTension as sharedTimberTension,
 } from '../shared/column-check.js';
 import { timberAppValues } from '../shared/timber-values.js';
 
@@ -99,21 +100,13 @@ export const timberSection = sharedTimberSection;
 export const timberAxis = (material, section, Lk, axis, etaW, table = false) => timberColumnAxis(material, section, Lk, axis, etaW, table);
 
 // ---------- Zugstab (Hänger) ----------
-// Stahl, SIA 263: Fliessen im Bruttoquerschnitt N_t,Rd = A · f_y / γ_M1 (A in cm², f_y in kN/cm²).
-// Ein gezogener Stab knickt nicht; die Länge spielt keine Rolle.
+// Rechnung gemeinsam mit BeamSmith Web (shared/column-check.js): N_t,Rd = A · f_y / γ_M1 (Stahl) bzw.
+// f_t,0,d · η_w · A (Holz), im Bruttoquerschnitt. Ein gezogener Stab knickt nicht; die Länge spielt keine Rolle.
 export function steelTension({ profile, grade, Nd }) {
-  const fy = STEEL_GRADES[grade];
-  const nRd = (profile.A * (fy / 10)) / GAMMA_M1;
-  return { profile, fy, nRd, aErf: (Nd * GAMMA_M1) / (fy / 10), Nd, eta: Nd / nRd, ok: Nd <= nRd + 1e-9 };
+  return sharedSteelTension({ profile, grade, fy: STEEL_GRADES[grade], Nd });
 }
 
-// Holz, SIA 265: N_t,Rd = f_t,0,d · η_w · A (A in mm²), Bruttoquerschnitt
-export function timberTension({ material, shape = 'rect', b, h, d, Nd, etaW = 1 }) {
-  const section = timberSection(shape, b, h, d);
-  const ft0d = material.ft0d * etaW;
-  const nRd = (ft0d * section.A) / 1000;
-  return { material, section, ft0d, nRd, aErf: (Nd * 1000) / ft0d, Nd, eta: Nd / nRd, ok: Nd <= nRd + 1e-9 };
-}
+export const timberTension = sharedTimberTension;
 
 // Holzstütze: beide Achsen, massgebend der kleinere Widerstand (shared/column-check.js)
 export const timberColumn = sharedTimberColumn;

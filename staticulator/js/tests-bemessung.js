@@ -10,7 +10,7 @@ import { termsBox } from '../shared/design-terms.js';
 import { renderDesignHtml, defaultDesign } from './design-ui.js';
 import { stepOutline, outlineErrors } from '../shared/steps.js';
 import { beamOutlineChecks, timberBeamTableChecks } from '../shared/tests-beam.js';
-import { columnOutlineChecks } from '../shared/tests-column.js';
+import { columnOutlineChecks, tensionOutlineChecks } from '../shared/tests-column.js';
 import { EXAMPLES } from './examples.js';
 
 const profile = (name) => PROFILES.find((p) => p.n === name);
@@ -168,7 +168,7 @@ function tensionTests() {
 }
 
 export function runDesignTests() {
-  return [deflectionTests(), columnTests(), beamDesignTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests()];
+  return [deflectionTests(), columnTests(), beamDesignTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests()];
 }
 
 // Trägernachweis: dieselben Schritte und Nachweiszeilen wie BeamSmith Web für dieselben Fälle (Erwartung in
@@ -185,7 +185,7 @@ function sameOutlineTests() {
     const result = solve(model);
     const d = defaultDesign();
     const x = c.design;
-    Object.assign(d.beam, { gamma: x.gamma, limit: x.limit, qSpan: x.qSpan ?? null });
+    Object.assign(d.beam, { gamma: x.gamma, limit: x.limit, qSpan: x.qSpan ?? null, source: x.source || 'system', M: x.M ?? null, V: x.V ?? null });
     if (x.material === 'steel') Object.assign(d.beam, { material: 'steel', family: x.family, grade: x.grade, plastic: x.plastic, profile: x.profile });
     else Object.assign(d.beam, { material: 'timber', timber: x.timber, b: x.b, h: x.h, exposure: x.exposure, lA: x.lA });
     return renderDesignHtml(d, { result, forces: result.ok ? internalForces(result) : null }, { tables, explain: !!opts.explain }).steps;
@@ -195,6 +195,31 @@ function sameOutlineTests() {
 
 // Stütze: dieselben Schritte, Bausteine und Formeln wie BeamSmith Web für dieselben Fälle (Erwartung in
 // shared/tests-column.js, gleich in beiden Apps): N_d und L von Hand, Profil bzw. Holzquerschnitt von Hand gewählt
+// Zugstab: gleicher Lösungsweg wie BeamSmith Web ab Schritt 2 (shared/tests-column.js). StatiCulator: das gezogene
+// Lager 3 m unter der Achse (Zugstab aus der Skizze); das Profil von Hand gewählt
+function sameTensionTests() {
+  const tables = { profiles: PROFILES };
+  const render = (c, opts = {}) => {
+    const model = {
+      axis: [{ x: 0, z: 0 }, { x: c.system.length, z: 0 }],
+      supports: c.system.supports.map(([type, x], i) => ({ name: 'ABCDEF'[i], type, x, z: 'ABCDEF'[i] === c.support ? -3 : null })),
+      loads: c.system.loads.map((l) => (Number.isFinite(l.F)
+        ? { kind: 'F', dir: 'down', value: l.F, x: l.x, z: null, name: '' }
+        : { kind: 'q', dir: 'down', value: l.q, x1: l.x1, x2: l.x2, name: '' })),
+      pivot: 'B',
+    };
+    const result = solve(model);
+    const d = defaultDesign();
+    const x = c.design;
+    d.tab = 'column';
+    Object.assign(d.column, { source: 'system', support: c.support, gamma: c.gamma });
+    if (x.material === 'steel') Object.assign(d.column, { material: 'steel', family: x.family, grade: x.grade, profile: x.profile });
+    else Object.assign(d.column, { material: 'timber', timber: x.timber, shape: 'rect', b: x.b, h: x.h, exposure: x.exposure });
+    return renderDesignHtml(d, { result, forces: result.ok ? internalForces(result) : null }, { tables, explain: !!opts.explain }).steps;
+  };
+  return { title: 'Zugstab: gleicher Lösungsweg wie BeamSmith Web', source: 'shared/tests-column.js (Schritte ab dem zweiten gleich in beiden Apps)', checks: tensionOutlineChecks(render) };
+}
+
 function sameColumnTests() {
   const tables = { profiles: PROFILES };
   const render = (c, opts = {}) => {

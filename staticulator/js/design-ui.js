@@ -22,12 +22,14 @@ import {
 } from '../shared/beam-steps.js';
 // Stützennachweis (Rechnung und Lösungsweg) gemeinsam mit BeamSmith Web
 import { columnLengths as sharedLengths } from '../shared/column-check.js';
-import { manualLoadStep, lengthStep, steelColumnSteps, timberColumnSteps, axialProofItems } from '../shared/column-steps.js';
+import {
+  manualLoadStep, lengthStep, steelColumnSteps, timberColumnSteps, axialProofItems, steelTensionSteps, timberTensionSteps,
+} from '../shared/column-steps.js';
 import { renderDeflection } from '../shared/diagrams.js';
 import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
 import { termsBox } from '../shared/design-terms.js';
 // Erklärmodus: „Warum?“-Boxen gemeinsam mit BeamSmith Web
-import { beamWhy, columnWhy } from '../shared/explain.js';
+import { beamWhy, columnWhy, tensionWhy } from '../shared/explain.js';
 import { enhanceSteps } from '../shared/step-list.js';
 import { flash } from '../shared/flash.js';
 import { fixed, escapeHtml, parseNumber, plain } from '../shared/format.js';
@@ -394,36 +396,14 @@ function explanation(title) {
       'Nachgewiesen wird nur, dass der Querschnitt die Zugkraft aushält: N<sub>d</sub> ≤ N<sub>t,Rd</sub>. Das Eigengewicht des Stabs ist (wie an der Bauschule üblich) nicht eingerechnet.',
     ]);
   }
-  if (x.kind === 'steelTension') {
-    if (t === 'Erforderliche Querschnittsfläche') {
-      return why('Wie bemisst man einen Zugstab?', [
-        'Unter Zug darf der ganze Querschnitt fliessen: N<sub>t,Rd</sub> = A · f<sub>y</sub> / γ<sub>M1</sub>. Umgestellt nach A: A<sub>erf</sub> = N<sub>d</sub> · γ<sub>M1</sub> / f<sub>y</sub>.',
-        'Dann in der Profiltabelle das leichteste Profil suchen, dessen Fläche A mindestens A<sub>erf</sub> ist. Für Hänger nimmt man oft Rundstahl, Flachstahl oder Hohlprofile; die App wählt aus der eingestellten Profilreihe.',
-        '<i>Einheiten:</i> N<sub>d</sub> in kN, f<sub>y</sub> in kN/cm² (235 N/mm² = 23.5 kN/cm²), dann kommt A in cm² heraus.',
-      ]);
-    }
-    if (t.startsWith('Gewählt')) {
-      return why('Was ist mit dem Anschluss?', [
-        'Die Rechnung gilt für den vollen Querschnitt. Am Anschluss fehlt oft Material: Löcher für Schrauben verkleinern die Fläche auf A<sub>net</sub>.',
-        'Dort prüft man den Bruch: N<sub>u,Rd</sub> = 0.9 · A<sub>net</sub> · f<sub>u</sub> / γ<sub>M2</sub> mit der Zugfestigkeit f<sub>u</sub> (S235: 360 N/mm²) und γ<sub>M2</sub> = 1.25. Massgebend ist der kleinere Wert.',
-      ]);
-    }
-    return '';
-  }
-  if (x.kind === 'timberTension') {
-    if (t === 'Zugfestigkeit') {
-      return why('Warum ist Zug beim Holz heikel?', [
-        'Längs zur Faser trägt Holz Zug gut, aber es bricht spröde – ohne Vorwarnung. Äste und schräg laufende Fasern schwächen es, darum ist f<sub>t,0,d</sub> beim Vollholz kleiner als die Druckfestigkeit.',
-        'Bei Feuchte wird mit η<sub>w</sub> abgemindert, wie bei den übrigen Festigkeiten.',
-      ]);
-    }
-    if (t === 'Zugwiderstand') {
-      return why('Was heisst Nettoquerschnitt?', [
-        'Am Anschluss bohrt man Löcher für Bolzen und Stabdübel oder schneidet Schlitze für Bleche. Dort bleibt weniger Holz übrig: der Nettoquerschnitt.',
-        'Weil Holz auf Zug spröde ist, entscheidet sich ein hölzerner Zugstab fast immer am Anschluss. Die Bemessung hier mit dem vollen Querschnitt ist die erste Kontrolle; der Anschluss braucht einen eigenen Nachweis.',
-      ]);
-    }
-    return '';
+  // Zugstab: gemeinsam mit BeamSmith Web (shared/explain.js)
+  if (x.kind === 'steelTension' || x.kind === 'timberTension') {
+    return tensionWhy(title, {
+      timber: x.kind === 'timberTension',
+      list: [x.kind === 'timberTension'
+        ? 'Ohne eingegebene Masse sucht die App den kleinsten passenden Querschnitt (mit einer Horizontalkraft aus dem System muss auch die Biegung allein reichen); die Liste oben zeigt die Querschnitte daneben.'
+        : 'Automatisch nimmt die App das leichteste Profil der Reihe, das reicht (mit einer Horizontalkraft aus dem System auch für die Biegung allein). In der Profilreihe oben wählt ein Klick auf eine Zeile ein anderes.'],
+    });
   }
   if (t === 'Bemessungslast' && x.c && x.c.source === 'area') {
     return why('Woher kommt N<sub>d</sub>?', [
@@ -955,11 +935,9 @@ function steelTensionResult(c, input, decimals) {
   const part = `${col.below ? 'Zugstab' : 'Hänger'} in Stahl (Zug)`;
   let n = 1;
   let html = step(n++, input.step.title, input.step.hint, input.step.body);
-  html += step(n++, 'Erforderliche Querschnittsfläche', 'Zug',
-    given(`f<sub>y</sub> = ${fy} N/mm² = ${f(fy / 10, 1)} kN/cm², γ<sub>M1</sub> = ${GAMMA_M1} (SIA 263)`)
-    + res(`A_{erf} = \\frac{N_d \\cdot \\gamma_{M1}}{f_y} = \\frac{${kn(Nd)}\\,\\text{kN} \\cdot ${GAMMA_M1}}{${f(fy / 10, 1)}\\,\\text{kN/cm}^2} = ${uu(f(aErf, 2), 'cm^2')}`)
-    + note('Aus N<sub>d</sub> ≤ N<sub>t,Rd</sub> = A · f<sub>y</sub> / γ<sub>M1</sub>.'));
   if (!chosen) {
+    // 2 Erforderliche Querschnittsfläche (shared/column-steps.js, gleich in BeamSmith Web)
+    html += steelTensionSteps({ start: n, Nd, fy, chosen: null, grade: c.grade }, step).html;
     return { top: head(`Kein ${escapeHtml(c.family)} reicht`, 2, false, `N<sub>d</sub> = ${kn(Nd)} kN Zug, A<sub>erf</sub> = ${f(aErf, 2)} cm² – andere Profilreihe oder höhere Stahlsorte wählen.`), steps: html, part };
   }
   const p = chosen.profile;
@@ -971,12 +949,10 @@ function steelTensionResult(c, input, decimals) {
   // Hat die Biegung aus der Horizontalkraft das Profil bestimmt (leichtere reichen nur auf Zug)?
   const byBending = auto && results.find((r) => r.ok) !== chosen;
   const chosenHint = !auto ? 'von Hand gewählt' : byBending ? `leichtestes Profil, das auch die Biegung aus ${escapeHtml(col.name)}<sub>x</sub> aufnimmt` : 'leichtestes Profil, das reicht';
-  const enough = p.A >= aErf - 1e-9;
-  html += step(n++, `Gewählt: ${escapeHtml(p.n)}`, chosenHint, withSketch(steelSectionSvg(p), `${escapeHtml(p.n)} · auf Zug trägt die ganze Fläche A. Masse in mm.`,
-    givenSrc(`Profilwerte ${escapeHtml(p.n)}: A = ${f(p.A, 2)} cm², ${f(p.g, 1)} kg/m`, lookupRef(c5Page(p.f, 'section', p.n, c.grade)))
-    + eq(`A = ${f(p.A, 2)}${unit('cm^2')} ${enough ? '\\ge' : '<'} A_{erf} = ${f(aErf, 2)}${unit('cm^2')}${checkMark(enough)}`)
-    + res(`N_{t,Rd} = \\frac{A \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(p.A, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${uu(kn(chosen.nRd), 'kN')}`)
-    + note('Bruttoquerschnitt. Hat der Anschluss Schraubenlöcher, zusätzlich den Nettoquerschnitt nachweisen: N<sub>u,Rd</sub> = 0.9 · A<sub>net</sub> · f<sub>u</sub> / γ<sub>M2</sub> mit γ<sub>M2</sub> = 1.25 (SIA 263).')));
+  // 2 Erforderliche Querschnittsfläche · 3 Gewählt (shared/column-steps.js, gleich in BeamSmith Web)
+  const out = steelTensionSteps({ start: n, Nd, fy, chosen, profile: p, grade: c.grade, hint: chosenHint }, step);
+  html += out.html;
+  n = out.next;
   if (bending) html += bendingStep(n++, input, bending);
   html += proof(n++, axialProof('Zug', 'N_d', 'N_{t,Rd}', Nd, chosen.nRd, chosen.eta, bending));
   return { top: resultTop(top, candidateTable(results, chosen, 'tension', withBending(bendingOf)), steelSectionSvg(p), `${escapeHtml(p.n)} · A = ${f(p.A, 2)} cm²`), steps: html, part };
@@ -1015,26 +991,12 @@ function timberTensionResult(c, input, decimals) {
     + (auto && !r.ok ? failText(['auch der grösste gesuchte Querschnitt reicht nicht – Last oder Holzklasse prüfen']) : ''),
     { warn: bending ? 'Nur Zug geprüft' : '', govern: bendEta > r.eta ? `Biegung aus ${escapeHtml(col.name)}<sub>x</sub> massgebend` : 'Zug massgebend' });
   const exposureText = escapeHtml(TIMBER_EXPOSURE.find((e) => e.id === c.exposure).text.split(':')[0]);
-  const section = round ? `\\varnothing\\,${f(dw, 0)}` : `b/h = ${f(bw, 0)}/${f(hw, 0)}`;
   let n = 1;
   let html = step(n++, input.step.title, input.step.hint, input.step.body);
-  // f_t,0,d ist aus f_t,0,k / γ_M hergeleitet, nicht aus der HBT abgelesen: darum ohne Seitenangabe
-  html += step(n++, 'Zugfestigkeit', `${escapeHtml(material.text)}, parallel zur Faser`,
-    (etaW < 1
-      ? given(`${escapeHtml(c.timber)}: f<sub>t,0,d</sub> = ${f(material.ft0d, 1)} N/mm²`) + given(`η<sub>w</sub> = ${etaW} (${exposureText})`)
-        + res(`f_{t,0,d} = ${f(material.ft0d, 1)} \\cdot ${etaW} = ${uu(f(r.ft0d, 2), 'N/mm^2')}`)
-      : res(`f_{t,0,d} = ${uu(f(r.ft0d, 2), 'N/mm^2')}`))
-    + note(`f<sub>t,0,d</sub> = f<sub>t,0,k</sub> / γ<sub>M</sub> (${material.glulam ? 'Brettschichtholz, γ<sub>M</sub> = 1.5' : 'Vollholz, γ<sub>M</sub> = 1.7'}), hergeleitet wie f<sub>m,d</sub> und f<sub>c,0,d</sub> der HBT 2021 – mit der eigenen HBT-Ausgabe vergleichen.`));
-  html += step(n++, 'Erforderliche Querschnittsfläche', '',
-    res(`A_{erf} = \\frac{N_d}{f_{t,0,d}} = \\frac{${kn(Nd)} \\cdot 10^3}{${f(r.ft0d, 2)}} = ${uu(f(r.aErf, 0), 'mm^2')}`)
-    + res(`\\text{gewählt${auto ? '' : ' (von Hand)'}: } ${uu(section, 'mm')}`));
-  const area = round
-    ? eq(`A = \\frac{\\pi \\cdot d^2}{4} = \\frac{\\pi \\cdot ${f(dw, 0)}^2}{4} = ${f(r.section.A, 0)}${unit('mm^2')}`)
-    : eq(`A = b \\cdot h = ${f(bw, 0)} \\cdot ${f(hw, 0)} = ${f(r.section.A, 0)}${unit('mm^2')}`);
-  html += step(n++, 'Zugwiderstand', name, withSketch(timberSectionSvg({ shape: c.shape, b: bw, h: hw, d: dw }), `${name} · auf Zug trägt die ganze Fläche.`,
-    area
-    + res(`N_{t,Rd} = f_{t,0,d} \\cdot A = ${f(r.ft0d, 2)} \\cdot ${f(r.section.A, 0)}\\,\\text{N} = ${uu(kn(r.nRd), 'kN')}`)
-    + note('Bruttoquerschnitt. Bohrungen, Einschnitte und Verbindungsmittel schwächen das Holz: Am Anschluss mit dem Nettoquerschnitt nachweisen – dort entscheidet sich ein Zugstab aus Holz meistens.')));
+  // 2 Zugfestigkeit · 3 Erforderliche Querschnittsfläche · 4 Zugwiderstand (shared/column-steps.js, gleich in BeamSmith Web)
+  const out = timberTensionSteps({ start: n, r, material, grade: c.timber, etaW, exposureText, auto: !!auto }, step);
+  html += out.html;
+  n = out.next;
   if (bending) html += bendingStep(n++, input, bending);
   html += proof(n++, axialProof('Zug', 'N_d', 'N_{t,Rd}', Nd, r.nRd, r.eta, bending));
   return { top: resultTop(top, list, timberSectionSvg({ shape: c.shape, b: bw, h: hw, d: dw }), name), steps: html, part };

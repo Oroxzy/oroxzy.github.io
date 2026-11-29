@@ -5,9 +5,11 @@
 //   Stahl: Bemessungslast (bzw. Stütze aus dem System) · Knicklänge · Querschnittswerte … · Schlankheit ·
 //          Knickspannungskurve und Abminderung · Knickwiderstand · (App: Biegung aus R_x) · Nachweis
 //   Holz:  Bemessungslast · Knicklänge · Querschnittswerte · Schlankheit · Knickbeiwert k_c · Knickwiderstand · Nachweis
+//   Zugstab Stahl: (App: Stab mit der Last) · Erforderliche Querschnittsfläche · Gewählt: … · Nachweis
+//   Zugstab Holz:  (App: Stab mit der Last) · Zugfestigkeit · Erforderliche Querschnittsfläche · Zugwiderstand · Nachweis
 // Einheiten wie im Unterricht: Stahl in cm und kN (A cm², i cm, L_K in cm in λ_K, f_y in kN/cm²), Holz in mm und N.
 // Alle Werte selbst gerechnet; Seitenangaben (C4, C5, HBT) nur als Marke zum Nachschlagen an der Zeile.
-import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, lookupRef } from './steps.js';
+import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, lookupRef, checkMark } from './steps.js';
 import { fixed, escapeHtml } from './format.js';
 import { c4Page, c5Page, hbtPage } from './sources.js';
 import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
@@ -223,5 +225,61 @@ export function timberColumnSteps(input, step) {
   }
   if (input.heightNote) body += note(input.heightNote);
   html += step(n++, 'Knickwiderstand', escapeHtml(material.text), body);
+  return { html, next: n };
+}
+
+// ---------- Zugstab ----------
+// Ein gezogener Stab knickt nicht: keine Knicklänge, nur der Querschnitt (Bruttoquerschnitt). Den ersten Schritt
+// (Stab mit der Last) und den Nachweis (axialProofItems) setzt die App, die Schritte dazwischen stehen hier.
+
+// Stahl: Erforderliche Querschnittsfläche, Gewählt. input: start, Nd (kN), fy (N/mm²), chosen (column-check.js
+// steelTension; ohne passendes Profil null: dann nur der erste Schritt), profile (cm wie column-check.js), grade (für
+// die Nachschlage-Marke C5), hint (Untertitel „Gewählt“), sketch (eigene Skizze). Liefert { html, next }.
+export function steelTensionSteps(input, step) {
+  const { Nd, fy, chosen: r, profile: p, grade } = input;
+  let n = input.start;
+  let html = '';
+  const aErf = (Nd * GAMMA_M1) / (fy / 10);
+  html += step(n++, 'Erforderliche Querschnittsfläche', 'Zug',
+    given(`f<sub>y</sub> = ${fy} N/mm² = ${f(fy / 10, 1)} kN/cm², γ<sub>M1</sub> = ${GAMMA_M1} (SIA 263)`)
+    + res(`A_{erf} = \\frac{N_d \\cdot \\gamma_{M1}}{f_y} = \\frac{${kn(Nd)}\\,\\text{kN} \\cdot ${GAMMA_M1}}{${f(fy / 10, 1)}\\,\\text{kN/cm}^2} = ${uu(f(aErf, 2), 'cm^2')}`)
+    + note('Aus N<sub>d</sub> ≤ N<sub>t,Rd</sub> = A · f<sub>y</sub> / γ<sub>M1</sub>.'));
+  if (!r || !p) return { html, next: n };
+  const enough = p.A >= aErf - 1e-9;
+  html += step(n++, `Gewählt: ${escapeHtml(p.n)}`, input.hint || '', withSketch(input.sketch || steelSectionSvg(p), `${escapeHtml(p.n)} · auf Zug trägt die ganze Fläche A. Masse in mm.`,
+    givenSrc(`Profilwerte ${escapeHtml(p.n)}: A = ${f(p.A, 2)} cm², ${f(p.g, 1)} kg/m`, lookupRef(c5Page(p.f, 'section', p.n, grade)))
+    + eq(`A = ${f(p.A, 2)}${unit('cm^2')} ${enough ? '\\ge' : '<'} A_{erf} = ${f(aErf, 2)}${unit('cm^2')}${checkMark(enough)}`)
+    + res(`N_{t,Rd} = \\frac{A \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(p.A, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${uu(kn(r.nRd), 'kN')}`)
+    + note('Bruttoquerschnitt. Hat der Anschluss Schraubenlöcher, zusätzlich den Nettoquerschnitt nachweisen: N<sub>u,Rd</sub> = 0.9 · A<sub>net</sub> · f<sub>u</sub> / γ<sub>M2</sub> mit γ<sub>M2</sub> = 1.25 (SIA 263).')));
+  return { html, next: n };
+}
+
+// Holz: Zugfestigkeit, Erforderliche Querschnittsfläche, Zugwiderstand. input: start, r (column-check.js timberTension),
+// material ({ text, glulam, ft0d }), grade ('C24' …), etaW, exposureText (z. B. „Feuchteklasse 2“), auto (Querschnitt
+// automatisch gesucht bzw. aus der Liste gewählt, sonst „von Hand“). Liefert { html, next }.
+export function timberTensionSteps(input, step) {
+  const { r, material, grade, etaW = 1, exposureText = '', auto = false } = input;
+  let n = input.start;
+  let html = '';
+  const round = r.section.shape === 'round';
+  const name = round ? `Ø ${f(r.d, 0)} mm` : `b/h = ${f(r.b, 0)}/${f(r.h, 0)} mm`;
+  const section = round ? `\\varnothing\\,${f(r.d, 0)}` : `b/h = ${f(r.b, 0)}/${f(r.h, 0)}`;
+  // f_t,0,d ist aus f_t,0,k / γ_M hergeleitet, nicht aus der HBT abgelesen: darum ohne Seitenangabe
+  html += step(n++, 'Zugfestigkeit', `${escapeHtml(material.text)}, parallel zur Faser`,
+    (etaW < 1
+      ? given(`${escapeHtml(grade)}: f<sub>t,0,d</sub> = ${f(material.ft0d, 1)} N/mm²`) + given(`η<sub>w</sub> = ${etaW} (${exposureText})`)
+        + res(`f_{t,0,d} = ${f(material.ft0d, 1)} \\cdot ${etaW} = ${uu(f(r.ft0d, 2), 'N/mm^2')}`)
+      : res(`f_{t,0,d} = ${uu(f(r.ft0d, 2), 'N/mm^2')}`))
+    + note(`f<sub>t,0,d</sub> = f<sub>t,0,k</sub> / γ<sub>M</sub> (${material.glulam ? 'Brettschichtholz, γ<sub>M</sub> = 1.5' : 'Vollholz, γ<sub>M</sub> = 1.7'}), hergeleitet wie f<sub>m,d</sub> und f<sub>c,0,d</sub> der HBT 2021 – mit der eigenen HBT-Ausgabe vergleichen.`));
+  html += step(n++, 'Erforderliche Querschnittsfläche', '',
+    res(`A_{erf} = \\frac{N_d}{f_{t,0,d}} = \\frac{${kn(r.Nd)} \\cdot 10^3}{${f(r.ft0d, 2)}} = ${uu(f(r.aErf, 0), 'mm^2')}`)
+    + res(`\\text{gewählt${auto ? '' : ' (von Hand)'}: } ${uu(section, 'mm')}`));
+  const area = round
+    ? eq(`A = \\frac{\\pi \\cdot d^2}{4} = \\frac{\\pi \\cdot ${f(r.d, 0)}^2}{4} = ${f(r.section.A, 0)}${unit('mm^2')}`)
+    : eq(`A = b \\cdot h = ${f(r.b, 0)} \\cdot ${f(r.h, 0)} = ${f(r.section.A, 0)}${unit('mm^2')}`);
+  html += step(n++, 'Zugwiderstand', name, withSketch(timberSectionSvg({ shape: r.section.shape, b: r.b, h: r.h, d: r.d }), `${name} · auf Zug trägt die ganze Fläche.`,
+    area
+    + res(`N_{t,Rd} = f_{t,0,d} \\cdot A = ${f(r.ft0d, 2)} \\cdot ${f(r.section.A, 0)}\\,\\text{N} = ${uu(kn(r.nRd), 'kN')}`)
+    + note('Bruttoquerschnitt. Bohrungen, Einschnitte und Verbindungsmittel schwächen das Holz: Am Anschluss mit dem Nettoquerschnitt nachweisen – dort entscheidet sich ein Zugstab aus Holz meistens.')));
   return { html, next: n };
 }
