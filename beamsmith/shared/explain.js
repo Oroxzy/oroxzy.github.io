@@ -256,3 +256,50 @@ export function columnWhy(title, x) {
   }
   return '';
 }
+
+// ---------- Zugstab ----------
+
+// x: { timber, list (Absätze nur dieser App zum Schritt „Nachweis“) }. Den Schritt mit der Last (Stab aus der Skizze
+// bzw. auf dem Lager) erklärt die App selbst.
+export function tensionWhy(title, x) {
+  if (!x) return '';
+  const t = plainTitle(title);
+  if (t === 'Erforderliche Querschnittsfläche') {
+    return x.timber
+      ? why('Wie kommt man auf A?', [
+        'Aus N<sub>d</sub> ≤ N<sub>t,Rd</sub> = f<sub>t,0,d</sub> · A folgt A<sub>erf</sub> = N<sub>d</sub> / f<sub>t,0,d</sub>. Einheiten: N<sub>d</sub> in N (kN × 1000), f<sub>t,0,d</sub> in N/mm², dann kommt A in mm² heraus.',
+        'Dann einen Querschnitt wählen, dessen Fläche mindestens A<sub>erf</sub> ist. Weil der Anschluss den Querschnitt schwächt, wählt man beim Holz eher grosszügig.',
+      ])
+      : why('Wie bemisst man einen Zugstab?', [
+        'Unter Zug darf der ganze Querschnitt fliessen: N<sub>t,Rd</sub> = A · f<sub>y</sub> / γ<sub>M1</sub>. Umgestellt nach A: A<sub>erf</sub> = N<sub>d</sub> · γ<sub>M1</sub> / f<sub>y</sub>.',
+        'Dann in der Profiltabelle das leichteste Profil suchen, dessen Fläche A mindestens A<sub>erf</sub> ist. Für Hänger und Zuganker nimmt man oft Rundstahl, Flachstahl oder Hohlprofile.',
+        '<i>Einheiten:</i> N<sub>d</sub> in kN, f<sub>y</sub> in kN/cm² (235 N/mm² = 23.5 kN/cm²), dann kommt A in cm² heraus.',
+      ]);
+  }
+  if (t.startsWith('Gewählt')) {
+    return why('Was ist mit dem Anschluss?', [
+      'Die Rechnung gilt für den vollen Querschnitt. Am Anschluss fehlt oft Material: Löcher für Schrauben verkleinern die Fläche auf A<sub>net</sub>.',
+      'Dort prüft man den Bruch: N<sub>u,Rd</sub> = 0.9 · A<sub>net</sub> · f<sub>u</sub> / γ<sub>M2</sub> mit der Zugfestigkeit f<sub>u</sub> (S235: 360 N/mm²) und γ<sub>M2</sub> = 1.25. Massgebend ist der kleinere Wert.',
+    ]);
+  }
+  if (t === 'Zugfestigkeit') {
+    return why('Warum ist Zug beim Holz heikel?', [
+      'Längs zur Faser trägt Holz Zug gut, aber es bricht spröde – ohne Vorwarnung. Äste und schräg laufende Fasern schwächen es, darum ist f<sub>t,0,d</sub> beim Vollholz kleiner als die Druckfestigkeit.',
+      'Bei Feuchte wird mit η<sub>w</sub> abgemindert, wie bei den übrigen Festigkeiten.',
+    ]);
+  }
+  if (t === 'Zugwiderstand') {
+    return why('Was heisst Nettoquerschnitt?', [
+      'Am Anschluss bohrt man Löcher für Bolzen und Stabdübel oder schneidet Schlitze für Bleche. Dort bleibt weniger Holz übrig: der Nettoquerschnitt.',
+      'Weil Holz auf Zug spröde ist, entscheidet sich ein hölzerner Zugstab fast immer am Anschluss. Die Bemessung hier mit dem vollen Querschnitt ist die erste Kontrolle; der Anschluss braucht einen eigenen Nachweis.',
+    ]);
+  }
+  if (t === 'Nachweis') {
+    return why('Wie liest man den Nachweis?', [
+      'N<sub>d</sub> / N<sub>t,Rd</sub>: unter 1.0 (bis 100 %) ist der Nachweis erfüllt. Ein gezogener Stab knickt nicht – darum gibt es keine Knicklänge und keine Abminderung wie χ<sub>K</sub> oder k<sub>c</sub>.',
+      ...app(x.list),
+      'Nicht nachgewiesen sind der Anschluss (Nettoquerschnitt, Verbindungsmittel) und Zug mit Biegung.',
+    ]);
+  }
+  return '';
+}

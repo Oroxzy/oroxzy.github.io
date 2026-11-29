@@ -11,7 +11,10 @@
 // shared/timber-values.js. Keine Werte aus Tabellenwerken (C4, C5, HBT).
 // Einheiten wie in der Desktop-App: mm, mm², mm⁴, mm³, N/mm², kN, kNm, kg/m (für Träger und Stütze in cm umgerechnet).
 import { steelBeam, timberBeam, timberBearings, serviceabilityChecks, TIMBER_BEAM } from '../shared/beam-check.js';
-import { steelColumn as sharedSteelColumn, timberColumn as sharedTimberColumn, columnCurve, TIMBER_COLUMN } from '../shared/column-check.js';
+import {
+  steelColumn as sharedSteelColumn, timberColumn as sharedTimberColumn, columnCurve, TIMBER_COLUMN,
+  steelTension as sharedSteelTension, timberTension as sharedTimberTension,
+} from '../shared/column-check.js';
 import { profileGeometry } from '../shared/steel-sections.js';
 import { ALPHA } from '../shared/steel-buckling.js';
 import { timberAppValues, timberCharacteristic } from '../shared/timber-values.js';
@@ -595,6 +598,43 @@ export function columnCheck(p, NEd, lcrMM, { gradeFilter = '', exposureFactor = 
     ...out, profile: p, NEd, lcrMM, shared, gov, axis: gov.axis, nrd: gov.nrd, ncr: gov.ncr, cls: shared.cls ?? null,
     lambdaRel: gov.lambdaRel, reduction: gov.reduction, eta, ok: eta <= 1 + 1e-9,
   };
+}
+
+// Zugstab (Lager mit Auflagerkraft nach unten: der Stab darunter hält den Träger fest), gerechnet wie in StatiCulator
+// Web (shared/column-check.js): Stahl N_t,Rd = A · f_y / γ_M1, Holz N_t,Rd = f_t,0,d · η_w · A, im Bruttoquerschnitt.
+// Ein gezogener Stab knickt nicht: keine Knicklänge. Liefert null oder { profile, shared, nrd, eta, ok, … }.
+export function tensionCheck(p, Nd, { gradeFilter = '', exposureFactor = 1 } = {}) {
+  if (!p || !(Nd > 0)) return null;
+  if (p.timber) {
+    if (!(p.b > 0) || !(p.h > 0)) return null;
+    const material = timberColumnMaterial(p);
+    const shared = sharedTimberTension({ material, shape: 'rect', b: p.b, h: p.h, Nd, etaW: exposureFactor });
+    return { profile: p, material, shared, nrd: shared.nRd, eta: shared.eta, ok: shared.ok };
+  }
+  const section = cmSection(p);
+  if (!(section.A > 0)) return null;
+  const fy = columnYieldStrength(p, gradeFilter);
+  const grade = columnGrade(p, gradeFilter);
+  const shared = sharedSteelTension({ profile: section, fy, grade, Nd });
+  return { profile: p, section, fy, grade, shared, nrd: shared.nRd, eta: shared.eta, ok: shared.ok };
+}
+
+// Liste des Zugstabs: dieselben Profile und dieselbe Reihenfolge wie beim Stützenfinder (passende nach Gewicht, das
+// leichteste oben und gewählt; danach die zu schwachen, das knappste zuerst)
+export function tensionCandidates({ library, filter, Nd, exposureFactor = 1, onlyFit = true }) {
+  const options = { gradeFilter: filter.grade || '', exposureFactor };
+  const fitting = [];
+  const failing = [];
+  for (const p of library) {
+    if (!matchesFilter(p, filter) || !columnCategoryAllowed(p.category)) continue;
+    const result = tensionCheck(p, Nd, options);
+    if (result) (result.ok ? fitting : failing).push(result);
+  }
+  const rows = [
+    ...stableSort(fitting, compareForFitting),
+    ...(onlyFit ? [] : stableSort(failing, (a, b) => a.eta - b.eta || effectiveArea(a.profile) - effectiveArea(b.profile))),
+  ];
+  return { rows, lightest: fitting.length ? rows[0] : null };
 }
 
 // Kandidatenliste des Stützenfinders (RefreshCandidates, AppendCandidateScan) mit der Regel von StatiCulator Web:

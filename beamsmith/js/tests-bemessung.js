@@ -14,7 +14,7 @@ import { bucklingResistance, bucklingCurve as sharedCurve } from '../shared/stee
 import { deflectionSpans } from './beam-line.js';
 import { serviceabilityChecks } from '../shared/beam-check.js';
 import { beamOutlineChecks, timberBeamTableChecks } from '../shared/tests-beam.js';
-import { columnOutlineChecks } from '../shared/tests-column.js';
+import { columnOutlineChecks, tensionOutlineChecks } from '../shared/tests-column.js';
 import { PROFILES, SOURCES } from '../data/profiles.js';
 import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
 import { termsBox } from '../shared/design-terms.js';
@@ -334,7 +334,7 @@ function sameOutlineTests() {
     const result = solve(model);
     const d = defaultDesign();
     const x = c.design;
-    Object.assign(d.beam, { gamma: x.gamma, limit: x.limit, qSpan: x.qSpan ?? null, onlyFit: false });
+    Object.assign(d.beam, { gamma: x.gamma, limit: x.limit, qSpan: x.qSpan ?? null, source: x.source || 'system', M: x.M ?? null, V: x.V ?? null, onlyFit: false });
     if (x.material === 'steel') Object.assign(d.beam, { family: x.family, grade: x.grade, plastic: x.plastic, profile: `${x.profile}|${x.grade}` });
     else Object.assign(d.beam, { category: 'Holz', family: '', grade: x.timber, profile: `${x.b} x ${x.h}|${x.timber}`, exposure: x.exposure, lA: x.lA });
     return renderDesignHtml(d, { result, forces: internalForces(result) }, { tables, model, explain: !!opts.explain }).steps;
@@ -344,6 +344,36 @@ function sameOutlineTests() {
 
 // Gleicher Lösungsweg wie StatiCulator Web für dieselben Stützen (shared/tests-column.js): N_d von Hand, ein Eulerfall
 // für beide Achsen, das Profil von Hand gewählt (Profil ohne eigene Güte mit der Güte im Filter)
+// Zugstab: gleicher Lösungsweg wie StatiCulator Web ab Schritt 2 (shared/tests-column.js). BeamSmith: Lager auf der
+// Achse, dessen Auflagerkraft nach unten zeigt; das Profil von Hand gewählt
+function sameTensionTests() {
+  const tables = { library: lib() };
+  const render = (c, opts = {}) => {
+    const model = {
+      axis: [{ x: 0, z: 0 }, { x: c.system.length, z: 0 }],
+      beam: { E: 210000, I: 8360, A: 53.8 },
+      supports: c.system.supports.map(([type, x], i) => ({ name: 'ABCDEF'[i], type, x, z: null })),
+      loads: c.system.loads.map((l) => (Number.isFinite(l.F)
+        ? { kind: 'F', dir: 'down', value: l.F, x: l.x, name: '' }
+        : { kind: 'q', dir: 'down', value: l.q, x1: l.x1, x2: l.x2, name: '' })),
+      pivot: 'B',
+    };
+    const result = solve(model);
+    const d = defaultDesign();
+    const x = c.design;
+    d.tab = 'column';
+    Object.assign(d.column, { source: 'support', support: c.support, gamma: c.gamma, onlyFit: false });
+    if (x.material === 'steel') {
+      const own = find(x.profile, x.grade);
+      Object.assign(d.column, { category: '', family: x.family, grade: x.grade, profile: `${x.profile}|${own ? x.grade : ''}` });
+    } else {
+      Object.assign(d.column, { category: 'Holz', family: '', grade: x.timber, profile: `${x.b} x ${x.h}|${x.timber}`, exposure: { dry: 0, partial: 1, wet: 2 }[x.exposure] });
+    }
+    return renderDesignHtml(d, { result, forces: internalForces(result) }, { tables, model, explain: !!opts.explain }).steps;
+  };
+  return { title: 'Zugstab: gleicher Lösungsweg wie StatiCulator Web', source: 'shared/tests-column.js (Schritte ab dem zweiten gleich in beiden Apps)', checks: tensionOutlineChecks(render) };
+}
+
 function sameColumnTests() {
   const tables = { library: lib() };
   const lastOf = () => { const r = solve(span6); return { result: r, forces: internalForces(r) }; };
@@ -718,5 +748,5 @@ function solutionFormTests() {
 }
 
 export function runDesignTests() {
-  return [ownBucklingTests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), deflectionTests(), columnSteelTests(), columnTimberTests(), sortTests(), filterTests(), sheetWallTests(), sketchTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests()];
+  return [ownBucklingTests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), deflectionTests(), columnSteelTests(), columnTimberTests(), sortTests(), filterTests(), sheetWallTests(), sketchTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests()];
 }

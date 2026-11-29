@@ -181,3 +181,60 @@ export function columnOutlineChecks(render) {
   }
   return checks;
 }
+
+// ---------- Zugstab ----------
+// Gleicher Lösungsweg ab dem zweiten Schritt: Den ersten (Stab mit der Last) zeigt jede App auf ihre Art (StatiCulator:
+// Stab aus der Skizze, BeamSmith: Stab auf einem Lager, das den Träger nach unten zieht), danach sind Schritte, Formeln,
+// Zahlen und Erklärungen gleich (shared/column-steps.js, shared/explain.js).
+// system: Einfeldträger mit Kragarm, die Einzellast am Kragarm zieht Lager A nach unten:
+// B = 30 · 6 / 4 = 45 kN, A = 30 − 45 = −15 kN; mit γ_F = 1.5 ist N_d = 22.5 kN Zug.
+// Stahl HEA 100 S235: A = 21.2 cm², N_t,Rd = 21.2 · 23.5 / 1.05 = 474 kN. Holz C24 120/220: f_t,0,d = 14 / 1.7 = 8.2 N/mm²,
+// N_t,Rd = 8.2 · 26 400 = 216.5 kN.
+export const TENSION_CASES = [
+  {
+    id: 'steel', title: 'Zugstab Stahl HEA 100 S235, Lager A zieht nach unten (N_d = 1.5 · 15 = 22.5 kN)',
+    system: { length: 6, supports: [['fest', 0], ['rolle', 4]], loads: [{ F: 30, x: 6 }] }, support: 'A', gamma: 1.5,
+    design: { material: 'steel', family: 'HEA', profile: 'HEA 100', grade: 'S235' },
+    steps: ['Erforderliche Querschnittsfläche', 'Gewählt: HEA 100', 'Nachweis'],
+  },
+  {
+    id: 'timber', title: 'Zugstab Holz C24 120/220, Lager A zieht nach unten (N_d = 22.5 kN)',
+    system: { length: 6, supports: [['fest', 0], ['rolle', 4]], loads: [{ F: 30, x: 6 }] }, support: 'A', gamma: 1.5,
+    design: { material: 'timber', timber: 'C24', b: 120, h: 220, exposure: 'dry' },
+    steps: ['Zugfestigkeit', 'Erforderliche Querschnittsfläche', 'Zugwiderstand', 'Nachweis'],
+  },
+];
+
+// Sollwerte der Fingerabdrücke (Text ab Schritt 2, Erklärungen ab Schritt 2); null = nicht prüfen
+export const TENSION_TEXT_HASH = { steel: 'f5e7d7a7', timber: '2838f6a5' };
+export const TENSION_EXPLAIN_HASH = { steel: '2f9f22e1', timber: '834f3b62' };
+
+// render(fall, { explain }) → HTML des Lösungswegs der App
+export function tensionOutlineChecks(render) {
+  const checks = [];
+  for (const c of TENSION_CASES) {
+    let html = '';
+    let explained = '';
+    try {
+      html = render(c, { explain: false });
+      explained = render(c, { explain: true });
+    } catch (error) {
+      checks.push({ ok: false, text: `${c.title}: Fehler ${error && error.message}` });
+      continue;
+    }
+    const outline = stepOutline(html);
+    const titles = outline.steps.map((s) => s.title);
+    const errors = outlineErrors(outline);
+    const first = titles[0] || '';
+    if (!/^Zugstab an Lager/.test(first)) errors.push(`erster Schritt „${first}“ statt „Zugstab an Lager …“`);
+    if (titles.slice(1).join(' · ') !== c.steps.join(' · ')) errors.push(`Schritte ${titles.slice(1).join(' · ')} statt ${c.steps.join(' · ')}`);
+    const texts = stepTexts(html).slice(1);
+    const hash = textHash(texts);
+    const want = TENSION_TEXT_HASH[c.id];
+    if (want && hash !== want) errors.push(`Text und Formeln ab Schritt 2 anders als erwartet (Fingerabdruck ${hash} statt ${want})`);
+    const explain = explainErrors(explained, TENSION_EXPLAIN_HASH[c.id], 1);
+    errors.push(...explain.errors);
+    checks.push({ ok: !errors.length, text: `${c.title}: ${titles.map((t, i) => `${i + 1}. ${t}`).join(', ')} – ${outline.proofs.map((p) => `${p.value} ${p.rel} 1.0`).join('; ')} [${hash}, Erklärt ${explain.hash}]${errors.length ? ` (${errors.join('; ')})` : ''}` });
+  }
+  return checks;
+}
