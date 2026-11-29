@@ -8,8 +8,9 @@ import { stepBlocks, textHash, explainErrors } from './tests-beam.js';
 
 export { textHash };
 
-// design: N (kN, Bemessungswert von Hand), L (m), euler; Stahl: family, profile, grade; Holz: timber, b, h, exposure
-// ('dry' | 'partial' | 'wet'), table (k_c wie aus der HBT-Tabelle).
+// design: N (kN, von Hand), gamma (Lastbeiwert γ_F, ohne Angabe 1: N ist schon der Bemessungswert), L (m), euler oder
+// beta (eigenes β); zOwn mit Lz, eulerZ bzw. betaZ (um die schwache Achse z anders gehalten); Stahl: family, profile,
+// grade; Holz: timber, b, h, exposure ('dry' | 'partial' | 'wet'), table (k_c wie aus der HBT-Tabelle).
 // Von Hand: HEB 200 S235, L_K = 5 m: λ_K,z = 500 / 5.07 = 98.7, λ_E = π √(210 000 / 235) = 93.9, λ̄_K,z = 1.051, Kurve c:
 // Φ = 0.5 [1 + 0.49 · 0.851 + 1.105] = 1.261, χ = 1 / (1.261 + √(1.261² − 1.051²)) = 0.511,
 // N_K,Rd = 0.511 · 78.08 · 23.5 / 1.05 = 893 kN (die Musterlösung 2023 hat 894 kN mit ungerundetem χ).
@@ -57,6 +58,27 @@ export const COLUMN_OUTLINE_CASES = [
     steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte', 'Schlankheit', 'Knickbeiwert kc', 'Knickwiderstand', 'Nachweis'],
     proofs: [['', null]],
     blocks: ['res', 'given res note', 'res res note sketch', 'res res note', 'given eq res eq res note', 'given+src given eq eq eq res', 'proof'],
+  },
+  // Eingaben wie im Formular beider Apps: γ_F zu N von Hand, eigenes β, um z anders gehalten.
+  // Von Hand: N_d = 1.35 · 600 = 810 kN; L_K,y = 0.8 · 5 = 4.00 m, L_K,z = 1 · 2.5 = 2.50 m; λ̄_K,y = 400 / 8.54 / 93.9
+  // = 0.499 (Kurve b, χ = 0.885), λ̄_K,z = 250 / 5.07 / 93.9 = 0.525 (Kurve c, χ = 0.829); N_K,Rd,z = 0.829 · 78.08 ·
+  // 23.5 / 1.05 = 1448.7 kN massgebend, 810 / 1448.7 = 0.56
+  {
+    id: 'heb200-z', title: 'Stahl HEB 200 S235, N = 600 kN mit γ_F = 1.35, L = 5 m, eigenes β = 0.8, um z L_z = 2.5 m, Fall 2',
+    design: { material: 'steel', family: 'HEB', profile: 'HEB 200', grade: 'S235', N: 600, gamma: 1.35, L: 5, euler: 2, beta: 0.8, zOwn: true, Lz: 2.5, eulerZ: 2 },
+    steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte HEB 200', 'Schlankheit', 'Knickspannungskurve und Abminderung', 'Knickwiderstand', 'Nachweis'],
+    proofs: [['', '0.56']],
+    blocks: ['res', 'given res res note', 'eq+src given note note note sketch', 'eq eq eq res res', 'given note eq res given note eq res note', 'eq+src eq+src res note', 'proof'],
+  },
+  // Von Hand: N_d = 1.5 · 100 = 150 kN; L_K,y = 3.00 m, L_K,z = 1.50 m; λ_y = 3000 / 63.5 = 47.2, λ_rel,y = 0.829 → Zeile
+  // 0.84, k_c = 0.801; λ_z = 1500 / 34.6 = 43.3, λ_rel,z = 0.760 → Zeile 0.76, k_c = 0.847: jetzt knickt die Stütze um y,
+  // N_K,Rd,y = 0.801 · 12.4 · 26 400 = 262.2 kN, 150 / 262.2 = 0.57
+  {
+    id: 'c24-z', title: 'Holz C24 120/220, N = 100 kN mit γ_F = 1.5, L = 3 m, um z L_z = 1.5 m (Knicken um y massgebend)',
+    design: { material: 'timber', timber: 'C24', b: 120, h: 220, exposure: 'dry', table: true, N: 100, gamma: 1.5, L: 3, euler: 2, zOwn: true, Lz: 1.5, eulerZ: 2 },
+    steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte', 'Schlankheit', 'Knickbeiwert kc', 'Knickwiderstand', 'Nachweis'],
+    proofs: [['', '0.57']],
+    blocks: ['res', 'given res res note', 'res res note sketch', 'res res note', 'res+src res+src note', 'given+src eq eq res', 'proof'],
   },
 ];
 
@@ -112,11 +134,13 @@ export function stepTexts(html) {
 // Sollwerte des Fingerabdrucks je Fall (Rechnung mit column-check.js, Lösungsweg mit column-steps.js); null = nicht prüfen
 export const COLUMN_TEXT_HASH = {
   heb200: '9512c728', hea260: '9f569815', ipe600: '4cde3849', rrk200: '71759508', c24: 'cb07740a', 'gl24h-wet': '9d775025',
+  'heb200-z': 'f3ae3e0b', 'c24-z': '1d50a82d',
 };
 
 // Sollwerte des Fingerabdrucks im Erklärmodus („Warum?“-Boxen ohne die Absätze nur einer App, Begriffe); null = nicht prüfen
 export const COLUMN_EXPLAIN_HASH = {
   heb200: '2ad73746', hea260: '5ddc4842', ipe600: '1e91d11d', rrk200: '525273e1', c24: 'f0e2f35d', 'gl24h-wet': 'a75cb52e',
+  'heb200-z': 'cd785947', 'c24-z': '6fea8577',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)
@@ -139,7 +163,7 @@ export function columnOutlineChecks(render) {
     if (titles.join(' · ') !== c.steps.join(' · ')) errors.push(`Schritte ${titles.join(' · ')} statt ${c.steps.join(' · ')}`);
     if (labels.join(' · ') !== c.proofs.map(([label]) => label).join(' · ')) errors.push(`Nachweiszeilen ${labels.join(' · ')} statt ${c.proofs.map(([label]) => label).join(' · ')}`);
     const blocks = stepBlocks(html);
-    if (c.blocks) blocks.forEach((kinds, i) => { if (kinds !== c.blocks[i]) errors.push(`Schritt ${i + 1}: Bausteine „${kinds}“ statt „${c.blocks[i]}“`); });
+    if (c.blocks) blocks.forEach((kinds, i) => { if (c.blocks[i] != null && kinds !== c.blocks[i]) errors.push(`Schritt ${i + 1}: Bausteine „${kinds}“ statt „${c.blocks[i]}“`); });
     for (const [label, value] of c.proofs) {
       if (value === null) continue;
       const line = outline.proofs.find((p) => p.label === label);

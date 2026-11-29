@@ -351,7 +351,10 @@ function sameColumnTests() {
     const d = defaultDesign();
     const x = c.design;
     d.tab = 'column';
-    Object.assign(d.column, { source: 'manual', N: x.N, L: x.L, euler: x.euler, onlyFit: false });
+    Object.assign(d.column, {
+      source: 'manual', N: x.N, gammaN: x.gamma ?? 1, L: x.L, euler: x.euler, beta: x.beta ?? null,
+      zOwn: !!x.zOwn, Lz: x.Lz ?? null, eulerZ: x.eulerZ ?? 2, betaZ: x.betaZ ?? null, onlyFit: false,
+    });
     if (x.material === 'steel') {
       const own = find(x.profile, x.grade);
       Object.assign(d.column, { category: '', family: x.family, grade: x.grade, profile: `${x.profile}|${own ? x.grade : ''}` });
@@ -457,6 +460,14 @@ function sortTests() {
   checks.push({ ok: okOrder && list.rows.length === 24 && list.lightest && list.lightest.profile === lightest && list.rows[0].profile === lightest, text: `HEB S235, N_d = 1500 kN, L_K = 4 m: ${fits.length} passende nach Gewicht (oben und gewählt das leichteste: ${list.rows[0].profile.name}), dann ${list.rows.length - fits.length} zu schwache, das knappste zuerst` });
   const fit = columnCandidates({ library: lib(), filter: { family: 'HEB', grade: 'S235' }, NEd: 1500, lcrMM: 4000, onlyFit: true });
   checks.push({ ok: fit.rows.length === fits.length && fit.rows[0] && fit.rows[0].profile === list.rows[0].profile, text: '„nur passende“: dieselbe Reihenfolge ohne die zu schwachen' });
+  // Um z anders gehalten (wie StatiCulator Web): eigene Knicklänge je Achse, auch für N_cr; um z nur halb so lang
+  // gehalten, knickt ein HEB nicht mehr zwingend um z
+  const own = columnCheck(find('HEB 200', 'S235'), 810, { y: 4000, z: 2500 }, { gradeFilter: 'S235' });
+  const ncrY = (Math.PI ** 2 * 210000 * own.section.Iy * 1e4) / 4000 ** 2 / 1000;
+  const ncrZ = (Math.PI ** 2 * 210000 * own.section.Iz * 1e4) / 2500 ** 2 / 1000;
+  checks.push({ ok: own.shared.y.Lk === 4 && own.shared.z.Lk === 2.5 && near(own.y.ncr, ncrY, 1e-9) && near(own.z.ncr, ncrZ, 1e-9) && own.axis === 'z' && Math.abs(own.nrd - 1448.7) < 0.05, text: `HEB 200 S235, L_K,y = 4.00 m, L_K,z = 2.50 m: N_K,Rd,y = ${own.y.nrd.toFixed(1)}, N_K,Rd,z = ${own.z.nrd.toFixed(1)} kN (soll 1448.7 um z), N_cr je Achse mit der eigenen Länge` });
+  const ownList = columnCandidates({ library: lib(), filter: { family: 'HEB', grade: 'S235' }, NEd: 1500, lcrMM: { y: 4000, z: 2000 }, onlyFit: false });
+  checks.push({ ok: ownList.rows.length === 24 && ownList.rows.every((r) => r.shared.y.Lk === 4 && r.shared.z.Lk === 2), text: `Liste mit L_K,y = 4 m und L_K,z = 2 m: alle ${ownList.rows.length} Profile mit den beiden Längen gerechnet (leichtestes passendes ${ownList.lightest ? ownList.lightest.profile.name : '–'})` });
   // Gleichstand wie StatiCulator Web: gleiches Gewicht → kleinere Fläche, sonst die Reihenfolge der Bibliothek
   const a = { g: 10, A: 1200, order: 5 };
   const b = { g: 10, A: 1300, order: 1 };

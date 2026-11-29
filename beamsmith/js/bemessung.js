@@ -546,9 +546,10 @@ export function columnYieldStrength(p, gradeFilter = '') {
   return 355;
 }
 
-// Stützennachweis eines Profils der Bibliothek, gerechnet wie in StatiCulator Web (shared/column-check.js): beide
-// Achsen mit derselben Knicklänge L_K = lcrMM (mm), massgebend die kleinere (bei Gleichstand y). options: gradeFilter
-// (f_y, wenn das Profil keine eigene Güte hat), exposureFactor (η_w, Holz), table (k_c wie aus der HBT-Tabelle).
+// Stützennachweis eines Profils der Bibliothek, gerechnet wie in StatiCulator Web (shared/column-check.js): Knicklänge
+// lcrMM in mm, eine Zahl für beide Achsen oder { y, z } (um die schwache Achse z anders gehalten), massgebend der
+// kleinere Widerstand (bei Gleichstand y). options: gradeFilter (f_y, wenn das Profil keine eigene Güte hat),
+// exposureFactor (η_w, Holz), table (k_c wie aus der HBT-Tabelle).
 //   Stahl: λ_K = L_K / i, λ̄_K = λ_K / λ_E · √(A_eff / A), χ_K auf drei Stellen, N_K,Rd = χ_K · A_eff · f_y / γ_M1 (cm, kN)
 //   Holz:  λ_rel = λ / λ_0, k_c auf drei Stellen, N_K,Rd = k_c · f_c,0,d · η_w · A
 // Liefert null (Profil fällt aus der Liste) oder { profile, y, z, gov, axis, nrd, eta, ok, shared, … } mit den
@@ -556,28 +557,30 @@ export function columnYieldStrength(p, gradeFilter = '') {
 // Information); { dropped: 'unsupported', reason } bei Querschnitten, die die App nicht nachweist (Rundrohr der
 // Klasse 4).
 export function columnCheck(p, NEd, lcrMM, { gradeFilter = '', exposureFactor = 1, table = true } = {}) {
-  if (!p || !(NEd > 0) || !(lcrMM > 0)) return null;
-  const Lk = lcrMM / 1000;
+  const lcr = lcrMM && typeof lcrMM === 'object' ? lcrMM : { y: lcrMM, z: lcrMM };
+  if (!p || !(NEd > 0) || !(lcr.y > 0) || !(lcr.z > 0)) return null;
+  const LkY = lcr.y / 1000;
+  const LkZ = lcr.z / 1000;
   const E = elasticModulus(p);
-  const ncrOf = (I) => (Math.PI * Math.PI * E * I) / (lcrMM * lcrMM) / 1000; // I in mm⁴ → kN
+  const ncrOf = (I, l) => (Math.PI * Math.PI * E * I) / (l * l) / 1000; // I in mm⁴, l in mm → kN
   const axisOf = (a, extra) => ({ ...a, ...extra, nrd: a.nRd, ok: Number.isFinite(a.nRd) && a.nRd > 0 });
   let shared;
   let out;
   if (p.timber) {
     if (!(p.b > 0) || !(p.h > 0)) return null;
     const material = timberColumnMaterial(p);
-    shared = sharedTimberColumn({ material, shape: 'rect', b: p.b, h: p.h, LkY: Lk, LkZ: Lk, Nd: NEd, etaW: exposureFactor, table });
+    shared = sharedTimberColumn({ material, shape: 'rect', b: p.b, h: p.h, LkY, LkZ, Nd: NEd, etaW: exposureFactor, table });
     out = {
       material, table,
-      y: axisOf(shared.y, { ncr: ncrOf(inertia(p, 'y')), reduction: shared.y.kc, lambda0: material.lambda0 }),
-      z: axisOf(shared.z, { ncr: ncrOf(inertia(p, 'z')), reduction: shared.z.kc, lambda0: material.lambda0 }),
+      y: axisOf(shared.y, { ncr: ncrOf(inertia(p, 'y'), lcr.y), reduction: shared.y.kc, lambda0: material.lambda0 }),
+      z: axisOf(shared.z, { ncr: ncrOf(inertia(p, 'z'), lcr.z), reduction: shared.z.kc, lambda0: material.lambda0 }),
     };
   } else {
     const section = cmSection(p);
     if (!(section.A > 0) || !(section.Iy > 0) || !(section.Iz > 0)) return null;
     const fy = columnYieldStrength(p, gradeFilter);
     const grade = columnGrade(p, gradeFilter);
-    shared = sharedSteelColumn({ profile: section, fy, grade, LkY: Lk, LkZ: Lk, Nd: NEd });
+    shared = sharedSteelColumn({ profile: section, fy, grade, LkY, LkZ, Nd: NEd });
     out = {
       section, fy, grade,
       y: axisOf(shared.y, { reduction: shared.y.chi, lambdaRel: shared.y.lambdaBar }),

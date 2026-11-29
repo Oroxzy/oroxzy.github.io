@@ -75,10 +75,12 @@ export function defaultDesign() {
       axis: 'y', double: false, selfWeight: false, onlyFit: true, profile: '',
       gamma: 1, plastic: true, limit: 400, sls: false, exposure: 'dry', lA: null,
     },
-    // Stütze (Stützenfinder): N_d aus einem Auflager (R_k · γ_F) oder von Hand, Länge, Eulerfall, Filter, Witterung,
-    // k_c wie aus der HBT-Tabelle (wie StatiCulator Web)
+    // Stütze (Stützenfinder): N_d aus einem Auflager (R_k · γ_F) oder von Hand (N · γ_F, gammaN), Länge, Eulerfall
+    // oder eigenes β, um die schwache Achse z anders gehalten (eigene Länge L_z, Fall bzw. β_z) wie in StatiCulator Web,
+    // Filter, Witterung, k_c wie aus der HBT-Tabelle
     column: {
-      source: 'support', support: '', gamma: 1.5, N: null, L: 3, euler: 2,
+      source: 'support', support: '', gamma: 1.5, N: null, gammaN: 1, L: 3, euler: 2, beta: null,
+      zOwn: false, Lz: null, eulerZ: 2, betaZ: null,
       category: '', family: 'HEB', grade: 'S235', search: '', exposure: 0, kcTable: true, onlyFit: true, profile: '',
     },
   };
@@ -120,8 +122,15 @@ export function sanitizeDesign(raw) {
     support: legacy ? '' : text(c.support, 20),
     gamma: legacy ? 1.5 : num(c.gamma, 0.01, 10, 1.5),
     N: num(c.N, 1e-9, 1e7, null),
+    // Lastbeiwert zu N von Hand; frühere Zustände hatten N_d direkt (= γ_F 1.0)
+    gammaN: num(c.gammaN, 0.1, 10, 1),
     L: num(c.L, 0.01, 200, 3),
     euler: pick(c.euler, EULER_CASES.map((e) => e.id), 2),
+    beta: num(c.beta, 0.1, 10, null),
+    zOwn: c.zOwn === true,
+    Lz: num(c.Lz, 0.01, 200, null),
+    eulerZ: pick(c.eulerZ, EULER_CASES.map((e) => e.id), 2),
+    betaZ: num(c.betaZ, 0.1, 10, null),
     category: typeof c.category === 'string' ? text(c.category, 40) : d.column.category,
     family: typeof c.family === 'string' ? text(c.family, 40) : d.column.family,
     grade: typeof c.grade === 'string' ? text(c.grade, 12) : d.column.grade,
@@ -270,15 +279,25 @@ function columnForm(d) {
   const rows = [];
   const supports = supportOptions(ctx.getLast());
   supportSignature = supports.map((s) => `${s.name}:${s.type}:${s.x}:${fixed(s.Rz, 2)}`).join(',');
-  let source = `<span class="d-label">Normalkraft</span>${segmented('column.source', [['support', 'aus Auflager', 'Nd = Rk · γQ aus der Auflagerkraft eines Lagers'], ['manual', 'N<sub>d</sub> von Hand', 'Bemessungs-Druckkraft selbst eingeben']], c.source, 'Normalkraft')}`;
+  let source = `<span class="d-label">Normalkraft</span>${segmented('column.source', [['support', 'aus Auflager', 'Nd = Rk · γF aus der Auflagerkraft eines Lagers'], ['manual', 'N von Hand', 'Druckkraft selbst eingeben, Nd = N · γF (γF = 1.0: N ist schon der Bemessungswert)']], c.source, 'Normalkraft')}`;
   if (c.source === 'support') {
     source += selectField('column.support', 'Lager', [['', 'grösste Auflagerkraft'], ...supports.map((s) => [s.name, `Lager ${s.name} · ${SUPPORT_NAMES[s.type] || s.type} · x = ${fixed(s.x, 2)} m · Rk = ${fixed(s.Rz, 2)} kN`])], c.support)
       + inputField('column.gamma', 'Lastbeiwert γ<sub>F</sub>', c.gamma, { placeholder: '1.5' });
   } else {
-    source += inputField('column.N', 'N<sub>d</sub>', c.N, { unit: 'kN', placeholder: 'Druck' });
+    // wie StatiCulator Web: N mit Lastbeiwert (leer = 1.0)
+    source += inputField('column.N', 'N', c.N, { unit: 'kN', placeholder: 'Druck' })
+      + inputField('column.gammaN', 'Lastbeiwert γ<sub>F</sub>', c.gammaN, { placeholder: '1.0' });
   }
   rows.push(`<div class="d-row">${source}</div>`);
-  rows.push(`<div class="d-row">${inputField('column.L', 'Stützenlänge L', c.L, { unit: 'm' })}${eulerPicker('column.euler', c.euler)}</div>`);
+  // Knicklänge wie StatiCulator Web: Eulerfall oder eigenes β, um die schwache Achse z wahlweise anders gehalten
+  rows.push(`<div class="d-row">${inputField('column.L', 'Stützenlänge L', c.L, { unit: 'm' })}${eulerPicker('column.euler', c.euler)}${inputField('column.beta', 'eigenes β', c.beta, { placeholder: 'optional' })}</div>`);
+  rows.push(`<div class="d-row">${checkField('column.zOwn', 'um die schwache Achse z anders gehalten', c.zOwn, 'z. B. Riegel oder Wand in halber Höhe: eigene Länge und Lagerung für das Knicken um z')}`
+    + (c.zOwn
+      ? inputField('column.Lz', 'Länge L<sub>z</sub>', c.Lz, { unit: 'm', placeholder: plain(c.L) })
+        + selectField('column.eulerZ', 'Eulerfall um z', EULER_CASES.map((e) => [e.id, `Fall ${e.id} (β = ${e.k})`]), c.eulerZ)
+        + inputField('column.betaZ', 'eigenes β<sub>z</sub>', c.betaZ, { placeholder: 'optional' })
+      : '')
+    + '</div>');
   const context = columnFilterContext(c);
   rows.push(`<div class="d-row">${filterRow('column', c, options)}`
     + (context.mayIncludeTimber
@@ -388,7 +407,8 @@ function columnContext(x) {
     k: x.k,
     material: r ? r.material : null,
     table: x.table,
-    gamma: 1,
+    // Lastbeiwert zu N von Hand (Schritt „Bemessungslast“); aus dem Lager erklärt BeamSmith selbst
+    gamma: x.fromSupport ? 1 : x.gamma || 1,
     list: ['Die Profilliste zeigt zuerst die passenden Profile, das leichteste oben – es wird gewählt (bei gleichem Gewicht das mit der kleineren Fläche) –, danach die zu schwachen, das knappste zuerst. Ein Klick auf eine Zeile wählt ein anderes.'],
   };
 }
@@ -782,13 +802,15 @@ function beamResult(d, last) {
 
 function columnInput(c, last) {
   if (c.source === 'manual') {
-    if (!(c.N > 0)) return { error: 'Die Bemessungs-Druckkraft N<sub>d</sub> muss eine Zahl grösser als 0 kN sein.' };
-    return { NEd: c.N, fromSupport: false };
+    if (!(c.N > 0)) return { error: 'Die Druckkraft N muss eine Zahl grösser als 0 kN sein.' };
+    // wie StatiCulator Web: N_d = γ_F · N (leer = 1.0, N ist dann schon der Bemessungswert)
+    const gamma = c.gammaN > 0 ? c.gammaN : 1;
+    return { NEd: gamma * c.N, N: c.N, gamma, fromSupport: false };
   }
   if (!(c.gamma > 0)) return { error: 'Der Lastbeiwert muss eine Zahl grösser als 0 sein.' };
-  if (!last || !last.result || !last.result.ok) return { error: 'Das System oben ist noch nicht lösbar – ohne Auflagerkraft keine Normalkraft. System vervollständigen oder „N<sub>d</sub> von Hand“ wählen.' };
+  if (!last || !last.result || !last.result.ok) return { error: 'Das System oben ist noch nicht lösbar – ohne Auflagerkraft keine Normalkraft. System vervollständigen oder „N von Hand“ wählen.' };
   const supports = supportOptions(last);
-  if (!supports.length) return { error: 'Im System gibt es nur Einspannungen – der Stützenfinder bietet ihre Auflagerkraft nicht an. „N<sub>d</sub> von Hand“ wählen.' };
+  if (!supports.length) return { error: 'Im System gibt es nur Einspannungen – der Stützenfinder bietet ihre Auflagerkraft nicht an. „N von Hand“ wählen.' };
   // HighestSupportRow: ohne Wahl das Lager mit der grössten Auflagerkraft
   let support = c.support ? supports.find((s) => s.name === c.support) : null;
   if (!support) support = supports.reduce((best, s) => (s.Rz > best.Rz ? s : best), supports[0]);
@@ -805,10 +827,16 @@ function columnResult(d, last) {
   const input = columnInput(c, last);
   if (input.error) return `<p class="d-empty">${input.error}</p>`;
   const euler = EULER_CASES.find((e) => e.id === c.euler) || EULER_CASES[1];
-  const k = columnLengths({ L: c.L, euler: euler.id });
-  const lcrMM = k.LkY * 1000;
+  // Knicklängen wie StatiCulator Web (shared/column-check.js): Eulerfall oder eigenes β, um z wahlweise eigene Länge
+  // und Lagerung
+  const k = columnLengths({ L: c.L, euler: euler.id, beta: c.beta, zOwn: c.zOwn, Lz: c.Lz, eulerZ: c.eulerZ, betaZ: c.betaZ });
+  const lcrMM = { y: k.LkY * 1000, z: k.LkZ * 1000 };
+  // „L_K = 3.00 m“ bzw. „L_K,y = 5.00 m, L_K,z = 2.50 m“ (für Liste und Hinweise)
+  const lengthText = k.zOwn
+    ? `L<sub>K,y</sub> = ${fixed(k.LkY, 2)} m, L<sub>K,z</sub> = ${fixed(k.LkZ, 2)} m`
+    : `L<sub>K</sub> = ${fixed(k.LkY, 2)} m`;
   if (!(input.NEd > 0)) {
-    return `<p class="d-empty">Keine Druckkraft gewählt: ${input.support ? `Lager ${escapeHtml(input.support.name)} hat R<sub>k</sub> = ${det(input.support.Rz)} kN (nach oben positiv). Ein Lager mit Druck wählen oder „N<sub>d</sub> von Hand“.` : ''}</p>`;
+    return `<p class="d-empty">Keine Druckkraft gewählt: ${input.support ? `Lager ${escapeHtml(input.support.name)} hat R<sub>k</sub> = ${det(input.support.Rz)} kN (nach oben positiv). Ein Lager mit Druck wählen oder „N von Hand“.` : ''}</p>`;
   }
   const exposure = EXPOSURES.find((e) => e.id === c.exposure) || EXPOSURES[0];
   const filter = { category: c.category, family: c.family, grade: c.grade, search: c.search };
@@ -818,14 +846,14 @@ function columnResult(d, last) {
   const rows = c.onlyFit ? all.rows.filter((r) => r.ok || r === chosen) : all.rows;
   // automatisch wie in StatiCulator Web: das leichteste passende Profil (oben in der Liste); reicht keins, keines
   if (!chosen) chosen = all.lightest;
-  const demandText = `N<sub>d</sub> = ${kn(input.NEd)} kN, L<sub>K</sub> = ${fixed(k.LkY, 2)} m`;
+  const demandText = `N<sub>d</sub> = ${kn(input.NEd)} kN, ${lengthText}`;
   // Rundrohre der Klasse 4 (Schalenbeulen, EN 1993-1-6) weist die App nicht nach: sie fehlen in der Liste
   const outText = all.unsupported ? ` · ${all.unsupported} Rundrohr${all.unsupported === 1 ? '' : 'e'} der Klasse 4 nicht nachgewiesen` : '';
   const famCol = !c.family;
   const headRow = `<tr><th>Profil</th>${famCol ? '<th>Familie</th>' : ''}<th>Güte</th><th class="num">kg/m</th><th class="num">A [cm²]</th><th class="num" title="ideale Euler-Knicklast (zur Information)">N<sub>cr</sub> [kN]</th><th class="num">N<sub>K,Rd</sub> [kN]</th><th class="num">η</th><th class="c"></th><th class="c">Achse</th></tr>`;
   // EffectiveGradeText: Güte des Profils, sonst die gewählte (bzw. S355) mit *
   const gradeText = (p) => ((String(p.grade).trim() || p.timber) ? p.grade : `${c.grade || 'S355'}*`);
-  // N_K,Rd wie im Lösungsweg: Stahl auf ganze kN, Holz auf 0.1 kN
+  // N_K,Rd in der Liste: Stahl auf ganze kN, Holz auf 0.1 kN (Kopf und Lösungsweg genauer)
   const nrdText = (r) => fixed(r.nrd, r.profile.timber ? 1 : 0);
   const body = rows.map((r) => {
     const p = r.profile;
@@ -841,7 +869,7 @@ function columnResult(d, last) {
     const none = !all.rows.length;
     const reason = none && all.unsupported
       ? `${all.unsupported === 1 ? 'Das Rundrohr ist' : `Alle ${all.unsupported} Rundrohre sind`} in dieser Güte Querschnittsklasse 4 (d/t &gt; 90 ε²): Das örtliche Beulen der Rohrwand (EN 1993-1-6) rechnet die App nicht. Dickeres Rohr, tiefere Güte oder andere Familie wählen.`
-      : none ? 'Kein Profil für diese Filter.' : `N<sub>d</sub> = ${kn(input.NEd)} kN, L<sub>K</sub> = ${fixed(k.LkY, 2)} m – andere Kategorie, Familie, Güte oder kürzere Knicklänge wählen.`;
+      : none ? 'Kein Profil für diese Filter.' : `N<sub>d</sub> = ${kn(input.NEd)} kN, ${lengthText} – andere Kategorie, Familie, Güte oder kürzere Knicklänge wählen.`;
     const topHtml = designHead({ title: none ? 'Kein Profil in der Liste' : 'Kein Profil reicht', eta: 2, bar: !none, state: 'bad', verdict: none ? '✕ kein Nachweis' : '', detail: reason });
     let steps = '';
     if (!none) {
@@ -855,9 +883,13 @@ function columnResult(d, last) {
   exp.r = r;
   const badge = manual ? '' : ' <span class="d-auto">automatisch gewählt</span>';
   const sameAxes = Math.abs(r.y.nrd - r.z.nrd) < 1e-9;
-  // Kopf wie in StatiCulator Web („HEB 200 · S235“, „C24 · b/h = 120/220 mm“), dazu Lager und Eulerfall (Stützenfinder)
+  // Kopf wie in StatiCulator Web („HEB 200 · S235“, „C24 · b/h = 120/220 mm“), dazu Lager und Knicklänge (Stützenfinder)
   const where = input.fromSupport ? ` · Stütze auf Lager ${escapeHtml(input.support.name)}` : '';
-  const detail = `N<sub>K,Rd</sub> = ${kn(r.nrd)} kN${sameAxes ? '' : ` (Knicken um ${r.axis})`} · N<sub>d</sub> = ${kn(input.NEd)} kN${where} · L<sub>K</sub> = ${fixed(k.LkY, 2)} m (Fall ${euler.id}, β = ${euler.k})`;
+  const caseText = (beta, own, id) => (own > 0 ? `β = ${plain(own)}` : `Fall ${id}, β = ${beta}`);
+  const lengthHead = k.zOwn
+    ? `L<sub>K,y</sub> = ${fixed(k.LkY, 2)} m (${caseText(k.beta, c.beta, euler.id)}) · L<sub>K,z</sub> = ${fixed(k.LkZ, 2)} m (${caseText(k.betaZ, c.betaZ, c.eulerZ)})`
+    : `L<sub>K</sub> = ${fixed(k.LkY, 2)} m (${caseText(k.beta, c.beta, euler.id)})`;
+  const detail = `N<sub>K,Rd</sub> = ${kn(r.nrd)} kN${sameAxes ? '' : ` (Knicken um ${r.axis})`} · N<sub>d</sub> = ${kn(input.NEd)} kN${where} · ${lengthHead}`;
   const top = designHead({
     title: `${p.timber ? `${escapeHtml(p.grade)} · b/h = ${fixed(p.b, 0)}/${fixed(p.h, 0)} mm` : `${escapeHtml(p.name)} · ${escapeHtml(gradeText(p))}`}${badge}`,
     eta: r.eta,
@@ -881,7 +913,7 @@ function columnIntro(input, k) {
     body += note('Die Auflagerkraft läuft als Normalkraft durch die Stütze; γ<sub>F</sub> macht aus dem charakteristischen Wert den Bemessungswert. Das Eigengewicht der Stütze ist nicht eingerechnet.');
     html += step(n++, `Stütze auf Lager ${escapeHtml(s.name)}`, 'aus dem System oben', body);
   } else {
-    html += manualLoadStep(n++, { N: input.NEd, gamma: 1 }, step);
+    html += manualLoadStep(n++, { N: input.N, gamma: input.gamma }, step);
   }
   html += lengthStep(n++, k, step);
   return { html, next: n };
@@ -899,14 +931,14 @@ function columnSteps(r, input, k, exposure, c) {
     const moisture = TIMBER_EXPOSURE[exposure.id] || TIMBER_EXPOSURE[0];
     const out = timberColumnSteps({
       start: n, r: r.shared, material: r.material, grade: p.grade, etaW: exposure.factor, exposureText: escapeHtml(moisture.text.split(':')[0]),
-      table: c.kcTable,
+      table: c.kcTable, zOwn: k.zOwn,
     }, step);
     html += out.html;
     n = out.next;
   } else {
     const same = Math.abs(r.y.nrd - r.z.nrd) < 1e-9;
     const out = steelColumnSteps({
-      start: n, chosen: r.shared, profile: r.section, grade: r.grade,
+      start: n, chosen: r.shared, profile: r.section, grade: r.grade, zOwn: k.zOwn,
       sketch: String(p.family).trim().toUpperCase() === 'ROR' ? sketchOf(p, same ? null : r.axis) : undefined,
     }, step);
     html += out.html;
@@ -1023,7 +1055,7 @@ function readValue(element) {
   if (element.type === 'checkbox') return element.checked;
   if (element.tagName === 'SELECT') {
     // Witterung der Stütze als Zahl (Desktop-App), Feuchte des Trägers wie in StatiCulator Web als Kennwort
-    if (path === 'column.exposure') return Number(element.value);
+    if (path === 'column.exposure' || path === 'column.eulerZ') return Number(element.value);
     if (key === 'plastic') return element.value === 'true';
     if (key === 'limit') return Number(element.value);
     return element.value;
@@ -1037,9 +1069,11 @@ function readValue(element) {
   return !bad && Number.isFinite(value) ? value : null;
 }
 
-// Grenzen wie sanitizeDesign; leer heisst beim Träger: γ_F = 1.0 bzw. l_A wird berechnet
+// Grenzen wie sanitizeDesign; leer heisst beim Träger: γ_F = 1.0 bzw. l_A wird berechnet, bei der Stütze: γ_F zu N von
+// Hand 1.0, β und β_z aus dem Eulerfall, L_z = L
 const FIELD_RANGES = {
   'column.gamma': [1e-9, 10], 'column.N': [1e-9, 1e7], 'column.L': [1e-9, 200],
+  'column.gammaN': [0.1, 10], 'column.beta': [0.1, 10], 'column.betaZ': [0.1, 10], 'column.Lz': [0.01, 200],
   'beam.gamma': [0.1, 10], 'beam.lA': [10, 2000],
 };
 const REQUIRED = ['column.gamma', 'column.L'];
