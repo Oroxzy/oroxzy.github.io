@@ -13,6 +13,7 @@ import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch } from '../shared/ui-prefs.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
 import { exportImage } from '../shared/export-image.js';
+import { flash, changedItems } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { shearDerivation, momentDerivation, shearAreas, deflectionDerivation } from './cursor-derive.js';
 
@@ -541,6 +542,7 @@ function stepHistory(back) {
   if (!from.length || drag) return;
   to.push(undoHistory.current);
   const snapshot = JSON.parse(from.pop());
+  const before = clone(state.model);
   state.model = sanitizeModel({ ...snapshot.model, design: state.model.design });
   resetSteps();
   state.exampleId = snapshot.exampleId && exampleById(snapshot.exampleId) ? snapshot.exampleId : '';
@@ -551,6 +553,8 @@ function stepHistory(back) {
   renderInputs();
   update();
   updateHistoryButtons();
+  // was zurückgesetzt bzw. wiederholt wurde, leuchtet kurz auf
+  flashChanges(before);
   toast(back ? 'Rückgängig gemacht' : 'Wiederholt');
 }
 
@@ -789,6 +793,24 @@ function findRow(ref) {
   const [kind, index] = String(ref).split(':');
   const id = Object.keys(TABLE_KIND).find((key) => TABLE_KIND[key] === kind);
   return id ? document.querySelector(`#${id} tr[data-index="${index}"]`) : null;
+}
+
+// Kurz aufleuchten lassen, was sich gegenüber before (Modell vor der Aktion) geändert hat (shared/flash.js, gleich wie
+// StatiCulator Web): Zeilen der Lager und Lasten, in der Karte „Träger“ L (Trägerende), E, I, A, g, Eigengewicht, Profil
+function flashChanges(before, options = {}) {
+  const changed = changedItems(before, state.model);
+  const beamTable = $('beamTable');
+  const targets = [
+    ...changed.supports.map((s) => findRow(`S:${state.model.supports.indexOf(s)}`)),
+    ...changed.loads.map((l) => findRow(`L:${state.model.loads.indexOf(l)}`)),
+  ];
+  if (changed.axis.length) targets.push(beamTable.querySelector('input[data-field="L"]'));
+  for (const key of changed.beam) {
+    if (key === 'profile') targets.push(beamTable.querySelector('.profile-name'));
+    else if (key === 'selfWeight') targets.push(beamTable.querySelector('label.self-weight'));
+    else if (['E', 'I', 'A', 'g'].includes(key)) targets.push(beamTable.querySelector(`input[data-field="${key}"]`));
+  }
+  flash(targets, options);
 }
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -1364,6 +1386,7 @@ function endDrag(event) {
   if (!drag || (event && event.pointerId !== drag.pointerId)) return;
   removeGhost();
   const moved = drag.moved;
+  const before = drag.snapshot;
   // die letzte Bewegung ist evtl. noch nicht gerechnet (nächstes Bild): jetzt mit dem Stand vor dem Ziehen
   if (moved && (drag.kind === 'P' || drag.kind === 'Am')) state.spanMoved = keepOnBeam();
   drag = null;
@@ -1378,6 +1401,8 @@ function endDrag(event) {
     renderBeamTable();
     renderSupportTable();
     renderLoadTable();
+    // was in der Skizze verschoben wurde (auch mitgenommene Lasten), leuchtet in den Tabellen kurz auf
+    flashChanges(before);
     scheduleUpdate();
   }
 }
@@ -1387,6 +1412,12 @@ function endDrag(event) {
 // davor aus, damit abgeschnittene Lasten beim Zurückgehen wieder ganz sind. Jede andere Änderung beginnt eine
 // neue Serie.
 function nudgeSelection(dx, dz) {
+  const before = clone(state.model);
+  nudgeSteps(dx, dz);
+  flashChanges(before);
+}
+
+function nudgeSteps(dx, dz) {
   const axisMove = state.selection.some((ref) => ref.startsWith('P:') || ref.startsWith('A:'));
   if (!axisMove) {
     nudgeSeries = null;
@@ -1538,6 +1569,7 @@ function applyDimension(info, value) {
   const target = info.axis === 'x'
     ? (moveB ? info.va + value : info.vb - value)
     : (moveB ? info.va - value : info.vb + value);
+  const before = clone(state.model);
   moveOwner(ref, info.axis, oldValue, roundMm(target), info.a !== info.b);
   state.exampleId = '';
   $('exampleSelect').value = '';
@@ -1545,6 +1577,7 @@ function applyDimension(info, value) {
   renderBeamTable();
   renderSupportTable();
   renderLoadTable();
+  flashChanges(before);
   scheduleUpdate();
 }
 
@@ -3151,6 +3184,7 @@ function init() {
     // „Profil übernehmen“ wie in der Desktop-App: E, I, A und Eigengewicht g des Profils in die Karte „Träger“
     getModel: () => state.model,
     applyProfile: ({ name, E, I, A, g, selfWeight }) => {
+      const before = clone(state.model);
       const beam = state.model.beam;
       state.model.beam = {
         ...beam,
@@ -3162,6 +3196,8 @@ function init() {
       state.exampleId = '';
       $('exampleSelect').value = '';
       renderBeamTable();
+      // zeigen, wohin übernommen wurde: Felder der Karte „Träger“ leuchten auf (und kommen ins Bild)
+      flashChanges(before, { scroll: true });
       scheduleUpdate();
     },
   });

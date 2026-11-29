@@ -77,6 +77,28 @@ select, input[type="text"] {
 }
 input[type="text"].invalid { border-color: var(--red); background: #fff5f5; }
 
+/* Kurzes Aufleuchten (shared/flash.js): Hier hat sich durch eine Aktion an anderer Stelle etwas geändert – gezogenes
+   Lager → Zeile der Tabelle, „Profil übernehmen“ → Felder der Karte „Träger“, Rückgängig → was zurückgesetzt wurde.
+   Gelb, damit es sich von der blauen Auswahl unterscheidet; als Schatten, damit der Hintergrund des Felds bleibt. */
+:root { --flash: rgba(250, 204, 21, 0.42); --flash-ring: #f59e0b; }
+@media screen { html[data-theme="dark"] { --flash: rgba(250, 204, 21, 0.26); --flash-ring: #fbbf24; } }
+@keyframes flash-field {
+  0%, 30% { box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 2px var(--flash-ring); }
+  100% { box-shadow: inset 0 0 0 999px transparent, 0 0 0 2px transparent; }
+}
+@keyframes flash-cell {
+  0%, 30% { box-shadow: inset 0 0 0 999px var(--flash); }
+  100% { box-shadow: inset 0 0 0 999px transparent; }
+}
+.flash:not(tr) { animation: flash-field 1.5s ease-out; border-radius: 7px; }
+tr.flash > td { animation: flash-cell 1.5s ease-out; }
+/* „Bewegung reduzieren“: dieselbe Markierung ohne Ausblenden, sie verschwindet nach 1.5 s auf einmal (flash.js) */
+@media (prefers-reduced-motion: reduce) {
+  .flash:not(tr) { animation: none; box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 2px var(--flash-ring); }
+  tr.flash > td { animation: none; box-shadow: inset 0 0 0 999px var(--flash); }
+}
+@media print { .flash:not(tr), tr.flash > td { animation: none; outline: none; } }
+
 /* Aufteilung */
 .layout {
   display: grid;
