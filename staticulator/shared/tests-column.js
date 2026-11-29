@@ -133,8 +133,8 @@ export function stepTexts(html) {
 
 // Sollwerte des Fingerabdrucks je Fall (Rechnung mit column-check.js, Lösungsweg mit column-steps.js); null = nicht prüfen
 export const COLUMN_TEXT_HASH = {
-  heb200: '9512c728', hea260: '9f569815', ipe600: '4cde3849', rrk200: '71759508', c24: 'cb07740a', 'gl24h-wet': '9d775025',
-  'heb200-z': 'f3ae3e0b', 'c24-z': '1d50a82d',
+  heb200: '6b50eea9', hea260: 'c4321d9f', ipe600: '315b7b1e', rrk200: '1ab252b5', c24: 'cb07740a', 'gl24h-wet': '9d775025',
+  'heb200-z': 'e91f4e46', 'c24-z': '1d50a82d',
 };
 
 // Sollwerte des Fingerabdrucks im Erklärmodus („Warum?“-Boxen ohne die Absätze nur einer App, Begriffe); null = nicht prüfen

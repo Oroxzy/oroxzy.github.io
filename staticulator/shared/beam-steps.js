@@ -80,7 +80,7 @@ function resistanceNote(chosen) {
   if (chosen.plastic) return 'Plastischer Widerstand W<sub>pl</sub> (Querschnittsklasse 1 oder 2).';
   if (!chosen.plasticRequested) return 'Elastischer Widerstand W<sub>el</sub>.';
   if (chosen.elastic === 'class3' && chosen.wBar) {
-    return 'Querschnittsklasse 3 → elastisch (plastisch erst bei Klasse 1 oder 2). Bei Doppel-T-Profilen begrenzt man die Spannung wie SIA 263 und SZS C5 in der Flanschmitte: Der Flansch ist dünn, seine Spannung ändert sich über die Dicke kaum. Darum W̄<sub>y</sub> = I<sub>y</sub> / ((h − t<sub>f</sub>)/2) statt W<sub>el,y</sub> = I<sub>y</sub> / (h/2), rund 5 % mehr.';
+    return 'Querschnittsklasse 3 → elastisch (plastisch erst bei Klasse 1 oder 2). Bei Doppel-T-Profilen begrenzt man die Spannung wie SIA 263 in der Flanschmitte (SZS C5 führt W̄<sub>y</sub> als eigene Spalte): Der Flansch ist dünn, seine Spannung ändert sich über die Dicke kaum. Darum W̄<sub>y</sub> = I<sub>y</sub> / ((h − t<sub>f</sub>)/2) statt W<sub>el,y</sub> = I<sub>y</sub> / (h/2), rund 5 % mehr.';
   }
   return {
     class3: 'Querschnittsklasse 3 → elastisch mit W<sub>el</sub>: Nur die äusserste Faser darf die Fliessgrenze erreichen (plastisch erst bei Klasse 1 oder 2).',
