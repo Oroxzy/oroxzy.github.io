@@ -77,27 +77,59 @@ select, input[type="text"] {
 }
 input[type="text"].invalid { border-color: var(--red); background: #fff5f5; }
 
-/* Kurzes Aufleuchten (shared/flash.js): Hier hat sich durch eine Aktion an anderer Stelle etwas geändert – gezogenes
-   Lager → Zeile der Tabelle, „Profil übernehmen“ → Felder der Karte „Träger“, Rückgängig → was zurückgesetzt wurde.
-   Gelb, damit es sich von der blauen Auswahl unterscheidet; als Schatten, damit der Hintergrund des Felds bleibt. */
-:root { --flash: rgba(250, 204, 21, 0.42); --flash-ring: #f59e0b; }
-@media screen { html[data-theme="dark"] { --flash: rgba(250, 204, 21, 0.26); --flash-ring: #fbbf24; } }
+/* Aufploppen (shared/flash.js): Hier hat sich durch eine Aktion an anderer Stelle etwas geändert – Tabelle ↔ Skizze,
+   „Profil übernehmen“ → Felder der Karte „Träger“, Rückgängig → was zurückgesetzt wurde. Kurz grösser, federt zurück,
+   ein gelber Lichtring läuft nach aussen und blendet aus. Gelb, damit es sich von der blauen Auswahl unterscheidet; als
+   Schatten, damit der Hintergrund des Felds bleibt. */
+:root { --flash: rgba(250, 204, 21, 0.45); --flash-ring: rgba(245, 158, 11, 0.95); }
+@media screen { html[data-theme="dark"] { --flash: rgba(250, 204, 21, 0.28); --flash-ring: rgba(251, 191, 36, 0.95); } }
 @keyframes flash-field {
-  0%, 30% { box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 2px var(--flash-ring); }
-  100% { box-shadow: inset 0 0 0 999px transparent, 0 0 0 2px transparent; }
+  0% { transform: scale(1); box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 0 var(--flash-ring); }
+  16% { transform: scale(1.09); box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 3px var(--flash-ring); }
+  34% { transform: scale(0.97); }
+  50% { transform: scale(1.02); box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 7px rgba(245, 158, 11, 0.35); }
+  64% { transform: scale(1); }
+  100% { transform: scale(1); box-shadow: inset 0 0 0 999px transparent, 0 0 0 12px transparent; }
+}
+@keyframes flash-row {
+  0% { transform: scale(1); }
+  18% { transform: scale(1.025); }
+  38% { transform: scale(0.995); }
+  56%, 100% { transform: scale(1); }
 }
 @keyframes flash-cell {
-  0%, 30% { box-shadow: inset 0 0 0 999px var(--flash); }
+  0%, 35% { box-shadow: inset 0 0 0 999px var(--flash); }
   100% { box-shadow: inset 0 0 0 999px transparent; }
 }
-.flash:not(tr) { animation: flash-field 1.5s ease-out; border-radius: 7px; }
+.flash:not(tr) { animation: flash-field 1.5s cubic-bezier(0.2, 0.8, 0.3, 1); border-radius: 7px; position: relative; z-index: 1; }
+tr.flash { animation: flash-row 0.8s cubic-bezier(0.2, 0.8, 0.3, 1); }
 tr.flash > td { animation: flash-cell 1.5s ease-out; }
-/* „Bewegung reduzieren“: dieselbe Markierung ohne Ausblenden, sie verschwindet nach 1.5 s auf einmal (flash.js) */
+/* Skizze: das Element ploppt um seine Mitte auf und leuchtet; breite Streckenlasten nur sanft (sonst zu gross) */
+@keyframes flash-svg {
+  0% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
+  18% { transform: scale(1.3); filter: drop-shadow(0 0 7px var(--flash-ring)); }
+  38% { transform: scale(0.92); }
+  56% { transform: scale(1.08); filter: drop-shadow(0 0 5px var(--flash-ring)); }
+  72% { transform: scale(1); }
+  100% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
+}
+@keyframes flash-svg-soft {
+  0% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
+  20% { transform: scale(1.06); filter: drop-shadow(0 0 7px var(--flash-ring)); }
+  45% { transform: scale(0.99); }
+  65% { transform: scale(1.01); filter: drop-shadow(0 0 5px var(--flash-ring)); }
+  100% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
+}
+.figure [data-ref].flash:not([transform]) { transform-box: fill-box; transform-origin: center; animation: flash-svg 1.1s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.figure [data-drag^="q:"].flash:not([transform]) { animation-name: flash-svg-soft; }
+/* „Bewegung reduzieren“: ohne Springen und Ausblenden, die Markierung verschwindet nach 1.5 s auf einmal (flash.js) */
 @media (prefers-reduced-motion: reduce) {
   .flash:not(tr) { animation: none; box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 2px var(--flash-ring); }
+  tr.flash { animation: none; }
   tr.flash > td { animation: none; box-shadow: inset 0 0 0 999px var(--flash); }
+  .figure [data-ref].flash:not([transform]) { animation: none; box-shadow: none; filter: drop-shadow(0 0 4px var(--flash-ring)); }
 }
-@media print { .flash:not(tr), tr.flash > td { animation: none; outline: none; } }
+@media print { .flash:not(tr), tr.flash, tr.flash > td, .figure [data-ref].flash { animation: none; outline: none; filter: none; } }
 
 /* Aufteilung */
 .layout {
