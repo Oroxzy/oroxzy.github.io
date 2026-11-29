@@ -17,10 +17,24 @@
     <meta name="theme-color" content="#fafaf8" media="(prefers-color-scheme: light)">
     <meta name="theme-color" content="#101111" media="(prefers-color-scheme: dark)">
     <link rel="icon" href="favicon.svg" type="image/svg+xml">
+    <script>
+        // Vor dem ersten Zeichnen (kein Aufblitzen), wie in den Apps:
+        // Darstellung auto, hell oder dunkel; Schriftgrösse gemeinsam mit den Apps (baustatik-web-zoom, 90–150 %)
+        (function () {
+            var wahl = 'auto';
+            try { wahl = localStorage.getItem('startseite-theme') || 'auto'; } catch (e) { /* ohne Speicher: auto */ }
+            var dunkel = wahl === 'dark' || (wahl === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+            document.documentElement.setAttribute('data-theme', dunkel ? 'dark' : 'light');
+            try {
+                var zoom = parseFloat(localStorage.getItem('baustatik-web-zoom'));
+                if (zoom >= 0.9 && zoom <= 1.5 && zoom !== 1) document.documentElement.style.zoom = String(zoom);
+            } catch (e) { /* ohne Speicher: 100 % */ }
+        })();
+    </script>
     <style>
         /* Startseite im Stil „Ruhig“: ein Register. Eine Spalte, eine Akzentfarbe, feine Linien, keine Kästen. */
         :root {
-            color-scheme: light dark;
+            color-scheme: light;
             --bg: #fafaf8;
             --fg: #141414;
             --muted: #66665f;
@@ -32,8 +46,21 @@
             --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
         }
 
+        /* dunkel: gewählt oder (ohne Skript) vom System */
+        :root[data-theme="dark"] {
+            color-scheme: dark;
+            --bg: #101111;
+            --fg: #ecece8;
+            --muted: #9c9c95;
+            --line: #2c2d2d;
+            --hover: #191a1a;
+            --accent: #ff6b5e;
+            --bild-rand: #3a3b3b;
+        }
+
         @media (prefers-color-scheme: dark) {
-            :root {
+            :root:not([data-theme]) {
+                color-scheme: dark;
                 --bg: #101111;
                 --fg: #ecece8;
                 --muted: #9c9c95;
@@ -46,7 +73,11 @@
 
         *, *::before, *::after { box-sizing: border-box; }
 
-        html { -webkit-text-size-adjust: 100%; }
+        /* Grundgrösse wächst mit dem Bildschirm: 16 px am Handy, etwa 19 px bei 1500 px, höchstens 21 px */
+        html {
+            -webkit-text-size-adjust: 100%;
+            font-size: clamp(100%, 0.7vw + 0.5rem, 131.25%);
+        }
 
         body {
             margin: 0;
@@ -77,15 +108,15 @@
 
         /* ---------- Raster: schmale Randspalte für Marken, Lesespalte für den Inhalt ---------- */
         .blatt {
-            max-width: 936px;
+            max-width: 64rem;
             margin: 0 auto;
-            padding: 0 28px;
+            padding: 0 1.75rem;
         }
 
         .raster {
             display: grid;
-            grid-template-columns: 164px minmax(0, 1fr);
-            column-gap: 36px;
+            grid-template-columns: 10.5rem minmax(0, 1fr);
+            column-gap: 2.25rem;
         }
 
         .rand {
@@ -97,7 +128,7 @@
 
         /* ---------- Kopf ---------- */
         .kopf {
-            padding: 72px 0 44px;
+            padding: 4.5rem 0 2.75rem;
             align-items: start;
         }
 
@@ -105,7 +136,7 @@
 
         h1 {
             margin: 0;
-            font-size: clamp(2rem, 1.2rem + 3vw, 2.875rem);
+            font-size: clamp(2rem, 1.2rem + 3vw, 3.25rem);
             font-weight: 700;
             line-height: 1.06;
             letter-spacing: -0.028em;
@@ -114,7 +145,7 @@
         .untertitel {
             margin: 0;
             color: var(--muted);
-            font-size: clamp(2rem, 1.2rem + 3vw, 2.875rem);
+            font-size: clamp(2rem, 1.2rem + 3vw, 3.25rem);
             font-weight: 400;
             line-height: 1.06;
             letter-spacing: -0.028em;
@@ -124,7 +155,7 @@
             display: flex;
             flex-wrap: wrap;
             gap: 4px 24px;
-            margin: 26px 0 0;
+            margin: 1.6rem 0 0;
             padding: 0;
             list-style: none;
             font-size: 0.875rem;
@@ -133,7 +164,7 @@
         .links a {
             display: inline-flex;
             align-items: center;
-            min-height: 32px;
+            min-height: 2rem;
             color: var(--muted);
             text-decoration: underline;
             text-decoration-color: var(--line);
@@ -144,6 +175,38 @@
         .links a:hover {
             color: var(--fg);
             text-decoration-color: var(--accent);
+        }
+
+        /* Darstellung: Auto · Hell · Dunkel, leise wie die Links */
+        .thema {
+            display: inline-flex;
+            align-items: center;
+            gap: 0 0.75rem;
+        }
+
+        .thema::before {
+            content: "";
+            width: 1px;
+            height: 1em;
+            margin-right: 0.25rem;
+            background: var(--line);
+        }
+
+        .thema button {
+            min-height: 2rem;
+            padding: 0;
+            border: 0;
+            background: none;
+            color: var(--muted);
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .thema button:hover { color: var(--fg); }
+
+        .thema button[aria-pressed="true"] {
+            color: var(--fg);
+            box-shadow: inset 0 -1px 0 var(--accent);
         }
 
         /* ---------- Suche: eine leise Zeile ---------- */
@@ -163,7 +226,7 @@
         .suchzeile input {
             flex: 1;
             min-width: 0;
-            height: 52px;
+            height: 3.25rem;
             padding: 0;
             border: 0;
             border-radius: 0;
@@ -269,12 +332,12 @@
         .zeile {
             position: relative;
             display: grid;
-            grid-template-columns: 38px minmax(0, 1fr) auto auto;
+            grid-template-columns: 3rem minmax(0, 1fr) auto auto;
             grid-template-areas: "logo text mehr aktion";
             align-items: center;
-            column-gap: 16px;
-            margin: 0 -12px;
-            padding: 15px 12px;
+            column-gap: 1.125rem;
+            margin: 0 -0.75rem;
+            padding: 1.125rem 0.75rem;
             transition: background-color 0.15s ease;
         }
 
@@ -284,11 +347,11 @@
             grid-area: logo;
             display: grid;
             place-items: center;
-            width: 38px;
-            height: 30px;
+            width: 3rem;
+            height: 2.4rem;
         }
 
-        .logo img { display: block; width: 38px; height: 30px; }
+        .logo img { display: block; width: 100%; height: 100%; }
 
         .logo.initialen {
             border: 1px solid var(--line);
@@ -302,7 +365,7 @@
 
         .text h3 {
             margin: 0;
-            font-size: 1.0625rem;
+            font-size: 1.25rem;
             font-weight: 600;
             line-height: 1.35;
             letter-spacing: -0.005em;
@@ -337,7 +400,7 @@
             overflow: hidden;
             margin: 1px 0 0;
             color: var(--muted);
-            font-size: 0.9375rem;
+            font-size: 1rem;
             line-height: 1.4;
             -webkit-box-orient: vertical;
             -webkit-line-clamp: 1;
@@ -351,14 +414,14 @@
             display: inline-flex;
             align-items: center;
             gap: 7px;
-            min-height: 40px;
+            min-height: 2.5rem;
             padding: 0 8px;
             border: 0;
             border-radius: 3px;
             background: none;
             color: var(--muted);
             font: inherit;
-            font-size: 0.875rem;
+            font-size: 0.9375rem;
             cursor: pointer;
         }
 
@@ -391,8 +454,8 @@
             align-items: center;
             justify-content: flex-end;
             gap: 6px 14px;
-            min-width: 92px;
-            font-size: 0.9375rem;
+            min-width: 6rem;
+            font-size: 1.0625rem;
             font-weight: 600;
             white-space: nowrap;
         }
@@ -443,8 +506,9 @@
         .details.offen > .innen { opacity: 1; }
 
         .inhalt {
-            padding: 6px 0 34px 54px;
-            font-size: 0.9375rem;
+            /* bündig mit dem Namen: Logobreite + Abstand */
+            padding: 0.4rem 0 2.1rem 4.125rem;
+            font-size: 1rem;
             line-height: 1.55;
         }
 
@@ -585,7 +649,9 @@
 
             .links { margin-top: 14px; gap: 0 14px; font-size: 0.8125rem; }
 
-            .links a { min-height: 44px; }
+            .links a, .thema button { min-height: 44px; }
+
+            .thema::before { display: none; }
 
             .suche label.rand { display: none; }
 
@@ -604,8 +670,10 @@
                 padding: 18px 0 4px;
             }
 
+            .logo { width: 2.75rem; height: 2.2rem; }
+
             .zeile {
-                grid-template-columns: 38px minmax(0, 1fr) auto;
+                grid-template-columns: 2.75rem minmax(0, 1fr) auto;
                 grid-template-areas:
                     "logo text aktion"
                     ".    mehr mehr";
@@ -661,6 +729,11 @@
                     <li><a href="https://ko-fi.com/oroxzy" target="_blank" rel="noopener">Ko-fi unterstützen</a></li>
                     <li><a href="mailto:jeremymeile@gmail.com" aria-label="Kontakt: jeremymeile@gmail.com">jeremymeile@gmail.com</a></li>
                     <li><a href="https://github.com/Oroxzy" target="_blank" rel="noopener">GitHub</a></li>
+                    <li class="thema" role="group" aria-label="Darstellung">
+                        <button type="button" data-thema="auto" aria-pressed="true" title="wie das System">Auto</button>
+                        <button type="button" data-thema="light" aria-pressed="false">Hell</button>
+                        <button type="button" data-thema="dark" aria-pressed="false">Dunkel</button>
+                    </li>
                 </ul>
             </div>
         </header>
@@ -699,6 +772,33 @@
     </noscript>
 
     <script>
+        // Darstellung umschalten; „Auto“ folgt dem System, auch wenn es während des Besuchs wechselt
+        (function () {
+            const knoepfe = document.querySelectorAll('.thema button');
+            const system = window.matchMedia('(prefers-color-scheme: dark)');
+            const leiste = { light: '#fafaf8', dark: '#101111' };
+            let wahl = 'auto';
+            try { wahl = localStorage.getItem('startseite-theme') || 'auto'; } catch (e) { /* ohne Speicher: auto */ }
+
+            function anwenden() {
+                const thema = wahl === 'dark' || (wahl === 'auto' && system.matches) ? 'dark' : 'light';
+                document.documentElement.setAttribute('data-theme', thema);
+                document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.setAttribute('content', leiste[thema]));
+                knoepfe.forEach(k => k.setAttribute('aria-pressed', String(k.dataset.thema === wahl)));
+            }
+
+            knoepfe.forEach(k => k.addEventListener('click', () => {
+                wahl = k.dataset.thema;
+                try {
+                    if (wahl === 'auto') localStorage.removeItem('startseite-theme');
+                    else localStorage.setItem('startseite-theme', wahl);
+                } catch (e) { /* ohne Speicher: gilt nur bis zum Neuladen */ }
+                anwenden();
+            }));
+            system.addEventListener('change', () => { if (wahl === 'auto') anwenden(); });
+            anwenden();
+        })();
+
         (async function () {
             /* ---------- Daten: downloads.csv (eine Zeile je Eintrag) und details.json (Kennzeile, Merkmale, Details) ---------- */
             const csvFilePath = 'downloads.csv?v=2026-11-29-ruhig';
