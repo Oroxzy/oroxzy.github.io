@@ -77,59 +77,54 @@ select, input[type="text"] {
 }
 input[type="text"].invalid { border-color: var(--red); background: #fff5f5; }
 
-/* Aufploppen (shared/flash.js): Hier hat sich durch eine Aktion an anderer Stelle etwas geändert – Tabelle ↔ Skizze,
-   „Profil übernehmen“ → Felder der Karte „Träger“, Rückgängig → was zurückgesetzt wurde. Kurz grösser, federt zurück,
-   ein gelber Lichtring läuft nach aussen und blendet aus. Gelb, damit es sich von der blauen Auswahl unterscheidet; als
-   Schatten, damit der Hintergrund des Felds bleibt. */
-:root { --flash: rgba(250, 204, 21, 0.45); --flash-ring: rgba(245, 158, 11, 0.95); }
-@media screen { html[data-theme="dark"] { --flash: rgba(250, 204, 21, 0.28); --flash-ring: rgba(251, 191, 36, 0.95); } }
-@keyframes flash-field {
-  0% { transform: scale(1); box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 0 var(--flash-ring); }
-  16% { transform: scale(1.09); box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 3px var(--flash-ring); }
-  34% { transform: scale(0.97); }
-  50% { transform: scale(1.02); box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 7px rgba(245, 158, 11, 0.35); }
-  64% { transform: scale(1); }
-  100% { transform: scale(1); box-shadow: inset 0 0 0 999px transparent, 0 0 0 12px transparent; }
+/* Aufblitzen (shared/flash.js): Hier hat sich durch eine Aktion an anderer Stelle etwas geändert – Tabelle ↔ Skizze,
+   „Profil übernehmen“ → Felder der Karte „Träger“, Rückgängig → was zurückgesetzt wurde. Eine neongrüne, leuchtende
+   Umrandung blitzt zweimal auf und klingt aus (1.6 s). Neongrün, damit es sich von der blauen Auswahl unterscheidet;
+   als Schatten, damit der Hintergrund des Felds bleibt. Nur Farbe und Leuchten: so fällt es auch bei „Bewegung
+   reduzieren“ auf (z. B. Windows mit ausgeschalteten Animationseffekten); sonst hüpft es beim ersten Blitz kurz. */
+:root { --flash: #12d40a; --flash-dim: rgba(18, 212, 10, 0.35); --flash-glow: rgba(18, 212, 10, 0.6); --flash-pop: none; --flash-pop-row: none; --flash-pop-svg: none; }
+@media screen { html[data-theme="dark"] { --flash: #39ff14; --flash-dim: rgba(57, 255, 20, 0.35); --flash-glow: rgba(57, 255, 20, 0.7); } }
+@media (prefers-reduced-motion: no-preference) { :root { --flash-pop: flash-pop; --flash-pop-row: flash-pop-row; --flash-pop-svg: flash-pop-svg; } }
+/* zweimal aufblitzen (bis 0.2 s und ab 0.5 s), dazwischen nur schwach, ab 0.8 s ausklingen */
+@keyframes flash-box {
+  0%, 13% { box-shadow: 0 0 0 2px var(--flash), 0 0 16px 4px var(--flash-glow); }
+  21% { box-shadow: 0 0 0 2px var(--flash-dim), 0 0 16px 4px transparent; }
+  30% { box-shadow: 0 0 0 3px var(--flash), 0 0 22px 6px var(--flash-glow); }
+  50% { box-shadow: 0 0 0 2px var(--flash), 0 0 18px 5px var(--flash-glow); }
+  100% { box-shadow: 0 0 0 2px transparent, 0 0 18px 5px transparent; }
 }
-@keyframes flash-row {
-  0% { transform: scale(1); }
-  18% { transform: scale(1.025); }
-  38% { transform: scale(0.995); }
-  56%, 100% { transform: scale(1); }
-}
-@keyframes flash-cell {
-  0%, 35% { box-shadow: inset 0 0 0 999px var(--flash); }
-  100% { box-shadow: inset 0 0 0 999px transparent; }
-}
-.flash:not(tr) { animation: flash-field 1.5s cubic-bezier(0.2, 0.8, 0.3, 1); border-radius: 7px; position: relative; z-index: 1; }
-tr.flash { animation: flash-row 0.8s cubic-bezier(0.2, 0.8, 0.3, 1); }
-tr.flash > td { animation: flash-cell 1.5s ease-out; }
-/* Skizze: das Element ploppt um seine Mitte auf und leuchtet; breite Streckenlasten nur sanft (sonst zu gross) */
+/* Skizze: die Linien des Elements leuchten */
 @keyframes flash-svg {
-  0% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
-  18% { transform: scale(1.3); filter: drop-shadow(0 0 7px var(--flash-ring)); }
-  38% { transform: scale(0.92); }
-  56% { transform: scale(1.08); filter: drop-shadow(0 0 5px var(--flash-ring)); }
-  72% { transform: scale(1); }
-  100% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
+  0%, 13% { filter: drop-shadow(0 0 1.5px var(--flash)) drop-shadow(0 0 5px var(--flash)) drop-shadow(0 0 12px var(--flash-glow)); }
+  21% { filter: drop-shadow(0 0 1.5px transparent) drop-shadow(0 0 5px transparent) drop-shadow(0 0 12px transparent); }
+  30%, 50% { filter: drop-shadow(0 0 2px var(--flash)) drop-shadow(0 0 6px var(--flash)) drop-shadow(0 0 14px var(--flash-glow)); }
+  100% { filter: drop-shadow(0 0 2px transparent) drop-shadow(0 0 6px transparent) drop-shadow(0 0 14px transparent); }
 }
-@keyframes flash-svg-soft {
-  0% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
-  20% { transform: scale(1.06); filter: drop-shadow(0 0 7px var(--flash-ring)); }
-  45% { transform: scale(0.99); }
-  65% { transform: scale(1.01); filter: drop-shadow(0 0 5px var(--flash-ring)); }
-  100% { transform: scale(1); filter: drop-shadow(0 0 0 transparent); }
+/* Beschriftungen der Skizze: die Schrift selbst leuchtet (ein Schein um den Text würde ihn verschmieren); ohne
+   Wert bei 100 % geht die Farbe zur eigenen zurück */
+@keyframes flash-lbl {
+  0%, 13% { fill: var(--flash); filter: drop-shadow(0 0 3px var(--flash-glow)); }
+  21% { fill: var(--flash); filter: drop-shadow(0 0 3px transparent); }
+  30%, 50% { fill: var(--flash); filter: drop-shadow(0 0 4px var(--flash-glow)); }
+  100% { filter: drop-shadow(0 0 4px transparent); }
 }
-.figure [data-ref].flash:not([transform]) { transform-box: fill-box; transform-origin: center; animation: flash-svg 1.1s cubic-bezier(0.2, 0.8, 0.3, 1); }
-.figure [data-drag^="q:"].flash:not([transform]) { animation-name: flash-svg-soft; }
-/* „Bewegung reduzieren“: ohne Springen und Ausblenden, die Markierung verschwindet nach 1.5 s auf einmal (flash.js) */
-@media (prefers-reduced-motion: reduce) {
-  .flash:not(tr) { animation: none; box-shadow: inset 0 0 0 999px var(--flash), 0 0 0 2px var(--flash-ring); }
-  tr.flash { animation: none; }
-  tr.flash > td { animation: none; box-shadow: inset 0 0 0 999px var(--flash); }
-  .figure [data-ref].flash:not([transform]) { animation: none; box-shadow: none; filter: drop-shadow(0 0 4px var(--flash-ring)); }
-}
-@media print { .flash:not(tr), tr.flash, tr.flash > td, .figure [data-ref].flash { animation: none; outline: none; filter: none; } }
+/* nur mit Bewegung: kurzer Hüpfer beim ersten Blitz */
+@keyframes flash-pop { 0% { transform: scale(1); } 14% { transform: scale(1.06); } 40%, 100% { transform: scale(1); } }
+@keyframes flash-pop-row { 0% { transform: scale(1); } 14% { transform: scale(1.015); } 40%, 100% { transform: scale(1); } }
+@keyframes flash-pop-svg { 0% { transform: scale(1); } 14% { transform: scale(1.2); } 40%, 100% { transform: scale(1); } }
+.flash:not(tr, svg *) { border-radius: 7px; position: relative; z-index: 1; animation: flash-box 1.6s linear, var(--flash-pop) 0.6s cubic-bezier(0.2, 0.8, 0.3, 1); }
+tr.flash { position: relative; z-index: 1; animation: flash-box 1.6s linear, var(--flash-pop-row) 0.6s cubic-bezier(0.2, 0.8, 0.3, 1); }
+/* Tabellenzelle (z. B. Profilname): ihren Schatten zeichnet der Browser bei border-collapse nur an den Ecken, darum
+   leuchtet eine eigene Ebene darüber */
+td.flash { animation: var(--flash-pop) 0.6s cubic-bezier(0.2, 0.8, 0.3, 1); }
+td.flash::after { content: ""; position: absolute; inset: 0; border-radius: 7px; pointer-events: none; animation: flash-box 1.6s linear; }
+.figure [data-ref].flash:not(.lbl) { animation: flash-svg 1.6s linear; }
+/* Hüpfer um die eigene Mitte; nicht bei Elementen mit transform-Attribut (das CSS-transform würde es ersetzen) */
+.figure [data-ref].flash:not([transform]) { transform-box: fill-box; transform-origin: center; }
+.figure [data-ref].flash:not(.lbl, [transform]) { animation: flash-svg 1.6s linear, var(--flash-pop-svg) 0.6s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.figure .lbl.flash:not([transform]) { animation: var(--flash-pop-svg) 0.6s cubic-bezier(0.2, 0.8, 0.3, 1); }
+.figure .lbl.flash text { animation: flash-lbl 1.6s linear; }
+@media print { .flash, .flash text, .flash::after { animation: none !important; } }
 
 /* Aufteilung */
 .layout {
