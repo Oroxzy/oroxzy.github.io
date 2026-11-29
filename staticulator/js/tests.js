@@ -53,6 +53,17 @@ export function runTests() {
   }
   // Bedienung: Dateien und Links öffnen (js/file-check.js, gleiche Regeln wie BeamSmith Web)
   results.push({ example: { title: 'Bedienung: Dateien und Links öffnen', source: 'js/file-check.js' }, checks: uiFileChecks() });
+  // Ungültiges z (Text statt Zahl): Fehler statt still auf der Achse rechnen; leer heisst weiter „auf der Achse“
+  const base = { axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }], loads: [{ kind: 'F', dir: 'down', value: 10, x: 3, z: null, name: '' }], pivot: 'B' };
+  const twoSupports = (zA) => [{ name: 'A', type: 'fest', x: 0, z: zA }, { name: 'B', type: 'rolle', x: 6 }];
+  const badSupport = solve({ ...base, supports: twoSupports(NaN) });
+  const badLoad = solve({ ...base, supports: twoSupports(null), loads: [{ ...base.loads[0], z: NaN }] });
+  const empty = solve({ ...base, supports: twoSupports(null) });
+  results.push({ example: { title: 'Bedienung: ungültiges z', source: 'js/statik.js' }, checks: [
+    { ok: !badSupport.ok && /Lager A: z ist keine gültige Zahl/.test(badSupport.error), text: `Lager A mit z „oben“: ${badSupport.ok ? 'gerechnet' : badSupport.error}` },
+    { ok: !badLoad.ok && /keine gültige Zahl/.test(badLoad.error), text: `Last mit z „oben“: ${badLoad.ok ? 'gerechnet' : badLoad.error}` },
+    { ok: empty.ok && Math.abs(empty.reactions[0].Rz - 5) < 1e-9, text: 'z leer: Lager auf der Achse, A_z = 5 kN' },
+  ] });
   return results;
 }
 

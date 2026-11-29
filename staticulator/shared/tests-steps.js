@@ -1,6 +1,7 @@
 // Tests zu den Bausteinen des Lösungswegs (shared/steps.js), gleich in beiden Apps: Formeln mit mehreren Werten
 // brechen nur zwischen den Werten um, die Nachweiszeile hält „0.50 < 1.0 ✓“ zusammen.
-import { texParts, proofTex, ratioText, step } from './steps.js';
+import { texParts, proofTex, ratioText, step, relation, given } from './steps.js';
+import { termsBox } from './design-terms.js';
 import { steelColumn, timberColumn, timberTension, TIMBER_COLUMN } from './column-check.js';
 import { steelColumnSteps, timberColumnSteps, timberTensionSteps, bucklingCaption } from './column-steps.js';
 import { profileRecord } from './steel-sections.js';
@@ -19,6 +20,18 @@ export function stepsChecks() {
   // zwei Werte: am „,\qquad“ geteilt, das Komma bleibt links
   let p = texParts('M_{\\max} = 70.00\\,\\text{kNm}\\ \\ (x = 3.00\\,\\text{m}),\\qquad M_{\\min} = -40.00\\,\\text{kNm}');
   checks.push({ ok: same(p, ['M_{\\max} = 70.00\\,\\text{kNm}\\ \\ (x = 3.00\\,\\text{m}),', 'M_{\\min} = -40.00\\,\\text{kNm}']), text: `M_max und M_min je für sich (${p.length} Teile)` });
+
+  // „=“ nur, wenn die gezeigten Zahlen genau das gezeigte Ergebnis ergeben, sonst „≈“
+  checks.push({
+    ok: relation(36.38 - 20.03, '16.34') === '\\approx' && relation(1.5 + 2.25, '3.75') === '=' && relation(-1e-4, '0.00') === '='
+      && relation(10 / 3, '3.33') === '=' && relation(10 / 3, '3.3') === '=' && relation(3.336, '3.33') === '\\approx',
+    text: 'relation(): 36.38 − 20.03 ≈ 16.34, 1.5 + 2.25 = 3.75, 10/3 = 3.33',
+  });
+
+  // Begriffe auch aus den Angaben (HTML): η_w beim Holzträger, f_c,90,d im Querdruck-Schritt
+  const terms = termsBox(given('η<sub>w</sub> = 0.8 (Feuchteklasse 2), η<sub>t</sub> = 1.0') + given('f<sub>c,90,d</sub> = 1.80 N/mm² (Festwert SIA 265)'), new Set());
+  const termNames = [...terms.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+  checks.push({ ok: termNames.includes('ηw') && termNames.includes('fc,90,d') && !termNames.includes('η'), text: `Begriffe aus Angaben: ${termNames.join(', ')}` });
 
   // drei Werte (Querschnittswerte der Stütze)
   p = texParts('A = 78.08\\,\\text{cm}^{2}\\text{},\\qquad i_y = 8.54\\,\\text{cm},\\qquad i_z = 5.07\\,\\text{cm}');

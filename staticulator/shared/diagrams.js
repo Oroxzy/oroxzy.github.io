@@ -327,7 +327,8 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
     const bad = Number.isFinite(c.allowed) && c.w > c.allowed + 1e-12;
     const sign = w >= 0 ? 'pos' : 'neg';
     parts.push(`<circle cx="${r(x)}" cy="${r(y)}" r="3.5" class="dg-mark dg-${sign}" fill="${w >= 0 ? POS_LINE : NEG_LINE}" stroke="#ffffff" stroke-width="1.5"/>`);
-    const name = c.what === 'Feld' ? 'w' : 'w Kragarm';
+    // „Feld“, „Feld A–B“ (Durchlaufträger) bzw. „Kragarm links/rechts“
+    const name = /^Kragarm/.test(c.what) ? 'w Kragarm' : 'w';
     const limit = Number.isFinite(c.allowed) ? ` ${bad ? '>' : '≤'} ${label(c.allowed * 1000, decimals)}` : '';
     const content = `${name} = ${label(w, decimals)}${limit} mm`;
     const ty = w >= 0 ? y + 17 : y - 8;

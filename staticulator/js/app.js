@@ -3389,14 +3389,22 @@ function init() {
       }
     }).observe(figureBox);
   }
-  // Ausdruck immer mit allen Massen und ohne Markierung, Skizze und Flächen in der Breite der Seite
+  // Ausdruck immer mit allen Massen und ohne Markierung, Skizze und Flächen in der Breite der Seite. Die Auswahl
+  // wird nur für den Druck aufgehoben und danach wiederhergestellt.
+  let printSelection = null;
   window.addEventListener('beforeprint', () => {
+    printSelection = state.selection.length ? { list: [...state.selection], source: state.selectionSource } : null;
     if (state.selection.length || state.hover) clearSelection();
     printing = true;
     redrawDrawings();
   });
   window.addEventListener('afterprint', () => {
     printing = false;
+    if (printSelection && !state.selection.length) {
+      state.selection = printSelection.list;
+      state.selectionSource = printSelection.source;
+    }
+    printSelection = null;
     redrawDrawings();
   });
 

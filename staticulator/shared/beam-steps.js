@@ -9,7 +9,7 @@
 // Alle Werte sind selbst gerechnet (Profilwerte aus steel-sections.js, Holz aus timber-values.js); Seitenangaben
 // (C5, HBT) stehen nur als Marke zum Nachschlagen an der Zeile. Profilwerte in den Einheiten von beam-check.js
 // (A cm², I cm⁴, W cm³, Masse mm).
-import { eq, res, note, given, givenSrc, eqSrc, unit, underlined, checkMark, lookupRef, ratioText } from './steps.js';
+import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, checkMark, lookupRef, ratioText } from './steps.js';
 import { fixed, escapeHtml, length } from './format.js';
 import { c5Page, hbtPage } from './sources.js';
 import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
@@ -21,6 +21,8 @@ const f = (value, digits) => fixed(value, digits);
 const mm = (value) => fixed(value, 2).replace(/0+$/, '').replace(/\.$/, '');
 // Ergebnis doppelt unterstrichen mit Einheit (TeX)
 const uu = (value, u) => underlined(`${value}${unit(u)}`);
+// Ergebnis mit Seitenangabe, falls es eine gibt (sonst wie res)
+const resRef = (source, ref) => (ref ? resSrc(source, ref) : res(source));
 
 // Nachschlage-Marken für Holzwerte: f_m,d und f_v,d von Brettschichtholz mit Seite (sources.js), sonst nur „HBT“.
 // Die Werte selbst rechnen die Apps (timber-values.js); die Marke zeigt, wo man sie im Buch vergleichen kann.
@@ -177,6 +179,9 @@ export function steelBeamSteps(input, hooks) {
   const perM = !!input.perMetre;
   const m = perM ? '/m' : '';
   const ref = lookupRef(c5Page(p.f, 'section', p.n, grade));
+  // C5-Seite der Querschnittswiderstände zum Nachschlagen (M_Rd, V_Rd): C5 listet sie für ein Profil um y mit W_pl
+  // (IPE, HEA, HEB, HEM je Güte, ohne die Klasse-3-Ausnahmen in sources.js)
+  const rdRef = axis === 'y' && chosen.plastic && count === 1 && !input.perMetre ? lookupRef(c5Page(p.f, 'resistance', p.n, grade)) : null;
   const sketch = input.sketch || steelSectionSvg(p);
   let html = '';
   let n = 1;
@@ -214,10 +219,10 @@ export function steelBeamSteps(input, hooks) {
       + (bar ? eq(`\\bar{W}_y = \\frac{I_y}{(h - t_f)/2} = \\frac{${f(I, 0)}}{(${f(p.h / 10, 2)} - ${f(p.tf / 10, 2)})/2} = ${f(chosen.wBar, 1)}${unit('cm^3')}`) : '')
       + eq(wLine)
       // kNcm aus dem gezeigten W (eine Stelle), damit die Zeile mit den gezeigten Zahlen aufgeht
-      + res(`M_{Rd} = \\frac{${W} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(chosen.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f((Number(f(chosen.W, 1)) * fy) / 10 / GAMMA_M1, 0)}\\,\\text{kNcm${m}} = ${uu(f(chosen.mRd, 1), `kNm${m}`)}`)
+      + resRef(`M_{Rd} = \\frac{${W} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(chosen.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f((Number(f(chosen.W, 1)) * fy) / 10 / GAMMA_M1, 0)}\\,\\text{kNcm${m}} = ${uu(f(chosen.mRd, 1), `kNm${m}`)}`, rdRef)
       + (count > 1 ? note(`${count} gleiche Profile nebeneinander tragen gemeinsam: W, A<sub>v</sub>, I und das Eigengewicht zählen ${count}-fach.`) : '')
       + (perM ? note('Spundwand: Alle Querschnittswerte gelten für einen 1 m breiten Wandstreifen; die Lasten im System sind ebenfalls je Meter Wand.') : '')));
-  if (chosen.vRd) html += shearStep(n++, input, p, chosen, axis, count, ref, step);
+  if (chosen.vRd) html += shearStep(n++, input, p, chosen, axis, count, ref, step, rdRef);
   if (limit && chosen.sls) {
     const EI = (count > 1 ? count : 1) * 2.1 * I;
     const EItext = count > 1
@@ -238,7 +243,7 @@ export function steelBeamSteps(input, hooks) {
 }
 
 // Querkraft: Schubfläche aus den Profilmassen (SIA 263 / EN 1993-1-1 6.2.6), A_v,erf und V_Rd
-function shearStep(number, input, p, chosen, axis, count, ref, step) {
+function shearStep(number, input, p, chosen, axis, count, ref, step, rdRef = null) {
   const { actions, decimals, fy } = input;
   const av = chosen.av;
   const avErf = (actions.Vd * GAMMA_M1 * Math.sqrt(3) * 10) / fy;
@@ -277,7 +282,7 @@ function shearStep(number, input, p, chosen, axis, count, ref, step) {
   return step(number, 'Querkraft', '', withSketch(sketch, caption,
     area
     + eq(`A_{v,erf} = \\frac{V_d \\cdot \\gamma_{M1} \\cdot \\sqrt{3}}{f_y} = \\frac{${f(actions.Vd, decimals)} \\cdot ${GAMMA_M1} \\cdot \\sqrt{3}}{${f(fy / 10, 1)}} = ${f(avErf, 2)}${unit('cm^2')}\\ ${av >= avErf - 1e-9 ? '\\le' : '>'}\\ ${avName} = ${f(av, 2)}${unit('cm^2')}`)
-    + res(`V_{Rd} = \\frac{${avName} \\cdot f_y}{\\sqrt{3} \\cdot \\gamma_{M1}} = \\frac{${f(av, 2)} \\cdot ${f(fy / 10, 1)}}{\\sqrt{3} \\cdot ${GAMMA_M1}} = ${uu(f(chosen.vRd, 1), 'kN')}`)
+    + resRef(`V_{Rd} = \\frac{${avName} \\cdot f_y}{\\sqrt{3} \\cdot \\gamma_{M1}} = \\frac{${f(av, 2)} \\cdot ${f(fy / 10, 1)}}{\\sqrt{3} \\cdot ${GAMMA_M1}} = ${uu(f(chosen.vRd, 1), 'kN')}`, rdRef)
     + note(`${how} Querdruck und Kippen werden hier nicht untersucht (Druckgurt gehalten angenommen).`)));
 }
 

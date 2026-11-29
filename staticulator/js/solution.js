@@ -1,6 +1,6 @@
 // Lösungsweg im Stil der Musterlösungen (ΣH = 0, ΣM = 0 (DP), ΣV = 0, Kontrolle).
 import { fixed, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
-import { tex, unit, step, why } from '../shared/steps.js';
+import { tex, unit, step, why, relation } from '../shared/steps.js';
 
 // Bausteine aus shared/steps.js, hier weitergereicht (andere Module holen sie aus solution.js)
 export { tex, unit, step, why };
@@ -56,6 +56,17 @@ function qLabel(term) {
 function forceBody(term, decimals) {
   if (term.kind === 'q') return `(${qProduct(term, decimals)})`;
   return n(term.force, decimals);
+}
+
+// Betrag einer Kraft so, wie sie in der Zeile steht (gerundete Zahl bzw. Produkt q · l), für relation()
+function shownForce(term, decimals) {
+  if (term.kind === 'q') return (term.half ? 0.5 : 1) * Math.abs(Number(length(term.q, decimals))) * Math.abs(Number(length(term.length, decimals)));
+  return Math.abs(Number(n(term.force, decimals)));
+}
+
+// Summe der Momentenglieder Kraft · Hebelarm mit den gezeigten Zahlen (Vorzeichen: im Uhrzeigersinn positiv)
+function shownMomentSum(terms, decimals) {
+  return terms.reduce((sum, t) => sum + Math.sign(t.moment) * shownForce(t, decimals) * Number(length(t.lever, decimals)), 0);
 }
 
 // Glied für den Hover markieren: data-term="…" (siehe app.js)
@@ -140,14 +151,15 @@ function explainForces(forces, zeros, decimals, supportsX = []) {
   ]);
 }
 
+export const SOLUTION_BLOCKED = '<p class="sol-blocked">Noch kein Lösungsweg: zuerst die rote Meldung oben beheben.</p>';
+
 export function renderSolution(result, forces, decimals = 2, options = {}) {
   const explain = !!options.explain;
   if (!result) return '';
   const blocks = [];
 
-  if (!result.ok) {
-    return `<div class="sol-error">${escapeHtml(result.error)}</div>`;
-  }
+  // Nicht lösbar: Die rote Meldung steht schon oben in der Ergebniskarte, hier nicht noch einmal
+  if (!result.ok) return SOLUTION_BLOCKED;
 
   const { steps } = result;
   const reactionsByName = Object.fromEntries(result.reactions.map((r) => [r.name, r]));
@@ -197,7 +209,8 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
       body += `<p class="sol-note">Resultierendes Moment der bekannten Kräfte um ${escapeHtml(m.pivot)}: ${tex(`${n(Math.abs(m.known), decimals)}${unit('kNm')}\\ ${knownTurn}`)} (${knownText}). ${htmlName(m.unknown)} muss es mit Gegendrehung ausgleichen.</p>`;
     }
     const rhs = -m.known * m.unknownSense;
-    body += `<div class="sol-eq">${tex(`${texName(m.unknown)} \\cdot ${length(m.unknownLever, decimals)} = ${n(rhs, decimals)}${unit('kNm')}`)}</div>`;
+    const rhsText = n(rhs, decimals);
+    body += `<div class="sol-eq">${tex(`${texName(m.unknown)} \\cdot ${length(m.unknownLever, decimals)} ${relation(-shownMomentSum(active, decimals) * m.unknownSense, rhsText)} ${rhsText}${unit('kNm')}`)}</div>`;
     body += `<div class="sol-res">${tex(resultLine(m.unknown, m.result, decimals, 'up', 'down'))}</div>`;
 
     // Gliedertabelle
@@ -226,7 +239,11 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     ];
     let body = `<div class="sol-eq">${tex(`\\sum V = 0:\\quad ${joinSigned(items)} = 0`)}</div>`;
     const known = v.known;
-    body += `<div class="sol-eq">${tex(`${texName(v.unknown)} = ${n(v.downward, decimals)} ${known >= 0 ? '-' : '+'} ${n(Math.abs(known), decimals)} = ${n(v.result, decimals)}${unit('kN')}`)}</div>`;
+    const down = n(v.downward, decimals);
+    const knownText = n(Math.abs(known), decimals);
+    const vText = n(v.result, decimals);
+    const vCalc = Number(down) + (known >= 0 ? -1 : 1) * Number(knownText);
+    body += `<div class="sol-eq">${tex(`${texName(v.unknown)} = ${down} ${known >= 0 ? '-' : '+'} ${knownText} ${relation(vCalc, vText)} ${vText}${unit('kN')}`)}</div>`;
     body += `<div class="sol-res">${tex(resultLine(v.unknown, v.result, decimals, 'up', 'down'))}</div>`;
     if (explain) body += explainV(result, decimals);
     blocks.push(step(3, 'Σ V = 0', 'Kräfte nach oben positiv', body));

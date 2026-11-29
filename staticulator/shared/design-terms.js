@@ -75,8 +75,26 @@ function texOf(html) {
   const re = /<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g;
   let m;
   while ((m = re.exec(html))) parts.push(decode(m[1]));
+  parts.push(...givenTex(html));
   // Text in \text{…} (z. B. „Lager A“, Einheiten) ist kein Formelzeichen: Inhalt weglassen
   return parts.join('\n').replace(/\\text\{[^}]*\}/g, '\\text{}');
+}
+
+// Angaben (given, bleiben in der Stufe „Prüfung“) stehen als HTML da, z. B. „η<sub>w</sub> = 0.8“ oder
+// „f<sub>c,90,d</sub> = 1.80 N/mm²“: ihre Formelzeichen mit Index wie TeX lesen (η<sub>w</sub> → \eta_w,
+// f<sub>c,90,d</sub> → f_{c,90,d}). Nur diese Zeichen, nicht der übrige Text („Lager A“ ist kein Formelzeichen A).
+const GREEK = { η: '\\eta', γ: '\\gamma', σ: '\\sigma', λ: '\\lambda', χ: '\\chi', τ: '\\tau', ρ: '\\rho', β: '\\beta', α: '\\alpha', Φ: '\\Phi' };
+function givenTex(html) {
+  const out = [];
+  const re = /<p class="sol-note sol-given">([\s\S]*?)<\/p>/g;
+  let m;
+  while ((m = re.exec(html))) {
+    for (const s of m[1].matchAll(/([A-Za-zηγσλχτρβαΦ])<sub>([^<]+)<\/sub>/g)) {
+      const sub = decode(s[2]);
+      out.push(`${GREEK[s[1]] || s[1]}_${sub.length > 1 ? `{${sub}}` : sub}`);
+    }
+  }
+  return out.length ? [out.join(' ; ')] : [];
 }
 
 // Neue Begriffe dieses Schritts (in der Reihenfolge, in der sie vorkommen); seen merkt sich die schon erklärten

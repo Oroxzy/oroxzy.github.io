@@ -75,6 +75,15 @@ export const underlined = (source) => `\\underline{\\underline{${source}}}`;
 // TeX: Haken bzw. Kreuz hinter einer Bedingung (grün erfüllt, rot nicht erfüllt)
 export const checkMark = (good) => (good ? '\\ {\\color{#15803d}\\checkmark}' : '\\ {\\color{#b91c1c}\\times}');
 
+// TeX: „=“ oder „≈“ vor einem Ergebnis. Gerechnet wird immer mit den genauen Werten; die Zeile zeigt die eingesetzten
+// Zahlen aber gerundet. Ergibt die Rechnung mit den gezeigten Zahlen (calc) nicht genau das gezeigte Ergebnis
+// (shown, Text wie „38.98“), steht „≈“ – z. B. 73.13 − 34.14 ≈ 38.98, weil genau 73.125 − 34.141 = 38.984.
+export function relation(calc, shown) {
+  const text = String(shown);
+  const digits = (text.split('.')[1] || '').length;
+  return Number.isFinite(calc) && fixed(calc, digits) === fixed(Number(text), digits) ? '=' : '\\approx';
+}
+
 // ---------- Seitenangaben ----------
 // ref: { book: 'C4' | 'C5' | 'HBT', page: '39' | '38/39' | null, what: 'HEB, S235, Knicken um y', lookup } (sources.js)
 // lookup: true – der Wert der Zeile ist selbst gerechnet, die Seite nur zum Nachschlagen (Vergleich im Buch)

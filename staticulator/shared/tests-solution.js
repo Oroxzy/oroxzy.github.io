@@ -32,6 +32,15 @@ export function solutionChecks({ solve, internalForces, renderSolution, judgeVal
   tex = result.ok ? texSources(renderSolution(result, internalForces(result), 1, {})) : '';
   checks.push({ ok: tex.includes('0.42 \\cdot 9.0') && !tex.includes('0.4 \\cdot 9.0'), text: 'Streckenlast 0.42 kN/m bei einer Dezimale: im Produkt 0.42 · 9.0 (nicht 0.4)' });
 
+  // 1b. Gezeigte, gerundete Zahlen gehen nicht auf: „≈“ statt „=“ (36.38 − 20.03 = 16.35, genau 16.34)
+  const approx = {
+    axis: straight(6.5), supports: twoSupports(0, 6.5), pivot: 'B',
+    loads: [{ kind: 'q', dir: 'down', value: 3.75, x1: 0, x2: 6.5 }, { kind: 'F', dir: 'down', value: 12, x: 2.25 }],
+  };
+  result = solve(approx);
+  tex = result.ok ? texSources(renderSolution(result, internalForces(result), 2, {})) : '';
+  checks.push({ ok: tex.includes('36.38 - 20.03 \\approx 16.34') && !tex.includes('20.03 = 16.34'), text: 'Σ V mit gerundeten Zahlen: B_z = 36.38 − 20.03 ≈ 16.34 (nicht „= 16.34“)' });
+
   // 2. Kein „V = 0“ am freien Ende, wenn eine Last dort endet (Rundungsrauschen von V)
   for (const [L, xb, q, F, xF] of [[6, 4, 3, 25, 1.5], [9.5, 4.5, 12.5, 25, 1.5]]) {
     const model = { axis: straight(L), supports: twoSupports(0, xb), pivot: 'B', loads: [{ kind: 'q', dir: 'down', value: q, x1: 0, x2: L }, { kind: 'F', dir: 'down', value: F, x: xF }] };

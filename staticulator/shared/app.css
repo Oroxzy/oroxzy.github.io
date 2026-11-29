@@ -190,6 +190,8 @@ label.cell input { width: 100%; min-width: 46px; text-align: right; }
 .messages li.warn { background: #fff7e6; border: 1px solid #f5d48f; }
 .messages li.note { background: var(--accent-soft); border: 1px solid #c9d8ff; }
 .sol-error { padding: 9px 12px; border-radius: 8px; background: #fdecec; border: 1px solid #f3b4b4; color: var(--red); font-weight: 600; }
+/* Lösungsweg bei einem nicht lösbaren System: die Meldung selbst steht nur oben in der Ergebniskarte */
+.sol-blocked { margin: 0; color: var(--muted); }
 
 /* Lösungsweg */
 .sol-summary { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }

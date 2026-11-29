@@ -232,6 +232,10 @@ export function solve(model) {
   }
   if (supports.length !== 2) return fail('Es braucht genau zwei Auflager.');
   if (!supports.every((s) => isNum(s.x))) return fail('Beide Auflager brauchen eine x-Position.');
+  // z mit Text statt Zahl: nicht still auf der Achse rechnen (leer heisst „auf der Achse“, das ist gültig)
+  const badZ = (model.supports || []).findIndex((s) => s && Number.isNaN(s.z));
+  if (badZ >= 0) return fail(`Lager ${supports[badZ] ? supports[badZ].name : String.fromCharCode(65 + badZ)}: z ist keine gültige Zahl.`);
+  if ((model.loads || []).some((l) => l && Number.isNaN(l.z))) return fail('Eine Last hat bei z keine gültige Zahl (rot markiert).');
   if (Math.abs(supports[0].x - supports[1].x) <= EPS) {
     return fail('Die beiden Auflager liegen senkrecht übereinander. Dann lassen sich die vertikalen Reaktionen nicht bestimmen.');
   }
