@@ -57,6 +57,57 @@ export function lineDeflectionAt(beamLine, x) {
   return beamLine.core.deflectionAt(Math.max(0, Math.min(beamLine.core.model.length, local)));
 }
 
+// Felder und Kragarme für den Nachweis der Durchbiegung (shared/beam-check.js, serviceabilityChecks): je Feld zwischen
+// zwei Lagern (Einspannungen zählen als Lager) die grösste Durchbiegung nach unten (max) und nach oben (maxUp), je
+// Kragarm w am freien Ende. Genau aus dem Rechenkern: Extremwerte liegen bei w' = 0 innerhalb eines Abschnitts oder
+// an einer Abschnittsgrenze (Einzellast). Ein einziges Feld heisst „Feld“ (wie in StatiCulator Web), mehrere
+// „Feld A–B“. w in m (nach unten positiv) mit der Steifigkeit des Systems EI (kNm²).
+export function deflectionSpans(result) {
+  if (!result || !result.ok || !result.core) return null;
+  const core = result.core;
+  const xmin = Math.min(...result.resolved.axis.map((p) => p.x));
+  const L = core.model.length;
+  const supports = [];
+  for (const r of [...result.reactions].sort((a, b) => a.x - b.x)) {
+    const at = Math.max(0, Math.min(L, r.x - xmin));
+    if (!supports.length || at - supports[supports.length - 1].at > 1e-6) supports.push({ name: r.name, at });
+  }
+  if (!supports.length) return null;
+  const candidates = [...core.deflectionTurningPointPositions(), ...core.deflectionSections.map((s) => s.startPosition)];
+  const raw = [];
+  for (let i = 1; i < supports.length; i++) {
+    const a = supports[i - 1];
+    const b = supports[i];
+    if (b.at - a.at <= 1e-6) continue;
+    let max = { w: 0, x: xmin + a.at };
+    let maxUp = { w: 0, x: xmin + a.at };
+    const consider = (at) => {
+      const w = core.deflectionAt(at);
+      if (w > max.w) max = { w, x: xmin + at };
+      if (w < maxUp.w) maxUp = { w, x: xmin + at };
+    };
+    for (const at of candidates) if (at > a.at + 1e-9 && at < b.at - 1e-9) consider(at);
+    raw.push({ left: a.name, right: b.name, length: b.at - a.at, max, maxUp });
+  }
+  const fields = raw.map((s) => ({ ...s, what: raw.length > 1 ? `Feld ${s.left}–${s.right}` : 'Feld' }));
+  // Kragarm: grösster Betrag über den ganzen Kragarm (meist am freien Ende; bei gleichem Betrag gilt das Ende)
+  const cantilever = (side, tip, from, to) => {
+    let best = { w: core.deflectionAt(tip), at: tip };
+    for (const at of candidates) {
+      if (at <= from + 1e-9 || at >= to - 1e-9) continue;
+      const w = core.deflectionAt(at);
+      if (Math.abs(w) > Math.abs(best.w) + 1e-12) best = { w, at };
+    }
+    return { side, length: to - from, w: best.w, x: xmin + best.at, tip: Math.abs(best.at - tip) < 1e-9 };
+  };
+  const cantilevers = [];
+  const first = supports[0];
+  const last = supports[supports.length - 1];
+  if (first.at > 1e-6) cantilevers.push(cantilever('links', 0, 0, first.at));
+  if (L - last.at > 1e-6) cantilevers.push(cantilever('rechts', L, last.at, L));
+  return { fields, cantilevers, EI: core.model.E * core.model.I };
+}
+
 // Markierte Stellen wie in der Grafik: x und w (m, nach unten positiv)
 export function lineMarks(beamLine) {
   if (!beamLine) return [];

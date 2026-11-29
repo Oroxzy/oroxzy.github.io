@@ -1931,15 +1931,29 @@ function openFile(file) {
       const model = sanitizeModel(data.web && data.web.model ? data.web.model : data.model || data);
       cancelDrag();
       rememberCurrent();
-      // Datei aus der Web-Version: mit ihren Einstellungen der Bemessung; Desktop-Datei: Bemessung bleibt
+      // Datei aus der Web-Version: mit ihren Einstellungen der Bemessung; Desktop-Datei: Bemessung bleibt, nur ihr
+      // Lastfaktor des Trägernachweises (integration.profileDemandFactor) wird zum Lastbeiwert γ_F
       state.model = data.web && data.web.model && data.web.model.design ? model : { ...model, design: state.model.design };
+      // Ohne Lastfaktor in der Datei rechnet die Desktop-App mit 1.5 (BeamModel.DefaultProfileDemandFactor):
+      // dann auch hier, damit beide Apps dasselbe M_d zeigen
+      const desktopGamma = fromDesktop ? (Number.isFinite(model.profileFactor) ? model.profileFactor : 1.5) : null;
+      if (desktopGamma !== null) {
+        state.model.design = { ...state.model.design, beam: { ...state.model.design.beam, gamma: desktopGamma } };
+      }
+      // Kopplung mit einem Fachmodell (z. B. Erdinator-Spundwand): profilePreset wählt die Verwendung der
+      // Bemessung, wie die Profilbibliothek der Desktop-App (BeamModel.ProfilePreset)
+      const integration = fromDesktop && data.integration && data.integration.schema === 1 ? data.integration : null;
+      const preset = integration ? String(integration.profilePreset || '').trim().toLowerCase() : '';
+      if (['beam', 'sheet', 'hollow', 'all'].includes(preset) && state.model.design && state.model.design.beam) {
+        state.model.design = { ...state.model.design, beam: { ...state.model.design.beam, preset, category: '', family: '', profile: '' } };
+      }
       if (!state.model.title) state.model.title = file.name.replace(/\.(bmxj|json)$/i, '');
       resetSteps();
       state.exampleId = '';
       clearSelection();
       renderInputs();
       update();
-      toast(fromDesktop ? 'Datei der Desktop-App geöffnet.' : 'System geöffnet.');
+      toast(fromDesktop ? `Datei der Desktop-App geöffnet (Lastbeiwert γF = ${plain(desktopGamma)} wie dort).` : 'System geöffnet.');
     } catch (error) {
       toast('Die Datei enthält kein gültiges BeamSmith-System (.bmxj).');
     }

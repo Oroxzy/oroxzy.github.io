@@ -40,44 +40,51 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202611282149">
+<link rel="stylesheet" href="shared/app.css?v=202611290810">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202611282149",
-    "./js/beam-core.js": "./js/beam-core.js?v=202611282149",
-    "./js/beam-line.js": "./js/beam-line.js?v=202611282149",
-    "./js/bemessung.js": "./js/bemessung.js?v=202611282149",
-    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202611282149",
-    "./js/design-terms.js": "./js/design-terms.js?v=202611282149",
-    "./js/design-ui.js": "./js/design-ui.js?v=202611282149",
-    "./js/desktop-file.js": "./js/desktop-file.js?v=202611282149",
-    "./js/examples.js": "./js/examples.js?v=202611282149",
-    "./js/figure.js": "./js/figure.js?v=202611282149",
-    "./js/self-check.js": "./js/self-check.js?v=202611282149",
-    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202611282149",
-    "./js/solution.js": "./js/solution.js?v=202611282149",
-    "./js/statik.js": "./js/statik.js?v=202611282149",
-    "./js/three-moment.js": "./js/three-moment.js?v=202611282149",
-    "./shared/diagrams.js": "./shared/diagrams.js?v=202611282149",
-    "./shared/dimension.js": "./shared/dimension.js?v=202611282149",
-    "./shared/export-image.js": "./shared/export-image.js?v=202611282149",
-    "./shared/format.js": "./shared/format.js?v=202611282149",
-    "./shared/section-svg.js": "./shared/section-svg.js?v=202611282149",
-    "./shared/sources.js": "./shared/sources.js?v=202611282149",
-    "./shared/span.js": "./shared/span.js?v=202611282149",
-    "./shared/step-list.js": "./shared/step-list.js?v=202611282149",
-    "./shared/steps.js": "./shared/steps.js?v=202611282149",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611282149",
-    "./data/c4.js": "./data/c4.js?v=202611282149",
-    "./data/profiles.js": "./data/profiles.js?v=202611282149"
+    "./js/app.js": "./js/app.js?v=202611290810",
+    "./js/beam-core.js": "./js/beam-core.js?v=202611290810",
+    "./js/beam-line.js": "./js/beam-line.js?v=202611290810",
+    "./js/bemessung.js": "./js/bemessung.js?v=202611290810",
+    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202611290810",
+    "./js/design-ui.js": "./js/design-ui.js?v=202611290810",
+    "./js/desktop-file.js": "./js/desktop-file.js?v=202611290810",
+    "./js/examples.js": "./js/examples.js?v=202611290810",
+    "./js/figure.js": "./js/figure.js?v=202611290810",
+    "./js/self-check.js": "./js/self-check.js?v=202611290810",
+    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202611290810",
+    "./js/solution.js": "./js/solution.js?v=202611290810",
+    "./js/statik.js": "./js/statik.js?v=202611290810",
+    "./js/three-moment.js": "./js/three-moment.js?v=202611290810",
+    "./shared/beam-check.js": "./shared/beam-check.js?v=202611290810",
+    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202611290810",
+    "./shared/column-check.js": "./shared/column-check.js?v=202611290810",
+    "./shared/column-steps.js": "./shared/column-steps.js?v=202611290810",
+    "./shared/design-terms.js": "./shared/design-terms.js?v=202611290810",
+    "./shared/diagrams.js": "./shared/diagrams.js?v=202611290810",
+    "./shared/dimension.js": "./shared/dimension.js?v=202611290810",
+    "./shared/explain.js": "./shared/explain.js?v=202611290810",
+    "./shared/export-image.js": "./shared/export-image.js?v=202611290810",
+    "./shared/format.js": "./shared/format.js?v=202611290810",
+    "./shared/section-svg.js": "./shared/section-svg.js?v=202611290810",
+    "./shared/sources.js": "./shared/sources.js?v=202611290810",
+    "./shared/span.js": "./shared/span.js?v=202611290810",
+    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202611290810",
+    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202611290810",
+    "./shared/step-list.js": "./shared/step-list.js?v=202611290810",
+    "./shared/steps.js": "./shared/steps.js?v=202611290810",
+    "./shared/timber-values.js": "./shared/timber-values.js?v=202611290810",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611290810",
+    "./data/profiles.js": "./data/profiles.js?v=202611290810"
   }
 }
 </script>
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202611282149"></script>
+<script type="module" src="js/app.js?v=202611290810"></script>
 </head>
 <body>
 <header class="topbar">
@@ -239,13 +246,13 @@
       </div>
     </section>
     <section class="card" id="designCard">
-      <div class="card-head"><h2><label class="d-switch" title="Bemessung von Träger oder Stütze ein- und ausblenden"><input type="checkbox" id="designCheck"> Bemessung</label><span class="d-switch-hint">Trägernachweis (Moment) und Stützennachweis (Knicken) in Stahl oder Holz</span></h2>
+      <div class="card-head"><h2><label class="d-switch" title="Bemessung von Träger oder Stütze ein- und ausblenden"><input type="checkbox" id="designCheck"> Bemessung</label><span class="d-switch-hint">Träger (Biegung, Querkraft, Durchbiegung) und Stütze (Knicken) in Stahl oder Holz</span></h2>
         <div class="d-tabs" id="designTabs" role="tablist">
           <button type="button" role="tab" data-tab="beam" aria-controls="designForm">Träger</button>
           <button type="button" role="tab" data-tab="column" aria-controls="designForm">Stütze</button>
         </div>
       </div>
-      <p class="help d-help">Wie in der Desktop-App: Träger mit M<sub>max</sub> aus dem System oben, Stütze mit der Auflagerkraft eines Lagers als Normalkraft. Die Rechnung steht unten im Lösungsweg.</p>
+      <p class="help d-help">Träger: M, V und die Biegelinie kommen aus dem System oben, gerechnet wie im Unterricht (wie StatiCulator Web). Stütze wie der Stützenfinder der Desktop-App, mit der Auflagerkraft eines Lagers als Normalkraft. Die Rechnung steht unten im Lösungsweg.</p>
       <div id="designForm" class="d-form" role="tabpanel"></div>
       <div id="designResult" class="d-result"></div>
     </section>

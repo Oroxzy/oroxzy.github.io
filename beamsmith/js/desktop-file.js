@@ -102,7 +102,10 @@ export function toDesktopFile(model) {
   };
   if (desktop.integration && desktop.integration.schema === 1) {
     file.integration = { ...desktop.integration };
-    if (isNum(model.profileFactor)) file.integration.profileDemandFactor = model.profileFactor;
+    // der Lastbeiwert γ_F, wie er jetzt im Trägernachweis steht (sonst der beim Öffnen übernommene)
+    const beamDesign = model.design && model.design.beam;
+    const gamma = beamDesign && isNum(beamDesign.gamma) && beamDesign.gamma > 0 ? beamDesign.gamma : model.profileFactor;
+    if (isNum(gamma)) file.integration.profileDemandFactor = gamma;
   }
   if (sameProfile && desktop.profileProof) file.profileProof = desktop.profileProof;
   return file;

@@ -1,19 +1,21 @@
-// Abgleich der Tabellenwerte (C5, C4, HBT) mit eigener Rechnung – die Prüfungen stehen in shared/tests-tables.js
-// und sind in beiden Apps gleich; hier nur die Daten von BeamSmith (Profile schon in mm).
+// Tests der eigenen Rechnung ohne Werte aus gekauften Tabellenwerken – die Prüfungen stehen in shared/ und sind in
+// beiden Apps gleich; hier nur die Daten von BeamSmith (Profile schon in mm). Der Vergleich mit SZS C4, C5 und den
+// Holzbautabellen läuft privat (tools/abgleich-tabellen.mjs).
 import { PROFILES } from '../data/profiles.js';
-import { GRIDS, TABLE } from '../data/c4.js';
-import { TIMBER_CLASSES, timberReduction } from './bemessung.js';
-import { sectionChecks, bucklingChecks, timberChecks, sourceChecks } from '../shared/tests-tables.js';
+import { TIMBER_CLASSES } from './bemessung.js';
+import { formulaChecks, sourceChecks } from '../shared/tests-tables.js';
 import * as sources from '../shared/sources.js';
 import { spanChecks } from '../shared/tests-span.js';
+import { steelSectionChecks, steelBucklingChecks } from '../shared/tests-steel.js';
+import { timberValueChecks } from '../shared/tests-timber.js';
 
 export function tableGroups() {
-  const profiles = PROFILES.map((p) => ({ ...p, t: p.t || (['RRW', 'RRK'].includes(p.f) ? p.tw : undefined) }));
   return [
-    { title: 'Abgleich C5: Querschnittswerte aus der Geometrie', source: 'Doppel-T-Profile IPE, HEA, HEB, HEM (Formeln der Profiltabellen)', checks: sectionChecks(profiles) },
-    { title: 'Abgleich C4: Knickwiderstände mit der Formel', source: 'SIA 263, Knickspannungskurven; Klasse 4 mit wirksamer Fläche nur in der Tabelle', checks: bucklingChecks(profiles, GRIDS, TABLE) },
-    { title: 'Abgleich HBT: Festigkeiten und Knickbeiwert', source: 'EN 338 und EN 14080 durch γ_M; SIA 265 (265.30/31)', checks: timberChecks(TIMBER_CLASSES, (lambdaRel, betaC) => ({ kc: timberReduction(lambdaRel, betaC) })) },
-    { title: 'Seitenangaben C4, C5, HBT', source: 'Zitate aus den Musterlösungen der Bauschule (shared/sources.js)', checks: sourceChecks(sources, GRIDS, TABLE, profiles) },
+    { title: 'Seitenangaben C4, C5, HBT (zum Nachschlagen)', source: 'Zitate aus den Musterlösungen der Bauschule (shared/sources.js), nur Seitenzahlen', checks: sourceChecks(sources, PROFILES) },
+    { title: 'Näherungsformeln der Profiltabellen', source: 'Doppel-T mit Ausrundung (EN 10365) gegen shared/steel-sections.js', checks: formulaChecks() },
     { title: 'Lager und Lasten nur auf dem Träger', source: 'shared/span.js', checks: spanChecks() },
+    { title: 'Eigene Rechnung: Querschnittswerte aus der Geometrie', source: 'shared/steel-sections.js – geschlossene Formeln, EN 10219-2 Anhang B, Profiltabelle der App = eigene Rechnung', checks: steelSectionChecks(PROFILES) },
+    { title: 'Eigene Rechnung: Knickwiderstand Stahl', source: 'shared/steel-buckling.js – SIA 263 Figur 7, EN 1993-1-1 6.3.1, EN 1993-1-5 4.4', checks: steelBucklingChecks() },
+    { title: 'Eigene Rechnung: Holz', source: 'shared/timber-values.js – EN 338:2016, EN 14080:2013, SIA 265 (γ_M, Festwerte f_v,d und f_c,90,d, k_c)', checks: timberValueChecks(TIMBER_CLASSES) },
   ];
 }
