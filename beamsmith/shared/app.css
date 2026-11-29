@@ -14,6 +14,8 @@
 }
 
 * { box-sizing: border-box; }
+/* hidden gilt immer, auch wenn eine Klasse display setzt (z. B. „Zuletzt“ ohne Einträge, Drehpunkt beim Durchlaufträger) */
+[hidden] { display: none !important; }
 
 html, body {
   margin: 0;
@@ -134,7 +136,8 @@ td.flash::after { content: ""; position: absolute; inset: 0; border-radius: 7px;
   padding: 16px 20px 8px;
   align-items: start;
 }
-.inputs { display: flex; flex-direction: column; gap: 12px; position: sticky; top: 74px; max-height: calc(100vh - 86px); overflow: auto; padding-right: 2px; }
+/* --topbar-h: gemessene Höhe der Kopfzeile (shared/ui-prefs.js), sie bricht je nach Breite zweizeilig um */
+.inputs { display: flex; flex-direction: column; gap: 12px; position: sticky; top: calc(var(--topbar-h, 62px) + 12px); max-height: calc(100vh - var(--topbar-h, 62px) - 24px); overflow: auto; padding-right: 2px; }
 .results { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
 .card {
@@ -162,7 +165,7 @@ table.grid td.dir { width: 58px; }
 table.grid td.dir select { text-align: center; font-size: 15px; padding: 3px 2px; }
 table.grid td.type { width: 136px; }
 label.cell { display: flex; align-items: center; gap: 4px; }
-label.cell span, .cell.q-values span { color: var(--muted); font-size: 11.5px; min-width: 14px; white-space: nowrap; }
+label.cell span, .cell.q-values span { flex: 0 0 auto; color: var(--muted); font-size: 11.5px; min-width: 14px; white-space: nowrap; }
 label.cell input { width: 100%; min-width: 46px; text-align: right; }
 /* Streckenlast: Wert am Anfang → Wert am Ende (leer = gleichmässig) */
 .cell.q-values { display: flex; align-items: center; gap: 3px; }
@@ -227,7 +230,12 @@ label.cell input { width: 100%; min-width: 46px; text-align: right; }
 /* Ergebnisse in der Rechnung: nur im Prüfungsmodus sichtbar (sonst stehen sie in der Ergebnisspalte) */
 html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 .sol-eq, .sol-res { overflow-x: auto; overflow-y: hidden; padding: 3px 0; font-size: 15px; }
+/* mehrere Werte in einer Zeile (shared/steps.js tex): jeder bleibt ganz, umgebrochen wird nur dazwischen */
+.tex-part { display: inline-block; white-space: nowrap; vertical-align: baseline; }
+.tex-part:not(:last-child) { margin-right: 1.5em; }
 .sol-res { color: var(--green); font-size: 15.5px; }
+/* Handy: Formeln eine Spur kleiner, damit ein Wert mit Lage („M_max = … (x = …)“) in eine Zeile passt */
+@container app (max-width: 420px) { .sol-eq { font-size: 14px; } .sol-res { font-size: 14.5px; } }
 .sol-res .katex .underline-line { border-bottom-color: transparent; }
 .sol-note { margin: 4px 0; color: var(--muted); font-size: 13px; }
 .sol-list { margin: 2px 0 4px; padding-left: 18px; }
@@ -289,7 +297,12 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 }
 
 @media print {
-  body { background: #fff; }
+  html, body { background: #fff; }
+  /* „Erklärt“: Schritte mit offenen „Warum?“-Boxen sind oft höher als eine halbe Seite – sie dürfen umbrechen
+     (der Titel bleibt bei seiner Rechnung, jede Box und jede Formelzeile bleibt ganz) */
+  html[data-sol-mode="explain"] .sol-step { break-inside: auto; }
+  html[data-sol-mode="explain"] .sol-step h3 { break-after: avoid; }
+  html[data-sol-mode="explain"] :is(.sol-eq, .sol-res, .d-sec-wrap) { break-inside: avoid; }
   .topbar .actions, .inputs, .footer, .toast { display: none !important; }
   .topbar { position: static; border: none; padding: 0 0 8px; }
   .layout { display: block; padding: 0; }
@@ -538,8 +551,8 @@ table.grid tr.has-warn .name-input[type="text"]::placeholder { color: #b45309; }
 #diagrams svg.dg-M { --dg-pos: var(--m-pos); --dg-neg: var(--m-neg); }
 #diagrams .dg-val.dg-pos, #diagrams .dg-mark.dg-pos { fill: var(--dg-pos); }
 #diagrams .dg-val.dg-neg, #diagrams .dg-mark.dg-neg { fill: var(--dg-neg); }
-.diagram-scheme { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); font-weight: 400; }
-.diagram-scheme select { padding: 2px 5px; }
+.diagram-scheme { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; max-width: 100%; font-size: 12.5px; color: var(--muted); font-weight: 400; }
+.diagram-scheme select { padding: 2px 5px; min-width: 0; max-width: 100%; }
 @media screen {
   html[data-theme="dark"] #diagrams, html[data-theme="dark"] #diagrams[data-scheme="family"] { --v-pos: #2dd4bf; --v-neg: #fb923c; --m-pos: #818cf8; --m-neg: #fb7185; }
   html[data-theme="dark"] #diagrams[data-scheme="sign"] { --v-pos: #60a5fa; --v-neg: #fb7185; --m-pos: #60a5fa; --m-neg: #fb7185; }
@@ -597,7 +610,9 @@ table.grid tr[data-index] td button { cursor: pointer; }
   html[data-theme="dark"] #solution tr[data-term]:hover td { background: #3a3110; }
   html[data-theme="dark"] .term-tip { background: #e5e7eb; color: #0f141b; }
 }
-@media print { .explain-toggle { display: none; } .why { break-inside: avoid; } .why:not([open]) { display: none; } }
+@media print { .explain-toggle { display: none; } .why { break-inside: avoid; } .why:not([open]) { display: none; } .why summary::after { content: none; } }
+/* Bedienhinweise (Maus, Umschalten) gehören nicht aufs Blatt */
+@media print { .no-print, .pivot-swap { display: none !important; } }
 
 /* ---------- Bemessung: Träger und Stütze ---------- */
 .d-tabs { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--soft); }
@@ -606,10 +621,11 @@ table.grid tr[data-index] td button { cursor: pointer; }
 .d-form { display: flex; flex-direction: column; gap: 8px; margin: 4px 0 10px; padding: 10px 12px; border: 1px solid var(--soft); border-radius: 10px; background: color-mix(in srgb, var(--soft) 45%, transparent); }
 .d-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 14px; }
 .d-label { align-self: center; min-width: 72px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
-.d-field { display: flex; flex-direction: column; gap: 2px; font-size: 12.3px; color: var(--muted); }
+.d-field { display: flex; flex-direction: column; gap: 2px; min-width: 0; max-width: 100%; font-size: 12.3px; color: var(--muted); }
 .d-field > span:first-child { font-weight: 600; }
 .d-field input[type="text"] { width: 92px; padding: 4px 7px; text-align: right; font-variant-numeric: tabular-nums; }
-.d-field select { padding: 4px 6px; max-width: 290px; }
+/* breit genug für die längsten Texte (Lager mit R_k, Feuchteklasse mit η_w), schmal Fenster: nie breiter als die Karte */
+.d-field select { padding: 4px 6px; max-width: min(100%, 380px); }
 .d-in { display: inline-flex; align-items: center; gap: 5px; }
 .d-in em { font-style: normal; color: var(--muted); font-size: 12px; }
 .d-check { display: inline-flex; align-items: center; gap: 6px; align-self: center; font-size: 12.5px; color: var(--muted); cursor: pointer; }
@@ -657,6 +673,7 @@ table.grid tr[data-index] td button { cursor: pointer; }
 .d-table tr.chosen td { font-weight: 700; background: var(--accent-soft); }
 .d-table td.yes { color: var(--green); }
 .d-table td.no { color: var(--red); }
+.d-table td.num { white-space: nowrap; }
 @media screen {
   html[data-theme="dark"] .d-tabs button.on { background: #111720; }
   html[data-theme="dark"] .d-head.good { background: #10261a; border-color: #1f4d33; }
@@ -831,7 +848,8 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .view-menu-panel label { justify-content: space-between; }
 .view-menu-panel label.check { justify-content: flex-start; }
 .figure-tools .selection-hint { margin-left: auto; }
-.selection-hint.is-hidden { display: none; }
+/* versteckt, aber mit Platz: Die Skizze springt beim Wählen nicht nach unten */
+.selection-hint.is-hidden { visibility: hidden; }
 .drag-help { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
 .drag-help > summary { display: inline-block; cursor: pointer; color: var(--accent); font-size: 12.5px; }
 .drag-help .drag-hint { margin: 4px 0 2px; }
@@ -863,6 +881,10 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
   .cell.q-values > span:first-child { display: none; }
   .cell.q-values input { min-width: 28px; padding-left: 2px; padding-right: 2px; }
   .name-input[type="text"] { width: 42px; }
+}
+/* sehr schmal (Handy mit grosser Schrift): Die Eingabetabellen scrollen in ihrer Karte statt die ganze Seite */
+@container app (max-width: 320px) {
+  .inputs table.grid { display: block; max-width: 100%; overflow-x: auto; }
 }
 /* Menü „Ansicht“ auf schmalen Bildschirmen: an der Werkzeugleiste ausgerichtet, nicht am Knopf (sonst ragt es rechts hinaus) */
 @container app (max-width: 640px) {
@@ -962,8 +984,23 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .d-cand-tools label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); cursor: pointer; }
 .d-cand-scroll { max-height: 290px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; }
 .d-cand-scroll .d-table { width: 100%; min-width: 0; margin: 0; }
+/* enge Zellen: auch bei 1024 px bleiben η und ✓/✕ rechts in der Box sichtbar */
+.d-cand-scroll .d-table :is(th, td) { padding: 4px 6px; }
 .d-cand-scroll thead th { position: sticky; top: 0; z-index: 1; background: var(--card); box-shadow: inset 0 -1px 0 var(--line); }
 .d-candidates.only-fit tr.fail:not(.chosen) { display: none; }
+/* Profilliste (shared/design-form.js): der Name bleibt beim waagrechten Scrollen stehen, ✓ und η stehen gleich daneben;
+   ein Schatten am rechten Rand zeigt, dass noch Spalten folgen (verschwindet am Ende); am Handy ohne Nebenspalten */
+.d-cand-scroll {
+  background:
+    linear-gradient(to left, var(--card) 40%, transparent) right center / 24px 100% no-repeat local,
+    linear-gradient(to left, rgba(15, 23, 42, 0.16), transparent) right center / 12px 100% no-repeat scroll;
+}
+.d-table :is(th, td).col-name { position: sticky; left: 0; z-index: 1; background: var(--card); white-space: nowrap; }
+.d-cand-scroll thead th.col-name { z-index: 2; }
+.d-table tbody tr:hover td.col-name { background: var(--soft); }
+.d-table tr.chosen td.col-name { background: var(--accent-soft); }
+@container app (max-width: 640px) { .d-table .col-opt { display: none; } }
+.d-field.wide input[type="text"] { width: 130px; }
 @media print { .d-top-sec { break-inside: avoid; } }
 
 /* Kontrast: Werte-Beschriftungen in den Flächen im hellen Theme etwas dunkler als die Linienfarbe (mind. 4.5 : 1) */
@@ -1068,6 +1105,12 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .self-check-summary:empty { display: none; }
 @container app (max-width: 640px) { .self-check-row { grid-template-columns: 56px 1fr 32px; } .self-check-verdict { grid-column: 1 / -1; } }
 @media print { .self-check { display: none !important; } }
+/* „Eigene Lösung prüfen“ offen und noch nicht geprüft (js/self-check.js): Lösung verdecken – Lösungsweg, Lagerkarten,
+   Bemessung und die Flächen unscharf, die Lagerkräfte in der Skizze (Pfeile und Zahlen in der Reaktionsfarbe) weg */
+@media screen {
+  html.sc-cover :is(#solution, #staticsPart, #designResult, #designSteps, #diagrams, #deflectionDiagram) { filter: blur(7px); pointer-events: none; user-select: none; }
+  html.sc-cover #figure :is([stroke="#15803d"], [fill="#15803d"]) { visibility: hidden; }
+}
 @media screen { html[data-theme="dark"] .self-check-actions .primary { color: #0f141b; } html[data-theme="dark"] .self-check-verdict.near { color: #fbbf24; } }
 
 /* Druck (A4): Raster weg, Titel nur im Kopf, Lösungsweg kompakt und linksbündig (Ergebnis unter dem Titel,
@@ -1129,7 +1172,9 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
    Ergebnis steht wie auf dem Blatt am Ende der Rechnung. Gilt auch beim Drucken. */
 html[data-sol-mode="exam"] .sol-step { grid-template-columns: minmax(0, 1fr); }
 html[data-sol-mode="exam"] .sol-step h3 { cursor: default; padding-bottom: 2px; }
-html[data-sol-mode="exam"] :is(.sol-chev, .sol-hint, .sol-note:not(.sol-given), .sol-note-inline, .why, .d-terms, .d-bar, .d-eta, .sol-key-clone, .sol-details, .d-sec figcaption) { display: none !important; }
+/* Nur im Lösungsweg: Die Karte „Bemessung“ behält am Bildschirm ihre Profilliste und den Balken (Profil wählen) */
+html[data-sol-mode="exam"] :is(#solution, #designSteps) :is(.sol-chev, .sol-hint, .sol-note:not(.sol-given), .sol-note-inline, .why, .d-terms, .d-bar, .d-eta, .sol-key-clone, .sol-details, .d-sec figcaption) { display: none !important; }
+@media print { html[data-sol-mode="exam"] :is(.sol-chev, .sol-hint, .sol-note:not(.sol-given), .sol-note-inline, .why, .d-terms, .d-bar, .d-eta, .sol-key-clone, .sol-details, .d-sec figcaption) { display: none !important; } }
 html[data-sol-mode="exam"] .sol-body { order: 2; display: block; margin: 0 0 0 54px; padding: 0; border-left: none; }
 /* Ergebnisspalte weg: die Ergebnisse stehen an ihrer Stelle in der Rechnung (.sol-in-key) */
 html[data-sol-mode="exam"] .sol-step:not(.sol-flat) > .sol-key { display: none; }

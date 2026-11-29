@@ -1,6 +1,7 @@
 // BeamSmith Web – Oberfläche (Aufbau und Darstellung wie StatiCulator Web)
 import { solve, internalForces, resolveModel, axisZAt, SUPPORT_TYPES, SUPPORT_TEXT, DEFAULT_BEAM, indeterminacy } from './statik.js';
 import { fromDesktopFile, toDesktopFile, isDesktopFile } from './desktop-file.js';
+import { parseFileText, looksLikeModel, staticulatorLosses } from './file-check.js';
 import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams, renderDeflection } from '../shared/diagrams.js';
@@ -26,6 +27,8 @@ const DIRECTION_OPTIONS = {
 // Grenzen wie in der Desktop-App (BeamModel.MaximumSupportCount / MaximumLoadCount)
 const MAX_SUPPORTS = 128;
 const MAX_LOADS = 512;
+// Eingabefelder, in denen getippt wird (Strg+Z und Pfeile bleiben dort im Feld)
+const TEXT_INPUT_TYPES = ['text', 'search', 'number', 'email', 'url', 'tel', 'password'];
 // Lagernamen A, B, C … in der Reihenfolge der Tabelle
 const supportName = (index) => (index < 26 ? String.fromCharCode(65 + index) : `A${index - 25}`);
 
@@ -93,7 +96,8 @@ function numberOrNull(value) {
 // Gerader Träger von x = 0 bis L (wie in der Desktop-App); die Achse bleibt intern als zwei Punkte erhalten,
 // damit Skizze, Diagramme und Ziehen wie in StatiCulator arbeiten.
 function sanitizeModel(raw) {
-  if (!raw || typeof raw !== 'object') throw new Error('Kein gültiges Modell.');
+  // {} , [] oder ein Link ohne Modell ({"v":1}) sind kein System (js/file-check.js), statt sie als leeres zu übernehmen
+  if (!looksLikeModel(raw)) throw new Error('Kein gültiges Modell.');
   if (isDesktopFile(raw)) raw = fromDesktopFile(raw);
   const axisXs = Array.isArray(raw.axis) ? raw.axis.map((p) => numberOrNull(p && p.x)).filter((x) => x !== null) : [];
   let length = numberOrNull(raw.length);
@@ -214,7 +218,20 @@ function initialModel() {
     // Stand aus dem Link und überschreibt die inzwischen weitergeführte Arbeit.
     history.replaceState(null, '', location.pathname + location.search);
     try {
-      return { model: decodeModel(hash.slice(2)), exampleId: '' };
+      const linked = decodeModel(hash.slice(2));
+      // Link in einem neuen Tab: das bisher gespeicherte System nicht verlieren, sondern wie bei Beispiel, Neu,
+      // Öffnen und Link im selben Tab unter „Zuletzt“ merken
+      try {
+        if (stored && stored.model) {
+          const previous = sanitizeModel(stored.model);
+          if (systemKey(previous) !== systemKey(linked) && rememberModel(previous, typeof stored.exampleId === 'string' ? stored.exampleId : '')) {
+            toast('Link geöffnet. Dein bisheriges System liegt unter „Zuletzt“.', 5000);
+          }
+        }
+      } catch (error) {
+        // gespeicherter Stand unlesbar: nichts zu merken
+      }
+      return { model: linked, exampleId: '' };
     } catch (error) {
       toast('Der Link enthält kein gültiges System.');
     }
@@ -444,6 +461,9 @@ function refreshPositionTables() {
     const again = document.querySelector(`#${keep.table} tr[data-index="${keep.index}"] ${inner}`);
     if (again && again !== active) again.focus();
   }
+  // Rot/Orange der Felder gehört zu den neuen Zeilen: sonst fehlt die Markierung, wenn das Neuzeichnen (setTimeout
+  // nach dem Verlassen des Feldes) erst nach der Rechnung kommt
+  if (state.last) showInputIssues(checkInputs(state.model));
 }
 
 function update() {
@@ -571,10 +591,15 @@ function checkInputs(model) {
   const num = (value) => typeof value === 'number' && Number.isFinite(value);
   const missing = (value) => (Number.isNaN(value) ? 'ist keine gültige Zahl' : 'fehlt');
   const L = model.axis[1].x;
-  const onBeam = (x) => num(L) && x >= -1e-6 && x <= L + 1e-6;
+  const validL = num(L) && L > 0;
+  // ohne gültige Länge sagt die Lage der Lager und Lasten nichts aus (keine Meldungen „0 bis … m“)
+  const onBeam = (x) => !validL || (x >= -1e-6 && x <= L + 1e-6);
 
-  // Träger: Länge und Querschnitt (Zeile 1 = Länge und E, die anderen Felder über ihr data-field)
-  if (!num(L) || L <= 0) add('error', 'beam', 1, 'L', `Trägerlänge L ${num(L) ? 'muss grösser als 0 sein' : missing(L)}.`);
+  // Träger: Länge und Querschnitt (Zeile 1 = Länge und E, die anderen Felder über ihr data-field). Eine getippte 0 oder
+  // negative Länge steht im Modell als ungültig (NaN, damit nichts ans Trägerende rückt): Meldung nach dem Feld
+  const lengthField = typeof document !== 'undefined' ? document.querySelector('#beamTable input[data-field="L"]') : null;
+  const typedL = lengthField ? parseNumber(lengthField.value) : null;
+  if (!validL) add('error', 'beam', 1, 'L', `Trägerlänge L ${num(L) || Number.isFinite(typedL) ? 'muss grösser als 0 sein' : missing(L)}.`);
   const beam = model.beam;
   [['E', 'E (Elastizitätsmodul)'], ['I', 'I (Trägheitsmoment)'], ['A', 'A (Fläche)']].forEach(([field, text]) => {
     if (!num(beam[field]) || beam[field] <= 0) add('error', 'beam', field === 'E' ? 1 : 'section', field, `${text} ${num(beam[field]) ? 'muss grösser als 0 sein' : missing(beam[field])}.`);
@@ -787,10 +812,19 @@ function scheduleFigure() {
 
 // ---------- Auswahl und Markierung ----------
 
+// Zeile → Element der Skizze. Die Karte „Träger“ hat keine Zeile je Element (L und E stehen in einer Zeile, I, A und
+// das Eigengewicht haben kein Element in der Skizze): dort gilt nur das Feld L (fieldRef)
 function rowRef(row) {
   const table = row && row.closest('table');
-  const kind = table && TABLE_KIND[table.id];
+  const kind = table && table.id !== 'beamTable' && TABLE_KIND[table.id];
   return kind ? `${kind}:${row.dataset.index}` : null;
+}
+
+// Eingabefeld bzw. Stelle in den Tabellen → Element der Skizze: die Länge L gehört zum Trägerende (P:1)
+function fieldRef(element) {
+  if (!element || !element.closest) return null;
+  if (element.closest('#beamTable')) return element.matches && element.matches('input[data-field="L"]') ? 'P:1' : null;
+  return rowRef(element.closest('tr[data-index]'));
 }
 
 function findRow(ref) {
@@ -812,10 +846,14 @@ function popFigure(refs) {
 }
 
 function flashChanges(before, options = {}) {
-  const changed = changedItems(before, state.model);
+  // Lager ohne ihre Namen vergleichen: Beim Sortieren werden A, B, C … neu vergeben, das allein ist keine Änderung
+  const unnamed = (model) => ({ ...model, supports: (model.supports || []).map(({ name, ...support }) => support) });
+  const now = unnamed(state.model);
+  const changed = changedItems(unnamed(before), now);
+  const supportIndex = (s) => now.supports.indexOf(s);
   const beamTable = $('beamTable');
   const targets = [
-    ...changed.supports.map((s) => findRow(`S:${state.model.supports.indexOf(s)}`)),
+    ...changed.supports.map((s) => findRow(`S:${supportIndex(s)}`)),
     ...changed.loads.map((l) => findRow(`L:${state.model.loads.indexOf(l)}`)),
   ];
   if (changed.axis.length) targets.push(beamTable.querySelector('input[data-field="L"]'));
@@ -829,7 +867,7 @@ function flashChanges(before, options = {}) {
   if (options.figure) {
     popFigure([
       ...changed.axis.map((p) => `P:${state.model.axis.indexOf(p)}`),
-      ...changed.supports.map((x) => `S:${state.model.supports.indexOf(x)}`),
+      ...changed.supports.map((x) => `S:${supportIndex(x)}`),
       ...changed.loads.map((l) => `L:${state.model.loads.indexOf(l)}`),
     ]);
   }
@@ -939,16 +977,22 @@ function applyHighlight() {
   const hovered = state.hover ? expandRefs([state.hover]) : new Set();
   figure.dataset.hl = state.view.highlight;
   figure.dataset.dim = state.view.dim ? '1' : '0';
+  // abgeblendet wird nur, wenn die Auswahl auch ein Element der Skizze trifft (sonst wäre alles abgeblendet)
+  let anySelected = false;
+  let anyHovered = false;
   figure.querySelectorAll('[data-ref]').forEach((element) => {
     const ref = element.getAttribute('data-ref');
-    element.classList.toggle('hl-sel', selected.has(ref));
-    element.classList.toggle('hl-hover', hovered.has(ref) && !selected.has(ref));
+    const isSelected = selected.has(ref);
+    element.classList.toggle('hl-sel', isSelected);
+    element.classList.toggle('hl-hover', hovered.has(ref) && !isSelected);
+    anySelected = anySelected || isSelected;
+    anyHovered = anyHovered || hovered.has(ref);
   });
   const svg = figure.querySelector('svg');
   if (svg) {
-    svg.classList.toggle('has-sel', selected.size > 0);
+    svg.classList.toggle('has-sel', anySelected);
     // Abblenden beim Überfahren nur von der Tabelle aus; in der Skizze selbst würde es beim Bewegen flackern
-    svg.classList.toggle('has-hover', hovered.size > 0 && state.hoverSource === 'table');
+    svg.classList.toggle('has-hover', anyHovered && state.hoverSource === 'table');
     drawSelectionHits(svg);
     drawFrames(svg);
   }
@@ -958,7 +1002,7 @@ function applyHighlight() {
     row.classList.toggle('row-hover', hovered.has(ref));
   });
   // Platz bleibt immer reserviert, damit die Skizze beim Anwählen nicht springt
-  $('selectionHint').classList.toggle('is-hidden', !state.selection.length);
+  $('selectionHint').classList.toggle('is-hidden', !anySelected);
 }
 
 function setHover(ref, source = 'figure') {
@@ -997,6 +1041,21 @@ function revealRow(ref) {
 
 function figurePointerDown(event) {
   if (event.button !== 0) return;
+  // Ein Feld ausserhalb der Skizze (Beispiel, Titel, Haken, Tabelle, Mass-Editor …) verliert den Fokus wie bei jedem
+  // Klick daneben. startDrag verhindert das Standardverhalten (preventDefault): sonst blieb der Fokus im Feld, und
+  // Strg+Z, Strg+Y und die Pfeiltasten gingen nach dem Ziehen ins Feld statt an die Skizze.
+  const active = document.activeElement;
+  if (active && active !== document.body && typeof active.blur === 'function' && !$('figure').contains(active)) {
+    const model = state.model;
+    const order = model.supports.slice();
+    active.blur();
+    // Das Verlassen eines Lagefelds bzw. des Mass-Editors kann die Lager neu ordnen (change): dann passen die Verweise
+    // dieser Skizze nicht mehr, also hier nicht wählen und nicht ziehen
+    if (state.model !== model || model.supports.length !== order.length || model.supports.some((s, i) => s !== order[i])) {
+      event.preventDefault();
+      return;
+    }
+  }
   // Blaues Mass: wird beim Klick bearbeitet (click-Handler), Auswahl bleibt bestehen
   const dim = event.target.closest('[data-dim]');
   if (dim && (dim.dataset.a || dim.dataset.b)) return;
@@ -1686,19 +1745,24 @@ function setField(target) {
   }
   if (target.tagName === 'SELECT') {
     item[field] = target.value;
-    // Lagerart: Drehpunkt (DP) gibt es nur beim Träger auf zwei Lagern
+    // Lagerart: Drehpunkt (DP) gibt es nur beim Träger auf zwei Lagern. Die Tabelle wird dafür neu gezeichnet; die
+    // Auswahl behält den Fokus (Tastatur: weitere Pfeile wählen die nächste Lagerart, wie in StatiCulator Web)
     if (table.id === 'supportTable' && field === 'type') {
+      const focused = document.activeElement === target;
       renderSupportTable();
       renderPivotSelect();
+      const again = focused ? document.querySelector(`#supportTable tr[data-index="${index}"] select[data-field="type"]`) : null;
+      if (again) again.focus();
     }
     return;
   }
   const value = parseNumber(target.value);
-  // der Wert am Ende einer Streckenlast und das Eigengewicht dürfen leer sein
+  // der Wert am Ende einer Streckenlast und das Eigengewicht dürfen leer sein; leer heisst „fehlt“ (null), Text
+  // „keine gültige Zahl“ (NaN)
   const optional = field === 'value2' || field === 'g';
   if (value === null) {
     target.classList.toggle('invalid', !optional);
-    item[field] = optional ? null : NaN;
+    item[field] = null;
   } else if (Number.isNaN(value)) {
     target.classList.add('invalid');
     item[field] = NaN;
@@ -1735,6 +1799,9 @@ function addSupport() {
 
 // Lager nach ihrer Lage ordnen und A, B, C … von links neu benennen (Felder im Lösungsweg: A–B, B–C …)
 function sortSupports() {
+  // Solange ein x fehlt oder ungültig ist, nicht umsortieren: sonst spränge die Zeile, in der man gerade tippt, ans
+  // Ende und das Lager hiesse plötzlich anders (B wird C)
+  if (state.model.supports.some((s) => !Number.isFinite(s.x))) return false;
   const before = state.model.supports.slice();
   const key = (s) => (Number.isFinite(s.x) ? s.x : Infinity);
   const sorted = before.map((s, i) => ({ s, i })).sort((a, b) => key(a.s) - key(b.s) || a.i - b.i).map((e) => e.s);
@@ -1752,6 +1819,12 @@ function renameSupports() {
   state.model.pivot = pivotSupport ? pivotSupport.name : (state.model.supports[1] || state.model.supports[0] || { name: 'A' }).name;
 }
 
+// Lasten, wie sie der Rechenkern zählt (MAXIMUM_LOAD_COUNT): Tabelle und Eigengewicht über die ganze Länge
+function loadCount(model) {
+  const beam = model.beam || {};
+  return model.loads.length + (beam.selfWeight && Number.isFinite(beam.g) && beam.g !== 0 ? 1 : 0);
+}
+
 function handleAction(action, button) {
   cancelDrag();
   const row = button.closest('tr[data-index]');
@@ -1763,6 +1836,11 @@ function handleAction(action, button) {
     if (fieldInput) { fieldInput.focus(); fieldInput.select(); }
     if (rows.length) popFigure([rowRef(rows[rows.length - 1])]);
   };
+  // Grenze der Lasten wie im Rechenkern: das Eigengewicht zählt dort als eigene Streckenlast mit
+  if ((action === 'add-point' || action === 'add-q') && loadCount(state.model) >= MAX_LOADS) {
+    toast(`Höchstens ${MAX_LOADS} Lasten${loadCount(state.model) > state.model.loads.length ? ' (das Eigengewicht zählt mit)' : ''}.`);
+    return;
+  }
   switch (action) {
     case 'add-support':
       if (state.model.supports.length >= MAX_SUPPORTS) {
@@ -1861,22 +1939,27 @@ function systemKey(model) {
 
 function rememberCurrent() {
   clearSelfCheck();
-  const model = state.model;
-  if (!model || !(model.loads || []).some((load) => Number.isFinite(load.value))) return;
+  rememberModel(state.model, state.exampleId);
+}
+
+// System (mit seiner Bemessung) in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (keine Last, unverändertes Beispiel)
+function rememberModel(model, exampleId) {
+  if (!model || !(model.loads || []).some((load) => Number.isFinite(load.value))) return false;
   const key = systemKey(model);
-  if (state.exampleId) {
-    const example = exampleById(state.exampleId);
-    if (example && systemKey(sanitizeModel({ ...clone(example.model), title: example.title })) === key) return;
+  if (exampleId) {
+    const example = exampleById(exampleId);
+    if (example && systemKey(sanitizeModel({ ...clone(example.model), title: example.title })) === key) return false;
   }
   const { design, ...system } = model;
   const list = readRecent().filter((entry) => entry.key !== key);
-  list.unshift({ key, title: model.title || 'ohne Titel', at: Date.now(), model: system });
+  list.unshift({ key, title: model.title || 'ohne Titel', at: Date.now(), model: system, design });
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
   } catch (error) {
     // voller Speicher: ohne Liste weiter
   }
   renderRecent();
+  return true;
 }
 
 function agoText(time) {
@@ -1900,9 +1983,18 @@ function renderRecent() {
 function restoreRecent(index) {
   const entry = readRecent()[index];
   if (!entry) return;
+  let model;
+  try {
+    // mit der Bemessung von damals (Tab, Profil, Lager der Stütze); ältere Einträge ohne sie wie beim Beispielwechsel
+    const design = entry.design && typeof entry.design === 'object' ? entry.design : fitDesign(state.model.design, entry.model, null);
+    model = sanitizeModel({ ...entry.model, design });
+  } catch (error) {
+    toast('Dieser Eintrag unter „Zuletzt“ ist beschädigt.');
+    return;
+  }
   cancelDrag();
   rememberCurrent();
-  state.model = sanitizeModel({ design: fitDesign(state.model.design, entry.model, null), ...entry.model });
+  state.model = model;
   resetSteps();
   state.exampleId = '';
   clearSelection();
@@ -1982,14 +2074,19 @@ function openFile(file) {
   reader.onload = () => {
     try {
       // Byte-Order-Mark und Leerraum vorne erlaubt (wie in der Desktop-App)
-      const data = JSON.parse(String(reader.result).replace(/^\uFEFF/, '').trim());
-      const fromDesktop = !(data.web && data.web.model) && isDesktopFile(data);
-      const model = sanitizeModel(data.web && data.web.model ? data.web.model : data.model || data);
+      const data = parseFileText(reader.result);
+      const webModel = data && data.web && data.web.model ? data.web.model : null;
+      const fromDesktop = !webModel && isDesktopFile(data);
+      const raw = webModel || (data && data.model) || data;
+      // Datei aus StatiCulator Web: H\u00F6hen, Horizontallasten und den Knick der Achse gibt es hier nicht \u2013 beim \u00D6ffnen
+      // sagen, was wegf\u00E4llt, statt es still zu verwerfen
+      const lost = fromDesktop ? [] : staticulatorLosses(raw, { maxSupports: MAX_SUPPORTS, maxLoads: MAX_LOADS });
+      const model = sanitizeModel(raw);
       cancelDrag();
       rememberCurrent();
       // Datei aus der Web-Version: mit ihren Einstellungen der Bemessung; Desktop-Datei: Bemessung bleibt, nur ihr
       // Lastfaktor des Trägernachweises (integration.profileDemandFactor) wird zum Lastbeiwert γ_F
-      state.model = data.web && data.web.model && data.web.model.design ? model : { ...model, design: state.model.design };
+      state.model = webModel && webModel.design ? model : { ...model, design: state.model.design };
       // Ohne Lastfaktor in der Datei rechnet die Desktop-App mit 1.5 (BeamModel.DefaultProfileDemandFactor):
       // dann auch hier, damit beide Apps dasselbe M_d zeigen
       const desktopGamma = fromDesktop ? (Number.isFinite(model.profileFactor) ? model.profileFactor : 1.5) : null;
@@ -2009,9 +2106,13 @@ function openFile(file) {
       clearSelection();
       renderInputs();
       update();
-      toast(fromDesktop ? `Datei der Desktop-App geöffnet (Lastbeiwert γF = ${plain(desktopGamma)} wie dort).` : 'System geöffnet.');
+      if (fromDesktop) toast(`Datei der Desktop-App geöffnet (Lastbeiwert γF = ${plain(desktopGamma)} wie dort).`);
+      else if (lost.length) toast(`System geöffnet. Nicht übernommen, weil es das in BeamSmith nicht gibt: ${lost.join('; ')}.`, 9000);
+      else toast('System geöffnet.');
     } catch (error) {
-      toast('Die Datei enthält kein gültiges BeamSmith-System (.bmxj).');
+      // genaue Meldung der Desktop-Datei (z. B. „Diese Dateiversion wird nicht unterstützt.“), sonst allgemein
+      const detail = error && !(error instanceof SyntaxError) && error.message && error.message !== 'Kein gültiges Modell.' ? ` ${error.message}` : '';
+      toast(`Die Datei enthält kein gültiges BeamSmith-System (.bmxj).${detail}`, detail ? 5000 : 2600);
     }
   };
   reader.readAsText(file);
@@ -3274,8 +3375,7 @@ function init() {
   });
   // Tabelle → Skizze: das geänderte Element ploppt in der Skizze auf (gleich in beiden Apps)
   inputs.addEventListener('change', (event) => {
-    const row = event.target.closest && event.target.closest('tr[data-index]');
-    const ref = row && rowRef(row);
+    const ref = fieldRef(event.target);
     if (ref) popFigure([ref]);
   });
   inputs.addEventListener('change', (event) => {
@@ -3328,11 +3428,21 @@ function init() {
         scheduleUpdate();
       }
     } else if (target.matches('#supportTable input[data-field="x"]')) {
-      // Lager beim Verlassen des Feldes nach ihrer Lage ordnen und neu benennen
+      // Lager beim Verlassen des Feldes nach ihrer Lage ordnen und neu benennen. Das Ziel von Tab lag in der alten
+      // Tabelle: ist der Fokus danach weg, folgt er dem Lager in seine neue Zeile (✕ dahinter, sonst x)
+      const row = target.closest('tr[data-index]');
+      const support = row ? state.model.supports[Number(row.dataset.index)] : null;
       if (sortSupports()) {
         renderSupportTable();
         renderPivotSelect();
         scheduleUpdate();
+        setTimeout(() => {
+          const active = document.activeElement;
+          if (active && active !== document.body && document.contains(active)) return;
+          const newRow = document.querySelector(`#supportTable tr[data-index="${state.model.supports.indexOf(support)}"]`);
+          const next = newRow && (newRow.querySelector('[data-action="remove-support"]') || newRow.querySelector('input[data-field="x"]'));
+          if (next) next.focus();
+        }, 0);
       }
     } else if (target.id === 'pivotSelect') {
       setPivot(target.value);
@@ -3358,13 +3468,13 @@ function init() {
   });
   // Zeile unter der Maus bzw. mit dem Cursor: zugehöriges Element in der Skizze markieren
   inputs.addEventListener('pointerover', (event) => {
-    const row = event.target.closest('tr[data-index]');
-    setHover(row ? rowRef(row) : null, 'table');
+    setHover(fieldRef(event.target), 'table');
   });
   inputs.addEventListener('pointerleave', () => setHover(null));
   inputs.addEventListener('focusin', (event) => {
     const row = event.target.closest('tr[data-index]');
-    if (row) setSelection([rowRef(row)], 'table');
+    // Karte „Träger“: nur L wählt das Trägerende; E, I, A und g wählen nichts (fieldRef)
+    if (row) setSelection([fieldRef(event.target)], 'table');
   });
   inputs.addEventListener('focusout', (event) => {
     const next = event.relatedTarget;
@@ -3438,17 +3548,23 @@ function init() {
     }
     // Pfeiltasten: Auswahl um einen Rasterschritt verschieben (mit Umschalttaste zehn)
     const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
-    const typing = event.target && event.target.closest && event.target.closest('input, select, textarea, [contenteditable]');
-    // Strg+Z / Strg+Y (Strg+Umschalt+Z): ganzes Modell; in einem Eingabefeld bleibt das Rückgängig des Felds
-    const key = event.key.toLowerCase();
+    // Tippen heisst nur: Fokus in einem Textfeld (dort gelten Strg+Z und die Pfeile im Feld). Haken, Knöpfe und
+    // Auswahllisten geben Strg+Z/Y an die App; Auswahllisten und Optionsfelder (DP) nutzen die Pfeile selbst
+    const field = event.target && event.target.closest ? event.target.closest('input, select, textarea, [contenteditable]') : null;
+    const typing = !!field && (field.tagName === 'TEXTAREA' || field.isContentEditable
+      || (field.tagName === 'INPUT' && TEXT_INPUT_TYPES.includes(String(field.type || 'text').toLowerCase())));
+    const ownArrows = typing || (!!field && (field.tagName === 'SELECT' || (field.tagName === 'INPUT' && field.type === 'radio')));
+    // Strg+Z / Strg+Y (Strg+Umschalt+Z): ganzes Modell; in einem Textfeld bleibt das Rückgängig des Felds
+    const key = String(event.key || '').toLowerCase();
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing && (key === 'z' || key === 'y')) {
       stepHistory(key === 'z' && !event.shiftKey);
       event.preventDefault();
       return;
     }
-    if (arrows[event.key] && state.selection.length && !drag && !typing) {
+    if (arrows[event.key] && state.selection.length && !drag && !ownArrows) {
       const step = state.view.step * (event.shiftKey ? 10 : 1);
-      historyKey = 'nudge';
+      // je Auswahl ein eigener Schritt: gehaltene Pfeile am selben Element bleiben einer, ein anderes Element nicht
+      historyKey = `nudge:${state.selection.join(',')}`;
       nudgeSelection(arrows[event.key][0] * step, arrows[event.key][1] * step);
       event.preventDefault();
     }
@@ -3619,7 +3735,8 @@ function init() {
   });
   window.addEventListener('beforeprint', () => {
     const name = $('nameInput').value.trim();
-    $('printTitle').textContent = state.model.title || 'Träger auf zwei Auflagern';
+    // ohne Titel wie die Überschrift der Seite (#taskTitle)
+    $('printTitle').textContent = (state.model.title || '').trim() || 'Eigenes System';
     $('printName').textContent = name;
     $('printName').classList.toggle('blank', !name);
     $('printDate').textContent = new Date().toLocaleDateString('de-CH', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -3630,10 +3747,11 @@ function init() {
     history.replaceState(null, '', location.pathname + location.search);
     try {
       const linked = decodeModel(hash.slice(2));
+      cancelDrag();
       rememberCurrent();
       state.model = linked;
+      resetSteps();
       state.exampleId = '';
-      cancelDrag();
       clearSelection();
       renderInputs();
       update();

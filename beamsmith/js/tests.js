@@ -11,6 +11,7 @@ import { cutForces, shearAreas, deflectionParts, tableDeflection } from './curso
 import { buildBeamLine } from './beam-line.js';
 import { toDesktopFile, fromDesktopFile } from './desktop-file.js';
 import { renderSolution } from './solution.js';
+import { uiFileChecks } from './tests-ui.js';
 
 const TOLERANCE = 0.005; // kN bzw. kNm: Sollwerte sind exakte Formeln
 
@@ -261,6 +262,7 @@ export function allTestGroups() {
   groups.push({ title: 'Trapez- und Dreieckslasten (Stichproben)', source: 'Sollwerte aus unabhängiger numerischer Integration (StatiCulator)', checks: trapezChecks() });
   for (const group of runDesignTests()) groups.push({ title: `Bemessung: ${group.title}`, source: group.source || '', checks: group.checks });
   groups.push(...tableGroups());
+  groups.push({ title: 'Bedienung: Dateien und Links öffnen', source: 'js/file-check.js (gleiche Regeln wie StatiCulator Web)', checks: uiFileChecks() });
   return groups;
 }
 

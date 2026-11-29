@@ -144,7 +144,8 @@ export function continuousBlocks(result, decimals, explain) {
         const contribution = m.side === 'left' ? p.force * p.lever : -p.force * p.lever;
         return { sign: Math.sign(contribution) || 1, body: `${n(Math.abs(p.force), decimals)} \\cdot ${len(Math.abs(p.lever))}` };
       });
-      body += `<div class="sol-eq">${tex(`${M(sp)} = ${joinSigned(terms)} = ${n(m.value, decimals)}${unit('kNm')}`)}</div>`;
+      // ohne Last auf dem Kragarm einfach „M = 0“ (nicht „M = 0 = 0.00 kNm“)
+      body += `<div class="sol-eq">${tex(terms.length ? `${M(sp)} = ${joinSigned(terms)} = ${n(m.value, decimals)}${unit('kNm')}` : `${M(sp)} = 0${unit('kNm')}\\quad (\\text{Kragarm ohne Last})`)}</div>`;
       body += `<p class="sol-note">Kragarm ${m.side === 'left' ? 'links' : 'rechts'} von Lager ${escapeHtml(sp.name)}, Länge ${len(m.length)} m: Lasten mal Abstand zum Lager (bei Streckenlasten die Resultierende im Schwerpunkt).</p>`;
     }
     if (explain) {
@@ -175,9 +176,9 @@ export function continuousBlocks(result, decimals, explain) {
           const l = len(span.l);
           body += `<div class="sol-eq">${tex(`${texName(item.label)}:\\ \\mathcal{L} = \\frac{F\\,a\\,b\\,(l + b)}{l} = \\frac{${F} \\cdot ${a} \\cdot ${b} \\cdot (${l} + ${b})}{${l}} = ${n(item.L, decimals)},\\quad \\mathcal{R} = \\frac{F\\,a\\,b\\,(l + a)}{l} = ${n(item.R, decimals)}`)}</div>`;
         } else if (item.full && item.uniform) {
-          body += `<div class="sol-eq">${tex(`${texName(item.label)}:\\ \\mathcal{L} = \\mathcal{R} = \\frac{q\\,l^3}{4} = \\frac{${n(item.q, decimals)} \\cdot ${len(span.l)}^3}{4} = ${n(item.L, decimals)}`)}</div>`;
+          body += `<div class="sol-eq">${tex(`${texName(item.label)}:\\ \\mathcal{L} = \\mathcal{R} = \\frac{q\\,l^3}{4} = \\frac{${len(item.q)} \\cdot ${len(span.l)}^3}{4} = ${n(item.L, decimals)}`)}</div>`;
         } else {
-          const what = item.uniform ? `q = ${n(item.q1, decimals)}` : `q = ${n(item.q1, decimals)} \\ldots ${n(item.q2, decimals)}`;
+          const what = item.uniform ? `q = ${len(item.q1)}` : `q = ${len(item.q1)} \\ldots ${len(item.q2)}`;
           body += `<div class="sol-eq">${tex(`${texName(item.label)}\\ (${what}\\,\\text{kN/m},\\ x = ${len(item.c)} \\ldots ${len(item.d)}\\,\\text{m}):\\ \\mathcal{L} = ${n(item.L, decimals)},\\quad \\mathcal{R} = ${n(item.R, decimals)}`)}</div>`;
         }
         Lparts.push(n(item.L, decimals));
@@ -279,7 +280,8 @@ export function continuousBlocks(result, decimals, explain) {
       const parts = sp.parts.map((p) => (p.from.startsWith('Feld') ? `V_{${p.from.slice(5)},${sp.name}}` : p.from === 'Kragarm' ? '\\text{Kragarm}' : texName(p.from)));
       const values = sp.parts.map((p, i) => (i > 0 && p.value < 0 ? `(${n(p.value, decimals)})` : n(p.value, decimals)));
       const value = sp.reaction ? sp.reaction.Rz : sp.total;
-      body += `<div class="sol-eq">${tex(`${texName(`${sp.name}_z`)} = ${parts.join(' + ')} = ${values.join(' + ')} = ${n(sp.total, decimals)}${unit('kN')}`)}</div>`;
+      // nur ein Anteil (Endlager): ohne die doppelte Zahl „= 28.98 = 28.98“
+      body += `<div class="sol-eq">${tex(parts.length > 1 ? `${texName(`${sp.name}_z`)} = ${parts.join(' + ')} = ${values.join(' + ')} = ${n(sp.total, decimals)}${unit('kN')}` : `${texName(`${sp.name}_z`)} = ${parts.join(' + ')} = ${n(sp.total, decimals)}${unit('kN')}`)}</div>`;
       body += `<div class="sol-res">${tex(resultLine(`${sp.name}_z`, value, decimals, 'up', 'down'))}</div>`;
       if (sp.type === 'einspannung' && sp.reaction) body += `<div class="sol-res">${tex(momentResult(`M_${sp.name}`, sp.reaction.M, decimals))}<span class="sol-note-inline"> (äusseres Einspannmoment, Drehsinn auf den Träger)</span></div>`;
     }

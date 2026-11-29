@@ -37,16 +37,21 @@ export function resultLine(name, value, decimals, positiveDir, negativeDir, unit
   return `${texName(name)} = ${n(value, decimals)}${unit(unitText)}\\ \\Rightarrow\\ \\underline{\\underline{${n(magnitude, decimals)}${unit(unitText)}\\ ${arrowTex[dir]}}}`;
 }
 
-// Resultierende einer Streckenlast als Produkt: Rechteck (q · l), Dreieck einer Trapezlast (½ · Δq · l)
+// Resultierende einer Streckenlast als Produkt: Rechteck (q · l), Dreieck einer Trapezlast (½ · Δq · l). Wert und Länge
+// ohne Informationsverlust (1.75 bleibt 1.75 auch bei einer Dezimale), sonst ergibt das Produkt nicht die Resultierende
 export function qProduct(term, decimals) {
   return term.half
-    ? `\\tfrac{1}{2} \\cdot ${n(term.q, decimals)} \\cdot ${n(term.length, decimals)}`
-    : `${n(term.q, decimals)} \\cdot ${n(term.length, decimals)}`;
+    ? `\\tfrac{1}{2} \\cdot ${length(term.q, decimals)} \\cdot ${length(term.length, decimals)}`
+    : `${length(term.q, decimals)} \\cdot ${length(term.length, decimals)}`;
 }
 
 // Teil einer Trapezlast als Text: „q1 (Rechteck)“ bzw. „q1 (Dreieck)“
 export function qLabel(term) {
-  return term.part ? `${htmlName(term.label)} (${term.part === 'tri' ? 'Dreieck' : 'Rechteck'})` : htmlName(term.label);
+  if (!term.part) return htmlName(term.label);
+  const kind = term.part === 'tri' ? 'Dreieck' : 'Rechteck';
+  // Teil einer an der Nullstelle geteilten Last („q1 (Teil 1)“): eine Klammer, „q1 (Teil 1, Dreieck)“
+  const split = String(term.label).match(/^(.*) \((Teil \d+)\)$/);
+  return split ? `${htmlName(split[1])} (${split[2]}, ${kind})` : `${htmlName(term.label)} (${kind})`;
 }
 
 export function forceBody(term, decimals) {
@@ -93,7 +98,7 @@ function explainM(result, decimals) {
     qTerms.length
       ? `Eine Streckenlast ersetzt man durch ihre Resultierende R = q · l in ihrer Mitte${qTerms.some((t) => t.part) ? '; eine Trapezlast teilt man in ein Rechteck (kleinerer Wert, R in der Mitte) und ein Dreieck (Differenz Δq, R = ½ · Δq · l im Drittelspunkt auf der Seite des grösseren Werts)' : ''}: ${qTerms.map((t) => `${qLabel(t)}: ${t.half ? '½ · ' : ''}${fixed(t.q, decimals)} kN/m · ${length(t.length, decimals)} m = ${fixed(t.force, decimals)} kN bei x = ${measure(t.x)} m`).join('; ')}.`
       : '',
-    'Vorzeichen: im Uhrzeigersinn <span class="cw">↷</span> positiv, dagegen <span class="ccw">↶</span> negativ. <b>Fahre mit der Maus über ein Glied</b> (auf dem Handy: antippen) – die Skizze zeigt dann die Kraft und ihren Hebelarm.',
+    'Vorzeichen: im Uhrzeigersinn <span class="cw">↷</span> positiv, dagegen <span class="ccw">↶</span> negativ. <span class="no-print"><b>Fahre mit der Maus über ein Glied</b> (auf dem Handy: antippen) – die Skizze zeigt dann die Kraft und ihren Hebelarm.</span>',
     `<i>Warum nicht um ${escapeHtml(other)}?</i> Geht genauso – dann rechnet man zuerst ${escapeHtml(m.pivot)}<sub>z</sub> aus. Man wählt einen Punkt, durch den möglichst viele unbekannte Kräfte gehen. `
       + '<i>Typische Fehler:</i> Streckenlast am Rand statt in ihrer Mitte angesetzt, Hebelarm vom falschen Punkt aus gemessen.',
   ]);
@@ -321,7 +326,7 @@ function deflectionBlock(result, decimals, explain) {
   const wd = Math.max(decimals, Math.abs(w) < 1 ? 3 : 2);
   const eiText = String(Math.round(EI)).replace(/\B(?=(\d{3})+(?!\d))/g, '\\,');
   let body = `<div class="sol-eq">${tex(`E \\cdot I = ${n(core.model.E / 1000, 0)}${unit('N/mm^2')} \\cdot ${n(core.model.I * 1e8, decimals)}${unit('cm^4')} = ${eiText}${unit('kNm^2')}`)}</div>`;
-  body += `<div class="sol-res">${tex(`w_{\\max} = ${n(w, wd)}${unit('mm')}\\ \\ (x = ${measure(x)}\\,\\text{m})`)}</div>`;
+  body += `<div class="sol-res">${tex(`w_{\\max} = ${n(w, wd)}${unit('mm')}\\ \\ {(x = ${measure(x)}\\,\\text{m})}`)}</div>`;
   body += '<p class="sol-note">Gerechnet mit dem Übertragungsverfahren der BeamSmith-Desktop-App (EI · w″ = −M, w = 0 an jedem Lager, an einer Einspannung auch w′ = 0).</p>';
   if (explain) {
     body += why('Wie entsteht die Biegelinie?', [

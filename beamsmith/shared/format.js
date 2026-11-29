@@ -74,11 +74,14 @@ export function htmlName(name) {
   return `${escapeHtml(text.slice(0, i))}<sub>${escapeHtml(text.slice(i + 1))}</sub>`;
 }
 
-// Länge mit mindestens `decimals` Stellen, aber ohne Informationsverlust: 3.425 bleibt 3.425,
-// 6 wird 6.00 (höchstens drei Nachkommastellen, wie die Masse in der Skizze).
+// Länge mit mindestens `decimals` Stellen, aber ohne Informationsverlust: 3.425 bleibt 3.425, 3.25 bei einer
+// Dezimale 3.25 (nicht 3.250), 6 wird 6.00 (höchstens drei Nachkommastellen, wie die Masse in der Skizze).
+// Auch für Lastwerte im Lösungsweg (0.42 kN/m bleibt 0.42 bei einer Dezimale).
 export function length(value, decimals = 2) {
   if (!Number.isFinite(value)) return '–';
   if (decimals >= 3) return fixed(value, decimals);
-  const exact = Math.abs(value - Math.round(value * Math.pow(10, decimals)) / Math.pow(10, decimals)) < 1e-9;
-  return fixed(value, exact ? decimals : 3);
+  for (let d = Math.max(0, decimals); d < 3; d++) {
+    if (Math.abs(value - Math.round(value * Math.pow(10, d)) / Math.pow(10, d)) < 1e-9) return fixed(value, d);
+  }
+  return fixed(value, 3);
 }

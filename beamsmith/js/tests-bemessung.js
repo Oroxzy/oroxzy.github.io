@@ -18,7 +18,7 @@ import { columnOutlineChecks, tensionOutlineChecks } from '../shared/tests-colum
 import { PROFILES, SOURCES } from '../data/profiles.js';
 import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
 import { termsBox } from '../shared/design-terms.js';
-import { renderDesignHtml, defaultDesign } from './design-ui.js';
+import { renderDesignHtml, defaultDesign, sanitizeDesign } from './design-ui.js';
 import { stepOutline, outlineErrors } from '../shared/steps.js';
 import { EXAMPLES } from './examples.js';
 
@@ -252,7 +252,7 @@ function beamTimberTests() {
   // kurze Auflagerlänge: Der Querdruck bestimmt die Wahl nicht (wie StatiCulator Web) – gewählt wird der leichteste
   // Querschnitt nach Biegung und Schub, der Querdruck steht als eigene Nachweiszeile (rot) mit der nötigen Länge l_A
   const woodDesign = defaultDesign();
-  Object.assign(woodDesign.beam, { category: 'Holz', family: '', grade: 'GL24h', lA: 30, double: true });
+  Object.assign(woodDesign.beam, { material: 'timber', category: 'Holz', family: '', grade: 'GL24h', lA: 30, double: true });
   const woodOut = renderDesignHtml(woodDesign, { result: solve(span6), forces: internalForces(solve(span6)) }, { tables: { library: lib() }, model: span6 });
   const woodOutline = stepOutline(woodOut.steps);
   const lightWood = beamCandidates({ library: lib(), filter: { preset: 'beam', category: 'Holz', family: '', grade: 'GL24h' }, actionsFor: () => a, lA: 30 }).lightest;
@@ -336,7 +336,7 @@ function sameOutlineTests() {
     const x = c.design;
     Object.assign(d.beam, { gamma: x.gamma, limit: x.limit, qSpan: x.qSpan ?? null, source: x.source || 'system', M: x.M ?? null, V: x.V ?? null, onlyFit: false });
     if (x.material === 'steel') Object.assign(d.beam, { family: x.family, grade: x.grade, plastic: x.plastic, profile: `${x.profile}|${x.grade}` });
-    else Object.assign(d.beam, { category: 'Holz', family: '', grade: x.timber, profile: `${x.b} x ${x.h}|${x.timber}`, exposure: x.exposure, lA: x.lA });
+    else Object.assign(d.beam, { material: 'timber', category: 'Holz', family: '', grade: x.timber, profile: `${x.b} x ${x.h}|${x.timber}`, exposure: x.exposure, lA: x.lA });
     return renderDesignHtml(d, { result, forces: internalForces(result) }, { tables, model, explain: !!opts.explain }).steps;
   };
   return { title: 'Trägernachweis: gleicher Lösungsweg wie StatiCulator Web', source: 'shared/tests-beam.js (erwartete Gliederung für beide Apps)', checks: beamOutlineChecks(render) };
@@ -367,7 +367,7 @@ function sameTensionTests() {
       const own = find(x.profile, x.grade);
       Object.assign(d.column, { category: '', family: x.family, grade: x.grade, profile: `${x.profile}|${own ? x.grade : ''}` });
     } else {
-      Object.assign(d.column, { category: 'Holz', family: '', grade: x.timber, profile: `${x.b} x ${x.h}|${x.timber}`, exposure: { dry: 0, partial: 1, wet: 2 }[x.exposure] });
+      Object.assign(d.column, { material: 'timber', category: 'Holz', family: '', grade: x.timber, profile: `${x.b} x ${x.h}|${x.timber}`, exposure: { dry: 0, partial: 1, wet: 2 }[x.exposure] });
     }
     return renderDesignHtml(d, { result, forces: internalForces(result) }, { tables, model, explain: !!opts.explain }).steps;
   };
@@ -389,7 +389,7 @@ function sameColumnTests() {
       const own = find(x.profile, x.grade);
       Object.assign(d.column, { category: '', family: x.family, grade: x.grade, profile: `${x.profile}|${own ? x.grade : ''}` });
     } else {
-      Object.assign(d.column, { category: 'Holz', family: '', grade: x.timber, profile: `${x.b} x ${x.h}|${x.timber}`, exposure: { dry: 0, partial: 1, wet: 2 }[x.exposure], kcTable: x.table });
+      Object.assign(d.column, { material: 'timber', category: 'Holz', family: '', grade: x.timber, profile: `${x.b} x ${x.h}|${x.timber}`, exposure: { dry: 0, partial: 1, wet: 2 }[x.exposure], kcTable: x.table });
     }
     return renderDesignHtml(d, lastOf(), { tables, model: span6, explain: !!opts.explain }).steps;
   };
@@ -667,7 +667,7 @@ function solutionFormTests() {
   const tables = { library: lib() };
   // weitere Systeme für den Träger: Durchlaufträger (Desktop-Startmodell), Kragarm, Träger mit Kragarm
   const ex = (id) => ({ pivot: 'B', ...EXAMPLES.find((e) => e.id === id).model });
-  const holz = (d) => { d.beam.category = 'Holz'; d.beam.family = ''; d.beam.grade = 'GL24h'; };
+  const holz = (d) => { d.beam.material = 'timber'; d.beam.category = 'Holz'; d.beam.family = ''; d.beam.grade = 'GL24h'; };
   const cases = [
     ['Träger Stahl', (d) => {}, 6],
     ['Träger Stahl elastisch, γ_F = 1.5, ohne Durchbiegung', (d) => { d.beam.plastic = false; d.beam.gamma = 1.5; d.beam.limit = 0; }, 5],
@@ -689,8 +689,8 @@ function solutionFormTests() {
     ['Stütze Stahl, Klasse 4 (IPE 600 S460, A_eff)', (d) => { d.tab = 'column'; d.column.source = 'manual'; d.column.N = 1000; d.column.L = 4; d.column.category = ''; d.column.family = 'IPE'; d.column.grade = 'S460'; d.column.profile = 'IPE 600|S460'; d.column.onlyFit = false; }, 7],
     ['Stütze Stahl, Klasse 4 Hohlprofil (RRK 200x5 S460)', (d) => { d.tab = 'column'; d.column.source = 'manual'; d.column.N = 500; d.column.L = 3; d.column.category = ''; d.column.family = 'RRK'; d.column.grade = 'S460'; d.column.profile = 'RRK 200x5|'; d.column.onlyFit = false; }, 7],
     ['Stütze Rundrohr ROR', (d) => { d.tab = 'column'; d.column.source = 'manual'; d.column.N = 300; d.column.L = 3; d.column.category = ''; d.column.family = 'ROR'; d.column.grade = 'S355'; }, 7],
-    ['Stütze Holz', (d) => { d.tab = 'column'; d.column.category = 'Holz'; d.column.family = ''; d.column.grade = 'GL24h'; }, 7],
-    ['Stütze Holz bewittert, zu schwach', (d) => { d.tab = 'column'; d.column.category = 'Holz'; d.column.family = ''; d.column.grade = 'C24'; d.column.exposure = 2; d.column.source = 'manual'; d.column.N = 400; d.column.profile = '120 x 120|C24'; }, 7],
+    ['Stütze Holz', (d) => { d.tab = 'column'; d.column.material = 'timber'; d.column.category = 'Holz'; d.column.family = ''; d.column.grade = 'GL24h'; }, 7],
+    ['Stütze Holz bewittert, zu schwach', (d) => { d.tab = 'column'; d.column.material = 'timber'; d.column.category = 'Holz'; d.column.family = ''; d.column.grade = 'C24'; d.column.exposure = 2; d.column.source = 'manual'; d.column.N = 400; d.column.profile = '120 x 120|C24'; }, 7],
   ];
   const lastOf = (m) => { const r = solve(m); return { result: r, forces: internalForces(r) }; };
   for (const [title, edit, count, own] of cases) {
@@ -747,6 +747,51 @@ function solutionFormTests() {
   return { title: 'Lösungsweg der Bemessung: Form', source: 'shared/steps.js (stepOutline, outlineErrors), design-ui.js (renderDesignHtml)', checks };
 }
 
+// Stütze auf einem Lager (nur BeamSmith), Fälle aus der Prüfrunde vom 29.11.2026
+function supportColumnTests() {
+  const checks = [];
+  const tables = { library: lib() };
+  const result = solve(span6);
+  const last = { result, forces: internalForces(result) };
+  const column = (extra, explain = false) => {
+    const d = defaultDesign();
+    d.tab = 'column';
+    Object.assign(d.column, { source: 'support', support: 'A', gamma: 1.5, L: 3, euler: 2, onlyFit: false }, extra);
+    return renderDesignHtml(d, last, { tables, model: span6, explain });
+  };
+  // Holzstütze: die Erklärung zu N_d nennt f_c,0,d / γ_M, nicht γ_M1 = 1.05 (Stahl)
+  const wood = column({ material: 'timber', category: 'Holz', family: '', grade: 'C24', profile: '140 x 160|C24' }, true);
+  const woodWhy = wood.steps.split('Woher kommt N<sub>d</sub>?')[1] || '';
+  checks.push({ ok: woodWhy.includes('f<sub>c,0,d</sub> = f<sub>c,0,k</sub> / γ<sub>M</sub>') && !woodWhy.slice(0, 600).includes('γ<sub>M1</sub> = 1.05'), text: 'Holzstütze auf Lager A: Erklärung zu N_d mit f_c,0,d = f_c,0,k / γ_M statt γ_M1 = 1.05' });
+  // leeres γ_F aus dem Auflager = 1.5 wie der Platzhalter (kein Fehler)
+  const empty = column({ gamma: null, family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' });
+  const full = column({ gamma: 1.5, family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' });
+  checks.push({ ok: !/ungültig|muss eine Zahl/.test(empty.top) && empty.steps === full.steps && empty.steps.includes('1.5'), text: 'Stütze aus dem Auflager mit leerem γ_F: gerechnet mit 1.5 (Platzhalter), wie mit 1.5 eingegeben' });
+  // Liste wie StatiCulator Web: N_K,Rd um y und z, der massgebende fett; beim quadratischen Hohlprofil keiner
+  const square = column({ category: '', family: 'RRW', grade: 'S355', profile: 'RRW 140x8|S355' });
+  const squareRow = (square.top.match(/<tr data-profile="RRW 140x8\|[^"]*"[\s\S]*?<\/tr>/) || [''])[0];
+  const heb = column({ category: '', family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' });
+  const hebRow = (heb.top.match(/<tr data-profile="HEB 200\|[^"]*"[\s\S]*?<\/tr>/) || [''])[0];
+  checks.push({ ok: /N<sub>K,Rd,y<\/sub>/.test(square.top) && /N<sub>K,Rd,z<\/sub>/.test(square.top) && squareRow && !squareRow.includes('<b>') && /<b>\d+<\/b>/.test(hebRow), text: 'Stützenliste: N_K,Rd um y und z, massgebend fett (HEB 200), beim quadratischen RRW 140x8 keiner' });
+  // Trägerliste: ✓ nur, wenn auch die Durchbiegung reicht (wie StatiCulator Web und der Ergebniskopf)
+  const beamD = defaultDesign();
+  beamD.tab = 'beam';
+  Object.assign(beamD.beam, { family: 'IPE', grade: 'S235', onlyFit: false, sls: false, limit: 400 });
+  const beamTop = renderDesignHtml(beamD, last, { tables, model: span6 }).top;
+  const row200 = (beamTop.match(/<tr data-profile="IPE 200[^"]*"[\s\S]*?<\/tr>/) || [''])[0];
+  checks.push({ ok: row200.includes('class="c no">✕') && /^<tr[^>]*class="[^"]*\bfail\b/.test(row200), text: 'Trägerliste: IPE 200 hält Biegung und Querkraft, nicht aber l/400 (w ≈ 41 mm > 15 mm): ✕ wie im Kopf' });
+  // Werkstoff Stahl | Holz wie StatiCulator Web: Filter, ältere Zustände, früheres Format der Stütze
+  const ipe = lib().find((p) => p.name === 'IPE 200');
+  const timberSection = lib().find((p) => p.timber);
+  checks.push({ ok: matchesFilter(ipe, { material: 'steel' }) && !matchesFilter(ipe, { material: 'timber' }) && matchesFilter(timberSection, { material: 'timber' }) && !matchesFilter(timberSection, { material: 'steel' }) && matchesFilter(timberSection, {}), text: 'Werkstoff-Filter: Stahl ohne Holz, Holz ohne Stahl, ohne Angabe beides' });
+  const derived = sanitizeDesign({ beam: { category: 'Holz', grade: 'GL24h' }, column: { category: '', family: 'HEB', grade: 'S235', gamma: 1.35 } });
+  checks.push({ ok: derived.beam.material === 'timber' && derived.column.material === 'steel' && derived.column.gamma === 1.35, text: 'älterer Zustand ohne Werkstoff: Holz aus der Kategorie, Stahl sonst; γ_F bleibt' });
+  const current = sanitizeDesign({ column: { material: 'timber', category: '', family: '', grade: 'C24', gamma: 1.35, support: 'B' } });
+  const legacyState = sanitizeDesign({ column: { material: 'steel', gamma: 1, support: 'B' } });
+  checks.push({ ok: current.column.material === 'timber' && current.column.gamma === 1.35 && current.column.support === 'B' && legacyState.column.gamma === 1.5 && legacyState.column.support === '', text: 'heutiger Zustand mit Werkstoff bleibt (γ_F 1.35, Lager B); früheres Format ohne Filter: γ_F 1.5 wie bisher' });
+  return { title: 'Stütze auf einem Lager, Trägerliste, Werkstoff', source: 'Prüfrunde 29.11.2026', checks };
+}
+
 export function runDesignTests() {
-  return [ownBucklingTests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), deflectionTests(), columnSteelTests(), columnTimberTests(), sortTests(), filterTests(), sheetWallTests(), sketchTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests()];
+  return [ownBucklingTests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), deflectionTests(), columnSteelTests(), columnTimberTests(), sortTests(), filterTests(), sheetWallTests(), sketchTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests(), supportColumnTests()];
 }

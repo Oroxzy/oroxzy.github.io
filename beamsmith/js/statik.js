@@ -102,7 +102,8 @@ function normalizeDirection(dir, value) {
 export function resolveModel(model) {
   const warnings = [];
   const axis = (model.axis || []).map((p, index) => ({ x: p.x, z: p.z, source: index })).filter((p) => isNum(p.x) && isNum(p.z));
-  if (axis.length < 2) warnings.push('Die Trägerachse braucht mindestens zwei Punkte.');
+  // ohne gültige Länge (axis < 2 Punkte) meldet solve() „Die Trägerlänge fehlt oder ist zu klein“; Achspunkte und Höhen wie in
+  // StatiCulator gibt es in BeamSmith nicht, darum hier keine Warnungen dazu (Lagen ausserhalb prüft app.js checkInputs)
 
   const supports = (model.supports || []).map((s, index) => {
     const name = (s.name || String.fromCharCode(65 + index)).trim() || String.fromCharCode(65 + index);
@@ -110,7 +111,6 @@ export function resolveModel(model) {
     let z = isNum(s.z) ? s.z : axisZ;
     if (!isNum(z)) {
       z = nearestEndZ(axis, s.x);
-      if (isNum(s.x)) warnings.push(`Lager ${name} liegt ausserhalb der Trägerachse; angenommen wird die Höhe des nächsten Achsendes (z = ${z}).`);
     }
     return {
       name,
@@ -198,7 +198,6 @@ export function resolveModel(model) {
     let z = isNum(load.z) ? load.z : axisZ;
     if (!isNum(z)) {
       z = nearestEndZ(axis, load.x);
-      warnings.push(`${label} liegt ausserhalb der Trägerachse; angenommen wird die Höhe des nächsten Achsendes (z = ${z}).`);
     }
     points.push({
       source,
@@ -597,8 +596,9 @@ export function internalForces(result) {
     const span = b.x - a.x;
     const mAt = (t) => seg.m0 + seg.v0 * t + (q * t * t) / 2 + (k * t * t * t) / 6;
     if (Math.abs(k) <= EPS) {
-      if (Math.abs(q) > EPS && seg.v0 * seg.v1 < 0) {
-        const t = -seg.v0 / q;
+      // nur echt im Inneren: endet eine Last am freien Ende, ist V dort 0 bis auf Rundungsrauschen (z. B. −5e-14)
+      const t = Math.abs(q) > EPS ? -seg.v0 / q : NaN;
+      if (seg.v0 * seg.v1 < 0 && t > 1e-9 && t < span - 1e-9) {
         zeroCrossings.push({ x: a.x + t, m: mAt(t), inSegment: true });
       }
     } else {

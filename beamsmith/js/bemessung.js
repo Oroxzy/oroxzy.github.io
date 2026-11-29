@@ -217,8 +217,13 @@ function gradeFallbackConflicts(p, gradeFilter) {
   return !isSteelGrade(gradeFilter);
 }
 
-// SteelProfileLibrary.LoadProfiles: Kategorie, Familie, Güte (Profile ohne Güte passen zu jeder Stahlgüte), Suchtext
-export function matchesFilter(p, { search = '', category = '', family = '', grade = '' } = {}) {
+// Werkstoff wie in StatiCulator Web (Umschalter Stahl | Holz); leer = beides (ältere Zustände, Tests)
+export const materialAllows = (p, material) => !material || (material === 'timber' ? !!p.timber : !p.timber);
+
+// SteelProfileLibrary.LoadProfiles: Kategorie, Familie, Güte (Profile ohne Güte passen zu jeder Stahlgüte), Suchtext,
+// dazu der Werkstoff
+export function matchesFilter(p, { search = '', category = '', family = '', grade = '', material = '' } = {}) {
+  if (!materialAllows(p, material)) return false;
   if (category && p.category !== category) return false;
   if (family && p.family !== family) return false;
   if (grade) {
@@ -234,27 +239,30 @@ export function matchesFilter(p, { search = '', category = '', family = '', grad
 const unique = (items) => [...new Set(items)];
 
 // Auswahllisten wie die Popups der Profilbibliothek (Reihenfolge des Profil-Caches)
-export function beamFilterOptions(library, { preset, category, family }) {
-  const allowed = library.filter((p) => presetAllows(p, preset));
+export function beamFilterOptions(library, { preset, category, family, material = '' }) {
+  const allowed = library.filter((p) => presetAllows(p, preset) && materialAllows(p, material));
   const categories = unique(allowed.map((p) => p.category)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   const families = unique(allowed.filter((p) => !category || p.category === category).map((p) => p.family));
   const grades = unique(allowed.filter((p) => (!category || p.category === category) && (!family || p.family === family) && p.grade).map((p) => p.grade));
-  if (!beamFilterContext({ preset, category, family, grade: '' }).onlyTimber) for (const g of ['S235', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
+  if (!beamFilterContext({ preset, category, family, grade: '', material }).onlyTimber) for (const g of ['S235', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
   return { categories, families, grades };
 }
 
 // Auswahllisten des Stützenfinders
-export function columnFilterOptions(library, { category, family }) {
-  const allowed = library.filter((p) => columnCategoryAllowed(p.category));
+export function columnFilterOptions(library, { category, family, material = '' }) {
+  const allowed = library.filter((p) => columnCategoryAllowed(p.category) && materialAllows(p, material));
   const categories = unique(allowed.map((p) => p.category)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   const families = unique(allowed.filter((p) => !category || p.category === category).map((p) => p.family)).sort();
   const grades = unique(allowed.filter((p) => (!category || p.category === category) && (!family || p.family === family) && p.grade).map((p) => p.grade)).sort();
-  if (String(category).trim().toLowerCase() !== 'holz') for (const g of ['S235', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
+  if (String(category).trim().toLowerCase() !== 'holz' && material !== 'timber') for (const g of ['S235', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
   return { categories, families, grades };
 }
 
 // ProfileFiltersMayIncludeTimber / ProfileFiltersOnlyTimber / ProfileFiltersMayIncludePerMetreWall
-export function beamFilterContext({ preset = 'beam', category = '', family = '', grade = '' }) {
+export function beamFilterContext({ preset = 'beam', category = '', family = '', grade = '', material = '' }) {
+  if (material === 'timber') return { mayIncludeTimber: true, onlyTimber: true, mayIncludeWall: false };
+  // Stahl: wie ohne Werkstoff, aber nie Holz (Spundwand je Meter Wand bleibt möglich)
+  if (material === 'steel') return { ...beamFilterContext({ preset, category, family, grade }), mayIncludeTimber: false, onlyTimber: false };
   const steel = isSteelGrade(grade);
   const timber = isTimberGrade(grade);
   const cat = String(category).trim().toLowerCase();
@@ -275,7 +283,9 @@ export function beamFilterContext({ preset = 'beam', category = '', family = '',
 }
 
 // ColumnFiltersMayIncludeSteel / ColumnFiltersMayIncludeTimber
-export function columnFilterContext({ category = '', family = '', grade = '' }) {
+export function columnFilterContext({ category = '', family = '', grade = '', material = '' }) {
+  if (material === 'timber') return { mayIncludeSteel: false, mayIncludeTimber: true };
+  if (material === 'steel') return { mayIncludeSteel: true, mayIncludeTimber: false };
   const cat = String(category).trim().toLowerCase();
   const fam = String(family).trim().toLowerCase();
   const famTimber = fam.includes('holz') || fam.includes('brettschicht');
@@ -488,9 +498,9 @@ export const EULER_CASES = [
 
 // Witterung (η_w) für Holzstützen; id wie in der Desktop-App, Feuchteklasse wie shared/beam-check.js TIMBER_EXPOSURE
 export const EXPOSURES = [
-  { id: 0, factor: 1.0, label: 'geschützt (1.00)', text: 'Feuchteklasse 1' },
-  { id: 1, factor: 0.8, label: 'teilw. geschützt (0.80)', text: 'Feuchteklasse 2' },
-  { id: 2, factor: 0.6, label: 'direkt/feucht (0.60)', text: 'Feuchteklasse 3' },
+  { id: 0, factor: 1.0, label: 'Feuchteklasse 1: vor Witterung geschützt (ηw = 1.0)', text: 'Feuchteklasse 1' },
+  { id: 1, factor: 0.8, label: 'Feuchteklasse 2: teilweise geschützt oder bewittert (ηw = 0.8)', text: 'Feuchteklasse 2' },
+  { id: 2, factor: 0.6, label: 'Feuchteklasse 3: direkt bewittert oder feucht (ηw = 0.6)', text: 'Feuchteklasse 3' },
 ];
 
 export const CURVE_ALPHA = ALPHA;

@@ -9,8 +9,8 @@
 // Alle Werte sind selbst gerechnet (Profilwerte aus steel-sections.js, Holz aus timber-values.js); Seitenangaben
 // (C5, HBT) stehen nur als Marke zum Nachschlagen an der Zeile. Profilwerte in den Einheiten von beam-check.js
 // (A cm², I cm⁴, W cm³, Masse mm).
-import { eq, res, note, given, givenSrc, eqSrc, unit, underlined, checkMark, lookupRef } from './steps.js';
-import { fixed, escapeHtml } from './format.js';
+import { eq, res, note, given, givenSrc, eqSrc, unit, underlined, checkMark, lookupRef, ratioText } from './steps.js';
+import { fixed, escapeHtml, length } from './format.js';
 import { c5Page, hbtPage } from './sources.js';
 import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
 import { timberCharacteristic, GAMMA_M_TIMBER } from './timber-values.js';
@@ -28,7 +28,13 @@ export const HBT_PLAIN = { book: 'HBT', page: null, what: 'Bemessungswerte der F
 export const hbtStrength = (grade) => hbtPage('strength', grade) || HBT_PLAIN;
 
 // Zeile des Schritts „Nachweis“ (proofTex): Werte als Text, Verhältnis exakt
-export const proofItem = (label, numName, denName, num, den, eta, digits = 1) => ({ label, numName, denName, num: f(num, digits), den: f(den, digits), eta });
+// Zähler und Nenner mit so vielen Stellen (mindestens digits, höchstens 3), dass die gezeigte Division das gezeigte
+// Verhältnis ergibt – z. B. 2.25 / 2.72 = 0.83 statt 2.3 / 2.7 = 0.83
+export const proofItem = (label, numName, denName, num, den, eta, digits = 1) => {
+  let d = digits;
+  while (d < 3 && Number.isFinite(num) && Number.isFinite(den) && ratioText(Number(f(num, d)) / Number(f(den, d))) !== ratioText(eta)) d++;
+  return { label, numName, denName, num: f(num, d), den: f(den, d), eta };
+};
 
 // Querschnittsskizze neben den Formeln (auf schmalen Bildschirmen darunter)
 export function withSketch(svg, caption, body) {
@@ -108,8 +114,8 @@ export function actionsStep(actions, decimals, step) {
     : `|${symbol}|_{\\max} = ${uu(f(design, decimals), u)}`);
   return step(1, 'Bemessungsschnittgrössen', 'aus dem System oben',
     (actions.given || '')
-    + res(`M_d = ${chain('M', actions.M, actions.Md, mu)}\\quad (x = ${f(actions.xM, 2)}\\,\\text{m})`)
-    + res(`V_d = ${chain('V', actions.V, actions.Vd, vu)}\\quad (x = ${f(actions.xV, 2)}\\,\\text{m})`)
+    + res(`M_d = ${chain('M', actions.M, actions.Md, mu)}\\quad {(x = ${f(actions.xM, 2)}\\,\\text{m})}`)
+    + res(`V_d = ${chain('V', actions.V, actions.Vd, vu)}\\quad {(x = ${f(actions.xV, 2)}\\,\\text{m})}`)
     + (factor ? '' : note('Lastbeiwert γ<sub>F</sub> = 1: Die Lasten im System sind schon Bemessungswerte. Für charakteristische Lasten γ<sub>F</sub> eintragen (z. B. 1.5).')));
 }
 
@@ -119,7 +125,7 @@ export function deflectionStep(number, sls, EItext, limit, material, gamma, step
   let body = eq(EItext);
   for (const c of sls.checks) {
     const direction = c.cantilever ? `\\ \\text{nach ${c.up ? 'oben' : 'unten'}}` : c.up ? '\\ \\text{nach oben}' : '';
-    body += res(`w_{\\text{${c.what}}} = ${uu(f(c.w * 1000, 1), 'mm')}${direction}\\ (x = ${f(c.x, 2)}\\,\\text{m}),\\qquad w_{zul} = \\frac{${c.cantilever ? `2 \\cdot ${f(c.length * 1000, 0)}` : f(c.length * 1000, 0)}}{${limit}} = ${f(c.allowed * 1000, 1)}${unit('mm')}`);
+    body += res(`w_{\\text{${c.what}}} = ${uu(f(c.w * 1000, 1), 'mm')}${direction}\\ {(x = ${f(c.x, 2)}\\,\\text{m})},\\qquad w_{zul} = \\frac{${c.cantilever ? `2 \\cdot ${f(c.length * 1000, 0)}` : f(c.length * 1000, 0)}}{${limit}} = ${length(c.allowed * 1000, 1)}${unit('mm')}`);
   }
   const loads = Math.abs((gamma || 1) - 1) > 1e-9
     ? 'mit den Lasten des Systems ohne Lastbeiwert (charakteristisch)'
@@ -134,7 +140,7 @@ export function deflectionProof(sls) {
   return sls.checks.map((c) => proofItem(sls.checks.length > 1 ? `Durchbiegung ${c.what}` : 'Durchbiegung', `w_{\\text{${c.what}}}`, 'w_{zul}', c.w * 1000, c.allowed * 1000, c.w / c.allowed));
 }
 
-export const DEFLECTION_MISSING = note('Durchbiegung: nur mit Schnittgrössen aus dem System oben – die Biegelinie wird aus der Momentenlinie gerechnet.');
+export const DEFLECTION_MISSING = given('Durchbiegung: nur mit Schnittgrössen aus dem System oben – die Biegelinie wird aus der Momentenlinie gerechnet.');
 
 // Umkehraufgabe: grösste Spannweite eines Einfeldträgers mit Gleichlast q_d
 export function spanStep(number, qd, mRd, vRd, step) {
@@ -192,7 +198,7 @@ export function steelBeamSteps(input, hooks) {
   ].filter(Boolean).join(', ');
   const per = perM ? ' (je Meter Wand)' : count > 1 ? ' (je Profil)' : '';
   const wLine = count > 1
-    ? `${W} = ${count} \\cdot ${f(chosen.wOne, 1)} = ${f(chosen.W, 1)}${unit('cm^3')} ${enough ? '\\ge' : '<'} ${f(wErf, 1)}${unit('cm^3')}${checkMark(enough)}`
+    ? `${W} = ${count} \\cdot ${f(chosen.wOne, 2)} = ${f(chosen.W, 1)}${unit('cm^3')} ${enough ? '\\ge' : '<'} ${f(wErf, 1)}${unit('cm^3')}${checkMark(enough)}`
     : `${W} = ${f(chosen.W, 1)}${unit(`cm^3${m}`)} ${enough ? '\\ge' : '<'} ${f(wErf, 1)}${unit(`cm^3${m}`)}${checkMark(enough)}`;
   const cls = classLine(chosen);
   // Einzelprofil (Kanaldiele, Leichtprofil) in der Spundwand-Liste: auf 1 m Wand umgerechnet mit seiner Breite b
@@ -207,7 +213,8 @@ export function steelBeamSteps(input, hooks) {
       + (cls ? given(chosen.class4 ? `<b class="d-warn">${cls}</b>` : cls) : '')
       + (bar ? eq(`\\bar{W}_y = \\frac{I_y}{(h - t_f)/2} = \\frac{${f(I, 0)}}{(${f(p.h / 10, 2)} - ${f(p.tf / 10, 2)})/2} = ${f(chosen.wBar, 1)}${unit('cm^3')}`) : '')
       + eq(wLine)
-      + res(`M_{Rd} = \\frac{${W} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(chosen.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f(chosen.mRd * 100, 0)}\\,\\text{kNcm${m}} = ${uu(f(chosen.mRd, 1), `kNm${m}`)}`)
+      // kNcm aus dem gezeigten W (eine Stelle), damit die Zeile mit den gezeigten Zahlen aufgeht
+      + res(`M_{Rd} = \\frac{${W} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(chosen.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f((Number(f(chosen.W, 1)) * fy) / 10 / GAMMA_M1, 0)}\\,\\text{kNcm${m}} = ${uu(f(chosen.mRd, 1), `kNm${m}`)}`)
       + (count > 1 ? note(`${count} gleiche Profile nebeneinander tragen gemeinsam: W, A<sub>v</sub>, I und das Eigengewicht zählen ${count}-fach.`) : '')
       + (perM ? note('Spundwand: Alle Querschnittswerte gelten für einen 1 m breiten Wandstreifen; die Lasten im System sind ebenfalls je Meter Wand.') : '')));
   if (chosen.vRd) html += shearStep(n++, input, p, chosen, axis, count, ref, step);
@@ -220,7 +227,7 @@ export function steelBeamSteps(input, hooks) {
   }
   if (qSpan > 0) html += spanStep(n++, qSpan, chosen.mRd, chosen.vRd, step);
   const part = chosen.classPart;
-  const noShear = !chosen.vRd && sectionKind(p) === null ? note('Querkraft: nicht nachgewiesen – für das Katalogprofil ist keine Schubfläche A<sub>v</sub> bekannt.') : '';
+  const noShear = !chosen.vRd && sectionKind(p) === null ? given('Querkraft: nicht nachgewiesen – für das Katalogprofil ist keine Schubfläche A<sub>v</sub> bekannt.') : '';
   html += proof(n++, [
     proofItem(chosen.vRd || chosen.sls || chosen.class4 ? 'Biegung' : '', 'M_d', 'M_{Rd}', actions.Md, chosen.mRd, chosen.etaM),
     chosen.vRd ? proofItem('Querkraft', 'V_d', 'V_{Rd}', actions.Vd, chosen.vRd, chosen.etaV) : null,

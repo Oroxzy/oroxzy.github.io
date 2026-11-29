@@ -9,6 +9,11 @@ import { spanChecks } from '../shared/tests-span.js';
 import { steelSectionChecks, steelBucklingChecks } from '../shared/tests-steel.js';
 import { timberValueChecks } from '../shared/tests-timber.js';
 import { flashChecks } from '../shared/tests-flash.js';
+import { stepsChecks } from '../shared/tests-steps.js';
+import { solutionChecks } from '../shared/tests-solution.js';
+import { solve, internalForces } from './statik.js';
+import { renderSolution } from './solution.js';
+import { judgeValue } from './self-check.js';
 
 export function tableGroups() {
   return [
@@ -19,5 +24,7 @@ export function tableGroups() {
     { title: 'Eigene Rechnung: Knickwiderstand Stahl', source: 'shared/steel-buckling.js – SIA 263 Figur 7, EN 1993-1-1 6.3.1, EN 1993-1-5 4.4', checks: steelBucklingChecks() },
     { title: 'Eigene Rechnung: Holz', source: 'shared/timber-values.js – EN 338:2016, EN 14080:2013, SIA 265 (γ_M, Festwerte f_v,d und f_c,90,d, k_c)', checks: timberValueChecks(TIMBER_CLASSES) },
     { title: 'Aufleuchten: was hat sich geändert', source: 'shared/flash.js (gleich in beiden Apps)', checks: flashChecks() },
+    { title: 'Lösungsweg: Umbruch der Formeln', source: 'shared/steps.js (gleich in beiden Apps)', checks: stepsChecks() },
+    { title: 'Lösungsweg und eigene Lösung: Fälle aus der Prüfrunde', source: 'shared/tests-solution.js (gleiche Erwartung in beiden Apps)', checks: solutionChecks({ solve, internalForces, renderSolution, judgeValue }) },
   ];
 }
