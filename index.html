@@ -177,14 +177,21 @@
             text-decoration-color: var(--accent);
         }
 
-        /* Darstellung: Auto · Hell · Dunkel, leise wie die Links */
-        .thema {
+        /* Einstellungen: Darstellung (Auto · Hell · Dunkel) und Sprache (DE · EN), leise wie die Links */
+        .einstellungen {
+            display: inline-flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0 1.5rem;
+        }
+
+        .wahl {
             display: inline-flex;
             align-items: center;
             gap: 0 0.75rem;
         }
 
-        .thema::before {
+        .wahl::before {
             content: "";
             width: 1px;
             height: 1em;
@@ -192,7 +199,7 @@
             background: var(--line);
         }
 
-        .thema button {
+        .wahl button {
             min-height: 2rem;
             padding: 0;
             border: 0;
@@ -202,9 +209,9 @@
             cursor: pointer;
         }
 
-        .thema button:hover { color: var(--fg); }
+        .wahl button:hover { color: var(--fg); }
 
-        .thema button[aria-pressed="true"] {
+        .wahl button[aria-pressed="true"] {
             color: var(--fg);
             box-shadow: inset 0 -1px 0 var(--accent);
         }
@@ -395,6 +402,8 @@
             white-space: nowrap;
         }
 
+        .marke.leise { color: var(--muted); font-weight: 400; }
+
         .zweck {
             display: -webkit-box;
             overflow: hidden;
@@ -460,15 +469,18 @@
             white-space: nowrap;
         }
 
-        .oeffnen { color: var(--accent); }
-
-        .oeffnen .pfeil {
-            display: inline-block;
-            margin-left: 5px;
-            transition: transform 0.18s ease;
+        /* Web-Apps: kein eigener Knopf, die Zeile ist der Link; beim Überfahren wird der Name unterstrichen */
+        .zeile.ohne-aktion {
+            grid-template-columns: 3rem minmax(0, 1fr) auto;
+            grid-template-areas: "logo text mehr";
         }
 
-        .zeile.ist-link:hover .oeffnen .pfeil { transform: translateX(4px); }
+        .zeile.ist-link:hover .text h3 a {
+            text-decoration: underline;
+            text-decoration-color: var(--accent);
+            text-decoration-thickness: 1px;
+            text-underline-offset: 4px;
+        }
 
         .laden {
             position: relative;
@@ -649,9 +661,17 @@
 
             .links { margin-top: 14px; gap: 0 14px; font-size: 0.8125rem; }
 
-            .links a, .thema button { min-height: 44px; }
+            .links a, .wahl button { min-height: 44px; }
 
-            .thema::before { display: none; }
+            /* am Handy stehen die Einstellungen auf einer eigenen Zeile: vorne kein Trennstrich */
+            .einstellungen > .wahl:first-child::before { display: none; }
+
+            .zeile.ohne-aktion {
+                grid-template-columns: 2.75rem minmax(0, 1fr);
+                grid-template-areas:
+                    "logo text"
+                    ".    mehr";
+            }
 
             .suche label.rand { display: none; }
 
@@ -682,7 +702,7 @@
                 padding: 14px 20px 0;
             }
 
-            .zeile.hat-downloads {
+            .zeile.hat-aktion {
                 grid-template-areas:
                     "logo text   text"
                     ".    mehr   aktion";
@@ -721,18 +741,25 @@
 <body>
     <div class="blatt">
         <header class="kopf raster">
-            <p class="rand">Eigenentwickelte Werkzeuge</p>
+            <p class="rand" data-t="oberzeile">Eigenentwickelte Werkzeuge</p>
             <div>
                 <h1>Tools & Downloads</h1>
-                <p class="untertitel">Apps, Rechner und Tabellen</p>
+                <p class="untertitel" data-t="untertitel">Apps, Rechner und Tabellen</p>
                 <ul class="links">
-                    <li><a href="https://ko-fi.com/oroxzy" target="_blank" rel="noopener">Ko-fi unterstützen</a></li>
-                    <li><a href="mailto:jeremymeile@gmail.com" aria-label="Kontakt: jeremymeile@gmail.com">jeremymeile@gmail.com</a></li>
+                    <li><a href="https://ko-fi.com/oroxzy" target="_blank" rel="noopener" data-t="kofi">Ko-fi unterstützen</a></li>
+                    <li><a href="mailto:jeremymeile@gmail.com">jeremymeile@gmail.com</a></li>
                     <li><a href="https://github.com/Oroxzy" target="_blank" rel="noopener">GitHub</a></li>
-                    <li class="thema" role="group" aria-label="Darstellung">
-                        <button type="button" data-thema="auto" aria-pressed="true" title="wie das System">Auto</button>
-                        <button type="button" data-thema="light" aria-pressed="false">Hell</button>
-                        <button type="button" data-thema="dark" aria-pressed="false">Dunkel</button>
+                    <!-- Einstellungen: Darstellung und Sprache, leise wie die Links -->
+                    <li class="einstellungen">
+                        <span class="wahl" role="group" aria-label="Darstellung" data-t-aria="darstellung">
+                            <button type="button" data-thema="auto" aria-pressed="true" title="wie das System" data-t="auto" data-t-title="autoTitel">Auto</button>
+                            <button type="button" data-thema="light" aria-pressed="false" data-t="hell">Hell</button>
+                            <button type="button" data-thema="dark" aria-pressed="false" data-t="dunkel">Dunkel</button>
+                        </span>
+                        <span class="wahl" role="group" aria-label="Sprache" data-t-aria="sprache">
+                            <button type="button" data-sprache="de" lang="de" aria-label="Deutsch" aria-pressed="true">DE</button>
+                            <button type="button" data-sprache="en" lang="en" aria-label="English" aria-pressed="false">EN</button>
+                        </span>
                     </li>
                 </ul>
             </div>
@@ -740,29 +767,29 @@
 
         <main>
             <search class="suche raster">
-                <label class="rand" for="suche">Suchen</label>
+                <label class="rand" for="suche" data-t="suchen">Suchen</label>
                 <div class="suchzeile">
-                    <input id="suche" type="search" placeholder="Suchen …" autocomplete="off" spellcheck="false" aria-label="Einträge durchsuchen">
-                    <span class="taste" aria-hidden="true" title="Taste / springt in die Suche">/</span>
+                    <input id="suche" type="search" placeholder="Suchen …" autocomplete="off" spellcheck="false" aria-label="Einträge durchsuchen" data-t-placeholder="suchfeld" data-t-aria="suchfeldAria">
+                    <span class="taste" aria-hidden="true" title="Taste / springt in die Suche" data-t-title="tasteTitel">/</span>
                     <span class="zahl" id="zahl" role="status" aria-live="polite"></span>
                 </div>
             </search>
 
             <div class="filter raster" id="filter" hidden>
-                <span class="rand" id="filter-marke">Kategorie</span>
+                <span class="rand" id="filter-marke" data-t="kategorie">Kategorie</span>
                 <div class="filterliste" id="filterliste" role="group" aria-labelledby="filter-marke"></div>
             </div>
 
             <div id="register"></div>
 
             <div class="leer raster" id="leer" hidden>
-                <p>Keine passenden Einträge gefunden.</p>
+                <p data-t="leer">Keine passenden Einträge gefunden.</p>
             </div>
         </main>
 
         <footer class="fuss raster">
             <span class="rand"></span>
-            <p>Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies.</p>
+            <p data-t="statistik">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies.</p>
         </footer>
     </div>
 
@@ -772,44 +799,131 @@
     </noscript>
 
     <script>
-        // Darstellung umschalten; „Auto“ folgt dem System, auch wenn es während des Besuchs wechselt
-        (function () {
-            const knoepfe = document.querySelectorAll('.thema button');
+        (async function () {
+            /* ---------- Texte der Seite: Deutsch und Englisch (Inhalte der Apps stehen in details.json) ---------- */
+            const TEXTE = {
+                de: {
+                    oberzeile: 'Eigenentwickelte Werkzeuge',
+                    untertitel: 'Apps, Rechner und Tabellen',
+                    kofi: 'Ko-fi unterstützen',
+                    darstellung: 'Darstellung', auto: 'Auto', hell: 'Hell', dunkel: 'Dunkel', autoTitel: 'wie das System',
+                    sprache: 'Sprache',
+                    suchen: 'Suchen', suchfeld: 'Suchen …', suchfeldAria: 'Einträge durchsuchen',
+                    tasteTitel: 'Taste / springt in die Suche',
+                    kategorie: 'Kategorie', alle: 'Alle',
+                    leer: 'Keine passenden Einträge gefunden.',
+                    fehler: 'Einträge konnten nicht geladen werden.',
+                    statistik: 'Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies.',
+                    eintraege: n => `${n} ${n === 1 ? 'Eintrag' : 'Einträge'}`,
+                    vonGesamt: (n, g) => `${n} von ${g}`,
+                    oeffnen: ' öffnen',
+                    oeffnenLink: t => `${t} öffnen →`,
+                    details: 'Details', detailsZu: t => ` zu ${t}`, schliessen: 'Schliessen',
+                    aktuell: 'Aktuell', nurDeutsch: '', nichtVerfuegbar: 'Noch nicht verfügbar',
+                    version: 'Version', merkmale: 'Merkmale', bemessung: 'Bemessung', downloads: 'Downloads', laedt: 'lädt …',
+                    funktionen: 'Was du damit machen kannst', eingaben: 'Eingaben', ergebnisse: 'Ergebnisse',
+                    anwendungen: 'Typische Anwendungsfälle',
+                    vorschau: t => `Vorschau von ${t}`, vorschauVideo: t => `${t} Vorschau`,
+                    herunterladen: (t, p) => `${t} für ${p} herunterladen`, video: 'Video',
+                    locale: 'de-DE',
+                    kategorien: {}
+                },
+                en: {
+                    oberzeile: 'Self-made tools',
+                    untertitel: 'Apps, calculators and tables',
+                    kofi: 'Support on Ko-fi',
+                    darstellung: 'Appearance', auto: 'Auto', hell: 'Light', dunkel: 'Dark', autoTitel: 'like the system',
+                    sprache: 'Language',
+                    suchen: 'Search', suchfeld: 'Search …', suchfeldAria: 'Search entries',
+                    tasteTitel: 'Key / jumps to the search',
+                    kategorie: 'Category', alle: 'All',
+                    leer: 'No matching entries found.',
+                    fehler: 'Entries could not be loaded.',
+                    statistik: 'Anonymous visitor statistics with Cloudflare Web Analytics, no cookies.',
+                    eintraege: n => `${n} ${n === 1 ? 'entry' : 'entries'}`,
+                    vonGesamt: (n, g) => `${n} of ${g}`,
+                    oeffnen: ' – open',
+                    oeffnenLink: t => `Open ${t} →`,
+                    details: 'Details', detailsZu: t => ` on ${t}`, schliessen: 'Close',
+                    aktuell: 'Latest', nurDeutsch: 'in German', nichtVerfuegbar: 'Not available yet',
+                    version: 'Version', merkmale: 'Features', bemessung: 'Design', downloads: 'Downloads', laedt: 'loading …',
+                    funktionen: 'What you can do with it', eingaben: 'Inputs', ergebnisse: 'Results',
+                    anwendungen: 'Typical use cases',
+                    vorschau: t => `Preview of ${t}`, vorschauVideo: t => `${t} preview`,
+                    herunterladen: (t, p) => `Download ${t} for ${p}`, video: 'Video',
+                    locale: 'en-GB',
+                    kategorien: { 'Web-Apps': 'Web apps', 'Applikationen': 'Applications', 'Tabellen': 'Tables' }
+                }
+            };
+
+            const $ = id => document.getElementById(id);
+            const ruhig = window.matchMedia('(prefers-reduced-motion: reduce)');
+            const lesen = schluessel => { try { return localStorage.getItem(schluessel); } catch (e) { return null; } };
+            const speichern = (schluessel, wert) => {
+                try {
+                    if (wert == null) localStorage.removeItem(schluessel);
+                    else localStorage.setItem(schluessel, wert);
+                } catch (e) { /* ohne Speicher: gilt nur bis zum Neuladen */ }
+            };
+
+            /* ---------- Darstellung: Auto folgt dem System, auch wenn es während des Besuchs wechselt ---------- */
+            const themaKnoepfe = document.querySelectorAll('[data-thema]');
             const system = window.matchMedia('(prefers-color-scheme: dark)');
             const leiste = { light: '#fafaf8', dark: '#101111' };
-            let wahl = 'auto';
-            try { wahl = localStorage.getItem('startseite-theme') || 'auto'; } catch (e) { /* ohne Speicher: auto */ }
+            let thema = lesen('startseite-theme') || 'auto';
 
-            function anwenden() {
-                const thema = wahl === 'dark' || (wahl === 'auto' && system.matches) ? 'dark' : 'light';
-                document.documentElement.setAttribute('data-theme', thema);
-                document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.setAttribute('content', leiste[thema]));
-                knoepfe.forEach(k => k.setAttribute('aria-pressed', String(k.dataset.thema === wahl)));
+            function themaAnwenden() {
+                const aktiv = thema === 'dark' || (thema === 'auto' && system.matches) ? 'dark' : 'light';
+                document.documentElement.setAttribute('data-theme', aktiv);
+                document.querySelectorAll('meta[name="theme-color"]').forEach(m => m.setAttribute('content', leiste[aktiv]));
+                themaKnoepfe.forEach(k => k.setAttribute('aria-pressed', String(k.dataset.thema === thema)));
             }
 
-            knoepfe.forEach(k => k.addEventListener('click', () => {
-                wahl = k.dataset.thema;
-                try {
-                    if (wahl === 'auto') localStorage.removeItem('startseite-theme');
-                    else localStorage.setItem('startseite-theme', wahl);
-                } catch (e) { /* ohne Speicher: gilt nur bis zum Neuladen */ }
-                anwenden();
+            themaKnoepfe.forEach(k => k.addEventListener('click', () => {
+                thema = k.dataset.thema;
+                speichern('startseite-theme', thema === 'auto' ? null : thema);
+                themaAnwenden();
             }));
-            system.addEventListener('change', () => { if (wahl === 'auto') anwenden(); });
-            anwenden();
-        })();
+            system.addEventListener('change', () => { if (thema === 'auto') themaAnwenden(); });
+            themaAnwenden();
 
-        (async function () {
+            /* ---------- Sprache: gespeicherte Wahl, sonst die des Browsers ---------- */
+            const sprachKnoepfe = document.querySelectorAll('[data-sprache]');
+            let sprache = lesen('startseite-sprache');
+            if (sprache !== 'de' && sprache !== 'en') {
+                // Deutsch, sobald der Browser Deutsch überhaupt kennt (auch an zweiter Stelle); sonst Englisch
+                const browser = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+                sprache = browser.some(l => /^de\b/i.test(l)) ? 'de' : 'en';
+            }
+            const T = () => TEXTE[sprache];
+            let roh = null, details = {};
+
+            function texteSetzen() {
+                const t = T();
+                document.documentElement.lang = sprache;
+                document.querySelectorAll('[data-t]').forEach(e => { e.textContent = t[e.dataset.t]; });
+                document.querySelectorAll('[data-t-placeholder]').forEach(e => { e.placeholder = t[e.dataset.tPlaceholder]; });
+                document.querySelectorAll('[data-t-aria]').forEach(e => e.setAttribute('aria-label', t[e.dataset.tAria]));
+                document.querySelectorAll('[data-t-title]').forEach(e => { e.title = t[e.dataset.tTitle]; });
+                sprachKnoepfe.forEach(k => k.setAttribute('aria-pressed', String(k.dataset.sprache === sprache)));
+            }
+
+            sprachKnoepfe.forEach(k => k.addEventListener('click', () => {
+                if (k.dataset.sprache === sprache) return;
+                sprache = k.dataset.sprache;
+                speichern('startseite-sprache', sprache);
+                texteSetzen();
+                if (roh) aufbauen();
+            }));
+            texteSetzen();
+
             /* ---------- Daten: downloads.csv (eine Zeile je Eintrag) und details.json (Kennzeile, Merkmale, Details) ---------- */
-            const csvFilePath = 'downloads.csv?v=2026-11-29-ruhig';
-            const detailsFilePath = 'details.json?v=2026-11-29-ruhig';
+            const csvFilePath = 'downloads.csv?v=2026-11-29-sprachen';
+            const detailsFilePath = 'details.json?v=2026-11-29-sprachen';
             const countApiEndpoint = 'https://countapi.maayanlab.cloud/rpc';
             const countApiPrefix = 'oroxzy.github.io-global-downloads';
             // Reihenfolge: zuerst diese, dann alle mit Link vor denen ohne
             const prioritaet = { BeamSmith: 0, BeamBro2D: 1, TrigoBro: 2 };
-
-            const $ = id => document.getElementById(id);
-            const ruhig = window.matchMedia('(prefers-reduced-motion: reduce)');
 
             function parseCSV(text) {
                 return text.trim().split(/\r?\n/).slice(1).map(row => {
@@ -825,12 +939,15 @@
 
             function datumText(iso) {
                 if (!iso) return '';
-                return new Date(`${iso}T00:00:00`).toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
+                return new Date(`${iso}T00:00:00`).toLocaleDateString(T().locale, { day: 'numeric', month: 'long', year: 'numeric' });
             }
 
+            // ein Eintrag in der gewählten Sprache; fehlt die englische Fassung, bleibt der deutsche Text
             function aufbereiten(z, details) {
                 const d = details[z.titel] || {};
-                const karte = d.card || {};
+                const en = sprache === 'en' && d.en ? d.en : null;
+                const lok = en || d;
+                const karte = lok.card || d.card || {};
                 const downloads = [['Windows', 'win', z.win], ['Mac', 'mac', z.mac], ['Linux', 'linux', z.linux]]
                     .filter(([, , href]) => href)
                     .map(([plattform, kurz, href]) => ({ plattform, kurz, href }));
@@ -840,7 +957,7 @@
                     version: z.version || '',
                     datum: z.datum || '',
                     datumText: datumText(z.datum),
-                    beschreibung: z.beschreibung || '',
+                    beschreibung: (en && en.description) || z.beschreibung || '',
                     bild: z.picturepfad || '',
                     web: z.webpfad || '',
                     // Web-Apps bringen ihr Logo als favicon.svg mit
@@ -851,18 +968,20 @@
                     kennzeile: karte.line || '',
                     system: karte.system || [],
                     bemessung: karte.design || [],
-                    tagline: d.tagline || '',
-                    features: d.features || [],
-                    eingaben: d.inputs || [],
-                    ergebnisse: d.outputs || [],
-                    anwendungen: d.useCases || [],
-                    hinweis: d.notes || '',
-                    hatDetails: Boolean(details[z.titel])
+                    tagline: lok.tagline || '',
+                    features: lok.features || [],
+                    eingaben: lok.inputs || [],
+                    ergebnisse: lok.outputs || [],
+                    anwendungen: lok.useCases || [],
+                    hinweis: lok.notes || '',
+                    hatDetails: Boolean(details[z.titel]),
+                    // auf Englisch: Apps, die es nur auf Deutsch gibt, sind so markiert
+                    nurDeutsch: sprache === 'en' && Array.isArray(d.languages) && !d.languages.includes('en')
                 };
                 e.verfuegbar = Boolean(e.web || downloads.length);
                 e.suchtext = [e.titel, e.kennzeile, ...e.system,
-                    e.bemessung.length ? 'Bemessung ' + e.bemessung.join(' ') : '',
-                    e.tagline, e.beschreibung, e.kategorie, e.version]
+                    e.bemessung.length ? T().bemessung + ' ' + e.bemessung.join(' ') : '',
+                    e.tagline, e.beschreibung, e.kategorie, T().kategorien[e.kategorie] || '', e.version]
                     .join(' ').toLowerCase();
                 return e;
             }
@@ -934,7 +1053,7 @@
 
             const kennung = t => 'e-' + t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
             const initialen = t => t.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
-            const mehrzahl = n => `${n} ${n === 1 ? 'Eintrag' : 'Einträge'}`;
+            const kategorieName = k => T().kategorien[k] || k;
 
             function initialenLogo(titel) {
                 return el('span', { class: 'logo initialen', 'aria-hidden': 'true', text: initialen(titel) });
@@ -949,6 +1068,7 @@
             }
 
             function detailInhalt(e, schliessen) {
+                const t = T();
                 const eck = el('dl', { class: 'eckdaten' });
                 const eckzeile = (k, v) => {
                     if (!v) return null;
@@ -956,15 +1076,15 @@
                     eck.append(el('dt', { text: k }), dd);
                     return dd;
                 };
-                eckzeile('Version', [e.version, e.datumText, e.aktuell ? 'Aktuell' : ''].filter(Boolean).join(' · '));
-                eckzeile('Merkmale', e.system.join(' · '));
-                eckzeile('Bemessung', e.bemessung.join(' · '));
+                eckzeile(t.version, [e.version, e.datumText, e.aktuell ? t.aktuell : ''].filter(Boolean).join(' · '));
+                eckzeile(t.merkmale, e.system.join(' · '));
+                eckzeile(t.bemessung, e.bemessung.join(' · '));
 
                 // Download-Zahlen erst beim Aufklappen holen
                 if (e.downloads.length) {
-                    const dd = eckzeile('Downloads', 'lädt …');
+                    const dd = eckzeile(t.downloads, t.laedt);
                     Promise.all(e.downloads.map(d => zaehlerLesen(zaehlerSchluessel(e, d.kurz))
-                        .then(n => `${d.plattform} ${n.toLocaleString('de-DE')}`)))
+                        .then(n => `${d.plattform} ${n.toLocaleString(t.locale)}`)))
                         .then(teile => { dd.textContent = teile.join(' · '); })
                         .catch(err => {
                             console.error('Fehler beim Abrufen des Zählers:', err);
@@ -977,21 +1097,21 @@
                 if (e.vorschauvideo) {
                     bild = el('div', { class: 'bild' }, el('video', {
                         src: e.vorschauvideo, poster: e.bild || null, controls: true, preload: 'none',
-                        playsinline: true, 'aria-label': `${e.titel} Vorschau`
+                        playsinline: true, 'aria-label': t.vorschauVideo(e.titel)
                     }));
                 } else if (e.bild) {
                     const img = el('img', {
-                        src: e.bild, alt: `Vorschau von ${e.titel}`, width: 1800, height: 1012,
+                        src: e.bild, alt: t.vorschau(e.titel), width: 1800, height: 1012,
                         loading: 'lazy', decoding: 'async'
                     });
-                    bild = e.web ? el('a', { class: 'bild', href: e.web, 'aria-label': `${e.titel} öffnen` }, img)
+                    bild = e.web ? el('a', { class: 'bild', href: e.web, 'aria-label': t.oeffnenLink(e.titel) }, img)
                                  : el('div', { class: 'bild' }, img);
                 }
 
                 const links = [
-                    e.web && el('a', { href: e.web }, `${e.titel} öffnen →`),
+                    e.web && el('a', { href: e.web }, t.oeffnenLink(e.titel)),
                     ...e.downloads.map(d => el('a', { href: d.href, onclick: downloadKlick(e, d) }, `↓ ${d.plattform}`)),
-                    e.video && el('a', { href: e.video, target: '_blank', rel: 'noopener' }, 'Video')
+                    e.video && el('a', { href: e.video, target: '_blank', rel: 'noopener' }, t.video)
                 ];
 
                 return el('div', { class: 'inhalt' },
@@ -999,14 +1119,14 @@
                     eck.children.length ? eck : null,
                     bild,
                     el('div', { class: 'spalten' },
-                        el('div', {}, abschnitt('Was du damit machen kannst', e.features)),
+                        el('div', {}, abschnitt(t.funktionen, e.features)),
                         el('div', {},
-                            abschnitt('Eingaben', e.eingaben),
-                            abschnitt('Ergebnisse', e.ergebnisse),
-                            abschnitt('Typische Anwendungsfälle', e.anwendungen))),
+                            abschnitt(t.eingaben, e.eingaben),
+                            abschnitt(t.ergebnisse, e.ergebnisse),
+                            abschnitt(t.anwendungen, e.anwendungen))),
                     e.hinweis && el('p', { class: 'hinweis', text: e.hinweis }),
                     el('div', { class: 'schluss' }, links,
-                        el('button', { type: 'button', onclick: schliessen, text: 'Schliessen' }))
+                        el('button', { type: 'button', onclick: schliessen, text: t.schliessen }))
                 );
             }
 
@@ -1028,8 +1148,9 @@
                 }
             }
 
-            /* ---------- Zeilen ---------- */
+            /* ---------- Zeilen: die ganze Zeile führt in die App ---------- */
             function zeile(e) {
+                const t = T();
                 const id = kennung(e.titel);
                 const istLink = Boolean(e.web);
                 const hatDetails = e.hatDetails || Boolean(e.beschreibung);
@@ -1045,23 +1166,21 @@
                 }
 
                 const name = istLink
-                    ? el('a', { href: e.web }, e.titel, el('span', { class: 'vh', text: ' öffnen' }))
+                    ? el('a', { href: e.web }, e.titel, el('span', { class: 'vh', text: t.oeffnen }))
                     : document.createTextNode(e.titel);
 
                 const zweck = e.kennzeile || e.tagline || e.beschreibung;
 
-                let aktion;
-                if (istLink) {
-                    aktion = el('span', { class: 'aktion oeffnen', 'aria-hidden': 'true' },
-                        el('span', {}, 'Öffnen', el('span', { class: 'pfeil', text: '→' })));
-                } else if (e.downloads.length) {
+                // rechts nur, was nicht schon die Zeile selbst ist: Downloads oder „noch nicht verfügbar“
+                let aktion = null;
+                if (!istLink && e.downloads.length) {
                     aktion = el('span', { class: 'aktion' }, e.downloads.map(d =>
                         el('a', {
                             class: 'laden', href: d.href, onclick: downloadKlick(e, d),
-                            'aria-label': `${e.titel} für ${d.plattform} herunterladen`
+                            'aria-label': t.herunterladen(e.titel, d.plattform)
                         }, `↓ ${d.plattform}`)));
-                } else {
-                    aktion = el('span', { class: 'aktion nicht', text: 'Noch nicht verfügbar' });
+                } else if (!istLink) {
+                    aktion = el('span', { class: 'aktion nicht', text: t.nichtVerfuegbar });
                 }
 
                 let knopf = null, feld = null;
@@ -1077,15 +1196,18 @@
                             }
                             klappen(knopf, feld, auf);
                         }
-                    }, el('span', {}, 'Details', el('span', { class: 'vh', text: ` zu ${e.titel}` })),
+                    }, el('span', {}, t.details, el('span', { class: 'vh', text: t.detailsZu(e.titel) })),
                        el('span', { class: 'zeichen', 'aria-hidden': 'true' }));
                 }
 
+                const art = aktion ? ' hat-aktion' : ' ohne-aktion';
                 const li = el('li', { class: 'eintrag', id },
-                    el('div', { class: 'zeile' + (istLink ? ' ist-link' : '') + (e.downloads.length || !e.verfuegbar ? ' hat-downloads' : '') },
+                    el('div', { class: 'zeile' + (istLink ? ' ist-link' : '') + art },
                         logo,
                         el('div', { class: 'text' },
-                            el('h3', {}, name, e.aktuell && el('span', { class: 'marke', text: 'Aktuell' })),
+                            el('h3', {}, name,
+                                e.aktuell && el('span', { class: 'marke', text: t.aktuell }),
+                                e.nurDeutsch && el('span', { class: 'marke leise', text: t.nurDeutsch })),
                             zweck && el('p', { class: 'zweck', text: zweck })),
                         knopf, aktion),
                     feld);
@@ -1094,56 +1216,67 @@
             }
 
             /* ---------- Laden ---------- */
-            let eintraege;
             try {
                 const [csvAntwort, detailsAntwort] = await Promise.all([
                     fetch(csvFilePath, { cache: 'no-store' }),
                     fetch(detailsFilePath, { cache: 'no-store' })
                 ]);
                 if (!csvAntwort.ok) throw new Error(`downloads.csv: ${csvAntwort.status}`);
-                const details = detailsAntwort.ok ? await detailsAntwort.json() : {};
-                eintraege = sortieren(parseCSV(await csvAntwort.text()).map(z => aufbereiten(z, details)));
+                details = detailsAntwort.ok ? await detailsAntwort.json() : {};
+                roh = parseCSV(await csvAntwort.text());
             } catch (fehler) {
                 console.error('Fehler beim Laden der Einträge:', fehler);
+                const leer = $('leer').querySelector('p');
+                leer.dataset.t = 'fehler';
+                leer.textContent = T().fehler;
                 $('leer').hidden = false;
-                $('leer').querySelector('p').textContent = 'Einträge konnten nicht geladen werden.';
                 return;
             }
 
-            const neuestes = eintraege.reduce((m, e) => (e.datum > m ? e.datum : m), '');
-            eintraege.forEach(e => { e.aktuell = Boolean(neuestes) && e.datum === neuestes; });
-            const kategorien = [...new Set(eintraege.map(e => e.kategorie))];
-
-            /* ---------- Register nach Kategorien ---------- */
+            /* ---------- Register nach Kategorien, Suche und Filter ---------- */
             const register = $('register');
-            const gruppen = kategorien.map(k => {
-                const liste = el('ul', { class: 'liste' }, eintraege.filter(e => e.kategorie === k).map(zeile));
-                const zahl = el('span', { class: 'zahl' });
-                const gruppe = el('section', { class: 'gruppe raster', 'aria-label': k },
-                    el('div', { class: 'rand' }, el('h2', { text: k }), zahl),
-                    liste);
-                register.append(gruppe);
-                return { gruppe, liste, zahl };
-            });
-
-            /* ---------- Suche und Filter ---------- */
             const suche = $('suche');
+            let eintraege = [], gruppen = [];
             let kategorie = 'Alle';
 
-            // Kategorie-Filter erst ab zwei Kategorien
-            if (kategorien.length > 1) {
-                $('filter').hidden = false;
-                ['Alle', ...kategorien].forEach(k => {
-                    $('filterliste').append(el('button', {
-                        type: 'button', text: k, 'aria-pressed': String(k === kategorie),
-                        onclick: ev => {
-                            kategorie = k;
-                            $('filterliste').querySelectorAll('button').forEach(b =>
-                                b.setAttribute('aria-pressed', String(b === ev.currentTarget)));
-                            filtern();
-                        }
-                    }));
+            // baut Register und Filter in der gewählten Sprache; Suche und Kategorie bleiben stehen
+            function aufbauen() {
+                offene.clear();
+                eintraege = sortieren(roh.map(z => aufbereiten(z, details)));
+                const neuestes = eintraege.reduce((m, e) => (e.datum > m ? e.datum : m), '');
+                eintraege.forEach(e => { e.aktuell = Boolean(neuestes) && e.datum === neuestes; });
+                const kategorien = [...new Set(eintraege.map(e => e.kategorie))];
+                if (!kategorien.includes(kategorie)) kategorie = 'Alle';
+
+                register.replaceChildren();
+                gruppen = kategorien.map(k => {
+                    const liste = el('ul', { class: 'liste' }, eintraege.filter(e => e.kategorie === k).map(zeile));
+                    const zahl = el('span', { class: 'zahl' });
+                    const gruppe = el('section', { class: 'gruppe raster', 'aria-label': kategorieName(k) },
+                        el('div', { class: 'rand' }, el('h2', { text: kategorieName(k) }), zahl),
+                        liste);
+                    register.append(gruppe);
+                    return { gruppe, liste, zahl };
                 });
+
+                // Kategorie-Filter erst ab zwei Kategorien
+                const filterliste = $('filterliste');
+                filterliste.replaceChildren();
+                $('filter').hidden = kategorien.length < 2;
+                if (kategorien.length > 1) {
+                    ['Alle', ...kategorien].forEach(k => {
+                        filterliste.append(el('button', {
+                            type: 'button', text: k === 'Alle' ? T().alle : kategorieName(k), 'aria-pressed': String(k === kategorie),
+                            onclick: ev => {
+                                kategorie = k;
+                                filterliste.querySelectorAll('button').forEach(b =>
+                                    b.setAttribute('aria-pressed', String(b === ev.currentTarget)));
+                                filtern();
+                            }
+                        }));
+                    });
+                }
+                filtern();
             }
 
             function filtern() {
@@ -1161,11 +1294,11 @@
                 });
                 $('leer').hidden = sichtbar > 0;
                 const gefiltert = suche.value.trim() || kategorie !== 'Alle';
-                $('zahl').textContent = gefiltert ? `${sichtbar} von ${eintraege.length}` : mehrzahl(eintraege.length);
+                $('zahl').textContent = gefiltert ? T().vonGesamt(sichtbar, eintraege.length) : T().eintraege(eintraege.length);
             }
 
             suche.addEventListener('input', filtern);
-            filtern();
+            aufbauen();
 
             /* ---------- Tastatur: / springt in die Suche, Escape leert sie oder schliesst Details ---------- */
             document.addEventListener('keydown', ev => {

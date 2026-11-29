@@ -39,7 +39,51 @@
       "Übungen und Prüfungsaufgaben der Baustatik kontrollieren",
       "Träger, Stützen und Spundwände schnell vorbemessen"
     ],
-    "notes": "BeamSmith ist eine Lern- und Auswahlhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline."
+    "notes": "BeamSmith ist eine Lern- und Auswahlhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
+    "languages": ["de"],
+    "en": {
+      "description": "Continuous beams right in the browser: any number of supports and fixed ends, point, uniform and trapezoidal loads. BeamSmith calculates support reactions, shear force, bending moment and deflection and shows the solution step by step – for statically indeterminate beams with the three-moment equation. With “Herleitung zeigen” (show derivation), the app explains on mouse-over how V, M and the deflection come about at every point. Plus beam and column design in steel and timber with buckling check, sheet pile wall design (Larssen, Z-profiles, trench sheets), dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "card": {
+        "line": "For beams with several supports",
+        "system": ["Continuous beams", "Fixed ends", "Three-moment equation"],
+        "design": ["Beam", "Column", "Sheet pile wall"]
+      },
+      "tagline": "Calculate continuous beams in the browser and follow the solution step by step.",
+      "features": [
+        "Beams with any number of pinned and roller supports and fixed ends at the beam ends",
+        "Drag supports, loads and the beam end directly in the sketch, with snapping",
+        "Point loads, uniform, trapezoidal and triangular loads acting down or up, self-weight",
+        "Support reactions, fixed-end moments, shear force, bending moment and deflection curve with extreme values",
+        "Solution steps like a model solution: equilibrium for beams on two supports and cantilevers, three-moment equation for continuous beams",
+        "Explanation mode with “Why?” hints for every step",
+        "Derivation of every value in the diagram (checkbox “Herleitung zeigen”): shear force by the method of sections, moment from the shear force areas, deflection as the sum of the contributions of each load",
+        "Check your own solution: type in support reactions, support and fixed-end moments and see immediately whether they are right",
+        "Beam design with a profile list sorted by utilisation (IPE, HEA, HEB, HEM, UPE, UPN, hollow and circular sections, timber), self-weight and “Profil übernehmen” (apply profile)",
+        "Sheet pile wall design per metre of wall: Larssen and Z-profiles from Hirnböck and Hoesch, plus trench sheets and lightweight profiles",
+        "Column buckling check in steel (buckling curves, pages of SZS C4 for reference) and timber",
+        "Dimensioning like in a construction drawing, drawing to scale, save as image",
+        "Dark mode, print and PDF, share link, save and open (.bmxj)"
+      ],
+      "inputs": [
+        "Beam length, E, I and A or a profile",
+        "Support type and position of the supports",
+        "Point loads and distributed loads with your own names",
+        "Profile series, steel grade or timber class, load factor, column length and Euler case"
+      ],
+      "outputs": [
+        "Support reactions and fixed-end moments with the full calculation",
+        "Shear force and bending moment diagrams and deflection curve",
+        "Profile choice with utilisation and neighbouring profiles",
+        "Buckling resistance with calculation and page references for looking up"
+      ],
+      "useCases": [
+        "Check continuous and fixed-end beams",
+        "Follow the three-moment equation step by step",
+        "Check exercises and exam problems in structural analysis",
+        "Quickly size beams, columns and sheet pile walls"
+      ],
+      "notes": "BeamSmith is a learning and selection aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline. The app itself is in German."
+    }
   },
   "TrigoBro": {
     "card": {
@@ -79,7 +123,49 @@
       "Fehlende Dreieckswerte finden",
       "Sinus- und Kosinussatz verstehen, auch den Fall mit zwei Lösungen"
     ],
-    "notes": "TrigoBro ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline."
+    "notes": "TrigoBro ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
+    "languages": ["de", "en"],
+    "en": {
+      "description": "Solve triangles right in the browser: from any given values – sides, angles in degrees, gon or radians, heights, area, perimeter, incircle and circumcircle – TrigoBro fills in all missing values and shows the solution step by step with the angle sum, the law of sines and the law of cosines. If there are two possible triangles (SSA), both solutions appear with their own steps. The explanation mode justifies every step with the numbers of the task; unclear or impossible inputs are detected and explained. Plus a sketch with heights, incircle and circumcircle, an angle converter, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "card": {
+        "line": "For triangles from any given values",
+        "system": ["Law of sines and cosines", "Two solutions (SSA)", "Incircle and circumcircle"]
+      },
+      "tagline": "Solve triangles in the browser and follow the solution step by step.",
+      "features": [
+        "Enter sides, angles, heights, area, perimeter, semi-perimeter, incircle and circumcircle in any combination",
+        "Angles in degrees, gon, radians (also as π/3), arc minutes, arc seconds and other units",
+        "Values that follow directly from an input appear in grey while you type",
+        "Solution steps like a model solution: angle sum, law of sines, law of cosines, Pythagoras, area and circle formulas",
+        "Three levels: overview, exam (only what you write down) and explained with “Why?” hints for every step",
+        "Two sides and a non-included angle (SSA): both possible triangles with their own solution steps",
+        "Impossible or contradictory inputs are detected and explained, e.g. with the triangle inequality",
+        "Sketch with heights, incircle and circumcircle; a value is highlighted together in the sketch, the input and the solution",
+        "Zoom, pan, rotate and mirror the sketch",
+        "Angle converter with steps (degrees, minutes, seconds, gon, radians and more)",
+        "German and English",
+        "Dark mode, print and PDF, share link, save and open"
+      ],
+      "inputs": [
+        "Sides a, b, c and angles α, β, γ in the chosen unit",
+        "Heights h(a), h(b), h(c), area, perimeter and semi-perimeter",
+        "Incircle and circumcircle as radius, diameter, circumference or area",
+        "Optionally a right triangle with γ = 90°"
+      ],
+      "outputs": [
+        "All sides, angles, heights, area, perimeter, incircle and circumcircle",
+        "Solution steps with formulas and substituted numbers",
+        "Type of triangle: acute, right or obtuse; equilateral, isosceles or scalene",
+        "Both solutions when there are two possible triangles"
+      ],
+      "useCases": [
+        "Check trigonometry exercises",
+        "Follow solutions for lessons and exam preparation",
+        "Find missing triangle values",
+        "Understand the law of sines and cosines, including the case with two solutions"
+      ],
+      "notes": "TrigoBro is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline."
+    }
   },
   "StatiCulator": {
     "card": {
@@ -120,6 +206,49 @@
       "Träger und Stützen schnell vorbemessen",
       "Skizzen im Massstab fürs Blatt vorbereiten"
     ],
-    "notes": "StatiCulator ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline (ausser Foto-Import)."
+    "notes": "StatiCulator ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline (ausser Foto-Import).",
+    "languages": ["de"],
+    "en": {
+      "description": "Beams on two supports right in the browser: support reactions with solution steps like a model solution (ΣH, ΣM, ΣV, check), shear force and bending moment diagrams and deflection curve. With “Herleitung zeigen” (show derivation), the app explains on mouse-over how V, M and the deflection come about at every point. Plus design of beams and columns in steel and timber with buckling check, task from photo, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "card": {
+        "line": "For beams on two supports",
+        "system": ["Horizontal loads", "Solution steps ΣH · ΣM · ΣV"],
+        "design": ["Beam", "Column"]
+      },
+      "tagline": "Calculate beams on two supports in the browser and follow the solution step by step.",
+      "features": [
+        "Enter the beam axis, supports and loads in tables or drag them directly in the sketch",
+        "Straight, stepped and kinked beams (shear force and bending moment diagrams for straight ones only), supports on columns or hangers",
+        "Support reactions with solution steps like a model solution: ΣH, ΣM about the chosen pivot, ΣV and check",
+        "Explanation mode with “Why?” hints for every step and lever arms in the sketch",
+        "Shear force and bending moment diagrams with extreme values and zero points",
+        "Derivation of every value in the diagram (checkbox “Herleitung zeigen”): shear force by the method of sections, moment from the shear force areas, deflection as the sum of the contributions of each load",
+        "Task from photo: photograph a sketch or worksheet and the system is taken over",
+        "Check your own solution: type in your own values and see immediately whether they are right",
+        "Deflection curve of the chosen beam with limit values in the span and at cantilevers",
+        "Design of steel and timber beams: bending, shear, bearing pressure, deflection, maximum span",
+        "Column buckling check in steel (SIA 263, pages of SZS C4 for reference) and timber (SIA 265, HBT 2021)",
+        "Dimensioning like in a construction drawing, drawing to scale for the exam",
+        "Dark mode, print and PDF, share link, save and open"
+      ],
+      "inputs": [
+        "Axis points, support type and support heights",
+        "Point loads, horizontal loads and distributed loads with your own names",
+        "Material, profile series or timber class, load factor and buckling length"
+      ],
+      "outputs": [
+        "Support reactions with the full calculation",
+        "Shear force and bending moment diagrams and deflection curve",
+        "Profile choice with utilisation and neighbouring profiles",
+        "Buckling resistance with calculation and page references for looking up"
+      ],
+      "useCases": [
+        "Check exercises and exam problems in structural analysis",
+        "Understand how support reactions are calculated",
+        "Quickly size beams and columns",
+        "Prepare sketches to scale for the exam sheet"
+      ],
+      "notes": "StatiCulator is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline (except photo import). The app itself is in German."
+    }
   }
 }
