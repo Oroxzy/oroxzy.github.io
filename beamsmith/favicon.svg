@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="1.5 1.6 29 23">
-  <!-- BeamSmith: Motiv des Desktop-Icons (Last, Träger auf zwei Lagern, Momentenfläche), flach wie das StatiCulator-Logo -->
+  <!-- BeamSmith: Zweifeldträger auf drei Lagern, je Feld eine Last und ein Momentenbogen, flach wie das StatiCulator-Logo -->
   <defs>
     <linearGradient id="beam" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0" stop-color="#0ea5e9"/>
@@ -10,16 +10,22 @@
       <stop offset="1" stop-color="#f45b32" stop-opacity="0.35"/>
     </linearGradient>
   </defs>
-  <!-- Last -->
-  <path d="M14.85 2.6h2.3v4.4h2.75L16 11.05 12.1 7h2.75z" fill="#ff941c" stroke="#c2410c" stroke-width="0.45" stroke-linejoin="round"/>
-  <!-- Momentenfläche mit Schraffur -->
-  <path d="M7.4 14.6Q16 29.4 24.6 14.6z" fill="url(#moment)"/>
-  <g stroke="#f45b32" stroke-width="0.45" stroke-opacity="0.7">
-    <path d="M11.1 14.6v4.9M13.55 14.6v6.3M16 14.6v6.9M18.45 14.6v6.3M20.9 14.6v4.9"/>
+  <!-- Lasten, je Feld eine -->
+  <g fill="#ff941c" stroke="#c2410c" stroke-width="0.45" stroke-linejoin="round">
+    <path d="M9.8 2.8h2.1v4.5h2.15L10.85 11.05 7.65 7.3h2.15z"/>
+    <path d="M20.1 2.8h2.1v4.5h2.15L21.15 11.05 17.95 7.3h2.15z"/>
   </g>
-  <path d="M7.4 14.6Q16 29.4 24.6 14.6" fill="none" stroke="#e8461f" stroke-width="1.5" stroke-linecap="round"/>
-  <!-- Träger und Lager -->
+  <!-- Momentenbögen mit Schraffur -->
+  <path d="M7 14.6Q10.85 26.4 14.7 14.6zM17.3 14.6Q21.15 26.4 25 14.6z" fill="url(#moment)"/>
+  <g stroke="#f45b32" stroke-width="0.45" stroke-opacity="0.7">
+    <path d="M9 14.6v4.5M10.85 14.6v5.9M12.7 14.6v4.5M19.3 14.6v4.5M21.15 14.6v5.9M23 14.6v4.5"/>
+  </g>
+  <path d="M7 14.6Q10.85 26.4 14.7 14.6M17.3 14.6Q21.15 26.4 25 14.6" fill="none" stroke="#e8461f" stroke-width="1.4" stroke-linecap="round"/>
+  <!-- Träger und drei Lager -->
   <rect x="2.6" y="11.6" width="26.8" height="3.1" rx="0.9" fill="url(#beam)" stroke="#0b3a6e" stroke-width="0.45"/>
-  <path d="M5.7 14.7 3.2 19.1h5z" fill="#0ea5e9" stroke="#0b3a6e" stroke-width="0.45" stroke-linejoin="round"/>
-  <path d="M26.3 14.7 23.8 19.1h5z" fill="#38bdf8" stroke="#0b3a6e" stroke-width="0.45" stroke-linejoin="round"/>
+  <g stroke="#0b3a6e" stroke-width="0.45" stroke-linejoin="round">
+    <path d="M5.7 14.7 3.2 19.1h5z" fill="#0ea5e9"/>
+    <path d="M16 14.7 13.5 19.1h5z" fill="#23b1f0"/>
+    <path d="M26.3 14.7 23.8 19.1h5z" fill="#38bdf8"/>
+  </g>
 </svg>
