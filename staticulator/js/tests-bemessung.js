@@ -185,7 +185,7 @@ function sameOutlineTests() {
     const result = solve(model);
     const d = defaultDesign();
     const x = c.design;
-    Object.assign(d.beam, { gamma: x.gamma, limit: x.limit });
+    Object.assign(d.beam, { gamma: x.gamma, limit: x.limit, qSpan: x.qSpan ?? null });
     if (x.material === 'steel') Object.assign(d.beam, { material: 'steel', family: x.family, grade: x.grade, plastic: x.plastic, profile: x.profile });
     else Object.assign(d.beam, { material: 'timber', timber: x.timber, b: x.b, h: x.h, exposure: x.exposure, lA: x.lA });
     return renderDesignHtml(d, { result, forces: result.ok ? internalForces(result) : null }, { tables, explain: !!opts.explain }).steps;

@@ -41,6 +41,15 @@ export const BEAM_OUTLINE_CASES = [
     blocks: ["res res", "given res note", "given+src eq res sketch", "eq+src eq res note sketch", "proof proof"],
   },
   {
+    id: 'steel-span', title: 'Stahl IPE 300 S235, Einfeldträger 6 m, dazu grösste Spannweite für q_d = 20 kN/m',
+    system: { length: 6, supports: [['fest', 0], ['rolle', 6]], loads: [{ q: 10, x1: 0, x2: 6 }] },
+    design: { material: 'steel', family: 'IPE', profile: 'IPE 300', grade: 'S235', plastic: true, gamma: 1, limit: 400, qSpan: 20 },
+    steps: ['Bemessungsschnittgrössen', 'Erforderliches Widerstandsmoment', 'Gewählt: IPE 300', 'Querkraft', 'Durchbiegung', 'Grösste Spannweite', 'Nachweis'],
+    // l_V = 2 · 332 / 20 = 33.2 m, l_M = √(8 · 140.6 / 20) = 7.50 m → l_max = 7.50 m (Biegung massgebend)
+    proofs: [['Biegung', '0.32'], ['Querkraft', '0.09'], ['Durchbiegung', '0.64']],
+    blocks: ["res res note", "given res note", "given+src eq res sketch", "eq+src eq res note sketch", "eq res note", "eq eq res note", "proof proof proof"],
+  },
+  {
     id: 'steel-class3', title: 'Stahl HEA 260 S355, plastisch gewählt: Querschnittsklasse 3 → elastisch',
     system: { length: 6, supports: [['fest', 0], ['rolle', 6]], loads: [{ q: 10, x1: 0, x2: 6 }] },
     design: { material: 'steel', family: 'HEA', profile: 'HEA 260', grade: 'S355', plastic: true, gamma: 1, limit: 400 },
@@ -151,7 +160,7 @@ export function explainErrors(html, want) {
 
 // Sollwerte des Fingerabdrucks im Erklärmodus je Fall; null = nicht prüfen
 export const BEAM_EXPLAIN_HASH = {
-  steel: 'df62920a', 'steel-cantilever': 'f133e190', 'steel-elastic': '01521530', 'steel-class3': '4184b35c', timber: '9574f437', 'timber-bearing': '9574f437',
+  steel: 'df62920a', 'steel-cantilever': 'f133e190', 'steel-elastic': '01521530', 'steel-span': '137d85e4', 'steel-class3': '4184b35c', timber: '9574f437', 'timber-bearing': '9574f437',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)
