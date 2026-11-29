@@ -496,6 +496,63 @@
             -webkit-line-clamp: 4;
         }
 
+        /* Kennzeile und Merkmale: wofür die App gedacht ist, ohne den Fliesstext zu lesen */
+        .card-purpose {
+            display: flex;
+            flex-direction: column;
+            gap: 9px;
+            margin-top: -4px;
+        }
+
+        .card-line {
+            margin: 0;
+            color: var(--accent-strong);
+            font-size: 1rem;
+            font-weight: 800;
+            line-height: 1.3;
+        }
+
+        .card-tags {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 6px;
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        .card-tag {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            min-height: 28px;
+            padding: 0 10px;
+            border: 1px solid rgba(0, 166, 214, 0.32);
+            border-radius: 6px;
+            background: rgba(0, 166, 214, 0.08);
+            color: #0b6f8f;
+            font-size: 0.82rem;
+            font-weight: 700;
+            line-height: 1.2;
+        }
+
+        .card-tag.design {
+            border-color: rgba(244, 165, 28, 0.45);
+            background: rgba(244, 165, 28, 0.1);
+            color: #7a4f00;
+        }
+
+        .card-tag-label {
+            color: #8b6a2b;
+            font-weight: 400;
+        }
+
+        /* nicht strecken: sonst zeigt eine gekürzte Beschreibung in der höheren Nachbarkarte angeschnittene Zeilen */
+        .download-item.has-purpose .description {
+            flex: none;
+            -webkit-line-clamp: 3;
+        }
+
         .card-footer {
             display: flex;
             flex-direction: column;
@@ -989,8 +1046,8 @@
     </div>
 
     <script>
-        const csvFilePath = 'downloads.csv?v=2026-11-28-beamsmith-web';
-        const detailsFilePath = 'details.json?v=2026-11-28-beamsmith-web';
+        const csvFilePath = 'downloads.csv?v=2026-11-28-kennzeile';
+        const detailsFilePath = 'details.json?v=2026-11-28-kennzeile';
         const countApiEndpoint = 'https://countapi.maayanlab.cloud/rpc';
         const countApiPrefix = 'oroxzy.github.io-global-downloads';
         const downloadList = document.getElementById('download-list');
@@ -1221,6 +1278,66 @@
             return wrapper;
         }
 
+        // Kennzeile und Merkmal-Chips aus details.json ("card": line, system, design)
+        function createPurpose(card) {
+            if (!card || (!card.line && !card.system?.length && !card.design?.length)) return null;
+
+            const wrapper = document.createElement('div');
+            wrapper.className = 'card-purpose';
+
+            if (card.line) {
+                const line = document.createElement('p');
+                line.className = 'card-line';
+                line.textContent = card.line;
+                wrapper.appendChild(line);
+            }
+
+            // erste Reihe: Statik (was für Träger), zweite Reihe: Bemessung – so stehen beide Karten gleich
+            if (card.system?.length) {
+                const tags = document.createElement('ul');
+                tags.className = 'card-tags';
+                tags.setAttribute('aria-label', 'Statik');
+
+                card.system.forEach(text => {
+                    const tag = document.createElement('li');
+                    tag.className = 'card-tag';
+                    tag.textContent = text;
+                    tags.appendChild(tag);
+                });
+
+                wrapper.appendChild(tags);
+            }
+
+            if (card.design?.length) {
+                const tags = document.createElement('ul');
+                tags.className = 'card-tags';
+                tags.setAttribute('aria-label', 'Bemessung');
+
+                const tag = document.createElement('li');
+                tag.className = 'card-tag design';
+
+                const label = document.createElement('span');
+                label.className = 'card-tag-label';
+                label.textContent = 'Bemessung';
+
+                const value = document.createElement('span');
+                value.textContent = card.design.join(' · ');
+
+                tag.append(label, value);
+                tags.appendChild(tag);
+                wrapper.appendChild(tags);
+            }
+
+            return wrapper;
+        }
+
+        function getPurposeText(card) {
+            if (!card) return '';
+            return [card.line, ...(card.system || []), card.design?.length ? `Bemessung ${card.design.join(' ')}` : '']
+                .filter(Boolean)
+                .join(' ');
+        }
+
         function createDetailButton(item) {
             const button = document.createElement('button');
             button.type = 'button';
@@ -1297,8 +1414,10 @@
                     const card = document.createElement('article');
                     card.className = 'download-item';
                     card.dataset.category = item.kategorie;
+                    const purposeData = appDetails[item.titel]?.card;
                     card.dataset.search = [
                         item.titel,
+                        getPurposeText(purposeData),
                         item.beschreibung,
                         item.kategorie,
                         item.version
@@ -1414,7 +1533,10 @@
                     footer.className = 'card-footer';
                     footer.append(meta, actions);
 
-                    body.append(topLine, title, desc, footer);
+                    const purpose = createPurpose(purposeData);
+                    if (purpose) card.classList.add('has-purpose');
+
+                    body.append(...[topLine, title, purpose, desc, footer].filter(Boolean));
                     card.appendChild(body);
                     container.appendChild(card);
                 });

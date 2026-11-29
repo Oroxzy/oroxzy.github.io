@@ -1,5 +1,10 @@
 {
   "BeamSmith": {
+    "card": {
+      "line": "Für Träger mit mehreren Auflagern",
+      "system": ["Durchlaufträger", "Einspannungen", "Dreimomentengleichung"],
+      "design": ["Träger", "Stütze", "Spundwand"]
+    },
     "tagline": "Durchlaufträger im Browser rechnen und den Lösungsweg Schritt für Schritt verstehen.",
     "features": [
       "Träger mit beliebig vielen Gelenk- und Rollenlagern und Einspannungen an den Trägerenden",
@@ -10,8 +15,9 @@
       "Erklärmodus mit „Warum?“-Hinweisen zu jedem Schritt",
       "Herleitung zu jedem Wert im Diagramm (Haken „Herleitung zeigen“): Querkraft nach dem Schnittprinzip, Moment aus den Querkraftflächen, Durchbiegung als Summe der Anteile jeder Last",
       "Eigene Lösung prüfen: Lagerkräfte, Stütz- und Einspannmomente eintippen und sofort sehen, ob sie stimmen",
-      "Trägernachweis mit Profilliste nach Ausnutzung (IPE, HEA, HEB, HEM, UPE, UPN, Hohlprofile, Holz), Eigengewicht und „Profil übernehmen“",
-      "Stützennachweis auf Knicken in Stahl (Knicklinien, Vergleich mit SZS C4) und Holz",
+      "Trägernachweis mit Profilliste nach Ausnutzung (IPE, HEA, HEB, HEM, UPE, UPN, Hohl- und Rundrohre, Holz), Eigengewicht und „Profil übernehmen“",
+      "Spundwandnachweis je Meter Wand: Larssen- und Z-Profile von Hirnböck und Hoesch, dazu Kanaldielen und Leichtprofile",
+      "Stützennachweis auf Knicken in Stahl (Knicklinien, Seiten der SZS C4 zum Nachschlagen) und Holz",
       "Vermassung wie im Bauplan, Zeichnen im Massstab, Bild speichern",
       "Dark Mode, Druck und PDF, Link teilen, Speichern und Öffnen (.bmxj)"
     ],
@@ -25,13 +31,13 @@
       "Lagerkräfte und Einspannmomente mit vollständigem Rechenweg",
       "Querkraft-, Momentenfläche und Biegelinie",
       "Profilwahl mit Ausnutzung und Nachbarprofilen",
-      "Knickwiderstand mit Rechenweg und Tabellenvergleich"
+      "Knickwiderstand mit Rechenweg und Seitenangaben zum Nachschlagen"
     ],
     "useCases": [
       "Durchlaufträger und eingespannte Träger nachrechnen",
       "Die Dreimomentengleichung Schritt für Schritt nachvollziehen",
       "Übungen und Prüfungsaufgaben der Baustatik kontrollieren",
-      "Träger und Stützen schnell vorbemessen"
+      "Träger, Stützen und Spundwände schnell vorbemessen"
     ],
     "notes": "BeamSmith ist eine Lern- und Auswahlhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline."
   },
@@ -72,6 +78,11 @@
     "notes": "TrigoBro ist als Lernhilfe gedacht und legt Wert auf verständliche Rechenwege."
   },
   "StatiCulator": {
+    "card": {
+      "line": "Für Träger auf zwei Auflagern",
+      "system": ["Horizontallasten", "Lösungsweg ΣH · ΣM · ΣV"],
+      "design": ["Träger", "Stütze"]
+    },
     "tagline": "Träger auf zwei Auflagern im Browser rechnen und den Lösungsweg Schritt für Schritt verstehen.",
     "features": [
       "Trägerachse, Lager und Lasten in Tabellen eingeben oder direkt in der Skizze ziehen",
@@ -84,7 +95,7 @@
       "Eigene Lösung prüfen: eigene Werte eintippen und sofort sehen, ob sie stimmen",
       "Biegelinie des gewählten Trägers mit Grenzwerten im Feld und an Kragarmen",
       "Bemessung von Stahl- und Holzträgern: Biegung, Querkraft, Querdruck, Durchbiegung, grösste Spannweite",
-      "Stützen auf Knicken in Stahl (SIA 263, Vergleich mit SZS C4) und Holz (SIA 265, HBT 2021)",
+      "Stützen auf Knicken in Stahl (SIA 263, Seiten der SZS C4 zum Nachschlagen) und Holz (SIA 265, HBT 2021)",
       "Vermassung wie im Bauplan, Zeichnen im Massstab für die Prüfung",
       "Dark Mode, Druck und PDF, Link teilen, Speichern und Öffnen"
     ],
@@ -97,7 +108,7 @@
       "Auflagerkräfte mit vollständigem Rechenweg",
       "Querkraft-, Momentenfläche und Biegelinie",
       "Profilwahl mit Ausnutzung und Nachbarprofilen",
-      "Knickwiderstand mit Rechenweg und Tabellenvergleich"
+      "Knickwiderstand mit Rechenweg und Seitenangaben zum Nachschlagen"
     ],
     "useCases": [
       "Übungen und Prüfungsaufgaben der Baustatik nachrechnen",
