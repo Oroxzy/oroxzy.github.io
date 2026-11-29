@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Tools & Downloads</title>
-    <meta name="description" content="Eigenentwickelte Werkzeuge für Baustatik und Bau: BeamSmith, TrigoBro und StatiCulator – Applikationen zum Herunterladen und Web-Apps direkt im Browser.">
+    <meta name="description" content="Eigenentwickelte Werkzeuge für Baustatik und Bau: BeamSmith, TrigoBro und StatiCulator – Web-Apps direkt im Browser, ohne Installation.">
     <!-- Link-Vorschau (WhatsApp, Teams, Mail, soziale Netzwerke) -->
     <meta property="og:type" content="website">
     <meta property="og:site_name" content="Tools & Downloads">
@@ -258,6 +258,11 @@
             display: grid;
             grid-template-columns: repeat(3, 1fr);
             gap: 10px;
+        }
+
+        /* ohne Applikationen zum Herunterladen: nur zwei Kacheln (Einträge, Web-Apps) */
+        .stats.is-two {
+            grid-template-columns: repeat(2, 1fr);
         }
 
         .stat {
@@ -1125,7 +1130,11 @@
             const featured = items.find(item => item.titel === 'BeamSmith') || items[0];
 
             toolCount.textContent = items.length;
-            appCount.textContent = items.filter(item => item.kategorie === 'Applikationen').length;
+            const applicationCount = items.filter(item => item.kategorie === 'Applikationen').length;
+            appCount.textContent = applicationCount;
+            // Keine Applikation zum Herunterladen: Kachel ausblenden statt „0 Applikationen“ zu zeigen
+            appCount.parentElement.style.display = applicationCount ? '' : 'none';
+            appCount.closest('.stats').classList.toggle('is-two', !applicationCount);
             webCount.textContent = items.filter(item => item.kategorie === 'Web-Apps').length;
 
             if (!featured) return;
