@@ -20,7 +20,7 @@ export const BEAM_OUTLINE_CASES = [
     steps: ['Bemessungsschnittgrössen', 'Erforderliches Widerstandsmoment', 'Gewählt: IPE 300', 'Querkraft', 'Durchbiegung', 'Nachweis'],
     // 45 / 140.6 = 0.32; 30 / 332 = 0.09; w = 5 · 10 · 6⁴ / (384 · 17 550) = 9.6 mm, 9.6 / 15 = 0.64
     proofs: [['Biegung', '0.32'], ['Querkraft', '0.09'], ['Durchbiegung', '0.64']],
-    blocks: ["res res note", "given res note", "given+src eq res sketch", "eq+src eq res note sketch", "eq res note", "proof proof proof"],
+    blocks: ["res res note", "given res note", "given+src eq res+src sketch", "eq+src eq res+src note sketch", "eq res note", "proof proof proof"],
   },
   {
     id: 'steel-cantilever', title: 'Stahl IPE 300 S235, Feld 6 m und Kragarm 2 m, q = 10 kN/m (M_Feld = 35.6 kNm), l/400',
@@ -29,7 +29,7 @@ export const BEAM_OUTLINE_CASES = [
     steps: ['Bemessungsschnittgrössen', 'Erforderliches Widerstandsmoment', 'Gewählt: IPE 300', 'Querkraft', 'Durchbiegung', 'Nachweis'],
     // A = 26.67 kN, M_max bei x = 2.67 m: 26.67 · 2.67 − 10 · 2.67² / 2 = 35.6 kNm → 35.6 / 140.6 = 0.25
     proofs: [['Biegung', '0.25'], ['Querkraft', null], ['Durchbiegung Feld', null], ['Durchbiegung Kragarm rechts', null]],
-    blocks: ["res res note", "given res note", "given+src eq res sketch", "eq+src eq res note sketch", "eq res res note", "proof proof proof proof"],
+    blocks: ["res res note", "given res note", "given+src eq res+src sketch", "eq+src eq res+src note sketch", "eq res res note", "proof proof proof proof"],
   },
   {
     id: 'steel-elastic', title: 'Stahl IPE 300 S235 elastisch, γ_F = 1.5, ohne Durchbiegung',
@@ -47,7 +47,7 @@ export const BEAM_OUTLINE_CASES = [
     steps: ['Bemessungsschnittgrössen', 'Erforderliches Widerstandsmoment', 'Gewählt: IPE 300', 'Querkraft', 'Durchbiegung', 'Grösste Spannweite', 'Nachweis'],
     // l_V = 2 · 332 / 20 = 33.2 m, l_M = √(8 · 140.6 / 20) = 7.50 m → l_max = 7.50 m (Biegung massgebend)
     proofs: [['Biegung', '0.32'], ['Querkraft', '0.09'], ['Durchbiegung', '0.64']],
-    blocks: ["res res note", "given res note", "given+src eq res sketch", "eq+src eq res note sketch", "eq res note", "eq eq res note", "proof proof proof"],
+    blocks: ["res res note", "given res note", "given+src eq res+src sketch", "eq+src eq res+src note sketch", "eq res note", "eq eq res note", "proof proof proof"],
   },
   {
     // Schnittgrössen von Hand: ohne System keine Durchbiegung (und beim Holz kein Querdruck)
@@ -171,7 +171,7 @@ export function explainErrors(html, want, from = 0) {
 
 // Sollwerte des Fingerabdrucks im Erklärmodus je Fall; null = nicht prüfen
 export const BEAM_EXPLAIN_HASH = {
-  steel: '4ff31eea', 'steel-cantilever': 'fd38a1e2', 'steel-elastic': '6967a67a', 'steel-span': '60667e50', 'steel-manual': '6024cff2', 'steel-class3': '18050562', timber: '9574f437', 'timber-bearing': '9574f437',
+  steel: '76b987d9', 'steel-cantilever': '57e2aa85', 'steel-elastic': 'f14727dd', 'steel-span': '0e3fd64b', 'steel-manual': '59772789', 'steel-class3': 'a994da61', timber: '730cd82c', 'timber-bearing': '730cd82c',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)

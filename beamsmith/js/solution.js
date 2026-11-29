@@ -1,10 +1,10 @@
 // Lösungsweg im Stil der Musterlösungen (ΣH = 0, ΣM = 0 (DP), ΣV = 0, Kontrolle).
 import { fixed, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
-import { tex, unit, step, why } from '../shared/steps.js';
+import { tex, unit, step, why, relation } from '../shared/steps.js';
 import { cantileverBlocks, continuousBlocks } from './solution-continuous.js';
 
 // Bausteine aus shared/steps.js, hier weitergereicht (andere Module holen sie aus solution.js)
-export { tex, unit, step, why };
+export { tex, unit, step, why, relation };
 
 export const CW_COLOR = '#1d4ed8';
 export const CCW_COLOR = '#c2410c';
@@ -57,6 +57,17 @@ export function qLabel(term) {
 export function forceBody(term, decimals) {
   if (term.kind === 'q') return `(${qProduct(term, decimals)})`;
   return n(term.force, decimals);
+}
+
+// Betrag einer Kraft so, wie sie in der Zeile steht (gerundete Zahl bzw. Produkt q · l), für relation()
+export function shownForce(term, decimals) {
+  if (term.kind === 'q') return (term.half ? 0.5 : 1) * Math.abs(Number(length(term.q, decimals))) * Math.abs(Number(length(term.length, decimals)));
+  return Math.abs(Number(n(term.force, decimals)));
+}
+
+// Summe der Momentenglieder Kraft · Hebelarm mit den gezeigten Zahlen (Vorzeichen: im Uhrzeigersinn positiv)
+export function shownMomentSum(terms, decimals) {
+  return terms.reduce((sum, t) => sum + Math.sign(t.moment) * shownForce(t, decimals) * Number(length(t.lever, decimals)), 0);
 }
 
 // Glied für den Hover markieren: data-term="…" (siehe app.js)
@@ -144,14 +155,15 @@ export function explainForces(forces, zeros, decimals, supportsX = []) {
   ]);
 }
 
+export const SOLUTION_BLOCKED = '<p class="sol-blocked">Noch kein Lösungsweg: zuerst die rote Meldung oben beheben.</p>';
+
 export function renderSolution(result, forces, decimals = 2, options = {}) {
   const explain = !!options.explain;
   if (!result) return '';
   const blocks = [];
 
-  if (!result.ok) {
-    return `<div class="sol-error">${escapeHtml(result.error)}</div>`;
-  }
+  // Nicht lösbar: Die rote Meldung steht schon oben in der Ergebniskarte, hier nicht noch einmal
+  if (!result.ok) return SOLUTION_BLOCKED;
   // Kragarm mit Einspannung und statisch unbestimmte Systeme: eigener Lösungsweg (solution-continuous.js)
   if (result.kind === 'cantilever') return `${summaryChips(result, decimals)}${cantileverBlocks(result, decimals, explain).join('')}${tailBlocks(result, forces, decimals, explain, 4).join('')}`;
   if (result.kind === 'continuous') {
@@ -206,7 +218,8 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
       body += `<p class="sol-note">Resultierendes Moment der bekannten Kräfte um ${escapeHtml(m.pivot)}: ${tex(`${n(Math.abs(m.known), decimals)}${unit('kNm')}\\ ${knownTurn}`)} (${knownText}). ${htmlName(m.unknown)} muss es mit Gegendrehung ausgleichen.</p>`;
     }
     const rhs = -m.known * m.unknownSense;
-    body += `<div class="sol-eq">${tex(`${texName(m.unknown)} \\cdot ${length(m.unknownLever, decimals)} = ${n(rhs, decimals)}${unit('kNm')}`)}</div>`;
+    const rhsText = n(rhs, decimals);
+    body += `<div class="sol-eq">${tex(`${texName(m.unknown)} \\cdot ${length(m.unknownLever, decimals)} ${relation(-shownMomentSum(active, decimals) * m.unknownSense, rhsText)} ${rhsText}${unit('kNm')}`)}</div>`;
     body += `<div class="sol-res">${tex(resultLine(m.unknown, m.result, decimals, 'up', 'down'))}</div>`;
 
     // Gliedertabelle
@@ -235,7 +248,11 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     ];
     let body = `<div class="sol-eq">${tex(`\\sum V = 0:\\quad ${joinSigned(items)} = 0`)}</div>`;
     const known = v.known;
-    body += `<div class="sol-eq">${tex(`${texName(v.unknown)} = ${n(v.downward, decimals)} ${known >= 0 ? '-' : '+'} ${n(Math.abs(known), decimals)} = ${n(v.result, decimals)}${unit('kN')}`)}</div>`;
+    const down = n(v.downward, decimals);
+    const knownText = n(Math.abs(known), decimals);
+    const vText = n(v.result, decimals);
+    const vCalc = Number(down) + (known >= 0 ? -1 : 1) * Number(knownText);
+    body += `<div class="sol-eq">${tex(`${texName(v.unknown)} = ${down} ${known >= 0 ? '-' : '+'} ${knownText} ${relation(vCalc, vText)} ${vText}${unit('kN')}`)}</div>`;
     body += `<div class="sol-res">${tex(resultLine(v.unknown, v.result, decimals, 'up', 'down'))}</div>`;
     if (explain) body += explainV(result, decimals);
     blocks.push(step(3, 'Σ V = 0', 'Kräfte nach oben positiv', body));
@@ -258,10 +275,11 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
 export function summaryChips(result, decimals) {
   const summary = result.reactions.map((r) => {
     const pieces = [];
-    if (r.hasRx && Math.abs(r.Rx) > 1e-9) pieces.push(`${r.name}x = ${fixed(Math.abs(r.Rx), decimals)} kN ${r.Rx > 0 ? '→' : '←'}`);
+    // wie StatiCulator Web: A_x gehört zum Ergebnis von Σ H, auch wenn es 0 ist
+    if (r.hasRx) pieces.push(`${r.name}x = ${fixed(Math.abs(r.Rx), decimals)} kN ${Math.abs(r.Rx) < 1e-9 ? '' : r.Rx > 0 ? '→' : '←'}`);
     pieces.push(`${r.name}z = ${fixed(Math.abs(r.Rz), decimals)} kN ${Math.abs(r.Rz) < 1e-9 ? '' : r.Rz > 0 ? '↑' : '↓'}`);
     if (r.hasM) pieces.push(`M${r.name} = ${fixed(Math.abs(r.M), decimals)} kNm ${Math.abs(r.M) < 1e-9 ? '' : r.M > 0 ? '↻' : '↺'}`);
-    const type = r.type === 'einspannung' ? 'Einspannung' : r.type === 'fest' ? 'Gelenklager' : 'Rollenlager';
+    const type = r.type === 'einspannung' ? 'Einspannung' : r.type === 'fest' ? 'Gelenklager (fest)' : 'Rollenlager';
     return `<div class="chip"><span class="chip-name">${escapeHtml(r.name)}</span><span>${type}</span><strong>${pieces.map(escapeHtml).join(' · ')}</strong></div>`;
   });
   return `<div class="sol-summary">${summary.join('')}</div>`;

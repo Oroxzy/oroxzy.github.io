@@ -142,8 +142,8 @@ export const COLUMN_TEXT_HASH = {
 
 // Sollwerte des Fingerabdrucks im Erklärmodus („Warum?“-Boxen ohne die Absätze nur einer App, Begriffe); null = nicht prüfen
 export const COLUMN_EXPLAIN_HASH = {
-  heb200: 'a06255cf', hea260: 'bb7faef5', ipe600: '28756e86', rrk200: '525273e1', c24: '185ccca5', 'gl24h-wet': '38be503a',
-  'heb200-z': 'b6c292a6', 'c24-z': '00b9d577',
+  heb200: 'c093dd0b', hea260: '768c4dc5', ipe600: '180cbd3e', rrk200: '65ead015', c24: '96f8bb57', 'gl24h-wet': '1d3481ec',
+  'heb200-z': '3c01e6a6', 'c24-z': '50df0bc5',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)
@@ -210,7 +210,7 @@ export const TENSION_CASES = [
 
 // Sollwerte der Fingerabdrücke (Text ab Schritt 2, Erklärungen ab Schritt 2); null = nicht prüfen
 export const TENSION_TEXT_HASH = { steel: '63d7d8c9', timber: '1f813abf' };
-export const TENSION_EXPLAIN_HASH = { steel: '2f9f22e1', timber: '834f3b62' };
+export const TENSION_EXPLAIN_HASH = { steel: '9c4919c8', timber: '1e023eab' };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App
 export function tensionOutlineChecks(render) {

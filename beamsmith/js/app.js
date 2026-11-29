@@ -9,7 +9,7 @@ import { buildBeamLine, lineDeflectionAt, lineMarks } from './beam-line.js';
 import { renderSolution, renderMessages } from './solution.js';
 import { EXAMPLES, exampleById, emptyModel } from './examples.js';
 import { parseNumber, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
-import { initDesign, updateDesign, renderDesignForm, sanitizeDesign } from './design-ui.js';
+import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, designBeamLine } from './design-ui.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch } from '../shared/ui-prefs.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
@@ -713,28 +713,69 @@ function drawDiagrams() {
   const { result, forces } = state.last;
   if (forces && forces.ok) {
     setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals));
-    const events = forces.events.map((e) => e.x);
-    setHtml($('deflectionDiagram'), state.beamLine
-      ? renderDeflection(state.beamLine, state.layout, result.reactions.map((s) => [s.x, s.name]), events, Math.max(1, state.decimals))
-      : '');
-    $('deflectionDiagram').hidden = !state.beamLine;
     $('diagramCard').hidden = false;
   } else {
     setHtml($('diagrams'), '');
-    setHtml($('deflectionDiagram'), '');
     $('diagramCard').hidden = true;
   }
+  drawDeflection();
 }
 
-// Biegelinie am Cursor (Werte genau aus dem Rechenkern)
+// Biegelinie unter der M-Fläche. Mit gewähltem Träger in der Bemessung (Reiter „Träger“) wie in StatiCulator Web die
+// Linie dieses Profils mit dem Grenzwert („w = 12.2 ≤ 15.0 mm“), sonst mit E und I aus der Karte „Träger“
+function drawDeflection() {
+  const { result, forces } = state.last;
+  const line = forces && forces.ok ? shownBeamLine() : null;
+  setHtml($('deflectionDiagram'), line
+    ? renderDeflection(line, state.layout, result.reactions.map((s) => [s.x, s.name]), forces.events.map((e) => e.x), Math.max(1, state.decimals))
+    : '');
+  $('deflectionDiagram').hidden = !line;
+}
+
+// Gezeigte Biegelinie: EI ist über die ganze Länge gleich, darum ist w umgekehrt proportional zu EI (die Momentenlinie
+// hängt nicht von EI ab). Die Linie des Profils ist die des Systems der Bemessung (mit dem Eigengewicht des Profils,
+// falls angehakt) mal EI_System / EI_Profil. Beim Ziehen die Linie der Karte, gleich skaliert und noch ohne Grenzwerte
+// (die Bemessung folgt beim Loslassen).
+let shownCache = null; // { card, chosen, drag, line }: der Cursor fragt bei jeder Mausbewegung
+function shownBeamLine() {
+  const card = state.beamLine;
+  const chosen = designBeamLine();
+  if (!card || !chosen) return card;
+  const dragging = !!drag;
+  if (shownCache && shownCache.card === card && shownCache.chosen === chosen && shownCache.drag === dragging) return shownCache.line;
+  const line = profileLine(card, chosen, dragging);
+  shownCache = { card, chosen, drag: dragging, line };
+  return line;
+}
+
+function profileLine(card, chosen, dragging) {
+  const base = (!dragging && buildBeamLine(chosen.result, state.model)) || card;
+  const k = base.EI / chosen.EI;
+  const marks = dragging || base === card
+    ? card.checks.map((c) => ({ ...c, w: c.w * k, signed: c.signed * k, allowed: null }))
+    : chosen.checks.map((c) => ({ ...c, signed: c.up ? -c.w : c.w }));
+  return {
+    ...base,
+    line: { points: base.line.points.map(([x, w]) => [x, w * k]), max: { ...base.line.max, w: base.line.max.w * k } },
+    checks: marks,
+    name: chosen.name,
+    EI: chosen.EI,
+    scale: k,
+  };
+}
+
+// Biegelinie am Cursor (Werte genau aus dem Rechenkern, wie gezeigt)
 function deflectionAt(x) {
-  return lineDeflectionAt(state.beamLine, x);
+  const line = shownBeamLine();
+  const w = lineDeflectionAt(line, x);
+  return w === null ? null : w * (line.scale || 1);
 }
 function deflectionMarks() {
-  return lineMarks(state.beamLine);
+  return lineMarks(shownBeamLine());
 }
 function deflectionBasis() {
-  return state.beamLine ? { EI: state.beamLine.EI, name: state.beamLine.name } : null;
+  const line = shownBeamLine();
+  return line ? { EI: line.EI, name: line.name } : null;
 }
 
 function figureWidth() {
@@ -3307,6 +3348,8 @@ function init() {
     // BeamSmith: aktuelles Modell (für die Neuberechnung mit dem Eigengewicht eines Profils) und
     // „Profil übernehmen“ wie in der Desktop-App: E, I, A und Eigengewicht g des Profils in die Karte „Träger“
     getModel: () => state.model,
+    // Bemessung neu gerechnet: Biegelinie mit dem gewählten Profil (bzw. wieder mit der Karte „Träger“)
+    redrawDeflection: () => { if (state.last) drawDeflection(); },
     applyProfile: ({ name, E, I, A, g, selfWeight }) => {
       const before = clone(state.model);
       const beam = state.model.beam;
@@ -3580,14 +3623,22 @@ function init() {
       }
     }).observe(figureBox);
   }
-  // Ausdruck immer mit allen Massen und ohne Markierung, Skizze und Flächen in der Breite der Seite
+  // Ausdruck immer mit allen Massen und ohne Markierung, Skizze und Flächen in der Breite der Seite. Die Auswahl
+  // wird nur für den Druck aufgehoben und danach wiederhergestellt.
+  let printSelection = null;
   window.addEventListener('beforeprint', () => {
+    printSelection = state.selection.length ? { list: [...state.selection], source: state.selectionSource } : null;
     if (state.selection.length || state.hover) clearSelection();
     printing = true;
     redrawDrawings();
   });
   window.addEventListener('afterprint', () => {
     printing = false;
+    if (printSelection && !state.selection.length) {
+      state.selection = printSelection.list;
+      state.selectionSource = printSelection.source;
+    }
+    printSelection = null;
     redrawDrawings();
   });
 

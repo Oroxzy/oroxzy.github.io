@@ -39,7 +39,7 @@ import { termsBox } from '../shared/design-terms.js';
 // Erklärmodus: „Warum?“-Boxen gemeinsam mit StatiCulator Web
 import { beamWhy, columnWhy, tensionWhy } from '../shared/explain.js';
 import { enhanceSteps } from '../shared/step-list.js';
-import { fixed, escapeHtml, parseNumber, plain } from '../shared/format.js';
+import { fixed, escapeHtml, parseNumber, plain, texName } from '../shared/format.js';
 // gespeicherte Auswahl älterer Versionen: „ROR 168x5“ heisst jetzt „ROR 168.3x5“ (Nenndurchmesser nach EN 10220)
 import { nominalRoundName } from '../shared/steel-sections.js';
 
@@ -51,6 +51,14 @@ let ctx = null; // { getDesign, getLast, getDecimals, getExplain, getLayout, get
 let explainOn = false; // Erklärmodus des Lösungswegs: „Warum?“-Boxen auch in der Bemessung
 let supportSignature = ''; // Lager mit Auflagerkraft im Formular der Stütze (Formular passt sich an)
 let applyTarget = null; // gewähltes Trägerprofil für „Profil übernehmen“
+let designLine = null; // gewählter Träger für die Biegelinie unter der M-Fläche: { result, EI, name, checks }
+
+// Biegelinie des gewählten Trägers (Reiter „Träger“, Bemessung eingeschaltet, Schnittgrössen aus dem System) oder null
+export function designBeamLine() {
+  if (!ctx || (ctx.getEnabled && !ctx.getEnabled())) return null;
+  const d = ctx.getDesign();
+  return d && d.tab === 'beam' ? designLine : null;
+}
 
 function ensureData() {
   if (data) return true;
@@ -84,7 +92,7 @@ export function defaultDesign() {
       axis: 'y', double: false, selfWeight: false, onlyFit: true, profile: '',
       gamma: 1, plastic: true, limit: 400, sls: false, exposure: 'dry', lA: null, qSpan: null,
     },
-    // Stütze (Stützenfinder): N_d aus einem Auflager (R_k · γ_F) oder von Hand (N · γ_F, gammaN), Länge, Eulerfall
+    // Stütze (Stützenfinder): N_d aus einem Auflager (γ_F · B_z) oder von Hand (N · γ_F, gammaN), Länge, Eulerfall
     // oder eigenes β, um die schwache Achse z anders gehalten (eigene Länge L_z, Fall bzw. β_z) wie in StatiCulator Web,
     // Filter, Witterung, k_c wie aus der HBT-Tabelle
     column: {
@@ -258,7 +266,7 @@ function columnForm(d) {
   const supports = supportOptions(ctx.getLast());
   supportSignature = supports.map((s) => `${s.name}:${s.type}:${s.x}:${fixed(s.Rz, 2)}`).join(',');
   rows.push(materialRow('column.material', c.material));
-  let source = `<span class="d-label">Normalkraft</span>${segmented('column.source', [['support', 'aus Auflager', 'Nd = γF · Rk aus der Auflagerkraft eines Lagers'], ['manual', 'N von Hand', 'Druckkraft selbst eingeben, Nd = γF · N (γF = 1.0: N ist schon der Bemessungswert)']], c.source, 'Normalkraft')}`;
+  let source = `<span class="d-label">Normalkraft</span>${segmented('column.source', [['support', 'aus Auflager', 'Nd = γF · Bz: Auflagerkraft eines Lagers aus dem System oben'], ['manual', 'N von Hand', 'Druckkraft selbst eingeben, Nd = γF · N (γF = 1.0: N ist schon der Bemessungswert)']], c.source, 'Normalkraft')}`;
   if (c.source === 'support') {
     // Lager mit Auflagerkraft nach unten: der Stab darunter ist ein Zugstab
     source += selectField('column.support', 'Lager', [['', 'grösste Auflagerkraft'], ...supports.map((s) => [s.name, `Lager ${s.name} (${SUPPORT_NAMES[s.type] || s.type}, x = ${fixed(s.x, 2)} m): ${s.name}z = ${fixed(s.Rz, 2)} kN${s.Rz < -1e-9 ? ' – zieht: Zugstab' : ''}`])], c.support)
@@ -415,7 +423,7 @@ function explanation(t) {
     // nur BeamSmith: Stütze auf einem Lager des Trägers (StatiCulator erklärt seine Stütze aus der Skizze selbst)
     if (String(t).replace(/<[^>]+>/g, '').startsWith('Stütze auf Lager')) {
       return why('Woher kommt N<sub>d</sub>?', [
-        `Die Auflagerkraft R<sub>k</sub> von Lager ${escapeHtml(x.support)} läuft als Normalkraft durch die Stütze darunter. Sie ist charakteristisch (aus den eingegebenen Lasten); γ<sub>F</sub> = ${factor(x.gamma)} macht daraus den Bemessungswert. Einspannungen bietet der Stützenfinder nicht an.`,
+        `Die Auflagerkraft ${escapeHtml(x.support)}<sub>z</sub> von Lager ${escapeHtml(x.support)} läuft als Normalkraft durch die Stütze darunter. Sie ist charakteristisch (aus den eingegebenen Lasten); γ<sub>F</sub> = ${factor(x.gamma)} macht daraus den Bemessungswert. Einspannungen bietet der Stützenfinder nicht an.`,
         // wie shared/explain.js columnWhy „Bemessungslast“: beim Holz steckt die Sicherheit in f_c,0,d
         (x.r && x.r.profile ? x.r.profile.timber : x.timber)
           ? 'Die Sicherheit des Holzes steckt in f<sub>c,0,d</sub> = f<sub>c,0,k</sub> / γ<sub>M</sub>, nicht noch einmal bei der Last. Das Eigengewicht der Stütze ist (wie an der Bauschule üblich) nicht eingerechnet.'
@@ -529,6 +537,7 @@ function rawDemand(result) {
     reactions: result.reactions.filter((r) => r.type !== 'einspannung' && r.Rz > 1e-9).map((r) => ({ name: r.name, Rk: r.Rz })),
     clamps: result.reactions.filter((r) => r.type === 'einspannung').map((r) => r.name),
     spans: deflectionSpans(result),
+    result, // für die Biegelinie des gewählten Profils unter der M-Fläche (app.js)
   };
 }
 
@@ -708,6 +717,10 @@ function beamResult(d, last) {
   applyTarget = { profile: p, n: r.n, axis, selfWeight: b.selfWeight };
   const steel = !p.timber;
   const nameText = `${r.n > 1 ? `${r.n}x ` : ''}${p.name}`;
+  // Biegelinie unter der M-Fläche wie in StatiCulator Web: mit dem gewählten Profil und dem Grenzwert
+  if (r.actions && r.actions.result && r.EI > 0) {
+    designLine = { result: r.actions.result, EI: r.EI, name: steel ? `${nameText} · ${r.gradeText}` : `${r.grade} ${fixed(r.b, 0)}/${fixed(r.h, 0)}`, checks: r.sls ? r.sls.checks : [] };
+  }
   const actions = { ...r.actions };
   // Eigengewicht des Profils als Angabe (Schritt 1), das System ist damit gerechnet
   if (b.selfWeight && actions.selfWeight > 0) {
@@ -848,7 +861,7 @@ function columnResult(d, last) {
     ? `L<sub>K,y</sub> = ${fixed(k.LkY, 2)} m, L<sub>K,z</sub> = ${fixed(k.LkZ, 2)} m`
     : `L<sub>K</sub> = ${fixed(k.LkY, 2)} m`;
   if (!(input.NEd > 0)) {
-    return `<p class="d-empty">Keine Druckkraft gewählt: ${input.support ? `Lager ${escapeHtml(input.support.name)} hat R<sub>k</sub> = ${det(input.support.Rz)} kN (nach oben positiv). Ein Lager mit Druck wählen oder „N von Hand“.` : ''}</p>`;
+    return `<p class="d-empty">Keine Druckkraft gewählt: ${input.support ? `Lager ${escapeHtml(input.support.name)} hat ${escapeHtml(input.support.name)}<sub>z</sub> = ${det(input.support.Rz)} kN (nach oben positiv). Ein Lager mit Druck wählen oder „N von Hand“.` : ''}</p>`;
   }
   const exposure = EXPOSURES.find((e) => e.id === c.exposure) || EXPOSURES[0];
   const filter = filterOf(c);
@@ -919,8 +932,12 @@ function columnIntro(input, k) {
   let n = 1;
   if (input.fromSupport) {
     const s = input.support;
-    let body = given(`R<sub>k</sub> = ${kn(input.Rk)} kN: Auflagerkraft von Lager ${escapeHtml(s.name)} (${escapeHtml(SUPPORT_NAMES[s.type] || s.type)}, x = ${fixed(s.x, 2)} m) aus der Berechnung oben`);
-    body += res(`N_d = R_k \\cdot \\gamma_F = ${kn(input.Rk)} \\cdot ${fixed(input.gamma, 2)} = ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`);
+    // wie StatiCulator Web: die Auflagerkraft heisst wie im Lösungsweg oben (B_z), N_d = γ_F · B_z
+    const force = texName(`${s.name}_z`);
+    let body = given(`${escapeHtml(s.name)}<sub>z</sub> = ${kn(input.Rk)} kN: Auflagerkraft von Lager ${escapeHtml(s.name)} (${escapeHtml(SUPPORT_NAMES[s.type] || s.type)}, x = ${fixed(s.x, 2)} m) aus der Berechnung oben`);
+    body += res(Math.abs(input.gamma - 1) > 1e-9
+      ? `N_d = \\gamma_F \\cdot ${force} = ${fixed(input.gamma, 2)} \\cdot ${kn(input.Rk)} = ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`
+      : `N_d = ${force} = ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`);
     body += note('Die Auflagerkraft läuft als Normalkraft durch die Stütze; γ<sub>F</sub> macht aus dem charakteristischen Wert den Bemessungswert. Das Eigengewicht der Stütze ist nicht eingerechnet.');
     html += step(n++, `Stütze auf Lager ${escapeHtml(s.name)}`, 'aus dem System oben', body);
   } else {
@@ -985,8 +1002,11 @@ function tensionResult(c, input) {
   exp = { kind: 'tension', timber: !!(chosen && chosen.profile.timber), support: s.name, gamma: input.gamma };
   // 1 Zugstab auf dem Lager (nur BeamSmith: die Auflagerkraft zeigt nach unten)
   const title = `Zugstab an Lager ${escapeHtml(s.name)}`;
-  let load = given(`R<sub>k</sub> = ${kn(input.Rk)} kN: Auflagerkraft von Lager ${escapeHtml(s.name)} (${escapeHtml(SUPPORT_NAMES[s.type] || s.type)}, x = ${fixed(s.x, 2)} m) aus der Berechnung oben – sie zeigt nach unten`);
-  load += res(`N_d = -R_k \\cdot \\gamma_F = ${kn(-input.Rk)} \\cdot ${fixed(input.gamma, 2)} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{Zug})`);
+  const force = texName(`${s.name}_z`);
+  let load = given(`${escapeHtml(s.name)}<sub>z</sub> = ${kn(input.Rk)} kN: Auflagerkraft von Lager ${escapeHtml(s.name)} (${escapeHtml(SUPPORT_NAMES[s.type] || s.type)}, x = ${fixed(s.x, 2)} m) aus der Berechnung oben – sie zeigt nach unten`);
+  load += res(Math.abs(input.gamma - 1) > 1e-9
+    ? `N_d = \\gamma_F \\cdot (-${force}) = ${fixed(input.gamma, 2)} \\cdot ${kn(-input.Rk)} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{Zug})`
+    : `N_d = -${force} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{Zug})`);
   load += note('Das Lager zieht den Träger nach unten: Der Stab darunter hält ihn fest (Zuganker) und ist auf Zug beansprucht. Ein gezogener Stab knickt nicht – darum gibt es keine Knicklänge, sondern den Zugnachweis. Das Eigengewicht des Stabs ist nicht eingerechnet.');
   let html = step(1, title, 'aus dem System oben', load);
   let n = 2;
@@ -1038,7 +1058,7 @@ function tensionResult(c, input) {
 // Lösungswegs). tables: { library } wie nach dem Nachladen; model: das System (Lastfaktor, Eigengewicht).
 // Der Zustand der Karte bleibt unverändert.
 export function renderDesignHtml(design, last, { tables, decimals = 2, explain = false, model = null } = {}) {
-  const saved = { ctx, data, explainOn, exp, termsSeen, applyTarget };
+  const saved = { ctx, data, explainOn, exp, termsSeen, applyTarget, designLine };
   ctx = { getDesign: () => design, getLast: () => last, getDecimals: () => decimals, getModel: () => model };
   data = tables;
   explainOn = explain;
@@ -1047,7 +1067,7 @@ export function renderDesignHtml(design, last, { tables, decimals = 2, explain =
   try {
     return designOutput(design, last);
   } finally {
-    ({ ctx, data, explainOn, exp, termsSeen, applyTarget } = saved);
+    ({ ctx, data, explainOn, exp, termsSeen, applyTarget, designLine } = saved);
   }
 }
 
@@ -1061,6 +1081,14 @@ function designOutput(d, last) {
 
 export function updateDesign() {
   if (!ctx) return;
+  const before = designLine;
+  designLine = null;
+  updateDesignCard();
+  // Biegelinie unter der M-Fläche nachführen (gewähltes Profil mit Grenzwert, sonst E und I der Karte „Träger“)
+  if ((before || designLine) && ctx.redrawDeflection) ctx.redrawDeflection();
+}
+
+function updateDesignCard() {
   const d = ctx.getDesign();
   const last = ctx.getLast();
   // Standardmässig aus: nur die Kopfzeile mit dem Haken, kein Rechenweg
