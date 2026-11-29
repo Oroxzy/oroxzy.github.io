@@ -29,6 +29,7 @@ import { termsBox } from '../shared/design-terms.js';
 // Erklärmodus: „Warum?“-Boxen gemeinsam mit BeamSmith Web
 import { beamWhy, columnWhy } from '../shared/explain.js';
 import { enhanceSteps } from '../shared/step-list.js';
+import { flash } from '../shared/flash.js';
 import { fixed, escapeHtml, parseNumber, plain } from '../shared/format.js';
 import { timberCharacteristic, GAMMA_M_TIMBER } from '../shared/timber-values.js';
 
@@ -1465,6 +1466,8 @@ export function initDesign(context) {
     if (takeButton) {
       setPath('column.N', Math.round(Number(takeButton.dataset.take) * 1000) / 1000);
       renderDesignForm();
+      // zeigen, wohin übernommen wurde (shared/flash.js, wie „Profil übernehmen“ in BeamSmith Web)
+      flash($('designForm').querySelector('input[data-d="column.N"]'), { scroll: true });
       updateDesign();
       ctx.onChange();
       return;

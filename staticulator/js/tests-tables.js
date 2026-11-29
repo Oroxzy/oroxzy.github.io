@@ -8,6 +8,7 @@ import * as sources from '../shared/sources.js';
 import { spanChecks } from '../shared/tests-span.js';
 import { steelSectionChecks, steelBucklingChecks } from '../shared/tests-steel.js';
 import { timberValueChecks } from '../shared/tests-timber.js';
+import { flashChecks } from '../shared/tests-flash.js';
 
 export function tableGroups() {
   const profiles = PROFILES.map((p) => ({
@@ -30,5 +31,6 @@ export function tableGroups() {
     { title: 'Eigene Rechnung: Querschnittswerte aus der Geometrie', source: 'shared/steel-sections.js – geschlossene Formeln, EN 10219-2 Anhang B, Profiltabelle der App = eigene Rechnung', checks: steelSectionChecks(profiles) },
     { title: 'Eigene Rechnung: Knickwiderstand Stahl', source: 'shared/steel-buckling.js – SIA 263 Figur 7, EN 1993-1-1 6.3.1, EN 1993-1-5 4.4', checks: steelBucklingChecks() },
     { title: 'Eigene Rechnung: Holz', source: 'shared/timber-values.js – EN 338:2016, EN 14080:2013, SIA 265 (γ_M, Festwerte f_v,d und f_c,90,d, k_c)', checks: timberValueChecks(TIMBER) },
+    { title: 'Aufleuchten: was hat sich geändert', source: 'shared/flash.js (gleich in beiden Apps)', checks: flashChecks() },
   ];
 }
