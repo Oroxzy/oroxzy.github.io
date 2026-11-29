@@ -73,6 +73,21 @@ function trackTopbarHeight() {
   set();
 }
 
+// Handy und Tablet: Sprungleiste zu den Abschnitten (nav.jump-bar, nur unter 980 px sichtbar). Scrollen ohne
+// #-Eintrag in Adresse und Verlauf (die Adresse trägt geteilte Links); ausgeblendete Karten werden übersprungen.
+export function initJumpBar() {
+  const bar = document.querySelector('.jump-bar');
+  if (!bar || bar.jumpReady) return;
+  bar.jumpReady = true;
+  bar.addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-jump]');
+    const target = button && document.querySelector(button.dataset.jump);
+    if (!target || target.hidden || !target.offsetParent) return;
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    target.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto', block: 'start' });
+  });
+}
+
 export function initZoom(container, onChange) {
   if (onChange) zoomListeners.push(onChange);
   trackTopbarHeight();

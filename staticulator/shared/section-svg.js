@@ -82,8 +82,8 @@ export function steelSectionSvg(p, options = {}) {
       highlight = `<rect class="sec-hl" x="${r1(CX - tw - r * 0.6)}" y="${r1(top + tf * 0.5)}" width="${r1(2 * tw + r * 1.2)}" height="${r1(bottom - top - tf)}"/>`
         + `<text class="sec-hl-text" x="${r1(CX + tw + 6)}" y="${r1(CY + 4)}">A<tspan dy="3" font-size="9">v</tspan></text>`;
     }
-    extra = `<text class="sec-text sec-small" x="${r1(right + 4)}" y="${r1(top + tf / 2 + 4)}">t<tspan dy="3" font-size="8">f</tspan><tspan dy="-3"> = ${mmText(p.tf)}</tspan></text>`
-      + (options.highlight === 'shear' ? '' : `<text class="sec-text sec-small" x="${r1(CX + tw + 5)}" y="${r1(CY + 16)}">t<tspan dy="3" font-size="8">w</tspan><tspan dy="-3"> = ${mmText(p.tw)}</tspan></text>`);
+    extra = `<text class="sec-text sec-small" x="${r1(right + 4)}" y="${r1(top + tf / 2 + 4)}">t<tspan dy="3" font-size="9">f</tspan><tspan dy="-3"> = ${mmText(p.tf)}</tspan></text>`
+      + (options.highlight === 'shear' ? '' : `<text class="sec-text sec-small" x="${r1(CX + tw + 5)}" y="${r1(CY + 16)}">t<tspan dy="3" font-size="9">w</tspan><tspan dy="-3"> = ${mmText(p.tw)}</tspan></text>`);
   } else if (p.f === 'UPE' || p.f === 'UPN') {
     const tw = Math.max(1.2, p.tw * s);
     const tf = Math.max(1.2, p.tf * s);

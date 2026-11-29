@@ -136,8 +136,8 @@ export function stepTexts(html) {
 
 // Sollwerte des Fingerabdrucks je Fall (Rechnung mit column-check.js, Lösungsweg mit column-steps.js); null = nicht prüfen
 export const COLUMN_TEXT_HASH = {
-  heb200: '237c071c', hea260: 'ea264572', ipe600: 'b0a5c7b1', rrk200: 'f9c244c4', c24: '08978818', 'gl24h-wet': '2e59e11d',
-  'heb200-z': '6e368779', 'c24-z': 'dad38505',
+  heb200: '405ae764', hea260: '4af67b3e', ipe600: '11b7fa67', rrk200: 'e3155a2a', c24: '52699a74', 'gl24h-wet': '813befc9',
+  'heb200-z': '4ff1a30f', 'c24-z': 'ce553fcb',
 };
 
 // Sollwerte des Fingerabdrucks im Erklärmodus („Warum?“-Boxen ohne die Absätze nur einer App, Begriffe); null = nicht prüfen
@@ -209,7 +209,7 @@ export const TENSION_CASES = [
 ];
 
 // Sollwerte der Fingerabdrücke (Text ab Schritt 2, Erklärungen ab Schritt 2); null = nicht prüfen
-export const TENSION_TEXT_HASH = { steel: '63d7d8c9', timber: '1f813abf' };
+export const TENSION_TEXT_HASH = { steel: 'eb430fa5', timber: '6edd9609' };
 export const TENSION_EXPLAIN_HASH = { steel: '9c4919c8', timber: '1e023eab' };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App

@@ -17,11 +17,11 @@ import { c4Page, c5Page, hbtPage } from '../shared/sources.js';
 // Trägernachweis (Rechnung und Lösungsweg) gemeinsam mit BeamSmith Web
 import { DEFLECTION_LIMITS, serviceabilityChecks, governingDeflection, timberHeights, timberBearings } from '../shared/beam-check.js';
 import {
-  hbtStrength, withSketch, failText, governingText as governing, deflectionText, deflectionCell,
+  hbtStrength, withSketch, failText, deflectionOnlyText, deflectionChoice, governingText as governing, deflectionText, deflectionCell,
   actionsStep as sharedActionsStep, steelBeamSteps, timberBeamSteps,
 } from '../shared/beam-steps.js';
 // Stützennachweis (Rechnung und Lösungsweg) gemeinsam mit BeamSmith Web
-import { columnLengths as sharedLengths } from '../shared/column-check.js';
+import { columnLengths as sharedLengths, tooSlender, slenderLast } from '../shared/column-check.js';
 import {
   manualLoadStep, lengthStep, steelColumnSteps, timberColumnSteps, axialProofItems, steelTensionSteps, timberTensionSteps,
 } from '../shared/column-steps.js';
@@ -503,15 +503,18 @@ function steelBeamResult(d, last, decimals) {
   if (chosen.etaM > 1 + 1e-9) fails.push('Biegung');
   if (chosen.etaV > 1 + 1e-9) fails.push('Querkraft');
   if (chosen.class4) fails.push('Querschnittsklasse 4 (W<sub>eff</sub> nötig, hier nicht nachgewiesen)');
-  if (chosen.sls && !chosen.sls.good) {
-    const better = results.slice(results.indexOf(chosen) + 1).find((x) => x.all);
-    fails.push(`Durchbiegung${better ? ` – mit Durchbiegung reicht ${escapeHtml(better.profile.n)}` : ''}`);
-  }
+  const better = chosen.sls && !chosen.sls.good ? results.slice(results.indexOf(chosen) + 1).find((x) => x.all) : null;
+  if (chosen.sls && !chosen.sls.good) fails.push(`Durchbiegung${better ? ` – mit Durchbiegung reicht ${escapeHtml(better.profile.n)}` : ''}`);
   const wGov = governingDeflection(chosen.sls);
   exp.deflection = wGov;
-  const top = head(`${escapeHtml(p.n)} · ${b.grade}${auto ? ' <span class="d-auto">automatisch gewählt</span>' : ''}`, eta, chosen.all,
-    `M<sub>Rd</sub> = ${f(chosen.mRd, 1)} kNm · V<sub>Rd</sub> = ${chosen.vRd ? f(chosen.vRd, 0) : '–'} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${failText(fails)}`,
-    { govern: governing([['Biegung', chosen.etaM], ['Querkraft', chosen.etaV], ['Durchbiegung', chosen.sls ? chosen.sls.eta : null], ['Querschnittsklasse', chosen.classEta]]) });
+  // Nur die Durchbiegung fehlt: Tragsicherheit erfüllt – orange statt rot, mit Knopf „mit Durchbiegung wählen“
+  // (gleich wie BeamSmith Web, shared/beam-steps.js)
+  const slsOnly = !chosen.all && fails.length === 1 && !!chosen.sls && !chosen.sls.good;
+  const strength = [['Biegung', chosen.etaM], ['Querkraft', chosen.etaV], ['Querschnittsklasse', chosen.classEta]];
+  const top = head(`${escapeHtml(p.n)} · ${b.grade}${auto ? ' <span class="d-auto">automatisch gewählt</span>' : ''}`,
+    slsOnly ? Math.max(chosen.etaM, chosen.etaV || 0, chosen.classEta || 0) : eta, chosen.all || slsOnly,
+    `M<sub>Rd</sub> = ${f(chosen.mRd, 1)} kNm · V<sub>Rd</sub> = ${chosen.vRd ? f(chosen.vRd, 0) : '–'} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${slsOnly ? deflectionChoice(better ? better.profile.n : '') : failText(fails)}`,
+    { warn: slsOnly ? deflectionOnlyText(chosen.sls) : '', govern: governing(slsOnly ? strength : [...strength.slice(0, 2), ['Durchbiegung', chosen.sls ? chosen.sls.eta : null], strength[2]]) });
   html += steelBeamSteps({
     actions, decimals, profile: p, chosen, grade: b.grade, fy, plastic: b.plastic, limit: b.limit, qSpan: b.qSpan,
     hint: auto ? (b.sls ? 'leichtestes Profil, das auch die Durchbiegung einhält' : 'leichtestes Profil, das reicht') : 'von Hand gewählt',
@@ -681,9 +684,13 @@ function timberBeamResult(d, last, decimals) {
   if (slender > 6) cautions.push(`sehr schlank (h/b = ${f(slender, 1)}): Breite erhöhen – Kippen ist hier nicht untersucht`);
   const wGov = governingDeflection(r.sls);
   exp.deflection = wGov;
-  const top = head(`${material.text.split(' ')[0]} · b/h = ${f(b.b, 0)}/${f(h, 0)} mm${auto ? ' <span class="d-auto">Höhe automatisch</span>' : ''}`, eta, good,
-    `M<sub>Rd</sub> = ${f(r.mRd, 1)} kNm · V<sub>Rd</sub> = ${f(r.vRd, 1)} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${cautions.length ? `<br><span class="d-caution">${cautions.join(' · ')}</span>` : ''}${failText(fails)}`,
-    { govern: governing([['Biegung', r.etaM], ['Schub', r.etaV], ['Durchbiegung', r.sls ? r.sls.eta : null], ['Querdruck', bearingEta]]) });
+  // Nur die Durchbiegung fehlt: orange, bei automatischer Höhe mit Knopf „mit Durchbiegung wählen“ (wie beim Stahl)
+  const slsOnly = !good && fails.length === 1 && !!r.sls && !r.sls.good;
+  const strength = [['Biegung', r.etaM], ['Schub', r.etaV], ['Querdruck', bearingEta]];
+  const top = head(`${material.text.split(' ')[0]} · b/h = ${f(b.b, 0)}/${f(h, 0)} mm${auto ? ' <span class="d-auto">Höhe automatisch</span>' : ''}`,
+    slsOnly ? Math.max(r.etaM, r.etaV, bearingEta || 0) : eta, good || slsOnly,
+    `M<sub>Rd</sub> = ${f(r.mRd, 1)} kNm · V<sub>Rd</sub> = ${f(r.vRd, 1)} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${cautions.length ? `<br><span class="d-caution">${cautions.join(' · ')}</span>` : ''}${slsOnly && auto ? deflectionChoice() : failText(fails)}`,
+    { warn: slsOnly ? deflectionOnlyText(r.sls) : '', govern: governing(slsOnly ? strength : [...strength.slice(0, 2), ['Durchbiegung', r.sls ? r.sls.eta : null], strength[2]]) });
   const heightNote = auto
     ? `Aufgerundet auf ${stepMm} mm${material.glulam ? ' (Brettschichtholz: Lamellen zu 40 mm)' : ''}${bySls ? '; wegen der Durchbiegung erhöht' : ''}. ${Math.max(hM, hV) < 1e-9 ? '' : hV > hM ? 'Die Höhe bestimmt hier der Schub (h<sub>V</sub> &gt; h<sub>M</sub>).' : 'Die Höhe bestimmt hier die Biegung (h<sub>M</sub> &gt; h<sub>V</sub>).'}${Math.max(hM, hV) < 1e-9 ? '' : ' Nach dem Aufrunden kann ein anderer Nachweis knapper sein – massgebend ist, was oben im Ergebnis steht.'}`
     : `Die Höhe h = ${f(h, 0)} mm ist von Hand eingegeben.`;
@@ -844,7 +851,7 @@ function steelBendingOf(input, grade) {
     const W = r.plastic ? 'W_{pl,y}' : r.wBar ? '\\bar{W}_y' : 'W_{el,y}';
     const wText = r.plastic ? 'W<sub>pl,y</sub>' : r.wBar ? 'W̄<sub>y</sub>' : 'W<sub>el,y</sub>';
     const bending = columnBending(input, r.mRd, `${escapeHtml(profile.n)}, ${wText} · f<sub>y</sub> / γ<sub>M1</sub>${r.cls ? `, Querschnittsklasse ${r.cls}` : ''}`,
-      `\\frac{${W} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(r.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f(r.mRd * 100, 0)}\\,\\text{kNcm}`);
+      `\\dfrac{${W} \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${f(r.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f(r.mRd * 100, 0)}\\,\\text{kNcm}`);
     if (bending && r.class4) {
       bending.enough = false;
       bending.text += ' Querschnittsklasse 4 bei Biegung: W<sub>eff</sub> rechnet die App nicht.';
@@ -955,8 +962,9 @@ function steelColumnResult(d, last, decimals) {
   const bendingOf = steelBendingOf(input, c.grade);
   let chosen = c.profile ? results.find((r) => r.profile.n === c.profile) : null;
   const auto = !chosen;
-  // automatisch: leichtestes Profil, das knickt sicher hält und auch die Biegung allein aufnimmt
-  if (!chosen) chosen = results.find((r) => r.ok && (!bendingOf(r.profile) || bendingOf(r.profile).enough)) || null;
+  // automatisch: leichtestes Profil, das knickt sicher hält und auch die Biegung allein aufnimmt; zu schlanke
+  // (λ_K > 200) erst danach (gleich wie BeamSmith Web, shared/column-check.js)
+  if (!chosen) chosen = slenderLast(results.filter((r) => r.ok && (!bendingOf(r.profile) || bendingOf(r.profile).enough)), (r) => r)[0] || null;
   if (!chosen) {
     return { top: head(`Kein ${escapeHtml(c.family)} reicht`, 2, false, `N<sub>d</sub> = ${kn(Nd)} kN – andere Profilreihe, höhere Stahlsorte oder kürzere Knicklänge wählen.`), steps: intro.html };
   }
@@ -991,7 +999,7 @@ function timberBendingAt(input, material, etaW, round) {
   return (bb, hh, dd) => {
     const wBend = round ? (Math.PI * dd ** 3) / 32 : (Math.min(bb, hh) * Math.max(bb, hh) ** 2) / 6;
     const fmd = material.fmd * etaW;
-    const wTex = round ? `\\frac{\\pi \\cdot ${f(dd, 0)}^3}{32}` : `\\frac{${f(Math.min(bb, hh), 0)} \\cdot ${f(Math.max(bb, hh), 0)}^2}{6}`;
+    const wTex = round ? `\\dfrac{\\pi \\cdot ${f(dd, 0)}^3}{32}` : `\\dfrac{${f(Math.min(bb, hh), 0)} \\cdot ${f(Math.max(bb, hh), 0)}^2}{6}`;
     return columnBending(input, (wBend * fmd) / 1e6, `W · f<sub>m,d</sub>${etaW < 1 ? ' · η<sub>w</sub>' : ''}`,
       `W \\cdot f_{m,d}${etaW < 1 ? ' \\cdot \\eta_w' : ''} = ${wTex} \\cdot ${f(fmd, 2)}\\,\\text{Nmm}`);
   };
@@ -1073,7 +1081,8 @@ function timberColumnResult(d, last, decimals) {
     return calc(bb, hh, dd).ok && (!bend || bend.enough);
   };
   const stepMm = timberStep(c.step, material, false);
-  const { bw, hw, dw, auto } = searchTimberSection(c, stepMm, fits);
+  // automatisch: kleinster Querschnitt, der hält und die Schlankheitsgrenze λ ≤ 150 einhält (wie BeamSmith Web)
+  const { bw, hw, dw, auto } = searchTimberSection(c, stepMm, (bb, hh, dd) => fits(bb, hh, dd) && !tooSlender(calc(bb, hh, dd)));
   const r = calc(bw, hw, dw);
   exp.r = r;
   const name = round ? `Ø ${f(dw, 0)} mm` : `b/h = ${f(bw, 0)}/${f(hw, 0)} mm`;
@@ -1246,6 +1255,9 @@ function renderBeamLine(d, last) {
   const html = ok ? renderDeflection(beamLine, layout, last.result.reactions.map((s) => [s.x, s.name]), events, ctx.getDecimals ? ctx.getDecimals() : 1) : '';
   if (box.__html !== html) { box.__html = html; box.innerHTML = html; }
   box.hidden = !html;
+  // Kartentitel mit der Biegelinie wie in BeamSmith Web („Querkraft, Moment und Biegelinie“)
+  const title = $('diagramTitle');
+  if (title) title.textContent = html ? 'Querkraft, Moment und Biegelinie' : 'Querkraft- und Momentenfläche';
 }
 
 function setSteps(html) {
@@ -1356,6 +1368,16 @@ export function initDesign(context) {
     if (set) {
       const raw = set.dataset.value;
       setPath(set.dataset.set, /^\d+$/.test(raw) ? Number(raw) : raw);
+      renderDesignForm();
+      updateDesign();
+      ctx.onChange();
+      return;
+    }
+    // „mit Durchbiegung wählen“: auch nach Durchbiegung wählen, das Profil wieder automatisch (wie BeamSmith Web)
+    if (event.target.closest('[data-sls-choose]')) {
+      const d = ctx.getDesign();
+      d.beam.sls = true;
+      d.beam.profile = '';
       renderDesignForm();
       updateDesign();
       ctx.onChange();

@@ -2,7 +2,7 @@
 // brechen nur zwischen den Werten um, die Nachweiszeile hält „0.50 < 1.0 ✓“ zusammen.
 import { texParts, proofTex, ratioText, step, relation, given } from './steps.js';
 import { termsBox } from './design-terms.js';
-import { steelColumn, timberColumn, timberTension, TIMBER_COLUMN } from './column-check.js';
+import { steelColumn, timberColumn, timberTension, TIMBER_COLUMN, tooSlender, slenderLast } from './column-check.js';
 import { steelColumnSteps, timberColumnSteps, timberTensionSteps, bucklingCaption } from './column-steps.js';
 import { profileRecord } from './steel-sections.js';
 import { proofItem, DEFLECTION_MISSING } from './beam-steps.js';
@@ -62,6 +62,13 @@ export function stepsChecks() {
 
   // Stütze: λ̄_K ≤ 0.2 →„λ̄_K = … ≤ 0.2 ⇒ χ_K = 1.000“ statt Φ und Bruch (der Bruch ergäbe mehr als 1)
   const heb300 = cmProfile('HEB 300', 'HEB');
+  // Schlankheitsgrenze bei der automatischen Wahl (Prüfrunde S6: N_d = 81 kN, L_K = 6.40 m, HEA S355): HEA 120 hält,
+  // ist mit λ_K = 212 aber zu schlank; gewählt wird HEA 140 (λ_K = 182)
+  const hea120 = steelColumn({ profile: cmProfile('HEA 120', 'HEA'), fy: 355, grade: 'S355', LkY: 6.4, LkZ: 6.4, Nd: 81 });
+  const hea140 = steelColumn({ profile: cmProfile('HEA 140', 'HEA'), fy: 355, grade: 'S355', LkY: 6.4, LkZ: 6.4, Nd: 81 });
+  const order = slenderLast([{ name: '120', shared: hea120 }, { name: '140', shared: hea140 }]).map((x) => x.name).join(' ');
+  checks.push({ ok: hea120.ok && tooSlender(hea120) && !tooSlender(hea140) && order === '140 120', text: `Schlankheit: HEA 120 λ_K = ${Math.max(hea120.y.lambdaK, hea120.z.lambdaK).toFixed(0)} > 200 kommt hinter HEA 140 (λ_K = ${Math.max(hea140.y.lambdaK, hea140.z.lambdaK).toFixed(0)}): ${order}` });
+
   const shortCol = steelColumn({ profile: heb300, fy: 235, grade: 'S235', LkY: 1.15, LkZ: 1.15, Nd: 2000 });
   const shortTex = texOf(steelColumnSteps({ start: 3, chosen: shortCol, profile: heb300, grade: 'S235' }, step).html);
   checks.push({ ok: shortTex.includes('\\le 0.2 \\;\\Rightarrow\\; \\chi_{K,y} = \\underline{\\underline{1.000}}') && shortTex.includes('\\chi_{K,z} = \\underline{\\underline{1.000}}') && !shortTex.includes('\\Phi_{K,y}'), text: 'HEB 300 S235, L_K = 1.15 m (λ̄_K 0.094 / 0.162): χ_K = 1.000 ohne Φ-Formel' });

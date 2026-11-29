@@ -28,6 +28,21 @@ export const EULER_TEXT = {
 };
 export const EULER_BETA = { 1: 2, 2: 1, 3: 0.7, 4: 0.5 };
 
+// Schlankheitsgrenze für Haupttragelemente: Stahl λ_K ≤ 200, Holz λ ≤ 150 (wie die Angabe im Schritt „Schlankheit“).
+// result: steelColumn bzw. timberColumn (mit y und z). Die automatische Wahl stellt zu schlanke Profile hinten an.
+export function tooSlender(result) {
+  if (!result || !result.y || !result.z) return false;
+  const steel = Number.isFinite(result.y.lambdaK);
+  const value = (a) => (steel ? a.lambdaK : a.lambda);
+  return Math.max(value(result.y), value(result.z)) > (steel ? 200 : 150) + 1e-9;
+}
+
+// Passende Profile: die nicht zu schlanken zuerst (jede Gruppe in ihrer Reihenfolge, das leichteste oben)
+export function slenderLast(list, sharedOf = (x) => x.shared) {
+  const ok = list.filter((x) => !tooSlender(sharedOf(x)));
+  return ok.length === list.length ? list : [...ok, ...list.filter((x) => tooSlender(sharedOf(x)))];
+}
+
 // Knicklängen um y und z. euler/beta: Eulerfall bzw. eigenes β (ersetzt den Fall); zOwn: um z anders gehalten
 // (eigene Länge Lz und eigener Fall/β). Liefert { L, beta, betaZ, Lz, LkY, LkZ, zOwn, yText, zText }.
 export function columnLengths({ L, euler = 2, beta = null, zOwn = false, Lz = null, eulerZ = 2, betaZ = null }) {

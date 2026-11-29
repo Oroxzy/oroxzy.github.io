@@ -101,7 +101,7 @@ export function classLines(r) {
   const reduced = eff.parts.filter((x) => x.rho < 1 - 1e-12);
   for (const x of reduced) {
     const internal = x.type === 'internal';
-    html += eq(`\\bar{\\lambda}_{p} = \\frac{c/t}{28.4\\,\\varepsilon \\sqrt{k_\\sigma}} = \\frac{${f(x.c / x.t, 2)}}{28.4 \\cdot ${f(eff.eps, 3)} \\cdot \\sqrt{${f(x.ksigma, 2)}}} = ${f(x.lambdaP, 3)},\\qquad \\rho = \\frac{\\bar{\\lambda}_p - ${internal ? '0.22' : '0.188'}}{\\bar{\\lambda}_p^2} = ${f(x.rho, 3)}\\quad (\\text{${x.name}${x.count > 1 ? `, ${x.count} ×` : ''}})`);
+    html += eq(`\\bar{\\lambda}_{p} = \\dfrac{c/t}{28.4\\,\\varepsilon \\sqrt{k_\\sigma}} = \\dfrac{${f(x.c / x.t, 2)}}{28.4 \\cdot ${f(eff.eps, 3)} \\cdot \\sqrt{${f(x.ksigma, 2)}}} = ${f(x.lambdaP, 3)},\\qquad \\rho = \\dfrac{\\bar{\\lambda}_p - ${internal ? '0.22' : '0.188'}}{\\bar{\\lambda}_p^2} = ${f(x.rho, 3)}\\quad (\\text{${x.name}${x.count > 1 ? `, ${x.count} ×` : ''}})`);
   }
   const terms = reduced.map((x) => `${x.count > 1 ? `${x.count} \\cdot ` : ''}(1 - ${f(x.rho, 3)}) \\cdot ${mm(x.c)} \\cdot ${mm(x.t)}`).join(' - ');
   html += res(`A_{eff} = A - \\sum (1 - \\rho)\\, c\\, t = ${f(eff.A, 0)} - ${terms} = ${f(eff.Aeff, 0)}${unit('mm^2')} = ${uu(f(eff.Aeff / 100, 2), 'cm^2')}`);
@@ -133,11 +133,11 @@ export function steelColumnSteps(input, step) {
   const ax = [chosen.y, chosen.z];
   const slender = ax.filter((a) => a.lambdaK > 200).sort((a, b) => b.lambdaK - a.lambdaK); // grösste zuerst
   html += step(n++, 'Schlankheit', '',
-    ax.map((a) => eq(`\\lambda_{K,${a.axis}} = \\frac{L_{K${zOwn ? `,${a.axis}` : ''}}}{i_${a.axis}} = \\frac{${f(a.Lk * 100, 0)}}{${f(a.i, 2)}} = ${f(a.lambdaK, 1)}`)).join('')
-    + eq(`\\lambda_E = \\pi \\sqrt{\\frac{E}{f_y}} = \\pi \\sqrt{\\frac{${E_STEEL}}{${fy}}} = ${f(chosen.y.lambdaE, 1)}`)
+    ax.map((a) => eq(`\\lambda_{K,${a.axis}} = \\dfrac{L_{K${zOwn ? `,${a.axis}` : ''}}}{i_${a.axis}} = \\dfrac{${f(a.Lk * 100, 0)}}{${f(a.i, 2)}} = ${f(a.lambdaK, 1)}`)).join('')
+    + eq(`\\lambda_E = \\pi \\sqrt{\\dfrac{E}{f_y}} = \\pi \\sqrt{\\dfrac{${E_STEEL}}{${fy}}} = ${f(chosen.y.lambdaE, 1)}`)
     + ax.map((a) => res(a.cls === 4
-      ? `\\bar{\\lambda}_{K,${a.axis}} = \\frac{\\lambda_{K,${a.axis}}}{\\lambda_E} \\sqrt{\\frac{A_{eff}}{A}} = \\frac{${f(a.lambdaK, 1)}}{${f(a.lambdaE, 1)}} \\sqrt{\\frac{${f(a.Aeff, 2)}}{${f(a.A, 2)}}} = ${underlined(f(a.lambdaBar, 3))}`
-      : `\\bar{\\lambda}_{K,${a.axis}} = \\frac{\\lambda_{K,${a.axis}}}{\\lambda_E} = \\frac{${f(a.lambdaK, 1)}}{${f(a.lambdaE, 1)}} = ${underlined(f(a.lambdaBar, 3))}`)).join('')
+      ? `\\bar{\\lambda}_{K,${a.axis}} = \\dfrac{\\lambda_{K,${a.axis}}}{\\lambda_E} \\sqrt{\\dfrac{A_{eff}}{A}} = \\dfrac{${f(a.lambdaK, 1)}}{${f(a.lambdaE, 1)}} \\sqrt{\\dfrac{${f(a.Aeff, 2)}}{${f(a.A, 2)}}} = ${underlined(f(a.lambdaBar, 3))}`
+      : `\\bar{\\lambda}_{K,${a.axis}} = \\dfrac{\\lambda_{K,${a.axis}}}{\\lambda_E} = \\dfrac{${f(a.lambdaK, 1)}}{${f(a.lambdaE, 1)}} = ${underlined(f(a.lambdaBar, 3))}`)).join('')
     + (chosen.cls === 4 ? note('Querschnittsklasse 4: Die bezogene Schlankheit gilt für die wirksame Fläche (EN 1993-1-1, 6.3.1.2: λ̄<sub>K</sub> = √(A<sub>eff</sub> · f<sub>y</sub> / N<sub>cr</sub>)).') : '')
     + (slender.length ? given(`<b class="d-warn">λ<sub>K</sub> = ${f(slender[0].lambdaK, 0)} &gt; 200:</b> zu schlank für ein Haupttragelement (Grenzen: 200 Haupttragelemente, 250 Verbände).`) : ''));
   html += step(n++, 'Knickspannungskurve und Abminderung', 'SIA 263',
@@ -147,13 +147,13 @@ export function steelColumnSteps(input, step) {
       + (a.lambdaBar <= 0.2 + 1e-12
         ? res(`\\bar{\\lambda}_{K,${a.axis}} = ${f(a.lambdaBar, 3)} \\le 0.2 \\;\\Rightarrow\\; \\chi_{K,${a.axis}} = ${underlined(f(1, 3))}`)
         : eq(`\\Phi_{K,${a.axis}} = 0.5 \\left[1 + \\alpha_K (\\bar{\\lambda}_K - 0.2) + \\bar{\\lambda}_K^2\\right] = 0.5 \\cdot [1 + ${a.alpha} \\cdot (${f(a.lambdaBar, 3)} - 0.2) + ${f(a.lambdaBar, 3)}^2] = ${f(a.phi, 3)}`)
-      + res(`\\chi_{K,${a.axis}} = \\frac{1}{\\Phi_K + \\sqrt{\\Phi_K^2 - \\bar{\\lambda}_K^2}} = \\frac{1}{${f(a.phi, 3)} + \\sqrt{${f(a.phi, 3)}^2 - ${f(a.lambdaBar, 3)}^2}} = ${underlined(f(a.chi, a.chiDigits || 3))}`))).join('')
+      + res(`\\chi_{K,${a.axis}} = \\dfrac{1}{\\Phi_K + \\sqrt{\\Phi_K^2 - \\bar{\\lambda}_K^2}} = \\dfrac{1}{${f(a.phi, 3)} + \\sqrt{${f(a.phi, 3)}^2 - ${f(a.lambdaBar, 3)}^2}} = ${underlined(f(a.chi, a.chiDigits || 3))}`))).join('')
     + (ax.some((a) => a.lambdaBar <= 0.2 + 1e-12) ? note('λ̄<sub>K</sub> ≤ 0.2: Die Stütze knickt nicht, χ<sub>K</sub> = 1.0 (die Formel ergäbe mehr als 1).') : '')
     + note(`χ<sub>K</sub> auf drei Stellen gerundet wie von Hand${ax.some((a) => a.chiDigits > 3) ? ' (unter 0.1 auf drei geltende Ziffern)' : ''}. Statt mit der Formel kann man χ<sub>K</sub> auch aus einer Tabelle der Abminderungsfaktoren über λ̄<sub>K</sub> ablesen – sie folgt derselben Formel.`));
   // Seite der SZS-C4-Tafeln nur zum Nachschlagen an der gerechneten Zeile (der Wert ist selbst gerechnet)
   const area = chosen.cls === 4 ? 'A_{eff}' : 'A';
   let body = ax.map((a) => {
-    const line = `N_{K,Rd,${a.axis}} = \\frac{\\chi_{K,${a.axis}} \\cdot ${area} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(a.chi, a.chiDigits || 3)} \\cdot ${f(a.Aeff, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${kn(a.nRd)}${unit('kN')}`;
+    const line = `N_{K,Rd,${a.axis}} = \\dfrac{\\chi_{K,${a.axis}} \\cdot ${area} \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${f(a.chi, a.chiDigits || 3)} \\cdot ${f(a.Aeff, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${kn(a.nRd)}${unit('kN')}`;
     const ref = c4Page(p.f, grade, a.axis, a.Lk, p.n);
     return ref ? eqSrc(line, lookupRef(ref)) : eq(line);
   }).join('');
@@ -204,15 +204,15 @@ export function timberColumnSteps(input, step) {
   const sub = (a) => (ax.length === 1 ? '' : `_${a.axis}`);
   const subComma = (a) => (ax.length === 1 ? '' : `,${a.axis}`);
   const section = round
-    ? res(`A = \\frac{\\pi \\cdot d^2}{4} = \\frac{\\pi \\cdot ${f(dw, 0)}^2}{4} = ${uu(f(r.section.A, 0), 'mm^2')},\\qquad i = \\frac{d}{4} = ${uu(f(r.y.i, 1), 'mm')}`)
+    ? res(`A = \\dfrac{\\pi \\cdot d^2}{4} = \\dfrac{\\pi \\cdot ${f(dw, 0)}^2}{4} = ${uu(f(r.section.A, 0), 'mm^2')},\\qquad i = \\dfrac{d}{4} = ${uu(f(r.y.i, 1), 'mm')}`)
     : res(`A = b \\cdot h = ${f(bw, 0)} \\cdot ${f(hw, 0)} = ${uu(f(r.section.A, 0), 'mm^2')}`)
-      + res(`i_y = \\frac{h}{\\sqrt{12}} = \\frac{${f(hw, 0)}}{\\sqrt{12}} = ${uu(f(r.y.i, 1), 'mm')},\\qquad i_z = \\frac{b}{\\sqrt{12}} = \\frac{${f(bw, 0)}}{\\sqrt{12}} = ${uu(f(r.z.i, 1), 'mm')}`);
+      + res(`i_y = \\dfrac{h}{\\sqrt{12}} = \\dfrac{${f(hw, 0)}}{\\sqrt{12}} = ${uu(f(r.y.i, 1), 'mm')},\\qquad i_z = \\dfrac{b}{\\sqrt{12}} = \\dfrac{${f(bw, 0)}}{\\sqrt{12}} = ${uu(f(r.z.i, 1), 'mm')}`);
   const sketch = timberSectionSvg({ shape: r.section.shape, b: bw, h: hw, d: dw }, { buckling: sameAxes ? null : r.governing.axis, title: `${grade} ${name}` });
   html += step(n++, 'Querschnittswerte', name, withSketch(sketch, sameAxes ? `${name} · ${round ? 'in jede Richtung gleich' : 'beide Achsen gleich'}.` : bucklingCaption(r.governing.axis, weakerAxis(r.y, r.z)),
     section + (round ? '' : note('i = h/√12 = 0.289 · h; für Knicken um z zählt die Breite b.'))));
   const slender = ax.filter((a) => a.lambda > 150).sort((a, b) => b.lambda - a.lambda); // grösste zuerst
   html += step(n++, 'Schlankheit', '',
-    ax.map((a) => res(`\\lambda${sub(a)} = \\frac{L_{K${zOwn ? `,${a.axis}` : ''}}}{i${sub(a)}} = \\frac{${f(a.Lk * 1000, 0)}}{${f(a.i, 1)}} = ${f(a.lambda, 1)},\\qquad \\lambda_{rel${subComma(a)}} = \\frac{\\lambda${sub(a)}}{${material.lambda0}} = ${underlined(f(a.lambdaRel, 3))}`)).join('')
+    ax.map((a) => res(`\\lambda${sub(a)} = \\dfrac{L_{K${zOwn ? `,${a.axis}` : ''}}}{i${sub(a)}} = \\dfrac{${f(a.Lk * 1000, 0)}}{${f(a.i, 1)}} = ${f(a.lambda, 1)},\\qquad \\lambda_{rel${subComma(a)}} = \\dfrac{\\lambda${sub(a)}}{${material.lambda0}} = ${underlined(f(a.lambdaRel, 3))}`)).join('')
     + (slender.length ? given(`<b class="d-warn">λ = ${f(slender[0].lambda, 0)} &gt; 150: zu schlank</b> (Grenze 150, Windverbände 200).`) : '')
     + note(`λ<sub>rel</sub> = λ / ${material.lambda0} für ${material.glulam ? 'Brettschichtholz' : 'Vollholz'} (vereinfacht, wie an der Bauschule üblich).${slender.length ? '' : ' Grenze λ ≤ 150 eingehalten.'}`));
   const betaC = material.glulam ? 0.1 : 0.2;
@@ -224,7 +224,7 @@ export function timberColumnSteps(input, step) {
     return a.k === null
       ? res(`\\lambda_{rel${subComma(a)}} = ${f(a.lambdaRel, 3)} \\le 0.3 \\;\\Rightarrow\\; k_{c${subComma(a)}} = ${underlined('1.0')}`)
       : eq(`k${sub(a)} = 0.5 \\left[1 + \\beta_c (\\lambda_{rel} - 0.3) + \\lambda_{rel}^2\\right] = 0.5 \\left[1 + ${betaC} \\cdot (${f(a.lambdaRel, 3)} - 0.3) + ${f(a.lambdaRel, 3)}^2\\right] = ${f(a.k, 3)}`)
-        + res(`k_{c${subComma(a)}} = \\frac{1}{k + \\sqrt{k^2 - \\lambda_{rel}^2}} = \\frac{1}{${f(a.k, 3)} + \\sqrt{${f(a.k, 3)}^2 - ${f(a.lambdaRel, 3)}^2}} = ${underlined(f(a.kc, 3))}`);
+        + res(`k_{c${subComma(a)}} = \\dfrac{1}{k + \\sqrt{k^2 - \\lambda_{rel}^2}} = \\dfrac{1}{${f(a.k, 3)} + \\sqrt{${f(a.k, 3)}^2 - ${f(a.lambdaRel, 3)}^2}} = ${underlined(f(a.kc, 3))}`);
   };
   html += step(n++, '<span>Knickbeiwert k<sub>c</sub></span>', table ? 'aus der Tabelle abgelesen' : `β<sub>c</sub> = ${material.glulam ? '0.1 (Brettschichtholz)' : '0.2 (Vollholz)'}`,
     (table ? '' : given(`β<sub>c</sub> = ${material.glulam ? '0.1 (Brettschichtholz)' : '0.2 (Vollholz)'}`))
@@ -261,14 +261,14 @@ export function steelTensionSteps(input, step) {
   const aErf = (Nd * GAMMA_M1) / (fy / 10);
   html += step(n++, 'Erforderliche Querschnittsfläche', 'Zug',
     given(`f<sub>y</sub> = ${fy} N/mm² = ${f(fy / 10, 1)} kN/cm², γ<sub>M1</sub> = ${GAMMA_M1} (SIA 263)`)
-    + res(`A_{erf} = \\frac{N_d \\cdot \\gamma_{M1}}{f_y} = \\frac{${kn(Nd)}\\,\\text{kN} \\cdot ${GAMMA_M1}}{${f(fy / 10, 1)}\\,\\text{kN/cm}^2} = ${uu(f(aErf, 2), 'cm^2')}`)
+    + res(`A_{erf} = \\dfrac{N_d \\cdot \\gamma_{M1}}{f_y} = \\dfrac{${kn(Nd)}\\,\\text{kN} \\cdot ${GAMMA_M1}}{${f(fy / 10, 1)}\\,\\text{kN/cm}^2} = ${uu(f(aErf, 2), 'cm^2')}`)
     + note('Aus N<sub>d</sub> ≤ N<sub>t,Rd</sub> = A · f<sub>y</sub> / γ<sub>M1</sub>.'));
   if (!r || !p) return { html, next: n };
   const enough = p.A >= aErf - 1e-9;
   html += step(n++, `Gewählt: ${escapeHtml(p.n)}`, input.hint || '', withSketch(input.sketch || steelSectionSvg(p), `${escapeHtml(p.n)} · auf Zug trägt die ganze Fläche A. Masse in mm.`,
     givenSrc(`Profilwerte ${escapeHtml(p.n)}: A = ${f(p.A, 2)} cm², ${f(p.g, 1)} kg/m`, lookupRef(c5Page(p.f, 'section', p.n, grade)))
     + eq(`A = ${f(p.A, 2)}${unit('cm^2')} ${enough ? '\\ge' : '<'} A_{erf} = ${f(aErf, 2)}${unit('cm^2')}${checkMark(enough)}`)
-    + res(`N_{t,Rd} = \\frac{A \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(p.A, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${uu(kn(r.nRd), 'kN')}`)
+    + res(`N_{t,Rd} = \\dfrac{A \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${f(p.A, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${uu(kn(r.nRd), 'kN')}`)
     + note('Bruttoquerschnitt. Hat der Anschluss Schraubenlöcher, zusätzlich den Nettoquerschnitt nachweisen: N<sub>u,Rd</sub> = 0.9 · A<sub>net</sub> · f<sub>u</sub> / γ<sub>M2</sub> mit γ<sub>M2</sub> = 1.25 (SIA 263).')));
   return { html, next: n };
 }
@@ -292,10 +292,10 @@ export function timberTensionSteps(input, step) {
       : res(`f_{t,0,d} = ${uu(f(r.ft0d, 2), 'N/mm^2')}`))
     + note(`${material.glulam ? 'Brettschichtholz, γ<sub>M</sub> = 1.5' : 'Vollholz, γ<sub>M</sub> = 1.7'}: hergeleitet wie f<sub>m,d</sub> und f<sub>c,0,d</sub> der HBT 2021 – mit der eigenen HBT-Ausgabe vergleichen.`));
   html += step(n++, 'Erforderliche Querschnittsfläche', '',
-    res(`A_{erf} = \\frac{N_d}{f_{t,0,d}} = \\frac{${kn(r.Nd)} \\cdot 10^3}{${f(r.ft0d, 2)}} = ${uu(f(r.aErf, 0), 'mm^2')}`)
+    res(`A_{erf} = \\dfrac{N_d}{f_{t,0,d}} = \\dfrac{${kn(r.Nd)} \\cdot 10^3}{${f(r.ft0d, 2)}} = ${uu(f(r.aErf, 0), 'mm^2')}`)
     + res(`\\text{gewählt${auto ? '' : ' (von Hand)'}: } ${uu(section, 'mm')}`));
   const area = round
-    ? eq(`A = \\frac{\\pi \\cdot d^2}{4} = \\frac{\\pi \\cdot ${f(r.d, 0)}^2}{4} = ${f(r.section.A, 0)}${unit('mm^2')}`)
+    ? eq(`A = \\dfrac{\\pi \\cdot d^2}{4} = \\dfrac{\\pi \\cdot ${f(r.d, 0)}^2}{4} = ${f(r.section.A, 0)}${unit('mm^2')}`)
     : eq(`A = b \\cdot h = ${f(r.b, 0)} \\cdot ${f(r.h, 0)} = ${f(r.section.A, 0)}${unit('mm^2')}`);
   html += step(n++, 'Zugwiderstand', name, withSketch(timberSectionSvg({ shape: r.section.shape, b: r.b, h: r.h, d: r.d }), `${name} · auf Zug trägt die ganze Fläche.`,
     area

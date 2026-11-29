@@ -27,6 +27,17 @@ function r(v) {
   return Math.round(v * 10) / 10;
 }
 
+// Untertitel („+ unten, − oben“): am Handy wird das Bild verkleinert, dort setzt app.css .dg-sub auf diese Grösse
+const SUB_MOBILE = 14;
+
+// Senkrechte Hilfslinie an einer Ereignisstelle; links unter dem Untertitel beginnt sie erst unter ihm
+function helpLine(x, base, subtitle) {
+  const top = base - AMPLITUDE - 14;
+  const underSub = x < 8 + labelWidth(subtitle, SUB_MOBILE) + 8;
+  const y1 = underSub ? Math.max(top, 32 + SUB_MOBILE * 0.32 + 4) : top;
+  return `<line x1="${r(x)}" y1="${r(y1)}" x2="${r(x)}" y2="${r(base + AMPLITUDE + 14)}" stroke="#e7ebf0" stroke-width="1" shape-rendering="crispEdges"/>`;
+}
+
 function text(x, y, content, options = {}) {
   const anchor = options.anchor || 'middle';
   const size = options.size || 12;
@@ -135,12 +146,10 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0) {
   const title = kind === 'V' ? 'V-Fläche (Querkraft)' : 'M-Fläche (Biegemoment)';
 
   parts.push(text(8, 16, `${title} [${unit}]`, { anchor: 'start', size: 13, weight: 700 }));
-  parts.push(text(8, 32, '+ unten, − oben', { anchor: 'start', size: 11, color: '#64748b' }));
+  parts.push(text(8, 32, '+ unten, − oben', { anchor: 'start', size: 11, color: '#64748b', cls: 'dg-sub' }));
 
-  // Hilfslinien an allen Ereignisstellen
-  for (const e of forces.events) {
-    parts.push(`<line x1="${r(X(e.x))}" y1="${r(base - AMPLITUDE - 14)}" x2="${r(X(e.x))}" y2="${r(base + AMPLITUDE + 14)}" stroke="#e7ebf0" stroke-width="1" shape-rendering="crispEdges"/>`);
-  }
+  // Hilfslinien an allen Ereignisstellen (unter dem Untertitel erst darunter, sonst streichen sie ihn durch)
+  for (const e of forces.events) parts.push(helpLine(X(e.x), base, '+ unten, − oben'));
 
   parts.push(hatchDefs(kind, base), fillPolygons(pts, X, Yv, kind));
   const linePath = pts.map(([x, v], i) => `${i ? 'L' : 'M'}${r(X(x))},${r(Yv(v))}`).join(' ');
@@ -178,7 +187,8 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0) {
     }
     return false;
   };
-  placed.push(boxOf(8, 16, `${title} [${unit}]`, 'start', 13), boxOf(8, 32, '+ unten, − oben', 'start', 11));
+  // Untertitel mit der Grösse am Handy (CSS .dg-sub: 14 px), damit dort nichts in ihn hineinläuft
+  placed.push(boxOf(8, 16, `${title} [${unit}]`, 'start', 13), boxOf(8, 32, '+ unten, − oben', 'start', SUB_MOBILE));
 
   // Lagermarken auf der Achse; der Name steht neben dem Dreieck, damit ein Sprung der
   // Linie an der Lagerstelle ihn nicht durchschneidet.
@@ -294,10 +304,8 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
   const subtitle = `+ unten, − oben · ${data.name}, E·I = ${Math.round(data.EI).toLocaleString('de-CH')} kNm²`;
   const parts = [];
   parts.push(text(8, 16, title, { anchor: 'start', size: 13, weight: 700 }));
-  parts.push(text(8, 32, subtitle, { anchor: 'start', size: 11, color: '#64748b' }));
-  for (const x of eventXs) {
-    parts.push(`<line x1="${r(X(x))}" y1="${r(base - AMPLITUDE - 14)}" x2="${r(X(x))}" y2="${r(base + AMPLITUDE + 14)}" stroke="#e7ebf0" stroke-width="1" shape-rendering="crispEdges"/>`);
-  }
+  parts.push(text(8, 32, subtitle, { anchor: 'start', size: 11, color: '#64748b', cls: 'dg-sub' }));
+  for (const x of eventXs) parts.push(helpLine(X(x), base, subtitle));
   parts.push(hatchDefs(kind, base), fillPolygons(pts, X, Yv, kind));
   const linePath = pts.map(([x, w], i) => `${i ? 'L' : 'M'}${r(X(x))},${r(Yv(w))}`).join(' ');
   parts.push(`<path d="${linePath}" fill="none" stroke="#334155" stroke-width="1.7" stroke-linejoin="round"/>`);
@@ -309,7 +317,7 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
     const left = anchor === 'end' ? x - width : anchor === 'start' ? x : x - width / 2;
     return { left, right: left + width, top: y - size * 0.86, bottom: y + size * 0.32 }; // mit Unterlängen und weissem Rand
   };
-  placed.push(boxOf(8, 16, title, 'start', 13), boxOf(8, 32, subtitle, 'start', 11));
+  placed.push(boxOf(8, 16, title, 'start', 13), boxOf(8, 32, subtitle, 'start', SUB_MOBILE));
   const free = (b) => b.top >= 1 && b.bottom <= HEIGHT - 1 && b.left >= 1 && b.right <= layout.width - 1
     && !placed.some((p) => b.left < p.right + 3 && b.right > p.left - 3 && b.top < p.bottom + 3 && b.bottom > p.top - 3);
   for (const [x, name] of supportsByX) {
@@ -334,7 +342,10 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
     const ty = w >= 0 ? y + 17 : y - 8;
     const away = w >= 0 ? 13 : -13;
     const style = { size: 12, weight: 700, color: bad ? '#dc2626' : w >= 0 ? POS_LINE : NEG_LINE, cls: bad ? 'dg-val bad' : `dg-val dg-${sign}` };
-    const candidates = [{ x, y: ty }, { x: x + 8, y: ty, anchor: 'start' }, { x: x - 8, y: ty, anchor: 'end' }, { x, y: ty + away }, { x: x + 8, y: ty + away, anchor: 'start' }, { x: x - 8, y: ty + away, anchor: 'end' }];
+    // zuletzt die andere Seite der Linie (z. B. Kragarm links oben, wo der Untertitel steht): der Wert fehlt sonst
+    const other = w >= 0 ? y - 8 : y + 17;
+    const candidates = [{ x, y: ty }, { x: x + 8, y: ty, anchor: 'start' }, { x: x - 8, y: ty, anchor: 'end' }, { x, y: ty + away }, { x: x + 8, y: ty + away, anchor: 'start' }, { x: x - 8, y: ty + away, anchor: 'end' },
+      { x: x + 8, y: other, anchor: 'start' }, { x, y: other }, { x: x - 8, y: other, anchor: 'end' }];
     for (const cand of candidates) {
       const anchor = cand.anchor || 'middle';
       const b = boxOf(cand.x, cand.y, content, anchor, 12);

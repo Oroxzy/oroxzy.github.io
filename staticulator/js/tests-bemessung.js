@@ -288,11 +288,15 @@ function solutionFormTests() {
     const out = renderDesignHtml(d, lastOf(model), { tables });
     const outline = stepOutline(out.steps);
     const state = (out.top.match(/class="d-head (good|warn|bad)"/) || [])[1];
-    const good = state ? state !== 'bad' : null;
+    // orange „⚠ Tragsicherheit erfüllt, Durchbiegung …“: nur die Durchbiegung ist nicht erfüllt (gleich wie BeamSmith Web)
+    const slsWarn = state === 'warn' && out.top.includes('⚠ Tragsicherheit erfüllt, Durchbiegung');
+    const good = state ? state === 'good' || (state === 'warn' && !slsWarn) : null;
     const errors = outlineErrors(outline, good);
     if (outline.steps.length !== count) errors.push(`${outline.steps.length} statt ${count} Schritte`);
     if (good === null) errors.push('Ergebniskopf fehlt');
-    else if (!out.top.includes(state === 'good' ? '✓ Nachweis erfüllt' : state === 'bad' ? '✕ Nachweis nicht erfüllt' : '⚠ Nur')) errors.push('Ergebniskopf ohne „✓ Nachweis erfüllt“, „✕ Nachweis nicht erfüllt“ bzw. „⚠ …“');
+    else if (!slsWarn && !out.top.includes(state === 'good' ? '✓ Nachweis erfüllt' : state === 'bad' ? '✕ Nachweis nicht erfüllt' : '⚠ Nur')) errors.push('Ergebniskopf ohne „✓ Nachweis erfüllt“, „✕ Nachweis nicht erfüllt“ bzw. „⚠ …“');
+    if (slsWarn && outline.proofs.some((p) => p.rel === '>' && !/Durchbiegung/.test(p.label))) errors.push('oranger Kopf, obwohl nicht nur die Durchbiegung fehlt');
+    if (slsWarn && !out.top.includes('data-sls-choose')) errors.push('oranger Kopf ohne Knopf „mit Durchbiegung wählen“');
     checks.push({ ok: !errors.length, text: `${title}: ${outline.steps.map((s) => `${s.number}. ${s.title}`).join(', ')} – ${outline.proofs.map((p) => `${p.label ? `${p.label} ` : ''}${p.value} ${p.rel} 1.0`).join('; ')}${errors.length ? ` (${errors.join('; ')})` : ''}` });
   }
   // Erklärmodus: dieselben Schritte, „Warum?“-Boxen dazu
