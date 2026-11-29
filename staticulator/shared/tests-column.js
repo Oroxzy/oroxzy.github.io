@@ -1,0 +1,159 @@
+// Gleicher Lösungsweg für die Stütze in StatiCulator Web und BeamSmith Web: Für dieselben Fälle (gleiche Last, gleiche
+// Länge, gleiches Profil) erwarten beide Apps dieselben Schritttitel, Bausteine, Nachweiszeilen und – über einen
+// Fingerabdruck des ganzen Texts – Zeile für Zeile dieselben Formeln, Zahlen, Einheiten, Rundungen und Sätze. Jede App
+// gibt eine Funktion mit, die einen Fall mit ihrem eigenen Formular rechnet und den Lösungsweg (HTML) liefert; die
+// Erwartung steht nur hier.
+import { stepOutline, outlineErrors } from './steps.js';
+import { stepBlocks, textHash, explainErrors } from './tests-beam.js';
+
+export { textHash };
+
+// design: N (kN, Bemessungswert von Hand), L (m), euler; Stahl: family, profile, grade; Holz: timber, b, h, exposure
+// ('dry' | 'partial' | 'wet'), table (k_c wie aus der HBT-Tabelle).
+// Von Hand: HEB 200 S235, L_K = 5 m: λ_K,z = 500 / 5.07 = 98.7, λ_E = π √(210 000 / 235) = 93.9, λ̄_K,z = 1.051, Kurve c:
+// Φ = 0.5 [1 + 0.49 · 0.851 + 1.105] = 1.261, χ = 1 / (1.261 + √(1.261² − 1.051²)) = 0.511,
+// N_K,Rd = 0.511 · 78.08 · 23.5 / 1.05 = 893 kN (die Musterlösung 2023 hat 894 kN mit ungerundetem χ).
+// C24 120/220, L_K = 2.7 m: λ_z = 2700 / 34.6 = 77.9, λ_rel = 77.9 / 57 = 1.367 → Zeile 1.38, k_c = 0.437,
+// N_K,Rd = 0.437 · 12.4 · 26 400 = 143.1 kN (Musterlösung 144 kN).
+export const COLUMN_OUTLINE_CASES = [
+  {
+    id: 'heb200', title: 'Stahl HEB 200 S235, N_d = 850 kN, L = 5 m, Fall 2 (Klasse 1)',
+    design: { material: 'steel', family: 'HEB', profile: 'HEB 200', grade: 'S235', N: 850, L: 5, euler: 2 },
+    steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte HEB 200', 'Schlankheit', 'Knickspannungskurve und Abminderung', 'Knickwiderstand', 'Nachweis'],
+    proofs: [['', '0.95']],
+    blocks: ['res', 'given res note', 'eq+src given note note note sketch', 'eq eq eq res res', 'given note eq res given note eq res note', 'eq+src eq+src res note', 'proof'],
+  },
+  {
+    id: 'hea260', title: 'Stahl HEA 260 S355, N_d = 600 kN, L = 4 m, Fall 2 (Klasse 3 unter Druck)',
+    design: { material: 'steel', family: 'HEA', profile: 'HEA 260', grade: 'S355', N: 600, L: 4, euler: 2 },
+    steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte HEA 260', 'Schlankheit', 'Knickspannungskurve und Abminderung', 'Knickwiderstand', 'Nachweis'],
+    proofs: [['', null]],
+    blocks: ['res', 'given res note', 'eq+src given note note note sketch', 'eq eq eq res res', 'given note eq res given note eq res note', 'eq+src eq+src res note', 'proof'],
+  },
+  {
+    id: 'ipe600', title: 'Stahl IPE 600 S460, N_d = 1000 kN, L = 4 m (Klasse 4, A_eff)',
+    design: { material: 'steel', family: 'IPE', profile: 'IPE 600', grade: 'S460', N: 1000, L: 4, euler: 2 },
+    steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte IPE 600', 'Schlankheit', 'Knickspannungskurve und Abminderung', 'Knickwiderstand', 'Nachweis'],
+    proofs: [['', null]],
+    blocks: ['res', 'given res note', 'eq+src given note given eq res note note sketch', 'eq eq eq res res note', 'given note eq res given note eq res note', 'eq+src eq+src res note', 'proof'],
+  },
+  {
+    id: 'rrk200', title: 'Stahl RRK 200x5 S460, N_d = 500 kN, L = 3 m, Fall 3 (Hohlprofil Klasse 4)',
+    design: { material: 'steel', family: 'RRK', profile: 'RRK 200x5', grade: 'S460', N: 500, L: 3, euler: 3 },
+    steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte RRK 200x5', 'Schlankheit', 'Knickspannungskurve und Abminderung', 'Knickwiderstand', 'Nachweis'],
+    proofs: [['', null]],
+    blocks: ['res', 'given res note', 'eq+src given note given eq eq res note note sketch', 'eq eq eq res res note', 'given note eq res given note eq res note', 'eq+src eq+src res note', 'proof'],
+  },
+  {
+    id: 'c24', title: 'Holz C24 120/220, N_d = 135 kN, L = 2.7 m, k_c aus der Tabelle (Musterlösung: 144 kN)',
+    design: { material: 'timber', timber: 'C24', b: 120, h: 220, exposure: 'dry', table: true, N: 135, L: 2.7, euler: 2 },
+    steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte', 'Schlankheit', 'Knickbeiwert kc', 'Knickwiderstand', 'Nachweis'],
+    proofs: [['', '0.94']],
+    blocks: ['res', 'given res note', 'res res note sketch', 'res res note', 'res+src res+src note', 'given+src eq eq res', 'proof'],
+  },
+  {
+    id: 'gl24h-wet', title: 'Holz GL24h 160/200 bewittert (η_w = 0.8), N_d = 100 kN, L = 3.5 m, k_c nach Formel',
+    design: { material: 'timber', timber: 'GL24h', b: 160, h: 200, exposure: 'partial', table: false, N: 100, L: 3.5, euler: 2 },
+    steps: ['Bemessungslast', 'Knicklänge', 'Querschnittswerte', 'Schlankheit', 'Knickbeiwert kc', 'Knickwiderstand', 'Nachweis'],
+    proofs: [['', null]],
+    blocks: ['res', 'given res note', 'res res note sketch', 'res res note', 'given eq res eq res note', 'given+src given eq eq eq res', 'proof'],
+  },
+];
+
+const decode = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&');
+const plain = (html) => decode(String(html).replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+// TeX einer Formelzeile: ohne KaTeX aus <code>, im Browser aus der Annotation (gleicher Quelltext)
+const texOf = (html) => {
+  const m = html.match(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/) || html.match(/<code>([\s\S]*?)<\/code>/);
+  return m ? decode(m[1]) : '';
+};
+const SECTION = /<section class="sol-step[^"]*"[^>]*>\s*<h3[^>]*>([\s\S]*?)<\/h3>([\s\S]*?)<\/section>/g;
+
+// TeX der Formel- und Ergebniszeilen je Schritt
+export function stepFormulas(html) {
+  const out = [];
+  const re = new RegExp(SECTION.source, 'g');
+  let m;
+  while ((m = re.exec(String(html)))) {
+    const lines = [];
+    const line = /<div class="sol-(?:eq|res)[^"]*">([\s\S]*?)<\/div>/g;
+    let l;
+    while ((l = line.exec(m[2]))) {
+      const tex = texOf(l[1]);
+      if (tex) lines.push(tex);
+    }
+    out.push(lines);
+  }
+  return out;
+}
+
+// Alles, was im Lösungsweg steht, als Text je Schritt: Titel und Untertitel, Formeln (TeX) mit Bezeichnung und
+// Seitenmarke, Angaben und Erklärungen, Bildunterschriften (ohne die Skizze selbst)
+export function stepTexts(html) {
+  const out = [];
+  const re = new RegExp(SECTION.source, 'g');
+  let m;
+  while ((m = re.exec(String(html)))) {
+    const lines = [plain(m[1].replace(/<span class="sol-hint">/, ' | '))];
+    const block = /<div class="sol-(?:eq|res)[^"]*">([\s\S]*?)<\/div>|<p class="sol-note[^"]*">([\s\S]*?)<\/p>|<figcaption>([\s\S]*?)<\/figcaption>/g;
+    let b;
+    while ((b = block.exec(m[2]))) {
+      if (b[1] !== undefined) {
+        const label = b[1].match(/<span class="sol-proof-label">([^<]*)<\/span>/);
+        const src = b[1].match(/<span class="sol-src"[^>]*>([^<]*)<\/span>/);
+        lines.push([label ? decode(label[1]) : '', texOf(b[1]), src ? decode(src[1]) : ''].filter(Boolean).join(' '));
+      } else lines.push(plain(b[2] !== undefined ? b[2] : b[3]));
+    }
+    out.push(lines);
+  }
+  return out;
+}
+
+// Sollwerte des Fingerabdrucks je Fall (Rechnung mit column-check.js, Lösungsweg mit column-steps.js); null = nicht prüfen
+export const COLUMN_TEXT_HASH = {
+  heb200: '9512c728', hea260: '9f569815', ipe600: '4cde3849', rrk200: '71759508', c24: 'cb07740a', 'gl24h-wet': '9d775025',
+};
+
+// Sollwerte des Fingerabdrucks im Erklärmodus („Warum?“-Boxen ohne die Absätze nur einer App, Begriffe); null = nicht prüfen
+export const COLUMN_EXPLAIN_HASH = {
+  heb200: '2ad73746', hea260: '5ddc4842', ipe600: '1e91d11d', rrk200: '525273e1', c24: 'f0e2f35d', 'gl24h-wet': 'a75cb52e',
+};
+
+// render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)
+export function columnOutlineChecks(render) {
+  const checks = [];
+  for (const c of COLUMN_OUTLINE_CASES) {
+    let html = '';
+    let explained = '';
+    try {
+      html = render(c, { explain: false });
+      explained = render(c, { explain: true });
+    } catch (error) {
+      checks.push({ ok: false, text: `${c.title}: Fehler ${error && error.message}` });
+      continue;
+    }
+    const outline = stepOutline(html);
+    const titles = outline.steps.map((s) => s.title);
+    const labels = outline.proofs.map((p) => p.label);
+    const errors = outlineErrors(outline);
+    if (titles.join(' · ') !== c.steps.join(' · ')) errors.push(`Schritte ${titles.join(' · ')} statt ${c.steps.join(' · ')}`);
+    if (labels.join(' · ') !== c.proofs.map(([label]) => label).join(' · ')) errors.push(`Nachweiszeilen ${labels.join(' · ')} statt ${c.proofs.map(([label]) => label).join(' · ')}`);
+    const blocks = stepBlocks(html);
+    if (c.blocks) blocks.forEach((kinds, i) => { if (kinds !== c.blocks[i]) errors.push(`Schritt ${i + 1}: Bausteine „${kinds}“ statt „${c.blocks[i]}“`); });
+    for (const [label, value] of c.proofs) {
+      if (value === null) continue;
+      const line = outline.proofs.find((p) => p.label === label);
+      if (!line || line.value !== value) errors.push(`${label || 'Nachweis'} ${line ? line.value : '–'} statt ${value}`);
+    }
+    const formulas = stepFormulas(html);
+    const hash = textHash(stepTexts(html));
+    const want = COLUMN_TEXT_HASH[c.id];
+    if (want && hash !== want) errors.push(`Text und Formeln anders als erwartet (Fingerabdruck ${hash} statt ${want}): ${formulas.slice(1).map((lines) => lines[lines.length - 1]).filter(Boolean).join(' | ')}`);
+    const explain = explainErrors(explained, COLUMN_EXPLAIN_HASH[c.id]);
+    errors.push(...explain.errors);
+    const result = formulas[5] && formulas[5][formulas[5].length - 1];
+    const shown = result ? `${result.replace(/\\underline\{\\underline\{([^{}]*)\}\}/, '$1').replace(/\\,\\text\{kN\}/, ' kN')}; ` : '';
+    checks.push({ ok: !errors.length, text: `${c.title}: ${titles.map((t, i) => `${i + 1}. ${t}`).join(', ')} – ${shown}${outline.proofs.map((p) => `${p.value} ${p.rel} 1.0`).join('; ')} [${hash}, Erklärt ${explain.hash}]${errors.length ? ` (${errors.join('; ')})` : ''}` });
+  }
+  return checks;
+}

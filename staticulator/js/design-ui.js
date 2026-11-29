@@ -1,26 +1,40 @@
 // Bemessungskarte: Träger (Biegung, Querkraft, Durchbiegung), Stütze (Knicken) und Hänger (Zug), in Stahl und Holz.
-// Die Profiltabellen werden erst beim ersten Gebrauch nachgeladen (data/profiles.js, data/c4.js).
+// Die Profiltabelle wird erst beim ersten Gebrauch nachgeladen (data/profiles.js, Querschnittswerte selbst gerechnet).
+// Knickwiderstände rechnet die App selbst (bemessung.js mit shared/steel-buckling.js); Seitenangaben der SZS C4/C5
+// und der HBT stehen nur zum Nachschlagen an den gerechneten Zeilen.
 // Der Lösungsweg hat dieselbe Form wie in BeamSmith Web (shared/steps.js): Schritte 1 … n, am Schluss der Schritt
 // „Nachweis“ mit  N_d / N_K,Rd = 850 / 877 = 0.97 < 1.0 ✓; Prozent und Balken nur im Ergebniskopf.
 import {
-  STEEL_GRADES, STEEL_FAMILIES, EULER_CASES, CURVE_ALPHA, GAMMA_M1, E_STEEL, TIMBER, TIMBER_EXPOSURE,
-  steelColumn, familyProfiles, curveReason, timberColumn, steelBeam, timberBeam, deflection,
+  STEEL_GRADES, STEEL_FAMILIES, EULER_CASES, GAMMA_M1, TIMBER, TIMBER_EXPOSURE,
+  steelColumn, familyProfiles, timberColumn, steelBeam, timberBeam, deflection,
   timberBearing, maxSpan, steelTension, timberTension,
 } from './bemessung.js';
 import {
   tex, step as baseStep, eq, res, note, given, eqSrc, givenSrc, resSrc, src, why, unit, underlined, checkMark,
-  proofLine, proofStep, designHead, percentText,
+  proofLine, proofStep, designHead, percentText, lookupRef,
 } from '../shared/steps.js';
 import { c4Page, c5Page, hbtPage } from '../shared/sources.js';
+// Trägernachweis (Rechnung und Lösungsweg) gemeinsam mit BeamSmith Web
+import { DEFLECTION_LIMITS, serviceabilityChecks, governingDeflection, timberHeights, timberBearings } from '../shared/beam-check.js';
+import {
+  hbtStrength, withSketch, failText, governingText as governing, deflectionText, deflectionCell,
+  actionsStep as sharedActionsStep, steelBeamSteps, timberBeamSteps,
+} from '../shared/beam-steps.js';
+// Stützennachweis (Rechnung und Lösungsweg) gemeinsam mit BeamSmith Web
+import { columnLengths as sharedLengths } from '../shared/column-check.js';
+import { manualLoadStep, lengthStep, steelColumnSteps, timberColumnSteps, axialProofItems } from '../shared/column-steps.js';
 import { renderDeflection } from '../shared/diagrams.js';
 import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
-import { termsBox } from './design-terms.js';
+import { termsBox } from '../shared/design-terms.js';
+// Erklärmodus: „Warum?“-Boxen gemeinsam mit BeamSmith Web
+import { beamWhy, columnWhy } from '../shared/explain.js';
 import { enhanceSteps } from '../shared/step-list.js';
 import { fixed, escapeHtml, parseNumber, plain } from '../shared/format.js';
+import { timberCharacteristic, GAMMA_M_TIMBER } from '../shared/timber-values.js';
 
 const $ = (id) => document.getElementById(id);
 
-let data = null; // { profiles, c4 }
+let data = null; // { profiles }
 let loading = null;
 let ctx = null; // { getDesign, getLast, getDecimals, getExplain, onChange }
 let columnSignature = ''; // welche Lager im System Stützen sind (Formular passt sich an)
@@ -30,9 +44,9 @@ let beamLine = null; // Biegelinie des gewählten Trägers für die Grafik unter
 function ensureData() {
   if (data) return true;
   if (!loading) {
-    loading = Promise.all([import('../data/profiles.js'), import('../data/c4.js')])
-      .then(([profiles, c4]) => {
-        data = { profiles: profiles.PROFILES, c4: { GRIDS: c4.GRIDS, TABLE: c4.TABLE } };
+    loading = import('../data/profiles.js')
+      .then((profiles) => {
+        data = { profiles: profiles.PROFILES };
         renderDesignForm();
         updateDesign();
       })
@@ -141,13 +155,7 @@ const kn = (value) => f(value, Math.abs(value) >= 100 ? 1 : 2);
 const pctText = percentText;
 // Ergebnis doppelt unterstrichen mit Einheit (TeX)
 const uu = (value, u) => underlined(`${value}${unit(u)}`);
-// Holzfestigkeiten aus den Holzbautabellen: f_m,d und f_v,d von Brettschichtholz mit Seite (sources.js), alles
-// andere (f_c,0,d, f_c,90,d, Vollholz) ohne belegte Seite nur „HBT“
-const HBT_PLAIN = { book: 'HBT', page: null, what: 'Bemessungswerte der Festigkeiten' };
-const hbtStrength = (grade) => hbtPage('strength', grade) || HBT_PLAIN;
-
-// Zeile des Schritts „Nachweis“ (proofTex): Werte als Text, Verhältnis exakt
-const proofItem = (label, numName, denName, num, den, eta, digits = 1) => ({ label, numName, denName, num: f(num, digits), den: f(den, digits), eta });
+// Holzfestigkeiten mit Seitenangabe (hbtStrength, HBT_PLAIN) und Nachweiszeile (proofItem): shared/beam-steps.js
 
 // ---------- Formular ----------
 
@@ -242,10 +250,7 @@ function beamForm(d) {
 }
 
 function limitSelect(b) {
-  return selectField('beam.limit', 'Durchbiegung', [
-    [400, 'w ≤ l/400 (Haupttragelemente)'], [300, 'w ≤ l/300 (Sekundärträger, Sparren)'], [500, 'w ≤ l/500 (rissgefährdete Bauteile)'],
-    [250, 'w ≤ l/250'], [200, 'w ≤ l/200'], [0, 'nicht prüfen'],
-  ], b.limit);
+  return selectField('beam.limit', 'Durchbiegung', DEFLECTION_LIMITS, b.limit);
 }
 
 function columnForm(d) {
@@ -326,11 +331,50 @@ function proof(number, items, extra = '') {
   return proofStep(number, lines, extra + (explainOn ? termsBox(lines.map(proofLine).join(''), termsSeen) : '') + explanation('Nachweis'));
 }
 
+// „Warum?“-Boxen: Träger und Stütze gemeinsam mit BeamSmith Web (shared/explain.js). Hier nur, was StatiCulator
+// anders anbietet: Stütze oder Hänger aus der Skizze, Last aus Flächenlasten, Zugstab, Profilreihe.
+function beamContext(x) {
+  const timber = x.kind === 'timberBeam';
+  return {
+    kind: x.kind,
+    actions: x.actions,
+    plastic: x.plastic,
+    wBar: x.wBar,
+    axis: 'y',
+    sls: x.sls,
+    deflection: x.deflection,
+    b: x.b,
+    pick: timber
+      ? ['Ohne eingegebene Höhe sucht die App die kleinste passende Höhe in diesen Schritten.']
+      : ['Die Tabelle „Profilreihe“ oben im Bereich Bemessung zeigt alle Profile der Reihe; ein Klick auf eine Zeile wählt ein anderes.'],
+    list: [timber
+      ? 'Die Liste „Höhen bei b = …“ oben zeigt dieselben Nachweise je Höhe; ein Klick auf eine Zeile wählt eine andere.'
+      : 'Die Profilreihe oben zeigt dieselbe Ausnutzung η je Profil; automatisch gewählt wird das leichteste, das reicht.'],
+  };
+}
+
+function columnContext(x) {
+  const timber = x.kind === 'timberColumn';
+  const r = timber ? x.r : x.chosen;
+  return {
+    timber,
+    r: r || null,
+    name: !timber && r ? r.profile.n : '',
+    family: !timber && r ? r.profile.f : '',
+    k: x.k,
+    material: timber ? TIMBER[x.c.timber] : null,
+    table: x.c.kcTable,
+    gamma: x.input.gamma,
+    list: [timber
+      ? 'Ohne eingegebene Masse sucht die App den kleinsten passenden Querschnitt (mit einer Horizontalkraft aus dem System muss auch die Biegung allein reichen); die Liste oben zeigt die Querschnitte daneben.'
+      : 'Automatisch nimmt die App das leichteste Profil der Reihe, das den Nachweis erfüllt (mit einer Horizontalkraft aus dem System muss auch die Biegung allein reichen). In der Profilreihe oben wählt ein Klick auf eine Zeile ein anderes.'],
+  };
+}
+
 function explanation(title) {
   if (!explainOn || !exp) return '';
   const t = String(title).replace(/<[^>]+>/g, '');
   const x = exp;
-  const pct = (eta) => `${pctText(eta)} %`;
   if (t.startsWith('Stütze auf Lager') && x.input && x.input.column) {
     const col = x.input.column;
     return why('Warum ist die Auflagerkraft die Normalkraft?', [
@@ -363,6 +407,7 @@ function explanation(title) {
         'Dort prüft man den Bruch: N<sub>u,Rd</sub> = 0.9 · A<sub>net</sub> · f<sub>u</sub> / γ<sub>M2</sub> mit der Zugfestigkeit f<sub>u</sub> (S235: 360 N/mm²) und γ<sub>M2</sub> = 1.25. Massgebend ist der kleinere Wert.',
       ]);
     }
+    return '';
   }
   if (x.kind === 'timberTension') {
     if (t === 'Zugfestigkeit') {
@@ -377,6 +422,7 @@ function explanation(title) {
         'Weil Holz auf Zug spröde ist, entscheidet sich ein hölzerner Zugstab fast immer am Anschluss. Die Bemessung hier mit dem vollen Querschnitt ist die erste Kontrolle; der Anschluss braucht einen eigenen Nachweis.',
       ]);
     }
+    return '';
   }
   if (t === 'Bemessungslast' && x.c && x.c.source === 'area') {
     return why('Woher kommt N<sub>d</sub>?', [
@@ -384,152 +430,11 @@ function explanation(title) {
       'Ständige Lasten mit γ<sub>G</sub> = 1.35, Nutzlasten mit γ<sub>Q</sub> = 1.5 (SIA 260).',
     ]);
   }
-  if (t === 'Knicklänge' && x.k) {
-    return why('Was ist die Knicklänge?', [
-      'L<sub>K</sub> ist die Länge, auf der die Stütze wie ein beidseitig gelenkiger Stab ausknickt (eine halbe Sinuswelle). Je fester die Enden gehalten sind, desto kürzer: Fahnenstange (eingespannt – frei) 2·L, gelenkig – gelenkig 1·L, eingespannt – gelenkig 0.7·L, beidseitig eingespannt 0.5·L.',
-      `Hier ${x.c.beta > 0 ? `mit eigenem β = ${x.c.beta}` : `Fall ${x.c.euler} (β = ${x.k.beta})`}: L<sub>K${x.c.zOwn ? ',y' : ''}</sub> = ${f(x.k.LkY, 2)} m${x.c.zOwn ? `; um z ${x.c.betaZ > 0 ? `mit eigenem β<sub>z</sub> = ${x.c.betaZ}` : `Fall ${x.c.eulerZ} (β<sub>z</sub> = ${x.k.betaZ})`}: L<sub>K,z</sub> = ${f(x.k.LkZ, 2)} m` : ''}. Im Zweifel nimmt man Fall 2 (β = 1).`,
-      '<i>Typische Fehler:</i> L statt L<sub>K</sub> einsetzen; übersehen, dass die Stütze um y und z verschieden gehalten sein kann (z. B. ein Riegel in halber Höhe nur in einer Richtung).',
-    ]);
-  }
-  if (x.kind === 'steelColumn' && x.chosen) {
-    const r = x.chosen;
-    const p = r.profile;
-    if (t.startsWith('Querschnittswerte')) {
-      return why('Warum der Trägheitsradius i?', [
-        'Ob ein Stab knickt, hängt davon ab, wie weit sein Material von der Achse entfernt liegt: i = √(I/A). Ein H-Profil hat um die starke Achse y ein grosses i, um die schwache Achse z ein kleines – um z knickt es zuerst.',
-        `${escapeHtml(p.n)}: i<sub>y</sub> = ${f(p.iy, 2)} cm, i<sub>z</sub> = ${f(p.iz, 2)} cm. A, I und i stehen in den Profiltabellen (SZS C5).`,
-      ]);
-    }
-    if (t === 'Schlankheit') {
-      return why('Was sagt die Schlankheit?', [
-        `λ<sub>K</sub> = L<sub>K</sub> / i, beide in cm. λ<sub>E</sub> = π·√(E/f<sub>y</sub>) ist die Schlankheit, bei der die Euler-Knickspannung gerade f<sub>y</sub> erreicht: ${f(r.y.lambdaE, 1)} für ${x.grade}.`,
-        `λ̄<sub>K</sub> = λ<sub>K</sub>/λ<sub>E</sub>: unter 0.2 knickt nichts (χ = 1), um 1 sind Knicken und Fliessen gleich wichtig, darüber dominiert das Knicken. Hier λ̄<sub>K,z</sub> = ${f(r.z.lambdaBar, 2)}.`,
-        '<i>Typischer Fehler:</i> L<sub>K</sub> in m und i in cm gemischt – λ wird 100-mal zu klein. Grenzen: λ<sub>K</sub> ≤ 200 für Haupttragelemente, 250 für Verbände.',
-      ]);
-    }
-    if (t.startsWith('Knickspannungskurve')) {
-      return why('Warum diese Knickspannungskurve?', [
-        'Echte Stützen sind nie ganz gerade und haben Eigenspannungen aus dem Walzen oder Schweissen. Die Kurven a bis d fassen das zusammen; ein grösseres α<sub>K</sub> bedeutet mehr Abminderung.',
-        'Zuordnung nach SIA 263: hohe Walzprofile (h/b &gt; 1.2, z. B. IPE, HEA/HEB ab 400, HEM ab 340) um y → a, um z → b. Gedrungene H-Profile (h/b ≤ 1.2: HEA/HEB bis 360, HEM bis 320) um y → b, um z → c. Warmgefertigte Hohlprofile (RRW, ROR) → a. Kaltgefertigte Hohlprofile (RRK), U-, L- und T-Profile, Vollquerschnitte → c.',
-        'χ<sub>K</sub> ist der Anteil der plastischen Normalkraft, der wegen des Knickens noch übrig bleibt. Man kann ihn auch aus den Tabellen C4/06 über λ̄<sub>K</sub> ablesen.',
-      ]);
-    }
-    if (t.startsWith('Knickwiderstand')) {
-      return why('Wie liest man das Ergebnis?', [
-        `Massgebend ist die Achse mit dem kleineren N<sub>K,Rd</sub>, hier ${r.governing.axis}. ${escapeHtml(p.n)} ist zu ${pct(r.eta)} ausgenutzt.`,
-        'Für die Vorbemessung liest man N<sub>K,Rd</sub> direkt aus den Bemessungstafeln SZS C4 ab (über L<sub>K</sub>, γ<sub>M1</sub> = 1.05 ist schon drin). Die Formel ist der Nachweis dazu; die Werte stimmen bis auf Rundung überein.',
-        'Reicht es nicht: grösseres Profil, oder die Stütze um z zusätzlich halten (kürzere L<sub>K,z</sub>). Eine höhere Stahlsorte bringt bei schlanken Stützen wenig, weil E gleich bleibt.',
-      ]);
-    }
-  }
-  if (x.kind === 'timberColumn' && x.r) {
-    const r = x.r;
-    if (t.startsWith('Querschnittswerte')) {
-      return why('Warum i = 0.289 · b?', [
-        'Für ein Rechteck ist i = √(I/A) = h/√12 = 0.289·h um y und 0.289·b um z. Massgebend ist meist die kleinere Seite b.',
-        'Rundholz: i = d/4, in allen Richtungen gleich.',
-      ]);
-    }
-    if (t === 'Schlankheit') {
-      return why('Was ist λ<sub>rel</sub>?', [
-        `λ = L<sub>K</sub> / i, beide in mm. Grenze λ ≤ 150 (Windverbände 200), daraus b<sub>min</sub> = L<sub>K</sub> / (0.289 · 150) = ${f((x.k.LkZ * 1000) / (0.289 * 150), 0)} mm.`,
-        'λ<sub>rel</sub> = λ/π · √(f<sub>c,0,k</sub>/E<sub>0,05</sub>) vergleicht mit der Euler-Knickspannung. Vereinfacht, wie an der Bauschule üblich: λ/57 für Vollholz, λ/60 für Brettschichtholz.',
-      ]);
-    }
-    if (t.startsWith('Knickbeiwert') && x.c && !x.c.kcTable) {
-      return why('Woher kommt k<sub>c</sub>?', [
-        'Hier exakt nach SIA 265 gerechnet: k = 0.5·[1 + β<sub>c</sub>(λ<sub>rel</sub> − 0.3) + λ<sub>rel</sub>²], dann k<sub>c</sub> = 1 / (k + √(k² − λ<sub>rel</sub>²)). Bis λ<sub>rel</sub> = 0.3 ist k<sub>c</sub> = 1.',
-        'Die Tabelle HBT S. 52 gibt dieselben Werte in Schritten von 0.02 an; ist „k<sub>c</sub> wie aus der HBT-Tabelle“ angekreuzt, rechnet die App mit der Tabellenzeile, wie an der Bauschule üblich.',
-      ]);
-    }
-    if (t.startsWith('Knickbeiwert')) {
-      return why('Wie liest man k<sub>c</sub> ab?', [
-        'Tabelle HBT S. 52: Zeilen λ<sub>rel</sub> in Schritten von 0.02, Spalten Vollholz und Brettschichtholz. λ<sub>rel</sub> auf zwei Stellen runden; liegt der Wert dann zwischen zwei Zeilen (ungerade Hundertstel), nimmt man die nächsthöhere.',
-        'Brettschichtholz ist gerader und gleichmässiger als Vollholz: β<sub>c</sub> = 0.1 statt 0.2, darum ein etwas höheres k<sub>c</sub>.',
-      ]);
-    }
-    if (t.startsWith('Knickwiderstand')) {
-      return why('Was steckt im Nachweis?', [
-        `σ<sub>c,0,d</sub> = N<sub>d</sub>/A ≤ k<sub>c</sub>·f<sub>c,0,d</sub>·η<sub>w</sub>, umgestellt N<sub>K,Rd</sub> = k<sub>c</sub>·f<sub>c,0,d</sub>·η<sub>w</sub>·A. Ausnutzung hier ${pct(r.eta)}.`,
-        'η<sub>w</sub>: Feuchteklasse 1 (vor Witterung geschützt) 1.0, Feuchteklasse 2 (teilweise geschützt oder bewittert) 0.8, Feuchteklasse 3 (feucht, unter Wasser) 0.6.',
-        'Gesuchte Höhe bei gegebener Breite: h<sub>erf</sub> = N<sub>d</sub> / (k<sub>c</sub>·f<sub>c,0,d</sub>·η<sub>w</sub>·b). k<sub>c</sub> hängt nur von b ab, solange um z geknickt wird.',
-        '<i>Typische Fehler:</i> i um die falsche Achse (h statt b), η<sub>w</sub> vergessen, k<sub>c</sub> nicht auf die nächste Zeile aufgerundet.',
-      ]);
-    }
-  }
-  if (x.kind === 'steelBeam' || x.kind === 'timberBeam') {
-    if (t === 'Bemessungsschnittgrössen') {
-      return why('Welche Schnittgrössen sind massgebend?', [
-        'Für die Biegung zählt der grösste Betrag von M – das Feldmoment oder bei Kragarmen das Stützmoment über dem Lager. Für den Schub der grösste Betrag von V, meist direkt am Auflager.',
-        'Lasten für die Tragsicherheit: q<sub>d</sub> = 1.35·g<sub>k</sub> + 1.5·q<sub>k</sub>. Sind im System schon Bemessungswerte eingegeben, bleibt γ<sub>F</sub> = 1.',
-      ]);
-    }
-    if (t === 'Durchbiegung') {
-      return why('Warum mit Gebrauchslasten?', [
-        'Die Durchbiegung ist ein Nachweis der Gebrauchstauglichkeit: charakteristische Lasten ohne γ. Grenzwerte: l/400 für Haupttragelemente (Pfetten, Balkendecken), l/300 für Sekundärträger (Sparren), l/500 bei rissgefährdeten Bauteilen, Kragarm 2·c/400.',
-        'Einfeldträger mit Gleichlast: w = 5·q·l⁴/(384·E·I), Einzellast in der Mitte: w = F·l³/(48·E·I). Die App rechnet die Biegelinie aus der Momentenlinie, darum auch mit Kragarmen.',
-        'Bei langen Trägern ist oft die Durchbiegung massgebend: I<sub>erf</sub> = 5·q·l⁴/(384·E·w<sub>zul</sub>).',
-      ]);
-    }
-    if (t === 'Grösste Spannweite') {
-      return why('Wie rechnet man die Spannweite zurück?', [
-        'Einfeldträger: V<sub>d</sub> = q<sub>d</sub>·l/2 und M<sub>d</sub> = q<sub>d</sub>·l²/8. Setzt man V<sub>d</sub> = V<sub>Rd</sub> und M<sub>d</sub> = M<sub>Rd</sub> und löst nach l auf, ist der kleinere Wert massgebend.',
-      ]);
-    }
-  }
-  if (x.kind === 'steelBeam') {
-    if (t === 'Erforderliches Widerstandsmoment' && x.plastic === false) {
-      return why('Warum hier W<sub>el</sub>?', [
-        'Aus M<sub>d</sub> ≤ M<sub>Rd</sub> = W·f<sub>y</sub>/γ<sub>M1</sub> folgt W<sub>erf</sub> = M<sub>d</sub>·γ<sub>M1</sub>/f<sub>y</sub>. Einheiten: M<sub>d</sub> in kNcm (kNm × 100), f<sub>y</sub> in kN/cm², dann W in cm³.',
-        'Elastisch heisst: Nur die äusserste Faser darf die Fliessgrenze erreichen. Das ist vorsichtiger als W<sub>pl</sub> und gilt für Querschnittsklasse 3 oder wenn die Aufgabe elastisch verlangt. Gewalzte I- und H-Profile rechnet man meist plastisch.',
-      ]);
-    }
-    if (t === 'Erforderliches Widerstandsmoment') {
-      return why('Warum W<sub>pl</sub>?', [
-        'Aus M<sub>d</sub> ≤ M<sub>Rd</sub> = W·f<sub>y</sub>/γ<sub>M1</sub> folgt W<sub>erf</sub> = M<sub>d</sub>·γ<sub>M1</sub>/f<sub>y</sub>. Einheiten: M<sub>d</sub> in kNcm (kNm × 100), f<sub>y</sub> in kN/cm², dann W in cm³.',
-        'Gewalzte I- und H-Profile sind meist in Querschnittsklasse 1 oder 2: Der ganze Querschnitt darf fliessen, darum W<sub>pl</sub> (bei I-Profilen rund 14 % mehr als W<sub>el</sub>).',
-      ]);
-    }
-    if (t.startsWith('Gewählt')) {
-      return why('Wie wählt man das Profil?', [
-        `In der Profiltabelle (SZS C5) das erste Profil der Reihe suchen, dessen ${x.plastic === false ? 'W<sub>el,y</sub>' : 'W<sub>pl,y</sub>'} ≥ W<sub>erf</sub> ist – es ist auch das leichteste. C5 gibt M<sub>Rd</sub> und V<sub>Rd</sub> direkt an.`,
-        'Die Tabelle „Profilreihe“ oben im Bereich Bemessung zeigt alle Profile der Reihe; ein Klick auf eine Zeile wählt ein anderes.',
-      ]);
-    }
-    if (t === 'Querkraft') {
-      return why('Warum nur die Stegfläche?', [
-        'Die Schubspannungen fliessen fast ganz durch den Steg. Bei I- und H-Profilen ist A<sub>v</sub> = A − 2·b·t<sub>f</sub> + (t<sub>w</sub> + 2r)·t<sub>f</sub>, etwas mehr als h·t<sub>w</sub>. Die Schubfliessgrenze ist τ<sub>y</sub> = f<sub>y</sub>/√3.',
-        'Bei normalen Trägern ist der Schub selten massgebend – eher bei kurzen, hoch belasteten Trägern oder Einzellasten nahe am Lager.',
-      ]);
-    }
-  }
-  if (x.kind === 'timberBeam') {
-    if (t === 'Festigkeiten') {
-      return why('Woher kommen die Festigkeiten?', [
-        'Bemessungswerte aus den Holzbautabellen HBT 2021 (SIA 265), schon durch γ<sub>M</sub> geteilt. Bei Feuchte mit η<sub>w</sub> abmindern: 0.8 teilweise geschützt oder bewittert, 0.6 feucht.',
-        'k<sub>h</sub> (Höheneffekt) setzt man im Normalfall nicht an, η<sub>t</sub> = 1.0.',
-      ]);
-    }
-    if (t === 'Erforderliche Höhe') {
-      return why('Wie kommt man auf h?', [
-        'Biegung: W = b·h²/6 ≥ M<sub>d</sub>/f<sub>m,d</sub>, also h<sub>M</sub> = √(6·M<sub>d</sub>/(f<sub>m,d</sub>·b)). Schub: τ = 1.5·V<sub>d</sub>/(b·h) ≤ f<sub>v,d</sub>, also h<sub>V</sub> = 1.5·V<sub>d</sub>/(f<sub>v,d</sub>·b).',
-        'Die Breite nimmt man an (z. B. 120, 160, 200 mm) und rundet die Höhe auf: Brettschichtholz auf 40 mm (Lamellen), Vollholz auf 20 mm.',
-      ]);
-    }
-    if (t === 'Schub') {
-      return why('Warum der Faktor 1.5?', [
-        'Im Rechteck ist die Schubspannung parabelförmig verteilt: in der Mitte 1.5-mal so gross wie V/A. V<sub>d</sub> nimmt man am Auflager.',
-      ]);
-    }
-    if (t.startsWith('Querdruck')) {
-      return why('Warum Querdruck?', [
-        'Quer zur Faser ist Holz weich: Am Auflager drückt die Auflagerkraft auf die Fläche b·l<sub>A</sub>. Bei Holzbalken ist dieser Nachweis immer zu führen.',
-        'Daraus die nötige Auflagerlänge l<sub>A</sub> = A<sub>d</sub>/(b·f<sub>c,90,d</sub>) – oder bei gegebener Auflagerlänge die Mindestbreite b<sub>min</sub> = A<sub>d</sub>/(l<sub>A</sub>·f<sub>c,90,d</sub>).',
-      ]);
-    }
-  }
+  if (x.kind === 'steelColumn' || x.kind === 'timberColumn') return columnWhy(title, columnContext(x));
+  if (x.kind === 'steelBeam' || x.kind === 'timberBeam') return beamWhy(title, beamContext(x));
   return '';
 }
+
 
 // ---------- Ergebnisse ----------
 
@@ -541,10 +446,6 @@ function setResult(html) {
   element.__html = html;
   element.innerHTML = html;
   centerChosenRow(element);
-}
-
-function failText(fails) {
-  return fails.length ? `<br><b class="d-warn">Nicht erfüllt: ${fails.join(', ')}</b>` : '';
 }
 
 // Kopf des Ergebnisses (shared/steps.js, gleich wie in BeamSmith Web). opts.govern: massgebender Nachweis (neben
@@ -587,39 +488,11 @@ function bendingStep(number, input, bending) {
 }
 
 // Nachweiszeilen eines Stabs mit Normalkraft: ohne Horizontalkraft eine Zeile, sonst dazu die Biegung allein
-function axialProof(label, numName, denName, Nd, nRd, eta, bending) {
-  if (!bending) return [proofItem('', numName, denName, Nd, nRd, eta)];
-  return [proofItem(label, numName, denName, Nd, nRd, eta), proofItem('Biegung allein', 'M_d', 'M_{Rd}', bending.M, bending.mRd, bending.M / bending.mRd)];
-}
+// (shared/column-steps.js, gleich in BeamSmith Web)
+const axialProof = axialProofItems;
 
-// Massgebender Nachweis: der mit der grössten Ausnutzung
-function governing(list) {
-  const valid = list.filter(([, eta]) => Number.isFinite(eta));
-  if (!valid.length) return '';
-  const [name] = valid.reduce((a, b) => (b[1] > a[1] ? b : a));
-  return `${name} massgebend`;
-}
-
-// Massgebende Durchbiegung (grösstes Verhältnis w / w_zul, Feld oder Kragarm)
-function governingDeflection(sls) {
-  if (!sls || !sls.checks.length) return null;
-  return sls.checks.reduce((a, c) => (c.w / c.allowed > a.w / a.allowed ? c : a));
-}
-
-function deflectionText(check) {
-  if (!check) return '';
-  return `w = ${f(check.w * 1000, 1)} mm${check.cantilever ? ` (${check.what})` : ''}${check.up ? ' nach oben' : ''}`;
-}
-
-// Querschnittsskizze neben den Formeln (auf schmalen Bildschirmen darunter)
-function withSketch(svg, caption, body) {
-  return `<div class="d-sec-wrap"><div class="d-sec-main">${body}</div><figure class="d-sec">${svg}<figcaption>${caption}</figcaption></figure></div>`;
-}
-
-// weakAxis: Achse mit dem kleineren Trägheitsradius (Stahl meist z, Holz mit b > h aber y)
-function bucklingCaption(axis, weakAxis = 'z') {
-  return `<b class="d-sec-red">Rot</b>: Knicken um ${axis} – die Stütze weicht in Pfeilrichtung aus (${axis === weakAxis ? 'das ist die schwache Achse' : 'das ist die starke Achse'}). Masse in mm.`;
-}
+// Massgebender Nachweis (governing), massgebende Durchbiegung, Querschnittsskizze neben den Formeln (withSketch):
+// shared/beam-steps.js und shared/beam-check.js; Bildunterschrift „Knicken um …“: shared/column-steps.js
 
 // Schnittgrössen für den Träger: aus dem System (mit Lastbeiwert) oder von Hand
 function beamActions(b, last) {
@@ -656,82 +529,27 @@ function setBeamLine(actions, EI, sls, name) {
   beamLine = line ? { line, EI, name, checks: sls ? sls.checks : [], gamma: actions.gamma } : null;
 }
 
-// Durchbiegung mit den Lasten des Systems (ohne Lastbeiwert), EI in kNm²
+// Durchbiegung mit den Lasten des Systems (ohne Lastbeiwert), EI in kNm². Feld zwischen den Lagern: die grössere
+// Durchbiegung nach unten oder nach oben (z. B. bei langen Kragarmen); Kragarme getrennt (shared/beam-check.js)
 function serviceability(actions, EI, limit) {
   if (!actions.forces || !limit) return null;
   const line = deflection(actions.forces, actions.supportsX, EI);
   if (!line) return null;
-  const span = line.span;
-  const checks = [];
-  // Feld zwischen den Lagern: die grössere Durchbiegung nach unten oder nach oben (z. B. bei langen Kragarmen)
-  if (span > 1e-6) {
-    const up = -line.maxUp.w > line.max.w;
-    const field = up ? line.maxUp : line.max;
-    checks.push({ what: 'Feld', length: span, w: Math.abs(field.w), x: field.x, up, allowed: span / limit });
-  }
-  for (const c of line.cantilevers) {
-    checks.push({ what: `Kragarm ${c.side}`, length: c.length, w: Math.abs(c.w), x: c.x, up: c.w < 0, allowed: (2 * c.length) / limit, cantilever: true });
-  }
-  const good = checks.every((c) => c.w <= c.allowed + 1e-12);
-  const worst = checks.reduce((m, c) => Math.max(m, c.w / c.allowed), 0);
-  return { checks, good, eta: worst };
+  return serviceabilityChecks([{ what: 'Feld', length: line.span, max: line.max, maxUp: line.maxUp }], line.cantilevers, limit);
 }
 
-// Durchbiegung: je Stelle (Feld, Kragarm) w mit Ort und w_zul; der Vergleich steht im Schritt „Nachweis“.
-// Ohne Biegelinie (Schnittgrössen von Hand) kein Schritt – der Nachweis sagt dann, dass sie fehlt.
-function deflectionStep(number, sls, EItext, limit, material, gamma) {
-  let body = eq(EItext);
-  for (const c of sls.checks) {
-    body += res(`w_{\\text{${c.what}}} = ${uu(f(c.w * 1000, 1), 'mm')}${c.up ? '\\ \\text{nach oben}' : ''}\\ (x = ${f(c.x, 2)}\\,\\text{m}),\\qquad w_{zul} = \\frac{${c.cantilever ? `2 \\cdot ${f(c.length * 1000, 0)}` : f(c.length * 1000, 0)}}{${limit}} = ${f(c.allowed * 1000, 1)}${unit('mm')}`);
-  }
-  const loads = Math.abs((gamma || 1) - 1) > 1e-9
-    ? 'mit den Lasten des Systems ohne Lastbeiwert (charakteristisch)'
-    : 'mit den Lasten des Systems. Sind es Bemessungswerte, liegt w auf der sicheren Seite (Gebrauchslasten sind rund 1.4-mal kleiner)';
-  body += note(`Biegelinie aus EI·w″ = −M ${loads}${material === 'timber' ? ', ohne Kriechen' : ''}. Einfeldträger zum Vergleich: w = 5·q·l⁴ / (384·E·I). Kragarm: w ≤ 2·c / ${limit} (c = Kraglänge).`);
-  return step(number, 'Durchbiegung', 'Gebrauchstauglichkeit', body);
-}
-
-// Nachweiszeilen der Durchbiegung (Feld, Kragarme) bzw. der Hinweis, warum sie fehlt
-function deflectionProof(sls) {
-  if (!sls) return [];
-  return sls.checks.map((c) => proofItem(sls.checks.length > 1 ? `Durchbiegung ${c.what}` : 'Durchbiegung', `w_{\\text{${c.what}}}`, 'w_{zul}', c.w * 1000, c.allowed * 1000, c.w / c.allowed));
-}
-const DEFLECTION_MISSING = note('Durchbiegung: nur mit Schnittgrössen aus dem System oben – die Biegelinie wird aus der Momentenlinie gerechnet.');
-
-// Umkehraufgabe: grösste Spannweite eines Einfeldträgers mit Gleichlast q_d
-function spanStep(number, qd, mRd, vRd) {
-  if (!(qd > 0)) return '';
-  const s = maxSpan(mRd, vRd, qd);
-  let body = '';
-  if (vRd) body += eq(`l_V = \\frac{2 \\cdot V_{Rd}}{q_d} = \\frac{2 \\cdot ${f(vRd, 1)}}{${f(qd, 2)}} = ${f(s.lV, 2)}${unit('m')}`);
-  body += eq(`l_M = \\sqrt{\\frac{8 \\cdot M_{Rd}}{q_d}} = \\sqrt{\\frac{8 \\cdot ${f(mRd, 1)}}{${f(qd, 2)}}} = ${f(s.lM, 2)}${unit('m')}`);
-  body += res(`l_{\\max} = ${uu(f(s.l, 2), 'm')}\\quad (\\text{${s.governs === 'V' ? 'Schub' : 'Biegung'} massgebend})`);
-  body += note('Aus V<sub>d</sub> = q<sub>d</sub>·l/2 ≤ V<sub>Rd</sub> und M<sub>d</sub> = q<sub>d</sub>·l²/8 ≤ M<sub>Rd</sub>. Die Durchbiegung ist dabei nicht berücksichtigt.');
-  return step(number, 'Grösste Spannweite', `Einfeldträger, q<sub>d</sub> = ${f(qd, 2)} kN/m`, body);
-}
-
-function actionsStep(actions, decimals) {
-  if (actions.manual) {
-    return step(1, 'Bemessungsschnittgrössen', 'von Hand', res(`M_d = ${uu(f(actions.Md, decimals), 'kNm')},\\qquad V_d = ${uu(f(actions.Vd, decimals), 'kN')}`));
-  }
-  const g = actions.gamma;
-  const factor = Math.abs(g - 1) > 1e-9 ? `${f(g, 2)} \\cdot ` : '';
-  const chain = (symbol, value, design, u) => (factor
-    ? `\\gamma_F \\cdot |${symbol}|_{\\max} = ${factor}${f(Math.abs(value), decimals)} = ${uu(f(design, decimals), u)}`
-    : `|${symbol}|_{\\max} = ${uu(f(design, decimals), u)}`);
-  return step(1, 'Bemessungsschnittgrössen', 'aus dem System oben',
-    res(`M_d = ${chain('M', actions.M, actions.Md, 'kNm')}\\quad (x = ${f(actions.xM, 2)}\\,\\text{m})`)
-    + res(`V_d = ${chain('V', actions.V, actions.Vd, 'kN')}\\quad (x = ${f(actions.xV, 2)}\\,\\text{m})`)
-    + (factor ? '' : note('Lastbeiwert γ<sub>F</sub> = 1: Die Lasten im System sind schon Bemessungswerte. Für charakteristische Lasten γ<sub>F</sub> eintragen (z. B. 1.5).')));
-}
+// Schritte des Trägers (Bemessungsschnittgrössen, Durchbiegung, Spannweite, Nachweis): shared/beam-steps.js
+const actionsStep = (actions, decimals) => sharedActionsStep(actions, decimals, step);
+const beamHooks = () => ({ step, proof });
 
 // Lösungsweg Stahlträger: 1 Bemessungsschnittgrössen, 2 Erforderliches Widerstandsmoment, 3 Gewählt (Profilwerte,
 // Auswahl, M_Rd), 4 Querkraft (V_Rd), 5 Durchbiegung, 6 Grösste Spannweite (falls gefragt), am Schluss Nachweis
 function steelBeamResult(d, last, decimals) {
   const b = d.beam;
-  exp = { kind: 'steelBeam', plastic: b.plastic };
+  exp = { kind: 'steelBeam', plastic: b.plastic, sls: b.sls };
   const actions = beamActions(b, last);
   if (actions.error) return `<p class="d-empty">${actions.error}</p>`;
+  exp.actions = actions;
   const options = { grade: b.grade, Md: actions.Md, Vd: actions.Vd, plastic: b.plastic, family: b.family };
   const list = familyProfiles(data.profiles, b.family);
   const evaluate = (profile) => {
@@ -757,51 +575,28 @@ function steelBeamResult(d, last, decimals) {
     return { top: head(`Kein ${escapeHtml(b.family)} reicht`, 2, false, detail), steps: actionsStep(actions, decimals) };
   }
   const p = chosen.profile;
-  const eta = Math.max(chosen.etaM, chosen.etaV || 0, chosen.sls ? chosen.sls.eta : 0);
+  // tatsächlich gerechneter Widerstand (Klasse 3 elastisch, auch wenn plastisch gewählt) für die Erklärungen
+  exp.plastic = chosen.plastic;
+  exp.wBar = !!chosen.wBar;
+  const eta = Math.max(chosen.etaM, chosen.etaV || 0, chosen.sls ? chosen.sls.eta : 0, chosen.classEta || 0);
   setBeamLine(actions, 2.1 * p.Iy, chosen.sls, `${p.n} · ${b.grade}`);
   const fails = [];
   if (chosen.etaM > 1 + 1e-9) fails.push('Biegung');
   if (chosen.etaV > 1 + 1e-9) fails.push('Querkraft');
+  if (chosen.class4) fails.push('Querschnittsklasse 4 (W<sub>eff</sub> nötig, hier nicht nachgewiesen)');
   if (chosen.sls && !chosen.sls.good) {
     const better = results.slice(results.indexOf(chosen) + 1).find((x) => x.all);
     fails.push(`Durchbiegung${better ? ` – mit Durchbiegung reicht ${escapeHtml(better.profile.n)}` : ''}`);
   }
   const wGov = governingDeflection(chosen.sls);
+  exp.deflection = wGov;
   const top = head(`${escapeHtml(p.n)} · ${b.grade}${auto ? ' <span class="d-auto">automatisch gewählt</span>' : ''}`, eta, chosen.all,
     `M<sub>Rd</sub> = ${f(chosen.mRd, 1)} kNm · V<sub>Rd</sub> = ${chosen.vRd ? f(chosen.vRd, 0) : '–'} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${failText(fails)}`,
-    { govern: governing([['Biegung', chosen.etaM], ['Querkraft', chosen.etaV], ['Durchbiegung', chosen.sls ? chosen.sls.eta : null]]) });
-  let n = 1;
-  html += actionsStep(actions, decimals);
-  n++;
-  html += step(n++, 'Erforderliches Widerstandsmoment', '',
-    given(`f<sub>y</sub> = ${fy} N/mm² = ${f(fy / 10, 1)} kN/cm², γ<sub>M1</sub> = ${GAMMA_M1} (SIA 263)`)
-    + res(`${W.replace('}', ',erf}')} = \\frac{M_d \\cdot \\gamma_{M1}}{f_y} = \\frac{${f(actions.Md * 100, 1)}\\,\\text{kNcm} \\cdot ${GAMMA_M1}}{${f(fy / 10, 1)}\\,\\text{kN/cm}^2} = ${uu(f(wErf, 1), 'cm^3')}`)
-    + note(b.plastic ? 'Plastischer Widerstand W<sub>pl</sub> (Querschnittsklasse 1 oder 2).' : 'Elastischer Widerstand W<sub>el</sub>.'));
-  const enough = chosen.W >= wErf - 1e-9;
-  html += step(n++, `Gewählt: ${escapeHtml(p.n)}`, auto ? (b.sls ? 'leichtestes Profil, das auch die Durchbiegung einhält' : 'leichtestes Profil, das reicht') : 'von Hand gewählt',
-    withSketch(steelSectionSvg(p), `${escapeHtml(p.n)} · Biegung um y (die starke Achse). Masse in mm.`,
-      givenSrc(`Profilwerte ${escapeHtml(p.n)}: h = ${f(p.h, 0)} mm, b = ${f(p.b, 0)} mm, I<sub>y</sub> = ${f(p.Iy, 0)} cm⁴, W<sub>el,y</sub> = ${f(p.Wy, 1)} cm³, W<sub>pl,y</sub> = ${f(p.Wply, 1)} cm³, ${f(p.g, 1)} kg/m`, c5Page(p.f, 'section', p.n, b.grade))
-      + eq(`${W} = ${f(chosen.W, 1)}${unit('cm^3')} ${enough ? '\\ge' : '<'} ${f(wErf, 1)}${unit('cm^3')}${checkMark(enough)}`)
-      + res(`M_{Rd} = \\frac{${W} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(chosen.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f(chosen.mRd * 100, 0)}\\,\\text{kNcm} = ${uu(f(chosen.mRd, 1), 'kNm')}`)));
-  if (chosen.vRd) {
-    const avErf = (actions.Vd * GAMMA_M1 * Math.sqrt(3) * 10) / fy;
-    const shearCaption = ['IPE', 'HEA', 'HEB', 'HEM', 'UPE', 'UPN'].includes(p.f)
-      ? '<b class="d-sec-hl-text">Gelb</b>: Schubfläche A<sub>v</sub> – vor allem der Steg trägt die Querkraft.'
-      : '<b class="d-sec-hl-text">Gelb</b>: Schubfläche A<sub>v</sub> – die beiden senkrechten Wände tragen die Querkraft.';
-    const fromTable = !!p.Avz || ['IPE', 'HEA', 'HEB', 'HEM'].includes(p.f);
-    html += step(n++, 'Querkraft', '', withSketch(steelSectionSvg(p, { highlight: 'shear' }), shearCaption,
-      (fromTable ? givenSrc(`A<sub>v</sub> = ${f(chosen.av, 2)} cm² (Profiltabelle)`, c5Page(p.f, 'section', p.n, b.grade)) : given(`A<sub>v</sub> ≈ ${f(chosen.av, 2)} cm²`))
-      + eq(`A_{v,erf} = \\frac{V_d \\cdot \\gamma_{M1} \\cdot \\sqrt{3}}{f_y} = \\frac{${f(actions.Vd, decimals)} \\cdot ${GAMMA_M1} \\cdot \\sqrt{3}}{${f(fy / 10, 1)}} = ${f(avErf, 2)}${unit('cm^2')}\\ ${chosen.av >= avErf - 1e-9 ? '\\le' : '>'}\\ A_v = ${f(chosen.av, 2)}${unit('cm^2')}`)
-      + res(`V_{Rd} = \\frac{A_v \\cdot f_y}{\\sqrt{3} \\cdot \\gamma_{M1}} = \\frac{${f(chosen.av, 2)} \\cdot ${f(fy / 10, 1)}}{\\sqrt{3} \\cdot ${GAMMA_M1}} = ${uu(f(chosen.vRd, 1), 'kN')}`)
-      + note(`${['IPE', 'HEA', 'HEB', 'HEM'].includes(p.f) ? 'A<sub>v</sub> = A − 2·b·t<sub>f</sub> + (t<sub>w</sub> + 2r)·t<sub>f</sub> aus der Profiltabelle.' : p.Avz ? 'A<sub>v</sub> aus der Profiltabelle.' : 'A<sub>v</sub> ≈ Stegfläche, beim Hohlprofil A · h / (h + b).'} Querdruck und Kippen werden hier nicht untersucht (Druckgurt gehalten angenommen).`)));
-  }
-  if (b.limit && chosen.sls) html += deflectionStep(n++, chosen.sls, `E \\cdot I_y = ${f(E_STEEL / 10, 0)}\\,\\text{kN/cm}^2 \\cdot ${f(p.Iy, 0)}\\,\\text{cm}^4 = ${f(2.1 * p.Iy, 0)}${unit('kNm^2')}`, b.limit, 'steel', actions.gamma);
-  if (b.qSpan > 0) html += spanStep(n++, b.qSpan, chosen.mRd, chosen.vRd);
-  html += proof(n++, [
-    proofItem(chosen.vRd || chosen.sls ? 'Biegung' : '', 'M_d', 'M_{Rd}', actions.Md, chosen.mRd, chosen.etaM),
-    chosen.vRd ? proofItem('Querkraft', 'V_d', 'V_{Rd}', actions.Vd, chosen.vRd, chosen.etaV) : null,
-    ...deflectionProof(chosen.sls),
-  ], b.limit && !chosen.sls ? DEFLECTION_MISSING : '');
+    { govern: governing([['Biegung', chosen.etaM], ['Querkraft', chosen.etaV], ['Durchbiegung', chosen.sls ? chosen.sls.eta : null], ['Querschnittsklasse', chosen.classEta]]) });
+  html += steelBeamSteps({
+    actions, decimals, profile: p, chosen, grade: b.grade, fy, plastic: b.plastic, limit: b.limit, qSpan: b.qSpan,
+    hint: auto ? (b.sls ? 'leichtestes Profil, das auch die Durchbiegung einhält' : 'leichtestes Profil, das reicht') : 'von Hand gewählt',
+  }, beamHooks());
   return { top: resultTop(top, candidateTable(results, chosen, 'beam'), steelSectionSvg(p), `${escapeHtml(p.n)} · h = ${f(p.h, 0)}, b = ${f(p.b, 0)} mm`), steps: html };
 }
 
@@ -842,7 +637,7 @@ function candidateTable(results, chosen, kind, extra = {}) {
     const p = r.profile;
     const good = fits(r);
     const cells = kind === 'beam'
-      ? `<td class="num">${f(p.g, 1)}</td><td class="num">${f(r.W, 1)}</td><td class="num">${f(r.mRd, 1)}</td><td class="num">${pctText(r.etaM)} %</td><td class="num">${r.etaV !== null ? `${pctText(r.etaV)} %` : '–'}</td><td class="num">${governingDeflection(r.sls) ? `${f(governingDeflection(r.sls).w * 1000, 1)}${governingDeflection(r.sls).cantilever ? ' K' : ''}` : '–'}</td>`
+      ? `<td class="num">${f(p.g, 1)}</td><td class="num">${f(r.W, 1)}</td><td class="num">${f(r.mRd, 1)}</td><td class="num">${pctText(r.etaM)} %</td><td class="num">${r.etaV !== null ? `${pctText(r.etaV)} %` : '–'}</td><td class="num">${deflectionCell(r.sls)}</td>`
       : kind === 'tension'
         ? `<td class="num">${f(p.g, 1)}</td><td class="num">${f(p.A, 2)}</td><td class="num">${f(r.nRd, 0)}</td><td class="num">${pctText(etaOf(r))} %</td>`
         : `<td class="num">${f(p.g, 1)}</td><td class="num">${f(p.A, 1)}</td><td class="num">${f(r.y.nRd, 0)}</td><td class="num">${f(r.z.nRd, 0)}</td><td class="num">${pctText(etaOf(r))} %</td>`;
@@ -924,19 +719,17 @@ function roundUp(value, stepMm) {
 
 function timberBeamResult(d, last, decimals) {
   const b = d.beam;
-  exp = { kind: 'timberBeam' };
+  exp = { kind: 'timberBeam', sls: b.sls, b: b.b };
   const actions = beamActions(b, last);
   if (actions.error) return `<p class="d-empty">${actions.error}</p>`;
+  exp.actions = actions;
   const material = TIMBER[b.timber];
   const etaW = TIMBER_EXPOSURE.find((e) => e.id === b.exposure).factor;
   if (!(b.b > 0)) return '<p class="d-empty">Bitte die Breite b eingeben.</p>';
   const stepMm = timberStep(b.step, material);
   const EIof = (h) => (material.E * 1000 * (b.b * h ** 3) / 12) * 1e-12; // kNm²
-  const fmd = material.fmd * etaW;
-  const fvd = material.fvd * etaW;
   // erforderliche Höhe aus Biegung und aus Schub, dann aufrunden
-  const hM = Math.sqrt((6 * actions.Md * 1e6) / (fmd * b.b));
-  const hV = (1.5 * actions.Vd * 1000) / (fvd * b.b);
+  const { hM, hV } = timberHeights({ Md: actions.Md, Vd: actions.Vd, fmd: material.fmd * etaW, fvd: material.fvd * etaW, b: b.b });
   let h = b.h;
   const auto = !(h > 0);
   let bySls = false;
@@ -955,12 +748,12 @@ function timberBeamResult(d, last, decimals) {
   r.sls = b.limit ? serviceability(actions, EIof(h), b.limit) : null;
   setBeamLine(actions, EIof(h), r.sls, `${material.text.split(' ')[0]} ${f(b.b, 0)}/${f(h, 0)}`);
   // Querdruck: ohne Eingabe wird die nötige Auflagerlänge gerechnet (wie im Unterricht), mit Eingabe geprüft
-  const lAGiven = b.lA > 0;
-  const bearings = (actions.reactions || []).filter((x) => x.Rd > 1e-9).map((x) => ({ ...x, ...timberBearing({ material, R: x.Rd, b: b.b, lA: lAGiven ? b.lA : 1, etaW }) }));
-  const bearingsOk = !lAGiven || bearings.every((x) => x.ok);
-  const lAerfMax = bearings.length ? Math.max(...bearings.map((x) => x.lAerf)) : 0;
+  const bearing = timberBearings({ reactions: actions.reactions, material, b: b.b, lA: b.lA, etaW });
+  const { lAGiven, lAerfMax } = bearing;
+  const bearings = bearing.list;
+  const bearingsOk = bearing.ok;
   const good = r.ok && (!r.sls || r.sls.good) && bearingsOk;
-  const bearingEta = lAGiven && bearings.length ? Math.max(...bearings.map((x) => x.eta)) : null;
+  const bearingEta = bearing.eta;
   const eta = Math.max(r.etaM, r.etaV, r.sls ? r.sls.eta : 0, bearingEta || 0);
   const fails = [];
   if (r.etaM > 1 + 1e-9) fails.push('Biegung');
@@ -972,58 +765,18 @@ function timberBeamResult(d, last, decimals) {
   if (bearings.length && !lAGiven) cautions.push(`Auflagerlänge l<sub>A</sub> ≥ ${f(lAerfMax, 0)} mm (Querdruck)`);
   if (slender > 6) cautions.push(`sehr schlank (h/b = ${f(slender, 1)}): Breite erhöhen – Kippen ist hier nicht untersucht`);
   const wGov = governingDeflection(r.sls);
+  exp.deflection = wGov;
   const top = head(`${material.text.split(' ')[0]} · b/h = ${f(b.b, 0)}/${f(h, 0)} mm${auto ? ' <span class="d-auto">Höhe automatisch</span>' : ''}`, eta, good,
     `M<sub>Rd</sub> = ${f(r.mRd, 1)} kNm · V<sub>Rd</sub> = ${f(r.vRd, 1)} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${cautions.length ? `<br><span class="d-caution">${cautions.join(' · ')}</span>` : ''}${failText(fails)}`,
     { govern: governing([['Biegung', r.etaM], ['Schub', r.etaV], ['Durchbiegung', r.sls ? r.sls.eta : null], ['Querdruck', bearingEta]]) });
-  let html = '';
-  let n = 1;
-  html += actionsStep(actions, decimals);
-  n++;
-  const exposureText = escapeHtml(TIMBER_EXPOSURE.find((e) => e.id === b.exposure).text.split(':')[0]);
-  const strengthRef = hbtStrength(b.timber);
-  let body = etaW < 1
-    ? givenSrc(`${escapeHtml(b.timber)}: f<sub>m,d</sub> = ${f(material.fmd, 1)} N/mm², f<sub>v,d</sub> = ${f(material.fvd, 1)} N/mm²`, strengthRef)
-      + given(`η<sub>w</sub> = ${etaW} (${exposureText}), η<sub>t</sub> = 1.0, k<sub>h</sub> nicht angesetzt`)
-      + res(`f_{m,d} = ${f(material.fmd, 1)} \\cdot ${etaW} = ${uu(f(fmd, 2), 'N/mm^2')},\\qquad f_{v,d} = ${f(material.fvd, 1)} \\cdot ${etaW} = ${uu(f(fvd, 2), 'N/mm^2')}`)
-    : resSrc(`f_{m,d} = ${uu(f(fmd, 2), 'N/mm^2')},\\qquad f_{v,d} = ${uu(f(fvd, 2), 'N/mm^2')}`, strengthRef)
-      + given(`η<sub>w</sub> = 1.0 (${exposureText}), η<sub>t</sub> = 1.0, k<sub>h</sub> nicht angesetzt`);
-  body += note(`Bemessungswerte nach SIA 265 (die Sicherheit γ<sub>M</sub> ist schon drin)${etaW < 1 ? ', bei Feuchte mit η<sub>w</sub> abgemindert' : ''}.`);
-  html += step(n++, 'Festigkeiten', escapeHtml(material.text), body);
-  html += step(n++, 'Erforderliche Höhe', `b = ${f(b.b, 0)} mm angenommen`,
-    eq(`h_M = \\sqrt{\\frac{6 \\cdot M_d}{f_{m,d} \\cdot b}} = \\sqrt{\\frac{6 \\cdot ${f(actions.Md, decimals)} \\cdot 10^6}{${f(fmd, 2)} \\cdot ${f(b.b, 0)}}} = ${f(hM, 1)}${unit('mm')}`)
-    + eq(`h_V = \\frac{1.5 \\cdot V_d}{f_{v,d} \\cdot b} = \\frac{1.5 \\cdot ${f(actions.Vd, decimals)} \\cdot 10^3}{${f(fvd, 2)} \\cdot ${f(b.b, 0)}} = ${f(hV, 1)}${unit('mm')}`)
-    + res(`\\text{gewählt${auto ? '' : ' (von Hand)'}: } b/h = ${uu(`${f(b.b, 0)}/${f(h, 0)}`, 'mm')}`)
-    + (auto
-      ? note(`Aufgerundet auf ${stepMm} mm${material.glulam ? ' (Brettschichtholz: Lamellen zu 40 mm)' : ''}${bySls ? '; wegen der Durchbiegung erhöht' : ''}. ${Math.max(hM, hV) < 1e-9 ? '' : hV > hM ? 'Die Höhe bestimmt hier der Schub (h<sub>V</sub> &gt; h<sub>M</sub>).' : 'Die Höhe bestimmt hier die Biegung (h<sub>M</sub> &gt; h<sub>V</sub>).'}${Math.max(hM, hV) < 1e-9 ? '' : ' Nach dem Aufrunden kann ein anderer Nachweis knapper sein – massgebend ist, was oben im Ergebnis steht.'}`)
-      : note(`Die Höhe h = ${f(h, 0)} mm ist von Hand eingegeben.`)));
-  html += step(n++, 'Biegung', '', withSketch(timberSectionSvg({ shape: 'rect', b: b.b, h }), `b/h = ${f(b.b, 0)}/${f(h, 0)} mm · Biegung um y: die Höhe h zählt im Quadrat.`,
-    eq(`W_y = \\frac{b \\cdot h^2}{6} = \\frac{${f(b.b, 0)} \\cdot ${f(h, 0)}^2}{6} = ${f(r.W / 1e6, 3)} \\cdot 10^6${unit('mm^3')}`)
-    + res(`M_{Rd} = W_y \\cdot f_{m,d} = ${f(r.W / 1e6, 3)} \\cdot 10^6 \\cdot ${f(r.fmd, 2)}\\,\\text{Nmm} = ${uu(f(r.mRd, 1), 'kNm')}`)));
-  html += step(n++, 'Schub', 'am Auflager',
-    res(`V_{Rd} = \\frac{b \\cdot h \\cdot f_{v,d}}{1.5} = \\frac{${f(b.b, 0)} \\cdot ${f(h, 0)} \\cdot ${f(fvd, 2)}}{1.5}\\,\\text{N} = ${uu(f(r.vRd, 1), 'kN')}`)
-    + note('Im Rechteck ist die Schubspannung τ<sub>d</sub> = 1.5 · V<sub>d</sub> / (b · h) in der Mitte am grössten; umgestellt nach V folgt V<sub>Rd</sub>.'));
-  const bearingProofs = [];
-  if (bearings.length) {
-    const fc90d = bearings[0].fc90d;
-    let body2 = givenSrc(`f<sub>c,90,d</sub> = ${f(fc90d, 2)} N/mm² („generell“${etaW < 1 ? `, mit η<sub>w</sub> = ${etaW}` : ''})`, HBT_PLAIN);
-    if (lAGiven) {
-      body2 += bearings.map((x) => res(`\\sigma_{c,90,d,${x.name}} = \\frac{${x.name}_d}{b \\cdot l_A} = \\frac{${f(x.Rd, decimals)} \\cdot 10^3}{${f(b.b, 0)} \\cdot ${f(b.lA, 0)}} = ${uu(f(x.sigma, 2), 'N/mm^2')}`)).join('');
-      body2 += note(`Erforderlich wären l<sub>A</sub> ≥ ${f(lAerfMax, 0)} mm.`);
-      bearings.forEach((x) => bearingProofs.push(proofItem(`Querdruck ${x.name}`, `\\sigma_{c,90,d,${x.name}}`, 'f_{c,90,d}', x.sigma, fc90d, x.eta, 2)));
-    } else {
-      body2 += bearings.map((x) => res(`l_{A,${x.name}} \\ge \\frac{${x.name}_d}{b \\cdot f_{c,90,d}} = \\frac{${f(x.Rd, decimals)} \\cdot 10^3}{${f(b.b, 0)} \\cdot ${f(fc90d, 2)}} = ${uu(f(x.lAerf, 0), 'mm')}`)).join('');
-      body2 += note('Aus σ<sub>c,90,d</sub> = A<sub>d</sub> / (b · l<sub>A</sub>) ≤ f<sub>c,90,d</sub>: So lang muss das Auflager mindestens sein. Mit einer eingegebenen Auflagerlänge wird stattdessen die Pressung nachgewiesen.');
-    }
-    html += step(n++, 'Querdruck am Auflager', lAGiven ? `l<sub>A</sub> = ${f(b.lA, 0)} mm` : 'nötige Auflagerlänge', body2);
-  }
-  if (b.limit && r.sls) html += deflectionStep(n++, r.sls, `E_{0,mean} \\cdot I_y = ${f(material.E, 0)}\\,\\text{N/mm}^2 \\cdot \\frac{${f(b.b, 0)} \\cdot ${f(h, 0)}^3}{12} = ${f(EIof(h), 0)}${unit('kNm^2')}`, b.limit, 'timber', actions.gamma);
-  if (b.qSpan > 0) html += spanStep(n++, b.qSpan, r.mRd, r.vRd);
-  html += proof(n++, [
-    proofItem('Biegung', 'M_d', 'M_{Rd}', actions.Md, r.mRd, r.etaM),
-    proofItem('Schub', 'V_d', 'V_{Rd}', actions.Vd, r.vRd, r.etaV),
-    ...bearingProofs,
-    ...deflectionProof(r.sls),
-  ], b.limit && !r.sls ? DEFLECTION_MISSING : '');
+  const heightNote = auto
+    ? `Aufgerundet auf ${stepMm} mm${material.glulam ? ' (Brettschichtholz: Lamellen zu 40 mm)' : ''}${bySls ? '; wegen der Durchbiegung erhöht' : ''}. ${Math.max(hM, hV) < 1e-9 ? '' : hV > hM ? 'Die Höhe bestimmt hier der Schub (h<sub>V</sub> &gt; h<sub>M</sub>).' : 'Die Höhe bestimmt hier die Biegung (h<sub>M</sub> &gt; h<sub>V</sub>).'}${Math.max(hM, hV) < 1e-9 ? '' : ' Nach dem Aufrunden kann ein anderer Nachweis knapper sein – massgebend ist, was oben im Ergebnis steht.'}`
+    : `Die Höhe h = ${f(h, 0)} mm ist von Hand eingegeben.`;
+  const html = timberBeamSteps({
+    actions, decimals, material, grade: b.timber, etaW,
+    exposureText: escapeHtml(TIMBER_EXPOSURE.find((e) => e.id === b.exposure).text.split(':')[0]),
+    b: b.b, h, hM, hV, auto, heightNote, r, EI: EIof(h), bearing, lA: b.lA, limit: b.limit, qSpan: b.qSpan,
+  }, beamHooks());
   // Höhenliste wie die Profilreihe beim Stahl: je Höhe Biegung, Schub und Durchbiegung
   const evaluateH = (hh) => {
     const x = timberBeam({ material, b: b.b, h: hh, Md: actions.Md, Vd: actions.Vd, etaW });
@@ -1032,12 +785,11 @@ function timberBeamResult(d, last, decimals) {
   };
   const rows = sizeRows(stepMm, Math.max(8 * b.b, 3000), stepMm, h, (hh) => evaluateH(hh).good, (hh) => {
     const { x, sls, good: fit } = evaluateH(hh);
-    const w = governingDeflection(sls);
     return {
       value: hh,
       label: `${f(b.b, 0)}/${f(hh, 0)}`,
       good: fit,
-      cells: `<td class="num">${f(x.mRd, 1)}</td><td class="num">${f(x.vRd, 1)}</td><td class="num">${pctText(x.etaM)} %</td><td class="num">${pctText(x.etaV)} %</td><td class="num">${w ? `${f(w.w * 1000, 1)}${w.cantilever ? ' K' : ''}` : '–'}</td>`,
+      cells: `<td class="num">${f(x.mRd, 1)}</td><td class="num">${f(x.vRd, 1)}</td><td class="num">${pctText(x.etaM)} %</td><td class="num">${pctText(x.etaV)} %</td><td class="num">${deflectionCell(sls)}</td>`,
     };
   });
   const list = sizeTable(`Höhen bei b = ${f(b.b, 0)} mm`,
@@ -1075,32 +827,10 @@ function pickColumn(c, columns) {
   return columns.reduce((best, x) => (x.compression > best.compression ? x : best), columns[0]);
 }
 
+// Knicklängen um y und z (Eulerfall oder eigenes β, um z anders gehalten) und der Schritt „Knicklänge“:
+// shared/column-check.js und shared/column-steps.js, gleich in BeamSmith Web
 function columnLengths(c, L) {
-  const caseBeta = (id) => EULER_CASES.find((e) => e.id === id).beta;
-  const beta = c.beta > 0 ? c.beta : caseBeta(c.euler);
-  const LkY = beta * L;
-  let LkZ = LkY;
-  let betaZ = beta;
-  let Lz = L;
-  if (c.zOwn) {
-    betaZ = c.betaZ > 0 ? c.betaZ : caseBeta(c.eulerZ);
-    Lz = c.Lz > 0 ? c.Lz : L;
-    LkZ = betaZ * Lz;
-  }
-  return { L, beta, betaZ, Lz, LkY, LkZ };
-}
-
-function lengthStep(c, k, number) {
-  const euler = EULER_CASES.find((e) => e.id === c.euler);
-  const eulerZ = EULER_CASES.find((e) => e.id === c.eulerZ);
-  // mit eigenem β gilt der Eulerfall nicht mehr: dann nur das β nennen
-  const yText = c.beta > 0 ? `β = ${c.beta} frei gewählt` : escapeHtml(euler.text);
-  const zText = c.betaZ > 0 ? `β<sub>z</sub> = ${c.betaZ} frei gewählt` : eulerZ ? escapeHtml(eulerZ.text) : '';
-  let body = given(c.zOwn ? `Um y: ${yText}. Um z: ${zText}.` : yText);
-  body += res(`L_{K${c.zOwn ? ',y' : ''}} = \\beta \\cdot L = ${k.beta} \\cdot ${f(k.L, 2)} = ${uu(f(k.LkY, 2), 'm')}`);
-  if (c.zOwn) body += res(`L_{K,z} = \\beta_z \\cdot L_z = ${k.betaZ} \\cdot ${f(k.Lz, 2)} = ${uu(f(k.LkZ, 2), 'm')}`);
-  body += note(c.zOwn ? 'Um die schwache Achse z ist die Stütze anders gehalten: eigene Länge und Lagerung.' : 'Gleiche Knicklänge um beide Achsen, massgebend ist dann die schwache Achse.');
-  return step(number, 'Knicklänge', 'Eulerfall', body);
+  return sharedLengths({ L, euler: c.euler, beta: c.beta, zOwn: c.zOwn, Lz: c.Lz, eulerZ: c.eulerZ, betaZ: c.betaZ });
 }
 
 // Länge und Bemessungslast der Stütze: aus dem System (Lager unter der Achse), von Hand oder aus Flächenlasten.
@@ -1176,30 +906,35 @@ function columnInput(c, last, decimals) {
     };
   }
   if (!(c.N > 0)) return { error: 'Bitte die Normalkraft N (Druck, kN) eingeben – oder eine Auflagerkraft aus dem System übernehmen.' };
-  const Nd = gamma * c.N;
-  return {
-    L: c.L,
-    Nd,
-    step: { title: 'Bemessungslast', hint: 'von Hand', body: res(factor ? `N_d = \\gamma_F \\cdot N = ${f(gamma, 2)} \\cdot ${kn(c.N)} = ${uu(kn(Nd), 'kN')}` : `N_d = ${uu(kn(Nd), 'kN')}`) },
-  };
+  // Schritt „Bemessungslast“ von Hand wie in BeamSmith Web (shared/column-steps.js)
+  return { L: c.L, Nd: gamma * c.N, gamma, manualN: c.N };
 }
 
-// Kopf des Lösungswegs: Herkunft von L und N, dann die Knicklänge
+// Kopf des Lösungswegs: Herkunft von L und N, dann die Knicklänge (shared/column-steps.js)
 function columnIntro(c, input, k) {
   let html = '';
   let n = 1;
-  html += step(n++, input.step.title, input.step.hint, input.step.body);
-  html += lengthStep(c, k, n++);
+  html += input.manualN !== undefined ? manualLoadStep(n++, { N: input.manualN, gamma: input.gamma }, step) : step(n++, input.step.title, input.step.hint, input.step.body);
+  html += lengthStep(n++, k, step);
   return { html, next: n };
 }
 
-// Biegewiderstand für den Vergleich mit dem Moment aus R_x (Stahl): W_pl,y · f_y / γ_M1
+// Biegewiderstand für den Vergleich mit dem Moment aus R_x (Stahl) wie im Trägernachweis (shared/beam-check.js):
+// W_pl,y bei Querschnittsklasse 1/2, bei Klasse 3 W̄_y (Doppel-T) bzw. W_el,y; Klasse 4 (W_eff) rechnet die App nicht
+// – dann reicht die Biegung nicht
 function steelBendingOf(input, grade) {
   const fy = STEEL_GRADES[grade];
   return (profile) => {
-    const mRd = (profile.Wply * (fy / 10)) / GAMMA_M1 / 100;
-    return columnBending(input, mRd, `${escapeHtml(profile.n)}, W<sub>pl,y</sub> · f<sub>y</sub> / γ<sub>M1</sub>`,
-      `\\frac{W_{pl,y} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(profile.Wply, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f(mRd * 100, 0)}\\,\\text{kNcm}`);
+    const r = steelBeam({ profile, grade, fy, Md: 0, Vd: 0, plastic: true });
+    const W = r.plastic ? 'W_{pl,y}' : r.wBar ? '\\bar{W}_y' : 'W_{el,y}';
+    const wText = r.plastic ? 'W<sub>pl,y</sub>' : r.wBar ? 'W̄<sub>y</sub>' : 'W<sub>el,y</sub>';
+    const bending = columnBending(input, r.mRd, `${escapeHtml(profile.n)}, ${wText} · f<sub>y</sub> / γ<sub>M1</sub>${r.cls ? `, Querschnittsklasse ${r.cls}` : ''}`,
+      `\\frac{${W} \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(r.W, 1)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f(r.mRd * 100, 0)}\\,\\text{kNcm}`);
+    if (bending && r.class4) {
+      bending.enough = false;
+      bending.text += ' Querschnittsklasse 4 bei Biegung: W<sub>eff</sub> rechnet die App nicht.';
+    }
+    return bending;
   };
 }
 
@@ -1230,16 +965,16 @@ function steelTensionResult(c, input, decimals) {
   const bending = bendingOf(p);
   const bendEta = bending ? bending.M / bending.mRd : 0;
   const top = head(`${escapeHtml(p.n)} · ${c.grade}${auto ? ' <span class="d-auto">automatisch gewählt</span>' : ''}`, Math.max(chosen.eta, bendEta), chosen.ok && (!bending || bending.enough),
-    `N<sub>t,Rd</sub> = ${f(chosen.nRd, 0)} kN · N<sub>d</sub> = ${kn(Nd)} kN Zug · ${columnLabel(col)}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
+    `N<sub>t,Rd</sub> = ${kn(chosen.nRd)} kN · N<sub>d</sub> = ${kn(Nd)} kN Zug · ${columnLabel(col)}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
     { warn: bending ? 'Nur Zug geprüft' : '', govern: bendEta > chosen.eta ? `Biegung aus ${escapeHtml(col.name)}<sub>x</sub> massgebend` : 'Zug massgebend' });
   // Hat die Biegung aus der Horizontalkraft das Profil bestimmt (leichtere reichen nur auf Zug)?
   const byBending = auto && results.find((r) => r.ok) !== chosen;
   const chosenHint = !auto ? 'von Hand gewählt' : byBending ? `leichtestes Profil, das auch die Biegung aus ${escapeHtml(col.name)}<sub>x</sub> aufnimmt` : 'leichtestes Profil, das reicht';
   const enough = p.A >= aErf - 1e-9;
   html += step(n++, `Gewählt: ${escapeHtml(p.n)}`, chosenHint, withSketch(steelSectionSvg(p), `${escapeHtml(p.n)} · auf Zug trägt die ganze Fläche A. Masse in mm.`,
-    givenSrc(`Profilwerte ${escapeHtml(p.n)}: A = ${f(p.A, 2)} cm², ${f(p.g, 1)} kg/m`, c5Page(p.f, 'section', p.n, c.grade))
+    givenSrc(`Profilwerte ${escapeHtml(p.n)}: A = ${f(p.A, 2)} cm², ${f(p.g, 1)} kg/m`, lookupRef(c5Page(p.f, 'section', p.n, c.grade)))
     + eq(`A = ${f(p.A, 2)}${unit('cm^2')} ${enough ? '\\ge' : '<'} A_{erf} = ${f(aErf, 2)}${unit('cm^2')}${checkMark(enough)}`)
-    + res(`N_{t,Rd} = \\frac{A \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(p.A, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${uu(f(chosen.nRd, 1), 'kN')}`)
+    + res(`N_{t,Rd} = \\frac{A \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(p.A, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${uu(kn(chosen.nRd), 'kN')}`)
     + note('Bruttoquerschnitt. Hat der Anschluss Schraubenlöcher, zusätzlich den Nettoquerschnitt nachweisen: N<sub>u,Rd</sub> = 0.9 · A<sub>net</sub> · f<sub>u</sub> / γ<sub>M2</sub> mit γ<sub>M2</sub> = 1.25 (SIA 263).')));
   if (bending) html += bendingStep(n++, input, bending);
   html += proof(n++, axialProof('Zug', 'N_d', 'N_{t,Rd}', Nd, chosen.nRd, chosen.eta, bending));
@@ -1275,7 +1010,7 @@ function timberTensionResult(c, input, decimals) {
   }, '<tr><th>{label}</th><th class="num">A [cm²]</th><th class="num">N<sub>t,Rd</sub> [kN]</th><th class="num">η</th><th class="c"></th></tr>');
   const part = `${col.below ? 'Zugstab' : 'Hänger'} in Holz (Zug)`;
   const top = head(`${material.text.split(' ')[0]} · ${name}${auto ? ` <span class="d-auto">${auto}</span>` : ''}`, Math.max(r.eta, bendEta), r.ok && (!bending || bending.enough),
-    `N<sub>t,Rd</sub> = ${f(r.nRd, 1)} kN · N<sub>d</sub> = ${kn(Nd)} kN Zug · ${columnLabel(col)}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
+    `N<sub>t,Rd</sub> = ${kn(r.nRd)} kN · N<sub>d</sub> = ${kn(Nd)} kN Zug · ${columnLabel(col)}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
     + (auto && !r.ok ? failText(['auch der grösste gesuchte Querschnitt reicht nicht – Last oder Holzklasse prüfen']) : ''),
     { warn: bending ? 'Nur Zug geprüft' : '', govern: bendEta > r.eta ? `Biegung aus ${escapeHtml(col.name)}<sub>x</sub> massgebend` : 'Zug massgebend' });
   const exposureText = escapeHtml(TIMBER_EXPOSURE.find((e) => e.id === c.exposure).text.split(':')[0]);
@@ -1297,12 +1032,14 @@ function timberTensionResult(c, input, decimals) {
     : eq(`A = b \\cdot h = ${f(bw, 0)} \\cdot ${f(hw, 0)} = ${f(r.section.A, 0)}${unit('mm^2')}`);
   html += step(n++, 'Zugwiderstand', name, withSketch(timberSectionSvg({ shape: c.shape, b: bw, h: hw, d: dw }), `${name} · auf Zug trägt die ganze Fläche.`,
     area
-    + res(`N_{t,Rd} = f_{t,0,d} \\cdot A = ${f(r.ft0d, 2)} \\cdot ${f(r.section.A, 0)}\\,\\text{N} = ${uu(f(r.nRd, 1), 'kN')}`)
+    + res(`N_{t,Rd} = f_{t,0,d} \\cdot A = ${f(r.ft0d, 2)} \\cdot ${f(r.section.A, 0)}\\,\\text{N} = ${uu(kn(r.nRd), 'kN')}`)
     + note('Bruttoquerschnitt. Bohrungen, Einschnitte und Verbindungsmittel schwächen das Holz: Am Anschluss mit dem Nettoquerschnitt nachweisen – dort entscheidet sich ein Zugstab aus Holz meistens.')));
   if (bending) html += bendingStep(n++, input, bending);
   html += proof(n++, axialProof('Zug', 'N_d', 'N_{t,Rd}', Nd, r.nRd, r.eta, bending));
   return { top: resultTop(top, list, timberSectionSvg({ shape: c.shape, b: bw, h: hw, d: dw }), name), steps: html, part };
 }
+
+// Querschnittsklasse unter Druck und wirksame Fläche A_eff (Klasse 4): shared/column-steps.js classLines
 
 // Lösungsweg Stahlstütze: 1 Stütze bzw. Bemessungslast, 2 Knicklänge, 3 Querschnittswerte, 4 Schlankheit,
 // 5 Knickspannungskurve und Abminderung, 6 Knickwiderstand, (Biegung aus R_x), am Schluss Nachweis
@@ -1316,7 +1053,7 @@ function steelColumnResult(d, last, decimals) {
   exp = { kind: 'steelColumn', c, input, k, grade: c.grade };
   const intro = columnIntro(c, input, k);
   const list = familyProfiles(data.profiles, c.family);
-  const results = list.map((profile) => steelColumn({ profile, grade: c.grade, LkY: k.LkY, LkZ: k.LkZ, Nd, c4: data.c4 }));
+  const results = list.map((profile) => steelColumn({ profile, grade: c.grade, LkY: k.LkY, LkZ: k.LkZ, Nd }));
   // Biegung aus einer Horizontalkraft am Fuss (nur zum Vergleich, ohne Interaktion)
   const bendingOf = steelBendingOf(input, c.grade);
   let chosen = c.profile ? results.find((r) => r.profile.n === c.profile) : null;
@@ -1336,45 +1073,17 @@ function steelColumnResult(d, last, decimals) {
   const sameSteelAxes = Math.abs(chosen.y.nRd - chosen.z.nRd) < 1e-9;
   const byBending = auto && results.find((r) => r.ok) !== chosen;
   const top = head(`${escapeHtml(p.n)} · ${c.grade}${auto ? ' <span class="d-auto">automatisch gewählt</span>' : ''}`, Math.max(chosen.eta, bendEta), chosen.ok && (!bending || bending.enough),
-    `N<sub>K,Rd</sub> = ${f(chosen.nRd, 0)} kN${sameSteelAxes ? '' : ` (Knicken um ${gov.axis})`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${columnLabel(input.column)}, L = ${f(input.L, 2)} m` : ''}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
+    `N<sub>K,Rd</sub> = ${kn(chosen.nRd)} kN${sameSteelAxes ? '' : ` (Knicken um ${gov.axis})`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${columnLabel(input.column)}, L = ${f(input.L, 2)} m` : ''}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
     { warn: bending ? 'Nur Knicken geprüft' : '', govern: bendEta > chosen.eta ? `Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameSteelAxes ? 'beide Achsen gleich' : `Knicken um ${gov.axis} massgebend` });
   let html = intro.html;
   let n = intro.next;
-  const weakSteel = p.iz <= p.iy ? 'z' : 'y';
-  html += step(n++, `Querschnittswerte ${escapeHtml(p.n)}`, byBending ? `Profiltabelle · gewählt wegen der Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub>` : 'Profiltabelle', withSketch(steelSectionSvg(p, { buckling: sameSteelAxes ? null : gov.axis }), sameSteelAxes ? `${escapeHtml(p.n)} · beide Achsen gleich. Masse in mm.` : bucklingCaption(gov.axis, weakSteel),
-    eqSrc(`A = ${f(p.A, 2)}${unit('cm^2')},\\qquad i_y = ${f(p.iy, 2)}${unit('cm')},\\qquad i_z = ${f(p.iz, 2)}${unit('cm')}`, c5Page(p.f, 'section', p.n, c.grade))
-    + given(`${escapeHtml(p.n)}: h = ${f(p.h, 0)} mm, b = ${f(p.b, 0)} mm${p.tf ? `, t<sub>f</sub> = ${f(p.tf, 1)} mm` : ''}${p.t ? `, t = ${f(p.t, 1)} mm` : ''}, ${f(p.g, 1)} kg/m`)
-    + note('Der kleinere Trägheitsradius i gehört zur Achse, um die die Stütze am ehesten knickt.')));
-  const ax = [chosen.y, chosen.z];
-  const slender = ax.filter((a) => a.lambdaK > 200).sort((a, b) => b.lambdaK - a.lambdaK); // grösste zuerst
-  html += step(n++, 'Schlankheit', '',
-    ax.map((a) => eq(`\\lambda_{K,${a.axis}} = \\frac{L_{K${c.zOwn ? `,${a.axis}` : ''}}}{i_${a.axis}} = \\frac{${f(a.Lk * 100, 0)}}{${f(a.i, 2)}} = ${f(a.lambdaK, 1)}`)).join('')
-    + eq(`\\lambda_E = \\pi \\sqrt{\\frac{E}{f_y}} = \\pi \\sqrt{\\frac{${E_STEEL}}{${fy}}} = ${f(chosen.y.lambdaE, 1)}`)
-    + ax.map((a) => res(`\\bar{\\lambda}_{K,${a.axis}} = \\frac{\\lambda_{K,${a.axis}}}{\\lambda_E} = \\frac{${f(a.lambdaK, 1)}}{${f(a.lambdaE, 1)}} = ${underlined(f(a.lambdaBar, 3))}`)).join('')
-    + (slender.length ? note(`<b class="d-warn">λ<sub>K</sub> = ${f(slender[0].lambdaK, 0)} &gt; 200:</b> zu schlank für ein Haupttragelement (Grenzen: 200 Haupttragelemente, 250 Verbände).`) : ''));
-  html += step(n++, 'Knickspannungskurve und Abminderung', 'SIA 263',
-    ax.map((a) => given(`Achse ${a.axis}: Knickspannungskurve ${a.curve}, α<sub>K</sub> = ${CURVE_ALPHA[a.curve]}`)
-      + note(`Kurve ${a.curve}: ${curveReason(p, a.axis)}.`)
-      + eq(`\\Phi_{K,${a.axis}} = 0.5 \\left[1 + \\alpha_K (\\bar{\\lambda}_K - 0.2) + \\bar{\\lambda}_K^2\\right] = 0.5 \\left[1 + ${a.alpha} \\cdot (${f(a.lambdaBar, 3)} - 0.2) + ${f(a.lambdaBar, 3)}^2\\right] = ${f(a.phi, 3)}`)
-      + res(`\\chi_{K,${a.axis}} = \\frac{1}{\\Phi_K + \\sqrt{\\Phi_K^2 - \\bar{\\lambda}_K^2}} = \\frac{1}{${f(a.phi, 3)} + \\sqrt{${f(a.phi, 3)}^2 - ${f(a.lambdaBar, 3)}^2}} = ${underlined(f(a.chi, 3))}`)).join('')
-    + note('χ<sub>K</sub> kann auch aus den Tabellen C4/06 abgelesen werden (Schritt 0.01 in λ̄<sub>K</sub>) – gleiche Werte.'));
-  // C4-Seite nur, wo ein Wert wirklich aus der Tabelle kommt
-  const c4Ref = (a) => c4Page(p.f, c.grade, a.axis, a.Lk, p.n);
-  let body = ax.map((a) => eq(`N_{K,Rd,${a.axis}} = \\frac{\\chi_{K,${a.axis}} \\cdot A \\cdot f_y}{\\gamma_{M1}} = \\frac{${f(a.chi, 3)} \\cdot ${f(p.A, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${f(a.nRdFormula, 0)}${unit('kN')}`)
-    + (a.fromTable
-      ? givenSrc(`Achse ${a.axis}: Die C4-Tabelle liegt hier ${f((1 - a.c4.ratio) * 100, 1)} % unter der Formel (schlanker Querschnitt, Klasse 4, lokales Beulen). Massgebend ist der Tabellenwert N<sub>K,Rd,${a.axis}</sub> = ${f(a.nRd, 0)} kN.`, c4Ref(a))
-      : '')).join('');
-  body += res(`N_{K,Rd} = \\min(N_{K,Rd,y}, N_{K,Rd,z}) = \\min(${f(chosen.y.nRd, 0)}, ${f(chosen.z.nRd, 0)}) = ${uu(f(chosen.nRd, 0), 'kN')}\\quad (\\text{${sameSteelAxes ? 'beide Achsen gleich' : `Knicken um ${gov.axis}`}})`);
-  const tableNotes = ax.map((a) => {
-    if (!a.c4 || a.fromTable) return '';
-    if (a.c4.outOfRange) return `Achse ${a.axis}: L<sub>K</sub> ausserhalb der C4-Tabelle (bis ${f(a.c4.max, 1)} m).`;
-    const diff = ((a.c4.nRd - a.nRdFormula) / a.nRdFormula) * 100;
-    const where = a.c4.exact ? `bei ${f(a.c4.L1, 2)} m` : `zwischen ${f(a.c4.L0, 2)} m (${f(a.c4.N0, 0)} kN) und ${f(a.c4.L1, 2)} m (${f(a.c4.N1, 0)} kN) interpoliert`;
-    return `Achse ${a.axis}: ${f(a.c4.nRd, 0)} kN ${where}${Math.abs(diff) >= 0.5 ? ` (${diff > 0 ? '+' : '−'}${f(Math.abs(diff), 1)} % zur Formel)` : ''}${src(c4Ref(a))}.`;
-  }).filter(Boolean);
-  // als Angabe (auch im Prüfungsmodus): die Musterlösungen schreiben den Tabellenwert mit Seite dazu
-  if (tableNotes.length) body += given(`Vergleich mit den Bemessungstafeln SZS C4 (Vorbemessung): ${tableNotes.join(' ')}`);
-  html += step(n++, 'Knickwiderstand', 'f<sub>y</sub> in kN/cm², A in cm²', body);
+  // 3 Querschnittswerte · 4 Schlankheit · 5 Knickspannungskurve und Abminderung · 6 Knickwiderstand (gleich in BeamSmith Web)
+  const out = steelColumnSteps({
+    start: n, chosen, profile: p, grade: c.grade, zOwn: c.zOwn,
+    hint: byBending ? `Profiltabelle · gewählt wegen der Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub>` : 'Profiltabelle',
+  }, step);
+  html += out.html;
+  n = out.next;
   if (bending) html += bendingStep(n++, input, bending);
   html += proof(n++, axialProof('Knicken', 'N_d', 'N_{K,Rd}', Nd, chosen.nRd, chosen.eta, bending));
   return { top: resultTop(top, candidateTable(results, chosen, 'column', withBending(bendingOf)), steelSectionSvg(p, { buckling: sameSteelAxes ? null : gov.axis }), sameSteelAxes ? `${escapeHtml(p.n)} · beide Achsen gleich` : `${escapeHtml(p.n)} · <b class="d-sec-red">rot</b>: knickt um ${gov.axis}`), steps: html };
@@ -1443,6 +1152,8 @@ function searchTimberSection(c, stepMm, fits) {
   return { bw, hw, dw, auto };
 }
 
+// f_c,0,d = f_c,0,k / γ_M mit Seitenmarke HBT: shared/column-steps.js fc0dText
+
 // Lösungsweg Holzstütze: 1 Stütze bzw. Bemessungslast, 2 Knicklänge, 3 Querschnittswerte, 4 Schlankheit,
 // 5 Knickbeiwert k_c, 6 Knickwiderstand, (Biegung aus R_x), am Schluss Nachweis
 function timberColumnResult(d, last, decimals) {
@@ -1478,59 +1189,22 @@ function timberColumnResult(d, last, decimals) {
   }, '<tr><th>{label}</th><th class="num">A [cm²]</th><th class="num">N<sub>K,Rd,y</sub> [kN]</th><th class="num">N<sub>K,Rd,z</sub> [kN]</th><th class="num">η</th><th class="c"></th></tr>');
   const sameAxes = round || Math.abs(r.y.nRd - r.z.nRd) < 1e-9;
   const top = head(`${material.text.split(' ')[0]} · ${name}${auto ? ` <span class="d-auto">${auto}</span>` : ''}`, Math.max(r.eta, bendEta), r.ok && (!bending || bending.enough),
-    `N<sub>K,Rd</sub> = ${f(r.nRd, 1)} kN${sameAxes ? '' : ` (Knicken um ${r.governing.axis})`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${columnLabel(input.column)}, L = ${f(input.L, 2)} m` : ''}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
+    `N<sub>K,Rd</sub> = ${kn(r.nRd)} kN${sameAxes ? '' : ` (Knicken um ${r.governing.axis})`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${columnLabel(input.column)}, L = ${f(input.L, 2)} m` : ''}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
     + (auto && !r.ok ? failText(['auch der grösste gesuchte Querschnitt reicht nicht – Last, Knicklänge oder Holzklasse prüfen']) : ''),
     { warn: bending ? 'Nur Knicken geprüft' : '', govern: bendEta > r.eta ? `Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameAxes ? (round ? '' : 'beide Achsen gleich') : `Knicken um ${r.governing.axis} massgebend` });
   let html = intro.html;
   let n = intro.next;
-  // Rundholz mit gleicher Knicklänge: nur eine Richtung zeigen
-  const ax = round && Math.abs(k.LkY - k.LkZ) < 1e-12 ? [r.governing] : [r.y, r.z];
-  const sub = (a) => (ax.length === 1 ? '' : `_${a.axis}`);
-  const subComma = (a) => (ax.length === 1 ? '' : `,${a.axis}`);
-  const section = round
-    ? res(`A = \\frac{\\pi \\cdot d^2}{4} = \\frac{\\pi \\cdot ${f(dw, 0)}^2}{4} = ${uu(f(r.section.A, 0), 'mm^2')},\\qquad i = \\frac{d}{4} = ${uu(f(r.y.i, 1), 'mm')}`)
-    : res(`A = b \\cdot h = ${f(bw, 0)} \\cdot ${f(hw, 0)} = ${uu(f(r.section.A, 0), 'mm^2')}`)
-      + res(`i_y = \\frac{h}{\\sqrt{12}} = \\frac{${f(hw, 0)}}{\\sqrt{12}} = ${uu(f(r.y.i, 1), 'mm')},\\qquad i_z = \\frac{b}{\\sqrt{12}} = \\frac{${f(bw, 0)}}{\\sqrt{12}} = ${uu(f(r.z.i, 1), 'mm')}`);
-  const timberSketch = timberSectionSvg({ shape: c.shape, b: bw, h: hw, d: dw }, { buckling: sameAxes ? null : r.governing.axis });
-  html += step(n++, 'Querschnittswerte', name, withSketch(timberSketch, sameAxes ? `${name} · ${round ? 'in jede Richtung gleich' : 'beide Achsen gleich'}.` : bucklingCaption(r.governing.axis, r.z.i <= r.y.i ? 'z' : 'y'),
-    section + (round ? '' : note('i = h/√12 = 0.289 · h; für Knicken um z zählt die Breite b.'))));
-  const slender = ax.filter((a) => a.lambda > 150).sort((a, b) => b.lambda - a.lambda); // grösste zuerst
-  html += step(n++, 'Schlankheit', '',
-    ax.map((a) => res(`\\lambda${sub(a)} = \\frac{L_{K${c.zOwn ? `,${a.axis}` : ''}}}{i${sub(a)}} = \\frac{${f(a.Lk * 1000, 0)}}{${f(a.i, 1)}} = ${f(a.lambda, 1)},\\qquad \\lambda_{rel${subComma(a)}} = \\frac{\\lambda${sub(a)}}{${material.lambda0}} = ${underlined(f(a.lambdaRel, 3))}`)).join('')
-    + note(`λ<sub>rel</sub> = λ / ${material.lambda0} für ${material.glulam ? 'Brettschichtholz' : 'Vollholz'} (vereinfacht, wie an der Bauschule üblich).${slender.length ? ` <b class="d-warn">λ = ${f(slender[0].lambda, 0)} &gt; 150: zu schlank</b> (Grenze 150, Windverbände 200).` : ' Grenze λ ≤ 150 eingehalten.'}`));
-  const betaC = material.glulam ? 0.1 : 0.2;
-  const kcLine = (a) => {
-    if (c.kcTable) {
-      const row = `\\lambda_{rel${subComma(a)}} = ${f(a.lambdaRel, 3)} \\;\\rightarrow\\; \\text{Zeile } ${f(a.used, 2)}`;
-      return resSrc(a.k === null ? `${row} \\;\\Rightarrow\\; k_{c${subComma(a)}} = ${underlined('1.0')}` : `${row}:\\quad k_{c${subComma(a)}} = ${underlined(f(a.kc, 3))}`, hbtPage('kc'));
-    }
-    return a.k === null
-      ? res(`\\lambda_{rel${subComma(a)}} = ${f(a.lambdaRel, 3)} \\le 0.3 \\;\\Rightarrow\\; k_{c${subComma(a)}} = ${underlined('1.0')}`)
-      : eq(`k${sub(a)} = 0.5 \\left[1 + \\beta_c (\\lambda_{rel} - 0.3) + \\lambda_{rel}^2\\right] = 0.5 \\left[1 + ${betaC} \\cdot (${f(a.lambdaRel, 3)} - 0.3) + ${f(a.lambdaRel, 3)}^2\\right] = ${f(a.k, 3)}`)
-        + res(`k_{c${subComma(a)}} = \\frac{1}{k + \\sqrt{k^2 - \\lambda_{rel}^2}} = \\frac{1}{${f(a.k, 3)} + \\sqrt{${f(a.k, 3)}^2 - ${f(a.lambdaRel, 3)}^2}} = ${underlined(f(a.kc, 3))}`);
-  };
-  html += step(n++, '<span>Knickbeiwert k<sub>c</sub></span>', c.kcTable ? 'aus der Tabelle abgelesen' : `β<sub>c</sub> = ${material.glulam ? '0.1 (Brettschichtholz)' : '0.2 (Vollholz)'}`,
-    (c.kcTable ? '' : given(`β<sub>c</sub> = ${material.glulam ? '0.1 (Brettschichtholz)' : '0.2 (Vollholz)'}`))
-    + ax.map(kcLine).join('')
-    + note(c.kcTable
-      ? `Wie an der Bauschule üblich: λ<sub>rel</sub> auf zwei Stellen runden; liegt der Wert zwischen zwei Tabellenzeilen (Schritt 0.02, also ungerade Hundertstel), die nächsthöhere Zeile nehmen und k<sub>c</sub> ablesen. Die Tabelle folgt k<sub>c</sub> = 1 / (k + √(k² − λ<sub>rel</sub>²)) mit k = 0.5·[1 + β<sub>c</sub>(λ<sub>rel</sub> − 0.3) + λ<sub>rel</sub>²], β<sub>c</sub> = ${material.glulam ? '0.1 (BSH)' : '0.2 (Vollholz)'}.`
-      : 'Formel nach SIA 265, exakt ohne Tabellenrundung.'));
+  // 3 Querschnittswerte · 4 Schlankheit · 5 Knickbeiwert k_c · 6 Knickwiderstand (gleich in BeamSmith Web)
   const fc0d = r.y.fc0d;
-  const exposureText = escapeHtml(TIMBER_EXPOSURE.find((e) => e.id === c.exposure).text.split(':')[0]);
-  let body = givenSrc(`${escapeHtml(c.timber)}: f<sub>c,0,d</sub> = ${f(material.fc0d, 1)} N/mm²`, HBT_PLAIN);
-  if (etaW < 1) body += given(`η<sub>w</sub> = ${etaW} (${exposureText})`) + eq(`f_{c,0,d} \\cdot \\eta_w = ${f(material.fc0d, 1)} \\cdot ${etaW} = ${f(fc0d, 2)}${unit('N/mm^2')}`);
-  const nLine = (a) => `N_{K,Rd${subComma(a)}} = k_{c${subComma(a)}} \\cdot f_{c,0,d}${etaW < 1 ? ' \\cdot \\eta_w' : ''} \\cdot A = ${f(a.kc, 3)} \\cdot ${f(fc0d, 2)} \\cdot ${f(a.A, 0)}\\,\\text{N}`;
-  if (ax.length > 1) {
-    body += ax.map((a) => eq(`${nLine(a)} = ${f(a.nRd, 1)}${unit('kN')}`)).join('');
-    body += res(`N_{K,Rd} = \\min(N_{K,Rd,y}, N_{K,Rd,z}) = \\min(${f(r.y.nRd, 1)}, ${f(r.z.nRd, 1)}) = ${uu(f(r.nRd, 1), 'kN')}\\quad (\\text{${sameAxes ? 'beide Achsen gleich' : `Knicken um ${r.governing.axis}`}})`);
-  } else {
-    body += res(`${nLine(ax[0])} = ${uu(f(r.nRd, 1), 'kN')}`);
-  }
-  if (!round && auto === 'Höhe automatisch' && r.governing.axis === 'z') {
-    const hErf = (Nd * 1000) / (r.z.kc * fc0d * bw);
-    body += note(`Gesuchte Höhe: h<sub>erf</sub> = N<sub>d</sub> / (k<sub>c,z</sub> · f<sub>c,0,d</sub> · b) = ${f(hErf, 0)} mm → gewählt ${f(hw, 0)} mm.`);
-  }
-  html += step(n++, 'Knickwiderstand', escapeHtml(material.text), body);
+  const heightNote = !round && auto === 'Höhe automatisch' && r.governing.axis === 'z'
+    ? `Gesuchte Höhe: h<sub>erf</sub> = N<sub>d</sub> / (k<sub>c,z</sub> · f<sub>c,0,d</sub> · b) = ${f((Nd * 1000) / (r.z.kc * fc0d * bw), 0)} mm → gewählt ${f(hw, 0)} mm.`
+    : '';
+  const out = timberColumnSteps({
+    start: n, r, material, grade: c.timber, etaW, exposureText: escapeHtml(TIMBER_EXPOSURE.find((e) => e.id === c.exposure).text.split(':')[0]),
+    table: c.kcTable, zOwn: c.zOwn, heightNote,
+  }, step);
+  html += out.html;
+  n = out.next;
   if (bending) html += bendingStep(n++, input, bending);
   html += proof(n++, axialProof('Knicken', 'N_d', 'N_{K,Rd}', Nd, r.nRd, r.eta, bending));
   return { top: resultTop(top, list, timberSectionSvg({ shape: c.shape, b: bw, h: hw, d: dw }, { buckling: sameAxes ? null : r.governing.axis }), sameAxes ? name : `${name} · <b class="d-sec-red">rot</b>: knickt um ${r.governing.axis}`), steps: html };
@@ -1539,7 +1213,7 @@ function timberColumnResult(d, last, decimals) {
 // ---------- Ohne Browser (Tests) ----------
 
 // Ergebnis und Lösungsweg der Bemessung als HTML, ohne DOM (die Tests in Node prüfen damit die Form des
-// Lösungswegs). tables: { profiles, c4 } wie nach dem Nachladen. Der Zustand der Karte bleibt unverändert.
+// Lösungswegs). tables: { profiles } wie nach dem Nachladen. Der Zustand der Karte bleibt unverändert.
 export function renderDesignHtml(design, last, { tables, decimals = 2, explain = false } = {}) {
   const saved = { data, explainOn, exp, termsSeen, beamLine };
   data = tables;

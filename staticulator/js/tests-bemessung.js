@@ -1,15 +1,18 @@
-// Prüft die Bemessung (bemessung.js): Biegelinie gegen Lehrbuchformeln, Knicken gegen SZS C4.
+// Prüft die Bemessung (bemessung.js): Biegelinie gegen Lehrbuchformeln, Knicken nach SIA 263 / EN 1993-1-5 von Hand
+// nachgerechnet, Musterlösungen aus dem Unterricht. Ohne Werte aus gekauften Tabellenwerken (der Vergleich mit
+// SZS C4/C5 und den Holzbautabellen läuft privat im BeamSmith-Repo, tools/abgleich-tabellen.mjs).
 import { solve, internalForces } from './statik.js';
 import { deflection, steelColumn, steelAxis, timberColumn, steelBeam, timberBeam, maxSpan, kcTableRow, steelTension, timberTension, STEEL_GRADES, TIMBER } from './bemessung.js';
 import { PROFILES } from '../data/profiles.js';
-import { GRIDS, TABLE } from '../data/c4.js';
+import { profileRecord } from '../shared/steel-sections.js';
 import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
-import { termsBox } from './design-terms.js';
+import { termsBox } from '../shared/design-terms.js';
 import { renderDesignHtml, defaultDesign } from './design-ui.js';
 import { stepOutline, outlineErrors } from '../shared/steps.js';
+import { beamOutlineChecks, timberBeamTableChecks } from '../shared/tests-beam.js';
+import { columnOutlineChecks } from '../shared/tests-column.js';
 import { EXAMPLES } from './examples.js';
 
-const C4 = { GRIDS, TABLE };
 const profile = (name) => PROFILES.find((p) => p.n === name);
 const near = (actual, expected, relative) => Math.abs(actual - expected) <= Math.abs(expected) * relative;
 
@@ -51,57 +54,73 @@ function deflectionTests() {
   b = beam(10, [0, 6], [{ kind: 'q', dir: 'down', value: 10, x1: 0, x2: 10, name: '' }]);
   w = deflection(b.forces, b.xs, EI);
   checks.push({ ok: w.max.x > 0 && w.max.x < 6 && w.cantilevers.length === 1 && w.cantilevers[0].x === 10, text: `Feld 6 m + Kragarm 4 m: Feldwert bei x = ${w.max.x.toFixed(2)} m (zwischen den Lagern), Kragarm getrennt bei x = 10 m` });
-  return { title: 'Biegelinie', source: 'EI·w″ = −M gegen Lehrbuchformeln', checks };
+  // Kragarm, der sich innen stärker durchbiegt als am Ende (Feld 6 m mit q = 10, Kragarm 2 m mit q = 17.5 kN/m): von Hand
+  // ab dem Lager w(u) = −θ u + q₂ (6 c² u² − 4 c u³ + u⁴) / (24 EI) mit θ = (90 − 70) / EI; grösster Betrag innen
+  b = beam(8, [0, 6], [{ kind: 'q', dir: 'down', value: 10, x1: 0, x2: 6, name: '' }, { kind: 'q', dir: 'down', value: 17.5, x1: 6, x2: 8, name: '' }]);
+  w = deflection(b.forces, b.xs, EI);
+  const hand = (u) => (-20 * u + (17.5 * (6 * 4 * u * u - 4 * 2 * u ** 3 + u ** 4)) / 24) / EI;
+  let inner = { w: 0, x: 0 };
+  for (let k = 1; k <= 2000; k++) { const u = (2 * k) / 2000; if (Math.abs(hand(u)) > Math.abs(inner.w)) inner = { w: hand(u), x: u }; }
+  const ci = w.cantilevers[0];
+  checks.push({ ok: near(ci.w, inner.w, 0.002) && Math.abs(ci.x - 6 - inner.x) < 0.02 && Math.abs(hand(2)) < Math.abs(inner.w), text: `Kragarm innen stärker als am Ende: w = ${(ci.w * 1000).toFixed(2)} mm bei x = ${ci.x.toFixed(2)} m (von Hand ${(inner.w * 1000).toFixed(2)} mm bei ${(6 + inner.x).toFixed(2)} m, am Ende ${(hand(2) * 1000).toFixed(2)} mm)` });
+  // Ort genau statt abgetastet (gleich wie BeamSmith Web): Übung 1 (Kragarm 2 m, Feld 6.5 m, vier Einzellasten und
+  // q = 10 kN/m). Gegenrechnung: w(x) mit sehr feiner Simpson-Integration der Momentenlinie, Maximum im Feld bei
+  // x = 5.3653 m (früher abgetastet 5.36, BeamSmith 5.37)
+  const u1 = EXAMPLES.find((e) => e.title.startsWith('Übung 1')).model;
+  const r1 = solve({ pivot: 'B', ...u1 });
+  const f1 = internalForces(r1);
+  const w1 = deflection(f1, r1.reactions.map((r) => r.x), EI);
+  const n1 = 170000;
+  const h1 = 8.5 / n1;
+  let theta = 0;
+  let wv = 0;
+  const ws = [0];
+  for (let k = 0; k < n1; k++) {
+    const x = k * h1;
+    const m0 = f1.valueAt(x + 1e-12).m;
+    const mh = f1.valueAt(x + h1 / 2).m;
+    const m1 = f1.valueAt(x + h1 - 1e-12).m;
+    wv += theta * h1 - ((m0 + 2 * mh) / 6 / EI) * h1 * h1;
+    theta -= ((m0 + 4 * mh + m1) / 6 / EI) * h1;
+    ws.push(wv);
+  }
+  const wAt = (x) => ws[Math.round(x / h1)];
+  const slope1 = (wAt(8.5) - wAt(2)) / 6.5;
+  let fine = { w: 0, x: 0 };
+  for (let k = Math.round(2 / h1); k <= n1; k++) { const value = ws[k] - wAt(2) - slope1 * (k * h1 - 2); if (value > fine.w) fine = { w: value, x: k * h1 }; }
+  checks.push({ ok: near(w1.max.w, fine.w, 1e-6) && Math.abs(w1.max.x - fine.x) < 1e-4 && w1.max.x.toFixed(2) === '5.37', text: `Übung 1: w_Feld = ${(w1.max.w * 1000).toFixed(3)} mm bei x = ${w1.max.x.toFixed(4)} m, angezeigt 5.37 m (Gegenrechnung ${(fine.w * 1000).toFixed(3)} mm bei ${fine.x.toFixed(4)} m)` });
+  return { title: 'Biegelinie', source: 'EI·w″ = −M gegen Lehrbuchformeln, genau wie der Rechenkern von BeamSmith Web', checks };
 }
 
 function columnTests() {
   const checks = [];
-  // Formel gegen C4-Tabelle (Werte mit gamma_M1 = 1.05)
-  const cases = [
-    ['HEB 200', 'S235', 'z', 4.0, 1112],
-    ['HEB 200', 'S235', 'y', 4.0, null],
-    ['HEA 100', 'S235', 'y', 3.0, 348],
-    ['HEA 100', 'S235', 'y', 5.0, 200],
-  ];
-  for (const [name, grade, axis, Lk, table] of cases) {
-    const p = profile(name);
-    const a = steelAxis(p, STEEL_GRADES[grade], Lk, axis);
-    const entry = TABLE[`${name}|${grade}|${axis}`];
-    const grid = GRIDS[entry[0]];
-    const tab = table ?? entry[1 + grid.findIndex((L) => Math.abs(L - Lk) < 1e-9)];
-    checks.push({ ok: near(a.nRd, tab, 0.01), text: `${name} ${grade} um ${axis}, L_K = ${Lk} m: Formel ${a.nRd.toFixed(0)} kN, C4 ${tab} kN (Kurve ${a.curve})` });
-  }
-  // Stichprobe: gedrungene Walzprofile S235 stimmen über alle Knicklängen mit C4 überein (±1.5 %)
-  let worst = 0;
-  let count = 0;
-  for (const p of PROFILES.filter((x) => ['HEA', 'HEB'].includes(x.f) && x.h <= 300)) {
-    for (const axis of ['y', 'z']) {
-      const entry = TABLE[`${p.n}|S235|${axis}`];
-      if (!entry) continue;
-      GRIDS[entry[0]].forEach((L, k) => {
-        if (L === 0) return;
-        const a = steelAxis(p, 235, L, axis);
-        worst = Math.max(worst, Math.abs(a.nRd / entry[k + 1] - 1));
-        count++;
-      });
-    }
-  }
-  checks.push({ ok: worst < 0.015, text: `HEA/HEB bis 300, S235: ${count} Tabellenwerte, grösste Abweichung ${(worst * 100).toFixed(2)} %` });
+  // Handrechnung HEB 200 S235 um z, L_K = 4 m: λ_K = L_K / i_z, λ̄_K = λ_K / λ_E, Kurve c, χ auf drei Stellen
+  const heb = profile('HEB 200');
+  const a = steelAxis(heb, 235, 4, 'z');
+  const lam = (400 / heb.iz) / (Math.PI * Math.sqrt(210000 / 235));
+  const phi = 0.5 * (1 + 0.49 * (lam - 0.2) + lam * lam);
+  const chi = Math.round(1000 / (phi + Math.sqrt(phi * phi - lam * lam))) / 1000;
+  checks.push({ ok: a.curve === 'c' && a.cls === 1 && near(a.lambdaBar, lam, 1e-12) && a.chi === chi && near(a.nRd, (chi * heb.A * 23.5) / 1.05, 1e-12), text: `HEB 200 S235 um z, L_K = 4 m: λ̄_K = ${lam.toFixed(3)}, Kurve c, χ = ${chi}, N_K,Rd = χ · A · f_y / γ_M1 = ${a.nRd.toFixed(0)} kN` });
+  const ay = steelAxis(heb, 235, 4, 'y');
+  checks.push({ ok: ay.curve === 'b' && steelAxis(profile('IPE 300'), 235, 4, 'y').curve === 'a' && steelAxis(profile('HEM 340'), 235, 4, 'y').curve === 'b', text: 'Knicklinien nach SIA 263 Figur 7: HEB 200 um y b, IPE 300 um y a, HEM 340 um y b ((h − t_f)/b = 1.09 ≤ 1.2)' });
   // Massgebende Achse und Nachweis
-  const r = steelColumn({ profile: profile('HEB 160'), grade: 'S235', LkY: 4, LkZ: 4, Nd: 600, c4: C4 });
+  const r = steelColumn({ profile: profile('HEB 160'), grade: 'S235', LkY: 4, LkZ: 4, Nd: 600 });
   checks.push({ ok: r.governing.axis === 'z' && near(r.nRd, 620, 0.005) && r.ok, text: `HEB 160, S235, L_K = 4 m, N_d = 600 kN: N_K,Rd = ${r.nRd.toFixed(0)} kN um ${r.governing.axis}, η = ${(r.eta * 100).toFixed(0)} %` });
-  // C4 zwischen den Tabellenlängen: kein falsches „Klasse 4“ (Verhältnis Tabelle/Formel wird interpoliert)
-  for (const [name, grade, axis, Lk] of [['HEB 300', 'S235', 'z', 1.5], ['HEA 100', 'S235', 'z', 0.5], ['RRW 200x100x8', 'S355', 'z', 2.5]]) {
-    const rr = steelColumn({ profile: profile(name), grade, LkY: Lk, LkZ: Lk, Nd: 1, c4: C4 });
-    const ax = rr[axis];
-    checks.push({ ok: !ax.fromTable && Math.abs(ax.nRd - ax.nRdFormula) < 1e-9, text: `${name} ${grade} um ${axis}, L_K = ${Lk} m (zwischen zwei Tabellenlängen): Formel ${ax.nRdFormula.toFixed(0)} kN gilt, Verhältnis Tabelle/Formel ${ax.c4.ratio.toFixed(3)}` });
-  }
-  // Echter Klasse-4-Querschnitt: Tabelle liegt tiefer, Tabellenwert gilt
-  const c4case = steelColumn({ profile: profile('HEA 1000'), grade: 'S235', LkY: 4, LkZ: 4, Nd: 1, c4: C4 });
-  checks.push({ ok: c4case.y.fromTable && near(c4case.y.nRd, c4case.y.c4.N1, 1e-6), text: `HEA 1000, S235, um y, L_K = 4 m (Klasse 4): Formel ${c4case.y.nRdFormula.toFixed(0)} kN, C4 ${c4case.y.nRd.toFixed(0)} kN gilt` });
-  // Profildaten: gegen SZS C5 korrigierte Werte und innere Stimmigkeit aller Profile
-  checks.push({ ok: profile('HEB 160').Iy === 2490 && profile('HEM 400').Iz === 19330 && profile('HEB 700').Iz === 14400, text: `C5-Korrekturen: HEB 160 I_y = ${profile('HEB 160').Iy}, HEM 400 I_z = ${profile('HEM 400').Iz}, HEB 700 I_z = ${profile('HEB 700').Iz} cm⁴ (soll 2490, 19330, 14400)` });
-  const inconsistent = PROFILES.filter((p) => Math.abs(Math.sqrt(p.Iy / p.A) / p.iy - 1) > 0.02 || Math.abs(Math.sqrt(p.Iz / p.A) / p.iz - 1) > 0.02);
+  // Querschnittsklasse 4: HEA 1000 S235, Steg c = h − 2 t_f − 2 r = 868 mm, c/t = 52.6 > 42; A_eff nach EN 1993-1-5
+  const hea = profile('HEA 1000');
+  const k4 = steelColumn({ profile: hea, grade: 'S235', LkY: 4, LkZ: 4, Nd: 1 });
+  const cw = 990 - 2 * 31 - 2 * 30;
+  const lp = cw / 16.5 / (28.4 * 2);
+  const rho = (lp - 0.22) / (lp * lp);
+  const Aeff = hea.A - ((1 - rho) * cw * 16.5) / 100;
+  checks.push({ ok: k4.cls === 4 && near(k4.y.Aeff, Aeff, 1e-9) && near(k4.y.nRd, (k4.y.chi * Aeff * 23.5) / 1.05, 1e-12) && k4.y.lambdaBar < k4.y.lambdaK / k4.y.lambdaE, text: `HEA 1000 S235 (Klasse 4): Steg c/t = ${(cw / 16.5).toFixed(1)}, ρ = ${rho.toFixed(3)}, A_eff = ${Aeff.toFixed(1)} von ${hea.A} cm², N_K,Rd,y = χ · A_eff · f_y / γ_M1 = ${k4.y.nRd.toFixed(0)} kN` });
+  // Klasse 4 bei dünnwandigen Hohlprofilen (früher ohne C4-Reihe gar nicht berücksichtigt): RRK 300×6 S460
+  const rrk = steelColumn({ profile: profile('RRK 300x6'), grade: 'S460', LkY: 3, LkZ: 3, Nd: 1 });
+  checks.push({ ok: rrk.cls === 4 && rrk.eff.Aeff < 0.8 * rrk.eff.A && near(rrk.y.nRd, rrk.z.nRd, 1e-12), text: `RRK 300×6 S460 (Klasse 4): A_eff = ${rrk.eff.Aeff.toFixed(2)} von ${rrk.eff.A} cm², N_K,Rd (3 m) = ${rrk.nRd.toFixed(0)} kN` });
+  // Profildaten: alle Werte aus der eigenen Rechnung (shared/steel-sections.js) und in sich stimmig
+  const differ = PROFILES.filter((p) => { const v = profileRecord(p.n, 'cm'); return !v || Object.keys(v).some((key) => v[key] !== p[key]); });
+  checks.push({ ok: differ.length === 0 && profile('HEM 160').tw === 14 && profile('HEA 1000').r === 30 && profile('IPE 750x134').r === 17, text: `Alle ${PROFILES.length} Profile aus der eigenen Rechnung (profileRecord, cm)${differ.length ? ` – abweichend: ${differ.slice(0, 3).map((p) => p.n).join(', ')}` : ''}; korrigierte Abmessungen HEM 160 t_w = 14 mm, HE 800–1000 r = 30 mm, IPE 750x134 r = 17 mm` });
+  const inconsistent = PROFILES.filter((p) => Math.abs(Math.sqrt(p.Iy / p.A) / p.iy - 1) > 1e-4 || Math.abs(Math.sqrt(p.Iz / p.A) / p.iz - 1) > 1e-4);
   checks.push({ ok: inconsistent.length === 0, text: `Alle ${PROFILES.length} Profile: i = √(I/A) stimmt${inconsistent.length ? ` nicht bei ${inconsistent.map((p) => p.n).join(', ')}` : ''}` });
   // k_c-Ablesung: λ_rel auf zwei Stellen, ungerade Hundertstel auf die nächste Zeile
   const rowCases = [[1.3674, 1.38], [1.184, 1.18], [1.0234, 1.02], [1.031, 1.04], [2.493, 2.5], [1.355, 1.36]];
@@ -110,15 +129,27 @@ function columnTests() {
   // Holz: Kontrolle der kc-Formel (lambda_rel ≤ 0.3 → kc = 1)
   const t = timberColumn({ material: TIMBER.GL24h, shape: 'rect', b: 200, h: 200, LkY: 0.5, LkZ: 0.5, Nd: 100 });
   checks.push({ ok: t.y.kc === 1 && near(t.nRd, TIMBER.GL24h.fc0d * 40000 / 1000, 1e-9), text: `GL24h 200×200, L_K = 0.5 m: k_c = ${t.y.kc}, N_K,Rd = ${t.nRd.toFixed(1)} kN` });
-  return { title: 'Stütze (Knicken)', source: 'SIA 263 / SZS C4, SIA 265', checks };
+  return { title: 'Stütze (Knicken)', source: 'SIA 263 Figur 7, EN 1993-1-5 (wirksame Fläche), SIA 265', checks };
 }
 
 function beamDesignTests() {
   const checks = [];
   const r = steelBeam({ profile: profile('IPE 200'), grade: 'S235', Md: 40, Vd: 30, plastic: true });
-  checks.push({ ok: near(r.mRd, (220.6 * 23.5) / 1.05 / 100, 1e-6) && near(r.wErf, (40 * 100 * 1.05) / 23.5, 1e-6), text: `IPE 200, S235: M_Rd = ${r.mRd.toFixed(2)} kNm, W_pl,erf(40 kNm) = ${r.wErf.toFixed(1)} cm³` });
+  checks.push({ ok: near(r.mRd, (profile('IPE 200').Wply * 23.5) / 1.05 / 100, 1e-9) && near(r.mRd, 49.4, 0.002) && near(r.wErf, (40 * 100 * 1.05) / 23.5, 1e-6), text: `IPE 200, S235: M_Rd = W_pl,y · f_y / γ_M1 = ${r.mRd.toFixed(2)} kNm (soll 49.4), W_pl,erf(40 kNm) = ${r.wErf.toFixed(1)} cm³` });
   const t = timberBeam({ material: TIMBER.GL24h, b: 160, h: 400, Md: 50, Vd: 40 });
   checks.push({ ok: near(t.sigma, (50e6 * 6) / (160 * 400 ** 2), 1e-9) && near(t.tau, (1.5 * 40000) / (160 * 400), 1e-9), text: `GL24h 160×400: σ = ${t.sigma.toFixed(2)} N/mm², τ = ${t.tau.toFixed(3)} N/mm²` });
+  // Querschnittsklasse bei Biegung um y (shared/beam-check.js, gleich in BeamSmith Web): W_pl nur bei Klasse 1/2.
+  // HEA 260 S355: Flansch c/t = (260 − 7.5 − 48) / 2 / 12.5 = 8.18 > 10 ε = 8.14 → Klasse 3, elastisch mit der
+  // Spannung in Flanschmitte wie SIA 263 und C5: W̄_y = I_y / ((h − t_f)/2) = 10 455 / 11.875 = 880.4 cm³,
+  // M_Rd = 880.4 · 35.5 / 1.05 = 297.7 kNm (mit W_el,y wären es 282.8 kNm)
+  const hea = profile('HEA 260');
+  const c3 = steelBeam({ profile: hea, grade: 'S355', Md: 200, Vd: 50, plastic: true });
+  const wBar = hea.Iy / ((hea.h - hea.tf) / 20);
+  checks.push({ ok: c3.cls === 3 && c3.plastic === false && near(c3.wBar, wBar, 1e-12) && near(c3.mRd, (wBar * 35.5) / 1.05 / 100, 1e-9) && near(c3.mRd, 297.7, 0.0005) && c3.ok, text: `HEA 260 S355: Klasse 3 → elastisch mit W̄_y = I_y / ((h − t_f)/2) = ${wBar.toFixed(1)} cm³, M_Rd = ${c3.mRd.toFixed(1)} kNm (soll 297.7; mit W_el,y ${((hea.Wy * 35.5) / 1.05 / 100).toFixed(1)}, plastisch ${((hea.Wply * 35.5) / 1.05 / 100).toFixed(1)})` });
+  // Klasse 4: RRW 400x10 S355 (Wand c/t = (400 − 30) / 10 = 37 > 42 ε = 34.2) – nicht nachgewiesen, nie automatisch gewählt
+  const c4 = steelBeam({ profile: profile('RRW 400x10'), grade: 'S355', Md: 50, Vd: 20, plastic: true });
+  const auto = PROFILES.filter((x) => x.f === 'RRW').sort((a, c) => a.g - c.g).find((x) => steelBeam({ profile: x, grade: 'S355', Md: 400, Vd: 50 }).ok);
+  checks.push({ ok: c4.cls === 4 && c4.class4 && !c4.ok && c4.classEta > 1 && steelBeam({ profile: auto, grade: 'S355', Md: 400, Vd: 50 }).cls <= 3, text: `RRW 400x10 S355: Klasse 4 nicht erfüllt (c/t ${c4.classPart.ratio.toFixed(1)} > ${c4.classPart.limit.toFixed(1)}); leichtestes passendes RRW für 400 kNm: ${auto.n} (Klasse ${steelBeam({ profile: auto, grade: 'S355', Md: 400, Vd: 50 }).cls})` });
   return { title: 'Träger', source: 'Biegung und Schub', checks };
 }
 
@@ -126,7 +157,7 @@ function beamDesignTests() {
 function tensionTests() {
   const checks = [];
   const s = steelTension({ profile: profile('IPE 200'), grade: 'S235', Nd: 200 });
-  checks.push({ ok: near(s.nRd, (28.5 * 23.5) / 1.05, 1e-9) && near(s.aErf, (200 * 1.05) / 23.5, 1e-9) && s.ok, text: `IPE 200, S235, N_d = 200 kN Zug: N_t,Rd = ${s.nRd.toFixed(1)} kN (soll 637.9), A_erf = ${s.aErf.toFixed(2)} cm² (soll 8.94)` });
+  checks.push({ ok: near(s.nRd, (profile('IPE 200').A * 23.5) / 1.05, 1e-9) && near(s.nRd, 637.9, 0.001) && near(s.aErf, (200 * 1.05) / 23.5, 1e-9) && s.ok, text: `IPE 200, S235, N_d = 200 kN Zug: N_t,Rd = ${s.nRd.toFixed(1)} kN (soll 637.9), A_erf = ${s.aErf.toFixed(2)} cm² (soll 8.94)` });
   const t = timberTension({ material: TIMBER.C24, b: 120, h: 220, Nd: 100 });
   checks.push({ ok: near(t.nRd, (8.5 * 120 * 220) / 1000, 1e-9) && near(t.eta, 100 / 224.4, 1e-9), text: `C24 120/220, N_d = 100 kN Zug: N_t,Rd = ${t.nRd.toFixed(1)} kN (soll 224.4 mit f_t,0,d = 8.5)` });
   const w = timberTension({ material: TIMBER.GL24h, shape: 'round', d: 200, Nd: 300, etaW: 0.8 });
@@ -137,15 +168,59 @@ function tensionTests() {
 }
 
 export function runDesignTests() {
-  return [deflectionTests(), columnTests(), beamDesignTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests()];
+  return [deflectionTests(), columnTests(), beamDesignTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests()];
 }
+
+// Trägernachweis: dieselben Schritte und Nachweiszeilen wie BeamSmith Web für dieselben Fälle (Erwartung in
+// shared/tests-beam.js, gleich in beiden Apps), dazu die Holzwerte gegen die gemeinsame Tabelle
+function sameOutlineTests() {
+  const tables = { profiles: PROFILES };
+  const render = (c, opts = {}) => {
+    const model = {
+      axis: [{ x: 0, z: 0 }, { x: c.system.length, z: 0 }],
+      supports: c.system.supports.map(([type, x], i) => ({ name: 'ABCDEF'[i], type, x, z: null })),
+      loads: c.system.loads.map((l) => ({ kind: 'q', dir: 'down', value: l.q, x1: l.x1, x2: l.x2, name: '' })),
+      pivot: 'B',
+    };
+    const result = solve(model);
+    const d = defaultDesign();
+    const x = c.design;
+    Object.assign(d.beam, { gamma: x.gamma, limit: x.limit });
+    if (x.material === 'steel') Object.assign(d.beam, { material: 'steel', family: x.family, grade: x.grade, plastic: x.plastic, profile: x.profile });
+    else Object.assign(d.beam, { material: 'timber', timber: x.timber, b: x.b, h: x.h, exposure: x.exposure, lA: x.lA });
+    return renderDesignHtml(d, { result, forces: result.ok ? internalForces(result) : null }, { tables, explain: !!opts.explain }).steps;
+  };
+  return { title: 'Trägernachweis: gleicher Lösungsweg wie BeamSmith Web', source: 'shared/tests-beam.js (erwartete Gliederung für beide Apps)', checks: [...beamOutlineChecks(render), ...timberBeamTableChecks(TIMBER)] };
+}
+
+// Stütze: dieselben Schritte, Bausteine und Formeln wie BeamSmith Web für dieselben Fälle (Erwartung in
+// shared/tests-column.js, gleich in beiden Apps): N_d und L von Hand, Profil bzw. Holzquerschnitt von Hand gewählt
+function sameColumnTests() {
+  const tables = { profiles: PROFILES };
+  const render = (c, opts = {}) => {
+    const result = solve({ ...beamModel(), pivot: 'B' });
+    const d = defaultDesign();
+    const x = c.design;
+    d.tab = 'column';
+    Object.assign(d.column, { source: 'direct', N: x.N, L: x.L, euler: x.euler, gamma: 1 });
+    if (x.material === 'steel') Object.assign(d.column, { material: 'steel', family: x.family, grade: x.grade, profile: x.profile });
+    else Object.assign(d.column, { material: 'timber', timber: x.timber, shape: 'rect', b: x.b, h: x.h, exposure: x.exposure, kcTable: x.table });
+    return renderDesignHtml(d, { result, forces: result.ok ? internalForces(result) : null }, { tables, explain: !!opts.explain }).steps;
+  };
+  return { title: 'Stützennachweis: gleicher Lösungsweg wie BeamSmith Web', source: 'shared/tests-column.js (erwartete Schritte, Bausteine und Formeln für beide Apps)', checks: columnOutlineChecks(render) };
+}
+const beamModel = () => ({
+  axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }],
+  supports: [{ name: 'A', type: 'fest', x: 0, z: null }, { name: 'B', type: 'rolle', x: 6, z: null }],
+  loads: [{ kind: 'q', dir: 'down', value: 10, x1: 0, x2: 6, name: '' }],
+});
 
 // Lösungsweg der Bemessung: dieselbe Form wie in BeamSmith Web. Jeder Nachweis (Träger, Stütze, Zugstab in Stahl
 // und Holz) als HTML ohne Browser: Schritte 1 … n lückenlos, jeder auch im Prüfungsmodus mit Inhalt, am Schluss
 // „Nachweis“ mit  … < 1.0 ✓  bzw.  … > 1.0 ✕  passend zum Ergebniskopf.
 function solutionFormTests() {
   const checks = [];
-  const tables = { profiles: PROFILES, c4: C4 };
+  const tables = { profiles: PROFILES };
   const lastOf = (model) => {
     const result = solve({ pivot: 'B', ...model });
     return { result, forces: result.ok ? internalForces(result) : null };
@@ -168,6 +243,8 @@ function solutionFormTests() {
     ['Stahlstütze aus der Skizze', columns, (d) => { d.tab = 'column'; }, 7],
     ['Stahlstütze von Hand (HEB 200, 850 kN, 5 m)', columns, (d) => { d.tab = 'column'; d.column.source = 'direct'; d.column.N = 850; d.column.L = 5; d.column.profile = 'HEB 200'; }, 7],
     ['Stahlstütze zu schwach', columns, (d) => { d.tab = 'column'; d.column.profile = 'HEB 120'; }, 7],
+    ['Stahlstütze Klasse 4 (IPE 600 S460, A_eff)', columns, (d) => { d.tab = 'column'; d.column.source = 'direct'; d.column.N = 1000; d.column.L = 4; d.column.family = 'IPE'; d.column.grade = 'S460'; d.column.profile = 'IPE 600'; }, 7],
+    ['Stahlstütze Klasse 4 Hohlprofil (RRK 200x5 S460)', columns, (d) => { d.tab = 'column'; d.column.source = 'direct'; d.column.N = 500; d.column.L = 3; d.column.family = 'RRK'; d.column.grade = 'S460'; d.column.profile = 'RRK 200x5'; }, 7],
     ['Stahlstütze mit Horizontalkraft', sway, (d) => { d.tab = 'column'; d.column.support = 'A'; }, 8],
     ['Holzstütze', columns, (d) => { d.tab = 'column'; d.column.material = 'timber'; }, 7],
     ['Holzstütze rund, k_c nach Formel, bewittert', columns, (d) => { d.tab = 'column'; d.column.material = 'timber'; d.column.shape = 'round'; d.column.kcTable = false; d.column.exposure = 'partial'; }, 7],
@@ -203,13 +280,13 @@ function solutionFormTests() {
   return { title: 'Lösungsweg der Bemessung: Form', source: 'shared/steps.js (stepOutline, outlineErrors), design-ui.js (renderDesignHtml)', checks };
 }
 
-// Musterlösungen aus dem Unterricht (Baustatik, Bauschule): Knicken Stahl (C4/21, C4/06), Knicken Holz (HBT 2021),
-// Lernaufgaben LA-3/LA-4 und Skript 2.4. Toleranz 1 %: Die Lösungen runden Zwischenwerte und lesen Tabellen ab.
+// Musterlösungen aus dem Unterricht (Baustatik, Bauschule): Knicken Stahl und Holz, Lernaufgaben LA-3/LA-4 und
+// Skript 2.4. Toleranz 1 %: Die Lösungen runden Zwischenwerte und lesen Tabellen ab.
 function courseTests() {
   const steel = [];
-  const col = (name, grade, LkY, LkZ, Nd) => steelColumn({ profile: profile(name), grade, LkY, LkZ, Nd, c4: C4 });
+  const col = (name, grade, LkY, LkZ, Nd) => steelColumn({ profile: profile(name), grade, LkY, LkZ, Nd });
   let r = col('HEB 200', 'S235', 5, 5, 850);
-  steel.push({ ok: near(r.nRd, 894, 0.01) && r.ok, text: `HEB 200, S235, L = 5.00 m gelenkig: N_K,Rd = ${r.nRd.toFixed(0)} kN (soll 894 kN wie C4/06; die Handlösung 877 kN hat einen Formelfehler)` });
+  steel.push({ ok: near(r.nRd, 894, 0.01) && r.ok, text: `HEB 200, S235, L = 5.00 m gelenkig: N_K,Rd = ${r.nRd.toFixed(0)} kN (soll 894 kN; die Handlösung 877 kN hat einen Formelfehler im Φ-Term)` });
   r = col('RRW 100x6.3', 'S355', 0.71 * 3.2, 0.71 * 3.2, 600);
   steel.push({ ok: near(r.nRd, 630, 0.01) && r.ok, text: `RRW 100·100·6.3, S355, β = 0.71, L = 3.20 m: N_K,Rd = ${r.nRd.toFixed(0)} kN (soll 630 kN)` });
   r = col('RRW 150x100x8', 'S355', 3.5, 3.5, 640);
@@ -259,21 +336,21 @@ function courseTests() {
   const hV = (1.5 * vd2 * 1000) / (1.8 * 200);
   const h2 = Math.ceil(Math.max(hM, hV) / 40) * 40;
   beams.push({ ok: near(hM, 563, 0.002) && near(hV, 572, 0.002) && h2 === 600, text: `GL24h b = 200: h_M = ${hM.toFixed(1)}, h_V = ${hV.toFixed(1)} mm → 200/${h2} (soll 563, 572 → 200/600)` });
-  // T6 und T7: Widerstände aus der Profiltabelle (C5)
+  // T6 und T7: Querkraft- und Momentenwiderstand (Musterlösung)
   const hea400 = steelBeam({ profile: profile('HEA 400'), grade: 'S355', Md: 713, Vd: 420 });
   beams.push({ ok: near(hea400.vRd, 1119, 0.005) && near(hea400.mRd, 866, 0.005), text: `HEA 400, S355: V_Rd = ${hea400.vRd.toFixed(0)}, M_Rd = ${hea400.mRd.toFixed(0)} (soll 1119, 866)` });
   const heb400 = steelBeam({ profile: profile('HEB 400'), grade: 'S235', Md: 0, Vd: 0 });
   const span = maxSpan(heb400.mRd, heb400.vRd, 1.35 * 1.55 + 1.5 * 40);
   beams.push({ ok: near(heb400.vRd, 904, 0.005) && near(heb400.mRd, 723.3, 0.003) && near(span.l, 9.653, 0.003) && near(span.lV, 29.11, 0.005), text: `HEB 400, S235, q_d = 62.09 kN/m: V_Rd = ${heb400.vRd.toFixed(0)}, M_Rd = ${heb400.mRd.toFixed(1)}, l_V = ${span.lV.toFixed(2)}, l_M = ${span.lM.toFixed(3)} m (soll 904, 723.3, 29.11, 9.653)` });
   const gl = timberBeam({ material: TIMBER.GL28c, b: 180, h: 920, Md: 449.3, Vd: 177.1 });
-  beams.push({ ok: near(gl.vRd, 199, 0.005) && near(gl.etaV, 0.89, 0.01), text: `GL28c 180/920: V_Rd = ${gl.vRd.toFixed(1)} kN, η_V = ${gl.etaV.toFixed(2)} (soll 199, 0.89; M_Rd mit HBT 2021 f_m,d = 18.7 statt 18.5)` });
+  beams.push({ ok: near(gl.vRd, 199, 0.005) && near(gl.etaV, 0.89, 0.01), text: `GL28c 180/920: V_Rd = ${gl.vRd.toFixed(1)} kN, η_V = ${gl.etaV.toFixed(2)} (soll 199, 0.89; M_Rd mit f_m,d = 28 / 1.5 = 18.7 statt 18.5)` });
   // T4: GL24h, M_d = 40 kNm, b = 120 → h_M = 353.6 → 360
   const hM4 = Math.sqrt((6 * 40e6) / (16 * 120));
   beams.push({ ok: near(hM4, 353.6, 0.001), text: `GL24h b = 120, M_d = 40 kNm: h_M = ${hM4.toFixed(1)} mm → 360 (soll 353.6 → 120/360)` });
 
   return [
-    { title: 'Musterlösungen Stahlstützen', source: 'Lösungen Knicken Stahl C4/21_C4/06 2023, LA-4 SS24', checks: steel },
-    { title: 'Musterlösungen Holzstützen', source: 'Lösungen Knicken Holz HBT 2021, LA-4 SS24 (k_c wie aus der Tabelle)', checks: timber },
+    { title: 'Musterlösungen Stahlstützen', source: 'Lösungen Knicken Stahl 2023, LA-4 SS24', checks: steel },
+    { title: 'Musterlösungen Holzstützen', source: 'Lösungen Knicken Holz, LA-4 SS24 (k_c wie aus der Tabelle abgelesen, mit der Formel)', checks: timber },
     { title: 'Musterlösungen Träger', source: 'Skript 2.4 (HTy-25), LA-3 SS24', checks: beams },
   ];
 }
@@ -297,10 +374,10 @@ function sketchTests() {
   const first = termsBox(annotated(String.raw`W_{pl,y,erf} = \frac{M_d \cdot \gamma_{M1}}{f_y}`) + annotated(String.raw`M_{Rd} = 10 \le 12`), seen);
   const names = [...first.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
   const again = termsBox(annotated(String.raw`M_{Rd} = W_{pl,y} \cdot f_y`), seen);
-  checks.push({ ok: names.join(' ') === 'Wpl,y erf Md γM1 fy MRd' && again === '', text: `Begriffe in der Reihenfolge des Auftretens: ${names.join(', ')}; zweites Mal nicht wiederholt: ${again === '' ? 'ja' : 'nein'}` });
+  checks.push({ ok: names.join(' ') === 'Wpl erf Md γM1 fy MRd' && again === '', text: `Begriffe in der Reihenfolge des Auftretens: ${names.join(', ')}; zweites Mal nicht wiederholt: ${again === '' ? 'ja' : 'nein'}` });
   const timber = termsBox(annotated(String.raw`\lambda_y = \frac{L_{K}}{i_y} = 43.3,\qquad \lambda_{rel,y} = 0.72`) + annotated(String.raw`k_{c,y} = 0.85`), new Set());
   const tnames = [...timber.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-  checks.push({ ok: tnames.join(' ') === 'λ LK iy, iz λrel kc', text: `Holz: ${tnames.join(', ')} (soll λ, LK, iy/iz, λrel, kc)` });
+  checks.push({ ok: tnames.join(' ') === 'λ LK i λrel kc', text: `Holz: ${tnames.join(', ')} (soll λ, LK, i, λrel, kc)` });
   const pull = termsBox(annotated(String.raw`L = z_{A} - z_{\text{Achse}} = 0.90`) + annotated(String.raw`A_{erf} = \frac{N_d \cdot \gamma_{M1}}{f_y}`) + annotated(String.raw`N_{t,Rd} = \frac{A \cdot f_y}{\gamma_{M1}}`), new Set());
   const pnames = [...pull.matchAll(/<dt>(.*?)<\/dt>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
   checks.push({ ok: pnames.join(' ') === 'erf Nd γM1 fy Nt,Rd A', text: `Zug: ${pnames.join(', ')} (soll erf, Nd, γM1, fy, Nt,Rd, A; Lager A in z_A ist keine Fläche)` });

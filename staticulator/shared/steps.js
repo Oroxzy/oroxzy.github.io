@@ -8,7 +8,7 @@
 //   note(html)    Erklärung – im Prüfungsmodus ausgeblendet
 //   eq(tex)       Formelzeile mit eingesetzten Zahlen
 //   res(tex)      Ergebnis, doppelt unterstrichen (in TeX selbst setzen: underlined(…) = \underline{\underline{…}})
-//   src(ref)      Seitenangabe zu einem Tabellenwert („C4/21 S. 39“), am Ende einer Zeile (eqSrc, givenSrc, resSrc)
+//   src(ref)      Seitenangabe zum Nachschlagen („C4/21 S. 39“), am Ende einer Zeile (eqSrc, givenSrc, resSrc)
 //   why(…)        „Warum?“-Box, nur im Erklärmodus
 // Jeder Nachweis endet mit proofStep(): „Nachweis“ mit der Zeile  N_d / N_K,Rd = 850 / 877 = 0.97 < 1.0 ✓.
 // Die Zwischenschritte zeigen den berechneten Wert (M_Rd = 140.6 kNm), keine Vergleiche „≤ ✓“; Prozent und
@@ -47,7 +47,8 @@ export const underlined = (source) => `\\underline{\\underline{${source}}}`;
 export const checkMark = (good) => (good ? '\\ {\\color{#15803d}\\checkmark}' : '\\ {\\color{#b91c1c}\\times}');
 
 // ---------- Seitenangaben ----------
-// ref: { book: 'C4' | 'C5' | 'HBT', page: '39' | '38/39' | null, what: 'HEB, S235, Knicken um y' } (sources.js)
+// ref: { book: 'C4' | 'C5' | 'HBT', page: '39' | '38/39' | null, what: 'HEB, S235, Knicken um y', lookup } (sources.js)
+// lookup: true – der Wert der Zeile ist selbst gerechnet, die Seite nur zum Nachschlagen (Vergleich im Buch)
 
 export function srcText(ref) {
   const book = ref && BOOKS[ref.book];
@@ -55,10 +56,13 @@ export function srcText(ref) {
   return ref.page ? `${book.short} S. ${ref.page}` : book.short;
 }
 
+// Seitenangabe als Nachschlage-Hinweis markieren (gerechneter Wert, die Seite zeigt den Vergleich im Buch)
+export const lookupRef = (ref) => (ref ? { ...ref, lookup: true } : ref);
+
 export function src(ref) {
   const book = ref && BOOKS[ref.book];
   if (!book) return '';
-  const title = `${book.title}${ref.page ? `, S. ${ref.page}` : ''}${ref.what ? ` – ${ref.what}` : ''}`;
+  const title = `${ref.lookup ? 'Zum Nachschlagen (Wert selbst gerechnet): ' : ''}${book.title}${ref.page ? `, S. ${ref.page}` : ''}${ref.what ? ` – ${ref.what}` : ''}`;
   return `<span class="sol-src" title="${escapeHtml(title)}">${escapeHtml(srcText(ref))}</span>`;
 }
 
@@ -70,9 +74,12 @@ export const resSrc = (source, ref) => `<div class="sol-res sol-with-src">${tex(
 
 // ---------- Erklärmodus ----------
 
+// „Warum?“-Box. paragraphs: HTML-Texte; { app: html } ist ein Absatz, den nur eine App hat (z. B. zu ihrer
+// Profilliste) – er sieht gleich aus, die Tests für beide Apps lassen ihn aus (class="why-app")
 export function why(summary, paragraphs) {
+  const para = (p) => (typeof p === 'object' ? (p.app ? `<p class="why-app">${p.app}</p>` : '') : `<p>${p}</p>`);
   return `<details class="why"><summary><span class="why-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z"/><rect x="9" y="19.2" width="6" height="1.6" rx="0.8"/><rect x="10" y="21.6" width="4" height="1.4" rx="0.7"/></svg></span><span>${summary}</span></summary>`
-    + `${paragraphs.filter(Boolean).map((p) => `<p>${p}</p>`).join('')}</details>`;
+    + `${paragraphs.filter(Boolean).map(para).join('')}</details>`;
 }
 
 // ---------- Nachweis: Verhältnis < 1.0 ----------

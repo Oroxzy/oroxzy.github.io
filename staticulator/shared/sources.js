@@ -1,5 +1,6 @@
-// Seitenangaben für abgelesene Tabellenwerte im Lösungsweg (StatiCulator Web, BeamSmith Web),
-// so wie die Musterlösungen der Bauschule zitieren: „C4/21 S. 39“, „C5/05 S. 24“, „HBT S. 52“.
+// Seitenangaben im Lösungsweg (StatiCulator Web, BeamSmith Web), so wie die Musterlösungen der Bauschule
+// zitieren: „C4/21 S. 39“, „C5/05 S. 24“, „HBT S. 52“. Die Apps enthalten keine Tabellenwerte dieser Bücher und
+// rechnen alles selbst; die Seite sagt, wo man den Wert zum Vergleich nachschlagen kann.
 // Reine Daten und kleine reine Funktionen, keine Imports.
 //
 // Grundsatz: lieber keine Seite als eine falsche. Jede Funktion gibt null zurück, wenn die Seite
@@ -8,7 +9,8 @@
 //
 // Geprüft (Nov. 2026) gegen:
 //   C4: Auszug data/profile_table_pages/C4_21_6_relevante_Tabellenseiten.pdf (gedruckte S. 24–62 ohne S. 44,
-//       S. 116–134 ohne S. 125), alle 1680 Reihen aus web/data/c4.js per Zahlenabgleich, Stichproben im Bild.
+//       S. 116–134 ohne S. 125), alle 1680 Reihen der C4-Tabelle per Zahlenabgleich (damals web/data/c4.js,
+//       heute nur noch privat in BeamSmith data/profile_references/), Stichproben im Bild.
 //   C5: SZS C5, Ausgabe 2005 (2. Auflage, Nachdruck 2007; gedruckte Seite = PDF-Seite), alle Profile der
 //       beiden profiles.js gegen die Tabellen „Statische Werte“ und „Querschnittswiderstände“.
 //   HBT: Musterlösungen und Skripte von M. Häfeli (Holzbautabellen HBT 1, Lignum 2021).
@@ -86,8 +88,9 @@ const normGrade = (g) => String(g || '').trim().toUpperCase().replace(/\s+/g, ''
 const normAxis = (a) => String(a || '').trim().toLowerCase();
 
 // C4: Seite je Tabelle. family wie in profiles.js, grade 'S235'/'S355'/'S460', axis 'y'/'z', lk in m,
-// name = Profilname (nur für RRW/RRK nötig). Nur aufrufen, wenn der Wert wirklich aus der C4-Tabelle
-// stammt (c4Lookup-Status 'found'); für Profile ohne C4-Reihe gilt die Formel, nicht das Buch.
+// name = Profilname (nur für RRW/RRK nötig). Hinweis zum Nachschlagen an der gerechneten Zeile N_K,Rd
+// (lookup: true): Die Apps rechnen N_K,Rd selbst; die Seite zeigt, wo derselbe Fall in C4/21 steht.
+// null, wenn C4/21 den Fall nicht enthält (Familie, Güte oder Knicklänge ausserhalb der Tabellen).
 export function c4Page(family, grade, axis, lk, name) {
   const fam = normFamily(family);
   const g = normGrade(grade);
@@ -105,7 +108,7 @@ export function c4Page(family, grade, axis, lk, name) {
     if (L <= lim.leftMax + eps) page = pages[0];
     else if (L >= lim.rightMin - eps) page = pages[1];
     else page = pages[0] && pages[1] ? `${pages[0]}/${pages[1]}` : null;
-    return page ? { book: 'C4', page, what: `${fam}, ${g}, Knicken um ${ax}` } : null;
+    return page ? { book: 'C4', page, what: `${fam}, ${g}, Knicken um ${ax}`, lookup: true } : null;
   }
 
   if (fam === 'RRW' || fam === 'RRK') {
@@ -116,14 +119,14 @@ export function c4Page(family, grade, axis, lk, name) {
     if (fam === 'RRK') {
       const set = C4_RRK[g];
       if (!set || L > C4_RRK_MAX + eps) return null;
-      return { book: 'C4', page: d.square ? set.quadr : set[ax], what };
+      return { book: 'C4', page: d.square ? set.quadr : set[ax], what, lookup: true };
     }
     const set = C4_RRW[g];
     if (!set) return null;
     const ranges = C4_RRW_H[d.square ? 'quadr' : 'recht'];
     const i = ranges.findIndex(([lo, hi]) => d.h >= lo && d.h <= hi);
     if (i < 0 || L > C4_RRW_MAX[i] + eps) return null;
-    return { book: 'C4', page: (d.square ? set.quadr : set[ax])[i], what };
+    return { book: 'C4', page: (d.square ? set.quadr : set[ax])[i], what, lookup: true };
   }
   return null; // UPE, UPN, ROR …: keine Tabelle in den Apps
 }
@@ -134,20 +137,18 @@ export function c4Page(family, grade, axis, lk, name) {
 
 // Querschnittswerte (A, I, W_el, W_pl, i) – Tabelle „Statische Werte“; die Abmessungen (h, b, t_w, t_f, r)
 // stehen auf der gegenüberliegenden Seite (jeweils +1), wurden aber nicht abgeglichen.
-// Alle Profile beider Apps stimmen bis auf Rundung (Ausnahmen siehe C5_APP_ABWEICHUNGEN).
+// Die selbst gerechneten Werte der Apps stimmen mit diesen Seiten bis auf Rundung überein (privater Abgleich).
 const C5_SECTION = { IPE: '26', UPN: '30', UPE: '32', HEA: '34', HEB: '36', HEM: '38' };
 
 // Querschnittswiderstände N_Rd, V_Rd, M_y,Rd, M_z,Rd (γM1 = 1.05) nur für S235 und S355, beide Güten auf
 // derselben Seite. Für UPE, UPN, RRW, RRK enthält C5/05 keine Rd-Tabelle.
-// Gilt für den plastischen Widerstand (W_pl); rechnet die App elastisch, passt die Seite nicht.
+// Gilt für den plastischen Widerstand (W_pl), bei Querschnittsklasse 3 (HEA 260–300 in S355) für den elastischen mit
+// W̄_y in Flanschmitte – so rechnet auch die App (beam-check.js). Wählt man „elastisch“, passt die Seite nicht.
 const C5_RD = { IPE: '24', HEA: '24', HEB: '25', HEM: '25' };
 
 // Rd-Werte, die in C5/05 anders stehen als die App rechnet → dort keine Seite
 const C5_RD_AUSNAHMEN = {
-  'HEA 260|S355': 'C5 rechnet elastisch (Querschnittsklasse 3): M_y,Rd 297,9 / M_z,Rd 95,3 kNm statt plastisch 311 / 145',
-  'HEA 280|S355': 'C5 rechnet elastisch (Querschnittsklasse 3): M_y,Rd 358,4 / M_z,Rd 115,0 kNm statt plastisch 376 / 175',
-  'HEA 300|S355': 'C5 rechnet elastisch (Querschnittsklasse 3): M_y,Rd 446,3 / M_z,Rd 142,3 kNm statt plastisch 468 / 217',
-  'HEA 180|S235': 'C5 druckt M_y,Rd = 72,2 kNm; aus W_pl,y = 325·10³ mm³ (C5 S. 34) folgen 72,7 kNm (S355-Wert 109,8 passt)',
+  'HEA 180|S235': 'vermutlich Druckfehler in C5 (M_y,Rd passt nicht zu W_pl,y)',
 };
 
 // IPE 750: C5/05 führt 750×137 statt 750×134; 750×147/173/196 weichen in A, I_y, W bis 0.7 % ab → keine Seite.
@@ -169,20 +170,6 @@ const C5_HOLLOW = {
   },
 };
 
-// Bekannte Abweichungen der App-Daten von C5/05 über die Rundung hinaus (nur zur Information; die
-// Seitenangabe bleibt, weil die andere App bzw. das Buch den richtigen Wert hat – Daten korrigieren):
-export const C5_APP_ABWEICHUNGEN = {
-  BeamSmith: [
-    'IPE 80 I_z 0.0842·10⁶ statt 0.085·10⁶ mm⁴ (−0.9 %)', 'IPE 140 I_z −0.6 %', 'IPE 160 I_z −0.4 %',
-    'IPE 200 I_z 1.430 statt 1.42·10⁶ (+0.7 %)', 'IPE 240 I_z −0.4 %', 'IPE 270 I_z −0.3 %',
-    'IPE 500 I_z 21.55 statt 21.4·10⁶ (+0.7 %)', 'IPE 550 I_z 26.54 statt 26.7·10⁶ (−0.6 %)',
-    'HEB 280 I_z 66.05 statt 65.9·10⁶ mm⁴ (+0.2 %)',
-  ],
-  StatiCulator: [
-    'HEB 220 W_pl,z 395.9 statt 394 cm³ (+0.5 %)',
-    'HEM 500 W_pl,z 1940 statt 1930 cm³ (+0.5 %)',
-  ],
-};
 
 function c5Name(fam, name) {
   const m = String(name || '').trim().toUpperCase().match(/^[A-Z]+\s*(\d+)$/);
