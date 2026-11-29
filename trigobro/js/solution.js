@@ -1,0 +1,859 @@
+// TrigoBro Web – Ergebnis- und Lösungsweg-Karten.
+// Port der Ausgabe von MainWindow.xojo_window (ShowSolutionOutput, ShowFailureOutput, OrderedSolutionStepsHtml,
+// GivenInputsHtml, ResultHtml, SolverMatrixHtml, FailureAdviceHtml …) und von TriangleOutputHtml.xojo_code
+// (KeysForText, ScrollKeysForText, PrimaryKeyForText, ThemeClassForText). Statt einer eigenen HTML-Seite entstehen
+// die Karten im Stil von StatiCulator Web mit shared/steps.js (step, eq, res, note) und shared/step-list.js.
+//
+// Alles hier ist rein (ohne DOM) und in Node testbar: renderOutput(output, ctx) liefert das HTML der drei Karten.
+// ctx hält den Stand der Eingabe zum Zeitpunkt der Rechnung (wie die CurrentGiven*-Werte im Desktop):
+//   { decimals, coreOnly, right, units: { alpha, beta, gamma }, given: { a, b, c, alpha, beta, gamma, heightA,
+//     heightB, heightC, area, perimeter, semiperimeter, inradius, circumradius, inradiusSourceKind,
+//     inradiusSourceValue, circumradiusSourceKind, circumradiusSourceValue },
+//     manualPerimeterSourceKind, manualPerimeterSourceValue, explain }
+//   explain: Stufe „Erklärt“ – jeder Schritt bekommt eine „Warum?“-Box (js/explain.js); in „Übersicht“ und
+//   „Prüfung“ keine.
+// output: { kind: 'ready' } | { kind: 'preview', groups: [{ title, steps, values }] }
+//       | { kind: 'failure', message, solution|null, rawSteps } | { kind: 'solution', solution, parseLog }
+//
+// Texte: Meldungen und Titel aus Desktop und Rechenkern bleiben deutsch und laufen beim Anzeigen durch auto(),
+// Formeln durch formula(); Texte, die es nur im Web gibt, stehen mit text(de, en) hier.
+import { escapeHtml } from '../shared/format.js';
+import { tex, step, note, underlined } from '../shared/steps.js';
+import { auto, formula, t, text } from './i18n.js';
+import {
+  additionalFormulaSteps, classificationFormulaSteps, derivedValueFormulaSteps, failureFormulaSteps, resultFormulaSteps,
+} from './trig-core.js';
+import { formatNumber, formatForUnit, fromRadians, shortSymbol } from './angle.js';
+import { relativeTolerance } from './trig-math.js';
+import { explainStep } from './explain.js';
+
+// ---------- Hilfen mit Xojo-Semantik (Contains, IndexOf = 0 ohne Gross-/Kleinschreibung) ----------
+
+const lower = (value) => String(value ?? '').toLowerCase();
+const has = (value, part) => lower(value).includes(lower(part));
+const starts = (value, part) => lower(value).startsWith(lower(part));
+const trimmed = (value) => String(value ?? '').trim();
+const html = (value) => escapeHtml(String(value ?? ''));
+const multiline = (value) => html(value).replace(/\r\n|\r|\n/g, '<br>');
+
+// ---------- Zahlen und TeX (MainWindow: SideTex, AngleResultText, AngleTex, AngleDegreesTex) ----------
+
+// Desktop EscapeTexText: Text für \text{…}; der Backslash zuerst über einen Platzhalter
+export function escapeTexText(value) {
+  return String(value ?? '')
+    .replace(/\\/g, '\u0001')
+    .replace(/\{/g, '\\{').replace(/\}/g, '\\}')
+    .replace(/%/g, '\\%').replace(/#/g, '\\#').replace(/&/g, '\\&').replace(/_/g, '\\_').replace(/\$/g, '\\$')
+    .replace(/\^/g, '\\textasciicircum{}').replace(/~/g, '\\textasciitilde{}')
+    .replace(/\u0001/g, '\\textbackslash{}');
+}
+
+export function formatValue(value, decimals) {
+  return formatNumber(value, decimals);
+}
+
+export function sideTex(value, decimals) {
+  return `\\text{${escapeTexText(formatNumber(value, decimals))}}`;
+}
+
+// Gradzeichen, Bogenminute und -sekunde hängen direkt an der Zahl („41.81°“), Einheiten aus Buchstaben stehen mit
+// Abstand dahinter („50 gon“, „1.047 rad“; geschütztes Leerzeichen, damit die Einheit nicht umbricht)
+const ATTACHED_SYMBOL_TEX = { '°': '^{\\circ}', "'": '^{\\prime}', "''": '^{\\prime\\prime}' };
+
+export function angleResultText(radians, unit, decimals) {
+  const result = formatForUnit(fromRadians(radians, unit), unit, decimals);
+  const symbol = shortSymbol(unit);
+  if (!symbol) return result;
+  return ATTACHED_SYMBOL_TEX[symbol] ? `${result}${symbol}` : `${result} ${symbol}`;
+}
+
+// Winkel als TeX wie im Lösungsweg: „41.81^{\circ}“, „\text{50}\,\text{gon}“
+export function angleValueTex(radians, unit, decimals) {
+  const number = formatForUnit(fromRadians(radians, unit), unit, decimals);
+  const symbol = shortSymbol(unit);
+  if (symbol === '°' && /^[\d.]+$/.test(number)) return `${number}^{\\circ}`;
+  const numberTex = `\\text{${escapeTexText(number)}}`;
+  if (!symbol) return numberTex;
+  if (ATTACHED_SYMBOL_TEX[symbol]) return `${numberTex}${ATTACHED_SYMBOL_TEX[symbol]}`;
+  return `${numberTex}\\,\\text{${escapeTexText(symbol)}}`;
+}
+
+export function angleTex(radians, unit, decimals) {
+  return angleValueTex(radians, unit, decimals);
+}
+
+// wie die Schritte des Rechenkerns, die alle in Grad weiterrechnen
+export function angleDegreesTex(radians, decimals) {
+  return `${formatNumber(fromRadians(radians, 'Grad'), decimals)}^{\\circ}`;
+}
+
+export function stripErrorPrefix(message) {
+  return String(message ?? '').replace('Fehler: ', '').replace('Error: ', '');
+}
+
+function cleanSolverStepText(stepText) {
+  return trimmed(String(stepText ?? '').trim().replace(/•/g, ''));
+}
+
+// ---------- Schlüssel für Hover und Farben (TriangleOutputHtml) ----------
+// Abweichung: „r=“ und „R=“ (Inkreis- bzw. Umkreisradius) werden mit Gross-/Kleinschreibung verglichen. In Xojo
+// ohne, dort bekäme jede R-Formel auch die Inkreis-Schlüssel; im Web werden alle passenden Stellen zugleich
+// hervorgehoben, darum wäre das sichtbar falsch.
+
+export function keysForText(title, symbolicFormula, substitutedFormula) {
+  const titleText = String(title ?? '');
+  const value = `${titleText} ${symbolicFormula ?? ''} ${substitutedFormula ?? ''}`;
+  const symbolic = trimmed(symbolicFormula);
+  const keys = [];
+  const add = (key) => { if (!keys.includes(key)) keys.push(key); };
+  const T = (part) => has(titleText, part);
+  const V = (part) => has(value, part);
+  const S = (part) => starts(symbolic, part);
+  const smallR = symbolic.startsWith('r=') || value.includes('r&=');
+  const bigR = symbolic.startsWith('R=') || value.includes('R&=');
+
+  if (T('Höhe zu a') || V('h_a') || V('h_a&=')) add('heightA');
+  if (T('Höhe zu b') || V('h_b') || V('h_b&=')) add('heightB');
+  if (T('Höhe zu c') || V('h_c') || V('h_c&=')) add('heightC');
+  if (T('Inkreisradius') || T('Inkreis r') || smallR) add('inradius');
+  if (T('Inkreisdurchmesser') || T('Inkreis d') || V('d_i')) add('incircleDiameter');
+  if (T('Inkreisumfang') || T('Inkreis U') || V('U_i')) add('incircleCircumference');
+  if (T('Inkreisfläche') || T('Inkreis F') || V('F_i')) add('incircleArea');
+  if (T('Inkreis') || V('d_i') || V('U_i') || V('F_i') || smallR) add('incircle');
+  if (T('Umkreisradius') || T('Umkreis R') || bigR) add('circumradius');
+  if (T('Umkreisdurchmesser') || T('Umkreis d') || V('d_u')) add('circumcircleDiameter');
+  if (T('Umkreisumfang') || T('Umkreis U') || V('U_u')) add('circumcircleCircumference');
+  if (T('Umkreisfläche') || T('Umkreis F') || V('F_u')) add('circumcircleArea');
+  if (T('Umkreis') || V('d_u') || V('U_u') || V('F_u') || bigR) add('circumcircle');
+  if (T('Seite a') || T('Kathete a') || S('a=') || S('a_') || V('a&=') || V('\\quad a=')) add('a');
+  if (T('Seite b') || T('Kathete b') || S('b=') || S('b_') || V('b&=') || V('\\quad b=')) add('b');
+  if (T('Seite c') || T('Hypotenuse c') || S('c=') || S('c_') || V('c&=') || V('\\quad c=')) add('c');
+  if (T('Winkel Alpha') || T('Winkel α') || T('Alpha') || T('α') || V('\\alpha') || V('\\alpha&=')) add('alpha');
+  if (T('Winkel Beta') || T('Winkel β') || T('Beta') || T('β') || V('\\beta') || V('\\beta&=')) add('beta');
+  if (T('Winkel Gamma') || T('Winkel γ') || T('Gamma') || T('γ') || V('\\gamma') || V('\\gamma&=') || T('Rechter Winkel')) add('gamma');
+  if (!T('Inkreis') && !T('Umkreis')) {
+    if (T('Fläche') || T('Skala aus Fläche') || S('F=') || V('F&=')) add('area');
+  }
+  if (T('Halbumfang') || T('Halber Umfang') || T('s = U/2') || S('s=') || V('s&=')) add('semiperimeter');
+  if (starts(titleText, 'Umfang') || T('Umfang U') || S('U=') || V('U&=')) add('perimeter');
+  return keys;
+}
+
+export function scrollKeysForText(title, symbolicFormula) {
+  const titleText = String(title ?? '');
+  const symbolic = trimmed(symbolicFormula);
+  const keys = [];
+  const add = (key) => { if (!keys.includes(key)) keys.push(key); };
+  const T = (part) => has(titleText, part);
+  const B = (part) => starts(titleText, part);
+  const S = (part) => starts(symbolic, part);
+
+  if (B('Höhe zu a') || B('Höhe a') || S('h_a')) add('heightA');
+  if (B('Höhe zu b') || B('Höhe b') || S('h_b')) add('heightB');
+  if (B('Höhe zu c') || B('Höhe c') || S('h_c')) add('heightC');
+  if (B('Seite a') || B('Kathete a') || S('a=') || S('a_')) add('a');
+  if (B('Seite b') || B('Kathete b') || S('b=') || S('b_')) add('b');
+  if (B('Seite c') || B('Hypotenuse c') || S('c=') || S('c_')) add('c');
+  if (B('Seiten aus') || B('Skalierte Seiten') || B('a, b und c aus')) { add('a'); add('b'); add('c'); }
+  if (B('Seiten a und b') || B('Katheten a und b') || B('a und b aus')) { add('a'); add('b'); }
+  if (B('Seiten a und c') || B('a und c aus')) { add('a'); add('c'); }
+  if (B('Seiten b und c') || B('b und c aus')) { add('b'); add('c'); }
+  if (T('Winkel Alpha') || T('Winkel α') || T('Alpha') || T('α') || S('\\alpha')) add('alpha');
+  if (T('Winkel Beta') || T('Winkel β') || T('Beta') || T('β') || S('\\beta')) add('beta');
+  if (T('Winkel Gamma') || T('Winkel γ') || T('Gamma') || T('γ') || T('Rechter Winkel') || S('\\gamma')) add('gamma');
+  if (B('Fläche') || T('Skala aus Fläche') || S('F=')) add('area');
+  if (B('Halbumfang') || T('Halber Umfang') || T('s = U/2') || S('s=')) add('semiperimeter');
+  if (B('Umfang') || T('Umfang U') || S('U=')) add('perimeter');
+  if (B('Inkreisdurchmesser') || T('Inkreis d') || S('d_i')) add('incircleDiameter');
+  if (B('Inkreisumfang') || T('Inkreis U') || S('U_i')) add('incircleCircumference');
+  if (B('Inkreisfläche') || T('Inkreis F') || S('F_i')) add('incircleArea');
+  if (B('Inkreisradius') || B('Inkreis r')) add('inradius');
+  if (B('Umkreisdurchmesser') || T('Umkreis d') || S('d_u')) add('circumcircleDiameter');
+  if (B('Umkreisumfang') || T('Umkreis U') || S('U_u')) add('circumcircleCircumference');
+  if (B('Umkreisfläche') || T('Umkreis F') || S('F_u')) add('circumcircleArea');
+  if (B('Umkreisradius') || B('Umkreis R')) add('circumradius');
+  return keys;
+}
+
+export function primaryKeyForText(title, symbolicFormula) {
+  const keys = scrollKeysForText(title, symbolicFormula);
+  return keys.length ? keys[0] : '';
+}
+
+const THEME_BY_KEY = {
+  a: 'theme-side-a', b: 'theme-side-b', c: 'theme-side-c',
+  alpha: 'theme-angle-alpha', beta: 'theme-angle-beta', gamma: 'theme-angle-gamma',
+  heightA: 'theme-height-a', heightB: 'theme-height-b', heightC: 'theme-height-c',
+  area: 'theme-area', perimeter: 'theme-perimeter', semiperimeter: 'theme-semiperimeter',
+  inradius: 'theme-incircle', incircle: 'theme-incircle', incircleDiameter: 'theme-incircle-diameter',
+  incircleCircumference: 'theme-incircle-circumference', incircleArea: 'theme-incircle-area',
+  circumradius: 'theme-circumcircle', circumcircle: 'theme-circumcircle', circumcircleDiameter: 'theme-circumcircle-diameter',
+  circumcircleCircumference: 'theme-circumcircle-circumference', circumcircleArea: 'theme-circumcircle-area',
+};
+
+export function themeClassForText(title, symbolicFormula, substitutedFormula) {
+  const titleText = String(title ?? '');
+  const value = `${titleText} ${symbolicFormula ?? ''} ${substitutedFormula ?? ''}`;
+  const symbolic = trimmed(symbolicFormula);
+  const primary = primaryKeyForText(titleText, symbolicFormula);
+  if (THEME_BY_KEY[primary]) return THEME_BY_KEY[primary];
+  const T = (part) => has(titleText, part);
+  const V = (part) => has(value, part);
+  const S = (part) => starts(symbolic, part);
+  if (T('Winkel Alpha') || T('Winkel α') || T('Alpha') || T('α') || S('\\alpha')) return 'theme-angle-alpha';
+  if (T('Winkel Beta') || T('Winkel β') || T('Beta') || T('β') || S('\\beta')) return 'theme-angle-beta';
+  if (T('Winkel Gamma') || T('Winkel γ') || T('Gamma') || T('γ') || T('Rechter Winkel') || S('\\gamma')) return 'theme-angle-gamma';
+  if (T('Inkreisdurchmesser') || V('d_i')) return 'theme-incircle-diameter';
+  if (T('Inkreisumfang') || V('U_i')) return 'theme-incircle-circumference';
+  if (T('Inkreisfläche') || V('F_i')) return 'theme-incircle-area';
+  if (T('Inkreis')) return 'theme-incircle';
+  if (T('Umkreisdurchmesser') || V('d_u')) return 'theme-circumcircle-diameter';
+  if (T('Umkreisumfang') || V('U_u')) return 'theme-circumcircle-circumference';
+  if (T('Umkreisfläche') || V('F_u')) return 'theme-circumcircle-area';
+  if (T('Umkreis')) return 'theme-circumcircle';
+  if (T('Kreis')) return 'theme-circle';
+  if (T('Höhe zu a') || S('h_a')) return 'theme-height-a';
+  if (T('Höhe zu b') || S('h_b')) return 'theme-height-b';
+  if (T('Höhe zu c') || S('h_c')) return 'theme-height-c';
+  if (T('Fläche') || T('Skala aus Fläche') || V('F=')) return 'theme-area';
+  if (T('Halbumfang') || T('Halber Umfang') || T('s = U/2')) return 'theme-semiperimeter';
+  if (T('Umfang') || T('Skala')) return 'theme-perimeter';
+  if (T('Seite a') || T('Kathete a') || S('a=') || S('a_')) return 'theme-side-a';
+  if (T('Seite b') || T('Kathete b') || S('b=') || S('b_')) return 'theme-side-b';
+  if (T('Seite c') || T('Hypotenuse c') || S('c=') || S('c_')) return 'theme-side-c';
+  if (T('Seiten') || T('Dreieck') || T('Sinussatz') || T('Kosinussatz')) return 'theme-triangle';
+  return 'theme-neutral';
+}
+
+const STROKE_BY_THEME = {
+  'theme-side-a': 'a', 'theme-side-b': 'b', 'theme-side-c': 'c',
+  'theme-angle-alpha': 'alpha', 'theme-angle-beta': 'beta', 'theme-angle-gamma': 'gamma',
+  'theme-height-a': 'heightA', 'theme-height-b': 'heightB', 'theme-height-c': 'heightC',
+  'theme-area': 'area', 'theme-perimeter': 'perimeter', 'theme-semiperimeter': 'semiperimeter',
+  'theme-incircle': 'incircle', 'theme-incircle-diameter': 'incircle', 'theme-incircle-circumference': 'incircle', 'theme-incircle-area': 'incircle',
+  'theme-circumcircle': 'circumcircle', 'theme-circumcircle-diameter': 'circumcircle', 'theme-circumcircle-circumference': 'circumcircle', 'theme-circumcircle-area': 'circumcircle',
+  'theme-circle': 'circle', 'theme-triangle': 'triangle', 'theme-neutral': 'neutral',
+};
+
+// Attribute für Hover und Scrollen (TriangleOutputHtml.KeyAttributes) plus Farbe als CSS-Variable
+export function keyAttributes(title, symbolicFormula, substitutedFormula) {
+  const keys = keysForText(title, symbolicFormula, substitutedFormula);
+  const scrollKeys = scrollKeysForText(title, symbolicFormula);
+  const primary = primaryKeyForText(title, symbolicFormula);
+  const theme = themeClassForText(title, symbolicFormula, substitutedFormula);
+  let attrs = '';
+  if (keys.length) attrs += ` data-keys="${html(keys.join(' '))}"`;
+  if (scrollKeys.length) attrs += ` data-scroll-keys="${html(scrollKeys.join(' '))}"`;
+  if (primary) attrs += ` data-primary-key="${html(primary)}"`;
+  return { attrs, theme, style: ` style="--s: var(--s-${STROKE_BY_THEME[theme] || 'neutral'})"` };
+}
+
+// ---------- Quellen der Ergebniswerte (ResultSourceForLabel, ResultSourceClass) ----------
+
+export function resultSourceForLabel(label, given) {
+  const g = given || {};
+  switch (lower(label)) {
+    case 'seite a': return g.a > 0 ? 'gegeben' : 'berechnet';
+    case 'seite b': return g.b > 0 ? 'gegeben' : 'berechnet';
+    case 'seite c': return g.c > 0 ? 'gegeben' : 'berechnet';
+    case 'winkel alpha': return g.alpha > 0 ? 'gegeben' : 'berechnet';
+    case 'winkel beta': return g.beta > 0 ? 'gegeben' : 'berechnet';
+    case 'winkel gamma': return g.gamma > 0 ? 'gegeben' : 'berechnet';
+    case 'höhe zu a': return g.heightA > 0 ? 'gegeben' : 'abgeleitet';
+    case 'höhe zu b': return g.heightB > 0 ? 'gegeben' : 'abgeleitet';
+    case 'höhe zu c': return g.heightC > 0 ? 'gegeben' : 'abgeleitet';
+    case 'fläche': case 'fläche f': return g.area > 0 ? 'gegeben' : 'abgeleitet';
+    case 'umfang': case 'umfang u': return g.perimeter > 0 ? 'gegeben' : 'abgeleitet';
+    case 'halbumfang': case 'halbumfang s': return g.semiperimeter > 0 ? 'gegeben' : 'abgeleitet';
+    case 'inkreisradius': case 'inkreisradius r':
+      if (g.inradius > 0) return g.inradiusSourceKind === 'r' ? 'gegeben' : 'normalisiert';
+      return 'abgeleitet';
+    case 'inkreisdurchmesser': return g.inradiusSourceKind === 'd' ? 'gegeben' : 'abgeleitet';
+    case 'inkreisumfang': return g.inradiusSourceKind === 'u' ? 'gegeben' : 'abgeleitet';
+    case 'inkreisfläche': return g.inradiusSourceKind === 'f' ? 'gegeben' : 'abgeleitet';
+    case 'umkreisradius': case 'umkreisradius r':
+      if (g.circumradius > 0) return g.circumradiusSourceKind === 'R' ? 'gegeben' : 'normalisiert';
+      return 'abgeleitet';
+    case 'umkreisdurchmesser': return g.circumradiusSourceKind === 'd' ? 'gegeben' : 'abgeleitet';
+    case 'umkreisumfang': return g.circumradiusSourceKind === 'u' ? 'gegeben' : 'abgeleitet';
+    case 'umkreisfläche': return g.circumradiusSourceKind === 'f' ? 'gegeben' : 'abgeleitet';
+    case 'dreiecksart': return 'erkannt';
+    default: return 'abgeleitet';
+  }
+}
+
+export function resultSourceClass(sourceText) {
+  switch (sourceText) {
+    case 'gegeben': return 'source-given';
+    case 'normalisiert': return 'source-normalized';
+    case 'berechnet': return 'source-calculated';
+    default: return 'source-derived';
+  }
+}
+
+const SOURCE_KEYS = { gegeben: 'source.given', normalisiert: 'source.normalized', berechnet: 'source.calculated', abgeleitet: 'source.derived', erkannt: 'source.detected' };
+
+export function sourceLabelText(sourceText) {
+  return SOURCE_KEYS[sourceText] ? t(SOURCE_KEYS[sourceText]) : auto(sourceText);
+}
+
+// ---------- Texte zum Fall und zur Lage (SolverCaseExplanation, SolverMatrixHtml, FailureAdviceHtml) ----------
+
+export function solverCaseExplanation(caseName) {
+  switch (trimmed(caseName)) {
+    case 'SSS': return 'Seite-Seite-Seite: drei Seiten sind bekannt.';
+    case 'SAS': return 'Seite-Winkel-Seite: zwei Seiten und der eingeschlossene Winkel sind bekannt.';
+    case 'ASA/AAS': return 'Winkel-Seite-Winkel oder Winkel-Winkel-Seite: zwei Winkel und eine Seite sind bekannt.';
+    case 'SSA': return 'Seite-Seite-Winkel: zwei Seiten und ein nicht eingeschlossener Winkel sind bekannt; das kann zwei Lösungen geben.';
+    case 'HHH': return 'Höhe-Höhe-Höhe: die drei Höhen bestimmen die Seiten.';
+    case 'Rechtwinklig': return 'rechtwinkliges Dreieck: ein Winkel ist 90 Grad, dadurch greifen Kurzformeln.';
+    case 'Numerisch': return 'allgemeines Gleichungssystem: alle nutzbaren Eingaben werden zusammen numerisch gelöst.';
+    case 'Propagation': return 'schrittweise Ableitung: Zusatzwerte liefern nach und nach genug Angaben.';
+    default: return '';
+  }
+}
+
+// Fall mit Erklärung für die Anzeige. Abweichung vom Desktop: Passt die Eingabe nicht zum Fall, den der Rechenkern
+// meldet (SSS ohne drei eingegebene Seiten, z. B. a, γ, U oder r, R; SAS ohne zwei Seiten und einen Winkel;
+// ASA/AAS ohne Seite oder ohne zwei Winkel), entsteht der Fall erst nach den ersten Schritten. „drei Seiten sind
+// bekannt“ stimmte dann nicht mit dem überein, was eingegeben ist.
+export function solutionCaseExplanation(solution, given) {
+  const caseName = trimmed(solution && solution.caseName);
+  const n = counts(given || {});
+  if (caseName === 'SSS' && n.sides < 3) return 'Seite-Seite-Seite: nach den ersten Schritten sind drei Seiten bekannt (weiter wie SSS).';
+  if (caseName === 'SAS' && (n.sides < 2 || n.angles < 1)) {
+    return 'Seite-Winkel-Seite: nach den ersten Schritten sind zwei Seiten und der eingeschlossene Winkel bekannt (weiter wie SAS).';
+  }
+  if (caseName === 'ASA/AAS' && (n.sides < 1 || n.angles < 2)) {
+    return 'Winkel-Seite-Winkel oder Winkel-Winkel-Seite: nach den ersten Schritten sind zwei Winkel und eine Seite bekannt (weiter wie ASA/AAS).';
+  }
+  return solverCaseExplanation(caseName);
+}
+
+const inputTolerance = (reference) => relativeTolerance(reference);
+
+const counts = (g) => ({
+  sides: (g.a > 0) + (g.b > 0) + (g.c > 0),
+  angles: (g.alpha > 0) + (g.beta > 0) + (g.gamma > 0),
+  heights: (g.heightA > 0) + (g.heightB > 0) + (g.heightC > 0),
+  measures: (g.area > 0) + (g.perimeter > 0) + (g.semiperimeter > 0),
+  circles: (g.inradius > 0) + (g.circumradius > 0),
+});
+
+// Karten der Lage: [{ title, value, detail, cls }] (Texte deutsch, Anzeige mit auto())
+export function solverMatrix(solution, failureMessage, given) {
+  const g = given || {};
+  const n = counts(g);
+  const cards = [];
+  const card = (title, value, detail, cls) => cards.push({ title, value, detail, cls });
+  const message = String(failureMessage ?? '');
+  if (solution) {
+    if (solution.success) {
+      if (solution.alternativeSolution || trimmed(solution.ambiguousMessage)) {
+        card('Gesamt', 'Mehrdeutig', 'Mehr als ein Dreieck passt zu den Angaben.', 'status-warn');
+      } else {
+        let caseDetail = `Fall ${auto(solution.caseName)}`;
+        const explanation = solutionCaseExplanation(solution, g);
+        if (trimmed(explanation)) caseDetail += `: ${explanation}`;
+        card('Gesamt', 'Eindeutig lösbar', caseDetail, 'status-ok');
+      }
+    }
+  } else if (has(message, 'nicht eindeutig') || has(message, 'mehrere')) {
+    card('Gesamt', 'Nicht eindeutig', stripErrorPrefix(message), 'status-warn');
+  } else if (trimmed(message)) {
+    card('Gesamt', 'Nicht möglich', stripErrorPrefix(message), 'status-bad');
+  } else {
+    card('Gesamt', 'Noch offen', 'Weitere Angaben ergänzen.', 'status-neutral');
+  }
+
+  if (n.sides >= 3) card('Seiten/Winkel', 'Form bestimmt', `${n.sides} Seiten, ${n.angles} Winkel`, 'status-ok');
+  else if (n.sides >= 1 && n.angles >= 2) card('Seiten/Winkel', 'Form bestimmt', 'Sinussatz/Winkelsumme reichen aus.', 'status-ok');
+  else if (n.sides >= 2 && n.angles >= 1) card('Seiten/Winkel', 'Prüfbar', 'SAS/SSA kann eindeutig oder mehrdeutig sein.', 'status-warn');
+  else card('Seiten/Winkel', 'Unvollständig', `${n.sides} Seiten, ${n.angles} Winkel`, 'status-neutral');
+
+  if (n.measures > 0) card('Maßwerte', 'Vorhanden', 'F/U/s können Maßstab oder fehlende Seiten liefern.', 'status-ok');
+  else card('Maßwerte', 'Keine', 'Nicht nötig, aber oft als Skalierung hilfreich.', 'status-neutral');
+
+  if (n.heights === 3) card('Höhen', 'Form bestimmbar', 'Drei Höhen bestimmen das Dreieck.', 'status-ok');
+  else if (n.heights > 0) card('Höhen', 'Teilinfo', 'Eine Höhe braucht passende Seite/Fläche/Winkel.', 'status-warn');
+  else card('Höhen', 'Keine', 'Optional.', 'status-neutral');
+
+  if (g.inradius > 0 && g.circumradius > 0) {
+    const minimum = 2 * g.inradius;
+    if (g.circumradius < minimum - inputTolerance(minimum)) card('Kreise', 'Unmöglich', 'Es gilt immer R ≥ 2r.', 'status-bad');
+    else if (Math.abs(g.circumradius - minimum) <= inputTolerance(minimum)) card('Kreise', 'Gleichseitig', 'R = 2r bestimmt die Form.', 'status-ok');
+    else card('Kreise', 'Nicht eindeutig', 'R > 2r erlaubt mehrere Formen.', 'status-warn');
+  } else if (n.circles > 0) {
+    card('Kreise', 'Skalierung', 'Ein Kreiswert allein bestimmt noch keine Form.', 'status-warn');
+  } else {
+    card('Kreise', 'Keine', 'Optional.', 'status-neutral');
+  }
+  return cards;
+}
+
+// Teile von Meldungen, die auf unvereinbare bzw. unmögliche Angaben zeigen (failureAdvice)
+const CONTRADICTION_PARTS = ['zu gross', 'zu groß', 'zu klein', 'muss grösser', 'unmöglich', 'keine reellen', 'kein gültiges', 'keine gültige',
+  'keine positiven', 'kein rechtwinkliges', 'größer als Seite', 'kleiner als 90°'];
+
+export function failureAdvice(message, given) {
+  const g = given || {};
+  const n = counts(g);
+  const hasScale = g.area > 0 || g.perimeter > 0 || g.semiperimeter > 0 || g.inradius > 0 || g.circumradius > 0;
+  if (has(message, 'nicht eindeutig') || has(message, 'Maß- und Kreiswerte')) {
+    return 'Ergänze eine formbestimmende Angabe: z. B. eine Seite plus zwei Winkel, drei Seiten, zwei Seiten mit eingeschlossenem Winkel oder bei Kreis-/Maßwerten mindestens zwei Winkel.';
+  }
+  if (has(message, 'Kein Dreieck möglich')) {
+    return 'Prüfe die Seite gegenüber dem gegebenen Winkel: Sie muss lang genug sein, und einem stumpfen Winkel muss die längste Seite gegenüberliegen. Verlängere diese Seite oder verkleinere den Winkel.';
+  }
+  // Abweichung vom Desktop: „mindestens drei/zwei verwertbare Angaben“ (enthält „Winkelangabe“) traf dort den Zweig
+  // „Prüfe die Winkel“
+  if (has(message, 'mindestens drei') || has(message, 'mindestens zwei') || has(message, 'mindestens eine passende Seite')) {
+    return 'Es fehlen Angaben: Ein Dreieck braucht drei unabhängige Werte, darunter mindestens eine Länge.';
+  }
+  if (has(message, 'Winkelsumme') || has(message, 'Winkel') || has(message, 'Alpha und Beta')) {
+    return 'Prüfe die Winkel: In jedem Dreieck gilt α + β + γ = 180°. Im rechtwinkligen Modus gilt zusätzlich α + β = 90°.';
+  }
+  if (has(message, 'Dreiecksungleichung')) return 'Prüfe die Seiten: Jede Seite muss kleiner sein als die Summe der beiden anderen Seiten.';
+  // Widersprüche und Unmögliches (zu gross, zu klein, keine reellen Seiten …) wie widersprechende Angaben behandeln,
+  // nicht mit dem allgemeinen Rat „braucht der Solver genug Form und Grösse“
+  if (has(message, 'widersprechen') || has(message, 'passt nicht')
+    || CONTRADICTION_PARTS.some((part) => has(message, part))) {
+    return 'Mindestens eine Eingabe ist rechnerisch unvereinbar mit den anderen. Entferne testweise den zuletzt ergänzten Wert oder vergleiche die Formel direkt darunter.';
+  }
+  if (n.sides === 0 && n.angles >= 2 && !hasScale) return 'Die Form ist bekannt, aber die Größe fehlt. Ergänze eine Seite, Fläche, Umfang, Inkreisradius oder Umkreisradius.';
+  if (n.heights > 0 && n.heights < 3 && n.sides === 0 && n.angles === 0) {
+    return 'Eine einzelne Höhe bestimmt noch kein Dreieck. Ergänze eine passende Seite/Fläche/Winkelangabe oder gib alle drei Höhen an.';
+  }
+  return 'Für ein eindeutiges Dreieck braucht der Solver genug Form und Größe. Typische sichere Kombinationen sind SSS, SAS, ASA/AAS oder im rechtwinkligen Modus zwei passende Angaben.';
+}
+
+// ---------- Gegeben (GivenInputsHtml) ----------
+
+export function givenInputs(ctx) {
+  const g = ctx.given || {};
+  const d = ctx.decimals;
+  const units = ctx.units || {};
+  const items = [];
+  const add = (label, value) => { if (trimmed(value)) items.push({ label, value }); };
+  if (g.a > 0) add('Seite a', formatNumber(g.a, d));
+  if (g.b > 0) add('Seite b', formatNumber(g.b, d));
+  if (g.c > 0) add('Seite c', formatNumber(g.c, d));
+  if (g.alpha > 0) add('Winkel α', angleResultText(g.alpha, units.alpha || 'Grad', d));
+  if (g.beta > 0) add('Winkel β', angleResultText(g.beta, units.beta || 'Grad', d));
+  if (g.gamma > 0) add('Winkel γ', angleResultText(g.gamma, units.gamma || 'Grad', d));
+  if (g.heightA > 0) add('Höhe zu a', formatNumber(g.heightA, d));
+  if (g.heightB > 0) add('Höhe zu b', formatNumber(g.heightB, d));
+  if (g.heightC > 0) add('Höhe zu c', formatNumber(g.heightC, d));
+  if (g.area > 0) add('Fläche F', formatNumber(g.area, d));
+  if (g.perimeter > 0) add('Umfang U', formatNumber(g.perimeter, d));
+  if (g.semiperimeter > 0) add('s = U/2', formatNumber(g.semiperimeter, d));
+  const inLabels = { r: 'Inkreis r', d: 'Inkreis dᵢ', u: 'Inkreis Uᵢ', f: 'Inkreis Fᵢ' };
+  const circumLabels = { R: 'Umkreis R', d: 'Umkreis dᵤ', u: 'Umkreis Uᵤ', f: 'Umkreis Fᵤ' };
+  if (inLabels[g.inradiusSourceKind]) add(inLabels[g.inradiusSourceKind], formatNumber(g.inradiusSourceValue, d));
+  if (circumLabels[g.circumradiusSourceKind]) add(circumLabels[g.circumradiusSourceKind], formatNumber(g.circumradiusSourceValue, d));
+  return items;
+}
+
+// ---------- Ablauf der Rechnung (OrderedSolutionStepsHtml) als Liste von Schritten ----------
+
+function angleInputNeedsNormalizationStep(unit) {
+  return Boolean(unit) && unit !== 'Grad';
+}
+
+// AngleNormalizationTimelineFormula: { symbolic, substituted } oder null
+function angleNormalizationTimelineFormula(ctx) {
+  const g = ctx.given || {};
+  const units = ctx.units || {};
+  const d = ctx.decimals;
+  const input = escapeTexText(t('converter.input'));
+  const symbolic = [];
+  const substituted = [];
+  for (const [key, name] of [['alpha', '\\alpha'], ['beta', '\\beta'], ['gamma', '\\gamma']]) {
+    if (g[key] > 0 && angleInputNeedsNormalizationStep(units[key])) {
+      symbolic.push(`${name}_{\\text{${input}}}\\rightarrow${name}`);
+      substituted.push(`${name}=${angleTex(g[key], units[key], d)}=${angleDegreesTex(g[key], d)}`);
+    }
+  }
+  if (!symbolic.length) return null;
+  return {
+    symbolic: `\\begin{aligned}${symbolic.join('\\\\')}\\end{aligned}`,
+    substituted: `\\begin{aligned}${substituted.join('\\\\')}\\end{aligned}`,
+  };
+}
+
+function shouldSkipCoreOnlyTimelineStep(stepText, ctx) {
+  if (!ctx.coreOnly) return false;
+  const g = ctx.given || {};
+  const value = trimmed(stepText);
+  if (has(value, 'Umfang U aus den drei Seiten') && !(g.perimeter > 0)) return true;
+  if (has(value, 'Halbumfang s aus den drei Seiten') && !(g.semiperimeter > 0)) return true;
+  if (has(value, 'Fläche F mit Heron') && !(g.area > 0)) return true;
+  if (has(value, 'Inkreisradius r aus Fläche F und Halbumfang s') && !(g.inradius > 0)) return true;
+  if (has(value, 'Höhe zu a aus Fläche F und Seite a') && !(g.heightA > 0) && !(g.area > 0)) return true;
+  if (has(value, 'Höhe zu b aus Fläche F und Seite b') && !(g.heightB > 0) && !(g.area > 0)) return true;
+  if (has(value, 'Höhe zu c aus Fläche F und Seite c') && !(g.heightC > 0) && !(g.area > 0)) return true;
+  return false;
+}
+
+const record = (title, detail = '', symbolicFormula = '', substitutedFormula = '') => ({ title, detail, symbolicFormula, substitutedFormula });
+
+export function orderedSolutionSteps(solution, parseLog, ctx, rawSteps = '') {
+  const g = ctx.given || {};
+  const d = ctx.decimals;
+  const steps = [];
+  if (trimmed(parseLog)) {
+    const f = angleNormalizationTimelineFormula(ctx);
+    steps.push(f ? record('Winkelangaben normalisieren', parseLog, f.symbolic, f.substituted) : record('Winkelangaben normalisieren', parseLog));
+  }
+  if (g.semiperimeter > 0 && (!(g.perimeter > 0) || ctx.manualPerimeterSourceKind === 's')) {
+    let semiperimeter = g.semiperimeter;
+    if (ctx.manualPerimeterSourceKind === 's' && ctx.manualPerimeterSourceValue > 0) semiperimeter = ctx.manualPerimeterSourceValue;
+    steps.push(record('Halbumfang in Umfang umrechnen', 'Der Solver arbeitet intern bei Umfangsbeziehungen mit U.', 'U=2s',
+      `U=2\\cdot ${sideTex(semiperimeter, d)}=${sideTex(2 * semiperimeter, d)}`));
+  }
+  const inSource = sideTex(g.inradiusSourceValue, d);
+  const inRadius = sideTex(g.inradius, d);
+  switch (g.inradiusSourceKind) {
+    case 'd': steps.push(record('Inkreisradius normalisieren', 'Aus dem eingegebenen Inkreisdurchmesser wird r gebildet.', 'r=\\frac{d_i}{2}', `r=\\frac{${inSource}}{2}=${inRadius}`)); break;
+    case 'u': steps.push(record('Inkreisradius normalisieren', 'Aus dem eingegebenen Inkreisumfang wird r gebildet.', 'r=\\frac{U_i}{2\\pi}', `r=\\frac{${inSource}}{2\\pi}=${inRadius}`)); break;
+    case 'f': steps.push(record('Inkreisradius normalisieren', 'Aus der eingegebenen Inkreisfläche wird r gebildet.', 'r=\\sqrt{\\frac{F_i}{\\pi}}', `r=\\sqrt{\\frac{${inSource}}{\\pi}}=${inRadius}`)); break;
+    default: break;
+  }
+  const circumSource = sideTex(g.circumradiusSourceValue, d);
+  const circumRadius = sideTex(g.circumradius, d);
+  switch (g.circumradiusSourceKind) {
+    case 'd': steps.push(record('Umkreisradius normalisieren', 'Aus dem eingegebenen Umkreisdurchmesser wird R gebildet.', 'R=\\frac{d_u}{2}', `R=\\frac{${circumSource}}{2}=${circumRadius}`)); break;
+    case 'u': steps.push(record('Umkreisradius normalisieren', 'Aus dem eingegebenen Umkreisumfang wird R gebildet.', 'R=\\frac{U_u}{2\\pi}', `R=\\frac{${circumSource}}{2\\pi}=${circumRadius}`)); break;
+    case 'f': steps.push(record('Umkreisradius normalisieren', 'Aus der eingegebenen Umkreisfläche wird R gebildet.', 'R=\\sqrt{\\frac{F_u}{\\pi}}', `R=\\sqrt{\\frac{${circumSource}}{\\pi}}=${circumRadius}`)); break;
+    default: break;
+  }
+
+  let usedStructuredTrace = false;
+  if (solution && Array.isArray(solution.traceSteps) && solution.traceSteps.length) {
+    for (const stepInfo of solution.traceSteps) {
+      if (!stepInfo) continue;
+      const title = cleanSolverStepText(stepInfo.title);
+      if (!title || shouldSkipCoreOnlyTimelineStep(title, ctx)) continue;
+      steps.push(record(title, stepInfo.detail || '', stepInfo.symbolicFormula || '', stepInfo.substitutedFormula || ''));
+    }
+    usedStructuredTrace = true;
+  }
+  const solverSteps = solution ? String(solution.steps ?? '') : String(rawSteps ?? '');
+  if (!usedStructuredTrace && trimmed(solverSteps)) {
+    for (const rawLine of solverSteps.replace(/\r\n|\r/g, '\n').split('\n')) {
+      const line = cleanSolverStepText(rawLine);
+      if (line && !shouldSkipCoreOnlyTimelineStep(line, ctx)) steps.push(record(line));
+    }
+  }
+  if (solution && solution.success && !ctx.coreOnly) {
+    for (const stepInfo of derivedValueFormulaSteps(solution, d)) {
+      if (stepInfo) steps.push(record(stepInfo.title, 'Zusatzwert aus dem vollständigen Dreieck berechnet.', stepInfo.symbolicFormula, stepInfo.substitutedFormula));
+    }
+  }
+  if (!steps.length) {
+    if (!solution) steps.push(record('Kein eindeutiger Rechenweg', 'Aus den verwertbaren Angaben konnte kein vollständiges Dreieck aufgebaut werden.'));
+    else if (!solution.success) steps.push(record('Kein eindeutiger Rechenweg', 'Der Solver konnte die Angaben nicht zu einem vollständigen Dreieck auflösen.'));
+    else steps.push(record('Direkt lösbar', 'Die eingegebenen Werte reichen unmittelbar für den gewählten Dreiecksfall.'));
+  }
+  return steps;
+}
+
+// ---------- Darstellung eines Schritts im Web-Stil ----------
+
+// Formel an den „=“ der obersten Ebene teilen (nicht in {…}, nicht in \left( … \right))
+function splitTopLevel(source, separator) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\') { i++; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') depth--;
+    else if (ch === separator && depth === 0) {
+      parts.push(source.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(source.slice(start));
+  return parts;
+}
+
+const PLAIN_VALUE = /^\s*(?:\\text\{[^{}]*\}|[-+−]?[\d.,'’]+)\s*(?:\^\{?\\circ\}?)?\s*(?:\\,?\s*\\text\{[^{}]*\})?\s*$/;
+const PLAIN_SYMBOL = /^\s*(?:\\?[A-Za-z]+(?:_\{?[A-Za-z0-9]+\}?)?|\\(?:alpha|beta|gamma))\s*$/;
+
+// Ergebnis eines Schritts: „c = 5.000“ aus „c=\sqrt{…}=\text{5.000}“; null, wenn die Formel kein einfaches
+// Ergebnis hat (mehrzeilig, Vergleich, Folgerung)
+export function resultOfFormula(substituted) {
+  const source = trimmed(substituted);
+  if (!source || source.includes('\\\\') || source.includes('aligned') || /\\Rightarrow|<|>|\\le(?![a-z])|\\leq|\\ge(?![a-z])|\\geq|\\neq|\\approx/.test(source)) return null;
+  // Mehrere Angaben in einer Zeile („S=…,\quad P=…,\quad b=…=9.131“): das Ergebnis gehört zum letzten Teil,
+  // sonst stünde neben dem Titel „S = 9.131“. Die ganze Zeile bleibt dann sichtbar (onlyResult false).
+  const segments = splitTopLevel(source, ',').map((part) => part.replace(/^\s*\\quad\s*/, ''));
+  const lastSegment = segments.length > 1 ? segments[segments.length - 1] : source;
+  const parts = splitTopLevel(lastSegment, '=');
+  if (parts.length < 2) return null;
+  const lhs = parts[0].trim();
+  const value = parts[parts.length - 1].trim();
+  if (!PLAIN_SYMBOL.test(lhs) || !PLAIN_VALUE.test(value)) return null;
+  return { lhs, value, onlyResult: segments.length === 1 && parts.length === 2 };
+}
+
+const texHtml = (source) => tex(formula(source));
+
+// Ein Schritt mit Nummer, Titel (übersetzt), Erklärung (nur Erklärt/aufgeklappt), allgemeiner Formel (nicht im
+// Prüfungsmodus), eingesetzter Formel und Ergebnis (in der Übersicht neben dem Titel). x: Zusammenhang für die
+// „Warum?“-Box (explainContext); ohne x bzw. ausserhalb der Stufe „Erklärt“ keine Box.
+export function stepHtml(number, item, x = null) {
+  const key = keyAttributes(item.title, item.symbolicFormula, item.substitutedFormula);
+  const symbolic = trimmed(item.symbolicFormula);
+  const substituted = trimmed(item.substitutedFormula);
+  let body = '';
+  if (trimmed(item.detail)) body += note(multiline(auto(item.detail)));
+  if (symbolic) body += `<div class="sol-eq sol-symbolic">${texHtml(symbolic)}</div>`;
+  if (substituted) {
+    const result = resultOfFormula(substituted);
+    if (!result || !result.onlyResult) body += `<div class="sol-eq">${texHtml(substituted)}</div>`;
+    if (result) body += `<div class="sol-res">${texHtml(`${result.lhs}=${underlined(result.value)}`)}</div>`;
+  }
+  if (x) body += explainStep(item, x);
+  const head = step(number, html(auto(item.title)), '', body);
+  return head.replace('<section class="sol-step">', `<section class="sol-step ${key.theme}"${key.attrs}${key.style}>`);
+}
+
+function stepsHtml(items, start = 1, x = null) {
+  return items.map((item, i) => stepHtml(start + i, item, x)).join('');
+}
+
+// Zusammenhang für die „Warum?“-Boxen eines Abschnitts (null ausserhalb der Stufe „Erklärt“)
+export function explainContext(ctx, section, solution = null, extra = {}) {
+  if (!ctx || !ctx.explain) return null;
+  return {
+    section,
+    solution,
+    given: ctx.given || {},
+    units: ctx.units || {},
+    decimals: ctx.decimals,
+    right: Boolean(ctx.right),
+    coreOnly: Boolean(ctx.coreOnly),
+    manualPerimeterSourceValue: ctx.manualPerimeterSourceValue || 0,
+    ...extra,
+  };
+}
+
+function givenGridHtml(ctx) {
+  const items = givenInputs(ctx);
+  if (!items.length) return `<p class="tb-empty">${html(auto('Keine Eingaben vorhanden.'))}</p>`;
+  return `<div class="tb-given">${items.map((item) => {
+    const key = keyAttributes(item.label, '', '');
+    return `<div class="tb-given-item ${key.theme}"${key.attrs}${key.style}><span class="tb-given-label">${html(auto(item.label))}</span><span class="tb-given-value">${html(item.value)}</span></div>`;
+  }).join('')}</div>`;
+}
+
+// Winkel im Ergebnis: Zahl und Einheit wie im Lösungsweg (Grad direkt angehängt, gon/rad mit schmalem Abstand)
+const RESULT_ANGLES = { 'Winkel Alpha': ['alpha', '\\alpha'], 'Winkel Beta': ['beta', '\\beta'], 'Winkel Gamma': ['gamma', '\\gamma'] };
+
+function resultGridHtml(solution, ctx) {
+  const d = ctx.decimals;
+  const units = ctx.units || {};
+  const items = resultFormulaSteps(solution, d,
+    angleResultText(solution.alpha, units.alpha || 'Grad', d),
+    angleResultText(solution.beta, units.beta || 'Grad', d),
+    angleResultText(solution.gamma, units.gamma || 'Grad', d),
+    Boolean(ctx.coreOnly));
+  return `<div class="tb-result-grid">${items.filter(Boolean).map((item) => {
+    const angle = RESULT_ANGLES[item.title];
+    const value = angle
+      ? `${angle[1]}=${angleValueTex(solution[angle[0]], units[angle[0]] || 'Grad', d)}`
+      : trimmed(item.substitutedFormula) ? item.substitutedFormula : item.symbolicFormula;
+    const source = resultSourceForLabel(item.title, ctx.given);
+    const key = keyAttributes(item.title, value, '');
+    // reiner Text (Dreiecksart) als Text, damit er umbrechen kann
+    const plain = /^\s*\\text\{([^{}]*)\}\s*$/.exec(formula(value));
+    const valueHtml = plain ? `<span class="tb-value-text">${html(plain[1])}</span>` : texHtml(value);
+    return `<div class="tb-result-item ${key.theme}${plain ? ' is-text' : ''}"${key.attrs}${key.style}><div class="tb-label-row"><span>${html(auto(item.title))}</span>`
+      + `<span class="tb-badge ${resultSourceClass(source)}">${html(sourceLabelText(source))}</span></div>`
+      + `<div class="tb-value">${valueHtml}</div></div>`;
+  }).join('')}</div>`;
+}
+
+function statusGridHtml(cards) {
+  return `<div class="tb-status-grid">${cards.map((c) => `<div class="tb-status-card ${c.cls}"><div class="tb-status-title">${html(auto(c.title))}</div>`
+    + `<div class="tb-status-value">${html(auto(c.value))}</div>${trimmed(c.detail) ? `<div class="tb-status-detail">${html(auto(c.detail))}</div>` : ''}</div>`).join('')}</div>`;
+}
+
+function infoNoteHtml(title, detail, cls) {
+  return `<div class="tb-note ${cls}"><strong>${html(auto(title))}</strong>${trimmed(detail) ? `<div>${multiline(auto(detail))}</div>` : ''}</div>`;
+}
+
+function partHtml(title, section, inner) {
+  return `<div data-section="${section}"><h3 class="sol-part tb-part">${html(title)}</h3>${inner}</div>`;
+}
+
+function detailsHtml(title, section, inner, extraClass = '') {
+  if (!trimmed(inner)) return '';
+  return `<details class="tb-section ${extraClass}" data-section="${section}"><summary>${html(title)}</summary>${inner}</details>`;
+}
+
+function classificationHtml(solution, ctx) {
+  return `<p class="tb-kind">${html(auto('Dreieck'))}: <strong>${html(auto(solution.triangleKind))}</strong></p>`;
+}
+
+function classificationStepsHtml(solution, ctx) {
+  const items = classificationFormulaSteps(solution, ctx.decimals).filter(Boolean)
+    .map((s) => record(s.title, '', s.symbolicFormula, s.substitutedFormula));
+  return items.length ? stepsHtml(items, 1, explainContext(ctx, 'classification', solution)) : '';
+}
+
+// Zeile „Fall: SSS – …“ (ShowSolutionOutput)
+function caseLineHtml(solution, ctx) {
+  let solutionText = solutionCaseExplanation(solution, ctx.given);
+  if (ctx.coreOnly) solutionText = trimmed(solutionText) ? `${solutionText} Modus Nur Seiten/Winkel ist aktiv.` : 'Modus Nur Seiten/Winkel ist aktiv.';
+  // eine Textzeile (bricht wie Fliesstext um; als zwei Flex-Teile begann die Erklärung sonst auf einer eigenen
+  // Zeile mit dem Strich)
+  return `<div class="tb-case"><span>${html(text('Fall', 'Case'))}: <strong>${html(auto(solution.caseName))}</strong>`
+    + `${trimmed(solutionText) ? ` – ${html(auto(solutionText))}` : ''}</span></div>`;
+}
+
+function solutionInfoDetail(solution, ctx) {
+  let detail = 'Die vorhandenen Angaben reichen aus. Der Ablauf darunter zeigt, welche Werte zuerst normalisiert wurden und welche Ableitungen danach zum vollständigen Dreieck geführt haben.';
+  if (solution) {
+    if (solution.alternativeSolution) detail += ' Es gibt zwei mögliche Dreiecke; die zweite Lösung wird weiter unten separat angezeigt.';
+    else if (trimmed(solution.ambiguousMessage)) detail += ' Es gibt eine Mehrdeutigkeit; der Hinweis unter der Berechnung erklärt, warum zusätzliche Angaben hilfreich sind.';
+  }
+  if (ctx.coreOnly) detail += ' Modus Nur Seiten/Winkel ist aktiv: Zusatzwerte werden nicht automatisch ergänzt.';
+  return detail;
+}
+
+// Hinweis zur Rundung über dem Ablauf (nur Web): Die Schritte rechnen mit den ungerundeten Zwischenwerten, angezeigt
+// sind gerundete – sonst wirkt z. B. „F = 6 · 7.6 / 2 = 22.801“ falsch. Im Prüfungsmodus (und in dessen Druck)
+// ausgeblendet (css/trigobro.css).
+function roundingNoteHtml() {
+  return `<p class="tb-round-note">${html(text(
+    'Gerechnet wird mit ungerundeten Zwischenwerten; angezeigt sind gerundete Zahlen. Wer mit ihnen nachrechnet, kann in der letzten Stelle abweichen.',
+    'The calculation uses unrounded intermediate values; the numbers shown are rounded. Recalculating with them can differ in the last digit.',
+  ))}</p>`;
+}
+
+function matrixDetailsHtml(cards, open) {
+  return `<details class="tb-more"${open ? ' open' : ''}><summary>${html(text('Lage der Angaben', 'Overview of the inputs'))}</summary>${statusGridHtml(cards)}</details>`;
+}
+
+// ---------- Karten ----------
+
+const EMPTY_SOLUTION = () => `<p class="tb-empty">${html(text(
+  'Noch keine Berechnung. Bekannte Werte links eingeben und mit Enter oder „Berechnen“ rechnen.',
+  'No calculation yet. Enter the known values on the left and press Enter or “Calculate”.',
+))}</p>`;
+
+function renderSolutionOutput(output, ctx) {
+  const solution = output.solution;
+  const d = ctx.decimals;
+  // Ergebnis-Kopf
+  let summary = '<div class="tb-stack">';
+  summary += infoNoteHtml('Berechenbar', solutionInfoDetail(solution, ctx), 'is-ok');
+  summary += caseLineHtml(solution, ctx);
+  if (solution.alternativeSolution) {
+    summary += `<p class="tb-case">${html(text('Aktiv', 'Active'))}: ${html(t('toolbar.solution'))} ${solution.solutionIndex} ${html(text('von', 'of'))} 2. `
+      + `${html(text('Beim Ergebnis zwischen Lösung 1 und 2 umschalten.', 'Switch between solution 1 and 2 next to the result.'))}</p>`;
+  }
+  if (trimmed(solution.ambiguousMessage)) {
+    let ambiguity = auto(solution.ambiguousMessage);
+    ambiguity += solution.alternativeSolution
+      ? text(' Mit „Lösung 1 / Lösung 2“ beim Ergebnis kannst du zwischen den Lösungen wechseln.', ' Use “Solution 1 / Solution 2” next to the result to switch between the solutions.')
+      : auto(' Der Solver hat hier aber keine zweite vollständige passende Lösung gespeichert; es ist nur ein Hinweis auf eine mögliche Mehrdeutigkeit.');
+    summary += `<p class="tb-warning"><strong>${html(text('Hinweis:', 'Note:'))}</strong> ${html(ambiguity)}</p>`;
+  }
+  summary += matrixDetailsHtml(solverMatrix(solution, '', ctx.given), false);
+  summary += '</div>';
+
+  // Ergebnis
+  let result = resultGridHtml(solution, ctx);
+  const other = solution.alternativeSolution;
+  if (other) {
+    result += `<p class="tb-other">${html(text('Andere Lösung', 'Other solution'))}: a = ${html(formatNumber(other.a, d))}, b = ${html(formatNumber(other.b, d))}, `
+      + `c = ${html(formatNumber(other.c, d))}<button type="button" class="small" data-solution="${other.solutionIndex}">${html(t('toolbar.solution'))} ${other.solutionIndex}</button></p>`;
+  }
+
+  // Lösungsweg
+  const steps = orderedSolutionSteps(solution, output.parseLog, ctx);
+  let body = partHtml(t('section.given'), 'given', givenGridHtml(ctx));
+  body += partHtml(t('section.calculation'), 'calculation', roundingNoteHtml() + stepsHtml(steps, 1, explainContext(ctx, 'calculation', solution)));
+  const classification = classificationStepsHtml(solution, ctx);
+  if (classification) body += partHtml(text('Dreiecksart', 'Triangle type'), 'classification', classification);
+  if (!ctx.coreOnly) {
+    const extra = additionalFormulaSteps(solution, d).filter(Boolean).map((s) => record(s.title, '', s.symbolicFormula, s.substitutedFormula));
+    body += detailsHtml(t('section.extra_formulas'), 'formulas', stepsHtml(extra, 1, explainContext(ctx, 'formulas', solution)));
+  }
+  if (other) {
+    const otherSteps = stepsHtml(orderedSolutionSteps(other, '', ctx), 1, explainContext(ctx, 'other', other));
+    const otherInner = `<div data-section="other">${otherSteps}${classificationHtml(other, ctx)}${resultGridHtml(other, ctx)}</div>`;
+    body += detailsHtml(`${t('section.other_solution')} (${t('toolbar.solution')} ${other.solutionIndex})`, 'other', otherInner);
+  }
+  return { summary, result, solution: body, showResult: true };
+}
+
+function failureExplanation(message, ctx) {
+  const g = ctx.given || {};
+  const steps = failureFormulaSteps(message, ctx.decimals, g.inradius || 0, g.circumradius || 0, g.perimeter || 0, g.semiperimeter || 0,
+    g.area || 0, g.a || 0, g.b || 0, g.c || 0).filter(Boolean);
+  let warning = '';
+  if (has(message, 'nicht eindeutig') || has(message, 'mehrere')) {
+    warning = `<p class="tb-warning"><strong>${html(auto('Warum nicht eindeutig:'))}</strong> ${html(auto(stripErrorPrefix(message)))}</p>`;
+  } else if (!steps.length) {
+    warning = `<p class="tb-warning"><strong>${html(auto('Warum:'))}</strong> ${html(auto(stripErrorPrefix(message)))}</p>`;
+  }
+  const advice = `<p class="tb-advice"><strong>${html(auto('Nächster sinnvoller Schritt:'))}</strong> ${html(auto(failureAdvice(message, g)))}</p>`;
+  return { warning, advice, steps: steps.map((s) => record(s.title, s.detail || '', s.symbolicFormula, s.substitutedFormula)) };
+}
+
+function renderFailureOutput(output, ctx) {
+  const message = String(output.message ?? '');
+  const solution = output.solution || null;
+  const title = has(message, 'nicht eindeutig') || has(message, 'mehrere') ? 'Nicht eindeutig lösbar' : 'Nicht lösbar';
+  const explanation = failureExplanation(message, ctx);
+  let summary = '<div class="tb-stack">';
+  summary += infoNoteHtml(title, stripErrorPrefix(message), 'is-bad');
+  summary += explanation.warning + explanation.advice;
+  summary += matrixDetailsHtml(solverMatrix(null, message, ctx.given), true);
+  summary += '</div>';
+
+  let body = partHtml(t('section.given'), 'given', givenGridHtml(ctx));
+  if (explanation.steps.length) body += partHtml(text('Widerspruch prüfen', 'Check the contradiction'), 'status', stepsHtml(explanation.steps, 1, explainContext(ctx, 'status', solution, { message })));
+  body += partHtml(t('section.calculation'), 'calculation', stepsHtml(orderedSolutionSteps(solution, '', ctx, output.rawSteps || ''), 1, explainContext(ctx, 'calculation', solution, { message })));
+  let detailText = message;
+  const rawSteps = solution ? String(solution.steps ?? '') : String(output.rawSteps ?? '');
+  if (trimmed(rawSteps)) detailText += `\n${rawSteps}`;
+  if (trimmed(detailText)) body += detailsHtml(t('section.details'), 'details', `<pre class="tb-pre">${html(auto(detailText))}</pre>`, 'tb-raw');
+  return { summary, result: '', solution: body, showResult: false };
+}
+
+function renderPreviewOutput(output, ctx) {
+  const groups = (output.groups || []).filter((group) => group && group.steps && group.steps.length);
+  const summary = `<div class="tb-stack">${infoNoteHtml(text('Direktberechnung', 'Direct calculation'),
+    'Direkte Werte berechnet. Für das ganze Dreieck ggf. weitere Angaben ergänzen.', 'is-preview')}</div>`;
+  const sectionId = { Kreiswerte: 'circle', 'Direkte Werte': 'direct' };
+  const body = groups.map((group) => {
+    const section = sectionId[group.title] || 'direct';
+    // Direktwerte: Werte aus der Vorschau, nicht aus einer früheren Rechnung
+    const x = explainContext({ ...ctx, given: {} }, section, null, { values: group.values || {} });
+    return partHtml(auto(group.title), section, stepsHtml(group.steps, 1, x));
+  }).join('');
+  return { summary, result: '', solution: body || EMPTY_SOLUTION(), showResult: false };
+}
+
+// HTML der Karten: { summary, result, solution, showResult }
+export function renderOutput(output, ctx) {
+  const kind = output && output.kind;
+  const context = ctx || {};
+  if (kind === 'solution' && output.solution) return renderSolutionOutput(output, context);
+  if (kind === 'failure') return renderFailureOutput(output, context);
+  if (kind === 'preview') return renderPreviewOutput(output, context);
+  return { summary: '', result: '', solution: EMPTY_SOLUTION(), showResult: false };
+}
+
+// Text der Lösungsauswahl (SolutionMenuItemText)
+export function solutionMenuItemText(solution, decimals) {
+  if (!solution) return text('Keine Lösung', 'No solution');
+  return `${t('toolbar.solution')} ${solution.solutionIndex}: a = ${formatNumber(solution.a, decimals)}, b = ${formatNumber(solution.b, decimals)}, c = ${formatNumber(solution.c, decimals)}`;
+}

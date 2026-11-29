@@ -1,0 +1,103 @@
+/* Dreiecksskizze (js/figure.js): Farben über Variablen, hell wie TrigoBro Desktop, dunkel nur am Bildschirm
+   (html[data-theme="dark"] wie shared/app.css), Ausdruck immer hell. Die SVG-Elemente tragen die hellen Farben
+   zusätzlich als Attribut (Export, Druck ohne CSS, Node); diese Regeln gehen vor. Masslinien (dim-line, dim-ext,
+   dim-tick) färbt shared/app.css. */
+
+.tri-figure {
+  --tri-line: var(--text, #1f2933);
+  --tri-text: var(--text, #1f2933);
+  --tri-muted: var(--muted, #526071);
+  --tri-halo: var(--card, #ffffff);
+  --tri-height: #4472c4;
+  --tri-bounds: #808080;
+  --tri-extension: #94a3b8;
+  --tri-watermark: #cdcdcd;
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.tri-figure text { -webkit-user-select: none; user-select: none; font-variant-numeric: tabular-nums; }
+.tri-dragging, .tri-dragging .tri-figure, .tri-dragging .tri-figure * { cursor: grabbing !important; }
+
+/* Badge-, Bogen- und Kreisfarben (Desktop; Rand = 80 % der Füllung) */
+.tri-figure .c-a { --tri-bg: #ffcc99; --tri-bd: #cca37a; }
+.tri-figure .c-b { --tri-bg: #c0ffc0; --tri-bd: #99cc99; }
+.tri-figure .c-c { --tri-bg: #ffcccc; --tri-bd: #cca3a3; }
+.tri-figure .c-alpha { --tri-bg: #fffacd; --tri-bd: #ccc8a4; }
+.tri-figure .c-beta { --tri-bg: #e0ffff; --tri-bd: #b3cccc; }
+.tri-figure .c-gamma { --tri-bg: #dda0dd; --tri-bd: #b080b0; }
+.tri-figure .c-heightA { --tri-bg: #ffe6cc; --tri-bd: #ccb8a3; }
+.tri-figure .c-heightB { --tri-bg: #d9ffd9; --tri-bd: #adccad; }
+.tri-figure .c-heightC { --tri-bg: #ffd9d9; --tri-bd: #ccadad; }
+.tri-figure .c-area { --tri-bg: #eef5ff; --tri-bd: #bec4cc; }
+.tri-figure .c-perimeter { --tri-bg: #f4f8ff; --tri-bd: #c3c6cc; }
+.tri-figure .c-semiperimeter { --tri-bg: #fafcff; --tri-bd: #c8c9cc; }
+.tri-figure .c-incircle { --tri-bg: #eaf8ef; --tri-bd: #bbc6bf; }
+.tri-figure .c-incircleDiameter { --tri-bg: #f0faf4; --tri-bd: #c0c8c3; }
+.tri-figure .c-incircleCircumference { --tri-bg: #f6fcf8; --tri-bd: #c4c9c6; }
+.tri-figure .c-incircleArea { --tri-bg: #fbfefc; --tri-bd: #c8cbc9; }
+.tri-figure .c-circumcircle { --tri-bg: #ffefea; --tri-bd: #ccbfbb; }
+.tri-figure .c-circumcircleDiameter { --tri-bg: #fff4f0; --tri-bd: #ccc3c0; }
+.tri-figure .c-circumcircleCircumference { --tri-bg: #fff8f5; --tri-bd: #ccc6c4; }
+.tri-figure .c-circumcircleArea { --tri-bg: #fffcfa; --tri-bd: #ccc9c8; }
+
+.tri-figure .tri-watermark { fill: var(--tri-watermark); }
+.tri-figure .tri-hint text { fill: var(--tri-muted); }
+.tri-figure .tri-hint-position { fill: var(--tri-bounds); }
+.tri-figure .tri-bounds { stroke: var(--tri-bounds); }
+.tri-figure .tri-line { stroke: var(--tri-line); }
+.tri-figure .tri-area.is-filled { fill: var(--tri-bg); }
+.tri-figure .tri-arc, .tri-figure .tri-badge-bg { fill: var(--tri-bg); stroke: var(--tri-bd); }
+.tri-figure .tri-arc-dot { fill: var(--tri-bd); }
+.tri-figure .tri-circle-line, .tri-figure .tri-radius-line { stroke: var(--tri-bd); }
+.tri-figure .tri-radius-head, .tri-figure .tri-center { fill: var(--tri-bd); stroke: var(--tri-bd); }
+.tri-figure .tri-center { stroke: none; }
+.tri-figure .tri-height-line, .tri-figure .tri-right-angle { stroke: var(--tri-height); }
+.tri-figure .tri-foot { fill: var(--tri-height); }
+.tri-figure .tri-extension { stroke: var(--tri-extension); }
+.tri-figure .tri-badge-text { fill: var(--tri-text); }
+.tri-figure .tri-vertex text { fill: var(--tri-text); stroke: var(--tri-halo); }
+.tri-figure .tri-dim, .tri-figure .tri-watermark, .tri-figure .tri-hint, .tri-figure .tri-bounds { pointer-events: none; }
+
+@media screen {
+  html[data-theme="dark"] .tri-figure {
+    --tri-height: #7aa2e8;
+    --tri-bounds: #94a3b8;
+    --tri-extension: #64748b;
+    --tri-watermark: #64748b;
+  }
+  html[data-theme="dark"] .tri-figure .c-a { --tri-bg: #4d3521; --tri-bd: #b07f52; }
+  html[data-theme="dark"] .tri-figure .c-b { --tri-bg: #1f4226; --tri-bd: #5fae6e; }
+  html[data-theme="dark"] .tri-figure .c-c { --tri-bg: #4a2a2d; --tri-bd: #b97a80; }
+  html[data-theme="dark"] .tri-figure .c-alpha { --tri-bg: #45401f; --tri-bd: #b3a95a; }
+  html[data-theme="dark"] .tri-figure .c-beta { --tri-bg: #1d4245; --tri-bd: #5aaab0; }
+  html[data-theme="dark"] .tri-figure .c-gamma { --tri-bg: #44284a; --tri-bd: #b57cbc; }
+  html[data-theme="dark"] .tri-figure .c-heightA { --tri-bg: #42321f; --tri-bd: #a88762; }
+  html[data-theme="dark"] .tri-figure .c-heightB { --tri-bg: #213b28; --tri-bd: #6ea07b; }
+  html[data-theme="dark"] .tri-figure .c-heightC { --tri-bg: #432b2b; --tri-bd: #a87878; }
+  html[data-theme="dark"] .tri-figure .c-area { --tri-bg: #1f2c40; --tri-bd: #5d7699; }
+  html[data-theme="dark"] .tri-figure .c-perimeter { --tri-bg: #212b3b; --tri-bd: #687a94; }
+  html[data-theme="dark"] .tri-figure .c-semiperimeter { --tri-bg: #252e3c; --tri-bd: #75849a; }
+  html[data-theme="dark"] .tri-figure .c-incircle { --tri-bg: #1d3528; --tri-bd: #5e9473; }
+  html[data-theme="dark"] .tri-figure .c-incircleDiameter { --tri-bg: #213a2c; --tri-bd: #6a9c7e; }
+  html[data-theme="dark"] .tri-figure .c-incircleCircumference { --tri-bg: #253e30; --tri-bd: #75a488; }
+  html[data-theme="dark"] .tri-figure .c-incircleArea { --tri-bg: #29422f; --tri-bd: #80ab91; }
+  html[data-theme="dark"] .tri-figure .c-circumcircle { --tri-bg: #3d2722; --tri-bd: #ad7a69; }
+  html[data-theme="dark"] .tri-figure .c-circumcircleDiameter { --tri-bg: #422c26; --tri-bd: #b48473; }
+  html[data-theme="dark"] .tri-figure .c-circumcircleCircumference { --tri-bg: #46302a; --tri-bd: #ba8e7e; }
+  html[data-theme="dark"] .tri-figure .c-circumcircleArea { --tri-bg: #4a342e; --tri-bd: #bf9888; }
+}
+
+@media print {
+  .tri-figure { cursor: default; }
+  .tri-figure .is-dim { opacity: 1 !important; }
+  .tri-figure .tri-hint-position { display: none; }
+}

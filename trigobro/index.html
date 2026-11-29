@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TrigoBro – Dreiecksrechner</title>
+<meta name="description" content="Dreiecke berechnen: Seiten, Winkel, Höhen, Fläche, Umfang, In- und Umkreis – mit Lösungsweg Schritt für Schritt, Skizze und Winkelumrechner.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="author" content="Jeremy Meile">
+<!-- Link-Vorschau (WhatsApp, Teams, Mail, soziale Netzwerke) -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="TrigoBro">
+<meta property="og:title" content="TrigoBro – Dreiecksrechner">
+<meta property="og:description" content="Seiten, Winkel, Höhen, Fläche, Umfang, In- und Umkreis mit Lösungsweg Schritt für Schritt, Skizze und Winkelumrechner – direkt im Browser.">
+<meta property="og:url" content="https://oroxzy.github.io/trigobro/">
+<meta property="og:image" content="https://oroxzy.github.io/trigobro/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="de_CH">
+<meta name="twitter:card" content="summary_large_image">
+<!-- als App installierbar und offline nutzbar (manifest.webmanifest, sw.js) -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#d97706">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<script>
+  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel
+  (function () {
+    try {
+      var choice = localStorage.getItem('trigobro-theme') || 'auto';
+      var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    } catch (e) { /* ohne Speicher: hell */ }
+    // Schriftgrösse und Stufe des Lösungswegs (gemeinsam mit den anderen Apps, shared/ui-prefs.js)
+    try {
+      var zoom = parseFloat(localStorage.getItem('baustatik-web-zoom'));
+      if (zoom >= 0.9 && zoom <= 1.5 && zoom !== 1) document.documentElement.style.zoom = String(zoom);
+      var mode = localStorage.getItem('baustatik-web-solution-mode');
+      document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
+    } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
+    // Sprache (js/i18n.js): gespeicherte Wahl, sonst die des Browsers
+    try {
+      var lang = localStorage.getItem('trigobro-web-language');
+      if (lang !== 'de' && lang !== 'en') lang = /^de\b/i.test(navigator.language || '') ? 'de' : 'en';
+      document.documentElement.setAttribute('lang', lang);
+    } catch (e) { /* ohne Speicher: Deutsch */ }
+  })();
+</script>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="shared/app.css?v=202611291402">
+<link rel="stylesheet" href="css/figure.css?v=202611291402">
+<link rel="stylesheet" href="css/trigobro.css?v=202611291402">
+<script defer src="vendor/katex/katex.min.js"></script>
+<!-- version:start (tools/stamp-web-version.mjs) -->
+<script type="importmap">
+{
+  "imports": {
+    "./js/angle.js": "./js/angle.js?v=202611291402",
+    "./js/app.js": "./js/app.js?v=202611291402",
+    "./js/converter.js": "./js/converter.js?v=202611291402",
+    "./js/examples.js": "./js/examples.js?v=202611291402",
+    "./js/explain.js": "./js/explain.js?v=202611291402",
+    "./js/figure.js": "./js/figure.js?v=202611291402",
+    "./js/i18n.js": "./js/i18n.js?v=202611291402",
+    "./js/solution.js": "./js/solution.js?v=202611291402",
+    "./js/trig-core.js": "./js/trig-core.js?v=202611291402",
+    "./js/trig-math.js": "./js/trig-math.js?v=202611291402",
+    "./shared/dimension.js": "./shared/dimension.js?v=202611291402",
+    "./shared/export-image.js": "./shared/export-image.js?v=202611291402",
+    "./shared/flash.js": "./shared/flash.js?v=202611291402",
+    "./shared/format.js": "./shared/format.js?v=202611291402",
+    "./shared/sources.js": "./shared/sources.js?v=202611291402",
+    "./shared/step-list.js": "./shared/step-list.js?v=202611291402",
+    "./shared/steps.js": "./shared/steps.js?v=202611291402",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611291402"
+  }
+}
+</script>
+<!-- version:end -->
+<script type="module" src="js/app.js?v=202611291402"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img class="logo" src="favicon.svg" alt="" width="45" height="36">
+    <div>
+      <h1>Trigo<span>Bro</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools" data-l10n="homeLink" data-l10n-title="homeLinkTip">← Alle Tools</a> · </span><span data-l10n="subtitle">Dreiecksrechner · Seiten, Winkel, Höhen und Kreise mit Lösungsweg</span> · <span class="credit">© 2026 Jeremy Meile</span></p>
+    </div>
+  </div>
+  <nav class="actions">
+    <label class="example-picker"><span data-l10n="example">Beispiel</span><select id="exampleSelect"></select></label>
+    <label class="example-picker recent-picker" id="recentPicker" hidden title="Zuletzt bearbeitete Dreiecke (im Browser gespeichert)" data-l10n-title="recentTip"><span data-l10n="recent">Zuletzt</span><select id="recentSelect"></select></label>
+    <button type="button" id="newButton" data-l10n="new" title="Alle Eingaben leeren" data-l10n-title="newTip">Neu</button>
+    <span class="history-buttons"><button type="button" id="undoButton" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" data-l10n-title="undoTip" data-l10n-aria="undo" disabled>↶</button><button type="button" id="redoButton" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" data-l10n-title="redoTip" data-l10n-aria="redo" disabled>↷</button></span>
+    <button type="button" id="shareButton" data-l10n="share">Link kopieren</button>
+    <button type="button" id="saveButton" data-l10n="save">Speichern</button>
+    <button type="button" id="openButton" data-l10n="open">Öffnen</button>
+    <input type="file" id="fileInput" accept=".json,application/json" hidden>
+    <button type="button" id="printButton" data-l10n="print">Drucken / PDF</button>
+    <span id="zoomControl"></span>
+    <label class="lang-picker" title="Sprache" data-l10n-title="languageTip"><span class="visually-hidden" data-l10n="language">Sprache</span><select id="languageSelect" aria-label="Sprache" data-l10n-aria="language">
+      <option value="">System</option><option value="de">Deutsch</option><option value="en">English</option>
+    </select></label>
+    <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel" data-l10n-title="themeTip">◐ Auto</button>
+  </nav>
+</header>
+
+<!-- Kopfzeile nur im Ausdruck / PDF -->
+<div class="print-head" aria-hidden="true">
+  <div><span data-l10n="printTask">Aufgabe</span><strong id="printTitle"></strong></div>
+  <div><span data-l10n="printName">Name</span><strong id="printName"></strong></div>
+  <div><span data-l10n="printDate">Datum</span><strong id="printDate"></strong></div>
+</div>
+
+<main class="layout">
+  <aside class="inputs" id="inputs" aria-label="Eingabe" data-l10n-aria="inputs">
+    <section class="card">
+      <div class="card-head">
+        <h2 data-l10n="task">Aufgabe</h2>
+      </div>
+      <input type="text" id="titleInput" class="title-input" placeholder="Titel (optional)" data-l10n-placeholder="titlePlaceholder">
+      <input type="text" id="nameInput" class="title-input author-input" placeholder="Dein Name (steht im Ausdruck)" data-l10n-placeholder="namePlaceholder" autocomplete="name">
+    </section>
+
+    <section class="card tb-group" data-group="sides">
+      <div class="card-head">
+        <h2 data-l10n="group.sides">Seiten</h2>
+      </div>
+      <p class="help" data-l10n="sidesHelp">Seite a liegt gegenüber dem Winkel α, b gegenüber β, c gegenüber γ. Leere Felder sind gesucht.</p>
+      <table class="grid tb-grid">
+        <tbody>
+          <tr>
+            <td><label class="cell tb-cell"><span class="tb-sym">a</span><input type="text" class="tb-in" id="InputSideA" data-c="a" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">b</span><input type="text" class="tb-in" id="InputSideB" data-c="b" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">c</span><input type="text" class="tb-in" id="InputSideC" data-c="c" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card tb-group" data-group="angles">
+      <div class="card-head">
+        <h2 data-l10n="group.angles">Winkel</h2>
+        <label class="check tb-check" id="rightLabel"><input type="checkbox" id="CheckRightTriangle"> <span data-l10n="ui.right_triangle">Dreieck ist rechtwinklig</span></label>
+      </div>
+      <p class="help" data-l10n="anglesHelp">Einheit je Winkel wählen. Radiant versteht auch π/2, pi/3 oder 2*pi/3.</p>
+      <table class="grid tb-grid tb-angles">
+        <tbody>
+          <tr>
+            <td><label class="cell tb-cell"><span class="tb-sym">α</span><input type="text" class="tb-in" id="InputAngleAlpha" data-c="alpha" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">β</span><input type="text" class="tb-in" id="InputAngleBeta" data-c="beta" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">γ</span><input type="text" class="tb-in" id="InputAngleGamma" data-c="gamma" autocomplete="off" spellcheck="false"></label></td>
+          </tr>
+          <tr class="tb-units">
+            <td><select id="PopupAngleAlphaUnit" class="tb-unit" data-angle="alpha"></select></td>
+            <td><select id="PopupAngleBetaUnit" class="tb-unit" data-angle="beta"></select></td>
+            <td><select id="PopupAngleGammaUnit" class="tb-unit" data-angle="gamma"></select></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card tb-group" data-group="heights">
+      <div class="card-head">
+        <h2 data-l10n="group.heights">Höhen</h2>
+      </div>
+      <table class="grid tb-grid">
+        <tbody>
+          <tr>
+            <td><label class="cell tb-cell"><span class="tb-sym">h<sub>a</sub></span><input type="text" class="tb-in" id="InputHeightA" data-c="heightA" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">h<sub>b</sub></span><input type="text" class="tb-in" id="InputHeightB" data-c="heightB" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">h<sub>c</sub></span><input type="text" class="tb-in" id="InputHeightC" data-c="heightC" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card tb-group" data-group="triangle">
+      <div class="card-head">
+        <h2 data-l10n="cardTriangle">Fläche und Umfang</h2>
+      </div>
+      <table class="grid tb-grid">
+        <tbody>
+          <tr>
+            <td><label class="cell tb-cell"><span class="tb-sym">F</span><input type="text" class="tb-in" id="InputArea" data-c="area" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">U</span><input type="text" class="tb-in" id="InputPerimeter" data-c="perimeter" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">s</span><input type="text" class="tb-in" id="InputSemiperimeter" data-c="semiperimeter" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card tb-group" data-group="incircle">
+      <div class="card-head">
+        <h2 data-l10n="group.incircle">Inkreis</h2>
+      </div>
+      <table class="grid tb-grid tb-circle">
+        <tbody>
+          <tr>
+            <td><label class="cell tb-cell"><span class="tb-sym">r</span><input type="text" class="tb-in" id="InputInradius" data-c="inradius" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">d<sub>i</sub></span><input type="text" class="tb-in" id="InputIncircleDiameter" data-c="incircleDiameter" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">U<sub>i</sub></span><input type="text" class="tb-in" id="InputIncircleCircumference" data-c="incircleCircumference" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">F<sub>i</sub></span><input type="text" class="tb-in" id="InputIncircleArea" data-c="incircleArea" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card tb-group" data-group="circumcircle">
+      <div class="card-head">
+        <h2 data-l10n="group.circumcircle">Umkreis</h2>
+      </div>
+      <table class="grid tb-grid tb-circle">
+        <tbody>
+          <tr>
+            <td><label class="cell tb-cell"><span class="tb-sym">R</span><input type="text" class="tb-in" id="InputCircumradius" data-c="circumradius" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">d<sub>u</sub></span><input type="text" class="tb-in" id="InputCircumcircleDiameter" data-c="circumcircleDiameter" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">U<sub>u</sub></span><input type="text" class="tb-in" id="InputCircumcircleCircumference" data-c="circumcircleCircumference" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+            <td><label class="cell tb-cell"><span class="tb-sym">F<sub>u</sub></span><input type="text" class="tb-in" id="InputCircumcircleArea" data-c="circumcircleArea" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
+    <section class="card tb-calc" aria-label="Berechnen" data-l10n-aria="calculate">
+      <p id="inputStatus" class="tb-status is-info" role="status" aria-live="polite"></p>
+      <ul class="issues" id="inputIssues" aria-live="polite"></ul>
+      <div class="tb-calc-row">
+        <button type="button" id="calculateButton" class="tb-primary" title="Dreieck berechnen (Enter)" data-l10n-title="calculateTip"><span data-l10n="toolbar.calculate">Berechnen</span></button>
+        <label class="check tb-check" id="coreLabel"><input type="checkbox" id="CheckCoreTriangleOnly"> <span data-l10n="ui.core_only">Nur Seiten/Winkel</span></label>
+        <label class="tb-decimals"><span data-l10n="toolbar.decimals">Dezimalstellen</span> <select id="decimalsSelect">
+          <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
+        </select></label>
+      </div>
+    </section>
+  </aside>
+
+  <section class="results">
+    <section class="card result-head">
+      <div id="taskTitle" class="task-title"></div>
+      <div id="summary" aria-live="polite"></div>
+      <div id="messages" aria-live="polite"></div>
+    </section>
+
+    <section class="card" id="figureCard">
+      <div class="card-head"><h2 data-l10n="sketch">Skizze</h2>
+        <div class="figure-tools tb-figure-tools">
+          <button type="button" class="small" id="figureReset" title="Lage, Zoom und Drehung zurücksetzen (Strg+Doppelklick: nur Lage und Drehung)" data-l10n-title="figureResetTip" data-l10n="figureReset">Zurücksetzen</button>
+          <button type="button" class="small" id="figureMirror" title="Skizze spiegeln (Doppelklick)" data-l10n-title="figureMirrorTip" data-l10n="figureMirror">Spiegeln</button>
+          <span class="tb-seg" role="group" aria-label="Drehen" data-l10n-aria="figureRotate"><button type="button" class="small" id="figureRotateLeft" title="15° nach links drehen" data-l10n-title="figureRotateLeftTip">⟲</button><button type="button" class="small" id="figureRotateRight" title="15° nach rechts drehen" data-l10n-title="figureRotateRightTip">⟳</button></span>
+          <span class="tb-seg" role="group" aria-label="Schrift der Skizze" data-l10n-aria="figureFont"><button type="button" class="small" id="figureFontDown" title="Beschriftung kleiner (Umschalt+Mausrad)" data-l10n-title="figureFontDownTip">a−</button><span class="tb-seg-value" id="figureFontValue">14</span><button type="button" class="small" id="figureFontUp" title="Beschriftung grösser (Umschalt+Mausrad)" data-l10n-title="figureFontUpTip">a+</button></span>
+          <details class="view-menu" id="figureViewMenu">
+            <summary title="Weitere Einstellungen der Skizze" data-l10n-title="figureViewTip" data-l10n="figureView">Ansicht</summary>
+            <div class="view-menu-panel">
+              <label class="check"><input type="checkbox" id="showHelpers" checked> <span data-l10n="showHelpers">Höhen und Hilfslinien</span></label>
+              <label class="check"><input type="checkbox" id="showCircles" checked> <span data-l10n="showCircles">In- und Umkreis</span></label>
+              <label class="check"><input type="checkbox" id="showConstruction"> <span data-l10n="showConstruction">Konstruktion</span></label>
+              <label class="check"><input type="checkbox" id="showHints"> <span data-l10n="showHints">Hinweise in der Skizze</span></label>
+            </div>
+          </details>
+        </div>
+      </div>
+      <details class="drag-help"><summary data-l10n="dragHelpSummary">Bedienung: ziehen, zoomen, drehen</summary>
+        <p class="drag-hint" data-l10n="dragHelp">Skizze mit der Maus oder dem Finger verschieben, mit dem Mausrad zoomen (Umschalttaste: Schriftgrösse). Mit gedrückter rechter Maustaste ziehen dreht (Umschalttaste: in 45°-Schritten), Doppelklick spiegelt, Strg+Doppelklick setzt Lage und Drehung zurück. Fährt man über ein Eingabefeld, einen Schritt im Lösungsweg oder ein Element der Skizze, werden die zugehörigen Teile überall hervorgehoben.</p>
+      </details>
+      <div id="figure" class="figure-box tb-figure"></div>
+    </section>
+
+    <section class="card" id="resultCard">
+      <div class="card-head"><h2 data-l10n="section.result">Ergebnis</h2>
+        <div class="card-tools"><div id="solutionSwitch" class="tb-solution-switch" hidden></div></div>
+      </div>
+      <div id="result"></div>
+    </section>
+
+    <section class="card" id="solutionCard">
+      <div class="card-head"><h2 data-l10n="solutionPath">Lösungsweg</h2>
+        <div class="card-tools"><div id="solMode"></div></div>
+      </div>
+      <div id="solution"></div>
+    </section>
+
+    <section class="card" id="converterCard">
+      <div class="card-head"><h2 data-l10n="toolbar.angle_converter">Winkelumrechner</h2></div>
+      <div id="converter"></div>
+    </section>
+  </section>
+</main>
+
+<footer class="footer">
+  <p class="footer-credit">© 2026 Jeremy Meile · TrigoBro</p>
+  <p data-l10n="footerText">Dreiecksberechnung mit Sinussatz, Kosinussatz, Winkelsumme, Höhen-, Flächen- und Kreisformeln – derselbe Rechenkern wie die Desktop-App TrigoBro 15.3. Ohne Gewähr – Ergebnisse bitte selbst prüfen.</p>
+  <p><a href="tests.html" data-l10n="footerTests">Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
+</footer>
+<div id="toast" class="toast" role="status" hidden></div>
+<!-- Nur auf der Website (lokal stört es beim Entwickeln): Offline-Speicher (sw.js) und
+     Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies) -->
+<script>
+  if (location.hostname === 'oroxzy.github.io') {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    const beacon = document.createElement('script');
+    beacon.type = 'module';
+    beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+    beacon.setAttribute('data-cf-beacon', '{"token": "6373fa06aa584f6f83a182a83b758754"}');
+    document.body.appendChild(beacon);
+  }
+</script>
+</body>
+</html>

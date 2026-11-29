@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="1.5 1.6 29 23">
+  <!-- TrigoBro: Motiv des Desktop-Icons (rechtwinkliges Dreieck mit Winkelbogen und Seite c), flach wie die Logos von StatiCulator und BeamSmith -->
+  <defs>
+    <linearGradient id="face" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#fde047"/>
+      <stop offset="1" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#1d4ed8"/>
+      <stop offset="1" stop-color="#3b82f6"/>
+    </linearGradient>
+  </defs>
+  <!-- Dreieck -->
+  <path d="M5 3.6 28.2 22.4H5z" fill="url(#face)" stroke="#0b3a6e" stroke-width="1.25" stroke-linejoin="round"/>
+  <!-- Winkelbogen bei B -->
+  <path d="M28.2 22.4h-7.2a7.2 7.2 0 0 1 1.6-4.53z" fill="#f97316" stroke="#c2410c" stroke-width="0.45" stroke-linejoin="round"/>
+  <!-- rechter Winkel bei C: Fläche ganz gefüllt (bis an die Innenkante der Dreieckslinie), Winkelzeichen darüber -->
+  <path d="M5.6 18.4H9v3.4H5.6z" fill="#e0f2fe"/>
+  <path d="M5 18.4h4v4" fill="none" stroke="#0b3a6e" stroke-width="0.9" stroke-linejoin="round"/>
+  <!-- Seite c als Mass parallel zur Hypotenuse -->
+  <path d="M13.3 7.5 26 17.8" stroke="url(#side)" stroke-width="1.5" stroke-linecap="round"/>
+</svg>
