@@ -7,7 +7,8 @@
 //   Bemessungswert           f_d = η_w · η_t · f_k / γ_M (SIA 265, 265.3); γ_M = 1.7 Vollholz (auch Laubholz),
 //                            1.5 Brettschichtholz (SIA 265 Ziffer 2.2.5, „Verhältniswerte γ_M / η_M“). Die Apps runden
 //                            wie das Skript 2.4 auf 0.1 N/mm² (timberAppValues), z. B. C24 f_m,d = 24 / 1.7 = 14.1.
-//   Schub, Querdruck         Festwerte SIA 265, wie Skript 2.4 (TIMBER_FIXED: Vollholz f_v,d = 1.5, BSH 1.8, D30 2.0;
+//   Schub, Querdruck         Festwerte SIA 265, wie Skript 2.4 (TIMBER_FIXED: Vollholz f_v,d = 1.5, BSH 1.8, D30 1.8 –
+//                            Laubholz D30 nach der aktuellen Ausgabe SIA 265:2021 bzw. HBT 2021, früher 2.0;
 //                            f_c,90,d „generell“ 1.5 … 5.3). Sie lassen sich aus EN 338:2016 / EN 14080:2013 mit γ_M
 //                            nicht herleiten; die Apps rechnen wie im Unterricht damit (Standard). Wahlweise
 //                            (shear: 'EN') der Weg nach EN 1995-1-1: f_v,d = k_cr · f_v,k / γ_M mit k_cr = 0.67 (6.1.7)
@@ -43,7 +44,7 @@ export const K_CR = 0.67;
 // Festwerte SIA 265, wie Skript 2.4: Schub f_v,d und Querdruck f_c,90,d („generell“) in N/mm² für η_w = 1.
 // Bewusst beibehalten (Entscheid für den Unterricht); nicht aus den charakteristischen Werten gerechnet.
 export const TIMBER_FIXED = {
-  C16: { fvd: 1.5, fc90d: 1.5 }, C24: { fvd: 1.5, fc90d: 1.8 }, C30: { fvd: 1.5, fc90d: 2.0 }, D30: { fvd: 2.0, fc90d: 5.3 },
+  C16: { fvd: 1.5, fc90d: 1.5 }, C24: { fvd: 1.5, fc90d: 1.8 }, C30: { fvd: 1.5, fc90d: 2.0 }, D30: { fvd: 1.8, fc90d: 5.3 },
   GL20h: { fvd: 1.8, fc90d: 1.8 }, GL24h: { fvd: 1.8, fc90d: 1.9 }, GL28h: { fvd: 1.8, fc90d: 2.0 }, GL32h: { fvd: 1.8, fc90d: 2.1 },
   GL24c: { fvd: 1.8, fc90d: 1.9 }, GL28c: { fvd: 1.8, fc90d: 2.0 }, GL32c: { fvd: 1.8, fc90d: 2.1 },
 };

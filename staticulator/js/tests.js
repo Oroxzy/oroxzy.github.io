@@ -5,6 +5,7 @@ import { runDesignTests } from './tests-bemessung.js';
 import { tableGroups } from './tests-tables.js';
 import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
+import { uiFileChecks } from './tests-ui.js';
 
 const TOLERANCE = 0.02; // kN bzw. kNm, Musterlösungen runden auf 2 Stellen
 
@@ -50,6 +51,8 @@ export function runTests() {
     }
     results.push({ example, checks });
   }
+  // Bedienung: Dateien und Links öffnen (js/file-check.js, gleiche Regeln wie BeamSmith Web)
+  results.push({ example: { title: 'Bedienung: Dateien und Links öffnen', source: 'js/file-check.js' }, checks: uiFileChecks() });
   return results;
 }
 

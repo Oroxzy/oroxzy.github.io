@@ -1,0 +1,43 @@
+// Dateien und Links vor dem Öffnen prüfen (Öffnen, Link, Zuletzt). Gegenstück in BeamSmith Web: js/file-check.js
+// mit denselben Grundregeln (Byte-Order-Mark, nur Objekte mit Achse, Lagern oder Lasten).
+
+const isNum = (value) => typeof value === 'number' && Number.isFinite(value);
+
+// Text einer Datei als JSON: Byte-Order-Mark und Leerraum vorne erlaubt (wie in BeamSmith Web)
+export function parseFileText(text) {
+  return JSON.parse(String(text).replace(/^﻿/, '').trim());
+}
+
+// Sieht das wie ein System aus? Ein Objekt (kein Array) mit Achse, Lagern oder Lasten; {} , [] oder {"v":1}
+// sind keins und werden beim Öffnen bzw. im Link abgelehnt statt als leeres System übernommen
+export function looksLikeModel(raw) {
+  return !!raw && typeof raw === 'object' && !Array.isArray(raw) && ['axis', 'supports', 'loads'].some((key) => key in raw);
+}
+
+// Datei aus BeamSmith (Web: Desktop-Format mit dem Modell unter web.model; Desktop-App: Format „BeamSmithXojo“)?
+// null: keine BeamSmith-Datei. { model, notes }: ein Träger auf zwei Lagern ohne Einspannung, den StatiCulator
+// darstellen kann (notes: was nicht mitkommt). { message }: in StatiCulator nicht darstellbar, bitte in BeamSmith öffnen.
+export function beamSmithFile(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const web = data.web && typeof data.web === 'object' && data.web.model && typeof data.web.model === 'object' ? data.web.model : null;
+  const desktop = data.format === 'BeamSmithXojo'
+    || (isNum(data.length) && Array.isArray(data.supports) && data.supports.some((s) => s && isNum(s.kind)));
+  if (!web && !desktop) return null;
+  if (!web) {
+    return { message: 'Die Datei stammt aus der BeamSmith-Desktop-App (.bmxj). Bitte in BeamSmith Web oder in der Desktop-App öffnen.' };
+  }
+  const supports = Array.isArray(web.supports) ? web.supports : [];
+  const fixed = supports.some((s) => s && s.type === 'einspannung');
+  if (supports.length !== 2 || fixed) {
+    const what = fixed ? 'mit Einspannung' : `mit ${supports.length} ${supports.length === 1 ? 'Lager' : 'Lagern'}`;
+    return { message: `Die Datei stammt aus BeamSmith (Träger ${what}). StatiCulator rechnet nur Träger auf zwei Lagern ohne Einspannung – bitte in BeamSmith Web öffnen.` };
+  }
+  const notes = [];
+  const beam = web.beam && typeof web.beam === 'object' ? web.beam : {};
+  if (beam.selfWeight === true && isNum(beam.g) && beam.g !== 0) notes.push('Eigengewicht g');
+  if (typeof beam.profile === 'string' && beam.profile) notes.push(`Profil ${beam.profile}`);
+  return {
+    model: { title: web.title, axis: web.axis, supports, loads: web.loads, pivot: web.pivot },
+    notes,
+  };
+}

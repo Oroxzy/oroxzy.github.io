@@ -171,7 +171,7 @@ export function explainErrors(html, want, from = 0) {
 
 // Sollwerte des Fingerabdrucks im Erklärmodus je Fall; null = nicht prüfen
 export const BEAM_EXPLAIN_HASH = {
-  steel: '9e7cdd0a', 'steel-cantilever': '47f5aea0', 'steel-elastic': '8c6ce428', 'steel-span': '727698e4', 'steel-manual': '02f32686', 'steel-class3': '776e68b3', timber: '9574f437', 'timber-bearing': '9574f437',
+  steel: '4ff31eea', 'steel-cantilever': 'fd38a1e2', 'steel-elastic': '6967a67a', 'steel-span': '60667e50', 'steel-manual': '6024cff2', 'steel-class3': '18050562', timber: '9574f437', 'timber-bearing': '9574f437',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)

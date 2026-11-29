@@ -85,8 +85,11 @@ export const COLUMN_OUTLINE_CASES = [
 const decode = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&');
 const plain = (html) => decode(String(html).replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
 // TeX einer Formelzeile: ohne KaTeX aus <code>, im Browser aus der Annotation (gleicher Quelltext)
+// (eine an „,\qquad“ geteilte Zeile, shared/steps.js tex: alle Teile wieder zusammen)
 const texOf = (html) => {
-  const m = html.match(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/) || html.match(/<code>([\s\S]*?)<\/code>/);
+  const parts = [...html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)].map((m) => decode(m[1]));
+  if (parts.length) return parts.join('\\qquad ');
+  const m = html.match(/<code>([\s\S]*?)<\/code>/);
   return m ? decode(m[1]) : '';
 };
 const SECTION = /<section class="sol-step[^"]*"[^>]*>\s*<h3[^>]*>([\s\S]*?)<\/h3>([\s\S]*?)<\/section>/g;
@@ -133,14 +136,14 @@ export function stepTexts(html) {
 
 // Sollwerte des Fingerabdrucks je Fall (Rechnung mit column-check.js, Lösungsweg mit column-steps.js); null = nicht prüfen
 export const COLUMN_TEXT_HASH = {
-  heb200: '6b50eea9', hea260: 'c4321d9f', ipe600: '315b7b1e', rrk200: '1ab252b5', c24: 'cb07740a', 'gl24h-wet': '9d775025',
-  'heb200-z': 'e91f4e46', 'c24-z': '1d50a82d',
+  heb200: '237c071c', hea260: 'ea264572', ipe600: 'b0a5c7b1', rrk200: 'f9c244c4', c24: '08978818', 'gl24h-wet': '2e59e11d',
+  'heb200-z': '6e368779', 'c24-z': 'dad38505',
 };
 
 // Sollwerte des Fingerabdrucks im Erklärmodus („Warum?“-Boxen ohne die Absätze nur einer App, Begriffe); null = nicht prüfen
 export const COLUMN_EXPLAIN_HASH = {
-  heb200: '2ad73746', hea260: '5ddc4842', ipe600: '1e91d11d', rrk200: '525273e1', c24: 'f0e2f35d', 'gl24h-wet': 'a75cb52e',
-  'heb200-z': 'cd785947', 'c24-z': '6fea8577',
+  heb200: 'a06255cf', hea260: 'bb7faef5', ipe600: '28756e86', rrk200: '525273e1', c24: '185ccca5', 'gl24h-wet': '38be503a',
+  'heb200-z': 'b6c292a6', 'c24-z': '00b9d577',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)
@@ -206,7 +209,7 @@ export const TENSION_CASES = [
 ];
 
 // Sollwerte der Fingerabdrücke (Text ab Schritt 2, Erklärungen ab Schritt 2); null = nicht prüfen
-export const TENSION_TEXT_HASH = { steel: 'f5e7d7a7', timber: '2838f6a5' };
+export const TENSION_TEXT_HASH = { steel: '63d7d8c9', timber: '1f813abf' };
 export const TENSION_EXPLAIN_HASH = { steel: '2f9f22e1', timber: '834f3b62' };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App

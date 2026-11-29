@@ -59,7 +59,7 @@ export function beamWhy(title, x) {
   }
   if (t === 'Nachweis') {
     return why('Wie liest man den Nachweis?', [
-      `Jede Zeile ist ein Nachweis: Einwirkung geteilt durch Widerstand, unter 1.0 (bis 100 %) erfüllt. Massgebend ist die grösste Ausnutzung η aus ${steel ? 'Biegung, Querkraft' : 'Biegung, Schub, Querdruck'} und Durchbiegung.`,
+      `Jede Zeile ist ein Nachweis: Einwirkung geteilt durch Widerstand, unter 1.0 (bis 100 %) erfüllt. Massgebend ist die grösste Ausnutzung η aus ${steel ? 'Biegung, Querkraft (bei Querschnittsklasse 4 auch der Zeile Querschnittsklasse)' : 'Biegung, Schub, Querdruck'} und Durchbiegung.`,
       x.sls
         ? 'Die Durchbiegung zählt hier auch für die Wahl des Querschnitts („… auch nach Durchbiegung wählen“).'
         : 'Für die Wahl des Querschnitts zählt die Durchbiegung erst mit dem Haken „… auch nach Durchbiegung wählen“; im Nachweis steht sie immer.',
@@ -80,26 +80,26 @@ export function beamWhy(title, x) {
       return x.plastic === false
         ? why('Warum hier W<sub>el</sub>?', [
           W_ERF,
-          'Elastisch heisst: Nur die äusserste Faser darf die Fliessgrenze erreichen. Das ist vorsichtiger als W<sub>pl</sub> und gilt für Querschnittsklasse 3 oder wenn die Aufgabe elastisch verlangt. Gewalzte I- und H-Profile rechnet man meist plastisch.',
+          'Elastisch heisst: Nur die äusserste Faser darf die Fliessgrenze erreichen. Das ist vorsichtiger als W<sub>pl</sub> und gilt für Querschnittsklasse 3 oder wenn die Aufgabe elastisch verlangt (Klasse 4 bräuchte W<sub>eff</sub>). Gewalzte I- und H-Profile rechnet man meist plastisch.',
         ])
         : why('Warum W<sub>pl</sub>?', [
           W_ERF,
-          'Gewalzte I- und H-Profile sind meist in Querschnittsklasse 1 oder 2: Der ganze Querschnitt darf fliessen, darum W<sub>pl</sub> (bei I-Profilen rund 14 % mehr als W<sub>el</sub>).',
+          'Gewalzte I- und H-Profile sind meist in Querschnittsklasse 1 oder 2: Der ganze Querschnitt darf fliessen, darum W<sub>pl</sub> (bei I- und H-Profilen um y rund 10–15 % mehr als W<sub>el</sub>, um z rund 50 % mehr).',
         ]);
     }
     if (t.startsWith('Gewählt')) {
       return why('Wie wählt man das Profil?', [
-        `In der Profiltabelle das erste Profil der Reihe suchen, dessen ${W} ≥ W<sub>erf</sub> ist – es ist auch das leichteste. Die App rechnet die Querschnittswerte selbst aus den Profilmassen; die Marke „C5/18“ zeigt, wo man sie in SZS C5 vergleichen kann (M<sub>Rd</sub> und V<sub>Rd</sub> stehen dort je Stahlsorte auf eigenen Seiten).`,
+        `In der Profiltabelle das erste Profil der Reihe suchen, dessen ${W} ≥ W<sub>erf</sub> ist – es ist auch das leichteste. Die App rechnet die Querschnittswerte selbst aus den Profilmassen; wo die Marke „C5/18“ steht, kann man sie in SZS C5 vergleichen (für I- und H-Profile stehen dort auch M<sub>Rd</sub> und V<sub>Rd</sub> je Stahlsorte).`,
         'Plastisch (W<sub>pl</sub>) darf man nur bei Querschnittsklasse 1 oder 2 rechnen. Klasse 3 (schlanke Flansche oder Wände, z. B. HEA 260–300 in S355) rechnet elastisch – Doppel-T-Profile um y wie SIA 263 mit W̄<sub>y</sub> in Flanschmitte (in C5 eine eigene Spalte), sonst mit W<sub>el</sub>. Klasse 4 beult vor dem Fliessen und braucht W<sub>eff</sub> – solche Profile wählt die App nicht.',
         'Achse y ist die starke Achse (Steg senkrecht, Biegung in der Ebene der Last), z die schwache: Um z hat ein I-Profil nur einen Bruchteil des Widerstands.',
         ...app(x.pick),
       ]);
     }
     if (t === 'Querkraft') {
-      return why(axis === 'z' ? 'Wer trägt die Querkraft um z?' : 'Warum nur die Stegfläche?', [
+      return why(axis === 'z' ? 'Wer trägt die Querkraft um z?' : 'Wer trägt die Querkraft?', [
         axis === 'z'
           ? 'Bei Biegung um z wirkt die Querkraft quer zum Steg: Dann tragen die Flansche (beim Hohlprofil die beiden waagrechten Wände). Die Schubfliessgrenze ist τ<sub>y</sub> = f<sub>y</sub>/√3.'
-          : 'Die Schubspannungen fliessen fast ganz durch den Steg. Bei I- und H-Profilen ist A<sub>v</sub> = A − 2·b·t<sub>f</sub> + (t<sub>w</sub> + 2r)·t<sub>f</sub>, etwas mehr als h·t<sub>w</sub>. Die Schubfliessgrenze ist τ<sub>y</sub> = f<sub>y</sub>/√3.',
+          : 'Die Schubspannungen fliessen fast ganz durch den Steg bzw. die senkrechten Wände. Bei I- und H-Profilen ist A<sub>v</sub> = A − 2·b·t<sub>f</sub> + (t<sub>w</sub> + 2r)·t<sub>f</sub>, etwas mehr als h·t<sub>w</sub>; beim Rechteck-Hohlprofil A<sub>v</sub> = A·h/(b + h), beim Rundrohr 2·A/π. Die Schubfliessgrenze ist τ<sub>y</sub> = f<sub>y</sub>/√3.',
         'Bei normalen Trägern ist der Schub selten massgebend – eher bei kurzen, hoch belasteten Trägern oder Einzellasten nahe am Lager.',
       ]);
     }
@@ -211,7 +211,7 @@ export function columnWhy(title, x) {
     if (t.startsWith('Knickwiderstand')) {
       return why('Was steckt im Nachweis?', [
         'σ<sub>c,0,d</sub> = N<sub>d</sub>/A ≤ k<sub>c</sub>·f<sub>c,0,d</sub>·η<sub>w</sub>, umgestellt N<sub>K,Rd</sub> = k<sub>c</sub>·f<sub>c,0,d</sub>·η<sub>w</sub>·A.',
-        'η<sub>w</sub>: Feuchteklasse 1 (vor Witterung geschützt) 1.0, Feuchteklasse 2 (teilweise geschützt oder bewittert) 0.8, Feuchteklasse 3 (direkt bewittert, feucht) 0.6.',
+        'η<sub>w</sub>: Feuchteklasse 1 (vor Witterung geschützt) 1.0, Feuchteklasse 2 (teilweise geschützt oder bewittert) 0.8, Feuchteklasse 3 (direkt bewittert oder feucht) 0.6.',
         'Gesuchte Höhe bei gegebener Breite: h<sub>erf</sub> = N<sub>d</sub> / (k<sub>c</sub>·f<sub>c,0,d</sub>·η<sub>w</sub>·b). k<sub>c</sub> hängt nur von b ab, solange um z geknickt wird.',
         '<i>Typische Fehler:</i> i um die falsche Achse (h statt b), η<sub>w</sub> vergessen, k<sub>c</sub> nicht auf die nächste Zeile aufgerundet.',
       ]);
@@ -220,7 +220,7 @@ export function columnWhy(title, x) {
     if (t.startsWith('Querschnittswerte')) {
       const sameI = Math.abs(r.y.i - r.z.i) < 1e-9;
       return why('Warum der Trägheitsradius i?', [
-        `Ob ein Stab knickt, hängt davon ab, wie weit sein Material von der Achse entfernt liegt: i = √(I/A). ${sameI ? 'Beim quadratischen Hohlprofil und beim Rundrohr ist i um beide Achsen gleich.' : `${shapeName(x.family)} hat um die starke Achse y ein grosses i, um die schwache Achse z ein kleines – um z knickt es zuerst.`}`,
+        `Ob ein Stab knickt, hängt davon ab, wie weit sein Material von der Achse entfernt liegt: i = √(I/A). ${sameI ? 'Beim quadratischen Hohlprofil und beim Rundrohr ist i um beide Achsen gleich.' : `${shapeName(x.family)} hat um die starke Achse y ein grosses i, um die schwache Achse z ein kleines – bei gleicher Knicklänge knickt es um z zuerst.${gov.axis === 'y' && !sameAxes ? ' Hier ist die Stütze um z kürzer gehalten (L<sub>K,z</sub> &lt; L<sub>K,y</sub>), darum ist Knicken um y massgebend.' : ''}`}`,
         `${escapeHtml(x.name || '')}: i<sub>y</sub> = ${f(r.y.i, 2)} cm, i<sub>z</sub> = ${f(r.z.i, 2)} cm. A, I und i rechnet die App aus den Abmessungen; zum Vergleich stehen sie in den Profiltabellen (SZS C5).`,
         r.cls === 4 ? 'Querschnittsklasse 4: Die dünnen Bleche beulen örtlich aus, bevor der Querschnitt fliesst. Darum zählt nur die wirksame Fläche A<sub>eff</sub> (EN 1993-1-5): in der Schlankheit λ̄<sub>K</sub> und im Knickwiderstand.' : '',
       ]);

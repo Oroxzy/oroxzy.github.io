@@ -34,7 +34,7 @@ export const TIMBER_BEAM = Object.fromEntries(Object.entries(TIMBER_TEXT).map(([
 export const TIMBER_EXPOSURE = [
   { id: 'dry', factor: 1.0, text: 'Feuchteklasse 1: vor Witterung geschützt (ηw = 1.0)' },
   { id: 'partial', factor: 0.8, text: 'Feuchteklasse 2: teilweise geschützt oder bewittert (ηw = 0.8)' },
-  { id: 'wet', factor: 0.6, text: 'Feuchteklasse 3: feucht oder unter Wasser (ηw = 0.6)' },
+  { id: 'wet', factor: 0.6, text: 'Feuchteklasse 3: direkt bewittert oder feucht (ηw = 0.6)' },
 ];
 
 // Grenzen der Durchbiegung (Auswahl „Durchbiegung“), 0 = nicht prüfen

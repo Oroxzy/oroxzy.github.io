@@ -136,36 +136,29 @@ export function resolveModel(model) {
       const flip = lead < 0 ? -1 : 1;
       let m1 = flip * raw1;
       let m2 = flip * raw2;
-      if (m1 < -EPS || m2 < -EPS) {
-        warnings.push(`${label}: Anfang und Ende zeigen in verschiedene Richtungen; gerechnet wird mit den Beträgen.`);
-        m1 = Math.abs(m1);
-        m2 = Math.abs(m2);
-      }
-      m1 = Math.max(0, m1);
-      m2 = Math.max(0, m2);
       // „von“ grösser als „bis“: die Werte gehören dann zum anderen Ende
       if (load.x1 > load.x2) [m1, m2] = [m2, m1];
-      const sign = direction === 'up' ? 1 : -1;
-      const length = x2 - x1;
-      // Resultierende im Schwerpunkt des Trapezes (beim Rechteck in der Mitte)
-      const xc = m1 + m2 > EPS ? x1 + (length * (m1 + 2 * m2)) / (3 * (m1 + m2)) : (x1 + x2) / 2;
-      const zc = axisZAt(axis, xc);
-      qloads.push({
-        source,
-        label,
-        x1,
-        x2,
-        value: m1,
-        value2: m2,
-        trapez: Math.abs(m1 - m2) > EPS,
-        dir: direction,
-        qz: sign * m1,
-        qz2: sign * m2,
-        length,
-        resultant: (sign * (m1 + m2) * length) / 2,
-        xc,
-        z: isNum(zc) ? zc : 0,
-      });
+      const pushQ = (xa, xb, a, b, dir, part) => {
+        const sign = dir === 'up' ? 1 : -1;
+        const length = xb - xa;
+        // Resultierende im Schwerpunkt des Trapezes (beim Rechteck in der Mitte)
+        const xc = a + b > EPS ? xa + (length * (a + 2 * b)) / (3 * (a + b)) : (xa + xb) / 2;
+        const zc = axisZAt(axis, xc);
+        qloads.push({
+          source, label: part ? `${label} (Teil ${part})` : label, part, x1: xa, x2: xb, value: a, value2: b, trapez: Math.abs(a - b) > EPS, dir,
+          qz: sign * a, qz2: sign * b, length, resultant: (sign * (a + b) * length) / 2, xc, z: isNum(zc) ? zc : 0,
+        });
+      };
+      if ((m1 > EPS && m2 < -EPS) || (m1 < -EPS && m2 > EPS)) {
+        // Vorzeichenwechsel (z. B. 6 → −6): an der Nullstelle in zwei Dreiecke teilen, eines in Pfeilrichtung, eines
+        // entgegen; zusammen genau die lineare Last (wie BeamSmith Web und die BeamSmith-Desktop-App)
+        const xs = x1 + ((x2 - x1) * m1) / (m1 - m2);
+        const opposite = DIRECTIONS[direction].opposite;
+        pushQ(x1, xs, Math.abs(m1), 0, m1 > 0 ? direction : opposite, 1);
+        pushQ(xs, x2, 0, Math.abs(m2), m2 > 0 ? direction : opposite, 2);
+        return;
+      }
+      pushQ(x1, x2, Math.max(0, m1), Math.max(0, m2), direction, 0);
       return;
     }
 
@@ -232,6 +225,11 @@ export function solve(model) {
   const notes = [];
   const fail = (error) => ({ ok: false, error, warnings, notes, resolved });
 
+  // Achse ohne Länge (z. B. Länge 0 getippt): keine Rechnung, sonst stünde die Lösung eines Trägers da, den es nicht gibt
+  if (resolved.axis.length >= 2) {
+    const { xmin, xmax } = axisRange(resolved.axis);
+    if (!(xmax - xmin > EPS)) return fail('Die Achse hat keine Länge: alle Punkte haben dasselbe x.');
+  }
   if (supports.length !== 2) return fail('Es braucht genau zwei Auflager.');
   if (!supports.every((s) => isNum(s.x))) return fail('Beide Auflager brauchen eine x-Position.');
   if (Math.abs(supports[0].x - supports[1].x) <= EPS) {
@@ -471,8 +469,9 @@ export function internalForces(result) {
     const span = b.x - a.x;
     const mAt = (t) => seg.m0 + seg.v0 * t + (q * t * t) / 2 + (k * t * t * t) / 6;
     if (Math.abs(k) <= EPS) {
-      if (Math.abs(q) > EPS && seg.v0 * seg.v1 < 0) {
-        const t = -seg.v0 / q;
+      // nur echt im Inneren: endet eine Last am freien Ende, ist V dort 0 bis auf Rundungsrauschen (z. B. −5e-14)
+      const t = Math.abs(q) > EPS ? -seg.v0 / q : NaN;
+      if (seg.v0 * seg.v1 < 0 && t > 1e-9 && t < span - 1e-9) {
         zeroCrossings.push({ x: a.x + t, m: mAt(t), inSegment: true });
       }
     } else {

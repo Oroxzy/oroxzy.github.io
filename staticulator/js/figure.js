@@ -389,7 +389,8 @@ export function renderFigure(result, resolved, options = {}) {
     shapes.push(`<g class="pivot-toggle" data-pivot-toggle="1"><title>Klicken: Drehpunkt wechseln</title>`
       + `<rect x="82" y="18" width="250" height="24" rx="6" fill="transparent"/>`
       + `<circle cx="92" cy="30" r="5" fill="#ffffff" stroke="${COLORS.pivot}" stroke-width="2"/>`
-      + textSvg(102, 34, `Drehpunkt (DP): Lager ${pivotName}  ⇄`, { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600 })
+      + textSvg(102, 34, `Drehpunkt (DP): Lager ${pivotName}`, { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600 })
+      + textSvg(102 + 7 * `Drehpunkt (DP): Lager ${pivotName}`.length + 6, 34, '⇄', { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600, attrs: ' class="pivot-swap"' })
       + '</g>');
     placer.box(84, 18, 300, 42, 1, 0, true);
   }

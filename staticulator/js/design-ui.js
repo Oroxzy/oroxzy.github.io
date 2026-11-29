@@ -34,6 +34,11 @@ import { enhanceSteps } from '../shared/step-list.js';
 import { flash } from '../shared/flash.js';
 import { fixed, escapeHtml, parseNumber, plain } from '../shared/format.js';
 import { timberCharacteristic, GAMMA_M_TIMBER } from '../shared/timber-values.js';
+// Formular und Listen gemeinsam mit BeamSmith Web (gleiche Wörter, Bausteine und Spalten)
+import {
+  inputField, selectField, checkField, segmented, materialRow, gradeOptions, exposureOptions, beamSourceRow, limitField,
+  spanRow, lengthRows, kcTableField, candidateBox, countText, beamListParts, columnListParts, tensionListParts, lengthHead, WORDS,
+} from '../shared/design-form.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -162,65 +167,13 @@ const uu = (value, u) => underlined(`${value}${unit(u)}`);
 
 // ---------- Formular ----------
 
-function inputField(path, labelText, value, opts = {}) {
-  return `<label class="d-field${opts.wide ? ' wide' : ''}"><span>${labelText}</span><span class="d-in"><input type="text" inputmode="decimal" autocomplete="off" data-d="${path}" value="${escapeHtml(plain(value))}"${opts.placeholder ? ` placeholder="${escapeHtml(opts.placeholder)}"` : ''}>${opts.unit ? `<em>${opts.unit}</em>` : ''}</span></label>`;
-}
-
-function selectField(path, labelText, options, value) {
-  const list = options.map(([v, t]) => `<option value="${escapeHtml(String(v))}"${String(v) === String(value) ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('');
-  return `<label class="d-field"><span>${labelText}</span><select data-d="${path}">${list}</select></label>`;
-}
-
-function checkField(path, labelText, checked, title = '') {
-  return `<label class="d-check"${title ? ` title="${escapeHtml(title)}"` : ''}><input type="checkbox" data-d="${path}"${checked ? ' checked' : ''}><span>${labelText}</span></label>`;
-}
-
-function segmented(path, options, value) {
-  return `<div class="d-seg" role="radiogroup">${options.map(([v, t]) => `<button type="button" role="radio" aria-checked="${v === value}" data-set="${path}" data-value="${v}" class="${v === value ? 'on' : ''}">${t}</button>`).join('')}</div>`;
-}
-
-const gradeOptions = () => Object.keys(STEEL_GRADES).map((g) => [g, `${g} (fy = ${STEEL_GRADES[g]} N/mm²)`]);
+// Stahlsorte mit f_y (shared/design-form.js)
+const steelGrades = () => gradeOptions(Object.keys(STEEL_GRADES), (g) => STEEL_GRADES[g]);
 const timberOptions = () => Object.entries(TIMBER).map(([id, t]) => [id, t.text]);
-const exposureOptions = () => TIMBER_EXPOSURE.map((e) => [e.id, e.text]);
 
 function profileOptions(family) {
   const list = data ? familyProfiles(data.profiles, family) : [];
   return [['', 'automatisch: leichtestes, das reicht'], ...list.map((p) => [p.n, `${p.n} (${f(p.g, 1)} kg/m)`])];
-}
-
-// Eulerfälle als kleine Bilder: Lagerung, Knickfigur (gestrichelt), beta
-function eulerIcon(id) {
-  const x = 26;
-  const top = 16;
-  const bottom = 74;
-  const shapes = {
-    1: `M${x},${bottom} C${x},${bottom - 30} ${x + 6},${top + 14} ${x + 16},${top}`,
-    2: `M${x},${bottom} Q${x + 22},${(top + bottom) / 2} ${x},${top}`,
-    3: `M${x},${bottom} C${x},${bottom - 26} ${x + 20},${top + 22} ${x},${top}`,
-    4: `M${x},${bottom} C${x},${bottom - 18} ${x + 13},${bottom - 18} ${x + 13},${(top + bottom) / 2} C${x + 13},${top + 18} ${x},${top + 18} ${x},${top}`,
-  };
-  const fixedFoot = (y, up) => {
-    const sign = up ? -1 : 1;
-    let s = `<line x1="${x - 11}" y1="${y}" x2="${x + 11}" y2="${y}" stroke-width="2"/>`;
-    for (let k = -10; k <= 8; k += 4.5) s += `<line x1="${x + k}" y1="${y}" x2="${x + k + 4}" y2="${y + 5 * sign}" stroke-width="1"/>`;
-    return s;
-  };
-  const pinFoot = (y) => `<path d="M${x},${y} L${x - 6},${y + 8} L${x + 6},${y + 8} Z" fill="none" stroke-width="1.4"/><line x1="${x - 9}" y1="${y + 8}" x2="${x + 9}" y2="${y + 8}" stroke-width="1.4"/>`;
-  const pinHead = (y) => `<path d="M${x},${y} L${x - 6},${y - 8} L${x + 6},${y - 8} Z" fill="none" stroke-width="1.4"/><line x1="${x - 9}" y1="${y - 8}" x2="${x + 9}" y2="${y - 8}" stroke-width="1.4"/><line x1="${x - 9}" y1="${y - 11}" x2="${x + 9}" y2="${y - 11}" stroke-width="1" stroke-dasharray="2 2"/>`;
-  // Lastpfeil wie in der Systemskizze: schlanke, gefüllte Spitze, der Schaft endet an ihrem Fuss
-  const load = (y, dx = 0) => `<line x1="${x + dx}" y1="${y - 14}" x2="${x + dx}" y2="${y - 6.6}" stroke-width="1.4"/><path d="M${x + dx},${y - 1} L${x + dx - 2.3},${y - 7} L${x + dx + 2.3},${y - 7} Z" stroke="none" class="fill"/>`;
-  let supports = '';
-  if (id === 1) supports = fixedFoot(bottom) + load(top, 16);
-  if (id === 2) supports = pinFoot(bottom) + pinHead(top);
-  if (id === 3) supports = fixedFoot(bottom) + pinHead(top);
-  if (id === 4) supports = fixedFoot(bottom) + fixedFoot(top, true);
-  const topLoad = id === 1 ? '' : '';
-  return `<svg viewBox="0 0 60 88" width="54" height="80" aria-hidden="true"><line x1="${x}" y1="${top}" x2="${x}" y2="${bottom}" stroke-width="2.4" class="col"/>`
-    + `<path d="${shapes[id]}" fill="none" stroke-width="1.6" stroke-dasharray="4 3" class="buckle"/>${supports}${topLoad}</svg>`;
-}
-
-function eulerPicker(path, value) {
-  return `<div class="d-euler" role="radiogroup" aria-label="Eulerfall">${EULER_CASES.map((c) => `<button type="button" role="radio" aria-checked="${c.id === value}" class="${c.id === value ? 'on' : ''}" data-set="${path}" data-value="${c.id}" title="${escapeHtml(c.text)}">${eulerIcon(c.id)}<span>Fall ${c.id}<br><b>β = ${c.beta}</b></span></button>`).join('')}</div>`;
 }
 
 const stepOptions = [['auto', 'automatisch (Träger aus BSH 40 mm, sonst 20 mm)'], [10, '10 mm'], [20, '20 mm'], [40, '40 mm']];
@@ -234,32 +187,25 @@ function timberStep(choice, material, beam = true) {
 function beamForm(d) {
   const b = d.beam;
   const rows = [];
-  rows.push(`<div class="d-row"><span class="d-label">Werkstoff</span>${segmented('beam.material', [['steel', 'Stahl'], ['timber', 'Holz']], b.material)}</div>`);
-  rows.push(`<div class="d-row">${selectField('beam.source', 'Schnittgrössen', [['system', 'aus dem System oben (grösstes M und V)'], ['manual', 'von Hand eingeben']], b.source)}`
-    + (b.source === 'manual'
-      ? inputField('beam.M', 'M<sub>d</sub>', b.M, { unit: 'kNm' }) + inputField('beam.V', 'V<sub>d</sub>', b.V, { unit: 'kN' })
-      : `${inputField('beam.gamma', 'Lastbeiwert γ<sub>F</sub>', b.gamma, { placeholder: '1.0' })}<span class="d-hint">1.0 = Lasten oben sind Bemessungswerte (q<sub>d</sub>, F<sub>d</sub>)</span>`)
-    + '</div>');
+  // wie BeamSmith Web: Werkstoff, Schnittgrössen, Querschnitt, Durchbiegung, grösste Spannweite
+  rows.push(materialRow('beam.material', b.material));
+  rows.push(beamSourceRow(b));
   if (b.material === 'steel') {
-    rows.push(`<div class="d-row">${selectField('beam.family', 'Profilreihe', STEEL_FAMILIES.map((x) => [x.id, x.text]), b.family)}${selectField('beam.grade', 'Stahlsorte', gradeOptions(), b.grade)}${selectField('beam.plastic', 'Widerstand', [['true', 'plastisch (Wpl)'], ['false', 'elastisch (Wel)']], String(b.plastic))}</div>`);
-    rows.push(`<div class="d-row">${selectField('beam.profile', 'Profil', profileOptions(b.family), b.profile)}${limitSelect(b)}${checkField('beam.sls', 'Profil auch nach Durchbiegung wählen', b.sls)}</div>`);
+    rows.push(`<div class="d-row">${selectField('beam.family', WORDS.family, STEEL_FAMILIES.map((x) => [x.id, x.text]), b.family)}${selectField('beam.grade', WORDS.grade, steelGrades(), b.grade)}${selectField('beam.plastic', 'Widerstand', [['true', 'plastisch (Wpl)'], ['false', 'elastisch (Wel)']], String(b.plastic))}</div>`);
+    rows.push(`<div class="d-row">${selectField('beam.profile', 'Profil', profileOptions(b.family), b.profile)}${limitField(b)}${checkField('beam.sls', 'Profil auch nach Durchbiegung wählen', b.sls, 'Die Durchbiegung zählt dann auch für die automatische Wahl')}</div>`);
   } else {
-    rows.push(`<div class="d-row">${selectField('beam.timber', 'Holzklasse', timberOptions(), b.timber)}${selectField('beam.exposure', 'Feuchte', exposureOptions(), b.exposure)}</div>`);
+    rows.push(`<div class="d-row">${selectField('beam.timber', WORDS.timberGrade, timberOptions(), b.timber)}${selectField('beam.exposure', WORDS.exposure, exposureOptions(), b.exposure)}</div>`);
     rows.push(`<div class="d-row">${inputField('beam.b', 'Breite b', b.b, { unit: 'mm' })}${inputField('beam.h', 'Höhe h', b.h, { unit: 'mm', placeholder: 'automatisch' })}${selectField('beam.step', 'Höhe aufrunden', stepOptions, b.step)}${inputField('beam.lA', 'Auflagerlänge l<sub>A</sub>', b.lA, { unit: 'mm', placeholder: 'berechnen' })}</div>`);
-    rows.push(`<div class="d-row">${limitSelect(b)}${checkField('beam.sls', 'Höhe auch nach Durchbiegung wählen', b.sls)}</div>`);
+    rows.push(`<div class="d-row">${limitField(b)}${checkField('beam.sls', 'Höhe auch nach Durchbiegung wählen', b.sls, 'Die Durchbiegung zählt dann auch für die automatische Wahl')}</div>`);
   }
-  rows.push(`<div class="d-row">${inputField('beam.qSpan', 'Grösste Spannweite für q<sub>d</sub> =', b.qSpan, { unit: 'kN/m', placeholder: 'optional' })}<span class="d-hint">Einfeldträger mit Gleichlast: l aus V<sub>Rd</sub> und M<sub>Rd</sub> des gewählten Querschnitts</span></div>`);
+  rows.push(spanRow(b));
   return rows.join('');
-}
-
-function limitSelect(b) {
-  return selectField('beam.limit', 'Durchbiegung', DEFLECTION_LIMITS, b.limit);
 }
 
 function columnForm(d) {
   const c = d.column;
   const rows = [];
-  rows.push(`<div class="d-row"><span class="d-label">Werkstoff</span>${segmented('column.material', [['steel', 'Stahl'], ['timber', 'Holz']], c.material)}</div>`);
+  rows.push(materialRow('column.material', c.material));
   const columns = systemColumns(ctx.getLast());
   const fromSystem = c.source === 'system';
   const systemL = fromSystem && columns.length ? pickColumn(c, columns).L : c.L;
@@ -277,20 +223,12 @@ function columnForm(d) {
     sourceFields = `${inputField('column.N', 'N', c.N, { unit: 'kN', placeholder: 'Druck' })}${inputField('column.gamma', 'Lastbeiwert γ<sub>F</sub>', c.gamma, { placeholder: '1.0' })}<span id="designReactions" class="d-take"></span>`;
   }
   rows.push(`<div class="d-row">${selectField('column.source', 'Normalkraft und Länge', sources, c.source)}${sourceFields}</div>`);
-  if (!tension) {
-    rows.push(`<div class="d-row">${fromSystem ? '' : inputField('column.L', 'Stützenlänge L', c.L, { unit: 'm' })}${eulerPicker('column.euler', c.euler)}${inputField('column.beta', 'eigenes β', c.beta, { placeholder: 'optional' })}</div>`);
-    rows.push(`<div class="d-row">${checkField('column.zOwn', 'um die schwache Achse z anders gehalten', c.zOwn, 'z. B. Riegel oder Wand in halber Höhe: eigene Länge und Lagerung für das Knicken um z')}`
-      + (c.zOwn
-        ? inputField('column.Lz', 'Länge L<sub>z</sub>', c.Lz, { unit: 'm', placeholder: plain(systemL) })
-          + selectField('column.eulerZ', 'Eulerfall um z', EULER_CASES.map((e) => [e.id, `Fall ${e.id} (β = ${e.beta})`]), c.eulerZ)
-          + inputField('column.betaZ', 'eigenes β<sub>z</sub>', c.betaZ, { placeholder: 'optional' })
-        : '')
-      + '</div>');
-  }
+  // Länge (aus der Skizze oder von Hand), Eulerfall, eigenes β, um z anders gehalten: wie BeamSmith Web
+  if (!tension) rows.push(lengthRows(c, { withL: !fromSystem, L: systemL }));
   if (c.material === 'steel') {
-    rows.push(`<div class="d-row">${selectField('column.family', 'Profilreihe', STEEL_FAMILIES.map((x) => [x.id, x.text]), c.family)}${selectField('column.grade', 'Stahlsorte', gradeOptions(), c.grade)}${selectField('column.profile', 'Profil', profileOptions(c.family), c.profile)}</div>`);
+    rows.push(`<div class="d-row">${selectField('column.family', WORDS.family, STEEL_FAMILIES.map((x) => [x.id, x.text]), c.family)}${selectField('column.grade', WORDS.grade, steelGrades(), c.grade)}${selectField('column.profile', 'Profil', profileOptions(c.family), c.profile)}</div>`);
   } else {
-    rows.push(`<div class="d-row">${selectField('column.timber', 'Holzklasse', timberOptions(), c.timber)}${selectField('column.exposure', 'Feuchte', exposureOptions(), c.exposure)}${tension ? '' : checkField('column.kcTable', 'k<sub>c</sub> wie aus der HBT-Tabelle', c.kcTable, 'Wie an der Bauschule üblich: λrel auf zwei Stellen runden; liegt der Wert zwischen zwei Zeilen (Schritt 0.02), die nächsthöhere nehmen, dann kc ablesen')}</div>`);
+    rows.push(`<div class="d-row">${selectField('column.timber', WORDS.timberGrade, timberOptions(), c.timber)}${selectField('column.exposure', WORDS.exposure, exposureOptions(), c.exposure)}${tension ? '' : kcTableField(c)}</div>`);
     const dims = c.shape === 'round'
       ? inputField('column.d', 'Durchmesser d', c.d, { unit: 'mm', placeholder: 'automatisch' })
       : inputField('column.b', 'Breite b', c.b, { unit: 'mm', placeholder: 'automatisch' }) + inputField('column.h', 'Höhe h', c.h, { unit: 'mm', placeholder: 'automatisch' });
@@ -589,7 +527,8 @@ function resultTop(headHtml, tableHtml, sketchSvg, caption) {
 // „nur passende zeigen“ in der Profilreihe, gemerkt im Browser
 const ONLY_FIT_KEY = 'staticulator-only-fit';
 let onlyFit = (() => {
-  try { return localStorage.getItem(ONLY_FIT_KEY) === '1'; } catch (error) { return false; }
+  // wie BeamSmith Web standardmässig an; „0“ = ausgeschaltet
+  try { return localStorage.getItem(ONLY_FIT_KEY) !== '0'; } catch (error) { return true; }
 })();
 
 // ganze Profilreihe, scrollbar; das gewählte Profil wird nach dem Aufbau in die Mitte gescrollt
@@ -603,47 +542,42 @@ function withBending(bendingOf) {
   return { fits: (r) => r.ok && bendEta(r) <= 1 + 1e-9, eta: (r) => Math.max(r.eta, bendEta(r)) };
 }
 
-// extra.fits / extra.eta: bei Stütze und Zugstab mit Horizontalkraft zählt auch die Biegung (wie die automatische Wahl)
+// extra.fits / extra.eta: bei Stütze und Zugstab mit Horizontalkraft zählt auch die Biegung (wie die automatische Wahl).
+// Spalten gemeinsam mit BeamSmith Web (shared/design-form.js): Profil · ✓ · η vorne, dann die Werte der Reihe.
 function candidateTable(results, chosen, kind, extra = {}) {
-  const rows = results;
   const fits = extra.fits || ((r) => (kind === 'beam' ? r.all : r.ok));
   const etaOf = extra.eta || ((r) => r.eta);
   const count = results.filter(fits).length;
-  const head = kind === 'beam'
-    ? '<tr><th>Profil</th><th class="num">kg/m</th><th class="num">W [cm³]</th><th class="num">M<sub>Rd</sub> [kNm]</th><th class="num">η<sub>M</sub></th><th class="num">η<sub>V</sub></th><th class="num" title="massgebende Durchbiegung, K = am Kragarm">w [mm]</th><th class="c"></th></tr>'
-    : kind === 'tension'
-      ? '<tr><th>Profil</th><th class="num">kg/m</th><th class="num">A [cm²]</th><th class="num">N<sub>t,Rd</sub> [kN]</th><th class="num">η</th><th class="c"></th></tr>'
-      : '<tr><th>Profil</th><th class="num">kg/m</th><th class="num">A [cm²]</th><th class="num">N<sub>K,Rd,y</sub></th><th class="num">N<sub>K,Rd,z</sub></th><th class="num">η</th><th class="c"></th></tr>';
-  const body = rows.map((r) => {
-    const p = r.profile;
-    const good = fits(r);
-    const cells = kind === 'beam'
-      ? `<td class="num">${f(p.g, 1)}</td><td class="num">${f(r.W, 1)}</td><td class="num">${f(r.mRd, 1)}</td><td class="num">${pctText(r.etaM)} %</td><td class="num">${r.etaV !== null ? `${pctText(r.etaV)} %` : '–'}</td><td class="num">${deflectionCell(r.sls)}</td>`
-      : kind === 'tension'
-        ? `<td class="num">${f(p.g, 1)}</td><td class="num">${f(p.A, 2)}</td><td class="num">${f(r.nRd, 0)}</td><td class="num">${pctText(etaOf(r))} %</td>`
-        : `<td class="num">${f(p.g, 1)}</td><td class="num">${f(p.A, 1)}</td><td class="num">${f(r.y.nRd, 0)}</td><td class="num">${f(r.z.nRd, 0)}</td><td class="num">${pctText(etaOf(r))} %</td>`;
-    const cls = [r === chosen ? 'chosen' : '', good ? '' : 'fail'].filter(Boolean).join(' ');
-    return `<tr data-profile="${escapeHtml(p.n)}" class="${cls}" tabindex="0" aria-selected="${r === chosen}"><td>${escapeHtml(p.n)}</td>${cells}<td class="c ${good ? 'yes' : 'no'}">${good ? '✓' : '✕'}</td></tr>`;
-  }).join('');
-  return candidateBox('Profilreihe (Zeile anklicken = dieses Profil nehmen)', head, body, count, results.length);
-}
-
-function candidateBox(summary, head, body, count, total) {
-  return `<details class="sol-details d-candidates${onlyFit ? ' only-fit' : ''}" open><summary>${summary}</summary>`
-    + `<div class="d-cand-tools"><label class="check"><input type="checkbox" data-only-fit${onlyFit ? ' checked' : ''}> nur passende zeigen</label><span class="d-cand-count">${count} von ${total} passen</span></div>`
-    + `<div class="d-cand-scroll"><table class="sol-table d-table"><thead>${head}</thead><tbody>${body}</tbody></table></div></details>`;
+  const base = (r) => ({ key: r.profile.n, label: r.profile.n, chosen: r === chosen, good: fits(r), g: r.profile.g });
+  let parts;
+  if (kind === 'beam') {
+    parts = beamListParts(results.map((r) => ({
+      ...base(r), eta: Math.max(r.etaM, r.etaV || 0, r.sls ? r.sls.eta : 0, r.classEta || 0),
+      W: r.W, mRd: r.mRd, etaM: r.etaM, etaV: r.etaV, sls: r.sls,
+    })), { axis: 'y', deflection: results.some((r) => r.sls) });
+  } else if (kind === 'tension') {
+    parts = tensionListParts(results.map((r) => ({ ...base(r), eta: etaOf(r), A: r.profile.A, nRd: r.nRd })));
+  } else {
+    parts = columnListParts(results.map((r) => ({
+      ...base(r), eta: etaOf(r), A: r.profile.A, nY: r.y.nRd, nZ: r.z.nRd,
+      gov: Math.abs(r.y.nRd - r.z.nRd) < 1e-9 ? null : r.governing.axis, eff: r.cls === 4,
+    })));
+  }
+  return candidateBox({ head: parts.head, body: parts.body, count: countText(count, results.length), onlyFit });
 }
 
 // Holz hat keine Profilreihe: stattdessen eine Liste der Masse in den Rundungsschritten der automatischen
 // Wahl, vom kleinsten passenden Mass aus ein paar Schritte darunter und darüber, das gewählte markiert.
 // rows: [{ value, label, good, cells }]; pick: Pfad der Eingabe, die ein Klick auf die Zeile setzt
 function sizeTable(summary, head, rows, current, pick) {
+  // Kopf: ✓ gleich nach dem Mass (wie die Profilliste, shared/design-form.js)
+  const headRow = head.replace('<th class="c"></th></tr>', '</tr>').replace(/^<tr><th>([^<]*)<\/th>/, '<tr><th class="col-name">$1</th><th class="c" title="✓: alle Nachweise erfüllt"></th>');
   const body = rows.map((row) => {
     const chosen = Math.abs(row.value - current) < 1e-9;
     const cls = [chosen ? 'chosen' : '', row.good ? '' : 'fail'].filter(Boolean).join(' ');
-    return `<tr data-pick="${pick}" data-value="${row.value}" class="${cls}" tabindex="0" aria-selected="${chosen}"><td>${row.label}</td>${row.cells}<td class="c ${row.good ? 'yes' : 'no'}">${row.good ? '✓' : '✕'}</td></tr>`;
+    return `<tr data-pick="${pick}" data-value="${row.value}" class="${cls}" tabindex="0" aria-selected="${chosen}"><td class="col-name">${row.label}</td><td class="c ${row.good ? 'yes' : 'no'}">${row.good ? '✓' : '✕'}</td>${row.cells}</tr>`;
   }).join('');
-  return candidateBox(`${summary} (Zeile anklicken = dieses Mass nehmen)`, head, body, rows.filter((row) => row.good).length, rows.length);
+  return candidateBox({ title: `${summary} (Zeile anklicken = dieses Mass nehmen)`, head: headRow, body, count: countText(rows.filter((row) => row.good).length, rows.length), onlyFit });
 }
 
 // Werte von lo bis hi in Schritten: das kleinste passende Mass suchen und rundherum auflisten; das
@@ -770,11 +704,11 @@ function timberBeamResult(d, last, decimals) {
       value: hh,
       label: `${f(b.b, 0)}/${f(hh, 0)}`,
       good: fit,
-      cells: `<td class="num">${f(x.mRd, 1)}</td><td class="num">${f(x.vRd, 1)}</td><td class="num">${pctText(x.etaM)} %</td><td class="num">${pctText(x.etaV)} %</td><td class="num">${deflectionCell(sls)}</td>`,
+      cells: `<td class="num">${pctText(Math.max(x.etaM, x.etaV, sls ? sls.eta : 0))} %</td><td class="num">${f(x.mRd, 1)}</td><td class="num">${f(x.vRd, 1)}</td><td class="num col-opt">${pctText(x.etaM)} %</td><td class="num col-opt">${pctText(x.etaV)} %</td><td class="num">${deflectionCell(sls)}</td>`,
     };
   });
   const list = sizeTable(`Höhen bei b = ${f(b.b, 0)} mm`,
-    '<tr><th>b/h [mm]</th><th class="num">M<sub>Rd</sub> [kNm]</th><th class="num">V<sub>Rd</sub> [kN]</th><th class="num">η<sub>M</sub></th><th class="num">η<sub>V</sub></th><th class="num" title="massgebende Durchbiegung, K = am Kragarm">w [mm]</th><th class="c"></th></tr>',
+    '<tr><th>b/h [mm]</th><th class="num" title="massgebende Ausnutzung">η</th><th class="num">M<sub>Rd</sub> [kNm]</th><th class="num">V<sub>Rd</sub> [kN]</th><th class="num col-opt">η<sub>M</sub></th><th class="num col-opt">η<sub>V</sub></th><th class="num" title="massgebende Durchbiegung, K = am Kragarm">w [mm]</th><th class="c"></th></tr>',
     rows, h, 'beam.h');
   return { top: resultTop(top, list, timberSectionSvg({ shape: 'rect', b: b.b, h }), `b/h = ${f(b.b, 0)}/${f(h, 0)} mm`), steps: html };
 }
@@ -983,8 +917,8 @@ function timberTensionResult(c, input, decimals) {
   const list = timberMemberList(c, stepMm, { bw, hw, dw }, fits, (bb, hh, dd) => {
     const x = calc(bb, hh, dd);
     const bend = bendingAt(bb, hh, dd);
-    return `<td class="num">${f(x.section.A / 100, 1)}</td><td class="num">${f(x.nRd, 0)}</td><td class="num">${pctText(Math.max(x.eta, bend ? bend.M / bend.mRd : 0))} %</td>`;
-  }, '<tr><th>{label}</th><th class="num">A [cm²]</th><th class="num">N<sub>t,Rd</sub> [kN]</th><th class="num">η</th><th class="c"></th></tr>');
+    return `<td class="num">${pctText(Math.max(x.eta, bend ? bend.M / bend.mRd : 0))} %</td><td class="num">${f(x.section.A / 100, 1)}</td><td class="num">${f(x.nRd, 0)}</td>`;
+  }, '<tr><th>{label}</th><th class="num" title="massgebende Ausnutzung">η</th><th class="num">A [cm²]</th><th class="num">N<sub>t,Rd</sub> [kN]</th><th class="c"></th></tr>');
   const part = `${col.below ? 'Zugstab' : 'Hänger'} in Holz (Zug)`;
   const top = head(`${material.text.split(' ')[0]} · ${name}${auto ? ` <span class="d-auto">${auto}</span>` : ''}`, Math.max(r.eta, bendEta), r.ok && (!bending || bending.enough),
     `N<sub>t,Rd</sub> = ${kn(r.nRd)} kN · N<sub>d</sub> = ${kn(Nd)} kN Zug · ${columnLabel(col)}, L = ${f(input.L, 2)} m${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
@@ -1036,7 +970,7 @@ function steelColumnResult(d, last, decimals) {
   const sameSteelAxes = Math.abs(chosen.y.nRd - chosen.z.nRd) < 1e-9;
   const byBending = auto && results.find((r) => r.ok) !== chosen;
   const top = head(`${escapeHtml(p.n)} · ${c.grade}${auto ? ' <span class="d-auto">automatisch gewählt</span>' : ''}`, Math.max(chosen.eta, bendEta), chosen.ok && (!bending || bending.enough),
-    `N<sub>K,Rd</sub> = ${kn(chosen.nRd)} kN${sameSteelAxes ? '' : ` (Knicken um ${gov.axis})`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${columnLabel(input.column)}, L = ${f(input.L, 2)} m` : ''}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
+    `N<sub>K,Rd</sub> = ${kn(chosen.nRd)} kN${sameSteelAxes ? '' : ` (Knicken um ${gov.axis})`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${columnLabel(input.column)}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
     { warn: bending ? 'Nur Knicken geprüft' : '', govern: bendEta > chosen.eta ? `Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameSteelAxes ? 'beide Achsen gleich' : `Knicken um ${gov.axis} massgebend` });
   let html = intro.html;
   let n = intro.next;
@@ -1148,11 +1082,14 @@ function timberColumnResult(d, last, decimals) {
   const list = timberMemberList(c, stepMm, { bw, hw, dw }, fits, (bb, hh, dd) => {
     const x = calc(bb, hh, dd);
     const bend = bendingAt(bb, hh, dd);
-    return `<td class="num">${f(x.section.A / 100, 1)}</td><td class="num">${f(x.y.nRd, 0)}</td><td class="num">${f(x.z.nRd, 0)}</td><td class="num">${pctText(Math.max(x.eta, bend ? bend.M / bend.mRd : 0))} %</td>`;
-  }, '<tr><th>{label}</th><th class="num">A [cm²]</th><th class="num">N<sub>K,Rd,y</sub> [kN]</th><th class="num">N<sub>K,Rd,z</sub> [kN]</th><th class="num">η</th><th class="c"></th></tr>');
-  const sameAxes = round || Math.abs(r.y.nRd - r.z.nRd) < 1e-9;
+    const same = Math.abs(x.y.nRd - x.z.nRd) < 1e-9;
+    const n = (a) => (!same && x.governing.axis === a.axis ? `<b>${f(a.nRd, 0)}</b>` : f(a.nRd, 0));
+    return `<td class="num">${pctText(Math.max(x.eta, bend ? bend.M / bend.mRd : 0))} %</td><td class="num col-opt">${f(x.section.A / 100, 1)}</td><td class="num">${n(x.y)}</td><td class="num">${n(x.z)}</td>`;
+  }, '<tr><th>{label}</th><th class="num" title="massgebende Ausnutzung">η</th><th class="num col-opt">A [cm²]</th><th class="num" title="Knickwiderstand um y (fett: massgebend)">N<sub>K,Rd,y</sub> [kN]</th><th class="num" title="Knickwiderstand um z (fett: massgebend)">N<sub>K,Rd,z</sub> [kN]</th><th class="c"></th></tr>');
+  // gleiche Widerstände (auch Rundholz nur mit gleicher Knicklänge): sonst die massgebende Richtung nennen
+  const sameAxes = Math.abs(r.y.nRd - r.z.nRd) < 1e-9;
   const top = head(`${material.text.split(' ')[0]} · ${name}${auto ? ` <span class="d-auto">${auto}</span>` : ''}`, Math.max(r.eta, bendEta), r.ok && (!bending || bending.enough),
-    `N<sub>K,Rd</sub> = ${kn(r.nRd)} kN${sameAxes ? '' : ` (Knicken um ${r.governing.axis})`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${columnLabel(input.column)}, L = ${f(input.L, 2)} m` : ''}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
+    `N<sub>K,Rd</sub> = ${kn(r.nRd)} kN${sameAxes ? '' : ` (Knicken um ${r.governing.axis})`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${columnLabel(input.column)}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`
     + (auto && !r.ok ? failText(['auch der grösste gesuchte Querschnitt reicht nicht – Last, Knicklänge oder Holzklasse prüfen']) : ''),
     { warn: bending ? 'Nur Knicken geprüft' : '', govern: bendEta > r.eta ? `Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameAxes ? (round ? '' : 'beide Achsen gleich') : `Knicken um ${r.governing.axis} massgebend` });
   let html = intro.html;

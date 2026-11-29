@@ -61,8 +61,21 @@ export function applyZoom(value) {
 }
 
 // Knöpfe „A− 100 % A+“ in den Platzhalter (z. B. <span id="zoomControl">) setzen
+// Höhe der klebenden Kopfzeile als --topbar-h auf <html>: Die Eingabespalte klebt darunter (app.css .inputs).
+// Die Kopfzeile bricht je nach Breite, Knöpfen der App und Schrift-Zoom in eine zweite Zeile um.
+function trackTopbarHeight() {
+  if (typeof document === 'undefined' || typeof ResizeObserver === 'undefined') return;
+  const bar = document.querySelector('.topbar');
+  if (!bar || bar.topbarObserved) return;
+  bar.topbarObserved = true;
+  const set = () => document.documentElement.style.setProperty('--topbar-h', `${Math.ceil(bar.offsetHeight)}px`);
+  new ResizeObserver(set).observe(bar);
+  set();
+}
+
 export function initZoom(container, onChange) {
   if (onChange) zoomListeners.push(onChange);
+  trackTopbarHeight();
   if (!container) return;
   container.classList.add('zoom-buttons');
   container.setAttribute('role', 'group');

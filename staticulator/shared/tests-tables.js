@@ -50,6 +50,14 @@ export function sourceChecks(sources, profiles) {
     ['C4/21 S. 116 (RRW quadratisch S355)', page(c4Page('RRW', 'S355', 'y', 3, 'RRW 140x10')), '116'],
     ['C4/21 S. 120 (RRW rechteckig S355, Knicken um z)', page(c4Page('RRW', 'S355', 'z', 3, 'RRW 180x100x10')), '120'],
     ['keine C4-Seite über der längsten Knicklänge (HEB S235 z, 9.5 m)', page(c4Page('HEB', 'S235', 'z', 9.5, 'HEB 200')), null],
+    // RRK: oben die kleinen Profile bis 8 m, unten die grossen bis 15 m; Hohlprofile, die nicht in C4/21 stehen: keine Seite
+    ['C4/21 S. 122 (RRK 100x5 S355, kleine Tabelle, l_K 8 m)', page(c4Page('RRK', 'S355', 'y', 8, 'RRK 100x5')), '122'],
+    ['keine C4-Seite für RRK 100x5 über 8 m (kleine Tabelle)', page(c4Page('RRK', 'S355', 'y', 9, 'RRK 100x5')), null],
+    ['C4/21 S. 122 (RRK 160x8 S355, grosse Tabelle, l_K 12 m)', page(c4Page('RRK', 'S355', 'z', 12, 'RRK 160x8')), '122'],
+    ['C4/21 S. 123 (RRK 160x80x5, um y grosse Tabelle, 10 m)', page(c4Page('RRK', 'S355', 'y', 10, 'RRK 160x80x5')), '123'],
+    ['keine C4-Seite für RRK 160x80x5 um z über 8 m (kleine Tabelle)', page(c4Page('RRK', 'S355', 'z', 10, 'RRK 160x80x5')), null],
+    ['keine C4-Seite für ein Hohlprofil, das nicht in C4/21 steht (RRW 100x4.5)', page(c4Page('RRW', 'S355', 'y', 3, 'RRW 100x4.5')), null],
+    ['keine C4-Seite für ein Hohlprofil, das nicht in C4/21 steht (RRK 100x8)', page(c4Page('RRK', 'S460', 'y', 3, 'RRK 100x8')), null],
     // C5/18: Querschnittswerte, Hohlprofile und Querschnittswiderstände je Güte (Seiten im Buch geprüft)
     ['C5/18 S. 30 (Querschnittswerte IPE, auch IPE 750×134)', page(c5Page('IPE', 'section', 'IPE 750x134')), '30'],
     ['C5/18 S. 34 (Querschnittswerte UPE)', page(c5Page('UPE', 'section', 'UPE 200')), '34'],

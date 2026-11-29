@@ -36,16 +36,21 @@ function resultLine(name, value, decimals, positiveDir, negativeDir, unitText = 
   return `${texName(name)} = ${n(value, decimals)}${unit(unitText)}\\ \\Rightarrow\\ \\underline{\\underline{${n(magnitude, decimals)}${unit(unitText)}\\ ${arrowTex[dir]}}}`;
 }
 
-// Resultierende einer Streckenlast als Produkt: Rechteck (q · l), Dreieck einer Trapezlast (½ · Δq · l)
+// Resultierende einer Streckenlast als Produkt: Rechteck (q · l), Dreieck einer Trapezlast (½ · Δq · l). Wert und Länge
+// ohne Informationsverlust (1.75 bleibt 1.75 auch bei einer Dezimale), sonst ergibt das Produkt nicht die Resultierende
 function qProduct(term, decimals) {
   return term.half
-    ? `\\tfrac{1}{2} \\cdot ${n(term.q, decimals)} \\cdot ${n(term.length, decimals)}`
-    : `${n(term.q, decimals)} \\cdot ${n(term.length, decimals)}`;
+    ? `\\tfrac{1}{2} \\cdot ${length(term.q, decimals)} \\cdot ${length(term.length, decimals)}`
+    : `${length(term.q, decimals)} \\cdot ${length(term.length, decimals)}`;
 }
 
 // Teil einer Trapezlast als Text: „q1 (Rechteck)“ bzw. „q1 (Dreieck)“
 function qLabel(term) {
-  return term.part ? `${htmlName(term.label)} (${term.part === 'tri' ? 'Dreieck' : 'Rechteck'})` : htmlName(term.label);
+  if (!term.part) return htmlName(term.label);
+  const kind = term.part === 'tri' ? 'Dreieck' : 'Rechteck';
+  // Teil einer an der Nullstelle geteilten Last („q1 (Teil 1)“): eine Klammer, „q1 (Teil 1, Dreieck)“
+  const split = String(term.label).match(/^(.*) \((Teil \d+)\)$/);
+  return split ? `${htmlName(split[1])} (${split[2]}, ${kind})` : `${htmlName(term.label)} (${kind})`;
 }
 
 function forceBody(term, decimals) {
@@ -92,7 +97,7 @@ function explainM(result, decimals) {
     qTerms.length
       ? `Eine Streckenlast ersetzt man durch ihre Resultierende R = q · l in ihrer Mitte${qTerms.some((t) => t.part) ? '; eine Trapezlast teilt man in ein Rechteck (kleinerer Wert, R in der Mitte) und ein Dreieck (Differenz Δq, R = ½ · Δq · l im Drittelspunkt auf der Seite des grösseren Werts)' : ''}: ${qTerms.map((t) => `${qLabel(t)}: ${t.half ? '½ · ' : ''}${fixed(t.q, decimals)} kN/m · ${length(t.length, decimals)} m = ${fixed(t.force, decimals)} kN bei x = ${measure(t.x)} m`).join('; ')}.`
       : '',
-    'Vorzeichen: im Uhrzeigersinn <span class="cw">↷</span> positiv, dagegen <span class="ccw">↶</span> negativ. <b>Fahre mit der Maus über ein Glied</b> (auf dem Handy: antippen) – die Skizze zeigt dann die Kraft und ihren Hebelarm.',
+    'Vorzeichen: im Uhrzeigersinn <span class="cw">↷</span> positiv, dagegen <span class="ccw">↶</span> negativ. <span class="no-print"><b>Fahre mit der Maus über ein Glied</b> (auf dem Handy: antippen) – die Skizze zeigt dann die Kraft und ihren Hebelarm.</span>',
     `<i>Warum nicht um ${escapeHtml(other)}?</i> Geht genauso – dann rechnet man zuerst ${escapeHtml(m.pivot)}<sub>z</sub> aus. Man wählt einen Punkt, durch den möglichst viele unbekannte Kräfte gehen. `
       + '<i>Typische Fehler:</i> Streckenlast am Rand statt in ihrer Mitte angesetzt, Hebelarm vom falschen Punkt aus gemessen.',
   ]);
@@ -249,14 +254,17 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     let body = '';
     const zeros = forces.zeroCrossings.filter((z) => z.inSegment || Math.abs(z.m) > 1e-9);
     if (zeros.length) {
+      // Abstand ab dem nächsten Lager links (wie BeamSmith Web; genau auf einem Lager „bei Lager B“)
+      const sorted = [...result.reactions].sort((a, b) => a.x - b.x);
       body += '<ul class="sol-list">';
       for (const z of zeros) {
-        const fromSupport = z.x - firstSupport.x;
+        const left = [...sorted].reverse().find((r) => r.x <= z.x + 1e-9) || firstSupport;
+        const fromSupport = z.x - left.x;
         const where = Math.abs(fromSupport) < 1e-7
-          ? `bei Lager ${escapeHtml(firstSupport.name)}`
+          ? `bei Lager ${escapeHtml(left.name)}`
           : fromSupport > 0
-            ? `${measure(fromSupport)} m rechts von ${escapeHtml(firstSupport.name)}`
-            : `${measure(-fromSupport)} m links von ${escapeHtml(firstSupport.name)}`;
+            ? `${measure(fromSupport)} m rechts von ${escapeHtml(left.name)}`
+            : `${measure(-fromSupport)} m links von ${escapeHtml(left.name)}`;
         const what = z.inSegment ? tex('V = 0') : z.signChange ? 'V wechselt das Vorzeichen' : 'V springt auf 0';
         body += `<li>${what} bei x = ${measure(z.x)} m (${where}), ${tex(`M = ${n(z.m, decimals)}${unit('kNm')}`)}</li>`;
       }

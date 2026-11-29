@@ -1,5 +1,6 @@
 // StatiCulator Web – Oberfläche
 import { solve, internalForces, resolveModel, axisZAt } from './statik.js';
+import { parseFileText, looksLikeModel, beamSmithFile } from './file-check.js';
 import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams } from '../shared/diagrams.js';
@@ -21,6 +22,10 @@ const DIRECTION_OPTIONS = {
   F: [['down', '↓'], ['up', '↑'], ['right', '→'], ['left', '←']],
   q: [['down', '↓'], ['up', '↑']],
 };
+// höchstens so viele Lasten (wie sanitizeModel beim Laden)
+const MAX_LOADS = 200;
+// Eingabefelder, in denen getippt wird (Strg+Z und Pfeile bleiben dort im Feld)
+const TEXT_INPUT_TYPES = ['text', 'search', 'number', 'email', 'url', 'tel', 'password'];
 
 const state = {
   model: null,
@@ -84,7 +89,8 @@ function numberOrNull(value) {
 
 // Nimmt nur bekannte Felder mit passenden Typen an (Datei, Link, Speicher).
 function sanitizeModel(raw) {
-  if (!raw || typeof raw !== 'object') throw new Error('Kein gültiges Modell.');
+  // {} , [] oder ein Link ohne Modell ({"v":1}) sind kein System (js/file-check.js), statt sie als leeres zu übernehmen
+  if (!looksLikeModel(raw)) throw new Error('Kein gültiges Modell.');
   const axis = Array.isArray(raw.axis) ? raw.axis.slice(0, 50).map((p) => ({ x: numberOrNull(p && p.x), z: numberOrNull(p && p.z) ?? 0 })) : [];
   const supports = (Array.isArray(raw.supports) ? raw.supports : []).slice(0, 2).map((s, i) => ({
     name: i === 0 ? 'A' : 'B',
@@ -93,7 +99,7 @@ function sanitizeModel(raw) {
     z: numberOrNull(s && s.z),
   }));
   while (supports.length < 2) supports.push({ name: supports.length === 0 ? 'A' : 'B', type: supports.length === 0 ? 'fest' : 'rolle', x: null, z: null });
-  const loads = (Array.isArray(raw.loads) ? raw.loads : []).slice(0, 200).map((l) => {
+  const loads = (Array.isArray(raw.loads) ? raw.loads : []).slice(0, MAX_LOADS).map((l) => {
     if (l && l.kind === 'q') {
       // value2: Wert am Ende einer Trapez- oder Dreieckslast (fehlt = gleichmässig)
       const value2 = numberOrNull(l.value2);
@@ -163,7 +169,20 @@ function initialModel() {
     // Stand aus dem Link und überschreibt die inzwischen weitergeführte Arbeit.
     history.replaceState(null, '', location.pathname + location.search);
     try {
-      return { model: decodeModel(hash.slice(2)), exampleId: '' };
+      const linked = decodeModel(hash.slice(2));
+      // Link in einem neuen Tab: das bisher gespeicherte System nicht verlieren, sondern wie bei Beispiel, Neu,
+      // Öffnen und Link im selben Tab unter „Zuletzt“ merken
+      try {
+        if (stored && stored.model) {
+          const previous = sanitizeModel(stored.model);
+          if (systemKey(previous) !== systemKey(linked) && rememberModel(previous, typeof stored.exampleId === 'string' ? stored.exampleId : '')) {
+            toast('Link geöffnet. Dein bisheriges System liegt unter „Zuletzt“.', 5000);
+          }
+        }
+      } catch (error) {
+        // gespeicherter Stand unlesbar: nichts zu merken
+      }
+      return { model: linked, exampleId: '' };
     } catch (error) {
       toast('Der Link enthält kein gültiges System.');
     }
@@ -382,6 +401,9 @@ function refreshPositionTables() {
     const again = document.querySelector(`#${keep.table} tr[data-index="${keep.index}"] ${inner}`);
     if (again && again !== active) again.focus();
   }
+  // Rot/Orange der Felder gehört zu den neuen Zeilen: sonst fehlt die Markierung, wenn das Neuzeichnen (setTimeout
+  // nach dem Verlassen des Feldes) erst nach der Rechnung kommt
+  if (state.last) showInputIssues(checkInputs(state.model));
 }
 
 function update() {
@@ -443,6 +465,7 @@ const HISTORY_SAME_KEY_MS = 4000; // gleiches Feld: so lange zählt weiteres Tip
 const HISTORY_BURST_MS = 250; // sehr schnelle Folgen (Tastenwiederholung) immer zusammen
 const undoHistory = { undo: [], redo: [], current: null, lastChange: 0, lastKey: null };
 let historyKey = null; // Herkunft der nächsten Änderung (Feld, Pfeiltasten), gesetzt von den Eingaben
+let importDepth = null; // Länge von undoHistory.undo, bei der das System aus dem Foto-Import steht (sonst null)
 
 function modelSnapshot() {
   const { design, ...system } = state.model;
@@ -464,7 +487,10 @@ function recordHistory() {
   const merge = since < HISTORY_BURST_MS || (key !== null && key === undoHistory.lastKey && since < HISTORY_SAME_KEY_MS);
   if (!merge) {
     undoHistory.undo.push(undoHistory.current);
-    if (undoHistory.undo.length > HISTORY_LIMIT) undoHistory.undo.shift();
+    if (undoHistory.undo.length > HISTORY_LIMIT) {
+      undoHistory.undo.shift();
+      if (importDepth !== null) importDepth = Math.max(0, importDepth - 1);
+    }
   }
   undoHistory.lastChange = time;
   undoHistory.lastKey = key;
@@ -496,6 +522,11 @@ function stepHistory(back) {
   renderInputs();
   update();
   updateHistoryButtons();
+  // ↶ vor den Foto-Import zurück: Hinweis „Aus Foto übernommen“ und Originalfoto gehören nicht mehr zum System
+  if (importDepth !== null && undoHistory.undo.length < importDepth) {
+    resetImport();
+    importDepth = null;
+  }
   // was zurückgesetzt bzw. wiederholt wurde, ploppt in Tabelle und Skizze kurz auf
   flashChanges(before, { figure: true });
   toast(back ? 'Rückgängig gemacht' : 'Wiederholt');
@@ -516,7 +547,8 @@ function checkInputs(model) {
   const axisXs = model.axis.map((p) => p.x).filter(num);
   const xmin = axisXs.length ? Math.min(...axisXs) : 0;
   const xmax = axisXs.length ? Math.max(...axisXs) : 0;
-  const onAxis = (x) => axisXs.length >= 2 && x >= xmin - 1e-9 && x <= xmax + 1e-9;
+  // Achse ohne Länge: die Lage der Lager und Lasten sagt nichts aus (keine Meldungen „0 bis 0 m“, wie BeamSmith)
+  const onAxis = (x) => (axisXs.length >= 2 && xmax - xmin < 1e-9) || (axisXs.length >= 2 && x >= xmin - 1e-9 && x <= xmax + 1e-9);
 
   // Trägerachse
   model.axis.forEach((p, i) => {
@@ -565,7 +597,7 @@ function checkInputs(model) {
     // Trapez-/Dreieckslast: Wert am Ende (leer = gleichmässig); 0 am Anfang ist dann eine Dreieckslast
     const hasEnd = l.kind === 'q' && l.value2 !== null && l.value2 !== undefined;
     if (hasEnd && !num(l.value2)) add('error', 'load', i, 'value2', `${name}: Wert am Ende ist keine Zahl (leer lassen = gleichmässig).`);
-    else if (hasEnd && num(l.value) && l.value * l.value2 < 0) add('warn', 'load', i, 'value2', `${name}: Anfang und Ende zeigen in verschiedene Richtungen; gerechnet wird mit den Beträgen. Für eine Last, die das Vorzeichen wechselt, zwei Streckenlasten eingeben.`);
+    else if (hasEnd && num(l.value) && l.value * l.value2 < 0) add('warn', 'load', i, 'value2', `${name}: Anfang und Ende zeigen in verschiedene Richtungen: Die Last wechselt dazwischen die Richtung und wird an der Nullstelle in zwei Dreieckslasten geteilt.`);
     if (!num(l.value)) add('error', 'load', i, 'value', `${name}: Wert ${missing(l.value)}.`);
     else if (l.value === 0 && !(hasEnd && num(l.value2) && l.value2 !== 0)) add('warn', 'load', i, 'value', `${name}: Der Wert ist 0, die Last wirkt nicht.`);
     if (l.kind === 'q') {
@@ -856,16 +888,22 @@ function applyHighlight() {
   const hovered = state.hover ? expandRefs([state.hover]) : new Set();
   figure.dataset.hl = state.view.highlight;
   figure.dataset.dim = state.view.dim ? '1' : '0';
+  // abgeblendet wird nur, wenn die Auswahl auch ein Element der Skizze trifft (sonst wäre alles abgeblendet)
+  let anySelected = false;
+  let anyHovered = false;
   figure.querySelectorAll('[data-ref]').forEach((element) => {
     const ref = element.getAttribute('data-ref');
-    element.classList.toggle('hl-sel', selected.has(ref));
-    element.classList.toggle('hl-hover', hovered.has(ref) && !selected.has(ref));
+    const isSelected = selected.has(ref);
+    element.classList.toggle('hl-sel', isSelected);
+    element.classList.toggle('hl-hover', hovered.has(ref) && !isSelected);
+    anySelected = anySelected || isSelected;
+    anyHovered = anyHovered || hovered.has(ref);
   });
   const svg = figure.querySelector('svg');
   if (svg) {
-    svg.classList.toggle('has-sel', selected.size > 0);
+    svg.classList.toggle('has-sel', anySelected);
     // Abblenden beim Überfahren nur von der Tabelle aus; in der Skizze selbst würde es beim Bewegen flackern
-    svg.classList.toggle('has-hover', hovered.size > 0 && state.hoverSource === 'table');
+    svg.classList.toggle('has-hover', anyHovered && state.hoverSource === 'table');
     drawSelectionHits(svg);
     drawFrames(svg);
   }
@@ -875,7 +913,7 @@ function applyHighlight() {
     row.classList.toggle('row-hover', hovered.has(ref));
   });
   // Platz bleibt immer reserviert, damit die Skizze beim Anwählen nicht springt
-  $('selectionHint').classList.toggle('is-hidden', !state.selection.length);
+  $('selectionHint').classList.toggle('is-hidden', !anySelected);
 }
 
 function setHover(ref, source = 'figure') {
@@ -914,6 +952,21 @@ function revealRow(ref) {
 
 function figurePointerDown(event) {
   if (event.button !== 0) return;
+  // Ein Feld ausserhalb der Skizze (Beispiel, Titel, Haken, Tabelle, Mass-Editor …) verliert den Fokus wie bei jedem
+  // Klick daneben. startDrag verhindert das Standardverhalten (preventDefault): sonst blieb der Fokus im Feld, und
+  // Strg+Z, Strg+Y und die Pfeiltasten gingen nach dem Ziehen ins Feld statt an die Skizze.
+  const active = document.activeElement;
+  if (active && active !== document.body && typeof active.blur === 'function' && !$('figure').contains(active)) {
+    const model = state.model;
+    const order = model.supports.slice();
+    active.blur();
+    // Das Verlassen eines Lagefelds bzw. des Mass-Editors kann das Modell ändern (change): dann passen die Verweise
+    // dieser Skizze nicht mehr sicher, also hier nicht wählen und nicht ziehen (gleich wie BeamSmith Web)
+    if (state.model !== model || model.supports.length !== order.length || model.supports.some((s, i) => s !== order[i])) {
+      event.preventDefault();
+      return;
+    }
+  }
   // Blaues Mass: wird beim Klick bearbeitet (click-Handler), Auswahl bleibt bestehen
   const dim = event.target.closest('[data-dim]');
   if (dim && (dim.dataset.a || dim.dataset.b)) return;
@@ -1579,11 +1632,12 @@ function setField(target) {
     return;
   }
   const value = parseNumber(target.value);
-  // z (Last neben der Achse) und der Wert am Ende einer Streckenlast dürfen leer sein
+  // z (Last neben der Achse) und der Wert am Ende einer Streckenlast dürfen leer sein; leer heisst „fehlt“ (null),
+  // Text „keine gültige Zahl“ (NaN)
   const optional = (field === 'z' && table.id !== 'axisTable') || field === 'value2';
   if (value === null) {
     target.classList.toggle('invalid', !optional);
-    item[field] = optional ? null : NaN;
+    item[field] = null;
   } else if (Number.isNaN(value)) {
     target.classList.add('invalid');
     item[field] = NaN;
@@ -1615,6 +1669,11 @@ function handleAction(action, button) {
     if (fieldInput) { fieldInput.focus(); fieldInput.select(); }
     if (rows.length) popFigure([rowRef(rows[rows.length - 1])]);
   };
+  // Grenze der Lasten (wie beim Laden in sanitizeModel)
+  if (['add-point', 'add-horizontal', 'add-q'].includes(action) && state.model.loads.length >= MAX_LOADS) {
+    toast(`Höchstens ${MAX_LOADS} Lasten.`);
+    return;
+  }
   switch (action) {
     case 'add-axis': {
       const last = state.model.axis[state.model.axis.length - 1] || { x: 0, z: 0 };
@@ -1714,6 +1773,8 @@ function applyPhotoTask(task) {
   history.replaceState(null, '', location.pathname + location.search);
   renderInputs();
   update();
+  // ↶ hinter diesen Schritt zurück blendet den Hinweis „Aus Foto übernommen“ wieder aus (stepHistory)
+  importDepth = undoHistory.undo.length;
 }
 
 // ---------- Zuletzt bearbeitet ----------
@@ -1738,22 +1799,27 @@ function systemKey(model) {
 
 function rememberCurrent() {
   clearSelfCheck();
-  const model = state.model;
-  if (!model || !(model.loads || []).some((load) => Number.isFinite(load.value))) return;
+  rememberModel(state.model, state.exampleId);
+}
+
+// System (mit seiner Bemessung) in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (keine Last, unverändertes Beispiel)
+function rememberModel(model, exampleId) {
+  if (!model || !(model.loads || []).some((load) => Number.isFinite(load.value))) return false;
   const key = systemKey(model);
-  if (state.exampleId) {
-    const example = exampleById(state.exampleId);
-    if (example && systemKey(sanitizeModel({ ...clone(example.model), title: example.title })) === key) return;
+  if (exampleId) {
+    const example = exampleById(exampleId);
+    if (example && systemKey(sanitizeModel({ ...clone(example.model), title: example.title })) === key) return false;
   }
   const { design, ...system } = model;
   const list = readRecent().filter((entry) => entry.key !== key);
-  list.unshift({ key, title: model.title || 'ohne Titel', at: Date.now(), model: system });
+  list.unshift({ key, title: model.title || 'ohne Titel', at: Date.now(), model: system, design });
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
   } catch (error) {
     // voller Speicher: ohne Liste weiter
   }
   renderRecent();
+  return true;
 }
 
 function agoText(time) {
@@ -1777,9 +1843,18 @@ function renderRecent() {
 function restoreRecent(index) {
   const entry = readRecent()[index];
   if (!entry) return;
+  let model;
+  try {
+    // mit der Bemessung von damals (Tab, Profil, Lager der Stütze); ältere Einträge ohne sie wie beim Beispielwechsel
+    const design = entry.design && typeof entry.design === 'object' ? entry.design : fitDesign(state.model.design, entry.model, null);
+    model = sanitizeModel({ ...entry.model, design });
+  } catch (error) {
+    toast('Dieser Eintrag unter „Zuletzt“ ist beschädigt.');
+    return;
+  }
   cancelDrag();
   rememberCurrent();
-  state.model = sanitizeModel({ design: fitDesign(state.model.design, entry.model, null), ...entry.model });
+  state.model = model;
   resetSteps();
   state.exampleId = '';
   clearSelection();
@@ -1790,12 +1865,12 @@ function restoreRecent(index) {
   toast(`„${entry.title}“ wieder geladen.`);
 }
 
-function toast(message) {
+function toast(message, duration = 2600) {
   const element = $('toast');
   element.textContent = message;
   element.hidden = false;
   clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { element.hidden = true; }, 2600);
+  toast.timer = setTimeout(() => { element.hidden = true; }, duration);
 }
 
 async function copyShareLink() {
@@ -1853,17 +1928,35 @@ function openFile(file) {
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      const data = JSON.parse(String(reader.result));
+      // Byte-Order-Mark und Leerraum vorne erlaubt (wie in BeamSmith Web)
+      const data = parseFileText(reader.result);
+      // Datei aus BeamSmith (.bmxj): übernehmen, wenn es ein Träger auf zwei Lagern ohne Einspannung ist; sonst sagen,
+      // woher sie stammt, statt Unsinn zu laden (Lager und Lasten der Desktop-Form kennt StatiCulator nicht)
+      const fromBeamSmith = beamSmithFile(data);
+      if (fromBeamSmith && fromBeamSmith.message) {
+        toast(fromBeamSmith.message, 8000);
+        return;
+      }
+      // Querschnitt und Bemessung von BeamSmith passen nicht zur Karte hier: die eigene Bemessung bleibt
+      const model = fromBeamSmith
+        ? sanitizeModel({ ...fromBeamSmith.model, design: state.model.design })
+        : sanitizeModel(data.model || data);
       cancelDrag();
       rememberCurrent();
-      state.model = sanitizeModel(data.model || data);
+      state.model = model;
+      if (!state.model.title) state.model.title = file.name.replace(/\.(json|bmxj)$/i, '');
       resetSteps();
       state.exampleId = '';
       clearSelection();
       resetImport();
       renderInputs();
       update();
-      toast('System geöffnet.');
+      if (fromBeamSmith) {
+        const notes = fromBeamSmith.notes.length ? ` Nicht übernommen: ${fromBeamSmith.notes.join(', ')}.` : '';
+        toast(`Datei aus BeamSmith Web geöffnet (Träger, Lager und Lasten).${notes}`, notes ? 7000 : 4000);
+      } else {
+        toast('System geöffnet.');
+      }
     } catch (error) {
       toast('Die Datei enthält kein gültiges StatiCulator-System.');
     }
@@ -3264,17 +3357,23 @@ function init() {
     }
     // Pfeiltasten: Auswahl um einen Rasterschritt verschieben (mit Umschalttaste zehn)
     const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
-    const typing = event.target && event.target.closest && event.target.closest('input, select, textarea, [contenteditable]');
-    // Strg+Z / Strg+Y (Strg+Umschalt+Z): ganzes Modell; in einem Eingabefeld bleibt das Rückgängig des Felds
-    const key = event.key.toLowerCase();
+    // Tippen heisst nur: Fokus in einem Textfeld (dort gelten Strg+Z und die Pfeile im Feld). Haken, Knöpfe und
+    // Auswahllisten geben Strg+Z/Y an die App; Auswahllisten und Optionsfelder (DP) nutzen die Pfeile selbst
+    const field = event.target && event.target.closest ? event.target.closest('input, select, textarea, [contenteditable]') : null;
+    const typing = !!field && (field.tagName === 'TEXTAREA' || field.isContentEditable
+      || (field.tagName === 'INPUT' && TEXT_INPUT_TYPES.includes(String(field.type || 'text').toLowerCase())));
+    const ownArrows = typing || (!!field && (field.tagName === 'SELECT' || (field.tagName === 'INPUT' && field.type === 'radio')));
+    // Strg+Z / Strg+Y (Strg+Umschalt+Z): ganzes Modell; in einem Textfeld bleibt das Rückgängig des Felds
+    const key = String(event.key || '').toLowerCase();
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing && (key === 'z' || key === 'y')) {
       stepHistory(key === 'z' && !event.shiftKey);
       event.preventDefault();
       return;
     }
-    if (arrows[event.key] && state.selection.length && !drag && !typing) {
+    if (arrows[event.key] && state.selection.length && !drag && !ownArrows) {
       const step = state.view.step * (event.shiftKey ? 10 : 1);
-      historyKey = 'nudge';
+      // je Auswahl ein eigener Schritt: gehaltene Pfeile am selben Element bleiben einer, ein anderes Element nicht
+      historyKey = `nudge:${state.selection.join(',')}`;
       nudgeSelection(arrows[event.key][0] * step, arrows[event.key][1] * step);
       event.preventDefault();
     }
@@ -3449,7 +3548,8 @@ function init() {
   });
   window.addEventListener('beforeprint', () => {
     const name = $('nameInput').value.trim();
-    $('printTitle').textContent = state.model.title || 'Träger auf zwei Auflagern';
+    // ohne Titel wie die Überschrift der Seite (#taskTitle), gleich wie BeamSmith Web
+    $('printTitle').textContent = (state.model.title || '').trim() || 'Eigenes System';
     $('printName').textContent = name;
     $('printName').classList.toggle('blank', !name);
     $('printDate').textContent = new Date().toLocaleDateString('de-CH', { day: '2-digit', month: '2-digit', year: 'numeric' });
@@ -3460,11 +3560,14 @@ function init() {
     history.replaceState(null, '', location.pathname + location.search);
     try {
       const linked = decodeModel(hash.slice(2));
+      cancelDrag();
       rememberCurrent();
       state.model = linked;
+      resetSteps();
       state.exampleId = '';
-      cancelDrag();
       clearSelection();
+      // ein anderes System: Hinweis und Originalfoto eines früheren Foto-Imports gehören nicht mehr dazu
+      resetImport();
       renderInputs();
       update();
     } catch (error) {

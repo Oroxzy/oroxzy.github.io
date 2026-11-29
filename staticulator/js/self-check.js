@@ -34,6 +34,21 @@ export function initSelfCheck(context) {
     evaluate();
   });
   $('selfCheckClear').addEventListener('click', clearSelfCheck);
+  $('selfCheck').addEventListener('toggle', syncCover);
+}
+
+// Zum Selbsttest: Solange das Feld offen und noch nicht geprüft ist (und die Lösung nicht gezeigt), ist die Lösung
+// verdeckt – Lagerkarten und Lösungsweg, Lagerkräfte in der Skizze, Querkraft- und Momentenfläche, Bemessung
+// (Klasse sc-cover auf <html>, shared/app.css). „Prüfen“, „Lösung zeigen“ oder Zuklappen heben das auf.
+function syncCover() {
+  const panel = $('selfCheck');
+  const cover = !!panel && !panel.hidden && panel.open && !checked && !shown;
+  document.documentElement.classList.toggle('sc-cover', cover);
+  const summary = $('selfCheckSummary');
+  const hint = 'Die Lösung ist verdeckt, bis du prüfst oder „Lösung zeigen“ wählst.';
+  if (cover && !summary.textContent) summary.textContent = hint;
+  else if (!cover && summary.textContent === hint) summary.textContent = '';
+  return cover;
 }
 
 // anderes System geladen: Eingaben gehören nicht mehr dazu
@@ -74,6 +89,20 @@ export function updateSelfCheck(force = false) {
   evaluate(list);
 }
 
+// Bewertung eines eingetragenen Werts: 'good' (stimmt), 'near' (fast – Rundung?), 'flip' (Betrag stimmt, Richtung
+// falsch) oder 'off' (daneben). Toleranzen an die Dezimalstellen gebunden (1 bzw. 3 Einheiten der letzten Stelle,
+// relativ 0.5 % bzw. 2 %). Das Vorzeichen zuerst: Auch ein kleiner Wert mit falscher Richtung ist falsch, nicht „fast“.
+export function judgeValue(entered, value, decimals = 2) {
+  const diff = entered - value;
+  const step = Math.pow(10, -decimals);
+  const tol = Math.max(step, Math.abs(value) * 0.005);
+  const near = Math.max(3 * step, Math.abs(value) * 0.02);
+  if (Math.abs(value) >= step / 2 && entered * value < 0 && Math.abs(entered + value) <= near) return { state: 'flip', diff };
+  if (Math.abs(diff) <= tol) return { state: 'good', diff };
+  if (Math.abs(diff) <= near) return { state: 'near', diff };
+  return { state: 'off', diff };
+}
+
 function evaluate(list = targets()) {
   const decimals = Math.max(2, ctx.getDecimals());
   let filled = 0;
@@ -93,20 +122,18 @@ function evaluate(list = targets()) {
       state = 'bad';
     } else {
       filled++;
-      const diff = entered - t.value;
-      const tol = Math.max(0.01, Math.abs(t.value) * 0.005);
-      const near = Math.max(0.05, Math.abs(t.value) * 0.02);
-      if (Math.abs(diff) <= tol) {
+      const { state: verdict, diff } = judgeValue(entered, t.value, decimals);
+      if (verdict === 'flip') {
+        html = '✕ Betrag stimmt, Richtung bzw. Vorzeichen falsch';
+        state = 'bad';
+      } else if (verdict === 'good') {
         html = '✓ stimmt';
         state = 'good';
         right++;
-      } else if (Math.abs(diff) <= near) {
+      } else if (verdict === 'near') {
         html = '≈ fast – Rundung?';
         state = 'near';
         right++;
-      } else if (Math.abs(entered + t.value) <= Math.max(tol, near) && Math.abs(t.value) > 1e-9) {
-        html = '✕ Betrag stimmt, Richtung bzw. Vorzeichen falsch';
-        state = 'bad';
       } else {
         html = `✕ daneben um ${diff > 0 ? '+' : '−'}${fixed(Math.abs(diff), decimals)} ${t.unit}`;
         state = 'bad';
@@ -122,4 +149,5 @@ function evaluate(list = targets()) {
   $('selfCheckSummary').textContent = checked && filled
     ? `${right} von ${filled} ${filled === 1 ? 'Wert stimmt' : 'Werten stimmen'}${right === filled ? ' – sauber gerechnet!' : '.'}`
     : '';
+  syncCover();
 }

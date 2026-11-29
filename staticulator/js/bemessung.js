@@ -23,10 +23,11 @@ export const STEEL_GRADES = { S235: 235, S275: 275, S355: 355, S460: 460 };
 
 export const CURVE_ALPHA = SHARED_ALPHA;
 
-// Eulerfälle: Knicklänge L_K = beta · L (Text wie im Lösungsweg, shared/column-check.js)
+// Eulerfälle: Knicklänge L_K = beta · L (Text wie im Lösungsweg, shared/column-check.js); Reihenfolge 1–4 wie die
+// Tabelle der Eulerfälle und wie BeamSmith Web
 export const EULER_CASES = [
-  { id: 2, beta: 1, short: 'gelenkig – gelenkig', text: EULER_TEXT[2] },
   { id: 1, beta: 2, short: 'eingespannt – frei', text: EULER_TEXT[1] },
+  { id: 2, beta: 1, short: 'gelenkig – gelenkig', text: EULER_TEXT[2] },
   { id: 3, beta: 0.7, short: 'eingespannt – gelenkig', text: EULER_TEXT[3] },
   { id: 4, beta: 0.5, short: 'eingespannt – eingespannt', text: EULER_TEXT[4] },
 ];

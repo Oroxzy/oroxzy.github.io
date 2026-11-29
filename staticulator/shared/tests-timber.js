@@ -18,9 +18,9 @@ export function timberValueChecks(appTimber = null) {
     const g = k.kind === 'glulam' ? 1.5 : 1.7;
     return v.gammaM === g && Math.abs(v.fc0d * g - k.fc0k) < 1e-12 && Math.abs(v.ft0d * g - k.ft0k) < 1e-12 && k.E005 < k.E0mean && k.rhok < k.rhomean;
   }), `${ids.length} Klassen: γ_M 1.7 (Vollholz, Laubholz) bzw. 1.5 (BSH), E_0,05 < E_0,mean, ρ_k < ρ_mean`);
-  add(Math.abs(d('C24', { etaW: 0.8 }).fmd - 0.8 * d('C24').fmd) < 1e-12 && d('C24').fvd === 1.5 && d('C24').fc90d === 1.8 && d('GL24h').fvd === 1.8 && Math.abs(d('C24', { etaW: 0.8 }).fvd - 1.2) < 1e-12
+  add(Math.abs(d('C24', { etaW: 0.8 }).fmd - 0.8 * d('C24').fmd) < 1e-12 && d('C24').fvd === 1.5 && d('C24').fc90d === 1.8 && d('GL24h').fvd === 1.8 && d('D30').fvd === 1.8 && Math.abs(d('C24', { etaW: 0.8 }).fvd - 1.2) < 1e-12
     && Math.abs(d('C24', { shear: 'EN', kcr: 1 }).fvd - 4 / 1.7) < 1e-12 && Math.abs(d('C24', { shear: 'EN' }).fvd - (0.67 * 4) / 1.7) < 1e-12 && Object.keys(TIMBER_FIXED).length === ids.length,
-    `η_w wirkt linear; Schub und Querdruck als Festwerte SIA 265 wie Skript 2.4 (C24 f_v,d = 1.5, f_c,90,d = 1.8; GL24h f_v,d = 1.8); wahlweise EN 1995-1-1: C24 f_v,d = k_cr · 4.0 / 1.7 = ${d('C24', { shear: 'EN' }).fvd.toFixed(2)} N/mm²`);
+    `η_w wirkt linear; Schub und Querdruck als Festwerte SIA 265 wie Skript 2.4 (C24 f_v,d = 1.5, f_c,90,d = 1.8; GL24h f_v,d = 1.8; D30 f_v,d = 1.8 wie SIA 265:2021); wahlweise EN 1995-1-1: C24 f_v,d = k_cr · 4.0 / 1.7 = ${d('C24', { shear: 'EN' }).fvd.toFixed(2)} N/mm²`);
 
   // Bezugsschlankheit λ0 = π √(E_0,05 / f_c,0,k)
   const l0 = (id) => d(id).lambda0;
