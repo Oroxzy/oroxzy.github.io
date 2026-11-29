@@ -1,6 +1,7 @@
 // Tests ohne Werte aus gekauften Tabellenwerken (gleich in StatiCulator Web und BeamSmith Web):
-//   Seitenangaben  Die Zitate aus den Musterlösungen der Bauschule („C4/21 S. 39“, „C5/05 S. 24“, „HBT S. 52“) und
-//                  die Abdeckung der C4-Seiten über die Knicklängen – nur Seitenzahlen, keine Tabellenwerte.
+//   Seitenangaben  Die Zitate aus den Musterlösungen der Bauschule („C4/21 S. 39“, „HBT S. 52“), die Seiten der
+//                  C5/18 (im Buch geprüft) und die Abdeckung der C4-Seiten über die Knicklängen – nur Seitenzahlen,
+//                  keine Tabellenwerte.
 //   Näherungen     Die Näherungsformeln der Profiltabellen für Doppel-T mit Ausrundung (A, I, W_pl mit den
 //                  Zwickelbeiwerten 0.03, 0.2146, 0.4468) gegen die eigene Rechnung (shared/steel-sections.js).
 // Der Vergleich der eigenen Rechnung mit den Tabellenwerten von SZS C4, SZS C5 und den Holzbautabellen läuft nur
@@ -49,8 +50,29 @@ export function sourceChecks(sources, profiles) {
     ['C4/21 S. 116 (RRW quadratisch S355)', page(c4Page('RRW', 'S355', 'y', 3, 'RRW 140x10')), '116'],
     ['C4/21 S. 120 (RRW rechteckig S355, Knicken um z)', page(c4Page('RRW', 'S355', 'z', 3, 'RRW 180x100x10')), '120'],
     ['keine C4-Seite über der längsten Knicklänge (HEB S235 z, 9.5 m)', page(c4Page('HEB', 'S235', 'z', 9.5, 'HEB 200')), null],
-    ['C5/05 S. 24 (Rd-Werte HEA 400 S355)', page(c5Page('HEA', 'resistance', 'HEA 400', 'S355')), '24'],
-    ['C5/05 S. 36 (Querschnittswerte HEB)', page(c5Page('HEB', 'section', 'HEB 200')), '36'],
+    // C5/18: Querschnittswerte, Hohlprofile und Querschnittswiderstände je Güte (Seiten im Buch geprüft)
+    ['C5/18 S. 30 (Querschnittswerte IPE, auch IPE 750×134)', page(c5Page('IPE', 'section', 'IPE 750x134')), '30'],
+    ['C5/18 S. 34 (Querschnittswerte UPE)', page(c5Page('UPE', 'section', 'UPE 200')), '34'],
+    ['C5/18 S. 36 (Querschnittswerte UPN)', page(c5Page('UPN', 'section', 'UPN 200')), '36'],
+    ['C5/18 S. 38 (Querschnittswerte HEA)', page(c5Page('HEA', 'section', 'HEA 260')), '38'],
+    ['C5/18 S. 40 (Querschnittswerte HEB)', page(c5Page('HEB', 'section', 'HEB 200')), '40'],
+    ['C5/18 S. 44 (Querschnittswerte HEM)', page(c5Page('HEM', 'section', 'HEM 300')), '44'],
+    ['C5/18 S. 66 (RRK quadratisch)', page(c5Page('RRK', 'section', 'RRK 100x5')), '66'],
+    ['C5/18 S. 67 (RRK rechteckig)', page(c5Page('RRK', 'section', 'RRK 200x100x6')), '67'],
+    ['C5/18 S. 68 (RRW quadratisch bis 140)', page(c5Page('RRW', 'section', 'RRW 140x10')), '68'],
+    ['C5/18 S. 69 (RRW quadratisch ab 150)', page(c5Page('RRW', 'section', 'RRW 200x10')), '69'],
+    ['C5/18 S. 70 (RRW rechteckig bis 140)', page(c5Page('RRW', 'section', 'RRW 120x60x5')), '70'],
+    ['C5/18 S. 71 (RRW rechteckig ab 150)', page(c5Page('RRW', 'section', 'RRW 300x200x10')), '71'],
+    ['keine C5-Seite für RRK 300×200×12.5 (weicht in C5 ab)', page(c5Page('RRK', 'section', 'RRK 300x200x12.5')), null],
+    ['keine C5-Seite für ein Hohlprofil, das nicht in C5 steht (RRW 40x2.9)', page(c5Page('RRW', 'section', 'RRW 40x2.9')), null],
+    ['C5/18 S. 26 (Rd-Werte HEA S235, auch HEA 180)', page(c5Page('HEA', 'resistance', 'HEA 180', 'S235')), '26'],
+    ['C5/18 S. 27 (Rd-Werte HEB S235)', page(c5Page('HEB', 'resistance', 'HEB 200', 'S235')), '27'],
+    ['C5/18 S. 28 (Rd-Werte HEA 400 S355)', page(c5Page('HEA', 'resistance', 'HEA 400', 'S355')), '28'],
+    ['C5/18 S. 29 a (Rd-Werte HEM S460)', page(c5Page('HEM', 'resistance', 'HEM 300', 'S460')), '29 a'],
+    ['keine Rd-Seite bei Querschnittsklasse 3 (HEA 260 S355, App mit W̄_y)', page(c5Page('HEA', 'resistance', 'HEA 260', 'S355')), null],
+    ['keine Rd-Seite bei Querschnittsklasse 3 (HEA 340 S460)', page(c5Page('HEA', 'resistance', 'HEA 340', 'S460')), null],
+    ['Rd-Seite bei Klasse 2 (HEA 360 S460)', page(c5Page('HEA', 'resistance', 'HEA 360', 'S460')), '28 a'],
+    ['keine Rd-Seite ohne Güte', page(c5Page('IPE', 'resistance', 'IPE 300')), null],
     ['HBT S. 52 (Knickbeiwert k_c)', page(hbtPage('kc')), '52'],
     ['keine Seite ohne Beleg (HBT f_c,0,d Vollholz)', page(hbtPage('strength', 'C24')), null],
   ];

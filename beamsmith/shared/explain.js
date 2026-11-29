@@ -74,7 +74,7 @@ export function beamWhy(title, x) {
       if (x.wBar) {
         return why('Warum hier W̄<sub>y</sub>?', [
           W_ERF,
-          'Querschnittsklasse 3: Die Flansche würden örtlich beulen, bevor der ganze Querschnitt fliesst – plastisch (W<sub>pl</sub>) ist nicht erlaubt. Elastisch begrenzt man bei Doppel-T-Profilen wie SIA 263 und die Tabellen C5 die Spannung in der Flanschmitte: W̄<sub>y</sub> = I<sub>y</sub> / ((h − t<sub>f</sub>)/2), etwas mehr als W<sub>el,y</sub> = I<sub>y</sub> / (h/2).',
+          'Querschnittsklasse 3: Die Flansche würden örtlich beulen, bevor der ganze Querschnitt fliesst – plastisch (W<sub>pl</sub>) ist nicht erlaubt. Elastisch begrenzt man bei Doppel-T-Profilen wie SIA 263 die Spannung in der Flanschmitte (in den Tabellen C5 die Spalte W̄<sub>y</sub>): W̄<sub>y</sub> = I<sub>y</sub> / ((h − t<sub>f</sub>)/2), etwas mehr als W<sub>el,y</sub> = I<sub>y</sub> / (h/2).',
         ]);
       }
       return x.plastic === false
@@ -89,8 +89,8 @@ export function beamWhy(title, x) {
     }
     if (t.startsWith('Gewählt')) {
       return why('Wie wählt man das Profil?', [
-        `In der Profiltabelle das erste Profil der Reihe suchen, dessen ${W} ≥ W<sub>erf</sub> ist – es ist auch das leichteste. Die App rechnet die Querschnittswerte selbst aus den Profilmassen; die Marke „C5/05“ zeigt, wo man sie in SZS C5 vergleichen kann (dort stehen auch M<sub>Rd</sub> und V<sub>Rd</sub>).`,
-        'Plastisch (W<sub>pl</sub>) darf man nur bei Querschnittsklasse 1 oder 2 rechnen. Klasse 3 (schlanke Flansche oder Wände, z. B. HEA 260–300 in S355) rechnet elastisch – Doppel-T-Profile um y wie SIA 263 und C5 mit W̄<sub>y</sub> in Flanschmitte, sonst mit W<sub>el</sub>. Klasse 4 beult vor dem Fliessen und braucht W<sub>eff</sub> – solche Profile wählt die App nicht.',
+        `In der Profiltabelle das erste Profil der Reihe suchen, dessen ${W} ≥ W<sub>erf</sub> ist – es ist auch das leichteste. Die App rechnet die Querschnittswerte selbst aus den Profilmassen; die Marke „C5/18“ zeigt, wo man sie in SZS C5 vergleichen kann (M<sub>Rd</sub> und V<sub>Rd</sub> stehen dort je Stahlsorte auf eigenen Seiten).`,
+        'Plastisch (W<sub>pl</sub>) darf man nur bei Querschnittsklasse 1 oder 2 rechnen. Klasse 3 (schlanke Flansche oder Wände, z. B. HEA 260–300 in S355) rechnet elastisch – Doppel-T-Profile um y wie SIA 263 mit W̄<sub>y</sub> in Flanschmitte (in C5 eine eigene Spalte), sonst mit W<sub>el</sub>. Klasse 4 beult vor dem Fliessen und braucht W<sub>eff</sub> – solche Profile wählt die App nicht.',
         'Achse y ist die starke Achse (Steg senkrecht, Biegung in der Ebene der Last), z die schwache: Um z hat ein I-Profil nur einen Bruchteil des Widerstands.',
         ...app(x.pick),
       ]);

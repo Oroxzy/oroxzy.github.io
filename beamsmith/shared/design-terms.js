@@ -21,7 +21,7 @@ const TERMS = [
   { re: /\\gamma_\{M1\}/, sym: 'γ<sub>M1</sub>', text: 'Widerstandsbeiwert = 1.05 (SIA 263): die Sicherheit auf der Seite des Materials. Durch ihn wird geteilt.' },
   { re: /W_\{pl,[yz]/, sym: 'W<sub>pl</sub>', text: 'Plastisches Widerstandsmoment um die Biegeachse (y stark, z schwach): wie viel Biegung der Querschnitt aufnimmt, wenn er ganz durchfliessen darf. Steht in der Profiltabelle, in cm³ (Index tot: alle Profile zusammen).' },
   { re: /W_\{el,[yz]/, sym: 'W<sub>el</sub>', text: 'Elastisches Widerstandsmoment: nur die äusserste Faser erreicht f<sub>y</sub>. Etwas kleiner als W<sub>pl</sub>, Profiltabelle in cm³.' },
-  { re: /\\bar\{W\}_/, sym: 'W̄<sub>y</sub>', text: 'Widerstandsmoment auf die Flanschmitte, I<sub>y</sub> / ((h − t<sub>f</sub>)/2): für Doppel-T-Profile der Querschnittsklasse 3 wie in SIA 263 und C5, etwas grösser als W<sub>el,y</sub>.' },
+  { re: /\\bar\{W\}_/, sym: 'W̄<sub>y</sub>', text: 'Widerstandsmoment auf die Flanschmitte, I<sub>y</sub> / ((h − t<sub>f</sub>)/2): für Doppel-T-Profile der Querschnittsklasse 3 wie in SIA 263 (in C5 eine eigene Spalte), etwas grösser als W<sub>el,y</sub>.' },
   { re: /,erf\}|_\{v,erf\}|_\{erf\}/, sym: 'erf', text: 'Index „erforderlich“: so gross muss der Wert mindestens sein, damit der Nachweis aufgeht.' },
   { re: /M_\{Rd\}/, sym: 'M<sub>Rd</sub>', text: 'Biegewiderstand: so viel Moment hält der Querschnitt aus. R = „resistance“ (Widerstand), d = Bemessungswert. Nachweis: M<sub>d</sub> ≤ M<sub>Rd</sub>.' },
   { re: /A_\{?v/, sym: 'A<sub>v</sub>', text: 'Schubfläche: der Teil des Querschnitts, der die Querkraft trägt – beim I-Profil vor allem der Steg.' },
