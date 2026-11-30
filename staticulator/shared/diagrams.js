@@ -1,6 +1,7 @@
 // Querkraft- und Momentenfläche als SVG, im gleichen x-Massstab wie die Systemskizze.
 // Schulkonvention (Musterlösungen): positive Werte unterhalb der Achse.
 import { label, measure, escapeHtml } from './format.js';
+import { t, tr, locale } from './i18n.js';
 
 // Flächen wie in den Musterlösungen schraffiert, dazu ein Farbverlauf (an der Achse hell, zur
 // Linie hin kräftig). Die Flächenfarben kommen aus CSS (--dg-pos, --dg-neg), auch für den Dark Mode.
@@ -143,13 +144,14 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0) {
   const Yv = (v) => base + (v / maxAbs) * AMPLITUDE;
   const parts = [];
   const unit = kind === 'V' ? 'kN' : 'kNm';
-  const title = kind === 'V' ? 'V-Fläche (Querkraft)' : 'M-Fläche (Biegemoment)';
+  const title = kind === 'V' ? t('V-Fläche (Querkraft)') : t('M-Fläche (Biegemoment)');
+  const subtitle = t('+ unten, − oben');
 
   parts.push(text(8, 16, `${title} [${unit}]`, { anchor: 'start', size: 13, weight: 700 }));
-  parts.push(text(8, 32, '+ unten, − oben', { anchor: 'start', size: 11, color: '#64748b', cls: 'dg-sub' }));
+  parts.push(text(8, 32, subtitle, { anchor: 'start', size: 11, color: '#64748b', cls: 'dg-sub' }));
 
   // Hilfslinien an allen Ereignisstellen (unter dem Untertitel erst darunter, sonst streichen sie ihn durch)
-  for (const e of forces.events) parts.push(helpLine(X(e.x), base, '+ unten, − oben'));
+  for (const e of forces.events) parts.push(helpLine(X(e.x), base, subtitle));
 
   parts.push(hatchDefs(kind, base), fillPolygons(pts, X, Yv, kind));
   const linePath = pts.map(([x, v], i) => `${i ? 'L' : 'M'}${r(X(x))},${r(Yv(v))}`).join(' ');
@@ -188,7 +190,7 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0) {
     return false;
   };
   // Untertitel mit der Grösse am Handy (CSS .dg-sub: 14 px), damit dort nichts in ihn hineinläuft
-  placed.push(boxOf(8, 16, `${title} [${unit}]`, 'start', 13), boxOf(8, 32, '+ unten, − oben', 'start', SUB_MOBILE));
+  placed.push(boxOf(8, 16, `${title} [${unit}]`, 'start', 13), boxOf(8, 32, subtitle, 'start', SUB_MOBILE));
 
   // Lagermarken auf der Achse; der Name steht neben dem Dreieck, damit ein Sprung der
   // Linie an der Lagerstelle ihn nicht durchschneidet.
@@ -283,7 +285,7 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0) {
       side(free, base - 34), side(-free, base + 43),
       { x, y: base - 21 }, { x, y: base + 30 }, { x, y: base - 34 }, { x, y: base + 43 },
     ];
-    tryPlace(`V = 0 bei x = ${measure(z.x)}`, candidates, { size: 11, color: '#1f2933' });
+    tryPlace(tr`V = 0 bei x = ${measure(z.x)}`, candidates, { size: 11, color: '#1f2933' });
   }
 
   // data-*: Massstab für den Mauszeiger (app.js zeigt dort Wert und Mass an der Stelle x)
@@ -300,8 +302,8 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
   const base = HEIGHT / 2 + 4;
   const Yv = (w) => base + (w / maxAbs) * AMPLITUDE;
   const kind = 'W';
-  const title = 'Biegelinie w [mm]';
-  const subtitle = `+ unten, − oben · ${data.name}, E·I = ${Math.round(data.EI).toLocaleString('de-CH')} kNm²`;
+  const title = t('Biegelinie w [mm]');
+  const subtitle = tr`+ unten, − oben · ${data.name}, E·I = ${Math.round(data.EI).toLocaleString(locale())} kNm²`;
   const parts = [];
   parts.push(text(8, 16, title, { anchor: 'start', size: 13, weight: 700 }));
   parts.push(text(8, 32, subtitle, { anchor: 'start', size: 11, color: '#64748b', cls: 'dg-sub' }));
@@ -335,8 +337,8 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
     const bad = Number.isFinite(c.allowed) && c.w > c.allowed + 1e-12;
     const sign = w >= 0 ? 'pos' : 'neg';
     parts.push(`<circle cx="${r(x)}" cy="${r(y)}" r="3.5" class="dg-mark dg-${sign}" fill="${w >= 0 ? POS_LINE : NEG_LINE}" stroke="#ffffff" stroke-width="1.5"/>`);
-    // „Feld“, „Feld A–B“ (Durchlaufträger) bzw. „Kragarm links/rechts“
-    const name = /^Kragarm/.test(c.what) ? 'w Kragarm' : 'w';
+    // „Feld“, „Feld A–B“ (Durchlaufträger) bzw. „Kragarm links/rechts“ (what bleibt deutsch, beam-check.js)
+    const name = /^Kragarm/.test(c.what) ? t('w Kragarm') : 'w';
     const limit = Number.isFinite(c.allowed) ? ` ${bad ? '>' : '≤'} ${label(c.allowed * 1000, decimals)}` : '';
     const content = `${name} = ${label(w, decimals)}${limit} mm`;
     const ty = w >= 0 ? y + 17 : y - 8;

@@ -11,17 +11,22 @@ import { percentText } from './steps.js';
 import { EULER_TEXT, EULER_BETA } from './column-check.js';
 import { TIMBER_EXPOSURE, DEFLECTION_LIMITS } from './beam-check.js';
 import { deflectionCell } from './beam-steps.js';
+import { t, t_, tr } from './i18n.js';
+
+// Sprache: Die Bausteine übersetzen ihre eigenen Texte. Was die Apps hineingeben (labelText, options, title …), kommt
+// schon übersetzt und bekommt hier kein t() mehr.
 
 // ---------- Wörter ----------
 
+// deutsch (entstehen beim Laden), nur markiert: beim Anzeigen t(WORDS.family) usw.
 export const WORDS = {
-  material: 'Werkstoff',
-  family: 'Profilreihe',
-  grade: 'Stahlsorte',
-  timberGrade: 'Holzklasse',
-  exposure: 'Feuchte',
-  list: 'Profilliste (Zeile anklicken = dieses Profil nehmen)',
-  onlyFit: 'nur passende zeigen',
+  material: t_('Werkstoff'),
+  family: t_('Profilreihe'),
+  grade: t_('Stahlsorte'),
+  timberGrade: t_('Holzklasse'),
+  exposure: t_('Feuchte'),
+  list: t_('Profilliste (Zeile anklicken = dieses Profil nehmen)'),
+  onlyFit: t_('nur passende zeigen'),
 };
 
 // ---------- Feldbausteine ----------
@@ -35,7 +40,7 @@ export function inputField(path, labelText, value, opts = {}) {
 
 // Auswahlfeld; options: [[wert, text], …]
 export function selectField(path, labelText, options, value, opts = {}) {
-  const list = options.map(([v, t]) => `<option value="${escapeHtml(String(v))}"${String(v) === String(value) ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('');
+  const list = options.map(([v, text]) => `<option value="${escapeHtml(String(v))}"${String(v) === String(value) ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('');
   return `<label class="d-field"${opts.title ? ` title="${escapeHtml(opts.title)}"` : ''}><span>${labelText}</span><select data-d="${path}"${opts.disabled ? ' disabled' : ''}>${list}</select></label>`;
 }
 
@@ -45,12 +50,12 @@ export function checkField(path, labelText, checked, title = '', disabled = fals
 
 // Umschalter; options: [[wert, text, title?], …]
 export function segmented(path, options, value, label = '') {
-  return `<div class="d-seg" role="radiogroup"${label ? ` aria-label="${escapeHtml(label)}"` : ''}>${options.map(([v, t, title]) => `<button type="button" role="radio" aria-checked="${v === value}" data-set="${path}" data-value="${v}" class="${v === value ? 'on' : ''}"${title ? ` title="${escapeHtml(title)}"` : ''}>${t}</button>`).join('')}</div>`;
+  return `<div class="d-seg" role="radiogroup"${label ? ` aria-label="${escapeHtml(label)}"` : ''}>${options.map(([v, text, title]) => `<button type="button" role="radio" aria-checked="${v === value}" data-set="${path}" data-value="${v}" class="${v === value ? 'on' : ''}"${title ? ` title="${escapeHtml(title)}"` : ''}>${text}</button>`).join('')}</div>`;
 }
 
 // Werkstoff Stahl | Holz (erste Zeile von Träger und Stütze)
 export function materialRow(path, value, extra = '') {
-  return `<div class="d-row"><span class="d-label">${WORDS.material}</span>${segmented(path, [['steel', 'Stahl'], ['timber', 'Holz']], value, WORDS.material)}${extra}</div>`;
+  return `<div class="d-row"><span class="d-label">${t(WORDS.material)}</span>${segmented(path, [['steel', t('Stahl')], ['timber', t('Holz')]], value, t(WORDS.material))}${extra}</div>`;
 }
 
 // Stahlsorte mit Fliessgrenze: „S235 (fy = 235 N/mm²)“; fyOf(grade) → N/mm² (sonst nur der Name)
@@ -61,30 +66,31 @@ export function gradeOptions(grades, fyOf) {
   });
 }
 
-export const exposureOptions = () => TIMBER_EXPOSURE.map((e) => [e.id, e.text]);
+export const exposureOptions = () => TIMBER_EXPOSURE.map((e) => [e.id, t(e.text)]);
 
 // ---------- Gleiche Zeilen der Formulare ----------
 
 // Träger: Schnittgrössen aus dem System (mit Lastbeiwert) oder von Hand (M_d, V_d)
 export function beamSourceRow(b) {
-  return `<div class="d-row">${selectField('beam.source', 'Schnittgrössen', [['system', 'aus dem System oben (grösstes M und V)'], ['manual', 'von Hand eingeben']], b.source, { title: 'Aus dem System: M und V wie oben berechnet. Von Hand: Bemessungswerte M_d und V_d eingeben – dann ohne Durchbiegung und Querdruck.' })}`
+  return `<div class="d-row">${selectField('beam.source', t('Schnittgrössen'), [['system', t('aus dem System oben (grösstes M und V)')], ['manual', t('von Hand eingeben')]], b.source, { title: t('Aus dem System: M und V wie oben berechnet. Von Hand: Bemessungswerte M_d und V_d eingeben – dann ohne Durchbiegung und Querdruck.') })}`
     + (b.source === 'manual'
-      ? `${inputField('beam.M', 'M<sub>d</sub>', b.M, { unit: 'kNm' })}${inputField('beam.V', 'V<sub>d</sub>', b.V, { unit: 'kN' })}<span class="d-hint">Bemessungswerte; ohne System keine Durchbiegung und kein Querdruck</span>`
-      : `${inputField('beam.gamma', 'Lastbeiwert γ<sub>F</sub>', b.gamma, { placeholder: '1.0' })}<span class="d-hint">1.0 = Lasten oben sind Bemessungswerte (q<sub>d</sub>, F<sub>d</sub>)</span>`)
+      ? `${inputField('beam.M', 'M<sub>d</sub>', b.M, { unit: 'kNm' })}${inputField('beam.V', 'V<sub>d</sub>', b.V, { unit: 'kN' })}<span class="d-hint">${t('Bemessungswerte; ohne System keine Durchbiegung und kein Querdruck')}</span>`
+      : `${inputField('beam.gamma', t('Lastbeiwert γ<sub>F</sub>'), b.gamma, { placeholder: '1.0' })}<span class="d-hint">${t('1.0 = Lasten oben sind Bemessungswerte (q<sub>d</sub>, F<sub>d</sub>)')}</span>`)
     + '</div>';
 }
 
-export const limitField = (b) => selectField('beam.limit', 'Durchbiegung', DEFLECTION_LIMITS, b.limit);
+export const limitField = (b) => selectField('beam.limit', t('Durchbiegung'), DEFLECTION_LIMITS.map(([v, text]) => [v, t(text)]), b.limit);
 
 // Träger: grösste Spannweite eines Einfeldträgers mit Gleichlast q_d für den gewählten Querschnitt
 export function spanRow(b) {
-  return `<div class="d-row">${inputField('beam.qSpan', 'Grösste Spannweite für q<sub>d</sub> =', b.qSpan, { unit: 'kN/m', placeholder: 'optional' })}<span class="d-hint">Einfeldträger mit Gleichlast: l aus V<sub>Rd</sub> und M<sub>Rd</sub> des gewählten Querschnitts</span></div>`;
+  return `<div class="d-row">${inputField('beam.qSpan', t('Grösste Spannweite für q<sub>d</sub> ='), b.qSpan, { unit: 'kN/m', placeholder: t('optional') })}<span class="d-hint">${t('Einfeldträger mit Gleichlast: l aus V<sub>Rd</sub> und M<sub>Rd</sub> des gewählten Querschnitts')}</span></div>`;
 }
 
 // ---------- Eulerfälle ----------
 
+// text deutsch (EULER_TEXT, nur markiert): Anzeige mit t(e.text)
 export const EULER_CASES = [1, 2, 3, 4].map((id) => ({ id, beta: EULER_BETA[id], text: EULER_TEXT[id] }));
-export const eulerOptions = () => EULER_CASES.map((e) => [e.id, `Fall ${e.id} (β = ${e.beta})`]);
+export const eulerOptions = () => EULER_CASES.map((e) => [e.id, tr`Fall ${e.id} (β = ${e.beta})`]);
 
 // Eulerfall als kleines Bild: Lagerung, Knickfigur (gestrichelt)
 export function eulerIcon(id) {
@@ -117,18 +123,18 @@ export function eulerIcon(id) {
 }
 
 export function eulerPicker(path, value) {
-  return `<div class="d-euler" role="radiogroup" aria-label="Eulerfall">${EULER_CASES.map((c) => `<button type="button" role="radio" aria-checked="${c.id === value}" class="${c.id === value ? 'on' : ''}" data-set="${path}" data-value="${c.id}" title="${escapeHtml(c.text)}">${eulerIcon(c.id)}<span>Fall ${c.id}<br><b>β = ${c.beta}</b></span></button>`).join('')}</div>`;
+  return `<div class="d-euler" role="radiogroup" aria-label="${t('Eulerfall')}">${EULER_CASES.map((c) => `<button type="button" role="radio" aria-checked="${c.id === value}" class="${c.id === value ? 'on' : ''}" data-set="${path}" data-value="${c.id}" title="${escapeHtml(t(c.text))}">${eulerIcon(c.id)}<span>${tr`Fall ${c.id}`}<br><b>β = ${c.beta}</b></span></button>`).join('')}</div>`;
 }
 
 // Stütze: Länge (opts.withL: false, wenn die Länge aus der Skizze kommt), Eulerfall und eigenes β; darunter
 // „um die schwache Achse z anders gehalten“ (Lz-Platzhalter: die Länge L)
 export function lengthRows(c, { withL = true, L = c.L } = {}) {
-  return `<div class="d-row">${withL ? inputField('column.L', 'Stützenlänge L', c.L, { unit: 'm' }) : ''}${eulerPicker('column.euler', c.euler)}${inputField('column.beta', 'eigenes β', c.beta, { placeholder: 'optional' })}</div>`
-    + `<div class="d-row">${checkField('column.zOwn', 'um die schwache Achse z anders gehalten', c.zOwn, 'z. B. Riegel oder Wand in halber Höhe: eigene Länge und Lagerung für das Knicken um z')}`
+  return `<div class="d-row">${withL ? inputField('column.L', t('Stützenlänge L'), c.L, { unit: 'm' }) : ''}${eulerPicker('column.euler', c.euler)}${inputField('column.beta', t('eigenes β'), c.beta, { placeholder: t('optional') })}</div>`
+    + `<div class="d-row">${checkField('column.zOwn', t('um die schwache Achse z anders gehalten'), c.zOwn, t('z. B. Riegel oder Wand in halber Höhe: eigene Länge und Lagerung für das Knicken um z'))}`
     + (c.zOwn
-      ? inputField('column.Lz', 'Länge L<sub>z</sub>', c.Lz, { unit: 'm', placeholder: plain(L) })
-        + selectField('column.eulerZ', 'Eulerfall um z', eulerOptions(), c.eulerZ)
-        + inputField('column.betaZ', 'eigenes β<sub>z</sub>', c.betaZ, { placeholder: 'optional' })
+      ? inputField('column.Lz', t('Länge L<sub>z</sub>'), c.Lz, { unit: 'm', placeholder: plain(L) })
+        + selectField('column.eulerZ', t('Eulerfall um z'), eulerOptions(), c.eulerZ)
+        + inputField('column.betaZ', t('eigenes β<sub>z</sub>'), c.betaZ, { placeholder: t('optional') })
       : '')
     + '</div>';
 }
@@ -136,28 +142,28 @@ export function lengthRows(c, { withL = true, L = c.L } = {}) {
 // Ergebniskopf der Stütze: „L_K = 3.00 m (Fall 2, β = 1)“, mit eigener Lagerung um z beide Knicklängen.
 // k: column-check.js columnLengths, c: Eingaben der Stütze (euler, beta, eulerZ, betaZ)
 export function lengthHead(k, c) {
-  const caseText = (beta, own, id) => (own > 0 ? `β = ${plain(own)}` : `Fall ${id}, β = ${beta}`);
+  const caseText = (beta, own, id) => (own > 0 ? `β = ${plain(own)}` : tr`Fall ${id}, β = ${beta}`);
   return k.zOwn
     ? `L<sub>K,y</sub> = ${fixed(k.LkY, 2)} m (${caseText(k.beta, c.beta, c.euler)}) · L<sub>K,z</sub> = ${fixed(k.LkZ, 2)} m (${caseText(k.betaZ, c.betaZ, c.eulerZ)})`
     : `L<sub>K</sub> = ${fixed(k.LkY, 2)} m (${caseText(k.beta, c.beta, c.euler)})`;
 }
 
-export const kcTableField = (c) => checkField('column.kcTable', 'k<sub>c</sub> wie aus der HBT-Tabelle', c.kcTable, 'Wie an der Bauschule üblich: λrel auf zwei Stellen runden; liegt der Wert zwischen zwei Zeilen (Schritt 0.02), die nächsthöhere nehmen, dann kc ablesen');
+export const kcTableField = (c) => checkField('column.kcTable', t('k<sub>c</sub> wie aus der HBT-Tabelle'), c.kcTable, t('Wie an der Bauschule üblich: λrel auf zwei Stellen runden; liegt der Wert zwischen zwei Zeilen (Schritt 0.02), die nächsthöhere nehmen, dann kc ablesen'));
 
 // ---------- Profilliste ----------
 
 // „12 von 22 passen“; fit null = ohne Nachweis (keine Last); shown: so viele Zeilen stehen in der Liste
 export function countText(fit, total, shown = null) {
-  if (fit === null) return `${total} ${total === 1 ? 'Profil' : 'Profile'}`;
-  const cut = shown !== null && shown < fit ? ` · die ${shown} leichtesten gezeigt` : '';
-  return `${fit} von ${total} passen${cut}`;
+  if (fit === null) return total === 1 ? tr`${total} Profil` : tr`${total} Profile`;
+  const cut = shown !== null && shown < fit ? tr` · die ${shown} leichtesten gezeigt` : '';
+  return tr`${fit} von ${total} passen${cut}`;
 }
 
-// Box mit Zähler, „nur passende zeigen“ und der scrollbaren Tabelle
-export function candidateBox({ title = WORDS.list, head, body, count, onlyFit = false, tools = '', empty = '' }) {
-  const none = empty || (onlyFit ? 'Kein passendes Profil – „nur passende zeigen“ ausschalten, um alle zu sehen.' : 'Kein Profil für diese Filter.');
+// Box mit Zähler, „nur passende zeigen“ und der scrollbaren Tabelle (title von der App: schon übersetzt)
+export function candidateBox({ title = t(WORDS.list), head, body, count, onlyFit = false, tools = '', empty = '' }) {
+  const none = empty || (onlyFit ? t('Kein passendes Profil – „nur passende zeigen“ ausschalten, um alle zu sehen.') : t('Kein Profil für diese Filter.'));
   return `<details class="sol-details d-candidates${onlyFit ? ' only-fit' : ''}" open><summary>${title}</summary>`
-    + `<div class="d-cand-tools"><label class="check"><input type="checkbox" data-only-fit${onlyFit ? ' checked' : ''}> ${WORDS.onlyFit}</label><span class="d-cand-count">${count}</span>${tools}</div>`
+    + `<div class="d-cand-tools"><label class="check"><input type="checkbox" data-only-fit${onlyFit ? ' checked' : ''}> ${t(WORDS.onlyFit)}</label><span class="d-cand-count">${count}</span>${tools}</div>`
     + `<div class="d-cand-scroll"><table class="sol-table d-table"><thead>${head}</thead><tbody>${body || `<tr><td colspan="12" class="d-hint">${none}</td></tr>`}</tbody></table></div></details>`;
 }
 
@@ -181,16 +187,17 @@ export function listTable(columns, rows, attr = 'data-profile') {
   return { head, body };
 }
 
-// gemeinsame Spalten: Name, ✓, η, Profilreihe, Stahlsorte bzw. Holzklasse, Gewicht
-const nameColumn = (head = 'Profil') => ({ head, name: true, cell: (r) => escapeHtml(r.label) });
-const checkColumn = { head: '', title: '✓: alle Nachweise erfüllt', cls: 'c', cell: (r) => (r.good === null ? '' : r.good ? '✓' : '✕'), cellCls: (r) => (r.good === null ? '' : r.good ? 'yes' : 'no') };
-const etaColumn = (show) => ({ head: 'η', title: 'massgebende Ausnutzung', cls: 'num', cell: (r) => pct(r.eta, show), cellTitle: (r) => r.etaTitle || '' });
+// gemeinsame Spalten: Name, ✓, η, Profilreihe, Stahlsorte bzw. Holzklasse, Gewicht (Köpfe und Titel von der App:
+// schon übersetzt; eigene hier mit t() beim Bauen der Tabelle)
+const nameColumn = (head = t('Profil')) => ({ head, name: true, cell: (r) => escapeHtml(r.label) });
+const checkColumn = () => ({ head: '', title: t('✓: alle Nachweise erfüllt'), cls: 'c', cell: (r) => (r.good === null ? '' : r.good ? '✓' : '✕'), cellCls: (r) => (r.good === null ? '' : r.good ? 'yes' : 'no') });
+const etaColumn = (show) => ({ head: 'η', title: t('massgebende Ausnutzung'), cls: 'num', cell: (r) => pct(r.eta, show), cellTitle: (r) => r.etaTitle || '' });
 // (am Handy weg: der Name sagt meist schon, welche Reihe es ist)
-const extraColumns = ({ family = false, grade = false, familyHead = WORDS.family, gradeHead = WORDS.grade }) => [
+const extraColumns = ({ family = false, grade = false, familyHead = t(WORDS.family), gradeHead = t(WORDS.grade) }) => [
   family ? { head: familyHead, opt: true, cell: (r) => escapeHtml(r.family || '') } : null,
   grade ? { head: gradeHead, opt: true, cell: (r) => (r.gradeTitle ? `<span title="${escapeHtml(r.gradeTitle)}">${escapeHtml(r.grade || '')}</span>` : escapeHtml(r.grade || '')) } : null,
 ].filter(Boolean);
-const weightColumn = (perArea = false) => ({ head: perArea ? 'kg/m²' : 'kg/m', title: perArea ? 'je Meter Wand' : '', cls: 'num', opt: true, cell: (r) => fixed(r.g, 1) });
+const weightColumn = (perArea = false) => ({ head: perArea ? 'kg/m²' : 'kg/m', title: perArea ? t('je Meter Wand') : '', cls: 'num', opt: true, cell: (r) => fixed(r.g, 1) });
 
 // Träger: Profil · ✓ · η · (Profilreihe) · (Güte) · kg/m · W · M_Rd · η_M · η_V · (w)
 // rows: { key, label, chosen, good, eta, etaTitle, family, grade, g, W, mRd, etaM, etaV (null: –), sls }
@@ -200,15 +207,15 @@ export function beamListParts(rows, opts = {}) {
   const show = opts.hasDemand !== false;
   const columns = [
     nameColumn(opts.nameHead),
-    checkColumn,
+    checkColumn(),
     etaColumn(show),
     ...extraColumns(opts),
     weightColumn(opts.wall),
     { head: `W${opts.axis ? `<sub>${opts.axis}</sub>` : ''} [cm³${unit}]`, title: opts.wTitle || '', cls: 'num', cell: (r) => fixed(r.W, 1) },
     { head: `M<sub>Rd</sub> [kNm${unit}]`, cls: 'num', cell: (r) => fixed(r.mRd, 1) },
     { head: 'η<sub>M</sub>', cls: 'num', opt: true, cell: (r) => pct(r.etaM, show) },
-    { head: 'η<sub>V</sub>', title: 'Querkraft (Holz: Schub)', cls: 'num', opt: true, cell: (r) => (r.etaV === null || r.etaV === undefined ? '–' : pct(r.etaV, show)) },
-    opts.deflection ? { head: 'w [mm]', title: 'massgebende Durchbiegung, K = am Kragarm', cls: 'num', cell: (r) => deflectionCell(r.sls) } : null,
+    { head: 'η<sub>V</sub>', title: t('Querkraft (Holz: Schub)'), cls: 'num', opt: true, cell: (r) => (r.etaV === null || r.etaV === undefined ? '–' : pct(r.etaV, show)) },
+    opts.deflection ? { head: 'w [mm]', title: t('massgebende Durchbiegung, K = am Kragarm'), cls: 'num', cell: (r) => deflectionCell(r.sls) } : null,
   ].filter(Boolean);
   return listTable(columns, rows, opts.attr);
 }
@@ -222,13 +229,13 @@ export function columnListParts(rows, opts = {}) {
   };
   const columns = [
     nameColumn(opts.nameHead),
-    checkColumn,
+    checkColumn(),
     etaColumn(true),
     ...extraColumns(opts),
     weightColumn(false),
     { head: 'A [cm²]', cls: 'num', opt: true, cell: (r) => fixed(r.A, 1) },
-    { head: 'N<sub>K,Rd,y</sub> [kN]', title: 'Knickwiderstand um y (fett: massgebend)', cls: 'num', cell: nCell('y'), cellTitle: (r) => (r.eff ? 'Querschnittsklasse 4: mit der wirksamen Fläche A_eff (EN 1993-1-5)' : '') },
-    { head: 'N<sub>K,Rd,z</sub> [kN]', title: 'Knickwiderstand um z (fett: massgebend)', cls: 'num', cell: nCell('z') },
+    { head: 'N<sub>K,Rd,y</sub> [kN]', title: t('Knickwiderstand um y (fett: massgebend)'), cls: 'num', cell: nCell('y'), cellTitle: (r) => (r.eff ? t('Querschnittsklasse 4: mit der wirksamen Fläche A_eff (EN 1993-1-5)') : '') },
+    { head: 'N<sub>K,Rd,z</sub> [kN]', title: t('Knickwiderstand um z (fett: massgebend)'), cls: 'num', cell: nCell('z') },
   ];
   return listTable(columns, rows, opts.attr);
 }
@@ -238,7 +245,7 @@ export function columnListParts(rows, opts = {}) {
 export function tensionListParts(rows, opts = {}) {
   const columns = [
     nameColumn(opts.nameHead),
-    checkColumn,
+    checkColumn(),
     etaColumn(true),
     ...extraColumns(opts),
     weightColumn(false),

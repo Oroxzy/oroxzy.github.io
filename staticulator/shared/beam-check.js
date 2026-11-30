@@ -13,35 +13,42 @@
 // Profile vorher um.
 import { profileGeometry, crossSectionClass } from './steel-sections.js';
 import { timberAppValues } from './timber-values.js';
+import { t_ } from './i18n.js';
 
 export const GAMMA_M1 = 1.05; // Widerstandsbeiwert Stahl (SIA 263)
 export const E_STEEL = 210000; // N/mm²
 
 // Holz für Träger (für η_w = 1, N/mm²) aus timber-values.js: f_m,d = f_m,k / γ_M (EN 338:2016 / EN 14080:2013,
 // γ_M 1.7 Vollholz, 1.5 BSH, auf 0.1 N/mm² wie im Skript 2.4), f_v,d und f_c,90,d („generell“) Festwerte SIA 265,
-// E = E_0,mean für die Durchbiegung.
+// E = E_0,mean für die Durchbiegung. Texte hier und in den Tabellen unten nur markiert (entstehen beim Laden):
+// übersetzt wird bei der Anzeige mit t() (text als Untertitel von step() übersetzt steps.js selbst).
 const TIMBER_TEXT = {
-  C16: 'C16 (Vollholz)', C24: 'C24 (Vollholz)', C30: 'C30 (Vollholz)', D30: 'D30 (Laubholz)',
-  GL20h: 'GL20h (Brettschichtholz)', GL24c: 'GL24c (Brettschichtholz)', GL24h: 'GL24h (Brettschichtholz)', GL28c: 'GL28c (Brettschichtholz)',
-  GL28h: 'GL28h (Brettschichtholz)', GL32c: 'GL32c (Brettschichtholz)', GL32h: 'GL32h (Brettschichtholz)',
+  C16: t_('C16 (Vollholz)'), C24: t_('C24 (Vollholz)'), C30: t_('C30 (Vollholz)'), D30: t_('D30 (Laubholz)'),
+  GL20h: t_('GL20h (Brettschichtholz)'), GL24c: t_('GL24c (Brettschichtholz)'), GL24h: t_('GL24h (Brettschichtholz)'), GL28c: t_('GL28c (Brettschichtholz)'),
+  GL28h: t_('GL28h (Brettschichtholz)'), GL32c: t_('GL32c (Brettschichtholz)'), GL32h: t_('GL32h (Brettschichtholz)'),
 };
 export const TIMBER_BEAM = Object.fromEntries(Object.entries(TIMBER_TEXT).map(([id, text]) => {
   const v = timberAppValues(id);
   return [id, { text, glulam: v.glulam, fmd: v.fmd, fvd: v.fvd, fc90d: v.fc90d, E: v.E }];
 }));
 
-// Feuchteklassen nach SIA 265: Abminderung η_w der Festigkeiten
+// Feuchteklassen nach SIA 265: Abminderung η_w der Festigkeiten (text deutsch, Anzeige mit t(); auch übersetzt steht
+// der Name der Klasse vor dem ersten Doppelpunkt)
 export const TIMBER_EXPOSURE = [
-  { id: 'dry', factor: 1.0, text: 'Feuchteklasse 1: vor Witterung geschützt (ηw = 1.0)' },
-  { id: 'partial', factor: 0.8, text: 'Feuchteklasse 2: teilweise geschützt oder bewittert (ηw = 0.8)' },
-  { id: 'wet', factor: 0.6, text: 'Feuchteklasse 3: direkt bewittert oder feucht (ηw = 0.6)' },
+  { id: 'dry', factor: 1.0, text: t_('Feuchteklasse 1: vor Witterung geschützt (ηw = 1.0)') },
+  { id: 'partial', factor: 0.8, text: t_('Feuchteklasse 2: teilweise geschützt oder bewittert (ηw = 0.8)') },
+  { id: 'wet', factor: 0.6, text: t_('Feuchteklasse 3: direkt bewittert oder feucht (ηw = 0.6)') },
 ];
 
-// Grenzen der Durchbiegung (Auswahl „Durchbiegung“), 0 = nicht prüfen
+// Grenzen der Durchbiegung (Auswahl „Durchbiegung“), 0 = nicht prüfen (Texte deutsch, Anzeige mit t())
 export const DEFLECTION_LIMITS = [
-  [400, 'w ≤ l/400 (Haupttragelemente)'], [300, 'w ≤ l/300 (Sekundärträger, Sparren)'], [500, 'w ≤ l/500 (rissgefährdete Bauteile)'],
-  [250, 'w ≤ l/250'], [200, 'w ≤ l/200'], [0, 'nicht prüfen'],
+  [400, t_('w ≤ l/400 (Haupttragelemente)')], [300, t_('w ≤ l/300 (Sekundärträger, Sparren)')], [500, t_('w ≤ l/500 (rissgefährdete Bauteile)')],
+  [250, 'w ≤ l/250'], [200, 'w ≤ l/200'], [0, t_('nicht prüfen')],
 ];
+
+// Name des Kragarms in den Durchbiegungsnachweisen (what): bleibt deutsch, weil diagrams.js daran den Kragarm erkennt
+// („Kragarm …“); Anzeige mit t()
+const CANTILEVER_TEXT = { links: t_('Kragarm links'), rechts: t_('Kragarm rechts') };
 
 export const I_FAMILIES = ['IPE', 'HEA', 'HEB', 'HEM'];
 export const U_FAMILIES = ['UPE', 'UPN'];
@@ -219,7 +226,7 @@ export function serviceabilityChecks(fields, cantilevers, limit) {
     checks.push({ what: span.what, length: span.length, w: Math.abs(field.w), x: field.x, up, allowed: span.length / limit });
   }
   for (const c of cantilevers) {
-    checks.push({ what: `Kragarm ${c.side}`, length: c.length, w: Math.abs(c.w), x: c.x, up: c.w < 0, allowed: (2 * c.length) / limit, cantilever: true });
+    checks.push({ what: CANTILEVER_TEXT[c.side] || `Kragarm ${c.side}`, length: c.length, w: Math.abs(c.w), x: c.x, up: c.w < 0, allowed: (2 * c.length) / limit, cantilever: true });
   }
   const good = checks.every((c) => c.w <= c.allowed + 1e-12);
   const worst = checks.reduce((m, c) => Math.max(m, c.w / c.allowed), 0);

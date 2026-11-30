@@ -15,6 +15,9 @@ import {
   steelTension as sharedSteelTension, timberTension as sharedTimberTension,
 } from '../shared/column-check.js';
 import { timberAppValues } from '../shared/timber-values.js';
+// Sprache: Texte der Tabellen hier (Modulebene) bleiben deutsch und sind nur markiert; angezeigt werden sie mit t()
+// (design-ui.js)
+import { t_ } from '../shared/i18n.js';
 
 export const E_STEEL = 210000; // N/mm²
 export const GAMMA_M1 = 1.05;
@@ -24,14 +27,15 @@ export const STEEL_GRADES = { S235: 235, S275: 275, S355: 355, S460: 460 };
 export const CURVE_ALPHA = SHARED_ALPHA;
 
 // Eulerfälle: Knicklänge L_K = beta · L (Text wie im Lösungsweg, shared/column-check.js); Reihenfolge 1–4 wie die
-// Tabelle der Eulerfälle und wie BeamSmith Web
+// Tabelle der Eulerfälle und wie BeamSmith Web. short und text deutsch (nur markiert), Anzeige mit t()
 export const EULER_CASES = [
-  { id: 1, beta: 2, short: 'eingespannt – frei', text: EULER_TEXT[1] },
-  { id: 2, beta: 1, short: 'gelenkig – gelenkig', text: EULER_TEXT[2] },
-  { id: 3, beta: 0.7, short: 'eingespannt – gelenkig', text: EULER_TEXT[3] },
-  { id: 4, beta: 0.5, short: 'eingespannt – eingespannt', text: EULER_TEXT[4] },
+  { id: 1, beta: 2, short: t_('eingespannt – frei'), text: EULER_TEXT[1] },
+  { id: 2, beta: 1, short: t_('gelenkig – gelenkig'), text: EULER_TEXT[2] },
+  { id: 3, beta: 0.7, short: t_('eingespannt – gelenkig'), text: EULER_TEXT[3] },
+  { id: 4, beta: 0.5, short: t_('eingespannt – eingespannt'), text: EULER_TEXT[4] },
 ];
 
+// text: Name in der Auswahl (deutsch, nur markiert; Anzeige mit t()); IPE, HEB … bleiben
 export const STEEL_FAMILIES = [
   { id: 'IPE', text: 'IPE' },
   { id: 'HEA', text: 'HEA' },
@@ -39,8 +43,8 @@ export const STEEL_FAMILIES = [
   { id: 'HEM', text: 'HEM' },
   { id: 'UPE', text: 'UPE' },
   { id: 'UPN', text: 'UPN' },
-  { id: 'RRW', text: 'RRW (warmgefertigt)' },
-  { id: 'RRK', text: 'RRK (kaltgefertigt)' },
+  { id: 'RRW', text: t_('RRW (warmgefertigt)') },
+  { id: 'RRK', text: t_('RRK (kaltgefertigt)') },
 ];
 
 // Stütze: Rechnung in shared/column-check.js (gleich in BeamSmith Web); hier nur die Stahlsorte → f_y und die Namen,
@@ -79,10 +83,12 @@ export function findSteelColumn(profiles, options) {
 // f_m,d, f_c,0,d, f_t,0,d = f_k / γ_M nach EN 338:2016 / EN 14080:2013 (γ_M 1.7 Vollholz, 1.5 BSH), auf 0.1 N/mm² wie
 // im Skript 2.4; f_v,d und f_c,90,d („generell“) als Festwerte SIA 265, wie Skript 2.4; E = E_0,mean.
 // lambda0: Bezugsschlankheit für lambda_rel = lambda / lambda0 (Unterricht und BeamSmith: 57 Vollholz, 60 BSH).
+// text deutsch (Untertitel der Schritte in shared/beam-steps.js und column-steps.js, dort übersetzt; Auswahl in
+// design-ui.js mit t()), nur markiert – wie shared/beam-check.js
 const TIMBER_TEXT = {
-  C16: 'C16 (Vollholz)', C24: 'C24 (Vollholz)', C30: 'C30 (Vollholz)', D30: 'D30 (Laubholz)',
-  GL20h: 'GL20h (Brettschichtholz)', GL24c: 'GL24c (Brettschichtholz)', GL24h: 'GL24h (Brettschichtholz)', GL28c: 'GL28c (Brettschichtholz)',
-  GL28h: 'GL28h (Brettschichtholz)', GL32c: 'GL32c (Brettschichtholz)', GL32h: 'GL32h (Brettschichtholz)',
+  C16: t_('C16 (Vollholz)'), C24: t_('C24 (Vollholz)'), C30: t_('C30 (Vollholz)'), D30: t_('D30 (Laubholz)'),
+  GL20h: t_('GL20h (Brettschichtholz)'), GL24c: t_('GL24c (Brettschichtholz)'), GL24h: t_('GL24h (Brettschichtholz)'), GL28c: t_('GL28c (Brettschichtholz)'),
+  GL28h: t_('GL28h (Brettschichtholz)'), GL32c: t_('GL32c (Brettschichtholz)'), GL32h: t_('GL32h (Brettschichtholz)'),
 };
 export const TIMBER = Object.fromEntries(Object.entries(TIMBER_TEXT).map(([id, text]) => {
   const v = timberAppValues(id);

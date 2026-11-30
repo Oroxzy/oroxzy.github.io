@@ -6,6 +6,8 @@
 // enhanceSteps() ordnet jede <section class="sol-step"> nach dem Rendern um:
 //   h3 (klickbar)  ·  div.sol-key (Ergebnis: .sol-res und Prüfzeilen; ohne Ergebnis die Formeln)  ·  div.sol-body (Rechnung)
 
+import { t } from './i18n.js';
+
 const chosen = new Map(); // Schlüssel (Container:Schritt) → vom Nutzer gewählt: offen oder zu
 const lastOpen = new Map(); // je Container (#solution, #designSteps): zuletzt offen oder zu
 let onToggle = null;
@@ -66,7 +68,7 @@ function buildStep(section, key, open) {
   head.prepend(chev);
   head.setAttribute('role', 'button');
   head.tabIndex = 0;
-  head.title = 'Rechnung auf- oder zuklappen';
+  head.title = t('Rechnung auf- oder zuklappen');
   head.addEventListener('click', (event) => {
     // Knöpfe im Kopf (z. B. Drehpunkt) nicht als Aufklappen werten
     if (event.target.closest('button, a, input, select')) return;

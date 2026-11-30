@@ -2,6 +2,7 @@
 // Ohne Seite und ohne Netz, damit die Tests es prüfen (js/tests-ui.js). Auftrag und Antwortformat stehen im
 // Worker (worker/src/prompt.js, SYSTEM_PROMPT und TASK_SCHEMA): Achse, zwei Lager, Lasten wie im System der App.
 // Gegenstück in BeamSmith Web: js/photo-task.js (Auftrag „beamsmith“, Durchlaufträger).
+import { t } from '../shared/i18n.js';
 
 // Auftrag an den Worker
 export const PHOTO_APP = 'staticulator';
@@ -16,7 +17,7 @@ export function isPhotoTask(task) {
 export function photoTaskModel(task) {
   return {
     model: {
-      title: typeof task.title === 'string' && task.title.trim() ? task.title.trim() : 'Aufgabe aus Foto',
+      title: typeof task.title === 'string' && task.title.trim() ? task.title.trim() : t('Aufgabe aus Foto'),
       axis: task.axis,
       supports: task.supports,
       loads: task.loads,

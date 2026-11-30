@@ -1,6 +1,8 @@
 // Beispiele aus den Baustatik-Unterlagen (Bauschule) mit Sollwerten für die Tests.
 // Koordinaten in m (x nach rechts, z nach oben), Kräfte in kN bzw. kN/m.
 // expect: Reaktionen (Rx positiv nach rechts, Rz positiv nach oben) und optional Momente.
+// Titel und Quellen nur markiert (Modulebene): app.js gibt sie mit t() aus.
+import { t_ } from '../shared/i18n.js';
 
 const F = (dir, value, x, z = null, name = '') => ({ kind: 'F', dir, value, x, z, name });
 const Q = (dir, value, x1, x2, name = '') => ({ kind: 'q', dir, value, x1, x2, name });
@@ -9,8 +11,8 @@ const beam = (length) => [{ x: 0, z: 0 }, { x: length, z: 0 }];
 export const EXAMPLES = [
   {
     id: 'uebung1',
-    title: 'Übung 1 – Träger mit Kragarm',
-    source: 'Übungen 1–3, Aufgabe 1 (Lösung mit Statikprogramm und von Hand)',
+    title: t_('Übung 1 – Träger mit Kragarm'),
+    source: t_('Übungen 1–3, Aufgabe 1 (Lösung mit Statikprogramm und von Hand)'),
     model: {
       axis: beam(8.5),
       supports: [{ name: 'A', type: 'fest', x: 2 }, { name: 'B', type: 'rolle', x: 8.5 }],
@@ -21,8 +23,8 @@ export const EXAMPLES = [
   },
   {
     id: 'uebung2',
-    title: 'Übung 2 – Auf- und abwärts gerichtete Lasten',
-    source: 'Übungen 1–3, Aufgabe 2',
+    title: t_('Übung 2 – Auf- und abwärts gerichtete Lasten'),
+    source: t_('Übungen 1–3, Aufgabe 2'),
     model: {
       axis: beam(8.5),
       supports: [{ name: 'A', type: 'fest', x: 2 }, { name: 'B', type: 'rolle', x: 7 }],
@@ -33,8 +35,8 @@ export const EXAMPLES = [
   },
   {
     id: 'uebung3',
-    title: 'Übung 3 – Horizontalkraft auf einem Stiel',
-    source: 'Übungen 1–3, Aufgabe 3',
+    title: t_('Übung 3 – Horizontalkraft auf einem Stiel'),
+    source: t_('Übungen 1–3, Aufgabe 3'),
     model: {
       axis: beam(6),
       supports: [{ name: 'A', type: 'rolle', x: 2 }, { name: 'B', type: 'fest', x: 6 }],
@@ -45,8 +47,8 @@ export const EXAMPLES = [
   },
   {
     id: 'uebung4',
-    title: 'Übung 4 – Einfeldträger mit vier Einzellasten',
-    source: 'Übungen 4–6, Aufgabe 4',
+    title: t_('Übung 4 – Einfeldträger mit vier Einzellasten'),
+    source: t_('Übungen 4–6, Aufgabe 4'),
     model: {
       axis: beam(7.5),
       supports: [{ name: 'A', type: 'fest', x: 0 }, { name: 'B', type: 'rolle', x: 7.5 }],
@@ -57,8 +59,8 @@ export const EXAMPLES = [
   },
   {
     id: 'uebung5',
-    title: 'Übung 5 – Gleichlast und zwei Einzellasten',
-    source: 'Übungen 4–6, Aufgabe 5',
+    title: t_('Übung 5 – Gleichlast und zwei Einzellasten'),
+    source: t_('Übungen 4–6, Aufgabe 5'),
     model: {
       axis: beam(5),
       supports: [{ name: 'A', type: 'fest', x: 0 }, { name: 'B', type: 'rolle', x: 5 }],
@@ -69,8 +71,8 @@ export const EXAMPLES = [
   },
   {
     id: 'uebung6',
-    title: 'Übung 6 – Aufwärtslast im Feld',
-    source: 'Übungen 4–6, Aufgabe 6',
+    title: t_('Übung 6 – Aufwärtslast im Feld'),
+    source: t_('Übungen 4–6, Aufgabe 6'),
     model: {
       axis: beam(6),
       supports: [{ name: 'A', type: 'fest', x: 0 }, { name: 'B', type: 'rolle', x: 6 }],
@@ -81,8 +83,8 @@ export const EXAMPLES = [
   },
   {
     id: 'la1a1',
-    title: 'Lernaufgabe 1, Aufgabe 1 – Kragträger mit Horizontalkraft am Stiel',
-    source: 'Lernaufgabe 1 (Sommersemester 2024), Aufgabe 1',
+    title: t_('Lernaufgabe 1, Aufgabe 1 – Kragträger mit Horizontalkraft am Stiel'),
+    source: t_('Lernaufgabe 1 (Sommersemester 2024), Aufgabe 1'),
     model: {
       axis: beam(8),
       supports: [{ name: 'A', type: 'fest', x: 2 }, { name: 'B', type: 'rolle', x: 8 }],
@@ -93,8 +95,8 @@ export const EXAMPLES = [
   },
   {
     id: 'la1a3',
-    title: 'Lernaufgabe 1, Aufgabe 3 – Kragträger am Hänger',
-    source: 'Lernaufgabe 1 (Sommersemester 2024), Aufgabe 3 (Nutzlast 45 kN/m + Eigengewicht 3 kN/m)',
+    title: t_('Lernaufgabe 1, Aufgabe 3 – Kragträger am Hänger'),
+    source: t_('Lernaufgabe 1 (Sommersemester 2024), Aufgabe 3 (Nutzlast 45 kN/m + Eigengewicht 3 kN/m)'),
     model: {
       axis: beam(8.6),
       supports: [{ name: 'A', type: 'fest', x: 2 }, { name: 'B', type: 'rolle', x: 8.6, z: 3 }],
@@ -105,8 +107,8 @@ export const EXAMPLES = [
   },
   {
     id: 'la2a3',
-    title: 'Lernaufgabe 2, Aufgabe 3 – Streckenlasten und Einzellasten',
-    source: 'Lernaufgabe 2 (Sommersemester 2024), Aufgabe 3',
+    title: t_('Lernaufgabe 2, Aufgabe 3 – Streckenlasten und Einzellasten'),
+    source: t_('Lernaufgabe 2 (Sommersemester 2024), Aufgabe 3'),
     model: {
       axis: beam(9.8),
       supports: [{ name: 'A', type: 'fest', x: 1.5 }, { name: 'B', type: 'rolle', x: 9 }],
@@ -117,8 +119,8 @@ export const EXAMPLES = [
   },
   {
     id: 'la2a4',
-    title: 'Lernaufgabe 2, Aufgabe 4 – Kragarme auf beiden Seiten',
-    source: 'Lernaufgabe 2 (Sommersemester 2024), Aufgabe 4',
+    title: t_('Lernaufgabe 2, Aufgabe 4 – Kragarme auf beiden Seiten'),
+    source: t_('Lernaufgabe 2 (Sommersemester 2024), Aufgabe 4'),
     model: {
       axis: beam(10.65),
       supports: [{ name: 'A', type: 'fest', x: 2.5 }, { name: 'B', type: 'rolle', x: 10 }],
@@ -131,8 +133,8 @@ export const EXAMPLES = [
   },
   {
     id: 'la3a2',
-    title: 'Lernaufgabe 3, Aufgabe 2 – Gleichlast mit zwei Kragarmen',
-    source: 'Lernaufgabe 3 (Sommersemester 2024), Aufgabe 2',
+    title: t_('Lernaufgabe 3, Aufgabe 2 – Gleichlast mit zwei Kragarmen'),
+    source: t_('Lernaufgabe 3 (Sommersemester 2024), Aufgabe 2'),
     model: {
       axis: beam(17),
       supports: [{ name: 'A', type: 'fest', x: 3.5 }, { name: 'B', type: 'rolle', x: 14.25 }],
@@ -143,8 +145,8 @@ export const EXAMPLES = [
   },
   {
     id: 'la4a2',
-    title: 'Lernaufgabe 4, Aufgabe 2 – Riegel auf zwei Stützen ungleicher Höhe',
-    source: 'Lernaufgabe 4, Aufgabe 2',
+    title: t_('Lernaufgabe 4, Aufgabe 2 – Riegel auf zwei Stützen ungleicher Höhe'),
+    source: t_('Lernaufgabe 4, Aufgabe 2'),
     model: {
       axis: beam(15),
       supports: [{ name: 'A', type: 'fest', x: 3, z: -6 }, { name: 'B', type: 'fest', x: 13, z: -5 }],
@@ -155,8 +157,8 @@ export const EXAMPLES = [
   },
   {
     id: 'ss24a2',
-    title: 'Semesterprüfung 2024, Aufgabe 2 – Abgestufter Träger',
-    source: 'Semesterprüfung Baustatik, Mai 2024, Aufgabe 2 (Stufenhöhe 2 m aus der Skizze gemessen)',
+    title: t_('Semesterprüfung 2024, Aufgabe 2 – Abgestufter Träger'),
+    source: t_('Semesterprüfung Baustatik, Mai 2024, Aufgabe 2 (Stufenhöhe 2 m aus der Skizze gemessen)'),
     model: {
       axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }, { x: 9, z: -2 }, { x: 13, z: -2 }],
       supports: [{ name: 'A', type: 'rolle', x: 3 }, { name: 'B', type: 'fest', x: 11 }],
@@ -167,8 +169,8 @@ export const EXAMPLES = [
   },
   {
     id: 'ss24a3',
-    title: 'Semesterprüfung 2024, Aufgabe 3 – Träger auf Holzstütze',
-    source: 'Semesterprüfung Baustatik, Mai 2024, Aufgabe 3 (ohne Musterlösung)',
+    title: t_('Semesterprüfung 2024, Aufgabe 3 – Träger auf Holzstütze'),
+    source: t_('Semesterprüfung Baustatik, Mai 2024, Aufgabe 3 (ohne Musterlösung)'),
     model: {
       axis: [{ x: -2, z: 3 }, { x: 8.6, z: 3 }],
       supports: [{ name: 'A', type: 'fest', x: 0, z: 0 }, { name: 'B', type: 'rolle', x: 6.6 }],
@@ -181,8 +183,8 @@ export const EXAMPLES = [
   },
   {
     id: 'ss23a2',
-    title: 'Semesterprüfung 2023, Aufgabe 2 – Träger mit Schräge',
-    source: 'Semesterprüfung Baustatik, Sommersemester 2023, Aufgabe 2 (ohne Musterlösung)',
+    title: t_('Semesterprüfung 2023, Aufgabe 2 – Träger mit Schräge'),
+    source: t_('Semesterprüfung Baustatik, Sommersemester 2023, Aufgabe 2 (ohne Musterlösung)'),
     model: {
       axis: [{ x: 0, z: 0 }, { x: 5, z: 0 }, { x: 8, z: 1 }, { x: 11.5, z: 1 }],
       supports: [{ name: 'A', type: 'rolle', x: 2 }, { name: 'B', type: 'fest', x: 10 }],
@@ -193,8 +195,8 @@ export const EXAMPLES = [
   },
   {
     id: 'dreieck',
-    title: 'Dreieckslast auf dem Einfeldträger',
-    source: 'Formeln aus der Bautabelle: A = q·l/6, B = q·l/3, Mmax = q·l²/(9·√3) bei x = l/√3',
+    title: t_('Dreieckslast auf dem Einfeldträger'),
+    source: t_('Formeln aus der Bautabelle: A = q·l/6, B = q·l/3, Mmax = q·l²/(9·√3) bei x = l/√3'),
     model: {
       axis: beam(6),
       supports: [{ name: 'A', type: 'fest', x: 0 }, { name: 'B', type: 'rolle', x: 6 }],
@@ -205,8 +207,8 @@ export const EXAMPLES = [
   },
   {
     id: 'trapez',
-    title: 'Trapezlast mit Kragarm und Einzellast',
-    source: 'Handrechnung: Trapez 10 → 20 kN/m als Rechteck (80 kN bei 4.00 m) und Dreieck (40 kN bei 5.33 m)',
+    title: t_('Trapezlast mit Kragarm und Einzellast'),
+    source: t_('Handrechnung: Trapez 10 → 20 kN/m als Rechteck (80 kN bei 4.00 m) und Dreieck (40 kN bei 5.33 m)'),
     model: {
       axis: beam(8),
       supports: [{ name: 'A', type: 'fest', x: 0 }, { name: 'B', type: 'rolle', x: 6 }],
@@ -217,8 +219,8 @@ export const EXAMPLES = [
   },
   {
     id: 'trapez2',
-    title: 'Übungsaufgabe – Zwei Kragarme mit Trapez- und Dreieckslast',
-    source: 'Handrechnung: q1 = 12 → 24 kN/m als Rechteck 72 kN (Hebel 3.00 m) und Dreieck 36 kN (4.00 m), q2 = 10 → 0 kN/m als Dreieck 7.5 kN (6.50 m) um A',
+    title: t_('Übungsaufgabe – Zwei Kragarme mit Trapez- und Dreieckslast'),
+    source: t_('Handrechnung: q1 = 12 → 24 kN/m als Rechteck 72 kN (Hebel 3.00 m) und Dreieck 36 kN (4.00 m), q2 = 10 → 0 kN/m als Dreieck 7.5 kN (6.50 m) um A'),
     model: {
       axis: beam(9),
       supports: [{ name: 'A', type: 'fest', x: 1.5 }, { name: 'B', type: 'rolle', x: 7.5 }],
@@ -229,8 +231,8 @@ export const EXAMPLES = [
   },
   {
     id: 'trapez3',
-    title: 'Übungsaufgabe – Einfeldträger mit zwei Trapezlasten und Einzellast',
-    source: 'Handrechnung: q1 = 20 → 10 kN/m als Rechteck 40 kN (bei 2.00 m) und Dreieck 20 kN (bei 1.33 m), q2 = 0 → 15 kN/m als Dreieck 30 kN (bei 6.67 m)',
+    title: t_('Übungsaufgabe – Einfeldträger mit zwei Trapezlasten und Einzellast'),
+    source: t_('Handrechnung: q1 = 20 → 10 kN/m als Rechteck 40 kN (bei 2.00 m) und Dreieck 20 kN (bei 1.33 m), q2 = 0 → 15 kN/m als Dreieck 30 kN (bei 6.67 m)'),
     model: {
       axis: beam(8),
       supports: [{ name: 'A', type: 'fest', x: 0 }, { name: 'B', type: 'rolle', x: 8 }],

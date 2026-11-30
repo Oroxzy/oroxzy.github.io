@@ -1,6 +1,8 @@
 // Dateien und Links vor dem Öffnen prüfen (Öffnen, Link, Zuletzt). Gegenstück in BeamSmith Web: js/file-check.js
 // mit denselben Grundregeln (Byte-Order-Mark, nur Objekte mit Achse, Lagern oder Lasten).
 
+import { t, tr } from '../shared/i18n.js';
+
 const isNum = (value) => typeof value === 'number' && Number.isFinite(value);
 
 // Text einer Datei als JSON: Byte-Order-Mark und Leerraum vorne erlaubt (wie in BeamSmith Web)
@@ -24,18 +26,19 @@ export function beamSmithFile(data) {
     || (isNum(data.length) && Array.isArray(data.supports) && data.supports.some((s) => s && isNum(s.kind)));
   if (!web && !desktop) return null;
   if (!web) {
-    return { message: 'Die Datei stammt aus der BeamSmith-Desktop-App (.bmxj). Bitte in BeamSmith Web oder in der Desktop-App öffnen.' };
+    return { message: t('Die Datei stammt aus der BeamSmith-Desktop-App (.bmxj). Bitte in BeamSmith Web oder in der Desktop-App öffnen.') };
   }
   const supports = Array.isArray(web.supports) ? web.supports : [];
   const fixed = supports.some((s) => s && s.type === 'einspannung');
   if (supports.length !== 2 || fixed) {
-    const what = fixed ? 'mit Einspannung' : `mit ${supports.length} ${supports.length === 1 ? 'Lager' : 'Lagern'}`;
-    return { message: `Die Datei stammt aus BeamSmith (Träger ${what}). StatiCulator rechnet nur Träger auf zwei Lagern ohne Einspannung – bitte in BeamSmith Web öffnen.` };
+    const what = fixed ? t('mit Einspannung') : supports.length === 1 ? tr`mit ${supports.length} Lager` : tr`mit ${supports.length} Lagern`;
+    return { message: tr`Die Datei stammt aus BeamSmith (Träger ${what}). StatiCulator rechnet nur Träger auf zwei Lagern ohne Einspannung – bitte in BeamSmith Web öffnen.` };
   }
+  // Was nicht mitkommt: kurze Texte, schon übersetzt (app.js setzt sie in den Hinweis)
   const notes = [];
   const beam = web.beam && typeof web.beam === 'object' ? web.beam : {};
-  if (beam.selfWeight === true && isNum(beam.g) && beam.g !== 0) notes.push('Eigengewicht g');
-  if (typeof beam.profile === 'string' && beam.profile) notes.push(`Profil ${beam.profile}`);
+  if (beam.selfWeight === true && isNum(beam.g) && beam.g !== 0) notes.push(t('Eigengewicht g'));
+  if (typeof beam.profile === 'string' && beam.profile) notes.push(tr`Profil ${beam.profile}`);
   return {
     model: { title: web.title, axis: web.axis, supports, loads: web.loads, pivot: web.pivot },
     notes,

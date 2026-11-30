@@ -6,6 +6,7 @@ import { tex as renderTex } from './solution.js';
 import { fixed, texName, htmlName, length } from '../shared/format.js';
 import { solve, internalForces } from './statik.js';
 import { deflection } from './bemessung.js';
+import { t, t_, tr } from '../shared/i18n.js';
 
 const EPS = 1e-9;
 
@@ -131,10 +132,10 @@ export function shearDerivation(result, forces, x, side, decimals) {
   const at = (inclusive) => cutForces(result, forces, x, inclusive);
   const show = side === 'right' ? at(true) : at(false);
   const sum = shearSum(show.items, decimals);
-  const name = side === 'both' ? 'V_{\\text{links}}' : 'V';
+  const name = side === 'both' ? `V_{\\text{${t('links')}}}` : 'V';
   let html = '';
   if (!show.items.length) {
-    html += line(`${name} = 0${unit('kN')}`) + '<p class="dp-note">Links vom Schnitt greift noch keine Kraft an.</p>';
+    html += line(`${name} = 0${unit('kN')}`) + `<p class="dp-note">${t('Links vom Schnitt greift noch keine Kraft an.')}</p>`;
   } else {
     const tail = sum.single ? '' : ` = ${sum.numbers}`;
     html += line(`${name} = ${sum.names}${tail} = ${fixed(sum.value, decimals)}${unit('kN')}`);
@@ -145,13 +146,13 @@ export function shearDerivation(result, forces, x, side, decimals) {
     const right = sum.value + jump.reduce((s, i) => s + i.fz, 0);
     const jumpText = joinSigned(jump.map((i) => ({ sign: Math.sign(i.fz), body: `${fixed(Math.abs(i.fz), decimals)}` })));
     const sign = jumpText.startsWith('-') ? ` ${jumpText.replace(/^-/, '- ')}` : ` + ${jumpText}`;
-    html += line(`V_{\\text{rechts}} = ${fixed(sum.value, decimals)}${sign} = ${fixed(right, decimals)}${unit('kN')}`);
-    html += `<p class="dp-note">Hier greift ${jump.map((i) => `<b>${htmlName(i.name)}</b>`).join(', ')} an: V springt um diesen Betrag (Kraft nach oben: V wird grösser).</p>`;
+    html += line(`V_{\\text{${t('rechts')}}} = ${fixed(sum.value, decimals)}${sign} = ${fixed(right, decimals)}${unit('kN')}`);
+    html += `<p class="dp-note">${tr`Hier greift ${jump.map((i) => `<b>${htmlName(i.name)}</b>`).join(', ')} an: V springt um diesen Betrag (Kraft nach oben: V wird grösser).`}</p>`;
   }
   if (side === 'both' && Math.abs(x - forces.xmax) < 1e-9) {
-    html += '<p class="dp-note">Am Trägerende muss die Querkraft auf 0 zurückgehen: Das ist die Kontrolle ΣV = 0.</p>';
+    html += `<p class="dp-note">${t('Am Trägerende muss die Querkraft auf 0 zurückgehen: Das ist die Kontrolle ΣV = 0.')}</p>`;
   }
-  html += '<p class="dp-note">Alle senkrechten Kräfte links vom Schnitt, nach oben positiv; von einer Streckenlast nur das Stück links vom Schnitt (q · Länge, bei Trapez- und Dreieckslasten der Mittelwert q̄ · Länge).</p>';
+  html += `<p class="dp-note">${t('Alle senkrechten Kräfte links vom Schnitt, nach oben positiv; von einer Streckenlast nur das Stück links vom Schnitt (q · Länge, bei Trapez- und Dreieckslasten der Mittelwert q̄ · Länge).')}</p>`;
   return html;
 }
 
@@ -165,7 +166,7 @@ export function momentDerivation(result, forces, x, inclusive, decimals, slopes)
   const value = (v) => fixed(Math.abs(v), decimals);
   let html = '';
   if (!pieces.length && !couples.length) {
-    html += line(`M = 0${unit('kNm')}`) + '<p class="dp-note">Bis hier ist unter der Querkraft noch keine Fläche: M = 0.</p>';
+    html += line(`M = 0${unit('kNm')}`) + `<p class="dp-note">${t('Bis hier ist unter der Querkraft noch keine Fläche: M = 0.')}</p>`;
   } else {
     // jede Teilfläche als Betrag mit Formel (Rechteck, Dreieck, Trapez); das Vorzeichen kommt in der Summe dazu
     const rows = pieces.map((p) => {
@@ -178,11 +179,11 @@ export function momentDerivation(result, forces, x, inclusive, decimals, slopes)
           : p.shape === 'para'
             ? `\\tfrac{${w}}{6} \\cdot (${value(p.va)} + 4 \\cdot ${value(p.vm)} + ${value(p.vb)})`
             : `\\tfrac{${value(p.va)} + ${value(p.vb)}}{2} \\cdot ${w}`;
-      const shape = { rect: 'Rechteck', tri: 'Dreieck', trap: 'Trapez', para: 'Parabelfläche (Simpson-Regel, exakt)' }[p.shape];
-      return `<tr><td>${tex(`A_{${p.n}}`)}</td><td>${tex(`= ${formula} = ${value(p.area)}`)}</td><td class="dp-shape">${shape}${p.area < 0 ? ', V negativ: zählt minus' : ''}</td></tr>`;
+      const shape = t({ rect: t_('Rechteck'), tri: t_('Dreieck'), trap: t_('Trapez'), para: t_('Parabelfläche (Simpson-Regel, exakt)') }[p.shape]);
+      return `<tr><td>${tex(`A_{${p.n}}`)}</td><td>${tex(`= ${formula} = ${value(p.area)}`)}</td><td class="dp-shape">${shape}${p.area < 0 ? t(', V negativ: zählt minus') : ''}</td></tr>`;
     });
     for (const c of couples) {
-      rows.push(`<tr><td>${tex(coupleName(c))}</td><td>${tex(`= ${value(c.c)}`)}</td><td class="dp-shape">Einzelmoment aus ${htmlName(c.label)} (Kraft · Abstand zur Achse)${c.c < 0 ? ', zählt minus' : ''}</td></tr>`);
+      rows.push(`<tr><td>${tex(coupleName(c))}</td><td>${tex(`= ${value(c.c)}`)}</td><td class="dp-shape">${tr`Einzelmoment aus ${htmlName(c.label)} (Kraft · Abstand zur Achse)`}${c.c < 0 ? t(', zählt minus') : ''}</td></tr>`);
     }
     html += `<table class="dp-table"><tbody>${rows.join('')}</tbody></table>`;
     const parts = [...pieces.map((p) => ({ sign: Math.sign(p.area), body: `A_{${p.n}}`, v: p.area })), ...couples.map((c) => ({ sign: Math.sign(c.c), body: coupleName(c), v: c.c }))];
@@ -204,7 +205,7 @@ export function momentDerivation(result, forces, x, inclusive, decimals, slopes)
     });
     for (const c of couples) terms.push({ sign: Math.sign(c.c), name: coupleName(c), number: value(c.c), v: c.c });
     const total = terms.reduce((s, t) => s + t.v, 0);
-    html += '<div class="dp-control"><p class="dp-sub">Kontrolle: Momente der Kräfte links vom Schnitt um den Schnitt (Streckenlast: Resultierende in ihrer Mitte, beim Trapez im Schwerpunkt)</p>'
+    html += `<div class="dp-control"><p class="dp-sub">${t('Kontrolle: Momente der Kräfte links vom Schnitt um den Schnitt (Streckenlast: Resultierende in ihrer Mitte, beim Trapez im Schwerpunkt)')}</p>`
       + line(`M = ${joinSigned(terms.map((t) => ({ sign: t.sign, body: t.name })))}`)
       + line(`\\phantom{M} = ${joinSigned(terms.map((t) => ({ sign: t.sign, body: t.number })))} = ${fixed(total, decimals)}${unit('kNm')}`)
       + '</div>';
@@ -212,8 +213,8 @@ export function momentDerivation(result, forces, x, inclusive, decimals, slopes)
   // Steigung: die gestrichelte Tangente an der M-Linie hat die Steigung V
   if (slopes && slopes.length) {
     html += slopes.length === 2
-      ? `<p class="dp-note">Gestrichelte Tangente: Die Momentenlinie knickt hier, weil V springt. Steigung links ${tex(`V = ${fixed(slopes[0], decimals)}`)}, rechts ${tex(`V = ${fixed(slopes[1], decimals)}`)}.</p>`
-      : `<p class="dp-note">Gestrichelte Tangente: Steigung der Momentenlinie ${tex(`\\tfrac{dM}{dx} = V = ${fixed(slopes[0], decimals)}`)} kNm pro m. ${Math.abs(slopes[0]) < 1e-6 ? 'V = 0: Hier hat M einen Extremwert.' : 'Wo V = 0 ist, wird die Tangente waagrecht: dort liegt M<sub>max</sub> bzw. M<sub>min</sub>.'}</p>`;
+      ? `<p class="dp-note">${tr`Gestrichelte Tangente: Die Momentenlinie knickt hier, weil V springt. Steigung links ${tex(`V = ${fixed(slopes[0], decimals)}`)}, rechts ${tex(`V = ${fixed(slopes[1], decimals)}`)}.`}</p>`
+      : `<p class="dp-note">${tr`Gestrichelte Tangente: Steigung der Momentenlinie ${tex(`\\tfrac{dM}{dx} = V = ${fixed(slopes[0], decimals)}`)} kNm pro m. ${Math.abs(slopes[0]) < 1e-6 ? t('V = 0: Hier hat M einen Extremwert.') : t('Wo V = 0 ist, wird die Tangente waagrecht: dort liegt M<sub>max</sub> bzw. M<sub>min</sub>.')}`}</p>`;
   }
   return { html, pieces };
 }
@@ -285,7 +286,7 @@ export function tableDeflection(part, x, forces, supportsX, EI, decimals) {
         value: (F * b * xi * (L * L - b * b - xi * xi)) / (6 * L * EI),
         symbolic: '\\dfrac{F\\,b\\,x\\,(L^2 - b^2 - x^2)}{6\\,L\\,EI}',
         numbers: `\\dfrac{${fixed(F, decimals)} \\cdot ${len(b)} \\cdot ${len(xi)} \\cdot (${len(L)}^2 - ${len(b)}^2 - ${len(xi)}^2)}{6 \\cdot ${len(L)} \\cdot ${ei}}`,
-        where: "x links der Last",
+        where: t("x links der Last"),
       };
     }
     const xr = L - xi;
@@ -293,7 +294,7 @@ export function tableDeflection(part, x, forces, supportsX, EI, decimals) {
       value: (F * a * xr * (L * L - a * a - xr * xr)) / (6 * L * EI),
       symbolic: "\\dfrac{F\\,a\\,x'\\,(L^2 - a^2 - x'^2)}{6\\,L\\,EI},\\ x' = L - x",
       numbers: `\\dfrac{${fixed(F, decimals)} \\cdot ${len(a)} \\cdot ${len(xr)} \\cdot (${len(L)}^2 - ${len(a)}^2 - ${len(xr)}^2)}{6 \\cdot ${len(L)} \\cdot ${ei}}`,
-      where: "x rechts der Last",
+      where: t("x rechts der Last"),
     };
   }
   const q = part.item;
@@ -322,7 +323,7 @@ export function deflectionDerivation(model, last, x, EI, decimals) {
   let html = '';
   if (!shown.length) {
     html += line(`w = 0${unit('mm')}`);
-    html += `<p class="dp-note">${supportsX.some((s) => Math.abs(s - x) < 1e-6) ? 'Am Lager ist w = 0.' : 'Hier biegt sich der Träger (gerundet) nicht durch.'}</p>`;
+    html += `<p class="dp-note">${supportsX.some((s) => Math.abs(s - x) < 1e-6) ? t('Am Lager ist w = 0.') : t('Hier biegt sich der Träger (gerundet) nicht durch.')}</p>`;
     return html;
   }
   // Feld zwischen den Lagern: Lasten auf der anderen Seite eines Lagers biegen den Träger nach oben
@@ -332,17 +333,19 @@ export function deflectionDerivation(model, last, x, EI, decimals) {
   const inside = (p) => (p.kind === 'q' ? p.item.x1 >= s1 - 1e-9 && p.item.x2 <= s2 + 1e-9 : inSpan(p.item.x));
   const why = (p) => {
     if (p.w >= 0) return '';
-    if (p.item.dir === 'up') return 'Last nach oben';
-    if (inSpan(x) && outside(p)) return 'Last auf dem Kragarm hebt das Feld an';
-    if (!inSpan(x) && inside(p)) return 'Last im Feld hebt den Kragarm an';
+    if (p.item.dir === 'up') return t('Last nach oben');
+    if (inSpan(x) && outside(p)) return t('Last auf dem Kragarm hebt das Feld an');
+    if (!inSpan(x) && inside(p)) return t('Last im Feld hebt den Kragarm an');
     return '';
   };
   const anyNumeric = { value: false };
   const rows = shown.map((p) => {
     const item = p.item;
     const what = p.kind === 'q'
-      ? `Streckenlast ${item.trapez ? `${fixed(item.value, decimals)} … ${fixed(item.value2, decimals)}` : fixed(item.value, decimals)} kN/m, ${len(item.x1)}–${len(item.x2)} m`
-      : `${item.horizontal ? 'Horizontallast' : 'Einzellast'} ${fixed(item.value, decimals)} kN bei x = ${len(item.x)} m`;
+      ? tr`Streckenlast ${item.trapez ? `${fixed(item.value, decimals)} … ${fixed(item.value2, decimals)}` : fixed(item.value, decimals)} kN/m, ${len(item.x1)}–${len(item.x2)} m`
+      : item.horizontal
+        ? tr`Horizontallast ${fixed(item.value, decimals)} kN bei x = ${len(item.x)} m`
+        : tr`Einzellast ${fixed(item.value, decimals)} kN bei x = ${len(item.x)} m`;
     const share = Math.round((Math.abs(p.w) / biggest) * 100);
     const formula = tableDeflection(p, x, forces, supportsX, EI, decimals);
     // Formel nur zeigen, wenn sie die numerische Rechnung bestätigt (Sicherheitsnetz)
@@ -353,9 +356,10 @@ export function deflectionDerivation(model, last, x, EI, decimals) {
       : '';
     const reason = why(p);
     const down = p.w >= 0;
-    return `<tr><td>${tex(`w_{${texName(p.label)}}`)}</td><td class="dp-shape">${what}${fits ? ` · nach Tabellenformel${formula.where ? ` (${formula.where})` : ''}` : ''}${reason ? `<span class="dp-why">${reason}</span>` : ''}</td>`
+    const byTable = fits ? (formula.where ? tr` · nach Tabellenformel (${formula.where})` : t(' · nach Tabellenformel')) : '';
+    return `<tr><td>${tex(`w_{${texName(p.label)}}`)}</td><td class="dp-shape">${what}${byTable}${reason ? `<span class="dp-why">${reason}</span>` : ''}</td>`
       + `<td><span class="dp-bar ${down ? 'down' : 'up'}"><i style="width:${Math.max(3, share)}%"></i></span></td>`
-      + `<td class="dp-num"><span class="dp-arrow ${down ? 'down' : 'up'}" title="${down ? 'nach unten' : 'nach oben'}">${down ? '↓' : '↑'}</span> ${tex(`${mm(Math.abs(p.w))}${unit('mm')}`)}</td></tr>${formulaHtml}`;
+      + `<td class="dp-num"><span class="dp-arrow ${down ? 'down' : 'up'}" title="${down ? t('nach unten') : t('nach oben')}">${down ? '↓' : '↑'}</span> ${tex(`${mm(Math.abs(p.w))}${unit('mm')}`)}</td></tr>${formulaHtml}`;
   });
   html += `<table class="dp-table dp-wtable"><tbody>${rows.join('')}</tbody></table>`;
   // Summe immer mit „+“, negative Anteile in Klammern: w = w_q1 + w_F1 = 0.364 + (−0.137)
@@ -365,6 +369,8 @@ export function deflectionDerivation(model, last, x, EI, decimals) {
   // das weicht höchstens um eine halbe Einheit der letzten Stelle je Anteil vom genauen Wert ab
   const shownTotal = shown.reduce((s, p) => s + Number(fixed(p.w, wd)), 0);
   html += line(`w = ${names}${shown.length > 1 ? ` = ${numbers}` : ''} = ${mm(shown.length > 1 ? shownTotal : total)}${unit('mm')}`);
-  html += `<p class="dp-note">Jede Last biegt den Träger für sich (mit ihren eigenen Auflagerkräften); die Anteile werden zusammengezählt. <span class="dp-arrow down">↓</span> blau = nach unten, <span class="dp-arrow up">↑</span> orange = nach oben. Gerechnet mit den Lasten ohne Lastbeiwert${anyNumeric.value ? '; Anteile ohne Tabellenformel numerisch aus EI · w″ = −M' : ''}.</p>`;
+  html += `<p class="dp-note">${anyNumeric.value
+    ? t('Jede Last biegt den Träger für sich (mit ihren eigenen Auflagerkräften); die Anteile werden zusammengezählt. <span class="dp-arrow down">↓</span> blau = nach unten, <span class="dp-arrow up">↑</span> orange = nach oben. Gerechnet mit den Lasten ohne Lastbeiwert; Anteile ohne Tabellenformel numerisch aus EI · w″ = −M.')
+    : t('Jede Last biegt den Träger für sich (mit ihren eigenen Auflagerkräften); die Anteile werden zusammengezählt. <span class="dp-arrow down">↓</span> blau = nach unten, <span class="dp-arrow up">↑</span> orange = nach oben. Gerechnet mit den Lasten ohne Lastbeiwert.')}</p>`;
   return html;
 }

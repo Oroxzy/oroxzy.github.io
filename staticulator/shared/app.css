@@ -1171,6 +1171,17 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .zoom-buttons .zoom-value { min-width: 56px; border-radius: 0; font-variant-numeric: tabular-nums; }
 @media print { html { zoom: 1 !important; } .zoom-buttons { display: none !important; } }
 
+/* Sprache DE | EN (shared/i18n.js); bei Englisch bleibt die Seite verborgen, bis die Texte übersetzt sind */
+html.i18n-wait body { visibility: hidden; }
+.lang-switch { display: inline-flex; }
+.lang-switch button { padding: 4px 9px; font-size: 13px; line-height: 1.45; letter-spacing: 0.3px; }
+.lang-switch button:first-child { border-radius: 8px 0 0 8px; }
+.lang-switch button + button { margin-left: -1px; }
+.lang-switch button:last-child { border-radius: 0 8px 8px 0; }
+.lang-switch button.on { position: relative; background: var(--accent); border-color: var(--accent); color: #ffffff; font-weight: 600; cursor: default; }
+@media screen { html[data-theme="dark"] .lang-switch button.on { background: #2563eb; border-color: #2563eb; } }
+@media print { .lang-switch { display: none !important; } }
+
 /* ---------- Lösungsweg: Übersicht · Prüfung · Erklärt (shared/ui-prefs.js) ---------- */
 .mode-switch button { padding: 4px 12px; }
 @media print { .mode-switch { display: none !important; } }

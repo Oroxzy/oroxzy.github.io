@@ -37,62 +37,83 @@
       var mode = localStorage.getItem('baustatik-web-solution-mode');
       document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
     } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
+    // Sprache (shared/i18n.js chooseLang): ?lang=, gespeichert, sonst Browser; Englisch: Seite verborgen, bis übersetzt
+    try {
+      var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1];
+      if (!lang) lang = localStorage.getItem('baustatik-web-lang');
+      if (lang !== 'de' && lang !== 'en') {
+        lang = 'de';
+        var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+        for (var i = 0; i < list.length; i++) {
+          var code = String(list[i]).slice(0, 2).toLowerCase();
+          if (code === 'de' || code === 'en') { lang = code; break; }
+        }
+      }
+      if (lang === 'en') {
+        document.documentElement.lang = 'en';
+        document.documentElement.classList.add('i18n-wait');
+        setTimeout(function () { document.documentElement.classList.remove('i18n-wait'); }, 4000);
+      }
+    } catch (e) { /* ohne Speicher: Deutsch */ }
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202611300742">
+<link rel="stylesheet" href="shared/app.css?v=202611301823">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202611300742",
-    "./js/bemessung.js": "./js/bemessung.js?v=202611300742",
-    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202611300742",
-    "./js/design-ui.js": "./js/design-ui.js?v=202611300742",
-    "./js/examples.js": "./js/examples.js?v=202611300742",
-    "./js/figure.js": "./js/figure.js?v=202611300742",
-    "./js/file-check.js": "./js/file-check.js?v=202611300742",
-    "./js/photo-task.js": "./js/photo-task.js?v=202611300742",
-    "./js/self-check.js": "./js/self-check.js?v=202611300742",
-    "./js/solution.js": "./js/solution.js?v=202611300742",
-    "./js/statik.js": "./js/statik.js?v=202611300742",
-    "./shared/beam-check.js": "./shared/beam-check.js?v=202611300742",
-    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202611300742",
-    "./shared/column-check.js": "./shared/column-check.js?v=202611300742",
-    "./shared/column-steps.js": "./shared/column-steps.js?v=202611300742",
-    "./shared/design-form.js": "./shared/design-form.js?v=202611300742",
-    "./shared/design-terms.js": "./shared/design-terms.js?v=202611300742",
-    "./shared/diagrams.js": "./shared/diagrams.js?v=202611300742",
-    "./shared/dimension.js": "./shared/dimension.js?v=202611300742",
-    "./shared/explain.js": "./shared/explain.js?v=202611300742",
-    "./shared/export-image.js": "./shared/export-image.js?v=202611300742",
-    "./shared/flash.js": "./shared/flash.js?v=202611300742",
-    "./shared/format.js": "./shared/format.js?v=202611300742",
-    "./shared/photo-import.js": "./shared/photo-import.js?v=202611300742",
-    "./shared/section-svg.js": "./shared/section-svg.js?v=202611300742",
-    "./shared/sources.js": "./shared/sources.js?v=202611300742",
-    "./shared/span.js": "./shared/span.js?v=202611300742",
-    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202611300742",
-    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202611300742",
-    "./shared/step-list.js": "./shared/step-list.js?v=202611300742",
-    "./shared/steps.js": "./shared/steps.js?v=202611300742",
-    "./shared/timber-values.js": "./shared/timber-values.js?v=202611300742",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611300742",
-    "./data/profiles.js": "./data/profiles.js?v=202611300742"
+    "./js/app.js": "./js/app.js?v=202611301823",
+    "./js/bemessung.js": "./js/bemessung.js?v=202611301823",
+    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202611301823",
+    "./js/design-ui.js": "./js/design-ui.js?v=202611301823",
+    "./js/examples.js": "./js/examples.js?v=202611301823",
+    "./js/figure.js": "./js/figure.js?v=202611301823",
+    "./js/file-check.js": "./js/file-check.js?v=202611301823",
+    "./js/i18n-en.js": "./js/i18n-en.js?v=202611301823",
+    "./js/photo-task.js": "./js/photo-task.js?v=202611301823",
+    "./js/self-check.js": "./js/self-check.js?v=202611301823",
+    "./js/solution.js": "./js/solution.js?v=202611301823",
+    "./js/statik.js": "./js/statik.js?v=202611301823",
+    "./shared/beam-check.js": "./shared/beam-check.js?v=202611301823",
+    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202611301823",
+    "./shared/column-check.js": "./shared/column-check.js?v=202611301823",
+    "./shared/column-steps.js": "./shared/column-steps.js?v=202611301823",
+    "./shared/design-form.js": "./shared/design-form.js?v=202611301823",
+    "./shared/design-terms.js": "./shared/design-terms.js?v=202611301823",
+    "./shared/diagrams.js": "./shared/diagrams.js?v=202611301823",
+    "./shared/dimension.js": "./shared/dimension.js?v=202611301823",
+    "./shared/explain.js": "./shared/explain.js?v=202611301823",
+    "./shared/export-image.js": "./shared/export-image.js?v=202611301823",
+    "./shared/flash.js": "./shared/flash.js?v=202611301823",
+    "./shared/format.js": "./shared/format.js?v=202611301823",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202611301823",
+    "./shared/i18n.js": "./shared/i18n.js?v=202611301823",
+    "./shared/photo-import.js": "./shared/photo-import.js?v=202611301823",
+    "./shared/section-svg.js": "./shared/section-svg.js?v=202611301823",
+    "./shared/sources.js": "./shared/sources.js?v=202611301823",
+    "./shared/span.js": "./shared/span.js?v=202611301823",
+    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202611301823",
+    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202611301823",
+    "./shared/step-list.js": "./shared/step-list.js?v=202611301823",
+    "./shared/steps.js": "./shared/steps.js?v=202611301823",
+    "./shared/timber-values.js": "./shared/timber-values.js?v=202611301823",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611301823",
+    "./data/profiles.js": "./data/profiles.js?v=202611301823"
   }
 }
 </script>
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202611300742"></script>
+<script type="module" src="js/app.js?v=202611301823"></script>
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
     <img class="logo" src="favicon.svg" alt="" width="45" height="36">
     <div>
-      <h1>Stati<span>Culator</span></h1>
-      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span>Träger auf zwei Auflagern · Auflagerreaktionen mit Lösungsweg · <span class="credit">© 2026 Jeremy Meile</span></p>
+      <h1 translate="no">Stati<span>Culator</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span>Träger auf zwei Auflagern · Auflagerreaktionen mit Lösungsweg · <span class="credit" translate="no">© 2026 Jeremy Meile</span></p>
     </div>
   </div>
   <nav class="actions">
@@ -107,6 +128,7 @@
     <button type="button" id="photoButton" title="Aufgabe von einem Foto übernehmen (KI)" hidden>Aus Foto</button>
     <button type="button" id="printButton">Drucken / PDF</button>
     <span id="zoomControl"></span>
+    <span id="langControl"></span>
     <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel">◐ Auto</button>
   </nav>
 </header>
@@ -307,9 +329,9 @@
 </main>
 
 <footer class="footer">
-  <p class="footer-credit">© 2026 Jeremy Meile · StatiCulator</p>
+  <p class="footer-credit" translate="no">© 2026 Jeremy Meile · StatiCulator</p>
   <p>Starrkörper-Gleichgewicht mit ΣH = 0, ΣM = 0 und ΣV = 0. Querkraft- und Momentenfläche für gerade Träger, positive Werte unten. Ohne Gewähr – Ergebnisse bitte selbst prüfen.</p>
-  <p><a href="tests.html">Selbsttest: alle Beispiele mit den Musterlösungen nachgerechnet</a> · Formeln mit <a href="https://katex.org" rel="noopener">KaTeX</a> (MIT-Lizenz) · Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</p>
+  <p data-t><a href="tests.html">Selbsttest: alle Beispiele mit den Musterlösungen nachgerechnet</a> · Formeln mit <a href="https://katex.org" rel="noopener">KaTeX</a> (MIT-Lizenz) · Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</p>
 </footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <dialog id="photoDialog" class="photo-dialog" aria-labelledby="photoTitle">

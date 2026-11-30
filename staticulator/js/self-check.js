@@ -1,6 +1,7 @@
 // „Eigene Lösung prüfen“: Lagerkräfte und Momente aus der Handrechnung eintragen und mit der Rechnung der App
 // vergleichen. Rückmeldung pro Wert: stimmt, fast (Rundung), Richtung falsch oder daneben (mit Abweichung).
 import { parseNumber, fixed, escapeHtml, htmlName } from '../shared/format.js';
+import { t, tr } from '../shared/i18n.js';
 
 const $ = (id) => document.getElementById(id);
 let ctx = null; // { getLast, getDecimals }
@@ -45,7 +46,7 @@ function syncCover() {
   const cover = !!panel && !panel.hidden && panel.open && !checked && !shown;
   document.documentElement.classList.toggle('sc-cover', cover);
   const summary = $('selfCheckSummary');
-  const hint = 'Die Lösung ist verdeckt, bis du prüfst oder „Lösung zeigen“ wählst.';
+  const hint = t('Die Lösung ist verdeckt, bis du prüfst oder „Lösung zeigen“ wählst.');
   if (cover && !summary.textContent) summary.textContent = hint;
   else if (!cover && summary.textContent === hint) summary.textContent = '';
   return cover;
@@ -69,8 +70,8 @@ function targets() {
     list.push({ key: `${r.name}z`, label: htmlName(`${r.name}_z`), unit: 'kN', value: r.Rz });
   }
   if (forces && forces.ok) {
-    if (forces.mMax && forces.mMax.m > 1e-9) list.push({ key: 'Mmax', label: 'M<sub>max</sub>', unit: 'kNm', value: forces.mMax.m, hint: `bei x = ${fixed(forces.mMax.x, 2)} m` });
-    if (forces.mMin && forces.mMin.m < -1e-9) list.push({ key: 'Mmin', label: 'M<sub>min</sub>', unit: 'kNm', value: forces.mMin.m, hint: `bei x = ${fixed(forces.mMin.x, 2)} m` });
+    if (forces.mMax && forces.mMax.m > 1e-9) list.push({ key: 'Mmax', label: 'M<sub>max</sub>', unit: 'kNm', value: forces.mMax.m, hint: tr`bei x = ${fixed(forces.mMax.x, 2)} m` });
+    if (forces.mMin && forces.mMin.m < -1e-9) list.push({ key: 'Mmin', label: 'M<sub>min</sub>', unit: 'kNm', value: forces.mMin.m, hint: tr`bei x = ${fixed(forces.mMin.x, 2)} m` });
   }
   return list;
 }
@@ -107,47 +108,52 @@ function evaluate(list = targets()) {
   const decimals = Math.max(2, ctx.getDecimals());
   let filled = 0;
   let right = 0;
-  for (const t of list) {
-    const cell = document.querySelector(`[data-verdict="${t.key}"]`);
-    const input = document.querySelector(`input[data-key="${t.key}"]`);
+  // (item statt t: t ist die Übersetzung)
+  for (const item of list) {
+    const cell = document.querySelector(`[data-verdict="${item.key}"]`);
+    const input = document.querySelector(`input[data-key="${item.key}"]`);
     if (!cell || !input) continue;
-    const solution = `${fixed(t.value, decimals)} ${t.unit}${t.hint ? ` ${t.hint}` : ''}`;
-    const entered = parseNumber(values[t.key] ?? '');
+    const solution = `${fixed(item.value, decimals)} ${item.unit}${item.hint ? ` ${item.hint}` : ''}`;
+    const entered = parseNumber(values[item.key] ?? '');
     let html = '';
     let state = '';
     if (entered === null || !checked) {
       html = shown ? `<span class="sc-solution">${escapeHtml(solution)}</span>` : '';
     } else if (Number.isNaN(entered)) {
-      html = 'keine Zahl';
+      html = t('keine Zahl');
       state = 'bad';
     } else {
       filled++;
-      const { state: verdict, diff } = judgeValue(entered, t.value, decimals);
+      const { state: verdict, diff } = judgeValue(entered, item.value, decimals);
       if (verdict === 'flip') {
-        html = '✕ Betrag stimmt, Richtung bzw. Vorzeichen falsch';
+        html = t('✕ Betrag stimmt, Richtung bzw. Vorzeichen falsch');
         state = 'bad';
       } else if (verdict === 'good') {
-        html = '✓ stimmt';
+        html = t('✓ stimmt');
         state = 'good';
         right++;
       } else if (verdict === 'near') {
-        html = '≈ fast – Rundung?';
+        html = t('≈ fast – Rundung?');
         state = 'near';
         right++;
       } else {
-        html = `✕ daneben um ${diff > 0 ? '+' : '−'}${fixed(Math.abs(diff), decimals)} ${t.unit}`;
+        html = tr`✕ daneben um ${diff > 0 ? '+' : '−'}${fixed(Math.abs(diff), decimals)} ${item.unit}`;
         state = 'bad';
       }
-      if (shown) html += ` <span class="sc-solution">richtig: ${escapeHtml(solution)}</span>`;
+      if (shown) html += ` <span class="sc-solution">${tr`richtig: ${escapeHtml(solution)}`}</span>`;
     }
     cell.innerHTML = html;
     cell.className = `self-check-verdict${state ? ` ${state}` : ''}`;
     input.classList.toggle('sc-good', state === 'good' || state === 'near');
     input.classList.toggle('sc-bad', state === 'bad');
   }
-  $('selfCheckShow').textContent = shown ? 'Lösung verbergen' : 'Lösung zeigen';
-  $('selfCheckSummary').textContent = checked && filled
-    ? `${right} von ${filled} ${filled === 1 ? 'Wert stimmt' : 'Werten stimmen'}${right === filled ? ' – sauber gerechnet!' : '.'}`
-    : '';
+  $('selfCheckShow').textContent = shown ? t('Lösung verbergen') : t('Lösung zeigen');
+  // Einzahl/Mehrzahl und Lob je als ganzer Satz
+  let summary = '';
+  if (checked && filled) {
+    if (filled === 1) summary = right === filled ? tr`${right} von ${filled} Wert stimmt – sauber gerechnet!` : tr`${right} von ${filled} Wert stimmt.`;
+    else summary = right === filled ? tr`${right} von ${filled} Werten stimmen – sauber gerechnet!` : tr`${right} von ${filled} Werten stimmen.`;
+  }
+  $('selfCheckSummary').textContent = summary;
   syncCover();
 }

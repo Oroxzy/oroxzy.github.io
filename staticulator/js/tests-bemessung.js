@@ -173,9 +173,10 @@ export function runDesignTests() {
 
 // Trägernachweis: dieselben Schritte und Nachweiszeilen wie BeamSmith Web für dieselben Fälle (Erwartung in
 // shared/tests-beam.js, gleich in beiden Apps), dazu die Holzwerte gegen die gemeinsame Tabelle
-function sameOutlineTests() {
+// Render-Funktionen der gemeinsamen Fälle (auch für die englischen Prüfungen, js/tests-english.js)
+export function beamCaseRender(c, opts = {}) {
   const tables = { profiles: PROFILES };
-  const render = (c, opts = {}) => {
+  {
     const model = {
       axis: [{ x: 0, z: 0 }, { x: c.system.length, z: 0 }],
       supports: c.system.supports.map(([type, x], i) => ({ name: 'ABCDEF'[i], type, x, z: null })),
@@ -189,17 +190,20 @@ function sameOutlineTests() {
     if (x.material === 'steel') Object.assign(d.beam, { material: 'steel', family: x.family, grade: x.grade, plastic: x.plastic, profile: x.profile });
     else Object.assign(d.beam, { material: 'timber', timber: x.timber, b: x.b, h: x.h, exposure: x.exposure, lA: x.lA });
     return renderDesignHtml(d, { result, forces: result.ok ? internalForces(result) : null }, { tables, explain: !!opts.explain }).steps;
-  };
-  return { title: 'Trägernachweis: gleicher Lösungsweg wie BeamSmith Web', source: 'shared/tests-beam.js (erwartete Gliederung für beide Apps)', checks: [...beamOutlineChecks(render), ...timberBeamTableChecks(TIMBER)] };
+  }
+}
+
+function sameOutlineTests() {
+  return { title: 'Trägernachweis: gleicher Lösungsweg wie BeamSmith Web', source: 'shared/tests-beam.js (erwartete Gliederung für beide Apps)', checks: [...beamOutlineChecks(beamCaseRender), ...timberBeamTableChecks(TIMBER)] };
 }
 
 // Stütze: dieselben Schritte, Bausteine und Formeln wie BeamSmith Web für dieselben Fälle (Erwartung in
 // shared/tests-column.js, gleich in beiden Apps): N_d und L von Hand, Profil bzw. Holzquerschnitt von Hand gewählt
 // Zugstab: gleicher Lösungsweg wie BeamSmith Web ab Schritt 2 (shared/tests-column.js). StatiCulator: das gezogene
 // Lager 3 m unter der Achse (Zugstab aus der Skizze); das Profil von Hand gewählt
-function sameTensionTests() {
+export function tensionCaseRender(c, opts = {}) {
   const tables = { profiles: PROFILES };
-  const render = (c, opts = {}) => {
+  {
     const model = {
       axis: [{ x: 0, z: 0 }, { x: c.system.length, z: 0 }],
       supports: c.system.supports.map(([type, x], i) => ({ name: 'ABCDEF'[i], type, x, z: 'ABCDEF'[i] === c.support ? -3 : null })),
@@ -216,13 +220,16 @@ function sameTensionTests() {
     if (x.material === 'steel') Object.assign(d.column, { material: 'steel', family: x.family, grade: x.grade, profile: x.profile });
     else Object.assign(d.column, { material: 'timber', timber: x.timber, shape: 'rect', b: x.b, h: x.h, exposure: x.exposure });
     return renderDesignHtml(d, { result, forces: result.ok ? internalForces(result) : null }, { tables, explain: !!opts.explain }).steps;
-  };
-  return { title: 'Zugstab: gleicher Lösungsweg wie BeamSmith Web', source: 'shared/tests-column.js (Schritte ab dem zweiten gleich in beiden Apps)', checks: tensionOutlineChecks(render) };
+  }
 }
 
-function sameColumnTests() {
+function sameTensionTests() {
+  return { title: 'Zugstab: gleicher Lösungsweg wie BeamSmith Web', source: 'shared/tests-column.js (Schritte ab dem zweiten gleich in beiden Apps)', checks: tensionOutlineChecks(tensionCaseRender) };
+}
+
+export function columnCaseRender(c, opts = {}) {
   const tables = { profiles: PROFILES };
-  const render = (c, opts = {}) => {
+  {
     const result = solve({ ...beamModel(), pivot: 'B' });
     const d = defaultDesign();
     const x = c.design;
@@ -234,8 +241,11 @@ function sameColumnTests() {
     if (x.material === 'steel') Object.assign(d.column, { material: 'steel', family: x.family, grade: x.grade, profile: x.profile });
     else Object.assign(d.column, { material: 'timber', timber: x.timber, shape: 'rect', b: x.b, h: x.h, exposure: x.exposure, kcTable: x.table });
     return renderDesignHtml(d, { result, forces: result.ok ? internalForces(result) : null }, { tables, explain: !!opts.explain }).steps;
-  };
-  return { title: 'Stützennachweis: gleicher Lösungsweg wie BeamSmith Web', source: 'shared/tests-column.js (erwartete Schritte, Bausteine und Formeln für beide Apps)', checks: columnOutlineChecks(render) };
+  }
+}
+
+function sameColumnTests() {
+  return { title: 'Stützennachweis: gleicher Lösungsweg wie BeamSmith Web', source: 'shared/tests-column.js (erwartete Schritte, Bausteine und Formeln für beide Apps)', checks: columnOutlineChecks(columnCaseRender) };
 }
 const beamModel = () => ({
   axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }],

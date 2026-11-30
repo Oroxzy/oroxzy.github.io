@@ -7,6 +7,11 @@
 // Schnittgrössen (gerader Träger): V positiv, wenn die Kräfte links vom Schnitt nach oben
 // zeigen; M positiv bei Zug unten (Feldmoment).
 
+import { t, tr } from '../shared/i18n.js';
+
+// Meldungen (warnings, notes, error, reason) und Namen geteilter Lasten entstehen schon übersetzt; app.js und
+// solution.js geben sie unverändert aus
+
 export const EPS = 1e-9;
 
 const DIRECTIONS = {
@@ -87,7 +92,7 @@ function normalizeDirection(dir, value) {
 export function resolveModel(model) {
   const warnings = [];
   const axis = (model.axis || []).map((p, index) => ({ x: p.x, z: p.z, source: index })).filter((p) => isNum(p.x) && isNum(p.z));
-  if (axis.length < 2) warnings.push('Die Trägerachse braucht mindestens zwei Punkte.');
+  if (axis.length < 2) warnings.push(t('Die Trägerachse braucht mindestens zwei Punkte.'));
 
   const supports = (model.supports || []).map((s, index) => {
     const name = (s.name || String.fromCharCode(65 + index)).trim() || String.fromCharCode(65 + index);
@@ -95,7 +100,7 @@ export function resolveModel(model) {
     let z = isNum(s.z) ? s.z : axisZ;
     if (!isNum(z)) {
       z = nearestEndZ(axis, s.x);
-      if (isNum(s.x)) warnings.push(`Lager ${name} liegt ausserhalb der Trägerachse; angenommen wird die Höhe des nächsten Achsendes (z = ${z}).`);
+      if (isNum(s.x)) warnings.push(tr`Lager ${name} liegt ausserhalb der Trägerachse; angenommen wird die Höhe des nächsten Achsendes (z = ${z}).`);
     }
     return {
       name,
@@ -118,13 +123,13 @@ export function resolveModel(model) {
       qCount += 1;
       const label = (load.name || '').trim() || `q${qCount}`;
       if (!isNum(load.x1) || !isNum(load.x2) || !isNum(load.value)) {
-        warnings.push(`${label}: Bereich oder Wert fehlt, die Last wird nicht berücksichtigt.`);
+        warnings.push(tr`${label}: Bereich oder Wert fehlt, die Last wird nicht berücksichtigt.`);
         return;
       }
       const x1 = Math.min(load.x1, load.x2);
       const x2 = Math.max(load.x1, load.x2);
       if (x2 - x1 <= EPS) {
-        warnings.push(`${label}: Die Streckenlast hat keine Länge und wird nicht berücksichtigt.`);
+        warnings.push(tr`${label}: Die Streckenlast hat keine Länge und wird nicht berücksichtigt.`);
         return;
       }
       // Trapez- bzw. Dreieckslast: value gilt am Anfang (x1 der Eingabe), value2 am Ende (leer = gleichmässig).
@@ -138,6 +143,7 @@ export function resolveModel(model) {
       let m2 = flip * raw2;
       // „von“ grösser als „bis“: die Werte gehören dann zum anderen Ende
       if (load.x1 > load.x2) [m1, m2] = [m2, m1];
+      // Teil einer geteilten Last: englisch „q1 (part 1)“ (solution.js erkennt beide Formen)
       const pushQ = (xa, xb, a, b, dir, part) => {
         const sign = dir === 'up' ? 1 : -1;
         const length = xb - xa;
@@ -145,7 +151,7 @@ export function resolveModel(model) {
         const xc = a + b > EPS ? xa + (length * (a + 2 * b)) / (3 * (a + b)) : (xa + xb) / 2;
         const zc = axisZAt(axis, xc);
         qloads.push({
-          source, label: part ? `${label} (Teil ${part})` : label, part, x1: xa, x2: xb, value: a, value2: b, trapez: Math.abs(a - b) > EPS, dir,
+          source, label: part ? tr`${label} (Teil ${part})` : label, part, x1: xa, x2: xb, value: a, value2: b, trapez: Math.abs(a - b) > EPS, dir,
           qz: sign * a, qz2: sign * b, length, resultant: (sign * (a + b) * length) / 2, xc, z: isNum(zc) ? zc : 0,
         });
       };
@@ -174,7 +180,7 @@ export function resolveModel(model) {
       if (!label) label = `F${verticalCount}`;
     }
     if (!isNum(load.x) || !isNum(load.value)) {
-      warnings.push(`${label}: Wert oder Position fehlt, die Last wird nicht berücksichtigt.`);
+      warnings.push(tr`${label}: Wert oder Position fehlt, die Last wird nicht berücksichtigt.`);
       return;
     }
     const { direction, magnitude } = normalizeDirection(load.dir, load.value);
@@ -183,7 +189,7 @@ export function resolveModel(model) {
     let z = isNum(load.z) ? load.z : axisZ;
     if (!isNum(z)) {
       z = nearestEndZ(axis, load.x);
-      warnings.push(`${label} liegt ausserhalb der Trägerachse; angenommen wird die Höhe des nächsten Achsendes (z = ${z}).`);
+      warnings.push(tr`${label} liegt ausserhalb der Trägerachse; angenommen wird die Höhe des nächsten Achsendes (z = ${z}).`);
     }
     points.push({
       source,
@@ -228,16 +234,16 @@ export function solve(model) {
   // Achse ohne Länge (z. B. Länge 0 getippt): keine Rechnung, sonst stünde die Lösung eines Trägers da, den es nicht gibt
   if (resolved.axis.length >= 2) {
     const { xmin, xmax } = axisRange(resolved.axis);
-    if (!(xmax - xmin > EPS)) return fail('Die Achse hat keine Länge: alle Punkte haben dasselbe x.');
+    if (!(xmax - xmin > EPS)) return fail(t('Die Achse hat keine Länge: alle Punkte haben dasselbe x.'));
   }
-  if (supports.length !== 2) return fail('Es braucht genau zwei Auflager.');
-  if (!supports.every((s) => isNum(s.x))) return fail('Beide Auflager brauchen eine x-Position.');
+  if (supports.length !== 2) return fail(t('Es braucht genau zwei Auflager.'));
+  if (!supports.every((s) => isNum(s.x))) return fail(t('Beide Auflager brauchen eine x-Position.'));
   // z mit Text statt Zahl: nicht still auf der Achse rechnen (leer heisst „auf der Achse“, das ist gültig)
   const badZ = (model.supports || []).findIndex((s) => s && Number.isNaN(s.z));
-  if (badZ >= 0) return fail(`Lager ${supports[badZ] ? supports[badZ].name : String.fromCharCode(65 + badZ)}: z ist keine gültige Zahl.`);
-  if ((model.loads || []).some((l) => l && Number.isNaN(l.z))) return fail('Eine Last hat bei z keine gültige Zahl (rot markiert).');
+  if (badZ >= 0) return fail(tr`Lager ${supports[badZ] ? supports[badZ].name : String.fromCharCode(65 + badZ)}: z ist keine gültige Zahl.`);
+  if ((model.loads || []).some((l) => l && Number.isNaN(l.z))) return fail(t('Eine Last hat bei z keine gültige Zahl (rot markiert).'));
   if (Math.abs(supports[0].x - supports[1].x) <= EPS) {
-    return fail('Die beiden Auflager liegen senkrecht übereinander. Dann lassen sich die vertikalen Reaktionen nicht bestimmen.');
+    return fail(t('Die beiden Auflager liegen senkrecht übereinander. Dann lassen sich die vertikalen Reaktionen nicht bestimmen.'));
   }
 
   const sumFx = points.reduce((s, p) => s + p.fx, 0);
@@ -250,17 +256,17 @@ export function solve(model) {
   let hSupport = null;
   if (fixed.length === 0) {
     if (Math.abs(sumFx) > 1e-9) {
-      return fail('Beide Auflager sind Rollenlager: Das System ist horizontal verschieblich und kann die Horizontalkräfte nicht aufnehmen. Ein Lager muss ein festes Gelenklager sein.');
+      return fail(t('Beide Auflager sind Rollenlager: Das System ist horizontal verschieblich und kann die Horizontalkräfte nicht aufnehmen. Ein Lager muss ein festes Gelenklager sein.'));
     }
-    notes.push('Beide Auflager sind Rollenlager. Ohne Horizontalkräfte ist das System im Gleichgewicht, horizontal aber verschieblich.');
+    notes.push(t('Beide Auflager sind Rollenlager. Ohne Horizontalkräfte ist das System im Gleichgewicht, horizontal aber verschieblich.'));
   } else if (fixed.length === 1) {
     hSupport = fixed[0];
   } else {
     hSupport = fixed.find((s) => s.takesH) || fixed[0];
     if (Math.abs(sumFx) > 1e-9) {
-      notes.push(`Beide Auflager sind feste Gelenklager. Die Horizontalkraft ist damit statisch unbestimmt und wird hier vereinfachend ganz im Lager ${hSupport.name} angesetzt.`);
+      notes.push(tr`Beide Auflager sind feste Gelenklager. Die Horizontalkraft ist damit statisch unbestimmt und wird hier vereinfachend ganz im Lager ${hSupport.name} angesetzt.`);
     } else {
-      notes.push('Beide Auflager sind feste Gelenklager. Ohne Horizontalkräfte sind beide Horizontalreaktionen null.');
+      notes.push(t('Beide Auflager sind feste Gelenklager. Ohne Horizontalkräfte sind beide Horizontalreaktionen null.'));
     }
   }
 
@@ -379,10 +385,10 @@ export function solve(model) {
 // Schnittgrössen V und M für einen geraden, waagrechten Träger.
 // Kräfte ausserhalb der Achse (Stiel, Konsole, Stütze) wirken als Einzelmoment Fx · Δz.
 export function internalForces(result) {
-  if (!result || !result.ok) return { ok: false, reason: 'Keine gültigen Auflagerreaktionen.' };
+  if (!result || !result.ok) return { ok: false, reason: t('Keine gültigen Auflagerreaktionen.') };
   const { axis, points, qloads } = result.resolved;
   if (!isStraightAxis(axis)) {
-    return { ok: false, reason: 'Querkraft- und Momentenfläche werden nur für gerade, waagrechte Träger gezeichnet. Bei geknickten oder abgestuften Trägern berechnet die App nur die Auflagerreaktionen.' };
+    return { ok: false, reason: t('Querkraft- und Momentenfläche werden nur für gerade, waagrechte Träger gezeichnet. Bei geknickten oder abgestuften Trägern berechnet die App nur die Auflagerreaktionen.') };
   }
   const z0 = axis[0].z;
   const { xmin, xmax } = axisRange(axis);
@@ -397,7 +403,7 @@ export function internalForces(result) {
     if (Math.abs(p.fx) > 0 && Math.abs(p.z - z0) > 1e-9) couples.push({ x: p.x, c: p.fx * (p.z - z0), label: p.label });
   }
   for (const r of result.reactions) {
-    if (!inRange(r.x)) { outside.push(`Lager ${r.name}`); continue; }
+    if (!inRange(r.x)) { outside.push(tr`Lager ${r.name}`); continue; }
     if (Math.abs(r.Rz) > 0) forces.push({ x: r.x, fz: r.Rz, label: `${r.name}_z`, reaction: true });
     if (Math.abs(r.Rx) > 0 && Math.abs(r.z - z0) > 1e-9) couples.push({ x: r.x, c: r.Rx * (r.z - z0), label: `${r.name}_x`, reaction: true });
   }
@@ -411,7 +417,8 @@ export function internalForces(result) {
     if (q.x1 < xmin - 1e-7 || q.x2 > xmax + 1e-7) outside.push(q.label);
   }
   if (outside.length) {
-    return { ok: false, reason: `Ausserhalb des Trägers: ${outside.join(', ')}. Bitte Positionen prüfen.` };
+    // outside: Kennung für die Bemessung (design-ui.js), der Text kann englisch sein
+    return { ok: false, outside: true, reason: tr`Ausserhalb des Trägers: ${outside.join(', ')}. Bitte Positionen prüfen.` };
   }
 
   const shearAt = (x, inclusive) => {

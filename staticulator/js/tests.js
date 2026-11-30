@@ -3,6 +3,7 @@ import { EXAMPLES } from './examples.js';
 import { solve, internalForces } from './statik.js';
 import { runDesignTests } from './tests-bemessung.js';
 import { tableGroups } from './tests-tables.js';
+import { englishGroups } from './tests-english.js';
 import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
 import { uiFileChecks, photoTaskChecks } from './tests-ui.js';
@@ -183,6 +184,7 @@ export function renderTests(target) {
   results.push({ example: { title: 'Herleitung am Cursor: Tabellenformeln der Biegelinie', source: 'Einfeldträger, Bautabellen' }, checks: tableDeflectionChecks() });
   results.push({ example: { title: 'Trapez- und Dreieckslasten (Stichproben)', source: 'Sollwerte aus unabhängiger numerischer Integration' }, checks: trapezChecks() });
   for (const group of tableGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
+  for (const group of englishGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
   let passed = 0;
   let failed = 0;
   const rows = [];
