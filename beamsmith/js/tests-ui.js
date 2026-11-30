@@ -79,6 +79,21 @@ export function photoTaskChecks() {
   add(clamp.model.title === 'Aufgabe aus Foto' && !clamp.lost.length, 'Ohne Titel: „Aufgabe aus Foto“, nichts verloren');
   add(cantilever.ok && close(reaction(cantilever, 'A').Rz, 9) && close(Math.abs(reaction(cantilever, 'A').M), 18), 'Einspannung mit Dreieckslast: A = 9 kN, |M_A| = 18 kNm');
 
+  // Longarine auf Spriessen (2.80 m darunter), ein Hänger (1.5 m darüber), ein Lager ohne Stab, eine Einspannung
+  // mit (falsch geliefertem) z: Lagerhöhe = Stützenlänge, Einspannung auf der Achse; ältere Worker ohne z
+  const props = photoTaskModel({
+    erkannt: true, title: 'Longarine', length: 6,
+    supports: [{ type: 'einspannung', x: 0, z: -1 }, { type: 'rolle', x: 2, z: -2.8 }, { type: 'rolle', x: 4, z: 1.5 }, { type: 'rolle', x: 6, z: null }],
+    loads: [{ kind: 'q', name: 'q', dir: 'down', value: 5, value2: null, x1: 0, x2: 6 }], nicht_uebertragen: [], hinweise: [],
+  });
+  // supportHeight wie in sanitizeModel (app.js): Höhe relativ zur Achse auf z = 0
+  const heights = props.model.supports.map((s) => supportHeight(props.model.axis, s));
+  add(heights.join(' ') === ' -2.8 1.5 ' && !props.lost.length,
+    `Stützen- und Hängerlänge als Lagerhöhe (z = −2.8 / +1.5), Einspannung und Lager ohne Stab auf der Achse (${heights.join(' | ')})`);
+  add(model.supports.every((s) => s.z === null), 'Antwort ohne z (älterer Worker): alle Lager auf der Achse');
+  const propped = solve(ready(props.model));
+  add(propped.ok && close(propped.reactions.reduce((sum, r) => sum + r.Rz, 0), 30), 'Mit Lagerhöhen nachgerechnet: ΣR = 30 kN');
+
   // falls die KI doch eine waagrechte Kraft liefert: fällt beim Übernehmen weg und wird genannt
   const sideways = photoTaskModel({ erkannt: true, title: 'x', length: 4, supports: [{ type: 'fest', x: 0 }, { type: 'rolle', x: 4 }], loads: [{ kind: 'F', name: 'H', dir: 'right', value: 5, x: 2 }], nicht_uebertragen: [], hinweise: [] });
   add(sideways.lost.some((t) => t.includes('Horizontallast H')), 'Waagrechte Kraft in der Antwort: Hinweis statt still weglassen');

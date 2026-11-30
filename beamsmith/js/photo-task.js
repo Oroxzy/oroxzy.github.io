@@ -1,9 +1,11 @@
 // Foto-Import (Dialog: shared/photo-import.js): Antwort des Foto-Workers in ein System von BeamSmith übertragen.
 // Ohne Seite und ohne Netz, damit die Tests es prüfen (js/tests-ui.js). Auftrag und Antwortformat stehen im
 // Worker (Repo StatiCulator, worker/src/prompt.js, BEAMSMITH_PROMPT und BEAMSMITH_SCHEMA): gerader Träger ab x = 0
-// mit der Länge "length", beliebig viele Lager (auch Einspannung), senkrechte Einzel- und Streckenlasten. Was
-// BeamSmith nicht darstellen kann (Höhen, Horizontallasten, abgestufte Achse …), nennt die KI in
-// "nicht_uebertragen"; die App zeigt es als eigenen Abschnitt im Hinweis „Aus Foto übernommen“.
+// mit der Länge "length", beliebig viele Lager (auch Einspannung), senkrechte Einzel- und Streckenlasten. Steht
+// ein Lager auf einer Stütze (Spriess, Joch …) oder hängt es an einem Hänger, liefert die KI deren Länge als "z"
+// (negativ unten, positiv oben): das wird die Lagerhöhe, also „Stütze aus der Skizze“. Was BeamSmith nicht
+// darstellen kann (Horizontallasten, abgestufte Achse …), nennt die KI in "nicht_uebertragen"; die App zeigt es
+// als eigenen Abschnitt im Hinweis „Aus Foto übernommen“.
 import { staticulatorLosses } from './file-check.js';
 
 // Auftrag an den Worker
@@ -33,9 +35,11 @@ export function photoTaskModel(task, limits = {}) {
     return { model: { title, axis: task.axis, supports: list(task.supports), loads: list(task.loads) }, lost };
   }
   const L = task.length;
-  // Lager von links nach rechts: die Namen A, B, C … folgen der Reihenfolge (wie „Lager sortieren“)
+  // Lager von links nach rechts: die Namen A, B, C … folgen der Reihenfolge (wie „Lager sortieren“). z: Länge
+  // der Stütze (negativ) bzw. des Hängers (positiv) relativ zur Achse auf z = 0; eine Einspannung bleibt auf der
+  // Achse (sanitizeModel in app.js), ältere Worker liefern kein z
   const supports = list(task.supports)
-    .map((s) => ({ type: s.type, x: isNum(s.x) ? s.x : null }))
+    .map((s) => ({ type: s.type, x: isNum(s.x) ? s.x : null, z: s.type !== 'einspannung' && isNum(s.z) && s.z !== 0 ? s.z : null }))
     .sort((a, b) => (a.x === null ? 1 : b.x === null ? -1 : a.x - b.x));
   const loads = list(task.loads).map((l) => (l.kind === 'q'
     ? { kind: 'q', dir: l.dir, value: l.value, value2: isNum(l.value2) ? l.value2 : null, x1: l.x1, x2: l.x2, name: l.name }
