@@ -1,0 +1,928 @@
+// Zeichnungen der grafischen Statik als SVG-Strings (ohne DOM): Krafteck eines Knotens, auf Wunsch mit dem
+// freigeschnittenen Knoten daneben (Skript S. 5.11 „Beispiel am Knoten B“), und Cremonaplan mit Lageplan und
+// Feldbezeichnungen (Bow'sche Notation). Die Daten liefert cremona.js.
+//
+// Massstab: 1 cm der Zeichnung (bei 100 %, 96 px pro Zoll) entspricht `scale` kN. Ohne Vorgabe (opts.scale) wird
+// ein runder Massstab gewählt, mit dem die Figur in opts.width passt. Ein Massstabsbalken stimmt bei jedem Zoom.
+// Die Zeichnung ist nie breiter als opts.width (ausser bei einem festen Massstab, der nicht passt): So bleibt die
+// Schrift in Originalgrösse (mindestens 11 px). Schmal (unter 520 px, Handy) steht der freigeschnittene Knoten über
+// dem Krafteck, Titel brechen um, und der Cremonaplan zeigt nur die Namen (Werte stehen in der Tabelle).
+// Farben (js/colors.js, gleich wie in der Skizze), opts.colorBy:
+// - 'sign' (Standard): Zug türkis, Druck korallrot (Farben der Desktop-App, Schrift dunkler), Nullstab grau, Lasten
+//   dunkel, Reaktionen grün; Hilfslinien (Wirkungslinien der gesuchten Kräfte) neutral grau;
+// - 'bar' (wie im Kurs): jeder Stab in seiner Farbe barColor(Index) bzw. dunkel barColorDark(Index), gleich in Lage-
+//   und Kräfteplan; Lasten und Lagerkräfte orange (BAR_MODE_LOAD); Zug/Druck steht dann im Text („(Druck)“ bzw.
+//   Vorzeichen) und in der Pfeilrichtung am Knoten.
+// Jede Gruppe setzt `color`; Linien, Spitzen und Texte zeichnen mit currentColor. Die festen Farben stehen als
+// CSS-Variablen (--ff-…) im eingebetteten Stil, der sie für html[data-theme="dark"] umstellt (nur am Bildschirm und
+// nicht mit Klasse print, wie css/figure.css: Druck und Bild-Export bleiben hell).
+// Namen mit Index wie im Kurs: O1 → O₁, D1' → D′₁ (Strich direkt am Buchstaben), A_z → A mit z.
+// Verweise wie in der Skizze: data-ref="A:<Stab-ID>", "L:<Last-ID>", "R:<Lager-Index>", "P:<Knoten-ID>".
+import { L } from './i18n.js';
+import { COLORS, barColor, barColorDark, BAR_MODE_LOAD } from './colors.js';
+import { label as fmt, escapeHtml } from '../shared/format.js';
+
+export const PX_PER_CM = 96 / 2.54;
+// Unter dieser Breite (px) gilt die Zeichnung als schmal (Handy)
+export const NARROW = 520;
+
+export const FORCE_COLORS = {
+  ink: '#1f2933', muted: '#64748b', tension: COLORS.tension, compression: COLORS.compression, zero: COLORS.zero,
+  load: COLORS.load, reaction: COLORS.reaction, external: BAR_MODE_LOAD, halo: '#ffffff',
+};
+
+const STYLE = '<style>'
+  + `.ff-fig{--ff-ink:${FORCE_COLORS.ink};--ff-muted:${FORCE_COLORS.muted};--ff-zug:${FORCE_COLORS.tension};`
+  + `--ff-druck:${FORCE_COLORS.compression};--ff-null:${FORCE_COLORS.zero};--ff-last:${FORCE_COLORS.load};`
+  + `--ff-reak:${FORCE_COLORS.reaction};--ff-plan:${FORCE_COLORS.external};--ff-halo:#ffffff;--ff-node:#ffffff;`
+  + '--ff-hilfe:#475569;--ff-hi:rgba(100,116,139,0.14);color:var(--ff-ink)}'
+  + '.ff-fig .ff-ink{color:var(--ff-ink)}.ff-fig .ff-muted{color:var(--ff-muted)}.ff-fig .ff-zug{color:var(--ff-zug)}'
+  + '.ff-fig .ff-druck{color:var(--ff-druck)}.ff-fig .ff-null{color:var(--ff-null)}.ff-fig .ff-last{color:var(--ff-last)}'
+  + '.ff-fig .ff-reak{color:var(--ff-reak)}.ff-fig .ff-plan{color:var(--ff-plan)}.ff-fig .ff-bar{color:var(--ff-c)}'
+  + '.ff-fig .ff-hilfe{color:var(--ff-hilfe)}'
+  + `.ff-fig .ff-zug text{fill:${COLORS.tensionInk}}.ff-fig .ff-druck text{fill:${COLORS.compressionInk}}`
+  + '.ff-fig .ff-halo{stroke:var(--ff-halo)}.ff-fig .ff-knot{fill:var(--ff-node)}.ff-fig .ff-hi{fill:var(--ff-hi)}'
+  + '@media screen{html[data-theme="dark"] .ff-fig:not(.print){--ff-ink:#e5e7eb;--ff-muted:#94a3b8;--ff-zug:#6bbcc8;'
+  + '--ff-druck:#ff6a61;--ff-null:#8b98a9;--ff-last:#e5e7eb;--ff-reak:#4ade80;--ff-plan:#fb923c;'
+  + '--ff-hilfe:#a3b0c2;--ff-halo:var(--card,#171d26);--ff-node:var(--card,#171d26);--ff-hi:rgba(148,163,184,0.16)}'
+  + 'html[data-theme="dark"] .ff-fig:not(.print) .ff-bar{color:var(--ff-cd)}'
+  + 'html[data-theme="dark"] .ff-fig:not(.print) :is(.ff-zug,.ff-druck) text{fill:currentColor}}'
+  + '</style>';
+
+// Klasse und Ersatzfarbe je Art
+const CLASS = {
+  tension: ['ff-zug', FORCE_COLORS.tension], compression: ['ff-druck', FORCE_COLORS.compression],
+  zero: ['ff-null', FORCE_COLORS.zero], load: ['ff-last', FORCE_COLORS.load], reaction: ['ff-reak', FORCE_COLORS.reaction],
+  external: ['ff-plan', FORCE_COLORS.external], ink: ['ff-ink', FORCE_COLORS.ink], muted: ['ff-muted', FORCE_COLORS.muted],
+  // Hilfslinien (Wirkungslinien der gesuchten Kräfte): neutral, damit sie sich von Zug, Druck und Akzent abheben
+  construct: ['ff-hilfe', '#475569'],
+};
+const group = (kind, inner, attrs = '', extra = '') => {
+  const [cls, color] = CLASS[kind] || CLASS.ink;
+  return `<g class="${extra ? `${extra} ` : ''}${cls}" color="${color}"${attrs}>${inner}</g>`;
+};
+
+const stateOf = (state, F, decimals) => (state === 'zero' || fmt(F, decimals) === fmt(0, decimals) ? 'zero' : state);
+
+// Farbgebung einer Zeichnung: paint(Kraft, Inhalt) setzt die Gruppe in der Farbe nach opts.colorBy.
+// Kraft: Vektor aus forcePolygon, Stab oder Kraft aus cremonaPlan (kind 'bar' | 'load' | 'reaction').
+function painter(opts) {
+  const readOff = !!opts.readOff;
+  const decimals = readOff ? 0 : (opts.decimals ?? 2);
+  const byBar = opts.colorBy === 'bar';
+  const kindOf = (it) => (it.kind === 'bar' ? stateOf(it.state, it.F, decimals) : it.kind);
+  const paint = (it, inner, attrs = '', extra = '') => {
+    if (byBar && it.kind === 'bar' && Number.isInteger(it.index)) {
+      const light = barColor(it.index);
+      const dark = barColorDark(it.index);
+      return `<g class="${extra ? `${extra} ` : ''}ff-bar" color="${light}" style="--ff-c:${light};--ff-cd:${dark}"${attrs}>${inner}</g>`;
+    }
+    if (byBar && it.kind !== 'bar') return group('external', inner, attrs, extra);
+    return group(kindOf(it), inner, attrs, extra);
+  };
+  // Wert für die Beschriftung: Stabkraft mit Vorzeichen (Zug +, Druck −), Lasten als Betrag; nach Stabfarben dazu
+  // Zug/Druck im Text, „abgelesen“ ganze kN
+  const value = (it, { unit = true, signed = false } = {}) => {
+    const kind = kindOf(it);
+    const v = signed && it.kind === 'bar' && kind !== 'zero' ? it.N : it.F;
+    return `${fmt(v, decimals)}${unit ? ' kN' : ''}`;
+  };
+  const relation = readOff ? '≙' : '=';
+  const stateWord = (it) => {
+    if (it.kind !== 'bar') return '';
+    const kind = kindOf(it);
+    if (kind === 'tension') return ` ${L('(Zug)', '(tension)')}`;
+    if (kind === 'compression') return ` ${L('(Druck)', '(compression)')}`;
+    return '';
+  };
+  return { byBar, decimals, readOff, kindOf, paint, value, relation, stateWord };
+}
+
+const r1 = (v) => Math.round(v * 10) / 10;
+
+// Runder Massstab (kN pro cm) ≥ v: 1, 2, 2.5, 5 · 10^n
+export function niceScale(v) {
+  if (!(v > 0) || !Number.isFinite(v)) return 1;
+  const e = Math.floor(Math.log10(v));
+  for (const m of [1, 2, 2.5, 5, 10]) {
+    const s = m * Math.pow(10, e);
+    if (s >= v * (1 - 1e-12)) return Number(s.toPrecision(12));
+  }
+  return Number((10 * Math.pow(10, e)).toPrecision(12));
+}
+const plainNumber = (v) => String(Number(v.toPrecision(12)));
+
+// ---------------------------------------------------------------- Bausteine
+
+function arrowHead(x, y, angle, head) {
+  const half = head * 0.36;
+  const bx = x - head * Math.cos(angle);
+  const by = y - head * Math.sin(angle);
+  const px = -Math.sin(angle) * half;
+  const py = Math.cos(angle) * half;
+  return `M${r1(x)},${r1(y)} L${r1(bx + px)},${r1(by + py)} L${r1(bx - px)},${r1(by - py)} Z`;
+}
+
+// Pfeil von (x1, y1) nach (x2, y2); die Spitze sitzt am Ende, der Schaft endet an ihrem Fuss
+function arrow(x1, y1, x2, y2, width = 2, head = 10, dash = '') {
+  const len = Math.hypot(x2 - x1, y2 - y1);
+  if (!(len > 0.5)) return '';
+  const h = Math.min(head, len * 0.6);
+  const angle = Math.atan2(y2 - y1, x2 - x1);
+  const ex = x2 - (h - 0.5) * Math.cos(angle);
+  const ey = y2 - (h - 0.5) * Math.sin(angle);
+  const d = dash ? ` stroke-dasharray="${dash}"` : '';
+  return `<line x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(ex)}" y2="${r1(ey)}" stroke="currentColor" stroke-width="${width}"${d}/>`
+    + `<path d="${arrowHead(x2, y2, angle, h)}" fill="currentColor" stroke="currentColor" stroke-width="0.5"/>`;
+}
+
+const line = (x1, y1, x2, y2, width = 1.5, dash = '') => `<line x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="currentColor" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash}"` : ''} stroke-linecap="round"/>`;
+
+// Name in Grundzeichen und Index zerlegen: „O1“ → O + 1, „D1'“ → D′ + 1, „A_z“ → A + z; sonst null
+// (reine Zahlen wie Programmnummern und Namen ohne Ziffer bleiben unverändert)
+function splitName(name) {
+  const t = String(name ?? '');
+  let m = t.match(/^([A-Za-z]+)(\d+)(['′’]*)$/);
+  if (m) return { base: m[1] + '′'.repeat(m[3].length), sub: m[2] };
+  m = t.match(/^([A-Za-z]+)_\{?([A-Za-z0-9]+)\}?$/);
+  if (m) return { base: m[1], sub: m[2] };
+  return null;
+}
+
+// Text mit tiefgestellten Indizes. Ohne names gilt das für das erste Wort (Beschriftung „D1 = 25.61 kN“),
+// mit names für jedes Wort, das ein Name aus der Liste ist (Sätze wie „Bekannt: A_z · gesucht: D1, U1.“).
+// Nach einem Index setzt der nächste Textteil die Grundlinie zurück (ein leeres tspan täte das nicht).
+function rich(content, size, names = null) {
+  const shift = r1(size * 0.28);
+  const small = r1(size * 0.78);
+  let out = '';
+  let lowered = false;
+  const emit = (text) => {
+    if (!text) return;
+    if (lowered) {
+      out += `<tspan dy="${-shift}">${escapeHtml(text)}</tspan>`;
+      lowered = false;
+    } else {
+      out += escapeHtml(text);
+    }
+  };
+  String(content).split(/(\s+)/).forEach((token, i) => {
+    const m = token.match(/^(.*?)([,.;:)]*)$/);
+    const core = m[1];
+    const isName = names ? names.has(core) : i === 0;
+    const p = isName ? splitName(core) : null;
+    if (!p) {
+      emit(token);
+      return;
+    }
+    emit(p.base);
+    out += `<tspan dy="${shift}" font-size="${small}">${escapeHtml(p.sub)}</tspan>`;
+    lowered = true;
+    emit(m[2]);
+  });
+  return out;
+}
+
+function textWidth(content, size) {
+  const plain = String(content).replace(/_/g, '');
+  let w = 0;
+  for (const ch of plain) w += /[0-9.,−\-+ ]/.test(ch) ? 0.56 : /[ilI'′|]/.test(ch) ? 0.3 : /[mwMW≙]/.test(ch) ? 0.85 : 0.6;
+  return w * size;
+}
+
+function textEl(x, y, content, { size = 12, anchor = 'middle', weight = '', italic = false, names = null } = {}) {
+  const extra = (weight ? ` font-weight="${weight}"` : '') + (italic ? ' font-style="italic"' : '');
+  return `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}"${extra} fill="currentColor" class="ff-halo" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${rich(content, size, names)}</text>`;
+}
+
+// Text in Zeilen von höchstens maxWidth px umbrechen
+function wrapText(text, size, maxWidth) {
+  const lines = [];
+  let current = '';
+  for (const word of String(text).split(/\s+/)) {
+    const next = current ? `${current} ${word}` : word;
+    if (current && textWidth(next, size) > maxWidth) {
+      lines.push(current);
+      current = word;
+    } else {
+      current = next;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+// Überschrift aus Teilen („ · “ dazwischen); passt ein Teil nicht mehr auf die Zeile, beginnt er eine neue
+function titleLines(parts, size, maxWidth) {
+  const lines = [];
+  for (const part of parts) {
+    const last = lines[lines.length - 1];
+    const joined = last ? `${last} · ${part}` : part;
+    if (last && textWidth(joined, size) * 1.06 <= maxWidth) lines[lines.length - 1] = joined;
+    else lines.push(...wrapText(part, size, maxWidth / 1.06));
+  }
+  return lines;
+}
+const TITLE = 13;
+const TITLE_STEP = 17;
+const titleSvg = (x, y, lines) => group('ink', lines.map((t, i) => textEl(x, y + i * TITLE_STEP, t, { size: TITLE, anchor: 'start', weight: 600 })).join(''));
+
+// Liang–Barsky: schneidet die Strecke das Rechteck?
+function segmentHitsRect(s, b) {
+  const dx = s.x2 - s.x1;
+  const dy = s.y2 - s.y1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [s.x1 - b.x1, b.x2 - s.x1, s.y1 - b.y1, b.y2 - s.y1];
+  let t0 = 0;
+  let t1 = 1;
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(p[i]) < 1e-12) {
+      if (q[i] < 0) return false;
+    } else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) {
+        if (t > t1) return false;
+        if (t > t0) t0 = t;
+      } else {
+        if (t < t0) return false;
+        if (t < t1) t1 = t;
+      }
+    }
+  }
+  return true;
+}
+
+// Strecke auf ein Rechteck zuschneiden (für Konstruktionslinien); null, wenn sie ausserhalb liegt
+function clipLine(x1, y1, x2, y2, b) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const p = [-dx, dx, -dy, dy];
+  const q = [x1 - b.x1, b.x2 - x1, y1 - b.y1, b.y2 - y1];
+  let t0 = 0;
+  let t1 = 1;
+  for (let i = 0; i < 4; i++) {
+    if (Math.abs(p[i]) < 1e-12) {
+      if (q[i] < 0) return null;
+    } else {
+      const t = q[i] / p[i];
+      if (p[i] < 0) t0 = Math.max(t0, t);
+      else t1 = Math.min(t1, t);
+    }
+  }
+  if (t0 >= t1) return null;
+  return [x1 + t0 * dx, y1 + t0 * dy, x1 + t1 * dx, y1 + t1 * dy];
+}
+
+// Einfaches Ausweichen: jede Beschriftung nimmt den ersten Kandidaten mit den kleinsten Kosten (Überdeckung anderer
+// Beschriftungen, Knoten und Pfeilspitzen teuer, Linien darunter billig, ausserhalb des Bilds teuer). Eine
+// Beschriftung mit optional = true entfällt, wenn sie nirgends frei Platz findet; crowded zählt die übrigen, die
+// trotzdem überdecken mussten.
+const OVERLAP = 100;
+function makePlacer(bounds) {
+  const boxes = [];
+  const segs = [];
+  const placer = {
+    boxes,
+    crowded: 0,
+    seg(x1, y1, x2, y2, weight = 1) {
+      segs.push({ x1, y1, x2, y2, weight });
+    },
+    block(box) {
+      boxes.push({ ...box, weight: 1 });
+    },
+    place(content, size, candidates, { optional = false } = {}) {
+      const w = textWidth(content, size) + 2;
+      const h = size * 1.15;
+      let best = null;
+      candidates.forEach((c, order) => {
+        const b = { x1: c.x - w / 2, x2: c.x + w / 2, y1: c.y - h / 2, y2: c.y + h / 2 };
+        let cost = order * 0.02;
+        for (const o of boxes) {
+          const ox = Math.min(b.x2, o.x2) - Math.max(b.x1, o.x1);
+          const oy = Math.min(b.y2, o.y2) - Math.max(b.y1, o.y1);
+          if (ox > 0 && oy > 0) cost += OVERLAP * o.weight + ox * oy * 0.2;
+        }
+        for (const s of segs) if (segmentHitsRect(s, b)) cost += 6 * s.weight;
+        if (bounds && (b.x1 < bounds.x1 || b.x2 > bounds.x2 || b.y1 < bounds.y1 || b.y2 > bounds.y2)) cost += 80;
+        if (!best || cost < best.cost) best = { x: c.x, y: c.y, b, cost };
+      });
+      if (!best) return null;
+      if (best.cost >= OVERLAP) {
+        if (optional) return null;
+        placer.crowded++;
+      }
+      boxes.push({ x1: best.b.x1 - 2, x2: best.b.x2 + 2, y1: best.b.y1 - 1, y2: best.b.y2 + 1, weight: 1, label: true });
+      return { x: best.x, y: best.y + size * 0.36, box: best.b };
+    },
+  };
+  return placer;
+}
+
+// Kandidaten neben einer Strecke: zuerst auf der bevorzugten Seite (Normale n), in der Mitte, dann weiter weg
+function segCandidates(x1, y1, x2, y2, nx, ny, content, size, gap = 4) {
+  const w = textWidth(content, size) + 2;
+  const h = size * 1.15;
+  const out = [];
+  for (const extra of [0, 9, 20, 34]) {
+    for (const side of [1, -1]) {
+      for (const t of [0.5, 0.38, 0.62, 0.26, 0.74, 0.14, 0.86]) {
+        const e = (Math.abs(nx) * w) / 2 + (Math.abs(ny) * h) / 2 + gap + extra;
+        out.push({ x: x1 + t * (x2 - x1) + side * nx * e, y: y1 + t * (y2 - y1) + side * ny * e });
+      }
+    }
+  }
+  return out;
+}
+
+// Kandidaten rund um einen Punkt, zuerst in Richtung (dx, dy)
+function pointCandidates(x, y, content, size, dx = 0, dy = -1, gap = 5) {
+  const w = textWidth(content, size) + 2;
+  const h = size * 1.15;
+  const base = Math.atan2(dy, dx);
+  const out = [];
+  for (const extra of [0, 8, 18, 30]) {
+    for (const k of [0, 1, -1, 2, -2, 3, -3, 4]) {
+      const a = base + (k * Math.PI) / 4;
+      const ux = Math.cos(a);
+      const uy = Math.sin(a);
+      const e = (Math.abs(ux) * w) / 2 + (Math.abs(uy) * h) / 2 + gap + extra;
+      out.push({ x: x + ux * e, y: y + uy * e });
+    }
+  }
+  return out;
+}
+
+// Normale einer Strecke, die vom Punkt (cx, cy) weg zeigt (Beschriftung aussen am Krafteck)
+function outward(x1, y1, x2, y2, cx, cy) {
+  const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+  let nx = -(y2 - y1) / len;
+  let ny = (x2 - x1) / len;
+  if (nx * ((x1 + x2) / 2 - cx) + ny * ((y1 + y2) / 2 - cy) < 0) {
+    nx = -nx;
+    ny = -ny;
+  }
+  return [nx, ny];
+}
+
+// Liegen zwei Strecken auf derselben Geraden und überdecken sich (mehr als 2 px)?
+function overlapsOnLine(a, b) {
+  const dx = a.x2 - a.x1;
+  const dy = a.y2 - a.y1;
+  const len = Math.hypot(dx, dy);
+  if (!(len > 0.5)) return false;
+  const dist = (x, y) => Math.abs(dx * (y - a.y1) - dy * (x - a.x1)) / len;
+  if (dist(b.x1, b.y1) > 1 || dist(b.x2, b.y2) > 1) return false;
+  const t = (x, y) => (dx * (x - a.x1) + dy * (y - a.y1)) / len;
+  const lo = Math.max(0, Math.min(t(b.x1, b.y1), t(b.x2, b.y2)));
+  const hi = Math.min(len, Math.max(t(b.x1, b.y1), t(b.x2, b.y2)));
+  return hi - lo > 2;
+}
+
+// Massstabsbalken mit Text „Massstab 1 cm ≙ … kN“; der Text steht rechts daneben oder, wenn er nicht passt, darunter
+function scaleBar(x, y, kNPerCm, maxWidth) {
+  let cm = 1;
+  for (const n of [4, 3, 2]) {
+    if (n * PX_PER_CM <= Math.min(180, maxWidth * 0.45)) {
+      cm = n;
+      break;
+    }
+  }
+  const len = cm * PX_PER_CM;
+  let out = line(x, y, x + len, y, 1.6);
+  for (let i = 0; i <= cm; i++) {
+    const tx = x + i * PX_PER_CM;
+    out += line(tx, y - (i === 0 || i === cm ? 5 : 3), tx, y + (i === 0 || i === cm ? 5 : 3), 1.2);
+  }
+  out += textEl(x, y + 17, '0', { size: 11 });
+  out += textEl(x + len, y + 17, `${plainNumber(cm * kNPerCm)} kN`, { size: 11 });
+  const caption = L(`Massstab 1 cm ≙ ${plainNumber(kNPerCm)} kN`, `Scale 1 cm ≙ ${plainNumber(kNPerCm)} kN`);
+  const beside = len + 16 + textWidth(caption, 12) <= maxWidth;
+  out += beside ? textEl(x + len + 16, y + 4, caption, { size: 12, anchor: 'start' }) : textEl(x, y + 34, caption, { size: 12, anchor: 'start' });
+  return { svg: group('ink', out, ' data-scale="1"'), height: beside ? 22 : 40 };
+}
+
+// Legende: kurze Linie in der Farbe und Text; bricht um, wenn die Breite nicht reicht. Liefert die Höhe.
+function legend(x, y, kinds, note, maxWidth) {
+  const names = {
+    tension: L('Zug', 'Tension'), compression: L('Druck', 'Compression'), zero: L('Nullstab', 'Zero bar'),
+    load: L('Last', 'Load'), reaction: L('Reaktion', 'Reaction'), external: L('Last / Lagerkraft', 'Load / reaction'),
+  };
+  let out = '';
+  let cx = x;
+  let cy = y;
+  const fit = (w) => {
+    if (cx > x && cx + w > x + maxWidth) {
+      cx = x;
+      cy += 17;
+    }
+  };
+  for (const kind of kinds) {
+    const t = names[kind];
+    const w = 23 + textWidth(t, 11.5);
+    fit(w);
+    out += group(kind, line(cx, cy - 4, cx + 18, cy - 4, 3) + textEl(cx + 23, cy, t, { size: 11.5, anchor: 'start' }));
+    cx += w + 16;
+  }
+  if (note) {
+    for (const part of wrapText(note.text, 11.5, maxWidth)) {
+      fit(textWidth(part, 11.5));
+      out += group(note.kind, textEl(cx, cy, part, { size: 11.5, anchor: 'start', names: note.names }));
+      cx += textWidth(part, 11.5) + 16;
+    }
+  }
+  return { svg: out, height: cy - y + 17 };
+}
+
+// Legende je nach Farbgebung: nach Vorzeichen die vorkommenden Arten, nach Stäben Hinweis und Orange für äussere Kräfte
+function legendFor(P, x, y, items, maxWidth, zeroNote) {
+  if (P.byBar) {
+    const kinds = items.some((it) => it.kind !== 'bar') ? ['external'] : [];
+    const text = L('Stäbe in ihrer Farbe wie im Lageplan', 'Bars in their colour as in the space diagram');
+    const first = legend(x, y, kinds, { kind: 'muted', text }, maxWidth);
+    if (!zeroNote) return first;
+    const second = legend(x, y + first.height, [], zeroNote, maxWidth);
+    return { svg: first.svg + second.svg, height: first.height + second.height };
+  }
+  const kinds = [];
+  for (const kind of ['tension', 'compression', 'load', 'reaction']) if (items.some((it) => P.kindOf(it) === kind)) kinds.push(kind);
+  return legend(x, y, kinds, zeroNote, maxWidth);
+}
+
+function wrapSvg(width, y0, height, body, extraClass = '') {
+  const w = Math.ceil(width);
+  const h = Math.ceil(height);
+  return `<svg xmlns="http://www.w3.org/2000/svg" class="ff-fig${extraClass ? ` ${extraClass}` : ''}" viewBox="0 ${r1(y0)} ${w} ${h}" width="${w}" height="${h}" color="${FORCE_COLORS.ink}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${STYLE}${body}</svg>`;
+}
+
+// ---------------------------------------------------------------- Krafteck eines Knotens
+
+// opts: width (px, Standard 640), scale (kN pro cm; leer = automatisch), decimals (2), withNode (freigeschnittener Knoten
+// links daneben, schmal darüber), maxHeight (px für das Krafteck), colorBy ('sign' | 'bar'), readOff (abgelesen:
+// ganze kN mit ≙). Liefert { svg, scale (kN pro cm), pxPerKN, width, height, crowded (Beschriftungen, die überdecken) }.
+export function drawForcePolygon(data, opts = {}) {
+  if (!data || !data.ok) return { svg: '', scale: null, pxPerKN: null };
+  const P = painter(opts);
+  const width0 = Math.max(260, Math.round(opts.width || 640));
+  const withNode = !!opts.withNode;
+  const narrow = width0 < NARROW;
+  const stacked = withNode && narrow;
+  const nodeW = withNode && !stacked ? Math.round(Math.min(300, Math.max(200, width0 * 0.36))) : 0;
+  const M = narrow ? 50 : 64;
+  const tiny = Math.max(data.scale, 1e-12) * 1e-9;
+  const step = data.step && data.step.construct && data.step.construct.possible ? data.step.construct : null;
+
+  // Kopf (bricht um, wenn er nicht in die Breite passt)
+  const sense = data.clockwise ? L('im Uhrzeigersinn', 'clockwise') : L('im Gegenuhrzeigersinn', 'counterclockwise');
+  const head = titleLines([L(`Kräfteplan zu Knoten ${data.label}`, `Force polygon for node ${data.label}`), sense], TITLE, width0 - 16);
+  const headH = 18 + (head.length - 1) * TITLE_STEP + 10;
+  // Freischnitt: links neben dem Krafteck oder (schmal) darüber
+  const R = withNode ? (stacked ? Math.min(width0 / 2 - 52, 76) : Math.min(nodeW / 2 - 44, 96)) : 0;
+  const nodeH = stacked ? 2 * R + 92 : 0;
+
+  // Ausdehnung des Kraftecks in kN
+  const pts = data.points.slice();
+  if (step && step.meet) pts.push(step.meet);
+  const xs = pts.map((p) => p[0]);
+  const zs = pts.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const spanX = Math.max(maxX - minX, tiny);
+  const spanZ = Math.max(maxZ - minZ, tiny);
+  const availW = Math.max(120, width0 - nodeW - 2 * M);
+  const availH = opts.maxHeight > 0 ? opts.maxHeight : Math.max(160, Math.min(480, availW * 0.95));
+  const kNPerCm = opts.scale > 0 ? opts.scale : niceScale((Math.max(spanX / availW, spanZ / availH) || 1) * PX_PER_CM);
+  const k = PX_PER_CM / kNPerCm;
+  const polyW = (maxX - minX) * k;
+  const polyH = (maxZ - minZ) * k;
+  // Nur ein vorgegebener Massstab, der nicht passt, macht die Zeichnung breiter
+  const width = opts.scale > 0 ? Math.max(width0, nodeW + 2 * M + polyW) : width0;
+  const panelX = nodeW;
+  const panelW = width - nodeW;
+  const top = headH + nodeH;
+  const bodyH = Math.max(polyH + 2 * M, withNode && !stacked ? 2 * R + 124 : 0);
+  const x0 = panelX + (panelW - polyW) / 2;
+  const y0 = top + (bodyH - polyH) / 2;
+  const X = (x) => x0 + (x - minX) * k;
+  const Y = (z) => y0 + (maxZ - z) * k;
+  const placer = makePlacer({ x1: panelX + 2, x2: width - 2, y1: top, y2: top + bodyH });
+
+  const parts = [titleSvg(8, 18, head)];
+  const labels = [];
+
+  // Konstruktion des Knotenschritts: Wirkungslinien der gesuchten Kräfte durch P und durch den Startpunkt
+  if (step) {
+    const clip = { x1: panelX + 6, x2: width - 6, y1: top + 4, y2: top + bodyH - 4 };
+    const far = (Math.hypot(spanX, spanZ) + 60 / k) * 1.5;
+    step.lines.forEach((ln) => {
+      const v = data.vectors.find((it) => it.key === ln.key);
+      const [px, pz] = ln.through;
+      const seg = clipLine(X(px - far * ln.dir[0]), Y(pz - far * ln.dir[1]), X(px + far * ln.dir[0]), Y(pz + far * ln.dir[1]), clip);
+      if (!seg) return;
+      placer.seg(...seg, 0.3);
+      parts.push(group('construct', line(...seg, 1.3, '6 4'), ` data-ref="${v ? v.ref : ''}" data-construct="1"`));
+    });
+    if (step.meet) parts.push(group('ink', `<circle cx="${r1(X(step.meet[0]))}" cy="${r1(Y(step.meet[1]))}" r="4" fill="none" stroke="currentColor" stroke-width="1.2"/>`));
+  }
+
+  // Krafteck: Pfeile in Umlaufrichtung
+  const cx = X(data.points.reduce((s, p) => s + p[0], 0) / data.points.length);
+  const cy = Y(data.points.reduce((s, p) => s + p[1], 0) / data.points.length);
+  const drawn = data.vectors.filter((v) => v.F > tiny);
+  for (const v of drawn) {
+    const [x1, y1, x2, y2] = [X(v.from[0]), Y(v.from[1]), X(v.to[0]), Y(v.to[1])];
+    placer.seg(x1, y1, x2, y2, 1);
+    placer.block({ x1: x2 - 6, x2: x2 + 6, y1: y2 - 6, y2: y2 + 6 });
+    parts.push(P.paint(v, arrow(x1, y1, x2, y2, 2.8, 12), ` data-ref="${v.ref}" data-key="${v.key}"${v.known ? '' : ' data-unknown="1"'}`));
+  }
+  for (const p of data.points) parts.push(group('ink', `<circle cx="${r1(X(p[0]))}" cy="${r1(Y(p[1]))}" r="2.2" fill="currentColor"/>`));
+  // Startpunkt
+  const sx = X(data.points[0][0]);
+  const sy = Y(data.points[0][1]);
+  parts.push(group('ink', `<circle cx="${r1(sx)}" cy="${r1(sy)}" r="5.5" fill="none" stroke="currentColor" stroke-width="1.6"/>`, ' data-start="1"'));
+  placer.block({ x1: sx - 7, x2: sx + 7, y1: sy - 7, y2: sy + 7 });
+  // Schlussfehler sichtbar machen (sollte nie vorkommen)
+  if (!data.closed) {
+    const last = data.points[data.points.length - 1];
+    parts.push(group('compression', line(X(last[0]), Y(last[1]), sx, sy, 1.4, '3 3')));
+  }
+  for (const v of drawn) {
+    const [x1, y1, x2, y2] = [X(v.from[0]), Y(v.from[1]), X(v.to[0]), Y(v.to[1])];
+    const [nx, ny] = outward(x1, y1, x2, y2, cx, cy);
+    const content = `${v.label} ${P.relation} ${P.value(v, { signed: true })}${P.byBar ? P.stateWord(v) : ''}`;
+    const at = placer.place(content, 12, segCandidates(x1, y1, x2, y2, nx, ny, content, 12));
+    labels.push(P.paint(v, textEl(at.x, at.y, content, { size: 12 }), ` data-ref="${v.ref}"`, 'lbl'));
+  }
+  const startText = L('Start', 'Start');
+  const sAt = placer.place(startText, 11, pointCandidates(sx, sy, startText, 11, -1, 1, 8), { optional: true });
+  if (sAt) labels.push(group('muted', textEl(sAt.x, sAt.y, startText, { size: 11 })));
+
+  // Freigeschnittener Knoten mit den Kraftrichtungen
+  let freeCrowded = 0;
+  if (withNode) {
+    const fb = freeBody(data, stacked ? { x: width / 2, y: headH + R + 32, R, P } : { x: nodeW / 2, y: top + bodyH / 2 - 14, R, P });
+    parts.push(fb.svg);
+    freeCrowded = fb.crowded;
+  }
+
+  // Fuss: Massstab, Legende mit Nullstäben, Knotenschritt in Worten
+  let fy = top + bodyH + 20;
+  const footX = stacked || !withNode ? 10 : panelX + 10;
+  const footW = width - footX - 10;
+  const bar = scaleBar(footX, fy, kNPerCm, footW);
+  parts.push(bar.svg);
+  fy += bar.height + 12;
+  const zero = data.vectors.filter((v) => v.kind === 'bar' && P.kindOf(v) === 'zero').map((v) => v.label);
+  const zeroNote = zero.length ? { kind: 'zero', names: new Set(zero), text: L(`Nullstab (Länge 0): ${zero.join(', ')}`, `Zero bar (length 0): ${zero.join(', ')}`) } : null;
+  const leg = legendFor(P, footX, fy, drawn, footW, zeroNote);
+  parts.push(leg.svg);
+  fy += leg.height;
+  if (data.step) {
+    const names = new Set(data.vectors.map((v) => v.label));
+    const lines = wrapText(stepText(data), 11.5, width - 20);
+    lines.forEach((text, i) => parts.push(group('muted', textEl(10, fy + 6 + i * 15, text, { size: 11.5, anchor: 'start', names }), ' data-step-note="1"')));
+    fy += lines.length * 15 + 6;
+  }
+  const height = fy + 4;
+  const yMin = Math.min(0, ...placer.boxes.map((b) => b.y1 - 4));
+  const yMax = Math.max(height, ...placer.boxes.map((b) => b.y2 + 4));
+  const svg = wrapSvg(width, yMin, yMax - yMin, parts.join('') + labels.join(''), 'ff-polygon');
+  return { svg, scale: kNPerCm, pxPerKN: k, width, height: yMax - yMin, crowded: placer.crowded + freeCrowded };
+}
+
+// Text zum Knotenschritt: was bekannt ist, was gesucht ist und wie man das Krafteck schliesst
+function stepText(data) {
+  const name = (key) => {
+    const v = data.vectors.find((it) => it.key === key);
+    return v ? v.label : key;
+  };
+  const known = data.step.known.map(name).join(', ') || '–';
+  const unknown = data.step.unknown.map(name);
+  const head = L(`Bekannt: ${known} · gesucht: ${unknown.join(', ') || '–'}.`, `Known: ${known} · unknown: ${unknown.join(', ') || '–'}.`);
+  const c = data.step.construct;
+  if (!c) return `${head} ${L('Alle Kräfte bekannt: Das Krafteck ist die Probe.', 'All forces known: the polygon is the check.')}`;
+  if (!c.possible && c.reason === 'tooMany') return `${head} ${L('Mehr als zwei Unbekannte – an diesem Knoten allein nicht lösbar.', 'More than two unknowns – not solvable at this node alone.')}`;
+  if (!c.possible) return `${head} ${L('Die Richtungen der gesuchten Kräfte sind parallel – so schliesst sich das Krafteck nicht.', 'The unknown forces are parallel – the polygon cannot be closed this way.')}`;
+  if (unknown.length === 1) {
+    return `${head} ${L(`${unknown[0]} führt vom Ende der bekannten Kräfte zurück zum Startpunkt.`, `${unknown[0]} runs from the end of the known forces back to the start.`)}`;
+  }
+  return `${head} ${L(
+    `Richtung von ${unknown[0]} durch das Ende der bekannten Kräfte, Richtung von ${unknown[1]} durch den Startpunkt: Ihr Schnittpunkt schliesst das Krafteck. Die Pfeilrichtung am Knoten zeigt Zug (vom Knoten weg) oder Druck (zum Knoten hin).`,
+    `Direction of ${unknown[0]} through the end of the known forces, direction of ${unknown[1]} through the start: their intersection closes the polygon. The arrow at the node shows tension (away from the node) or compression (towards it).`,
+  )}`;
+}
+
+// Knoten mit Stabstummeln und Kraftpfeilen: Zug zeigt vom Knoten weg, Druck zum Knoten hin; Lasten und Reaktionen
+// auf ihrer Seite (drückend oder ziehend) wie im Krafteck
+function freeBody(data, { x, y, R, P }) {
+  const parts = [];
+  const placer = makePlacer(null);
+  const bodies = [];
+  const lbls = [];
+  // Erst alle Stummel und Pfeile als Hindernis, dazu Titel und Erklärzeilen, dann die Namen
+  const caption = L(`Knoten ${data.label} freigeschnitten`, `Free body of node ${data.label}`);
+  const notes = [L('Zug: Pfeil vom Knoten weg', 'Tension: arrow away from node'), L('Druck: Pfeil zum Knoten hin', 'Compression: arrow towards node')];
+  const capY = y - R - 20;
+  const ty = y + R + 30;
+  const half = (text, size) => (textWidth(text, size) * 1.06) / 2 + 2;
+  placer.block({ x1: x - half(caption, 12), x2: x + half(caption, 12), y1: capY - 12, y2: capY + 4 });
+  const noteHalf = Math.max(...notes.map((t) => half(t, 11)));
+  placer.block({ x1: x - noteHalf, x2: x + noteHalf, y1: ty - 11, y2: ty + 19 });
+  placer.block({ x1: x - 7, x2: x + 7, y1: y - 7, y2: y + 7 });
+  for (const v of data.vectors) {
+    if (v.kind === 'bar') {
+      placer.seg(x, y, x + R * v.ux, y - R * v.uz, 1);
+    } else {
+      const a = (v.pos * Math.PI) / 180;
+      placer.seg(x + 0.16 * R * Math.cos(a), y - 0.16 * R * Math.sin(a), x + 0.96 * R * Math.cos(a), y - 0.96 * R * Math.sin(a), 1);
+    }
+  }
+  for (const v of data.vectors) {
+    const kind = P.kindOf(v);
+    if (v.kind === 'bar') {
+      const dx = v.ux;
+      const dy = -v.uz;
+      const ex = x + R * dx;
+      const ey = y + R * dy;
+      let body = group('muted', line(x, y, ex, ey, 1.4, kind === 'zero' ? '4 3' : ''));
+      if (kind !== 'zero') {
+        const [a, b] = kind === 'tension' ? [0.3, 0.84] : [0.84, 0.3];
+        body += P.paint(v, arrow(x + a * R * dx, y + a * R * dy, x + b * R * dx, y + b * R * dy, 2.8, 11));
+      }
+      bodies.push(`<g data-ref="${v.ref}">${body}</g>`);
+      const content = kind === 'zero' ? `${v.label} = 0` : v.label;
+      const at = placer.place(content, 12, pointCandidates(ex, ey, content, 12, dx, dy, 3));
+      lbls.push(P.paint(v, textEl(at.x, at.y, content, { size: 12 }), ` data-ref="${v.ref}"`));
+    } else {
+      const a = (v.pos * Math.PI) / 180;
+      const dx = Math.cos(a);
+      const dy = -Math.sin(a);
+      const [p, q] = v.side === 'pull' ? [0.16, 0.96] : [0.96, 0.16];
+      bodies.push(P.paint(v, arrow(x + p * R * dx, y + p * R * dy, x + q * R * dx, y + q * R * dy, 2.6, 11), ` data-ref="${v.ref}"`));
+      const at = placer.place(v.label, 12, pointCandidates(x + 0.96 * R * dx, y + 0.96 * R * dy, v.label, 12, dx, dy, 3));
+      lbls.push(P.paint(v, textEl(at.x, at.y, v.label, { size: 12 }), ` data-ref="${v.ref}"`));
+    }
+  }
+  parts.push(...bodies);
+  parts.push(group('ink', `<circle cx="${r1(x)}" cy="${r1(y)}" r="5" fill="#ffffff" class="ff-knot" stroke="currentColor" stroke-width="1.6"/>`, ` data-ref="P:${data.node}"`));
+  parts.push(...lbls);
+  parts.push(group('ink', textEl(x, capY, caption, { size: 12, weight: 600 })));
+  parts.push(group(P.byBar ? 'muted' : 'tension', textEl(x, ty, notes[0], { size: 11 })));
+  parts.push(group(P.byBar ? 'muted' : 'compression', textEl(x, ty + 15, notes[1], { size: 11 })));
+  return { svg: `<g class="ff-node">${parts.join('')}</g>`, crowded: placer.crowded };
+}
+
+// ---------------------------------------------------------------- Cremonaplan
+
+// opts: width (640), scale (kN pro cm; leer = automatisch), decimals (2), withTruss (Lageplan mit Feldern oben,
+// Standard ja), node (Knoten-ID: dessen Krafteck im Plan hervorheben), maxHeight (px für den Plan), colorBy ('sign' |
+// 'bar'; nach Stäben stehen die Werte mit Vorzeichen, Zug +, Druck −), readOff (ganze kN mit ≙).
+// Beschriftung „B_z = 20.00 kN“ wie im Krafteck; schmal nur die Namen (die Werte stehen in der Tabelle).
+export function drawCremona(data, opts = {}) {
+  if (!data || !data.ok) return { svg: '', scale: null, pxPerKN: null };
+  const P = painter(opts);
+  const width0 = Math.max(280, Math.round(opts.width || 640));
+  const compact = width0 < NARROW;
+  const withTruss = opts.withTruss !== false;
+  const parts = [];
+  const labels = [];
+  let y = 0;
+  const placers = [];
+
+  if (withTruss) {
+    const out = trussPanel(data, { width: width0, y, P, compact });
+    parts.push(out.svg);
+    labels.push(out.labels);
+    placers.push(out.placer);
+    y += out.height;
+  }
+
+  // Kräfteplan
+  const M = compact ? 44 : 64;
+  const sense = data.clockwise ? L('Umlaufsinn: Uhrzeigersinn', 'direction: clockwise') : L('Umlaufsinn: Gegenuhrzeigersinn', 'direction: counterclockwise');
+  const titleParts = [L('Cremonaplan (Gesamtkrafteck)', 'Cremona diagram (combined force polygon)'), sense];
+  if (compact) titleParts.push(L('Werte in der Tabelle der Stabkräfte', 'values in the bar forces table'));
+  const head = titleLines(titleParts, TITLE, width0 - 16);
+  parts.push(titleSvg(8, y + 18, head));
+  const top = y + 18 + (head.length - 1) * TITLE_STEP + 10;
+  const pts = data.fields.map((f) => [f.x, f.z]);
+  const xs = pts.map((p) => p[0]);
+  const zs = pts.map((p) => p[1]);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const tiny = Math.max(data.scale, 1e-12) * 1e-9;
+  const spanX = Math.max(maxX - minX, tiny);
+  const spanZ = Math.max(maxZ - minZ, tiny);
+  const availW = Math.max(120, width0 - 2 * M);
+  const availH = opts.maxHeight > 0 ? opts.maxHeight : Math.max(200, Math.min(560, availW * 0.9));
+  const kNPerCm = opts.scale > 0 ? opts.scale : niceScale((Math.max(spanX / availW, spanZ / availH) || 1) * PX_PER_CM);
+  const k = PX_PER_CM / kNPerCm;
+  const polyW = (maxX - minX) * k;
+  const polyH = (maxZ - minZ) * k;
+  const width = opts.scale > 0 ? Math.max(width0, polyW + 2 * M) : width0;
+  const x0 = (width - polyW) / 2;
+  const y0 = top + M;
+  const X = (x) => x0 + (x - minX) * k;
+  const Y = (z) => y0 + (maxZ - z) * k;
+  const bodyBottom = y0 + polyH + M;
+  const placer = makePlacer({ x1: 2, x2: width - 2, y1: top, y2: bodyBottom });
+  placers.push(placer);
+
+  const byLabel = new Map(data.fields.map((f) => [f.label, f]));
+  const cx = X(xs.reduce((s, v) => s + v, 0) / xs.length);
+  const cy = Y(zs.reduce((s, v) => s + v, 0) / zs.length);
+  const highlight = opts.node !== undefined && opts.node !== null ? data.nodes.find((n) => n.node === opts.node) : null;
+
+  // Hervorgehobener Knoten: sein Krafteck als Fläche mit Pfeilen in Umlaufrichtung
+  if (highlight && highlight.fields.length > 2) {
+    const d = highlight.fields.map((lb, i) => `${i ? 'L' : 'M'}${r1(X(byLabel.get(lb).x))},${r1(Y(byLabel.get(lb).z))}`).join(' ');
+    parts.push(`<path d="${d} Z" class="ff-hi" fill="rgba(15,118,110,0.13)" stroke="none" data-node="${highlight.node}"/>`);
+  }
+
+  // Stäbe als Strecken zwischen ihren Feldern (ohne Pfeil: jeder Stab gehört zu zwei Kraftecken)
+  const segs = [];
+  for (const b of data.bars) {
+    if (b.F <= tiny) continue;
+    const s = { item: b, ref: b.ref, label: b.label, x1: X(b.p[0]), y1: Y(b.p[1]), x2: X(b.q[0]), y2: Y(b.q[1]) };
+    segs.push(s);
+    placer.seg(s.x1, s.y1, s.x2, s.y2, 1);
+    parts.push(P.paint(b, line(s.x1, s.y1, s.x2, s.y2, 2.4), ` data-ref="${b.ref}"`));
+  }
+  // Lastlinie mit Pfeilen in Umlaufrichtung. Liegen Pfeile aufeinander (z. B. Lasten nach unten, Reaktionen nach
+  // oben auf derselben Geraden), wird der spätere um 7 px seitlich versetzt; die Feldpunkte bleiben auf der Linie.
+  const lineSegs = [];
+  for (const s of data.loadLine) {
+    const seg = { item: s, ref: s.ref, label: s.label, x1: X(s.p[0]), y1: Y(s.p[1]), x2: X(s.q[0]), y2: Y(s.q[1]) };
+    const len = Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1);
+    if (len > 0.5) {
+      let nx = -(seg.y2 - seg.y1) / len;
+      let ny = (seg.x2 - seg.x1) / len;
+      if (nx < -1e-9 || (Math.abs(nx) <= 1e-9 && ny < 0)) {
+        nx = -nx;
+        ny = -ny;
+      }
+      for (const off of [0, 7, -7, 14, -14, 21, -21]) {
+        const c = { x1: seg.x1 + nx * off, y1: seg.y1 + ny * off, x2: seg.x2 + nx * off, y2: seg.y2 + ny * off };
+        if (!lineSegs.some((o) => overlapsOnLine(o, c))) {
+          Object.assign(seg, c);
+          break;
+        }
+      }
+    }
+    lineSegs.push(seg);
+    placer.seg(seg.x1, seg.y1, seg.x2, seg.y2, 1);
+    // Pfeilspitze freihalten (keine Feldbuchstaben darauf)
+    placer.block({ x1: seg.x2 - 7, x2: seg.x2 + 7, y1: seg.y2 - 7, y2: seg.y2 + 7 });
+    parts.push(P.paint(s, arrow(seg.x1, seg.y1, seg.x2, seg.y2, 2.8, 12), ` data-ref="${s.ref}" data-key="${s.key}"`));
+  }
+  // Pfeile des hervorgehobenen Kraftecks
+  if (highlight) {
+    for (const it of highlight.items) {
+      const a = byLabel.get(it.from);
+      const b = byLabel.get(it.to);
+      const bar = data.bars.find((x) => x.key === it.key);
+      if (!bar || bar.F <= tiny) continue;
+      placer.block({ x1: X(b.x) - 7, x2: X(b.x) + 7, y1: Y(b.z) - 7, y2: Y(b.z) + 7 });
+      parts.push(P.paint(bar, arrow(X(a.x), Y(a.z), X(b.x), Y(b.z), 3, 12), ` data-ref="${bar.ref}" data-node="${highlight.node}"`));
+    }
+  }
+  // Feldpunkte
+  for (const f of data.fields) {
+    const px = X(f.x);
+    const py = Y(f.z);
+    parts.push(group('ink', `<circle cx="${r1(px)}" cy="${r1(py)}" r="2.6" fill="currentColor"/>`, ` data-field="${escapeHtml(f.label)}"`));
+    placer.block({ x1: px - 3, x2: px + 3, y1: py - 3, y2: py + 3 });
+  }
+  // Beschriftungen: zuerst die Felder (kurz), dann Lastlinie und Stäbe
+  for (const f of data.fields) {
+    const px = X(f.x);
+    const py = Y(f.z);
+    let dx = px - cx;
+    let dy = py - cy;
+    if (Math.hypot(dx, dy) < 1) {
+      dx = -1;
+      dy = -1;
+    }
+    const at = placer.place(f.label, 13, pointCandidates(px, py, f.label, 13, dx, dy, 4));
+    labels.push(group('ink', textEl(at.x, at.y, f.label, { size: 13, weight: 700, italic: f.kind === 'outer' }), ` data-field="${escapeHtml(f.label)}"`));
+  }
+  // „Name = Wert“; findet das nirgends frei Platz, nur der Name (schmal immer nur der Name). Stabnamen entfallen
+  // schmal, wenn auch der Name keinen Platz hat; Kräfte der Lastlinie stehen immer.
+  const size = 11.5;
+  for (const s of [...lineSegs, ...segs]) {
+    const [nx, ny] = outward(s.x1, s.y1, s.x2, s.y2, cx, cy);
+    const tries = compact ? [s.label] : [`${s.label} ${P.relation} ${P.value(s.item, { signed: true })}`, s.label];
+    let at = null;
+    let content = '';
+    for (const [i, text] of tries.entries()) {
+      const last = i === tries.length - 1;
+      content = text;
+      at = placer.place(text, size, segCandidates(s.x1, s.y1, s.x2, s.y2, nx, ny, text, size, 3), { optional: !last || (compact && s.item.kind === 'bar') });
+      if (at) break;
+    }
+    if (at) labels.push(P.paint(s.item, textEl(at.x, at.y, content, { size }), ` data-ref="${s.ref}"`, 'lbl'));
+  }
+
+  // Fuss
+  let fy = bodyBottom + 20;
+  const bar = scaleBar(10, fy, kNPerCm, width - 20);
+  parts.push(bar.svg);
+  fy += bar.height + 12;
+  const zero = data.bars.filter((b) => P.kindOf(b) === 'zero').map((b) => b.label);
+  const zeroNote = zero.length ? { kind: 'zero', names: new Set(zero), text: L(`Nullstäbe (ein Punkt im Plan): ${zero.join(', ')}`, `Zero bars (a point in the diagram): ${zero.join(', ')}`) } : null;
+  const leg = legendFor(P, 10, fy, [...segs, ...lineSegs].map((s) => s.item), width - 20, zeroNote);
+  parts.push(leg.svg);
+  const height = fy + leg.height + 2;
+  const allBoxes = placers.flatMap((p) => p.boxes);
+  const yMin = Math.min(0, ...allBoxes.map((b) => b.y1 - 4));
+  const yMax = Math.max(height, ...allBoxes.map((b) => b.y2 + 4));
+  const svg = wrapSvg(width, yMin, yMax - yMin, parts.join('') + labels.join(''), 'ff-cremona');
+  return { svg, scale: kNPerCm, pxPerKN: k, width, height: yMax - yMin, crowded: placers.reduce((s, p) => s + p.crowded, 0) };
+}
+
+// Lageplan: Fachwerk, äussere Kräfte aussen (Pfeile auf ihrer Seite), Feldbezeichnungen a, b … und 1, 2 …;
+// Stabnamen nur, wo sie frei Platz finden (Knoten und Felder gehen vor)
+function trussPanel(data, { width, y, P, compact }) {
+  const g = data.geometry;
+  const xs = g.nodes.map((n) => n.x);
+  const zs = g.nodes.map((n) => n.z);
+  const minX = Math.min(...xs);
+  const maxX = Math.max(...xs);
+  const minZ = Math.min(...zs);
+  const maxZ = Math.max(...zs);
+  const M = compact ? 48 : 78;
+  const ARROW = compact ? 32 : 40;
+  const head = titleLines([L('Lageplan mit Feldern', 'Space diagram with fields'), L('Bow’sche Bezeichnung', 'Bow’s notation')], TITLE, width - 16);
+  const top = y + 18 + (head.length - 1) * TITLE_STEP + 10;
+  const availW = width - 2 * M;
+  const availH = Math.min(300, width * 0.42);
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+  const s = Math.min(spanX > 0 ? availW / spanX : Infinity, spanZ > 0 ? availH / spanZ : Infinity, 400);
+  const scale = Number.isFinite(s) ? s : 100;
+  const X = (x) => M + (availW - spanX * scale) / 2 + (x - minX) * scale;
+  const Y = (z) => top + M * 0.7 + (maxZ - z) * scale;
+  const bottom = Y(minZ) + M * 0.7;
+  const placer = makePlacer({ x1: 2, x2: width - 2, y1: top, y2: bottom });
+  const nodes = new Map(g.nodes.map((n) => [n.id, n]));
+  const parts = [titleSvg(8, y + 18, head)];
+  const labels = [];
+  for (const b of g.bars) {
+    const A = nodes.get(b.a);
+    const B = nodes.get(b.b);
+    const kind = P.kindOf(b);
+    placer.seg(X(A.x), Y(A.z), X(B.x), Y(B.z), 1);
+    parts.push(P.paint(b, line(X(A.x), Y(A.z), X(B.x), Y(B.z), 2.6, kind === 'zero' ? '5 4' : ''), ` data-ref="A:${b.id}" data-ends="P:${b.a},P:${b.b}"`));
+  }
+  for (const f of g.externals) {
+    const n = nodes.get(f.node);
+    const a = (f.pos * Math.PI) / 180;
+    const dx = Math.cos(a);
+    const dy = -Math.sin(a);
+    const [p, q] = f.side === 'pull' ? [6, ARROW] : [ARROW, 6];
+    const px = X(n.x);
+    const py = Y(n.z);
+    placer.seg(px + 6 * dx, py + 6 * dy, px + ARROW * dx, py + ARROW * dy, 1);
+    const tipX = px + q * dx;
+    const tipY = py + q * dy;
+    placer.block({ x1: tipX - 5, x2: tipX + 5, y1: tipY - 5, y2: tipY + 5 });
+    parts.push(P.paint(f, arrow(px + p * dx, py + p * dy, tipX, tipY, 2.4, 10), ` data-ref="${f.ref}" data-key="${f.key}"`));
+  }
+  for (const n of g.nodes) {
+    parts.push(group('ink', `<circle cx="${r1(X(n.x))}" cy="${r1(Y(n.z))}" r="3.6" fill="#ffffff" class="ff-knot" stroke="currentColor" stroke-width="1.4"/>`, ` data-ref="P:${n.id}"`));
+    placer.block({ x1: X(n.x) - 6, x2: X(n.x) + 6, y1: Y(n.z) - 6, y2: Y(n.z) + 6 });
+  }
+  // Feldbezeichnungen zuerst (wichtigste Beschriftung), dann Kräfte, zuletzt die Stabnamen
+  for (const f of data.fields) {
+    if (!f.anchor) continue;
+    const ax = X(f.anchor.x);
+    const ay = Y(f.anchor.z);
+    const outer = f.kind === 'outer';
+    const dx = f.anchor.dx;
+    const dy = -f.anchor.dz;
+    const base = outer ? [ax + dx * 20, ay + dy * 20] : [ax, ay];
+    const cands = outer ? pointCandidates(base[0], base[1], f.label, 14, dx, dy, 0) : [{ x: ax, y: ay }, ...pointCandidates(ax, ay, f.label, 14, 0, -1, 2)];
+    const at = placer.place(f.label, 14, cands);
+    labels.push(group(outer ? 'ink' : 'muted', textEl(at.x, at.y, f.label, { size: 14, weight: 700, italic: outer }), ` data-field="${escapeHtml(f.label)}"`));
+  }
+  for (const f of g.externals) {
+    const n = nodes.get(f.node);
+    const a = (f.pos * Math.PI) / 180;
+    const dx = Math.cos(a);
+    const dy = -Math.sin(a);
+    const at = placer.place(f.label, 12, pointCandidates(X(n.x) + ARROW * dx, Y(n.z) + ARROW * dy, f.label, 12, dx, dy, 3));
+    labels.push(P.paint(f, textEl(at.x, at.y, f.label, { size: 12 }), ` data-ref="${f.ref}"`, 'lbl'));
+  }
+  for (const b of g.bars) {
+    const A = nodes.get(b.a);
+    const B = nodes.get(b.b);
+    const [x1, y1, x2, y2] = [X(A.x), Y(A.z), X(B.x), Y(B.z)];
+    const len = Math.hypot(x2 - x1, y2 - y1) || 1;
+    const at = placer.place(b.label, 11, segCandidates(x1, y1, x2, y2, -(y2 - y1) / len, (x2 - x1) / len, b.label, 11, 2), { optional: true });
+    if (at) labels.push(P.paint(b, textEl(at.x, at.y, b.label, { size: 11 }), ` data-ref="A:${b.id}"`, 'lbl'));
+  }
+  return { svg: parts.join(''), labels: labels.join(''), height: bottom - y + 6, placer };
+}

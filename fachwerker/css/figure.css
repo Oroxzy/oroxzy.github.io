@@ -1,0 +1,94 @@
+/* Systemskizze (js/figure.js), Wurzel <svg class="figure fw-sketch">.
+   Hell: Die Farben stehen als Attribut am Element (Kraftfarben aus js/colors.js, Export und Druck ohne CSS); hier wird
+   hell nichts überschrieben, damit js/colors.js die einzige Quelle bleibt.
+   Dunkel (nur am Bildschirm, html[data-theme="dark"] wie shared/app.css): Variablen je Rolle, über Klassen zugeordnet.
+   Druck und Bild-Export (Klasse print) bleiben immer hell. Markierung (hl-sel/hl-hover), Abblenden, Raster und Masse
+   kommen aus shared/app.css; deren Regeln mit #figure gehen diesen hier vor. */
+
+/* Text nicht markierbar, Ziffern gleich breit */
+.fw-sketch text { -webkit-user-select: none; user-select: none; font-variant-numeric: tabular-nums; }
+
+/* Nur Anzeige, keine Treffer: Unterlagen, Schnitt, Massketten, Vorschau, Koordinatenkreuz/Ursprung, Legende, Meterzahlen */
+.fw-sketch :is(.fw-under, .fw-cut-layer, .fw-dims, .fw-preview, .fw-axes, .fw-fig-legend, .fw-ruler, .fw-cut-number, .fw-note) { pointer-events: none; }
+
+/* Freies Pfeilende einer Last: Richtung ziehen (app.css setzt bei .drag.edge ew-resize) */
+.figure .fw-load-end.drag.edge { cursor: crosshair; }
+.figure .fw-load-end .grip { stroke: #0f766e; }
+
+/* Abblenden bei Auswahl bzw. Hover aus der Tabelle: Werte und Lasten bleiben lesbar (app.css: 0.25 / 0.45) */
+#figure[data-dim="1"] svg.fw-sketch.has-sel [data-ref]:not(.hl-sel):not(.hl-hover) { opacity: 0.5; }
+#figure[data-dim="1"] svg.fw-sketch.has-hover:not(.has-sel) [data-ref]:not(.hl-hover) { opacity: 0.6; }
+
+@media screen {
+  html[data-theme="dark"] .fw-sketch:not(.print) {
+    --fw-ink: #e5e7eb; /* Knoten, Lager, Schrift */
+    --fw-member: #94a3b8; /* Schraffur */
+    --fw-muted: #94a3b8; /* Koordinatenkreuz, Legende */
+    --fw-muted-text: #a3b0c2;
+    --fw-paper: var(--card, #171d26); /* Füllung von Knoten, Symbolen, Schildern; Saum der Schrift */
+    --fw-tension: #6bbcc8; /* Desktop-Töne, auf dunklem Grund auch als Schrift lesbar */
+    --fw-compression: #ff6a61;
+    --fw-zero: #9aa3ad;
+    --fw-unsolved: #cbd5e1;
+    --fw-reaction: #4ade80;
+    --fw-load: #f1f5f9;
+    --fw-cut: #a78bfa;
+    --fw-mech: #f87171;
+    --fw-redundant: #fbbf24;
+    --fw-preview: #2dd4bf; /* Petrol, hell */
+    --fw-plan-load: #fb923c; /* Lasten und Lagerkräfte im Modus „je Stab“ */
+  }
+
+  /* neutrale Zeichenfarben (eigene Konstanten von figure.js) */
+  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#1f2933"] { stroke: var(--fw-ink); }
+  html[data-theme="dark"] .fw-sketch:not(.print) [fill="#1f2933"] { fill: var(--fw-ink); }
+  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#52606d"] { stroke: var(--fw-member); }
+  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#64748b"] { stroke: var(--fw-muted); }
+  html[data-theme="dark"] .fw-sketch:not(.print) [fill="#64748b"] { fill: var(--fw-muted-text); }
+  html[data-theme="dark"] .fw-sketch:not(.print) [fill="#ffffff"] { fill: var(--fw-paper); }
+  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#ffffff"] { stroke: var(--fw-paper); }
+
+  /* Stäbe, Dreiecke, Nullstab-Zeichen, Wertschilder und Legende nach Vorzeichen */
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-tension:not(.fw-own) :is(.fw-bar-line, .fw-tri, .fw-leader, rect),
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-swatch.fw-tension { stroke: var(--fw-tension); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-tension:not(.fw-own) text { fill: var(--fw-tension); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-compression:not(.fw-own) :is(.fw-bar-line, .fw-tri, .fw-leader, rect),
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-swatch.fw-compression { stroke: var(--fw-compression); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-compression:not(.fw-own) text { fill: var(--fw-compression); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-zero :is(.fw-bar-line, .fw-zero-mark, .fw-leader, rect),
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-swatch.fw-zero { stroke: var(--fw-zero); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-zero text { fill: var(--fw-zero); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-plain:not(.fw-own) :is(.fw-bar-line, .fw-leader, rect) { stroke: var(--fw-unsolved); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-plain:not(.fw-own) text { fill: var(--fw-unsolved); }
+  /* Farbe je Stab (colorBy 'bar'): dunkle Palette aus js/colors.js, je Stab als Variable --fw-own-dark */
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-own :is(.fw-bar-line, .fw-tri, .fw-leader, rect) { stroke: var(--fw-own-dark); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-own text { fill: var(--fw-own-dark); }
+
+  /* Lagerreaktionen und Lasten */
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-reaction :is(line, path) { stroke: var(--fw-reaction); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-reaction :is(path, text) { fill: var(--fw-reaction); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-load :is(line, path):not([stroke="transparent"]) { stroke: var(--fw-load); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-load path, html[data-theme="dark"] .fw-sketch:not(.print) .fw-load-label text { fill: var(--fw-load); }
+  /* Modus „je Stab“: Lasten und Lagerkräfte orange wie im Kräfteplan */
+  html[data-theme="dark"] .fw-sketch.fw-by-bar:not(.print) :is(.fw-load, .fw-reaction) :is(line, path):not([stroke="transparent"]) { stroke: var(--fw-plan-load); }
+  html[data-theme="dark"] .fw-sketch.fw-by-bar:not(.print) :is(.fw-load, .fw-reaction) path,
+  html[data-theme="dark"] .fw-sketch.fw-by-bar:not(.print) :is(.fw-load-label, .fw-reaction) text { fill: var(--fw-plan-load); }
+
+  /* Ritterschnitt, beweglicher Teil, überzählige Stäbe, Eingabefehler, Vorschau */
+  html[data-theme="dark"] .fw-sketch:not(.print) :is(.fw-cut-line, .fw-cut-mark, .fw-cut-bar, .fw-cut-side) { stroke: var(--fw-cut); }
+  html[data-theme="dark"] .fw-sketch:not(.print) circle.fw-cut-side { fill: var(--fw-cut); stroke: none; }
+  html[data-theme="dark"] .fw-sketch:not(.print) :is(.fw-mech, .fw-issue) { stroke: var(--fw-mech); }
+  html[data-theme="dark"] .fw-sketch:not(.print) circle.fw-mech:not(.fw-mech-soft) { fill: var(--fw-mech); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-redundant { stroke: var(--fw-redundant); }
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-cut-number text { fill: var(--fw-cut); }
+  /* Petrol: Vorschau, Masse der Auswahl, Griff am Lastende */
+  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#0f766e"] { stroke: var(--fw-preview); }
+  html[data-theme="dark"] .fw-sketch:not(.print) [fill="#0f766e"] { fill: var(--fw-preview); }
+  html[data-theme="dark"] .figure .fw-load-end .grip { stroke: #2dd4bf; }
+}
+
+@media print {
+  .fw-sketch :is(.fw-preview, .fw-load-end) { display: none; }
+  /* Schwarzweiss-Druck: Druckstäbe zusätzlich kräftiger als Zugstäbe (dazu die offenen Dreiecke an den Enden) */
+  .fw-sketch .fw-compression .fw-bar-line { stroke-width: 4.6px; }
+}

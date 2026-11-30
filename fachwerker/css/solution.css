@@ -1,0 +1,60 @@
+/* Lösungsweg (js/solution.js): Knotenschritte mit Freischnittskizze, Drehsinn-Pfeile, Wörter in Formelzeilen,
+   Zusammenfassung. Hell: Die Farben der Skizze stehen als Attribut color="…" an den Rollen-Gruppen (aus js/colors.js),
+   damit auch der Druck ohne diese Datei stimmt; hier nur Anordnung und das dunkle Thema (nur am Bildschirm,
+   html[data-theme="dark"] wie shared/app.css und css/figure.css). Druck bleibt hell. */
+
+/* ---------- Knotenschritt: schmal Skizze über der Rechnung, breit rechts daneben ---------- */
+.fw-node-step { container-type: inline-size; }
+.fw-node-flex { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.fw-node-sketch { max-width: 100%; }
+.fw-node-calc { width: 100%; min-width: 0; }
+/* Grenze zwischen 800 px (Rechnung etwa 660–680 px breit: Skizze darüber) und 1400 px (etwa 760 px: daneben) */
+@container (min-width: 720px) {
+  .fw-node-flex { flex-direction: row-reverse; justify-content: flex-end; gap: 0 24px; }
+  .fw-node-sketch { flex: 0 0 auto; }
+  .fw-node-calc { flex: 1 1 auto; width: auto; }
+}
+
+/* Freischnitt: Ausschnitt folgt dem Inhalt (viewBox), Linien und Schrift in currentColor je Rolle. Unbekannte
+   schiefergrau (noch ohne Zug/Druck-Farbe), bekannte Zugkraft türkis, Druck koralle */
+.fw-node-fbd { display: block; max-width: 100%; height: auto; margin: 2px 0 4px; overflow: visible; color: var(--text, #1f2933); }
+.fw-node-fbd text { font-variant-numeric: tabular-nums; }
+.fw-node-fbd .fws-tension text { fill: #1f7f8c; }
+.fw-node-fbd .fws-compression text { fill: #d1372d; }
+
+/* ---------- Drehsinn (\htmlData{rot=…} über den Gliedern, .fw-rot in Hinweisen): violett ↻, grau ↺ – bewusst weit
+   weg von Zug (Türkis) und Druck (Koralle); die Richtung trägt zusätzlich die Form des Pfeils ---------- */
+[data-rot="cw"] { color: #6d28d9; }
+[data-rot="ccw"] { color: #64748b; }
+.fw-rot { font-weight: 700; font-size: 1.2em; line-height: 1; }
+
+/* ---------- Wörter in Formelzeilen als HTML in der Schrift der Oberfläche (nicht KaTeX-Serifen) ---------- */
+:is(.sol-res, .sol-eq).fw-sol-text { font-size: 14.5px; line-height: 1.35; }
+.fw-sol-word { font-size: 14px; }
+.fw-sol-lead { font-size: 14px; margin-right: 2px; }
+
+/* ---------- „Glieder der Momentensumme“: zugeklappt kein Mini-Scrollbalken (shared: overflow-x auto und unter
+   980 px eine Tippfläche des summary mit negativem Rand) ---------- */
+:is(#solution, #ritterBody) .sol-details { overflow-y: hidden; }
+:is(#solution, #ritterBody) .sol-details:not([open]) { overflow: visible; }
+
+/* ---------- Zusammenfassung „Stab | Druck | Zug“: Kopf oben bündig neben der hohen Tabelle ---------- */
+.sol-step.fw-sol-top { align-items: start; }
+.sol-res.fw-sol-table { color: var(--text, #1f2933); font-size: 13px; }
+.fw-sol-summary { margin-top: 0; }
+.fw-sol-summary :is(.fw-sol-c, .fw-sol-t) { color: var(--fw-col); }
+
+@media screen {
+  html[data-theme="dark"] .fw-node-fbd :is(.fws-tension, .fws-compression) text { fill: currentColor; }
+  html[data-theme="dark"] .fw-node-fbd .fws-tension { color: #6bbcc8; }
+  html[data-theme="dark"] .fw-node-fbd .fws-compression { color: #ff6a61; }
+  html[data-theme="dark"] .fw-node-fbd .fws-zero { color: #9aa3ad; }
+  html[data-theme="dark"] .fw-node-fbd .fws-unknown { color: #cbd5e1; }
+  html[data-theme="dark"] .fw-node-fbd .fws-reaction { color: #4ade80; }
+  html[data-theme="dark"] .fw-node-fbd .fws-angle { color: #c4b5fd; }
+  html[data-theme="dark"] .fw-node-fbd .fws-stub { stroke-opacity: 0.45; }
+  html[data-theme="dark"] [data-rot="cw"] { color: #c4b5fd; }
+  html[data-theme="dark"] [data-rot="ccw"] { color: #a3b0c2; }
+  html[data-theme="dark"] .fw-sol-summary .fw-sol-c { color: #ff6a61; }
+  html[data-theme="dark"] .fw-sol-summary .fw-sol-t { color: #6bbcc8; }
+}

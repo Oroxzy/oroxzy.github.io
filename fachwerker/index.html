@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fachwerker – Fachwerke mit Lösungsweg</title>
+<meta name="description" content="Ebene Fachwerke berechnen: Lagerkräfte, Stabkräfte (Zug/Druck), Nullstäbe, Krafteck, Cremonaplan und Ritterschnitt – mit Lösungsweg Schritt für Schritt, direkt im Browser.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="author" content="Jeremy Meile">
+<!-- Link-Vorschau (WhatsApp, Teams, Mail, soziale Netzwerke) -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Fachwerker">
+<meta property="og:title" content="Fachwerker – Fachwerke mit Lösungsweg">
+<meta property="og:description" content="Lagerkräfte, Stabkräfte, Nullstäbe, Krafteck, Cremonaplan und Ritterschnitt mit Lösungsweg Schritt für Schritt – direkt im Browser.">
+<meta property="og:url" content="https://oroxzy.github.io/fachwerker/">
+<meta property="og:image" content="https://oroxzy.github.io/fachwerker/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="de_CH">
+<meta name="twitter:card" content="summary_large_image">
+<!-- als App installierbar und offline nutzbar (manifest.webmanifest, sw.js) -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f766e">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<script>
+  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel
+  (function () {
+    try {
+      var choice = localStorage.getItem('fachwerker-theme') || 'auto';
+      var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    } catch (e) { /* ohne Speicher: hell */ }
+    // Schriftgrösse und Stufe des Lösungswegs (gemeinsam mit den anderen Apps, shared/ui-prefs.js)
+    try {
+      var zoom = parseFloat(localStorage.getItem('baustatik-web-zoom'));
+      if (zoom >= 0.9 && zoom <= 1.5 && zoom !== 1) document.documentElement.style.zoom = String(zoom);
+      var mode = localStorage.getItem('baustatik-web-solution-mode');
+      document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
+    } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
+    // Sprache (js/i18n.js): gespeicherte Wahl, sonst die des Browsers
+    try {
+      var lang = localStorage.getItem('fachwerker-web-language');
+      if (lang !== 'de' && lang !== 'en') lang = /^de\b/i.test(navigator.language || '') ? 'de' : 'en';
+      document.documentElement.setAttribute('lang', lang);
+    } catch (e) { /* ohne Speicher: Deutsch */ }
+  })();
+</script>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="shared/app.css?v=202611301313">
+<link rel="stylesheet" href="css/figure.css?v=202611301313">
+<link rel="stylesheet" href="css/solution.css?v=202611301313">
+<link rel="stylesheet" href="css/fachwerker.css?v=202611301313">
+<script defer src="vendor/katex/katex.min.js"></script>
+<!-- version:start (tools/stamp-web-version.mjs) -->
+<script type="importmap">
+{
+  "imports": {
+    "./js/app.js": "./js/app.js?v=202611301313",
+    "./js/bb2d.js": "./js/bb2d.js?v=202611301313",
+    "./js/colors.js": "./js/colors.js?v=202611301313",
+    "./js/cremona.js": "./js/cremona.js?v=202611301313",
+    "./js/editor.js": "./js/editor.js?v=202611301313",
+    "./js/examples.js": "./js/examples.js?v=202611301313",
+    "./js/explain.js": "./js/explain.js?v=202611301313",
+    "./js/figure.js": "./js/figure.js?v=202611301313",
+    "./js/force-figure.js": "./js/force-figure.js?v=202611301313",
+    "./js/i18n.js": "./js/i18n.js?v=202611301313",
+    "./js/messages.js": "./js/messages.js?v=202611301313",
+    "./js/model.js": "./js/model.js?v=202611301313",
+    "./js/ritter.js": "./js/ritter.js?v=202611301313",
+    "./js/self-check.js": "./js/self-check.js?v=202611301313",
+    "./js/solution.js": "./js/solution.js?v=202611301313",
+    "./js/truss-core.js": "./js/truss-core.js?v=202611301313",
+    "./js/truss-plan.js": "./js/truss-plan.js?v=202611301313",
+    "./shared/dimension.js": "./shared/dimension.js?v=202611301313",
+    "./shared/export-image.js": "./shared/export-image.js?v=202611301313",
+    "./shared/flash.js": "./shared/flash.js?v=202611301313",
+    "./shared/format.js": "./shared/format.js?v=202611301313",
+    "./shared/sources.js": "./shared/sources.js?v=202611301313",
+    "./shared/step-list.js": "./shared/step-list.js?v=202611301313",
+    "./shared/steps.js": "./shared/steps.js?v=202611301313",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611301313"
+  }
+}
+</script>
+<!-- version:end -->
+<script type="module" src="js/app.js?v=202611301313"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img class="logo" src="favicon.svg" alt="" width="45" height="36">
+    <div>
+      <h1>Fach<span>werker</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools" data-l10n="homeLink" data-l10n-title="homeLinkTip">← Alle Tools</a> · </span><span data-l10n="subtitle">Fachwerke mit Lösungsweg</span><span class="fw-credit-sep"> · </span><span class="credit">© 2026 Jeremy Meile</span></p>
+    </div>
+  </div>
+  <nav class="actions">
+    <label class="example-picker"><span data-l10n="example">Beispiel</span><select id="exampleSelect"></select></label>
+    <label class="example-picker recent-picker" id="recentPicker" hidden title="Zuletzt bearbeitete Fachwerke (im Browser gespeichert)" data-l10n-title="recentTip"><span data-l10n="recent">Zuletzt</span><select id="recentSelect"></select></label>
+    <button type="button" id="menuButton" class="fw-menu-button" aria-expanded="false" aria-controls="newButton shareButton saveButton openButton printButton languageSelect themeButton" title="Neu, Link, Speichern, Öffnen, Drucken, Sprache, Farbschema" data-l10n-title="menuTip"><span aria-hidden="true">☰</span> <span data-l10n="menu">Menü</span></button>
+    <button type="button" id="newButton" class="fw-menu-item" data-l10n="new" title="Leeres Fachwerk beginnen" data-l10n-title="newTip">Neu</button>
+    <span class="history-buttons"><button type="button" id="undoButton" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" data-l10n-title="undoTip" data-l10n-aria="undo" disabled>↶</button><button type="button" id="redoButton" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" data-l10n-title="redoTip" data-l10n-aria="redo" disabled>↷</button></span>
+    <button type="button" id="shareButton" class="fw-menu-item" data-l10n="share" title="Link mit dem ganzen Fachwerk in die Zwischenablage kopieren" data-l10n-title="shareTip">Link kopieren</button>
+    <button type="button" id="saveButton" class="fw-menu-item" data-l10n="save" title="Als .bb2d speichern (öffnet sich auch in der Desktop-App BeamBro2D)" data-l10n-title="saveTip">Speichern</button>
+    <button type="button" id="openButton" class="fw-menu-item" data-l10n="open" title=".bb2d (Desktop-App) oder .json von Fachwerker Web öffnen" data-l10n-title="openTip">Öffnen</button>
+    <input type="file" id="fileInput" accept=".bb2d,.json,application/json" hidden>
+    <button type="button" id="printButton" class="fw-menu-item" data-l10n="print">Drucken / PDF</button>
+    <span id="zoomControl"></span>
+    <label class="lang-picker fw-menu-item" title="Sprache" data-l10n-title="languageTip"><span class="visually-hidden" data-l10n="language">Sprache</span><select id="languageSelect" aria-label="Sprache" data-l10n-aria="language">
+      <option value="" data-l10n="langSystem">System</option><option value="de">Deutsch</option><option value="en">English</option>
+    </select></label>
+    <button type="button" id="themeButton" class="theme-button fw-menu-item" title="Farbschema: automatisch, hell oder dunkel" data-l10n-title="themeTip">◐ Auto</button>
+  </nav>
+</header>
+<!-- Handy und Tablet: Sprungleiste zu den Abschnitten (shared/ui-prefs.js initJumpBar, CSS .jump-bar) -->
+<nav class="jump-bar" aria-label="Springen zu" data-l10n-aria="jumpTo">
+  <button type="button" data-jump=".inputs" data-l10n="jumpInputs">Eingabe</button>
+  <button type="button" data-jump="#figureCard" data-l10n="jumpFigure">Skizze</button>
+  <button type="button" data-jump="#forcesCard" data-l10n="jumpForces">Kräfte</button>
+  <button type="button" data-jump="#polygonCard" data-l10n="jumpPolygon">Krafteck</button>
+  <button type="button" data-jump="#solutionCard" data-l10n="jumpSolution">Lösung</button>
+</nav>
+
+<!-- Kopfzeile nur im Ausdruck / PDF -->
+<div class="print-head" aria-hidden="true">
+  <div><span data-l10n="printTask">Aufgabe</span><strong id="printTitle"></strong></div>
+  <div><span data-l10n="printName">Name</span><strong id="printName"></strong></div>
+  <div><span data-l10n="printDate">Datum</span><strong id="printDate"></strong></div>
+</div>
+
+<main class="layout">
+  <aside class="inputs" id="inputs" aria-label="Eingabe" data-l10n-aria="inputs">
+    <section class="card" id="taskCard">
+      <div class="card-head">
+        <h2 data-l10n="task">Aufgabe</h2>
+      </div>
+      <input type="text" id="titleInput" class="title-input" maxlength="120" placeholder="Titel (optional)" data-l10n-placeholder="titlePlaceholder">
+      <input type="text" id="nameInput" class="title-input author-input" placeholder="Dein Name (steht im Ausdruck)" data-l10n-placeholder="namePlaceholder" autocomplete="name">
+    </section>
+
+    <section class="card" id="nodeCard">
+      <div class="card-head">
+        <h2 data-l10n="nodes">Knoten</h2>
+        <button type="button" class="small" data-action="add-node" data-l10n="addNode">+ Knoten</button>
+      </div>
+      <p class="help" data-l10n="nodesHelp">Lage in m: x nach rechts, z nach oben. Name leer = automatisch. Knoten lassen sich auch in der Skizze setzen und ziehen.</p>
+      <table class="grid fw-grid" id="nodeTable"></table>
+      <ul class="issues" id="nodeIssues" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" id="barCard">
+      <div class="card-head">
+        <h2 data-l10n="bars">Stäbe</h2>
+        <button type="button" class="small" data-action="add-bar" data-l10n="addBar">+ Stab</button>
+      </div>
+      <p class="help" data-l10n="barsHelp">Jeder Stab verbindet zwei Knoten. Name wie in der Aufgabe (O1, U2, D1′ …), leer = S1, S2 … Länge nur zur Kontrolle.</p>
+      <table class="grid fw-grid" id="barTable"></table>
+      <ul class="issues" id="barIssues" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" id="supportCard">
+      <div class="card-head">
+        <h2 data-l10n="supports">Lager</h2>
+        <button type="button" class="small" data-action="add-support" data-l10n="addSupport">+ Lager</button>
+      </div>
+      <p class="help" data-l10n="supportsHelp">Festlager nimmt Kräfte in x und z auf, Loslager nur senkrecht zur Seite, an der es steht: unten/oben nur z, links/rechts (Wandlager) nur x. Üblich: ein Festlager und ein Loslager.</p>
+      <table class="grid fw-grid" id="supportTable"></table>
+      <ul class="issues" id="supportIssues" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" id="loadCard">
+      <div class="card-head">
+        <h2 data-l10n="loads">Lasten</h2>
+        <button type="button" class="small" data-action="add-load" data-l10n="addLoad">+ Last</button>
+      </div>
+      <p class="help" data-l10n="loadsHelp">Einzelkräfte in kN an Knoten. Richtung ↓ ↑ → ← oder schräg (↘ ↙ ↗ ↖) mit Winkel α zur Horizontalen. „drückt“: Pfeilspitze am Knoten, „zieht“: Pfeil beginnt am Knoten. Ein Minus beim Betrag dreht den Pfeil um.</p>
+      <details class="fw-angle-help">
+        <summary data-l10n="angleHelpSummary">Winkel α bei schrägen Lasten</summary>
+        <div class="fw-angle-body">
+          <svg class="fw-angle-sketch" viewBox="0 0 176 112" width="176" height="112" aria-hidden="true">
+            <line x1="22" y1="56" x2="168" y2="56" class="fw-ax"/>
+            <line x1="88" y1="10" x2="88" y2="104" class="fw-ax"/>
+            <text x="166" y="50" class="fw-ax-t" text-anchor="end">→</text>
+            <text x="92" y="18" class="fw-ax-t">↑</text>
+            <text x="26" y="50" class="fw-ax-t">←</text>
+            <text x="92" y="104" class="fw-ax-t">↓</text>
+            <path d="M118 56 A30 30 0 0 1 113.98 71" class="fw-arc"/>
+            <line x1="88" y1="56" x2="137.4" y2="84.5" class="fw-arrow"/>
+            <path d="M147.8 90.5 134.4 89.7 140.4 79.3z" class="fw-head"/>
+            <text x="123" y="70" class="fw-alpha">α</text>
+            <circle cx="88" cy="56" r="3.2" class="fw-node"/>
+          </svg>
+          <p data-l10n="angleHelp">Wie in den Aufgaben: zuerst den Pfeil wählen, in welche Richtung die Kraft wirkt (↘ ↙ ↗ ↖), dann den Winkel α zwischen Wirkungslinie und Horizontale (0° bis 90°). Statt α geht auch die Steigung aus dem Raster, Δx:Δz wie 3:2 oder 1:1. Beispiel (Skizze): ↘ mit α = 30° wirkt 30° unter der Horizontalen nach rechts unten. Der kleine Pfeil in der Zeile zeigt die Eingabe.</p>
+        </div>
+      </details>
+      <table class="grid fw-grid" id="loadTable"></table>
+      <ul class="issues" id="loadIssues" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" id="viewCard">
+      <div class="card-head">
+        <h2 data-l10n="display">Darstellung und Rechnung</h2>
+      </div>
+      <div class="options fw-options">
+        <label title="Momentenpunkt für ΣM = 0 bei den Lagerreaktionen (DP), wie im Kurs frei wählbar" data-l10n-title="pivotTip"><span data-l10n="pivot">Drehpunkt (DP)</span> <select id="pivotSelect"></select></label>
+        <label><span data-l10n="decimals">Dezimalstellen</span> <select id="decimalsSelect">
+          <option value="0">0</option><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
+        </select></label>
+        <label class="check" title="Knoten als I, II, III … wie im Skript (sonst 1, 2, 3 …)" data-l10n-title="romanTip"><input type="checkbox" id="romanCheck"> <span data-l10n="roman">Knoten römisch</span></label>
+        <label class="check" title="Lösungsweg beginnt mit den Nullstäben nach den Regeln 1–3" data-l10n-title="nullCheckTip"><input type="checkbox" id="nullCheck" checked> <span data-l10n="nullCheck">Nullstäbe vorab prüfen</span></label>
+        <label class="check"><input type="checkbox" id="gridCheckSide" checked> <span data-l10n="gridShow">Raster anzeigen</span></label>
+        <label><span data-l10n="gridStep">Rasterweite</span> <select id="gridSelect">
+          <option value="0.05">0.05 m</option><option value="0.1">0.10 m</option><option value="0.2">0.20 m</option><option value="0.25">0.25 m</option><option value="0.5" selected>0.50 m</option><option value="1">1.00 m</option>
+        </select></label>
+      </div>
+    </section>
+  </aside>
+
+  <section class="results">
+    <section class="card result-head">
+      <div id="taskTitle" class="task-title"></div>
+    </section>
+
+    <section class="card" id="figureCard">
+      <div class="card-head"><h2 data-l10n="figureTitle">System und Stabkräfte</h2></div>
+      <div class="fw-toolbar" id="toolBar" role="toolbar" aria-label="Werkzeuge" data-l10n-aria="toolsLabel">
+        <span class="fw-seg" role="radiogroup">
+          <button type="button" role="radio" data-tool="select" title="Auswählen und verschieben (1)" data-l10n-title="toolSelectTip"><span class="fw-ico" aria-hidden="true">↖</span><span data-l10n="toolSelect">Auswählen</span></button>
+          <button type="button" role="radio" data-tool="node" title="Knoten setzen: Klick ins Raster (2)" data-l10n-title="toolNodeTip"><span class="fw-ico" aria-hidden="true">●</span><span data-l10n="toolNode">Knoten</span></button>
+          <button type="button" role="radio" data-tool="bar" title="Stab: von Knoten zu Knoten ziehen oder nacheinander anklicken (3)" data-l10n-title="toolBarTip"><span class="fw-ico" aria-hidden="true">╱</span><span data-l10n="toolBar">Stab</span></button>
+          <button type="button" role="radio" data-tool="support" title="Lager: Knoten anklicken; nochmals = Fest/Los wechseln, Alt+Klick = Seite drehen (4)" data-l10n-title="toolSupportTip"><span class="fw-ico" aria-hidden="true">△</span><span data-l10n="toolSupport">Lager</span></button>
+          <button type="button" role="radio" data-tool="load" title="Last: am Knoten in Wirkrichtung ziehen, Betrag danach eintippen (5)" data-l10n-title="toolLoadTip"><span class="fw-ico" aria-hidden="true">↓</span><span data-l10n="toolLoad">Last</span></button>
+          <button type="button" role="radio" data-tool="cut" title="Ritterschnitt: drei Stäbe anklicken oder eine Schnittlinie ziehen (6)" data-l10n-title="toolCutTip"><span class="fw-ico" aria-hidden="true">✂</span><span data-l10n="toolCut">Schnitt</span></button>
+        </span>
+        <span class="fw-zoom" role="group" aria-label="Zoom" data-l10n-aria="zoomLabel">
+          <button type="button" class="small" id="zoomOutButton" title="Verkleinern (Mausrad)" aria-label="Verkleinern" data-l10n-title="zoomOutTip" data-l10n-aria="zoomOut">−</button>
+          <button type="button" class="small" id="fitButton" title="Ganzes Fachwerk zeigen" data-l10n-title="fitTip" data-l10n="fit">Einpassen</button>
+          <button type="button" class="small" id="zoomInButton" title="Vergrössern (Mausrad)" aria-label="Vergrössern" data-l10n-title="zoomInTip" data-l10n-aria="zoomIn">+</button>
+        </span>
+      </div>
+      <div class="figure-tools">
+        <label class="check fw-wide-only" title="Beim Setzen und Ziehen am Raster und an Knoten einrasten (Alt: frei)" data-l10n-title="snapTip"><input type="checkbox" id="snapCheck" checked> <span data-l10n="snap">Einrasten</span></label>
+        <label class="check fw-wide-only"><input type="checkbox" id="gridCheck" checked> <span data-l10n="grid">Raster</span></label>
+        <details class="view-menu" id="viewMenu">
+          <summary title="Weitere Einstellungen der Skizze" data-l10n-title="viewTip"><span data-l10n="view">Ansicht</span></summary>
+          <div class="view-menu-panel">
+            <!-- am Handy stehen Einrasten und Raster nur hier (weniger Bedienfläche vor der Skizze) -->
+            <label class="check fw-narrow-only"><input type="checkbox" id="snapCheckMenu" checked> <span data-l10n="snap">Einrasten</span></label>
+            <label class="check fw-narrow-only"><input type="checkbox" id="gridCheckMenu" checked> <span data-l10n="grid">Raster</span></label>
+            <label class="check"><input type="checkbox" id="valuesCheck" checked> <span data-l10n="showValues">Stabkräfte an den Stäben</span></label>
+            <label class="check"><input type="checkbox" id="namesCheck" checked> <span data-l10n="showNames">Stabnamen</span></label>
+            <label class="check"><input type="checkbox" id="lengthsCheck"> <span data-l10n="showLengths">Stablängen</span></label>
+            <label class="check"><input type="checkbox" id="dimsCheck" checked> <span data-l10n="showDims">Massketten</span></label>
+            <label class="check"><input type="checkbox" id="snapPointsCheck" checked> <span data-l10n="snapPoints">Einrasten an Knoten</span></label>
+            <label class="check" title="Zeigt die Lage des Mauszeigers in Metern" data-l10n-title="coordsTip"><input type="checkbox" id="coordCheck"> <span data-l10n="coords">Koordinaten am Mauszeiger</span></label>
+            <label><span data-l10n="colorBy">Farben</span> <select id="colorSelect">
+              <option value="sign" data-l10n="colorByForce">Zug/Druck</option><option value="bar" data-l10n="colorByBar">je Stab (wie Kräfteplan)</option>
+            </select></label>
+            <label><span data-l10n="highlight">Markierung</span> <select id="highlightSelect">
+              <option value="frame" data-l10n="hlFrame">Rahmen</option><option value="color" data-l10n="hlColor">Farbe</option><option value="glow" data-l10n="hlGlow">Leuchten</option><option value="none" data-l10n="hlNone">ohne</option>
+            </select></label>
+            <label class="check" title="Nicht gewählte Elemente treten zurück, solange etwas ausgewählt ist" data-l10n-title="dimRestTip"><input type="checkbox" id="dimCheck" checked> <span data-l10n="dimRest">Rest abblenden</span></label>
+          </div>
+        </details>
+        <details class="view-menu" id="exportMenu">
+          <summary title="Skizze als Bild speichern (für Berichte und Abgaben)" data-l10n-title="exportTip"><span data-l10n="exportImage">Bild speichern</span></summary>
+          <div class="view-menu-panel">
+            <button type="button" data-export="png" data-l10n="exportPng">PNG – Bild für Word und Abgabe</button>
+            <button type="button" data-export="svg" data-l10n="exportSvg">SVG – Vektor, beliebig gross</button>
+          </div>
+        </details>
+        <span id="selectionHint" class="selection-hint is-hidden" data-l10n="selectionHint">Entf löscht · Pfeiltasten verschieben · Esc hebt auf</span>
+      </div>
+      <div class="fw-tool-options" id="toolOptions" aria-live="polite"></div>
+      <details class="drag-help"><summary data-l10n="dragHelpSummary">Bedienung: zeichnen, wählen, Tasten</summary>
+        <p class="drag-hint" data-l10n="dragHelp">Werkzeuge oben wählen (Tasten 1–6). Knoten: Klick ins Raster setzt einen Knoten. Stab: von Knoten zu Knoten ziehen oder nacheinander anklicken; endet der Stab im Leeren, entsteht dort ein Knoten. Lager: Knoten anklicken (nochmals = Fest/Los, Alt+Klick = Seite drehen). Last: am Knoten in Wirkrichtung ziehen, danach den Betrag eintippen. Schnitt: drei Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Auswählen: Klick wählt, Strg+Klick oder Strg+Ziehen wählt mehrere, Knoten ziehen verschiebt. Einrasten am Raster und an Knoten; Alt zieht frei, Umschalttaste nur waagrecht oder senkrecht, Esc bricht ab. Entf löscht die Auswahl, Pfeiltasten verschieben um einen Rasterschritt (Umschalt: zehn). Mausrad zoomt, leere Fläche oder mittlere Maustaste ziehen verschiebt die Ansicht. Strg+Z macht rückgängig, Strg+Y wiederholt.</p>
+      </details>
+      <div id="figure" class="figure-box fw-figure-box" tabindex="-1"></div>
+      <!-- Meldungen unter der Skizze: wechselnde Länge verschiebt die Skizze beim Zeichnen nicht -->
+      <div class="fw-figure-notes">
+        <div id="summary" aria-live="polite"></div>
+        <div id="messages" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <section class="card" id="forcesCard">
+      <div class="card-head"><h2 data-l10n="forcesTitle">Stabkräfte und Lagerkräfte</h2>
+        <div class="card-tools"><div class="d-seg" id="tableLayout" role="radiogroup" aria-label="Darstellung der Tabelle" data-l10n-aria="tableLayout">
+          <button type="button" role="radio" data-layout="columns" data-l10n="tableColumns" title="Stab | Druck | Zug wie im Skript Kapitel 5" data-l10n-title="tableColumnsTip">Spalten</button><button type="button" role="radio" data-layout="rows" data-l10n="tableRows" title="Wertetabelle je Gruppe O, U, D, V wie in den Lernaufgaben" data-l10n-title="tableRowsTip">Wertetabelle</button>
+        </div></div>
+      </div>
+      <div id="forcesBody" class="fw-forces"></div>
+    </section>
+
+    <section class="card" id="polygonCard">
+      <div class="card-head"><h2 data-l10n="polygonTitle">Krafteck und Cremonaplan</h2>
+        <div class="card-tools fw-polygon-tools">
+          <div class="d-seg" id="polygonMode" role="radiogroup">
+            <button type="button" role="radio" data-mode="node" data-l10n="polygonModeNode">Krafteck je Knoten</button><button type="button" role="radio" data-mode="cremona" data-l10n="polygonModeCremona">Cremonaplan</button>
+          </div>
+        </div>
+      </div>
+      <div class="fw-polygon-options">
+        <label id="polygonNodeLabel"><span data-l10n="polygonNode">Knoten</span> <select id="polygonNode"></select></label>
+        <label class="check" title="Werte wie aus der Zeichnung abgelesen: ganze kN mit ≙" data-l10n-title="readOffTip"><input type="checkbox" id="polygonReadOff"> <span data-l10n="readOff">abgelesen (ganze kN)</span></label>
+        <label><span data-l10n="polygonSense">Umlaufsinn</span> <select id="polygonSense">
+          <option value="cw" data-l10n="senseCw">im Uhrzeigersinn ↻</option><option value="ccw" data-l10n="senseCcw">im Gegenuhrzeigersinn ↺</option>
+        </select></label>
+      </div>
+      <div id="polygonBody" class="figure-box fw-polygon"></div>
+    </section>
+
+    <section class="card" id="ritterCard">
+      <div class="card-head"><h2 data-l10n="ritterTitle">Ritterschnitt</h2></div>
+      <p class="help" data-l10n="ritterHelp">Werkzeug „Schnitt“ wählen, dann drei Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Der Schnitt teilt das Fachwerk in zwei Teile; je Teil gelten ΣH = 0, ΣV = 0 und ΣM = 0.</p>
+      <div id="ritterBody" class="fw-ritter"></div>
+    </section>
+
+    <section class="card" id="solutionCard">
+      <div class="card-head"><h2 data-l10n="solutionTitle">Lösungsweg</h2>
+        <div class="card-tools fw-solution-tools">
+          <div class="d-seg fw-method" id="methodSwitch" role="radiogroup" aria-label="Verfahren" data-l10n-aria="methodLabel">
+            <button type="button" role="radio" data-method="joints" data-l10n="methodJoints" title="Knotenverfahren wie im Kurs: ΣH, ΣV mit Einsetzen" data-l10n-title="methodJointsTip">Einsetzen</button><button type="button" role="radio" data-method="cramer" data-l10n="methodCramer" title="Knotenverfahren mit 2×2-System und Cramerscher Regel wie in der Desktop-App" data-l10n-title="methodCramerTip">Cramer</button><button type="button" role="radio" data-method="ritter" data-l10n="methodRitter" title="zuerst Ritterschnitte, die übrigen Stäbe am Knoten" data-l10n-title="methodRitterTip">Ritter</button>
+          </div>
+          <div id="solMode"></div>
+        </div>
+      </div>
+      <details id="selfCheck" class="self-check" hidden>
+        <summary data-l10n="selfCheck">Eigene Lösung prüfen</summary>
+        <div class="self-check-body">
+          <p class="help" data-l10n="selfCheckHelp">Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Lagerkräfte: x nach rechts, z nach oben positiv. Stabkräfte: Zug positiv, Druck negativ.</p>
+          <div id="selfCheckFields" class="self-check-fields"></div>
+          <div class="self-check-actions">
+            <button type="button" class="primary" id="selfCheckRun" data-l10n="selfCheckRun">Prüfen</button>
+            <button type="button" id="selfCheckShow" data-l10n="selfCheckShow">Lösung zeigen</button>
+            <button type="button" id="selfCheckClear" data-l10n="selfCheckClear">Leeren</button>
+          </div>
+          <p id="selfCheckSummary" class="self-check-summary" role="status"></p>
+        </div>
+      </details>
+      <p class="fw-method-print" id="methodPrint"></p>
+      <div id="solution"></div>
+    </section>
+  </section>
+</main>
+
+<footer class="footer">
+  <p class="footer-credit">© 2026 Jeremy Meile · Fachwerker</p>
+  <p data-l10n="footerText">Ebene Fachwerke aus Pendelstäben mit Einzelkräften an den Knoten: Gleichgewicht ΣH = 0, ΣV = 0 und ΣM = 0, Knotenpunktmethode, Ritterschnitt, Krafteck und Cremonaplan. Zug positiv, Druck negativ. Ohne Gewähr – Ergebnisse bitte selbst prüfen.</p>
+  <p><a href="tests.html" data-l10n="footerTests">Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
+</footer>
+<div id="toast" class="toast" role="status" hidden></div>
+<!-- Nur auf der Website (lokal stört es beim Entwickeln): Offline-Speicher (sw.js) und
+     Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies) -->
+<script>
+  if (location.hostname === 'oroxzy.github.io') {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    const beacon = document.createElement('script');
+    beacon.type = 'module';
+    beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+    beacon.setAttribute('data-cf-beacon', '{"token": "6373fa06aa584f6f83a182a83b758754"}');
+    document.body.appendChild(beacon);
+  }
+</script>
+</body>
+</html>

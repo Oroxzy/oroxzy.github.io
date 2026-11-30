@@ -1,0 +1,3089 @@
+// Fachwerker Web – Oberfläche: Zustand, Eingabetabellen, Live-Rechnung, Ergebniskarten, Auswahl Tabelle ↔ Skizze,
+// Rückgängig/Wiederholen, Zuletzt, Link, Speichern/Öffnen (.bb2d der Desktop-App), Drucken, Bild, Sprache, Farbschema.
+// Vorlage: StatiCulator Web js/app.js (abgeschrieben und angepasst, nicht kopiert), Zweisprachigkeit wie TrigoBro Web.
+//
+// Aufbau:
+//   - Reine Logik ohne DOM (exportiert, js/tests-ui.js): Texte der Oberfläche (UI_TEXTS), Link #m=, Datei erkennen und
+//     lesen, Rückgängig-Stapel, Lastrichtung, Tabellen-HTML der Stabkräfte, Meldungen, Eingabefehler.
+//   - init(): nur im Browser auf der Seite der App (tests.html lädt dieses Modul ohne Oberfläche).
+//
+// Module anderer Beteiligter (Skizze, Planer, Ritterschnitt, Krafteck/Cremonaplan, Lösungsweg) werden dynamisch
+// geladen. Fehlt eines, läuft die Seite mit einem Platzhalter weiter (Skizze: schlichte Ersatz-Skizze aus editor.js).
+import {
+  emptyModel, clone, sanitizeModel, nodeMap, nodeLabel, barLabel, loadLabel, supportLetters, barGeometry, normAngle, nextId,
+  modelKey, reactsX, reactsZ, LIMITS, SIDES, inputIssues, texLabel,
+} from './model.js';
+import { barColor, barColorDark } from './colors.js';
+import { step, eq, res, underlined, unit } from '../shared/steps.js';
+import { solveTruss } from './truss-core.js';
+import { isBb2d, fromBb2d, toBb2d } from './bb2d.js';
+import { EXAMPLES } from './examples.js';
+import { L, lang, languageChoice, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
+import { messageText } from './messages.js';
+import { parseNumber, plain, escapeHtml, fixed } from '../shared/format.js';
+import { enhanceSteps, resetSteps } from '../shared/step-list.js';
+import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
+import { exportImage } from '../shared/export-image.js';
+import { flash, flashFigure } from '../shared/flash.js';
+import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
+import { createEditor, fallbackFigure, displayAngle, deleteRefs, nodesOfRefs, moveNodes, overlappingNode, barsCrossingSegment, roundMm, TOOLS } from './editor.js';
+
+export const STORAGE_KEY = 'fachwerker-web-model-v1';
+export const RECENT_KEY = 'fachwerker-recent';
+export const NAME_KEY = 'fachwerker-name';
+export const THEME_KEY = 'fachwerker-theme';
+export const RECENT_MAX = 6;
+export const APP_NAME = 'Fachwerker Web';
+const GRID_STEPS = [0.05, 0.1, 0.2, 0.25, 0.5, 1];
+const HIGHLIGHTS = ['frame', 'color', 'glow', 'none'];
+const TEXT_INPUT_TYPES = ['text', 'search', 'number', 'email', 'url', 'tel', 'password'];
+
+// ---------------------------------------------------------------- Texte der Oberfläche (data-l10n in index.html)
+
+export const UI_TEXTS = {
+  pageTitle: ['Fachwerker – Fachwerke mit Lösungsweg', 'Fachwerker – trusses with worked solutions'],
+  homeLink: ['← Alle Tools', '← All tools'],
+  homeLinkTip: ['Zur Übersicht aller Tools', 'To the overview of all tools'],
+  subtitle: ['Fachwerke mit Lösungsweg', 'Trusses with worked solutions'],
+  example: ['Beispiel', 'Example'],
+  recent: ['Zuletzt', 'Recent'],
+  recentTip: ['Zuletzt bearbeitete Fachwerke (im Browser gespeichert)', 'Recently edited trusses (stored in the browser)'],
+  menu: ['Menü', 'Menu'],
+  menuTip: ['Neu, Link, Speichern, Öffnen, Drucken, Sprache, Farbschema', 'New, link, save, open, print, language, colour scheme'],
+  new: ['Neu', 'New'],
+  newTip: ['Leeres Fachwerk beginnen', 'Start an empty truss'],
+  undo: ['Rückgängig', 'Undo'],
+  undoTip: ['Rückgängig (Strg+Z)', 'Undo (Ctrl+Z)'],
+  redo: ['Wiederholen', 'Redo'],
+  redoTip: ['Wiederholen (Strg+Y)', 'Redo (Ctrl+Y)'],
+  share: ['Link kopieren', 'Copy link'],
+  shareTip: ['Link mit dem ganzen Fachwerk in die Zwischenablage kopieren', 'Copy a link containing the whole truss to the clipboard'],
+  save: ['Speichern', 'Save'],
+  saveTip: ['Als .bb2d speichern (öffnet sich auch in der Desktop-App BeamBro2D). Umschalt+Klick: als .json mit allen Angaben der Web-App (z. B. „zieht“ bei Lasten)', 'Save as .bb2d (also opens in the desktop app BeamBro2D). Shift+click: as .json with all web app details (e.g. “pulls” for loads)'],
+  open: ['Öffnen', 'Open'],
+  openTip: ['.bb2d (Desktop-App) oder .json von Fachwerker Web öffnen', 'Open a .bb2d file (desktop app) or a .json file from Fachwerker Web'],
+  print: ['Drucken / PDF', 'Print / PDF'],
+  language: ['Sprache', 'Language'],
+  languageTip: ['Sprache der Oberfläche und des Lösungswegs', 'Language of the interface and the worked solution'],
+  langSystem: ['System', 'System'],
+  themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
+  jumpTo: ['Springen zu', 'Jump to'],
+  jumpInputs: ['Eingabe', 'Input'],
+  jumpFigure: ['Skizze', 'Sketch'],
+  jumpForces: ['Kräfte', 'Forces'],
+  jumpPolygon: ['Krafteck', 'Polygon'],
+  jumpSolution: ['Lösung', 'Solution'],
+  printTask: ['Aufgabe', 'Task'],
+  printName: ['Name', 'Name'],
+  printDate: ['Datum', 'Date'],
+  inputs: ['Eingabe', 'Input'],
+  task: ['Aufgabe', 'Task'],
+  titlePlaceholder: ['Titel (optional)', 'Title (optional)'],
+  namePlaceholder: ['Dein Name (steht im Ausdruck)', 'Your name (shown on the printout)'],
+  nodes: ['Knoten', 'Nodes'],
+  addNode: ['+ Knoten', '+ Node'],
+  nodesHelp: ['Lage in m: x nach rechts, z nach oben. Name leer = automatisch. Knoten lassen sich auch in der Skizze setzen und ziehen.', 'Position in m: x to the right, z upwards. Empty name = automatic. Nodes can also be placed and dragged in the sketch.'],
+  bars: ['Stäbe', 'Bars'],
+  addBar: ['+ Stab', '+ Bar'],
+  barsHelp: ['Jeder Stab verbindet zwei Knoten. Name wie in der Aufgabe (O1, U2, D1′ …), leer = S1, S2 … Länge nur zur Kontrolle.', 'Each bar connects two nodes. Name as in the task (O1, U2, D1′ …), empty = S1, S2 … Length for checking only.'],
+  supports: ['Lager', 'Supports'],
+  addSupport: ['+ Lager', '+ Support'],
+  supportsHelp: ['Festlager nimmt Kräfte in x und z auf, Loslager nur senkrecht zur Seite, an der es steht: unten/oben nur z, links/rechts (Wandlager) nur x. Üblich: ein Festlager und ein Loslager.', 'A pinned support takes forces in x and z, a roller support only perpendicular to its side: bottom/top only z, left/right (wall support) only x. Usual: one pinned and one roller support.'],
+  loads: ['Lasten', 'Loads'],
+  addLoad: ['+ Last', '+ Load'],
+  loadsHelp: ['Einzelkräfte in kN an Knoten. Richtung ↓ ↑ → ← oder schräg (↘ ↙ ↗ ↖) mit Winkel α zur Horizontalen. „drückt“: Pfeilspitze am Knoten, „zieht“: Pfeil beginnt am Knoten. Ein Minus beim Betrag dreht den Pfeil um.', 'Point loads in kN at nodes. Direction ↓ ↑ → ← or inclined (↘ ↙ ↗ ↖) with angle α to the horizontal. “pushes”: arrow tip at the node, “pulls”: arrow starts at the node. A minus sign on the magnitude reverses the arrow.'],
+  angleHelpSummary: ['Winkel α bei schrägen Lasten', 'Angle α of inclined loads'],
+  angleHelp: ['Wie in den Aufgaben: zuerst den Pfeil wählen, in welche Richtung die Kraft wirkt (↘ ↙ ↗ ↖), dann den Winkel α zwischen Wirkungslinie und Horizontale (0° bis 90°). Statt α geht auch die Steigung aus dem Raster, Δx:Δz wie 3:2 oder 1:1. Beispiel (Skizze): ↘ mit α = 30° wirkt 30° unter der Horizontalen nach rechts unten. Der kleine Pfeil in der Zeile zeigt die Eingabe.', 'As in the tasks: first choose the arrow for the direction in which the force acts (↘ ↙ ↗ ↖), then the angle α between the line of action and the horizontal (0° to 90°). Instead of α you can also enter the slope from the grid, Δx:Δz such as 3:2 or 1:1. Example (sketch): ↘ with α = 30° acts 30° below the horizontal towards the lower right. The small arrow in the row shows the input.'],
+  display: ['Darstellung und Rechnung', 'Display and calculation'],
+  decimals: ['Dezimalstellen', 'Decimals'],
+  roman: ['Knoten römisch', 'Roman node numbers'],
+  romanTip: ['Knoten als I, II, III … statt 1, 2, 3 … wie im Kurs', 'Nodes as I, II, III … instead of 1, 2, 3 … as in the course'],
+  nullCheck: ['Nullstäbe vorab prüfen', 'Check zero-force bars first'],
+  nullCheckTip: ['Lösungsweg beginnt mit den Nullstäben nach den Regeln 1–3', 'The worked solution starts with the zero-force bars by rules 1–3'],
+  gridShow: ['Raster anzeigen', 'Show grid'],
+  gridStep: ['Rasterweite', 'Grid spacing'],
+  figureTitle: ['System und Stabkräfte', 'System and bar forces'],
+  toolsLabel: ['Werkzeuge', 'Tools'],
+  toolSelect: ['Auswählen', 'Select'],
+  toolSelectTip: ['Auswählen und verschieben (1)', 'Select and move (1)'],
+  toolNode: ['Knoten', 'Node'],
+  toolNodeTip: ['Knoten setzen: Klick ins Raster (2)', 'Place nodes: click on the grid (2)'],
+  toolBar: ['Stab', 'Bar'],
+  toolBarTip: ['Stab: von Knoten zu Knoten ziehen oder nacheinander anklicken (3)', 'Bar: drag from node to node or click them one after another (3)'],
+  toolSupport: ['Lager', 'Support'],
+  toolSupportTip: ['Lager: Knoten anklicken; nochmals = Fest/Los wechseln, Alt+Klick = Seite drehen (4)', 'Support: click a node; again = switch pinned/roller, Alt+click = turn side (4)'],
+  toolLoad: ['Last', 'Load'],
+  toolLoadTip: ['Last: am Knoten in Wirkrichtung ziehen, Betrag danach eintippen (5)', 'Load: drag from a node in the direction of action, then type the magnitude (5)'],
+  toolCut: ['Schnitt', 'Section'],
+  toolCutTip: ['Ritterschnitt: 2 oder 3 Stäbe anklicken oder eine Schnittlinie ziehen (6)', 'Method of sections: click 2 or 3 bars or drag a cutting line (6)'],
+  zoomLabel: ['Zoom', 'Zoom'],
+  zoomOut: ['Verkleinern', 'Zoom out'],
+  zoomOutTip: ['Verkleinern (Mausrad)', 'Zoom out (mouse wheel)'],
+  zoomIn: ['Vergrössern', 'Zoom in'],
+  zoomInTip: ['Vergrössern (Mausrad)', 'Zoom in (mouse wheel)'],
+  fit: ['Einpassen', 'Fit'],
+  fitTip: ['Ganzes Fachwerk zeigen', 'Show the whole truss'],
+  snap: ['Einrasten', 'Snap'],
+  snapTip: ['Beim Setzen und Ziehen am Raster und an Knoten einrasten (Alt: frei)', 'Snap to the grid and to nodes when placing and dragging (Alt: free)'],
+  grid: ['Raster', 'Grid'],
+  view: ['Ansicht', 'View'],
+  viewTip: ['Weitere Einstellungen der Skizze', 'More settings for the sketch'],
+  showValues: ['Stabkräfte an den Stäben', 'Bar forces on the bars'],
+  showNames: ['Stabnamen', 'Bar names'],
+  showLengths: ['Stablängen', 'Bar lengths'],
+  showDims: ['Massketten', 'Dimension lines'],
+  snapPoints: ['Einrasten an Knoten', 'Snap to nodes'],
+  coords: ['Koordinaten am Mauszeiger', 'Coordinates at the pointer'],
+  coordsTip: ['Zeigt die Lage des Mauszeigers in Metern', 'Shows the pointer position in metres'],
+  pivot: ['Drehpunkt (DP)', 'Moment point (MP)'],
+  pivotTip: ['Momentenpunkt für ΣM = 0 bei den Lagerreaktionen (DP), wie im Kurs frei wählbar', 'Moment point for ΣM = 0 of the support reactions, freely chosen as in the course'],
+  readOff: ['abgelesen (ganze kN)', 'read off (whole kN)'],
+  readOffTip: ['Werte wie aus der Zeichnung abgelesen: ganze kN mit ≙', 'Values as read off the drawing: whole kN with ≙'],
+  colorBy: ['Farben', 'Colours'],
+  colorByForce: ['Zug/Druck', 'Tension/compression'],
+  colorByBar: ['je Stab (wie Kräfteplan)', 'per bar (like the force diagram)'],
+  tableLayout: ['Darstellung der Tabelle', 'Table layout'],
+  tableColumns: ['Spalten', 'Columns'],
+  tableColumnsTip: ['Stab | Druck | Zug wie im Skript Kapitel 5', 'Bar | compression | tension as in the course notes, chapter 5'],
+  tableRows: ['Wertetabelle', 'Value table'],
+  tableRowsTip: ['Wertetabelle je Gruppe O, U, D, V wie in den Lernaufgaben', 'Value table per group O, U, D, V as in the learning tasks'],
+  highlight: ['Markierung', 'Highlight'],
+  hlFrame: ['Rahmen', 'Frame'],
+  hlColor: ['Farbe', 'Colour'],
+  hlGlow: ['Leuchten', 'Glow'],
+  hlNone: ['ohne', 'none'],
+  dimRest: ['Rest abblenden', 'Fade the rest'],
+  dimRestTip: ['Nicht gewählte Elemente treten zurück, solange etwas ausgewählt ist', 'Unselected elements fade while something is selected'],
+  exportImage: ['Bild speichern', 'Save image'],
+  exportTip: ['Skizze als Bild speichern (für Berichte und Abgaben)', 'Save the sketch as an image (for reports and assignments)'],
+  exportPng: ['PNG – Bild für Word und Abgabe', 'PNG – image for Word and assignments'],
+  exportSvg: ['SVG – Vektor, beliebig gross', 'SVG – vector, any size'],
+  selectionHint: ['Entf löscht · Pfeiltasten verschieben · Esc hebt auf', 'Del deletes · arrow keys move · Esc clears'],
+  dragHelpSummary: ['Bedienung: zeichnen, wählen, Tasten', 'How to use: draw, select, keys'],
+  dragHelp: ['Werkzeuge oben wählen (Tasten 1–6). Knoten: Klick ins Raster setzt einen Knoten. Stab: von Knoten zu Knoten ziehen oder nacheinander anklicken; endet der Stab im Leeren, entsteht dort ein Knoten. Lager: Knoten anklicken (nochmals = Fest/Los, Alt+Klick = Seite drehen). Last: am Knoten in Wirkrichtung ziehen, danach den Betrag eintippen. Schnitt: 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Auswählen: Klick wählt, Strg+Klick oder Strg+Ziehen wählt mehrere, Knoten ziehen verschiebt. Einrasten am Raster und an Knoten; Alt zieht frei, Umschalttaste nur waagrecht oder senkrecht, Esc bricht ab. Entf löscht die Auswahl, Pfeiltasten verschieben um einen Rasterschritt (Umschalt: zehn). Mausrad zoomt, leere Fläche oder mittlere Maustaste ziehen verschiebt die Ansicht. Strg+Z macht rückgängig, Strg+Y wiederholt. Lösungsweg: Im Kopf der Karte „Lösungsweg“ das Verfahren wählen (Einsetzen, Cramer oder Ritter).',
+    'Choose a tool above (keys 1–6). Node: a click on the grid places a node. Bar: drag from node to node or click them one after another; a bar ending in empty space creates a node there. Support: click a node (again = pinned/roller, Alt+click = turn side). Load: drag from a node in the direction of action, then type the magnitude. Section: click 2 or 3 bars or drag a line across the truss. Select: a click selects, Ctrl+click or Ctrl+drag selects several, dragging a node moves it. Snapping to the grid and to nodes; Alt drags freely, Shift only horizontally or vertically, Esc cancels. Del deletes the selection, arrow keys move by one grid step (Shift: ten). The mouse wheel zooms, dragging empty space or with the middle button pans the view. Ctrl+Z undoes, Ctrl+Y redoes. Worked solution: choose the method in the header of the “Worked solution” card (substitution, Cramer or Ritter).'],
+  forcesTitle: ['Stabkräfte und Lagerkräfte', 'Bar forces and support reactions'],
+  polygonTitle: ['Krafteck und Cremonaplan', 'Force polygon and Cremona diagram'],
+  polygonModeNode: ['Krafteck je Knoten', 'Polygon per node'],
+  polygonModeCremona: ['Cremonaplan', 'Cremona diagram'],
+  polygonNode: ['Knoten', 'Node'],
+  polygonSense: ['Umlaufsinn', 'Direction'],
+  senseCw: ['im Uhrzeigersinn ↻', 'clockwise ↻'],
+  senseCcw: ['im Gegenuhrzeigersinn ↺', 'counter-clockwise ↺'],
+  ritterTitle: ['Ritterschnitt', 'Method of sections (Ritter)'],
+  ritterHelp: ['Werkzeug „Schnitt“ wählen, dann 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Der Schnitt teilt das Fachwerk in zwei Teile; je Teil gelten ΣH = 0, ΣV = 0 und ΣM = 0.', 'Choose the “Section” tool, then click 2 or 3 bars or drag a line across the truss. The section splits the truss into two parts; for each part ΣH = 0, ΣV = 0 and ΣM = 0 hold.'],
+  solutionTitle: ['Lösungsweg', 'Worked solution'],
+  methodLabel: ['Verfahren', 'Method'],
+  methodJoints: ['Einsetzen', 'Substitution'],
+  methodJointsTip: ['Knotenverfahren wie im Kurs: ΣH, ΣV mit Einsetzen', 'Method of joints as in the course: ΣH, ΣV with substitution'],
+  methodCramer: ['Cramer', 'Cramer'],
+  methodCramerTip: ['Knotenverfahren mit 2×2-System und Cramerscher Regel wie in der Desktop-App', 'Method of joints with a 2×2 system and Cramer’s rule as in the desktop app'],
+  methodRitter: ['Ritter', 'Ritter'],
+  methodRitterTip: ['zuerst Ritterschnitte, die übrigen Stäbe am Knoten', 'method of sections first, the remaining bars at the joints'],
+  selfCheck: ['Eigene Lösung prüfen', 'Check your own solution'],
+  selfCheckHelp: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Lagerkräfte: x nach rechts, z nach oben positiv. Stabkräfte: Zug positiv, Druck negativ.', 'Enter the values from your hand calculation (leave empty what you do not want to check). Support reactions: x to the right, z upwards positive. Bar forces: tension positive, compression negative.'],
+  selfCheckRun: ['Prüfen', 'Check'],
+  selfCheckShow: ['Lösung zeigen', 'Show solution'],
+  selfCheckClear: ['Leeren', 'Clear'],
+  footerText: ['Ebene Fachwerke aus Pendelstäben mit Einzelkräften an den Knoten: Gleichgewicht ΣH = 0, ΣV = 0 und ΣM = 0, Knotenpunktmethode, Ritterschnitt, Krafteck und Cremonaplan. Zug positiv, Druck negativ. Ohne Gewähr – Ergebnisse bitte selbst prüfen.', 'Plane trusses of pin-jointed bars with point loads at the nodes: equilibrium ΣH = 0, ΣV = 0 and ΣM = 0, method of joints, method of sections, force polygon and Cremona diagram. Tension positive, compression negative. No warranty – please check the results yourself.'],
+  footerTests: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
+  footerKatex: ['Formeln mit', 'Formulas with'],
+  footerLicense: ['(MIT-Lizenz)', '(MIT licence)'],
+  footerStats: ['Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies', 'Anonymous visitor statistics with Cloudflare Web Analytics, without cookies'],
+};
+
+export function uiTextTable() {
+  return { ...UI_TEXTS };
+}
+
+const T = (key) => {
+  const entry = UI_TEXTS[key];
+  return entry ? L(entry[0], entry[1]) : key;
+};
+
+// ---------------------------------------------------------------- Lastrichtung
+
+// Wie im Kurs: senkrecht/waagrecht oder schräg mit Pfeil (Quadrant) und Winkel α zur Horizontalen (0° … 90°).
+// Gespeichert wird immer die Wirkrichtung angle (ab +x im Gegenuhrzeigersinn, 270 = ↓).
+export const DIRECTIONS = [['down', '↓', 270], ['up', '↑', 90], ['right', '→', 0], ['left', '←', 180]];
+export const QUADRANTS = [['se', '↘'], ['sw', '↙'], ['ne', '↗'], ['nw', '↖']];
+
+// 'down' | 'up' | 'right' | 'left' | 'ne' | 'nw' | 'sw' | 'se'
+export function directionOf(angle) {
+  const a = normAngle(angle);
+  const hit = DIRECTIONS.find(([, , value]) => Math.abs(a - value) < 1e-9);
+  if (hit) return hit[0];
+  if (a < 90) return 'ne';
+  if (a < 180) return 'nw';
+  if (a < 270) return 'sw';
+  return 'se';
+}
+
+export const isOblique = (dir) => QUADRANTS.some(([id]) => id === dir);
+
+// Winkel zur Horizontalen (0° … 90°)
+export function alphaOf(angle) {
+  const a = normAngle(angle);
+  if (a <= 90) return a;
+  if (a <= 180) return 180 - a;
+  if (a <= 270) return a - 180;
+  return 360 - a;
+}
+
+// Wirkrichtung aus Richtung (↓ ↑ → ← oder Quadrant) und α zur Horizontalen
+export function angleFrom(dir, alpha = 45) {
+  const hit = DIRECTIONS.find(([id]) => id === dir);
+  if (hit) return hit[2];
+  const a = Number(alpha);
+  if (dir === 'ne') return normAngle(a);
+  if (dir === 'nw') return normAngle(180 - a);
+  if (dir === 'sw') return normAngle(180 + a);
+  return normAngle(360 - a);
+}
+
+// Steigung Δx:Δz mit kleinen ganzen Zahlen (bis 12), wenn α kein runder Winkel ist (nicht auf 0.5° genau):
+// 33.69° → „3:2“, 26.57° → „2:1“; 30° oder 45° bleiben Winkel. Sonst null.
+export function slopeText(alpha) {
+  if (!Number.isFinite(alpha) || alpha <= 0 || alpha >= 90) return null;
+  if (Math.abs(alpha * 2 - Math.round(alpha * 2)) < 1e-6) return null;
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  for (let dx = 1; dx <= 12; dx++) {
+    for (let dz = 1; dz <= 12; dz++) {
+      if (gcd(dx, dz) !== 1) continue;
+      if (Math.abs((Math.atan2(dz, dx) * 180) / Math.PI - alpha) < 1e-7) return `${dx}:${dz}`;
+    }
+  }
+  return null;
+}
+
+// Eingabe α: Grad (26.55) oder Steigung Δx:Δz wie im Raster der Prüfungsskizzen (3:2 → 33.69°).
+// Leer → null, ungültig → NaN.
+export function parseAlpha(text) {
+  const t = String(text ?? '').trim();
+  if (!t) return null;
+  if (t.includes(':')) {
+    const [dx, dz] = t.split(':').map((part) => parseNumber(part));
+    if (!Number.isFinite(dx) || !Number.isFinite(dz) || (dx === 0 && dz === 0)) return NaN;
+    return (Math.atan2(Math.abs(dz), Math.abs(dx)) * 180) / Math.PI;
+  }
+  const value = parseNumber(t);
+  return value === null ? null : value;
+}
+
+// Ein negativer Betrag dreht den Pfeil: als Betrag mit umgekehrter Richtung speichern (wie StatiCulator Web)
+export function positiveLoad(load) {
+  if (typeof load.F === 'number' && load.F < 0) return { ...load, F: -load.F, angle: normAngle(load.angle + 180) };
+  return load;
+}
+
+// ---------------------------------------------------------------- Verfahren des Lösungswegs
+
+// 'joints' (Knotenverfahren mit Einsetzen, Kurs) | 'cramer' (2×2 mit Cramer, Desktop) | 'ritter' (zuerst Ritterschnitte)
+export const METHODS = ['joints', 'cramer', 'ritter'];
+export const normalizeMethod = (value) => (METHODS.includes(value) ? value : 'joints');
+
+export function methodName(method) {
+  return {
+    joints: L('Knotenverfahren mit Einsetzen', 'method of joints with substitution'),
+    cramer: L('Knotenverfahren mit Cramerscher Regel', 'method of joints with Cramer’s rule'),
+    ritter: L('Ritterschnitte, übrige Stäbe am Knoten', 'method of sections, remaining bars at the joints'),
+  }[normalizeMethod(method)];
+}
+
+// Optionen für solution.js renderSolution aus dem Zustand der Seite (rein, getestet in tests-ui.js)
+export function solutionOptions({ decimals = 2, view = {}, cut = {} } = {}, { explain = false, lang: language = 'de' } = {}) {
+  const bars = Array.isArray(cut.bars) ? cut.bars : [];
+  const ready = bars.length === 2 || bars.length === 3;
+  return {
+    decimals, roman: !!view.roman, explain, nullCheck: view.nullCheck !== false, lang: language,
+    method: normalizeMethod(view.method),
+    cut: ready ? bars.slice() : null,
+    cutNumber: ready ? cut.number || 1 : null,
+  };
+}
+
+// ---------------------------------------------------------------- Link #m=
+
+function toBase64Url(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  bytes.forEach((b) => { binary += String.fromCharCode(b); });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(text) {
+  const base64 = String(text).replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+// Link-Inhalt: { v: 1, model, cut? } – cut sind die Stäbe des gewählten Ritterschnitts (Web-eigen, nicht in .bb2d)
+export function encodeLink(model, { cut = [], method = 'joints' } = {}) {
+  const payload = { v: 1, model };
+  if (cut && cut.length) payload.cut = cut;
+  if (normalizeMethod(method) !== 'joints') payload.method = normalizeMethod(method);
+  return toBase64Url(JSON.stringify(payload));
+}
+
+export function decodeLink(text) {
+  const data = JSON.parse(fromBase64Url(text));
+  const model = sanitizeModel(data && (data.model || data));
+  if (!model) throw new Error('notModel');
+  const ids = new Set(model.bars.map((b) => b.id));
+  const cut = Array.isArray(data.cut) ? data.cut.filter((id) => ids.has(id)).slice(0, 3) : [];
+  // alte Links ohne Verfahren: Knotenverfahren mit Einsetzen
+  return { model, cut, method: normalizeMethod(data.method) };
+}
+
+// ---------------------------------------------------------------- Dateien
+
+export function fileKind(name) {
+  const lower = String(name || '').toLowerCase();
+  if (lower.endsWith('.bb2d')) return 'bb2d';
+  if (lower.endsWith('.json')) return 'json';
+  return '';
+}
+
+// Text einer Datei lesen: .bb2d der Desktop-App (auch unter anderem Namen, erkannt am Inhalt) oder .json von
+// Fachwerker Web. Liefert { model, notes: [{ code, params }], kind }; wirft Error('notJson' | 'notModel').
+export function parseModelFile(text) {
+  let data;
+  try {
+    data = JSON.parse(String(text).replace(/^﻿/, '').trim());
+  } catch {
+    throw new Error('notJson');
+  }
+  if (isBb2d(data)) {
+    const read = fromBb2d(data);
+    const model = sanitizeModel(read.model);
+    if (!model) throw new Error('notModel');
+    return { model, notes: read.notes, kind: 'bb2d', rasterCm: read.rasterCm };
+  }
+  const raw = data && typeof data === 'object' && data.model ? data.model : data;
+  const model = sanitizeModel(raw);
+  if (!model) throw new Error('notModel');
+  return { model, notes: [], kind: 'json' };
+}
+
+export function fileBaseName(title) {
+  const base = String(title || '').trim().replace(/[^\wäöüÄÖÜéèàç.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+  return base || 'fachwerk';
+}
+
+// ---------------------------------------------------------------- Rückgängig / Wiederholen
+
+// Schnappschüsse als JSON-Text. Tippen im selben Feld innerhalb von 4 s und schnelle Folgen (< 250 ms) zählen als
+// ein Schritt; höchstens limit Schritte.
+export class HistoryStack {
+  constructor({ limit = 100, sameKeyMs = 4000, burstMs = 250 } = {}) {
+    this.limit = limit;
+    this.sameKeyMs = sameKeyMs;
+    this.burstMs = burstMs;
+    this.reset(null);
+  }
+
+  reset(snapshot) {
+    this.undoList = [];
+    this.redoList = [];
+    this.current = snapshot;
+    this.lastChange = 0;
+    this.lastKey = null;
+  }
+
+  get canUndo() { return this.undoList.length > 0; }
+
+  get canRedo() { return this.redoList.length > 0; }
+
+  // neuer Stand; key: Herkunft (Feld) zum Zusammenfassen. Liefert true, wenn ein Schritt entstand oder wuchs.
+  record(snapshot, key = null, time = Date.now()) {
+    if (this.current === null) {
+      this.current = snapshot;
+      return false;
+    }
+    if (snapshot === this.current) return false;
+    const since = time - this.lastChange;
+    const merge = since < this.burstMs || (key !== null && key === this.lastKey && since < this.sameKeyMs);
+    if (!merge) {
+      this.undoList.push(this.current);
+      if (this.undoList.length > this.limit) this.undoList.shift();
+    }
+    this.lastChange = time;
+    this.lastKey = key;
+    this.redoList = [];
+    this.current = snapshot;
+    return true;
+  }
+
+  undo() {
+    if (!this.undoList.length) return null;
+    this.redoList.push(this.current);
+    this.current = this.undoList.pop();
+    this.lastChange = 0;
+    this.lastKey = null;
+    return this.current;
+  }
+
+  redo() {
+    if (!this.redoList.length) return null;
+    this.undoList.push(this.current);
+    this.current = this.redoList.pop();
+    this.lastChange = 0;
+    this.lastKey = null;
+    return this.current;
+  }
+}
+
+// Schnappschuss zurück in ein Modell: ungültige Zahlen (beim Tippen NaN, im JSON null) bleiben ungültig statt
+// die Zeile zu verlieren
+export function reviveSnapshot(text) {
+  const data = JSON.parse(text);
+  const num = (v) => (typeof v === 'number' ? v : NaN);
+  const model = data.model;
+  model.nodes = model.nodes.map((n) => ({ ...n, x: num(n.x), z: num(n.z) }));
+  model.loads = model.loads.map((l) => ({ ...l, F: num(l.F), angle: num(l.angle) }));
+  return { model, exampleId: typeof data.exampleId === 'string' ? data.exampleId : '' };
+}
+
+// ---------------------------------------------------------------- Zuletzt
+
+export function systemKey(model) {
+  return modelKey(model);
+}
+
+export function agoText(time, now = Date.now()) {
+  const minutes = Math.round((now - time) / 60000);
+  if (minutes < 1) return L('gerade eben', 'just now');
+  if (minutes < 60) return L(`vor ${minutes} min`, `${minutes} min ago`);
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return L(`vor ${hours} h`, `${hours} h ago`);
+  const days = Math.round(hours / 24);
+  return days === 1 ? L('gestern', 'yesterday') : L(`vor ${days} Tagen`, `${days} days ago`);
+}
+
+// ---------------------------------------------------------------- Beispiele im Menü
+
+// Gruppen in der Reihenfolge von examples.js (Kapitel 5, Kapitel 4, Lernaufgaben, Prüfungen, Weitere), ohne hidden
+export function exampleMenu(examples) {
+  const groups = [];
+  for (const e of examples) {
+    if (e.hidden) continue;
+    const key = e.group || 'weitere';
+    let g = groups.find((item) => item.key === key);
+    if (!g) {
+      g = { key, title: L(e.groupTitle || 'Weitere', e.groupTitleEn || e.groupTitle || 'More'), items: [] };
+      groups.push(g);
+    }
+    g.items.push(e);
+  }
+  return groups;
+}
+
+// ---------------------------------------------------------------- Ergebnisse als HTML (ohne DOM)
+
+const nodeName = (model, id, roman) => nodeLabel(model, id, { roman });
+
+// Stabname als HTML mit tiefgestelltem Index wie in Skizze und Lösungsweg: „O1“ → O<sub>1</sub>, „D1'“ → D′<sub>1</sub>
+// (Strich direkt am Buchstaben), „S12“ → S<sub>12</sub>; anderes bleibt Text (32, Gurt)
+export function htmlBarName(name) {
+  const text = String(name ?? '');
+  const m = /^([A-Za-z]+)_?\{?(\d+)\}?(['′’]*)$/.exec(text.trim());
+  if (!m) return escapeHtml(text);
+  return `${escapeHtml(m[1])}${'′'.repeat(m[3].length)}<sub>${m[2]}</sub>`;
+}
+
+// Reihenfolge wie in den Kurstabellen: Obergurt O, Untergurt U, Diagonalen D, Vertikalen V, dann der Rest
+// (in Eingabereihenfolge); innerhalb der Gruppe nach Nummer, der gestrichene Stab (O1′) nach dem ungestrichenen.
+export const BAR_GROUPS = ['O', 'U', 'D', 'V'];
+export function barGroup(name) {
+  const m = /^([OUDV])_?\{?(\d+)\}?(['′’]*)$/i.exec(String(name || '').trim());
+  return m ? { group: m[1].toUpperCase(), index: Number(m[2]), prime: m[3].length } : null;
+}
+
+export function sortedBars(model) {
+  const list = model.bars.map((bar, i) => ({ bar, i, g: barGroup(bar.name) }));
+  const rank = (e) => (e.g ? BAR_GROUPS.indexOf(e.g.group) : BAR_GROUPS.length);
+  return list.sort((p, q) => rank(p) - rank(q) || (p.g && q.g ? p.g.index - q.g.index || p.g.prime - q.g.prime : 0) || p.i - q.i);
+}
+
+// Ein Wert, der auf die eingestellten Dezimalen 0 ergibt, heisst ebenfalls Nullstab (Desktop-Fix L5)
+export function isZeroShown(value, decimals) {
+  return Number.isFinite(value) && Math.abs(value) < 0.5 * Math.pow(10, -decimals);
+}
+
+// Tabelle „Stab | Druck [kN] | Zug [kN] | Länge [m]“ wie im Kursskript, dazu die Lagerkräfte
+export function forcesHtml(model, result, { decimals = 2, roman = false, layout = 'columns', colorBy = 'sign' } = {}) {
+  if (!model.bars.length) return `<p class="fw-empty">${escapeHtml(L('Noch keine Stäbe.', 'No bars yet.'))}</p>`;
+  const ok = result && result.ok;
+  const nodes = nodeMap(model);
+  const order = sortedBars(model);
+  const swatch = (i) => (colorBy === 'bar' ? `<span class="fw-bar-swatch" style="--fw-swatch:${barColor(i)};--fw-swatch-dark:${barColorDark(i)}" aria-hidden="true"></span>` : '');
+  let html;
+  if (layout === 'rows') {
+    // Wertetabelle wie in den Lernaufgaben: je Gruppe O, U, D, V eine Zeile Stab und eine Zeile Stabkraft
+    const groups = [...BAR_GROUPS, ''].map((key) => ({ key, items: order.filter((e) => (e.g ? e.g.group : '') === key) })).filter((g) => g.items.length);
+    const groupName = { O: L('Obergurt', 'Top chord'), U: L('Untergurt', 'Bottom chord'), D: L('Diagonalen', 'Diagonals'), V: L('Vertikalen', 'Verticals'), '': groups.length > 1 ? L('Weitere Stäbe', 'Other bars') : L('Stäbe', 'Bars') };
+    html = groups.map((g) => {
+      const names = g.items.map((e) => `<th scope="col" data-ref="A:${e.bar.id}">${swatch(e.i)}${htmlBarName(barLabel(model, e.bar.id))}</th>`).join('');
+      const values = g.items.map((e) => {
+        const N = ok ? result.N[e.i] : NaN;
+        const cls = !ok || !Number.isFinite(N) ? '' : isZeroShown(N, decimals) ? 'fw-zero' : N < 0 ? 'fw-c' : 'fw-t';
+        const text = !ok || !Number.isFinite(N) ? '–' : isZeroShown(N, decimals) ? '0' : fixed(N, decimals).replace('-', '−');
+        return `<td class="num ${cls}" data-ref="A:${e.bar.id}">${text}</td>`;
+      }).join('');
+      return `<div class="fw-table-wrap"><table class="fw-forces-table fw-rows"><caption>${escapeHtml(groupName[g.key])}</caption><tbody>`
+        + `<tr><th scope="row">${escapeHtml(L('Stab', 'Bar'))}</th>${names}</tr><tr><th scope="row">${escapeHtml(L('Stabkraft', 'Bar force'))} [kN]</th>${values}</tr></tbody></table></div>`;
+    }).join('') + `<p class="fw-note">${escapeHtml(L('Zug positiv, Druck negativ (−), Nullstab 0.', 'Tension positive, compression negative (−), zero-force bar 0.'))}</p>`;
+  } else {
+    const rows = order.map(({ bar, i }) => {
+      const g = barGeometry(model, bar, nodes);
+      const N = ok ? result.N[i] : NaN;
+      const ends = `${nodeName(model, bar.a, roman)}–${nodeName(model, bar.b, roman)}`;
+      let cells;
+      if (!ok || !Number.isFinite(N)) cells = '<td class="num fw-c">–</td><td class="num fw-t">–</td>';
+      else if (isZeroShown(N, decimals)) cells = `<td class="num fw-zero" colspan="2">0 <span class="fw-zero-note">(${escapeHtml(L('Nullstab', 'zero-force bar'))})</span></td>`;
+      else if (N < 0) cells = `<td class="num fw-c">${fixed(-N, decimals)}</td><td class="num fw-t"></td>`;
+      else cells = `<td class="num fw-c"></td><td class="num fw-t">${fixed(N, decimals)}</td>`;
+      return `<tr data-ref="A:${bar.id}"><th scope="row">${swatch(i)}<span class="fw-bar-name">${htmlBarName(barLabel(model, bar.id))}</span> <span class="fw-ends">${escapeHtml(ends)}</span></th>${cells}<td class="num fw-len">${g && Number.isFinite(g.L) ? fixed(g.L, Math.max(2, Math.min(3, decimals))) : '–'}</td></tr>`;
+    });
+    const head = `<thead><tr><th scope="col">${escapeHtml(L('Stab', 'Bar'))}</th><th scope="col" class="num fw-c">${escapeHtml(L('Druck', 'Compression'))} [kN]</th><th scope="col" class="num fw-t">${escapeHtml(L('Zug', 'Tension'))} [kN]</th><th scope="col" class="num">${escapeHtml(L('Länge', 'Length'))} [m]</th></tr></thead>`;
+    html = `<div class="fw-table-wrap"><table class="fw-forces-table">${head}<tbody>${rows.join('')}</tbody></table></div>`;
+  }
+  if (model.supports.length) {
+    const letters = supportLetters(model);
+    const cell = (value, active, pos, neg) => {
+      if (!active) return '<td class="num fw-na">–</td>';
+      if (!ok || !Number.isFinite(value)) return '<td class="num">–</td>';
+      if (isZeroShown(value, decimals)) return `<td class="num">${fixed(0, decimals)}</td>`;
+      return `<td class="num">${fixed(Math.abs(value), decimals)} <span class="fw-dir">${value > 0 ? pos : neg}</span></td>`;
+    };
+    const kindName = (s) => (s.kind === 'fest' ? L('Festlager', 'pinned') : L('Loslager', 'roller'));
+    const supportRows = model.supports.map((s, i) => {
+      const r = ok ? result.reactions[i] : null;
+      return `<tr data-ref="S:${i}"><th scope="row"><span class="fw-bar-name">${escapeHtml(letters[i])}</span> <span class="fw-ends">${escapeHtml(L('Knoten', 'node'))} ${escapeHtml(nodeName(model, s.node, roman))} · ${escapeHtml(kindName(s))}</span></th>`
+        + `${cell(r && r.rx, reactsX(s), '→', '←')}${cell(r && r.rz, reactsZ(s), '↑', '↓')}</tr>`;
+    });
+    html += `<div class="fw-table-wrap"><table class="fw-forces-table fw-reactions"><thead><tr><th scope="col">${escapeHtml(L('Lager', 'Support'))}</th><th scope="col" class="num">${escapeHtml(L('horizontal', 'horizontal'))} [kN]</th><th scope="col" class="num">${escapeHtml(L('vertikal', 'vertical'))} [kN]</th></tr></thead><tbody>${supportRows.join('')}</tbody></table></div>`;
+    html += `<p class="fw-note">${escapeHtml(L('Lagerkräfte als Betrag mit Pfeil in Wirkrichtung auf das Fachwerk. Stabkräfte: Druck drückt auf den Knoten, Zug zieht am Knoten.', 'Support reactions as magnitude with an arrow in the direction acting on the truss. Bar forces: compression pushes on the node, tension pulls on the node.'))}</p>`;
+  }
+  return html;
+}
+
+// Ergebnis eines Ritterschnitts (ritter.js ritterCut) als Schritte: je Stab eine Gleichung mit einer Unbekannten
+// (ΣM um den Ritterpunkt bzw. ΣV/ΣH bei parallelen Gurten), dazu der gerechnete Teil. Drehsinn im Uhrzeigersinn +.
+export function ritterHtml(model, result, cut, { decimals = 2, roman = false } = {}) {
+  const d = decimals;
+  const n = (v) => fixed(Math.abs(v), d);
+  const sgn = (v, first) => (v < 0 ? '-' : first ? '' : '+');
+  const part = cut.sides && cut.sides[cut.side];
+  const order = new Map(model.nodes.map((node, i) => [node.id, i]));
+  const partNodes = part ? [...part.nodes].sort((p, q) => order.get(p) - order.get(q)).map((id) => nodeName(model, id, roman)).join(', ') : '';
+  // Knotenname in TeX: Zahl bleibt Zahl, römisch aufrecht, sonst wie ein Stabname (K1 → K_{1})
+  const nodeTex = (id) => {
+    const name = nodeName(model, id, roman);
+    return /^\d+$/.test(name) ? name : /^[IVXLCDM]+$/.test(name) ? `\\mathrm{${name}}` : texLabel(name);
+  };
+  const kN = unit('kN');
+  const m = unit('m');
+  const out = [];
+  out.push(`<p class="fw-note">${escapeHtml(L(`Gerechnet am Teil mit den Knoten ${partNodes} (in der Skizze violett unterlegt). Zug angesetzt: Ein negatives Ergebnis heisst Druck. Momente im Uhrzeigersinn positiv (↻).`, `Calculated on the part with nodes ${partNodes} (shaded violet in the sketch). Tension assumed: a negative result means compression. Moments clockwise positive (↻).`))}</p>`);
+  cut.equations.forEach((e, k) => {
+    const bar = e.unknown ? e.unknown.bar : cut.bars[k];
+    const S = texLabel(barLabel(model, bar));
+    const value = (cut.values.find((v) => v.bar === bar) || {}).value ?? e.value;
+    const terms = (e.terms || []).filter((t) => Math.abs(e.type === 'M' ? t.moment : t.value) > 1e-12);
+    let head;
+    let body;
+    if (e.type === 'M') {
+      const point = e.point && e.point.node !== null && e.point.node !== undefined
+        ? nodeTex(e.point.node)
+        : 'R';
+      head = L(`${barLabel(model, bar)} aus ΣM = 0 um ${e.point && e.point.node !== null && e.point.node !== undefined ? `Knoten ${nodeName(model, e.point.node, roman)}` : 'den Ritterpunkt R'}`, `${barLabel(model, bar)} from ΣM = 0 about ${e.point && e.point.node !== null && e.point.node !== undefined ? `node ${nodeName(model, e.point.node, roman)}` : 'the Ritter point R'}`);
+      const parts = terms.map((t, i) => `${sgn(t.moment, i === 0)} ${n(t.force)}${kN}\\cdot ${n(t.lever)}${m}`);
+      const c = e.unknown.coef;
+      parts.push(`${sgn(c, !parts.length)} ${S}\\cdot ${n(c)}${m}`);
+      body = `\\Sigma M_{(${point})} = 0:\\quad ${parts.join(' ')} = 0`;
+    } else {
+      const axis = e.type === 'V' ? 'V' : e.type === 'H' ? 'H' : 'F_{\\perp}';
+      head = L(`${barLabel(model, bar)} aus Σ${e.type === 'P' ? 'F⊥' : e.type} = 0 (die anderen zwei Stäbe sind parallel)`, `${barLabel(model, bar)} from Σ${e.type === 'P' ? 'F⊥' : e.type} = 0 (the other two bars are parallel)`);
+      const parts = terms.map((t, i) => `${sgn(t.value, i === 0)} ${n(t.value)}${kN}`);
+      const c = e.unknown.coef;
+      parts.push(`${sgn(c, !parts.length)} ${Math.abs(Math.abs(c) - 1) < 1e-12 ? '' : `${fixed(Math.abs(c), 4)}\\cdot `}${S}`);
+      body = `\\Sigma ${axis} = 0:\\quad ${parts.join(' ')} = 0`;
+    }
+    const kind = isZeroShown(value, d) ? L('Nullstab', 'zero-force bar') : value > 0 ? L('Zug', 'tension') : L('Druck', 'compression');
+    const shown = isZeroShown(value, d) ? fixed(0, d) : fixed(value, d);
+    out.push(step(k + 1, escapeHtml(head), '', eq(body) + res(`${S} = ${underlined(`${shown}${unit('kN')}`)}\\quad\\text{(${kind})}`)));
+  });
+  return out.join('');
+}
+
+// Ist eine Bewegung (truss-core mechanism.modes[i]: [{ node, ux, uz }], fehlende Knoten in Ruhe) die Bewegung eines
+// starren Körpers, u = t + ω × r für alle Knoten?
+export function rigidMode(model, mode) {
+  const u = new Map(mode.map((m) => [m.node, [m.ux, m.uz]]));
+  const pts = model.nodes.filter((n) => Number.isFinite(n.x) && Number.isFinite(n.z)).map((n) => ({ x: n.x, z: n.z, u: u.get(n.id) || [0, 0] }));
+  if (pts.length < 2) return false;
+  const a = pts[0];
+  const b = pts.reduce((best, p) => (Math.hypot(p.x - a.x, p.z - a.z) > Math.hypot(best.x - a.x, best.z - a.z) ? p : best), pts[1]);
+  const dx = b.x - a.x;
+  const dz = b.z - a.z;
+  const d2 = dx * dx + dz * dz;
+  if (d2 < 1e-12) return false;
+  // ω aus zwei Punkten: Δu = ω × Δr (z nach oben: ux = −ω·z, uz = ω·x)
+  const w = ((b.u[1] - a.u[1]) * dx - (b.u[0] - a.u[0]) * dz) / d2;
+  const tx = a.u[0] + w * a.z;
+  const tz = a.u[1] - w * a.x;
+  const scale = Math.max(1e-12, ...pts.map((p) => Math.hypot(p.u[0], p.u[1])));
+  return pts.every((p) => Math.hypot(tx - w * p.z - p.u[0], tz + w * p.x - p.u[1]) < 1e-6 * scale);
+}
+
+// Einzahl oder Mehrzahl mit Zahl: plural(1, 'Stab', 'Stäbe') → „1 Stab“
+export const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// Aufbau-Hinweise (leeres Fachwerk, noch keine Stäbe, noch kein Lager): kein Fehler, sondern der nächste Schritt
+const HINT_CODES = ['noNodes', 'noBars', 'noSupport'];
+
+// Meldungen der Rechnung mit Namen statt IDs:
+// { status: { ok, warn, hint, text }, errors: [text], hints: [text], warnings: [text] }
+// status ist immer eine Zeile (Ergebniskopf); die ausführlichen Texte stehen unter der Skizze.
+export function resultTexts(model, result, { roman = true } = {}) {
+  const names = (ids, fn) => ids.map(fn);
+  const enrich = (message) => {
+    const params = { ...(message.params || {}) };
+    if ((message.code === 'mechanism' || message.code === 'mechanismUnloaded') && result.mechanism) params.nodes = names(result.mechanism.nodes, (id) => nodeName(model, id, roman));
+    return { code: message.code, params };
+  };
+  const errors = result.errors.filter((m) => !HINT_CODES.includes(m.code)).map((m) => messageText(enrich(m)));
+  const hints = result.errors.filter((m) => HINT_CODES.includes(m.code)).map((m) => messageText(enrich(m)));
+  const warnings = result.warnings.map((m) => messageText(enrich(m)));
+  const { k, s, r } = result;
+  if (result.status === 'unstable' && result.mechanism && result.mechanism.nodes.length) {
+    const moving = names(result.mechanism.nodes, (id) => nodeName(model, id, roman)).join(', ');
+    // bewegt sich das ganze Fachwerk als starrer Körper (Drehung um einen Punkt oder Verschiebung), ist es in sich
+    // starr und nur die Lagerung verschieblich
+    if (r >= 3 && result.mechanism.modes.length === 1 && rigidMode(model, result.mechanism.modes[0])) {
+      warnings.unshift(L('Das Fachwerk ist in sich starr, aber die Lagerung hält es nicht: Die Wirkungslinien der Lagerkräfte schneiden sich in einem Punkt oder sind parallel – das Fachwerk kann sich als Ganzes drehen oder verschieben. Ein Lager versetzen oder anders ausrichten.',
+        'The truss itself is rigid, but the supports do not hold it: the lines of action of the support reactions meet in one point or are parallel – the truss can rotate or shift as a whole. Move a support or turn it.'));
+    } else {
+      warnings.unshift(L(`Bewegliche Knoten: ${moving} – in der Skizze markiert. Ein Stab oder eine Lagerkomponente fehlt dort, oder Stäbe liegen auf einer Geraden.`,
+        `Movable nodes: ${moving} – marked in the sketch. A bar or a support component is missing there, or bars lie on one straight line.`));
+    }
+  }
+  if (result.status === 'indeterminate' && result.redundant && result.redundant.bars.length) {
+    warnings.unshift(L(`Überzählig sind Stäbe aus diesem Teil: ${names(result.redundant.bars, (id) => barLabel(model, id)).join(', ')}. Einen davon entfernen (oder ein Lager lösen), dann ist das Fachwerk statisch bestimmt.`,
+      `The redundant bars are among: ${names(result.redundant.bars, (id) => barLabel(model, id)).join(', ')}. Remove one of them (or release a support), then the truss is statically determinate.`));
+  }
+  const count = `s + r = ${s} + ${r} = ${s + r}, 2·k = ${2 * k}`;
+  let status;
+  if (result.ok && result.mechanism) {
+    // unbelasteter Mechanismus (Kurs Kap. 4: Lager B mit nur einem senkrechten Stab, Bx = 0): lösbar, aber beweglich
+    status = { ok: false, warn: true, text: L(`Im Gleichgewicht, aber beweglich: ${count}`, `In equilibrium, but movable: ${count}`) };
+  } else if (result.ok) {
+    status = { ok: true, text: L(`Statisch bestimmt und stabil: s + r = ${s} + ${r} = ${s + r} = 2·k = ${2 * k}`, `Statically determinate and stable: s + r = ${s} + ${r} = ${s + r} = 2·k = ${2 * k}`) };
+  } else if (result.status === 'empty' || result.status === 'noSupport') {
+    const step = !model.nodes.length ? L('Nächster Schritt: Knoten setzen', 'Next step: place nodes')
+      : !model.bars.length ? L('Nächster Schritt: Knoten mit Stäben verbinden', 'Next step: connect nodes with bars')
+        : L('Nächster Schritt: Lager setzen', 'Next step: add supports');
+    status = { ok: false, hint: true, text: step };
+  } else if (result.status === 'invalid') {
+    status = { ok: false, text: L('Eingabefehler – siehe Markierungen links', 'Input errors – see the marks on the left') };
+  } else if (result.status === 'indeterminate') {
+    status = { ok: false, text: L(`Statisch unbestimmt: ${count}`, `Statically indeterminate: ${count}`) };
+  } else {
+    status = { ok: false, text: L(`Labil: ${count}`, `Unstable: ${count}`) };
+  }
+  return { status, errors, hints, warnings };
+}
+
+// Eingabefehler je Karte mit Zeile und Feld: [{ card, ref, field, level, text }]
+export function issueEntries(model, { roman = true } = {}) {
+  const out = [];
+  const letters = supportLetters(model);
+  for (const issue of inputIssues(model)) {
+    const params = { ...(issue.params || {}) };
+    if (issue.code === 'nodeSame') params.otherName = nodeName(model, params.other, roman);
+    if (issue.code === 'barDouble' || issue.code === 'nodeOnBar') params.otherName = barLabel(model, params.other);
+    const text = messageText({ code: issue.code, params });
+    if (issue.kind === 'node') out.push({ card: 'node', ref: `P:${issue.id}`, field: issue.code === 'nodeCoord' ? 'x' : 'x', level: 'error', text: `${nodeName(model, issue.id, roman)}: ${text}` });
+    else if (issue.kind === 'bar') out.push({ card: 'bar', ref: `A:${issue.id}`, field: issue.code === 'barSelf' ? 'b' : 'a', level: 'error', text: `${barLabel(model, issue.id)}: ${text}` });
+    else if (issue.kind === 'support') out.push({ card: 'support', ref: `S:${issue.id}`, field: 'node', level: 'error', text: `${letters[issue.id] || '?'}: ${text}` });
+    else if (issue.kind === 'load') out.push({ card: 'load', ref: `L:${issue.id}`, field: issue.code === 'loadValue' ? 'F' : 'node', level: 'error', text: `${loadLabel(model, issue.id)}: ${text}` });
+  }
+  // Hinweise (orange): Knoten ohne Stab, Last 0
+  const used = new Set();
+  model.bars.forEach((b) => { used.add(b.a); used.add(b.b); });
+  if (model.bars.length) {
+    for (const n of model.nodes) {
+      if (!used.has(n.id)) out.push({ card: 'node', ref: `P:${n.id}`, field: 'x', level: 'warn', text: L(`${nodeName(model, n.id, roman)}: Knoten ohne Stab – er hält nichts und ist frei beweglich.`, `${nodeName(model, n.id, roman)}: node without a bar – it holds nothing and can move freely.`) });
+    }
+  }
+  for (const l of model.loads) {
+    if (l.F === 0) out.push({ card: 'load', ref: `L:${l.id}`, field: 'F', level: 'warn', text: L(`${loadLabel(model, l.id)}: Der Betrag ist 0, die Last wirkt nicht.`, `${loadLabel(model, l.id)}: the magnitude is 0, the load has no effect.`) });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- ab hier nur im Browser
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  model: null,
+  exampleId: '',
+  decimals: 2,
+  view: {
+    roman: false, nullCheck: true, grid: true, gridStep: 0.5, snap: true, snapPoints: true,
+    values: true, names: true, lengths: false, dims: true, coords: false, highlight: 'frame', dim: true, colorBy: 'sign', table: 'columns', pivot: 'A', method: 'joints',
+  },
+  toolOptions: { supportKind: 'auto', supportSide: 'unten', loadF: 10 },
+  tool: 'select',
+  selection: [],
+  selectionSource: '',
+  hover: null,
+  hoverSource: '',
+  zoom: null,
+  drawFit: null,
+  frame: null,
+  last: null,
+  cut: { bars: [], line: null, side: [], number: 0 },
+  cutCount: 0,
+  slopes: new Map(), // Last-ID → als Steigung eingegebenes α („3:2“), nur für die Anzeige
+  polygon: { mode: 'node', node: null, sense: 'cw', readOff: false },
+};
+
+const mods = { figure: null, plan: null, ritter: null, cremona: null, forceFigure: null, solution: null };
+const undoStack = new HistoryStack();
+let historyKey = null;
+let editor = null;
+let printing = false;
+const PRINT_WIDTH = 700;
+
+function setHtml(element, html) {
+  if (!element || element.__html === html) return;
+  element.__html = html;
+  element.innerHTML = html;
+}
+
+function toast(message, duration = 2600) {
+  const element = $('toast');
+  element.textContent = message;
+  element.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { element.hidden = true; }, duration);
+}
+
+// ---------- Module der anderen Beteiligten (fehlen sie, läuft die Seite mit Platzhaltern)
+
+async function tryImport(path) {
+  try {
+    return await import(path);
+  } catch (error) {
+    const missing = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Cannot find module/i.test(String(error && error.message));
+    if (!missing) console.warn(`Fachwerker: ${path} liess sich nicht laden`, error);
+    return null;
+  }
+}
+
+async function loadModules() {
+  const [figure, plan, ritter, cremona, forceFigure, solution] = await Promise.all([
+    tryImport('./figure.js'), tryImport('./truss-plan.js'), tryImport('./ritter.js'), tryImport('./cremona.js'), tryImport('./force-figure.js'), tryImport('./solution.js'),
+  ]);
+  mods.figure = figure && typeof figure.drawFigure === 'function' ? figure : null;
+  mods.plan = plan && typeof plan.planSolution === 'function' ? plan : null;
+  mods.ritter = ritter && typeof ritter.ritterCut === 'function' ? ritter : null;
+  mods.cremona = cremona && (typeof cremona.forcePolygon === 'function' || typeof cremona.cremonaPlan === 'function') ? cremona : null;
+  mods.forceFigure = forceFigure && (typeof forceFigure.drawForcePolygon === 'function' || typeof forceFigure.drawCremona === 'function') ? forceFigure : null;
+  mods.solution = solution && typeof solution.renderSolution === 'function' ? solution : null;
+}
+
+// ---------- Laden und Speichern
+
+function storeModel() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({
+      model: state.model, exampleId: state.exampleId, decimals: state.decimals, view: state.view,
+      toolOptions: state.toolOptions, cut: state.cut.bars, polygon: state.polygon,
+    }));
+  } catch {
+    // privater Modus oder voller Speicher: ohne Zwischenspeicher weiter
+  }
+}
+
+// Darstellung aus dem Speicher (gilt auch, wenn ein geteilter Link geöffnet wird)
+function restoreSettings(stored) {
+  if (!stored || typeof stored !== 'object') return;
+  if (Number.isInteger(stored.decimals)) state.decimals = Math.min(4, Math.max(0, stored.decimals));
+  state.view = restoreView(stored.view, state.view);
+  restoreOptions(stored);
+}
+
+// gespeicherte Ansicht prüfen; unbekannte oder ungültige Werte nehmen die Vorgabe d (rein, tests-ui.js)
+export function restoreView(stored, d) {
+  const v = stored && typeof stored === 'object' ? stored : {};
+  const bool = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
+  return {
+    roman: bool(v.roman, d.roman), nullCheck: bool(v.nullCheck, d.nullCheck), grid: bool(v.grid, d.grid),
+    gridStep: GRID_STEPS.includes(v.gridStep) ? v.gridStep : d.gridStep, snap: bool(v.snap, d.snap), snapPoints: bool(v.snapPoints, d.snapPoints),
+    values: bool(v.values, d.values), names: bool(v.names, d.names), lengths: bool(v.lengths, d.lengths), dims: bool(v.dims, d.dims),
+    coords: bool(v.coords, d.coords), highlight: HIGHLIGHTS.includes(v.highlight) ? v.highlight : d.highlight, dim: bool(v.dim, d.dim),
+    colorBy: v.colorBy === 'bar' ? 'bar' : 'sign', table: v.table === 'rows' ? 'rows' : 'columns',
+    pivot: typeof v.pivot === 'string' && /^[A-Z]\d*$/.test(v.pivot) ? v.pivot : 'A',
+    method: normalizeMethod(v.method),
+  };
+}
+
+function restoreOptions(stored) {
+  const o = stored.toolOptions && typeof stored.toolOptions === 'object' ? stored.toolOptions : {};
+  state.toolOptions = {
+    supportKind: ['auto', 'fest', 'los'].includes(o.supportKind) ? o.supportKind : 'auto',
+    supportSide: SIDES.includes(o.supportSide) ? o.supportSide : 'unten',
+    loadF: typeof o.loadF === 'number' && o.loadF > 0 && o.loadF < 1e6 ? o.loadF : 10,
+  };
+  const p = stored.polygon && typeof stored.polygon === 'object' ? stored.polygon : {};
+  state.polygon = { mode: p.mode === 'cremona' ? 'cremona' : 'node', node: Number.isInteger(p.node) ? p.node : null, sense: p.sense === 'ccw' ? 'ccw' : 'cw', readOff: p.readOff === true };
+}
+
+const exampleById = (id) => EXAMPLES.find((e) => e.id === id) || null;
+const exampleTitle = (example) => L(example.title, example.titleEn || example.title);
+
+function exampleModel(example) {
+  const model = sanitizeModel(clone(example.model));
+  model.title = exampleTitle(example);
+  return model;
+}
+
+function initialModel() {
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+  } catch {
+    stored = null;
+  }
+  restoreSettings(stored);
+  const hash = location.hash.replace(/^#/, '');
+  if (hash.startsWith('m=')) {
+    // Den Link nach dem Einlesen aus der Adresse nehmen, sonst lädt F5 später wieder den alten Stand
+    window.history.replaceState(null, '', location.pathname + location.search);
+    try {
+      const linked = decodeLink(hash.slice(2));
+      state.view.method = linked.method;
+      try {
+        const previous = stored && stored.model ? sanitizeModel(stored.model) : null;
+        if (previous && systemKey(previous) !== systemKey(linked.model) && rememberModel(previous, typeof stored.exampleId === 'string' ? stored.exampleId : '')) {
+          setTimeout(() => toast(L('Link geöffnet. Dein bisheriges Fachwerk liegt unter „Zuletzt“.', 'Link opened. Your previous truss is under “Recent”.'), 5000), 0);
+        }
+      } catch {
+        // gespeicherter Stand unlesbar: nichts zu merken
+      }
+      state.cut = { bars: linked.cut, line: null, side: [], number: cutReady(linked.cut) ? 1 : 0 };
+      return { model: linked.model, exampleId: '' };
+    } catch {
+      setTimeout(() => toast(L('Der Link enthält kein gültiges Fachwerk.', 'The link does not contain a valid truss.')), 0);
+    }
+  }
+  if (stored && stored.model) {
+    const model = sanitizeModel(stored.model);
+    if (model) {
+      const ids = new Set(model.bars.map((b) => b.id));
+      const bars = Array.isArray(stored.cut) ? stored.cut.filter((id) => ids.has(id)).slice(0, 3) : [];
+      state.cut = { bars, line: null, side: [], number: cutReady(bars) ? 1 : 0 };
+      return { model, exampleId: typeof stored.exampleId === 'string' && exampleById(stored.exampleId) ? stored.exampleId : '' };
+    }
+  }
+  const first = EXAMPLES[0];
+  if (first.gridCm && GRID_STEPS.includes(first.gridCm / 100)) state.view.gridStep = first.gridCm / 100;
+  return { model: exampleModel(first), exampleId: first.id };
+}
+
+// ---------- Eingabetabellen
+
+const num = (value) => `<input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${escapeHtml(Number.isFinite(value) ? plain(value) : '')}"`;
+
+function nodeOptions(selected) {
+  const options = state.model.nodes.map((n) => `<option value="${n.id}"${n.id === selected ? ' selected' : ''}>${escapeHtml(nodeName(state.model, n.id, state.view.roman))}</option>`);
+  if (!state.model.nodes.some((n) => n.id === selected)) options.unshift(`<option value="" selected>?</option>`);
+  return options.join('');
+}
+
+function emptyRow(text) {
+  return `<tbody><tr><td class="empty">${escapeHtml(text)}</td></tr></tbody>`;
+}
+
+function renderNodeTable() {
+  const model = state.model;
+  if (!model.nodes.length) {
+    $('nodeTable').innerHTML = emptyRow(L('Noch keine Knoten – „+ Knoten“ oder in der Skizze mit dem Werkzeug „Knoten“ setzen.', 'No nodes yet – use “+ Node” or the “Node” tool in the sketch.'));
+    return;
+  }
+  const rows = model.nodes.map((n, i) => {
+    const auto = state.view.roman ? romanAt(i) : String(i + 1);
+    return `<tr data-index="${i}" data-ref="P:${n.id}">
+      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(n.name)}" placeholder="${escapeHtml(auto)}" maxlength="${LIMITS.name}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(L(`Name des Knotens ${auto}`, `Name of node ${auto}`))}" title="${escapeHtml(L(`Eigener Name, leer = ${auto}`, `Own name, empty = ${auto}`))}"></td>
+      <td><label class="cell"><span>x</span>${num(n.x)} data-field="x" aria-label="x [m]"></label></td>
+      <td><label class="cell"><span>z</span>${num(n.z)} data-field="z" aria-label="z [m]"></label></td>
+      <td class="tools"><button type="button" class="icon" data-action="remove" title="${escapeHtml(L('Knoten entfernen (mit seinen Stäben, Lagern und Lasten)', 'Remove node (with its bars, supports and loads)'))}" aria-label="${escapeHtml(L(`Knoten ${auto} entfernen`, `Remove node ${auto}`))}">✕</button></td>
+    </tr>`;
+  });
+  $('nodeTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+}
+
+function barLengthText(bar) {
+  const g = barGeometry(state.model, bar);
+  return g && Number.isFinite(g.L) ? `${fixed(g.L, 2)} m` : '–';
+}
+
+function renderBarTable() {
+  const model = state.model;
+  if (!model.bars.length) {
+    $('barTable').innerHTML = emptyRow(L('Noch keine Stäbe – „+ Stab“ oder in der Skizze von Knoten zu Knoten ziehen.', 'No bars yet – use “+ Bar” or drag from node to node in the sketch.'));
+    return;
+  }
+  const rows = model.bars.map((bar, i) => {
+    const auto = `S${i + 1}`;
+    return `<tr data-index="${i}" data-ref="A:${bar.id}">
+      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(bar.name)}" placeholder="${auto}" maxlength="${LIMITS.name}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(L(`Name des Stabs ${auto}`, `Name of bar ${auto}`))}" title="${escapeHtml(L(`Name wie in der Aufgabe, z. B. O1, U2, D1′; leer = ${auto}`, `Name as in the task, e.g. O1, U2, D1′; empty = ${auto}`))}"></td>
+      <td><label class="cell"><span>${escapeHtml(L('von', 'from'))}</span><select data-field="a">${nodeOptions(bar.a)}</select></label></td>
+      <td><label class="cell"><span>${escapeHtml(L('bis', 'to'))}</span><select data-field="b">${nodeOptions(bar.b)}</select></label></td>
+      <td class="fw-len" data-len>${escapeHtml(barLengthText(bar))}</td>
+      <td class="tools"><button type="button" class="icon" data-action="remove" title="${escapeHtml(L('Stab entfernen', 'Remove bar'))}" aria-label="${escapeHtml(L(`Stab ${barLabel(model, bar.id)} entfernen`, `Remove bar ${barLabel(model, bar.id)}`))}">✕</button></td>
+    </tr>`;
+  });
+  $('barTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+}
+
+function renderSupportTable() {
+  const model = state.model;
+  if (!model.supports.length) {
+    $('supportTable').innerHTML = emptyRow(L('Noch keine Lager – „+ Lager“ oder in der Skizze mit dem Werkzeug „Lager“ einen Knoten anklicken.', 'No supports yet – use “+ Support” or click a node with the “Support” tool.'));
+    return;
+  }
+  const letters = supportLetters(model);
+  const sides = [['unten', L('unten', 'bottom')], ['oben', L('oben', 'top')], ['links', L('links (Wand)', 'left (wall)')], ['rechts', L('rechts (Wand)', 'right (wall)')]];
+  const rows = model.supports.map((s, i) => `<tr data-index="${i}" data-ref="S:${i}">
+      <td class="label strong" data-letter>${escapeHtml(letters[i])}</td>
+      <td class="fw-node"><select data-field="node" aria-label="${escapeHtml(L('Knoten', 'Node'))}" title="${escapeHtml(L('Knoten', 'Node'))}">${nodeOptions(s.node)}</select></td>
+      <td><select data-field="kind" aria-label="${escapeHtml(L('Lagerart', 'Support type'))}"><option value="fest"${s.kind === 'fest' ? ' selected' : ''}>${escapeHtml(L('Festlager', 'Pinned'))}</option><option value="los"${s.kind === 'los' ? ' selected' : ''}>${escapeHtml(L('Loslager', 'Roller'))}</option></select></td>
+      <td><select data-field="side" aria-label="${escapeHtml(L('Seite des Lagers', 'Side of the support'))}">${sides.map(([value, text]) => `<option value="${value}"${s.side === value ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('')}</select></td>
+      <td class="tools"><button type="button" class="icon" data-action="remove" title="${escapeHtml(L('Lager entfernen', 'Remove support'))}" aria-label="${escapeHtml(L(`Lager ${letters[i]} entfernen`, `Remove support ${letters[i]}`))}">✕</button></td>
+    </tr>`);
+  $('supportTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+}
+
+// kleiner Pfeil in Wirkrichtung mit Knoten und Winkelbogen zur Horizontalen (Zeile „schräg“). pull: Pfeil beginnt
+// am Knoten, sonst endet er dort.
+export function miniArrow(angle, pull = false) {
+  if (!Number.isFinite(angle)) return '';
+  const a = (normAngle(angle) * Math.PI) / 180;
+  const ux = Math.cos(a);
+  const uy = -Math.sin(a);
+  const r = (v) => Math.round(v * 100) / 100;
+  const c = [17, 17];
+  const tip = pull ? [c[0] + ux * 14, c[1] + uy * 14] : [c[0] - ux * 3.5, c[1] - uy * 3.5];
+  const tail = pull ? [c[0] + ux * 3.5, c[1] + uy * 3.5] : [c[0] - ux * 14, c[1] - uy * 14];
+  const base = [tip[0] - ux * 5, tip[1] - uy * 5];
+  // Bogen von der Horizontalen (nach der Seite des Pfeils) bis zur Wirkungslinie
+  const side = (pull ? ux : -ux) >= 0 ? 1 : -1;
+  const line = pull ? [ux, uy] : [-ux, -uy];
+  const arcEnd = [c[0] + line[0] * 9, c[1] + line[1] * 9];
+  const sweep = side * line[1] > 0 ? 1 : 0;
+  const arc = Math.abs(line[1]) > 0.02 && Math.abs(line[0]) > 0.02 ? `<path class="fw-mini-arc" d="M${r(c[0] + side * 9)} ${c[1]} A9 9 0 0 ${sweep} ${r(arcEnd[0])} ${r(arcEnd[1])}"/>` : '';
+  return `<svg class="fw-mini-arrow" viewBox="0 0 34 34" width="30" height="30" aria-hidden="true"><line class="fw-mini-h" x1="3" y1="17" x2="31" y2="17"/>${arc}`
+    + `<line x1="${r(tail[0])}" y1="${r(tail[1])}" x2="${r(base[0])}" y2="${r(base[1])}"/><path d="M${r(tip[0])} ${r(tip[1])} L${r(base[0] - uy * 3.4)} ${r(base[1] + ux * 3.4)} L${r(base[0] + uy * 3.4)} ${r(base[1] - ux * 3.4)}z"/><circle class="fw-mini-node" cx="17" cy="17" r="2.6"/></svg>`;
+}
+
+function renderLoadTable() {
+  const model = state.model;
+  if (!model.loads.length) {
+    $('loadTable').innerHTML = emptyRow(L('Noch keine Lasten – „+ Last“ oder in der Skizze am Knoten ziehen (Werkzeug „Last“).', 'No loads yet – use “+ Load” or drag from a node in the sketch (“Load” tool).'));
+    return;
+  }
+  const rows = model.loads.map((load, i) => {
+    const auto = `F${i + 1}`;
+    const dir = Number.isFinite(load.angle) ? directionOf(load.angle) : 'down';
+    const oblique = isOblique(dir);
+    const options = `${DIRECTIONS.map(([id, arrow]) => `<option value="${id}"${dir === id ? ' selected' : ''}>${arrow}</option>`).join('')}`
+      + `<optgroup label="${escapeHtml(L('schräg (mit α)', 'inclined (with α)'))}">${QUADRANTS.map(([id, arrow]) => `<option value="${id}"${dir === id ? ' selected' : ''}>${arrow} α</option>`).join('')}</optgroup>`;
+    const pull = load.pull === true;
+    const pullTip = pull
+      ? L('Pfeil zieht am Knoten (beginnt am Knoten, „vom Knoten weg“) – Klick: drückt', 'Arrow pulls on the node (starts at the node, “away from the node”) – click: pushes')
+      : L('Pfeil drückt auf den Knoten (Spitze am Knoten, „zum Knoten hin“) – Klick: zieht', 'Arrow pushes on the node (tip at the node, “towards the node”) – click: pulls');
+    const main = `<tr data-index="${i}" data-ref="L:${load.id}" class="${oblique ? 'is-oblique' : ''}">
+      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(load.name)}" placeholder="${auto}" maxlength="${LIMITS.name}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(L(`Name der Last ${auto}`, `Name of load ${auto}`))}" title="${escapeHtml(L(`Name wie in der Aufgabe, z. B. F1, H oder G; leer = ${auto}`, `Name as in the task, e.g. F1, H or G; empty = ${auto}`))}"></td>
+      <td class="fw-node"><select data-field="node" aria-label="${escapeHtml(L('Knoten', 'Node'))}" title="${escapeHtml(L('Knoten', 'Node'))}">${nodeOptions(load.node)}</select></td>
+      <td><label class="cell"><span>kN</span>${num(load.F)} data-field="F" aria-label="${escapeHtml(L('Betrag in kN', 'Magnitude in kN'))}"></label></td>
+      <td class="dir"><select data-field="dir" title="${escapeHtml(L('Richtung (schräg: Pfeil wählen, dann α)', 'Direction (inclined: choose the arrow, then α)'))}" aria-label="${escapeHtml(L('Richtung', 'Direction'))}">${options}</select></td>
+      <td class="fw-pull"><button type="button" class="fw-pull-button${pull ? ' is-pull' : ''}" data-action="toggle-pull" aria-pressed="${pull}" title="${escapeHtml(pullTip)}" aria-label="${escapeHtml(pullTip)}">${pull ? L('zieht', 'pulls') : L('drückt', 'pushes')}</button></td>
+      <td class="tools"><button type="button" class="icon" data-action="remove" title="${escapeHtml(L('Last entfernen', 'Remove load'))}" aria-label="${escapeHtml(L(`Last ${loadLabel(model, load.id)} entfernen`, `Remove load ${loadLabel(model, load.id)}`))}">✕</button></td>
+    </tr>`;
+    if (!oblique) return main;
+    const alphaExact = Number.isFinite(load.angle) ? alphaOf(load.angle) : NaN;
+    // Steigung wie eingegeben (3:2) oder erkannt, sonst α auf zwei Dezimalen
+    const typed = state.slopes.get(load.id);
+    const slope = typed && Math.abs(parseAlpha(typed) - alphaExact) < 1e-9 ? typed : slopeText(alphaExact);
+    const shown = slope || (Number.isFinite(alphaExact) ? plain(Math.round(alphaExact * 100) / 100) : '');
+    return `${main}<tr data-ref="L:${load.id}" class="fw-subrow">
+      <td></td><td colspan="5"><div class="fw-alpha-row"><label class="cell fw-alpha"><span>α =</span><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="${escapeHtml(shown)}" data-field="alpha" aria-label="${escapeHtml(L('Winkel α zur Horizontalen in Grad', 'Angle α to the horizontal in degrees'))}" title="${escapeHtml(L('Winkel zur Horizontalen in Grad (0 bis 90) oder Steigung Δx:Δz, z. B. 3:2', 'Angle to the horizontal in degrees (0 to 90) or slope Δx:Δz, e.g. 3:2'))}">${slope ? '' : '<span>°</span>'}</label>${miniArrow(load.angle, pull)}`
+      + `<span class="fw-alpha-hint">${escapeHtml(slope ? L(`Steigung Δx:Δz ≙ α = ${fixed(alphaExact, 2)}° zur Horizontalen`, `slope Δx:Δz ≙ α = ${fixed(alphaExact, 2)}° to the horizontal`) : L('zur Horizontalen · oder Steigung Δx:Δz (z. B. 3:2)', 'to the horizontal · or slope Δx:Δz (e.g. 3:2)'))}</span></div></td>
+    </tr>`;
+  });
+  $('loadTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+}
+
+// Lasttabelle neu aufbauen, erst nach dem Fokuswechsel (Tab, Enter): Der Fokus bleibt auf demselben Feld derselben
+// Zeile, auch wenn die Zeile dabei neu entsteht. focus: { ref, field } setzt ihn stattdessen dorthin.
+function rerenderLoadsKeepingFocus(focus = null) {
+  setTimeout(() => {
+    const active = document.activeElement;
+    const row = active && active.closest ? active.closest('#loadTable tr[data-ref]') : null;
+    const keep = focus || (row ? { ref: row.dataset.ref, field: active.dataset.field, action: active.dataset.action } : null);
+    renderLoadTable();
+    showIssues();
+    applyHighlight();
+    if (!keep) return;
+    const again = document.querySelector(`#loadTable tr[data-ref="${keep.ref}"] ${keep.field ? `[data-field="${keep.field}"]` : `[data-action="${keep.action}"]`}`);
+    if (again) again.focus();
+  }, 0);
+}
+
+// Drehpunkt (DP) für ΣM der Lagerreaktionen: gewählter Lagerbuchstabe, sonst A (Kurs „ΣM = 0 (DP: A)“)
+function pivotLetter() {
+  const letters = supportLetters(state.model);
+  return letters.includes(state.view.pivot) ? state.view.pivot : letters[0] || 'A';
+}
+
+function renderPivotSelect() {
+  const letters = [...supportLetters(state.model)].sort();
+  const current = pivotLetter();
+  setHtml($('pivotSelect'), letters.length
+    ? letters.map((letter) => `<option value="${letter}"${letter === current ? ' selected' : ''}>${escapeHtml(L(`Lager ${letter}`, `support ${letter}`))}</option>`).join('')
+    : `<option value="A">–</option>`);
+  $('pivotSelect').value = current;
+  $('pivotSelect').disabled = letters.length < 2;
+}
+
+function renderInputs() {
+  $('titleInput').value = state.model.title || '';
+  renderPivotSelect();
+  renderNodeTable();
+  renderBarTable();
+  renderSupportTable();
+  renderLoadTable();
+  $('decimalsSelect').value = String(state.decimals);
+  $('exampleSelect').value = state.exampleId || '';
+  syncViewControls();
+}
+
+// Werte ohne Neuaufbau nachführen (Ziehen in der Skizze): Koordinaten, Längen, Lagerbuchstaben
+function refreshInputValues() {
+  const model = state.model;
+  for (const row of document.querySelectorAll('#nodeTable tr[data-ref]')) {
+    const node = model.nodes.find((n) => `P:${n.id}` === row.dataset.ref);
+    if (!node) continue;
+    for (const field of ['x', 'z']) {
+      const input = row.querySelector(`input[data-field="${field}"]`);
+      if (input && document.activeElement !== input && Number.isFinite(node[field])) input.value = plain(node[field]);
+    }
+  }
+  refreshDerived();
+}
+
+function refreshDerived() {
+  const model = state.model;
+  for (const row of document.querySelectorAll('#barTable tr[data-ref]')) {
+    const bar = model.bars.find((b) => `A:${b.id}` === row.dataset.ref);
+    const cell = row.querySelector('[data-len]');
+    if (bar && cell) cell.textContent = barLengthText(bar);
+  }
+  const letters = supportLetters(model);
+  document.querySelectorAll('#supportTable tr[data-index]').forEach((row) => {
+    const cell = row.querySelector('[data-letter]');
+    if (cell) cell.textContent = letters[Number(row.dataset.index)] || '?';
+  });
+}
+
+// Knotennamen in den Auswahllisten nachführen (nach dem Tippen eines Namens), ohne die Tabellen neu aufzubauen
+function refreshNodeOptions() {
+  document.querySelectorAll('.inputs select[data-field="node"], .inputs select[data-field="a"], .inputs select[data-field="b"]').forEach((select) => {
+    for (const option of select.options) {
+      if (option.value === '') continue;
+      option.textContent = nodeName(state.model, Number(option.value), state.view.roman);
+    }
+  });
+  document.querySelectorAll('#nodeTable tr[data-index]').forEach((row, i) => {
+    const input = row.querySelector('input[data-field="name"]');
+    if (input) input.placeholder = state.view.roman ? romanAt(i) : String(i + 1);
+  });
+}
+
+const romanAt = (i) => nodeLabel({ nodes: Array.from({ length: i + 1 }, (_, k) => ({ id: k, name: '' })) }, i, { roman: true });
+
+// ---------- Eingaben übernehmen
+
+function itemOfRow(row) {
+  const ref = row && row.dataset.ref;
+  if (!ref) return null;
+  const [kind, raw] = ref.split(':');
+  const id = Number(raw);
+  if (kind === 'P') return { kind, item: state.model.nodes.find((n) => n.id === id) };
+  if (kind === 'A') return { kind, item: state.model.bars.find((b) => b.id === id) };
+  if (kind === 'S') return { kind, item: state.model.supports[id] };
+  if (kind === 'L') return { kind, item: state.model.loads.find((l) => l.id === id) };
+  return null;
+}
+
+// Feld → Modell. Liefert, was danach nötig ist: 'labels' (Knotennamen), 'row' (Zeile neu), null
+function setField(target) {
+  const row = target.closest('tr[data-ref]');
+  const found = itemOfRow(row);
+  if (!found || !found.item) return null;
+  const { kind, item } = found;
+  const field = target.dataset.field;
+  if (field === 'name') {
+    item.name = target.value.trim().slice(0, LIMITS.name);
+    return kind === 'P' ? 'labels' : null;
+  }
+  if (target.tagName === 'SELECT') {
+    if (field === 'a' || field === 'b' || field === 'node') {
+      const id = Number(target.value);
+      if (Number.isInteger(id)) item[field] = id;
+      return null;
+    }
+    if (field === 'kind' || field === 'side') {
+      item[field] = target.value;
+      return null;
+    }
+    if (field === 'dir') {
+      // schräg: α bleibt, wenn die Last schon schräg war, sonst 45°
+      const before = Number.isFinite(item.angle) ? directionOf(item.angle) : 'down';
+      const alpha = isOblique(before) ? alphaOf(item.angle) : 45;
+      item.angle = angleFrom(target.value, alpha);
+      return 'row';
+    }
+    return null;
+  }
+  if (field === 'alpha') {
+    // Quadrant aus der Auswahlliste der Hauptzeile (beim Tippen von 0 oder 90 bleibt er so erhalten)
+    const main = document.querySelector(`#loadTable tr[data-index][data-ref="${row.dataset.ref}"] select[data-field="dir"]`);
+    const dir = main && isOblique(main.value) ? main.value : directionOf(item.angle);
+    const alpha = parseAlpha(target.value);
+    const valid = Number.isFinite(alpha);
+    target.classList.toggle('invalid', !valid);
+    item.angle = valid ? angleFrom(dir, alpha) : NaN;
+    // eingegebene Steigung merken, damit sie als Steigung stehen bleibt
+    if (valid && target.value.includes(':')) state.slopes.set(item.id, target.value.replace(/s+/g, ''));
+    else state.slopes.delete(item.id);
+    return null;
+  }
+  const value = parseNumber(target.value);
+  const valid = value !== null && !Number.isNaN(value);
+  target.classList.toggle('invalid', !valid);
+  item[field] = valid ? value : NaN;
+  return null;
+}
+
+function markChanged(key) {
+  historyKey = key;
+  if (state.exampleId) {
+    state.exampleId = '';
+    $('exampleSelect').value = '';
+  }
+}
+
+// ---------- Rechnen und Darstellen
+
+function figureWidth() {
+  if (printing) return PRINT_WIDTH;
+  const box = $('figure');
+  const style = getComputedStyle(box);
+  const inner = box.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
+  return Math.round(Math.min(1600, Math.max(320, inner || 900)));
+}
+
+function mechanismNodes() {
+  const result = state.last && state.last.result;
+  return result && result.mechanism ? result.mechanism.nodes : [];
+}
+
+// Zoom der App { k, cx, cz } (Modellpunkt in der Bildmitte) → { zoom, pan } von figure.js, mit dem Massstab des letzten
+// Bildes (frame.base); ohne figure.js zoomt editor.js über die viewBox
+function nativeZoom() {
+  const z = state.zoom;
+  const f = state.frame;
+  if (!z || !f || !f.base || !Number.isFinite(f.base.scale)) return { zoom: 1, pan: [0, 0] };
+  const b = f.base;
+  const s = b.scale * z.k;
+  const W = b.width;
+  const H = f.height || b.height;
+  return { zoom: z.k, pan: [W / 2 - b.cx - (z.cx - b.xm) * s, H / 2 - b.cy + (z.cz - b.zm) * s] };
+}
+
+// Ausschnitt für ein leeres oder sehr kleines Fachwerk, damit Platz zum Zeichnen bleibt (sonst passt figure.js ein)
+export function drawingFit(model) {
+  const nodes = model.nodes.filter((n) => Number.isFinite(n.x) && Number.isFinite(n.z));
+  if (!nodes.length) return { x0: 0, x1: 8, z0: 0, z1: 3 };
+  const xs = nodes.map((n) => n.x);
+  const zs = nodes.map((n) => n.z);
+  let [x0, x1, z0, z1] = [Math.min(...xs), Math.max(...xs), Math.min(...zs), Math.max(...zs)];
+  if (x1 - x0 >= 3 && z1 - z0 >= 1) return undefined;
+  const grow = (a, b, min) => (b - a >= min ? [a, b] : [(a + b) / 2 - min / 2, (a + b) / 2 + min / 2]);
+  [x0, x1] = grow(x0, x1, 4);
+  [z0, z1] = grow(z0, z1, 2);
+  return { x0, x1, z0, z1 };
+}
+
+// Beim Zeichnen eines neuen Fachwerks bleibt der Ausschnitt stehen und wächst nur mit (sonst springt der Massstab
+// nach jedem gesetzten Knoten). Zurück auf „eingepasst“ mit „Einpassen“ oder beim Laden eines anderen Fachwerks.
+export function unionFit(fit, model) {
+  const nodes = model.nodes.filter((n) => Number.isFinite(n.x) && Number.isFinite(n.z));
+  if (!fit) return undefined;
+  if (!nodes.length) return { ...fit };
+  return {
+    x0: Math.min(fit.x0, ...nodes.map((n) => n.x)), x1: Math.max(fit.x1, ...nodes.map((n) => n.x)),
+    z0: Math.min(fit.z0, ...nodes.map((n) => n.z)), z1: Math.max(fit.z1, ...nodes.map((n) => n.z)),
+  };
+}
+
+function stickyFit() {
+  if (!state.drawFit) {
+    const auto = drawingFit(state.model);
+    if (!auto) return undefined;
+    state.drawFit = auto;
+  }
+  state.drawFit = unionFit(state.drawFit, state.model);
+  return state.drawFit;
+}
+
+// Beim Zeichnen eines neuen Fachwerks bleibt die Abbildung (Massstab, Lage, Höhe) des ersten Bildes stehen, solange
+// alle Knoten im sichtbaren Bereich liegen: Jeder Klick trifft dann genau die Stelle, auf die man zielt. Liegt ein
+// Knoten ausserhalb oder ändert sich die Kartenbreite, passt figure.js wieder ein.
+function drawingLock() {
+  const f = state.drawFrame;
+  if (!state.drawFit || !f || printing || state.zoom) {
+    state.drawFrame = null;
+    return null;
+  }
+  const v = f.visible;
+  const inside = v && state.model.nodes.every((n) => !Number.isFinite(n.x) || !Number.isFinite(n.z)
+    || (n.x >= v.x0 && n.x <= v.x1 && n.z >= v.z0 && n.z <= v.z1));
+  if (!inside || f.width !== figureWidth()) {
+    state.drawFrame = null;
+    return null;
+  }
+  return f;
+}
+
+// Ansicht für js/figure.js (docs/web/ARCHITEKTUR.md „Skizze“, figure.js normalizeView)
+function figureView(lockFrame = null) {
+  const v = state.view;
+  const result = state.last ? state.last.result : null;
+  const zoom = printing ? { zoom: 1, pan: [0, 0] } : nativeZoom();
+  const cut = state.cut.bars.length ? { bars: state.cut.bars, side: state.cut.side || [], line: state.cut.line || null, number: state.cut.number || null } : null;
+  return {
+    width: figureWidth(),
+    decimals: state.decimals,
+    roman: v.roman,
+    selection: printing ? [] : state.selection,
+    hover: printing ? null : state.hover,
+    hoverSource: state.hoverSource,
+    showForces: v.values,
+    labels: { nodes: true, bars: v.names },
+    showLengths: v.lengths,
+    showDims: v.dims,
+    showGrid: v.grid && !printing,
+    gridStep: v.gridStep,
+    colorBy: v.colorBy,
+    cut,
+    mechanismNodes: mechanismNodes(),
+    issues: result ? result.issues : [],
+    print: printing,
+    // Schrift-Zoom der Seite (A− A+), falls die Skizze die Beschriftung danach richten will
+    pageZoom: typeof document !== 'undefined' ? document.documentElement.currentCSSZoom || 1 : 1,
+    zoom: zoom.zoom,
+    pan: zoom.pan,
+    fit: stickyFit(),
+    frame: lockFrame || undefined,
+  };
+}
+
+function drawFigure() {
+  if (!state.last) return;
+  // beim Ziehen Massstab und Lage des letzten Bildes festhalten (der Knoten bleibt unter dem Zeiger)
+  const lock = (editor && editor.lockFrame ? editor.lockFrame() : null) || drawingLock();
+  const view = figureView(lock);
+  let out = null;
+  if (mods.figure) {
+    try {
+      out = mods.figure.drawFigure(state.model, shownResult(), view);
+    } catch (error) {
+      console.error('Fachwerker: Skizze (figure.js) fehlgeschlagen', error);
+      out = null;
+    }
+  }
+  if (!out || !out.svg || !out.frame) out = fallbackFigure(state.model, shownResult(), view);
+  setHtml($('figure'), out.svg);
+  state.frame = out.frame;
+  // neues Fachwerk zeichnen: Abbildung des ersten Bildes festhalten (siehe drawingLock)
+  if (state.drawFit && !state.drawFrame && out.frame.base && !printing) state.drawFrame = out.frame;
+  const svg = $('figure').querySelector('svg');
+  if (svg && !svg.classList.contains('figure')) svg.classList.add('figure');
+  if (editor) editor.afterRender(svg, out.frame);
+  applyHighlight();
+  if (figurePop) {
+    if (Date.now() - figurePop.at < 1000) flashFigure($('figure'), figurePop.refs);
+    figurePop = null;
+  }
+}
+
+// nur Vorschau (Gummiband, Rahmen …): ohne figure.js neu aufzurufen
+function redrawView() {
+  const svg = $('figure').querySelector('svg');
+  if (svg && state.frame && editor) editor.afterRender(svg, state.frame);
+}
+
+// Zoom oder Verschieben: figure.js zeichnet scharf neu, die Ersatz-Skizze nur über die viewBox
+let viewPending = 0;
+function viewChanged() {
+  if (!mods.figure) {
+    redrawView();
+    return;
+  }
+  cancelAnimationFrame(viewPending);
+  viewPending = requestAnimationFrame(() => {
+    drawFigure();
+    storeModel();
+  });
+}
+
+let pending = 0;
+let pendingFull = false;
+function queueRender(full) {
+  if (full) pendingFull = true;
+  cancelAnimationFrame(pending);
+  pending = requestAnimationFrame(() => {
+    const doFull = pendingFull || !state.last;
+    pendingFull = false;
+    if (doFull) update();
+    else drawFigure();
+  });
+}
+const scheduleUpdate = () => queueRender(true);
+const scheduleFigure = () => queueRender(false);
+
+function update() {
+  const model = state.model;
+  const result = solveTruss(model);
+  let plan = null;
+  const dragging = editor && editor.busy();
+  if (mods.plan && result.ok && !dragging) {
+    try {
+      plan = mods.plan.planSolution(model, result, { nullCheck: state.view.nullCheck, roman: state.view.roman, pivot: pivotLetter() });
+    } catch (error) {
+      console.error('Fachwerker: Lösungsweg-Planer fehlgeschlagen', error);
+    }
+  }
+  state.last = { result, plan, ritter: null };
+  state.last.ritter = computeRitter(result);
+  drawFigure();
+  // Beim Ziehen nur die Skizze nachführen; Tabellen, Lösungsweg, Speichern und Rückgängig folgen beim Loslassen
+  if (dragging) {
+    refreshInputValues();
+    return;
+  }
+  refreshDerived();
+  renderResultHead();
+  renderForces();
+  renderPolygon();
+  renderRitter();
+  renderSolution();
+  showIssues();
+  updateSelfCheck();
+  storeModel();
+  recordHistory();
+}
+
+function renderResultHead() {
+  const model = state.model;
+  const result = state.last.result;
+  const example = exampleById(state.exampleId);
+  const title = (model.title || '').trim();
+  const texts = resultTexts(model, result, { roman: state.view.roman });
+  const counts = countsText(model);
+  const sub = [example ? L('Beispiel aus dem Unterricht', 'Course example') : '', counts || L('leer', 'empty')].filter(Boolean).join(' · ');
+  // immer drei Zeilen (Titel, Anzahl, Zustand), je einzeilig: Der Kopf behält beim Zeichnen seine Höhe
+  const st = texts.status;
+  const cls = st.ok ? 'is-ok' : st.warn ? 'is-warn' : st.hint ? 'is-hint' : 'is-bad';
+  const mark = st.ok ? '✓ ' : st.warn ? '! ' : st.hint ? '→ ' : '✕ ';
+  setHtml($('taskTitle'), `<strong title="${escapeHtml(title)}">${escapeHtml(title || L('Eigenes Fachwerk', 'Own truss'))}</strong><span>${escapeHtml(sub)}</span>`
+    + `<span class="fw-status ${cls}" title="${escapeHtml(st.text)}">${mark}${escapeHtml(st.text)}</span>`);
+  // ausführliche Meldungen unter der Skizze; Aufbau-Hinweise neutral, nicht als Fehler
+  setHtml($('summary'), texts.errors.map((text) => `<div class="sol-error">${escapeHtml(text)}</div>`).join(''));
+  const items = [...texts.hints.map((text) => `<li class="note">${escapeHtml(text)}</li>`), ...texts.warnings.map((text) => `<li class="warn">${escapeHtml(text)}</li>`)];
+  setHtml($('messages'), items.length ? `<ul class="messages">${items.join('')}</ul>` : '');
+}
+
+// „3 Knoten · 3 Stäbe · 2 Lager · 1 Last“ (Ergebniskopf, Zuletzt)
+export function countsText(model) {
+  if (!model.nodes.length) return '';
+  return L(`${plural(model.nodes.length, 'Knoten', 'Knoten')} · ${plural(model.bars.length, 'Stab', 'Stäbe')} · ${plural(model.supports.length, 'Lager', 'Lager')} · ${plural(model.loads.length, 'Last', 'Lasten')}`,
+    `${plural(model.nodes.length, 'node', 'nodes')} · ${plural(model.bars.length, 'bar', 'bars')} · ${plural(model.supports.length, 'support', 'supports')} · ${plural(model.loads.length, 'load', 'loads')}`);
+}
+
+// Solange „Eigene Lösung prüfen“ offen und ungeprüft ist (html.sc-cover), zeigen Skizze und Tabellen kein Ergebnis:
+// Farben, Zug/Druck-Zeichen, Nullstäbe und Spalten würden die Lösung sonst verraten
+const covered = () => typeof document !== 'undefined' && document.documentElement.classList.contains('sc-cover');
+const coverNote = () => `<p class="fw-cover-note">${escapeHtml(L('Verdeckt, bis du prüfst oder „Lösung zeigen“ wählst.', 'Hidden until you check or choose “Show solution”.'))}</p>`;
+
+function shownResult() {
+  return covered() ? null : state.last.result;
+}
+
+function renderForces() {
+  if (covered()) {
+    setHtml($('forcesBody'), coverNote() + forcesHtml(state.model, null, { decimals: state.decimals, roman: state.view.roman, layout: state.view.table, colorBy: 'sign' }));
+    return;
+  }
+  setHtml($('forcesBody'), forcesHtml(state.model, state.last.result, { decimals: state.decimals, roman: state.view.roman, layout: state.view.table, colorBy: state.view.colorBy }));
+  $('tableLayout').querySelectorAll('button[data-layout]').forEach((button) => {
+    const on = button.dataset.layout === state.view.table;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-checked', String(on));
+  });
+  applyHighlight();
+}
+
+// ---------- Krafteck und Cremonaplan (js/cremona.js, js/force-figure.js)
+
+function polygonWidth() {
+  const box = $('polygonBody');
+  return Math.round(Math.min(960, Math.max(300, (box && box.clientWidth) || 600)));
+}
+
+// Meldung eines Moduls ({ code, params }) oder ein Ersatztext
+const errorText = (error, fallback) => (error && error.code ? messageText(error) : fallback);
+
+// force-figure.js liefert { svg, scale, pxPerKN }; ältere Fassungen einen Text
+const svgOf = (out) => (typeof out === 'string' ? out : (out && out.svg) || '');
+
+function renderPolygon() {
+  const model = state.model;
+  const result = state.last.result;
+  const p = state.polygon;
+  // Knotenwahl
+  // Knoten in der Reihenfolge des Kräfteplans (cremona.js nodeSequence: zuerst Knoten mit höchstens zwei Unbekannten)
+  let order = model.nodes.map((n) => n.id);
+  try {
+    if (mods.cremona && typeof mods.cremona.nodeSequence === 'function' && result.ok) {
+      const seq = mods.cremona.nodeSequence(model);
+      const ids = (Array.isArray(seq) ? seq : (seq && (seq.steps || seq.order || seq.nodes)) || []).map((e) => (typeof e === 'object' && e !== null ? e.node ?? e.id : e)).filter((id) => order.includes(id));
+      if (ids.length) order = [...ids, ...order.filter((id) => !ids.includes(id))];
+    }
+  } catch {
+    // Reihenfolge der Knotenliste
+  }
+  // ohne eigene Wahl: der erste Knoten des Kräfteplans
+  const nodeId = model.nodes.some((n) => n.id === p.node) ? p.node : order.length ? order[0] : null;
+  setHtml($('polygonNode'), order.map((id) => `<option value="${id}"${id === nodeId ? ' selected' : ''}>${escapeHtml(nodeName(model, id, state.view.roman))}</option>`).join(''));
+  $('polygonReadOff').checked = !!p.readOff;
+  $('polygonNode').value = nodeId === null ? '' : String(nodeId);
+  $('polygonSense').value = p.sense;
+  $('polygonMode').querySelectorAll('button[data-mode]').forEach((button) => {
+    const on = button.dataset.mode === p.mode;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-checked', String(on));
+  });
+  const note = (text) => `<p class="fw-empty">${escapeHtml(text)}</p>`;
+  const usable = result.ok && !!mods.cremona && !!mods.forceFigure && !covered();
+  for (const id of ['polygonNode', 'polygonReadOff', 'polygonSense']) $(id).disabled = !usable;
+  $('polygonMode').querySelectorAll('button').forEach((button) => { button.disabled = !usable; });
+  if (!result.ok) {
+    setHtml($('polygonBody'), note(L('Krafteck und Cremonaplan erscheinen, sobald das Fachwerk lösbar ist.', 'The force polygon and the Cremona diagram appear as soon as the truss can be solved.')));
+    return;
+  }
+  if (!mods.cremona || !mods.forceFigure) {
+    setHtml($('polygonBody'), note(L('Krafteck und Cremonaplan folgen in Kürze.', 'Force polygon and Cremona diagram coming soon.')));
+    return;
+  }
+  if (covered()) {
+    setHtml($('polygonBody'), coverNote());
+    return;
+  }
+  const clockwise = p.sense === 'cw';
+  const opts = { width: printing ? PRINT_WIDTH : polygonWidth(), decimals: state.decimals, roman: state.view.roman, colorBy: state.view.colorBy, readOff: !!p.readOff, clockwise };
+  try {
+    if (p.mode === 'node') {
+      if (nodeId === null) {
+        setHtml($('polygonBody'), note(L('Erst Knoten setzen.', 'Place nodes first.')));
+        return;
+      }
+      const data = mods.cremona.forcePolygon(model, result, nodeId, { clockwise, roman: state.view.roman, colorBy: state.view.colorBy });
+      if (!data || data.ok === false) {
+        setHtml($('polygonBody'), note(errorText(data && data.error, L('Das Krafteck liess sich nicht zeichnen.', 'The force polygon could not be drawn.'))));
+        return;
+      }
+      setHtml($('polygonBody'), svgOf(mods.forceFigure.drawForcePolygon(data, { ...opts, withNode: true })));
+    } else {
+      const data = mods.cremona.cremonaPlan(model, result, { clockwise, roman: state.view.roman, colorBy: state.view.colorBy });
+      if (!data || data.ok === false) {
+        setHtml($('polygonBody'), note(errorText(data && data.error, L('Der Cremonaplan liess sich nicht zeichnen.', 'The Cremona diagram could not be drawn.'))));
+        return;
+      }
+      setHtml($('polygonBody'), svgOf(mods.forceFigure.drawCremona(data, { ...opts, node: nodeId })));
+    }
+  } catch (error) {
+    console.error('Fachwerker: Krafteck/Cremonaplan fehlgeschlagen', error);
+    setHtml($('polygonBody'), note(L('Das Krafteck liess sich nicht zeichnen.', 'The force polygon could not be drawn.')));
+  }
+  applyHighlight();
+}
+
+function pickPolygonNode(nodeId) {
+  if (state.polygon.node === nodeId) return;
+  state.polygon.node = nodeId;
+  if (state.last) renderPolygon();
+}
+
+// ---------- Ritterschnitt (js/ritter.js)
+
+function cutBarsValid() {
+  const ids = new Set(state.model.bars.map((b) => b.id));
+  state.cut.bars = state.cut.bars.filter((id) => ids.has(id));
+  return state.cut.bars;
+}
+
+// Ritterschnitt zum aktuellen Schnitt rechnen; den gerechneten Teil (side) zeigt die Skizze violett
+function computeRitter(result) {
+  const bars = cutBarsValid();
+  state.cut.side = [];
+  if (!cutReady(bars) || !result || !result.ok || !mods.ritter) return null;
+  try {
+    const cut = mods.ritter.ritterCut(state.model, result, bars, { roman: state.view.roman });
+    if (cut && cut.ok && cut.sides && cut.sides[cut.side]) state.cut.side = cut.sides[cut.side].nodes || [];
+    return cut;
+  } catch (error) {
+    console.error('Fachwerker: Ritterschnitt fehlgeschlagen', error);
+    return { ok: false, error: null };
+  }
+}
+
+// Ritterschnitt durch 2 (Kurs „Schnitt 1–1“) oder 3 Stäbe; ob er gültig ist, entscheidet ritterCut
+export const cutReady = (bars) => Array.isArray(bars) && (bars.length === 2 || bars.length === 3);
+const sameSet = (a, b) => a.length === b.length && a.every((id) => b.includes(id));
+
+// Nummer eines Schnitts wie im Kurs (Schnitt 1–1, 2–2 …): Position in der Liste der Vorschläge, eigene Schnitte
+// zählen danach weiter
+export function cutNumber(bars, suggestions, previous = { bars: [], number: 0 }, count = 0) {
+  if (!cutReady(bars)) return { number: 0, count };
+  const k = suggestions.findIndex((sug) => Array.isArray(sug.bars) && sameSet(sug.bars, bars));
+  if (k >= 0) return { number: k + 1, count };
+  if (previous.number && sameSet(previous.bars, bars)) return { number: previous.number, count };
+  return { number: suggestions.length + count + 1, count: count + 1 };
+}
+
+function setCut(bars, line = null) {
+  const list = [...new Set(bars)].slice(0, 3);
+  const numbered = cutNumber(list, currentSuggestions(), state.cut, state.cutCount || 0);
+  state.cutCount = numbered.count;
+  state.cut = { bars: list, line, side: [], number: numbered.number };
+  if (state.last) {
+    state.last.ritter = computeRitter(state.last.result);
+    renderRitter();
+    if (state.view.method === 'ritter') renderSolution();
+  }
+  scheduleFigure();
+  storeModel();
+}
+
+function toggleCutBar(id) {
+  const bars = cutBarsValid().slice();
+  const at = bars.indexOf(id);
+  if (at >= 0) bars.splice(at, 1);
+  else {
+    bars.push(id);
+    if (bars.length > 3) bars.shift();
+  }
+  setCut(bars);
+  if (cutReady(bars)) toast(L(`Schnitt durch ${bars.length} Stäbe – Ergebnis in der Karte „Ritterschnitt“.`, `Section through ${bars.length} bars – result in the “Method of sections” card.`));
+}
+
+function setCutLine(p, q) {
+  let bars = [];
+  try {
+    bars = mods.ritter && typeof mods.ritter.barsCrossingLine === 'function' ? mods.ritter.barsCrossingLine(state.model, p, q) : barsCrossingSegment(state.model, p, q);
+    if (!Array.isArray(bars)) bars = barsCrossingSegment(state.model, p, q);
+  } catch {
+    bars = barsCrossingSegment(state.model, p, q);
+  }
+  bars = bars.map((b) => (typeof b === 'object' && b !== null ? b.id : b)).filter((id) => Number.isInteger(id));
+  if (!cutReady(bars)) {
+    toast(bars.length
+      ? L(`Die Linie schneidet ${bars.length} ${bars.length === 1 ? 'Stab' : 'Stäbe'} – für den Ritterschnitt 2 oder 3.`, `The line cuts ${bars.length} ${bars.length === 1 ? 'bar' : 'bars'} – the method of sections needs 2 or 3.`)
+      : L('Die Linie schneidet keinen Stab – der bisherige Schnitt bleibt.', 'The line does not cut any bar – the previous section stays.'), 4500);
+  }
+  if (!bars.length) {
+    scheduleFigure();
+    return;
+  }
+  setCut(bars.slice(0, 3), [p, q]);
+  if (cutReady(bars)) toast(L(`Schnitt durch ${bars.length} Stäbe – Ergebnis in der Karte „Ritterschnitt“.`, `Section through ${bars.length} bars – result in the “Method of sections” card.`));
+}
+
+const pointOf = (q) => (Array.isArray(q) ? q : q && Number.isFinite(q.x) ? [q.x, q.z] : null);
+
+function renderRitter() {
+  const model = state.model;
+  const result = state.last.result;
+  const bars = cutBarsValid();
+  const chips = bars.map((id) => `<button type="button" class="fw-chip" data-cut-remove="${id}" title="${escapeHtml(L('Aus dem Schnitt nehmen', 'Remove from the section'))}"><span class="fw-chip-name">${htmlBarName(barLabel(model, id))}</span><span class="fw-chip-x" aria-hidden="true">✕</span></button>`).join('');
+  const parts = [];
+  parts.push(`<div class="fw-cut-row"><span class="fw-cut-label">${escapeHtml(L('Geschnittene Stäbe:', 'Bars cut:'))}</span>${chips || `<span class="fw-muted">${escapeHtml(L('keine', 'none'))}</span>`}`
+    + `${bars.length ? `<button type="button" class="small" data-cut-clear>${escapeHtml(L('Schnitt aufheben', 'Clear section'))}</button>` : ''}`
+    + `${state.tool !== 'cut' ? `<button type="button" class="small" data-cut-tool>${escapeHtml(L('Werkzeug „Schnitt“', '“Section” tool'))}</button>` : ''}</div>`);
+  ritterSuggestions = [];
+  if (!result.ok) {
+    parts.push(`<p class="fw-empty">${escapeHtml(L('Der Ritterschnitt braucht ein lösbares Fachwerk.', 'The method of sections needs a solvable truss.'))}</p>`);
+  } else if (!mods.ritter) {
+    parts.push(`<p class="fw-empty">${escapeHtml(L('Der Ritterschnitt folgt in Kürze.', 'The method of sections is coming soon.'))}</p>`);
+  } else {
+    // Vorschläge: alle gültigen Schnitte durch 2 oder 3 Stäbe, nummeriert 1–1, 2–2 … wie suggestCuts sie ordnet
+    ritterSuggestions = currentSuggestions();
+    if (ritterSuggestions.length) {
+      const chip = (sug, i) => {
+        const on = sameSet(sug.bars, bars);
+        return `<button type="button" class="fw-chip fw-suggest${on ? ' is-on' : ''}" data-cut-suggest="${i}" aria-pressed="${on}"><strong>${i + 1}–${i + 1}</strong><span class="fw-chip-name">${sug.bars.map((id) => htmlBarName(barLabel(model, id))).join(' · ')}</span></button>`;
+      };
+      parts.push(`<div class="fw-cut-row"><span class="fw-cut-label">${escapeHtml(L('Vorschläge:', 'Suggestions:'))}</span>${ritterSuggestions.map(chip).join('')}</div>`);
+    }
+    if (cutReady(bars)) parts.push(covered() ? coverNote() : ritterResultHtml(model, result, state.last.ritter));
+    else parts.push(`<p class="fw-muted">${escapeHtml(L('2 oder 3 Stäbe wählen: Werkzeug „Schnitt“ oder einen Vorschlag anklicken.', 'Choose 2 or 3 bars: “Section” tool or click a suggestion.'))}</p>`);
+  }
+  setHtml($('ritterBody'), parts.join(''));
+  enhanceSteps($('ritterBody'), { explain: document.documentElement.dataset.solMode === 'explain' });
+  localizeSteps($('ritterBody'));
+  applyHighlight();
+}
+
+let ritterSuggestions = [];
+
+// Vorschläge zum Ritterschnitt (ritter.js suggestCuts), einmal je Rechnung gemerkt
+function currentSuggestions() {
+  const last = state.last;
+  if (!last || !last.result || !last.result.ok || !mods.ritter || typeof mods.ritter.suggestCuts !== 'function') return [];
+  if (!last.suggestions) {
+    try {
+      last.suggestions = (mods.ritter.suggestCuts(state.model, last.result, {}) || []).filter((sug) => sug && cutReady(sug.bars));
+    } catch (error) {
+      console.error('Fachwerker: Vorschläge zum Ritterschnitt fehlgeschlagen', error);
+      last.suggestions = [];
+    }
+  }
+  return last.suggestions;
+}
+
+function ritterResultHtml(model, result, cut) {
+  if (!cut || cut.ok === false) return `<div class="sol-error">${escapeHtml(errorText(cut && cut.error, L('Der Ritterschnitt liess sich nicht rechnen.', 'The method of sections could not be calculated.')))}</div>`;
+  try {
+    // Lösungsweg-HTML aus solution.js, sobald es den Ritterschnitt kann; sonst die Gleichungen hier
+    if (mods.solution && typeof mods.solution.renderRitter === 'function') {
+      return mods.solution.renderRitter(model, result, cut, { decimals: state.decimals, roman: state.view.roman, explain: document.documentElement.dataset.solMode === 'explain', number: state.cut.number || 1 });
+    }
+    return `<div class="fw-ritter-steps">${ritterHtml(model, result, cut, { decimals: state.decimals, roman: state.view.roman })}</div>`;
+  } catch (error) {
+    console.error('Fachwerker: Ritterschnitt fehlgeschlagen', error);
+    return `<div class="sol-error">${escapeHtml(L('Der Ritterschnitt liess sich nicht darstellen.', 'The method of sections could not be shown.'))}</div>`;
+  }
+}
+
+// ---------- Lösungsweg (js/solution.js)
+
+// Umschalter „Verfahren“ (Einsetzen | Cramer | Ritter) und die Zeile dazu im Ausdruck
+function renderMethodSwitch() {
+  const method = normalizeMethod(state.view.method);
+  $('methodSwitch').querySelectorAll('button[data-method]').forEach((button) => {
+    const on = button.dataset.method === method;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-checked', String(on));
+  });
+  $('methodPrint').textContent = `${T('methodLabel')}: ${methodName(method)}`;
+}
+
+function renderSolution() {
+  renderMethodSwitch();
+  const box = $('solution');
+  const status = state.last && state.last.result ? state.last.result.status : '';
+  if (status === 'empty' || status === 'noSupport') {
+    setHtml(box, `<p class="sol-blocked">${escapeHtml(!state.model.nodes.length
+      ? L('Noch kein Fachwerk. Der Lösungsweg erscheint, sobald Knoten, Stäbe, Lager und Lasten eingegeben sind.', 'No truss yet. The worked solution appears as soon as nodes, bars, supports and loads are entered.')
+      : L('Der Lösungsweg erscheint, sobald das Fachwerk Stäbe und Lager hat (nächster Schritt: siehe Hinweis unter der Skizze).', 'The worked solution appears as soon as the truss has bars and supports (next step: see the note below the sketch).'))}</p>`);
+    return;
+  }
+  if (!mods.solution) {
+    setHtml(box, `<p class="sol-blocked">${escapeHtml(L('Der Lösungsweg folgt in Kürze. Die Ergebnisse stehen schon in der Skizze und in der Tabelle „Stabkräfte und Lagerkräfte“.', 'The worked solution is coming soon. The results are already shown in the sketch and in the table “Bar forces and support reactions”.'))}</p>`);
+    return;
+  }
+  const explain = document.documentElement.dataset.solMode === 'explain';
+  let html = '';
+  try {
+    html = mods.solution.renderSolution(state.model, state.last.result, state.last.plan, solutionOptions({ decimals: state.decimals, view: state.view, cut: state.cut }, { explain, lang: lang() }));
+  } catch (error) {
+    console.error('Fachwerker: Lösungsweg fehlgeschlagen', error);
+    html = `<div class="sol-error">${escapeHtml(L('Der Lösungsweg liess sich nicht erstellen.', 'The worked solution could not be created.'))}</div>`;
+  }
+  const open = [...box.querySelectorAll('details[open] > summary')].map((s) => s.textContent);
+  setHtml(box, typeof html === 'string' ? html : String(html && html.html || ''));
+  box.querySelectorAll('details > summary').forEach((s) => { if (open.includes(s.textContent)) s.parentElement.open = true; });
+  enhanceSteps(box, { explain });
+  localizeSteps(box);
+}
+
+// shared/step-list.js setzt einen deutschen Tooltip auf die Schritttitel: übersetzen
+function localizeSteps(root) {
+  root.querySelectorAll('section.sol-step > h3[role="button"]').forEach((head) => {
+    head.title = L('Rechnung auf- oder zuklappen', 'Expand or collapse the calculation');
+  });
+}
+
+// ---------- Eingabefehler je Karte
+
+const ISSUE_LISTS = { node: 'nodeIssues', bar: 'barIssues', support: 'supportIssues', load: 'loadIssues' };
+
+function showIssues() {
+  const issues = issueEntries(state.model, { roman: state.view.roman });
+  document.querySelectorAll('.inputs [data-field].warn, .inputs [data-field].invalid').forEach((field) => {
+    field.classList.remove('warn', 'fw-issue');
+    // rot bleibt nur ein Zahlenfeld, das sich nicht lesen lässt (leer oder keine Zahl)
+    const value = field.tagName === 'INPUT' && field.dataset.field !== 'name' ? parseNumber(field.value) : 0;
+    if (Number.isFinite(value)) field.classList.remove('invalid');
+  });
+  document.querySelectorAll('.inputs tr.has-error, .inputs tr.has-warn').forEach((row) => row.classList.remove('has-error', 'has-warn'));
+  for (const issue of issues) {
+    const row = document.querySelector(`.inputs tr[data-ref="${issue.ref}"]`);
+    if (!row) continue;
+    row.classList.add(issue.level === 'error' ? 'has-error' : 'has-warn');
+    const field = row.querySelector(`[data-field="${issue.field}"]`);
+    if (field) field.classList.add(issue.level === 'error' ? 'invalid' : 'warn', 'fw-issue');
+  }
+  document.querySelectorAll('.inputs tr.has-error.has-warn').forEach((row) => row.classList.remove('has-warn'));
+  for (const [card, listId] of Object.entries(ISSUE_LISTS)) {
+    const items = issues.filter((issue) => issue.card === card)
+      .map((issue) => `<li class="${issue.level}"><button type="button" data-goto="${issue.ref}|${issue.field}">${escapeHtml(issue.text)}</button></li>`);
+    setHtml($(listId), items.join(''));
+  }
+}
+
+function gotoIssue(target) {
+  const [ref, field] = target.split('|');
+  const element = document.querySelector(`.inputs tr[data-ref="${ref}"] [data-field="${field}"]`);
+  if (!element) return;
+  element.focus();
+  if (typeof element.select === 'function') element.select();
+}
+
+// ---------- Auswahl und Markierung (Tabelle ↔ Skizze)
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+let figurePop = null;
+
+function findRow(ref) {
+  return document.querySelector(`.inputs tr[data-ref="${ref}"]`);
+}
+
+function popFigure(refs) {
+  const list = refs.filter(Boolean);
+  if (!list.length) return;
+  figurePop = { refs: list, at: Date.now() };
+  flashFigure($('figure'), list);
+}
+
+// Umgebendes Rechteck aller Teile eines Elements
+function refBox(svg, ref) {
+  let box = null;
+  svg.querySelectorAll(`[data-ref="${ref}"]`).forEach((element) => {
+    if (element.classList.contains('vertex')) return;
+    let b;
+    try {
+      b = element.getBBox();
+    } catch {
+      return;
+    }
+    if (!b.width && !b.height) return;
+    // Elemente mit transform (Lagersymbole): Rechteck in Koordinaten des SVG umrechnen
+    const m = element.transform && element.transform.baseVal && element.transform.baseVal.consolidate();
+    if (m) {
+      const pts = [[b.x, b.y], [b.x + b.width, b.y], [b.x, b.y + b.height], [b.x + b.width, b.y + b.height]].map(([x, y]) => {
+        const p = new DOMPoint(x, y).matrixTransform(m.matrix);
+        return [p.x, p.y];
+      });
+      b = { x: Math.min(...pts.map((p) => p[0])), y: Math.min(...pts.map((p) => p[1])), width: 0, height: 0, x2: Math.max(...pts.map((p) => p[0])), y2: Math.max(...pts.map((p) => p[1])) };
+      b.width = b.x2 - b.x;
+      b.height = b.y2 - b.y;
+    }
+    box = box
+      ? { x1: Math.min(box.x1, b.x), y1: Math.min(box.y1, b.y), x2: Math.max(box.x2, b.x + b.width), y2: Math.max(box.y2, b.y + b.height) }
+      : { x1: b.x, y1: b.y, x2: b.x + b.width, y2: b.y + b.height };
+  });
+  return box;
+}
+
+// Markierung „Rahmen“: Stäbe als Band entlang der Achse, alles andere als gestrichelter Rahmen
+function drawFrames(svg) {
+  const old = svg.querySelector(':scope > .hl-layer');
+  if (old) old.remove();
+  if (state.view.highlight !== 'frame' || printing) return;
+  const frame = state.frame;
+  const nodes = nodeMap(state.model);
+  const parts = [];
+  const unit = (() => {
+    const vb = svg.viewBox && svg.viewBox.baseVal;
+    const w = svg.getBoundingClientRect().width;
+    return vb && vb.width && w ? vb.width / w : 1;
+  })();
+  const add = (ref, selected) => {
+    const cls = selected ? 'hl-frame-sel' : 'hl-frame-hover';
+    if (ref.startsWith('A:') && frame) {
+      const bar = state.model.bars.find((b) => `A:${b.id}` === ref);
+      const A = bar && nodes.get(bar.a);
+      const B = bar && nodes.get(bar.b);
+      if (A && B) {
+        const [ax, ay] = frame.toScreen(A.x, A.z);
+        const [bx, by] = frame.toScreen(B.x, B.z);
+        parts.push(`<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" class="${cls} fw-hl-band" stroke-width="${12 * unit}" stroke-linecap="round"/>`);
+        return;
+      }
+    }
+    const box = refBox(svg, ref);
+    if (!box) return;
+    const pad = 4 * unit;
+    parts.push(`<rect x="${box.x1 - pad}" y="${box.y1 - pad}" width="${box.x2 - box.x1 + 2 * pad}" height="${box.y2 - box.y1 + 2 * pad}" rx="${3 * unit}" class="${cls}" vector-effect="non-scaling-stroke"/>`);
+  };
+  state.selection.forEach((ref) => add(ref, true));
+  if (state.hover && !state.selection.includes(state.hover)) add(state.hover, false);
+  if (!parts.length) return;
+  const layer = document.createElementNS(SVG_NS, 'g');
+  layer.setAttribute('class', 'hl-layer');
+  layer.innerHTML = parts.join('');
+  const anchor = svg.querySelector(':scope > g.grid') || svg.querySelector(':scope > defs');
+  if (anchor) anchor.after(layer);
+  else svg.prepend(layer);
+}
+
+function applyHighlight() {
+  const figure = $('figure');
+  const selected = new Set(state.selection);
+  const hovered = new Set(state.hover ? [state.hover] : []);
+  // Reaktionspfeile gehören zum Lager
+  const asSupport = (ref) => (ref && ref.startsWith('R:') ? `S:${ref.slice(2)}` : ref);
+  figure.dataset.hl = state.view.highlight;
+  figure.dataset.dim = state.view.dim ? '1' : '0';
+  let anySelected = false;
+  let anyHovered = false;
+  figure.querySelectorAll('[data-ref]').forEach((element) => {
+    const ref = asSupport(element.getAttribute('data-ref'));
+    const isSelected = selected.has(ref);
+    element.classList.toggle('hl-sel', isSelected);
+    element.classList.toggle('hl-hover', hovered.has(ref) && !isSelected);
+    anySelected = anySelected || isSelected;
+    anyHovered = anyHovered || hovered.has(ref);
+  });
+  const svg = figure.querySelector('svg');
+  if (svg) {
+    svg.classList.toggle('has-sel', anySelected);
+    svg.classList.toggle('has-hover', anyHovered && state.hoverSource === 'table');
+    drawFrames(svg);
+  }
+  document.querySelectorAll('tr[data-ref]').forEach((row) => {
+    const ref = row.dataset.ref;
+    row.classList.toggle('row-sel', selected.has(ref));
+    row.classList.toggle('row-hover', hovered.has(ref));
+  });
+  $('selectionHint').classList.toggle('is-hidden', !anySelected);
+}
+
+function setHover(ref, source = 'figure') {
+  if (ref === state.hover && source === state.hoverSource) return;
+  state.hover = ref;
+  state.hoverSource = ref ? source : '';
+  applyHighlight();
+}
+
+function setSelection(list, source) {
+  const next = [...new Set(list.filter(Boolean))];
+  state.selectionSource = next.length ? source : '';
+  if (next.length === state.selection.length && next.every((ref, i) => ref === state.selection[i])) return;
+  state.selection = next;
+  // ein einzelner Knoten ist auch der Knoten fürs Krafteck
+  if (next.length === 1 && next[0].startsWith('P:')) pickPolygonNode(Number(next[0].slice(2)));
+  scheduleFigure();
+}
+
+function clearSelection() {
+  state.selection = [];
+  state.selectionSource = '';
+  state.hover = null;
+}
+
+const pageZoom = () => document.documentElement.currentCSSZoom || 1;
+
+// Tabellenzeile zur Auswahl in der Eingabespalte zeigen, ohne die Seite zu verschieben
+function revealRow(ref) {
+  const row = findRow(ref);
+  const box = document.querySelector('.inputs');
+  if (!row || !box || box.scrollHeight <= box.clientHeight + 1) return;
+  const rowBox = row.getBoundingClientRect();
+  const view = box.getBoundingClientRect();
+  const z = pageZoom();
+  if (rowBox.top < view.top) box.scrollTop -= (view.top - rowBox.top + 10) / z;
+  else if (rowBox.bottom > view.bottom) box.scrollTop += (rowBox.bottom - view.bottom + 10) / z;
+}
+
+// ---------- Rückgängig / Wiederholen
+
+function modelSnapshot() {
+  return JSON.stringify({ model: state.model, exampleId: state.exampleId });
+}
+
+function recordHistory() {
+  const key = historyKey;
+  historyKey = null;
+  undoStack.record(modelSnapshot(), key);
+  updateHistoryButtons();
+}
+
+function updateHistoryButtons() {
+  $('undoButton').disabled = !undoStack.canUndo;
+  $('redoButton').disabled = !undoStack.canRedo;
+}
+
+function stepHistory(back) {
+  if (editor && editor.active()) return;
+  const snapshot = back ? undoStack.undo() : undoStack.redo();
+  if (!snapshot) return;
+  const before = clone(state.model);
+  const restored = reviveSnapshot(snapshot);
+  state.model = restored.model;
+  state.exampleId = restored.exampleId && exampleById(restored.exampleId) ? restored.exampleId : '';
+  resetSteps();
+  clearSelection();
+  closeLoadEditor(false);
+  renderInputs();
+  update();
+  updateHistoryButtons();
+  flashChanges(before, { figure: true });
+  toast(back ? L('Rückgängig gemacht', 'Undone') : L('Wiederholt', 'Redone'));
+}
+
+// Was hat sich gegenüber before geändert? Verweise der geänderten oder neuen Elemente (Knoten, Stäbe, Lager, Lasten)
+export function changedRefs(before, model) {
+  const out = [];
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const oldNodes = new Map(before.nodes.map((n) => [n.id, n]));
+  model.nodes.forEach((n) => { if (!same(oldNodes.get(n.id), n)) out.push(`P:${n.id}`); });
+  const oldBars = new Map(before.bars.map((b) => [b.id, b]));
+  model.bars.forEach((b) => { if (!same(oldBars.get(b.id), b)) out.push(`A:${b.id}`); });
+  model.supports.forEach((s, i) => { if (!same(before.supports[i], s)) out.push(`S:${i}`); });
+  const oldLoads = new Map(before.loads.map((l) => [l.id, l]));
+  model.loads.forEach((l) => { if (!same(oldLoads.get(l.id), l)) out.push(`L:${l.id}`); });
+  return out;
+}
+
+function flashChanges(before, options = {}) {
+  const refs = changedRefs(before, state.model);
+  flash(refs.map(findRow), options);
+  if (options.figure) popFigure(refs);
+}
+
+// ---------- Aktionen der Eingabekarten
+
+function freePosition(x, z) {
+  let px = x;
+  while (state.model.nodes.some((n) => Math.abs(n.x - px) < 1e-6 && Math.abs(n.z - z) < 1e-6)) px = roundMm(px + state.view.gridStep * 2);
+  return [px, z];
+}
+
+function focusRow(tableId, ref, field) {
+  const input = document.querySelector(`#${tableId} tr[data-ref="${ref}"] [data-field="${field}"]`);
+  if (input) {
+    input.focus();
+    if (typeof input.select === 'function') input.select();
+  }
+  popFigure([ref]);
+}
+
+function handleAction(action, button) {
+  if (editor) editor.cancel(false);
+  const model = state.model;
+  const row = button.closest('tr[data-ref]');
+  const ref = row ? row.dataset.ref : null;
+  const before = clone(model);
+  switch (action) {
+    case 'add-node': {
+      if (model.nodes.length >= LIMITS.nodes) return toast(L('Höchstens 200 Knoten.', 'At most 200 nodes.'));
+      const last = model.nodes[model.nodes.length - 1];
+      const [x, z] = freePosition(last && Number.isFinite(last.x) ? roundMm(last.x + Math.max(1, state.view.gridStep * 2)) : 0, last && Number.isFinite(last.z) ? last.z : 0);
+      const id = nextId(model.nodes);
+      model.nodes.push({ id, x, z, name: '' });
+      markChanged(null);
+      renderInputs();
+      focusRow('nodeTable', `P:${id}`, 'x');
+      break;
+    }
+    case 'add-bar': {
+      if (model.nodes.length < 2) return toast(L('Zuerst zwei Knoten setzen.', 'Place two nodes first.'));
+      if (model.bars.length >= LIMITS.bars) return toast(L('Höchstens 500 Stäbe.', 'At most 500 bars.'));
+      // erstes noch nicht verbundenes Knotenpaar, vom letzten Knoten aus
+      const linked = new Set(model.bars.map((b) => `${Math.min(b.a, b.b)}-${Math.max(b.a, b.b)}`));
+      let pair = null;
+      for (let i = model.nodes.length - 1; i > 0 && !pair; i--) {
+        for (let j = i - 1; j >= 0 && !pair; j--) {
+          const a = model.nodes[j].id;
+          const b = model.nodes[i].id;
+          if (!linked.has(`${Math.min(a, b)}-${Math.max(a, b)}`)) pair = [a, b];
+        }
+      }
+      if (!pair) return toast(L('Alle Knoten sind schon miteinander verbunden.', 'All nodes are already connected to each other.'));
+      const id = nextId(model.bars);
+      model.bars.push({ id, a: pair[0], b: pair[1], name: '' });
+      markChanged(null);
+      renderInputs();
+      focusRow('barTable', `A:${id}`, 'a');
+      break;
+    }
+    case 'add-support': {
+      if (!model.nodes.length) return toast(L('Zuerst Knoten setzen.', 'Place nodes first.'));
+      const taken = new Set(model.supports.map((s) => s.node));
+      const free = model.nodes.filter((n) => !taken.has(n.id)).sort((p, q) => p.z - q.z || p.x - q.x);
+      if (!free.length) return toast(L('Jeder Knoten hat schon ein Lager.', 'Every node already has a support.'));
+      // Festlager links unten, Loslager rechts unten
+      const hasFixed = model.supports.some((s) => s.kind === 'fest');
+      const lowest = free.filter((n) => Math.abs(n.z - free[0].z) < 1e-6).sort((p, q) => (hasFixed ? q.x - p.x : p.x - q.x))[0];
+      model.supports.push({ node: lowest.id, kind: hasFixed ? 'los' : 'fest', side: 'unten' });
+      markChanged(null);
+      renderInputs();
+      focusRow('supportTable', `S:${model.supports.length - 1}`, 'node');
+      break;
+    }
+    case 'add-load': {
+      if (!model.nodes.length) return toast(L('Zuerst Knoten setzen.', 'Place nodes first.'));
+      if (model.loads.length >= LIMITS.loads) return toast(L('Höchstens 400 Lasten.', 'At most 400 loads.'));
+      const selectedNode = state.selection.find((r) => r.startsWith('P:'));
+      const loaded = new Set(model.loads.map((l) => l.node));
+      const byTop = [...model.nodes].sort((p, q) => q.z - p.z || p.x - q.x);
+      const nodeId = selectedNode ? Number(selectedNode.slice(2)) : (byTop.find((n) => !loaded.has(n.id)) || byTop[0]).id;
+      const id = nextId(model.loads);
+      model.loads.push({ id, node: nodeId, F: state.toolOptions.loadF || 10, angle: 270, name: '' });
+      markChanged(null);
+      renderInputs();
+      focusRow('loadTable', `L:${id}`, 'F');
+      break;
+    }
+    case 'toggle-pull': {
+      const load = ref && model.loads.find((l) => `L:${l.id}` === ref);
+      if (!load) return;
+      if (load.pull) delete load.pull;
+      else load.pull = true;
+      markChanged(null);
+      rerenderLoadsKeepingFocus({ ref, action: 'toggle-pull' });
+      popFigure([ref]);
+      break;
+    }
+    case 'remove': {
+      if (!ref) return;
+      const removed = deleteRefs(model, [ref]);
+      clearSelection();
+      cutBarsValid();
+      markChanged(null);
+      renderInputs();
+      if (ref.startsWith('P:') && removed.bars + removed.supports + removed.loads > 0) {
+        toast(L(`Knoten gelöscht, mit ${plural(removed.bars, 'Stab', 'Stäben')}, ${plural(removed.supports, 'Lager', 'Lagern')} und ${plural(removed.loads, 'Last', 'Lasten')} – ↶ holt alles zurück.`, `Node deleted, with ${plural(removed.bars, 'bar', 'bars')}, ${plural(removed.supports, 'support', 'supports')} and ${plural(removed.loads, 'load', 'loads')} – ↶ brings everything back.`), 4000);
+      }
+      break;
+    }
+    default:
+      return;
+  }
+  if (JSON.stringify(before) !== JSON.stringify(model)) scheduleUpdate();
+}
+
+// Auswahl löschen (Entf in der Skizze)
+function deleteSelection() {
+  if (!state.selection.length) return;
+  const removed = deleteRefs(state.model, state.selection);
+  const total = removed.nodes + removed.bars + removed.supports + removed.loads;
+  if (!total) return;
+  clearSelection();
+  cutBarsValid();
+  markChanged(null);
+  renderInputs();
+  scheduleUpdate();
+  toast(L(`${total} ${total === 1 ? 'Element' : 'Elemente'} gelöscht – ↶ holt sie zurück.`, `${total} ${total === 1 ? 'element' : 'elements'} deleted – ↶ brings them back.`));
+}
+
+// Pfeiltasten: gewählte Knoten (und Stabenden) um einen Rasterschritt verschieben
+function nudgeSelection(dx, dz) {
+  const ids = nodesOfRefs(state.model, state.selection);
+  if (!ids.length) return;
+  const before = clone(state.model);
+  moveNodes(state.model, ids, dx, dz);
+  const overlap = overlappingNode(state.model, ids);
+  if (overlap) {
+    state.model = before;
+    toast(L('Dort liegt schon ein Knoten.', 'There is already a node there.'));
+    return;
+  }
+  historyKey = `nudge:${state.selection.join(',')}`;
+  if (state.exampleId) {
+    state.exampleId = '';
+    $('exampleSelect').value = '';
+  }
+  refreshInputValues();
+  flash(ids.map((id) => findRow(`P:${id}`)));
+  scheduleUpdate();
+}
+
+// ---------- Inline-Feld für den Betrag einer Last (nach dem Setzen in der Skizze)
+
+let loadEditor = null;
+
+function closeLoadEditor(commit) {
+  if (!loadEditor) return;
+  const { input, loadId } = loadEditor;
+  loadEditor = null;
+  if (commit) {
+    const value = parseNumber(input.value);
+    const load = state.model.loads.find((l) => l.id === loadId);
+    if (load && Number.isFinite(value) && value !== 0) {
+      Object.assign(load, positiveLoad({ ...load, F: value }));
+      state.toolOptions.loadF = Math.abs(value);
+      historyKey = `load:${loadId}:F`;
+      renderLoadTable();
+      popFigure([`L:${loadId}`]);
+      flash([findRow(`L:${loadId}`)]);
+      renderToolOptions();
+      scheduleUpdate();
+    }
+  }
+  input.remove();
+}
+
+function openLoadEditor(loadId, clientX, clientY) {
+  closeLoadEditor(true);
+  const load = state.model.loads.find((l) => l.id === loadId);
+  const card = $('figureCard');
+  if (!load || !card) return;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.inputMode = 'decimal';
+  input.autocomplete = 'off';
+  input.className = 'dim-editor fw-load-editor';
+  input.value = plain(load.F);
+  input.setAttribute('aria-label', L(`Betrag von ${loadLabel(state.model, loadId)} in kN`, `Magnitude of ${loadLabel(state.model, loadId)} in kN`));
+  input.title = L('Betrag in kN – Enter übernimmt, Esc behält den Wert', 'Magnitude in kN – Enter applies, Esc keeps the value');
+  const rect = card.getBoundingClientRect();
+  const z = pageZoom();
+  input.style.left = `${(clientX - rect.left) / z}px`;
+  input.style.top = `${(clientY - rect.top) / z - 28}px`;
+  card.appendChild(input);
+  loadEditor = { input, loadId };
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      closeLoadEditor(true);
+      $('figure').focus({ preventScroll: true });
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeLoadEditor(false);
+      $('figure').focus({ preventScroll: true });
+    }
+  });
+  input.addEventListener('blur', () => setTimeout(() => { if (loadEditor && loadEditor.input === input) closeLoadEditor(true); }, 0));
+  setTimeout(() => {
+    input.focus();
+    input.select();
+  }, 0);
+}
+
+// ---------- Werkzeug-Optionen über der Skizze
+
+function renderToolOptions() {
+  const tool = editor ? editor.getTool() : state.tool;
+  document.querySelectorAll('#toolBar button[data-tool]').forEach((button) => {
+    const on = button.dataset.tool === tool;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-checked', String(on));
+  });
+  const o = state.toolOptions;
+  const hint = (text) => `<span class="fw-hint">${escapeHtml(text)}</span>`;
+  let html = '';
+  if (tool === 'select') html = hint(L('Klick wählt (Strg: mehrere) · Knoten ziehen verschiebt · leere Fläche ziehen verschiebt die Ansicht', 'Click selects (Ctrl: several) · drag a node to move it · drag empty space to pan'));
+  else if (tool === 'node') html = hint(L('Klick ins Raster setzt einen Knoten · Knoten ziehen verschiebt ihn', 'Click on the grid to place a node · drag a node to move it'));
+  else if (tool === 'bar') html = hint(L('Von Knoten zu Knoten ziehen oder nacheinander anklicken · Esc beendet die Kette', 'Drag from node to node or click one after another · Esc ends the chain'));
+  else if (tool === 'support') {
+    const kinds = [['auto', L('Art: automatisch', 'Type: automatic')], ['fest', L('Festlager', 'Pinned')], ['los', L('Loslager', 'Roller')]];
+    const sides = [['unten', L('unten', 'bottom')], ['oben', L('oben', 'top')], ['links', L('links (Wand)', 'left (wall)')], ['rechts', L('rechts (Wand)', 'right (wall)')]];
+    html = `<label>${escapeHtml(L('Neues Lager', 'New support'))} <select data-option="supportKind">${kinds.map(([v, t]) => `<option value="${v}"${o.supportKind === v ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>`
+      + `<label>${escapeHtml(L('Seite', 'Side'))} <select data-option="supportSide">${sides.map(([v, t]) => `<option value="${v}"${o.supportSide === v ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>`
+      + hint(L('Knoten anklicken · nochmals = Fest/Los · Alt+Klick = Seite drehen', 'Click a node · again = pinned/roller · Alt+click = turn side'));
+  } else if (tool === 'load') {
+    html = `<label>${escapeHtml(L('Betrag neuer Lasten', 'Magnitude of new loads'))} <input type="text" inputmode="decimal" data-option="loadF" value="${escapeHtml(plain(o.loadF))}" class="fw-option-num"> kN</label>`
+      + hint(L('Am Knoten in Wirkrichtung ziehen · Klick = Last ↓ · Last anklicken: Betrag', 'Drag from a node in the direction of action · click = load ↓ · click a load: magnitude'));
+  } else if (tool === 'cut') html = hint(L('2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen', 'Click 2 or 3 bars or drag a line across the truss'));
+  setHtml($('toolOptions'), html);
+}
+
+// ---------- Zuletzt
+
+function readRecent() {
+  try {
+    const list = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(list) ? list.filter((entry) => entry && entry.model && typeof entry.key === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// Fachwerk in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (leer oder unverändertes Beispiel)
+function rememberModel(model, exampleId) {
+  if (!model || !model.nodes.length || !model.bars.length) return false;
+  const key = systemKey(model);
+  const example = exampleById(exampleId);
+  if (example && systemKey(sanitizeModel(clone(example.model))) === key) return false;
+  const list = readRecent().filter((entry) => entry.key !== key);
+  list.unshift({ key, title: model.title || '', at: Date.now(), model, cut: state.cut.bars });
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
+  } catch {
+    // voller Speicher: ohne Liste weiter
+  }
+  renderRecent();
+  return true;
+}
+
+function rememberCurrent() {
+  clearSelfCheck();
+  rememberModel(state.model, state.exampleId);
+}
+
+function renderRecent() {
+  const list = readRecent();
+  $('recentPicker').hidden = !list.length;
+  $('recentSelect').innerHTML = `<option value="">${escapeHtml(L('zurückholen …', 'restore …'))}</option>`
+    + list.map((entry, i) => `<option value="${i}">${escapeHtml(entry.title || `${L('ohne Titel', 'untitled')} · ${countsText(sanitizeModel(entry.model) || emptyModel())}`)} · ${escapeHtml(agoText(entry.at))}</option>`).join('');
+  $('recentSelect').value = '';
+}
+
+// ---------- anderes Fachwerk laden (Beispiel, Neu, Öffnen, Link, Zuletzt)
+
+function loadModel(model, { exampleId = '', cut = [], remember = true, message = '', tool = 'select', reveal = false } = {}) {
+  if (editor) {
+    editor.cancel(false);
+    editor.resetChain();
+    // ein geladenes Fachwerk steht immer im Werkzeug „Auswählen“ (ein Klick soll nichts zeichnen)
+    editor.setTool(tool);
+  }
+  closeLoadEditor(false);
+  if (remember) rememberCurrent();
+  state.model = model;
+  state.exampleId = exampleId;
+  state.cut = { bars: cut, line: null, side: [], number: cutReady(cut) ? 1 : 0 };
+  state.cutCount = 0;
+  state.zoom = null;
+  state.drawFit = null;
+  state.drawFrame = null;
+  state.polygon.node = null;
+  resetSteps();
+  clearSelection();
+  window.history.replaceState(null, '', location.pathname + location.search);
+  renderInputs();
+  update();
+  if (message) toast(message, 4000);
+  if (reveal) revealFigure();
+}
+
+// Handy und Tablet (eine Spalte): nach Beispiel und „Neu“ zur Skizze springen, sie liegt sonst weit unten
+function revealFigure() {
+  if (document.body.clientWidth > 980) return;
+  const card = $('figureCard');
+  const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  requestAnimationFrame(() => card.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' }));
+}
+
+function loadExample(id) {
+  const example = exampleById(id);
+  if (!example) return;
+  if (example.gridCm && GRID_STEPS.includes(example.gridCm / 100)) state.view.gridStep = example.gridCm / 100;
+  loadModel(exampleModel(example), { exampleId: id, reveal: true });
+}
+
+function restoreRecent(index) {
+  const entry = readRecent()[index];
+  if (!entry) return;
+  const model = sanitizeModel(entry.model);
+  if (!model) {
+    toast(L('Dieser Eintrag unter „Zuletzt“ ist beschädigt.', 'This entry under “Recent” is damaged.'));
+    return;
+  }
+  const ids = new Set(model.bars.map((b) => b.id));
+  const cut = Array.isArray(entry.cut) ? entry.cut.filter((id) => ids.has(id)).slice(0, 3) : [];
+  loadModel(model, { cut, message: L(`„${entry.title || 'ohne Titel'}“ wieder geladen.`, `“${entry.title || 'untitled'}” loaded again.`) });
+}
+
+async function copyShareLink() {
+  // Der Link geht nur in die Zwischenablage, nicht in die Adresszeile (sonst lädt F5 später diesen Stand)
+  const url = `${location.origin}${location.pathname}#m=${encodeLink(state.model, { cut: state.cut.bars, method: state.view.method })}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast(L('Link kopiert – er enthält das ganze Fachwerk.', 'Link copied – it contains the whole truss.'));
+  } catch {
+    window.prompt(L('Link zum Kopieren:', 'Link to copy:'), url);
+  }
+}
+
+function download(blob, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// Speichern im Desktop-Format .bb2d (öffnet sich in BeamBro2D und hier)
+function saveFile(event) {
+  const model = state.model;
+  if (!model.nodes.length) {
+    toast(L('Noch nichts zu speichern.', 'Nothing to save yet.'));
+    return;
+  }
+  const invalid = model.nodes.some((n) => !Number.isFinite(n.x) || !Number.isFinite(n.z)) || model.loads.some((l) => !Number.isFinite(l.F) || !Number.isFinite(l.angle));
+  if (invalid) {
+    toast(L('Zuerst die rot markierten Felder korrigieren.', 'Correct the fields marked red first.'), 4000);
+    return;
+  }
+  // Umschalt+Klick: Web-Format mit allen Angaben (die Desktop-App kennt z. B. „zieht“ bei Lasten nicht)
+  if (event && event.shiftKey) {
+    const json = JSON.stringify({ app: APP_NAME, v: 1, model }, null, 1);
+    download(new Blob([json], { type: 'application/json' }), `${fileBaseName(model.title)}.json`);
+    toast(L('Als .json gespeichert (Fachwerker Web, mit allen Angaben).', 'Saved as .json (Fachwerker Web, with all details).'), 3500);
+    return;
+  }
+  // Der Desktop-Leser ist streng: doppelte Stäbe, Knoten aufeinander usw. machen die ganze Datei unlesbar
+  if (inputIssues(model).length) {
+    toast(L('Zuerst die Eingabefehler korrigieren (rot markiert) – sonst öffnet die Desktop-App die Datei nicht. Umschalt+Klick speichert trotzdem als .json.', 'Correct the input errors first (marked red) – otherwise the desktop app cannot open the file. Shift+click still saves as .json.'), 6000);
+    return;
+  }
+  const { text, rasterCm, offGrid } = toBb2d(model, { name: model.title || '', prefer: Math.round((state.view.gridStep || 1) * 100) });
+  download(new Blob([text], { type: 'application/json' }), `${fileBaseName(model.title)}.bb2d`);
+  if (model.loads.some((l) => l.pull)) toast(L('Als .bb2d gespeichert. „Zieht am Knoten“ kennt die Desktop-App nicht – die Lasten erscheinen dort drückend. Umschalt+Klick speichert alles als .json.', 'Saved as .bb2d. The desktop app does not know “pulls on the node” – the loads appear pushing there. Shift+click saves everything as .json.'), 6000);
+  else toast(offGrid
+    ? L(`Als .bb2d gespeichert. Hinweis: Nicht alle Knoten liegen auf ganzen Zentimetern – die Desktop-App rastet sie beim Öffnen auf ihr Raster (${rasterCm} cm) ein.`, `Saved as .bb2d. Note: not all nodes lie on whole centimetres – the desktop app snaps them to its grid (${rasterCm} cm) when opening.`)
+    : L(`Als .bb2d gespeichert (Raster der Desktop-App: ${rasterCm} cm).`, `Saved as .bb2d (desktop app grid: ${rasterCm} cm).`), offGrid ? 7000 : 3500);
+}
+
+function openFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    let read;
+    try {
+      read = parseModelFile(reader.result);
+    } catch (error) {
+      toast(error.message === 'notJson'
+        ? L('Die Datei ist kein JSON – erwartet wird .bb2d (BeamBro2D) oder .json (Fachwerker Web).', 'The file is not JSON – expected .bb2d (BeamBro2D) or .json (Fachwerker Web).')
+        : L('Die Datei enthält kein gültiges Fachwerk.', 'The file does not contain a valid truss.'), 5000);
+      return;
+    }
+    const model = read.model;
+    if (!model.title) model.title = file.name.replace(/\.(bb2d|json)$/i, '');
+    const notes = read.notes.map((note) => messageText(note));
+    if (read.kind === 'bb2d' && read.rasterCm) {
+      const step = read.rasterCm / 100;
+      if (GRID_STEPS.includes(step)) state.view.gridStep = step;
+    }
+    const base = read.kind === 'bb2d' ? L('Datei der Desktop-App geöffnet.', 'Desktop app file opened.') : L('Fachwerk geöffnet.', 'Truss opened.');
+    loadModel(model, { message: [base, ...notes].join(' ') });
+  };
+  reader.readAsText(file);
+}
+
+// Skizze als Bild: ohne Auswahl, Vorschau und Zoom, immer hell
+async function saveImage(format) {
+  const root = document.documentElement;
+  const theme = root.getAttribute('data-theme');
+  const selection = state.selection.slice();
+  const zoom = state.zoom;
+  try {
+    root.setAttribute('data-theme', 'light');
+    state.selection = [];
+    state.zoom = null;
+    $('figure').__html = null;
+    drawFigure();
+    const svg = $('figure').querySelector('svg');
+    svg.querySelectorAll('.fw-overlay, .cursor-layer, .hl-layer').forEach((el) => el.remove());
+    // Schrift fürs Bild: Word und andere Programme kennen system-ui nicht (wird über die berechneten Stile übernommen)
+    svg.style.fontFamily = "'Segoe UI', Arial, Helvetica, sans-serif";
+    await exportImage(format, [svg], state.model.title, fileBaseName(state.model.title));
+    toast(format === 'svg' ? L('Bild als SVG gespeichert.', 'Image saved as SVG.') : L('Bild als PNG gespeichert.', 'Image saved as PNG.'));
+  } catch (error) {
+    toast(L('Das Bild liess sich nicht speichern.', 'The image could not be saved.'));
+    console.error(error);
+  } finally {
+    if (theme) root.setAttribute('data-theme', theme);
+    state.selection = selection;
+    state.zoom = zoom;
+    $('figure').__html = null;
+    drawFigure();
+  }
+}
+
+// ---------- Farbschema
+
+const THEME_ORDER = ['auto', 'light', 'dark'];
+let themeMemory = 'auto';
+
+function themeChoice() {
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    return THEME_ORDER.includes(stored) ? stored : themeMemory;
+  } catch {
+    return themeMemory;
+  }
+}
+
+function applyTheme(choice) {
+  themeMemory = choice;
+  const dark = choice === 'dark' || (choice === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  $('themeButton').textContent = choice === 'light' ? L('☀ Hell', '☀ Light') : choice === 'dark' ? L('☾ Dunkel', '☾ Dark') : '◐ Auto';
+}
+
+// ---------- Sprache
+
+// Knöpfe aus shared/ui-prefs.js (dort deutsch, Byte für Byte mit StatiCulator geteilt): hier übersetzen
+function localizeSharedControls() {
+  const modes = {
+    overview: [L('Übersicht', 'Overview'), L('Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf', 'Title and result per step; click to expand the calculation')],
+    exam: [L('Prüfung', 'Exam'), L('Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt', 'Everything open, without explanations: only what you write down in an exam')],
+    explain: [L('Erklärt', 'Explained'), L('Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt', 'Everything open, with hints and “Why?” for each step')],
+  };
+  const solMode = $('solMode');
+  solMode.setAttribute('aria-label', L('Darstellung des Lösungswegs', 'Display of the worked solution'));
+  solMode.querySelectorAll('button[data-mode]').forEach((button) => {
+    const entry = modes[button.dataset.mode];
+    if (!entry) return;
+    button.textContent = entry[0];
+    button.title = entry[1];
+  });
+  const zoom = $('zoomControl');
+  zoom.setAttribute('aria-label', L('Schriftgrösse', 'Font size'));
+  const down = zoom.querySelector('[data-zoom="-1"]');
+  const up = zoom.querySelector('[data-zoom="1"]');
+  const reset = zoom.querySelector('[data-zoom="0"]');
+  if (down) { down.title = L('Schrift kleiner', 'Smaller text'); down.setAttribute('aria-label', down.title); }
+  if (up) { up.title = L('Schrift grösser', 'Larger text'); up.setAttribute('aria-label', up.title); }
+  if (reset) {
+    reset.title = L('Schriftgrösse zurück auf 100 %', 'Reset text size to 100 %');
+    reset.setAttribute('aria-label', `${L('Schriftgrösse', 'Font size')} ${reset.textContent}, ${L('zurück auf 100 %', 'reset to 100 %')}`);
+  }
+}
+
+function renderExampleSelect() {
+  const select = $('exampleSelect');
+  select.innerHTML = `<option value="">${escapeHtml(L('– eigenes Fachwerk –', '– own truss –'))}</option>`
+    + exampleMenu(EXAMPLES).map((g) => `<optgroup label="${escapeHtml(g.title)}">${g.items.map((e) => `<option value="${e.id}">${escapeHtml(exampleTitle(e))}</option>`).join('')}</optgroup>`).join('');
+  select.value = state.exampleId || '';
+}
+
+function applyLocalization() {
+  document.title = T('pageTitle');
+  document.documentElement.setAttribute('lang', lang());
+  applyTexts(document, UI_TEXTS);
+  localizeSharedControls();
+  renderExampleSelect();
+  renderRecent();
+  applyTheme(themeChoice());
+  $('languageSelect').value = languageChoice();
+  // Titel eines unveränderten Beispiels in der neuen Sprache
+  const example = exampleById(state.exampleId);
+  if (example && [example.title, example.titleEn].includes(state.model.title)) state.model.title = exampleTitle(example);
+  renderInputs();
+  renderToolOptions();
+  $('figure').__html = null;
+  if (state.last) update();
+  updateSelfCheck(true);
+}
+
+// ---------- Darstellung (Haken und Auswahllisten)
+
+function syncViewControls() {
+  const v = state.view;
+  const set = (id, value) => { const el = $(id); if (el) el.checked = value; };
+  set('romanCheck', v.roman);
+  set('nullCheck', v.nullCheck);
+  set('gridCheck', v.grid);
+  set('gridCheckSide', v.grid);
+  set('snapCheck', v.snap);
+  set('snapCheckMenu', v.snap);
+  set('gridCheckMenu', v.grid);
+  set('snapPointsCheck', v.snapPoints);
+  set('valuesCheck', v.values);
+  set('namesCheck', v.names);
+  set('lengthsCheck', v.lengths);
+  set('dimsCheck', v.dims);
+  set('coordCheck', v.coords);
+  set('dimCheck', v.dim);
+  $('snapPointsCheck').disabled = !v.snap;
+  $('gridSelect').value = String(v.gridStep);
+  $('highlightSelect').value = v.highlight;
+  $('colorSelect').value = v.colorBy;
+}
+
+const VIEW_CHECKS = {
+  romanCheck: 'roman', nullCheck: 'nullCheck', gridCheck: 'grid', gridCheckSide: 'grid', gridCheckMenu: 'grid', snapCheck: 'snap', snapCheckMenu: 'snap', snapPointsCheck: 'snapPoints',
+  valuesCheck: 'values', namesCheck: 'names', lengthsCheck: 'lengths', dimsCheck: 'dims', coordCheck: 'coords', dimCheck: 'dim',
+};
+
+function onViewChange(event) {
+  const target = event.target;
+  const key = VIEW_CHECKS[target.id];
+  if (key) {
+    state.view[key] = target.checked;
+    syncViewControls();
+    storeModel();
+    if (key === 'roman') {
+      renderInputs();
+      scheduleUpdate();
+    } else if (key === 'nullCheck') scheduleUpdate();
+    else if (key === 'dim' || key === 'coords') {
+      applyHighlight();
+      redrawView();
+    } else if (key === 'snap' || key === 'snapPoints') {
+      // nur fürs Zeichnen
+    } else scheduleFigure();
+    return;
+  }
+  if (target.id === 'gridSelect') {
+    state.view.gridStep = Number(target.value);
+    storeModel();
+    scheduleFigure();
+  } else if (target.id === 'pivotSelect') {
+    state.view.pivot = target.value;
+    storeModel();
+    scheduleUpdate();
+  } else if (target.id === 'colorSelect') {
+    state.view.colorBy = target.value === 'bar' ? 'bar' : 'sign';
+    storeModel();
+    scheduleUpdate();
+  } else if (target.id === 'highlightSelect') {
+    state.view.highlight = HIGHLIGHTS.includes(target.value) ? target.value : 'frame';
+    storeModel();
+    applyHighlight();
+  } else if (target.id === 'decimalsSelect') {
+    state.decimals = Number(target.value);
+    storeModel();
+    scheduleUpdate();
+  }
+}
+
+// ---------- Start
+
+function init() {
+  const initial = initialModel();
+  state.model = initial.model;
+  state.exampleId = initial.exampleId;
+  if (state.exampleId) {
+    const example = exampleById(state.exampleId);
+    if (example && [example.title, example.titleEn].includes(state.model.title)) state.model.title = exampleTitle(example);
+  }
+
+  // Sprache: gespeicherte Wahl gilt schon (i18n.js); Wechsel baut alles neu
+  onLanguageChange(() => applyLocalization());
+
+  initModeSwitch($('solMode'), () => {
+    storeModel();
+    scheduleUpdate();
+  });
+  // ui-prefs.js beschriftet die Zoom-Knöpfe nach dem Aufruf neu (deutsch): danach übersetzen
+  initZoom($('zoomControl'), () => {
+    setTimeout(localizeSharedControls, 0);
+    scheduleUpdate();
+  });
+  initJumpBar();
+
+  editor = createEditor({
+    box: $('figure'),
+    state,
+    getFrame: () => state.frame,
+    select: (refs, source) => setSelection(refs, source),
+    hover: (ref, source) => setHover(ref, source),
+    revealRow,
+    redraw: redrawView,
+    viewChanged,
+    dragUpdate: () => scheduleUpdate(),
+    commit: ({ select, key = null } = {}) => {
+      markChanged(key);
+      cutBarsValid();
+      renderInputs();
+      if (select) {
+        state.selection = select;
+        state.selectionSource = 'figure';
+        select.forEach(revealRow);
+        flash(select.map(findRow));
+      }
+      update();
+    },
+    restore: (snapshot) => {
+      state.model = snapshot;
+      renderInputs();
+      scheduleUpdate();
+    },
+    toggleCutBar,
+    setCutLine,
+    pickNode: pickPolygonNode,
+    openLoadEditor,
+    toast,
+    toolChanged: (tool) => {
+      state.tool = tool;
+      renderToolOptions();
+      if (state.last) renderRitter();
+      storeModel();
+    },
+  });
+  editor.setTool(state.tool);
+
+  applyTexts(document, UI_TEXTS);
+  document.title = T('pageTitle');
+  localizeSharedControls();
+  renderExampleSelect();
+  applyTheme(themeChoice());
+  $('languageSelect').value = languageChoice();
+  renderInputs();
+  renderToolOptions();
+  update();
+  // KaTeX wird als normales Skript geladen; falls es noch fehlt, nach dem Laden neu setzen
+  if (!window.katex) window.addEventListener('load', () => { if (state.last) renderSolution(); }, { once: true });
+  // Module der anderen Beteiligten nachladen und neu zeichnen
+  loadModules().then(() => {
+    $('figure').__html = null;
+    update();
+  });
+
+  const inputs = $('inputs');
+  inputs.addEventListener('input', (event) => {
+    const target = event.target;
+    if (target.id === 'titleInput') {
+      historyKey = 'title';
+      state.model.title = target.value;
+      scheduleUpdate();
+      return;
+    }
+    if (target.id === 'nameInput') {
+      try { localStorage.setItem(NAME_KEY, target.value.trim()); } catch { /* ohne Speicher */ }
+      return;
+    }
+    if (target.matches('input[data-field]')) {
+      const row = target.closest('tr[data-ref]');
+      const need = setField(target);
+      markChanged(`${row ? row.dataset.ref : ''}:${target.dataset.field}`);
+      if (need === 'labels') refreshNodeOptions();
+      scheduleUpdate();
+    }
+  });
+  inputs.addEventListener('change', (event) => {
+    const target = event.target;
+    const row = target.closest && target.closest('tr[data-ref]');
+    if (target.matches('select[data-field]')) {
+      const need = setField(target);
+      markChanged(`${row ? row.dataset.ref : ''}:${target.dataset.field}`);
+      // Richtung „schräg“: Winkelfeld erscheint und bekommt den Fokus
+      if (need === 'row') rerenderLoadsKeepingFocus(isOblique(target.value) ? { ref: row.dataset.ref, field: 'alpha' } : null);
+      if (target.dataset.field === 'node' && row && row.dataset.ref.startsWith('S:')) refreshDerived();
+      scheduleUpdate();
+    } else if (target.matches('input[data-field="F"]')) {
+      // Minus beim Verlassen des Feldes in die Pfeilrichtung übernehmen (↓ −10 wird ↑ 10)
+      const found = itemOfRow(row);
+      if (found && found.item && found.item.F < 0) {
+        Object.assign(found.item, positiveLoad(found.item));
+        historyKey = `${row.dataset.ref}:F`;
+        rerenderLoadsKeepingFocus();
+        scheduleUpdate();
+      }
+    } else if (target.matches('input[data-field="alpha"]')) {
+      // α zeigt danach den Winkel (auch nach Eingabe einer Steigung 3:2); 0° und 90° werden zu → ← ↑ ↓
+      const found = itemOfRow(row);
+      if (found && found.item && Number.isFinite(found.item.angle)) rerenderLoadsKeepingFocus();
+    }
+    if (row && row.dataset.ref) popFigure([row.dataset.ref]);
+    if (['decimalsSelect', 'romanCheck', 'nullCheck', 'gridCheckSide', 'gridSelect', 'pivotSelect'].includes(target.id)) onViewChange(event);
+  });
+  inputs.addEventListener('click', (event) => {
+    const issue = event.target.closest('button[data-goto]');
+    if (issue) {
+      gotoIssue(issue.dataset.goto);
+      return;
+    }
+    const row = event.target.closest('tr[data-ref]');
+    if (row && !event.target.closest('button, input, select, label')) setSelection([row.dataset.ref], 'row');
+    const button = event.target.closest('button[data-action]');
+    if (button) handleAction(button.dataset.action, button);
+  });
+  inputs.addEventListener('pointerover', (event) => {
+    const row = event.target.closest('tr[data-ref]');
+    setHover(row ? row.dataset.ref : null, 'table');
+  });
+  inputs.addEventListener('pointerleave', () => setHover(null));
+  inputs.addEventListener('focusin', (event) => {
+    const row = event.target.closest('tr[data-ref]');
+    if (row) setSelection([row.dataset.ref], 'table');
+  });
+  inputs.addEventListener('focusout', (event) => {
+    const next = event.relatedTarget;
+    if (next && next.closest && next.closest('tr[data-ref]')) return;
+    if (state.selectionSource === 'table') setSelection([], '');
+  });
+
+  // Ergebnis-Tabellen: Klick wählt in der Skizze, Überfahren markiert
+  for (const id of ['forcesBody', 'ritterBody']) {
+    const box = $(id);
+    box.addEventListener('click', (event) => {
+      const row = event.target.closest('tr[data-ref]');
+      if (row) {
+        setSelection([row.dataset.ref], 'result');
+        revealRow(row.dataset.ref);
+      }
+    });
+    box.addEventListener('pointerover', (event) => {
+      const row = event.target.closest('tr[data-ref]');
+      setHover(row ? row.dataset.ref : null, 'table');
+    });
+    box.addEventListener('pointerleave', () => setHover(null));
+  }
+  $('ritterBody').addEventListener('click', (event) => {
+    const remove = event.target.closest('[data-cut-remove]');
+    if (remove) toggleCutBar(Number(remove.dataset.cutRemove));
+    else if (event.target.closest('[data-cut-clear]')) setCut([]);
+    else if (event.target.closest('[data-cut-tool]')) {
+      editor.setTool('cut');
+      $('figureCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    } else {
+      const pick = event.target.closest('[data-cut-suggest]');
+      const s = pick && ritterSuggestions[Number(pick.dataset.cutSuggest)];
+      if (s) {
+        const line = s.line ? [pointOf(s.line.p), pointOf(s.line.q)] : null;
+        setCut(s.bars, line && line[0] && line[1] ? line : null);
+      }
+    }
+  });
+  // Stabkräfte: Spaltentabelle wie Kapitel 5 oder Wertetabelle wie in den Lernaufgaben
+  $('tableLayout').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-layout]');
+    if (!button) return;
+    state.view.table = button.dataset.layout === 'rows' ? 'rows' : 'columns';
+    storeModel();
+    renderForces();
+  });
+  for (const id of ['polygonBody']) {
+    // Krafteck: Überfahren eines Stabs markiert ihn auch in der Skizze und in den Tabellen
+    $(id).addEventListener('pointerover', (event) => {
+      const el = event.target.closest('[data-ref]');
+      setHover(el ? el.getAttribute('data-ref') : null, 'table');
+    });
+    $(id).addEventListener('pointerleave', () => setHover(null));
+  }
+
+  // Verfahren des Lösungswegs: nur der Lösungsweg wird neu erstellt
+  $('methodSwitch').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-method]');
+    if (!button || button.dataset.method === state.view.method) return;
+    state.view.method = normalizeMethod(button.dataset.method);
+    storeModel();
+    resetSteps();
+    if (state.last) renderSolution();
+    else renderMethodSwitch();
+  });
+
+  // Krafteck und Cremonaplan
+  $('polygonMode').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-mode]');
+    if (!button) return;
+    state.polygon.mode = button.dataset.mode;
+    storeModel();
+    renderPolygon();
+  });
+  $('polygonNode').addEventListener('change', (event) => {
+    state.polygon.node = Number(event.target.value);
+    setSelection([`P:${state.polygon.node}`], 'result');
+    storeModel();
+    renderPolygon();
+  });
+  $('polygonReadOff').addEventListener('change', (event) => {
+    state.polygon.readOff = event.target.checked;
+    storeModel();
+    renderPolygon();
+  });
+  $('polygonSense').addEventListener('change', (event) => {
+    state.polygon.sense = event.target.value === 'ccw' ? 'ccw' : 'cw';
+    storeModel();
+    renderPolygon();
+  });
+
+  // Werkzeuge und Optionen
+  $('toolBar').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-tool]');
+    if (button) editor.setTool(button.dataset.tool);
+  });
+  $('toolOptions').addEventListener('change', (event) => {
+    const option = event.target.dataset.option;
+    if (!option) return;
+    if (option === 'loadF') {
+      const value = parseNumber(event.target.value);
+      if (Number.isFinite(value) && value > 0) state.toolOptions.loadF = value;
+      event.target.value = plain(state.toolOptions.loadF);
+    } else state.toolOptions[option] = event.target.value;
+    storeModel();
+  });
+  $('zoomInButton').addEventListener('click', () => editor.zoomBy(1.4));
+  $('zoomOutButton').addEventListener('click', () => editor.zoomBy(1 / 1.4));
+  $('fitButton').addEventListener('click', () => {
+    state.drawFit = null;
+  state.drawFrame = null;
+    editor.fit();
+  });
+  document.querySelector('#figureCard .figure-tools').addEventListener('change', onViewChange);
+
+  // Menüs „Ansicht“ und „Bild speichern“: schliessen bei Klick daneben und mit Esc
+  for (const menu of [$('viewMenu'), $('exportMenu')]) {
+    document.addEventListener('pointerdown', (event) => {
+      if (menu.open && !menu.contains(event.target)) menu.open = false;
+    });
+    menu.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !menu.open) return;
+      menu.open = false;
+      menu.querySelector('summary').focus();
+      event.stopPropagation();
+    });
+    menu.addEventListener('focusout', (event) => {
+      if (menu.open && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+    });
+    menu.addEventListener('toggle', () => {
+      const panel = menu.querySelector('.view-menu-panel');
+      if (!menu.open || !panel) return;
+      panel.classList.remove('to-left');
+      if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
+    });
+  }
+  $('exportMenu').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-export]');
+    if (!button) return;
+    $('exportMenu').open = false;
+    saveImage(button.dataset.export);
+  });
+
+  // Kopfzeile
+  $('exampleSelect').addEventListener('change', (event) => {
+    if (event.target.value) loadExample(event.target.value);
+  });
+  $('newButton').addEventListener('click', () => {
+    const model = emptyModel();
+    loadModel(model, { tool: 'node', reveal: true });
+    toast(L('Neues Fachwerk: Knoten in der Skizze setzen (Werkzeug „Knoten“) oder in der Tabelle eingeben.', 'New truss: place nodes in the sketch (“Node” tool) or enter them in the table.'), 4500);
+  });
+  // Handy: Datei-Knöpfe, Sprache und Farbschema hinter „☰ Menü“ (CSS .fw-menu-item)
+  const actions = document.querySelector('.topbar .actions');
+  $('menuButton').addEventListener('click', () => {
+    const open = !actions.classList.contains('fw-menu-open');
+    actions.classList.toggle('fw-menu-open', open);
+    $('menuButton').setAttribute('aria-expanded', String(open));
+  });
+  actions.addEventListener('click', (event) => {
+    // nach einer Aktion im Menü wieder zuklappen (nicht bei Sprache und Farbschema, die man durchprobiert)
+    if (event.target.closest('#newButton, #shareButton, #saveButton, #openButton, #printButton')) {
+      actions.classList.remove('fw-menu-open');
+      $('menuButton').setAttribute('aria-expanded', 'false');
+    }
+  });
+  $('undoButton').addEventListener('click', () => stepHistory(true));
+  $('redoButton').addEventListener('click', () => stepHistory(false));
+  $('shareButton').addEventListener('click', copyShareLink);
+  $('saveButton').addEventListener('click', saveFile);
+  $('openButton').addEventListener('click', () => $('fileInput').click());
+  $('fileInput').addEventListener('change', (event) => {
+    openFile(event.target.files[0]);
+    event.target.value = '';
+  });
+  $('printButton').addEventListener('click', () => window.print());
+  renderRecent();
+  $('recentSelect').addEventListener('change', (event) => {
+    if (event.target.value !== '') restoreRecent(Number(event.target.value));
+    renderRecent();
+  });
+  $('languageSelect').addEventListener('change', (event) => {
+    setLanguage(event.target.value);
+    // gleiche Sprache wie vorher (z. B. System = Deutsch): nur die Wahl speichern
+    $('languageSelect').value = languageChoice();
+  });
+  window.addEventListener('languagechange', () => {
+    if (!languageChoice()) setLanguage('', { store: false });
+  });
+
+  // Farbschema: Auto (folgt dem System), Hell, Dunkel
+  $('themeButton').addEventListener('click', () => {
+    const next = THEME_ORDER[(THEME_ORDER.indexOf(themeChoice()) + 1) % THEME_ORDER.length];
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      // ohne Speicher gilt die Wahl nur bis zum Neuladen
+    }
+    applyTheme(next);
+  });
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (themeChoice() === 'auto') applyTheme('auto');
+    });
+  }
+
+  // .bb2d oder .json auf die Seite ziehen öffnet sie
+  document.addEventListener('dragover', (event) => {
+    if (event.dataTransfer && [...event.dataTransfer.types].includes('Files')) event.preventDefault();
+  });
+  document.addEventListener('drop', (event) => {
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    if (!file) return;
+    event.preventDefault();
+    openFile(file);
+  });
+
+  // Tastatur
+  document.addEventListener('keydown', (event) => {
+    // Strg+S speichert als .bb2d (statt die Seite zu speichern)
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && String(event.key).toLowerCase() === 's') {
+      event.preventDefault();
+      saveFile();
+      return;
+    }
+    const field = event.target && event.target.closest ? event.target.closest('input, select, textarea, [contenteditable]') : null;
+    const typing = !!field && (field.tagName === 'TEXTAREA' || field.isContentEditable
+      || (field.tagName === 'INPUT' && TEXT_INPUT_TYPES.includes(String(field.type || 'text').toLowerCase())));
+    const ownArrows = typing || (!!field && (field.tagName === 'SELECT' || (field.tagName === 'INPUT' && field.type === 'radio')));
+    if (event.key === 'Escape') {
+      if (editor.escape()) {
+        event.preventDefault();
+        return;
+      }
+      if (state.selection.length) {
+        setSelection([], '');
+        if (document.activeElement && document.activeElement.closest && document.activeElement.closest('tr[data-ref]')) document.activeElement.blur();
+        return;
+      }
+      return;
+    }
+    const key = String(event.key || '').toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing && (key === 'z' || key === 'y')) {
+      stepHistory(key === 'z' && !event.shiftKey);
+      event.preventDefault();
+      return;
+    }
+    if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if ((event.key === 'Delete' || event.key === 'Backspace') && state.selection.length && !field) {
+      deleteSelection();
+      event.preventDefault();
+      return;
+    }
+    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
+    if (arrows[event.key] && state.selection.length && !ownArrows && !editor.active()) {
+      const step = state.view.gridStep * (event.shiftKey ? 10 : 1);
+      nudgeSelection(arrows[event.key][0] * step, arrows[event.key][1] * step);
+      event.preventDefault();
+      return;
+    }
+    if (/^[1-6]$/.test(event.key) && !field) {
+      editor.setTool(TOOLS[Number(event.key) - 1]);
+      event.preventDefault();
+    }
+  });
+
+  // Neue Kartenbreite: Skizze 1:1 neu zeichnen
+  if (window.ResizeObserver) {
+    let lastWidth = figureWidth();
+    new ResizeObserver(() => {
+      const width = figureWidth();
+      if (width !== lastWidth && !(editor && editor.active())) {
+        lastWidth = width;
+        scheduleUpdate();
+      }
+    }).observe($('figure'));
+  }
+
+  // Name für die Kopfzeile im Ausdruck (bleibt im Browser gespeichert)
+  try { $('nameInput').value = localStorage.getItem(NAME_KEY) || ''; } catch { /* ohne Speicher */ }
+
+  // Druck: ohne Auswahl und Zoom, Skizze in der Breite der Seite; danach wie vorher
+  let printState = null;
+  window.addEventListener('beforeprint', () => {
+    printState = { selection: state.selection.slice(), zoom: state.zoom };
+    state.selection = [];
+    state.hover = null;
+    state.zoom = null;
+    printing = true;
+    $('figure').__html = null;
+    drawFigure();
+    renderPolygon();
+    const name = $('nameInput').value.trim();
+    $('printTitle').textContent = (state.model.title || '').trim() || L('Eigenes Fachwerk', 'Own truss');
+    $('printName').textContent = name;
+    $('printName').classList.toggle('blank', !name);
+    $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  });
+  window.addEventListener('afterprint', () => {
+    printing = false;
+    if (printState) {
+      state.selection = printState.selection;
+      state.zoom = printState.zoom;
+    }
+    printState = null;
+    $('figure').__html = null;
+    drawFigure();
+    renderPolygon();
+  });
+
+  // Link in derselben Seite geöffnet
+  window.addEventListener('hashchange', () => {
+    const hash = location.hash.replace(/^#/, '');
+    if (!hash.startsWith('m=')) return;
+    try {
+      const linked = decodeLink(hash.slice(2));
+      state.view.method = linked.method;
+      renderMethodSwitch();
+      loadModel(linked.model, { cut: linked.cut });
+    } catch {
+      window.history.replaceState(null, '', location.pathname + location.search);
+      toast(L('Der Link enthält kein gültiges Fachwerk.', 'The link does not contain a valid truss.'));
+    }
+  });
+
+  initSelfCheck({
+    getModel: () => state.model,
+    getResult: () => state.last && state.last.result,
+    getDecimals: () => state.decimals,
+    barOrder: (model) => sortedBars(model).map((e) => e.bar.id),
+    // Verdecken ein/aus: Skizze und Ergebniskarten neu (ohne bzw. mit Ergebnis)
+    onCover: () => {
+      $('figure').__html = null;
+      if (state.last) {
+        drawFigure();
+        renderForces();
+        renderPolygon();
+        renderRitter();
+      }
+    },
+  });
+  updateSelfCheck(true);
+}
+
+// Nur auf der Seite der App starten (tests.html lädt dieses Modul für js/tests-ui.js, ohne die Oberfläche)
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  const start = () => { if (document.getElementById('inputs') && document.getElementById('figure')) init(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+}

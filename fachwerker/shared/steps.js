@@ -1,0 +1,253 @@
+// Bausteine des Lösungswegs, gleich in StatiCulator Web und BeamSmith Web (Grundregel: beide Apps sehen
+// gleich aus und haben denselben Aufbau). Alle Schritte – Statik und Bemessung – entstehen hier, die Apps
+// liefern nur den Inhalt.
+//
+// Aufbau eines Schritts (wie in den Musterlösungen der Bauschule):
+//   step(nummer, titel, hinweis, inhalt)   nummeriert, Titel links, Ergebnis daneben (step-list.js ordnet um)
+//   given(html)   Angabe, die man abschreibt (Profilwerte, Festigkeiten, Lastbeiwert) – bleibt im Prüfungsmodus
+//   note(html)    Erklärung – im Prüfungsmodus ausgeblendet
+//   eq(tex)       Formelzeile mit eingesetzten Zahlen
+//   res(tex)      Ergebnis, doppelt unterstrichen (in TeX selbst setzen: underlined(…) = \underline{\underline{…}})
+//   src(ref)      Seitenangabe zum Nachschlagen („C4/21 S. 39“), am Ende einer Zeile (eqSrc, givenSrc, resSrc)
+//   why(…)        „Warum?“-Box, nur im Erklärmodus
+// Jeder Nachweis endet mit proofStep(): „Nachweis“ mit der Zeile  N_d / N_K,Rd = 850 / 877 = 0.97 < 1.0 ✓.
+// Die Zwischenschritte zeigen den berechneten Wert (M_Rd = 140.6 kNm), keine Vergleiche „≤ ✓“; Prozent und
+// Balken stehen nur im Ergebniskopf (designHead). stepOutline() liest die Gliederung für die Tests.
+import { escapeHtml, fixed } from './format.js';
+import { BOOKS } from './sources.js';
+
+export function tex(source, display = false) {
+  if (typeof window !== 'undefined' && window.katex) {
+    const render = (part) => window.katex.renderToString(part, {
+      throwOnError: false,
+      displayMode: display,
+      strict: 'ignore',
+      // \htmlData markiert Glieder für den Hover (Last und Hebelarm in der Skizze)
+      trust: (context) => context.command === '\\htmlData',
+    });
+    // Mehrere Werte in einer Zeile („M_max = …,\qquad M_min = …“): jeder Wert für sich und ohne Umbruch – die
+    // Zeile bricht nur zwischen den Werten um, nie hinter einem „=“ mitten in einem Wert
+    const parts = display ? [source] : texParts(source);
+    if (parts.length < 2) return render(source);
+    return parts.map((part) => `<span class="tex-part">${render(part)}</span>`).join(' ');
+  }
+  return `<code>${escapeHtml(source)}</code>`;
+}
+
+// TeX an „,\qquad“ ausserhalb von Klammern teilen; das Komma bleibt beim linken Teil
+export function texParts(source) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  const s = String(source);
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') {
+      i++; // Befehl bzw. maskiertes Zeichen (\{ \} \\): das nächste Zeichen zählt nicht als Klammer
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') depth = Math.max(0, depth - 1);
+    else if (c === ',' && depth === 0 && s.startsWith('\\qquad', i + 1) && !/[a-zA-Z]/.test(s[i + 7] || '')) {
+      parts.push(s.slice(start, i + 1));
+      start = i + 7;
+      i += 6;
+    }
+  }
+  parts.push(s.slice(start));
+  return parts.map((p) => p.trim()).filter(Boolean);
+}
+
+// Einheit hinter einer Zahl; Hochzahlen wie in „N/mm^2“ werden echt hochgestellt
+export const unit = (u) => `\\,\\text{${u.replace(/\^(\d)/g, '}^{$1}\\text{')}}`;
+
+export function step(number, title, hint, bodyHtml) {
+  return `<section class="sol-step"><h3><span class="sol-num">${number}</span>${title}${hint ? `<span class="sol-hint">${hint}</span>` : ''}</h3>${bodyHtml}</section>`;
+}
+
+export const eq = (source) => `<div class="sol-eq">${tex(source)}</div>`;
+export const res = (source) => `<div class="sol-res">${tex(source)}</div>`;
+export const note = (html) => `<p class="sol-note">${html}</p>`;
+export const given = (html) => `<p class="sol-note sol-given">${html}</p>`;
+
+// TeX: Ergebnis doppelt unterstrichen, z. B. res(`M_{Rd} = ${underlined('140.6\\,kNm')}`)
+export const underlined = (source) => `\\underline{\\underline{${source}}}`;
+// TeX: Haken bzw. Kreuz hinter einer Bedingung (grün erfüllt, rot nicht erfüllt)
+export const checkMark = (good) => (good ? '\\ {\\color{#15803d}\\checkmark}' : '\\ {\\color{#b91c1c}\\times}');
+
+// TeX: „=“ oder „≈“ vor einem Ergebnis. Gerechnet wird immer mit den genauen Werten; die Zeile zeigt die eingesetzten
+// Zahlen aber gerundet. Ergibt die Rechnung mit den gezeigten Zahlen (calc) nicht genau das gezeigte Ergebnis
+// (shown, Text wie „38.98“), steht „≈“ – z. B. 73.13 − 34.14 ≈ 38.98, weil genau 73.125 − 34.141 = 38.984.
+export function relation(calc, shown) {
+  const text = String(shown);
+  const digits = (text.split('.')[1] || '').length;
+  return Number.isFinite(calc) && fixed(calc, digits) === fixed(Number(text), digits) ? '=' : '\\approx';
+}
+
+// ---------- Seitenangaben ----------
+// ref: { book: 'C4' | 'C5' | 'HBT', page: '39' | '38/39' | null, what: 'HEB, S235, Knicken um y', lookup } (sources.js)
+// lookup: true – der Wert der Zeile ist selbst gerechnet, die Seite nur zum Nachschlagen (Vergleich im Buch)
+
+export function srcText(ref) {
+  const book = ref && BOOKS[ref.book];
+  if (!book) return '';
+  return ref.page ? `${book.short} S. ${ref.page}` : book.short;
+}
+
+// Seitenangabe als Nachschlage-Hinweis markieren (gerechneter Wert, die Seite zeigt den Vergleich im Buch)
+export const lookupRef = (ref) => (ref ? { ...ref, lookup: true } : ref);
+
+export function src(ref) {
+  const book = ref && BOOKS[ref.book];
+  if (!book) return '';
+  const title = `${ref.lookup ? 'Zum Nachschlagen (Wert selbst gerechnet): ' : ''}${book.title}${ref.page ? `, S. ${ref.page}` : ''}${ref.what ? ` – ${ref.what}` : ''}`;
+  return `<span class="sol-src" title="${escapeHtml(title)}">${escapeHtml(srcText(ref))}</span>`;
+}
+
+// Formelzeile mit Seitenangabe dahinter (die Angabe gehört zur Zeile, wie „HBT; S. 52“ in der Musterlösung)
+export const eqSrc = (source, ref) => `<div class="sol-eq sol-with-src">${tex(source)}${src(ref)}</div>`;
+export const givenSrc = (html, ref) => `<p class="sol-note sol-given">${html}${src(ref) ? ` ${src(ref)}` : ''}</p>`;
+// Ergebnis, das direkt aus einer Tabelle kommt (k_c aus HBT, Festigkeit ohne Abminderung)
+export const resSrc = (source, ref) => `<div class="sol-res sol-with-src">${tex(source)}${src(ref)}</div>`;
+
+// ---------- Erklärmodus ----------
+
+// „Warum?“-Box. paragraphs: HTML-Texte; { app: html } ist ein Absatz, den nur eine App hat (z. B. zu ihrer
+// Profilliste) – er sieht gleich aus, die Tests für beide Apps lassen ihn aus (class="why-app")
+export function why(summary, paragraphs) {
+  const para = (p) => (typeof p === 'object' ? (p.app ? `<p class="why-app">${p.app}</p>` : '') : `<p>${p}</p>`);
+  return `<details class="why"><summary><span class="why-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="20" height="20"><path d="M12 2a7 7 0 0 0-4 12.74V17a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-2.26A7 7 0 0 0 12 2z"/><rect x="9" y="19.2" width="6" height="1.6" rx="0.8"/><rect x="10" y="21.6" width="4" height="1.4" rx="0.7"/></svg></span><span>${summary}</span></summary>`
+    + `${paragraphs.filter(Boolean).map(para).join('')}</details>`;
+}
+
+// ---------- Nachweis: Verhältnis < 1.0 ----------
+
+// Verhältnis mit zwei Stellen; knapp um 1 so viele Stellen, dass weder „1.00 > 1.0“ noch „1.00 ≤ 1.0“ (bei 0.997)
+// vorkommt: erfüllt heisst strikt „< 1.0“, „≤“ nur, wenn es auch mit vier Stellen 1.0000 ergibt
+export function ratioText(eta) {
+  if (!Number.isFinite(eta)) return '–';
+  let digits = 2;
+  while (digits < 4 && eta > 1 && Number(fixed(eta, digits)) <= 1) digits++;
+  while (digits < 4 && eta < 1 && Number(fixed(eta, digits)) >= 1) digits++;
+  return fixed(eta, digits);
+}
+
+// TeX der Schlusszeile. item: { label?, num, den, numName, denName, eta? (sonst num/den), digits? (für num/den) }
+export function proofTex(item) {
+  const eta = Number.isFinite(item.eta) ? item.eta : item.num / item.den;
+  const good = eta <= 1 + 1e-9;
+  const shown = ratioText(eta);
+  const rel = !good ? '>' : Number(shown) >= 1 ? '\\le' : '<';
+  const digits = item.digits ?? 1;
+  const value = (v) => (typeof v === 'string' ? v : fixed(v, digits));
+  const label = item.label ? `\\text{${item.label}:}\\quad ` : '';
+  // „0.50 < 1.0 ✓“ in Klammern: KaTeX bricht nur zwischen den Gleichheitszeichen um, nicht vor „1.0“
+  return `${label}\\dfrac{${item.numName}}{${item.denName}} = \\dfrac{${value(item.num)}}{${value(item.den)}} = {${underlined(shown)} ${rel} 1.0${checkMark(good)}}`;
+}
+
+// Bezeichnung (Biegung, Querkraft …) als Text vor der Formel: so bricht eine lange Zeile auf schmalen
+// Bildschirmen zwischen Bezeichnung und Formel um, statt rechts abgeschnitten zu werden
+export function proofLine(item) {
+  const eta = Number.isFinite(item.eta) ? item.eta : item.num / item.den;
+  const label = item.label ? `<span class="sol-proof-label">${escapeHtml(item.label)}:</span> ` : '';
+  return `<div class="sol-res sol-proof ${eta <= 1 + 1e-9 ? 'ok' : 'bad'}">${label}${tex(proofTex({ ...item, label: '' }))}</div>`;
+}
+
+// Letzter Schritt jedes Nachweises. items: eine oder mehrere Zeilen (Biegung, Querkraft, Durchbiegung …);
+// extra: weitere HTML-Teile darunter (z. B. ein Hinweis, was nicht nachgewiesen ist)
+export function proofStep(number, items, extra = '') {
+  const list = items.filter(Boolean);
+  return step(number, 'Nachweis', '', list.map(proofLine).join('') + extra);
+}
+
+// ---------- Ergebniskopf der Bemessung (Prozent und Balken nur hier, nicht im Lösungsweg) ----------
+
+// Ausnutzung in Prozent: ganze Zahlen, nur knapp um 100 % mit Nachkommastellen – sonst stünde bei einem
+// knapp verfehlten Nachweis „100 %“ neben dem ✕
+export function percentText(eta) {
+  const v = Math.max(0, eta * 100);
+  const off = Math.abs(v - 100);
+  return fixed(v, off < 1e-6 ? 0 : off < 0.05 ? 2 : off < 0.5 ? 1 : 0);
+}
+
+export function etaBar(eta) {
+  if (!Number.isFinite(eta)) return '<span class="d-bar bad"><span style="width:100%"></span></span><strong class="d-eta bad">– %</strong>';
+  const pct = Math.max(0, eta * 100);
+  const cls = eta > 1 + 1e-9 ? 'bad' : eta > 0.9 ? 'tight' : 'good';
+  return `<span class="d-bar ${cls}" title="Ausnutzung ${percentText(eta)} %"><span style="width:${Math.min(100, pct).toFixed(1)}%"></span></span><strong class="d-eta ${cls}">${percentText(eta)} %</strong>`;
+}
+
+// state: 'good' | 'warn' (erfüllt, aber nur teilweise geprüft – warn sagt, was: „Nur Knicken geprüft“) | 'bad'.
+// verdict ersetzt den Standardtext nur in Sonderfällen (kein Profil in der Liste); eta NaN: ohne Balken.
+export function designHead({ title, eta = NaN, state = 'good', warn = '', verdict = '', govern = '', detail = '', bar = true }) {
+  const text = verdict || (state === 'bad' ? '✕ Nachweis nicht erfüllt' : state === 'warn' ? `⚠ ${warn}` : '✓ Nachweis erfüllt');
+  return `<div class="d-head ${state}"><div class="d-head-title">${title}</div><div class="d-head-eta">${bar ? etaBar(eta) : ''}${govern ? `<span class="d-gov">${govern}</span>` : ''}<span class="d-verdict">${text}</span></div>${detail ? `<div class="d-head-detail">${detail}</div>` : ''}</div>`;
+}
+
+// ---------- Gliederung eines Lösungswegs (für die Tests, ohne DOM) ----------
+
+const decodeHtml = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&');
+const plainText = (html) => decodeHtml(html.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+
+// TeX-Quelltext einer Formel: aus der KaTeX-Annotation (Browser) bzw. aus <code> (ohne KaTeX, z. B. in Node)
+// (eine an „,\qquad“ geteilte Zeile hat mehrere Annotationen: wieder zusammensetzen)
+function texSource(html) {
+  const parts = [...html.matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g)].map((m) => decodeHtml(m[1]));
+  if (parts.length) return parts.join('\\qquad ');
+  const m = html.match(/<code>([\s\S]*?)<\/code>/);
+  return m ? decodeHtml(m[1]) : '';
+}
+
+// Schritte (Nummer, Titel ohne Untertitel, shown = Zeilen, die auch im Prüfungsmodus stehen: Formeln, Ergebnisse,
+// Angaben), ob der letzte „Nachweis“ heisst und seine Nachweiszeilen:
+// { steps: [{ number, title, shown }], endsWithProof, proofLines, proofs: [{ ok, label, value, rel: '<' | '≤' | '>' }] }
+export function stepOutline(html) {
+  const steps = [];
+  const bodies = [];
+  const re = /<section class="sol-step[^"]*"[^>]*>\s*<h3[^>]*>([\s\S]*?)<\/h3>([\s\S]*?)<\/section>/g;
+  let m;
+  while ((m = re.exec(String(html)))) {
+    let head = m[1].replace(/<span class="sol-chev"[^>]*><\/span>/g, '');
+    const num = head.match(/<span class="sol-num">([^<]*)<\/span>/);
+    head = head.replace(/<span class="sol-num">[^<]*<\/span>/, '');
+    const hintAt = head.indexOf('<span class="sol-hint">');
+    const title = plainText(hintAt >= 0 ? head.slice(0, hintAt) : head);
+    const shown = (m[2].match(/class="(sol-eq|sol-res|sol-note sol-given)[ "]/g) || []).length;
+    steps.push({ number: num && /^\d+$/.test(num[1].trim()) ? Number(num[1]) : null, title, shown });
+    bodies.push(m[2]);
+  }
+  const endsWithProof = steps.length > 0 && steps[steps.length - 1].title === 'Nachweis';
+  const proofs = [];
+  if (endsWithProof) {
+    const parts = bodies[bodies.length - 1].split('<div class="sol-res sol-proof ').slice(1);
+    for (const part of parts) {
+      const source = texSource(part);
+      const cmp = source.match(/\\underline\{\\underline\{([^{}]*)\}\}\s*(<|>|\\le)\s*1\.0/);
+      const label = part.match(/<span class="sol-proof-label">([^<]*):<\/span>/) || source.match(/^\\text\{([^}]*):\}/);
+      proofs.push({ ok: part.startsWith('ok'), label: label ? label[1] : '', value: cmp ? cmp[1] : '', rel: cmp ? (cmp[2] === '\\le' ? '≤' : cmp[2]) : '' });
+    }
+  }
+  return { steps, endsWithProof, proofLines: proofs.length, proofs };
+}
+
+// Prüft die Form eines Nachweises: Nummern 1 … n lückenlos, jeder Schritt zeigt auch im Prüfungsmodus etwas,
+// letzter Schritt „Nachweis“ mit mindestens einer Zeile, „< 1.0“ (bzw. „≤“ bei genau 1.00) passt zu erfüllt,
+// „> 1.0“ zu nicht erfüllt. good: Ergebnis des Nachweises (true/false), null = nicht prüfen. Liefert die Fehler
+// als Text (leer = in Ordnung).
+export function outlineErrors(outline, good = null) {
+  const errors = [];
+  const numbers = outline.steps.map((s) => s.number);
+  if (!numbers.length) errors.push('keine Schritte');
+  numbers.forEach((n, i) => { if (n !== i + 1) errors.push(`Schritt ${i + 1} hat die Nummer ${n === null ? '(keine)' : n}`); });
+  outline.steps.filter((s) => !s.shown).forEach((s) => errors.push(`Schritt ${s.number} „${s.title}“ ist im Prüfungsmodus leer`));
+  if (!outline.endsWithProof) errors.push(`letzter Schritt heisst „${numbers.length ? outline.steps[outline.steps.length - 1].title : ''}“ statt „Nachweis“`);
+  else if (!outline.proofLines) errors.push('Nachweis ohne Zeile');
+  for (const p of outline.proofs) {
+    if (!p.rel) errors.push(`Nachweiszeile ${p.label || ''} ohne Vergleich mit 1.0`);
+    else if ((p.rel === '>') === p.ok) errors.push(`Nachweiszeile ${p.label || ''}: „${p.rel} 1.0“ passt nicht zu ${p.ok ? 'erfüllt' : 'nicht erfüllt'}`);
+  }
+  if (good !== null && outline.proofs.length && outline.proofs.every((p) => p.ok) !== good) {
+    errors.push(`Nachweiszeilen ${outline.proofs.every((p) => p.ok) ? 'alle erfüllt' : 'nicht alle erfüllt'}, Ergebnis aber ${good ? 'erfüllt' : 'nicht erfüllt'}`);
+  }
+  return errors;
+}

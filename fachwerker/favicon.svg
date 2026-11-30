@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="1.5 1.6 29 23">
+  <!-- Fachwerker: Fachwerkträger (Warren) auf Fest- und Loslager mit zwei Lasten, flach wie die Logos von StatiCulator, BeamSmith und TrigoBro -->
+  <defs>
+    <linearGradient id="chord" gradientUnits="userSpaceOnUse" x1="2" y1="0" x2="30" y2="0">
+      <stop offset="0" stop-color="#0f766e"/>
+      <stop offset="1" stop-color="#14b8a6"/>
+    </linearGradient>
+  </defs>
+  <!-- Lasten -->
+  <g fill="#ff6a61">
+    <path d="M9.2 2.4h1.6v3.4h1.9L10 8.8 7.3 5.8h1.9z"/>
+    <path d="M21.2 2.4h1.6v3.4h1.9L22 8.8l-2.7-3h1.9z"/>
+  </g>
+  <!-- Diagonalen -->
+  <path d="M4.5 19.4 10 10.2 16 19.4 22 10.2 27.5 19.4" fill="none" stroke="#6bbcc8" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+  <!-- Gurte -->
+  <path d="M10 10.2H22" stroke="url(#chord)" stroke-width="2.2" stroke-linecap="round"/>
+  <path d="M4.5 19.4H27.5" stroke="url(#chord)" stroke-width="2.2" stroke-linecap="round"/>
+  <!-- Knoten -->
+  <g fill="#ffffff" stroke="#0b4f4a" stroke-width="0.9">
+    <circle cx="4.5" cy="19.4" r="1.25"/>
+    <circle cx="16" cy="19.4" r="1.25"/>
+    <circle cx="27.5" cy="19.4" r="1.25"/>
+    <circle cx="10" cy="10.2" r="1.25"/>
+    <circle cx="22" cy="10.2" r="1.25"/>
+  </g>
+  <!-- Festlager links, Loslager rechts -->
+  <path d="M4.5 20.8 2.3 24.1h4.4z" fill="#0f766e"/>
+  <path d="M27.5 20.8 25.3 23.4h4.4z" fill="#0f766e"/>
+  <path d="M25 24.3h5" stroke="#0f766e" stroke-width="0.9" stroke-linecap="round"/>
+</svg>
