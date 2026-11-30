@@ -85,6 +85,94 @@
       "notes": "BeamSmith is a learning and selection aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline. The app itself is in German."
     }
   },
+  "Fachwerker": {
+    "card": {
+      "line": "Für ebene Fachwerke im Unterricht",
+      "system": [
+        "Knotenverfahren und Ritterschnitt",
+        "Krafteck und Cremonaplan",
+        "Nullstäbe, labil, unbestimmt"
+      ]
+    },
+    "tagline": "Ebene Fachwerke im Browser zeichnen, rechnen und den Lösungsweg Schritt für Schritt verstehen.",
+    "features": [
+      "Knoten, Stäbe, Fest- und Loslager (auch an der Wand) und Lasten in Tabellen eingeben oder direkt in der Skizze zeichnen und ziehen",
+      "Schräge Lasten als Winkel zur Horizontalen oder als Steigung, drückend oder ziehend",
+      "Lager- und Stabkräfte sofort bei jeder Änderung, Zug und Druck in der Skizze farbig mit Pfeilen am Stabende wie im Unterricht",
+      "Statische Bestimmtheit mit s = 2k − 3; labile Teilsysteme und überzählige Stäbe werden erkannt und in der Skizze markiert",
+      "Nullstäbe nach den drei Regeln des Unterrichts",
+      "Lösungsweg mit drei Verfahren: Knotenverfahren mit Einsetzen, mit der Cramerschen Regel oder zuerst Ritterschnitte",
+      "Ritterschnitt durch 2 oder 3 Stäbe: Schnitt anklicken oder ziehen, nummerierte Vorschläge 1–1, 2–2 …",
+      "Krafteck je Knoten und Cremonaplan für das ganze Fachwerk im Kräftemassstab",
+      "Drei Stufen: Übersicht, Prüfung und Erklärt mit „Warum?“-Hinweisen; „Eigene Lösung prüfen“ verdeckt die Lösung",
+      "23 Beispiele aus dem Unterricht (Trapez- und Sichelfachwerk, Lernaufgaben, Prüfungen)",
+      "Dateien der Desktop-App BeamBro2D (.bb2d) öffnen und speichern",
+      "Deutsch und Englisch, Dark Mode, Druck und PDF, Bild als PNG oder SVG, Link teilen"
+    ],
+    "inputs": [
+      "Knoten mit x und z in Metern, Stäbe von Knoten zu Knoten",
+      "Festlager und Loslager unten, oben oder an der Wand",
+      "Lasten in kN senkrecht, waagrecht oder schräg an den Knoten"
+    ],
+    "outputs": [
+      "Lagerkräfte und Stabkräfte mit Zug/Druck, Tabelle „Stab | Druck | Zug“",
+      "Lösungsweg mit Bestimmtheit, Lagerkräften, Nullstäben, Knotenverfahren bzw. Ritterschnitt",
+      "Krafteck je Knoten und Cremonaplan",
+      "Hinweise bei labilen oder statisch unbestimmten Fachwerken"
+    ],
+    "useCases": [
+      "Fachwerk-Aufgaben aus dem Unterricht kontrollieren",
+      "Knotenverfahren, Ritterschnitt und Cremonaplan Schritt für Schritt nachvollziehen",
+      "Für die Prüfung üben mit verdeckter Lösung",
+      "Eigene Fachwerke schnell durchrechnen"
+    ],
+    "notes": "Fachwerker ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Nachfolger der Desktop-App BeamBro2D. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
+    "languages": ["de", "en"],
+    "en": {
+      "description": "Plane trusses right in the browser: enter nodes, bars, supports and loads in tables or draw them in the sketch. Fachwerker calculates support reactions and bar forces (tension and compression), detects zero-force bars, unstable and statically indeterminate systems and shows the solution step by step as taught in class – with substitution, with Cramer’s rule or with the method of sections. Plus a force polygon for each node and a Cremona diagram to scale, “check your own solution”, 23 examples from class and files of the desktop app BeamBro2D (.bb2d), German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "card": {
+        "line": "For plane trusses in class",
+        "system": [
+          "Method of joints and sections",
+          "Force polygon and Cremona diagram",
+          "Zero-force bars, unstable, indeterminate"
+        ]
+      },
+      "tagline": "Draw and calculate plane trusses in the browser and follow the solution step by step.",
+      "features": [
+        "Enter nodes, bars, pinned and roller supports (also on a wall) and loads in tables or draw and drag them directly in the sketch",
+        "Inclined loads as an angle to the horizontal or as a slope, pushing or pulling",
+        "Support reactions and bar forces instantly on every change, tension and compression in colour with arrows at the bar ends as in class",
+        "Static determinacy with s = 2k − 3; unstable parts and redundant bars are detected and marked in the sketch",
+        "Zero-force bars by the three rules taught in class",
+        "Worked solution with three methods: method of joints with substitution, with Cramer’s rule, or method of sections first",
+        "Method of sections through 2 or 3 bars: click or drag the cut, numbered suggestions 1–1, 2–2 …",
+        "Force polygon for each node and Cremona diagram for the whole truss to a force scale",
+        "Three levels: overview, exam and explained with “Why?” hints; “check your own solution” hides the solution",
+        "23 examples from class (trapezoidal and crescent truss, learning tasks, exams)",
+        "Open and save files of the desktop app BeamBro2D (.bb2d)",
+        "German and English, dark mode, print and PDF, image as PNG or SVG, share link"
+      ],
+      "inputs": [
+        "Nodes with x and z in metres, bars from node to node",
+        "Pinned and roller supports below, above or on a wall",
+        "Loads in kN, vertical, horizontal or inclined at the nodes"
+      ],
+      "outputs": [
+        "Support reactions and bar forces with tension/compression, table “bar | compression | tension”",
+        "Worked solution with determinacy, support reactions, zero-force bars, method of joints or sections",
+        "Force polygon for each node and Cremona diagram",
+        "Notes for unstable or statically indeterminate trusses"
+      ],
+      "useCases": [
+        "Check truss exercises from class",
+        "Follow the method of joints, the method of sections and the Cremona diagram step by step",
+        "Practise for exams with the solution hidden",
+        "Quickly calculate your own trusses"
+      ],
+      "notes": "Fachwerker is a learning aid and does not replace a professional review. Successor of the desktop app BeamBro2D. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline."
+    }
+  },
   "TrigoBro": {
     "card": {
       "line": "Für Dreiecke aus beliebigen Angaben",
