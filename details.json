@@ -101,7 +101,7 @@
       "Lager- und Stabkräfte sofort bei jeder Änderung, Zug und Druck in der Skizze farbig und mit Kraftpfeilen an den Stabenden",
       "Statische Bestimmtheit mit s = 2k − 3; labile Teilsysteme und überzählige Stäbe werden erkannt und in der Skizze markiert",
       "Nullstäbe werden nach den drei Nullstab-Regeln erkannt und begründet",
-      "Lösungsweg mit drei Verfahren: Knotenverfahren mit Einsetzen, mit der Cramerschen Regel oder zuerst Ritterschnitte",
+      "Lösungsweg mit drei Verfahren: Knotenverfahren mit Einsetzen, mit der Cramer’schen Regel oder zuerst Ritterschnitte",
       "Ritterschnitt durch 2 oder 3 Stäbe: Schnitt anklicken oder ziehen, nummerierte Vorschläge 1–1, 2–2 …",
       "Krafteck je Knoten und Cremonaplan für das ganze Fachwerk im Kräftemassstab",
       "Drei Stufen: Übersicht, Prüfung und Erklärt mit „Warum?“-Hinweisen; „Eigene Lösung prüfen“ verdeckt die Lösung",
@@ -159,7 +159,7 @@
         "Loads in kN, vertical, horizontal or inclined at the nodes"
       ],
       "outputs": [
-        "Support reactions and bar forces with tension/compression, table “bar | compression | tension”",
+        "Support reactions and bar forces with tension/compression, table “Bar | Compression | Tension”",
         "Worked solution with determinacy, support reactions, zero-force bars, method of joints or sections",
         "Force polygon for each node and Cremona diagram",
         "Notes for unstable or statically indeterminate trusses"
