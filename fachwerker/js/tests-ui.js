@@ -107,7 +107,7 @@ function fileGroup() {
     const a = solveTruss(model);
     const b = solveTruss(read.model);
     const same = a.ok && b.ok && a.N.every((n, i) => near(n, b.N[i], 1e-6 * Math.max(1, Math.abs(n))));
-    checks.push({ ok: read.kind === 'bb2d' && read.model.nodes.length === model.nodes.length && same, text: `.bb2d speichern und wieder öffnen (${id}): gleiche Stabkräfte` });
+    checks.push({ ok: read.kind === 'bb2d' && read.model.nodes.length === model.nodes.length && same, text: `.bb2d speichern und wieder öffnen (${EXAMPLES.find((e) => e.id === id).title}): gleiche Stabkräfte` });
   }
   const json = JSON.stringify({ app: 'Fachwerker Web', v: 1, model: example('la1-a5') });
   checks.push({ ok: parseModelFile(`\uFEFF  ${json}`).kind === 'json', text: '.json von Fachwerker Web mit Byte-Order-Mark und Leerraum' });
@@ -116,7 +116,7 @@ function fileGroup() {
   checks.push({ ok: errorOf('{}') === 'notModel' && errorOf('[]') === 'notModel' && errorOf('{"format":"Anderes"}') === 'notModel', text: 'JSON ohne Fachwerk → notModel' });
   const desktop = { format: 'BeamBro2DProjekt', version: 1, name: 'D', rasterCm: 100, knoten: [{ id: 0, x: 40, z: 80, name: '' }, { id: 1, x: 120, z: 80, name: '' }, { id: 2, x: 80, z: 40, name: '' }], staebe: [{ id: 0, startKnotenID: 0, endKnotenID: 1 }, { id: 1, startKnotenID: 1, endKnotenID: 2 }, { id: 2, startKnotenID: 2, endKnotenID: 0 }], kraefte: [{ id: 0, knotenID: 2, betrag: 10, winkelGrad: 90, name: '' }], lager: [{ knotenID: 0, lagerTyp: 'festlager_unten', istDrehpunkt: true }, { knotenID: 1, lagerTyp: 'loslager_unten', istDrehpunkt: false }], reaktionen: [{ a: 1 }] };
   const read = parseModelFile(JSON.stringify(desktop));
-  checks.push({ ok: read.kind === 'bb2d' && read.model.loads[0].angle === 270 && read.notes.some((n) => n.code === 'bb2dPivotIgnored') && read.notes.some((n) => n.code === 'bb2dResultsIgnored'), text: '.bb2d der Desktop-App: Winkel 90° (Herkunft) → Wirkrichtung ↓, Hinweise zu Drehpunkt und alten Ergebnissen' });
+  checks.push({ ok: read.kind === 'bb2d' && read.model.loads[0].angle === 270 && read.notes.some((n) => n.code === 'bb2dPivotIgnored') && read.notes.some((n) => n.code === 'bb2dResultsIgnored'), text: '.bb2d-Datei: Winkel 90° (Herkunft) → Wirkrichtung ↓, Hinweise zu Drehpunkt und alten Ergebnissen' });
   checks.push({ ok: fileBaseName('Trapez: Übung 1/2') === 'Trapez_Übung_1_2' && fileBaseName('') === 'fachwerk', text: 'Dateiname aus dem Titel' });
   return { title: 'Oberfläche: Speichern und Öffnen', checks };
 }
@@ -162,8 +162,8 @@ function loadGroup() {
   checks.push({ ok: directionOf(270) === 'down' && directionOf(-90) === 'down' && directionOf(90) === 'up' && directionOf(0) === 'right' && directionOf(360) === 'right' && directionOf(180) === 'left', text: 'Richtung aus dem Winkel (↓ ↑ → ←)' });
   checks.push({ ok: directionOf(330) === 'se' && directionOf(210) === 'sw' && directionOf(30) === 'ne' && directionOf(150) === 'nw' && isOblique('se') && !isOblique('down'), text: 'schräge Lasten: Quadrant ↘ ↙ ↗ ↖' });
   checks.push({ ok: alphaOf(330) === 30 && alphaOf(210) === 30 && alphaOf(150) === 30 && alphaOf(26.55) === 26.55 && alphaOf(270) === 90, text: 'Winkel α zur Horizontalen (0° … 90°)' });
-  checks.push({ ok: angleFrom('se', 30) === 330 && angleFrom('sw', 30) === 210 && angleFrom('nw', 30) === 150 && angleFrom('ne', 26.55) === 26.55 && angleFrom('down') === 270 && angleFrom('left', 12) === 180, text: 'Wirkrichtung aus Pfeil und α (Kurs: Winkel zur Horizontalen)' });
-  checks.push({ ok: near(parseAlpha('3:2'), 33.690067525979785) && parseAlpha('1:1') === 45 && near(parseAlpha('26,55'), 26.55) && parseAlpha('') === null && Number.isNaN(parseAlpha('0:0')) && Number.isNaN(parseAlpha('a:b')), text: 'α auch als Steigung Δx:Δz (3:2, 1:1) wie im Raster der Prüfungsskizzen' });
+  checks.push({ ok: angleFrom('se', 30) === 330 && angleFrom('sw', 30) === 210 && angleFrom('nw', 30) === 150 && angleFrom('ne', 26.55) === 26.55 && angleFrom('down') === 270 && angleFrom('left', 12) === 180, text: 'Wirkrichtung aus Pfeil und α (Winkel zur Horizontalen)' });
+  checks.push({ ok: near(parseAlpha('3:2'), 33.690067525979785) && parseAlpha('1:1') === 45 && near(parseAlpha('26,55'), 26.55) && parseAlpha('') === null && Number.isNaN(parseAlpha('0:0')) && Number.isNaN(parseAlpha('a:b')), text: 'α auch als Steigung Δx:Δz (3:2, 1:1), wie man sie im Raster abliest' });
   checks.push({ ok: slopeText(parseAlpha('3:2')) === '3:2' && slopeText(alphaOf(26.565051177077976)) === '2:1' && slopeText(45) === null && slopeText(30) === null && slopeText(26.55) === null, text: 'Steigung bleibt als Steigung stehen (3:2, 2:1), runde Winkel (30°, 45°) bleiben Winkel' });
   const pushArrow = miniArrow(330, false);
   const pullArrow = miniArrow(330, true);
@@ -182,7 +182,7 @@ function menuGroup() {
   const menu = exampleMenu(EXAMPLES);
   const ids = menu.flatMap((g) => g.items.map((e) => e.id));
   const hidden = EXAMPLES.filter((e) => e.hidden).map((e) => e.id);
-  checks.push({ ok: ids.length === EXAMPLES.length - hidden.length && hidden.every((id) => !ids.includes(id)), text: `Beispielmenü: ${ids.length} Beispiele, ausgeblendete (${hidden.join(', ') || 'keine'}) fehlen` });
+  checks.push({ ok: ids.length === EXAMPLES.length - hidden.length && hidden.every((id) => !ids.includes(id)), text: `Beispielmenü: ${ids.length} Beispiele, ausgeblendete (${EXAMPLES.filter((e) => e.hidden).map((e) => e.title).join(', ') || 'keine'}) fehlen` });
   checks.push({ ok: menu.length >= 1 && menu.every((g) => g.title && g.items.length), text: `Beispielmenü in ${menu.length} Gruppen: ${menu.map((g) => g.title).join(' / ')}` });
   const own = exampleMenu([{ id: 'a', model: {} }, { id: 'b', group: 'x', groupTitle: 'X', groupTitleEn: 'X en', model: {} }, { id: 'c', hidden: true, model: {} }]);
   checks.push({ ok: own.length === 2 && own[0].items.length === 1 && own[1].title === 'X', text: 'Beispiele ohne Gruppe unter „Weitere“, hidden fehlt' });
@@ -306,7 +306,7 @@ function selfCheckGroup() {
   checks.push({ ok: targets.length === 3 + 11 && supportKeys === 'A<sub>x</sub> =,A<sub>z</sub> =,B<sub>z</sub> =', text: 'Felder: A_x, A_z, B_z und 11 Stabkräfte' });
   const order = sortedBars(model).map((e) => e.bar.id);
   const ordered = selfCheckTargets(model, result, { barOrder: order }).filter((t) => t.group === 'bar');
-  checks.push({ ok: ordered.map((t) => t.key).join(',') === order.map((id) => `N${id}`).join(',') && ordered[0].label === 'O<sub>1</sub> =' && ordered.some((t) => t.label === 'O′<sub>1</sub> ='), text: 'Felder wie im Kurs („O₁ =“, Strich am Buchstaben) und in der Reihenfolge der Tabelle (O, U, D, V)' });
+  checks.push({ ok: ordered.map((t) => t.key).join(',') === order.map((id) => `N${id}`).join(',') && ordered[0].label === 'O<sub>1</sub> =' && ordered.some((t) => t.label === 'O′<sub>1</sub> ='), text: 'Felder mit Stabnamen („O₁ =“, Strich am Buchstaben) in der Reihenfolge der Tabelle (O, U, D, V)' });
   const values = {};
   for (const t of targets) values[t.key] = String(Math.round(t.value * 100) / 100);
   values.N0 = '25.61'; // Druck als Zug eingetragen
@@ -335,7 +335,7 @@ function resultGroup() {
   const withZero = EXAMPLES.map((e) => [e, solveTruss(clone(e.model))]).find(([, r]) => r.ok && r.N.some((n) => n === 0));
   if (withZero) {
     const zeroHtml = forcesHtml(clone(withZero[0].model), withZero[1], { decimals: 2 });
-    checks.push({ ok: zeroHtml.includes('fw-zero') && zeroHtml.includes('Nullstab'), text: `Nullstab in der Tabelle (${withZero[0].id})` });
+    checks.push({ ok: zeroHtml.includes('fw-zero') && zeroHtml.includes('Nullstab'), text: `Nullstab in der Tabelle (${withZero[0].title})` });
   }
   // Labil: Stab entfernen
   const weak = example('trapez');
@@ -349,7 +349,7 @@ function resultGroup() {
   const texts2 = resultTexts(extra, indet, { roman: true });
   checks.push({ ok: indet.status === 'indeterminate' && texts2.warnings.some((w) => /S12/.test(w)), text: 'statisch unbestimmt: überzählige Stäbe mit Namen' });
   const rows = forcesHtml(model, result, { decimals: 2, layout: 'rows' });
-  checks.push({ ok: rows.includes('fw-rows') && (rows.match(/<td class="num [^"]*" data-ref="A:/g) || []).length === 11 && rows.includes('−25.61'), text: 'Wertetabelle (Lernaufgaben): Stab und Stabkraft mit Vorzeichen' });
+  checks.push({ ok: rows.includes('fw-rows') && (rows.match(/<td class="num [^"]*" data-ref="A:/g) || []).length === 11 && rows.includes('−25.61'), text: 'Wertetabelle (je Stabgruppe eine Zeile Stäbe, eine Zeile Kräfte): Stabkraft mit Vorzeichen' });
   const colored = forcesHtml(model, result, { colorBy: 'bar' });
   checks.push({ ok: (colored.match(/class="fw-bar-swatch"/g) || []).length === 11, text: 'Farben je Stab: Farbfeld in der Tabelle' });
   const cut = ritterCut(model, result, [6, 8, 2]);
@@ -400,14 +400,14 @@ function englishGroup() {
     for (const e of EXAMPLES) {
       const model = clone(e.model);
       const result = solveTruss(model);
-      outputs.push([`${e.id} Tabelle`, plainText(forcesHtml(model, result, { decimals: 2 }))]);
+      outputs.push([`${e.title} (Tabelle)`, plainText(forcesHtml(model, result, { decimals: 2 }))]);
       const t = resultTexts(model, result);
-      outputs.push([`${e.id} Meldungen`, [t.status.text, ...t.errors, ...t.warnings].join(' ')]);
+      outputs.push([`${e.title} (Meldungen)`, [t.status.text, ...t.errors, ...t.warnings].join(' ')]);
       const targets = selfCheckTargets(model, result);
       const values = Object.fromEntries(targets.map((x, i) => [x.key, String(i % 3 ? x.value : -x.value + 7)]));
       const ev = evaluateEntries(targets, values, { checked: true, shown: true });
-      outputs.push([`${e.id} Prüfen`, Object.values(ev.verdicts).map((v) => v.text).join(' ') + summaryText(ev.filled, ev.right)]);
-      outputs.push([`${e.id} Skizze`, plainText(fallbackFigure(model, result, { width: 700 }).svg)]);
+      outputs.push([`${e.title} (Prüfen)`, Object.values(ev.verdicts).map((v) => v.text).join(' ') + summaryText(ev.filled, ev.right)]);
+      outputs.push([`${e.title} (Skizze)`, plainText(fallbackFigure(model, result, { width: 700 }).svg)]);
     }
     const weak = example('trapez');
     weak.bars = weak.bars.filter((b) => b.id !== 8);

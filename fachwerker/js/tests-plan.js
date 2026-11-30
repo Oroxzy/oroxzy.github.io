@@ -425,14 +425,14 @@ const A2 = {
 function exampleGroup() {
   const checks = [];
   const desktop = EXAMPLES.filter((ex) => A2[ex.id]);
-  checks.push({ ok: desktop.length === 14, text: `14 Desktop-Vorlagen mit Sollablauf aus Anhang A.2 (${desktop.length}), dazu ${EXAMPLES.length - desktop.length} Kursbeispiele` });
+  checks.push({ ok: desktop.length === 14, text: `14 Beispiele mit hinterlegtem Sollablauf (${desktop.length}), dazu ${EXAMPLES.length - desktop.length} weitere` });
   for (const ex of EXAMPLES) {
     const result = solveTruss(ex.model);
     const plan = planSolution(ex.model, result, { order: 'desktop' });
     if (ex.expected && ex.expected.mechanism) {
       // Absichtlich labil: nur Bestimmtheit und Mechanismus
       const d = plan.determinacy;
-      checks.push({ ok: !plan.ok && plan.status === 'unsolved' && plan.steps.length === 0 && plan.reactions === null && ['mechanism', 'under'].includes(d.verdict) && d.freeNodes.length > 0, text: `${ex.id}: labil – Plan nur mit Bestimmtheit (${d.verdict}, s = ${d.s}, 2k − r = ${d.rhs}, bewegliche Knoten ${d.freeNodes.length})` });
+      checks.push({ ok: !plan.ok && plan.status === 'unsolved' && plan.steps.length === 0 && plan.reactions === null && ['mechanism', 'under'].includes(d.verdict) && d.freeNodes.length > 0, text: `${ex.title}: labil – Plan nur mit Bestimmtheit (${d.verdict}, s = ${d.s}, 2k − r = ${d.rhs}, bewegliche Knoten ${d.freeNodes.length})` });
       continue;
     }
     const core = planMatchesCore(ex.model, result, plan);
@@ -440,36 +440,36 @@ function exampleGroup() {
     plan.bars.forEach((b) => {
       expected = Math.max(expected, Math.abs(b.value - ex.expected.N[b.bar]));
     });
-    checks.push({ ok: core.ok && expected < 1e-6, text: `${ex.id}: Planer löst vollständig, kein mismatch, Werte = Kern (${core.worst.toExponential(1)} · F) = Sollwerte (${expected.toExponential(1)} kN)` });
+    checks.push({ ok: core.ok && expected < 1e-6, text: `${ex.title}: Planer löst vollständig, kein mismatch, Werte = Kern (${core.worst.toExponential(1)} · F) = Sollwerte (${expected.toExponential(1)} kN)` });
     const sim = desktopSim(ex.model, true);
     if (A2[ex.id]) {
       const [zero, order] = A2[ex.id];
       // Die Vorlage gilt als unverändert, wenn der Desktop-Nachbau den Ablauf aus Anhang A.2 liefert
       const unchanged = sim.zero === zero && sim.order === order;
-      checks.push({ ok: unchanged, text: `${ex.id}: Desktop-Nachbau liefert den Ablauf aus Anhang A.2 (Vorlage unverändert)` });
-      checks.push({ ok: planZero(plan) === zero, text: `${ex.id}: Nullstäbe wie Desktop: ${zero || '–'} (Plan: ${planZero(plan) || '–'})` });
-      checks.push({ ok: planOrder(plan) === order, text: `${ex.id}: Knotenreihenfolge wie Desktop: ${order}${planOrder(plan) === order ? '' : ` (Plan: ${planOrder(plan)})`}` });
+      checks.push({ ok: unchanged, text: `${ex.title}: unabhängige Vergleichsrechnung liefert den hinterlegten Sollablauf (Beispiel unverändert)` });
+      checks.push({ ok: planZero(plan) === zero, text: `${ex.title}: Nullstäbe wie im Sollablauf: ${zero || '–'} (Plan: ${planZero(plan) || '–'})` });
+      checks.push({ ok: planOrder(plan) === order, text: `${ex.title}: Knotenreihenfolge wie im Sollablauf: ${order}${planOrder(plan) === order ? '' : ` (Plan: ${planOrder(plan)})`}` });
     } else {
-      checks.push({ ok: planZero(plan) === sim.zero && planOrder(plan) === sim.order, text: `${ex.id}: Nullstäbe und Reihenfolge wie Desktop-Nachbau: ${planOrder(plan)}` });
+      checks.push({ ok: planZero(plan) === sim.zero && planOrder(plan) === sim.order, text: `${ex.title}: Nullstäbe und Reihenfolge wie die unabhängige Vergleichsrechnung: ${planOrder(plan)}` });
     }
     const sp = ex.model.supports;
     const fixedFixed = sp.length === 2 && sp.every((s) => s.kind === 'fest');
     const fixedLoose = sp.length === 2 && sp.some((s) => s.kind === 'fest') && sp.some((s) => s.kind === 'los');
-    checks.push({ ok: plan.reactions.method === (fixedFixed ? 'fixedDirect' : fixedLoose ? 'moment' : 'global'), text: `${ex.id}: Lagerreaktionen ${fixedFixed ? 'Fest + Fest → Festlager direkt' : fixedLoose ? 'Fest + Los → ΣM um das Festlager' : 'aus dem Gesamtsystem'}` });
+    checks.push({ ok: plan.reactions.method === (fixedFixed ? 'fixedDirect' : fixedLoose ? 'moment' : 'global'), text: `${ex.title}: Lagerreaktionen ${fixedFixed ? 'Fest + Fest → Festlager direkt' : fixedLoose ? 'Fest + Los → ΣM um das Festlager' : 'aus dem Gesamtsystem'}` });
     const inner = stepsConsistent(plan);
-    checks.push({ ok: inner < 1e-12, text: `${ex.id}: Gleichungen der Knotenschritte (Desktop und Kursweg) gehen mit den gelieferten Zahlen auf (${inner.toExponential(1)} · F)` });
+    checks.push({ ok: inner < 1e-12, text: `${ex.title}: Gleichungen der Knotenschritte (2×2-System und ΣH/ΣV mit α) gehen mit den gelieferten Zahlen auf (${inner.toExponential(1)} · F)` });
     // Ohne Nullstab-Prüfung: weiterhin vollständig und gleich wie der Nachbau
     const plain = planSolution(ex.model, result, { nullCheck: false, order: 'desktop' });
     const simPlain = desktopSim(ex.model, false);
-    checks.push({ ok: planMatchesCore(ex.model, result, plain).ok && planOrder(plain) === simPlain.order && plain.zeroBars.hits.length === 0, text: `${ex.id}: ohne Nullstab-Prüfung vollständig, Reihenfolge wie Desktop-Nachbau` });
+    checks.push({ ok: planMatchesCore(ex.model, result, plain).ok && planOrder(plain) === simPlain.order && plain.zeroBars.hits.length === 0, text: `${ex.title}: ohne Nullstab-Prüfung vollständig, Reihenfolge wie die Vergleichsrechnung` });
     // Kurs „DP: A“ und Drehpunkt B: gleiche Reaktionen, kein mismatch
     if (fixedLoose) {
       const viaA = planSolution(ex.model, result, { pivot: 'A' });
       const viaB = planSolution(ex.model, result, { pivot: 'B' });
-      checks.push({ ok: planMatchesCore(ex.model, result, viaA).ok && planMatchesCore(ex.model, result, viaB).ok && Math.abs(viaA.reactions.check.residual) < 1e-9 * viaA.forceScale && Math.abs(viaB.reactions.check.residual) < 1e-9 * viaB.forceScale, text: `${ex.id}: ΣM mit DP A (${viaA.reactions.order.join(', ')}) und DP B (${viaB.reactions.order.join(', ')}) = Kern` });
+      checks.push({ ok: planMatchesCore(ex.model, result, viaA).ok && planMatchesCore(ex.model, result, viaB).ok && Math.abs(viaA.reactions.check.residual) < 1e-9 * viaA.forceScale && Math.abs(viaB.reactions.check.residual) < 1e-9 * viaB.forceScale, text: `${ex.title}: ΣM mit DP A (${viaA.reactions.order.join(', ')}) und DP B (${viaB.reactions.order.join(', ')}) = Kern` });
     }
   }
-  return { title: 'Lösungsweg-Planer: Vorlagen und Kursbeispiele in Desktop-Reihenfolge', checks };
+  return { title: 'Lösungsweg-Planer: alle Beispiele in Durchlauf-Reihenfolge (Knotenliste wiederholt durchgehen)', checks };
 }
 
 function reactionGroup() {
@@ -486,21 +486,21 @@ function reactionGroup() {
   // Loslager zuerst in der Liste: Drehpunkt bleibt das Festlager
   const a5 = get('la1-a5');
   const p5 = planSolution(a5, solveTruss(a5));
-  checks.push({ ok: p5.reactions.pivot.support === 1 && p5.reactions.pivot.node === 1 && close(p5.reactions.moment.value, -25) && close(p5.reactions.horizontal.value, -20) && close(p5.reactions.vertical.value, 25), text: 'LA-1 A5: Loslager zuerst in der Liste – Drehpunkt trotzdem das Festlager; R = (0; −25), (−20; 25)' });
+  checks.push({ ok: p5.reactions.pivot.support === 1 && p5.reactions.pivot.node === 1 && close(p5.reactions.moment.value, -25) && close(p5.reactions.horizontal.value, -20) && close(p5.reactions.vertical.value, 25), text: 'Dreiecksfachwerk: Loslager zuerst in der Liste – Drehpunkt trotzdem das Festlager; R = (0; −25), (−20; 25)' });
   // Wandlager (Loslager links): Unbekannte ist R_x, Hebelarm senkrecht
   const a2 = get('pruefung2-a2');
   const p2 = planSolution(a2, solveTruss(a2));
-  checks.push({ ok: p2.reactions.moment.unknown.comp === 'x' && close(p2.reactions.moment.unknown.lever, 5) && close(p2.reactions.moment.value, 60) && close(p2.reactions.horizontal.value, -60) && close(p2.reactions.vertical.value, -30), text: 'Prüfung 2 A2: Wandlager → ΣM liefert R_x = 60 kN (Hebel 5 m), dann A = (−60; −30)' });
-  checks.push({ ok: p2.reactions.horizontal.terms.some((t) => t.kind === 'reaction' && t.support === p2.reactions.other.support) && !p2.reactions.vertical.terms.some((t) => t.kind === 'reaction'), text: 'Prüfung 2 A2: ΣH enthält die Wandlager-Reaktion, ΣV nicht' });
+  checks.push({ ok: p2.reactions.moment.unknown.comp === 'x' && close(p2.reactions.moment.unknown.lever, 5) && close(p2.reactions.moment.value, 60) && close(p2.reactions.horizontal.value, -60) && close(p2.reactions.vertical.value, -30), text: 'Kragfachwerk an der Wand: Wandlager → ΣM liefert R_x = 60 kN (Hebel 5 m), dann A = (−60; −30)' });
+  checks.push({ ok: p2.reactions.horizontal.terms.some((t) => t.kind === 'reaction' && t.support === p2.reactions.other.support) && !p2.reactions.vertical.terms.some((t) => t.kind === 'reaction'), text: 'Kragfachwerk an der Wand: ΣH enthält die Wandlager-Reaktion, ΣV nicht' });
   const f3 = get('fachwerk3');
   const p3 = planSolution(f3, solveTruss(f3));
   const t3 = p3.reactions.moment.terms;
-  checks.push({ ok: t3.length === 1 && t3[0].sense === -1 && close(t3[0].moment, -800) && close(p3.reactions.moment.value, 100), text: 'Fachwerk 3: Last 100 kN nach oben dreht ↺ (−800 kNm) → Wandlager R_x = 100 kN' });
+  checks.push({ ok: t3.length === 1 && t3[0].sense === -1 && close(t3[0].moment, -800) && close(p3.reactions.moment.value, 100), text: 'Fachwerk mit Last nach oben: Last 100 kN dreht ↺ (−800 kNm) → Wandlager R_x = 100 kN' });
   // Schräge Lasten: je Komponente ein Glied
   const sk = get('strukturtest');
   const ps = planSolution(sk, solveTruss(sk));
   const comps = ps.reactions.moment.terms.filter((t) => t.load === 3);
-  checks.push({ ok: comps.length === 2 && comps.some((t) => t.comp === 'x') && comps.some((t) => t.comp === 'z') && Math.abs(ps.reactions.check.residual) < 1e-10, text: 'strukturtest: schräge Last → zwei Glieder (F_x · Δz und F_z · Δx), Kontrolle ΣM = 0' });
+  checks.push({ ok: comps.length === 2 && comps.some((t) => t.comp === 'x') && comps.some((t) => t.comp === 'z') && Math.abs(ps.reactions.check.residual) < 1e-10, text: 'Parallelgurtträger mit schrägen Lasten: schräge Last → zwei Glieder (F_x · Δz und F_z · Δx), Kontrolle ΣM = 0' });
   // Fest + Fest: Reaktionen aus dem Knotengleichgewicht
   const v = makeModel({ nodes: [[0, 0], [5, -5], [10, 0]], bars: [[0, 1], [1, 2]], supports: [[0, 'fest', 'unten'], [2, 'fest', 'unten']], loads: [[1, 10, 270]] });
   const pv = planSolution(v, solveTruss(v));
@@ -513,13 +513,13 @@ function reactionGroup() {
   checks.push({ ok: r3.ok && p3b.reactions.method === 'global' && planMatchesCore(three, r3, p3b).ok, text: `drei Lager: Reaktionen aus dem Gesamtsystem, Knotenverfahren vollständig (${r3.status})` });
   // Kurs „DP: A“: In LA-1 A5 ist A das Loslager – ΣM um A liefert B_z, dann ΣH (B_x) und ΣV (A_z)
   const pA = planSolution(a5, solveTruss(a5), { pivot: 'A' });
-  checks.push({ ok: pA.reactions.pivot.support === 0 && pA.reactions.order.join() === 'M,H,V' && pA.reactions.moment.unknown.support === 1 && pA.reactions.moment.unknown.comp === 'z' && close(pA.reactions.moment.value, 25) && close(pA.reactions.moment.known, 100) && close(pA.reactions.vertical.value, -25) && pA.mismatches.length === 0, text: 'LA-1 A5 mit DP A (Loslager): ΣM = 20·5 − B_z·4 = 0 → B_z = 25 kN, dann ΣH und ΣV' });
+  checks.push({ ok: pA.reactions.pivot.support === 0 && pA.reactions.order.join() === 'M,H,V' && pA.reactions.moment.unknown.support === 1 && pA.reactions.moment.unknown.comp === 'z' && close(pA.reactions.moment.value, 25) && close(pA.reactions.moment.known, 100) && close(pA.reactions.vertical.value, -25) && pA.mismatches.length === 0, text: 'Dreiecksfachwerk mit DP A (Loslager): ΣM = 20·5 − B_z·4 = 0 → B_z = 25 kN, dann ΣH und ΣV' });
   // DP am Loslager, Festlager tiefer: erst ΣH (A_x hat einen Hebel), dann ΣM mit bekanntem A_x
   const pB = planSolution(sk, solveTruss(sk), { pivot: 'B' });
-  checks.push({ ok: pB.reactions.order.join() === 'H,M,V' && pB.reactions.moment.terms.some((t) => t.kind === 'reaction' && t.comp === 'x') && pB.mismatches.length === 0 && Math.abs(pB.reactions.check.residual) < 1e-10, text: 'strukturtest mit DP B: ΣH zuerst, A_x als bekanntes Glied in ΣM (Hebel 1.25 m), Kontrolle ΣM um A = 0' });
+  checks.push({ ok: pB.reactions.order.join() === 'H,M,V' && pB.reactions.moment.terms.some((t) => t.kind === 'reaction' && t.comp === 'x') && pB.mismatches.length === 0 && Math.abs(pB.reactions.check.residual) < 1e-10, text: 'Parallelgurtträger mit schrägen Lasten, DP B: ΣH zuerst, A_x als bekanntes Glied in ΣM (Hebel 1.25 m), Kontrolle ΣM um A = 0' });
   // Wandlager als Drehpunkt: ΣV zuerst, ΣM liefert A_x
   const pW = planSolution(a2, solveTruss(a2), { pivot: p2.reactions.other.support });
-  checks.push({ ok: pW.reactions.pivot.support === p2.reactions.other.support && pW.reactions.moment.unknown.comp === 'x' && pW.mismatches.length === 0 && planMatchesCore(a2, solveTruss(a2), pW).ok, text: `Prüfung 2 A2 mit DP am Wandlager: ${pW.reactions.order.join(', ')}, ΣM liefert A_x, = Kern` });
+  checks.push({ ok: pW.reactions.pivot.support === p2.reactions.other.support && pW.reactions.moment.unknown.comp === 'x' && pW.mismatches.length === 0 && planMatchesCore(a2, solveTruss(a2), pW).ok, text: `Kragfachwerk an der Wand, DP am Wandlager: ${pW.reactions.order.join(', ')}, ΣM liefert A_x, = Kern` });
   return { title: 'Lösungsweg-Planer: Lagerreaktionen (ΣM, ΣH, ΣV, Wandlager, Fest + Fest, DP wählbar)', checks };
 }
 
@@ -543,7 +543,7 @@ function courseGroup() {
   const a4 = get('la1-a4');
   const p4 = planSolution(a4, solveTruss(a4));
   const c4 = p4.steps[0].course;
-  checks.push({ ok: c4.order.map((o) => o.method).join() === 'express,insert,back' && close(c4.order[1].value, -26.83281573) && close(c4.order[2].value, -30), text: 'LA-1 A4: beide Stäbe schräg → aus ΣH ausdrücken, in ΣV einsetzen, zurückrechnen (S2 = −26.83, S1 = −30)' });
+  checks.push({ ok: c4.order.map((o) => o.method).join() === 'express,insert,back' && close(c4.order[1].value, -26.83281573) && close(c4.order[2].value, -30), text: 'Zweistab zwischen zwei Wänden: beide Stäbe schräg → aus ΣH ausdrücken, in ΣV einsetzen, zurückrechnen (S2 = −26.83, S1 = −30)' });
   // Festlager direkt: Reaktion aus ΣH und ΣV am Knoten
   const pf = planSolution(get('kap4-b9'), solveTruss(get('kap4-b9')));
   const fixed = pf.steps.find((s) => s.kind === 'fixed').course;
@@ -553,18 +553,18 @@ function courseGroup() {
   b10.supports = [{ node: 3, kind: 'fest', side: 'unten' }, { node: 2, kind: 'los', side: 'unten' }];
   const rb = solveTruss(b10);
   const pb = planSolution(b10, rb);
-  checks.push({ ok: rb.ok && rb.warnings.some((w) => w.code === 'mechanismUnloaded') && pb.determinacy.verdict === 'mechanismUnloaded' && pb.determinacy.diff === -1 && pb.determinacy.freeNodes.includes(2), text: `B10 mit Fest + Los: gelöst mit Warnung, verdict mechanismUnloaded, s − (2k − r) = ${pb.determinacy.diff}, beweglich Knoten ${pb.determinacy.freeNodes.join(', ')}` });
+  checks.push({ ok: rb.ok && rb.warnings.some((w) => w.code === 'mechanismUnloaded') && pb.determinacy.verdict === 'mechanismUnloaded' && pb.determinacy.diff === -1 && pb.determinacy.freeNodes.includes(2), text: `Rechteck mit Diagonale, Fest + Los: gelöst mit Warnung, verdict mechanismUnloaded, s − (2k − r) = ${pb.determinacy.diff}, beweglich Knoten ${pb.determinacy.freeNodes.join(', ')}` });
   // Kursreihenfolge: V2 kommt schon am Nachbarknoten, an B steht am Schluss die Kontrolle mit ΣH: 0 = 0
   const atB = pb.steps.find((s) => s.node === 2);
   const hB = atB ? atB.course.order.find((o) => o.equation === 'H') : null;
-  checks.push({ ok: planMatchesCore(b10, rb, pb).ok && atB && atB.kind === 'balance' && atB.trigger === 'free' && hB.method === 'check' && hB.residual === 0 && atB.course.equations[0].terms.length === 0, text: 'B10 (Kursreihenfolge): an B Kontrolle ΣH: 0 = 0 (B_x = 0, da nur senkrechter Stab); Plan = Kern' });
+  checks.push({ ok: planMatchesCore(b10, rb, pb).ok && atB && atB.kind === 'balance' && atB.trigger === 'free' && hB.method === 'check' && hB.residual === 0 && atB.course.equations[0].terms.length === 0, text: 'Rechteck mit Diagonale (Reihenfolge ab Lager A): an B Kontrolle ΣH: 0 = 0 (B_x = 0, da nur senkrechter Stab); Plan = Kern' });
   const pbD = planSolution(b10, rb, { order: 'desktop' });
   const atBD = pbD.steps.find((s) => s.node === 2);
-  checks.push({ ok: planMatchesCore(b10, rb, pbD).ok && atBD && atBD.course.order[0].equation === 'V' && atBD.course.order[1].equation === 'H' && atBD.course.order[1].method === 'check' && atBD.course.order[1].residual === 0 && atBD.course.order[1].coef === 0, text: 'B10 (Desktop-Reihenfolge): an B liefert ΣV den Pfosten, ΣH lautet 0 = 0' });
+  checks.push({ ok: planMatchesCore(b10, rb, pbD).ok && atBD && atBD.course.order[0].equation === 'V' && atBD.course.order[1].equation === 'H' && atBD.course.order[1].method === 'check' && atBD.course.order[1].residual === 0 && atBD.course.order[1].coef === 0, text: 'Rechteck mit Diagonale (Durchlauf-Reihenfolge): an B liefert ΣV den Pfosten, ΣH lautet 0 = 0' });
   // nodeStep liefert ebenfalls den Kursweg
   const ns = nodeStep(trapez, solveTruss(trapez), 1);
-  checks.push({ ok: ns.ok && ns.course && ns.course.order[0].equation === 'V' && ns.mismatches.length === 0, text: 'nodeStep liefert den Kursweg (course) mit' });
-  return { title: 'Lösungsweg-Planer: Kursweg je Knoten (α, ΣH, ΣV, Einsetzen) und B10 mit Fest + Los', checks };
+  checks.push({ ok: ns.ok && ns.course && ns.course.order[0].equation === 'V' && ns.mismatches.length === 0, text: 'nodeStep liefert auch den Rechenweg von Hand (α, ΣH, ΣV) mit' });
+  return { title: 'Lösungsweg-Planer: Rechenweg von Hand je Knoten (α, ΣH, ΣV, Einsetzen) und Rechteck mit Diagonale auf Fest + Los', checks };
 }
 
 // Einfaches Fachwerk nach Henneberg: Dreieck, dann je ein neuer Knoten mit zwei Stäben an vorhandene Knoten.
@@ -598,7 +598,7 @@ function courseOrderGroup() {
   const checks = [];
   const trapez = EXAMPLES.find((e) => e.id === 'trapez').model;
   const pt = planSolution(trapez, solveTruss(trapez));
-  checks.push({ ok: pt.order === 'course' && pt.steps.map((s) => s.node).join() === '1,0,2,3,4,5' && pt.steps[0].trigger === 'start', text: 'Trapez: Knoten 1 (A) → 2 → 3 → 4 → 3′ → 1′ wie im Skript (Standard order: course)' });
+  checks.push({ ok: pt.order === 'course' && pt.steps.map((s) => s.node).join() === '1,0,2,3,4,5' && pt.steps[0].trigger === 'start', text: 'Trapez: Knoten 1 (A) → 2 → 3 → 4 → 3′ → 1′ (Standard: Reihenfolge ab Lager A)' });
   let same = 0;
   let solved = 0;
   let bad = 0;
@@ -612,8 +612,8 @@ function courseOrderGroup() {
     const seq = nodeSequence(ex.model).steps.map((s) => s.node).join();
     if (plain.steps.filter((s) => s.kind === 'one' || s.kind === 'two').map((s) => s.node).join() === seq) same++;
   }
-  checks.push({ ok: bad === 0, text: `${solved} lösbare Beispiele in Kursreihenfolge: vollständig, kein mismatch, Gleichungen gehen auf (${bad} Fehler)` });
-  checks.push({ ok: same === solved, text: `Kursreihenfolge = nodeSequence (cremona.js, Kraftecke) bei ${same} von ${solved} Beispielen (ohne Nullstab-Prüfung)` });
+  checks.push({ ok: bad === 0, text: `${solved} lösbare Beispiele in der Reihenfolge ab Lager A: vollständig, kein mismatch, Gleichungen gehen auf (${bad} Fehler)` });
+  checks.push({ ok: same === solved, text: `Reihenfolge ab Lager A = Reihenfolge der Kraftecke (nodeSequence) bei ${same} von ${solved} Beispielen (ohne Nullstab-Prüfung)` });
   // Review 2a: Loslager mit Reaktion 0 – die Desktop-Aktivitätsregel fand keinen Startknoten
   const a = makeModel({ nodes: [[0, 1], [6, 1], [0, 0], [1, 0], [6, 2]], bars: [[0, 1], [1, 2], [0, 2], [3, 1], [3, 2], [4, 3], [4, 0]], supports: [[3, 'fest', 'unten'], [4, 'los', 'unten']], loads: [[0, 10, 315]] });
   const ra = solveTruss(a);
@@ -621,18 +621,18 @@ function courseOrderGroup() {
     const p = planSolution(a, ra, { order });
     return planMatchesCore(a, ra, p).ok && !p.notes.length;
   });
-  checks.push({ ok: ra.ok && ra.reactions[1].rz === 0 && fineA, text: 'Review 2a: Loslager mit B_z = 0 – beide Reihenfolgen vollständig, keine Meldung „kein einfaches Fachwerk“' });
+  checks.push({ ok: ra.ok && ra.reactions[1].rz === 0 && fineA, text: 'Loslager mit B_z = 0: beide Reihenfolgen vollständig, keine Meldung „kein einfaches Fachwerk“' });
   // Review 2b: Festlager mit Reaktion 0 – die Desktop-Festlager-Sperre gilt nur bei Fest + Fest
   const b = makeModel({ nodes: [[0, 0], [2, 0], [4, 0], [2, 2]], bars: [[0, 1], [1, 2], [1, 3], [2, 3], [0, 3]], supports: [[0, 'fest', 'unten'], [3, 'los', 'unten']], loads: [[3, 10, 270]] });
   const rb = solveTruss(b);
   const pbC = planSolution(b, rb);
   const pbD = planSolution(b, rb, { order: 'desktop' });
-  checks.push({ ok: planMatchesCore(b, rb, pbC).ok && planMatchesCore(b, rb, pbD).ok && pbC.steps[0].node === 0 && !pbC.steps.some((s) => s.kind === 'fixed') && pbD.steps.some((s) => s.trigger === 'fallback' || s.kind === 'fixed'), text: `Review 2b: Festlager mit Reaktion 0 – Kurs beginnt an A (${planOrder(pbC)}), Desktop-Reihenfolge mit Weiterführung (${planOrder(pbD)})` });
+  checks.push({ ok: planMatchesCore(b, rb, pbC).ok && planMatchesCore(b, rb, pbD).ok && pbC.steps[0].node === 0 && !pbC.steps.some((s) => s.kind === 'fixed') && pbD.steps.some((s) => s.trigger === 'fallback' || s.kind === 'fixed'), text: `Festlager mit Reaktion 0: Reihenfolge ab Lager A beginnt an A (${planOrder(pbC)}), Durchlauf-Reihenfolge mit Weiterführung (${planOrder(pbD)})` });
   // Review 3: Last mit 26.57° statt 26.565° fast in Stabrichtung – kein Nullstab, keine Abweichung
   const c = makeModel({ nodes: [[0, 0], [4, 0], [2, 1]], bars: [[0, 2], [1, 2], [0, 1]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 20, 206.57]] });
   const rc = solveTruss(c);
   const pc = planSolution(c, rc);
-  checks.push({ ok: pc.zeroBars.hits.length === 0 && pc.zeroBars.nearMisses.length === 1 && pc.zeroBars.nearMisses[0].rule === 2 && Math.abs(pc.zeroBars.nearMisses[0].refs[0]) > 1e-3 && planMatchesCore(c, rc, pc).ok && !pc.notes.length, text: `Review 3: Last 26.57° ≈ Stabrichtung → kein Nullstab (Stabkraft ${pc.zeroBars.nearMisses.length ? pc.zeroBars.nearMisses[0].refs[0].toFixed(5) : '?'} kN, nearMisses), kein „weicht ab“` });
+  checks.push({ ok: pc.zeroBars.hits.length === 0 && pc.zeroBars.nearMisses.length === 1 && pc.zeroBars.nearMisses[0].rule === 2 && Math.abs(pc.zeroBars.nearMisses[0].refs[0]) > 1e-3 && planMatchesCore(c, rc, pc).ok && !pc.notes.length, text: `Last 26.57° ≈ Stabrichtung → kein Nullstab (Stabkraft ${pc.zeroBars.nearMisses.length ? pc.zeroBars.nearMisses[0].refs[0].toFixed(5) : '?'} kN, nearMisses), kein „weicht ab“` });
   // Henneberg-Fachwerke: nie stecken, nie eine Abweichung
   let total = 0;
   let stuck = 0;
@@ -650,14 +650,14 @@ function courseOrderGroup() {
       mism += p.mismatches.length;
     }
   }
-  checks.push({ ok: total > 400 && stuck === 0 && mism === 0, text: `${total} Henneberg-Fachwerke (darunter ${zeroReaction} mit einer Lagerreaktion 0) × Kurs- und Desktop-Reihenfolge: nie stecken, kein mismatch (${stuck} stecken, ${mism} Abweichungen)` });
+  checks.push({ ok: total > 400 && stuck === 0 && mism === 0, text: `${total} Henneberg-Fachwerke (darunter ${zeroReaction} mit einer Lagerreaktion 0) × beide Reihenfolgen (ab Lager A, Durchläufe): nie stecken, kein mismatch (${stuck} stecken, ${mism} Abweichungen)` });
   // Meldung beim Steckenbleiben nach Grund
   const span = { ...randomTruss(5) };
   span.bars = span.bars.filter((x) => x.id !== 0);
   span.supports = [{ node: 0, kind: 'fest', side: 'unten' }, { node: (span.nodes.length - 1) / 2, kind: 'fest', side: 'unten' }];
   const ps = planSolution(span, solveTruss(span));
   checks.push({ ok: ps.status === 'stuck' && ps.notes.some((n) => n.code === 'planStuckFixed') && !ps.notes.some((n) => n.code === 'planStuck'), text: 'Fest + Fest an beiden Enden: Meldung planStuckFixed (Lagerkräfte unbekannt), nicht „kein einfaches Fachwerk“' });
-  return { title: 'Lösungsweg-Planer: Kursreihenfolge, keine Desktop-Stillstände, Nullstab-Toleranz', checks };
+  return { title: 'Lösungsweg-Planer: Reihenfolge ab Lager A, kein Steckenbleiben, Nullstab-Toleranz', checks };
 }
 
 function zeroRuleGroup() {
@@ -665,22 +665,22 @@ function zeroRuleGroup() {
   const get = (id) => EXAMPLES.find((e) => e.id === id).model;
   const p10 = planSolution(get('kap4-b10'), solveTruss(get('kap4-b10')));
   const h10 = p10.zeroBars.hits[0];
-  checks.push({ ok: h10.rule === 2 && h10.node === 0 && h10.bars[0] === 0 && h10.reason.along === 1 && h10.reason.load === 0, text: 'Beispiel 10, Regel 2: Last in Richtung von S1 → S0 Nullstab (Fix L2: ohne Zusatzbedingung)' });
+  checks.push({ ok: h10.rule === 2 && h10.node === 0 && h10.bars[0] === 0 && h10.reason.along === 1 && h10.reason.load === 0, text: 'Rechteck mit Diagonale, Regel 2: Last in Richtung von S1 → S0 Nullstab (ohne Zusatzbedingung „anderer Knoten unbelastet“)' });
   const p1 = planSolution(get('fachwerk1'), solveTruss(get('fachwerk1')));
   const h1 = p1.zeroBars.hits[0];
-  checks.push({ ok: h1.rule === 3 && h1.node === 1 && h1.bars[0] === 11 && h1.reason.pair.join() === '0,1', text: 'Fachwerk 1, Regel 3: S0 und S1 kollinear → S11 Nullstab' });
+  checks.push({ ok: h1.rule === 3 && h1.node === 1 && h1.bars[0] === 11 && h1.reason.pair.join() === '0,1', text: 'Trapezträger, oben gelagert: Regel 3, S0 und S1 kollinear → S11 Nullstab' });
   checks.push({ ok: p1.bars.find((b) => b.bar === 11).how === 'zero' && p1.bars.find((b) => b.bar === 11).rule === 3 && p1.bars.find((b) => b.bar === 11).value === 0, text: 'Nullstab aus der Vorprüfung in der Stabübersicht (how = zero, Regel 3, Wert 0)' });
   // Regel 1 und Fix L1 (desktop-kern.md A.3): Festlager mit Reaktion 0, unbelasteter Zweistab-Knoten
   const a3 = makeModel({ nodes: [[0, 0], [1, 0], [0.5, 1], [1.5, 1]], bars: [[0, 1], [0, 2], [1, 2], [1, 3], [2, 3]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[1, 10, 270]] });
   const r3 = solveTruss(a3);
   const with1 = planSolution(a3, r3, { order: 'desktop' });
-  checks.push({ ok: with1.zeroBars.hits.length === 1 && with1.zeroBars.hits[0].rule === 1 && with1.zeroBars.hits[0].bars.join() === '3,4' && planMatchesCore(a3, r3, with1).ok, text: 'A.3: Regel 1 an Knoten 3 → S3, S4 Nullstäbe, Plan vollständig' });
+  checks.push({ ok: with1.zeroBars.hits.length === 1 && with1.zeroBars.hits[0].rule === 1 && with1.zeroBars.hits[0].bars.join() === '3,4' && planMatchesCore(a3, r3, with1).ok, text: 'Fachwerk mit unbelastetem Zweistab-Knoten 3: Regel 1 → S3, S4 Nullstäbe, Plan vollständig' });
   const without = planSolution(a3, r3, { nullCheck: false, order: 'desktop' });
-  checks.push({ ok: without.steps[0].node === 3 && without.steps[0].trigger === 'unloadedTwo' && planMatchesCore(a3, r3, without).ok, text: 'A.3 ohne Nullstab-Prüfung: Fix L1 startet am unbelasteten Zweistab-Knoten 3' });
+  checks.push({ ok: without.steps[0].node === 3 && without.steps[0].trigger === 'unloadedTwo' && planMatchesCore(a3, r3, without).ok, text: 'dasselbe ohne Nullstab-Prüfung: Start am unbelasteten Zweistab-Knoten 3' });
   const fixedSteps = without.steps.filter((s) => s.kind === 'fixed');
-  checks.push({ ok: fixedSteps.length === 1 && fixedSteps[0].node === 0 && fixedSteps[0].trigger === 'final' && fixedSteps[0].reactionResult.rx === 0 && fixedSteps[0].reactionResult.rz === 0, text: 'A.3: Festlager mit Reaktion 0 gesperrt, am Schluss einmal direkt R = −ΣF = 0' });
-  checks.push({ ok: planOrder(without) === desktopSim(a3, false).order && planOrder(with1) === desktopSim(a3, true).order, text: 'A.3: Reihenfolge wie Desktop-Nachbau (mit und ohne Nullstab-Prüfung)' });
-  return { title: 'Lösungsweg-Planer: Nullstab-Regeln, Fix L1, Festlager-Sperre', checks };
+  checks.push({ ok: fixedSteps.length === 1 && fixedSteps[0].node === 0 && fixedSteps[0].trigger === 'final' && fixedSteps[0].reactionResult.rx === 0 && fixedSteps[0].reactionResult.rz === 0, text: 'dasselbe: Festlager mit Reaktion 0 gesperrt, am Schluss einmal direkt R = −ΣF = 0' });
+  checks.push({ ok: planOrder(without) === desktopSim(a3, false).order && planOrder(with1) === desktopSim(a3, true).order, text: 'dasselbe: Reihenfolge wie die Vergleichsrechnung (mit und ohne Nullstab-Prüfung)' });
+  return { title: 'Lösungsweg-Planer: Nullstab-Regeln, unbelasteter Zweistab-Knoten, Festlager-Sperre', checks };
 }
 
 function specialGroup() {
@@ -691,7 +691,7 @@ function specialGroup() {
   const pc = planSolution(cx, rc);
   checks.push({ ok: rc.ok && pc.ok && pc.status === 'stuck' && !pc.complete && pc.steps.length === 0, text: `nicht einfaches Fachwerk: Kern löst (${rc.status}), Knotenverfahren bleibt stecken` });
   checks.push({ ok: pc.stuck.openBars.length === 9 && pc.stuck.nodes.length === 6 && pc.stuck.nodes.every((n) => n.reason === 'tooMany' && n.unknown.length === 3) && pc.notes.some((n) => n.code === 'planStuck'), text: 'stuck: 9 offene Stäbe, 6 Knoten mit je 3 Unbekannten, Meldung planStuck' });
-  checks.push({ ok: pc.reactions.method === 'moment' && pc.mismatches.length === 0 && desktopSim(cx).open === 9, text: 'stuck: Lagerreaktionen trotzdem gerechnet, kein mismatch; Desktop-Nachbau bleibt ebenso stecken' });
+  checks.push({ ok: pc.reactions.method === 'moment' && pc.mismatches.length === 0 && desktopSim(cx).open === 9, text: 'stuck: Lagerreaktionen trotzdem gerechnet, kein mismatch; die Vergleichsrechnung bleibt ebenso stecken' });
   // Knotenschritt für einen frei gewählten Knoten (alle anderen Stabkräfte aus dem Kern)
   const ns = nodeStep(cx, rc, 2);
   checks.push({ ok: ns.ok && ns.kind === 'two' && ns.results.length === 2 && ns.mismatches.length === 0 && ns.results.every((r) => close(r.value, r.ref)), text: 'nodeStep am Knoten 2 des nicht einfachen Fachwerks: 2×2-System = Kern' });
@@ -708,17 +708,17 @@ function specialGroup() {
   const square = (bars) => makeModel({ nodes: [[0, 0], [0, 1], [1, 1], [1, 0]], bars, supports: [[0, 'fest', 'unten'], [3, 'los', 'unten']], loads: [[2, 10, 270]] });
   const under = square([[0, 3], [0, 1], [1, 2], [2, 3]]);
   const pu = planSolution(under, solveTruss(under));
-  checks.push({ ok: !pu.ok && pu.status === 'unsolved' && pu.steps.length === 0 && pu.reactions === null && pu.determinacy.verdict === 'under' && pu.determinacy.form === 'course' && pu.determinacy.rhs === 5 && pu.determinacy.diff === -1, text: 'labil (Bild 20): nur Bestimmtheit, s = 4 < 2k − 3 = 5' });
+  checks.push({ ok: !pu.ok && pu.status === 'unsolved' && pu.steps.length === 0 && pu.reactions === null && pu.determinacy.verdict === 'under' && pu.determinacy.form === 'course' && pu.determinacy.rhs === 5 && pu.determinacy.diff === -1, text: 'labil (Quadrat ohne Diagonale): nur Bestimmtheit, s = 4 < 2k − 3 = 5' });
   const over = square([[0, 3], [0, 1], [1, 2], [2, 3], [0, 2], [1, 3]]);
   const po = planSolution(over, solveTruss(over));
-  checks.push({ ok: po.status === 'unsolved' && po.determinacy.verdict === 'over' && po.determinacy.diff === 1 && po.determinacy.redundant.count === 1, text: 'unbestimmt (Bild 19): verdict over, 1 zu viel' });
+  checks.push({ ok: po.status === 'unsolved' && po.determinacy.verdict === 'over' && po.determinacy.diff === 1 && po.determinacy.redundant.count === 1, text: 'unbestimmt (Quadrat mit zwei Diagonalen): verdict over, 1 zu viel' });
   const ok = planSolution(square([[0, 3], [0, 1], [1, 2], [2, 3], [0, 2]]), solveTruss(square([[0, 3], [0, 1], [1, 2], [2, 3], [0, 2]])));
-  checks.push({ ok: ok.determinacy.verdict === 'determinate' && ok.determinacy.k === 4 && ok.determinacy.s === 5 && ok.determinacy.r === 3 && ok.determinacy.fixed === 1 && ok.determinacy.rollers === 1 && ok.status === 'complete', text: 'bestimmt (Bild 18): s = 5 = 2 · 4 − 3, Kursform' });
+  checks.push({ ok: ok.determinacy.verdict === 'determinate' && ok.determinacy.k === 4 && ok.determinacy.s === 5 && ok.determinacy.r === 3 && ok.determinacy.fixed === 1 && ok.determinacy.rollers === 1 && ok.status === 'complete', text: 'bestimmt (Quadrat mit einer Diagonale): s = 5 = 2 · 4 − 3 (Form für Fest + Los)' });
   const ff = planSolution(EXAMPLES.find((e) => e.id === 'kap4-b9').model, solveTruss(EXAMPLES.find((e) => e.id === 'kap4-b9').model));
   checks.push({ ok: ff.determinacy.form === 'general' && ff.determinacy.r === 4 && ff.determinacy.rhs === 2, text: 'Fest + Fest: allgemeine Form s = 2k − r mit r = 4' });
   const mech = makeModel({ nodes: [[0, 1], [1, 1], [2, 1], [3, 1], [3, 0], [2, 0], [1, 0], [0, 0]], bars: [[7, 0], [7, 6], [1, 6], [0, 1], [0, 6], [7, 1], [6, 5], [1, 2], [2, 5], [5, 4], [3, 4], [2, 3], [5, 3]], supports: [[7, 'fest', 'unten'], [4, 'los', 'unten']], loads: [[2, 10, 270]] });
   const pm = planSolution(mech, solveTruss(mech));
-  checks.push({ ok: pm.status === 'unsolved' && pm.determinacy.verdict === 'mechanism' && pm.determinacy.diff === 0, text: 'Mechanismus (Bild 21): Zählregel erfüllt, verdict mechanism' });
+  checks.push({ ok: pm.status === 'unsolved' && pm.determinacy.verdict === 'mechanism' && pm.determinacy.diff === 0, text: 'Mechanismus (drei Felder, das mittlere ohne Diagonale): Zählregel erfüllt, verdict mechanism' });
   return { title: 'Lösungsweg-Planer: nicht einfaches Fachwerk, nodeStep, Bestimmtheit', checks };
 }
 
@@ -748,7 +748,7 @@ function randomGroup() {
   }
   checks.push({ ok: solved === 300 && bad === 0, text: `300 Zufallsfachwerke (randomTruss) × mit/ohne Nullstab-Prüfung und mit DP B: Planer vollständig, kein mismatch (${bad} Fehler)` });
   checks.push({ ok: worst < 1e-9, text: `Planer = Kern, grösste Abweichung ${worst.toExponential(1)} · F` });
-  checks.push({ ok: orderDiff === 0, text: `Knotenreihenfolge und Nullstäbe wie Desktop-Nachbau (${orderDiff} Abweichungen)` });
+  checks.push({ ok: orderDiff === 0, text: `Knotenreihenfolge und Nullstäbe wie die Vergleichsrechnung (${orderDiff} Abweichungen)` });
   checks.push({ ok: inner < 1e-12, text: `Knotenschritte in sich stimmig (${inner.toExponential(1)} · F)` });
   return { title: 'Lösungsweg-Planer: Zufallsfachwerke (randomTruss)', checks };
 }
@@ -785,10 +785,10 @@ function supportVariantGroup() {
       if (!fine) count[key][1]++;
     }
   }
-  checks.push({ ok: count.cantilever[0] === 150 && count.cantilever[1] === 0, text: `150 × Fest + Fest als Kragträger: vollständig, Festlager direkt, Reihenfolge wie Desktop-Nachbau (${count.cantilever[1]} Fehler)` });
-  checks.push({ ok: count.wall[0] === 150 && count.wall[1] === 0, text: `150 × Festlager + Wandlager (Loslager rechts): ΣM liefert R_x, vollständig, wie Desktop-Nachbau (${count.wall[1]} Fehler)` });
-  checks.push({ ok: count.span[0] === 150 && count.span[1] === 0, text: `150 × Fest + Fest an beiden Enden: Kern löst, Knotenverfahren bleibt wie in der Desktop-App stecken, Reaktionen offen (${count.span[1]} Fehler)` });
-  checks.push({ ok: stuckSame === 450, text: `Planer bleibt genau dann stecken, wenn der Desktop-Nachbau stecken bleibt (${stuckSame}/450)` });
+  checks.push({ ok: count.cantilever[0] === 150 && count.cantilever[1] === 0, text: `150 × Fest + Fest als Kragträger: vollständig, Festlager direkt, Reihenfolge wie die Vergleichsrechnung (${count.cantilever[1]} Fehler)` });
+  checks.push({ ok: count.wall[0] === 150 && count.wall[1] === 0, text: `150 × Festlager + Wandlager (Loslager rechts): ΣM liefert R_x, vollständig, wie die Vergleichsrechnung (${count.wall[1]} Fehler)` });
+  checks.push({ ok: count.span[0] === 150 && count.span[1] === 0, text: `150 × Fest + Fest an beiden Enden: Kern löst, Knotenverfahren bleibt wie die Vergleichsrechnung stecken, Reaktionen offen (${count.span[1]} Fehler)` });
+  checks.push({ ok: stuckSame === 450, text: `Planer bleibt genau dann stecken, wenn die Vergleichsrechnung stecken bleibt (${stuckSame}/450)` });
   return { title: 'Lösungsweg-Planer: Zufallsfachwerke mit Fest + Fest und Wandlager', checks };
 }
 
@@ -817,11 +817,11 @@ function generatorGroup() {
       if (sim.order !== planOrder(plan) || sim.zero !== planZero(plan)) orderDiff++;
     }
   }
-  checks.push({ ok: solved === 300 && bad === 0, text: `300 Fachwerke aus dem Desktop-Generator (gen.js, Seeds 7919·i) × mit/ohne Nullstab-Prüfung: Planer vollständig, kein mismatch (${bad} Fehler)` });
+  checks.push({ ok: solved === 300 && bad === 0, text: `300 zufällige .bb2d-Projekte (Startwerte 7919·i) × mit/ohne Nullstab-Prüfung: Planer vollständig, kein mismatch (${bad} Fehler)` });
   checks.push({ ok: worst < 1e-9, text: `Planer = Kern, grösste Abweichung ${worst.toExponential(1)} · F` });
-  checks.push({ ok: orderDiff === 0, text: `Reihenfolge und Nullstäbe wie Desktop-Nachbau (${orderDiff} Abweichungen, ${zeroHits} Nullstab-Treffer)` });
+  checks.push({ ok: orderDiff === 0, text: `Reihenfolge und Nullstäbe wie die Vergleichsrechnung (${orderDiff} Abweichungen, ${zeroHits} Nullstab-Treffer)` });
   checks.push({ ok: walls > 50, text: `darunter ${walls} gedrehte Fachwerke mit Wandlager (Fest links + Los links)` });
-  return { title: 'Lösungsweg-Planer: Desktop-Zufallsgenerator', checks };
+  return { title: 'Lösungsweg-Planer: zufällige .bb2d-Projekte', checks };
 }
 
 function messageGroup() {

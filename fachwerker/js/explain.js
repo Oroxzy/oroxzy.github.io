@@ -17,8 +17,8 @@ export function whyDeterminacy(x) {
     L(`Jeder Knoten liefert zwei Gleichgewichtsbedingungen (ΣH = 0 und ΣV = 0), zusammen 2·k = ${2 * x.k} Gleichungen. Unbekannt sind die s = ${x.s} Stabkräfte und die r = ${x.r} Lagerkomponenten. Statisch bestimmt heisst: gleich viele Unbekannte wie Gleichungen, s + r = 2·k.`,
       `Every node gives two equilibrium conditions (ΣH = 0 and ΣV = 0), in total 2·k = ${2 * x.k} equations. Unknown are the s = ${x.s} bar forces and the r = ${x.r} support components. Statically determinate means: as many unknowns as equations, s + r = 2·k.`),
     x.form === 'course'
-      ? L('Ein Festlager hält in zwei Richtungen (2 Komponenten), ein Loslager in einer (1 Komponente): r = 3. Daraus wird die Kursformel s = 2·k − 3.',
-        'A pinned support holds in two directions (2 components), a roller support in one (1 component): r = 3. This gives the course formula s = 2·k − 3.')
+      ? L('Ein Festlager hält in zwei Richtungen (2 Komponenten), ein Loslager in einer (1 Komponente): r = 3. Daraus wird die bekannte Form s = 2·k − 3 für ein Fachwerk mit einem Fest- und einem Loslager.',
+        'A pinned support holds in two directions (2 components), a roller support in one (1 component): r = 3. This gives the familiar form s = 2·k − 3 for a truss with one pinned and one roller support.')
       : L(`Hier ist r = ${x.r} (Festlager 2, Loslager 1 Komponente) – darum die allgemeine Form s + r = 2·k.`,
         `Here r = ${x.r} (pinned support 2, roller support 1 component) – hence the general form s + r = 2·k.`),
   ];
@@ -26,17 +26,17 @@ export function whyDeterminacy(x) {
     paragraphs.push(L(`Hier geht die Zählung nicht auf, das Fachwerk ist trotzdem im Gleichgewicht: Am Knoten ${x.free} liegen alle Stäbe und die Lagerrichtung auf einer Linie. Quer dazu hält ihn nichts – aber es wirkt auch keine Last in diese Richtung. Die Gleichung quer dazu heisst dann nur 0 = 0 (z. B. B<sub>x</sub> = 0, weil an B nur ein senkrechter Stab hängt). Schon eine kleine Querlast würde das System bewegen.`,
       `Here the count does not work out, yet the truss is in equilibrium: at node ${x.free} all bars and the support direction lie on one line. Nothing holds it across that line – but no load acts in that direction either. The equation across it is just 0 = 0 (e.g. B<sub>x</sub> = 0 because only a vertical bar is attached at B). Even a small transverse load would move the system.`));
   } else if (x.verdict === 'mechanism') {
-    paragraphs.push(L(`Die Zählregel ist nur eine notwendige Bedingung. Hier stimmt sie, trotzdem ist ein Teil beweglich (Knoten ${x.free}) – typisch ist ein Viereck ohne Diagonale wie im Skript, Bild 21. Abhilfe: eine Diagonale einsetzen bzw. einen Stab dorthin verschieben.`,
-      `The counting rule is only a necessary condition. Here it holds, yet part of the truss can move (nodes ${x.free}) – typically a rectangle without a diagonal as in figure 21 of the script. Remedy: add a diagonal or move a bar there.`));
+    paragraphs.push(L(`Die Zählregel ist nur eine notwendige Bedingung. Hier stimmt sie, trotzdem ist ein Teil beweglich (Knoten ${x.free}) – typisch ist ein Viereck ohne Diagonale, das sich zu einem Parallelogramm verschieben lässt. Abhilfe: eine Diagonale einsetzen bzw. einen Stab dorthin verschieben.`,
+      `The counting rule is only a necessary condition. Here it holds, yet part of the truss can move (nodes ${x.free}) – typically a rectangle without a diagonal, which can shift into a parallelogram. Remedy: add a diagonal or move a bar there.`));
   } else if (x.verdict === 'under' || x.verdict === 'supports') {
     paragraphs.push(L(`Hier fehlen Bindungen: Mit weniger Stäben oder Lagerkomponenten als Gleichungen ist das Fachwerk labil – es kann sich bewegen${x.free ? ` (bewegliche Knoten ${x.free})` : ''}.`,
       `Here constraints are missing: with fewer bars or support components than equations, the truss is unstable – it can move${x.free ? ` (movable nodes ${x.free})` : ''}.`));
   } else if (x.verdict === 'over') {
-    paragraphs.push(L(`Hier gibt es mehr Unbekannte als Gleichungen: Das Fachwerk ist statisch unbestimmt${x.redundant ? `, überzählig ist ein Stab aus ${x.redundant}` : ''}. Solche Systeme rechnet man mit den Verformungen (später im Studium); mit dem Gleichgewicht allein geht es nicht.`,
-      `Here there are more unknowns than equations: the truss is statically indeterminate${x.redundant ? `, one of ${x.redundant} is redundant` : ''}. Such systems are calculated with the deformations (later in the course); equilibrium alone is not enough.`));
+    paragraphs.push(L(`Hier gibt es mehr Unbekannte als Gleichungen: Das Fachwerk ist statisch unbestimmt${x.redundant ? `, überzählig ist ein Stab aus ${x.redundant}` : ''}. Solche Systeme rechnet man zusätzlich mit den Verformungen (z. B. Kraftgrössenverfahren); mit dem Gleichgewicht allein geht es nicht.`,
+      `Here there are more unknowns than equations: the truss is statically indeterminate${x.redundant ? `, one of ${x.redundant} is redundant` : ''}. Such systems are calculated with the deformations as well (e.g. the force method); equilibrium alone is not enough.`));
   } else {
-    paragraphs.push(L('Die Zählregel ist nur eine notwendige Bedingung: Ein Feld ohne Diagonale macht ein Fachwerk trotz richtiger Zahl beweglich (Skript, Bild 21). Die App prüft das zusätzlich – hier ist kein Knoten beweglich.',
-      'The counting rule is only a necessary condition: a panel without a diagonal makes a truss movable despite the right count (script, figure 21). The app checks this as well – here no node can move.'));
+    paragraphs.push(L('Die Zählregel ist nur eine notwendige Bedingung: Ein Feld ohne Diagonale (ein Viereck aus vier Stäben) macht ein Fachwerk trotz richtiger Zahl beweglich. Die App prüft das zusätzlich – hier ist kein Knoten beweglich.',
+      'The counting rule is only a necessary condition: a panel without a diagonal (a rectangle of four bars) makes a truss movable despite the right count. The app checks this as well – here no node can move.'));
   }
   return why(x.form === 'course' ? L('Warum s = 2·k − 3?', 'Why s = 2·k − 3?') : L('Warum s + r = 2·k?', 'Why s + r = 2·k?'), paragraphs);
 }
@@ -50,11 +50,11 @@ export function whyMoment(x) {
       `The support forces at ${x.pivot} do not turn about the pivot ${x.pivot} – their lever arm is 0. So only <b>${x.unknown}</b> remains unknown in ΣM = 0.`),
     L(`Hebelarm = senkrechter Abstand der Wirkungslinie vom Drehpunkt: bei senkrechten Kräften der waagrechte Abstand, bei waagrechten Kräften der Höhenunterschied. ${x.unknown} hat den Hebelarm ${x.lever} m.${x.zero ? ` Keinen Hebelarm haben ${x.zero} (Wirkungslinie durch ${x.pivot}).` : ''}`,
       `Lever arm = perpendicular distance of the line of action from the pivot: the horizontal distance for vertical forces, the difference in height for horizontal forces. ${x.unknown} has the lever arm ${x.lever} m.${x.zero ? ` No lever arm: ${x.zero} (line of action through ${x.pivot}).` : ''}`),
-    L('Vorzeichen: <span class="fw-rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv, <span class="fw-rot" data-rot="ccw">↺</span> dagegen negativ. Im Kurs zählen auch die Glieder mit dem Drehsinn des ersten Glieds positiv – das Ergebnis ist dasselbe.',
-      'Signs: <span class="fw-rot" data-rot="cw">↻</span> clockwise positive, <span class="fw-rot" data-rot="ccw">↺</span> anticlockwise negative. In the course the terms turning like the first term may also count positive – the result is the same.'),
+    L('Vorzeichen: <span class="fw-rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv, <span class="fw-rot" data-rot="ccw">↺</span> dagegen negativ. Man kann auch den Drehsinn des ersten Glieds als positiv festlegen – das Ergebnis ist dasselbe.',
+      'Signs: <span class="fw-rot" data-rot="cw">↻</span> clockwise positive, <span class="fw-rot" data-rot="ccw">↺</span> anticlockwise negative. You may also take the turning sense of the first term as positive – the result is the same.'),
     x.loose
-      ? L(`Der Drehpunkt darf auch am Loslager liegen (wie im Kurs „DP: ${x.pivot}“). Dann liefert ΣM die Festlagerkraft ${x.unknown}.`,
-        `The pivot may also be at the roller support (as in the course). Then ΣM gives the pinned support force ${x.unknown}.`)
+      ? L(`Der Drehpunkt darf auch am Loslager liegen (hier DP: ${x.pivot}). Dann liefert ΣM die Festlagerkraft ${x.unknown}.`,
+        `The pivot may also be at the roller support (here ${x.pivot}). Then ΣM gives the pinned support force ${x.unknown}.`)
       : '',
     typical('Hebelarm vom falschen Punkt aus gemessen oder schräg statt senkrecht zur Kraft.', 'lever arm measured from the wrong point, or along the slope instead of perpendicular to the force.'),
   ]);
@@ -146,10 +146,10 @@ export function whyNode(x) {
     paragraphs.push(L('Mit nur einer Unbekannten reicht eine Gleichung (die mit dem grösseren Anteil des Stabs). Die andere ist eine Kontrolle: Sie muss 0 = 0 ergeben.',
       'With only one unknown, one equation is enough (the one with the larger share of the bar). The other one is a check: it must give 0 = 0.'));
   } else if (x.method === 'cramer') {
-    paragraphs.push(L('Cramer’sche Regel (wie die Desktop-App): ΣH und ΣV bilden ein lineares 2×2-System. Δ ist die Determinante der Beiwerte; für Δ₁ ersetzt man die erste Spalte durch die rechte Seite, für Δ₂ die zweite. Dann ist die erste Unbekannte Δ₁/Δ, die zweite Δ₂/Δ. Ist Δ = 0, liegen beide Stäbe auf einer Geraden – dann gibt es keine eindeutige Lösung.',
-      'Cramer’s rule (as in the desktop app): ΣH and ΣV form a linear 2×2 system. Δ is the determinant of the coefficients; for Δ₁ the first column is replaced by the right-hand side, for Δ₂ the second. Then the first unknown is Δ₁/Δ, the second Δ₂/Δ. If Δ = 0, both bars lie on one line – then there is no unique solution.'));
-    paragraphs.push(L(`<i>Von Hand oft schneller – Einsetzen (Kursweg):</i> Steht in einer Gleichung nur ${x.firstBar}, diese zuerst lösen und das Ergebnis in die andere einsetzen; sonst eine Gleichung nach einer Unbekannten auflösen und einsetzen. Beide Wege geben dasselbe Ergebnis.`,
-      `<i>Often faster by hand – substitution (course method):</i> if one equation contains only ${x.firstBar}, solve it first and insert the result in the other; otherwise solve one equation for one unknown and insert it. Both ways give the same result.`));
+    paragraphs.push(L('Cramer’sche Regel: ΣH und ΣV bilden ein lineares 2×2-System. Δ ist die Determinante der Beiwerte; für Δ₁ ersetzt man die erste Spalte durch die rechte Seite, für Δ₂ die zweite. Dann ist die erste Unbekannte Δ₁/Δ, die zweite Δ₂/Δ. Ist Δ = 0, liegen beide Stäbe auf einer Geraden – dann gibt es keine eindeutige Lösung.',
+      'Cramer’s rule: ΣH and ΣV form a linear 2×2 system. Δ is the determinant of the coefficients; for Δ₁ the first column is replaced by the right-hand side, for Δ₂ the second. Then the first unknown is Δ₁/Δ, the second Δ₂/Δ. If Δ = 0, both bars lie on one line – then there is no unique solution.'));
+    paragraphs.push(L(`<i>Von Hand oft schneller – Einsetzen:</i> Steht in einer Gleichung nur ${x.firstBar}, diese zuerst lösen und das Ergebnis in die andere einsetzen; sonst eine Gleichung nach einer Unbekannten auflösen und einsetzen. Beide Wege geben dasselbe Ergebnis.`,
+      `<i>Often faster by hand – substitution:</i> if one equation contains only ${x.firstBar}, solve it first and insert the result in the other; otherwise solve one equation for one unknown and insert it. Both ways give the same result.`));
   } else if (x.method === 'express') {
     paragraphs.push(L(`Hier enthalten beide Gleichungen beide Unbekannten. Darum ΣH nach ${x.firstBar} auflösen, in ΣV einsetzen und zurückrechnen (Einsetzungsverfahren).`,
       `Here both equations contain both unknowns. So solve ΣH for ${x.firstBar}, insert it in ΣV and calculate back (substitution).`));
@@ -195,8 +195,8 @@ export function whyRitterCut(x) {
     L(`Am abgeschnittenen Teil gelten drei Gleichgewichtsbedingungen (ΣH, ΣV, ΣM). Mehr als drei unbekannte Stabkräfte lassen sich damit nicht bestimmen – darum schneidet der Schnitt genau drei Stäbe (${x.bars}).`,
       `Three equilibrium conditions hold for the cut-off part (ΣH, ΣV, ΣM). More than three unknown bar forces cannot be found with them – that is why the section cuts exactly three bars (${x.bars}).`),
     x.support
-      ? L(`Gerechnet wird wie im Kurs am Teil mit Lager ${x.support}. Der andere Teil gibt dasselbe Ergebnis, braucht aber andere Kräfte.`,
-        `As in the course, the part with support ${x.support} is used. The other part gives the same result but needs other forces.`)
+      ? L(`Gerechnet wird am Teil mit Lager ${x.support}, dessen Lagerkräfte schon bekannt sind. Der andere Teil gibt dasselbe Ergebnis, braucht aber andere Kräfte.`,
+        `The part with support ${x.support} is used, whose support reactions are already known. The other part gives the same result but needs other forces.`)
       : L('Gerechnet wird am Teil, an dem weniger Kräfte angreifen; der andere Teil gibt dasselbe Ergebnis.', 'The part with fewer forces is used; the other part gives the same result.'),
     L('Die geschnittenen Stäbe werden als Zug angesetzt: Der Pfeil zeigt vom Teil weg. Ein negatives Ergebnis heisst Druck.', 'The cut bars are assumed in tension: the arrow points away from the part. A negative result means compression.'),
   ]);
@@ -222,7 +222,7 @@ export function whyRitterParallel(x) {
   return why(L(`Warum Σ${x.axis === 'P' ? 'F⊥' : x.axis} statt ΣM?`, `Why Σ${x.axis === 'P' ? 'F⊥' : x.axis} instead of ΣM?`), [
     L(`Die beiden anderen Stäbe (${x.others}) sind parallel – sie schneiden sich nicht, es gibt keinen Drehpunkt. Sie haben aber keinen ${axisText} Anteil: In dieser Gleichung bleibt nur <b>${x.bar}</b>.`,
       `The two other bars (${x.others}) are parallel – they do not intersect, so there is no pivot. But they have no ${axisText} component: only <b>${x.bar}</b> remains in this equation.`),
-    L('So rechnet man im Kurs auch die Diagonalen zwischen parallelen Gurten.', 'This is also how the course calculates the diagonals between parallel chords.'),
+    L('So rechnet man üblicherweise auch die Diagonalen zwischen parallelen Gurten.', 'This is also the usual way to calculate the diagonals between parallel chords.'),
   ]);
 }
 

@@ -63,10 +63,10 @@ function exampleGroup() {
   for (const ex of EXAMPLES) {
     const result = solveTruss(ex.model);
     if (ex.expected.mechanism) {
-      checks.push({ ok: result.status === 'unstable' && !!result.mechanism, text: `${ex.id}: als labil erkannt (${result.status})` });
+      checks.push({ ok: result.status === 'unstable' && !!result.mechanism, text: `${ex.title}: als labil erkannt (${result.status})` });
       continue;
     }
-    checks.push({ ok: result.ok, text: `${ex.id}: gelöst (${result.status})` });
+    checks.push({ ok: result.ok, text: `${ex.title}: gelöst (${result.status})` });
     if (!result.ok) continue;
     // Kurswerte (Handlösung, teils grafisch abgelesen und auf ganze kN gerundet): grob gleich
     if (ex.course && ex.course.N) {
@@ -76,7 +76,7 @@ function exampleGroup() {
         if (i < 0) continue;
         if (Math.abs(result.N[i] - value) > Math.max(1, 0.1 * Math.abs(value))) off++;
       }
-      checks.push({ ok: off === 0, text: `${ex.id}: Kurswerte (${ex.course.how || 'Handlösung'}) innerhalb der Ablesegenauigkeit (${off} daneben)` });
+      checks.push({ ok: off === 0, text: `${ex.title}: Vergleichswerte der Handlösung innerhalb der Ablesegenauigkeit (${off} daneben)` });
     }
     let worst = 0;
     ex.model.bars.forEach((bar, i) => {
@@ -86,11 +86,11 @@ function exampleGroup() {
       const [rx, rz] = ex.expected.R[r.node];
       worst = Math.max(worst, Math.abs((r.rx || 0) - rx), Math.abs((r.rz || 0) - rz));
     });
-    checks.push({ ok: worst < 1e-6, text: `${ex.id}: Stab- und Lagerkräfte wie der unabhängige Gauss-Löser (grösste Abweichung ${worst.toExponential(1)} kN)` });
+    checks.push({ ok: worst < 1e-6, text: `${ex.title}: Stab- und Lagerkräfte wie der unabhängige Gauss-Löser (grösste Abweichung ${worst.toExponential(1)} kN)` });
     const res = maxResidual(ex.model, result);
-    checks.push({ ok: res < 1e-9, text: `${ex.id}: Probe an allen Knoten ΣFx = ΣFz = 0 (Rest ${res.toExponential(1)} kN)` });
+    checks.push({ ok: res < 1e-9, text: `${ex.title}: Probe an allen Knoten ΣFx = ΣFz = 0 (Rest ${res.toExponential(1)} kN)` });
   }
-  return { title: 'Unterrichtsbeispiele (Desktop-Vorlagen) gegen Sollwerte', checks };
+  return { title: 'Beispiele gegen Sollwerte', checks };
 }
 
 function statusGroup() {
@@ -98,13 +98,13 @@ function statusGroup() {
   // Skript Kapitel 5, Bild 18: 4 Knoten, 5 Stäbe, stabil und bestimmt
   const square = (bars) => makeModel({ nodes: [[0, 0], [0, 1], [1, 1], [1, 0]], bars, supports: [[0, 'fest', 'unten'], [3, 'los', 'unten']], loads: [[2, 10, 270]] });
   const ok = solveTruss(square([[0, 3], [0, 1], [1, 2], [2, 3], [0, 2]]));
-  checks.push({ ok: ok.status === 'ok', text: 'Bild 18: 5 Stäbe, 4 Knoten → statisch bestimmt' });
+  checks.push({ ok: ok.status === 'ok', text: 'Quadrat mit einer Diagonale: 5 Stäbe, 4 Knoten → statisch bestimmt' });
   // Bild 19: 6 Stäbe → statisch unbestimmt
   const over = solveTruss(square([[0, 3], [0, 1], [1, 2], [2, 3], [0, 2], [1, 3]]));
-  checks.push({ ok: over.status === 'indeterminate' && over.redundant && over.redundant.count === 1, text: 'Bild 19: 6 Stäbe, 4 Knoten → statisch unbestimmt, 1 zu viel' });
+  checks.push({ ok: over.status === 'indeterminate' && over.redundant && over.redundant.count === 1, text: 'Quadrat mit zwei Diagonalen: 6 Stäbe, 4 Knoten → statisch unbestimmt, 1 zu viel' });
   // Bild 20: 4 Stäbe → labil
   const under = solveTruss(square([[0, 3], [0, 1], [1, 2], [2, 3]]));
-  checks.push({ ok: under.status === 'unstable' && under.errors[0].code === 'countLow', text: 'Bild 20: 4 Stäbe, 4 Knoten → labil (Zählregel)' });
+  checks.push({ ok: under.status === 'unstable' && under.errors[0].code === 'countLow', text: 'Quadrat ohne Diagonale: 4 Stäbe, 4 Knoten → labil (Zählregel)' });
   // Bild 21: 13 = 2·8 − 3, aber Feld 2 ohne Diagonale → labil, Mechanismus
   const n = { 1: [0, 1], 2: [1, 1], 3: [2, 1], 4: [3, 1], 5: [3, 0], 6: [2, 0], 7: [1, 0], 8: [0, 0] };
   const ids = [1, 2, 3, 4, 5, 6, 7, 8];
@@ -112,28 +112,28 @@ function statusGroup() {
   const bars21 = [[8, 1], [8, 7], [2, 7], [1, 2], [1, 7], [8, 2], [7, 6], [2, 3], [3, 6], [6, 5], [4, 5], [3, 4], [6, 4]].map(([a, b]) => [pick(a), pick(b)]);
   const m21 = makeModel({ nodes: ids.map((i) => n[i]), bars: bars21, supports: [[pick(8), 'fest', 'unten'], [pick(5), 'los', 'unten']], loads: [[pick(3), 10, 270]] });
   const r21 = solveTruss(m21);
-  checks.push({ ok: r21.status === 'unstable' && r21.errors[0].code === 'mechanism' && r21.mechanism.nodes.length > 0, text: `Bild 21: s = 2k − 3 erfüllt, Teilsystem labil → Mechanismus erkannt (bewegliche Knoten: ${r21.mechanism ? r21.mechanism.nodes.length : 0})` });
+  checks.push({ ok: r21.status === 'unstable' && r21.errors[0].code === 'mechanism' && r21.mechanism.nodes.length > 0, text: `drei Felder, das mittlere ohne Diagonale: s = 2k − 3 erfüllt, Teilsystem labil → Mechanismus erkannt (bewegliche Knoten: ${r21.mechanism ? r21.mechanism.nodes.length : 0})` });
   // Desktop-Guard (sinngemäss): hängender V-Träger mit zwei Festlagern, N = +√50, R(K0) = (−5; +5), R(K2) = (+5; +5)
   const v = makeModel({ nodes: [[0, 0], [5, -5], [10, 0]], bars: [[0, 1], [1, 2]], supports: [[0, 'fest', 'unten'], [2, 'fest', 'unten']], loads: [[1, 10, 270]] });
   const rv = solveTruss(v);
   checks.push({ ok: rv.ok && close(rv.N[0], Math.sqrt(50)) && close(rv.N[1], Math.sqrt(50)) && close(rv.reactions[0].rx, -5) && close(rv.reactions[0].rz, 5) && close(rv.reactions[1].rx, 5) && close(rv.reactions[1].rz, 5), text: 'hängender V-Träger mit zwei Festlagern: N = +√50, R = (∓5; +5)' });
   // Kollineare Kette ohne Steifigkeit quer → Mechanismus
   const chain = makeModel({ nodes: [[0, 0], [1, 0], [2, 0]], bars: [[0, 1], [1, 2]], supports: [[0, 'fest', 'unten'], [2, 'fest', 'unten']], loads: [[1, 1, 270]] });
-  checks.push({ ok: solveTruss(chain).status === 'unstable', text: 'Desktop-Guard: kollineare Dreiknotenkette ist labil' });
+  checks.push({ ok: solveTruss(chain).status === 'unstable', text: 'Knoten auf einer Geraden zwischen zwei Stäben, Last quer dazu → labil' });
   // Dynamikbereich: 1e12 neben 1 bleibt im Gleichgewicht, Kleinkraft bleibt erhalten
   const big = makeModel({ nodes: [[0, 0], [2, 0], [1, 1]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 1e12, 270], [2, 1, 0]] });
   const rb = solveTruss(big);
-  checks.push({ ok: rb.ok && maxResidual(big, rb) / 1e12 < 1e-11, text: 'Desktop-Guard: Lasten 1e12 und 1 kN zusammen im Gleichgewicht' });
+  checks.push({ ok: rb.ok && maxResidual(big, rb) / 1e12 < 1e-11, text: 'Lasten 1e12 kN und 1 kN am selben Knoten: Gleichgewicht bleibt erfüllt' });
   const small = makeModel({ nodes: [[0, 0], [2, 0], [1, 1]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 1e-13, 270]] });
   const rs = solveTruss(small);
-  checks.push({ ok: rs.ok && rs.N.some((value) => Math.abs(value) > 1e-14), text: 'Desktop-Guard: Kraft 1e-13 kN wird nicht zu 0' });
+  checks.push({ ok: rs.ok && rs.N.some((value) => Math.abs(value) > 1e-14), text: 'sehr kleine Last 1e-13 kN: Stabkräfte werden nicht zu 0' });
   // Kurs Kap. 4, B10: A fest, B los mit nur einem senkrechten Stab → beweglich, aber im Gleichgewicht (Bx = 0)
   const b10 = clone(EXAMPLES.find((e) => e.id === 'kap4-b10').model);
   const bIndex = b10.supports.findIndex((sp) => sp.node === 2);
   b10.supports[bIndex] = { node: 2, kind: 'los', side: 'unten' };
   const r10 = solveTruss(b10);
   const ref10 = solveTruss(EXAMPLES.find((e) => e.id === 'kap4-b10').model);
-  checks.push({ ok: r10.ok && r10.warnings.some((w) => w.code === 'mechanismUnloaded') && r10.mechanism && r10.N.every((v, i) => close(v, ref10.N[i])), text: 'Kurs Kap. 4 B10 mit Loslager B: gelöst mit Hinweis „beweglich, aber im Gleichgewicht“ (Bx = 0), Werte wie mit zwei Festlagern' });
+  checks.push({ ok: r10.ok && r10.warnings.some((w) => w.code === 'mechanismUnloaded') && r10.mechanism && r10.N.every((v, i) => close(v, ref10.N[i])), text: 'Rechteck mit Diagonale, B als Loslager: gelöst mit Hinweis „beweglich, aber im Gleichgewicht“ (Bx = 0), Werte wie mit zwei Festlagern' });
   const b10x = clone(b10);
   b10x.loads.push({ id: 99, node: 2, F: 1, angle: 0, name: '' });
   checks.push({ ok: solveTruss(b10x).status === 'unstable', text: 'dieselbe Lagerung mit Last quer dazu → labil' });
@@ -169,7 +169,7 @@ function statusGroup() {
   checks.push({ ok: rWall.ok && rWall.warnings.some((w) => w.code === 'mechanismUnloaded') && rWall.mechanism.nodes.length === 1, text: 'Wandlager mit nur waagrechtem Stab, keine Last dort → im Gleichgewicht mit Hinweis' });
   wall.loads.push({ id: 5, node: 0, F: 1, angle: 270, name: '' });
   checks.push({ ok: solveTruss(wall).status === 'unstable', text: 'dieselbe Konsole mit Last quer am Wandlager → labil' });
-  return { title: 'Bestimmtheit, Stabilität und Grenzfälle (Skript Kapitel 5, Desktop-Guards)', checks };
+  return { title: 'Bestimmtheit, Stabilität und Grenzfälle', checks };
 }
 
 function randomGroup() {
@@ -235,17 +235,17 @@ function fileGroup() {
     const r2 = solveTruss(back);
     let diff = 0;
     r1.N.forEach((value, i) => { diff = Math.max(diff, Math.abs(value - r2.N[i])); });
-    checks.push({ ok: geo < 1e-8 && diff < 1e-8 && back.loads.length === ex.model.loads.length, text: `${ex.id}: .bb2d schreiben und wieder lesen ändert nichts` });
+    checks.push({ ok: geo < 1e-8 && diff < 1e-8 && back.loads.length === ex.model.loads.length, text: `${ex.title}: .bb2d schreiben und wieder lesen ändert nichts` });
   }
   const desk = '{"format":"BeamBro2DProjekt","version":1,"name":"t","rasterCm":100.0,"knoten":[{"id":0,"x":40.0,"z":80.0,"name":"","hatAnzeigeFarbe":false}],"staebe":[],"kraefte":[{"id":0,"knotenID":0,"betrag":80.0,"winkelGrad":90.0,"name":""}],"lager":[],"reaktionen":[]}';
   const one = fromBb2d(JSON.parse(desk)).model;
-  checks.push({ ok: one.loads[0].angle === 270 && loadComponents(one.loads[0]).fz === -80, text: 'Desktop-Winkel 90° (Herkunft oben) → wirkt nach unten (270°)' });
+  checks.push({ ok: one.loads[0].angle === 270 && loadComponents(one.loads[0]).fz === -80, text: '.bb2d-Datei: Winkel 90° (Herkunft oben) → Last wirkt nach unten (270°)' });
   const neg = fromBb2d(JSON.parse(desk.replace('"betrag":80.0', '"betrag":-80.0'))).model;
-  checks.push({ ok: neg.loads[0].F === 80 && neg.loads[0].angle === 90, text: 'negativer Betrag in der Desktop-Datei kehrt die Richtung um' });
+  checks.push({ ok: neg.loads[0].F === 80 && neg.loads[0].angle === 90, text: 'negativer Betrag in der .bb2d-Datei kehrt die Richtung um' });
   const written = toBb2d(EXAMPLES[0].model, { rasterCm: 50 }).text;
-  checks.push({ ok: /"rasterCm":50\.0/.test(written) && /"x":\d+\.0,/.test(written) && !/null/.test(written), text: 'Schreiben im Desktop-Format (ganze Zahlen mit „.0“, kein null)' });
+  checks.push({ ok: /"rasterCm":50\.0/.test(written) && /"x":\d+\.0,/.test(written) && !/null/.test(written), text: 'Schreiben im .bb2d-Format (ganze Zahlen mit „.0“, kein null)' });
   const rasterModel = makeModel({ nodes: [[0, 0], [1.5, 0], [0.75, 2.25]], bars: [], supports: [], loads: [] });
-  checks.push({ ok: chooseRaster(rasterModel).rasterCm === 25 && chooseRaster(rasterModel, 75).rasterCm === 75 && chooseRaster(rasterModel, 50).rasterCm === 25, text: 'Raster für die Desktop-Datei: grösstes übliches Raster, auf dem alle Knoten liegen (25 cm; bevorzugt 75 cm, wenn es passt)' });
+  checks.push({ ok: chooseRaster(rasterModel).rasterCm === 25 && chooseRaster(rasterModel, 75).rasterCm === 75 && chooseRaster(rasterModel, 50).rasterCm === 25, text: 'Raster für die .bb2d-Datei: grösstes übliches Raster, auf dem alle Knoten liegen (25 cm; bevorzugt 75 cm, wenn es passt)' });
   const shifted = makeModel({ nodes: [[0.13, 0.07], [4.13, 0.07], [2.13, 2.57]], bars: [], supports: [], loads: [] });
   checks.push({ ok: chooseRaster(shifted).rasterCm === 50, text: 'Raster relativ zum linken/unteren Knoten (verschobenes Fachwerk 4.00 × 2.50 → 50 cm)' });
   const spaced = { ...EXAMPLES[0].model, nodes: EXAMPLES[0].model.nodes.map((n) => ({ ...n, name: n.name ? ` ${n.name} ` : '' })) };
@@ -257,7 +257,7 @@ function fileGroup() {
     broken = false;
   }
   checks.push({ ok: broken, text: '.bb2d: beschädigte Listen (null, Zahl statt Liste) werden übersprungen statt abzustürzen' });
-  return { title: 'Desktop-Dateien (.bb2d)', checks };
+  return { title: '.bb2d-Dateien', checks };
 }
 
 function modelGroup() {

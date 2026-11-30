@@ -59,9 +59,9 @@ export const UI_TEXTS = {
   share: ['Link kopieren', 'Copy link'],
   shareTip: ['Link mit dem ganzen Fachwerk in die Zwischenablage kopieren', 'Copy a link containing the whole truss to the clipboard'],
   save: ['Speichern', 'Save'],
-  saveTip: ['Als .bb2d speichern (öffnet sich auch in der Desktop-App BeamBro2D). Umschalt+Klick: als .json mit allen Angaben der Web-App (z. B. „zieht“ bei Lasten)', 'Save as .bb2d (also opens in the desktop app BeamBro2D). Shift+click: as .json with all web app details (e.g. “pulls” for loads)'],
+  saveTip: ['Als Fachwerk-Datei .bb2d speichern. Umschalt+Klick: als .json mit allen Angaben (z. B. „zieht am Knoten“ bei Lasten)', 'Save as truss file .bb2d. Shift+click: as .json with all details (e.g. “pulls on the node” for loads)'],
   open: ['Öffnen', 'Open'],
-  openTip: ['.bb2d (Desktop-App) oder .json von Fachwerker Web öffnen', 'Open a .bb2d file (desktop app) or a .json file from Fachwerker Web'],
+  openTip: ['Gespeichertes Fachwerk öffnen (.bb2d oder .json)', 'Open a saved truss (.bb2d or .json)'],
   print: ['Drucken / PDF', 'Print / PDF'],
   language: ['Sprache', 'Language'],
   languageTip: ['Sprache der Oberfläche und des Lösungswegs', 'Language of the interface and the worked solution'],
@@ -97,7 +97,7 @@ export const UI_TEXTS = {
   display: ['Darstellung und Rechnung', 'Display and calculation'],
   decimals: ['Dezimalstellen', 'Decimals'],
   roman: ['Knoten römisch', 'Roman node numbers'],
-  romanTip: ['Knoten als I, II, III … statt 1, 2, 3 … wie im Kurs', 'Nodes as I, II, III … instead of 1, 2, 3 … as in the course'],
+  romanTip: ['Knoten als I, II, III … statt 1, 2, 3 …', 'Nodes as I, II, III … instead of 1, 2, 3 …'],
   nullCheck: ['Nullstäbe vorab prüfen', 'Check zero-force bars first'],
   nullCheckTip: ['Lösungsweg beginnt mit den Nullstäben nach den Regeln 1–3', 'The worked solution starts with the zero-force bars by rules 1–3'],
   gridShow: ['Raster anzeigen', 'Show grid'],
@@ -136,7 +136,7 @@ export const UI_TEXTS = {
   coords: ['Koordinaten am Mauszeiger', 'Coordinates at the pointer'],
   coordsTip: ['Zeigt die Lage des Mauszeigers in Metern', 'Shows the pointer position in metres'],
   pivot: ['Drehpunkt (DP)', 'Moment point (MP)'],
-  pivotTip: ['Momentenpunkt für ΣM = 0 bei den Lagerreaktionen (DP), wie im Kurs frei wählbar', 'Moment point for ΣM = 0 of the support reactions, freely chosen as in the course'],
+  pivotTip: ['Drehpunkt (DP) für die Momentensumme ΣM = 0 bei den Lagerkräften, frei wählbar', 'Pivot (DP) for the moment sum ΣM = 0 of the support reactions, freely selectable'],
   readOff: ['abgelesen (ganze kN)', 'read off (whole kN)'],
   readOffTip: ['Werte wie aus der Zeichnung abgelesen: ganze kN mit ≙', 'Values as read off the drawing: whole kN with ≙'],
   colorBy: ['Farben', 'Colours'],
@@ -144,9 +144,9 @@ export const UI_TEXTS = {
   colorByBar: ['je Stab (wie Kräfteplan)', 'per bar (like the force diagram)'],
   tableLayout: ['Darstellung der Tabelle', 'Table layout'],
   tableColumns: ['Spalten', 'Columns'],
-  tableColumnsTip: ['Stab | Druck | Zug wie im Skript Kapitel 5', 'Bar | compression | tension as in the course notes, chapter 5'],
+  tableColumnsTip: ['Tabelle mit den Spalten Stab | Druck | Zug, je Stab eine Zeile', 'Table with the columns bar | compression | tension, one row per bar'],
   tableRows: ['Wertetabelle', 'Value table'],
-  tableRowsTip: ['Wertetabelle je Gruppe O, U, D, V wie in den Lernaufgaben', 'Value table per group O, U, D, V as in the learning tasks'],
+  tableRowsTip: ['Kompakte Wertetabelle: je Stabgruppe (Obergurt O, Untergurt U, Diagonalen D, Vertikalen V) eine Zeile Stäbe und eine Zeile Kräfte', 'Compact value table: for each bar group (top chord O, bottom chord U, diagonals D, verticals V) one row of bars and one row of forces'],
   highlight: ['Markierung', 'Highlight'],
   hlFrame: ['Rahmen', 'Frame'],
   hlColor: ['Farbe', 'Colour'],
@@ -175,11 +175,11 @@ export const UI_TEXTS = {
   solutionTitle: ['Lösungsweg', 'Worked solution'],
   methodLabel: ['Verfahren', 'Method'],
   methodJoints: ['Einsetzen', 'Substitution'],
-  methodJointsTip: ['Knotenverfahren wie im Kurs: ΣH, ΣV mit Einsetzen', 'Method of joints as in the course: ΣH, ΣV with substitution'],
+  methodJointsTip: ['Knotenverfahren: an jedem Knoten ΣH = 0 und ΣV = 0, die zweite Unbekannte durch Einsetzen', 'Method of joints: ΣH = 0 and ΣV = 0 at each joint, the second unknown by substitution'],
   methodCramer: ['Cramer', 'Cramer'],
-  methodCramerTip: ['Knotenverfahren mit 2×2-System und Cramerscher Regel wie in der Desktop-App', 'Method of joints with a 2×2 system and Cramer’s rule as in the desktop app'],
+  methodCramerTip: ['Knotenverfahren: an jedem Knoten ΣH = 0 und ΣV = 0 als 2×2-Gleichungssystem, gelöst mit der Cramerschen Regel (Determinanten)', 'Method of joints: ΣH = 0 and ΣV = 0 at each joint as a 2×2 system of equations, solved with Cramer’s rule (determinants)'],
   methodRitter: ['Ritter', 'Ritter'],
-  methodRitterTip: ['zuerst Ritterschnitte, die übrigen Stäbe am Knoten', 'method of sections first, the remaining bars at the joints'],
+  methodRitterTip: ['Ritterschnitt: das Fachwerk gedanklich durch zwei oder drei Stäbe schneiden und die Stabkräfte mit Momentensummen direkt bestimmen; die übrigen Stäbe am Knoten', 'Method of sections: cut the truss through two or three bars and find their forces directly from moment sums; the remaining bars at the joints'],
   selfCheck: ['Eigene Lösung prüfen', 'Check your own solution'],
   selfCheckHelp: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Lagerkräfte: x nach rechts, z nach oben positiv. Stabkräfte: Zug positiv, Druck negativ.', 'Enter the values from your hand calculation (leave empty what you do not want to check). Support reactions: x to the right, z upwards positive. Bar forces: tension positive, compression negative.'],
   selfCheckRun: ['Prüfen', 'Check'],
@@ -463,7 +463,7 @@ export function agoText(time, now = Date.now()) {
 
 // ---------------------------------------------------------------- Beispiele im Menü
 
-// Gruppen in der Reihenfolge von examples.js (Kapitel 5, Kapitel 4, Lernaufgaben, Prüfungen, Weitere), ohne hidden
+// Gruppen in der Reihenfolge von examples.js (Fachwerkträger, Einfache Systeme, Kleine Fachwerke, Kragfachwerke, Sonderfall), ohne hidden
 export function exampleMenu(examples) {
   const groups = [];
   for (const e of examples) {
@@ -1409,7 +1409,7 @@ function renderResultHead() {
   const title = (model.title || '').trim();
   const texts = resultTexts(model, result, { roman: state.view.roman });
   const counts = countsText(model);
-  const sub = [example ? L('Beispiel aus dem Unterricht', 'Course example') : '', counts || L('leer', 'empty')].filter(Boolean).join(' · ');
+  const sub = [example ? L('Beispiel', 'Example') : '', counts || L('leer', 'empty')].filter(Boolean).join(' · ');
   // immer drei Zeilen (Titel, Anzahl, Zustand), je einzeilig: Der Kopf behält beim Zeichnen seine Höhe
   const st = texts.status;
   const cls = st.ok ? 'is-ok' : st.warn ? 'is-warn' : st.hint ? 'is-hint' : 'is-bad';
@@ -2370,15 +2370,15 @@ function saveFile(event) {
   }
   // Der Desktop-Leser ist streng: doppelte Stäbe, Knoten aufeinander usw. machen die ganze Datei unlesbar
   if (inputIssues(model).length) {
-    toast(L('Zuerst die Eingabefehler korrigieren (rot markiert) – sonst öffnet die Desktop-App die Datei nicht. Umschalt+Klick speichert trotzdem als .json.', 'Correct the input errors first (marked red) – otherwise the desktop app cannot open the file. Shift+click still saves as .json.'), 6000);
+    toast(L('Zuerst die Eingabefehler korrigieren (rot markiert), dann als .bb2d speichern. Umschalt+Klick speichert den aktuellen Stand trotzdem als .json.', 'Correct the input errors first (marked red), then save as .bb2d. Shift+click still saves the current state as .json.'), 6000);
     return;
   }
   const { text, rasterCm, offGrid } = toBb2d(model, { name: model.title || '', prefer: Math.round((state.view.gridStep || 1) * 100) });
   download(new Blob([text], { type: 'application/json' }), `${fileBaseName(model.title)}.bb2d`);
-  if (model.loads.some((l) => l.pull)) toast(L('Als .bb2d gespeichert. „Zieht am Knoten“ kennt die Desktop-App nicht – die Lasten erscheinen dort drückend. Umschalt+Klick speichert alles als .json.', 'Saved as .bb2d. The desktop app does not know “pulls on the node” – the loads appear pushing there. Shift+click saves everything as .json.'), 6000);
+  if (model.loads.some((l) => l.pull)) toast(L('Als .bb2d gespeichert. Das .bb2d-Format kennt „zieht am Knoten“ nicht: Diese Lasten werden mit gleicher Richtung und Grösse als drückend gespeichert. Umschalt+Klick speichert alles als .json.', 'Saved as .bb2d. The .bb2d format has no “pulls on the node”: these loads are saved as pushing with the same direction and magnitude. Shift+click saves everything as .json.'), 6000);
   else toast(offGrid
-    ? L(`Als .bb2d gespeichert. Hinweis: Nicht alle Knoten liegen auf ganzen Zentimetern – die Desktop-App rastet sie beim Öffnen auf ihr Raster (${rasterCm} cm) ein.`, `Saved as .bb2d. Note: not all nodes lie on whole centimetres – the desktop app snaps them to its grid (${rasterCm} cm) when opening.`)
-    : L(`Als .bb2d gespeichert (Raster der Desktop-App: ${rasterCm} cm).`, `Saved as .bb2d (desktop app grid: ${rasterCm} cm).`), offGrid ? 7000 : 3500);
+    ? L(`Als .bb2d gespeichert (Raster ${rasterCm} cm). Hinweis: Nicht alle Knoten liegen auf ganzen Zentimetern – Programme, die beim Öffnen auf ein Raster einrasten, verschieben sie leicht. Umschalt+Klick speichert als .json.`, `Saved as .bb2d (grid ${rasterCm} cm). Note: not all nodes lie on whole centimetres – programs that snap to a grid when opening will move them slightly. Shift+click saves as .json.`)
+    : L(`Als .bb2d gespeichert (Raster ${rasterCm} cm).`, `Saved as .bb2d (grid ${rasterCm} cm).`), offGrid ? 7000 : 3500);
 }
 
 function openFile(file) {
@@ -2390,7 +2390,7 @@ function openFile(file) {
       read = parseModelFile(reader.result);
     } catch (error) {
       toast(error.message === 'notJson'
-        ? L('Die Datei ist kein JSON – erwartet wird .bb2d (BeamBro2D) oder .json (Fachwerker Web).', 'The file is not JSON – expected .bb2d (BeamBro2D) or .json (Fachwerker Web).')
+        ? L('Die Datei ist kein gespeichertes Fachwerk – erwartet wird eine .bb2d- oder .json-Datei.', 'The file is not a saved truss – expected a .bb2d or .json file.')
         : L('Die Datei enthält kein gültiges Fachwerk.', 'The file does not contain a valid truss.'), 5000);
       return;
     }
@@ -2401,7 +2401,7 @@ function openFile(file) {
       const step = read.rasterCm / 100;
       if (GRID_STEPS.includes(step)) state.view.gridStep = step;
     }
-    const base = read.kind === 'bb2d' ? L('Datei der Desktop-App geöffnet.', 'Desktop app file opened.') : L('Fachwerk geöffnet.', 'Truss opened.');
+    const base = read.kind === 'bb2d' ? L('Fachwerk geöffnet (.bb2d).', 'Truss opened (.bb2d).') : L('Fachwerk geöffnet.', 'Truss opened.');
     loadModel(model, { message: [base, ...notes].join(' ') });
   };
   reader.readAsText(file);

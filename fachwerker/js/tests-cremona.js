@@ -65,7 +65,7 @@ function polygonGroup() {
     const result = solveTruss(model);
     if (!result.ok) {
       const codes = model.nodes.map((n) => forcePolygon(model, result, n.id)).map((d) => (d.ok ? 'ok' : d.error.code));
-      checks.push({ ok: codes.every((c) => c === 'polygonNotSolved'), text: `${ex.id}: nicht lösbar (${result.status}) → polygonNotSolved` });
+      checks.push({ ok: codes.every((c) => c === 'polygonNotSolved'), text: `${ex.title}: nicht lösbar (${result.status}) → polygonNotSolved` });
       continue;
     }
     const fresh = clone(model);
@@ -93,16 +93,16 @@ function polygonGroup() {
       const ccw = forcePolygon(model, result, node.id, { clockwise: false });
       if (!ccw.ok || polygonProblems(model, result, ccw, false).length) ccwOk = false;
     }
-    checks.push({ ok: problems.length === 0, text: `${ex.id}: ${count} Kraftecke schliessen (Rest ≤ 1e-9·Massstab), Zug/Druck wie result, Stäbe im Uhrzeigersinn${none ? `, ${none} Knoten ohne Kräfte gemeldet` : ''}${problems.length ? ` – ${problems.slice(0, 3).join('; ')}` : ''}` });
-    checks.push({ ok: deterministic, text: `${ex.id}: Reihenfolge deterministisch (neu gerechnetes Modell gibt dieselbe Folge)` });
-    checks.push({ ok: ccwOk, text: `${ex.id}: Kraftecke auch im Gegenuhrzeigersinn geschlossen und richtig umlaufend` });
+    checks.push({ ok: problems.length === 0, text: `${ex.title}: ${count} Kraftecke schliessen (Rest ≤ 1e-9·Massstab), Zug/Druck wie result, Stäbe im Uhrzeigersinn${none ? `, ${none} Knoten ohne Kräfte gemeldet` : ''}${problems.length ? ` – ${problems.slice(0, 3).join('; ')}` : ''}` });
+    checks.push({ ok: deterministic, text: `${ex.title}: Reihenfolge deterministisch (neu gerechnetes Modell gibt dieselbe Folge)` });
+    checks.push({ ok: ccwOk, text: `${ex.title}: Kraftecke auch im Gegenuhrzeigersinn geschlossen und richtig umlaufend` });
   }
 
   // Reihenfolge wie im Skript (Trapezfachwerk, S. 5.12): Knoten 1 = Lager A: A, D1, U1; Knoten 2: D1, F1, dann O1, D2
   const trapez = EXAMPLES.find((e) => e.id === 'trapez').model;
   const r = solveTruss(trapez);
   const nodeA = forcePolygon(trapez, r, 1);
-  checks.push({ ok: keys(nodeA) === 'R:0z A:0 A:1', text: `Trapez Lager A: A_z, D1, U1 wie im Skript (${keys(nodeA)})` });
+  checks.push({ ok: keys(nodeA) === 'R:0z A:0 A:1', text: `Trapez, Lager A: Krafteck in der Reihenfolge A_z, D1, U1 (${keys(nodeA)})` });
   const step = forcePolygon(trapez, r, 0, { unknown: [6, 7] });
   checks.push({ ok: keys(step) === 'A:0 L:0 A:6 A:7', text: `Trapez Knoten 2 (Knotenschritt): D1, F1 bekannt, O1, D2 gesucht (${keys(step)})` });
   checks.push({ ok: step.step && step.step.known.join() === 'A:0,L:0' && step.step.unknown.join() === 'A:6,A:7', text: 'Knotenschritt nennt bekannte und gesuchte Kräfte' });
@@ -153,7 +153,7 @@ function stepGroup() {
       if (!c || !c.possible || !(c.miss <= tol)) problems.push(`Knoten ${st.node}: Konstruktion trifft die Ecke nicht`);
       problems.push(...polygonProblems(model, result, { ...data, step: data.step }).map((t) => `Knoten ${st.node}: ${t}`));
     }
-    checks.push({ ok: seq.complete && problems.length === 0, text: `${ex.id}: ${seq.steps.length} Knotenschritte mit höchstens 2 Unbekannten, Schnittpunkt der Richtungen = Ecke des Kraftecks${problems.length ? ` – ${problems.slice(0, 3).join('; ')}` : ''}` });
+    checks.push({ ok: seq.complete && problems.length === 0, text: `${ex.title}: ${seq.steps.length} Knotenschritte mit höchstens 2 Unbekannten, Schnittpunkt der Richtungen = Ecke des Kraftecks${problems.length ? ` – ${problems.slice(0, 3).join('; ')}` : ''}` });
   }
   return { title: 'Knotenschritte: zwei Unbekannte über ihre Richtungen', checks };
 }
@@ -222,34 +222,34 @@ function cremonaGroup() {
     const result = solveTruss(model);
     const plan = cremonaPlan(model, result);
     if (!result.ok) {
-      checks.push({ ok: !plan.ok && plan.error.code === 'cremonaNotSolved', text: `${ex.id}: nicht lösbar (${result.status}) → cremonaNotSolved` });
+      checks.push({ ok: !plan.ok && plan.error.code === 'cremonaNotSolved', text: `${ex.title}: nicht lösbar (${result.status}) → cremonaNotSolved` });
       continue;
     }
     if (!plan.ok) {
-      checks.push({ ok: false, text: `${ex.id}: Cremonaplan ${plan.error.code}` });
+      checks.push({ ok: false, text: `${ex.title}: Cremonaplan ${plan.error.code}` });
       continue;
     }
     const problems = planProblems(model, result, plan);
     const outer = plan.fields.filter((f) => f.kind === 'outer').length;
-    checks.push({ ok: problems.length === 0, text: `${ex.id}: Cremonaplan mit ${outer} Aussen- und ${plan.fields.length - outer} Innenfeldern, jeder Stab = Strecke |N| parallel zum Stab, Lastlinie geschlossen, Kraftecke im Plan${problems.length ? ` – ${problems.slice(0, 3).join('; ')}` : ''}` });
+    checks.push({ ok: problems.length === 0, text: `${ex.title}: Cremonaplan mit ${outer} Aussen- und ${plan.fields.length - outer} Innenfeldern, jeder Stab = Strecke |N| parallel zum Stab, Lastlinie geschlossen, Kraftecke im Plan${problems.length ? ` – ${problems.slice(0, 3).join('; ')}` : ''}` });
     const ccw = cremonaPlan(model, result, { clockwise: false });
     const ccwProblems = ccw.ok ? planProblems(model, result, ccw) : [ccw.error.code];
-    checks.push({ ok: ccwProblems.length === 0, text: `${ex.id}: Cremonaplan im Gegenuhrzeigersinn ebenso${ccwProblems.length ? ` – ${ccwProblems.slice(0, 3).join('; ')}` : ''}` });
+    checks.push({ ok: ccwProblems.length === 0, text: `${ex.title}: Cremonaplan im Gegenuhrzeigersinn ebenso${ccwProblems.length ? ` – ${ccwProblems.slice(0, 3).join('; ')}` : ''}` });
     const again = cremonaPlan(clone(model), solveTruss(clone(model)));
-    checks.push({ ok: JSON.stringify(again) === JSON.stringify(plan), text: `${ex.id}: Cremonaplan deterministisch` });
+    checks.push({ ok: JSON.stringify(again) === JSON.stringify(plan), text: `${ex.title}: Cremonaplan deterministisch` });
   }
   // Bow'sche Bezeichnung beim Trapezfachwerk: a, b … aussen ab Lager A im Uhrzeigersinn, 1 … 5 innen von links
   const trapez = EXAMPLES.find((e) => e.id === 'trapez').model;
   const plan = cremonaPlan(trapez, solveTruss(trapez));
   const lineKeys = plan.loadLine.map((s) => s.key).join(' ');
   checks.push({ ok: lineKeys === 'R:0z L:0 L:2 L:4 R:1z L:3 L:1', text: `Trapez: Lastlinie im Uhrzeigersinn ab A (Untergurtlasten hängen aussen) – ${plan.loadLine.map((s) => s.label).join(' ')}` });
-  checks.push({ ok: plan.loadLine.map((s) => s.label).join(' ') === 'A_z F1 F2 F3 B_z F4 F5', text: 'Trapez mit Kursnamen: Lastlinie A, F1, F2, F3, B, F4, F5 wie im Skript' });
+  checks.push({ ok: plan.loadLine.map((s) => s.label).join(' ') === 'A_z F1 F2 F3 B_z F4 F5', text: 'Trapez: Lastlinie mit den Namen A_z, F1, F2, F3, B_z, F4, F5' });
   checks.push({ ok: plan.fields.map((f) => f.label).join('') === 'abcdefg12345', text: 'Trapez: Felder a … g aussen, 1 … 5 innen' });
   const d1 = plan.bars.find((b) => b.id === 0);
   checks.push({ ok: d1.fields.join('') === '1b' || d1.fields.join('') === 'b1', text: `Trapez: D1 (S1) trennt Feld b und Feld 1 (${d1.fields.join('–')})` });
   const field1 = plan.fields.find((f) => f.label === '1');
   checks.push({ ok: field1.anchor && field1.anchor.x > 0 && field1.anchor.x < 4 && field1.anchor.z > 0 && field1.anchor.z < 2.5, text: 'Trapez: Feld 1 liegt im ersten Dreieck (Lage für die Beschriftung)' });
-  checks.push({ ok: plan.steps.length > 0 && plan.steps[0].node === 1 && plan.stepsComplete, text: 'Konstruktion beginnt am Lager A mit zwei Unbekannten (Skript: Knoten 1)' });
+  checks.push({ ok: plan.steps.length > 0 && plan.steps[0].node === 1 && plan.stepsComplete, text: 'Konstruktion beginnt am Lager A (Knoten 1) mit zwei Unbekannten' });
 
   // Zufallsfachwerke (Dreiecksketten, Lasten in beliebiger Richtung)
   let ok = 0;
@@ -403,7 +403,7 @@ function figureGroup() {
   checks.push({ ok: svgProblems(fs.svg).length === 0 && (fs.svg.match(/data-construct="1"/g) || []).length === 2 && fs.svg.includes('data-step-note'), text: 'Knotenschritt: zwei Wirkungslinien der Gesuchten und Erklärung' });
   const constructs = [...fs.svg.matchAll(/<g class="([^"]+)" color="([^"]+)"[^>]*data-construct="1"/g)];
   checks.push({ ok: constructs.length === 2 && constructs.every((m) => m[1] === 'ff-hilfe' && m[2] === '#475569') && !fs.svg.includes(COLORS.accent) && !fs.svg.includes('15,118,110'), text: 'Wirkungslinien der Gesuchten neutral grau, kein Petrol (hebt sich von der Zug-Schrift ab)' });
-  checks.push({ ok: /class="ff-zug"[^>]*><line[^>]*stroke-width="2.8"/.test(fs.svg + fa.svg), text: 'Kraftpfeile 2.8 px breit (Desktop-Töne auf Weiss gut sichtbar)' });
+  checks.push({ ok: /class="ff-zug"[^>]*><line[^>]*stroke-width="2.8"/.test(fs.svg + fa.svg), text: 'Kraftpfeile 2.8 px breit (helle Zug-/Druckfarben auf Weiss gut sichtbar)' });
   checks.push({ ok: fs.svg.includes('data-ref="L:0"') && fs.svg.includes('data-unknown="1"'), text: 'Last mit data-ref L:<Last-ID>, gesuchte Kräfte markiert' });
   checks.push({ ok: plainText(fs.svg).includes('Bekannt: D1, F1 · gesucht: O1, D2.'), text: 'Erklärung nennt Bekannte und Gesuchte (mit Index)' });
 
@@ -456,9 +456,9 @@ function figureGroup() {
     if (p.ok) {
       for (const width of [375, 800]) {
         const out = drawCremona(p, { width });
-        bad.push(...svgProblems(out.svg).map((t) => `${ex.id} Plan ${width}: ${t}`));
-        if (out.width !== width) bad.push(`${ex.id} Plan ${width}: Breite ${out.width}`);
-        for (const b of p.bars) if (b.F > 0 && !out.svg.includes(`data-ref="A:${b.id}"`)) bad.push(`${ex.id}: A:${b.id} fehlt`);
+        bad.push(...svgProblems(out.svg).map((t) => `${ex.title} Plan ${width}: ${t}`));
+        if (out.width !== width) bad.push(`${ex.title} Plan ${width}: Breite ${out.width}`);
+        for (const b of p.bars) if (b.F > 0 && !out.svg.includes(`data-ref="A:${b.id}"`)) bad.push(`${ex.title}: A:${b.id} fehlt`);
       }
     }
     for (const n of ex.model.nodes) {
@@ -466,8 +466,8 @@ function figureGroup() {
       if (!d.ok) continue;
       for (const width of [375, 800]) {
         const out = drawForcePolygon(d, { withNode: true, width });
-        bad.push(...svgProblems(out.svg).map((t) => `${ex.id} Knoten ${n.id}: ${t}`));
-        if (out.width !== width) bad.push(`${ex.id} Knoten ${n.id} ${width}: Breite ${out.width}`);
+        bad.push(...svgProblems(out.svg).map((t) => `${ex.title} Knoten ${n.id}: ${t}`));
+        if (out.width !== width) bad.push(`${ex.title} Knoten ${n.id} ${width}: Breite ${out.width}`);
         crowded += out.crowded;
       }
     }

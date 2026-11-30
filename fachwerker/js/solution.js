@@ -293,7 +293,7 @@ function determinacyStep(ctx, det, number) {
     body += note(L('Das Fachwerk ist hier beweglich, wird aber nur so belastet, dass es im Gleichgewicht bleibt. Die freie Gleichung ergibt im Knotenschritt nur die Kontrolle 0 = 0.', 'The truss can move here, but it is loaded only in a way that keeps it in equilibrium. In the node step the free equation is just the check 0 = 0.'));
   } else if (det.verdict === 'mechanism') {
     body += given(L(`Bewegliche Knoten: ${free}.`, `Movable nodes: ${free}.`));
-    body += note(L('Die Zählregel stimmt, aber ein Teil des Fachwerks kann sich bewegen – typisch ist ein Viereck ohne Diagonale (Skript, Bild 21). Ohne stabiles Fachwerk gibt es keine Stabkräfte; zuerst eine Diagonale einsetzen.', 'The count is right, but part of the truss can move – typically a rectangle without a diagonal (script, figure 21). An unstable truss has no bar forces; add a diagonal first.'));
+    body += note(L('Die Zählregel stimmt, aber ein Teil des Fachwerks kann sich bewegen – typisch ist ein Viereck ohne Diagonale. Ohne stabiles Fachwerk gibt es keine Stabkräfte; zuerst eine Diagonale einsetzen.', 'The count is right, but part of the truss can move – typically a rectangle without a diagonal. An unstable truss has no bar forces; add a diagonal first.'));
   } else if (det.verdict === 'under' || det.verdict === 'supports') {
     const missing = rhsVal - lhsVal;
     body += given(L(`Es fehlen ${missing} Stab/Stäbe oder Lagerkomponenten${free ? `; bewegliche Knoten: ${free}` : ''}.`, `${missing} bar(s) or support component(s) missing${free ? `; movable nodes: ${free}` : ''}.`));
@@ -968,16 +968,16 @@ function coursePlan(model, result, plan, opts) {
 function methodNote(ctx, cutNumbers = []) {
   const line = (de, en) => `<p class="sol-note sol-given fw-sol-method"><b>${escapeHtml(L('Verfahren', 'Method'))}:</b> ${L(de, en)}</p>`;
   if (ctx.method === 'cramer') {
-    return line('Knotenverfahren mit der Cramer’schen Regel – je Knoten ΣH = 0 und ΣV = 0 als 2×2-System mit Determinante (wie die Desktop-App).',
-      'method of joints with Cramer’s rule – at each node ΣH = 0 and ΣV = 0 as a 2×2 system with a determinant (as in the desktop app).');
+    return line('Knotenverfahren mit der Cramer’schen Regel – je Knoten ΣH = 0 und ΣV = 0 als lineares 2×2-Gleichungssystem, gelöst mit Determinanten.',
+      'method of joints with Cramer’s rule – at each node ΣH = 0 and ΣV = 0 as a linear 2×2 system of equations, solved with determinants.');
   }
   if (ctx.method === 'ritter') {
     const list = cutNumbers.map((k) => `${k}–${k}`).join(', ');
     return line(`Ritterschnitt zuerst${list ? ` (Schnitt ${list})` : ''}, die übrigen Stäbe am Knoten mit ΣH = 0 und ΣV = 0.`,
       `method of sections first${list ? ` (section ${list})` : ''}, the remaining bars at the nodes with ΣH = 0 and ΣV = 0.`);
   }
-  return line('Knotenverfahren – je Knoten ΣH = 0 und ΣV = 0, gelöst durch Einsetzen (wie im Kurs).',
-    'method of joints – at each node ΣH = 0 and ΣV = 0, solved by substitution (as in the course).');
+  return line('Knotenverfahren – je Knoten ΣH = 0 und ΣV = 0, gelöst durch Einsetzen.',
+    'method of joints – at each node ΣH = 0 and ΣV = 0, solved by substitution.');
 }
 
 // Verfahren „Ritterschnitt“ (Desktop-Modus „automatisch“, im Kursstil): zuerst der gewählte Schnitt (opts.cut,
@@ -1263,8 +1263,8 @@ function ritterSteps(ctx, cut, number, first) {
   body += note(L('Die geschnittenen Stäbe werden als Zug angesetzt (Pfeil vom Teil weg); ein negatives Ergebnis heisst Druck.', 'The cut bars are assumed in tension (arrow away from the part); a negative result means compression.'));
   if (ctx.explain && cut.bars.length === 2) {
     body += why(L('Warum nur zwei Stäbe?', 'Why only two bars?'), [
-      L(`Hier trennen schon zwei Stäbe (${bars}) den Teil ab: zwei Unbekannte. ΣM um einen Knoten auf dem einen Stab liefert den anderen, ΣV oder ΣH bzw. eine zweite Momentengleichung den ersten (wie im Kurs Schnitt 1–1).`,
-        `Here two bars (${bars}) already cut the part off: two unknowns. ΣM about a node on one bar gives the other, ΣV or ΣH or a second moment equation gives the first (as in the course, section 1–1).`),
+      L(`Hier trennen schon zwei Stäbe (${bars}) den Teil ab: zwei Unbekannte. ΣM um einen Knoten auf dem einen Stab liefert den anderen, ΣV oder ΣH bzw. eine zweite Momentengleichung den ersten.`,
+        `Here two bars (${bars}) already cut the part off: two unknowns. ΣM about a node on one bar gives the other, ΣV or ΣH or a second moment equation gives the first.`),
       L('Die geschnittenen Stäbe werden als Zug angesetzt: Der Pfeil zeigt vom Teil weg. Ein negatives Ergebnis heisst Druck.', 'The cut bars are assumed in tension: the arrow points away from the part. A negative result means compression.'),
     ]);
   } else if (ctx.explain) body += whyRitterCut({ bars, support: cut.sideReason === 'supportA' ? supports.join(', ') : '' });

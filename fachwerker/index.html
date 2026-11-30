@@ -46,45 +46,45 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202611301313">
-<link rel="stylesheet" href="css/figure.css?v=202611301313">
-<link rel="stylesheet" href="css/solution.css?v=202611301313">
-<link rel="stylesheet" href="css/fachwerker.css?v=202611301313">
+<link rel="stylesheet" href="shared/app.css?v=202611301351">
+<link rel="stylesheet" href="css/figure.css?v=202611301351">
+<link rel="stylesheet" href="css/solution.css?v=202611301351">
+<link rel="stylesheet" href="css/fachwerker.css?v=202611301351">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202611301313",
-    "./js/bb2d.js": "./js/bb2d.js?v=202611301313",
-    "./js/colors.js": "./js/colors.js?v=202611301313",
-    "./js/cremona.js": "./js/cremona.js?v=202611301313",
-    "./js/editor.js": "./js/editor.js?v=202611301313",
-    "./js/examples.js": "./js/examples.js?v=202611301313",
-    "./js/explain.js": "./js/explain.js?v=202611301313",
-    "./js/figure.js": "./js/figure.js?v=202611301313",
-    "./js/force-figure.js": "./js/force-figure.js?v=202611301313",
-    "./js/i18n.js": "./js/i18n.js?v=202611301313",
-    "./js/messages.js": "./js/messages.js?v=202611301313",
-    "./js/model.js": "./js/model.js?v=202611301313",
-    "./js/ritter.js": "./js/ritter.js?v=202611301313",
-    "./js/self-check.js": "./js/self-check.js?v=202611301313",
-    "./js/solution.js": "./js/solution.js?v=202611301313",
-    "./js/truss-core.js": "./js/truss-core.js?v=202611301313",
-    "./js/truss-plan.js": "./js/truss-plan.js?v=202611301313",
-    "./shared/dimension.js": "./shared/dimension.js?v=202611301313",
-    "./shared/export-image.js": "./shared/export-image.js?v=202611301313",
-    "./shared/flash.js": "./shared/flash.js?v=202611301313",
-    "./shared/format.js": "./shared/format.js?v=202611301313",
-    "./shared/sources.js": "./shared/sources.js?v=202611301313",
-    "./shared/step-list.js": "./shared/step-list.js?v=202611301313",
-    "./shared/steps.js": "./shared/steps.js?v=202611301313",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611301313"
+    "./js/app.js": "./js/app.js?v=202611301351",
+    "./js/bb2d.js": "./js/bb2d.js?v=202611301351",
+    "./js/colors.js": "./js/colors.js?v=202611301351",
+    "./js/cremona.js": "./js/cremona.js?v=202611301351",
+    "./js/editor.js": "./js/editor.js?v=202611301351",
+    "./js/examples.js": "./js/examples.js?v=202611301351",
+    "./js/explain.js": "./js/explain.js?v=202611301351",
+    "./js/figure.js": "./js/figure.js?v=202611301351",
+    "./js/force-figure.js": "./js/force-figure.js?v=202611301351",
+    "./js/i18n.js": "./js/i18n.js?v=202611301351",
+    "./js/messages.js": "./js/messages.js?v=202611301351",
+    "./js/model.js": "./js/model.js?v=202611301351",
+    "./js/ritter.js": "./js/ritter.js?v=202611301351",
+    "./js/self-check.js": "./js/self-check.js?v=202611301351",
+    "./js/solution.js": "./js/solution.js?v=202611301351",
+    "./js/truss-core.js": "./js/truss-core.js?v=202611301351",
+    "./js/truss-plan.js": "./js/truss-plan.js?v=202611301351",
+    "./shared/dimension.js": "./shared/dimension.js?v=202611301351",
+    "./shared/export-image.js": "./shared/export-image.js?v=202611301351",
+    "./shared/flash.js": "./shared/flash.js?v=202611301351",
+    "./shared/format.js": "./shared/format.js?v=202611301351",
+    "./shared/sources.js": "./shared/sources.js?v=202611301351",
+    "./shared/step-list.js": "./shared/step-list.js?v=202611301351",
+    "./shared/steps.js": "./shared/steps.js?v=202611301351",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611301351"
   }
 }
 </script>
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202611301313"></script>
+<script type="module" src="js/app.js?v=202611301351"></script>
 </head>
 <body>
 <header class="topbar">
@@ -102,8 +102,8 @@
     <button type="button" id="newButton" class="fw-menu-item" data-l10n="new" title="Leeres Fachwerk beginnen" data-l10n-title="newTip">Neu</button>
     <span class="history-buttons"><button type="button" id="undoButton" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" data-l10n-title="undoTip" data-l10n-aria="undo" disabled>↶</button><button type="button" id="redoButton" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" data-l10n-title="redoTip" data-l10n-aria="redo" disabled>↷</button></span>
     <button type="button" id="shareButton" class="fw-menu-item" data-l10n="share" title="Link mit dem ganzen Fachwerk in die Zwischenablage kopieren" data-l10n-title="shareTip">Link kopieren</button>
-    <button type="button" id="saveButton" class="fw-menu-item" data-l10n="save" title="Als .bb2d speichern (öffnet sich auch in der Desktop-App BeamBro2D)" data-l10n-title="saveTip">Speichern</button>
-    <button type="button" id="openButton" class="fw-menu-item" data-l10n="open" title=".bb2d (Desktop-App) oder .json von Fachwerker Web öffnen" data-l10n-title="openTip">Öffnen</button>
+    <button type="button" id="saveButton" class="fw-menu-item" data-l10n="save" title="Als Fachwerk-Datei .bb2d speichern. Umschalt+Klick: als .json mit allen Angaben" data-l10n-title="saveTip">Speichern</button>
+    <button type="button" id="openButton" class="fw-menu-item" data-l10n="open" title="Gespeichertes Fachwerk öffnen (.bb2d oder .json)" data-l10n-title="openTip">Öffnen</button>
     <input type="file" id="fileInput" accept=".bb2d,.json,application/json" hidden>
     <button type="button" id="printButton" class="fw-menu-item" data-l10n="print">Drucken / PDF</button>
     <span id="zoomControl"></span>
@@ -203,11 +203,11 @@
         <h2 data-l10n="display">Darstellung und Rechnung</h2>
       </div>
       <div class="options fw-options">
-        <label title="Momentenpunkt für ΣM = 0 bei den Lagerreaktionen (DP), wie im Kurs frei wählbar" data-l10n-title="pivotTip"><span data-l10n="pivot">Drehpunkt (DP)</span> <select id="pivotSelect"></select></label>
+        <label title="Drehpunkt (DP) für die Momentensumme ΣM = 0 bei den Lagerkräften, frei wählbar" data-l10n-title="pivotTip"><span data-l10n="pivot">Drehpunkt (DP)</span> <select id="pivotSelect"></select></label>
         <label><span data-l10n="decimals">Dezimalstellen</span> <select id="decimalsSelect">
           <option value="0">0</option><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option><option value="4">4</option>
         </select></label>
-        <label class="check" title="Knoten als I, II, III … wie im Skript (sonst 1, 2, 3 …)" data-l10n-title="romanTip"><input type="checkbox" id="romanCheck"> <span data-l10n="roman">Knoten römisch</span></label>
+        <label class="check" title="Knoten als I, II, III … statt 1, 2, 3 …" data-l10n-title="romanTip"><input type="checkbox" id="romanCheck"> <span data-l10n="roman">Knoten römisch</span></label>
         <label class="check" title="Lösungsweg beginnt mit den Nullstäben nach den Regeln 1–3" data-l10n-title="nullCheckTip"><input type="checkbox" id="nullCheck" checked> <span data-l10n="nullCheck">Nullstäbe vorab prüfen</span></label>
         <label class="check"><input type="checkbox" id="gridCheckSide" checked> <span data-l10n="gridShow">Raster anzeigen</span></label>
         <label><span data-l10n="gridStep">Rasterweite</span> <select id="gridSelect">
@@ -287,7 +287,7 @@
     <section class="card" id="forcesCard">
       <div class="card-head"><h2 data-l10n="forcesTitle">Stabkräfte und Lagerkräfte</h2>
         <div class="card-tools"><div class="d-seg" id="tableLayout" role="radiogroup" aria-label="Darstellung der Tabelle" data-l10n-aria="tableLayout">
-          <button type="button" role="radio" data-layout="columns" data-l10n="tableColumns" title="Stab | Druck | Zug wie im Skript Kapitel 5" data-l10n-title="tableColumnsTip">Spalten</button><button type="button" role="radio" data-layout="rows" data-l10n="tableRows" title="Wertetabelle je Gruppe O, U, D, V wie in den Lernaufgaben" data-l10n-title="tableRowsTip">Wertetabelle</button>
+          <button type="button" role="radio" data-layout="columns" data-l10n="tableColumns" title="Tabelle mit den Spalten Stab | Druck | Zug, je Stab eine Zeile" data-l10n-title="tableColumnsTip">Spalten</button><button type="button" role="radio" data-layout="rows" data-l10n="tableRows" title="Kompakte Wertetabelle: je Stabgruppe (Obergurt O, Untergurt U, Diagonalen D, Vertikalen V) eine Zeile Stäbe und eine Zeile Kräfte" data-l10n-title="tableRowsTip">Wertetabelle</button>
         </div></div>
       </div>
       <div id="forcesBody" class="fw-forces"></div>
@@ -321,7 +321,7 @@
       <div class="card-head"><h2 data-l10n="solutionTitle">Lösungsweg</h2>
         <div class="card-tools fw-solution-tools">
           <div class="d-seg fw-method" id="methodSwitch" role="radiogroup" aria-label="Verfahren" data-l10n-aria="methodLabel">
-            <button type="button" role="radio" data-method="joints" data-l10n="methodJoints" title="Knotenverfahren wie im Kurs: ΣH, ΣV mit Einsetzen" data-l10n-title="methodJointsTip">Einsetzen</button><button type="button" role="radio" data-method="cramer" data-l10n="methodCramer" title="Knotenverfahren mit 2×2-System und Cramerscher Regel wie in der Desktop-App" data-l10n-title="methodCramerTip">Cramer</button><button type="button" role="radio" data-method="ritter" data-l10n="methodRitter" title="zuerst Ritterschnitte, die übrigen Stäbe am Knoten" data-l10n-title="methodRitterTip">Ritter</button>
+            <button type="button" role="radio" data-method="joints" data-l10n="methodJoints" title="Knotenverfahren: an jedem Knoten ΣH = 0 und ΣV = 0, die zweite Unbekannte durch Einsetzen" data-l10n-title="methodJointsTip">Einsetzen</button><button type="button" role="radio" data-method="cramer" data-l10n="methodCramer" title="Knotenverfahren: an jedem Knoten ΣH = 0 und ΣV = 0 als 2×2-Gleichungssystem, gelöst mit der Cramerschen Regel (Determinanten)" data-l10n-title="methodCramerTip">Cramer</button><button type="button" role="radio" data-method="ritter" data-l10n="methodRitter" title="Ritterschnitt: das Fachwerk gedanklich durch zwei oder drei Stäbe schneiden und die Stabkräfte mit Momentensummen direkt bestimmen; die übrigen Stäbe am Knoten" data-l10n-title="methodRitterTip">Ritter</button>
           </div>
           <div id="solMode"></div>
         </div>

@@ -71,22 +71,22 @@ export function testGroups() {
           error = e;
         }
         if (error || !out) {
-          checks.push({ ok: false, text: `${ex.id} @${width}: Absturz ${error && error.stack}` });
+          checks.push({ ok: false, text: `${ex.title} @${width}: Absturz ${error && error.stack}` });
           continue;
         }
         const { svg, frame } = out;
         const bad = /NaN|undefined|Infinity|\[object/.test(svg);
         const box = svg.match(/viewBox="0 0 (\d+) (\d+)"/);
-        checks.push({ ok: svg.startsWith('<svg') && svg.endsWith('</svg>') && !bad, text: `${ex.id} @${width}: SVG ohne NaN/undefined` });
+        checks.push({ ok: svg.startsWith('<svg') && svg.endsWith('</svg>') && !bad, text: `${ex.title} @${width}: SVG ohne NaN/undefined` });
         checks.push({
           ok: frame.width === width && box && Number(box[1]) === width && Number(box[2]) === frame.height && frame.height >= 160 && frame.height < 1400,
-          text: `${ex.id} @${width}: Breite ${frame.width}, Höhe ${frame.height}`,
+          text: `${ex.title} @${width}: Breite ${frame.width}, Höhe ${frame.height}`,
         });
         const inside = ex.model.nodes.every((n) => {
           const [px, py] = frame.toScreen(n.x, n.z);
           return px > 10 && px < width - 10 && py > 30 && py < frame.height - 20;
         });
-        checks.push({ ok: inside, text: `${ex.id} @${width}: alle Knoten im Bild` });
+        checks.push({ ok: inside, text: `${ex.title} @${width}: alle Knoten im Bild` });
       }
     }
     groups.push({ title: `Skizze: alle ${EXAMPLES.length} Beispiele in 440/800/1400 px`, checks });
@@ -119,7 +119,7 @@ export function testGroups() {
         const shown = result.ok && [r.rx, r.rz].some((v) => v !== null && !isDisplayZero(v, 2));
         if (shown !== svg.includes(`data-ref="R:${i}"`)) missing.push(`R:${i}`);
       });
-      checks.push({ ok: !missing.length, text: `${ex.id}: data-ref für Knoten, Stäbe, Lager, Lasten, Reaktionen${missing.length ? ` – fehlt ${missing.slice(0, 5).join(', ')}` : ''}` });
+      checks.push({ ok: !missing.length, text: `${ex.title}: data-ref für Knoten, Stäbe, Lager, Lasten, Reaktionen${missing.length ? ` – fehlt ${missing.slice(0, 5).join(', ')}` : ''}` });
     }
     // Massketten: Zahlen mit data-dim und den Knoten an beiden Enden
     const t = trapez();
@@ -128,7 +128,7 @@ export function testGroups() {
     checks.push({ ok: dims.filter((d) => d[1] === 'x').length === 7 && dims.filter((d) => d[1] === 'z').length === 1, text: `Trapez: 6 Felder + Gesamtmass in x, 1 Höhe (${dims.length} data-dim)` });
     checks.push({ ok: dims.every((d) => /^P:\d+(,P:\d+)*$/.test(d[2]) && Number(d[5]) > Number(d[4])), text: 'data-dim: data-a/data-b sind Knoten, va < vb' });
     checks.push({ ok: svg.includes('>2.00<') && svg.includes('>12.00<') && svg.includes('>2.50<'), text: 'Masse in m mit 2 Dezimalen (2.00, 2.50, 12.00)' });
-    checks.push({ ok: dimText(4) === '4.00' && dimText(2.1497) === '2.15' && dimText(1.125) === '1.13' && dimText(-0.0001) === '0.00', text: 'dimText: immer 2 Dezimalen wie im Kurs' });
+    checks.push({ ok: dimText(4) === '4.00' && dimText(2.1497) === '2.15' && dimText(1.125) === '1.13' && dimText(-0.0001) === '0.00', text: 'dimText: immer 2 Dezimalen' });
     const { svg: noDims } = drawFigure(t, null, { width: 800, showDims: false });
     checks.push({ ok: !noDims.includes('data-dim') && !noDims.includes('dim-line'), text: 'showDims: false ohne Massketten' });
     groups.push({ title: 'Skizze: Verweise (data-ref, data-drag, data-dim)', checks });
@@ -189,7 +189,7 @@ export function testGroups() {
         const atNode = l.pull ? a.tail : a.tip;
         return a.free === (l.pull ? 'tip' : 'tail') && Math.hypot(atNode[0] - nx, atNode[1] - ny) < 12 && close(len, 56, 1e-6) && Math.hypot(dir[0] - want[0], dir[1] - want[1]) < 1e-3;
       });
-      checks.push({ ok, text: `${ex.id}: Lastpfeile mit Spitze am Knoten, feste Länge, in Wirkrichtung` });
+      checks.push({ ok, text: `${ex.title}: Lastpfeile mit Spitze am Knoten, feste Länge, in Wirkrichtung` });
     }
     // load.pull: Pfeil beginnt am Knoten und zeigt weg, Wirkrichtung bleibt
     const pm = model({ nodes: [[0, 0], [4, 0], [2, 2]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 10, 270, true], [2, 5, 0]] });
@@ -203,7 +203,7 @@ export function testGroups() {
     const twin = model({ nodes: [[0, 0], [4, 0], [2, 2]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 10, 270], [2, 4, 270]] });
     const { frame: tf } = drawFigure(twin, solveTruss(twin), { width: 800 });
     checks.push({ ok: Math.abs(tf.loads[0].tail[0] - tf.loads[1].tail[0]) >= 6 && close(tf.loads[0].tail[1], tf.loads[1].tail[1]), text: 'gleich gerichtete Lasten am selben Knoten liegen parallel nebeneinander' });
-    groups.push({ title: 'Skizze: Lasten (Kurs: zum Knoten hin / vom Knoten weg)', checks });
+    groups.push({ title: 'Skizze: Lasten (zum Knoten hin / vom Knoten weg)', checks });
   }
 
   // ---------------------------------------------------------------- Farben und Werte
@@ -232,7 +232,7 @@ export function testGroups() {
       }
       const values = [...svg.matchAll(/<g class="lbl fw-value fw-(\w+)[^"]*" data-ref="A:(\d+)"[^>]*>.*?<text[^>]*>([^<]*)<\/text><\/g>/g)];
       const badValue = values.filter((m) => (m[1] === 'zero' ? m[3] !== '0' : m[3] !== forceText(ex.expected.N[m[2]], 2)));
-      checks.push({ ok: !wrong.length && values.length === ex.model.bars.length && !badValue.length, text: `${ex.id}: Zug blau, Druck rot, Nullstab grau gestrichelt mit „//“, Werte mit Vorzeichen${wrong.length || badValue.length ? ` – ${[...wrong, ...badValue.map((m) => m[3])].slice(0, 4).join(', ')}` : ''}` });
+      checks.push({ ok: !wrong.length && values.length === ex.model.bars.length && !badValue.length, text: `${ex.title}: Zug blau, Druck rot, Nullstab grau gestrichelt mit „//“, Werte mit Vorzeichen${wrong.length || badValue.length ? ` – ${[...wrong, ...badValue.map((m) => m[3])].slice(0, 4).join(', ')}` : ''}` });
     }
     // Dreiecke: Zug vom Knoten weg (Spitze weiter vom Knoten als die Grundseite), Druck zum Knoten hin
     const t = trapez();
@@ -280,7 +280,7 @@ export function testGroups() {
       const offZero = drawFigure(k11.model, r11, { width: 800, showForces: false }).svg;
       checks.push({ ok: zeros > 0 && count(on, 'class="fw-zero-mark"') === 2 * zeros && count(offZero, 'class="fw-zero-mark"') === 2 * zeros && count(on, 'fw-value fw-zero') === zeros && !offZero.includes('fw-value fw-zero'), text: `Nullstab: „//“ immer, „0“ nur mit Werten (${zeros} Nullstäbe)` });
     }
-    groups.push({ title: 'Skizze: Zug/Druck/Nullstab, Kurszeichen, Farben', checks });
+    groups.push({ title: 'Skizze: Zug/Druck/Nullstab, Zeichen (Dreiecke, „//“), Farben', checks });
   }
 
   // ---------------------------------------------------------------- Lagerreaktionen
@@ -311,7 +311,7 @@ export function testGroups() {
           } else if (Math.sign(-dy) !== Math.sign(want[1])) okDirs = false;
         }
       });
-      checks.push({ ok: noMinus && okValues && okDirs && texts.length > 0, text: `${ex.id}: Reaktionen grün, Betrag ohne Vorzeichen, Pfeil in Wirkrichtung (${texts.join('; ')})` });
+      checks.push({ ok: noMinus && okValues && okDirs && texts.length > 0, text: `${ex.title}: Reaktionen grün, Betrag ohne Vorzeichen, Pfeil in Wirkrichtung (${texts.join('; ')})` });
     }
     groups.push({ title: 'Skizze: Lagerreaktionen', checks });
   }
@@ -360,7 +360,7 @@ export function testGroups() {
     if (bild21) {
       const r21 = solveTruss(bild21.model);
       const s21 = drawFigure(bild21.model, r21, { width: 800 }).svg;
-      checks.push({ ok: !r21.ok && r21.mechanism && r21.mechanism.nodes.length > 0 && count(s21, '<circle class="fw-mech"') === r21.mechanism.nodes.length && !/NaN/.test(s21), text: `kap5-bild21-labil: Mechanismus markiert (${r21.mechanism ? r21.mechanism.nodes.length : 0} Knoten)` });
+      checks.push({ ok: !r21.ok && r21.mechanism && r21.mechanism.nodes.length > 0 && count(s21, '<circle class="fw-mech"') === r21.mechanism.nodes.length && !/NaN/.test(s21), text: `Feld ohne Diagonale (labil trotz richtiger Stabzahl): Mechanismus markiert (${r21.mechanism ? r21.mechanism.nodes.length : 0} Knoten)` });
     }
     const soft = { ...result, mechanism: { nodes: [t.nodes[3].id], modes: [] } };
     const softSvg = drawFigure(t, soft, { width: 800 }).svg;
@@ -429,7 +429,7 @@ export function testGroups() {
     const visible = EXAMPLES.filter((e) => !e.hidden);
     const named = { labels: { nodes: true, bars: true } };
     for (const width of [800, 1400]) {
-      const hits = visible.flatMap((ex) => overlaps(drawFigure(ex.model, solveTruss(ex.model), { width, ...named }).frame).map((h) => `${ex.id}: ${h}`));
+      const hits = visible.flatMap((ex) => overlaps(drawFigure(ex.model, solveTruss(ex.model), { width, ...named }).frame).map((h) => `${ex.title}: ${h}`));
       checks.push({ ok: !hits.length, text: `${width} px, Namen und Werte: keine Beschriftung überdeckt eine andere${hits.length ? ` – ${hits.slice(0, 3).join(', ')}` : ''}` });
     }
     const narrow = visible.flatMap((ex) => overlaps(drawFigure(ex.model, solveTruss(ex.model), { width: 440, ...named }).frame));
@@ -507,7 +507,7 @@ export function testGroups() {
       const narrow = drawFigure(dense.model, rd, { width: 360, ...named }).svg;
       const wide = drawFigure(dense.model, rd, { width: 800, ...named }).svg;
       const narrowTexts = [...narrow.matchAll(/class="lbl fw-value[^>]*>.*?<text[^>]*>(.*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-      checks.push({ ok: narrow.includes('Stabkräfte: siehe Tabelle') && narrowTexts.every((t) => !/\d\.\d/.test(t)) && !wide.includes('fw-note') && wide.includes('fw-value fw-compression'), text: `LA-2 A2: bei 360 px nur Stabnamen mit Hinweis auf die Tabelle, bei 800 px mit Werten (${narrowTexts.slice(0, 3).join(', ')})` });
+      checks.push({ ok: narrow.includes('Stabkräfte: siehe Tabelle') && narrowTexts.every((t) => !/\d\.\d/.test(t)) && !wide.includes('fw-note') && wide.includes('fw-value fw-compression'), text: `Pultdach-Kragfachwerk an der Wand: bei 360 px nur Stabnamen mit Hinweis auf die Tabelle, bei 800 px mit Werten (${narrowTexts.slice(0, 3).join(', ')})` });
     }
     // Lagerbuchstabe nicht doppelt, wenn der Knoten so heisst
     const ab = model({ nodes: [[0, 0], [4, 0], [2, 2]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 10, 270]] });
@@ -545,7 +545,7 @@ export function testGroups() {
     const primed = clone(tz.model);
     primed.bars[0].name = "D2'";
     checks.push({ ok: drawFigure(primed, null, { width: 1000, ...named }).svg.includes('>D′<tspan'), text: 'Stabname mit Strich: D′₂ (Strich direkt am Buchstaben)' });
-    groups.push({ title: 'Skizze: Befunde Darstellung (Druck, Farben, Schilder, Lager, Schnitt)', checks });
+    groups.push({ title: 'Skizze: Darstellung (Druck, Farben, Schilder, Lager, Schnitt)', checks });
   }
 
   // ---------------------------------------------------------------- Optik-Check 2
@@ -571,7 +571,7 @@ export function testGroups() {
           return d > 8 * Math.PI / 180;
         });
       });
-      checks.push({ ok, text: 'LA-2 A1: kein Lastpfeil liegt auf einem Stab (F₄ auf der freien Seite)' });
+      checks.push({ ok, text: 'Trapezträger, Lager am Obergurt: kein Lastpfeil liegt auf einem Stab (F₄ auf der freien Seite)' });
     }
     // S5: senkrechte Schilder lesen sich wie die Masse von unten nach oben
     const k11 = byId('kap4-b11');
@@ -653,7 +653,7 @@ export function testGroups() {
       }
     }
     checks.push({ ok: narrowHits === 0, text: `322 und 453 px (ohne den Stresstest mit fünf Lasten an einem Knoten): keine Beschriftung überdeckt eine andere (${narrowHits})` });
-    groups.push({ title: 'Skizze: Optik-Check 2 (Lasten, Schilder, Masse, Raster, Schrift)', checks });
+    groups.push({ title: 'Skizze: Darstellung (Lasten, Schilder, Masse, Raster, Schrift)', checks });
   }
 
   // ---------------------------------------------------------------- Sprache

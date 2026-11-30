@@ -78,8 +78,8 @@ export const MESSAGES = {
   // Datei (bb2d.js)
   bb2dVersion: (p) => L(`Unbekannte Dateiversion ${p.version} – gelesen wie Version 1.`, `Unknown file version ${p.version} – read as version 1.`),
   bb2dSupportType: (p) => L(`Unbekannter Lagertyp „${p.type}“ übersprungen.`, `Unknown support type “${p.type}” skipped.`),
-  bb2dPivotIgnored: () => L('Der Drehpunkt aus der Desktop-Datei wird nicht übernommen – den Drehpunkt (DP) für ΣM wählst du unter „Darstellung“.', 'The pivot from the desktop file is not taken over – choose the pivot (DP) for ΣM under “Display”.'),
-  bb2dResultsIgnored: () => L('Gespeicherte Ergebnisse der Desktop-App werden neu gerechnet.', 'Results saved by the desktop app are recalculated.'),
+  bb2dPivotIgnored: () => L('Der in der Datei gespeicherte Drehpunkt wird nicht übernommen – den Drehpunkt (DP) für ΣM wählst du unter „Darstellung“.', 'The pivot saved in the file is not used – choose the pivot (DP) for ΣM under “Display”.'),
+  bb2dResultsIgnored: () => L('In der Datei gespeicherte Ergebnisse werden nicht übernommen, sondern neu gerechnet.', 'Results saved in the file are not used but recalculated.'),
 };
 
 export function messageText(message) {
