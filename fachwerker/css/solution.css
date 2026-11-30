@@ -53,6 +53,8 @@
   html[data-theme="dark"] .fw-node-fbd .fws-reaction { color: #4ade80; }
   html[data-theme="dark"] .fw-node-fbd .fws-angle { color: #c4b5fd; }
   html[data-theme="dark"] .fw-node-fbd .fws-stub { stroke-opacity: 0.45; }
+  /* Farben „je Stab“: Lasten und Lagerkräfte orange wie in der Skizze (Stäbe über data-barc, js/colors.js) */
+  html[data-theme="dark"] .fw-node-fbd .fws-plan:is(.fws-load, .fws-reaction) { color: #fb923c; }
   html[data-theme="dark"] [data-rot="cw"] { color: #c4b5fd; }
   html[data-theme="dark"] [data-rot="ccw"] { color: #a3b0c2; }
   html[data-theme="dark"] .fw-sol-summary .fw-sol-c { color: #ff6a61; }

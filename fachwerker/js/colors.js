@@ -46,3 +46,12 @@ export function forceKind(N, decimals = 2) {
   if (Math.abs(N) < 0.5 * Math.pow(10, -decimals)) return 'zero';
   return N > 0 ? 'tension' : 'compression';
 }
+
+// Stabfarben im Lösungsweg (Modus „je Stab“): Glieder und Texte tragen data-barc = Farbnummer, die Farben kommen als
+// CSS-Regeln dazu (app.js setzt sie einmal in ein <style>) – hell auf dem Bildschirm und im Druck, dunkel im dunklen Thema
+export const barColorIndex = (index) => ((index % PALETTE.length) + PALETTE.length) % PALETTE.length;
+export function barColorRules() {
+  const light = PALETTE.map((c, i) => `[data-barc="${i}"] { color: ${c}; }`);
+  const dark = PALETTE_DARK.map((c, i) => `  html[data-theme="dark"] [data-barc="${i}"] { color: ${c}; }`);
+  return `${light.join('\n')}\n@media screen {\n${dark.join('\n')}\n}\n`;
+}

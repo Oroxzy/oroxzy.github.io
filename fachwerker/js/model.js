@@ -153,7 +153,8 @@ export function supportLetters(model) {
 // Name für TeX: „O1“ → O_{1}, „D1'“ → D_{1}', „V12“ → V_{12}, „III“ → \mathrm{III}, reine Zahl „130“ → S_{130}
 export function texLabel(text) {
   const t = String(text ?? '').trim();
-  const esc = (s) => s.replace(/[\\{}$&#^_%~]/g, (c) => `\\${c === '\\' ? 'backslash ' : c}`);
+  // ^ und ~ als Zeichen (\^{}, \~{}), sonst liest KaTeX sie als Akzent über dem nächsten Zeichen
+  const esc = (s) => s.replace(/[\\{}$&#^_%~]/g, (c) => (c === '\\' ? '\\backslash ' : c === '^' || c === '~' ? `\\${c}{}` : `\\${c}`));
   if (/^\d+$/.test(t)) return `S_{${t}}`;
   let m = t.match(/^([A-Za-z]+)_?(\d+)('*)$/);
   if (m) return `${m[1].length > 1 ? `\\mathrm{${m[1]}}` : m[1]}_{${m[2]}}${m[3]}`;

@@ -404,8 +404,8 @@ function scaleBar(x, y, kNPerCm, maxWidth) {
 // Legende: kurze Linie in der Farbe und Text; bricht um, wenn die Breite nicht reicht. Liefert die Höhe.
 function legend(x, y, kinds, note, maxWidth) {
   const names = {
-    tension: L('Zug', 'Tension'), compression: L('Druck', 'Compression'), zero: L('Nullstab', 'Zero bar'),
-    load: L('Last', 'Load'), reaction: L('Reaktion', 'Reaction'), external: L('Last / Lagerkraft', 'Load / reaction'),
+    tension: L('Zug', 'Tension'), compression: L('Druck', 'Compression'), zero: L('Nullstab', 'Zero-force bar'),
+    load: L('Last', 'Load'), reaction: L('Lagerkraft', 'Support reaction'), external: L('Last / Lagerkraft', 'Load / reaction'),
   };
   let out = '';
   let cx = x;
@@ -472,8 +472,8 @@ export function drawForcePolygon(data, opts = {}) {
   const step = data.step && data.step.construct && data.step.construct.possible ? data.step.construct : null;
 
   // Kopf (bricht um, wenn er nicht in die Breite passt)
-  const sense = data.clockwise ? L('im Uhrzeigersinn', 'clockwise') : L('im Gegenuhrzeigersinn', 'counterclockwise');
-  const head = titleLines([L(`Kräfteplan zu Knoten ${data.label}`, `Force polygon for node ${data.label}`), sense], TITLE, width0 - 16);
+  const sense = data.clockwise ? L('im Uhrzeigersinn', 'clockwise') : L('im Gegenuhrzeigersinn', 'anticlockwise');
+  const head = titleLines([L(`Krafteck zu Knoten ${data.label}`, `Force polygon for node ${data.label}`), sense], TITLE, width0 - 16);
   const headH = 18 + (head.length - 1) * TITLE_STEP + 10;
   // Freischnitt: links neben dem Krafteck oder (schmal) darüber
   const R = withNode ? (stacked ? Math.min(width0 / 2 - 52, 76) : Math.min(nodeW / 2 - 44, 96)) : 0;
@@ -574,7 +574,7 @@ export function drawForcePolygon(data, opts = {}) {
   parts.push(bar.svg);
   fy += bar.height + 12;
   const zero = data.vectors.filter((v) => v.kind === 'bar' && P.kindOf(v) === 'zero').map((v) => v.label);
-  const zeroNote = zero.length ? { kind: 'zero', names: new Set(zero), text: L(`Nullstab (Länge 0): ${zero.join(', ')}`, `Zero bar (length 0): ${zero.join(', ')}`) } : null;
+  const zeroNote = zero.length ? { kind: 'zero', names: new Set(zero), text: L(`Nullstab (Länge 0): ${zero.join(', ')}`, `Zero-force bar (length 0): ${zero.join(', ')}`) } : null;
   const leg = legendFor(P, footX, fy, drawn, footW, zeroNote);
   parts.push(leg.svg);
   fy += leg.height;
@@ -700,7 +700,7 @@ export function drawCremona(data, opts = {}) {
 
   // Kräfteplan
   const M = compact ? 44 : 64;
-  const sense = data.clockwise ? L('Umlaufsinn: Uhrzeigersinn', 'direction: clockwise') : L('Umlaufsinn: Gegenuhrzeigersinn', 'direction: counterclockwise');
+  const sense = data.clockwise ? L('Umlaufsinn: Uhrzeigersinn', 'direction: clockwise') : L('Umlaufsinn: Gegenuhrzeigersinn', 'direction: anticlockwise');
   const titleParts = [L('Cremonaplan (Gesamtkrafteck)', 'Cremona diagram (combined force polygon)'), sense];
   if (compact) titleParts.push(L('Werte in der Tabelle der Stabkräfte', 'values in the bar forces table'));
   const head = titleLines(titleParts, TITLE, width0 - 16);
@@ -832,7 +832,7 @@ export function drawCremona(data, opts = {}) {
   parts.push(bar.svg);
   fy += bar.height + 12;
   const zero = data.bars.filter((b) => P.kindOf(b) === 'zero').map((b) => b.label);
-  const zeroNote = zero.length ? { kind: 'zero', names: new Set(zero), text: L(`Nullstäbe (ein Punkt im Plan): ${zero.join(', ')}`, `Zero bars (a point in the diagram): ${zero.join(', ')}`) } : null;
+  const zeroNote = zero.length ? { kind: 'zero', names: new Set(zero), text: L(`Nullstäbe (ein Punkt im Plan): ${zero.join(', ')}`, `Zero-force bars (a point in the diagram): ${zero.join(', ')}`) } : null;
   const leg = legendFor(P, 10, fy, [...segs, ...lineSegs].map((s) => s.item), width - 20, zeroNote);
   parts.push(leg.svg);
   const height = fy + leg.height + 2;
@@ -855,7 +855,7 @@ function trussPanel(data, { width, y, P, compact }) {
   const maxZ = Math.max(...zs);
   const M = compact ? 48 : 78;
   const ARROW = compact ? 32 : 40;
-  const head = titleLines([L('Lageplan mit Feldern', 'Space diagram with fields'), L('Bow’sche Bezeichnung', 'Bow’s notation')], TITLE, width - 16);
+  const head = titleLines([L('Lageplan mit Feldern', 'Space diagram with regions'), L('Bow’sche Bezeichnung', 'Bow’s notation')], TITLE, width - 16);
   const top = y + 18 + (head.length - 1) * TITLE_STEP + 10;
   const availW = width - 2 * M;
   const availH = Math.min(300, width * 0.42);

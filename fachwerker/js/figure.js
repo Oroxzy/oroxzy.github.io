@@ -360,8 +360,9 @@ function createPlacer(width, height) {
       return best;
     },
     // candidates: [{ cx, cy, ang }]; w, h: Kastengrösse. Wählt die erste freie Stelle, sonst die mit den kleinsten
-    // Kosten. Liegt die beste Stelle noch auf einer anderen Beschriftung, wird rundherum weiter gesucht.
-    place(candidates, w, h, { ignore, search = true, tag } = {}) {
+    // Kosten. Liegt die beste Stelle noch auf einer anderen Beschriftung, wird rundherum weiter gesucht – höchstens
+    // reach px weit (Knotennamen: nah am Knoten, sonst gehört der Name scheinbar zu etwas anderem).
+    place(candidates, w, h, { ignore, search = true, tag, reach = Infinity } = {}) {
       let best = this.best(candidates, w, h, ignore);
       if (!best) return null;
       if (search && best.cost > 0 && textHit(best.box)) {
@@ -369,6 +370,7 @@ function createPlacer(width, height) {
         for (const base of [best.c, ...candidates]) {
           for (const dy of [0, -14, 14, -28, 28, -42, 42, -56, 56]) {
             for (const dx of [0, 24, -24, 48, -48, 72, -72, 100, -100]) {
+              if (Math.hypot(dx, dy) > reach) continue;
               const c = { ...base, cx: base.cx + dx, cy: base.cy + dy };
               const box = makeBox(c.cx, c.cy, w / 2, h / 2, c.ang || 0);
               if (outside(box) || textHit(box)) continue;
@@ -1368,7 +1370,7 @@ export function drawFigure(model, result, view = {}) {
       const cands = [];
       for (const gap of [5, 11]) for (const d of ranked) cands.push(beside(p, [Math.cos(d.ang), Math.sin(d.ang)], w, h, NODE_R + gap));
       const ref = `P:${n.id}`;
-      const c = placer.place(cands, w, h, { tag: ref });
+      const c = placer.place(cands, w, h, { tag: ref, reach: 30 });
       if (c) nodeNameLabels.push(`<g class="lbl fw-node-name${hl(ref)}" data-ref="${ref}">${textSvg(c.cx, c.cy + size * 0.34, name, '', { size, weight: 600 })}</g>`);
     }
   };
@@ -1552,7 +1554,7 @@ export function drawFigure(model, result, view = {}) {
           { x: dx + 10, y: ya - 5, anchor: 'start' },
           { x: dx + 10, y: yb + 13, anchor: 'start' },
         ].map((k) => anchorToCenter(k, tw, size));
-        const c = placer.place([...cands, ...flat], tw, size * 1.15);
+        const c = placer.place([...cands, ...flat], tw, size * 1.15, { reach: 40 });
         if (!c) continue;
         if (c.ang) {
           labels.push(textSvg(c.cx + size * 0.34, c.cy, content, '', { size, color, weight, attrs: `${attrs} transform="rotate(-90 ${r1(c.cx + size * 0.34)} ${r1(c.cy)})"` }));
@@ -1698,7 +1700,7 @@ export function drawFigure(model, result, view = {}) {
   if (anyHover) classes.push('has-hover');
   if (solved) classes.push('solved');
   const aria = solved
-    ? L('Systemskizze des Fachwerks mit Lasten, Lagerreaktionen und Stabkräften', 'Truss diagram with loads, support reactions and bar forces')
+    ? L('Systemskizze des Fachwerks mit Lasten, Lagerkräften und Stabkräften', 'Truss diagram with loads, support reactions and bar forces')
     : L('Systemskizze des Fachwerks', 'Truss diagram');
 
   const layer = (cls, parts) => (parts.length ? `<g class="${cls}">${parts.join('')}</g>` : '');

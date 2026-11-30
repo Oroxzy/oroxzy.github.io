@@ -92,3 +92,16 @@
   /* Schwarzweiss-Druck: Druckstäbe zusätzlich kräftiger als Zugstäbe (dazu die offenen Dreiecke an den Enden) */
   .fw-sketch .fw-compression .fw-bar-line { stroke-width: 4.6px; }
 }
+
+/* ---------- Hebelarm beim Überfahren eines Glieds der Momentensumme (js/lever.js, Grundformen in shared/app.css)
+   Farbe nach Drehsinn wie die Bogenpfeile im Lösungsweg (css/solution.css): violett ↻, grau ↺ */
+svg.fw-sketch .lever-layer { color: #6d28d9; }
+svg.fw-sketch .lever-layer.ccw { color: #64748b; }
+svg.fw-sketch .lever-layer.ccw .lv-pill rect { fill: currentColor; }
+svg.fw-sketch.lever-focus text.lv-under { opacity: 0.25; }
+html[lang="en"] .figure-peek::before { content: "Sketch"; }
+@media screen {
+  html[data-theme="dark"] svg.fw-sketch .lever-layer { color: #c4b5fd; }
+  html[data-theme="dark"] svg.fw-sketch .lever-layer.ccw { color: #a3b0c2; }
+  html[data-theme="dark"] svg.fw-sketch .lever-layer.ccw .lv-pill rect { fill: currentColor; }
+}

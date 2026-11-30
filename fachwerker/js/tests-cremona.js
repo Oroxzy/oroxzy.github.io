@@ -483,7 +483,7 @@ function figureGroup() {
   const de1 = plainText(drawForcePolygon(step, { withNode: true }).svg);
   const de2 = plainText(drawCremona(plan).svg);
   checks.push({ ok: en1.includes('Force polygon for node') && en1.includes('Scale 1 cm') && en1.includes('Tension: arrow away from node') && en1.includes('Known:'), text: 'Krafteck auf Englisch' });
-  checks.push({ ok: de1.includes('Kräfteplan zu Knoten') && de1.includes('Massstab 1 cm') && de1.includes('Zug: Pfeil vom Knoten weg') && de1.includes('Bekannt:'), text: 'Krafteck auf Deutsch' });
+  checks.push({ ok: de1.includes('Krafteck zu Knoten') && de1.includes('Massstab 1 cm') && de1.includes('Zug: Pfeil vom Knoten weg') && de1.includes('Bekannt:'), text: 'Krafteck auf Deutsch' });
   checks.push({ ok: en2.includes('Cremona diagram') && en2.includes('Space diagram') && en2.includes('Tension') && !en2.includes('Massstab'), text: 'Cremonaplan auf Englisch' });
   checks.push({ ok: de2.includes('Cremonaplan') && de2.includes('Lageplan') && de2.includes('Druck') && !de2.includes('Scale'), text: 'Cremonaplan auf Deutsch' });
   return { title: 'Krafteck und Cremonaplan als SVG', checks };

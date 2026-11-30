@@ -503,6 +503,122 @@ export function testGroups() {
     checks.push({ ok: /Der gewählte Schnitt lässt sich nicht rechnen/.test(bad) && !shapeErrors(bad).length, text: 'Ritter mit ungültigem gewähltem Schnitt: Hinweis, Lösungsweg trotzdem vollständig' });
     groups.push({ title: 'Lösungsweg: Verfahren (Knoten, Cramer, Ritter)', checks });
   }
+
+  // ---------------------------------------------------------------- Hebelarm-Vorschau und Farben „je Stab“
+  {
+    const checks = [];
+    setLanguage('de', { store: false });
+    const termData = (html) => [...String(html).matchAll(/<div class="fw-terms" hidden data-terms="([^"]*)"><\/div>/g)].flatMap((m) => JSON.parse(decode(m[1])));
+    let infoCount = 0;
+    for (const e of solvable) {
+      const result = solveTruss(e.model);
+      const plan = planSolution(e.model, result, { nullCheck: true });
+      const html = renderSolution(e.model, result, plan, { decimals: 2, nullCheck: true, lang: 'de' });
+      const errors = [];
+      let infos = [];
+      try {
+        infos = termData(html);
+      } catch (error) {
+        errors.push(`Angaben nicht lesbar: ${error.message}`);
+      }
+      infoCount += infos.length;
+      const byKey = new Map(infos.map((i) => [i.key, i]));
+      const keys = new Set([...html.matchAll(/data-term="([^"]+)"|\\htmlData\{term=([^}]+)\}/g)].map((m) => m[1] || m[2]));
+      for (const k of keys) if (!byKey.has(k)) errors.push(`Glied ${k} ohne Angaben`);
+      for (const i of infos) {
+        const nums = [i.px, i.pz, i.x, i.z, i.lever];
+        if (!nums.every(Number.isFinite)) errors.push(`${i.key}: Zahl fehlt`);
+        const arm = i.comp === 'z' ? Math.abs(i.x - i.px) : Math.abs(i.z - i.pz);
+        if (Math.abs(arm - i.lever) > 1e-9) errors.push(`${i.key}: Hebelarm ${i.lever} statt ${arm}`);
+        if (![-1, 0, 1].includes(i.sense) || (i.lever < 1e-9) !== (i.sense === 0)) errors.push(`${i.key}: Drehsinn ${i.sense} bei Hebelarm ${i.lever}`);
+        if (!/^(L|S):\d+$/.test(i.ref) || !/^S:\d+$/.test(i.pivotRef)) errors.push(`${i.key}: Verweis ${i.ref}/${i.pivotRef}`);
+        if (!i.tip || /undefined|NaN/.test(i.tip) || !i.tip.includes(i.sense === 0 ? 'Hebelarm 0' : `Hebelarm ${i.leverText} m`)) errors.push(`${i.key}: Tooltip „${i.tip}“`);
+      }
+      const momentMethod = plan && plan.ok !== false && plan.reactions && plan.reactions.method === 'moment';
+      if (momentMethod && !byKey.has('m:u')) errors.push('ΣM der Lagerkräfte ohne markierte Unbekannte');
+      checks.push({ ok: !errors.length, text: `${e.title}: ${errors.length ? errors.slice(0, 4).join(' | ') : `${infos.length} Glieder der Momentensummen mit Kraft, Hebelarm und Drehpunkt für die Skizze`}` });
+    }
+    checks.push({ ok: infoCount > 100, text: `Hebelarm-Vorschau: ${infoCount} Glieder in allen Beispielen` });
+
+    // Trapez von Hand: B_z um A, Hebelarm 12 m, gegen den Uhrzeigersinn; F1 2 m im Uhrzeigersinn
+    const trapez = EXAMPLES.find((x) => x.id === 'trapez');
+    const tr = solveTruss(trapez.model);
+    const tp = planSolution(trapez.model, tr, { nullCheck: true });
+    const tInfos = new Map(termData(renderSolution(trapez.model, tr, tp, { decimals: 2, lang: 'de' })).map((i) => [i.key, i]));
+    const u = tInfos.get('m:u');
+    const f1 = [...tInfos.values()].find((i) => i.key.startsWith('m:') && i.ref === 'L:0');
+    checks.push({
+      ok: !!u && u.ref === 'S:1' && u.pivotRef === 'S:0' && u.lever === 12 && u.sense === -1 && u.comp === 'z' && /B<sub>z<\/sub><\/b> gesucht, nach oben angenommen/.test(u.tip)
+        && !!f1 && f1.lever === 2 && f1.sense === 1 && /dreht im Uhrzeigersinn/.test(f1.tip),
+      text: 'Trapezfachwerk: B_z gesucht mit Hebelarm 12.00 m bis A (↺), F1 mit 2.00 m (↻)',
+    });
+
+    // Farben „je Stab“: Namen und Werte der Stäbe mit data-barc, Nullstäbe ohne; Rechnung bleibt nachrechenbar
+    // Farben entfernen: „\htmlData{barc=3}{X}“ → „X“ (mit passender schliessender Klammer), HTML-Spans ebenso
+    const strip = (html) => {
+      let s = String(html).replace(/<span data-barc="\d+">([\s\S]*?)<\/span>/g, '$1');
+      const open = /\\htmlData\{barc=\d+\}\{/;
+      for (let m = s.match(open); m; m = s.match(open)) {
+        let depth = 1;
+        let i = m.index + m[0].length;
+        while (i < s.length && depth > 0) {
+          if (s[i] === '{') depth++;
+          else if (s[i] === '}') depth--;
+          i++;
+        }
+        s = s.slice(0, m.index) + s.slice(m.index + m[0].length, i - 1) + s.slice(i);
+      }
+      return s;
+    };
+    let painted = 0;
+    for (const e of solvable) {
+      const result = solveTruss(e.model);
+      const plan = planSolution(e.model, result, { nullCheck: true });
+      const errors = [];
+      for (const method of ['joints', 'cramer', 'ritter']) {
+        const sign = renderSolution(e.model, result, plan, { decimals: 2, method, colorBy: 'sign' });
+        const bar = renderSolution(e.model, result, plan, { decimals: 2, method, colorBy: 'bar' });
+        if (/data-barc|barc=/.test(sign)) errors.push(`${method}: Farben je Stab ohne Modus „je Stab“`);
+        const tints = [...bar.matchAll(/barc=(\d+)|data-barc="(\d+)"/g)].map((m) => Number(m[1] ?? m[2]));
+        painted += tints.length;
+        if (tints.some((t) => !(t >= 0 && t <= 8))) errors.push(`${method}: Farbnummer ausserhalb der Palette`);
+        const zeroTints = new Set(e.model.bars.map((b, i) => (Math.abs(result.N[i]) < 0.005 ? i % 9 : null)).filter((t) => t !== null));
+        const liveTints = new Set(e.model.bars.map((b, i) => (Math.abs(result.N[i]) < 0.005 ? null : i % 9)).filter((t) => t !== null));
+        if (tints.some((t) => zeroTints.has(t) && !liveTints.has(t))) errors.push(`${method}: Nullstab eingefärbt`);
+        // ohne die Farben dieselben Formeln: jede Ergebniszeile lässt sich weiterhin nachrechnen
+        const rel = relationErrors(strip(bar), 2);
+        if (rel.errors.length) errors.push(`${method}: ${rel.errors.slice(0, 2).join(' | ')}`);
+        const formulas = (html) => [...String(html).matchAll(/<code>([\s\S]*?)<\/code>/g)].map((m) => m[1]).join('\n');
+        if (formulas(strip(bar)) !== formulas(sign)) errors.push(`${method}: Formeln ändern sich mit den Farben`);
+        if (method === 'joints' && liveTints.size && !/class="fws-own" data-barc="\d+"/.test(bar)) errors.push('Knotenskizze ohne Stabfarben');
+        if (method === 'joints' && e.model.loads.length && /class="fws-load"/.test(bar)) errors.push('Last in der Knotenskizze nicht orange');
+      }
+      checks.push({ ok: !errors.length, text: `${e.title}, Farben je Stab: ${errors.length ? errors.slice(0, 3).join(' | ') : 'Stabnamen, eingesetzte Werte, Ergebnisse und Knotenskizzen in Stabfarbe, Rechnung unverändert'}` });
+    }
+    checks.push({ ok: painted > 1000, text: `Farben je Stab: ${painted} eingefärbte Namen und Werte` });
+
+    // Gewählter Drehpunkt (Darstellung und Rechnung → Drehpunkt): der Lösungsweg rechnet ΣM um dieses Lager
+    let pivotB = 0;
+    const pivotErrors = [];
+    for (const e of solvable) {
+      const result = solveTruss(e.model);
+      const letters = supportLetters(e.model);
+      if (!letters.includes('B')) continue;
+      const planB = planSolution(e.model, result, { nullCheck: true, pivot: 'B' });
+      if (!planB.ok || !planB.reactions || planB.reactions.method !== 'moment') continue;
+      const html = renderSolution(e.model, result, planB, { decimals: 2, pivot: 'B' });
+      const errs = [...shapeErrors(html), ...relationErrors(html, 2).errors];
+      if (!html.includes('ΣM = 0 (DP: B)') || !html.includes('Kontrolle: ΣM = 0 (DP: A)')) errs.push('Drehpunkt B nicht übernommen');
+      if (errs.length) pivotErrors.push(`${e.title}: ${errs.slice(0, 2).join(' | ')}`);
+      pivotB++;
+    }
+    checks.push({ ok: pivotB >= 10 && !pivotErrors.length, text: `Drehpunkt B gewählt: ${pivotB} Beispiele rechnen ΣM um B, Kontrolle um A, alle Zeilen nachgerechnet${pivotErrors.length ? ` – ${pivotErrors.slice(0, 3).join(' · ')}` : ''}` });
+    const trapezDefault = renderSolution(trapez.model, tr, planSolution(trapez.model, tr, { nullCheck: true, pivot: 'B' }), { decimals: 2 });
+    checks.push({ ok: trapezDefault.includes('ΣM = 0 (DP: A)'), text: 'Ohne gewählten Drehpunkt rechnet der Lösungsweg ΣM um A' });
+    // Namen mit ^ oder ~: als Zeichen setzen (\^{}, \~{}), nicht als Akzent über dem nächsten Zeichen
+    checks.push({ ok: texLabel('x~') === '\\mathrm{x\\~{}}' && texLabel('a^b') === '\\mathrm{a\\^{}b}' && texLabel('R&D') === '\\mathrm{R\\&D}', text: 'Namen mit ^ und ~ werden in den Formeln als Zeichen gesetzt' });
+    groups.push({ title: 'Lösungsweg: Hebelarm-Vorschau und Farben je Stab', checks });
+  }
   setLanguage('de', { store: false });
   return groups;
 }

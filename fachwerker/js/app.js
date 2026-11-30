@@ -13,7 +13,7 @@ import {
   emptyModel, clone, sanitizeModel, nodeMap, nodeLabel, barLabel, loadLabel, supportLetters, barGeometry, normAngle, nextId,
   modelKey, reactsX, reactsZ, LIMITS, SIDES, inputIssues, texLabel,
 } from './model.js';
-import { barColor, barColorDark } from './colors.js';
+import { barColor, barColorDark, barColorRules } from './colors.js';
 import { step, eq, res, underlined, unit } from '../shared/steps.js';
 import { solveTruss } from './truss-core.js';
 import { isBb2d, fromBb2d, toBb2d } from './bb2d.js';
@@ -26,6 +26,7 @@ import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
 import { exportImage } from '../shared/export-image.js';
 import { flash, flashFigure } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
+import { drawLever, removeLever, peekRegion, fadePeek } from './lever.js';
 import { createEditor, fallbackFigure, displayAngle, deleteRefs, nodesOfRefs, moveNodes, overlappingNode, barsCrossingSegment, roundMm, TOOLS } from './editor.js';
 
 export const STORAGE_KEY = 'fachwerker-web-model-v1';
@@ -59,7 +60,7 @@ export const UI_TEXTS = {
   share: ['Link kopieren', 'Copy link'],
   shareTip: ['Link mit dem ganzen Fachwerk in die Zwischenablage kopieren', 'Copy a link containing the whole truss to the clipboard'],
   save: ['Speichern', 'Save'],
-  saveTip: ['Als Fachwerk-Datei .bb2d speichern. Umschalt+Klick: als .json mit allen Angaben (z. B. „zieht am Knoten“ bei Lasten)', 'Save as truss file .bb2d. Shift+click: as .json with all details (e.g. “pulls on the node” for loads)'],
+  saveTip: ['Als Fachwerk-Datei speichern (.bb2d). Umschalt+Klick: als .json – enthält zusätzlich Angaben, die .bb2d nicht kennt (z. B. „zieht am Knoten“ bei Lasten)', 'Save as a truss file (.bb2d). Shift+click: as .json – also contains details that .bb2d cannot store (e.g. “pulls on the node” for loads)'],
   open: ['Öffnen', 'Open'],
   openTip: ['Gespeichertes Fachwerk öffnen (.bb2d oder .json)', 'Open a saved truss (.bb2d or .json)'],
   print: ['Drucken / PDF', 'Print / PDF'],
@@ -93,13 +94,13 @@ export const UI_TEXTS = {
   addLoad: ['+ Last', '+ Load'],
   loadsHelp: ['Einzelkräfte in kN an Knoten. Richtung ↓ ↑ → ← oder schräg (↘ ↙ ↗ ↖) mit Winkel α zur Horizontalen. „drückt“: Pfeilspitze am Knoten, „zieht“: Pfeil beginnt am Knoten. Ein Minus beim Betrag dreht den Pfeil um.', 'Point loads in kN at nodes. Direction ↓ ↑ → ← or inclined (↘ ↙ ↗ ↖) with angle α to the horizontal. “pushes”: arrow tip at the node, “pulls”: arrow starts at the node. A minus sign on the magnitude reverses the arrow.'],
   angleHelpSummary: ['Winkel α bei schrägen Lasten', 'Angle α of inclined loads'],
-  angleHelp: ['Wie in den Aufgaben: zuerst den Pfeil wählen, in welche Richtung die Kraft wirkt (↘ ↙ ↗ ↖), dann den Winkel α zwischen Wirkungslinie und Horizontale (0° bis 90°). Statt α geht auch die Steigung aus dem Raster, Δx:Δz wie 3:2 oder 1:1. Beispiel (Skizze): ↘ mit α = 30° wirkt 30° unter der Horizontalen nach rechts unten. Der kleine Pfeil in der Zeile zeigt die Eingabe.', 'As in the tasks: first choose the arrow for the direction in which the force acts (↘ ↙ ↗ ↖), then the angle α between the line of action and the horizontal (0° to 90°). Instead of α you can also enter the slope from the grid, Δx:Δz such as 3:2 or 1:1. Example (sketch): ↘ with α = 30° acts 30° below the horizontal towards the lower right. The small arrow in the row shows the input.'],
+  angleHelp: ['Wie in Aufgaben üblich: zuerst den Pfeil wählen, in welche Richtung die Kraft wirkt (↘ ↙ ↗ ↖), dann den Winkel α zwischen Wirkungslinie und Horizontale (0° bis 90°). Statt α geht auch die Steigung aus dem Raster, Δx:Δz wie 3:2 oder 1:1. Beispiel (Skizze): ↘ mit α = 30° wirkt 30° unter der Horizontalen nach rechts unten. Der kleine Pfeil in der Zeile zeigt die Eingabe.', 'As in the tasks: first choose the arrow for the direction in which the force acts (↘ ↙ ↗ ↖), then the angle α between the line of action and the horizontal (0° to 90°). Instead of α you can also enter the slope from the grid, Δx:Δz such as 3:2 or 1:1. Example (sketch): ↘ with α = 30° acts 30° below the horizontal towards the lower right. The small arrow in the row shows the input.'],
   display: ['Darstellung und Rechnung', 'Display and calculation'],
   decimals: ['Dezimalstellen', 'Decimals'],
   roman: ['Knoten römisch', 'Roman node numbers'],
   romanTip: ['Knoten als I, II, III … statt 1, 2, 3 …', 'Nodes as I, II, III … instead of 1, 2, 3 …'],
   nullCheck: ['Nullstäbe vorab prüfen', 'Check zero-force bars first'],
-  nullCheckTip: ['Lösungsweg beginnt mit den Nullstäben nach den Regeln 1–3', 'The worked solution starts with the zero-force bars by rules 1–3'],
+  nullCheckTip: ['Lösungsweg beginnt mit den Nullstäben nach den drei Nullstab-Regeln', 'The worked solution starts with the zero-force bars using the three zero-force bar rules'],
   gridShow: ['Raster anzeigen', 'Show grid'],
   gridStep: ['Rasterweite', 'Grid spacing'],
   figureTitle: ['System und Stabkräfte', 'System and bar forces'],
@@ -135,8 +136,8 @@ export const UI_TEXTS = {
   snapPoints: ['Einrasten an Knoten', 'Snap to nodes'],
   coords: ['Koordinaten am Mauszeiger', 'Coordinates at the pointer'],
   coordsTip: ['Zeigt die Lage des Mauszeigers in Metern', 'Shows the pointer position in metres'],
-  pivot: ['Drehpunkt (DP)', 'Moment point (MP)'],
-  pivotTip: ['Drehpunkt (DP) für die Momentensumme ΣM = 0 bei den Lagerkräften, frei wählbar', 'Pivot (DP) for the moment sum ΣM = 0 of the support reactions, freely selectable'],
+  pivot: ['Drehpunkt (DP)', 'Pivot'],
+  pivotTip: ['Drehpunkt (DP) für die Momentensumme ΣM = 0 bei den Lagerkräften, frei wählbar', 'Pivot for the moment sum ΣM = 0 of the support reactions, freely selectable'],
   readOff: ['abgelesen (ganze kN)', 'read off (whole kN)'],
   readOffTip: ['Werte wie aus der Zeichnung abgelesen: ganze kN mit ≙', 'Values as read off the drawing: whole kN with ≙'],
   colorBy: ['Farben', 'Colours'],
@@ -164,28 +165,28 @@ export const UI_TEXTS = {
     'Choose a tool above (keys 1–6). Node: a click on the grid places a node. Bar: drag from node to node or click them one after another; a bar ending in empty space creates a node there. Support: click a node (again = pinned/roller, Alt+click = turn side). Load: drag from a node in the direction of action, then type the magnitude. Section: click 2 or 3 bars or drag a line across the truss. Select: a click selects, Ctrl+click or Ctrl+drag selects several, dragging a node moves it. Snapping to the grid and to nodes; Alt drags freely, Shift only horizontally or vertically, Esc cancels. Del deletes the selection, arrow keys move by one grid step (Shift: ten). The mouse wheel zooms, dragging empty space or with the middle button pans the view. Ctrl+Z undoes, Ctrl+Y redoes. Worked solution: choose the method in the header of the “Worked solution” card (substitution, Cramer or Ritter).'],
   forcesTitle: ['Stabkräfte und Lagerkräfte', 'Bar forces and support reactions'],
   polygonTitle: ['Krafteck und Cremonaplan', 'Force polygon and Cremona diagram'],
-  polygonModeNode: ['Krafteck je Knoten', 'Polygon per node'],
+  polygonModeNode: ['Krafteck je Knoten', 'Force polygon per node'],
   polygonModeCremona: ['Cremonaplan', 'Cremona diagram'],
   polygonNode: ['Knoten', 'Node'],
   polygonSense: ['Umlaufsinn', 'Direction'],
   senseCw: ['im Uhrzeigersinn ↻', 'clockwise ↻'],
-  senseCcw: ['im Gegenuhrzeigersinn ↺', 'counter-clockwise ↺'],
+  senseCcw: ['im Gegenuhrzeigersinn ↺', 'anticlockwise ↺'],
   ritterTitle: ['Ritterschnitt', 'Method of sections (Ritter)'],
   ritterHelp: ['Werkzeug „Schnitt“ wählen, dann 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Der Schnitt teilt das Fachwerk in zwei Teile; je Teil gelten ΣH = 0, ΣV = 0 und ΣM = 0.', 'Choose the “Section” tool, then click 2 or 3 bars or drag a line across the truss. The section splits the truss into two parts; for each part ΣH = 0, ΣV = 0 and ΣM = 0 hold.'],
   solutionTitle: ['Lösungsweg', 'Worked solution'],
   methodLabel: ['Verfahren', 'Method'],
   methodJoints: ['Einsetzen', 'Substitution'],
-  methodJointsTip: ['Knotenverfahren: an jedem Knoten ΣH = 0 und ΣV = 0, die zweite Unbekannte durch Einsetzen', 'Method of joints: ΣH = 0 and ΣV = 0 at each joint, the second unknown by substitution'],
+  methodJointsTip: ['Knotenverfahren: an jedem Knoten ΣH = 0 und ΣV = 0, die zweite Unbekannte durch Einsetzen', 'Method of joints: ΣH = 0 and ΣV = 0 at each node, the second unknown by substitution'],
   methodCramer: ['Cramer', 'Cramer'],
-  methodCramerTip: ['Knotenverfahren: an jedem Knoten ΣH = 0 und ΣV = 0 als 2×2-Gleichungssystem, gelöst mit der Cramerschen Regel (Determinanten)', 'Method of joints: ΣH = 0 and ΣV = 0 at each joint as a 2×2 system of equations, solved with Cramer’s rule (determinants)'],
+  methodCramerTip: ['Knotenverfahren: an jedem Knoten ΣH = 0 und ΣV = 0 als 2×2-Gleichungssystem, gelöst mit der Cramer’schen Regel (Determinanten)', 'Method of joints: ΣH = 0 and ΣV = 0 at each node as a 2×2 system of equations, solved with Cramer’s rule (determinants)'],
   methodRitter: ['Ritter', 'Ritter'],
-  methodRitterTip: ['Ritterschnitt: das Fachwerk gedanklich durch zwei oder drei Stäbe schneiden und die Stabkräfte mit Momentensummen direkt bestimmen; die übrigen Stäbe am Knoten', 'Method of sections: cut the truss through two or three bars and find their forces directly from moment sums; the remaining bars at the joints'],
+  methodRitterTip: ['Ritterschnitt: das Fachwerk gedanklich durch zwei oder drei Stäbe schneiden und die Stabkräfte mit Momentensummen direkt bestimmen; die übrigen Stäbe am Knoten', 'Method of sections: cut the truss through two or three bars and find their forces directly from moment sums; the remaining bars at the nodes'],
   selfCheck: ['Eigene Lösung prüfen', 'Check your own solution'],
   selfCheckHelp: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Lagerkräfte: x nach rechts, z nach oben positiv. Stabkräfte: Zug positiv, Druck negativ.', 'Enter the values from your hand calculation (leave empty what you do not want to check). Support reactions: x to the right, z upwards positive. Bar forces: tension positive, compression negative.'],
   selfCheckRun: ['Prüfen', 'Check'],
   selfCheckShow: ['Lösung zeigen', 'Show solution'],
   selfCheckClear: ['Leeren', 'Clear'],
-  footerText: ['Ebene Fachwerke aus Pendelstäben mit Einzelkräften an den Knoten: Gleichgewicht ΣH = 0, ΣV = 0 und ΣM = 0, Knotenpunktmethode, Ritterschnitt, Krafteck und Cremonaplan. Zug positiv, Druck negativ. Ohne Gewähr – Ergebnisse bitte selbst prüfen.', 'Plane trusses of pin-jointed bars with point loads at the nodes: equilibrium ΣH = 0, ΣV = 0 and ΣM = 0, method of joints, method of sections, force polygon and Cremona diagram. Tension positive, compression negative. No warranty – please check the results yourself.'],
+  footerText: ['Ebene Fachwerke aus Pendelstäben mit Einzelkräften an den Knoten: Gleichgewicht ΣH = 0, ΣV = 0 und ΣM = 0, Knotenverfahren, Ritterschnitt, Krafteck und Cremonaplan. Zug positiv, Druck negativ. Ohne Gewähr – Ergebnisse bitte selbst prüfen.', 'Plane trusses of pin-jointed bars with point loads at the nodes: equilibrium ΣH = 0, ΣV = 0 and ΣM = 0, method of joints, method of sections, force polygon and Cremona diagram. Tension positive, compression negative. No warranty – please check the results yourself.'],
   footerTests: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
   footerKatex: ['Formeln mit', 'Formulas with'],
   footerLicense: ['(MIT-Lizenz)', '(MIT licence)'],
@@ -285,8 +286,8 @@ export const normalizeMethod = (value) => (METHODS.includes(value) ? value : 'jo
 export function methodName(method) {
   return {
     joints: L('Knotenverfahren mit Einsetzen', 'method of joints with substitution'),
-    cramer: L('Knotenverfahren mit Cramerscher Regel', 'method of joints with Cramer’s rule'),
-    ritter: L('Ritterschnitte, übrige Stäbe am Knoten', 'method of sections, remaining bars at the joints'),
+    cramer: L('Knotenverfahren mit Cramer’scher Regel', 'method of joints with Cramer’s rule'),
+    ritter: L('Ritterschnitte, übrige Stäbe am Knoten', 'method of sections, remaining bars at the nodes'),
   }[normalizeMethod(method)];
 }
 
@@ -297,6 +298,9 @@ export function solutionOptions({ decimals = 2, view = {}, cut = {} } = {}, { ex
   return {
     decimals, roman: !!view.roman, explain, nullCheck: view.nullCheck !== false, lang: language,
     method: normalizeMethod(view.method),
+    colorBy: view.colorBy === 'bar' ? 'bar' : 'sign',
+    // gewählter Drehpunkt (Lagerbuchstabe): der Plan ist schon damit gerechnet, solution.js plant nicht neu um A
+    pivot: typeof view.pivot === 'string' && view.pivot ? view.pivot : undefined,
     cut: ready ? bars.slice() : null,
     cutNumber: ready ? cut.number || 1 : null,
   };
@@ -1329,6 +1333,10 @@ function drawFigure() {
   if (svg && !svg.classList.contains('figure')) svg.classList.add('figure');
   if (editor) editor.afterRender(svg, out.frame);
   applyHighlight();
+  if (activeTerm && !printing) {
+    const info = termInfos.get(activeTerm.dataset.term);
+    if (info) drawLever(svg, out.frame, info);
+  }
   if (figurePop) {
     if (Date.now() - figurePop.at < 1000) flashFigure($('figure'), figurePop.refs);
     figurePop = null;
@@ -1351,9 +1359,11 @@ function viewChanged() {
   cancelAnimationFrame(viewPending);
   viewPending = requestAnimationFrame(() => {
     drawFigure();
-    storeModel();
+    clearTimeout(viewStoreTimer);
+    viewStoreTimer = setTimeout(storeModel, 300);
   });
 }
+let viewStoreTimer = 0;
 
 let pending = 0;
 let pendingFull = false;
@@ -1414,7 +1424,7 @@ function renderResultHead() {
   const st = texts.status;
   const cls = st.ok ? 'is-ok' : st.warn ? 'is-warn' : st.hint ? 'is-hint' : 'is-bad';
   const mark = st.ok ? '✓ ' : st.warn ? '! ' : st.hint ? '→ ' : '✕ ';
-  setHtml($('taskTitle'), `<strong title="${escapeHtml(title)}">${escapeHtml(title || L('Eigenes Fachwerk', 'Own truss'))}</strong><span>${escapeHtml(sub)}</span>`
+  setHtml($('taskTitle'), `<strong title="${escapeHtml(title)}">${escapeHtml(title || L('Eigenes Fachwerk', 'Your truss'))}</strong><span>${escapeHtml(sub)}</span>`
     + `<span class="fw-status ${cls}" title="${escapeHtml(st.text)}">${mark}${escapeHtml(st.text)}</span>`);
   // ausführliche Meldungen unter der Skizze; Aufbau-Hinweise neutral, nicht als Fehler
   setHtml($('summary'), texts.errors.map((text) => `<div class="sol-error">${escapeHtml(text)}</div>`).join(''));
@@ -1708,6 +1718,7 @@ function renderMethodSwitch() {
 }
 
 function renderSolution() {
+  hideTerm();
   renderMethodSwitch();
   const box = $('solution');
   const status = state.last && state.last.result ? state.last.result.status : '';
@@ -1731,9 +1742,189 @@ function renderSolution() {
   }
   const open = [...box.querySelectorAll('details[open] > summary')].map((s) => s.textContent);
   setHtml(box, typeof html === 'string' ? html : String(html && html.html || ''));
+  collectTerms(box);
   box.querySelectorAll('details > summary').forEach((s) => { if (open.includes(s.textContent)) s.parentElement.open = true; });
   enhanceSteps(box, { explain });
   localizeSteps(box);
+}
+
+// ---------- Lösungsweg: Glied einer Momentensumme überfahren → Kraft, Hebelarm und Drehpunkt in der Skizze
+// Die Glieder tragen data-term, die Angaben dazu stehen in <div class="fw-terms" data-terms> (solution.js). Ist die
+// Skizze weggescrollt, zeigt eine kleine Ansicht unten rechts (bzw. oben) den Ausschnitt mit dem Hebelarm.
+
+let termInfos = new Map();
+let activeTerm = null;
+let peekPointerY = 0;
+let peekBuilt = null; // { term, svg }: wofür die kleine Ansicht gebaut ist (beim Scrollen nur ein-/ausblenden)
+let peekFrame = 0;
+let tipSize = null; // Grösse des Tooltips, einmal je Glied gemessen
+
+function collectTerms(box) {
+  termInfos = new Map();
+  box.querySelectorAll('.fw-terms').forEach((element) => {
+    try {
+      for (const info of JSON.parse(element.dataset.terms || '[]')) termInfos.set(info.key, info);
+    } catch (error) {
+      // unlesbare Angaben: dieses Glied bleibt ohne Vorschau
+    }
+  });
+}
+
+const figureSvg = () => $('figure').querySelector('svg');
+// Verweise, die zur Kraft gehören: Lager samt Reaktionspfeil und -beschriftung
+const termFocus = (ref) => new Set(ref ? [ref, ref.startsWith('S:') ? `R:${ref.slice(2)}` : null].filter(Boolean) : []);
+
+function showTerm(element, event) {
+  const info = termInfos.get(element.dataset.term);
+  if (!info) return;
+  activeTerm = element;
+  element.classList.add('term-active');
+  setHover(info.ref, 'solution');
+  drawLever(figureSvg(), state.frame, info);
+  const tip = $('termTip');
+  tip.innerHTML = info.tip;
+  tip.hidden = false;
+  tipSize = null;
+  positionTip(event);
+  showFigurePeek(event);
+}
+
+function hideTerm() {
+  if (!activeTerm) return;
+  activeTerm.classList.remove('term-active');
+  activeTerm = null;
+  $('termTip').hidden = true;
+  $('figurePeek').hidden = true;
+  $('figurePeek').replaceChildren();
+  peekBuilt = null;
+  tipSize = null;
+  removeLever(figureSvg());
+  setHover(null);
+}
+
+// Tooltip neben dem Zeiger, mit 8 px Abstand im Bild (sonst über dem Zeiger); Schrift-Zoom wie in revealRow
+function positionTip(event) {
+  const tip = $('termTip');
+  if (tip.hidden || !event || !Number.isFinite(event.clientX)) return;
+  const z = pageZoom();
+  const viewW = document.documentElement.clientWidth;
+  const viewH = document.documentElement.clientHeight;
+  if (!tipSize) {
+    // zuerst links ansetzen, damit die Breite nach dem Umbruch gemessen wird
+    tip.style.left = '8px';
+    tip.style.top = '0px';
+    tipSize = { w: tip.offsetWidth, h: tip.offsetHeight };
+  }
+  const w = tipSize.w * z;
+  const h = tipSize.h * z;
+  const left = Math.max(8, Math.min(viewW - w - 8, event.clientX + 14));
+  let top = event.clientY + 18;
+  if (top + h > viewH - 8) top = Math.max(8, event.clientY - h - 12);
+  tip.style.left = `${left / z}px`;
+  tip.style.top = `${top / z}px`;
+}
+
+// Kleine Ansicht: nur wenn die Skizze grösstenteils weggescrollt ist; Kopie mit Markierung und Hebelarm, auf den
+// Ausschnitt um Kraft, Hebelarm und Drehpunkt zugeschnitten, gegenüber dem Mauszeiger
+function showFigurePeek(event) {
+  if (event && Number.isFinite(event.clientY)) peekPointerY = event.clientY;
+  const peek = $('figurePeek');
+  const svg = figureSvg();
+  const rect = $('figure').getBoundingClientRect();
+  const topbar = document.querySelector('.topbar');
+  const top = topbar ? Math.max(0, topbar.getBoundingClientRect().bottom) : 0;
+  const visible = Math.min(rect.bottom, window.innerHeight) - Math.max(rect.top, top);
+  const info = activeTerm ? termInfos.get(activeTerm.dataset.term) : null;
+  if (!svg || !info || visible > Math.min(rect.height, window.innerHeight - top) * 0.5) {
+    peek.hidden = true;
+    return;
+  }
+  // schon für dieses Glied und diese Skizze gebaut und sichtbar: nichts zu tun
+  if (!event && !peek.hidden && peekBuilt && peekBuilt.term === activeTerm && peekBuilt.svg === svg) return;
+  const copy = svg.cloneNode(true);
+  copy.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'));
+  copy.removeAttribute('id');
+  copy.setAttribute('aria-hidden', 'true');
+  const focus = termFocus(info.ref);
+  fadePeek(copy, focus, info.pivotRef);
+  const region = peekRegion(svg, focus);
+  if (region) copy.setAttribute('viewBox', `${region.x} ${region.y} ${region.width} ${region.height}`);
+  const z = pageZoom();
+  peek.style.width = z === 1 ? '' : `${Math.min(760, window.innerWidth - 28) / z}px`;
+  copy.style.maxHeight = z === 1 ? '' : `${(window.innerHeight * 0.42) / z}px`;
+  peek.classList.remove('at-top');
+  peek.style.top = '';
+  peek.replaceChildren(copy);
+  peek.hidden = false;
+  // Seite wählen: unten, wenn das Glied (Zeiger) darüber frei bleibt, sonst oben; passt beides nicht, die Seite mit
+  // mehr Platz und die Höhe auf den freien Platz begrenzen
+  const height = peek.offsetHeight * z;
+  const pointer = peekPointerY;
+  const bottomEdge = window.innerHeight - 14 - height; // Oberkante unten
+  const topEdge = top + 10 + height; // Unterkante oben
+  let atTop = false;
+  if (pointer < bottomEdge - 16) atTop = false;
+  else if (pointer > topEdge + 16) atTop = true;
+  else {
+    atTop = pointer - top > window.innerHeight - pointer;
+    const free = atTop ? pointer - 24 - (top + 10) : window.innerHeight - 14 - (pointer + 28);
+    copy.style.maxHeight = `${Math.max(90, free - 30) / z}px`;
+  }
+  peek.classList.toggle('at-top', atTop);
+  peek.style.top = atTop ? `${(top + 10) / z}px` : '';
+  peekBuilt = { term: activeTerm, svg };
+}
+
+function initTermHover() {
+  const box = $('solution');
+  box.addEventListener('pointerover', (event) => {
+    const element = event.target.closest('[data-term]');
+    if (!element || element === activeTerm || !termInfos.has(element.dataset.term)) return;
+    hideTerm();
+    showTerm(element, event);
+  });
+  box.addEventListener('pointerout', (event) => {
+    // Antippen (Touch): bleibt stehen, bis woanders hingetippt wird
+    if (event.pointerType === 'touch') return;
+    const element = event.target.closest('[data-term]');
+    if (!element || (event.relatedTarget && element.contains(event.relatedTarget))) return;
+    hideTerm();
+  });
+  box.addEventListener('pointermove', (event) => { if (activeTerm) positionTip(event); });
+  document.addEventListener('pointerdown', (event) => {
+    const onTerm = event.target instanceof Element && event.target.closest('[data-term]');
+    if (activeTerm && event.pointerType === 'touch' && !onTerm) hideTerm();
+  });
+  // Touch: übernimmt der Browser die Geste zum Scrollen, kommt pointercancel – dann nichts stehen lassen
+  box.addEventListener('pointercancel', (event) => { if (event.pointerType === 'touch') hideTerm(); });
+  window.addEventListener('scroll', () => {
+    if (!activeTerm || peekFrame) return;
+    peekFrame = requestAnimationFrame(() => {
+      peekFrame = 0;
+      if (activeTerm) showFigurePeek();
+    });
+  }, { passive: true });
+}
+
+// KaTeX: Dieselbe Formel ergibt immer dasselbe HTML. Merken statt neu setzen spart den grössten Teil der Rechenzeit je
+// Eingabe (Umschalten von Stufe, Verfahren, Sprache, Schrift-Zoom: fast alles aus dem Speicher). shared/steps.js ruft
+// renderToString immer mit denselben Optionen auf, nur displayMode wechselt.
+function memoizeKatex() {
+  const katex = window.katex;
+  if (!katex || katex.fwMemo) return;
+  const original = katex.renderToString.bind(katex);
+  const cache = new Map();
+  katex.renderToString = (source, options = {}) => {
+    const key = `${options.displayMode ? 'D' : 'T'}${source}`;
+    let html = cache.get(key);
+    if (html === undefined) {
+      html = original(source, options);
+      if (cache.size >= 4000) cache.clear();
+      cache.set(key, html);
+    }
+    return html;
+  };
+  katex.fwMemo = true;
 }
 
 // shared/step-list.js setzt einen deutschen Tooltip auf die Schritttitel: übersetzen
@@ -2365,7 +2556,7 @@ function saveFile(event) {
   if (event && event.shiftKey) {
     const json = JSON.stringify({ app: APP_NAME, v: 1, model }, null, 1);
     download(new Blob([json], { type: 'application/json' }), `${fileBaseName(model.title)}.json`);
-    toast(L('Als .json gespeichert (Fachwerker Web, mit allen Angaben).', 'Saved as .json (Fachwerker Web, with all details).'), 3500);
+    toast(L('Als .json gespeichert (mit allen Angaben).', 'Saved as .json (with all details).'), 3500);
     return;
   }
   // Der Desktop-Leser ist streng: doppelte Stäbe, Knoten aufeinander usw. machen die ganze Datei unlesbar
@@ -2490,7 +2681,7 @@ function localizeSharedControls() {
 
 function renderExampleSelect() {
   const select = $('exampleSelect');
-  select.innerHTML = `<option value="">${escapeHtml(L('– eigenes Fachwerk –', '– own truss –'))}</option>`
+  select.innerHTML = `<option value="">${escapeHtml(L('– eigenes Fachwerk –', '– your own truss –'))}</option>`
     + exampleMenu(EXAMPLES).map((g) => `<optgroup label="${escapeHtml(g.title)}">${g.items.map((e) => `<option value="${e.id}">${escapeHtml(exampleTitle(e))}</option>`).join('')}</optgroup>`).join('');
   select.value = state.exampleId || '';
 }
@@ -2662,7 +2853,13 @@ function init() {
   renderToolOptions();
   update();
   // KaTeX wird als normales Skript geladen; falls es noch fehlt, nach dem Laden neu setzen
-  if (!window.katex) window.addEventListener('load', () => { if (state.last) renderSolution(); }, { once: true });
+  memoizeKatex();
+  if (!window.katex) {
+    window.addEventListener('load', () => {
+      memoizeKatex();
+      if (state.last) renderSolution();
+    }, { once: true });
+  }
   // Module der anderen Beteiligten nachladen und neu zeichnen
   loadModules().then(() => {
     $('figure').__html = null;
@@ -2791,6 +2988,13 @@ function init() {
     });
     $(id).addEventListener('pointerleave', () => setHover(null));
   }
+  // Lösungsweg: Glied der Momentensumme überfahren → Hebelarm in der Skizze
+  initTermHover();
+  // Stabfarben „je Stab“ im Lösungsweg (data-barc): Regeln aus colors.js, damit sie zur Skizze passen
+  const barStyle = document.createElement('style');
+  barStyle.id = 'fwBarColors';
+  barStyle.textContent = barColorRules();
+  document.head.appendChild(barStyle);
 
   // Verfahren des Lösungswegs: nur der Lösungsweg wird neu erstellt
   $('methodSwitch').addEventListener('click', (event) => {
@@ -3021,6 +3225,7 @@ function init() {
   // Druck: ohne Auswahl und Zoom, Skizze in der Breite der Seite; danach wie vorher
   let printState = null;
   window.addEventListener('beforeprint', () => {
+    hideTerm();
     printState = { selection: state.selection.slice(), zoom: state.zoom };
     state.selection = [];
     state.hover = null;
@@ -3030,7 +3235,7 @@ function init() {
     drawFigure();
     renderPolygon();
     const name = $('nameInput').value.trim();
-    $('printTitle').textContent = (state.model.title || '').trim() || L('Eigenes Fachwerk', 'Own truss');
+    $('printTitle').textContent = (state.model.title || '').trim() || L('Eigenes Fachwerk', 'Your truss');
     $('printName').textContent = name;
     $('printName').classList.toggle('blank', !name);
     $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH', { day: '2-digit', month: '2-digit', year: 'numeric' });

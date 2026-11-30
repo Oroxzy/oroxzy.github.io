@@ -23,11 +23,11 @@ export function whyDeterminacy(x) {
         `Here r = ${x.r} (pinned support 2, roller support 1 component) – hence the general form s + r = 2·k.`),
   ];
   if (x.verdict === 'mechanismUnloaded') {
-    paragraphs.push(L(`Hier geht die Zählung nicht auf, das Fachwerk ist trotzdem im Gleichgewicht: Am Knoten ${x.free} liegen alle Stäbe und die Lagerrichtung auf einer Linie. Quer dazu hält ihn nichts – aber es wirkt auch keine Last in diese Richtung. Die Gleichung quer dazu heisst dann nur 0 = 0 (z. B. B<sub>x</sub> = 0, weil an B nur ein senkrechter Stab hängt). Schon eine kleine Querlast würde das System bewegen.`,
-      `Here the count does not work out, yet the truss is in equilibrium: at node ${x.free} all bars and the support direction lie on one line. Nothing holds it across that line – but no load acts in that direction either. The equation across it is just 0 = 0 (e.g. B<sub>x</sub> = 0 because only a vertical bar is attached at B). Even a small transverse load would move the system.`));
+    paragraphs.push(L(`Hier geht die Zählung nicht auf, das Fachwerk ist trotzdem im Gleichgewicht: Am Knoten ${x.free} liegen alle Stäbe und die Lagerrichtung auf einer Linie. Quer dazu hält ihn nichts – aber es wirkt auch keine Last in diese Richtung. Die Gleichung quer dazu heisst dann nur 0 = 0 (z. B. ist die waagrechte Lagerkraft 0, wenn an einem Lager nur ein senkrechter Stab hängt). Schon eine kleine Querlast würde das System bewegen.`,
+      `Here the count does not work out, yet the truss is in equilibrium: at node ${x.free} all bars and the support direction lie on one line. Nothing holds it across that line – but no load acts in that direction either. The equation across it is just 0 = 0 (e.g. the horizontal support reaction is 0 when only a vertical bar is attached at a support). Even a small transverse load would move the system.`));
   } else if (x.verdict === 'mechanism') {
     paragraphs.push(L(`Die Zählregel ist nur eine notwendige Bedingung. Hier stimmt sie, trotzdem ist ein Teil beweglich (Knoten ${x.free}) – typisch ist ein Viereck ohne Diagonale, das sich zu einem Parallelogramm verschieben lässt. Abhilfe: eine Diagonale einsetzen bzw. einen Stab dorthin verschieben.`,
-      `The counting rule is only a necessary condition. Here it holds, yet part of the truss can move (nodes ${x.free}) – typically a rectangle without a diagonal, which can shift into a parallelogram. Remedy: add a diagonal or move a bar there.`));
+      `The counting rule is only a necessary condition. Here it holds, yet part of the truss can move (nodes ${x.free}) – typically a quadrilateral without a diagonal, which can shift into a parallelogram. Remedy: add a diagonal or move a bar there.`));
   } else if (x.verdict === 'under' || x.verdict === 'supports') {
     paragraphs.push(L(`Hier fehlen Bindungen: Mit weniger Stäben oder Lagerkomponenten als Gleichungen ist das Fachwerk labil – es kann sich bewegen${x.free ? ` (bewegliche Knoten ${x.free})` : ''}.`,
       `Here constraints are missing: with fewer bars or support components than equations, the truss is unstable – it can move${x.free ? ` (movable nodes ${x.free})` : ''}.`));
@@ -36,7 +36,7 @@ export function whyDeterminacy(x) {
       `Here there are more unknowns than equations: the truss is statically indeterminate${x.redundant ? `, one of ${x.redundant} is redundant` : ''}. Such systems are calculated with the deformations as well (e.g. the force method); equilibrium alone is not enough.`));
   } else {
     paragraphs.push(L('Die Zählregel ist nur eine notwendige Bedingung: Ein Feld ohne Diagonale (ein Viereck aus vier Stäben) macht ein Fachwerk trotz richtiger Zahl beweglich. Die App prüft das zusätzlich – hier ist kein Knoten beweglich.',
-      'The counting rule is only a necessary condition: a panel without a diagonal (a rectangle of four bars) makes a truss movable despite the right count. The app checks this as well – here no node can move.'));
+      'The counting rule is only a necessary condition: a panel without a diagonal (a quadrilateral of four bars) makes a truss movable despite the right count. The app checks this as well – here no node can move.'));
   }
   return why(x.form === 'course' ? L('Warum s = 2·k − 3?', 'Why s = 2·k − 3?') : L('Warum s + r = 2·k?', 'Why s + r = 2·k?'), paragraphs);
 }
@@ -47,14 +47,14 @@ export function whyDeterminacy(x) {
 export function whyMoment(x) {
   return why(L(`Warum um ${x.pivot}?`, `Why about ${x.pivot}?`), [
     L(`Um den Drehpunkt ${x.pivot} drehen die Lagerkräfte in ${x.pivot} nicht – ihr Hebelarm ist 0. So bleibt in ΣM = 0 nur <b>${x.unknown}</b> als Unbekannte.`,
-      `The support forces at ${x.pivot} do not turn about the pivot ${x.pivot} – their lever arm is 0. So only <b>${x.unknown}</b> remains unknown in ΣM = 0.`),
+      `The support reactions at ${x.pivot} do not turn about the pivot ${x.pivot} – their lever arm is 0. So only <b>${x.unknown}</b> remains unknown in ΣM = 0.`),
     L(`Hebelarm = senkrechter Abstand der Wirkungslinie vom Drehpunkt: bei senkrechten Kräften der waagrechte Abstand, bei waagrechten Kräften der Höhenunterschied. ${x.unknown} hat den Hebelarm ${x.lever} m.${x.zero ? ` Keinen Hebelarm haben ${x.zero} (Wirkungslinie durch ${x.pivot}).` : ''}`,
       `Lever arm = perpendicular distance of the line of action from the pivot: the horizontal distance for vertical forces, the difference in height for horizontal forces. ${x.unknown} has the lever arm ${x.lever} m.${x.zero ? ` No lever arm: ${x.zero} (line of action through ${x.pivot}).` : ''}`),
-    L('Vorzeichen: <span class="fw-rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv, <span class="fw-rot" data-rot="ccw">↺</span> dagegen negativ. Man kann auch den Drehsinn des ersten Glieds als positiv festlegen – das Ergebnis ist dasselbe.',
-      'Signs: <span class="fw-rot" data-rot="cw">↻</span> clockwise positive, <span class="fw-rot" data-rot="ccw">↺</span> anticlockwise negative. You may also take the turning sense of the first term as positive – the result is the same.'),
+    L('Vorzeichen: <span class="fw-rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv, <span class="fw-rot" data-rot="ccw">↺</span> dagegen negativ. Man kann auch den Drehsinn des ersten Glieds als positiv festlegen – das Ergebnis ist dasselbe. <span class="no-print"><b>Fahre mit der Maus über ein Glied</b> (auf dem Handy: antippen): Die Skizze zeigt Kraft, Wirkungslinie, Hebelarm und Drehpunkt.</span>',
+      'Signs: <span class="fw-rot" data-rot="cw">↻</span> clockwise positive, <span class="fw-rot" data-rot="ccw">↺</span> anticlockwise negative. You may also take the turning sense of the first term as positive – the result is the same. <span class="no-print"><b>Move the mouse over a term</b> (on a phone: tap it): the sketch shows the force, its line of action, the lever arm and the pivot.</span>'),
     x.loose
-      ? L(`Der Drehpunkt darf auch am Loslager liegen (hier DP: ${x.pivot}). Dann liefert ΣM die Festlagerkraft ${x.unknown}.`,
-        `The pivot may also be at the roller support (here ${x.pivot}). Then ΣM gives the pinned support force ${x.unknown}.`)
+      ? L(`Der Drehpunkt darf auch am Loslager liegen (hier ${x.pivot}). Dann liefert ΣM die Festlagerkraft ${x.unknown}.`,
+        `The pivot may also be at the roller support (here ${x.pivot}). Then ΣM gives the pinned support reaction ${x.unknown}.`)
       : '',
     typical('Hebelarm vom falschen Punkt aus gemessen oder schräg statt senkrecht zur Kraft.', 'lever arm measured from the wrong point, or along the slope instead of perpendicular to the force.'),
   ]);
@@ -73,9 +73,9 @@ export function whyAxis(x) {
   }
   return why(L('Warum jetzt ΣV?', 'Why ΣV now?'), [
     L(`ΣV = 0 enthält alle senkrechten Kräfte, nach oben positiv – Lasten nach unten zählen also negativ. Die schon bekannten Lagerkräfte setzt man mit ihrem Wert ein; offen bleibt nur <b>${x.unknown}</b>.`,
-      `ΣV = 0 contains all vertical forces, positive upwards – loads acting downwards count negative. The support forces already known are inserted with their value; only <b>${x.unknown}</b> remains open.`),
-    L('Kommt eine Lagerkraft negativ heraus, zeigt sie nach unten: Das Lager hält das Fachwerk fest (z. B. bei einem Kragarm).',
-      'If a support force comes out negative, it points downwards: the support holds the truss down (e.g. with a cantilever).'),
+      `ΣV = 0 contains all vertical forces, positive upwards – loads acting downwards count negative. The support reactions already known are inserted with their value; only <b>${x.unknown}</b> remains open.`),
+    L('Kommt eine Lagerkraft negativ heraus, zeigt sie nach unten: Das Lager hält das Fachwerk nach unten fest (z. B. bei einem Kragarm).',
+      'If a support reaction comes out negative, it points downwards: the support holds the truss down (e.g. with a cantilever).'),
   ]);
 }
 
@@ -83,40 +83,40 @@ export function whyAxis(x) {
 export function whyCheck(x) {
   return why(L('Wozu die Kontrolle?', 'Why the check?'), [
     L(`Zur Kontrolle bildet man ΣM um den <b>anderen</b> Punkt ${x.point} – mit allen Lasten und den gefundenen Lagerkräften. Diese Gleichung wurde zum Rechnen nicht gebraucht, sie prüft also wirklich. Kommt nicht 0 heraus, steckt ein Fehler in einem Vorzeichen oder Hebelarm.`,
-      `As a check, take ΣM about the <b>other</b> point ${x.point} – with all loads and the support forces found. This equation was not used for the calculation, so it is a real check. If it does not give 0, a sign or a lever arm is wrong.`),
+      `As a check, take ΣM about the <b>other</b> point ${x.point} – with all loads and the support reactions found. This equation was not used for the calculation, so it is a real check. If it does not give 0, a sign or a lever arm is wrong.`),
     L('Mit gerundeten Zahlen bleibt oft ein kleiner Rest – dann steht „≈ 0“.', 'With rounded numbers a small remainder often stays – then it reads “≈ 0”.'),
   ]);
 }
 
 // x: { first (Schrittnummern der Lagerknoten als Text) }
 export function whyFixedDirect(x) {
-  return why(L('Warum hier noch keine Lagerkräfte?', 'Why no support forces yet?'), [
+  return why(L('Warum hier noch keine Lagerkräfte?', 'Why no support reactions yet?'), [
     L('Zwei Festlager haben zusammen 4 Lagerkomponenten. Am ganzen Fachwerk gibt es aber nur 3 Gleichgewichtsbedingungen (ΣH, ΣV, ΣM) – die Lagerkräfte lassen sich so nicht bestimmen.',
-      'Two pinned supports have 4 support components together. For the whole truss there are only 3 equilibrium conditions (ΣH, ΣV, ΣM) – the support forces cannot be found this way.'),
+      'Two pinned supports have 4 support components together. For the whole truss there are only 3 equilibrium conditions (ΣH, ΣV, ΣM) – the support reactions cannot be found this way.'),
     L(`Darum beginnt man an einem Knoten mit Last und höchstens 2 unbekannten Stäben. Sind alle Stabkräfte bekannt, folgen die Lagerkräfte aus ΣH = 0 und ΣV = 0 an den Lagerknoten${x.first ? ` (${x.first})` : ''}.`,
-      `So you start at a node with a load and at most 2 unknown bars. Once all bar forces are known, the support forces follow from ΣH = 0 and ΣV = 0 at the support nodes${x.first ? ` (${x.first})` : ''}.`),
+      `So you start at a node with a load and at most 2 unknown bars. Once all bar forces are known, the support reactions follow from ΣH = 0 and ΣV = 0 at the support nodes${x.first ? ` (${x.first})` : ''}.`),
   ]);
 }
 
 export function whyGlobal() {
   return why(L('Warum aus dem Gesamtsystem?', 'Why from the whole system?'), [
     L('Bei dieser Lagerung (mehr als zwei Lager oder nicht Fest + Los) reichen ΣH, ΣV und ΣM am Ganzen nicht. Die Lagerkräfte stammen deshalb aus allen Knotengleichungen zusammen – so rechnet ein Statikprogramm.',
-      'With these supports (more than two, or not pinned + roller) ΣH, ΣV and ΣM for the whole truss are not enough. The support forces therefore come from all node equations together – the way a structural analysis program works.'),
+      'With these supports (more than two, or not pinned + roller) ΣH, ΣV and ΣM for the whole truss are not enough. The support reactions therefore come from all node equations together – the way a structural analysis program works.'),
   ]);
 }
 
 // ---------------------------------------------------------------- 3. Nullstäbe
 
 export function whyZeroBars() {
-  return why(L('Woran erkennt man Nullstäbe?', 'How to spot zero-force bars?'), [
-    L('<b>Regel 1:</b> Ein unbelasteter Knoten mit zwei Stäben, die nicht auf einer Geraden liegen: beide Stäbe sind Nullstäbe – zwei Kräfte in verschiedenen Richtungen heben sich nie auf.',
+  return why(L('Woran erkennt man Nullstäbe?', 'How do you spot zero-force bars?'), [
+    L('<b>Regel 1:</b> Ein unbelasteter Knoten mit zwei Stäben, die nicht auf einer Geraden liegen: Beide Stäbe sind Nullstäbe – zwei Kräfte in verschiedenen Richtungen heben sich nie auf.',
       '<b>Rule 1:</b> an unloaded node with two bars that do not lie on one line: both bars are zero-force bars – two forces in different directions never cancel.'),
-    L('<b>Regel 2:</b> Ein Knoten mit zwei Stäben und einer Last in Richtung des einen Stabs: der andere Stab ist ein Nullstab.',
+    L('<b>Regel 2:</b> Ein Knoten mit zwei Stäben und einer Last in Richtung des einen Stabs: Der andere Stab ist ein Nullstab.',
       '<b>Rule 2:</b> a node with two bars and a load along one of the bars: the other bar is a zero-force bar.'),
-    L('<b>Regel 3:</b> Ein unbelasteter Knoten mit drei Stäben, von denen zwei auf einer Geraden liegen: der dritte Stab ist ein Nullstab (quer zur Geraden hält ihm nichts das Gleichgewicht).',
+    L('<b>Regel 3:</b> Ein unbelasteter Knoten mit drei Stäben, von denen zwei auf einer Geraden liegen: Der dritte Stab ist ein Nullstab (quer zur Geraden hält ihm nichts das Gleichgewicht).',
       '<b>Rule 3:</b> an unloaded node with three bars, two of them on one line: the third bar is a zero-force bar (nothing balances it across that line).'),
-    L('Nullstäbe vorab markieren (im Lageplan „//“) spart Unbekannte. Überflüssig sind sie nicht: Sie halten das Fachwerk stabil und tragen bei anderen Lastfällen.',
-      'Marking zero-force bars first (“//” in the diagram) saves unknowns. They are not useless: they keep the truss stable and carry load in other load cases.'),
+    L('Nullstäbe vorab markieren (in der Skizze „//“) spart Unbekannte. Überflüssig sind sie nicht: Sie halten das Fachwerk stabil und tragen bei anderen Lastfällen.',
+      'Marking zero-force bars first (“//” in the sketch) saves unknowns. They are not useless: they keep the truss stable and carry load in other load cases.'),
   ]);
 }
 
@@ -126,16 +126,16 @@ export function whyZeroBars() {
 //      method ('direct' | 'express'), firstBar (HTML), angles (true: schräge Stäbe), program (HTML-Zusatz oder '') }
 export function whyNode(x) {
   if (x.kind === 'fixed') {
-    return why(L('Warum jetzt die Lagerkräfte?', 'Why the support forces now?'), [
+    return why(L('Warum jetzt die Lagerkräfte?', 'Why the support reactions now?'), [
       L(`Am Lagerknoten ${x.node} sind alle Stabkräfte bekannt. Die Lagerkraft hält dem Rest das Gleichgewicht: aus ΣH = 0 die waagrechte, aus ΣV = 0 die senkrechte Komponente.`,
-        `All bar forces at the support node ${x.node} are known. The support force balances the rest: the horizontal component from ΣH = 0, the vertical one from ΣV = 0.`),
-      L('Die Lagerkraft wird nach rechts bzw. oben angesetzt; ein negatives Ergebnis zeigt nach links bzw. unten.', 'The support force is assumed to act to the right or upwards; a negative result points to the left or downwards.'),
+        `All bar forces at the support node ${x.node} are known. The support reaction balances the rest: the horizontal component from ΣH = 0, the vertical one from ΣV = 0.`),
+      L('Die Lagerkraft wird nach rechts bzw. oben angesetzt; ein negatives Ergebnis zeigt nach links bzw. unten.', 'The support reaction is assumed to act to the right or upwards; a negative result points to the left or downwards.'),
     ]);
   }
   const paragraphs = [
-    L(`An Knoten ${x.node} sind nur noch ${x.kind === 'two' ? 'zwei' : 'eine'} Stabkr${x.kind === 'two' ? 'äfte' : 'aft'} unbekannt (${x.unknowns}). Mit ΣH = 0 und ΣV = 0 hat man zwei Gleichungen – man geht immer zu einem Knoten mit höchstens 2 Unbekannten.`,
+    L(`An Knoten ${x.node} ${x.kind === 'two' ? 'sind nur noch zwei Stabkräfte' : 'ist nur noch eine Stabkraft'} unbekannt (${x.unknowns}). Mit ΣH = 0 und ΣV = 0 hat man zwei Gleichungen – man geht immer zu einem Knoten mit höchstens 2 Unbekannten.`,
       `At node ${x.node} only ${x.kind === 'two' ? 'two bar forces are' : 'one bar force is'} unknown (${x.unknowns}). ΣH = 0 and ΣV = 0 give two equations – always go to a node with at most 2 unknowns.`),
-    L('Unbekannte Stabkräfte setzt man als <b>Zug</b> an: der Pfeil zeigt vom Knoten weg. Ein negatives Ergebnis heisst Druck. Bekannte Stabkräfte setzt man mit ihrem Vorzeichen ein – so stimmt die Richtung an jedem Knoten von selbst.',
+    L('Unbekannte Stabkräfte setzt man als <b>Zug</b> an: Der Pfeil zeigt vom Knoten weg. Ein negatives Ergebnis heisst Druck. Bekannte Stabkräfte setzt man mit ihrem Vorzeichen ein – so stimmt die Richtung an jedem Knoten von selbst.',
       'Unknown bar forces are assumed as <b>tension</b>: the arrow points away from the node. A negative result means compression. Known bar forces are inserted with their sign – then the direction is right at every node automatically.'),
   ];
   if (x.angles) {
@@ -180,9 +180,9 @@ export function whyStuck(x) {
 }
 
 export function whySummary() {
-  return why(L('Wie liest man die Tabelle?', 'How to read the table?'), [
-    L('Zug positiv: Der Stab zieht am Knoten, im Lageplan zeigt der Pfeil vom Knoten weg. Druck negativ: Der Stab drückt auf den Knoten, der Pfeil zeigt zum Knoten hin. In der Spalte „Druck“ steht der Betrag ohne Minus. Ein Nullstab hat 0.',
-      'Tension positive: the bar pulls on the node, in the diagram the arrow points away from the node. Compression negative: the bar pushes on the node, the arrow points towards it. The column “Compression” shows the magnitude without the minus. A zero-force bar has 0.'),
+  return why(L('Wie liest man die Tabelle?', 'How do you read the table?'), [
+    L('Zug positiv: Der Stab zieht am Knoten, in der Skizze zeigt der Pfeil vom Knoten weg. Druck negativ: Der Stab drückt auf den Knoten, der Pfeil zeigt zum Knoten hin. In der Spalte „Druck“ steht der Betrag ohne Minus. Ein Nullstab hat 0.',
+      'Tension positive: the bar pulls on the node, in the sketch the arrow points away from the node. Compression negative: the bar pushes on the node, the arrow points towards it. The column “Compression” shows the magnitude without the minus. A zero-force bar has 0.'),
     L('Druckstäbe muss man zusätzlich auf Knicken nachweisen – lange, schlanke Druckstäbe sind kritisch.', 'Compression bars must also be checked for buckling – long, slender compression bars are critical.'),
   ]);
 }

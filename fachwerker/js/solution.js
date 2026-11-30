@@ -18,7 +18,7 @@ import { L } from './i18n.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
 import { tex, step, eq, res, note, given, relation, underlined, unit, checkMark, why } from '../shared/steps.js';
 import { nodeLabel, barLabel, loadLabel, supportLetters, texLabel, reactsX, reactsZ, loadComponents, nodeMap, indexMap } from './model.js';
-import { COLORS, forceKind } from './colors.js';
+import { COLORS, forceKind, barColor, barColorIndex, BAR_MODE_LOAD } from './colors.js';
 import { messageText } from './messages.js';
 import { planSolution, nodeStep, determinacy as countDeterminacy } from './truss-plan.js';
 import { suggestCuts, ritterCut } from './ritter.js';
@@ -38,7 +38,7 @@ const EQ0 = '\\;{=}\\;0';
 
 // ---------------------------------------------------------------- Kontext, Namen, Zahlen
 
-function makeContext(model, result, { decimals = 2, roman = false, explain = false, method = 'joints' } = {}) {
+function makeContext(model, result, { decimals = 2, roman = false, explain = false, method = 'joints', colorBy = 'sign' } = {}) {
   const d = Number.isInteger(decimals) ? Math.min(4, Math.max(0, decimals)) : 2;
   const supportAt = new Map();
   model.supports.forEach((s, i) => {
@@ -47,6 +47,7 @@ function makeContext(model, result, { decimals = 2, roman = false, explain = fal
   return {
     model, result, d, mid: Math.max(2, d), roman: !!roman, explain: !!explain,
     method: method === 'cramer' || method === 'ritter' ? method : 'joints', // Verfahren der Stabkräfte
+    byBar: colorBy === 'bar', // Farben „je Stab“: Stabnamen und ihre Werte in der Farbe des Stabs (wie Skizze und Kräfteplan)
     letters: supportLetters(model), nodes: nodeMap(model), barIndex: indexMap(model.bars), loadIndex: indexMap(model.loads), supportAt,
   };
 }
@@ -74,8 +75,20 @@ const nodeHtml = (ctx, id) => escapeHtml(nodeName(ctx, id));
 const barName = (ctx, id) => barLabel(ctx.model, id);
 // Stabname in TeX mit dem Strich direkt am Buchstaben: texLabel „D_{1}'“ → „D'_{1}“ (Strich über dem Index)
 export const primeFirst = (t) => String(t).replace(/_\{([^{}]*)\}('+)$/, '$2_{$1}');
-const barTex = (ctx, id) => primeFirst(texLabel(barName(ctx, id)));
-const barHtml = (ctx, id) => htmlLabel(barName(ctx, id));
+// Farbnummer eines Stabs im Modus „je Stab“ ('' sonst und für Nullstäbe, die bleiben wie in der Skizze grau)
+function barTint(ctx, id) {
+  if (!ctx.byBar) return '';
+  const index = ctx.barIndex.get(id);
+  if (index === undefined) return '';
+  const N = ctx.result && ctx.result.N ? ctx.result.N[index] : NaN;
+  if (Number.isFinite(N) && forceKind(N, ctx.d) === 'zero') return '';
+  return String(barColorIndex(index));
+}
+// TeX bzw. HTML in der Farbe eines Stabs (data-barc, Farben aus colors.js barColorRules)
+const paintTex = (tint, source) => (tint ? `\\htmlData{barc=${tint}}{${source}}` : source);
+const paintHtml = (tint, html) => (tint ? `<span data-barc="${tint}">${html}</span>` : html);
+const barTex = (ctx, id) => paintTex(barTint(ctx, id), primeFirst(texLabel(barName(ctx, id))));
+const barHtml = (ctx, id) => paintHtml(barTint(ctx, id), htmlLabel(barName(ctx, id)));
 const letterOf = (ctx, si) => ctx.letters[si] || '?';
 const supTex = (ctx, si, comp) => {
   const l = letterOf(ctx, si);
@@ -136,7 +149,7 @@ const bracket = (text) => (text.startsWith('-') ? `(${text})` : text);
 const symLine = (items) => joinTerms(items.map((it) => ({ neg: it.sign < 0, body: withTrig(it.sym, it.trig) })));
 const subLine = (items) => joinTerms(items.map((it) => ({
   neg: it.sign < 0,
-  body: withTrig(it.unknown ? it.subst || it.sym : bracket(it.text), it.trig),
+  body: withTrig(it.unknown ? it.subst || it.sym : paintTex(it.tint, bracket(it.text)), it.trig),
 })));
 const contribution = (it) => it.sign * it.num * (it.trig ? it.trig.f : 1);
 const known = (text) => ({ text, num: Number(text) });
@@ -149,7 +162,8 @@ function solveFor(items, sign, trig) {
     const v = -it.sign * sign * it.num;
     const cancel = !!(trig && it.trig && it.trig.tex === trig.tex);
     const factor = it.trig && !cancel ? it.trig.f : 1;
-    return { neg: v < 0, body: cancel ? it.text.replace('-', '') : withTrig(it.text.replace('-', ''), it.trig), value: (v * factor) / (trig && !cancel ? trig.f : 1), cancel };
+    const shown = paintTex(it.tint, it.text.replace('-', ''));
+    return { neg: v < 0, body: cancel ? shown : withTrig(shown, it.trig), value: (v * factor) / (trig && !cancel ? trig.f : 1), cancel };
   });
   const calc = parts.reduce((s, p) => s + p.value, 0);
   const inFraction = parts.filter((p) => !p.cancel);
@@ -177,7 +191,7 @@ function barRes(ctx, barId, value, sol, extra = '') {
   const vt = valueText(value, d);
   const middle = sol && sol.tex ? `${sol.tex} ${relation(sol.calc, vt)} ` : '';
   const shown = isZero(value, d) ? '0' : `${vt}${unit('kN')}`;
-  return resWord(`${barTex(ctx, barId)} = ${middle}${underlined(shown)}`, `(${kindText(value, d)})${extra}`);
+  return resWord(`${barTex(ctx, barId)} = ${middle}${paintTex(barTint(ctx, barId), underlined(shown))}`, `(${kindText(value, d)})${extra}`);
 }
 
 // Ergebnis einer Lagerkraft wie StatiCulator: positiv „‗A_z = 20 kN ↑‗“, negativ „−18 kN ⇒ ‗18 kN ↓‗“
@@ -200,28 +214,67 @@ function forceTex(name, value, comp, digits) {
 
 // ---------------------------------------------------------------- Momentengleichung (Lager und Ritterschnitt)
 
-// Glied „Kraft · Hebelarm“ aus einem Planer- bzw. Ritter-Glied { kind, load|support, comp, value, force, dir, lever, moment, sense }
+// Glied „Kraft · Hebelarm“ aus einem Planer- bzw. Ritter-Glied { kind, load|support, node, comp, value, force, dir, lever, moment, sense }
 function momentTerm(ctx, t) {
   return {
     name: t.kind === 'load' ? loadHtml(ctx, t.load, t.comp) : supHtml(ctx, t.support, t.comp),
     forceText: t.kind === 'load' ? loadValueText(ctx, t.load, t.force) : fixed(t.force, ctx.mid),
     leverText: length(t.lever, ctx.mid),
     lever: t.lever, moment: t.moment, sense: t.sense, dir: t.dir,
+    // für die Hebelarm-Vorschau in der Skizze: Angriffspunkt, Richtung und Verweis auf Last bzw. Lager
+    node: t.node, comp: t.comp, ref: t.kind === 'load' ? `L:${t.load}` : `S:${t.support}`,
   };
 }
+
+// ---------------------------------------------------------------- Hebelarm-Vorschau (app.js)
+// Glieder einer Momentensumme tragen data-term (KaTeX \htmlData bzw. Tabellenzeile). Die Angaben zum Zeichnen stehen
+// als JSON in einem versteckten <div class="fw-terms" data-terms="…">: je Glied { key, ref, pivotRef, px, pz (Drehpunkt
+// in m), x, z (Angriffspunkt in m), comp ('x' waagrecht | 'z' senkrecht), lever, leverText, sense, tip (HTML) }.
+const markTerm = (key, body) => `\\htmlData{term=${key}}{${body}}`;
+const DIR_WORDS = { up: ['nach oben', 'upwards'], down: ['nach unten', 'downwards'], right: ['nach rechts', 'to the right'], left: ['nach links', 'to the left'] };
+const dirWord = (dir) => (DIR_WORDS[dir] ? L(...DIR_WORDS[dir]) : '');
+const senseWords = (sense) => (sense > 0
+  ? L('dreht im Uhrzeigersinn ↻ → positiv', 'turns clockwise ↻ → positive')
+  : sense < 0 ? L('dreht gegen den Uhrzeigersinn ↺ → negativ', 'turns anticlockwise ↺ → negative')
+    : L('Wirkungslinie durch den Drehpunkt → kein Moment', 'line of action through the pivot → no moment'));
+
+// Angaben eines bekannten Glieds t (momentTerm) bzw. der Unbekannten (unknown: { name, node, comp, ref, lever, sense });
+// pivot = { node, support, name }
+function termInfo(ctx, key, pivot, t) {
+  const P = ctx.nodes.get(pivot.node);
+  const N = ctx.nodes.get(t.node);
+  if (!P || !N) return null;
+  const leverText = length(t.lever, ctx.mid);
+  const arm = t.sense === 0
+    ? `${L('Hebelarm 0', 'lever arm 0')}: ${senseWords(0)}`
+    : `${L('Hebelarm', 'lever arm')} ${leverText} m ${L('bis', 'to')} ${pivot.name} · ${senseWords(t.sense)}`;
+  const what = t.wanted
+    ? `<b>${t.name}</b> ${L('gesucht', 'unknown')}, ${t.comp === 'x' ? L('nach rechts', 'to the right') : L('nach oben', 'upwards')} ${L('angenommen', 'assumed')}`
+    : `<b>${t.name}</b> = ${t.forceText} kN ${dirWord(t.dir)}`;
+  return {
+    key, ref: t.ref, pivotRef: `S:${pivot.support}`, px: P.x, pz: P.z, x: N.x, z: N.z, comp: t.comp,
+    lever: t.lever, leverText, sense: t.sense, tip: `${what} · ${arm}`,
+  };
+}
+
+const termData = (infos) => (infos.length ? `<div class="fw-terms" hidden data-terms="${escapeHtml(JSON.stringify(infos.filter(Boolean)))}"></div>` : '');
 
 // Bogenpfeil über dem Glied wie im Kurs: blau ↻ im Uhrzeigersinn, orange ↺ dagegen
 // Farbe über data-rot aus css/solution.css (blau ↻, orange ↺, hell und dunkel); Pfeil in voller Grösse (\displaystyle)
 const turn = (sense, body) => `\\overset{\\htmlData{rot=${sense > 0 ? 'cw' : 'ccw'}}{\\displaystyle ${sense > 0 ? '\\curvearrowright' : '\\curvearrowleft'}}}{${body}}`;
 
 // ΣM = 0 um pointTex mit den bekannten Gliedern und der Unbekannten (Hebelarm, Drehsinn bei positivem Ansatz).
-// Liefert { html (Zeilen), sol ({ tex, calc } für die Ergebniszeile), zero (Glieder ohne Hebelarm), table }
-function momentLines(ctx, { pointTex, terms, unknownSym, unknownName, unknownLever, unknownSense }) {
+// Liefert { html (Zeilen), sol ({ tex, calc } für die Ergebniszeile), zero (Glieder ohne Hebelarm), table }.
+// hover = { prefix, pivot: { node, name }, unknown: { node, comp, ref } }: Glieder für die Hebelarm-Vorschau markieren
+function momentLines(ctx, { pointTex, terms, unknownSym, unknownName, unknownLever, unknownSense, hover = null }) {
   const active = terms.filter((t) => t.sense !== 0);
   const zero = terms.filter((t) => t.sense === 0);
   const leverText = length(unknownLever, ctx.mid);
-  const items = active.map((t) => ({ neg: t.sense < 0, body: turn(t.sense, `${t.forceText}${unit('kN')}\\cdot ${t.leverText}${unit('m')}`) }));
-  items.push({ neg: unknownSense < 0, body: turn(unknownSense, `${unknownSym}\\cdot ${leverText}${unit('m')}`) });
+  const keyOf = (t) => (hover ? `${hover.prefix}:${terms.indexOf(t)}` : '');
+  const unknownKey = hover ? `${hover.prefix}:u` : '';
+  const marked = (key, body) => (key ? markTerm(key, body) : body);
+  const items = active.map((t) => ({ neg: t.sense < 0, body: marked(keyOf(t), turn(t.sense, `${t.forceText}${unit('kN')}\\cdot ${t.leverText}${unit('m')}`)) }));
+  items.push({ neg: unknownSense < 0, body: marked(unknownKey, turn(unknownSense, `${unknownSym}\\cdot ${leverText}${unit('m')}`)) });
   let html = eq(`\\Sigma M_{(${pointTex})}${EQ0}:\\quad ${joinTerms(items)}${EQ0}`);
   const knownShown = active.reduce((s, t) => s + t.sense * Number(t.forceText) * Number(t.leverText), 0);
   const rhsText = fixed(-knownShown * unknownSense, ctx.mid);
@@ -229,10 +282,17 @@ function momentLines(ctx, { pointTex, terms, unknownSym, unknownName, unknownLev
   const sol = { tex: `\\dfrac{${rhsText}}{${leverText}}`, calc: Number(rhsText) / Number(leverText) };
   // Gliedertabelle wie StatiCulator (nur in Übersicht und Erklärt)
   const sense = (s) => (s > 0 ? '<span class="fw-rot" data-rot="cw">↻</span>' : s < 0 ? '<span class="fw-rot" data-rot="ccw">↺</span>' : '–');
-  const rows = terms.map((t) => `<tr><td>${t.name}</td><td class="num">${hnum(Number(t.forceText), ctx.mid)} kN ${ARROW_TEXT[t.dir] || ''}</td><td class="num">${t.leverText} m</td><td class="c">${sense(t.sense)}</td><td class="num">${hnum(t.moment, ctx.mid)}</td></tr>`);
-  const unknownRow = `<tr class="unknown"><td>${unknownName} (${escapeHtml(L('gesucht', 'wanted'))})</td><td class="num">?</td><td class="num">${leverText} m</td><td class="c">${sense(unknownSense)}</td><td class="num">${unknownSense > 0 ? '+' : '−'}${leverText} · ${unknownName}</td></tr>`;
+  const termAttr = (key) => (key ? ` data-term="${key}"` : '');
+  const rows = terms.map((t) => `<tr${termAttr(keyOf(t))}><td>${t.name}</td><td class="num">${hnum(Number(t.forceText), ctx.mid)} kN ${ARROW_TEXT[t.dir] || ''}</td><td class="num">${t.leverText} m</td><td class="c">${sense(t.sense)}</td><td class="num">${hnum(t.moment, ctx.mid)}</td></tr>`);
+  const unknownRow = `<tr class="unknown"${termAttr(unknownKey)}><td>${unknownName} (${escapeHtml(L('gesucht', 'unknown'))})</td><td class="num">?</td><td class="num">${leverText} m</td><td class="c">${sense(unknownSense)}</td><td class="num">${unknownSense > 0 ? '+' : '−'}${leverText} · ${unknownName}</td></tr>`;
   const sum = terms.reduce((s, t) => s + t.moment, 0);
   const table = `<details class="sol-details"><summary>${escapeHtml(L('Glieder der Momentensumme (Kraft · Hebelarm)', 'Terms of the moment sum (force · lever arm)'))}</summary><table class="sol-table"><thead><tr><th>${escapeHtml(L('Kraft', 'Force'))}</th><th class="num">${escapeHtml(L('Betrag', 'Magnitude'))}</th><th class="num">${escapeHtml(L('Hebelarm', 'Lever arm'))}</th><th class="c">${escapeHtml(L('Drehsinn', 'Sense'))}</th><th class="num">${escapeHtml(L('Moment', 'Moment'))} [kNm]</th></tr></thead><tbody>${unknownRow}${rows.join('')}<tr class="sum"><td colspan="4">${escapeHtml(L('Summe der bekannten Glieder', 'Sum of the known terms'))}</td><td class="num">${hnum(sum, ctx.mid)}</td></tr></tbody></table></details>`;
+  // Angaben zum Zeichnen: bekannte Glieder (auch die ohne Hebelarm, sie stehen in der Tabelle) und die Unbekannte
+  if (hover) {
+    const infos = terms.map((t) => termInfo(ctx, keyOf(t), hover.pivot, t));
+    infos.push(termInfo(ctx, unknownKey, hover.pivot, { ...hover.unknown, name: unknownName, wanted: true, lever: unknownLever, sense: unknownSense }));
+    html += termData(infos);
+  }
   return { html, sol, zero, table };
 }
 
@@ -257,8 +317,8 @@ function freeNodeText(ctx, nodeId) {
   const comp = vertical ? 'x' : horizontal ? 'z' : '';
   const sup = si !== undefined ? letterOf(ctx, si) : '';
   const zeroDe = sup && comp ? ` (${escapeHtml(sup)}<sub>${comp}</sub> = 0)` : '';
-  return L(`Knoten ${nodeHtml(ctx, nodeId)}: ${one ? `nur ein ${wordDe}er Stab` : `nur ${wordDe}e Stäbe`} (${names})${sup ? ` und Lager ${escapeHtml(sup)}` : ''}. Quer dazu wirkt keine Last – ${eqName} = 0 lautet dort 0 = 0${zeroDe}.`,
-    `Node ${nodeHtml(ctx, nodeId)}: ${one ? `only one ${wordEn} bar` : `only ${wordEn} bars`} (${names})${sup ? ` and support ${escapeHtml(sup)}` : ''}. No load acts across it – ${eqName} = 0 reads 0 = 0 there${zeroDe}.`);
+  return L(`Knoten ${nodeHtml(ctx, nodeId)}: ${one ? `nur ein ${wordDe}er Stab` : `nur ${wordDe}e Stäbe`} (${names})${sup ? ` und Lager ${escapeHtml(sup)}` : ''}. Quer dazu wirkt keine Last – ${comp ? `${eqName} = 0` : 'die Gleichung quer zum Stab'} lautet dort 0 = 0${zeroDe}.`,
+    `Node ${nodeHtml(ctx, nodeId)}: ${one ? `only one ${wordEn} bar` : `only ${wordEn} bars`} (${names})${sup ? ` and support ${escapeHtml(sup)}` : ''}. No load acts across it – ${comp ? `${eqName} = 0` : 'the equation across the bar'} reads 0 = 0 there${zeroDe}.`);
 }
 
 function determinacyStep(ctx, det, number) {
@@ -287,20 +347,20 @@ function determinacyStep(ctx, det, number) {
   const free = (det.freeNodes || []).map((id) => nodeHtml(ctx, id)).join(', ');
   const redundant = det.redundant && det.redundant.bars ? det.redundant.bars.map((id) => barHtml(ctx, id)).join(', ') : '';
   if (det.verdict === 'determinate') {
-    body += note(L('Die Zählregel stimmt, und kein Knoten ist beweglich: Die Gleichgewichtsbedingungen reichen für alle Stab- und Lagerkräfte.', 'The count is right and no node can move: the equilibrium conditions are enough for all bar and support forces.'));
+    body += note(L('Die Zählregel stimmt, und kein Knoten ist beweglich: Die Gleichgewichtsbedingungen reichen für alle Stab- und Lagerkräfte.', 'The count is right and no node can move: the equilibrium conditions are enough for all bar and support reactions.'));
   } else if (det.verdict === 'mechanismUnloaded') {
     for (const id of det.freeNodes || []) body += given(freeNodeText(ctx, id));
     body += note(L('Das Fachwerk ist hier beweglich, wird aber nur so belastet, dass es im Gleichgewicht bleibt. Die freie Gleichung ergibt im Knotenschritt nur die Kontrolle 0 = 0.', 'The truss can move here, but it is loaded only in a way that keeps it in equilibrium. In the node step the free equation is just the check 0 = 0.'));
   } else if (det.verdict === 'mechanism') {
     body += given(L(`Bewegliche Knoten: ${free}.`, `Movable nodes: ${free}.`));
-    body += note(L('Die Zählregel stimmt, aber ein Teil des Fachwerks kann sich bewegen – typisch ist ein Viereck ohne Diagonale. Ohne stabiles Fachwerk gibt es keine Stabkräfte; zuerst eine Diagonale einsetzen.', 'The count is right, but part of the truss can move – typically a rectangle without a diagonal. An unstable truss has no bar forces; add a diagonal first.'));
+    body += note(L('Die Zählregel stimmt, aber ein Teil des Fachwerks kann sich bewegen – typisch ist ein Viereck ohne Diagonale. Ohne stabiles Fachwerk gibt es keine Stabkräfte; zuerst eine Diagonale einsetzen.', 'The count is right, but part of the truss can move – typically a quadrilateral without a diagonal. An unstable truss has no bar forces; add a diagonal first.'));
   } else if (det.verdict === 'under' || det.verdict === 'supports') {
     const missing = rhsVal - lhsVal;
-    body += given(L(`Es fehlen ${missing} Stab/Stäbe oder Lagerkomponenten${free ? `; bewegliche Knoten: ${free}` : ''}.`, `${missing} bar(s) or support component(s) missing${free ? `; movable nodes: ${free}` : ''}.`));
+    body += given(L(`${missing === 1 ? 'Es fehlt 1 Stab oder Lagerkomponente' : `Es fehlen ${missing} Stäbe oder Lagerkomponenten`}${free ? `; bewegliche Knoten: ${free}` : ''}.`, `${missing === 1 ? '1 bar or support component missing' : `${missing} bars or support components missing`}${free ? `; movable nodes: ${free}` : ''}.`));
     body += note(L('Mit weniger Unbekannten als Gleichungen ist das Fachwerk labil: Es bewegt sich unter Last. Stäbe oder Lager ergänzen, dann folgt der Lösungsweg.', 'With fewer unknowns than equations the truss is unstable: it moves under load. Add bars or supports, then the worked solution follows.'));
   } else if (det.verdict === 'over') {
     const extra = det.redundant ? det.redundant.count : lhsVal - rhsVal;
-    body += given(L(`${extra} Stab/Stäbe oder Lagerkomponenten zu viel${redundant ? `; überzählig ist ein Stab aus: ${redundant}` : ''}.`, `${extra} bar(s) or support component(s) too many${redundant ? `; one of these is redundant: ${redundant}` : ''}.`));
+    body += given(L(`${extra === 1 ? '1 Stab oder Lagerkomponente' : `${extra} Stäbe oder Lagerkomponenten`} zu viel${redundant ? `; überzählig ist ein Stab aus: ${redundant}` : ''}.`, `${extra === 1 ? '1 bar or support component' : `${extra} bars or support components`} too many${redundant ? `; one of these is redundant: ${redundant}` : ''}.`));
     body += note(L('Mit mehr Unbekannten als Gleichungen reicht das Gleichgewicht allein nicht – das Fachwerk ist statisch unbestimmt. Einen überzähligen Stab entfernen (oder ein Lager lösen), dann folgt der Lösungsweg.', 'With more unknowns than equations, equilibrium alone is not enough – the truss is statically indeterminate. Remove a redundant bar (or release a support), then the worked solution follows.'));
   }
   if (ctx.explain) body += whyDeterminacy({ k, s, r, form: det.form, verdict: det.verdict, free, redundant });
@@ -315,7 +375,8 @@ function momentReactionStep(ctx, reactions, number) {
   const u = mo.unknown;
   const U = supTex(ctx, u.support, u.comp);
   const terms = mo.terms.map((t) => momentTerm(ctx, t));
-  const m = momentLines(ctx, { pointTex: P, terms, unknownSym: U, unknownName: supHtml(ctx, u.support, u.comp), unknownLever: u.lever, unknownSense: u.sense });
+  const hover = { prefix: 'm', pivot: { node: mo.point.node, support: mo.point.support, name: escapeHtml(P) }, unknown: { node: u.node, comp: u.comp, ref: `S:${u.support}` } };
+  const m = momentLines(ctx, { pointTex: P, terms, unknownSym: U, unknownName: supHtml(ctx, u.support, u.comp), unknownLever: u.lever, unknownSense: u.sense, hover });
   let body = m.html + res(reactionRes(ctx, U, reactionRef(ctx, u.support, u.comp), u.comp, m.sol));
   body += zeroLeverNote(ctx, m.zero, escapeHtml(P)) + m.table;
   if (ctx.explain) {
@@ -363,26 +424,29 @@ function checkStep(ctx, reactions, number) {
     const lever = comp === 'x' ? Math.abs(n.z - Qn.z) : Math.abs(n.x - Qn.x);
     const moment = comp === 'x' ? (n.z - Qn.z) * value : -(n.x - Qn.x) * value;
     const sense = Math.abs(moment) <= 1e-12 * Math.max(1, Math.abs(value)) ? 0 : Math.sign(moment);
-    terms.push({ ...base, forceText: valueTxt, leverText: length(lever, ctx.mid), sense });
+    const dir = comp === 'x' ? (value > 0 ? 'right' : 'left') : value > 0 ? 'up' : 'down';
+    terms.push({ ...base, forceText: valueTxt, leverText: length(lever, ctx.mid), lever, sense, node, comp, dir });
   };
   for (const l of reactions.loads) {
-    push({ name: loadHtml(ctx, l.load, 'x') }, l.node, 'x', l.fx, loadValueText(ctx, l.load, l.fx));
-    push({ name: loadHtml(ctx, l.load, 'z') }, l.node, 'z', l.fz, loadValueText(ctx, l.load, l.fz));
+    push({ name: loadHtml(ctx, l.load, 'x'), ref: `L:${l.load}` }, l.node, 'x', l.fx, loadValueText(ctx, l.load, l.fx));
+    push({ name: loadHtml(ctx, l.load, 'z'), ref: `L:${l.load}` }, l.node, 'z', l.fz, loadValueText(ctx, l.load, l.fz));
   }
   reactions.values.forEach((v, i) => {
     if (i === Q.support) return;
     const rx = reactionRef(ctx, i, 'x');
     const rz = reactionRef(ctx, i, 'z');
-    if (rx !== null && rx !== undefined) push({ name: supHtml(ctx, i, 'x') }, v.node, 'x', rx, fixed(Math.abs(rx), ctx.mid));
-    if (rz !== null && rz !== undefined) push({ name: supHtml(ctx, i, 'z') }, v.node, 'z', rz, fixed(Math.abs(rz), ctx.mid));
+    if (rx !== null && rx !== undefined) push({ name: supHtml(ctx, i, 'x'), ref: `S:${i}` }, v.node, 'x', rx, fixed(Math.abs(rx), ctx.mid));
+    if (rz !== null && rz !== undefined) push({ name: supHtml(ctx, i, 'z'), ref: `S:${i}` }, v.node, 'z', rz, fixed(Math.abs(rz), ctx.mid));
   });
   const active = terms.filter((t) => t.sense !== 0);
-  const items = active.map((t) => ({ neg: t.sense < 0, body: turn(t.sense, `${t.forceText}\\cdot ${t.leverText}`) }));
+  // Glieder für die Hebelarm-Vorschau markieren (c:0, c:1 …)
+  const items = active.map((t) => ({ neg: t.sense < 0, body: markTerm(`c:${terms.indexOf(t)}`, turn(t.sense, `${t.forceText}\\cdot ${t.leverText}`)) }));
   const sum = active.reduce((s, t) => s + t.sense * Number(t.forceText) * Number(t.leverText), 0);
   const ok = Math.abs(reactions.check.residual) <= 1e-6 * Math.max(1, Math.abs(ctx.result.scale || 1));
   const Ql = letterOf(ctx, Q.support);
   let body = eq(`\\Sigma M_{(${Ql})} = ${joinTerms(items)}\\;{${relation(sum, fixed(0, ctx.mid))}}\\;0\\ ${checkMark(ok)}`);
-  body += note(L(`Momentensumme aller Lasten und Lagerkräfte um das andere Lager ${escapeHtml(Ql)}, in kN · m (gerechnet mit den gerundeten Werten).`, `Moment sum of all loads and support forces about the other support ${escapeHtml(Ql)}, in kN · m (with the rounded values).`));
+  body += termData(active.map((t) => termInfo(ctx, `c:${terms.indexOf(t)}`, { node: Q.node, support: Q.support, name: escapeHtml(Ql) }, t)));
+  body += note(L(`Momentensumme aller Lasten und Lagerkräfte um das andere Lager ${escapeHtml(Ql)}, in kNm (gerechnet mit den gerundeten Werten).`, `Moment sum of all loads and support reactions about the other support ${escapeHtml(Ql)}, in kNm (with the rounded values).`));
   if (ctx.explain) body += whyCheck({ point: escapeHtml(Ql) });
   return step(number, L(`Kontrolle: ΣM = 0 (DP: ${escapeHtml(Ql)})`, `Check: ΣM = 0 (about ${escapeHtml(Ql)})`), '', body);
 }
@@ -391,11 +455,11 @@ function fixedDirectStep(ctx, plan, number, fixedNumbers) {
   const names = plan.determinacy.supports.map((sp) => escapeHtml(letterOf(ctx, sp.index)));
   const counts = plan.determinacy.supports.map((sp) => sp.count).join(' + ');
   let body = eq(`r = ${counts} = ${plan.determinacy.r} > 3`);
-  const where = fixedNumbers.length ? L(`Schritt ${fixedNumbers.join(' und ')}`, `step ${fixedNumbers.join(' and ')}`) : '';
+  const where = fixedNumbers.length ? L(`${fixedNumbers.length > 1 ? 'Schritte' : 'Schritt'} ${fixedNumbers.join(' und ')}`, `${fixedNumbers.length > 1 ? 'steps' : 'step'} ${fixedNumbers.join(' and ')}`) : '';
   body += given(L(`Zwei Festlager (${names.join(', ')}): Mit ΣH, ΣV und ΣM am ganzen Fachwerk lassen sich die ${plan.determinacy.r} Lagerkomponenten nicht bestimmen. Sie folgen am Schluss aus dem Knotengleichgewicht an den Lagerknoten${where ? ` (${where})` : ''}.`,
     `Two pinned supports (${names.join(', ')}): ΣH, ΣV and ΣM for the whole truss cannot determine the ${plan.determinacy.r} support components. They follow at the end from the equilibrium of the support nodes${where ? ` (${where})` : ''}.`));
   if (ctx.explain) body += whyFixedDirect({ first: where });
-  return step(number, L('Lagerkräfte', 'Support forces'), L('zwei Festlager: erst nach den Stabkräften', 'two pinned supports: after the bar forces'), body);
+  return step(number, L('Lagerkräfte', 'Support reactions'), L('zwei Festlager: erst nach den Stabkräften', 'two pinned supports: after the bar forces'), body);
 }
 
 function globalReactionStep(ctx, number) {
@@ -405,9 +469,9 @@ function globalReactionStep(ctx, number) {
     if (reactsZ(s)) parts.push(reactionRes(ctx, supTex(ctx, i, 'z'), reactionRef(ctx, i, 'z'), 'z', null));
   });
   let body = parts.map((p) => res(p)).join('');
-  body += note(L('Bei dieser Lagerung reichen ΣH, ΣV und ΣM am ganzen Fachwerk nicht. Die Lagerkräfte stammen aus dem Gesamtsystem (alle Knotengleichungen zusammen).', 'With these supports ΣH, ΣV and ΣM for the whole truss are not enough. The support forces come from the whole system (all node equations together).'));
+  body += note(L('Bei dieser Lagerung reichen ΣH, ΣV und ΣM am ganzen Fachwerk nicht. Die Lagerkräfte stammen aus dem Gesamtsystem (alle Knotengleichungen zusammen).', 'With these supports ΣH, ΣV and ΣM for the whole truss are not enough. The support reactions come from the whole system (all node equations together).'));
   if (ctx.explain) body += whyGlobal();
-  return step(number, L('Lagerkräfte (Gesamtsystem)', 'Support forces (whole system)'), '', body);
+  return step(number, L('Lagerkräfte (Gesamtsystem)', 'Support reactions (whole system)'), '', body);
 }
 
 // ---------------------------------------------------------------- 3. Nullstäbe
@@ -437,10 +501,10 @@ function zeroStep(ctx, plan, number) {
       for (const id of hit.bars) if (!all.includes(id)) all.push(id);
     }
     body += res(`${all.map((id) => barTex(ctx, id)).join(' = ')} = ${underlined('0')}`);
-    body += note(L('Im Lageplan mit „//“ markieren. Sie fallen in den folgenden Knotengleichungen weg.', 'Mark them with “//” in the diagram. They drop out of the following node equations.'));
+    body += note(L('In der Skizze mit „//“ markieren. Sie fallen in den folgenden Knotengleichungen weg.', 'Mark them with “//” in the sketch. They drop out of the following node equations.'));
   }
   if (ctx.explain) body += whyZeroBars();
-  return step(number, L('Nullstäbe', 'Zero-force bars'), L('Regeln 1–3, vor dem Knotenverfahren', 'rules 1–3, before the method of joints'), body);
+  return step(number, L('Nullstäbe', 'Zero-force bars'), L('Regeln 1–3, vorab', 'rules 1–3, first'), body);
 }
 
 // ---------------------------------------------------------------- 4. Knotenverfahren
@@ -527,6 +591,8 @@ function nodeSketch(ctx, s, groups) {
     const uy = -b.dz / b.L;
     used.push(Math.atan2(uy, ux));
     const role = b.known ? forceKind(b.value, ctx.d) : 'unknown';
+    const tint = role === 'zero' ? '' : barTint(ctx, b.bar);
+    const key = tint ? `bar:${tint}` : role; // Gruppe: eigene Farbe des Stabs oder Rolle
     add('stub', line(0, 0, ux * R, uy * R, `stroke-width="3" stroke-linecap="round"${role === 'zero' ? ' stroke-dasharray="5 3"' : ''}`));
     if (role === 'zero') {
       // Nullstab „//“ wie im Kurs
@@ -536,12 +602,12 @@ function nodeSketch(ctx, s, groups) {
         add(role, line(px - uy * 6 + ux * 2.5, py + ux * 6 + uy * 2.5, px + uy * 6 - ux * 2.5, py - ux * 6 - uy * 2.5, 'stroke-width="1.5"'));
       }
     } else if (role === 'compression') {
-      add(role, arrow(ux * (R - 2), uy * (R - 2), ux * 11, uy * 11));
+      add(key, arrow(ux * (R - 2), uy * (R - 2), ux * 11, uy * 11));
     } else {
-      add(role, arrow(ux * 11, uy * 11, ux * (R - 2), uy * (R - 2), role === 'unknown'));
+      add(key, arrow(ux * 11, uy * 11, ux * (R - 2), uy * (R - 2), role === 'unknown'));
     }
     const text = b.known ? (role === 'zero' ? ' = 0' : ` = ${hnum(b.value, ctx.mid)}`) : '';
-    add(role, label(ux * (R + 7), uy * (R + 7), ux, uy, svgName(barName(ctx, b.bar), text)));
+    add(key, label(ux * (R + 7), uy * (R + 7), ux, uy, svgName(barName(ctx, b.bar), text)));
   }
   // Last oder Lagerkraft: drückend (Spitze am Knoten), bei Überdeckung mit einem Stab ziehend (Pfeil beginnt am Knoten)
   const force = (fx, fz, role, content, dash) => {
@@ -586,9 +652,16 @@ function nodeSketch(ctx, s, groups) {
     const ml = Math.hypot(mx, my) || 1;
     add('angle', label((mx / ml) * 31, (my / ml) * 31, 0, 0, g.html, ' font-style="italic"'));
   }
-  const order = ['stub', 'zero', 'tension', 'compression', 'unknown', 'reaction', 'load', 'angle'];
+  const own = [...roles.keys()].filter((key) => key.startsWith('bar:'));
+  const order = ['stub', 'zero', 'tension', 'compression', ...own, 'unknown', 'reaction', 'load', 'angle'];
   const parts = order.filter((role) => roles.has(role)).map((role) => {
     if (role === 'stub') return `<g class="fws-stub" stroke-opacity="0.28">${roles.get(role).join('')}</g>`;
+    // Stab in eigener Farbe: helle Farbe als Attribut (Druck, ohne CSS), dunkle über data-barc
+    if (role.startsWith('bar:')) {
+      const tint = role.slice(4);
+      return `<g class="fws-own" data-barc="${tint}" color="${barColor(Number(tint))}">${roles.get(role).join('')}</g>`;
+    }
+    if (ctx.byBar && (role === 'load' || role === 'reaction')) return `<g class="fws-${role} fws-plan" color="${BAR_MODE_LOAD}">${roles.get(role).join('')}</g>`;
     const color = SKETCH_COLORS[role];
     return `<g class="fws-${role}"${color ? ` color="${color}"` : ''}>${roles.get(role).join('')}</g>`;
   });
@@ -666,7 +739,7 @@ function nodeStepHtml(ctx, plan, s, number) {
     if (t.kind === 'load') return { sign: Math.sign(t.value), sym: loadTex(ctx, t.load, comp), ...known(loadValueText(ctx, t.load, t.value)), trig: null };
     if (t.kind === 'reaction') return { sign: 1, sym: supTex(ctx, t.support, t.comp), ...known(fixed(t.value, mid)), trig: null };
     const m = members.get(t.bar);
-    const base = { sign: t.sign, sym: barTex(ctx, t.bar), trig: trigOf(t.bar, t.factor), bar: t.bar };
+    const base = { sign: t.sign, sym: barTex(ctx, t.bar), trig: trigOf(t.bar, t.factor), bar: t.bar, tint: barTint(ctx, t.bar) };
     if (t.known) return { ...base, ...known(fixed(m.value, mid)) };
     return found.has(t.bar) ? { ...base, ...found.get(t.bar) } : { ...base, unknown: true };
   });
@@ -824,14 +897,14 @@ function nodeStepHtml(ctx, plan, s, number) {
     if (s.reaction.rz !== null && s.reaction.rz !== undefined) knownTex.push(forceTex(supTex(ctx, s.reaction.support, 'z'), s.reaction.rz, 'z', mid));
   }
   for (const b of s.knownBars) {
-    knownTex.push(b.zero || b.value === 0 ? { tex: `${barTex(ctx, b.bar)} = 0`, word: L('(Nullstab)', '(zero-force bar)') } : `${barTex(ctx, b.bar)} = ${fixed(b.value, mid)}${unit('kN')}`);
+    knownTex.push(b.zero || b.value === 0 ? { tex: `${barTex(ctx, b.bar)} = 0`, word: L('(Nullstab)', '(zero-force bar)') } : `${barTex(ctx, b.bar)} = ${paintTex(barTint(ctx, b.bar), `${fixed(b.value, mid)}${unit('kN')}`)}`);
   }
   const wanted = s.kind === 'balance' ? '–' : s.kind === 'fixed'
     ? `${tex(`${supTex(ctx, s.support, 'x')},\\ ${supTex(ctx, s.support, 'z')}`)}`
     : `${tex(s.unknown.map((u) => barTex(ctx, u.bar)).join(',\\ '))} ${escapeHtml(L('(als Zug angesetzt)', '(assumed as tension)'))}`;
   // je Grösse eine Formel, Wörter („(Nullstab)“) als HTML dazwischen
   const knownHtml = knownTex.map((k) => (typeof k === 'string' ? tex(k) : `${tex(k.tex)} ${escapeHtml(k.word)}`)).join(', &nbsp;');
-  let calc = given(`${escapeHtml(L('Bekannt', 'Known'))}: ${knownTex.length ? knownHtml : '–'}<br>${escapeHtml(L('Gesucht', 'Wanted'))}: ${wanted}`);
+  let calc = given(`${escapeHtml(L('Bekannt', 'Known'))}: ${knownTex.length ? knownHtml : '–'}<br>${escapeHtml(L('Gesucht', 'Unknown'))}: ${wanted}`);
   for (const l of s.loads) if (loadInfo(ctx, l.load).inclined) calc += loadComponentLine(ctx, l);
   for (const g of groups) calc += angleLine(ctx, g, g.bars.map((id) => barTex(ctx, id)).join(',\\ '));
   calc += lines.join('');
@@ -864,7 +937,7 @@ function nodeStepHtml(ctx, plan, s, number) {
   if (s.kind === 'two') hints.push(L('2 Unbekannte, als Zug angesetzt', '2 unknowns, assumed as tension'));
   else if (s.kind === 'one') hints.push(L('1 Unbekannte, die zweite Gleichung ist Kontrolle', '1 unknown, the second equation is a check'));
   else if (s.kind === 'balance') hints.push(L('alle Kräfte bekannt: Kontrolle', 'all forces known: check'));
-  else hints.push(L('alle Stabkräfte bekannt: Lagerkräfte', 'all bar forces known: support forces'));
+  else hints.push(L('alle Stabkräfte bekannt: Lagerkräfte', 'all bar forces known: support reactions'));
   hints.push(L('nach rechts und oben positiv', 'right and up positive'));
   return step(number, title, hints.join(' · '), body);
 }
@@ -879,7 +952,7 @@ function stuckStep(ctx, plan, number, cutOption) {
   if (open.length) body += given(escapeHtml(messageText(msg || { code: 'planStuck', params: { bars: open.map((id) => barName(ctx, id)), count: open.length } })));
   const reasons = {
     tooMany: (n) => L(`${n.unknown.length} unbekannte Stäbe (${n.unknown.map((id) => barHtml(ctx, id)).join(', ')})`, `${n.unknown.length} unknown bars (${n.unknown.map((id) => barHtml(ctx, id)).join(', ')})`),
-    blocked: () => L('Festlager, Lagerkraft noch unbekannt', 'pinned support, support force still unknown'),
+    blocked: () => L('Festlager, Lagerkraft noch unbekannt', 'pinned support, support reaction still unknown'),
     singular: () => L('die beiden Unbekannten liegen auf einer Geraden', 'the two unknowns lie on one line'),
     notParallel: () => L('Restkraft nicht in Stabrichtung', 'remaining force not along the bar'),
     inactive: () => L('keine Last und keine bekannte Kraft', 'no load and no known force'),
@@ -941,7 +1014,7 @@ function summaryStep(ctx, number, extra = '') {
   body += extra;
   if (ctx.explain) body += whySummary();
   // Kopf oben bündig neben der hohen Tabelle (css/solution.css .fw-sol-top)
-  return step(number, L('Zusammenfassung', 'Summary'), L('Stabkräfte: Druck als Betrag, Zug positiv · Lagerkräfte als Betrag mit Pfeil', 'bar forces: compression as magnitude, tension positive · support forces as magnitude with arrow'), body)
+  return step(number, L('Zusammenfassung', 'Summary'), L('Stabkräfte: Druck als Betrag, Zug positiv · Lagerkräfte als Betrag mit Pfeil', 'bar forces: compression as magnitude, tension positive · support reactions as magnitude with arrow'), body)
     .replace('<section class="sol-step">', '<section class="sol-step fw-sol-top">');
 }
 
@@ -949,8 +1022,10 @@ function summaryStep(ctx, number, extra = '') {
 
 // Kurs „ΣM = 0 (DP: A)“: Liegt der Drehpunkt des Plans nicht bei A (z. B. LA-1 A5 mit A als Loslager), den Plan mit
 // pivot 'A' neu rechnen (nur die Lagerreaktionen ändern sich). options.pivot === 'fixed' behält den Desktop-Weg.
+// Ohne eigene Wahl (opts.pivot fehlt) rechnet der Lösungsweg ΣM um A; mit opts.pivot = 'fixed' oder einem
+// Lagerbuchstaben gilt der übergebene Plan (die Seite plant schon mit dem gewählten Drehpunkt).
 function coursePlan(model, result, plan, opts) {
-  if (!plan || !plan.ok || !plan.reactions || plan.reactions.method !== 'moment' || opts.pivot === 'fixed') return plan;
+  if (!plan || !plan.ok || !plan.reactions || plan.reactions.method !== 'moment' || opts.pivot) return plan;
   const letters = supportLetters(model);
   if (letters[plan.reactions.pivot.support] === 'A' || !letters.includes('A')) return plan;
   try {
@@ -1237,7 +1312,7 @@ function ritterSteps(ctx, cut, number, first) {
   const nodes = part.nodes.map((id) => nodeName(ctx, id)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).map(escapeHtml).join(', ');
   const bars = cut.bars.map((id) => barHtml(ctx, id)).join(', ');
   let body = given(L(`Geschnitten: ${bars}. Gerechnet am ${partAcc} Teil${supports.length ? ` mit Lager ${supports.join(', ')}` : ''} (Knoten ${nodes}).`,
-    `Cut: ${bars}. Calculated on the ${partAcc} part${supports.length ? ` with support ${supports.join(', ')}` : ''} (nodes ${nodes}).`));
+    `Cut: ${bars}. Calculated on the ${partAcc} part${supports.length ? ` with support ${supports.join(', ')}` : ''} (${part.nodes.length === 1 ? 'node' : 'nodes'} ${nodes}).`));
   const forces = [];
   for (const f of cut.known) {
     if (f.kind === 'load') {
@@ -1257,9 +1332,9 @@ function ritterSteps(ctx, cut, number, first) {
   if (cut.trivial) body += res(`${cut.bars.map((id) => barTex(ctx, id)).join(' = ')} = ${underlined('0')}`);
   // Seitenwahl begründen (ritter.js: sideReason)
   if (cut.sideReason === 'shorter') body += note(L(`Gerechnet am kürzeren Teil: Am Teil mit Lager A wirken ${cut.sides[cut.sideA].terms} Kraftkomponenten, hier nur ${part.terms}. Beide Teile geben dasselbe Ergebnis.`, `Calculated on the shorter part: ${cut.sides[cut.sideA].terms} force components act on the part with support A, only ${part.terms} here. Both parts give the same result.`));
-  else if (cut.sideReason === 'reactions') body += note(L('Gerechnet am Teil ohne Lager: Bei dieser Lagerung kommen die Lagerkräfte nur aus dem Gesamtsystem.', 'Calculated on the part without supports: with these supports the support forces come only from the whole system.'));
-  if (cut.reactionSource === 'equilibrium') body += note(L('Lagerkräfte aus ΣM, ΣH und ΣV am ganzen Fachwerk (Lösungsweg, Schritt Lagerkräfte).', 'Support forces from ΣM, ΣH and ΣV for the whole truss (worked solution, support forces).'));
-  else if (cut.reactionSource === 'global') body += note(L('Lagerkräfte aus dem Gesamtsystem (zwei Festlager bzw. mehr als zwei Lager).', 'Support forces from the whole system (two pinned supports or more than two supports).'));
+  else if (cut.sideReason === 'reactions') body += note(L('Gerechnet am Teil ohne Lager: Bei dieser Lagerung kommen die Lagerkräfte nur aus dem Gesamtsystem.', 'Calculated on the part without supports: with these supports the support reactions come only from the whole system.'));
+  if (cut.reactionSource === 'equilibrium') body += note(L('Lagerkräfte aus ΣM, ΣH und ΣV am ganzen Fachwerk (Lösungsweg, Schritte ΣM, ΣH und ΣV).', 'Support reactions from ΣM, ΣH and ΣV for the whole truss (worked solution, steps ΣM, ΣH and ΣV).'));
+  else if (cut.reactionSource === 'global') body += note(L('Lagerkräfte aus dem Gesamtsystem (zwei Festlager bzw. mehr als zwei Lager).', 'Support reactions from the whole system (two pinned supports or more than two supports).'));
   body += note(L('Die geschnittenen Stäbe werden als Zug angesetzt (Pfeil vom Teil weg); ein negatives Ergebnis heisst Druck.', 'The cut bars are assumed in tension (arrow away from the part); a negative result means compression.'));
   if (ctx.explain && cut.bars.length === 2) {
     body += why(L('Warum nur zwei Stäbe?', 'Why only two bars?'), [

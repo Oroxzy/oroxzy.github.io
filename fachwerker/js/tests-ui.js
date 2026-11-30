@@ -14,6 +14,7 @@ import {
 } from './editor.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText } from './self-check.js';
 import { EXAMPLES } from './examples.js';
+import { barColor, barColorDark, barColorIndex, barColorRules } from './colors.js';
 import { emptyModel, clone, modelKey } from './model.js';
 import { solveTruss } from './truss-core.js';
 import { toBb2d } from './bb2d.js';
@@ -94,6 +95,11 @@ function methodGroup() {
   const none = solutionOptions({ view: defaults, cut: { bars: [4], number: 0 } });
   checks.push({ ok: none.cut === null && none.cutNumber === null && none.method === 'joints', text: 'unvollständiger Schnitt (1 Stab) wird nicht übergeben' });
   checks.push({ ok: /Einsetzen/.test(methodName('joints')) && /Cramer/.test(methodName('cramer')) && /Ritter/.test(methodName('ritter')), text: 'Name des Verfahrens für den Ausdruck' });
+  checks.push({ ok: solutionOptions({ view: { ...defaults, pivot: 'B' } }).pivot === 'B' && solutionOptions({ view: {} }).pivot === undefined, text: 'Lösungsweg bekommt den gewählten Drehpunkt (DP)' });
+  checks.push({ ok: solutionOptions({ view: { ...defaults, colorBy: 'bar' } }).colorBy === 'bar' && none.colorBy === 'sign' && solutionOptions({ view: { colorBy: 'x' } }).colorBy === 'sign', text: 'Lösungsweg bekommt den Farbmodus (je Stab bzw. Zug/Druck)' });
+  const rules = barColorRules();
+  const ruleOk = [0, 1, 2, 3, 4, 5, 6, 7, 8].every((i) => rules.includes(`[data-barc="${i}"] { color: ${barColor(i)}; }`) && rules.includes(`html[data-theme="dark"] [data-barc="${i}"] { color: ${barColorDark(i)}; }`));
+  checks.push({ ok: ruleOk && !rules.includes('data-barc="9"') && barColorIndex(9) === 0 && barColorIndex(-1) === 8 && /@media screen/.test(rules), text: 'Stabfarben im Lösungsweg: je Farbe der Palette eine Regel, hell und dunkel wie Skizze und Kräfteplan' });
   return { title: 'Oberfläche: Verfahren des Lösungswegs', checks };
 }
 
@@ -110,7 +116,7 @@ function fileGroup() {
     checks.push({ ok: read.kind === 'bb2d' && read.model.nodes.length === model.nodes.length && same, text: `.bb2d speichern und wieder öffnen (${EXAMPLES.find((e) => e.id === id).title}): gleiche Stabkräfte` });
   }
   const json = JSON.stringify({ app: 'Fachwerker Web', v: 1, model: example('la1-a5') });
-  checks.push({ ok: parseModelFile(`\uFEFF  ${json}`).kind === 'json', text: '.json von Fachwerker Web mit Byte-Order-Mark und Leerraum' });
+  checks.push({ ok: parseModelFile(`\uFEFF  ${json}`).kind === 'json', text: '.json-Datei mit Byte-Order-Mark und Leerraum' });
   const errorOf = (text) => { try { parseModelFile(text); return ''; } catch (e) { return e.message; } };
   checks.push({ ok: errorOf('{nicht json') === 'notJson', text: 'kein JSON → notJson' });
   checks.push({ ok: errorOf('{}') === 'notModel' && errorOf('[]') === 'notModel' && errorOf('{"format":"Anderes"}') === 'notModel', text: 'JSON ohne Fachwerk → notModel' });
