@@ -1,6 +1,9 @@
-// Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js)
+// Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
+// (js/photo-task.js)
 import { parseFileText, looksLikeModel, beamSmithFile } from './file-check.js';
 import { emptyModel, EXAMPLES } from './examples.js';
+import { isPhotoTask, photoTaskModel } from './photo-task.js';
+import { solve } from './statik.js';
 
 export function uiFileChecks() {
   const checks = [];
@@ -33,5 +36,33 @@ export function uiFileChecks() {
   add(desktop && !desktop.model && /Desktop-App/.test(desktop.message), 'Datei der BeamSmith-Desktop-App: Meldung statt Unsinn');
   const desktopNoFormat = beamSmithFile({ length: 6, supports: [{ kind: 1, position: 0 }], loads: [] });
   add(desktopNoFormat && /Desktop-App/.test(desktopNoFormat.message), 'Desktop-Datei ohne „format“ (nur kind/position) wird erkannt');
+  return checks;
+}
+
+// Foto-Import (js/photo-task.js): Antwort des Foto-Workers ohne Netz ins System übernehmen und nachrechnen
+export function photoTaskChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const close = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 1e-6;
+  add(isPhotoTask({ axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }] }) && !isPhotoTask({ axis: [{ x: 0, z: 0 }] }) && !isPhotoTask({}) && !isPhotoTask(null),
+    'Trägeraufgabe nur mit einer Achse aus mindestens zwei Punkten');
+  // Kragarmträger mit Gleich- und Horizontallast, wie ihn der Worker liefert (worker/src/prompt.js, TASK_SCHEMA)
+  const answer = {
+    erkannt: true, title: '  Aufgabe 1 – Kragarm  ',
+    axis: [{ x: 0, z: 0 }, { x: 8, z: 0 }],
+    supports: [{ type: 'fest', x: 0, z: null }, { type: 'rolle', x: 6, z: null }],
+    loads: [{ kind: 'q', name: 'q', dir: 'down', value: 5, value2: null, x1: 0, x2: 8 }, { kind: 'F', name: 'H', dir: 'left', value: 3, x: 8, z: null }],
+    hinweise: [],
+  };
+  const { model, lost } = photoTaskModel(answer);
+  add(model.title === 'Aufgabe 1 – Kragarm' && model.pivot === 'B' && model.axis === answer.axis && model.supports === answer.supports && model.loads === answer.loads && !lost.length,
+    'Titel getrimmt, Achse, Lager und Lasten unverändert, Drehpunkt B');
+  add(photoTaskModel({ ...answer, title: '' }).model.title === 'Aufgabe aus Foto', 'Ohne Titel: „Aufgabe aus Foto“');
+  const named = { ...model, supports: model.supports.map((s, i) => ({ ...s, name: 'AB'[i] })) };
+  const result = solve(named);
+  // ΣM um A: B · 6 = 40 · 4 → B = 26.67 kN, A = 40 − 26.67 = 13.33 kN, A_x = 3 kN (gegen die Horizontallast)
+  const byName = (name) => (result.ok ? result.reactions.find((r) => r.name === name) : {}) || {};
+  add(result.ok && close(byName('B').Rz, 80 / 3) && close(byName('A').Rz, 40 / 3) && close(Math.abs(byName('A').Rx), 3),
+    `Nachgerechnet: A_z = 13.33 kN, B_z = 26.67 kN, |A_x| = 3 kN${result.ok ? '' : ` (${result.error})`}`);
   return checks;
 }

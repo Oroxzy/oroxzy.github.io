@@ -1,17 +1,20 @@
-// Aufgabe aus Foto: Bild verkleinern, an den Foto-Worker schicken (der Claude fragt) und das erkannte
-// System übernehmen. Ohne eingerichteten Worker bleibt der Knopf ausgeblendet.
+// Aufgabe aus Foto (StatiCulator Web und BeamSmith Web): Bild verkleinern, an den Foto-Worker schicken (der
+// Claude fragt) und das erkannte System übernehmen. Ohne eingerichteten Worker bleibt der Knopf ausgeblendet.
+// Was je App anders ist, steht in ihrem js/photo-task.js: Auftrag an den Worker ("app"), wann die Antwort eine
+// Trägeraufgabe ist, und wie sie ins System kommt.
 
-// Adresse des Cloudflare Workers (Ordner worker/ im Repository), nach dem Einrichten hier eintragen
+// Adresse des Cloudflare Workers (Repo StatiCulator, Ordner worker/), nach dem Einrichten hier eintragen
 const ENDPOINT = 'https://staticulator-foto.staticulator-foto-worker.workers.dev/';
-// zum Testen überschreibbar: localStorage.setItem('staticulator-photo-endpoint', 'http://localhost:8787')
-const ENDPOINT_KEY = 'staticulator-photo-endpoint';
+// zum Testen überschreibbar, je App: localStorage.setItem('staticulator-photo-endpoint', 'http://localhost:8787')
+// bzw. 'beamsmith-photo-endpoint'
+const ENDPOINT_KEY = '-photo-endpoint';
 // Bot-Schutz Cloudflare Turnstile: öffentlicher Site-Key des Widgets (der geheime Schlüssel liegt im Worker).
 // Lokal (localhost) gilt der Testschlüssel von Cloudflare, der immer besteht; der hochgeladene Worker nimmt
 // dessen Nachweise nicht an, lokal also gegen `wrangler dev` mit dem Test-Secret prüfen.
 const TURNSTILE_SITEKEY = '0x4AAAAAAGSdZymlDoNTEDda';
 const TURNSTILE_TEST_SITEKEY = '1x00000000000000000000AA';
-const SITEKEY_KEY = 'staticulator-turnstile-sitekey';
-const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=staticulatorTurnstileReady';
+const SITEKEY_KEY = '-turnstile-sitekey';
+const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=photoTurnstileReady';
 const TOKEN_WAIT_MS = 120000;
 const MAX_EDGE = 1568; // längere Bildseite in px: reicht für Massketten, spart Zeit und Kosten
 const JPEG_QUALITY = 0.86;
@@ -28,23 +31,30 @@ function stored(key) {
   }
 }
 
+// Auftrag der App (wählt im Worker Anleitung und Antwortformat) und Prüfung der Antwort, aus initPhotoImport
+const config = { app: '', isTask: () => false };
+
 export function photoEndpoint() {
-  return stored(ENDPOINT_KEY) || ENDPOINT;
+  return stored(config.app + ENDPOINT_KEY) || ENDPOINT;
 }
 
 function turnstileSitekey() {
   const local = location.protocol === 'file:' || ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-  return stored(SITEKEY_KEY) || (local ? TURNSTILE_TEST_SITEKEY : TURNSTILE_SITEKEY);
+  return stored(config.app + SITEKEY_KEY) || (local ? TURNSTILE_TEST_SITEKEY : TURNSTILE_SITEKEY);
 }
 
 let image = null; // { base64, mediaType, url }
 let running = null; // { controller, timer, timeout, started }
 const turnstile = { loading: null, widget: null, token: null, waiters: [] };
 
-// apply(task) übernimmt das erkannte System in die App (wirft bei ungültigen Daten)
-export function initPhotoImport({ apply }) {
+// app: Auftrag an den Worker ("staticulator" bzw. "beamsmith"); isTask(task): ist die Antwort eine Trägeraufgabe?
+// apply(task) übernimmt das erkannte System in die App (wirft bei ungültigen Daten) und gibt die Teile der Aufgabe
+// zurück, die die App nicht darstellen kann (Liste kurzer Texte, sonst nichts)
+export function initPhotoImport({ app, isTask, apply }) {
   const button = $('photoButton');
   if (!button) return;
+  config.app = app;
+  config.isTask = isTask;
   button.hidden = !photoEndpoint();
   const dialog = $('photoDialog');
   const open = () => {
@@ -208,7 +218,7 @@ async function run(apply) {
     const response = await fetch(endpoint, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ image: image.base64, mediaType: image.mediaType, hint: $('photoHint').value.trim(), turnstile: token }),
+      body: JSON.stringify({ app: config.app, image: image.base64, mediaType: image.mediaType, hint: $('photoHint').value.trim(), turnstile: token }),
       signal: controller.signal,
     });
     // jeder Nachweis gilt nur einmal: für den nächsten Versuch gleich einen neuen holen
@@ -223,11 +233,11 @@ async function run(apply) {
       throw new Error((data && data.error) || `Der Foto-Import antwortet nicht richtig (Fehler ${response.status}).`);
     }
     const task = data.task || {};
-    const notes = Array.isArray(task.hinweise) ? task.hinweise.filter((note) => typeof note === 'string' && note.trim()) : [];
-    if (task.erkannt === false || !Array.isArray(task.axis) || task.axis.length < 2) {
+    const notes = textList(task.hinweise);
+    if (task.erkannt === false || !config.isTask(task)) {
       throw new Error(`Auf dem Foto wurde keine Trägeraufgabe erkannt.${notes.length ? ` ${notes.join(' ')}` : ''}`);
     }
-    apply(task);
+    const lost = textList(apply(task));
     finish();
     $('photoDialog').close();
     // das Foto bleibt über der Skizze zum Vergleichen (die Vorschau gibt ihre Bildadresse dorthin ab)
@@ -236,7 +246,7 @@ async function run(apply) {
     setImage(null);
     showPhotoReference(url);
     $('photoHint').value = '';
-    showImportNotice(notes, data.remaining);
+    showImportNotice(notes, data.remaining, lost);
   } catch (error) {
     const aborted = error && error.name === 'AbortError';
     const timedOut = aborted && Date.now() - started >= TIMEOUT_MS - 50;
@@ -258,7 +268,7 @@ function ensureTurnstile() {
   if (!sitekey) return Promise.resolve(false);
   if (!turnstile.loading) {
     turnstile.loading = new Promise((resolve, reject) => {
-      window.staticulatorTurnstileReady = () => resolve();
+      window.photoTurnstileReady = () => resolve();
       const script = document.createElement('script');
       script.src = TURNSTILE_SCRIPT;
       script.async = true;
@@ -325,15 +335,29 @@ function stop() {
   setStatus('');
 }
 
-// Hinweis über den Eingaben: bleibt, bis er geschlossen oder ein anderes System geladen wird
-export function showImportNotice(notes, remaining) {
-  const list = $('importNotes');
-  list.replaceChildren(...notes.map((note) => {
+// nur nicht leere Texte einer Liste (Antwort der KI, Rückgabe von apply)
+function textList(value) {
+  return Array.isArray(value) ? value.filter((text) => typeof text === 'string' && text.trim()).map((text) => text.trim()) : [];
+}
+
+function fillList(list, texts) {
+  list.replaceChildren(...texts.map((text) => {
     const item = document.createElement('li');
-    item.textContent = note;
+    item.textContent = text;
     return item;
   }));
-  list.hidden = !notes.length;
+  list.hidden = !texts.length;
+}
+
+// Hinweis über den Eingaben: bleibt, bis er geschlossen oder ein anderes System geladen wird. lost: was die App
+// nicht darstellen kann (eigener Abschnitt, nur wo die Seite ihn hat)
+export function showImportNotice(notes, remaining, lost = []) {
+  fillList($('importNotes'), notes);
+  const lostBox = $('importLost');
+  if (lostBox) {
+    fillList($('importLostList'), lost);
+    lostBox.hidden = !lost.length;
+  }
   const left = $('importRemaining');
   left.hidden = !Number.isFinite(remaining);
   if (Number.isFinite(remaining)) left.textContent = `Heute noch ${remaining} Foto${remaining === 1 ? '' : 's'} möglich.`;

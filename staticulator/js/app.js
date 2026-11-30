@@ -11,7 +11,8 @@ import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, deflectionA
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
-import { initPhotoImport, resetImport } from './photo-import.js';
+import { initPhotoImport, resetImport } from '../shared/photo-import.js';
+import { PHOTO_APP, isPhotoTask, photoTaskModel } from './photo-task.js';
 import { exportImage } from '../shared/export-image.js';
 import { flash, flashFigure, changedItems } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
@@ -1756,13 +1757,7 @@ function loadExample(id) {
 
 // Vom Foto-Import erkanntes System übernehmen (Bemessungseinstellungen bleiben, wie beim Beispielwechsel)
 function applyPhotoTask(task) {
-  const raw = {
-    title: typeof task.title === 'string' && task.title.trim() ? task.title.trim() : 'Aufgabe aus Foto',
-    axis: task.axis,
-    supports: task.supports,
-    loads: task.loads,
-    pivot: 'B',
-  };
+  const { model: raw, lost } = photoTaskModel(task);
   const model = sanitizeModel({ design: fitDesign(state.model.design, raw, null), ...raw });
   cancelDrag();
   rememberCurrent();
@@ -1775,6 +1770,7 @@ function applyPhotoTask(task) {
   update();
   // ↶ hinter diesen Schritt zurück blendet den Hinweis „Aus Foto übernommen“ wieder aus (stepHistory)
   importDepth = undoHistory.undo.length;
+  return lost;
 }
 
 // ---------- Zuletzt bearbeitet ----------
@@ -3442,7 +3438,7 @@ function init() {
   $('scaleCheck').checked = state.view.scaleMode;
   initTermHover();
   initDiagramCursor();
-  initPhotoImport({ apply: applyPhotoTask });
+  initPhotoImport({ app: PHOTO_APP, isTask: isPhotoTask, apply: applyPhotoTask });
   initSelfCheck({ getLast: () => state.last, getDecimals: () => state.decimals });
   updateSelfCheck();
   // Farbschema der V- und M-Fläche (nur CSS, kein Neuzeichnen nötig)
