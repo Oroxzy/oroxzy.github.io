@@ -2,6 +2,8 @@
 // Liefert die Daten für renderDeflection (diagrams.js) und die Werte für den Cursor.
 // Einheiten: x in m, w in m (nach unten positiv), EI in kNm².
 
+import { t_ } from '../shared/i18n.js';
+
 const SAMPLES_PER_SECTION = 24;
 
 export function buildBeamLine(result, model) {
@@ -89,7 +91,8 @@ export function deflectionSpans(result) {
     for (const at of candidates) if (at > a.at + 1e-9 && at < b.at - 1e-9) consider(at);
     raw.push({ left: a.name, right: b.name, length: b.at - a.at, max, maxUp });
   }
-  const fields = raw.map((s) => ({ ...s, what: raw.length > 1 ? `Feld ${s.left}–${s.right}` : 'Feld' }));
+  // what: deutsch (daran hängen Logik und Tests), nur markiert – die Ausgabestellen rufen t(what) auf
+  const fields = raw.map((s) => ({ ...s, what: raw.length > 1 ? t_`Feld ${s.left}–${s.right}` : t_('Feld') }));
   // Kragarm: grösster Betrag über den ganzen Kragarm (meist am freien Ende; bei gleichem Betrag gilt das Ende)
   const cantilever = (side, tip, from, to) => {
     let best = { w: core.deflectionAt(tip), at: tip };

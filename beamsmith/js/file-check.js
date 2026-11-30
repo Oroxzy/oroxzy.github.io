@@ -1,6 +1,8 @@
 // Dateien und Links vor dem Öffnen prüfen (Öffnen, Link, Zuletzt). Gegenstück in StatiCulator Web: js/file-check.js
 // mit denselben Grundregeln (Byte-Order-Mark, nur Objekte mit Achse, Lagern oder Lasten).
 
+import { t, tr } from '../shared/i18n.js';
+
 const isNum = (value) => typeof value === 'number' && Number.isFinite(value);
 
 // Text einer Datei als JSON: Byte-Order-Mark und Leerraum vorne erlaubt (wie in der Desktop-App)
@@ -44,7 +46,7 @@ export function staticulatorLosses(raw, { maxSupports = 128, maxLoads = 512 } = 
   const axis = Array.isArray(raw.axis) ? raw.axis : [];
   const points = axis.filter((p) => p && isNum(p.x));
   const heights = points.map((p) => (isNum(p.z) ? p.z : 0));
-  if (points.length > 2 || heights.some((z) => Math.abs(z - heights[0]) > 1e-9)) lost.push('Knick bzw. Höhen der Trägerachse (Träger gerade übernommen)');
+  if (points.length > 2 || heights.some((z) => Math.abs(z - heights[0]) > 1e-9)) lost.push(t('Knick bzw. Höhen der Trägerachse (Träger gerade übernommen)'));
   const loads = Array.isArray(raw.loads) ? raw.loads : [];
   let h = 0;
   const horizontal = [];
@@ -53,10 +55,10 @@ export function staticulatorLosses(raw, { maxSupports = 128, maxLoads = 512 } = 
     h += 1;
     horizontal.push(typeof load.name === 'string' && load.name.trim() ? load.name.trim() : `H${h}`);
   }
-  if (horizontal.length) lost.push(`${horizontal.length === 1 ? 'Horizontallast' : 'Horizontallasten'} ${horizontal.join(', ')}`);
+  if (horizontal.length) lost.push(horizontal.length === 1 ? tr`Horizontallast ${horizontal.join(', ')}` : tr`Horizontallasten ${horizontal.join(', ')}`);
   const supports = Array.isArray(raw.supports) ? raw.supports : [];
-  if (supports.length > maxSupports) lost.push(`Lager ab Nummer ${maxSupports + 1} (höchstens ${maxSupports})`);
+  if (supports.length > maxSupports) lost.push(tr`Lager ab Nummer ${maxSupports + 1} (höchstens ${maxSupports})`);
   const vertical = loads.length - horizontal.length;
-  if (vertical > maxLoads) lost.push(`Lasten ab Nummer ${maxLoads + 1} (höchstens ${maxLoads})`);
+  if (vertical > maxLoads) lost.push(tr`Lasten ab Nummer ${maxLoads + 1} (höchstens ${maxLoads})`);
   return lost;
 }

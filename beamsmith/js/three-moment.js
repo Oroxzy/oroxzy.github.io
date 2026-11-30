@@ -10,6 +10,8 @@
 // Balken mit seinen Randmomenten die Lagerkräfte: V_links = A₀ + (M_rechts − M_links)/l, V_rechts = B₀ − (…)/l.
 // Vorzeichen: Momente positiv bei Zug unten (Stützmomente meist negativ), Lasten nach unten positiv.
 
+import { t } from '../shared/i18n.js';
+
 const EPS = 1e-9;
 
 // Gauss–Legendre mit drei Punkten: exakt für Polynome bis 5. Grades (Trapezlast · Gewicht 3. Grades)
@@ -195,7 +197,7 @@ export function threeMomentSteps(resolved, reactions, beam) {
   });
   const A = equations.map((eq) => unknownIndex.map((j) => eq.coeff.get(j) || 0));
   const solution = solveLinear(A, equations.map((eq) => eq.rhsKnown));
-  if (!solution) return { ok: false, error: 'Das Gleichungssystem der Dreimomentengleichung ist nicht lösbar.' };
+  if (!solution) return { ok: false, error: t('Das Gleichungssystem der Dreimomentengleichung ist nicht lösbar.') };
   unknownIndex.forEach((j, i) => { moments[j].value = solution[i]; });
 
   // Lagerkräfte aus den Feldern als einfache Balken mit Randmomenten

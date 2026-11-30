@@ -7,6 +7,7 @@
 import { axisZAt, isNum } from './statik.js';
 import { label, measure, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
+import { t, tr } from '../shared/i18n.js';
 
 export const COLORS = {
   axis: '#1f2933',
@@ -388,17 +389,18 @@ export function renderFigure(result, resolved, options = {}) {
   placer.box(8, 0, 70, 44);
   if (pivotName) {
     // Klick auf die Legende wechselt den Drehpunkt (siehe app.js)
-    shapes.push(`<g class="pivot-toggle" data-pivot-toggle="1"><title>Klicken: Drehpunkt wechseln</title>`
+    const pivotText = tr`Drehpunkt (DP): Lager ${pivotName}`;
+    shapes.push(`<g class="pivot-toggle" data-pivot-toggle="1"><title>${t('Klicken: Drehpunkt wechseln')}</title>`
       + `<rect x="82" y="18" width="250" height="24" rx="6" fill="transparent"/>`
       + `<circle cx="92" cy="30" r="5" fill="#ffffff" stroke="${COLORS.pivot}" stroke-width="2"/>`
-      + textSvg(102, 34, `Drehpunkt (DP): Lager ${pivotName}`, { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600 })
-      + textSvg(102 + 7 * `Drehpunkt (DP): Lager ${pivotName}`.length + 6, 34, '⇄', { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600, attrs: ' class="pivot-swap"' })
+      + textSvg(102, 34, pivotText, { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600 })
+      + textSvg(102 + 7 * pivotText.length + 6, 34, '⇄', { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600, attrs: ' class="pivot-swap"' })
       + '</g>');
     placer.box(84, 18, 300, 42, 1, 0, true);
   }
   if (paper) {
     const ratio = Math.round(paper.length * 100 * 1000) / 1000;
-    const legend = `Massstab 1:${ratio}  ·  1 cm ≙ ${paper.force} kN`;
+    const legend = tr`Massstab 1:${ratio}  ·  1 cm ≙ ${paper.force} kN`;
     const legendX = pivotName ? 300 : 84;
     shapes.push(textSvg(legendX, 34, legend, { anchor: 'start', size: 12, color: COLORS.text, weight: 600 }));
     placer.box(legendX - 4, 18, legendX + 260, 42, 1, 0, true);
@@ -674,7 +676,7 @@ export function renderFigure(result, resolved, options = {}) {
   resolved.axis.forEach((p, i) => {
     const source = p.source ?? i;
     if (source === 0) return;
-    handles.push(`<circle class="drag vertex ew" data-drag="P:${source}" data-ref="P:${source}" cx="${r(X(p.x))}" cy="${r(Y(p.z))}" r="7"><title>Trägerende ziehen: Länge ändern</title></circle>`);
+    handles.push(`<circle class="drag vertex ew" data-drag="P:${source}" data-ref="P:${source}" cx="${r(X(p.x))}" cy="${r(Y(p.z))}" r="7"><title>${t('Trägerende ziehen: Länge ändern')}</title></circle>`);
   });
 
   // Ausgewählte Elemente (Klick in der Skizze oder Zeile in der Eingabe): Masse nur für diese.
@@ -1091,6 +1093,6 @@ export function renderFigure(result, resolved, options = {}) {
     // für den Hebelarm (app.js): Höhe der Masskette und Unterkante des Gezeichneten an einer Stelle x [m]
     dimY,
     lowestAt,
-    svg: `<svg class="figure" viewBox="0 ${r(viewTop)} ${layout.width} ${r(height - viewTop)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Systemskizze mit Lasten und Auflagerreaktionen" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${defs}${gridParts.join('')}${shapes.join('')}${guides.join('')}${labels.join('')}${handles.join('')}</svg>`,
+    svg: `<svg class="figure" viewBox="0 ${r(viewTop)} ${layout.width} ${r(height - viewTop)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t('Systemskizze mit Lasten und Auflagerreaktionen')}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${defs}${gridParts.join('')}${shapes.join('')}${guides.join('')}${labels.join('')}${handles.join('')}</svg>`,
   };
 }

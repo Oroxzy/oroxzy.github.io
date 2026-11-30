@@ -19,6 +19,10 @@ import { exportImage } from '../shared/export-image.js';
 import { flash, flashFigure, changedItems } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { shearDerivation, momentDerivation, shearAreas, deflectionDerivation } from './cursor-derive.js';
+import { initI18n, initLangSwitch, t, t_, tr, locale } from '../shared/i18n.js';
+
+// Sprache vor allem anderen: Englisch lädt die Wörterbücher nach (Deutsch lädt nichts zusätzlich)
+await initI18n(() => Promise.all([import('../shared/i18n-en.js'), import('./i18n-en.js')]));
 
 const STORAGE_KEY = 'beamsmith-web-model-v1';
 // BeamSmith rechnet nur senkrechte Lasten
@@ -226,7 +230,7 @@ function initialModel() {
         if (stored && stored.model) {
           const previous = sanitizeModel(stored.model);
           if (systemKey(previous) !== systemKey(linked) && rememberModel(previous, typeof stored.exampleId === 'string' ? stored.exampleId : '')) {
-            toast('Link geöffnet. Dein bisheriges System liegt unter „Zuletzt“.', 5000);
+            toast(t('Link geöffnet. Dein bisheriges System liegt unter „Zuletzt“.'), 5000);
           }
         }
       } catch (error) {
@@ -234,7 +238,7 @@ function initialModel() {
       }
       return { model: linked, exampleId: '' };
     } catch (error) {
-      toast('Der Link enthält kein gültiges System.');
+      toast(t('Der Link enthält kein gültiges System.'));
     }
   }
   try {
@@ -258,15 +262,15 @@ function input(field, value, attrs = '') {
 function renderBeamTable() {
   const beam = state.model.beam;
   const L = state.model.axis[1].x;
-  const gTitle = 'Eigengewicht als Gleichlast über die ganze Länge (kN/m); mit einem Profil aus der Bemessung kommt es aus der Profiltabelle';
+  const gTitle = t('Eigengewicht als Gleichlast über die ganze Länge (kN/m); mit einem Profil aus der Bemessung kommt es aus der Profiltabelle');
   $('beamTable').innerHTML = `<tbody>
-      <tr data-index="1"><td class="label strong">L</td><td><label class="cell"><span>m</span>${input('L', L, 'aria-label="Trägerlänge in m"')}</label></td>
-        <td class="label">E</td><td><label class="cell"><span>N/mm²</span>${input('E', beam.E, 'aria-label="Elastizitätsmodul in N/mm²"')}</label></td></tr>
-      <tr data-index="section"><td class="label strong">I</td><td><label class="cell"><span>cm⁴</span>${input('I', beam.I, 'aria-label="Trägheitsmoment in cm⁴"')}</label></td>
-        <td class="label">A</td><td><label class="cell"><span>cm²</span>${input('A', beam.A, 'aria-label="Querschnittsfläche in cm²"')}</label></td></tr>
-      <tr data-index="selfweight"><td class="label" colspan="2"><label class="check self-weight" title="${gTitle}"><input type="checkbox" data-field="selfWeight"${beam.selfWeight ? ' checked' : ''}> Eigengewicht g</label></td>
-        <td colspan="2"><label class="cell" title="${gTitle}"><span>kN/m</span>${input('g', beam.g, `placeholder="0" aria-label="Eigengewicht in kN/m"${beam.selfWeight ? '' : ' disabled'}`)}</label></td></tr>
-      ${beam.profile ? `<tr data-index="profile"><td class="label">Profil</td><td colspan="3" class="profile-name">${escapeHtml(beam.profile)} <button type="button" class="icon" data-action="clear-profile" title="Profilbindung lösen (Werte bleiben)" aria-label="Profilbindung lösen">✕</button></td></tr>` : ''}
+      <tr data-index="1"><td class="label strong">L</td><td><label class="cell"><span>m</span>${input('L', L, `aria-label="${t('Trägerlänge in m')}"`)}</label></td>
+        <td class="label">E</td><td><label class="cell"><span>N/mm²</span>${input('E', beam.E, `aria-label="${t('Elastizitätsmodul in N/mm²')}"`)}</label></td></tr>
+      <tr data-index="section"><td class="label strong">I</td><td><label class="cell"><span>cm⁴</span>${input('I', beam.I, `aria-label="${t('Trägheitsmoment in cm⁴')}"`)}</label></td>
+        <td class="label">A</td><td><label class="cell"><span>cm²</span>${input('A', beam.A, `aria-label="${t('Querschnittsfläche in cm²')}"`)}</label></td></tr>
+      <tr data-index="selfweight"><td class="label" colspan="2"><label class="check self-weight" title="${gTitle}"><input type="checkbox" data-field="selfWeight"${beam.selfWeight ? ' checked' : ''}> ${t('Eigengewicht g')}</label></td>
+        <td colspan="2"><label class="cell" title="${gTitle}"><span>kN/m</span>${input('g', beam.g, `placeholder="0" aria-label="${t('Eigengewicht in kN/m')}"${beam.selfWeight ? '' : ' disabled'}`)}</label></td></tr>
+      ${beam.profile ? `<tr data-index="profile"><td class="label">${t('Profil')}</td><td colspan="3" class="profile-name">${escapeHtml(beam.profile)} <button type="button" class="icon" data-action="clear-profile" title="${t('Profilbindung lösen (Werte bleiben)')}" aria-label="${t('Profilbindung lösen')}">✕</button></td></tr>` : ''}
     </tbody>`;
 }
 
@@ -275,15 +279,15 @@ function renderSupportTable() {
   const pivotShown = pivotRelevant();
   const rows = state.model.supports.map((s, i) => `<tr data-index="${i}">
       <td class="label strong">${escapeHtml(s.name)}</td>
-      <td class="type"><select data-field="type" aria-label="Lagerart ${escapeHtml(s.name)}">
-        ${SUPPORT_TYPES.map((type) => `<option value="${type}"${s.type === type ? ' selected' : ''}>${SUPPORT_TEXT[type]}</option>`).join('')}
+      <td class="type"><select data-field="type" aria-label="${tr`Lagerart ${escapeHtml(s.name)}`}">
+        ${SUPPORT_TYPES.map((type) => `<option value="${type}"${s.type === type ? ' selected' : ''}>${t(SUPPORT_TEXT[type])}</option>`).join('')}
       </select></td>
       <td><label class="cell"><span>x</span>${input('x', s.x)}</label></td>
-      <td><label class="cell" title="Höhe des Lagers: leer = auf der Achse, unten (z &lt; 0) = Stützenfuss, oben = Hänger. Auch durch Ziehen in der Skizze."><span>z</span>${input('z', s.z, `placeholder="Achse"${s.type === 'einspannung' ? ' disabled' : ''}`)}</label></td>
-      <td class="pivot">${pivotShown ? `<label class="pivot-pick" title="Drehpunkt (DP) für die Momentensumme"><input type="radio" name="pivotPick" data-pivot="${escapeHtml(s.name)}"${state.model.pivot === s.name ? ' checked' : ''}>DP</label>` : ''}</td>
-      <td class="tools">${many ? `<button type="button" class="icon" data-action="remove-support" title="Lager entfernen" aria-label="Lager ${escapeHtml(s.name)} entfernen">✕</button>` : ''}</td>
+      <td><label class="cell" title="${t('Höhe des Lagers: leer = auf der Achse, unten (z &lt; 0) = Stützenfuss, oben = Hänger. Auch durch Ziehen in der Skizze.')}"><span>z</span>${input('z', s.z, `placeholder="${t('Achse')}"${s.type === 'einspannung' ? ' disabled' : ''}`)}</label></td>
+      <td class="pivot">${pivotShown ? `<label class="pivot-pick" title="${t('Drehpunkt (DP) für die Momentensumme')}"><input type="radio" name="pivotPick" data-pivot="${escapeHtml(s.name)}"${state.model.pivot === s.name ? ' checked' : ''}>${t('DP')}</label>` : ''}</td>
+      <td class="tools">${many ? `<button type="button" class="icon" data-action="remove-support" title="${t('Lager entfernen')}" aria-label="${tr`Lager ${escapeHtml(s.name)} entfernen`}">✕</button>` : ''}</td>
     </tr>`);
-  $('supportTable').innerHTML = rows.length ? `<tbody>${rows.join('')}</tbody>` : '<tbody><tr><td class="empty">Noch keine Lager.</td></tr></tbody>';
+  $('supportTable').innerHTML = rows.length ? `<tbody>${rows.join('')}</tbody>` : `<tbody><tr><td class="empty">${t('Noch keine Lager.')}</td></tr></tbody>`;
 }
 
 // Drehpunkt wählbar nur beim Träger auf zwei Lagern (Gelenk- und Rollenlager): dort ΣM um einen Lagerpunkt
@@ -309,7 +313,7 @@ function refreshLoadPlaceholders() {
   document.querySelectorAll('#loadTable tr[data-index] input[data-field="name"]').forEach((field) => {
     const label = auto[Number(field.closest('tr').dataset.index)] || '';
     field.placeholder = label;
-    field.title = `Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer lassen = ${label}`;
+    field.title = tr`Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer lassen = ${label}`;
   });
 }
 
@@ -317,7 +321,7 @@ function renderLoadTable() {
   const auto = autoLabels();
   const labels = state.model.loads.map((l, i) => (l.name || '').trim() || auto[i]);
   if (!state.model.loads.length) {
-    $('loadTable').innerHTML = '<tbody><tr><td class="empty">Noch keine Lasten.</td></tr></tbody>';
+    $('loadTable').innerHTML = `<tbody><tr><td class="empty">${t('Noch keine Lasten.')}</td></tr></tbody>`;
     return;
   }
   const rows = state.model.loads.map((l, i) => {
@@ -326,16 +330,16 @@ function renderLoadTable() {
       .map(([value, text]) => `<option value="${value}"${l.dir === value ? ' selected' : ''}>${text}</option>`)
       .join('');
     const position = isQ
-      ? `<td><label class="cell"><span>von</span>${input('x1', l.x1)}</label></td><td><label class="cell"><span>bis</span>${input('x2', l.x2)}</label></td>`
+      ? `<td><label class="cell"><span>${t('von')}</span>${input('x1', l.x1)}</label></td><td><label class="cell"><span>${t('bis')}</span>${input('x2', l.x2)}</label></td>`
       : `<td><label class="cell"><span>x</span>${input('x', l.x)}</label></td><td></td>`;
     return `<tr data-index="${i}" class="${isQ ? 'is-q' : 'is-f'}">
-      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(l.name || '')}" placeholder="${escapeHtml(auto[i])}" maxlength="12" autocomplete="off" spellcheck="false" aria-label="Name der Last ${escapeHtml(auto[i])}" title="Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer: ${escapeHtml(auto[i])}"></td>
-      <td class="dir"><select data-field="dir" title="Richtung" aria-label="Richtung ${escapeHtml(labels[i])}">${options}</select></td>
+      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(l.name || '')}" placeholder="${escapeHtml(auto[i])}" maxlength="12" autocomplete="off" spellcheck="false" aria-label="${tr`Name der Last ${escapeHtml(auto[i])}`}" title="${tr`Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer: ${escapeHtml(auto[i])}`}"></td>
+      <td class="dir"><select data-field="dir" title="${t('Richtung')}" aria-label="${tr`Richtung ${escapeHtml(labels[i])}`}">${options}</select></td>
       ${isQ
-    ? `<td><div class="cell q-values" title="Wert am Anfang („von“) und am Ende („bis“). Ende leer = gleichmässig, anderer Wert = Trapezlast, 0 = Dreieckslast"><span>kN/m</span>${input('value', l.value, `aria-label="Wert am Anfang von ${escapeHtml(labels[i])}"`)}<span class="q-to" aria-hidden="true">→</span>${input('value2', l.value2, `placeholder="=" aria-label="Wert am Ende von ${escapeHtml(labels[i])} (leer = gleichmässig)"`)}</div></td>`
+    ? `<td><div class="cell q-values" title="${t('Wert am Anfang („von“) und am Ende („bis“). Ende leer = gleichmässig, anderer Wert = Trapezlast, 0 = Dreieckslast')}"><span>kN/m</span>${input('value', l.value, `aria-label="${tr`Wert am Anfang von ${escapeHtml(labels[i])}`}"`)}<span class="q-to" aria-hidden="true">→</span>${input('value2', l.value2, `placeholder="=" aria-label="${tr`Wert am Ende von ${escapeHtml(labels[i])} (leer = gleichmässig)`}"`)}</div></td>`
     : `<td><label class="cell"><span>kN</span>${input('value', l.value)}</label></td>`}
       ${position}
-      <td class="tools"><button type="button" class="icon" data-action="remove-load" title="Last entfernen" aria-label="Last ${escapeHtml(labels[i])} entfernen">✕</button></td>
+      <td class="tools"><button type="button" class="icon" data-action="remove-load" title="${t('Last entfernen')}" aria-label="${tr`Last ${escapeHtml(labels[i])} entfernen`}">✕</button></td>
     </tr>`;
   });
   $('loadTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
@@ -344,7 +348,7 @@ function renderLoadTable() {
 function renderPivotSelect() {
   $('pivotLabel').hidden = !pivotRelevant();
   $('pivotSelect').innerHTML = state.model.supports
-    .map((s) => `<option value="${escapeHtml(s.name)}"${state.model.pivot === s.name ? ' selected' : ''}>Lager ${escapeHtml(s.name)}</option>`)
+    .map((s) => `<option value="${escapeHtml(s.name)}"${state.model.pivot === s.name ? ' selected' : ''}>${tr`Lager ${escapeHtml(s.name)}`}</option>`)
     .join('');
 }
 
@@ -445,9 +449,9 @@ function keepOnBeam(field = document.activeElement) {
 function spanMessage(moved) {
   const auto = autoLabels();
   const names = moved.map((m) => (m.kind === 'support'
-    ? `Lager ${state.model.supports[m.index].name}`
+    ? tr`Lager ${state.model.supports[m.index].name}`
     : (state.model.loads[m.index].name || '').trim() || auto[m.index]));
-  return `Nur auf dem Träger möglich – ans Trägerende gesetzt: ${names.join(', ')}.`;
+  return tr`Nur auf dem Träger möglich – ans Trägerende gesetzt: ${names.join(', ')}.`;
 }
 
 // Tabellen neu zeichnen, wenn Lage oder Werte nicht mehr zum Eingetippten passen; Fokus bleibt im Feld
@@ -502,8 +506,8 @@ function update() {
   const example = exampleById(state.exampleId);
   const title = (model.title || '').trim();
   setHtml($('taskTitle'), title
-    ? `<strong>${escapeHtml(title)}</strong>${example && example.title === title ? `<span>${escapeHtml(example.source)}</span>` : ''}`
-    : '<strong>Eigenes System</strong>');
+    ? `<strong>${escapeHtml(title)}</strong>${example && t(example.title) === title ? `<span>${escapeHtml(t(example.source))}</span>` : ''}`
+    : `<strong>${t('Eigenes System')}</strong>`);
   setHtml($('summary'), result.ok ? '' : `<div class="sol-error">${escapeHtml(result.error)}</div>`);
   showInputIssues(checkInputs(model));
   renderScaleCard();
@@ -586,7 +590,7 @@ function stepHistory(back) {
   }
   // was zurückgesetzt bzw. wiederholt wurde, ploppt in Tabelle und Skizze kurz auf
   flashChanges(before, { figure: true });
-  toast(back ? 'Rückgängig gemacht' : 'Wiederholt');
+  toast(back ? t('Rückgängig gemacht') : t('Wiederholt'));
 }
 
 // ---------- Eingabeprüfung ----------
@@ -600,7 +604,9 @@ function checkInputs(model) {
   const issues = [];
   const add = (level, table, index, field, text) => issues.push({ level, table, index, field, text });
   const num = (value) => typeof value === 'number' && Number.isFinite(value);
-  const missing = (value) => (Number.isNaN(value) ? 'ist keine gültige Zahl' : 'fehlt');
+  // Satzende „… ist keine gültige Zahl.“ bzw. „… fehlt.“ (Englisch gleich gebaut: „… is not a valid number.“)
+  const missing = (value) => (Number.isNaN(value) ? t('ist keine gültige Zahl') : t('fehlt'));
+  const notPositive = () => t('muss grösser als 0 sein');
   const L = model.axis[1].x;
   const validL = num(L) && L > 0;
   // ohne gültige Länge sagt die Lage der Lager und Lasten nichts aus (keine Meldungen „0 bis … m“)
@@ -610,32 +616,32 @@ function checkInputs(model) {
   // negative Länge steht im Modell als ungültig (NaN, damit nichts ans Trägerende rückt): Meldung nach dem Feld
   const lengthField = typeof document !== 'undefined' ? document.querySelector('#beamTable input[data-field="L"]') : null;
   const typedL = lengthField ? parseNumber(lengthField.value) : null;
-  if (!validL) add('error', 'beam', 1, 'L', `Trägerlänge L ${num(L) || Number.isFinite(typedL) ? 'muss grösser als 0 sein' : missing(L)}.`);
+  if (!validL) add('error', 'beam', 1, 'L', tr`Trägerlänge L ${num(L) || Number.isFinite(typedL) ? notPositive() : missing(L)}.`);
   const beam = model.beam;
-  [['E', 'E (Elastizitätsmodul)'], ['I', 'I (Trägheitsmoment)'], ['A', 'A (Fläche)']].forEach(([field, text]) => {
-    if (!num(beam[field]) || beam[field] <= 0) add('error', 'beam', field === 'E' ? 1 : 'section', field, `${text} ${num(beam[field]) ? 'muss grösser als 0 sein' : missing(beam[field])}.`);
+  [['E', t('E (Elastizitätsmodul)')], ['I', t('I (Trägheitsmoment)')], ['A', t('A (Fläche)')]].forEach(([field, text]) => {
+    if (!num(beam[field]) || beam[field] <= 0) add('error', 'beam', field === 'E' ? 1 : 'section', field, `${text} ${num(beam[field]) ? notPositive() : missing(beam[field])}.`);
   });
-  if (beam.selfWeight && !num(beam.g)) add('error', 'beam', 'selfweight', 'g', `Eigengewicht g ${missing(beam.g)}.`);
+  if (beam.selfWeight && !num(beam.g)) add('error', 'beam', 'selfweight', 'g', tr`Eigengewicht g ${missing(beam.g)}.`);
 
   // Lager
-  if (!model.supports.length) add('error', 'support', 0, 'x', 'Es gibt noch kein Lager: „+ Lager“.');
+  if (!model.supports.length) add('error', 'support', 0, 'x', t('Es gibt noch kein Lager: „+ Lager“.'));
   model.supports.forEach((s, i) => {
-    if (Number.isNaN(s.z)) add('error', 'support', i, 'z', `Lager ${s.name}: z ist keine gültige Zahl.`);
-    if (!num(s.x)) add('error', 'support', i, 'x', `Lager ${s.name}: x ${missing(s.x)}.`);
-    else if (!onBeam(s.x)) add('error', 'support', i, 'x', `Lager ${s.name} liegt nicht auf dem Träger (0 bis ${plain(L)} m).`);
-    else if (s.type === 'einspannung' && Math.abs(s.x) > 1e-6 && Math.abs(s.x - L) > 1e-6) add('error', 'support', i, 'type', `Lager ${s.name}: Eine Einspannung geht nur am Trägeranfang (x = 0) oder am Trägerende (x = ${plain(L)} m).`);
+    if (Number.isNaN(s.z)) add('error', 'support', i, 'z', tr`Lager ${s.name}: z ist keine gültige Zahl.`);
+    if (!num(s.x)) add('error', 'support', i, 'x', tr`Lager ${s.name}: x ${missing(s.x)}.`);
+    else if (!onBeam(s.x)) add('error', 'support', i, 'x', tr`Lager ${s.name} liegt nicht auf dem Träger (0 bis ${plain(L)} m).`);
+    else if (s.type === 'einspannung' && Math.abs(s.x) > 1e-6 && Math.abs(s.x - L) > 1e-6) add('error', 'support', i, 'type', tr`Lager ${s.name}: Eine Einspannung geht nur am Trägeranfang (x = 0) oder am Trägerende (x = ${plain(L)} m).`);
     const twin = model.supports.findIndex((o, j) => j < i && num(o.x) && num(s.x) && Math.abs(o.x - s.x) < 1e-6);
     if (twin >= 0) {
-      add('error', 'support', i, 'x', `Lager ${model.supports[twin].name} und ${s.name} liegen an derselben Stelle.`);
+      add('error', 'support', i, 'x', tr`Lager ${model.supports[twin].name} und ${s.name} liegen an derselben Stelle.`);
       add('error', 'support', twin, 'x', null);
     }
   });
   if (model.supports.length && model.supports.every((s) => num(s.x)) && indeterminacy(model.supports) < 0) {
-    add('error', 'support', 0, 'type', 'Das System ist verschieblich: Es braucht mindestens zwei Lager oder eine Einspannung.');
+    add('error', 'support', 0, 'type', t('Das System ist verschieblich: Es braucht mindestens zwei Lager oder eine Einspannung.'));
   }
   const rollers = model.supports.filter((s) => s.type === 'rolle').length;
   if (model.supports.length >= 2 && rollers === model.supports.length) {
-    add('warn', 'support', 0, 'type', 'Nur Rollenlager: Für senkrechte Lasten geht die Rechnung, waagrecht wäre das System aber verschieblich. Üblich ist ein Gelenklager.');
+    add('warn', 'support', 0, 'type', t('Nur Rollenlager: Für senkrechte Lasten geht die Rechnung, waagrecht wäre das System aber verschieblich. Üblich ist ein Gelenklager.'));
   }
 
   // Lasten
@@ -644,25 +650,25 @@ function checkInputs(model) {
     const name = (l.name || '').trim() || auto[i];
     // Trapez-/Dreieckslast: Wert am Ende (leer = gleichmässig); 0 am Anfang ist dann eine Dreieckslast
     const hasEnd = l.kind === 'q' && l.value2 !== null && l.value2 !== undefined;
-    if (hasEnd && !num(l.value2)) add('error', 'load', i, 'value2', `${name}: Wert am Ende ist keine Zahl (leer lassen = gleichmässig).`);
-    else if (hasEnd && num(l.value) && l.value * l.value2 < 0) add('warn', 'load', i, 'value2', `${name}: Anfang und Ende zeigen in verschiedene Richtungen: Die Last wechselt dazwischen die Richtung und wird wie in der Desktop-App an der Nullstelle in zwei Dreieckslasten geteilt.`);
-    if (!num(l.value)) add('error', 'load', i, 'value', `${name}: Wert ${missing(l.value)}.`);
-    else if (l.value === 0 && !(hasEnd && num(l.value2) && l.value2 !== 0)) add('warn', 'load', i, 'value', `${name}: Der Wert ist 0, die Last wirkt nicht.`);
+    if (hasEnd && !num(l.value2)) add('error', 'load', i, 'value2', tr`${name}: Wert am Ende ist keine Zahl (leer lassen = gleichmässig).`);
+    else if (hasEnd && num(l.value) && l.value * l.value2 < 0) add('warn', 'load', i, 'value2', tr`${name}: Anfang und Ende zeigen in verschiedene Richtungen: Die Last wechselt dazwischen die Richtung und wird wie in der Desktop-App an der Nullstelle in zwei Dreieckslasten geteilt.`);
+    if (!num(l.value)) add('error', 'load', i, 'value', tr`${name}: Wert ${missing(l.value)}.`);
+    else if (l.value === 0 && !(hasEnd && num(l.value2) && l.value2 !== 0)) add('warn', 'load', i, 'value', tr`${name}: Der Wert ist 0, die Last wirkt nicht.`);
     if (l.kind === 'q') {
-      if (!num(l.x1)) add('error', 'load', i, 'x1', `${name}: Anfang („von“) ${missing(l.x1)}.`);
-      if (!num(l.x2)) add('error', 'load', i, 'x2', `${name}: Ende („bis“) ${missing(l.x2)}.`);
+      if (!num(l.x1)) add('error', 'load', i, 'x1', tr`${name}: Anfang („von“) ${missing(l.x1)}.`);
+      if (!num(l.x2)) add('error', 'load', i, 'x2', tr`${name}: Ende („bis“) ${missing(l.x2)}.`);
       if (num(l.x1) && num(l.x2)) {
         if (Math.abs(l.x1 - l.x2) < 1e-9) {
-          add('warn', 'load', i, 'x2', `${name}: Die Streckenlast hat keine Länge und wirkt nicht.`);
+          add('warn', 'load', i, 'x2', tr`${name}: Die Streckenlast hat keine Länge und wirkt nicht.`);
         } else {
-          if (!onBeam(l.x1)) add('error', 'load', i, 'x1', `${name} beginnt ausserhalb des Trägers (0 bis ${plain(L)} m).`);
-          if (!onBeam(l.x2)) add('error', 'load', i, 'x2', `${name} endet ausserhalb des Trägers (0 bis ${plain(L)} m).`);
+          if (!onBeam(l.x1)) add('error', 'load', i, 'x1', tr`${name} beginnt ausserhalb des Trägers (0 bis ${plain(L)} m).`);
+          if (!onBeam(l.x2)) add('error', 'load', i, 'x2', tr`${name} endet ausserhalb des Trägers (0 bis ${plain(L)} m).`);
         }
       }
     } else if (!num(l.x)) {
-      add('error', 'load', i, 'x', `${name}: x ${missing(l.x)}.`);
+      add('error', 'load', i, 'x', tr`${name}: x ${missing(l.x)}.`);
     } else if (!onBeam(l.x)) {
-      add('error', 'load', i, 'x', `${name} liegt ausserhalb des Trägers (0 bis ${plain(L)} m).`);
+      add('error', 'load', i, 'x', tr`${name} liegt ausserhalb des Trägers (0 bis ${plain(L)} m).`);
     }
   });
   return issues;
@@ -1671,7 +1677,7 @@ function openDimEditor(textElement) {
   input.autocomplete = 'off';
   input.spellcheck = false;
   input.className = 'dim-editor';
-  input.setAttribute('aria-label', 'Mass in m');
+  input.setAttribute('aria-label', t('Mass in m'));
   input.value = plain(roundMm(Math.abs(info.vb - info.va)));
   const z = pageZoom();
   input.style.left = `${(box.left + box.width / 2 + window.scrollX) / z}px`;
@@ -1696,7 +1702,7 @@ function openDimEditor(textElement) {
 function applyDimension(info, value) {
   if (value === null) return;
   if (!Number.isFinite(value) || value < 0) {
-    toast('Bitte eine Länge ab 0 in m eingeben.');
+    toast(t('Bitte eine Länge ab 0 in m eingeben.'));
     return;
   }
   if (Math.abs(value - Math.abs(info.vb - info.va)) < 1e-9) return;
@@ -1897,13 +1903,13 @@ function handleAction(action, button) {
   };
   // Grenze der Lasten wie im Rechenkern: das Eigengewicht zählt dort als eigene Streckenlast mit
   if ((action === 'add-point' || action === 'add-q') && loadCount(state.model) >= MAX_LOADS) {
-    toast(`Höchstens ${MAX_LOADS} Lasten${loadCount(state.model) > state.model.loads.length ? ' (das Eigengewicht zählt mit)' : ''}.`);
+    toast(loadCount(state.model) > state.model.loads.length ? tr`Höchstens ${MAX_LOADS} Lasten (das Eigengewicht zählt mit).` : tr`Höchstens ${MAX_LOADS} Lasten.`);
     return;
   }
   switch (action) {
     case 'add-support':
       if (state.model.supports.length >= MAX_SUPPORTS) {
-        toast(`Höchstens ${MAX_SUPPORTS} Lager.`);
+        toast(tr`Höchstens ${MAX_SUPPORTS} Lager.`);
         return;
       }
       addSupport();
@@ -1967,7 +1973,7 @@ function loadExample(id) {
   rememberCurrent();
   // Die Einstellungen der Bemessung (Profilreihe, Stahlsorte …) bleiben beim Beispielwechsel erhalten;
   // Tab und Werkstoff passen sich dem Beispiel an
-  state.model = sanitizeModel({ design: fitDesign(state.model.design, example.model, example.design), ...clone(example.model), title: example.title });
+  state.model = sanitizeModel({ design: fitDesign(state.model.design, example.model, example.design), ...clone(example.model), title: t(example.title) });
   resetSteps();
   state.exampleId = id;
   clearSelection();
@@ -2027,11 +2033,12 @@ function rememberModel(model, exampleId) {
   const key = systemKey(model);
   if (exampleId) {
     const example = exampleById(exampleId);
-    if (example && systemKey(sanitizeModel({ ...clone(example.model), title: example.title })) === key) return false;
+    // Titel wie beim Laden des Beispiels (loadExample: in der gewählten Sprache)
+    if (example && systemKey(sanitizeModel({ ...clone(example.model), title: t(example.title) })) === key) return false;
   }
   const { design, ...system } = model;
   const list = readRecent().filter((entry) => entry.key !== key);
-  list.unshift({ key, title: model.title || 'ohne Titel', at: Date.now(), model: system, design });
+  list.unshift({ key, title: model.title || t('ohne Titel'), at: Date.now(), model: system, design });
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
   } catch (error) {
@@ -2043,18 +2050,18 @@ function rememberModel(model, exampleId) {
 
 function agoText(time) {
   const minutes = Math.round((Date.now() - time) / 60000);
-  if (minutes < 1) return 'gerade eben';
-  if (minutes < 60) return `vor ${minutes} min`;
+  if (minutes < 1) return t('gerade eben');
+  if (minutes < 60) return tr`vor ${minutes} min`;
   const hours = Math.round(minutes / 60);
-  if (hours < 24) return `vor ${hours} h`;
+  if (hours < 24) return tr`vor ${hours} h`;
   const days = Math.round(hours / 24);
-  return days === 1 ? 'gestern' : `vor ${days} Tagen`;
+  return days === 1 ? t('gestern') : tr`vor ${days} Tagen`;
 }
 
 function renderRecent() {
   const list = readRecent();
   $('recentPicker').hidden = !list.length;
-  $('recentSelect').innerHTML = '<option value="">zurückholen …</option>'
+  $('recentSelect').innerHTML = `<option value="">${t('zurückholen …')}</option>`
     + list.map((entry, i) => `<option value="${i}">${escapeHtml(entry.title)} · ${agoText(entry.at)}</option>`).join('');
   $('recentSelect').value = '';
 }
@@ -2068,7 +2075,7 @@ function restoreRecent(index) {
     const design = entry.design && typeof entry.design === 'object' ? entry.design : fitDesign(state.model.design, entry.model, null);
     model = sanitizeModel({ ...entry.model, design });
   } catch (error) {
-    toast('Dieser Eintrag unter „Zuletzt“ ist beschädigt.');
+    toast(t('Dieser Eintrag unter „Zuletzt“ ist beschädigt.'));
     return;
   }
   cancelDrag();
@@ -2081,7 +2088,7 @@ function restoreRecent(index) {
   history.replaceState(null, '', location.pathname + location.search);
   renderInputs();
   update();
-  toast(`„${entry.title}“ wieder geladen.`);
+  toast(tr`„${entry.title}“ wieder geladen.`);
 }
 
 function toast(message, duration = 2600) {
@@ -2098,9 +2105,9 @@ async function copyShareLink() {
   const url = `${location.origin}${location.pathname}#m=${encodeModel(state.model)}`;
   try {
     await navigator.clipboard.writeText(url);
-    toast('Link kopiert – er enthält das ganze System.');
+    toast(t('Link kopiert – er enthält das ganze System.'));
   } catch (error) {
-    window.prompt('Link zum Kopieren:', url);
+    window.prompt(t('Link zum Kopieren:'), url);
   }
 }
 
@@ -2119,7 +2126,7 @@ function saveFile() {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
   // Die Desktop-App öffnet nur gültige Systeme (BeamModel.FromJSONItem): sonst darauf hinweisen
   const result = state.last && state.last.result;
-  if (result && !result.ok) toast(`Gespeichert. Die Desktop-App öffnet die Datei erst, wenn das System gültig ist: ${result.error}`, 7000);
+  if (result && !result.ok) toast(tr`Gespeichert. Die Desktop-App öffnet die Datei erst, wenn das System gültig ist: ${result.error}`, 7000);
 }
 
 // Skizze (und Flächen) als Bild: ohne Auswahl, Hebelarm und Mauszeiger, immer im hellen Farbschema
@@ -2137,9 +2144,9 @@ async function saveImage(format) {
     const svgs = [$('figure').querySelector('svg')];
     if ($('exportDiagrams').checked) svgs.push(...document.querySelectorAll('#diagrams svg.diagram, #deflectionDiagram:not([hidden]) svg.diagram'));
     await exportImage(format, svgs, state.model.title, name);
-    toast(format === 'svg' ? 'Bild als SVG gespeichert.' : 'Bild als PNG gespeichert.');
+    toast(format === 'svg' ? t('Bild als SVG gespeichert.') : t('Bild als PNG gespeichert.'));
   } catch (error) {
-    toast(error.message || 'Das Bild liess sich nicht speichern.');
+    toast(error.message || t('Das Bild liess sich nicht speichern.'));
   } finally {
     if (theme) root.setAttribute('data-theme', theme);
     state.selection = selection;
@@ -2187,13 +2194,14 @@ function openFile(file) {
       resetImport();
       renderInputs();
       update();
-      if (fromDesktop) toast(`Datei der Desktop-App geöffnet (Lastbeiwert γF = ${plain(desktopGamma)} wie dort).`);
-      else if (lost.length) toast(`System geöffnet. Nicht übernommen, weil es das in BeamSmith nicht gibt: ${lost.join('; ')}.`, 9000);
-      else toast('System geöffnet.');
+      if (fromDesktop) toast(tr`Datei der Desktop-App geöffnet (Lastbeiwert γF = ${plain(desktopGamma)} wie dort).`);
+      else if (lost.length) toast(tr`System geöffnet. Nicht übernommen, weil es das in BeamSmith nicht gibt: ${lost.join('; ')}.`, 9000);
+      else toast(t('System geöffnet.'));
     } catch (error) {
-      // genaue Meldung der Desktop-Datei (z. B. „Diese Dateiversion wird nicht unterstützt.“), sonst allgemein
+      // genaue Meldung der Desktop-Datei (z. B. „Diese Dateiversion wird nicht unterstützt.“), sonst allgemein.
+      // 'Kein gültiges Modell.' (sanitizeModel) bleibt deutsch: nur Kennung für diesen Vergleich, nie angezeigt
       const detail = error && !(error instanceof SyntaxError) && error.message && error.message !== 'Kein gültiges Modell.' ? ` ${error.message}` : '';
-      toast(`Die Datei enthält kein gültiges BeamSmith-System (.bmxj).${detail}`, detail ? 5000 : 2600);
+      toast(tr`Die Datei enthält kein gültiges BeamSmith-System (.bmxj).${detail}`, detail ? 5000 : 2600);
     }
   };
   reader.readAsText(file);
@@ -2256,7 +2264,7 @@ function renderScaleCard() {
   if (!card || !resolved) return;
   const scales = currentScales();
   fillScaleInputs(scales);
-  $('scaleRatio').textContent = `(Massstab 1:${plain(Math.round(scales.length * 100 * 1000) / 1000)})`;
+  $('scaleRatio').textContent = tr`(Massstab 1:${plain(Math.round(scales.length * 100 * 1000) / 1000)})`;
   const toCm = (value, per) => fixed(value / per, 2);
   const rows = (items) => items.map((cells) => `<tr>${cells.map((c, i) => `<td${i ? ' class="num"' : ''}>${c}</td>`).join('')}</tr>`).join('');
   const table = (title, head, body) => (body ? `<div><h3>${title}</h3><table class="scale-table"><thead><tr>${head.map((h, i) => `<th${i ? ' class="num"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table></div>` : '');
@@ -2268,10 +2276,10 @@ function renderScaleCard() {
     const found = points.find((p) => Math.abs(p.x - x) < 1e-7);
     if (found) { if (!found.names.includes(name)) found.names.push(name); } else points.push({ x, names: [name] });
   };
-  resolved.axis.forEach((p, i) => addPoint(p.x, i === 0 ? 'Achse Anfang' : i === resolved.axis.length - 1 ? 'Achse Ende' : `Achspunkt P${i + 1}`));
-  resolved.supports.forEach((s) => addPoint(s.x, `Lager ${escapeHtml(s.name)}`));
+  resolved.axis.forEach((p, i) => addPoint(p.x, i === 0 ? t('Achse Anfang') : i === resolved.axis.length - 1 ? t('Achse Ende') : tr`Achspunkt P${i + 1}`));
+  resolved.supports.forEach((s) => addPoint(s.x, tr`Lager ${escapeHtml(s.name)}`));
   resolved.points.forEach((p) => addPoint(p.x, htmlName(p.label)));
-  resolved.qloads.forEach((q) => { addPoint(q.x1, `${htmlName(q.label)} Anfang`); addPoint(q.x2, `${htmlName(q.label)} Ende`); });
+  resolved.qloads.forEach((q) => { addPoint(q.x1, tr`${htmlName(q.label)} Anfang`); addPoint(q.x2, tr`${htmlName(q.label)} Ende`); });
   points.sort((a, b) => a.x - b.x);
   const start = points.length ? points[0].x : 0;
   const lengthRows = rows(points.map((p, i) => [
@@ -2288,8 +2296,8 @@ function renderScaleCard() {
     const found = levels.find((l) => Math.abs(l.z - z) < 1e-7);
     if (found) { if (!found.names.includes(name)) found.names.push(name); } else levels.push({ z, names: [name] });
   };
-  resolved.axis.forEach((p) => addLevel(p.z, 'Achse'));
-  resolved.supports.forEach((s) => addLevel(s.z, `Lager ${escapeHtml(s.name)}`));
+  resolved.axis.forEach((p) => addLevel(p.z, t('Achse')));
+  resolved.supports.forEach((s) => addLevel(s.z, tr`Lager ${escapeHtml(s.name)}`));
   resolved.points.forEach((p) => { if (Math.abs(p.z - p.axisZ) > 1e-9) addLevel(p.z, htmlName(p.label)); });
   levels.sort((a, b) => b.z - a.z);
   const bottom = levels.length ? levels[levels.length - 1].z : 0;
@@ -2300,7 +2308,7 @@ function renderScaleCard() {
   // Kräfte: Lasten (Streckenlast als Resultierende) und Auflagerkräfte als Pfeillängen
   const forceRows = [
     ...resolved.points.map((p) => [htmlName(p.label), `${fixed(p.value, 2)} kN`, `${toCm(p.value, scales.force)} cm`]),
-    ...resolved.qloads.map((q) => [`${htmlName(q.label)} (Resultierende ${q.trapez ? `(${fixed(q.value, 2)} + ${fixed(q.value2, 2)}) / 2` : fixed(q.value, 2)} kN/m · ${fixed(q.length, 2)} m)`, `${fixed(Math.abs(q.resultant), 2)} kN`, `${toCm(Math.abs(q.resultant), scales.force)} cm`]),
+    ...resolved.qloads.map((q) => [tr`${htmlName(q.label)} (Resultierende ${q.trapez ? `(${fixed(q.value, 2)} + ${fixed(q.value2, 2)}) / 2` : fixed(q.value, 2)} kN/m · ${fixed(q.length, 2)} m)`, `${fixed(Math.abs(q.resultant), 2)} kN`, `${toCm(Math.abs(q.resultant), scales.force)} cm`]),
   ];
   if (result && result.ok) {
     for (const r of result.reactions) {
@@ -2319,10 +2327,10 @@ function renderScaleCard() {
   }
 
   setHtml($('scaleTables'), [
-    table(`Längen (1 cm ≙ ${plain(scales.length)} m)`, ['Punkt', 'x', 'ab Anfang', 'Abstand'], lengthRows),
-    table(`Höhen (1 cm ≙ ${plain(scales.length)} m)`, ['Niveau', 'z', 'über tiefstem Punkt'], heightRows),
-    table(`Kräfte (1 cm ≙ ${plain(scales.force)} kN)`, ['Kraft', 'Wert', 'Pfeillänge'], rows(forceRows)),
-    table(`V- und M-Fläche (1 cm ≙ ${plain(scales.force)} kN bzw. ${plain(scales.moment)} kNm)`, ['Grösse', 'Wert', 'Ordinate'], rows(internalRows)),
+    table(tr`Längen (1 cm ≙ ${plain(scales.length)} m)`, [t('Punkt'), 'x', t('ab Anfang'), t('Abstand')], lengthRows),
+    table(tr`Höhen (1 cm ≙ ${plain(scales.length)} m)`, [t('Niveau'), 'z', t('über tiefstem Punkt')], heightRows),
+    table(tr`Kräfte (1 cm ≙ ${plain(scales.force)} kN)`, [t('Kraft'), t('Wert'), t('Pfeillänge')], rows(forceRows)),
+    table(tr`V- und M-Fläche (1 cm ≙ ${plain(scales.force)} kN bzw. ${plain(scales.moment)} kNm)`, [t('Grösse'), t('Wert'), t('Ordinate')], rows(internalRows)),
   ].join(''));
   updateConverter();
 }
@@ -2374,46 +2382,50 @@ function termInfo(key) {
   const { h, m, v } = result.steps;
   const f = (value) => fixed(value, state.decimals);
   const name = (text) => String(text).replace('_', '');
-  const dirWord = { up: 'nach oben', down: 'nach unten', right: 'nach rechts', left: 'nach links' };
-  const senseText = (moment) => (moment > 0 ? 'dreht im Uhrzeigersinn ↷ → positiv' : 'dreht gegen den Uhrzeigersinn ↶ → negativ');
+  const dirWord = { up: t('nach oben'), down: t('nach unten'), right: t('nach rechts'), left: t('nach links') };
+  const senseText = (moment) => (moment > 0 ? t('dreht im Uhrzeigersinn ↷ → positiv') : t('dreht gegen den Uhrzeigersinn ↶ → negativ'));
+  // Teil einer Trapezlast: „ (Dreieck)“ bzw. „ (Rechteck)“ hinter dem Namen
+  const partText = (part) => (part ? ` (${part === 'tri' ? t('Dreieck') : t('Rechteck')})` : '');
   const pivot = { pivotX: m.pivotX, pivotZ: m.pivotZ, pivotName: m.pivot };
   const [group, indexText] = key.split(':');
   const index = Number(indexText);
   if (key === 'mu') {
     return {
       ref: m.unknownRef, ...pivot, x: m.unknownX, z: m.unknownZ, vertical: true, lever: m.unknownLever, sense: m.unknownSense,
-      text: `${name(m.unknown)} gesucht, nach oben angenommen · Hebelarm ${length(m.unknownLever, state.decimals)} m bis ${m.pivot} · ${senseText(m.unknownSense)}`,
+      text: tr`${name(m.unknown)} gesucht, nach oben angenommen · Hebelarm ${length(m.unknownLever, state.decimals)} m bis ${m.pivot} · ${senseText(m.unknownSense)}`,
     };
   }
+  // (Glied heisst hier term, nicht t: t ist die Übersetzung)
   if (group === 'm' && m.terms[index]) {
-    const t = m.terms[index];
+    const term = m.terms[index];
     // Trapezlast: Rechteck (Resultierende in der Mitte) und Dreieck (im Drittelspunkt) getrennt
-    const what = t.kind === 'q'
-      ? (t.part === 'tri'
-        ? `${t.label} (Dreieck): ½ · ${f(t.q)} kN/m · ${length(t.length, state.decimals)} m = ${f(t.force)} kN, Resultierende im Drittelspunkt (x = ${length(t.x, state.decimals)} m)`
-        : `${t.label}${t.part ? ' (Rechteck)' : ''}: ${f(t.q)} kN/m · ${length(t.length, state.decimals)} m = ${f(t.force)} kN, Resultierende in der Mitte (x = ${length(t.x, state.decimals)} m)`)
-      : `${name(t.label)} = ${f(t.force)} kN ${dirWord[t.dir] || ''}`;
+    const what = term.kind === 'q'
+      ? (term.part === 'tri'
+        ? tr`${term.label} (Dreieck): ½ · ${f(term.q)} kN/m · ${length(term.length, state.decimals)} m = ${f(term.force)} kN, Resultierende im Drittelspunkt (x = ${length(term.x, state.decimals)} m)`
+        : tr`${term.label}${partText(term.part)}: ${f(term.q)} kN/m · ${length(term.length, state.decimals)} m = ${f(term.force)} kN, Resultierende in der Mitte (x = ${length(term.x, state.decimals)} m)`)
+      : `${name(term.label)} = ${f(term.force)} kN ${dirWord[term.dir] || ''}`;
     return {
-      ref: t.ref, ...pivot, x: t.x, z: t.z, vertical: t.kind === 'v' || t.kind === 'q', lever: t.lever, sense: Math.sign(t.moment), resultant: t.kind === 'q',
-      text: `${what} · Hebelarm ${length(t.lever, state.decimals)} m bis ${m.pivot} · ${senseText(t.moment)}`,
+      ref: term.ref, ...pivot, x: term.x, z: term.z, vertical: term.kind === 'v' || term.kind === 'q', lever: term.lever, sense: Math.sign(term.moment), resultant: term.kind === 'q',
+      text: tr`${what} · Hebelarm ${length(term.lever, state.decimals)} m bis ${m.pivot} · ${senseText(term.moment)}`,
     };
   }
   if (group === 'v' && v.terms[index]) {
-    const t = v.terms[index];
-    const what = t.q !== undefined
-      ? `${t.label}${t.part ? (t.part === 'tri' ? ' (Dreieck)' : ' (Rechteck)') : ''}: ${t.half ? '½ · ' : ''}${f(t.q)} kN/m · ${length(t.length, state.decimals)} m = ${f(Math.abs(t.value))} kN`
-      : `${name(t.label)} = ${f(Math.abs(t.value))} kN`;
-    return { ref: t.ref, text: `${what} ${t.value > 0 ? 'nach oben → positiv' : 'nach unten → negativ'} (nach oben positiv)` };
+    const term = v.terms[index];
+    const what = term.q !== undefined
+      ? `${term.label}${partText(term.part)}: ${term.half ? '½ · ' : ''}${f(term.q)} kN/m · ${length(term.length, state.decimals)} m = ${f(Math.abs(term.value))} kN`
+      : `${name(term.label)} = ${f(Math.abs(term.value))} kN`;
+    return { ref: term.ref, text: term.value > 0 ? tr`${what} nach oben → positiv (nach oben positiv)` : tr`${what} nach unten → negativ (nach oben positiv)` };
   }
-  if (key === 'vu') return { ref: v.unknownRef, text: `${name(v.unknown)} gesucht, nach oben angenommen` };
-  if (key === 'vk') return { ref: v.knownRef, text: `${name(v.knownName)} = ${f(v.known)} kN aus ΣM` };
+  if (key === 'vu') return { ref: v.unknownRef, text: tr`${name(v.unknown)} gesucht, nach oben angenommen` };
+  if (key === 'vk') return { ref: v.knownRef, text: tr`${name(v.knownName)} = ${f(v.known)} kN aus ΣM` };
   if (group === 'h' && h.terms[index]) {
-    const t = h.terms[index];
-    return { ref: t.ref, text: `${name(t.label)} = ${f(Math.abs(t.value))} kN ${t.value > 0 ? 'nach rechts → positiv' : 'nach links → negativ'} (nach rechts positiv)` };
+    const term = h.terms[index];
+    const what = `${name(term.label)} = ${f(Math.abs(term.value))} kN`;
+    return { ref: term.ref, text: term.value > 0 ? tr`${what} nach rechts → positiv (nach rechts positiv)` : tr`${what} nach links → negativ (nach rechts positiv)` };
   }
   if (key === 'hu' && h.supportName) {
     const support = state.model.supports.findIndex((s) => s.name === h.supportName);
-    return { ref: support >= 0 ? `S:${support}` : null, text: `${name(h.unknown)} gesucht, nach rechts angenommen` };
+    return { ref: support >= 0 ? `S:${support}` : null, text: tr`${name(h.unknown)} gesucht, nach rechts angenommen` };
   }
   return null;
 }
@@ -2586,7 +2598,7 @@ function drawLever(info) {
   // bei gewählter Last zusätzlich das Moment daneben
   if (info.showMoment) {
     if (!(info.lever > 1e-9) || !Number.isFinite(info.moment) || Math.abs(info.moment) < 1e-9) {
-      parts.push(placePill('Hebelarm 0: geht durch den Drehpunkt, kein Moment', [{ x: px, y: py - 24 }, { x: px, y: py - 46 }, { x: px, y: py + 40 }]));
+      parts.push(placePill(t('Hebelarm 0: geht durch den Drehpunkt, kein Moment'),[{ x: px, y: py - 24 }, { x: px, y: py - 46 }, { x: px, y: py + 40 }]));
     } else {
       arc();
       const cw = info.sense > 0;
@@ -2941,8 +2953,8 @@ function diagramCursor(event) {
       const dist = (d) => `${length(d, state.decimals)} m`;
       // links: Trägeranfang bis Zeiger, rechts: Zeiger bis Trägerende; Text lang (mit Lagerabstand) und kurz
       const specs = [];
-      if (x - forces.xmin > 1e-9) specs.push({ from: x0, to: px, side: 'left', short: dist(x - forces.xmin), long: `${dist(x - forces.xmin)}${leftSupport ? ` (${dist(x - leftSupport.x)} ab ${leftSupport.name})` : ''}` });
-      if (forces.xmax - x > 1e-9) specs.push({ from: px, to: x1, side: 'right', short: dist(forces.xmax - x), long: `${dist(forces.xmax - x)}${rightSupport ? ` (${dist(rightSupport.x - x)} bis ${rightSupport.name})` : ''}` });
+      if (x - forces.xmin > 1e-9) specs.push({ from: x0, to: px, side: 'left', short: dist(x - forces.xmin), long: leftSupport ? tr`${dist(x - forces.xmin)} (${dist(x - leftSupport.x)} ab ${leftSupport.name})` : dist(x - forces.xmin) });
+      if (forces.xmax - x > 1e-9) specs.push({ from: px, to: x1, side: 'right', short: dist(forces.xmax - x), long: rightSupport ? tr`${dist(forces.xmax - x)} (${dist(rightSupport.x - x)} bis ${rightSupport.name})` : dist(forces.xmax - x) });
       // Masszahl über der Linie, mittig; passt sie nicht hinein, aussen neben das Mass; immer im Bild
       const placeText = (spec, content, forceOutside = false) => {
         const tw = textWidth(content);
@@ -3089,20 +3101,20 @@ function showDerivePanel(kind, x, snap, values, event) {
     panel.classList.remove('compact');
     const where = `x = ${length(x, state.decimals)} m`;
     if (kind === 'V') {
-      panel.innerHTML = `<div class="dp-head"><b>Querkraft V</b> bei ${where} · Schnitt, alle Kräfte links davon</div><div class="dp-sketch figure-box"></div>`
+      panel.innerHTML = `<div class="dp-head">${tr`<b>Querkraft V</b> bei ${where} · Schnitt, alle Kräfte links davon`}</div><div class="dp-sketch figure-box"></div>`
         + `<div class="dp-body">${shearDerivation(result, forces, x, side, state.decimals)}</div>`;
       panel.querySelector('.dp-sketch').appendChild(deriveSketchAt(x, side));
     } else if (kind === 'W') {
-      const ei = Math.round(basis.EI).toLocaleString('de-CH');
-      panel.innerHTML = `<div class="dp-head"><b>Durchbiegung w</b> bei ${where} · Anteil jeder Last (Überlagerung)${basis.name ? ` · ${escapeHtml(basis.name)}` : ''}, EI = ${ei} kNm²</div>`
+      const ei = Math.round(basis.EI).toLocaleString(locale());
+      panel.innerHTML = `<div class="dp-head">${tr`<b>Durchbiegung w</b> bei ${where} · Anteil jeder Last (Überlagerung)${basis.name ? ` · ${escapeHtml(basis.name)}` : ''}, EI = ${ei} kNm²`}</div>`
         + `<div class="dp-body">${deflectionDerivation(state.model, state.last, x, basis.EI, state.decimals)}</div>`;
     } else {
       const slopes = values.V.length === 2 ? values.V : [values.V[0]];
       const { html } = momentDerivation(result, forces, x, atStart, state.decimals, slopes);
       const jump = values.M.length === 2
-        ? `<p class="dp-note">An der Stelle wirkt ein Einzelmoment: rechts davon ist M = ${label(values.M[1], state.decimals)} kNm.</p>`
+        ? `<p class="dp-note">${tr`An der Stelle wirkt ein Einzelmoment: rechts davon ist M = ${label(values.M[1], state.decimals)} kNm.`}</p>`
         : '';
-      panel.innerHTML = `<div class="dp-head"><b>Moment M</b> bei ${where} · Fläche unter der Querkraft bis zum Schnitt (in der V-Fläche: <span class="dp-pos">blau +</span>, <span class="dp-neg">rot −</span>)</div>`
+      panel.innerHTML = `<div class="dp-head">${tr`<b>Moment M</b> bei ${where} · Fläche unter der Querkraft bis zum Schnitt (in der V-Fläche: <span class="dp-pos">blau +</span>, <span class="dp-neg">rot −</span>)`}</div>`
         + `<div class="dp-body">${html}${jump}</div>`;
     }
     panel.hidden = false;
@@ -3140,7 +3152,7 @@ function deriveSketchAt(x, side) {
     if (Number.isFinite(y1) && y2 - y1 < full.height - 30) copy.setAttribute('viewBox', `${full.x} ${Math.round(y1 - 16)} ${full.width} ${Math.round(y2 - y1 + 26)}`);
     const cut = document.createElementNS(SVG_NS, 'g');
     cut.setAttribute('class', 'dp-cut');
-    cut.innerHTML = '<rect class="dp-fade"/><line class="dp-cut-line"/><text class="dp-cut-text" text-anchor="middle">Schnitt</text>';
+    cut.innerHTML = `<rect class="dp-fade"/><line class="dp-cut-line"/><text class="dp-cut-text" text-anchor="middle">${t('Schnitt')}</text>`;
     copy.appendChild(cut);
     deriveSketch = { source, copy };
   }
@@ -3292,7 +3304,8 @@ function initTermHover() {
 
 const THEME_KEY = 'beamsmith-theme';
 const THEME_ORDER = ['auto', 'light', 'dark'];
-const THEME_LABELS = { auto: '◐ Auto', light: '☀ Hell', dark: '☾ Dunkel' };
+// Beschriftung nur markiert (Modulebene, vor der Wahl der Sprache), übersetzt in applyTheme
+const THEME_LABELS = { auto: t_('◐ Auto'), light: t_('☀ Hell'), dark: t_('☾ Dunkel') };
 let themeMemory = 'auto';
 
 function themeChoice() {
@@ -3308,7 +3321,7 @@ function applyTheme(choice) {
   themeMemory = choice;
   const dark = choice === 'dark' || (choice === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  $('themeButton').textContent = THEME_LABELS[choice] || THEME_LABELS.auto;
+  $('themeButton').textContent = t(THEME_LABELS[choice] || THEME_LABELS.auto);
 }
 
 // ---------- Cursor-Koordinaten (Haken „Koordinaten“) ----------
@@ -3367,14 +3380,14 @@ function renderCursorLayer() {
 
 function init() {
   const select = $('exampleSelect');
-  select.innerHTML = '<option value="">– eigenes System –</option>' + EXAMPLES.map((e) => `<option value="${e.id}">${escapeHtml(e.title)}</option>`).join('');
+  select.innerHTML = `<option value="">${t('– eigenes System –')}</option>` + EXAMPLES.map((e) => `<option value="${e.id}">${escapeHtml(t(e.title))}</option>`).join('');
 
   const initial = initialModel();
   state.model = initial.model;
   state.exampleId = initial.exampleId;
   if (state.exampleId && !state.model.title) {
     const example = exampleById(state.exampleId);
-    if (example) state.model.title = example.title;
+    if (example) state.model.title = t(example.title);
   }
 
   renderInputs();
@@ -3422,6 +3435,7 @@ function init() {
   state.view.explain = solMode === 'explain';
   // Schriftgrösse (A− 100 % A+): Skizze und Diagramme neu zeichnen, weil sich die Breite ändert
   initZoom($('zoomControl'), () => scheduleUpdate());
+  initLangSwitch($('langControl'));
   initJumpBar();
   // Menü „Ansicht“: ragt es rechts hinaus (mittlere Fensterbreite, Schrift-Zoom), nach links aufklappen
   document.querySelectorAll('.view-menu').forEach((menu) => menu.addEventListener('toggle', () => {
@@ -3833,10 +3847,10 @@ function init() {
   window.addEventListener('beforeprint', () => {
     const name = $('nameInput').value.trim();
     // ohne Titel wie die Überschrift der Seite (#taskTitle)
-    $('printTitle').textContent = (state.model.title || '').trim() || 'Eigenes System';
+    $('printTitle').textContent = (state.model.title || '').trim() || t('Eigenes System');
     $('printName').textContent = name;
     $('printName').classList.toggle('blank', !name);
-    $('printDate').textContent = new Date().toLocaleDateString('de-CH', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    $('printDate').textContent = new Date().toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' });
   });
   window.addEventListener('hashchange', () => {
     const hash = location.hash.replace(/^#/, '');
@@ -3855,7 +3869,7 @@ function init() {
       renderInputs();
       update();
     } catch (error) {
-      toast('Der Link enthält kein gültiges System.');
+      toast(t('Der Link enthält kein gültiges System.'));
     }
   });
 }

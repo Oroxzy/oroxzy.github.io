@@ -37,67 +37,88 @@
       var mode = localStorage.getItem('baustatik-web-solution-mode');
       document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
     } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
+    // Sprache (shared/i18n.js chooseLang): ?lang=, gespeichert, sonst Browser; Englisch: Seite verborgen, bis übersetzt
+    try {
+      var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1];
+      if (!lang) lang = localStorage.getItem('baustatik-web-lang');
+      if (lang !== 'de' && lang !== 'en') {
+        lang = 'de';
+        var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+        for (var i = 0; i < list.length; i++) {
+          var code = String(list[i]).slice(0, 2).toLowerCase();
+          if (code === 'de' || code === 'en') { lang = code; break; }
+        }
+      }
+      if (lang === 'en') {
+        document.documentElement.lang = 'en';
+        document.documentElement.classList.add('i18n-wait');
+        setTimeout(function () { document.documentElement.classList.remove('i18n-wait'); }, 4000);
+      }
+    } catch (e) { /* ohne Speicher: Deutsch */ }
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202611301647">
+<link rel="stylesheet" href="shared/app.css?v=202611301823">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202611301647",
-    "./js/beam-core.js": "./js/beam-core.js?v=202611301647",
-    "./js/beam-line.js": "./js/beam-line.js?v=202611301647",
-    "./js/bemessung.js": "./js/bemessung.js?v=202611301647",
-    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202611301647",
-    "./js/design-ui.js": "./js/design-ui.js?v=202611301647",
-    "./js/desktop-file.js": "./js/desktop-file.js?v=202611301647",
-    "./js/examples.js": "./js/examples.js?v=202611301647",
-    "./js/figure.js": "./js/figure.js?v=202611301647",
-    "./js/file-check.js": "./js/file-check.js?v=202611301647",
-    "./js/photo-task.js": "./js/photo-task.js?v=202611301647",
-    "./js/self-check.js": "./js/self-check.js?v=202611301647",
-    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202611301647",
-    "./js/solution.js": "./js/solution.js?v=202611301647",
-    "./js/statik.js": "./js/statik.js?v=202611301647",
-    "./js/three-moment.js": "./js/three-moment.js?v=202611301647",
-    "./shared/beam-check.js": "./shared/beam-check.js?v=202611301647",
-    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202611301647",
-    "./shared/column-check.js": "./shared/column-check.js?v=202611301647",
-    "./shared/column-steps.js": "./shared/column-steps.js?v=202611301647",
-    "./shared/design-form.js": "./shared/design-form.js?v=202611301647",
-    "./shared/design-terms.js": "./shared/design-terms.js?v=202611301647",
-    "./shared/diagrams.js": "./shared/diagrams.js?v=202611301647",
-    "./shared/dimension.js": "./shared/dimension.js?v=202611301647",
-    "./shared/explain.js": "./shared/explain.js?v=202611301647",
-    "./shared/export-image.js": "./shared/export-image.js?v=202611301647",
-    "./shared/flash.js": "./shared/flash.js?v=202611301647",
-    "./shared/format.js": "./shared/format.js?v=202611301647",
-    "./shared/photo-import.js": "./shared/photo-import.js?v=202611301647",
-    "./shared/section-svg.js": "./shared/section-svg.js?v=202611301647",
-    "./shared/sources.js": "./shared/sources.js?v=202611301647",
-    "./shared/span.js": "./shared/span.js?v=202611301647",
-    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202611301647",
-    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202611301647",
-    "./shared/step-list.js": "./shared/step-list.js?v=202611301647",
-    "./shared/steps.js": "./shared/steps.js?v=202611301647",
-    "./shared/timber-values.js": "./shared/timber-values.js?v=202611301647",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611301647",
-    "./data/profiles.js": "./data/profiles.js?v=202611301647"
+    "./js/app.js": "./js/app.js?v=202611301823",
+    "./js/beam-core.js": "./js/beam-core.js?v=202611301823",
+    "./js/beam-line.js": "./js/beam-line.js?v=202611301823",
+    "./js/bemessung.js": "./js/bemessung.js?v=202611301823",
+    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202611301823",
+    "./js/design-ui.js": "./js/design-ui.js?v=202611301823",
+    "./js/desktop-file.js": "./js/desktop-file.js?v=202611301823",
+    "./js/examples.js": "./js/examples.js?v=202611301823",
+    "./js/figure.js": "./js/figure.js?v=202611301823",
+    "./js/file-check.js": "./js/file-check.js?v=202611301823",
+    "./js/i18n-en.js": "./js/i18n-en.js?v=202611301823",
+    "./js/photo-task.js": "./js/photo-task.js?v=202611301823",
+    "./js/self-check.js": "./js/self-check.js?v=202611301823",
+    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202611301823",
+    "./js/solution.js": "./js/solution.js?v=202611301823",
+    "./js/statik.js": "./js/statik.js?v=202611301823",
+    "./js/three-moment.js": "./js/three-moment.js?v=202611301823",
+    "./shared/beam-check.js": "./shared/beam-check.js?v=202611301823",
+    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202611301823",
+    "./shared/column-check.js": "./shared/column-check.js?v=202611301823",
+    "./shared/column-steps.js": "./shared/column-steps.js?v=202611301823",
+    "./shared/design-form.js": "./shared/design-form.js?v=202611301823",
+    "./shared/design-terms.js": "./shared/design-terms.js?v=202611301823",
+    "./shared/diagrams.js": "./shared/diagrams.js?v=202611301823",
+    "./shared/dimension.js": "./shared/dimension.js?v=202611301823",
+    "./shared/explain.js": "./shared/explain.js?v=202611301823",
+    "./shared/export-image.js": "./shared/export-image.js?v=202611301823",
+    "./shared/flash.js": "./shared/flash.js?v=202611301823",
+    "./shared/format.js": "./shared/format.js?v=202611301823",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202611301823",
+    "./shared/i18n.js": "./shared/i18n.js?v=202611301823",
+    "./shared/photo-import.js": "./shared/photo-import.js?v=202611301823",
+    "./shared/section-svg.js": "./shared/section-svg.js?v=202611301823",
+    "./shared/sources.js": "./shared/sources.js?v=202611301823",
+    "./shared/span.js": "./shared/span.js?v=202611301823",
+    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202611301823",
+    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202611301823",
+    "./shared/step-list.js": "./shared/step-list.js?v=202611301823",
+    "./shared/steps.js": "./shared/steps.js?v=202611301823",
+    "./shared/timber-values.js": "./shared/timber-values.js?v=202611301823",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611301823",
+    "./data/profiles.js": "./data/profiles.js?v=202611301823"
   }
 }
 </script>
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202611301647"></script>
+<script type="module" src="js/app.js?v=202611301823"></script>
 </head>
 <body>
 <header class="topbar">
   <div class="brand">
     <img class="logo" src="favicon.svg" alt="" width="45" height="36">
     <div>
-      <h1>Beam<span>Smith</span></h1>
-      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span>Durchlaufträger · Lagerkräfte, Schnittgrössen und Biegelinie mit Lösungsweg · <span class="credit">© 2026 Jeremy Meile</span></p>
+      <h1 translate="no">Beam<span>Smith</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span>Durchlaufträger · Lagerkräfte, Schnittgrössen und Biegelinie mit Lösungsweg · <span class="credit" translate="no">© 2026 Jeremy Meile</span></p>
     </div>
   </div>
   <nav class="actions">
@@ -112,6 +133,7 @@
     <button type="button" id="photoButton" title="Aufgabe von einem Foto übernehmen (KI)" hidden>Aus Foto</button>
     <button type="button" id="printButton">Drucken / PDF</button>
     <span id="zoomControl"></span>
+    <span id="langControl"></span>
     <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel">◐ Auto</button>
   </nav>
 </header>
@@ -296,7 +318,7 @@
       <details id="selfCheck" class="self-check" hidden>
         <summary>Eigene Lösung prüfen</summary>
         <div class="self-check-body">
-          <p class="help">Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Vorzeichen: Lagerkräfte nach oben positiv, Momente im Träger (M<sub>max</sub>, M<sub>min</sub>, Stützmomente) positiv = Zug unten, Einspannmomente wie im Lösungsweg im Uhrzeigersinn ↻ positiv.</p>
+          <p class="help" data-t>Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Vorzeichen: Lagerkräfte nach oben positiv, Momente im Träger (M<sub>max</sub>, M<sub>min</sub>, Stützmomente) positiv = Zug unten, Einspannmomente wie im Lösungsweg im Uhrzeigersinn ↻ positiv.</p>
           <div id="selfCheckFields" class="self-check-fields"></div>
           <div class="self-check-actions">
             <button type="button" class="primary" id="selfCheckRun">Prüfen</button>
@@ -314,9 +336,9 @@
 </main>
 
 <footer class="footer">
-  <p class="footer-credit">© 2026 Jeremy Meile · BeamSmith</p>
+  <p class="footer-credit" translate="no">© 2026 Jeremy Meile · BeamSmith</p>
   <p>Balken nach Bernoulli mit konstantem EI, gerechnet mit dem Übertragungsverfahren der BeamSmith-Desktop-App; Lösungsweg mit Gleichgewicht bzw. Dreimomentengleichung. Querkraft, Moment und Biegelinie positiv unten. Lern- und Auswahlhilfe ohne Gewähr – Ergebnisse bitte selbst prüfen.</p>
-  <p><a href="tests.html">Selbsttest: Rechenkern gegen die Referenzwerte der Desktop-App</a> · Formeln mit <a href="https://katex.org" rel="noopener">KaTeX</a> (MIT-Lizenz) · Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</p>
+  <p data-t><a href="tests.html">Selbsttest: Rechenkern gegen die Referenzwerte der Desktop-App</a> · Formeln mit <a href="https://katex.org" rel="noopener">KaTeX</a> (MIT-Lizenz) · Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</p>
 </footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <dialog id="photoDialog" class="photo-dialog" aria-labelledby="photoTitle">

@@ -31,6 +31,7 @@
 //                                              liegt bis 5 % über C4.
 
 import { STEEL, STEEL_GRADES, profileGeometry, sectionValues, crossSectionClass, plateParts } from './steel-sections.js';
+import { t } from './i18n.js';
 
 export const GAMMA_M1 = 1.05;
 export const ALPHA = { a0: 0.13, a: 0.21, b: 0.34, c: 0.49, d: 0.76 };
@@ -86,7 +87,7 @@ export function effectiveArea(input, fy, sigma = fy, A = null) {
   const cls = crossSectionClass(geom, fy, 'N').cls;
   // Rundrohr der Klasse 4 (d/t > 90 ε²): Schalenbeulen nach EN 1993-1-6, hier nicht gerechnet → kein A_eff
   if (geom.kind === 'CHS' && cls === 4) {
-    return { A: section.A, Aeff: null, cls, sigma, eps: Math.sqrt(235 / sigma), parts: [], unsupported: 'Rundrohr der Klasse 4 (d/t > 90 ε²): örtliches Beulen der Rohrwand nach EN 1993-1-6 rechnet die App nicht' };
+    return { A: section.A, Aeff: null, cls, sigma, eps: Math.sqrt(235 / sigma), parts: [], unsupported: t('Rundrohr der Klasse 4 (d/t > 90 ε²): örtliches Beulen der Rohrwand nach EN 1993-1-6 rechnet die App nicht') };
   }
   const eps = Math.sqrt(235 / sigma);
   const parts = plateParts(geom).map((part) => {

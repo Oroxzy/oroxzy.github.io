@@ -11,6 +11,8 @@
 // Durchbiegung nach unten positiv. ShearAt(x) ist die Vertikalresultierende links von x (nach oben positiv).
 // Einspannungen gibt es nur an den Trägerenden (wie in der Desktop-App).
 
+import { t, tr } from '../shared/i18n.js';
+
 export const EPSILON = 0.000001;
 export const MAXIMUM_SUPPORT_COUNT = 128;
 export const MAXIMUM_LOAD_COUNT = 512;
@@ -303,49 +305,49 @@ export function modelEI(model) {
 }
 
 // Gründe, warum nicht gerechnet werden kann (leer = alles in Ordnung). Entspricht HasValidFiniteData und
-// CanRunAnalysis der Desktop-App, mit Texten für die Oberfläche.
+// CanRunAnalysis der Desktop-App, mit Texten für die Oberfläche (gleich in der gewählten Sprache).
 export function modelProblems(model) {
   const problems = [];
-  if (!model) return ['Kein Modell.'];
-  if (!isFiniteNumber(model.length) || model.length < MINIMUM_BEAM_LENGTH) problems.push('Die Trägerlänge fehlt oder ist zu klein.');
-  if (!isFiniteNumber(model.E) || model.E <= 0.0) problems.push('Der Elastizitätsmodul E muss grösser als 0 sein.');
-  if (!isFiniteNumber(model.I) || model.I <= 0.0) problems.push('Das Trägheitsmoment I muss grösser als 0 sein.');
-  if (!isFiniteNumber(model.A) || model.A <= 0.0) problems.push('Die Querschnittsfläche A muss grösser als 0 sein.');
+  if (!model) return [t('Kein Modell.')];
+  if (!isFiniteNumber(model.length) || model.length < MINIMUM_BEAM_LENGTH) problems.push(t('Die Trägerlänge fehlt oder ist zu klein.'));
+  if (!isFiniteNumber(model.E) || model.E <= 0.0) problems.push(t('Der Elastizitätsmodul E muss grösser als 0 sein.'));
+  if (!isFiniteNumber(model.I) || model.I <= 0.0) problems.push(t('Das Trägheitsmoment I muss grösser als 0 sein.'));
+  if (!isFiniteNumber(model.A) || model.A <= 0.0) problems.push(t('Die Querschnittsfläche A muss grösser als 0 sein.'));
   if (problems.length) return problems;
-  if (model.supports.length > MAXIMUM_SUPPORT_COUNT) problems.push(`Höchstens ${MAXIMUM_SUPPORT_COUNT} Lager.`);
-  if (model.loads.length > MAXIMUM_LOAD_COUNT) problems.push(`Höchstens ${MAXIMUM_LOAD_COUNT} Lasten.`);
+  if (model.supports.length > MAXIMUM_SUPPORT_COUNT) problems.push(tr`Höchstens ${MAXIMUM_SUPPORT_COUNT} Lager.`);
+  if (model.loads.length > MAXIMUM_LOAD_COUNT) problems.push(tr`Höchstens ${MAXIMUM_LOAD_COUNT} Lasten.`);
   const ei = modelEI(model);
-  if (!isFiniteNumber(ei) || ei <= 0.0) problems.push('E · I ist ungültig.');
+  if (!isFiniteNumber(ei) || ei <= 0.0) problems.push(t('E · I ist ungültig.'));
   const seen = [];
   model.supports.forEach((support, index) => {
-    const name = support.name || `Lager ${index + 1}`;
+    const name = support.name || tr`Lager ${index + 1}`;
     const position = normalizePositionOnBeam(model, support.position);
     if (position === null) {
-      problems.push(`${name} liegt nicht auf dem Träger.`);
+      problems.push(tr`${name} liegt nicht auf dem Träger.`);
       return;
     }
     if (support.kind === SUPPORT_FIXED) {
-      if (position !== 0.0 && position !== model.length) problems.push(`${name}: Eine Einspannung ist nur am Trägeranfang oder am Trägerende möglich.`);
+      if (position !== 0.0 && position !== model.length) problems.push(tr`${name}: Eine Einspannung ist nur am Trägeranfang oder am Trägerende möglich.`);
     } else if (support.kind !== SUPPORT_HINGE && support.kind !== SUPPORT_ROLLER) {
-      problems.push(`${name}: unbekannte Lagerart.`);
+      problems.push(tr`${name}: unbekannte Lagerart.`);
     }
-    if (seen.some((other) => Math.abs(other - position) < EPSILON)) problems.push(`${name} liegt an derselben Stelle wie ein anderes Lager.`);
+    if (seen.some((other) => Math.abs(other - position) < EPSILON)) problems.push(tr`${name} liegt an derselben Stelle wie ein anderes Lager.`);
     seen.push(position);
   });
   model.loads.forEach((load, index) => {
-    const name = load.name || `Last ${index + 1}`;
+    const name = load.name || tr`Last ${index + 1}`;
     if (!isFiniteNumber(load.value) || !isFiniteNumber(load.valueEnd)) {
-      problems.push(`${name}: Wert fehlt.`);
+      problems.push(tr`${name}: Wert fehlt.`);
       return;
     }
     if (load.kind === 'distributed') {
-      if (normalizeRangeOnBeam(model, load.position, load.length) === null) problems.push(`${name} liegt nicht ganz auf dem Träger oder hat keine Länge.`);
+      if (normalizeRangeOnBeam(model, load.position, load.length) === null) problems.push(tr`${name} liegt nicht ganz auf dem Träger oder hat keine Länge.`);
     } else if (normalizePositionOnBeam(model, load.position) === null) {
-      problems.push(`${name} liegt nicht auf dem Träger.`);
+      problems.push(tr`${name} liegt nicht auf dem Träger.`);
     }
   });
   if (!problems.length && fixedDegreeCount(model) < 2) {
-    problems.push(model.supports.length ? 'Das System ist verschieblich: Es braucht mindestens zwei Lager oder eine Einspannung.' : 'Es gibt noch kein Lager.');
+    problems.push(model.supports.length ? t('Das System ist verschieblich: Es braucht mindestens zwei Lager oder eine Einspannung.') : t('Es gibt noch kein Lager.'));
   }
   return problems;
 }

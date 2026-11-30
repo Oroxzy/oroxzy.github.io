@@ -1,8 +1,9 @@
 // Lösungsweg für den Kragarm mit Einspannung und für statisch unbestimmte Durchlaufträger (Dreimomentengleichung).
 // Gleicher Stil wie der Träger auf zwei Lagern (solution.js): Schritte mit Gleichung, doppelt unterstrichenem
 // Ergebnis und im Erklärmodus „Warum?“-Boxen mit den Werten der Aufgabe.
-import { tex, step, why, unit, n, joinSigned, resultLine, forceBody, qLabel, CW_COLOR, CCW_COLOR, relation, shownMomentSum } from './solution.js';
+import { tex, step, why, unit, n, joinSigned, resultLine, forceBody, qLabel, CW_COLOR, CCW_COLOR, relation, shownMomentSum, termsTableHtml } from './solution.js';
 import { fixed, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
+import { t, t_, tr } from '../shared/i18n.js';
 
 const turn = (sign, body) => `{\\color{${sign > 0 ? CW_COLOR : CCW_COLOR}}${sign > 0 ? '\\curvearrowright' : '\\curvearrowleft'}\\, ${body}}`;
 const momentArrow = (value) => (value > 0 ? `{\\color{${CW_COLOR}}\\circlearrowright}` : `{\\color{${CCW_COLOR}}\\circlearrowleft}`);
@@ -28,7 +29,7 @@ function termsTable(terms, decimals, unknownRow, sum) {
     const sense = t.lever < 1e-9 || Math.abs(t.moment) < 1e-12 ? '–' : t.moment > 0 ? '<span class="cw">↷</span>' : '<span class="ccw">↶</span>';
     return `<tr><td>${what}</td><td class="num">${fixed(t.force, decimals)} kN ${dirArrow}</td><td class="num">${length(t.lever, decimals)} m</td><td class="c">${sense}</td><td class="num">${fixed(t.moment, decimals)}</td></tr>`;
   });
-  return `<details class="sol-details"><summary>Glieder der Momentensumme (Kraft · Hebelarm)</summary><table class="sol-table"><thead><tr><th>Kraft</th><th class="num">Betrag</th><th class="num">Hebelarm</th><th class="c">Drehsinn</th><th class="num">Moment [kNm]</th></tr></thead><tbody>${unknownRow}${rows.join('')}<tr class="sum"><td colspan="4">Summe der bekannten Glieder</td><td class="num">${fixed(sum, decimals)}</td></tr></tbody></table></details>`;
+  return termsTableHtml(`${unknownRow}${rows.join('')}`, fixed(sum, decimals));
 }
 
 // ---------- Kragarm: Einspannung allein ----------
@@ -45,13 +46,15 @@ export function cantileverBlocks(result, decimals, explain) {
     let body = `<div class="sol-eq">${tex(`\\sum V = 0:\\quad ${joinSigned(items)} = 0`)}</div>`;
     body += `<div class="sol-res">${tex(resultLine(`${A}_z`, clamp.Rz, decimals, 'up', 'down'))}</div>`;
     if (explain) {
-      body += why('Warum reicht hier das Gleichgewicht?', [
-        `Die Einspannung <b>${escapeHtml(A)}</b> hält den Träger senkrecht fest (${htmlName(`${A}_z`)}) und verhindert, dass er sich verdreht (Einspannmoment ${htmlName(`M_${A}`)}). Mehr Lager gibt es nicht: zwei Unbekannte, zwei Gleichungen (ΣV = 0 und ΣM = 0). Der Kragarm ist <b>statisch bestimmt</b>.`,
-        `In ΣV steht nur ${htmlName(`${A}_z`)} als Unbekannte: Es muss alle senkrechten Lasten zusammen tragen, hier ${fixed(Math.abs(steps.v.downward), decimals)} kN ${steps.v.downward >= 0 ? 'nach unten' : 'nach oben'}.`,
-        'Ohne waagrechte Lasten ist ΣH = 0 sofort erfüllt, die waagrechte Lagerkraft ist 0.',
+      body += why(t('Warum reicht hier das Gleichgewicht?'), [
+        tr`Die Einspannung <b>${escapeHtml(A)}</b> hält den Träger senkrecht fest (${htmlName(`${A}_z`)}) und verhindert, dass er sich verdreht (Einspannmoment ${htmlName(`M_${A}`)}). Mehr Lager gibt es nicht: zwei Unbekannte, zwei Gleichungen (ΣV = 0 und ΣM = 0). Der Kragarm ist <b>statisch bestimmt</b>.`,
+        steps.v.downward >= 0
+          ? tr`In ΣV steht nur ${htmlName(`${A}_z`)} als Unbekannte: Es muss alle senkrechten Lasten zusammen tragen, hier ${fixed(Math.abs(steps.v.downward), decimals)} kN nach unten.`
+          : tr`In ΣV steht nur ${htmlName(`${A}_z`)} als Unbekannte: Es muss alle senkrechten Lasten zusammen tragen, hier ${fixed(Math.abs(steps.v.downward), decimals)} kN nach oben.`,
+        t('Ohne waagrechte Lasten ist ΣH = 0 sofort erfüllt, die waagrechte Lagerkraft ist 0.'),
       ]);
     }
-    blocks.push(step(1, 'Σ V = 0', 'Kräfte nach oben positiv', body));
+    blocks.push(step(1, 'Σ V = 0', t_('Kräfte nach oben positiv'), body));
   }
 
   // 2) ΣM = 0 um die Einspannung
@@ -60,24 +63,28 @@ export function cantileverBlocks(result, decimals, explain) {
     const items = [{ sign: 1, body: turn(1, texName(`M_${A}`)) }, ...active.map((t) => ({ sign: Math.sign(t.moment), body: turn(Math.sign(t.moment), `${forceBody(t, decimals)} \\cdot ${length(t.lever, decimals)}`) }))];
     let body = `<div class="sol-eq">${tex(`\\sum M_{(${A})} = 0:\\quad ${joinSigned(items)} = 0`)}</div>`;
     if (Math.abs(steps.m.known) > 1e-9) {
-      body += `<p class="sol-note">Resultierendes Moment der Lasten um ${escapeHtml(A)}: ${tex(`${n(Math.abs(steps.m.known), decimals)}${unit('kNm')}\\ ${momentArrow(steps.m.known)}`)} (${steps.m.known > 0 ? 'im Uhrzeigersinn' : 'gegen den Uhrzeigersinn'}). Die Einspannung muss es mit Gegendrehung ausgleichen.</p>`;
+      const sense = steps.m.known > 0 ? t('im Uhrzeigersinn') : t('gegen den Uhrzeigersinn');
+      body += `<p class="sol-note">${tr`Resultierendes Moment der Lasten um ${escapeHtml(A)}: ${tex(`${n(Math.abs(steps.m.known), decimals)}${unit('kNm')}\\ ${momentArrow(steps.m.known)}`)} (${sense}). Die Einspannung muss es mit Gegendrehung ausgleichen.`}</p>`;
     }
     const mText = n(-steps.m.known, decimals);
     body += `<div class="sol-eq">${tex(`${texName(`M_${A}`)} ${relation(-shownMomentSum(active, decimals), mText)} ${mText}${unit('kNm')}`)}</div>`;
     body += `<div class="sol-res">${tex(momentResult(`M_${A}`, clamp.M, decimals))}</div>`;
     const atLeft = Math.abs(clamp.x - Math.min(...result.resolved.axis.map((p) => p.x))) < 1e-9;
     const inner = atLeft ? clamp.M : -clamp.M;
-    body += `<p class="sol-note">Im Träger wirkt damit am eingespannten Ende das Moment ${tex(`M = ${n(inner, decimals)}${unit('kNm')}`)}${inner < 0 ? ' (Zug oben, wie beim Kragarm üblich)' : ''}.</p>`;
-    const unknownRow = `<tr class="unknown"><td>${htmlName(`M_${A}`)} (gesucht)</td><td class="num">–</td><td class="num">–</td><td class="c"><span class="cw">↷</span></td><td class="num">+${htmlName(`M_${A}`)}</td></tr>`;
+    const innerTex = tex(`M = ${n(inner, decimals)}${unit('kNm')}`);
+    body += `<p class="sol-note">${inner < 0
+      ? tr`Im Träger wirkt damit am eingespannten Ende das Moment ${innerTex} (Zug oben, wie beim Kragarm üblich).`
+      : tr`Im Träger wirkt damit am eingespannten Ende das Moment ${innerTex}.`}</p>`;
+    const unknownRow = `<tr class="unknown"><td>${tr`${htmlName(`M_${A}`)} (gesucht)`}</td><td class="num">–</td><td class="num">–</td><td class="c"><span class="cw">↷</span></td><td class="num">+${htmlName(`M_${A}`)}</td></tr>`;
     body += termsTable(steps.terms, decimals, unknownRow, steps.m.known);
     if (explain) {
-      body += why(`Warum um die Einspannung ${escapeHtml(A)}?`, [
-        `Um ${escapeHtml(A)} hat ${htmlName(`${A}_z`)} den Hebelarm 0. In der Momentensumme bleibt nur das Einspannmoment ${htmlName(`M_${A}`)} als Unbekannte – es ist ein Moment und hat keinen Hebelarm.`,
-        'Vorzeichen: im Uhrzeigersinn <span class="cw">↷</span> positiv. Kommt das Einspannmoment negativ heraus, dreht es gegen den Uhrzeigersinn.',
-        '<i>Typischer Fehler:</i> Das Einspannmoment vergessen oder mit einem Hebelarm multiplizieren.',
+      body += why(tr`Warum um die Einspannung ${escapeHtml(A)}?`, [
+        tr`Um ${escapeHtml(A)} hat ${htmlName(`${A}_z`)} den Hebelarm 0. In der Momentensumme bleibt nur das Einspannmoment ${htmlName(`M_${A}`)} als Unbekannte – es ist ein Moment und hat keinen Hebelarm.`,
+        t('Vorzeichen: im Uhrzeigersinn <span class="cw">↷</span> positiv. Kommt das Einspannmoment negativ heraus, dreht es gegen den Uhrzeigersinn.'),
+        t('<i>Typischer Fehler:</i> Das Einspannmoment vergessen oder mit einem Hebelarm multiplizieren.'),
       ]);
     }
-    blocks.push(step(2, `Σ M = 0 (DP: ${escapeHtml(A)})`, '<span class="cw">↷</span> im Uhrzeigersinn positiv · <span class="ccw">↶</span> gegen den Uhrzeigersinn negativ', body));
+    blocks.push(step(2, t_`Σ M = 0 (DP: ${escapeHtml(A)})`, t_('<span class="cw">↷</span> im Uhrzeigersinn positiv · <span class="ccw">↶</span> gegen den Uhrzeigersinn negativ'), body));
   }
 
   // 3) Kontrolle: Momentensumme um das freie Ende
@@ -88,9 +95,9 @@ export function cantileverBlocks(result, decimals, explain) {
     let residual = clamp.M + (free - clamp.x) * clamp.Rz;
     for (const t of steps.terms) residual += -(t.x - free) * t.value;
     const ok = Math.abs(residual) < 1e-6;
-    let body = `<div class="sol-eq">${tex(`\\sum M_{(x = ${measure(free)})} = ${n(residual, Math.max(decimals, 2))}${unit('kNm')}\\ ${ok ? '\\checkmark' : '\\times'}`)}</div><p class="sol-note">Momentensumme aller Lasten, der Lagerkraft und des Einspannmoments um das freie Trägerende.</p>`;
-    if (explain) body += why('Wozu die Kontrolle?', ['Um einen anderen Punkt gerechnet, kommen jetzt alle Kräfte und das Einspannmoment vor. Kommt 0 heraus, stimmen Lagerkraft und Einspannmoment.']);
-    blocks.push(step(3, 'Kontrolle: Σ M = 0 (freies Ende)', '', body));
+    let body = `<div class="sol-eq">${tex(`\\sum M_{(x = ${measure(free)})} = ${n(residual, Math.max(decimals, 2))}${unit('kNm')}\\ ${ok ? '\\checkmark' : '\\times'}`)}</div><p class="sol-note">${t('Momentensumme aller Lasten, der Lagerkraft und des Einspannmoments um das freie Trägerende.')}</p>`;
+    if (explain) body += why(t('Wozu die Kontrolle?'), [t('Um einen anderen Punkt gerechnet, kommen jetzt alle Kräfte und das Einspannmoment vor. Kommt 0 heraus, stimmen Lagerkraft und Einspannmoment.')]);
+    blocks.push(step(3, t_('Kontrolle: Σ M = 0 (freies Ende)'), '', body));
   }
   return blocks;
 }
@@ -99,7 +106,8 @@ export function cantileverBlocks(result, decimals, explain) {
 
 export function continuousBlocks(result, decimals, explain) {
   const s = result.steps;
-  if (!s || !s.ok) return [step(1, 'Dreimomentengleichung', '', `<p class="sol-error">${escapeHtml((s && s.error) || 'Nicht lösbar.')}</p>`)];
+  // s.error kommt schon übersetzt aus three-moment.js
+  if (!s || !s.ok) return [step(1, t_('Dreimomentengleichung'), '', `<p class="sol-error">${escapeHtml((s && s.error) || t('Nicht lösbar.'))}</p>`)];
   const blocks = [];
   const M = (support) => texName(`M_${support.name}`);
   const lSym = (span) => `l_{${span.number}}`;
@@ -120,19 +128,28 @@ export function continuousBlocks(result, decimals, explain) {
       if (sp.type === 'einspannung') unknownReactions.push(texName(`M_${sp.name}`));
     }
     const r = unknownReactions.length;
-    let body = `<div class="sol-eq">${tex(`\\text{Unbekannte: } ${unknownReactions.join(',\\ ')}\\quad (r = ${r})`)}</div>`;
+    let body = `<div class="sol-eq">${tex(`\\text{${t('Unbekannte: ')}} ${unknownReactions.join(',\\ ')}\\quad (r = ${r})`)}</div>`;
     body += `<div class="sol-eq">${tex(`n = r - 2 = ${r} - 2 = ${r - 2}`)}</div>`;
     const known = supports.filter((sp) => sp.moment.kind !== 'unknown');
-    body += `<p class="sol-note">Gleichgewicht liefert nur zwei Gleichungen (Σ V = 0, Σ M = 0; ohne waagrechte Lasten ist Σ H = 0 erfüllt). Das System ist <b>${r - 2}-fach statisch unbestimmt</b>. Zuerst werden deshalb die Momente über den Lagern bestimmt: unbekannt ${unknownSupports.map((sp) => htmlName(`M_${sp.name}`)).join(', ')}`
-      + `${known.length ? `; bekannt ${known.map((sp) => `${htmlName(`M_${sp.name}`)} = ${sp.moment.kind === 'zero' ? '0 (Endlager)' : `${fixed(sp.moment.value, decimals)} kNm (Kragarm)`}`).join(', ')}` : ''}.</p>`;
+    const unknownList = unknownSupports.map((sp) => htmlName(`M_${sp.name}`)).join(', ');
+    const knownList = known.map((sp) => (sp.moment.kind === 'zero'
+      ? tr`${htmlName(`M_${sp.name}`)} = 0 (Endlager)`
+      : tr`${htmlName(`M_${sp.name}`)} = ${fixed(sp.moment.value, decimals)} kNm (Kragarm)`)).join(', ');
+    body += `<p class="sol-note">${known.length
+      ? tr`Gleichgewicht liefert nur zwei Gleichungen (Σ V = 0, Σ M = 0; ohne waagrechte Lasten ist Σ H = 0 erfüllt). Das System ist <b>${r - 2}-fach statisch unbestimmt</b>. Zuerst werden deshalb die Momente über den Lagern bestimmt: unbekannt ${unknownList}; bekannt ${knownList}.`
+      : tr`Gleichgewicht liefert nur zwei Gleichungen (Σ V = 0, Σ M = 0; ohne waagrechte Lasten ist Σ H = 0 erfüllt). Das System ist <b>${r - 2}-fach statisch unbestimmt</b>. Zuerst werden deshalb die Momente über den Lagern bestimmt: unbekannt ${unknownList}.`}</p>`;
     if (explain) {
-      body += why('Warum reicht das Gleichgewicht nicht?', [
-        `Mit Σ V = 0 und Σ M = 0 lassen sich nur zwei Unbekannte bestimmen. Hier gibt es ${r}: ${r - 2} ${r - 2 === 1 ? 'Lagerkraft ist' : 'Lagerkräfte sind'} „zu viel“. Welche Kräfte wirklich entstehen, hängt davon ab, wie sich der Träger verformt.`,
-        `Darum nimmt man die Biegelinie dazu: Über einem Innenlager läuft der Träger durch, die Biegelinie hat links und rechts des Lagers <b>dieselbe Neigung</b> (kein Knick)${clamps.length ? ', und an einer Einspannung ist die Neigung 0' : ''}. Jede solche Bedingung ergibt eine Gleichung für die Stützmomente – die <b>Dreimomentengleichung</b>.`,
-        'Sind die Stützmomente bekannt, ist jedes Feld ein einfacher Balken mit bekannten Randmomenten. Dann folgen die Lagerkräfte wieder aus dem Gleichgewicht.',
+      body += why(t('Warum reicht das Gleichgewicht nicht?'), [
+        r - 2 === 1
+          ? tr`Mit Σ V = 0 und Σ M = 0 lassen sich nur zwei Unbekannte bestimmen. Hier gibt es ${r}: ${r - 2} Lagerkraft ist „zu viel“. Welche Kräfte wirklich entstehen, hängt davon ab, wie sich der Träger verformt.`
+          : tr`Mit Σ V = 0 und Σ M = 0 lassen sich nur zwei Unbekannte bestimmen. Hier gibt es ${r}: ${r - 2} Lagerkräfte sind „zu viel“. Welche Kräfte wirklich entstehen, hängt davon ab, wie sich der Träger verformt.`,
+        clamps.length
+          ? t('Darum nimmt man die Biegelinie dazu: Über einem Innenlager läuft der Träger durch, die Biegelinie hat links und rechts des Lagers <b>dieselbe Neigung</b> (kein Knick), und an einer Einspannung ist die Neigung 0. Jede solche Bedingung ergibt eine Gleichung für die Stützmomente – die <b>Dreimomentengleichung</b>.')
+          : t('Darum nimmt man die Biegelinie dazu: Über einem Innenlager läuft der Träger durch, die Biegelinie hat links und rechts des Lagers <b>dieselbe Neigung</b> (kein Knick). Jede solche Bedingung ergibt eine Gleichung für die Stützmomente – die <b>Dreimomentengleichung</b>.'),
+        t('Sind die Stützmomente bekannt, ist jedes Feld ein einfacher Balken mit bekannten Randmomenten. Dann folgen die Lagerkräfte wieder aus dem Gleichgewicht.'),
       ]);
     }
-    blocks.push(step(number++, `Statisch unbestimmt (n = ${r - 2})`, 'r Unbekannte, 2 Gleichgewichtsbedingungen', body));
+    blocks.push(step(number++, t_`Statisch unbestimmt (n = ${r - 2})`, t_('r Unbekannte, 2 Gleichgewichtsbedingungen'), body));
   }
 
   // 2) Kragmomente (bekannt)
@@ -152,25 +169,27 @@ export function continuousBlocks(result, decimals, explain) {
       });
       const mText = n(m.value, decimals);
       // ohne Last auf dem Kragarm einfach „M = 0“ (nicht „M = 0 = 0.00 kNm“)
-      body += `<div class="sol-eq">${tex(terms.length ? `${M(sp)} = ${joinSigned(terms)} ${relation(calc, mText)} ${mText}${unit('kNm')}` : `${M(sp)} = 0${unit('kNm')}\\quad (\\text{Kragarm ohne Last})`)}</div>`;
-      body += `<p class="sol-note">Kragarm ${m.side === 'left' ? 'links' : 'rechts'} von Lager ${escapeHtml(sp.name)}, Länge ${len(m.length)} m: Lasten mal Abstand zum Lager (bei Streckenlasten die Resultierende im Schwerpunkt).</p>`;
+      body += `<div class="sol-eq">${tex(terms.length ? `${M(sp)} = ${joinSigned(terms)} ${relation(calc, mText)} ${mText}${unit('kNm')}` : `${M(sp)} = 0${unit('kNm')}\\quad (\\text{${t('Kragarm ohne Last')}})`)}</div>`;
+      body += `<p class="sol-note">${m.side === 'left'
+        ? tr`Kragarm links von Lager ${escapeHtml(sp.name)}, Länge ${len(m.length)} m: Lasten mal Abstand zum Lager (bei Streckenlasten die Resultierende im Schwerpunkt).`
+        : tr`Kragarm rechts von Lager ${escapeHtml(sp.name)}, Länge ${len(m.length)} m: Lasten mal Abstand zum Lager (bei Streckenlasten die Resultierende im Schwerpunkt).`}</p>`;
     }
     if (explain) {
-      body += why('Warum ist das Kragmoment bekannt?', [
-        'Am Kragarm gibt es kein weiteres Lager: Schneidet man ihn am Lager ab, hält allein das Moment im Träger die Lasten im Gleichgewicht. Es ist deshalb statisch bestimmt und geht als bekannter Wert in die Dreimomentengleichung.',
-        'Lasten nach unten auf dem Kragarm ergeben Zug oben, das Stützmoment ist dann negativ.',
+      body += why(t('Warum ist das Kragmoment bekannt?'), [
+        t('Am Kragarm gibt es kein weiteres Lager: Schneidet man ihn am Lager ab, hält allein das Moment im Träger die Lasten im Gleichgewicht. Es ist deshalb statisch bestimmt und geht als bekannter Wert in die Dreimomentengleichung.'),
+        t('Lasten nach unten auf dem Kragarm ergeben Zug oben, das Stützmoment ist dann negativ.'),
       ]);
     }
-    blocks.push(step(number++, 'Kragmomente', 'Moment über dem Lager aus dem Kragarm', body));
+    blocks.push(step(number++, t_('Kragmomente'), t_('Moment über dem Lager aus dem Kragarm'), body));
   }
 
   // 3) Belastungsglieder je Feld
   {
     let body = '';
     for (const span of s.spans) {
-      body += `<h4 class="sol-sub">Feld ${span.number} (${escapeHtml(span.left)}–${escapeHtml(span.right)}), ${tex(`${lSym(span)} = ${len(span.l)}\\,\\text{m}`)}</h4>`;
+      body += `<h4 class="sol-sub">${tr`Feld ${span.number} (${escapeHtml(span.left)}–${escapeHtml(span.right)}), ${tex(`${lSym(span)} = ${len(span.l)}\\,\\text{m}`)}`}</h4>`;
       if (!span.items.length) {
-        body += `<div class="sol-eq">${tex(`${Lsym(span)} = ${Rsym(span)} = 0\\quad\\text{(keine Last im Feld)}`)}</div>`;
+        body += `<div class="sol-eq">${tex(`${Lsym(span)} = ${Rsym(span)} = 0\\quad\\text{${t('(keine Last im Feld)')}}`)}</div>`;
         continue;
       }
       const Lparts = [];
@@ -204,21 +223,21 @@ export function continuousBlocks(result, decimals, explain) {
         body += `<div class="sol-res">${tex(`${Lsym(span)} = ${n(span.L, decimals)}${unit('kNm^2')},\\quad ${Rsym(span)} = ${n(span.R, decimals)}${unit('kNm^2')}`)}</div>`;
       }
     }
-    body += '<p class="sol-note">ℒ gehört zum linken, ℛ zum rechten Ende des Feldes. Teil- und Trapezlasten: ℒ = ∫ q · x · (l − x) · (2l − x) / l dx, ℛ = ∫ q · x · (l² − x²) / l dx (x ab dem linken Lager) – wie viele kleine Einzellasten q · dx.</p>';
+    body += `<p class="sol-note">${t('ℒ gehört zum linken, ℛ zum rechten Ende des Feldes. Teil- und Trapezlasten: ℒ = ∫ q · x · (l − x) · (2l − x) / l dx, ℛ = ∫ q · x · (l² − x²) / l dx (x ab dem linken Lager) – wie viele kleine Einzellasten q · dx.')}</p>`;
     if (explain) {
-      body += why('Was sind Belastungsglieder?', [
-        'Jedes Feld wird zuerst als einfacher Balken auf zwei Lagern betrachtet. Unter seinen Lasten verdreht er sich an beiden Enden; die Belastungsglieder ℒ (linkes Ende) und ℛ (rechtes Ende) sind ein Mass dafür: 6 · E · I mal der Endverdrehung.',
-        'Für die häufigsten Fälle gibt es Tabellenwerte: Gleichlast über das ganze Feld ℒ = ℛ = q · l³ / 4, Einzellast ℒ = F · a · b · (l + b) / l und ℛ = F · a · b · (l + a) / l (a ab links, b ab rechts). Mehrere Lasten im Feld zählt man zusammen.',
-        'Allgemein: ℒ = 6 · A₀ · b<sub>s</sub> / l und ℛ = 6 · A₀ · a<sub>s</sub> / l mit der Fläche A₀ der Momentenlinie des einfachen Balkens und dem Abstand ihres Schwerpunkts vom rechten bzw. linken Lager.',
+      body += why(t('Was sind Belastungsglieder?'), [
+        t('Jedes Feld wird zuerst als einfacher Balken auf zwei Lagern betrachtet. Unter seinen Lasten verdreht er sich an beiden Enden; die Belastungsglieder ℒ (linkes Ende) und ℛ (rechtes Ende) sind ein Mass dafür: 6 · E · I mal der Endverdrehung.'),
+        t('Für die häufigsten Fälle gibt es Tabellenwerte: Gleichlast über das ganze Feld ℒ = ℛ = q · l³ / 4, Einzellast ℒ = F · a · b · (l + b) / l und ℛ = F · a · b · (l + a) / l (a ab links, b ab rechts). Mehrere Lasten im Feld zählt man zusammen.'),
+        t('Allgemein: ℒ = 6 · A₀ · b<sub>s</sub> / l und ℛ = 6 · A₀ · a<sub>s</sub> / l mit der Fläche A₀ der Momentenlinie des einfachen Balkens und dem Abstand ihres Schwerpunkts vom rechten bzw. linken Lager.'),
       ]);
     }
-    blocks.push(step(number++, 'Belastungsglieder', 'Felder als einfache Balken, ℒ links · ℛ rechts', body));
+    blocks.push(step(number++, t_('Belastungsglieder'), t_('Felder als einfache Balken, ℒ links · ℛ rechts'), body));
   }
 
   // 4) Dreimomentengleichungen
   {
     let body = `<div class="sol-eq">${tex('M_{i-1}\\, l_i + 2\\, M_i\\, (l_i + l_{i+1}) + M_{i+1}\\, l_{i+1} = -\\,(\\mathcal{R}_i + \\mathcal{L}_{i+1})')}</div>`;
-    if (clamps.length) body += `<p class="sol-note">An einer Einspannung (gedachtes Feld der Länge 0 davor bzw. dahinter): ${tex('2\\, M_A\\, l_1 + M_B\\, l_1 = -\\,\\mathcal{L}_1')} bzw. am rechten Ende ${tex('M_{i-1}\\, l_i + 2\\, M_i\\, l_i = -\\,\\mathcal{R}_i')}.</p>`;
+    if (clamps.length) body += `<p class="sol-note">${tr`An einer Einspannung (gedachtes Feld der Länge 0 davor bzw. dahinter): ${tex('2\\, M_A\\, l_1 + M_B\\, l_1 = -\\,\\mathcal{L}_1')} bzw. am rechten Ende ${tex('M_{i-1}\\, l_i + 2\\, M_i\\, l_i = -\\,\\mathcal{R}_i')}.`}</p>`;
     for (const eq of s.equations) {
       const sp = supports[eq.support];
       const coeffTerms = [];
@@ -254,36 +273,36 @@ export function continuousBlocks(result, decimals, explain) {
       // negative Belastungsglieder (Lasten nach oben) in Klammern, damit kein doppeltes Minus entsteht
       const paren = (value) => (value < 0 ? `(${n(value, decimals)})` : n(value, decimals));
       const rhsNum = eq.kind === 'inner' ? `-(${paren(s.spans[eq.support - 1].R)} + ${paren(s.spans[eq.support].L)})` : `-${paren(-eq.rhs)}`;
-      body += `<h4 class="sol-sub">${eq.kind === 'inner' ? `Lager ${escapeHtml(sp.name)}` : `Einspannung ${escapeHtml(sp.name)}`}</h4>`;
+      body += `<h4 class="sol-sub">${eq.kind === 'inner' ? tr`Lager ${escapeHtml(sp.name)}` : tr`Einspannung ${escapeHtml(sp.name)}`}</h4>`;
       body += `<div class="sol-eq">${tex(`${coeffTerms.join(' + ')} = ${rhsSym}`)}</div>`;
       body += `<div class="sol-eq">${tex(`${numberTerms.join(' + ')} = ${rhsNum}`)}</div>`;
       const rhsText = n(rhs, decimals);
       body += `<div class="sol-eq">${tex(`${joinSigned(simplified)} ${relation(rhsCalc, rhsText)} ${rhsText}`)}</div>`;
     }
     if (explain) {
-      body += why('Woher kommt die Gleichung?', [
-        'Am Innenlager stossen zwei Felder zusammen. Jedes dreht sich am Lager unter seinen Lasten (Belastungsglieder) und unter den Stützmomenten an seinen Enden. Weil der Träger durchläuft, müssen beide Felder am Lager <b>gleich</b> verdreht sein – daraus entsteht genau diese Gleichung.',
-        'Es kommen immer nur drei Momente vor: das am Lager selbst und die an den beiden Nachbarlagern. Deshalb heisst sie Dreimomentengleichung (Clapeyron). EI ist überall gleich und fällt heraus.',
-        'Bekannte Momente (Endlager 0, Kragmomente) setzt man ein und bringt sie auf die rechte Seite.',
+      body += why(t('Woher kommt die Gleichung?'), [
+        t('Am Innenlager stossen zwei Felder zusammen. Jedes dreht sich am Lager unter seinen Lasten (Belastungsglieder) und unter den Stützmomenten an seinen Enden. Weil der Träger durchläuft, müssen beide Felder am Lager <b>gleich</b> verdreht sein – daraus entsteht genau diese Gleichung.'),
+        t('Es kommen immer nur drei Momente vor: das am Lager selbst und die an den beiden Nachbarlagern. Deshalb heisst sie Dreimomentengleichung (Clapeyron). EI ist überall gleich und fällt heraus.'),
+        t('Bekannte Momente (Endlager 0, Kragmomente) setzt man ein und bringt sie auf die rechte Seite.'),
       ]);
     }
-    blocks.push(step(number++, 'Dreimomentengleichungen', `je Unbekannte eine Gleichung (${s.equations.length})`, body));
+    blocks.push(step(number++, t_('Dreimomentengleichungen'), t_`je Unbekannte eine Gleichung (${s.equations.length})`, body));
   }
 
   // 5) Stützmomente
   {
     let body = '';
-    if (s.equations.length > 1) body += `<p class="sol-note">Das Gleichungssystem mit ${s.equations.length} Unbekannten auflösen (z. B. eine Gleichung nach einem Moment umstellen und in die andere einsetzen):</p>`;
+    if (s.equations.length > 1) body += `<p class="sol-note">${tr`Das Gleichungssystem mit ${s.equations.length} Unbekannten auflösen (z. B. eine Gleichung nach einem Moment umstellen und in die andere einsetzen):`}</p>`;
     for (const sp of unknownSupports) body += `<div class="sol-res">${tex(supportMomentResult(`M_${sp.name}`, sp.moment.value, decimals))}</div>`;
     const known = supports.filter((sp) => sp.moment.kind !== 'unknown');
-    if (known.length) body += `<p class="sol-note">Bekannt: ${known.map((sp) => `${htmlName(`M_${sp.name}`)} = ${fixed(sp.moment.value, decimals)} kNm`).join(', ')}.</p>`;
+    if (known.length) body += `<p class="sol-note">${tr`Bekannt: ${known.map((sp) => `${htmlName(`M_${sp.name}`)} = ${fixed(sp.moment.value, decimals)} kNm`).join(', ')}.`}</p>`;
     if (explain) {
-      body += why('Was sagen die Stützmomente?', [
-        'Ein negatives Stützmoment heisst Zug oben: Über dem Innenlager biegt sich der Träger nach oben (wie über einer Kante). Im Feld bleibt dafür weniger positives Moment als beim einfachen Balken – das ist der Vorteil des Durchlaufträgers.',
-        clamps.length ? 'Das Einspannmoment ist das Moment im Träger direkt an der Einspannung; meist ist es ebenfalls negativ.' : '',
+      body += why(t('Was sagen die Stützmomente?'), [
+        t('Ein negatives Stützmoment heisst Zug oben: Über dem Innenlager biegt sich der Träger nach oben (wie über einer Kante). Im Feld bleibt dafür weniger positives Moment als beim einfachen Balken – das ist der Vorteil des Durchlaufträgers.'),
+        clamps.length ? t('Das Einspannmoment ist das Moment im Träger direkt an der Einspannung; meist ist es ebenfalls negativ.') : '',
       ]);
     }
-    blocks.push(step(number++, 'Stützmomente', 'M positiv: Zug unten', body));
+    blocks.push(step(number++, t_('Stützmomente'), t_('M positiv: Zug unten'), body));
   }
 
   // 6) Lagerkräfte aus den Feldern
@@ -298,14 +317,15 @@ export function continuousBlocks(result, decimals, explain) {
       const shift = (Number(mr) - Number(n(span.ml, decimals))) / Number(l);
       const VlText = n(span.Vl, decimals);
       const VrText = n(span.Vr, decimals);
-      body += `<h4 class="sol-sub">Feld ${span.number} (${escapeHtml(span.left)}–${escapeHtml(span.right)})</h4>`;
-      body += `<div class="sol-eq">${tex(`A_0 = ${A0},\\ B_0 = ${B0}\\,\\text{kN}\\quad\\text{(einfacher Balken)}`)}</div>`;
+      body += `<h4 class="sol-sub">${tr`Feld ${span.number} (${escapeHtml(span.left)}–${escapeHtml(span.right)})`}</h4>`;
+      body += `<div class="sol-eq">${tex(`A_0 = ${A0},\\ B_0 = ${B0}\\,\\text{kN}\\quad\\text{${t('(einfacher Balken)')}}`)}</div>`;
       body += `<div class="sol-eq">${tex(`V_{${span.number},${span.left}} = A_0 + \\dfrac{${texName(`M_${span.right}`)} - ${texName(`M_${span.left}`)}}{${lSym(span)}} = ${A0} + \\dfrac{${mr} - ${ml}}{${l}} ${relation(Number(A0) + shift, VlText)} ${VlText}${unit('kN')}`)}</div>`;
       body += `<div class="sol-eq">${tex(`V_{${span.number},${span.right}} = B_0 - \\dfrac{${texName(`M_${span.right}`)} - ${texName(`M_${span.left}`)}}{${lSym(span)}} = ${B0} - \\dfrac{${mr} - ${ml}}{${l}} ${relation(Number(B0) - shift, VrText)} ${VrText}${unit('kN')}`)}</div>`;
     }
-    body += '<h4 class="sol-sub">Lagerkräfte</h4>';
+    body += `<h4 class="sol-sub">${t('Lagerkräfte')}</h4>`;
     for (const sp of supports) {
-      const parts = sp.parts.map((p) => (p.from.startsWith('Feld') ? `V_{${p.from.slice(5)},${sp.name}}` : p.from === 'Kragarm' ? '\\text{Kragarm}' : texName(p.from)));
+      // p.from: Kennung aus three-moment.js („Feld 1“, „Kragarm“) oder Name einer Last
+      const parts = sp.parts.map((p) => (p.from.startsWith('Feld') ? `V_{${p.from.slice(5)},${sp.name}}` : p.from === 'Kragarm' ? `\\text{${t('Kragarm')}}` : texName(p.from)));
       const values = sp.parts.map((p, i) => (i > 0 && p.value < 0 ? `(${n(p.value, decimals)})` : n(p.value, decimals)));
       const value = sp.reaction ? sp.reaction.Rz : sp.total;
       const totalText = n(sp.total, decimals);
@@ -313,16 +333,16 @@ export function continuousBlocks(result, decimals, explain) {
       // nur ein Anteil (Endlager): ohne die doppelte Zahl „= 28.98 = 28.98“
       body += `<div class="sol-eq">${tex(parts.length > 1 ? `${texName(`${sp.name}_z`)} = ${parts.join(' + ')} = ${values.join(' + ')} ${relation(calc, totalText)} ${totalText}${unit('kN')}` : `${texName(`${sp.name}_z`)} = ${parts.join(' + ')} = ${totalText}${unit('kN')}`)}</div>`;
       body += `<div class="sol-res">${tex(resultLine(`${sp.name}_z`, value, decimals, 'up', 'down'))}</div>`;
-      if (sp.type === 'einspannung' && sp.reaction) body += `<div class="sol-res">${tex(momentResult(`M_${sp.name}`, sp.reaction.M, decimals))}<span class="sol-note-inline"> (äusseres Einspannmoment, Drehsinn auf den Träger)</span></div>`;
+      if (sp.type === 'einspannung' && sp.reaction) body += `<div class="sol-res">${tex(momentResult(`M_${sp.name}`, sp.reaction.M, decimals))}<span class="sol-note-inline">${t(' (äusseres Einspannmoment, Drehsinn auf den Träger)')}</span></div>`;
     }
     if (explain) {
-      body += why('Wie kommen die Lagerkräfte zustande?', [
-        'Jedes Feld ist jetzt ein einfacher Balken mit bekannten Randmomenten. Seine Lagerkräfte sind die des einfachen Balkens (A₀, B₀) plus ein Anteil aus dem Unterschied der Randmomente: (M<sub>rechts</sub> − M<sub>links</sub>) / l. Er hebt das eine Ende so viel, wie er das andere drückt.',
-        'Ein Innenlager bekommt Kraft aus beiden angrenzenden Feldern; dazu kommen Lasten auf einem Kragarm und Einzellasten genau auf dem Lager.',
-        'Eine negative Lagerkraft zieht den Träger nach unten: Das Lager muss ihn festhalten (z. B. das Endlager, wenn nur das Nachbarfeld belastet ist).',
+      body += why(t('Wie kommen die Lagerkräfte zustande?'), [
+        t('Jedes Feld ist jetzt ein einfacher Balken mit bekannten Randmomenten. Seine Lagerkräfte sind die des einfachen Balkens (A₀, B₀) plus ein Anteil aus dem Unterschied der Randmomente: (M<sub>rechts</sub> − M<sub>links</sub>) / l. Er hebt das eine Ende so viel, wie er das andere drückt.'),
+        t('Ein Innenlager bekommt Kraft aus beiden angrenzenden Feldern; dazu kommen Lasten auf einem Kragarm und Einzellasten genau auf dem Lager.'),
+        t('Eine negative Lagerkraft zieht den Träger nach unten: Das Lager muss ihn festhalten (z. B. das Endlager, wenn nur das Nachbarfeld belastet ist).'),
       ]);
     }
-    blocks.push(step(number++, 'Lagerkräfte', 'Felder mit Randmomenten · Kräfte nach oben positiv', body));
+    blocks.push(step(number++, t_('Lagerkräfte'), t_('Felder mit Randmomenten · Kräfte nach oben positiv'), body));
   }
 
   // 7) Kontrolle ΣV = 0
@@ -332,9 +352,13 @@ export function continuousBlocks(result, decimals, explain) {
     // Lasten zusammen nach unten (positiv) oder nach oben: Vorzeichen in der Gleichung entsprechend
     const loadTerm = s.loadTotal >= 0 ? `- ${n(s.loadTotal, decimals)}` : `+ ${n(-s.loadTotal, decimals)}`;
     let body = `<div class="sol-eq">${tex(`\\sum V = ${names} ${loadTerm} = ${n(s.check.residual, Math.max(decimals, 2))}${unit('kN')}\\ ${ok ? '\\checkmark' : '\\times'}`)}</div>`;
-    body += `<p class="sol-note">Summe aller Lasten: ${fixed(Math.abs(s.loadTotal), decimals)} kN ${s.loadTotal >= 0 ? 'nach unten' : 'nach oben'}. Die Lagerkräfte stimmen mit dem Rechenkern der Desktop-App überein (Abweichung ${s.coreDeviation < 1e-9 ? 'unter 10⁻⁹' : s.coreDeviation.toExponential(1)} kN).</p>`;
-    if (explain) body += why('Wozu die Kontrolle?', ['Σ V = 0 wurde zum Rechnen nicht benutzt: Die Lagerkräfte kommen aus den Feldern. Tragen sie zusammen genau die Lasten, sind Stützmomente und Lagerkräfte stimmig.']);
-    blocks.push(step(number++, 'Kontrolle: Σ V = 0', '', body));
+    const loadText = fixed(Math.abs(s.loadTotal), decimals);
+    const deviation = s.coreDeviation < 1e-9 ? t('unter 10⁻⁹') : s.coreDeviation.toExponential(1);
+    body += `<p class="sol-note">${s.loadTotal >= 0
+      ? tr`Summe aller Lasten: ${loadText} kN nach unten. Die Lagerkräfte stimmen mit dem Rechenkern der Desktop-App überein (Abweichung ${deviation} kN).`
+      : tr`Summe aller Lasten: ${loadText} kN nach oben. Die Lagerkräfte stimmen mit dem Rechenkern der Desktop-App überein (Abweichung ${deviation} kN).`}</p>`;
+    if (explain) body += why(t('Wozu die Kontrolle?'), [t('Σ V = 0 wurde zum Rechnen nicht benutzt: Die Lagerkräfte kommen aus den Feldern. Tragen sie zusammen genau die Lasten, sind Stützmomente und Lagerkräfte stimmig.')]);
+    blocks.push(step(number++, t_('Kontrolle: Σ V = 0'), '', body));
   }
   return blocks;
 }

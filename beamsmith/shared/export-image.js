@@ -1,6 +1,7 @@
 // Skizze (auf Wunsch mit V-, M- und w-Fläche) als Bild speichern: PNG für Word und Abgaben, SVG als Vektor.
 // Die Zeichnungen werden geklont, ihre berechneten Stile direkt eingetragen (das Bild braucht kein CSS)
 // und alles Interaktive entfernt (Griffe, Trefferflächen, Markierungen, Raster, Mauszeiger).
+import { t } from './i18n.js';
 
 const PROPS = ['fill', 'stroke', 'stroke-width', 'stroke-dasharray', 'stroke-linecap', 'stroke-linejoin', 'opacity', 'fill-opacity',
   'stroke-opacity', 'font-family', 'font-size', 'font-weight', 'font-style', 'text-anchor', 'dominant-baseline', 'paint-order',
@@ -39,7 +40,8 @@ function download(blob, name) {
 // svgs: die Zeichnungen in der gewünschten Reihenfolge (sichtbar im Dokument), title: Überschrift im Bild
 export async function exportImage(format, svgs, title, fileName) {
   const parts = svgs.filter(Boolean).map(inlineClone).filter((part) => part.width > 0 && part.height > 0);
-  if (!parts.length) throw new Error('Keine Zeichnung zum Speichern.');
+  // Fehlertexte schon übersetzt: die App zeigt error.message so, wie es ist
+  if (!parts.length) throw new Error(t('Keine Zeichnung zum Speichern.'));
   const pad = 16;
   const gap = 14;
   const titleHeight = title ? 30 : 0;
@@ -63,7 +65,7 @@ export async function exportImage(format, svgs, title, fileName) {
   const image = new Image();
   await new Promise((resolve, reject) => {
     image.onload = resolve;
-    image.onerror = () => reject(new Error('Das Bild liess sich nicht erzeugen.'));
+    image.onerror = () => reject(new Error(t('Das Bild liess sich nicht erzeugen.')));
     image.src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(doc)}`;
   });
   const scale = 2; // doppelte Auflösung: scharf auch im Druck

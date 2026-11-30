@@ -14,17 +14,19 @@
 import { profileGeometry, crossSectionClass } from './steel-sections.js';
 import { bucklingCurve, effectiveArea, ALPHA } from './steel-buckling.js';
 import { timberAppValues } from './timber-values.js';
+import { t, t_, tr } from './i18n.js';
 
 export const GAMMA_M1 = 1.05; // Widerstandsbeiwert Stahl (SIA 263)
 export const E_STEEL = 210000; // N/mm²
 export const CURVE_ALPHA = ALPHA;
 
-// Eulerfälle: Knicklänge L_K = β · L; text steht so im Schritt „Knicklänge“
+// Eulerfälle: Knicklänge L_K = β · L; text steht so im Schritt „Knicklänge“ (nur markiert: Anzeige mit t(),
+// columnLengths liefert yText/zText schon übersetzt)
 export const EULER_TEXT = {
-  1: 'Fall 1: unten eingespannt, oben frei, β = 2',
-  2: 'Fall 2: beidseitig gelenkig, β = 1',
-  3: 'Fall 3: unten eingespannt, oben gelenkig, β = 0.7 (in manchen Lösungen 0.71)',
-  4: 'Fall 4: beidseitig eingespannt, β = 0.5',
+  1: t_('Fall 1: unten eingespannt, oben frei, β = 2'),
+  2: t_('Fall 2: beidseitig gelenkig, β = 1'),
+  3: t_('Fall 3: unten eingespannt, oben gelenkig, β = 0.7 (in manchen Lösungen 0.71)'),
+  4: t_('Fall 4: beidseitig eingespannt, β = 0.5'),
 };
 export const EULER_BETA = { 1: 2, 2: 1, 3: 0.7, 4: 0.5 };
 
@@ -44,16 +46,17 @@ export function slenderLast(list, sharedOf = (x) => x.shared) {
 }
 
 // Knicklängen um y und z. euler/beta: Eulerfall bzw. eigenes β (ersetzt den Fall); zOwn: um z anders gehalten
-// (eigene Länge Lz und eigener Fall/β). Liefert { L, beta, betaZ, Lz, LkY, LkZ, zOwn, yText, zText }.
+// (eigene Länge Lz und eigener Fall/β). Liefert { L, beta, betaZ, Lz, LkY, LkZ, zOwn, yText, zText }; yText und
+// zText schon in der Sprache der App (nicht noch einmal t()).
 export function columnLengths({ L, euler = 2, beta = null, zOwn = false, Lz = null, eulerZ = 2, betaZ = null }) {
   const by = beta > 0 ? beta : EULER_BETA[euler];
-  const yText = beta > 0 ? `β = ${beta} frei gewählt` : EULER_TEXT[euler];
+  const yText = beta > 0 ? tr`β = ${beta} frei gewählt` : t(EULER_TEXT[euler]);
   const out = { L, beta: by, betaZ: by, Lz: L, LkY: by * L, LkZ: by * L, zOwn: !!zOwn, yText, zText: '' };
   if (zOwn) {
     out.betaZ = betaZ > 0 ? betaZ : EULER_BETA[eulerZ];
     out.Lz = Lz > 0 ? Lz : L;
     out.LkZ = out.betaZ * out.Lz;
-    out.zText = betaZ > 0 ? `β<sub>z</sub> = ${betaZ} frei gewählt` : EULER_TEXT[eulerZ] || '';
+    out.zText = betaZ > 0 ? tr`β<sub>z</sub> = ${betaZ} frei gewählt` : t(EULER_TEXT[eulerZ]) || '';
   }
   return out;
 }
@@ -69,17 +72,17 @@ export function columnCurve(p, axis) {
   return geom ? bucklingCurve(geom, axis, 'S235', 'SIA263') : 'b';
 }
 
-// Begründung der Kurve im Lösungsweg (wie die Zuordnung in steel-buckling.js)
+// Begründung der Kurve im Lösungsweg (wie die Zuordnung in steel-buckling.js), schon in der Sprache der App
 export function curveReason(p, axis) {
   const family = String(p.f || '').toUpperCase();
-  if (family === 'RRW') return 'warmgefertigtes Hohlprofil';
-  if (family === 'RRK') return 'kaltgefertigtes Hohlprofil';
-  if (family === 'ROR') return 'Rundrohr, im Katalog „nahtlos und geschweisst“ – nicht sicher warmgefertigt, darum vorsichtig wie kaltgefertigt';
-  if (family === 'UPE' || family === 'UPN') return 'U-Profil';
+  if (family === 'RRW') return t('warmgefertigtes Hohlprofil');
+  if (family === 'RRK') return t('kaltgefertigtes Hohlprofil');
+  if (family === 'ROR') return t('Rundrohr, im Katalog „nahtlos und geschweisst“ – nicht sicher warmgefertigt, darum vorsichtig wie kaltgefertigt');
+  if (family === 'UPE' || family === 'UPN') return t('U-Profil');
   const tf = p.tf || 0;
   const ratio = (p.h - tf) / p.b;
   if (tf > 100) return `t<sub>f</sub> = ${tf} mm > 100 mm`;
-  return `gewalztes I-Profil, (h − t<sub>f</sub>)/b = ${Number(ratio).toFixed(2)} ${ratio > 1.2 ? '&gt;' : '≤'} 1.2, t<sub>f</sub> = ${Number(tf).toFixed(1)} mm`;
+  return tr`gewalztes I-Profil, (h − t<sub>f</sub>)/b = ${Number(ratio).toFixed(2)} ${ratio > 1.2 ? '&gt;' : '≤'} 1.2, t<sub>f</sub> = ${Number(tf).toFixed(1)} mm`;
 }
 
 // Abminderungsfaktor χ_K nach SIA 263 (Φ-Formel), exakt
@@ -146,11 +149,12 @@ export function steelColumn({ profile, fy, grade = '', LkY, LkZ, Nd }) {
 // ---------- Holz ----------
 
 // Holz für Stützen (η_w = 1, N/mm²) aus timber-values.js: f_c,0,d = f_c,0,k / γ_M (EN 338 / EN 14080, auf 0.1 N/mm²
-// wie im Skript 2.4), f_t,0,d für Zugstäbe, λ_0 57 Vollholz, 60 Brettschichtholz; text wie beam-check.js
+// wie im Skript 2.4), f_t,0,d für Zugstäbe, λ_0 57 Vollholz, 60 Brettschichtholz; text wie beam-check.js (nur
+// markiert, Anzeige mit t())
 const TIMBER_TEXT = {
-  C16: 'C16 (Vollholz)', C24: 'C24 (Vollholz)', C30: 'C30 (Vollholz)', D30: 'D30 (Laubholz)',
-  GL20h: 'GL20h (Brettschichtholz)', GL24c: 'GL24c (Brettschichtholz)', GL24h: 'GL24h (Brettschichtholz)', GL28c: 'GL28c (Brettschichtholz)',
-  GL28h: 'GL28h (Brettschichtholz)', GL32c: 'GL32c (Brettschichtholz)', GL32h: 'GL32h (Brettschichtholz)',
+  C16: t_('C16 (Vollholz)'), C24: t_('C24 (Vollholz)'), C30: t_('C30 (Vollholz)'), D30: t_('D30 (Laubholz)'),
+  GL20h: t_('GL20h (Brettschichtholz)'), GL24c: t_('GL24c (Brettschichtholz)'), GL24h: t_('GL24h (Brettschichtholz)'), GL28c: t_('GL28c (Brettschichtholz)'),
+  GL28h: t_('GL28h (Brettschichtholz)'), GL32c: t_('GL32c (Brettschichtholz)'), GL32h: t_('GL32h (Brettschichtholz)'),
 };
 export const TIMBER_COLUMN = Object.fromEntries(Object.entries(TIMBER_TEXT).map(([id, text]) => {
   const v = timberAppValues(id);

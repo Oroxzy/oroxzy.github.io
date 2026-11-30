@@ -18,6 +18,9 @@ import {
 import { profileGeometry } from '../shared/steel-sections.js';
 import { ALPHA } from '../shared/steel-buckling.js';
 import { timberAppValues, timberCharacteristic } from '../shared/timber-values.js';
+// Namen, an denen Logik hängt (Holzarten, Verwendung, Bedingungen der Ausnutzung), bleiben deutsch und sind nur
+// markiert; angezeigt werden sie mit t() (design-ui.js)
+import { t_ } from '../shared/i18n.js';
 
 export const E_STEEL = 210000; // N/mm², ElasticModulusNMM2 eines Stahlprofils
 export const GAMMA_M = 1.05; // MomentSafetyFactor Stahl (γ_M1)
@@ -80,12 +83,12 @@ export function timberProfiles() {
   };
   for (const grade of ['C16', 'C24', 'C30', 'D30']) {
     for (const b of [60, 80, 100, 120, 140, 160, 180, 200, 220, 240]) {
-      for (let h = 100; h <= 300; h += 20) if (h >= b) add('Vollholz Rechteck', grade, b, h);
+      for (let h = 100; h <= 300; h += 20) if (h >= b) add(t_('Vollholz Rechteck'), grade, b, h);
     }
   }
   for (const grade of ['GL20h', 'GL24c', 'GL24h', 'GL28c', 'GL28h', 'GL32c', 'GL32h']) {
     for (const b of [100, 120, 140, 160, 180, 200, 220, 240]) {
-      for (let h = 120; h <= 1200; h += 40) add('Brettschichtholz Rechteck', grade, b, h);
+      for (let h = 120; h <= 1200; h += 40) add(t_('Brettschichtholz Rechteck'), grade, b, h);
     }
   }
   return list;
@@ -157,10 +160,10 @@ export function elasticSectionModulus(p, axis) {
 // ---------- Filter (LoadProfiles, Anwendungen, Kategorien) ----------
 
 export const BEAM_PRESETS = [
-  { id: 'beam', text: 'Unterzug' },
-  { id: 'sheet', text: 'Spundwand' },
-  { id: 'hollow', text: 'Rohre/Hohlprofile' },
-  { id: 'all', text: 'Alle Profile' },
+  { id: 'beam', text: t_('Unterzug') },
+  { id: 'sheet', text: t_('Spundwand') },
+  { id: 'hollow', text: t_('Rohre/Hohlprofile') },
+  { id: 'all', text: t_('Alle Profile') },
 ];
 
 // ProfileIsSheetWallProfile: Spundwände, Larssen, Kanaldielen und Leichtprofile
@@ -429,19 +432,19 @@ export function beamCheck({ profile: p, actions, axis = 'y', count = 1, gradeFil
     const r = timberBeam({ material, b, h, Md: actions.Md, Vd: actions.Vd, etaW });
     const bearing = timberBearings({ reactions: actions.reactions, material, b, lA, etaW });
     Object.assign(out, { material, b, h, r, bearing, W: r.W / 1000, mRd: r.mRd, vRd: r.vRd });
-    parts = [['Biegung', r.etaM], ['Schub', r.etaV], ['Querdruck', bearing.eta]];
+    parts = [[t_('Biegung'), r.etaM], [t_('Schub'), r.etaV], [t_('Querdruck'), bearing.eta]];
   } else {
     const section = cmSection(p);
     const fy = yieldStrength(grade);
     const r = steelBeam({ profile: section, grade, fy, Md: actions.Md, Vd: actions.Vd, plastic, axis, count: n });
     Object.assign(out, { section, fy, r, W: r.W, mRd: r.mRd, vRd: r.vRd });
     // Querschnittsklasse 4 (Beulen, W_eff fehlt): c/t über der Grenze von Klasse 3 zählt als nicht erfüllte Bedingung
-    parts = [['Biegung', r.etaM], ['Querkraft', r.etaV], ['Querschnittsklasse', r.class4 ? r.classEta : null]];
+    parts = [[t_('Biegung'), r.etaM], [t_('Querkraft'), r.etaV], [t_('Querschnittsklasse'), r.class4 ? r.classEta : null]];
   }
   out.r.sls = deflection;
   out.sls = deflection;
   const finite = (list) => list.filter(([, eta]) => Number.isFinite(eta));
-  const all = finite([...parts, ['Durchbiegung', deflection ? deflection.eta : null]]);
+  const all = finite([...parts, [t_('Durchbiegung'), deflection ? deflection.eta : null]]);
   // Wahl wie in StatiCulator Web: der Querdruck bestimmt den Querschnitt nicht (eigene Nachweiszeile)
   const listed = finite([...parts.filter(([name]) => name !== 'Querdruck'), ['Durchbiegung', sls && deflection ? deflection.eta : null]]);
   out.parts = all;
@@ -502,9 +505,9 @@ export const EULER_CASES = [
 
 // Witterung (η_w) für Holzstützen; id wie in der Desktop-App, Feuchteklasse wie shared/beam-check.js TIMBER_EXPOSURE
 export const EXPOSURES = [
-  { id: 0, factor: 1.0, label: 'Feuchteklasse 1: vor Witterung geschützt (ηw = 1.0)', text: 'Feuchteklasse 1' },
-  { id: 1, factor: 0.8, label: 'Feuchteklasse 2: teilweise geschützt oder bewittert (ηw = 0.8)', text: 'Feuchteklasse 2' },
-  { id: 2, factor: 0.6, label: 'Feuchteklasse 3: direkt bewittert oder feucht (ηw = 0.6)', text: 'Feuchteklasse 3' },
+  { id: 0, factor: 1.0, label: t_('Feuchteklasse 1: vor Witterung geschützt (ηw = 1.0)'), text: 'Feuchteklasse 1' },
+  { id: 1, factor: 0.8, label: t_('Feuchteklasse 2: teilweise geschützt oder bewittert (ηw = 0.8)'), text: 'Feuchteklasse 2' },
+  { id: 2, factor: 0.6, label: t_('Feuchteklasse 3: direkt bewittert oder feucht (ηw = 0.6)'), text: 'Feuchteklasse 3' },
 ];
 
 export const CURVE_ALPHA = ALPHA;

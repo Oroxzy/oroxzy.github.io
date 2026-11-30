@@ -3,6 +3,7 @@
 // (Schubfläche A_v oder Knickachse). Farben über CSS-Klassen (auch Dark Mode).
 import { fixed } from './format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from './dimension.js';
+import { tr } from './i18n.js';
 
 const BOX = 132; // grösste Abmessung des Querschnitts in px
 const W = 250;
@@ -148,5 +149,5 @@ export function timberSectionSvg(spec, options = {}) {
 }
 
 function wrap(body, title) {
-  return `<svg class="sec-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Querschnitt ${title}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${body}</svg>`;
+  return `<svg class="sec-svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${tr`Querschnitt ${title}`}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${body}</svg>`;
 }

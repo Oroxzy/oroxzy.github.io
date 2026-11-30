@@ -7,6 +7,7 @@
 // darstellen kann (Horizontallasten, abgestufte Achse …), nennt die KI in "nicht_uebertragen"; die App zeigt es
 // als eigenen Abschnitt im Hinweis „Aus Foto übernommen“.
 import { staticulatorLosses } from './file-check.js';
+import { t } from '../shared/i18n.js';
 
 // Auftrag an den Worker
 export const PHOTO_APP = 'beamsmith';
@@ -26,7 +27,7 @@ export function isPhotoTask(task) {
 // { model, lost }: model geht an sanitizeModel (js/app.js), lost sind die Teile der Aufgabe, die BeamSmith nicht
 // darstellen kann (kurze Texte für den Hinweis). limits: Höchstzahl der Lager und Lasten wie in app.js.
 export function photoTaskModel(task, limits = {}) {
-  const title = typeof task.title === 'string' && task.title.trim() ? task.title.trim() : 'Aufgabe aus Foto';
+  const title = typeof task.title === 'string' && task.title.trim() ? task.title.trim() : t('Aufgabe aus Foto');
   const lost = texts(task.nicht_uebertragen);
   if (!isNum(task.length)) {
     // Antwort im Format von StatiCulator (Achse, Lager mit Höhe, Horizontallasten): wie eine Datei aus

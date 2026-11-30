@@ -2,7 +2,8 @@
 // „C4/21 S. 39“, „C5/18 S. 38“, „HBT S. 52“. Zitiert werden nur die aktuellen Ausgaben C4/21 und C5/18.
 // Die Apps enthalten keine Tabellenwerte dieser Bücher und rechnen alles selbst; die Seite sagt, wo man den Wert
 // zum Vergleich nachschlagen kann.
-// Reine Daten und kleine reine Funktionen, keine Imports.
+// Reine Daten und kleine reine Funktionen; Import nur für die Sprache (shared/i18n.js): BOOKS.title ist markiert und
+// wird bei der Anzeige übersetzt (steps.js), die „what“-Texte entstehen gleich in der Sprache der App.
 //
 // Grundsatz: lieber keine Seite als eine falsche. Jede Funktion gibt null zurück, wenn die Seite
 // nicht belegt ist. Rückgabe sonst: { book: 'C4' | 'C5' | 'HBT', page: '39', what: 'HEB, S235, Knicken um y' }
@@ -17,17 +18,19 @@
 //       „Statische Werte“ (A, I, W_pl) und die Querschnittswiderstände S235 (M_y,Rd, V_Rd) sowie die Querschnitts-
 //       klassen S355/S460 (privater Abgleich; die Werte stehen nicht in den Apps).
 //   HBT: Musterlösungen und Skripte von M. Häfeli (Holzbautabellen HBT 1, Lignum 2021).
+import { t, t_, tr } from './i18n.js';
 
+// short bleibt in jeder Sprache gleich; title nur markiert (Anzeige mit t(), steps.js)
 export const BOOKS = {
-  C4: { short: 'C4/21', title: 'SZS C4/21, Bemessungstafeln (Stahlbau Zentrum Schweiz, Ausgabe 2021)' },
-  C5: { short: 'C5/18', title: 'SZS C5/18, Konstruktionstabellen (Stahlbau Zentrum Schweiz, Ausgabe 2018)' },
-  HBT: { short: 'HBT', title: 'Holzbautabellen HBT 1, Lignum 2021' },
+  C4: { short: 'C4/21', title: t_('SZS C4/21, Bemessungstafeln (Stahlbau Zentrum Schweiz, Ausgabe 2021)') },
+  C5: { short: 'C5/18', title: t_('SZS C5/18, Konstruktionstabellen (Stahlbau Zentrum Schweiz, Ausgabe 2018)') },
+  HBT: { short: 'HBT', title: t_('Holzbautabellen HBT 1, Lignum 2021') },
 };
 
 // „C4/21 S. 38/39“, „HBT S. 23 ff“; null bleibt null
 export function formatSource(ref) {
   if (!ref || !BOOKS[ref.book]) return null;
-  return `${BOOKS[ref.book].short} S. ${ref.page}`;
+  return tr`${BOOKS[ref.book].short} S. ${ref.page}`;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -123,15 +126,14 @@ export function c4Page(family, grade, axis, lk, name) {
     if (L <= lim.leftMax + eps) page = pages[0];
     else if (L >= lim.rightMin - eps) page = pages[1];
     else page = pages[0] && pages[1] ? `${pages[0]}/${pages[1]}` : null;
-    return page ? { book: 'C4', page, what: `${fam}, ${g}, Knicken um ${ax}`, lookup: true } : null;
+    return page ? { book: 'C4', page, what: tr`${fam}, ${g}, Knicken um ${ax}`, lookup: true } : null;
   }
 
   if (fam === 'RRW' || fam === 'RRK') {
     const d = hollowDims(name);
     if (!d) return null;
     if (!C4_HOLLOW_SETS[fam].has(d.square ? `${d.h}x${d.t}` : `${d.h}x${d.b}x${d.t}`)) return null;
-    const shape = d.square ? 'quadratisch' : 'rechteckig';
-    const what = d.square ? `${fam} ${shape}, ${g}` : `${fam} ${shape}, ${g}, Knicken um ${ax}`;
+    const what = d.square ? tr`${fam} quadratisch, ${g}` : tr`${fam} rechteckig, ${g}, Knicken um ${ax}`;
     if (fam === 'RRK') {
       const set = C4_RRK[g];
       if (!set) return null;
@@ -206,14 +208,14 @@ function c5Name(fam, name) {
 export function c5Page(family, kind, name, grade) {
   const fam = normFamily(family);
   if (kind === 'section') {
-    if (C5_SECTION[fam]) return { book: 'C5', page: C5_SECTION[fam], what: `${fam}, Querschnittswerte` };
+    if (C5_SECTION[fam]) return { book: 'C5', page: C5_SECTION[fam], what: tr`${fam}, Querschnittswerte` };
     if (fam === 'RRW' || fam === 'RRK') {
       const d = hollowDims(name);
       if (!d) return null;
       const key = d.square ? `${d.h}x${d.t}` : `${d.h}x${d.b}x${d.t}`;
       for (const [page, list] of Object.entries(C5_HOLLOW[fam])) {
         if (list.split(' ').includes(key)) {
-          return { book: 'C5', page, what: `${fam} ${d.square ? 'quadratisch' : 'rechteckig'}, Querschnittswerte` };
+          return { book: 'C5', page, what: d.square ? tr`${fam} quadratisch, Querschnittswerte` : tr`${fam} rechteckig, Querschnittswerte` };
         }
       }
     }
@@ -224,7 +226,7 @@ export function c5Page(family, kind, name, grade) {
     const page = C5_RD[g] && C5_RD[g][fam];
     if (!page) return null;
     if (name && C5_RD_AUSNAHMEN[`${c5Name(fam, name)}|${g}`]) return null;
-    return { book: 'C5', page, what: `${fam}, Querschnittswiderstände ${g}` };
+    return { book: 'C5', page, what: tr`${fam}, Querschnittswiderstände ${g}` };
   }
   return null;
 }
@@ -239,16 +241,17 @@ export function c5Page(family, kind, name, grade) {
 //               handschriftlich „Annahme / HBT-2021; S. 23 ff“; nur für Brettschichtholz (grade 'GL…'),
 //               für Vollholz C24 steht nirgends eine Seite.
 // Ohne Beleg (→ null): f_c,0,d, f_c,90,d, η_w, E-Modul und alles andere.
+// what nur markiert (Tabelle beim Laden), übersetzt in hbtPage
 const HBT = {
-  kc: { page: '52', what: 'Knickbeiwert k_c' },
-  roundwood: { page: '54', what: 'Vorbemessung Rundholz' },
+  kc: { page: '52', what: t_('Knickbeiwert k_c') },
+  roundwood: { page: '54', what: t_('Vorbemessung Rundholz') },
 };
 
 export function hbtPage(topic, grade) {
-  const t = String(topic || '').trim();
-  if (HBT[t]) return { book: 'HBT', ...HBT[t] };
-  if (t === 'strength' && /^GL/i.test(String(grade || '').trim())) {
-    return { book: 'HBT', page: '23 ff', what: 'Bemessungswerte der Festigkeiten, Brettschichtholz' };
+  const key = String(topic || '').trim();
+  if (HBT[key]) return { book: 'HBT', ...HBT[key], what: t(HBT[key].what) };
+  if (key === 'strength' && /^GL/i.test(String(grade || '').trim())) {
+    return { book: 'HBT', page: '23 ff', what: t('Bemessungswerte der Festigkeiten, Brettschichtholz') };
   }
   return null;
 }

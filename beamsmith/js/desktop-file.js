@@ -3,6 +3,8 @@
 // Lagerarten: 0 = Einspannung, 1 = Gelenklager, 2 = Rollenlager; Lastarten: 0 = Einzellast, 1 = Streckenlast.
 // Die Web-Version rechnet in E N/mm², I cm⁴, A cm²; Lasten mit Richtungspfeil und Betrag.
 
+import { t } from '../shared/i18n.js';
+
 const KIND_TO_TYPE = { 0: 'einspannung', 1: 'fest', 2: 'rolle' };
 const TYPE_TO_KIND = { einspannung: 0, fest: 1, rolle: 2 };
 
@@ -15,9 +17,9 @@ export function isDesktopFile(raw) {
 
 // Desktop-JSON → Eingabemodell der Web-Version (danach noch sanitizeModel)
 export function fromDesktopFile(json) {
-  if (json.format && json.format !== 'BeamSmithXojo') throw new Error('Unbekanntes Dateiformat.');
-  if (json.version !== undefined && json.version !== 1) throw new Error('Diese Dateiversion wird nicht unterstützt.');
-  if (!isNum(json.length) || json.length <= 0) throw new Error('Die Datei enthält keine Trägerlänge.');
+  if (json.format && json.format !== 'BeamSmithXojo') throw new Error(t('Unbekanntes Dateiformat.'));
+  if (json.version !== undefined && json.version !== 1) throw new Error(t('Diese Dateiversion wird nicht unterstützt.'));
+  if (!isNum(json.length) || json.length <= 0) throw new Error(t('Die Datei enthält keine Trägerlänge.'));
   const supports = (Array.isArray(json.supports) ? json.supports : []).map((s) => ({ type: KIND_TO_TYPE[s && s.kind] || 'fest', x: s && s.position }));
   const loads = [];
   let selfWeight = null;

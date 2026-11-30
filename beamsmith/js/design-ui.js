@@ -42,6 +42,9 @@ import { enhanceSteps } from '../shared/step-list.js';
 import { fixed, escapeHtml, parseNumber, plain, texName } from '../shared/format.js';
 // gespeicherte Auswahl älterer Versionen: „ROR 168x5“ heisst jetzt „ROR 168.3x5“ (Nenndurchmesser nach EN 10220)
 import { nominalRoundName } from '../shared/steel-sections.js';
+// Sprache: Texte werden hier übersetzt, wo sie entstehen; Schritt-Titel und -Untertitel bleiben deutsch und nur markiert
+// (t_), weil explain.js und die Tests die Schritte daran erkennen – übersetzt erst steps.step()
+import { t, t_, tr } from '../shared/i18n.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -71,7 +74,7 @@ function ensureData() {
       })
       .catch(() => {
         loading = null;
-        setResult('<div class="sol-error">Die Profiltabellen konnten nicht geladen werden.</div>');
+        setResult(`<div class="sol-error">${t('Die Profiltabellen konnten nicht geladen werden.')}</div>`);
       });
   }
   return false;
@@ -210,7 +213,12 @@ function validFilters(group) {
   if (f.grade && !o.grades.includes(f.grade)) f.grade = '';
 }
 
-const withAll = (list) => [['', 'Alle'], ...list];
+const withAll = (list) => [['', t('Alle')], ...list];
+
+// Kategorien der Profiltabelle (data/profiles.js) und Holz (bemessung.js): Die Namen sind zugleich Kennungen der
+// Filter und bleiben deutsch, angezeigt wird t(name). Hier nur für tools/i18n-check.mjs markiert (die Holzarten
+// „Vollholz Rechteck“ und „Brettschichtholz Rechteck“ markiert bemessung.js).
+const LIBRARY_NAMES = [t_('Holz'), t_('I/H-Profil'), t_('U-Profil'), t_('Rohr'), t_('Larssen'), t_('Spundwand-Z-Profil'), t_('Kanaldiele'), t_('Leichtprofil')];
 
 // Filter der Liste mit dem Werkstoff (Holz: alle Holzquerschnitte, die Verwendung zählt dort nicht)
 const filterOf = (f) => ({ preset: f.material === 'timber' ? 'beam' : f.preset, category: f.category, family: f.family, grade: f.grade, search: f.search, material: f.material });
@@ -219,10 +227,10 @@ const filterOf = (f) => ({ preset: f.material === 'timber' ? 'beam' : f.preset, 
 function filterRow(group, f, options) {
   const timber = f.material === 'timber';
   const grades = gradeOptions(options.grades, (g) => (isSteelGrade(g) ? yieldStrength(g) : null));
-  return (timber ? '' : selectField(`${group}.category`, 'Kategorie', withAll(options.categories.map((v) => [v, v])), f.category))
-    + selectField(`${group}.family`, timber ? 'Holzart' : WORDS.family, withAll(options.families.map((v) => [v, v])), f.family)
-    + selectField(`${group}.grade`, timber ? WORDS.timberGrade : WORDS.grade, withAll(grades), f.grade, timber ? {} : { title: 'Profile ohne eigene Güte (UPE, UPN, RRW, RRK) rechnen mit der gewählten Stahlsorte, bei „Alle“ mit S355 (Anzeige S355*)' })
-    + inputField(`${group}.search`, 'Suche', f.search, { text: true, placeholder: 'Profilname', wide: true });
+  return (timber ? '' : selectField(`${group}.category`, t('Kategorie'), withAll(options.categories.map((v) => [v, t(v)])), f.category))
+    + selectField(`${group}.family`, timber ? t('Holzart') : t(WORDS.family), withAll(options.families.map((v) => [v, t(v)])), f.family)
+    + selectField(`${group}.grade`, timber ? t(WORDS.timberGrade) : t(WORDS.grade), withAll(grades), f.grade, timber ? {} : { title: t('Profile ohne eigene Güte (UPE, UPN, RRW, RRK) rechnen mit der gewählten Stahlsorte, bei „Alle“ mit S355 (Anzeige S355*)') })
+    + inputField(`${group}.search`, t('Suche'), f.search, { text: true, placeholder: t('Profilname'), wide: true });
 }
 
 function beamForm(d) {
@@ -233,18 +241,18 @@ function beamForm(d) {
   const context = beamFilterContext(filter);
   const rows = [];
   // wie StatiCulator Web: Werkstoff, Schnittgrössen, Querschnitt, Durchbiegung, grösste Spannweite
-  rows.push(materialRow('beam.material', b.material, timber ? '' : selectField('beam.preset', 'Verwendung', BEAM_PRESETS.map((p) => [p.id, p.text]), b.preset)));
+  rows.push(materialRow('beam.material', b.material, timber ? '' : selectField('beam.preset', t('Verwendung'), BEAM_PRESETS.map((p) => [p.id, t(p.text)]), b.preset)));
   rows.push(beamSourceRow(b));
   rows.push(`<div class="d-row">${filterRow('beam', b, options)}</div>`);
-  rows.push(`<div class="d-row"><span class="d-label">Achse</span>${segmented('beam.axis', [['y', 'y (stark)', 'Biegung um die starke Achse y'], ['z', 'z (schwach)', 'Biegung um die schwache Achse z (Holz: Balken liegt flach)']], b.axis, 'Achse')}`
-    + (timber ? '' : selectField('beam.plastic', 'Widerstand', [['true', 'plastisch (Wpl)'], ['false', 'elastisch (Wel)']], String(b.plastic)))
-    + (timber ? '' : checkField('beam.double', '2x Profil', b.double, 'Zwei gleiche Profile nebeneinander: W, A_v, I und Eigengewicht doppelt'))
-    + checkField('beam.selfWeight', 'Eigengewicht', b.selfWeight, 'Das System wird für jedes Profil mit seinem Eigengewicht g_k und seinem EI neu gerechnet')
+  rows.push(`<div class="d-row"><span class="d-label">${t('Achse')}</span>${segmented('beam.axis', [['y', t('y (stark)'), t('Biegung um die starke Achse y')], ['z', t('z (schwach)'), t('Biegung um die schwache Achse z (Holz: Balken liegt flach)')]], b.axis, t('Achse'))}`
+    + (timber ? '' : selectField('beam.plastic', t('Widerstand'), [['true', t('plastisch (Wpl)')], ['false', t('elastisch (Wel)')]], String(b.plastic)))
+    + (timber ? '' : checkField('beam.double', t('2x Profil'), b.double, t('Zwei gleiche Profile nebeneinander: W, A_v, I und Eigengewicht doppelt')))
+    + checkField('beam.selfWeight', t('Eigengewicht'), b.selfWeight, t('Das System wird für jedes Profil mit seinem Eigengewicht g_k und seinem EI neu gerechnet'))
     + '</div>');
   if (context.mayIncludeTimber) {
-    rows.push(`<div class="d-row">${selectField('beam.exposure', WORDS.exposure, TIMBER_EXPOSURE.map((e) => [e.id, e.text]), b.exposure)}${inputField('beam.lA', 'Auflagerlänge l<sub>A</sub>', b.lA, { unit: 'mm', placeholder: 'berechnen' })}</div>`);
+    rows.push(`<div class="d-row">${selectField('beam.exposure', t(WORDS.exposure), TIMBER_EXPOSURE.map((e) => [e.id, t(e.text)]), b.exposure)}${inputField('beam.lA', t('Auflagerlänge l<sub>A</sub>'), b.lA, { unit: 'mm', placeholder: t('berechnen') })}</div>`);
   }
-  rows.push(`<div class="d-row">${limitField(b)}${checkField('beam.sls', 'Profil auch nach Durchbiegung wählen', b.sls, 'Die Durchbiegung zählt dann auch für die Ausnutzung in der Liste und für die automatische Wahl')}</div>`);
+  rows.push(`<div class="d-row">${limitField(b)}${checkField('beam.sls', t('Profil auch nach Durchbiegung wählen'), b.sls, t('Die Durchbiegung zählt dann auch für die Ausnutzung in der Liste und für die automatische Wahl'))}</div>`);
   rows.push(spanRow(b));
   return rows.join('');
 }
@@ -272,11 +280,12 @@ export function systemColumns(last) {
 // es andere Felder (Auswahl des Lagers, Länge und Eulerfall nur bei Druck)
 const columnSignature = (columns) => columns.map((x) => `${x.name}${x.below ? 'u' : 'o'}${x.compression < -1e-9 ? 'z' : 'd'}`).join(',');
 
-// Bezeichnung der Stütze (Schritt, Kopf): wie in StatiCulator Web
+// Bezeichnung der Stütze (Schritt, Kopf): wie in StatiCulator Web. Deutsch (Schritt-Titel, die Erklärungen erkennen
+// den Stab daran), angezeigt ausserhalb von step() mit t(columnLabel(…))
 function columnLabel(col) {
   const name = escapeHtml(col.name);
-  if (col.compression < -1e-9) return col.below ? `Zugstab an Lager ${name}` : `Hänger an Lager ${name}`;
-  return col.below ? `Stütze auf Lager ${name}` : `Druckstab an Lager ${name}`;
+  if (col.compression < -1e-9) return col.below ? t_`Zugstab an Lager ${name}` : t_`Hänger an Lager ${name}`;
+  return col.below ? t_`Stütze auf Lager ${name}` : t_`Druckstab an Lager ${name}`;
 }
 
 // Gewählte Stütze: von Hand ein Lager, sonst (leer) die am stärksten gedrückte
@@ -289,11 +298,11 @@ function pickColumn(c, columns) {
 
 // Zeile unter der Auswahl: welche Stütze, Länge aus der Skizze, Auflagerkraft (wie StatiCulator Web)
 function columnInfo(c, last) {
-  if (!last || !last.result || !last.result.ok) return '<span>System oben noch nicht lösbar</span>';
+  if (!last || !last.result || !last.result.ok) return `<span>${t('System oben noch nicht lösbar')}</span>`;
   const col = pickColumn(c, systemColumns(last));
-  if (!col) return '<b class="d-warn">Kein Lager neben der Achse</b> <span>– ein Lager in der Skizze nach unten ziehen (Stützenfuss) oder nach oben (Hänger), oder sein z eingeben</span>';
-  if (col.compression < -1e-9) return `<span class="d-col-chip">${columnLabel(col)}: L = ${fixed(col.L, 2)} m · N = ${kn(-col.compression)} kN Zug → Zugnachweis</span>`;
-  return `<span class="d-col-chip">${columnLabel(col)}: L = ${fixed(col.L, 2)} m · ${escapeHtml(col.name)}<sub>z</sub> = ${kn(col.Rz)} kN</span>`;
+  if (!col) return `<b class="d-warn">${t('Kein Lager neben der Achse')}</b> <span>${t('– ein Lager in der Skizze nach unten ziehen (Stützenfuss) oder nach oben (Hänger), oder sein z eingeben')}</span>`;
+  if (col.compression < -1e-9) return `<span class="d-col-chip">${t(columnLabel(col))}: L = ${fixed(col.L, 2)} m · ${tr`N = ${kn(-col.compression)} kN Zug → Zugnachweis`}</span>`;
+  return `<span class="d-col-chip">${t(columnLabel(col))}: L = ${fixed(col.L, 2)} m · ${escapeHtml(col.name)}<sub>z</sub> = ${kn(col.Rz)} kN</span>`;
 }
 
 const SUPPORT_NAMES = { fest: 'Gelenklager', rolle: 'Rollenlager', einspannung: 'Einspannung' };
@@ -310,15 +319,15 @@ function columnForm(d) {
   rows.push(materialRow('column.material', c.material));
   const fromSketch = c.source === 'support';
   // wie StatiCulator Web: Stütze bzw. Hänger aus der Skizze (Länge = Höhenunterschied) oder N und L von Hand
-  let source = `<span class="d-label">Normalkraft und Länge</span>${segmented('column.source', [['support', 'aus der Skizze', 'Stütze oder Hänger: ein Lager in der Skizze nach unten bzw. oben ziehen; Länge und Auflagerkraft kommen von dort'], ['manual', 'N und L von Hand', 'Druckkraft und Länge selbst eingeben, Nd = γF · N (γF = 1.0: N ist schon der Bemessungswert)']], c.source, 'Normalkraft und Länge')}`;
+  let source = `<span class="d-label">${t('Normalkraft und Länge')}</span>${segmented('column.source', [['support', t('aus der Skizze'), t('Stütze oder Hänger: ein Lager in der Skizze nach unten bzw. oben ziehen; Länge und Auflagerkraft kommen von dort')], ['manual', t('N und L von Hand'), t('Druckkraft und Länge selbst eingeben, Nd = γF · N (γF = 1.0: N ist schon der Bemessungswert)')]], c.source, t('Normalkraft und Länge'))}`;
   if (fromSketch) {
-    source += (columns.length > 1 ? selectField('column.support', 'an Lager', [['', 'automatisch (Stütze vor Hänger)'], ...columns.map((x) => [x.name, `Lager ${x.name}`])], c.support) : '')
-      + inputField('column.gamma', 'Lastbeiwert γ<sub>F</sub>', c.gamma, { placeholder: '1.5' })
+    source += (columns.length > 1 ? selectField('column.support', t('an Lager'), [['', t('automatisch (Stütze vor Hänger)')], ...columns.map((x) => [x.name, tr`Lager ${x.name}`])], c.support) : '')
+      + inputField('column.gamma', t('Lastbeiwert γ<sub>F</sub>'), c.gamma, { placeholder: '1.5' })
       + `<span id="designColumnInfo" class="d-take">${columnInfo(c, last)}</span>`;
   } else {
     // wie StatiCulator Web: N mit Lastbeiwert (leer = 1.0)
-    source += inputField('column.N', 'N', c.N, { unit: 'kN', placeholder: 'Druck' })
-      + inputField('column.gammaN', 'Lastbeiwert γ<sub>F</sub>', c.gammaN, { placeholder: '1.0' });
+    source += inputField('column.N', 'N', c.N, { unit: 'kN', placeholder: t('Druck') })
+      + inputField('column.gammaN', t('Lastbeiwert γ<sub>F</sub>'), c.gammaN, { placeholder: '1.0' });
   }
   rows.push(`<div class="d-row">${source}</div>`);
   // Zugstab bzw. Hänger (die Auflagerkraft zieht): kein Knicken – Länge und Eulerfall entfallen (wie StatiCulator Web)
@@ -330,7 +339,7 @@ function columnForm(d) {
   }
   rows.push(`<div class="d-row">${filterRow('column', c, options)}`
     + (timber
-      ? selectField('column.exposure', WORDS.exposure, EXPOSURES.map((e) => [e.id, e.label]), c.exposure, { title: 'Abminderung ηw der Festigkeit von Holz' }) + (tension ? '' : kcTableField(c))
+      ? selectField('column.exposure', t(WORDS.exposure), EXPOSURES.map((e) => [e.id, t(e.label)]), c.exposure, { title: t('Abminderung ηw der Festigkeit von Holz') }) + (tension ? '' : kcTableField(c))
       : '')
     + '</div>');
   return rows.join('');
@@ -390,6 +399,7 @@ const kn = (value) => fixed(value, Math.abs(value) >= 100 ? 1 : 2);
 
 // „Warum?“-Boxen: gemeinsam mit StatiCulator Web (shared/explain.js). Hier nur, was BeamSmith anders anbietet:
 // Profilliste mit Filtern, Eigengewicht-Haken, 2x Profil, Achse z, Stütze auf einem Lager des Trägers.
+// Die Absätze, die BeamSmith mitgibt (loadNote, pick, list), kommen schon übersetzt (explain.js übersetzt sie nicht).
 function beamContext(x) {
   const r = x.r;
   const steel = x.kind === 'steelBeam';
@@ -405,21 +415,21 @@ function beamContext(x) {
     deflection: governingDeflection(r.sls),
     b: r.b,
     loadNote: x.selfWeight
-      ? `Mit dem Haken „Eigengewicht“ rechnet BeamSmith das System für jedes Profil neu: sein g<sub>k</sub> als Streckenlast über den ganzen Träger, dazu E · I des Profils. Darum hat jedes Profil eigene M<sub>d</sub> und V<sub>d</sub>${r.gk > 0 ? ` (hier g<sub>k</sub> = ${fixed(r.gk, 3)} kN/m)` : ''}.`
-      : x.excludes ? 'Ohne Haken „Eigengewicht“ zählen nur die eingegebenen Lasten: Das Eigengewicht eines früher übernommenen Profils ist herausgerechnet.' : '',
+      ? tr`Mit dem Haken „Eigengewicht“ rechnet BeamSmith das System für jedes Profil neu: sein g<sub>k</sub> als Streckenlast über den ganzen Träger, dazu E · I des Profils. Darum hat jedes Profil eigene M<sub>d</sub> und V<sub>d</sub>${r.gk > 0 ? tr` (hier g<sub>k</sub> = ${fixed(r.gk, 3)} kN/m)` : ''}.`
+      : x.excludes ? t('Ohne Haken „Eigengewicht“ zählen nur die eingegebenen Lasten: Das Eigengewicht eines früher übernommenen Profils ist herausgerechnet.') : '',
     pick: steel
       ? [
-        'Die Profilliste oben zeigt alle Profile der gewählten Filter; ein Klick auf eine Zeile wählt ein anderes.',
+        t('Die Profilliste oben zeigt alle Profile der gewählten Filter; ein Klick auf eine Zeile wählt ein anderes.'),
         catalog
-          ? 'Katalogprofile (Spundwand, Kanaldiele, Leichtprofil) rechnen immer elastisch mit den Katalogwerten.'
+          ? t('Katalogprofile (Spundwand, Kanaldiele, Leichtprofil) rechnen immer elastisch mit den Katalogwerten.')
           : '',
-        r.n > 1 ? `„2x Profil“: ${r.n} gleiche Profile nebeneinander tragen gemeinsam, W, A<sub>v</sub>, I und Eigengewicht zählen ${r.n}-fach.` : '',
-        x.gradeStar ? `${escapeHtml(r.profile.name)} hat keine eigene Güte: gerechnet wird mit ${escapeHtml(r.grade)} (Anzeige ${escapeHtml(r.gradeText)}).` : '',
+        r.n > 1 ? tr`„2x Profil“: ${r.n} gleiche Profile nebeneinander tragen gemeinsam, W, A<sub>v</sub>, I und Eigengewicht zählen ${r.n}-fach.` : '',
+        x.gradeStar ? tr`${escapeHtml(r.profile.name)} hat keine eigene Güte: gerechnet wird mit ${escapeHtml(r.grade)} (Anzeige ${escapeHtml(r.gradeText)}).` : '',
       ]
-      : ['Die Profilliste oben enthält diese Querschnitte; die Karte nimmt den leichtesten passenden, ein Klick auf eine Zeile wählt einen anderen.'],
+      : [t('Die Profilliste oben enthält diese Querschnitte; die Karte nimmt den leichtesten passenden, ein Klick auf eine Zeile wählt einen anderen.')],
     list: [
-      'Die Profilliste zeigt dieselbe Ausnutzung η je Profil. Mit „nur passende zeigen“ steht das leichteste passende Profil oben, und dieses wählt die Karte.',
-      '„Profil übernehmen“ setzt E, I und A (mit Haken auch das Eigengewicht) in die Karte „Träger“; dann rechnet das System oben mit diesem Profil.',
+      t('Die Profilliste zeigt dieselbe Ausnutzung η je Profil. Mit „nur passende zeigen“ steht das leichteste passende Profil oben, und dieses wählt die Karte.'),
+      t('„Profil übernehmen“ setzt E, I und A (mit Haken auch das Eigengewicht) in die Karte „Träger“; dann rechnet das System oben mit diesem Profil.'),
     ],
   };
 }
@@ -437,40 +447,41 @@ function columnContext(x) {
     table: x.table,
     // Lastbeiwert zu N von Hand (Schritt „Bemessungslast“); aus dem Lager erklärt BeamSmith selbst
     gamma: x.fromSupport ? 1 : x.gamma || 1,
-    list: ['Die Profilliste zeigt zuerst die passenden Profile, das leichteste oben – es wird gewählt (bei gleichem Gewicht das mit der kleineren Fläche) –, danach die zu schwachen, das knappste zuerst. Ein Klick auf eine Zeile wählt ein anderes.'],
+    list: [t('Die Profilliste zeigt zuerst die passenden Profile, das leichteste oben – es wird gewählt (bei gleichem Gewicht das mit der kleineren Fläche) –, danach die zu schwachen, das knappste zuerst. Ein Klick auf eine Zeile wählt ein anderes.')],
   };
 }
 
-function explanation(t) {
+// key: deutscher Titel des Schritts (wählt die Box)
+function explanation(key) {
   if (!explainOn || !exp) return '';
   const x = exp;
-  if (x.kind === 'steelBeam' || x.kind === 'timberBeam') return beamWhy(t, beamContext(x));
+  if (x.kind === 'steelBeam' || x.kind === 'timberBeam') return beamWhy(key, beamContext(x));
   if (x.kind === 'tension') {
     // nur BeamSmith: Zugstab auf einem Lager, das den Träger nach unten zieht
-    if (String(t).replace(/<[^>]+>/g, '').startsWith('Zugstab an Lager')) {
-      return why('Warum Zug – und warum kein Knicken?', [
-        `Die Auflagerkraft von Lager ${escapeHtml(x.support)} zeigt nach unten: Ohne diesen Stab würde der Träger dort abheben. Der Stab hält ihn fest und wird gezogen; γ<sub>F</sub> = ${factor(x.gamma)} macht aus der charakteristischen Kraft den Bemessungswert.`,
-        'Knicken ist ein Ausweichen unter Druck. Ein gezogener Stab wird dagegen gerade gezogen – er kann nicht ausknicken. Darum gibt es keine Knicklänge, und die Länge spielt für die Tragfähigkeit keine Rolle.',
-        'Nachgewiesen wird nur, dass der Querschnitt die Zugkraft aushält: N<sub>d</sub> ≤ N<sub>t,Rd</sub>. Das Eigengewicht des Stabs ist (wie an der Bauschule üblich) nicht eingerechnet.',
+    if (String(key).replace(/<[^>]+>/g, '').startsWith('Zugstab an Lager')) {
+      return why(t('Warum Zug – und warum kein Knicken?'), [
+        tr`Die Auflagerkraft von Lager ${escapeHtml(x.support)} zeigt nach unten: Ohne diesen Stab würde der Träger dort abheben. Der Stab hält ihn fest und wird gezogen; γ<sub>F</sub> = ${factor(x.gamma)} macht aus der charakteristischen Kraft den Bemessungswert.`,
+        t('Knicken ist ein Ausweichen unter Druck. Ein gezogener Stab wird dagegen gerade gezogen – er kann nicht ausknicken. Darum gibt es keine Knicklänge, und die Länge spielt für die Tragfähigkeit keine Rolle.'),
+        t('Nachgewiesen wird nur, dass der Querschnitt die Zugkraft aushält: N<sub>d</sub> ≤ N<sub>t,Rd</sub>. Das Eigengewicht des Stabs ist (wie an der Bauschule üblich) nicht eingerechnet.'),
       ]);
     }
-    return tensionWhy(t, {
+    return tensionWhy(key, {
       timber: x.timber,
-      list: ['Die Profilliste zeigt zuerst die passenden Profile, das leichteste oben – es wird gewählt –, danach die zu schwachen, das knappste zuerst. Ein Klick auf eine Zeile wählt ein anderes.'],
+      list: [t('Die Profilliste zeigt zuerst die passenden Profile, das leichteste oben – es wird gewählt –, danach die zu schwachen, das knappste zuerst. Ein Klick auf eine Zeile wählt ein anderes.')],
     });
   }
   if (x.kind === 'column') {
     // nur BeamSmith: Stütze auf einem Lager des Trägers (StatiCulator erklärt seine Stütze aus der Skizze selbst)
-    if (/^(Stütze auf|Druckstab an) Lager/.test(String(t).replace(/<[^>]+>/g, ''))) {
-      return why('Woher kommt N<sub>d</sub>?', [
-        `Die Auflagerkraft ${escapeHtml(x.support)}<sub>z</sub> von Lager ${escapeHtml(x.support)} läuft als Normalkraft durch die Stütze darunter. Sie ist charakteristisch (aus den eingegebenen Lasten); γ<sub>F</sub> = ${factor(x.gamma)} macht daraus den Bemessungswert. Einspannungen bietet der Stützenfinder nicht an.`,
+    if (/^(Stütze auf|Druckstab an) Lager/.test(String(key).replace(/<[^>]+>/g, ''))) {
+      return why(t('Woher kommt N<sub>d</sub>?'), [
+        tr`Die Auflagerkraft ${escapeHtml(x.support)}<sub>z</sub> von Lager ${escapeHtml(x.support)} läuft als Normalkraft durch die Stütze darunter. Sie ist charakteristisch (aus den eingegebenen Lasten); γ<sub>F</sub> = ${factor(x.gamma)} macht daraus den Bemessungswert. Einspannungen bietet der Stützenfinder nicht an.`,
         // wie shared/explain.js columnWhy „Bemessungslast“: beim Holz steckt die Sicherheit in f_c,0,d
         (x.r && x.r.profile ? x.r.profile.timber : x.timber)
-          ? 'Die Sicherheit des Holzes steckt in f<sub>c,0,d</sub> = f<sub>c,0,k</sub> / γ<sub>M</sub>, nicht noch einmal bei der Last. Das Eigengewicht der Stütze ist (wie an der Bauschule üblich) nicht eingerechnet.'
-          : 'Der Widerstandsbeiwert γ<sub>M1</sub> = 1.05 steht nur auf der Widerstandsseite (in N<sub>K,Rd</sub>), nicht noch einmal bei der Last. Das Eigengewicht der Stütze ist (wie an der Bauschule üblich) nicht eingerechnet.',
+          ? t('Die Sicherheit des Holzes steckt in f<sub>c,0,d</sub> = f<sub>c,0,k</sub> / γ<sub>M</sub>, nicht noch einmal bei der Last. Das Eigengewicht der Stütze ist (wie an der Bauschule üblich) nicht eingerechnet.')
+          : t('Der Widerstandsbeiwert γ<sub>M1</sub> = 1.05 steht nur auf der Widerstandsseite (in N<sub>K,Rd</sub>), nicht noch einmal bei der Last. Das Eigengewicht der Stütze ist (wie an der Bauschule üblich) nicht eingerechnet.'),
       ]);
     }
-    return columnWhy(t, columnContext(x));
+    return columnWhy(key, columnContext(x));
   }
   return '';
 }
@@ -509,7 +520,7 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const mmText = (v) => (Math.abs(v - Math.round(v)) < 1e-9 ? String(Math.round(v)) : fixed(v, 1));
 
 function sketchFrame(body, title) {
-  return `<svg class="sec-svg" viewBox="0 0 ${SKETCH.W} ${SKETCH.H}" width="${SKETCH.W}" height="${SKETCH.H}" role="img" aria-label="Querschnitt ${escapeHtml(title)}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${body}</svg>`;
+  return `<svg class="sec-svg" viewBox="0 0 ${SKETCH.W} ${SKETCH.H}" width="${SKETCH.W}" height="${SKETCH.H}" role="img" aria-label="${tr`Querschnitt ${escapeHtml(title)}`}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${body}</svg>`;
 }
 
 // Rundrohr ROR: Ring aus Aussendurchmesser h und Wanddicke t, Achsen y und z
@@ -551,8 +562,9 @@ function sketchOf(p, buckling = null) {
   return steelSectionSvg(p, { buckling });
 }
 
-const WALL_STRIP = 'Die Querschnittswerte und Momentenwiderstände beziehen sich auf einen 1 m breiten Wandstreifen.';
-const VERTICAL_SELF_WEIGHT = 'Hinweis: Eigengewicht wird hier als vertikale Querlinienlast für liegende Träger gerechnet. Bei stehenden Larssen-/Spundwandprofilen wirkt das Eigengewicht normalerweise axial und sollte für den Biegenachweis aus Erddruck/Wasserdruck meist nicht aktiviert werden.';
+// (auf Modulebene nur markiert, übersetzt bei der Ausgabe)
+const WALL_STRIP = t_('Die Querschnittswerte und Momentenwiderstände beziehen sich auf einen 1 m breiten Wandstreifen.');
+const VERTICAL_SELF_WEIGHT = t_('Hinweis: Eigengewicht wird hier als vertikale Querlinienlast für liegende Träger gerechnet. Bei stehenden Larssen-/Spundwandprofilen wirkt das Eigengewicht normalerweise axial und sollte für den Biegenachweis aus Erddruck/Wasserdruck meist nicht aktiviert werden.');
 
 
 // ---------- Träger (wie im Unterricht, gleicher Lösungsweg wie StatiCulator Web) ----------
@@ -569,7 +581,7 @@ function systemKey(model) {
 // für den Querdruck (nur Lager, die nach oben drücken, ohne Einspannungen) und die Biegelinie (beam-line.js)
 function rawDemand(result) {
   const forces = internalForces(result);
-  if (!forces || !forces.ok) return { error: forces && forces.reason ? forces.reason : 'Keine Schnittgrössen.' };
+  if (!forces || !forces.ok) return { error: forces && forces.reason ? forces.reason : t('Keine Schnittgrössen.') };
   const mGov = Math.abs(forces.mMin.m) > Math.abs(forces.mMax.m) ? forces.mMin : forces.mMax;
   const vGov = Math.abs(forces.vMin.v) > Math.abs(forces.vMax.v) ? forces.vMin : forces.vMax;
   return {
@@ -629,6 +641,7 @@ function selfWeightDemand(model, axis) {
 function noProfileReason(list, b, actions, etaW) {
   const rows = list.all;
   const timber = rows.length > 0 && rows.every((x) => x.timber);
+  // Namen der Bedingungen deutsch wie in bemessung.js (beamCheck parts), angezeigt mit t()
   const conditions = ['Biegung', 'Querkraft', 'Schub', 'Querschnittsklasse', ...(b.sls ? ['Durchbiegung'] : [])];
   const etaOf = (x, name) => { const part = x.parts.find(([n]) => n === name); return part ? part[1] : null; };
   const failing = conditions.filter((name) => {
@@ -637,23 +650,23 @@ function noProfileReason(list, b, actions, etaW) {
   });
   const texts = failing.map((name) => {
     const best = Math.max(...rows.map((x) => (name === 'Biegung' ? x.mRd : x.vRd) || 0));
-    if (name === 'Biegung') return `Biegung: M<sub>d</sub> = ${kn(actions.Md)} kNm, der stärkste Querschnitt der Liste hat M<sub>Rd</sub> = ${kn(best)} kNm`;
-    if (name === 'Querkraft' || name === 'Schub') return `${name}: V<sub>d</sub> = ${kn(actions.Vd)} kN, der stärkste Querschnitt der Liste hat V<sub>Rd</sub> = ${kn(best)} kN`;
-    if (name === 'Querschnittsklasse') return 'Querschnittsklasse 4: alle Profile beulen (W<sub>eff</sub> nötig)';
-    return `Durchbiegung: kein Profil der Liste hält l/${b.limit} ein`;
+    if (name === 'Biegung') return tr`Biegung: M<sub>d</sub> = ${kn(actions.Md)} kNm, der stärkste Querschnitt der Liste hat M<sub>Rd</sub> = ${kn(best)} kNm`;
+    if (name === 'Querkraft' || name === 'Schub') return tr`${t(name)}: V<sub>d</sub> = ${kn(actions.Vd)} kN, der stärkste Querschnitt der Liste hat V<sub>Rd</sub> = ${kn(best)} kN`;
+    if (name === 'Querschnittsklasse') return t('Querschnittsklasse 4: alle Profile beulen (W<sub>eff</sub> nötig)');
+    return tr`Durchbiegung: kein Profil der Liste hält l/${b.limit} ein`;
   });
-  const what = texts.length ? `${texts.join('. ')}.` : 'Jedes Profil scheitert an mindestens einer Bedingung (Liste mit „nur passende zeigen“ aus ansehen).';
-  const advice = timber
-    ? ` Andere Holzklasse oder Kategorie wählen${etaW < 1 ? ' (die Feuchte mindert alle Festigkeiten mit η<sub>w</sub>)' : ''}.`
-    : ` Andere Familie, Güte, Achse oder „2x Profil“ wählen${b.sls ? ' (eine höhere Güte hilft bei der Durchbiegung nicht)' : ''}.`;
-  return what + advice;
+  const what = texts.length ? `${texts.join('. ')}.` : t('Jedes Profil scheitert an mindestens einer Bedingung (Liste mit „nur passende zeigen“ aus ansehen).');
+  let advice;
+  if (timber) advice = etaW < 1 ? t('Andere Holzklasse oder Kategorie wählen (die Feuchte mindert alle Festigkeiten mit η<sub>w</sub>).') : t('Andere Holzklasse oder Kategorie wählen.');
+  else advice = b.sls ? t('Andere Familie, Güte, Achse oder „2x Profil“ wählen (eine höhere Güte hilft bei der Durchbiegung nicht).') : t('Andere Familie, Güte, Achse oder „2x Profil“ wählen.');
+  return `${what} ${advice}`;
 }
 
 // Schnittgrössen von Hand wie in StatiCulator Web: Bemessungswerte M_d und V_d, ohne Biegelinie (keine Durchbiegung)
 // und ohne Auflagerkräfte (kein Querdruck); das Eigengewicht eines Profils kommt nicht dazu
 function manualActions(b) {
-  if (!Number.isFinite(b.M)) return { error: 'Bitte das Bemessungsmoment M<sub>d</sub> eingeben.' };
-  if (Math.abs(b.M) < 1e-9 && !(Math.abs(b.V || 0) > 1e-9)) return { error: 'M<sub>d</sub> und V<sub>d</sub> sind 0 – es gibt nichts zu bemessen.' };
+  if (!Number.isFinite(b.M)) return { error: t('Bitte das Bemessungsmoment M<sub>d</sub> eingeben.') };
+  if (Math.abs(b.M) < 1e-9 && !(Math.abs(b.V || 0) > 1e-9)) return { error: t('M<sub>d</sub> und V<sub>d</sub> sind 0 – es gibt nichts zu bemessen.') };
   const V = Number.isFinite(b.V) ? b.V : 0;
   return { M: b.M, V, Md: Math.abs(b.M), Vd: Math.abs(V), gamma: 1, manual: true, reactions: [], clamps: [], spans: null };
 }
@@ -665,14 +678,14 @@ function beamResult(d, last) {
   const handActions = manualSource ? manualActions(b) : null;
   if (handActions && handActions.error) return `<p class="d-empty">${handActions.error}</p>`;
   if (!manualSource && (!last || !last.result || !last.result.ok || !last.result.core)) {
-    return '<p class="d-empty">Das System oben ist noch nicht lösbar – ohne Schnittgrössen gibt es keinen Trägernachweis. System vervollständigen oder die Schnittgrössen von Hand eingeben.</p>';
+    return `<p class="d-empty">${t('Das System oben ist noch nicht lösbar – ohne Schnittgrössen gibt es keinen Trägernachweis. System vervollständigen oder die Schnittgrössen von Hand eingeben.')}</p>`;
   }
   const model = ctx.getModel ? ctx.getModel() : null;
   const decimals = ctx.getDecimals ? ctx.getDecimals() : 2;
   const gamma = b.gamma > 0 ? b.gamma : 1;
   const base = manualSource ? { result: null, excludes: false } : baseSystem(last, model);
   const raw = manualSource ? null : rawDemand(base.result);
-  if (raw && raw.error) return `<p class="d-empty">${escapeHtml(raw.error)} Für den Trägernachweis das System vervollständigen oder die Schnittgrössen von Hand eingeben.</p>`;
+  if (raw && raw.error) return `<p class="d-empty">${escapeHtml(raw.error)} ${t('Für den Trägernachweis das System vervollständigen oder die Schnittgrössen von Hand eingeben.')}</p>`;
   const baseActions = manualSource ? handActions : withGamma(raw, gamma);
   const sw = !manualSource && b.selfWeight && model ? selfWeightDemand(model, b.axis) : null;
   const actionsFor = sw
@@ -700,12 +713,12 @@ function beamResult(d, last) {
   // Spundwand-Liste: alles je Meter Wand (Einzelprofile umgerechnet), die Spaltenköpfe ebenso
   const allWall = rows.length > 0 && rows.every((r) => isPerMetreWall(r.profile));
   const wallUnit = allWall ? '/m' : '';
-  const nText = list.multiplier > 1 ? ` · ${list.multiplier}x Profil` : '';
+  const nText = list.multiplier > 1 ? ` · ${tr`${list.multiplier}x Profil`}` : '';
   const demandLabel = !list.hasDemand
-    ? 'Keine wirksame Last im System – nur Profilwerte'
+    ? t('Keine wirksame Last im System – nur Profilwerte')
     : b.selfWeight && !manualSource
-      ? `M<sub>d</sub> und V<sub>d</sub> je Profil mit seinem Eigengewicht (γ<sub>F</sub> = ${fixed(gamma, 2)})${nText}. Filter: η ≤ 100 %`
-      : `M<sub>d</sub> = ${kn(baseActions.Md)} kNm${wallUnit}, V<sub>d</sub> = ${kn(baseActions.Vd)} kN${wallUnit} ${manualSource ? '(von Hand)' : `(γ<sub>F</sub> = ${fixed(gamma, 2)})`}${base.excludes ? ' ohne Eigengewicht des bisherigen Profils' : ''}${nText}. Filter: η ≤ 100 %`;
+      ? `${tr`M<sub>d</sub> und V<sub>d</sub> je Profil mit seinem Eigengewicht (γ<sub>F</sub> = ${fixed(gamma, 2)})`}${nText}. ${t('Filter: η ≤ 100 %')}`
+      : `M<sub>d</sub> = ${kn(baseActions.Md)} kNm${wallUnit}, V<sub>d</sub> = ${kn(baseActions.Vd)} kN${wallUnit} ${manualSource ? t('(von Hand)') : `(γ<sub>F</sub> = ${fixed(gamma, 2)})`}${base.excludes ? ` ${t('ohne Eigengewicht des bisherigen Profils')}` : ''}${nText}. ${t('Filter: η ≤ 100 %')}`;
 
   // Profilliste wie in StatiCulator Web (shared/design-form.js): Profil · ✓ · η vorne, Profilreihe nur ohne Filter,
   // Stahlsorte nur, wenn mehrere in der Liste stehen. ✓ = alle Nachweise erfüllt, auch die Durchbiegung (wie der Kopf);
@@ -714,22 +727,24 @@ function beamResult(d, last) {
   const etaShown = (r) => r.parts.filter(([name]) => name !== 'Querdruck').reduce((m, [, eta]) => Math.max(m, eta), 0);
   const listRows = rows.map((r) => ({
     key: r.profile.key, label: r.label, chosen: r === chosen, good: r.fits === null ? null : okAll(r),
-    eta: etaShown(r), etaTitle: list.hasDemand ? r.parts.map(([name, eta]) => `${name} ${percentText(eta)} %`).join(', ') : '',
-    family: r.profile.family, grade: r.gradeText, gradeTitle: String(r.gradeText).includes('*') ? `ohne eigene Güte: gerechnet mit ${r.grade}` : '',
+    eta: etaShown(r), etaTitle: list.hasDemand ? r.parts.map(([name, eta]) => `${t(name)} ${percentText(eta)} %`).join(', ') : '',
+    family: t(r.profile.family), grade: r.gradeText, gradeTitle: String(r.gradeText).includes('*') ? tr`ohne eigene Güte: gerechnet mit ${r.grade}` : '',
     g: r.profile.g * r.n, W: r.W, mRd: r.mRd, etaM: r.r.etaM, etaV: r.r.etaV, sls: r.sls,
   }));
   const gradesShown = new Set(listRows.map((r) => r.grade));
   const { head: headRow, body } = beamListParts(listRows, {
     axis, wall: allWall, deflection: !!b.limit, hasDemand: list.hasDemand, family: new Set(listRows.map((x) => x.family)).size > 1, grade: gradesShown.size > 1,
-    familyHead: b.material === 'timber' ? 'Holzart' : WORDS.family, gradeHead: b.material === 'timber' ? WORDS.timberGrade : WORDS.grade,
-    wTitle: `Stahl: ${b.plastic ? 'plastisch' : 'elastisch'}, Holz: b · h² / 6${allWall ? ', je Meter Wand' : ''}`,
+    familyHead: b.material === 'timber' ? t('Holzart') : t(WORDS.family), gradeHead: b.material === 'timber' ? t(WORDS.timberGrade) : t(WORDS.grade),
+    wTitle: `${b.plastic ? t('Stahl: plastisch, Holz: b · h² / 6') : t('Stahl: elastisch, Holz: b · h² / 6')}${allWall ? `, ${t('je Meter Wand')}` : ''}`,
   });
   const fitCount = list.hasDemand ? list.all.filter(okAll).length : null;
   const converted = rows.some((r) => r.profile.perMetreFrom);
   const wallHint = !rows.some((r) => isPerMetreWall(r.profile)) ? ''
     : allWall
-      ? `<br>Alle Werte je Meter Wand (kg/m², cm²/m, cm⁴/m, cm³/m, kNm/m)${converted ? '; Kanaldielen und Leichtprofile sind mit ihrer Breite b auf 1 m Wand umgerechnet' : ''}. Sortiert nach kg/m², das leichteste passende oben.`
-      : '<br>Spundwand und Larssen: Werte je Meter Wand (kg/m², cm²/m, cm⁴/m, cm³/m, kNm/m), die übrigen Profile je Profil.';
+      ? `<br>${converted
+        ? t('Alle Werte je Meter Wand (kg/m², cm²/m, cm⁴/m, cm³/m, kNm/m); Kanaldielen und Leichtprofile sind mit ihrer Breite b auf 1 m Wand umgerechnet. Sortiert nach kg/m², das leichteste passende oben.')
+        : t('Alle Werte je Meter Wand (kg/m², cm²/m, cm⁴/m, cm³/m, kNm/m). Sortiert nach kg/m², das leichteste passende oben.')}`
+      : `<br>${t('Spundwand und Larssen: Werte je Meter Wand (kg/m², cm²/m, cm⁴/m, cm³/m, kNm/m), die übrigen Profile je Profil.')}`;
   const table = candidateBox({ head: headRow, body, count: countText(fitCount, list.all.length, list.limited ? rows.length : null), onlyFit: b.onlyFit, tools: `<span class="d-hint">${demandLabel}${wallHint}</span>` });
 
   if (!chosen) {
@@ -737,16 +752,16 @@ function beamResult(d, last) {
     const noLoad = !list.hasDemand && !empty;
     const reason = !empty && !noLoad ? noProfileReason(list, b, baseActions, exposure.factor) : '';
     const topHtml = designHead({
-      title: empty ? 'Kein Profil in der Liste' : noLoad ? 'Kein Nachweis' : 'Kein Profil reicht',
+      title: empty ? t('Kein Profil in der Liste') : noLoad ? t('Kein Nachweis') : t('Kein Profil reicht'),
       eta: 2,
       bar: !empty && !noLoad,
       state: noLoad ? 'warn' : 'bad',
-      warn: 'Keine wirksame Last im System',
-      verdict: empty ? '✕ kein Nachweis' : '',
+      warn: t('Keine wirksame Last im System'),
+      verdict: empty ? t('✕ kein Nachweis') : '',
       detail: empty
-        ? 'Kein Profil für diese Filter – Verwendung, Kategorie, Familie, Güte oder Suche ändern.'
+        ? t('Kein Profil für diese Filter – Verwendung, Kategorie, Familie, Güte oder Suche ändern.')
         : noLoad
-          ? 'M und V sind überall 0 – es gibt nichts zu bemessen. Lasten eingeben; die Liste zeigt bis dahin nur Profilwerte.'
+          ? t('M und V sind überall 0 – es gibt nichts zu bemessen. Lasten eingeben; die Liste zeigt bis dahin nur Profilwerte.')
           : reason,
     });
     return { top: `${topHtml}${table}`, steps: noLoad || empty ? '' : actionsStep(baseActions, decimals, beamHooks.step) };
@@ -764,9 +779,11 @@ function beamResult(d, last) {
   const actions = { ...r.actions };
   // Eigengewicht des Profils als Angabe (Schritt 1), das System ist damit gerechnet
   if (b.selfWeight && actions.selfWeight > 0) {
-    actions.given = given(`Eigengewicht ${escapeHtml(nameText)}: g<sub>k</sub> = ${r.n > 1 ? `${r.n} · ${fixed(selfWeight(p), 3)} = ` : ''}${fixed(actions.selfWeight, 3)} kN/m über die ganze Länge, im System mitgerechnet${steel ? '' : ` (γ<sub>g</sub> = ${fixed((selfWeight(p) * 1e6) / p.A, 1)} kN/m³)`}`);
+    const gk = `${r.n > 1 ? `${r.n} · ${fixed(selfWeight(p), 3)} = ` : ''}${fixed(actions.selfWeight, 3)}`;
+    const unitWeight = steel ? '' : ` (γ<sub>g</sub> = ${fixed((selfWeight(p) * 1e6) / p.A, 1)} kN/m³)`;
+    actions.given = given(tr`Eigengewicht ${escapeHtml(nameText)}: g<sub>k</sub> = ${gk} kN/m über die ganze Länge, im System mitgerechnet${unitWeight}`);
   } else if (base.excludes) {
-    actions.given = note('Ohne das Eigengewicht des früher übernommenen Profils (Haken „Eigengewicht“ ist aus).');
+    actions.given = note(t('Ohne das Eigengewicht des früher übernommenen Profils (Haken „Eigengewicht“ ist aus).'));
   }
   exp = { kind: steel ? 'steelBeam' : 'timberBeam', r, actions, plastic: steel ? r.r.plastic : b.plastic, wBar: steel && !!r.r.wBar, sls: b.sls, selfWeight: b.selfWeight && !manualSource, excludes: base.excludes, gradeStar: String(r.gradeText).includes('*') };
   const sls = r.sls;
@@ -779,9 +796,9 @@ function beamResult(d, last) {
   let steps;
   let sketch;
   let caption;
-  const badge = manual ? '' : ' <span class="d-auto">automatisch gewählt</span>';
-  // Untertitel „Gewählt“ wie in StatiCulator Web
-  const hint = manual ? 'von Hand gewählt' : b.sls ? 'leichtestes Profil, das auch die Durchbiegung einhält' : 'leichtestes Profil, das reicht';
+  const badge = manual ? '' : ` <span class="d-auto">${t('automatisch gewählt')}</span>`;
+  // Untertitel „Gewählt“ wie in StatiCulator Web (übersetzt erst steps.step())
+  const hint = manual ? t_('von Hand gewählt') : b.sls ? t_('leichtestes Profil, das auch die Durchbiegung einhält') : t_('leichtestes Profil, das reicht');
   // reicht ein anderes Profil der Liste auch für die Durchbiegung: das leichteste davon nennen
   const better = () => {
     const ok = list.all.filter((x) => x.all);
@@ -790,28 +807,31 @@ function beamResult(d, last) {
   const deflectionFail = () => {
     if (!sls || sls.good) return;
     const other = better();
-    fails.push(`Durchbiegung${other && other !== r ? ` – mit Durchbiegung reicht ${escapeHtml(other.label)}${other.profile.timber ? ` ${escapeHtml(other.profile.grade)}` : ''}` : ''}`);
+    fails.push(other && other !== r
+      ? tr`Durchbiegung – mit Durchbiegung reicht ${escapeHtml(other.label)}${other.profile.timber ? ` ${escapeHtml(other.profile.grade)}` : ''}`
+      : t('Durchbiegung'));
   };
+  // fails: nur angezeigt (failText), darum gleich übersetzt
   if (steel) {
-    if (r.r.etaM > 1 + 1e-9) fails.push('Biegung');
-    if (r.r.etaV > 1 + 1e-9) fails.push('Querkraft');
-    if (r.r.class4) fails.push('Querschnittsklasse 4 (W<sub>eff</sub> nötig, hier nicht nachgewiesen)');
+    if (r.r.etaM > 1 + 1e-9) fails.push(t('Biegung'));
+    if (r.r.etaV > 1 + 1e-9) fails.push(t('Querkraft'));
+    if (r.r.class4) fails.push(t('Querschnittsklasse 4 (W<sub>eff</sub> nötig, hier nicht nachgewiesen)'));
     deflectionFail();
     // „S355*“: Profil ohne eigene Güte – der Stern bekommt seine Erklärung als Tooltip
-    const gradeShown = String(r.gradeText).includes('*') ? `<span title="${escapeHtml(p.name)} hat keine eigene Güte: gerechnet mit ${escapeHtml(r.grade)}">${escapeHtml(r.gradeText)}</span>` : escapeHtml(r.gradeText);
+    const gradeShown = String(r.gradeText).includes('*') ? `<span title="${tr`${escapeHtml(p.name)} hat keine eigene Güte: gerechnet mit ${escapeHtml(r.grade)}`}">${escapeHtml(r.gradeText)}</span>` : escapeHtml(r.gradeText);
     title = `${escapeHtml(nameText)} · ${gradeShown}${badge}`;
     const wall = isPerMetreWall(p) ? '/m' : '';
-    detail = `M<sub>Rd</sub> = ${fixed(r.mRd, 1)} kNm${wall} · V<sub>Rd</sub> = ${r.vRd ? `${fixed(r.vRd, 0)} kN${wall}` : '– (nicht nachgewiesen)'}${wGov ? ` · ${deflectionText(wGov)}` : ''}`;
+    detail = `M<sub>Rd</sub> = ${fixed(r.mRd, 1)} kNm${wall} · V<sub>Rd</sub> = ${r.vRd ? `${fixed(r.vRd, 0)} kN${wall}` : t('– (nicht nachgewiesen)')}${wGov ? ` · ${deflectionText(wGov)}` : ''}`;
     // Hinweise zur Spundwand unter der Zeile mit den Werten (nach g_k und „Profil übernehmen“)
-    lines += (isPerMetreWall(p) ? `<br><span class="d-hint">${WALL_STRIP}</span>` : '')
-      + (b.selfWeight && isUsuallyVertical(p) ? `<br><span class="d-warn">${VERTICAL_SELF_WEIGHT}</span>` : '');
+    lines += (isPerMetreWall(p) ? `<br><span class="d-hint">${t(WALL_STRIP)}</span>` : '')
+      + (b.selfWeight && isUsuallyVertical(p) ? `<br><span class="d-warn">${t(VERTICAL_SELF_WEIGHT)}</span>` : '');
     const section = r.section;
     steps = steelBeamSteps({
       actions, decimals, profile: section, name: nameText, chosen: r.r, grade: r.grade, fy: r.fy, plastic: b.plastic, hint, limit: b.limit,
       // Spannweite eines Einfeldträgers; bei Spundwand und Larssen (Werte je Meter Wand) nicht sinnvoll
       qSpan: isPerMetreWall(p) ? 0 : b.qSpan,
       sketch: p.outline || String(p.family).trim().toUpperCase() === 'ROR' ? sketchOf(p) : undefined, perMetre: isPerMetreWall(p), perMetreFrom: p.perMetreFrom,
-      gradeNote: String(r.gradeText).includes('*') ? `${escapeHtml(p.name)} hat keine eigene Güte: gerechnet mit ${escapeHtml(r.grade)} (Anzeige ${escapeHtml(r.gradeText)}).` : '',
+      gradeNote: String(r.gradeText).includes('*') ? tr`${escapeHtml(p.name)} hat keine eigene Güte: gerechnet mit ${escapeHtml(r.grade)} (Anzeige ${escapeHtml(r.gradeText)}).` : '',
     }, beamHooks);
     sketch = p.outline || String(p.family).trim().toUpperCase() === 'ROR' ? sketchOf(p) : steelSectionSvg(section);
     caption = String(p.family).trim().toUpperCase() === 'ROR'
@@ -820,27 +840,30 @@ function beamResult(d, last) {
   } else {
     const tb = r.r;
     const bearing = r.bearing;
-    if (tb.etaM > 1 + 1e-9) fails.push('Biegung');
-    if (tb.etaV > 1 + 1e-9) fails.push('Schub');
-    if (!bearing.ok) fails.push(`Querdruck (l<sub>A</sub> ≥ ${fixed(bearing.lAerfMax, 0)} mm nötig)`);
+    if (tb.etaM > 1 + 1e-9) fails.push(t('Biegung'));
+    if (tb.etaV > 1 + 1e-9) fails.push(t('Schub'));
+    if (!bearing.ok) fails.push(tr`Querdruck (l<sub>A</sub> ≥ ${fixed(bearing.lAerfMax, 0)} mm nötig)`);
     deflectionFail();
     const { b: bw, h: hw } = timberDims(p, axis);
-    if (bearing.list.length && !bearing.lAGiven) cautions.push(`Auflagerlänge l<sub>A</sub> ≥ ${fixed(bearing.lAerfMax, 0)} mm (Querdruck)`);
-    if (hw / bw > 6) cautions.push(`sehr schlank (h/b = ${fixed(hw / bw, 1)}): Breite erhöhen – Kippen ist hier nicht untersucht`);
-    if (actions.clamps.length) cautions.push(`Querdruck an der Einspannung ${actions.clamps.map(escapeHtml).join(', ')} nicht nachgewiesen`);
+    if (bearing.list.length && !bearing.lAGiven) cautions.push(tr`Auflagerlänge l<sub>A</sub> ≥ ${fixed(bearing.lAerfMax, 0)} mm (Querdruck)`);
+    if (hw / bw > 6) cautions.push(tr`sehr schlank (h/b = ${fixed(hw / bw, 1)}): Breite erhöhen – Kippen ist hier nicht untersucht`);
+    if (actions.clamps.length) cautions.push(tr`Querdruck an der Einspannung ${actions.clamps.map(escapeHtml).join(', ')} nicht nachgewiesen`);
     title = `${escapeHtml(p.grade)} · b/h = ${fixed(bw, 0)}/${fixed(hw, 0)} mm${badge}`;
     detail = `M<sub>Rd</sub> = ${fixed(tb.mRd, 1)} kNm · V<sub>Rd</sub> = ${fixed(tb.vRd, 1)} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}`;
     const material = TIMBER_BEAM[r.grade];
     const { hM, hV } = timberHeights({ Md: actions.Md, Vd: actions.Vd, fmd: tb.fmd, fvd: tb.fvd, b: bw });
-    const lead = Math.max(hM, hV) < 1e-9 ? '' : hV > hM ? ' Die Höhe bestimmt hier der Schub (h<sub>V</sub> &gt; h<sub>M</sub>).' : ' Die Höhe bestimmt hier die Biegung (h<sub>M</sub> &gt; h<sub>V</sub>).';
-    const flat = axis === 'z' ? ` Biegung um z: Der Balken ${escapeHtml(p.name)} liegt flach, Breite und Höhe sind vertauscht.` : '';
+    const lead = Math.max(hM, hV) < 1e-9 ? '' : ` ${hV > hM ? t('Die Höhe bestimmt hier der Schub (h<sub>V</sub> &gt; h<sub>M</sub>).') : t('Die Höhe bestimmt hier die Biegung (h<sub>M</sub> &gt; h<sub>V</sub>).')}`;
+    const flat = axis === 'z' ? ` ${tr`Biegung um z: Der Balken ${escapeHtml(p.name)} liegt flach, Breite und Höhe sind vertauscht.`}` : '';
     const heightNote = manual
-      ? `Der Querschnitt ist von Hand gewählt (Zeile der Profilliste).${flat}`
-      : `Aus der Profilliste: der leichteste passende Querschnitt${b.sls ? ', auch nach Durchbiegung' : ''} (Brettschichtholz in Lamellen zu 40 mm, Vollholz in Schritten von 20 mm).${lead}${flat}`;
+      ? `${t('Der Querschnitt ist von Hand gewählt (Zeile der Profilliste).')}${flat}`
+      : `${b.sls
+        ? t('Aus der Profilliste: der leichteste passende Querschnitt, auch nach Durchbiegung (Brettschichtholz in Lamellen zu 40 mm, Vollholz in Schritten von 20 mm).')
+        : t('Aus der Profilliste: der leichteste passende Querschnitt (Brettschichtholz in Lamellen zu 40 mm, Vollholz in Schritten von 20 mm).')}${lead}${flat}`;
     steps = timberBeamSteps({
-      actions, decimals, material, grade: r.grade, etaW: exposure.factor, exposureText: escapeHtml(exposure.text.split(':')[0]),
+      // „Feuchteklasse 1“: Teil vor dem ersten Doppelpunkt (auch englisch so gebaut), wie StatiCulator Web
+      actions, decimals, material, grade: r.grade, etaW: exposure.factor, exposureText: escapeHtml(t(exposure.text).split(':')[0]),
       b: bw, h: hw, hM, hV, auto: !manual, heightNote, r: tb, EI: r.EI, bearing, lA: b.lA, limit: b.limit, axis, qSpan: b.qSpan,
-      bearingNote: actions.clamps.length ? `An der Einspannung ${actions.clamps.map(escapeHtml).join(', ')} ist der Querdruck nicht nachgewiesen.` : '',
+      bearingNote: actions.clamps.length ? tr`An der Einspannung ${actions.clamps.map(escapeHtml).join(', ')} ist der Querdruck nicht nachgewiesen.` : '',
     }, beamHooks);
     sketch = timberSectionSvg({ shape: 'rect', b: bw, h: hw }, { title: `${p.name} ${p.grade}` });
     caption = `b/h = ${fixed(bw, 0)}/${fixed(hw, 0)} mm`;
@@ -857,35 +880,35 @@ function beamResult(d, last) {
     warn: slsOnly ? deflectionOnlyText(sls) : '',
     govern: governingText(slsOnly ? strength : r.parts),
     detail: `${detail}${r.gk > 0 ? ` · g<sub>k</sub> = ${fixed(r.gk, 3)} ${isPerMetreWall(p) ? 'kN/m²' : 'kN/m'}` : ''}`
-      + ` <button type="button" class="small" data-apply title="E, I und A dieses Profils${b.selfWeight ? ' und sein Eigengewicht' : ''} in die Karte „Träger“ übernehmen (wie in der Desktop-App)">Profil übernehmen</button>`
+      + ` <button type="button" class="small" data-apply title="${b.selfWeight ? t('E, I und A dieses Profils und sein Eigengewicht in die Karte „Träger“ übernehmen (wie in der Desktop-App)') : t('E, I und A dieses Profils in die Karte „Träger“ übernehmen (wie in der Desktop-App)')}">${t('Profil übernehmen')}</button>`
       + `${lines}${cautions.length ? `<br><span class="d-caution">${cautions.join(' · ')}</span>` : ''}`
       + (slsOnly ? deflectionChoice(other && other !== r ? `${other.label}${other.profile.timber ? ` ${other.profile.grade}` : ''}` : '') : failText(fails)),
   });
-  return { top: resultTop(top, table, sketch, caption), steps, part: `Träger in ${steel ? 'Stahl' : 'Holz'}` };
+  return { top: resultTop(top, table, sketch, caption), steps, part: steel ? t('Träger in Stahl') : t('Träger in Holz') };
 }
 
 // ---------- Stütze ----------
 
 function columnInput(c, last) {
   if (c.source === 'manual') {
-    if (!(c.N > 0)) return { error: 'Die Druckkraft N muss eine Zahl grösser als 0 kN sein.' };
+    if (!(c.N > 0)) return { error: t('Die Druckkraft N muss eine Zahl grösser als 0 kN sein.') };
     // wie StatiCulator Web: N_d = γ_F · N (leer = 1.0, N ist dann schon der Bemessungswert)
     const gamma = c.gammaN > 0 ? c.gammaN : 1;
-    if (!(c.L > 0)) return { error: 'Die Stützenlänge muss eine Zahl grösser als 0 m sein.' };
+    if (!(c.L > 0)) return { error: t('Die Stützenlänge muss eine Zahl grösser als 0 m sein.') };
     return { NEd: gamma * c.N, N: c.N, gamma, L: c.L, fromSupport: false };
   }
   // leer = 1.5 wie der Platzhalter und wie eine Datei oder ein Link ohne γ_F (sanitizeDesign)
   if (c.gamma === null || c.gamma === undefined || c.gamma === '') c = { ...c, gamma: 1.5 };
-  if (!(c.gamma > 0)) return { error: 'Der Lastbeiwert muss eine Zahl grösser als 0 sein.' };
-  if (!last || !last.result || !last.result.ok) return { error: 'Das System oben ist noch nicht lösbar. System vervollständigen oder „N und L von Hand“ wählen.' };
+  if (!(c.gamma > 0)) return { error: t('Der Lastbeiwert muss eine Zahl grösser als 0 sein.') };
+  if (!last || !last.result || !last.result.ok) return { error: t('Das System oben ist noch nicht lösbar. System vervollständigen oder „N und L von Hand“ wählen.') };
   // Stütze aus der Skizze (wie StatiCulator Web): ein Lager unter der Achse (Stützenfuss) bzw. darüber (Hänger)
   const col = pickColumn(c, systemColumns(last));
   if (!col) {
-    return { error: 'Im System liegen alle Lager auf der Trägerachse – es gibt keine Stütze. Ein Lager in der Skizze nach unten ziehen (Stützenfuss) oder sein z eingeben: Dann kommen Länge und Normalkraft von dort. Oder „N und L von Hand“ wählen.' };
+    return { error: t('Im System liegen alle Lager auf der Trägerachse – es gibt keine Stütze. Ein Lager in der Skizze nach unten ziehen (Stützenfuss) oder sein z eingeben: Dann kommen Länge und Normalkraft von dort. Oder „N und L von Hand“ wählen.') };
   }
   const support = last.result.reactions.find((r) => r.name === col.name);
   if (Math.abs(col.compression) <= 1e-9) {
-    return { error: `Lager ${escapeHtml(col.name)} nimmt keine senkrechte Kraft auf (${escapeHtml(col.name)}<sub>z</sub> = 0): Der Stab ist ohne Normalkraft.` };
+    return { error: tr`Lager ${escapeHtml(col.name)} nimmt keine senkrechte Kraft auf (${escapeHtml(col.name)}<sub>z</sub> = 0): Der Stab ist ohne Normalkraft.` };
   }
   // Zug: Stab unter der Achse, der den Träger nach unten hält, bzw. Hänger über der Achse – kein Knicken, Zugnachweis
   if (col.compression < -1e-9) return { NEd: -col.compression * c.gamma, Rk: support.Rz, gamma: c.gamma, support, column: col, L: col.L, fromSupport: true, tension: true };
@@ -910,7 +933,9 @@ function columnResult(d, last) {
     ? `L<sub>K,y</sub> = ${fixed(k.LkY, 2)} m, L<sub>K,z</sub> = ${fixed(k.LkZ, 2)} m`
     : `L<sub>K</sub> = ${fixed(k.LkY, 2)} m`;
   if (!(input.NEd > 0)) {
-    return `<p class="d-empty">Keine Druckkraft: ${input.support ? `Lager ${escapeHtml(input.support.name)} hat ${escapeHtml(input.support.name)}<sub>z</sub> = ${det(input.support.Rz)} kN (nach oben positiv).` : ''} „N und L von Hand“ wählen.</p>`;
+    return `<p class="d-empty">${input.support
+      ? tr`Keine Druckkraft: Lager ${escapeHtml(input.support.name)} hat ${escapeHtml(input.support.name)}<sub>z</sub> = ${det(input.support.Rz)} kN (nach oben positiv). „N und L von Hand“ wählen.`
+      : t('Keine Druckkraft:  „N und L von Hand“ wählen.')}</p>`;
   }
   const exposure = EXPOSURES.find((e) => e.id === c.exposure) || EXPOSURES[0];
   const filter = filterOf(c);
@@ -922,7 +947,9 @@ function columnResult(d, last) {
   if (!chosen) chosen = all.lightest;
   const demandText = `N<sub>d</sub> = ${kn(input.NEd)} kN, ${lengthText}`;
   // Rundrohre der Klasse 4 (Schalenbeulen, EN 1993-1-6) weist die App nicht nach: sie fehlen in der Liste
-  const outText = all.unsupported ? ` · ${all.unsupported} Rundrohr${all.unsupported === 1 ? '' : 'e'} der Klasse 4 nicht nachgewiesen` : '';
+  const outText = all.unsupported
+    ? ` · ${all.unsupported === 1 ? tr`${all.unsupported} Rundrohr der Klasse 4 nicht nachgewiesen` : tr`${all.unsupported} Rundrohre der Klasse 4 nicht nachgewiesen`}`
+    : '';
   // EffectiveGradeText: Güte des Profils, sonst die gewählte (bzw. S355) mit *
   const gradeText = (p) => ((String(p.grade).trim() || p.timber) ? p.grade : `${c.grade || 'S355'}*`);
   // Liste wie in StatiCulator Web (shared/design-form.js): N_K,Rd um y und z, der massgebende fett
@@ -936,51 +963,53 @@ function columnResult(d, last) {
   });
   const { head: headRow, body } = columnListParts(listRows, {
     family: new Set(listRows.map((r) => r.family)).size > 1, grade: new Set(listRows.map((r) => r.grade)).size > 1,
-    familyHead: c.material === 'timber' ? 'Holzart' : WORDS.family, gradeHead: c.material === 'timber' ? WORDS.timberGrade : WORDS.grade,
+    familyHead: c.material === 'timber' ? t('Holzart') : t(WORDS.family), gradeHead: c.material === 'timber' ? t(WORDS.timberGrade) : t(WORDS.grade),
   });
-  const table = candidateBox({ head: headRow, body, count: `${countText(all.rows.filter((r) => r.ok).length, all.rows.length)}${outText}`, onlyFit: c.onlyFit, tools: `<span class="d-hint">${demandText} · das leichteste passende oben</span>` });
+  const table = candidateBox({ head: headRow, body, count: `${countText(all.rows.filter((r) => r.ok).length, all.rows.length)}${outText}`, onlyFit: c.onlyFit, tools: `<span class="d-hint">${demandText} · ${t('das leichteste passende oben')}</span>` });
   exp = { kind: 'column', r: null, timber: false, k, fromSupport: input.fromSupport, support: input.support ? input.support.name : '', gamma: input.gamma, table: c.kcTable };
   if (!chosen) {
     // keine Zeile: entweder reicht keins oder die App weist die Profile nicht nach
     const none = !all.rows.length;
     const reason = none && all.unsupported
-      ? `${all.unsupported === 1 ? 'Das Rundrohr ist' : `Alle ${all.unsupported} Rundrohre sind`} in dieser Güte Querschnittsklasse 4 (d/t &gt; 90 ε²): Das örtliche Beulen der Rohrwand (EN 1993-1-6) rechnet die App nicht. Dickeres Rohr, tiefere Güte oder andere Familie wählen.`
-      : none ? 'Kein Profil für diese Filter.' : `N<sub>d</sub> = ${kn(input.NEd)} kN, ${lengthText} – andere Kategorie, Familie, Güte oder kürzere Knicklänge wählen.`;
-    const topHtml = designHead({ title: none ? 'Kein Profil in der Liste' : 'Kein Profil reicht', eta: 2, bar: !none, state: 'bad', verdict: none ? '✕ kein Nachweis' : '', detail: reason });
+      ? (all.unsupported === 1
+        ? t('Das Rundrohr ist in dieser Güte Querschnittsklasse 4 (d/t &gt; 90 ε²): Das örtliche Beulen der Rohrwand (EN 1993-1-6) rechnet die App nicht. Dickeres Rohr, tiefere Güte oder andere Familie wählen.')
+        : tr`Alle ${all.unsupported} Rundrohre sind in dieser Güte Querschnittsklasse 4 (d/t &gt; 90 ε²): Das örtliche Beulen der Rohrwand (EN 1993-1-6) rechnet die App nicht. Dickeres Rohr, tiefere Güte oder andere Familie wählen.`)
+      : none ? t('Kein Profil für diese Filter.') : tr`N<sub>d</sub> = ${kn(input.NEd)} kN, ${lengthText} – andere Kategorie, Familie, Güte oder kürzere Knicklänge wählen.`;
+    const topHtml = designHead({ title: none ? t('Kein Profil in der Liste') : t('Kein Profil reicht'), eta: 2, bar: !none, state: 'bad', verdict: none ? t('✕ kein Nachweis') : '', detail: reason });
     let steps = '';
     if (!none) {
       // wie StatiCulator Web: Last und Knicklänge stehen trotzdem im Lösungsweg
       steps = columnIntro(input, k).html;
     }
-    return { top: `${topHtml}${table}`, steps, part: 'Stütze (Knicken)' };
+    return { top: `${topHtml}${table}`, steps, part: t('Stütze (Knicken)') };
   }
   const r = chosen;
   const p = r.profile;
   exp.r = r;
-  const badge = manual ? '' : ' <span class="d-auto">automatisch gewählt</span>';
+  const badge = manual ? '' : ` <span class="d-auto">${t('automatisch gewählt')}</span>`;
   const sameAxes = Math.abs(r.y.nrd - r.z.nrd) < 1e-9;
   // Kopf wie in StatiCulator Web („HEB 200 · S235“, „C24 · b/h = 120/220 mm“), dazu Lager und Knicklänge (Stützenfinder)
-  const where = input.column ? ` · ${columnLabel(input.column)}` : '';
+  const where = input.column ? ` · ${t(columnLabel(input.column))}` : '';
   // Knicklänge im Kopf wie in StatiCulator Web (shared/design-form.js)
-  const detail = `N<sub>K,Rd</sub> = ${kn(r.nrd)} kN${sameAxes ? '' : ` (Knicken um ${r.axis})`} · N<sub>d</sub> = ${kn(input.NEd)} kN${where} · ${lengthHead(k, { ...c, euler: euler.id })}`;
+  const detail = `N<sub>K,Rd</sub> = ${kn(r.nrd)} kN${sameAxes ? '' : ` ${tr`(Knicken um ${r.axis})`}`} · N<sub>d</sub> = ${kn(input.NEd)} kN${where} · ${lengthHead(k, { ...c, euler: euler.id })}`;
   const top = designHead({
     title: `${p.timber ? `${escapeHtml(p.grade)} · b/h = ${fixed(p.b, 0)}/${fixed(p.h, 0)} mm` : `${escapeHtml(p.name)} · ${escapeHtml(gradeText(p))}`}${badge}`,
     eta: r.eta,
     state: r.ok ? 'good' : 'bad',
-    govern: sameAxes ? 'beide Achsen gleich' : `Knicken um ${r.axis} massgebend`,
+    govern: sameAxes ? t('beide Achsen gleich') : tr`Knicken um ${r.axis} massgebend`,
     detail,
   });
   const label = p.timber ? `b/h = ${fixed(p.b, 0)}/${fixed(p.h, 0)} mm` : escapeHtml(p.name);
-  const caption = sameAxes ? `${label}${p.timber ? '' : ' · beide Achsen gleich'}` : `${label} · <b class="d-sec-red">rot</b>: knickt um ${r.axis}`;
-  return { top: resultTop(top, table, sketchOf(p, sameAxes ? null : r.axis), caption), steps: columnSteps(r, input, k, exposure, c), part: `Stütze in ${p.timber ? 'Holz' : 'Stahl'} (Knicken)` };
+  const caption = sameAxes ? `${label}${p.timber ? '' : ` · ${t('beide Achsen gleich')}`}` : `${label} · ${tr`<b class="d-sec-red">rot</b>: knickt um ${r.axis}`}`;
+  return { top: resultTop(top, table, sketchOf(p, sameAxes ? null : r.axis), caption), steps: columnSteps(r, input, k, exposure, c), part: p.timber ? t('Stütze in Holz (Knicken)') : t('Stütze in Stahl (Knicken)') };
 }
 
 // Länge der Stütze bzw. des Hängers aus der Skizze (wie StatiCulator Web): Höhenunterschied zwischen Achse und Lager
 function sketchLengthLine(col) {
   const L = underlined(`${fixed(col.L, 2)}${unit('m')}`);
   return res(col.below
-    ? `L = z_{\\text{Achse}} - z_{${col.name}} = ${fixed(col.top, 2)} - (${fixed(col.foot, 2)}) = ${L}`
-    : `L = z_{${col.name}} - z_{\\text{Achse}} = ${fixed(col.foot, 2)} - (${fixed(col.top, 2)}) = ${L}`);
+    ? tr`L = z_{\\text{Achse}} - z_{${col.name}} = ${fixed(col.top, 2)} - (${fixed(col.foot, 2)}) = ${L}`
+    : tr`L = z_{${col.name}} - z_{\\text{Achse}} = ${fixed(col.foot, 2)} - (${fixed(col.top, 2)}) = ${L}`);
 }
 
 // Schritte 1 und 2: Last (aus der Skizze mit γ_F oder von Hand, wie in StatiCulator Web) und Knicklänge
@@ -997,9 +1026,9 @@ function columnIntro(input, k) {
       : `N_d = ${force} = ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`);
     const name = escapeHtml(col.name);
     body += note(`${col.below
-      ? `Länge und Normalkraft kommen aus der Skizze: Lager ${name} ist der Stützenfuss, die Auflagerkraft ${name}<sub>z</sub> ist die Normalkraft der Stütze.`
-      : `Länge und Normalkraft kommen aus der Skizze: Lager ${name} liegt über der Achse und drückt nach unten, der Stab dazwischen ist gedrückt.`} γ<sub>F</sub> macht aus dem charakteristischen Wert den Bemessungswert. Das Eigengewicht der Stütze ist nicht eingerechnet.`);
-    html += step(n++, columnLabel(col), 'aus dem System oben', body);
+      ? tr`Länge und Normalkraft kommen aus der Skizze: Lager ${name} ist der Stützenfuss, die Auflagerkraft ${name}<sub>z</sub> ist die Normalkraft der Stütze.`
+      : tr`Länge und Normalkraft kommen aus der Skizze: Lager ${name} liegt über der Achse und drückt nach unten, der Stab dazwischen ist gedrückt.`} ${t('γ<sub>F</sub> macht aus dem charakteristischen Wert den Bemessungswert. Das Eigengewicht der Stütze ist nicht eingerechnet.')}`);
+    html += step(n++, columnLabel(col), t_('aus dem System oben'), body);
   } else {
     html += manualLoadStep(n++, { N: input.N, gamma: input.gamma }, step);
   }
@@ -1018,7 +1047,7 @@ function columnSteps(r, input, k, exposure, c) {
   if (p.timber) {
     const moisture = TIMBER_EXPOSURE[exposure.id] || TIMBER_EXPOSURE[0];
     const out = timberColumnSteps({
-      start: n, r: r.shared, material: r.material, grade: p.grade, etaW: exposure.factor, exposureText: escapeHtml(moisture.text.split(':')[0]),
+      start: n, r: r.shared, material: r.material, grade: p.grade, etaW: exposure.factor, exposureText: escapeHtml(t(moisture.text).split(':')[0]),
       table: c.kcTable, zOwn: k.zOwn,
     }, step);
     html += out.html;
@@ -1032,7 +1061,7 @@ function columnSteps(r, input, k, exposure, c) {
     html += out.html;
     n = out.next;
   }
-  html += proof(n++, axialProofItems('Knicken', 'N_d', 'N_{K,Rd}', input.NEd, r.nrd, r.eta), 'Nachweis');
+  html += proof(n++, axialProofItems(t_('Knicken'), 'N_d', 'N_{K,Rd}', input.NEd, r.nrd, r.eta), 'Nachweis');
   return html;
 }
 
@@ -1056,9 +1085,9 @@ function tensionResult(c, input) {
   }));
   const { head: headRow, body } = tensionListParts(listRows, {
     family: new Set(listRows.map((r) => r.family)).size > 1, grade: new Set(listRows.map((r) => r.grade)).size > 1,
-    familyHead: c.material === 'timber' ? 'Holzart' : WORDS.family, gradeHead: c.material === 'timber' ? WORDS.timberGrade : WORDS.grade,
+    familyHead: c.material === 'timber' ? t('Holzart') : t(WORDS.family), gradeHead: c.material === 'timber' ? t(WORDS.timberGrade) : t(WORDS.grade),
   });
-  const table = candidateBox({ head: headRow, body, count: countText(all.rows.filter((r) => r.ok).length, all.rows.length), onlyFit: c.onlyFit, tools: `<span class="d-hint">N<sub>d</sub> = ${kn(Nd)} kN Zug · kein Knicken · das leichteste passende oben</span>` });
+  const table = candidateBox({ head: headRow, body, count: countText(all.rows.filter((r) => r.ok).length, all.rows.length), onlyFit: c.onlyFit, tools: `<span class="d-hint">${tr`N<sub>d</sub> = ${kn(Nd)} kN Zug · kein Knicken · das leichteste passende oben`}</span>` });
   exp = { kind: 'tension', timber: !!(chosen && chosen.profile.timber), support: s.name, gamma: input.gamma };
   // 1 Zugstab auf dem Lager (nur BeamSmith: die Auflagerkraft zeigt nach unten)
   // wie StatiCulator Web: Zuganker unter der Achse (die Auflagerkraft zeigt nach unten) bzw. Hänger über der Achse
@@ -1067,21 +1096,21 @@ function tensionResult(c, input) {
   const force = col.below ? `-${texName(`${s.name}_z`)}` : texName(`${s.name}_z`);
   let load = sketchLengthLine(col);
   load += res(Math.abs(input.gamma - 1) > 1e-9
-    ? `N_d = \\gamma_F \\cdot ${col.below ? `(${force})` : force} = ${fixed(input.gamma, 2)} \\cdot ${kn(-col.compression)} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{Zug})`
-    : `N_d = ${force} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{Zug})`);
+    ? `N_d = \\gamma_F \\cdot ${col.below ? `(${force})` : force} = ${fixed(input.gamma, 2)} \\cdot ${kn(-col.compression)} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{${t('Zug')}})`
+    : `N_d = ${force} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{${t('Zug')}})`);
   load += note(`${col.below
-    ? `Lager ${escapeHtml(s.name)} liegt unter der Achse, die Auflagerkraft zeigt aber nach unten: Der Stab hält den Träger nach unten fest (Zuganker) und ist auf Zug beansprucht.`
-    : `Lager ${escapeHtml(s.name)} liegt über der Achse und die Auflagerkraft zeigt nach oben: Der Träger hängt an diesem Stab, er ist auf Zug beansprucht.`} Ein gezogener Stab knickt nicht – darum gibt es hier keine Knicklänge, sondern den Zugnachweis. Das Eigengewicht des Stabs ist nicht eingerechnet.`);
-  let html = step(1, title, 'aus dem System oben', load);
+    ? tr`Lager ${escapeHtml(s.name)} liegt unter der Achse, die Auflagerkraft zeigt aber nach unten: Der Stab hält den Träger nach unten fest (Zuganker) und ist auf Zug beansprucht.`
+    : tr`Lager ${escapeHtml(s.name)} liegt über der Achse und die Auflagerkraft zeigt nach oben: Der Träger hängt an diesem Stab, er ist auf Zug beansprucht.`} ${t('Ein gezogener Stab knickt nicht – darum gibt es hier keine Knicklänge, sondern den Zugnachweis. Das Eigengewicht des Stabs ist nicht eingerechnet.')}`);
+  let html = step(1, title, t_('aus dem System oben'), load);
   let n = 2;
   if (!chosen) {
     const none = !all.rows.length;
     const topHtml = designHead({
-      title: none ? 'Kein Profil in der Liste' : 'Kein Profil reicht',
-      eta: 2, bar: !none, state: 'bad', verdict: none ? '✕ kein Nachweis' : '',
-      detail: none ? 'Kein Profil für diese Filter.' : `N<sub>d</sub> = ${kn(Nd)} kN Zug – andere Kategorie, Familie oder Güte wählen.`,
+      title: none ? t('Kein Profil in der Liste') : t('Kein Profil reicht'),
+      eta: 2, bar: !none, state: 'bad', verdict: none ? t('✕ kein Nachweis') : '',
+      detail: none ? t('Kein Profil für diese Filter.') : tr`N<sub>d</sub> = ${kn(Nd)} kN Zug – andere Kategorie, Familie oder Güte wählen.`,
     });
-    return { top: `${topHtml}${table}`, steps: html, part: 'Zugstab (Zug)' };
+    return { top: `${topHtml}${table}`, steps: html, part: t('Zugstab (Zug)') };
   }
   const r = chosen;
   const p = r.profile;
@@ -1090,30 +1119,30 @@ function tensionResult(c, input) {
     const moisture = TIMBER_EXPOSURE[exposure.id] || TIMBER_EXPOSURE[0];
     const out = timberTensionSteps({
       start: n, r: r.shared, material: r.material, grade: p.grade, etaW: exposure.factor,
-      exposureText: escapeHtml(moisture.text.split(':')[0]), auto: !manual,
+      exposureText: escapeHtml(t(moisture.text).split(':')[0]), auto: !manual,
     }, step);
     html += out.html;
     n = out.next;
   } else {
     const out = steelTensionSteps({
       start: n, Nd, fy: r.fy, chosen: r.shared, profile: r.section, grade: r.grade,
-      hint: manual ? 'von Hand gewählt' : 'leichtestes Profil, das reicht',
+      hint: manual ? t_('von Hand gewählt') : t_('leichtestes Profil, das reicht'),
       sketch: String(p.family).trim().toUpperCase() === 'ROR' ? sketchOf(p, null) : undefined,
     }, step);
     html += out.html;
     n = out.next;
   }
-  html += proof(n++, axialProofItems('Zug', 'N_d', 'N_{t,Rd}', Nd, r.nrd, r.eta), 'Nachweis');
-  const badge = manual ? '' : ' <span class="d-auto">automatisch gewählt</span>';
+  html += proof(n++, axialProofItems(t_('Zug'), 'N_d', 'N_{t,Rd}', Nd, r.nrd, r.eta), 'Nachweis');
+  const badge = manual ? '' : ` <span class="d-auto">${t('automatisch gewählt')}</span>`;
   const top = designHead({
     title: `${p.timber ? `${escapeHtml(p.grade)} · b/h = ${fixed(p.b, 0)}/${fixed(p.h, 0)} mm` : `${escapeHtml(p.name)} · ${escapeHtml(gradeText(p))}`}${badge}`,
     eta: r.eta,
     state: r.ok ? 'good' : 'bad',
-    govern: 'Zug massgebend',
-    detail: `N<sub>t,Rd</sub> = ${kn(r.nrd)} kN · N<sub>d</sub> = ${kn(Nd)} kN Zug · ${title}`,
+    govern: t('Zug massgebend'),
+    detail: `N<sub>t,Rd</sub> = ${kn(r.nrd)} kN · ${tr`N<sub>d</sub> = ${kn(Nd)} kN Zug`} · ${t(title)}`,
   });
   const label = p.timber ? `b/h = ${fixed(p.b, 0)}/${fixed(p.h, 0)} mm` : escapeHtml(p.name);
-  return { top: resultTop(top, table, sketchOf(p, null), `${label} · auf Zug trägt die ganze Fläche`), steps: html, part: `Zugstab in ${p.timber ? 'Holz' : 'Stahl'} (Zug)` };
+  return { top: resultTop(top, table, sketchOf(p, null), `${label} · ${t('auf Zug trägt die ganze Fläche')}`), steps: html, part: p.timber ? t('Zugstab in Holz (Zug)') : t('Zugstab in Stahl (Zug)') };
 }
 
 // ---------- Ohne Browser (Tests) ----------
@@ -1173,7 +1202,7 @@ function updateDesignCard() {
     if (info && info.__html !== html) { info.__html = html; info.innerHTML = html; }
   }
   if (!ensureData()) {
-    setResult('<p class="d-empty">Profiltabellen werden geladen …</p>');
+    setResult(`<p class="d-empty">${t('Profiltabellen werden geladen …')}</p>`);
     return;
   }
   explainOn = !!(ctx.getExplain && ctx.getExplain());
@@ -1182,16 +1211,16 @@ function updateDesignCard() {
   // Ungültige Eingabe (rot): nicht mit einem Ersatzwert weiterrechnen, sondern sagen, was fehlt
   const invalid = $('designForm').querySelector('input.invalid');
   if (invalid) {
-    const label = invalid.closest('label') ? invalid.closest('label').querySelector('span').textContent : 'Ein Feld';
-    setResult(`<p class="d-empty"><b class="d-warn">„${escapeHtml(label)}“ ist ungültig</b> (rot markiert). ${escapeHtml(invalid.title || 'Bitte eine gültige Zahl eingeben')}.</p>`);
+    const label = invalid.closest('label') ? invalid.closest('label').querySelector('span').textContent : t('Ein Feld');
+    setResult(`<p class="d-empty">${tr`<b class="d-warn">„${escapeHtml(label)}“ ist ungültig</b> (rot markiert). ${escapeHtml(invalid.title || t('Bitte eine gültige Zahl eingeben'))}.`}</p>`);
     setSteps('');
     return;
   }
   // Oben das Ergebnis (Kopf, Profilliste), der Lösungsweg steht unten in der Karte „Lösungsweg“
   const { top, steps, part } = designOutput(d, last);
-  const what = part || (d.tab === 'beam' ? 'Träger' : 'Stütze (Knicken)');
-  setResult(top + (steps ? '<p class="d-to-steps"><a href="#designSteps">Lösungsweg der Bemessung unten ↓</a></p>' : ''));
-  setSteps(steps ? `<h3 class="sol-part">Bemessung: ${what}</h3>${steps}` : '');
+  const what = part || (d.tab === 'beam' ? t('Träger') : t('Stütze (Knicken)'));
+  setResult(top + (steps ? `<p class="d-to-steps"><a href="#designSteps">${t('Lösungsweg der Bemessung unten ↓')}</a></p>` : ''));
+  setSteps(steps ? `<h3 class="sol-part">${tr`Bemessung: ${what}`}</h3>${steps}` : '');
 }
 
 function setSteps(html) {
@@ -1251,7 +1280,9 @@ function readValue(element) {
   const range = FIELD_RANGES[path] || [1e-9, 1e6];
   const bad = Number.isNaN(value) || (value !== null && (value < range[0] || value > range[1])) || (value === null && REQUIRED.includes(path));
   element.classList.toggle('invalid', bad);
-  element.title = bad ? `Bitte eine Zahl ${range[0] < 1e-6 ? 'grösser als 0' : `ab ${range[0]}`} und höchstens ${range[1]} eingeben` : '';
+  let hint = '';
+  if (bad) hint = range[0] < 1e-6 ? tr`Bitte eine Zahl grösser als 0 und höchstens ${range[1]} eingeben` : tr`Bitte eine Zahl ab ${range[0]} und höchstens ${range[1]} eingeben`;
+  element.title = hint;
   return !bad && Number.isFinite(value) ? value : null;
 }
 

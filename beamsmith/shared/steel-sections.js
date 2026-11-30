@@ -17,6 +17,7 @@
 //                 Rundrohr d/t ≤ 50 ε², 70 ε², 90 ε².
 //
 // Koordinaten: y waagrecht, z senkrecht (Steg in z-Richtung). I_y = ∫ z² dA (starke Achse), I_z = ∫ y² dA.
+import { t_ } from './i18n.js';
 
 export const STEEL = { E: 210000, G: 81000, density: 7850 }; // N/mm², N/mm², kg/m³
 export const STEEL_GRADES = { S235: 235, S355: 355, S460: 460 };
@@ -557,23 +558,25 @@ const LIMITS = {
 //   Walz-U  Steg c = h − 2 t_f − 2 r (innen), Flansch c = b − t_w − r (aussen, 2 ×)
 //   RHS     c = h − 3 t bzw. b − 3 t (innen, je 2 ×; EN 1993-1-1 Tab. 5.2, Fussnote)
 //   CHS     Rohrwand d/t mit dem Aussendurchmesser d = D (Grenzen 50/70/90 ε²; kein Blech nach EN 1993-1-5)
+// name bleibt deutsch (Kennung: crossSectionClass gibt ihn als governing zurück, der Lösungsweg sucht das Teil daran);
+// nur markiert, Anzeige mit t()
 export function plateParts(geom) {
-  if (geom.kind === 'CHS') return [{ name: 'Rohrwand', type: 'tube', along: 'ring', c: geom.D, t: geom.t, count: 1 }];
+  if (geom.kind === 'CHS') return [{ name: t_('Rohrwand'), type: 'tube', along: 'ring', c: geom.D, t: geom.t, count: 1 }];
   if (geom.kind === 'I') {
     return [
-      { name: 'Steg', type: 'internal', along: 'z', c: geom.h - 2 * geom.tf - 2 * geom.r, t: geom.tw, count: 1 },
-      { name: 'Flansch', type: 'outstand', along: 'y', c: (geom.b - geom.tw - 2 * geom.r) / 2, t: geom.tf, count: 4 },
+      { name: t_('Steg'), type: 'internal', along: 'z', c: geom.h - 2 * geom.tf - 2 * geom.r, t: geom.tw, count: 1 },
+      { name: t_('Flansch'), type: 'outstand', along: 'y', c: (geom.b - geom.tw - 2 * geom.r) / 2, t: geom.tf, count: 4 },
     ];
   }
   if (geom.kind === 'U') {
     return [
-      { name: 'Steg', type: 'internal', along: 'z', c: geom.h - 2 * geom.tf - 2 * geom.r, t: geom.tw, count: 1 },
-      { name: 'Flansch', type: 'outstand', along: 'y', c: geom.b - geom.tw - geom.r, t: geom.tf, count: 2 },
+      { name: t_('Steg'), type: 'internal', along: 'z', c: geom.h - 2 * geom.tf - 2 * geom.r, t: geom.tw, count: 1 },
+      { name: t_('Flansch'), type: 'outstand', along: 'y', c: geom.b - geom.tw - geom.r, t: geom.tf, count: 2 },
     ];
   }
   return [
-    { name: 'Wand h', type: 'internal', along: 'z', c: geom.h - 3 * geom.t, t: geom.t, count: 2 },
-    { name: 'Wand b', type: 'internal', along: 'y', c: geom.b - 3 * geom.t, t: geom.t, count: 2 },
+    { name: t_('Wand h'), type: 'internal', along: 'z', c: geom.h - 3 * geom.t, t: geom.t, count: 2 },
+    { name: t_('Wand b'), type: 'internal', along: 'y', c: geom.b - 3 * geom.t, t: geom.t, count: 2 },
   ];
 }
 
