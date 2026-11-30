@@ -27,8 +27,17 @@ function axisZ(axis, x) {
   return points[points.length - 1].z;
 }
 
-// Was geht verloren, wenn ein System aus StatiCulator Web (Höhen, Horizontallasten, geknickte Achse) in BeamSmith
-// geöffnet wird? BeamSmith rechnet einen geraden Träger mit senkrechten Lasten. Liefert kurze Texte für den Hinweis.
+// Höhe eines Lagers über bzw. unter der Achse (Hänger bzw. Stützenfuss) in m, auf der Achse oder ohne z: null.
+// BeamSmith legt die Achse gerade auf z = 0; die Höhe bleibt relativ zur Achse der Datei an dieser Stelle.
+export function supportHeight(axis, s) {
+  if (!s || !isNum(s.z) || !isNum(s.x)) return null;
+  const h = s.z - axisZ(Array.isArray(axis) ? axis : [], s.x);
+  return Math.abs(h) < 1e-9 ? null : Math.round(h * 1000) / 1000;
+}
+
+// Was geht verloren, wenn ein System aus StatiCulator Web (Horizontallasten, geknickte Achse) in BeamSmith
+// geöffnet wird? BeamSmith rechnet einen geraden Träger mit senkrechten Lasten; die Höhe eines Lagers (Stütze,
+// Hänger) bleibt. Liefert kurze Texte für den Hinweis.
 export function staticulatorLosses(raw, { maxSupports = 128, maxLoads = 512 } = {}) {
   if (!looksLikeModel(raw)) return [];
   const lost = [];
@@ -46,11 +55,6 @@ export function staticulatorLosses(raw, { maxSupports = 128, maxLoads = 512 } = 
   }
   if (horizontal.length) lost.push(`${horizontal.length === 1 ? 'Horizontallast' : 'Horizontallasten'} ${horizontal.join(', ')}`);
   const supports = Array.isArray(raw.supports) ? raw.supports : [];
-  const raised = supports
-    .map((s, i) => ({ s, name: s && typeof s.name === 'string' && s.name ? s.name : String.fromCharCode(65 + i) }))
-    .filter(({ s }) => s && isNum(s.z) && isNum(s.x) && Math.abs(s.z - axisZ(axis, s.x)) > 1e-9)
-    .map(({ name }) => name);
-  if (raised.length) lost.push(`Höhe von Lager ${raised.join(', ')} (Stütze bzw. Hänger)`);
   if (supports.length > maxSupports) lost.push(`Lager ab Nummer ${maxSupports + 1} (höchstens ${maxSupports})`);
   const vertical = loads.length - horizontal.length;
   if (vertical > maxLoads) lost.push(`Lasten ab Nummer ${maxLoads + 1} (höchstens ${maxLoads})`);

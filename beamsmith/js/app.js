@@ -1,7 +1,7 @@
 // BeamSmith Web – Oberfläche (Aufbau und Darstellung wie StatiCulator Web)
 import { solve, internalForces, resolveModel, axisZAt, SUPPORT_TYPES, SUPPORT_TEXT, DEFAULT_BEAM, indeterminacy } from './statik.js';
 import { fromDesktopFile, toDesktopFile, isDesktopFile } from './desktop-file.js';
-import { parseFileText, looksLikeModel, staticulatorLosses } from './file-check.js';
+import { parseFileText, looksLikeModel, staticulatorLosses, supportHeight } from './file-check.js';
 import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams, renderDeflection } from '../shared/diagrams.js';
@@ -13,6 +13,8 @@ import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, designBeamL
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
+import { initPhotoImport, resetImport } from '../shared/photo-import.js';
+import { PHOTO_APP, isPhotoTask, photoTaskModel } from './photo-task.js';
 import { exportImage } from '../shared/export-image.js';
 import { flash, flashFigure, changedItems } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
@@ -105,12 +107,11 @@ function sanitizeModel(raw) {
   const shift = axisXs.length >= 2 ? Math.min(...axisXs) : 0;
   const at = (x) => (x === null ? null : Math.round((x - shift) * 1e6) / 1e6);
   if (length === null || length <= 0) length = 6;
-  const supports = (Array.isArray(raw.supports) ? raw.supports : []).slice(0, MAX_SUPPORTS).map((s, i) => ({
-    name: supportName(i),
-    type: SUPPORT_TYPES.includes(s && s.type) ? s.type : 'fest',
-    x: at(numberOrNull(s && s.x)),
-    z: null,
-  }));
+  const supports = (Array.isArray(raw.supports) ? raw.supports : []).slice(0, MAX_SUPPORTS).map((s, i) => {
+    const type = SUPPORT_TYPES.includes(s && s.type) ? s.type : 'fest';
+    // Höhe über bzw. unter der Achse (Hänger bzw. Stützenfuss, wie StatiCulator Web); eine Einspannung liegt auf der Achse
+    return { name: supportName(i), type, x: at(numberOrNull(s && s.x)), z: type === 'einspannung' ? null : supportHeight(raw.axis, s) };
+  });
   const loads = [];
   for (const l of (Array.isArray(raw.loads) ? raw.loads : []).slice(0, MAX_LOADS)) {
     const name = typeof (l && l.name) === 'string' ? l.name.slice(0, 20) : '';
@@ -278,6 +279,7 @@ function renderSupportTable() {
         ${SUPPORT_TYPES.map((type) => `<option value="${type}"${s.type === type ? ' selected' : ''}>${SUPPORT_TEXT[type]}</option>`).join('')}
       </select></td>
       <td><label class="cell"><span>x</span>${input('x', s.x)}</label></td>
+      <td><label class="cell" title="Höhe des Lagers: leer = auf der Achse, unten (z &lt; 0) = Stützenfuss, oben = Hänger. Auch durch Ziehen in der Skizze."><span>z</span>${input('z', s.z, `placeholder="Achse"${s.type === 'einspannung' ? ' disabled' : ''}`)}</label></td>
       <td class="pivot">${pivotShown ? `<label class="pivot-pick" title="Drehpunkt (DP) für die Momentensumme"><input type="radio" name="pivotPick" data-pivot="${escapeHtml(s.name)}"${state.model.pivot === s.name ? ' checked' : ''}>DP</label>` : ''}</td>
       <td class="tools">${many ? `<button type="button" class="icon" data-action="remove-support" title="Lager entfernen" aria-label="Lager ${escapeHtml(s.name)} entfernen">✕</button>` : ''}</td>
     </tr>`);
@@ -520,6 +522,7 @@ const HISTORY_SAME_KEY_MS = 4000; // gleiches Feld: so lange zählt weiteres Tip
 const HISTORY_BURST_MS = 250; // sehr schnelle Folgen (Tastenwiederholung) immer zusammen
 const undoHistory = { undo: [], redo: [], current: null, lastChange: 0, lastKey: null };
 let historyKey = null; // Herkunft der nächsten Änderung (Feld, Pfeiltasten), gesetzt von den Eingaben
+let importDepth = null; // Länge von undoHistory.undo, bei der das System aus dem Foto-Import steht (sonst null)
 
 function modelSnapshot() {
   const { design, ...system } = state.model;
@@ -541,7 +544,10 @@ function recordHistory() {
   const merge = since < HISTORY_BURST_MS || (key !== null && key === undoHistory.lastKey && since < HISTORY_SAME_KEY_MS);
   if (!merge) {
     undoHistory.undo.push(undoHistory.current);
-    if (undoHistory.undo.length > HISTORY_LIMIT) undoHistory.undo.shift();
+    if (undoHistory.undo.length > HISTORY_LIMIT) {
+      undoHistory.undo.shift();
+      if (importDepth !== null) importDepth = Math.max(0, importDepth - 1);
+    }
   }
   undoHistory.lastChange = time;
   undoHistory.lastKey = key;
@@ -573,6 +579,11 @@ function stepHistory(back) {
   renderInputs();
   update();
   updateHistoryButtons();
+  // ↶ vor den Foto-Import zurück: Hinweis „Aus Foto übernommen“ und Originalfoto gehören nicht mehr zum System
+  if (importDepth !== null && undoHistory.undo.length < importDepth) {
+    resetImport();
+    importDepth = null;
+  }
   // was zurückgesetzt bzw. wiederholt wurde, ploppt in Tabelle und Skizze kurz auf
   flashChanges(before, { figure: true });
   toast(back ? 'Rückgängig gemacht' : 'Wiederholt');
@@ -609,6 +620,7 @@ function checkInputs(model) {
   // Lager
   if (!model.supports.length) add('error', 'support', 0, 'x', 'Es gibt noch kein Lager: „+ Lager“.');
   model.supports.forEach((s, i) => {
+    if (Number.isNaN(s.z)) add('error', 'support', i, 'z', `Lager ${s.name}: z ist keine gültige Zahl.`);
     if (!num(s.x)) add('error', 'support', i, 'x', `Lager ${s.name}: x ${missing(s.x)}.`);
     else if (!onBeam(s.x)) add('error', 'support', i, 'x', `Lager ${s.name} liegt nicht auf dem Träger (0 bis ${plain(L)} m).`);
     else if (s.type === 'einspannung' && Math.abs(s.x) > 1e-6 && Math.abs(s.x - L) > 1e-6) add('error', 'support', i, 'type', `Lager ${s.name}: Eine Einspannung geht nur am Trägeranfang (x = 0) oder am Trägerende (x = ${plain(L)} m).`);
@@ -1419,6 +1431,8 @@ function moveDrag(event) {
       support.x = clamp(snapX(s.x + dx), range.min, range.max);
       // Einspannung nur an einem Trägerende: zum näheren Ende springen
       if (support.type === 'einspannung') support.x = s.x + dx < (range.min + range.max) / 2 ? range.min : range.max;
+      // nach unten bzw. oben ziehen: Stützenfuss bzw. Hänger (wie StatiCulator Web), zurück auf die Achse = keine Stütze
+      else dragHeight(support);
       info = `Δx = ${signed(support.x - s.x)} m`;
       break;
     }
@@ -1558,16 +1572,18 @@ function nudgeSteps(dx, dz) {
 }
 
 function nudgeApply(dx, dz, base = null) {
-  // BeamSmith: gerader Träger, nur waagrecht verschieben
+  // BeamSmith: gerader Träger, Lasten und Achse nur waagrecht; ein Lager (ausser der Einspannung) auch in der Höhe:
+  // nach unten Stützenfuss, nach oben Hänger (wie StatiCulator Web)
+  const dzSupport = dz || 0;
   dz = 0;
-  if (!dx && !base) return;
+  if (!dx && !dzSupport && !base) return;
   const svg = $('figure').querySelector('svg');
-  const moveZ = (item) => {
-    if (!dz) return;
+  const moveZ = (item, step = dz) => {
+    if (!step) return;
     const axisHere = axisZModel(item.x);
     const start = Number.isFinite(item.z) ? item.z : axisHere;
     if (!Number.isFinite(start)) return;
-    const value = roundMm(start + dz);
+    const value = roundMm(start + step);
     item.z = Number.isFinite(axisHere) && Math.abs(value - axisHere) < 1e-6 ? null : value;
   };
   const moveNodes = (indices, between) => {
@@ -1585,7 +1601,7 @@ function nudgeApply(dx, dz, base = null) {
       const support = state.model.supports[index];
       if (!support) continue;
       if (Number.isFinite(support.x)) support.x = roundMm(support.x + dx);
-      moveZ(support);
+      if (support.type !== 'einspannung') moveZ(support, dzSupport);
     } else if (kind === 'L') {
       const load = state.model.loads[index];
       if (!load) continue;
@@ -1789,6 +1805,8 @@ function setField(target) {
     // Lagerart: Drehpunkt (DP) gibt es nur beim Träger auf zwei Lagern. Die Tabelle wird dafür neu gezeichnet; die
     // Auswahl behält den Fokus (Tastatur: weitere Pfeile wählen die nächste Lagerart, wie in StatiCulator Web)
     if (table.id === 'supportTable' && field === 'type') {
+      // eine Einspannung liegt auf der Achse (keine Stütze und kein Hänger darunter bzw. darüber)
+      if (item.type === 'einspannung') item.z = null;
       const focused = document.activeElement === target;
       renderSupportTable();
       renderPivotSelect();
@@ -1800,7 +1818,7 @@ function setField(target) {
   const value = parseNumber(target.value);
   // der Wert am Ende einer Streckenlast und das Eigengewicht dürfen leer sein; leer heisst „fehlt“ (null), Text
   // „keine gültige Zahl“ (NaN)
-  const optional = field === 'value2' || field === 'g';
+  const optional = field === 'value2' || field === 'g' || field === 'z';
   if (value === null) {
     target.classList.toggle('invalid', !optional);
     item[field] = null;
@@ -1953,9 +1971,29 @@ function loadExample(id) {
   resetSteps();
   state.exampleId = id;
   clearSelection();
+  resetImport();
   history.replaceState(null, '', location.pathname + location.search);
   renderInputs();
   update();
+}
+
+// Vom Foto-Import erkanntes System übernehmen (Bemessungseinstellungen bleiben, wie beim Beispielwechsel). Gibt
+// zurück, was BeamSmith nicht darstellen kann (Höhen, Horizontallasten …): der Hinweis nennt es eigens.
+function applyPhotoTask(task) {
+  const { model: raw, lost } = photoTaskModel(task, { maxSupports: MAX_SUPPORTS, maxLoads: MAX_LOADS });
+  const model = sanitizeModel({ design: fitDesign(state.model.design, raw, null), ...raw });
+  cancelDrag();
+  rememberCurrent();
+  state.model = model;
+  resetSteps();
+  state.exampleId = '';
+  clearSelection();
+  history.replaceState(null, '', location.pathname + location.search);
+  renderInputs();
+  update();
+  // ↶ hinter diesen Schritt zurück blendet den Hinweis „Aus Foto übernommen“ wieder aus (stepHistory)
+  importDepth = undoHistory.undo.length;
+  return lost;
 }
 
 // ---------- Zuletzt bearbeitet ----------
@@ -2039,6 +2077,7 @@ function restoreRecent(index) {
   resetSteps();
   state.exampleId = '';
   clearSelection();
+  resetImport();
   history.replaceState(null, '', location.pathname + location.search);
   renderInputs();
   update();
@@ -2119,8 +2158,8 @@ function openFile(file) {
       const webModel = data && data.web && data.web.model ? data.web.model : null;
       const fromDesktop = !webModel && isDesktopFile(data);
       const raw = webModel || (data && data.model) || data;
-      // Datei aus StatiCulator Web: H\u00F6hen, Horizontallasten und den Knick der Achse gibt es hier nicht \u2013 beim \u00D6ffnen
-      // sagen, was wegf\u00E4llt, statt es still zu verwerfen
+      // Datei aus StatiCulator Web: Horizontallasten und den Knick der Achse gibt es hier nicht \u2013 beim \u00D6ffnen sagen,
+      // was wegf\u00E4llt, statt es still zu verwerfen (die H\u00F6he eines Lagers bleibt: St\u00FCtze bzw. H\u00E4nger)
       const lost = fromDesktop ? [] : staticulatorLosses(raw, { maxSupports: MAX_SUPPORTS, maxLoads: MAX_LOADS });
       const model = sanitizeModel(raw);
       cancelDrag();
@@ -2145,6 +2184,7 @@ function openFile(file) {
       resetSteps();
       state.exampleId = '';
       clearSelection();
+      resetImport();
       renderInputs();
       update();
       if (fromDesktop) toast(`Datei der Desktop-App geöffnet (Lastbeiwert γF = ${plain(desktopGamma)} wie dort).`);
@@ -3675,6 +3715,7 @@ function init() {
   $('scaleCheck').checked = state.view.scaleMode;
   initTermHover();
   initDiagramCursor();
+  initPhotoImport({ app: PHOTO_APP, isTask: isPhotoTask, apply: applyPhotoTask });
   initSelfCheck({ getLast: () => state.last, getDecimals: () => state.decimals });
   updateSelfCheck();
   // Farbschema der V- und M-Fläche (nur CSS, kein Neuzeichnen nötig)
@@ -3763,6 +3804,7 @@ function init() {
     resetSteps();
     state.exampleId = '';
     clearSelection();
+    resetImport();
     history.replaceState(null, '', location.pathname + location.search);
     renderInputs();
     update();
@@ -3808,6 +3850,8 @@ function init() {
       resetSteps();
       state.exampleId = '';
       clearSelection();
+      // ein anderes System: Hinweis und Originalfoto eines früheren Foto-Imports gehören nicht mehr dazu
+      resetImport();
       renderInputs();
       update();
     } catch (error) {

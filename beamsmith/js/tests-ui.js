@@ -1,7 +1,10 @@
-// Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js)
-import { parseFileText, looksLikeModel, staticulatorLosses } from './file-check.js';
+// Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
+// (js/photo-task.js)
+import { parseFileText, looksLikeModel, staticulatorLosses, supportHeight } from './file-check.js';
 import { emptyModel, EXAMPLES } from './examples.js';
 import { toDesktopFile } from './desktop-file.js';
+import { isPhotoTask, photoTaskModel } from './photo-task.js';
+import { solve, DEFAULT_BEAM } from './statik.js';
 
 export function uiFileChecks() {
   const checks = [];
@@ -26,9 +29,10 @@ export function uiFileChecks() {
     loads: [{ kind: 'F', dir: 'right', value: 5, x: 8, z: 1, name: 'H_1' }, { kind: 'F', dir: 'left', value: 2, x: 3, name: '' }, { kind: 'F', dir: 'down', value: 10, x: 3, z: null, name: '' }],
   };
   const lost = staticulatorLosses(sc);
-  add(lost.length === 3, `StatiCulator-Datei: drei Hinweise (Achse, Horizontallasten, Lagerhöhe) – ${lost.join(' | ')}`);
+  add(lost.length === 2, `StatiCulator-Datei: zwei Hinweise (Achse, Horizontallasten), die Höhe eines Lagers bleibt – ${lost.join(' | ')}`);
   add(lost.some((t) => t.includes('Horizontallasten H_1, H2')), 'Horizontallasten mit ihren Namen (eigener Name bzw. H1, H2 …)');
-  add(lost.some((t) => t.includes('Lager A')) && !lost.some((t) => t.includes('Lager A, B')), 'Höhe nur von Lager A (B liegt auf der Achse)');
+  // Höhe eines Lagers (Stützenfuss, Hänger) bleibt wie in StatiCulator Web, relativ zur Achse an dieser Stelle
+  add(supportHeight(sc.axis, sc.supports[0]) === -3 && supportHeight(sc.axis, sc.supports[1]) === null && supportHeight([{ x: 0, z: 1 }, { x: 4, z: 1 }], { x: 2, z: -1 }) === -2, 'Lagerhöhe bleibt: Lager A 3 m unter der Achse, B auf der Achse; bei angehobener Achse relativ zu ihr');
   add(lost.some((t) => t.includes('Trägerachse')), 'Knick der Achse wird genannt');
   // Lager auf einer schrägen Achse mit z genau auf der Achse: keine Stütze
   add(!staticulatorLosses({ axis: [{ x: 0, z: 0 }, { x: 4, z: 0 }], supports: [{ x: 2, z: 0 }], loads: [] }).length, 'Lager mit z auf der Achse: kein Hinweis');
@@ -36,5 +40,56 @@ export function uiFileChecks() {
   add(EXAMPLES.every((e) => !staticulatorLosses(e.model).length), 'Beispiele von BeamSmith: kein Hinweis');
   const many = { axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }], supports: [{ x: 0 }, { x: 6 }], loads: Array.from({ length: 600 }, () => ({ kind: 'F', dir: 'down', value: 1, x: 3 })) };
   add(staticulatorLosses(many).some((t) => t.includes('512')), 'Mehr als 512 Lasten: Hinweis, dass nur 512 übernommen werden');
+  return checks;
+}
+
+// Foto-Import (js/photo-task.js): Antwort des Foto-Workers ohne Netz ins System übernehmen und nachrechnen
+export function photoTaskChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const close = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 1e-6;
+  // wie sanitizeModel in app.js: Querschnitt, Lagernamen A, B, C … und Drehpunkt dazu
+  const ready = (model) => ({ ...model, beam: { ...DEFAULT_BEAM }, supports: model.supports.map((s, i) => ({ ...s, name: String.fromCharCode(65 + i), z: null })), pivot: 'B' });
+  const reaction = (result, name) => (result.reactions.find((r) => r.name === name) || {});
+
+  add(isPhotoTask({ erkannt: true, length: 6, supports: [], loads: [] }) && !isPhotoTask({ length: 0 }) && !isPhotoTask({}) && !isPhotoTask(null),
+    'Trägeraufgabe nur mit Länge grösser 0');
+  add(isPhotoTask({ axis: [{ x: 0, z: 0 }, { x: 5, z: 0 }] }) && !isPhotoTask({ axis: [{ x: 0, z: 0 }] }), 'Antwort im Format von StatiCulator (Achse) gilt auch');
+
+  // Zweifeldträger mit Kragarm, Lager nicht von links nach rechts geliefert; KI nennt eine Horizontalkraft
+  const answer = {
+    erkannt: true, title: 'Aufgabe 2 – Zweifeldträger', length: 10,
+    supports: [{ type: 'rolle', x: 4 }, { type: 'fest', x: 0 }, { type: 'rolle', x: 8 }],
+    loads: [{ kind: 'q', name: 'q', dir: 'down', value: 10, value2: null, x1: 0, x2: 8 }, { kind: 'F', name: 'F1', dir: 'down', value: 20, x: 10 }],
+    nicht_uebertragen: ['Horizontalkraft H = 5 kN bei x = 10 m', '  '], hinweise: [],
+  };
+  const { model, lost } = photoTaskModel(answer);
+  add(model.title === 'Aufgabe 2 – Zweifeldträger' && model.length === 10 && model.axis[1].x === 10, 'Titel und Länge übernommen, Achse von 0 bis L');
+  add(model.supports.map((s) => `${s.type}@${s.x}`).join(' ') === 'fest@0 rolle@4 rolle@8', 'Lager von links nach rechts sortiert (Namen A, B, C wie im Bild)');
+  add(model.loads[0].kind === 'q' && model.loads[0].value2 === null && model.loads[1].kind === 'F' && model.loads[1].z === null && model.loads[1].name === 'F1', 'Gleichlast ohne Endwert, Einzellast mit Namen');
+  add(lost.length === 1 && lost[0] === 'Horizontalkraft H = 5 kN bei x = 10 m', 'Was BeamSmith nicht darstellen kann, kommt in den Hinweis (leere Texte nicht)');
+  const two = solve(ready(model));
+  // Dreimomentengleichung: M_C = −20 · 2 = −40 kNm, 16 M_B − 160 = −320 → M_B = −10 kNm, A = 20 − 10/4 = 17.5 kN
+  add(two.ok && close(two.reactions.reduce((sum, r) => sum + r.Rz, 0), 100) && close(reaction(two, 'A').Rz, 17.5),
+    `Nachgerechnet: ΣA..C = 100 kN, A = 17.5 kN (${two.ok ? reaction(two, 'A').Rz.toFixed(3) : two.error})`);
+
+  // Kragarm mit Einspannung und Dreieckslast 0 → 6 kN/m über 3 m: 9 kN im Drittelspunkt, Einspannmoment 18 kNm
+  const clamp = photoTaskModel({ erkannt: true, title: ' ', length: 3, supports: [{ type: 'einspannung', x: 0 }], loads: [{ kind: 'q', name: '', dir: 'down', value: 0, value2: 6, x1: 0, x2: 3 }], nicht_uebertragen: [], hinweise: [] });
+  const cantilever = solve(ready(clamp.model));
+  add(clamp.model.title === 'Aufgabe aus Foto' && !clamp.lost.length, 'Ohne Titel: „Aufgabe aus Foto“, nichts verloren');
+  add(cantilever.ok && close(reaction(cantilever, 'A').Rz, 9) && close(Math.abs(reaction(cantilever, 'A').M), 18), 'Einspannung mit Dreieckslast: A = 9 kN, |M_A| = 18 kNm');
+
+  // falls die KI doch eine waagrechte Kraft liefert: fällt beim Übernehmen weg und wird genannt
+  const sideways = photoTaskModel({ erkannt: true, title: 'x', length: 4, supports: [{ type: 'fest', x: 0 }, { type: 'rolle', x: 4 }], loads: [{ kind: 'F', name: 'H', dir: 'right', value: 5, x: 2 }], nicht_uebertragen: [], hinweise: [] });
+  add(sideways.lost.some((t) => t.includes('Horizontallast H')), 'Waagrechte Kraft in der Antwort: Hinweis statt still weglassen');
+
+  // Worker noch ohne Auftrag „beamsmith“: Antwort im Format von StatiCulator wie eine StatiCulator-Datei
+  const old = photoTaskModel({
+    erkannt: true, title: 'Alt', axis: [{ x: 0, z: 0 }, { x: 5, z: 0 }, { x: 5, z: 1 }, { x: 8, z: 1 }],
+    supports: [{ type: 'fest', x: 0, z: -2 }, { type: 'rolle', x: 8, z: null }],
+    loads: [{ kind: 'F', name: 'F', dir: 'down', value: 10, x: 3, z: null }, { kind: 'F', name: 'H', dir: 'left', value: 4, x: 8, z: 1 }], hinweise: [],
+  });
+  add(old.model.axis.length === 4 && old.lost.length === 2 && old.lost.some((t) => t.includes('Trägerachse')) && old.lost.some((t) => t.includes('Horizontallast H')),
+    `Antwort im StatiCulator-Format: Achse und Horizontallast werden genannt, die Lagerhöhe bleibt – ${old.lost.join(' | ')}`);
   return checks;
 }

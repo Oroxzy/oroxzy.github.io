@@ -353,7 +353,7 @@ function sameTensionTests() {
     const model = {
       axis: [{ x: 0, z: 0 }, { x: c.system.length, z: 0 }],
       beam: { E: 210000, I: 8360, A: 53.8 },
-      supports: c.system.supports.map(([type, x], i) => ({ name: 'ABCDEF'[i], type, x, z: null })),
+      supports: c.system.supports.map(([type, x], i) => ({ name: 'ABCDEF'[i], type, x, z: 'ABCDEF'[i] === c.support ? -3 : null })),
       loads: c.system.loads.map((l) => (Number.isFinite(l.F)
         ? { kind: 'F', dir: 'down', value: l.F, x: l.x, name: '' }
         : { kind: 'q', dir: 'down', value: l.q, x1: l.x1, x2: l.x2, name: '' })),
@@ -659,7 +659,8 @@ function solutionFormTests() {
   const model = {
     axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }],
     beam: { E: 210000, I: 8360, A: 53.8 },
-    supports: [{ name: 'A', type: 'fest', x: 0, z: null }, { name: 'B', type: 'rolle', x: 6, z: null }],
+    // Lager B in der Skizze 3 m nach unten gezogen: Stütze aus der Skizze (für den Träger ohne Einfluss)
+    supports: [{ name: 'A', type: 'fest', x: 0, z: null }, { name: 'B', type: 'rolle', x: 6, z: -3 }],
     loads: [{ kind: 'q', dir: 'down', value: 10, x1: 0, x2: 6, name: '' }],
     pivot: 'B',
   };
@@ -759,11 +760,15 @@ function supportColumnTests() {
   const tables = { library: lib() };
   const result = solve(span6);
   const last = { result, forces: internalForces(result) };
-  const column = (extra, explain = false) => {
+  // Stütze auf Lager A: in der Skizze 3 m nach unten gezogen (Stützenfuss), wie in StatiCulator Web
+  const colModel = { ...span6, supports: span6.supports.map((s, i) => (i === 0 ? { ...s, z: -3 } : s)) };
+  const colResult = solve(colModel);
+  const colLast = { result: colResult, forces: internalForces(colResult) };
+  const column = (extra, explain = false, lastOf = colLast, modelOf = colModel) => {
     const d = defaultDesign();
     d.tab = 'column';
     Object.assign(d.column, { source: 'support', support: 'A', gamma: 1.5, L: 3, euler: 2, onlyFit: false }, extra);
-    return renderDesignHtml(d, last, { tables, model: span6, explain });
+    return renderDesignHtml(d, lastOf, { tables, model: modelOf, explain });
   };
   // Holzstütze: die Erklärung zu N_d nennt f_c,0,d / γ_M, nicht γ_M1 = 1.05 (Stahl)
   const wood = column({ material: 'timber', category: 'Holz', family: '', grade: 'C24', profile: '140 x 160|C24' }, true);
@@ -779,6 +784,19 @@ function supportColumnTests() {
   const heb = column({ category: '', family: 'HEB', grade: 'S235', profile: 'HEB 200|S235' });
   const hebRow = (heb.top.match(/<tr data-profile="HEB 200\|[^"]*"[\s\S]*?<\/tr>/) || [''])[0];
   checks.push({ ok: /N<sub>K,Rd,y<\/sub>/.test(square.top) && /N<sub>K,Rd,z<\/sub>/.test(square.top) && squareRow && !squareRow.includes('<b>') && /<b>\d+<\/b>/.test(hebRow), text: 'Stützenliste: N_K,Rd um y und z, massgebend fett (HEB 200), beim quadratischen RRW 140x8 keiner' });
+  // Stütze nur aus der Skizze (wie StatiCulator Web): ohne gezogenes Lager ein Hinweis, L aus dem Höhenunterschied,
+  // ein Lager über der Achse mit Auflagerkraft nach oben ist ein Hänger (Zug)
+  const onAxis = column({ family: 'HEB', grade: 'S235' }, false, last, span6);
+  checks.push({ ok: /alle Lager auf der Trägerachse/.test(onAxis.top) && /nach unten ziehen/.test(onAxis.top) && !onAxis.steps, text: 'Stütze aus der Skizze, alle Lager auf der Achse: Hinweis „Lager in der Skizze nach unten ziehen“' });
+  const lifted = (z) => {
+    const m = { ...span6, supports: span6.supports.map((s, i) => (i === 0 ? { ...s, z } : s)) };
+    const r = solve(m);
+    return column({ family: 'HEB', grade: 'S235' }, false, { result: r, forces: internalForces(r) }, m);
+  };
+  const short = lifted(-2.5);
+  checks.push({ ok: short.top.includes('L<sub>K</sub> = 2.50 m') && short.steps.includes('Stütze auf Lager A') && short.steps.includes('z_{\\text{Achse}} - z_{A}'), text: 'Lager A 2.5 m nach unten gezogen: Stütze mit L_K = 2.50 m aus der Skizze' });
+  const hanger = lifted(2);
+  checks.push({ ok: hanger.steps.includes('Hänger an Lager A') && hanger.steps.includes('\\text{Zug}'), text: 'Lager A 2 m nach oben gezogen, Auflagerkraft nach oben: Hänger auf Zug' });
   // Trägerliste: ✓ nur, wenn auch die Durchbiegung reicht (wie StatiCulator Web und der Ergebniskopf)
   const beamD = defaultDesign();
   beamD.tab = 'beam';

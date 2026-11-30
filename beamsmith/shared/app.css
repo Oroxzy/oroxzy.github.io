@@ -1043,10 +1043,13 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .import-notice p { margin: 3px 0 0; }
 .import-notice ul { margin: 6px 0 0; padding-left: 18px; }
 .import-notice .import-remaining { color: var(--muted); font-size: 12px; }
+/* was die App nicht darstellen kann (BeamSmith: Höhen, Horizontallasten …): eigener Abschnitt im Hinweis */
+.import-notice .import-lost { margin-top: 8px; padding-top: 7px; border-top: 1px solid #f5c26b; }
 .import-close { position: absolute; top: 6px; right: 6px; }
 @media screen {
   html[data-theme="dark"] .import-notice { border-color: #7c5a1d; border-left-color: #f59e0b; background: #2a2214; }
   html[data-theme="dark"] .import-notice strong { color: #fbbf24; }
+  html[data-theme="dark"] .import-notice .import-lost { border-top-color: #7c5a1d; }
   html[data-theme="dark"] .photo-pick { border-color: #3b4656; }
   html[data-theme="dark"] .photo-actions .primary { color: #0f141b; }
 }

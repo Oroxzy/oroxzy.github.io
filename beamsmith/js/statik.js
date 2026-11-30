@@ -437,6 +437,9 @@ export function solve(model) {
 
   if (!supports.length) return fail('Es gibt noch kein Lager.');
   if (!supports.every((s) => isNum(s.x))) return fail('Jedes Lager braucht eine x-Position.');
+  // z mit Text statt Zahl: nicht still auf der Achse rechnen (leer heisst „auf der Achse“), wie StatiCulator Web
+  const badZ = (model.supports || []).findIndex((s) => s && Number.isNaN(s.z));
+  if (badZ >= 0) return fail(`Lager ${supports[badZ] ? supports[badZ].name : String.fromCharCode(65 + badZ)}: z ist keine gültige Zahl.`);
   if (points.some((p) => p.horizontal)) warnings.push('Horizontalkräfte werden in BeamSmith nicht berücksichtigt.');
   const section = beamSection(model);
   if (![section.E, section.I, section.A].every((v) => isNum(v) && v > 0)) return fail('E, I und A des Trägers müssen grösser als 0 sein.');

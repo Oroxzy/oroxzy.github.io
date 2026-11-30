@@ -255,6 +255,47 @@ function supportOptions(last) {
   return last.result.reactions.filter((r) => r.type !== 'einspannung');
 }
 
+// Stützen im System wie in StatiCulator Web: Lager, die in der Skizze nach unten (Stützenfuss) oder oben (Hänger)
+// gezogen sind; die Länge ist der Höhenunterschied zur Achse. Unter der Achse drückt eine Auflagerkraft nach oben
+// auf die Stütze, über der Achse zieht sie am Hänger. Einspannungen liegen immer auf der Achse.
+export function systemColumns(last) {
+  if (!last || !last.result || !last.result.ok) return [];
+  return last.result.reactions
+    .filter((r) => r.type !== 'einspannung' && Number.isFinite(r.axisZ) && Number.isFinite(r.z) && Math.abs(r.axisZ - r.z) > 1e-6)
+    .map((r) => {
+      const below = r.z < r.axisZ;
+      return { name: r.name, type: r.type, x: r.x, L: Math.abs(r.axisZ - r.z), below, top: r.axisZ, foot: r.z, Rz: r.Rz, compression: below ? r.Rz : -r.Rz };
+    });
+}
+
+// Kennung für das Formular: kommt eine Stütze dazu, fällt eine weg oder wechselt eine zwischen Druck und Zug, zeigt
+// es andere Felder (Auswahl des Lagers, Länge und Eulerfall nur bei Druck)
+const columnSignature = (columns) => columns.map((x) => `${x.name}${x.below ? 'u' : 'o'}${x.compression < -1e-9 ? 'z' : 'd'}`).join(',');
+
+// Bezeichnung der Stütze (Schritt, Kopf): wie in StatiCulator Web
+function columnLabel(col) {
+  const name = escapeHtml(col.name);
+  if (col.compression < -1e-9) return col.below ? `Zugstab an Lager ${name}` : `Hänger an Lager ${name}`;
+  return col.below ? `Stütze auf Lager ${name}` : `Druckstab an Lager ${name}`;
+}
+
+// Gewählte Stütze: von Hand ein Lager, sonst (leer) die am stärksten gedrückte
+function pickColumn(c, columns) {
+  if (!columns.length) return null;
+  const named = c.support ? columns.find((x) => x.name === c.support) : null;
+  if (named) return named;
+  return columns.reduce((best, x) => (x.compression > best.compression ? x : best), columns[0]);
+}
+
+// Zeile unter der Auswahl: welche Stütze, Länge aus der Skizze, Auflagerkraft (wie StatiCulator Web)
+function columnInfo(c, last) {
+  if (!last || !last.result || !last.result.ok) return '<span>System oben noch nicht lösbar</span>';
+  const col = pickColumn(c, systemColumns(last));
+  if (!col) return '<b class="d-warn">Kein Lager neben der Achse</b> <span>– ein Lager in der Skizze nach unten ziehen (Stützenfuss) oder nach oben (Hänger), oder sein z eingeben</span>';
+  if (col.compression < -1e-9) return `<span class="d-col-chip">${columnLabel(col)}: L = ${fixed(col.L, 2)} m · N = ${kn(-col.compression)} kN Zug → Zugnachweis</span>`;
+  return `<span class="d-col-chip">${columnLabel(col)}: L = ${fixed(col.L, 2)} m · ${escapeHtml(col.name)}<sub>z</sub> = ${kn(col.Rz)} kN</span>`;
+}
+
 const SUPPORT_NAMES = { fest: 'Gelenklager', rolle: 'Rollenlager', einspannung: 'Einspannung' };
 
 function columnForm(d) {
@@ -263,30 +304,29 @@ function columnForm(d) {
   const filter = filterOf(c);
   const options = data ? columnFilterOptions(data.library, filter) : { categories: [c.category].filter(Boolean), families: [c.family].filter(Boolean), grades: [c.grade].filter(Boolean) };
   const rows = [];
-  const supports = supportOptions(ctx.getLast());
-  supportSignature = supports.map((s) => `${s.name}:${s.type}:${s.x}:${fixed(s.Rz, 2)}`).join(',');
+  const last = ctx.getLast();
+  const columns = systemColumns(last);
+  supportSignature = columnSignature(columns);
   rows.push(materialRow('column.material', c.material));
-  let source = `<span class="d-label">Normalkraft</span>${segmented('column.source', [['support', 'aus Auflager', 'Nd = γF · Bz: Auflagerkraft eines Lagers aus dem System oben'], ['manual', 'N von Hand', 'Druckkraft selbst eingeben, Nd = γF · N (γF = 1.0: N ist schon der Bemessungswert)']], c.source, 'Normalkraft')}`;
-  if (c.source === 'support') {
-    // Lager mit Auflagerkraft nach unten: der Stab darunter ist ein Zugstab
-    source += selectField('column.support', 'Lager', [['', 'grösste Auflagerkraft'], ...supports.map((s) => [s.name, `Lager ${s.name} (${SUPPORT_NAMES[s.type] || s.type}, x = ${fixed(s.x, 2)} m): ${s.name}z = ${fixed(s.Rz, 2)} kN${s.Rz < -1e-9 ? ' – zieht: Zugstab' : ''}`])], c.support)
-      + inputField('column.gamma', 'Lastbeiwert γ<sub>F</sub>', c.gamma, { placeholder: '1.5' });
+  const fromSketch = c.source === 'support';
+  // wie StatiCulator Web: Stütze bzw. Hänger aus der Skizze (Länge = Höhenunterschied) oder N und L von Hand
+  let source = `<span class="d-label">Normalkraft und Länge</span>${segmented('column.source', [['support', 'aus der Skizze', 'Stütze oder Hänger: ein Lager in der Skizze nach unten bzw. oben ziehen; Länge und Auflagerkraft kommen von dort'], ['manual', 'N und L von Hand', 'Druckkraft und Länge selbst eingeben, Nd = γF · N (γF = 1.0: N ist schon der Bemessungswert)']], c.source, 'Normalkraft und Länge')}`;
+  if (fromSketch) {
+    source += (columns.length > 1 ? selectField('column.support', 'an Lager', [['', 'automatisch (Stütze vor Hänger)'], ...columns.map((x) => [x.name, `Lager ${x.name}`])], c.support) : '')
+      + inputField('column.gamma', 'Lastbeiwert γ<sub>F</sub>', c.gamma, { placeholder: '1.5' })
+      + `<span id="designColumnInfo" class="d-take">${columnInfo(c, last)}</span>`;
   } else {
     // wie StatiCulator Web: N mit Lastbeiwert (leer = 1.0)
     source += inputField('column.N', 'N', c.N, { unit: 'kN', placeholder: 'Druck' })
       + inputField('column.gammaN', 'Lastbeiwert γ<sub>F</sub>', c.gammaN, { placeholder: '1.0' });
   }
   rows.push(`<div class="d-row">${source}</div>`);
-  // Zugstab (das gewählte Lager zieht nach unten): kein Knicken – Länge und Eulerfall entfallen (wie StatiCulator Web)
-  const chosenSupport = c.source === 'support' && supports.length
-    ? (c.support && supports.find((s) => s.name === c.support)) || supports.reduce((best, s) => (s.Rz > best.Rz ? s : best), supports[0])
-    : null;
-  const tension = !!chosenSupport && chosenSupport.Rz < -1e-9;
-  if (tension) {
-    rows.push(`<div class="d-row"><span class="d-hint">Lager ${escapeHtml(chosenSupport.name)} zieht nach unten: Der Stab darunter ist ein Zugstab – kein Knicken, darum ohne Länge und Eulerfall.</span></div>`);
-  } else {
-    // Knicklänge wie StatiCulator Web: Eulerfall oder eigenes β, um die schwache Achse z wahlweise anders gehalten
-    rows.push(lengthRows(c));
+  // Zugstab bzw. Hänger (die Auflagerkraft zieht): kein Knicken – Länge und Eulerfall entfallen (wie StatiCulator Web)
+  const col = fromSketch ? pickColumn(c, columns) : null;
+  const tension = !!col && col.compression < -1e-9;
+  if (!tension && !(fromSketch && !col)) {
+    // Knicklänge wie StatiCulator Web: aus der Skizze bzw. von Hand, Eulerfall oder eigenes β, um z wahlweise anders gehalten
+    rows.push(lengthRows(c, { withL: !fromSketch, L: col ? col.L : c.L }));
   }
   rows.push(`<div class="d-row">${filterRow('column', c, options)}`
     + (timber
@@ -421,7 +461,7 @@ function explanation(t) {
   }
   if (x.kind === 'column') {
     // nur BeamSmith: Stütze auf einem Lager des Trägers (StatiCulator erklärt seine Stütze aus der Skizze selbst)
-    if (String(t).replace(/<[^>]+>/g, '').startsWith('Stütze auf Lager')) {
+    if (/^(Stütze auf|Druckstab an) Lager/.test(String(t).replace(/<[^>]+>/g, ''))) {
       return why('Woher kommt N<sub>d</sub>?', [
         `Die Auflagerkraft ${escapeHtml(x.support)}<sub>z</sub> von Lager ${escapeHtml(x.support)} läuft als Normalkraft durch die Stütze darunter. Sie ist charakteristisch (aus den eingegebenen Lasten); γ<sub>F</sub> = ${factor(x.gamma)} macht daraus den Bemessungswert. Einspannungen bietet der Stützenfinder nicht an.`,
         // wie shared/explain.js columnWhy „Bemessungslast“: beim Holz steckt die Sicherheit in f_c,0,d
@@ -831,22 +871,25 @@ function columnInput(c, last) {
     if (!(c.N > 0)) return { error: 'Die Druckkraft N muss eine Zahl grösser als 0 kN sein.' };
     // wie StatiCulator Web: N_d = γ_F · N (leer = 1.0, N ist dann schon der Bemessungswert)
     const gamma = c.gammaN > 0 ? c.gammaN : 1;
-    return { NEd: gamma * c.N, N: c.N, gamma, fromSupport: false };
+    if (!(c.L > 0)) return { error: 'Die Stützenlänge muss eine Zahl grösser als 0 m sein.' };
+    return { NEd: gamma * c.N, N: c.N, gamma, L: c.L, fromSupport: false };
   }
   // leer = 1.5 wie der Platzhalter und wie eine Datei oder ein Link ohne γ_F (sanitizeDesign)
   if (c.gamma === null || c.gamma === undefined || c.gamma === '') c = { ...c, gamma: 1.5 };
   if (!(c.gamma > 0)) return { error: 'Der Lastbeiwert muss eine Zahl grösser als 0 sein.' };
-  if (!last || !last.result || !last.result.ok) return { error: 'Das System oben ist noch nicht lösbar – ohne Auflagerkraft keine Normalkraft. System vervollständigen oder „N von Hand“ wählen.' };
-  const supports = supportOptions(last);
-  if (!supports.length) return { error: 'Im System gibt es nur Einspannungen – der Stützenfinder bietet ihre Auflagerkraft nicht an. „N von Hand“ wählen.' };
-  // HighestSupportRow: ohne Wahl das Lager mit der grössten Auflagerkraft
-  let support = c.support ? supports.find((s) => s.name === c.support) : null;
-  if (!support) support = supports.reduce((best, s) => (s.Rz > best.Rz ? s : best), supports[0]);
-  // Auflagerkraft nach unten: Das Lager zieht den Träger nach unten, der Stab darunter ist ein Zugstab (wie in
-  // StatiCulator Web: kein Knicken, Zugnachweis)
-  if (support.Rz < -1e-9) return { NEd: -support.Rz * c.gamma, Rk: support.Rz, gamma: c.gamma, support, fromSupport: true, tension: true };
-  const Rk = support.Rz > 0 ? support.Rz : 0;
-  return { NEd: Rk * c.gamma, Rk, gamma: c.gamma, support, fromSupport: true };
+  if (!last || !last.result || !last.result.ok) return { error: 'Das System oben ist noch nicht lösbar. System vervollständigen oder „N und L von Hand“ wählen.' };
+  // Stütze aus der Skizze (wie StatiCulator Web): ein Lager unter der Achse (Stützenfuss) bzw. darüber (Hänger)
+  const col = pickColumn(c, systemColumns(last));
+  if (!col) {
+    return { error: 'Im System liegen alle Lager auf der Trägerachse – es gibt keine Stütze. Ein Lager in der Skizze nach unten ziehen (Stützenfuss) oder sein z eingeben: Dann kommen Länge und Normalkraft von dort. Oder „N und L von Hand“ wählen.' };
+  }
+  const support = last.result.reactions.find((r) => r.name === col.name);
+  if (Math.abs(col.compression) <= 1e-9) {
+    return { error: `Lager ${escapeHtml(col.name)} nimmt keine senkrechte Kraft auf (${escapeHtml(col.name)}<sub>z</sub> = 0): Der Stab ist ohne Normalkraft.` };
+  }
+  // Zug: Stab unter der Achse, der den Träger nach unten hält, bzw. Hänger über der Achse – kein Knicken, Zugnachweis
+  if (col.compression < -1e-9) return { NEd: -col.compression * c.gamma, Rk: support.Rz, gamma: c.gamma, support, column: col, L: col.L, fromSupport: true, tension: true };
+  return { NEd: col.compression * c.gamma, Rk: support.Rz, gamma: c.gamma, support, column: col, L: col.L, fromSupport: true };
 }
 
 // Stütze: Liste und Filter wie der Stützenfinder der Desktop-App (Last aus dem Lager mit γ_F oder von Hand,
@@ -854,21 +897,20 @@ function columnInput(c, last) {
 // Rechnung und Lösungsweg gemeinsam mit StatiCulator Web (shared/column-check.js, shared/column-steps.js)
 function columnResult(d, last) {
   const c = d.column;
-  if (!(c.L > 0)) return '<p class="d-empty">Die Stützenlänge muss eine Zahl grösser als 0 m sein.</p>';
   const input = columnInput(c, last);
   if (input.error) return `<p class="d-empty">${input.error}</p>`;
   if (input.tension) return tensionResult(c, input);
   const euler = EULER_CASES.find((e) => e.id === c.euler) || EULER_CASES[1];
   // Knicklängen wie StatiCulator Web (shared/column-check.js): Eulerfall oder eigenes β, um z wahlweise eigene Länge
-  // und Lagerung
-  const k = columnLengths({ L: c.L, euler: euler.id, beta: c.beta, zOwn: c.zOwn, Lz: c.Lz, eulerZ: c.eulerZ, betaZ: c.betaZ });
+  // und Lagerung; L aus der Skizze (Stütze auf dem Lager) bzw. von Hand
+  const k = columnLengths({ L: input.L, euler: euler.id, beta: c.beta, zOwn: c.zOwn, Lz: c.Lz, eulerZ: c.eulerZ, betaZ: c.betaZ });
   const lcrMM = { y: k.LkY * 1000, z: k.LkZ * 1000 };
   // „L_K = 3.00 m“ bzw. „L_K,y = 5.00 m, L_K,z = 2.50 m“ (für Liste und Hinweise)
   const lengthText = k.zOwn
     ? `L<sub>K,y</sub> = ${fixed(k.LkY, 2)} m, L<sub>K,z</sub> = ${fixed(k.LkZ, 2)} m`
     : `L<sub>K</sub> = ${fixed(k.LkY, 2)} m`;
   if (!(input.NEd > 0)) {
-    return `<p class="d-empty">Keine Druckkraft gewählt: ${input.support ? `Lager ${escapeHtml(input.support.name)} hat ${escapeHtml(input.support.name)}<sub>z</sub> = ${det(input.support.Rz)} kN (nach oben positiv). Ein Lager mit Druck wählen oder „N von Hand“.` : ''}</p>`;
+    return `<p class="d-empty">Keine Druckkraft: ${input.support ? `Lager ${escapeHtml(input.support.name)} hat ${escapeHtml(input.support.name)}<sub>z</sub> = ${det(input.support.Rz)} kN (nach oben positiv).` : ''} „N und L von Hand“ wählen.</p>`;
   }
   const exposure = EXPOSURES.find((e) => e.id === c.exposure) || EXPOSURES[0];
   const filter = filterOf(c);
@@ -918,7 +960,7 @@ function columnResult(d, last) {
   const badge = manual ? '' : ' <span class="d-auto">automatisch gewählt</span>';
   const sameAxes = Math.abs(r.y.nrd - r.z.nrd) < 1e-9;
   // Kopf wie in StatiCulator Web („HEB 200 · S235“, „C24 · b/h = 120/220 mm“), dazu Lager und Knicklänge (Stützenfinder)
-  const where = input.fromSupport ? ` · Stütze auf Lager ${escapeHtml(input.support.name)}` : '';
+  const where = input.column ? ` · ${columnLabel(input.column)}` : '';
   // Knicklänge im Kopf wie in StatiCulator Web (shared/design-form.js)
   const detail = `N<sub>K,Rd</sub> = ${kn(r.nrd)} kN${sameAxes ? '' : ` (Knicken um ${r.axis})`} · N<sub>d</sub> = ${kn(input.NEd)} kN${where} · ${lengthHead(k, { ...c, euler: euler.id })}`;
   const top = designHead({
@@ -933,20 +975,31 @@ function columnResult(d, last) {
   return { top: resultTop(top, table, sketchOf(p, sameAxes ? null : r.axis), caption), steps: columnSteps(r, input, k, exposure, c), part: `Stütze in ${p.timber ? 'Holz' : 'Stahl'} (Knicken)` };
 }
 
-// Schritte 1 und 2: Last (BeamSmith: aus dem Lager mit γ_F oder von Hand, wie in StatiCulator Web) und Knicklänge
+// Länge der Stütze bzw. des Hängers aus der Skizze (wie StatiCulator Web): Höhenunterschied zwischen Achse und Lager
+function sketchLengthLine(col) {
+  const L = underlined(`${fixed(col.L, 2)}${unit('m')}`);
+  return res(col.below
+    ? `L = z_{\\text{Achse}} - z_{${col.name}} = ${fixed(col.top, 2)} - (${fixed(col.foot, 2)}) = ${L}`
+    : `L = z_{${col.name}} - z_{\\text{Achse}} = ${fixed(col.foot, 2)} - (${fixed(col.top, 2)}) = ${L}`);
+}
+
+// Schritte 1 und 2: Last (aus der Skizze mit γ_F oder von Hand, wie in StatiCulator Web) und Knicklänge
 function columnIntro(input, k) {
   let html = '';
   let n = 1;
   if (input.fromSupport) {
-    const s = input.support;
-    // wie StatiCulator Web: die Auflagerkraft heisst wie im Lösungsweg oben (B_z), N_d = γ_F · B_z
-    const force = texName(`${s.name}_z`);
-    let body = given(`${escapeHtml(s.name)}<sub>z</sub> = ${kn(input.Rk)} kN: Auflagerkraft von Lager ${escapeHtml(s.name)} (${escapeHtml(SUPPORT_NAMES[s.type] || s.type)}, x = ${fixed(s.x, 2)} m) aus der Berechnung oben`);
+    // wie StatiCulator Web: Länge aus der Skizze, N_d = γ_F · B_z (unter der Achse) bzw. γ_F · (−B_z) (darüber)
+    const col = input.column;
+    const force = col.below ? texName(`${col.name}_z`) : `-${texName(`${col.name}_z`)}`;
+    let body = sketchLengthLine(col);
     body += res(Math.abs(input.gamma - 1) > 1e-9
-      ? `N_d = \\gamma_F \\cdot ${force} = ${fixed(input.gamma, 2)} \\cdot ${kn(input.Rk)} = ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`
+      ? `N_d = \\gamma_F \\cdot ${col.below ? force : `(${force})`} = ${fixed(input.gamma, 2)} \\cdot ${kn(col.compression)} = ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`
       : `N_d = ${force} = ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`);
-    body += note('Die Auflagerkraft läuft als Normalkraft durch die Stütze; γ<sub>F</sub> macht aus dem charakteristischen Wert den Bemessungswert. Das Eigengewicht der Stütze ist nicht eingerechnet.');
-    html += step(n++, `Stütze auf Lager ${escapeHtml(s.name)}`, 'aus dem System oben', body);
+    const name = escapeHtml(col.name);
+    body += note(`${col.below
+      ? `Länge und Normalkraft kommen aus der Skizze: Lager ${name} ist der Stützenfuss, die Auflagerkraft ${name}<sub>z</sub> ist die Normalkraft der Stütze.`
+      : `Länge und Normalkraft kommen aus der Skizze: Lager ${name} liegt über der Achse und drückt nach unten, der Stab dazwischen ist gedrückt.`} γ<sub>F</sub> macht aus dem charakteristischen Wert den Bemessungswert. Das Eigengewicht der Stütze ist nicht eingerechnet.`);
+    html += step(n++, columnLabel(col), 'aus dem System oben', body);
   } else {
     html += manualLoadStep(n++, { N: input.N, gamma: input.gamma }, step);
   }
@@ -1008,13 +1061,17 @@ function tensionResult(c, input) {
   const table = candidateBox({ head: headRow, body, count: countText(all.rows.filter((r) => r.ok).length, all.rows.length), onlyFit: c.onlyFit, tools: `<span class="d-hint">N<sub>d</sub> = ${kn(Nd)} kN Zug · kein Knicken · das leichteste passende oben</span>` });
   exp = { kind: 'tension', timber: !!(chosen && chosen.profile.timber), support: s.name, gamma: input.gamma };
   // 1 Zugstab auf dem Lager (nur BeamSmith: die Auflagerkraft zeigt nach unten)
-  const title = `Zugstab an Lager ${escapeHtml(s.name)}`;
-  const force = texName(`${s.name}_z`);
-  let load = given(`${escapeHtml(s.name)}<sub>z</sub> = ${kn(input.Rk)} kN: Auflagerkraft von Lager ${escapeHtml(s.name)} (${escapeHtml(SUPPORT_NAMES[s.type] || s.type)}, x = ${fixed(s.x, 2)} m) aus der Berechnung oben – sie zeigt nach unten`);
+  // wie StatiCulator Web: Zuganker unter der Achse (die Auflagerkraft zeigt nach unten) bzw. Hänger über der Achse
+  const col = input.column;
+  const title = columnLabel(col);
+  const force = col.below ? `-${texName(`${s.name}_z`)}` : texName(`${s.name}_z`);
+  let load = sketchLengthLine(col);
   load += res(Math.abs(input.gamma - 1) > 1e-9
-    ? `N_d = \\gamma_F \\cdot (-${force}) = ${fixed(input.gamma, 2)} \\cdot ${kn(-input.Rk)} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{Zug})`
-    : `N_d = -${force} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{Zug})`);
-  load += note('Das Lager zieht den Träger nach unten: Der Stab darunter hält ihn fest (Zuganker) und ist auf Zug beansprucht. Ein gezogener Stab knickt nicht – darum gibt es keine Knicklänge, sondern den Zugnachweis. Das Eigengewicht des Stabs ist nicht eingerechnet.');
+    ? `N_d = \\gamma_F \\cdot ${col.below ? `(${force})` : force} = ${fixed(input.gamma, 2)} \\cdot ${kn(-col.compression)} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{Zug})`
+    : `N_d = ${force} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{Zug})`);
+  load += note(`${col.below
+    ? `Lager ${escapeHtml(s.name)} liegt unter der Achse, die Auflagerkraft zeigt aber nach unten: Der Stab hält den Träger nach unten fest (Zuganker) und ist auf Zug beansprucht.`
+    : `Lager ${escapeHtml(s.name)} liegt über der Achse und die Auflagerkraft zeigt nach oben: Der Träger hängt an diesem Stab, er ist auf Zug beansprucht.`} Ein gezogener Stab knickt nicht – darum gibt es hier keine Knicklänge, sondern den Zugnachweis. Das Eigengewicht des Stabs ist nicht eingerechnet.`);
   let html = step(1, title, 'aus dem System oben', load);
   let n = 2;
   if (!chosen) {
@@ -1107,10 +1164,13 @@ function updateDesignCard() {
     setSteps('');
     return;
   }
-  // Lager oder Auflagerkräfte geändert: Auswahl im Formular der Stütze neu aufbauen
+  // Stütze aus der Skizze: kommt eine dazu oder fällt eine weg, das Formular neu aufbauen; Länge und Auflagerkraft
+  // in der Zeile unter der Auswahl immer nachführen (wie StatiCulator Web)
   if (d.tab === 'column' && d.column.source === 'support') {
-    const signature = supportOptions(last).map((s) => `${s.name}:${s.type}:${s.x}:${fixed(s.Rz, 2)}`).join(',');
-    if (signature !== supportSignature) renderDesignForm();
+    if (columnSignature(systemColumns(last)) !== supportSignature) renderDesignForm();
+    const info = $('designColumnInfo');
+    const html = columnInfo(d.column, last);
+    if (info && info.__html !== html) { info.__html = html; info.innerHTML = html; }
   }
   if (!ensureData()) {
     setResult('<p class="d-empty">Profiltabellen werden geladen …</p>');
