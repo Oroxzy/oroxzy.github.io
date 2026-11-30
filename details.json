@@ -19,7 +19,7 @@
       "Spundwandnachweis je Meter Wand: Larssen- und Z-Profile von Hirnböck und Hoesch, dazu Kanaldielen und Leichtprofile",
       "Stützennachweis auf Knicken in Stahl (Knicklinien, Seiten der SZS C4 zum Nachschlagen) und Holz",
       "Vermassung wie im Bauplan, Zeichnen im Massstab, Bild speichern",
-      "Dark Mode, Druck und PDF, Link teilen, Speichern und Öffnen (.bmxj)"
+      "Deutsch und Englisch, Dark Mode, Druck und PDF, Link teilen, Speichern und Öffnen (.bmxj)"
     ],
     "inputs": [
       "Trägerlänge, E, I und A oder ein Profil",
@@ -40,9 +40,9 @@
       "Träger, Stützen und Spundwände schnell vorbemessen"
     ],
     "notes": "BeamSmith ist eine Lern- und Auswahlhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
-    "languages": ["de"],
+    "languages": ["de", "en"],
     "en": {
-      "description": "Continuous beams right in the browser: any number of supports and fixed ends, point, uniform and trapezoidal loads. BeamSmith calculates support reactions, shear force, bending moment and deflection and shows the solution step by step – for statically indeterminate beams with the three-moment equation. With “Herleitung zeigen” (show derivation), the app explains on mouse-over how V, M and the deflection come about at every point. Plus beam and column design in steel and timber with buckling check, sheet pile wall design (Larssen, Z-profiles, trench sheets), dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "description": "Continuous beams right in the browser: any number of supports and fixed ends, point, uniform and trapezoidal loads. BeamSmith calculates support reactions, shear force, bending moment and deflection and shows the solution step by step – for statically indeterminate beams with the three-moment equation. With “Show derivation”, the app explains on mouse-over how V, M and the deflection come about at every point. Plus beam and column design in steel and timber with buckling check, sheet pile wall design (Larssen, Z-profiles, trench sheets), dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
       "card": {
         "line": "For beams with several supports",
         "system": ["Continuous beams", "Fixed ends", "Three-moment equation"],
@@ -56,13 +56,13 @@
         "Support reactions, fixed-end moments, shear force, bending moment and deflection curve with extreme values",
         "Solution steps like a model solution: equilibrium for beams on two supports and cantilevers, three-moment equation for continuous beams",
         "Explanation mode with “Why?” hints for every step",
-        "Derivation of every value in the diagram (checkbox “Herleitung zeigen”): shear force by the method of sections, moment from the shear force areas, deflection as the sum of the contributions of each load",
+        "Derivation of every value in the diagram (checkbox “Show derivation”): shear force by the method of sections, moment from the shear force areas, deflection as the sum of the contributions of each load",
         "Check your own solution: type in support reactions, support and fixed-end moments and see immediately whether they are right",
-        "Beam design with a profile list sorted by utilisation (IPE, HEA, HEB, HEM, UPE, UPN, hollow and circular sections, timber), self-weight and “Profil übernehmen” (apply profile)",
+        "Beam design with a profile list sorted by utilisation (IPE, HEA, HEB, HEM, UPE, UPN, hollow and circular sections, timber), self-weight and “Use section”",
         "Sheet pile wall design per metre of wall: Larssen and Z-profiles from Hirnböck and Hoesch, plus trench sheets and lightweight profiles",
         "Column buckling check in steel (buckling curves, pages of SZS C4 for reference) and timber",
         "Dimensioning like in a construction drawing, drawing to scale, save as image",
-        "Dark mode, print and PDF, share link, save and open (.bmxj)"
+        "German and English, dark mode, print and PDF, share link, save and open (.bmxj)"
       ],
       "inputs": [
         "Beam length, E, I and A or a profile",
@@ -82,7 +82,7 @@
         "Check exercises and exam problems in structural analysis",
         "Quickly size beams, columns and sheet pile walls"
       ],
-      "notes": "BeamSmith is a learning and selection aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline. The app itself is in German."
+      "notes": "BeamSmith is a learning and selection aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline."
     }
   },
   "Fachwerker": {
@@ -275,7 +275,7 @@
       "Bemessung von Stahl- und Holzträgern: Biegung, Querkraft, Querdruck, Durchbiegung, grösste Spannweite",
       "Stützen auf Knicken in Stahl (SIA 263, Seiten der SZS C4 zum Nachschlagen) und Holz (SIA 265, HBT 2021)",
       "Vermassung wie im Bauplan, Zeichnen im Massstab für die Prüfung",
-      "Dark Mode, Druck und PDF, Link teilen, Speichern und Öffnen"
+      "Deutsch und Englisch, Dark Mode, Druck und PDF, Link teilen, Speichern und Öffnen"
     ],
     "inputs": [
       "Achspunkte, Lagerart und Lagerhöhen",
@@ -295,9 +295,9 @@
       "Skizzen im Massstab fürs Blatt vorbereiten"
     ],
     "notes": "StatiCulator ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline (ausser Foto-Import).",
-    "languages": ["de"],
+    "languages": ["de", "en"],
     "en": {
-      "description": "Beams on two supports right in the browser: support reactions with solution steps like a model solution (ΣH, ΣM, ΣV, check), shear force and bending moment diagrams and deflection curve. With “Herleitung zeigen” (show derivation), the app explains on mouse-over how V, M and the deflection come about at every point. Plus design of beams and columns in steel and timber with buckling check, task from photo, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "description": "Beams on two supports right in the browser: support reactions with solution steps like a model solution (ΣH, ΣM, ΣV, check), shear force and bending moment diagrams and deflection curve. With “Show derivation”, the app explains on mouse-over how V, M and the deflection come about at every point. Plus design of beams and columns in steel and timber with buckling check, task from photo, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
       "card": {
         "line": "For beams on two supports",
         "system": ["Horizontal loads", "Solution steps ΣH · ΣM · ΣV"],
@@ -310,14 +310,14 @@
         "Support reactions with solution steps like a model solution: ΣH, ΣM about the chosen pivot, ΣV and check",
         "Explanation mode with “Why?” hints for every step and lever arms in the sketch",
         "Shear force and bending moment diagrams with extreme values and zero points",
-        "Derivation of every value in the diagram (checkbox “Herleitung zeigen”): shear force by the method of sections, moment from the shear force areas, deflection as the sum of the contributions of each load",
+        "Derivation of every value in the diagram (checkbox “Show derivation”): shear force by the method of sections, moment from the shear force areas, deflection as the sum of the contributions of each load",
         "Task from photo: photograph a sketch or worksheet and the system is taken over",
         "Check your own solution: type in your own values and see immediately whether they are right",
         "Deflection curve of the chosen beam with limit values in the span and at cantilevers",
         "Design of steel and timber beams: bending, shear, bearing pressure, deflection, maximum span",
         "Column buckling check in steel (SIA 263, pages of SZS C4 for reference) and timber (SIA 265, HBT 2021)",
         "Dimensioning like in a construction drawing, drawing to scale for the exam",
-        "Dark mode, print and PDF, share link, save and open"
+        "German and English, dark mode, print and PDF, share link, save and open"
       ],
       "inputs": [
         "Axis points, support type and support heights",
@@ -336,7 +336,7 @@
         "Quickly size beams and columns",
         "Prepare sketches to scale for the exam sheet"
       ],
-      "notes": "StatiCulator is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline (except photo import). The app itself is in German."
+      "notes": "StatiCulator is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline (except photo import)."
     }
   }
 }
