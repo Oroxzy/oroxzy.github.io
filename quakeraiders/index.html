@@ -394,6 +394,8 @@
 
         .kachel.gross { grid-column: span 6; }
 
+        .kachel.drittel { grid-column: span 4; }
+
         /* goldene Kante links */
         .kachel::before {
             content: "";
@@ -868,7 +870,8 @@
 
             .kacheln { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
-            .kachel, .kachel.gross { grid-column: auto; }
+            .kachel, .kachel.gross, .kachel.drittel { grid-column: auto; }
+            .kachel.drittel:last-child:nth-child(3n) { grid-column: 1 / -1; }
 
             .bildkacheln { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
@@ -975,6 +978,7 @@
             <a class="display" href="#bewegung" data-t="s1">Bewegung</a>
             <a class="display" href="#hud" data-t="s2">HUD</a>
             <a class="display" href="#bots" data-t="s3">Bots</a>
+            <a class="display" href="#boss" data-t="s5">Boss</a>
             <a class="display" href="#grafik" data-t="s4">Grafik</a>
         </nav>
 
@@ -982,15 +986,15 @@
             <h2 class="display" id="h-anfang" data-t="hAnfang">Wie alles anfing</h2>
             <div class="anfang">
                 <div>
-                    <p data-t="anfang1">Am Anfang stand ein einziger Ton. Der Trefferton von Quake 3 klingt immer gleich – egal, ob der Gegner noch voll ist oder gleich fällt. Die Idee: Der Ton soll verraten, wie viel er noch übrig hat. Je weniger Leben und Rüstung, desto tiefer klingt jeder Treffer, und der Kill am tiefsten.</p>
-                    <p data-t="anfang2">Dann kam eins zum anderen. Erst eine Zielhilfe und Umrisse durch Wände, beides nur im eigenen Spiel gegen Bots – als Messinstrument, um zu verstehen, wie Treffer und Bots funktionieren und wie man Schummler erkennt. Dann der Enterhaken, der Dash und der Stampfer, Blut als Flüssigkeit, ein neuer Renderer, ein eigenes HUD und Bots, die spielen wie Menschen.</p>
-                    <p data-t="anfang3">Heute sind es rund 220 Neuerungen – fast ein neues Spiel. Nur fast: Im Kern ist es immer noch Quake 3. Und im Code heisst der Hauptzweig bis heute „hitsound“.</p>
+                    <p data-t="anfang1">Mich hat an Quake schon immer genervt, dass der kultige Trefferton immer gleich klingt – egal, ob der Gegner noch volles Leben hat oder nur noch mit einem Lebenspunkt herumhüpft. Eigentlich wollte ich nur das ändern: Ich wollte hören, wie viel er noch hat. Je weniger Leben und Rüstung, desto tiefer der Ton. Und der Kill am tiefsten.</p>
+                    <p data-t="anfang2">Tja. Dann kam eins zum anderen. Ein Aimbot und ein Wallhack – nur gegen Bots, weil ich verstehen wollte, wie Treffer und Bots eigentlich funktionieren und wie man Cheater erkennen könnte. Dann wollte ich einen Enterhaken. Dann einen Dash. Dann Bullet Time wie in „Matrix“ von 1999. Dann Blut, das richtig fliesst. Dann einen neuen Renderer, ein eigenes HUD und Bots, die spielen wie Menschen …</p>
+                    <p data-t="anfang3">Heute sind es rund 220 Neuerungen und fast ein neues Spiel. Nur fast – im Kern ist es immer noch Quake 3. Der Branch auf GitHub heisst übrigens bis heute „hitsound“.</p>
                 </div>
                 <figure class="hoerprobe">
                     <video controls preload="none" playsinline poster="media/hoerprobe-mg.jpg" aria-label="Hörprobe mit Ton: Maschinengewehr gegen einen vollen Gegner, jeder Treffer tiefer bis zum Kill" data-t-aria="probeAria">
                         <source src="media/hoerprobe-mg.mp4" type="video/mp4">
                     </video>
-                    <figcaption><b data-t="probeTitel">Hörprobe</b><span data-t="probeT">Mit Ton: das Maschinengewehr gegen einen Gegner mit vollen 100 Leben. Jeder Treffer klingt etwas tiefer, beim Kill folgen der Kill-Ton und der Ansager mit „First Frag“.</span></figcaption>
+                    <figcaption><b data-t="probeTitel">Hörprobe</b><span data-t="probeT">Mit Ton: das Maschinengewehr gegen einen Gegner mit vollen 100 Leben. Zu hören ist der Trefferton aus Quake Champions – wahlweise geht auch der Originalton von Quake 3 oder der aus Quake Live, die Tonhöhe folgt immer dem Restleben. Jeder Treffer klingt etwas tiefer, beim Kill folgen der Kill-Ton und der Ansager mit „First Frag“.</span></figcaption>
                 </figure>
             </div>
         </section>
@@ -1053,7 +1057,7 @@
                     </div>
                     <div class="kachel-text">
                         <h3 class="display" data-t="fZeit">Bullet Time</h3>
-                        <p data-t="fZeitT">Im Spiel gegen Bots läuft auf Tastendruck alles langsamer, nur die Maus bleibt in Echtzeit – genug für einen sauberen Railgun-Treffer. Eine Energieleiste lädt sich mit Punkten wieder auf.</p>
+                        <p data-t="fZeitT">Wie in „Matrix“ (1999): Im Spiel gegen Bots läuft auf Tastendruck alles langsamer, nur die Maus bleibt in Echtzeit – genug für einen sauberen Railgun-Treffer. Eine Energieleiste lädt sich mit Punkten wieder auf.</p>
                     </div>
                 </li>
                 <li class="kachel">
@@ -1272,6 +1276,57 @@
             </ul>
         </section>
 
+        <section class="abschnitt breite" id="boss" aria-labelledby="h-boss">
+            <h2 class="display" id="h-boss" data-t="hBoss">Bosskampf: Vadrigar</h2>
+            <p class="vorspann" data-t="bossVor">Ein Nachbau des Endkampfs aus Quake III Revolution für die PlayStation 2. Solange seine drei Schutzschildgeneratoren laufen, kommst du nicht an Vadrigar heran – erst wenn alle drei zerstört sind, fällt der Schild. Bei 30 Prozent Leben zieht er sich auf seine Plattform zurück und wird fast doppelt so schnell. Dazu Vorspann, Todesszene und Sprechzeilen wie im Original.</p>
+            <p class="vorspann" data-t="bossPlus">Der Kampf war schon damals ziemlich langweilig. Darum habe ich versucht, ihn mit einer zweiten Fassung spannender zu machen: In Arena+ stürzt Vadrigar mit Schwingen herab und greift mit Plasmafächer, Raketenbögen, Lenkraketen, Schwert und Belagerung an. Zwischendurch zieht er sich zurück und heilt sich im Schutzschild, bis du den Generator abschiesst. Vier Stufen bis „Albtraum“, und der letzte Treffer fällt in Bullet Time. Gelungen ist das ehrlich gesagt nur mässig.</p>
+            <ul class="kacheln">
+                <li class="kachel drittel">
+                    <div class="clip" data-clip="media/feat-boss-auftritt.mp4">
+                        <picture>
+                            <source srcset="media/feat-boss-auftritt.webp" type="image/webp">
+                            <img src="media/feat-boss-auftritt.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Vadrigar erscheint in seiner Arena und breitet die Schwingen aus" data-t-alt="bAuftrittAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">Clip</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="bAuftritt">Der Auftritt</h3>
+                        <p data-t="bAuftrittT">Vadrigar erscheint im Vorspann und breitet die Schwingen aus.</p>
+                    </div>
+                </li>
+                <li class="kachel drittel">
+                    <div class="clip" data-clip="media/feat-boss-kampf.mp4">
+                        <picture>
+                            <source srcset="media/feat-boss-kampf.webp" type="image/webp">
+                            <img src="media/feat-boss-kampf.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Kampf gegen Vadrigar in der Arena, oben seine Lebensleiste" data-t-alt="bKampfAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">Clip</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="bKampf">Der Kampf</h3>
+                        <p data-t="bKampfT">Der Schutzschild ist weg, jetzt zählt jeder Treffer – oben zeigt seine Leiste, wie viel er noch hat.</p>
+                    </div>
+                </li>
+                <li class="kachel drittel">
+                    <div class="clip" data-clip="media/feat-boss-finale.mp4">
+                        <picture>
+                            <source srcset="media/feat-boss-finale.webp" type="image/webp">
+                            <img src="media/feat-boss-finale.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Vadrigar ist besiegt: „You fragged Vadrigar“, gleich danach ein weisser Blitz" data-t-alt="bFinaleAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">Clip</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="bFinale">Das Finale</h3>
+                        <p data-t="bFinaleT">Der letzte Treffer, ein weisser Blitz, Blutregen – und „Congratulations, you are victorious“.</p>
+                    </div>
+                </li>
+            </ul>
+            <p class="notiz" data-t="bossHinweis">Die Szenen stammen aus einer älteren Aufnahme, noch mit dem klassischen HUD von Quake 3.</p>
+        </section>
+
         <section class="abschnitt breite" id="grafik" aria-labelledby="h-grafik">
             <h2 class="display" id="h-grafik" data-t="hGrafik">Grafik</h2>
             <ul class="bildkacheln">
@@ -1383,6 +1438,10 @@
                 <div>
                     <dt class="display" data-t="d6">HD-Grafik</dt>
                     <dd data-t="d6t">High Quality Quake 3 von ZerTerO (Figuren, Waffen, Powerups, Menüs), die hochauflösenden Kartentexturen von xcsv, die KI-hochgerechneten Spielertexturen aus Quake 3 Neural Upscale von MamiyaOtaru sowie KI-hochgerechnete Waffentexturen.</dd>
+                </div>
+                <div>
+                    <dt class="display" data-t="d7">Quake III Revolution (PS2)</dt>
+                    <dd data-t="d7t">Vorlage für den Bosskampf. Vadrigars Modell, seine Arena und seine Stimme stammen daraus und liegen nicht auf dieser Seite.</dd>
                 </div>
                 <div>
                     <dt class="display" data-t="d4">Vorbilder</dt>
@@ -1501,7 +1560,7 @@
                     fDashAlt: 'Dash mit Speedlines auf einen Gegner zu',
                     fStampfer: 'Stampfer', fStampferT: 'In der Luft stürzt du mit Feueraura nach unten. Die Druckwelle beim Aufprall macht Schaden, wirft Gegner weg und kann sie betäuben – je höher der Sturz, desto stärker. Du selbst nimmst keinen Fallschaden.',
                     fStampferAlt: 'Sturzflug mit Feueraura, beim Einschlag eine goldene Druckwelle',
-                    fZeit: 'Bullet Time', fZeitT: 'Im Spiel gegen Bots läuft auf Tastendruck alles langsamer, nur die Maus bleibt in Echtzeit – genug für einen sauberen Railgun-Treffer. Eine Energieleiste lädt sich mit Punkten wieder auf.',
+                    fZeit: 'Bullet Time', fZeitT: 'Wie in „Matrix“ (1999): Im Spiel gegen Bots läuft auf Tastendruck alles langsamer, nur die Maus bleibt in Echtzeit – genug für einen sauberen Railgun-Treffer. Eine Energieleiste lädt sich mit Punkten wieder auf.',
                     fZeitAlt: 'Bullet Time: Railgun-Kill in Zeitlupe mit Frag-Banner und der Medaille „Impressive“',
                     fBlut: 'Blut als Flüssigkeit', fBlutT: 'Blut läuft Wände herab, Lachen spritzen bei Schüssen, und wer hindurchläuft, hinterlässt blutige Fussspuren.',
                     fBlutAlt: 'Eine Rakete trifft einen Gegner in der Luft, Blut spritzt auf die Insel',
@@ -1530,12 +1589,28 @@
                     d4: 'Vorbilder', d4t: 'Quake Live und Challenge ProMode Arena (Bewegung, Medaillen), Quake Champions (Dash), Return to Castle Wolfenstein (Blut), DOOM (adaptive Musik).',
                     d5: 'Töne im Video', d5t: 'Einzelne Töne – Treffer, Waffen, Ansager, Blut – stammen aus Quake Champions (die Waffentöne als Paket von Runo), Quake Live und Return to Castle Wolfenstein. Sie liegen nicht auf dieser Seite. Quake, Quake Live, Quake Champions, DOOM und Wolfenstein sind Marken von id Software bzw. ZeniMax Media.',
                     hAnfang: 'Wie alles anfing',
-                    anfang1: 'Am Anfang stand ein einziger Ton. Der Trefferton von Quake 3 klingt immer gleich – egal, ob der Gegner noch voll ist oder gleich fällt. Die Idee: Der Ton soll verraten, wie viel er noch übrig hat. Je weniger Leben und Rüstung, desto tiefer klingt jeder Treffer, und der Kill am tiefsten.',
-                    anfang2: 'Dann kam eins zum anderen. Erst eine Zielhilfe und Umrisse durch Wände, beides nur im eigenen Spiel gegen Bots – als Messinstrument, um zu verstehen, wie Treffer und Bots funktionieren und wie man Schummler erkennt. Dann der Enterhaken, der Dash und der Stampfer, Blut als Flüssigkeit, ein neuer Renderer, ein eigenes HUD und Bots, die spielen wie Menschen.',
-                    anfang3: 'Heute sind es rund 220 Neuerungen – fast ein neues Spiel. Nur fast: Im Kern ist es immer noch Quake 3. Und im Code heisst der Hauptzweig bis heute „hitsound“.',
+                    anfang1: 'Mich hat an Quake schon immer genervt, dass der kultige Trefferton immer gleich klingt – egal, ob der Gegner noch volles Leben hat oder nur noch mit einem Lebenspunkt herumhüpft. Eigentlich wollte ich nur das ändern: Ich wollte hören, wie viel er noch hat. Je weniger Leben und Rüstung, desto tiefer der Ton. Und der Kill am tiefsten.',
+                    anfang2: 'Tja. Dann kam eins zum anderen. Ein Aimbot und ein Wallhack – nur gegen Bots, weil ich verstehen wollte, wie Treffer und Bots eigentlich funktionieren und wie man Cheater erkennen könnte. Dann wollte ich einen Enterhaken. Dann einen Dash. Dann Bullet Time wie in „Matrix“ von 1999. Dann Blut, das richtig fliesst. Dann einen neuen Renderer, ein eigenes HUD und Bots, die spielen wie Menschen …',
+                    anfang3: 'Heute sind es rund 220 Neuerungen und fast ein neues Spiel. Nur fast – im Kern ist es immer noch Quake 3. Der Branch auf GitHub heisst übrigens bis heute „hitsound“.',
                     probeTitel: 'Hörprobe',
-                    probeT: 'Mit Ton: das Maschinengewehr gegen einen Gegner mit vollen 100 Leben. Jeder Treffer klingt etwas tiefer, beim Kill folgen der Kill-Ton und der Ansager mit „First Frag“.',
+                    probeT: 'Mit Ton: das Maschinengewehr gegen einen Gegner mit vollen 100 Leben. Zu hören ist der Trefferton aus Quake Champions – wahlweise geht auch der Originalton von Quake 3 oder der aus Quake Live, die Tonhöhe folgt immer dem Restleben. Jeder Treffer klingt etwas tiefer, beim Kill folgen der Kill-Ton und der Ansager mit „First Frag“.',
                     probeAria: 'Hörprobe mit Ton: Maschinengewehr gegen einen vollen Gegner, jeder Treffer tiefer bis zum Kill',
+                    s5: 'Boss',
+                    hBoss: 'Bosskampf: Vadrigar',
+                    bossVor: 'Ein Nachbau des Endkampfs aus Quake III Revolution für die PlayStation 2. Solange seine drei Schutzschildgeneratoren laufen, kommst du nicht an Vadrigar heran – erst wenn alle drei zerstört sind, fällt der Schild. Bei 30 Prozent Leben zieht er sich auf seine Plattform zurück und wird fast doppelt so schnell. Dazu Vorspann, Todesszene und Sprechzeilen wie im Original.',
+                    bossPlus: 'Der Kampf war schon damals ziemlich langweilig. Darum habe ich versucht, ihn mit einer zweiten Fassung spannender zu machen: In Arena+ stürzt Vadrigar mit Schwingen herab und greift mit Plasmafächer, Raketenbögen, Lenkraketen, Schwert und Belagerung an. Zwischendurch zieht er sich zurück und heilt sich im Schutzschild, bis du den Generator abschiesst. Vier Stufen bis „Albtraum“, und der letzte Treffer fällt in Bullet Time. Gelungen ist das ehrlich gesagt nur mässig.',
+                    bAuftritt: 'Der Auftritt',
+                    bAuftrittT: 'Vadrigar erscheint im Vorspann und breitet die Schwingen aus.',
+                    bAuftrittAlt: 'Vadrigar erscheint in seiner Arena und breitet die Schwingen aus',
+                    bKampf: 'Der Kampf',
+                    bKampfT: 'Der Schutzschild ist weg, jetzt zählt jeder Treffer – oben zeigt seine Leiste, wie viel er noch hat.',
+                    bKampfAlt: 'Kampf gegen Vadrigar in der Arena, oben seine Lebensleiste',
+                    bFinale: 'Das Finale',
+                    bFinaleT: 'Der letzte Treffer, ein weisser Blitz, Blutregen – und „Congratulations, you are victorious“.',
+                    bFinaleAlt: 'Vadrigar ist besiegt: „You fragged Vadrigar“, gleich danach ein weisser Blitz',
+                    bossHinweis: 'Die Szenen stammen aus einer älteren Aufnahme, noch mit dem klassischen HUD von Quake 3.',
+                    d7: 'Quake III Revolution (PS2)',
+                    d7t: 'Vorlage für den Bosskampf. Vadrigars Modell, seine Arena und seine Stimme stammen daraus und liegen nicht auf dieser Seite.',
                     statistik: 'Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies.'
                 },
                 en: {
@@ -1630,7 +1705,7 @@
                     fDashAlt: 'A dash with speed lines towards an opponent',
                     fStampfer: 'Stomp', fStampferT: 'In mid-air you plunge down in a fiery aura. The shock wave on impact deals damage, knocks enemies away and can stun them – the higher the fall, the harder it hits. You take no fall damage yourself.',
                     fStampferAlt: 'A dive with a fiery aura, a golden shock wave on impact',
-                    fZeit: 'Bullet time', fZeitT: 'Against bots, one key slows the game down while your mouse stays in real time – enough for a clean railgun hit. An energy bar recharges as you score.',
+                    fZeit: 'Bullet time', fZeitT: 'Like in “The Matrix” (1999): against bots, one key slows the game down while your mouse stays in real time – enough for a clean railgun hit. An energy bar recharges as you score.',
                     fZeitAlt: 'Bullet time: a railgun kill in slow motion with the frag banner and the “Impressive” medal',
                     fBlut: 'Blood as a fluid', fBlutT: 'Blood runs down walls, pools splash when shot, and whoever walks through them leaves bloody footprints.',
                     fBlutAlt: 'A rocket hits an opponent in mid-air, blood splashes onto the island',
@@ -1659,12 +1734,28 @@
                     d4: 'Inspired by', d4t: 'Quake Live and Challenge ProMode Arena (movement, medals), Quake Champions (dash), Return to Castle Wolfenstein (blood), DOOM (adaptive music).',
                     d5: 'Sounds in the video', d5t: 'Some sounds – hits, weapons, announcer, blood – come from Quake Champions (the weapon sounds as a pack by Runo), Quake Live and Return to Castle Wolfenstein. They are not hosted on this site. Quake, Quake Live, Quake Champions, DOOM and Wolfenstein are trademarks of id Software or ZeniMax Media.',
                     hAnfang: 'How it started',
-                    anfang1: 'It all started with a single sound. The Quake 3 hit sound is always the same – whether the opponent is at full health or about to drop. The idea: the sound should tell you how much they have left. The less health and armour, the deeper each hit sounds, and the kill deepest of all.',
-                    anfang2: 'Then one thing led to another. First an aim assist and outlines through walls, both only in your own game against bots – as a measuring tool to understand how hits and bots work and how to spot cheaters. Then the grappling hook, the dash and the stomp, blood as a fluid, a new renderer, a HUD of its own and bots that play like people.',
-                    anfang3: 'Today there are around 220 additions – almost a new game. Only almost: at its core it is still Quake 3. And in the code, the main branch is still called “hitsound”.',
+                    anfang1: 'One thing always bugged me about Quake: the iconic hit sound is always the same – no matter whether your opponent is at full health or hopping around on one health point. All I really wanted was to change that: I wanted to hear how much they had left. The less health and armour, the deeper the sound. And the kill deepest of all.',
+                    anfang2: 'Well. One thing led to another. An aimbot and a wallhack – against bots only, because I wanted to understand how hits and bots really work and how you might catch cheaters. Then I wanted a grappling hook. Then a dash. Then bullet time like in “The Matrix” from 1999. Then blood that actually flows. Then a new renderer, a HUD of my own and bots that play like people …',
+                    anfang3: 'Today it’s around 220 additions and almost a new game. Only almost – at its core it’s still Quake 3. By the way, the branch on GitHub is still called “hitsound”.',
                     probeTitel: 'Listen',
-                    probeT: 'With sound: the machine gun against an opponent at a full 100 health. Each hit sounds a little deeper; the kill brings the kill sound and the announcer calling “First Frag”.',
+                    probeT: 'With sound: the machine gun against an opponent at a full 100 health. You hear the hit sound from Quake Champions – the original from Quake 3 or the one from Quake Live works too, and the pitch always follows the health left. Each hit sounds a little deeper; the kill brings the kill sound and the announcer calling “First Frag”.',
                     probeAria: 'Sound sample: machine gun against an opponent at full health, each hit deeper until the kill',
+                    s5: 'Boss',
+                    hBoss: 'Boss fight: Vadrigar',
+                    bossVor: 'A remake of the final battle from Quake III Revolution on the PlayStation 2. As long as his three shield generators are running, you can’t get to Vadrigar – only once all three are destroyed does the shield drop. At 30 percent health he retreats to his platform and becomes almost twice as fast. Plus an intro, a death scene and voice lines like in the original.',
+                    bossPlus: 'The fight was pretty boring even back then. So I tried to make it more exciting with a second version: in Arena+, Vadrigar swoops down on wings and attacks with plasma fans, rocket arcs, homing missiles, a sword and a siege. Now and then he pulls back and heals inside his shield until you shoot down the generator. Four levels up to “Nightmare”, and the final hit lands in bullet time. Honestly, that only partly worked.',
+                    bAuftritt: 'The entrance',
+                    bAuftrittT: 'Vadrigar appears in the intro and spreads his wings.',
+                    bAuftrittAlt: 'Vadrigar appears in his arena and spreads his wings',
+                    bKampf: 'The fight',
+                    bKampfT: 'The shield is down, now every hit counts – his bar at the top shows how much he has left.',
+                    bKampfAlt: 'Fighting Vadrigar in the arena, his health bar at the top',
+                    bFinale: 'The finale',
+                    bFinaleT: 'The final hit, a white flash, a rain of blood – and “Congratulations, you are victorious”.',
+                    bFinaleAlt: 'Vadrigar is defeated: “You fragged Vadrigar”, right before a white flash',
+                    bossHinweis: 'These scenes come from an older recording, still with the classic Quake 3 HUD.',
+                    d7: 'Quake III Revolution (PS2)',
+                    d7t: 'The model for the boss fight. Vadrigar’s model, his arena and his voice come from it and are not hosted on this site.',
                     statistik: 'Anonymous visitor statistics with Cloudflare Web Analytics, no cookies.'
                 }
             };
