@@ -1,5 +1,5 @@
 // Tests Datenmodell: Erzeugen, Bereinigen, Erkennen
-import { createModel, createPosition, sanitizeModel, looksLikeModel, renumber, nextPos, LIMITS } from './model.js';
+import { createModel, createPosition, sanitizeModel, looksLikeModel, renumber, nextPos, nextListeNr, LIMITS } from './model.js';
 
 export function testGroups() {
   const checks = [];
@@ -58,5 +58,8 @@ export function testGroups() {
   ] }] } }).projekt.listen[0].positionen;
   checks.push({ ok: rr[0].rolle === 120 && rr[0].form.schenkel[0].R === 'd1' && !('R' in rr[0].form.schenkel[1]) && !('R' in rr[0].form.schenkel[2]), text: 'Rollen: eigener Ø bleibt, R an der Biegung bleibt, ungültiges R und R am letzten Schenkel fallen weg' });
   checks.push({ ok: rr[1].rolle === 'd3' && rr[1].form.schenkel[0].R === 150, text: 'unbekannte Rolle = d3; R «150» wird 150 mm' });
+  checks.push({ ok: nextListeNr('B-001.1') === 'B-001.2' && nextListeNr('50127-101.9') === '50127-101.10' && nextListeNr('L07') === 'L08' && nextListeNr('Decke') === 'Decke.2' && nextListeNr('') === '', text: 'nächste Listen-Nr.: letzte Zahl +1 (führende Nullen bleiben), sonst «.2»' });
+  const two = sanitizeModel({ projekt: { listen: [{ listeNr: 'A' }, { listeNr: 'B', positionen: [{ stk: 3 }] }] } });
+  checks.push({ ok: two.projekt.listen.length === 2 && two.projekt.listen[1].positionen[0].stk === 3, text: 'Projekt mit zwei Listen bleibt beim Bereinigen erhalten' });
   return [{ title: 'Datenmodell', checks }];
 }

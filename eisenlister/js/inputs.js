@@ -117,3 +117,109 @@ export function applyFormText(form, text) {
   }
   return { vorlage: null, params: null, schenkel };
 }
+
+// ---------- Form als Text mit Winkeln (zum Kopieren) ----------
+const cmTxt = (mm) => {
+  const v = Math.round(Number(mm) || 0) / 10;
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+};
+const angTxt = (a) => {
+  const v = Math.round(Number(a) * 10) / 10;
+  return Number.isInteger(v) ? String(v) : v.toFixed(1);
+};
+// «45/90-15/-90-50»: jede Biegung mit Winkel, damit die Form beim Einfügen genau gleich wird
+export function formTextFull(schenkel) {
+  const legs = (Array.isArray(schenkel) ? schenkel : []).filter((s) => Number(s && s.L) > 0);
+  return legs.map((s, i) => `${cmTxt(s.L)}${i < legs.length - 1 ? `/${angTxt(s.A)}` : ''}`).join('-');
+}
+
+// ---------- Schnelleingabe ----------
+// «4 Ø12 45-15-54-50 untere Lage» → Position. Erkannt werden: Stückzahl (erstes Wort, auch «4x», «2×14»),
+// Ø («Ø12», «d12», «D12», «Ø 12»), Biegerolle («d1», «d2», «d3»), Masse in cm («45-15-54-50», Winkel nach «/», eine
+// Zahl = gerader Stab); was nach den Massen steht, ist die Bemerkung. Fehlt Stk., Ø oder Rolle, gilt defaults.
+// Ergebnis { position } oder { error }.
+const ROLL_WORD = /^d[123]$/i;
+const DS_WORD = /^(?:[ØøΦφ∅]|d)\s*(\d{1,2}(?:[.,]\d)?)$/i;
+export function parseQuickLine(text, defaults = {}) {
+  const src = String(text ?? '').trim().replace(/[ØøΦφ∅]\s+(?=\d)/g, 'Ø');
+  if (!src) return { error: 'Leere Zeile.' };
+  const words = src.split(/\s+/);
+  const out = { stk: null, ds: null, rolle: null, formText: null, bemerkung: [] };
+  words.forEach((w, i) => {
+    if (out.formText !== null) { out.bemerkung.push(w); return; }
+    if (i === 0) {
+      const m = /^(.+?)\s*(?:x|×|stk\.?)?$/i.exec(w);
+      const v = m && /^[\d+×xX*()]+$/.test(m[1]) && !/^\d+-/.test(w) ? evalExpr(m[1]) : NaN;
+      if (Number.isFinite(v) && v > 0 && Number.isInteger(v) && (/[x×*+(]|stk/i.test(w) || words.length > 1)) { out.stk = v; return; }
+    }
+    if (ROLL_WORD.test(w)) { out.rolle = w.toLowerCase(); return; }
+    const d = DS_WORD.exec(w);
+    if (d) {
+      const ds = Number(d[1].replace(',', '.'));
+      if (ds >= 4 && ds <= 60) { out.ds = ds; return; }
+    }
+    if (parseFormText(w)) { out.formText = w; return; }
+    out.bemerkung.push(w);
+  });
+  if (out.formText === null) return { error: 'Masse fehlen – z. B. «4 Ø12 45-15-54-50 untere Lage».' };
+  const form = applyFormText({ vorlage: null, params: null, schenkel: [] }, out.formText);
+  return {
+    position: {
+      stk: out.stk ?? defaults.stk ?? 1,
+      ds: out.ds ?? defaults.ds ?? 10,
+      rolle: out.rolle ?? defaults.rolle ?? 'd3',
+      form,
+      bemerkung: out.bemerkung.join(' '),
+    },
+  };
+}
+
+// ---------- Positionen als Tabelle (Kopieren / Einfügen, auch mit Excel) ----------
+// Tabulator-getrennt mit Kopfzeile: Pos. | Stk. | Ø | Form (cm, Winkel nach /) | Rolle | Bemerkung
+export const TSV_HEAD = ['Pos.', 'Stk.', 'Ø', 'Form (cm, Winkel nach /)', 'Rolle', 'Bemerkung'];
+const clean = (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ').trim();
+export function positionsToTsv(positions) {
+  const rows = (positions || []).map((p) => [p.pos, p.stk, p.ds, formTextFull(p.form && p.form.schenkel), typeof p.rolle === 'number' ? `⌀${p.rolle}` : (p.rolle || 'd3'), p.bemerkung].map(clean).join('\t'));
+  return [TSV_HEAD.join('\t'), ...rows].join('\r\n');
+}
+
+// Tabelle (Tabulator oder Semikolon) → { positions, errors }. Mit Kopfzeile zählen die Spalten nach Namen (Stk, Ø,
+// Form, Rolle, Bemerkung; Reihenfolge egal), ohne Kopfzeile in der Reihenfolge von positionsToTsv.
+export function tsvToPositions(text) {
+  const lines = String(text ?? '').split(/\r\n|\n|\r/).filter((l) => l.trim());
+  if (!lines.length) return { positions: [], errors: ['Leer.'] };
+  const sep = lines[0].includes('\t') ? '\t' : ';';
+  const cells = lines.map((l) => l.split(sep).map((c) => c.trim().replace(/^"(.*)"$/, '$1')));
+  const head = cells[0].map((c) => c.toLowerCase());
+  const hasHead = head.some((c) => /stk|form|bemerk|ø|durchm/.test(c));
+  const col = (re, fallback) => {
+    const i = hasHead ? head.findIndex((c) => re.test(c)) : -1;
+    return hasHead ? i : fallback;
+  };
+  const iStk = col(/stk|anzahl/, 1);
+  const iDs = col(/^ø|durchm|^d\b|ø\s*mm/, 2);
+  const iForm = col(/form|masse/, 3);
+  const iRolle = col(/rolle/, 4);
+  const iBem = col(/bemerk/, 5);
+  const positions = [];
+  const errors = [];
+  for (const [n, row] of (hasHead ? cells.slice(1) : cells).entries()) {
+    const line = n + (hasHead ? 2 : 1);
+    const formTxt = iForm >= 0 ? row[iForm] : '';
+    const form = formTxt ? applyFormText({ vorlage: null, params: null, schenkel: [] }, formTxt) : null;
+    if (!form) { errors.push(`Zeile ${line}: Form «${formTxt || '–'}» nicht lesbar`); continue; }
+    const stk = iStk >= 0 ? evalExpr(row[iStk]) : 1;
+    const ds = iDs >= 0 ? Number(String(row[iDs]).replace(/[^\d.,]/g, '').replace(',', '.')) : 10;
+    let rolle = iRolle >= 0 ? String(row[iRolle] || '').trim().toLowerCase() : 'd3';
+    if (/^⌀?\s*\d+$/.test(rolle)) rolle = Number(rolle.replace(/\D/g, ''));
+    else if (!/^d[123]$/.test(rolle)) rolle = 'd3';
+    positions.push({
+      stk: Number.isFinite(stk) && stk >= 0 ? Math.round(stk) : 1,
+      ds: ds > 0 ? ds : 10,
+      rolle,
+      form,
+      bemerkung: iBem >= 0 ? row[iBem] || '' : '',
+    });
+  }
+  return { positions, errors };
+}

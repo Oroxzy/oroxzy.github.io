@@ -1,7 +1,7 @@
 // Datenmodell von Eisenlister Web (ohne DOM).
 //
 //   Datei    { format: 'eisenlister', v: 1, projekt }
-//   Projekt  { id, objekt, adresse, verfasser, unternehmer, listen: [Liste] }   Version 1 zeigt nur listen[0]
+//   Projekt  { id, objekt, adresse, verfasser, unternehmer, listen: [Liste] }   höchstens 50 Listen, die App zeigt eine davon
 //            verfasser = Projektverfasser (Firma, Adresse, Telefon/Mail) für das Deckblatt (RL 4.2.1)
 //   Liste    { id, listeNr, planNr, rev, datum, bauteil, sorte, gez, gepr, liefertermin, bemerkung,
 //              positionen: [Position], zubehoer: [Zubehoer], revisionen: [Revision] }
@@ -183,6 +183,17 @@ export function sanitizeRevision(r) {
     },
   };
 }
+
+// nächste Listen-Nr.: letzte Zahl um 1 erhöhen («B-001.1» → «B-001.2»), sonst «… .2»
+export function nextListeNr(nr) {
+  const s = String(nr || '').trim();
+  if (!s) return '';
+  const m = /^(.*?)(\d+)(\D*)$/.exec(s);
+  if (!m) return `${s}.2`;
+  const n = String(Number(m[2]) + 1).padStart(m[2].length, '0');
+  return `${m[1]}${n}${m[3]}`;
+}
+
 
 export function sanitizeModel(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};

@@ -6,7 +6,7 @@
 import { initZoom, initJumpBar } from '../shared/ui-prefs.js';
 import { parseNumber, escapeHtml, fixed } from '../shared/format.js';
 import { flash } from '../shared/flash.js';
-import { createModel, createListe, sanitizeModel, sanitizePosition, sanitizeZubehoer, newId, nextPos, renumber, ZUBEHOER_ARTEN, LIMITS } from './model.js';
+import { createModel, createListe, sanitizeModel, sanitizeListe, sanitizePosition, sanitizeZubehoer, newId, nextPos, renumber, nextListeNr, ZUBEHOER_ARTEN, LIMITS } from './model.js';
 import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessoryFigures, cleanLegs, minLegFor, rollText, rollLabel, rollDiameter, sanitizeRoll, legRoll, isCustomRoll } from './rebar-core.js';
 import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTemplate, carryRolls } from './shapes.js';
 import { editorSvg, compactSvg, cmText, formText } from './sketch.js';
@@ -17,7 +17,7 @@ import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
 import { renderPrint } from './print.js';
 import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg } from './revision.js';
-import { evalExpr, isExpression, barsFromSpacing, applyFormText } from './inputs.js';
+import { evalExpr, isExpression, barsFromSpacing, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull } from './inputs.js';
 import { exampleModel } from './example.js';
 
 const $ = (id) => document.getElementById(id);
@@ -34,12 +34,19 @@ const state = {
   view: null, // Abbildung der Skizze (für das Ziehen)
   geometry: null,
   selLegs: null,
+  listIndex: 0, // offene Liste im Projekt
 };
 const history = new HistoryStack();
 
-const liste = () => state.model.projekt.listen[0];
+// offene Liste des Projekts (state.listIndex); Ausgaben bekommen eine Sicht nur mit dieser Liste (outputModel)
+const liste = () => {
+  const all = state.model.projekt.listen;
+  if (!(state.listIndex >= 0 && state.listIndex < all.length)) state.listIndex = 0;
+  return all[state.listIndex];
+};
+const outputModel = () => ({ ...state.model, projekt: { ...state.model.projekt, listen: [liste()] } });
 const modelJson = () => JSON.stringify(state.model);
-const snapshot = () => JSON.stringify({ model: state.model, draft: state.draft, editingId: state.editingId });
+const snapshot = () => JSON.stringify({ model: state.model, draft: state.draft, editingId: state.editingId, listIndex: state.listIndex });
 
 function newDraft(over = {}) {
   const tpl = templateById('winkel90');
@@ -72,7 +79,7 @@ let persistAsked = false;
 function saveWorkNow() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  kvSet('arbeit', { model: state.model, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, saved: state.saved });
+  kvSet('arbeit', { model: state.model, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, listIndex: state.listIndex, saved: state.saved });
   if (tabs) tabs.postMessage({ type: 'saved', tab: TAB_ID });
 }
 
@@ -133,11 +140,13 @@ function changeDraft(mutate, { key = null, fields = false } = {}) {
 function restore(text) {
   const s = JSON.parse(text);
   const before = modelJson();
+  const beforeList = state.listIndex;
   state.model = sanitizeModel(s.model);
   state.draft = s.draft;
   state.editingId = s.editingId;
+  state.listIndex = Number.isInteger(s.listIndex) ? s.listIndex : 0;
   scheduleAutosave();
-  if (modelJson() === before) {
+  if (modelJson() === before && state.listIndex === beforeList) {
     // nur der Entwurf hat sich geändert: Liste nicht neu aufbauen
     renderHeadFields();
     renderDraftFields();
@@ -165,8 +174,8 @@ function redo() {
 }
 
 function hasContent(model = state.model) {
-  const l = model.projekt.listen[0];
-  return l.positionen.length > 0 || l.zubehoer.length > 0 || Boolean(model.projekt.objekt || l.bauteil || l.listeNr);
+  return Boolean(model.projekt.objekt) || model.projekt.listen.length > 1
+    || model.projekt.listen.some((l) => l.positionen.length > 0 || l.zubehoer.length > 0 || Boolean(l.bauteil || l.listeNr));
 }
 
 function updateChrome() {
@@ -657,6 +666,317 @@ function initInlineEdit() {
   window.addEventListener('resize', () => placeInlineEdit());
 }
 
+// ---------- Schnelleingabe, Auswahl, Kopieren und Einfügen ----------
+// Schnelleingabe «4 Ø12 45-15-54-50 untere Lage» + Enter legt eine Position an (der Entwurf im Editor bleibt).
+// Auswahl über die Kästchen links (Umschalt-Klick = Bereich): Ø setzen, Stk. vervielfachen, Bemerkung setzen,
+// duplizieren, kopieren, löschen. Kopiert wird als Tabelle (Tabulator, auch für Excel); innerhalb der App bleiben
+// Biegerollen und Vorlagen genau erhalten. Einfügen mit Strg+V (ausserhalb von Textfeldern) oder «Einfügen».
+state.picked = new Set();
+state.clip = null; // { tsv, positions } – zuletzt in der App kopiert
+let lastPick = null;
+
+function pickedPositions() {
+  return liste().positionen.filter((p) => state.picked.has(p.id));
+}
+
+function renderSelBar() {
+  const ids = new Set(liste().positionen.map((p) => p.id));
+  for (const id of [...state.picked]) if (!ids.has(id)) state.picked.delete(id);
+  const n = state.picked.size;
+  $('selBar').hidden = n === 0;
+  $('selCount').textContent = n === 1 ? '1 Position' : `${n} Positionen`;
+  const all = $('posTable').querySelector('#pickAll');
+  if (all) {
+    all.checked = n > 0 && n === ids.size;
+    all.indeterminate = n > 0 && n < ids.size;
+  }
+  $('posTable').querySelectorAll('tr[data-id]').forEach((tr) => {
+    const on = state.picked.has(tr.dataset.id);
+    tr.classList.toggle('row-picked', on);
+    const box = tr.querySelector('.row-pick');
+    if (box) box.checked = on;
+  });
+}
+
+// neue Positionen ans Ende der Liste (neue ids, fortlaufende Nummern); ausgewählt danach
+function appendPositions(list, { select = true } = {}) {
+  const l = liste();
+  const room = LIMITS.positionen - l.positionen.length;
+  if (room <= 0) { toast(`Eine Liste hat höchstens ${LIMITS.positionen} Positionen.`); return 0; }
+  const items = list.slice(0, room);
+  const added = [];
+  changeModel((m) => {
+    const target = m.projekt.listen[state.listIndex];
+    for (const p of items) {
+      const pos = sanitizePosition({ ...clone(p), id: newId(), pos: nextPos(target) }, target.positionen.length);
+      target.positionen.push(pos);
+      added.push(pos.id);
+    }
+  });
+  if (select) {
+    state.picked = new Set(added);
+    renderSelBar();
+  }
+  const rows = added.map((id) => document.querySelector(`#posTable tr[data-id="${id}"]`)).filter(Boolean);
+  if (rows.length) { flash(rows); rows[rows.length - 1].scrollIntoView({ block: 'nearest' }); }
+  if (items.length < list.length) toast(`Nur ${items.length} von ${list.length} eingefügt – höchstens ${LIMITS.positionen} Positionen pro Liste.`, 6000);
+  return added.length;
+}
+
+function copyPicked() {
+  const list = pickedPositions();
+  if (!list.length) return null;
+  const tsv = positionsToTsv(list);
+  state.clip = { tsv, positions: clone(list) };
+  return tsv;
+}
+
+function pasteText(text) {
+  if (!text || !text.trim()) { toast('Die Zwischenablage ist leer.'); return; }
+  let list;
+  if (state.clip && text.replace(/\r\n/g, '\n').trim() === state.clip.tsv.replace(/\r\n/g, '\n').trim()) {
+    list = clone(state.clip.positions); // aus der App: genau gleich (Biegerollen je Biegung, Vorlagen)
+  } else {
+    const r = tsvToPositions(text);
+    if (!r.positions.length) { toast(`Nichts eingefügt: ${r.errors[0] || 'keine Positionen erkannt'}. Erwartet: Tabelle mit Stk., Ø, Form (z. B. 45/90-15/-90-50), Rolle, Bemerkung.`, 8000); return; }
+    list = r.positions;
+    if (r.errors.length) toast(`${r.errors.length} Zeile(n) übersprungen: ${r.errors.slice(0, 2).join('; ')}`, 8000);
+  }
+  const n = appendPositions(list);
+  if (n) toast(`${n} Position${n === 1 ? '' : 'en'} eingefügt – Strg+Z macht es rückgängig.`);
+}
+
+// Änderung an den ausgewählten Positionen; der Entwurf einer davon bearbeiteten Position zieht mit
+function changePicked(mutate) {
+  const ids = new Set(state.picked);
+  changeModel((m) => {
+    for (const p of m.projekt.listen[state.listIndex].positionen) if (ids.has(p.id)) mutate(p);
+  });
+  if (state.editingId && ids.has(state.editingId)) {
+    const p = liste().positionen.find((x) => x.id === state.editingId);
+    if (p) { state.draft.stk = p.stk; state.draft.ds = p.ds; state.draft.bemerkung = p.bemerkung; renderDraftFields(); renderDraftViews(); }
+  }
+  renderSelBar();
+}
+
+function initPicking() {
+  const table = $('posTable');
+  // Kästchen: einzeln, mit Umschalt einen Bereich; Kopfkästchen = alle
+  table.addEventListener('click', (event) => {
+    const box = event.target.closest('.row-pick');
+    if (!box) return;
+    const ids = liste().positionen.map((p) => p.id);
+    const id = box.closest('tr[data-id]').dataset.id;
+    const i = ids.indexOf(id);
+    if (event.shiftKey && lastPick !== null && ids[lastPick]) {
+      const [a, b] = [Math.min(lastPick, i), Math.max(lastPick, i)];
+      for (let k = a; k <= b; k++) { if (box.checked) state.picked.add(ids[k]); else state.picked.delete(ids[k]); }
+    } else if (box.checked) {
+      state.picked.add(id);
+    } else {
+      state.picked.delete(id);
+    }
+    lastPick = i;
+    renderSelBar();
+  });
+  table.addEventListener('change', (event) => {
+    if (event.target.id !== 'pickAll') return;
+    state.picked = event.target.checked ? new Set(liste().positionen.map((p) => p.id)) : new Set();
+    renderSelBar();
+  });
+  $('selDs').addEventListener('change', () => {
+    const ds = Number($('selDs').value);
+    if (ds > 0) changePicked((p) => { p.ds = ds; });
+    $('selDs').value = '';
+  });
+  $('selStk').addEventListener('change', () => {
+    const f = Number($('selStk').value);
+    if (f > 0) changePicked((p) => { p.stk = Math.max(0, Math.round(p.stk * f)); });
+    $('selStk').value = '';
+  });
+  const applyBem = () => {
+    const v = $('selBem').value.slice(0, 200);
+    changePicked((p) => { p.bemerkung = v; });
+    toast(v ? `Bemerkung «${v}» gesetzt.` : 'Bemerkung gelöscht.');
+  };
+  $('selBemApply').addEventListener('click', applyBem);
+  $('selBem').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); applyBem(); } });
+  $('selDup').addEventListener('click', () => {
+    const n = appendPositions(pickedPositions());
+    if (n) toast(`${n} Position${n === 1 ? '' : 'en'} dupliziert (am Ende der Liste, ausgewählt).`);
+  });
+  $('selCopy').addEventListener('click', async () => {
+    const tsv = copyPicked();
+    if (!tsv) return;
+    try {
+      await navigator.clipboard.writeText(tsv);
+      toast(`${state.clip.positions.length} Position(en) kopiert – mit Strg+V hier oder in einer anderen Liste einfügen, auch in Excel.`, 5000);
+    } catch {
+      toast('Kopieren in die Zwischenablage ging nicht – mit Strg+C versuchen.');
+    }
+  });
+  $('selDel').addEventListener('click', () => {
+    const ids = new Set(state.picked);
+    const n = ids.size;
+    changeModel((m) => {
+      const l = m.projekt.listen[state.listIndex];
+      l.positionen = l.positionen.filter((p) => !ids.has(p.id));
+      if (state.editingId && ids.has(state.editingId)) state.editingId = null;
+    });
+    state.picked = new Set();
+    renderSelBar();
+    renderDraftFields();
+    toast(`${n} Position${n === 1 ? '' : 'en'} gelöscht – Strg+Z holt sie zurück.`);
+  });
+  $('selNone').addEventListener('click', () => { state.picked = new Set(); renderSelBar(); });
+  // Einfügen: Knopf (fragt der Browser evtl. nach) oder Strg+V ausserhalb von Textfeldern
+  $('pasteButton').addEventListener('click', async () => {
+    try {
+      pasteText(await navigator.clipboard.readText());
+    } catch {
+      toast('Der Browser gibt die Zwischenablage hier nicht frei – mit Strg+V einfügen.');
+    }
+  });
+  document.addEventListener('paste', (event) => {
+    if (isTextField(document.activeElement) || document.querySelector('dialog[open]')) return;
+    const text = event.clipboardData && event.clipboardData.getData('text/plain');
+    if (!text) return;
+    event.preventDefault();
+    pasteText(text);
+  });
+  // Strg+C mit Auswahl (und ohne markierten Text): Positionen kopieren
+  document.addEventListener('copy', (event) => {
+    if (!state.picked.size || isTextField(document.activeElement) || String(window.getSelection && window.getSelection()).trim()) return;
+    const tsv = copyPicked();
+    if (!tsv) return;
+    event.clipboardData.setData('text/plain', tsv);
+    event.preventDefault();
+    toast(`${state.clip.positions.length} Position(en) kopiert.`);
+  });
+  // Schnelleingabe
+  const quick = $('quickInput');
+  const hint = () => {
+    const txt = quick.value.trim();
+    if (!txt) { $('quickHint').textContent = ''; quick.classList.remove('invalid'); return; }
+    const r = parseQuickLine(txt, { stk: state.draft.stk, ds: state.draft.ds, rolle: state.draft.rolle });
+    quick.classList.remove('invalid');
+    if (r.error) { $('quickHint').textContent = 'Masse fehlen noch (z. B. 45-15-54-50)'; return; }
+    const p = r.position;
+    const tpl = templateById(p.form.vorlage);
+    $('quickHint').textContent = `→ ${p.stk} Stk. · Ø ${p.ds}${p.rolle !== 'd3' ? ` · ${rollLabel(p.rolle)}` : ''} · ${tpl ? tpl.name : 'freie Form'} ${formTextFull(p.form.schenkel)}${p.bemerkung ? ` · «${p.bemerkung}»` : ''}`;
+  };
+  quick.addEventListener('input', hint);
+  quick.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const r = parseQuickLine(quick.value, { stk: state.draft.stk, ds: state.draft.ds, rolle: state.draft.rolle });
+    if (r.error) { quick.classList.add('invalid'); toast(r.error, 6000); return; }
+    if (appendPositions([r.position], { select: false })) {
+      quick.value = '';
+      hint();
+    }
+  });
+}
+
+// ---------- Mehrere Listen pro Projekt ----------
+// Projekt-Karte: alle Listen mit Positionen, Gewicht und Revision, Gesamtgewicht; neue Liste, Liste kopieren,
+// Liste löschen. Gearbeitet wird immer in einer Liste (state.listIndex); Druck und Exporte gelten für sie.
+
+function renderLists() {
+  const all = state.model.projekt.listen;
+  let total = 0;
+  const rows = all.map((l, i) => {
+    const s = summarize(l);
+    total += s.totalKg;
+    const cur = i === state.listIndex;
+    return `<tr data-list="${i}" class="${cur ? 'list-cur' : ''}" tabindex="0" title="${cur ? 'Offene Liste' : 'Liste öffnen'}">`
+      + `<td class="list-mark">${cur ? '●' : ''}</td><td>${esc(l.listeNr || `Liste ${i + 1}`)}</td><td>${esc(l.bauteil || '–')}</td>`
+      + `<td class="num">${l.positionen.length}</td><td class="num">${fixed(s.totalKg, 1)}</td><td class="num">${esc(l.rev || '')}</td></tr>`;
+  });
+  $('listsTable').innerHTML = `<thead><tr><th></th><th>Liste</th><th>Bauteil</th><th class="num">Pos.</th><th class="num">kg</th><th class="num">rev.</th></tr></thead><tbody>${rows.join('')}</tbody>`
+    + (all.length > 1 ? `<tfoot><tr><td></td><td colspan="2">Projekt total</td><td class="num">${all.reduce((n, l) => n + l.positionen.length, 0)}</td><td class="num">${fixed(total, 1)}</td><td></td></tr></tfoot>` : '');
+  // mit mehreren Listen aufgeklappt, solange man die Karte nicht selbst zugeklappt hat
+  if (all.length > 1 && !$('projectCard').dataset.userToggled) $('projectCard').open = true;
+  $('projectSummary').textContent = all.length > 1 ? `${all.length} Listen · ${fixed(total, 1)} kg` : '1 Liste';
+  $('deleteListButton').disabled = all.length < 2;
+  $('newListButton').disabled = all.length >= 50;
+  $('copyListButton').disabled = all.length >= 50;
+}
+
+async function openList(i) {
+  if (i === state.listIndex || !state.model.projekt.listen[i]) return;
+  if (!(await confirmDraft())) return;
+  state.listIndex = i;
+  state.editingId = null;
+  state.picked = new Set();
+  state.draft = newDraft({ ds: state.draft.ds, stk: state.draft.stk, rolle: state.draft.rolle, form: clone(state.draft.form) });
+  markDraftClean();
+  committed();
+  renderAll();
+  const l = liste();
+  toast(`Liste ${l.listeNr || i + 1}${l.bauteil ? ` · ${l.bauteil}` : ''} geöffnet.`);
+}
+
+// neue Liste nach der offenen einfügen und öffnen; copy = Positionen und Zubehör der offenen Liste mitnehmen
+async function addList(copy) {
+  if (!(await confirmDraft())) return;
+  const cur = liste();
+  const fresh = createListe({ sorte: cur.sorte, planNr: cur.planNr, gez: cur.gez, gepr: cur.gepr, listeNr: nextListeNr(cur.listeNr) });
+  if (copy) {
+    fresh.bauteil = cur.bauteil ? `${cur.bauteil} (Kopie)` : '';
+    fresh.liefertermin = cur.liefertermin;
+    fresh.bemerkung = cur.bemerkung;
+    fresh.positionen = cur.positionen.map((p) => ({ ...clone(p), id: newId() }));
+    fresh.zubehoer = cur.zubehoer.map((z) => ({ ...clone(z), id: newId() }));
+  }
+  const at = state.listIndex + 1;
+  state.model.projekt.listen.splice(at, 0, sanitizeListe(fresh));
+  state.listIndex = at;
+  state.editingId = null;
+  state.picked = new Set();
+  markDraftClean();
+  committed();
+  renderAll();
+  $('listHeadCard').open = true;
+  toast(copy ? 'Liste kopiert (ohne Revisionen) und geöffnet.' : 'Neue Liste im Projekt angelegt – Listen-Nr. und Bauteil oben ergänzen.', 5000);
+}
+
+async function deleteList() {
+  const all = state.model.projekt.listen;
+  if (all.length < 2) return;
+  const l = liste();
+  const choice = await askChoice({
+    title: `Liste ${l.listeNr || state.listIndex + 1} löschen?`,
+    text: `${l.positionen.length} Positionen${l.bauteil ? ` (${l.bauteil})` : ''} gehen mit. Strg+Z holt die Liste zurück.`,
+    choices: [{ value: 'del', label: 'Löschen', primary: true }, { value: 'cancel', label: 'Abbrechen' }],
+  });
+  if (choice !== 'del') return;
+  const i = state.listIndex;
+  state.model.projekt.listen.splice(i, 1);
+  state.listIndex = Math.max(0, i - 1);
+  state.editingId = null;
+  state.picked = new Set();
+  state.draft = newDraft({ ds: state.draft.ds, stk: state.draft.stk, rolle: state.draft.rolle });
+  markDraftClean();
+  committed();
+  renderAll();
+}
+
+function initLists() {
+  $('listsTable').addEventListener('click', (event) => {
+    const tr = event.target.closest('tr[data-list]');
+    if (tr) openList(Number(tr.dataset.list));
+  });
+  $('listsTable').addEventListener('keydown', (event) => {
+    const tr = event.target.closest('tr[data-list]');
+    if (tr && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openList(Number(tr.dataset.list)); }
+  });
+  $('projectCard').querySelector('summary').addEventListener('click', () => { $('projectCard').dataset.userToggled = '1'; });
+  $('newListButton').addEventListener('click', () => addList(false));
+  $('copyListButton').addEventListener('click', () => addList(true));
+  $('deleteListButton').addEventListener('click', deleteList);
+}
+
 // Biegung i in der Zeile «Biegerollen» zeigen
 function focusBendRoll(i) {
   renderBendRolls(true);
@@ -1054,8 +1374,9 @@ function renderList() {
     const mark = rs.marks.get(p.id);
     const f = positionFigures(p);
     const issues = checkPosition(p, { fromPalette: Boolean(p.form.vorlage) }).filter((m) => m.level !== 'hint');
-    const sel = p.id === state.editingId ? ' class="row-sel"' : '';
-    return `<tr data-id="${p.id}"${sel}>`
+    const cls = [p.id === state.editingId ? 'row-sel' : '', state.picked.has(p.id) ? 'row-picked' : ''].filter(Boolean).join(' ');
+    return `<tr data-id="${p.id}"${cls ? ` class="${cls}"` : ''}>`
+      + `<td class="pick"><input type="checkbox" class="row-pick" aria-label="Pos. ${p.pos} auswählen"${state.picked.has(p.id) ? ' checked' : ''}></td>`
       + `<td class="pos">${p.pos}${mark ? `<span class="rev-badge" title="geändert oder neu in rev. ${esc(mark)}">${revMarkSvg(mark, { size: 15 })}</span>` : ''}${issues.length ? ` <span class="warn-dot" title="${esc(issues.map((m) => m.text).join('\n'))}">!</span>` : ''}</td>`
       + `<td><input type="text" inputmode="numeric" class="cell-stk" value="${p.stk}" aria-label="Stückzahl Pos. ${p.pos}"></td>`
       + `<td><select class="cell-ds" aria-label="Ø Pos. ${p.pos}">${dsOptions(p.ds)}</select></td>`
@@ -1065,11 +1386,12 @@ function renderList() {
       + `<td class="tools"><button type="button" class="icon" data-act="up" title="nach oben" aria-label="Pos. ${p.pos} nach oben"${i === 0 ? ' disabled' : ''}>↑</button><button type="button" class="icon" data-act="down" title="nach unten" aria-label="Pos. ${p.pos} nach unten"${i === l.positionen.length - 1 ? ' disabled' : ''}>↓</button><button type="button" class="icon" data-act="dup" title="Duplizieren" aria-label="Pos. ${p.pos} duplizieren">⧉</button><button type="button" class="icon" data-act="edit" title="Bearbeiten" aria-label="Pos. ${p.pos} bearbeiten">✎</button><button type="button" class="icon del" data-act="del" title="Löschen" aria-label="Pos. ${p.pos} löschen">✕</button></td>`
       + '</tr>';
   });
-  $('posTable').innerHTML = `<thead><tr><th>Pos.</th><th>Stk.</th><th>Ø</th><th class="num">abgew. L<br>m</th><th class="num">Total<br>m</th><th class="num">kg</th><th>Form (cm)</th><th>Bemerkung</th><th></th></tr></thead>`
-    + `<tbody>${rows.join('') || '<tr><td colspan="9" class="empty">Noch keine Positionen – Form wählen, Masse eingeben, «Hinzufügen». Zum Kennenlernen: <button type="button" class="link-button" data-example>Beispielliste laden</button></td></tr>'}</tbody>`;
+  $('posTable').innerHTML = `<thead><tr><th class="pick"><input type="checkbox" id="pickAll" aria-label="Alle Positionen auswählen" title="Alle auswählen"></th><th>Pos.</th><th>Stk.</th><th>Ø</th><th class="num">abgew. L<br>m</th><th class="num">Total<br>m</th><th class="num">kg</th><th>Form (cm)</th><th>Bemerkung</th><th></th></tr></thead>`
+    + `<tbody>${rows.join('') || '<tr><td colspan="10" class="empty">Noch keine Positionen – Form wählen, Masse eingeben, «Hinzufügen». Zum Kennenlernen: <button type="button" class="link-button" data-example>Beispielliste laden</button></td></tr>'}</tbody>`;
   $('posCount').textContent = l.positionen.length ? `(${l.positionen.length})` : '';
   $('renumberButton').disabled = l.positionen.length < 2;
   $('sortButton').disabled = l.positionen.length < 2;
+  renderSelBar();
 }
 
 function initList() {
@@ -1090,10 +1412,10 @@ function initList() {
         return;
       }
       changeModel((m) => {
-        const list = m.projekt.listen[0].positionen;
+        const list = m.projekt.listen[state.listIndex].positionen;
         if (act.dataset.act === 'up' && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
         if (act.dataset.act === 'down' && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
-        if (act.dataset.act === 'dup') list.splice(i + 1, 0, { ...clone(list[i]), id: newId(), pos: nextPos(m.projekt.listen[0]) });
+        if (act.dataset.act === 'dup') list.splice(i + 1, 0, { ...clone(list[i]), id: newId(), pos: nextPos(m.projekt.listen[state.listIndex]) });
         if (act.dataset.act === 'del') {
           list.splice(i, 1);
           if (state.editingId === id) state.editingId = null;
@@ -1139,14 +1461,14 @@ function initList() {
   });
   // nach dem Umnummerieren trägt der Entwurf der bearbeiteten Position die neue Nummer (sonst setzte «Übernehmen» die alte zurück)
   const syncDraftPos = (m) => {
-    const p = state.editingId && m.projekt.listen[0].positionen.find((x) => x.id === state.editingId);
+    const p = state.editingId && m.projekt.listen[state.listIndex].positionen.find((x) => x.id === state.editingId);
     if (p) state.draft.pos = p.pos;
   };
   $('renumberButton').addEventListener('click', () => {
-    changeModel((m) => { renumber(m.projekt.listen[0]); syncDraftPos(m); });
+    changeModel((m) => { renumber(m.projekt.listen[state.listIndex]); syncDraftPos(m); });
     if (state.editingId) renderDraftFields();
   });
-  $('sortButton').addEventListener('click', () => changeModel((m) => m.projekt.listen[0].positionen.sort((a, b) => a.pos - b.pos)));
+  $('sortButton').addEventListener('click', () => changeModel((m) => m.projekt.listen[state.listIndex].positionen.sort((a, b) => a.pos - b.pos)));
 }
 
 // ---------- Zusammenzug ----------
@@ -1176,7 +1498,7 @@ function renderAccessories() {
 }
 
 function initAccessories() {
-  $('addAccButton').addEventListener('click', () => changeModel((m) => m.projekt.listen[0].zubehoer.push(sanitizeZubehoer({ art: 'DK ohne Fuss', hoehe: 0, stk: 10 }))));
+  $('addAccButton').addEventListener('click', () => changeModel((m) => m.projekt.listen[state.listIndex].zubehoer.push(sanitizeZubehoer({ art: 'DK ohne Fuss', hoehe: 0, stk: 10 }))));
   $('accTable').addEventListener('change', (event) => {
     const row = event.target.closest('tr[data-id]');
     const z = row && liste().zubehoer.find((x) => x.id === row.dataset.id);
@@ -1191,7 +1513,7 @@ function initAccessories() {
   $('accTable').addEventListener('click', (event) => {
     if (!event.target.closest('[data-acc-del]')) return;
     const row = event.target.closest('tr[data-id]');
-    changeModel((m) => { const list = m.projekt.listen[0].zubehoer; list.splice(list.findIndex((z) => z.id === row.dataset.id), 1); });
+    changeModel((m) => { const list = m.projekt.listen[state.listIndex].zubehoer; list.splice(list.findIndex((z) => z.id === row.dataset.id), 1); });
   });
 }
 
@@ -1267,7 +1589,7 @@ function initRevisions() {
     if (!answer) return;
     if (used.has(answer.index)) { toast(`Revision «${answer.index}» gibt es schon.`); return; }
     changeModel((m) => {
-      const list = m.projekt.listen[0];
+      const list = m.projekt.listen[state.listIndex];
       list.revisionen.push(createRevision(list, { ...answer, id: newId() }));
       list.rev = answer.index;
     });
@@ -1280,7 +1602,7 @@ function initRevisions() {
     if (!el || !tr) return;
     const k = Number(tr.dataset.rev);
     changeModel((m) => {
-      const r = m.projekt.listen[0].revisionen[k];
+      const r = m.projekt.listen[state.listIndex].revisionen[k];
       if (r) r[el.dataset.revField] = el.value.slice(0, el.dataset.revField === 'text' ? 200 : 20);
     });
   });
@@ -1297,7 +1619,7 @@ function initRevisions() {
     });
     if (choice !== 'del') return;
     changeModel((m) => {
-      const list = m.projekt.listen[0];
+      const list = m.projekt.listen[state.listIndex];
       list.revisionen.pop();
       if (list.rev === r.index) list.rev = prev ? prev.index : '';
     });
@@ -1306,6 +1628,7 @@ function initRevisions() {
 }
 
 function renderModelViews() {
+  renderLists();
   renderList();
   renderRevisions();
   renderSummary();
@@ -1357,6 +1680,8 @@ function renderRecent() {
 
 function loadModel(model, { saved = null } = {}) {
   state.model = sanitizeModel(model);
+  state.listIndex = 0;
+  state.picked = new Set();
   state.editingId = null;
   state.draft = newDraft();
   markDraftClean();
@@ -1608,16 +1933,16 @@ async function runExport(kind) {
   try {
     if (kind === 'csv') {
       const { listToCsv } = await import('./csv.js');
-      download(`${fileBaseName(state.model)}.csv`, listToCsv(state.model), 'text/csv;charset=utf-8');
+      download(`${fileBaseName(outputModel())}.csv`, listToCsv(outputModel()), 'text/csv;charset=utf-8');
     } else if (kind === 'abs') {
       const { listToBvbs } = await import('./bvbs.js');
-      const { text, notes } = listToBvbs(state.model);
-      download(`${fileBaseName(state.model)}.abs`, text, 'text/plain');
+      const { text, notes } = listToBvbs(outputModel());
+      download(`${fileBaseName(outputModel())}.abs`, text, 'text/plain');
       toast(['ABS-Datei erstellt. Annahme vorher mit der Biegerei klären; die PDF-Liste gehört immer dazu.', ...notes].join(' '), 9000);
     } else if (kind === 'xlsx') {
       const { exportXlsx } = await import('./xlsx-export.js');
-      const { bytes, notes } = await exportXlsx(state.model, state.profile);
-      download(`${fileBaseName(state.model)}.xlsx`, new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      const { bytes, notes } = await exportXlsx(outputModel(), state.profile);
+      download(`${fileBaseName(outputModel())}.xlsx`, new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       if (notes.length) toast(notes.join(' '), 9000);
     }
   } catch (error) {
@@ -1628,7 +1953,7 @@ async function runExport(kind) {
 
 async function printList() {
   try {
-    $('printArea').innerHTML = renderPrint(state.model, state.profile);
+    $('printArea').innerHTML = renderPrint(outputModel(), state.profile);
   } catch (error) {
     console.error(error);
     toast('Druckansicht nicht verfügbar.');
@@ -1726,8 +2051,9 @@ async function init() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && autosaveTimer) saveWorkNow(); });
   if (work && work.model) {
     state.model = sanitizeModel(work.model);
+    state.listIndex = Number.isInteger(work.listIndex) && work.listIndex < state.model.projekt.listen.length ? work.listIndex : 0;
     state.draft = work.draft && work.draft.form ? { ...newDraft(), ...work.draft } : newDraft();
-    state.editingId = state.model.projekt.listen[0].positionen.some((p) => p.id === work.editingId) ? work.editingId : null;
+    state.editingId = liste().positionen.some((p) => p.id === work.editingId) ? work.editingId : null;
     state.saved = typeof work.saved === 'string' ? work.saved : null;
   } else {
     state.model.projekt.verfasser = state.profile.verfasser;
@@ -1743,6 +2069,8 @@ async function init() {
   initHeadFields();
   initDraftFields();
   initList();
+  initLists();
+  initPicking();
   initAccessories();
   initRevisions();
   initBendPopover();
@@ -1826,7 +2154,7 @@ async function init() {
   window.addEventListener('beforeprint', () => {
     if ($('printArea').innerHTML) return;
     try {
-      $('printArea').innerHTML = renderPrint(state.model, state.profile);
+      $('printArea').innerHTML = renderPrint(outputModel(), state.profile);
     } catch (error) {
       console.error(error);
     }

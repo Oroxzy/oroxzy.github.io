@@ -1,5 +1,5 @@
 // Tests Eingabehilfen (Rechnung, Verteilung, Masse als Text) und Beispielliste
-import { evalExpr, isExpression, barsFromSpacing, parseFormText, applyFormText } from './inputs.js';
+import { evalExpr, isExpression, barsFromSpacing, parseFormText, applyFormText, parseQuickLine, formTextFull, positionsToTsv, tsvToPositions } from './inputs.js';
 import { exampleModel } from './example.js';
 import { checkPosition } from './rebar-core.js';
 import { revisionState } from './revision.js';
@@ -42,5 +42,22 @@ export function testGroups() {
   checks.push({ ok: warns.length === 0, text: `Beispielliste ohne Warnungen${warns.length ? ` (${warns.join(' | ')})` : ''}` });
   checks.push({ ok: l.positionen.some((x) => x.rolle === 'd1') && l.positionen.some((x) => x.form.schenkel.some((s) => s.R)) && l.zubehoer.length === 2 && l.revisionen.length === 1 && revisionState(l).marks.size === 2, text: 'Beispielliste: Biegerolle d1, Rolle je Biegung, Distanzkörbe, Revision a mit zwei markierten Positionen' });
   checks.push({ ok: JSON.stringify(sanitizeModel(JSON.parse(JSON.stringify(ex)))) === JSON.stringify(ex), text: 'Beispielliste ist schon bereinigt (Speichern und Öffnen ändert nichts)' });
+  // Schnelleingabe
+  const d = { stk: 2, ds: 10, rolle: 'd3' };
+  const q1 = parseQuickLine('4 Ø12 45/90-15/-90-50 untere Lage', d).position;
+  checks.push({ ok: q1.stk === 4 && q1.ds === 12 && q1.form.vorlage === 'z' && q1.bemerkung === 'untere Lage', text: 'Schnelleingabe «4 Ø12 45/90-15/-90-50 untere Lage»: 4 Stk., Ø 12, Z-Form, Bemerkung' });
+  const q2 = parseQuickLine('2×14 d8 d1 100-40 Rand', d).position;
+  checks.push({ ok: q2.stk === 28 && q2.ds === 8 && q2.rolle === 'd1' && q2.form.vorlage === 'winkel90' && q2.bemerkung === 'Rand', text: 'Schnelleingabe mit Rechnung 2×14, «d8» als Ø, «d1» als Rolle' });
+  const q3 = parseQuickLine('620', d).position;
+  checks.push({ ok: q3.stk === 2 && q3.ds === 10 && q3.form.vorlage === 'gerade' && q3.form.schenkel[0].L === 6200, text: 'nur «620»: gerader Stab, Stk. und Ø aus dem Editor' });
+  checks.push({ ok: Boolean(parseQuickLine('6 Ø12 Rand oben', d).error) && Boolean(parseQuickLine('', d).error), text: 'ohne Masse: Meldung statt Position' });
+  // Kopieren und Einfügen als Tabelle
+  const legs = [{ L: 450, A: 90 }, { L: 150, A: -90 }, { L: 540, A: 0 }];
+  checks.push({ ok: formTextFull(legs) === '45/90-15/-90-54' && formTextFull([{ L: 6200, A: 0 }]) === '620', text: 'Form als Text mit Winkeln: 45/90-15/-90-54' });
+  const tsv = positionsToTsv([{ pos: 1, stk: 4, ds: 12, rolle: 'd1', form: { schenkel: legs }, bemerkung: 'a\tb' }, { pos: 2, stk: 6, ds: 10, rolle: 120, form: { schenkel: [{ L: 3000, A: 0 }] }, bemerkung: '' }]);
+  const back = tsvToPositions(tsv);
+  checks.push({ ok: back.errors.length === 0 && back.positions.length === 2 && back.positions[0].stk === 4 && back.positions[0].rolle === 'd1' && back.positions[0].form.vorlage === 'z' && back.positions[1].rolle === 120 && back.positions[1].form.vorlage === 'gerade', text: 'Tabelle hin und zurück: Stk., Ø, Form, Rolle (auch eigener Ø) bleiben' });
+  const xl = tsvToPositions('Bemerkung;Form;Stk.;Ø mm\nunten;100-40;8;14\nkaputt;x-y;2;10');
+  checks.push({ ok: xl.positions.length === 1 && xl.positions[0].stk === 8 && xl.positions[0].ds === 14 && xl.positions[0].bemerkung === 'unten' && xl.errors.length === 1, text: 'Tabelle aus Excel (Semikolon, andere Spaltenfolge): Spalten nach Namen, unlesbare Zeile gemeldet' });
   return [{ title: 'Eingabehilfen und Beispielliste', checks }];
 }
