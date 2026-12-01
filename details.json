@@ -350,7 +350,7 @@
     },
     "features": [
       "Enterhaken: Harpunenpistole mit Stahlseil – pendeln oder sich heranziehen",
-      "Dash (Rammstoss, Gegner fliegen von der Karte), Stampfer mit Druckwelle, Doppelsprung",
+      "Dash (Rammstoss mit Schaden, Gegner fliegen von der Karte), Stampfer mit Druckwelle, Schaden und Betäubung, Doppelsprung",
       "Schulterkamera und Bullet Time",
       "Blut als Flüssigkeit: läuft Wände herab, Lachen spritzen bei Schüssen, blutige Fussspuren",
       "Vulkan-Renderer mit Raytracing-Spiegelungen, HDR und Bloom; Weltraumhimmel mit Schwarzem Loch",
@@ -370,7 +370,7 @@
       "featuresTitle": "What’s inside",
       "features": [
         "Grappling hook: a harpoon gun with a steel cable – swing or pull yourself in",
-        "Dash (a ram that knocks opponents off the map), stomp with shock wave, double jump",
+        "Dash (a ram that deals damage and knocks opponents off the map), stomp with a shock wave that deals damage and stuns, double jump",
         "Shoulder camera and bullet time",
         "Blood as a fluid: runs down walls, pools splash when shot, bloody footprints",
         "Vulkan renderer with ray-traced reflections, HDR and bloom; space sky with a black hole",

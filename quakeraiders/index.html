@@ -978,7 +978,7 @@
                     </div>
                     <div class="kachel-text">
                         <h3 class="display" data-t="fDash">Dash</h3>
-                        <p data-t="fDashT">Ein kurzer Sprint nach vorn, der alles umrammt: Wer im Weg steht, fliegt von der Karte.</p>
+                        <p data-t="fDashT">Ein kurzer Sprint nach vorn, der alles umrammt: Wer im Weg steht, nimmt Schaden und wird weggeschleudert, oft gleich von der Karte.</p>
                     </div>
                 </li>
                 <li class="kachel">
@@ -992,7 +992,7 @@
                     </div>
                     <div class="kachel-text">
                         <h3 class="display" data-t="fStampfer">Stampfer</h3>
-                        <p data-t="fStampferT">In der Luft stürzt du mit Feueraura nach unten. Die Druckwelle beim Aufprall wirft Gegner weg und kann sie betäuben.</p>
+                        <p data-t="fStampferT">In der Luft stürzt du mit Feueraura nach unten. Die Druckwelle beim Aufprall macht Schaden, wirft Gegner weg und kann sie betäuben – je höher der Sturz, desto stärker. Du selbst nimmst keinen Fallschaden.</p>
                     </div>
                 </li>
                 <li class="kachel">
@@ -1334,12 +1334,16 @@
                     <dd data-t="d3t">Grundlage für das skalierbare HUD und das Sichtfeld auf Breitbildschirmen.</dd>
                 </div>
                 <div>
+                    <dt class="display" data-t="d6">HD-Grafik</dt>
+                    <dd data-t="d6t">High Quality Quake 3 von ZerTerO (Figuren, Waffen, Powerups, Menüs), die hochauflösenden Kartentexturen von xcsv, die KI-hochgerechneten Spielertexturen aus Quake 3 Neural Upscale von MamiyaOtaru sowie KI-hochgerechnete Waffentexturen.</dd>
+                </div>
+                <div>
                     <dt class="display" data-t="d4">Vorbilder</dt>
                     <dd data-t="d4t">Quake Live und Challenge ProMode Arena (Bewegung, Medaillen), Quake Champions (Dash), Return to Castle Wolfenstein (Blut), DOOM (adaptive Musik).</dd>
                 </div>
                 <div>
                     <dt class="display" data-t="d5">Töne im Video</dt>
-                    <dd data-t="d5t">Einzelne Töne – Treffer, Ansager, Blut – stammen aus Quake Champions, Quake Live und Return to Castle Wolfenstein. Sie liegen nicht auf dieser Seite. Quake, Quake Live, Quake Champions, DOOM und Wolfenstein sind Marken von id Software bzw. ZeniMax Media.</dd>
+                    <dd data-t="d5t">Einzelne Töne – Treffer, Waffen, Ansager, Blut – stammen aus Quake Champions (die Waffentöne als Paket von Runo), Quake Live und Return to Castle Wolfenstein. Sie liegen nicht auf dieser Seite. Quake, Quake Live, Quake Champions, DOOM und Wolfenstein sind Marken von id Software bzw. ZeniMax Media.</dd>
                 </div>
             </dl>
         </section>
@@ -1446,9 +1450,9 @@
                     bewegt: 'Clip', clipStart: 'Clip abspielen', clipStopp: 'Clip anhalten',
                     fHaken: 'Enterhaken', fHakenT: 'Harpunenpistole mit Stahlseil: pendeln oder sich heranziehen – quer über die ganze Karte.',
                     fHakenAlt: 'Rot leuchtend am Stahlseil des Enterhakens zwischen den Inseln, dahinter das Schwarze Loch',
-                    fDash: 'Dash', fDashT: 'Ein kurzer Sprint nach vorn, der alles umrammt: Wer im Weg steht, fliegt von der Karte.',
+                    fDash: 'Dash', fDashT: 'Ein kurzer Sprint nach vorn, der alles umrammt: Wer im Weg steht, nimmt Schaden und wird weggeschleudert, oft gleich von der Karte.',
                     fDashAlt: 'Dash mit Speedlines auf einen Gegner zu',
-                    fStampfer: 'Stampfer', fStampferT: 'In der Luft stürzt du mit Feueraura nach unten. Die Druckwelle beim Aufprall wirft Gegner weg und kann sie betäuben.',
+                    fStampfer: 'Stampfer', fStampferT: 'In der Luft stürzt du mit Feueraura nach unten. Die Druckwelle beim Aufprall macht Schaden, wirft Gegner weg und kann sie betäuben – je höher der Sturz, desto stärker. Du selbst nimmst keinen Fallschaden.',
                     fStampferAlt: 'Sturzflug mit Feueraura, beim Einschlag eine goldene Druckwelle',
                     fZeit: 'Bullet Time', fZeitT: 'Die Zeit dehnt sich, die Schulterkamera rückt heran – genug für einen sauberen Railgun-Treffer.',
                     fZeitAlt: 'Bullet Time: Railgun-Treffer in Zeitlupe, dazu die Medaille „Impressive“',
@@ -1475,8 +1479,9 @@
                     d1: 'ioquake3', d1t: 'Die Engine, auf der QuakeRaiders aufbaut (GPLv2). Sie geht auf den Quellcode von Quake III Arena zurück, den id Software 2005 freigegeben hat.',
                     d2: 'Quake3e', d2t: 'Von dort stammt der Vulkan-Renderer.',
                     d3: 'Flexible HUD von ZTM', d3t: 'Grundlage für das skalierbare HUD und das Sichtfeld auf Breitbildschirmen.',
+                    d6: 'HD-Grafik', d6t: 'High Quality Quake 3 von ZerTerO (Figuren, Waffen, Powerups, Menüs), die hochauflösenden Kartentexturen von xcsv, die KI-hochgerechneten Spielertexturen aus Quake 3 Neural Upscale von MamiyaOtaru sowie KI-hochgerechnete Waffentexturen.',
                     d4: 'Vorbilder', d4t: 'Quake Live und Challenge ProMode Arena (Bewegung, Medaillen), Quake Champions (Dash), Return to Castle Wolfenstein (Blut), DOOM (adaptive Musik).',
-                    d5: 'Töne im Video', d5t: 'Einzelne Töne – Treffer, Ansager, Blut – stammen aus Quake Champions, Quake Live und Return to Castle Wolfenstein. Sie liegen nicht auf dieser Seite. Quake, Quake Live, Quake Champions, DOOM und Wolfenstein sind Marken von id Software bzw. ZeniMax Media.',
+                    d5: 'Töne im Video', d5t: 'Einzelne Töne – Treffer, Waffen, Ansager, Blut – stammen aus Quake Champions (die Waffentöne als Paket von Runo), Quake Live und Return to Castle Wolfenstein. Sie liegen nicht auf dieser Seite. Quake, Quake Live, Quake Champions, DOOM und Wolfenstein sind Marken von id Software bzw. ZeniMax Media.',
                     statistik: 'Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies.'
                 },
                 en: {
@@ -1567,9 +1572,9 @@
                     bewegt: 'Clip', clipStart: 'Play clip', clipStopp: 'Stop clip',
                     fHaken: 'Grappling hook', fHakenT: 'A harpoon gun with a steel cable: swing or pull yourself in – right across the map.',
                     fHakenAlt: 'Glowing red on the grappling hook’s steel cable between the islands, the black hole behind',
-                    fDash: 'Dash', fDashT: 'A short burst forward that rams everything aside: whoever stands in the way flies off the map.',
+                    fDash: 'Dash', fDashT: 'A short burst forward that rams everything aside: whoever stands in the way takes damage and is hurled away, often right off the map.',
                     fDashAlt: 'A dash with speed lines towards an opponent',
-                    fStampfer: 'Stomp', fStampferT: 'In mid-air you plunge down in a fiery aura. The shock wave on impact knocks enemies away and can stun them.',
+                    fStampfer: 'Stomp', fStampferT: 'In mid-air you plunge down in a fiery aura. The shock wave on impact deals damage, knocks enemies away and can stun them – the higher the fall, the harder it hits. You take no fall damage yourself.',
                     fStampferAlt: 'A dive with a fiery aura, a golden shock wave on impact',
                     fZeit: 'Bullet time', fZeitT: 'Time stretches and the shoulder camera moves in – enough for a clean railgun hit.',
                     fZeitAlt: 'Bullet time: a railgun hit in slow motion with the medal “Impressive”',
@@ -1596,8 +1601,9 @@
                     d1: 'ioquake3', d1t: 'The engine QuakeRaiders is built on (GPLv2). It goes back to the Quake III Arena source code that id Software released in 2005.',
                     d2: 'Quake3e', d2t: 'The Vulkan renderer comes from there.',
                     d3: 'Flexible HUD by ZTM', d3t: 'The basis for the scalable HUD and the field of view on widescreens.',
+                    d6: 'HD graphics', d6t: 'High Quality Quake 3 by ZerTerO (characters, weapons, power-ups, menus), the hi-res map textures by xcsv, the AI-upscaled player textures from Quake 3 Neural Upscale by MamiyaOtaru, plus AI-upscaled weapon textures.',
                     d4: 'Inspired by', d4t: 'Quake Live and Challenge ProMode Arena (movement, medals), Quake Champions (dash), Return to Castle Wolfenstein (blood), DOOM (adaptive music).',
-                    d5: 'Sounds in the video', d5t: 'Some sounds – hits, announcer, blood – come from Quake Champions, Quake Live and Return to Castle Wolfenstein. They are not hosted on this site. Quake, Quake Live, Quake Champions, DOOM and Wolfenstein are trademarks of id Software or ZeniMax Media.',
+                    d5: 'Sounds in the video', d5t: 'Some sounds – hits, weapons, announcer, blood – come from Quake Champions (the weapon sounds as a pack by Runo), Quake Live and Return to Castle Wolfenstein. They are not hosted on this site. Quake, Quake Live, Quake Champions, DOOM and Wolfenstein are trademarks of id Software or ZeniMax Media.',
                     statistik: 'Anonymous visitor statistics with Cloudflare Web Analytics, no cookies.'
                 }
             };
