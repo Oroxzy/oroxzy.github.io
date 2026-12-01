@@ -1,0 +1,103 @@
+// Revisionen einer Eisenliste (ohne DOM, in Node testbar).
+//
+// liste.revisionen = [{ id, index: 'a', datum, text, gez, basis: { positionen, zubehoer } }]
+//   basis = Stand der Liste in dem Moment, in dem die Revision angelegt wurde – also der ausgegebene Stand der
+//   vorherigen Revision. Alles, was sich danach an Positionen und Zubehör ändert, gehört zu dieser Revision.
+// Für jede Position zählt die letzte Revision, in der sie geändert oder neu angelegt wurde (Markierung «Δ b» in
+// Liste, Druck, Excel und CSV). Gelöschte Positionen erscheinen in der Zusammenfassung der Revision («entfällt»).
+import { cleanLegs } from './rebar-core.js';
+
+export const REV_MAX = 30;
+
+// nächster Revisionsindex: '' → a, a → b, z → aa, 1 → 2; sonst a
+export function nextRevIndex(current) {
+  const c = String(current || '').trim();
+  if (!c || c === '-' || c === '–') return 'a';
+  if (/^\d+$/.test(c)) return String(Number(c) + 1);
+  if (/^[a-y]$/.test(c)) return String.fromCharCode(c.charCodeAt(0) + 1);
+  if (/^[A-Y]$/.test(c)) return String.fromCharCode(c.charCodeAt(0) + 1);
+  if (/^z+$/.test(c)) return 'a'.repeat(c.length + 1);
+  if (/^[a-z]+$/.test(c)) return c.slice(0, -1) + String.fromCharCode(c.charCodeAt(c.length - 1) + 1);
+  return 'a';
+}
+
+// Inhalt, der für die Biegerei zählt (die Reihenfolge in der Liste nicht)
+const posKey = (p) => JSON.stringify([p.pos, p.stk, p.ds, p.rolle, cleanLegs(p.form && p.form.schenkel), p.bemerkung || '']);
+const accKey = (z) => JSON.stringify([z.art, z.hoehe || 0, z.stk || 0, z.bemerkung || '']);
+
+function diff(from, to, key) {
+  const before = new Map((from || []).map((x) => [x.id, x]));
+  const after = new Set((to || []).map((x) => x.id));
+  const changed = [];
+  const added = [];
+  for (const x of to || []) {
+    const old = before.get(x.id);
+    if (!old) added.push(x);
+    else if (key(old) !== key(x)) changed.push(x);
+  }
+  const removed = (from || []).filter((x) => !after.has(x.id));
+  return { changed, added, removed };
+}
+
+const posNumbers = (list) => [...new Set(list.map((p) => p.pos))].sort((a, b) => a - b);
+
+// Auswertung aller Revisionen einer Liste:
+//   marks     Map Positions-id → Index der letzten Revision mit Änderung
+//   accMarks  Map Zubehör-id → Index
+//   perRev    je Revision { index, datum, text, gez, changed: [Pos.], added: [Pos.], removed: [Pos.], acc: Anzahl }
+//   current   Index der laufenden (letzten) Revision oder null
+export function revisionState(liste) {
+  const revs = Array.isArray(liste && liste.revisionen) ? liste.revisionen : [];
+  const marks = new Map();
+  const accMarks = new Map();
+  const perRev = revs.map((r, k) => {
+    const to = k + 1 < revs.length ? revs[k + 1].basis : { positionen: liste.positionen, zubehoer: liste.zubehoer };
+    const d = diff(r.basis.positionen, to.positionen, posKey);
+    const z = diff(r.basis.zubehoer, to.zubehoer, accKey);
+    for (const p of [...d.changed, ...d.added]) marks.set(p.id, r.index);
+    for (const x of [...z.changed, ...z.added]) accMarks.set(x.id, r.index);
+    return {
+      index: r.index, datum: r.datum, text: r.text, gez: r.gez,
+      changed: posNumbers(d.changed), added: posNumbers(d.added), removed: posNumbers(d.removed),
+      acc: z.changed.length + z.added.length + z.removed.length,
+    };
+  });
+  // Markierungen gelten nur für Positionen, die es noch gibt
+  const alive = new Set((liste.positionen || []).map((p) => p.id));
+  for (const key of [...marks.keys()]) if (!alive.has(key)) marks.delete(key);
+  return { marks, accMarks, perRev, current: revs.length ? revs[revs.length - 1].index : null };
+}
+
+// Positionsnummern kurz: «3, 5, 12» bzw. bei vielen «3, 5, 7, … (24 Pos.)»
+const numbers = (list, max) => (list.length <= max ? list.join(', ') : `${list.slice(0, max).join(', ')}, … (${list.length} Pos.)`);
+
+// automatische Zusammenfassung einer Revision für Tabelle, Druck und Excel
+export function revisionSummary(r, maxArg = 12) {
+  const max = Number.isInteger(maxArg) && maxArg > 0 ? maxArg : 12; // auch als map(revisionSummary) sicher
+  const parts = [];
+  if (r.changed.length) parts.push(`geändert Pos. ${numbers(r.changed, max)}`);
+  if (r.added.length) parts.push(`neu Pos. ${numbers(r.added, max)}`);
+  if (r.removed.length) parts.push(`entfällt Pos. ${numbers(r.removed, max)}`);
+  if (r.acc) parts.push('Distanzkörbe/Zubehör geändert');
+  return parts.length ? parts.join(' · ') : 'keine Änderung an Positionen';
+}
+
+// neue Revision: jetziger Stand als Grundlage (tiefe Kopie), rev. der Liste wird der neue Index
+export function createRevision(liste, { index, datum = '', text = '', gez = '', id = null } = {}) {
+  const copy = (x) => JSON.parse(JSON.stringify(x || []));
+  return {
+    id: id || Math.random().toString(36).slice(2, 10),
+    index: String(index || nextRevIndex(liste.rev)),
+    datum: String(datum || ''),
+    text: String(text || ''),
+    gez: String(gez || ''),
+    basis: { positionen: copy(liste.positionen), zubehoer: copy(liste.zubehoer) },
+  };
+}
+
+// Dreieck mit Revisionsbuchstabe (wie auf Plänen) als SVG; size in px bzw. mit unit in mm
+export function revMarkSvg(index, { size = 16, unit = 'px', color = 'currentColor' } = {}) {
+  const t = String(index).slice(0, 3).replace(/[<>&"]/g, '');
+  const fs = t.length > 1 ? 7.5 : 9.5;
+  return `<svg class="rev-mark" viewBox="0 0 20 18" width="${size}${unit === 'px' ? '' : unit}" height="${(size * 0.9).toFixed(2)}${unit === 'px' ? '' : unit}" role="img" aria-label="rev. ${t}"><path d="M10 1.2 L18.8 16.8 L1.2 16.8 Z" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/><text x="10" y="14.6" font-size="${fs}" font-weight="700" text-anchor="middle" fill="${color}" font-family="Arial, Helvetica, sans-serif">${t}</text></svg>`;
+}

@@ -1,0 +1,1774 @@
+// Eisenlister Web – Oberfläche.
+//
+// Zustand: Modell (Projekt → Liste → Positionen), Entwurf der Position im Editor, bearbeitete Position (editingId)
+// und das Profil. Jede Änderung ergibt einen Schnappschuss für Rückgängig/Wiederholen und wird im Browser
+// gesichert (IndexedDB). Die Datei .eisenliste ist die sichere Ablage.
+import { initZoom, initJumpBar } from '../shared/ui-prefs.js';
+import { parseNumber, escapeHtml, fixed } from '../shared/format.js';
+import { flash } from '../shared/flash.js';
+import { createModel, createListe, sanitizeModel, sanitizePosition, sanitizeZubehoer, newId, nextPos, renumber, ZUBEHOER_ARTEN, LIMITS } from './model.js';
+import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessoryFigures, cleanLegs, minLegFor, rollText, rollLabel, rollDiameter, sanitizeRoll, legRoll, isCustomRoll } from './rebar-core.js';
+import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTemplate, carryRolls } from './shapes.js';
+import { editorSvg, compactSvg, cmText, formText } from './sketch.js';
+import { HistoryStack } from './history.js';
+import { kvGet, kvSet, requestPersist, prefGet, prefSet, addRecent } from './storage.js';
+import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE } from './files.js';
+import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
+// statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
+import { renderPrint } from './print.js';
+import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg } from './revision.js';
+import { evalExpr, isExpression, barsFromSpacing, applyFormText } from './inputs.js';
+import { exampleModel } from './example.js';
+
+const $ = (id) => document.getElementById(id);
+const esc = escapeHtml;
+const clone = (x) => JSON.parse(JSON.stringify(x));
+
+const state = {
+  model: createModel(),
+  draft: null,
+  editingId: null,
+  profile: createProfile(),
+  recent: [],
+  saved: null, // Modell (JSON) beim letzten Speichern/Öffnen als Datei
+  view: null, // Abbildung der Skizze (für das Ziehen)
+  geometry: null,
+  selLegs: null,
+};
+const history = new HistoryStack();
+
+const liste = () => state.model.projekt.listen[0];
+const modelJson = () => JSON.stringify(state.model);
+const snapshot = () => JSON.stringify({ model: state.model, draft: state.draft, editingId: state.editingId });
+
+function newDraft(over = {}) {
+  const tpl = templateById('winkel90');
+  const params = defaultParams(tpl);
+  return {
+    id: null,
+    pos: null,
+    stk: 2,
+    ds: state.profile.standard.ds || 10,
+    rolle: 'd3',
+    form: { vorlage: tpl.id, params, schenkel: toSchenkel(tpl, params) },
+    bemerkung: '',
+    ...over,
+  };
+}
+
+// ---------- Melden ----------
+function toast(message, duration = 3200) {
+  const element = $('toast');
+  element.textContent = message;
+  element.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { element.hidden = true; }, duration);
+}
+
+// ---------- Ändern, Rückgängig, Sichern ----------
+let autosaveTimer = null;
+let persistAsked = false;
+
+function saveWorkNow() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = null;
+  kvSet('arbeit', { model: state.model, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, saved: state.saved });
+  if (tabs) tabs.postMessage({ type: 'saved', tab: TAB_ID });
+}
+
+// ---------- Mehrere Tabs ----------
+// Die Sicherung im Browser gibt es nur einmal: Arbeiten zwei Tabs gleichzeitig, überschreibt der eine den anderen.
+const TAB_ID = newId();
+let tabs = null;
+let tabWarned = false;
+function warnOtherTab() {
+  if (tabWarned) return;
+  tabWarned = true;
+  toast('Eisenlister ist noch in einem anderen Tab offen. Bitte nur in einem Tab arbeiten – die automatische Sicherung im Browser gibt es nur einmal (Speichern als Datei ist sicher).', 12000);
+}
+function initTabs() {
+  if (typeof BroadcastChannel !== 'function') return;
+  try {
+    tabs = new BroadcastChannel('eisenlister');
+  } catch {
+    return;
+  }
+  tabs.addEventListener('message', (event) => {
+    const msg = event.data || {};
+    if (msg.tab === TAB_ID) return;
+    if (msg.type === 'hello') tabs.postMessage({ type: 'here', tab: TAB_ID });
+    if (msg.type === 'hello' || msg.type === 'here' || msg.type === 'saved') warnOtherTab();
+  });
+  tabs.postMessage({ type: 'hello', tab: TAB_ID });
+}
+
+function scheduleAutosave() {
+  clearTimeout(autosaveTimer);
+  autosaveTimer = setTimeout(saveWorkNow, 300);
+  if (!persistAsked) {
+    persistAsked = true;
+    requestPersist();
+  }
+}
+
+function committed(key = null) {
+  history.record(snapshot(), key);
+  scheduleAutosave();
+  updateChrome();
+}
+
+function changeModel(mutate, key = null) {
+  mutate(state.model);
+  committed(key);
+  renderModelViews();
+}
+
+function changeDraft(mutate, { key = null, fields = false } = {}) {
+  mutate(state.draft);
+  committed(key);
+  if (fields) renderDraftFields();
+  renderDraftViews();
+}
+
+function restore(text) {
+  const s = JSON.parse(text);
+  const before = modelJson();
+  state.model = sanitizeModel(s.model);
+  state.draft = s.draft;
+  state.editingId = s.editingId;
+  scheduleAutosave();
+  if (modelJson() === before) {
+    // nur der Entwurf hat sich geändert: Liste nicht neu aufbauen
+    renderHeadFields();
+    renderDraftFields();
+    renderDraftViews();
+    markSelectedRow();
+    updateChrome();
+  } else {
+    renderAll();
+  }
+}
+
+// Markierung der bearbeiteten Zeile umschalten, ohne die Liste neu zu bauen
+function markSelectedRow() {
+  document.querySelectorAll('#posTable tr[data-id]').forEach((tr) => tr.classList.toggle('row-sel', tr.dataset.id === state.editingId));
+}
+
+function undo() {
+  const s = history.undo();
+  if (s) restore(s);
+}
+
+function redo() {
+  const s = history.redo();
+  if (s) restore(s);
+}
+
+function hasContent(model = state.model) {
+  const l = model.projekt.listen[0];
+  return l.positionen.length > 0 || l.zubehoer.length > 0 || Boolean(model.projekt.objekt || l.bauteil || l.listeNr);
+}
+
+function updateChrome() {
+  $('undoButton').disabled = !history.canUndo;
+  $('redoButton').disabled = !history.canRedo;
+  $('unsavedBadge').hidden = !(hasContent() && modelJson() !== state.saved);
+}
+
+// ---------- Kopf der Liste ----------
+function fieldTarget(path) {
+  const [scope, key] = path.split('.');
+  return { obj: scope === 'projekt' ? state.model.projekt : liste(), key };
+}
+
+function renderHeadFields() {
+  document.querySelectorAll('[data-field]').forEach((el) => {
+    const { obj, key } = fieldTarget(el.dataset.field);
+    if (document.activeElement !== el) el.value = obj[key] || '';
+  });
+  renderHeadSummary();
+}
+
+function renderHeadSummary() {
+  const l = liste();
+  const text = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' · ');
+  $('headSummary').textContent = text;
+}
+
+function initHeadFields() {
+  $('sorteSelect').innerHTML = SORTEN.map((s) => `<option>${s}</option>`).join('');
+  document.querySelectorAll('[data-field]').forEach((el) => {
+    const handler = () => {
+      const { obj, key } = fieldTarget(el.dataset.field);
+      obj[key] = el.value;
+      committed(`field:${el.dataset.field}`);
+      renderHeadSummary();
+      if (el.dataset.field === 'liste.sorte') renderSummary();
+    };
+    el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
+  });
+}
+
+// ---------- Editor: Formkacheln, Felder ----------
+function paletteOrder() {
+  const fav = state.profile.favoriten.filter((id) => templateById(id));
+  return [...fav.map(templateById), ...TEMPLATES.filter((t) => !fav.includes(t.id))];
+}
+
+const tileSvgs = new Map(); // Kachel-Skizzen ändern sich nie
+
+function renderPalette() {
+  const current = state.draft.form.vorlage || FREE_ID;
+  const tiles = paletteOrder().map((tpl) => {
+    if (!tileSvgs.has(tpl.id)) tileSvgs.set(tpl.id, compactSvg(toSchenkel(tpl, defaultParams(tpl)), 10, 'd3', { width: 120, height: 62, labels: false, stroke: 3, maxScale: 0.12, autoRotate: false, pad: 8 }));
+    const svg = tileSvgs.get(tpl.id);
+    const fav = state.profile.favoriten.includes(tpl.id);
+    // Stern als eigener Knopf neben der Kachel (nicht darin): per Tastatur und auf Touch erreichbar
+    return `<div class="tile-wrap"><button type="button" class="tile${current === tpl.id ? ' on' : ''}" data-tpl="${tpl.id}" aria-pressed="${current === tpl.id}" title="${esc(tpl.name)}${tpl.sshvNr && tpl.sshvNr !== 'Fix' ? ` (SSHV ${tpl.sshvNr})` : ''}">${svg}<span>${esc(tpl.name)}</span></button>`
+      + `<button type="button" class="fav${fav ? ' on' : ''}" data-fav="${tpl.id}" aria-pressed="${fav}" aria-label="${esc(tpl.name)} als Favorit" title="${fav ? 'Aus den Favoriten nehmen' : 'Als Favorit nach vorne'}">★</button></div>`;
+  });
+  tiles.push(`<div class="tile-wrap"><button type="button" class="tile free${current === FREE_ID ? ' on' : ''}" data-tpl="${FREE_ID}" aria-pressed="${current === FREE_ID}" title="Beliebige Form aus Schenkeln und Winkeln"><svg viewBox="0 0 120 62" width="120" height="62"><path d="M12 48 L40 18 L70 40 L104 14" fill="none" stroke="#4b5563" stroke-width="3" stroke-dasharray="6 4" stroke-linejoin="round"/></svg><span>Freie Form</span></button></div>`);
+  // Fokus auf einem Stern bleibt nach dem Neuzeichnen auf demselben Stern (Tastatur)
+  const focusFav = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fav : null;
+  $('palette').innerHTML = tiles.join('');
+  if (focusFav) {
+    const again = $('palette').querySelector(`[data-fav="${focusFav}"]`);
+    if (again) again.focus();
+  }
+}
+
+function choosePalette(id) {
+  changeDraft((d) => {
+    if (id === FREE_ID) {
+      d.form = { vorlage: null, params: null, schenkel: cleanLegs(d.form.schenkel).length ? cleanLegs(d.form.schenkel) : [{ L: 1000, A: 0 }] };
+      return;
+    }
+    const tpl = templateById(id);
+    const params = defaultParams(tpl);
+    d.form = { vorlage: tpl.id, params, schenkel: toSchenkel(tpl, params) };
+  }, { fields: true });
+}
+
+function dsOptions(selected) {
+  const list = DIAMETERS.includes(selected) ? DIAMETERS : [...DIAMETERS, selected].sort((a, b) => a - b);
+  return list.map((d) => `<option value="${d}"${d === selected ? ' selected' : ''}>${d}</option>`).join('');
+}
+
+// Felder des Entwurfs aus dem Zustand füllen (nach Kachelwahl, Laden, Ziehen, Rückgängig)
+function renderDraftFields() {
+  const d = state.draft;
+  if (!keepBendPop) closeBendPopover(); // andere Position, Vorlage, Rückgängig …
+  const editing = Boolean(state.editingId);
+  $('posTitle').textContent = editing ? `Position ${d.pos} bearbeiten` : 'Neue Position';
+  $('addButton').textContent = editing ? 'Übernehmen' : 'Hinzufügen';
+  $('saveAsNewButton').hidden = !editing;
+  $('cancelEditButton').hidden = !editing;
+  $('posCard').classList.toggle('editing', editing);
+  if (document.activeElement !== $('posInput')) $('posInput').value = d.pos ?? '';
+  if (document.activeElement !== $('stkInput')) $('stkInput').value = d.stk ?? '';
+  if (document.activeElement !== $('formTextInput')) { $('formTextInput').value = formText(d.form.schenkel); $('formTextInput').classList.remove('invalid'); }
+  $('dsSelect').innerHTML = dsOptions(d.ds);
+  const customRoll = isCustomRoll(d.rolle);
+  $('rolleSelect').value = customRoll ? 'eigen' : d.rolle;
+  $('rolleMmLabel').hidden = !customRoll;
+  if (document.activeElement !== $('rolleMm')) $('rolleMm').value = customRoll ? String(d.rolle) : '';
+  renderBendRolls(true);
+  if (document.activeElement !== $('bemInput')) $('bemInput').value = d.bemerkung || '';
+  const tpl = templateById(d.form.vorlage);
+  $('freeForm').hidden = Boolean(tpl);
+  $('paramFields').hidden = !tpl;
+  if (tpl) {
+    $('paramFields').dataset.tpl = tpl.id;
+    $('paramFields').innerHTML = tpl.params.map((p) => {
+      const value = d.form.params ? d.form.params[p.key] : p.def;
+      if (p.kind === 'angle' && p.choices) {
+        return `<label>${esc(p.label)}<select data-param="${p.key}">${p.choices.map((c) => `<option value="${c}"${Number(value) === c ? ' selected' : ''}>${c}°</option>`).join('')}</select></label>`;
+      }
+      const unit = p.kind === 'angle' ? '°' : 'cm';
+      const shown = p.kind === 'angle' ? String(value) : cmText(value);
+      return `<label>${esc(p.label)} <small>${unit}</small><input type="text" inputmode="decimal" data-param="${p.key}" value="${esc(shown)}"></label>`;
+    }).join('');
+  } else {
+    $('paramFields').dataset.tpl = '';
+    renderLegsTable();
+  }
+  renderPalette();
+}
+
+// beim Ziehen: nur die Werte der Parameterfelder bzw. die Schenkeltabelle nachführen (Palette, Ø und Felder bleiben)
+function syncFormFieldValues() {
+  const d = state.draft;
+  if (document.activeElement !== $('formTextInput')) $('formTextInput').value = formText(d.form.schenkel);
+  const tpl = templateById(d.form.vorlage);
+  const fieldsTpl = $('paramFields').dataset.tpl || '';
+  if (!tpl) {
+    if ($('freeForm').hidden) renderDraftFields(); else renderLegsTable();
+    return;
+  }
+  if (fieldsTpl !== tpl.id || !$('freeForm').hidden) {
+    renderDraftFields();
+    return;
+  }
+  $('paramFields').querySelectorAll('[data-param]').forEach((el) => {
+    const p = tpl.params.find((x) => x.key === el.dataset.param);
+    const value = d.form.params ? d.form.params[p.key] : p.def;
+    el.value = p.kind === 'angle' ? String(value) : cmText(value);
+  });
+}
+
+// Zeile «Biegerollen je Biegung»: für jede Biegung «wie Position», d3, d1, d2 oder eigener Ø (R am Schenkel davor).
+// Nur neu aufbauen, wenn sich Biegungen oder Rollen geändert haben und kein Feld darin den Fokus hat.
+let bendRollsKey = '';
+function renderBendRolls(force = false) {
+  const d = state.draft;
+  const legs = d.form.schenkel;
+  const bent = legs.map((s, i) => ({ s, i })).filter(({ s, i }) => i < legs.length - 1 && Number(s.L) > 0 && Math.abs(Number(s.A) || 0) >= 0.5);
+  const key = JSON.stringify([d.rolle, d.ds, bent.map(({ s, i }) => [i, s.A, s.R ?? null])]);
+  const box = $('bendRollFields');
+  if (!force && key === bendRollsKey) return;
+  if (box.contains(document.activeElement) && !force) return;
+  bendRollsKey = key;
+  $('bendRolls').hidden = !bent.length;
+  if (bent.some(({ s }) => s.R !== undefined && s.R !== null)) $('bendRolls').open = true;
+  const focused = document.activeElement && box.contains(document.activeElement) ? document.activeElement.dataset : null;
+  box.innerHTML = bent.map(({ s, i }, k) => {
+    const R = s.R ?? null;
+    const custom = isCustomRoll(R);
+    const val = R === null ? '' : custom ? 'eigen' : R;
+    const opt = (v, label) => `<option value="${v}"${val === v ? ' selected' : ''}>${label}</option>`;
+    return `<label class="bend-roll${R !== null ? ' own' : ''}" data-bend-row="${i}">B${k + 1} <small>${esc(String(Math.abs(Number(s.A))))}°</small>`
+      + `<select data-bend-roll="${i}" aria-label="Biegerolle Biegung ${k + 1}">${opt('', `wie Position (${esc(rollLabel(d.rolle))})`)}${opt('d3', 'd3')}${opt('d1', 'd1')}${opt('d2', 'd2')}${opt('eigen', 'eigener Ø …')}</select>`
+      + `<input type="text" inputmode="numeric" data-bend-mm="${i}" value="${custom ? R : ''}" placeholder="mm" aria-label="Rollen-Ø Biegung ${k + 1} in mm"${custom ? '' : ' hidden'}></label>`;
+  }).join('');
+  if (focused) {
+    const again = focused.bendRoll !== undefined ? box.querySelector(`[data-bend-roll="${focused.bendRoll}"]`) : box.querySelector(`[data-bend-mm="${focused.bendMm}"]`);
+    if (again) again.focus();
+  }
+}
+
+// ---------- Biegung direkt in der Skizze: genauer Winkel und Biegerolle ----------
+// Klick (ohne Ziehen) auf einen orangen Winkelgriff bzw. auf eine Rollenscheibe öffnet ein kleines Feld an der Biegung.
+// Es bleibt offen, solange man darin arbeitet; Klick daneben, Esc, Ziehen oder ein Wechsel der Position schliesst es.
+let bendPop = null; // { i, el }
+let keepBendPop = false; // true, während das Feld selbst den Entwurf ändert
+
+function closeBendPopover() {
+  if (!bendPop) return;
+  bendPop.el.remove();
+  bendPop = null;
+}
+
+// Biegung i als Rolle setzen: '' = wie Position, d3/d1/d2 oder Zahl (mm)
+function setBendRoll(i, value) {
+  changeDraft((d) => {
+    const leg = d.form.schenkel[i];
+    if (!leg) return;
+    if (value === '' || value === null) delete leg.R;
+    else leg.R = value;
+  });
+  renderBendRolls(true);
+}
+
+// Nummer der Biegung wie in der Zeile «Biegerollen» und im Kurztext (B1, B2 …)
+function bendNumber(legs, i) {
+  let k = 0;
+  for (let j = 0; j <= i && j < legs.length - 1; j++) if (Number(legs[j].L) > 0 && Math.abs(Number(legs[j].A) || 0) >= 0.5) k++;
+  return k;
+}
+
+function positionBendPopover() {
+  if (!bendPop) return;
+  const grip = $('sketchBox').querySelector(`[data-drag="ang"][data-bend="${bendPop.i}"]`) || $('sketchBox').querySelector(`[data-roll-bend="${bendPop.i}"]`);
+  if (!grip) { closeBendPopover(); return; }
+  const card = $('sketchCard').getBoundingClientRect();
+  const g = grip.getBoundingClientRect();
+  const el = bendPop.el;
+  const w = el.offsetWidth || 300;
+  const h = el.offsetHeight || 150;
+  // rechts unter dem Griff, sonst links davon bzw. darüber – immer innerhalb der Karte
+  let left = g.right - card.left + 8;
+  if (left + w > card.width - 8) left = g.left - card.left - w - 8;
+  left = Math.max(8, Math.min(card.width - w - 8, left));
+  let top = g.top - card.top - 8;
+  if (top + h > card.height - 8) top = card.height - h - 8;
+  el.style.left = `${Math.round(left)}px`;
+  el.style.top = `${Math.round(Math.max(8, top))}px`;
+}
+
+// Werte im offenen Feld nachführen (ohne Felder anzufassen, in denen gerade getippt wird)
+function updateBendPopover() {
+  if (!bendPop) return;
+  const { i, el } = bendPop;
+  const d = state.draft;
+  const legs = d.form.schenkel;
+  const leg = legs[i];
+  if (!leg || i >= legs.length - 1 || !(Math.abs(Number(leg.A) || 0) >= 0.5)) { closeBendPopover(); return; }
+  const R = leg.R ?? null;
+  const cur = R === null ? '' : isCustomRoll(R) ? 'eigen' : R;
+  el.querySelector('.bp-title').textContent = `Biegung B${bendNumber(legs, i)}`;
+  el.querySelectorAll('[data-roll]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.roll === cur)));
+  el.querySelector('[data-roll=""]').textContent = `wie Pos. (${rollLabel(d.rolle)})`;
+  const angle = el.querySelector('.bp-angle');
+  if (document.activeElement !== angle) { angle.value = String(Math.abs(Number(leg.A))); angle.classList.remove('invalid'); }
+  const mmRow = el.querySelector('.bp-mm');
+  mmRow.hidden = cur !== 'eigen';
+  const mm = mmRow.querySelector('input');
+  if (document.activeElement !== mm) mm.value = isCustomRoll(R) ? String(R) : '';
+  const eff = legRoll(leg, d.rolle);
+  el.querySelector('.bp-info').textContent = `Rollen-Ø ${Math.round(rollDiameter(d.ds, eff))} mm${R !== null ? ' · eigene Rolle dieser Biegung (Bearbeitungsgrad S)' : ''}`;
+  positionBendPopover();
+}
+
+function openBendPopover(i) {
+  closeBendPopover();
+  const legs = state.draft.form.schenkel;
+  if (!legs[i] || i >= legs.length - 1) return;
+  const el = document.createElement('div');
+  el.className = 'bend-pop';
+  el.setAttribute('role', 'dialog');
+  el.innerHTML = `<div class="bp-head"><strong class="bp-title"></strong>`
+    + `<label class="bp-angle-label">Winkel <input type="text" inputmode="decimal" class="bp-angle" aria-label="Winkel dieser Biegung in Grad" title="Winkel in Grad; bleibt auf derselben Seite (mit + oder − davor: diese Seite)"> °</label>`
+    + `<button type="button" class="icon bp-close" title="Schliessen (Esc)" aria-label="Schliessen">✕</button></div>`
+    + `<div class="bp-rolls" role="group" aria-label="Biegerolle dieser Biegung">`
+    + `<button type="button" data-roll=""></button><button type="button" data-roll="d3">d3</button><button type="button" data-roll="d1">d1</button><button type="button" data-roll="d2">d2</button><button type="button" data-roll="eigen">Ø …</button></div>`
+    + `<label class="bp-mm" hidden>Rollen-Ø <input type="text" inputmode="numeric" aria-label="Rollendurchmesser in mm"> mm</label>`
+    + `<p class="bp-info"></p>`;
+  $('sketchCard').appendChild(el);
+  bendPop = { i, el };
+  el.setAttribute('aria-label', `Biegung ${bendNumber(legs, i)}: Winkel und Biegerolle`);
+  const withKeep = (fn) => { keepBendPop = true; try { fn(); } finally { keepBendPop = false; } updateBendPopover(); };
+  // Rolle
+  el.querySelector('.bp-rolls').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-roll]');
+    if (!b) return;
+    const leg = state.draft.form.schenkel[i];
+    if (b.dataset.roll === 'eigen') {
+      const start = isCustomRoll(leg.R) ? leg.R : sanitizeRoll(Math.round(rollDiameter(state.draft.ds, legRoll(leg, state.draft.rolle))), 48);
+      withKeep(() => setBendRoll(i, start));
+      const mm = el.querySelector('.bp-mm input');
+      mm.focus();
+      mm.select();
+      return;
+    }
+    withKeep(() => setBendRoll(i, b.dataset.roll));
+  });
+  el.querySelector('.bp-mm input').addEventListener('input', (event) => {
+    const r = sanitizeRoll(event.target.value, null);
+    event.target.classList.toggle('invalid', r === null);
+    if (r === null) return;
+    withKeep(() => changeDraft((d) => { if (d.form.schenkel[i]) d.form.schenkel[i].R = r; }, { key: `bendMm:${i}` }));
+    renderBendRolls(true);
+  });
+  // genauer Winkel: Enter oder Verlassen; ohne Vorzeichen bleibt die Seite der Biegung
+  const angle = el.querySelector('.bp-angle');
+  const applyAngle = () => {
+    const txt = angle.value.trim().replace('°', '');
+    const v = parseNumber(txt);
+    const leg = state.draft.form.schenkel[i];
+    if (!leg) return;
+    if (!Number.isFinite(v) || v === null || Math.abs(v) < 1 || Math.abs(v) > 180) { angle.classList.add('invalid'); return; }
+    const cur = Number(leg.A) || 0;
+    const A = /^[+-]/.test(txt) ? v : (cur < 0 ? -Math.abs(v) : Math.abs(v));
+    if (A === cur) { angle.classList.remove('invalid'); return; }
+    withKeep(() => changeDraft((d) => { d.form = applyBendAngle(d.form, i, A); }, { fields: true }));
+    angle.select();
+  };
+  angle.addEventListener('change', applyAngle);
+  angle.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) { event.preventDefault(); applyAngle(); }
+  });
+  el.querySelector('.bp-close').addEventListener('click', () => { closeBendPopover(); $('sketchBox').focus({ preventScroll: true }); });
+  el.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape') { event.stopPropagation(); closeBendPopover(); $('sketchBox').focus({ preventScroll: true }); }
+  });
+  updateBendPopover();
+  // mit Maus gleich tippen können; auf Touch nicht (die Bildschirmtastatur würde die Skizze verdecken)
+  if (!(window.matchMedia && window.matchMedia('(hover: none)').matches)) {
+    angle.focus({ preventScroll: true });
+    angle.select();
+  }
+}
+
+function initBendPopover() {
+  // Klick daneben schliesst (ein anderer Winkelgriff öffnet danach sein eigenes Feld)
+  document.addEventListener('pointerdown', (event) => {
+    if (bendPop && !bendPop.el.contains(event.target)) closeBendPopover();
+  }, true);
+  // Rollenscheibe (mit «Biegerolle zeigen») anklicken
+  $('sketchBox').addEventListener('click', (event) => {
+    const disc = event.target.closest('[data-roll-bend]');
+    if (disc) openBendPopover(Number(disc.dataset.rollBend));
+  });
+  window.addEventListener('resize', () => positionBendPopover());
+}
+
+// ---------- Masse und Winkel direkt in der Skizze eintippen ----------
+// Zahl in der Skizze antippen: an ihrer Stelle erscheint ein Eingabefeld (Masse in cm, Winkel in Grad, auch als
+// Rechnung «32+5»). Enter oder Verlassen übernimmt, Esc bricht ab, Tab / Umschalt+Tab springt zur nächsten Zahl
+// entlang des Stabs. Ein Winkel bleibt auf seiner Seite (mit + oder − davor: diese Seite).
+let inlineEdit = null; // { kind: 'len' | 'ang', index, el, done }
+
+const editSelector = (kind, index) => (kind === 'len' ? `[data-edit="len"][data-leg="${index}"]` : `[data-edit="ang"][data-bend="${index}"]`);
+const editOrder = (kind, index) => index * 2 + (kind === 'ang' ? 1 : 0); // Schenkel, dann Winkel danach, …
+
+function closeInlineEdit() {
+  if (!inlineEdit) return;
+  const { el } = inlineEdit;
+  inlineEdit.done = true;
+  inlineEdit = null;
+  el.remove();
+}
+
+function placeInlineEdit() {
+  if (!inlineEdit) return;
+  const hit = $('sketchBox').querySelector(editSelector(inlineEdit.kind, inlineEdit.index));
+  if (!hit) { closeInlineEdit(); return; }
+  const card = $('sketchCard').getBoundingClientRect();
+  const r = hit.getBoundingClientRect();
+  const h = Math.max(30, r.height);
+  const w = Math.max(64, r.width + 14);
+  const el = inlineEdit.el;
+  el.style.left = `${Math.round(r.left - card.left + r.width / 2 - w / 2)}px`;
+  el.style.top = `${Math.round(r.top - card.top + r.height / 2 - h / 2)}px`;
+  el.style.width = `${Math.round(w)}px`;
+  el.style.height = `${Math.round(h)}px`;
+}
+
+// übernehmen; false = Eingabe ungültig (Feld bleibt offen und rot)
+function commitInlineEdit() {
+  if (!inlineEdit) return true;
+  const { kind, index, el } = inlineEdit;
+  const txt = el.value.trim().replace(/°|cm/g, '').trim();
+  const leg = state.draft.form.schenkel[index];
+  const v = evalExpr(txt);
+  if (!leg || v === null) { closeInlineEdit(); return true; } // leer: nichts ändern
+  if (kind === 'len') {
+    if (!Number.isFinite(v) || v < 1 || v * 10 > LIMITS.laenge) { el.classList.add('invalid'); return false; }
+    const L = Math.round(v * 10);
+    closeInlineEdit();
+    if (L !== Number(leg.L)) changeDraft((d) => { d.form = applyLegLength(d.form, index, L); }, { fields: true });
+    return true;
+  }
+  if (!Number.isFinite(v) || Math.abs(v) < 1 || Math.abs(v) > 180) { el.classList.add('invalid'); return false; }
+  const cur = Number(leg.A) || 0;
+  const A = /^[+-]/.test(txt) ? v : (cur < 0 ? -Math.abs(v) : Math.abs(v));
+  closeInlineEdit();
+  if (A !== cur) changeDraft((d) => { d.form = applyBendAngle(d.form, index, A); }, { fields: true });
+  return true;
+}
+
+function openInlineEdit(kind, index) {
+  if (inlineEdit) closeInlineEdit();
+  closeBendPopover();
+  const leg = state.draft.form.schenkel[index];
+  if (!leg || !$('sketchBox').querySelector(editSelector(kind, index))) return;
+  const el = document.createElement('input');
+  el.type = 'text';
+  el.className = `inline-edit${kind === 'ang' ? ' ang' : ''}`;
+  el.inputMode = 'decimal';
+  el.autocomplete = 'off';
+  el.spellcheck = false;
+  el.value = kind === 'len' ? cmText(leg.L) : String(Math.abs(Number(leg.A)));
+  el.setAttribute('aria-label', kind === 'len' ? `Schenkel ${index + 1} in cm` : `Winkel nach Schenkel ${index + 1} in Grad`);
+  el.title = kind === 'len' ? 'Aussenmass in cm – Enter übernimmt, Esc bricht ab, Tab: nächste Zahl' : 'Winkel in Grad (Seite bleibt; mit + oder − davor wählbar) – Enter übernimmt, Esc bricht ab';
+  $('sketchCard').appendChild(el);
+  const me = { kind, index, el, done: false };
+  inlineEdit = me;
+  placeInlineEdit();
+  el.focus({ preventScroll: true });
+  el.select();
+  el.addEventListener('input', () => el.classList.remove('invalid'));
+  el.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      if (commitInlineEdit()) $('sketchBox').focus({ preventScroll: true });
+    } else if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      closeInlineEdit();
+      $('sketchBox').focus({ preventScroll: true });
+    } else if (event.key === 'Tab') {
+      event.preventDefault();
+      const from = editOrder(kind, index);
+      if (!commitInlineEdit()) return;
+      // nächste Zahl in der neu gezeichneten Skizze (rundum)
+      const targets = [...$('sketchBox').querySelectorAll('[data-edit]')]
+        .map((t) => ({ kind: t.dataset.edit, index: Number(t.dataset.edit === 'len' ? t.dataset.leg : t.dataset.bend) }))
+        .map((t) => ({ ...t, key: editOrder(t.kind, t.index) }))
+        .sort((a, b) => a.key - b.key);
+      if (!targets.length) return;
+      const next = event.shiftKey
+        ? ([...targets].reverse().find((t) => t.key < from) || targets[targets.length - 1])
+        : (targets.find((t) => t.key > from) || targets[0]);
+      openInlineEdit(next.kind, next.index);
+    }
+  });
+  // Klick daneben: übernehmen (ungültig: verwerfen)
+  el.addEventListener('blur', () => {
+    if (me.done) return;
+    if (!commitInlineEdit()) closeInlineEdit();
+  });
+}
+
+function initInlineEdit() {
+  $('sketchBox').addEventListener('click', (event) => {
+    const hit = event.target.closest('[data-edit]');
+    if (!hit) return;
+    openInlineEdit(hit.dataset.edit, Number(hit.dataset.edit === 'len' ? hit.dataset.leg : hit.dataset.bend));
+  });
+  window.addEventListener('resize', () => placeInlineEdit());
+}
+
+// Biegung i in der Zeile «Biegerollen» zeigen
+function focusBendRoll(i) {
+  renderBendRolls(true);
+  const select = $('bendRollFields').querySelector(`[data-bend-roll="${i}"]`);
+  if (!select) return;
+  $('bendRolls').open = true;
+  select.focus();
+  select.closest('label').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function renderLegsTable() {
+  const legs = state.draft.form.schenkel;
+  const rows = legs.map((s, i) => `<tr data-leg="${i}"><td class="label">${i + 1}</td><td><input type="text" inputmode="decimal" data-leg-l="${i}" value="${esc(cmText(s.L))}" aria-label="Schenkel ${i + 1} in cm"></td><td class="unit">cm</td>`
+    + `<td>${i < legs.length - 1 ? `<input type="text" inputmode="decimal" data-leg-a="${i}" value="${esc(String(s.A))}" aria-label="Winkel nach Schenkel ${i + 1}">` : ''}</td><td class="unit">${i < legs.length - 1 ? '°' : ''}</td>`
+    + `<td class="tools"><button type="button" class="icon" data-leg-del="${i}" title="Schenkel löschen" aria-label="Schenkel ${i + 1} löschen"${legs.length < 2 ? ' disabled' : ''}>✕</button></td></tr>`);
+  $('legsTable').innerHTML = `<thead><tr><th></th><th>Länge</th><th></th><th>Winkel danach</th><th></th><th></th></tr></thead><tbody>${rows.join('')}</tbody>`;
+}
+
+function initDraftFields() {
+  $('dsSelect').addEventListener('change', () => changeDraft((d) => { d.ds = Number($('dsSelect').value); }));
+  $('rolleSelect').addEventListener('change', () => {
+    const v = $('rolleSelect').value;
+    if (v === 'eigen') {
+      // eigener Ø: mit dem bisherigen Rollendurchmesser beginnen, dann im Feld daneben ändern
+      changeDraft((d) => { if (!isCustomRoll(d.rolle)) d.rolle = sanitizeRoll(Math.round(rollDiameter(d.ds, d.rolle)), 48); }, { fields: true });
+      $('rolleMm').focus();
+      $('rolleMm').select();
+      return;
+    }
+    changeDraft((d) => { d.rolle = v; }, { fields: true });
+  });
+  $('rolleMm').addEventListener('input', () => {
+    const r = sanitizeRoll($('rolleMm').value, null);
+    $('rolleMm').classList.toggle('invalid', r === null);
+    if (r !== null) changeDraft((d) => { d.rolle = r; }, { key: 'rolleMm' });
+  });
+  // Rolle einzelner Biegungen (R am Schenkel vor der Biegung)
+  $('bendRollFields').addEventListener('change', (event) => {
+    const select = event.target.closest('[data-bend-roll]');
+    if (!select) return;
+    const i = Number(select.dataset.bendRoll);
+    const v = select.value;
+    changeDraft((d) => {
+      const leg = d.form.schenkel[i];
+      if (!leg) return;
+      if (v === '') delete leg.R;
+      else if (v === 'eigen') leg.R = sanitizeRoll(Math.round(rollDiameter(d.ds, legRoll(leg, d.rolle))), 48);
+      else leg.R = v;
+    });
+    renderBendRolls(true);
+    if (v === 'eigen') {
+      const mm = $('bendRollFields').querySelector(`[data-bend-mm="${i}"]`);
+      if (mm) { mm.focus(); mm.select(); }
+    }
+  });
+  $('bendRollFields').addEventListener('input', (event) => {
+    const el = event.target.closest('[data-bend-mm]');
+    if (!el) return;
+    const r = sanitizeRoll(el.value, null);
+    el.classList.toggle('invalid', r === null);
+    if (r === null) return;
+    const i = Number(el.dataset.bendMm);
+    changeDraft((d) => { if (d.form.schenkel[i]) d.form.schenkel[i].R = r; }, { key: `bendMm:${i}` });
+  });
+  // Biegung in der Skizze hervorheben (die beiden Schenkel daneben)
+  $('bendRollFields').addEventListener('focusin', (event) => {
+    const el = event.target.closest('[data-bend-roll], [data-bend-mm]');
+    if (!el) return;
+    const i = Number(el.dataset.bendRoll ?? el.dataset.bendMm);
+    state.selLegs = new Set([i, i + 1]);
+    renderSketch();
+  });
+  $('bendRollFields').addEventListener('focusout', () => { state.selLegs = null; renderSketch(); });
+  // Stückzahl auch als Rechnung («2×14+3»); beim Verlassen steht das Ergebnis im Feld
+  $('stkInput').addEventListener('input', () => {
+    const v = evalExpr($('stkInput').value);
+    const bad = Number.isNaN(v) || (v !== null && v < 0);
+    $('stkInput').classList.toggle('invalid', bad);
+    $('stkInput').title = !bad && v !== null && isExpression($('stkInput').value) ? `= ${Math.round(v)} Stk.` : '';
+    if (bad) return;
+    changeDraft((d) => { d.stk = v === null ? 0 : Math.max(0, Math.round(v)); }, { key: 'stk' });
+  });
+  $('stkInput').addEventListener('change', () => {
+    if (!$('stkInput').classList.contains('invalid') && isExpression($('stkInput').value)) {
+      $('stkInput').value = String(state.draft.stk);
+      $('stkInput').title = '';
+    }
+  });
+  $('stkSpacingButton').addEventListener('click', spacingDialog);
+  // Masse als Text: Enter oder Verlassen des Felds übernimmt
+  $('formTextInput').addEventListener('change', applyFormTextInput);
+  $('formTextInput').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) { event.preventDefault(); applyFormTextInput(); }
+  });
+  $('posInput').addEventListener('input', () => {
+    const v = parseNumber($('posInput').value);
+    changeDraft((d) => { d.pos = Number.isFinite(v) && v > 0 ? Math.round(v) : null; }, { key: 'pos' });
+  });
+  $('bemInput').addEventListener('input', () => changeDraft((d) => { d.bemerkung = $('bemInput').value; }, { key: 'bem' }));
+  $('paramFields').addEventListener('input', (event) => {
+    const el = event.target.closest('[data-param]');
+    if (!el) return;
+    const tpl = templateById(state.draft.form.vorlage);
+    const def = tpl && tpl.params.find((p) => p.key === el.dataset.param);
+    if (!def) return;
+    const raw = parseNumber(el.value);
+    // Längen der Vorlage mindestens 1 cm (0 zerlegte die Form); das Feld zeigt den zu kleinen Wert als ungültig
+    const tooShort = def.kind !== 'angle' && raw !== null && !Number.isNaN(raw) && raw * 10 < 10;
+    el.classList.toggle('invalid', raw === null || Number.isNaN(raw) || tooShort);
+    if (raw === null || Number.isNaN(raw)) return;
+    const value = def.kind === 'angle' ? Math.max(-180, Math.min(180, raw)) : Math.min(LIMITS.laenge, Math.max(10, Math.round(raw * 10)));
+    changeDraft((d) => {
+      d.form.params = { ...(d.form.params || defaultParams(tpl)), [def.key]: value };
+      d.form.schenkel = carryRolls(toSchenkel(tpl, d.form.params), d.form.schenkel);
+    }, { key: `param:${def.key}` });
+  });
+  $('paramFields').addEventListener('change', (event) => {
+    const el = event.target.closest('select[data-param]');
+    if (!el) return;
+    const tpl = templateById(state.draft.form.vorlage);
+    changeDraft((d) => {
+      d.form.params = { ...(d.form.params || defaultParams(tpl)), [el.dataset.param]: Number(el.value) };
+      d.form.schenkel = carryRolls(toSchenkel(tpl, d.form.params), d.form.schenkel);
+    });
+  });
+  $('paramFields').addEventListener('focusin', (event) => {
+    const el = event.target.closest('[data-param]');
+    const tpl = templateById(state.draft.form.vorlage);
+    if (!el || !tpl) return;
+    state.selLegs = new Set(tpl.legs.map((leg, i) => (leg.L === el.dataset.param || String(leg.A).replace('-', '') === el.dataset.param ? i : -1)).filter((i) => i >= 0));
+    renderSketch();
+  });
+  $('paramFields').addEventListener('focusout', () => { state.selLegs = null; renderSketch(); });
+  $('legsTable').addEventListener('input', (event) => {
+    const el = event.target;
+    const raw = parseNumber(el.value);
+    const bad = raw === null || Number.isNaN(raw);
+    el.classList.toggle('invalid', bad);
+    if (bad) return;
+    if (el.dataset.legL !== undefined) {
+      const i = Number(el.dataset.legL);
+      changeDraft((d) => { d.form.schenkel[i].L = Math.max(0, Math.round(raw * 10)); }, { key: `leg:${i}` });
+    } else if (el.dataset.legA !== undefined) {
+      const i = Number(el.dataset.legA);
+      changeDraft((d) => { d.form.schenkel[i].A = Math.max(-180, Math.min(180, raw)); }, { key: `ang:${i}` });
+    }
+  });
+  $('legsTable').addEventListener('focusin', (event) => {
+    const row = event.target.closest('tr[data-leg]');
+    state.selLegs = row ? new Set([Number(row.dataset.leg)]) : null;
+    renderSketch();
+  });
+  $('legsTable').addEventListener('focusout', () => { state.selLegs = null; renderSketch(); });
+  $('legsTable').addEventListener('click', (event) => {
+    const del = event.target.closest('[data-leg-del]');
+    if (!del) return;
+    const i = Number(del.dataset.legDel);
+    changeDraft((d) => {
+      d.form.schenkel.splice(i, 1);
+      if (d.form.schenkel.length) {
+        const last = d.form.schenkel[d.form.schenkel.length - 1];
+        last.A = 0;
+        delete last.R; // nach dem letzten Schenkel gibt es keine Biegung
+      }
+    }, { fields: true });
+  });
+  $('addLegButton').addEventListener('click', () => {
+    if (state.draft.form.schenkel.length >= LIMITS.schenkel) {
+      toast(`Eine Form hat höchstens ${LIMITS.schenkel} Schenkel.`);
+      return;
+    }
+    changeDraft((d) => {
+      const legs = d.form.schenkel;
+      if (legs.length) legs[legs.length - 1].A = legs[legs.length - 1].A || 90;
+      legs.push({ L: legs.length ? legs[legs.length - 1].L : 1000, A: 0 });
+    }, { fields: true });
+    const inputs = $('legsTable').querySelectorAll('[data-leg-l]');
+    if (inputs.length) inputs[inputs.length - 1].focus();
+  });
+  $('palette').addEventListener('click', (event) => {
+    const fav = event.target.closest('[data-fav]');
+    if (fav) {
+      event.stopPropagation();
+      toggleFavorite(fav.dataset.fav);
+      return;
+    }
+    const tile = event.target.closest('[data-tpl]');
+    if (tile) choosePalette(tile.dataset.tpl);
+  });
+  $('addButton').addEventListener('click', () => addOrUpdate(false));
+  $('saveAsNewButton').addEventListener('click', () => addOrUpdate(true));
+  $('cancelEditButton').addEventListener('click', () => {
+    state.editingId = null;
+    state.draft = newDraft({ ds: state.draft.ds, stk: state.draft.stk, rolle: state.draft.rolle, form: state.draft.form });
+    markDraftClean();
+    committed();
+    renderDraftFields();
+    renderDraftViews();
+    markSelectedRow();
+  });
+}
+
+function toggleFavorite(id) {
+  const fav = state.profile.favoriten;
+  const i = fav.indexOf(id);
+  if (i >= 0) fav.splice(i, 1); else fav.push(id);
+  saveProfile();
+  renderPalette();
+}
+
+// ---------- Position hinzufügen / übernehmen ----------
+function addOrUpdate(asNew) {
+  const d = state.draft;
+  const errors = checkPosition(d).filter((m) => m.level === 'error');
+  if (errors.length) {
+    toast(errors[0].text);
+    return false;
+  }
+  const l = liste();
+  const editing = state.editingId && !asNew;
+  if (!editing && l.positionen.length >= LIMITS.positionen) {
+    toast(`Eine Liste hat höchstens ${LIMITS.positionen} Positionen – für mehr eine zweite Liste anlegen.`, 6000);
+    return false;
+  }
+  let id = editing ? state.editingId : newId();
+  const pos = editing ? (d.pos || nextPos(l)) : (asNew || !d.pos ? nextPos(l) : d.pos);
+  const position = sanitizePosition({ ...d, id, pos }, l.positionen.length);
+  // passt die Form noch zur Vorlage?
+  const tpl = templateById(position.form.vorlage);
+  if (tpl && !matchTemplate(tpl, position.form.schenkel)) position.form.vorlage = null;
+  // doppelte Nummer melden – auch beim Übernehmen einer geänderten Nummer
+  if (l.positionen.some((p) => p.pos === position.pos && p.id !== id)) toast(`Pos. ${position.pos} gibt es schon – «Neu nummerieren» räumt auf.`);
+  if (editing) {
+    const i = l.positionen.findIndex((p) => p.id === id);
+    if (i >= 0) l.positionen[i] = position; else l.positionen.push(position);
+  } else {
+    l.positionen.push(position);
+  }
+  state.editingId = null;
+  state.draft = newDraft({ ds: d.ds, stk: d.stk, rolle: d.rolle, form: clone(d.form) });
+  markDraftClean();
+  committed();
+  renderDraftFields();
+  renderAllViews();
+  const row = document.querySelector(`#posTable tr[data-id="${id}"]`);
+  if (row) flash([row]);
+  return true;
+}
+
+// ---------- Ungespeicherte Änderungen im Editor ----------
+// Bearbeitete Position: geändert, wenn sie nicht mehr der Position in der Liste entspricht. Neue Position: geändert
+// seit dem letzten frischen Entwurf (nach Hinzufügen, Abbrechen, Öffnen).
+const draftKey = (d) => {
+  const p = sanitizePosition({ ...d, id: 'x', pos: d.pos || 1 });
+  return JSON.stringify([d.pos || null, p.stk, p.ds, p.rolle, p.form.schenkel, p.bemerkung]);
+};
+
+function markDraftClean() {
+  state.draftBase = draftKey(state.draft);
+}
+
+function draftDirty() {
+  if (state.editingId) {
+    const p = liste().positionen.find((x) => x.id === state.editingId);
+    return !p || draftKey(state.draft) !== draftKey(p);
+  }
+  return Boolean(state.draftBase) && draftKey(state.draft) !== state.draftBase;
+}
+
+// Kleine Rückfrage mit eigenen Knöpfen; Esc = abbrechen
+function askChoice({ title, text, choices }) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'profile-dialog choice-dialog';
+    dlg.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="dialog-actions">${choices.map((c) => `<button value="${c.value}"${c.primary ? ' class="primary"' : ''}>${esc(c.label)}</button>`).join('')}</div></form>`;
+    document.body.appendChild(dlg);
+    // Wahl direkt über die Knöpfe melden (das close-Ereignis kommt in manchen Umgebungen spät oder gar nicht)
+    let done = false;
+    const finish = (value) => {
+      if (done) return;
+      done = true;
+      try { if (dlg.open) dlg.close(); } catch { /* schon zu */ }
+      dlg.remove();
+      resolve(value);
+    };
+    dlg.querySelectorAll('button[value]').forEach((b) => b.addEventListener('click', (event) => { event.preventDefault(); finish(b.value); }));
+    dlg.addEventListener('cancel', (event) => { event.preventDefault(); finish('cancel'); });
+    dlg.addEventListener('close', () => finish(dlg.returnValue || 'cancel'));
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    const primary = dlg.querySelector('button.primary');
+    if (primary) primary.focus();
+  });
+}
+
+// Vor dem Ersetzen des Entwurfs fragen, was mit der geänderten Position geschehen soll. true = weitermachen
+async function confirmDraft() {
+  if (!draftDirty()) return true;
+  const editing = Boolean(state.editingId);
+  const choice = await askChoice({
+    title: editing ? `Änderungen an Pos. ${state.draft.pos} übernehmen?` : 'Neue Position zur Liste hinzufügen?',
+    text: editing ? 'Die Position im Editor ist geändert, aber noch nicht übernommen.' : 'Im Editor steht eine Position, die noch nicht in der Liste ist.',
+    choices: [
+      { value: 'apply', label: editing ? 'Übernehmen' : 'Hinzufügen', primary: true },
+      { value: 'discard', label: 'Verwerfen' },
+      { value: 'cancel', label: 'Abbrechen' },
+    ],
+  });
+  if (choice === 'cancel') return false;
+  if (choice === 'apply') return addOrUpdate(false) === true;
+  return true;
+}
+
+async function editPosition(id) {
+  if (id === state.editingId) return;
+  if (!(await confirmDraft())) return;
+  const p = liste().positionen.find((x) => x.id === id);
+  if (!p) return;
+  state.editingId = id;
+  state.draft = clone(p);
+  committed();
+  renderDraftFields();
+  renderDraftViews();
+  markSelectedRow();
+  if (window.matchMedia('(max-width: 980px)').matches) $('posCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+// ---------- Skizze, Kennzahlen, Hinweise ----------
+function sketchSize() {
+  const w = $('sketchBox').clientWidth || 760;
+  if (w >= 700) return { width: 760, height: 420 };
+  const width = Math.max(300, Math.round(w));
+  return { width, height: Math.round(Math.max(300, width * 0.78)) };
+}
+
+function renderSketch(view = null) {
+  const d = state.draft;
+  const issues = checkPosition(d, { fromPalette: Boolean(d.form.vorlage) });
+  const bad = new Set(issues.filter((m) => m.leg !== null && m.level !== 'hint').map((m) => m.leg));
+  // Zeichenfläche an die Breite der Box anpassen (Handy): Pillen und Griffe behalten so ihre Pixelgrösse
+  const size = view ? { width: view.width, height: view.height } : sketchSize();
+  const out = editorSvg(d, { ...size, interactive: true, bad, view, selected: state.selLegs, active: state.dragInfo || null, showRoll: prefGet('show-roll') === '1' });
+  $('sketchBox').innerHTML = out.svg;
+  const svgEl = $('sketchBox').firstElementChild;
+  if (svgEl) svgEl.setAttribute('aria-hidden', 'true'); // Bedienung ohne Maus über die Felder
+  if (!view) state.view = out.view;
+  state.geometry = out.geometry || null;
+  if (bendPop) positionBendPopover(); // Griffe sind neu gezeichnet
+  if (inlineEdit) placeInlineEdit();
+}
+
+function renderDraftViews() {
+  renderSketch();
+  renderBendRolls();
+  updateBendPopover();
+  if (document.activeElement !== $('formTextInput')) $('formTextInput').value = formText(state.draft.form.schenkel);
+  const d = state.draft;
+  const f = positionFigures(d);
+  const parts = [`abgew. Länge <b class="nw">${fixed(f.lengthM, 2)} m</b>`, `Total <b class="nw">${fixed(f.totalM, 2)} m</b>`, `<b class="nw">${fixed(f.kgTotal, 2)} kg</b>`, `${f.fix ? 'Fix-/Lagerlänge' : `${f.bends} Biegung${f.bends === 1 ? '' : 'en'}`}`];
+  if (!f.fix && f.axisMm > 0) parts.push(`<span class="muted" title="Länge der Stabachse, nur zur Information – Liste und Gewicht rechnen mit der Summe der Schenkel (RL 4.2.1)">Achse <span class="nw">${fixed(f.axisMm / 1000, 3)} m</span></span>`);
+  $('posFigures').innerHTML = parts.join(' · ');
+  const issues = checkPosition(d, { fromPalette: Boolean(d.form.vorlage) });
+  $('posIssues').innerHTML = issues.map((m) => `<li class="${m.level}"><button type="button"${m.leg !== null ? ` data-focus-leg="${m.leg}"` : ''}>${esc(m.text)}</button></li>`).join('');
+}
+
+// ---------- Liste ----------
+function renderList() {
+  const l = liste();
+  const rs = revisionState(l);
+  const rows = l.positionen.map((p, i) => {
+    const mark = rs.marks.get(p.id);
+    const f = positionFigures(p);
+    const issues = checkPosition(p, { fromPalette: Boolean(p.form.vorlage) }).filter((m) => m.level !== 'hint');
+    const sel = p.id === state.editingId ? ' class="row-sel"' : '';
+    return `<tr data-id="${p.id}"${sel}>`
+      + `<td class="pos">${p.pos}${mark ? `<span class="rev-badge" title="geändert oder neu in rev. ${esc(mark)}">${revMarkSvg(mark, { size: 15 })}</span>` : ''}${issues.length ? ` <span class="warn-dot" title="${esc(issues.map((m) => m.text).join('\n'))}">!</span>` : ''}</td>`
+      + `<td><input type="text" inputmode="numeric" class="cell-stk" value="${p.stk}" aria-label="Stückzahl Pos. ${p.pos}"></td>`
+      + `<td><select class="cell-ds" aria-label="Ø Pos. ${p.pos}">${dsOptions(p.ds)}</select></td>`
+      + `<td class="num">${fixed(f.lengthM, 2)}</td><td class="num">${fixed(f.totalM, 2)}</td><td class="num">${fixed(f.kgTotal, 2)}</td>`
+      + `<td class="form" title="${esc(formText(p.form.schenkel))} cm${rollText(p) ? ` · ${esc(rollText(p))}` : ''}">${compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 280, height: 100, fontSize: 17, fixedSize: false })}</td>`
+      + `<td><input type="text" class="cell-bem" value="${esc(p.bemerkung)}" aria-label="Bemerkung Pos. ${p.pos}"></td>`
+      + `<td class="tools"><button type="button" class="icon" data-act="up" title="nach oben" aria-label="Pos. ${p.pos} nach oben"${i === 0 ? ' disabled' : ''}>↑</button><button type="button" class="icon" data-act="down" title="nach unten" aria-label="Pos. ${p.pos} nach unten"${i === l.positionen.length - 1 ? ' disabled' : ''}>↓</button><button type="button" class="icon" data-act="dup" title="Duplizieren" aria-label="Pos. ${p.pos} duplizieren">⧉</button><button type="button" class="icon" data-act="edit" title="Bearbeiten" aria-label="Pos. ${p.pos} bearbeiten">✎</button><button type="button" class="icon del" data-act="del" title="Löschen" aria-label="Pos. ${p.pos} löschen">✕</button></td>`
+      + '</tr>';
+  });
+  $('posTable').innerHTML = `<thead><tr><th>Pos.</th><th>Stk.</th><th>Ø</th><th class="num">abgew. L<br>m</th><th class="num">Total<br>m</th><th class="num">kg</th><th>Form (cm)</th><th>Bemerkung</th><th></th></tr></thead>`
+    + `<tbody>${rows.join('') || '<tr><td colspan="9" class="empty">Noch keine Positionen – Form wählen, Masse eingeben, «Hinzufügen». Zum Kennenlernen: <button type="button" class="link-button" data-example>Beispielliste laden</button></td></tr>'}</tbody>`;
+  $('posCount').textContent = l.positionen.length ? `(${l.positionen.length})` : '';
+  $('renumberButton').disabled = l.positionen.length < 2;
+  $('sortButton').disabled = l.positionen.length < 2;
+}
+
+function initList() {
+  const table = $('posTable');
+  table.addEventListener('click', (event) => {
+    if (event.target.closest('[data-example]')) { loadExample(); return; }
+    const row = event.target.closest('tr[data-id]');
+    if (!row) return;
+    const id = row.dataset.id;
+    const act = event.target.closest('[data-act]');
+    if (act) {
+      const l = liste();
+      const i = l.positionen.findIndex((p) => p.id === id);
+      if (i < 0) return;
+      if (act.dataset.act === 'edit') return editPosition(id);
+      if (act.dataset.act === 'dup' && l.positionen.length >= LIMITS.positionen) {
+        toast(`Eine Liste hat höchstens ${LIMITS.positionen} Positionen.`);
+        return;
+      }
+      changeModel((m) => {
+        const list = m.projekt.listen[0].positionen;
+        if (act.dataset.act === 'up' && i > 0) [list[i - 1], list[i]] = [list[i], list[i - 1]];
+        if (act.dataset.act === 'down' && i < list.length - 1) [list[i + 1], list[i]] = [list[i], list[i + 1]];
+        if (act.dataset.act === 'dup') list.splice(i + 1, 0, { ...clone(list[i]), id: newId(), pos: nextPos(m.projekt.listen[0]) });
+        if (act.dataset.act === 'del') {
+          list.splice(i, 1);
+          if (state.editingId === id) state.editingId = null;
+        }
+      });
+      if (act.dataset.act === 'del') {
+        toast('Position gelöscht – Strg+Z holt sie zurück.');
+        renderDraftFields();
+      } else {
+        // Tastatur: Fokus bleibt auf demselben Knopf derselben Position (↓ mehrmals hintereinander drückbar)
+        const again = document.querySelector(`#posTable tr[data-id="${id}"] [data-act="${act.dataset.act}"]`);
+        if (again && !again.disabled) again.focus();
+      }
+      return;
+    }
+    if (event.target.closest('input, select, button')) return;
+    editPosition(id);
+  });
+  table.addEventListener('change', (event) => {
+    const row = event.target.closest('tr[data-id]');
+    if (!row) return;
+    const p = liste().positionen.find((x) => x.id === row.dataset.id);
+    if (!p) return;
+    // nur das geänderte Feld auch in den Entwurf (eine ungespeicherte Formänderung im Editor bleibt)
+    const editing = state.editingId === p.id;
+    let field = null;
+    if (event.target.classList.contains('cell-stk')) {
+      const v = evalExpr(event.target.value);
+      if (!Number.isFinite(v) || v === null || v < 0) { event.target.value = p.stk; return; }
+      field = 'stk';
+      changeModel(() => { p.stk = Math.round(v); if (editing) state.draft.stk = p.stk; });
+    } else if (event.target.classList.contains('cell-ds')) {
+      field = 'ds';
+      changeModel(() => { p.ds = Number(event.target.value); if (editing) state.draft.ds = p.ds; });
+    } else if (event.target.classList.contains('cell-bem')) {
+      field = 'bemerkung';
+      changeModel(() => { p.bemerkung = event.target.value.slice(0, 200); if (editing) state.draft.bemerkung = p.bemerkung; });
+    }
+    if (editing && field) {
+      renderDraftFields();
+      renderDraftViews();
+    }
+  });
+  // nach dem Umnummerieren trägt der Entwurf der bearbeiteten Position die neue Nummer (sonst setzte «Übernehmen» die alte zurück)
+  const syncDraftPos = (m) => {
+    const p = state.editingId && m.projekt.listen[0].positionen.find((x) => x.id === state.editingId);
+    if (p) state.draft.pos = p.pos;
+  };
+  $('renumberButton').addEventListener('click', () => {
+    changeModel((m) => { renumber(m.projekt.listen[0]); syncDraftPos(m); });
+    if (state.editingId) renderDraftFields();
+  });
+  $('sortButton').addEventListener('click', () => changeModel((m) => m.projekt.listen[0].positionen.sort((a, b) => a.pos - b.pos)));
+}
+
+// ---------- Zusammenzug ----------
+function renderSummary() {
+  const s = summarize(liste());
+  const table = (title, rows, totalM, totalKg) => `<div class="sum-block"><h3>${title}</h3><table class="sum-table"><thead><tr><th>Ø mm</th><th class="num">Länge m</th><th class="num">kg/m</th><th class="num">Gewicht kg</th></tr></thead><tbody>`
+    + (rows.length ? rows.map((r) => `<tr><td>${r.ds}</td><td class="num">${fixed(r.m, 2)}</td><td class="num muted">${fixed(r.kgm, 3)}</td><td class="num">${fixed(r.kg, 2)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">–</td></tr>')
+    + `</tbody><tfoot><tr><td>Total</td><td class="num">${fixed(totalM, 2)} m</td><td></td><td class="num">${fixed(totalKg, 2)} kg</td></tr></tfoot></table></div>`;
+  $('summary').innerHTML = `<div class="sum-grid">${table('Fix- und Lagerlängen', s.fix, s.totalFixM, s.totalFixKg)}${table('Bearbeitet', s.bearb, s.totalBearbM, s.totalBearbKg)}</div>`
+    + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span><span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`;
+}
+
+// ---------- Zubehör ----------
+function renderAccessories() {
+  const items = liste().zubehoer;
+  const rows = items.map((z) => {
+    const f = accessoryFigures(z);
+    const arten = ZUBEHOER_ARTEN.includes(z.art) ? ZUBEHOER_ARTEN : [...ZUBEHOER_ARTEN, z.art];
+    return `<tr data-id="${z.id}"><td><select data-acc="art" aria-label="Art">${arten.map((a) => `<option${a === z.art ? ' selected' : ''}>${esc(a)}</option>`).join('')}</select></td>`
+      + `<td><input type="text" inputmode="decimal" data-acc="hoehe" value="${z.hoehe ? cmText(z.hoehe) : ''}" placeholder="cm" aria-label="Höhe in cm"></td>`
+      + `<td><input type="text" inputmode="numeric" data-acc="stk" value="${z.stk || ''}" placeholder="Stk." aria-label="Stück"></td>`
+      + `<td class="acc-info">${f.isDk ? `${fixed(f.bunde, f.bunde % 1 ? 1 : 0)} Bund · ${fixed(f.laengeM, 2)} m` : ''}</td>`
+      + `<td><input type="text" data-acc="bemerkung" value="${esc(z.bemerkung)}" placeholder="Bemerkung" aria-label="Bemerkung"></td>`
+      + `<td class="tools"><button type="button" class="icon" data-acc-del title="Zeile löschen" aria-label="Zeile löschen">✕</button></td></tr>`;
+  });
+  $('accTable').innerHTML = items.length ? `<thead><tr><th>Art</th><th>Höhe cm</th><th>Stück</th><th></th><th>Bemerkung</th><th></th></tr></thead><tbody>${rows.join('')}</tbody>` : '';
+}
+
+function initAccessories() {
+  $('addAccButton').addEventListener('click', () => changeModel((m) => m.projekt.listen[0].zubehoer.push(sanitizeZubehoer({ art: 'DK ohne Fuss', hoehe: 0, stk: 10 }))));
+  $('accTable').addEventListener('change', (event) => {
+    const row = event.target.closest('tr[data-id]');
+    const z = row && liste().zubehoer.find((x) => x.id === row.dataset.id);
+    const key = event.target.dataset.acc;
+    if (!z || !key) return;
+    changeModel(() => {
+      if (key === 'art' || key === 'bemerkung') z[key] = event.target.value.slice(0, 200);
+      if (key === 'hoehe') { const v = parseNumber(event.target.value); z.hoehe = Number.isFinite(v) && v > 0 ? Math.round(v * 10) : 0; }
+      if (key === 'stk') { const v = parseNumber(event.target.value); z.stk = Number.isFinite(v) && v > 0 ? Math.round(v) : 0; }
+    });
+  });
+  $('accTable').addEventListener('click', (event) => {
+    if (!event.target.closest('[data-acc-del]')) return;
+    const row = event.target.closest('tr[data-id]');
+    changeModel((m) => { const list = m.projekt.listen[0].zubehoer; list.splice(list.findIndex((z) => z.id === row.dataset.id), 1); });
+  });
+}
+
+// ---------- Zeichnen ----------
+// ---------- Revisionen ----------
+// Tabelle im Kopf der Liste und Hinweis auf entfallene Positionen unter der Positionsliste
+function renderRevisions() {
+  const l = liste();
+  const rs = revisionState(l);
+  const last = rs.perRev.length - 1;
+  const row = (r, k) => `<tr data-rev="${k}">`
+    + `<td class="rev-idx">${revMarkSvg(r.index, { size: 17 })}</td>`
+    + `<td><input type="text" data-rev-field="datum" value="${esc(r.datum)}" maxlength="20" aria-label="Datum rev. ${esc(r.index)}"></td>`
+    + `<td><input type="text" data-rev-field="text" value="${esc(r.text)}" maxlength="200" placeholder="Grund der Änderung" aria-label="Änderung rev. ${esc(r.index)}"><div class="rev-sum">${esc(revisionSummary(r))}</div></td>`
+    + `<td><input type="text" data-rev-field="gez" value="${esc(r.gez)}" maxlength="20" aria-label="gez. rev. ${esc(r.index)}"></td>`
+    + `<td class="tools">${k === last ? `<button type="button" class="icon" data-rev-del title="Revision ${esc(r.index)} entfernen" aria-label="Revision ${esc(r.index)} entfernen">✕</button>` : ''}</td></tr>`;
+  $('revTable').innerHTML = rs.perRev.length
+    ? `<thead><tr><th>rev.</th><th>Datum</th><th>Änderung</th><th>gez.</th><th></th></tr></thead><tbody>${rs.perRev.map(row).join('')}</tbody>`
+    : '';
+  $('revHelp').hidden = rs.perRev.length > 0;
+  const removed = rs.perRev.flatMap((r) => r.removed.map((n) => `Pos. ${n} (rev. ${r.index})`));
+  $('revRemoved').hidden = !removed.length;
+  $('revRemoved').textContent = removed.length ? `Entfallen: ${removed.join(', ')}` : '';
+}
+
+// Kleiner Dialog für eine neue Revision; Ergebnis { index, datum, text, gez } oder null
+function askRevision(defaults) {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'profile-dialog choice-dialog rev-dialog';
+    dlg.innerHTML = `<form method="dialog"><h2>Neue Revision</h2>
+      <p>Der jetzige Stand der Liste wird festgehalten. Was du danach änderst, neu anlegst oder löschst, gehört zu dieser Revision und wird mit einem Dreieck markiert.</p>
+      <div class="form-grid">
+        <label>Revision<input type="text" name="index" maxlength="8" value="${esc(defaults.index)}"></label>
+        <label>Datum<input type="text" name="datum" maxlength="20" value="${esc(defaults.datum)}"></label>
+        <label class="wide">Änderung<input type="text" name="text" maxlength="200" placeholder="z. B. Öffnung verschoben, Pos. 7 verstärkt"></label>
+        <label>gez.<input type="text" name="gez" maxlength="20" value="${esc(defaults.gez)}"></label>
+      </div>
+      <div class="dialog-actions"><button value="ok" class="primary">Revision anlegen</button><button value="cancel">Abbrechen</button></div></form>`;
+    document.body.appendChild(dlg);
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      const form = dlg.querySelector('form');
+      const value = ok ? { index: form.elements.index.value.trim() || defaults.index, datum: form.elements.datum.value.trim(), text: form.elements.text.value.trim(), gez: form.elements.gez.value.trim() } : null;
+      try { if (dlg.open) dlg.close(); } catch { /* schon zu */ }
+      dlg.remove();
+      resolve(value);
+    };
+    dlg.querySelectorAll('button[value]').forEach((b) => b.addEventListener('click', (event) => { event.preventDefault(); finish(b.value === 'ok'); }));
+    dlg.querySelector('form').addEventListener('submit', (event) => { event.preventDefault(); finish(true); });
+    dlg.addEventListener('cancel', (event) => { event.preventDefault(); finish(false); });
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    dlg.querySelector('input[name="text"]').focus();
+  });
+}
+
+const todayText = () => {
+  const d = new Date();
+  return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
+};
+
+function initRevisions() {
+  $('newRevButton').addEventListener('click', async () => {
+    const l = liste();
+    if (!l.positionen.length) { toast('Die Liste hat noch keine Positionen – eine Revision braucht einen Stand.'); return; }
+    if (l.revisionen.length >= LIMITS.revisionen) { toast(`Höchstens ${LIMITS.revisionen} Revisionen pro Liste.`); return; }
+    const used = new Set(l.revisionen.map((r) => r.index));
+    let index = nextRevIndex(l.revisionen.length ? l.revisionen[l.revisionen.length - 1].index : l.rev);
+    while (used.has(index)) index = nextRevIndex(index);
+    const answer = await askRevision({ index, datum: todayText(), gez: l.gez || '' });
+    if (!answer) return;
+    if (used.has(answer.index)) { toast(`Revision «${answer.index}» gibt es schon.`); return; }
+    changeModel((m) => {
+      const list = m.projekt.listen[0];
+      list.revisionen.push(createRevision(list, { ...answer, id: newId() }));
+      list.rev = answer.index;
+    });
+    renderHeadFields();
+    toast(`Revision ${answer.index} angelegt: Änderungen ab jetzt werden mit «${answer.index}» markiert.`, 5000);
+  });
+  $('revTable').addEventListener('change', (event) => {
+    const el = event.target.closest('[data-rev-field]');
+    const tr = event.target.closest('tr[data-rev]');
+    if (!el || !tr) return;
+    const k = Number(tr.dataset.rev);
+    changeModel((m) => {
+      const r = m.projekt.listen[0].revisionen[k];
+      if (r) r[el.dataset.revField] = el.value.slice(0, el.dataset.revField === 'text' ? 200 : 20);
+    });
+  });
+  $('revTable').addEventListener('click', async (event) => {
+    if (!event.target.closest('[data-rev-del]')) return;
+    const l = liste();
+    const r = l.revisionen[l.revisionen.length - 1];
+    if (!r) return;
+    const prev = l.revisionen[l.revisionen.length - 2];
+    const choice = await askChoice({
+      title: `Revision ${r.index} entfernen?`,
+      text: prev ? `Die Änderungen seit ${r.index} zählen dann zu Revision ${prev.index}. Strg+Z holt sie zurück.` : 'Die Markierungen verschwinden, die Positionen bleiben, wie sie sind. Strg+Z holt die Revision zurück.',
+      choices: [{ value: 'del', label: 'Entfernen', primary: true }, { value: 'cancel', label: 'Abbrechen' }],
+    });
+    if (choice !== 'del') return;
+    changeModel((m) => {
+      const list = m.projekt.listen[0];
+      list.revisionen.pop();
+      if (list.rev === r.index) list.rev = prev ? prev.index : '';
+    });
+    renderHeadFields();
+  });
+}
+
+function renderModelViews() {
+  renderList();
+  renderRevisions();
+  renderSummary();
+  renderAccessories();
+  renderHeadSummary();
+  updateChrome();
+}
+
+function renderAllViews() {
+  renderDraftViews();
+  renderModelViews();
+}
+
+function renderAll() {
+  renderHeadFields();
+  renderDraftFields();
+  renderAllViews();
+}
+
+// Karte «Liste» zuklappen, wenn Projekt und Bauteil schon stehen (mehr Platz für die Position)
+function collapseHeadIfFilled() {
+  if (state.model.projekt.objekt && liste().bauteil) $('listHeadCard').open = false;
+}
+
+// ---------- Neu, Zuletzt, Dateien ----------
+function rememberCurrent() {
+  if (!hasContent()) return;
+  const l = liste();
+  const title = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ') || `${l.positionen.length} Positionen`;
+  state.recent = addRecent(state.recent, { key: state.model.projekt.id, title, at: Date.now(), model: clone(state.model) });
+  kvSet('zuletzt', state.recent);
+  renderRecent();
+}
+
+function ago(at) {
+  const min = Math.round((Date.now() - at) / 60000);
+  if (min < 1) return 'gerade eben';
+  if (min < 60) return `vor ${min} min`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `vor ${h} h`;
+  return new Date(at).toLocaleDateString('de-CH');
+}
+
+function renderRecent() {
+  const others = state.recent.filter((e) => e.key !== state.model.projekt.id);
+  $('recentPicker').hidden = !others.length;
+  $('recentSelect').innerHTML = `<option value="">…</option>${others.map((e) => `<option value="${esc(e.key)}">${esc(e.title)} · ${ago(e.at)}</option>`).join('')}`;
+}
+
+function loadModel(model, { saved = null } = {}) {
+  state.model = sanitizeModel(model);
+  state.editingId = null;
+  state.draft = newDraft();
+  markDraftClean();
+  state.saved = saved;
+  history.reset(snapshot());
+  scheduleAutosave();
+  renderAll();
+  renderRecent();
+  collapseHeadIfFilled();
+}
+
+async function loadExample() {
+  if (!(await confirmDraft())) return;
+  rememberCurrent();
+  loadModel(exampleModel({ today: todayText() }));
+  toast('Beispielliste geladen (alle Angaben erfunden). Die vorherige Liste steht unter «Zuletzt».', 6000);
+}
+
+// Masse als Text übernehmen; true = übernommen oder nichts zu tun
+function applyFormTextInput() {
+  const el = $('formTextInput');
+  const text = el.value.trim();
+  if (!text || text === formText(state.draft.form.schenkel)) { el.classList.remove('invalid'); return true; }
+  const form = applyFormText(state.draft.form, text);
+  el.classList.toggle('invalid', !form);
+  if (!form) { toast('Masse als Text: z. B. 45-15-54-50 (cm); Winkel nach «/», z. B. 45/90-15/-90-50.', 6000); return false; }
+  if (form.schenkel.length > LIMITS.schenkel) { el.classList.add('invalid'); toast(`Eine Form hat höchstens ${LIMITS.schenkel} Schenkel.`); return false; }
+  changeDraft((d) => { d.form = form; }, { fields: true });
+  return true;
+}
+
+// Stückzahl aus Verteillänge und Abstand (e); die letzten Werte merkt sich der Browser
+function spacingDialog() {
+  let last = {};
+  try { last = JSON.parse(prefGet('verteilung', '{}')) || {}; } catch { last = {}; }
+  const dlg = document.createElement('dialog');
+  dlg.className = 'profile-dialog choice-dialog spacing-dialog';
+  dlg.innerHTML = `<form method="dialog"><h2>Stückzahl aus Verteilung</h2>
+    <div class="form-grid">
+      <label>Verteillänge <small>m</small><input type="text" inputmode="decimal" name="laenge" value="${esc(last.laenge || '')}" placeholder="z. B. 6.40"></label>
+      <label>Abstand e <small>cm</small><input type="text" inputmode="decimal" name="abstand" value="${esc(last.abstand || '')}" placeholder="z. B. 15"></label>
+      <label>Felder / Lagen <small>×</small><input type="text" inputmode="numeric" name="mal" value="${esc(last.mal || '1')}"></label>
+      <label class="check"><input type="checkbox" name="rand"${last.rand === false ? '' : ' checked'}> Stab an beiden Rändern (+1)</label>
+      <label class="check wide"><input type="checkbox" name="notiz"${last.notiz ? ' checked' : ''}> Abstand in die Bemerkung (e = … cm)</label>
+    </div>
+    <p class="spacing-result" aria-live="polite"></p>
+    <div class="dialog-actions"><button value="ok" class="primary">Übernehmen</button><button value="cancel">Abbrechen</button></div></form>`;
+  document.body.appendChild(dlg);
+  const form = dlg.querySelector('form');
+  const read = () => {
+    const L = evalExpr(form.elements.laenge.value);
+    const e = evalExpr(form.elements.abstand.value);
+    const n = evalExpr(form.elements.mal.value);
+    return { r: barsFromSpacing(L * 1000, e * 10, { ends: form.elements.rand.checked, times: n || 1 }), e };
+  };
+  const show = () => {
+    const { r } = read();
+    const ds = state.draft.ds;
+    dlg.querySelector('.spacing-result').innerHTML = r
+      ? `= <b>${r.total} Stk.</b> (${r.gaps} Abstände à ${fixed(r.real / 10, 1)} cm${r.total !== r.each ? `, ${r.each} pro Feld` : ''})${ds <= 16 && r.total % 2 ? ' · bis Ø 16 verrechnet die Biegerei gerade Stückzahlen' : ''}`
+      : 'Verteillänge und Abstand eingeben.';
+    dlg.querySelector('button[value="ok"]').disabled = !r;
+  };
+  form.addEventListener('input', show);
+  let done = false;
+  const finish = (ok) => {
+    if (done) return;
+    const { r, e } = read();
+    if (ok && !r) return;
+    done = true;
+    if (ok) {
+      prefSet('verteilung', JSON.stringify({ laenge: form.elements.laenge.value, abstand: form.elements.abstand.value, mal: form.elements.mal.value, rand: form.elements.rand.checked, notiz: form.elements.notiz.checked }));
+      const note = form.elements.notiz.checked ? `e = ${String(Math.round(e * 10) / 10).replace(/\.0$/, '')} cm` : null;
+      changeDraft((d) => {
+        d.stk = r.total;
+        if (note) {
+          const bem = String(d.bemerkung || '');
+          d.bemerkung = /\be\s*=\s*[\d.,]+\s*cm\b/.test(bem) ? bem.replace(/\be\s*=\s*[\d.,]+\s*cm\b/, note) : [bem, note].filter(Boolean).join(', ');
+        }
+      }, { fields: true });
+    }
+    try { if (dlg.open) dlg.close(); } catch { /* schon zu */ }
+    dlg.remove();
+    $('stkInput').focus();
+  };
+  dlg.querySelectorAll('button[value]').forEach((b) => b.addEventListener('click', (event) => { event.preventDefault(); finish(b.value === 'ok'); }));
+  form.addEventListener('submit', (event) => { event.preventDefault(); finish(true); });
+  dlg.addEventListener('cancel', (event) => { event.preventDefault(); finish(false); });
+  if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+  show();
+  (form.elements.laenge.value ? form.elements.abstand : form.elements.laenge).focus();
+}
+
+async function newList() {
+  if (!(await confirmDraft())) return;
+  rememberCurrent();
+  const model = createModel();
+  model.projekt.verfasser = state.profile.verfasser;
+  model.projekt.listen[0] = createListe({ sorte: state.profile.standard.sorte || 'B500B' });
+  loadModel(model);
+  toast('Neue Liste. Die vorherige steht unter «Zuletzt».');
+}
+
+function download(name, data, type) {
+  const blob = data instanceof Blob ? data : new Blob([data], { type });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
+function saveFile() {
+  download(`${fileBaseName(state.model)}${EXT_LIST}`, serializeModel(state.model), 'application/json');
+  state.saved = modelJson();
+  scheduleAutosave();
+  updateChrome();
+}
+
+async function openFile(file) {
+  try {
+    const text = await file.text();
+    const result = parseFile(text, file.name);
+    if (result.kind === 'profile') {
+      state.profile = result.profile;
+      saveProfile();
+      renderPalette();
+      renderProfileDialog();
+      toast('Profil geladen.');
+      return;
+    }
+    if (!(await confirmDraft())) return;
+    rememberCurrent();
+    const fromBpro = file.name.toLowerCase().endsWith('.bprolist');
+    // eine andere Fassung derselben Liste (gleiche id, anderer Inhalt) bekommt eine eigene id – sonst ersetzte sie
+    // unter «Zuletzt» die Fassung, an der eben gearbeitet wurde
+    const opened = sanitizeModel(result.model);
+    const same = state.recent.find((e) => e.key === opened.projekt.id);
+    if (same && JSON.stringify(sanitizeModel(same.model)) !== JSON.stringify(opened)) opened.projekt.id = newId();
+    loadModel(opened, { saved: fromBpro ? null : JSON.stringify(opened) });
+    toast([fromBpro ? 'BenderPro-Liste eingelesen.' : 'Liste geöffnet.', ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
+  } catch (error) {
+    toast(error && error.message ? error.message : 'Datei konnte nicht gelesen werden.', 6000);
+  }
+}
+
+// ---------- Profil ----------
+function saveProfile() {
+  kvSet('profil', sanitizeProfile(state.profile));
+}
+
+function renderProfileDialog() {
+  const p = state.profile;
+  $('profVerfasser').value = p.verfasser;
+  $('profLogoPreview').hidden = !p.logo;
+  $('profLogoRemove').hidden = !p.logo;
+  if (p.logo) $('profLogoPreview').src = p.logo;
+  $('profDs').innerHTML = dsOptions(p.standard.ds);
+  $('profSorte').innerHTML = SORTEN.map((s) => `<option${s === p.standard.sorte ? ' selected' : ''}>${s}</option>`).join('');
+  const items = [{ id: 'standard', name: 'Standardvorlage (nach Richtlinie)', builtin: true }, ...p.vorlagen];
+  $('templateList').innerHTML = items.map((v) => `<li><label><input type="radio" name="stdTemplate" value="${esc(v.id)}"${p.standardVorlage === v.id ? ' checked' : ''}> ${esc(v.name)}</label>${v.builtin ? ' <a href="vorlagen/eisenliste.xlsx" download>herunterladen</a>' : ` <button type="button" class="icon" data-tpl-del="${esc(v.id)}" title="Vorlage entfernen" aria-label="Vorlage ${esc(v.name)} entfernen">✕</button>`}</li>`).join('');
+}
+
+const readAs = (file, how) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = () => reject(reader.error);
+  if (how === 'dataurl') reader.readAsDataURL(file); else reader.readAsArrayBuffer(file);
+});
+
+function initProfile() {
+  const dialog = $('profileDialog');
+  $('profileButton').addEventListener('click', () => {
+    renderProfileDialog();
+    if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
+  });
+  $('profVerfasser').addEventListener('input', () => {
+    state.profile.verfasser = $('profVerfasser').value;
+    saveProfile();
+  });
+  $('profVerfasser').addEventListener('change', () => {
+    // leeres Feld in der aktuellen Liste gleich füllen
+    if (!state.model.projekt.verfasser && state.profile.verfasser) {
+      changeModel((m) => { m.projekt.verfasser = state.profile.verfasser; });
+      renderHeadFields();
+    }
+  });
+  $('profDs').addEventListener('change', () => { state.profile.standard.ds = Number($('profDs').value); saveProfile(); });
+  $('profSorte').addEventListener('change', () => { state.profile.standard.sorte = $('profSorte').value; saveProfile(); });
+  $('profLogo').addEventListener('change', async () => {
+    const file = $('profLogo').files[0];
+    $('profLogo').value = '';
+    if (!file) return;
+    if (file.size > 400 * 1024) { toast('Logo zu gross (höchstens 400 KB).'); return; }
+    state.profile.logo = await readAs(file, 'dataurl');
+    state.profile = sanitizeProfile(state.profile);
+    if (!state.profile.logo) toast('Logo nicht lesbar (PNG, JPG oder SVG).');
+    saveProfile();
+    renderProfileDialog();
+  });
+  $('profLogoRemove').addEventListener('click', () => { state.profile.logo = ''; saveProfile(); renderProfileDialog(); });
+  $('profTemplate').addEventListener('change', async () => {
+    const file = $('profTemplate').files[0];
+    $('profTemplate').value = '';
+    if (!file) return;
+    const buffer = new Uint8Array(await readAs(file, 'buffer'));
+    try {
+      const { checkTemplate } = await import('./xlsx-export.js');
+      const msg = await checkTemplate(buffer);
+      if (msg) { toast(msg, 7000); return; }
+    } catch {
+      // Prüfung nicht verfügbar: trotzdem übernehmen
+    }
+    let binary = '';
+    for (let i = 0; i < buffer.length; i += 0x8000) binary += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
+    const entry = { id: newId(), name: file.name.replace(/\.xlsx$/i, ''), data: btoa(binary) };
+    state.profile.vorlagen.push(entry);
+    state.profile = sanitizeProfile(state.profile);
+    if (!state.profile.vorlagen.some((v) => v.id === entry.id)) { toast('Vorlage zu gross oder zu viele Vorlagen.'); return; }
+    state.profile.standardVorlage = entry.id;
+    saveProfile();
+    renderProfileDialog();
+    toast('Vorlage übernommen und als Standard gewählt.');
+  });
+  $('templateList').addEventListener('change', (event) => {
+    if (event.target.name !== 'stdTemplate') return;
+    state.profile.standardVorlage = event.target.value;
+    saveProfile();
+  });
+  $('templateList').addEventListener('click', (event) => {
+    const del = event.target.closest('[data-tpl-del]');
+    if (!del) return;
+    state.profile.vorlagen = state.profile.vorlagen.filter((v) => v.id !== del.dataset.tplDel);
+    state.profile = sanitizeProfile(state.profile);
+    saveProfile();
+    renderProfileDialog();
+  });
+  $('profSaveFile').addEventListener('click', () => download(`Eisenlister-Profil${EXT_PROFILE}`, serializeProfile(state.profile), 'application/json'));
+  $('profLoadFile').addEventListener('click', () => $('fileInput').click());
+}
+
+// ---------- Ausgaben (Module werden erst bei Bedarf geladen) ----------
+async function runExport(kind) {
+  $('exportMenu').open = false;
+  if (!liste().positionen.length) { toast('Die Liste hat noch keine Positionen.'); return; }
+  try {
+    if (kind === 'csv') {
+      const { listToCsv } = await import('./csv.js');
+      download(`${fileBaseName(state.model)}.csv`, listToCsv(state.model), 'text/csv;charset=utf-8');
+    } else if (kind === 'abs') {
+      const { listToBvbs } = await import('./bvbs.js');
+      const { text, notes } = listToBvbs(state.model);
+      download(`${fileBaseName(state.model)}.abs`, text, 'text/plain');
+      toast(['ABS-Datei erstellt. Annahme vorher mit der Biegerei klären; die PDF-Liste gehört immer dazu.', ...notes].join(' '), 9000);
+    } else if (kind === 'xlsx') {
+      const { exportXlsx } = await import('./xlsx-export.js');
+      const { bytes, notes } = await exportXlsx(state.model, state.profile);
+      download(`${fileBaseName(state.model)}.xlsx`, new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      if (notes.length) toast(notes.join(' '), 9000);
+    }
+  } catch (error) {
+    console.error(error);
+    toast(`Export fehlgeschlagen: ${error && error.message ? error.message : error}`, 8000);
+  }
+}
+
+async function printList() {
+  try {
+    $('printArea').innerHTML = renderPrint(state.model, state.profile);
+  } catch (error) {
+    console.error(error);
+    toast('Druckansicht nicht verfügbar.');
+    return;
+  }
+  window.print();
+}
+
+// ---------- Tastatur, Farbschema ----------
+function isTextField(el) {
+  return el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file'].includes(el.type)));
+}
+
+function initKeys() {
+  document.addEventListener('keydown', (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    // offener Dialog (Profil, Rückfrage): keine Kürzel für die Liste dahinter
+    if (document.querySelector('dialog[open]')) {
+      if (mod && event.key.toLowerCase() === 's') event.preventDefault();
+      return;
+    }
+    if (mod && event.key === 'Enter') {
+      event.preventDefault();
+      if (document.activeElement === $('formTextInput') && !applyFormTextInput()) return;
+      addOrUpdate(false);
+      return;
+    }
+    if (mod && event.key.toLowerCase() === 's') {
+      event.preventDefault();
+      saveFile();
+      return;
+    }
+    if (mod && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase()) && !isTextField(document.activeElement)) {
+      event.preventDefault();
+      if (event.key.toLowerCase() === 'y' || event.shiftKey) redo(); else undo();
+    }
+  });
+}
+
+const THEMES = ['auto', 'light', 'dark'];
+function applyTheme(choice) {
+  const dark = choice === 'dark' || (choice === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  $('themeButton').textContent = choice === 'light' ? '☀ Hell' : choice === 'dark' ? '☾ Dunkel' : '◐ Auto';
+}
+
+// «⋯»-Menü der Kopfleiste: breit immer offen (alle Befehle stehen in der Leiste, «⋯» ist ausgeblendet), schmal
+// (Handy) zu und als Ausklappmenü. Ob schmal, entscheidet das CSS (Container-Abfrage, berücksichtigt den Zoom).
+function initMoreMenu() {
+  const menu = $('moreMenu');
+  const summary = menu.querySelector('summary');
+  let compact = null;
+  const update = () => {
+    const now = getComputedStyle(summary).display !== 'none';
+    if (now === compact) return;
+    compact = now;
+    menu.open = !now;
+  };
+  update();
+  if (typeof ResizeObserver === 'function') new ResizeObserver(update).observe(document.body);
+  menu.addEventListener('toggle', () => { if (compact === false && !menu.open) menu.open = true; });
+  document.addEventListener('click', (event) => {
+    if (!compact || !menu.open) return;
+    if (!event.target.closest('#moreMenu')) { menu.open = false; return; }
+    // Befehl gewählt: Menü zu (Export ▾, Zuletzt, Zoom und Farbschema lassen es offen)
+    if (event.target.closest('#exampleButton, #openButton, #printButton, #profileButton, [data-export]')) menu.open = false;
+  });
+  $('recentSelect').addEventListener('change', () => { if (compact) menu.open = false; });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && compact && menu.open && !$('exportMenu').open) {
+      menu.open = false;
+      summary.focus();
+    }
+  });
+}
+
+// ---------- Start ----------
+async function init() {
+  initMoreMenu();
+  initZoom($('zoomControl'));
+  initJumpBar();
+  const theme = THEMES.includes(prefGet('theme')) ? prefGet('theme') : 'auto';
+  applyTheme(theme);
+  $('themeButton').addEventListener('click', () => {
+    const next = THEMES[(THEMES.indexOf(prefGet('theme', 'auto')) + 1) % THEMES.length];
+    prefSet('theme', next);
+    applyTheme(next);
+  });
+
+  const [profil, zuletzt, work] = await Promise.all([kvGet('profil'), kvGet('zuletzt'), kvGet('arbeit')]);
+  state.profile = sanitizeProfile(profil);
+  state.recent = zuletzt || [];
+  // offene Änderung sofort sichern, wenn die Seite verlassen oder verborgen wird
+  window.addEventListener('pagehide', () => { if (autosaveTimer) saveWorkNow(); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && autosaveTimer) saveWorkNow(); });
+  if (work && work.model) {
+    state.model = sanitizeModel(work.model);
+    state.draft = work.draft && work.draft.form ? { ...newDraft(), ...work.draft } : newDraft();
+    state.editingId = state.model.projekt.listen[0].positionen.some((p) => p.id === work.editingId) ? work.editingId : null;
+    state.saved = typeof work.saved === 'string' ? work.saved : null;
+  } else {
+    state.model.projekt.verfasser = state.profile.verfasser;
+    state.model.projekt.listen[0].sorte = state.profile.standard.sorte;
+    state.draft = newDraft();
+  }
+  history.reset(snapshot());
+  // Vergleichsstand des Entwurfs mitgesichert: eine noch nicht hinzugefügte Position bleibt nach dem Neuladen «geändert»
+  if (work && work.model && !state.editingId && typeof work.draftBase === 'string') state.draftBase = work.draftBase;
+  else markDraftClean();
+
+  initTabs();
+  initHeadFields();
+  initDraftFields();
+  initList();
+  initAccessories();
+  initRevisions();
+  initBendPopover();
+  initInlineEdit();
+  initProfile();
+  initKeys();
+  initSketchDrag($('sketchBox'), {
+    getDraft: () => state.draft,
+    getView: () => state.view,
+    getGeometry: () => state.geometry,
+    // gezogener Griff (state.dragInfo): Hervorhebung und Anzeige des Werts in der Skizze
+    dragStart(info) { closeBendPopover(); closeInlineEdit(); state.dragInfo = info; renderSketch(state.view); },
+    preview(form, view, info) {
+      state.draft.form = form;
+      state.dragInfo = info || null;
+      committed('drag');
+      renderSketch(view);
+      syncFormFieldValues();
+    },
+    commit() { state.dragInfo = null; renderDraftViews(); renderDraftFields(); },
+    bendClick(i) { openBendPopover(i); },
+    cancel(form) { state.dragInfo = null; state.draft.form = form; committed(); renderDraftViews(); renderDraftFields(); },
+    // Doppelklick auf einen Längengriff: zu kurzen Schenkel auf den Mindestschenkel (RL 2025 Tabelle 1/2) setzen
+    minLeg(i) {
+      const need = minLegFor(state.draft, i);
+      const leg = cleanLegs(state.draft.form.schenkel)[i];
+      if (need === null || !leg) { toast('Für diesen Schenkel gilt kein Mindestschenkel (gerader Stab oder d2).'); return; }
+      if (leg.L >= need) { toast(`Schenkel ${i + 1} erfüllt den Mindestschenkel (${cmText(need)} cm) schon.`); return; }
+      changeDraft((d) => { d.form = applyLegLength(d.form, i, need); }, { fields: true });
+      toast(`Schenkel ${i + 1} auf den Mindestschenkel ${cmText(need)} cm gesetzt (${rollLabel(state.draft.rolle)}).`);
+    },
+  });
+  $('showRoll').checked = prefGet('show-roll') === '1';
+  $('showRoll').addEventListener('change', () => {
+    prefSet('show-roll', $('showRoll').checked ? '1' : '0');
+    renderSketch();
+  });
+  $('posIssues').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-focus-leg]');
+    if (!b) return;
+    state.selLegs = new Set([Number(b.dataset.focusLeg)]);
+    renderSketch();
+    $('sketchCard').scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  });
+
+  $('undoButton').addEventListener('click', undo);
+  $('redoButton').addEventListener('click', redo);
+  $('newButton').addEventListener('click', newList);
+  $('exampleButton').addEventListener('click', loadExample);
+  $('saveButton').addEventListener('click', saveFile);
+  $('openButton').addEventListener('click', () => $('fileInput').click());
+  $('fileInput').addEventListener('change', () => {
+    const file = $('fileInput').files[0];
+    $('fileInput').value = '';
+    if (file) openFile(file);
+  });
+  $('recentSelect').addEventListener('change', async () => {
+    const entry = state.recent.find((e) => e.key === $('recentSelect').value);
+    if (!entry) return;
+    if (!(await confirmDraft())) { $('recentSelect').value = ''; return; }
+    rememberCurrent();
+    loadModel(entry.model);
+    toast(`«${entry.title}» geöffnet.`);
+  });
+  $('printButton').addEventListener('click', printList);
+  $('exportMenu').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-export]');
+    if (b) runExport(b.dataset.export);
+  });
+  document.addEventListener('click', (event) => {
+    if (!event.target.closest('#exportMenu')) $('exportMenu').open = false;
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && $('exportMenu').open) { $('exportMenu').open = false; $('exportMenu').querySelector('summary').focus(); }
+  });
+  // Strg+P bzw. Drucken im Browsermenü: Druckansicht sofort (synchron) zeichnen, sonst druckt der Browser die leere Seite
+  window.addEventListener('beforeprint', () => {
+    if ($('printArea').innerHTML) return;
+    try {
+      $('printArea').innerHTML = renderPrint(state.model, state.profile);
+    } catch (error) {
+      console.error(error);
+    }
+  });
+  window.addEventListener('afterprint', () => { $('printArea').innerHTML = ''; });
+
+  renderAll();
+  renderRecent();
+  collapseHeadIfFilled();
+}
+
+init();

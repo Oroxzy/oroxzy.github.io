@@ -1,0 +1,197 @@
+// Ausdruck / PDF von Eisenlister Web nach dem Muster der SSHV/SIA-Richtlinie (Anhang A):
+//   Seite 1  Deckblatt: Projektverfasser mit Logo, Listen-Nr., Plan-Nr., Objekt/Bauteil, Unternehmer, Datum,
+//            gez./gepr./rev., Stahlsorte, Zusammenzug Fix-/Lagerlängen und bearbeitet je Ø, Distanzkörbe
+//   ab 2     Positionen mit Kopf (Stahlsorte, Plan-Nr., Listen-Nr., Seite x/n)
+// Die App bricht die Seiten selbst um (feste Zeilenhöhe): so stimmt «Seite x/n» in jedem Browser, und der
+// Tabellenkopf steht auch in Safari auf jeder Seite.
+import { escapeHtml as esc, fixed } from '../shared/format.js';
+import { summarize, positionFigures, kgPerM, DIAMETERS, rollText } from './rebar-core.js';
+import { compactSvg } from './sketch.js';
+import { revisionState, revisionSummary, revMarkSvg } from './revision.js';
+
+export const ROWS_PER_PAGE = 10;
+
+// Positionen auf Seiten verteilen (mindestens eine Positionsseite)
+export function paginate(items, perPage = ROWS_PER_PAGE) {
+  const pages = [];
+  for (let i = 0; i < items.length; i += perPage) pages.push(items.slice(i, i + perPage));
+  return pages.length ? pages : [[]];
+}
+
+const lines = (text) => String(text || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+const br = (text) => lines(text).map(esc).join('<br>');
+
+// Platz auf dem Deckblatt in mm, nach css/print.css und im Browser nachgemessen (mit etwas Reserve): Was nicht
+// mehr passt (viele Distanzkörbe, lange Bemerkung), kommt auf eigene Folgeseiten, statt unten abgeschnitten zu werden.
+const PAGE_MM = 276;
+const FOOT_MM = 6.5; // Fusszeile 4.7 mm und Abstand
+const STRIP_MM = 14; // Kopfstreifen der Folgeseiten 11.4 mm und Abstand
+const LINE_MM = 4.4; // Textzeile 9–9.5 pt, Zeilenabstand 1.3 (gemessen 4.1–4.4)
+const RESERVE_MM = 4;
+const NOTE_PER_LINE = 100; // Zeichen pro Zeile der Bemerkung über die volle Breite (gemessen ≈ 120)
+const DK_HEAD_MM = 11.5 + 6.5; // Überschrift und Tabellenkopf
+// feste Spalten (print.css .pp-dk): Typ ≈ 18 Zeichen, Bemerkungen ≈ 40 Zeichen pro Zeile
+const dkRowMm = (z) => 2 + LINE_MM * Math.max(1, Math.ceil(String(z.bemerkung || '').length / 40), Math.ceil(String(z.art || '').length / 18));
+const noteLineMm = (line) => Math.max(1, Math.ceil(line.length / NOTE_PER_LINE)) * LINE_MM;
+const wrapped = (text, perLine) => lines(text).reduce((n, x) => n + Math.max(1, Math.ceil(x.length / perLine)), 0);
+
+const REV_ON_COVER = 6;
+const revRows = (l) => revisionState(l).perRev.slice(-REV_ON_COVER);
+const revRowMm = (r) => 1.8 + (r.text ? Math.ceil(r.text.length / 70) * 4.2 : 0) + Math.ceil(revisionSummary(r).length / 95) * 3.6;
+const revBlockMm = (l) => {
+  const rows = revRows(l);
+  return rows.length ? 4 + 5.5 + rows.reduce((sum, r) => sum + revRowMm(r), 0) : 0;
+};
+
+// Revisionen auf dem Deckblatt (RL Anhang A: rev. im Kopf; hier zusätzlich, was sich geändert hat)
+function revTable(l) {
+  const all = revisionState(l).perRev;
+  const rows = all.slice(-REV_ON_COVER);
+  if (!rows.length) return '';
+  const older = all.length - rows.length;
+  return `<table class="pp-revs"><thead><tr><th>rev.</th><th>Datum</th><th>Änderung${older ? ` <span>(${older} ältere Revisionen nicht aufgeführt)</span>` : ''}</th><th>gez.</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="c">${revMarkSvg(r.index, { size: 4.6, unit: 'mm', color: '#000' })}</td><td>${esc(r.datum)}</td><td>${r.text ? `${esc(r.text)}<br>` : ''}<span class="pp-rev-sum">${esc(revisionSummary(r))}</span></td><td>${esc(r.gez)}</td></tr>`).join('')}</tbody></table>`;
+}
+
+function coverFixedMm(model, s, profile) {
+  const p = model.projekt;
+  const l = p.listen[0];
+  // Kopf: Logo, Projektverfasser (höchstens 27 mm) oder Listen-/Plan-Nr.; dazu Linie und Abstand
+  const head = Math.max(profile && profile.logo ? 18 : 0, Math.min(27, wrapped(p.verfasser, 45) * LINE_MM), 12) + 3.5;
+  const objLines = [p.objekt, l.bauteil, p.adresse].reduce((n, x) => n + wrapped(x, 80), 0);
+  const object = objLines ? 8 + 5.5 * objLines : 4;
+  // Unternehmer (höchstens 32 mm), Datum/gez./gepr./rev. je 4.75 mm
+  const meta = Math.max(18, Math.min(32, 6.5 + wrapped(p.unternehmer, 50) * LINE_MM), (4 + (l.liefertermin ? 1 : 0)) * 4.75) + 5;
+  const used = new Set([...s.fix.map((r) => r.ds), ...s.bearb.map((r) => r.ds)]);
+  const rows = new Set([...DIAMETERS, ...used]).size;
+  const sum = 7.5 + 29 + rows * 5.6; // Titel und Tabelle (13 Ø gemessen 101.6 mm)
+  return head + object + meta + sum + revBlockMm(l) + RESERVE_MM;
+}
+
+// Inhalt nach dem Zusammenzug auf Deckblatt und Folgeseiten verteilen.
+// Ergebnis: { cover: { dk: [...], note: [...] }, more: [{ dk: [...], note: [...] }, …] }
+export function planCover(model, profile = {}, s = summarize(model.projekt.listen[0])) {
+  const l = model.projekt.listen[0];
+  const noteLines = lines(l.bemerkung);
+  const noteMm = (list) => (list.length ? 5 + list.reduce((sum, x) => sum + noteLineMm(x), 0) : 0);
+  const dkMm = (list) => (list.length ? DK_HEAD_MM + list.reduce((sum, z) => sum + dkRowMm(z), 0) : 0);
+  const free = PAGE_MM - FOOT_MM - coverFixedMm(model, s, profile);
+  if (dkMm(s.zubehoer) + noteMm(noteLines) <= free) return { cover: { dk: s.zubehoer, note: noteLines }, more: [] };
+  // passt nicht: Distanzkörbe bleiben auf dem Deckblatt, wenn sie mit dem Verweis allein Platz haben, sonst alles auf Folgeseiten
+  const keepDk = s.zubehoer.length > 0 && dkMm(s.zubehoer) <= free - 9;
+  const pages = [];
+  const empty = () => ({ dk: [], note: [] });
+  let page = empty();
+  let left = PAGE_MM - FOOT_MM - STRIP_MM;
+  const next = () => { pages.push(page); page = empty(); left = PAGE_MM - FOOT_MM - STRIP_MM; };
+  if (!keepDk) {
+    for (const z of s.zubehoer) {
+      if (dkRowMm(z) > left && page.dk.length) next();
+      left -= dkRowMm(z) + (page.dk.length ? 0 : DK_HEAD_MM);
+      page.dk.push(z);
+    }
+  }
+  for (const line of noteLines) {
+    if (noteLineMm(line) + (page.note.length ? 0 : 5) > left && (page.note.length || page.dk.length)) next();
+    left -= noteLineMm(line) + (page.note.length ? 0 : 5);
+    page.note.push(line);
+  }
+  if (page.dk.length || page.note.length) pages.push(page);
+  return { cover: { dk: keepDk ? s.zubehoer : [], note: [] }, more: pages };
+}
+
+const dkTable = (list) => (list.length ? `<h3>Distanzkörbe (DK) und Zubehör <span>Länge 2.50 m, Bund à 10 Stück</span></h3>
+    <table class="pp-dk"><thead><tr><th>Typ</th><th class="n">Stück</th><th class="n">Höhe [cm]</th><th class="n">Gesamt Länge [m]</th><th>Bemerkungen</th></tr></thead><tbody>${list.map((z) => `<tr><td>${esc(z.art)}</td><td class="n">${z.stk || ''}</td><td class="n">${z.hoehe ? fixed(z.hoehe / 10, z.hoehe % 10 ? 1 : 0) : ''}</td><td class="n">${z.laengeM !== null ? fixed(z.laengeM, 2) : ''}</td><td>${esc(z.bemerkung)}</td></tr>`).join('')}</tbody></table>` : '');
+const noteBlock = (list, label = 'Bemerkung:') => (list.length ? `<p class="pp-note"><strong>${label}</strong> ${list.map(esc).join('<br>')}</p>` : '');
+const FOOT_TEXT = 'Ohne besondere Angaben: Biegerolle d3 nach SSHV-Richtlinie Betonstahlverarbeitung 2025 · abgewickelte Länge = Summe der Aussenmasse';
+const strip = (l, pageNo, pages) => `<div class="pp-strip"><div><span>STAHL</span><strong>${esc(l.sorte)}</strong></div><div><span>Plan Nr.</span><strong>${esc(l.planNr)}</strong></div><div><span>Betonstahlliste Nr.</span><strong>${esc(l.listeNr)}</strong></div><div class="pp-page-no">${pageNo}/${pages}</div></div>`;
+
+function cover(model, profile, s, plan, pageNo, pages) {
+  const p = model.projekt;
+  const l = p.listen[0];
+  const logo = profile && profile.logo ? `<img class="pp-logo" src="${esc(profile.logo)}" alt="">` : '';
+  const used = new Set([...s.fix.map((r) => r.ds), ...s.bearb.map((r) => r.ds)]);
+  const dias = [...DIAMETERS, ...[...used].filter((d) => !DIAMETERS.includes(d))].sort((a, b) => a - b);
+  const sumRows = dias.map((ds) => {
+    const f = s.fix.find((r) => r.ds === ds);
+    const b = s.bearb.find((r) => r.ds === ds);
+    return `<tr><td>${ds}</td><td class="n">${f ? fixed(f.m, 2) : ''}</td><td class="n">${f ? fixed(f.kg, 2) : ''}</td><td class="n kgm">${fixed(kgPerM(ds), 3)}</td><td>${ds}</td><td class="n">${b ? fixed(b.m, 2) : ''}</td><td class="n">${b ? fixed(b.kg, 2) : ''}</td></tr>`;
+  }).join('');
+  const moved = [s.zubehoer.length && !plan.cover.dk.length ? 'Distanzkörbe' : '', lines(l.bemerkung).length && !plan.cover.note.length ? 'Bemerkung' : ''].filter(Boolean);
+  const pagesMore = plan.more.length > 1 ? `${pageNo + 1}–${pageNo + plan.more.length}` : `${pageNo + 1}`;
+  const more = plan.more.length ? `<p class="pp-note pp-more">${moved.join(' und ')}: siehe Seite ${pagesMore}</p>` : '';
+  return `<section class="pp-page pp-cover">
+  <div class="pp-cover-head">
+    <div class="pp-verfasser">${logo}<div>${br(p.verfasser) || '<span class="pp-empty">Projektverfasser</span>'}</div></div>
+    <div class="pp-nr"><span>Betonstahlliste Nr.</span><strong>${esc(l.listeNr || '')}</strong><span>Zu Plan Nr.</span><strong>${esc(l.planNr || '')}</strong></div>
+  </div>
+  <div class="pp-object"><strong>${esc(p.objekt || '')}</strong>${l.bauteil ? `<br>${esc(l.bauteil)}` : ''}${p.adresse ? `<br>${esc(p.adresse)}` : ''}</div>
+  <div class="pp-meta-row">
+    <div class="pp-unternehmer"><span>Unternehmer</span>${br(p.unternehmer)}</div>
+    <table class="pp-meta"><tr><th>Datum:</th><td>${esc(l.datum)}</td></tr><tr><th>gez.:</th><td>${esc(l.gez)}</td></tr><tr><th>gepr.:</th><td>${esc(l.gepr)}</td></tr><tr><th>rev.:</th><td>${esc(l.rev)}</td></tr>${l.liefertermin ? `<tr><th>Liefertermin:</th><td>${esc(l.liefertermin)}</td></tr>` : ''}</table>
+    <div class="pp-sorte">${esc(l.sorte)}</div>
+  </div>
+  ${revTable(l)}
+  <h2>Zusammenfassung der Betonstahlliste</h2>
+  <table class="pp-sum">
+    <thead><tr><th colspan="3">Fix- und Lagerlängen</th><th>Meter-<br>gewicht</th><th colspan="3">Bearbeitet</th></tr>
+    <tr><th>Ø mm</th><th class="n">Länge [m]</th><th class="n">Gewicht [kg]</th><th class="n">[kg/m]</th><th>Ø mm</th><th class="n">Länge [m]</th><th class="n">Gewicht [kg]</th></tr></thead>
+    <tbody>${sumRows}</tbody>
+    <tfoot><tr><td colspan="2">Total Fix- und Lagerlängen</td><td class="n">${fixed(s.totalFixKg, 2)} kg</td><td></td><td colspan="2">Total bearbeitet</td><td class="n">${fixed(s.totalBearbKg, 2)} kg</td></tr>
+    <tr><td colspan="2">Anzahl Positionen</td><td class="n">${s.anzahl}</td><td></td><td colspan="2">Gesamttotal</td><td class="n strong">${fixed(s.totalKg, 2)} kg</td></tr></tfoot>
+  </table>
+  ${dkTable(plan.cover.dk)}
+  ${noteBlock(plan.cover.note)}
+  ${more}
+  <div class="pp-foot"><span>${FOOT_TEXT}</span><span>Seite ${pageNo}/${pages}</span></div>
+</section>`;
+}
+
+// Folgeseite des Deckblatts: Distanzkörbe und Bemerkung, die auf Seite 1 keinen Platz mehr hatten
+function coverMorePage(model, part, continued, pageNo, pages) {
+  const l = model.projekt.listen[0];
+  return `<section class="pp-page pp-cover-more">
+  ${strip(l, pageNo, pages)}
+  ${dkTable(part.dk)}
+  ${noteBlock(part.note, continued ? 'Bemerkung (Fortsetzung):' : 'Bemerkung:')}
+  <div class="pp-foot"><span>${FOOT_TEXT}</span><span>Seite ${pageNo}/${pages}</span></div>
+</section>`;
+}
+
+// Biegerolle ≠ d3 in die Bemerkung (die Richtlinie verlangt die Rolle an der Form)
+const rollNote = (p, sep) => {
+  const t = rollText(p);
+  return t ? `${sep}${t.includes(';') ? 'Biegerollen' : 'Biegerolle'} ${esc(t)}` : '';
+};
+
+function positionsPage(model, items, pageNo, pages, marks = new Map()) {
+  const l = model.projekt.listen[0];
+  const rows = items.map((p) => {
+    const f = positionFigures(p);
+    const mark = marks.get(p.id);
+    return `<tr><td class="c strong">${p.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${p.stk}</td><td class="c">${p.ds}</td><td class="n">${fixed(f.lengthM, 2)}</td><td class="n">${fixed(f.totalM, 2)}</td><td class="pp-form">${compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 380, height: 110, fontSize: 15, fixedSize: false, rollLabel: false })}</td><td class="pp-bem"><div>${esc(p.bemerkung)}${rollNote(p, p.bemerkung ? '<br>' : '')}</div></td></tr>`;
+  }).join('');
+  return `<section class="pp-page pp-list">
+  ${strip(l, pageNo, pages)}
+  <table class="pp-pos">
+    <thead><tr><th>Position</th><th>Anzahl</th><th>Ø<br>mm</th><th class="n">abgew.<br>Länge m</th><th class="n">Total-<br>länge m</th><th>Form (Aussenmasse in cm, Winkel in °)</th><th>Bemerkungen</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+</section>`;
+}
+
+export function renderPrint(model, profile = {}) {
+  const l = model.projekt.listen[0];
+  const s = summarize(l);
+  const plan = planCover(model, profile, s);
+  const pages = paginate(l.positionen);
+  const front = 1 + plan.more.length;
+  const total = front + pages.length;
+  let noteSeen = false;
+  const more = plan.more.map((part, i) => {
+    const html = coverMorePage(model, part, noteSeen, 2 + i, total);
+    if (part.note.length) noteSeen = true;
+    return html;
+  });
+  const { marks } = revisionState(l);
+  return cover(model, profile, s, plan, 1, total) + more.join('') + pages.map((items, i) => positionsPage(model, items, front + i + 1, total, marks)).join('');
+}

@@ -1,0 +1,290 @@
+/* Eigene Stile von Eisenlister Web (shared/app.css bleibt byte-gleich mit StatiCulator Web) */
+:root { --rust: #9a3412; --rust-soft: #fff1e8; }
+.brand h1 span { color: var(--rust); }
+
+/* Kopfzeile */
+.menu { position: relative; }
+.menu > summary { list-style: none; border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 6px 11px; cursor: pointer; }
+.menu > summary::-webkit-details-marker { display: none; }
+.menu[open] > summary { border-color: var(--accent); }
+.menu-body { position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; display: flex; flex-direction: column; gap: 4px; min-width: 250px; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16); }
+.menu-body button { text-align: left; }
+.unsaved { color: #b45309; font-size: 12px; white-space: nowrap; }
+button.primary { background: var(--rust); border-color: var(--rust); color: #fff; font-weight: 600; }
+button.primary:hover { background: #7c2d12; border-color: #7c2d12; }
+
+/* Karte Liste */
+.head-card > summary { cursor: pointer; list-style: none; }
+.head-card > summary::-webkit-details-marker { display: none; }
+.head-card > summary h2::before { content: "▸ "; color: var(--muted); }
+.head-card[open] > summary h2::before { content: "▾ "; }
+.head-summary { color: var(--muted); font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+.form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin-top: 6px; }
+.form-grid label, .pos-fields label, .param-fields label, label.wide { display: flex; flex-direction: column; gap: 2px; font-size: 12.3px; color: var(--muted); }
+.form-grid .wide, label.wide { grid-column: 1 / -1; }
+.form-grid input, .form-grid select, .form-grid textarea, .pos-fields input, .pos-fields select, .param-fields input, .param-fields select, label.wide input, label.wide textarea { width: 100%; color: var(--text); }
+textarea { font: inherit; color: inherit; resize: vertical; }
+input.invalid { border-color: var(--red); background: #fdecec; }
+
+/* Formkacheln */
+.palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin: 4px 0 10px; }
+.tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 4px 4px; border-radius: 9px; font-size: 11.5px; line-height: 1.2; text-align: center; }
+.tile svg { width: 100%; height: 46px; }
+.tile.on { border-color: var(--rust); background: var(--rust-soft); box-shadow: inset 0 0 0 1px var(--rust); }
+/* Stern: eigener Knopf über der rechten oberen Ecke der Kachel; mit Maus beim Überfahren, per Tastatur beim Fokus,
+   auf Touch immer sichtbar (blass) */
+.tile-wrap { position: relative; display: flex; }
+.tile-wrap > .tile { flex: 1; min-width: 0; }
+.tile-wrap > .fav { position: absolute; top: 1px; right: 1px; width: 24px; height: 24px; min-height: 0; padding: 0; border: none; background: none; box-shadow: none; border-radius: 6px; font-size: 14px; line-height: 1; color: #94a3b8; opacity: 0; transition: opacity 0.1s; }
+.tile-wrap:hover > .fav, .tile-wrap:focus-within > .fav, .tile-wrap > .fav.on { opacity: 1; }
+.tile-wrap > .fav:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.tile-wrap > .fav.on { color: #d97706; }
+@media (hover: none) { .tile-wrap > .fav { opacity: 0.55; } .tile-wrap > .fav.on { opacity: 1; } }
+.pos-fields { display: grid; grid-template-columns: 64px 72px 1fr 1.3fr; gap: 8px; }
+.param-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; margin-top: 8px; }
+.param-fields small { color: var(--muted); }
+.free-form { margin-top: 8px; }
+.legs-table th { font-size: 11.5px; color: var(--muted); font-weight: 500; text-align: left; }
+.legs-table input { width: 100%; }
+.legs-table td.unit { width: 22px; color: var(--muted); font-size: 12px; }
+.bem { margin-top: 8px; }
+.pos-figures { margin: 8px 0 4px; font-size: 12.8px; }
+.muted { color: var(--muted); }
+.pos-actions { display: flex; gap: 8px; margin-top: 6px; }
+#posCard.editing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-soft); }
+.issues li.hint { background: #eef4ff; color: #1e3a8a; }
+.issues li.hint button::before { content: "i"; left: 11px; font-style: italic; }
+
+/* Skizze */
+.sketch-box { border: 1px solid var(--line); border-radius: 10px; background: #fff; touch-action: none; outline: none; }
+.sketch-box svg { width: 100%; height: auto; display: block; user-select: none; -webkit-user-select: none; }
+/* Griffe der Skizze: <g class="grip"> mit Hervorhebung .hl und Knopf .knob (siehe sketch.js) */
+.sketch-box .grip { cursor: grab; }
+.sketch-box.dragging, .sketch-box.dragging .grip { cursor: grabbing; }
+.sketch-box .grip .hl { transition: opacity 0.12s; }
+.sketch-box .grip:hover .hl, .sketch-box .grip.active .hl { opacity: 1; }
+.sketch-box .grip .knob { transform-origin: 0 0; transition: transform 0.12s, opacity 0.12s; }
+.sketch-box .grip:hover .knob, .sketch-box .grip.active .knob { transform: scale(1.2); }
+.sketch-box.dragging .grip:not(.active) { opacity: 0.25; pointer-events: none; }
+.sketch-box :is(.ms-text, .ms-angle, .bubble-text) { font-variant-numeric: tabular-nums; }
+/* Die Knöpfe halten sich zurück, bis die Maus über der Skizze ist (Touch: immer voll sichtbar) */
+@media (hover: hover) {
+  .sketch-box .grip .knob { transform: scale(0.75); opacity: 0.85; }
+  .sketch-box:hover .grip .knob { transform: scale(0.9); opacity: 1; }
+  .sketch-box .grip:hover .knob, .sketch-box .grip.active .knob { transform: scale(1.2); opacity: 1; }
+}
+.sketch-help { margin: 0; font-size: 12px; white-space: normal; min-width: 0; }
+.key-dot { color: #2563eb; }
+.key-dia { color: #ea580c; }
+.sketch-roll { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--muted); white-space: nowrap; cursor: pointer; }
+.sketch-roll input { margin: 0; }
+
+/* Positionsliste */
+.table-wrap { overflow-x: auto; }
+.pos-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.pos-table th { text-align: left; font-weight: 600; font-size: 11.8px; color: var(--muted); border-bottom: 1px solid var(--line); padding: 4px; }
+.pos-table td { border-bottom: 1px solid var(--soft); padding: 3px 4px; vertical-align: middle; }
+.pos-table tbody tr { cursor: pointer; }
+.pos-table tbody tr:hover td { background: #f8fafc; }
+.pos-table tr.row-sel td { background: #e6efff; }
+.pos-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pos-table td.pos { font-weight: 700; white-space: nowrap; }
+.pos-table .cell-stk { width: 52px; }
+.pos-table .cell-ds { width: 58px; }
+.pos-table .cell-bem { width: 100%; min-width: 90px; }
+.pos-table td.form { width: 210px; min-width: 150px; }
+.pos-table td.form svg { width: 100%; height: auto; display: block; }
+.pos-table td.tools { white-space: nowrap; }
+.pos-table td.empty { color: var(--muted); font-style: italic; padding: 10px 4px; cursor: default; }
+.warn-dot { display: inline-block; width: 15px; height: 15px; border-radius: 50%; background: #f59e0b; color: #fff; font-size: 11px; line-height: 15px; text-align: center; vertical-align: 1px; }
+.count { color: var(--muted); font-weight: 400; }
+.list-tools { display: flex; gap: 6px; }
+
+/* Zusammenzug */
+.sum-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.sum-block h3 { margin: 4px 0; font-size: 13px; }
+.sum-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.sum-table th { text-align: left; font-weight: 600; font-size: 11.8px; color: var(--muted); border-bottom: 1px solid var(--line); padding: 3px 4px; }
+.sum-table td { padding: 3px 4px; border-bottom: 1px solid var(--soft); }
+.sum-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+.sum-table tfoot td { font-weight: 700; border-bottom: none; border-top: 1px solid var(--line); }
+.sum-table td.empty { color: var(--muted); }
+.sum-total { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 10px 0 0; font-size: 13.5px; }
+
+/* Zubehör */
+.acc-table th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 500; }
+.acc-table input { width: 100%; }
+.acc-table td.acc-info { font-size: 12px; color: var(--muted); white-space: nowrap; }
+
+/* Profil */
+.profile-dialog { max-width: 620px; width: calc(100% - 24px); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; background: var(--card); color: var(--text); }
+.profile-dialog::backdrop { background: rgba(15, 23, 42, 0.35); }
+.profile-dialog h2 { margin: 0 0 4px; font-size: 17px; }
+.profile-dialog h3 { margin: 14px 0 2px; font-size: 14px; }
+.profile-dialog label { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; color: var(--muted); margin-top: 8px; }
+.prof-row { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+#profLogoPreview { max-height: 48px; max-width: 160px; border: 1px solid var(--line); border-radius: 6px; padding: 2px; background: #fff; }
+.template-list { list-style: none; padding: 0; margin: 6px 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.template-list label { flex-direction: row; align-items: center; display: inline-flex; color: var(--text); margin: 0; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 16px; }
+code { font-size: 12px; background: var(--soft); padding: 0 3px; border-radius: 4px; }
+
+.print-area { display: none; }
+
+@container app (max-width: 640px) {
+  .form-grid { grid-template-columns: minmax(0, 1fr); }
+  .pos-fields { grid-template-columns: 1fr 1fr; }
+  .sum-grid { grid-template-columns: minmax(0, 1fr); }
+  .unsaved { flex-basis: 100%; }
+}
+
+@media screen {
+  html[data-theme="dark"] .menu > summary { background: var(--card); }
+  html[data-theme="dark"] .tile.on { background: #3a1f12; }
+  html[data-theme="dark"] .sketch-box { background: #f8fafc; }
+  html[data-theme="dark"] .pos-table tbody tr:hover td { background: #1f2732; }
+  html[data-theme="dark"] .pos-table tr.row-sel td { background: #1e2a44; }
+  html[data-theme="dark"] .issues li.hint { background: #172340; color: #bfdbfe; }
+  html[data-theme="dark"] input.invalid { background: #3a1d1d; }
+}
+.token-help { font-size: 12.5px; margin: 4px 0 8px; }
+.token-help summary { cursor: pointer; color: var(--accent); }
+.token-help p { margin: 4px 0; line-height: 1.7; }
+.choice-dialog { max-width: 440px; }
+.choice-dialog p { margin: 6px 0 0; color: var(--muted); font-size: 13.5px; }
+
+/* ---------- Prüfrunde 30.11.: optische Korrekturen ---------- */
+.nw { white-space: nowrap; }
+textarea { border: 1px solid var(--line); border-radius: 7px; padding: 5px 7px; background: #fff; color: var(--text); }
+textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* Export-Menü über der Sprungleiste */
+.topbar { z-index: 7; }
+.topbar .menu { z-index: 8; }
+.menu > summary { display: inline-flex; align-items: center; min-height: 34px; box-sizing: border-box; }
+/* «Zuletzt» nicht über die ganze Zeile */
+.recent-picker { flex: 0 1 auto; }
+.recent-picker select { width: auto; max-width: 170px; }
+.param-fields { align-items: end; }
+/* Positionsliste: Pos. bleibt beim seitlichen Scrollen stehen */
+.pos-table th { white-space: nowrap; }
+.pos-table th:first-child, .pos-table td.pos { position: sticky; left: 0; background: var(--card); z-index: 1; }
+.pos-table tr.row-sel td.pos { background: #e6efff; }
+/* Profil-Dialog: Vorlagenliste sauber ausgerichtet */
+.template-list li { display: flex; align-items: center; gap: 8px; }
+.template-list a { color: var(--accent); }
+.template-list input[type="radio"] { width: 15px; height: 15px; margin: 0 4px 0 0; }
+@media (hover: none) { .sketch-help { display: none; } }
+@media screen {
+  html[data-theme="dark"] button.primary { background: var(--rust); border-color: var(--rust); color: #fff; }
+  html[data-theme="dark"] button.primary:hover { background: #7c2d12; border-color: #7c2d12; }
+  html[data-theme="dark"] .brand h1 span { color: #fb923c; }
+  html[data-theme="dark"] textarea { background: var(--card); }
+  html[data-theme="dark"] .pos-table tr.row-sel td.pos { background: #1e2a44; }
+  /* Kacheln und Miniskizzen im Dunkelmodus ohne grelle weisse Fläche */
+  html[data-theme="dark"] .tile svg, html[data-theme="dark"] .pos-table td.form svg { background: none; filter: invert(1) hue-rotate(180deg); }
+}
+
+/* Biegerollen je Biegung (Sonderfall, Bearbeitungsgrad S): aufklappbar unter Ø/Rolle */
+.bend-rolls { margin: 2px 0 10px; }
+.bend-rolls > summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.bend-rolls[open] > summary { color: inherit; margin-bottom: 6px; }
+.bend-roll-fields { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.bend-roll { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; white-space: nowrap; }
+.bend-roll small { font-weight: 400; color: var(--muted); }
+.bend-roll select { width: auto; min-width: 8.5em; }
+.bend-roll input { width: 5.5em; }
+.bend-roll.own select, .bend-roll.own input { border-color: #c2410c; box-shadow: 0 0 0 1px rgba(194, 65, 12, 0.25); }
+.bend-rolls .help { margin: 6px 0 0; }
+
+/* Kopfleiste: breit stehen alle Befehle in der Leiste (das Menü ist offen, «⋯» unsichtbar); schmal (Handy) bleiben
+   Neu, ↶ ↷, Speichern sichtbar, der Rest kommt hinter «⋯» (app.js initMoreMenu schaltet open passend) */
+.more-menu { position: relative; display: block; }
+.more-menu > summary { display: none; }
+.more-menu > .more-body { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+@container app (max-width: 720px) {
+  .topbar .actions { flex-wrap: nowrap; }
+  .more-menu > summary { display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 34px; box-sizing: border-box; padding: 2px 10px; list-style: none; border: 1px solid var(--line); border-radius: 8px; background: #fff; font-size: 20px; line-height: 1; font-weight: 700; cursor: pointer; }
+  .more-menu > summary::-webkit-details-marker { display: none; }
+  .more-menu[open] > summary { border-color: var(--accent); }
+  .more-menu > .more-body { position: absolute; right: 0; top: calc(100% + 4px); z-index: 40; display: flex; flex-direction: column; align-items: stretch; gap: 6px; width: min(280px, calc(100vw - 24px)); padding: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.18); }
+  .more-body > button, .more-body > .menu > summary { width: 100%; justify-content: flex-start; text-align: left; }
+  .more-body > .menu .menu-body { position: static; box-shadow: none; margin-top: 4px; min-width: 0; }
+  .more-body .recent-picker { flex: none; }
+  .unsaved .unsaved-text { display: none; }
+}
+@media screen {
+  html[data-theme="dark"] .more-menu > summary { background: var(--card); }
+}
+/* schmal steht die Kopfleiste nicht fest (shared: position static), wegen backdrop-filter aber in eigener Ebene:
+   ohne z-index lägen Sprungleiste und Karten über den Ausklappmenüs (⋯, Export) */
+@container app (max-width: 980px) {
+  .topbar { position: relative; z-index: 8; }
+}
+
+/* Revisionen: Tabelle im Kopf der Liste, Dreieck mit Buchstabe an geänderten Positionen */
+.rev-box { border-top: 1px solid var(--soft); padding-top: 8px; }
+.rev-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.rev-table { width: 100%; border-collapse: collapse; }
+.rev-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 3px; }
+.rev-table td { padding: 3px; vertical-align: top; }
+.rev-table td.rev-idx { width: 24px; padding-top: 7px; color: #c2410c; }
+.rev-table td:nth-child(2) { width: 92px; }
+.rev-table td:nth-child(4) { width: 64px; }
+.rev-table input { width: 100%; box-sizing: border-box; }
+.rev-table .rev-sum { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
+.rev-badge { display: inline-flex; vertical-align: -2px; margin-left: 3px; color: #c2410c; }
+.rev-removed { margin: 6px 0 0; font-size: 12.5px; color: #c2410c; }
+.rev-dialog .form-grid { margin: 8px 0 4px; }
+
+/* Eingabehilfen: Stückzahl mit Knopf «aus Verteilung», Masse als Text, Beispielliste */
+.with-button { display: flex; gap: 4px; align-items: stretch; }
+.with-button > input { flex: 1; min-width: 0; }
+.with-button > .icon { flex: none; min-width: 34px; padding: 0 6px; font-size: 12.5px; font-weight: 700; font-style: italic; }
+.form-text small { color: var(--muted); font-weight: 400; }
+.form-text input { font-variant-numeric: tabular-nums; letter-spacing: 0.2px; }
+.link-button { border: none; background: none; box-shadow: none; padding: 0; min-height: 0; color: var(--accent); font: inherit; font-style: normal; text-decoration: underline; cursor: pointer; }
+.spacing-dialog .form-grid { margin: 6px 0; }
+.spacing-dialog label.check { display: flex; align-items: center; gap: 6px; font-weight: 400; }
+.spacing-dialog label.check input { width: auto; }
+.spacing-result { margin: 4px 0 8px; min-height: 1.4em; }
+/* Stk. mit Knopf «e=» braucht mehr Breite (Rechnung «2×14+3») */
+.pos-fields { grid-template-columns: 56px 118px 1fr 1.3fr; }
+@container app (max-width: 640px) { .pos-fields { grid-template-columns: 1fr 1fr; } }
+
+/* Biegung direkt in der Skizze: Feld mit genauem Winkel und Biegerolle (Winkelgriff bzw. Rollenscheibe antippen) */
+#sketchCard { position: relative; }
+.sketch-box [data-roll-bend] { cursor: pointer; }
+.bend-pop { position: absolute; z-index: 6; width: 300px; max-width: calc(100% - 16px); box-sizing: border-box; padding: 8px 10px 6px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 12px 30px rgba(15, 23, 42, 0.22); font-size: 13px; }
+.bend-pop .bp-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.bend-pop .bp-title { flex: none; }
+.bend-pop .bp-angle-label { display: flex; align-items: center; gap: 4px; margin-left: auto; color: var(--muted); }
+.bend-pop .bp-angle { width: 56px; text-align: right; }
+.bend-pop .bp-close { flex: none; min-width: 30px; }
+.bend-pop .bp-rolls { display: flex; flex-wrap: wrap; gap: 5px; }
+.bend-pop .bp-rolls button { min-height: 34px; padding: 4px 9px; }
+.bend-pop .bp-rolls button[aria-pressed="true"] { border-color: #c2410c; background: #fff7ed; color: #9a3412; box-shadow: inset 0 0 0 1px #c2410c; font-weight: 650; }
+.bend-pop .bp-mm { display: flex; align-items: center; gap: 6px; margin-top: 7px; color: var(--muted); }
+.bend-pop .bp-mm[hidden] { display: none; }
+.bend-pop .bp-mm input { width: 80px; }
+.bend-pop .bp-info { margin: 7px 0 0; font-size: 11.5px; color: var(--muted); }
+@media screen {
+  html[data-theme="dark"] .bend-pop .bp-rolls button[aria-pressed="true"] { background: #3a1f12; color: #fdba74; }
+}
+
+/* Zahlen in der Skizze antippen und direkt eintippen (app.js openInlineEdit) */
+.sketch-box .edit-hit { cursor: text; }
+.sketch-box .edit-hit:hover { stroke: #2563eb; stroke-width: 1.6; stroke-opacity: 0.9; }
+.sketch-box [data-edit="ang"].edit-hit:hover { stroke: #ea580c; }
+.sketch-box.dragging .edit-hit { pointer-events: none; }
+/* Feld wie die Masspille (weiss, rund) – auch im Dunkelmodus, wo die gemeinsamen Stile Textfelder dunkel färben;
+   die Skizze selbst bleibt hell. Darum mit #sketchCard und [type] stärker als die allgemeinen Regeln. */
+#sketchCard input.inline-edit[type="text"] { position: absolute; z-index: 7; box-sizing: border-box; min-height: 0; margin: 0; padding: 0 8px; border: 2px solid #2563eb; border-radius: 999px; background: #ffffff; color: #0f172a; font: 700 16px/1 Arial, Helvetica, sans-serif; text-align: center; font-variant-numeric: tabular-nums; box-shadow: 0 3px 12px rgba(37, 99, 235, 0.28); outline: none; caret-color: #2563eb; }
+#sketchCard input.inline-edit[type="text"]::selection { background: #bfdbfe; color: #0f172a; }
+#sketchCard input.inline-edit.ang[type="text"] { border-color: #ea580c; background: #fff7ed; color: #9a3412; caret-color: #ea580c; box-shadow: 0 3px 12px rgba(234, 88, 12, 0.25); }
+#sketchCard input.inline-edit.ang[type="text"]::selection { background: #fed7aa; color: #7c2d12; }
+#sketchCard input.inline-edit.invalid[type="text"] { border-color: #dc2626; background: #fff5f5; box-shadow: 0 0 0 3px rgba(220, 38, 38, 0.2); }
+@media screen {
+  html[data-theme="dark"] #sketchCard input.inline-edit[type="text"] { background: #ffffff; color: #0f172a; }
+  html[data-theme="dark"] #sketchCard input.inline-edit.ang[type="text"] { background: #fff7ed; color: #9a3412; }
+  html[data-theme="dark"] #sketchCard input.inline-edit.invalid[type="text"] { background: #fff5f5; }
+}

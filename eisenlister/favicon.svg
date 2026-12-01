@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Eisenlister: Listenblatt mit einem geschlossenen Bügel (zwei 135°-Haken) -->
+  <rect x="5" y="3" width="40" height="52" rx="5" fill="#fff7ed" stroke="#9a3412" stroke-width="3"/>
+  <path d="M12 13h25M12 21h17" stroke="#c2410c" stroke-width="3.2" stroke-linecap="round"/>
+  <rect x="21" y="30" width="38" height="28" rx="6.5" fill="#ffffff" stroke="#4b5563" stroke-width="4.6"/>
+  <path d="M26.5 32.5l9 9M31.5 30.5l8.5 8.5" stroke="#4b5563" stroke-width="4.2" stroke-linecap="round"/>
+</svg>
