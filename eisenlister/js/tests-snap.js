@@ -28,5 +28,9 @@ export function testGroups() {
   const moving = snapLength(z, 3, 300, Math.round(target / 10) * 10 + 10, 0.5, { earlierMoves: true });
   checks.push({ ok: !moving.guide || moving.guide.kind === 'gleich', text: 'wandert der Anfang mit (Vorlagen-Parameter), kein bündiges Einrasten' });
   checks.push({ ok: snapLength(z, 3, 300, 330, 0).guide === null, text: 'ohne Massstab: kein Einrasten' });
+  // Schlaufe (180°): der Hinweis liegt auf dem anderen Schenkel, nicht schräg durch die Form
+  const loop = geometry([{ L: 550, A: 180 }, { L: 550, A: 0 }], 10, 'd1', { rotate: 0 });
+  const lg = snapLength(loop, 0, 550, 545, 0.5);
+  checks.push({ ok: lg.guide && lg.guide.kind === 'gleich' && near(lg.guide.from.y, lg.guide.to.y, 1e-6) && near(lg.guide.from.y, loop.legs[1].a.y, 1e-6), text: 'Schlaufe: «gleich lang»-Hinweis waagrecht auf dem zweiten Schenkel (nicht schräg)' });
   return [{ title: 'Einrasten beim Ziehen', checks }];
 }

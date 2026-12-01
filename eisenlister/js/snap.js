@@ -55,7 +55,11 @@ export function snapLength(g, i, L0, Lraw, k, { tolPx = 7, ds = g.ds || 10, same
   const end = endAt(best.L);
   let guide;
   if (best.kind === 'gleich') {
-    guide = { kind: 'gleich', from: legs[best.leg].start, to: legs[best.leg].end, end, leg: best.leg };
+    // Hinweis über dem gleich langen Schenkel, auf seiner eigenen Achse: nach einem Haken (Biegung über 90°) liegt
+    // sein Anfangs-Eckpunkt auf der Linie des vorherigen Schenkels – ohne Lotung liefe der Balken schräg durch die Form
+    const o = legs[best.leg];
+    const onAxis = (p) => { const t = (p.x - o.a.x) * o.dir.x + (p.y - o.a.y) * o.dir.y; return { x: o.a.x + o.dir.x * t, y: o.a.y + o.dir.y * t }; };
+    guide = { kind: 'gleich', from: onAxis(o.start), to: onAxis(o.end), end, leg: best.leg };
   } else {
     // Hilfslinie vom Bezugspunkt quer zur Zugrichtung bis zum Stabende
     guide = { kind: best.kind, from: best.ref, to: end };
