@@ -37,5 +37,7 @@ export function testGroups() {
   checks.push({ ok: !stb.isDk && stb.laengeM === null && stb.stk === 10, text: 'Stützbügel: nur Stückzahl' });
   const withAcc = summarize({ positionen: [straight(2, 12, 1000)], zubehoer: [{ art: 'DK ohne Fuss', hoehe: 200, stk: 70 }] });
   checks.push({ ok: withAcc.zubehoer.length === 1 && withAcc.zubehoer[0].laengeM === 175 && withAcc.totalKg === 1.78, text: 'Zubehör separat, zählt nicht zum Stahlgewicht (70 DK = 175 m wie in der Praxisliste)' });
+  const odd = summarize({ positionen: [straight(2, 12, 1000), straight(2, 11, 1000), straight(2, 8, 1000)], zubehoer: [] });
+  checks.push({ ok: odd.fix.map((r) => r.ds).join(',') === '8,11,12', text: 'Ø ausserhalb der Normreihe (11) steht an seinem Platz zwischen 8 und 12' });
   return [{ title: 'Zusammenzug', checks }];
 }

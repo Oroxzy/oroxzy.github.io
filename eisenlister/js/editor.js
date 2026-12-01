@@ -129,8 +129,10 @@ export function initSketchDrag(box, api) {
       value = L;
     } else {
       const leg = drag.g.legs[drag.index];
-      let A = angleFromDrag(leg.end, leg.dir, p, { step: event.altKey ? 1 : 15, offset: drag.offset, from: drag.legs[drag.index].A });
-      if (A === 0) A = drag.legs[drag.index].A >= 0 ? (event.altKey ? 1 : 15) : -(event.altKey ? 1 : 15);
+      const last = drag.lastA ?? drag.legs[drag.index].A;
+      let A = angleFromDrag(leg.end, leg.dir, p, { step: event.altKey ? 1 : 15, offset: drag.offset, from: last });
+      if (A === 0) A = last >= 0 ? (event.altKey ? 1 : 15) : -(event.altKey ? 1 : 15);
+      drag.lastA = A;
       form = applyBendAngle(drag.form, drag.index, A);
       value = A;
     }

@@ -31,7 +31,7 @@ export function exampleModel({ today = '' } = {}) {
   add(12, 14, fromTemplate('winkel', { A: 1500, B: 600, α: 45 }));
   add(30, 10, fromTemplate('u', { A: 400, B: 250, C: 400 }), { bemerkung: 'Randbügel' });
   add(8, 16, fromTemplate('z', { A: 400, B: 300, C: 400 }));
-  add(6, 14, fromTemplate('kroepfung', { A: 1800, B: 400, C: 1600, α: 45 }), { rolle: 'd1', bemerkung: 'Biegerolle d1' });
+  add(6, 14, fromTemplate('kroepfung', { A: 1800, B: 400, C: 1600, α: 45 }), { rolle: 'd1', bemerkung: 'Wandanschluss' });
   add(60, 8, fromTemplate('buegel135', { A: 250, B: 450, H: 100 }), { bemerkung: 'Unterzug' });
   add(20, 8, fromTemplate('buegel90', { A: 200, B: 300, H: 80 }));
   add(16, 12, fromTemplate('haken1', { A: 2500, H: 150, α: 180 }));

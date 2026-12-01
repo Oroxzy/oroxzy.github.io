@@ -27,7 +27,7 @@ export function testGroups() {
   const lines = csv.slice(1).split('\r\n');
   checks.push({ ok: csv.startsWith('﻿Pos.;rev.;Stk.;Ø mm'), text: 'CSV mit BOM und Kopfzeile' });
   checks.push({ ok: lines[1] === '3;;20;14;B500B;4.25;85.00;102.85;425;;', text: `CSV gerader Stab: ${lines[1]}` });
-  checks.push({ ok: lines[2].endsWith(';15-200-60;d1;"a;b"'), text: 'CSV: Form als Text, Rolle, Semikolon in Anführungszeichen' });
+  checks.push({ ok: lines[2].endsWith(';15/180-200/-45.5-60;d1;"a;b"'), text: 'CSV: Form als Text mit Winkeln, Rolle, Semikolon in Anführungszeichen' });
   // verschiedene Biegerollen: s = kleinste Rolle, grössere als Bogen r (Innenradius) mit gekürzten Geraden daneben
   const one = geometryBlock([{ L: 400, A: 90, R: 'd1' }, { L: 600, A: 0 }], 12, 'd3');
   checks.push({ ok: one.sMm === 180 && one.geo === 'l400@w90@l600@w0@' && one.arcs === 0, text: 'eine Biegung mit d1: s = 180, kein Bogen nötig' });

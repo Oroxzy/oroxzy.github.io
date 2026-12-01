@@ -1764,7 +1764,7 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
       const off = size * 0.75;
       rollMarks.push({ x: c.x + ((c.x - m.x) / len) * off, y: c.y + ((c.y - m.y) / len) * off, txt: rollLabel(bend.roll) });
     }
-    const reserved = [...angles.map((q) => boxAt(q.x, q.y, q.txt, size * 0.85)), ...rollMarks.map((q) => boxAt(q.x, q.y, q.txt, size * 0.75))];
+    const reserved = [...angles.map((q) => boxAt(q.x, q.y, q.txt, size * 0.85)), ...rollMarks.map((q) => boxAt(q.x, q.y, q.txt, size * 0.85))];
     const overlap = (p, q, m = -1) => p.x0 < q.x1 + m && p.x1 > q.x0 - m && p.y0 < q.y1 + m && p.y1 > q.y0 - m;
     // Masse: neben dem Schenkel, entlang des Schenkels gedreht – die langen zuerst. Läge ein Mass dort auf fremden
     // Stabteilen, einer Gradzahl oder einem anderen Mass (Haken in der Bügelecke: die Zahl klemmt zwischen den
@@ -1805,7 +1805,7 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
       }
     }
     for (const q of angles) once(q.x, q.y, q.txt, { size: size * 0.85, color: COLORS.angle, cls: 'lbl angle' });
-    for (const q of rollMarks) once(q.x, q.y, q.txt, { size: size * 0.75, color: COLORS.angle, cls: 'lbl roll' });
+    for (const q of rollMarks) once(q.x, q.y, q.txt, { size: size * 0.85, color: COLORS.angle, cls: 'lbl roll' }); // so gross wie die Winkel
     if (opts.rollLabel !== false && rolle && rolle !== 'd3' && g.bends.length) {
       const rt = rollLabel(rolle);
       const x = width - 4 - textW(rt, size * 0.8) / 2;

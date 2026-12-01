@@ -390,6 +390,14 @@ export function testGroups() {
     checks.push({ ok: at(-178, -165) === -180 && at(178, 165) === 180, text: 'Ziehen auf 180°: −165° wird −180° (nicht +180°), +165° wird +180°' });
     checks.push({ ok: at(170, -165) === -180 && at(150, -165) === -180 && at(-150, 165) === 180, text: 'über 180° hinaus gezogen: bleibt bei 180° auf derselben Seite (kein Sprung auf +165°)' });
     checks.push({ ok: at(-30, 30) === -30 && at(-15, 0) === -15 && at(-165, 90) === 180, text: 'durch 0° darf die Biegung die Seite wechseln; von 90° über 180° hinaus bleibt sie bei 180°' });
+    // Ziehen wie im Editor: jeder Schritt geht vom zuletzt gezeigten Winkel aus (editor.js drag.lastA)
+    const sweep = (start, end) => {
+      let last = start;
+      const dir = Math.sign(end - start);
+      for (let deg = start + dir * 5; dir > 0 ? deg <= end : deg >= end; deg += dir * 5) last = at(deg, last) || last;
+      return last;
+    };
+    checks.push({ ok: sweep(90, -120) === -120 && sweep(135, -60) === -60 && sweep(-90, 120) === 120 && sweep(150, 200) === 180, text: 'Ziehen 90° stetig durch 0° bis −120° bleibt −120° (früher Sprung auf 180°); 135° → −60°; über 180° hinaus bleibt 180°' });
     checks.push({ ok: angleFromDrag(o, d, ray(-180)) === 180, text: 'ohne Anfangswinkel weiterhin 180° statt −180°' });
   }
   {

@@ -346,8 +346,7 @@ export function summarize(liste) {
     const map = f.fix ? fix : bearb;
     map.set(f.ds, round((map.get(f.ds) || 0) + f.totalM, 2));
   }
-  const rows = (map) => DIAMETERS.concat([...map.keys()].filter((d) => !DIAMETERS.includes(d)).sort((a, b) => a - b))
-    .filter((ds) => map.has(ds))
+  const rows = (map) => [...map.keys()].sort((a, b) => a - b) // auch ein Ø ausserhalb der Normreihe an seinem Platz
     .map((ds) => ({ ds, m: map.get(ds), kgm: kgPerM(ds), kg: round(map.get(ds) * kgPerM(ds), 2) }));
   const fixRows = rows(fix);
   const bearbRows = rows(bearb);

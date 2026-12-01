@@ -10,6 +10,7 @@
 .menu-body { position: absolute; right: 0; top: calc(100% + 4px); z-index: 10; display: flex; flex-direction: column; gap: 4px; min-width: 250px; padding: 6px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 10px 28px rgba(15, 23, 42, 0.16); }
 .menu-body button { text-align: left; }
 .unsaved { color: #b45309; font-size: 12px; white-space: nowrap; }
+.unsaved .unsaved-short { display: none; }
 button.primary { background: var(--rust); border-color: var(--rust); color: #fff; font-weight: 600; }
 button.primary:hover { background: #7c2d12; border-color: #7c2d12; }
 
@@ -29,7 +30,7 @@ input.invalid { border-color: var(--red); background: #fdecec; }
 /* Formkacheln */
 .palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; margin: 4px 0 10px; }
 .tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 5px 4px 4px; border-radius: 9px; font-size: 11.5px; line-height: 1.2; text-align: center; }
-.tile svg { width: 100%; height: 46px; }
+.tile svg { width: 100%; height: 46px; padding-right: 14px; box-sizing: border-box; } /* Platz für den Stern */
 .tile.on { border-color: var(--rust); background: var(--rust-soft); box-shadow: inset 0 0 0 1px var(--rust); }
 /* Stern: eigener Knopf über der rechten oberen Ecke der Kachel; mit Maus beim Überfahren, per Tastatur beim Fokus,
    auf Touch immer sichtbar (blass) */
@@ -73,9 +74,11 @@ input.invalid { border-color: var(--red); background: #fdecec; }
   html[data-theme="dark"] .sketch-state { color: #fdba74; }
 }
 @container app (max-width: 640px) {
-  .sketch-state { display: none; }
-  /* schmal unter der Skizze statt darüber: die Leiste deckte sonst Griffe in der Ecke ab */
-  .sketch-actions { position: static; margin-top: 8px; justify-content: flex-end; box-shadow: none; }
+  /* schmal unter der Skizze statt darüber: die Leiste deckte sonst Griffe in der Ecke ab. Der Platz bleibt auch
+     ohne Änderung reserviert (unsichtbar), sonst spränge der Inhalt beim ersten Tippen nach unten */
+  .sketch-actions { position: static; margin-top: 8px; justify-content: space-between; box-shadow: none; border: none; padding: 0; background: none; }
+  .sketch-actions[hidden] { display: flex; visibility: hidden; }
+  .sketch-state { margin-right: auto; }
 }
 .sketch-box svg { width: 100%; height: auto; display: block; user-select: none; -webkit-user-select: none; }
 /* Griffe der Skizze: <g class="grip"> mit Hervorhebung .hl und Knopf .knob (siehe sketch.js) */
@@ -111,10 +114,11 @@ input.invalid { border-color: var(--red); background: #fdecec; }
 .pos-table td.pos { font-weight: 700; white-space: nowrap; }
 .pos-table .cell-stk { width: 52px; }
 .pos-table .cell-ds { width: 58px; }
-.pos-table .cell-bem { width: 100%; min-width: 90px; }
-.pos-table td.form { width: 210px; min-width: 150px; }
-.pos-table td.form svg { width: 100%; height: auto; display: block; }
+.pos-table .cell-bem { width: 100%; min-width: 150px; }
+.pos-table td.form { width: 210px; min-width: 190px; }
+.pos-table td.form svg { width: 100%; height: auto; display: block; overflow: visible; } /* «135°» am Rand nicht abschneiden */
 .pos-table td.tools { white-space: nowrap; }
+.pos-table td.tools .icon { min-width: 24px; }
 .pos-table td.empty { color: var(--muted); font-style: italic; padding: 10px 4px; cursor: default; }
 .warn-dot { display: inline-block; width: 15px; height: 15px; border-radius: 50%; background: #f59e0b; color: #fff; font-size: 11px; line-height: 15px; text-align: center; vertical-align: 1px; }
 .count { color: var(--muted); font-weight: 400; }
@@ -135,6 +139,17 @@ input.invalid { border-color: var(--red); background: #fdecec; }
 .acc-table th { text-align: left; font-size: 11.5px; color: var(--muted); font-weight: 500; }
 .acc-table input { width: 100%; }
 .acc-table td.acc-info { font-size: 12px; color: var(--muted); white-space: nowrap; }
+@container app (max-width: 640px) {
+  .acc-table select { min-width: 112px; }
+  .acc-table td.acc-info { white-space: normal; font-size: 11px; }
+  /* Handy: Form gleich neben Stk. und Ø (Totallänge, kg und abgew. Länge stehen im Zusammenzug und im Editor);
+     ↑ ↓ ⧉ ausgeblendet – Reihenfolge und Duplizieren gehen über die Auswahl bzw. am Desktop */
+  .pos-table th:nth-child(5), .pos-table td:nth-child(5),
+  .pos-table th:nth-child(6), .pos-table td:nth-child(6),
+  .pos-table th:nth-child(7), .pos-table td:nth-child(7) { display: none; }
+  .pos-table td.tools button:is([data-act="up"], [data-act="down"], [data-act="dup"]) { display: none; }
+  .pos-table td.form { min-width: 150px; }
+}
 
 /* Profil */
 .profile-dialog { max-width: 620px; width: calc(100% - 24px); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; background: var(--card); color: var(--text); }
@@ -155,7 +170,6 @@ code { font-size: 12px; background: var(--soft); padding: 0 3px; border-radius: 
   .form-grid { grid-template-columns: minmax(0, 1fr); }
   .pos-fields { grid-template-columns: 1fr 1fr; }
   .sum-grid { grid-template-columns: minmax(0, 1fr); }
-  .unsaved { flex-basis: 100%; }
 }
 
 @media screen {
@@ -231,6 +245,8 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
   .more-body > .menu .menu-body { position: static; box-shadow: none; margin-top: 4px; min-width: 0; }
   .more-body .recent-picker { flex: none; }
   .unsaved .unsaved-text { display: none; }
+  .unsaved .unsaved-short { display: inline; }
+  .menu > summary, .more-menu > summary { min-height: 40px; }
 }
 @media screen {
   html[data-theme="dark"] .more-menu > summary { background: var(--card); }
@@ -246,8 +262,9 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
 .rev-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .rev-table { width: 100%; border-collapse: collapse; }
 .rev-table th { text-align: left; font-size: 12px; font-weight: 600; color: var(--muted); padding: 2px 3px; }
-.rev-table td { padding: 3px; vertical-align: top; }
-.rev-table td.rev-idx { width: 24px; padding-top: 7px; color: #c2410c; }
+table.rev-table td { padding: 3px; vertical-align: top; } /* stärker als table.grid td (shared) */
+table.rev-table td.rev-idx { width: 24px; padding-top: 9px; color: #c2410c; }
+table.rev-table td.tools { padding-top: 6px; }
 .rev-table td:nth-child(2) { width: 92px; }
 .rev-table td:nth-child(4) { width: 64px; }
 .rev-table input { width: 100%; box-sizing: border-box; }
@@ -314,17 +331,27 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
 
 /* Schnelleingabe, Auswahl und Einfügen in der Positionsliste */
 .quick-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 8px; }
-.quick-entry input { flex: 1 1 260px; min-width: 0; font-variant-numeric: tabular-nums; }
-.quick-hint { flex: 1 1 100%; font-size: 12px; color: var(--muted); min-height: 1.2em; }
-.quick-hint:empty { display: none; }
-.sel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0 0 8px; padding: 6px 8px; border: 1px solid #93c5fd; border-radius: 10px; background: #eff6ff; }
+.quick-entry input { flex: 1 1 180px; min-width: 0; font-variant-numeric: tabular-nums; }
+.quick-entry button { min-height: 32px; }
+.quick-hint { flex: 1 1 100%; font-size: 12px; color: var(--muted); min-height: 17px; } /* bleibt stehen: die Tabelle springt beim Tippen nicht */
+/* Auswahl-Leiste unter der Tabelle, klebt am unteren Rand, solange die Liste im Bild ist */
+.sel-bar { position: sticky; bottom: 8px; z-index: 3; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 8px 0 0; padding: 6px 8px; border: 1px solid #93c5fd; border-radius: 10px; background: #eff6ff; box-shadow: 0 4px 16px rgba(15, 23, 42, 0.14); }
+.sel-bar .sel-bem { flex: 1 1 150px; align-items: center; }
+.sel-bar .sel-bem input { width: auto; flex: 1; min-width: 80px; }
+.sel-bar #selNone { margin-left: auto; }
+@container app (max-width: 640px) {
+  .sel-bar { gap: 5px; padding: 5px 6px; }
+  .sel-bar .small { padding-left: 7px; padding-right: 7px; }
+}
 .sel-bar[hidden] { display: none; }
 .sel-bar strong { font-size: 13px; margin-right: 2px; }
 .sel-bar select { width: auto; }
 .sel-bar .sel-bem { display: inline-flex; gap: 4px; }
 .sel-bar .sel-bem input { width: 160px; }
 .sel-bar .danger { color: var(--red); }
-.pos-table th.pick, .pos-table td.pick { width: 26px; padding-left: 2px; padding-right: 2px; text-align: center; position: sticky; left: 0; background: var(--card); z-index: 1; }
+.pos-table th.pick, .pos-table td.pick { width: 30px; min-width: 30px; box-sizing: border-box; padding: 0; text-align: center; position: sticky; left: 0; background: var(--card); z-index: 1; }
+/* ganze Zelle wählt aus (ein Klick knapp neben das Kästchen öffnete sonst die Position) */
+.pos-table .pick-hit { display: flex; align-items: center; justify-content: center; min-height: 34px; cursor: pointer; }
 .pos-table td.pos, .pos-table th:nth-child(2) { position: sticky; left: 30px; background: var(--card); z-index: 1; }
 .pos-table tr.row-picked td { background: #eef6ff; }
 @media screen {
@@ -339,14 +366,18 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
 .lists-table td { padding: 4px; border-top: 1px solid var(--soft); }
 .lists-table tbody tr { cursor: pointer; }
 .lists-table tbody tr:hover td { background: #f8fafc; }
-.lists-table tr.list-cur td { background: #fff7ed; font-weight: 600; }
+.lists-table tr.list-cur td, .lists-table tbody tr.list-cur:hover td { background: #fff7ed; font-weight: 600; }
+.lists-table td:nth-child(2) { white-space: nowrap; padding-right: 10px; }
 .lists-table td.list-mark { width: 14px; color: #c2410c; }
 .lists-table tfoot td { font-weight: 700; border-top: 1px solid var(--line); }
 .list-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .list-actions .danger { color: var(--red); }
 @media screen {
   html[data-theme="dark"] .lists-table tbody tr:hover td { background: #1f2732; }
-  html[data-theme="dark"] .lists-table tr.list-cur td { background: #3a1f12; }
+  html[data-theme="dark"] .lists-table tr.list-cur td, html[data-theme="dark"] .lists-table tbody tr.list-cur:hover td { background: #3a1f12; }
+  /* Rost-Orange auf dunkler Karte zu schwach (3.3 : 1): helleres Orange */
+  html[data-theme="dark"] :is(.rev-removed, .rev-badge, .rev-table td.rev-idx, .lists-table td.list-mark, .unsaved) { color: #fb923c; }
+  html[data-theme="dark"] .pos-table input[type="checkbox"] { color-scheme: dark; accent-color: #60a5fa; }
 }
 
 /* Speichern: Knopf, ▾ (Speichern unter …, Kopie) und Name der Datei, in die Strg+S schreibt */
@@ -356,3 +387,13 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
 .file-name { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
 .file-name[hidden] { display: none; }
 @container app (max-width: 720px) { .file-name { display: none; } }
+
+/* Sprung zu einer Karte (und «Position bearbeiten» am Handy): Kopf nicht unter der klebenden Sprungleiste */
+@container app (max-width: 980px) { .inputs > .card, .results > .card, #sketchCard, #listCard { scroll-margin-top: 58px; } }
+/* Handy (am Ende, damit diese Regeln die Grundregeln weiter oben schlagen) */
+@container app (max-width: 640px) {
+  /* Feld an der Biegung unter der Skizze statt darüber: sonst deckt es die halbe Form zu */
+  #sketchCard .bend-pop { position: static; width: auto; max-width: none; margin-top: 8px; box-shadow: none; }
+  table.rev-table td:nth-child(2) { width: 80px; }
+  table.rev-table td:nth-child(4) { width: 44px; }
+}

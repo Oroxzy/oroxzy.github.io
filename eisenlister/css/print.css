@@ -38,7 +38,8 @@
 .pp-sum td { height: 5.4mm; padding: 0 1.5mm; }
 .pp-sum td.kgm { color: #444; background: #fafafa; }
 .pp-sum thead th { text-align: center; }
-.pp-sum tfoot td { font-weight: 600; height: 6mm; }
+.pp-sum tfoot td { font-weight: 600; height: 6mm; white-space: nowrap; }
+.print-area .pp-sum { table-layout: fixed; } /* gleiche Spalten links und rechts (colgroup in print.js) */
 .pp-note { margin-top: 4mm; font-size: 9pt; }
 .pp-foot { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-between; gap: 6mm; font-size: 7.5pt; color: #444; border-top: 0.2mm solid #999; padding-top: 1mm; }
 
@@ -50,15 +51,18 @@
 .pp-strip strong { font-size: 12pt; }
 .pp-pos th { text-align: center; }
 .pp-pos tbody td { height: 22.5mm; }
-.pp-pos td.pp-form { width: 92mm; padding: 0.5mm; }
+.print-area .pp-pos { table-layout: fixed; } /* gleiche Spalten auf jeder Seite */
+.pp-pos td.pp-form { padding: 0.5mm; }
 .pp-pos td.pp-form svg { width: 100%; height: 21mm; display: block; }
 .pp-pos td.pp-bem { width: 30mm; font-size: 8.5pt; }
 .pp-pos th:nth-child(1), .pp-pos th:nth-child(2), .pp-pos th:nth-child(3) { width: 13mm; }
+.pp-pos th:nth-child(4), .pp-pos th:nth-child(5) { width: 16mm; }
+.pp-pos th:nth-child(7) { width: 30mm; }
 /* Prüfrunde: Fusszeile ohne Umbruch der Seitenzahl, Bemerkung begrenzt, Ø-Spalten gleich breit */
 .pp-foot span:last-child { white-space: nowrap; flex: none; }
 .pp-foot span:first-child { min-width: 0; }
 .pp-pos td.pp-bem div { max-height: 21mm; overflow: hidden; }
-.pp-sum td:nth-child(1), .pp-sum td:nth-child(5) { width: 14mm; text-align: center; }
+.pp-sum tbody td:nth-child(1), .pp-sum tbody td:nth-child(5) { text-align: center; }
 /* Deckblatt: Kopfblöcke begrenzt; was keinen Platz hat, steht auf Folgeseiten (print.js planCover) */
 .pp-verfasser > div { max-height: 27mm; overflow: hidden; }
 .pp-unternehmer { max-height: 32mm; overflow: hidden; }

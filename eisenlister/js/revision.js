@@ -9,16 +9,19 @@ import { cleanLegs } from './rebar-core.js';
 
 export const REV_MAX = 30;
 
-// nächster Revisionsindex: '' → a, a → b, z → aa, 1 → 2; sonst a
+// nächster Revisionsindex: '' → a, a → b, z → aa, az → ba, Z → AA, 1 → 2; sonst a
 export function nextRevIndex(current) {
   const c = String(current || '').trim();
   if (!c || c === '-' || c === '–') return 'a';
   if (/^\d+$/.test(c)) return String(Number(c) + 1);
-  if (/^[a-y]$/.test(c)) return String.fromCharCode(c.charCodeAt(0) + 1);
-  if (/^[A-Y]$/.test(c)) return String.fromCharCode(c.charCodeAt(0) + 1);
-  if (/^z+$/.test(c)) return 'a'.repeat(c.length + 1);
-  if (/^[a-z]+$/.test(c)) return c.slice(0, -1) + String.fromCharCode(c.charCodeAt(c.length - 1) + 1);
-  return 'a';
+  if (!/^(?:[a-z]+|[A-Z]+)$/.test(c)) return 'a';
+  const a = c === c.toLowerCase() ? 97 : 65;
+  const digits = [...c].map((ch) => ch.charCodeAt(0) - a);
+  let k = digits.length - 1;
+  while (k >= 0 && digits[k] === 25) digits[k--] = 0;
+  if (k < 0) return String.fromCharCode(a).repeat(c.length + 1);
+  digits[k]++;
+  return String.fromCharCode(...digits.map((d) => a + d));
 }
 
 // Inhalt, der für die Biegerei zählt (die Reihenfolge in der Liste nicht)

@@ -133,6 +133,7 @@ function cover(model, profile, s, plan, pageNo, pages) {
   ${revTable(l)}
   <h2>Zusammenfassung der Betonstahlliste</h2>
   <table class="pp-sum">
+    <colgroup><col style="width:14mm"><col><col><col style="width:22mm"><col style="width:14mm"><col><col></colgroup>
     <thead><tr><th colspan="3">Fix- und Lagerlängen</th><th>Meter-<br>gewicht</th><th colspan="3">Bearbeitet</th></tr>
     <tr><th>Ø mm</th><th class="n">Länge [m]</th><th class="n">Gewicht [kg]</th><th class="n">[kg/m]</th><th>Ø mm</th><th class="n">Länge [m]</th><th class="n">Gewicht [kg]</th></tr></thead>
     <tbody>${sumRows}</tbody>

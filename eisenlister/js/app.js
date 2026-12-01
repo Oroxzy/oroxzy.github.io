@@ -45,8 +45,42 @@ const liste = () => {
   return all[state.listIndex];
 };
 const outputModel = () => ({ ...state.model, projekt: { ...state.model.projekt, listen: [liste()] } });
-const modelJson = () => JSON.stringify(state.model);
-const snapshot = () => JSON.stringify({ model: state.model, draft: state.draft, editingId: state.editingId, listIndex: state.listIndex });
+// Das Modell als JSON wird nur nach einer Änderung neu gebildet (modelChanged); reine Entwurfsänderungen (Tippen im
+// Editor, Ziehen in der Skizze) brauchen es so nicht jedes Mal. Der Verlauf hält das Modell ohne die Revisionsstände
+// (basis): die ändern sich nach dem Anlegen nie und liegen einmal in revBases – sonst trüge jeder der 100 Schritte
+// alle Stände mit (bei grossen Projekten Hunderte MB).
+let modelVersion = 0;
+let modelCache = null;
+let historyCache = null;
+const revBases = new Map();
+function modelChanged() {
+  modelVersion++;
+  modelCache = null;
+  historyCache = null;
+}
+const modelJson = () => {
+  if (modelCache === null) modelCache = JSON.stringify(state.model);
+  return modelCache;
+};
+function historyModelJson() {
+  if (historyCache === null) {
+    const m = state.model;
+    const listen = m.projekt.listen.map((l) => (l.revisionen.length ? {
+      ...l,
+      revisionen: l.revisionen.map((r) => { if (r.basis) revBases.set(r.id, r.basis); return { ...r, basis: undefined }; }),
+    } : l));
+    historyCache = JSON.stringify({ ...m, projekt: { ...m.projekt, listen } });
+  }
+  return historyCache;
+}
+const snapshot = () => `{"model":${historyModelJson()},"draft":${JSON.stringify(state.draft)},"draftBase":${JSON.stringify(state.draftBase ?? null)},"editingId":${JSON.stringify(state.editingId)},"listIndex":${state.listIndex}}`;
+
+// Revisionsstand der offenen Liste: einmal je Modellstand (Liste, Revisionen und Zusammenfassung brauchen ihn)
+let revMemo = { v: -1, i: -1, rs: null };
+function listRevState() {
+  if (revMemo.v !== modelVersion || revMemo.i !== state.listIndex) revMemo = { v: modelVersion, i: state.listIndex, rs: revisionState(liste()) };
+  return revMemo.rs;
+}
 
 function newDraft(over = {}) {
   const tpl = templateById('winkel90');
@@ -118,7 +152,9 @@ function scheduleAutosave() {
   }
 }
 
-function committed(key = null) {
+// draftOnly = nur der Entwurf hat sich geändert (das Modell-JSON bleibt gültig)
+function committed(key = null, { draftOnly = false } = {}) {
+  if (!draftOnly) modelChanged();
   history.record(snapshot(), key);
   scheduleAutosave();
   updateChrome();
@@ -132,21 +168,27 @@ function changeModel(mutate, key = null) {
 
 function changeDraft(mutate, { key = null, fields = false } = {}) {
   mutate(state.draft);
-  committed(key);
+  committed(key, { draftOnly: true });
   if (fields) renderDraftFields();
   renderDraftViews();
 }
 
 function restore(text) {
   const s = JSON.parse(text);
-  const before = modelJson();
+  const before = historyModelJson();
   const beforeList = state.listIndex;
+  for (const l of (s.model && s.model.projekt && s.model.projekt.listen) || []) {
+    for (const r of l.revisionen || []) if (!r.basis && revBases.has(r.id)) r.basis = revBases.get(r.id);
+  }
   state.model = sanitizeModel(s.model);
+  modelChanged();
   state.draft = s.draft;
+  if (typeof s.draftBase === 'string') state.draftBase = s.draftBase;
   state.editingId = s.editingId;
   state.listIndex = Number.isInteger(s.listIndex) ? s.listIndex : 0;
+  lastPick = null;
   scheduleAutosave();
-  if (modelJson() === before && state.listIndex === beforeList) {
+  if (historyModelJson() === before && state.listIndex === beforeList) {
     // nur der Entwurf hat sich geändert: Liste nicht neu aufbauen
     renderHeadFields();
     renderDraftFields();
@@ -232,6 +274,7 @@ function initHeadFields() {
       obj[key] = el.value;
       committed(`field:${el.dataset.field}`);
       renderHeadSummary();
+      if (/^liste\.(listeNr|bauteil|rev)$/.test(el.dataset.field)) renderLists();
       if (el.dataset.field === 'liste.sorte') renderSummary();
     };
     el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
@@ -387,10 +430,17 @@ function closeBendPopover() {
   bendPop = null;
 }
 
+// Nummer i in der Skizze (nur Schenkel mit L > 0, wie cleanLegs) → Index im Entwurf, der beim Tippen in der
+// Schenkeltabelle auch Schenkel mit 0 haben kann
+function rawLegIndex(i, schenkel = state.draft.form.schenkel) {
+  for (let j = 0, k = -1; j < schenkel.length; j++) if (Number(schenkel[j] && schenkel[j].L) > 0 && ++k === i) return j;
+  return -1;
+}
+
 // Biegung i als Rolle setzen: '' = wie Position, d3/d1/d2 oder Zahl (mm)
 function setBendRoll(i, value) {
   changeDraft((d) => {
-    const leg = d.form.schenkel[i];
+    const leg = d.form.schenkel[rawLegIndex(i, d.form.schenkel)];
     if (!leg) return;
     if (value === '' || value === null) delete leg.R;
     else leg.R = value;
@@ -427,18 +477,35 @@ function positionBendPopover() {
   if (!bendPop) return;
   const grip = $('sketchBox').querySelector(`[data-drag="ang"][data-bend="${bendPop.i}"]`) || $('sketchBox').querySelector(`[data-roll-bend="${bendPop.i}"]`);
   if (!grip) { closeBendPopover(); return; }
-  const g = rectInCard(grip);
   const el = bendPop.el;
+  if (getComputedStyle(el).position === 'static') { el.style.left = ''; el.style.top = ''; return; } // Handy: unter der Skizze
+  const g = rectInCard(grip);
+  const bar = $('sketchBox').querySelector('path.bar');
+  const f = bar ? rectInCard(bar) : g; // Umriss der Form
   const w = el.offsetWidth || 300;
   const h = el.offsetHeight || 150;
-  // rechts unter dem Griff, sonst links davon bzw. darüber – immer innerhalb der Karte
-  let left = g.left + g.width + 8;
-  if (left + w > g.cardWidth - 8) left = g.left - w - 8;
-  left = Math.max(8, Math.min(g.cardWidth - w - 8, left));
-  let top = g.top - 8;
-  if (top + h > g.cardHeight - 8) top = g.cardHeight - h - 8;
-  el.style.left = `${Math.round(left)}px`;
-  el.style.top = `${Math.round(Math.max(8, top))}px`;
+  const W = g.cardWidth;
+  const H = g.cardHeight;
+  const gx = g.left + g.width / 2;
+  const gy = g.top + g.height / 2;
+  // Kandidaten neben dem Griff und neben der Form; gewählt wird der, der Form und Griff am wenigsten verdeckt
+  // (bei Gleichstand der nächste am Griff) – immer ganz in der Karte
+  const cands = [
+    [g.left + g.width + 10, g.top - 8], [g.left - w - 10, g.top - 8],
+    [g.left + g.width + 10, g.top + g.height - h + 8], [g.left - w - 10, g.top + g.height - h + 8],
+    [f.left + f.width + 10, gy - h / 2], [f.left - w - 10, gy - h / 2],
+    [gx - w / 2, f.top + f.height + 10], [gx - w / 2, f.top - h - 10],
+  ];
+  const overlap = (x, y, r) => Math.max(0, Math.min(x + w, r.left + r.width) - Math.max(x, r.left)) * Math.max(0, Math.min(y + h, r.top + r.height) - Math.max(y, r.top));
+  let best = null;
+  for (const [x0, y0] of cands) {
+    const x = Math.max(8, Math.min(W - w - 8, x0));
+    const y = Math.max(8, Math.min(H - h - 8, y0));
+    const score = overlap(x, y, f) + 20 * overlap(x, y, { left: g.left - 6, top: g.top - 6, width: g.width + 12, height: g.height + 12 }) + Math.hypot(x + w / 2 - gx, y + h / 2 - gy) * 0.5;
+    if (!best || score < best.score) best = { x, y, score };
+  }
+  el.style.left = `${Math.round(best.x)}px`;
+  el.style.top = `${Math.round(best.y)}px`;
 }
 
 // Werte im offenen Feld nachführen (ohne Felder anzufassen, in denen gerade getippt wird)
@@ -446,7 +513,7 @@ function updateBendPopover() {
   if (!bendPop) return;
   const { i, el } = bendPop;
   const d = state.draft;
-  const legs = d.form.schenkel;
+  const legs = cleanLegs(d.form.schenkel);
   const leg = legs[i];
   if (!leg || i >= legs.length - 1 || !(Math.abs(Number(leg.A) || 0) >= 0.5)) { closeBendPopover(); return; }
   const R = leg.R ?? null;
@@ -467,7 +534,7 @@ function updateBendPopover() {
 
 function openBendPopover(i) {
   closeBendPopover();
-  const legs = state.draft.form.schenkel;
+  const legs = cleanLegs(state.draft.form.schenkel);
   if (!legs[i] || i >= legs.length - 1) return;
   const el = document.createElement('div');
   el.className = 'bend-pop';
@@ -487,7 +554,8 @@ function openBendPopover(i) {
   el.querySelector('.bp-rolls').addEventListener('click', (event) => {
     const b = event.target.closest('[data-roll]');
     if (!b) return;
-    const leg = state.draft.form.schenkel[i];
+    const leg = cleanLegs(state.draft.form.schenkel)[i];
+    if (!leg) return;
     if (b.dataset.roll === 'eigen') {
       const start = isCustomRoll(leg.R) ? leg.R : sanitizeRoll(Math.round(rollDiameter(state.draft.ds, legRoll(leg, state.draft.rolle))), 48);
       withKeep(() => setBendRoll(i, start));
@@ -502,7 +570,7 @@ function openBendPopover(i) {
     const r = sanitizeRoll(event.target.value, null);
     event.target.classList.toggle('invalid', r === null);
     if (r === null) return;
-    withKeep(() => changeDraft((d) => { if (d.form.schenkel[i]) d.form.schenkel[i].R = r; }, { key: `bendMm:${i}` }));
+    withKeep(() => changeDraft((d) => { const j = rawLegIndex(i, d.form.schenkel); if (j >= 0) d.form.schenkel[j].R = r; }, { key: `bendMm:${i}` }));
     renderBendRolls(true);
   });
   // genauer Winkel: Enter oder Verlassen; ohne Vorzeichen bleibt die Seite der Biegung
@@ -510,16 +578,18 @@ function openBendPopover(i) {
   const applyAngle = () => {
     const txt = angle.value.trim().replace('°', '');
     const v = parseNumber(txt);
-    const leg = state.draft.form.schenkel[i];
+    const leg = cleanLegs(state.draft.form.schenkel)[i];
     if (!leg) return;
     if (!Number.isFinite(v) || v === null || Math.abs(v) < 1 || Math.abs(v) > 180) { angle.classList.add('invalid'); return; }
     const cur = Number(leg.A) || 0;
     const A = /^[+-]/.test(txt) ? v : (cur < 0 ? -Math.abs(v) : Math.abs(v));
     if (A === cur) { angle.classList.remove('invalid'); return; }
     withKeep(() => changeDraft((d) => { d.form = applyBendAngle(d.form, i, A); }, { fields: true }));
-    angle.select();
+    angle.classList.remove('invalid');
+    if (document.activeElement === angle) angle.select();
   };
   angle.addEventListener('change', applyAngle);
+  angle.addEventListener('input', () => angle.classList.remove('invalid'));
   angle.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) { event.preventDefault(); applyAngle(); }
   });
@@ -528,6 +598,7 @@ function openBendPopover(i) {
     if (event.key === 'Escape') { event.stopPropagation(); closeBendPopover(); $('sketchBox').focus({ preventScroll: true }); }
   });
   updateBendPopover();
+  if (getComputedStyle(el).position === 'static') el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   // mit Maus gleich tippen können; auf Touch nicht (die Bildschirmtastatur würde die Skizze verdecken)
   if (!(window.matchMedia && window.matchMedia('(hover: none)').matches)) {
     angle.focus({ preventScroll: true });
@@ -536,9 +607,12 @@ function openBendPopover(i) {
 }
 
 function initBendPopover() {
-  // Klick daneben schliesst (ein anderer Winkelgriff öffnet danach sein eigenes Feld)
+  // Klick daneben schliesst (ein anderer Winkelgriff öffnet danach sein eigenes Feld); ein getippter Winkel gilt
+  // vorher noch (blur → change), auch beim Klick auf «Übernehmen»
   document.addEventListener('pointerdown', (event) => {
-    if (bendPop && !bendPop.el.contains(event.target)) closeBendPopover();
+    if (!bendPop || bendPop.el.contains(event.target)) return;
+    if (bendPop.el.contains(document.activeElement)) document.activeElement.blur();
+    closeBendPopover();
   }, true);
   // Rollenscheibe (mit «Biegerolle zeigen») anklicken
   $('sketchBox').addEventListener('click', (event) => {
@@ -586,7 +660,7 @@ function commitInlineEdit() {
   if (!inlineEdit) return true;
   const { kind, index, el } = inlineEdit;
   const txt = el.value.trim().replace(/°|cm/g, '').trim();
-  const leg = state.draft.form.schenkel[index];
+  const leg = cleanLegs(state.draft.form.schenkel)[index];
   const v = evalExpr(txt);
   if (!leg || v === null) { closeInlineEdit(); return true; } // leer: nichts ändern
   if (kind === 'len') {
@@ -607,7 +681,7 @@ function commitInlineEdit() {
 function openInlineEdit(kind, index) {
   if (inlineEdit) closeInlineEdit();
   closeBendPopover();
-  const leg = state.draft.form.schenkel[index];
+  const leg = cleanLegs(state.draft.form.schenkel)[index];
   if (!leg || !$('sketchBox').querySelector(editSelector(kind, index))) return;
   const el = document.createElement('input');
   el.type = 'text';
@@ -698,11 +772,12 @@ function renderSelBar() {
   });
 }
 
-// neue Positionen ans Ende der Liste (neue ids, fortlaufende Nummern); ausgewählt danach
+// neue Positionen ans Ende der Liste (neue ids, fortlaufende Nummern); ausgewählt danach. Ergebnis { n, cut }:
+// n eingefügt, cut wegen der Grenze nicht – die Meldung macht der Aufrufer (eine statt mehrerer, die sich überschreiben)
 function appendPositions(list, { select = true } = {}) {
   const l = liste();
   const room = LIMITS.positionen - l.positionen.length;
-  if (room <= 0) { toast(`Eine Liste hat höchstens ${LIMITS.positionen} Positionen.`); return 0; }
+  if (room <= 0) return { n: 0, cut: list.length };
   const items = list.slice(0, room);
   const added = [];
   changeModel((m) => {
@@ -717,11 +792,12 @@ function appendPositions(list, { select = true } = {}) {
     state.picked = new Set(added);
     renderSelBar();
   }
-  const rows = added.map((id) => document.querySelector(`#posTable tr[data-id="${id}"]`)).filter(Boolean);
+  // Blitzen nur für die letzten Zeilen (flash misst jede Zeile einzeln – bei Hunderten friert die Seite sonst ein)
+  const rows = added.slice(-12).map((id) => document.querySelector(`#posTable tr[data-id="${id}"]`)).filter(Boolean);
   if (rows.length) { flash(rows); rows[rows.length - 1].scrollIntoView({ block: 'nearest' }); }
-  if (items.length < list.length) toast(`Nur ${items.length} von ${list.length} eingefügt – höchstens ${LIMITS.positionen} Positionen pro Liste.`, 6000);
-  return added.length;
+  return { n: added.length, cut: list.length - items.length };
 }
+const cutNote = (cut) => (cut ? ` – ${cut} nicht, höchstens ${LIMITS.positionen} Positionen pro Liste` : '');
 
 function copyPicked() {
   const list = pickedPositions();
@@ -734,28 +810,33 @@ function copyPicked() {
 function pasteText(text) {
   if (!text || !text.trim()) { toast('Die Zwischenablage ist leer.'); return; }
   let list;
+  let notes = [];
   if (state.clip && text.replace(/\r\n/g, '\n').trim() === state.clip.tsv.replace(/\r\n/g, '\n').trim()) {
     list = clone(state.clip.positions); // aus der App: genau gleich (Biegerollen je Biegung, Vorlagen)
   } else {
     const r = tsvToPositions(text);
-    if (!r.positions.length) { toast(`Nichts eingefügt: ${r.errors[0] || 'keine Positionen erkannt'}. Erwartet: Tabelle mit Stk., Ø, Form (z. B. 45/90-15/-90-50), Rolle, Bemerkung.`, 8000); return; }
+    if (!r.positions.length) { toast(`Nichts eingefügt: ${r.errors[0] || 'keine Positionen erkannt'}. Erwartet: Tabelle mit Stk., Ø, Form (z. B. 45/90-15/-90-50), Rolle, Bemerkung.`, 9000); return; }
     list = r.positions;
-    if (r.errors.length) toast(`${r.errors.length} Zeile(n) übersprungen: ${r.errors.slice(0, 2).join('; ')}`, 8000);
+    notes = [
+      r.errors.length ? `${r.errors.length} Zeile${r.errors.length === 1 ? '' : 'n'} übersprungen (${r.errors.slice(0, 2).join('; ')}${r.errors.length > 2 ? ' …' : ''})` : '',
+      r.warnings.length ? `Hinweis: ${r.warnings[0]}${r.warnings.length > 1 ? ` (und ${r.warnings.length - 1} weitere)` : ''}` : '',
+    ].filter(Boolean);
+    if (r.errors.length || r.warnings.length) console.info('Einfügen:', [...r.errors, ...r.warnings].join('\n'));
   }
-  const n = appendPositions(list);
-  if (n) toast(`${n} Position${n === 1 ? '' : 'en'} eingefügt – Strg+Z macht es rückgängig.`);
+  const { n, cut } = appendPositions(list);
+  if (!n) { toast(`Nichts eingefügt${cutNote(cut)}.`); return; }
+  toast([`${n} Position${n === 1 ? '' : 'en'} eingefügt${cutNote(cut)} – Strg+Z macht es rückgängig.`, ...notes].join(' · '), notes.length || cut ? 12000 : 3200);
 }
 
 // Änderung an den ausgewählten Positionen; der Entwurf einer davon bearbeiteten Position zieht mit
 function changePicked(mutate) {
   const ids = new Set(state.picked);
+  const editing = Boolean(state.editingId && ids.has(state.editingId));
   changeModel((m) => {
     for (const p of m.projekt.listen[state.listIndex].positionen) if (ids.has(p.id)) mutate(p);
+    if (editing) mutate(state.draft); // im selben Schritt: Rückgängig und der Rand «geändert» passen zusammen
   });
-  if (state.editingId && ids.has(state.editingId)) {
-    const p = liste().positionen.find((x) => x.id === state.editingId);
-    if (p) { state.draft.stk = p.stk; state.draft.ds = p.ds; state.draft.bemerkung = p.bemerkung; renderDraftFields(); renderDraftViews(); }
-  }
+  if (editing) { renderDraftFields(); renderDraftViews(); }
   renderSelBar();
 }
 
@@ -791,7 +872,7 @@ function initPicking() {
   });
   $('selStk').addEventListener('change', () => {
     const f = Number($('selStk').value);
-    if (f > 0) changePicked((p) => { p.stk = Math.max(0, Math.round(p.stk * f)); });
+    if (f > 0) changePicked((p) => { p.stk = Math.min(LIMITS.stk, Math.max(0, Math.round(p.stk * f))); });
     $('selStk').value = '';
   });
   const applyBem = () => {
@@ -802,8 +883,8 @@ function initPicking() {
   $('selBemApply').addEventListener('click', applyBem);
   $('selBem').addEventListener('keydown', (event) => { if (event.key === 'Enter') { event.preventDefault(); applyBem(); } });
   $('selDup').addEventListener('click', () => {
-    const n = appendPositions(pickedPositions());
-    if (n) toast(`${n} Position${n === 1 ? '' : 'en'} dupliziert (am Ende der Liste, ausgewählt).`);
+    const { n, cut } = appendPositions(pickedPositions());
+    toast(n ? `${n} Position${n === 1 ? '' : 'en'} dupliziert (am Ende der Liste, ausgewählt)${cutNote(cut)}.` : `Nichts dupliziert${cutNote(cut)}.`, cut ? 8000 : 3200);
   });
   $('selCopy').addEventListener('click', async () => {
     const tsv = copyPicked();
@@ -821,11 +902,13 @@ function initPicking() {
     changeModel((m) => {
       const l = m.projekt.listen[state.listIndex];
       l.positionen = l.positionen.filter((p) => !ids.has(p.id));
-      if (state.editingId && ids.has(state.editingId)) state.editingId = null;
+      if (state.editingId && ids.has(state.editingId)) freshDraft();
     });
     state.picked = new Set();
+    lastPick = null;
     renderSelBar();
     renderDraftFields();
+    renderDraftViews();
     toast(`${n} Position${n === 1 ? '' : 'en'} gelöscht – Strg+Z holt sie zurück.`);
   });
   $('selNone').addEventListener('click', () => { state.picked = new Set(); renderSelBar(); });
@@ -860,7 +943,7 @@ function initPicking() {
     if (!txt) { $('quickHint').textContent = ''; quick.classList.remove('invalid'); return; }
     const r = parseQuickLine(txt, { stk: state.draft.stk, ds: state.draft.ds, rolle: state.draft.rolle });
     quick.classList.remove('invalid');
-    if (r.error) { $('quickHint').textContent = 'Masse fehlen noch (z. B. 45-15-54-50)'; return; }
+    if (r.error) { $('quickHint').textContent = r.error.startsWith('Masse fehlen') ? 'Masse fehlen noch (z. B. 45-15-54-50)' : `⚠ ${r.error}`; return; }
     const p = r.position;
     const tpl = templateById(p.form.vorlage);
     $('quickHint').textContent = `→ ${p.stk} Stk. · Ø ${p.ds}${p.rolle !== 'd3' ? ` · ${rollLabel(p.rolle)}` : ''} · ${tpl ? tpl.name : 'freie Form'} ${formTextFull(p.form.schenkel)}${p.bemerkung ? ` · «${p.bemerkung}»` : ''}`;
@@ -871,9 +954,12 @@ function initPicking() {
     event.preventDefault();
     const r = parseQuickLine(quick.value, { stk: state.draft.stk, ds: state.draft.ds, rolle: state.draft.rolle });
     if (r.error) { quick.classList.add('invalid'); toast(r.error, 6000); return; }
-    if (appendPositions([r.position], { select: false })) {
+    const { n, cut } = appendPositions([r.position], { select: false });
+    if (n) {
       quick.value = '';
       hint();
+    } else if (cut) {
+      toast(`Eine Liste hat höchstens ${LIMITS.positionen} Positionen – für mehr eine zweite Liste anlegen.`, 6000);
     }
   });
 }
@@ -907,10 +993,9 @@ async function openList(i) {
   if (i === state.listIndex || !state.model.projekt.listen[i]) return;
   if (!(await confirmDraft())) return;
   state.listIndex = i;
-  state.editingId = null;
   state.picked = new Set();
-  state.draft = newDraft({ ds: state.draft.ds, stk: state.draft.stk, rolle: state.draft.rolle, form: clone(state.draft.form) });
-  markDraftClean();
+  lastPick = null;
+  freshDraft();
   committed();
   renderAll();
   const l = liste();
@@ -921,7 +1006,11 @@ async function openList(i) {
 async function addList(copy) {
   if (!(await confirmDraft())) return;
   const cur = liste();
-  const fresh = createListe({ sorte: cur.sorte, planNr: cur.planNr, gez: cur.gez, gepr: cur.gepr, listeNr: nextListeNr(cur.listeNr) });
+  // nächste freie Listen-Nr. (B-001.1 → B-001.2; gibt es die schon, B-001.3 …)
+  const used = new Set(state.model.projekt.listen.map((l) => l.listeNr).filter(Boolean));
+  let nr = nextListeNr(cur.listeNr);
+  for (let k = 0; nr && used.has(nr) && k < 60; k++) nr = nextListeNr(nr);
+  const fresh = createListe({ sorte: cur.sorte, planNr: cur.planNr, gez: cur.gez, gepr: cur.gepr, listeNr: nr });
   if (copy) {
     fresh.bauteil = cur.bauteil ? `${cur.bauteil} (Kopie)` : '';
     fresh.liefertermin = cur.liefertermin;
@@ -932,9 +1021,9 @@ async function addList(copy) {
   const at = state.listIndex + 1;
   state.model.projekt.listen.splice(at, 0, sanitizeListe(fresh));
   state.listIndex = at;
-  state.editingId = null;
   state.picked = new Set();
-  markDraftClean();
+  lastPick = null;
+  freshDraft();
   committed();
   renderAll();
   $('listHeadCard').open = true;
@@ -944,22 +1033,25 @@ async function addList(copy) {
 async function deleteList() {
   const all = state.model.projekt.listen;
   if (all.length < 2) return;
+  if (!(await confirmDraft())) return;
   const l = liste();
+  const n = l.positionen.length;
   const choice = await askChoice({
     title: `Liste ${l.listeNr || state.listIndex + 1} löschen?`,
-    text: `${l.positionen.length} Positionen${l.bauteil ? ` (${l.bauteil})` : ''} gehen mit. Strg+Z holt die Liste zurück.`,
+    text: `${n === 0 ? 'Die Liste ist leer.' : `${n} Position${n === 1 ? '' : 'en'}${l.bauteil ? ` (${l.bauteil})` : ''} ${n === 1 ? 'geht' : 'gehen'} mit.`} Strg+Z holt die Liste zurück.`,
     choices: [{ value: 'del', label: 'Löschen', primary: true }, { value: 'cancel', label: 'Abbrechen' }],
   });
   if (choice !== 'del') return;
   const i = state.listIndex;
   state.model.projekt.listen.splice(i, 1);
   state.listIndex = Math.max(0, i - 1);
-  state.editingId = null;
   state.picked = new Set();
-  state.draft = newDraft({ ds: state.draft.ds, stk: state.draft.stk, rolle: state.draft.rolle });
-  markDraftClean();
+  lastPick = null;
+  freshDraft();
   committed();
   renderAll();
+  const now = liste();
+  toast(`Liste ${l.listeNr || i + 1} gelöscht – Strg+Z holt sie zurück. Offen: ${now.listeNr || state.listIndex + 1}${now.bauteil ? ` · ${now.bauteil}` : ''}.`, 5000);
 }
 
 function initLists() {
@@ -1169,10 +1261,8 @@ function initDraftFields() {
   $('addButton').addEventListener('click', () => addOrUpdate(false));
   $('saveAsNewButton').addEventListener('click', () => addOrUpdate(true));
   $('cancelEditButton').addEventListener('click', () => {
-    state.editingId = null;
-    state.draft = newDraft({ ds: state.draft.ds, stk: state.draft.stk, rolle: state.draft.rolle, form: state.draft.form });
-    markDraftClean();
-    committed();
+    freshDraft();
+    committed(null, { draftOnly: true });
     renderDraftFields();
     renderDraftViews();
     markSelectedRow();
@@ -1238,12 +1328,19 @@ function markDraftClean() {
   state.draftBase = draftKey(state.draft);
 }
 
-// Änderung im Editor verwerfen: bearbeitete Position = Stand in der Liste; neue Position = Ausgangsentwurf
-// (gemerkter Vergleichsstand, Vorlage wird wieder erkannt). Rückgängig holt die Änderung zurück.
-function discardDraft() {
+// Frischer Entwurf für die nächste neue Position: Ø, Stk., Rolle und Form bleiben stehen, Pos.-Nr. und Bemerkung nicht
+function freshDraft() {
+  const d = state.draft;
+  state.editingId = null;
+  state.draft = newDraft({ ds: d.ds, stk: d.stk, rolle: d.rolle, form: clone(d.form) });
+  markDraftClean();
+}
+
+// Entwurf auf den Ausgangsstand zurück (ohne Meldung und ohne Verlaufsschritt); false = nichts zu tun
+function revertDraft() {
   if (state.editingId) {
     const p = liste().positionen.find((x) => x.id === state.editingId);
-    if (!p) return;
+    if (!p) return false;
     state.draft = clone(p);
   } else {
     let base = null;
@@ -1257,7 +1354,14 @@ function discardDraft() {
     }
   }
   if (!state.editingId) markDraftClean();
-  committed();
+  return true;
+}
+
+// Änderung im Editor verwerfen: bearbeitete Position = Stand in der Liste; neue Position = Ausgangsentwurf
+// (gemerkter Vergleichsstand, Vorlage wird wieder erkannt). Rückgängig holt die Änderung zurück.
+function discardDraft() {
+  if (!revertDraft()) return;
+  committed(null, { draftOnly: true });
   renderDraftFields();
   renderDraftViews();
   toast('Änderung verworfen – Strg+Z holt sie zurück.');
@@ -1311,6 +1415,7 @@ async function confirmDraft() {
   });
   if (choice === 'cancel') return false;
   if (choice === 'apply') return addOrUpdate(false) === true;
+  revertDraft(); // «Verwerfen»: die Änderung ist weg (Strg+Z holt sie zurück)
   return true;
 }
 
@@ -1321,7 +1426,7 @@ async function editPosition(id) {
   if (!p) return;
   state.editingId = id;
   state.draft = clone(p);
-  committed();
+  committed(null, { draftOnly: true });
   renderDraftFields();
   renderDraftViews();
   markSelectedRow();
@@ -1367,31 +1472,65 @@ function renderDraftViews() {
 }
 
 // ---------- Liste ----------
-function renderList() {
-  const l = liste();
-  const rs = revisionState(l);
-  const rows = l.positionen.map((p, i) => {
+// Rechnung, Prüfung und Miniskizze einer Zeile hängen nur an Stk., Ø, Rolle und Form: einmal je Inhalt rechnen
+const rowCache = new Map();
+function rowParts(p) {
+  const key = JSON.stringify([p.stk, p.ds, p.rolle, p.form.vorlage, p.form.schenkel]);
+  let r = rowCache.get(key);
+  if (!r) {
+    if (rowCache.size > 3000) rowCache.clear();
+    const rt = rollText(p);
+    r = {
+      f: positionFigures(p),
+      issues: checkPosition(p, { fromPalette: Boolean(p.form.vorlage) }).filter((m) => m.level !== 'hint'),
+      title: `${formText(p.form.schenkel)} cm${rt ? ` · ${rt}` : ''}`,
+      svg: compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 280, height: 100, fontSize: 17, fixedSize: false }),
+    };
+    rowCache.set(key, r);
+  }
+  return r;
+}
+
+// Zeile i (von n) der Positionsliste
+function rowHtml(p, i, n, rs) {
+  {
     const mark = rs.marks.get(p.id);
-    const f = positionFigures(p);
-    const issues = checkPosition(p, { fromPalette: Boolean(p.form.vorlage) }).filter((m) => m.level !== 'hint');
+    const { f, issues, title, svg } = rowParts(p);
     const cls = [p.id === state.editingId ? 'row-sel' : '', state.picked.has(p.id) ? 'row-picked' : ''].filter(Boolean).join(' ');
     return `<tr data-id="${p.id}"${cls ? ` class="${cls}"` : ''}>`
-      + `<td class="pick"><input type="checkbox" class="row-pick" aria-label="Pos. ${p.pos} auswählen"${state.picked.has(p.id) ? ' checked' : ''}></td>`
+      + `<td class="pick"><label class="pick-hit"><input type="checkbox" class="row-pick" aria-label="Pos. ${p.pos} auswählen"${state.picked.has(p.id) ? ' checked' : ''}></label></td>`
       + `<td class="pos">${p.pos}${mark ? `<span class="rev-badge" title="geändert oder neu in rev. ${esc(mark)}">${revMarkSvg(mark, { size: 15 })}</span>` : ''}${issues.length ? ` <span class="warn-dot" title="${esc(issues.map((m) => m.text).join('\n'))}">!</span>` : ''}</td>`
       + `<td><input type="text" inputmode="numeric" class="cell-stk" value="${p.stk}" aria-label="Stückzahl Pos. ${p.pos}"></td>`
       + `<td><select class="cell-ds" aria-label="Ø Pos. ${p.pos}">${dsOptions(p.ds)}</select></td>`
       + `<td class="num">${fixed(f.lengthM, 2)}</td><td class="num">${fixed(f.totalM, 2)}</td><td class="num">${fixed(f.kgTotal, 2)}</td>`
-      + `<td class="form" title="${esc(formText(p.form.schenkel))} cm${rollText(p) ? ` · ${esc(rollText(p))}` : ''}">${compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 280, height: 100, fontSize: 17, fixedSize: false })}</td>`
-      + `<td><input type="text" class="cell-bem" value="${esc(p.bemerkung)}" aria-label="Bemerkung Pos. ${p.pos}"></td>`
-      + `<td class="tools"><button type="button" class="icon" data-act="up" title="nach oben" aria-label="Pos. ${p.pos} nach oben"${i === 0 ? ' disabled' : ''}>↑</button><button type="button" class="icon" data-act="down" title="nach unten" aria-label="Pos. ${p.pos} nach unten"${i === l.positionen.length - 1 ? ' disabled' : ''}>↓</button><button type="button" class="icon" data-act="dup" title="Duplizieren" aria-label="Pos. ${p.pos} duplizieren">⧉</button><button type="button" class="icon" data-act="edit" title="Bearbeiten" aria-label="Pos. ${p.pos} bearbeiten">✎</button><button type="button" class="icon del" data-act="del" title="Löschen" aria-label="Pos. ${p.pos} löschen">✕</button></td>`
+      + `<td class="form" title="${esc(title)}">${svg}</td>`
+      + `<td><input type="text" class="cell-bem" value="${esc(p.bemerkung)}" aria-label="Bemerkung Pos. ${p.pos}"${p.bemerkung ? ` title="${esc(p.bemerkung)}"` : ''}></td>`
+      + `<td class="tools"><button type="button" class="icon" data-act="up" title="nach oben" aria-label="Pos. ${p.pos} nach oben"${i === 0 ? ' disabled' : ''}>↑</button><button type="button" class="icon" data-act="down" title="nach unten" aria-label="Pos. ${p.pos} nach unten"${i === n - 1 ? ' disabled' : ''}>↓</button><button type="button" class="icon" data-act="dup" title="Duplizieren" aria-label="Pos. ${p.pos} duplizieren">⧉</button><button type="button" class="icon" data-act="edit" title="Bearbeiten" aria-label="Pos. ${p.pos} bearbeiten">✎</button><button type="button" class="icon del" data-act="del" title="Löschen" aria-label="Pos. ${p.pos} löschen">✕</button></td>`
       + '</tr>';
-  });
+  }
+}
+
+function renderList() {
+  const l = liste();
+  const rs = listRevState();
+  const rows = l.positionen.map((p, i) => rowHtml(p, i, l.positionen.length, rs));
   $('posTable').innerHTML = `<thead><tr><th class="pick"><input type="checkbox" id="pickAll" aria-label="Alle Positionen auswählen" title="Alle auswählen"></th><th>Pos.</th><th>Stk.</th><th>Ø</th><th class="num">abgew. L<br>m</th><th class="num">Total<br>m</th><th class="num">kg</th><th>Form (cm)</th><th>Bemerkung</th><th></th></tr></thead>`
     + `<tbody>${rows.join('') || '<tr><td colspan="10" class="empty">Noch keine Positionen – Form wählen, Masse eingeben, «Hinzufügen». Zum Kennenlernen: <button type="button" class="link-button" data-example>Beispielliste laden</button></td></tr>'}</tbody>`;
   $('posCount').textContent = l.positionen.length ? `(${l.positionen.length})` : '';
   $('renumberButton').disabled = l.positionen.length < 2;
   $('sortButton').disabled = l.positionen.length < 2;
   renderSelBar();
+}
+
+// eine Zeile ersetzen (Stk., Ø oder Bemerkung geändert: die anderen Zeilen bleiben gleich)
+function renderListRow(id) {
+  const l = liste();
+  const i = l.positionen.findIndex((p) => p.id === id);
+  const tr = $('posTable').querySelector(`tr[data-id="${id}"]`);
+  if (i < 0 || !tr) { renderList(); return; }
+  const body = document.createElement('tbody');
+  body.innerHTML = rowHtml(l.positionen[i], i, l.positionen.length, listRevState());
+  tr.replaceWith(body.firstElementChild);
 }
 
 function initList() {
@@ -1418,12 +1557,13 @@ function initList() {
         if (act.dataset.act === 'dup') list.splice(i + 1, 0, { ...clone(list[i]), id: newId(), pos: nextPos(m.projekt.listen[state.listIndex]) });
         if (act.dataset.act === 'del') {
           list.splice(i, 1);
-          if (state.editingId === id) state.editingId = null;
+          if (state.editingId === id) freshDraft(); // sonst stünde die gelöschte Position als «neu» im Editor
         }
       });
       if (act.dataset.act === 'del') {
         toast('Position gelöscht – Strg+Z holt sie zurück.');
         renderDraftFields();
+        renderDraftViews();
       } else {
         // Tastatur: Fokus bleibt auf demselben Knopf derselben Position (↓ mehrmals hintereinander drückbar)
         const again = document.querySelector(`#posTable tr[data-id="${id}"] [data-act="${act.dataset.act}"]`);
@@ -1431,12 +1571,12 @@ function initList() {
       }
       return;
     }
-    if (event.target.closest('input, select, button')) return;
+    if (event.target.closest('input, select, button, label')) return;
     editPosition(id);
   });
   table.addEventListener('change', (event) => {
     const row = event.target.closest('tr[data-id]');
-    if (!row) return;
+    if (!row || event.target.classList.contains('row-pick')) return;
     const p = liste().positionen.find((x) => x.id === row.dataset.id);
     if (!p) return;
     // nur das geänderte Feld auch in den Entwurf (eine ungespeicherte Formänderung im Editor bleibt)
@@ -1446,25 +1586,53 @@ function initList() {
       const v = evalExpr(event.target.value);
       if (!Number.isFinite(v) || v === null || v < 0) { event.target.value = p.stk; return; }
       field = 'stk';
-      changeModel(() => { p.stk = Math.round(v); if (editing) state.draft.stk = p.stk; });
+      p.stk = Math.min(LIMITS.stk, Math.round(v));
+      if (editing) state.draft.stk = p.stk;
     } else if (event.target.classList.contains('cell-ds')) {
       field = 'ds';
-      changeModel(() => { p.ds = Number(event.target.value); if (editing) state.draft.ds = p.ds; });
+      p.ds = Number(event.target.value);
+      if (editing) state.draft.ds = p.ds;
     } else if (event.target.classList.contains('cell-bem')) {
       field = 'bemerkung';
-      changeModel(() => { p.bemerkung = event.target.value.slice(0, 200); if (editing) state.draft.bemerkung = p.bemerkung; });
+      p.bemerkung = event.target.value.slice(0, 200);
+      if (editing) state.draft.bemerkung = p.bemerkung;
     }
-    if (editing && field) {
-      renderDraftFields();
-      renderDraftViews();
-    }
+    if (!field) return;
+    committed();
+    // neu zeichnen erst, wenn der Fokus weitergezogen ist (Tab, Klick): dann dieselbe Zelle wieder fokussieren –
+    // sonst landete er nach dem Neuaufbau der Tabelle auf der Seite und Tab finge oben wieder an
+    setTimeout(() => {
+      const a = document.activeElement;
+      const tr = a && a.closest ? a.closest('#posTable tr[data-id]') : null;
+      const cls = tr && ['cell-stk', 'cell-ds', 'cell-bem', 'row-pick'].find((c) => a.classList.contains(c));
+      const act = tr && a.dataset ? a.dataset.act : null;
+      renderListRow(p.id);
+      renderLists();
+      renderRevisions();
+      renderSummary();
+      renderHeadSummary();
+      updateChrome();
+      if (editing) { renderDraftFields(); renderDraftViews(); }
+      if (tr && (cls || act)) {
+        const el = document.querySelector(`#posTable tr[data-id="${tr.dataset.id}"] ${cls ? `.${cls}` : `[data-act="${act}"]`}`);
+        if (el) { el.focus({ preventScroll: true }); if (el.select && el.type === 'text') el.select(); }
+      }
+    }, 0);
   });
   // nach dem Umnummerieren trägt der Entwurf der bearbeiteten Position die neue Nummer (sonst setzte «Übernehmen» die alte zurück)
   const syncDraftPos = (m) => {
     const p = state.editingId && m.projekt.listen[state.listIndex].positionen.find((x) => x.id === state.editingId);
     if (p) state.draft.pos = p.pos;
   };
-  $('renumberButton').addEventListener('click', () => {
+  $('renumberButton').addEventListener('click', async () => {
+    if (liste().revisionen.length) {
+      const choice = await askChoice({
+        title: 'Positionen neu nummerieren?',
+        text: 'Die Liste hat schon Revisionen: Pläne und die Biegerei kennen die bisherigen Nummern. Jede verschobene Nummer zählt danach als Änderung der laufenden Revision.',
+        choices: [{ value: 'go', label: 'Neu nummerieren' }, { value: 'cancel', label: 'Abbrechen', primary: true }],
+      });
+      if (choice !== 'go') return;
+    }
     changeModel((m) => { renumber(m.projekt.listen[state.listIndex]); syncDraftPos(m); });
     if (state.editingId) renderDraftFields();
   });
@@ -1521,8 +1689,7 @@ function initAccessories() {
 // ---------- Revisionen ----------
 // Tabelle im Kopf der Liste und Hinweis auf entfallene Positionen unter der Positionsliste
 function renderRevisions() {
-  const l = liste();
-  const rs = revisionState(l);
+  const rs = listRevState();
   const last = rs.perRev.length - 1;
   const row = (r, k) => `<tr data-rev="${k}">`
     + `<td class="rev-idx">${revMarkSvg(r.index, { size: 17 })}</td>`
@@ -1654,13 +1821,15 @@ function collapseHeadIfFilled() {
 }
 
 // ---------- Neu, Zuletzt, Dateien ----------
+// true = unter «Zuletzt» abgelegt; ein unverändertes Beispiel nicht (es lässt sich jederzeit neu laden)
 function rememberCurrent() {
-  if (!hasContent()) return;
+  if (!hasContent() || (state.pristine && modelJson() === state.pristine)) return false;
   const l = liste();
   const title = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ') || `${l.positionen.length} Positionen`;
   state.recent = addRecent(state.recent, { key: state.model.projekt.id, title, at: Date.now(), model: clone(state.model) });
   kvSet('zuletzt', state.recent);
   renderRecent();
+  return true;
 }
 
 function ago(at) {
@@ -1678,10 +1847,13 @@ function renderRecent() {
   $('recentSelect').innerHTML = `<option value="">…</option>${others.map((e) => `<option value="${esc(e.key)}">${esc(e.title)} · ${ago(e.at)}</option>`).join('')}`;
 }
 
-function loadModel(model, { saved = null, file = null } = {}) {
+function loadModel(model, { saved = null, file = null, fileId = null } = {}) {
   state.model = sanitizeModel(model);
+  modelChanged();
+  state.pristine = null;
+  lastPick = null;
   state.file = null;
-  if (file) rememberFile(file); else restoreFileHandle();
+  if (file) rememberFile(file, fileId || state.model.projekt.id); else restoreFileHandle();
   state.listIndex = 0;
   state.picked = new Set();
   state.editingId = null;
@@ -1697,9 +1869,10 @@ function loadModel(model, { saved = null, file = null } = {}) {
 
 async function loadExample() {
   if (!(await confirmDraft())) return;
-  rememberCurrent();
+  const kept = rememberCurrent();
   loadModel(exampleModel({ today: todayText() }));
-  toast('Beispielliste geladen (alle Angaben erfunden). Die vorherige Liste steht unter «Zuletzt».', 6000);
+  state.pristine = modelJson();
+  toast(`Beispielliste geladen (alle Angaben erfunden).${kept ? ' Die vorherige Liste steht unter «Zuletzt».' : ''}`, 6000);
 }
 
 // Masse als Text übernehmen; true = übernommen oder nichts zu tun
@@ -1779,12 +1952,12 @@ function spacingDialog() {
 
 async function newList() {
   if (!(await confirmDraft())) return;
-  rememberCurrent();
+  const kept = rememberCurrent();
   const model = createModel();
   model.projekt.verfasser = state.profile.verfasser;
   model.projekt.listen[0] = createListe({ sorte: state.profile.standard.sorte || 'B500B' });
   loadModel(model);
-  toast('Neue Liste. Die vorherige steht unter «Zuletzt».');
+  toast(kept ? 'Neue Liste. Die vorherige steht unter «Zuletzt».' : 'Neue Liste.');
 }
 
 function download(name, data, type) {
@@ -1821,14 +1994,23 @@ function renderFileName() {
   $('saveButton').title = state.file ? `In «${state.file.name}» speichern (Strg+S)` : 'Projekt als Datei speichern (.eisenliste, Strg+S) – die sichere Ablage, der Browser-Speicher kann gelöscht werden';
 }
 
-// Datei zum offenen Projekt merken (oder vergessen); höchstens 30 Verweise, die ältesten fallen weg
-async function rememberFile(handle) {
-  state.file = handle ? { handle, name: handle.name } : null;
+// Datei zum offenen Projekt merken (oder vergessen); höchstens 30 Verweise, die ältesten fallen weg. expectId = id des
+// Projekts, das jetzt in der Datei steht: Strg+S prüft vorher, ob das noch so ist. Eine Datei gehört immer nur zu
+// einem Projekt – andere Verweise auf dieselbe Datei fallen weg (sonst überschriebe Strg+S dort später eine andere Fassung).
+async function rememberFile(handle, expectId = state.model.projekt.id) {
+  state.file = handle ? { handle, name: handle.name, expectId } : null;
   renderFileName();
   const map = await fileHandles();
   const id = state.model.projekt.id;
-  if (handle) map[id] = { handle, name: handle.name, at: Date.now() };
-  else delete map[id];
+  if (handle) {
+    for (const key of Object.keys(map)) {
+      if (key === id || !map[key] || !map[key].handle || typeof handle.isSameEntry !== 'function') continue;
+      try { if (await handle.isSameEntry(map[key].handle)) delete map[key]; } catch { /* Verweis unlesbar */ }
+    }
+    map[id] = { handle, name: handle.name, expectId, at: Date.now() };
+  } else {
+    delete map[id];
+  }
   for (const key of Object.keys(map).sort((a, b) => (map[b].at || 0) - (map[a].at || 0)).slice(30)) delete map[key];
   await kvSet('dateien', map);
 }
@@ -1837,7 +2019,7 @@ async function restoreFileHandle() {
   const id = state.model.projekt.id;
   const e = (await fileHandles())[id];
   if (state.model.projekt.id !== id) return; // inzwischen ein anderes Projekt
-  state.file = e && e.handle ? { handle: e.handle, name: e.name || e.handle.name } : null;
+  state.file = e && e.handle ? { handle: e.handle, name: e.name || e.handle.name, expectId: e.expectId || id } : null;
   renderFileName();
 }
 
@@ -1853,20 +2035,63 @@ function markSaved() {
   updateChrome();
 }
 
-// as = neue Datei wählen («Speichern unter …»); copy = als Kopie herunterladen
+// Projekt-id in einer vorhandenen Datei (null = leer, unlesbar oder keine Eisenliste)
+async function fileProjectId(handle) {
+  try {
+    const text = await (await handle.getFile()).text();
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ''));
+    return raw && raw.projekt && typeof raw.projekt.id === 'string' ? raw.projekt.id : null;
+  } catch (error) {
+    if (error && error.name === 'NotFoundError') throw error;
+    return null;
+  }
+}
+
+// as = neue Datei wählen («Speichern unter …»); copy = als Kopie herunterladen (die verknüpfte Datei bleibt, wie sie
+// ist – darum zählt das nicht als gesichert)
+let saving = false;
 async function saveFile({ as = false, copy = false } = {}) {
+  if (saving) return;
+  saving = true;
+  try {
+    await saveFileNow({ as, copy });
+  } finally {
+    saving = false;
+  }
+}
+async function saveFileNow({ as, copy }) {
   const data = serializeModel(state.model);
   const name = `${fileBaseName(state.model)}${EXT_LIST}`;
   if (canPickFiles() && !copy) {
+    let handle = null;
     try {
-      const handle = (!as && state.file && state.file.handle) || await window.showSaveFilePicker({ id: 'eisenlister', suggestedName: name, types: LIST_TYPES });
+      const linked = !as && state.file && state.file.handle;
+      handle = linked || await window.showSaveFilePicker({ id: 'eisenlister', suggestedName: name, types: LIST_TYPES });
       if (!(await mayWrite(handle))) {
         toast('Ohne Erlaubnis kann der Browser nicht in die Datei schreiben – «Speichern unter …» wählt eine neue.', 7000);
         return;
       }
+      if (linked) {
+        // steht in der Datei noch das, was die App zuletzt dort gelesen oder gespeichert hat?
+        const inFile = await fileProjectId(handle);
+        if (inFile && inFile !== state.file.expectId && inFile !== state.model.projekt.id) {
+          const choice = await askChoice({
+            title: `«${handle.name}» überschreiben?`,
+            text: 'In der Datei steht inzwischen ein anderes Projekt oder eine andere Fassung (anderswo gespeichert). Überschreiben ersetzt sie durch dieses Projekt.',
+            choices: [{ value: 'as', label: 'Speichern unter …', primary: true }, { value: 'over', label: 'Überschreiben' }, { value: 'cancel', label: 'Abbrechen' }],
+          });
+          if (choice === 'cancel') return;
+          if (choice === 'as') { await saveFileNow({ as: true, copy: false }); return; }
+        }
+      }
       const w = await handle.createWritable();
-      await w.write(data);
-      await w.close();
+      try {
+        await w.write(data);
+        await w.close();
+      } catch (error) {
+        try { await w.abort(); } catch { /* schon zu */ }
+        throw error;
+      }
       await rememberFile(handle);
       markSaved();
       toast(`Gespeichert in «${handle.name}».`);
@@ -1874,11 +2099,17 @@ async function saveFile({ as = false, copy = false } = {}) {
     } catch (error) {
       if (error && error.name === 'AbortError') return; // Dialog abgebrochen
       console.warn(error);
-      toast('Direkt in die Datei speichern ging nicht – sie wird stattdessen heruntergeladen.', 6000);
+      if (error && error.name === 'NotFoundError' && state.file && handle === state.file.handle) {
+        await rememberFile(null); // Datei verschoben oder gelöscht: nächstes Strg+S fragt nach einer neuen
+        toast(`«${handle.name}» gibt es nicht mehr (verschoben oder gelöscht) – das Projekt wird heruntergeladen; Strg+S fragt danach nach einer neuen Datei.`, 9000);
+      } else {
+        toast('Direkt in die Datei speichern ging nicht – sie wird stattdessen heruntergeladen.', 6000);
+      }
     }
   }
   download(name, data, 'application/json');
-  markSaved();
+  if (copy) toast('Kopie heruntergeladen – die verknüpfte Datei ist unverändert.');
+  else markSaved();
 }
 
 // Öffnen mit Datei-Verweis (danach speichert Strg+S in dieselbe Datei); sonst das gewohnte Dateifeld
@@ -1891,10 +2122,19 @@ async function openPicked() {
       types: [{ description: 'Eisenliste, Profil, BenderPro-Liste', accept: { 'application/json': [EXT_LIST, EXT_PROFILE, '.json'], 'text/plain': ['.bprolist'] } }],
     });
   } catch (error) {
-    if (!error || error.name !== 'AbortError') $('fileInput').click();
+    if (error && error.name === 'AbortError') return;
+    console.warn(error);
+    $('fileInput').click(); // gewohntes Dateifeld (manche Browser blockieren es ohne neuen Klick – dann nochmals «Öffnen»)
     return;
   }
-  await openFile(await handle.getFile(), handle);
+  let file;
+  try {
+    file = await handle.getFile();
+  } catch (error) {
+    toast(`«${handle.name}» liess sich nicht lesen${error && error.message ? ` (${error.message})` : ''}.`, 7000);
+    return;
+  }
+  await openFile(file, handle);
 }
 
 async function openFile(file, handle = null) {
@@ -1915,10 +2155,12 @@ async function openFile(file, handle = null) {
     // eine andere Fassung derselben Liste (gleiche id, anderer Inhalt) bekommt eine eigene id – sonst ersetzte sie
     // unter «Zuletzt» die Fassung, an der eben gearbeitet wurde
     const opened = sanitizeModel(result.model);
+    const fileId = opened.projekt.id;
     const same = state.recent.find((e) => e.key === opened.projekt.id);
     if (same && JSON.stringify(sanitizeModel(same.model)) !== JSON.stringify(opened)) opened.projekt.id = newId();
     // eine .eisenliste aus dem Dateidialog: Strg+S speichert danach in dieselbe Datei
-    loadModel(opened, { saved: fromBpro ? null : JSON.stringify(opened), file: handle && !fromBpro && file.name.toLowerCase().endsWith(EXT_LIST) ? handle : null });
+    const linked = handle && !fromBpro && file.name.toLowerCase().endsWith(EXT_LIST) ? handle : null;
+    loadModel(opened, { saved: fromBpro ? null : JSON.stringify(opened), file: linked, fileId });
     toast([fromBpro ? 'BenderPro-Liste eingelesen.' : 'Liste geöffnet.', ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
   } catch (error) {
     toast(error && error.message ? error.message : 'Datei konnte nicht gelesen werden.', 6000);
@@ -2071,7 +2313,11 @@ function initKeys() {
     }
     if (mod && event.key === 'Enter') {
       event.preventDefault();
+      if (inlineEdit && !commitInlineEdit()) return;
       if (document.activeElement === $('formTextInput') && !applyFormTextInput()) return;
+      // Felder, die erst beim Verlassen übernehmen (Feld an der Biegung, Zellen der Listen): vorher verlassen
+      const a = document.activeElement;
+      if (a && a.closest && a.closest('.bend-pop, #posTable, #revTable, #accTable') && typeof a.blur === 'function') a.blur();
       addOrUpdate(false);
       return;
     }
@@ -2145,6 +2391,7 @@ async function init() {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && autosaveTimer) saveWorkNow(); });
   if (work && work.model) {
     state.model = sanitizeModel(work.model);
+    modelChanged();
     state.listIndex = Number.isInteger(work.listIndex) && work.listIndex < state.model.projekt.listen.length ? work.listIndex : 0;
     state.draft = work.draft && work.draft.form ? { ...newDraft(), ...work.draft } : newDraft();
     state.editingId = liste().positionen.some((p) => p.id === work.editingId) ? work.editingId : null;
@@ -2152,6 +2399,7 @@ async function init() {
   } else {
     state.model.projekt.verfasser = state.profile.verfasser;
     state.model.projekt.listen[0].sorte = state.profile.standard.sorte;
+    modelChanged();
     state.draft = newDraft();
   }
   history.reset(snapshot());
@@ -2184,13 +2432,13 @@ async function init() {
     preview(form, view, info) {
       state.draft.form = form;
       state.dragInfo = info || null;
-      committed('drag');
+      committed('drag', { draftOnly: true });
       renderSketch(view);
       syncFormFieldValues();
     },
     commit() { state.dragInfo = null; renderDraftViews(); renderDraftFields(); },
     bendClick(i) { openBendPopover(i); },
-    cancel(form) { state.dragInfo = null; state.draft.form = form; committed(); renderDraftViews(); renderDraftFields(); },
+    cancel(form) { state.dragInfo = null; state.draft.form = form; committed(null, { draftOnly: true }); renderDraftViews(); renderDraftFields(); },
     // Doppelklick auf einen Längengriff: zu kurzen Schenkel auf den Mindestschenkel (RL 2025 Tabelle 1/2) setzen
     minLeg(i) {
       const need = minLegFor(state.draft, i);
@@ -2266,6 +2514,27 @@ async function init() {
   renderRecent();
   collapseHeadIfFilled();
   restoreFileHandle(); // Strg+S speichert wieder in die zuletzt gewählte Datei dieses Projekts
+  watchSketchSize();
+}
+
+// Skizze neu zeichnen, wenn sich ihre Breite ändert (Handy drehen, Fenster ziehen, A− / A+): sonst blieben Masse,
+// Griffe und Trefferflächen im alten Massstab
+function watchSketchSize() {
+  if (typeof ResizeObserver !== 'function') return;
+  let lastW = $('sketchBox').clientWidth;
+  let timer = null;
+  new ResizeObserver(() => {
+    const w = $('sketchBox').clientWidth;
+    if (!w || Math.abs(w - lastW) < 2) return;
+    lastW = w;
+    clearTimeout(timer);
+    timer = setTimeout(() => {
+      if ($('sketchBox').classList.contains('dragging')) return;
+      renderSketch();
+      positionBendPopover();
+      placeInlineEdit();
+    }, 80);
+  }).observe($('sketchBox'));
 }
 
 init();
