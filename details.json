@@ -338,5 +338,48 @@
       ],
       "notes": "StatiCulator is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline (except photo import)."
     }
+  },
+  "QuakeRaiders": {
+    "thumb": "quakeraiders/media/bild-titel.webp",
+    "seite": "quakeraiders/",
+    "featuresTitle": "Was drin ist",
+    "status": "In Entwicklung · noch kein Download",
+    "card": {
+      "line": "Mod für Quake III Arena auf Basis von ioquake3: Enterhaken, Dash, Blut als Flüssigkeit",
+      "system": ["Mod für Quake III Arena", "Basis ioquake3", "rund 220 Features, einzeln schaltbar"]
+    },
+    "features": [
+      "Enterhaken: Harpunenpistole mit Stahlseil – pendeln oder sich heranziehen",
+      "Dash (Rammstoss, Gegner fliegen von der Karte), Stampfer mit Druckwelle, Doppelsprung",
+      "Schulterkamera und Bullet Time",
+      "Blut als Flüssigkeit: läuft Wände herab, Lachen spritzen bei Schüssen, blutige Fussspuren",
+      "Vulkan-Renderer mit Raytracing-Spiegelungen, HDR und Bloom; Weltraumhimmel mit Schwarzem Loch",
+      "Karte „The Longest Yard XL“: q3dm17 mit fünf schwebenden Inseln",
+      "Menschliche Bots: Sie hören, rächen sich und verfolgen Gegner, zielen aber nicht besser; auf „Albtraum“ dashen, haken und stampfen sie selbst",
+      "Eigenes HUD: Kompass, Frag-Banner, goldene Medaillen, Fähigkeiten-Leiste, neue Punktetafel und Todes-Rückblick",
+      "Adaptive Musik und eigener Song „Iron Overdrive“"
+    ],
+    "notes": "Voraussetzung: Quake III Arena mit den Originaldaten. Quake III Arena ist eine Marke von id Software; auf dieser Seite liegen keine Spieldaten. QuakeRaiders ist in Entwicklung, es gibt noch keinen Download.",
+    "en": {
+      "description": "QuakeRaiders is a mod for Quake III Arena, built on ioquake3. It still plays like Quake 3 – plus around 220 features of its own, each one switchable: grappling hook, dash and stomp, blood as a fluid, a Vulkan renderer with ray-traced reflections, and bots that use all of it themselves. Playing requires Quake III Arena with its original game data. The video “What’s new” (3:00) plays on the game page.",
+      "status": "In development · no download yet",
+      "card": {
+        "line": "Mod for Quake III Arena, built on ioquake3: grappling hook, dash, blood as a fluid",
+        "system": ["Mod for Quake III Arena", "built on ioquake3", "around 220 features, each switchable"]
+      },
+      "featuresTitle": "What’s inside",
+      "features": [
+        "Grappling hook: a harpoon gun with a steel cable – swing or pull yourself in",
+        "Dash (a ram that knocks opponents off the map), stomp with shock wave, double jump",
+        "Shoulder camera and bullet time",
+        "Blood as a fluid: runs down walls, pools splash when shot, bloody footprints",
+        "Vulkan renderer with ray-traced reflections, HDR and bloom; space sky with a black hole",
+        "Map “The Longest Yard XL”: q3dm17 with five floating islands",
+        "Human-like bots: they hear, take revenge and chase opponents, but do not aim any better; on “Nightmare” they dash, hook and stomp themselves",
+        "A HUD of its own: compass, frag banner, gold medals, ability bar, new scoreboard and death recap",
+        "Adaptive music and an original song, “Iron Overdrive”"
+      ],
+      "notes": "Requirement: Quake III Arena with its original game data. Quake III Arena is a trademark of id Software; no game data is hosted on this site. QuakeRaiders is in development, there is no download yet."
+    }
   }
 }

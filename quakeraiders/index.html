@@ -1,0 +1,1749 @@
+<!DOCTYPE html>
+<!--
+    QuakeRaiders – Spielseite (/quakeraiders/), verlinkt aus dem Eintrag „Spiele“ der Startseite.
+    Dunkle Seite im Look des Spiels (Gold, Creme, schräge Platten); Sprache DE · EN wie die Startseite (Speicher „startseite-sprache“).
+    Video „What’s new“ über YouTube als Klick-Fassade: Erst beim Klick entsteht ein iframe von youtube-nocookie.com.
+    VIDEO_ID im Skript eintragen, sobald das Video hochgeladen ist; bis dahin erscheint beim Klick nur ein Hinweis.
+    Bewegte Kacheln: kurze stumme MP4 (media/feat-*.mp4), laden erst beim Darüberfahren bzw. im Bild (Handy).
+    Quake III Arena ist eine Marke von id Software; hier liegen keine Spieldaten, nur eigene Aufnahmen.
+-->
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QuakeRaiders – Mod für Quake III Arena</title>
+    <meta name="description" content="QuakeRaiders: ein Mod für Quake III Arena auf Basis von ioquake3 – Enterhaken, Dash, Blut als Flüssigkeit, Vulkan-Renderer. In Entwicklung, noch kein Download.">
+    <meta name="theme-color" content="#0a0c10">
+    <!-- Link-Vorschau (WhatsApp, Teams, Mail, soziale Netzwerke) -->
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Tools & Downloads">
+    <meta property="og:title" content="QuakeRaiders – Mod für Quake III Arena">
+    <meta property="og:description" content="Quake 3 mit Enterhaken, Dash, Blut als Flüssigkeit, eigenem HUD und Bots, die spielen wie Menschen. Ein Mod auf Basis von ioquake3.">
+    <meta property="og:url" content="https://oroxzy.github.io/quakeraiders/">
+    <meta property="og:image" content="https://oroxzy.github.io/quakeraiders/media/bild-titel.jpg">
+    <meta property="og:locale" content="de_CH">
+    <meta name="twitter:card" content="summary_large_image">
+    <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+    <script>
+        // Schriftgrösse gemeinsam mit den Apps (baustatik-web-zoom, 90–150 %), wie auf der Startseite
+        (function () {
+            try {
+                var zoom = parseFloat(localStorage.getItem('baustatik-web-zoom'));
+                if (zoom >= 0.9 && zoom <= 1.5 && zoom !== 1) document.documentElement.style.zoom = String(zoom);
+            } catch (e) { /* ohne Speicher: 100 % */ }
+        })();
+    </script>
+    <style>
+        /* Spielseite: fast Schwarz, Gold, Creme. Die Lesetexte bleiben in der Schrift der Startseite (system-ui). */
+        :root {
+            color-scheme: dark;
+            --nacht: #0a0c10;
+            --platte: #12151c;
+            --platte-hell: #1a1e27;
+            --linie: #2a2f3a;
+            --gold: #ffc740;
+            --creme: #f3ecd8;
+            --leise: #b5af9f;
+            --rot: #ff2d55;
+            --cyan: #19e3ff;
+            --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+            --mono: ui-monospace, "Cascadia Mono", Consolas, monospace;
+            /* Bahnschrift gibt es nur unter Windows: danach DIN (macOS), schmale Systemschriften, zuletzt Arial */
+            --display: Bahnschrift, "DIN Alternate", "Avenir Next Condensed", "Roboto Condensed", "Arial Narrow", sans-serif-condensed, "Helvetica Neue", Arial, sans-serif;
+            --schnitt: 1.1rem;
+        }
+
+        *, *::before, *::after { box-sizing: border-box; }
+
+        html {
+            -webkit-text-size-adjust: 100%;
+            font-size: clamp(100%, 0.7vw + 0.5rem, 131.25%);
+        }
+
+        body {
+            margin: 0;
+            background:
+                radial-gradient(60rem 30rem at 85% -6rem, rgba(255, 199, 64, 0.09), transparent 70%),
+                radial-gradient(46rem 28rem at -8% 22rem, rgba(255, 45, 85, 0.07), transparent 70%),
+                var(--nacht);
+            background-repeat: no-repeat;
+            color: var(--creme);
+            font: 400 1rem/1.55 var(--sans);
+            -webkit-font-smoothing: antialiased;
+        }
+
+        a { color: inherit; }
+
+        [hidden] { display: none !important; }
+
+        :focus-visible {
+            outline: 2px solid #fff;
+            outline-offset: 3px;
+            border-radius: 2px;
+        }
+
+        .breite {
+            max-width: 76rem;
+            margin: 0 auto;
+            padding: 0 1.75rem;
+        }
+
+        .display {
+            font-family: var(--display);
+            font-stretch: 87.5%;
+            font-style: italic;
+            font-weight: 700;
+            text-transform: uppercase;
+        }
+
+        /* ---------- Kopfzeile: Rückweg und Sprache ---------- */
+        .leiste {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 1rem;
+            min-height: 3.75rem;
+            border-bottom: 1px solid var(--linie);
+            font-size: 0.875rem;
+        }
+
+        .zurueck {
+            display: inline-flex;
+            align-items: center;
+            min-height: 2.75rem;
+            color: var(--leise);
+            text-decoration: underline;
+            text-decoration-color: var(--linie);
+            text-decoration-thickness: 1px;
+            text-underline-offset: 4px;
+        }
+
+        .zurueck:hover { color: var(--creme); text-decoration-color: var(--gold); }
+
+        .wahl { display: inline-flex; align-items: center; }
+
+        .wahl button {
+            min-width: 2.75rem;
+            min-height: 2.75rem;
+            padding: 0 0.5rem;
+            border: 0;
+            background: none;
+            color: var(--leise);
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .wahl button:hover { color: var(--creme); }
+
+        .wahl button[aria-pressed="true"] {
+            color: var(--creme);
+            box-shadow: inset 0 -2px 0 var(--gold);
+        }
+
+        /* ---------- Hero: Schriftzug, Video, Beschrieb ---------- */
+        .hero {
+            display: grid;
+            grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+            grid-template-rows: auto 1fr;
+            grid-template-areas:
+                "kopf  video"
+                "text  video";
+            column-gap: 3rem;
+            padding-top: 3.25rem;
+            padding-bottom: 3.5rem;
+        }
+
+        .hero-kopf { grid-area: kopf; }
+
+        .hero-text { grid-area: text; }
+
+        .buehne { grid-area: video; align-self: start; }
+
+        .kicker {
+            margin: 0 0 0.9rem;
+            color: var(--gold);
+            font-size: 0.8125rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+        }
+
+        h1 {
+            margin: 0;
+            color: #fff;
+            font-size: clamp(2.9rem, 1.6rem + 5.2vw, 5.4rem);
+            line-height: 0.86;
+            letter-spacing: 0.005em;
+            /* rot/cyan-Farbsaum wie auf den Thumbnails */
+            text-shadow: -0.03em 0 var(--rot), 0.03em 0 var(--cyan);
+        }
+
+        h1 span { display: block; }
+
+        h1 span + span { margin-left: 0.55em; }
+
+        .claim {
+            margin: 1.6rem 0 0;
+            color: #fff;
+            font-size: 1.3125rem;
+            line-height: 1.2;
+            letter-spacing: 0.02em;
+            font-weight: 600;
+        }
+
+        .lede {
+            max-width: 34rem;
+            margin: 0.9rem 0 0;
+            color: var(--creme);
+        }
+
+        /* schräge Platte mit goldener Kante: Stand des Projekts */
+        .stand {
+            position: relative;
+            display: inline-block;
+            margin: 1.5rem 0 0;
+            padding: 0.6rem 1.5rem 0.6rem 1.3rem;
+            background: var(--platte-hell);
+            clip-path: polygon(0.75rem 0, 100% 0, calc(100% - 0.75rem) 100%, 0 100%);
+            font-size: 1rem;
+            line-height: 1.2;
+            letter-spacing: 0.04em;
+        }
+
+        .stand::before {
+            content: "";
+            position: absolute;
+            inset: 0 auto 0 0;
+            width: 1.05rem;
+            background: var(--gold);
+            clip-path: polygon(0.75rem 0, 100% 0, 0.3rem 100%, 0 100%);
+        }
+
+        /* Video-Rahmen: goldene Kante, zwei Ecken geschnitten */
+        .rahmen {
+            padding: 2px;
+            background: linear-gradient(135deg, var(--gold) 0%, rgba(255, 199, 64, 0.25) 45%, rgba(255, 199, 64, 0.25) 60%, var(--gold) 100%);
+            clip-path: polygon(var(--schnitt) 0, 100% 0, 100% calc(100% - var(--schnitt)), calc(100% - var(--schnitt)) 100%, 0 100%, 0 var(--schnitt));
+        }
+
+        .video {
+            position: relative;
+            aspect-ratio: 16 / 9;
+            background: #000;
+            clip-path: polygon(var(--schnitt) 0, 100% 0, 100% calc(100% - var(--schnitt)), calc(100% - var(--schnitt)) 100%, 0 100%, 0 var(--schnitt));
+        }
+
+        .video iframe,
+        .fassade,
+        .fassade img {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            border: 0;
+        }
+
+        .fassade {
+            padding: 0;
+            background: #000;
+            color: #fff;
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .fassade img { object-fit: cover; transition: transform 0.4s ease, opacity 0.2s ease; opacity: 0.92; }
+
+        .fassade:hover img { transform: scale(1.02); opacity: 1; }
+
+        /* der Rahmen ist beschnitten: Fokus innen zeigen */
+        .fassade:focus-visible { outline: 3px solid #fff; outline-offset: -8px; }
+
+        .play {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            display: grid;
+            place-items: center;
+            width: 5.6rem;
+            height: 3.5rem;
+            background: var(--gold);
+            clip-path: polygon(18% 0, 100% 0, 82% 100%, 0 100%);
+            transform: translate(-50%, -50%);
+            transition: background-color 0.15s ease;
+        }
+
+        .play::before {
+            content: "";
+            margin-left: 0.25rem;
+            border-left: 1.1rem solid var(--nacht);
+            border-top: 0.7rem solid transparent;
+            border-bottom: 0.7rem solid transparent;
+        }
+
+        .fassade:hover .play { background: #ffd978; }
+
+        .fassade-zeile {
+            position: absolute;
+            left: 0;
+            right: 0;
+            top: 0;
+            display: flex;
+            align-items: baseline;
+            gap: 0.75rem;
+            padding: 0.8rem 1rem 2.2rem 1.6rem;
+            background: linear-gradient(180deg, rgba(10, 12, 16, 0.85), rgba(10, 12, 16, 0));
+            text-align: left;
+            font-size: 0.8125rem;
+        }
+
+        .fassade-zeile b { font-size: 1.125rem; letter-spacing: 0.03em; }
+
+        .fassade-zeile span { margin-left: auto; color: var(--creme); }
+
+        .yt-fehlt {
+            position: absolute;
+            left: 50%;
+            bottom: 12%;
+            width: max-content;
+            max-width: calc(100% - 2rem);
+            margin: 0;
+            padding: 0.55rem 1rem;
+            border-left: 3px solid var(--gold);
+            background: rgba(10, 12, 16, 0.94);
+            color: #fff;
+            font-size: 0.875rem;
+            line-height: 1.35;
+            transform: translateX(-50%);
+            pointer-events: none;
+        }
+
+        .video-notiz {
+            margin: 0.7rem 0 0;
+            color: var(--leise);
+            font-size: 0.8125rem;
+        }
+
+        /* ---------- Features ---------- */
+        .abschnitt { padding-top: 3.5rem; padding-bottom: 1rem; }
+
+        .hero + .abschnitt { padding-top: 0.5rem; }
+
+        .abschnitt > h2 {
+            display: flex;
+            align-items: center;
+            gap: 1rem;
+            margin: 0 0 1.6rem;
+            color: #fff;
+            font-size: 1.9rem;
+            line-height: 1;
+            letter-spacing: 0.02em;
+        }
+
+        .abschnitt > h2::after {
+            content: "";
+            flex: 1;
+            height: 1px;
+            background: linear-gradient(90deg, var(--gold), rgba(255, 199, 64, 0));
+        }
+
+        /* grosse Kacheln: zwei breite je Reihe, schmale zu viert. Bild immer 16:9, Titel beginnen auf einer Linie. */
+        .kacheln {
+            display: grid;
+            grid-template-columns: repeat(12, minmax(0, 1fr));
+            gap: 1.25rem;
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        .kachel {
+            position: relative;
+            grid-column: span 3;
+            background: var(--platte);
+            clip-path: polygon(0 0, calc(100% - var(--schnitt)) 0, 100% var(--schnitt), 100% 100%, var(--schnitt) 100%, 0 calc(100% - var(--schnitt)));
+        }
+
+        .kachel.gross { grid-column: span 6; }
+
+        /* goldene Kante links */
+        .kachel::before {
+            content: "";
+            position: absolute;
+            inset: 0 auto 0 0;
+            z-index: 1;
+            width: 3px;
+            background: linear-gradient(180deg, var(--gold), rgba(255, 199, 64, 0.15));
+        }
+
+        /* Standbild und Clip liegen übereinander: feste 16:9, nichts springt */
+        .clip {
+            position: relative;
+            aspect-ratio: 16 / 9;
+            overflow: hidden;
+            background: #000;
+        }
+
+        .clip img,
+        .clip video {
+            position: absolute;
+            inset: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+        }
+
+        .clip video { opacity: 0; transition: opacity 0.2s ease; }
+
+        .clip.laeuft video { opacity: 1; }
+
+        /* Zeichen „bewegt“ und zugleich der Knopf zum Starten und Anhalten (Tippfläche 44 px) */
+        .clip-knopf {
+            position: absolute;
+            left: 0;
+            top: 0;
+            display: flex;
+            align-items: flex-start;
+            min-width: 2.75rem;
+            min-height: 2.75rem;
+            padding: 0.6rem 0.75rem 0.75rem 0.85rem;
+            border: 0;
+            background: none;
+            color: var(--creme);
+            font: inherit;
+            cursor: pointer;
+        }
+
+        .clip-knopf:focus-visible { outline-offset: -4px; }
+
+        .schild {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.45rem;
+            padding: 0.28rem 0.6rem 0.28rem 0.55rem;
+            background: rgba(10, 12, 16, 0.84);
+            font-size: 0.6875rem;
+            font-weight: 600;
+            line-height: 1;
+            letter-spacing: 0.08em;
+            text-transform: uppercase;
+            clip-path: polygon(0.35rem 0, 100% 0, calc(100% - 0.35rem) 100%, 0 100%);
+        }
+
+        .clip-knopf:hover .schild { color: #fff; }
+
+        .zeichen {
+            width: 0;
+            height: 0;
+            border-left: 0.5rem solid var(--gold);
+            border-top: 0.32rem solid transparent;
+            border-bottom: 0.32rem solid transparent;
+        }
+
+        /* läuft: aus dem Dreieck werden zwei Balken */
+        .clip.an .zeichen {
+            width: 0.5rem;
+            height: 0.64rem;
+            border: 0;
+            border-left: 0.17rem solid var(--gold);
+            border-right: 0.17rem solid var(--gold);
+        }
+
+        .kachel-text { padding: 1rem 1.25rem 1.5rem 1.4rem; }
+
+        .kachel h3,
+        .bildkachel h3 {
+            margin: 0 0 0.4rem;
+            color: #fff;
+            font-size: 1.375rem;
+            line-height: 1.05;
+            letter-spacing: 0.02em;
+        }
+
+        .kachel p,
+        .bildkachel p { margin: 0; color: var(--creme); font-size: 0.9375rem; line-height: 1.5; }
+
+        /* kleinere Bild-Kacheln ohne Clip: Bild links, Text rechts */
+        .bildkacheln {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 1.25rem;
+            margin: 1.25rem 0 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        .bildkachel {
+            display: grid;
+            grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+            align-items: start;
+            gap: 0.9rem;
+            padding: 0.6rem 0.9rem 0.6rem 0.6rem;
+            background: var(--platte);
+            border-left: 3px solid rgba(255, 199, 64, 0.35);
+        }
+
+        .bildkachel picture {
+            display: block;
+            aspect-ratio: 16 / 9;
+            overflow: hidden;
+            background: #000;
+        }
+
+        .bildkachel img { display: block; width: 100%; height: 100%; object-fit: cover; }
+
+        .bildkachel h3 { margin-top: 0.15rem; font-size: 1.125rem; }
+
+        .bildkachel p { font-size: 0.8125rem; line-height: 1.45; }
+
+        .ausserdem {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5rem 0.4rem;
+            margin: 1.75rem 0 0;
+            padding: 0;
+            list-style: none;
+            font-size: 0.875rem;
+        }
+
+        .ausserdem li {
+            padding: 0.35rem 1rem;
+            background: var(--platte-hell);
+            clip-path: polygon(0.5rem 0, 100% 0, calc(100% - 0.5rem) 100%, 0 100%);
+        }
+
+        .ausserdem li:first-child {
+            padding-left: 0;
+            background: none;
+            clip-path: none;
+            color: var(--gold);
+            font-weight: 600;
+        }
+
+        /* ---------- Sprungleiste unter dem Hero ---------- */
+        .sprung {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0 0.25rem;
+            margin-bottom: 0.5rem;
+            border-top: 1px solid var(--linie);
+            border-bottom: 1px solid var(--linie);
+        }
+
+        .sprung a {
+            display: inline-flex;
+            align-items: center;
+            min-height: 2.75rem;
+            padding: 0 1.1rem 0 0;
+            margin-right: 1.1rem;
+            color: var(--creme);
+            font-size: 1.0625rem;
+            letter-spacing: 0.05em;
+            text-decoration: none;
+        }
+
+        .sprung a::before {
+            content: "";
+            width: 0.3rem;
+            height: 0.9rem;
+            margin-right: 0.6rem;
+            background: var(--gold);
+            transform: skewX(-18deg);
+        }
+
+        .sprung a:hover { color: var(--gold); }
+
+        .abschnitt { scroll-margin-top: 0.5rem; }
+
+        .vorspann {
+            max-width: 44rem;
+            margin: -0.4rem 0 1.5rem;
+            font-size: 1.0625rem;
+        }
+
+        /* ---------- Das HUD: beschriftetes Bild mit Legende ---------- */
+        .hud-plan {
+            display: grid;
+            grid-template-columns: minmax(0, 8fr) minmax(0, 4fr);
+            gap: 1.5rem;
+            align-items: start;
+            margin-bottom: 1.25rem;
+        }
+
+        .hud-bild {
+            position: relative;
+            margin: 0;
+            border: 1px solid var(--linie);
+            background: #000;
+        }
+
+        .hud-bild img {
+            display: block;
+            width: 100%;
+            height: auto;
+            aspect-ratio: 16 / 9;
+        }
+
+        /* Marke: liegt mit ihrer Mitte auf dem Element (--x, --y in % des Bildes) */
+        .marke {
+            position: absolute;
+            left: var(--x);
+            top: var(--y);
+            display: grid;
+            place-items: center;
+            width: 1.7rem;
+            height: 1.7rem;
+            margin: -0.85rem 0 0 -0.85rem;
+            padding: 0;
+            border: 2px solid var(--nacht);
+            border-radius: 50%;
+            background: var(--gold);
+            color: var(--nacht);
+            font: italic 700 0.9375rem/1 var(--display);
+            cursor: pointer;
+            transition: transform 0.15s ease, background-color 0.15s ease;
+        }
+
+        /* grössere Tippfläche als das sichtbare Zeichen */
+        .marke::after { content: ""; position: absolute; inset: -0.55rem; }
+
+        .marke:hover,
+        .marke.aktiv {
+            z-index: 2;
+            background: #fff;
+            transform: scale(1.3);
+        }
+
+        .legende {
+            display: grid;
+            gap: 2px;
+            margin: 0;
+            padding: 0;
+            list-style: none;
+        }
+
+        .legende button {
+            display: grid;
+            grid-template-columns: 1.5rem minmax(0, 1fr);
+            gap: 0.75rem;
+            width: 100%;
+            min-height: 2.75rem;
+            padding: 0.5rem 0.75rem 0.55rem 0.6rem;
+            border: 0;
+            border-left: 3px solid transparent;
+            background: none;
+            color: inherit;
+            font: inherit;
+            text-align: left;
+            cursor: pointer;
+        }
+
+        .legende .nr {
+            display: grid;
+            place-items: center;
+            width: 1.5rem;
+            height: 1.5rem;
+            border-radius: 50%;
+            background: var(--platte-hell);
+            color: var(--gold);
+            font: italic 700 0.875rem/1 var(--display);
+        }
+
+        .legende b {
+            display: block;
+            color: #fff;
+            font-size: 1.0625rem;
+            line-height: 1.2;
+            letter-spacing: 0.03em;
+        }
+
+        .legende .t {
+            display: block;
+            margin-top: 0.1rem;
+            font-size: 0.8125rem;
+            line-height: 1.45;
+        }
+
+        .legende button:hover,
+        .legende button.aktiv {
+            border-left-color: var(--gold);
+            background: var(--platte);
+        }
+
+        .legende button.aktiv .nr { background: var(--gold); color: var(--nacht); }
+
+        .notiz {
+            margin: 1.25rem 0 0;
+            padding: 1rem 1.5rem 1.1rem 1.5rem;
+            border-left: 4px solid var(--gold);
+            background: var(--platte);
+            font-size: 0.9375rem;
+        }
+
+        .notiz b {
+            margin-right: 0.6rem;
+            color: var(--gold);
+            font-size: 1.0625rem;
+            letter-spacing: 0.04em;
+        }
+
+        /* ---------- Bots: Vorspann mit Zitat, drei Stufen, Fakten ---------- */
+        .bots-kopf {
+            display: grid;
+            grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+            gap: 1.25rem 2.5rem;
+            align-items: center;
+            margin-bottom: 1.5rem;
+        }
+
+        .bots-kopf .vorspann { margin: 0; }
+
+        .zitat {
+            margin: 0;
+            padding: 1.1rem 1.5rem 1.2rem 1.6rem;
+            border-left: 4px solid var(--gold);
+            background: var(--platte);
+            clip-path: polygon(0 0, calc(100% - var(--schnitt)) 0, 100% var(--schnitt), 100% 100%, 0 100%);
+            color: #fff;
+            font-size: 1.25rem;
+            line-height: 1.25;
+            letter-spacing: 0.02em;
+            text-transform: none;
+        }
+
+        .zitat p { margin: 0; }
+
+        .stufen {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 1.25rem;
+            margin: 0 0 1.25rem;
+            padding: 0;
+            list-style: none;
+        }
+
+        .stufe {
+            padding: 1.1rem 1.25rem 1.3rem 1.4rem;
+            border-top: 3px solid var(--linie);
+            background: var(--platte);
+        }
+
+        .stufe:nth-child(2) { border-top-color: rgba(255, 199, 64, 0.5); }
+
+        .stufe:nth-child(3) { border-top-color: var(--gold); }
+
+        /* Stufenleiter wie die Segmente im HUD */
+        .balken { display: flex; gap: 5px; margin: 0 0 0.8rem 3px; }
+
+        .balken i {
+            width: 2rem;
+            height: 0.4rem;
+            background: var(--linie);
+            transform: skewX(-22deg);
+        }
+
+        .balken i.an { background: var(--gold); }
+
+        .stufe h3 {
+            margin: 0 0 0.4rem;
+            color: #fff;
+            font-size: 1.375rem;
+            line-height: 1.05;
+            letter-spacing: 0.02em;
+        }
+
+        .stufe p { margin: 0; font-size: 0.9375rem; line-height: 1.5; }
+
+        .fakten {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 1.5rem 2.5rem;
+            margin: 1.75rem 0 0;
+        }
+
+        .fakten dt {
+            margin: 0 0 0.3rem;
+            color: var(--gold);
+            font-size: 1.0625rem;
+            letter-spacing: 0.04em;
+        }
+
+        .fakten dd { margin: 0; font-size: 0.9375rem; line-height: 1.5; }
+
+        .fakten dd + dd { margin-top: 0.35rem; }
+
+        .mess { margin-right: 0.35rem; color: #fff; font-size: 1.25rem; white-space: nowrap; }
+
+        .bildkacheln.zwei { grid-template-columns: repeat(2, minmax(0, 1fr)); margin-top: 1.75rem; }
+
+        #grafik .bildkacheln { margin-top: 0; }
+
+        /* ---------- Voraussetzungen und Rechte ---------- */
+        .hinweis {
+            position: relative;
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 1.5rem 2.5rem;
+            margin: 0;
+            padding: 1.6rem 1.75rem 1.75rem 2rem;
+            background: var(--platte);
+            clip-path: polygon(0 0, calc(100% - var(--schnitt)) 0, 100% var(--schnitt), 100% 100%, 0 100%);
+        }
+
+        .hinweis::before {
+            content: "";
+            position: absolute;
+            inset: 0 auto 0 0;
+            width: 4px;
+            background: var(--gold);
+        }
+
+        .hinweis dt {
+            margin: 0 0 0.3rem;
+            color: var(--gold);
+            font-size: 1.0625rem;
+            letter-spacing: 0.04em;
+        }
+
+        .hinweis dd { margin: 0; font-size: 0.9375rem; line-height: 1.5; }
+
+        /* ---------- Fuss ---------- */
+        .fuss {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0 2rem;
+            margin-top: 3.5rem;
+            padding-top: 0.75rem;
+            padding-bottom: 3rem;
+            border-top: 1px solid var(--linie);
+            color: var(--leise);
+            font-size: 0.8125rem;
+        }
+
+        .fuss p { margin: 0; }
+
+        /* ---------- schmaler ---------- */
+        @media (max-width: 960px) {
+            .hero {
+                grid-template-columns: minmax(0, 1fr);
+                grid-template-rows: auto;
+                grid-template-areas: "kopf" "video" "text";
+                padding-top: 2rem;
+                padding-bottom: 2.5rem;
+            }
+
+            .buehne { margin-top: 1.4rem; }
+
+            .claim { margin-top: 1.5rem; }
+
+            .kacheln { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+            .kachel, .kachel.gross { grid-column: auto; }
+
+            .bildkacheln { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+            .hud-plan, .bots-kopf { grid-template-columns: minmax(0, 1fr); }
+
+            .fakten { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+
+            .hinweis { grid-template-columns: minmax(0, 1fr); }
+        }
+
+        @media (max-width: 720px) {
+            :root { --schnitt: 0.8rem; }
+
+            .breite { padding: 0 16px; }
+
+            .leiste { min-height: 3.25rem; }
+
+            .hero { padding-top: 1.25rem; }
+
+            .kicker { margin-bottom: 0.6rem; font-size: 0.75rem; }
+
+            h1 { font-size: clamp(2.6rem, 14vw, 3.6rem); }
+
+            .buehne { margin-top: 1.1rem; }
+
+            .play { width: 4.6rem; height: 2.9rem; }
+
+            .fassade-zeile { padding: 0.6rem 0.75rem 1.6rem 1.2rem; }
+
+            .fassade-zeile span { display: none; }
+
+            .abschnitt { padding-top: 2.5rem; }
+
+            .abschnitt > h2 { font-size: 1.6rem; }
+
+            .kacheln, .bildkacheln, .bildkacheln.zwei, .stufen, .fakten { grid-template-columns: minmax(0, 1fr); }
+
+            .sprung a { margin-right: 0.6rem; padding-right: 0.6rem; font-size: 1rem; }
+
+            /* am Handy sind die Marken klein; getippt wird bequemer in der Legende darunter */
+            .marke { width: 1.3rem; height: 1.3rem; margin: -0.65rem 0 0 -0.65rem; border-width: 1px; font-size: 0.75rem; }
+
+            .zitat { font-size: 1.125rem; }
+
+            .hinweis { padding: 1.3rem 1.25rem 1.4rem 1.5rem; }
+        }
+
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after { transition: none !important; }
+
+            .fassade:hover img { transform: none; }
+
+            .clip video { transition: none; }
+
+            .marke:hover, .marke.aktiv { transform: none; }
+        }
+    </style>
+</head>
+<body>
+    <header class="breite">
+        <div class="leiste">
+            <a class="zurueck" href="../" data-t="zurueck">← Tools &amp; Downloads</a>
+            <span class="wahl" role="group" aria-label="Sprache" data-t-aria="sprache">
+                <button type="button" data-sprache="de" lang="de" aria-label="Deutsch" aria-pressed="true">DE</button>
+                <button type="button" data-sprache="en" lang="en" aria-label="English" aria-pressed="false">EN</button>
+            </span>
+        </div>
+    </header>
+
+    <main>
+        <section class="hero breite" aria-labelledby="titel">
+            <div class="hero-kopf">
+                <p class="kicker" data-t="kicker">Mod für Quake III Arena · auf Basis von ioquake3</p>
+                <h1 class="display" id="titel" aria-label="QuakeRaiders"><span aria-hidden="true">Quake</span><span aria-hidden="true">Raiders</span></h1>
+            </div>
+
+            <div class="buehne">
+                <div class="rahmen">
+                    <div class="video" id="video">
+                        <!-- Klick-Fassade: erst beim Klick entsteht das iframe von youtube-nocookie.com -->
+                        <button type="button" class="fassade" id="fassade" aria-label="Video abspielen: QuakeRaiders – What’s new, 3 Minuten (YouTube)" data-t-aria="abspielen">
+                            <picture>
+                                <source srcset="media/bild-titel.webp" type="image/webp">
+                                <img src="media/bild-titel.jpg" alt="" width="1280" height="720" decoding="async">
+                            </picture>
+                            <span class="fassade-zeile" aria-hidden="true"><b class="display">What’s new</b> 3:00 <span data-t="ytMarke">YouTube · lädt erst nach Klick</span></span>
+                            <span class="play" aria-hidden="true"></span>
+                        </button>
+                        <p class="yt-fehlt" id="yt-fehlt" role="status" hidden data-t="ytFehlt">Das Video folgt in Kürze.</p>
+                    </div>
+                </div>
+                <p class="video-notiz" data-t="videoNotiz">Gameplay mit englischen Einblendungen, Musik: „Iron Overdrive“. Das Video kommt von YouTube; verbunden wird erst beim Klick auf Abspielen.</p>
+            </div>
+
+            <div class="hero-text">
+                <p class="claim display" data-t="claim">Quake 3, wie du es kennst. Nur mit Haken, Dash und Schwarzem Loch.</p>
+                <p class="lede" data-t="lede">QuakeRaiders ist ein Mod für Quake III Arena auf Basis von ioquake3. Es spielt sich weiter wie Quake 3 – dazu kommen rund 220 eigene Features, jedes einzeln schaltbar. Zum Spielen wird Quake III Arena mit den Originaldaten vorausgesetzt.</p>
+                <p class="stand display" data-t="stand">In Entwicklung · noch kein Download</p>
+            </div>
+        </section>
+
+        <!-- Sprungleiste: führt zu den vier Abschnitten -->
+        <nav class="sprung breite" aria-label="Abschnitte" data-t-aria="sprungAria">
+            <a class="display" href="#bewegung" data-t="s1">Bewegung</a>
+            <a class="display" href="#hud" data-t="s2">HUD</a>
+            <a class="display" href="#bots" data-t="s3">Bots</a>
+            <a class="display" href="#grafik" data-t="s4">Grafik</a>
+        </nav>
+
+        <section class="abschnitt breite" id="bewegung" aria-labelledby="h-neu">
+            <h2 class="display" id="h-neu" data-t="hNeu">Bewegung und Kampf</h2>
+            <!-- Kacheln mit Clip: stummes Video statt GIF. Das Standbild ist das <picture> darunter (lädt träge);
+                 das <video> hat bewusst kein poster und kein src – der Clip lädt erst beim ersten Start (siehe Skript). -->
+            <ul class="kacheln">
+                <li class="kachel gross">
+                    <div class="clip" data-clip="media/feat-haken.mp4">
+                        <picture>
+                            <source srcset="media/feat-haken.webp" type="image/webp">
+                            <img src="media/feat-haken.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Flug am Stahlseil des Enterhakens unter einer schwebenden Insel, daneben das Schwarze Loch" data-t-alt="fHakenAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">bewegt</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="fHaken">Enterhaken</h3>
+                        <p data-t="fHakenT">Harpunenpistole mit Stahlseil: pendeln oder sich heranziehen – quer über die ganze Karte.</p>
+                    </div>
+                </li>
+                <li class="kachel gross">
+                    <div class="clip" data-clip="media/feat-dash.mp4">
+                        <picture>
+                            <source srcset="media/feat-dash.webp" type="image/webp">
+                            <img src="media/feat-dash.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Dash mit roter Hitzefront trifft einen Gegner, darüber das Frag-Banner" data-t-alt="fDashAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">bewegt</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="fDash">Dash</h3>
+                        <p data-t="fDashT">Ein Rammstoss mit Hitzefront: Wer im Weg steht, fliegt von der Karte.</p>
+                    </div>
+                </li>
+                <li class="kachel">
+                    <div class="clip" data-clip="media/feat-stampfer.mp4">
+                        <picture>
+                            <source srcset="media/feat-stampfer.webp" type="image/webp">
+                            <img src="media/feat-stampfer.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Sturzflug mit Feueraura, beim Einschlag eine goldene Druckwelle" data-t-alt="fStampferAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">bewegt</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="fStampfer">Stampfer</h3>
+                        <p data-t="fStampferT">In der Luft stürzt du mit Feueraura nach unten. Die Druckwelle beim Aufprall wirft Gegner weg und kann sie betäuben.</p>
+                    </div>
+                </li>
+                <li class="kachel">
+                    <div class="clip" data-clip="media/feat-bullettime.mp4">
+                        <picture>
+                            <source srcset="media/feat-bullettime.webp" type="image/webp">
+                            <img src="media/feat-bullettime.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Bullet Time: Railgun-Treffer in Zeitlupe, dazu die Medaille „Impressive“" data-t-alt="fZeitAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">bewegt</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="fZeit">Bullet Time</h3>
+                        <p data-t="fZeitT">Die Zeit dehnt sich, die Schulterkamera rückt heran – genug für einen sauberen Railgun-Treffer.</p>
+                    </div>
+                </li>
+                <li class="kachel">
+                    <div class="clip" data-clip="media/feat-blut.mp4">
+                        <picture>
+                            <source srcset="media/feat-blut.webp" type="image/webp">
+                            <img src="media/feat-blut.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Eine Rakete trifft einen Gegner in der Luft, Blut spritzt auf die Insel" data-t-alt="fBlutAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">bewegt</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="fBlut">Blut als Flüssigkeit</h3>
+                        <p data-t="fBlutT">Läuft Wände herab, Lachen spritzen bei Schüssen, und wer durchläuft, hinterlässt blutige Fussspuren.</p>
+                    </div>
+                </li>
+                <li class="kachel">
+                    <div class="clip" data-clip="media/feat-rail.mp4">
+                        <picture>
+                            <source srcset="media/feat-rail.webp" type="image/webp">
+                            <img src="media/feat-rail.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Railgun-Headshot ×3 mit Treffer-Effekt" data-t-alt="fRailAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">bewegt</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="fRail">Railgun und Treffer-Effekte</h3>
+                        <p data-t="fRailT">Der Strahl hat einen hellen Kern und Funken am Einschlag. Getroffene leuchten kurz als Kontur auf, darüber steigt der Schaden auf.</p>
+                    </div>
+                </li>
+            </ul>
+        </section>
+
+        <section class="abschnitt breite" id="hud" aria-labelledby="h-hud">
+            <h2 class="display" id="h-hud" data-t="hHud">Das HUD</h2>
+            <p class="vorspann" data-t="hudVor">Der HUD-Stil „QuakeRaiders“: schräge Platten mit Goldkante und grosse kursive Zahlen. Die Nummern im Bild gehören zur Legende.</p>
+            <div class="hud-plan">
+                <figure class="hud-bild">
+                    <picture>
+                        <source srcset="media/bild-hud-gross.webp" type="image/webp">
+                        <img src="media/bild-hud-gross.jpg" width="1920" height="1080" loading="lazy" decoding="async" alt="Das QuakeRaiders-HUD im Spiel, im Hintergrund das Schwarze Loch; sieben nummerierte Marken zeigen auf die Elemente" data-t-alt="hudAlt">
+                    </picture>
+                    <button type="button" class="marke" data-nr="1" style="--x: 50%; --y: 3%" aria-pressed="false">1</button>
+                    <button type="button" class="marke" data-nr="2" style="--x: 92%; --y: 8%" aria-pressed="false">2</button>
+                    <button type="button" class="marke" data-nr="3" style="--x: 50%; --y: 50%" aria-pressed="false">3</button>
+                    <button type="button" class="marke" data-nr="4" style="--x: 15%; --y: 90%" aria-pressed="false">4</button>
+                    <button type="button" class="marke" data-nr="5" style="--x: 42%; --y: 87%" aria-pressed="false">5</button>
+                    <button type="button" class="marke" data-nr="6" style="--x: 58%; --y: 95.5%" aria-pressed="false">6</button>
+                    <button type="button" class="marke" data-nr="7" style="--x: 88%; --y: 90%" aria-pressed="false">7</button>
+                </figure>
+                <ol class="legende">
+                    <li><button type="button" data-nr="1" aria-pressed="false"><span class="nr" aria-hidden="true">1</span><span><b class="display" data-t="m1">Kompass</b><span class="t" data-t="m1T">Striche alle 15°, die Richtung in Gold.</span></span></button></li>
+                    <li><button type="button" data-nr="2" aria-pressed="false"><span class="nr" aria-hidden="true">2</span><span><b class="display" data-t="m2">Frag-Karte</b><span class="t" data-t="m2T">Frags, Limit, Zeit und Bester, dazu zehn Segmente.</span></span></button></li>
+                    <li><button type="button" data-nr="3" aria-pressed="false"><span class="nr" aria-hidden="true">3</span><span><b class="display" data-t="m3">Haken-Hinweis</b><span class="t" data-t="m3T">Vier Ecken am Fadenkreuz zeigen, ob der Haken jetzt greift: grün greift, gelb nur, wenn das Ziel bleibt, rot zu weit oder Himmel, grau kein Wurf.</span></span></button></li>
+                    <li><button type="button" data-nr="4" aria-pressed="false"><span class="nr" aria-hidden="true">4</span><span><b class="display" data-t="m4">Leben und Rüstung</b><span class="t" data-t="m4T">Schräge Platte mit Goldkante, grosse kursive Zahl; die Rüstung als blaue Segmente.</span></span></button></li>
+                    <li><button type="button" data-nr="5" aria-pressed="false"><span class="nr" aria-hidden="true">5</span><span><b class="display" data-t="m5">Waffenleiste</b><span class="t" data-t="m5T">Eine goldene schräge Kachel liegt unter der gewählten Waffe.</span></span></button></li>
+                    <li><button type="button" data-nr="6" aria-pressed="false"><span class="nr" aria-hidden="true">6</span><span><b class="display" data-t="m6">Fähigkeiten</b><span class="t" data-t="m6T">Haken, Dash und Stampfer als schräge Chips, die sich in ihrer Farbe füllen; auch Bullet Time hat einen. READY heisst: bereit.</span></span></button></li>
+                    <li><button type="button" data-nr="7" aria-pressed="false"><span class="nr" aria-hidden="true">7</span><span><b class="display" data-t="m7">Munition</b><span class="t" data-t="m7T">Goldenes Waffensymbol, Name, Zahl und acht Segmente.</span></span></button></li>
+                </ol>
+            </div>
+            <ul class="kacheln hud-teile">
+                <li class="kachel gross">
+                    <div class="clip" data-clip="media/feat-hud.mp4">
+                        <picture>
+                            <source srcset="media/feat-hud.webp" type="image/webp">
+                            <img src="media/feat-hud.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Doppel-Frag im QuakeRaiders-HUD: zwei Frag-Banner und die Medaille „Excellent ×2“" data-t-alt="uBannerAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">bewegt</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="uBanner">Frag-Banner und goldene Medaillen</h3>
+                        <p data-t="uBannerT">Ein goldenes, schräges FRAG-Schild mit Namen, Platz und +1, dazu Speedlines; bis zu drei Banner stapeln sich. Alle 17 Medaillen aus Quake 3 und Quake Live sind neu in Gold gezeichnet.</p>
+                    </div>
+                </li>
+                <li class="kachel gross">
+                    <div class="clip">
+                        <picture>
+                            <source srcset="media/bild-rueckblick.webp" type="image/webp">
+                            <img src="media/bild-rueckblick.jpg" width="1920" height="1080" loading="lazy" decoding="async" alt="Todes-Rückblick: Fenster mit der Liste der Treffer der letzten zehn Sekunden" data-t-alt="uRueckAlt">
+                        </picture>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="uRueck">Todes-Rückblick</h3>
+                        <p data-t="uRueckT">Nach dem eigenen Tod zeigt eine Karte, wer dich womit erwischt hat. Eine Taste öffnet die Liste der letzten zehn Sekunden: jeder Treffer mit Täter und Waffe, wie viel aufs Leben und wie viel auf die Rüstung ging, Splash, Sturz und Lava – und was du dazwischen aufgehoben hast.</p>
+                    </div>
+                </li>
+                <li class="kachel gross">
+                    <div class="clip">
+                        <picture>
+                            <source srcset="media/bild-punktetafel.webp" type="image/webp">
+                            <img src="media/bild-punktetafel.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Die neue Punktetafel im Spiel" data-t-alt="uTafelAlt">
+                        </picture>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="uTafel">Neue Punktetafel</h3>
+                        <p data-t="uTafelT">Platz, Punkte, Kills, Tode, K/D, Schaden ausgeteilt und genommen, Heilung, Genauigkeit und Medaillen; unten die Genauigkeit je Waffe.</p>
+                    </div>
+                </li>
+                <li class="kachel gross">
+                    <div class="clip">
+                        <picture>
+                            <source srcset="media/bild-menue.webp" type="image/webp">
+                            <img src="media/bild-menue.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Das Pausenmenü im Spiel im Stil des HUD" data-t-alt="uMenueAlt">
+                        </picture>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="uMenue">Menüs im selben Look</h3>
+                        <p data-t="uMenueT">Auch die Menüs folgen dem Stil des HUD – hier das Pausenmenü im Spiel.</p>
+                    </div>
+                </li>
+            </ul>
+            <p class="notiz"><b class="display" data-t="bauTitel">HUD-Baukasten</b> <span data-t="bauText">Im Labor lässt sich jedes Element verschieben, skalieren und ausblenden – mit Raster, Einrasten und Ankern für 16:9, 21:9 und 4:3. Ein Regler skaliert das ganze HUD.</span></p>
+        </section>
+
+        <section class="abschnitt breite" id="bots" aria-labelledby="h-bots">
+            <h2 class="display" id="h-bots" data-t="hBots">Bots, die spielen wie Menschen</h2>
+            <div class="bots-kopf">
+                <p class="vorspann" data-t="botsVor">Im Labor gibt es drei Voreinstellungen für die Bots. „Menschlich“ macht sie nicht treffsicherer, sondern glaubwürdiger: Sie hören, rächen sich, verfolgen Gegner und kennen die Respawnzeiten.</p>
+                <blockquote class="zitat display"><p data-t="botsZitat">„Der Grund für jede Handlung wird sauber berechnet – die Ausführung darf menschlich danebengehen.“</p></blockquote>
+            </div>
+            <ol class="stufen">
+                <li class="stufe">
+                    <span class="balken" aria-hidden="true"><i class="an"></i><i></i><i></i></span>
+                    <h3 class="display" data-t="st1">Standard Q3</h3>
+                    <p data-t="st1T">Unverändert: die Bots, wie Quake III Arena sie mitbringt.</p>
+                </li>
+                <li class="stufe">
+                    <span class="balken" aria-hidden="true"><i class="an"></i><i class="an"></i><i></i></span>
+                    <h3 class="display" data-t="st2">Menschlich</h3>
+                    <p data-t="st2T">Rund 40 Schalter. Bots hören, rächen sich und verfolgen Gegner; sie drehen und reagieren mit menschlichen Grenzen, holen Drops und kennen die Respawnzeiten. Besser zielen sie dabei nicht.</p>
+                </li>
+                <li class="stufe">
+                    <span class="balken" aria-hidden="true"><i class="an"></i><i class="an"></i><i class="an"></i></span>
+                    <h3 class="display" data-t="st3">Menschlich+</h3>
+                    <p data-t="st3T">Zusätzlich Fähigkeiten nach Stufe: Dash, Stampfer, Rettung und Abkürzungen mit dem Haken, Teamspiel in CTF. Auf „Albtraum“ dashen, haken und stampfen sie selbst.</p>
+                </li>
+            </ol>
+            <ul class="kacheln">
+                <li class="kachel gross">
+                    <div class="clip" data-clip="media/feat-bots-stampfer.mp4">
+                        <picture>
+                            <source srcset="media/feat-bots-stampfer.webp" type="image/webp">
+                            <img src="media/feat-bots-stampfer.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Ein Bot schlägt mit dem Stampfer neben dir ein, im HUD erscheint STUNNED" data-t-alt="oStampfAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">bewegt</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="oStampf">Sie stampfen selbst</h3>
+                        <p data-t="oStampfT">Ein Bot greift an, stampft und betäubt dich – im HUD steht STUNNED.</p>
+                    </div>
+                </li>
+                <li class="kachel gross">
+                    <div class="clip" data-clip="media/feat-bots-zwei.mp4">
+                        <picture>
+                            <source srcset="media/feat-bots-zwei.webp" type="image/webp">
+                            <img src="media/feat-bots-zwei.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Zwei Bots schlagen mit goldener Druckwelle ein" data-t-alt="oZweiAlt">
+                        </picture>
+                        <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
+                        <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">bewegt</span></span></button>
+                    </div>
+                    <div class="kachel-text">
+                        <h3 class="display" data-t="oZwei">Zwei auf einmal</h3>
+                        <p data-t="oZweiT">Zwei Bots stampfen, beide mit goldener Druckwelle.</p>
+                    </div>
+                </li>
+            </ul>
+            <dl class="fakten">
+                <div>
+                    <dt class="display" data-t="oKopf">Kopf</dt>
+                    <dd data-t="oKopfT">Jeder Bot hat sechs Eigenschaften und einen von fünf Spielertypen: Manche sammeln erst alles ein, manche sind aggressiver, manche ungeschickter. Der Gelegenheitsspieler kommt immer vor, aber seltener. Dazu Stimmung: Mut, Frust, Groll.</dd>
+                </div>
+                <div>
+                    <dt class="display" data-t="oWaffen">Waffen</dt>
+                    <dd data-t="oWaffenT">Die Wahl folgt der Lage: Abstand, Höhe, Munition, Eigenschaden, Wechselzeit. Ein Rundgang holt fehlende Waffen und Munition früh.</dd>
+                </div>
+                <div>
+                    <dt class="display" data-t="oLandung">Landevorhersage</dt>
+                    <dd data-t="oLandungT">Bots rechnen Sturz und Landung voraus und laufen nicht mehr in Lava oder Abgründe.</dd>
+                </div>
+                <div>
+                    <dt class="display" data-t="oKurve">Stufenkurve</dt>
+                    <dd data-t="oKurveT">Stufe 1 bleibt beim Original, erst Stufe 5 nutzt alles.</dd>
+                </div>
+                <div>
+                    <dt class="display" data-t="oNamen">Namen wie echte Spieler</dt>
+                    <dd data-t="oNamenT">Sie heissen zum Beispiel „totally.human.84“ oder „|Zr|moth_omen :D“.</dd>
+                </div>
+                <div>
+                    <dt class="display" data-t="oMess">Gemessen</dt>
+                    <dd><span class="mess display">428 → 157</span> <span data-t="oMess1">Tode durch die Karte (25 Karten, 12 Bots)</span></dd>
+                    <dd><span class="mess display">9 → 28</span> <span data-t="oMess2">Flaggen in CTF (Stufe 4, Menschlich+ gegen das Original)</span></dd>
+                </div>
+            </dl>
+            <ul class="bildkacheln zwei">
+                <li class="bildkachel">
+                    <picture>
+                        <source srcset="media/bild-bots.webp" type="image/webp">
+                        <img src="media/bild-bots.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Ein Bot hat dich mit dem Stampfer betäubt, im HUD steht STUNNED" data-t-alt="oStunAlt">
+                    </picture>
+                    <div>
+                        <h3 class="display" data-t="oStun">Betäubt</h3>
+                        <p data-t="oStunT">Trifft dich der Stampfer eines Bots, steht STUNNED im HUD.</p>
+                    </div>
+                </li>
+                <li class="bildkachel">
+                    <picture>
+                        <source srcset="media/bild-killedby.webp" type="image/webp">
+                        <img src="media/bild-killedby.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Die Karte „Killed by“ unter der Punktetafel; ein Bot führt die Tafel an" data-t-alt="oKilledAlt">
+                    </picture>
+                    <div>
+                        <h3 class="display" data-t="oKilled">Killed by</h3>
+                        <p data-t="oKilledT">Nach dem Tod zeigt die Karte, welcher Bot dich womit erwischt hat.</p>
+                    </div>
+                </li>
+            </ul>
+        </section>
+
+        <section class="abschnitt breite" id="grafik" aria-labelledby="h-grafik">
+            <h2 class="display" id="h-grafik" data-t="hGrafik">Grafik</h2>
+            <ul class="bildkacheln">
+                <li class="bildkachel">
+                    <picture>
+                        <source srcset="media/bild-spiegel.webp" type="image/webp">
+                        <img src="media/bild-spiegel.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Spiegelnder Boden in einem Gang der Karte q3dm12" data-t-alt="bSpiegelAlt">
+                    </picture>
+                    <div>
+                        <h3 class="display" data-t="bSpiegel">Raytracing-Spiegelungen</h3>
+                        <p data-t="bSpiegelT">Vulkan-Renderer mit Raytracing, HDR und Bloom.</p>
+                    </div>
+                </li>
+                <li class="bildkachel">
+                    <picture>
+                        <source srcset="media/bild-wetter.webp" type="image/webp">
+                        <img src="media/bild-wetter.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Regen auf der Karte q3dm7" data-t-alt="bWetterAlt">
+                    </picture>
+                    <div>
+                        <h3 class="display" data-t="bWetter">Wetter</h3>
+                        <p data-t="bWetterT">Regen, Niesel, Staub oder Schnee unter freiem Himmel, mit Wind, Gewitter und Ton.</p>
+                    </div>
+                </li>
+                <li class="bildkachel">
+                    <picture>
+                        <source srcset="media/bild-weltraum.webp" type="image/webp">
+                        <img src="media/bild-weltraum.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Dash in der Luft vor Ringplanet und Schwarzem Loch" data-t-alt="bWeltraumAlt">
+                    </picture>
+                    <div>
+                        <h3 class="display" data-t="bWeltraum">Weltraumhimmel</h3>
+                        <p data-t="bWeltraumT">Statt Leere: ein Himmel mit Ringplanet und Schwarzem Loch.</p>
+                    </div>
+                </li>
+                <li class="bildkachel">
+                    <picture>
+                        <source srcset="media/bild-titel.webp" type="image/webp">
+                        <img src="media/bild-titel.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Sarge auf dem Sprungfeld von The Longest Yard XL, dahinter ein Ringplanet" data-t-alt="bKarteAlt">
+                    </picture>
+                    <div>
+                        <h3 class="display" data-t="bKarte">The Longest Yard XL</h3>
+                        <p data-t="bKarteT">q3dm17 mit fünf schwebenden Inseln.</p>
+                    </div>
+                </li>
+                <li class="bildkachel">
+                    <picture>
+                        <source srcset="media/bild-teleport.webp" type="image/webp">
+                        <img src="media/bild-teleport.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Teleport: Energiesäule mit Lichtring" data-t-alt="bTeleportAlt">
+                    </picture>
+                    <div>
+                        <h3 class="display" data-t="bTeleport">Teleport-Look</h3>
+                        <p data-t="bTeleportT">Eine Energiesäule mit Lichtring; die Figur setzt sich aus Lichtkörnern zusammen.</p>
+                    </div>
+                </li>
+                <li class="bildkachel">
+                    <picture>
+                        <source srcset="media/bild-durchsicht.webp" type="image/webp">
+                        <img src="media/bild-durchsicht.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Die eigene Figur an der Schulter: oben durchscheinend, die Beine deckend" data-t-alt="bDurchsichtAlt">
+                    </picture>
+                    <div>
+                        <h3 class="display" data-t="bDurchsicht">Durchsichtige Figur</h3>
+                        <p data-t="bDurchsichtT">In der Schulterkamera wird die eigene Figur durchsichtig, damit das Ziel frei bleibt.</p>
+                    </div>
+                </li>
+            </ul>
+            <ul class="ausserdem" data-t-liste="ausserdem">
+                <li>Ausserdem</li>
+                <li>adaptive Musik</li>
+                <li>Song „Iron Overdrive“</li>
+                <li>neue Töne</li>
+                <li>Waffen-Drops</li>
+                <li>Doppelsprung</li>
+                <li>jedes Feature einzeln schaltbar</li>
+            </ul>
+        </section>
+
+        <section class="abschnitt breite" aria-labelledby="h-recht">
+            <h2 class="display" id="h-recht" data-t="hRecht">Voraussetzungen und Rechte</h2>
+            <dl class="hinweis">
+                <div>
+                    <dt class="display" data-t="r1">Voraussetzung</dt>
+                    <dd data-t="r1t">QuakeRaiders ist ein Mod auf Basis von ioquake3. Zum Spielen wird Quake III Arena mit den Originaldaten vorausgesetzt.</dd>
+                </div>
+                <div>
+                    <dt class="display" data-t="r2">Stand</dt>
+                    <dd data-t="r2t">In Entwicklung · noch kein Download. Bis dahin zeigt das Video, wie es sich spielt.</dd>
+                </div>
+                <div>
+                    <dt class="display" data-t="r3">Rechte</dt>
+                    <dd data-t="r3t">Quake III Arena ist eine Marke von id Software. Auf dieser Seite liegen keine Spieldaten.</dd>
+                </div>
+            </dl>
+        </section>
+    </main>
+
+    <footer class="breite">
+        <div class="fuss">
+            <a class="zurueck" href="../" data-t="zurueck">← Tools &amp; Downloads</a>
+            <p data-t="statistik">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies.</p>
+        </div>
+    </footer>
+
+    <script>
+        (function () {
+            /* ---------- YouTube: die ID fehlt noch. Leer = Vorschau, beim Klick erscheint nur ein Hinweis. ---------- */
+            const VIDEO_ID = '';
+
+            const TEXTE = {
+                de: {
+                    titel: 'QuakeRaiders – Mod für Quake III Arena',
+                    zurueck: '← Tools & Downloads', sprache: 'Sprache',
+                    kicker: 'Mod für Quake III Arena · auf Basis von ioquake3',
+                    abspielen: 'Video abspielen: QuakeRaiders – What’s new, 3 Minuten (YouTube)',
+                    videoTitel: 'QuakeRaiders – What’s new',
+                    ytMarke: 'YouTube · lädt erst nach Klick',
+                    ytFehlt: 'Das Video folgt in Kürze.',
+                    videoNotiz: 'Gameplay mit englischen Einblendungen, Musik: „Iron Overdrive“. Das Video kommt von YouTube; verbunden wird erst beim Klick auf Abspielen.',
+                    claim: 'Quake 3, wie du es kennst. Nur mit Haken, Dash und Schwarzem Loch.',
+                    lede: 'QuakeRaiders ist ein Mod für Quake III Arena auf Basis von ioquake3. Es spielt sich weiter wie Quake 3 – dazu kommen rund 220 eigene Features, jedes einzeln schaltbar. Zum Spielen wird Quake III Arena mit den Originaldaten vorausgesetzt.',
+                    stand: 'In Entwicklung · noch kein Download',
+                    hNeu: 'Bewegung und Kampf',
+                    bKarteAlt: 'Sarge auf dem Sprungfeld von The Longest Yard XL, dahinter ein Ringplanet',
+                    bKarte: 'The Longest Yard XL',
+                    bKarteT: 'q3dm17 mit fünf schwebenden Inseln.',
+                    hudAlt: 'Das QuakeRaiders-HUD im Spiel, im Hintergrund das Schwarze Loch; sieben nummerierte Marken zeigen auf die Elemente',
+                    m1: 'Kompass',
+                    m1T: 'Striche alle 15°, die Richtung in Gold.',
+                    m2: 'Frag-Karte',
+                    m2T: 'Frags, Limit, Zeit und Bester, dazu zehn Segmente.',
+                    m3: 'Haken-Hinweis',
+                    m3T: 'Vier Ecken am Fadenkreuz zeigen, ob der Haken jetzt greift: grün greift, gelb nur, wenn das Ziel bleibt, rot zu weit oder Himmel, grau kein Wurf.',
+                    m4: 'Leben und Rüstung',
+                    m4T: 'Schräge Platte mit Goldkante, grosse kursive Zahl; die Rüstung als blaue Segmente.',
+                    m5: 'Waffenleiste',
+                    m5T: 'Eine goldene schräge Kachel liegt unter der gewählten Waffe.',
+                    m6: 'Fähigkeiten',
+                    m6T: 'Haken, Dash und Stampfer als schräge Chips, die sich in ihrer Farbe füllen; auch Bullet Time hat einen. READY heisst: bereit.',
+                    m7: 'Munition',
+                    m7T: 'Goldenes Waffensymbol, Name, Zahl und acht Segmente.',
+                    oStunAlt: 'Ein Bot hat dich mit dem Stampfer betäubt, im HUD steht STUNNED',
+                    oStun: 'Betäubt',
+                    oStunT: 'Trifft dich der Stampfer eines Bots, steht STUNNED im HUD.',
+                    oKilledAlt: 'Die Karte „Killed by“ unter der Punktetafel; ein Bot führt die Tafel an',
+                    oKilled: 'Killed by',
+                    oKilledT: 'Nach dem Tod zeigt die Karte, welcher Bot dich womit erwischt hat.',
+                    s1: 'Bewegung',
+                    s2: 'HUD',
+                    s3: 'Bots',
+                    s4: 'Grafik',
+                    hHud: 'Das HUD',
+                    hudVor: 'Der HUD-Stil „QuakeRaiders“: schräge Platten mit Goldkante und grosse kursive Zahlen. Die Nummern im Bild gehören zur Legende.',
+                    uBannerAlt: 'Doppel-Frag im QuakeRaiders-HUD: zwei Frag-Banner und die Medaille „Excellent ×2“',
+                    uBanner: 'Frag-Banner und goldene Medaillen',
+                    uBannerT: 'Ein goldenes, schräges FRAG-Schild mit Namen, Platz und +1, dazu Speedlines; bis zu drei Banner stapeln sich. Alle 17 Medaillen aus Quake 3 und Quake Live sind neu in Gold gezeichnet.',
+                    uRueckAlt: 'Todes-Rückblick: Fenster mit der Liste der Treffer der letzten zehn Sekunden',
+                    uRueck: 'Todes-Rückblick',
+                    uRueckT: 'Nach dem eigenen Tod zeigt eine Karte, wer dich womit erwischt hat. Eine Taste öffnet die Liste der letzten zehn Sekunden: jeder Treffer mit Täter und Waffe, wie viel aufs Leben und wie viel auf die Rüstung ging, Splash, Sturz und Lava – und was du dazwischen aufgehoben hast.',
+                    uTafelAlt: 'Die neue Punktetafel im Spiel',
+                    uTafel: 'Neue Punktetafel',
+                    uTafelT: 'Platz, Punkte, Kills, Tode, K/D, Schaden ausgeteilt und genommen, Heilung, Genauigkeit und Medaillen; unten die Genauigkeit je Waffe.',
+                    uMenueAlt: 'Das Pausenmenü im Spiel im Stil des HUD',
+                    uMenue: 'Menüs im selben Look',
+                    uMenueT: 'Auch die Menüs folgen dem Stil des HUD – hier das Pausenmenü im Spiel.',
+                    bauTitel: 'HUD-Baukasten',
+                    bauText: 'Im Labor lässt sich jedes Element verschieben, skalieren und ausblenden – mit Raster, Einrasten und Ankern für 16:9, 21:9 und 4:3. Ein Regler skaliert das ganze HUD.',
+                    hBots: 'Bots, die spielen wie Menschen',
+                    botsVor: 'Im Labor gibt es drei Voreinstellungen für die Bots. „Menschlich“ macht sie nicht treffsicherer, sondern glaubwürdiger: Sie hören, rächen sich, verfolgen Gegner und kennen die Respawnzeiten.',
+                    botsZitat: '„Der Grund für jede Handlung wird sauber berechnet – die Ausführung darf menschlich danebengehen.“',
+                    st1: 'Standard Q3',
+                    st1T: 'Unverändert: die Bots, wie Quake III Arena sie mitbringt.',
+                    st2: 'Menschlich',
+                    st2T: 'Rund 40 Schalter. Bots hören, rächen sich und verfolgen Gegner; sie drehen und reagieren mit menschlichen Grenzen, holen Drops und kennen die Respawnzeiten. Besser zielen sie dabei nicht.',
+                    st3: 'Menschlich+',
+                    st3T: 'Zusätzlich Fähigkeiten nach Stufe: Dash, Stampfer, Rettung und Abkürzungen mit dem Haken, Teamspiel in CTF. Auf „Albtraum“ dashen, haken und stampfen sie selbst.',
+                    oStampfAlt: 'Ein Bot schlägt mit dem Stampfer neben dir ein, im HUD erscheint STUNNED',
+                    oStampf: 'Sie stampfen selbst',
+                    oStampfT: 'Ein Bot greift an, stampft und betäubt dich – im HUD steht STUNNED.',
+                    oZweiAlt: 'Zwei Bots schlagen mit goldener Druckwelle ein',
+                    oZwei: 'Zwei auf einmal',
+                    oZweiT: 'Zwei Bots stampfen, beide mit goldener Druckwelle.',
+                    oKopf: 'Kopf',
+                    oKopfT: 'Jeder Bot hat sechs Eigenschaften und einen von fünf Spielertypen: Manche sammeln erst alles ein, manche sind aggressiver, manche ungeschickter. Der Gelegenheitsspieler kommt immer vor, aber seltener. Dazu Stimmung: Mut, Frust, Groll.',
+                    oWaffen: 'Waffen',
+                    oWaffenT: 'Die Wahl folgt der Lage: Abstand, Höhe, Munition, Eigenschaden, Wechselzeit. Ein Rundgang holt fehlende Waffen und Munition früh.',
+                    oLandung: 'Landevorhersage',
+                    oLandungT: 'Bots rechnen Sturz und Landung voraus und laufen nicht mehr in Lava oder Abgründe.',
+                    oKurve: 'Stufenkurve',
+                    oKurveT: 'Stufe 1 bleibt beim Original, erst Stufe 5 nutzt alles.',
+                    oNamen: 'Namen wie echte Spieler',
+                    oNamenT: 'Sie heissen zum Beispiel „totally.human.84“ oder „|Zr|moth_omen :D“.',
+                    oMess: 'Gemessen',
+                    oMess1: 'Tode durch die Karte (25 Karten, 12 Bots)',
+                    oMess2: 'Flaggen in CTF (Stufe 4, Menschlich+ gegen das Original)',
+                    hGrafik: 'Grafik',
+                    sprungAria: 'Abschnitte',
+                    bewegt: 'bewegt', clipStart: 'Clip abspielen', clipStopp: 'Clip anhalten',
+                    fHaken: 'Enterhaken', fHakenT: 'Harpunenpistole mit Stahlseil: pendeln oder sich heranziehen – quer über die ganze Karte.',
+                    fHakenAlt: 'Flug am Stahlseil des Enterhakens unter einer schwebenden Insel, daneben das Schwarze Loch',
+                    fDash: 'Dash', fDashT: 'Ein Rammstoss mit Hitzefront: Wer im Weg steht, fliegt von der Karte.',
+                    fDashAlt: 'Dash mit roter Hitzefront trifft einen Gegner, darüber das Frag-Banner',
+                    fStampfer: 'Stampfer', fStampferT: 'In der Luft stürzt du mit Feueraura nach unten. Die Druckwelle beim Aufprall wirft Gegner weg und kann sie betäuben.',
+                    fStampferAlt: 'Sturzflug mit Feueraura, beim Einschlag eine goldene Druckwelle',
+                    fZeit: 'Bullet Time', fZeitT: 'Die Zeit dehnt sich, die Schulterkamera rückt heran – genug für einen sauberen Railgun-Treffer.',
+                    fZeitAlt: 'Bullet Time: Railgun-Treffer in Zeitlupe, dazu die Medaille „Impressive“',
+                    fBlut: 'Blut als Flüssigkeit', fBlutT: 'Läuft Wände herab, Lachen spritzen bei Schüssen, und wer durchläuft, hinterlässt blutige Fussspuren.',
+                    fBlutAlt: 'Eine Rakete trifft einen Gegner in der Luft, Blut spritzt auf die Insel',
+                    fRail: 'Railgun und Treffer-Effekte', fRailT: 'Der Strahl hat einen hellen Kern und Funken am Einschlag. Getroffene leuchten kurz als Kontur auf, darüber steigt der Schaden auf.',
+                    fRailAlt: 'Railgun-Headshot ×3 mit Treffer-Effekt',
+                    bSpiegel: 'Raytracing-Spiegelungen', bSpiegelT: 'Vulkan-Renderer mit Raytracing, HDR und Bloom.',
+                    bSpiegelAlt: 'Spiegelnder Boden in einem Gang der Karte q3dm12',
+                    bWetter: 'Wetter', bWetterT: 'Regen, Niesel, Staub oder Schnee unter freiem Himmel, mit Wind, Gewitter und Ton.',
+                    bWetterAlt: 'Regen auf der Karte q3dm7',
+                    bWeltraum: 'Weltraumhimmel', bWeltraumT: 'Statt Leere: ein Himmel mit Ringplanet und Schwarzem Loch.',
+                    bWeltraumAlt: 'Dash in der Luft vor Ringplanet und Schwarzem Loch',
+                    bTeleport: 'Teleport-Look', bTeleportT: 'Eine Energiesäule mit Lichtring; die Figur setzt sich aus Lichtkörnern zusammen.',
+                    bTeleportAlt: 'Teleport: Energiesäule mit Lichtring',
+                    bDurchsicht: 'Durchsichtige Figur', bDurchsichtT: 'In der Schulterkamera wird die eigene Figur durchsichtig, damit das Ziel frei bleibt.',
+                    bDurchsichtAlt: 'Die eigene Figur an der Schulter: oben durchscheinend, die Beine deckend',
+                    ausserdem: ['Ausserdem', 'adaptive Musik', 'Song „Iron Overdrive“', 'neue Töne', 'Waffen-Drops', 'Doppelsprung', 'jedes Feature einzeln schaltbar'],
+                    hRecht: 'Voraussetzungen und Rechte',
+                    r1: 'Voraussetzung', r1t: 'QuakeRaiders ist ein Mod auf Basis von ioquake3. Zum Spielen wird Quake III Arena mit den Originaldaten vorausgesetzt.',
+                    r2: 'Stand', r2t: 'In Entwicklung · noch kein Download. Bis dahin zeigt das Video, wie es sich spielt.',
+                    r3: 'Rechte', r3t: 'Quake III Arena ist eine Marke von id Software. Auf dieser Seite liegen keine Spieldaten.',
+                    statistik: 'Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies.'
+                },
+                en: {
+                    titel: 'QuakeRaiders – a mod for Quake III Arena',
+                    zurueck: '← Tools & Downloads', sprache: 'Language',
+                    kicker: 'Mod for Quake III Arena · built on ioquake3',
+                    abspielen: 'Play video: QuakeRaiders – What’s new, 3 minutes (YouTube)',
+                    videoTitel: 'QuakeRaiders – What’s new',
+                    ytMarke: 'YouTube · loads only after a click',
+                    ytFehlt: 'The video is coming soon.',
+                    videoNotiz: 'Gameplay with English captions, music: “Iron Overdrive”. The video comes from YouTube; nothing connects until you press play.',
+                    claim: 'Quake 3 as you know it. Just with a hook, a dash and a black hole.',
+                    lede: 'QuakeRaiders is a mod for Quake III Arena, built on ioquake3. It still plays like Quake 3 – plus around 220 features of its own, each one switchable. Playing requires Quake III Arena with its original game data.',
+                    stand: 'In development · no download yet',
+                    hNeu: 'Movement and combat',
+                    bKarteAlt: 'Sarge on the jump pad of The Longest Yard XL, a ringed planet behind',
+                    bKarte: 'The Longest Yard XL',
+                    bKarteT: 'q3dm17 with five floating islands.',
+                    hudAlt: 'The QuakeRaiders HUD in the game with the black hole in the background; seven numbered markers point to its elements',
+                    m1: 'Compass',
+                    m1T: 'Ticks every 15°, the heading in gold.',
+                    m2: 'Frag card',
+                    m2T: 'Frags, limit, time and best, plus ten segments.',
+                    m3: 'Hook hint',
+                    m3T: 'Four corners at the crosshair show whether the hook will catch right now: green catches, yellow only if the target stays put, red too far or sky, grey no throw.',
+                    m4: 'Health and armour',
+                    m4T: 'A slanted plate with a gold edge and a large italic number; armour as blue segments.',
+                    m5: 'Weapon bar',
+                    m5T: 'A slanted gold tile sits under the selected weapon.',
+                    m6: 'Abilities',
+                    m6T: 'Hook, dash and stomp as slanted chips that fill up in their colour; bullet time has one too. READY means ready.',
+                    m7: 'Ammo',
+                    m7T: 'Gold weapon icon, name, count and eight segments.',
+                    oStunAlt: 'A bot has stunned you with a stomp, the HUD reads STUNNED',
+                    oStun: 'Stunned',
+                    oStunT: 'When a bot’s stomp hits you, the HUD reads STUNNED.',
+                    oKilledAlt: 'The “Killed by” card below the scoreboard; a bot leads the table',
+                    oKilled: 'Killed by',
+                    oKilledT: 'After you die, the card shows which bot got you and with what.',
+                    s1: 'Movement',
+                    s2: 'HUD',
+                    s3: 'Bots',
+                    s4: 'Graphics',
+                    hHud: 'The HUD',
+                    hudVor: 'The HUD style “QuakeRaiders”: slanted plates with a gold edge and large italic numbers. The numbers in the image match the legend.',
+                    uBannerAlt: 'Double frag in the QuakeRaiders HUD: two frag banners and the medal “Excellent ×2”',
+                    uBanner: 'Frag banner and gold medals',
+                    uBannerT: 'A slanted gold FRAG plate with name, rank and +1, plus speed lines; up to three banners stack. All 17 medals from Quake 3 and Quake Live are redrawn in gold.',
+                    uRueckAlt: 'Death recap: a window listing the hits of the last ten seconds',
+                    uRueck: 'Death recap',
+                    uRueckT: 'After you die, a card shows who got you and with what. One key opens the list of the last ten seconds: every hit with attacker and weapon, how much went to health and how much to armour, splash, falls and lava – and what you picked up in between.',
+                    uTafelAlt: 'The new scoreboard in the game',
+                    uTafel: 'New scoreboard',
+                    uTafelT: 'Rank, score, kills, deaths, K/D, damage dealt and taken, healing, accuracy and medals; at the bottom, accuracy per weapon.',
+                    uMenueAlt: 'The in-game pause menu in the style of the HUD',
+                    uMenue: 'Menus in the same look',
+                    uMenueT: 'The menus follow the style of the HUD too – here, the in-game pause menu.',
+                    bauTitel: 'HUD builder',
+                    bauText: 'In the lab every element can be moved, scaled and hidden – with a grid, snapping and anchors for 16:9, 21:9 and 4:3. One slider scales the whole HUD.',
+                    hBots: 'Bots that play like people',
+                    botsVor: 'The lab offers three presets for the bots. “Human” does not make them more accurate, but more believable: they hear, take revenge, chase opponents and know the respawn times.',
+                    botsZitat: '“The reason for every action is calculated cleanly – the execution is allowed to go wrong like a human’s.”',
+                    st1: 'Standard Q3',
+                    st1T: 'Unchanged: the bots as Quake III Arena ships them.',
+                    st2: 'Human',
+                    st2T: 'Around 40 switches. Bots hear, take revenge and chase opponents; they turn and react within human limits, fetch drops and know the respawn times. They do not aim any better for it.',
+                    st3: 'Human+',
+                    st3T: 'On top of that, abilities by skill level: dash, stomp, rescues and shortcuts with the hook, team play in CTF. On “Nightmare” they dash, hook and stomp themselves.',
+                    oStampfAlt: 'A bot lands a stomp next to you, STUNNED appears in the HUD',
+                    oStampf: 'They stomp themselves',
+                    oStampfT: 'A bot attacks, stomps and stuns you – the HUD reads STUNNED.',
+                    oZweiAlt: 'Two bots land with a golden shock wave',
+                    oZwei: 'Two at once',
+                    oZweiT: 'Two bots stomp, both with a golden shock wave.',
+                    oKopf: 'Mind',
+                    oKopfT: 'Every bot has six traits and one of five player types: some collect everything first, some are more aggressive, some clumsier. The casual player always shows up, but less often. Plus mood: courage, frustration, grudge.',
+                    oWaffen: 'Weapons',
+                    oWaffenT: 'The choice follows the situation: distance, height, ammo, self-damage, switch time. A round trip fetches missing weapons and ammo early.',
+                    oLandung: 'Landing prediction',
+                    oLandungT: 'Bots predict falls and landings and no longer run into lava or off ledges.',
+                    oKurve: 'Skill curve',
+                    oKurveT: 'Level 1 stays with the original; only level 5 uses everything.',
+                    oNamen: 'Names like real players',
+                    oNamenT: 'They go by names like “totally.human.84” or “|Zr|moth_omen :D”.',
+                    oMess: 'Measured',
+                    oMess1: 'deaths caused by the map (25 maps, 12 bots)',
+                    oMess2: 'flags in CTF (level 4, Human+ against the original)',
+                    hGrafik: 'Graphics',
+                    sprungAria: 'Sections',
+                    bewegt: 'moving', clipStart: 'Play clip', clipStopp: 'Stop clip',
+                    fHaken: 'Grappling hook', fHakenT: 'A harpoon gun with a steel cable: swing or pull yourself in – right across the map.',
+                    fHakenAlt: 'Flying on the grappling hook’s steel cable below a floating island, the black hole beside it',
+                    fDash: 'Dash', fDashT: 'A ram with a wall of heat: whoever stands in the way flies off the map.',
+                    fDashAlt: 'A dash with a red wall of heat hits an opponent, the frag banner above',
+                    fStampfer: 'Stomp', fStampferT: 'In mid-air you plunge down in a fiery aura. The shock wave on impact knocks enemies away and can stun them.',
+                    fStampferAlt: 'A dive with a fiery aura, a golden shock wave on impact',
+                    fZeit: 'Bullet time', fZeitT: 'Time stretches and the shoulder camera moves in – enough for a clean railgun hit.',
+                    fZeitAlt: 'Bullet time: a railgun hit in slow motion with the medal “Impressive”',
+                    fBlut: 'Blood as a fluid', fBlutT: 'It runs down walls, pools splash when shot, and whoever walks through leaves bloody footprints.',
+                    fBlutAlt: 'A rocket hits an opponent in mid-air, blood splashes onto the island',
+                    fRail: 'Railgun and hit effects', fRailT: 'The beam has a bright core and sparks on impact. Targets flash up as an outline, and the damage rises above them.',
+                    fRailAlt: 'Railgun headshot ×3 with hit effect',
+                    bSpiegel: 'Ray-traced reflections', bSpiegelT: 'A Vulkan renderer with ray tracing, HDR and bloom.',
+                    bSpiegelAlt: 'Reflective floor in a corridor of the map q3dm12',
+                    bWetter: 'Weather', bWetterT: 'Rain, drizzle, dust or snow under open sky, with wind, thunderstorms and sound.',
+                    bWetterAlt: 'Rain on the map q3dm7',
+                    bWeltraum: 'Space sky', bWeltraumT: 'Instead of a void: a sky with a ringed planet and a black hole.',
+                    bWeltraumAlt: 'A mid-air dash in front of a ringed planet and a black hole',
+                    bTeleport: 'Teleport look', bTeleportT: 'A column of energy with a ring of light; the character assembles from grains of light.',
+                    bTeleportAlt: 'Teleport: a column of energy with a ring of light',
+                    bDurchsicht: 'See-through character', bDurchsichtT: 'In the shoulder camera your own character turns transparent, so the target stays clear.',
+                    bDurchsichtAlt: 'Your own character at the shoulder: see-through at the top, the legs solid',
+                    ausserdem: ['Also', 'adaptive music', 'song “Iron Overdrive”', 'new sounds', 'weapon drops', 'double jump', 'every feature switchable'],
+                    hRecht: 'Requirements and rights',
+                    r1: 'Requirement', r1t: 'QuakeRaiders is a mod built on ioquake3. Playing requires Quake III Arena with its original game data.',
+                    r2: 'Status', r2t: 'In development · no download yet. Until then, the video shows how it plays.',
+                    r3: 'Rights', r3t: 'Quake III Arena is a trademark of id Software. No game data is hosted on this site.',
+                    statistik: 'Anonymous visitor statistics with Cloudflare Web Analytics, no cookies.'
+                }
+            };
+
+            const $ = id => document.getElementById(id);
+            const lesen = schluessel => { try { return localStorage.getItem(schluessel); } catch (e) { return null; } };
+            const speichern = (schluessel, wert) => { try { localStorage.setItem(schluessel, wert); } catch (e) { /* gilt bis zum Neuladen */ } };
+
+            /* ---------- Sprache: wie auf der Startseite – gespeicherte Wahl, sonst die des Browsers ---------- */
+            const sprachKnoepfe = document.querySelectorAll('[data-sprache]');
+            let sprache = lesen('startseite-sprache');
+            if (sprache !== 'de' && sprache !== 'en') {
+                const browser = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+                sprache = browser.some(l => /^de\b/i.test(l)) ? 'de' : 'en';
+            }
+            const T = () => TEXTE[sprache];
+            let clipsBeschriften = null;
+            let hudBeschriften = null;
+
+            function texteSetzen() {
+                const t = T();
+                document.documentElement.lang = sprache;
+                document.title = t.titel;
+                document.querySelectorAll('[data-t]').forEach(e => { e.textContent = t[e.dataset.t]; });
+                document.querySelectorAll('[data-t-aria]').forEach(e => e.setAttribute('aria-label', t[e.dataset.tAria]));
+                document.querySelectorAll('[data-t-alt]').forEach(e => { e.alt = t[e.dataset.tAlt]; });
+                document.querySelectorAll('[data-t-liste]').forEach(e => {
+                    e.replaceChildren(...t[e.dataset.tListe].map(p => Object.assign(document.createElement('li'), { textContent: p })));
+                });
+                document.querySelectorAll('iframe').forEach(f => { f.title = t.videoTitel; });
+                if (clipsBeschriften) clipsBeschriften();
+                if (hudBeschriften) hudBeschriften();
+                sprachKnoepfe.forEach(k => k.setAttribute('aria-pressed', String(k.dataset.sprache === sprache)));
+            }
+
+            sprachKnoepfe.forEach(k => k.addEventListener('click', () => {
+                if (k.dataset.sprache === sprache) return;
+                sprache = k.dataset.sprache;
+                speichern('startseite-sprache', sprache);
+                texteSetzen();
+            }));
+            texteSetzen();
+
+            /* ---------- Clips („GIFs“ als stummes Video): laden erst beim ersten Start ----------
+               Maus: läuft beim Darüberfahren oder bei Tastatur-Fokus, danach zurück aufs Standbild.
+               Touch: läuft, solange das Bild überwiegend zu sehen ist – höchstens zwei gleichzeitig.
+               „Bewegung reduzieren“: nichts startet von selbst, nur der Knopf auf dem Bild. */
+            const maus = window.matchMedia('(hover: hover) and (pointer: fine)');
+            const ruhig = window.matchMedia('(prefers-reduced-motion: reduce)');
+            const clips = [...document.querySelectorAll('[data-clip]')].map(feld => ({
+                feld,
+                film: feld.querySelector('video'),
+                knopf: feld.matches('button') ? feld : feld.querySelector('button'),
+                zone: feld.closest('li'),
+                laeuft: false, sichtbar: false, aus: false
+            }));
+
+            function beschriften(c) {
+                const t = T();
+                c.knopf.setAttribute('aria-pressed', String(c.laeuft));
+                c.knopf.setAttribute('aria-label', (c.laeuft ? t.clipStopp : t.clipStart) + ': ' + c.zone.querySelector('h3').textContent);
+                c.feld.classList.toggle('an', c.laeuft);
+            }
+
+            function starten(c) {
+                if (c.laeuft) return;
+                if (!c.film.hasAttribute('src')) c.film.src = c.feld.dataset.clip;
+                c.laeuft = true;
+                c.film.play().catch(() => { /* abgebrochen oder gesperrt: das Standbild bleibt */ });
+                beschriften(c);
+            }
+
+            // anhalten heisst immer: zurück aufs Standbild
+            function anhalten(c) {
+                if (!c.laeuft) return;
+                c.laeuft = false;
+                c.film.pause();
+                c.feld.classList.remove('laeuft');
+                if (c.film.readyState) c.film.currentTime = 0;
+                beschriften(c);
+            }
+
+            function touchRegeln() {
+                if (maus.matches || ruhig.matches) return;
+                let frei = 2;
+                clips.forEach(c => {
+                    if (!c.sichtbar) c.aus = false;
+                    if (c.sichtbar && !c.aus && frei > 0) { frei -= 1; starten(c); }
+                    else anhalten(c);
+                });
+            }
+
+            clips.forEach(c => {
+                const selbst = () => maus.matches && !ruhig.matches;
+                c.film.addEventListener('playing', () => { if (c.laeuft) c.feld.classList.add('laeuft'); });
+                c.zone.addEventListener('mouseenter', () => { if (selbst()) starten(c); });
+                c.zone.addEventListener('mouseleave', () => { if (selbst()) anhalten(c); });
+                c.knopf.addEventListener('focus', () => { if (selbst() && c.knopf.matches(':focus-visible')) starten(c); });
+                c.knopf.addEventListener('blur', () => { if (selbst() && !c.zone.matches(':hover')) anhalten(c); });
+                // der Knopf schaltet immer von Hand um
+                c.knopf.addEventListener('click', () => {
+                    if (c.laeuft) { c.aus = true; anhalten(c); } else { c.aus = false; starten(c); }
+                });
+                beschriften(c);
+            });
+            clipsBeschriften = () => clips.forEach(beschriften);
+
+            if ('IntersectionObserver' in window) {
+                const blick = new IntersectionObserver(eintraege => {
+                    eintraege.forEach(e => { clips.find(c => c.feld === e.target).sichtbar = e.intersectionRatio >= 0.6; });
+                    touchRegeln();
+                }, { threshold: [0, 0.6, 1] });
+                clips.forEach(c => blick.observe(c.feld));
+            }
+            const alleAus = () => { clips.forEach(anhalten); touchRegeln(); };
+            ruhig.addEventListener('change', alleAus);
+            maus.addEventListener('change', alleAus);
+
+            /* ---------- HUD-Bild: Marke und Legende heben sich gegenseitig hervor (Maus, Fokus, Tippen) ---------- */
+            const marken = [...document.querySelectorAll('.marke')];
+            const legenden = [...document.querySelectorAll('.legende button')];
+            let fest = 0; // per Klick oder Tippen festgehaltene Nummer
+
+            function markeZeigen(nr) {
+                [...marken, ...legenden].forEach(e => {
+                    e.classList.toggle('aktiv', Number(e.dataset.nr) === nr);
+                    e.setAttribute('aria-pressed', String(Number(e.dataset.nr) === fest));
+                });
+            }
+
+            [...marken, ...legenden].forEach(e => {
+                const nr = Number(e.dataset.nr);
+                e.addEventListener('mouseenter', () => markeZeigen(nr));
+                e.addEventListener('mouseleave', () => markeZeigen(fest));
+                e.addEventListener('focus', () => markeZeigen(nr));
+                e.addEventListener('blur', () => markeZeigen(fest));
+                e.addEventListener('click', () => {
+                    fest = fest === nr ? 0 : nr;
+                    markeZeigen(fest);
+                    if (!fest) return;
+                    // das Gegenstück ins Bild holen, falls es am Handy gerade nicht zu sehen ist
+                    const ziel = e.classList.contains('marke') ? legenden[nr - 1] : document.querySelector('.hud-bild');
+                    ziel.scrollIntoView({ block: 'nearest', behavior: ruhig.matches ? 'auto' : 'smooth' });
+                });
+            });
+            hudBeschriften = () => marken.forEach(m => {
+                m.setAttribute('aria-label', m.dataset.nr + ': ' + legenden[m.dataset.nr - 1].querySelector('b').textContent);
+            });
+            hudBeschriften();
+
+            /* ---------- Klick-Fassade: erst jetzt entsteht das iframe (youtube-nocookie.com) ---------- */
+            $('fassade').addEventListener('click', () => {
+                if (!VIDEO_ID) {
+                    // ohne ID: nur der Hinweis, nichts lädt nach aussen
+                    const hinweis = $('yt-fehlt');
+                    hinweis.hidden = false;
+                    hinweis.textContent = T().ytFehlt;
+                    return;
+                }
+                const rahmen = document.createElement('iframe');
+                rahmen.src = 'https://www.youtube-nocookie.com/embed/' + encodeURIComponent(VIDEO_ID) + '?autoplay=1';
+                rahmen.title = T().videoTitel;
+                rahmen.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen';
+                rahmen.allowFullscreen = true;
+                rahmen.referrerPolicy = 'strict-origin-when-cross-origin';
+                $('video').replaceChildren(rahmen);
+                rahmen.focus();
+            });
+        })();
+    </script>
+    <!-- Cloudflare Web Analytics: anonyme Besucherstatistik ohne Cookies, nur auf der Website (lokal nicht) -->
+    <script>
+        if (location.hostname === 'oroxzy.github.io') {
+            const beacon = document.createElement('script');
+            beacon.type = 'module';
+            beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+            beacon.setAttribute('data-cf-beacon', '{"token": "6373fa06aa584f6f83a182a83b758754"}');
+            document.body.appendChild(beacon);
+        }
+    </script>
+</body>
+</html>

@@ -638,6 +638,11 @@
 
         .leer p { margin: 0; grid-column: 2; }
 
+        /* ---------- Spiele (QuakeRaiders): kleines Bild statt Icon, Video fest 16:9 ---------- */
+        .logo.bildchen img { object-fit: cover; border-radius: 3px; }
+
+        .bild video { aspect-ratio: 16 / 9; background: #000; object-fit: contain; }
+
         /* ---------- Fuss ---------- */
         .fuss {
             padding: 20px 0 64px;
@@ -716,6 +721,16 @@
 
             .aktion { min-width: 0; }
 
+            /* der längere Statustext (z. B. „In Entwicklung · noch kein Download“) steht auf einer eigenen Zeile über „Details“ */
+            .zeile.mit-status {
+                grid-template-areas:
+                    "logo text   text"
+                    ".    aktion aktion"
+                    ".    mehr   mehr";
+            }
+
+            .zeile.mit-status .aktion { justify-content: flex-start; padding-top: 4px; white-space: normal; flex-wrap: wrap; }
+
             .mehr {
                 justify-self: start;
                 min-height: 44px;
@@ -746,6 +761,7 @@
                 <h1>Tools & Downloads</h1>
                 <p class="untertitel" data-t="untertitel">Apps, Rechner und Tabellen</p>
                 <ul class="links">
+                    <li><a href="quakeraiders/" data-t="zumSpiel">Neu: QuakeRaiders →</a></li>
                     <li><a href="https://ko-fi.com/oroxzy" target="_blank" rel="noopener" data-t="kofi">Ko-fi unterstützen</a></li>
                     <li><a href="mailto:jeremymeile@gmail.com">jeremymeile@gmail.com</a></li>
                     <li><a href="https://github.com/Oroxzy" target="_blank" rel="noopener">GitHub</a></li>
@@ -826,6 +842,7 @@
                     vorschau: t => `Vorschau von ${t}`, vorschauVideo: t => `${t} Vorschau`,
                     herunterladen: (t, p) => `${t} für ${p} herunterladen`, video: 'Video',
                     locale: 'de-DE',
+                    stand: 'Stand', zurSeite: 'Zur Spielseite →', zumSpiel: 'Neu: QuakeRaiders →',
                     kategorien: {}
                 },
                 en: {
@@ -852,7 +869,8 @@
                     vorschau: t => `Preview of ${t}`, vorschauVideo: t => `${t} preview`,
                     herunterladen: (t, p) => `Download ${t} for ${p}`, video: 'Video',
                     locale: 'en-GB',
-                    kategorien: { 'Web-Apps': 'Web apps', 'Applikationen': 'Applications', 'Tabellen': 'Tables' }
+                    stand: 'Status', zurSeite: 'Game page →', zumSpiel: 'New: QuakeRaiders →',
+                    kategorien: { 'Spiele': 'Games', 'Web-Apps': 'Web apps', 'Applikationen': 'Applications', 'Tabellen': 'Tables' }
                 }
             };
 
@@ -918,8 +936,8 @@
             texteSetzen();
 
             /* ---------- Daten: downloads.csv (eine Zeile je Eintrag) und details.json (Kennzeile, Merkmale, Details) ---------- */
-            const csvFilePath = 'downloads.csv?v=2026-11-30-englisch';
-            const detailsFilePath = 'details.json?v=2026-11-30-englisch';
+            const csvFilePath = 'downloads.csv?v=2026-12-01-quakeraiders';
+            const detailsFilePath = 'details.json?v=2026-12-01-quakeraiders';
             const countApiEndpoint = 'https://countapi.maayanlab.cloud/rpc';
             const countApiPrefix = 'oroxzy.github.io-global-downloads';
             // Reihenfolge: zuerst diese, dann alle mit Link vor denen ohne
@@ -974,6 +992,11 @@
                     ergebnisse: lok.outputs || [],
                     anwendungen: lok.useCases || [],
                     hinweis: lok.notes || '',
+                    // Spiele: Statustext, kleines Bild, eigene Unterseite und eigene Überschrift der Merkmalsliste
+                    status: lok.status || '',
+                    thumb: d.thumb || '',
+                    seite: d.seite || '',
+                    featuresTitel: lok.featuresTitle || '',
                     hatDetails: Boolean(details[z.titel]),
                     // auf Englisch: Apps, die es nur auf Deutsch gibt, sind so markiert
                     nurDeutsch: sprache === 'en' && Array.isArray(d.languages) && !d.languages.includes('en')
@@ -1077,6 +1100,7 @@
                     return dd;
                 };
                 eckzeile(t.version, [e.version, e.datumText, e.aktuell ? t.aktuell : ''].filter(Boolean).join(' · '));
+                eckzeile(t.stand, e.status);
                 eckzeile(t.merkmale, e.system.join(' · '));
                 eckzeile(t.bemessung, e.bemessung.join(' · '));
 
@@ -1109,6 +1133,7 @@
                 }
 
                 const links = [
+                    e.seite && el('a', { href: e.seite }, t.zurSeite),
                     e.web && el('a', { href: e.web }, t.oeffnenLink(e.titel)),
                     ...e.downloads.map(d => el('a', { href: d.href, onclick: downloadKlick(e, d) }, `↓ ${d.plattform}`)),
                     e.video && el('a', { href: e.video, target: '_blank', rel: 'noopener' }, t.video)
@@ -1119,7 +1144,7 @@
                     eck.children.length ? eck : null,
                     bild,
                     el('div', { class: 'spalten' },
-                        el('div', {}, abschnitt(t.funktionen, e.features)),
+                        el('div', {}, abschnitt(e.featuresTitel || t.funktionen, e.features)),
                         el('div', {},
                             abschnitt(t.eingaben, e.eingaben),
                             abschnitt(t.ergebnisse, e.ergebnisse),
@@ -1156,7 +1181,10 @@
                 const hatDetails = e.hatDetails || Boolean(e.beschreibung);
 
                 let logo;
-                if (e.icon) {
+                if (e.thumb) {
+                    // Spiele zeigen ein kleines Bild statt Icon
+                    logo = el('span', { class: 'logo bildchen' }, el('img', { src: e.thumb, alt: '', width: 48, height: 38, decoding: 'async' }));
+                } else if (e.icon) {
                     const img = el('img', { src: e.icon, alt: '', width: 38, height: 30, decoding: 'async' });
                     // fehlt das Logo, stehen Initialen da
                     img.addEventListener('error', () => logo.replaceWith(initialenLogo(e.titel)), { once: true });
@@ -1180,7 +1208,9 @@
                             'aria-label': t.herunterladen(e.titel, d.plattform)
                         }, `↓ ${d.plattform}`)));
                 } else if (!istLink) {
-                    aktion = el('span', { class: 'aktion nicht', text: t.nichtVerfuegbar });
+                    aktion = e.seite
+                        ? el('span', { class: 'aktion' }, el('span', { class: 'nicht', text: e.status }), el('a', { class: 'laden', href: e.seite, text: t.zurSeite }))
+                        : el('span', { class: 'aktion nicht', text: e.status || t.nichtVerfuegbar });
                 }
 
                 let knopf = null, feld = null;
@@ -1200,7 +1230,7 @@
                        el('span', { class: 'zeichen', 'aria-hidden': 'true' }));
                 }
 
-                const art = aktion ? ' hat-aktion' : ' ohne-aktion';
+                const art = (aktion ? ' hat-aktion' : ' ohne-aktion') + (e.status ? ' mit-status' : '');
                 const li = el('li', { class: 'eintrag', id },
                     el('div', { class: 'zeile' + (istLink ? ' ist-link' : '') + art },
                         logo,
