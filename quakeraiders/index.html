@@ -1642,9 +1642,10 @@
             texteSetzen();
 
             /* ---------- Clips („GIFs“ als stummes Video): laden erst beim ersten Start ----------
-               Maus: läuft beim Darüberfahren oder bei Tastatur-Fokus, danach zurück aufs Standbild.
-               Touch: läuft, solange das Bild überwiegend zu sehen ist – höchstens zwei gleichzeitig.
-               „Bewegung reduzieren“: nichts startet von selbst, nur der Knopf auf dem Bild. */
+               Maus: läuft beim Darüberfahren oder bei Tastatur-Fokus, danach zurück aufs Standbild –
+               auch mit „Bewegung reduzieren“, denn das Darüberfahren ist eine bewusste Handlung.
+               Touch: läuft, solange das Bild überwiegend zu sehen ist – höchstens zwei gleichzeitig;
+               mit „Bewegung reduzieren“ startet dort nichts von selbst, nur der Knopf auf dem Bild. */
             const maus = window.matchMedia('(hover: hover) and (pointer: fine)');
             const ruhig = window.matchMedia('(prefers-reduced-motion: reduce)');
             const clips = [...document.querySelectorAll('[data-clip]')].map(feld => ({
@@ -1691,7 +1692,7 @@
             }
 
             clips.forEach(c => {
-                const selbst = () => maus.matches && !ruhig.matches;
+                const selbst = () => maus.matches;
                 c.film.addEventListener('playing', () => { if (c.laeuft) c.feld.classList.add('laeuft'); });
                 c.zone.addEventListener('mouseenter', () => { if (selbst()) starten(c); });
                 c.zone.addEventListener('mouseleave', () => { if (selbst()) anhalten(c); });
