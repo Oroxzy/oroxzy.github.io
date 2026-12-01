@@ -376,21 +376,38 @@ function bendNumber(legs, i) {
   return k;
 }
 
+// Lage eines Elements in der Skizzenkarte, in den Pixeln von style.left/top/width. Die App vergrössert mit CSS-Zoom
+// auf <html> (A−/A+): getBoundingClientRect liefert dann sichtbare Pixel, style-Werte zählen ungezoomt – ohne
+// Umrechnung läge ein Feld bei jeder Stufe ausser 100 % neben der Zahl.
+function rectInCard(el) {
+  const card = $('sketchCard');
+  const c = card.getBoundingClientRect();
+  const z = card.offsetWidth ? c.width / card.offsetWidth : 1;
+  const r = el.getBoundingClientRect();
+  return {
+    left: (r.left - c.left) / z - card.clientLeft,
+    top: (r.top - c.top) / z - card.clientTop,
+    width: r.width / z,
+    height: r.height / z,
+    cardWidth: card.clientWidth,
+    cardHeight: card.clientHeight,
+  };
+}
+
 function positionBendPopover() {
   if (!bendPop) return;
   const grip = $('sketchBox').querySelector(`[data-drag="ang"][data-bend="${bendPop.i}"]`) || $('sketchBox').querySelector(`[data-roll-bend="${bendPop.i}"]`);
   if (!grip) { closeBendPopover(); return; }
-  const card = $('sketchCard').getBoundingClientRect();
-  const g = grip.getBoundingClientRect();
+  const g = rectInCard(grip);
   const el = bendPop.el;
   const w = el.offsetWidth || 300;
   const h = el.offsetHeight || 150;
   // rechts unter dem Griff, sonst links davon bzw. darüber – immer innerhalb der Karte
-  let left = g.right - card.left + 8;
-  if (left + w > card.width - 8) left = g.left - card.left - w - 8;
-  left = Math.max(8, Math.min(card.width - w - 8, left));
-  let top = g.top - card.top - 8;
-  if (top + h > card.height - 8) top = card.height - h - 8;
+  let left = g.left + g.width + 8;
+  if (left + w > g.cardWidth - 8) left = g.left - w - 8;
+  left = Math.max(8, Math.min(g.cardWidth - w - 8, left));
+  let top = g.top - 8;
+  if (top + h > g.cardHeight - 8) top = g.cardHeight - h - 8;
   el.style.left = `${Math.round(left)}px`;
   el.style.top = `${Math.round(Math.max(8, top))}px`;
 }
@@ -523,15 +540,16 @@ function placeInlineEdit() {
   if (!inlineEdit) return;
   const hit = $('sketchBox').querySelector(editSelector(inlineEdit.kind, inlineEdit.index));
   if (!hit) { closeInlineEdit(); return; }
-  const card = $('sketchCard').getBoundingClientRect();
-  const r = hit.getBoundingClientRect();
-  const h = Math.max(30, r.height);
-  const w = Math.max(64, r.width + 14);
+  // genau über der Zahl (etwas grösser, damit sie ganz verdeckt ist), Schrift passend zur Pille
+  const r = rectInCard(hit);
+  const h = Math.max(28, r.height + 4);
+  const w = Math.max(60, r.width + 12);
   const el = inlineEdit.el;
-  el.style.left = `${Math.round(r.left - card.left + r.width / 2 - w / 2)}px`;
-  el.style.top = `${Math.round(r.top - card.top + r.height / 2 - h / 2)}px`;
+  el.style.left = `${Math.round(r.left + r.width / 2 - w / 2)}px`;
+  el.style.top = `${Math.round(r.top + r.height / 2 - h / 2)}px`;
   el.style.width = `${Math.round(w)}px`;
   el.style.height = `${Math.round(h)}px`;
+  el.style.fontSize = `${Math.max(13, Math.round(h * 0.56))}px`;
 }
 
 // übernehmen; false = Eingabe ungültig (Feld bleibt offen und rot)
