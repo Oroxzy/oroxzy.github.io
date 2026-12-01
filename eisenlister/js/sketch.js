@@ -1704,7 +1704,24 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
   view.offY = (height - bh * view.k) / 2;
   const center = toPx(view, { x: (g.bbox.minX + g.bbox.maxX) / 2, y: (g.bbox.minY + g.bbox.maxY) / 2 });
   const color = opts.color || COLORS.bar;
-  const parts = [`<path d="${pathD(g.path, view)}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`];
+  // Überdeckungen (Bügelhaken auf der Seite, Übergreifung): die Teile nebeneinander wie im Editor (offsetPath), mit
+  // fester kleiner Lücke, damit man auch klein (Liste, Druck, Excel) beide Stäbe sieht; Masse bleiben die echten.
+  // opts.overlap === false zeichnet sie übereinander.
+  let drawPath = g.path;
+  let legShift = null;
+  if (opts.overlap !== false && g.legs.length > 2) {
+    const found = overlaps(g, { width: Math.max(sw, 1.5) / view.k });
+    const sh = found.length ? offsetPath(g, found, sw / view.k, (opts.overlapGap ?? 2.6) / view.k) : null;
+    if (sh) {
+      drawPath = sh.path;
+      legShift = g.legs.map((leg) => {
+        const v = sh.legOffset(leg);
+        return { x: v.x * view.k, y: -v.y * view.k };
+      });
+    }
+  }
+  const shiftOf = (i) => (legShift ? legShift[i] : { x: 0, y: 0 });
+  const parts = [`<path d="${pathD(drawPath, view)}" fill="none" stroke="${color}" stroke-width="${sw}" stroke-linejoin="round" stroke-linecap="round"/>`];
   if (labels) {
     const size = opts.fontSize || 15;
     // gleiche Beschriftung dicht beieinander nur einmal (zwei Haken eines Bügels an derselben Ecke)
@@ -1724,7 +1741,7 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
       boxes.push(boxAt(x, y, txt, o.size, o.angle || 0));
       parts.push(label(x, y, txt, o));
     };
-    const pathPx = g.path.map((p) => toPx(view, p));
+    const pathPx = drawPath.map((p) => toPx(view, p));
     // Gradzahlen: Lage vorab (die Masse weichen ihnen aus), gezeichnet werden sie nach den Massen
     const angles = [];
     for (const bend of g.bends) {
@@ -1756,8 +1773,8 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
     const moved = [];
     const items = g.legs.map((leg, idx) => {
       // nach einem Haken liegt der Eckpunkt nicht auf der Schenkelachse: dort zählt der Anfang des geraden Stücks
-      const a = toPx(view, idx > 0 && Math.abs(legs[idx - 1].A) > 90.5 ? leg.a : leg.start);
-      const b = toPx(view, leg.end);
+      const a = vAdd(toPx(view, idx > 0 && Math.abs(legs[idx - 1].A) > 90.5 ? leg.a : leg.start), shiftOf(idx));
+      const b = vAdd(toPx(view, leg.end), shiftOf(idx));
       const n = outwardNormal(a, b, center);
       const off = size * 0.75;
       const angle = readableAngle(Math.atan2(b.y - a.y, b.x - a.x) / DEG);
@@ -1765,7 +1782,8 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
     });
     for (const it of items.slice().sort((p, q) => q.leg.L - p.leg.L || p.idx - q.idx)) {
       const { leg, txt, angle, T } = it;
-      if (placed.some((p) => p.txt === txt && Math.hypot(p.x - T.x, p.y - T.y) < size * 1.6)) continue;
+      // gleiche Zahl dicht daneben nur einmal (zwei gleich lange Haken an einer Bügelecke, auch versetzt gezeichnet)
+      if (placed.some((p) => p.txt === txt && Math.hypot(p.x - T.x, p.y - T.y) < size * 2.6)) continue;
       const box = boxAt(T.x, T.y, txt, size, angle);
       let clash = false;
       if (g.legs.length > 1) {
@@ -1781,7 +1799,7 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
       }
       if (clash) {
         placed.push({ x: T.x, y: T.y, txt });
-        moved.push({ a: toPx(view, leg.a), b: toPx(view, leg.b), txt, T, angle });
+        moved.push({ a: vAdd(toPx(view, leg.a), shiftOf(leg.i)), b: vAdd(toPx(view, leg.b), shiftOf(leg.i)), txt, T, angle });
       } else {
         once(T.x, T.y, txt, { size, angle });
       }

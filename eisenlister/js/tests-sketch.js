@@ -341,7 +341,7 @@ export function testGroups() {
     const hook = mini.match(/<text class="lbl"[^>]*>8<\/text>/g) || [];
     const kr = compactSvg(toSchenkel(TEMPLATES.find((x) => x.id === 'kroepfung'), null), 12, 'd3', { width: 280, height: 100, fontSize: 14, fixedSize: false });
     const b90m = compactSvg(toSchenkel(TEMPLATES.find((x) => x.id === 'buegel90'), null), 12, 'd3', { width: 380, height: 110, fontSize: 15, fixedSize: false });
-    checks.push({ ok: hook.length === 1 && !hook[0].includes('transform') && kr.includes('class="lead"') && /<text class="lbl"[^>]*>20<\/text>/.test(kr) && (b90m.match(/>10</g) || []).length === 2 && !/NaN|undefined/.test(mini + kr + b90m), text: 'kompakt: eingeklemmtes Mass (Bügelhaken, Schräge der Kröpfung) steht waagrecht an freiem Platz, bei Bedarf mit Hinweislinie' });
+    checks.push({ ok: hook.length === 1 && !hook[0].includes('transform') && kr.includes('class="lead"') && /<text class="lbl"[^>]*>20<\/text>/.test(kr) && (b90m.match(/>10</g) || []).length === 1 && !/NaN|undefined/.test(mini + kr + b90m), text: 'kompakt: eingeklemmtes Mass (Bügelhaken, Schräge der Kröpfung) steht waagrecht an freiem Platz, bei Bedarf mit Hinweislinie' });
     const h1 = compactSvg(toSchenkel(TEMPLATES.find((x) => x.id === 'haken1'), null), 12, 'd3');
     checks.push({ ok: /<text class="lbl"[^>]*>15<\/text>/.test(h1) && !(h1.match(/<text class="lbl"[^>]*>15<\/text>/) || [''])[0].includes('transform'), text: 'kompakt: Mass eines 180°-Hakens steht gerade (nicht schräg über dem Bogen)' });
   }
@@ -401,6 +401,15 @@ export function testGroups() {
     checks.push({ ok: live.lastIndexOf('edit-hit') < live.indexOf('data-drag'), text: 'Klickfelder liegen unter den Griffen (Ziehen hat Vorrang)' });
     const twin = editorSvg({ ds: 12, rolle: 'd3', form: { schenkel: [{ L: 500, A: 90 }, { L: 300, A: 90 }, { L: 500, A: 0 }] } }, { width: 760, height: 420, interactive: true }).svg;
     checks.push({ ok: (twin.match(/data-edit="len"/g) || []).length === 3, text: 'U-Bügel: auch «= 50» am zweiten Schenkel ist anklickbar' });
+  }
+  {
+    // Miniskizzen: Überdeckungen (Bügelhaken auf der Seite) versetzt wie im Editor, ohne Überdeckung unverändert
+    const b90 = toSchenkel(TEMPLATES.find((x) => x.id === 'buegel90'), null);
+    const on = compactSvg(b90, 12, 'd3', { width: 380, height: 110, fontSize: 15, fixedSize: false });
+    const off = compactSvg(b90, 12, 'd3', { width: 380, height: 110, fontSize: 15, fixedSize: false, overlap: false });
+    const u = toSchenkel(TEMPLATES.find((x) => x.id === 'u'), null);
+    const pathOf = (svg) => /<path d="([^"]+)"/.exec(svg)[1];
+    checks.push({ ok: pathOf(on) !== pathOf(off) && compactSvg(u, 12, 'd3', { width: 280, height: 100 }) === compactSvg(u, 12, 'd3', { width: 280, height: 100, overlap: false }), text: 'kompakt: Bügelhaken versetzt gezeichnet (wie im Editor), Formen ohne Überdeckung unverändert' });
   }
   return [{ title: 'Skizzen', checks }];
 }
