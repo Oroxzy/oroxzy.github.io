@@ -322,6 +322,36 @@
             font-size: 0.8125rem;
         }
 
+        /* ---------- Wie alles anfing: Geschichte links, Hörprobe mit Ton rechts ---------- */
+        .anfang {
+            display: grid;
+            grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+            gap: 1.5rem 2.5rem;
+            align-items: start;
+        }
+
+        .anfang p { margin: 0 0 1rem; line-height: 1.6; max-width: 62ch; }
+
+        .anfang p:last-child { margin-bottom: 0; }
+
+        .hoerprobe { margin: 0; }
+
+        .hoerprobe video {
+            display: block;
+            width: 100%;
+            aspect-ratio: 16 / 9;
+            background: #000;
+            border: 1px solid var(--gold);
+        }
+
+        .hoerprobe figcaption { margin-top: 0.6rem; color: var(--leise); font-size: 0.875rem; line-height: 1.5; }
+
+        .hoerprobe figcaption b { color: var(--gold); font-weight: 600; margin-right: 0.35rem; }
+
+        @media (max-width: 860px) {
+            .anfang { grid-template-columns: minmax(0, 1fr); }
+        }
+
         /* ---------- Features ---------- */
         .abschnitt { padding-top: 3.5rem; padding-bottom: 1rem; }
 
@@ -948,6 +978,23 @@
             <a class="display" href="#grafik" data-t="s4">Grafik</a>
         </nav>
 
+        <section class="abschnitt breite" id="anfang" aria-labelledby="h-anfang">
+            <h2 class="display" id="h-anfang" data-t="hAnfang">Wie alles anfing</h2>
+            <div class="anfang">
+                <div>
+                    <p data-t="anfang1">Am Anfang stand ein einziger Ton. Der Trefferton von Quake 3 klingt immer gleich – egal, ob der Gegner noch voll ist oder gleich fällt. Die Idee: Der Ton soll verraten, wie viel er noch übrig hat. Je weniger Leben und Rüstung, desto tiefer klingt jeder Treffer, und der Kill am tiefsten.</p>
+                    <p data-t="anfang2">Dann kam eins zum anderen. Erst eine Zielhilfe und Umrisse durch Wände, beides nur im eigenen Spiel gegen Bots – als Messinstrument, um zu verstehen, wie Treffer und Bots funktionieren und wie man Schummler erkennt. Dann der Enterhaken, der Dash und der Stampfer, Blut als Flüssigkeit, ein neuer Renderer, ein eigenes HUD und Bots, die spielen wie Menschen.</p>
+                    <p data-t="anfang3">Heute sind es rund 220 Neuerungen – fast ein neues Spiel. Nur fast: Im Kern ist es immer noch Quake 3. Und im Code heisst der Hauptzweig bis heute „hitsound“.</p>
+                </div>
+                <figure class="hoerprobe">
+                    <video controls preload="none" playsinline poster="media/hoerprobe-mg.jpg" aria-label="Hörprobe mit Ton: Maschinengewehr gegen einen vollen Gegner, jeder Treffer tiefer bis zum Kill" data-t-aria="probeAria">
+                        <source src="media/hoerprobe-mg.mp4" type="video/mp4">
+                    </video>
+                    <figcaption><b data-t="probeTitel">Hörprobe</b><span data-t="probeT">Mit Ton: das Maschinengewehr gegen einen Gegner mit vollen 100 Leben. Jeder Treffer klingt etwas tiefer, beim Kill folgen der Kill-Ton und der Ansager mit „First Frag“.</span></figcaption>
+                </figure>
+            </div>
+        </section>
+
         <section class="abschnitt breite" id="bewegung" aria-labelledby="h-neu">
             <h2 class="display" id="h-neu" data-t="hNeu">Bewegung und Kampf</h2>
             <!-- Kacheln mit Clip: stummes Video statt GIF. Das Standbild ist das <picture> darunter (lädt träge);
@@ -999,14 +1046,14 @@
                     <div class="clip" data-clip="media/feat-bullettime.mp4">
                         <picture>
                             <source srcset="media/feat-bullettime.webp" type="image/webp">
-                            <img src="media/feat-bullettime.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Bullet Time: Railgun-Treffer in Zeitlupe, dazu die Medaille „Impressive“" data-t-alt="fZeitAlt">
+                            <img src="media/feat-bullettime.jpg" width="1280" height="720" loading="lazy" decoding="async" alt="Bullet Time: Railgun-Kill in Zeitlupe mit Frag-Banner und der Medaille „Impressive“" data-t-alt="fZeitAlt">
                         </picture>
                         <video muted loop playsinline preload="none" tabindex="-1" aria-hidden="true"></video>
                         <button type="button" class="clip-knopf" aria-pressed="false"><span class="schild"><span class="zeichen" aria-hidden="true"></span><span data-t="bewegt">Clip</span></span></button>
                     </div>
                     <div class="kachel-text">
                         <h3 class="display" data-t="fZeit">Bullet Time</h3>
-                        <p data-t="fZeitT">Die Zeit dehnt sich, die Schulterkamera rückt heran – genug für einen sauberen Railgun-Treffer.</p>
+                        <p data-t="fZeitT">Im Spiel gegen Bots läuft auf Tastendruck alles langsamer, nur die Maus bleibt in Echtzeit – genug für einen sauberen Railgun-Treffer. Eine Energieleiste lädt sich mit Punkten wieder auf.</p>
                     </div>
                 </li>
                 <li class="kachel">
@@ -1454,8 +1501,8 @@
                     fDashAlt: 'Dash mit Speedlines auf einen Gegner zu',
                     fStampfer: 'Stampfer', fStampferT: 'In der Luft stürzt du mit Feueraura nach unten. Die Druckwelle beim Aufprall macht Schaden, wirft Gegner weg und kann sie betäuben – je höher der Sturz, desto stärker. Du selbst nimmst keinen Fallschaden.',
                     fStampferAlt: 'Sturzflug mit Feueraura, beim Einschlag eine goldene Druckwelle',
-                    fZeit: 'Bullet Time', fZeitT: 'Die Zeit dehnt sich, die Schulterkamera rückt heran – genug für einen sauberen Railgun-Treffer.',
-                    fZeitAlt: 'Bullet Time: Railgun-Treffer in Zeitlupe, dazu die Medaille „Impressive“',
+                    fZeit: 'Bullet Time', fZeitT: 'Im Spiel gegen Bots läuft auf Tastendruck alles langsamer, nur die Maus bleibt in Echtzeit – genug für einen sauberen Railgun-Treffer. Eine Energieleiste lädt sich mit Punkten wieder auf.',
+                    fZeitAlt: 'Bullet Time: Railgun-Kill in Zeitlupe mit Frag-Banner und der Medaille „Impressive“',
                     fBlut: 'Blut als Flüssigkeit', fBlutT: 'Blut läuft Wände herab, Lachen spritzen bei Schüssen, und wer hindurchläuft, hinterlässt blutige Fussspuren.',
                     fBlutAlt: 'Eine Rakete trifft einen Gegner in der Luft, Blut spritzt auf die Insel',
                     fRail: 'Railgun und Treffer-Effekte', fRailT: 'Der Strahl hat einen hellen Kern und Funken am Einschlag. Getroffene leuchten kurz als Kontur auf, über ihnen steigt die Schadenszahl auf.',
@@ -1482,6 +1529,13 @@
                     d6: 'HD-Grafik', d6t: 'High Quality Quake 3 von ZerTerO (Figuren, Waffen, Powerups, Menüs), die hochauflösenden Kartentexturen von xcsv, die KI-hochgerechneten Spielertexturen aus Quake 3 Neural Upscale von MamiyaOtaru sowie KI-hochgerechnete Waffentexturen.',
                     d4: 'Vorbilder', d4t: 'Quake Live und Challenge ProMode Arena (Bewegung, Medaillen), Quake Champions (Dash), Return to Castle Wolfenstein (Blut), DOOM (adaptive Musik).',
                     d5: 'Töne im Video', d5t: 'Einzelne Töne – Treffer, Waffen, Ansager, Blut – stammen aus Quake Champions (die Waffentöne als Paket von Runo), Quake Live und Return to Castle Wolfenstein. Sie liegen nicht auf dieser Seite. Quake, Quake Live, Quake Champions, DOOM und Wolfenstein sind Marken von id Software bzw. ZeniMax Media.',
+                    hAnfang: 'Wie alles anfing',
+                    anfang1: 'Am Anfang stand ein einziger Ton. Der Trefferton von Quake 3 klingt immer gleich – egal, ob der Gegner noch voll ist oder gleich fällt. Die Idee: Der Ton soll verraten, wie viel er noch übrig hat. Je weniger Leben und Rüstung, desto tiefer klingt jeder Treffer, und der Kill am tiefsten.',
+                    anfang2: 'Dann kam eins zum anderen. Erst eine Zielhilfe und Umrisse durch Wände, beides nur im eigenen Spiel gegen Bots – als Messinstrument, um zu verstehen, wie Treffer und Bots funktionieren und wie man Schummler erkennt. Dann der Enterhaken, der Dash und der Stampfer, Blut als Flüssigkeit, ein neuer Renderer, ein eigenes HUD und Bots, die spielen wie Menschen.',
+                    anfang3: 'Heute sind es rund 220 Neuerungen – fast ein neues Spiel. Nur fast: Im Kern ist es immer noch Quake 3. Und im Code heisst der Hauptzweig bis heute „hitsound“.',
+                    probeTitel: 'Hörprobe',
+                    probeT: 'Mit Ton: das Maschinengewehr gegen einen Gegner mit vollen 100 Leben. Jeder Treffer klingt etwas tiefer, beim Kill folgen der Kill-Ton und der Ansager mit „First Frag“.',
+                    probeAria: 'Hörprobe mit Ton: Maschinengewehr gegen einen vollen Gegner, jeder Treffer tiefer bis zum Kill',
                     statistik: 'Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies.'
                 },
                 en: {
@@ -1576,8 +1630,8 @@
                     fDashAlt: 'A dash with speed lines towards an opponent',
                     fStampfer: 'Stomp', fStampferT: 'In mid-air you plunge down in a fiery aura. The shock wave on impact deals damage, knocks enemies away and can stun them – the higher the fall, the harder it hits. You take no fall damage yourself.',
                     fStampferAlt: 'A dive with a fiery aura, a golden shock wave on impact',
-                    fZeit: 'Bullet time', fZeitT: 'Time stretches and the shoulder camera moves in – enough for a clean railgun hit.',
-                    fZeitAlt: 'Bullet time: a railgun hit in slow motion with the medal “Impressive”',
+                    fZeit: 'Bullet time', fZeitT: 'Against bots, one key slows the game down while your mouse stays in real time – enough for a clean railgun hit. An energy bar recharges as you score.',
+                    fZeitAlt: 'Bullet time: a railgun kill in slow motion with the frag banner and the “Impressive” medal',
                     fBlut: 'Blood as a fluid', fBlutT: 'Blood runs down walls, pools splash when shot, and whoever walks through them leaves bloody footprints.',
                     fBlutAlt: 'A rocket hits an opponent in mid-air, blood splashes onto the island',
                     fRail: 'Railgun and hit effects', fRailT: 'The beam has a bright core and sparks on impact. Targets flash up as an outline, with the damage number rising above them.',
@@ -1604,6 +1658,13 @@
                     d6: 'HD graphics', d6t: 'High Quality Quake 3 by ZerTerO (characters, weapons, power-ups, menus), the hi-res map textures by xcsv, the AI-upscaled player textures from Quake 3 Neural Upscale by MamiyaOtaru, plus AI-upscaled weapon textures.',
                     d4: 'Inspired by', d4t: 'Quake Live and Challenge ProMode Arena (movement, medals), Quake Champions (dash), Return to Castle Wolfenstein (blood), DOOM (adaptive music).',
                     d5: 'Sounds in the video', d5t: 'Some sounds – hits, weapons, announcer, blood – come from Quake Champions (the weapon sounds as a pack by Runo), Quake Live and Return to Castle Wolfenstein. They are not hosted on this site. Quake, Quake Live, Quake Champions, DOOM and Wolfenstein are trademarks of id Software or ZeniMax Media.',
+                    hAnfang: 'How it started',
+                    anfang1: 'It all started with a single sound. The Quake 3 hit sound is always the same – whether the opponent is at full health or about to drop. The idea: the sound should tell you how much they have left. The less health and armour, the deeper each hit sounds, and the kill deepest of all.',
+                    anfang2: 'Then one thing led to another. First an aim assist and outlines through walls, both only in your own game against bots – as a measuring tool to understand how hits and bots work and how to spot cheaters. Then the grappling hook, the dash and the stomp, blood as a fluid, a new renderer, a HUD of its own and bots that play like people.',
+                    anfang3: 'Today there are around 220 additions – almost a new game. Only almost: at its core it is still Quake 3. And in the code, the main branch is still called “hitsound”.',
+                    probeTitel: 'Listen',
+                    probeT: 'With sound: the machine gun against an opponent at a full 100 health. Each hit sounds a little deeper; the kill brings the kill sound and the announcer calling “First Frag”.',
+                    probeAria: 'Sound sample: machine gun against an opponent at full health, each hit deeper until the kill',
                     statistik: 'Anonymous visitor statistics with Cloudflare Web Analytics, no cookies.'
                 }
             };
