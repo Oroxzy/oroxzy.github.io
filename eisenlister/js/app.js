@@ -173,6 +173,26 @@ function updateChrome() {
   $('undoButton').disabled = !history.canUndo;
   $('redoButton').disabled = !history.canRedo;
   $('unsavedBadge').hidden = !(hasContent() && modelJson() !== state.saved);
+  updateDraftState();
+}
+
+// Zustand der Position im Editor an der Skizze: oranger Rand und «Übernehmen»/«Hinzufügen», solange sie geändert,
+// aber noch nicht in der Liste ist (beim Bearbeiten deutlich, bei einer neuen Position schwächer); ↶ ↷ daneben
+function updateDraftState() {
+  if (!state.draft || !$('sketchWrap')) return;
+  const editing = Boolean(state.editingId);
+  const dirty = draftDirty();
+  $('sketchWrap').classList.toggle('draft-dirty', dirty && editing);
+  $('sketchWrap').classList.toggle('draft-new', dirty && !editing);
+  $('sketchActions').hidden = !dirty;
+  if (dirty) {
+    $('sketchState').textContent = editing ? `Pos. ${state.draft.pos ?? ''} geändert` : 'neu, noch nicht in der Liste';
+    $('sketchApply').textContent = editing ? 'Übernehmen' : 'Hinzufügen';
+    $('sketchApply').title = editing ? 'Änderung in die Liste übernehmen (Strg+Enter)' : 'Position zur Liste hinzufügen (Strg+Enter)';
+    $('sketchDiscard').title = editing ? 'Zurück auf den Stand in der Liste (Strg+Z holt die Änderung zurück)' : 'Zurück auf den Stand nach dem letzten Hinzufügen (Strg+Z holt es zurück)';
+  }
+  $('sketchUndo').disabled = !history.canUndo;
+  $('sketchRedo').disabled = !history.canRedo;
 }
 
 // ---------- Kopf der Liste ----------
@@ -896,6 +916,31 @@ const draftKey = (d) => {
 
 function markDraftClean() {
   state.draftBase = draftKey(state.draft);
+}
+
+// Änderung im Editor verwerfen: bearbeitete Position = Stand in der Liste; neue Position = Ausgangsentwurf
+// (gemerkter Vergleichsstand, Vorlage wird wieder erkannt). Rückgängig holt die Änderung zurück.
+function discardDraft() {
+  if (state.editingId) {
+    const p = liste().positionen.find((x) => x.id === state.editingId);
+    if (!p) return;
+    state.draft = clone(p);
+  } else {
+    let base = null;
+    try { base = JSON.parse(state.draftBase || 'null'); } catch { base = null; }
+    if (!Array.isArray(base)) { state.draft = newDraft(); } else {
+      const [pos, stk, ds, rolle, schenkel, bemerkung] = base;
+      const legs = Array.isArray(schenkel) ? schenkel : [];
+      const tpl = TEMPLATES.find((t) => matchTemplate(t, legs));
+      const params = tpl ? matchTemplate(tpl, legs) : null;
+      state.draft = newDraft({ pos, stk, ds, rolle, bemerkung, form: params ? { vorlage: tpl.id, params, schenkel: legs } : { vorlage: null, params: null, schenkel: legs } });
+    }
+  }
+  if (!state.editingId) markDraftClean();
+  committed();
+  renderDraftFields();
+  renderDraftViews();
+  toast('Änderung verworfen – Strg+Z holt sie zurück.');
 }
 
 function draftDirty() {
@@ -1701,6 +1746,10 @@ async function init() {
   initAccessories();
   initRevisions();
   initBendPopover();
+  $('sketchApply').addEventListener('click', () => addOrUpdate(false));
+  $('sketchDiscard').addEventListener('click', discardDraft);
+  $('sketchUndo').addEventListener('click', undo);
+  $('sketchRedo').addEventListener('click', redo);
   initInlineEdit();
   initProfile();
   initKeys();
