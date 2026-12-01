@@ -348,3 +348,11 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
   html[data-theme="dark"] .lists-table tbody tr:hover td { background: #1f2732; }
   html[data-theme="dark"] .lists-table tr.list-cur td { background: #3a1f12; }
 }
+
+/* Speichern: Knopf, ▾ (Speichern unter …, Kopie) und Name der Datei, in die Strg+S schreibt */
+.save-group { display: inline-flex; align-items: center; gap: 3px; }
+.save-menu > summary { padding: 6px 8px; }
+.save-menu .menu-body small { color: var(--muted); margin-left: 6px; }
+.file-name { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.file-name[hidden] { display: none; }
+@container app (max-width: 720px) { .file-name { display: none; } }

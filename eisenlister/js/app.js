@@ -1678,8 +1678,10 @@ function renderRecent() {
   $('recentSelect').innerHTML = `<option value="">…</option>${others.map((e) => `<option value="${esc(e.key)}">${esc(e.title)} · ${ago(e.at)}</option>`).join('')}`;
 }
 
-function loadModel(model, { saved = null } = {}) {
+function loadModel(model, { saved = null, file = null } = {}) {
   state.model = sanitizeModel(model);
+  state.file = null;
+  if (file) rememberFile(file); else restoreFileHandle();
   state.listIndex = 0;
   state.picked = new Set();
   state.editingId = null;
@@ -1797,14 +1799,105 @@ function download(name, data, type) {
   setTimeout(() => URL.revokeObjectURL(url), 2000);
 }
 
-function saveFile() {
-  download(`${fileBaseName(state.model)}${EXT_LIST}`, serializeModel(state.model), 'application/json');
+// ---------- Datei: direkt hineinspeichern (Chrome, Edge) ----------
+// File System Access: einmal Datei wählen, danach schreibt Strg+S still in diese Datei. Der Verweis liegt je Projekt
+// (id) im Browser-Speicher (kv «dateien»), damit er nach dem Neuladen und unter «Zuletzt» wieder gilt; der Browser
+// fragt dann einmal pro Sitzung, ob die App die Datei wieder beschreiben darf. Ohne diese Schnittstelle (Firefox,
+// Safari) wird wie bisher heruntergeladen.
+const canPickFiles = () => typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function';
+const LIST_TYPES = [{ description: 'Eisenliste', accept: { 'application/json': [EXT_LIST] } }];
+state.file = null; // { handle, name } der Datei zum offenen Projekt
+
+async function fileHandles() {
+  const map = await kvGet('dateien');
+  return map && typeof map === 'object' ? map : {};
+}
+
+function renderFileName() {
+  const el = $('fileName');
+  el.hidden = !state.file;
+  el.textContent = state.file ? state.file.name : '';
+  el.title = state.file ? `Strg+S speichert in diese Datei: ${state.file.name}` : '';
+  $('saveButton').title = state.file ? `In «${state.file.name}» speichern (Strg+S)` : 'Projekt als Datei speichern (.eisenliste, Strg+S) – die sichere Ablage, der Browser-Speicher kann gelöscht werden';
+}
+
+// Datei zum offenen Projekt merken (oder vergessen); höchstens 30 Verweise, die ältesten fallen weg
+async function rememberFile(handle) {
+  state.file = handle ? { handle, name: handle.name } : null;
+  renderFileName();
+  const map = await fileHandles();
+  const id = state.model.projekt.id;
+  if (handle) map[id] = { handle, name: handle.name, at: Date.now() };
+  else delete map[id];
+  for (const key of Object.keys(map).sort((a, b) => (map[b].at || 0) - (map[a].at || 0)).slice(30)) delete map[key];
+  await kvSet('dateien', map);
+}
+
+async function restoreFileHandle() {
+  const id = state.model.projekt.id;
+  const e = (await fileHandles())[id];
+  if (state.model.projekt.id !== id) return; // inzwischen ein anderes Projekt
+  state.file = e && e.handle ? { handle: e.handle, name: e.name || e.handle.name } : null;
+  renderFileName();
+}
+
+async function mayWrite(handle) {
+  const opts = { mode: 'readwrite' };
+  if (typeof handle.queryPermission === 'function' && (await handle.queryPermission(opts)) === 'granted') return true;
+  return typeof handle.requestPermission === 'function' && (await handle.requestPermission(opts)) === 'granted';
+}
+
+function markSaved() {
   state.saved = modelJson();
   scheduleAutosave();
   updateChrome();
 }
 
-async function openFile(file) {
+// as = neue Datei wählen («Speichern unter …»); copy = als Kopie herunterladen
+async function saveFile({ as = false, copy = false } = {}) {
+  const data = serializeModel(state.model);
+  const name = `${fileBaseName(state.model)}${EXT_LIST}`;
+  if (canPickFiles() && !copy) {
+    try {
+      const handle = (!as && state.file && state.file.handle) || await window.showSaveFilePicker({ id: 'eisenlister', suggestedName: name, types: LIST_TYPES });
+      if (!(await mayWrite(handle))) {
+        toast('Ohne Erlaubnis kann der Browser nicht in die Datei schreiben – «Speichern unter …» wählt eine neue.', 7000);
+        return;
+      }
+      const w = await handle.createWritable();
+      await w.write(data);
+      await w.close();
+      await rememberFile(handle);
+      markSaved();
+      toast(`Gespeichert in «${handle.name}».`);
+      return;
+    } catch (error) {
+      if (error && error.name === 'AbortError') return; // Dialog abgebrochen
+      console.warn(error);
+      toast('Direkt in die Datei speichern ging nicht – sie wird stattdessen heruntergeladen.', 6000);
+    }
+  }
+  download(name, data, 'application/json');
+  markSaved();
+}
+
+// Öffnen mit Datei-Verweis (danach speichert Strg+S in dieselbe Datei); sonst das gewohnte Dateifeld
+async function openPicked() {
+  if (!canPickFiles()) { $('fileInput').click(); return; }
+  let handle;
+  try {
+    [handle] = await window.showOpenFilePicker({
+      id: 'eisenlister',
+      types: [{ description: 'Eisenliste, Profil, BenderPro-Liste', accept: { 'application/json': [EXT_LIST, EXT_PROFILE, '.json'], 'text/plain': ['.bprolist'] } }],
+    });
+  } catch (error) {
+    if (!error || error.name !== 'AbortError') $('fileInput').click();
+    return;
+  }
+  await openFile(await handle.getFile(), handle);
+}
+
+async function openFile(file, handle = null) {
   try {
     const text = await file.text();
     const result = parseFile(text, file.name);
@@ -1824,7 +1917,8 @@ async function openFile(file) {
     const opened = sanitizeModel(result.model);
     const same = state.recent.find((e) => e.key === opened.projekt.id);
     if (same && JSON.stringify(sanitizeModel(same.model)) !== JSON.stringify(opened)) opened.projekt.id = newId();
-    loadModel(opened, { saved: fromBpro ? null : JSON.stringify(opened) });
+    // eine .eisenliste aus dem Dateidialog: Strg+S speichert danach in dieselbe Datei
+    loadModel(opened, { saved: fromBpro ? null : JSON.stringify(opened), file: handle && !fromBpro && file.name.toLowerCase().endsWith(EXT_LIST) ? handle : null });
     toast([fromBpro ? 'BenderPro-Liste eingelesen.' : 'Liste geöffnet.', ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
   } catch (error) {
     toast(error && error.message ? error.message : 'Datei konnte nicht gelesen werden.', 6000);
@@ -1983,7 +2077,7 @@ function initKeys() {
     }
     if (mod && event.key.toLowerCase() === 's') {
       event.preventDefault();
-      saveFile();
+      saveFile({ as: event.shiftKey });
       return;
     }
     if (mod && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase()) && !isTextField(document.activeElement)) {
@@ -2124,8 +2218,14 @@ async function init() {
   $('redoButton').addEventListener('click', redo);
   $('newButton').addEventListener('click', newList);
   $('exampleButton').addEventListener('click', loadExample);
-  $('saveButton').addEventListener('click', saveFile);
-  $('openButton').addEventListener('click', () => $('fileInput').click());
+  $('saveButton').addEventListener('click', () => saveFile());
+  $('saveMenu').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-save]');
+    if (!b) return;
+    $('saveMenu').open = false;
+    saveFile({ as: b.dataset.save === 'as', copy: b.dataset.save === 'copy' });
+  });
+  $('openButton').addEventListener('click', openPicked);
   $('fileInput').addEventListener('change', () => {
     const file = $('fileInput').files[0];
     $('fileInput').value = '';
@@ -2146,6 +2246,7 @@ async function init() {
   });
   document.addEventListener('click', (event) => {
     if (!event.target.closest('#exportMenu')) $('exportMenu').open = false;
+    if (!event.target.closest('#saveMenu')) $('saveMenu').open = false;
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && $('exportMenu').open) { $('exportMenu').open = false; $('exportMenu').querySelector('summary').focus(); }
@@ -2164,6 +2265,7 @@ async function init() {
   renderAll();
   renderRecent();
   collapseHeadIfFilled();
+  restoreFileHandle(); // Strg+S speichert wieder in die zuletzt gewählte Datei dieses Projekts
 }
 
 init();
