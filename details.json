@@ -346,7 +346,7 @@
     "status": "In Entwicklung · noch kein Download",
     "card": {
       "line": "Mod für Quake III Arena auf Basis von ioquake3: Enterhaken, Dash, Blut als Flüssigkeit",
-      "system": ["Mod für Quake III Arena", "Basis ioquake3", "rund 220 Features, einzeln schaltbar"]
+      "system": ["Mod für Quake III Arena", "Basis ioquake3", "rund 220 Neuerungen, einzeln abschaltbar"]
     },
     "features": [
       "Enterhaken: Harpunenpistole mit Stahlseil – pendeln oder sich heranziehen",
@@ -361,11 +361,11 @@
     ],
     "notes": "Voraussetzung: Quake III Arena mit den Originaldaten. Quake III Arena ist eine Marke von id Software; auf dieser Seite liegen keine Spieldaten. QuakeRaiders ist in Entwicklung, es gibt noch keinen Download.",
     "en": {
-      "description": "QuakeRaiders is a mod for Quake III Arena, built on ioquake3. It still plays like Quake 3 – plus around 220 features of its own, each one switchable: grappling hook, dash and stomp, blood as a fluid, a Vulkan renderer with ray-traced reflections, and bots that use all of it themselves. Playing requires Quake III Arena with its original game data. The video “What’s new” (3:00) plays on the game page.",
+      "description": "QuakeRaiders is a mod for Quake III Arena, built on ioquake3. It still plays like Quake 3 – plus around 220 additions, each of which can be turned on or off: grappling hook, dash and stomp, blood as a fluid, a Vulkan renderer with ray-traced reflections, and bots that use all of it themselves. Playing requires Quake III Arena with its original game data. The video “What’s new” (3:00) plays on the game page.",
       "status": "In development · no download yet",
       "card": {
         "line": "Mod for Quake III Arena, built on ioquake3: grappling hook, dash, blood as a fluid",
-        "system": ["Mod for Quake III Arena", "built on ioquake3", "around 220 features, each switchable"]
+        "system": ["Mod for Quake III Arena", "built on ioquake3", "around 220 additions, each can be turned off"]
       },
       "featuresTitle": "What’s inside",
       "features": [
