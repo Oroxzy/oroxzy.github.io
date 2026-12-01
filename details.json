@@ -361,7 +361,7 @@
     ],
     "notes": "Voraussetzung: Quake III Arena mit den Originaldaten. Quake III Arena ist eine Marke von id Software; auf dieser Seite liegen keine Spieldaten. QuakeRaiders ist in Entwicklung, es gibt noch keinen Download.",
     "en": {
-      "description": "QuakeRaiders is a mod for Quake III Arena, built on ioquake3. It still plays like Quake 3 – plus around 220 additions, each of which can be turned on or off: grappling hook, dash and stomp, blood as a fluid, a Vulkan renderer with ray-traced reflections, and bots that use all of it themselves. Playing requires Quake III Arena with its original game data. The video “What’s new” (3:00) plays on the game page.",
+      "description": "QuakeRaiders is a mod for Quake III Arena, built on ioquake3. It still plays like Quake 3 – plus around 220 additions, each of which can be turned on or off: grappling hook, dash and stomp, blood as a fluid, a Vulkan renderer with ray-traced reflections, and bots that use all of it themselves. Playing requires Quake III Arena with its original game data. The video “What’s new” (3:01) plays on the game page.",
       "status": "In development · no download yet",
       "card": {
         "line": "Mod for Quake III Arena, built on ioquake3: grappling hook, dash, blood as a fluid",

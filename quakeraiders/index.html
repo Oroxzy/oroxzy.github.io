@@ -3,7 +3,7 @@
     QuakeRaiders – Spielseite (/quakeraiders/), verlinkt aus dem Eintrag „Spiele“ der Startseite.
     Dunkle Seite im Look des Spiels (Gold, Creme, schräge Platten); Sprache DE · EN wie die Startseite (Speicher „startseite-sprache“).
     Video „What’s new“ über YouTube als Klick-Fassade: Erst beim Klick entsteht ein iframe von youtube-nocookie.com.
-    VIDEO_ID im Skript eintragen, sobald das Video hochgeladen ist; bis dahin erscheint beim Klick nur ein Hinweis.
+    Video-ID im Skript: VIDEO_ID (https://www.youtube.com/watch?v=gP36vy3Br2Q).
     Bewegte Kacheln: kurze stumme MP4 (media/feat-*.mp4), laden erst beim Darüberfahren bzw. im Bild (Handy).
     Quake III Arena ist eine Marke von id Software; hier liegen keine Spieldaten, nur eigene Aufnahmen.
 -->
@@ -924,7 +924,7 @@
                                 <source srcset="media/bild-titel.webp" type="image/webp">
                                 <img src="media/bild-titel.jpg" alt="" width="1280" height="720" decoding="async">
                             </picture>
-                            <span class="fassade-zeile" aria-hidden="true"><b class="display">What’s new</b> 3:00 <span data-t="ytMarke">YouTube · lädt erst nach Klick</span></span>
+                            <span class="fassade-zeile" aria-hidden="true"><b class="display">What’s new</b> 3:01 <span data-t="ytMarke">YouTube · lädt erst nach Klick</span></span>
                             <span class="play" aria-hidden="true"></span>
                         </button>
                         <p class="yt-fehlt" id="yt-fehlt" role="status" hidden data-t="ytFehlt">Das Video folgt in Kürze.</p>
@@ -1354,8 +1354,8 @@
 
     <script>
         (function () {
-            /* ---------- YouTube: die ID fehlt noch. Leer = Vorschau, beim Klick erscheint nur ein Hinweis. ---------- */
-            const VIDEO_ID = '';
+            /* ---------- YouTube: Video „Quake 3 in 2026 – Dash, Grappling Hook, Blood & Smarter Bots“. Leer = nur ein Hinweis beim Klick. ---------- */
+            const VIDEO_ID = 'gP36vy3Br2Q';
 
             const TEXTE = {
                 de: {
