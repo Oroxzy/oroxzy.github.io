@@ -413,7 +413,8 @@ table.rev-table td.tools { padding-top: 6px; }
 @container app (max-width: 1399px) { #wideButton { display: none; } }
 @container app (min-width: 1400px) {
   html.wide .layout { grid-template-columns: minmax(340px, 430px) minmax(0, 1fr); }
-  html.wide .results { display: grid; grid-template-columns: minmax(400px, 0.78fr) minmax(520px, 1.22fr); gap: 16px; align-items: start; }
+  html.wide .results { display: grid; grid-template-columns: minmax(360px, 0.78fr) 14px minmax(420px, 1.22fr); column-gap: 6px; row-gap: 16px; align-items: start; }
+  html.wide .wide-split { display: block; align-self: stretch; }
   html.wide #sketchCard { position: sticky; top: calc(var(--topbar-h, 62px) + 12px); z-index: 2; }
 }
 @container app (max-width: 980px) { .list-col > .card { scroll-margin-top: 58px; } }
@@ -451,3 +452,14 @@ table.rev-table td.tools { padding-top: 6px; }
   .pos-table.mat-table th:nth-child(7), .pos-table.mat-table td:nth-child(7) { display: table-cell; }
   .pos-table.mat-table th:nth-child(8), .pos-table.mat-table td:nth-child(8) { display: none; }
 }
+
+/* Griff zwischen Skizze und Liste (Breitbild): schmale Leiste mit Rillen, bleibt beim Blättern oben im Bild */
+.wide-split { display: none; position: relative; cursor: col-resize; touch-action: none; border-radius: 7px; outline: none; }
+.wide-split-grip { position: sticky; top: calc(var(--topbar-h, 62px) + 40px); display: block; width: 8px; height: 64px; margin: 0 auto;
+  border-radius: 4px; border: 1px solid var(--line); background: var(--card);
+  background-image: repeating-linear-gradient(to bottom, transparent 0 5px, var(--muted) 5px 6px); background-size: 4px 100%; background-repeat: no-repeat; background-position: center;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); transition: border-color 0.15s, box-shadow 0.15s; }
+.wide-split::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: transparent; transition: background 0.15s; }
+.wide-split:hover::before, .wide-split.dragging::before, .wide-split:focus-visible::before { background: var(--accent); opacity: 0.45; }
+.wide-split:hover .wide-split-grip, .wide-split.dragging .wide-split-grip, .wide-split:focus-visible .wide-split-grip { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.18); }
+html.split-dragging, html.split-dragging * { cursor: col-resize !important; user-select: none !important; }

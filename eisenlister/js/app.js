@@ -2410,16 +2410,86 @@ function applyWide(on) {
     ? 'Breitbild aus: Liste wieder unter der Skizze'
     : 'Breitbild: Positionen, Zusammenzug und Zubehör rechts neben der Skizze – Eingabe, Skizze und Liste nebeneinander (für breite Bildschirme)';
 }
+// Grenze zwischen Skizze und Liste im Breitbild: Anteil der Skizze r (0.25–0.75 der Breite); der Browser merkt ihn sich
+const SPLIT_MIN = 0.25;
+const SPLIT_MAX = 0.75;
+function applySplit(r) {
+  const res = document.querySelector('.results');
+  if (!(r >= SPLIT_MIN && r <= SPLIT_MAX)) { res.style.gridTemplateColumns = ''; return; }
+  // Anteile mal 100: fällt eine Spalte auf ihr Minimum, bekommt die andere den ganzen Rest (unter 1fr nur einen Teil)
+  res.style.gridTemplateColumns = `minmax(360px, ${(r * 100).toFixed(1)}fr) 14px minmax(420px, ${((1 - r) * 100).toFixed(1)}fr)`;
+}
+function splitDone() {
+  if (isMatList()) { matUi.renderEditor(); return; } // Mattenskizze an die neue Breite
+  renderSketch();
+  positionBendPopover();
+  placeInlineEdit();
+}
+function initSplit() {
+  const split = $('wideSplit');
+  const res = document.querySelector('.results');
+  const saved = Number(prefGet('wide-split'));
+  if (saved) applySplit(saved);
+  // Anteil der Skizze aus der Zeigerposition (CSS-Zoom: sichtbare Pixel in CSS-Pixel umrechnen)
+  const ratioAt = (clientX) => {
+    const rr = res.getBoundingClientRect();
+    const z = res.offsetWidth ? rr.width / res.offsetWidth : 1;
+    const avail = res.clientWidth - 14 - 12; // Griff und Abstände
+    const left = (clientX - rr.left) / z - 13;
+    return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, left / avail));
+  };
+  let drag = null;
+  split.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    try { split.setPointerCapture(event.pointerId); } catch { /* Zeiger schon weg */ }
+    drag = { r: null };
+    split.classList.add('dragging');
+    document.documentElement.classList.add('split-dragging');
+  });
+  split.addEventListener('pointermove', (event) => {
+    if (!drag) return;
+    drag.r = ratioAt(event.clientX);
+    applySplit(drag.r);
+  });
+  const end = () => {
+    if (!drag) return;
+    if (drag.r) prefSet('wide-split', drag.r.toFixed(3));
+    drag = null;
+    split.classList.remove('dragging');
+    document.documentElement.classList.remove('split-dragging');
+    splitDone();
+  };
+  split.addEventListener('pointerup', end);
+  split.addEventListener('pointercancel', end);
+  split.addEventListener('lostpointercapture', end);
+  split.addEventListener('dblclick', () => {
+    prefSet('wide-split', '');
+    applySplit(null);
+    splitDone();
+    toast('Skizze und Liste wieder in der Standardbreite.');
+  });
+  split.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home') return;
+    event.preventDefault();
+    if (event.key === 'Home') { prefSet('wide-split', ''); applySplit(null); splitDone(); return; }
+    const cur = Number(prefGet('wide-split')) || 0.39;
+    const r = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, cur + (event.key === 'ArrowRight' ? 0.03 : -0.03)));
+    prefSet('wide-split', r.toFixed(3));
+    applySplit(r);
+    splitDone();
+  });
+}
+
 function initWide() {
   applyWide(prefGet('wide') === '1');
+  initSplit();
   $('wideButton').addEventListener('click', () => {
     const on = !document.documentElement.classList.contains('wide');
     prefSet('wide', on ? '1' : '0');
     applyWide(on);
     // Skizze an die neue Spaltenbreite anpassen (der ResizeObserver tut das auch, hier ohne Verzögerung)
-    renderSketch();
-    positionBendPopover();
-    placeInlineEdit();
+    splitDone();
     toast(on ? 'Breitbild: Eingabe, Skizze und Liste nebeneinander.' : 'Liste wieder unter der Skizze.');
   });
 }
