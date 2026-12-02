@@ -2417,7 +2417,7 @@ function applySplit(r) {
   const res = document.querySelector('.results');
   if (!(r >= SPLIT_MIN && r <= SPLIT_MAX)) { res.style.gridTemplateColumns = ''; return; }
   // Anteile mal 100: fällt eine Spalte auf ihr Minimum, bekommt die andere den ganzen Rest (unter 1fr nur einen Teil)
-  res.style.gridTemplateColumns = `minmax(360px, ${(r * 100).toFixed(1)}fr) 14px minmax(420px, ${((1 - r) * 100).toFixed(1)}fr)`;
+  res.style.gridTemplateColumns = `minmax(360px, ${(r * 100).toFixed(1)}fr) 20px minmax(420px, ${((1 - r) * 100).toFixed(1)}fr)`;
 }
 function splitDone() {
   if (isMatList()) { matUi.renderEditor(); return; } // Mattenskizze an die neue Breite
@@ -2434,8 +2434,8 @@ function initSplit() {
   const ratioAt = (clientX) => {
     const rr = res.getBoundingClientRect();
     const z = res.offsetWidth ? rr.width / res.offsetWidth : 1;
-    const avail = res.clientWidth - 14 - 12; // Griff und Abstände
-    const left = (clientX - rr.left) / z - 13;
+    const avail = res.clientWidth - 20 - 12; // Griff und Abstände
+    const left = (clientX - rr.left) / z - 16;
     return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, left / avail));
   };
   let drag = null;
