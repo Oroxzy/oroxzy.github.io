@@ -637,6 +637,63 @@ export function editorSvg(position, opts = {}) {
   return { svg, view, geometry: g, dims: extra.dims, grips: extra.gripPos, labels: extra.labels, overlaps: found };
 }
 
+// Ummass: nur der Stab und das Rechteck um seine Aussenkanten mit Gesamtbreite und Gesamthöhe in cm – zum Prüfen,
+// ob er in die Schalung passt. Gleiche Lage wie die Editor-Skizze (rotation), ohne Griffe, Einzelmasse und Winkel.
+// Ergebnis { svg, wMm, hMm } (Aussenmasse in der gezeichneten Lage).
+export function envelopeSvg(position, opts = {}) {
+  const width = opts.width || 760;
+  const height = opts.height || 420;
+  const ds = Number(position && position.ds) || 10;
+  const rolle = (position && position.rolle) || 'd3';
+  const legs = cleanLegs(position && position.form ? position.form.schenkel : []);
+  if (!legs.length) return { svg: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" class="sketch"></svg>`, wMm: 0, hMm: 0 };
+  const g = geometry(legs, ds, rolle, { rotate: Number.isFinite(opts.rotation) ? opts.rotation : null });
+  // Umriss des Stabs: Achse quer zur Laufrichtung um Ø/2 versetzt (an den freien Enden nicht verlängert – die
+  // Schenkel sind Aussenmasse bis zum Stabende)
+  const box = { minX: Infinity, maxX: -Infinity, minY: Infinity, maxY: -Infinity };
+  const p = g.path;
+  for (let i = 0; i < p.length; i++) {
+    const a = p[Math.max(0, i - 1)];
+    const b = p[Math.min(p.length - 1, i + 1)];
+    const t = vUnit(b.x - a.x, b.y - a.y);
+    for (const s of [1, -1]) {
+      const x = p[i].x - t.y * (g.ds / 2) * s;
+      const y = p[i].y + t.x * (g.ds / 2) * s;
+      box.minX = Math.min(box.minX, x); box.maxX = Math.max(box.maxX, x);
+      box.minY = Math.min(box.minY, y); box.maxY = Math.max(box.maxY, y);
+    }
+  }
+  const wMm = box.maxX - box.minX;
+  const hMm = box.maxY - box.minY;
+  const view = fitView(g.bbox, width, height, 86, 74);
+  const stroke = Math.max(MIN_BAR_PX, ds * view.k);
+  const found = overlaps(g, { width: stroke / view.k });
+  const ov = found.length ? overlapParts(g, view, stroke, found) : null;
+  const bar = ov ? steelBar(ov.barPx || g.path.map((p) => toPx(view, p)), stroke, ov.steel) : steelBar(g.path.map((p) => toPx(view, p)), stroke);
+  // Rechteck: Aussenkanten (bbox der Achse ± Ø/2); bei flachen Formen mindestens so hoch wie der gezeichnete Stab
+  const tl = toPx(view, { x: box.minX, y: box.maxY });
+  const br = toPx(view, { x: box.maxX, y: box.minY });
+  const rw = Math.max(br.x - tl.x, 1);
+  const rh = Math.max(br.y - tl.y, stroke);
+  const ry = (tl.y + br.y) / 2 - rh / 2;
+  const blue = '#2563eb';
+  const parts = [`<rect x="${r1(tl.x)}" y="${r1(ry)}" width="${r1(rw)}" height="${r1(rh)}" fill="rgba(37, 99, 235, 0.07)" stroke="${blue}" stroke-width="1.6" stroke-dasharray="8 5"/>`, bar];
+  // Masslinien oben (Breite; unten liegt die Leiste «geändert») und rechts (Höhe) mit Hilfslinien von den Ecken
+  const yb = ry - 30;
+  const xr = tl.x + rw + 30;
+  const tick = (a, b) => vLine(a, b, SK.dot, 1.2);
+  parts.push(vLine({ x: tl.x, y: ry - 4 }, { x: tl.x, y: yb - 6 }, SK.ext, 1), vLine({ x: tl.x + rw, y: ry - 4 }, { x: tl.x + rw, y: yb - 6 }, SK.ext, 1));
+  parts.push(vLine({ x: tl.x, y: yb }, { x: tl.x + rw, y: yb }, SK.line, 1.4), tick({ x: tl.x - 5, y: yb + 5 }, { x: tl.x + 5, y: yb - 5 }), tick({ x: tl.x + rw - 5, y: yb + 5 }, { x: tl.x + rw + 5, y: yb - 5 }));
+  parts.push(vLine({ x: tl.x + rw + 4, y: ry }, { x: xr + 6, y: ry }, SK.ext, 1), vLine({ x: tl.x + rw + 4, y: ry + rh }, { x: xr + 6, y: ry + rh }, SK.ext, 1));
+  parts.push(vLine({ x: xr, y: ry }, { x: xr, y: ry + rh }, SK.line, 1.4), tick({ x: xr - 5, y: ry + 5 }, { x: xr + 5, y: ry - 5 }), tick({ x: xr - 5, y: ry + rh + 5 }, { x: xr + 5, y: ry + rh - 5 }));
+  const size = 17;
+  parts.push(vPill({ x: tl.x + rw / 2, y: yb }, cmText(wMm), { size, color: SK.text, stroke: blue, h: 26 }));
+  parts.push(vPill({ x: xr, y: ry + rh / 2 }, cmText(hMm), { size, color: SK.text, stroke: blue, h: 26 }));
+  parts.push(`<text x="${width - 14}" y="22" text-anchor="end" font-size="13" fill="#475569" font-weight="600">Ummass (Aussenkanten): ${esc(cmText(wMm))} × ${esc(cmText(hMm))} cm</text>`);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" class="sketch envelope" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${parts.join('')}</svg>`;
+  return { svg, wMm, hMm };
+}
+
 function sketchParts(g, view, stroke, o) {
   const { width, height, bad } = o;
   const k = view.k;

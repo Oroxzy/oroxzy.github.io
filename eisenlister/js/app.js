@@ -9,7 +9,7 @@ import { flash } from '../shared/flash.js';
 import { createModel, createListe, sanitizeModel, sanitizeListe, sanitizePosition, sanitizeZubehoer, newId, nextPos, renumber, nextListeNr, ZUBEHOER_ARTEN, LIMITS } from './model.js';
 import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessoryFigures, cleanLegs, minLegFor, rollText, rollLabel, rollDiameter, sanitizeRoll, legRoll, isCustomRoll } from './rebar-core.js';
 import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTemplate, carryRolls } from './shapes.js';
-import { editorSvg, compactSvg, cmText, formText } from './sketch.js';
+import { editorSvg, compactSvg, cmText, formText, envelopeSvg } from './sketch.js';
 import { HistoryStack } from './history.js';
 import { kvGet, kvSet, requestPersist, prefGet, prefSet, addRecent } from './storage.js';
 import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE } from './files.js';
@@ -1470,8 +1470,25 @@ function sketchSize() {
   return { width, height: Math.round(Math.max(300, width * 0.78)) };
 }
 
+// Ummass-Ansicht (Kästchen «Ummass» bzw. Taste U): nur Stab und Rechteck um die Aussenkanten, ohne Griffe
+state.envelope = false;
+function setEnvelope(on) {
+  state.envelope = Boolean(on);
+  $('showEnvelope').checked = state.envelope;
+  $('sketchBox').classList.toggle('envelope', state.envelope);
+  if (state.envelope) { closeBendPopover(); closeInlineEdit(); }
+  renderSketch();
+}
+
 function renderSketch(view = null) {
   const d = state.draft;
+  if (state.envelope) {
+    const env = envelopeSvg(d, { ...sketchSize() });
+    $('sketchBox').innerHTML = env.svg;
+    const svgEl = $('sketchBox').firstElementChild;
+    if (svgEl) svgEl.setAttribute('aria-label', `Ummass ${cmText(env.wMm)} × ${cmText(env.hMm)} cm`);
+    return;
+  }
   const issues = checkPosition(d, { fromPalette: Boolean(d.form.vorlage) });
   const bad = new Set(issues.filter((m) => m.leg !== null && m.level !== 'hint').map((m) => m.leg));
   // Zeichenfläche an die Breite der Box anpassen (Handy): Pillen und Griffe behalten so ihre Pixelgrösse
@@ -2393,6 +2410,13 @@ function initKeys() {
       saveFile({ as: event.shiftKey });
       return;
     }
+    // U: Ummass ein/aus (nicht beim Tippen, nicht in der Mattenliste)
+    if (!mod && !event.altKey && event.key.toLowerCase() === 'u' && !isTextField(document.activeElement) && document.activeElement.tagName !== 'SELECT' && !isMatList()) {
+      event.preventDefault();
+      setEnvelope(!state.envelope);
+      toast(state.envelope ? 'Ummass: Rechteck um die Aussenkanten (U blendet die Masse wieder ein).' : 'Skizze wieder mit allen Massen.');
+      return;
+    }
     if (mod && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase()) && !isTextField(document.activeElement)) {
       event.preventDefault();
       if (event.key.toLowerCase() === 'y' || event.shiftKey) redo(); else undo();
@@ -2614,6 +2638,7 @@ async function init() {
       toast(`Schenkel ${i + 1} auf den Mindestschenkel ${cmText(need)} cm gesetzt (${rollLabel(state.draft.rolle)}).`);
     },
   });
+  $('showEnvelope').addEventListener('change', () => setEnvelope($('showEnvelope').checked));
   $('showRoll').checked = prefGet('show-roll') === '1';
   $('showRoll').addEventListener('change', () => {
     prefSet('show-roll', $('showRoll').checked ? '1' : '0');

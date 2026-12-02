@@ -1,5 +1,5 @@
 // Tests Skizzen: Geometrie, grosse und kleine Skizze
-import { MIN_BAR_PX, overlaps, geometry, editorSvg, steelBar, compactSvg, cmText, readableAngle, formText, fitView, toPx, toMm, compressLen, lengthFromDrag, angleFromDrag, angleDragOffset } from './sketch.js';
+import { MIN_BAR_PX, overlaps, geometry, editorSvg, steelBar, compactSvg, cmText, readableAngle, formText, fitView, toPx, toMm, compressLen, lengthFromDrag, angleFromDrag, angleDragOffset, envelopeSvg } from './sketch.js';
 import { TEMPLATES, toSchenkel, defaultParams } from './shapes.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
@@ -418,6 +418,14 @@ export function testGroups() {
     const u = toSchenkel(TEMPLATES.find((x) => x.id === 'u'), null);
     const pathOf = (svg) => /<path d="([^"]+)"/.exec(svg)[1];
     checks.push({ ok: pathOf(on) !== pathOf(off) && compactSvg(u, 12, 'd3', { width: 280, height: 100 }) === compactSvg(u, 12, 'd3', { width: 280, height: 100, overlap: false }), text: 'kompakt: Bügelhaken versetzt gezeichnet (wie im Editor), Formen ohne Überdeckung unverändert' });
+  }
+  {
+    // Ummass: Aussenmasse der gezeichneten Form (Schenkel sind Aussenmasse) – L 60/40 = 60 × 40 cm, U 50/30/50 = 50 × 30
+    const L = envelopeSvg({ ds: 12, rolle: 'd3', form: { schenkel: [{ L: 600, A: 90 }, { L: 400, A: 0 }] } });
+    const U = envelopeSvg({ ds: 10, rolle: 'd3', form: { schenkel: [{ L: 500, A: 90 }, { L: 300, A: 90 }, { L: 500, A: 0 }] } });
+    const dimsL = [L.wMm, L.hMm].map(Math.round).sort((a, b) => a - b).join('×');
+    const dimsU = [U.wMm, U.hMm].map(Math.round).sort((a, b) => a - b).join('×');
+    checks.push({ ok: dimsL === '400×600' && dimsU === '300×500' && L.svg.includes('Ummass (Aussenkanten)') && !L.svg.includes('data-drag') && !L.svg.includes('data-edit'), text: `Ummass: Winkel 60/40 = ${dimsL.replace('×', ' × ')} mm, U-Bügel 50/30/50 = ${dimsU.replace('×', ' × ')} mm; ohne Griffe und Klickfelder` });
   }
   return [{ title: 'Skizzen', checks }];
 }
