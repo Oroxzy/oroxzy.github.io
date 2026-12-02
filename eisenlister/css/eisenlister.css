@@ -404,3 +404,16 @@ table.rev-table td.tools { padding-top: 6px; }
 .sum-bg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; font-size: 12.5px; color: var(--muted); cursor: help; }
 .sum-bg b { color: var(--text); font-weight: 600; }
 @media screen { html[data-theme="dark"] .sshv-fig.bg-s { color: #fb923c; } }
+
+/* Breitbild-Modus (Knopf «▥ Breitbild», app.js initWide): drei Spalten – Eingabe | Skizze | Positionen mit
+   Zusammenzug und Zubehör. Die Skizze bleibt beim Blättern in der Liste stehen (sticky). Nur auf breiten
+   Bildschirmen; darunter ist der Knopf ausgeblendet und die Ansicht wie gewohnt. */
+.list-col { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.wide-button[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 650; }
+@container app (max-width: 1399px) { #wideButton { display: none; } }
+@container app (min-width: 1400px) {
+  html.wide .layout { grid-template-columns: minmax(340px, 430px) minmax(0, 1fr); }
+  html.wide .results { display: grid; grid-template-columns: minmax(400px, 0.78fr) minmax(520px, 1.22fr); gap: 16px; align-items: start; }
+  html.wide #sketchCard { position: sticky; top: calc(var(--topbar-h, 62px) + 12px); z-index: 2; }
+}
+@container app (max-width: 980px) { .list-col > .card { scroll-margin-top: 58px; } }

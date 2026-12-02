@@ -2355,6 +2355,29 @@ function initKeys() {
   });
 }
 
+// ---------- Breitbild-Modus ----------
+// Eingabe | Skizze | Liste nebeneinander (CSS html.wide, nur ab 1400 px Breite wirksam); der Browser merkt es sich
+function applyWide(on) {
+  document.documentElement.classList.toggle('wide', on);
+  $('wideButton').setAttribute('aria-pressed', String(on));
+  $('wideButton').title = on
+    ? 'Breitbild aus: Liste wieder unter der Skizze'
+    : 'Breitbild: Positionen, Zusammenzug und Zubehör rechts neben der Skizze – Eingabe, Skizze und Liste nebeneinander (für breite Bildschirme)';
+}
+function initWide() {
+  applyWide(prefGet('wide') === '1');
+  $('wideButton').addEventListener('click', () => {
+    const on = !document.documentElement.classList.contains('wide');
+    prefSet('wide', on ? '1' : '0');
+    applyWide(on);
+    // Skizze an die neue Spaltenbreite anpassen (der ResizeObserver tut das auch, hier ohne Verzögerung)
+    renderSketch();
+    positionBendPopover();
+    placeInlineEdit();
+    toast(on ? 'Breitbild: Eingabe, Skizze und Liste nebeneinander.' : 'Liste wieder unter der Skizze.');
+  });
+}
+
 const THEMES = ['auto', 'light', 'dark'];
 function applyTheme(choice) {
   const dark = choice === 'dark' || (choice === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
@@ -2395,6 +2418,7 @@ function initMoreMenu() {
 // ---------- Start ----------
 async function init() {
   initMoreMenu();
+  initWide();
   initZoom($('zoomControl'));
   initJumpBar();
   const theme = THEMES.includes(prefGet('theme')) ? prefGet('theme') : 'auto';
@@ -2545,7 +2569,7 @@ function watchSketchSize() {
   if (typeof ResizeObserver !== 'function') return;
   let lastW = $('sketchBox').clientWidth;
   let timer = null;
-  new ResizeObserver(() => {
+  const check = () => {
     const w = $('sketchBox').clientWidth;
     if (!w || Math.abs(w - lastW) < 2) return;
     lastW = w;
@@ -2556,7 +2580,9 @@ function watchSketchSize() {
       positionBendPopover();
       placeInlineEdit();
     }, 80);
-  }).observe($('sketchBox'));
+  };
+  new ResizeObserver(check).observe($('sketchBox'));
+  window.addEventListener('resize', check); // zusätzlich: Fensterbreite (falls der Beobachter einmal nicht meldet)
 }
 
 init();
