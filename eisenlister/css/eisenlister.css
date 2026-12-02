@@ -397,3 +397,10 @@ table.rev-table td.tools { padding-top: 6px; }
   table.rev-table td:nth-child(2) { width: 80px; }
   table.rev-table td:nth-child(4) { width: 44px; }
 }
+
+/* SSHV-Figur und Bearbeitungsgrad (figure.js) */
+.sshv-fig { white-space: nowrap; color: var(--muted); border-bottom: 1px dotted currentColor; cursor: help; }
+.sshv-fig.bg-s { color: #b45309; }
+.sum-bg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 6px 0 0; font-size: 12.5px; color: var(--muted); cursor: help; }
+.sum-bg b { color: var(--text); font-weight: 600; }
+@media screen { html[data-theme="dark"] .sshv-fig.bg-s { color: #fb923c; } }

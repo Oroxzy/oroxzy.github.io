@@ -19,6 +19,7 @@ import { renderPrint } from './print.js';
 import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg } from './revision.js';
 import { evalExpr, isExpression, barsFromSpacing, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull } from './inputs.js';
 import { exampleModel } from './example.js';
+import { sshvFigure, figureText, SSHV_SOURCE } from './figure.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = escapeHtml;
@@ -296,7 +297,7 @@ function renderPalette() {
     const svg = tileSvgs.get(tpl.id);
     const fav = state.profile.favoriten.includes(tpl.id);
     // Stern als eigener Knopf neben der Kachel (nicht darin): per Tastatur und auf Touch erreichbar
-    return `<div class="tile-wrap"><button type="button" class="tile${current === tpl.id ? ' on' : ''}" data-tpl="${tpl.id}" aria-pressed="${current === tpl.id}" title="${esc(tpl.name)}${tpl.sshvNr && tpl.sshvNr !== 'Fix' ? ` (SSHV ${tpl.sshvNr})` : ''}">${svg}<span>${esc(tpl.name)}</span></button>`
+    return `<div class="tile-wrap"><button type="button" class="tile${current === tpl.id ? ' on' : ''}" data-tpl="${tpl.id}" aria-pressed="${current === tpl.id}" title="${esc(tpl.name)}${tpl.sshvNr && tpl.sshvNr !== 'Fix' ? ` (SSHV ${tpl.sshvNr} · BG ${tpl.bg})` : ''}">${svg}<span>${esc(tpl.name)}</span></button>`
       + `<button type="button" class="fav${fav ? ' on' : ''}" data-fav="${tpl.id}" aria-pressed="${fav}" aria-label="${esc(tpl.name)} als Favorit" title="${fav ? 'Aus den Favoriten nehmen' : 'Als Favorit nach vorne'}">★</button></div>`;
   });
   tiles.push(`<div class="tile-wrap"><button type="button" class="tile free${current === FREE_ID ? ' on' : ''}" data-tpl="${FREE_ID}" aria-pressed="${current === FREE_ID}" title="Beliebige Form aus Schenkeln und Winkeln"><svg viewBox="0 0 120 62" width="120" height="62"><path d="M12 48 L40 18 L70 40 L104 14" fill="none" stroke="#4b5563" stroke-width="3" stroke-dasharray="6 4" stroke-linejoin="round"/></svg><span>Freie Form</span></button></div>`);
@@ -1466,6 +1467,11 @@ function renderDraftViews() {
   const f = positionFigures(d);
   const parts = [`abgew. Länge <b class="nw">${fixed(f.lengthM, 2)} m</b>`, `Total <b class="nw">${fixed(f.totalM, 2)} m</b>`, `<b class="nw">${fixed(f.kgTotal, 2)} kg</b>`, `${f.fix ? 'Fix-/Lagerlänge' : `${f.bends} Biegung${f.bends === 1 ? '' : 'en'}`}`];
   if (!f.fix && f.axisMm > 0) parts.push(`<span class="muted" title="Länge der Stabachse, nur zur Information – Liste und Gewicht rechnen mit der Summe der Schenkel (RL 4.2.1)">Achse <span class="nw">${fixed(f.axisMm / 1000, 3)} m</span></span>`);
+  if (!f.fix) {
+    const fig = sshvFigure(d);
+    const why = fig.reasons.length ? `\nBG S: ${fig.reasons.join('; ')}` : '';
+    parts.push(`<span class="sshv-fig${fig.bg === 'S' ? ' bg-s' : ''}" title="${esc(`Figur und Bearbeitungsgrad nach ${SSHV_SOURCE} – zum Nachschlagen; verrechnet wird nach Gewicht und Bearbeitungsgrad (RL 7).${why}`)}">${esc(figureText(fig))}</span>`);
+  }
   $('posFigures').innerHTML = parts.join(' · ');
   const issues = checkPosition(d, { fromPalette: Boolean(d.form.vorlage) });
   $('posIssues').innerHTML = issues.map((m) => `<li class="${m.level}"><button type="button"${m.leg !== null ? ` data-focus-leg="${m.leg}"` : ''}>${esc(m.text)}</button></li>`).join('');
@@ -1480,10 +1486,12 @@ function rowParts(p) {
   if (!r) {
     if (rowCache.size > 3000) rowCache.clear();
     const rt = rollText(p);
+    const fig = sshvFigure(p);
     r = {
+      fig,
       f: positionFigures(p),
       issues: checkPosition(p, { fromPalette: Boolean(p.form.vorlage) }).filter((m) => m.level !== 'hint'),
-      title: `${formText(p.form.schenkel)} cm${rt ? ` · ${rt}` : ''}`,
+      title: `${formText(p.form.schenkel)} cm${rt ? ` · ${rt}` : ''} · ${figureText(fig)}`,
       svg: compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 280, height: 100, fontSize: 17, fixedSize: false }),
     };
     rowCache.set(key, r);
@@ -1645,8 +1653,22 @@ function renderSummary() {
   const table = (title, rows, totalM, totalKg) => `<div class="sum-block"><h3>${title}</h3><table class="sum-table"><thead><tr><th>Ø mm</th><th class="num">Länge m</th><th class="num">kg/m</th><th class="num">Gewicht kg</th></tr></thead><tbody>`
     + (rows.length ? rows.map((r) => `<tr><td>${r.ds}</td><td class="num">${fixed(r.m, 2)}</td><td class="num muted">${fixed(r.kgm, 3)}</td><td class="num">${fixed(r.kg, 2)}</td></tr>`).join('') : '<tr><td colspan="4" class="empty">–</td></tr>')
     + `</tbody><tfoot><tr><td>Total</td><td class="num">${fixed(totalM, 2)} m</td><td></td><td class="num">${fixed(totalKg, 2)} kg</td></tr></tfoot></table></div>`;
+  // Gewicht je Bearbeitungsgrad (Figurenliste SSHV): danach verrechnet die Biegerei (RL 7) – nur zur Abschätzung
+  const bg = { 1: 0, 2: 0, S: 0 };
+  let unsure = 0;
+  for (const p of liste().positionen) {
+    const r = rowParts(p);
+    if (r.fig.bg === 'Fix') continue;
+    bg[r.fig.bg] += r.f.kgTotal;
+    if (!r.fig.known) unsure += r.f.kgTotal;
+  }
+  const bgLine = s.totalBearbKg > 0
+    ? `<p class="sum-bg" title="${esc(`Bearbeitungsgrad je Position nach ${SSHV_SOURCE}. BG S: Biegerolle ≠ d3, geschlossene Bügel unter 21 cm und Formen ausserhalb der Figurenliste (RL 7.3–7.4). Freie Formen ordnet die Biegerei zu – hier unter S gezählt.`)}">Bearbeitet nach Bearbeitungsgrad: `
+      + `<span>BG 1 <b>${fixed(bg[1], 2)} kg</b></span><span>BG 2 <b>${fixed(bg[2], 2)} kg</b></span><span>BG S <b>${fixed(bg.S, 2)} kg</b>${unsure > 0 ? ` <span class="muted">(davon freie Formen ${fixed(unsure, 2)} kg)</span>` : ''}</span></p>`
+    : '';
   $('summary').innerHTML = `<div class="sum-grid">${table('Fix- und Lagerlängen', s.fix, s.totalFixM, s.totalFixKg)}${table('Bearbeitet', s.bearb, s.totalBearbM, s.totalBearbKg)}</div>`
-    + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span><span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`;
+    + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span><span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`
+    + bgLine;
 }
 
 // ---------- Zubehör ----------

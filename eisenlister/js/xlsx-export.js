@@ -4,6 +4,7 @@ import { readZip, writeZip } from './zip.js';
 import { fillTemplate, templateProblem } from './xlsx-template.js';
 import { summarize, positionFigures, kgPerM, DIAMETERS, summarizeAccessories, rollText } from './rebar-core.js';
 import { compactSvg, formText } from './sketch.js';
+import { sshvFigure } from './figure.js';
 import { revisionState, revisionSummary } from './revision.js';
 
 export const DEFAULT_TEMPLATE_URL = 'vorlagen/eisenliste.xlsx';
@@ -59,10 +60,12 @@ export function templateData(model, profile = {}) {
   const revisions = rs.perRev.map((r) => ({ REV_INDEX: r.index, REV_DATUM: r.datum, REV_TEXT: r.text, REV_GEZ: r.gez, REV_AENDERUNG: revisionSummary(r) }));
   const rows = l.positionen.map((p) => {
     const f = positionFigures(p);
+    const fig = sshvFigure(p);
     return {
       POS: p.pos, STK: p.stk, DIA: p.ds, SORTE: l.sorte,
       LEN_M: r2(f.lengthM), TOT_M: r2(f.totalM), KG: r2(f.kgTotal),
       FORM: formText(p.form.schenkel), ROLLE: rollText(p) || (positionFigures(p).bends ? 'd3' : ''),
+      SSHV: fig.nr === 'Fix' ? '' : (fig.nr || ''), BG: fig.bg,
       BEMERKUNG: p.bemerkung, KOMMENTAR: p.bemerkung, NOTE: p.bemerkung,
       POS_REV: rs.marks.get(p.id) || '',
       REV_MARK: rs.marks.get(p.id) ? `rev. ${rs.marks.get(p.id)}${p.bemerkung ? ' · ' : ''}` : '',

@@ -6,6 +6,7 @@ const MODULES = [
   './tests-summary.js', // Zusammenzug je Ø, Zubehör
   './tests-model.js', // Datenmodell, Bereinigen, Dateiformat
   './tests-shapes.js', // Formpalette
+  './tests-figure.js', // SSHV-Figur und Bearbeitungsgrad
   './tests-sketch.js', // Skizzen (SVG)
   './tests-files.js', // .eisenliste, .eisenprofil, Import .bprolist
   './tests-zip.js', // ZIP lesen/schreiben

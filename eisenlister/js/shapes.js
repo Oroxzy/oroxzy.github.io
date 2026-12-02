@@ -6,8 +6,9 @@
 // toSchenkel() erzeugt daraus die Schenkelliste, gespeichert wird immer diese Liste (mit Verweis auf die Vorlage).
 // Passt eine geänderte Form nicht mehr zur Vorlage, ist sie eine freie Form (matchTemplate()).
 //
-// sshvNr: Nummer der SSHV-Figurenliste (RL 2025 Anhang B) zum Nachschlagen; die Piktogramme der Palette zeichnet
-// die App selbst aus den Schenkeln (sketch.js). Die Zuordnung der Nummern wird an der Figurenliste geprüft.
+// sshvNr, bg: Nummer und Bearbeitungsgrad der SSHV-Figurenliste (RL 2025 Anhang B) mit den Standardwinkeln der Form;
+// die genaue Figur einer Position (Winkel, ungleiche Schenkel, Biegerolle) bestimmt figure.js. Die Piktogramme der
+// Palette zeichnet die App selbst aus den Schenkeln (sketch.js), von der Figurenliste kommen nur Nummer und BG.
 import { t_ } from '../shared/i18n.js';
 
 const len = (key, label, def) => ({ key, label, def, kind: 'len' });
@@ -20,57 +21,57 @@ export const TEMPLATES = [
     legs: [{ L: 'A', A: 0 }],
   },
   {
-    id: 'winkel90', name: t_('Winkel 90°'), sshvNr: null, bg: null,
+    id: 'winkel90', name: t_('Winkel 90°'), sshvNr: '102/103', bg: '1',
     params: [len('A', t_('Schenkel A'), 1000), len('B', t_('Schenkel B'), 400)],
     legs: [{ L: 'A', A: 90 }, { L: 'B', A: 0 }],
   },
   {
-    id: 'winkel', name: t_('Winkel schräg'), sshvNr: null, bg: null,
+    id: 'winkel', name: t_('Winkel schräg'), sshvNr: '104/105', bg: '1',
     params: [len('A', t_('Schenkel A'), 1000), len('B', t_('Schenkel B'), 400), ang('α', t_('Winkel α'), 45)],
     legs: [{ L: 'A', A: 'α' }, { L: 'B', A: 0 }],
   },
   {
-    id: 'u', name: t_('U-Bügel'), sshvNr: null, bg: null,
+    id: 'u', name: t_('U-Bügel'), sshvNr: '205/206', bg: '1',
     params: [len('A', t_('Schenkel A'), 500), len('B', t_('Rücken B'), 300), len('C', t_('Schenkel C'), 500)],
     legs: [{ L: 'A', A: 90 }, { L: 'B', A: 90 }, { L: 'C', A: 0 }],
   },
   {
-    id: 'z', name: t_('Z-Form'), sshvNr: null, bg: null,
+    id: 'z', name: t_('Z-Form'), sshvNr: '231', bg: '2',
     params: [len('A', t_('Schenkel A'), 300), len('B', t_('Steg B'), 400), len('C', t_('Schenkel C'), 300)],
     legs: [{ L: 'A', A: 90 }, { L: 'B', A: -90 }, { L: 'C', A: 0 }],
   },
   {
-    id: 'kroepfung', name: t_('Kröpfung'), sshvNr: null, bg: null,
+    id: 'kroepfung', name: t_('Kröpfung'), sshvNr: '209', bg: '1',
     params: [len('A', t_('Schenkel A'), 1500), len('B', t_('Schräge B'), 200), len('C', t_('Schenkel C'), 1500), ang('α', t_('Winkel α'), 45)],
     legs: [{ L: 'A', A: '-α' }, { L: 'B', A: 'α' }, { L: 'C', A: 0 }],
   },
   {
-    id: 'buegel135', name: t_('Bügel mit 135°-Haken'), sshvNr: null, bg: null, closed: true,
+    id: 'buegel135', name: t_('Bügel mit 135°-Haken'), sshvNr: '553', bg: '2', closed: true,
     params: [len('A', t_('Breite A'), 300), len('B', t_('Höhe B'), 500), len('H', t_('Haken H'), 100)],
     legs: [{ L: 'H', A: 135 }, { L: 'A', A: 90 }, { L: 'B', A: 90 }, { L: 'A', A: 90 }, { L: 'B', A: 135 }, { L: 'H', A: 0 }],
   },
   {
-    id: 'buegel90', name: t_('Bügel mit 90°-Haken'), sshvNr: null, bg: null, closed: true,
+    id: 'buegel90', name: t_('Bügel mit 90°-Haken'), sshvNr: '501', bg: '1', closed: true,
     params: [len('A', t_('Breite A'), 300), len('B', t_('Höhe B'), 500), len('H', t_('Haken H'), 100)],
     legs: [{ L: 'H', A: 90 }, { L: 'A', A: 90 }, { L: 'B', A: 90 }, { L: 'A', A: 90 }, { L: 'B', A: 90 }, { L: 'H', A: 0 }],
   },
   {
-    id: 'haken1', name: t_('Stab mit Endhaken'), sshvNr: null, bg: null,
+    id: 'haken1', name: t_('Stab mit Endhaken'), sshvNr: '101', bg: '1',
     params: [len('A', t_('Länge A'), 2000), len('H', t_('Haken H'), 150), ang('α', t_('Hakenwinkel'), 180, [90, 135, 180])],
     legs: [{ L: 'A', A: 'α' }, { L: 'H', A: 0 }],
   },
   {
-    id: 'haken2', name: t_('Stab mit zwei Endhaken'), sshvNr: null, bg: null,
+    id: 'haken2', name: t_('Stab mit zwei Endhaken'), sshvNr: '201', bg: '1',
     params: [len('A', t_('Länge A'), 2000), len('H', t_('Haken H'), 150), ang('α', t_('Hakenwinkel'), 180, [90, 135, 180])],
     legs: [{ L: 'H', A: 'α' }, { L: 'A', A: 'α' }, { L: 'H', A: 0 }],
   },
   {
-    id: 'schlaufe', name: t_('Schlaufe'), sshvNr: null, bg: null,
+    id: 'schlaufe', name: t_('Schlaufe'), sshvNr: '101', bg: '1',
     params: [len('A', t_('Schenkel A'), 800), len('B', t_('Schenkel B'), 800)],
     legs: [{ L: 'A', A: 180 }, { L: 'B', A: 0 }],
   },
   {
-    id: 'stuetzbuegel', name: t_('Stützbügel'), sshvNr: null, bg: null,
+    id: 'stuetzbuegel', name: t_('Stützbügel'), sshvNr: '433', bg: '2',
     params: [len('F', t_('Fuss F'), 150), len('H', t_('Höhe H'), 200), len('T', t_('Breite oben T'), 200)],
     legs: [{ L: 'F', A: -90 }, { L: 'H', A: 90 }, { L: 'T', A: 90 }, { L: 'H', A: -90 }, { L: 'F', A: 0 }],
   },
