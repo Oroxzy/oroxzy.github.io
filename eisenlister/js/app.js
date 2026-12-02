@@ -1465,6 +1465,8 @@ async function editPosition(id) {
 // ---------- Skizze, Kennzahlen, Hinweise ----------
 function sketchSize() {
   const w = $('sketchBox').clientWidth || 760;
+  // Breitbild mit «Skizze bis zum unteren Rand»: Zeichenfläche so gross wie die Box (1 Einheit = 1 px)
+  if ($('sketchBox').style.height && $('sketchBox').clientHeight > 200) return { width: Math.round(w), height: Math.round($('sketchBox').clientHeight) };
   if (w >= 700) return { width: 760, height: 420 };
   const width = Math.max(300, Math.round(w));
   return { width, height: Math.round(Math.max(300, width * 0.78)) };
@@ -1885,6 +1887,7 @@ function renderAllViews() {
 function renderAll() {
   renderHeadFields();
   renderMode();
+  if (state.sketchMax) applySketchMax();
   if (isMatList()) matUi.renderEditor(); else renderDraftFields();
   renderAllViews();
 }
@@ -2426,6 +2429,28 @@ function initKeys() {
 
 // ---------- Breitbild-Modus ----------
 // Eingabe | Skizze | Liste nebeneinander (CSS html.wide, nur ab 1400 px Breite wirksam); der Browser merkt es sich
+// Skizze bis zum unteren Fensterrand (nur im Breitbild, wo sie oben klebt): Höhe der Zeichenfläche = sichtbare
+// Fensterhöhe minus Kopfleiste, Kartenkopf und Rand – mit CSS-Zoom in CSS-Pixel umgerechnet
+state.sketchMax = false;
+function applySketchMax() {
+  const on = state.sketchMax && document.documentElement.classList.contains('wide') && getComputedStyle($('wideSplit')).display !== 'none';
+  document.documentElement.classList.toggle('sketch-max', on);
+  for (const id of ['sketchBox', 'matSketch']) {
+    const box = $(id);
+    box.style.height = '';
+    if (!on || box.offsetParent === null) continue;
+    const card = box.closest('.card');
+    const cr = card.getBoundingClientRect();
+    const br = box.getBoundingClientRect();
+    const z = card.offsetWidth ? cr.width / card.offsetWidth : 1;
+    const topbar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 62;
+    const head = br.top - cr.top; // Kartenkopf über der Zeichenfläche (sichtbare Pixel)
+    const below = cr.bottom - br.bottom; // Rand und Hinweise darunter
+    const avail = window.innerHeight - (topbar + 12) * z - head - below - 12 * z;
+    box.style.height = `${Math.max(280, Math.round(avail / z))}px`;
+  }
+}
+
 function applyWide(on) {
   document.documentElement.classList.toggle('wide', on);
   $('wideButton').setAttribute('aria-pressed', String(on));
@@ -2486,11 +2511,13 @@ function initSplit() {
   split.addEventListener('pointerup', end);
   split.addEventListener('pointercancel', end);
   split.addEventListener('lostpointercapture', end);
+  // Doppelklick: Skizze bis zum unteren Fensterrand (und zurück); Pos1 setzt die Breite zurück
   split.addEventListener('dblclick', () => {
-    prefSet('wide-split', '');
-    applySplit(null);
+    state.sketchMax = !state.sketchMax;
+    prefSet('sketch-max', state.sketchMax ? '1' : '0');
+    applySketchMax();
     splitDone();
-    toast('Skizze und Liste wieder in der Standardbreite.');
+    toast(state.sketchMax ? 'Skizze bis zum unteren Fensterrand – Doppelklick auf den Griff: zurück.' : 'Skizze wieder in normaler Höhe.');
   });
   split.addEventListener('keydown', (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home') return;
@@ -2506,11 +2533,20 @@ function initSplit() {
 
 function initWide() {
   applyWide(prefGet('wide') === '1');
+  state.sketchMax = prefGet('sketch-max') === '1';
   initSplit();
+  // Fenster- und Zoomänderung: Höhe der grossen Skizze nachführen
+  let maxTimer = null;
+  window.addEventListener('resize', () => {
+    if (!state.sketchMax) return;
+    clearTimeout(maxTimer);
+    maxTimer = setTimeout(() => { applySketchMax(); splitDone(); }, 120);
+  });
   $('wideButton').addEventListener('click', () => {
     const on = !document.documentElement.classList.contains('wide');
     prefSet('wide', on ? '1' : '0');
     applyWide(on);
+    applySketchMax();
     // Skizze an die neue Spaltenbreite anpassen (der ResizeObserver tut das auch, hier ohne Verzögerung)
     splitDone();
     toast(on ? 'Breitbild: Eingabe, Skizze und Liste nebeneinander.' : 'Liste wieder unter der Skizze.');
@@ -2559,7 +2595,10 @@ async function init() {
   initMoreMenu();
   initWide();
   // Zoomfaktor als CSS-Variable: die klebende Eingabespalte rechnet damit ihre Höhe (sonst endet sie bei 90 % zu früh)
-  const setZoomVar = (z) => document.documentElement.style.setProperty('--app-zoom', String(Number(z) || 1));
+  const setZoomVar = (z) => {
+    document.documentElement.style.setProperty('--app-zoom', String(Number(z) || 1));
+    if (state.sketchMax) requestAnimationFrame(() => { applySketchMax(); splitDone(); });
+  };
   initZoom($('zoomControl'), setZoomVar);
   setZoomVar(document.documentElement.style.zoom || 1);
   initJumpBar();
@@ -2705,6 +2744,7 @@ async function init() {
   collapseHeadIfFilled();
   restoreFileHandle(); // Strg+S speichert wieder in die zuletzt gewählte Datei dieses Projekts
   watchSketchSize();
+  if (state.sketchMax) { applySketchMax(); splitDone(); }
 }
 
 // Skizze neu zeichnen, wenn sich ihre Breite ändert (Handy drehen, Fenster ziehen, A− / A+): sonst blieben Masse,
