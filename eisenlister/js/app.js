@@ -22,6 +22,7 @@ import { exampleModel } from './example.js';
 import { sshvFigure, figureText, SSHV_SOURCE } from './figure.js';
 import { summarizeMatten } from './matten.js';
 import { createMattenUi } from './matten-ui.js';
+import { paletteIcon, freeFormIcon, STAR_SVG } from './palette-icons.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = escapeHtml;
@@ -309,19 +310,17 @@ function paletteOrder() {
   return [...fav.map(templateById), ...TEMPLATES.filter((t) => !fav.includes(t.id))];
 }
 
-const tileSvgs = new Map(); // Kachel-Skizzen ändern sich nie
-
+// Formpalette (Variante D2 «Stahl fein»): zwei Spalten, Stahl-Piktogramm auf heller Platte (palette-icons.js), voller
+// Name, Stern unten rechts als eigener Knopf (per Tastatur und auf Touch erreichbar); Freie Form über die ganze Breite
 function renderPalette() {
   const current = state.draft.form.vorlage || FREE_ID;
   const tiles = paletteOrder().map((tpl) => {
-    if (!tileSvgs.has(tpl.id)) tileSvgs.set(tpl.id, compactSvg(toSchenkel(tpl, defaultParams(tpl)), 10, 'd3', { width: 120, height: 62, labels: false, stroke: 3, maxScale: 0.12, autoRotate: false, pad: 8 }));
-    const svg = tileSvgs.get(tpl.id);
     const fav = state.profile.favoriten.includes(tpl.id);
-    // Stern als eigener Knopf neben der Kachel (nicht darin): per Tastatur und auf Touch erreichbar
-    return `<div class="tile-wrap"><button type="button" class="tile${current === tpl.id ? ' on' : ''}" data-tpl="${tpl.id}" aria-pressed="${current === tpl.id}" title="${esc(tpl.name)}${tpl.sshvNr && tpl.sshvNr !== 'Fix' ? ` (SSHV ${tpl.sshvNr} · BG ${tpl.bg})` : ''}">${svg}<span>${esc(tpl.name)}</span></button>`
-      + `<button type="button" class="fav${fav ? ' on' : ''}" data-fav="${tpl.id}" aria-pressed="${fav}" aria-label="${esc(tpl.name)} als Favorit" title="${fav ? 'Aus den Favoriten nehmen' : 'Als Favorit nach vorne'}">★</button></div>`;
+    const meta = tpl.sshvNr && tpl.sshvNr !== 'Fix' ? ` (SSHV ${tpl.sshvNr} · BG ${tpl.bg})` : '';
+    return `<div class="tile-wrap"><button type="button" class="tile${current === tpl.id ? ' on' : ''}" data-tpl="${tpl.id}" aria-pressed="${current === tpl.id}" title="${esc(tpl.name)}${meta}"><span class="plate">${paletteIcon(tpl.id)}</span><span class="nm">${esc(tpl.name)}</span></button>`
+      + `<button type="button" class="fav${fav ? ' on' : ''}" data-fav="${tpl.id}" aria-pressed="${fav}" aria-label="${esc(tpl.name)} als Favorit" title="${fav ? 'Aus den Favoriten nehmen' : 'Als Favorit nach vorne'}">${STAR_SVG}</button></div>`;
   });
-  tiles.push(`<div class="tile-wrap"><button type="button" class="tile free${current === FREE_ID ? ' on' : ''}" data-tpl="${FREE_ID}" aria-pressed="${current === FREE_ID}" title="Beliebige Form aus Schenkeln und Winkeln"><svg viewBox="0 0 120 62" width="120" height="62"><path d="M12 48 L40 18 L70 40 L104 14" fill="none" stroke="#4b5563" stroke-width="3" stroke-dasharray="6 4" stroke-linejoin="round"/></svg><span>Freie Form</span></button></div>`);
+  tiles.push(`<div class="tile-wrap free"><button type="button" class="tile free${current === FREE_ID ? ' on' : ''}" data-tpl="${FREE_ID}" aria-pressed="${current === FREE_ID}" title="Beliebige Form aus Schenkeln und Winkeln">${freeFormIcon()}<span class="nm">Freie Form – beliebige Schenkel und Winkel</span></button></div>`);
   // Fokus auf einem Stern bleibt nach dem Neuzeichnen auf demselben Stern (Tastatur)
   const focusFav = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.fav : null;
   $('palette').innerHTML = tiles.join('');

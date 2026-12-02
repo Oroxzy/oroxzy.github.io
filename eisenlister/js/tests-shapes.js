@@ -2,6 +2,8 @@
 import { TEMPLATES, templateById, toSchenkel, defaultParams, matchTemplate, recognize, legParam, bendParam, paramsFromSchenkel } from './shapes.js';
 import { sumLegsMm, checkPosition, isFix } from './rebar-core.js';
 
+import { paletteIcon, freeFormIcon } from './palette-icons.js';
+
 export function testGroups() {
   const checks = [];
   checks.push({ ok: TEMPLATES.length >= 10 && TEMPLATES.length <= 15, text: `Palette mit ${TEMPLATES.length} Formen (10–15)` });
@@ -31,5 +33,8 @@ export function testGroups() {
   checks.push({ ok: legParam(b, 3) === 'A' && legParam(b, 0) === 'H', text: 'Bügel: Schenkel 4 hängt an A, Schenkel 1 an H (Ziehen ändert beide)' });
   checks.push({ ok: bendParam(templateById('kroepfung'), 0).sign === -1 && bendParam(templateById('kroepfung'), 1).key === 'α' && bendParam(b, 0) === null, text: 'Winkel-Parameter mit Vorzeichen, feste Winkel ohne' });
   checks.push({ ok: paramsFromSchenkel(b, [{ L: 1, A: 0 }]) === null, text: 'falsche Schenkelzahl: keine Parameter' });
+  const icons = TEMPLATES.map((t) => [t.id, paletteIcon(t.id)]);
+  const badIcons = icons.filter(([, s]) => !s.startsWith('<svg') || s.includes('NaN') || s.length < 400).map(([id]) => id);
+  checks.push({ ok: badIcons.length === 0 && paletteIcon('gibtsnicht') === '' && freeFormIcon().includes('stroke-dasharray'), text: `Palette: Stahl-Piktogramm für alle ${TEMPLATES.length} Formen${badIcons.length ? ` (fehlerhaft: ${badIcons.join(', ')})` : ''}` });
   return [{ title: 'Formpalette', checks }];
 }
