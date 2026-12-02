@@ -507,5 +507,3 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
 .sketch-roll kbd { font: 600 10.5px/1 system-ui, sans-serif; padding: 1px 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; color: var(--muted); margin-left: 2px; }
 .sketch-box.envelope { cursor: default; }
 
-/* Breitbild «Skizze bis zum unteren Rand» (Doppelklick auf den Griff): die Zeichenfläche füllt die feste Höhe */
-html.sketch-max #sketchBox svg, html.sketch-max #matSketch svg { height: 100%; }

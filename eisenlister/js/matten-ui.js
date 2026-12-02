@@ -99,7 +99,8 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     $('matIssues').innerHTML = checkMatte(draft, { sorte: liste().sorte }).map((m) => `<li class="${m.level}">${esc(m.text)}</li>`).join('');
     const box = $('matSketch');
     const w = Math.max(300, Math.round(box.clientWidth || 560));
-    // Breitbild «bis zum unteren Rand»: so hoch wie die Box, sonst nach der Breite
+    // Breitbild «bis zum unteren Rand»: im Seitenverhältnis ohne Obergrenze (die Breite wählt dann app.js)
+    // Breitbild «bis zum unteren Rand»: so hoch wie die Box (app.js setzt die Höhe), sonst nach der Breite
     const h = box.style.height && box.clientHeight > 200 ? Math.round(box.clientHeight) : Math.round(Math.max(240, Math.min(460, w * 0.62)));
     box.innerHTML = matteSvg(draft, { width: w, height: h, fixedSize: false });
     const svg = box.firstElementChild;

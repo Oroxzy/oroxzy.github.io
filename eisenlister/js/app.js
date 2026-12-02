@@ -1465,8 +1465,10 @@ async function editPosition(id) {
 // ---------- Skizze, Kennzahlen, Hinweise ----------
 function sketchSize() {
   const w = $('sketchBox').clientWidth || 760;
-  // Breitbild mit «Skizze bis zum unteren Rand»: Zeichenfläche so gross wie die Box (1 Einheit = 1 px)
-  if ($('sketchBox').style.height && $('sketchBox').clientHeight > 200) return { width: Math.round(w), height: Math.round($('sketchBox').clientHeight) };
+  // «bis zum unteren Rand»: Zeichenfläche im Seitenverhältnis der Box; ab 700 px Breite 760 Einheiten breit, damit
+  // Zahlen und Griffe mit der Skizze grösser werden (wie beim Ziehen)
+  const h = $('sketchBox').style.height ? $('sketchBox').clientHeight : 0;
+  if (h > 200) return w >= 700 ? { width: 760, height: Math.round((760 * h) / w) } : { width: Math.round(w), height: Math.round(h) };
   if (w >= 700) return { width: 760, height: 420 };
   const width = Math.max(300, Math.round(w));
   return { width, height: Math.round(Math.max(300, width * 0.78)) };
@@ -1887,7 +1889,7 @@ function renderAllViews() {
 function renderAll() {
   renderHeadFields();
   renderMode();
-  if (state.sketchMax) applySketchMax();
+  if (state.sketchMax && wideActive()) applySketchMax();
   if (isMatList()) matUi.renderEditor(); else renderDraftFields();
   renderAllViews();
 }
@@ -2429,26 +2431,42 @@ function initKeys() {
 
 // ---------- Breitbild-Modus ----------
 // Eingabe | Skizze | Liste nebeneinander (CSS html.wide, nur ab 1400 px Breite wirksam); der Browser merkt es sich
-// Skizze bis zum unteren Fensterrand (nur im Breitbild, wo sie oben klebt): Höhe der Zeichenfläche = sichtbare
-// Fensterhöhe minus Kopfleiste, Kartenkopf und Rand – mit CSS-Zoom in CSS-Pixel umgerechnet
+// Skizze bis zum unteren Fensterrand (nur im Breitbild, wo sie oben klebt): wie von Hand gezogen – der Griff rückt so
+// weit, dass die Skizze in ihrem Seitenverhältnis gerade bis unten reicht (höchstens bis die Liste ihre Mindestbreite hat)
 state.sketchMax = false;
+const wideActive = () => document.documentElement.classList.contains('wide') && getComputedStyle($('wideSplit')).display !== 'none';
+// sichtbare Zeichenfläche und die Höhe, die sie bis zum unteren Fensterrand hat (CSS-Pixel, Zoom herausgerechnet)
+function maxBox() {
+  const box = $(isMatList() ? 'matSketch' : 'sketchBox');
+  const card = box.closest('.card');
+  const cr = card.getBoundingClientRect();
+  const br = box.getBoundingClientRect();
+  const z = card.offsetWidth ? cr.width / card.offsetWidth : 1;
+  const topbar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 62;
+  const head = (br.top - cr.top) / z; // Kartenkopf über der Zeichenfläche
+  const below = (cr.bottom - br.bottom) / z; // Rand und Hinweise darunter
+  return { box, card, height: Math.max(280, Math.round(window.innerHeight / z - (topbar + 12) - head - below - 12)) };
+}
+// Anteil der Skizze, bei dem sie für diese Höhe breit genug ist (Seitenverhältnis wie beim Ziehen: 0.78, Matten 0.62);
+// höchstens bis die Liste ihre Mindestbreite hat
+function maxRatio() {
+  const { box, card, height } = maxBox();
+  const w = height / (isMatList() ? 0.62 : 0.78);
+  const res = document.querySelector('.results');
+  const avail = res.clientWidth - 20 - 12;
+  const maxR = Math.min(SPLIT_MAX, (avail - 420) / avail);
+  return Math.max(SPLIT_MIN, Math.min(maxR, (w + card.offsetWidth - box.clientWidth) / avail));
+}
+// «bis zum unteren Rand»: erst so breit wie nötig (Griff rückt), dann reicht die Zeichenfläche bis unten; die Zeichnung
+// wird darin im Massstab vergrössert (sketchSize: Zeichenfläche im Seitenverhältnis der Box)
 function applySketchMax() {
-  const on = state.sketchMax && document.documentElement.classList.contains('wide') && getComputedStyle($('wideSplit')).display !== 'none';
+  const on = state.sketchMax && wideActive();
   document.documentElement.classList.toggle('sketch-max', on);
-  for (const id of ['sketchBox', 'matSketch']) {
-    const box = $(id);
-    box.style.height = '';
-    if (!on || box.offsetParent === null) continue;
-    const card = box.closest('.card');
-    const cr = card.getBoundingClientRect();
-    const br = box.getBoundingClientRect();
-    const z = card.offsetWidth ? cr.width / card.offsetWidth : 1;
-    const topbar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 62;
-    const head = br.top - cr.top; // Kartenkopf über der Zeichenfläche (sichtbare Pixel)
-    const below = cr.bottom - br.bottom; // Rand und Hinweise darunter
-    const avail = window.innerHeight - (topbar + 12) * z - head - below - 12 * z;
-    box.style.height = `${Math.max(280, Math.round(avail / z))}px`;
-  }
+  for (const id of ['sketchBox', 'matSketch']) $(id).style.height = '';
+  if (!on) return;
+  for (let k = 0; k < 2; k++) applySplit(maxRatio()); // zwei Runden: der Kartenkopf kann mit der Breite umbrechen
+  const { box, height } = maxBox();
+  box.style.height = `${height}px`;
 }
 
 function applyWide(on) {
@@ -2500,9 +2518,15 @@ function initSplit() {
     drag.r = ratioAt(event.clientX);
     applySplit(drag.r);
   });
+  const manual = () => {
+    if (!state.sketchMax) return;
+    state.sketchMax = false;
+    prefSet('sketch-max', '0');
+    applySketchMax(); // Höhe wieder automatisch
+  };
   const end = () => {
     if (!drag) return;
-    if (drag.r) prefSet('wide-split', drag.r.toFixed(3));
+    if (drag.r) { prefSet('wide-split', drag.r.toFixed(3)); manual(); }
     drag = null;
     split.classList.remove('dragging');
     document.documentElement.classList.remove('split-dragging');
@@ -2515,13 +2539,22 @@ function initSplit() {
   split.addEventListener('dblclick', () => {
     state.sketchMax = !state.sketchMax;
     prefSet('sketch-max', state.sketchMax ? '1' : '0');
-    applySketchMax();
+    if (state.sketchMax) {
+      prefSet('wide-split-prev', prefGet('wide-split') || ''); // für den Weg zurück
+      applySketchMax();
+    } else {
+      const prev = Number(prefGet('wide-split-prev'));
+      prefSet('wide-split', prev ? prev.toFixed(3) : '');
+      applySketchMax(); // aus: Höhe der Zeichenfläche wieder automatisch
+      applySplit(prev || null);
+    }
     splitDone();
-    toast(state.sketchMax ? 'Skizze bis zum unteren Fensterrand – Doppelklick auf den Griff: zurück.' : 'Skizze wieder in normaler Höhe.');
+    toast(state.sketchMax ? 'Skizze so gross, dass sie bis zum unteren Fensterrand reicht – Doppelklick auf den Griff: zurück.' : 'Skizze wieder in der vorherigen Grösse.');
   });
   split.addEventListener('keydown', (event) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home') return;
     event.preventDefault();
+    manual();
     if (event.key === 'Home') { prefSet('wide-split', ''); applySplit(null); splitDone(); return; }
     const cur = Number(prefGet('wide-split')) || 0.39;
     const r = Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, cur + (event.key === 'ArrowRight' ? 0.03 : -0.03)));
