@@ -2,6 +2,7 @@
 //
 //   mattenLage(m)  Lage aller Stäbe (mm): Listenmatte nach barLayout(), Lagermatten nach der Händlerliste Debrunner Acifer
 //                  (Stückzahlen aus kg/Matte nachgerechnet; Z-Matten mit Randsparzone, Lage der 30-cm-Felder quer angenommen)
+//   eckMasse(lay)  Teilung und Überstand an der Ecke unten rechts des Stücks (was die Lupe bemasst)
 //   matteSvg(m, { width, height, small })  grosse Skizze: ab 420 px «Übersicht und Lupe» (Variante B), schmaler «Matte im
 //                  Massrahmen» (Variante A); small = Miniskizze für Liste und Druck (reine Linien, schwarz-weiss druckbar)
 import { katalogById, barLayout } from './matten.js';
@@ -10,6 +11,8 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const cmT = (mm) => { const v = Math.round(mm) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
 const mT = (mm) => (mm / 1000).toFixed(2);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const pos = (v, def) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : def);
 
 // =====================================================================================================================
 // 1. Stablage einer Matte (mm). ys = Längsstäbe (Lage über die Breite B), xs = Querstäbe (Lage über die Länge L).
@@ -20,23 +23,35 @@ const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 //      HX        n = Format / 150, Überstand 75 in beiden Richtungen (HX 257.63: 14 × 6.3 + 42 × 2.1 = 176.4 m ✓)
 //      Z         längs 18 Stäbe: je Rand 4 dünne Stäbe im Abstand 100 (Randsparzone), dazwischen 10 dicke Stäbe
 //                150/150/150/100/100/50/100/100/150/150/150 – Summe mit 2 × 25 Überstand = 2000 ✓;
-//                quer 30 Stäbe (5 m), Teilung 150 mit vier 300er-Feldern. Deren Lage ist NICHT belegt (sicher: false).
+//                quer 30 Stäbe (5 m) bzw. 37 (6 m), Teilung 150 mit 300er-Feldern. Deren Lage ist NICHT belegt
+//                (sicher: false).
+//    Ergebnis: { FL, FB  Format, wie es gezeichnet wird (Länge waagrecht)
+//                xs, ys  alle Stäbe des Formats [{ p, ds }]
+//                L, B    das Stück (ganze Matte oder Zuschnitt, höchstens das Format), px, py seine Stäbe
+//                cut     Zuschnitt; gedreht = das Stück liegt quer in der Matte (L des Stücks längs der Mattenbreite):
+//                        dann sind Format und Stäbe schon mitgedreht – ys laufen immer parallel zu L des Stücks
+//                sicher  false = Lage der Querstäbe angenommen (Z-Matten); schematisch = Typ ohne Katalog (Ø unbekannt)
+//                zmatte, txtL, txtQ  Text «Ø / Teilung» der Stäbe parallel zu L bzw. quer dazu }
 // =====================================================================================================================
 const Z_LAENGS = [25, 125, 225, 325, 475, 625, 775, 875, 975, 1025, 1125, 1225, 1375, 1525, 1675, 1775, 1875, 1975];
 const run = (start, gaps) => { const out = [start]; for (const g of gaps) out.push(out[out.length - 1] + g); return out; };
 const rep = (n, v) => Array(n).fill(v);
 export function mattenLage(m) {
   const uni = (n, ue, e, ds) => Array.from({ length: n }, (_, i) => ({ p: ue + i * e, ds }));
-  if (m.art === 'liste') {
-    const l = barLayout(m.B, m.laengs.e);
-    const q = barLayout(m.L, m.quer.e);
-    return { FL: m.L, FB: m.B, ys: uni(l.n, l.ue, m.laengs.e, m.laengs.ds), xs: uni(q.n, q.ue, m.quer.e, m.quer.ds), sicher: true, cut: false,
-      txtL: `Ø ${m.laengs.ds} / ${m.laengs.e}`, txtQ: `Ø ${m.quer.ds} / ${m.quer.e}` };
+  const L0 = pos(m && m.L, 1000), B0 = pos(m && m.B, 1000);
+  if (m && m.art === 'liste') {
+    const eL = pos(m.laengs && m.laengs.e, 150), eQ = pos(m.quer && m.quer.e, 150);
+    const dL = pos(m.laengs && m.laengs.ds, 8), dQ = pos(m.quer && m.quer.ds, 8);
+    const l = barLayout(B0, eL);
+    const q = barLayout(L0, eQ);
+    const ys = uni(l.n, l.ue, eL, dL), xs = uni(q.n, q.ue, eQ, dQ);
+    return { FL: L0, FB: B0, L: L0, B: B0, ys, xs, py: ys, px: xs, sicher: true, cut: false, gedreht: false, schematisch: false, zmatte: false,
+      txtL: `Ø ${dL} / ${eL}`, txtQ: `Ø ${dQ} / ${eQ}` };
   }
-  const k = katalogById(m.katalog);
-  const FL = m.formatL, FB = m.formatB;
+  const k = katalogById(m && m.katalog);
+  let FL = pos(m && m.formatL, L0), FB = pos(m && m.formatB, B0);
   const dsOf = (s) => s.replace(/^Ø\s*/, '').split(' / ')[0].split('/').map(Number);
-  let xs, ys, sicher = true, txtL, txtQ;
+  let xs, ys, sicher = true, zmatte = false, txtL, txtQ;
   if (k && k.familie.startsWith('Z')) {
     const [dick, duenn] = dsOf(k.laengs);
     const dq = dsOf(k.quer)[0];
@@ -44,6 +59,7 @@ export function mattenLage(m) {
     const gaps = FL === 5000 ? [...rep(3, 150), 300, 300, ...rep(19, 150), 300, 300, ...rep(3, 150)] : [...rep(3, 150), 300, ...rep(14, 150), 300, ...rep(13, 150), 300, ...rep(3, 150)];
     xs = run(FL === 5000 ? 25 : 75, gaps).map((p) => ({ p, ds: dq }));
     sicher = false;
+    zmatte = true;
     txtL = `Ø ${dick}/${duenn} / 100/150`;
     txtQ = `Ø ${dq} / 150`;
   } else {
@@ -55,8 +71,24 @@ export function mattenLage(m) {
     txtL = `Ø ${d} / ${e}`;
     txtQ = `Ø ${dq} / ${e}`;
   }
-  const cut = m.L !== FL || m.B !== FB;
-  return { FL, FB, ys, xs, sicher, cut, txtL, txtQ };
+  // Zuschnitt, der nur quer in die Matte passt (checkMatte lässt das zu): Format und Stäbe mitdrehen
+  const gedreht = !(L0 <= FL && B0 <= FB) && L0 <= FB && B0 <= FL;
+  if (gedreht) { [FL, FB] = [FB, FL]; [xs, ys] = [ys, xs]; [txtL, txtQ] = [txtQ, txtL]; }
+  const L = Math.min(L0, FL), B = Math.min(B0, FB);
+  const cut = L !== FL || B !== FB;
+  // Stäbe des Stücks: was ganz im Stück liegt (ein Stab genau auf der Schnittkante fällt weg)
+  const px = xs.filter((b) => b.p + b.ds / 2 <= L + 1e-6), py = ys.filter((b) => b.p + b.ds / 2 <= B + 1e-6);
+  return { FL, FB, L, B, ys, xs, px, py, sicher, cut, gedreht, schematisch: !k, zmatte, txtL, txtQ };
+}
+
+// Ecke unten rechts des Stücks: letzte Teilung (e) und Überstand (ue) je Richtung in mm; x = längs L (Querstäbe),
+// y = über die Breite (Längsstäbe). null, wo es keinen bzw. nur einen Stab gibt.
+export function eckMasse(lay) {
+  const f = (list, len) => {
+    const b = list[list.length - 1], a = list[list.length - 2];
+    return { e: a && b ? b.p - a.p : null, ue: b ? len - b.p : null, ue0: list.length ? list[0].p : null };
+  };
+  return { x: f(lay.px, lay.L), y: f(lay.py, lay.B) };
 }
 
 // =====================================================================================================================
@@ -82,6 +114,20 @@ function steelLines(segs, w, horiz, { ribs = true, shadow = true } = {}) {
   }
   return s + P(-w * 0.23, ST.glint, Math.max(0.4, w * 0.13), ' stroke-opacity="0.9"');
 }
+// Strichfolge für die Kontaktschatten: an jeder Stelle c (px ab Stabanfang) ein Strich der Länge on. Die Lücken werden
+// gegen die Summe der schon ausgegebenen (gerundeten) Werte gerechnet – sonst läuft die Folge bei vielen Stäben weg.
+export function kontaktFolge(stellen) {
+  const dash = [0];
+  let sum = 0;
+  for (const { c, on } of stellen) {
+    const gap = r1(Math.max(0, c - on / 2 - sum));
+    const len = r1(Math.max(0.1, c + on / 2 - (sum + gap)));
+    dash.push(gap, len);
+    sum = r1(sum + gap + len);
+  }
+  dash.push(0, 99999);
+  return dash;
+}
 // Gitter: xs/ys [{ p, ds }] in mm, Ausschnitt [mx0, mx1] × [my0, my1] in mm, abgebildet ab (x0, y0) mit Massstab k.
 // wOf(ds) = Stabbreite px. Die Längsstäbe liegen oben (oben = 'laengs') und werfen an jeder Kreuzung einen
 // Kontaktschatten auf den Querstab – als EINE gestrichelte Linie je Stabdicke (Strichfolge aus den Querstab-Lagen).
@@ -98,10 +144,7 @@ function steelGrid({ xs, ys, mx0 = 0, my0 = 0, mx1, my1, x0, y0, k, wOf, oben = 
   let contact = '';
   const along = (b) => (upH ? X(b.p) - X(mx0) : Y(b.p) - Y(my0));
   if (lower.length && upper.length && lower.length * upper.length < 6000) {
-    const dash = [0];
-    let pos = 0;
-    for (const b of lower) { const on = wOf(b.ds) + 1.4; const c = along(b); dash.push(r1(Math.max(0, c - on / 2 - pos)), r1(on)); pos = c + on / 2; }
-    dash.push(0, 99999);
+    const dash = kontaktFolge(lower.map((b) => ({ c: along(b), on: wOf(b.ds) + 1.4 })));
     contact = groups(upper).map(([ds, bars]) => {
       const w = wOf(ds);
       if (w < 1.7) return '';
@@ -117,8 +160,10 @@ function steelGrid({ xs, ys, mx0 = 0, my0 = 0, mx1, my1, x0, y0, k, wOf, oben = 
 // =====================================================================================================================
 const FONT = 'font-family="Arial, Helvetica, sans-serif"';
 const tw = (t, size) => String(t).length * size * 0.56;
-function pill(x, y, txt, { size = 13, h = 21, color = '#1f2933', stroke = '#cbd5e1', fill = '#ffffff', weight = 650 } = {}) {
-  const w = Math.max(h + 4, tw(txt, size) + 14);
+const pillW = (txt, { size = 13, h = 21, padX = 14 } = {}) => Math.max(h + 4, tw(txt, size) + padX);
+function pill(x, y, txt, o = {}) {
+  const { size = 13, h = 21, color = '#1f2933', stroke = '#cbd5e1', fill = '#ffffff', weight = 650 } = o;
+  const w = pillW(txt, o);
   return `<rect x="${r1(x - w / 2)}" y="${r1(y - h / 2)}" width="${r1(w)}" height="${h}" rx="${h / 2}" fill="${fill}" stroke="${stroke}"/><text x="${r1(x)}" y="${r1(y + size * 0.35)}" text-anchor="middle" font-size="${size}" font-weight="${weight}" fill="${color}">${esc(txt)}</text>`;
 }
 const DIM = '#64748b';
@@ -129,123 +174,184 @@ function dimV(x, ya, yb, txt, o = {}) {
   return `<path d="M${r1(x)} ${r1(ya)}V${r1(yb)}M${r1(x - 5)} ${r1(ya)}h10M${r1(x - 5)} ${r1(yb)}h10" fill="none" stroke="${o.line || DIM}" stroke-width="1"/>${pill(x + (o.dx || 0), (ya + yb) / 2 + (o.dy || 0), txt, o)}`;
 }
 const label = (x, y, txt, { size = 11.5, color = '#526071', anchor = 'start', weight = 400 } = {}) => `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}" font-weight="${weight}" fill="${color}">${esc(txt)}</text>`;
-// sichtbare Stabbreite: massstäblich, aber mindestens so breit, dass man Stahl sieht; dickere Ø bleiben dicker;
-// nie mehr als 45 % der kleinsten Teilung (dichte Matten laufen sonst zu)
+// Textstücke [{ t, icon?: 'h' | 'v', strong? }] auf Zeilen der Breite maxW verteilen (ein Stück bricht nie um)
+function flow(items, maxW, size = 11.5, gap = 14) {
+  const lines = [[]];
+  let x = 0;
+  for (const it of items) {
+    const w = (it.icon ? 22 : 0) + tw(it.t, size);
+    if (x > 0 && x + w > maxW) { lines.push([]); x = 0; }
+    lines[lines.length - 1].push({ ...it, x, w });
+    x += w + gap;
+  }
+  return lines;
+}
+const drawFlow = (lines, x0, y0, { size = 11.5, lh = 15 } = {}) => lines.map((line, i) => line.map((it) => {
+  const y = y0 + i * lh;
+  const icon = it.icon === 'h' ? `<path d="M${r1(x0 + it.x)} ${r1(y - 4)}h16" stroke="${ST.edge}" stroke-width="3"/>` : it.icon === 'v' ? `<path d="M${r1(x0 + it.x + 8)} ${r1(y - 11)}v14" stroke="${ST.edge}" stroke-width="3"/>` : '';
+  return icon + label(x0 + it.x + (it.icon ? 22 : 0), y, it.t, { size, color: it.strong ? '#1f2933' : '#526071' });
+}).join('')).join('');
+// sichtbare Stabbreite: massstäblich, aber mindestens so breit, dass man Stahl sieht; dickere Ø bleiben dicker.
+// Bei dichten Matten werden ALLE Stäbe im gleichen Verhältnis schmaler (dickster Stab höchstens 45 % der engen
+// Teilung) – so bleiben verschiedene Ø unterscheidbar. Die eine 5-cm-Teilung der Z-Matte zählt dabei nicht.
 const widthFn = (k, lay, min = 1.9) => {
-  const gaps = (list) => { let g = Infinity; for (let i = 1; i < list.length; i++) g = Math.min(g, list[i].p - list[i - 1].p); return g; };
+  const gaps = (list) => { const g = []; for (let i = 1; i < list.length; i++) g.push(list[i].p - list[i - 1].p); g.sort((a, b) => a - b); return g.length ? g[Math.min(1, g.length - 1)] : Infinity; };
+  const base = (ds) => Math.max(ds * k, min + 0.3 * (ds - 4));
+  const dsMax = Math.max(1, ...lay.xs.map((b) => b.ds), ...lay.ys.map((b) => b.ds));
   const cap = Math.max(0.9, Math.min(gaps(lay.xs), gaps(lay.ys)) * k * 0.45);
-  return (ds) => Math.min(cap, Math.max(ds * k, min + 0.3 * (ds - 4)));
+  const f = Math.min(1, cap / base(dsMax));
+  return (ds) => Math.max(0.6, base(ds) * f);
 };
 const RUST = '#c2410c';
 const svgOpen = (w, h) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" ${FONT}>`;
-const titleOf = (m) => (m.art === 'liste' ? 'Listenmatte' : m.typ);
+const titleOf = (m) => (m.art === 'liste' ? 'Listenmatte' : (m.typ || 'Lagermatte'));
 
 // Zuschnitt: ganze Matte als blasse Strichzeichnung, Schnittkanten rostfarben gestrichelt
-function ghost(lay, m, x0, y0, k) {
+function ghost(lay, x0, y0, k) {
+  const { L, B } = lay;
   const X = (p) => r1(x0 + p * k), Y = (p) => r1(y0 + p * k);
+  const inY = new Set(lay.py), inX = new Set(lay.px);
   let d = '';
-  for (const b of lay.ys) d += b.p <= m.B ? `M${X(m.L)} ${Y(b.p)}H${X(lay.FL)}` : `M${X(0)} ${Y(b.p)}H${X(lay.FL)}`;
-  for (const b of lay.xs) d += b.p <= m.L ? (m.B < lay.FB ? `M${X(b.p)} ${Y(m.B)}V${Y(lay.FB)}` : '') : `M${X(b.p)} ${Y(0)}V${Y(lay.FB)}`;
+  for (const b of lay.ys) { if (!inY.has(b)) d += `M${X(0)} ${Y(b.p)}H${X(lay.FL)}`; else if (L < lay.FL) d += `M${X(L)} ${Y(b.p)}H${X(lay.FL)}`; }
+  for (const b of lay.xs) { if (!inX.has(b)) d += `M${X(b.p)} ${Y(0)}V${Y(lay.FB)}`; else if (B < lay.FB) d += `M${X(b.p)} ${Y(B)}V${Y(lay.FB)}`; }
   let cutLine = '';
-  if (m.L < lay.FL) cutLine += `M${X(m.L)} ${r1(y0 - 7)}V${r1(y0 + Math.min(m.B, lay.FB) * k + 7)}`;
-  if (m.B < lay.FB) cutLine += `M${r1(x0 - 7)} ${Y(m.B)}H${r1(x0 + m.L * k + 7)}`;
+  if (L < lay.FL) cutLine += `M${X(L)} ${r1(y0 - 7)}V${r1(y0 + B * k + 7)}`;
+  if (B < lay.FB) cutLine += `M${r1(x0 - 7)} ${Y(B)}H${r1(x0 + L * k + 7)}`;
   return `<path d="${d}" fill="none" stroke="#c3ccd6" stroke-width="1"/><rect x="${X(0)}" y="${Y(0)}" width="${r1(lay.FL * k)}" height="${r1(lay.FB * k)}" fill="none" stroke="#94a3b8" stroke-dasharray="4 3"/>`
     + `<path d="${cutLine}" fill="none" stroke="${RUST}" stroke-width="1.4" stroke-dasharray="6 3"/>`;
 }
-const pieceLayout = (lay, m) => ({ xs: lay.xs.filter((b) => b.p <= m.L), ys: lay.ys.filter((b) => b.p <= m.B) });
-const ueText = (lay, m) => {
-  const p = pieceLayout(lay, m);
-  const f = (list, len) => (list.length ? [list[0].p, len - list[list.length - 1].p] : [0, 0]);
-  const [a, b] = f(p.xs, m.L); const [c, d] = f(p.ys, m.B);
-  const two = (u, v) => (Math.abs(u - v) < 0.5 ? cmT(u) : `${cmT(u)}/${cmT(v)}`);
-  return `Überstand Längsstäbe ${two(a, b)} · Querstäbe ${two(c, d)} cm`;
+// Überstände als Textstücke: Längsstäbe über den ersten/letzten Querstab hinaus, Querstäbe ebenso
+const ueTeile = (lay) => {
+  const e = eckMasse(lay);
+  const two = (o) => (o.ue === null ? null : Math.abs(o.ue0 - o.ue) < 0.5 ? cmT(o.ue) : `${cmT(o.ue0)}/${cmT(o.ue)}`);
+  const a = two(e.x), b = two(e.y);
+  const out = [];
+  if (a !== null) out.push({ t: `Überstand Längsstäbe ${a} cm` });
+  if (b !== null) out.push({ t: `${a !== null ? '' : 'Überstand '}Querstäbe ${b} cm` });
+  if (!out.length) out.push({ t: 'Kein Stab im Stück' });
+  return out;
 };
+const hinweise = (lay) => [
+  ...(lay.gedreht ? [{ t: 'Stück liegt quer in der Matte' }] : []),
+  ...(lay.sicher ? [] : [{ t: 'Querfelder 30 cm: Lage angenommen' }]),
+  ...(lay.schematisch ? [{ t: 'Stäbe schematisch (Typ ohne Katalog)' }] : []),
+];
 
 // =====================================================================================================================
-// Variante A – «Matte im Massrahmen»: die ganze Matte gross im Stahl-Look, Masse als Pillen, eine Zeile Kennwerte
+// Variante A – «Matte im Massrahmen»: die ganze Matte gross im Stahl-Look, Masse als Pillen, oben die Kennwerte
+// (auf so viele Zeilen verteilt, wie die Breite verlangt)
 // =====================================================================================================================
 function varA(m, { width = 560, height = 360 } = {}) {
   const lay = mattenLage(m);
-  const padL = 26, padR = 58, padT = 50, padB = 46;
-  const k = Math.min((width - padL - padR) / lay.FL, (height - padT - padB) / lay.FB);
+  const { L, B } = lay;
+  const padL = 26, padR = 58, padB = 46;
+  const kenn = lay.schematisch ? [] : [{ icon: 'h', strong: true, t: `längs ${lay.py.length} × ${lay.txtL}` }, { icon: 'v', strong: true, t: `quer ${lay.px.length} × ${lay.txtQ}` }];
+  const items = [...kenn, ...(lay.cut ? [{ t: `Zuschnitt aus ${titleOf(m)} ${mT(lay.gedreht ? lay.FB : lay.FL)} × ${mT(lay.gedreht ? lay.FL : lay.FB)} m` }] : []), ...(lay.schematisch ? [] : ueTeile(lay)), ...hinweise(lay)];
+  const lines = flow(items, width - padL - 12);
+  const padT = 10 + lines.length * 15 + 12;
+  const k = Math.max(1e-4, Math.min((width - padL - padR) / lay.FL, (height - padT - padB) / lay.FB));
   const x0 = padL + (width - padL - padR - lay.FL * k) / 2;
-  const y0 = padT + (height - padT - padB - lay.FB * k) / 2;
+  const y0 = padT + Math.max(0, (height - padT - padB - lay.FB * k) / 2);
   const wOf = widthFn(k, lay);
-  const p = pieceLayout(lay, m);
   let s = svgOpen(width, height);
-  if (lay.cut) s += ghost(lay, m, x0, y0, k);
-  s += steelGrid({ xs: p.xs, ys: p.ys, mx1: m.L, my1: m.B, x0, y0, k, wOf });
-  // Kennwerte oben: Richtung als kleines Zeichen, Text wie in der Liste (Ø / Teilung in mm)
-  const yT = 20;
-  s += `<path d="M${padL} ${yT - 4}h16" stroke="${ST.edge}" stroke-width="3"/>` + label(padL + 22, yT, `längs ${p.ys.length} × ${lay.txtL}`, { color: '#1f2933', size: 12 });
-  const xq = padL + 22 + tw(`längs ${p.ys.length} × ${lay.txtL}`, 12) + 22;
-  s += `<path d="M${r1(xq + 2)} ${yT - 12}v16" stroke="${ST.edge}" stroke-width="3"/>` + label(xq + 10, yT, `quer ${p.xs.length} × ${lay.txtQ}`, { color: '#1f2933', size: 12 });
-  s += label(padL, yT + 16, (lay.cut ? `Zuschnitt aus ${m.typ} ${mT(lay.FL)} × ${mT(lay.FB)} m · ` : '') + ueText(lay, m) + (lay.sicher ? '' : ' · Lage der vier 30-cm-Felder quer angenommen'), { size: 11 });
+  if (lay.cut) s += ghost(lay, x0, y0, k);
+  s += steelGrid({ xs: lay.px, ys: lay.py, mx1: L, my1: B, x0, y0, k, wOf });
+  s += drawFlow(lines, padL, 20);
   // Masse des Stücks: dicht am Stück (beim Zuschnitt über der blassen ganzen Matte)
-  const yb = y0 + m.B * k + 26;
-  const xr = x0 + m.L * k + 30;
-  s += dimH(x0, x0 + m.L * k, yb, cmT(m.L), { size: 14, h: 24 }) + dimV(xr, y0, y0 + m.B * k, cmT(m.B), { size: 14, h: 24 });
+  s += dimH(x0, x0 + L * k, y0 + B * k + 26, cmT(L), { size: 14, h: 24 }) + dimV(x0 + L * k + 30, y0, y0 + B * k, cmT(B), { size: 14, h: 24 });
   return `${s}</svg>`;
 }
 
 // =====================================================================================================================
-// Variante B – «Übersicht und Lupe»: links die Matte klein, rechts eine Ecke vergrössert und massstäblich (Ø, Teilung,
-// Überstand in cm ablesbar). Bei dichten Matten bleibt die Übersicht ruhig, die Lupe zeigt, was zählt.
+// Variante B – «Übersicht und Lupe»: die Matte klein und ruhig, daneben (bei hoher Fläche darunter) eine Ecke
+// massstäblich vergrössert: Ø, Teilung und Überstand stimmen dort und sind in cm bemasst. Die Lupe zeigt die Ecke unten
+// rechts des Stücks – beim Zuschnitt die Schnittecke (Schnittkanten rostfarben gestrichelt).
 // =====================================================================================================================
 function varB(m, { width = 560, height = 360 } = {}) {
   const lay = mattenLage(m);
-  const p = pieceLayout(lay, m);
-  const D = 236; // Lupe
-  const dx0 = width - D - 14, dy0 = (height - D) / 2 + 12;
-  const padL = 16, padT = 56, padB = 52;
-  const availW = dx0 - padL - 66;
-  const k = Math.min(availW / lay.FL, (height - padT - padB) / lay.FB);
-  const x0 = padL, y0 = padT + (height - padT - padB - lay.FB * k) / 2;
+  const { L, B } = lay;
+  const head = 44;
+  const footLines = flow([...ueTeile(lay), ...hinweise(lay)], width - 32, 11);
+  const foot = 8 + footLines.length * 14;
+  // Unterschrift der Lupe: Ø je Richtung (eine Zeile, wenn sie unter die Lupe passt)
+  const dsList = (list) => [...new Set(list.map((b) => b.ds))];
+  const dsY = dsList(lay.py), dsX = dsList(lay.px);
+  const capL = lay.zmatte && dsY.length > 1 ? `längs Ø ${Math.max(...dsY)}, Rand Ø ${Math.min(...dsY)}` : `längs Ø ${dsY.join('/')}`;
+  const capItems = lay.schematisch ? [{ t: 'Stäbe schematisch' }] : [...(dsY.length ? [{ icon: 'h', strong: true, t: capL }] : []), ...(dsX.length ? [{ icon: 'v', strong: true, t: `quer Ø ${dsX.join('/')}` }] : [])];
+  const stacked = height >= width * 0.8;
+  const padL = 54; // Platz für das Breitenmass links der Matte
+  let D, dx0, dy0, ox0, oy0, ow, oh, capLines;
+  if (!stacked) {
+    const dMax = Math.min(width * 0.42, 440);
+    capLines = flow(capItems, dMax, 11, 12);
+    const capH = 6 + capLines.length * 14;
+    D = clamp(Math.min(dMax, height - foot - 20 - capH), 110, 440);
+    capLines = flow(capItems, D, 11, 12);
+    dx0 = width - D - 12;
+    dy0 = Math.max(4, (height - foot - (16 + D + 6 + capLines.length * 14)) / 2) + 16;
+    ox0 = padL; ow = Math.max(20, dx0 - 22 - ox0); oy0 = head + 4; oh = Math.max(20, height - foot - 36 - oy0);
+  } else {
+    ox0 = padL; ow = width - 16 - ox0; oy0 = head + 4;
+    oh = Math.min((height - head - foot) * 0.4, lay.FB * (ow / lay.FL));
+    const lupeTop = oy0 + oh + 36 + 20;
+    capLines = flow(capItems, width - 32, 11, 12);
+    D = clamp(Math.min(width - 32, height - foot - (6 + capLines.length * 14) - lupeTop), 110, 520);
+    capLines = flow(capItems, D, 11, 12);
+    dx0 = (width - D) / 2; dy0 = lupeTop;
+  }
+  const k = Math.max(1e-4, Math.min(ow / lay.FL, oh / lay.FB));
+  const x0 = stacked ? ox0 + (ow - lay.FL * k) / 2 : ox0;
+  const y0 = oy0 + (oh - lay.FB * k) / 2;
   const wOf = widthFn(k, lay, 1.5);
-  let s = svgOpen(width, height);
-  if (lay.cut) s += ghost(lay, m, x0, y0, k);
-  s += steelGrid({ xs: p.xs, ys: p.ys, mx1: m.L, my1: m.B, x0, y0, k, wOf, ribs: false });
-  s += dimH(x0, x0 + m.L * k, y0 + m.B * k + 24, cmT(m.L), { size: 14, h: 24 }) + dimV(x0 + m.L * k + 28, y0, y0 + m.B * k, cmT(m.B), { size: 14, h: 24 });
-  s += label(padL, 20, lay.cut ? `${m.typ} · Zuschnitt` : titleOf(m), { size: 13, weight: 700, color: '#1f2933' });
-  s += label(padL, 36, lay.cut ? `aus ${mT(lay.FL)} × ${mT(lay.FB)} m` : `${mT(m.L)} × ${mT(m.B)} m`, { size: 11.5 });
-  // Lupe: Ecke unten rechts des Stücks (beim Zuschnitt die Schnittecke), mindestens zwei Felder je Richtung
+  // Ausschnitt der Lupe: mindestens zwei Felder je Richtung (Z-Matte: die ganze Randzone), als Quadrat in mm
   const nb = (list, n) => list.slice(Math.max(0, list.length - n));
-  const lx = nb(p.xs, 3), ly = nb(p.ys, lay.sicher ? 3 : 6);
-  const side = Math.max(m.L - (lx[0] ? lx[0].p : 0), m.B - (ly[0] ? ly[0].p : 0)) * 1.12;
-  const kd = Math.min(1.4, D / side);
-  const mx0 = m.L - D / kd, my0 = m.B - D / kd;
-  const wD = (ds) => Math.max(ds * kd, 2.2);
-  // Rahmen in der Übersicht und Verbindung
-  const fx = x0 + Math.max(0, mx0) * k, fy = y0 + Math.max(0, my0) * k;
-  const fw = x0 + m.L * k - fx, fh = y0 + m.B * k - fy;
-  s += `<rect x="${r1(fx - 2)}" y="${r1(fy - 2)}" width="${r1(fw + 4)}" height="${r1(fh + 4)}" fill="none" stroke="#2563eb" stroke-width="1.2"/>`
-    + `<path d="M${r1(fx + fw + 2)} ${r1(fy - 2)}L${dx0} ${dy0}M${r1(fx + fw + 2)} ${r1(fy + fh + 2)}L${dx0} ${dy0 + D}" fill="none" stroke="#2563eb" stroke-width="0.8" stroke-dasharray="3 3"/>`;
-  s += `<rect x="${dx0}" y="${dy0}" width="${D}" height="${D}" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>`;
-  // Stäbe in der Lupe: Ausschnitt [mx0, L] × [my0, B], 12 px Rand unten/rechts für die Mattenkante
-  const E = 34; // Platz für Masse an der Kante
-  const kx = (D - E) / (D / kd);
-  const gx0 = dx0, gy0 = dy0;
-  s += steelGrid({ xs: p.xs, ys: p.ys, mx0: Math.max(0, m.L - (D - E) / kx), my0: Math.max(0, m.B - (D - E) / kx), mx1: m.L, my1: m.B, x0: gx0 + Math.max(0, (D - E) - m.L * kx), y0: gy0 + Math.max(0, (D - E) - m.B * kx), k: kx, wOf: (ds) => Math.max(ds * kx, 2.2) });
-  const X = (pmm) => gx0 + (D - E) - (m.L - pmm) * kx;
-  const Y = (pmm) => gy0 + (D - E) - (m.B - pmm) * kx;
-  // Masse in der Lupe (cm): letzte Teilung und Überstand je Richtung, Ø als Text am Stab
-  const small = { size: 11, h: 17, weight: 600 };
+  const lx = nb(lay.px, 3), ly = nb(lay.py, lay.zmatte ? 6 : 3);
+  const side = Math.max(lx.length > 1 ? L - lx[0].p : Math.min(L, 400), ly.length > 1 ? B - ly[0].p : Math.min(B, 400), 60) * 1.12;
+  const E = D < 170 ? 30 : 34; // Rand unten/rechts in der Lupe für die Masse
+  const kx = Math.min(1.4, (D - E) / side);
+  const R = (D - E) / kx; // Seitenlänge des Ausschnitts in mm
+  const mx0 = Math.max(0, L - R), my0 = Math.max(0, B - R);
+  const X = (p) => dx0 + (D - E) - (L - p) * kx;
+  const Y = (p) => dy0 + (D - E) - (B - p) * kx;
+
+  let s = svgOpen(width, height);
+  if (lay.cut) s += ghost(lay, x0, y0, k);
+  s += steelGrid({ xs: lay.px, ys: lay.py, mx1: L, my1: B, x0, y0, k, wOf, ribs: false });
+  // Rahmen des Ausschnitts in der Übersicht und Verbindung zur Lupe (unter den Massen, damit keine Linie durch eine
+  // Pille läuft; das Breitenmass steht darum links der Matte)
+  const fx = x0 + mx0 * k, fy = y0 + my0 * k;
+  const fw = Math.max(4, x0 + L * k - fx), fh = Math.max(4, y0 + B * k - fy);
+  const link = stacked
+    ? `M${r1(fx - 2)} ${r1(fy + fh + 2)}L${r1(dx0)} ${r1(dy0)}M${r1(fx + fw + 2)} ${r1(fy + fh + 2)}L${r1(dx0 + D)} ${r1(dy0)}`
+    : `M${r1(fx + fw + 2)} ${r1(fy - 2)}L${r1(dx0)} ${r1(dy0)}M${r1(fx + fw + 2)} ${r1(fy + fh + 2)}L${r1(dx0)} ${r1(dy0 + D)}`;
+  s += `<path d="${link}" fill="none" stroke="#2563eb" stroke-width="0.8" stroke-dasharray="3 3"/>`
+    + `<rect x="${r1(fx - 2)}" y="${r1(fy - 2)}" width="${r1(fw + 4)}" height="${r1(fh + 4)}" fill="none" stroke="#2563eb" stroke-width="1.2"/>`;
+  s += dimH(x0, x0 + L * k, y0 + B * k + 22, cmT(L), { size: 14, h: 24 }) + dimV(x0 - 26, y0, y0 + B * k, cmT(B), { size: 14, h: 24 });
+  s += label(16, 20, lay.cut ? `${titleOf(m)} · Zuschnitt` : titleOf(m), { size: 13, weight: 700, color: '#1f2933' });
+  s += label(16, 36, lay.cut ? `aus ${mT(lay.gedreht ? lay.FB : lay.FL)} × ${mT(lay.gedreht ? lay.FL : lay.FB)} m` : `${mT(L)} × ${mT(B)} m`, { size: 11.5 });
+
+  // Lupe
+  s += `<rect x="${r1(dx0)}" y="${r1(dy0)}" width="${r1(D)}" height="${r1(D)}" rx="6" fill="#ffffff" stroke="#2563eb" stroke-width="1.2"/>`;
+  s += steelGrid({ xs: lay.px, ys: lay.py, mx0, my0, mx1: L, my1: B, x0: X(mx0), y0: Y(my0), k: kx, wOf: (ds) => Math.max(ds * kx, 2.2) });
+  let cutD = '';
+  if (L < lay.FL) cutD += `M${r1(X(L))} ${r1(Math.max(dy0 + 3, Y(my0) - 6))}V${r1(Y(B) + 5)}`;
+  if (B < lay.FB) cutD += `M${r1(Math.max(dx0 + 3, X(mx0) - 6))} ${r1(Y(B))}H${r1(X(L) + 5)}`;
+  if (cutD) s += `<path d="${cutD}" fill="none" stroke="${RUST}" stroke-width="1.4" stroke-dasharray="6 3"/>`;
+  // Masse in der Lupe (cm): letzte Teilung und Überstand je Richtung
+  const small = { size: 11, h: 17, weight: 600, padX: 10 };
+  const ueStyle = { ...small, line: RUST, stroke: '#fdba74', color: '#9a3412', fill: '#fff7ed' };
   const xa = lx[lx.length - 2], xb = lx[lx.length - 1];
   const ya = ly[ly.length - 2], yb = ly[ly.length - 1];
-  const yDim = gy0 + D - 12, xDim = gx0 + D - 13;
-  const ueStyle = { ...small, line: RUST, stroke: '#fdba74', color: '#9a3412', fill: '#fff7ed' };
-  if (xa && xb) s += dimH(X(xa.p), X(xb.p), yDim, cmT(xb.p - xa.p), small);
-  if (xb && m.L - xb.p > 0) { const span = X(m.L) - X(xb.p); const t = cmT(m.L - xb.p); const pw = Math.max(21, tw(t, 11) + 14); s += dimH(X(xb.p), X(m.L), yDim, t, { ...ueStyle, dx: span >= pw + 6 ? 0 : span / 2 + pw / 2 + 3 }); }
-  if (ya && yb) s += dimV(xDim, Y(ya.p), Y(yb.p), cmT(yb.p - ya.p), small);
-  if (yb && m.B - yb.p > 0) { const span = Y(m.B) - Y(yb.p); const t = cmT(m.B - yb.p); const pw = Math.max(21, tw(t, 11) + 14); s += dimV(xDim, Y(yb.p), Y(m.B), t, { ...ueStyle, dx: span >= 21 ? 0 : -(pw / 2 + 9) }); }
-  // Randzone der Z-Matte: Teilungen der dünnen Stäbe mitbemassen
-  if (!lay.sicher && ly.length >= 5) for (let i = ly.length - 2; i >= 1 && i >= ly.length - 5; i--) if (Y(ly[i - 1].p) > gy0 + 8) s += dimV(xDim, Y(ly[i - 1].p), Y(ly[i].p), cmT(ly[i].p - ly[i - 1].p), small);
-  const tag = (x, y, txt) => `<rect x="${r1(x - 3)}" y="${r1(y - 11)}" width="${r1(tw(txt, 11) + 8)}" height="15" rx="3" fill="#ffffff" fill-opacity="0.92"/>` + label(x, y, txt, { size: 11, color: '#1f2933', weight: 600 });
-  if (yb) s += tag(gx0 + 8, Y(yb.p) - 6, `längs Ø ${yb.ds}`);
-  if (!lay.sicher && ly.length > 4) { const t = ly[ly.length - 5]; if (Y(t.p) > gy0 + 20) s += tag(gx0 + 8, Y(t.p) - 6, `längs Ø ${t.ds}`); }
-  if (xb) s += tag(X(xa ? xa.p : xb.p) + 6, gy0 + 16, `quer Ø ${xb.ds}`);
-  s += label(dx0, dy0 - 7, `Ecke vergrössert · Masse in cm` + (lay.cut ? ' · Schnittkante' : ''), { size: 11 });
-  s += label(padL, height - 12, ueText(lay, m), { size: 11 });
+  const yDim = dy0 + D - 12, xDim = dx0 + D - 13;
+  if (xa && xb && X(xa.p) >= dx0 + 4) s += dimH(X(xa.p), X(xb.p), yDim, cmT(xb.p - xa.p), small);
+  if (xb && L - xb.p > 0.5) { const span = X(L) - X(xb.p); const t = cmT(L - xb.p); const pw = pillW(t, small); s += dimH(X(xb.p), X(L), yDim, t, { ...ueStyle, dx: span >= pw + 6 ? 0 : span / 2 + Math.min(pw / 2 + 3, E - pw / 2 - 2) }); }
+  if (ya && yb && Y(ya.p) >= dy0 + 4) s += dimV(xDim, Y(ya.p), Y(yb.p), cmT(yb.p - ya.p), small);
+  if (yb && B - yb.p > 0.5) { const span = Y(B) - Y(yb.p); const t = cmT(B - yb.p); const pw = pillW(t, small); s += dimV(xDim, Y(yb.p), Y(B), t, { ...ueStyle, dx: span >= 21 ? 0 : -(pw / 2 + 9) }); }
+  // Randzone der Z-Matte: auch die Teilungen darüber bemassen
+  if (lay.zmatte) for (let i = ly.length - 2; i >= 1; i--) if (Y(ly[i - 1].p) >= dy0 + 12) s += dimV(xDim, Y(ly[i - 1].p), Y(ly[i].p), cmT(ly[i].p - ly[i - 1].p), small);
+  s += label(dx0, dy0 - 6, D >= 190 ? 'Ecke vergrössert · Masse in cm' : 'Ecke vergrössert', { size: 11 });
+  s += drawFlow(capLines, dx0, dy0 + D + 16, { size: 11, lh: 14 });
+  s += drawFlow(footLines, 16, height - foot + 9, { size: 11, lh: 14 });
   return `${s}</svg>`;
 }
 
@@ -254,33 +360,42 @@ function varB(m, { width = 560, height = 360 } = {}) {
 //   'strich'  reine Linien in Schwarz, Stabdicke nach Ø (zwei Stufen sichtbar bei Z-Matten), dichte Matten ausgedünnt
 //   'stahl'   zwei Töne (dunkle Kante, heller Kern) – wirkt wie die grosse Skizze, bleibt im Druck lesbar
 // =====================================================================================================================
+// ausdünnen: bei dichten Matten nur jeder n-te Stab (mindestens minPx Abstand), gleichmässig und symmetrisch – eine
+// ungleiche Auswahl gäbe sichtbare Streifen. Die Randstäbe können dabei wegfallen (Miniskizze ohne Masse).
+export function ausduennen(list, k, minPx = 2.6) {
+  if (list.length < 3) return list;
+  const e = (list[list.length - 1].p - list[0].p) * k / (list.length - 1);
+  const n = Math.ceil(minPx / Math.max(1e-9, e) - 1e-9);
+  if (n <= 1) return list;
+  const off = Math.floor(((list.length - 1) % n) / 2);
+  return list.filter((_, i) => i >= off && (i - off) % n === 0);
+}
 function mini(m, { width = 150, height = 64, stil = 'strich' } = {}) {
   const lay = mattenLage(m);
-  const p = pieceLayout(lay, m);
+  const { L, B } = lay;
   const pad = 5;
-  const k = Math.min((width - 2 * pad) / lay.FL, (height - 2 * pad) / lay.FB);
+  const k = Math.max(1e-4, Math.min((width - 2 * pad) / lay.FL, (height - 2 * pad) / lay.FB));
   const x0 = (width - lay.FL * k) / 2, y0 = (height - lay.FB * k) / 2;
-  // ausdünnen: höchstens ein Stab je 2.6 px (jeder n-te), damit das Gitter nicht zuläuft
-  const thin = (list) => { if (list.length < 2) return list; const e = (list[list.length - 1].p - list[0].p) / (list.length - 1) * k; const n = Math.max(1, Math.ceil(2.6 / e)); return list.filter((_, i) => i % n === 0 || i === list.length - 1); };
-  const xs = thin(p.xs), ys = thin(p.ys);
+  const xs = ausduennen(lay.px, k), ys = ausduennen(lay.py, k);
   let s = svgOpen(width, height);
   if (lay.cut) s += `<rect x="${r1(x0)}" y="${r1(y0)}" width="${r1(lay.FL * k)}" height="${r1(lay.FB * k)}" fill="none" stroke="#64748b" stroke-width="0.7" stroke-dasharray="2.5 2"/>`;
-  const dsMax = Math.max(...p.xs.map((b) => b.ds), ...p.ys.map((b) => b.ds), 1);
+  const dsMax = Math.max(1, ...lay.px.map((b) => b.ds), ...lay.py.map((b) => b.ds));
   if (stil === 'stahl') {
     const wOf = (ds) => Math.max(1.1, Math.min(2, 1.7 * ds / dsMax));
-    s += steelGrid({ xs, ys, mx1: m.L, my1: m.B, x0, y0, k, wOf: (ds) => wOf(ds), ribs: false }).replace(/<path[^>]*stroke-opacity="0\.16"[^>]*\/>/g, '');
+    s += steelGrid({ xs, ys, mx1: L, my1: B, x0, y0, k, wOf, ribs: false }).replace(/<path[^>]*stroke-opacity="0\.16"[^>]*\/>/g, '');
   } else {
     const groups = new Map();
     const add = (ds, d) => groups.set(ds, (groups.get(ds) || '') + d);
-    for (const b of ys) add(b.ds, `M${r1(x0)} ${r1(y0 + b.p * k)}H${r1(x0 + m.L * k)}`);
-    for (const b of xs) add(b.ds, `M${r1(x0 + b.p * k)} ${r1(y0)}V${r1(y0 + m.B * k)}`);
+    for (const b of ys) add(b.ds, `M${r1(x0)} ${r1(y0 + b.p * k)}H${r1(x0 + L * k)}`);
+    for (const b of xs) add(b.ds, `M${r1(x0 + b.p * k)} ${r1(y0)}V${r1(y0 + B * k)}`);
     for (const [ds, d] of groups) s += `<path d="${d}" fill="none" stroke="#111827" stroke-width="${r1(Math.max(0.55, 1.15 * ds / dsMax))}"/>`;
   }
   return `${s}</svg>`;
 }
 
 // Skizze einer Matte: small = Miniskizze; sonst ab 420 px Breite Variante B (Übersicht und Lupe), schmaler A
-export function matteSvg(m, { width = 560, height = 360, small = false } = {}) {
-  if (small) return mini(m, { width, height });
-  return width >= 420 ? varB(m, { width, height }) : varA(m, { width, height });
+export function matteSvg(m, { width = 560, height = 360, small = false, stil = 'strich' } = {}) {
+  if (small) return mini(m, { width, height, stil });
+  // Typ ohne Katalog: Ø und Teilung sind unbekannt – keine Lupe mit erfundenen Massen, nur die Matte schematisch
+  return width >= 420 && !mattenLage(m).schematisch ? varB(m, { width, height }) : varA(m, { width, height });
 }

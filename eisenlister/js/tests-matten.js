@@ -1,6 +1,6 @@
 // Tests Bewehrungsmatten: Katalog, Listenmatten, Zuschnitt, Zusammenzug, Modell und Revisionen
 import { MATTEN_KATALOG, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, barLayout, asPerM, checkMatte, summarizeMatten, matteText } from './matten.js';
-import { matteSvg, mattenLage } from './matten-svg.js';
+import { matteSvg, mattenLage, eckMasse, kontaktFolge, ausduennen } from './matten-svg.js';
 import { createListe, sanitizeModel, createModel } from './model.js';
 import { kgPerM } from './rebar-core.js';
 import { revisionState, createRevision } from './revision.js';
@@ -75,6 +75,83 @@ export function testGroups() {
   checks.push({ ok: svg.startsWith('<svg') && svg.includes('Ecke vergrössert') && svg.includes('>420<') && svg.includes('>230<') && !svgA.includes('Ecke vergrössert') && svgA.includes('>420<') && mini.startsWith('<svg') && !mini.includes('<text') && !svg.includes('NaN'), text: 'Skizze: ab 420 px Übersicht mit Lupe, schmal im Massrahmen (Masse 420 × 230 cm); Miniskizze ohne Text' });
   const cutSvg = matteSvg({ ...hx51, L: 2500 });
   checks.push({ ok: cutSvg.includes('Zuschnitt') && cutSvg.includes('stroke-dasharray="6 3"'), text: 'Zuschnitt: Stück auf der blassen ganzen Matte, Schnittkante gestrichelt' });
+  // ---- Zeichnung streng geprüft (matten-svg.js) ----
+  // Alles Gezeichnete liegt in der Zeichenfläche, keine ungültigen Zahlen, Texte ragen nicht hinaus (Textbreite geschätzt)
+  const svgFehler = (svg, w, h) => {
+    const err = [];
+    if (/NaN|undefined|Infinity/.test(svg)) err.push('ungültige Zahl');
+    const out = (x, y) => x < -1.5 || x > w + 1.5 || y < -1.5 || y > h + 1.5;
+    const num = (el, a) => { const mm = new RegExp(` ${a}="(-?[\\d.]+)"`).exec(el); return mm ? Number(mm[1]) : 0; };
+    for (const el of svg.match(/<rect[^>]*>/g) || []) { const x = num(el, 'x'), y = num(el, 'y'); if (out(x, y) || out(x + num(el, 'width'), y + num(el, 'height'))) err.push(`rect ${x}/${y}`); }
+    for (const mm of svg.matchAll(/<text([^>]*)>([^<]*)</g)) {
+      const x = num(mm[1], 'x'), y = num(mm[1], 'y'), tw = mm[2].replace(/&[a-z]+;/g, '&').length * num(mm[1], 'font-size') * 0.56;
+      const x0 = / text-anchor="middle"/.test(mm[1]) ? x - tw / 2 : x;
+      if (out(x0, y) || out(x0 + tw, y)) err.push(`text «${mm[2]}» ${Math.round(x0)}…${Math.round(x0 + tw)}`);
+    }
+    for (const mm of svg.matchAll(/ d="([^"]*)"/g)) {
+      let x = 0, y = 0;
+      for (const t of mm[1].matchAll(/([MLHVhv])\s*(-?[\d.]+)(?:[ ,](-?[\d.]+))?/g)) {
+        const a = Number(t[2]), b = Number(t[3]);
+        if (t[1] === 'M' || t[1] === 'L') { x = a; y = b; } else if (t[1] === 'H') x = a; else if (t[1] === 'V') y = a; else if (t[1] === 'h') x += a; else y += a;
+        if (out(x, y)) { err.push(`path ${x}/${y}`); break; }
+      }
+    }
+    return err;
+  };
+  const lagerM = (id, over = {}) => ({ ...withKatalog(createMatte(), id), ...over });
+  const listeM = (L, B, dl, el, dq, eq) => ({ ...createMatte(), art: 'liste', katalog: null, typ: '', L, B, formatL: L, formatB: B, laengs: { ds: dl, e: el }, quer: { ds: dq, e: eq } });
+  const faelle = [
+    ...MATTEN_KATALOG.map((k) => [k.typ, lagerM(k.id)]),
+    ['Zuschnitt HX 2.50 × 2.10', lagerM('HX257.63', { L: 2500, B: 2100 })], ['Zuschnitt K 196 2.40 × 1.20', lagerM('K196', { L: 2400, B: 1200 })],
+    ['Zuschnitt 0.60 × 0.40', lagerM('K188', { L: 600, B: 400 })], ['Zuschnitt 0.10 × 0.10', lagerM('K188', { L: 100, B: 100 })], ['Zuschnitt 0.03 × 0.02', lagerM('HX257.51', { L: 30, B: 20 })],
+    ['Zuschnitt quer 1.50 × 4.00', lagerM('K188', { L: 1500, B: 4000 })], ['Zuschnitt Z 3.10 × 1.30', lagerM('Z442.6', { L: 3100, B: 1300 })], ['zu gross 7 × 3', lagerM('K188', { L: 7000, B: 3000 })],
+    ['Typ ohne Katalog', { ...createMatte(), katalog: 'frei', typ: 'Sondermatte', L: 4000, B: 2400, formatL: 4000, formatB: 2400, kgFormat: 40 }],
+    ['Liste 4.20 × 2.30', listeM(4200, 2300, 8, 150, 10, 200)], ['Liste 12 × 3 / 100', listeM(12000, 3000, 8, 100, 8, 100)], ['Liste 12 × 3 / 50', listeM(12000, 3000, 6, 50, 16, 50)],
+    ['Liste 0.60 × 0.30', listeM(600, 300, 8, 150, 8, 150)], ['Liste weit 6 × 2.4 / 500', listeM(6000, 2400, 16, 500, 4, 500)], ['Liste hochkant 2 × 3', listeM(2000, 3000, 12, 200, 6, 100)],
+    ['Liste 0.20 × 0.10', listeM(200, 100, 8, 150, 8, 150)],
+  ];
+  const flaechen = [[300, 240], [322, 240], [419, 260], [420, 260], [480, 298], [560, 347], [742, 460], [937, 903], [600, 900], [1400, 700]];
+  const schlecht = [];
+  for (const [name, mm] of faelle) {
+    for (const [w, h] of flaechen) { const e = svgFehler(matteSvg(mm, { width: w, height: h }), w, h); if (e.length) schlecht.push(`${name} ${w}×${h}: ${e[0]}`); }
+    for (const [w, h] of [[150, 64], [300, 80]]) { const s2 = matteSvg(mm, { width: w, height: h, small: true }); const e = svgFehler(s2, w, h); if (e.length || s2.includes('<text')) schlecht.push(`${name} mini ${w}×${h}: ${e[0] || 'Text'}`); }
+  }
+  checks.push({ ok: schlecht.length === 0, text: `Zeichnung: ${faelle.length} Matten × ${flaechen.length} Flächen (300 bis 1400 px) und 2 Miniskizzen – nichts ragt aus der Fläche, keine ungültigen Zahlen${schlecht.length ? ` (${schlecht.length} Fehler, z. B. ${schlecht.slice(0, 6).join(' | ')})` : ''}` });
+  // Stablage: steigend, im Format, symmetrisch (Z-Matten 6 m quer ausgenommen: Lage angenommen)
+  const lageFehler = MATTEN_KATALOG.filter((k) => {
+    const lay = mattenLage(lagerM(k.id));
+    const okList = (list, F, sym) => list.every((b, i) => b.p > 0 && b.p < F && (i === 0 || b.p > list[i - 1].p) && (!sym || Math.abs(b.p + list[list.length - 1 - i].p - F) < 0.01));
+    return !(okList(lay.ys, lay.FB, true) && okList(lay.xs, lay.FL, !(k.typ.startsWith('Z') && k.formatL === 6000)) && lay.px.length === lay.xs.length && lay.py.length === lay.ys.length && !lay.cut);
+  }).map((k) => k.typ);
+  checks.push({ ok: lageFehler.length === 0, text: `Stablage aller 20 Lagermatten: steigend, im Format, symmetrisch${lageFehler.length ? ` (falsch: ${lageFehler.join(', ')})` : ''}` });
+  // Lupe: Teilung und Überstand an der Ecke unten rechts (K 335 wie im Bild: 15 und 10 unten, 15 und 2.5 rechts)
+  const eK = eckMasse(mattenLage(lagerM('K335')));
+  const svgK = matteSvg(lagerM('K335'), { width: 560, height: 347 });
+  checks.push({ ok: eK.x.e === 150 && eK.x.ue === 100 && eK.y.e === 150 && eK.y.ue === 25 && svgK.includes('>15<') && svgK.includes('>10<') && svgK.includes('>2.5<') && svgK.includes('längs Ø 8') && svgK.includes('quer Ø 8'), text: 'Lupe K 335: Querstäbe Teilung 15, Längsstäbe stehen 10 cm über; Längsstäbe Teilung 15, Querstäbe stehen 2.5 cm über; Ø unter der Lupe' });
+  // Zuschnitt: Überstand an der Schnittkante = Rest bis zum letzten Stab; ein Stab auf der Schnittkante fällt weg
+  const c25 = eckMasse(mattenLage(lagerM('HX257.63', { L: 2500 })));
+  const c2475 = mattenLage(lagerM('HX257.63', { L: 2475 }));
+  const c24 = eckMasse(mattenLage(lagerM('HX257.63', { L: 2400, B: 1000 })));
+  checks.push({ ok: c25.x.ue === 25 && c25.x.ue0 === 75 && c25.y.ue === 75 && c2475.px.length === 16 && eckMasse(c2475).x.ue === 150 && c24.x.ue === 75 && c24.y.ue === 25 && c24.y.e === 150, text: 'Zuschnitt HX 257.63: bei 2.50 m bleiben 2.5 cm Überstand, bei 2.475 m fällt der Stab auf der Schnittkante weg (15 cm), bei 2.40 × 1.00 m 7.5 und 2.5 cm' });
+  const querM = mattenLage(lagerM('K188', { L: 1500, B: 4000 }));
+  const grossM = mattenLage(lagerM('K188', { L: 7000, B: 3000 }));
+  checks.push({ ok: querM.gedreht && querM.FL === 2000 && querM.FB === 5000 && querM.L === 1500 && querM.B === 4000 && querM.ys.length === 33 && querM.xs.length === 14 && querM.cut && !grossM.gedreht && grossM.L === 5000 && grossM.B === 2000, text: 'Zuschnitt quer aus der Matte (1.50 × 4.00 m aus 5 × 2 m): Format und Stäbe mitgedreht; zu grosses Stück wird auf das Format begrenzt' });
+  const zLay = mattenLage(lagerM('Z442.6'));
+  checks.push({ ok: zLay.zmatte && zLay.xs.length === 37 && zLay.ys.filter((b) => b.rand).every((b) => b.ds === 6) && zLay.ys.filter((b) => !b.rand).every((b) => b.ds === 8) && matteSvg(lagerM('Z442.6')).includes('längs Ø 8, Rand Ø 6'), text: 'Z 442.6: 37 Querstäbe, Randstäbe Ø 6, Innenstäbe Ø 8, Lupe nennt beide' });
+  // Kontaktschatten: Strichfolge läuft auch bei 120 Stäben nicht weg (Mitte jedes Strichs auf dem Stab)
+  const stellen = Array.from({ length: 120 }, (_, i) => ({ c: 1.85 + i * 3.6667, on: 2.33 }));
+  const folge = kontaktFolge(stellen);
+  let lauf = 0, drift = 0;
+  stellen.forEach((st, i) => { lauf += folge[1 + 2 * i]; drift = Math.max(drift, Math.abs(lauf + folge[2 + 2 * i] / 2 - st.c)); lauf += folge[2 + 2 * i]; });
+  checks.push({ ok: folge.length === 243 && drift <= 0.11, text: `Kontaktschatten: Strichfolge für 120 Stäbe bleibt auf den Stäben (grösste Abweichung ${drift.toFixed(2)} px)` });
+  // Miniskizze: ausdünnen gleichmässig und symmetrisch (keine Streifen), lockere Matten bleiben vollständig
+  const viele = Array.from({ length: 120 }, (_, i) => ({ p: 50 + i * 100, ds: 8 }));
+  const duenn = ausduennen(viele, 140 / 12000);
+  const abst = duenn.slice(1).map((b, i) => Math.round((b.p - duenn[i].p) * 140 / 12000 * 100) / 100);
+  checks.push({ ok: duenn.length === 40 && new Set(abst).size === 1 && abst[0] >= 2.6 && duenn[0].p + duenn[duenn.length - 1].p === 12000 && ausduennen(viele, 290 / 12000).length === 60 && ausduennen(viele, 0.05).length === 120 && ausduennen(viele.slice(0, 2), 0.001).length === 2, text: `Miniskizze 12 m: jeder 3. Stab bei 150 px (Abstand ${abst[0]} px), jeder 2. bei 300 px, gleichmässig und symmetrisch` });
+  // verschiedene Ø bleiben unterscheidbar (Strichbreiten in Übersicht und Lupe)
+  const sw = (svg) => new Set([...svg.matchAll(new RegExp('stroke="#2a3038" stroke-width="([\\d.]+)"', 'g'))].map((x) => x[1]));
+  checks.push({ ok: sw(matteSvg(listeM(4200, 2300, 6, 150, 10, 200))).size >= 4 && sw(matteSvg(listeM(12000, 3000, 6, 50, 16, 50))).size >= 4 && sw(matteSvg(listeM(4200, 2300, 6, 150, 10, 200), { width: 322, height: 240 })).size >= 2, text: 'Ø 6 und Ø 10 (auch Ø 6/16 bei 50er-Teilung): verschiedene Stabbreiten in Übersicht, Lupe und schmaler Skizze' });
   // Druck und CSV der Mattenliste
   const pm = createModel();
   pm.projekt.listen[0] = createListe({ art: 'matten', listeNr: 'M-1', matten: Array.from({ length: 12 }, (_, i) => sanitizeMatte({ ...(i % 2 ? lm : k188), id: 'p' + i, pos: i + 1 })) });
