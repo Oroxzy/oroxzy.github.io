@@ -13,12 +13,12 @@ const free = (schenkel, extra = {}) => ({ stk: 2, ds: 12, rolle: 'd3', form: { v
 
 export function testGroups() {
   const checks = [];
-  const expect = { gerade: 'Fix/Fix', winkel90: '102/103/1', winkel: '104/1', u: '205/1', z: '231/2', kroepfung: '209/1', buegel135: '553/2', buegel90: '501/1', haken1: '101/1', haken2: '201/1', schlaufe: '101/1', stuetzbuegel: '433/2' };
+  const expect = { gerade: 'Fix/Fix', winkel90: '103/1', winkel: '104/1', u: '205/1', z: '231/2', kroepfung: '209/1', buegel135: '553/2', buegel90: '501/1', haken1: '101/1', haken2: '201/1', schlaufe: '101/1', stuetzbuegel: '433/2' };
   const got = TEMPLATES.map((t) => { const f = sshvFigure(pos(t.id)); return [t.id, `${f.nr}/${f.bg}`]; });
   const wrong = got.filter(([id, v]) => expect[id] !== v);
   checks.push({ ok: wrong.length === 0 && got.length === 12, text: `alle 12 Palettenformen: Nummer und BG nach Figurenliste${wrong.length ? ` (falsch: ${wrong.map((w) => w.join(' ')).join(', ')})` : ''}` });
-  checks.push({ ok: sshvFigure(pos('winkel', { α: 120 })).nr === '105' && sshvFigure(pos('winkel', { α: 90 })).nr === '102/103' && sshvFigure(pos('u', { C: 200 })).nr === '206', text: 'Winkel schräg spitz = 105, mit 90° = 102/103; U mit ungleichen Schenkeln = 206' });
-  checks.push({ ok: sshvFigure(pos('haken1', { α: 135 })).nr === '105' && sshvFigure(pos('haken1', { α: 90 })).nr === '102/103' && sshvFigure(pos('haken2', { α: 135 })).nr === '221' && sshvFigure(pos('haken2', { α: 90 })).nr === '205', text: 'Hakenwinkel: Endhaken 135° = 105, 90° = 102/103; zwei Haken 135° = 221, 90° = 205' });
+  checks.push({ ok: sshvFigure(pos('winkel', { α: 120 })).nr === '105' && sshvFigure(pos('winkel', { α: 90 })).nr === '103' && sshvFigure(pos('winkel90', { A: 400, B: 400 })).nr === '102' && sshvFigure(pos('winkel90', { A: 400, B: 403 })).nr === '102' && sshvFigure(pos('u', { C: 200 })).nr === '206', text: 'Winkel 90° mit gleich langen Schenkeln = 102 (auf 5 mm), sonst 103; Winkel schräg spitz = 105; U mit ungleichen Schenkeln = 206' });
+  checks.push({ ok: sshvFigure(pos('haken1', { α: 135 })).nr === '105' && sshvFigure(pos('haken1', { α: 90 })).nr === '103' && sshvFigure(pos('haken2', { α: 135 })).nr === '221' && sshvFigure(pos('haken2', { α: 90 })).nr === '205', text: 'Hakenwinkel: Endhaken 135° = 105, 90° = 103 (ungleiche Schenkel); zwei Haken 135° = 221, 90° = 205' });
   const z = sshvFigure(free([{ L: 300, A: -90 }, { L: 400, A: 90 }, { L: 300, A: 0 }]));
   const hookFirst = sshvFigure(free([{ L: 150, A: 180 }, { L: 2000, A: 0 }]));
   checks.push({ ok: z.nr === '231' && z.bg === '2' && hookFirst.nr === '101', text: 'auch ohne Vorlage erkannt: gespiegelte Z-Form = 231 (BG 2), Haken am Anfang = 101' });

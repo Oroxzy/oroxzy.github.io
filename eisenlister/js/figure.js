@@ -6,7 +6,8 @@
 // ausserhalb der Figurenliste, Biegerollen ≠ d3, geschlossene Bügel unter 21 cm und räumliche Formen (RL 7.3–7.5).
 // Die App zeichnet ihre Formen selbst; von der Figurenliste übernimmt sie nur Nummer und BG zum Nachschlagen.
 // Zuordnung der Palette: Notiz «SSHV-Figurenliste» (02.12.2026). 102/103 (Winkel 90°) unterscheidet die Liste nur
-// zeichnerisch, darum steht dort beides.
+// zeichnerisch: 102 mit gleich langen Schenkeln, 103 mit ungleichen – wie 205/206 beim U (Fassungen 2014 und 2025
+// gleich; aus den Zeichnungen abgeleitet, nicht als Text belegt). Beide sind BG 1.
 import { templateById, matchTemplate, recognize } from './shapes.js';
 import { cleanLegs, legRoll, positionFigures, isCustomRoll } from './rebar-core.js';
 
@@ -14,20 +15,22 @@ export const SSHV_SOURCE = 'Figurenliste SSHV (Richtlinie Betonstahlverarbeitung
 export const BG_ORDER = ['Fix', '1', '2', 'S'];
 
 const near = (a, b) => Math.abs(Math.abs(a) - b) < 0.6;
+// Winkel 90°: 102 mit gleich langen Schenkeln (auf 5 mm), sonst 103
+const l90 = (legs) => (Math.abs(legs[0].L - legs[1].L) <= 5 ? '102' : '103');
 
 // Nummer und BG einer Palettenform nach ihren Massen und Winkeln; null = nicht in der Figurenliste
 function paletteFigure(id, legs, rolle) {
   const bend = (i) => Math.abs(Number(legs[i] && legs[i].A) || 0);
   switch (id) {
     case 'gerade': return ['Fix', 'Fix'];
-    case 'winkel90': return ['102/103', '1'];
-    case 'winkel': return near(bend(0), 90) ? ['102/103', '1'] : near(bend(0), 180) ? ['101', '1'] : [bend(0) < 90 ? '104' : '105', '1'];
+    case 'winkel90': return [l90(legs), '1'];
+    case 'winkel': return near(bend(0), 90) ? [l90(legs), '1'] : near(bend(0), 180) ? ['101', '1'] : [bend(0) < 90 ? '104' : '105', '1'];
     case 'u': return [legs[0].L === legs[2].L ? '205' : '206', '1'];
     case 'z': return ['231', '2'];
     case 'kroepfung': return near(bend(0), 90) ? ['231', '2'] : ['209', '1'];
     case 'buegel135': return ['553', '2'];
     case 'buegel90': return ['501', '1'];
-    case 'haken1': return near(bend(0), 180) ? ['101', '1'] : near(bend(0), 135) ? ['105', '1'] : ['102/103', '1'];
+    case 'haken1': return near(bend(0), 180) ? ['101', '1'] : near(bend(0), 135) ? ['105', '1'] : [l90(legs), '1'];
     case 'haken2': return near(bend(0), 180) ? ['201', '1'] : near(bend(0), 135) ? ['221', '1'] : ['205', '1'];
     case 'schlaufe': return isCustomRoll(legRoll(legs[0], rolle)) ? ['184', 'S'] : ['101', '1']; // 184 = Schlaufe mit grossem Radius
     case 'stuetzbuegel': return ['433', '2'];

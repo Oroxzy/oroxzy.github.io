@@ -21,7 +21,7 @@ export const TEMPLATES = [
     legs: [{ L: 'A', A: 0 }],
   },
   {
-    id: 'winkel90', name: t_('Winkel 90°'), sshvNr: '102/103', bg: '1',
+    id: 'winkel90', name: t_('Winkel 90°'), sshvNr: '102/103', bg: '1', // 102 gleich lange Schenkel, 103 ungleiche
     params: [len('A', t_('Schenkel A'), 1000), len('B', t_('Schenkel B'), 400)],
     legs: [{ L: 'A', A: 90 }, { L: 'B', A: 0 }],
   },
