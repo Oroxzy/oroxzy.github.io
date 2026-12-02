@@ -507,3 +507,7 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
 .sketch-roll kbd { font: 600 10.5px/1 system-ui, sans-serif; padding: 1px 4px; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; color: var(--muted); margin-left: 2px; }
 .sketch-box.envelope { cursor: default; }
 
+/* Mattenliste: keine Auswahl-Spalte vorne – Pos. klebt ganz links (die Regel der Stabliste setzt left: 30px und liesse
+   die Pos.-Zelle über dem Feld «Stk.» liegen) */
+.pos-table.mat-table td.pos, .pos-table.mat-table th:first-child { position: sticky; left: 0; }
+.pos-table.mat-table th:nth-child(2) { position: static; }

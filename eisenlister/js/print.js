@@ -6,7 +6,8 @@
 // Tabellenkopf steht auch in Safari auf jeder Seite.
 import { escapeHtml as esc, fixed } from '../shared/format.js';
 import { summarize, positionFigures, kgPerM, DIAMETERS, rollText, summarizeAccessories } from './rebar-core.js';
-import { summarizeMatten, matteFigures, matteSvg } from './matten.js';
+import { summarizeMatten, matteFigures } from './matten.js';
+import { matteSvg } from './matten-svg.js';
 import { compactSvg } from './sketch.js';
 import { revisionState, revisionSummary, revMarkSvg } from './revision.js';
 

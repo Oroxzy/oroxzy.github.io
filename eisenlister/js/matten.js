@@ -173,39 +173,4 @@ export function summarizeMatten(liste) {
 
 export const nextMattePos = (liste) => (liste.matten && liste.matten.length ? Math.max(...liste.matten.map((m) => m.pos || 0)) + 1 : 1);
 
-// ---------- Skizze (SVG) ----------
-// Rechteck im Massstab mit Stäben (Längsstäbe waagrecht, parallel zu L), Masse in cm. small = Miniatur für Liste/Druck.
-export function matteSvg(m, { width = 520, height = 300, small = false, fixedSize = true } = {}) {
-  const L = Math.max(1, num(m && m.L)), B = Math.max(1, num(m && m.B));
-  const pad = small ? 8 : 46;
-  const k = Math.min((width - 2 * pad) / L, (height - 2 * pad - (small ? 0 : 10)) / B);
-  const w = L * k, h = B * k;
-  const x0 = (width - w) / 2, y0 = (height - h) / 2 - (small ? 0 : 6);
-  const parts = [];
-  // Stäbe: Listenmatte genau, Lagermatte mit dem Abstand des Typs (Überstand je Seite halber Abstand)
-  const eL = m && m.art === 'liste' ? m.laengs.e : (katalogById(m && m.katalog) || { e: 150 }).e;
-  const eQ = m && m.art === 'liste' ? m.quer.e : eL;
-  const lay = (len, e) => (m && m.art === 'liste' ? barLayout(len, e) : { n: Math.max(1, Math.floor(len / e)), ue: (len - (Math.max(1, Math.floor(len / e)) - 1) * e) / 2 });
-  const l = lay(B, eL);
-  const q = lay(L, eQ);
-  const stroke = small ? 0.7 : 1.1;
-  const r1 = (v) => Math.round(v * 10) / 10;
-  const maxLines = small ? 40 : 160;
-  const step = (n) => Math.max(1, Math.ceil(n / maxLines));
-  for (let i = 0; i < l.n; i += step(l.n)) { const y = y0 + (l.ue + i * eL) * k; parts.push(`<line x1="${r1(x0)}" y1="${r1(y)}" x2="${r1(x0 + w)}" y2="${r1(y)}"/>`); }
-  for (let j = 0; j < q.n; j += step(q.n)) { const x = x0 + (q.ue + j * eQ) * k; parts.push(`<line x1="${r1(x)}" y1="${r1(y0)}" x2="${r1(x)}" y2="${r1(y0 + h)}"/>`); }
-  const bars = `<g stroke="#475569" stroke-width="${stroke}">${parts.join('')}</g>`;
-  const frame = `<rect x="${r1(x0)}" y="${r1(y0)}" width="${r1(w)}" height="${r1(h)}" fill="none" stroke="#94a3b8" stroke-width="${small ? 0.6 : 1}" stroke-dasharray="${small ? '2 2' : '4 3'}"/>`;
-  let dims = '';
-  if (!small) {
-    const fs = 15;
-    const yb = y0 + h + 22;
-    const xr = x0 + w + 22;
-    dims = `<g stroke="#0f172a" stroke-width="1"><line x1="${r1(x0)}" y1="${r1(yb)}" x2="${r1(x0 + w)}" y2="${r1(yb)}"/><line x1="${r1(x0)}" y1="${r1(yb - 5)}" x2="${r1(x0)}" y2="${r1(yb + 5)}"/><line x1="${r1(x0 + w)}" y1="${r1(yb - 5)}" x2="${r1(x0 + w)}" y2="${r1(yb + 5)}"/>`
-      + `<line x1="${r1(xr)}" y1="${r1(y0)}" x2="${r1(xr)}" y2="${r1(y0 + h)}"/><line x1="${r1(xr - 5)}" y1="${r1(y0)}" x2="${r1(xr + 5)}" y2="${r1(y0)}"/><line x1="${r1(xr - 5)}" y1="${r1(y0 + h)}" x2="${r1(xr + 5)}" y2="${r1(y0 + h)}"/></g>`
-      + `<text x="${r1(x0 + w / 2)}" y="${r1(yb - 6)}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="#0f172a">${cmT(L)}</text>`
-      + `<text x="${r1(xr - 6)}" y="${r1(y0 + h / 2)}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="#0f172a" transform="rotate(-90 ${r1(xr - 6)} ${r1(y0 + h / 2)})">${cmT(B)}</text>`;
-  }
-  const size = fixedSize ? ` width="${width}" height="${height}"` : '';
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"${size} font-family="Arial, Helvetica, sans-serif">${bars}${frame}${dims}</svg>`;
-}
+// Die Zeichnung (Skizze, Miniskizze, Stablage) steht in matten-svg.js.

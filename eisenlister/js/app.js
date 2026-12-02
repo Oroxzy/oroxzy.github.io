@@ -2784,21 +2784,26 @@ async function init() {
 // Griffe und Trefferflächen im alten Massstab
 function watchSketchSize() {
   if (typeof ResizeObserver !== 'function') return;
-  let lastW = $('sketchBox').clientWidth;
+  // je Zeichenfläche (Stab- und Mattenskizze) die zuletzt gezeichnete Breite
+  const last = { sketchBox: $('sketchBox').clientWidth, matSketch: $('matSketch').clientWidth };
   let timer = null;
   const check = () => {
-    const w = $('sketchBox').clientWidth;
-    if (!w || Math.abs(w - lastW) < 2) return;
-    lastW = w;
+    const id = isMatList() ? 'matSketch' : 'sketchBox';
+    const w = $(id).clientWidth;
+    if (!w || Math.abs(w - last[id]) < 2) return;
+    last[id] = w;
     clearTimeout(timer);
     timer = setTimeout(() => {
+      if (id === 'matSketch') { matUi.renderEditor(); return; }
       if ($('sketchBox').classList.contains('dragging')) return;
       renderSketch();
       positionBendPopover();
       placeInlineEdit();
     }, 80);
   };
-  new ResizeObserver(check).observe($('sketchBox'));
+  const ro = new ResizeObserver(check);
+  ro.observe($('sketchBox'));
+  ro.observe($('matSketch'));
   window.addEventListener('resize', check); // zusätzlich: Fensterbreite (falls der Beobachter einmal nicht meldet)
 }
 

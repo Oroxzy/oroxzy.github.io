@@ -1,6 +1,8 @@
 // Tests Bewehrungsmatten: Katalog, Listenmatten, Zuschnitt, Zusammenzug, Modell und Revisionen
-import { MATTEN_KATALOG, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, barLayout, asPerM, checkMatte, summarizeMatten, matteText, matteSvg } from './matten.js';
+import { MATTEN_KATALOG, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, barLayout, asPerM, checkMatte, summarizeMatten, matteText } from './matten.js';
+import { matteSvg, mattenLage } from './matten-svg.js';
 import { createListe, sanitizeModel, createModel } from './model.js';
+import { kgPerM } from './rebar-core.js';
 import { revisionState, createRevision } from './revision.js';
 import { renderPrint } from './print.js';
 import { listToCsv } from './csv.js';
@@ -54,8 +56,25 @@ export function testGroups() {
   rl.matten.splice(1, 1);
   const rs = revisionState(rl);
   checks.push({ ok: rs.marks.get('m1') === 'a' && rs.marks.get('m3') === 'a' && rs.perRev[0].changed.join() === '1' && rs.perRev[0].added.join() === '3' && rs.perRev[0].removed.join() === '2', text: 'Revision a: geänderte Matte Pos. 1, neue Pos. 3, entfallene Pos. 2' });
+  // Stablage (matten-svg.js): Stückzahlen gegen das Katalog-Gewicht nachgerechnet (Stäbe × Länge × kg/m)
+  const kgLage = (m) => { const lay = mattenLage(m); return lay.ys.reduce((t, b) => t + (lay.FL / 1000) * kgPerM(b.ds), 0) + lay.xs.reduce((t, b) => t + (lay.FB / 1000) * kgPerM(b.ds), 0); };
+  const near = (m, tol) => Math.abs(kgLage(m) / m.kgFormat - 1) <= tol;
+  const lagK = mattenLage(k188);
+  const z = withKatalog(createMatte(), 'Z248.5');
+  const lagZ = mattenLage(z);
+  const hx51 = withKatalog(createMatte(), 'HX257.51');
+  const lagHX = mattenLage(hx51);
+  checks.push({ ok: lagK.ys.length === 14 && lagK.xs.length === 33 && near(k188, 0.02), text: `K 188: 14 Längs- und 33 Querstäbe (vorher 13), ${kgLage(k188).toFixed(1)} kg wie Katalog 30.2 kg` });
+  checks.push({ ok: lagZ.ys.length === 18 && lagZ.ys.filter((b) => b.ds === 4.5).length === 8 && lagZ.ys[0].p === 25 && lagZ.ys[17].p === 1975 && lagZ.xs.length === 30 && near(z, 0.02) && lagZ.sicher === false, text: `Z 248.5: 18 Längsstäbe, davon 8 dünne in der Randzone, 30 Querstäbe, ${kgLage(z).toFixed(1)} kg wie Katalog 34.3 kg (Querfelder angenommen)` });
+  checks.push({ ok: lagHX.ys.length === 14 && lagHX.xs.length === 34 && lagHX.ys[0].p === 75 && near(hx51, 0.01), text: `HX 257.51: 14 + 34 Stäbe, Überstand 75 mm, ${kgLage(hx51).toFixed(1)} kg wie Katalog 43.1 kg` });
+  const heavy = MATTEN_KATALOG.filter((k) => !near(withKatalog(createMatte(), k.id), 0.03)).map((k) => k.typ);
+  checks.push({ ok: heavy.length === 0, text: `alle 20 Lagermatten: Stablage ergibt das Katalog-Gewicht auf 3 %${heavy.length ? ` (abweichend: ${heavy.join(', ')})` : ''}` });
   const svg = matteSvg(lm);
-  checks.push({ ok: svg.startsWith('<svg') && (svg.match(/<line /g) || []).length >= 44 && svg.includes('>420<') && svg.includes('>230<'), text: 'Skizze: alle 16 + 28 Stäbe, Masse 420 und 230 cm' });
+  const svgA = matteSvg(lm, { width: 360, height: 260 });
+  const mini = matteSvg(lm, { width: 150, height: 64, small: true });
+  checks.push({ ok: svg.startsWith('<svg') && svg.includes('Ecke vergrössert') && svg.includes('>420<') && svg.includes('>230<') && !svgA.includes('Ecke vergrössert') && svgA.includes('>420<') && mini.startsWith('<svg') && !mini.includes('<text') && !svg.includes('NaN'), text: 'Skizze: ab 420 px Übersicht mit Lupe, schmal im Massrahmen (Masse 420 × 230 cm); Miniskizze ohne Text' });
+  const cutSvg = matteSvg({ ...hx51, L: 2500 });
+  checks.push({ ok: cutSvg.includes('Zuschnitt') && cutSvg.includes('stroke-dasharray="6 3"'), text: 'Zuschnitt: Stück auf der blassen ganzen Matte, Schnittkante gestrichelt' });
   // Druck und CSV der Mattenliste
   const pm = createModel();
   pm.projekt.listen[0] = createListe({ art: 'matten', listeNr: 'M-1', matten: Array.from({ length: 12 }, (_, i) => sanitizeMatte({ ...(i % 2 ? lm : k188), id: 'p' + i, pos: i + 1 })) });

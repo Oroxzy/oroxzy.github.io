@@ -4,7 +4,8 @@
 // «Hinzufügen» / «Übernehmen» ändert die Liste.
 import { escapeHtml as esc, fixed, parseNumber } from '../shared/format.js';
 import { flash } from '../shared/flash.js';
-import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, checkMatte, summarizeMatten, matteText, matteSvg, nextMattePos } from './matten.js';
+import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, checkMatte, summarizeMatten, matteText, nextMattePos } from './matten.js';
+import { matteSvg, mattenLage } from './matten-svg.js';
 import { evalExpr } from './inputs.js';
 import { revMarkSvg } from './revision.js';
 
@@ -105,7 +106,7 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     box.innerHTML = matteSvg(draft, { width: w, height: h, fixedSize: false });
     const svg = box.firstElementChild;
     if (svg) svg.setAttribute('aria-label', matteText(draft));
-    $('matSketchInfo').textContent = matteText(draft);
+    $('matSketchInfo').textContent = matteText(draft) + (mattenLage(draft).sicher ? '' : ' · Lage der Querstäbe angenommen (Z-Matte)');
   }
 
   function change(mutate, fields = false) {
