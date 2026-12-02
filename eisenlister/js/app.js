@@ -20,6 +20,8 @@ import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSv
 import { evalExpr, isExpression, barsFromSpacing, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull } from './inputs.js';
 import { exampleModel } from './example.js';
 import { sshvFigure, figureText, SSHV_SOURCE } from './figure.js';
+import { summarizeMatten } from './matten.js';
+import { createMattenUi } from './matten-ui.js';
 
 const $ = (id) => document.getElementById(id);
 const esc = escapeHtml;
@@ -81,6 +83,23 @@ let revMemo = { v: -1, i: -1, rs: null };
 function listRevState() {
   if (revMemo.v !== modelVersion || revMemo.i !== state.listIndex) revMemo = { v: modelVersion, i: state.listIndex, rs: revisionState(liste()) };
   return revMemo.rs;
+}
+
+// Mattenliste (liste.art 'matten'): eigene Oberfläche, gleiche Liste, gleicher Verlauf
+const isMatList = () => liste().art === 'matten';
+// eslint-disable-next-line no-use-before-define
+const matUi = createMattenUi({ liste, changeModel: (...a) => changeModel(...a), toast: (...a) => toast(...a), revState: () => listRevState(), newId, LIMITS, askChoice: (...a) => askChoice(...a) });
+
+// Karten je nach Art der offenen Liste zeigen; die Sprungleiste springt zu den sichtbaren
+function renderMode() {
+  const mat = isMatList();
+  for (const id of ['posCard', 'sketchCard', 'listCard', 'sumCard']) $(id).hidden = mat;
+  for (const id of ['matCard', 'matSketchCard', 'matListCard', 'matSumCard']) $(id).hidden = !mat;
+  const jump = { '#posCard': '#matCard', '#sketchCard': '#matSketchCard', '#listCard': '#matListCard', '#sumCard': '#matSumCard' };
+  document.querySelectorAll('.jump-bar [data-jump]').forEach((b) => {
+    if (!b.dataset.jumpBar) b.dataset.jumpBar = b.dataset.jump;
+    b.dataset.jump = mat && jump[b.dataset.jumpBar] ? jump[b.dataset.jumpBar] : b.dataset.jumpBar;
+  });
 }
 
 function newDraft(over = {}) {
@@ -218,7 +237,7 @@ function redo() {
 
 function hasContent(model = state.model) {
   return Boolean(model.projekt.objekt) || model.projekt.listen.length > 1
-    || model.projekt.listen.some((l) => l.positionen.length > 0 || l.zubehoer.length > 0 || Boolean(l.bauteil || l.listeNr));
+    || model.projekt.listen.some((l) => l.positionen.length > 0 || l.matten.length > 0 || l.zubehoer.length > 0 || Boolean(l.bauteil || l.listeNr));
 }
 
 function updateChrome() {
@@ -276,7 +295,9 @@ function initHeadFields() {
       committed(`field:${el.dataset.field}`);
       renderHeadSummary();
       if (/^liste\.(listeNr|bauteil|rev)$/.test(el.dataset.field)) renderLists();
-      if (el.dataset.field === 'liste.sorte') renderSummary();
+      if (el.dataset.field === 'liste.sorte') {
+        if (isMatList()) { matUi.renderList(); matUi.renderSummary(); matUi.renderEditor(); } else renderSummary();
+      }
     };
     el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
   });
@@ -973,12 +994,13 @@ function renderLists() {
   const all = state.model.projekt.listen;
   let total = 0;
   const rows = all.map((l, i) => {
-    const s = summarize(l);
+    const mat = l.art === 'matten';
+    const s = mat ? summarizeMatten(l) : summarize(l);
     total += s.totalKg;
     const cur = i === state.listIndex;
     return `<tr data-list="${i}" class="${cur ? 'list-cur' : ''}" tabindex="0" title="${cur ? 'Offene Liste' : 'Liste öffnen'}">`
-      + `<td class="list-mark">${cur ? '●' : ''}</td><td>${esc(l.listeNr || `Liste ${i + 1}`)}</td><td>${esc(l.bauteil || '–')}</td>`
-      + `<td class="num">${l.positionen.length}</td><td class="num">${fixed(s.totalKg, 1)}</td><td class="num">${esc(l.rev || '')}</td></tr>`;
+      + `<td class="list-mark">${cur ? '●' : ''}</td><td>${esc(l.listeNr || `Liste ${i + 1}`)}${mat ? '<span class="list-art" title="Mattenliste">Matten</span>' : ''}</td><td>${esc(l.bauteil || '–')}</td>`
+      + `<td class="num">${mat ? l.matten.length : l.positionen.length}</td><td class="num">${fixed(s.totalKg, 1)}</td><td class="num">${esc(l.rev || '')}</td></tr>`;
   });
   $('listsTable').innerHTML = `<thead><tr><th></th><th>Liste</th><th>Bauteil</th><th class="num">Pos.</th><th class="num">kg</th><th class="num">rev.</th></tr></thead><tbody>${rows.join('')}</tbody>`
     + (all.length > 1 ? `<tfoot><tr><td></td><td colspan="2">Projekt total</td><td class="num">${all.reduce((n, l) => n + l.positionen.length, 0)}</td><td class="num">${fixed(total, 1)}</td><td></td></tr></tfoot>` : '');
@@ -987,6 +1009,7 @@ function renderLists() {
   $('projectSummary').textContent = all.length > 1 ? `${all.length} Listen · ${fixed(total, 1)} kg` : '1 Liste';
   $('deleteListButton').disabled = all.length < 2;
   $('newListButton').disabled = all.length >= 50;
+  $('newMatListButton').disabled = all.length >= 50;
   $('copyListButton').disabled = all.length >= 50;
 }
 
@@ -998,25 +1021,28 @@ async function openList(i) {
   lastPick = null;
   freshDraft();
   committed();
+  matUi.reset();
   renderAll();
   const l = liste();
-  toast(`Liste ${l.listeNr || i + 1}${l.bauteil ? ` · ${l.bauteil}` : ''} geöffnet.`);
+  toast(`${l.art === 'matten' ? 'Mattenliste' : 'Liste'} ${l.listeNr || i + 1}${l.bauteil ? ` · ${l.bauteil}` : ''} geöffnet.`);
 }
 
-// neue Liste nach der offenen einfügen und öffnen; copy = Positionen und Zubehör der offenen Liste mitnehmen
-async function addList(copy) {
+// neue Liste nach der offenen einfügen und öffnen; copy = Positionen und Zubehör der offenen Liste mitnehmen;
+// art = 'matten' für eine leere Mattenliste
+async function addList(copy, art = 'staebe') {
   if (!(await confirmDraft())) return;
   const cur = liste();
   // nächste freie Listen-Nr. (B-001.1 → B-001.2; gibt es die schon, B-001.3 …)
   const used = new Set(state.model.projekt.listen.map((l) => l.listeNr).filter(Boolean));
   let nr = nextListeNr(cur.listeNr);
   for (let k = 0; nr && used.has(nr) && k < 60; k++) nr = nextListeNr(nr);
-  const fresh = createListe({ sorte: cur.sorte, planNr: cur.planNr, gez: cur.gez, gepr: cur.gepr, listeNr: nr });
+  const fresh = createListe({ sorte: cur.sorte, planNr: cur.planNr, gez: cur.gez, gepr: cur.gepr, listeNr: nr, art: copy ? cur.art : art });
   if (copy) {
     fresh.bauteil = cur.bauteil ? `${cur.bauteil} (Kopie)` : '';
     fresh.liefertermin = cur.liefertermin;
     fresh.bemerkung = cur.bemerkung;
     fresh.positionen = cur.positionen.map((p) => ({ ...clone(p), id: newId() }));
+    fresh.matten = cur.matten.map((m) => ({ ...clone(m), id: newId() }));
     fresh.zubehoer = cur.zubehoer.map((z) => ({ ...clone(z), id: newId() }));
   }
   const at = state.listIndex + 1;
@@ -1026,9 +1052,10 @@ async function addList(copy) {
   lastPick = null;
   freshDraft();
   committed();
+  matUi.reset();
   renderAll();
   $('listHeadCard').open = true;
-  toast(copy ? 'Liste kopiert (ohne Revisionen) und geöffnet.' : 'Neue Liste im Projekt angelegt – Listen-Nr. und Bauteil oben ergänzen.', 5000);
+  toast(copy ? 'Liste kopiert (ohne Revisionen) und geöffnet.' : fresh.art === 'matten' ? 'Neue Mattenliste angelegt – Matten gehören auf eine eigene Liste (RL 4.2.3). Listen-Nr. und Bauteil oben ergänzen.' : 'Neue Liste im Projekt angelegt – Listen-Nr. und Bauteil oben ergänzen.', 6000);
 }
 
 async function deleteList() {
@@ -1036,7 +1063,7 @@ async function deleteList() {
   if (all.length < 2) return;
   if (!(await confirmDraft())) return;
   const l = liste();
-  const n = l.positionen.length;
+  const n = l.art === 'matten' ? l.matten.length : l.positionen.length;
   const choice = await askChoice({
     title: `Liste ${l.listeNr || state.listIndex + 1} löschen?`,
     text: `${n === 0 ? 'Die Liste ist leer.' : `${n} Position${n === 1 ? '' : 'en'}${l.bauteil ? ` (${l.bauteil})` : ''} ${n === 1 ? 'geht' : 'gehen'} mit.`} Strg+Z holt die Liste zurück.`,
@@ -1050,6 +1077,7 @@ async function deleteList() {
   lastPick = null;
   freshDraft();
   committed();
+  matUi.reset();
   renderAll();
   const now = liste();
   toast(`Liste ${l.listeNr || i + 1} gelöscht – Strg+Z holt sie zurück. Offen: ${now.listeNr || state.listIndex + 1}${now.bauteil ? ` · ${now.bauteil}` : ''}.`, 5000);
@@ -1066,6 +1094,7 @@ function initLists() {
   });
   $('projectCard').querySelector('summary').addEventListener('click', () => { $('projectCard').dataset.userToggled = '1'; });
   $('newListButton').addEventListener('click', () => addList(false));
+  $('newMatListButton').addEventListener('click', () => addList(false, 'matten'));
   $('copyListButton').addEventListener('click', () => addList(true));
   $('deleteListButton').addEventListener('click', deleteList);
 }
@@ -1724,7 +1753,7 @@ function renderRevisions() {
     : '';
   $('revHelp').hidden = rs.perRev.length > 0;
   const removed = rs.perRev.flatMap((r) => r.removed.map((n) => `Pos. ${n} (rev. ${r.index})`));
-  $('revRemoved').hidden = !removed.length;
+  $('revRemoved').hidden = !removed.length || isMatList();
   $('revRemoved').textContent = removed.length ? `Entfallen: ${removed.join(', ')}` : '';
 }
 
@@ -1817,23 +1846,30 @@ function initRevisions() {
 }
 
 function renderModelViews() {
+  renderMode();
   renderLists();
-  renderList();
+  if (isMatList()) {
+    matUi.renderList();
+    matUi.renderSummary();
+  } else {
+    renderList();
+    renderSummary();
+  }
   renderRevisions();
-  renderSummary();
   renderAccessories();
   renderHeadSummary();
   updateChrome();
 }
 
 function renderAllViews() {
-  renderDraftViews();
+  if (!isMatList()) renderDraftViews();
   renderModelViews();
 }
 
 function renderAll() {
   renderHeadFields();
-  renderDraftFields();
+  renderMode();
+  if (isMatList()) matUi.renderEditor(); else renderDraftFields();
   renderAllViews();
 }
 
@@ -1874,6 +1910,7 @@ function loadModel(model, { saved = null, file = null, fileId = null } = {}) {
   modelChanged();
   state.pristine = null;
   lastPick = null;
+  matUi.reset();
   state.file = null;
   if (file) rememberFile(file, fileId || state.model.projekt.id); else restoreFileHandle();
   state.listIndex = 0;
@@ -2287,7 +2324,9 @@ function initProfile() {
 // ---------- Ausgaben (Module werden erst bei Bedarf geladen) ----------
 async function runExport(kind) {
   $('exportMenu').open = false;
-  if (!liste().positionen.length) { toast('Die Liste hat noch keine Positionen.'); return; }
+  const mat = isMatList();
+  if (!(mat ? liste().matten.length : liste().positionen.length)) { toast('Die Liste hat noch keine Positionen.'); return; }
+  if (mat && kind !== 'csv') { toast('Für Mattenlisten gibt es vorerst Drucken / PDF und CSV – Excel und ABS (BVBS-Matten) folgen.', 7000); return; }
   try {
     if (kind === 'csv') {
       const { listToCsv } = await import('./csv.js');
@@ -2331,6 +2370,13 @@ function initKeys() {
     // offener Dialog (Profil, Rückfrage): keine Kürzel für die Liste dahinter
     if (document.querySelector('dialog[open]')) {
       if (mod && event.key.toLowerCase() === 's') event.preventDefault();
+      return;
+    }
+    if (mod && event.key === 'Enter' && isMatList()) {
+      event.preventDefault();
+      const a = document.activeElement;
+      if (a && a.closest && a.closest('#matTable, #revTable, #accTable') && typeof a.blur === 'function') a.blur();
+      matUi.addOrUpdate(false);
       return;
     }
     if (mod && event.key === 'Enter') {
@@ -2457,6 +2503,7 @@ async function init() {
   initHeadFields();
   initDraftFields();
   initList();
+  matUi.init();
   initLists();
   initPicking();
   initAccessories();

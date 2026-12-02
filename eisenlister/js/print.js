@@ -5,7 +5,8 @@
 // Die App bricht die Seiten selbst um (feste Zeilenhöhe): so stimmt «Seite x/n» in jedem Browser, und der
 // Tabellenkopf steht auch in Safari auf jeder Seite.
 import { escapeHtml as esc, fixed } from '../shared/format.js';
-import { summarize, positionFigures, kgPerM, DIAMETERS, rollText } from './rebar-core.js';
+import { summarize, positionFigures, kgPerM, DIAMETERS, rollText, summarizeAccessories } from './rebar-core.js';
+import { summarizeMatten, matteFigures, matteSvg } from './matten.js';
 import { compactSvg } from './sketch.js';
 import { revisionState, revisionSummary, revMarkSvg } from './revision.js';
 
@@ -103,12 +104,31 @@ const dkTable = (list) => (list.length ? `<h3>Distanzkörbe (DK) und Zubehör <s
     <table class="pp-dk"><thead><tr><th>Typ</th><th class="n">Stück</th><th class="n">Höhe [cm]</th><th class="n">Gesamt Länge [m]</th><th>Bemerkungen</th></tr></thead><tbody>${list.map((z) => `<tr><td>${esc(z.art)}</td><td class="n">${z.stk || ''}</td><td class="n">${z.hoehe ? fixed(z.hoehe / 10, z.hoehe % 10 ? 1 : 0) : ''}</td><td class="n">${z.laengeM !== null ? fixed(z.laengeM, 2) : ''}</td><td>${esc(z.bemerkung)}</td></tr>`).join('')}</tbody></table>` : '');
 const noteBlock = (list, label = 'Bemerkung:') => (list.length ? `<p class="pp-note"><strong>${label}</strong> ${list.map(esc).join('<br>')}</p>` : '');
 const FOOT_TEXT = 'Ohne besondere Angaben: Biegerolle d3 nach SSHV-Richtlinie Betonstahlverarbeitung 2025 · abgewickelte Länge = Summe der Aussenmasse';
-const strip = (l, pageNo, pages) => `<div class="pp-strip"><div><span>STAHL</span><strong>${esc(l.sorte)}</strong></div><div><span>Plan Nr.</span><strong>${esc(l.planNr)}</strong></div><div><span>Betonstahlliste Nr.</span><strong>${esc(l.listeNr)}</strong></div><div class="pp-page-no">${pageNo}/${pages}</div></div>`;
+const listLabel = (l) => (l.art === 'matten' ? 'Mattenliste Nr.' : 'Betonstahlliste Nr.');
+const strip = (l, pageNo, pages) => `<div class="pp-strip"><div><span>STAHL</span><strong>${esc(l.sorte)}</strong></div><div><span>Plan Nr.</span><strong>${esc(l.planNr)}</strong></div><div><span>${listLabel(l)}</span><strong>${esc(l.listeNr)}</strong></div><div class="pp-page-no">${pageNo}/${pages}</div></div>`;
+
+// Kopf des Deckblatts (Stab- und Mattenliste gleich): Projektverfasser, Listen-/Plan-Nr., Objekt, Unternehmer,
+// Datum/gez./gepr./rev., Stahlsorte, Revisionen
+function coverHead(model, profile) {
+  const p = model.projekt;
+  const l = p.listen[0];
+  const logo = profile && profile.logo ? `<img class="pp-logo" src="${esc(profile.logo)}" alt="">` : '';
+  return `<div class="pp-cover-head">
+    <div class="pp-verfasser">${logo}<div>${br(p.verfasser) || '<span class="pp-empty">Projektverfasser</span>'}</div></div>
+    <div class="pp-nr"><span>${listLabel(l)}</span><strong>${esc(l.listeNr || '')}</strong><span>Zu Plan Nr.</span><strong>${esc(l.planNr || '')}</strong></div>
+  </div>
+  <div class="pp-object"><strong>${esc(p.objekt || '')}</strong>${l.bauteil ? `<br>${esc(l.bauteil)}` : ''}${p.adresse ? `<br>${esc(p.adresse)}` : ''}</div>
+  <div class="pp-meta-row">
+    <div class="pp-unternehmer"><span>Unternehmer</span>${br(p.unternehmer)}</div>
+    <table class="pp-meta"><tr><th>Datum:</th><td>${esc(l.datum)}</td></tr><tr><th>gez.:</th><td>${esc(l.gez)}</td></tr><tr><th>gepr.:</th><td>${esc(l.gepr)}</td></tr><tr><th>rev.:</th><td>${esc(l.rev)}</td></tr>${l.liefertermin ? `<tr><th>Liefertermin:</th><td>${esc(l.liefertermin)}</td></tr>` : ''}</table>
+    <div class="pp-sorte">${esc(l.sorte)}</div>
+  </div>
+  ${revTable(l)}`;
+}
 
 function cover(model, profile, s, plan, pageNo, pages) {
   const p = model.projekt;
   const l = p.listen[0];
-  const logo = profile && profile.logo ? `<img class="pp-logo" src="${esc(profile.logo)}" alt="">` : '';
   const used = new Set([...s.fix.map((r) => r.ds), ...s.bearb.map((r) => r.ds)]);
   const dias = [...DIAMETERS, ...[...used].filter((d) => !DIAMETERS.includes(d))].sort((a, b) => a - b);
   const sumRows = dias.map((ds) => {
@@ -120,17 +140,7 @@ function cover(model, profile, s, plan, pageNo, pages) {
   const pagesMore = plan.more.length > 1 ? `${pageNo + 1}–${pageNo + plan.more.length}` : `${pageNo + 1}`;
   const more = plan.more.length ? `<p class="pp-note pp-more">${moved.join(' und ')}: siehe Seite ${pagesMore}</p>` : '';
   return `<section class="pp-page pp-cover">
-  <div class="pp-cover-head">
-    <div class="pp-verfasser">${logo}<div>${br(p.verfasser) || '<span class="pp-empty">Projektverfasser</span>'}</div></div>
-    <div class="pp-nr"><span>Betonstahlliste Nr.</span><strong>${esc(l.listeNr || '')}</strong><span>Zu Plan Nr.</span><strong>${esc(l.planNr || '')}</strong></div>
-  </div>
-  <div class="pp-object"><strong>${esc(p.objekt || '')}</strong>${l.bauteil ? `<br>${esc(l.bauteil)}` : ''}${p.adresse ? `<br>${esc(p.adresse)}` : ''}</div>
-  <div class="pp-meta-row">
-    <div class="pp-unternehmer"><span>Unternehmer</span>${br(p.unternehmer)}</div>
-    <table class="pp-meta"><tr><th>Datum:</th><td>${esc(l.datum)}</td></tr><tr><th>gez.:</th><td>${esc(l.gez)}</td></tr><tr><th>gepr.:</th><td>${esc(l.gepr)}</td></tr><tr><th>rev.:</th><td>${esc(l.rev)}</td></tr>${l.liefertermin ? `<tr><th>Liefertermin:</th><td>${esc(l.liefertermin)}</td></tr>` : ''}</table>
-    <div class="pp-sorte">${esc(l.sorte)}</div>
-  </div>
-  ${revTable(l)}
+  ${coverHead(model, profile)}
   <h2>Zusammenfassung der Betonstahlliste</h2>
   <table class="pp-sum">
     <colgroup><col style="width:14mm"><col><col><col style="width:22mm"><col style="width:14mm"><col><col></colgroup>
@@ -154,7 +164,7 @@ function coverMorePage(model, part, continued, pageNo, pages) {
   ${strip(l, pageNo, pages)}
   ${dkTable(part.dk)}
   ${noteBlock(part.note, continued ? 'Bemerkung (Fortsetzung):' : 'Bemerkung:')}
-  <div class="pp-foot"><span>${FOOT_TEXT}</span><span>Seite ${pageNo}/${pages}</span></div>
+  <div class="pp-foot"><span>${l.art === 'matten' ? FOOT_TEXT_MAT : FOOT_TEXT}</span><span>Seite ${pageNo}/${pages}</span></div>
 </section>`;
 }
 
@@ -180,8 +190,72 @@ function positionsPage(model, items, pageNo, pages, marks = new Map()) {
 </section>`;
 }
 
+// ---------- Mattenliste ----------
+const FOOT_TEXT_MAT = 'Mattenliste (RL 2025 Ziff. 4.2.3: Matten auf eigener Liste) · Masse in m · Lagermatten-Gewicht nach Händlerliste, Zuschnitt nach Fläche';
+export const MAT_ROWS_PER_PAGE = 10;
+
+function matCover(model, profile, s, plan, pageNo, pages) {
+  const l = model.projekt.listen[0];
+  const rows = s.lager.map((r) => `<tr><td>${esc(r.typ)}</td><td class="n">${r.stk}</td><td class="c">${r.zuschnitt ? r.zuschnitt : ''}</td><td class="n">${fixed(r.m2, 2)}</td><td class="n">${fixed(r.kg, 2)}</td></tr>`);
+  if (s.liste.stk) rows.push(`<tr><td>Listenmatten</td><td class="n">${s.liste.stk}</td><td></td><td class="n">${fixed(s.liste.m2, 2)}</td><td class="n">${fixed(s.liste.kg, 2)}</td></tr>`);
+  const moved = [plan.zubehoer && !plan.cover.dk.length ? 'Distanzkörbe' : '', lines(l.bemerkung).length && !plan.cover.note.length ? 'Bemerkung' : ''].filter(Boolean);
+  const pagesMore = plan.more.length > 1 ? `${pageNo + 1}–${pageNo + plan.more.length}` : `${pageNo + 1}`;
+  const more = plan.more.length ? `<p class="pp-note pp-more">${moved.join(' und ')}: siehe Seite ${pagesMore}</p>` : '';
+  return `<section class="pp-page pp-cover">
+  ${coverHead(model, profile)}
+  <h2>Zusammenfassung der Mattenliste</h2>
+  <table class="pp-matsum">
+    <thead><tr><th>Typ</th><th class="n">Stück</th><th class="c">davon Zuschnitt</th><th class="n">Fläche [m²]</th><th class="n">Gewicht [kg]</th></tr></thead>
+    <tbody>${rows.join('') || '<tr><td colspan="5">–</td></tr>'}</tbody>
+    <tfoot><tr><td colspan="4">Total Lagermatten</td><td class="n">${fixed(s.lagerKg, 2)} kg</td></tr>${s.liste.stk ? `<tr><td colspan="4">Total Listenmatten</td><td class="n">${fixed(s.listeKg, 2)} kg</td></tr>` : ''}
+    <tr><td colspan="2">Anzahl Positionen</td><td class="c">${s.anzahl}</td><td>Gesamttotal</td><td class="n strong">${fixed(s.totalKg, 2)} kg</td></tr></tfoot>
+  </table>
+  ${dkTable(plan.cover.dk)}
+  ${noteBlock(plan.cover.note)}
+  ${more}
+  <div class="pp-foot"><span>${FOOT_TEXT_MAT}</span><span>Seite ${pageNo}/${pages}</span></div>
+</section>`;
+}
+
+function matPage(model, items, pageNo, pages, marks = new Map()) {
+  const l = model.projekt.listen[0];
+  const rows = items.map((m) => {
+    const f = matteFigures(m);
+    const mark = marks.get(m.id);
+    const typ = m.art === 'liste' ? `Listenmatte<br><small>Ø ${m.laengs.ds}/${m.laengs.e} längs<br>Ø ${m.quer.ds}/${m.quer.e} quer</small>` : `${esc(m.typ || 'Lagermatte')}${f.cut ? '<br><small>Zuschnitt</small>' : ''}`;
+    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}</td><td class="n">${fixed(m.L / 1000, 2)}</td><td class="n">${fixed(m.B / 1000, 2)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)}/Stk.</small></td><td class="pp-form">${matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div>${esc(m.bemerkung)}</div></td></tr>`;
+  }).join('');
+  return `<section class="pp-page pp-list">
+  ${strip(l, pageNo, pages)}
+  <table class="pp-mat">
+    <thead><tr><th>Position</th><th>Anzahl</th><th>Typ</th><th class="n">Länge<br>m</th><th class="n">Breite<br>m</th><th class="n">Gewicht<br>kg</th><th>Skizze (Längsstäbe waagrecht)</th><th>Bemerkungen</th></tr></thead>
+    <tbody>${rows}</tbody>
+  </table>
+</section>`;
+}
+
+function renderMattenPrint(model, profile) {
+  const l = model.projekt.listen[0];
+  const s = summarizeMatten(l);
+  const zubehoer = summarizeAccessories(l.zubehoer);
+  // Platz auf dem Deckblatt wie bei der Stabliste schätzen (die Mattentabelle ist kürzer – sicher gerechnet)
+  const plan = { ...planCover(model, profile, { fix: [], bearb: [], zubehoer }), zubehoer: zubehoer.length > 0 };
+  const pages = paginate(l.matten, MAT_ROWS_PER_PAGE);
+  const front = 1 + plan.more.length;
+  const total = front + pages.length;
+  let noteSeen = false;
+  const more = plan.more.map((part, i) => {
+    const html = coverMorePage(model, part, noteSeen, 2 + i, total);
+    if (part.note.length) noteSeen = true;
+    return html;
+  });
+  const { marks } = revisionState(l);
+  return matCover(model, profile, s, plan, 1, total) + more.join('') + pages.map((items, i) => matPage(model, items, front + i + 1, total, marks)).join('');
+}
+
 export function renderPrint(model, profile = {}) {
   const l = model.projekt.listen[0];
+  if (l.art === 'matten') return renderMattenPrint(model, profile);
   const s = summarize(l);
   const plan = planCover(model, profile, s);
   const pages = paginate(l.positionen);

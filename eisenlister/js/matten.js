@@ -1,0 +1,211 @@
+// Bewehrungsmatten von Eisenlister Web (ohne DOM, in Node testbar).
+//
+// Die Richtlinie Betonstahlverarbeitung 2025 verlangt für Matten eine eigene Liste (Ziff. 4.2.3), gibt aber kein
+// Schema vor. Eine Mattenliste ist eine Liste mit art 'matten'; ihre Positionen stehen in liste.matten:
+//
+//   Matte { id, pos, stk, art: 'lager' | 'liste', katalog, typ, L, B, formatL, formatB, kgFormat, laengs, quer, bemerkung }
+//     Lagermatte  katalog = id aus MATTEN_KATALOG (oder 'frei': Typ, Format und kg/Matte selbst eingegeben);
+//                 formatL × formatB = Format der ganzen Matte, L × B = Zuschnitt (gleich dem Format = ganze Matte);
+//                 kgFormat = Gewicht der ganzen Matte, ein Zuschnitt zählt nach Fläche
+//     Listenmatte auf Mass: L × B, Stäbe laengs { ds, e } (parallel zu L) und quer { ds, e } in mm; die App legt die
+//                 Stäbe mittig mit gleichen Überständen (mindestens 25 mm) und rechnet Stabzahl, Querschnitt, Gewicht
+//
+// Längen in mm. Katalog: technische Angaben aus öffentlichen Lagermatten-Listen (Debrunner Acifer, Stand 2021–2026),
+// ohne Preise – vor der Bestellung beim Händler prüfen; Gewichte gelten für die ganze Matte.
+import { kgPerM } from './rebar-core.js';
+
+export const MATTEN_QUELLE = 'Lagermatten nach Händlerlisten (Debrunner Acifer, bewehrungstechnik.ch) – Gewichte vor der Bestellung prüfen';
+export const UE_MIN = 25; // kleinster Überstand der Stäbe (mm), Listenmatten-Programm Debrunner Acifer
+export const LISTE_MAX = { L: 12000, B: 3000 }; // übliches Höchstformat für Listenmatten
+
+// Lagermatten: Familie, Typ, Format, Stäbe längs/quer (Ø, Abstand als Text, auch «6.0/4.5»), Querschnitt mm²/m, kg/Matte
+const K = (typ, ds, e, as, kg) => ({ id: typ.replace(/\s+/g, ''), typ, familie: 'K-Matten', sorte: 'B500A', formatL: 5000, formatB: 2000, laengs: `Ø ${ds} / ${e}`, quer: `Ø ${ds} / ${e}`, asL: as, asQ: as, kg, e: Number(e) });
+const Z = (typ, L, dsL, dsQ, asL, asQ, kg) => ({ id: typ.replace(/\s+/g, ''), typ, familie: 'Z-Matten (Static)', sorte: 'B500A', formatL: L, formatB: 2000, laengs: `Ø ${dsL} / 100/150`, quer: `Ø ${dsQ} / 150`, asL, asQ, kg, e: 150 });
+const HX = (typ, L, ds, as, kg) => ({ id: typ.replace(/\s+/g, ''), typ, familie: 'HX-Matten (topar-M / wama 500)', sorte: 'B500B', formatL: L, formatB: 2100, laengs: `Ø ${ds} / 150`, quer: `Ø ${ds} / 150`, asL: as, asQ: as, kg, e: 150 });
+export const MATTEN_KATALOG = [
+  K('K 196', 5, 100, 196, 30.8), K('K 283', 6, 100, 283, 44.4), K('K 188', 6, 150, 188, 30.2), K('K 335', 8, 150, 335, 53.7),
+  Z('Z 248.5', 5000, '6.0/4.5', 7, 248, 257, 34.3), Z('Z 248.6', 6000, '6.0/4.5', 7, 248, 257, 41.7),
+  Z('Z 348.5', 5000, '7.0/5.5', 8, 348, 335, 46.3), Z('Z 348.6', 6000, '7.0/5.5', 8, 348, 335, 56.4),
+  Z('Z 442.5', 5000, '8.0/6.0', 9, 442, 424, 58.6), Z('Z 442.6', 6000, '8.0/6.0', 9, 442, 424, 71.3),
+  Z('Z 558.5', 5000, '8.5/7.5', 10, 558, 524, 73.2), Z('Z 558.6', 6000, '8.5/7.5', 10, 558, 524, 89.1),
+  HX('HX 257.51', 5100, 7, 257, 43.1), HX('HX 257.63', 6300, 7, 257, 53.3),
+  HX('HX 335.51', 5100, 8, 335, 56.4), HX('HX 335.63', 6300, 8, 335, 69.7),
+  HX('HX 424.51', 5100, 9, 424, 71.3), HX('HX 424.63', 6300, 9, 424, 88.0),
+  HX('HX 523.51', 5100, 10, 523, 88.1), HX('HX 523.63', 6300, 10, 523, 108.8),
+];
+export const katalogById = (id) => MATTEN_KATALOG.find((k) => k.id === id) || null;
+export const MATTEN_DS = [4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 10, 12, 14, 16];
+
+const num = (v, def = 0) => (Number.isFinite(Number(v)) ? Number(v) : def);
+const clamp = (v, lo, hi, def) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : def; };
+const text = (v, max = 200) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, max);
+
+// neue Matte: Lagermatte K 188 (die häufigste kleine Matte) bzw. die übergebenen Werte
+export function createMatte(over = {}) {
+  const k = katalogById('K188');
+  return {
+    id: null, pos: null, stk: 2, art: 'lager', katalog: k.id, typ: k.typ,
+    L: k.formatL, B: k.formatB, formatL: k.formatL, formatB: k.formatB, kgFormat: k.kg,
+    laengs: { ds: 8, e: 150 }, quer: { ds: 8, e: 150 }, bemerkung: '',
+    ...over,
+  };
+}
+
+// Lagermatte auf einen Katalogtyp setzen (ganze Matte; ein Zuschnitt wird auf das neue Format begrenzt)
+export function withKatalog(m, id) {
+  const k = katalogById(id);
+  if (!k) return { ...m, art: 'lager', katalog: 'frei' };
+  const cut = m.art === 'lager' && m.katalog && m.katalog !== 'frei' && (m.L !== m.formatL || m.B !== m.formatB);
+  return {
+    ...m, art: 'lager', katalog: k.id, typ: k.typ, formatL: k.formatL, formatB: k.formatB, kgFormat: k.kg,
+    L: cut ? Math.min(m.L, k.formatL) : k.formatL, B: cut ? Math.min(m.B, k.formatB) : k.formatB,
+  };
+}
+
+export function sanitizeMatte(raw, index = 0) {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const art = src.art === 'liste' ? 'liste' : 'lager';
+  const len = (v, def) => Math.round(clamp(v, 1, 20000, def));
+  const bars = (b) => ({ ds: clamp(b && b.ds, 3, 20, 8), e: Math.round(clamp(b && b.e, 20, 1000, 150)) });
+  const k = art === 'lager' ? katalogById(src.katalog) : null;
+  const out = {
+    id: typeof src.id === 'string' && /^[\w-]{1,40}$/.test(src.id) ? src.id : Math.random().toString(36).slice(2, 10),
+    pos: Number.isInteger(src.pos) && src.pos > 0 ? src.pos : index + 1,
+    stk: Math.round(clamp(src.stk, 0, 99999, 1)),
+    art,
+    katalog: art === 'lager' ? (k ? k.id : 'frei') : null,
+    typ: text(src.typ, 40),
+    L: len(src.L, 5000),
+    B: len(src.B, 2000),
+    formatL: len(src.formatL, len(src.L, 5000)),
+    formatB: len(src.formatB, len(src.B, 2000)),
+    kgFormat: Math.round(clamp(src.kgFormat, 0, 5000, 0) * 100) / 100,
+    laengs: bars(src.laengs),
+    quer: bars(src.quer),
+    bemerkung: text(src.bemerkung),
+  };
+  if (k) { out.typ = k.typ; out.formatL = k.formatL; out.formatB = k.formatB; out.kgFormat = k.kg; } // Katalog gilt
+  return out;
+}
+
+// Stäbe einer Listenmatte über die Breite b (mm) mit Abstand e: Anzahl und Überstand je Seite
+export function barLayout(b, e) {
+  if (!(b > 0) || !(e > 0)) return { n: 0, ue: 0 };
+  const n = Math.max(1, Math.floor((b - 2 * UE_MIN) / e + 1e-9) + 1);
+  return { n, ue: (b - (n - 1) * e) / 2 };
+}
+// Querschnitt mm²/m aus Ø und Abstand
+export const asPerM = (ds, e) => (ds > 0 && e > 0 ? Math.round((Math.PI / 4) * ds * ds * 1000 / e) : 0);
+
+// Kennzahlen einer Matte: Fläche (m²) und Gewicht je Stück und total, Querschnitte, Stabzahlen
+export function matteFigures(m) {
+  const L = num(m && m.L), B = num(m && m.B), stk = Math.max(0, Math.round(num(m && m.stk)));
+  const m2 = (L * B) / 1e6;
+  if (m && m.art === 'liste') {
+    const l = barLayout(B, m.laengs.e); // Längsstäbe liegen über die Breite verteilt
+    const q = barLayout(L, m.quer.e);
+    const kgStk = (l.n * L / 1000) * kgPerM(m.laengs.ds) + (q.n * B / 1000) * kgPerM(m.quer.ds);
+    return { m2, m2Total: m2 * stk, kgStk, kgTotal: kgStk * stk, kgM2: m2 > 0 ? kgStk / m2 : 0, nL: l.n, nQ: q.n, ueL: q.ue, ueQ: l.ue, asL: asPerM(m.laengs.ds, m.laengs.e), asQ: asPerM(m.quer.ds, m.quer.e), cut: false };
+  }
+  const fm2 = (num(m && m.formatL) * num(m && m.formatB)) / 1e6;
+  const kgStk = fm2 > 0 ? num(m && m.kgFormat) * (m2 / fm2) : 0;
+  const k = katalogById(m && m.katalog);
+  const cut = Boolean(m) && (L !== m.formatL || B !== m.formatB);
+  return { m2, m2Total: m2 * stk, kgStk, kgTotal: kgStk * stk, kgM2: m2 > 0 ? kgStk / m2 : 0, asL: k ? k.asL : null, asQ: k ? k.asQ : null, cut };
+}
+
+const cmT = (mm) => { const v = Math.round(num(mm)) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
+const mT = (mm) => (num(mm) / 1000).toFixed(2);
+
+// kurzer Text: «K 188 · 5.00 × 2.00 m», Zuschnitt «K 188 · Zuschnitt 2.40 × 2.00 m», Listenmatte «Ø 8/150 · Ø 8/150»
+export function matteText(m) {
+  if (!m) return '';
+  if (m.art === 'liste') return `Listenmatte Ø ${m.laengs.ds}/${m.laengs.e} · Ø ${m.quer.ds}/${m.quer.e}`;
+  const cut = m.L !== m.formatL || m.B !== m.formatB;
+  return `${m.typ || 'Lagermatte'}${cut ? ` · Zuschnitt ${mT(m.L)} × ${mT(m.B)} m` : ` · ${mT(m.L)} × ${mT(m.B)} m`}`;
+}
+
+// Prüfungen: { level: 'error' | 'warn' | 'hint', text }; sorte = Stahlsorte der Liste (Lagermatte anderer Sorte: Warnung)
+export function checkMatte(m, { sorte = null } = {}) {
+  const out = [];
+  const push = (level, t) => out.push({ level, text: t });
+  if (!(num(m.stk) > 0)) push('error', 'Stückzahl fehlt.');
+  if (!(num(m.L) > 0) || !(num(m.B) > 0)) { push('error', 'Länge und Breite fehlen.'); return out; }
+  if (m.art === 'liste') {
+    for (const [label, b] of [['längs', m.laengs], ['quer', m.quer]]) {
+      if (!(b.ds >= 4 && b.ds <= 16)) push('error', `Stäbe ${label}: Ø ${b.ds} mm – üblich 4 bis 16 mm.`);
+      if (!(b.e >= 50 && b.e <= 500)) push('error', `Stäbe ${label}: Abstand ${b.e} mm – üblich 50 bis 500 mm.`);
+    }
+    if (Math.max(m.L, m.B) > LISTE_MAX.L || Math.min(m.L, m.B) > LISTE_MAX.B) push('warn', `Grösser als ${mT(LISTE_MAX.L)} × ${mT(LISTE_MAX.B)} m: Listenmatten nur nach Rücksprache mit dem Werk.`);
+    const f = matteFigures(m);
+    if (f.nL < 2 || f.nQ < 2) push('error', 'Zu klein für den Stababstand: je Richtung braucht es mindestens 2 Stäbe.');
+    if (m.B > m.L) push('hint', 'Breite grösser als Länge: Längsstäbe laufen parallel zur Länge – sind die Masse vertauscht?');
+  } else {
+    if (!(num(m.kgFormat) > 0)) push('error', 'Gewicht der Matte fehlt (kg pro ganze Matte).');
+    const k = katalogById(m.katalog);
+    if (k && sorte && k.sorte !== sorte) push('warn', `${k.typ} ist ${k.sorte}, die Liste ${sorte}: verschiedene Duktilitätsklassen auf getrennte Listen (RL 4.2.2) – Stahlsorte der Liste anpassen.`);
+    const fits = (m.L <= m.formatL && m.B <= m.formatB) || (m.L <= m.formatB && m.B <= m.formatL);
+    if (!fits) push('error', `Zuschnitt grösser als die Matte (${mT(m.formatL)} × ${mT(m.formatB)} m).`);
+    else if (m.L !== m.formatL || m.B !== m.formatB) push('hint', 'Zuschnitt: Gewicht nach Fläche – verrechnet wird je nach Händler die ganze Matte.');
+  }
+  return out;
+}
+
+// Zusammenzug einer Mattenliste: je Lagermatten-Typ Stück, Fläche, Gewicht; Listenmatten zusammen; Totale
+export function summarizeMatten(liste) {
+  const list = (liste && Array.isArray(liste.matten)) ? liste.matten : [];
+  const byTyp = new Map();
+  let lagerKg = 0, listeKg = 0, listeM2 = 0, listeStk = 0;
+  for (const m of list) {
+    const f = matteFigures(m);
+    if (m.art === 'liste') { listeKg += f.kgTotal; listeM2 += f.m2Total; listeStk += m.stk; continue; }
+    const key = m.typ || 'Lagermatte';
+    const row = byTyp.get(key) || { typ: key, stk: 0, m2: 0, kg: 0, ganz: 0, zuschnitt: 0 };
+    row.stk += m.stk; row.m2 += f.m2Total; row.kg += f.kgTotal;
+    if (f.cut) row.zuschnitt += m.stk; else row.ganz += m.stk;
+    byTyp.set(key, row);
+    lagerKg += f.kgTotal;
+  }
+  const r2 = (v) => Math.round(v * 100) / 100;
+  const lager = [...byTyp.values()].sort((a, b) => a.typ.localeCompare(b.typ, 'de', { numeric: true })).map((r) => ({ ...r, m2: r2(r.m2), kg: r2(r.kg) }));
+  return { lager, liste: { stk: listeStk, m2: r2(listeM2), kg: r2(listeKg) }, lagerKg: r2(lagerKg), listeKg: r2(listeKg), totalKg: r2(lagerKg + listeKg), anzahl: list.length };
+}
+
+export const nextMattePos = (liste) => (liste.matten && liste.matten.length ? Math.max(...liste.matten.map((m) => m.pos || 0)) + 1 : 1);
+
+// ---------- Skizze (SVG) ----------
+// Rechteck im Massstab mit Stäben (Längsstäbe waagrecht, parallel zu L), Masse in cm. small = Miniatur für Liste/Druck.
+export function matteSvg(m, { width = 520, height = 300, small = false, fixedSize = true } = {}) {
+  const L = Math.max(1, num(m && m.L)), B = Math.max(1, num(m && m.B));
+  const pad = small ? 8 : 46;
+  const k = Math.min((width - 2 * pad) / L, (height - 2 * pad - (small ? 0 : 10)) / B);
+  const w = L * k, h = B * k;
+  const x0 = (width - w) / 2, y0 = (height - h) / 2 - (small ? 0 : 6);
+  const parts = [];
+  // Stäbe: Listenmatte genau, Lagermatte mit dem Abstand des Typs (Überstand je Seite halber Abstand)
+  const eL = m && m.art === 'liste' ? m.laengs.e : (katalogById(m && m.katalog) || { e: 150 }).e;
+  const eQ = m && m.art === 'liste' ? m.quer.e : eL;
+  const lay = (len, e) => (m && m.art === 'liste' ? barLayout(len, e) : { n: Math.max(1, Math.floor(len / e)), ue: (len - (Math.max(1, Math.floor(len / e)) - 1) * e) / 2 });
+  const l = lay(B, eL);
+  const q = lay(L, eQ);
+  const stroke = small ? 0.7 : 1.1;
+  const r1 = (v) => Math.round(v * 10) / 10;
+  const maxLines = small ? 40 : 160;
+  const step = (n) => Math.max(1, Math.ceil(n / maxLines));
+  for (let i = 0; i < l.n; i += step(l.n)) { const y = y0 + (l.ue + i * eL) * k; parts.push(`<line x1="${r1(x0)}" y1="${r1(y)}" x2="${r1(x0 + w)}" y2="${r1(y)}"/>`); }
+  for (let j = 0; j < q.n; j += step(q.n)) { const x = x0 + (q.ue + j * eQ) * k; parts.push(`<line x1="${r1(x)}" y1="${r1(y0)}" x2="${r1(x)}" y2="${r1(y0 + h)}"/>`); }
+  const bars = `<g stroke="#475569" stroke-width="${stroke}">${parts.join('')}</g>`;
+  const frame = `<rect x="${r1(x0)}" y="${r1(y0)}" width="${r1(w)}" height="${r1(h)}" fill="none" stroke="#94a3b8" stroke-width="${small ? 0.6 : 1}" stroke-dasharray="${small ? '2 2' : '4 3'}"/>`;
+  let dims = '';
+  if (!small) {
+    const fs = 15;
+    const yb = y0 + h + 22;
+    const xr = x0 + w + 22;
+    dims = `<g stroke="#0f172a" stroke-width="1"><line x1="${r1(x0)}" y1="${r1(yb)}" x2="${r1(x0 + w)}" y2="${r1(yb)}"/><line x1="${r1(x0)}" y1="${r1(yb - 5)}" x2="${r1(x0)}" y2="${r1(yb + 5)}"/><line x1="${r1(x0 + w)}" y1="${r1(yb - 5)}" x2="${r1(x0 + w)}" y2="${r1(yb + 5)}"/>`
+      + `<line x1="${r1(xr)}" y1="${r1(y0)}" x2="${r1(xr)}" y2="${r1(y0 + h)}"/><line x1="${r1(xr - 5)}" y1="${r1(y0)}" x2="${r1(xr + 5)}" y2="${r1(y0)}"/><line x1="${r1(xr - 5)}" y1="${r1(y0 + h)}" x2="${r1(xr + 5)}" y2="${r1(y0 + h)}"/></g>`
+      + `<text x="${r1(x0 + w / 2)}" y="${r1(yb - 6)}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="#0f172a">${cmT(L)}</text>`
+      + `<text x="${r1(xr - 6)}" y="${r1(y0 + h / 2)}" text-anchor="middle" font-size="${fs}" font-weight="700" fill="#0f172a" transform="rotate(-90 ${r1(xr - 6)} ${r1(y0 + h / 2)})">${cmT(B)}</text>`;
+  }
+  const size = fixedSize ? ` width="${width}" height="${height}"` : '';
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}"${size} font-family="Arial, Helvetica, sans-serif">${bars}${frame}${dims}</svg>`;
+}

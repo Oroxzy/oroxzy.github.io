@@ -3,9 +3,11 @@
 //   Datei    { format: 'eisenlister', v: 1, projekt }
 //   Projekt  { id, objekt, adresse, verfasser, unternehmer, listen: [Liste] }   höchstens 50 Listen, die App zeigt eine davon
 //            verfasser = Projektverfasser (Firma, Adresse, Telefon/Mail) für das Deckblatt (RL 4.2.1)
-//   Liste    { id, listeNr, planNr, rev, datum, bauteil, sorte, gez, gepr, liefertermin, bemerkung,
-//              positionen: [Position], zubehoer: [Zubehoer], revisionen: [Revision] }
-//   Revision { id, index, datum, text, gez, basis: { positionen, zubehoer } }   basis = Stand beim Anlegen (revision.js)
+//   Liste    { id, art, listeNr, planNr, rev, datum, bauteil, sorte, gez, gepr, liefertermin, bemerkung,
+//              positionen: [Position], matten: [Matte], zubehoer: [Zubehoer], revisionen: [Revision] }
+//            art = 'staebe' (Betonstahlliste) oder 'matten' (Mattenliste, RL 4.2.3: Matten auf eigener Liste);
+//            eine Mattenliste hat ihre Positionen in matten (matten.js), positionen bleibt leer
+//   Revision { id, index, datum, text, gez, basis: { positionen, matten, zubehoer } }   basis = Stand beim Anlegen (revision.js)
 //   Position { id, pos, stk, ds, rolle, form: { vorlage, params, schenkel: [{ L, A, R? }] }, bemerkung }
 //            rolle = 'd3' | 'd1' | 'd2' oder eigener Rollendurchmesser in mm (Zahl); R = abweichende Rolle der Biegung
 //            nach diesem Schenkel (gleiche Werte; fehlt = wie die Position)
@@ -14,6 +16,7 @@
 // Längen in mm, Winkel in Grad. sanitizeModel() nimmt nur bekannte Felder mit Grenzen an (Dateien, Links, Speicher).
 import { SORTEN, sanitizeRoll } from './rebar-core.js';
 import { templateById, matchTemplate } from './shapes.js';
+import { sanitizeMatte } from './matten.js';
 
 export const FORMAT = 'eisenlister';
 export const VERSION = 1;
@@ -60,7 +63,9 @@ export function createListe(over = {}) {
     gepr: '',
     liefertermin: '',
     bemerkung: '',
+    art: 'staebe',
     positionen: [],
+    matten: [],
     zubehoer: [],
     revisionen: [],
     ...over,
@@ -162,6 +167,12 @@ export function sanitizeListe(l) {
     while (seen.has(p.id)) p.id = newId();
     seen.add(p.id);
   }
+  out.art = src.art === 'matten' ? 'matten' : 'staebe';
+  out.matten = Array.isArray(src.matten) ? src.matten.slice(0, LIMITS.positionen).map(sanitizeMatte) : [];
+  for (const m of out.matten) {
+    while (seen.has(m.id)) m.id = newId();
+    seen.add(m.id);
+  }
   out.zubehoer = Array.isArray(src.zubehoer) ? src.zubehoer.slice(0, LIMITS.zubehoer).map(sanitizeZubehoer) : [];
   out.revisionen = Array.isArray(src.revisionen) ? src.revisionen.slice(-LIMITS.revisionen).map(sanitizeRevision) : [];
   return out;
@@ -179,6 +190,7 @@ export function sanitizeRevision(r) {
     gez: text(src.gez, 20),
     basis: {
       positionen: Array.isArray(basis.positionen) ? basis.positionen.slice(0, LIMITS.positionen).map(sanitizePosition) : [],
+      matten: Array.isArray(basis.matten) ? basis.matten.slice(0, LIMITS.positionen).map(sanitizeMatte) : [],
       zubehoer: Array.isArray(basis.zubehoer) ? basis.zubehoer.slice(0, LIMITS.zubehoer).map(sanitizeZubehoer) : [],
     },
   };

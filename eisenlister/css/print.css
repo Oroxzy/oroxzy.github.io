@@ -84,3 +84,25 @@
 .pp-revs th span { font-weight: 400; color: #555; }
 .pp-rev-sum { font-size: 7.5pt; color: #333; }
 .pp-pos td svg.rev-mark { vertical-align: -0.6mm; margin-left: 0.8mm; }
+/* Mattenliste (print.js renderMattenPrint) */
+.print-area .pp-matsum { table-layout: fixed; }
+.pp-matsum thead th { text-align: center; }
+.pp-matsum th:nth-child(2) { width: 20mm; }
+.pp-matsum th:nth-child(3) { width: 28mm; }
+.pp-matsum th:nth-child(4), .pp-matsum th:nth-child(5) { width: 30mm; }
+.pp-matsum td { height: 5.4mm; padding: 0 1.5mm; }
+.pp-matsum tfoot td { font-weight: 600; height: 6mm; white-space: nowrap; }
+.print-area .pp-mat { table-layout: fixed; }
+.pp-mat th { text-align: center; }
+.pp-mat tbody td { height: 22.5mm; }
+.pp-mat th:nth-child(1), .pp-mat th:nth-child(2) { width: 13mm; }
+.pp-mat th:nth-child(3) { width: 28mm; }
+.pp-mat th:nth-child(4), .pp-mat th:nth-child(5) { width: 15mm; }
+.pp-mat th:nth-child(6) { width: 19mm; }
+.pp-mat th:nth-child(8) { width: 30mm; }
+.pp-mat td small { font-size: 7.5pt; color: #333; }
+.pp-mat td.pp-form { padding: 0.5mm; }
+.pp-mat td.pp-form svg { width: 100%; height: 21mm; display: block; }
+.pp-mat td.pp-bem { font-size: 8.5pt; }
+.pp-mat td.pp-bem div { max-height: 21mm; overflow: hidden; }
+.pp-mat td svg.rev-mark { vertical-align: -0.6mm; margin-left: 0.8mm; }

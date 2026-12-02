@@ -7,6 +7,7 @@ const MODULES = [
   './tests-model.js', // Datenmodell, Bereinigen, Dateiformat
   './tests-shapes.js', // Formpalette
   './tests-figure.js', // SSHV-Figur und Bearbeitungsgrad
+  './tests-matten.js', // Bewehrungsmatten
   './tests-sketch.js', // Skizzen (SVG)
   './tests-files.js', // .eisenliste, .eisenprofil, Import .bprolist
   './tests-zip.js', // ZIP lesen/schreiben

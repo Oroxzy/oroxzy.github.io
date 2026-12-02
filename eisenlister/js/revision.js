@@ -27,6 +27,7 @@ export function nextRevIndex(current) {
 // Inhalt, der für die Biegerei zählt (die Reihenfolge in der Liste nicht)
 const posKey = (p) => JSON.stringify([p.pos, p.stk, p.ds, p.rolle, cleanLegs(p.form && p.form.schenkel), p.bemerkung || '']);
 const accKey = (z) => JSON.stringify([z.art, z.hoehe || 0, z.stk || 0, z.bemerkung || '']);
+const matKey = (m) => JSON.stringify([m.pos, m.stk, m.art, m.katalog || null, m.typ || '', m.L, m.B, m.kgFormat || 0, m.art === 'liste' ? [m.laengs, m.quer] : null, m.bemerkung || '']);
 
 function diff(from, to, key) {
   const before = new Map((from || []).map((x) => [x.id, x]));
@@ -54,8 +55,11 @@ export function revisionState(liste) {
   const marks = new Map();
   const accMarks = new Map();
   const perRev = revs.map((r, k) => {
-    const to = k + 1 < revs.length ? revs[k + 1].basis : { positionen: liste.positionen, zubehoer: liste.zubehoer };
-    const d = diff(r.basis.positionen, to.positionen, posKey);
+    const to = k + 1 < revs.length ? revs[k + 1].basis : { positionen: liste.positionen, matten: liste.matten, zubehoer: liste.zubehoer };
+    // Stab- und Mattenpositionen zusammen (eine Liste hat nur eine der beiden Arten)
+    const ds = diff(r.basis.positionen, to.positionen, posKey);
+    const dm = diff(r.basis.matten || [], to.matten || [], matKey);
+    const d = { changed: [...ds.changed, ...dm.changed], added: [...ds.added, ...dm.added], removed: [...ds.removed, ...dm.removed] };
     const z = diff(r.basis.zubehoer, to.zubehoer, accKey);
     for (const p of [...d.changed, ...d.added]) marks.set(p.id, r.index);
     for (const x of [...z.changed, ...z.added]) accMarks.set(x.id, r.index);
@@ -66,7 +70,7 @@ export function revisionState(liste) {
     };
   });
   // Markierungen gelten nur für Positionen, die es noch gibt
-  const alive = new Set((liste.positionen || []).map((p) => p.id));
+  const alive = new Set([...(liste.positionen || []), ...(liste.matten || [])].map((p) => p.id));
   for (const key of [...marks.keys()]) if (!alive.has(key)) marks.delete(key);
   return { marks, accMarks, perRev, current: revs.length ? revs[revs.length - 1].index : null };
 }
@@ -94,7 +98,7 @@ export function createRevision(liste, { index, datum = '', text = '', gez = '', 
     datum: String(datum || ''),
     text: String(text || ''),
     gez: String(gez || ''),
-    basis: { positionen: copy(liste.positionen), zubehoer: copy(liste.zubehoer) },
+    basis: { positionen: copy(liste.positionen), matten: copy(liste.matten), zubehoer: copy(liste.zubehoer) },
   };
 }
 
