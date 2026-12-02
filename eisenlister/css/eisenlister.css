@@ -476,3 +476,7 @@ table.rev-table td.tools { padding-top: 6px; }
   html[data-theme="dark"] .wide-split:hover .wide-split-grip, html[data-theme="dark"] .wide-split.dragging .wide-split-grip { border-color: #60a5fa; color: #93c5fd; }
 }
 html.split-dragging, html.split-dragging * { cursor: col-resize !important; user-select: none !important; }
+
+/* Eingabespalte bis zum unteren Rand, auch mit A− / A+: CSS-Zoom verkleinert die Höhe sichtbar mit, darum durch den
+   Zoomfaktor teilen (--app-zoom setzt app.js; shared/app.css rechnet ohne Zoom) */
+@container app (min-width: 981px) { .inputs { max-height: calc(100vh / var(--app-zoom, 1) - var(--topbar-h, 62px) - 24px); } }

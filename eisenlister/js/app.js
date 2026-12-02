@@ -2535,7 +2535,10 @@ function initMoreMenu() {
 async function init() {
   initMoreMenu();
   initWide();
-  initZoom($('zoomControl'));
+  // Zoomfaktor als CSS-Variable: die klebende Eingabespalte rechnet damit ihre Höhe (sonst endet sie bei 90 % zu früh)
+  const setZoomVar = (z) => document.documentElement.style.setProperty('--app-zoom', String(Number(z) || 1));
+  initZoom($('zoomControl'), setZoomVar);
+  setZoomVar(document.documentElement.style.zoom || 1);
   initJumpBar();
   const theme = THEMES.includes(prefGet('theme')) ? prefGet('theme') : 'auto';
   applyTheme(theme);
