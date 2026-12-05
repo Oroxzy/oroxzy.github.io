@@ -334,7 +334,6 @@ export default {
   "Das Gleichungssystem der Dreimomentengleichung ist nicht lösbar.": "The system of three-moment equations cannot be solved.",
   // Breitbild (index.html, js/wide.js)
   "▥ Breitbild": "▥ Wide view",
-  "▥ <span class=\"wide-button-label\">Breitbild</span>": "▥ <span class=\"wide-button-label\">Wide view</span>",
   "Breitbild: Auflagerkräfte, Bemessung und Lösungsweg rechts neben der Skizze mit Querkraft, Moment und Biegelinie – Eingabe, Skizze und Lösungsweg nebeneinander (für breite Bildschirme)": "Wide view: support reactions, design and solution steps to the right of the sketch with shear force, moment and deflection curve – input, sketch and solution steps side by side (for wide screens)",
   "Breitbild aus: Ergebnisse und Lösungsweg wieder unter der Skizze": "Wide view off: results and solution steps below the sketch again",
   "Grenze zwischen Skizze und Ergebnissen verschieben": "Move the boundary between sketch and results",

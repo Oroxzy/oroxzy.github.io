@@ -12,12 +12,6 @@
 /* „width < 1400px“ statt „max-width: 1399px“: Die Breite kann krumm sein (z. B. 1399.2 px mit Schrift-Zoom oder
    Bildlaufleiste) – dann wäre der Knopf da, das Breitbild (min-width: 1400px) aber nicht wirksam. */
 @container app (width < 1400px) { #wideButton { display: none; } }
-/* Kopfzeile: Ohne den Knopf passen Titel und Knöpfe ab 1955 px in eine Zeile (Englisch 2021 px), mit „▥ Breitbild“
-   erst ab 2056 px („▥ Wide view“ 2133 px). Dazwischen steht nur das Zeichen ▥ (der Name bleibt im aria-label und im
-   Tooltip), damit die Kopfzeile dort nicht neu auf zwei Zeilen umbricht – auch nicht bei ausgeschaltetem Breitbild,
-   z. B. bei 2560 px und 125 % Skalierung. Ganz vermeiden lässt es sich nicht: Bis 1998 px (Englisch 2064 px) braucht
-   auch das Zeichen allein die zweite Zeile. */
-@container app (min-width: 1940px) and (max-width: 2139px) { .wide-button-label { display: none; } }
 .wide-button[aria-pressed="true"],
 .wide-button[aria-pressed="true"]:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
 @media screen {
