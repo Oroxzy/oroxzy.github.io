@@ -4,7 +4,7 @@
 // «Hinzufügen» / «Übernehmen» ändert die Liste.
 import { escapeHtml as esc, fixed, parseNumber } from '../shared/format.js';
 import { flash } from '../shared/flash.js';
-import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, checkMatte, summarizeMatten, matteText, nextMattePos,
+import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, checkMatte, summarizeMatten, matteText, nextMattePos, istGanz, mMass,
   BIEGE_MAX, BIEGE_FORMEN, biegeForm, biegeSumme, mitBiegung, biegeText, biegeDs } from './matten.js';
 import { matteSvg, mattenLage, matteZoomSvg, zoomRahmen, fitView, clampView, zoomUm, schiebeView, istGezoomt, randFang, biegeProfilSvg } from './matten-svg.js';
 import { outlinePoints, rollDiameter } from './rebar-core.js';
@@ -17,12 +17,13 @@ const $ = (id) => document.getElementById(id);
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const cm = (mm) => { const v = Math.round(Number(mm) || 0) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
-const mText = (mm) => fixed((Number(mm) || 0) / 1000, 2);
+const mText = mMass; // m mit 2 Stellen, mit Millimetern 3
 const key = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '', d.biegung || null]);
 
-export function createMattenUi({ liste, changeModel, toast, revState, newId, LIMITS, askChoice }) {
+export function createMattenUi({ liste, changeModel, commit, toast, revState, newId, LIMITS, askChoice }) {
   let draft = createMatte();
   let editingId = null;
+  let cutOn = false; // «Zuschnitt» angehakt (auch solange das Mass noch dem Format entspricht)
   let base = key(draft);
   let ready = false;
   // erste Matte passend zur Stahlsorte der Liste (B500A: K-Matte, sonst HX-Matte B500B)
@@ -30,7 +31,7 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
 
   const families = [...new Set(MATTEN_KATALOG.map((k) => k.familie))];
   const focused = (el) => document.activeElement === el;
-  const setVal = (id, v) => { const el = $(id); if (!focused(el)) el.value = v; };
+  const setVal = (id, v) => { const el = $(id); if (!focused(el)) { el.value = v; el.classList.remove('invalid'); } };
 
   function fresh(from = draft) {
     // nächste Matte: Art, Typ, Format und Stäbe bleiben stehen, Pos.-Nr. und Bemerkung nicht
@@ -47,12 +48,40 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     return key(draft) !== base;
   }
 
+  async function confirmDraft() {
+    if (!ready || !dirty()) return true;
+    const editing = Boolean(editingId) && liste().matten.some((x) => x.id === editingId);
+    const choice = await askChoice({
+      title: editing ? `Änderungen an Matte Pos. ${draft.pos} übernehmen?` : 'Neue Matte zur Liste hinzufügen?',
+      text: editing ? 'Die Matte im Editor ist geändert, aber noch nicht übernommen.' : 'Im Editor steht eine Matte, die noch nicht in der Liste ist.',
+      choices: [
+        { value: 'apply', label: editing ? 'Übernehmen' : 'Hinzufügen', primary: true },
+        { value: 'discard', label: 'Verwerfen' },
+        { value: 'cancel', label: 'Abbrechen' },
+      ],
+    });
+    if (choice === 'cancel') return false;
+    if (choice === 'apply') return addOrUpdate(false) === true;
+    const m = editing ? liste().matten.find((x) => x.id === editingId) : null; // «Verwerfen»: Stand der Liste
+    if (m) draft = clone(m);
+    base = key(draft);
+    renderEditor();
+    return true;
+  }
+
+  // leeres oder ungültiges Pflichtfeld im Editor (sichtbar und nicht gesperrt): sonst gälte still der alte Wert
+  const REQUIRED = ['matStk', 'matL', 'matB', 'matFormatL', 'matFormatB', 'matKg', 'matEL', 'matEQ'];
+  function badField() {
+    const fields = [...$('matCard').querySelectorAll('input[type="text"]')].filter((el) => !el.disabled && el.offsetParent !== null);
+    return fields.find((el) => el.classList.contains('invalid') || ((REQUIRED.includes(el.id) || el.dataset.leg) && !el.value.trim())) || null;
+  }
+
   // ---------- Editor ----------
   function renderEditor() {
     if (!ready) return;
     const lager = draft.art === 'lager';
     const frei = lager && draft.katalog === 'frei';
-    const cut = lager && (draft.L !== draft.formatL || draft.B !== draft.formatB || $('matCut').checked);
+    const cut = lager && (!istGanz(draft) || cutOn);
     document.querySelectorAll('[data-mat-art]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.matArt === draft.art)));
     $('matLager').hidden = !lager;
     $('matBars').hidden = lager;
@@ -398,9 +427,10 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
         }
       }, true);
     });
-    $('matCut').addEventListener('change', () => change((d) => {
-      if (!$('matCut').checked) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); }
-    }, true));
+    $('matCut').addEventListener('change', () => {
+      cutOn = $('matCut').checked;
+      change((d) => { if (!cutOn) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); } }, true);
+    });
     const onSize = (id, keyName) => $(id).addEventListener('input', () => {
       const v = cmInput($(id));
       $(id).classList.toggle('invalid', v === null && $(id).value.trim() !== '');
@@ -408,33 +438,46 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     });
     onSize('matL', 'L');
     onSize('matB', 'B');
-    const onFormat = (id, keyName) => $(id).addEventListener('input', () => {
-      const v = cmInput($(id));
-      if (v === null) return;
-      change((d) => {
-        const whole = d.L === d.formatL && d.B === d.formatB && !$('matCut').checked;
-        d[keyName] = v;
-        if (whole) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); }
+    const onFormat = (id, keyName) => {
+      $(id).addEventListener('input', () => { $(id).classList.toggle('invalid', cmInput($(id)) === null && $(id).value.trim() !== ''); });
+      $(id).addEventListener('change', () => {
+        const v = cmInput($(id));
+        if (v === null) return;
+        change((d) => {
+          const whole = d.L === d.formatL && d.B === d.formatB && !cutOn;
+          d[keyName] = v;
+          if (whole) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); }
+        });
+        setVal('matL', cm(draft.L));
+        setVal('matB', cm(draft.B));
       });
-      setVal('matL', cm(draft.L));
-      setVal('matB', cm(draft.B));
-    });
+    };
     onFormat('matFormatL', 'formatL');
     onFormat('matFormatB', 'formatB');
     $('matTyp').addEventListener('input', () => change((d) => { d.typ = $('matTyp').value.slice(0, 40); }));
     $('matKg').addEventListener('input', () => {
       const v = parseNumber($('matKg').value);
-      if (Number.isFinite(v) && v > 0) change((d) => { d.kgFormat = Math.round(v * 100) / 100; });
+      const ok = Number.isFinite(v) && v > 0 && v <= 5000; // mehr nähme die Datei nicht an
+      $('matKg').classList.toggle('invalid', !ok && $('matKg').value.trim() !== '');
+      if (ok) change((d) => { d.kgFormat = Math.round(v * 100) / 100; });
     });
     const onBars = (dir, field, id) => $(id).addEventListener(field === 'ds' ? 'change' : 'input', () => {
       const v = parseNumber($(id).value);
-      if (Number.isFinite(v) && v > 0) change((d) => { d[dir] = { ...d[dir], [field]: field === 'e' ? Math.round(v) : v }; });
+      const ok = Number.isFinite(v) && v > 0 && (field === 'ds' || v <= 1000);
+      if (field === 'e') $(id).classList.toggle('invalid', !ok && $(id).value.trim() !== '');
+      if (ok) change((d) => { d[dir] = { ...d[dir], [field]: field === 'e' ? Math.round(v) : v }; });
     });
     onBars('laengs', 'ds', 'matDsL');
     onBars('laengs', 'e', 'matEL');
     onBars('quer', 'ds', 'matDsQ');
     onBars('quer', 'e', 'matEQ');
-    $('matPos').addEventListener('input', () => { const v = parseInt($('matPos').value, 10); change((d) => { d.pos = v > 0 ? v : null; }); });
+    $('matPos').addEventListener('input', () => {
+      const t = $('matPos').value.trim();
+      const v = /^\d+$/.test(t) ? Number(t) : NaN;
+      const ok = !t || (v >= 1 && v <= 9999);
+      $('matPos').classList.toggle('invalid', !ok);
+      if (ok) change((d) => { d.pos = t ? v : null; });
+    });
     $('matStk').addEventListener('input', () => {
       const v = evalExpr($('matStk').value);
       const ok = Number.isFinite(v) && v >= 0 && v <= LIMITS.stk;
@@ -444,23 +487,31 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     $('matBem').addEventListener('input', () => change((d) => { d.bemerkung = $('matBem').value.slice(0, 200); }));
     $('matAdd').addEventListener('click', () => addOrUpdate(false));
     $('matAddNew').addEventListener('click', () => addOrUpdate(true));
-    $('matCancel').addEventListener('click', () => { fresh(); renderEditor(); });
+    $('matCancel').addEventListener('click', () => { fresh(); cutOn = draft.art === 'lager' && !istGanz(draft); renderEditor(); });
     initList();
     initZoom();
     initBend();
     draft = firstDraft();
     base = key(draft);
+    cutOn = false;
     ready = true;
   }
 
   function addOrUpdate(asNew) {
+    const bad = badField();
+    if (bad) {
+      bad.classList.add('invalid');
+      bad.focus();
+      toast('Eingabe prüfen: Das rot markierte Feld ist leer oder keine gültige Zahl.', 5000);
+      return false;
+    }
     const errors = checkMatte(draft, { sorte: liste().sorte }).filter((m) => m.level === 'error');
     if (errors.length) { toast(errors[0].text, 6000); return false; }
     const l = liste();
     const editing = Boolean(editingId) && !asNew;
     if (!editing && l.matten.length >= LIMITS.positionen) { toast(`Eine Liste hat höchstens ${LIMITS.positionen} Positionen.`); return false; }
     const id = editing ? editingId : newId();
-    const pos = draft.pos || (editing ? (l.matten.find((m) => m.id === id) || {}).pos : null) || nextMattePos(l);
+    const pos = asNew ? nextMattePos(l) : (draft.pos || (editing ? (l.matten.find((m) => m.id === id) || {}).pos : null) || nextMattePos(l));
     const m = sanitizeMatte({ ...draft, id, pos }, l.matten.length);
     if (l.matten.some((x) => x.pos === m.pos && x.id !== id)) toast(`Pos. ${m.pos} gibt es schon – «Neu nummerieren» räumt auf.`);
     changeModel(() => {
@@ -469,17 +520,22 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
       if (editing && i >= 0) list[i] = m; else list.push(m);
     });
     fresh(m);
+    $('matPos').value = ''; // auch wenn das Feld noch den Fokus hat (Strg+Enter)
+    $('matBem').value = '';
     renderEditor();
     const row = document.querySelector(`#matTable tr[data-id="${id}"]`);
     if (row) { flash([row]); row.scrollIntoView({ block: 'nearest' }); }
     return true;
   }
 
-  function editMat(id) {
+  async function editMat(id) {
+    if (id === editingId) return;
+    if (!(await confirmDraft())) return;
     const m = liste().matten.find((x) => x.id === id);
     if (!m) return;
     draft = clone(m);
     editingId = id;
+    cutOn = draft.art === 'lager' && !istGanz(draft);
     base = key(draft);
     renderEditor();
     document.querySelectorAll('#matTable tr[data-id]').forEach((tr) => tr.classList.toggle('row-sel', tr.dataset.id === id));
@@ -487,12 +543,7 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
   }
 
   // ---------- Liste ----------
-  function renderList() {
-    if (!ready) return;
-    const l = liste();
-    const rs = revState();
-    const n = l.matten.length;
-    const rows = l.matten.map((m, i) => {
+  function rowHtml(m, i, n, rs, l) {
       const f = matteFigures(m);
       const mark = rs.marks.get(m.id);
       const issues = checkMatte(m, { sorte: l.sorte }).filter((x) => x.level !== 'hint');
@@ -508,7 +559,23 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
         + `<td class="mat-mini" title="${esc(matteText(m))}">${matteSvg(m, { width: 150, height: 64, small: true, fixedSize: false })}</td>`
         + `<td><input type="text" class="cell-bem" value="${esc(m.bemerkung)}" aria-label="Bemerkung Pos. ${m.pos}"${m.bemerkung ? ` title="${esc(m.bemerkung)}"` : ''}></td>`
         + `<td class="tools"><button type="button" class="icon" data-act="up" title="nach oben" aria-label="Pos. ${m.pos} nach oben"${i === 0 ? ' disabled' : ''}>↑</button><button type="button" class="icon" data-act="down" title="nach unten" aria-label="Pos. ${m.pos} nach unten"${i === n - 1 ? ' disabled' : ''}>↓</button><button type="button" class="icon" data-act="dup" title="Duplizieren" aria-label="Pos. ${m.pos} duplizieren">⧉</button><button type="button" class="icon" data-act="edit" title="Bearbeiten" aria-label="Pos. ${m.pos} bearbeiten">✎</button><button type="button" class="icon del" data-act="del" title="Löschen" aria-label="Pos. ${m.pos} löschen">✕</button></td></tr>`;
-    });
+  }
+
+  function renderRow(id) {
+    const l = liste();
+    const i = l.matten.findIndex((x) => x.id === id);
+    const tr = document.querySelector(`#matTable tr[data-id="${id}"]`);
+    if (i < 0 || !tr) { renderList(); return; }
+    tr.outerHTML = rowHtml(l.matten[i], i, l.matten.length, revState(), l);
+  }
+
+  function renderList() {
+    if (!ready) return;
+    const l = liste();
+    if (editingId && !l.matten.some((x) => x.id === editingId)) { fresh(); renderEditor(); } // z. B. nach Rückgängig
+    const rs = revState();
+    const n = l.matten.length;
+    const rows = l.matten.map((m, i) => rowHtml(m, i, n, rs, l));
     $('matTable').innerHTML = '<thead><tr><th>Pos.</th><th>Stk.</th><th>Typ</th><th class="num">Länge<br>m</th><th class="num">Breite<br>m</th><th class="num">kg<br>je Stk.</th><th class="num">kg<br>total</th><th>Skizze</th><th>Bemerkung</th><th></th></tr></thead>'
       + `<tbody>${rows.join('') || '<tr><td colspan="10" class="empty">Noch keine Matten – links Lagermatte oder Listenmatte wählen, Stückzahl eingeben, «Hinzufügen».</td></tr>'}</tbody>`;
     $('matCount').textContent = n ? `(${n})` : '';
@@ -557,11 +624,25 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
       if (event.target.classList.contains('cell-stk')) {
         const v = evalExpr(event.target.value);
         if (!Number.isFinite(v) || v === null || v < 0) { event.target.value = m.stk; return; }
-        changeModel(() => { m.stk = Math.min(LIMITS.stk, Math.round(v)); if (editingId === m.id) draft.stk = m.stk; });
+        commit(() => { m.stk = Math.min(LIMITS.stk, Math.round(v)); if (editingId === m.id) draft.stk = m.stk; });
       } else if (event.target.classList.contains('cell-bem')) {
-        changeModel(() => { m.bemerkung = event.target.value.slice(0, 200); if (editingId === m.id) draft.bemerkung = m.bemerkung; });
-      }
-      if (editingId === m.id) renderEditor();
+        commit(() => { m.bemerkung = event.target.value.slice(0, 200); if (editingId === m.id) draft.bemerkung = m.bemerkung; });
+      } else return;
+      // sonst landete der Fokus (Tab) auf der Seite, und ein Klick auf einen Knopf einer anderen Zeile ginge verloren
+      const id = m.id;
+      setTimeout(() => {
+        const a = document.activeElement;
+        const tr = a && a.closest ? a.closest('#matTable tr[data-id]') : null;
+        const cls = tr && tr.dataset.id === id ? ['cell-stk', 'cell-bem'].find((c) => a.classList.contains(c)) : null;
+        const act = tr && tr.dataset.id === id && a.dataset ? a.dataset.act : null;
+        renderRow(id);
+        renderSummary();
+        if (editingId === id) renderEditor();
+        if (cls || act) {
+          const el = document.querySelector(`#matTable tr[data-id="${id}"] ${cls ? `.${cls}` : `[data-act="${act}"]`}`);
+          if (el) el.focus();
+        }
+      });
     });
     $('matRenumber').addEventListener('click', async () => {
       if (liste().revisionen.length) {
@@ -629,6 +710,7 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     renderSummary,
     addOrUpdate,
     dirty,
-    reset() { draft = firstDraft(); editingId = null; base = key(draft); renderEditor(); },
+    confirmDraft,
+    reset() { draft = firstDraft(); editingId = null; cutOn = false; base = key(draft); renderEditor(); },
   };
 }

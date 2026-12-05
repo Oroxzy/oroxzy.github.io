@@ -6,7 +6,7 @@
 // Tabellenkopf steht auch in Safari auf jeder Seite.
 import { escapeHtml as esc, fixed } from '../shared/format.js';
 import { summarize, positionFigures, kgPerM, DIAMETERS, rollText, summarizeAccessories } from './rebar-core.js';
-import { summarizeMatten, matteFigures, BIEGE_STAB } from './matten.js';
+import { summarizeMatten, matteFigures, BIEGE_STAB, mMass } from './matten.js';
 import { matteSvg, biegeProfilSvg } from './matten-svg.js';
 import { schnittPlan, schnittSvg, bildText, MAX_TEILE } from './matten-schnitt.js';
 import { compactSvg } from './sketch.js';
@@ -40,23 +40,23 @@ const noteLineMm = (line) => Math.max(1, Math.ceil(line.length / NOTE_PER_LINE))
 const wrapped = (text, perLine) => lines(text).reduce((n, x) => n + Math.max(1, Math.ceil(x.length / perLine)), 0);
 
 const REV_ON_COVER = 6;
-const revRows = (l) => revisionState(l).perRev.slice(-REV_ON_COVER);
+const revRows = (l, n = REV_ON_COVER) => (n > 0 ? revisionState(l).perRev.slice(-n) : []);
 const revRowMm = (r) => 1.8 + (r.text ? Math.ceil(r.text.length / 70) * 4.2 : 0) + Math.ceil(revisionSummary(r).length / 95) * 3.6;
-const revBlockMm = (l) => {
-  const rows = revRows(l);
+const revBlockMm = (l, n) => {
+  const rows = revRows(l, n);
   return rows.length ? 4 + 5.5 + rows.reduce((sum, r) => sum + revRowMm(r), 0) : 0;
 };
 
 // Revisionen auf dem Deckblatt (RL Anhang A: rev. im Kopf; hier zusätzlich, was sich geändert hat)
-function revTable(l) {
+function revTable(l, n = REV_ON_COVER) {
   const all = revisionState(l).perRev;
-  const rows = all.slice(-REV_ON_COVER);
+  const rows = all.slice(-Math.max(1, n));
   if (!rows.length) return '';
   const older = all.length - rows.length;
   return `<table class="pp-revs"><thead><tr><th>rev.</th><th>Datum</th><th>Änderung${older ? ` <span>(${older} ältere Revisionen nicht aufgeführt)</span>` : ''}</th><th>gez.</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="c">${revMarkSvg(r.index, { size: 4.6, unit: 'mm', color: '#000' })}</td><td>${esc(r.datum)}</td><td>${r.text ? `${esc(r.text)}<br>` : ''}<span class="pp-rev-sum">${esc(revisionSummary(r))}</span></td><td>${esc(r.gez)}</td></tr>`).join('')}</tbody></table>`;
 }
 
-function coverFixedMm(model, s, profile) {
+function coverFixedMm(model, s, profile, nRev = REV_ON_COVER) {
   const p = model.projekt;
   const l = p.listen[0];
   // Kopf: Logo, Projektverfasser (höchstens 27 mm) oder Listen-/Plan-Nr.; dazu Linie und Abstand
@@ -65,10 +65,17 @@ function coverFixedMm(model, s, profile) {
   const object = objLines ? 8 + 5.5 * objLines : 4;
   // Unternehmer (höchstens 32 mm), Datum/gez./gepr./rev. je 4.75 mm
   const meta = Math.max(18, Math.min(32, 6.5 + wrapped(p.unternehmer, 50) * LINE_MM), (4 + (l.liefertermin ? 1 : 0)) * 4.75) + 5;
-  const used = new Set([...s.fix.map((r) => r.ds), ...s.bearb.map((r) => r.ds)]);
-  const rows = new Set([...DIAMETERS, ...used]).size;
-  const sum = 7.5 + 29 + rows * 5.6 + (listeGehalt(l, 0).m3 ? 6 : 0); // Titel und Tabelle (13 Ø gemessen 101.6 mm), Zeile Bewehrungsgehalt
-  return head + object + meta + sum + revBlockMm(l) + RESERVE_MM;
+  const gehalt = listeGehalt(l, 0).m3 ? 6 : 0; // Zeile Bewehrungsgehalt
+  let sum;
+  if (Number.isInteger(s.matRows)) {
+    // Mattenliste: Titel, Kopf, je Typ eine Zeile (lange Typnamen zweizeilig), Fuss mit 2–3 Zeilen
+    sum = 7.5 + 7 + Math.max(1, s.matRows) * 6.2 + (s.matFoot || 2) * 5.6 + gehalt;
+  } else {
+    const used = new Set([...s.fix.map((r) => r.ds), ...s.bearb.map((r) => r.ds)]);
+    const rows = new Set([...DIAMETERS, ...used]).size;
+    sum = 7.5 + 29 + rows * 5.6 + gehalt; // Titel und Tabelle (13 Ø gemessen 101.6 mm)
+  }
+  return head + object + meta + sum + revBlockMm(l, nRev) + RESERVE_MM;
 }
 
 // Inhalt nach dem Zusammenzug auf Deckblatt und Folgeseiten verteilen.
@@ -78,8 +85,12 @@ export function planCover(model, profile = {}, s = summarize(model.projekt.liste
   const noteLines = lines(l.bemerkung);
   const noteMm = (list) => (list.length ? 5 + list.reduce((sum, x) => sum + noteLineMm(x), 0) : 0);
   const dkMm = (list) => (list.length ? DK_HEAD_MM + list.reduce((sum, z) => sum + dkRowMm(z), 0) : 0);
-  const free = PAGE_MM - FOOT_MM - coverFixedMm(model, s, profile);
-  if (dkMm(s.zubehoer) + noteMm(noteLines) <= free) return { cover: { dk: s.zubehoer, note: noteLines }, more: [] };
+  const total = revRows(l).length;
+  let revs = total;
+  // Platz für den Verweis «siehe Seite …» (9 mm) muss bleiben
+  while (revs > 1 && PAGE_MM - FOOT_MM - coverFixedMm(model, s, profile, revs) < 9) revs -= 1;
+  const free = PAGE_MM - FOOT_MM - coverFixedMm(model, s, profile, revs);
+  if (dkMm(s.zubehoer) + noteMm(noteLines) <= free) return { cover: { dk: s.zubehoer, note: noteLines }, more: [], revs };
   // passt nicht: Distanzkörbe bleiben auf dem Deckblatt, wenn sie mit dem Verweis allein Platz haben, sonst alles auf Folgeseiten
   const keepDk = s.zubehoer.length > 0 && dkMm(s.zubehoer) <= free - 9;
   const pages = [];
@@ -100,7 +111,7 @@ export function planCover(model, profile = {}, s = summarize(model.projekt.liste
     page.note.push(line);
   }
   if (page.dk.length || page.note.length) pages.push(page);
-  return { cover: { dk: keepDk ? s.zubehoer : [], note: [] }, more: pages };
+  return { cover: { dk: keepDk ? s.zubehoer : [], note: [] }, more: pages, revs };
 }
 
 const dkTable = (list) => (list.length ? `<h3>Distanzkörbe (DK) und Zubehör <span>Länge 2.50 m, Bund à 10 Stück</span></h3>
@@ -112,7 +123,7 @@ const strip = (l, pageNo, pages) => `<div class="pp-strip"><div><span>STAHL</spa
 
 // Kopf des Deckblatts (Stab- und Mattenliste gleich): Projektverfasser, Listen-/Plan-Nr., Objekt, Unternehmer,
 // Datum/gez./gepr./rev., Stahlsorte, Revisionen
-function coverHead(model, profile) {
+function coverHead(model, profile, nRev = REV_ON_COVER) {
   const p = model.projekt;
   const l = p.listen[0];
   const logo = profile && profile.logo ? `<img class="pp-logo" src="${esc(profile.logo)}" alt="">` : '';
@@ -126,7 +137,7 @@ function coverHead(model, profile) {
     <table class="pp-meta"><tr><th>Datum:</th><td>${esc(l.datum)}</td></tr><tr><th>gez.:</th><td>${esc(l.gez)}</td></tr><tr><th>gepr.:</th><td>${esc(l.gepr)}</td></tr><tr><th>rev.:</th><td>${esc(l.rev)}</td></tr>${l.liefertermin ? `<tr><th>Liefertermin:</th><td>${esc(l.liefertermin)}</td></tr>` : ''}</table>
     <div class="pp-sorte">${esc(l.sorte)}</div>
   </div>
-  ${revTable(l)}`;
+  ${revTable(l, nRev)}`;
 }
 
 // Bewehrungsgehalt unter dem Gesamttotal (nur mit Betonvolumen in der Liste); cols = Spalten der Tabelle (7 Stäbe, 5 Matten)
@@ -152,7 +163,7 @@ function cover(model, profile, s, plan, pageNo, pages) {
   const pagesMore = plan.more.length > 1 ? `${pageNo + 1}–${pageNo + plan.more.length}` : `${pageNo + 1}`;
   const more = plan.more.length ? `<p class="pp-note pp-more">${moved.join(' und ')}: siehe Seite ${pagesMore}</p>` : '';
   return `<section class="pp-page pp-cover">
-  ${coverHead(model, profile)}
+  ${coverHead(model, profile, plan.revs)}
   <h2>Zusammenfassung der Betonstahlliste</h2>
   <table class="pp-sum">
     <colgroup><col style="width:14mm"><col><col><col style="width:22mm"><col style="width:14mm"><col><col></colgroup>
@@ -191,7 +202,7 @@ function positionsPage(model, items, pageNo, pages, marks = new Map()) {
   const rows = items.map((p) => {
     const f = positionFigures(p);
     const mark = marks.get(p.id);
-    return `<tr><td class="c strong">${p.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${p.stk}</td><td class="c">${p.ds}</td><td class="n">${fixed(f.lengthM, 2)}</td><td class="n">${fixed(f.totalM, 2)}</td><td class="pp-form">${compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 380, height: 110, fontSize: 15, fixedSize: false, rollLabel: false })}</td><td class="pp-bem"><div>${esc(p.bemerkung)}${rollNote(p, p.bemerkung ? '<br>' : '')}</div></td></tr>`;
+    return `<tr><td class="c strong">${p.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${p.stk}</td><td class="c">${p.ds}</td><td class="n">${fixed(f.lengthM, 2)}</td><td class="n">${fixed(f.totalM, 2)}</td><td class="pp-form">${compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 380, height: 110, fontSize: 15, fixedSize: false, rollLabel: false })}</td><td class="pp-bem"><div>${rollNote(p, '')}${rollNote(p, '') && p.bemerkung ? '<br>' : ''}${esc(p.bemerkung)}</div></td></tr>`;
   }).join('');
   return `<section class="pp-page pp-list">
   ${strip(l, pageNo, pages)}
@@ -214,7 +225,7 @@ function matCover(model, profile, s, plan, pageNo, pages) {
   const pagesMore = plan.more.length > 1 ? `${pageNo + 1}–${pageNo + plan.more.length}` : `${pageNo + 1}`;
   const more = plan.more.length ? `<p class="pp-note pp-more">${moved.join(' und ')}: siehe Seite ${pagesMore}</p>` : '';
   return `<section class="pp-page pp-cover">
-  ${coverHead(model, profile)}
+  ${coverHead(model, profile, plan.revs)}
   <h2>Zusammenfassung der Mattenliste</h2>
   <table class="pp-matsum">
     <thead><tr><th>Typ</th><th class="n">Stück</th><th class="c">davon Zuschnitt</th><th class="n">Fläche [m²]</th><th class="n">Gewicht [kg]</th></tr></thead>
@@ -236,7 +247,7 @@ function matPage(model, items, pageNo, pages, marks = new Map()) {
     const mark = marks.get(m.id);
     const typ = m.art === 'liste' ? `Listenmatte<br><small>Ø ${m.laengs.ds}/${m.laengs.e} längs<br>Ø ${m.quer.ds}/${m.quer.e} quer</small>` : `${esc(m.typ || 'Lagermatte')}${f.cut ? '<br><small>Zuschnitt</small>' : ''}`;
     const bent = m.biegung ? `<br><small>gebogen (${BIEGE_STAB[m.biegung.stab]})</small>` : '';
-    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${fixed(m.L / 1000, 2)}</td><td class="n">${fixed(m.B / 1000, 2)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)}/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div>${esc(m.bemerkung)}</div></td></tr>`;
+    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${mMass(m.L)}</td><td class="n">${mMass(m.B)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)}/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div>${esc(m.bemerkung)}</div></td></tr>`;
   }).join('');
   return `<section class="pp-page pp-list">
   ${strip(l, pageNo, pages)}
@@ -257,6 +268,7 @@ const CUT_HEAD_MM = 11; // Typ und Kennzahlen
 const CUT_GAP_MM = 3;
 const CUT_CAP_LINE_MM = 3.6; // Bildtext 8 pt
 const CUT_CAP_CHARS = 52;
+const CUT_FIG_MAX_MM = 120; // = print.css .pp-cut-fig svg max-height
 const svgRatio = (svg) => { const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg); return m ? Number(m[2]) / Number(m[1]) : 0.5; };
 
 export function planCutPages(cut) {
@@ -271,7 +283,7 @@ export function planCutPages(cut) {
       const svg = schnittSvg(g, b, { width: CUT_SVG_W, id: `pcut${n++}` });
       const t = bildText(b);
       const capMm = Math.max(1, Math.ceil((t.welche.length + 2 + t.teile.length) / CUT_CAP_CHARS)) * CUT_CAP_LINE_MM;
-      return { svg, t, mm: CUT_COL_MM * svgRatio(svg) + capMm + CUT_GAP_MM };
+      return { svg, t, mm: Math.min(CUT_FIG_MAX_MM, CUT_COL_MM * svgRatio(svg)) + capMm + CUT_GAP_MM };
     });
     const rows = [];
     for (let i = 0; i < figs.length; i += 2) rows.push(figs.slice(i, i + 2));
@@ -318,7 +330,8 @@ function renderMattenPrint(model, profile) {
   const s = summarizeMatten(l);
   const zubehoer = summarizeAccessories(l.zubehoer);
   // Platz auf dem Deckblatt wie bei der Stabliste schätzen (die Mattentabelle ist kürzer – sicher gerechnet)
-  const plan = { ...planCover(model, profile, { fix: [], bearb: [], zubehoer }), zubehoer: zubehoer.length > 0 };
+  const matRows = s.lager.length + (s.liste.stk ? 1 : 0);
+  const plan = { ...planCover(model, profile, { fix: [], bearb: [], zubehoer, matRows, matFoot: s.liste.stk ? 3 : 2 }), zubehoer: zubehoer.length > 0 };
   const pages = paginate(l.matten, MAT_ROWS_PER_PAGE);
   const cut = schnittPlan(l);
   const cutPages = cut.gruppen.length ? planCutPages(cut) : cut.passtNicht.length ? [[]] : [];

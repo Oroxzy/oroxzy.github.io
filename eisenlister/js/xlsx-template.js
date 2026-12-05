@@ -53,20 +53,38 @@ const GUARD = '';
 
 // ---------- Bezüge verschieben ----------
 // Zellbezüge in einer Formel ersetzen: fn({ row, absRow, col, absCol, role }) → { row, col }; role = 'start' | 'end'
-// | 'single' (Bereich A1:B5 bzw. einzelner Bezug). Zeichenketten "…", Funktionsnamen (LOG10) und Bezüge auf andere
-// Blätter (X!A1) bleiben, wie sie sind.
+// | 'single' (Bereich A1:B5 bzw. einzelner Bezug). Zeichenketten "…", Blattnamen '…' und Funktionsnamen (LOG10)
+// bleiben, wie sie sind. sheet: Name des Blatts, dessen Zeilen sich ändern – Bezüge «Blatt!A1» bzw. «'Mein Blatt'!A1»
+// darauf werden mit verschoben, solche auf andere Blätter nicht; local: Bezüge ohne Blattnamen gehören zu diesem Blatt
+// (die Formel steht auf dem Blatt selbst).
 const CELLREF = /(\$?)([A-Z]{1,3})(\$?)(\d{1,7})/g;
-export function mapRefs(formula, fn) {
-  return String(formula).split('"').map((part, i) => (i % 2 ? part : part.replace(CELLREF, (m, dc, col, dr, row, offset, whole) => {
+const QUOTED_RE = /("(?:[^"]|"")*"|'(?:[^']|'')*')/;
+export function mapRefs(formula, fn, { sheet = null, local = true } = {}) {
+  const parts = String(formula).split(QUOTED_RE); // ungerade Teile: "…" bzw. '…'
+  // Blattname vor einem «!» am Ende von before: Name!A1 oder 'Name'!A1 (der Name ist dann der Teil davor)
+  const sheetBefore = (before, i) => {
+    const b = before.slice(0, -1);
+    if (b === '' && i > 0 && parts[i - 1].startsWith("'")) return parts[i - 1].slice(1, -1).replace(/''/g, "'");
+    const m = /([^\s=+\-*/^&,;()<>:!'"{}]+)$/.exec(b);
+    return m ? m[1] : '';
+  };
+  const own = (name) => sheet !== null && name.toLowerCase() === String(sheet).toLowerCase();
+  return parts.map((part, i) => (i % 2 ? part : part.replace(CELLREF, (m, dc, col, dr, row, offset, whole) => {
     const prev = whole[offset - 1] || '';
     const next = whole[offset + m.length] || '';
-    if (/[A-Za-z0-9_.!$]/.test(prev) || /[A-Za-z0-9_(!]/.test(next)) return m;
-    if (prev === ':' && /![$A-Z]+\$?\d+:$/.test(whole.slice(Math.max(0, offset - 40), offset))) return m; // X!A1:B5
+    if (/[A-Za-z0-9_.$]/.test(prev) || /[A-Za-z0-9_(!]/.test(next)) return m;
+    let name = null; // Blatt des Bezugs, null = ohne Blattnamen
+    if (prev === '!') name = sheetBefore(whole.slice(0, offset), i);
+    else if (prev === ':') {
+      const start = /!\$?[A-Z]{1,3}\$?\d+:$/.exec(whole.slice(0, offset)); // Ende von X!A1:B5
+      if (start) name = sheetBefore(whole.slice(0, start.index + 1), i);
+    }
+    if (name === null ? !local : !own(name)) return m;
     const role = next === ':' ? 'start' : prev === ':' ? 'end' : 'single';
     const r = fn({ row: Number(row), absRow: dr === '$', col: colToIndex(col), absCol: dc === '$', role });
     if (r.row < 1 || r.col < 1) return '#REF!';
     return `${dc}${indexToCol(r.col)}${dr}${r.row}`;
-  }))).join('"');
+  }))).join('');
 }
 
 // Zeilen eingefügt (Schleife ab r0 um delta länger): Bezüge unterhalb rutschen mit, Bereiche bis r0 werden länger
@@ -93,14 +111,14 @@ const mapSqref = (sqref, fn) => String(sqref).split(/\s+/).filter(Boolean).map((
 
 // Formeln in einem Stück Blatt-XML verschieben (Zelle oder Zeile); Matrixformeln: ref mit
 const F_RE = /<f\b([^>]*?)(?:\/>|>([\s\S]*?)<\/f>)/g;
-function shiftFormulas(xml, fn, newRef = null) {
+function shiftFormulas(xml, fn, newRef = null, opts = {}) {
   if (!xml.includes('<f')) return xml;
   return xml.replace(F_RE, (whole, attrs, body) => {
     let a = attrs;
     const ref = attr(a, 'ref');
     if (ref && attr(a, 't') === 'array') a = setAttr(a, 'ref', newRef && !ref.includes(':') ? newRef : mapSqref(ref, fn));
     if (body === undefined) return `<f${a}/>`;
-    return `<f${a}>${esc(mapRefs(unesc(body), fn))}</f>`;
+    return `<f${a}>${esc(mapRefs(unesc(body), fn, opts))}</f>`;
   });
 }
 
@@ -195,8 +213,10 @@ function cellXml(ref, style, value) {
   const s = style !== null ? ` s="${style}"` : '';
   if (value === null || value === undefined || value === '') return `<c r="${ref}"${s}/>`;
   if (typeof value === 'number' && Number.isFinite(value)) return `<c r="${ref}"${s}><v>${value}</v></c>`;
-  return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${esc(String(value).replace(/\{\{/g, GUARD))}</t></is></c>`;
+  return `<c r="${ref}"${s} t="inlineStr"><is><t xml:space="preserve">${esc(xmlText(String(value)).replace(/\{\{/g, GUARD))}</t></is></c>`;
 }
+// Zeichen, die XML 1.0 verbietet (Steuerzeichen, U+FFFE/U+FFFF, einzelne Surrogate), machen die Datei unlesbar
+const xmlText = (s) => s.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]|[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g, '');
 
 function readSharedStrings(xml) {
   if (!xml) return [];
@@ -277,7 +297,7 @@ function expandLoop(sheet, marker, items, ctx) {
       const style = attr(attrs, 's');
       const t = cellText(attrs, inner, ctx.sst);
       const newRef = `${indexToCol(pos.col)}${r}`;
-      if (t === null) return shiftCellRefs(shiftFormulas(whole, copyRow(r0, delta, i), newRef), 0, r); // Formel wie in Excel kopiert
+      if (t === null) return shiftCellRefs(shiftFormulas(whole, copyRow(r0, delta, i), newRef, { sheet: sheet.name }), 0, r); // Formel wie in Excel kopiert
       if (!t.includes('{{')) return shiftCellRefs(whole, 0, r);
       if (/\{\{(IMG|LOGO)\}\}/.test(t)) {
         const key = /\{\{(IMG|LOGO)\}\}/.exec(t)[1];
@@ -296,11 +316,11 @@ function expandLoop(sheet, marker, items, ctx) {
     const r = Number(attr(attrs, 'r'));
     if (whole === tpl[0]) return '\u0000LOOP\u0000';
     if (!delta) return whole;
-    const row = shiftFormulas(whole, insert);
+    const row = shiftFormulas(whole, insert, null, { sheet: sheet.name });
     if (r > r0) return shiftCellRefs(row.replace(/^<row\b([^>]*?)(\/?>)/, (_, a, end) => `<row${setAttr(a, 'r', String(r + delta))}${end}`), delta);
     return row;
   });
-  xml = xml.replace('\u0000LOOP\u0000', generated);
+  xml = xml.replace('\u0000LOOP\u0000', () => generated); // als Funktion: «$&», «$'» … im Benutzertext bleiben Text
   // verbundene Zellen: Zeilen-Merges kopieren, darunter verschieben, überspannende verlängern
   const out = [];
   for (const m of merges) {
@@ -369,7 +389,7 @@ function fillLegacySummary(sheet, ctx) {
     const put = (col, value) => {
       const c = cells[col];
       if (!c) return;
-      out = out.replace(c.whole, cellXml(attr(c.attrs, 'r'), attr(c.attrs, 's'), value));
+      out = out.replace(c.whole, () => cellXml(attr(c.attrs, 'r'), attr(c.attrs, 's'), value));
     };
     const a = numberIn(1);
     if (a !== null) { ctx.legacyFound.fix.add(a); const v = fix.get(a); put(2, v ? v.m : null); put(3, v ? v.kg : null); }
@@ -574,6 +594,11 @@ export async function fillTemplate(input, data, { rasterize } = {}) {
     for (const marker of Object.keys(data.loops || {})) expandLoop(sheet, marker, data.loops[marker], ctx);
     fillHeaderCells(sheet, ctx);
     if (!ctx.legacyOff && !usesExplicitSummary && /zusammenfassung/i.test(sheet.name)) { fillLegacySummary(sheet, ctx); legacySheets++; }
+  }
+  // Bezüge anderer Blätter auf ein Blatt mit Schleife (=Liste!H20) wandern mit, wie beim Einfügen von Zeilen in Excel
+  for (const shift of ctx.shifts) {
+    if (!shift.delta) continue;
+    for (const other of sheets) if (other !== shift.sheet) other.xml = shiftFormulas(other.xml, insertRows(shift.r0, shift.delta), null, { sheet: shift.sheet.name, local: false });
   }
   // verwendete Ø ohne Zeile im Zusammenzug der Vorlage: Länge und Gewicht stünden sonst nirgends
   const missingDs = [];

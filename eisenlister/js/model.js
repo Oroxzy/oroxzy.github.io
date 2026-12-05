@@ -84,7 +84,7 @@ export function createModel() {
 
 // ---------- Bereinigen ----------
 
-const text = (value, max = LIMITS.text) => (typeof value === 'string' ? value : value === null || value === undefined ? '' : String(value)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, max);
+const text = (value, max = LIMITS.text) => (typeof value === 'string' ? value : value === null || value === undefined ? '' : String(value)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').slice(0, max);
 const num = (value, min, max, fallback) => {
   const n = Number(value);
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;

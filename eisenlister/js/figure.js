@@ -38,6 +38,18 @@ function paletteFigure(id, legs, rolle) {
   }
 }
 
+// Schenkel ohne Biegung (|A| < 0.5°) mit dem nächsten zusammenlegen: 200 und 300 in einer Flucht sind ein Schenkel
+// von 500 – sonst passte die Form zu keiner Palettenform mehr
+function mergeStraight(legs) {
+  const out = [];
+  for (const s of legs) {
+    const prev = out[out.length - 1];
+    if (prev && Math.abs(Number(prev.A) || 0) < 0.5) out[out.length - 1] = { ...s, L: prev.L + s.L };
+    else out.push({ ...s });
+  }
+  return out;
+}
+
 // Schenkel rückwärts (Haken am Anfang statt am Ende): Längen umgekehrt, Winkel mitgeschoben
 function reversed(legs) {
   const n = legs.length;
@@ -59,7 +71,7 @@ function findTemplate(form, legs) {
 // { nr, bg, reasons, known } – nr null: Form nicht in der Palette (die Biegerei ordnet sie zu, sonst BG S);
 // reasons: warum BG S statt des BG der Figur
 export function sshvFigure(position) {
-  const legs = cleanLegs(position && position.form ? position.form.schenkel : []);
+  const legs = mergeStraight(cleanLegs(position && position.form ? position.form.schenkel : []));
   const rolle = (position && position.rolle) || 'd3';
   const bends = legs.slice(0, -1).filter((s) => Math.abs(s.A) >= 0.5);
   if (!bends.length) return { nr: 'Fix', bg: 'Fix', reasons: [], known: true };

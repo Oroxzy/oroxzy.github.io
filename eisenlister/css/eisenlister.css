@@ -73,6 +73,9 @@ input.invalid { border-color: var(--red); background: #fdecec; }
 #posCard.editing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-soft); }
 .issues li.hint { background: #eef4ff; color: #1e3a8a; }
 .issues li.hint button::before { content: "i"; left: 11px; font-style: italic; }
+#matIssues li { padding: 5px 8px; border: 1px solid transparent; } /* ohne Knopf: Rand und Abstand direkt */
+#matIssues li.error { border-color: #f3b4b4; }
+#matIssues li.warn { border-color: #f5d48f; }
 
 /* Skizze */
 .sketch-box { border: 1px solid var(--line); border-radius: 10px; background: #fff; touch-action: none; outline: none; }
@@ -196,6 +199,8 @@ code { font-size: 12px; background: var(--soft); padding: 0 3px; border-radius: 
   html[data-theme="dark"] .pos-table tbody tr:hover td { background: #1f2732; }
   html[data-theme="dark"] .pos-table tr.row-sel td { background: #1e2a44; }
   html[data-theme="dark"] .issues li.hint { background: #172340; color: #bfdbfe; }
+  html[data-theme="dark"] #matIssues li.error { border-color: #7f2d2d; }
+  html[data-theme="dark"] #matIssues li.warn { border-color: #6b5420; }
   html[data-theme="dark"] .cut-warn { background: #3b2f12; color: #fde68a; }
   html[data-theme="dark"] input.invalid { background: #3a1d1d; }
 }

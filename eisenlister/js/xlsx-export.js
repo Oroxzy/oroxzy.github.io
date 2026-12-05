@@ -7,13 +7,13 @@ import { summarize, positionFigures, kgPerM, DIAMETERS, summarizeAccessories, ro
 import { compactSvg, formText } from './sketch.js';
 import { sshvFigure } from './figure.js';
 import { revisionState, revisionSummary } from './revision.js';
-import { summarizeMatten, matteFigures, biegeText } from './matten.js';
+import { summarizeMatten, matteFigures, biegeText, katalogById, mMass } from './matten.js';
 import { matteSvg } from './matten-svg.js';
 import { listeGehalt, gehaltFelder } from './gehalt.js';
 
 export const DEFAULT_TEMPLATE_URL = 'vorlagen/eisenliste.xlsx';
 export const DEFAULT_MAT_TEMPLATE_URL = 'vorlagen/mattenliste.xlsx';
-const r2 = (v) => Math.round((v + Number.EPSILON) * 100) / 100;
+const r2 = (v) => (Math.sign(v) * Math.round(Math.abs(v) * 100 * (1 + 1e-12))) / 100; // wie fixed() im Druck: Zeilen und Totale gleich gerundet
 
 // Formbild für Excel: ohne weissen Schein hinter den Masszahlen (paint-order kennt nicht jedes Programm)
 export function excelSvg(p) {
@@ -130,6 +130,7 @@ export function mattenTemplateData(model, profile = {}) {
   };
   const rows = all.map(({ m, f }) => {
     const liste = m.art === 'liste';
+    const k = liste ? null : katalogById(m.katalog);
     const staebe = liste ? `Ø ${m.laengs.ds}/${m.laengs.e} längs\nØ ${m.quer.ds}/${m.quer.e} quer` : '';
     return {
       POS: m.pos, STK: m.stk,
@@ -140,11 +141,11 @@ export function mattenTemplateData(model, profile = {}) {
       STAEBE: staebe,
       DS_L: liste ? m.laengs.ds : null, E_L: liste ? m.laengs.e : null, DS_Q: liste ? m.quer.ds : null, E_Q: liste ? m.quer.e : null,
       N_L: liste ? f.nL : null, N_Q: liste ? f.nQ : null,
-      L_M: r2(m.L / 1000), B_M: r2(m.B / 1000),
-      FORMAT: liste ? '' : `${(m.formatL / 1000).toFixed(2)} × ${(m.formatB / 1000).toFixed(2)} m`,
+      L_M: Math.round(m.L) / 1000, B_M: Math.round(m.B) / 1000, // auf den mm (1.255 m)
+      FORMAT: liste ? '' : `${mMass(m.formatL)} × ${mMass(m.formatB)} m`,
       M2: r2(f.m2), M2_TOT: r2(f.m2Total),
       KG_STK: r2(f.kgStk), KG: r2(f.kgTotal),
-      SORTE: l.sorte,
+      SORTE: k ? k.sorte : l.sorte,
       BEMERKUNG: m.bemerkung, KOMMENTAR: m.bemerkung, NOTE: m.bemerkung,
       POS_REV: marks.get(m.id) || '',
       REV_MARK: revMark(marks, m.id, m.bemerkung),

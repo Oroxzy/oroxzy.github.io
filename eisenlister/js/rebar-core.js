@@ -206,8 +206,9 @@ export function positionFigures(position) {
     axisMm: axisLengthMm(schenkel, ds, rolle),
     fix: isFix(schenkel),
     bends: bendList.length,
-    // geschlossen = die Richtung dreht einmal ganz herum (Vorzeichen zählt: ein Stützbügel mit −90/+90/+90/−90 ist offen)
-    closed: Math.abs(bendList.reduce((acc, a) => acc + a, 0)) >= 359,
+    // geschlossen = die Richtung dreht einmal ganz herum (Vorzeichen zählt: ein Stützbügel mit −90/+90/+90/−90 ist offen),
+    // und zwar ein Bügel: mindestens 4 Biegungen (ein Stab mit zwei 180°-Haken dreht auch 360°, ist aber kein Bügel)
+    closed: bendList.length >= 4 && Math.abs(bendList.reduce((acc, a) => acc + a, 0)) >= 359,
   };
 }
 

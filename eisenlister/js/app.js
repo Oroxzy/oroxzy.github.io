@@ -90,7 +90,8 @@ function listRevState() {
 // Mattenliste (liste.art 'matten'): eigene Oberfläche, gleiche Liste, gleicher Verlauf
 const isMatList = () => liste().art === 'matten';
 // eslint-disable-next-line no-use-before-define
-const matUi = createMattenUi({ liste, changeModel: (...a) => changeModel(...a), toast: (...a) => toast(...a), revState: () => listRevState(), newId, LIMITS, askChoice: (...a) => askChoice(...a) });
+// commit: Modell ändern ohne die Mattentabelle neu zu zeichnen (Fokus in einer Zelle bleibt); die Zeile zeichnet matUi selbst
+const matUi = createMattenUi({ liste, changeModel: (...a) => changeModel(...a), commit: (mutate) => { mutate(state.model); committed(); renderLists(); renderRevisions(); renderHeadSummary(); }, toast: (...a) => toast(...a), revState: () => listRevState(), newId, LIMITS, askChoice: (...a) => askChoice(...a) });
 
 // Karten je nach Art der offenen Liste zeigen; die Sprungleiste springt zu den sichtbaren
 function renderMode() {
@@ -210,6 +211,7 @@ function restore(text) {
   state.editingId = s.editingId;
   state.listIndex = Number.isInteger(s.listIndex) ? s.listIndex : 0;
   lastPick = null;
+  if (state.listIndex !== beforeList) matUi.reset();
   scheduleAutosave();
   if (historyModelJson() === before && state.listIndex === beforeList) {
     // nur der Entwurf hat sich geändert: Liste nicht neu aufbauen
@@ -832,6 +834,7 @@ function copyPicked() {
 }
 
 function pasteText(text) {
+  if (isMatList()) { toast('Positionen lassen sich nur in eine Betonstahlliste einfügen – diese Liste ist eine Mattenliste.'); return; }
   if (!text || !text.trim()) { toast('Die Zwischenablage ist leer.'); return; }
   let list;
   let notes = [];
@@ -1463,6 +1466,7 @@ function askChoice({ title, text, choices }) {
 
 // Vor dem Ersetzen des Entwurfs fragen, was mit der geänderten Position geschehen soll. true = weitermachen
 async function confirmDraft() {
+  if (isMatList()) return matUi.confirmDraft();
   if (!draftDirty()) return true;
   const editing = Boolean(state.editingId);
   const choice = await askChoice({
@@ -1850,7 +1854,7 @@ const todayText = () => {
 function initRevisions() {
   $('newRevButton').addEventListener('click', async () => {
     const l = liste();
-    if (!l.positionen.length) { toast('Die Liste hat noch keine Positionen – eine Revision braucht einen Stand.'); return; }
+    if (!(l.art === 'matten' ? l.matten.length : l.positionen.length)) { toast('Die Liste hat noch keine Positionen – eine Revision braucht einen Stand.'); return; }
     if (l.revisionen.length >= LIMITS.revisionen) { toast(`Höchstens ${LIMITS.revisionen} Revisionen pro Liste.`); return; }
     const used = new Set(l.revisionen.map((r) => r.index));
     let index = nextRevIndex(l.revisionen.length ? l.revisionen[l.revisionen.length - 1].index : l.rev);
@@ -1963,10 +1967,10 @@ function loadModel(model, { saved = null, file = null, fileId = null } = {}) {
   modelChanged();
   state.pristine = null;
   lastPick = null;
-  matUi.reset();
   state.file = null;
   if (file) rememberFile(file, fileId || state.model.projekt.id); else restoreFileHandle();
   state.listIndex = 0;
+  matUi.reset();
   state.picked = new Set();
   state.editingId = null;
   state.draft = newDraft();
@@ -2254,6 +2258,17 @@ async function openFile(file, handle = null) {
     const text = await file.text();
     const result = parseFile(text, file.name);
     if (result.kind === 'profile') {
+      const cur = state.profile;
+      const n = (cur.vorlagen || []).length;
+      const lost = [cur.verfasser ? 'Firmenkopf' : '', cur.logo ? 'Logo' : '', n ? `${n} eigene Excel-Vorlage${n === 1 ? '' : 'n'}` : ''].filter(Boolean);
+      if (lost.length) {
+        const choice = await askChoice({
+          title: 'Profil ersetzen?',
+          text: `«${file.name}» ist ein Profil. Es ersetzt das jetzige mit ${lost.join(', ')} und den Lieblingsformen – das lässt sich nicht rückgängig machen.`,
+          choices: [{ value: 'go', label: 'Profil ersetzen' }, { value: 'cancel', label: 'Abbrechen', primary: true }],
+        });
+        if (choice !== 'go') return;
+      }
       state.profile = result.profile;
       saveProfile();
       renderPalette();
@@ -2462,7 +2477,7 @@ function initKeys() {
       return;
     }
     // U: Ummass ein/aus (nicht beim Tippen, nicht in der Mattenliste)
-    if (!mod && !event.altKey && event.key.toLowerCase() === 'u' && !isTextField(document.activeElement) && document.activeElement.tagName !== 'SELECT' && !isMatList()) {
+    if (!mod && !event.altKey && event.key.toLowerCase() === 'u' && !isTextField(document.activeElement) && document.activeElement.tagName !== 'SELECT' && !isMatList() && !$('sketchBox').classList.contains('dragging')) {
       event.preventDefault();
       setEnvelope(!state.envelope);
       toast(state.envelope ? 'Ummass: Rechteck um die Aussenkanten (U blendet die Masse wieder ein).' : 'Skizze wieder mit allen Massen.');
@@ -2555,12 +2570,13 @@ function initSplit() {
     if (event.button !== 0) return;
     event.preventDefault();
     try { split.setPointerCapture(event.pointerId); } catch { /* Zeiger schon weg */ }
-    drag = { r: null };
+    drag = { r: null, x: event.clientX };
     split.classList.add('dragging');
     document.documentElement.classList.add('split-dragging');
   });
   split.addEventListener('pointermove', (event) => {
     if (!drag) return;
+    if (drag.r === null && Math.abs(event.clientX - drag.x) < 4) return;
     drag.r = ratioAt(event.clientX);
     applySplit(drag.r);
   });
@@ -2701,7 +2717,10 @@ async function init() {
     state.listIndex = Number.isInteger(work.listIndex) && work.listIndex < state.model.projekt.listen.length ? work.listIndex : 0;
     state.draft = work.draft && work.draft.form ? { ...newDraft(), ...work.draft } : newDraft();
     state.editingId = liste().positionen.some((p) => p.id === work.editingId) ? work.editingId : null;
-    state.saved = typeof work.saved === 'string' ? work.saved : null;
+    // gesicherter Stand in der Form dieser Version (neue Felder wie beton): sonst hiesse er nach einem Update «ungesichert»
+    let saved = typeof work.saved === 'string' ? work.saved : null;
+    try { if (saved) saved = JSON.stringify(sanitizeModel(JSON.parse(saved))); } catch { /* alter Stand bleibt */ }
+    state.saved = saved;
   } else {
     state.model.projekt.verfasser = state.profile.verfasser;
     state.model.projekt.listen[0].sorte = state.profile.standard.sorte;

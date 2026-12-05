@@ -43,8 +43,20 @@ export const katalogById = (id) => MATTEN_KATALOG.find((k) => k.id === id) || nu
 export const MATTEN_DS = [4, 4.5, 5, 5.5, 6, 6.5, 7, 7.5, 8, 8.5, 9, 10, 12, 14, 16];
 
 const num = (v, def = 0) => (Number.isFinite(Number(v)) ? Number(v) : def);
-const clamp = (v, lo, hi, def) => { const n = Number(v); return Number.isFinite(n) && n >= lo && n <= hi ? n : def; };
-const text = (v, max = 200) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').slice(0, max);
+// Zahl aus einer Datei: fehlt oder unter der Grenze = Standardwert, zu gross = Obergrenze (nicht still der Standardwert)
+const clamp = (v, lo, hi, def) => {
+  if (v === null || v === undefined || v === '') return def;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= lo ? Math.min(hi, n) : def;
+};
+// kaufmännisch auf 2 Stellen, ohne Fehler der Binärdarstellung (wie fixed() und der Zusammenzug der Stabliste)
+const r2 = (v) => (Math.sign(v) * Math.round(Math.abs(v) * 100 * (1 + 1e-12))) / 100;
+
+// Lagermatte ganz (auch quer eingetragen: L × B = Format B × L) – sonst ein Zuschnitt
+export const istGanz = (m) => Boolean(m) && ((m.L === m.formatL && m.B === m.formatB) || (m.L === m.formatB && m.B === m.formatL));
+// Mass in m: 2 Stellen, mit Millimetern 3 Stellen (Eingabe auf 0.1 cm genau)
+export const mMass = (mm) => { const v = Math.round(num(mm)); return (v / 1000).toFixed(v % 10 ? 3 : 2); };
+const text = (v, max = 200) => String(v ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').slice(0, max);
 
 // neue Matte: Lagermatte K 188 (die häufigste kleine Matte) bzw. die übergebenen Werte
 export function createMatte(over = {}) {
@@ -61,7 +73,7 @@ export function createMatte(over = {}) {
 export function withKatalog(m, id) {
   const k = katalogById(id);
   if (!k) return { ...m, art: 'lager', katalog: 'frei' };
-  const cut = m.art === 'lager' && m.katalog && m.katalog !== 'frei' && (m.L !== m.formatL || m.B !== m.formatB);
+  const cut = m.art === 'lager' && m.katalog && m.katalog !== 'frei' && !istGanz(m);
   return mitBiegung({
     ...m, art: 'lager', katalog: k.id, typ: k.typ, formatL: k.formatL, formatB: k.formatB, kgFormat: k.kg,
     L: cut ? Math.min(m.L, k.formatL) : k.formatL, B: cut ? Math.min(m.B, k.formatB) : k.formatB,
@@ -72,15 +84,17 @@ export function withKatalog(m, id) {
 export const BIEGE_MAX = 12; // Schenkel
 export const BIEGE_STAB = { laengs: 'Längsstäbe', quer: 'Querstäbe' };
 
-// Biegung bereinigen: 2 bis BIEGE_MAX Schenkel; Knicke mit 0° (kein Knick) legen die Schenkel zusammen; sonst null
+// Biegung bereinigen: 2 bis BIEGE_MAX Schenkel; Knicke mit 0° (kein Knick) legen die Schenkel zusammen; ein Schenkel
+// der Länge 0 gibt seinen Knick an den vorherigen weiter (90° + 90° = 180°); Winkel über ±180° auf ±180°; sonst null
 export function sanitizeBiegung(b) {
   if (!b || typeof b !== 'object' || (b.stab !== 'laengs' && b.stab !== 'quer') || !Array.isArray(b.schenkel)) return null;
   const legs = [];
+  const angle = (v) => { const n = Number(v); return Number.isFinite(n) ? Math.round(Math.max(-180, Math.min(180, n)) * 10) / 10 : 0; };
   for (const x of b.schenkel.slice(0, BIEGE_MAX * 2)) {
     const L = Math.round(clamp(x && x.L, 1, 20000, 0));
-    if (!(L > 0)) continue;
-    const A = Math.round(clamp(x && x.A, -180, 180, 0) * 10) / 10;
+    const A = angle(x && x.A);
     const prev = legs[legs.length - 1];
+    if (!(L > 0)) { if (prev) prev.A = angle(prev.A + A); continue; }
     if (prev && prev.A === 0) { prev.L += L; prev.A = A; } else legs.push({ L, A });
   }
   if (legs.length > BIEGE_MAX) legs.length = BIEGE_MAX;
@@ -153,7 +167,7 @@ export function sanitizeMatte(raw, index = 0) {
   const k = art === 'lager' ? katalogById(src.katalog) : null;
   const out = {
     id: typeof src.id === 'string' && /^[\w-]{1,40}$/.test(src.id) ? src.id : Math.random().toString(36).slice(2, 10),
-    pos: Number.isInteger(src.pos) && src.pos > 0 ? src.pos : index + 1,
+    pos: Math.round(clamp(src.pos, 1, 99999, index + 1)),
     stk: Math.round(clamp(src.stk, 0, 99999, 1)),
     art,
     katalog: art === 'lager' ? (k ? k.id : 'frei') : null,
@@ -194,19 +208,19 @@ export function matteFigures(m) {
   const fm2 = (num(m && m.formatL) * num(m && m.formatB)) / 1e6;
   const kgStk = fm2 > 0 ? num(m && m.kgFormat) * (m2 / fm2) : 0;
   const k = katalogById(m && m.katalog);
-  const cut = Boolean(m) && (L !== m.formatL || B !== m.formatB);
+  const cut = Boolean(m) && !istGanz(m);
   return { m2, m2Total: m2 * stk, kgStk, kgTotal: kgStk * stk, kgM2: m2 > 0 ? kgStk / m2 : 0, asL: k ? k.asL : null, asQ: k ? k.asQ : null, cut };
 }
 
 const cmT = (mm) => { const v = Math.round(num(mm)) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
-const mT = (mm) => (num(mm) / 1000).toFixed(2);
+const mT = mMass;
 
 // kurzer Text: «K 188 · 5.00 × 2.00 m», Zuschnitt «K 188 · Zuschnitt 2.40 × 2.00 m», Listenmatte «Ø 8/150 · Ø 8/150»
 export function matteText(m) {
   if (!m) return '';
   const bent = m.biegung ? ' · gebogen' : '';
   if (m.art === 'liste') return `Listenmatte Ø ${m.laengs.ds}/${m.laengs.e} · Ø ${m.quer.ds}/${m.quer.e}${bent}`;
-  const cut = m.L !== m.formatL || m.B !== m.formatB;
+  const cut = !istGanz(m);
   return `${m.typ || 'Lagermatte'}${cut ? ` · Zuschnitt ${mT(m.L)} × ${mT(m.B)} m` : ` · ${mT(m.L)} × ${mT(m.B)} m`}${bent}`;
 }
 
@@ -231,7 +245,7 @@ export function checkMatte(m, { sorte = null } = {}) {
     if (k && sorte && k.sorte !== sorte) push('warn', `${k.typ} ist ${k.sorte}, die Liste ${sorte}: verschiedene Duktilitätsklassen auf getrennte Listen (RL 4.2.2) – Stahlsorte der Liste anpassen.`);
     const fits = (m.L <= m.formatL && m.B <= m.formatB) || (m.L <= m.formatB && m.B <= m.formatL);
     if (!fits) push('error', `Zuschnitt grösser als die Matte (${mT(m.formatL)} × ${mT(m.formatB)} m).`);
-    else if (m.L !== m.formatL || m.B !== m.formatB) push('hint', 'Zuschnitt: Gewicht nach Fläche – verrechnet wird je nach Händler die ganze Matte.');
+    else if (!istGanz(m)) push('hint', 'Zuschnitt: Gewicht nach Fläche – verrechnet wird je nach Händler die ganze Matte.');
   }
   if (m.biegung) checkBiegung(m, push);
   return out;
@@ -244,6 +258,8 @@ function checkBiegung(m, push) {
   const legs = b.schenkel;
   const ds = biegeDs(m);
   const stab = BIEGE_STAB[b.stab];
+  const D = b.stab === 'quer' ? m.B : m.L;
+  if (Math.abs(biegeSumme(b) - D) > 0.5) push('error', `Summe der Schenkel ${cmT(biegeSumme(b))} cm passt nicht zur ${b.stab === 'quer' ? 'Breite' : 'Länge'} ${cmT(D)} cm (höchstens 2000 cm).`);
   if (!ds) { push('hint', `Ø der gebogenen ${stab} unbekannt: Mindestschenkel nicht geprüft.`); return; }
   const short = [];
   legs.forEach((x, i) => {
@@ -270,19 +286,21 @@ export function summarizeMatten(liste) {
   const list = (liste && Array.isArray(liste.matten)) ? liste.matten : [];
   const byTyp = new Map();
   let lagerKg = 0, listeKg = 0, listeM2 = 0, listeStk = 0;
+  // je Position gerundet wie in der Liste; Zeilen und Totale sind Summen dieser Werte (kein Rappen-Unterschied)
   for (const m of list) {
     const f = matteFigures(m);
-    if (m.art === 'liste') { listeKg += f.kgTotal; listeM2 += f.m2Total; listeStk += m.stk; continue; }
+    const kg = r2(f.kgTotal);
+    const m2 = r2(f.m2Total);
+    if (m.art === 'liste') { listeKg = r2(listeKg + kg); listeM2 = r2(listeM2 + m2); listeStk += m.stk; continue; }
     const key = m.typ || 'Lagermatte';
     const row = byTyp.get(key) || { typ: key, stk: 0, m2: 0, kg: 0, ganz: 0, zuschnitt: 0 };
-    row.stk += m.stk; row.m2 += f.m2Total; row.kg += f.kgTotal;
+    row.stk += m.stk; row.m2 = r2(row.m2 + m2); row.kg = r2(row.kg + kg);
     if (f.cut) row.zuschnitt += m.stk; else row.ganz += m.stk;
     byTyp.set(key, row);
-    lagerKg += f.kgTotal;
+    lagerKg = r2(lagerKg + kg);
   }
-  const r2 = (v) => Math.round(v * 100) / 100;
-  const lager = [...byTyp.values()].sort((a, b) => a.typ.localeCompare(b.typ, 'de', { numeric: true })).map((r) => ({ ...r, m2: r2(r.m2), kg: r2(r.kg) }));
-  return { lager, liste: { stk: listeStk, m2: r2(listeM2), kg: r2(listeKg) }, lagerKg: r2(lagerKg), listeKg: r2(listeKg), totalKg: r2(lagerKg + listeKg), anzahl: list.length };
+  const lager = [...byTyp.values()].sort((a, b) => a.typ.localeCompare(b.typ, 'de', { numeric: true }));
+  return { lager, liste: { stk: listeStk, m2: listeM2, kg: listeKg }, lagerKg, listeKg, totalKg: r2(lagerKg + listeKg), anzahl: list.length };
 }
 
 export const nextMattePos = (liste) => (liste.matten && liste.matten.length ? Math.max(...liste.matten.map((m) => m.pos || 0)) + 1 : 1);

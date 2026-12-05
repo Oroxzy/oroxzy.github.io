@@ -70,7 +70,7 @@ export function bf2dLine({ projekt = '', plan = '', index = '', pos, lengthMm, s
 // «Gx» = Querstäbe (X) gebogen, Schenkel und Winkel wie bei BF2D; s = Biegerolle d3 des gebogenen Stabs.
 export function bfmaLine({ projekt = '', plan = '', index = '', pos, lengthMm, widthMm, stk, kgPiece, sorte, typ = '', bars = '', bend = null, rollMm = null }) {
   const g = bend ? `G${bend.stab === 'quer' ? 'x' : 'y'}${bend.schenkel.map((x, i) => `l${num(x.L)}@w${i < bend.schenkel.length - 1 ? num(x.A, 1) : '0'}@`).join('')}` : '';
-  const body = `BFMA@Hj${asciiField(projekt)}@r${asciiField(plan)}@i${asciiField(index, 10)}@p${asciiField(pos, 10)}@l${num(lengthMm)}@n${num(stk)}@e${num(kgPiece, 3)}@g${asciiField(sorte, 10)}@s${rollMm ? num(rollMm) : ''}@m${asciiField(typ, 20).replace(/\s+/g, '')}@b${num(widthMm)}@v@${g}${bars}C`;
+  const body = `BFMA@Hj${asciiField(projekt)}@r${asciiField(plan)}@i${asciiField(index, 10)}@p${asciiField(pos, 10)}@l${num(lengthMm)}@n${num(stk)}@e${num(kgPiece, 3)}@g${asciiField(sorte, 10)}@s${rollMm ? num(rollMm) : ''}@m${asciiField(String(typ ?? '').replace(/\s+/g, ''), 20)}@b${num(widthMm)}@v@${g}${bars}C`;
   return `${body}${checksum(body)}@`;
 }
 

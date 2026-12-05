@@ -116,7 +116,7 @@
 .pp-cut-head div { font-size: 8.5pt; }
 .pp-cut-row { display: grid; grid-template-columns: 91mm 91mm; column-gap: 6mm; margin-bottom: 3mm; break-inside: avoid; }
 .pp-cut-fig { margin: 0; }
-.pp-cut-fig svg { width: 100%; height: auto; display: block; }
+.pp-cut-fig svg { width: 100%; height: auto; max-height: 120mm; display: block; } /* = CUT_FIG_MAX_MM in print.js */
 .pp-cut-fig figcaption { font-size: 8pt; line-height: 1.3; margin-top: 0.6mm; }
 
 /* Bewehrungsgehalt unter dem Gesamttotal (nur mit Betonvolumen) */
