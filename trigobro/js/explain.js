@@ -15,7 +15,7 @@
 // aus dem gelösten Dreieck, bei einer Fehlerseite nur aus den Eingaben, bei den Direktwerten aus x.values.
 import { why } from '../shared/steps.js';
 import { text, auto } from './i18n.js';
-import { formatNumber, fromRadians, shortSymbol } from './angle.js';
+import { formatMeasure, fromRadians, shortSymbol } from './angle.js';
 import { relativeTolerance } from './trig-math.js';
 
 const L = (de, en) => text(de, en);
@@ -47,8 +47,8 @@ function values(x) {
     }
     return null;
   };
-  const num = (value, digits = d) => (finite(value) ? formatNumber(value, digits) : '–');
-  const deg = (radians) => (finite(radians) ? `${formatNumber(radians * DEG, d)}°` : '–');
+  const num = (value, digits = d) => (finite(value) ? formatMeasure(value, digits) : '–');
+  const deg = (radians) => (finite(radians) ? `${formatMeasure(radians * DEG, d)}°` : '–');
   // „a = 3“ bzw. „α = 30°“; null, wenn der Wert fehlt
   const eq = (key) => {
     const value = get(key);
@@ -136,7 +136,7 @@ function classify(item, x) {
   if (T('Direkt lösbar') || T('Vollständiges Dreieck')) return { kind: 'complete' };
   if (T('Numerischer Lösungsweg') || T('numerischer Lösung')) return { kind: 'numeric' };
   if (T('Seitenart')) return { kind: 'sideKind' };
-  if (T('Winkelart über längste Seite') || T('Größter Gegenwinkel')) return { kind: 'angleKind' };
+  if (T('Winkelart über längste Seite') || T('Grösster Gegenwinkel')) return { kind: 'angleKind' };
   if (T('Gleichseitiges Dreieck aus R = 2r')) return { kind: 'equilateralRr' };
   if (T('zweite Lösung mit dem Supplementwinkel')) return { kind: 'supplement', m: P.supplement.exec(symbolic) };
   if (T('vertauscht beschriftet')) return { kind: 'swapLegs' };
@@ -196,7 +196,7 @@ function classify(item, x) {
     || T('Inkreisradius aus Fläche') || T('aus Inkreisradius') || T('Fläche und Inkreisradius')) return { kind: 'inradius' };
   if (/^R=\\frac\{a\}\{2\\sin/.test(symbolic) || title === 'Umkreisradius') return { kind: 'circumradius' };
   if (/^U=a\+b\+c/.test(symbolic) || /^s=\\frac\{a\+b\+c\}\{2\}/.test(symbolic) || /^s=\\frac\{U\}\{2\}/.test(symbolic) || /^U=2s/.test(symbolic)
-    || T('Umfang aus') || T('Halbumfang aus') || title === 'Umfang' || title === 'Halber Umfang') return { kind: 'perimeter' };
+    || T('Umfang aus') || T('Halbumfang aus') || title === 'Umfang' || title === 'Halbumfang') return { kind: 'perimeter' };
   if (/^\\alpha=\\arccos/.test(symbolic)) return { kind: 'cosAngle', m: ['', 'alpha'] };
   return { kind: 'generic' };
 }
@@ -212,7 +212,7 @@ const BUILDERS = {
       const unit = units[key] || 'Grad';
       if (!(radians > 0) || unit === 'Grad') continue;
       const symbol = shortSymbol(unit);
-      const input = formatNumber(fromRadians(radians, unit), V.d);
+      const input = formatMeasure(fromRadians(radians, unit), V.d);
       lines.push(`${GREEK[key]} = ${input}${symbol === '°' || symbol === "'" || symbol === "''" ? symbol : ` ${symbol}`} = ${V.deg(radians)}`);
     }
     return why(L('Warum zuerst in Grad umrechnen?', 'Why convert to degrees first?'), [
@@ -733,15 +733,15 @@ const BUILDERS = {
   sumProduct(item, x, V) {
     const sub = String(item.substitutedFormula ?? '');
     // Wert am Ende der Teile „S=…“ und „P=…“ (der Rechenkern setzt die Herleitung davor: S=\text{20}-\text{5}=\text{15})
-    const S = /(?:^|,\\quad )S=(?:[^,]*?=)?\\text\{([^{}]+)\}(?=,|$)/.exec(sub);
-    const Pm = /(?:^|,\\quad )P=(?:[^,]*?=)?\\text\{([^{}]+)\}(?=,|$)/.exec(sub);
+    const S = /(?:^|,\\quad )S(?:=|\\approx )(?:[^,]*?(?:=|\\approx ))?\\text\{([^{}]+)\}(?=,|$)/.exec(sub);
+    const Pm = /(?:^|,\\quad )P(?:=|\\approx )(?:[^,]*?(?:=|\\approx ))?\\text\{([^{}]+)\}(?=,|$)/.exec(sub);
     const target = (/^([abc])=/.exec(String(item.symbolicFormula ?? '').trim()) || [])[1];
     const result = target ? V.eq(target) : '';
     const title = plainTitle(item.title);
     // Die Herleitung von S und P mit Zahlen steht in der Formel darüber (Rechenkern); hier die Begründung und die Werte
     // Rechtwinklig mit der Fläche: P = a · b = 2F, darum steht in der Formel S² − 8F statt S² − 4P
     const withArea = /S\^2-8F/.test(String(item.symbolicFormula ?? ''));
-    const Fm = /(?:^|,\\quad )F=\\text\{([^{}]+)\}(?=,|$)/.exec(sub);
+    const Fm = /(?:^|,\\quad )F(?:=|\\approx )\\text\{([^{}]+)\}(?=,|$)/.exec(sub);
     const parts = [];
     if (S) parts.push(`S = ${S[1]}`);
     if (Pm) parts.push(`P = ${Pm[1]}`);
@@ -807,7 +807,7 @@ const BUILDERS = {
     }
     // Steht der Massstab mit Zahlen schon in der Formel des Rechenkerns (m=…=\text{8.01},\quad a=…), nennt die Box nur
     // noch m und die Seite; sonst (rechtwinklige Hypotenuse) rechnet scaleLine die Zeile selbst.
-    const coreScale = /^m=.*?=\\text\{([^{}]+)\},\\quad /.exec(String(item.substitutedFormula ?? '').trim());
+    const coreScale = /^m=.*?(?:=|\\approx )\\text\{([^{}]+)\},\\quad /.exec(String(item.substitutedFormula ?? '').trim());
     const target = (/(?:Seite|Kathete|Hypotenuse) ([abc])/.exec(title) || [])[1];
     const line = coreScale ? [`m = ${coreScale[1]}`, target ? V.eq(target) : ''].filter(Boolean).join(', ') : scaleLine(title, measure, V);
     return why(L('Warum reichen Winkel und eine Grösse?', 'Why are angles plus one measure enough?'), [

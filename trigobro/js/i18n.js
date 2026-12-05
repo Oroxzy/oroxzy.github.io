@@ -341,7 +341,7 @@ export function auto(value) {
 // Desktop: L10n.Formula
 export function formula(value) {
   if (currentLanguage() === 'de') return value;
-  return englishFormula(value === null || value === undefined ? '' : String(value));
+  return englishFormula(desktopSpelling(value === null || value === undefined ? '' : String(value)));
 }
 
 // Übersetzung, die erst beim Aufruf über T() geholt wird (wie T("…") im Xojo-Code).
@@ -1215,7 +1215,7 @@ const WEB_SUGGESTIONS = new Map([
   ['2 Seiten: dritte Seite, eingeschlossener Winkel, Fläche, Umfang oder R', '2 sides: third side, included angle, area, perimeter or R'],
   ['Seite+Winkel: zweiter Winkel oder passende zweite Seite', 'side + angle: a second angle or a matching second side'],
   ['Höhen: passenden Winkel oder alle drei Höhen', 'heights: a matching angle or all three heights'],
-  ['Maß/Kreiswert: zwei Winkel', 'size/circle value: two angles'],
+  ['Mass/Kreiswert: zwei Winkel', 'size/circle value: two angles'],
   ['Skalierung: Seite, Fläche, Umfang oder Kreiswert', 'scale: side, area, perimeter or circle value'],
   ['Fläche: zweite Seite oder passender Winkel', 'area: a second side or a matching angle'],
   ['rechtwinklig: Seite oder α/β', 'right-angled: a side or α/β'],
@@ -1227,6 +1227,22 @@ const WEB_SUGGESTION_PATTERN = `(?:${[...WEB_SUGGESTIONS.keys()].map(escapeRegEx
 const WEB_CASES = new Map([
   ['Es fehlen Angaben: Ein Dreieck braucht drei unabhängige Werte, darunter mindestens eine Länge.',
     'Data is missing: a triangle needs three independent values, at least one of them a length.'],
+  ['Nur, wenn dadurch ein gültiger dritter Winkel bleibt.', 'Only if this leaves a valid third angle.'],
+  // Prüfrunde 05.12., TB-16: Rat bei Eingabefehlern
+  ['Gib eine Zahl mit Punkt oder Komma ein, ohne Einheit, z. B. 4.5 oder 4,5.',
+    'Enter a number with a decimal point or comma and without a unit, e.g. 4.5 or 4,5.'],
+  ['Gib den Winkel als Zahl in der gewählten Einheit ein, z. B. 30 oder 30,5; in Grad auch 30°15′20″, in Radiant auch π/3.',
+    'Enter the angle as a number in the selected unit, e.g. 30 or 30.5; in degrees also 30°15′20″, in radians also π/3.'],
+  ['Im Dreieck sind alle Längen, Flächen und Winkel positiv. Gib den Wert ohne Minuszeichen ein.',
+    'In a triangle, all lengths, areas and angles are positive. Enter the value without a minus sign.'],
+  ['Gib einen Wert grösser als 0 ein oder lass das Feld leer, wenn der Wert nicht gegeben ist.',
+    'Enter a value greater than 0, or leave the field empty if the value is not given.'],
+  ['Rechne zum Beispiel in Kilometern statt in Millimetern (oder umgekehrt) und rechne das Ergebnis danach zurück.',
+    'For example, calculate in kilometres instead of millimetres (or the other way round) and convert the result back afterwards.'],
+  ['Prüfe die Eingaben: Bei so flachen Dreiecken genügen kleine Rundungen, damit die Werte nicht mehr zusammenpassen. Gib die Werte wenn möglich genauer an.',
+    'Check the inputs: with such flat triangles, small roundings are enough to make the values inconsistent. Enter the values more precisely if possible.'],
+  ['Prüfe die Eingaben auf Tippfehler und darauf, ob jeder Wert im richtigen Feld steht (z. B. h_a und h_b).',
+    'Check the inputs for typos and whether each value is in the right field (e.g. h_a and h_b).'],
 ]);
 
 // Zeilen bzw. Sätze mit eingesetzten Werten: [RegExp, Ersatz (Funktion mit den Gruppen des Treffers)]
@@ -1253,9 +1269,53 @@ const WEB_PATTERNS = [
     }
     return `Still useful: ${items.join(', ')}`;
   }],
+  // Prüfrunde 05.12., TB-15: „Angabe a muss grösser als 0 sein.“, „Winkel Alpha muss grösser als 0 sein.“
+  [/muss grösser als 0 sein\./g, () => 'must be greater than 0.'],
   // Nicht mehr hier: der Fall „nach den ersten Schritten“ (der Rechenkern meldet dann „Propagation“) und die
   // zusammengesetzten Schritttitel „Seite b aus Umfang U, Seite a und Winkel γ berechnet.“ usw. (L10n.xojo_code).
 ];
+
+// Ganze Sätze, die es nur im Web gibt (Prüfrunde 05.12.), auch mit Vorsatz wie „Fehler: “ oder „Nicht lösbar: “
+const WEB_SENTENCES = [
+  ['Zu diesen Angaben wurde kein passendes Dreieck gefunden. Prüfe die Werte; bei sehr flachen Dreiecken hilft eine Seite oder ein Winkel als zusätzliche Angabe.',
+    'No matching triangle was found for these inputs. Check the values; for very flat triangles, an additional side or angle helps.'],
+  ['Die Zahlen sind zu gross oder zu klein, um genau zu rechnen. Wähle eine andere Einheit, damit die Werte näher bei 1 liegen.',
+    'The numbers are too large or too small to calculate accurately. Choose a different unit so that the values are closer to 1.'],
+  ['Das Dreieck ist zu flach, um seine Fläche genau zu berechnen (ein Winkel liegt unter etwa 0.001°).',
+    'The triangle is too flat to calculate its area accurately (one angle is below about 0.001°).'],
+  // TB-22: Schritttitel als Sätze und mit Formelzeichen statt „Alpha“/„Beta“ (js/trig-core.js)
+  ['α über den Sinus aus a und c berechnet.', 'α calculated with the sine from a and c.'],
+  ['β über den Sinus aus b und c berechnet.', 'β calculated with the sine from b and c.'],
+  ['α als Ergänzung von β zu 90° berechnet.', 'α calculated as the complement of β to 90°.'],
+  ['β als Ergänzung von α zu 90° berechnet.', 'β calculated as the complement of α to 90°.'],
+  ...['α', 'β'].flatMap((angle) => [
+    ...['a', 'b'].map((leg) => [`Kathete ${leg} aus Hypotenuse c und ${angle} berechnet.`, `Leg ${leg} calculated from hypotenuse c and ${angle}.`]),
+    ...['a', 'b'].map((leg) => [`Hypotenuse c aus Kathete ${leg} und ${angle} berechnet.`, `Hypotenuse c calculated from leg ${leg} and ${angle}.`]),
+    ...[['a', 'b'], ['b', 'a']].map(([leg, other]) => [`Kathete ${leg} aus Kathete ${other} und ${angle} berechnet.`, `Leg ${leg} calculated from leg ${other} and ${angle}.`]),
+  ]),
+];
+for (const [de, en] of WEB_SENTENCES) WEB_PATTERNS.push([new RegExp(escapeRegExp(de), 'g'), () => en]);
+
+// Schweizer Schreibweise (Prüfrunde 05.12., TB-14): Die Web-Texte schreiben ss statt ß. Die Desktop-Tabellen kennen
+// diese Texte nur mit ß; darum vor englishText bzw. englishFormula auf die Desktop-Schreibweise zurückführen.
+const WEB_SWISS_SPELLING = [
+  ['Grösster Gegenwinkel', 'Größter Gegenwinkel'],
+  ['Masswerte', 'Maßwerte'],
+  ['Massstab oder', 'Maßstab oder'],
+  ['Kreis-/Masswerten', 'Kreis-/Maßwerten'],
+  ['die Grösse fehlt', 'die Größe fehlt'],
+  ['Form und Grösse', 'Form und Größe'],
+  ['Mass- und Kreiswerte legen die Grösse fest', 'Maß- und Kreiswerte legen die Größe fest'],
+  [' ist grösser als Seite ', ' ist größer als Seite '],
+  ['Fehlermass E', 'Fehlermaß E'],
+  ['\\text{Fehlermass }', '\\text{Fehlermaß }'],
+];
+
+function desktopSpelling(text) {
+  let result = text;
+  for (const [swiss, desktop] of WEB_SWISS_SPELLING) result = result.split(swiss).join(desktop);
+  return result;
+}
 
 function webToken(index) {
   return `${String.fromCharCode(0xe100 + index)}`;
@@ -1275,8 +1335,8 @@ function webEnglishText(value) {
       return webToken(parts.length - 1);
     });
   }
-  if (!parts.length) return englishText(value);
-  let result = englishText(text);
+  if (!parts.length) return englishText(desktopSpelling(value));
+  let result = englishText(desktopSpelling(text));
   parts.forEach((part, index) => { result = replaceAllCaseSensitive(result, webToken(index), part); });
   return result;
 }

@@ -194,6 +194,17 @@ function groupSemantics() {
     ['\\Rightarrow \\text{gleichschenklig, rechtwinklig}', '\\Rightarrow \\text{isosceles, right-angled}', 'Dreiecksart'],
   ];
   for (const [de, en, note] of formulas) check(checks, formula(de) === en, `formula(${show(de)}) → ${show(formula(de))} (${note})`);
+  // Prüfrunde 05.12., TB-14: Die Web-Texte schreiben ss statt ß und werden trotzdem wie die Desktop-Texte übersetzt
+  const swiss = [
+    ['Grösster Gegenwinkel', 'Largest opposite angle'],
+    ['Masswerte', 'Measures'],
+    ['F/U/s können Massstab oder fehlende Seiten liefern.', 'Area, perimeter or semiperimeter can provide scale or missing sides.'],
+    ['Fehler: Höhe hA ist grösser als Seite b.', 'Error: Height hA is greater than side b.'],
+    ['4. Die Abweichungen werden zum Fehlermass E zusammengefasst.', '4. The deviations are combined into the error measure E.'],
+    ['Noch hilfreich: Mass/Kreiswert: zwei Winkel', 'Still useful: size/circle value: two angles'],
+  ];
+  for (const [de, en] of swiss) check(checks, auto(de) === en, `ss statt ß: auto(${show(de)}) → ${show(auto(de))}`);
+  check(checks, formula('\\text{Fehlermass }E') === '\\text{error measure }E', `ss statt ß: formula(„\\text{Fehlermass }E“) → ${show(formula('\\text{Fehlermass }E'))}`);
   return { title: 'i18n: Xojo-Semantik', checks };
 }
 

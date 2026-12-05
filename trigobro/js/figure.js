@@ -9,7 +9,7 @@
 // Kollisionsausweichung (ResolveLabelPosition) und die Ergänzungs-Badges beim Überfahren.
 // Alle hervorhebbaren Elemente tragen data-key (Schlüssel wie TriangleOutputHtml.KeysForText), damit Skizze,
 // Eingabefelder und Lösungsweg sich gegenseitig hervorheben.
-import { formatNumber, fromRadians, formatForUnit, shortSymbol } from './angle.js';
+import { formatMeasure, formatMeasureForUnit, fromRadians, shortSymbol } from './angle.js';
 import { t, text } from './i18n.js';
 import { escapeHtml } from '../shared/format.js';
 
@@ -101,11 +101,13 @@ function borderColor(hex) {
 
 // Deckkraft wie im Desktop (Xojo-Transparenz 60/70 → 0.765/0.725); abgeblendet als Gruppen-Deckkraft
 // (Desktop: Linien 224 → 0.12, Bögen und Kreise 238 → 0.07, Text 215 → 0.16).
+// Nur Web (Prüfrunde 05.12., TB-10): heller abgeblendet, damit „a = 5“ und die Winkel lesbar bleiben, solange ein
+// Feld den Fokus hat (Desktop-Werte 0.12 / 0.09 / 0.16 machten sie fast unsichtbar).
 const FILL_OPACITY = 0.765;
 const BORDER_OPACITY = 0.725;
-const DIM_LINE = 0.12;
-const DIM_SHAPE = 0.09;
-const DIM_LABEL = 0.16;
+const DIM_LINE = 0.4;
+const DIM_SHAPE = 0.35;
+const DIM_LABEL = 0.45;
 
 // Grundabstand der Eckbeschriftung (A, B, C) von der Ecke
 const DIM_OFFSET = 18;
@@ -397,6 +399,23 @@ function positive(value) {
   return Number.isFinite(value) && value > 0;
 }
 
+// Umriss von Dreieck und Umkreis im ungedrehten Massstab 1 (B = (0, 0), C = (a, 0), A oben, y nach unten wie im SVG);
+// null, wenn der Umkreis mehr als doppelt so gross ist wie die längste Seite oder nicht bestimmbar (TB-9)
+function circumcircleBox(a, c, beta, longest) {
+  const ax = c * Math.cos(beta);
+  const ay = -c * Math.sin(beta);
+  if (!finite(ax, ay) || Math.abs(ay) < 1e-12 * longest) return null;
+  const oy = ((ax - a / 2) ** 2 + ay ** 2 - (a * a) / 4) / (2 * ay);
+  const radius = Math.hypot(a / 2, oy);
+  if (!finite(oy, radius) || radius > longest * 1.0001) return null;
+  return {
+    minX: Math.min(0, ax, a / 2 - radius),
+    maxX: Math.max(a, ax, a / 2 + radius),
+    minY: Math.min(0, ay, oy - radius),
+    maxY: Math.max(0, ay, oy + radius),
+  };
+}
+
 // Geometrie der Skizze in Bildschirmpixeln (für Tests und die App, z. B. Zoom um den Mauszeiger).
 // → { ok: false, reason } oder { ok: true, A, B, C, centroid, scale, bounds, incircle, circumcircle, … }
 export function computeTriangleLayout(state) {
@@ -425,7 +444,14 @@ function layoutFor(st, W, H) {
   const maxHeight = H - 2 * margin;
   if (maxWidth <= 0 || maxHeight <= 0) return fail('small');
   const longest = Math.max(aOrig, bOrig, cOrig);
-  const scale = Math.min(maxWidth / longest, maxHeight / longest) * st.zoom;
+  // Nur Web (Prüfrunde 05.12., TB-9): Mit „In- und Umkreis“ passt die Skizze auch den Umkreis ein, solange er
+  // höchstens doppelt so gross ist wie die längste Seite (bis 150° beim grössten Winkel). Das Dreieck wird dafür nie
+  // grösser als nach Desktop-Massstab, nur kleiner und auf die Mitte von Dreieck und Kreis gesetzt. Bei noch
+  // stumpferen Dreiecken bliebe vom Dreieck kaum etwas übrig; dort bleibt es wie in der Desktop-App beim Bogen.
+  const fitCircle = st.showCircles ? circumcircleBox(aOrig, cOrig, beta, longest) : null;
+  let fitScale = Math.min(maxWidth / longest, maxHeight / longest);
+  if (fitCircle) fitScale = Math.min(fitScale, maxWidth / (fitCircle.maxX - fitCircle.minX), maxHeight / (fitCircle.maxY - fitCircle.minY));
+  const scale = fitScale * st.zoom;
   if (!Number.isFinite(scale) || scale <= 0) return fail('scale');
   const a = aOrig * scale;
   const b = bOrig * scale;
@@ -442,8 +468,8 @@ function layoutFor(st, W, H) {
   const maxX = Math.max(x1, x2, x3);
   const minY = Math.min(y1, y2, y3);
   const maxY = Math.max(y1, y2, y3);
-  const adjustedX = (W - (maxX - minX)) / 2 - minX + st.offsetX;
-  const adjustedY = (H - (maxY - minY)) / 2 - minY + st.offsetY;
+  const adjustedX = fitCircle ? W / 2 - ((fitCircle.minX + fitCircle.maxX) / 2) * scale + st.offsetX : (W - (maxX - minX)) / 2 - minX + st.offsetX;
+  const adjustedY = fitCircle ? H / 2 - ((fitCircle.minY + fitCircle.maxY) / 2) * scale + st.offsetY : (H - (maxY - minY)) / 2 - minY + st.offsetY;
   x1 += adjustedX; y1 += adjustedY;
   x2 += adjustedX; y2 += adjustedY;
   x3 += adjustedX; y3 += adjustedY;
@@ -709,7 +735,7 @@ export function renderTriangleSvg(state) {
   const stateClass = (key) => (!active ? '' : includes(key) ? ' is-focus' : ' is-dim');
   const dimAttr = (key, opacity) => (dimmed(key) ? ` opacity="${opacity}"` : '');
   const pen = (key, normal, focus) => penSize(st, key, normal, focus);
-  const fmt = (value) => (Number.isFinite(value) ? formatNumber(value, st.decimals) : '–');
+  const fmt = (value) => (Number.isFinite(value) ? formatMeasure(value, st.decimals) : '–');
   const placer = createPlacer(W, H);
   const shapes = [];
   const hits = [];
@@ -721,7 +747,7 @@ export function renderTriangleSvg(state) {
     const quarter = ((st.rotation % 90) + 90) % 90;
     const sharp = quarter < 1e-9 || 90 - quarter < 1e-9 ? ' shape-rendering="crispEdges"' : '';
     const d = `M${layout.bounds.map(xy).join(' L')} Z`;
-    back.push(`<path class="tri-bounds${active ? ' is-dim' : ''}" d="${d}" fill="none" stroke="${COLORS.bounds}" stroke-opacity="${active ? DIM_LINE : 0.18}" stroke-width="1" stroke-dasharray="6 3" pointer-events="none"${sharp}/>`);
+    back.push(`<path class="tri-bounds${active ? ' is-dim' : ''}" d="${d}" fill="none" stroke="${COLORS.bounds}" stroke-opacity="${active ? 0.12 : 0.18}" stroke-width="1" stroke-dasharray="6 3" pointer-events="none"${sharp}/>`);
   }
 
   // Fläche: Trefferfläche für „area“, beim Überfahren hell gefüllt
@@ -952,7 +978,7 @@ export function renderTriangleSvg(state) {
   const angleText = (key, radians) => {
     const unitInfo = st.units[key];
     const valueInUnit = fromRadians(radians, unitInfo.name);
-    const formatted = Number.isFinite(valueInUnit) ? formatForUnit(valueInUnit, unitInfo.name, st.decimals) : '–';
+    const formatted = Number.isFinite(valueInUnit) ? formatMeasureForUnit(valueInUnit, unitInfo.name, st.decimals) : '–';
     const greek = key === 'alpha' ? 'α' : key === 'beta' ? 'β' : 'γ';
     // Gradzeichen direkt an die Zahl (wie im Lösungsweg), andere Einheiten mit Abstand („50 gon“)
     const unitSuffix = !unitInfo.symbol ? '' : unitInfo.symbol === '°' ? '°' : ` ${unitInfo.symbol}`;

@@ -6,7 +6,8 @@
 // der englischen Ausgabe sind Fehler).
 import {
   MainWindow, NullView, inputNumberText, sanitizeModel, uiTextTable, FIELDS, autoFieldDisplayText, startupSequence,
-  SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, parseSplit, splitFr, splitForKey, splitAt,
+  SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, parseSplit, splitFr, splitForKey, splitAt, decodeModel, modelFromData,
+  splitBounds, effectiveSplit, SPLIT_SKETCH_MIN_PX, SPLIT_SOLUTION_MIN_PX,
 } from './app.js';
 import {
   renderOutput, keysForText, scrollKeysForText, themeClassForText, resultSourceForLabel, resultOfFormula, orderedSolutionSteps, givenInputs,
@@ -311,8 +312,8 @@ function autoFieldChecks() {
   const check = (ok, textValue) => checks.push({ ok: Boolean(ok), text: textValue });
 
   check(autoFieldDisplayText('11.40033918527', 3) === '11.4' && autoFieldDisplayText('75.00000000000001', 3) === '75'
-    && autoFieldDisplayText('12345.6789', 2) === '12345.68' && autoFieldDisplayText('0.0001234', 3) === '0' && autoFieldDisplayText('', 3) === '',
-  'Anzeige grauer Felder: 11.40033918527 → 11.4, 75.00000000000001 → 75, 12345.6789 → 12345.68 (ohne Apostroph)');
+    && autoFieldDisplayText('12345.6789', 2) === '12345.68' && autoFieldDisplayText('0.0001234', 3) === '0.000123' && autoFieldDisplayText('', 3) === '',
+  'Anzeige grauer Felder: 11.40033918527 → 11.4, 75.00000000000001 → 75, 12345.6789 → 12345.68 (ohne Apostroph), 0.0001234 → 0.000123');
 
   const ssa = EXAMPLES.find((e) => e.id === 'ssa-two');
   const { win, view } = displayWindow(ssa.model);
@@ -363,7 +364,7 @@ function resultAndNameChecks() {
   check(unitsHtml.includes('\\beta=\\text{50}\\,\\text{gon}') && unitsHtml.includes('\\gamma=\\text{1.047}\\,\\text{rad}') && unitsHtml.includes('\\alpha=75^{\\circ}'),
     'Ergebnis: gon und rad mit schmalem Abstand (50 gon, 1.047 rad), Grad angehängt (75°)');
   const given = givenInputs(unitsWin.outputCtx);
-  check(given.some((g) => g.value === '50 gon') && given.some((g) => g.value === '1.047 rad'), 'Gegeben: „50 gon“, „1.047 rad“ mit geschütztem Leerzeichen');
+  check(given.some((g) => g.value === '50 gon') && given.some((g) => g.value === 'π/3 rad'), 'Gegeben: „50 gon“, „π/3 rad“ (wie eingegeben) mit geschütztem Leerzeichen');
   const sssGiven = givenInputs({ ...windowFor(EXAMPLES.find((e) => e.id === 'sas').model).outputCtx });
   check(sssGiven.some((g) => g.value === '60°'), 'Gegeben: „60°“ ohne Leerzeichen');
 
@@ -728,14 +729,14 @@ async function reviewChecks() {
   // begründet sie und nennt S (und P) mit denselben Werten
   const sumProductCases = [
     ['a = 5, α = 30°, U = 20', [['InputSideA', '5'], ['InputAngleAlpha', '30'], ['InputPerimeter', '20']], false,
-      'S=\\text{20}-\\text{5}=\\text{15},\\quad P=\\frac{\\text{15}^2-\\text{5}^2}{2(1+\\cos(30^{\\circ}))}=\\text{53.59}', 'P = (S² − a²) / (2(1 + cos α))'],
+      'S=\\text{20}-\\text{5}=\\text{15},\\quad P=\\frac{\\text{15}^2-\\text{5}^2}{2(1+\\cos(30^{\\circ}))}\\approx \\text{53.59}', 'P = (S² − a²) / (2(1 + cos α))'],
     ['F = 10, U = 20, a = 6', [['InputArea', '10'], ['InputPerimeter', '20'], ['InputSideA', '6']], false,
       's=\\frac{\\text{20}}{2}=\\text{10},\\quad S=\\text{20}-\\text{6}=\\text{14},\\quad P=\\text{10}\\cdot \\text{4}+\\frac{\\text{10}^2}{\\text{10}\\cdot \\text{4}}=\\text{42.5}', 'P = s(s − a) + F² / (s(s − a))'],
     ['F = 10, a = 5, α = 30°', [['InputArea', '10'], ['InputSideA', '5'], ['InputAngleAlpha', '30']], false,
-      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\sqrt{\\text{5}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}=\\text{13.202}', 'S = √(a² + 2P(1 + cos α))'],
+      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\sqrt{\\text{5}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}\\approx \\text{13.202}', 'S = √(a² + 2P(1 + cos α))'],
     ['F = 10, U = 20, α = 30°', [['InputArea', '10'], ['InputPerimeter', '20'], ['InputAngleAlpha', '30']], false,
-      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\frac{\\text{20}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}{2\\cdot \\text{20}}=\\text{13.732}', 'S = (U² + 2P(1 + cos α)) / (2U)'],
-    ['rechtwinklig c = 10, F = 20', [['InputSideC', '10'], ['InputArea', '20']], true, 'S=\\sqrt{\\text{10}^2+4\\cdot \\text{20}}=\\text{13.416}', 'a + b = √(c² + 4F)'],
+      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\frac{\\text{20}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}{2\\cdot \\text{20}}\\approx \\text{13.732}', 'S = (U² + 2P(1 + cos α)) / (2U)'],
+    ['rechtwinklig c = 10, F = 20', [['InputSideC', '10'], ['InputArea', '20']], true, 'S=\\sqrt{\\text{10}^2+4\\cdot \\text{20}}\\approx \\text{13.416}', 'a + b = √(c² + 4F)'],
   ];
   for (const [id, entries, right, coreTex, reason] of sumProductCases) {
     win = typedWindow(entries, { right });
@@ -744,7 +745,7 @@ async function reviewChecks() {
     const sumSteps = shown.flatMap((solution) => orderedSolutionSteps(solution, '', win.outputCtx).filter((s) => /S\^2-(?:4P|8F)/.test(s.symbolicFormula)));
     boxes = explainedBoxes(win).filter((b) => b.startsWith('Zwei Seiten aus Summe und Produkt?'));
     // S aus der Herleitung im Rechenkern („S=\text{20}-\text{5}=\text{15}“ bzw. „S=\sqrt{…}=\text{13.202}“)
-    const coreS = sumSteps.map((s) => (/(?:^|,\\quad )S=(?:[^,]*?=)?\\text\{([^{}]+)\}(?=,|$)/.exec(s.substitutedFormula) || [])[1]);
+    const coreS = sumSteps.map((s) => (/(?:^|,\\quad )S(?:=|\\approx )(?:[^,]*?(?:=|\\approx ))?\\text\{([^{}]+)\}(?=,|$)/.exec(s.substitutedFormula) || [])[1]);
     check(sumSteps.length >= 1 && sumSteps.every((s) => s.substitutedFormula.startsWith(coreTex)) && boxes.length === sumSteps.length
       && boxes.every((b, i) => b.includes(reason) && b.includes(`Hier: S = ${coreS[i]}`)),
     `E7: ${id}: Herleitung im Rechenkern (${coreTex}), Box mit „${reason}“ und S = ${coreS.join(', ')}`);
@@ -761,7 +762,7 @@ async function reviewChecks() {
   win = typedWindow([['InputArea', '20'], ['InputAngleAlpha', '50'], ['InputAngleBeta', '60']]);
   boxes = explainedBoxes(win);
   const areaScaleStep = orderedSolutionSteps(win.currentSolution, '', win.outputCtx).find((s) => s.title === 'Seite a aus Fläche F und Winkeln berechnet.');
-  check(areaScaleStep && areaScaleStep.substitutedFormula === 'm=\\sqrt{\\frac{2\\cdot \\text{20}}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}}=\\text{8.01},\\quad a=\\text{8.01}\\cdot\\sin(50^{\\circ})=\\text{6.136}'
+  check(areaScaleStep && areaScaleStep.substitutedFormula === 'm=\\sqrt{\\frac{2\\cdot \\text{20}}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}}\\approx \\text{8.01},\\quad a=\\text{8.01023}\\cdot\\sin(50^{\\circ})\\approx \\text{6.136}'
     && boxes.some((b) => b.includes('m = √(2F / (sin α · sin β · sin γ))') && b.includes('Hier: m = 8.01, a = 6.136')), 'E8: F = 20, α = 50°, β = 60°: m = 8.01, a = m · sin 50° = 6.136 (Formel und Box)');
   boxes = explainedBoxes(typedWindow([['InputPerimeter', '20'], ['InputAngleAlpha', '50'], ['InputAngleBeta', '60']]));
   check(boxes.some((b) => b.includes('m = U / (sin α + sin β + sin γ)') && b.includes('Hier: m = 7.777, b = 6.735')), 'E8: U = 20: m = U / (Σ sin) = 7.777');
@@ -802,7 +803,7 @@ async function reviewChecks() {
   const solutionHtml = cardsHtml(typedWindow([['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5']]));
   const failureHtml = cardsHtml(typedWindow([['InputSideA', '3']]));
   const css = await readWebFile('../css/trigobro.css');
-  check(solutionHtml.includes('class="tb-round-note"') && solutionHtml.includes('ungerundeten Zwischenwerten') && !failureHtml.includes('tb-round-note')
+  check(solutionHtml.includes('class="tb-round-note"') && solutionHtml.includes('Gerechnet wird mit ungerundeten Werten') && !failureHtml.includes('tb-round-note')
     && /html\[data-sol-mode="exam"\] \.tb-round-note \{ display: none; \}/.test(css), 'E11: Rundungshinweis im Lösungsweg, nicht auf der Fehlerseite, im Prüfungsmodus (und dessen Druck) ausgeblendet');
 
   // E12: englische Schritttitel aus dem Rechenkern (zusammengesetzt, keine Desktop-Literale)
@@ -911,6 +912,150 @@ async function wideChecks() {
   return checks;
 }
 
+// Prüfrunde 05.12.: Befunde an der Oberfläche
+async function reviewRoundDecemberChecks() {
+  const checks = [];
+  const check = (ok, textValue) => checks.push({ ok: Boolean(ok), text: textValue });
+  setLanguage('de');
+  const invalid = (win) => FIELDS.map((field) => field.name).filter((name) => win.marks[name] === 'invalid');
+
+  // TB-15: 0 mit eigener Meldung und markiertem Feld; Winkel ab 180° und Winkelsumme markieren; leeres β nicht
+  let win = typedWindow([['InputSideA', '0'], ['InputSideB', '4'], ['InputSideC', '5']]);
+  check(win.status.text === 'Nicht lösbar: Angabe a muss grösser als 0 sein.' && invalid(win).join() === 'InputSideA',
+    `TB-15: Seite a = 0 → „${win.status.text}“, rot: ${invalid(win).join(', ')}`);
+  win = typedWindow([['InputSideA', '3'], ['InputSideB', '4'], ['InputAngleGamma', '0']]);
+  check(win.status.text === 'Nicht lösbar: Winkel Gamma muss grösser als 0 sein.' && invalid(win).join() === 'InputAngleGamma',
+    `TB-15: γ = 0 → „${win.status.text}“, rot: ${invalid(win).join(', ')}`);
+  win = typedWindow([['InputSideA', '3'], ['InputAngleAlpha', '180'], ['InputAngleBeta', '20']]);
+  check(invalid(win).join() === 'InputAngleAlpha', `TB-15: α = 180° markiert α (${win.status.text}; rot: ${invalid(win).join(', ')})`);
+  win = typedWindow([['InputSideA', '3'], ['InputAngleAlpha', '100'], ['InputAngleBeta', '50'], ['InputAngleGamma', '40']]);
+  check(invalid(win).join() === 'InputAngleAlpha,InputAngleBeta,InputAngleGamma', `TB-15: Winkelsumme 190° markiert α, β, γ (${win.status.text}; rot: ${invalid(win).join(', ')})`);
+  win = typedWindow([['InputAngleAlpha', '95'], ['InputSideC', '5']], { right: true });
+  check(invalid(win).includes('InputAngleAlpha') && !invalid(win).includes('InputAngleBeta'), `TB-15: rechtwinklig α = 95°: α rot, das leere β nicht (rot: ${invalid(win).join(', ')})`);
+
+  // TB-16: keine „Warum“-Zeile mit derselben Meldung; Rat passend zum Eingabefehler, zweisprachig
+  win = typedWindow([['InputSideA', 'abc'], ['InputSideB', '4'], ['InputSideC', '5']]);
+  const summary = renderOutput(win.output, { ...win.outputCtx, explain: false }).summary;
+  check(!summary.includes('Warum:') && (summary.match(/kein gültiger Zahlenwert/g) || []).length === 1 && summary.includes('Gib eine Zahl mit Punkt oder Komma ein, ohne Einheit'),
+    `TB-16: „abc“: Meldung einmal in der Karte, kein „Warum:“, Rat „Zahl mit Punkt oder Komma, ohne Einheit“ (${plainText(summary).slice(0, 300)})`);
+  win = typedWindow([['InputSideA', '-3'], ['InputSideB', '4'], ['InputSideC', '5']]);
+  check(cardsHtml(win).includes('Gib den Wert ohne Minuszeichen ein'), 'TB-16: negativer Wert → Rat „ohne Minuszeichen“');
+  const advices = [
+    'Fehler: Angabe a ist kein gültiger Zahlenwert.', 'Fehler: Winkel Alpha ist ungültig. Ungültiger Winkelwert.',
+    'Fehler: Angabe a darf nicht negativ sein.', 'Fehler: Angabe a muss grösser als 0 sein.',
+    'Fehler: Die Zahlen sind zu gross oder zu klein, um genau zu rechnen. Wähle eine andere Einheit, damit die Werte näher bei 1 liegen.',
+    'Fehler: Das Dreieck ist zu flach, um seine Fläche genau zu berechnen (ein Winkel liegt unter etwa 0.001°).',
+    'Fehler: Zu diesen Angaben wurde kein passendes Dreieck gefunden. Prüfe die Werte; bei sehr flachen Dreiecken hilft eine Seite oder ein Winkel als zusätzliche Angabe.',
+  ].map((message) => failureAdvice(message, {}));
+  check(new Set(advices).size === advices.length && advices.every((advice) => !advice.startsWith('Für ein eindeutiges Dreieck') && !advice.startsWith('Mindestens eine Eingabe')),
+    'TB-16: eigener Rat für ungültige Zahl, ungültigen Winkel, negativ, 0, Grössenordnung, zu flach, nichts gefunden');
+  setLanguage('en');
+  const english = advices.map((advice) => auto(advice));
+  check(english.every((textValue, i) => textValue !== advices[i] && !germanResidues(textValue).length),
+    `TB-16: Ratschläge auf Englisch (${english.filter((textValue) => germanResidues(textValue).length).join(' | ') || 'alle übersetzt'})`);
+  check(auto('Fehler: Angabe a muss grösser als 0 sein.') === 'Error: input a must be greater than 0.', `TB-15: Meldung auf Englisch: ${auto('Fehler: Angabe a muss grösser als 0 sein.')}`);
+  setLanguage('de');
+
+  // TB-17: Link ohne Felder ist kein Dreieck (Meldung, Stand bleibt); gültige Links wie bisher
+  const encode = (value) => btoa(JSON.stringify(value)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const throws = (fn) => { try { fn(); return false; } catch { return true; } };
+  check(throws(() => decodeModel('eyJ4IjoxfQ')) && throws(() => decodeModel(encode({ v: 1, model: { title: 'x' } })))
+    && throws(() => decodeModel(encode({ v: 1, model: { fields: [] } }))) && throws(() => decodeModel('kaputt!!')),
+  'TB-17: {"x":1}, Modell ohne Felder, Felder als Liste und kaputtes Base64 gelten als ungültiger Link');
+  const linked = decodeModel(encode({ v: 1, model: { fields: { InputSideA: '3', InputSideB: '4' }, decimals: 2 } }));
+  const bare = modelFromData({ fields: { InputSideC: '5' } });
+  check(linked.fields.InputSideA === '3' && linked.decimals === 2 && bare.fields.InputSideC === '5', 'TB-17: gültiger Link und Datei ohne Hülle werden gelesen');
+
+  // TB-18: wirksamer Bereich des Breitbild-Griffs aus den Mindestbreiten; Pfeiltasten laufen nicht mehr ins Leere
+  const bounds = splitBounds(900); // Ergebnisspalte bei 1400 px: 868 px ohne Griff und Abstände
+  check(bounds.min === 0.415 && bounds.max === 0.516, `TB-18: bei 900 px wirksam ${bounds.min}–${bounds.max} (360 px Skizze, 420 px Lösungsweg)`);
+  let r = SPLIT_DEFAULT;
+  let presses = 0;
+  while (presses < 20 && effectiveSplit(splitForKey(r, 'ArrowRight'), 900) !== r) { r = effectiveSplit(splitForKey(r, 'ArrowRight'), 900); presses++; }
+  const back = effectiveSplit(splitForKey(r, 'ArrowLeft'), 900);
+  check(r === 0.516 && presses === 4 && back < r, `TB-18: → bis ${r} nach ${presses} Schritten, ein ← bewegt sofort wieder (${back})`);
+  const wide = splitBounds(1500);
+  check(wide.min === SPLIT_MIN && wide.max === 0.713 && effectiveSplit(0.9, 1500) === 0.713 && splitBounds(500).max === SPLIT_MAX,
+    `TB-18: bei 1500 px ${wide.min}–${wide.max}; zu schmal für beide Mindestbreiten → 25–75 %`);
+  const css = await readWebFile('../css/trigobro.css');
+  check(css.includes(`minmax(${SPLIT_SKETCH_MIN_PX}px, var(--wide-sketch, 42fr)) 20px minmax(${SPLIT_SOLUTION_MIN_PX}px, var(--wide-solution, 58fr))`),
+    'TB-18: Mindestbreiten in app.js wie in css/trigobro.css');
+
+  // TB-8: graue Feldwerte mit mindestens 4.5 : 1 auf allen hellen Feldfarben
+  const luminance = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const contrast = (x, y) => { const [hi, lo] = [luminance(x), luminance(y)].sort((p, q) => q - p); return (hi + 0.05) / (lo + 0.05); };
+  const autoColor = (css.match(/:root \{[^}]*--tb-auto: (#[0-9a-f]{6});/) || [])[1] || '';
+  const backgrounds = [...css.slice(0, css.indexOf('--s-a')).matchAll(/--k-[a-zA-Z]+: (#[0-9a-f]{6})/g)].map((m) => m[1]);
+  const worst = backgrounds.length ? Math.min(...backgrounds.map((bg) => contrast(autoColor, bg))) : 0;
+  check(autoColor && backgrounds.length === 20 && worst >= 4.5 && /\.tb-in\.auto \{ color: var\(--tb-auto\); font-style: italic; \}/.test(css),
+    `TB-8: graue Feldwerte ${autoColor} kursiv, schlechtester Kontrast ${worst.toFixed(2)} : 1 auf ${backgrounds.length} Feldfarben`);
+
+  // TB-13: zu lange Werte mit kleinerer Schrift statt abgeschnitten; TB-19: Kopfzeile bei 1400–1600 px einzeilig
+  check(/input\.tb-in \{[^}]*text-overflow: ellipsis;/.test(css) && /\.tb-in\.tb-fit-1 \{ font-size: 88%; \}/.test(css) && /\.tb-in\.tb-fit-2 \{ font-size: 76%;/.test(css),
+    'TB-13: Feldschrift in zwei Stufen kleiner (tb-fit-1/-2), danach „…“');
+  check(/@container app \(min-width: 1400px\) and \(max-width: 1600px\) \{\n {2}\.example-picker > span \{ position: absolute;/.test(css)
+    && uiTextTable().recentPick.join('|') === 'Verlauf …|History …',
+  'TB-19: bei 1400–1600 px Beschriftungen nur für Vorleser; Platzhalter „Verlauf …“ / „History …“');
+
+  // TB-23: Namen für Vorleser (Dreh- und Schriftknöpfe, Einheiten, Titel/Name, Eingabefelder)
+  const page = await readWebFile('../index.html');
+  const named = ['figureRotateLeft', 'figureRotateRight', 'figureFontDown', 'figureFontUp', 'titleInput', 'nameInput', 'PopupAngleAlphaUnit', 'PopupAngleBetaUnit', 'PopupAngleGammaUnit']
+    .filter((id) => !new RegExp(`id="${id}"[^>]*aria-label="[^"]+"[^>]*data-l10n-aria="[^"]+"`).test(page));
+  const table = uiTextTable();
+  check(!named.length && ['unitAlpha', 'unitBeta', 'unitGamma'].every((key) => table[key] && table[key][0] !== table[key][1]),
+    `TB-23: aria-label mit Übersetzungsschlüssel${named.length ? ` – fehlt: ${named.join(', ')}` : ''}`);
+
+  // TB-7: Bedienhinweise nur am Bildschirm, im Druck ein Satz zur Lösung 2 und Platz für ihre Skizze
+  setLanguage('de');
+  const twoWin = windowFor(EXAMPLES.find((e) => e.id === 'ssa-two').model);
+  const two = renderOutput(twoWin.output, twoWin.outputCtx);
+  const onPaper = (html) => html.replace(/<(p|span) class="[^"]*tb-screen-only[^"]*">[\s\S]*?<\/\1>/g, '');
+  check(/umschalten/.test(two.summary) && /wechseln/.test(two.summary) && !/umschalten|wechseln/.test(plainText(onPaper(two.summary)))
+    && two.summary.includes('class="tb-case tb-print-only">Es gibt zwei Lösungen. Hier steht Lösung 1; Lösung 2 folgt vollständig am Ende.'),
+  'TB-7: „umschalten“/„wechseln“ nur am Bildschirm, im Druck „Lösung 2 folgt vollständig am Ende“');
+  const otherPart = two.solution.slice(two.solution.indexOf('<div data-section="other">'));
+  check(otherPart.startsWith('<div data-section="other"><div class="tb-print-figure" data-other-figure></div><div class="tb-result-grid">'),
+    'TB-7: Lösung 2 mit Platz für die Skizze, Ergebnis vor dem Rechenweg');
+  check(css.includes('@media screen { .tb-print-only, .tb-print-figure { display: none; } }') && css.includes(', .tb-screen-only { display: none !important; }')
+    && css.includes('.tb-print-figure svg {') && css.includes('[data-section="other"] .why { display: none; }'),
+  'TB-7: Druck-CSS: Bedienhinweise aus, Drucktext und zweite Skizze nur im Druck, „Warum?“ nur bei Lösung 1');
+  setLanguage('en');
+  const twoEn = renderOutput(twoWin.output, twoWin.outputCtx).summary;
+  check(twoEn.includes('There are two solutions. This is solution 1; solution 2 follows in full at the end.') && !germanResidues(plainText(twoEn)).length,
+    'TB-7: Drucksatz zur Lösung 2 auf Englisch');
+  setLanguage('de');
+
+  // TB-26: Zusatzwerte als Gruppe (im Druck zweispaltig, der Satz nur einmal), Ergebnisraster ohne Umbruch
+  const groups = two.solution.split('<div class="tb-derived">').slice(1);
+  const derivedSteps = (two.solution.match(/class="sol-step [^"]*sol-derived/g) || []).length;
+  check(groups.length === 2 && derivedSteps >= 26 && groups.every((group) => group.includes('Umfang') && group.includes('Umkreisfläche')),
+    `TB-26: Zusatzwerte je Lösung in einer Gruppe (${groups.length} Gruppen, ${derivedSteps} Schritte)`);
+  check(css.includes('.tb-derived { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);')
+    && css.includes('.tb-derived .sol-derived:not(:first-child) .sol-note { display: none; }') && css.includes('.tb-result-grid { break-inside: avoid; }'),
+  'TB-26: Druck zweispaltig, Satz „Zusatzwert …“ nur beim ersten, Ergebnisraster mit break-inside: avoid');
+
+  // TB-28: Schriften der Formeln früh laden (nur die beiden häufigsten, mit crossorigin)
+  const preloads = page.match(/<link rel="preload" as="font" type="font\/woff2" crossorigin href="vendor\/katex\/fonts\/KaTeX_[A-Za-z-]+\.woff2">/g) || [];
+  const fontFiles = await Promise.all(['KaTeX_Main-Regular', 'KaTeX_Math-Italic'].map((name) => readWebFile(`../vendor/katex/fonts/${name}.woff2`)));
+  check(preloads.length === 2 && ['KaTeX_Main-Regular', 'KaTeX_Math-Italic'].every((name) => preloads.some((link) => link.includes(name)))
+    && fontFiles.every((file) => file.length > 1000),
+  `TB-28: Preload für KaTeX Main-Regular und Math-Italic (${preloads.length} Links, Dateien vorhanden)`);
+
+  // TB-22: neue Schritttitel auf Englisch (Ganztext und in der Textfassung des Ablaufs mit Aufzählungszeichen)
+  setLanguage('en');
+  const newTitles = ['α über den Sinus aus a und c berechnet.', 'β über den Sinus aus b und c berechnet.', 'α als Ergänzung von β zu 90° berechnet.',
+    'β als Ergänzung von α zu 90° berechnet.', 'Kathete a aus Hypotenuse c und α berechnet.', 'Hypotenuse c aus Kathete b und β berechnet.',
+    'Kathete b aus Kathete a und α berechnet.', 'γ mit Kosinussatz aus drei Seiten berechnet.', 'Halbumfang'];
+  const englishTitles = newTitles.map((title) => auto(title));
+  const listed = auto(newTitles.slice(0, 4).map((title) => `  • ${title}`).join('\n'));
+  const residues = [...englishTitles, listed].filter((textValue) => germanResidues(textValue).length || /Ergänzung|über den|Kathete|berechnet/.test(textValue));
+  check(!residues.length && englishTitles[0] === 'α calculated with the sine from a and c.' && englishTitles[8] === 'Semiperimeter',
+    `TB-22: neue Schritttitel auf Englisch (${residues.length ? `Reste: ${residues.join(' | ')}` : englishTitles.slice(0, 3).join(' | ')})`);
+  setLanguage('de');
+  return checks;
+}
+
 export async function testGroups() {
   const before = isUsingSystemLanguage() ? '' : currentLanguage();
   const groups = [];
@@ -928,6 +1073,7 @@ export async function testGroups() {
     setLanguage('de');
     groups.push({ title: 'Oberfläche: Befunde aus dem Review (U1–U5, E1–E12)', checks: await reviewChecks() });
     groups.push({ title: 'Oberfläche: Breitbild (Grenze zwischen Skizze und Lösungsweg, Aufbau)', checks: await wideChecks() });
+    groups.push({ title: 'Oberfläche: Prüfrunde 05.12. (Meldungen, Markierungen, Druck, Barrierefreiheit)', checks: await reviewRoundDecemberChecks() });
   } finally {
     setLanguage(before);
   }

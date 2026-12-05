@@ -4,7 +4,7 @@
 import {
   convert, parseAngleText, parseNumberText, toRadians, fromRadians, formatNumber, formatForUnit,
   formatDmsFromDegrees, formatGonComponentsFromGon, normalizeUnit, displayName, shortSymbol, description,
-  maxValue,
+  maxValue, formatMeasure, formatExact, formatMeasureForUnit, formatExactForUnit,
 } from './angle.js';
 import { text as l10nText } from './i18n.js';
 import {
@@ -219,16 +219,16 @@ function ownFormatChecks() {
   g.equal('Ab 1e15 ohne Vorrundung, kürzeste Darstellung', formatNumber(1234567890123456.7, 3), "1'234'567'890'123'456.8");
   g.equal('Mehr Stellen als gewünscht: toFixed (0.1 + 0.2 bei 3 Stellen)', formatNumber(0.1 + 0.2, 3), '0.3');
 
-  g.equal('DMS-Format', formatDmsFromDegrees(30.5041666666667), "30° 30' 15''");
-  g.equal('DMS-Format mit Stellen', formatDmsFromDegrees(30.5043055555556, 2), "30° 30' 15.5''");
-  g.equal('DMS-Übertrag auf volle Grad', formatDmsFromDegrees(29.99999999, 0), "30° 0' 0''");
+  g.equal('DMS-Format (Web: ′ ″)', formatDmsFromDegrees(30.5041666666667), '30° 30′ 15″');
+  g.equal('DMS-Format mit Stellen', formatDmsFromDegrees(30.5043055555556, 2), '30° 30′ 15.5″');
+  g.equal('DMS-Übertrag auf volle Grad', formatDmsFromDegrees(29.99999999, 0), '30° 0′ 0″');
   g.equal('Gon-Format', formatGonComponentsFromGon(100.255), '100g 25c 50cc');
   g.equal('Gon-Übertrag', formatGonComponentsFromGon(99.99999999, 0), '100g 0c 0cc');
-  g.equal('FormatForUnit DMS', formatForUnit(45.5, 'Grad, Minute, Sekunde', 0), "45° 30' 0''");
+  g.equal('FormatForUnit DMS', formatForUnit(45.5, 'Grad, Minute, Sekunde', 0), '45° 30′ 0″');
   g.equal('FormatForUnit Zahl', formatForUnit(1.23456, 'Radiant', 3), '1.235');
 
   const dms = convert('30.5041666666667', 'Grad', 'Grad, Minute, Sekunde', 0);
-  g.equal('Convert Grad → DMS', dms.result, "30° 30' 15''");
+  g.equal('Convert Grad → DMS', dms.result, '30° 30′ 15″');
   g.check(textContains(dms.steps, 'Normalisierte Umrechnung:') && textContains(dms.steps, '  • Ausgabe in Grad, Minute, Sekunde = '), 'Convert liefert den Berechnungsweg wie Desktop');
   const mil = convert('3200', 'NATO Mil', 'Grad', 4);
   g.check(mil.ok && mil.result === '180', 'NATO Mil 3200 = 180 Grad');
@@ -258,6 +258,69 @@ function ownFormatChecks() {
   g.equal('DisplayName unbekannt', displayName('Fantasie'), 'Fantasie');
   g.equal('Description Gon (Sprache)', description('Gon, Neuminute, Neusekunde'), l10nText('Das Gon (auch Neugrad genannt) ist eine Winkelmasseinheit, bei der ein Vollkreis 400 Gon entspricht.', 'The gon (also called gradian) is an angular unit where a full circle equals 400 gon.'));
   g.equal('Description unbekannt', description('Fantasie'), '');
+  return g;
+}
+
+// Nur Web (Prüfrunde 05.12., TB-2/TB-20): Messwerte mit genug gültigen Ziffern, Eingaben wie eingegeben
+function measureFormatChecks() {
+  const g = group('Winkel: Messwerte und Eingaben (formatMeasure, formatExact)');
+  g.equal('0.0036056 bei 3 Stellen → 0.00361 (nicht 0.004)', formatMeasure(0.0036055512754639895, 3), '0.00361');
+  g.equal('5.196e-6 bei 3 Stellen nicht 0', formatMeasure(5.196152422706632e-6, 3), '0.0000052');
+  g.equal('0.4 bei 0 Stellen → 0.4 (nicht 0)', formatMeasure(0.4, 0), '0.4');
+  g.equal('12.3456 bei 2 Stellen wie formatNumber', formatMeasure(12.3456, 2), '12.35');
+  g.equal('negativ klein', formatMeasure(-0.00012345, 2), '-0.00012');
+  g.equal('höchstens 15 gültige Ziffern (2.5e12 + 0.001)', formatMeasure(2500000000000.001, 3), "2'500'000'000'000");
+  g.equal('ab 1e15 auf 15 Ziffern', formatMeasure(3141592653589793.5, 3), "3'141'592'653'589'790");
+  g.equal('ab 1e21 Exponent', formatMeasure(3.141592653589793e24, 3), '3.14e24');
+  g.equal('unter 1e-9 Exponent', formatMeasure(1.23456e-12, 4), '1.235e-12');
+  g.equal('0 bleibt 0', formatMeasure(0, 4), '0');
+  g.equal('Eingabe 60 aus Bogenmass zurück (59.99999999999999)', formatExact(59.99999999999999), '60');
+  g.equal('Eingabe 0.8660254 bleibt', formatExact(0.8660254), '0.8660254');
+  g.equal('Eingabe 6.7857142857 bleibt', formatExact(6.7857142857), '6.7857142857');
+  g.equal('Eingabe 0.1 + 0.2 → 0.3', formatExact(0.1 + 0.2), '0.3');
+  g.equal('Eingabe 12345678.9 mit Apostroph', formatExact(12345678.9), "12'345'678.9");
+  g.equal('Winkel in Grad wie eingegeben', formatExactForUnit(33.333299999999994, 'Grad', 2), '33.3333');
+  g.equal('kleiner Winkel nicht 0', formatMeasureForUnit(0.00001234, 'Grad', 3), '0.0000123');
+  return g;
+}
+
+// Nur Web (Prüfrunde 05.12., TB-6/TB-24): Gradzeichen und Gon-Zeichen im Feld, Umrechner ohne Grenzen
+function reviewRoundAngleChecks() {
+  const g = group('Winkel: Gradzeichen, Gon-Zeichen, Umrechner ohne Grenzen (TB-6, TB-24)');
+  accepted(g, '„30°“ in Grad', '30°', 'Grad', 30);
+  accepted(g, '„45,5°“ in Grad', '45,5°', 'Grad', 45.5);
+  accepted(g, '„45.5 °“ in Grad', '45.5 °', 'Grad', 45.5);
+  accepted(g, '„30°15\'20"“ in Grad', '30°15\'20"', 'Grad', 30 + 15 / 60 + 20 / 3600);
+  accepted(g, '„30° 15′ 20″“ in Grad', '30° 15′ 20″', 'Grad', 30 + 15 / 60 + 20 / 3600);
+  accepted(g, '„30° 30′“ in Grad', '30° 30′', 'Grad', 30.5);
+  rejected(g, '„1\'000°“: Apostroph bleibt Tausendertrenner, dann über dem Maximalwert', '1\'000°', 'Grad',
+    'Der eingegebene Winkel (1000) überschreitet den Maximalwert für Grad (360).');
+  rejected(g, '„30°°“ in Grad', '30°°', 'Grad');
+  rejected(g, '„30°15\'70"“ in Grad', '30°15\'70"', 'Grad', 'Sekunden müssen zwischen 0 und 59 liegen.');
+  accepted(g, '„100g“ in Gon', '100g', 'Gon', 100);
+  accepted(g, '„100 gon“ in Gon', '100 gon', 'Gon', 100);
+  accepted(g, '„50,5 Gon“ in Gon', '50,5 Gon', 'Gon', 50.5);
+  accepted(g, '„100g 25c 50cc“ in Gon', '100g 25c 50cc', 'Gon', 100.255);
+  rejected(g, '„100gg“ in Gon', '100gg', 'Gon');
+  rejected(g, 'Dreieck: negativer Winkel bleibt verboten', '-45', 'Grad', 'Winkelwerte dürfen nicht negativ sein.');
+  rejected(g, 'Dreieck: 400° bleibt über dem Maximalwert', '400', 'Grad');
+  g.equal('Tausenderpunkte 1.234.567', parseNumberText('1.234.567'), 1234567);
+  g.equal('Tausenderkommas 1,234,567.5', parseNumberText('1,234,567.5'), 1234567.5);
+  g.equal('1.234 bleibt Dezimalpunkt', parseNumberText('1.234'), 1.234);
+
+  const over = convert('400', 'Grad', 'Gon', 3);
+  g.check(over.ok && over.result === '444.444', `Umrechner 400° → ${over.result || over.error}`);
+  const negative = convert('-45', 'Grad', 'Gon', 3);
+  g.check(negative.ok && negative.result === '-50', `Umrechner −45° → ${negative.result || negative.error}`);
+  const negativeDms = convert('-30.5', 'Grad', 'Grad, Minute, Sekunde', 0);
+  g.check(negativeDms.ok && negativeDms.result === '-30° 30′ 0″', `Umrechner −30.5° → ${negativeDms.result || negativeDms.error}`);
+  const negativeGon = convert('−100.255', 'Gon', 'Gon, Neuminute, Neusekunde', 0);
+  g.check(negativeGon.ok && negativeGon.result === '-100g 25c 50cc', `Umrechner −100.255 gon → ${negativeGon.result || negativeGon.error}`);
+  const back = convert('-30° 30′ 0″', 'Grad, Minute, Sekunde', 'Grad', 3);
+  g.check(back.ok && back.result === '-30.5', `Umrechner liest die eigene Ausgabe −30° 30′ 0″ → ${back.result || back.error}`);
+  const turns = convert('-π/2', 'Radiant', 'Grad', 3);
+  g.check(turns.ok && turns.result === '-90', `Umrechner −π/2 → ${turns.result || turns.error}`);
+  g.equal('Nullwinkel ohne Vorzeichen', formatDmsFromDegrees(-0.00000001, 0), '0° 0′ 0″');
   return g;
 }
 
@@ -300,5 +363,5 @@ function xojoHelperChecks() {
 }
 
 export function testGroups() {
-  return [desktopAngleChecks(), ownParserChecks(), ownFormatChecks(), xojoHelperChecks()];
+  return [desktopAngleChecks(), ownParserChecks(), ownFormatChecks(), measureFormatChecks(), reviewRoundAngleChecks(), xojoHelperChecks()];
 }

@@ -33,7 +33,8 @@ export function convert(winkelText, eingabeEinheit, ausgabeEinheit, dezimalstell
     return out;
   }
 
-  const parsed = parseAngleText(winkelText, normalisierteEingabe);
+  // Nur Web (Prüfrunde 05.12., TB-24): im Umrechner beliebige Winkel, auch negativ und über eine Umdrehung
+  const parsed = parseAngleText(winkelText, normalisierteEingabe, { unbounded: true });
   if (!parsed.ok) {
     out.steps = parsed.steps;
     out.error = parsed.error;
@@ -91,7 +92,10 @@ export function description(einheit) {
   }
 }
 
+// Nur Web (Prüfrunde 05.12., TB-24): Minuten und Sekunden mit ′ und ″ (statt ' und ''), negative Winkel mit
+// Vorzeichen vor dem Ganzen (−30° 30′ statt −31° 30′).
 export function formatDmsFromDegrees(degreesValue, dezimalstellen = 0) {
+  if (degreesValue < 0) return signedComponents(formatDmsFromDegrees(-degreesValue, dezimalstellen));
   let gradGanzzahl = Math.floor(degreesValue);
   const dezimalMinuten = (degreesValue - gradGanzzahl) * 60;
   let minutenGanzzahl = Math.floor(dezimalMinuten);
@@ -107,7 +111,11 @@ export function formatDmsFromDegrees(degreesValue, dezimalstellen = 0) {
     gradGanzzahl = gradGanzzahl + 1;
   }
 
-  return cstrInt(gradGanzzahl) + '° ' + cstrInt(minutenGanzzahl) + "' " + formatComponentValue(sekunden, dezimalstellen) + "''";
+  return cstrInt(gradGanzzahl) + '° ' + cstrInt(minutenGanzzahl) + '′ ' + formatComponentValue(sekunden, dezimalstellen) + '″';
+}
+
+function signedComponents(text) {
+  return /[1-9]/.test(text) ? '-' + text : text;
 }
 
 export function formatForUnit(wert, einheit, dezimalstellen) {
@@ -121,7 +129,30 @@ export function formatForUnit(wert, einheit, dezimalstellen) {
   }
 }
 
+// Nur Web: wie formatForUnit, Dezimaleinheiten aber mit formatMeasure (kleine Winkel nicht als 0)
+export function formatMeasureForUnit(wert, einheit, dezimalstellen) {
+  switch (key(normalizeUnit(einheit))) {
+    case 'grad, minute, sekunde':
+    case 'gon, neuminute, neusekunde':
+      return formatForUnit(wert, einheit, dezimalstellen);
+    default:
+      return formatMeasure(wert, dezimalstellen);
+  }
+}
+
+// Nur Web: eingegebener Winkel in seiner Einheit, wie er eingegeben wurde (Dezimaleinheiten mit 12 gültigen Ziffern)
+export function formatExactForUnit(wert, einheit, dezimalstellen) {
+  switch (key(normalizeUnit(einheit))) {
+    case 'grad, minute, sekunde':
+    case 'gon, neuminute, neusekunde':
+      return formatForUnit(wert, einheit, dezimalstellen);
+    default:
+      return formatExact(wert, 12);
+  }
+}
+
 export function formatGonComponentsFromGon(gonValue, dezimalstellen = 0) {
+  if (gonValue < 0) return signedComponents(formatGonComponentsFromGon(-gonValue, dezimalstellen));
   let gonGanzzahl = Math.floor(gonValue);
   const dezimalNeuminuten = (gonValue - gonGanzzahl) * 100;
   let neuminutenGanzzahl = Math.floor(dezimalNeuminuten);
@@ -171,6 +202,40 @@ export function formatNumber(wert, dezimalstellen) {
   // Kein "-0": Rundet der Betrag auf lauter Nullen, entfällt das Vorzeichen.
   if (wert < 0 && !formattedNumberIsZero(formatiertWert)) ergebnis = '-' + ergebnis;
   return ergebnis + dezimalTeil;
+}
+
+// Nur Web (Prüfrunde 05.12., TB-2/TB-20): Messwert mit `dezimalstellen` Nachkommastellen wie formatNumber, aber
+// - Beträge unter 1 mit mindestens max(dezimalstellen, 1) gültigen Ziffern (0.00361 statt 0.004, nie 0 für x ≠ 0),
+// - höchstens 15 gültige Ziffern (keine Scheingenauigkeit wie 2'500'000'000'000.001),
+// - ausserhalb von 1e-9 … 1e21 in Exponentschreibweise (1.235e-12).
+export function formatMeasure(wert, dezimalstellen) {
+  const places = Math.max(0, Math.trunc(Number(dezimalstellen) || 0));
+  if (!Number.isFinite(wert) || wert === 0) return formatNumber(wert, places);
+  const absWert = Math.abs(wert);
+  if (absWert < 1e-9 || absWert >= 1e21) return exponentText(wert, Math.min(15, Math.max(1, places)));
+  if (absWert >= 1e15) return formatNumber(Number(wert.toPrecision(15)), 0);
+  const magnitude = Math.floor(Math.log10(absWert));
+  let shown = places;
+  if (magnitude < 0) shown = Math.max(shown, -magnitude - 1 + Math.max(places, 1));
+  shown = Math.min(shown, Math.max(0, 14 - magnitude));
+  return formatNumber(wert, shown);
+}
+
+// Nur Web: eingegebener Wert, wie er getippt wurde (höchstens `gueltigeZiffern` gültige Ziffern, ohne Rauschen aus
+// Umrechnungen wie 59.99999999999999 statt 60)
+export function formatExact(wert, gueltigeZiffern = 15) {
+  if (!Number.isFinite(wert) || wert === 0) return formatNumber(wert, 0);
+  const absWert = Math.abs(wert);
+  const digits = Math.max(1, Math.min(15, Math.trunc(gueltigeZiffern)));
+  if (absWert < 1e-9 || absWert >= 1e21) return exponentText(wert, digits);
+  return formatNumber(Number(wert.toPrecision(digits)), 40);
+}
+
+// 1.2345e-12 (Mantisse ohne Nullen am Ende)
+function exponentText(wert, gueltigeZiffern) {
+  const [mantisse, exponent] = Math.abs(wert).toExponential(Math.max(0, gueltigeZiffern - 1)).split('e');
+  const kurz = mantisse.includes('.') ? mantisse.replace(/0+$/, '').replace(/\.$/, '') : mantisse;
+  return (wert < 0 ? '-' : '') + kurz + 'e' + (exponent.startsWith('+') ? exponent.slice(1) : exponent);
 }
 
 // Nachbildung von Double.ToString(Locale.Raw, "0.###…") für nichtnegative Werte: höchstens
@@ -379,6 +444,10 @@ export function parseNumberText(text) {
   normalized = textReplaceAll(normalized, NBSP, '');
   normalized = textReplaceAll(normalized, "'", '');
 
+  // Nur Web (Prüfrunde 05.12., TB-24): mehrere Punkte bzw. Kommas in Dreiergruppen sind Tausendertrenner
+  if (/^[+-]?\d{1,3}(\.\d{3}){2,}(,\d*)?$/.test(normalized)) normalized = textReplaceAll(normalized, '.', '');
+  else if (/^[+-]?\d{1,3}(,\d{3}){2,}(\.\d*)?$/.test(normalized)) normalized = textReplaceAll(normalized, ',', '');
+
   if (textContains(normalized, ',')) {
     if (textContains(normalized, '.')) {
       if (textIndexOf(normalized, ',') > textIndexOf(normalized, '.')) {
@@ -410,10 +479,13 @@ function isNumeric(text) {
  * ParseAngleText(winkelText, einheit, ByRef wert, ByRef berechnungsweg, ByRef errorMessage) As Boolean
  * → { ok, value (in der Eingabeeinheit), steps, error }.
  */
-export function parseAngleText(winkelText, einheit) {
+// Nur Web (Prüfrunde 05.12., TB-24): optionen.unbounded (Winkelumrechner) lässt negative Winkel und Werte über
+// einer Umdrehung zu; die Grenzen gelten nur im Dreieck.
+export function parseAngleText(winkelText, einheit, optionen = {}) {
   const out = { ok: false, value: 0, steps: '', error: '' };
-  const text = xTrim(winkelText == null ? '' : winkelText);
+  let text = xTrim(winkelText == null ? '' : winkelText);
   const normalisierteEinheit = normalizeUnit(einheit);
+  const unbounded = optionen.unbounded === true;
 
   if (maxValue(normalisierteEinheit) <= 0) {
     out.value = 0;
@@ -428,10 +500,15 @@ export function parseAngleText(winkelText, einheit) {
   }
 
   const signText = textReplaceAll(textReplaceAll(text, ' ', ''), NBSP, '');
-  if (textBeginsWith(signText, '-')) {
-    out.value = 0;
-    out.error = 'Winkelwerte dürfen nicht negativ sein.';
-    return out;
+  let negative = false;
+  if (textBeginsWith(signText, '-') || textBeginsWith(signText, '−')) {
+    if (!unbounded) {
+      out.value = 0;
+      out.error = 'Winkelwerte dürfen nicht negativ sein.';
+      return out;
+    }
+    negative = true;
+    text = xTrim(text.replace(/^[\s ]*[-−]/, ''));
   }
 
   let parsed;
@@ -446,24 +523,27 @@ export function parseAngleText(winkelText, einheit) {
       parsed = parseRadiantText(text);
       break;
     default: {
-      const value = parseNumberText(text);
-      if (value === null) {
+      parsed = parseDecimalAngle(text, normalisierteEinheit);
+      if (parsed === null) {
         out.value = 0;
         out.error = 'Ungültiger Winkelwert.';
         return out;
       }
-      parsed = { ok: true, value, steps: 'Dezimalwert direkt aus Eingabe: ' + cstr(value), error: '' };
     }
   }
   out.steps = parsed.steps;
   out.error = parsed.error;
-  if (parsed.value !== undefined) out.value = parsed.value;
+  if (parsed.value !== undefined) out.value = negative ? -parsed.value : parsed.value;
   if (!parsed.ok) return out;
 
   const wert = out.value;
   if (!valueIsFinite(wert)) {
     out.value = 0;
     out.error = 'Der Winkel liegt ausserhalb des darstellbaren Zahlenbereichs.';
+    return out;
+  }
+  if (unbounded) {
+    out.ok = true;
     return out;
   }
 
@@ -480,6 +560,33 @@ export function parseAngleText(winkelText, einheit) {
 
   out.ok = true;
   return out;
+}
+
+// Dezimalwert in Grad, Gon usw. → { ok, value, steps, error } oder null (ungültig).
+// Nur Web (Prüfrunde 05.12., TB-6): In Grad ein angehängtes „°“ dulden und eine Eingabe mit °, ′, ″ als
+// Grad-Minute-Sekunde lesen (30°15′20″); in Gon „g“ oder „gon“ dulden, mit Neuminuten c und Neusekunden cc auch
+// als Gon-Neuminute-Neusekunde (100g 25c 50cc).
+function parseDecimalAngle(text, einheit) {
+  const decimal = (value) => (value === null ? null
+    : { ok: true, value, steps: 'Dezimalwert direkt aus Eingabe: ' + cstr(value), error: '' });
+  const unit = key(einheit);
+  if (unit === 'grad' && textContains(text, '°')) {
+    const withoutSymbol = text.replace(/[\s ]*°$/, '');
+    if (!textContains(withoutSymbol, '°')) {
+      const value = parseNumberText(withoutSymbol);
+      if (value !== null) return decimal(value);
+    }
+    return parseDms(text);
+  }
+  if (unit === 'gon' && /g/i.test(text)) {
+    const withoutSymbol = text.replace(/[\s ]*(gon|g)$/i, '');
+    if (!/g/i.test(withoutSymbol)) {
+      const value = parseNumberText(withoutSymbol);
+      if (value !== null) return decimal(value);
+    }
+    return parseGonComponents(text);
+  }
+  return decimal(parseNumberText(text));
 }
 
 // ParsePiFactor(term, ByRef factor) As Boolean → Faktor oder null.

@@ -20,7 +20,7 @@
 //   mehr zur Eingabe (3/4/5 rechnen, c auf 6: α, β, γ, R zeigten noch die alten Werte).
 // - Dezimalstellen formatieren auch eine angezeigte Direktwert-Vorschau neu (refreshPreviewOutput).
 import { solve } from './trig-core.js';
-import { parseAngleText, parseNumberText, toRadians, fromRadians, displayName, shortSymbol, formatNumber } from './angle.js';
+import { parseAngleText, parseNumberText, toRadians, fromRadians, displayName, shortSymbol, formatMeasure } from './angle.js';
 import {
   circleArea, circleCircumference, piValue, radiusFromCircleArea, radiusFromCircleCircumference, relativeTolerance, triangleArea, cstr,
 } from './trig-math.js';
@@ -105,7 +105,7 @@ export function autoFieldDisplayText(fullText, decimals) {
   const value = Number(raw);
   if (!raw || !Number.isFinite(value)) return String(fullText ?? '');
   const d = Number.isInteger(decimals) && decimals >= 0 ? decimals : 3;
-  return formatNumber(value, d).replace(/'/g, '');
+  return formatMeasure(value, d).replace(/'/g, '');
 }
 
 const inputTolerance = (reference) => relativeTolerance(reference);
@@ -242,6 +242,8 @@ export class MainWindow {
     const parsed = parseNumberText(fieldValue);
     if (parsed === null) return { ok: false, value: 0, error: `Fehler: Angabe ${label} ist kein gültiger Zahlenwert.` };
     if (parsed < 0) return { ok: false, value: parsed, error: `Fehler: Angabe ${label} darf nicht negativ sein.` };
+    // Nur Web (Prüfrunde 05.12., TB-15): eine getippte 0 ist ein Fehler im Feld, nicht „zu wenig Angaben“
+    if (parsed === 0) return { ok: false, value: 0, error: `Fehler: Angabe ${label} muss grösser als 0 sein.` };
     return { ok: true, value: parsed, error: '' };
   }
 
@@ -259,6 +261,9 @@ export class MainWindow {
     const parsed = parseAngleText(this.fieldText(name), this.units[angle]);
     const localLog = Array.isArray(parsed.steps) ? parsed.steps.join('\n') : String(parsed.steps ?? '');
     if (!parsed.ok) return { ok: false, radians: 0, parseLog: localLog, error: `Fehler: Winkel ${label} ist ungültig. ${parsed.error}` };
+    if (parsed.value === 0 && this.fieldText(name).trim() !== '') {
+      return { ok: false, radians: 0, parseLog: '', error: `Fehler: Winkel ${label} muss grösser als 0 sein.` };
+    }
     let log = parseLog;
     if (this.fieldText(name).trim() !== '' && this.angleParseLogShouldBeShown(angle, localLog)) {
       if (log.trim()) log += '\n';
@@ -360,6 +365,10 @@ export class MainWindow {
       area: read.area, perimeter: read.perimeter, semiperimeter: read.semiperimeter,
       inradius: inradiusInput, circumradius: circumradiusInput,
       inradiusSourceKind, inradiusSourceValue, circumradiusSourceKind, circumradiusSourceValue,
+      // getippte Winkeltexte (für „Gegeben“: π/3 rad bleibt π/3 rad)
+      alphaText: angles.alpha > 0 ? this.fieldText(ANGLE_FIELD.alpha).trim() : '',
+      betaText: angles.beta > 0 ? this.fieldText(ANGLE_FIELD.beta).trim() : '',
+      gammaText: angles.gamma > 0 ? this.fieldText(ANGLE_FIELD.gamma).trim() : '',
     };
     const input = {
       a: given.a, b: given.b, c: given.c, alpha: given.alpha, beta: given.beta, gamma: given.gamma,
@@ -367,6 +376,11 @@ export class MainWindow {
       heightA: given.heightA, heightB: given.heightB, heightC: given.heightC,
       area: given.area, perimeter: given.perimeter, semiperimeter: given.semiperimeter,
       inradius: given.inradius, circumradius: given.circumradius,
+      // aus dᵢ, Uᵢ, Fᵢ bzw. dᵤ, Uᵤ, Fᵤ umgerechnet: im Lösungsweg gerundet statt „wie eingegeben“
+      derived: [
+        ...(inradiusSourceKind && inradiusSourceKind !== 'r' ? ['inradius'] : []),
+        ...(circumradiusSourceKind && circumradiusSourceKind !== 'R' ? ['circumradius'] : []),
+      ],
     };
     return { ok: true, input, given, parseLog };
   }
@@ -465,16 +479,16 @@ export class MainWindow {
   // ---------- Lösung in die Felder (WriteSolutionToInputs, Mark*OutputFieldsAuto) ----------
 
   writeSolutionToInputs(solution) {
-    // Abweichung: ein von Hand getippter Wert bleibt stehen, wenn die Lösung denselben Wert hat (sonst würde aus
-    // „60“ z. B. „59.99999999999999“ oder aus „π/3“ eine lange Dezimalzahl); alles andere wie im Desktop
+    // Abweichung: ein von Hand getippter Wert bleibt immer stehen (sonst würde aus „60“ z. B. „59.99999999999999“,
+    // aus „π/3“ eine lange Dezimalzahl, und eine numerische Lösung könnte die Eingaben still „korrigieren“ –
+    // Prüfrunde 05.12., TB-1). Weicht die Lösung von einer Eingabe ab, meldet das der Rechenkern als Widerspruch.
+    // Alles andere wie im Desktop.
     const set = (name, value) => {
       const typed = this.fieldText(name).trim();
       if (typed && !this.isAutoFilledInputField(name)) {
         const field = FIELD[name];
         const parsed = field && field.angle ? parseAngleText(typed, this.units[field.angle]) : { ok: true, value: parseNumberText(typed) };
-        const target = Number(value);
-        if (parsed.ok && Number.isFinite(parsed.value) && Number.isFinite(target)
-          && Math.abs(parsed.value - target) <= 1e-9 * Math.max(1, Math.abs(target))) return;
+        if (parsed.ok && Number.isFinite(parsed.value) && parsed.value > 0) return;
       }
       this.setFieldText(name, value);
     };
@@ -710,6 +724,19 @@ export class MainWindow {
     if (has('Alpha') || has('α')) this.highlightConflict('InputAngleAlpha');
     if (has('Beta') || has('β')) this.highlightConflict('InputAngleBeta');
     if (has('Gamma') || has('γ')) this.highlightConflict('InputAngleGamma');
+    // Nur Web (Prüfrunde 05.12., TB-15): Winkel ab 180° bzw. eine falsche Winkelsumme markieren die gegebenen
+    // Winkel; leere Felder bleiben ohne Markierung (rechtwinklig mit α = 95° markierte auch das leere β).
+    const angleNames = ['alpha', 'beta', 'gamma'];
+    if (has('Dreieckswinkel muss kleiner als 180')) {
+      angleNames.filter((angle) => this.given[angle] >= piValue() * (1 - 1e-12)).forEach((angle) => this.highlightConflict(ANGLE_FIELD[angle]));
+    }
+    if (has('Winkelsumme')) angleNames.filter((angle) => this.given[angle] > 0).forEach((angle) => this.highlightConflict(ANGLE_FIELD[angle]));
+    for (const name of FIELD_NAMES) {
+      if (this.marks[name] === 'invalid' && this.fieldText(name).trim() === '') {
+        delete this.marks[name];
+        this.refreshFieldVisual(name);
+      }
+    }
   }
 
   // ---------- Status (LabelInputHint) ----------
@@ -814,7 +841,7 @@ export class MainWindow {
     }
     if (scalePresent && angleCount < 2) {
       this.highlightFieldsIfEmpty(requiredAngleFields);
-      suggestions.push('Maß/Kreiswert: zwei Winkel');
+      suggestions.push('Mass/Kreiswert: zwei Winkel');
     }
     if (angleCount >= 2 && sideCount === 0 && !scalePresent) {
       ['InputArea', 'InputPerimeter', 'InputSemiperimeter'].forEach((name) => this.highlightIfEmpty(name));
@@ -1574,9 +1601,28 @@ export const SPLIT_MAX = 0.75;
 export const SPLIT_DEFAULT = 0.42;
 export const SPLIT_STEP = 0.03;
 const SPLIT_GUTTER = 32; // Griff 20 px und zwei Abstände à 6 px (css/trigobro.css html.wide .results)
+// Mindestbreiten der Skizze und des Lösungswegs (css/trigobro.css html.wide .results: minmax(360px, …), minmax(420px, …))
+export const SPLIT_SKETCH_MIN_PX = 360;
+export const SPLIT_SOLUTION_MIN_PX = 420;
 
 export function clampSplit(r) {
   return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, r));
+}
+
+// Nur Web (Prüfrunde 05.12., TB-18): wirksamer Bereich bei der aktuellen Breite der Ergebnisspalte (CSS-Pixel). Die
+// Mindestbreiten begrenzen ihn enger als 25–75 % (bei 1400 px etwa 41–52 %); ein Wert darüber hinaus änderte nichts
+// am Bild, und die Pfeiltasten liefen ins Leere.
+export function splitBounds(width) {
+  const avail = width - SPLIT_GUTTER;
+  if (!(avail > 0) || avail < SPLIT_SKETCH_MIN_PX + SPLIT_SOLUTION_MIN_PX) return { min: SPLIT_MIN, max: SPLIT_MAX };
+  const min = Math.max(SPLIT_MIN, Math.ceil(SPLIT_SKETCH_MIN_PX / avail * 1000) / 1000);
+  const max = Math.min(SPLIT_MAX, Math.floor((1 - SPLIT_SOLUTION_MIN_PX / avail) * 1000) / 1000);
+  return min <= max ? { min, max } : { min: SPLIT_MIN, max: SPLIT_MAX };
+}
+
+export function effectiveSplit(r, width) {
+  const { min, max } = splitBounds(width);
+  return Math.min(max, Math.max(min, r));
 }
 
 // gespeicherter Anteil → Zahl; null, wenn nichts, Unlesbares oder etwas ausserhalb 25–75 % gespeichert ist (Standard)
@@ -1643,7 +1689,7 @@ const UI_TEXTS = {
   save: ['Speichern', 'Save'],
   open: ['Öffnen', 'Open'],
   print: ['Drucken / PDF', 'Print / PDF'],
-  wide: ['▥ Breitbild', '▥ Widescreen'],
+  wide: ['▥ Breitbild', '▥ Wide view'],
   wideSplit: ['Grenze zwischen Skizze und Lösungsweg verschieben', 'Move the border between sketch and worked solution'],
   wideSplitTip: ['Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Pos1 oder Doppelklick: zurücksetzen', 'Drag: sketch wider or narrower · arrow keys ← → · Home or double-click: reset'],
   language: ['Sprache', 'Language'],
@@ -1657,6 +1703,10 @@ const UI_TEXTS = {
   titlePlaceholder: ['Titel (optional)', 'Title (optional)'],
   namePlaceholder: ['Dein Name (steht im Ausdruck)', 'Your name (shown on the printout)'],
   sidesHelp: ['Seite a liegt gegenüber dem Winkel α, b gegenüber β, c gegenüber γ. Leere Felder sind gesucht.', 'Side a is opposite angle α, b opposite β, c opposite γ. Empty fields are unknown.'],
+  // Prüfrunde 05.12., TB-23: Namen der Einheiten-Auswahlen für Vorleser
+  unitAlpha: ['Einheit für α', 'Unit for α'],
+  unitBeta: ['Einheit für β', 'Unit for β'],
+  unitGamma: ['Einheit für γ', 'Unit for γ'],
   anglesHelp: ['Einheit je Winkel wählen. Radiant versteht auch π/2, pi/3 oder 2*pi/3.', 'Choose a unit per angle. Radians also accept π/2, pi/3 or 2*pi/3.'],
   cardTriangle: ['Fläche und Umfang', 'Area and perimeter'],
   calculate: ['Berechnen', 'Calculate'],
@@ -1698,7 +1748,8 @@ const UI_TEXTS = {
 export const MESSAGES = {
   ownTriangle: ['Eigenes Dreieck', 'Custom triangle'],
   ownSystem: ['– eigenes Dreieck –', '– custom triangle –'],
-  recentPick: ['zurückholen …', 'restore …'],
+  // kurz, und auch ohne die Beschriftung „Zuletzt“ verständlich (Prüfrunde 05.12., TB-19: „zurückholen …“ war abgeschnitten)
+  recentPick: ['Verlauf …', 'History …'],
   untitled: ['ohne Titel', 'untitled'],
   justNow: ['gerade eben', 'just now'],
   yesterday: ['gestern', 'yesterday'],
@@ -1715,9 +1766,9 @@ export const MESSAGES = {
   themeAuto: ['◐ Auto', '◐ Auto'],
   themeLight: ['☀ Hell', '☀ Light'],
   themeDark: ['☾ Dunkel', '☾ Dark'],
-  wideTip: ['Breitbild: Skizze und Lösungsweg nebeneinander, die Eingabe links daneben (für breite Bildschirme)', 'Widescreen: sketch and worked solution side by side, with the input on the left (for wide screens)'],
-  wideOffTip: ['Breitbild aus: Lösungsweg wieder unter der Skizze', 'Widescreen off: worked solution back below the sketch'],
-  wideOn: ['Breitbild: Eingabe, Skizze und Lösungsweg nebeneinander.', 'Widescreen: input, sketch and worked solution side by side.'],
+  wideTip: ['Breitbild: Skizze und Lösungsweg nebeneinander, die Eingabe links daneben (für breite Bildschirme)', 'Wide view: sketch and worked solution side by side, with the input on the left (for wide screens)'],
+  wideOffTip: ['Breitbild aus: Lösungsweg wieder unter der Skizze', 'Wide view off: worked solution back below the sketch'],
+  wideOn: ['Breitbild: Eingabe, Skizze und Lösungsweg nebeneinander.', 'Wide view: input, sketch and worked solution side by side.'],
   wideOff: ['Lösungsweg wieder unter der Skizze.', 'Worked solution back below the sketch.'],
   wideSplitReset: ['Skizze und Lösungsweg wieder in der Standardbreite.', 'Sketch and worked solution back to the default width.'],
   stepToggle: ['Rechnung auf- oder zuklappen', 'Show or hide the calculation'],
@@ -1782,12 +1833,21 @@ function encodeModel(model) {
   return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
-function decodeModel(textValue) {
+export function decodeModel(textValue) {
   const base64 = textValue.replace(/-/g, '+').replace(/_/g, '/');
   const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
   const bytes = Uint8Array.from(binary, (ch) => ch.charCodeAt(0));
-  const data = JSON.parse(new TextDecoder().decode(bytes));
-  return sanitizeModel(data.model || data);
+  return modelFromData(JSON.parse(new TextDecoder().decode(bytes)));
+}
+
+// Nur Web (Prüfrunde 05.12., TB-17): Link- bzw. Dateiinhalt ohne Felder (z. B. {"x":1}) ist kein Dreieck. Früher
+// wurde er als leeres Modell geladen und leerte die Eingaben ohne Meldung; jetzt gilt er als ungültig, der Stand bleibt.
+export function modelFromData(data) {
+  const model = data && typeof data === 'object' && data.model && typeof data.model === 'object' ? data.model : data;
+  if (!model || typeof model !== 'object' || !model.fields || typeof model.fields !== 'object' || Array.isArray(model.fields)) {
+    throw new Error('kein Dreieck');
+  }
+  return sanitizeModel(model);
 }
 
 function load(key) {
@@ -1840,10 +1900,34 @@ function init() {
     const tip = inputTooltip(name);
     const title = isAuto && full.trim() && shown !== full.trim() ? `${tip}\n${text('Voller Wert', 'Full value')}: ${full.trim()}` : tip;
     if (el.title !== title) el.title = title;
+    // Nur Web (Prüfrunde 05.12., TB-23): Vorleser nennen den vollen Namen („Seite a“, „Winkel Alpha (α)“), nicht nur „a“
+    const label = tip.split('\n')[0];
+    if (el.getAttribute('aria-label') !== label) el.setAttribute('aria-label', label);
+    fitField(el);
+  }
+  // Nur Web (Prüfrunde 05.12., TB-13): Passt der Wert nicht ins Feld, wird die Schrift in zwei Stufen kleiner, statt
+  // dass die letzten Ziffern unsichtbar wegfallen (29.32470 statt 29.324701); reicht auch das nicht, zeigt „…“ den Schnitt.
+  // scrollWidth ist ganzzahlig gerundet und übersieht Bruchteile eines Pixels (dann zeigt das Feld schon „…“); darum
+  // zusätzlich die Textbreite mit der Schrift des Felds messen
+  const measure = document.createElement('canvas').getContext('2d');
+  function fieldOverflows(el) {
+    if (el.scrollWidth > el.clientWidth) return true;
+    const style = getComputedStyle(el);
+    measure.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    if ('letterSpacing' in measure) measure.letterSpacing = style.letterSpacing === 'normal' ? '0px' : style.letterSpacing;
+    const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+    return measure.measureText(el.value).width > room - 1;
+  }
+  function fitField(el) {
+    el.classList.remove('tb-fit-1', 'tb-fit-2');
+    if (!el.value || !el.offsetWidth || !fieldOverflows(el)) return;
+    el.classList.add('tb-fit-1');
+    if (fieldOverflows(el)) el.classList.replace('tb-fit-1', 'tb-fit-2');
   }
   function refreshAllFields() {
     FIELD_NAMES.forEach(renderField);
   }
+  window.addEventListener('resize', () => FIELD_NAMES.forEach((name) => fieldEl[name] && fitField(fieldEl[name])));
 
   const view = {
     setFieldText(name) { renderField(name); },
@@ -2363,8 +2447,7 @@ function init() {
     reader.onload = () => {
       try {
         const data = JSON.parse(String(reader.result));
-        if (!data || typeof data !== 'object' || !(data.model || data.fields)) throw new Error('kein Modell');
-        loadModel(data.model || data, '');
+        loadModel(modelFromData(data), '');
         changed();
         toast(msg('opened'));
       } catch {
@@ -2416,6 +2499,9 @@ function init() {
     const next = fieldEl[FIELD[target.id].next];
     if (next) next.focus();
     win.calculate();
+    // Nur Web (Prüfrunde 05.12., TB-10): Der Fokus im nächsten Feld blendet die Skizze nicht ab; wer die Lösung
+    // nach Enter ansieht, sieht sie in voller Stärke. Ein Klick oder Tab in ein Feld hebt es wie bisher hervor.
+    if (next) win.clearActiveInputSelection(next.id);
     changed();
   });
   inputsBox.addEventListener('change', (event) => {
@@ -2544,10 +2630,26 @@ function init() {
       style.setProperty('--wide-sketch', fr.sketch);
       style.setProperty('--wide-solution', fr.solution);
     }
-    $('wideSplitGrip').setAttribute('aria-valuenow', String(Math.round((r === null ? SPLIT_DEFAULT : r) * 100)));
+    updateSplitAria(r);
   }
-  // Anteil festhalten (null = Standard) und die Skizze sofort an die neue Breite anpassen
+  // Nur Web (Prüfrunde 05.12., TB-18): Vorleser erhalten den sichtbaren Anteil (aus der gemessenen Breite der Skizze)
+  // und den bei dieser Breite wirksamen Bereich
+  function updateSplitAria(r) {
+    const grip = $('wideSplitGrip');
+    const bounds = splitBounds(results.clientWidth);
+    let now = effectiveSplit(r === null ? SPLIT_DEFAULT : r, results.clientWidth);
+    const avail = results.clientWidth - SPLIT_GUTTER;
+    if (document.documentElement.classList.contains('wide') && getComputedStyle(results).display === 'grid' && avail > 0 && $('figureCard').offsetWidth > 0) {
+      now = $('figureCard').offsetWidth / avail;
+    }
+    grip.setAttribute('aria-valuemin', String(Math.round(bounds.min * 100)));
+    grip.setAttribute('aria-valuemax', String(Math.round(bounds.max * 100)));
+    grip.setAttribute('aria-valuenow', String(Math.round(now * 100)));
+  }
+  // Anteil festhalten (null = Standard) und die Skizze sofort an die neue Breite anpassen; ein Anteil ausserhalb des
+  // wirksamen Bereichs wird auf dessen Rand gesetzt (TB-18)
   function setSplit(r) {
+    if (r !== null) r = Math.round(effectiveSplit(r, results.clientWidth) * 1000) / 1000;
     splitRatio = r;
     save(SPLIT_KEY, r === null ? null : r.toFixed(3));
     applySplit(r);
@@ -2559,9 +2661,11 @@ function init() {
     const on = !document.documentElement.classList.contains('wide');
     save(WIDE_KEY, on ? '1' : '0');
     applyWide(on);
+    updateSplitAria(splitRatio);
     refitFigure();
     toast(msg(on ? 'wideOn' : 'wideOff'));
   });
+  window.addEventListener('resize', () => updateSplitAria(splitRatio));
   // Leiste ziehen (Zeiger bleibt an ihr, auch ausserhalb), Pfeiltasten auf dem Griffstück in 3-%-Schritten,
   // Pos1 oder Doppelklick: Standard
   let splitDrag = null;
@@ -2576,7 +2680,7 @@ function init() {
   split.addEventListener('pointermove', (event) => {
     if (!splitDrag) return;
     const box = results.getBoundingClientRect();
-    splitDrag.r = splitAt(event.clientX - box.left, results.offsetWidth ? box.width / results.offsetWidth : 1, results.clientWidth);
+    splitDrag.r = effectiveSplit(splitAt(event.clientX - box.left, results.offsetWidth ? box.width / results.offsetWidth : 1, results.clientWidth), results.clientWidth);
     applySplit(splitDrag.r);
   });
   const endSplitDrag = () => {
@@ -2595,7 +2699,9 @@ function init() {
     toast(msg('wideSplitReset'));
   });
   split.addEventListener('keydown', (event) => {
-    const r = splitForKey(splitRatio, event.key);
+    // vom sichtbaren Anteil aus weiterzählen, nicht von einem gespeicherten, der bei dieser Breite nicht wirkt
+    const base = effectiveSplit(splitRatio === null ? SPLIT_DEFAULT : splitRatio, results.clientWidth);
+    const r = splitForKey(base, event.key);
     if (r === undefined) return;
     event.preventDefault();
     setSplit(r);
@@ -2642,12 +2748,19 @@ function init() {
   if (window.matchMedia) {
     window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (themeChoice() === 'auto') applyTheme('auto'); });
   }
+  // Nur Web (Prüfrunde 05.12., TB-25): Nach Enter steht der Fokus immer im nächsten Feld. Wurde dort seit dem Fokus
+  // nichts getippt, hätte das Rückgängig des Browsers nichts zu tun: Strg+Z/Strg+Y gehen dann an die App.
+  const valueAtFocus = new WeakMap();
+  inputsBox.addEventListener('focusin', (event) => { if (FIELD[event.target.id]) valueAtFocus.set(event.target, event.target.value); });
   document.addEventListener('keydown', (event) => {
-    const typing = event.target && event.target.closest && event.target.closest('input, select, textarea, [contenteditable]');
+    const target = event.target;
+    const typing = target && target.closest && target.closest('input, select, textarea, [contenteditable]');
+    const untouchedField = typing && FIELD[target.id] && valueAtFocus.has(target) && valueAtFocus.get(target) === target.value;
     const key = event.key.toLowerCase();
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing && (key === 'z' || key === 'y')) {
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (!typing || untouchedField) && (key === 'z' || key === 'y')) {
       stepHistory(key === 'z' && !event.shiftKey);
       event.preventDefault();
+      if (untouchedField) valueAtFocus.set(target, target.value);
     }
   });
   // Drucken: Hover und Hervorhebungen vorher löschen (Skizze ohne Fokus, Lösungsweg ohne Markierung, wie in der
@@ -2693,10 +2806,37 @@ function init() {
   // Breitbild für den Druck aussetzen: Die Skizze wird vor dem Druck in Bildschirmgrösse gezeichnet und im Ausdruck
   // nur skaliert – so hat sie dasselbe Seitenverhältnis wie ohne Breitbild (der Druck selbst kennt kein Breitbild)
   let printWide = false;
+  // Nur Web (Prüfrunde 05.12., TB-7): Zwei Lösungen – auf Papier kann man nicht umschalten. Der Abschnitt mit der
+  // anderen Lösung wird für den Druck geöffnet und bekommt eine eigene Skizze; danach wie vorher
+  let printOther = null;
+  function prepareOtherSolutionForPrint() {
+    restoreOtherSolutionAfterPrint();
+    const other = win.currentSolution && win.currentSolution.alternativeSolution;
+    const section = document.querySelector('#solution details[data-section="other"]');
+    const slot = section && section.querySelector('[data-other-figure]');
+    if (!other || !section || !slot) return;
+    printOther = { section, slot, open: section.open };
+    section.open = true;
+    let svg = '';
+    try {
+      svg = renderTriangleSvg({ ...figureState(), solution: other, hoverKey: '', hoverSourceName: '', zoom: 1, offsetX: 0, offsetY: 0 });
+    } catch (error) {
+      console.error(error);
+    }
+    slot.innerHTML = svg;
+  }
+  function restoreOtherSolutionAfterPrint() {
+    if (!printOther) return;
+    const { section, slot, open } = printOther;
+    printOther = null;
+    slot.innerHTML = '';
+    if (section.isConnected) section.open = open;
+  }
   window.addEventListener('afterprint', () => {
     if (printWide) document.documentElement.classList.add('wide');
     printWide = false;
     restoreHoverAfterPrint();
+    restoreOtherSolutionAfterPrint();
   });
   window.addEventListener('beforeprint', () => {
     if (document.documentElement.classList.contains('wide')) {
@@ -2704,6 +2844,7 @@ function init() {
       document.documentElement.classList.remove('wide');
     }
     clearHoverForPrint();
+    prepareOtherSolutionForPrint();
     const name = $('nameInput').value.trim();
     $('printTitle').textContent = app.title.trim() || (exampleById(app.exampleId) ? text(exampleById(app.exampleId).title, exampleById(app.exampleId).titleEn) : msg('printTitle'));
     $('printName').textContent = name;

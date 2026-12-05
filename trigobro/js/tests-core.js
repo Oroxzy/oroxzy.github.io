@@ -606,8 +606,8 @@ function runStructuredTraceMatrix() {
 
   out = unit();
   const rightTrigSideSolution = solveTriangle(3, 0, 0, alpha345, 0, 0, true, 4, 0, 0, 0, 0, 0, 0, 0, 0);
-  checkTraceContains(out, 'Rechtwinklig a+Alpha: c', rightTrigSideSolution, 'Hypotenuse c aus Kathete a und Alpha');
-  checkTraceContains(out, 'Rechtwinklig a+Alpha: b', rightTrigSideSolution, 'Kathete b aus Hypotenuse c und Alpha');
+  checkTraceContains(out, 'Rechtwinklig a+Alpha: c', rightTrigSideSolution, 'Hypotenuse c aus Kathete a und α');
+  checkTraceContains(out, 'Rechtwinklig a+Alpha: b', rightTrigSideSolution, 'Kathete b aus Hypotenuse c und α');
   report(g, 'Rechtwinklig a + α', out);
 
   out = unit();
@@ -658,7 +658,7 @@ function runStructuredTraceMatrix() {
 
   out = unit();
   const shortestSssSolution = solveTriangle(3, 4, 5, 0, 0, 0, false, 4, 0, 0, 0, 6, 12, 0, 0, 0);
-  checkTraceContains(out, 'SSS mit Zusatzwerten kurz', shortestSssSolution, 'Winkel Alpha mit Kosinussatz');
+  checkTraceContains(out, 'SSS mit Zusatzwerten kurz', shortestSssSolution, 'α mit Kosinussatz');
   checkTraceNotContains(out, 'SSS mit Zusatzwerten ohne Umfangs-Zusatz', shortestSssSolution, 'Umfang U aus den drei Seiten');
   checkTraceNotContains(out, 'SSS mit Zusatzwerten ohne Heron-Zusatz', shortestSssSolution, 'Fläche F mit Heron');
   report(g, 'SSS mit F und U bleibt kurz', out);
@@ -803,7 +803,7 @@ function runSolverFormulaProviderMatrix() {
 
   // Inhalte der Formeln (eingesetzte Werte im Desktop-Format).
   const sss = additionalFormulaSteps(solution, 4);
-  g.check(sss[0].title === 'Winkel Alpha' && sss[0].substitutedFormula === '\\alpha=\\arccos\\left(\\frac{\\text{4}^2+\\text{5}^2-\\text{3}^2}{2\\cdot \\text{4}\\cdot \\text{5}}\\right)=36.8699^{\\circ}', 'SSS-Zusatzformel Alpha mit eingesetzten Werten wie Desktop');
+  g.check(sss[0].title === 'Winkel Alpha' && sss[0].substitutedFormula === '\\alpha=\\arccos\\left(\\frac{\\text{4}^2+\\text{5}^2-\\text{3}^2}{2\\cdot \\text{4}\\cdot \\text{5}}\\right)\\approx 36.8699^{\\circ}', 'SSS-Zusatzformel Alpha mit eingesetzten Werten (gerundetes Ergebnis mit ≈)');
   const kinds = classificationFormulaSteps(solution, 4);
   g.check(kinds[0].symbolicFormula === 'a\\ne b,\\; a\\ne c,\\; b\\ne c \\Rightarrow \\text{ungleichseitig}' && kinds[1].symbolicFormula.includes('\\text{rechtwinklig}'), 'Klassifikation 3-4-5: ungleichseitig, rechtwinklig');
   const result = resultFormulaSteps(solution, 2, '36.87 °', '53.13 °', '90 °', true);
@@ -1421,7 +1421,7 @@ function runReviewScenarios() {
     g.check(!titles1.includes('SSA: zweite Lösung mit dem Supplementwinkel.') && titles2.includes('SSA: zweite Lösung mit dem Supplementwinkel.'), 'a=6, b=8, α=30°: eigener Lösungsweg der zweiten Lösung');
     const c1 = s.traceSteps.find((step) => step.title === 'Seite c über Sinussatz berechnet.');
     const c2 = alt.traceSteps.find((step) => step.title === 'Seite c über Sinussatz berechnet.');
-    g.check(c1 && c2 && c1.substitutedFormula.endsWith('=\\text{' + formatNumber(s.c, 4) + '}') && c2.substitutedFormula.endsWith('=\\text{' + formatNumber(alt.c, 4) + '}'), 'a=6, b=8, α=30°: Seite c je Lösung mit eigenem Wert (' + formatNumber(s.c, 4) + ' / ' + formatNumber(alt.c, 4) + ')');
+    g.check(c1 && c2 && c1.substitutedFormula.endsWith('\\approx \\text{' + formatNumber(s.c, 4) + '}') && c2.substitutedFormula.endsWith('\\approx \\text{' + formatNumber(alt.c, 4) + '}'), 'a=6, b=8, α=30°: Seite c je Lösung mit eigenem Wert (' + formatNumber(s.c, 4) + ' / ' + formatNumber(alt.c, 4) + ')');
   }
   return g;
 }
@@ -1457,16 +1457,16 @@ function runPresentationChecks() {
   g.check(stepOf(s, 'γ über Winkelsumme berechnet.') && stepOf(s, 'γ über Winkelsumme berechnet.').symbolicFormula === '\\gamma=180^{\\circ}-\\alpha-\\beta', '1: γ = 180° − α − β');
   s = solve({ a: 5, alpha: 40 * D, right: true });
   const rightAdd = additionalFormulaSteps(s, 4);
-  g.check(stepOf(s, 'β = 90° - α.').symbolicFormula === '\\beta=90^{\\circ}-\\alpha' && rightAdd[0].symbolicFormula === '\\gamma=90^{\\circ}' && rightAdd.find((step) => step.title === 'Winkel Beta').symbolicFormula === '\\beta=90^{\\circ}-\\alpha',
+  g.check(stepOf(s, 'β als Ergänzung von α zu 90° berechnet.').symbolicFormula === '\\beta=90^{\\circ}-\\alpha' && rightAdd[0].symbolicFormula === '\\gamma=90^{\\circ}' && rightAdd.find((step) => step.title === 'Winkel Beta').symbolicFormula === '\\beta=90^{\\circ}-\\alpha',
     '1: rechtwinklig β = 90° − α und γ = 90°');
 
   // 2. Titel nennen die Grössen der Formel
   // (β gegeben: zuerst α = 90° − β, danach rechnet die Route mit α)
   s = solve({ a: 5, beta: 40 * D, right: true });
-  g.check(titlesOf(s).includes('Kathete b aus Hypotenuse c und Alpha berechnet.') && stepOf(s, 'Kathete b aus Hypotenuse c und Alpha berechnet.').symbolicFormula === 'b=c\\cos(\\alpha)' && !titlesOf(s).includes('Kathete b aus Kathete a und Alpha berechnet.'),
+  g.check(titlesOf(s).includes('Kathete b aus Hypotenuse c und α berechnet.') && stepOf(s, 'Kathete b aus Hypotenuse c und α berechnet.').symbolicFormula === 'b=c\\cos(\\alpha)' && !titlesOf(s).includes('Kathete b aus Kathete a und Alpha berechnet.'),
     '2: a = 5, β = 40°: „Kathete b aus Hypotenuse c und Alpha“ zu b = c·cos α');
   s = solve({ b: 5, beta: 40 * D, right: true });
-  g.check(titlesOf(s).includes('Kathete a aus Kathete b und Alpha berechnet.') && stepOf(s, 'Kathete a aus Kathete b und Alpha berechnet.').symbolicFormula === 'a=b\\tan(\\alpha)', '2: b = 5, β = 40°: „Kathete a aus Kathete b und Alpha“ zu a = b·tan α');
+  g.check(titlesOf(s).includes('Kathete a aus Kathete b und α berechnet.') && stepOf(s, 'Kathete a aus Kathete b und α berechnet.').symbolicFormula === 'a=b\\tan(\\alpha)', '2: b = 5, β = 40°: „Kathete a aus Kathete b und Alpha“ zu a = b·tan α');
   const legSteps = [];
   for (const input of [{ a: 5, alpha: 40 * D }, { a: 5, beta: 40 * D }, { b: 5, alpha: 40 * D }, { b: 5, beta: 40 * D }, { c: 5, alpha: 40 * D }, { area: 12, alpha: 40 * D }, { perimeter: 12, alpha: 40 * D }, { inradius: 1, alpha: 40 * D }]) {
     for (const step of solve({ ...input, right: true }).traceSteps) {
@@ -1477,15 +1477,15 @@ function runPresentationChecks() {
 
   // 3. Gegebene oder schon bestimmte Grössen nicht noch einmal „berechnet“
   s = solve({ a: 7, b: 5, gamma: 60 * D });
-  g.check(s.success && !titlesOf(s).includes('Winkel Gamma mit Kosinussatz aus drei Seiten berechnet.') && titlesOf(s).includes('Winkel Alpha mit Kosinussatz aus drei Seiten berechnet.') && Math.abs(s.c - Math.sqrt(39)) < 1e-12 && Math.abs(s.gamma - 60 * D) < 1e-12,
+  g.check(s.success && !titlesOf(s).includes('γ mit Kosinussatz aus drei Seiten berechnet.') && titlesOf(s).includes('α mit Kosinussatz aus drei Seiten berechnet.') && Math.abs(s.c - Math.sqrt(39)) < 1e-12 && Math.abs(s.gamma - 60 * D) < 1e-12,
     '3: SWS a = 7, b = 5, γ = 60°: kein Schritt „Winkel Gamma … berechnet“, Ergebnis unverändert');
   s = solve({ a: 5, circumradius: 5, beta: 40 * D });
   g.check(s.success && titlesOf(s).includes('α aus Seite a und Umkreisradius R berechnet.') && !titlesOf(s).some((title) => textContains(title, 'mit Kosinussatz aus drei Seiten')), '3: a = 5, R = 5, β = 40°: Winkel nicht doppelt (arcsin und arccos)');
   s = solve({ a: 3, c: 5, alpha: Math.asin(0.6), right: true });
-  g.check(s.success && !titlesOf(s).includes('Kathete a aus Hypotenuse c und Alpha berechnet.') && titlesOf(s).includes('Kathete b aus Hypotenuse c und Alpha berechnet.'), '3: rechtwinklig a = 3, c = 5, α: keine „Kathete a … berechnet“ für das gegebene a');
+  g.check(s.success && !titlesOf(s).includes('Kathete a aus Hypotenuse c und α berechnet.') && titlesOf(s).includes('Kathete b aus Hypotenuse c und α berechnet.'), '3: rechtwinklig a = 3, c = 5, α: keine „Kathete a … berechnet“ für das gegebene a');
   s = solve({ b: 6, c: 8, area: 10 });
   const altTitles = s.alternativeSolution ? titlesOf(s.alternativeSolution) : [];
-  g.check(s.alternativeSolution !== null && altTitles.includes('Fläche und zwei Seiten: zweite Lösung mit dem Supplementwinkel.') && !altTitles.includes('Winkel Alpha mit Kosinussatz aus drei Seiten berechnet.'), '3: b, c, F: zweite Lösung ohne erneutes α');
+  g.check(s.alternativeSolution !== null && altTitles.includes('Fläche und zwei Seiten: zweite Lösung mit dem Supplementwinkel.') && !altTitles.includes('α mit Kosinussatz aus drei Seiten berechnet.'), '3: b, c, F: zweite Lösung ohne erneutes α');
 
   // 4. Falletikett nur, wenn die Route von Eingaben ausgeht
   const caseOf = (input) => solve(input).caseName;
@@ -1522,8 +1522,9 @@ function runPresentationChecks() {
     const add = additionalFormulaSteps(solution, 4);
     const first = add.find((step) => step.title === 'Gegenwinkel über Sinussatz');
     const second = add.find((step) => step.title === 'Zweiter möglicher Gegenwinkel');
-    g.check(first && second && first.symbolicFormula === '\\beta_1=\\arcsin\\left(\\frac{b\\sin(\\alpha)}{a}\\right)' && first.substitutedFormula === '\\beta_1=\\arcsin\\left(\\frac{\\text{8}\\sin(30^{\\circ})}{\\text{6}}\\right)=41.8103^{\\circ}'
-      && second.symbolicFormula === '\\beta_2=180^{\\circ}-\\beta_1' && second.substitutedFormula.startsWith('\\beta_2=180^{\\circ}-41.8103^{\\circ}=138.1897^{\\circ}') && !/\\theta|\{y/.test(first.symbolicFormula + first.substitutedFormula),
+    g.check(first && second && first.symbolicFormula === '\\beta_1=\\arcsin\\left(\\frac{b\\sin(\\alpha)}{a}\\right)' && first.substitutedFormula === '\\beta_1=\\arcsin\\left(\\frac{\\text{8}\\cdot\\sin(30^{\\circ})}{\\text{6}}\\right)\\approx 41.8103^{\\circ}'
+      && second.symbolicFormula === '\\beta_2=180^{\\circ}-\\beta_1' && second.substitutedFormula === '\\beta_2=180^{\\circ}-41.810315^{\\circ}\\approx 138.1897^{\\circ}'
+      && second.detail === 'Nur, wenn dadurch ein gültiger dritter Winkel bleibt.' && !/\\theta|\{y/.test(first.symbolicFormula + first.substitutedFormula),
     '6: SSA Lösung ' + solution.solutionIndex + ': β₁ = arcsin(b·sin α / a) und β₂ = 180° − β₁ eingesetzt');
   }
   s = solve({ b: 7, c: 6, gamma: 50 * D });
@@ -1561,30 +1562,30 @@ function runPresentationChecks() {
   // 10. Unmögliche Summe/Produkt-Route mit sichtbarer Prüfung
   s = solve({ a: 5, alpha: 40 * D, perimeter: 20 });
   const check10 = stepOf(s, 'Summe S und Produkt P der Seiten b und c geprüft.');
-  g.check(!s.success && s.message === 'Fehler: Die Angaben ergeben keine reellen Seiten b und c.' && check10 && check10.symbolicFormula.startsWith('S^2-4P<0') && check10.substitutedFormula.includes('S=\\text{20}-\\text{5}=\\text{15}') && check10.substitutedFormula.endsWith('S^2-4P=\\text{15}^2-4\\cdot \\text{56.6237}=\\text{-1.4949}<0'),
+  g.check(!s.success && s.message === 'Fehler: Die Angaben ergeben keine reellen Seiten b und c.' && check10 && check10.symbolicFormula.startsWith('S^2-4P<0') && check10.substitutedFormula.includes('S=\\text{20}-\\text{5}=\\text{15}') && check10.substitutedFormula.endsWith('S^2-4P=\\text{15}^2-4\\cdot \\text{56.623717}=\\text{-1.4949}<0'),
     '10: a = 5, α = 40°, U = 20: Schritt mit S, P und S² − 4P < 0');
   s = solve({ c: 10, area: 30, right: true, decimals: 3 });
   const check10r = stepOf(s, 'Summe S und Produkt P der Katheten a und b geprüft.');
-  g.check(!s.success && check10r && check10r.substitutedFormula.endsWith('S^2-8F=\\text{14.832}^2-8\\cdot \\text{30}=\\text{-20}<0'), '10: rechtwinklig c = 10, F = 30: S² − 8F < 0');
+  g.check(!s.success && check10r && check10r.substitutedFormula.endsWith('S^2-8F=\\text{14.8324}^2-8\\cdot \\text{30}=\\text{-20}<0'), '10: rechtwinklig c = 10, F = 30: S² − 8F < 0');
 
   // 11. Herleitung von S, P und Massstab m
   s = solve({ area: 10, perimeter: 20, a: 6 });
   g.check(stepOf(s, 'Seite b aus Fläche F, Umfang U und Seite a berechnet.').substitutedFormula.startsWith('s=\\frac{\\text{20}}{2}=\\text{10},\\quad S=\\text{20}-\\text{6}=\\text{14},\\quad P=\\text{10}\\cdot \\text{4}+\\frac{\\text{10}^2}{\\text{10}\\cdot \\text{4}}=\\text{42.5},\\quad b='), '11: S = U − a, P = s(s − a) + F²/(s(s − a))');
   s = solve({ area: 10, a: 5, alpha: 30 * D, decimals: 3 });
-  g.check(s.traceSteps.some((step) => step.substitutedFormula.startsWith('P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\sqrt{\\text{5}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}=\\text{13.202}')), '11: P = 2F/sin α, S = √(a² + 2P(1 + cos α))');
+  g.check(s.traceSteps.some((step) => step.substitutedFormula.startsWith('P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\sqrt{\\text{5}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}\\approx \\text{13.202}')), '11: P = 2F/sin α, S = √(a² + 2P(1 + cos α))');
   s = solve({ area: 10, perimeter: 20, alpha: 30 * D, decimals: 3 });
-  g.check(s.traceSteps.some((step) => step.substitutedFormula.startsWith('P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\frac{\\text{20}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}{2\\cdot \\text{20}}=\\text{13.732}')), '11: S = (U² + 2P(1 + cos α))/(2U)');
+  g.check(s.traceSteps.some((step) => step.substitutedFormula.startsWith('P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\frac{\\text{20}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}{2\\cdot \\text{20}}\\approx \\text{13.732}')), '11: S = (U² + 2P(1 + cos α))/(2U)');
   s = solve({ a: 5, perimeter: 12, alpha: 60 * D, decimals: 3 });
   g.check(s.traceSteps.some((step) => step.substitutedFormula.startsWith('S=\\text{12}-\\text{5}=\\text{7},\\quad P=\\frac{\\text{7}^2-\\text{5}^2}{2(1+\\cos(60^{\\circ}))}=\\text{8},\\quad b=')), '11: S = U − a, P = (S² − a²)/(2(1 + cos α))');
   s = solve({ c: 10, area: 20, right: true, decimals: 3 });
-  g.check(s.traceSteps.some((step) => step.substitutedFormula.startsWith('S=\\sqrt{\\text{10}^2+4\\cdot \\text{20}}=\\text{13.416}')), '11: rechtwinklig S = √(c² + 4F)');
+  g.check(s.traceSteps.some((step) => step.substitutedFormula.startsWith('S=\\sqrt{\\text{10}^2+4\\cdot \\text{20}}\\approx \\text{13.416}')), '11: rechtwinklig S = √(c² + 4F)');
   s = solve({ area: 20, alpha: 50 * D, beta: 60 * D, decimals: 3 });
-  g.check(stepOf(s, 'Seite a aus Fläche F und Winkeln berechnet.').substitutedFormula === 'm=\\sqrt{\\frac{2\\cdot \\text{20}}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}}=\\text{8.01},\\quad a=\\text{8.01}\\cdot\\sin(50^{\\circ})=\\text{6.136}', '11: m = √(2F/(sin α sin β sin γ)) = 8.01, a = m·sin 50° = 6.136');
+  g.check(stepOf(s, 'Seite a aus Fläche F und Winkeln berechnet.').substitutedFormula === 'm=\\sqrt{\\frac{2\\cdot \\text{20}}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}}\\approx \\text{8.01},\\quad a=\\text{8.01023}\\cdot\\sin(50^{\\circ})\\approx \\text{6.136}', '11: m = √(2F/(sin α sin β sin γ)) = 8.01, a = m·sin 50° = 6.136');
   const scaleStarts = [
-    [{ perimeter: 20 }, 'Seite a aus Umfang U und Winkeln berechnet.', 'm=\\frac{\\text{20}}{\\sin(50^{\\circ})+\\sin(60^{\\circ})+\\sin(70^{\\circ})}=\\text{7.777},\\quad a='],
-    [{ semiperimeter: 10 }, 'Seite a aus Halbumfang s und Winkeln berechnet.', 'm=\\frac{2\\cdot \\text{10}}{\\sin(50^{\\circ})+\\sin(60^{\\circ})+\\sin(70^{\\circ})}=\\text{7.777},\\quad a='],
-    [{ inradius: 1.5 }, 'Seite a aus Inkreisradius r und Winkeln berechnet.', 'm=\\frac{\\text{1.5}(\\sin(50^{\\circ})+\\sin(60^{\\circ})+\\sin(70^{\\circ}))}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}=\\text{6.188},\\quad a='],
-    [{ circumradius: 5 }, 'Seite a aus Umkreisradius R berechnet.', 'a=2\\cdot \\text{5}\\cdot\\sin(50^{\\circ})=\\text{7.66}'],
+    [{ perimeter: 20 }, 'Seite a aus Umfang U und Winkeln berechnet.', 'm=\\frac{\\text{20}}{\\sin(50^{\\circ})+\\sin(60^{\\circ})+\\sin(70^{\\circ})}\\approx \\text{7.777},\\quad a='],
+    [{ semiperimeter: 10 }, 'Seite a aus Halbumfang s und Winkeln berechnet.', 'm=\\frac{2\\cdot \\text{10}}{\\sin(50^{\\circ})+\\sin(60^{\\circ})+\\sin(70^{\\circ})}\\approx \\text{7.777},\\quad a='],
+    [{ inradius: 1.5 }, 'Seite a aus Inkreisradius r und Winkeln berechnet.', 'm=\\frac{\\text{1.5}(\\sin(50^{\\circ})+\\sin(60^{\\circ})+\\sin(70^{\\circ}))}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}\\approx \\text{6.188},\\quad a='],
+    [{ circumradius: 5 }, 'Seite a aus Umkreisradius R berechnet.', 'a=2\\cdot \\text{5}\\cdot\\sin(50^{\\circ})\\approx \\text{7.66}'],
   ];
   const wrongScale = scaleStarts.filter(([input, title, start]) => {
     const step = stepOf(solve({ ...input, alpha: 50 * D, beta: 60 * D, decimals: 3 }), title);
@@ -2050,7 +2051,7 @@ function runRoundThreeChecks() {
   // B7: F = r·s mit eigenem Schritt vor den Summe/Produkt-Schritten
   s = solveTriangle(0, 0, 7, 0, 0, 0, false, 4, 0, 0, 0, 0, 15, 0, 0.8660254, 0);
   const areaStep = s.success ? stepOf(s, 'Fläche F aus Inkreisradius r und Halbumfang s berechnet.') : null;
-  g.check(areaStep && areaStep.symbolicFormula === 'F=r\\cdot s' && areaStep.substitutedFormula === 'F=\\text{0.866}\\cdot \\text{7.5}=\\text{6.4952}' && titlesOf(s).indexOf(areaStep.title) < titlesOf(s).indexOf('Seite a aus Fläche F, Umfang U und Seite c berechnet.'),
+  g.check(areaStep && areaStep.symbolicFormula === 'F=r\\cdot s' && areaStep.substitutedFormula === 'F=\\text{0.8660254}\\cdot \\text{7.5}\\approx \\text{6.4952}' && titlesOf(s).indexOf(areaStep.title) < titlesOf(s).indexOf('Seite a aus Fläche F, Umfang U und Seite c berechnet.'),
     'B7: c=7, U=15, r=0.866: Schritt F = r·s = 0.866 · 7.5 = 6.4952 vor den Seiten');
 
   // B8: der widersprechende Schritt steht mit beiden Werten am Ende des Lösungswegs
@@ -2308,6 +2309,167 @@ export function runInvariantFuzz(caseCount = 400, seedValue = 20261129, minimumH
   return output;
 }
 
+// ---------------------------------------------------------------------------------------------
+// Prüfrunde 05.12. (nur Web): entartete Umfangsangaben, Skalierung der Numerik, fehlende Zweitlösungen
+// ---------------------------------------------------------------------------------------------
+
+function runReviewRoundDecember() {
+  const g = group('Kern: Prüfrunde 05.12. (Umfang, Skalierung, Zweitlösungen)');
+  const D = kPi / 180;
+  const sides = (s) => (s.success ? `a=${cstr(s.a)}, b=${cstr(s.b)}, c=${cstr(s.c)}` : s.message);
+  const twoSolutions = (s, c1, c2, tolerance) => s.success && s.alternativeSolution !== null
+    && [s.c, s.alternativeSolution.c].sort((x, y) => x - y).every((value, i) => Math.abs(value - [c1, c2].sort((x, y) => x - y)[i]) <= tolerance);
+  const sideTooLarge = 'Fehler: Seite a ist für den Umfang zu gross. In jedem Dreieck gilt a < s.';
+
+  // TB-1: a = 6, U = 12 heisst b + c = a – kein Dreieck, auch nicht numerisch oder rechtwinklig
+  for (const [name, input] of [
+    ['a=6, U=12, R=3.2', { a: 6, perimeter: 12, circumradius: 3.2 }],
+    ['a=6, U=12, α=60°', { a: 6, perimeter: 12, alpha: 60 * D }],
+    ['a=6, s=6, R=3.2', { a: 6, semiperimeter: 6, circumradius: 3.2 }],
+    ['a=6, U=12, F=1', { a: 6, perimeter: 12, area: 1 }],
+    ['rechtwinklig a=6, U=12', { a: 6, perimeter: 12, right: true }],
+  ]) {
+    const s = solve(input);
+    g.check(!s.success && s.message === sideTooLarge, `TB-1: ${name} → ${sides(s)}`);
+  }
+  let s = solve({ b: 7, perimeter: 13, circumradius: 4 });
+  g.check(!s.success && s.message === 'Fehler: Seite b ist für den Umfang zu gross. In jedem Dreieck gilt b < s.', `TB-1: b=7, U=13, R=4 → ${sides(s)}`);
+  s = solve({ a: 6, perimeter: 12.001, circumradius: 3.2 });
+  g.check(s.success && s.c > 0 && s.c < 0.01, `TB-1: a=6, U=12.001, R=3.2 bleibt lösbar (${sides(s)})`);
+  s = solve({ a: 3, perimeter: 12, semiperimeter: 7, circumradius: 3 });
+  g.check(!s.success && s.message === 'Fehler: Umfang U und Halbumfang s widersprechen sich. Es muss U = 2s gelten.', `TB-1: U=12, s=7 → ${sides(s)}`);
+  s = solve({ a: 3, b: 4, c: 5, perimeter: 12, semiperimeter: 6 });
+  g.check(s.success, `TB-1: 3/4/5 mit U=12 und s=6 bleibt lösbar (${sides(s)})`);
+
+  // TB-3/TB-27: h_c + r + R in allen Grössenordnungen gleich (vorher bei 0.125/0.0604/0.5 „r und R …“)
+  for (const scale of [1e-6, 1e-3, 1, 10, 1e3, 1e6]) {
+    s = solve({ heightC: 0.125 * scale, inradius: 0.0604 * scale, circumradius: 0.5 * scale });
+    const ok = s.success && s.alternativeSolution !== null && Math.abs(s.c / scale - 0.675654) < 1e-5
+      && Math.abs(Math.min(s.a, s.b) / scale - 0.286814) < 1e-5 && Math.abs(Math.max(s.a, s.b) / scale - 0.435822) < 1e-5;
+    g.check(ok, `TB-3: h_c=${cstr(0.125 * scale)}, r=${cstr(0.0604 * scale)}, R=${cstr(0.5 * scale)} → zwei Lösungen (${sides(s)})`);
+  }
+  // nur r und R: weiterhin die Meldung zu r und R; mit weiteren Angaben, die nicht passen, die neue Meldung
+  s = solve({ inradius: 1, circumradius: 3 });
+  g.check(!s.success && textContains(s.message, 'r und R'), `TB-3: nur r und R → ${s.message}`);
+
+  // TB-4: zwei Seiten und r – beide Lösungen (c = 14.128 und c = 15.756)
+  s = solve({ a: 1.4, b: 14.94, inradius: 0.5434 });
+  g.check(twoSolutions(s, 14.128006, 15.756075, 1e-5), `TB-4: a=1.4, b=14.94, r=0.5434 → ${sides(s)} / ${s.alternativeSolution ? 'c=' + cstr(s.alternativeSolution.c) : 'keine 2. Lösung'}`);
+  s = solve({ a: 5, b: 6, inradius: 1.2 });
+  g.check(twoSolutions(s, 3.475900, 9.724100, 1e-5), `TB-4: a=5, b=6, r=1.2 → zwei Lösungen wie bisher`);
+
+  // TB-27: Höhe und zwei Seiten bei 1e-6 wie bei 1 mit zwei Lösungen
+  for (const scale of [1e-6, 1]) {
+    s = solve({ a: 0.819 * scale, b: 0.957 * scale, heightC: 0.783 * scale });
+    g.check(twoSolutions(s, 0.790386 * scale, 0.310086 * scale, 1e-5 * scale), `TB-27: a=${cstr(0.819 * scale)}, b=${cstr(0.957 * scale)}, h_c=${cstr(0.783 * scale)} → zwei Lösungen`);
+  }
+  // TB-27: Seite, Gegenwinkel und r bei 1e-6 (vorher „Die eingegebene Inkreisangabe passt nicht …“)
+  for (const scale of [1e-6, 1e-3, 1]) {
+    const a = 3 * scale;
+    const r = 1 * scale;
+    // 5/6/7: α = arccos(60/84), r = √216/9; Lösung 2 ist dasselbe Dreieck mit b und c getauscht
+    s = solve({ a: 5 * scale, alpha: Math.acos(60 / 84), inradius: Math.sqrt(216) / 9 * scale });
+    g.check(s.success && Math.abs(Math.min(s.b, s.c) - 6 * scale) <= 1e-9 * scale && Math.abs(Math.max(s.b, s.c) - 7 * scale) <= 1e-9 * scale,
+      `TB-27: a=${cstr(5 * scale)}, α=44.415°, r=${cstr(Math.sqrt(216) / 9 * scale)} → ${sides(s)}`);
+    s = solve({ a, b: 4 * scale, gamma: 90 * D, inradius: r });
+    g.check(s.success && Math.abs(s.c - 5 * scale) <= 1e-9 * scale, `TB-27: a=${cstr(a)}, b=${cstr(4 * scale)}, γ=90°, r=${cstr(r)} → ${sides(s)}`);
+  }
+
+  // TB-2: kleine Werte mit genug gültigen Ziffern, nie „= 0“
+  s = solve({ a: 0.003, b: 0.004, gamma: 60 * D, decimals: 3 });
+  const cStep = s.success ? s.traceSteps[0].substitutedFormula : '';
+  g.check(cStep === 'c=\\sqrt{\\text{0.003}^2+\\text{0.004}^2-2\\cdot \\text{0.003}\\cdot \\text{0.004}\\cdot\\cos(60^{\\circ})}\\approx \\text{0.00361}',
+    'TB-2: a=0.003, b=0.004, γ=60°: c ≈ 0.00361 (' + cStep + ')');
+  const tiny = derivedValueFormulaSteps(s, 3);
+  g.check(tiny.length === 14 && tiny.every((step) => !/(?:=|\\approx )\\text\{0\}$/.test(step.substitutedFormula)), 'TB-2: Zusatzwerte (F, Fᵢ …) nie als 0');
+  const results = resultFormulaSteps(s, 3, '46.102°', '73.898°', '60°', false);
+  g.check(results[0].substitutedFormula === 'a=\\text{0.003}' && results[2].substitutedFormula === 'c=\\text{0.00361}'
+    && results.every((step) => !step.substitutedFormula.includes('\\approx')), 'TB-2: Ergebnisraster mit a = 0.003, c = 0.00361, ohne ≈');
+  s = solve({ a: 0.000003, b: 0.000004, c: 0.000005, decimals: 3 });
+  g.check(s.success && s.traceSteps[0].substitutedFormula.includes('\\text{0.000004}^2+\\text{0.000005}^2-\\text{0.000003}^2'), 'TB-2: 0.000003/0.000004/0.000005 im Lösungsweg nicht als 0');
+
+  // TB-11: Ergebnis mit „≈“, wenn gerundet; Zwischenwerte mit zwei Stellen mehr; Eingaben wie eingegeben
+  s = solve({ a: 5, b: 7, alpha: 40 * D, decimals: 0 });
+  const derived0 = derivedValueFormulaSteps(s, 0);
+  const formulaOf = (title) => (derived0.find((step) => step.title === title) || {}).substitutedFormula || '';
+  g.check(formulaOf('Umfang') === 'U=\\text{5}+\\text{7}+\\text{7.54}\\approx \\text{20}' && formulaOf('Inkreisdurchmesser') === 'd_i=2\\cdot \\text{1.74}\\approx \\text{3}',
+    `TB-11: 0 Dezimalen: U = 5 + 7 + 7.54 ≈ 20, dᵢ = 2 · 1.74 ≈ 3 (${formulaOf('Umfang')}; ${formulaOf('Inkreisdurchmesser')})`);
+  s = solve({ a: 3, b: 4, c: 5, decimals: 2 });
+  g.check(s.traceSteps[2].substitutedFormula.endsWith(')=90^{\\circ}'), 'TB-11: exakt 90° bleibt „=“');
+  s = solve({ a: 6, b: 8, alpha: 30.123456789 * D, decimals: 2 });
+  g.check(s.success && s.traceSteps[0].substitutedFormula.includes('\\sin(30.123456789^{\\circ})'), 'TB-11: eingegebener Winkel 30.123456789° so, wie eingegeben');
+  const markerSolutions = [solve({ a: 5, b: 7, alpha: 40 * D }), solve({ heightC: 0.125, inradius: 0.0604, circumradius: 0.5 }), solve({ area: 10, perimeter: 20, a: 6 }), solve({ a: 5, alpha: 40 * D, perimeter: 20 })];
+  const leaked = markerSolutions.flatMap((solution) => [solution, solution.alternativeSolution].filter(Boolean))
+    .flatMap((solution) => [solution.message, solution.steps, ...solution.traceSteps.flatMap((step) => [step.title, step.detail, step.symbolicFormula, step.substitutedFormula])])
+    .filter((value) => /[\u0002\u0003]/.test(String(value)));
+  g.check(leaked.length === 0, 'TB-11: keine unaufgelösten Zahlmarken im Lösungsweg' + (leaked.length ? ': ' + leaked[0] : ''));
+
+  // TB-12: Bedingung der Zweitwinkel-Formel als Erklärung, nicht in der Formel
+  const second = additionalFormulaSteps(solve({ a: 6, b: 8, alpha: 30 * D }), 4).find((step) => step.title === 'Zweiter möglicher Gegenwinkel');
+  g.check(second && !second.substitutedFormula.includes('\\text{') && second.detail === 'Nur, wenn dadurch ein gültiger dritter Winkel bleibt.', 'TB-12: „nur, wenn …“ als Erklärung unter der Formel');
+
+  // TB-5: Fläche/Höhe und zwei Seiten nahe 90°: beide Lösungen, solange sie sich in den angezeigten Stellen unterscheiden
+  s = solve({ a: 8, b: 5, area: 19.99999 });
+  g.check(twoSolutions(s, 9.429740, 9.438220, 1e-5) && s.traceSteps[0].substitutedFormula.includes('\\text{19.99999}'),
+    `TB-5: a=8, b=5, F=19.99999 → c = 9.4297 / ${s.alternativeSolution ? cstr(s.alternativeSolution.c) : 'keine 2. Lösung'}, F wie eingegeben`);
+  s = solve({ a: 8, b: 5, area: 19.99999, decimals: 0 });
+  g.check(s.success && s.alternativeSolution === null, 'TB-5: mit 0 Dezimalen sind beide gleich (γ = 90°, c = 9): eine Lösung');
+  s = solve({ a: 8, b: 5, area: 20 });
+  g.check(s.success && s.alternativeSolution === null, 'TB-5: F = 20 (γ = 90° exakt): eine Lösung');
+  s = solve({ a: 0.9999999, b: 0.8559447, heightC: 0.8559446 });
+  g.check(twoSolutions(s, 0.517481, 0.516654, 1e-5), `TB-5: a=0.9999999, b=0.8559447, h_c=0.8559446 → zwei Lösungen (${sides(s)})`);
+
+  // TB-20: klare Meldungen bei Über-/Unterlauf und bei extrem flachen Dreiecken
+  const magnitude = 'Fehler: Die Zahlen sind zu gross oder zu klein, um genau zu rechnen. Wähle eine andere Einheit, damit die Werte näher bei 1 liegen.';
+  for (const [name, input] of [['a=b=c=1e-300', { a: 1e-300, b: 1e-300, c: 1e-300 }], ['a=b=c=1e200', { a: 1e200, b: 1e200, c: 1e200 }]]) {
+    s = solve(input);
+    g.check(!s.success && s.message === magnitude, `TB-20: ${name} → ${s.message}`);
+  }
+  s = solve({ a: 3, b: 4, gamma: 0.0000001 * D });
+  g.check(!s.success && s.message === 'Fehler: Das Dreieck ist zu flach, um seine Fläche genau zu berechnen (ein Winkel liegt unter etwa 0.001°).', `TB-20: a=3, b=4, γ=0.0000001° → ${s.message}`);
+  s = solve({ a: 3e12, b: 4e12, c: 5e12, decimals: 3 });
+  const bigResults = resultFormulaSteps(s, 3, '', '', '', false);
+  const bigR = bigResults.find((step) => step.title === 'Umkreisradius R').substitutedFormula;
+  g.check(bigR === "R=\\text{2'500'000'000'000}", 'TB-20: R bei 3e12/4e12/5e12 ohne Scheingenauigkeit (' + bigR + ')');
+
+  // TB-21: Nadeldreiecke sind nicht rechtwinklig
+  for (const input of [{ a: 5, b: 5, c: 0.00000001 }, { a: 1e15, b: 1e15, c: 1 }]) {
+    s = solve(input);
+    g.check(s.success && s.triangleKind === 'gleichschenklig, spitzwinklig', `TB-21: ${cstr(input.a)}/${cstr(input.b)}/${cstr(input.c)} → ${s.triangleKind}`);
+  }
+  s = solve({ a: 3, b: 4, c: 5 });
+  g.check(s.triangleKind === 'ungleichseitig, rechtwinklig', 'TB-21: 3/4/5 bleibt rechtwinklig');
+
+  // TB-22: Titel als Sätze mit Formelzeichen, ein Begriff für s, β₂ in der Winkelsumme der Lösung 2, Malpunkt vor cos
+  const inputs = [
+    { right: true, a: 3, area: 6 }, { right: true, c: 5, alpha: 30 * D }, { right: true, a: 5, beta: 40 * D }, { right: true, b: 5, beta: 40 * D },
+    { right: true, a: 3, heightC: 2.4 }, { a: 5, b: 6, heightC: 4 }, { a: 5, b: 6, area: 12 }, { a: 5, circumradius: 4, beta: 30 * D },
+    { a: 7, b: 6, c: 5 }, { a: 5, b: 7, alpha: 40 * D },
+  ];
+  const titles = [];
+  const bareFunctions = [];
+  for (const input of inputs) {
+    s = solve({ ...input, decimals: 3 });
+    for (const solution of [s, s.alternativeSolution].filter(Boolean)) {
+      const steps = [...solution.traceSteps, ...derivedValueFormulaSteps(solution, 3), ...additionalFormulaSteps(solution, 3)];
+      titles.push(...steps.map((step) => step.title));
+      bareFunctions.push(...steps.filter((step) => /\\text\{[^{}]*\}\\(sin|cos|tan)\(/.test(step.substitutedFormula)).map((step) => step.title));
+    }
+  }
+  const programStyle = titles.filter((title) => /=|Asin|\b(Alpha|Beta|Gamma)\b(?! mit)|Halber Umfang/.test(title) && !/^Winkel (Alpha|Beta|Gamma)$/.test(title));
+  g.check(!programStyle.length && titles.includes('α über den Sinus aus a und c berechnet.') && titles.includes('β als Ergänzung von α zu 90° berechnet.')
+    && titles.includes('Kathete b aus Hypotenuse c und α berechnet.') && titles.includes('α mit Kosinussatz aus drei Seiten berechnet.') && titles.includes('Halbumfang'),
+  `TB-22: Titel als Sätze mit α/β/γ, „Halbumfang“ (${programStyle.length ? `noch: ${[...new Set(programStyle)].join(' | ')}` : `${titles.length} Titel geprüft`})`);
+  g.check(!bareFunctions.length, `TB-22: Zahl und sin/cos/tan mit Malpunkt${bareFunctions.length ? ` – fehlt in: ${[...new Set(bareFunctions)].join(' | ')}` : ''}`);
+  s = solve({ a: 5, b: 6, heightC: 4, decimals: 3 });
+  const angleSum = (solution) => (solution.traceSteps.find((step) => /über Winkelsumme/.test(step.title)) || {}).symbolicFormula;
+  g.check(angleSum(s) === '\\gamma=180^{\\circ}-\\alpha-\\beta' && angleSum(s.alternativeSolution) === '\\gamma=180^{\\circ}-\\alpha-\\beta_2',
+    `TB-22: a=5, b=6, h_c=4: Lösung 2 rechnet γ = 180° − α − β₂ (${angleSum(s.alternativeSolution)})`);
+  s = solve({ a: 5, circumradius: 4, beta: 30 * D, decimals: 3 });
+  g.check(angleSum(s.alternativeSolution) === '\\gamma=180^{\\circ}-\\alpha_2-\\beta', `TB-22: a=5, R=4, β=30°: Lösung 2 rechnet γ = 180° − α₂ − β (${angleSum(s.alternativeSolution)})`);
+  return g;
+}
+
 function runInvariantFuzzChecks() {
   const g = group('Kern: Invarianten-Fuzz (RunInvariantFuzz, Seed 20261129)');
   // wie in TrigoSelfTest.Run: 400 Fälle, mindestens 99 % Treffer
@@ -2330,8 +2492,8 @@ function runApiChecks() {
   const stepFields = ['title', 'detail', 'symbolicFormula', 'substitutedFormula', 'themeClass', 'keyAttributes'];
   g.check(s.traceSteps.length === 3 && stepFields.every((field) => field in s.traceSteps[0]), 'TriangleCalculationStep hat alle Felder aus README');
   g.check(s.triangleKind === 'ungleichseitig, rechtwinklig', 'Dreiecksart deutsch wie Desktop: ' + s.triangleKind);
-  g.check(s.steps === '  • Winkel Alpha mit Kosinussatz aus drei Seiten berechnet.\n  • Winkel Beta mit Kosinussatz aus drei Seiten berechnet.\n  • Winkel Gamma mit Kosinussatz aus drei Seiten berechnet.', 'Textlösungsweg (steps) wie Desktop mit LF');
-  g.check(s.traceSteps[0].substitutedFormula === '\\alpha=\\arccos\\left(\\frac{\\text{4}^2+\\text{5}^2-\\text{3}^2}{2\\cdot \\text{4}\\cdot \\text{5}}\\right)=36.87^{\\circ}', 'Eingesetzte Formel mit decimals=2');
+  g.check(s.steps === '  • α mit Kosinussatz aus drei Seiten berechnet.\n  • β mit Kosinussatz aus drei Seiten berechnet.\n  • γ mit Kosinussatz aus drei Seiten berechnet.', 'Textlösungsweg (steps) wie Desktop mit LF');
+  g.check(s.traceSteps[0].substitutedFormula === '\\alpha=\\arccos\\left(\\frac{\\text{4}^2+\\text{5}^2-\\text{3}^2}{2\\cdot \\text{4}\\cdot \\text{5}}\\right)\\approx 36.87^{\\circ}', 'Eingesetzte Formel mit decimals=2');
   const big = solve({ a: 3000, b: 4000, c: 5000, decimals: 1 });
   g.check(big.traceSteps[0].substitutedFormula.includes("\\text{4'000}^2"), "Tausendertrenner ' in eingesetzten Formeln");
   const missing = solve({});
@@ -2354,7 +2516,7 @@ function runApiChecks() {
   const add = additionalFormulaSteps(right, 4);
   g.check(add[0].title === 'Rechter Winkel' && add.length === 12, 'Zusatzformeln rechtwinklig: ' + add.length + ' Schritte');
   const derived = derivedValueFormulaSteps(right, 3);
-  g.check(derived.length === 14 && derived[10].substitutedFormula === 'U_i=2\\pi\\cdot \\text{1}=\\text{6.283}', 'Zusatzwerte mit Kreisumfang');
+  g.check(derived.length === 14 && derived[10].substitutedFormula === 'U_i=2\\pi\\cdot \\text{1}\\approx \\text{6.283}', 'Zusatzwerte mit Kreisumfang');
   return g;
 }
 
@@ -2371,6 +2533,7 @@ export function testGroups() {
     runOwnFuzz(),
     runBranchScenarios(),
     runRoundThreeChecks(),
+    runReviewRoundDecember(),
     runInvariantFuzzChecks(),
   ];
 }

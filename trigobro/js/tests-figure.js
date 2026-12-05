@@ -347,6 +347,22 @@ export async function testGroups() {
     check(stepFontSize(14, 1) === 15 && stepFontSize(30, 1) === 30 && stepFontSize(10, -1) === 10, 'stepFontSize: 10 … 30 (Desktop)');
     const turnedSvg = renderTriangleSvg({ ...BASE, solution, rotationDegrees: 30 });
     check(/data-key="a"[^>]*><line class="tri-line"(?![^>]*crispEdges)/.test(turnedSvg) && /data-key="a"[^>]*><line class="tri-line"[^>]*crispEdges/.test(renderTriangleSvg({ ...BASE, solution })), 'waagrechte Seite scharf (crispEdges), schräg geglättet');
+
+    // Nur Web (Prüfrunde 05.12., TB-9): Umkreis mit „In- und Umkreis“ ganz in der Fläche, bis 150° beim grössten Winkel
+    const inside = (layout) => {
+      const cc = layout.circumcircle;
+      return cc.x - cc.R >= 29.9 && cc.x + cc.R <= layout.width - 29.9 && cc.y - cc.R >= 29.9 && cc.y + cc.R <= layout.height - 29.9;
+    };
+    const obtuse = (degrees) => solutionFromSides(1, 1, 2 * Math.sin((degrees / 2) * (Math.PI / 180)));
+    const fits = [['gleichseitig', solutionFromSides(5, 5, 5)], ['γ = 120°', obtuse(120)], ['γ = 150°', obtuse(150)], ['3-4-5', solution], ['spitz 6-7-8', solutionFromSides(6, 7, 8)]]
+      .map(([name, value]) => [name, computeTriangleLayout({ ...BASE, solution: value, zoom: 1 })]);
+    const outside = fits.filter(([, layout]) => !inside(layout)).map(([name]) => name);
+    check(!outside.length, `TB-9: Umkreis ganz sichtbar (Zoom 1): ${fits.map(([name]) => name).join(', ')}${outside.length ? ` – abgeschnitten: ${outside.join(', ')}` : ''}`);
+    const equilateral = solutionFromSides(5, 5, 5);
+    const plain = computeTriangleLayout({ ...BASE, solution: equilateral, showCircles: false });
+    const steep = computeTriangleLayout({ ...BASE, solution: obtuse(160) });
+    check(Math.abs(plain.scale - (360 / 5) * 0.9) < 1e-9 && Math.abs(steep.scale - (360 / steep.cOrig) * 0.9) < 1e-9 && base.scale === computeTriangleLayout({ ...BASE, solution, showCircles: false }).scale,
+      'TB-9: ohne Kreise und ab 150° Massstab wie Desktop; 3-4-5 (Umkreis = Hypotenuse) unverändert');
   }
 
   // 7. Texte und Zahlen

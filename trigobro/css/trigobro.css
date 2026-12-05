@@ -17,7 +17,8 @@
   --s-heightA: #f7bd85; --s-heightB: #8fe08f; --s-heightC: #f4a6a6;
   --s-area: #8fb4f2; --s-perimeter: #a9c3ee; --s-semiperimeter: #c3d5f1;
   --s-incircle: #6fcb93; --s-circumcircle: #f39c84; --s-circle: #8aa0bd; --s-triangle: #8fb4f2; --s-neutral: #cbd5e1;
-  --tb-auto: #667085;
+  /* grau ergänzte Werte: mindestens 4.5 : 1 auf allen Feldfarben (Prüfrunde 05.12., TB-8; #667085 hatte auf γ nur 2.4 : 1) */
+  --tb-auto: #344054;
   --tb-suggest-bg: #fff3bf;
   --tb-suggest-text: #92400e;
 }
@@ -34,6 +35,12 @@
 /* ab 1400 px (mit dem Knopf „▥ Breitbild“): eher bricht der Untertitel um, als dass die Knöpfe in eine zweite Zeile
    rutschen (bei 1920 px fehlen sonst rund 70 px) */
 @container app (min-width: 1400px) { .brand { flex: 1 1 420px; min-width: 0; } }
+/* 1400–1600 px: Die Knöpfe passen nur ohne die Beschriftungen „Beispiel“ und „Zuletzt“ in eine Zeile (sonst rutscht
+   „◐ Auto“ allein in eine zweite); sie bleiben für Vorleser, die Auswahlen sprechen für sich (Prüfrunde 05.12., TB-19) */
+@container app (min-width: 1400px) and (max-width: 1600px) {
+  .example-picker > span { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+  .example-picker select#exampleSelect { max-width: 220px; }
+}
 .lang-picker { display: inline-flex; align-items: center; }
 .lang-picker select { padding: 5px 6px; }
 
@@ -45,7 +52,10 @@ table.tb-grid td:last-child { padding-right: 0; }
 .tb-cell { gap: 5px; }
 label.cell .tb-sym { min-width: 18px; color: var(--text); font-size: 14px; font-style: italic; font-family: "Cambria Math", "Times New Roman", serif; text-align: right; }
 label.cell .tb-sym sub { font-size: 0.72em; }
-label.cell input.tb-in { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+label.cell input.tb-in { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
+/* passt der Wert nicht ins Feld, kleinere Schrift in zwei Stufen (app.js fitField); erst danach „…“ (Prüfrunde 05.12., TB-13) */
+label.cell input.tb-in.tb-fit-1 { font-size: 88%; }
+label.cell input.tb-in.tb-fit-2 { font-size: 76%; letter-spacing: -0.02em; }
 table.tb-circle label.cell .tb-sym { min-width: 20px; }
 .tb-units td { padding-top: 0; }
 .tb-units select { width: 100%; padding: 3px 4px; font-size: 12.5px; }
@@ -73,7 +83,7 @@ table.tb-circle label.cell .tb-sym { min-width: 20px; }
 .tb-in[data-c="circumcircleArea"] { background: var(--k-circumcircleArea); }
 .tb-in { color: #111827; }
 /* grau ergänzt (Direktwert oder Lösung): gilt nicht als Eingabe */
-input[type="text"].tb-in.auto { color: var(--tb-auto); }
+input[type="text"].tb-in.auto { color: var(--tb-auto); font-style: italic; }
 /* fehlt noch für ein lösbares Dreieck (UpdateInputGuidance: HighlightIfEmpty) */
 input[type="text"].tb-in.suggest { background: var(--tb-suggest-bg); border-color: #e0b100; color: var(--tb-suggest-text); }
 /* gehört zum gerade gezeigten Element (Skizze, Lösungsweg) */
@@ -304,9 +314,30 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
 }
 
 /* ---------- Ausdruck ---------- */
+/* Nur Web (Prüfrunde 05.12., TB-7/TB-26): Bedienhinweise nur am Bildschirm, Drucktexte nur im Ausdruck; die Skizze der
+   anderen Lösung setzt app.js vor dem Druck in .tb-print-figure */
+@media screen { .tb-print-only, .tb-print-figure { display: none; } }
+/* Gruppe der Zusatzwerte (solution.js stepsHtml): am Bildschirm wie bisher eine Liste ohne doppelte Linie davor */
+.sol-step:has(+ .tb-derived) { border-bottom: none; }
 @media print {
-  .tb-solution-switch, .tb-figure-tools, .tb-other button, .tb-more > summary { display: none !important; }
+  .tb-solution-switch, .tb-figure-tools, .tb-other button, .tb-more > summary, .tb-screen-only { display: none !important; }
   .tb-more { display: block; }
   .tb-section:not([open]) { display: none; }
   .sol-step[style*="--s"] { box-shadow: none; }
+  /* Ergebnis nicht über eine Seite trennen, Kartenüberschrift nicht allein unten auf der Seite */
+  .tb-result-grid { break-inside: avoid; }
+  .card-head { break-after: avoid; }
+  /* andere Lösung: Überschrift, Skizze und Ergebnis zusammen, Skizze etwas kleiner als oben */
+  .tb-section[data-section="other"] > summary { break-after: avoid; color: var(--text); font-size: 15px; list-style: none; }
+  .tb-section[data-section="other"] > summary::-webkit-details-marker { display: none; }
+  .tb-print-figure { break-inside: avoid; margin: 4px 0 8px; }
+  .tb-print-figure svg { display: block; width: 100%; max-width: 15cm; height: auto; margin: 0 auto; }
+  /* „Warum?“-Boxen stehen schon bei der ersten Lösung; bei der zweiten nur der Rechenweg */
+  [data-section="other"] .why { display: none; }
+  /* Zusatzwerte (Umfang bis Kreisflächen) zweispaltig, der gleiche Satz nur beim ersten */
+  .tb-derived { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 18px; }
+  .tb-derived .sol-derived:not(:first-child) .sol-note { display: none; }
+  .tb-derived .sol-step { min-width: 0; }
+  .tb-derived { border-bottom: 1px solid var(--line); }
+  .tb-derived .sol-step:last-of-type { border-bottom: none; }
 }

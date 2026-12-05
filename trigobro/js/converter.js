@@ -121,7 +121,7 @@ function conversionErrorHtml(message, rawLog) {
 
 // ShowConversionOutput: HTML des Ergebnisses (rein, für Tests)
 export function conversionOutputHtml(winkelText, eingabeEinheit, ausgabeEinheit, ergebnisText, ergebnisWert, berechnungsweg) {
-  const parsed = parseAngleText(winkelText, eingabeEinheit);
+  const parsed = parseAngleText(winkelText, eingabeEinheit, { unbounded: true });
   if (!parsed.ok) return conversionErrorHtml(parsed.error, berechnungsweg);
   const inputUnit = normalizeUnit(eingabeEinheit);
   const outputUnit = normalizeUnit(ausgabeEinheit);
@@ -189,8 +189,8 @@ function applyLocalization() {
   $('converterInUnit').setAttribute('aria-label', text('Eingabeeinheit', 'Input unit'));
   $('converterOutUnit').setAttribute('aria-label', text('Ausgabeeinheit', 'Output unit'));
   $('converterHelp').textContent = text(
-    'Winkel eingeben, Einheiten wählen. Grad, Minute, Sekunde z. B. als 30°15\'20", Radiant auch als π/3 oder 2*pi/3.',
-    'Enter an angle and choose the units. Degree, minute, second e.g. as 30°15\'20", radians also as π/3 or 2*pi/3.',
+    'Winkel eingeben, Einheiten wählen. Grad, Minute, Sekunde z. B. als 30°15′20″, Radiant auch als π/3 oder 2*pi/3. Negative Winkel und Werte über eine Umdrehung sind erlaubt.',
+    'Enter an angle and choose the units. Degree, minute, second e.g. as 30°15′20″, radians also as π/3 or 2*pi/3. Negative angles and values above one turn are allowed.',
   );
 }
 
