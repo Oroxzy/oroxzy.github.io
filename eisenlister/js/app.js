@@ -12,7 +12,7 @@ import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTempl
 import { editorSvg, compactSvg, cmText, formText, envelopeSvg } from './sketch.js';
 import { HistoryStack } from './history.js';
 import { kvGet, kvSet, kvList, kvSetMany, saveProject, storageOk, storageLost, requestPersist, prefGet, prefSet, sessionGet, sessionSet } from './storage.js';
-import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, trashProject, pKey, iKey, dKey } from './library.js';
+import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, trashProject, draftKey, pKey, iKey, dKey } from './library.js';
 import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE } from './files.js';
 import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
@@ -28,7 +28,7 @@ import { createMattenUi } from './matten-ui.js';
 import { createStartUi } from './start.js';
 import { shareLink, decodeShare, isShareHash } from './share.js';
 import { scanFolder, markConflictCopies, readLock, writeLock, removeLock, lockActive, resolvePath, LOCK_RENEW_MS } from './folder.js';
-import { mergeProject } from './merge.js';
+import { mergeProject, withoutKept } from './merge.js';
 import { paletteIcon, freeFormIcon, STAR_SVG } from './palette-icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -117,12 +117,19 @@ const startUi = createStartUi({
   foldersReady: () => team.ready || null, // Zwischenspeicher der Team-Ordner geladen (sonst stünden Ordnerprojekte kurz als «nur im Browser» da)
   hintTab: () => HINT_TAB,
   current: () => ({ id: state.model.projekt.id, titel: projectTitle(state.model, state.listIndex), hasContent: hasContent() }),
+  // neuer Tab mit der Übersicht vorne: das Projekt für «Weiter mit» (noch nicht geladen und nicht gesperrt)
+  candidate: () => {
+    if (!continueId || state.model.projekt.id !== continueFor || hasContent()) return null;
+    const e = state.library.find((x) => x.id === continueId);
+    return e ? { id: e.id, titel: e.titel } : null;
+  },
   openRow: (r, opts) => openRow(r, opts),
   openList: (i) => openList(i),
   modelFor: (r) => modelForRow(r),
   addProject: (m) => addProject(m),
   openNew: (m, note) => openNewModel(m, note),
   saveRowFile: (r) => saveRowFile(r),
+  mergeCopy: (r) => mergeConflictCopy(r.ordner.key, r.pfad, r.konflikt),
   trash: (id) => trashFromStart(id),
   putProject: (...a) => putProject(...a),
   libraryChanged: (ids) => libraryChanged(ids),
@@ -364,6 +371,18 @@ const LOCKS = typeof navigator !== 'undefined' && Boolean(navigator.locks) && ty
 const held = new Map(); // Projekt-id → Freigabe der Sperre
 let lockLostId = null; // Projekt, das ein anderer Tab übernommen hat: dieser Tab sichert es nicht mehr
 const lockName = (id) => `eisenlister:p:${id}`;
+let continueId = null; // neuer Tab, Übersicht vorne: zuletzt geöffnetes freies Projekt (erst beim Betreten geladen)
+let continueFor = null; // … solange das leere Anfangsprojekt dieses Tabs offen ist
+
+// zuletzt geöffnetes Projekt, das kein anderer Tab offen hat – ohne es zu sperren
+async function freeRecent() {
+  let busy = new Set();
+  try {
+    if (LOCKS && typeof navigator.locks.query === 'function') busy = new Set((await navigator.locks.query()).held.map((l) => l.name));
+  } catch { /* ohne Abfrage: das zuletzt geöffnete */ }
+  const e = [...state.library].sort((x, y) => (y.geoeffnet || 0) - (x.geoeffnet || 0)).find((x) => !busy.has(lockName(x.id)));
+  return e ? e.id : null;
+}
 
 // how: 'try' = sofort (sonst false), 'wait' = höchstens ms warten, 'steal' = einem anderen Tab wegnehmen
 function requestLock(id, how = 'try', ms = 2500) {
@@ -1953,10 +1972,6 @@ function addOrUpdate(asNew) {
 // ---------- Ungespeicherte Änderungen im Editor ----------
 // Bearbeitete Position: geändert, wenn sie nicht mehr der Position in der Liste entspricht. Neue Position: geändert
 // seit dem letzten frischen Entwurf (nach Hinzufügen, Abbrechen, Öffnen).
-const draftKey = (d) => {
-  const p = sanitizePosition({ ...d, id: 'x', pos: d.pos || 1 });
-  return JSON.stringify([d.pos || null, p.stk, p.ds, p.rolle, p.form.schenkel, p.bemerkung]);
-};
 
 function markDraftClean() {
   state.draftBase = draftKey(state.draft);
@@ -3454,6 +3469,96 @@ async function openFolderItem(key, path) {
   await openFile(file, loc.handle, { team: true });
 }
 
+// OneDrive-Konfliktkopie (dieselbe Projekt-id wie das Original) ins Original zusammenführen: Original öffnen, den
+// Stand der Kopie dazunehmen und in die Originaldatei speichern. Einen gemeinsamen Ursprung gibt es nicht – welche
+// Seite eine Liste geändert hat, weiss niemand; darum wird jede Liste, die verschieden ist, einzeln gefragt (Listen,
+// die es nur auf einer Seite gibt, bleiben). Die Kopie bleibt im Ordner: Team-Dateien löscht Eisenlister nicht.
+async function mergeConflictCopy(key, copyPath, origPath) {
+  const f = team.folders.find((x) => x.key === key);
+  if (!f || !origPath) return;
+  if (!f.granted) {
+    await reconnectFolders();
+    if (!f.granted) return;
+  }
+  let orig;
+  try {
+    orig = await resolvePath(f.handle, origPath);
+  } catch {
+    toast(`Das Original «${origPath}» gibt es im Ordner «${f.name}» nicht mehr – nichts zusammengeführt.`, 8000);
+    scanTeam();
+    return;
+  }
+  let copy;
+  try {
+    const loc = await resolvePath(f.handle, copyPath);
+    const file = await loc.handle.getFile();
+    const parsed = parseFile(await file.text(), file.name);
+    if (parsed.kind !== 'model') throw new Error('keine Eisenliste');
+    copy = { model: parsed.model, name: loc.name };
+  } catch {
+    toast(`Die Kopie «${copyPath}» liess sich nicht lesen – nichts zusammengeführt.`, 8000);
+    return;
+  }
+  const id = copy.model.projekt.id;
+  // offen und mit der Originaldatei verknüpft? Sonst zuerst das Original öffnen (mit den üblichen Rückfragen)
+  const atOriginal = async () => {
+    if (state.model.projekt.id !== id || !state.file || !state.file.handle) return false;
+    try { return await state.file.handle.isSameEntry(orig.handle); } catch { return false; }
+  };
+  if (!(await atOriginal())) {
+    await openFolderItem(key, origPath);
+    if (!(await atOriginal())) {
+      toast(`Nichts zusammengeführt: Das Original «${orig.name}» ist nicht offen oder nicht mit seiner Datei verknüpft.`, 8000);
+      return;
+    }
+  }
+  if (startUi.isOpen()) startUi.hide();
+  const herkunft = 'Stand aus der Kopie';
+  const theirs = withoutKept(state.model, copy.model, herkunft); // schon einmal zusammengeführt: nicht nochmals daneben
+  let r = mergeProject(null, state.model, theirs, { herkunft });
+  if (r.conflicts.length) {
+    const choices = {};
+    for (const c of r.conflicts) {
+      const choice = await askCopyConflict(c, orig.name, copy.name);
+      if (choice === 'cancel') { toast('Nicht zusammengeführt – Original und Kopie sind unverändert.', 5000); return; }
+      choices[c.id] = choice;
+    }
+    if (state.model.projekt.id !== id) return; // während der Fragen ein anderes Projekt geöffnet (anderer Tab)
+    r = mergeProject(null, state.model, withoutKept(state.model, copy.model, herkunft), { herkunft, choices });
+  }
+  if (r.overflow) {
+    toast(`Nicht zusammengeführt: Zusammen wären es ${r.overflow} Listen, ein Projekt hat höchstens ${MAX_LISTEN}. Bitte Listen in ein eigenes Projekt verschieben oder löschen und nochmals versuchen.`, 12000);
+    return;
+  }
+  if (!r.changed) {
+    toast(`In «${copy.name}» steht nichts, was nicht schon im Original steht – die Kopie kann im Ordner gelöscht werden.`, 9000);
+    return;
+  }
+  // Basis bleibt der Dateistand des Originals: Strg+S schreibt ohne neue Rückfragen hinein (Strg+Z nimmt es zurück)
+  applyMerged(r.model, state.basis);
+  const parts = [];
+  const taken = r.fromTheirs.map((x) => `«${x.title}»${WHAT[x.what] || ''}`);
+  if (taken.length) parts.push(`Aus der Kopie übernommen: ${taken.join(', ')}.`);
+  const both = r.conflicts.filter((c) => c.choice === 'both' && c.kind === 'beide');
+  if (both.length) parts.push(`Beide behalten bei ${listText(both.map((c) => c.title))} – die aus der Kopie steht als eigene Liste daneben.`);
+  if (r.headKept.length) parts.push(`Im Projektkopf gilt das Original bei ${r.headKept.map((h) => HEAD_LABELS[h] || h).join(', ')}.`);
+  const before = state.basis;
+  await saveFile();
+  const saved = state.model.projekt.id === id && state.basis !== before;
+  toast(saved
+    ? `«${copy.name}» ist in «${orig.name}» zusammengeführt und gespeichert. ${parts.join(' ')} Die Kopie liegt noch im Ordner – wer sie nicht mehr braucht, löscht sie dort.`
+    : `Zusammengeführt, aber noch nicht in «${orig.name}» gespeichert – Strg+S speichert. ${parts.join(' ')}`, 14000);
+}
+
+function askCopyConflict(c, origName, copyName) {
+  if (c.kind !== 'beide') return askConflict(c, ''); // ohne Basis nicht zu erwarten
+  return askChoice({
+    title: `Liste «${c.title}»: in Original und Kopie verschieden`,
+    text: `In «${origName}» steht diese Liste anders als in der Kopie «${copyName}». Welche Seite neuer ist, lässt sich nicht sagen. «Beide behalten» legt die aus der Kopie als eigene Liste daneben – so geht nichts verloren.`,
+    choices: [{ value: 'both', label: 'Beide behalten', primary: true }, { value: 'mine', label: 'Original' }, { value: 'theirs', label: 'Kopie' }, { value: 'cancel', label: 'Abbrechen' }],
+  });
+}
+
 // ---------- Hinweisdatei «<Datei>.lock» ----------
 // Solange ein Projekt aus einem Team-Ordner hier ungesicherte Änderungen hat, liegt neben der Datei ein Hinweis «offen
 // bei …» (alle 2 min erneuert, beim Speichern oder Verlassen entfernt; bleibt er liegen, gilt er nach 5 min als
@@ -4279,6 +4384,10 @@ async function init() {
   if (wanted) {
     const r = await kvGet(pKey(wanted));
     if (r && r.model) { if (await requestLock(wanted, 'try')) rec = r; else blocked = r; }
+  } else if (startFirst) {
+    // Übersicht vorne: noch kein Projekt laden und sperren (sonst hielte dieser Tab eines im Hintergrund fest und
+    // setzte dessen «geöffnet»); «Weiter mit» bzw. Esc lädt das zuletzt geöffnete erst beim Betreten
+    continueId = await freeRecent();
   } else {
     const order = [...state.library].sort((x, y) => (y.geoeffnet || 0) - (x.geoeffnet || 0)).slice(0, 12);
     for (const e of order) {
@@ -4303,6 +4412,7 @@ async function init() {
     state.geoeffnet = Date.now();
     requestLock(state.model.projekt.id);
     sessionSet('offen', state.model.projekt.id);
+    if (continueId) continueFor = state.model.projekt.id;
   }
   history.reset(snapshot());
 

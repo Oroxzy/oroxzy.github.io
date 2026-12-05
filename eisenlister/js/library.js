@@ -9,7 +9,7 @@
 //   ansicht Marken dieses Browsers je Projekt-id { archiviert, angeheftet, still } (gehören nicht ins Projekt, die Datei
 //           bleibt unverändert; gelten für Projekte im Browser und im Team-Ordner gleich)
 // Leere Projekte kommen nicht hinein (sonst füllte jedes «Neu» die Bibliothek mit «Ohne Namen»).
-import { sanitizeModel, newProjectId, createListe } from './model.js';
+import { sanitizeModel, sanitizePosition, newProjectId, createListe } from './model.js';
 import { summarize } from './rebar-core.js';
 import { summarizeMatten } from './matten.js';
 import { kvGet, kvList, kvSetMany, kvUpdate } from './storage.js';
@@ -92,6 +92,27 @@ export function indexEntry(rec) {
     quelle: rec.quelle || 'browser',
     such,
   };
+}
+
+// Vergleichsform einer Position im Editor (Entwurf): Pos., Stück, Ø, Rolle, Form, Bemerkung
+export const draftKey = (d) => {
+  const p = sanitizePosition({ ...d, id: 'x', pos: d.pos || 1 });
+  return JSON.stringify([d.pos || null, p.stk, p.ds, p.rolle, p.form.schenkel, p.bemerkung]);
+};
+
+// hat der Satz eine Position im Editor, die noch nicht übernommen ist? (wie draftDirty in app.js)
+export function draftPending(rec) {
+  if (!rec || !rec.draft || !rec.model) return false;
+  try {
+    if (rec.editingId) {
+      const l = rec.model.projekt.listen[rec.listIndex || 0];
+      const p = l && (l.positionen || []).find((x) => x.id === rec.editingId);
+      return !p || draftKey(rec.draft) !== draftKey(p);
+    }
+    return typeof rec.draftBase === 'string' && draftKey(rec.draft) !== rec.draftBase;
+  } catch {
+    return false;
+  }
 }
 
 // Satz aus einem Arbeitsstand; fehlende Teile leer
@@ -179,6 +200,17 @@ export async function listTrash() {
       return { id: key.slice(2), titel: e.titel || projectTitle(sanitizeModel(value.rec.model)), objekt: e.objekt || '', am: value.am || 0, gesichert: recordSaved(value.rec), quelle: value.rec.quelle || 'browser', kg: e.kg || 0, nListen: e.nListen || 0 };
     })
     .sort((a, b) => b.am - a.am);
+}
+
+// Projekt aus einer Sicherung direkt in den Papierkorb (es lag dort beim Sichern). Nur, wenn es die id hier weder in
+// der Bibliothek noch im Papierkorb gibt. Ergebnis true, wenn geschrieben
+export async function addToTrash(rec, am = Date.now()) {
+  const id = rec && rec.model && rec.model.projekt && rec.model.projekt.id;
+  if (!id) return false;
+  const [p, t] = await Promise.all([kvGet(pKey(id)), kvGet(tKey(id))]);
+  if (p || t) return false;
+  await kvSetMany([[tKey(id), { rec, index: indexEntry(rec), datei: null, am }]], { strict: true });
+  return true;
 }
 
 // endgültig löschen

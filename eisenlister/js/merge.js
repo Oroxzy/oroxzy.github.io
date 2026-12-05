@@ -3,7 +3,8 @@
 // Ursprung), mine = Stand hier. Zusammengeführt wird je Liste (nach id), der Projektkopf je Feld:
 //   - nur eine Seite hat die Liste geändert, neu angelegt oder gelöscht → diese Seite gilt
 //   - beide haben dieselbe Liste geändert → Konflikt; Wahl 'mine', 'theirs' oder 'both' (beide behalten: die Liste
-//     von dort kommt als eigene Liste dazu, «… (Stand von MK)»). Ohne Wahl: 'both' – es geht nie etwas verloren.
+//     von dort kommt als eigene Liste dazu, «… (Stand von MK)», mit herkunft «… (<herkunft>)»). Ohne Wahl: 'both' –
+//     es geht nie etwas verloren.
 //   - eine Seite hat gelöscht, die andere geändert → Konflikt; ohne Wahl bleibt die geänderte Liste
 //   - Kopffeld auf beiden Seiten verschieden geändert → der Wert von hier gilt (wird gemeldet)
 // Ohne basis (Datei vor dieser Fassung geöffnet) gilt jede Liste, die verschieden ist, als Konflikt.
@@ -35,13 +36,26 @@ function pickStatus(lb, lm, lt) {
   if (sm.status !== st.status) return sm.status === 'abgegeben' ? { value: sm, from: 'mine' } : { value: st, from: 'theirs' };
   return st.abgegebenAm > sm.abgegebenAm ? { value: st, from: 'theirs' } : { value: sm, from: 'mine' };
 }
+// Konfliktkopie nochmals zusammenführen: Listen der Kopie, die hier schon als «… (<herkunft>)» daneben stehen, gelten
+// als übernommen – sonst käme bei jedem Mal eine weitere Doppelliste dazu
+export function withoutKept(mine, theirs, herkunft) {
+  const suffix = ` (${herkunft})`;
+  const strip = (b) => { const s = String(b || ''); return s.endsWith(suffix) ? s.slice(0, -suffix.length) : s; };
+  const norm = (l) => key({ ...l, id: '', bauteil: strip(l.bauteil) });
+  const kept = new Set(mine.projekt.listen.filter((l) => String(l.bauteil || '').endsWith(suffix)).map(norm));
+  if (!kept.size) return theirs;
+  const byId = new Map(mine.projekt.listen.map((l) => [l.id, l]));
+  const listen = theirs.projekt.listen.map((l) => (byId.has(l.id) && kept.has(norm(l)) ? byId.get(l.id) : l));
+  return { ...theirs, projekt: { ...theirs.projekt, listen } };
+}
+
 const listTitle = (l, i) => [l.listeNr || `Liste ${i + 1}`, l.bauteil].filter(Boolean).join(' · ');
 
 // Ergebnis { model, conflicts, fromTheirs, headFromTheirs, headKept, changed, overflow } (overflow: zusammen zu viele Listen)
 //   conflicts: [{ id, kind: 'beide' | 'geloescht-dort' | 'geloescht-hier', title }] (mit der Wahl aus choices)
 //   fromTheirs: Listen, die von dort übernommen wurden: [{ title, what: 'geaendert' | 'neu' | 'geloescht' }]
 //   headFromTheirs: Kopffelder, die von dort kommen; headKept: Kopffelder, bei denen beide geändert haben (hier gilt)
-export function mergeProject(basis, mine, theirs, { choices = {}, von = '' } = {}) {
+export function mergeProject(basis, mine, theirs, { choices = {}, von = '', herkunft = '' } = {}) {
   const b = basis ? sanitizeModel(basis) : null;
   const m = sanitizeModel(mine);
   const t = sanitizeModel(theirs);
@@ -84,7 +98,7 @@ export function mergeProject(basis, mine, theirs, { choices = {}, von = '' } = {
           else {
             const copy = JSON.parse(JSON.stringify(lt));
             copy.id = newId();
-            const who = von ? `Stand von ${von}` : 'Stand aus der Datei';
+            const who = herkunft || (von ? `Stand von ${von}` : 'Stand aus der Datei');
             copy.bauteil = `${lt.bauteil || lt.listeNr || 'Liste'} (${who})`.slice(0, 200);
             // beide behalten: jede Fassung mit ihrem eigenen Status
             decided.set(id, [lm, copy]);

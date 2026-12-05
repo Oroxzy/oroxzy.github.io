@@ -4,10 +4,10 @@
 // Was den Zustand der App braucht (Öffnen, Sperren, Bibliothek im Speicher), kommt über deps aus app.js.
 import { buildRows, search, filterRows, chipCounts, sortRows, groupRows, dateText, weightText, archiveSuggestions, defaultDir, ARCHIVE_AFTER_DAYS, PINNED_MAX } from './overview.js';
 import { parseTermin, terminBezug, terminText, terminLang, terminVorbei, datumKurz } from './termin.js';
-import { getAnsicht, setAnsicht, setAnsichtMany, mergeAnsicht, listTrash, restoreProject, deleteFromTrash, purgeTrash, duplicateModel, makeRecord, copyModel, pKey, TRASH_DAYS } from './library.js';
+import { getAnsicht, setAnsicht, setAnsichtMany, mergeAnsicht, listTrash, restoreProject, deleteFromTrash, purgeTrash, duplicateModel, makeRecord, copyModel, addToTrash, draftPending, pKey, tKey, TRASH_DAYS } from './library.js';
 import { kvGet, kvSet, kvList } from './storage.js';
 import { sanitizeModel } from './model.js';
-import { backupEntries, backupName, backupMarks, planImport, importSummary, importKind, BACKUP_INFO } from './backup.js';
+import { backupEntries, backupName, backupMarks, backupTrashDates, inTrashDir, contentKey, planImport, importSummary, importKind, BACKUP_INFO } from './backup.js';
 import { writeZip, readZip, text as zipText } from './zip.js';
 import { lockActive } from './folder.js';
 
@@ -252,11 +252,20 @@ export function createStartUi(d) {
     d.toast(`${ids.length === 1 ? '1 Projekt' : `${ids.length} Projekte`} archiviert.`, 8000, { action: { label: 'Rückgängig', run: async () => { ui.ansicht = await setAnsichtMany(ids, { archiviert: false }); d.broadcast({ type: 'ansicht' }); render(); } } });
   }
 
+  // «Weiter mit»: das offene Projekt; in einem neuen Tab (Übersicht vorne, noch nichts geladen) das zuletzt geöffnete
+  const continueTarget = () => { const cur = d.current(); return cur.hasContent ? cur : (d.candidate && d.candidate()) || null; };
   function renderContinue() {
-    const cur = d.current();
+    const t = continueTarget();
     const b = $('startContinue');
-    b.hidden = !cur.hasContent;
-    if (cur.hasContent) $('startContinueTitle').textContent = `«${cur.titel}»`;
+    b.hidden = !t;
+    if (t) $('startContinueTitle').textContent = `«${t.titel}»`;
+  }
+  function continueWork() {
+    const cur = d.current();
+    const c = !cur.hasContent && d.candidate ? d.candidate() : null;
+    if (!c) { leave(); return; }
+    const r = ui.rows.find((x) => x.id === c.id && !x.zweit) || { key: `lib:${c.id}`, id: c.id, objekt: c.titel };
+    openRow(r);
   }
 
   // Projekte, deren Stand in keiner Datei und in keiner Sicherung liegt: nicht als Datei gesichert (nur im Browser oder
@@ -382,6 +391,7 @@ export function createStartUi(d) {
     const lib = r.key.startsWith('lib:');
     const items = [['tab', 'In neuem Tab öffnen'], ['copy', 'Kopie anlegen'], ['tpl', 'Neues Projekt daraus (Vorlage)']];
     if (lib) items.push(['file', 'Als Datei speichern …']);
+    if (r.konflikt && r.ort === 'ordner' && !r.fehler) items.push(['merge-copy', 'Ins Original zusammenführen …']);
     if (!r.zweit) {
       items.push(r.angeheftet ? ['unpin', 'Nicht mehr anheften'] : ['pin', 'Anheften']);
       items.push(r.archiviert ? ['unarchive', 'Aus dem Archiv holen'] : ['archive', 'Archivieren']);
@@ -392,7 +402,8 @@ export function createStartUi(d) {
     el.setAttribute('role', 'menu');
     el.innerHTML = items.map(([a, label]) => `<button type="button" role="menuitem" data-row-act="${a}"${a === 'trash' ? ' class="st-del"' : ''}>${esc(label)}</button>`).join('')
       + (lib ? '' : '<p class="st-menu-note">Dateien im Team-Ordner löscht Eisenlister nicht (Papierkorb nur für Projekte im Browser).</p>')
-      + (r.zweit ? '<p class="st-menu-note">Gleiche interne Kennung wie ein anderes Projekt: Anheften und Archiv gelten nur dort.</p>' : '');
+      + (r.konflikt && r.ort === 'ordner' ? `<p class="st-menu-note">Vermutlich eine Konfliktkopie von «${esc(r.konflikt)}»: «Ins Original zusammenführen» nimmt ihre Listen dort auf, danach kann sie im Ordner gelöscht werden. Anheften und Archiv gelten nur beim Original.</p>`
+        : r.zweit ? '<p class="st-menu-note">Gleiche interne Kennung wie ein anderes Projekt: Anheften und Archiv gelten nur dort.</p>' : '');
     btn.parentNode.appendChild(el);
     btn.setAttribute('aria-expanded', 'true');
     ui.menu = { key, el };
@@ -416,6 +427,7 @@ export function createStartUi(d) {
       return;
     }
     if (act === 'file') { await d.saveRowFile(r); return; }
+    if (act === 'merge-copy') { await d.mergeCopy(r); return; }
     if (['pin', 'unpin', 'archive', 'unarchive'].includes(act)) {
       if (act === 'pin' && ui.rows.filter((x) => x.angeheftet).length >= PINNED_MAX) {
         d.toast(`Höchstens ${PINNED_MAX} Projekte lassen sich anheften – zuerst eines lösen (⋯ → «Nicht mehr anheften»).`, 7000);
@@ -487,7 +499,12 @@ export function createStartUi(d) {
       for (const r of recs) {
         try { clean.push({ ...r, model: sanitizeModel(r.model) }); } catch { /* kaputter Satz: überspringen */ }
       }
-      const entries = backupEntries(clean, { profile: d.profile(), ansicht: ui.ansicht, von: d.userName() });
+      // der Papierkorb kommt mit (Unterordner «Papierkorb/»): dort liegt oft gerade, was nur in diesem Browser war
+      const trash = [];
+      for (const { value } of await kvList('t:')) {
+        try { if (value && value.rec && value.rec.model) trash.push({ rec: { ...value.rec, model: sanitizeModel(value.rec.model) }, am: value.am || 0 }); } catch { /* kaputt: überspringen */ }
+      }
+      const entries = backupEntries(clean, { profile: d.profile(), ansicht: ui.ansicht, von: d.userName(), trash });
       const zip = await writeZip(entries);
       d.download(backupName(), new Blob([zip], { type: 'application/zip' }), 'application/zip');
       // je Projekt der gesicherte Stand (Zeit): daran misst der Hinweis «nur in diesem Browser», was seither dazukam
@@ -496,8 +513,9 @@ export function createStartUi(d) {
       await kvSet('sicherung', ui.sicherung);
       d.broadcast({ type: 'sicherung' });
       render();
-      const trash = (await listTrash()).length;
-      d.toast(`Sicherung mit ${clean.length === 1 ? '1 Projekt' : `${clean.length} Projekten`} erstellt – bitte im Download-Ordner nachsehen.${trash ? ` Der Papierkorb (${trash}) ist nicht dabei.` : ''} Zurückholen: hier «Dateien öffnen …» und die .zip wählen (oder hierher ziehen) – Neueres im Browser bleibt dabei erhalten.`, 12000);
+      // eine Position, die im Editor noch nicht übernommen ist, steht in keiner Datei
+      const drafts = clean.filter(draftPending).length;
+      d.toast(`Sicherung mit ${clean.length === 1 ? '1 Projekt' : `${clean.length} Projekten`}${trash.length ? ` und dem Papierkorb (${trash.length})` : ''} erstellt – bitte im Download-Ordner nachsehen.${drafts ? ` Nicht dabei: ${drafts === 1 ? 'eine Position' : `Positionen in ${drafts} Projekten`}, die im Editor noch nicht übernommen ${drafts === 1 ? 'ist' : 'sind'}.` : ''} Zurückholen: hier «Dateien öffnen …» und die .zip wählen (oder hierher ziehen) – Neueres im Browser bleibt dabei erhalten.`, 12000);
     } catch (error) {
       console.warn(error);
       d.toast('Die Sicherung liess sich nicht erstellen (Browser zu alt oder zu wenig Speicher). Einzelne Projekte lassen sich weiterhin als Datei speichern.', 10000);
@@ -517,6 +535,7 @@ export function createStartUi(d) {
     if (ui.busy || !items || !items.length) return;
     const files = [];
     const marks = {};
+    const trashDates = {};
     const skipped = [];
     let zips = 0;
     ui.busy = { cancel: false };
@@ -541,15 +560,15 @@ export function createStartUi(d) {
             const base = name.split('/').pop();
             // Beigaben von macOS («__MACOSX/», «._Name») sind keine Projekte
             if (name.startsWith('__MACOSX/') || base.startsWith('._') || base === '.DS_Store') continue;
-            if (base === BACKUP_INFO) Object.assign(marks, backupMarks(zipText(bytes)));
-            else if (importKind(base) === 'datei') files.push({ name: base, text: zipText(bytes), zip: true });
+            if (base === BACKUP_INFO) { const info = zipText(bytes); Object.assign(marks, backupMarks(info)); Object.assign(trashDates, backupTrashDates(info)); }
+            else if (importKind(base) === 'datei') files.push({ name: base, text: zipText(bytes), zip: true, trash: inTrashDir(name) });
             else if (importKind(base) === 'zip') inner++;
             else other++;
           }
           if (other || inner) skipped.push(`${file.name}: ${other + inner === 1 ? '1 andere Datei' : `${other + inner} andere Dateien`} übergangen${inner ? ` (davon ${inner} ZIP – bitte zuerst entpacken)` : ''}`);
         } else if (kind === 'datei' && file.name === BACKUP_INFO) {
           // entpackte Sicherung: Archiv- und Anheft-Marken
-          try { Object.assign(marks, backupMarks(await file.text())); } catch { /* unlesbar: ohne Marken */ }
+          try { const info = await file.text(); Object.assign(marks, backupMarks(info)); Object.assign(trashDates, backupTrashDates(info)); } catch { /* unlesbar: ohne Marken */ }
         } else if (kind === 'datei') {
           try {
             files.push({ name: file.name, text: await file.text(), handle: handle && handle.kind === 'file' ? handle : null, lastModified: file.lastModified || 0 });
@@ -572,9 +591,20 @@ export function createStartUi(d) {
         await report([], skipped);
         return;
       }
-      const steps = await planImport(files, (id) => kvGet(pKey(id)));
+      // Inhalt aller Projekte hier (ohne id): eine Datei ohne Datum, die schon als Kopie da ist, nicht nochmals kopieren
+      let contents = null;
+      const contentKnown = async (key) => {
+        if (!contents) {
+          contents = new Set();
+          for (const { value } of await kvList('p:')) {
+            try { if (value && value.model) contents.add(contentKey(sanitizeModel(value.model))); } catch { /* kaputt */ }
+          }
+        }
+        return contents.has(key);
+      };
+      const steps = await planImport(files, (id) => kvGet(pKey(id)), { contentKnown, trashLookup: (id) => kvGet(tKey(id)) });
       files.forEach((f, i) => { steps[i].lastModified = f.lastModified || 0; });
-      const done = await applyImport(steps);
+      const done = await applyImport(steps, trashDates);
       // Marken aus der Sicherung für die neu dazugekommenen Projekte
       const newMarks = Object.fromEntries(Object.entries(marks).filter(([id]) => done.added.has(id)));
       if (Object.keys(newMarks).length) {
@@ -596,18 +626,24 @@ export function createStartUi(d) {
     }
   }
 
-  async function applyImport(steps) {
+  async function applyImport(steps, trashDates = {}) {
     const ids = [];
     const added = new Set();
+    let trashed = 0;
     const n = steps.length;
     for (let i = 0; i < n; i++) {
       const s = steps[i];
       if (ui.busy.cancel) {
-        for (const t of steps.slice(i)) if (['neu', 'ersetzen', 'kopie'].includes(t.action)) t.action = 'abgebrochen';
+        for (const t of steps.slice(i)) if (['neu', 'ersetzen', 'kopie', 'papierkorb'].includes(t.action)) t.action = 'abgebrochen';
         break;
       }
       try {
-        if (['neu', 'ersetzen', 'kopie'].includes(s.action)) {
+        if (s.action === 'papierkorb') {
+          const t = (s.meta && Date.parse(s.meta.gespeichert)) || Date.now();
+          const rec = makeRecord({ model: s.model, geaendert: t, quelle: 'browser' });
+          if (await addToTrash(rec, trashDates[s.model.projekt.id] || Date.now())) trashed++;
+          else s.action = 'gleich';
+        } else if (['neu', 'ersetzen', 'kopie'].includes(s.action)) {
           const json = JSON.stringify(s.model);
           const t = (s.meta && Date.parse(s.meta.gespeichert)) || s.lastModified || Date.now();
           const asCopy = s.action === 'kopie';
@@ -635,6 +671,10 @@ export function createStartUi(d) {
       }
     }
     if (ids.length) await d.libraryChanged(ids);
+    if (trashed) {
+      ui.trash = await listTrash();
+      d.broadcast({ type: 'papierkorb' });
+    }
     return { ids, added };
   }
 
@@ -645,6 +685,8 @@ export function createStartUi(d) {
     for (const s of steps) {
       if (WHY[s.action]) lines.push(`${s.name}: ${WHY[s.action](s)}`);
       else if (s.pruefen) lines.push(`${s.name}: BenderPro-Liste – bitte prüfen (Haken, Biegerollen)`);
+      if (s.kopieDa) lines.push(`${s.name}: ohne Datum und schon als Kopie «… (aus Import)» da – übersprungen`);
+      if (s.action === 'papierkorb') lines.push(`${s.name}: lag beim Sichern im Papierkorb – wieder dort`);
       if (s.keepCopy && s.action === 'ersetzen') lines.push(`${s.name}: neuerer Stand übernommen; der bisherige aus dem Browser bleibt als Kopie «Browser-Stand»`);
     }
     lines.push(...skipped);
@@ -766,7 +808,7 @@ export function createStartUi(d) {
   // ---------- Ereignisse ----------
   function init() {
     $('projectsButton').addEventListener('click', () => { if (ui.open) leave(); else show(); });
-    $('startContinue').addEventListener('click', leave);
+    $('startContinue').addEventListener('click', continueWork);
     $('startNew').addEventListener('click', () => d.newProject());
     $('startOpen').addEventListener('click', async () => {
       const items = await d.pickFiles();
@@ -908,7 +950,7 @@ export function createStartUi(d) {
       if (ui.busy) { ui.busy.cancel = true; return; }
       if (inSearch && $('startSearch').value) { $('startSearch').value = ''; ui.query = ''; ui.sel = -1; ui.selKey = null; render(); return; }
       if (ui.view === 'trash') { ui.view = 'list'; render(); return; }
-      leave();
+      continueWork();
       return;
     }
     // Menü: Pfeiltasten, Pos1/Ende

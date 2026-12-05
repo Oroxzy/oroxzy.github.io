@@ -1,12 +1,23 @@
 // Sicherung aller Projekte als .zip und Import mehrerer Dateien (ohne DOM).
-// Die Sicherung ist ein gewöhnliches ZIP mit je Projekt einer .eisenliste (lesbar auch ohne die App), dem Profil und
-// eisenlister-sicherung.json (Datum, Projekte, Archiv- und Anheft-Marken). Wiederherstellen ist Zusammenführen:
+// Die Sicherung ist ein gewöhnliches ZIP mit je Projekt einer .eisenliste (lesbar auch ohne die App), dem Profil,
+// dem Papierkorb im Unterordner «Papierkorb/» und eisenlister-sicherung.json (Datum, Projekte, Archiv- und
+// Anheft-Marken, Löschdatum der Projekte im Papierkorb). Wiederherstellen ist Zusammenführen:
 // was im Browser neuer ist, bleibt; nichts wird ungefragt überschrieben, was nur hier liegt.
 import { serializeModel, serializeProfile, fileBaseName, parseFile, EXT_LIST, EXT_PROFILE } from './files.js';
 import { sanitizeModel } from './model.js';
+import { projectTitle } from './library.js';
 
 export const BACKUP_INFO = 'eisenlister-sicherung.json';
 export const BACKUP_FORMAT = 'eisenlister-sicherung';
+export const TRASH_DIR = 'Papierkorb';
+
+// Inhalt ohne id und ohne den Zusatz «(aus Import)» am Objekt: daran erkennt der Import, dass eine Datei ohne Datum
+// schon als Kopie da ist (sonst entstünde bei jedem Import derselben Datei eine Kopie mehr). Ohne Objekt heisst die
+// Kopie nach dem Titel (copyModel), darum dann der Titel
+export function contentKey(model) {
+  const p = model.projekt;
+  return JSON.stringify({ ...model, projekt: { ...p, id: '', objekt: String(p.objekt || projectTitle(model)).replace(/ \(aus Import\)$/, '') } });
+}
 
 // Dateiname der Sicherung: «Eisenlister-Sicherung 2026-12-05.zip»
 export function backupName(now = Date.now()) {
@@ -26,8 +37,8 @@ function uniqueName(rawBase, ext, used) {
 }
 
 // Einträge für writeZip (zip.js): records = Sätze der Bibliothek ({ model, geaendert, … }); in meta.gespeichert steht
-// die letzte Änderung – daran misst das Wiederherstellen, was neuer ist
-export function backupEntries(records, { profile = null, ansicht = {}, now = Date.now(), von = '' } = {}) {
+// die letzte Änderung – daran misst das Wiederherstellen, was neuer ist. trash: [{ rec, am }] aus dem Papierkorb
+export function backupEntries(records, { profile = null, ansicht = {}, now = Date.now(), von = '', trash = [] } = {}) {
   const used = new Set([BACKUP_INFO.toLowerCase()]);
   const entries = [];
   const projekte = [];
@@ -40,6 +51,15 @@ export function backupEntries(records, { profile = null, ansicht = {}, now = Dat
     entries.push([name, serializeModel(model, gespeichert || von ? { gespeichert, von } : null), rec.geaendert || 0]);
     const a = ansicht[id] || {};
     projekte.push({ id, datei: name, geaendert: gespeichert, ...(a.archiviert ? { archiviert: true } : {}), ...(a.angeheftet ? { angeheftet: true } : {}) });
+  }
+  for (const t of trash) {
+    const rec = t && t.rec;
+    if (!rec || !rec.model || !rec.model.projekt) continue;
+    const model = rec.model;
+    const name = uniqueName(`${TRASH_DIR}/${fileBaseName(model)}`, EXT_LIST, used);
+    const gespeichert = rec.geaendert ? new Date(rec.geaendert).toISOString() : '';
+    entries.push([name, serializeModel(model, gespeichert || von ? { gespeichert, von } : null), rec.geaendert || 0]);
+    projekte.push({ id: model.projekt.id, datei: name, geaendert: gespeichert, papierkorb: new Date(t.am || now).toISOString() });
   }
   if (profile) entries.push([uniqueName('Profil', EXT_PROFILE, used), serializeProfile(profile)]);
   entries.push([BACKUP_INFO, JSON.stringify({ format: BACKUP_FORMAT, v: 1, erstellt: new Date(now).toISOString(), projekte }, null, 1)]);
@@ -62,6 +82,25 @@ export function backupMarks(text) {
   }
 }
 
+// Löschdatum der Projekte, die beim Sichern im Papierkorb lagen: { [id]: ms }
+export function backupTrashDates(text) {
+  try {
+    const raw = JSON.parse(String(text).replace(/^\uFEFF/, ''));
+    if (!raw || raw.format !== BACKUP_FORMAT || !Array.isArray(raw.projekte)) return {};
+    const out = {};
+    for (const p of raw.projekte) {
+      const t = p && typeof p.id === 'string' && /^[\w-]{1,40}$/.test(p.id) ? Date.parse(p.papierkorb) : NaN;
+      if (Number.isFinite(t)) out[p.id] = t;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+// liegt der Eintrag einer ZIP im Unterordner «Papierkorb/»? (auch eine Ebene tiefer, falls neu gepackt)
+export const inTrashDir = (path) => String(path).split('/').slice(0, -1).some((part) => part.toLowerCase() === TRASH_DIR.toLowerCase());
+
 // gehört die Datei zum Import? (.eisenliste, .eisenprofil, .bprolist, Sicherung .zip)
 export const importKind = (name) => {
   const n = String(name || '').toLowerCase();
@@ -77,17 +116,21 @@ export const importKind = (name) => {
 //   ersetzen  die Datei ist neuer als der Stand im Browser; keepCopy: der Browser-Stand liegt in keiner Datei und
 //             bleibt als Kopie
 //   aelter    der Browser-Stand ist neuer (überspringen, melden)
-//   kopie     anderer Inhalt, aber kein Datum in der Datei: als Kopie (nichts geht verloren)
+//   kopie     anderer Inhalt, aber kein Datum in der Datei: als Kopie (nichts geht verloren); liegt dieselbe Kopie
+//             schon da (contentKnown), gleich mit kopieDa
+//   papierkorb aus dem Papierkorb der Sicherung (f.trash): wieder in den Papierkorb, wenn es die id hier nicht gibt
 //   profil    ein Profil (.eisenprofil): nicht hier, sondern unter «Profil» laden
 //   fehler    nicht lesbar
 // Beim Ausführen kommen dazu: offen (in einem Tab offen, nicht ersetzt) und abgebrochen.
-// .bprolist (BenderPro) wird immer neu angelegt und bekommt pruefen = true («bitte prüfen»: Haken, Rollen)
-export async function planImport(files, lookup) {
+// .bprolist (BenderPro) wird immer neu angelegt und bekommt pruefen = true («bitte prüfen»: Haken, Rollen).
+// contentKnown(key): gibt es ein Projekt mit diesem Inhalt (contentKey)? trashLookup(id): Eintrag im Papierkorb
+export async function planImport(files, lookup, { contentKnown = null, trashLookup = null } = {}) {
   const planned = new Map(); // id → { json, t } aus diesem Import
+  const copies = new Set(); // Inhalt der Kopien aus diesem Import
   const steps = [];
   for (const f of files) {
     // zip: aus einer Sicherung – der Stand steht in keiner verknüpften Datei
-    const step = { name: f.name, action: 'fehler', model: null, meta: null, notes: [], error: '', handle: f.handle || null, keepCopy: false, pruefen: false, zip: Boolean(f.zip) };
+    const step = { name: f.name, action: 'fehler', model: null, meta: null, notes: [], error: '', handle: f.handle || null, keepCopy: false, pruefen: false, zip: Boolean(f.zip), trash: Boolean(f.trash) };
     steps.push(step);
     let result;
     try {
@@ -125,9 +168,25 @@ export async function planImport(files, lookup) {
         known = { json: recJson, t: rec.geaendert || 0, saved: typeof rec.saved === 'string' && rec.saved === JSON.stringify(rec.model) };
       }
     }
+    if (step.trash) {
+      // aus dem Papierkorb der Sicherung: nur, wenn es das Projekt hier noch nirgends gibt
+      const there = known || (trashLookup && (await trashLookup(id)));
+      step.action = there ? 'gleich' : 'papierkorb';
+      if (!there) planned.set(id, { json, t, saved: false });
+      continue;
+    }
     if (!known) step.action = 'neu';
     else if (known.json === json) step.action = 'gleich';
-    else if (!t) step.action = 'kopie';
+    else if (!t) {
+      const ck = contentKey(model);
+      if (copies.has(ck) || (contentKnown && (await contentKnown(ck)))) {
+        step.action = 'gleich';
+        step.kopieDa = true;
+      } else {
+        step.action = 'kopie';
+        copies.add(ck);
+      }
+    }
     else if (t > known.t) {
       step.action = 'ersetzen';
       step.keepCopy = !earlier && !known.saved;
@@ -148,6 +207,7 @@ export function importSummary(steps) {
   if (n('gleich')) parts.push(`${n('gleich')} schon vorhanden`);
   if (n('aelter')) parts.push(`${n('aelter')} im Browser neuer`);
   if (n('kopie')) parts.push(`${n('kopie')} als Kopie`);
+  if (n('papierkorb')) parts.push(`${n('papierkorb')} in den Papierkorb`);
   if (n('offen')) parts.push(`${n('offen')} gerade offen, nicht ersetzt`);
   if (n('abgebrochen')) parts.push(`${n('abgebrochen')} abgebrochen`);
   if (n('profil')) parts.push(`${n('profil')} Profil übersprungen`);

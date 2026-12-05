@@ -1,6 +1,6 @@
 // Tests Zusammenführen zweier Stände (merge.js): je Liste, Projektkopf je Feld, Konflikte mit Wahl
 import { createModel, createListe, sanitizeModel } from './model.js';
-import { mergeProject } from './merge.js';
+import { mergeProject, withoutKept } from './merge.js';
 
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
@@ -82,6 +82,24 @@ export function testGroups() {
   // ohne Basis: verschiedene Listen = Konflikt, nichts geht verloren
   r = mergeProject(null, m2, t2);
   checks.push({ ok: r.conflicts.length === 1 && r.model.projekt.listen.length === 4, text: 'Ohne Basis (Datei vor dem Team-Ordner geöffnet): Unterschiede als Konflikt, beide bleiben' });
+  // Konfliktkopie ins Original: ohne Basis; «Beide behalten» nennt die Herkunft, nur dort vorhandene Listen kommen dazu
+  const cm = clone(m2);
+  const ct = clone(t2);
+  ct.projekt.listen.push(createListe({ listeNr: 'B-009', bauteil: 'Nur in der Kopie' }));
+  ct.projekt.adresse = 'Andere Adresse';
+  r = mergeProject(null, cm, ct, { herkunft: 'Stand aus der Kopie' });
+  const dup = r.model.projekt.listen.filter((l) => l.bauteil.endsWith(' (Stand aus der Kopie)'));
+  checks.push({
+    ok: r.conflicts.length === 1 && r.conflicts[0].kind === 'beide' && dup.length === 1 && r.model.projekt.listen.some((l) => l.bauteil === 'Nur in der Kopie') && r.fromTheirs.some((x) => x.what === 'neu') && r.headKept.includes('adresse') && r.model.projekt.adresse === cm.projekt.adresse,
+    text: 'Konfliktkopie: verschiedene Liste fragt (beide behalten heisst «… (Stand aus der Kopie)»), Liste nur in der Kopie kommt dazu, im Kopf gilt das Original',
+  });
+  const once = mergeProject(null, cm, ct, { herkunft: 'Stand aus der Kopie', choices: { [r.conflicts[0].id]: 'both' } }).model;
+  const twice = mergeProject(null, once, withoutKept(once, ct, 'Stand aus der Kopie'), { herkunft: 'Stand aus der Kopie' });
+  const plain = mergeProject(null, cm, withoutKept(cm, ct, 'Stand aus der Kopie'), { herkunft: 'Stand aus der Kopie' });
+  checks.push({
+    ok: !twice.changed && !twice.conflicts.length && twice.model.projekt.listen.length === once.projekt.listen.length && plain.conflicts.length === 1,
+    text: 'Konfliktkopie zweimal zusammengeführt: keine neue Frage und keine zweite Doppelliste (beim ersten Mal wird gefragt)',
+  });
   r = mergeProject(b, clone(b), clone(b));
   checks.push({ ok: !r.changed && !r.conflicts.length && !r.fromTheirs.length && r.model.projekt.id === b.projekt.id, text: 'Gleiche Stände: nichts zu tun, id bleibt' });
   return [{ title: 'Zusammenführen (Team-Ordner)', checks }];

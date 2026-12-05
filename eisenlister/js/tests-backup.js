@@ -1,10 +1,10 @@
 // Tests Sicherung (.zip) und Import mehrerer Dateien (backup.js)
 import { createModel, createPosition, sanitizeModel } from './model.js';
-import { makeRecord } from './library.js';
+import { makeRecord, copyModel } from './library.js';
 import { serializeModel, serializeProfile, createProfile, parseFile } from './files.js';
 import { writeZip, readZip, text, utf8 } from './zip.js';
 import { fileBaseName } from './files.js';
-import { backupEntries, backupMarks, backupName, planImport, importSummary, importKind, BACKUP_INFO } from './backup.js';
+import { backupEntries, backupMarks, backupName, planImport, importSummary, importKind, BACKUP_INFO, contentKey, backupTrashDates, inTrashDir } from './backup.js';
 
 const project = (objekt, extra = {}) => {
   const m = createModel();
@@ -124,5 +124,53 @@ export async function testGroups() {
   checks.push({ ok: en[0] === 'Haus ä.eisenliste' && en[1] === 'Haus ä (2).eisenliste' && [...longName].length === 80 && longName.endsWith('😀'), text: 'Sicherung: Namen in NFC (ä einmal, nicht zweimal unsichtbar verschieden), gekürzt nach Zeichen' });
   const fromZip = await planImport([{ name: 'z.eisenliste', text: serializeModel(project('Aus ZIP')), zip: true }], () => undefined);
   checks.push({ ok: fromZip[0].action === 'neu' && fromZip[0].zip === true, text: 'Import aus einer Sicherung: als solcher markiert (gilt danach nicht als «als Datei gesichert»)' });
+
+  // ---------- Offene Punkte: Datei ohne Datum nur einmal als Kopie ----------
+  const nd = project('Ohne Datum 2');
+  nd.projekt.listen[0].positionen.push(createPosition({ pos: 1, stk: 3 }));
+  const ndCopy = copyModel(nd, 'aus Import');
+  const ndOther = sanitizeModel(JSON.parse(JSON.stringify(nd)));
+  ndOther.projekt.listen[0].positionen[0].stk = 4;
+  const untitled = project('');
+  const untitledCopy = copyModel(untitled, 'aus Import');
+  checks.push({
+    ok: contentKey(ndCopy) === contentKey(nd) && contentKey(ndOther) !== contentKey(nd) && contentKey(untitledCopy) === contentKey(untitled) && ndCopy.projekt.id !== nd.projekt.id,
+    text: 'Import: eine Kopie «(aus Import)» hat denselben Inhalt wie die Datei (ohne id und Zusatz, auch ohne Objekt)',
+  });
+  const ndKnown = new Map([[nd.projekt.id, makeRecord({ model: sanitizeModel({ ...nd, projekt: { ...nd.projekt, objekt: 'Im Browser weiter' } }), geaendert: 100, saved: null })]]);
+  const ndFile = { name: 'ohne-datum.eisenliste', text: serializeModel(nd) };
+  const ndFirst = await planImport([ndFile], async (id) => ndKnown.get(id), { contentKnown: async () => false });
+  const ndAgain = await planImport([ndFile], async (id) => ndKnown.get(id), { contentKnown: async (k) => k === contentKey(ndCopy) });
+  const ndTwice = await planImport([ndFile, { ...ndFile, name: 'ohne-datum (2).eisenliste' }], async (id) => ndKnown.get(id));
+  checks.push({
+    ok: ndFirst[0].action === 'kopie' && ndAgain[0].action === 'gleich' && ndAgain[0].kopieDa === true && ndTwice.map((s) => s.action).join(',') === 'kopie,gleich' && ndTwice[1].kopieDa === true,
+    text: 'Import: Datei ohne Datum wird einmal als Kopie angelegt; beim nächsten Import (oder doppelt im selben) übersprungen',
+  });
+
+  // ---------- Offene Punkte: Papierkorb in der Sicherung ----------
+  const live = project('Im Browser');
+  const gone = project('Weggeworfen');
+  const goneAm = Date.parse('2026-11-30T12:00:00.000Z');
+  const tEntries = backupEntries([makeRecord({ model: live, geaendert: 1000 })], { trash: [{ rec: makeRecord({ model: gone, geaendert: 2000 }), am: goneAm }], now: Date.parse('2026-12-05T08:00:00.000Z') });
+  const tNames = tEntries.map(([n]) => n);
+  const tInfo = tEntries.find(([n]) => n === BACKUP_INFO)[1];
+  const tDates = backupTrashDates(tInfo);
+  checks.push({
+    ok: tNames.join('|') === `Im Browser.eisenliste|Papierkorb/Weggeworfen.eisenliste|${BACKUP_INFO}` && tDates[gone.projekt.id] === goneAm && !(live.projekt.id in tDates) && Object.keys(backupTrashDates('kaputt')).length === 0,
+    text: 'Sicherung: Papierkorb im Unterordner «Papierkorb/», mit Löschdatum in der Übersicht',
+  });
+  checks.push({
+    ok: inTrashDir('Papierkorb/a.eisenliste') && inTrashDir('Sicherung/papierkorb/a.eisenliste') && !inTrashDir('a.eisenliste') && !inTrashDir('Papierkorb.eisenliste') && !inTrashDir('x/Papierkorb.eisenliste'),
+    text: 'Sicherung: Einträge im Ordner «Papierkorb» werden erkannt (auch eine Ebene tiefer), nicht am Dateinamen',
+  });
+  const tBack = await readZip(await writeZip(tEntries));
+  const tFiles = [...tBack].filter(([n]) => n.endsWith('.eisenliste')).map(([n, bytes]) => ({ name: n, text: text(bytes), zip: true, trash: inTrashDir(n) }));
+  const tEmpty = await planImport(tFiles, async () => undefined, { trashLookup: async () => undefined });
+  const tHere = await planImport(tFiles, async (id) => (id === gone.projekt.id ? makeRecord({ model: gone }) : undefined), { trashLookup: async () => undefined });
+  const tInBin = await planImport(tFiles, async () => undefined, { trashLookup: async (id) => (id === gone.projekt.id ? { am: 1 } : undefined) });
+  checks.push({
+    ok: tEmpty.map((s) => s.action).join(',') === 'neu,papierkorb' && tHere[1].action === 'gleich' && tInBin[1].action === 'gleich' && importSummary(tEmpty) === '1 importiert · 1 in den Papierkorb',
+    text: `Wiederherstellen: Papierkorb der Sicherung kommt wieder in den Papierkorb, nur wenn es das Projekt hier nirgends gibt («${importSummary(tEmpty)}»)`,
+  });
   return [{ title: 'Sicherung und Import', checks }];
 }

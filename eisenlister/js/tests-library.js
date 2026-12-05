@@ -3,7 +3,7 @@
 // (tests.html) schrieben sie sonst in die echte Bibliothek.
 import { createModel, sanitizeModel, createPosition } from './model.js';
 import { exampleModel } from './example.js';
-import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, pKey, iKey, dKey, tKey, INDEX_VERSION, duplicateModel, trashProject, restoreProject, listTrash, deleteFromTrash, purgeTrash, getAnsicht, setAnsicht, mergeAnsicht, TRASH_DAYS } from './library.js';
+import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, pKey, iKey, dKey, tKey, INDEX_VERSION, duplicateModel, trashProject, restoreProject, listTrash, deleteFromTrash, purgeTrash, getAnsicht, setAnsicht, mergeAnsicht, TRASH_DAYS, draftKey, draftPending, addToTrash } from './library.js';
 import { kvGet, kvList, kvSetMany, saveProject, storageLost } from './storage.js';
 
 const example = () => sanitizeModel(exampleModel({ today: '05.12.2026' }));
@@ -54,6 +54,18 @@ export async function testGroups() {
       && tpl.projekt.listen.every((l, i) => l.art === src.projekt.listen[i].art && l.bauteil === src.projekt.listen[i].bauteil && !l.positionen.length && !l.matten.length && !l.zubehoer.length && !l.revisionen.length && !l.listeNr && l.id !== src.projekt.listen[i].id)
       && l0.liefertermin === '' && l0.beton === '' && l0.datum === todayText && tpl.projekt.objekt.endsWith('(neu)'),
     text: 'Vorlage: Kopf und Listen (Art, Bauteil) ohne Positionen, Matten, Revisionen; Liefertermin und Beton leer, Datum heute',
+  });
+
+  // ---------- Position im Editor (Meldung nach der Sicherung) ----------
+  const dm = named('Entwurf');
+  dm.projekt.listen[0].positionen.push(createPosition({ pos: 1, stk: 5 }));
+  const dp = dm.projekt.listen[0].positionen[0];
+  const blank = { pos: 2, stk: 1, ds: 10, rolle: '', form: { schenkel: [] }, bemerkung: '' };
+  checks.push({
+    ok: !draftPending(makeRecord({ model: dm })) && !draftPending({ model: dm, draft: blank, draftBase: draftKey(blank) })
+      && draftPending({ model: dm, draft: { ...blank, stk: 9 }, draftBase: draftKey(blank) })
+      && !draftPending({ model: dm, draft: { ...dp }, editingId: dp.id }) && draftPending({ model: dm, draft: { ...dp, stk: 6 }, editingId: dp.id }),
+    text: 'Sicherung: eine nicht übernommene Position im Editor wird erkannt (neue und geänderte), eine leere nicht',
   });
 
   if (typeof indexedDB !== 'undefined') return [{ title: 'Bibliothek im Browser', checks }];
@@ -208,6 +220,20 @@ export async function testGroups() {
   await mergeAnsicht({ p3: { archiviert: true, angeheftet: false } });
   const a4 = await getAnsicht();
   checks.push({ ok: a4.p1.angeheftet && a4.p3.archiviert, text: 'Marken aus einer Sicherung kommen dazu, vorhandene bleiben' });
+  // ---------- Papierkorb aus einer Sicherung ----------
+  await clearMemory();
+  const binRec = makeRecord({ model: named('Aus der Sicherung'), geaendert: 1000 });
+  const binId = binRec.model.projekt.id;
+  const added = await addToTrash(binRec, 5000);
+  const addedTwice = await addToTrash(binRec, 6000);
+  const binList = await listTrash();
+  const liveRec = makeRecord({ model: named('Schon da') });
+  await kvSetMany([[pKey(liveRec.model.projekt.id), liveRec]]);
+  const notAdded = await addToTrash(liveRec, 5000);
+  checks.push({
+    ok: added && !addedTwice && !notAdded && binList.length === 1 && binList[0].id === binId && (await kvGet(tKey(binId))).am === 5000 && !(await kvGet(tKey(liveRec.model.projekt.id))),
+    text: 'Papierkorb aus der Sicherung: kommt wieder hinein, mit Löschdatum; nicht doppelt und nicht, wenn das Projekt da ist',
+  });
   await clearMemory();
   return [{ title: 'Bibliothek im Browser', checks }];
 }
