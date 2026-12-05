@@ -17,7 +17,8 @@ import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createPro
 import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
 import { renderPrint } from './print.js';
-import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg } from './revision.js';
+import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg, contentStamp, changedSinceIssue } from './revision.js';
+import { parseTermin, terminText, terminLang, terminVorbei, datumKurz, heuteIso } from './termin.js';
 import { evalExpr, isExpression, barsFromSpacing, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull } from './inputs.js';
 import { exampleModel } from './example.js';
 import { sshvFigure, figureText, SSHV_SOURCE } from './figure.js';
@@ -111,7 +112,8 @@ const startUi = createStartUi({
   foldersReady: () => team.ready || null, // Zwischenspeicher der Team-Ordner geladen (sonst stünden Ordnerprojekte kurz als «nur im Browser» da)
   hintTab: () => HINT_TAB,
   current: () => ({ id: state.model.projekt.id, titel: projectTitle(state.model, state.listIndex), hasContent: hasContent() }),
-  openRow: (r) => openRow(r),
+  openRow: (r, opts) => openRow(r, opts),
+  openList: (i) => openList(i),
   modelFor: (r) => modelForRow(r),
   addProject: (m) => addProject(m),
   openNew: (m, note) => openNewModel(m, note),
@@ -503,8 +505,14 @@ function scheduleAutosave() {
 
 // draftOnly = nur der Entwurf hat sich geändert (das Modell-JSON bleibt gültig)
 function committed(key = null, { draftOnly = false } = {}) {
+  const before = history.current;
   if (!draftOnly) { modelChanged(); state.geaendert = Date.now(); }
   history.record(snapshot(), key);
+  if (!draftOnly) {
+    checkIssued(before);
+    // Zellen-Änderungen bauen den Listenkopf nicht neu: Hinweis «seither geändert» hier nachführen
+    if (liste().status === 'abgegeben' || !$('statusNote').hidden) renderStatus();
+  }
   scheduleAutosave();
   updateChrome();
 }
@@ -610,11 +618,13 @@ function renderHeadFields() {
     if (document.activeElement !== el) el.value = obj[key] || '';
   });
   renderHeadSummary();
+  renderStatus();
 }
 
 function renderHeadSummary() {
   const l = liste();
-  const text = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' · ');
+  const ab = l.status === 'abgegeben' ? `abgegeben${l.abgegebenAm ? ` ${datumKurz(l.abgegebenAm)}` : ''}` : '';
+  const text = [l.listeNr, state.model.projekt.objekt || l.bauteil, ab].filter(Boolean).join(' · ');
   $('headSummary').textContent = text;
 }
 
@@ -627,7 +637,8 @@ function initHeadFields() {
       obj[key] = el.value;
       committed(`field:${el.dataset.field}`);
       renderHeadSummary();
-      if (/^liste\.(listeNr|bauteil|rev|beton)$/.test(el.dataset.field)) {
+      if (el.dataset.field === 'liste.liefertermin') renderTerminHint();
+      if (/^liste\.(listeNr|bauteil|rev|beton|liefertermin)$/.test(el.dataset.field)) {
         clearTimeout(headListTimer);
         headListTimer = setTimeout(renderLists, 150); // nicht bei jedem Zeichen alle Listen neu rechnen
       }
@@ -638,6 +649,123 @@ function initHeadFields() {
     };
     el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
   });
+}
+
+// ---------- Status der Liste (In Arbeit / Abgegeben) ----------
+const listName = (l, i = state.listIndex) => l.listeNr || l.bauteil || `Liste ${i + 1}`;
+const issueAsked = new Set(); // Listen-ids: in dieser Sitzung schon gefragt («Ohne Revision ändern» fragt nicht mehr)
+
+// Liste (nach id) abgeben oder zurück in Arbeit; ein Schritt im Verlauf
+function setIssued(listId, on) {
+  const i = state.model.projekt.listen.findIndex((l) => l.id === listId);
+  if (i < 0) return;
+  changeModel((m) => {
+    const l = m.projekt.listen[i];
+    l.status = on ? 'abgegeben' : '';
+    l.abgegebenAm = on ? heuteIso() : '';
+    l.abgabeStand = on ? contentStamp(l) : '';
+  });
+  issueAsked.delete(listId);
+  renderStatus();
+  const l = state.model.projekt.listen[i];
+  toast(on ? `Liste «${listName(l, i)}» als abgegeben markiert (${datumKurz(l.abgegebenAm)}). Strg+Z nimmt es zurück.` : `Liste «${listName(l, i)}» ist wieder in Arbeit.`);
+}
+
+function toggleIssued(i) {
+  const l = state.model.projekt.listen[i];
+  if (l) setIssued(l.id, l.status !== 'abgegeben');
+}
+
+// Status in der Projekttabelle: Knopf zum Umschalten (Termin der offenen Listen gleich daneben)
+function statusChip(l, i) {
+  if (l.status === 'abgegeben') {
+    const changed = changedSinceIssue(l);
+    return `<button type="button" class="status-chip on${changed ? ' changed' : ''}" data-status-toggle="${i}" title="Abgegeben${l.abgegebenAm ? ` am ${datumKurz(l.abgegebenAm)}` : ''}${changed ? ' – seither geändert, ohne Revision' : ''}. Antippen: wieder in Arbeit">✓ ${esc(datumKurz(l.abgegebenAm) || 'abgegeben')}${changed ? ' Δ' : ''}</button>`;
+  }
+  const t = parseTermin(l.liefertermin);
+  const late = terminVorbei(t);
+  return `<button type="button" class="status-chip" data-status-toggle="${i}" title="In Arbeit${t ? ` – Liefertermin ${terminLang(t)}` : ''}. Antippen: als abgegeben markieren">in Arbeit</button>${t ? ` <span class="list-termin${late ? ' late' : ''}">${esc(terminText(t))}</span>` : ''}`;
+}
+
+// Kopf: Umschalter, Datum, Hinweis «seither geändert», erkannter Liefertermin
+function renderStatus() {
+  const l = liste();
+  const ab = l.status === 'abgegeben';
+  $('statusField').querySelectorAll('[data-status]').forEach((b) => b.setAttribute('aria-pressed', String((b.dataset.status === 'abgegeben') === ab)));
+  $('statusDateLabel').hidden = !ab;
+  if (ab && document.activeElement !== $('abgegebenAmInput')) $('abgegebenAmInput').value = l.abgegebenAm || '';
+  const changed = changedSinceIssue(l);
+  $('statusNote').hidden = !changed;
+  if (changed) $('statusNoteText').textContent = `Abgegeben am ${datumKurz(l.abgegebenAm) || '…'} und seither geändert – ohne Revision.`;
+  renderTerminHint();
+}
+
+function renderTerminHint() {
+  const v = String(liste().liefertermin || '').trim();
+  const t = parseTermin(v);
+  const el = $('terminHint');
+  el.textContent = !v ? '' : t ? `→ ${terminLang(t)}` : 'kein Datum erkannt – zählt nicht für «Termin bald»';
+  el.classList.toggle('none', Boolean(v) && !t);
+}
+
+// nach einer Änderung (committed): ist die offene Liste abgegeben und hat diese Änderung ihren Inhalt verändert,
+// einmal je Liste und Sitzung eine Revision vorschlagen. before = Stand vor der Änderung (aus dem Verlauf): Grundlage
+// der Revision, so trägt schon diese Änderung das Dreieck
+function checkIssued(before) {
+  const l = liste();
+  if (issueAsked.has(l.id) || !changedSinceIssue(l)) return;
+  let prev = null;
+  try { prev = JSON.parse(before).model.projekt.listen.find((x) => x.id === l.id) || null; } catch { prev = null; }
+  if (!prev || contentStamp(prev) === contentStamp(l)) return; // nur Kopf geändert (oder ohne Vorstand)
+  issueAsked.add(l.id);
+  const basis = { positionen: prev.positionen || [], matten: prev.matten || [], zubehoer: prev.zubehoer || [] };
+  setTimeout(() => askIssued(l.id, basis), 0);
+}
+
+async function askIssued(listId, basis) {
+  const l = liste();
+  if (l.id !== listId || !changedSinceIssue(l)) return; // inzwischen rückgängig gemacht oder andere Liste
+  const { index } = nextFreeRev(l);
+  const choice = await askChoice({
+    title: `Liste «${listName(l)}» ist abgegeben`,
+    text: `Abgegeben am ${datumKurz(l.abgegebenAm) || '…'} – die Biegerei hat diesen Stand vielleicht schon. Für die Änderung Revision ${index} anlegen? Geänderte und neue Positionen bekommen dann das Dreieck ${index}, in der Liste, im Druck, in Excel und CSV.`,
+    choices: [{ value: 'rev', label: `Revision ${index} anlegen`, primary: true }, { value: 'keep', label: 'Ohne Revision ändern' }, { value: 'undo', label: 'Rückgängig' }],
+  });
+  if (liste().id !== listId) return;
+  if (choice === 'undo') {
+    undo();
+    issueAsked.delete(listId);
+    return;
+  }
+  if (choice === 'rev') addRevision({ index, datum: todayText(), text: '', gez: liste().gez || '' }, basis);
+}
+
+// nach Druck und Export (PDF, ABS, Excel): anbieten, die offene Liste als abgegeben zu markieren
+let offeredAt = 0;
+function offerIssue() {
+  const l = liste();
+  if (l.status === 'abgegeben' || !(l.art === 'matten' ? l.matten.length : l.positionen.length)) return;
+  if (Date.now() - offeredAt < 4000) return; // Druck: nach window.print() und afterprint nur einmal
+  offeredAt = Date.now();
+  const id = l.id;
+  toast(`Liste «${listName(l)}» abgegeben?`, 12000, { action: { label: 'Als abgegeben markieren', run: () => setIssued(id, true) } });
+}
+
+function initStatus() {
+  $('statusField').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-status]');
+    if (!b) return;
+    const on = b.dataset.status === 'abgegeben';
+    if (on === (liste().status === 'abgegeben')) return;
+    setIssued(liste().id, on);
+  });
+  $('abgegebenAmInput').addEventListener('change', () => {
+    const v = $('abgegebenAmInput').value;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(v) || liste().status !== 'abgegeben') { renderStatus(); return; }
+    changeModel((m) => { m.projekt.listen[state.listIndex].abgegebenAm = v; });
+  });
+  $('statusRevButton').addEventListener('click', newRevision);
+  $('statusReissueButton').addEventListener('click', () => setIssued(liste().id, true));
 }
 
 // ---------- Editor: Formkacheln, Felder ----------
@@ -1377,13 +1505,14 @@ function renderLists() {
     const gCell = withG ? `<td class="num${gehaltHinweis(g) ? ' warn' : ''}"${g.m3 ? ` title="${esc(`${fixed(g.kg, 2)} kg / ${fixed(g.m3, 2)} m³ Beton`)}"` : ''}>${g.kgm3 !== null ? fixed(g.kgm3, 1) : ''}</td>` : '';
     return `<tr data-list="${i}" class="${cur ? 'list-cur' : ''}" tabindex="0" title="${cur ? 'Offene Liste' : 'Liste öffnen'}">`
       + `<td class="list-mark">${cur ? '●' : ''}</td><td>${esc(l.listeNr || `Liste ${i + 1}`)}${mat ? '<span class="list-art" title="Mattenliste">Matten</span>' : ''}</td><td>${esc(l.bauteil || '–')}</td>`
-      + `<td class="num">${mat ? l.matten.length : l.positionen.length}</td><td class="num">${fixed(s.totalKg, 1)}</td>${gCell}<td class="num">${esc(l.rev || '')}</td></tr>`;
+      + `<td class="num">${mat ? l.matten.length : l.positionen.length}</td><td class="num">${fixed(s.totalKg, 1)}</td>${gCell}<td class="num">${esc(l.rev || '')}</td><td class="list-status">${statusChip(l, i)}</td></tr>`;
   });
+  const nAb = all.filter((l) => l.status === 'abgegeben').length;
   const nPos = all.reduce((n, l) => n + (l.art === 'matten' ? l.matten.length : l.positionen.length), 0);
   const ohne = pg.ohne ? ` – ${pg.ohne} Liste${pg.ohne === 1 ? '' : 'n'} ohne eigenes Volumen mitgezählt` : '';
   const gFoot = withG ? `<td class="num${gehaltHinweis(pg) ? ' warn' : ''}" title="${esc(`Projekt: ${fixed(pg.kg, 2)} kg Stahl aller Listen / ${fixed(pg.m3, 2)} m³ Beton${ohne}`)}">${fixed(pg.kgm3, 1)}</td>` : '';
-  $('listsTable').innerHTML = `<thead><tr><th></th><th>Liste</th><th>Bauteil</th><th class="num">Pos.</th><th class="num">kg</th>${withG ? '<th class="num" title="Bewehrungsgehalt: kg Stahl je m³ Beton">kg/m³</th>' : ''}<th class="num">rev.</th></tr></thead><tbody>${rows.join('')}</tbody>`
-    + (all.length > 1 ? `<tfoot><tr><td></td><td colspan="2">Projekt total</td><td class="num">${nPos}</td><td class="num">${fixed(total, 1)}</td>${gFoot}<td></td></tr></tfoot>` : '');
+  $('listsTable').innerHTML = `<thead><tr><th></th><th>Liste</th><th>Bauteil</th><th class="num">Pos.</th><th class="num">kg</th>${withG ? '<th class="num" title="Bewehrungsgehalt: kg Stahl je m³ Beton">kg/m³</th>' : ''}<th class="num">rev.</th><th>Status</th></tr></thead><tbody>${rows.join('')}</tbody>`
+    + (all.length > 1 ? `<tfoot><tr><td></td><td colspan="2">Projekt total</td><td class="num">${nPos}</td><td class="num">${fixed(total, 1)}</td>${gFoot}<td></td><td class="list-status">${nAb ? `${nAb} von ${all.length} abgegeben` : ''}</td></tr></tfoot>` : '');
   renderBetonOut();
   // mit mehreren Listen aufgeklappt, solange man die Karte nicht selbst zugeklappt hat
   if (all.length > 1 && !$('projectCard').dataset.userToggled) $('projectCard').open = true;
@@ -1466,10 +1595,13 @@ async function deleteList() {
 
 function initLists() {
   $('listsTable').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-status-toggle]');
+    if (b) { toggleIssued(Number(b.dataset.statusToggle)); return; }
     const tr = event.target.closest('tr[data-list]');
     if (tr) openList(Number(tr.dataset.list));
   });
   $('listsTable').addEventListener('keydown', (event) => {
+    if (event.target.closest('[data-status-toggle]')) return; // Enter/Leertaste drückt den Knopf, öffnet nicht die Liste
     const tr = event.target.closest('tr[data-list]');
     if (tr && (event.key === 'Enter' || event.key === ' ')) { event.preventDefault(); openList(Number(tr.dataset.list)); }
   });
@@ -2257,25 +2389,49 @@ const todayText = () => {
   return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
 };
 
-function initRevisions() {
-  $('newRevButton').addEventListener('click', async () => {
-    const l = liste();
-    if (!(l.art === 'matten' ? l.matten.length : l.positionen.length)) { toast('Die Liste hat noch keine Positionen – eine Revision braucht einen Stand.'); return; }
-    if (l.revisionen.length >= LIMITS.revisionen) { toast(`Höchstens ${LIMITS.revisionen} Revisionen pro Liste.`); return; }
-    const used = new Set(l.revisionen.map((r) => r.index));
-    let index = nextRevIndex(l.revisionen.length ? l.revisionen[l.revisionen.length - 1].index : l.rev);
-    while (used.has(index)) index = nextRevIndex(index);
-    const answer = await askRevision({ index, datum: todayText(), gez: l.gez || '' }, used);
-    if (!answer) return;
-    if (used.has(answer.index)) return; // der Dialog lässt das nicht zu
-    changeModel((m) => {
-      const list = m.projekt.listen[state.listIndex];
-      list.revisionen.push(createRevision(list, { ...answer, id: newId() }));
-      list.rev = answer.index;
-    });
-    renderHeadFields();
-    toast(`Revision ${answer.index} angelegt: Änderungen ab jetzt werden mit «${answer.index}» markiert.`, 5000);
+// nächster freier Revisionsindex der offenen Liste
+function nextFreeRev(l) {
+  const used = new Set(l.revisionen.map((r) => r.index));
+  let index = nextRevIndex(l.revisionen.length ? l.revisionen[l.revisionen.length - 1].index : l.rev);
+  while (used.has(index)) index = nextRevIndex(index);
+  return { index, used };
+}
+
+// Revision an der offenen Liste anlegen; basis = Stand, ab dem Änderungen zählen (ohne: der jetzige). Eine abgegebene
+// Liste ist danach wieder in Arbeit (sie wird mit der Revision neu abgegeben).
+function addRevision(answer, basis = null) {
+  const l = liste();
+  if (l.revisionen.length >= LIMITS.revisionen) { toast(`Höchstens ${LIMITS.revisionen} Revisionen pro Liste.`); return false; }
+  const wasIssued = l.status === 'abgegeben';
+  changeModel((m) => {
+    const list = m.projekt.listen[state.listIndex];
+    const rev = createRevision(list, { ...answer, id: newId() });
+    if (basis) rev.basis = clone(basis);
+    list.revisionen.push(rev);
+    list.rev = answer.index;
+    list.status = '';
+    list.abgegebenAm = '';
+    list.abgabeStand = '';
   });
+  issueAsked.delete(liste().id);
+  renderHeadFields();
+  toast(`Revision ${answer.index} angelegt: Änderungen ${basis ? 'seit der Abgabe' : 'ab jetzt'} werden mit «${answer.index}» markiert.${wasIssued ? ' Die Liste ist wieder in Arbeit; nach dem Druck als abgegeben markieren.' : ''}`, 7000);
+  return true;
+}
+
+async function newRevision() {
+  const l = liste();
+  if (!(l.art === 'matten' ? l.matten.length : l.positionen.length)) { toast('Die Liste hat noch keine Positionen – eine Revision braucht einen Stand.'); return; }
+  if (l.revisionen.length >= LIMITS.revisionen) { toast(`Höchstens ${LIMITS.revisionen} Revisionen pro Liste.`); return; }
+  const { index, used } = nextFreeRev(l);
+  const answer = await askRevision({ index, datum: todayText(), gez: l.gez || '' }, used);
+  if (!answer) return;
+  if (used.has(answer.index)) return; // der Dialog lässt das nicht zu
+  addRevision(answer);
+}
+
+function initRevisions() {
+  $('newRevButton').addEventListener('click', newRevision);
   $('revTable').addEventListener('change', (event) => {
     const el = event.target.closest('[data-rev-field]');
     const tr = event.target.closest('tr[data-rev]');
@@ -2320,6 +2476,7 @@ function renderModelViews() {
   renderRevisions();
   renderAccessories();
   renderHeadSummary();
+  renderStatus();
   updateChrome();
 }
 
@@ -2764,7 +2921,7 @@ async function saveFileNow({ as, copy }) {
 // ---------- Zusammenführen beim Speichern (merge.js) ----------
 const HEAD_LABELS = { objekt: 'Objekt', adresse: 'Adresse', verfasser: 'Verfasser', unternehmer: 'Unternehmer' };
 const listText = (titles) => titles.map((t) => `«${t}»`).join(', ');
-const WHAT = { neu: ' (neu)', geloescht: ' (dort gelöscht)', geaendert: '' };
+const WHAT = { neu: ' (neu)', geloescht: ' (dort gelöscht)', geaendert: '', status: ' (Status)' };
 
 // Stand aus der Datei (cur) mit dem von hier zusammenführen; bei Konflikten je Liste fragen. null = abgebrochen,
 // sonst { note } für die Meldung. Das Ergebnis ist danach offen (ein Schritt im Verlauf: Strg+Z nimmt es zurück).
@@ -3550,11 +3707,13 @@ async function runExport(kind) {
       if (!text.trim()) { toast(['Keine Position lässt sich als ABS schreiben – es entsteht keine Datei.', ...notes].join(' '), 9000); return; }
       download(`${fileBaseName(outputModel())}.abs`, text, 'text/plain');
       toast([`ABS-Datei erstellt${mat ? ' (BVBS-Matten BFMA)' : ''}. Annahme vorher mit der Biegerei klären; die PDF-Liste gehört immer dazu.`, ...notes].join(' '), 9000);
+      offerIssue();
     } else if (kind === 'xlsx') {
       const { exportXlsx } = await import('./xlsx-export.js');
       const { bytes, notes } = await exportXlsx(outputModel(), state.profile);
       download(`${fileBaseName(outputModel())}.xlsx`, new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
       if (notes.length) toast(notes.join(' '), 9000);
+      offerIssue();
     }
   } catch (error) {
     console.error(error);
@@ -3572,6 +3731,7 @@ async function printList() {
     return;
   }
   window.print();
+  offerIssue();
 }
 
 // ---------- Tastatur, Farbschema ----------
@@ -3916,6 +4076,7 @@ async function init() {
   initPicking();
   initAccessories();
   initRevisions();
+  initStatus();
   initBendPopover();
   $('sketchApply').addEventListener('click', () => addOrUpdate(false));
   $('sketchDiscard').addEventListener('click', discardDraft);
@@ -4023,7 +4184,7 @@ async function init() {
       console.error(error);
     }
   });
-  window.addEventListener('afterprint', () => { $('printArea').innerHTML = ''; });
+  window.addEventListener('afterprint', () => { $('printArea').innerHTML = ''; offerIssue(); });
 
   renderAll();
   renderRecent();
@@ -4079,11 +4240,18 @@ async function folderOnlyCount() {
 
 // ---------- Startseite «Projekte»: Anbindung (start.js) ----------
 // Zeile der Übersicht öffnen: Projekt im Browser oder Datei im Team-Ordner
-async function openRow(r) {
-  if (r.key.startsWith('dir:')) { await openFolderItem(r.ordner.key, r.pfad); return; }
-  if (r.id === state.model.projekt.id) { startUi.leave(); return; }
+// listIndex: gleich diese Liste zeigen (aufgeklappte Listen, Suchtreffer der Übersicht)
+async function openRow(r, { listIndex = null } = {}) {
+  const showList = async () => {
+    if (listIndex !== null && r.id === state.model.projekt.id && state.model.projekt.listen[listIndex] && listIndex !== state.listIndex) await openList(listIndex);
+  };
+  if (r.key.startsWith('dir:')) { await openFolderItem(r.ordner.key, r.pfad); await showList(); return; }
+  if (r.id === state.model.projekt.id) { await showList(); startUi.leave(); return; }
   if (!(await confirmDraft())) return;
-  if (await openLibraryProject(r.id)) toast(`«${r.objekt || r.titel}» geöffnet.`);
+  if (await openLibraryProject(r.id)) {
+    if (listIndex !== null && listIndex !== state.listIndex) await showList();
+    else toast(`«${r.objekt || r.titel}» geöffnet.`);
+  }
 }
 
 // Modell zu einer Zeile (für Kopie und Vorlage): das offene, der Satz im Browser oder die Datei im Ordner

@@ -4,10 +4,14 @@
 //   Projekt  { id, objekt, adresse, verfasser, unternehmer, listen: [Liste] }   höchstens 50 Listen, die App zeigt eine davon
 //            verfasser = Projektverfasser (Firma, Adresse, Telefon/Mail) für das Deckblatt (RL 4.2.1)
 //   Liste    { id, art, listeNr, planNr, rev, datum, bauteil, sorte, gez, gepr, liefertermin, beton, bemerkung,
+//              status, abgegebenAm, abgabeStand,
 //              positionen: [Position], matten: [Matte], zubehoer: [Zubehoer], revisionen: [Revision] }
 //            art = 'staebe' (Betonstahlliste) oder 'matten' (Mattenliste, RL 4.2.3: Matten auf eigener Liste);
 //            eine Mattenliste hat ihre Positionen in matten (matten.js), positionen bleibt leer;
 //            beton = Betonvolumen in m³ als Text, auch als Rechnung (gehalt.js: Bewehrungsgehalt)
+//            status = '' (in Arbeit) oder 'abgegeben'; abgegebenAm = 'JJJJ-MM-TT'; abgabeStand = Fingerabdruck der
+//            Positionen, Matten und des Zubehörs bei der Abgabe (revision.js contentStamp: «seither geändert»)
+//            liefertermin bleibt Freitext; termin.js erkennt darin ein Datum oder eine KW
 //   Revision { id, index, datum, text, gez, basis: { positionen, matten, zubehoer } }   basis = Stand beim Anlegen (revision.js)
 //   Position { id, pos, stk, ds, rolle, form: { vorlage, params, schenkel: [{ L, A, R? }] }, bemerkung }
 //            rolle = 'd3' | 'd1' | 'd2' oder eigener Rollendurchmesser in mm (Zahl); R = abweichende Rolle der Biegung
@@ -65,6 +69,9 @@ export function createListe(over = {}) {
     liefertermin: '',
     beton: '',
     bemerkung: '',
+    status: '',
+    abgegebenAm: '',
+    abgabeStand: '',
     art: 'staebe',
     positionen: [],
     matten: [],
@@ -176,6 +183,10 @@ export function sanitizeListe(l) {
   out.beton = text(src.beton, 60);
   out.sorte = SORTEN.includes(src.sorte) ? src.sorte : (text(src.sorte, 20) || 'B500B');
   out.bemerkung = text(src.bemerkung, LIMITS.langtext);
+  // Status der Liste: nur «abgegeben» gilt, sonst in Arbeit (ohne Datum und Fingerabdruck)
+  out.status = src.status === 'abgegeben' ? 'abgegeben' : '';
+  out.abgegebenAm = out.status && typeof src.abgegebenAm === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.abgegebenAm) ? src.abgegebenAm : '';
+  out.abgabeStand = out.status && typeof src.abgabeStand === 'string' && /^[0-9a-z]{1,16}$/.test(src.abgabeStand) ? src.abgabeStand : '';
   out.positionen = Array.isArray(src.positionen) ? src.positionen.slice(0, LIMITS.positionen).map(sanitizePosition) : [];
   // doppelte ids (z. B. von Hand kopierte Zeilen) würden Bearbeiten und Löschen in die falsche Zeile lenken
   const seen = new Set();

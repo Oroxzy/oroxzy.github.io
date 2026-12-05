@@ -10,6 +10,7 @@ import { revisionState, revisionSummary } from './revision.js';
 import { summarizeMatten, matteFigures, biegeText, katalogById, mMass } from './matten.js';
 import { matteSvg } from './matten-svg.js';
 import { listeGehalt, gehaltFelder } from './gehalt.js';
+import { datumCh } from './termin.js';
 
 export const DEFAULT_TEMPLATE_URL = 'vorlagen/eisenliste.xlsx';
 export const DEFAULT_MAT_TEMPLATE_URL = 'vorlagen/mattenliste.xlsx';
@@ -37,6 +38,7 @@ function commonData(model, profile) {
     KONTAKT: rest, CONTACT: rest, TELEFON_FAX: rest, TELEFON: rest, FAX: '',
     UNTERNEHMER: String(proj.unternehmer || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean).join(', '),
     LIEFERTERMIN: l.liefertermin, BEMERKUNG_LISTE: l.bemerkung,
+    STATUS: l.status === 'abgegeben' ? 'Abgegeben' : 'In Arbeit', ABGEGEBEN_AM: datumCh(l.abgegebenAm),
     SORTE: l.sorte, STAHL: `STAHL ${l.sorte}`,
   };
   // Revisionen: letzte Revision im Kopf, alle als Text und als Schleife {{#REVISION}}; je Position die letzte Änderung

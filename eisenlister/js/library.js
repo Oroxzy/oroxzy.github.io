@@ -6,16 +6,18 @@
 //   i:<id>  Indexeintrag, aus dem Satz abgeleitet (indexEntry) – jederzeit neu rechenbar
 //   d:<id>  Datei-Verweis { handle, name, expectId, modified, at, folder }
 //   t:<id>  Papierkorb { rec, index, datei, am }: die drei Schlüssel oben, beim Löschen hierher verschoben
-//   ansicht Marken dieses Browsers je Projekt-id { archiviert, angeheftet } (gehören nicht ins Projekt, die Datei
+//   ansicht Marken dieses Browsers je Projekt-id { archiviert, angeheftet, still } (gehören nicht ins Projekt, die Datei
 //           bleibt unverändert; gelten für Projekte im Browser und im Team-Ordner gleich)
 // Leere Projekte kommen nicht hinein (sonst füllte jedes «Neu» die Bibliothek mit «Ohne Namen»).
 import { sanitizeModel, newProjectId, createListe } from './model.js';
 import { summarize } from './rebar-core.js';
 import { summarizeMatten } from './matten.js';
 import { kvGet, kvList, kvSetMany, kvUpdate } from './storage.js';
+import { changedSinceIssue } from './revision.js';
 
 export const RECORD_VERSION = 2;
-export const INDEX_VERSION = 1;
+// 2: je Liste Status, Abgabedatum, Liefertermin und «seit der Abgabe geändert» (ältere Einträge baut loadIndex neu)
+export const INDEX_VERSION = 2;
 export const pKey = (id) => `p:${id}`;
 export const iKey = (id) => `i:${id}`;
 export const dKey = (id) => `d:${id}`;
@@ -63,6 +65,10 @@ export function indexEntry(rec) {
     art: l.art === 'matten' ? 'matten' : 'staebe',
     kg: round1(listKg(l)),
     n: l.art === 'matten' ? l.matten.length : l.positionen.length,
+    status: l.status === 'abgegeben' ? 'abgegeben' : '',
+    ab: l.abgegebenAm || '',
+    termin: l.liefertermin || '',
+    nachAbgabe: changedSinceIssue(l),
   }));
   const such = [p.objekt, p.adresse, p.unternehmer, ...listen.flatMap((l) => [l.nr, l.plan, l.bauteil])].filter(Boolean).join(' ').toLowerCase();
   return {
@@ -188,15 +194,25 @@ export async function getAnsicht() {
   return a && typeof a === 'object' ? a : {};
 }
 
-// Marken eines Projekts ändern (patch { archiviert?, angeheftet? }); archiviert löst angeheftet. Ergebnis: alle Marken
+// Marken eines Projekts ändern (patch { archiviert?, angeheftet?, still? }); archiviert löst angeheftet; still = kein
+// Vorschlag «archivieren?» mehr. Ergebnis: alle Marken
 export async function setAnsicht(id, patch) {
+  return setAnsichtMany([id], patch);
+}
+
+function markPatch(all, id, patch) {
+  const m = { ...(all[id] || {}), ...patch };
+  if (patch.angeheftet) m.archiviert = false;
+  if (m.archiviert) m.angeheftet = false;
+  if (m.archiviert || m.angeheftet || m.still) all[id] = { archiviert: Boolean(m.archiviert), angeheftet: Boolean(m.angeheftet), ...(m.still ? { still: true } : {}) };
+  else delete all[id];
+}
+
+// dieselbe Änderung für viele Projekte in einem Schritt (z. B. «4 Projekte archivieren»)
+export async function setAnsichtMany(ids, patch) {
   const next = await kvUpdate('ansicht', (old) => {
     const all = old && typeof old === 'object' ? { ...old } : {};
-    const m = { ...(all[id] || {}), ...patch };
-    if (patch.angeheftet) m.archiviert = false;
-    if (m.archiviert) m.angeheftet = false;
-    if (m.archiviert || m.angeheftet) all[id] = { archiviert: Boolean(m.archiviert), angeheftet: Boolean(m.angeheftet) };
-    else delete all[id];
+    for (const id of ids) markPatch(all, id, patch);
     return all;
   });
   return next && typeof next === 'object' ? next : getAnsicht();

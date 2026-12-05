@@ -28,6 +28,7 @@ const MODULES = [
   './tests-folder.js', // Team-Ordner: Einlesen, Zwischenspeicher, Hinweisdatei
   './tests-overview.js', // Startseite: Zeilen, Suche, Filter, Abschnitte
   './tests-backup.js', // Sicherung als ZIP, Import mehrerer Dateien
+  './tests-status.js', // Status je Liste und Liefertermin
 ];
 
 const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(error && error.message));

@@ -43,6 +43,26 @@ function diff(from, to, key) {
   return { changed, added, removed };
 }
 
+// Fingerabdruck des Inhalts (Positionen, Matten, Zubehör), wie ihn die Biegerei sieht: bei der Abgabe festgehalten
+// (liste.abgabeStand), daran erkennt die App «seither geändert». Umsortieren zählt nicht (nach id geordnet).
+export function contentStamp(liste) {
+  const l = liste || {};
+  const byId = (a, key) => (Array.isArray(a) ? a : []).map((x) => [String(x.id), key(x)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+  const s = JSON.stringify([byId(l.positionen, posKey), byId(l.matten, matKey), byId(l.zubehoer, accKey)]);
+  // FNV-1a, zweimal mit verschiedenem Anfang (64 Bit genügen, um zufällige Gleichheit auszuschliessen)
+  let a = 0x811c9dc5;
+  let b = 0x01000193 ^ 0x5bd1e995;
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    a = Math.imul(a ^ c, 0x01000193) >>> 0;
+    b = Math.imul(b ^ c, 0x01000193) >>> 0;
+  }
+  return a.toString(36) + b.toString(36);
+}
+
+// abgegeben und seither am Inhalt geändert?
+export const changedSinceIssue = (liste) => Boolean(liste && liste.status === 'abgegeben' && liste.abgabeStand && contentStamp(liste) !== liste.abgabeStand);
+
 const posNumbers = (list) => [...new Set(list.map((p) => p.pos))].sort((a, b) => a - b);
 
 // Auswertung aller Revisionen einer Liste:

@@ -117,7 +117,9 @@ export async function planImport(files, lookup) {
       if (rec && rec.model) {
         let recJson;
         try { recJson = JSON.stringify(sanitizeModel(rec.model)); } catch { recJson = ''; }
-        known = { json: recJson, t: rec.geaendert || 0, saved: typeof rec.saved === 'string' && rec.saved === recJson };
+        // gesichert: Satz und gespeicherter Stand roh gleich (nach dem Bereinigen hätte der Satz neue Felder, der alte
+        // gespeicherte Text nicht)
+        known = { json: recJson, t: rec.geaendert || 0, saved: typeof rec.saved === 'string' && rec.saved === JSON.stringify(rec.model) };
       }
     }
     if (!known) step.action = 'neu';

@@ -5,7 +5,7 @@
 // (zwischen Rechnern kann der Browser nichts sperren; über OneDrive kommt sie mit Verzug an). Sicherheitsnetz ist das
 // Zusammenführen beim Speichern (merge.js).
 import { parseFile, EXT_LIST } from './files.js';
-import { indexEntry, makeRecord } from './library.js';
+import { indexEntry, makeRecord, INDEX_VERSION } from './library.js';
 
 export const LOCK_EXT = '.lock';
 export const LOCK_STALE_MS = 5 * 60 * 1000; // älter: verwaist (Absturz, Tab ohne Abmelden zu)
@@ -84,7 +84,7 @@ export async function scanFolder(root, cache = {}, { onProgress = null } = {}) {
         nextCache[f.path] = old; // kaputt und seither unverändert: nicht nochmals lesen
         throw new Error(old.error);
       }
-      if (same && old.entry) {
+      if (same && old.entry && old.entry.iv === INDEX_VERSION) { // ältere Fassung des Eintrags: Datei neu lesen
         item.entry = old.entry;
       } else {
         read++;

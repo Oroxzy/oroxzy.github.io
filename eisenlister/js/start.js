@@ -2,8 +2,9 @@
 // archivieren, in den Papierkorb, Sicherung als .zip, mehrere Dateien importieren oder hineinziehen.
 // Die Seite liegt über dem Editor (body.start-mode); das offene Projekt bleibt darunter geladen.
 // Was den Zustand der App braucht (Öffnen, Sperren, Bibliothek im Speicher), kommt über deps aus app.js.
-import { buildRows, search, filterRows, chipCounts, sortRows, groupRows, dateText, weightText } from './overview.js';
-import { getAnsicht, setAnsicht, mergeAnsicht, listTrash, restoreProject, deleteFromTrash, purgeTrash, duplicateModel, makeRecord, copyModel, pKey, TRASH_DAYS } from './library.js';
+import { buildRows, search, filterRows, chipCounts, sortRows, groupRows, dateText, weightText, archiveSuggestions, defaultDir, ARCHIVE_AFTER_DAYS } from './overview.js';
+import { parseTermin, terminText, terminLang, terminVorbei, datumKurz } from './termin.js';
+import { getAnsicht, setAnsicht, setAnsichtMany, mergeAnsicht, listTrash, restoreProject, deleteFromTrash, purgeTrash, duplicateModel, makeRecord, copyModel, pKey, TRASH_DAYS } from './library.js';
 import { kvGet, kvSet, kvList } from './storage.js';
 import { sanitizeModel } from './model.js';
 import { backupEntries, backupName, backupMarks, planImport, importSummary, importKind, BACKUP_INFO } from './backup.js';
@@ -47,6 +48,7 @@ export function createStartUi(d) {
     dirty: false,
     purged: false,
     usage: '',
+    expanded: new Set(), // Zeilen (key) mit aufgeklappten Listen
   };
 
   const rowByKey = (key) => ui.visible.find((r) => r.key === key) || ui.rows.find((r) => r.key === key);
@@ -61,15 +63,20 @@ export function createStartUi(d) {
     ui.dirty = false;
     renderContinue();
     if (ui.view === 'trash') { renderTrash(); return; }
-    const all = buildRows({ library: d.library(), folders: d.folders(), ansicht: ui.ansicht, current: d.current().id });
+    const now = Date.now();
+    const all = buildRows({ library: d.library(), folders: d.folders(), ansicht: ui.ansicht, current: d.current().id, now });
     ui.rows = all;
     const q = ui.query.trim();
     const found = search(all, q);
-    const counts = chipCounts(found, { suche: Boolean(q) });
+    const counts = chipCounts(found, { suche: Boolean(q), now });
     if (ui.chip !== 'aktiv' && !counts[ui.chip]) ui.chip = 'aktiv';
-    const list = sortRows(filterRows(found, ui.chip, { suche: Boolean(q) }), ui.sortKey, ui.sortDir);
+    // Spalte «Termin» nur, wenn ein Projekt einen erkannten Liefertermin hat
+    const withTermin = all.some((r) => r.termin);
+    if (ui.sortKey === 'termin' && !withTermin) { ui.sortKey = 'geaendert'; ui.sortDir = null; }
+    const list = sortRows(filterRows(found, ui.chip, { suche: Boolean(q), now }), ui.sortKey, ui.sortDir);
     const many = all.length >= CHIPS_FROM;
     renderWarn(all);
+    renderSuggest(q || ui.chip !== 'aktiv' ? [] : archiveSuggestions(all, now));
     renderBar(counts, many || counts.archiv > 0, Boolean(q));
     renderFoot();
     const body = $('startBody');
@@ -89,12 +96,13 @@ export function createStartUi(d) {
     const groups = byTime ? groupRows(list) : [{ titel: '', rows: list }];
     const sortTh = (key, label, cls = '') => {
       const on = ui.sortKey === key;
-      const dir = on ? (ui.sortDir || (key === 'objekt' ? 'asc' : 'desc')) : '';
+      const dir = on ? (ui.sortDir || defaultDir(key)) : '';
       const aria = on ? ` aria-sort="${dir === 'asc' ? 'ascending' : 'descending'}"` : '';
       const arrow = on ? (dir === 'asc' ? ' ▴' : ' ▾') : '';
       return many ? `<th scope="col" class="${cls}"${aria}><button type="button" class="st-sort" data-sort="${key}">${label}${arrow}</button></th>` : `<th scope="col" class="${cls}">${label}</th>`;
     };
-    let html = `<table class="start-table"><thead><tr>${sortTh('objekt', 'Objekt', 'st-c-main')}<th scope="col" class="num st-c-n">Listen</th>${sortTh('kg', 'Gewicht', 'num st-c-kg')}${sortTh('geaendert', 'Geändert', 'st-c-time')}<th scope="col" class="st-c-ort">Ort</th><th scope="col" class="st-c-act"><span class="visually-hidden">Aktionen</span></th></tr></thead>`;
+    const cols = withTermin ? 7 : 6;
+    let html = `<table class="start-table"><thead><tr>${sortTh('objekt', 'Objekt', 'st-c-main')}<th scope="col" class="num st-c-n">Listen</th>${withTermin ? sortTh('termin', 'Termin', 'st-c-termin') : ''}${sortTh('kg', 'Gewicht', 'num st-c-kg')}${sortTh('geaendert', 'Geändert', 'st-c-time')}<th scope="col" class="st-c-ort">Ort</th><th scope="col" class="st-c-act"><span class="visually-hidden">Aktionen</span></th></tr></thead>`;
     ui.visible = [];
     let left = ui.shown;
     for (const g of groups) {
@@ -102,9 +110,10 @@ export function createStartUi(d) {
       const rows = g.rows.slice(0, left);
       left -= rows.length;
       html += '<tbody>';
-      if (g.titel) html += `<tr class="st-group"><th colspan="6" scope="rowgroup">${esc(g.titel)}</th></tr>`;
+      if (g.titel) html += `<tr class="st-group"><th colspan="${cols}" scope="rowgroup">${esc(g.titel)}</th></tr>`;
       for (const r of rows) {
-        html += rowHtml(r, { grouped: byTime });
+        html += rowHtml(r, { grouped: byTime, withTermin, now });
+        if (ui.expanded.has(r.key) && r.listen.length) html += listsHtml(r, cols, now);
         ui.visible.push(r);
       }
       html += '</tbody>';
@@ -117,7 +126,7 @@ export function createStartUi(d) {
     markSel(false);
   }
 
-  function rowHtml(r, { grouped }) {
+  function rowHtml(r, { grouped, withTermin = false, now = Date.now() }) {
     const badges = [];
     if (r.offen) badges.push('<span class="st-badge on">offen</span>');
     if (r.angeheftet && !grouped) badges.push('<span class="st-badge">angeheftet</span>');
@@ -125,9 +134,11 @@ export function createStartUi(d) {
     if (r.konflikt) badges.push(`<span class="st-badge warn" title="Dieselbe Projekt-Nummer wie «${esc(r.konflikt)}» – vermutlich eine Konfliktkopie (OneDrive) oder eine kopierte Datei">Konfliktkopie?</span>`);
     if (lockActive(r.lock, d.hintTab())) badges.push(`<span class="st-badge warn" title="Hat das Projekt seit ${esc(fullTime(Date.parse(r.lock.seit)))} offen">offen bei ${esc(r.lock.von || 'jemandem')}</span>`);
     if (r.fehler) badges.push(`<span class="st-badge warn" title="${esc(r.fehler)}">nicht lesbar</span>`);
+    if (r.nachAbgabe) badges.push('<span class="st-badge warn" title="Eine abgegebene Liste wurde seither geändert, ohne Revision">nach Abgabe geändert</span>');
     let sub;
     if (r.treffer.length) {
-      const names = r.treffer.slice(0, 3).map((l) => esc([l.nr, l.bauteil || l.plan].filter(Boolean).join(' ') || `Liste ${l.i + 1}`));
+      // jeder Treffer öffnet das Projekt gleich mit dieser Liste
+      const names = r.treffer.slice(0, 3).map((l) => `<button type="button" class="linkish st-hit-list" data-open-list="${esc(r.key)}|${l.i}" title="Projekt mit dieser Liste öffnen">${esc([l.nr, l.bauteil || l.plan].filter(Boolean).join(' ') || `Liste ${l.i + 1}`)}</button>`);
       sub = `<span class="st-hit">Treffer: ${names.join(' · ')}${r.treffer.length > 3 ? ` · +${r.treffer.length - 3}` : ''}</span>`;
     } else {
       const parts = [...new Set(r.listen.map((l) => l.bauteil).filter(Boolean))];
@@ -143,9 +154,56 @@ export function createStartUi(d) {
     const time = r.geaendert ? `<span title="${esc(fullTime(r.geaendert))}">${dateText(r.geaendert)}</span>` : '–';
     const act = r.fehler ? '' : `<button type="button" class="st-act" data-menu="${esc(r.key)}" aria-haspopup="menu" aria-label="Aktionen für ${esc(rowTitle(r))}" title="Öffnen in neuem Tab, Kopie, Vorlage, Anheften, Archiv, Papierkorb">⋯</button>`;
     const title = r.fehler ? `<span class="st-title">${esc(r.titel)}</span>` : `<a class="st-title" href="${esc(hrefFor(r))}">${esc(rowTitle(r))}</a>`;
-    return `<tr data-key="${esc(r.key)}" class="${r.offen ? 'is-open' : ''}${r.archiviert ? ' is-arch' : ''}"><td class="st-c-main">${title}${badges.length ? ` ${badges.join(' ')}` : ''}${sub ? `<div class="st-sub">${sub}</div>` : ''}</td>`
-      + `<td class="num st-c-n">${r.fehler ? '–' : `${r.nListen}<span class="st-unit"> ${r.nListen === 1 ? 'Liste' : 'Listen'}</span>`}</td><td class="num st-c-kg${r.fehler || !r.kg ? ' st-none' : ''}">${r.fehler ? '–' : weightText(r.kg)}</td>`
+    const open = ui.expanded.has(r.key);
+    const expand = r.fehler || r.nListen < 2 ? '' : `<button type="button" class="st-expand" data-expand="${esc(r.key)}" aria-expanded="${open}" title="${open ? 'Listen ausblenden' : 'Listen zeigen: Status, Termin, Gewicht'}">${open ? '▾' : '▸'}</button>`;
+    // Listen: Anzahl, darunter der Stand («3 abgegeben», «✓ alle abgegeben»)
+    let ab = '';
+    if (r.nAb) ab = r.nAb === r.nListen ? `<small class="st-ab all" title="Alle Listen abgegeben">✓ ${r.nListen === 1 ? 'abgegeben' : 'alle abgegeben'}</small>` : `<small class="st-ab" title="${r.nAb} von ${r.nListen} Listen abgegeben">${r.nAb} abgegeben</small>`;
+    let termin = '';
+    if (withTermin) {
+      const t = r.termin;
+      const l = t ? r.listen[r.terminListe] : null;
+      termin = `<td class="st-c-termin${t ? '' : ' st-none'}">${t ? `<span class="${terminVorbei(t, now) ? 'st-late' : ''}" title="${esc(`Liefertermin ${terminLang(t)}${l ? ` – ${[l.nr, l.bauteil].filter(Boolean).join(' ')}` : ''}`)}">${esc(terminText(t, now))}</span>` : ''}</td>`;
+    }
+    return `<tr data-key="${esc(r.key)}" class="${r.offen ? 'is-open' : ''}${r.archiviert ? ' is-arch' : ''}${open ? ' is-expanded' : ''}"><td class="st-c-main">${expand}${title}${badges.length ? ` ${badges.join(' ')}` : ''}${sub ? `<div class="st-sub">${sub}</div>` : ''}</td>`
+      + `<td class="num st-c-n">${r.fehler ? '–' : `${r.nListen}<span class="st-unit"> ${r.nListen === 1 ? 'Liste' : 'Listen'}</span>${ab}`}</td>${termin}<td class="num st-c-kg${r.fehler || !r.kg ? ' st-none' : ''}">${r.fehler ? '–' : weightText(r.kg)}</td>`
       + `<td class="st-c-time">${time}${r.von ? ` <span class="st-von">${esc(r.von)}</span>` : ''}</td><td class="st-c-ort">${ort}</td><td class="st-c-act">${act}</td></tr>`;
+  }
+
+  // Listen eines Projekts (aufgeklappt): Nr. · Bauteil · rev. · Status · Termin · Gewicht; Klick öffnet die Liste
+  function listsHtml(r, cols, now) {
+    const items = r.listen.map((l, i) => {
+      const ab = l.status === 'abgegeben';
+      const t = ab ? null : parseTermin(l.termin, now);
+      const st = ab
+        ? `<span class="st-l-st on${l.nachAbgabe ? ' changed' : ''}" title="${l.nachAbgabe ? 'Abgegeben, seither geändert (ohne Revision)' : 'Abgegeben'}">✓ ${esc(datumKurz(l.ab, now) || 'abgegeben')}${l.nachAbgabe ? ' Δ' : ''}</span>`
+        : '<span class="st-l-st">in Arbeit</span>';
+      const term = t ? `<span class="st-l-termin${terminVorbei(t, now) ? ' st-late' : ''}" title="Liefertermin ${esc(terminLang(t))}">${esc(terminText(t, now))}</span>` : `<span class="st-l-termin muted">${ab ? '' : esc(l.termin || '')}</span>`;
+      return `<li><button type="button" class="st-list-row" data-open-list="${esc(r.key)}|${i}" title="Projekt mit dieser Liste öffnen"><span class="st-l-nr">${esc(l.nr || `Liste ${i + 1}`)}</span><span class="st-l-bt">${esc(l.bauteil || '–')}${l.art === 'matten' ? ' <small class="list-art">Matten</small>' : ''}</span><span class="st-l-rev">${l.rev ? `rev. ${esc(l.rev)}` : ''}</span>${st}${term}<span class="st-l-kg">${weightText(l.kg)}</span></button></li>`;
+    });
+    return `<tr class="st-lists"><td colspan="${cols}"><ul class="st-lists-ul" aria-label="Listen von ${esc(rowTitle(r))}">${items.join('')}</ul></td></tr>`;
+  }
+
+  // Band «N Projekte sind ganz abgegeben und lange unverändert – archivieren?»
+  function renderSuggest(rows) {
+    const el = $('startSuggest');
+    ui.suggest = rows;
+    el.hidden = !rows.length;
+    if (!rows.length) return;
+    const names = rows.slice(0, 8).map(rowTitle).join(', ') + (rows.length > 8 ? ' …' : '');
+    const months = Math.round(ARCHIVE_AFTER_DAYS / 30.5);
+    el.innerHTML = `<span title="${esc(names)}">${rows.length === 1 ? `«${esc(rowTitle(rows[0]))}» ist` : `${rows.length} Projekte sind`} ganz abgegeben und seit über ${months} Monaten unverändert – archivieren? Archivierte Projekte findet die Suche weiterhin.</span> <button type="button" data-act="suggest-archive">Archivieren</button> <button type="button" class="linkish" data-act="suggest-quiet">Nicht mehr fragen</button>`;
+  }
+
+  async function archiveSuggested(quiet) {
+    const rows = ui.suggest || [];
+    const ids = rows.map((r) => r.id);
+    if (!ids.length) return;
+    ui.ansicht = await setAnsichtMany(ids, quiet ? { still: true } : { archiviert: true });
+    d.broadcast({ type: 'ansicht' });
+    render();
+    if (quiet) return;
+    d.toast(`${ids.length === 1 ? '1 Projekt' : `${ids.length} Projekte`} archiviert.`, 8000, { action: { label: 'Rückgängig', run: async () => { ui.ansicht = await setAnsichtMany(ids, { archiviert: false }); d.broadcast({ type: 'ansicht' }); render(); } } });
   }
 
   function renderContinue() {
@@ -170,7 +228,7 @@ export function createStartUi(d) {
     bar.hidden = !show;
     if (!show) return;
     const chip = (key, label) => `<button type="button" class="st-chip" data-chip="${key}" aria-pressed="${ui.chip === key}">${label} <span class="st-count">${counts[key]}</span></button>`;
-    bar.innerHTML = `${chip('aktiv', searching ? 'Treffer' : 'Aktiv')}${counts.browser ? chip('browser', 'Nur im Browser') : ''}${counts.archiv ? chip('archiv', 'Archiv') : ''}`;
+    bar.innerHTML = `${chip('aktiv', searching ? 'Treffer' : 'Aktiv')}${counts.termin ? chip('termin', 'Termin bald') : ''}${counts.browser ? chip('browser', 'Nur im Browser') : ''}${counts.archiv ? chip('archiv', 'Archiv') : ''}`;
   }
 
   function renderFoot() {
@@ -182,6 +240,7 @@ export function createStartUi(d) {
 
   function renderTrash() {
     $('startWarn').hidden = true;
+    $('startSuggest').hidden = true;
     $('startBar').hidden = true;
     renderFoot();
     const items = ui.trash;
@@ -214,11 +273,16 @@ export function createStartUi(d) {
   }
 
   // ---------- Öffnen und Aktionen ----------
-  async function openRow(r) {
+  // listIndex: gleich diese Liste zeigen (aufgeklappte Listen, Suchtreffer)
+  async function openRow(r, { listIndex = null } = {}) {
     if (!r || r.fehler) return;
     closeMenu();
-    if (r.offen) { leave(); return; }
-    await d.openRow(r);
+    if (r.offen) {
+      if (listIndex !== null) await d.openList(listIndex);
+      leave();
+      return;
+    }
+    await d.openRow(r, { listIndex });
     // ein archiviertes Projekt kommt beim Öffnen von selbst zurück
     if (r.archiviert && r.id && d.current().id === r.id) {
       ui.ansicht = await setAnsicht(r.id, { archiviert: false });
@@ -620,6 +684,24 @@ export function createStartUi(d) {
         else if (a === 'trash') { ui.view = 'trash'; render(); }
         else if (a === 'back') { ui.view = 'list'; render(); }
         else if (a === 'cancel' && ui.busy) ui.busy.cancel = true;
+        else if (a === 'suggest-archive') archiveSuggested(false);
+        else if (a === 'suggest-quiet') archiveSuggested(true);
+        return;
+      }
+      const exp = t.closest('[data-expand]');
+      if (exp) {
+        const key = exp.dataset.expand;
+        if (ui.expanded.has(key)) ui.expanded.delete(key); else ui.expanded.add(key);
+        render();
+        const b = $('startBody').querySelector(`[data-expand="${CSS.escape(key)}"]`);
+        if (b) b.focus();
+        return;
+      }
+      const ol = t.closest('[data-open-list]');
+      if (ol) {
+        const cut = ol.dataset.openList.lastIndexOf('|');
+        const r = rowByKey(ol.dataset.openList.slice(0, cut));
+        if (r) openRow(r, { listIndex: Number(ol.dataset.openList.slice(cut + 1)) });
         return;
       }
       const chip = t.closest('[data-chip]');
@@ -628,7 +710,7 @@ export function createStartUi(d) {
       if (sort) {
         const key = sort.dataset.sort;
         if (ui.sortKey === key) {
-          const cur = ui.sortDir || (key === 'objekt' ? 'asc' : 'desc');
+          const cur = ui.sortDir || defaultDir(key);
           ui.sortDir = cur === 'asc' ? 'desc' : 'asc';
         } else {
           ui.sortKey = key;

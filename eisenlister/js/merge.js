@@ -7,9 +7,33 @@
 //   - eine Seite hat gelöscht, die andere geändert → Konflikt; ohne Wahl bleibt die geänderte Liste
 //   - Kopffeld auf beiden Seiten verschieden geändert → der Wert von hier gilt (wird gemeldet)
 // Ohne basis (Datei vor dieser Fassung geöffnet) gilt jede Liste, die verschieden ist, als Konflikt.
+// Der Status einer Liste (status, abgegebenAm, abgabeStand) ist dabei kein Inhalt: «MK markiert ab, LB ändert eine
+// Position» gibt keinen Konflikt. Er wird danach für sich bestimmt: geändert hat ihn nur eine Seite → diese Seite;
+// beide → «abgegeben» mit dem späteren Datum (what: 'status' in fromTheirs, wenn er von dort kommt).
 import { sanitizeModel, newId } from './model.js';
 
 const key = (x) => JSON.stringify(x);
+const STATUS_FIELDS = ['status', 'abgegebenAm', 'abgabeStand'];
+const statusOf = (l) => ({ status: l.status || '', abgegebenAm: l.abgegebenAm || '', abgabeStand: l.abgabeStand || '' });
+// Inhalt einer Liste ohne Status
+const content = (l) => {
+  const out = { ...l };
+  for (const f of STATUS_FIELDS) delete out[f];
+  return key(out);
+};
+
+// Status einer Liste, die es auf beiden Seiten gibt: { value, from: 'mine' | 'theirs' }
+function pickStatus(lb, lm, lt) {
+  const sb = lb ? key(statusOf(lb)) : null;
+  const sm = statusOf(lm);
+  const st = statusOf(lt);
+  if (key(sm) === key(st)) return { value: sm, from: 'mine' };
+  if (sb !== null && key(sm) === sb) return { value: st, from: 'theirs' };
+  if (sb !== null && key(st) === sb) return { value: sm, from: 'mine' };
+  // beide geändert (oder ohne Basis): abgegeben vor in Arbeit, sonst das spätere Abgabedatum
+  if (sm.status !== st.status) return sm.status === 'abgegeben' ? { value: sm, from: 'mine' } : { value: st, from: 'theirs' };
+  return st.abgegebenAm > sm.abgegebenAm ? { value: st, from: 'theirs' } : { value: sm, from: 'mine' };
+}
 const listTitle = (l, i) => [l.listeNr || `Liste ${i + 1}`, l.bauteil].filter(Boolean).join(' · ');
 
 // Ergebnis { model, conflicts, fromTheirs, headFromTheirs, headKept, changed }
@@ -33,22 +57,31 @@ export function mergeProject(basis, mine, theirs, { choices = {}, von = '' } = {
     const lm = M.get(id);
     const lt = T.get(id);
     if (lm && lt) {
-      if (key(lm) === key(lt)) { decided.set(id, [lm]); continue; }
-      const mChanged = !lb || key(lm) !== key(lb);
-      const tChanged = !lb || key(lt) !== key(lb);
-      if (!tChanged) { decided.set(id, [lm]); continue; }
-      if (!mChanged) { decided.set(id, [lt]); fromTheirs.push({ title: titleOf(lt), what: 'geaendert' }); continue; }
-      const choice = choices[id] || 'both';
-      conflicts.push({ id, kind: 'beide', title: titleOf(lm), choice });
-      if (choice === 'mine') decided.set(id, [lm]);
-      else if (choice === 'theirs') decided.set(id, [lt]);
+      // Inhalt (ohne Status) entscheiden, danach den Status für sich
+      const st = pickStatus(lb, lm, lt);
+      const withStatus = (l) => ({ ...l, ...st.value });
+      let contentFrom = 'mine';
+      if (content(lm) === content(lt)) decided.set(id, [withStatus(lm)]);
       else {
-        const copy = JSON.parse(JSON.stringify(lt));
-        copy.id = newId();
-        const who = von ? `Stand von ${von}` : 'Stand aus der Datei';
-        copy.bauteil = `${lt.bauteil || lt.listeNr || 'Liste'} (${who})`.slice(0, 200);
-        decided.set(id, [lm, copy]);
+        const mChanged = !lb || content(lm) !== content(lb);
+        const tChanged = !lb || content(lt) !== content(lb);
+        if (!tChanged) decided.set(id, [withStatus(lm)]);
+        else if (!mChanged) { decided.set(id, [withStatus(lt)]); contentFrom = 'theirs'; fromTheirs.push({ title: titleOf(lt), what: 'geaendert' }); }
+        else {
+          const choice = choices[id] || 'both';
+          conflicts.push({ id, kind: 'beide', title: titleOf(lm), choice });
+          if (choice === 'mine') decided.set(id, [withStatus(lm)]);
+          else if (choice === 'theirs') { decided.set(id, [withStatus(lt)]); contentFrom = 'theirs'; }
+          else {
+            const copy = JSON.parse(JSON.stringify(lt));
+            copy.id = newId();
+            const who = von ? `Stand von ${von}` : 'Stand aus der Datei';
+            copy.bauteil = `${lt.bauteil || lt.listeNr || 'Liste'} (${who})`.slice(0, 200);
+            decided.set(id, [withStatus(lm), copy]);
+          }
+        }
       }
+      if (st.from === 'theirs' && contentFrom !== 'theirs' && key(statusOf(lm)) !== key(st.value)) fromTheirs.push({ title: titleOf(lt), what: 'status' });
     } else if (lm) {
       // dort fehlt sie: dort gelöscht (war in der Basis) oder hier neu
       if (!lb) { decided.set(id, [lm]); continue; }

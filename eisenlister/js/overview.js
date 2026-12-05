@@ -2,12 +2,18 @@
 // Ordnung und Zeitabschnitte. Je Projekt-id eine Zeile; eine Konfliktkopie im Ordner bekommt eine eigene.
 //
 // Zeile { key, id, titel, objekt, unternehmer, listen, nListen, kg, geaendert, von, ort, ordner, pfad, lib, datei,
-//         lokalGeaendert, konflikt, lock, fehler, archiviert, angeheftet, offen, treffer }
+//         lokalGeaendert, konflikt, lock, fehler, archiviert, angeheftet, still, offen, treffer,
+//         nAb, termin, terminListe, nachAbgabe }
+//   nAb        Anzahl abgegebener Listen; termin = nächster erkannter Liefertermin einer noch nicht abgegebenen Liste
+//              (termin.js, mit terminListe = ihr Index); nachAbgabe = eine abgegebene Liste wurde seither geändert
 //   key   'lib:<id>' oder 'dir:<Ordner-Schlüssel>:<Pfad>' (wie bisher unter «Zuletzt»)
 //   ort   'ordner' (Datei im Team-Ordner), 'datei' (als Datei gespeichert oder aus einer Datei geöffnet),
 //         'browser' (nur in diesem Browser – geht mit dem Browser-Speicher verloren)
 
+import { parseTermin, terminBald } from './termin.js';
+
 export const PINNED_MAX = 5;
+export const ARCHIVE_AFTER_DAYS = 183; // Archiv vorschlagen: ganz abgegeben und so lange unverändert
 const DAY = 24 * 60 * 60 * 1000;
 
 // ---------- Suche ----------
@@ -83,9 +89,26 @@ function baseRow(e) {
   };
 }
 
+// Stand der Listen: abgegeben, nächster offener Termin, nach der Abgabe geändert
+export function listStats(listen, now = Date.now()) {
+  let nAb = 0;
+  let next = null;
+  let nachAbgabe = false;
+  (listen || []).forEach((l, i) => {
+    if (l.status === 'abgegeben') {
+      nAb++;
+      if (l.nachAbgabe) nachAbgabe = true;
+      return;
+    }
+    const t = parseTermin(l.termin, now);
+    if (t && (!next || t.von < next.t.von)) next = { t, i };
+  });
+  return { nAb, termin: next ? next.t : null, terminListe: next ? next.i : -1, nachAbgabe };
+}
+
 // library: Indexeinträge der Bibliothek (loadIndex); folders: [{ key, name, items, locks }] (Team-Ordner, eingelesen);
-// ansicht: { [id]: { archiviert, angeheftet } }; current: id des offenen Projekts
-export function buildRows({ library = [], folders = [], ansicht = {}, current = null } = {}) {
+// ansicht: { [id]: { archiviert, angeheftet, still } }; current: id des offenen Projekts
+export function buildRows({ library = [], folders = [], ansicht = {}, current = null, now = Date.now() } = {}) {
   const libById = new Map(library.filter((e) => e && e.id).map((e) => [e.id, e]));
   const claimed = new Set();
   const rows = [];
@@ -144,25 +167,32 @@ export function buildRows({ library = [], folders = [], ansicht = {}, current = 
     const a = (r.id && ansicht[r.id]) || {};
     r.archiviert = Boolean(a.archiviert);
     r.angeheftet = Boolean(a.angeheftet) && !r.archiviert;
+    r.still = Boolean(a.still);
     r.offen = Boolean(current && r.id === current && !r.konflikt);
     r.treffer = [];
+    Object.assign(r, listStats(r.listen, now));
   }
   return rows;
 }
 
 // ---------- Filter ----------
-export const CHIPS = ['aktiv', 'browser', 'archiv'];
+export const CHIPS = ['aktiv', 'termin', 'browser', 'archiv'];
+
+// «Termin bald»: eine noch nicht abgegebene Liste ist in den nächsten 7 Tagen fällig oder schon überfällig
+const soon = (r, now) => !r.archiviert && terminBald(r.termin, now);
 
 // Zähler je Filter; mit Suche zählt «Aktiv» das Archiv mit (Treffer dort sollen nicht verschwinden)
-export function chipCounts(rows, { suche = false } = {}) {
+export function chipCounts(rows, { suche = false, now = Date.now() } = {}) {
   return {
     aktiv: rows.filter((r) => suche || !r.archiviert).length,
+    termin: rows.filter((r) => soon(r, now)).length,
     browser: rows.filter((r) => r.ort === 'browser').length,
     archiv: rows.filter((r) => r.archiviert).length,
   };
 }
 
-export function filterRows(rows, chip = 'aktiv', { suche = false } = {}) {
+export function filterRows(rows, chip = 'aktiv', { suche = false, now = Date.now() } = {}) {
+  if (chip === 'termin') return rows.filter((r) => soon(r, now));
   if (chip === 'browser') return rows.filter((r) => r.ort === 'browser');
   if (chip === 'archiv') return rows.filter((r) => r.archiviert);
   return rows.filter((r) => suche || !r.archiviert);
@@ -172,18 +202,29 @@ export function filterRows(rows, chip = 'aktiv', { suche = false } = {}) {
 const collator = typeof Intl !== 'undefined' ? new Intl.Collator('de-CH', { numeric: true, sensitivity: 'base' }) : null;
 const cmpText = (a, b) => (collator ? collator.compare(a, b) : a.localeCompare(b));
 
-// key: 'geaendert' (Standard, neuste zuerst), 'objekt' (A–Z), 'kg' (schwerste zuerst); dir 'asc' | 'desc'
+// key: 'geaendert' (Standard, neuste zuerst), 'objekt' (A–Z), 'kg' (schwerste zuerst), 'termin' (nächster zuerst,
+// ohne Termin immer am Schluss); dir 'asc' | 'desc'
+export const defaultDir = (key) => (key === 'objekt' || key === 'termin' ? 'asc' : 'desc');
 export function sortRows(rows, key = 'geaendert', dir = null) {
-  const d = dir || (key === 'objekt' ? 'asc' : 'desc');
+  const d = dir || defaultDir(key);
   const sign = d === 'asc' ? 1 : -1;
   const name = (r) => r.objekt || r.titel || '';
   const by = {
     geaendert: (a, b) => (a.geaendert - b.geaendert) * sign,
     objekt: (a, b) => cmpText(name(a), name(b)) * sign,
     kg: (a, b) => (a.kg - b.kg) * sign,
+    termin: (a, b) => (!a.termin || !b.termin ? (a.termin ? -1 : b.termin ? 1 : 0) : (a.termin.von - b.termin.von) * sign),
   }[key] || ((a, b) => (a.geaendert - b.geaendert) * sign);
   // bei Gleichstand: neuste zuerst, dann Objekt
   return [...rows].sort((a, b) => by(a, b) || b.geaendert - a.geaendert || cmpText(name(a), name(b)));
+}
+
+// ---------- Archiv vorschlagen ----------
+// Projekte, die ganz abgegeben und seit einem halben Jahr unverändert sind (nicht angeheftet, nicht schon archiviert,
+// nicht «nicht mehr fragen»)
+export function archiveSuggestions(rows, now = Date.now(), days = ARCHIVE_AFTER_DAYS) {
+  return rows.filter((r) => r.id && !r.fehler && !r.konflikt && !r.archiviert && !r.angeheftet && !r.still && !r.offen
+    && r.nListen > 0 && r.nAb === r.nListen && r.geaendert && now - r.geaendert > days * DAY);
 }
 
 // ---------- Zeitabschnitte ----------
