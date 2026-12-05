@@ -1573,7 +1573,7 @@ export const SPLIT_MIN = 0.25;
 export const SPLIT_MAX = 0.75;
 export const SPLIT_DEFAULT = 0.42;
 export const SPLIT_STEP = 0.03;
-const SPLIT_GUTTER = 26; // Griff 14 px und zwei Abstände à 6 px (css/trigobro.css html.wide .results)
+const SPLIT_GUTTER = 32; // Griff 20 px und zwei Abstände à 6 px (css/trigobro.css html.wide .results)
 
 export function clampSplit(r) {
   return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, r));
@@ -1601,7 +1601,7 @@ export function splitForKey(current, key) {
 }
 
 // Zeigerposition → Anteil. x: Abstand vom linken Rand der Ergebnisspalte in sichtbaren Pixeln, zoom: Schrift-Zoom
-// (sichtbare pro CSS-Pixel), width: Breite der Ergebnisspalte in CSS-Pixeln. Die Mitte des Griffs liegt 13 px rechts
+// (sichtbare pro CSS-Pixel), width: Breite der Ergebnisspalte in CSS-Pixeln. Die Mitte des Griffs liegt 16 px rechts
 // der Skizze.
 export function splitAt(x, zoom, width) {
   const avail = width - SPLIT_GUTTER;

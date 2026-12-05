@@ -855,9 +855,10 @@ async function wideChecks() {
   const sums = [SPLIT_MIN, 0.333, 0.5, 0.667, SPLIT_MAX].map((value) => { const f = splitFr(value); return parseFloat(f.sketch) + parseFloat(f.solution); });
   check(sums.every((sum) => same(sum, 100)), `Spaltenanteile ergeben zusammen 100fr (${sums.join(', ')})`);
 
-  // Zeigerposition → Anteil: Ergebnisspalte 939 px, Mitte des Griffs 13 px rechts der Skizze; Schrift-Zoom rechnet um
+  // Zeigerposition → Anteil: Ergebnisspalte 939 px, Griffspalte 20 px und zwei Abstände à 6 px, Mitte des Griffs 16 px
+  // rechts der Skizze; Schrift-Zoom rechnet um
   const width = 939;
-  const mid = 13 + 0.5 * (width - 26);
+  const mid = 16 + 0.5 * (width - 32);
   check(same(splitAt(mid, 1, width), 0.5), `Griff in der Mitte (${mid} px) → 50 %`);
   check(same(splitAt(mid * 1.2, 1.2, width), 0.5), 'mit Schrift-Zoom 120 % → ebenfalls 50 %');
   check(splitAt(-50, 1, width) === SPLIT_MIN && splitAt(5000, 1, width) === SPLIT_MAX, 'Zeiger weit links/rechts → 25 % / 75 %');
@@ -893,6 +894,20 @@ async function wideChecks() {
   check(/@container app \(max-width: 1399px\) \{ #wideButton \{ display: none; \} \}/.test(css), 'CSS: unter 1400 px kein Knopf');
   check(/@media print \{ #wideButton, \.wide-split \{ display: none !important; \} \}/.test(css), 'CSS: Knopf und Griff nicht im Druck');
   check(/html\.wide #figureCard \{[^}]*position: sticky;/.test(css), 'CSS: Skizze bleibt im Breitbild beim Blättern oben (sticky)');
+
+  // Griff wie in Eisenlister: Spalte 20 px (passt zu splitAt), runder Griff 18 × 60 px mit sechs Punkten, durchgehende Linie
+  check(/html\.wide \.results \{[^}]*42fr\)\) 20px minmax\(420px[^}]*column-gap: 6px;/.test(css) && same(splitAt(16, 1, 432), 0.25) && same(splitAt(216, 1, 432), 0.5),
+    'CSS: Griffspalte 20 px und Abstände 6 px, gleich wie in der Rechnung von splitAt (Mitte des Griffs 16 px rechts der Skizze)');
+  const grip = (css.match(/\n\.wide-split-grip \{[^}]*\}/) || [''])[0];
+  check(['position: sticky;', 'width: 18px;', 'height: 60px;', 'border-radius: 10px;', 'border: 1px solid #cbd5e1;', 'color: #64748b;'].every((part) => grip.includes(part)),
+    'CSS: Griffstück 18 × 60 px, Radius 10 px, Rand #cbd5e1, Punkte #64748b, bleibt beim Blättern oben');
+  check(/\n\.wide-split::before \{[^}]*top: 6px; bottom: 6px;[^}]*width: 2px;[^}]*background: #cbd5e1;/.test(css)
+    && /\.wide-split:has\(\.wide-split-grip:focus-visible\)::before \{ background: var\(--accent\); width: 3px;/.test(css),
+    'CSS: Linie durchgehend 2 px, bei Hover, Ziehen und Tastaturfokus 3 px in der Akzentfarbe');
+  check(/html\[data-theme="dark"\] \.wide-split-grip \{ border-color: #64748b; color: #cbd5e1; background: #1e2633;/.test(css)
+    && /html\[data-theme="dark"\] \.wide-split::before \{ background: #475569; \}/.test(css), 'CSS: Griff und Linie im dunklen Modus wie in Eisenlister');
+  const dots = (html.match(/<span class="wide-split-grip"[^>]*><svg viewBox="0 0 10 24"[^>]*aria-hidden="true"[^>]*>(.*?)<\/svg><\/span>/) || ['', ''])[1];
+  check((dots.match(/<circle /g) || []).length === 6 && dots.includes('fill="currentColor"'), 'index.html: Griffstück mit sechs Punkten (SVG, für Vorleser verborgen)');
   return checks;
 }
 
