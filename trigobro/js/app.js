@@ -1566,6 +1566,49 @@ export function sanitizeModel(raw) {
   };
 }
 
+// ---------- Breitbild: Grenze zwischen Skizze und Lösungsweg ----------
+// Anteil der Skizze an der Breite rechts der Eingabe (ohne Griff und Abstände), 25–75 %. Ohne gespeicherten Anteil
+// gilt der Standard aus css/trigobro.css (42 : 58); index.html setzt einen gespeicherten schon vor dem ersten Zeichnen.
+export const SPLIT_MIN = 0.25;
+export const SPLIT_MAX = 0.75;
+export const SPLIT_DEFAULT = 0.42;
+export const SPLIT_STEP = 0.03;
+const SPLIT_GUTTER = 26; // Griff 14 px und zwei Abstände à 6 px (css/trigobro.css html.wide .results)
+
+export function clampSplit(r) {
+  return Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, r));
+}
+
+// gespeicherter Anteil → Zahl; null, wenn nichts, Unlesbares oder etwas ausserhalb 25–75 % gespeichert ist (Standard)
+export function parseSplit(stored) {
+  if (stored === null || stored === undefined || String(stored).trim() === '') return null;
+  const r = Number(stored);
+  return Number.isFinite(r) && r >= SPLIT_MIN && r <= SPLIT_MAX ? r : null;
+}
+
+// Spaltenanteile für grid-template-columns, mal 100: Die Summe muss mindestens 1fr sein, sonst bekäme die andere
+// Spalte nur einen Teil des Rests, wenn eine auf ihr Minimum fällt
+export function splitFr(r) {
+  return { sketch: `${(r * 100).toFixed(1)}fr`, solution: `${((1 - r) * 100).toFixed(1)}fr` };
+}
+
+// Taste auf dem Griff → neuer Anteil; null = zurück auf den Standard (Pos1), undefined = andere Taste
+export function splitForKey(current, key) {
+  if (key === 'Home') return null;
+  if (key !== 'ArrowLeft' && key !== 'ArrowRight') return undefined;
+  const base = current === null || current === undefined ? SPLIT_DEFAULT : current;
+  return clampSplit(Math.round((base + (key === 'ArrowRight' ? SPLIT_STEP : -SPLIT_STEP)) * 1000) / 1000);
+}
+
+// Zeigerposition → Anteil. x: Abstand vom linken Rand der Ergebnisspalte in sichtbaren Pixeln, zoom: Schrift-Zoom
+// (sichtbare pro CSS-Pixel), width: Breite der Ergebnisspalte in CSS-Pixeln. Die Mitte des Griffs liegt 13 px rechts
+// der Skizze.
+export function splitAt(x, zoom, width) {
+  const avail = width - SPLIT_GUTTER;
+  if (!(avail > 0) || !Number.isFinite(x)) return SPLIT_DEFAULT;
+  return clampSplit((x / (zoom > 0 ? zoom : 1) - SPLIT_GUTTER / 2) / avail);
+}
+
 // ======================================================================================================
 // Browser
 // ======================================================================================================
@@ -1576,6 +1619,8 @@ const RECENT_MAX = 6;
 const NAME_KEY = 'trigobro-name';
 const THEME_KEY = 'trigobro-theme';
 const THEME_ORDER = ['auto', 'light', 'dark'];
+const WIDE_KEY = 'trigobro-wide';
+const SPLIT_KEY = 'trigobro-wide-split';
 const HISTORY_LIMIT = 100;
 const HISTORY_SAME_KEY_MS = 4000;
 const HISTORY_BURST_MS = 250;
@@ -1598,6 +1643,9 @@ const UI_TEXTS = {
   save: ['Speichern', 'Save'],
   open: ['Öffnen', 'Open'],
   print: ['Drucken / PDF', 'Print / PDF'],
+  wide: ['▥ Breitbild', '▥ Widescreen'],
+  wideSplit: ['Grenze zwischen Skizze und Lösungsweg verschieben', 'Move the border between sketch and worked solution'],
+  wideSplitTip: ['Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Pos1 oder Doppelklick: zurücksetzen', 'Drag: sketch wider or narrower · arrow keys ← → · Home or double-click: reset'],
   language: ['Sprache', 'Language'],
   languageTip: ['Sprache der Oberfläche und des Lösungswegs', 'Language of the interface and the worked solution'],
   themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
@@ -1667,6 +1715,11 @@ export const MESSAGES = {
   themeAuto: ['◐ Auto', '◐ Auto'],
   themeLight: ['☀ Hell', '☀ Light'],
   themeDark: ['☾ Dunkel', '☾ Dark'],
+  wideTip: ['Breitbild: Skizze und Lösungsweg nebeneinander, die Eingabe links daneben (für breite Bildschirme)', 'Widescreen: sketch and worked solution side by side, with the input on the left (for wide screens)'],
+  wideOffTip: ['Breitbild aus: Lösungsweg wieder unter der Skizze', 'Widescreen off: worked solution back below the sketch'],
+  wideOn: ['Breitbild: Eingabe, Skizze und Lösungsweg nebeneinander.', 'Widescreen: input, sketch and worked solution side by side.'],
+  wideOff: ['Lösungsweg wieder unter der Skizze.', 'Worked solution back below the sketch.'],
+  wideSplitReset: ['Skizze und Lösungsweg wieder in der Standardbreite.', 'Sketch and worked solution back to the default width.'],
   stepToggle: ['Rechnung auf- oder zuklappen', 'Show or hide the calculation'],
   modeOverview: ['Übersicht', 'Overview'],
   modeOverviewTip: ['Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf', 'Title and result per step; click to show the calculation'],
@@ -1979,8 +2032,26 @@ function init() {
   function figureSize() {
     const box = $('figure');
     const width = Math.max(260, Math.round(box.clientWidth || 640));
-    const height = Math.round(Math.max(260, Math.min(560, width * 0.62)));
+    let height = Math.round(Math.max(260, Math.min(560, width * 0.62)));
+    // Breitbild: die Skizze klebt oben und soll ganz ins Fenster passen
+    if (wideActive()) height = Math.max(260, Math.min(height, figureRoom()));
     return { width, height };
+  }
+
+  // Breitbild eingeschaltet und wirksam (unter 1400 px blendet die CSS den Griff aus: dann wie gewohnt)
+  function wideActive() {
+    return document.documentElement.classList.contains('wide') && getComputedStyle($('wideSplit')).display !== 'none';
+  }
+
+  // Platz für die Skizze im Fenster: ohne Kopfzeile, Kartenkopf, Bedienhilfe und Ränder (in CSS-Pixeln, Schrift-Zoom
+  // berücksichtigt)
+  function figureRoom() {
+    const root = document.documentElement;
+    const style = getComputedStyle(root);
+    const zoom = parseFloat(style.zoom) || 1;
+    const topbar = parseFloat(style.getPropertyValue('--topbar-h')) || 62;
+    const chrome = $('figureCard').offsetHeight - $('figure').offsetHeight;
+    return Math.floor(window.innerHeight / zoom - topbar - chrome - 24);
   }
 
   function figureState() {
@@ -2079,6 +2150,7 @@ function init() {
     }
     renderExampleSelect();
     renderRecent();
+    applyWide(document.documentElement.classList.contains('wide'));
     applyTheme(themeChoice());
     localizeSharedControls();
     renderTaskTitle();
@@ -2443,12 +2515,92 @@ function init() {
     panel.classList.remove('to-left');
     if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
   });
-  if (window.ResizeObserver) {
-    new ResizeObserver(() => {
-      const { width, height } = figureSize();
-      if (`${width}x${height}` !== lastFigureSize) scheduleFigure();
-    }).observe(figureBox);
+  const refitFigure = () => {
+    const { width, height } = figureSize();
+    if (`${width}x${height}` !== lastFigureSize) scheduleFigure();
+  };
+  if (window.ResizeObserver) new ResizeObserver(refitFigure).observe(figureBox);
+  // zusätzlich die Fensterhöhe (Breitbild: die Skizze passt sich ihr an) und falls der Beobachter einmal nicht meldet
+  window.addEventListener('resize', refitFigure);
+
+  // ---------- Breitbild ----------
+  // Eingabe | Skizze | Lösungsweg nebeneinander (CSS html.wide, nur ab 1400 px Breite wirksam); der Browser merkt
+  // sich den Schalter und den Anteil der Skizze (index.html setzt beides schon vor dem ersten Zeichnen)
+
+  const split = $('wideSplit');
+  let splitRatio = parseSplit(load(SPLIT_KEY));
+  function applyWide(on) {
+    document.documentElement.classList.toggle('wide', on);
+    $('wideButton').setAttribute('aria-pressed', String(on));
+    $('wideButton').title = msg(on ? 'wideOffTip' : 'wideTip');
   }
+  function applySplit(r) {
+    const style = document.documentElement.style;
+    if (r === null) {
+      style.removeProperty('--wide-sketch');
+      style.removeProperty('--wide-solution');
+    } else {
+      const fr = splitFr(r);
+      style.setProperty('--wide-sketch', fr.sketch);
+      style.setProperty('--wide-solution', fr.solution);
+    }
+    $('wideSplitGrip').setAttribute('aria-valuenow', String(Math.round((r === null ? SPLIT_DEFAULT : r) * 100)));
+  }
+  // Anteil festhalten (null = Standard) und die Skizze sofort an die neue Breite anpassen
+  function setSplit(r) {
+    splitRatio = r;
+    save(SPLIT_KEY, r === null ? null : r.toFixed(3));
+    applySplit(r);
+    refitFigure();
+  }
+  applyWide(load(WIDE_KEY) === '1');
+  applySplit(splitRatio);
+  $('wideButton').addEventListener('click', () => {
+    const on = !document.documentElement.classList.contains('wide');
+    save(WIDE_KEY, on ? '1' : '0');
+    applyWide(on);
+    refitFigure();
+    toast(msg(on ? 'wideOn' : 'wideOff'));
+  });
+  // Leiste ziehen (Zeiger bleibt an ihr, auch ausserhalb), Pfeiltasten auf dem Griffstück in 3-%-Schritten,
+  // Pos1 oder Doppelklick: Standard
+  let splitDrag = null;
+  split.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    try { split.setPointerCapture(event.pointerId); } catch { /* Zeiger schon weg */ }
+    splitDrag = { r: null };
+    split.classList.add('dragging');
+    document.documentElement.classList.add('split-dragging');
+  });
+  split.addEventListener('pointermove', (event) => {
+    if (!splitDrag) return;
+    const box = results.getBoundingClientRect();
+    splitDrag.r = splitAt(event.clientX - box.left, results.offsetWidth ? box.width / results.offsetWidth : 1, results.clientWidth);
+    applySplit(splitDrag.r);
+  });
+  const endSplitDrag = () => {
+    if (!splitDrag) return;
+    const { r } = splitDrag;
+    splitDrag = null;
+    split.classList.remove('dragging');
+    document.documentElement.classList.remove('split-dragging');
+    if (r !== null) setSplit(r);
+  };
+  split.addEventListener('pointerup', endSplitDrag);
+  split.addEventListener('pointercancel', endSplitDrag);
+  split.addEventListener('lostpointercapture', endSplitDrag);
+  split.addEventListener('dblclick', () => {
+    setSplit(null);
+    toast(msg('wideSplitReset'));
+  });
+  split.addEventListener('keydown', (event) => {
+    const r = splitForKey(splitRatio, event.key);
+    if (r === undefined) return;
+    event.preventDefault();
+    setSplit(r);
+    if (r === null) toast(msg('wideSplitReset'));
+  });
 
   // ---------- Kopfzeile ----------
 
@@ -2538,8 +2690,19 @@ function init() {
     if (figureFrame) cancelAnimationFrame(figureFrame);
     drawFigure();
   }
-  window.addEventListener('afterprint', restoreHoverAfterPrint);
+  // Breitbild für den Druck aussetzen: Die Skizze wird vor dem Druck in Bildschirmgrösse gezeichnet und im Ausdruck
+  // nur skaliert – so hat sie dasselbe Seitenverhältnis wie ohne Breitbild (der Druck selbst kennt kein Breitbild)
+  let printWide = false;
+  window.addEventListener('afterprint', () => {
+    if (printWide) document.documentElement.classList.add('wide');
+    printWide = false;
+    restoreHoverAfterPrint();
+  });
   window.addEventListener('beforeprint', () => {
+    if (document.documentElement.classList.contains('wide')) {
+      printWide = true;
+      document.documentElement.classList.remove('wide');
+    }
     clearHoverForPrint();
     const name = $('nameInput').value.trim();
     $('printTitle').textContent = app.title.trim() || (exampleById(app.exampleId) ? text(exampleById(app.exampleId).title, exampleById(app.exampleId).titleEn) : msg('printTitle'));

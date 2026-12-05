@@ -43,40 +43,49 @@
       if (lang !== 'de' && lang !== 'en') lang = /^de\b/i.test(navigator.language || '') ? 'de' : 'en';
       document.documentElement.setAttribute('lang', lang);
     } catch (e) { /* ohne Speicher: Deutsch */ }
+    // Breitbild (js/app.js initWide) und Anteil der Skizze, damit die Seite gleich richtig aufgeteilt erscheint
+    try {
+      if (localStorage.getItem('trigobro-wide') === '1') document.documentElement.classList.add('wide');
+      var split = parseFloat(localStorage.getItem('trigobro-wide-split'));
+      if (split >= 0.25 && split <= 0.75) {
+        document.documentElement.style.setProperty('--wide-sketch', (split * 100).toFixed(1) + 'fr');
+        document.documentElement.style.setProperty('--wide-solution', ((1 - split) * 100).toFixed(1) + 'fr');
+      }
+    } catch (e) { /* ohne Speicher: wie gewohnt */ }
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202611291747">
-<link rel="stylesheet" href="css/figure.css?v=202611291747">
-<link rel="stylesheet" href="css/trigobro.css?v=202611291747">
+<link rel="stylesheet" href="shared/app.css?v=202612051037">
+<link rel="stylesheet" href="css/figure.css?v=202612051037">
+<link rel="stylesheet" href="css/trigobro.css?v=202612051037">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/angle.js": "./js/angle.js?v=202611291747",
-    "./js/app.js": "./js/app.js?v=202611291747",
-    "./js/converter.js": "./js/converter.js?v=202611291747",
-    "./js/examples.js": "./js/examples.js?v=202611291747",
-    "./js/explain.js": "./js/explain.js?v=202611291747",
-    "./js/figure.js": "./js/figure.js?v=202611291747",
-    "./js/i18n.js": "./js/i18n.js?v=202611291747",
-    "./js/solution.js": "./js/solution.js?v=202611291747",
-    "./js/trig-core.js": "./js/trig-core.js?v=202611291747",
-    "./js/trig-math.js": "./js/trig-math.js?v=202611291747",
-    "./shared/dimension.js": "./shared/dimension.js?v=202611291747",
-    "./shared/export-image.js": "./shared/export-image.js?v=202611291747",
-    "./shared/flash.js": "./shared/flash.js?v=202611291747",
-    "./shared/format.js": "./shared/format.js?v=202611291747",
-    "./shared/sources.js": "./shared/sources.js?v=202611291747",
-    "./shared/step-list.js": "./shared/step-list.js?v=202611291747",
-    "./shared/steps.js": "./shared/steps.js?v=202611291747",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611291747"
+    "./js/angle.js": "./js/angle.js?v=202612051037",
+    "./js/app.js": "./js/app.js?v=202612051037",
+    "./js/converter.js": "./js/converter.js?v=202612051037",
+    "./js/examples.js": "./js/examples.js?v=202612051037",
+    "./js/explain.js": "./js/explain.js?v=202612051037",
+    "./js/figure.js": "./js/figure.js?v=202612051037",
+    "./js/i18n.js": "./js/i18n.js?v=202612051037",
+    "./js/solution.js": "./js/solution.js?v=202612051037",
+    "./js/trig-core.js": "./js/trig-core.js?v=202612051037",
+    "./js/trig-math.js": "./js/trig-math.js?v=202612051037",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612051037",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612051037",
+    "./shared/flash.js": "./shared/flash.js?v=202612051037",
+    "./shared/format.js": "./shared/format.js?v=202612051037",
+    "./shared/sources.js": "./shared/sources.js?v=202612051037",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612051037",
+    "./shared/steps.js": "./shared/steps.js?v=202612051037",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051037"
   }
 }
 </script>
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202611291747"></script>
+<script type="module" src="js/app.js?v=202612051037"></script>
 </head>
 <body>
 <header class="topbar">
@@ -97,6 +106,7 @@
     <button type="button" id="openButton" data-l10n="open">Öffnen</button>
     <input type="file" id="fileInput" accept=".json,application/json" hidden>
     <button type="button" id="printButton" data-l10n="print">Drucken / PDF</button>
+    <button type="button" id="wideButton" class="wide-button" aria-pressed="false" title="Breitbild: Skizze und Lösungsweg nebeneinander, die Eingabe links daneben (für breite Bildschirme)" data-l10n="wide">▥ Breitbild</button>
     <span id="zoomControl"></span>
     <label class="lang-picker" title="Sprache" data-l10n-title="languageTip"><span class="visually-hidden" data-l10n="language">Sprache</span><select id="languageSelect" aria-label="Sprache" data-l10n-aria="language">
       <option value="">System</option><option value="de">Deutsch</option><option value="en">English</option>
@@ -266,6 +276,12 @@
       <div id="figure" class="figure-box tb-figure"></div>
     </section>
 
+    <!-- Breitbild: Griff zwischen Skizze und Lösungsweg (js/app.js, Breitbild); ziehen auf der ganzen Leiste, Pfeiltasten auf
+         dem Griffstück (es bleibt oben stehen, darum springt die Seite beim Tabben nicht), Pos1 oder Doppelklick = zurück -->
+    <div class="wide-split" id="wideSplit" title="Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Pos1 oder Doppelklick: zurücksetzen" data-l10n-title="wideSplitTip"><span class="wide-split-grip" id="wideSplitGrip" role="separator" aria-orientation="vertical" aria-controls="figureCard" aria-valuemin="25" aria-valuemax="75" tabindex="0" aria-label="Grenze zwischen Skizze und Lösungsweg verschieben" data-l10n-aria="wideSplit"></span></div>
+
+    <!-- Ergebnis, Lösungsweg und Winkelumrechner: normal unter der Skizze, im Breitbild eine eigene Spalte rechts -->
+    <div class="sol-col" id="solutionCol">
     <section class="card" id="resultCard">
       <div class="card-head"><h2 data-l10n="section.result">Ergebnis</h2>
         <div class="card-tools"><div id="solutionSwitch" class="tb-solution-switch" hidden></div></div>
@@ -284,6 +300,7 @@
       <div class="card-head"><h2 data-l10n="toolbar.angle_converter">Winkelumrechner</h2></div>
       <div id="converter"></div>
     </section>
+    </div>
   </section>
 </main>
 

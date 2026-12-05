@@ -4,7 +4,10 @@
 // wie im Desktop (Direktwerte, Kreisgruppen, U↔s, Fehlerseite, Lösung 1/2), die gerundete Anzeige grau ergänzter
 // Felder, die „Warum?“-Boxen der Stufe „Erklärt“ und das HTML der Karten in Deutsch und Englisch (deutsche Reste in
 // der englischen Ausgabe sind Fehler).
-import { MainWindow, NullView, inputNumberText, sanitizeModel, uiTextTable, FIELDS, autoFieldDisplayText, startupSequence } from './app.js';
+import {
+  MainWindow, NullView, inputNumberText, sanitizeModel, uiTextTable, FIELDS, autoFieldDisplayText, startupSequence,
+  SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, parseSplit, splitFr, splitForKey, splitAt,
+} from './app.js';
 import {
   renderOutput, keysForText, scrollKeysForText, themeClassForText, resultSourceForLabel, resultOfFormula, orderedSolutionSteps, givenInputs,
   failureAdvice, solverCaseExplanation,
@@ -816,6 +819,83 @@ async function reviewChecks() {
   return checks;
 }
 
+// ---------- Breitbild-Modus: Grenze zwischen Skizze und Lösungsweg, Aufbau in index.html und CSS ----------
+
+async function wideChecks() {
+  const checks = [];
+  const check = (ok, textValue) => checks.push({ ok: Boolean(ok), text: textValue });
+  const same = (a, b) => Math.abs(a - b) < 1e-9;
+
+  check(SPLIT_MIN === 0.25 && SPLIT_MAX === 0.75 && SPLIT_STEP === 0.03 && SPLIT_DEFAULT > SPLIT_MIN && SPLIT_DEFAULT < SPLIT_MAX,
+    `Anteil der Skizze ${SPLIT_MIN * 100}–${SPLIT_MAX * 100} %, Schritt ${SPLIT_STEP * 100} %, Standard ${SPLIT_DEFAULT * 100} %`);
+  check(clampSplit(0.1) === SPLIT_MIN && clampSplit(0.9) === SPLIT_MAX && clampSplit(0.5) === 0.5, 'clampSplit begrenzt auf 25–75 %');
+
+  // gespeicherter Anteil: nur gültige Zahlen im Bereich, sonst Standard (null)
+  const parsed = [null, undefined, '', '  ', 'abc', 'NaN', '0.1', '0.9', '-0.5', 'Infinity'].map(parseSplit);
+  check(parsed.every((value) => value === null), `parseSplit: Leeres, Unlesbares und Werte ausserhalb 25–75 % gelten als Standard (${parsed.join(', ')})`);
+  check(parseSplit('0.25') === 0.25 && parseSplit('0.75') === 0.75 && parseSplit('0.583') === 0.583, 'parseSplit: 0.25, 0.75 und 0.583 bleiben');
+
+  // Tasten: ← → in 3-%-Schritten ohne Rundungsfehler, an den Grenzen Schluss, Pos1 = Standard, sonst nichts
+  check(same(splitForKey(null, 'ArrowRight'), SPLIT_DEFAULT + SPLIT_STEP) && same(splitForKey(null, 'ArrowLeft'), SPLIT_DEFAULT - SPLIT_STEP),
+    'Pfeiltasten ohne gespeicherten Anteil gehen vom Standard aus');
+  let r = SPLIT_DEFAULT;
+  for (let i = 0; i < 3; i++) r = splitForKey(r, 'ArrowRight');
+  check(r === 0.51, `3 × → ab 42 %: ${r} (genau 0.51)`);
+  r = SPLIT_DEFAULT;
+  for (let i = 0; i < 40; i++) r = splitForKey(r, 'ArrowRight');
+  const top = r;
+  for (let i = 0; i < 40; i++) r = splitForKey(r, 'ArrowLeft');
+  check(top === SPLIT_MAX && r === SPLIT_MIN, `40 × → endet bei ${top}, 40 × ← bei ${r}`);
+  check(splitForKey(0.6, 'Home') === null, 'Pos1 setzt auf den Standard zurück');
+  check(['ArrowUp', 'ArrowDown', 'End', 'Enter', 'a'].every((key) => splitForKey(0.5, key) === undefined), 'andere Tasten verschieben nichts');
+
+  // Spaltenanteile: Summe immer 100fr (nie unter 1fr), eine Stelle
+  const fr = splitFr(SPLIT_DEFAULT);
+  check(fr.sketch === '42.0fr' && fr.solution === '58.0fr', `splitFr(0.42) → ${fr.sketch} / ${fr.solution}`);
+  const sums = [SPLIT_MIN, 0.333, 0.5, 0.667, SPLIT_MAX].map((value) => { const f = splitFr(value); return parseFloat(f.sketch) + parseFloat(f.solution); });
+  check(sums.every((sum) => same(sum, 100)), `Spaltenanteile ergeben zusammen 100fr (${sums.join(', ')})`);
+
+  // Zeigerposition → Anteil: Ergebnisspalte 939 px, Mitte des Griffs 13 px rechts der Skizze; Schrift-Zoom rechnet um
+  const width = 939;
+  const mid = 13 + 0.5 * (width - 26);
+  check(same(splitAt(mid, 1, width), 0.5), `Griff in der Mitte (${mid} px) → 50 %`);
+  check(same(splitAt(mid * 1.2, 1.2, width), 0.5), 'mit Schrift-Zoom 120 % → ebenfalls 50 %');
+  check(splitAt(-50, 1, width) === SPLIT_MIN && splitAt(5000, 1, width) === SPLIT_MAX, 'Zeiger weit links/rechts → 25 % / 75 %');
+  check(splitAt(100, 1, 20) === SPLIT_DEFAULT && splitAt(NaN, 1, width) === SPLIT_DEFAULT && same(splitAt(mid, 0, width), 0.5),
+    'ohne Platz oder ohne Zeigerposition → Standard; Zoom 0 gilt als 100 %');
+
+  // Texte zweisprachig
+  const table = uiTextTable();
+  const keys = ['wide', 'wideTip', 'wideOffTip', 'wideOn', 'wideOff', 'wideSplit', 'wideSplitTip', 'wideSplitReset'];
+  const missing = keys.filter((key) => !table[key] || !table[key][0] || !table[key][1] || table[key][0] === table[key][1]);
+  check(!missing.length, `Texte zum Breitbild deutsch und englisch${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`);
+  check(table.wide[0].startsWith('▥ ') && table.wide[1].startsWith('▥ ') && table.wideSplitTip[0].includes('Pos1') && table.wideSplitTip[1].includes('Home'),
+    `Knopf „${table.wide[0]}“ / „${table.wide[1]}“, Tooltip des Griffs nennt Pos1/Home`);
+
+  // Aufbau: Knopf, Griff und rechte Spalte in index.html, Gleichlauf mit dem Skript im Kopf
+  const html = await readWebFile('../index.html');
+  check(/<button type="button" id="wideButton" class="wide-button" aria-pressed="false"[^>]*data-l10n="wide"/.test(html), 'index.html: Knopf #wideButton mit aria-pressed und Text aus i18n');
+  const splitTag = (html.match(/<div class="wide-split" id="wideSplit"[^>]*><span class="wide-split-grip" id="wideSplitGrip"[^>]*>/) || [''])[0];
+  check(['role="separator"', 'aria-orientation="vertical"', 'tabindex="0"', 'aria-valuemin="25"', 'aria-valuemax="75"', 'data-l10n-aria="wideSplit"', 'data-l10n-title="wideSplitTip"'].every((attr) => splitTag.includes(attr))
+    && !/<div class="wide-split"[^>]*tabindex/.test(html),
+    'index.html: Leiste #wideSplit mit Griffstück als bedienbarem Trenner (role, tabindex, Wertebereich, Texte; fokussierbar nur das Griffstück)');
+  const order = ['id="figureCard"', 'id="wideSplit"', 'id="solutionCol"', 'id="resultCard"', 'id="solutionCard"', 'id="converterCard"'].map((needle) => html.indexOf(needle));
+  check(order.every((pos, i) => pos > 0 && (i === 0 || pos > order[i - 1])) && html.indexOf('class="card result-head"') < order[0],
+    'index.html: Aufgabe, Skizze, Griff, dann Ergebnis, Lösungsweg und Winkelumrechner in der rechten Spalte (Reihenfolge wie bisher)');
+  check(html.includes("localStorage.getItem('trigobro-wide') === '1'") && html.includes("localStorage.getItem('trigobro-wide-split')")
+    && html.includes(`split >= ${SPLIT_MIN} && split <= ${SPLIT_MAX}`), 'index.html setzt Breitbild und Anteil vor dem ersten Zeichnen (gleiche Schlüssel und Grenzen wie app.js)');
+
+  // CSS: nur am Bildschirm ab 1400 px, Standard wie SPLIT_DEFAULT, Knopf und Griff nicht im Druck
+  const css = await readWebFile('../css/trigobro.css');
+  const screenBlock = css.slice(css.indexOf('@media screen {\n  @container app (min-width: 1400px) {'));
+  check(screenBlock.startsWith('@media screen') && /html\.wide \.results \{[^}]*var\(--wide-sketch, 42fr\)[^}]*var\(--wide-solution, 58fr\)/.test(screenBlock)
+    && same(SPLIT_DEFAULT, 0.42), 'CSS: Breitbild nur am Bildschirm ab 1400 px, Standardaufteilung 42 : 58 wie SPLIT_DEFAULT');
+  check(/@container app \(max-width: 1399px\) \{ #wideButton \{ display: none; \} \}/.test(css), 'CSS: unter 1400 px kein Knopf');
+  check(/@media print \{ #wideButton, \.wide-split \{ display: none !important; \} \}/.test(css), 'CSS: Knopf und Griff nicht im Druck');
+  check(/html\.wide #figureCard \{[^}]*position: sticky;/.test(css), 'CSS: Skizze bleibt im Breitbild beim Blättern oben (sticky)');
+  return checks;
+}
+
 export async function testGroups() {
   const before = isUsingSystemLanguage() ? '' : currentLanguage();
   const groups = [];
@@ -832,6 +912,7 @@ export async function testGroups() {
     groups.push({ title: 'Oberfläche: englische Fassung', checks: englishChecks() });
     setLanguage('de');
     groups.push({ title: 'Oberfläche: Befunde aus dem Review (U1–U5, E1–E12)', checks: await reviewChecks() });
+    groups.push({ title: 'Oberfläche: Breitbild (Grenze zwischen Skizze und Lösungsweg, Aufbau)', checks: await wideChecks() });
   } finally {
     setLanguage(before);
   }
