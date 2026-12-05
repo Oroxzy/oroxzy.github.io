@@ -29,7 +29,7 @@
       /* Mindestbreiten: Die Skizze wird nie schmaler als 440 px gezeichnet (app.js figureWidth), schmaler würde sie
          verkleinert. 480 px Spalte = 440 px Zeichenfläche (mit Karte und schmaler Bildlaufleiste); bei 1400 px bleiben
          rechts 408 px. Rechts bricht eine schmale Karte wie am Handy um (siehe unten). Gleich wie StatiCulator Web. */
-      grid-template-columns: minmax(480px, var(--wide-sketch, 1fr)) 14px minmax(380px, var(--wide-results, 1fr));
+      grid-template-columns: minmax(480px, var(--wide-sketch, 1fr)) 20px minmax(380px, var(--wide-results, 1fr));
       /* rechts höchstens vier Karten (Ergebniskopf, Massstab, Bemessung, Lösungsweg); die letzte Zeile nimmt auf,
          was die Skizzen-Spalte höher ist – sonst kämen Lücken zwischen die Karten rechts */
       grid-template-rows: repeat(4, auto) 1fr;
@@ -66,18 +66,28 @@
 /* Sprungleiste (Handy, Tablet): Skizze und Flächen stehen im Rahmen .figure-col, nicht direkt in .results */
 @container app (max-width: 980px) { .figure-col > .card { scroll-margin-top: 58px; } }
 
-/* Griff zwischen Skizze und Ergebnissen: schmale Leiste mit Rillen, bleibt beim Blättern mitten im Bild */
-.wide-split { position: relative; cursor: col-resize; touch-action: none; border-radius: 7px; outline: none; }
-.wide-split-grip {
-  position: sticky; top: calc(50vh + var(--topbar-h, 62px) / 2 - 32px); display: block; width: 8px; height: 64px; margin: 0 auto;
-  border: 1px solid var(--line); border-radius: 4px; background-color: var(--card);
-  background-image: repeating-linear-gradient(to bottom, transparent 0 5px, var(--muted) 5px 6px);
-  background-size: 4px 100%; background-repeat: no-repeat; background-position: center;
-  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); transition: border-color 0.15s, box-shadow 0.15s;
+/* Griff zwischen Skizze und Ergebnissen, gleich wie in Eisenlister und den anderen Apps: durchgehende Trennlinie und
+   runder Griff mit sechs Punkten (SVG in index.html), der beim Blättern oben im Bild bleibt; Hover, Fokus und Ziehen in
+   der Akzentfarbe. Spalte 20 px (js/wide.js SPLIT_GRIP). */
+.wide-split { position: relative; cursor: col-resize; touch-action: none; outline: none; }
+.wide-split::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: 50%; width: 2px; margin-left: -1px; border-radius: 2px;
+  background: #cbd5e1; transition: background 0.15s, width 0.15s, margin 0.15s; }
+.wide-split-grip { position: sticky; top: calc(var(--topbar-h, 62px) + 56px); z-index: 1; display: flex; align-items: center; justify-content: center;
+  width: 18px; height: 60px; margin: 0 auto; box-sizing: border-box; border-radius: 10px;
+  background: var(--card); border: 1px solid #cbd5e1; color: #64748b;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16), 0 0 0 3px var(--bg, transparent);
+  transition: border-color 0.15s, color 0.15s, box-shadow 0.15s, transform 0.15s; }
+.wide-split-grip svg { display: block; }
+.wide-split:hover::before, .wide-split.dragging::before, .wide-split:focus-visible::before { background: var(--accent); width: 3px; margin-left: -1.5px; }
+.wide-split:hover .wide-split-grip, .wide-split.dragging .wide-split-grip, .wide-split:focus-visible .wide-split-grip {
+  border-color: var(--accent); color: var(--accent); transform: scale(1.08);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28), 0 0 0 3px var(--bg, transparent); }
+.wide-split.dragging .wide-split-grip { background: var(--accent); color: #fff; }
+@media screen {
+  html[data-theme="dark"] .wide-split::before { background: #475569; }
+  html[data-theme="dark"] .wide-split-grip { border-color: #64748b; color: #cbd5e1; background: #1e2633; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 0 3px var(--bg, transparent); }
+  html[data-theme="dark"] .wide-split:hover::before, html[data-theme="dark"] .wide-split.dragging::before { background: #60a5fa; }
+  html[data-theme="dark"] .wide-split:hover .wide-split-grip, html[data-theme="dark"] .wide-split.dragging .wide-split-grip { border-color: #60a5fa; color: #93c5fd; }
 }
-.wide-split::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: transparent; transition: background-color 0.15s; }
-.wide-split:hover::before, .wide-split.dragging::before, .wide-split:focus-visible::before { background: var(--accent); opacity: 0.45; }
-.wide-split:hover .wide-split-grip, .wide-split.dragging .wide-split-grip { border-color: var(--accent); box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2); }
-.wide-split:focus-visible .wide-split-grip { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 2px; }
 html.split-dragging, html.split-dragging * { cursor: col-resize !important; user-select: none !important; }
 @media print { .wide-split, #wideButton { display: none !important; } }

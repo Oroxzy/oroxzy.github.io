@@ -131,15 +131,19 @@ export function wideChecks() {
   add([0.25, 0.4, 0.5, 0.75].every((r) => { const s = splitShares(r); return Math.abs(parseFloat(s.sketch) + parseFloat(s.results) - 100) < 1e-9; }),
     'Summe der Anteile 100fr (über 1fr: fällt eine Spalte auf ihre Mindestbreite, bekommt die andere den ganzen Rest)');
 
-  // Raster 1000 CSS-Pixel breit ab x = 100; Griff 14 px, je 6 px Abstand: Platz für Skizze und Ergebnisse 974 px
+  // Raster 1000 CSS-Pixel breit ab x = 100; Griff 20 px, je 6 px Abstand: Platz für Skizze und Ergebnisse 968 px,
+  // Mitte des Griffs 16 px hinter dem Ende der Skizze (gleiche Werte wie Eisenlister: avail = Breite − 20 − 12, Versatz 16)
+  add(SPLIT_GRIP === 20 && SPLIT_GAP === 6, 'Griff 20 px breit, je 6 px Abstand (wie Eisenlister und die anderen Apps)');
   const grid = { left: 100, width: 1000, cssWidth: 1000 };
   const avail = 1000 - SPLIT_GRIP - 2 * SPLIT_GAP;
-  add(near(splitRatioAt(100 + SPLIT_GRIP / 2 + SPLIT_GAP + avail / 2, grid), 0.5), 'Zeiger in der Mitte: 50 % (Griff mittig unter dem Zeiger)');
-  add(near(splitRatioAt(100 + 13 + 0.3 * avail, grid), 0.3), 'Zeiger bei 30 % der Breite: Anteil 30 %');
+  const offset = SPLIT_GRIP / 2 + SPLIT_GAP;
+  add(avail === 968 && offset === 16, 'Platz 968 px, Versatz 16 px');
+  add(near(splitRatioAt(100 + offset + avail / 2, grid), 0.5), 'Zeiger in der Mitte: 50 % (Griff mittig unter dem Zeiger)');
+  add(near(splitRatioAt(100 + offset + 0.3 * avail, grid), 0.3), 'Zeiger bei 30 % der Breite: Anteil 30 %');
   add(splitRatioAt(0, grid) === 0.25 && splitRatioAt(5000, grid) === 0.75, 'Zeiger weit links oder rechts: 25 % bzw. 75 %');
   // Schrift-Zoom 125 %: Bildschirm-Pixel sind 1.25 CSS-Pixel
   const zoomed = { left: 125, width: 1250, cssWidth: 1000 };
-  add(near(splitRatioAt(125 + 1.25 * (13 + 0.6 * avail), zoomed), 0.6), 'Mit Schrift-Zoom 125 %: gleicher Anteil wie ohne Zoom');
+  add(near(splitRatioAt(125 + 1.25 * (offset + 0.6 * avail), zoomed), 0.6), 'Mit Schrift-Zoom 125 %: gleicher Anteil wie ohne Zoom');
   add(splitRatioAt(300, { left: 0, width: 0, cssWidth: 0 }) === SPLIT_DEFAULT, 'Raster ohne Breite (ausgeblendet): Standard');
 
   add(stepSplit(null, 1) === 0.53 && stepSplit(null, -1) === 0.47, 'Pfeiltaste ohne gespeicherten Anteil: vom Standard 50 % aus ± 3 %');

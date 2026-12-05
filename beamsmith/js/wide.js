@@ -13,8 +13,8 @@ export const SPLIT_MIN = 0.25;
 export const SPLIT_MAX = 0.75;
 export const SPLIT_DEFAULT = 0.5;
 export const SPLIT_STEP = 0.03;
-// Griff und die Abstände links und rechts davon (wie css/beamsmith.css)
-export const SPLIT_GRIP = 14;
+// Griff und die Abstände links und rechts davon (wie css/beamsmith.css; 20 px wie in Eisenlister und den anderen Apps)
+export const SPLIT_GRIP = 20;
 export const SPLIT_GAP = 6;
 
 // ---------- reine Rechnung (Tests in js/tests-ui.js) ----------
