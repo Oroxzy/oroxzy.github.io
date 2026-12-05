@@ -125,16 +125,71 @@ function newDraft(over = {}) {
 }
 
 // ---------- Melden ----------
-function toast(message, duration = 0) {
-  duration = Math.max(duration, 3200, 1200 + String(message).length * 55); // lange Meldungen länger stehen lassen
-  const element = $('toast');
+// Meldungen unten: gestapelt statt ersetzt – jede mit eigener Zeit, höchstens TOAST_MAX zugleich (die älteste geht),
+// dieselbe Meldung nochmals verlängert nur ihre Zeit. Maus darüber hält sie an, × schliesst. Bei offenem Dialog
+// liegen sie in dessen oberster Ebene (sonst dahinter); geht der Dialog zu, kommen sie zurück auf die Seite.
+const TOAST_MAX = 3;
+const toastBox = document.getElementById('toast'); // fest gemerkt: wird mit einem Dialog entfernt, kommt sie wieder
+const toasts = []; // { el, text, end, left, timer }
+function toastHome() {
   const host = document.querySelector('dialog[open]') || document.body;
-  if (element.parentNode !== host) host.appendChild(element);
-  element.textContent = message;
-  element.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { element.hidden = true; }, duration);
+  if (toastBox.parentNode === host) return;
+  host.appendChild(toastBox);
+  if (host !== document.body) host.addEventListener('close', () => { if (toastBox.parentNode === host) document.body.appendChild(toastBox); }, { once: true });
 }
+// Dialog samt Meldungen entfernt (askChoice, askRevision: close() und gleich remove() – «close» kommt dann nicht an):
+// Stapel sofort zurück auf die Seite, offene Meldungen bleiben sichtbar
+new MutationObserver(() => {
+  const p = toastBox.parentNode;
+  if (!toastBox.isConnected || (p && p !== document.body && p.tagName === 'DIALOG' && !p.open)) document.body.appendChild(toastBox);
+}).observe(document.body, { childList: true });
+function toastDrop(t) {
+  clearTimeout(t.timer);
+  const i = toasts.indexOf(t);
+  if (i >= 0) toasts.splice(i, 1);
+  t.el.remove();
+  toastBox.hidden = toasts.length === 0;
+}
+function toastRun(t, ms) {
+  clearTimeout(t.timer);
+  t.end = Date.now() + ms;
+  t.timer = setTimeout(() => toastDrop(t), ms);
+}
+function toast(message, duration = 0) {
+  const text = String(message);
+  duration = Math.max(duration, 3200, 1200 + text.length * 55); // lange Meldungen länger stehen lassen
+  toastHome();
+  const same = toasts.find((t) => t.text === text);
+  if (same) {
+    toastRun(same, Math.max(duration, same.end - Date.now()));
+    same.el.classList.remove('again');
+    void same.el.offsetWidth; // Animation neu starten
+    same.el.classList.add('again');
+    return;
+  }
+  while (toasts.length >= TOAST_MAX) toastDrop(toasts[0]);
+  const el = document.createElement('div');
+  el.className = 'toast-item';
+  el.innerHTML = '<span class="toast-text"></span><button type="button" class="toast-close" aria-label="Meldung schliessen" title="Schliessen">×</button>';
+  el.firstChild.textContent = text;
+  const t = { el, text, end: 0, left: 0, timer: 0 };
+  el.lastChild.addEventListener('click', () => toastDrop(t));
+  // zum Lesen anhalten: Restzeit merken, beim Verlassen mindestens 2.5 s weiter
+  el.addEventListener('pointerenter', () => { t.left = Math.max(0, t.end - Date.now()); clearTimeout(t.timer); });
+  el.addEventListener('pointerleave', () => toastRun(t, Math.max(2500, t.left)));
+  toasts.push(t);
+  toastBox.appendChild(el);
+  toastBox.hidden = false;
+  if (document.visibilityState === 'hidden') t.left = duration; // läuft erst, wenn der Tab wieder sichtbar ist
+  else toastRun(t, duration);
+}
+// verborgener Tab: Meldungen warten (sonst liefen sie ungesehen ab); zurück im Tab mindestens noch 3 s
+document.addEventListener('visibilitychange', () => {
+  const hidden = document.visibilityState === 'hidden';
+  for (const t of toasts) {
+    if (hidden) { t.left = Math.max(0, t.end - Date.now()); clearTimeout(t.timer); } else toastRun(t, Math.max(3000, t.left));
+  }
+});
 
 // ---------- Ändern, Rückgängig, Sichern ----------
 let autosaveTimer = null;
