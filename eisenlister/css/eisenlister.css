@@ -196,6 +196,7 @@ code { font-size: 12px; background: var(--soft); padding: 0 3px; border-radius: 
   html[data-theme="dark"] .pos-table tbody tr:hover td { background: #1f2732; }
   html[data-theme="dark"] .pos-table tr.row-sel td { background: #1e2a44; }
   html[data-theme="dark"] .issues li.hint { background: #172340; color: #bfdbfe; }
+  html[data-theme="dark"] .cut-warn { background: #3b2f12; color: #fde68a; }
   html[data-theme="dark"] input.invalid { background: #3a1d1d; }
 }
 .token-help { font-size: 12.5px; margin: 4px 0 8px; }
@@ -466,6 +467,17 @@ table.rev-table td.tools { padding-top: 6px; }
 .mat-table td.mat-mini svg { width: 100%; height: auto; display: block; }
 .mat-sum td:nth-child(3) { font-size: 11.5px; }
 .mat-source { margin-top: 6px; font-size: 11px; }
+/* Schneideskizze (matten-ui.js renderCuts): je Mattentyp Kennzahlen und die Schnittbilder im Raster */
+.cut-group + .cut-group { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
+.cut-group h3 { margin: 0 0 2px; font-size: 14px; }
+.cut-group h3 .muted { font-weight: 400; font-size: 12px; margin-left: 4px; }
+.cut-facts { margin: 0 0 8px; font-size: 12.5px; color: var(--muted); }
+.cut-facts b { color: var(--text); }
+.cut-warn { margin: 4px 0 8px; padding: 6px 9px; border-radius: 8px; background: #fef3c7; color: #78350f; font-size: 12.5px; }
+.cut-figs { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 10px 14px; }
+.cut-fig { margin: 0; }
+.cut-fig svg { width: 100%; height: auto; display: block; background: #f8fafc; border-radius: 6px; }
+.cut-fig figcaption { margin-top: 3px; font-size: 12px; line-height: 1.35; }
 .lists-table .list-art { display: inline-block; margin-left: 6px; padding: 0 5px; border-radius: 6px; background: var(--soft); color: var(--muted); font-size: 10.5px; font-weight: 600; vertical-align: 1px; }
 @media screen {
   html[data-theme="dark"] .mat-sketch { background: #f8fafc; }

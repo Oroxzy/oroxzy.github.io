@@ -8,6 +8,7 @@ import { escapeHtml as esc, fixed } from '../shared/format.js';
 import { summarize, positionFigures, kgPerM, DIAMETERS, rollText, summarizeAccessories } from './rebar-core.js';
 import { summarizeMatten, matteFigures } from './matten.js';
 import { matteSvg } from './matten-svg.js';
+import { schnittPlan, schnittSvg, bildText, MAX_TEILE } from './matten-schnitt.js';
 import { compactSvg } from './sketch.js';
 import { revisionState, revisionSummary, revMarkSvg } from './revision.js';
 
@@ -235,6 +236,72 @@ function matPage(model, items, pageNo, pages, marks = new Map()) {
 </section>`;
 }
 
+// ---------- Schneideskizze der Lagermatten-Zuschnitte (matten-schnitt.js) ----------
+// Je Mattentyp ein Kopf, darunter die Schnittbilder zu zweit nebeneinander. Umbruch nach Höhe in mm: die Höhe einer
+// Zeichnung folgt aus dem Seitenverhältnis des SVG bei CUT_COL_MM Breite; ein Typkopf bleibt nie allein unten stehen.
+const CUT_SVG_W = 340; // SVG-Breite für den Druck: Schrift 10 px ≈ 7.6 pt bei 91 mm
+const CUT_COL_MM = 91; // (188 mm − 6 mm Abstand) / 2
+const CUT_TITLE_MM = 7 + 5; // Überschrift und Legende
+const CUT_HEAD_MM = 11; // Typ und Kennzahlen
+const CUT_GAP_MM = 3;
+const CUT_CAP_LINE_MM = 3.6; // Bildtext 8 pt
+const CUT_CAP_CHARS = 52;
+const svgRatio = (svg) => { const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg); return m ? Number(m[2]) / Number(m[1]) : 0.5; };
+
+export function planCutPages(cut) {
+  const pages = [];
+  let page = [];
+  // Hinweis «grösser als die ganze Matte» oben auf der ersten Seite: je angefangene 110 Zeichen eine Zeile
+  let left = PAGE_MM - STRIP_MM - CUT_TITLE_MM - (cut.passtNicht.length ? 3 + Math.ceil((cut.passtNicht.length * 9 + 60) / 110) * LINE_MM : 0);
+  const next = () => { pages.push(page); page = []; left = PAGE_MM - STRIP_MM - CUT_TITLE_MM; };
+  let n = 0;
+  for (const g of cut.gruppen) {
+    const figs = g.bilder.map((b) => {
+      const svg = schnittSvg(g, b, { width: CUT_SVG_W, id: `pcut${n++}` });
+      const t = bildText(b);
+      const capMm = Math.max(1, Math.ceil((t.welche.length + 2 + t.teile.length) / CUT_CAP_CHARS)) * CUT_CAP_LINE_MM;
+      return { svg, t, mm: CUT_COL_MM * svgRatio(svg) + capMm + CUT_GAP_MM };
+    });
+    const rows = [];
+    for (let i = 0; i < figs.length; i += 2) rows.push(figs.slice(i, i + 2));
+    const head = (cont) => ({ kind: 'head', g, cont });
+    // Kopf nur mit der ersten Zeile zusammen
+    const firstMm = CUT_HEAD_MM + (rows.length ? Math.max(...rows[0].map((f) => f.mm)) : 0);
+    if (page.length && firstMm > left) next();
+    page.push(head(false));
+    left -= CUT_HEAD_MM;
+    for (const row of rows) {
+      const mm = Math.max(...row.map((f) => f.mm));
+      if (mm > left && page.length > 1) { next(); page.push(head(true)); left -= CUT_HEAD_MM; }
+      page.push({ kind: 'row', figs: row });
+      left -= mm;
+    }
+  }
+  if (page.length) pages.push(page);
+  return pages;
+}
+
+function cutHead(g, cont) {
+  const facts = g.zuViele
+    ? `${g.stueck} Zuschnitte – zu viele für eine Skizze (mehr als ${MAX_TEILE})`
+    : `${g.matten} ${g.matten === 1 ? 'Matte' : 'Matten'} für ${g.stueck} ${g.stueck === 1 ? 'Zuschnitt' : 'Zuschnitte'}${g.ganz ? ` · dazu ${g.ganz} ganze` : ''} · Reste ${fixed(g.verschnittM2, 2)} m² · ${fixed(g.verschnittKg, 1)} kg (${fixed(g.verschnittPct, 0)} %)`;
+  const fmt = `${fixed(g.FL / 10, g.FL % 10 ? 1 : 0)} × ${fixed(g.FB / 10, g.FB % 10 ? 1 : 0)} cm`;
+  return `<div class="pp-cut-head"><strong>${esc(g.typ)}</strong> <span>Format ${fmt}${cont ? ' · Fortsetzung' : ''}</span><div>${esc(facts)}</div></div>`;
+}
+
+function cutPage(model, items, passtNicht, pageNo, pages) {
+  const l = model.projekt.listen[0];
+  const body = items.map((it) => (it.kind === 'head' ? cutHead(it.g, it.cont)
+    : `<div class="pp-cut-row">${it.figs.map((f) => `<figure class="pp-cut-fig">${f.svg}<figcaption><b>${esc(f.t.welche)}</b>: ${esc(f.t.teile)}</figcaption></figure>`).join('')}</div>`)).join('');
+  const warn = passtNicht && passtNicht.length ? `<p class="pp-cut-warn">${passtNicht.map((p) => `Pos. ${esc(p.pos)}`).join(', ')}: Zuschnitt grösser als die ganze Matte – nicht im Plan.</p>` : '';
+  return `<section class="pp-page pp-list pp-cut">
+  ${strip(l, pageNo, pages)}
+  <h2>Schneideskizze Lagermatten</h2>
+  <p class="pp-cut-legend">Vorschlag: nur durchgehende Schnitte, ohne Schnittbreite · Masse in cm wie gezeichnet, Länge waagrecht · ↻ quer eingelegt · Reste schraffiert</p>
+  ${warn}${body}
+</section>`;
+}
+
 function renderMattenPrint(model, profile) {
   const l = model.projekt.listen[0];
   const s = summarizeMatten(l);
@@ -242,8 +309,10 @@ function renderMattenPrint(model, profile) {
   // Platz auf dem Deckblatt wie bei der Stabliste schätzen (die Mattentabelle ist kürzer – sicher gerechnet)
   const plan = { ...planCover(model, profile, { fix: [], bearb: [], zubehoer }), zubehoer: zubehoer.length > 0 };
   const pages = paginate(l.matten, MAT_ROWS_PER_PAGE);
+  const cut = schnittPlan(l);
+  const cutPages = cut.gruppen.length ? planCutPages(cut) : cut.passtNicht.length ? [[]] : [];
   const front = 1 + plan.more.length;
-  const total = front + pages.length;
+  const total = front + pages.length + cutPages.length;
   let noteSeen = false;
   const more = plan.more.map((part, i) => {
     const html = coverMorePage(model, part, noteSeen, 2 + i, total);
@@ -251,7 +320,9 @@ function renderMattenPrint(model, profile) {
     return html;
   });
   const { marks } = revisionState(l);
-  return matCover(model, profile, s, plan, 1, total) + more.join('') + pages.map((items, i) => matPage(model, items, front + i + 1, total, marks)).join('');
+  const cutFirst = front + pages.length + 1;
+  return matCover(model, profile, s, plan, 1, total) + more.join('') + pages.map((items, i) => matPage(model, items, front + i + 1, total, marks)).join('')
+    + cutPages.map((items, i) => cutPage(model, items, i === 0 ? cut.passtNicht : null, cutFirst + i, total)).join('');
 }
 
 export function renderPrint(model, profile = {}) {

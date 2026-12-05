@@ -96,6 +96,7 @@ function renderMode() {
   const mat = isMatList();
   for (const id of ['posCard', 'sketchCard', 'listCard', 'sumCard']) $(id).hidden = mat;
   for (const id of ['matCard', 'matSketchCard', 'matListCard', 'matSumCard']) $(id).hidden = !mat;
+  if (!mat) $('matCutCard').hidden = true; // bei Mattenlisten entscheidet matUi.renderSummary (nur mit Zuschnitten)
   const jump = { '#posCard': '#matCard', '#sketchCard': '#matSketchCard', '#listCard': '#matListCard', '#sumCard': '#matSumCard' };
   document.querySelectorAll('.jump-bar [data-jump]').forEach((b) => {
     if (!b.dataset.jumpBar) b.dataset.jumpBar = b.dataset.jump;

@@ -8,6 +8,7 @@ import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMa
 import { matteSvg, mattenLage, matteZoomSvg, zoomRahmen, fitView, clampView, zoomUm, schiebeView, istGezoomt, randFang } from './matten-svg.js';
 import { evalExpr } from './inputs.js';
 import { revMarkSvg } from './revision.js';
+import { schnittPlan, schnittSvg, bildText, MAX_TEILE } from './matten-schnitt.js';
 
 const $ = (id) => document.getElementById(id);
 const clone = (x) => JSON.parse(JSON.stringify(x));
@@ -464,6 +465,36 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
       + `<tbody>${rows.join('') || '<tr><td colspan="5" class="empty">–</td></tr>'}</tbody>`
       + `<tfoot><tr><td colspan="4">Total Lagermatten</td><td class="num">${fixed(s.lagerKg, 2)} kg</td></tr>${s.liste.stk ? `<tr><td colspan="4">Total Listenmatten</td><td class="num">${fixed(s.listeKg, 2)} kg</td></tr>` : ''}</tfoot></table>`
       + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span><span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`;
+    renderCuts();
+  }
+
+  // ---------- Schneideskizze (matten-schnitt.js) ----------
+  // Der Plan rechnet bei grossen Listen spürbar (1500 Stücke ≈ 0.2 s): nur neu, wenn sich Zuschnitte ändern.
+  let cutMemo = { key: null, plan: null };
+  const cutKey = (l) => (l.matten || []).filter((m) => m.art === 'lager').map((m) => [m.id, m.pos, m.stk, m.katalog, m.typ, m.L, m.B, m.formatL, m.formatB, m.kgFormat].join(',')).join(';');
+  function renderCuts() {
+    const card = $('matCutCard');
+    const l = liste();
+    if (!card || l.art !== 'matten') { if (card) card.hidden = true; return; }
+    const key = cutKey(l);
+    if (cutMemo.key !== key) cutMemo = { key, plan: schnittPlan(l) };
+    const plan = cutMemo.plan;
+    card.hidden = !plan.hatZuschnitte;
+    if (card.hidden) { $('matCuts').innerHTML = ''; return; }
+    let n = 0;
+    const groups = plan.gruppen.map((g) => {
+      const facts = g.zuViele
+        ? `<p class="cut-warn">${g.stueck} Zuschnitte – mehr als ${MAX_TEILE}: keine Skizze.</p>`
+        : `<p class="cut-facts"><b>${g.matten} ${g.matten === 1 ? 'Matte' : 'Matten'}</b> für ${g.stueck} ${g.stueck === 1 ? 'Zuschnitt' : 'Zuschnitte'}${g.ganz ? ` · dazu ${g.ganz} ganze` : ''} · Reste ${fixed(g.verschnittM2, 2)} m² · ${fixed(g.verschnittKg, 1)} kg (${fixed(g.verschnittPct, 0)} %)</p>`;
+      const figs = g.bilder.map((b) => {
+        const t = bildText(b);
+        return `<figure class="cut-fig">${schnittSvg(g, b, { width: 420, id: `cut${n++}` })}<figcaption><b>${esc(t.welche)}</b>: ${esc(t.teile)}</figcaption></figure>`;
+      }).join('');
+      return `<div class="cut-group"><h3>${esc(g.typ)} <span class="muted">${fixed(g.FL / 10, g.FL % 10 ? 1 : 0)} × ${fixed(g.FB / 10, g.FB % 10 ? 1 : 0)} cm</span></h3>${facts}${figs ? `<div class="cut-figs">${figs}</div>` : ''}</div>`;
+    });
+    const zuGross = plan.passtNicht.length
+      ? `<p class="cut-warn">${plan.passtNicht.map((p) => `Pos. ${esc(p.pos)}`).join(', ')}: Zuschnitt grösser als die ganze Matte – nicht im Plan.</p>` : '';
+    $('matCuts').innerHTML = zuGross + groups.join('');
   }
 
   return {

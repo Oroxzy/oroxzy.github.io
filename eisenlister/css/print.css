@@ -106,3 +106,15 @@
 .pp-mat td.pp-bem { font-size: 8.5pt; }
 .pp-mat td.pp-bem div { max-height: 21mm; overflow: hidden; }
 .pp-mat td svg.rev-mark { vertical-align: -0.6mm; margin-left: 0.8mm; }
+
+/* Schneideskizze (print.js cutPage): Typkopf, darunter je zwei Schnittbilder nebeneinander (91 mm) */
+.pp-cut-legend { margin: -1mm 0 2mm; font-size: 8pt; color: #333; text-align: center; }
+.pp-cut-warn { margin: 0 0 2mm; padding: 1mm 2mm; border: 0.3mm solid #000; font-size: 8.5pt; }
+.pp-cut-head { margin: 1mm 0 1.5mm; padding-bottom: 0.8mm; border-bottom: 0.3mm solid #000; font-size: 9pt; line-height: 1.25; }
+.pp-cut-head strong { font-size: 10.5pt; }
+.pp-cut-head span { color: #333; margin-left: 2mm; }
+.pp-cut-head div { font-size: 8.5pt; }
+.pp-cut-row { display: grid; grid-template-columns: 91mm 91mm; column-gap: 6mm; margin-bottom: 3mm; break-inside: avoid; }
+.pp-cut-fig { margin: 0; }
+.pp-cut-fig svg { width: 100%; height: auto; display: block; }
+.pp-cut-fig figcaption { font-size: 8pt; line-height: 1.3; margin-top: 0.6mm; }
