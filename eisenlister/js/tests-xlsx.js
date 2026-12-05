@@ -1,8 +1,9 @@
 // Tests Excel aus Vorlage: Standardvorlage füllen und wieder lesen, Sonderfälle mit kleinen Mappen
 import { readZip, writeZip, text, utf8 } from './zip.js';
-import { fillTemplate, templateProblem, indexToCol, colToIndex, numText } from './xlsx-template.js';
-import { buildXlsx, templateData, excelSvg, DEFAULT_TEMPLATE_URL } from './xlsx-export.js';
+import { fillTemplate, templateProblem, templateKinds, indexToCol, colToIndex, numText } from './xlsx-template.js';
+import { buildXlsx, templateData, mattenTemplateData, matteExcelSvg, excelSvg, DEFAULT_TEMPLATE_URL, DEFAULT_MAT_TEMPLATE_URL } from './xlsx-export.js';
 import { createModel, createPosition } from './model.js';
+import { createMatte, sanitizeMatte, matteFigures, summarizeMatten } from './matten.js';
 
 const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
 
@@ -131,7 +132,72 @@ export async function testGroups() {
   checks.push({ ok: nd.notes.length === 0, text: `ohne Distanzkörbe: keine Meldung über DK-Platzhalter${nd.notes.length ? ` (${nd.notes.join(' ')})` : ''}` });
   const data = templateData(model, {});
   checks.push({ ok: data.images.LOGO === null && data.loops.ROW.length === 3 && data.header.LISTE_NR === '50127-101.1', text: 'ohne Logo im Profil: kein Bild' });
-  return [{ title: 'Excel aus Vorlage', checks }, { title: 'Excel: Formeln, Bereiche, Sonderfälle', checks: await specialChecks() }];
+  return [{ title: 'Excel aus Vorlage', checks }, { title: 'Excel: Formeln, Bereiche, Sonderfälle', checks: await specialChecks() }, { title: 'Excel: Mattenliste', checks: await matChecks(tpl) }];
+}
+
+// ---------- Mattenliste: eigene Standardvorlage, Wahl der Vorlage ----------
+function matModel() {
+  const m = sampleModel();
+  const l = m.projekt.listen[0];
+  Object.assign(l, { art: 'matten', sorte: 'B500A', positionen: [] });
+  l.matten = [
+    sanitizeMatte(createMatte({ pos: 1, stk: 4 }), 0),
+    sanitizeMatte(createMatte({ pos: 2, stk: 2, L: 2400 }), 1),
+    sanitizeMatte({ pos: 3, stk: 1, art: 'lager', katalog: 'HX257.51', L: 5100, B: 2100 }, 2),
+    sanitizeMatte({ pos: 4, stk: 3, art: 'liste', L: 4800, B: 2350, laengs: { ds: 8, e: 150 }, quer: { ds: 6.5, e: 200 }, bemerkung: 'Decke' }, 3),
+  ];
+  return m;
+}
+
+async function matChecks(barTpl) {
+  const checks = [];
+  let mtpl;
+  if (isNode) {
+    const { readFileSync } = await import('node:fs');
+    mtpl = new Uint8Array(readFileSync(new URL(`../${DEFAULT_MAT_TEMPLATE_URL}`, import.meta.url)));
+  } else {
+    mtpl = new Uint8Array(await (await fetch(DEFAULT_MAT_TEMPLATE_URL)).arrayBuffer());
+  }
+  const mFiles = await readZip(mtpl);
+  const k = templateKinds(mFiles);
+  checks.push({ ok: k.matten && !k.stab && templateProblem(mFiles, 'matten') === null && templateProblem(mFiles, 'stab').includes('{{#ROW}}'), text: 'Mattenvorlage hat {{#MATTE}}, taugt nicht für Stablisten' });
+  checks.push({ ok: templateProblem(await readZip(barTpl), 'matten').includes('{{#MATTE}}') && templateProblem(mFiles) === null, text: 'Stabvorlage taugt nicht für Mattenlisten; beim Hochladen genügt eine der beiden Zeilen' });
+
+  const model = matModel();
+  const l = model.projekt.listen[0];
+  const { bytes, notes } = await buildXlsx(model, { logo: 'data:image/png;base64,iVBORw0KGgo=' }, mtpl, stubRaster);
+  const out = await readZip(bytes);
+  const s1 = text(out.get('xl/worksheets/sheet1.xml'));
+  const s2 = text(out.get('xl/worksheets/sheet2.xml'));
+  const wb = text(out.get('xl/workbook.xml'));
+  checks.push({ ok: notes.length === 0 && ![s1, s2].some((x) => x.includes('{{')), text: `Mattenliste: alle Platzhalter ersetzt${notes.length ? ` (${notes.join(' ')})` : ''}` });
+  checks.push({ ok: [1, 2, 3, 4].every((p, i) => cell(s2, `A${5 + i}`) === p) && cell(s2, 'B5') === 4 && cell(s2, 'B8') === 3, text: 'eine Zeile pro Matte (A5:A8), Stückzahl als Zahl' });
+  checks.push({ ok: cell(s2, 'C5') === 'K 188' && cell(s2, 'C6') === 'K 188\nZuschnitt' && cell(s2, 'C7') === 'HX 257.51' && cell(s2, 'C8') === 'Listenmatte\nØ 8/150 längs\nØ 6.5/200 quer', text: 'Typ: Lagermatte, Zuschnitt, Listenmatte mit Stäben' });
+  const f4 = matteFigures(l.matten[3]);
+  checks.push({ ok: cell(s2, 'D6') === 2.4 && cell(s2, 'E6') === 2 && cell(s2, 'F5') === 120.8 && cell(s2, 'F6') === 28.99 && cell(s2, 'F8') === Math.round(f4.kgTotal * 100) / 100, text: 'Masse in m, Gewicht total (Zuschnitt nach Fläche: 2 × 14.50 kg)' });
+  checks.push({ ok: cell(s2, 'H8') === 'Decke' && cell(s2, 'F1') === 'Mattenliste Nr.' && cell(s2, 'A2') === 'B500A', text: 'Bemerkung, Kopf «Mattenliste Nr.», Stahlsorte' });
+  checks.push({ ok: /Matten!\$A\$1:\$H\$8/.test(wb) && /Matten!\$1:\$4/.test(wb), text: 'Druckbereich Matten bis Zeile 8, Wiederholungszeilen 1–4' });
+  // Zusammenzug je Typ (sortiert wie im Druck), Listenmatten zusammen
+  checks.push({ ok: cell(s1, 'A13') === 'HX 257.51' && cell(s1, 'A14') === 'K 188' && cell(s1, 'D14') === 6 && cell(s1, 'E14') === 2 && cell(s1, 'H14') === 149.79 && cell(s1, 'A15') === 'Listenmatten' && cell(s1, 'D15') === 3, text: 'Zusammenzug: HX, K 188 (6 Stk, davon 2 Zuschnitt, 149.79 kg), Listenmatten' });
+  const tot = numText(summarizeMatten(l).totalKg);
+  checks.push({ ok: cell(s1, 'C17') === '192.89 kg' && cell(s1, 'C18') === 4 && cell(s1, 'I18') === `${tot} kg`, text: `Totale: Lagermatten 192.89 kg, 4 Positionen, gesamt ${tot} kg` });
+  checks.push({ ok: cell(s1, 'A12') === 'Typ' && cell(s1, 'A10') === 'Zusammenfassung der Mattenliste' && cell(s1, 'B25') === 'DK mit Fuss' && cell(s1, 'H26') === 'Wand', text: 'Distanzkörbe unter dem Zusammenzug' });
+  checks.push({ ok: /Zusammenfassung!\$A\$1:\$I\$29/.test(wb), text: 'Druckbereich Zusammenfassung mitgewachsen (bis I29)' });
+  const drawings = [...out.keys()].filter((x) => /^xl\/drawings\/drawing\d+\.xml$/.test(x)).map((x) => text(out.get(x)));
+  checks.push({ ok: drawings.some((x) => (x.match(/<xdr:oneCellAnchor>/g) || []).length === 4) && [...out.keys()].filter((x) => x.endsWith('.svg')).length === 4, text: '4 Mattenskizzen als Bild (PNG und SVG) und das Logo' });
+  checks.push({ ok: /^<svg width="300" height="80" /.test(matteExcelSvg(l.matten[3])), text: 'Mattenskizze mit fester Grösse für das PNG' });
+  // falsche Vorlage: Stabvorlage für eine Mattenliste
+  let err = '';
+  try { await buildXlsx(model, {}, barTpl, stubRaster); } catch (e) { err = e.message; }
+  checks.push({ ok: err.includes('{{#MATTE}}'), text: 'Stabvorlage für eine Mattenliste: verständliche Meldung' });
+  // gemeinsame Vorlage (Stab- und Mattenzeile): die jeweils andere Zeile bleibt leer
+  const both = book('<worksheet><sheetData><row r="1"><c r="A1" t="str"><v>{{#ROW}}{{POS}}</v></c></row><row r="2"><c r="A2" t="str"><v>{{#MATTE}}{{POS}}</v></c><c r="B2" t="str"><v>{{TYP}}</v></c></row></sheetData></worksheet>');
+  const bm = await fillTemplate(both, mattenTemplateData(model, {}));
+  const bx = text(bm.files.get('xl/worksheets/sheet1.xml'));
+  checks.push({ ok: cell(bx, 'A1') === '' && cell(bx, 'A2') === 1 && cell(bx, 'A5') === 4 && bm.unknown.length === 0, text: 'gemeinsame Vorlage: Stabzeile leer, Mattenzeilen gefüllt' });
+  const data = mattenTemplateData(model, {});
+  checks.push({ ok: data.legacy === false && data.header.ANZ_MATTEN === 10 && data.header.TITLE === 'Mattenliste' && data.loops.MATTE[3].N_L === f4.nL && data.loops.MATTE[1].ART === 'Lagermatte Zuschnitt', text: 'Mattendaten: kein Ø-Zusammenzug, 10 Matten, Stabzahl der Listenmatte' });
+  return checks;
 }
 
 const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';

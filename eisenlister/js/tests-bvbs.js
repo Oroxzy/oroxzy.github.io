@@ -1,7 +1,8 @@
 // Tests ABS-Datei (BVBS BF2D) und CSV
-import { bf2dLine, checksum, listToBvbs, asciiField, geometryBlock } from './bvbs.js';
+import { bf2dLine, bfmaLine, barBlock, checksum, listToBvbs, asciiField, geometryBlock } from './bvbs.js';
 import { listToCsv } from './csv.js';
 import { createModel, createPosition } from './model.js';
+import { createMatte, sanitizeMatte } from './matten.js';
 
 export function testGroups() {
   const checks = [];
@@ -38,5 +39,37 @@ export function testGroups() {
   const out = listToBvbs(cm);
   const ln = out.text.trim();
   checks.push({ ok: ln.includes('@s48@') && ln.includes('@r90@w90@w0@') && Number(/@C(\d+)@$/.exec(ln)[1]) === checksum(ln.slice(0, ln.lastIndexOf('@C') + 2)) && out.notes.some((n) => n.includes('Pos. 4') && n.includes('Bögen')), text: 'Liste mit verschiedenen Rollen: Bogen in der Zeile, Prüfsumme stimmt, Hinweis an den Nutzer' });
-  return [{ title: 'ABS-Datei und CSV', checks }];
+  return [{ title: 'ABS-Datei und CSV', checks }, { title: 'ABS-Datei: Matten (BFMA)', checks: matChecks() }];
+}
+
+function matChecks() {
+  const checks = [];
+  // Prüfsummen der drei Mattenbeispiele der BVBS-Richtlinie 3.1 (Lagermatte, Listenmatte, gebogene Listenmatte)
+  const ex = [
+    ['BFMA@HjTestPDF@r417@ia@p1@l4000@n10@e35.28@gB500A@s48@mQ257@b2150@v@C', 68],
+    ['BFMA@HjTestPDF@r417@ia@p1@l5000@n10@e36.695@gB500A@s48@mZMPDF@b3000@v@Yd6d@x175;175@y600;600@l4400;4400@e25,1;250,1@Yd6d@x700;700@y0;0@l5000;5000@e250,9@Xd5@x500@y250@l2500@e250,1@Xd5@x0@y750@l3000@e250,16@C', 68],
+    ['BFMA@HjTestPDF@r417@ia@p1@l5000@n10@e36.695@gB500A@s48@mZMPDF@b3000@v@Gyl200@w-90@l2000@w90@l600@w90@l2000@w-90@l200@w0@Yd6d@x175;175@y600;600@l4400;4400@e25,1;250,1@Yd6d@x700;700@y0;0@l5000;5000@e250,9@Xd5@x500@y250@l2500@e250,1@Xd5@x0@y750@l3000@e250,16@C', 73],
+  ];
+  checks.push({ ok: ex.every(([s, c]) => checksum(s) === c), text: 'Prüfsummen der Mattenbeispiele der Richtlinie: 68, 68, 73' });
+  checks.push({ ok: barBlock('X', 6, 100, 500, 2500, 8, 400) === 'Xd6@x100@y500@l2500@e400,7@' && barBlock('Y', 6.5, 50, 0, 3000, 1, 150) === 'Yd6.5@x50@y0@l3000@e@', text: 'Stabblock wie im Beispiel der Richtlinie (8 Stäbe = 7 Abstände), ein Stab ohne Abstand' });
+  const stock = bfmaLine({ projekt: 'TestPDF', plan: '417', index: 'a', pos: 1, lengthMm: 4000, widthMm: 2150, stk: 10, kgPiece: 35.28, sorte: 'B500A', typ: 'Q 257' });
+  checks.push({ ok: stock.startsWith('BFMA@HjTestPDF@r417@ia@p1@l4000@n10@e35.28@gB500A@s@mQ257@b2150@v@C') && checksum(stock.slice(0, stock.lastIndexOf('C') + 1)) === Number(stock.slice(stock.lastIndexOf('C') + 1, -1)), text: 'Lagermatte: Kopf wie Beispiel 1 (ohne d, Typ ohne Leerzeichen, flach: s leer), Prüfsumme stimmt' });
+
+  const m = createModel();
+  const l = m.projekt.listen[0];
+  Object.assign(l, { art: 'matten', sorte: 'B500A', listeNr: 'M-7', planNr: '417', rev: 'a' });
+  l.matten = [
+    sanitizeMatte(createMatte({ pos: 1, stk: 4, L: 2400 }), 0),
+    sanitizeMatte({ pos: 2, stk: 3, art: 'liste', L: 4800, B: 2350, laengs: { ds: 8, e: 150 }, quer: { ds: 6.5, e: 200 } }, 1),
+    sanitizeMatte({ pos: 3, stk: 1, art: 'lager', katalog: 'HX257.51', L: 5100, B: 2100 }, 2),
+  ];
+  const { text, notes } = listToBvbs(m);
+  const rows = text.split('\r\n').filter(Boolean);
+  checks.push({ ok: rows.length === 3 && text.endsWith('\r\n') && rows.every((r) => r.startsWith('BFMA@HjM-7@r417@ia@')), text: 'Mattenliste: eine BFMA-Zeile pro Matte' });
+  checks.push({ ok: rows[0].includes('@p1@l2400@n4@e14.496@gB500A@s@mK188@b2000@v@C'), text: `Zuschnitt K 188: Mass 2.40 × 2.00, Gewicht nach Fläche, keine Stäbe – ${rows[0]}` });
+  checks.push({ ok: rows[1].includes('@mLM2@b2350@v@Yd8@x50@y0@l4800@e150,15@Xd6.5@x0@y100@l2350@e200,23@C'), text: 'Listenmatte: 16 Längsstäbe (Y) ab x50, 24 Querstäbe (X) ab y100' });
+  checks.push({ ok: rows[2].includes('@gB500B@s@mHX257.51@b2100@'), text: 'HX-Matte mit ihrer eigenen Sorte B500B' });
+  checks.push({ ok: rows.every((r) => { const i = r.lastIndexOf('C'); return checksum(r.slice(0, i + 1)) === Number(r.slice(i + 1, -1)); }), text: 'Prüfsummen der Mattenzeilen stimmen' });
+  checks.push({ ok: notes.length === 2 && notes[0].includes('Lagermatten') && notes[1].includes('LM'), text: 'Hinweise zu Lager- und Listenmatten' });
+  return checks;
 }

@@ -48,6 +48,11 @@ export function testGroups() {
   checks.push({ ok: p2.kind === 'profile' && p2.profile.verfasser === 'Ingenieurbüro' && p2.profile.vorlagen.length === 1 && p2.profile.standardVorlage === 'v1', text: 'Profil: speichern und laden' });
   const bad = sanitizeProfile({ logo: 'javascript:alert(1)', vorlagen: [{ name: 'x', data: '<script>' }], standardVorlage: 'gibts-nicht', standard: { ds: 11 } });
   checks.push({ ok: bad.logo === '' && bad.vorlagen.length === 0 && bad.standardVorlage === 'standard' && bad.standard.ds === 10, text: 'Profil: fremdes Logo, kaputte Vorlage und unbekannte Werte fallen weg' });
+  // Vorlagen je für Stab- und Mattenlisten; alte Profile ohne «arten» gelten als Stabvorlagen
+  const mp = sanitizeProfile({ vorlagen: [{ id: 'alt', name: 'Alt', data: 'UEsDBA==' }, { id: 'mat', name: 'Matten', data: 'UEsDBA==', arten: ['matten', 'x'] }], standardVorlage: 'mat', standardVorlageMatten: 'mat' });
+  checks.push({ ok: mp.vorlagen[0].arten.join() === 'stab' && mp.vorlagen[1].arten.join() === 'matten' && mp.standardVorlage === 'standard' && mp.standardVorlageMatten === 'mat', text: 'Profil: Mattenvorlage nur für Mattenlisten wählbar, alte Vorlagen für Stablisten' });
+  const mp2 = sanitizeProfile({ vorlagen: [{ id: 'alt', name: 'Alt', data: 'UEsDBA==' }], standardVorlageMatten: 'alt' });
+  checks.push({ ok: mp2.standardVorlageMatten === 'standard' && createProfile().standardVorlageMatten === 'standard', text: 'Profil: Stabvorlage als Mattenvorlage fällt auf die Standardvorlage zurück' });
 
   const r = parseBprolist(BPRO);
   const l = r.model.projekt.listen[0];

@@ -224,6 +224,11 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
 .template-list li { display: flex; align-items: center; gap: 8px; }
 .template-list a { color: var(--accent); }
 .template-list input[type="radio"] { width: 15px; height: 15px; margin: 0 4px 0 0; }
+/* Vorlage je für Stab- und Mattenlisten wählbar */
+.template-list li { flex-wrap: wrap; row-gap: 2px; padding: 3px 0; border-bottom: 1px solid var(--line); }
+.template-list li:last-child { border-bottom: 0; }
+.template-list .tpl-name { flex: 1 1 210px; min-width: 0; }
+.template-list .tpl-use { font-size: 12.5px; white-space: nowrap; }
 @media (hover: none) { .sketch-help { display: none; } }
 @media screen {
   html[data-theme="dark"] button.primary { background: var(--rust); border-color: var(--rust); color: #fff; }

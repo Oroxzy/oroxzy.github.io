@@ -23,7 +23,7 @@ const TEMPLATE_MAX = 4 * 1024 * 1024; // base64
 export const TEMPLATES_MAX = 10;
 
 export function createProfile() {
-  return { format: PROFILE_FORMAT, v: 1, verfasser: '', logo: '', vorlagen: [], standardVorlage: 'standard', favoriten: [], standard: { ds: 10, sorte: 'B500B' } };
+  return { format: PROFILE_FORMAT, v: 1, verfasser: '', logo: '', vorlagen: [], standardVorlage: 'standard', standardVorlageMatten: 'standard', favoriten: [], standard: { ds: 10, sorte: 'B500B' } };
 }
 
 export function sanitizeProfile(raw) {
@@ -33,9 +33,14 @@ export function sanitizeProfile(raw) {
   out.logo = typeof src.logo === 'string' && /^data:image\/(png|jpeg|svg\+xml);base64,[A-Za-z0-9+/=]+$/.test(src.logo) && src.logo.length <= LOGO_MAX ? src.logo : '';
   out.vorlagen = (Array.isArray(src.vorlagen) ? src.vorlagen : []).filter((v) => v && typeof v.data === 'string' && /^[A-Za-z0-9+/=]+$/.test(v.data) && v.data.length <= TEMPLATE_MAX)
     .slice(0, TEMPLATES_MAX)
-    .map((v) => ({ id: typeof v.id === 'string' && /^[\w-]{1,40}$/.test(v.id) ? v.id : newId(), name: String(v.name || 'Vorlage').slice(0, 80), data: v.data }));
-  const ids = new Set(['standard', ...out.vorlagen.map((v) => v.id)]);
-  out.standardVorlage = ids.has(src.standardVorlage) ? src.standardVorlage : 'standard';
+    .map((v) => {
+      // arten: wofür die Vorlage taugt ({{#ROW}} → Stablisten, {{#MATTE}} → Mattenlisten); ältere Profile: Stablisten
+      const arten = (Array.isArray(v.arten) ? v.arten : ['stab']).filter((a) => a === 'stab' || a === 'matten');
+      return { id: typeof v.id === 'string' && /^[\w-]{1,40}$/.test(v.id) ? v.id : newId(), name: String(v.name || 'Vorlage').slice(0, 80), data: v.data, arten: arten.length ? [...new Set(arten)] : ['stab'] };
+    });
+  const fits = (id, art) => id === 'standard' || out.vorlagen.some((v) => v.id === id && v.arten.includes(art));
+  out.standardVorlage = fits(src.standardVorlage, 'stab') ? src.standardVorlage : 'standard';
+  out.standardVorlageMatten = fits(src.standardVorlageMatten, 'matten') ? src.standardVorlageMatten : 'standard';
   out.favoriten = (Array.isArray(src.favoriten) ? src.favoriten : []).filter((f) => typeof f === 'string' && /^[\w-]{1,40}$/.test(f)).slice(0, 20);
   const std = src.standard && typeof src.standard === 'object' ? src.standard : {};
   out.standard = { ds: DIAMETERS.includes(Number(std.ds)) ? Number(std.ds) : 10, sorte: typeof std.sorte === 'string' && std.sorte ? std.sorte.slice(0, 20) : 'B500B' };

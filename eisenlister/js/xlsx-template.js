@@ -9,6 +9,7 @@
 //                       Formate, Gültigkeiten, Seitenumbrüche, Druckbereich und Bilder der Vorlage rutschen mit, wie
 //                       beim Einfügen von Zeilen in Excel (SUM(F5:F5) wird SUM(F5:F16)). Formeln in der Schleifenzeile
 //                       werden wie beim Kopieren nach unten angepasst.
+//   {{#MATTE}} / {{#MATTYP}}  dasselbe für Mattenlisten: pro Matte bzw. pro Mattentyp im Zusammenzug.
 //   {{IMG}} / {{LOGO}}  Bild der Form bzw. Logo aus dem Profil, eingepasst in die (verbundene) Zelle.
 // Gegenüber BenderPro: Werte landen in der Zelle, in der der Platzhalter steht (keine festen Spalten), Schleifen
 // sind allgemein, Bilder als PNG mit SVG daneben (Excel zeigt das SVG, ältere Programme das PNG).
@@ -541,7 +542,7 @@ async function placeImages(files, ctx, rasterize) {
 
 // ---------- Hauptfunktion ----------
 // data: { header: { NAME: Wert }, loops: { ROW: [ {NAME: Wert, IMG: {...}} ], DK: [...] }, images: { LOGO },
-//         legacy: { fix: Map Ø→{m,kg}, bearb } }
+//         legacy: { fix: Map Ø→{m,kg}, bearb } | false (Mattenliste: kein Ø-Zusammenzug suchen) }
 // rasterize(img, maxW, maxH) → { png: Uint8Array, svg?: string, w, h }
 export async function fillTemplate(input, data, { rasterize } = {}) {
   const files = new Map(input);
@@ -561,6 +562,7 @@ export async function fillTemplate(input, data, { rasterize } = {}) {
     images: data.images || {},
     itemTokens,
     legacy: data.legacy || { fix: new Map(), bearb: new Map() },
+    legacyOff: data.legacy === false,
     lookup: (name) => (Object.prototype.hasOwnProperty.call(data.header || {}, name) ? data.header[name] : undefined),
   };
   const sheets = sheetPaths(files).filter((s) => s.path && files.has(s.path)).map((s) => ({ ...s, xml: unshareFormulas(normalizeRefs(stripPrefix(decode(files.get(s.path))))) }));
@@ -571,7 +573,7 @@ export async function fillTemplate(input, data, { rasterize } = {}) {
   for (const sheet of sheets) {
     for (const marker of Object.keys(data.loops || {})) expandLoop(sheet, marker, data.loops[marker], ctx);
     fillHeaderCells(sheet, ctx);
-    if (!usesExplicitSummary && /zusammenfassung/i.test(sheet.name)) { fillLegacySummary(sheet, ctx); legacySheets++; }
+    if (!ctx.legacyOff && !usesExplicitSummary && /zusammenfassung/i.test(sheet.name)) { fillLegacySummary(sheet, ctx); legacySheets++; }
   }
   // verwendete Ø ohne Zeile im Zusammenzug der Vorlage: Länge und Gewicht stünden sonst nirgends
   const missingDs = [];
@@ -630,11 +632,21 @@ export async function fillTemplate(input, data, { rasterize } = {}) {
   return { files, unknown: [...ctx.unknown].sort(), hasRow, notes: ctx.notes, missingDs };
 }
 
-// Prüft eine Vorlage, bevor sie ins Profil kommt: null = in Ordnung, sonst eine Meldung
-export function templateProblem(files) {
-  if (!files.has('xl/workbook.xml')) return 'Die Datei ist keine Excel-Arbeitsmappe (.xlsx).';
+// Wofür taugt eine Vorlage? { stab: Zeile mit {{#ROW}}, matten: Zeile mit {{#MATTE}} }
+export function templateKinds(files) {
+  if (!files.has('xl/workbook.xml')) return { stab: false, matten: false };
   const sst = readSharedStrings(files.has('xl/sharedStrings.xml') ? decode(files.get('xl/sharedStrings.xml')) : '');
   const all = sheetPaths(files).filter((s) => s.path && files.has(s.path)).map((s) => decode(files.get(s.path))).join('') + sst.join('');
-  if (!all.includes('{{#ROW}}')) return 'In der Vorlage fehlt die Zeile mit {{#ROW}} – sie wird pro Position wiederholt.';
+  return { stab: all.includes('{{#ROW}}'), matten: all.includes('{{#MATTE}}') };
+}
+
+// Prüft eine Vorlage, bevor sie ins Profil kommt oder gefüllt wird: null = in Ordnung, sonst eine Meldung.
+// kind = 'stab' | 'matten' | null (beim Hochladen: eines von beiden genügt)
+export function templateProblem(files, kind = null) {
+  if (!files.has('xl/workbook.xml')) return 'Die Datei ist keine Excel-Arbeitsmappe (.xlsx).';
+  const k = templateKinds(files);
+  if (kind === 'matten' && !k.matten) return 'In der Vorlage fehlt die Zeile mit {{#MATTE}} – sie wird pro Matte wiederholt.';
+  if (kind !== 'matten' && kind !== null && !k.stab) return 'In der Vorlage fehlt die Zeile mit {{#ROW}} – sie wird pro Position wiederholt.';
+  if (kind === null && !k.stab && !k.matten) return 'In der Vorlage fehlt die Zeile mit {{#ROW}} (pro Position) bzw. {{#MATTE}} (pro Matte).';
   return null;
 }

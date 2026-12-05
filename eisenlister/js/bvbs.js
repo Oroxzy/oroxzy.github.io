@@ -1,4 +1,4 @@
-// ABS-Datei (BVBS-Richtlinie für den Datenaustausch von Bewehrungsdaten, Biegeformen 2D «BF2D») für Biegereien.
+// ABS-Datei (BVBS-Richtlinie für den Datenaustausch von Bewehrungsdaten, Biegeformen 2D «BF2D», Matten «BFMA») für Biegereien.
 // Eine Zeile pro Position, Felder «Kennbuchstabe Wert @», Zeilenende CRLF, nur ASCII:
 //   BF2D@Hj<Projekt>@r<Plan-Nr.>@i<Index>@p<Pos.>@l<Länge mm>@n<Stk>@e<kg je Stab>@d<Ø>@g<Sorte>@s<Biegerolle-Ø>@v@
 //   G l<Schenkel>@w<Winkel>@ … l<letzter>@w0@  C<Prüfsumme>@
@@ -7,7 +7,9 @@
 // Biegungen mit einer grösseren Rolle (eigene Rolle einzelner Biegungen) stehen als Bogen r<Innenradius>@w<Winkel>@w0@
 // im G-Block; die geraden Stücke daneben enden dann am Bogenbeginn (Aussenmass minus Anschnitt). Prüfsumme: 96 − (Summe der ASCII-Codes bis und mit «C»
 // von «@C») mod 32. Die Richtlinie selbst (bvbs.de) ist frei erhältlich; ihr Text wird hier nicht wiedergegeben.
+// Matten (BFMA) siehe unten bei bfmaLine.
 import { positionFigures, rollDiameter, cleanLegs, legRoll, bendSetbackMm } from './rebar-core.js';
+import { matteFigures, katalogById } from './matten.js';
 
 const MAP = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', é: 'e', è: 'e', à: 'a', ç: 'c', Ø: 'D', ø: 'd', '°': 'Grad' };
 export function asciiField(value, max = 30) {
@@ -58,9 +60,59 @@ export function bf2dLine({ projekt = '', plan = '', index = '', pos, lengthMm, s
   return `${body}${checksum(body)}@`;
 }
 
+// ---------- Matten (BFMA) ----------
+// Kopf wie BF2D, aber ohne d und mit m (Mattentyp) und b (Breite): l = Länge (Richtung der Längsstäbe), e = kg je Matte,
+// s ohne Wert (flache Matte, kein Biegedorn). Lagermatten (ganz oder Zuschnitt) stehen nur mit Typ und Mass, wie im
+// Beispiel der Richtlinie. Listenmatten bekommen ihre Stäbe als Stabblöcke im X-Y-System (kleinstes x und y = 0):
+//   Y = Längsstäbe (laufen in y, liegen unten), X = Querstäbe (laufen in x);
+//   Block «Yd8@x75@y0@l5000@e150,12@» = erster Stab bei x75 / y0, 5000 lang, dann 12 × im Abstand 150.
+export function bfmaLine({ projekt = '', plan = '', index = '', pos, lengthMm, widthMm, stk, kgPiece, sorte, typ = '', bars = '' }) {
+  const body = `BFMA@Hj${asciiField(projekt)}@r${asciiField(plan)}@i${asciiField(index, 10)}@p${asciiField(pos, 10)}@l${num(lengthMm)}@n${num(stk)}@e${num(kgPiece, 3)}@g${asciiField(sorte, 10)}@s@m${asciiField(typ, 20).replace(/\s+/g, '')}@b${num(widthMm)}@v@${bars}C`;
+  return `${body}${checksum(body)}@`;
+}
+
+// Stabblock: n gleiche Stäbe ab (x, y), Länge l, Abstand e (mm)
+export const barBlock = (axis, ds, x, y, l, n, e) => `${axis}d${num(ds, 1)}@x${num(x)}@y${num(y)}@l${num(l)}@e${n > 1 ? `${num(e)},${n - 1}` : ''}@`;
+
+export function matteBars(m) {
+  const f = matteFigures(m);
+  // Längsstäbe über die Breite verteilt (Rand = Überstand der Querstäbe), Querstäbe über die Länge
+  return barBlock('Y', m.laengs.ds, f.ueQ, 0, m.L, f.nL, m.laengs.e) + barBlock('X', m.quer.ds, 0, f.ueL, m.B, f.nQ, m.quer.e);
+}
+
+function mattenToBvbs(proj, l) {
+  const lines = [];
+  let lager = 0;
+  let liste = 0;
+  for (const m of l.matten) {
+    if (!(m.stk > 0) || !(m.L > 0) || !(m.B > 0)) continue;
+    const f = matteFigures(m);
+    const k = m.art === 'lager' ? katalogById(m.katalog) : null;
+    if (m.art === 'liste') liste++; else lager++;
+    lines.push(bfmaLine({
+      projekt: l.listeNr || proj.objekt,
+      plan: l.planNr,
+      index: l.rev,
+      pos: m.pos,
+      lengthMm: m.L,
+      widthMm: m.B,
+      stk: m.stk,
+      kgPiece: f.kgStk,
+      sorte: k ? k.sorte : l.sorte, // eine Lagermatte gibt es nur in ihrer Sorte
+      typ: m.art === 'liste' ? `LM${m.pos}` : (k ? k.id : m.typ),
+      bars: m.art === 'liste' ? matteBars(m) : '',
+    }));
+  }
+  const notes = [];
+  if (lager) notes.push('Lagermatten stehen mit Typ und Zuschnittmass (ohne Stäbe), wie in der BVBS-Richtlinie.');
+  if (liste) notes.push('Listenmatten mit allen Stäben (Typ «LM» + Pos.).');
+  return { text: lines.map((line) => `${line}\r\n`).join(''), notes };
+}
+
 export function listToBvbs(model) {
   const proj = model.projekt;
   const l = proj.listen[0];
+  if (l.art === 'matten') return mattenToBvbs(proj, l);
   const notes = [];
   const lines = [];
   const withArcs = [];

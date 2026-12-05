@@ -2260,8 +2260,18 @@ function renderProfileDialog() {
   if (p.logo) $('profLogoPreview').src = p.logo;
   $('profDs').innerHTML = dsOptions(p.standard.ds);
   $('profSorte').innerHTML = SORTEN.map((s) => `<option${s === p.standard.sorte ? ' selected' : ''}>${s}</option>`).join('');
-  const items = [{ id: 'standard', name: 'Standardvorlage (nach Richtlinie)', builtin: true }, ...p.vorlagen];
-  $('templateList').innerHTML = items.map((v) => `<li><label><input type="radio" name="stdTemplate" value="${esc(v.id)}"${p.standardVorlage === v.id ? ' checked' : ''}> ${esc(v.name)}</label>${v.builtin ? ' <a href="vorlagen/eisenliste.xlsx" download>herunterladen</a>' : ` <button type="button" class="icon" data-tpl-del="${esc(v.id)}" title="Vorlage entfernen" aria-label="Vorlage ${esc(v.name)} entfernen">✕</button>`}</li>`).join('');
+  // je Vorlage: für Stablisten und/oder Mattenlisten wählbar (je eine Standardwahl)
+  const items = [
+    { id: 'standard', name: 'Standardvorlage Stabliste (nach Richtlinie)', arten: ['stab'], href: 'vorlagen/eisenliste.xlsx' },
+    { id: 'standard', name: 'Standardvorlage Mattenliste', arten: ['matten'], href: 'vorlagen/mattenliste.xlsx' },
+    ...p.vorlagen,
+  ];
+  const use = (v, art) => {
+    if (!v.arten.includes(art)) return '';
+    const [name, current, label] = art === 'stab' ? ['stdTemplate', p.standardVorlage, 'für Stablisten'] : ['stdTemplateMat', p.standardVorlageMatten, 'für Mattenlisten'];
+    return `<label class="tpl-use"><input type="radio" name="${name}" value="${esc(v.id)}"${current === v.id ? ' checked' : ''}> ${label}</label>`;
+  };
+  $('templateList').innerHTML = items.map((v) => `<li><span class="tpl-name">${esc(v.name)}</span>${use(v, 'stab')}${use(v, 'matten')}${v.href ? ` <a href="${v.href}" download>herunterladen</a>` : ` <button type="button" class="icon" data-tpl-del="${esc(v.id)}" title="Vorlage entfernen" aria-label="Vorlage ${esc(v.name)} entfernen">✕</button>`}</li>`).join('');
 }
 
 const readAs = (file, how) => new Promise((resolve, reject) => {
@@ -2307,27 +2317,32 @@ function initProfile() {
     $('profTemplate').value = '';
     if (!file) return;
     const buffer = new Uint8Array(await readAs(file, 'buffer'));
+    let arten = ['stab'];
     try {
       const { checkTemplate } = await import('./xlsx-export.js');
-      const msg = await checkTemplate(buffer);
-      if (msg) { toast(msg, 7000); return; }
+      const check = await checkTemplate(buffer);
+      if (check.problem) { toast(check.problem, 7000); return; }
+      arten = check.arten;
     } catch {
-      // Prüfung nicht verfügbar: trotzdem übernehmen
+      // Prüfung nicht verfügbar: trotzdem übernehmen (als Vorlage für Stablisten)
     }
     let binary = '';
     for (let i = 0; i < buffer.length; i += 0x8000) binary += String.fromCharCode(...buffer.subarray(i, i + 0x8000));
-    const entry = { id: newId(), name: file.name.replace(/\.xlsx$/i, ''), data: btoa(binary) };
+    const entry = { id: newId(), name: file.name.replace(/\.xlsx$/i, ''), data: btoa(binary), arten };
     state.profile.vorlagen.push(entry);
     state.profile = sanitizeProfile(state.profile);
     if (!state.profile.vorlagen.some((v) => v.id === entry.id)) { toast('Vorlage zu gross oder zu viele Vorlagen.'); return; }
-    state.profile.standardVorlage = entry.id;
+    if (arten.includes('stab')) state.profile.standardVorlage = entry.id;
+    if (arten.includes('matten')) state.profile.standardVorlageMatten = entry.id;
     saveProfile();
     renderProfileDialog();
-    toast('Vorlage übernommen und als Standard gewählt.');
+    const fuer = arten.length === 2 ? 'Stab- und Mattenlisten' : arten.includes('matten') ? 'Mattenlisten' : 'Stablisten';
+    toast(`Vorlage übernommen und für ${fuer} als Standard gewählt.`);
   });
   $('templateList').addEventListener('change', (event) => {
-    if (event.target.name !== 'stdTemplate') return;
-    state.profile.standardVorlage = event.target.value;
+    if (event.target.name === 'stdTemplate') state.profile.standardVorlage = event.target.value;
+    else if (event.target.name === 'stdTemplateMat') state.profile.standardVorlageMatten = event.target.value;
+    else return;
     saveProfile();
   });
   $('templateList').addEventListener('click', (event) => {
@@ -2347,7 +2362,6 @@ async function runExport(kind) {
   $('exportMenu').open = false;
   const mat = isMatList();
   if (!(mat ? liste().matten.length : liste().positionen.length)) { toast('Die Liste hat noch keine Positionen.'); return; }
-  if (mat && kind !== 'csv') { toast('Für Mattenlisten gibt es vorerst Drucken / PDF und CSV – Excel und ABS (BVBS-Matten) folgen.', 7000); return; }
   try {
     if (kind === 'csv') {
       const { listToCsv } = await import('./csv.js');
@@ -2356,7 +2370,7 @@ async function runExport(kind) {
       const { listToBvbs } = await import('./bvbs.js');
       const { text, notes } = listToBvbs(outputModel());
       download(`${fileBaseName(outputModel())}.abs`, text, 'text/plain');
-      toast(['ABS-Datei erstellt. Annahme vorher mit der Biegerei klären; die PDF-Liste gehört immer dazu.', ...notes].join(' '), 9000);
+      toast([`ABS-Datei erstellt${mat ? ' (BVBS-Matten BFMA)' : ''}. Annahme vorher mit der Biegerei klären; die PDF-Liste gehört immer dazu.`, ...notes].join(' '), 9000);
     } else if (kind === 'xlsx') {
       const { exportXlsx } = await import('./xlsx-export.js');
       const { bytes, notes } = await exportXlsx(outputModel(), state.profile);
