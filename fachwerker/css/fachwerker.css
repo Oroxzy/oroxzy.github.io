@@ -438,8 +438,9 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .fw-wide-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .fw-wide-button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 @container app (max-width: 1399px) { #wideButton { display: none; } }
-/* bis 1720 px nur «▥» (Name und Erklärung im Tooltip): mit Beschriftung bräche die Kopfzeile dort in zwei Zeilen um */
-@container app (max-width: 1719px) { .fw-wide-label { display: none; } #wideButton { min-width: 38px; } }
+/* Immer mit Beschriftung «▥ Breitbild» wie in den anderen Apps. Bis 1500 px ist die Beispielauswahl dafür etwas
+   schmaler (sonst bräche die Knopfleiste auf Deutsch mit „Zuletzt“ in zwei Zeilen um); die Liste zeigt die Namen ganz. */
+@container app (min-width: 1400px) and (max-width: 1499px) { .example-picker select#exampleSelect { max-width: 190px; } }
 @container app (max-width: 980px) { .fw-sketch-col > .card, .fw-result-col > .card { scroll-margin-top: 58px; } }
 @media screen {
   @container app (min-width: 1400px) {
