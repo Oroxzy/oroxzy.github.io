@@ -306,9 +306,12 @@ export function checkPosition(position, { fromPalette = false } = {}) {
   if (!(ds > 0)) push('error', tr`Durchmesser fehlt.`);
   if (!(stk > 0)) push('error', tr`Stückzahl fehlt.`);
   raw.forEach((s, i) => {
-    if (!(Number(s && s.L) > 0)) push('error', tr`Schenkel ${i + 1}: Länge fehlt.`, i);
+    if (!(Number(s && s.L) > 0)) push('error', tr`Schenkel ${i + 1}: Länge fehlt.`); // nicht in der Skizze
   });
   const legs = cleanLegs(raw);
+  // Meldungen zählen die Schenkel wie die Eingabe (Schenkel ohne Länge mitgezählt), «leg» bleibt der Index der Skizze
+  const rawIdx = raw.map((s, i) => (Number(s && s.L) > 0 ? i : -1)).filter((i) => i >= 0);
+  const n = (i) => (rawIdx[i] !== undefined ? rawIdx[i] : i) + 1;
   if (!legs.length) {
     push('error', tr`Die Form hat keinen Schenkel.`);
     return out;
@@ -318,9 +321,9 @@ export function checkPosition(position, { fromPalette = false } = {}) {
   // Winkel
   legs.slice(0, -1).forEach((s, i) => {
     const a = Math.abs(s.A);
-    if (a < 0.5) push('warn', tr`Zwischen Schenkel ${i + 1} und ${i + 2} ist kein Winkel – zu einem Schenkel zusammenfassen.`, i);
-    else if (a < 4) push('warn', tr`Abbiegung ${i + 1} unter 4° lässt sich nicht biegen (RL 3.1.5).`, i);
-    else if (a > 180) push('error', tr`Abbiegung ${i + 1} über 180°.`, i);
+    if (a < 0.5) push('warn', tr`Zwischen Schenkel ${n(i)} und ${n(i + 1)} ist kein Winkel – zu einem Schenkel zusammenfassen.`, i);
+    else if (a < 4) push('warn', tr`Abbiegung ${n(i)} unter 4° lässt sich nicht biegen (RL 3.1.5).`, i);
+    else if (a > 180) push('error', tr`Abbiegung ${n(i)} über 180°.`, i);
   });
 
   // Mindestschenkel (je Schenkel die strengere Rolle der beiden Biegungen daneben)
@@ -329,14 +332,14 @@ export function checkPosition(position, { fromPalette = false } = {}) {
       const m = legMinDetail(legs, i, ds, rolle);
       if (!m || s.L + 1e-6 >= m.need) return;
       if (m.mixed) {
-        if (s.L + 1e-6 >= m.low) push('hint', tr`Schenkel ${i + 1} (${cm(s.L)} cm) liegt zwischen einer d1- und einer d3-Biegung: Tabelle 2 verlangt je nach Lage (Figur 2) mindestens ${cm(m.need)} cm (C) oder ${cm(m.low)} cm (D) – mit der Biegerei klären.`, i);
-        else push('warn', tr`Schenkel ${i + 1} (${cm(s.L)} cm) ist kürzer als der kleinste Mittelschenkel ${cm(m.low)} cm zwischen einer d1- und einer d3-Biegung (RL 3.2, Tabelle 2).`, i);
+        if (s.L + 1e-6 >= m.low) push('hint', tr`Schenkel ${n(i)} (${cm(s.L)} cm) liegt zwischen einer d1- und einer d3-Biegung: Tabelle 2 verlangt je nach Lage (Figur 2) mindestens ${cm(m.need)} cm (C) oder ${cm(m.low)} cm (D) – mit der Biegerei klären.`, i);
+        else push('warn', tr`Schenkel ${n(i)} (${cm(s.L)} cm) ist kürzer als der kleinste Mittelschenkel ${cm(m.low)} cm zwischen einer d1- und einer d3-Biegung (RL 3.2, Tabelle 2).`, i);
         return;
       }
       const r = isCustomRoll(m.roll) ? `${rollLabel(m.roll)} ≈ ${m.table}` : m.roll;
       push('warn', m.end
-        ? tr`Schenkel ${i + 1} (${cm(s.L)} cm) ist kürzer als der Mindestschenkel ${cm(m.need)} cm für Anfangs- und Endschenkel (RL 3.2, ${r}).`
-        : tr`Schenkel ${i + 1} (${cm(s.L)} cm) ist kürzer als der Mindestschenkel ${cm(m.need)} cm für Mittelschenkel (RL 3.2, ${r}).`, i);
+        ? tr`Schenkel ${n(i)} (${cm(s.L)} cm) ist kürzer als der Mindestschenkel ${cm(m.need)} cm für Anfangs- und Endschenkel (RL 3.2, ${r}).`
+        : tr`Schenkel ${n(i)} (${cm(s.L)} cm) ist kürzer als der Mindestschenkel ${cm(m.need)} cm für Mittelschenkel (RL 3.2, ${r}).`, i);
     });
   }
   // Biegerollen: Rolle jeder Biegung (eigene Rolle der Biegung oder die der Position)

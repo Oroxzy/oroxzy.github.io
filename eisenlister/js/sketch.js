@@ -769,15 +769,28 @@ function sketchParts(g, view, stroke, o) {
     // Der erste Platz mit Mindestabstand (SK.gripGap) zu den schon gesetzten Griffen gewinnt. Plätze neben dem Stab
     // (off) müssen zudem frei liegen: Der Knopf verdeckt keinen anderen Stabteil und bleibt im Bild. Geht keiner,
     // gilt der Platz mit dem grössten Abstand.
+    const isFree = (c) => !c.off || (inBox(c, 14) && barDist(c) >= stroke / 2 + 10);
+    const gap = (c) => placed.reduce((m, q) => Math.min(m, vDist(c, q)), Infinity);
     const pick = (cands) => {
       let best = null;
       let bestD = -Infinity;
       for (const c of cands) {
-        const free = !c.off || (inBox(c, 14) && barDist(c) >= stroke / 2 + 10);
-        const d = placed.reduce((m, q) => Math.min(m, vDist(c, q)), Infinity);
+        const free = isFree(c);
+        const d = gap(c);
         if (free && d >= SK.gripGap) { best = c; break; }
         const score = Math.min(d, 2 * SK.gripGap) - (free ? 0 : 2 * SK.gripGap);
         if (score > bestD) { best = c; bestD = score; }
+      }
+      // Auch der beste Platz liegt auf einem anderen Griff (sehr kurze Schenkel, kleine Skizze): ringsum ausweichen,
+      // mit Verbindungslinie zum gemeinten Punkt – zwei Griffe übereinander liessen sich nicht mehr fassen
+      if (best && gap(best) < SK.gripGap) {
+        const foot = best.foot || { x: best.x, y: best.y };
+        ring: for (const r of [SK.gripGap, 1.5 * SK.gripGap, 2.2 * SK.gripGap]) {
+          for (let k = 0; k < 12; k++) {
+            const q = { x: best.x + r * Math.cos(k * Math.PI / 6), y: best.y + r * Math.sin(k * Math.PI / 6), off: true, foot };
+            if (isFree(q) && gap(q) >= SK.gripGap) { best = q; break ring; }
+          }
+        }
       }
       placed.push(best);
       return best;
@@ -1206,6 +1219,27 @@ function sketchParts(g, view, stroke, o) {
     if (!eq) continue;
     dims[L.i].eq = eq;
     keep('eq', L.i, eq.T, eq.w, eq.h);
+  }
+
+  // Masszahlen ganz im Bild halten (bei sehr kleiner Skizze konnte eine Pille am Rand angeschnitten sein)
+  const keepIn = (T, w, h) => {
+    const x = Math.min(Math.max(T.x, w / 2 + 2), Math.max(w / 2 + 2, width - w / 2 - 2));
+    const y = Math.min(Math.max(T.y, h / 2 + 2), Math.max(h / 2 + 2, height - h / 2 - 2));
+    return { dx: x - T.x, dy: y - T.y };
+  };
+  for (const D of dims) {
+    if (!D) continue;
+    if (D.T && D.w) {
+      const { dx, dy } = keepIn(D.T, D.w, D.h);
+      if (dx || dy) {
+        D.T = { ...D.T, x: D.T.x + dx, y: D.T.y + dy };
+        if (D.lead) D.lead = [D.lead[0], { x: D.lead[1].x + dx, y: D.lead[1].y + dy }];
+      }
+    }
+    if (D.eq && D.eq.T && D.eq.w) {
+      const { dx, dy } = keepIn(D.eq.T, D.eq.w, D.eq.h);
+      if (dx || dy) D.eq.T = { ...D.eq.T, x: D.eq.T.x + dx, y: D.eq.T.y + dy };
+    }
   }
 
   // ----- Vermassung zeichnen -----

@@ -19,6 +19,8 @@
 // Längen in mm. Katalog: technische Angaben aus öffentlichen Lagermatten-Listen (Debrunner Acifer, Stand 2021–2026),
 // ohne Preise – vor der Bestellung beim Händler prüfen; Gewichte gelten für die ganze Matte.
 import { kgPerM, legMinDetail, rollDiameter } from './rebar-core.js';
+// Lage der Stäbe einer Lagermatte (Kreisbezug ist unbedenklich: beide Module rufen einander erst in Funktionen auf)
+import { mattenLage } from './matten-svg.js';
 
 export const MATTEN_QUELLE = 'Lagermatten nach Händlerlisten (Debrunner Acifer, bewehrungstechnik.ch) – Gewichte vor der Bestellung prüfen';
 export const UE_MIN = 25; // kleinster Überstand der Stäbe (mm), Listenmatten-Programm Debrunner Acifer
@@ -285,6 +287,16 @@ function checkBiegung(m, push) {
       return false;
     });
     if (hits.length) push('hint', `${hits.map((h) => `Knick ${h.i + 1} (bei ${cmT(h.s)} cm)`).join(', ')}: ${b.stab === 'quer' ? 'Längsstab' : 'Querstab'} im Biegebereich – dort ist ein Schweisspunkt. Knick zwischen zwei Stäbe legen (Teilung ${other.e} mm) oder mit dem Werk klären.`);
+  } else {
+    // Lagermatte: Stäbe nach Katalog (eigener Typ ohne Katalog: Lage unbekannt, keine Prüfung)
+    const lay = mattenLage(m);
+    if (lay.schematisch) return;
+    const bars = b.stab === 'quer' ? lay.py : lay.px;
+    // Z-Matten: Teilung der Querstäbe ist angenommen (siehe Skizze)
+    const angenommen = lay.zmatte && ((b.stab === 'laengs') !== lay.gedreht);
+    const r = rollDiameter(ds, 'd3') / 2 + ds;
+    const hits = biegeStellen(b).map((s, i) => ({ s, i })).filter(({ s }) => bars.some((x) => Math.abs(x.p - s) < r + x.ds));
+    if (hits.length) push('hint', `${hits.map((h) => `Knick ${h.i + 1} (bei ${cmT(h.s)} cm)`).join(', ')}: ${b.stab === 'quer' ? 'Längsstab' : 'Querstab'} im Biegebereich – dort ist ein Schweisspunkt${angenommen ? ' (Lage der Querstäbe angenommen)' : ''}. Knick zwischen zwei Stäbe legen oder mit dem Werk klären.`);
   }
 }
 

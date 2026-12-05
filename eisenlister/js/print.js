@@ -61,12 +61,12 @@ function revTable(l, n = REV_ON_COVER) {
 function coverFixedMm(model, s, profile, nRev = REV_ON_COVER) {
   const p = model.projekt;
   const l = p.listen[0];
-  // Kopf: Logo, Projektverfasser (höchstens 27 mm) oder Listen-/Plan-Nr.; dazu Linie und Abstand
-  const head = Math.max(profile && profile.logo ? 18 : 0, Math.min(27, wrapped(p.verfasser, 45) * LINE_MM), 12) + 3.5;
+  // Kopf: Logo, Projektverfasser (höchstens 10 Zeilen, print.css) oder Listen-/Plan-Nr.; dazu Linie und Abstand
+  const head = Math.max(profile && profile.logo ? 18 : 0, Math.min(10, wrapped(p.verfasser, 45)) * LINE_MM, 12) + 3.5;
   const objLines = [p.objekt, l.bauteil, p.adresse].reduce((n, x) => n + wrapped(x, 80), 0);
   const object = objLines ? 8 + 5.5 * objLines : 4;
-  // Unternehmer (höchstens 32 mm), Datum/gez./gepr./rev. je 4.75 mm
-  const meta = Math.max(18, Math.min(32, 6.5 + wrapped(p.unternehmer, 50) * LINE_MM), (4 + (l.liefertermin ? 1 : 0)) * 4.75) + 5;
+  // Unternehmer (höchstens 10 Zeilen), Datum/gez./gepr./rev. je 4.75 mm
+  const meta = Math.max(18, 6.5 + Math.min(10, wrapped(p.unternehmer, 50)) * LINE_MM, (4 + (l.liefertermin ? 1 : 0)) * 4.75) + 5;
   const gehalt = listeGehalt(l, 0).m3 ? 6 : 0; // Zeile Bewehrungsgehalt
   let sum;
   if (Number.isInteger(s.matRows)) {
@@ -92,7 +92,7 @@ export function planCover(model, profile = {}, s = summarize(model.projekt.liste
   // Platz für den Verweis «siehe Seite …» (9 mm) muss bleiben
   while (revs > 1 && PAGE_MM - FOOT_MM - coverFixedMm(model, s, profile, revs) < 9) revs -= 1;
   const free = PAGE_MM - FOOT_MM - coverFixedMm(model, s, profile, revs);
-  if (dkMm(s.zubehoer) + noteMm(noteLines) <= free) return { cover: { dk: s.zubehoer, note: noteLines }, more: [], revs };
+  if (dkMm(s.zubehoer) + noteMm(noteLines) <= free) return { cover: { dk: s.zubehoer, note: noteLines }, more: [], revs, left: free - dkMm(s.zubehoer) - noteMm(noteLines) };
   // passt nicht: Distanzkörbe bleiben auf dem Deckblatt, wenn sie mit dem Verweis allein Platz haben, sonst alles auf Folgeseiten
   const keepDk = s.zubehoer.length > 0 && dkMm(s.zubehoer) <= free - 9;
   const pages = [];
@@ -113,7 +113,7 @@ export function planCover(model, profile = {}, s = summarize(model.projekt.liste
     page.note.push(line);
   }
   if (page.dk.length || page.note.length) pages.push(page);
-  return { cover: { dk: keepDk ? s.zubehoer : [], note: [] }, more: pages, revs };
+  return { cover: { dk: keepDk ? s.zubehoer : [], note: [] }, more: pages, revs, left: free - (keepDk ? dkMm(s.zubehoer) : 0) - 9 };
 }
 
 const dkTable = (list) => (list.length ? `<h3>Distanzkörbe (DK) und Zubehör <span>Länge 2.50 m, Bund à 10 Stück</span></h3>
@@ -219,7 +219,13 @@ function positionsPage(model, items, pageNo, pages, marks = new Map()) {
 const FOOT_TEXT_MAT = 'Mattenliste (RL 2025 Ziff. 4.2.3: Matten auf eigener Liste) · Masse in m · Lagermatten-Gewicht nach Händlerliste, Zuschnitt nach Fläche';
 export const MAT_ROWS_PER_PAGE = 10;
 
-function matCover(model, profile, s, plan, pageNo, pages) {
+// Höhen der Mattentabelle (print.css .pp-mat: Zeile 22.5 mm) – sicher gerechnet
+const MAT_TITLE_MM = 9; // Überschrift «Matten» auf dem Deckblatt
+const MAT_HEAD_MM = 11; // Tabellenkopf zweizeilig
+const MAT_ROW_MM = 23.5; // Zeile und Linien
+const matTableMm = (n) => MAT_HEAD_MM + n * MAT_ROW_MM;
+
+function matCover(model, profile, s, plan, pageNo, pages, tail = '') {
   const l = model.projekt.listen[0];
   const rows = s.lager.map((r) => `<tr><td>${esc(r.typ)}</td><td class="n">${r.stk}</td><td class="c">${r.zuschnitt ? r.zuschnitt : ''}</td><td class="n">${fixed(r.m2, 2)}</td><td class="n">${fixed(r.kg, 2)}</td></tr>`);
   if (s.liste.stk) rows.push(`<tr><td>Listenmatten</td><td class="n">${s.liste.stk}</td><td></td><td class="n">${fixed(s.liste.m2, 2)}</td><td class="n">${fixed(s.liste.kg, 2)}</td></tr>`);
@@ -238,12 +244,12 @@ function matCover(model, profile, s, plan, pageNo, pages) {
   ${dkTable(plan.cover.dk)}
   ${noteBlock(plan.cover.note)}
   ${more}
+  ${tail}
   <div class="pp-foot"><span>${FOOT_TEXT_MAT}</span><span>Seite ${pageNo}/${pages}</span></div>
 </section>`;
 }
 
-function matPage(model, items, pageNo, pages, marks = new Map()) {
-  const l = model.projekt.listen[0];
+function matTable(items, marks = new Map()) {
   const rows = items.map((m) => {
     const f = matteFigures(m);
     const mark = marks.get(m.id);
@@ -251,12 +257,18 @@ function matPage(model, items, pageNo, pages, marks = new Map()) {
     const bent = m.biegung ? `<br><small>gebogen (${BIEGE_STAB[m.biegung.stab]})</small>` : '';
     return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${mMass(m.L)}</td><td class="n">${mMass(m.B)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)}/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div${bemClass(String(m.bemerkung || '').length)}>${esc(m.bemerkung)}</div></td></tr>`;
   }).join('');
-  return `<section class="pp-page pp-list">
-  ${strip(l, pageNo, pages)}
-  <table class="pp-mat${items.some((m) => m.biegung) ? '' : ' pp-flat'}">
+  return `<table class="pp-mat${items.some((m) => m.biegung) ? '' : ' pp-flat'}">
     <thead><tr><th>Position</th><th>Anzahl</th><th>Typ</th><th class="n">Länge<br>m</th><th class="n">Breite<br>m</th><th class="n">Gewicht<br>kg</th><th>${items.some((m) => m.biegung) ? 'Skizze (Längsstäbe waagrecht) bzw. Biegeform (cm)' : 'Skizze (Längsstäbe waagrecht)'}</th><th>Bemerkungen</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table>
+  </table>`;
+}
+
+function matPage(model, items, pageNo, pages, marks = new Map(), tail = '') {
+  const l = model.projekt.listen[0];
+  return `<section class="pp-page pp-list">
+  ${strip(l, pageNo, pages)}
+  ${matTable(items, marks)}
+  ${tail}
 </section>`;
 }
 
@@ -268,17 +280,27 @@ const CUT_COL_MM = 91; // (188 mm − 6 mm Abstand) / 2
 const CUT_TITLE_MM = 7 + 5; // Überschrift und Legende
 const CUT_HEAD_MM = 11; // Typ und Kennzahlen
 const CUT_GAP_MM = 3;
+const CUT_GAP_TOP_MM = 6; // Abstand zur Mattentabelle, wenn die Skizze auf derselben Seite beginnt
 const CUT_CAP_LINE_MM = 3.6; // Bildtext 8 pt
 const CUT_CAP_CHARS = 52;
 const CUT_FIG_MAX_MM = 120; // = print.css .pp-cut-fig svg max-height
 const svgRatio = (svg) => { const m = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg); return m ? Number(m[2]) / Number(m[1]) : 0.5; };
 
-export function planCutPages(cut) {
+// startMm: freie Höhe unten auf der letzten Mattenseite – die Skizze beginnt dort, wenn der erste Typ mit seiner
+// ersten Bildzeile Platz hat; sonst bleibt die erste Seite leer ([]) und die Skizze beginnt auf einer neuen Seite.
+export function planCutPages(cut, startMm = null) {
   const pages = [];
   let page = [];
+  const shared = startMm !== null;
   // Hinweis «grösser als die ganze Matte» oben auf der ersten Seite: je angefangene 110 Zeichen eine Zeile
-  let left = PAGE_MM - STRIP_MM - CUT_TITLE_MM - (cut.passtNicht.length ? 3 + Math.ceil((cut.passtNicht.length * 9 + 60) / 110) * LINE_MM : 0);
-  const next = () => { pages.push(page); page = []; left = PAGE_MM - STRIP_MM - CUT_TITLE_MM; };
+  const warnMm = cut.passtNicht.length ? 3 + Math.ceil((cut.passtNicht.length * 9 + 60) / 110) * LINE_MM : 0;
+  let left = (shared ? startMm - CUT_GAP_TOP_MM : PAGE_MM - STRIP_MM) - CUT_TITLE_MM - warnMm;
+  const next = () => {
+    const carry = shared && !pages.length && !page.length; // Hinweis zieht mit auf die neue Seite
+    pages.push(page);
+    page = [];
+    left = PAGE_MM - STRIP_MM - CUT_TITLE_MM - (carry ? warnMm : 0);
+  };
   let n = 0;
   for (const g of cut.gruppen) {
     const figs = g.bilder.map((b) => {
@@ -292,7 +314,7 @@ export function planCutPages(cut) {
     const head = (cont) => ({ kind: 'head', g, cont });
     // Kopf nur mit der ersten Zeile zusammen
     const firstMm = CUT_HEAD_MM + (rows.length ? Math.max(...rows[0].map((f) => f.mm)) : 0);
-    if (page.length && firstMm > left) next();
+    if ((page.length || (shared && !pages.length)) && firstMm > left) next();
     page.push(head(false));
     left -= CUT_HEAD_MM;
     for (const row of rows) {
@@ -314,16 +336,20 @@ function cutHead(g, cont) {
   return `<div class="pp-cut-head"><strong>${esc(g.typ)}</strong> <span>Format ${fmt}${cont ? ' · Fortsetzung' : ''}</span><div>${esc(facts)}</div></div>`;
 }
 
-function cutPage(model, items, passtNicht, pageNo, pages) {
-  const l = model.projekt.listen[0];
+function cutBody(items, passtNicht) {
   const body = items.map((it) => (it.kind === 'head' ? cutHead(it.g, it.cont)
     : `<div class="pp-cut-row">${it.figs.map((f) => `<figure class="pp-cut-fig">${f.svg}<figcaption><b>${esc(f.t.welche)}</b>: ${esc(f.t.teile)}</figcaption></figure>`).join('')}</div>`)).join('');
   const warn = passtNicht && passtNicht.length ? `<p class="pp-cut-warn">${passtNicht.map((p) => `Pos. ${esc(p.pos)}`).join(', ')}: Zuschnitt grösser als die ganze Matte – nicht im Plan.</p>` : '';
+  return `<h2>Schneideskizze Lagermatten</h2>
+  <p class="pp-cut-legend">Vorschlag: nur durchgehende Schnitte, ohne Schnittbreite · Masse in cm wie gezeichnet, Länge waagrecht · ↻ quer eingelegt · Reste schraffiert</p>
+  ${warn}${body}`;
+}
+
+function cutPage(model, items, passtNicht, pageNo, pages) {
+  const l = model.projekt.listen[0];
   return `<section class="pp-page pp-list pp-cut">
   ${strip(l, pageNo, pages)}
-  <h2>Schneideskizze Lagermatten</h2>
-  <p class="pp-cut-legend">Vorschlag: nur durchgehende Schnitte, ohne Schnittbreite · Masse in cm wie gezeichnet, Länge waagrecht · ↻ quer eingelegt · Reste schraffiert</p>
-  ${warn}${body}
+  ${cutBody(items, passtNicht)}
 </section>`;
 }
 
@@ -334,9 +360,23 @@ function renderMattenPrint(model, profile) {
   // Platz auf dem Deckblatt wie bei der Stabliste schätzen (die Mattentabelle ist kürzer – sicher gerechnet)
   const matRows = s.lager.length + (s.liste.stk ? 1 : 0);
   const plan = { ...planCover(model, profile, { fix: [], bearb: [], zubehoer, matRows, matFoot: s.liste.stk ? 3 : 2 }), zubehoer: zubehoer.length > 0 };
-  const pages = l.matten.length ? paginate(l.matten, MAT_ROWS_PER_PAGE) : []; // nur Zubehör: keine leere Seite
+  // kurze Liste: Matten aufs Deckblatt (unter Zusammenzug, Distanzkörbe und Bemerkung), sonst eigene Seiten
+  const onCover = l.matten.length > 0 && !plan.more.length && MAT_TITLE_MM + matTableMm(l.matten.length) <= plan.left;
+  const pages = l.matten.length && !onCover ? paginate(l.matten, MAT_ROWS_PER_PAGE) : []; // nur Zubehör: keine leere Seite
+  // Platz unten auf der Seite, wo die Matten enden: dort beginnt die Schneideskizze, wenn ihr erster Typ Platz hat
+  const lastMm = onCover ? plan.left - MAT_TITLE_MM - matTableMm(l.matten.length)
+    : pages.length ? PAGE_MM - STRIP_MM - RESERVE_MM - matTableMm(pages[pages.length - 1].length) : null;
   const cut = schnittPlan(l);
-  const cutPages = cut.gruppen.length ? planCutPages(cut) : cut.passtNicht.length ? [[]] : [];
+  let cutPages = [];
+  let cutShared = null;
+  if (cut.gruppen.length) {
+    const startMm = lastMm !== null && lastMm >= 60 ? lastMm : null;
+    cutPages = planCutPages(cut, startMm);
+    if (startMm !== null) {
+      const first = cutPages.shift();
+      if (first.length) cutShared = first;
+    }
+  } else if (cut.passtNicht.length) cutPages = [[]];
   const front = 1 + plan.more.length;
   const total = front + pages.length + cutPages.length;
   let noteSeen = false;
@@ -347,8 +387,11 @@ function renderMattenPrint(model, profile) {
   });
   const { marks } = revisionState(l);
   const cutFirst = front + pages.length + 1;
-  return matCover(model, profile, s, plan, 1, total) + more.join('') + pages.map((items, i) => matPage(model, items, front + i + 1, total, marks)).join('')
-    + cutPages.map((items, i) => cutPage(model, items, i === 0 ? cut.passtNicht : null, cutFirst + i, total)).join('');
+  const sharedHtml = cutShared ? `<div class="pp-cut-inline">${cutBody(cutShared, cut.passtNicht)}</div>` : '';
+  const coverTail = onCover ? `<h2>Matten</h2>${matTable(l.matten, marks)}${sharedHtml}` : '';
+  return matCover(model, profile, s, plan, 1, total, coverTail) + more.join('')
+    + pages.map((items, i) => matPage(model, items, front + i + 1, total, marks, i === pages.length - 1 ? sharedHtml : '')).join('')
+    + cutPages.map((items, i) => cutPage(model, items, i === 0 && !cutShared ? cut.passtNicht : null, cutFirst + i, total)).join('');
 }
 
 export function renderPrint(model, profile = {}) {

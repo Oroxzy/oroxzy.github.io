@@ -67,9 +67,10 @@
 .pp-bem div.s { font-size: 7.4pt; line-height: 1.18; }
 .pp-bem div.xs { font-size: 6.4pt; line-height: 1.15; }
 .pp-sum tbody td:nth-child(1), .pp-sum tbody td:nth-child(5) { text-align: center; }
-/* Deckblatt: Kopfblöcke begrenzt; was keinen Platz hat, steht auf Folgeseiten (print.js planCover) */
-.pp-verfasser > div { max-height: 27mm; overflow: hidden; }
-.pp-unternehmer { max-height: 32mm; overflow: hidden; }
+/* Deckblatt: Projektverfasser und Unternehmer bis 10 Zeilen (Firma, Abteilung, Adresse, Telefon, Mail, Web …);
+   planCover rechnet die Höhe aus der Zeilenzahl, der Rest des Deckblatts rückt nach bzw. auf Folgeseiten */
+.pp-verfasser > div { max-height: 42mm; overflow: hidden; }
+.pp-unternehmer { max-height: 48mm; overflow: hidden; }
 .pp-more { font-style: italic; }
 .pp-cover-more h3:first-of-type { margin-top: 2mm; }
 /* Distanzkörbe mit festen Spalten: eine lange Bemerkung quetscht sonst «Typ» auf drei Zeilen (planCover rechnet damit) */
@@ -115,6 +116,8 @@
 .pp-mat td svg.rev-mark { vertical-align: -0.6mm; margin-left: 0.8mm; }
 
 /* Schneideskizze (print.js cutPage): Typkopf, darunter je zwei Schnittbilder nebeneinander (91 mm) */
+/* Schneideskizze auf derselben Seite wie die Matten (print.js renderMattenPrint) */
+.pp-cut-inline { margin-top: 6mm; }
 .pp-cut-legend { margin: -1mm 0 2mm; font-size: 8pt; color: #333; text-align: center; }
 .pp-cut-warn { margin: 0 0 2mm; padding: 1mm 2mm; border: 0.3mm solid #000; font-size: 8.5pt; }
 .pp-cut-head { margin: 1mm 0 1.5mm; padding-bottom: 0.8mm; border-bottom: 0.3mm solid #000; font-size: 9pt; line-height: 1.25; }

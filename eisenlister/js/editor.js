@@ -101,6 +101,14 @@ export function initSketchDrag(box, api) {
     if (typeof api.dragStart === 'function') api.dragStart({ kind, index, value: kind === 'len' ? drag.legs[index].L : drag.legs[index].A });
   });
 
+  // Ein Griff nimmt den Finger ganz (kein Scrollen der Seite); daneben scrollt die Seite auf dem Handy weiter
+  // (CSS touch-action: pan-y an der Skizze). preventDefault hier auch für Browser, die touch-action an SVG-Teilen
+  // nicht beachten.
+  box.addEventListener('touchstart', (event) => {
+    if (event.target && event.target.closest && event.target.closest('[data-drag]')) event.preventDefault();
+  }, { passive: false });
+
+  // Zeigerbewegungen kommen oft schneller als die Bildwiederholung: nur die letzte je Bild rechnen und zeichnen
   box.addEventListener('pointermove', (event) => {
     if (!drag || event.pointerId !== drag.pointerId) return;
     if (!drag.live) {
@@ -108,6 +116,20 @@ export function initSketchDrag(box, api) {
       drag.live = true;
       if (lastTap) lastTap.moved = true;
     }
+    drag.pending = { clientX: event.clientX, clientY: event.clientY, shiftKey: event.shiftKey, altKey: event.altKey };
+    if (!drag.raf) {
+      drag.raf = requestAnimationFrame(() => {
+        if (!drag) return;
+        drag.raf = 0;
+        flushMove();
+      });
+    }
+  });
+
+  const flushMove = () => {
+    const event = drag && drag.pending;
+    if (!event) return;
+    drag.pending = null;
     const p = toMm(drag.view, localPx(event));
     let form;
     let value;
@@ -140,7 +162,7 @@ export function initSketchDrag(box, api) {
     }
     api.preview(form, drag.view, { kind: drag.kind, index: drag.index, value });
     drawGuide(guide);
-  });
+  };
 
   // Hilfslinie des Einrastens über die frisch gezeichnete Skizze legen (bleibt nur bis zum nächsten Zeichnen)
   const drawGuide = (guide) => {
@@ -175,6 +197,9 @@ export function initSketchDrag(box, api) {
     } catch {
       // schon losgelassen
     }
+    // noch nicht gezeichnete letzte Bewegung: beim Loslassen übernehmen, beim Abbrechen verwerfen
+    if (drag.raf) { cancelAnimationFrame(drag.raf); drag.raf = 0; }
+    if (!cancelled) flushMove();
     box.classList.remove('dragging');
     const tap = !cancelled && !drag.live ? { kind: drag.kind, index: drag.index } : null;
     if (cancelled) api.cancel(drag.form);

@@ -20,7 +20,7 @@ const cm = (mm) => { const v = Math.round(Number(mm) || 0) / 10; return Number.i
 const mText = mMass; // m mit 2 Stellen, mit Millimetern 3
 const key = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '', d.biegung || null]);
 
-export function createMattenUi({ liste, changeModel, commit, toast, revState, newId, LIMITS, askChoice }) {
+export function createMattenUi({ liste, changeModel, commit, toast, revState, newId, LIMITS, askChoice, draftChanged = () => {} }) {
   let draft = createMatte();
   let editingId = null;
   let cutOn = false; // «Zuschnitt» angehakt (auch solange das Mass noch dem Format entspricht)
@@ -260,7 +260,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
   // ---------- Skizze: zoomen und schieben (matteZoomSvg) ----------
   // Ansicht { cx, cy, k } bleibt, solange die Matte gleich bleibt; neue Masse, Typ oder Stäbe = wieder ganze Matte.
   // Mausrad zoomt erst nach einem Klick in die Skizze (sonst scrollt die Seite) oder mit Strg; zwei Finger zoomen immer.
-  const zm = { view: null, geo: '', w: 0, h: 0, active: false, ptr: new Map(), drag: null, raf: 0, hintAt: 0, hintT: 0 };
+  const zm = { view: null, geo: '', w: 0, h: 0, active: false, ptr: new Map(), drag: null, raf: 0, hintAt: 0, hintT: 0, klein: false, fitZiel: null };
   const geoKey = (d) => JSON.stringify([d.art, d.katalog, d.L, d.B, d.formatL, d.formatB, d.laengs, d.quer, d.biegung && d.biegung.stab]);
   const frame = () => zoomRahmen(draft, { width: zm.w, height: zm.h });
   function drawSketch() {
@@ -274,12 +274,25 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     if (zm.view) zm.view = clampView(zm.view, fr);
     if (zm.view && !istGezoomt(zm.view, fr)) zm.view = null;
     box.innerHTML = matteZoomSvg(draft, { width: zm.w, height: zm.h, view: zm.view });
-    const k = (zm.view || fitView(fr)).k;
+    const fit = fitView(fr);
+    const k = (zm.view || fit).k;
+    // kleiner Zuschnitt: eingepasst ist das Stück, nicht die ganze Matte – schieben geht schon da (Maus),
+    // der Knopf wechselt zwischen ganzer Matte und Zuschnitt
+    zm.klein = fit.k > fr.kMin + 1e-9;
+    const ganz = clampView({ k: fr.kMin }, fr);
+    const cur = zm.view ? clampView(zm.view, fr) : fit;
+    const istGanz = Math.abs(cur.k - ganz.k) < 1e-9 && Math.hypot(cur.cx - ganz.cx, cur.cy - ganz.cy) * cur.k < 3;
     box.classList.toggle('zoomed', Boolean(zm.view));
+    box.classList.toggle('pannable', zm.klein && !zm.view);
     box.setAttribute('aria-label', `Skizze ${matteText(draft)} – zoomen mit Mausrad nach Klick, + und −, schieben mit den Pfeiltasten, 0: ganze Matte`);
     $('matZoomIn').disabled = k >= fr.kMax - 1e-9;
     $('matZoomOut').disabled = k <= fr.kMin + 1e-9;
-    $('matZoomFit').disabled = !zm.view;
+    const fitBtn = $('matZoomFit');
+    const zuschnitt = zm.klein && istGanz;
+    fitBtn.textContent = zuschnitt ? 'Zuschnitt' : 'Ganze Matte';
+    fitBtn.title = zuschnitt ? 'Wieder den Zuschnitt einpassen (0 oder Doppelklick)' : 'Die ganze Matte zeigen (0)';
+    fitBtn.disabled = !zuschnitt && istGanz;
+    zm.fitZiel = zuschnitt || !zm.klein ? null : ganz;
   }
   // Ziehen, Pinch und Mausrad bündeln sich über requestAnimationFrame; Knöpfe, Tasten und Doppelklick zeichnen
   // sofort (rAF ruht, solange die Seite verdeckt ist – die Ansicht soll trotzdem gleich stimmen).
@@ -344,7 +357,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       const p = zm.ptr.get(e.pointerId);
       const dx = p.x - zm.drag.x, dy = p.y - zm.drag.y;
       if (!zm.drag.moved && Math.hypot(dx, dy) < 3) return;
-      if (!zm.view) return; // eingepasst: nichts zu schieben
+      if (!zm.view && !zm.klein) return; // eingepasst: nichts zu schieben (ein kleiner Zuschnitt füllt das Bild, da schon)
       zm.drag.moved = true;
       box.classList.add('dragging');
       setView(schiebeView(zm.drag.v0, dx, dy, fr));
@@ -381,7 +394,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       const pan = { ArrowLeft: [aw * 0.2, 0], ArrowRight: [-aw * 0.2, 0], ArrowUp: [0, ah * 0.2], ArrowDown: [0, -ah * 0.2] }[e.key];
       if (e.key === '+' || e.key === '=') zoomBy(1.5, null, true);
       else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.5, null, true);
-      else if (e.key === '0') setView(null, true);
+      else if (e.key === '0') setView(zm.fitZiel || null, true);
       else if (pan) setView(schiebeView(zm.view, pan[0], pan[1], fr), true);
       else if (e.key === 'Escape') { activate(false); box.blur(); return; }
       else return;
@@ -392,12 +405,13 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     document.addEventListener('pointerdown', (e) => { if (zm.active && !box.contains(e.target)) activate(false); }, true);
     $('matZoomIn').addEventListener('click', () => zoomBy(1.6, null, true));
     $('matZoomOut').addEventListener('click', () => zoomBy(1 / 1.6, null, true));
-    $('matZoomFit').addEventListener('click', () => setView(null, true));
+    $('matZoomFit').addEventListener('click', () => setView(zm.fitZiel || null, true));
   }
 
   function change(mutate, fields = false) {
     mutate(draft);
     if (fields) renderEditor(); else renderDraftViews();
+    draftChanged(); // Entwurf mit der Arbeit im Browser sichern
   }
 
   // Eingabe in cm (auch «2,5» oder «240.5») → mm; null = ungültig
@@ -494,7 +508,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     $('matBem').addEventListener('input', () => change((d) => { d.bemerkung = $('matBem').value.slice(0, 200); }));
     $('matAdd').addEventListener('click', () => addOrUpdate(false));
     $('matAddNew').addEventListener('click', () => addOrUpdate(true));
-    $('matCancel').addEventListener('click', () => { fresh(); cutOn = draft.art === 'lager' && !istGanz(draft); renderEditor(); });
+    $('matCancel').addEventListener('click', () => { fresh(); cutOn = draft.art === 'lager' && !istGanz(draft); renderEditor(); draftChanged(); });
     initList();
     initZoom();
     initBend();
@@ -545,6 +559,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     cutOn = draft.art === 'lager' && !istGanz(draft);
     base = key(draft);
     renderEditor();
+    draftChanged();
     document.querySelectorAll('#matTable tr[data-id]').forEach((tr) => tr.classList.toggle('row-sel', tr.dataset.id === id));
     if (window.matchMedia('(max-width: 980px)').matches) $('matCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
@@ -719,5 +734,18 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     dirty,
     confirmDraft,
     reset() { draft = firstDraft(); editingId = null; cutOn = false; base = key(draft); renderEditor(); },
+    // Sicherung im Browser: Entwurf im Editor mit Vergleichsstand – eine halb erfasste Matte übersteht so das Neuladen
+    getWork() { return ready ? { draft: clone(draft), editingId, base, cutOn } : null; },
+    setWork(w) {
+      if (!w || !w.draft || typeof w.draft !== 'object' || Array.isArray(w.draft)) return;
+      const editing = typeof w.editingId === 'string' && liste().matten.some((x) => x.id === w.editingId) ? w.editingId : null;
+      const d = sanitizeMatte(w.draft);
+      const pos = w.draft.pos === null || w.draft.pos === undefined ? null : d.pos;
+      draft = { ...d, id: editing, pos };
+      editingId = editing;
+      base = !editing && typeof w.base === 'string' ? w.base : key(draft);
+      cutOn = Boolean(w.cutOn) && draft.art === 'lager';
+      renderEditor();
+    },
   };
 }

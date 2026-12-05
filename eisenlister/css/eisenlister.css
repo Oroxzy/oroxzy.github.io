@@ -11,6 +11,13 @@
 .menu-body button { text-align: left; }
 .unsaved { color: #b45309; font-size: 12px; white-space: nowrap; }
 .unsaved .unsaved-short { display: none; }
+/* Hinweis: Eisenlister ist in einem zweiten Tab offen (bleibt stehen, bis der andere Tab zu ist) */
+button.tab-warn { padding: 3px 9px; border-color: #f59e0b; border-radius: 999px; background: #fffbeb; color: #92400e; font-size: 12px; white-space: nowrap; cursor: help; }
+button.tab-warn:hover { border-color: #d97706; background: #fef3c7; }
+button.tab-warn[hidden] { display: none; }
+.tab-warn .tw-short { display: none; }
+@container app (max-width: 980px) { .tab-warn .tw-long { display: none; } .tab-warn .tw-short { display: inline; } }
+html[data-theme="dark"] button.tab-warn { background: #3b2a0a; color: #fbbf24; border-color: #b45309; }
 button.primary { background: var(--rust); border-color: var(--rust); color: #fff; font-weight: 600; }
 button.primary:hover { background: #7c2d12; border-color: #7c2d12; }
 
@@ -26,6 +33,7 @@ button.primary:hover { background: #7c2d12; border-color: #7c2d12; }
 .form-grid input, .form-grid select, .form-grid textarea, .pos-fields input, .pos-fields select, .param-fields input, .param-fields select, label.wide input, label.wide textarea { width: 100%; color: var(--text); }
 textarea { font: inherit; color: inherit; resize: vertical; }
 input.invalid { border-color: var(--red); background: #fdecec; }
+.rev-err { margin: 8px 0 0; color: var(--red); font-size: 13px; }
 
 /* Formkacheln (Variante D2 «Stahl fein», Entwurf Fable): zwei Spalten, Stahl-Piktogramm auf heller Platte (auch im
    Dunkeln hell wie die Skizze), voller Name, Stern unten rechts; gewählte Form rostorange; Freie Form über die ganze Breite */
@@ -79,7 +87,9 @@ input.invalid { border-color: var(--red); background: #fdecec; }
 #matIssues li.warn { border-color: #f5d48f; }
 
 /* Skizze */
-.sketch-box { border: 1px solid var(--line); border-radius: 10px; background: #fff; touch-action: none; outline: none; }
+.sketch-box { border: 1px solid var(--line); border-radius: 10px; background: #fff; touch-action: pan-y; outline: none; }
+/* Griffe nehmen den Finger ganz, daneben scrollt die Seite (Handy) */
+.sketch-box .grip, .sketch-box [data-drag] { touch-action: none; }
 /* Rahmen um Skizze und Bedienelemente darauf; ::after = oranger Rand, wenn die Position geändert ist (über der SVG) */
 .sketch-wrap { position: relative; }
 .sketch-box { position: relative; }
@@ -461,6 +471,9 @@ table.rev-table td.tools { padding-top: 6px; }
 .mat-sketch:focus-visible, .mat-sketch.active { box-shadow: 0 0 0 2px #93c5fd; }
 .mat-sketch.zoomed { touch-action: none; cursor: grab; }
 .mat-sketch.zoomed.dragging { cursor: grabbing; }
+/* kleiner Zuschnitt, eingepasst: mit der Maus schieben; auf dem Handy scrollt ein Finger weiter die Seite */
+.mat-sketch.pannable { cursor: grab; }
+.mat-sketch.pannable.dragging { cursor: grabbing; }
 .mat-sketch-wrap { position: relative; }
 .mat-zoom { display: flex; gap: 4px; margin-left: auto; }
 .mat-zoom button { min-width: 30px; }

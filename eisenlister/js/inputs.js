@@ -328,10 +328,19 @@ export function tsvToPositions(text) {
     return { positions: [], errors: [`Spalte ${missing} in der Kopfzeile nicht gefunden`], warnings: [] };
   }
   if (!cols) {
-    // ohne Kopf: Pos., Stk., Ø, Form … wie positionsToTsv – oder ohne Pos.-Spalte, wenn die Masse in der dritten Spalte stehen
-    const first = body[0].cells;
-    const f = first.findIndex((c) => MULTI_LEG.test(c) && Boolean(parseFormText(c.trim())));
-    cols = f === 2 ? { stk: 0, ds: 1, form: 2, rolle: 3, bem: 4 } : { stk: 1, ds: 2, form: 3, rolle: 4, bem: 5 };
+    // ohne Kopf: Pos., Stk., Ø, Form … wie positionsToTsv – oder ohne Pos.-Spalte (Stk., Ø, Form …). Welche Anordnung
+    // gilt, sagen die Zeilen selbst: wo Stk., Ø und Form lesbar sind (auch wenn oben nur gerade Stäbe stehen).
+    // Gleichstand: wie positionsToTsv.
+    const withPos = { stk: 1, ds: 2, form: 3, rolle: 4, bem: 5 };
+    const noPos = { stk: 0, ds: 1, form: 2, rolle: 3, bem: 4 };
+    const fits = (c, l) => {
+      const dm = /^[øØ⌀∅φΦd]?\s*(\d+)\s*(?:mm)?$/i.exec(c[l.ds] || '');
+      const formTxt = (c[l.form] || '').trim();
+      return (dm && DIAMETERS.includes(Number(dm[1])) ? 1 : 0) + (/^\d+$/.test(c[l.stk] || '') ? 1 : 0)
+        + (formTxt && parseFormText(formTxt) ? 1 : 0) + (MULTI_LEG.test(formTxt) ? 1 : 0);
+    };
+    const score = (l) => body.slice(0, 30).reduce((sum, r) => sum + fits(r.cells, l), 0);
+    cols = score(noPos) > score(withPos) ? noPos : withPos;
   }
   const positions = [];
   const errors = [];

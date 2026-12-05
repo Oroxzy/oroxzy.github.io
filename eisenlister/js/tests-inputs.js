@@ -78,6 +78,11 @@ export function testGroups() {
   checks.push({ ok: vals.positions.length === 1 && vals.errors.length === 3, text: 'Stk. «abc», Ø 99 und Schenkel über 20 m werden gemeldet, nicht still ersetzt' });
   const titled = tsvToPositions('Eisenliste Bodenplatte\nPos.\tStk.\tØ\tForm\n1\t4\t12\t45-15-45');
   checks.push({ ok: titled.positions.length === 1 && titled.errors.length === 0 && titled.warnings.length === 1, text: 'Titelzeile vor dem Kopf fällt weg; Form mit 3 Schenkeln ohne Winkel gibt einen Hinweis' });
+  // ohne Kopf: Anordnung nach dem Inhalt, auch wenn oben nur gerade Stäbe stehen
+  const bare = tsvToPositions('4\t12\t1200\n6\t10\t45-15-45\td3\tRand');
+  const barePos = tsvToPositions('1\t4\t12\t1200\n2\t6\t10\t45/90-15/90-45');
+  checks.push({ ok: bare.errors.length === 0 && bare.positions.length === 2 && bare.positions[0].stk === 4 && bare.positions[0].ds === 12 && bare.positions[0].form.schenkel[0].L === 12000 && bare.positions[1].bemerkung === 'Rand'
+    && barePos.errors.length === 0 && barePos.positions.length === 2 && barePos.positions[0].stk === 4 && barePos.positions[1].ds === 10, text: 'ohne Kopfzeile: «Stk. Ø Form» und «Pos. Stk. Ø Form» nach dem Inhalt erkannt, auch mit geradem Stab in der ersten Zeile' });
   // Schnelleingabe: Unklares wird gemeldet
   const qq = (s) => parseQuickLine(s, d);
   const a1 = qq('4 12 45-15-54').position;

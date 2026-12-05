@@ -123,6 +123,13 @@ export async function testGroups() {
   const px = await fillTemplate(prefixed, { header: {}, loops: { ROW: [{ STK: 4 }] } });
   const pxx = text(px.files.get('xl/worksheets/sheet1.xml'));
   checks.push({ ok: cell(pxx, 'A1') === '4 Stk ' && px.unknown.join() === 'UNBEKANNT', text: 'x:-Präfix, Text mit Zahl, unbekannter Platzhalter gemeldet' });
+  // Excel-Tabelle («Als Tabelle formatieren») um die Schleifenzeile: Bereich und Filter wachsen mit
+  const tb = book('<worksheet xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData><row r="1"><c r="A1" t="str"><v>Pos</v></c><c r="B1" t="str"><v>Stk</v></c></row><row r="2"><c r="A2" t="str"><v>{{#ROW}}{{POS}}</v></c><c r="B2" t="str"><v>{{STK}}</v></c></row><row r="3"><c r="A3" t="str"><v>Ende</v></c></row></sheetData><tableParts count="1"><tablePart r:id="rId9"/></tableParts></worksheet>');
+  tb.set('xl/worksheets/_rels/sheet1.xml.rels', utf8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId9" Type="table" Target="../tables/table1.xml"/></Relationships>'));
+  tb.set('xl/tables/table1.xml', utf8('<table xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" id="1" name="T" displayName="T" ref="A1:B2"><autoFilter ref="A1:B2"/><tableColumns count="2"><tableColumn id="1" name="Pos"/><tableColumn id="2" name="Stk"/></tableColumns></table>'));
+  const tbo = await fillTemplate(tb, { header: {}, loops: { ROW: [{ POS: 1, STK: 4 }, { POS: 2, STK: 6 }, { POS: 3, STK: 8 }] } });
+  const tbx = text(tbo.files.get('xl/tables/table1.xml'));
+  checks.push({ ok: /<table\b[^>]* ref="A1:B4"/.test(tbx) && /<autoFilter ref="A1:B4"\/>/.test(tbx) && cell(text(tbo.files.get('xl/worksheets/sheet1.xml')), 'A5') === 'Ende', text: 'Excel-Tabelle um {{#ROW}}: Bereich und Filter wachsen auf A1:B4, Zeile darunter rutscht nach' });
   const empty = await fillTemplate(book('<worksheet><sheetData><row r="1"><c r="A1" t="str"><v>{{#ROW}}{{POS}}</v></c><c r="B1" t="str"><v>{{PROJEKT}}</v></c></row></sheetData></worksheet>'), { header: { PROJEKT: 'X' }, loops: { ROW: [] } });
   const ex = text(empty.files.get('xl/worksheets/sheet1.xml'));
   checks.push({ ok: cell(ex, 'A1') === '' && cell(ex, 'B1') === 'X', text: 'leere Schleife: eine leere Zeile, Kopfwerte bleiben' });

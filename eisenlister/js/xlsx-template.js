@@ -168,16 +168,21 @@ function normalizeRefs(xml) {
   });
 }
 
-// Zeichnung des Blatts (falls vorhanden): Pfad
-function existingDrawingPath(files, sheet) {
-  const m = /<drawing\s+r:id="([^"]+)"\s*\/>/.exec(sheet.xml);
+// Ziel einer Beziehung (r:id) des Blatts als Pfad im Paket; null, wo es keins gibt
+function relTarget(files, sheet, rid) {
   const relPath = `${sheet.path.slice(0, sheet.path.lastIndexOf('/'))}/_rels/${sheet.path.slice(sheet.path.lastIndexOf('/') + 1)}.rels`;
-  if (!m || !files.has(relPath)) return null;
-  const rel = new RegExp(`<Relationship\\b[^>]*Id="${m[1]}"[^>]*>`).exec(decode(files.get(relPath)));
+  if (!rid || !files.has(relPath)) return null;
+  const rel = new RegExp(`<Relationship\\b[^>]*Id="${rid}"[^>]*>`).exec(decode(files.get(relPath)));
   const target = rel && attr(rel[0], 'Target');
   if (!target) return null;
   const path = target.startsWith('/') ? target.slice(1) : new URL(target, `http://x/${sheet.path}`).pathname.slice(1);
   return files.has(path) ? path : null;
+}
+
+// Zeichnung des Blatts (falls vorhanden): Pfad
+function existingDrawingPath(files, sheet) {
+  const m = /<drawing\s+r:id="([^"]+)"\s*\/>/.exec(sheet.xml);
+  return m ? relTarget(files, sheet, m[1]) : null;
 }
 
 // Alles ausser Zellen, was am Blatt an Zeilen hängt: bedingte Formate, Gültigkeiten, Links, Seitenumbrüche,
@@ -188,6 +193,13 @@ function shiftSheetExtras(sheet, ctx, r0, delta) {
   xml = xml.replace(/(<(?:conditionalFormatting|dataValidation)\b[^>]*?\ssqref=")([^"]*)(")/g, (_, a, ref, b) => `${a}${mapSqref(ref, fn)}${b}`);
   xml = xml.replace(/(<conditionalFormatting\b[\s\S]*?<\/conditionalFormatting>)/g, (block) => block.replace(/<formula>([\s\S]*?)<\/formula>/g, (_, f) => `<formula>${esc(mapRefs(unesc(f), fn))}</formula>`));
   xml = xml.replace(/(<(?:hyperlink|autoFilter)\b[^>]*?\sref=")([^"]*)(")/g, (_, a, ref, b) => `${a}${mapSqref(ref, fn)}${b}`);
+  // Tabellen («Als Tabelle formatieren»): Bereich, Filter und Sortierung wachsen mit den eingefügten Zeilen
+  for (const t of xml.matchAll(/<tablePart\s+r:id="([^"]+)"\s*\/>/g)) {
+    const tp = relTarget(ctx.files, sheet, t[1]);
+    if (!tp) continue;
+    const tx = decode(ctx.files.get(tp)).replace(/(<(?:table|autoFilter|sortState|sortCondition)\b[^>]*?\sref=")([^"]*)(")/g, (_, a, ref, b) => `${a}${mapSqref(ref, fn)}${b}`);
+    ctx.files.set(tp, utf8(tx));
+  }
   xml = xml.replace(/<rowBreaks\b[\s\S]*?<\/rowBreaks>/, (block) => block.replace(/(<brk\b[^>]*?\sid=")(\d+)(")/g, (_, a, id, b) => `${a}${Number(id) >= r0 ? Number(id) + delta : id}${b}`));
   sheet.xml = xml;
   const path = existingDrawingPath(ctx.files, sheet);

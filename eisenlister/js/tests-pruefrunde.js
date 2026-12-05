@@ -5,7 +5,7 @@ import { fillTemplate, mapRefs } from './xlsx-template.js';
 import { buildXlsx, mattenTemplateData, DEFAULT_TEMPLATE_URL, DEFAULT_MAT_TEMPLATE_URL } from './xlsx-export.js';
 import { createModel, createPosition, sanitizeListe } from './model.js';
 import { createMatte, sanitizeMatte, sanitizeBiegung, matteFigures, summarizeMatten, istGanz, mMass, checkMatte } from './matten.js';
-import { positionFigures } from './rebar-core.js';
+import { positionFigures, checkPosition } from './rebar-core.js';
 import { sshvFigure } from './figure.js';
 import { revisionState, createRevision } from './revision.js';
 import { listToCsv } from './csv.js';
@@ -184,6 +184,16 @@ export async function testGroups() {
     const mhtml = renderPrint(mm, {});
     checks.push({ ok: /Bemerkung: siehe Seite/.test(mhtml), text: 'Mattenliste mit 17 Typen: die Bemerkung geht auf eine Folgeseite (Typzeilen eingeplant)' });
     groups.push({ title: 'Prüfrunde: Druck', checks });
+  }
+  {
+    // Restpunkte: Meldungen zählen die Schenkel wie die Eingabe (auch mit einem leeren Schenkel davor)
+    const checks = [];
+    const p = createPosition({ stk: 2, ds: 12, form: { vorlage: null, params: null, schenkel: [{ L: 0, A: 0 }, { L: 600, A: 90 }, { L: 50, A: 0 }] } });
+    const issues = checkPosition(p);
+    const short = issues.find((m) => m.text.includes('kürzer als der Mindestschenkel'));
+    const missing = issues.find((m) => m.text.includes('Länge fehlt'));
+    checks.push({ ok: Boolean(short) && short.text.startsWith('Schenkel 3 ') && short.leg === 1 && Boolean(missing) && missing.text.startsWith('Schenkel 1:') && missing.leg === null, text: `leerer Schenkel 1: kurzer Endschenkel heisst «Schenkel 3» wie in der Tabelle, markiert in der Skizze Schenkel 2; «Länge fehlt» ohne Skizzenbezug` });
+    groups.push({ title: 'Restpunkte', checks });
   }
   return groups;
 }

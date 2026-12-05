@@ -119,6 +119,17 @@ export function testGroups() {
   const noLonelyHead = pages.every((p) => p[p.length - 1].kind === 'row');
   const conts = pages.slice(1).every((p) => p[0].kind === 'head' && p[0].cont);
   checks.push({ ok: pages.length >= 3 && noLonelyHead && conts && pages.every((p) => p.filter((x) => x.kind === 'row').length <= 4), text: `40 verschiedene Zuschnitte K 283: ${pages.length} Seiten, höchstens 4 Bildzeilen je Seite, Kopf «Fortsetzung» oben, nie allein unten` });
+  // kurze Liste: Matten und Schneideskizze auf dem Deckblatt statt drei fast leerer Blätter
+  model.projekt.listen[0].matten = [lager(1, 2, 'K188', 5000, 2000), lager(2, 3, 'K188', 2400, 1200)];
+  const short = renderPrint(model, {});
+  const shortSecs = (short.match(/<section class="pp-page/g) || []).length;
+  checks.push({ ok: shortSecs === 1 && short.includes('<h2>Matten</h2>') && short.includes('pp-cut-inline') && short.includes('Seite 1/1'), text: 'Mattenliste mit 2 Positionen: Zusammenzug, Matten und Schneideskizze auf einem Blatt (Seite 1/1)' });
+  const ten = Array.from({ length: 12 }, (_, i) => lager(i + 1, 2, i % 2 ? 'K335' : 'K188', 1000 + i * 300, 800 + i * 100));
+  model.projekt.listen[0].matten = ten;
+  const long = renderPrint(model, {});
+  const longNos = [...long.matchAll(/class="pp-page-no">(\d+)\/(\d+)</g)].map((m) => [Number(m[1]), Number(m[2])]);
+  const longSecs = (long.match(/<section class="pp-page/g) || []).length;
+  checks.push({ ok: !long.includes('<h2>Matten</h2>') && longSecs === longNos[0][1] && longNos.every(([n], i) => n === i + 2) && long.includes('pp-cut-inline'), text: `12 Matten: eigene Mattenseiten, Schneideskizze beginnt unter der letzten Matte, Seiten 2 … ${longSecs} stimmen` });
   model.projekt.listen[0].matten = [lager(1, 2, 'K188', 5000, 2000)];
   checks.push({ ok: !renderPrint(model, {}).includes('Schneideskizze'), text: 'Druck ohne Zuschnitte: keine Seite Schneideskizze' });
 

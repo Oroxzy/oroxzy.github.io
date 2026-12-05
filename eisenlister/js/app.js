@@ -92,7 +92,7 @@ function listRevState() {
 const isMatList = () => liste().art === 'matten';
 // eslint-disable-next-line no-use-before-define
 // commit: Modell ändern ohne die Mattentabelle neu zu zeichnen (Fokus in einer Zelle bleibt); die Zeile zeichnet matUi selbst
-const matUi = createMattenUi({ liste, changeModel: (...a) => changeModel(...a), commit: (mutate) => { mutate(state.model); committed(); renderLists(); renderRevisions(); renderHeadSummary(); }, toast: (...a) => toast(...a), revState: () => listRevState(), newId, LIMITS, askChoice: (...a) => askChoice(...a) });
+const matUi = createMattenUi({ liste, changeModel: (...a) => changeModel(...a), commit: (mutate) => { mutate(state.model); committed(); renderLists(); renderRevisions(); renderHeadSummary(); }, toast: (...a) => toast(...a), revState: () => listRevState(), newId, LIMITS, askChoice: (...a) => askChoice(...a), draftChanged: () => scheduleAutosave() });
 
 // Karten je nach Art der offenen Liste zeigen; die Sprungleiste springt zu den sichtbaren
 function renderMode() {
@@ -143,7 +143,7 @@ let persistAsked = false;
 function saveWorkNow() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  kvSet('arbeit', { model: state.model, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, listIndex: state.listIndex, saved: state.saved })
+  kvSet('arbeit', { model: state.model, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, listIndex: state.listIndex, saved: state.saved, mat: matUi.getWork() })
     .then((ok) => { if (!ok) warnStorage(); });
   if (tabs) tabs.postMessage({ type: 'saved', tab: TAB_ID });
 }
@@ -161,10 +161,23 @@ function warnStorage() {
 const TAB_ID = newId();
 let tabs = null;
 let tabWarned = false;
-function warnOtherTab() {
+const otherTabs = new Map(); // Tab → zuletzt gehört (ms)
+// Lebenszeichen alle 20 s; ein Tab, von dem 2.5 min nichts kam, gilt als zu (ein verborgener Tab meldet sich wegen
+// der Drosselung im Browser oft nur noch einmal pro Minute; «bye» beim Schliessen kommt nicht in jedem Browser an)
+const TAB_PING_MS = 20000;
+const TAB_STALE_MS = 150000;
+const TAB_TEXT = 'Eisenlister ist noch in einem anderen Tab offen. Bitte nur in einem Tab arbeiten – die automatische Sicherung im Browser gibt es nur einmal (Speichern als Datei ist sicher).';
+// Hinweis im Kopf bleibt stehen, solange ein anderer Tab offen ist (die Meldung unten verschwindet nach ein paar Sekunden)
+function showTabBadge() {
+  const b = $('tabBadge');
+  if (b) b.hidden = otherTabs.size === 0;
+}
+function warnOtherTab(id) {
+  if (id) otherTabs.set(id, Date.now());
+  showTabBadge();
   if (tabWarned) return;
   tabWarned = true;
-  toast('Eisenlister ist noch in einem anderen Tab offen. Bitte nur in einem Tab arbeiten – die automatische Sicherung im Browser gibt es nur einmal (Speichern als Datei ist sicher).', 12000);
+  toast(TAB_TEXT, 12000);
 }
 function initTabs() {
   if (typeof BroadcastChannel !== 'function') return;
@@ -176,10 +189,21 @@ function initTabs() {
   tabs.addEventListener('message', (event) => {
     const msg = event.data || {};
     if (msg.tab === TAB_ID) return;
+    if (msg.type === 'bye') { otherTabs.delete(msg.tab); showTabBadge(); return; }
     if (msg.type === 'hello') tabs.postMessage({ type: 'here', tab: TAB_ID });
-    if (msg.type === 'hello' || msg.type === 'here' || msg.type === 'saved') warnOtherTab();
+    if (msg.type === 'hello' || msg.type === 'here' || msg.type === 'saved' || msg.type === 'ping') warnOtherTab(msg.tab);
   });
   tabs.postMessage({ type: 'hello', tab: TAB_ID });
+  setInterval(() => {
+    try { tabs.postMessage({ type: 'ping', tab: TAB_ID }); } catch { /* Kanal zu */ }
+    const now = Date.now();
+    for (const [id, t] of otherTabs) if (now - t > TAB_STALE_MS) otherTabs.delete(id);
+    showTabBadge();
+  }, TAB_PING_MS);
+  // Tab zu (oder im Verlauf zurückgestellt): die anderen nehmen den Hinweis weg; zurück aus dem Verlauf: neu melden
+  window.addEventListener('pagehide', () => { try { tabs.postMessage({ type: 'bye', tab: TAB_ID }); } catch { /* Kanal zu */ } });
+  window.addEventListener('pageshow', (event) => { if (event.persisted) try { tabs.postMessage({ type: 'hello', tab: TAB_ID }); } catch { /* Kanal zu */ } });
+  $('tabBadge').addEventListener('click', () => toast(TAB_TEXT, 12000));
 }
 
 function scheduleAutosave() {
@@ -1322,7 +1346,11 @@ function initDraftFields() {
   });
   $('legsTable').addEventListener('focusin', (event) => {
     const row = event.target.closest('tr[data-leg]');
-    state.selLegs = row ? new Set([Number(row.dataset.leg)]) : null;
+    // Zeile der Tabelle (zählt auch Schenkel ohne Länge) → Schenkel der Skizze
+    const sch = state.draft.form.schenkel;
+    const j = row ? Number(row.dataset.leg) : -1;
+    const ok = j >= 0 && Number(sch[j] && sch[j].L) > 0;
+    state.selLegs = ok ? new Set([sch.slice(0, j).filter((s) => Number(s && s.L) > 0).length]) : null;
     renderSketch();
   });
   $('legsTable').addEventListener('focusout', () => { state.selLegs = null; renderSketch(); });
@@ -1885,7 +1913,8 @@ function renderRevisions() {
 }
 
 // Kleiner Dialog für eine neue Revision; Ergebnis { index, datum, text, gez } oder null
-function askRevision(defaults) {
+// used: schon vergebene Buchstaben – ein doppelter bleibt im Dialog stehen (rot markiert), statt ihn zu schliessen
+function askRevision(defaults, used = new Set()) {
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
     dlg.className = 'profile-dialog choice-dialog rev-dialog';
@@ -1897,13 +1926,31 @@ function askRevision(defaults) {
         <label class="wide">Änderung<input type="text" name="text" maxlength="200" placeholder="z. B. Öffnung verschoben, Pos. 7 verstärkt"></label>
         <label>gez.<input type="text" name="gez" maxlength="20" value="${esc(defaults.gez)}"></label>
       </div>
+      <p class="rev-err" role="alert" hidden></p>
       <div class="dialog-actions"><button value="ok" class="primary">Revision anlegen</button><button value="cancel">Abbrechen</button></div></form>`;
     document.body.appendChild(dlg);
     let done = false;
+    const indexEl = dlg.querySelector('input[name="index"]');
+    const errEl = dlg.querySelector('.rev-err');
+    const checkIndex = () => {
+      const v = indexEl.value.trim() || defaults.index;
+      const dup = used.has(v);
+      indexEl.classList.toggle('invalid', dup);
+      indexEl.setAttribute('aria-invalid', dup ? 'true' : 'false');
+      errEl.hidden = !dup;
+      errEl.textContent = dup ? `Revision «${v}» gibt es schon – bitte einen anderen Buchstaben wählen.` : '';
+      return !dup;
+    };
+    indexEl.addEventListener('input', checkIndex);
     const finish = (ok) => {
       if (done) return;
-      done = true;
       const form = dlg.querySelector('form');
+      if (ok && !checkIndex()) {
+        form.elements.index.focus();
+        form.elements.index.select();
+        return;
+      }
+      done = true;
       const value = ok ? { index: form.elements.index.value.trim() || defaults.index, datum: form.elements.datum.value.trim(), text: form.elements.text.value.trim(), gez: form.elements.gez.value.trim() } : null;
       try { if (dlg.open) dlg.close(); } catch { /* schon zu */ }
       dlg.remove();
@@ -1930,9 +1977,9 @@ function initRevisions() {
     const used = new Set(l.revisionen.map((r) => r.index));
     let index = nextRevIndex(l.revisionen.length ? l.revisionen[l.revisionen.length - 1].index : l.rev);
     while (used.has(index)) index = nextRevIndex(index);
-    const answer = await askRevision({ index, datum: todayText(), gez: l.gez || '' });
+    const answer = await askRevision({ index, datum: todayText(), gez: l.gez || '' }, used);
     if (!answer) return;
-    if (used.has(answer.index)) { toast(`Revision «${answer.index}» gibt es schon.`); return; }
+    if (used.has(answer.index)) return; // der Dialog lässt das nicht zu
     changeModel((m) => {
       const list = m.projekt.listen[state.listIndex];
       list.revisionen.push(createRevision(list, { ...answer, id: newId() }));
@@ -2955,6 +3002,7 @@ async function init() {
   initDraftFields();
   initList();
   matUi.init();
+  if (work && work.model && work.mat && isMatList()) matUi.setWork(work.mat);
   initLists();
   initPicking();
   initAccessories();
