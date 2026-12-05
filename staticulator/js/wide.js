@@ -2,7 +2,9 @@
 // Ergebnisse (Aufgabe, Zeichnen im Massstab, Bemessung, Lösungsweg) nebeneinander statt untereinander.
 // Wirksam nur am Bildschirm und erst ab 1400 px Breite der App (css/staticulator.css, Klasse html.wide); darunter
 // fehlt der Knopf und alles bleibt wie gewohnt. Die Grenze zwischen Skizze und Ergebnissen lässt sich ziehen (Griff
-// #wideSplit: Zeiger, Pfeiltasten ← →, Pos1 oder Doppelklick = wieder halb und halb); bleibt dafür kaum Platz
+// #wideSplit: Zeiger, Pfeiltasten ← →, Ende = grösste Skizze, Pos1 oder Doppelklick = wieder halb und halb). Beim
+// Ziehen werden Skizze und Flächen laufend neu gezeichnet (einmal je Bild), gespeichert wird der Anteil, der zu sehen
+// ist; aria-valuemin/-max nennen, was bei dieser Breite erreichbar ist. Bleibt dafür kaum Platz
 // (Mindestbreiten der Spalten, z. B. bei 1400 px), ist er gesperrt und zeigt nur die Trennlinie. Ein/Aus und Anteil merkt sich
 // der Browser; das Skript im Kopf von index.html setzt beides schon vor dem ersten Zeichnen (gleiche Schlüssel und
 // Grenzen). Gleich aufgebaut wie in BeamSmith Web, aber mit eigenen Texten und Schlüsseln.
@@ -71,6 +73,27 @@ export function shownSplit(sketch, results) {
   return clampSplit(Math.round((sketch / (sketch + results)) * 1000) / 1000);
 }
 
+// Erreichbarer Bereich des Anteils bei der Rasterbreite cssWidth: innerhalb 25–75 %, aber nicht schmaler, als die
+// Mindestbreiten von Skizze und Ergebnissen erlauben (sonst stünde die Grenze anders, als der Wert sagt)
+export function splitBounds(cssWidth) {
+  const avail = cssWidth - SPLIT_GRIP - 2 * SPLIT_GAP;
+  if (!(avail > 0)) return { min: SPLIT_MIN, max: SPLIT_MAX };
+  const round = (r) => Math.round(r * 1000) / 1000;
+  const min = round(Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, SKETCH_MIN / avail)));
+  const max = round(Math.max(SPLIT_MIN, Math.min(SPLIT_MAX, 1 - RESULTS_MIN / avail)));
+  // kein Spielraum: beide auf die Mitte dessen, was bleibt
+  if (min > max) {
+    const mid = round((min + max) / 2);
+    return { min: mid, max: mid };
+  }
+  return { min, max };
+}
+
+// Anteil in den erreichbaren Bereich nehmen
+export function clampToBounds(r, bounds) {
+  return Math.min(bounds.max, Math.max(bounds.min, r));
+}
+
 // Pfeiltaste: einen Schritt nach links (−1) oder rechts (+1), ausgehend vom gezeigten Anteil bzw. dem Standard
 export function stepSplit(current, direction) {
   const from = splitValue(current) ?? SPLIT_DEFAULT;
@@ -132,7 +155,7 @@ function applyWide(on) {
   const button = document.getElementById('wideButton');
   button.setAttribute('aria-pressed', String(on));
   button.title = on
-    ? t('Breitbild ausschalten: Lösungsweg und Bemessung wieder unter Skizze und Flächen')
+    ? t('Breitbild aus: alles wieder untereinander')
     : t('Breitbild für grosse Bildschirme: Skizze mit Querkraft- und Momentenfläche in der Mitte, Aufgabe, Bemessung und Lösungsweg rechts daneben – beim Blättern im Lösungsweg bleibt die Skizze stehen');
 }
 
@@ -171,6 +194,9 @@ function measureSplit() {
   split.setAttribute('aria-valuetext', tr`Skizze ${percent} % der Breite`);
   // ohne Breitbild ist der Griff nicht zu sehen: Zustand lassen, bis er wieder erscheint
   if (!grid || !isWide() || !split.offsetWidth) return;
+  const bounds = splitBounds(grid.offsetWidth);
+  split.setAttribute('aria-valuemin', String(Math.round(bounds.min * 100)));
+  split.setAttribute('aria-valuemax', String(Math.round(bounds.max * 100)));
   const now = splitPlay(grid.offsetWidth) < SPLIT_PLAY_MIN;
   if (now === locked) return;
   locked = now;
@@ -186,7 +212,7 @@ function measureSplit() {
   }
 }
 
-// Wird gerade am Griff gezogen? (app.js zeichnet die Skizze dann erst beim Loslassen neu)
+// Wird gerade am Griff gezogen? (app.js zeichnet dann nicht über seinen ResizeObserver neu, sondern wide.js je Bild)
 export const splitDragging = () => root().classList.contains('split-dragging');
 
 // onLayout: Skizze und Flächen an die neue Spaltenbreite anpassen; toast: kurze Meldung
@@ -212,7 +238,7 @@ export function initWide({ onLayout, toast }) {
     applyWide(on);
     measureSplit();
     onLayout();
-    toast(on ? t('Breitbild: Skizze und Lösungsweg nebeneinander.') : t('Breitbild aus: alles wieder untereinander.'));
+    toast(on ? t('Breitbild: Eingabe, Skizze und Ergebnisse nebeneinander.') : t('Breitbild aus: alles wieder untereinander.'));
   });
 
   const reset = () => {
@@ -221,6 +247,22 @@ export function initWide({ onLayout, toast }) {
     onLayout();
   };
   let drag = null;
+  // beim Ziehen neu zeichnen, höchstens einmal je Bild (SC2-10: sonst würde die alte Zeichnung gestreckt und spränge
+  // beim Loslassen zurück)
+  let frame = 0;
+  const layoutSoon = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      onLayout();
+    });
+  };
+  // den Anteil merken, der zu sehen ist (SC2-11), nicht den Zeigerwert jenseits der Mindestbreiten
+  const keepSeen = () => {
+    const seen = seenSplit();
+    writePref(SPLIT_KEY, seen.toFixed(3));
+    applySplit(seen);
+  };
   const ratioAt = (clientX) => {
     const box = grid.getBoundingClientRect();
     return splitRatioAt(clientX, { left: box.left, width: box.width, cssWidth: grid.offsetWidth });
@@ -238,6 +280,7 @@ export function initWide({ onLayout, toast }) {
     if (!drag) return;
     drag.r = ratioAt(event.clientX);
     applySplit(drag.r);
+    layoutSoon();
   });
   const end = () => {
     if (!drag) return;
@@ -245,7 +288,9 @@ export function initWide({ onLayout, toast }) {
     drag = null;
     split.classList.remove('dragging');
     root().classList.remove('split-dragging');
-    if (r !== null) writePref(SPLIT_KEY, r.toFixed(3));
+    cancelAnimationFrame(frame);
+    frame = 0;
+    if (r !== null) keepSeen();
     onLayout();
   };
   split.addEventListener('pointerup', end);
@@ -257,7 +302,7 @@ export function initWide({ onLayout, toast }) {
     toast(t('Skizze und Lösungsweg wieder gleich breit.'));
   });
   split.addEventListener('keydown', (event) => {
-    if (locked || (event.key !== 'Home' && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
+    if (locked || !['Home', 'End', 'ArrowLeft', 'ArrowRight'].includes(event.key)) return;
     // die Tasten gehören hier dem Griff (sonst verschiebt app.js mit den Pfeilen zugleich die Auswahl in der Skizze)
     event.preventDefault();
     event.stopPropagation();
@@ -265,8 +310,10 @@ export function initWide({ onLayout, toast }) {
       reset();
       return;
     }
-    // vom Anteil aus, der zu sehen ist: steht eine Spalte an ihrer Mindestbreite, wirkt schon der erste Schritt zurück
-    const r = stepSplit(seenSplit(), event.key === 'ArrowRight' ? 1 : -1);
+    // vom Anteil aus, der zu sehen ist: steht eine Spalte an ihrer Mindestbreite, wirkt schon der erste Schritt zurück;
+    // Ende: grösste Skizze. Nie über das hinaus, was bei dieser Breite erreichbar ist
+    const bounds = splitBounds(grid.offsetWidth);
+    const r = event.key === 'End' ? bounds.max : clampToBounds(stepSplit(seenSplit(), event.key === 'ArrowRight' ? 1 : -1), bounds);
     writePref(SPLIT_KEY, r.toFixed(3));
     applySplit(r);
     onLayout();

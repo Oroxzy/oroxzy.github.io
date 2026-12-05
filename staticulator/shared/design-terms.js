@@ -10,10 +10,10 @@ import { t, t_, isEnglish } from './i18n.js';
 const TERMS = [
   // Einwirkungen
   { re: /(^|[^A-Za-z\\])M_d(?![A-Za-z{])/, sym: 'M<sub>d</sub>', text: t_('Bemessungsmoment: das grösste Biegemoment aus den Lasten, schon mit Lastbeiwerten. Index d = „design“, Bemessungswert.') },
-  { re: /(^|[^A-Za-z\\])V_d(?![A-Za-z{])/, sym: 'V<sub>d</sub>', text: t_('Bemessungsquerkraft: die grösste Querkraft mit Lastbeiwerten, meist direkt am Auflager.') },
+  { re: /(^|[^A-Za-z\\])V_d(?![A-Za-z{])/, sym: 'V<sub>d</sub>', text: t_('Bemessungsquerkraft: die grösste Querkraft mit Lastbeiwerten, meist direkt am Lager.') },
   { re: /(^|[^A-Za-z\\])N_d(?![A-Za-z{])/, sym: 'N<sub>d</sub>', text: t_('Bemessungs-Normalkraft: die Kraft längs des Stabs (Druck in der Stütze, Zug im Hänger), mit Lastbeiwerten.') },
   { re: /\\gamma_F/, sym: 'γ<sub>F</sub>', text: t_('Lastbeiwert: macht aus der charakteristischen Last den Bemessungswert (ständig 1.35, Nutzlast 1.5).') },
-  { re: /R_k/, sym: 'R<sub>k</sub>', text: t_('Auflagerkraft des gewählten Lagers aus der Berechnung oben (charakteristisch, nach oben positiv).') },
+  { re: /R_k/, sym: 'R<sub>k</sub>', text: t_('Lagerkraft des gewählten Lagers aus der Berechnung oben (charakteristisch, nach oben positiv).') },
   { re: /g_k|q_k/, sym: 'g<sub>k</sub>, q<sub>k</sub>', text: t_('Ständige Last (Eigengewicht, Aufbau) und Nutzlast, charakteristisch – also ohne Lastbeiwert – in kN/m².') },
   { re: /A_E/, sym: 'A<sub>E</sub>', text: t_('Einzugsfläche: der Teil der Decke, dessen Last die Stütze trägt.') },
   { re: /(^|[^A-Za-z\\])q_d/, sym: 'q<sub>d</sub>', text: t_('Bemessungslast pro Meter Träger (mit Lastbeiwerten), in kN/m.') },
@@ -62,7 +62,7 @@ const TERMS = [
   { re: /\\tau_d/, sym: 'τ<sub>d</sub>', text: t_('Schubspannung in der Mitte des Querschnitts (dort am grössten).') },
   { re: /\\sigma_\{c,90/, sym: 'σ<sub>c,90,d</sub>', text: t_('Querdruckspannung: Druck quer zur Faser auf der Auflagerfläche b · l<sub>A</sub>.') },
   { re: /f_\{c,90,d\}/, sym: 'f<sub>c,90,d</sub>', text: t_('Querdruckfestigkeit: wie viel Druck quer zur Faser das Holz aushält – viel weniger als längs zur Faser.') },
-  { re: /l_\{?A/, sym: 'l<sub>A</sub>', text: t_('Auflagerlänge: wie lang der Balken auf dem Auflager aufliegt.') },
+  { re: /l_\{?A/, sym: 'l<sub>A</sub>', text: t_('Auflagerlänge: wie lang der Balken auf dem Lager aufliegt.') },
   { re: /f_\{c,0,d/, sym: 'f<sub>c,0,d</sub>', text: t_('Druckfestigkeit längs zur Faser, Bemessungswert f<sub>c,0,k</sub> / γ<sub>M</sub> (EN 338 / EN 14080); in den Holzbautabellen zum Vergleich nachschlagen.') },
   { re: /\\lambda(?:_[yz])?\s*=/, sym: 'λ', text: t_('Schlankheit beim Holz = L<sub>K</sub> / i, beide in mm. Grenze für Holzstützen: 150 (Windverbände 200).') },
   { re: /\\lambda_\{rel|\\lambda_0/, sym: 'λ<sub>rel</sub>', text: t_('Bezogene Schlankheit beim Holz: λ / λ<sub>0</sub> mit λ<sub>0</sub> = 57 (Vollholz) bzw. 60 (Brettschichtholz), wie an der Bauschule üblich.') },

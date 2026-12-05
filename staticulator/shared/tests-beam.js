@@ -104,7 +104,7 @@ export const BEAM_OUTLINE_CASES = [
     id: 'timber', title: 'Holz GL24h 160/400, Einfeldträger 6 m, q = 10 kN/m, l/400',
     system: { length: 6, supports: [['fest', 0], ['rolle', 6]], loads: [{ q: 10, x1: 0, x2: 6 }] },
     design: { material: 'timber', timber: 'GL24h', b: 160, h: 400, exposure: 'dry', lA: null, gamma: 1, limit: 400 },
-    steps: ['Bemessungsschnittgrössen', 'Festigkeiten', 'Erforderliche Höhe', 'Biegung', 'Schub', 'Querdruck am Auflager', 'Durchbiegung', 'Nachweis'],
+    steps: ['Bemessungsschnittgrössen', 'Festigkeiten', 'Erforderliche Höhe', 'Biegung', 'Schub', 'Querdruck am Lager', 'Durchbiegung', 'Nachweis'],
     // 45 / 68.3 = 0.66; 30 / 76.8 = 0.39
     proofs: [['Biegung', '0.66'], ['Schub', '0.39'], ['Durchbiegung', null]],
     blocks: ["res res note", "given+src given res note", "eq eq res note", "eq res sketch", "res note", "given+src res res note", "eq res note", "proof proof proof"],
@@ -113,7 +113,7 @@ export const BEAM_OUTLINE_CASES = [
     id: 'timber-bearing', title: 'Holz GL24h 160/400 bewittert (η_w = 0.8), Auflagerlänge 100 mm',
     system: { length: 6, supports: [['fest', 0], ['rolle', 6]], loads: [{ q: 10, x1: 0, x2: 6 }] },
     design: { material: 'timber', timber: 'GL24h', b: 160, h: 400, exposure: 'partial', lA: 100, gamma: 1, limit: 400 },
-    steps: ['Bemessungsschnittgrössen', 'Festigkeiten', 'Erforderliche Höhe', 'Biegung', 'Schub', 'Querdruck am Auflager', 'Durchbiegung', 'Nachweis'],
+    steps: ['Bemessungsschnittgrössen', 'Festigkeiten', 'Erforderliche Höhe', 'Biegung', 'Schub', 'Querdruck am Lager', 'Durchbiegung', 'Nachweis'],
     // 45 / 54.6 = 0.82; 30 / 61.4 = 0.49; σ_c,90,d = 30 000 / (160 · 100) = 1.88, 1.88 / 1.52 = 1.23 > 1.0
     proofs: [['Biegung', '0.82'], ['Schub', '0.49'], ['Querdruck A', '1.23'], ['Querdruck B', '1.23'], ['Durchbiegung', null]],
     blocks: ["res res note", "given+src given res note", "eq eq res note", "eq res sketch", "res note", "given+src res res note", "eq res note", "proof proof proof proof proof"],
@@ -198,9 +198,9 @@ export function explainErrors(html, want, from = 0) {
   return { errors, hash };
 }
 
-// Sollwerte des Fingerabdrucks im Erklärmodus je Fall; null = nicht prüfen
+// Sollwerte des Fingerabdrucks im Erklärmodus je Fall; null = nicht prüfen (Prüfrunde 2, X-9: „am Lager“, „Lagerkraft“)
 export const BEAM_EXPLAIN_HASH = {
-  steel: '76b987d9', 'steel-cantilever': '57e2aa85', 'steel-elastic': 'f14727dd', 'steel-span': '0e3fd64b', 'steel-manual': '59772789', 'steel-class3': 'a994da61', timber: '730cd82c', 'timber-bearing': '730cd82c',
+  steel: '905ce23d', 'steel-cantilever': '0d613131', 'steel-elastic': '2dbf04a1', 'steel-span': '2d313257', 'steel-manual': '8b797b2b', 'steel-class3': '16475e15', timber: '8fa70f80', 'timber-bearing': '8fa70f80',
 };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App (explain: mit „Warum?“-Boxen und Begriffen)

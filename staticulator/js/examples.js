@@ -243,6 +243,18 @@ export const EXAMPLES = [
   },
 ];
 
+// Gruppen der Auswahlliste „Beispiel“ (X-20, wie in den anderen Apps): Aufgaben aus dem Unterricht (Übungen,
+// Lernaufgaben, Semesterprüfungen), dann die Beispiele mit Trapez- und Dreieckslasten. Jedes Beispiel bekommt
+// group; ein neues Beispiel kann sie selbst setzen, sonst gilt sein Kürzel (uebung…, la…, ss…).
+export const EXAMPLE_GROUPS = [
+  { id: 'uebungen', label: t_('Übungen') },
+  { id: 'lernaufgaben', label: t_('Lernaufgaben') },
+  { id: 'pruefungen', label: t_('Prüfungen') },
+  { id: 'trapez', label: t_('Trapez- und Dreieckslasten') },
+];
+const groupOf = (id) => (/^uebung\d/.test(id) ? 'uebungen' : /^la\d/.test(id) ? 'lernaufgaben' : /^ss\d/.test(id) ? 'pruefungen' : 'trapez');
+for (const example of EXAMPLES) example.group = example.group || groupOf(example.id);
+
 export function exampleById(id) {
   return EXAMPLES.find((e) => e.id === id) || null;
 }

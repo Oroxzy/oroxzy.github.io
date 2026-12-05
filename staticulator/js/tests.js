@@ -4,7 +4,7 @@ import { solve, internalForces } from './statik.js';
 import { runDesignTests } from './tests-bemessung.js';
 import { tableGroups } from './tests-tables.js';
 import { englishGroups } from './tests-english.js';
-import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection } from './cursor-derive.js';
+import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection, shearDerivation, momentDerivation } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
 import { uiFileChecks, photoTaskChecks, wideChecks, deleteChecks, diagramChecks } from './tests-ui.js';
 import { renderSolution } from './solution.js';
@@ -83,6 +83,7 @@ export function runTests() {
     { ok: !zero.ok && !zero.warnings.length, text: `Länge 0: ${zero.ok ? 'gerechnet' : zero.error} – ${zero.warnings.length} Warnungen` },
   ] });
   results.push({ example: { title: 'Lösungsweg: „=“ nur, wenn die gezeigten Zahlen aufgehen', source: 'js/solution.js, shared/steps.js relation()' }, checks: relationChecks() });
+  results.push({ example: { title: 'Herleitung am Zeiger: „=“ nur, wenn die gezeigten Zahlen aufgehen', source: 'js/cursor-derive.js, shared/steps.js relation()' }, checks: deriveRelationChecks() });
   results.push({ example: { title: 'Skizze: Masshilfslinien setzen an Beschriftungen aus', source: 'js/figure.js' }, checks: [
     { ok: JSON.stringify(segmentOutside({ x1: 0, y1: 0, x2: 0, y2: 100 }, [{ x1: -5, y1: 20, x2: 5, y2: 30 }, { x1: -5, y1: 25, x2: 5, y2: 40 }, { x1: 10, y1: 0, x2: 20, y2: 100 }])) === '[[0,0.2],[0.4,1]]',
       text: 'senkrechte Hilfslinie durch zwei überlappende Beschriftungen: ein Stück davor, eines danach' },
@@ -123,6 +124,59 @@ function relationChecks() {
     }
   }
   return [{ ok: lines > 0 && !bad.length, text: `${lines} Zeilen geprüft, davon ${approx} mit „≈“${bad.length ? ` – falsch: ${bad.slice(0, 3).join(' | ')}` : ''}` }];
+}
+
+// Herleitung am Zeiger (V, M aus den Flächen, Kontrolle mit der Momentensumme): „=“ nur, wenn die gezeigten Zahlen
+// das gezeigte Ergebnis ergeben, sonst „≈“ (Prüfrunde 2, BS2-1/SC2-14). Unabhängig nachgerechnet: Der letzte Zahlen-
+// ausdruck jeder Zeile wird mit den gezeigten Zahlen ausgewertet und gerundet mit dem Ergebnis verglichen.
+function deriveRelationChecks() {
+  const roundsTo = (calc, shown) => {
+    const f = 10 ** (String(shown).split('.')[1] || '').length;
+    return Math.abs((Math.sign(calc) * Math.floor(Math.abs(calc) * f + 0.5 + 1e-7)) / f - Number(shown)) < 1e-9;
+  };
+  // TeX der gezeigten Zahlen → Rechenausdruck; null, wenn noch Namen darin stehen
+  const toExpr = (texSource) => {
+    let s = texSource.replace(/\\phantom\{M\}/g, '').replace(/\\cdot/g, '*');
+    for (let i = 0; i < 4; i++) s = s.replace(/\\tfrac\{([^{}]*)\}\{([^{}]*)\}/g, '(($1)/($2))');
+    return /^[-+*/().\d\s]+$/.test(s) ? s : null;
+  };
+  let lines = 0;
+  let approx = 0;
+  const bad = [];
+  const look = (id, html) => {
+    for (const [, code] of html.matchAll(/<code>(.*?)<\/code>/g)) {
+      const source = code.replace(/&amp;/g, '&').replace(/\\,\\text\{[^}]*\}/g, '');
+      const parts = source.split(/ (=|\\approx) /);
+      if (parts.length < 5) continue;
+      const shown = parts[parts.length - 1].trim();
+      const rel = parts[parts.length - 2];
+      const expr = toExpr(parts[parts.length - 3]);
+      if (!expr || !/^-?\d+(\.\d+)?$/.test(shown)) continue;
+      const calc = Function(`return (${expr});`)();
+      lines++;
+      if (rel !== '=') approx++;
+      if ((rel === '=') !== roundsTo(calc, shown)) bad.push(`${id}: ${source}`);
+    }
+  };
+  for (const example of EXAMPLES) {
+    const result = solve(example.model);
+    if (!result.ok) continue;
+    const forces = internalForces(result);
+    if (!forces.ok) continue;
+    for (const decimals of [1, 2, 3]) {
+      for (let k = 1; k < 40; k++) {
+        const x = forces.xmin + ((forces.xmax - forces.xmin) * k) / 40;
+        look(example.id, shearDerivation(result, forces, x, 'left', decimals));
+        look(example.id, momentDerivation(result, forces, x, false, decimals).html);
+      }
+      for (const e of forces.events) {
+        if (e.x <= forces.xmin + 1e-9 || e.x >= forces.xmax - 1e-9) continue;
+        look(example.id, shearDerivation(result, forces, e.x, 'both', decimals));
+        look(example.id, momentDerivation(result, forces, e.x, true, decimals).html);
+      }
+    }
+  }
+  return [{ ok: lines > 100 && approx > 0 && !bad.length, text: `Herleitung am Zeiger: ${lines} Zeilen mit Zahlen nachgerechnet, davon ${approx} mit „≈“${bad.length ? ` – falsch: ${bad.slice(0, 3).join(' | ')}` : ''}` }];
 }
 
 // Herleitung am Cursor: V als Summe der Kräfte links vom Schnitt, M als Summe der Querkraftflächen (plus

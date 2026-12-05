@@ -1,48 +1,30 @@
 // Lösungsweg im Stil der Musterlösungen (ΣH = 0, ΣM = 0 (DP), ΣV = 0, Kontrolle).
 import { fixed, label, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
-import { tex, unit, step, why, relation, listText } from '../shared/steps.js';
+import {
+  tex, unit, step, why, relation, listText, roundingNote, approxMark,
+  sumTitle, checkTitle, AXIS_HINT, SENSE_HINT, NO_HORIZONTAL, senseHtml, senseTex, turn, momentTerm, signedSum,
+  equationTex, reactionTex, pivotSwitch,
+} from '../shared/steps.js';
 import { t, t_, tr } from '../shared/i18n.js';
 
 // Bausteine aus shared/steps.js, hier weitergereicht (andere Module holen sie aus solution.js)
 export { tex, unit, step, why };
 
-const CW_COLOR = '#1d4ed8';
-const CCW_COLOR = '#c2410c';
-const ROTATE_CW = `{\\color{${CW_COLOR}}\\curvearrowright}`;
-const ROTATE_CCW = `{\\color{${CCW_COLOR}}\\curvearrowleft}`;
-const arrowTex = { up: '\\uparrow', down: '\\downarrow', right: '\\rightarrow', left: '\\leftarrow' };
+// Gleichgewicht nach dem gemeinsamen Baustein in shared/steps.js (Prüfrunde 2, X-4): Titel „ΣH = 0“, Glieder der
+// Momentensumme mit Einheiten und ↻/↺, Lagerkräfte immer mit Einheit, Drehpunkt-Knöpfe im Schritt
 
 // Zahl für TeX mit echtem Minus.
 function n(value, decimals) {
   return fixed(value, decimals);
 }
 
-// Glieder mit Vorzeichen zu einer Summe verbinden: [+a, -b] → "a - b".
-function joinSigned(items) {
-  let out = '';
-  items.forEach((item, index) => {
-    const negative = item.sign < 0;
-    if (index === 0) out += negative ? `-${item.body}` : item.body;
-    else out += negative ? ` - ${item.body}` : ` + ${item.body}`;
-  });
-  return out || '0';
-}
-
-function resultLine(name, value, decimals, positiveDir, negativeDir, unitText = 'kN') {
-  const dir = value >= 0 ? positiveDir : negativeDir;
-  const magnitude = Math.abs(value);
-  const zero = Math.abs(value) < 0.5 * Math.pow(10, -decimals);
-  if (zero) return `\\underline{\\underline{${texName(name)} = 0${unit(unitText)}}}`;
-  if (value >= 0) return `\\underline{\\underline{${texName(name)} = ${n(magnitude, decimals)}${unit(unitText)}\\ ${arrowTex[dir]}}}`;
-  return `${texName(name)} = ${n(value, decimals)}${unit(unitText)}\\ \\Rightarrow\\ \\underline{\\underline{${n(magnitude, decimals)}${unit(unitText)}\\ ${arrowTex[dir]}}}`;
-}
-
 // Resultierende einer Streckenlast als Produkt: Rechteck (q · l), Dreieck einer Trapezlast (½ · Δq · l). Wert und Länge
-// ohne Informationsverlust (1.75 bleibt 1.75 auch bei einer Dezimale), sonst ergibt das Produkt nicht die Resultierende
-function qProduct(term, decimals) {
-  return term.half
-    ? `\\tfrac{1}{2} \\cdot ${length(term.q, decimals)} \\cdot ${length(term.length, decimals)}`
-    : `${length(term.q, decimals)} \\cdot ${length(term.length, decimals)}`;
+// ohne Informationsverlust (1.75 bleibt 1.75 auch bei einer Dezimale), sonst ergibt das Produkt nicht die Resultierende.
+// withUnits: „10.00 kN/m · 4.00 m“ (Glied der Momentensumme)
+function qProduct(term, decimals, withUnits = false) {
+  const q = `${length(term.q, decimals)}${withUnits ? unit('kN/m') : ''}`;
+  const l = `${length(term.length, decimals)}${withUnits ? unit('m') : ''}`;
+  return term.half ? `\\tfrac{1}{2} \\cdot ${q} \\cdot ${l}` : `${q} \\cdot ${l}`;
 }
 
 // Teil einer Trapezlast als Text: „q1 (Rechteck)“ bzw. „q1 (Dreieck)“
@@ -62,9 +44,10 @@ function forceText(term, decimals) {
   return term.kind === 'rx' ? n(term.force, decimals) : length(term.force, decimals);
 }
 
-function forceBody(term, decimals) {
-  if (term.kind === 'q') return `(${qProduct(term, decimals)})`;
-  return forceText(term, decimals);
+// Glied der Momentensumme mit Einheiten: „10.00 kN · 2.00 m“, Streckenlast „(10.00 kN/m · 4.00 m) · 2.00 m“
+function momentBody(term, decimals) {
+  if (term.kind === 'q') return momentTerm(`(${qProduct(term, decimals, true)})`, length(term.lever, decimals), '');
+  return momentTerm(forceText(term, decimals), length(term.lever, decimals));
 }
 
 // Betrag einer Kraft so, wie sie in der Zeile steht (Zahl bzw. Produkt q · l), für relation()
@@ -92,8 +75,8 @@ function explainH(result, decimals) {
   if (h.unknown) {
     const roller = rollers[0];
     paragraphs.push(roller
-      ? tr`Waagrecht kann nur das Gelenklager <b>${escapeHtml(h.supportName)}</b> eine Kraft aufnehmen (${htmlName(h.unknown)}). Das Rollenlager <b>${escapeHtml(roller.name)}</b> rollt waagrecht weg und überträgt nur senkrechte Kräfte.`
-      : tr`Hier sind beide Lager Gelenklager: Waagrecht könnten beide eine Kraft aufnehmen, das ist mit den drei Gleichgewichtsbedingungen nicht eindeutig. Vereinfachend wird die ganze Horizontalkraft dem Lager <b>${escapeHtml(h.supportName)}</b> zugewiesen (${htmlName(h.unknown)}).`);
+      ? tr`Waagrecht kann nur das Festlager <b>${escapeHtml(h.supportName)}</b> eine Kraft aufnehmen (${htmlName(h.unknown)}). Das Loslager <b>${escapeHtml(roller.name)}</b> rollt waagrecht weg und überträgt nur senkrechte Kräfte.`
+      : tr`Hier sind beide Lager Festlager: Waagrecht könnten beide eine Kraft aufnehmen, das ist mit den drei Gleichgewichtsbedingungen nicht eindeutig. Vereinfachend wird die ganze Horizontalkraft dem Lager <b>${escapeHtml(h.supportName)}</b> zugewiesen (${htmlName(h.unknown)}).`);
     paragraphs.push(t('Darum steht in ΣH = 0 nur <b>eine</b> Unbekannte – diese Gleichung löst man zuerst. ')
       + (h.terms.length
         ? h.result >= 0
@@ -101,10 +84,10 @@ function explainH(result, decimals) {
           : tr`Die Horizontallasten ergeben zusammen ${fixed(sumH, decimals)} kN (nach rechts positiv), also muss ${htmlName(h.unknown)} = ${fixed(Math.abs(h.result), decimals)} kN nach links wirken.`
         : t('Ohne Horizontallasten ist sie sofort 0.')));
   } else if (h.terms.length) {
-    paragraphs.push(tr`Kein Lager nimmt waagrechte Kräfte auf (${rollers.length} Rollenlager). Das geht nur, weil sich die Horizontallasten gegenseitig aufheben.`);
+    paragraphs.push(tr`Kein Lager nimmt waagrechte Kräfte auf (${rollers.length} Loslager). Das geht nur, weil sich die Horizontallasten gegenseitig aufheben.`);
   } else {
     paragraphs.push(fixedSupports.length
-      ? tr`Es wirken keine waagrechten Lasten, das Gelenklager ${escapeHtml(fixedSupports[0].name)} muss also waagrecht nichts aufnehmen.`
+      ? tr`Es wirken keine waagrechten Lasten, das Festlager ${escapeHtml(fixedSupports[0].name)} muss also waagrecht nichts aufnehmen.`
       : t('Es wirken keine waagrechten Lasten.'));
   }
   paragraphs.push(t('<i>Warum nicht mit ΣV anfangen?</i> In ΣV stehen beide senkrechten Reaktionen – zwei Unbekannte in einer Gleichung lassen sich nicht lösen.'));
@@ -130,7 +113,7 @@ function explainM(result, decimals) {
         ? tr`Eine Streckenlast ersetzt man durch ihre Resultierende R = q · l in ihrer Mitte; eine Trapezlast teilt man in ein Rechteck (kleinerer Wert, R in der Mitte) und ein Dreieck (Differenz Δq, R = ½ · Δq · l im Drittelspunkt auf der Seite des grösseren Werts): ${qList}.`
         : tr`Eine Streckenlast ersetzt man durch ihre Resultierende R = q · l in ihrer Mitte: ${qList}.`
       : '',
-    t('Vorzeichen: im Uhrzeigersinn <span class="cw">↷</span> positiv, dagegen <span class="ccw">↶</span> negativ. <span class="no-print"><b>Fahre mit der Maus über ein Glied</b> (auf dem Handy: antippen) – die Skizze zeigt dann die Kraft und ihren Hebelarm.</span>'),
+    t('Vorzeichen: im Uhrzeigersinn <span class="rot" data-rot="cw">↻</span> positiv, dagegen <span class="rot" data-rot="ccw">↺</span> negativ. <span class="no-print"><b>Fahre mit der Maus über ein Glied</b> (auf dem Handy: antippen) – die Skizze zeigt dann die Kraft und ihren Hebelarm.</span>'),
     tr`<i>Warum nicht um ${escapeHtml(other)}?</i> Geht genauso – dann rechnet man zuerst ${escapeHtml(m.pivot)}<sub>z</sub> aus. Man wählt einen Punkt, durch den möglichst viele unbekannte Kräfte gehen. `
       + t('<i>Typische Fehler:</i> Streckenlast am Rand statt in ihrer Mitte angesetzt, Hebelarm vom falschen Punkt aus gemessen.'),
   ]);
@@ -179,6 +162,8 @@ function explainForces(forces, zeros, decimals, supportsX = []) {
 
 // Modulebene: deutsch (nur markiert); renderSolution gibt den Text mit t() aus
 const BLOCKED_TEXT = t_('Noch kein Lösungsweg: zuerst die rote Meldung oben beheben.');
+// Ohne Lasten (SC2-21): eine Zeile mit dem nächsten Schritt statt fünf Schritten mit Nullen
+const NO_LOADS_TEXT = t_('Noch keine Lasten – unten links „+ Einzellast“ oder „+ Streckenlast“.');
 export const SOLUTION_BLOCKED = `<p class="sol-blocked">${BLOCKED_TEXT}</p>`;
 
 export function renderSolution(result, forces, decimals = 2, options = {}) {
@@ -188,9 +173,12 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
 
   // Nicht lösbar: Die rote Meldung steht schon oben in der Ergebniskarte, hier nicht noch einmal
   if (!result.ok) return `<p class="sol-blocked">${t(BLOCKED_TEXT)}</p>`;
+  // Ohne Lasten: eine Zeile statt fünf Schritten mit Nullen (Prüfrunde 2, SC2-21)
+  if (!hasLoads(result)) return `<p class="sol-blocked">${t(NO_LOADS_TEXT)}</p>`;
 
   const { steps } = result;
-  const reactionsByName = Object.fromEntries(result.reactions.map((r) => [r.name, r]));
+  // Markierung für den Hinweis zu „≈“: zählt jedes „≈“, das relation() ab hier liefert
+  const approx = approxMark();
 
   // 1) ΣH = 0
   {
@@ -198,83 +186,80 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     let body = '';
     if (!h.unknown && h.terms.length) {
       // kein Lager nimmt H auf, die Horizontalkräfte heben sich aber auf (gegebene Lasten wie eingegeben)
-      const terms = h.terms.map((t) => ({ sign: Math.sign(t.value) || 1, body: length(Math.abs(t.value), decimals) }));
-      body = `<div class="sol-eq">${tex(`\\sum H = ${joinSigned(terms)} = 0\\ \\checkmark`)}</div><p class="sol-note">${t('Die Horizontalkräfte heben sich gegenseitig auf.')}</p>`;
+      const terms = h.terms.map((term) => ({ sign: Math.sign(term.value) || 1, body: `${length(Math.abs(term.value), decimals)}${unit('kN')}` }));
+      body = `<div class="sol-eq">${tex(`\\Sigma H = ${signedSum(terms)} = 0\\ \\checkmark`)}</div><p class="sol-note">${t('Die Horizontalkräfte heben sich gegenseitig auf.')}</p>`;
     } else if (!h.unknown) {
-      body = `<div class="sol-eq">${tex(`\\sum H = 0:\\quad \\text{${t('keine Horizontalkräfte')}}`)}</div>`;
+      body = `<p class="sol-note">${t(NO_HORIZONTAL)}</p>`;
     } else {
-      const terms = [{ sign: 1, body: mark('hu', texName(h.unknown)) }, ...h.terms.map((t, i) => ({ sign: Math.sign(t.value) || 1, body: mark(`h:${i}`, length(Math.abs(t.value), decimals)) }))];
-      body += `<div class="sol-eq">${tex(`\\sum H = 0:\\quad ${joinSigned(terms)} = 0`)}</div>`;
-      if (!h.terms.length) body += `<p class="sol-note">${t('Keine Horizontalkräfte vorhanden.')}</p>`;
-      body += `<div class="sol-res">${tex(resultLine(h.unknown, h.result, decimals, 'right', 'left'))}</div>`;
+      const shown = h.terms.map((term) => ({ sign: Math.sign(term.value) || 1, text: length(Math.abs(term.value), decimals) }));
+      const terms = [{ sign: 1, body: mark('hu', texName(h.unknown)) }, ...shown.map((term, i) => ({ sign: term.sign, body: mark(`h:${i}`, term.text) }))];
+      body += `<div class="sol-eq">${tex(equationTex('H', terms))}</div>`;
+      if (!h.terms.length) body += `<p class="sol-note">${t(NO_HORIZONTAL)}</p>`;
+      // Ergebnis direkt aus den gezeigten Lasten: „=“ nur, wenn ihre Summe gerundet das gezeigte Ergebnis gibt
+      const calc = -shown.reduce((sum, term) => sum + term.sign * Number(term.text), 0);
+      body += `<div class="sol-res">${tex(reactionTex(h.unknown, h.result, decimals, ['right', 'left'], 'kN', relation(calc, n(h.result, decimals))))}</div>`;
     }
     if (explain) body += explainH(result, decimals);
-    blocks.push(step(1, 'Σ H = 0', t_('Kräfte nach rechts positiv'), body));
+    blocks.push(step(1, sumTitle('H'), AXIS_HINT.H, body));
   }
 
   // 2) ΣM = 0 um den Drehpunkt
   {
     const m = steps.m;
-    const zeroLever = m.terms.filter((t) => t.lever < 1e-9);
-    const active = m.terms.filter((t) => t.lever >= 1e-9 && Math.abs(t.moment) > 1e-12);
-    // Jedes Glied mit gut sichtbarem Drehpfeil davor und in der Farbe seines Drehsinns:
-    // blau ↷ im Uhrzeigersinn, orange ↶ dagegen.
-    const turn = (sign, body) => `{\\color{${sign > 0 ? CW_COLOR : CCW_COLOR}}${sign > 0 ? '\\curvearrowright' : '\\curvearrowleft'}\\, ${body}}`;
-    const unknownItem = { sign: m.unknownSense, body: mark('mu', turn(m.unknownSense, `${texName(m.unknown)} \\cdot ${length(m.unknownLever, decimals)}`)) };
+    const zeroLever = m.terms.filter((term) => term.lever < 1e-9);
+    const active = m.terms.filter((term) => term.lever >= 1e-9 && Math.abs(term.moment) > 1e-12);
+    // Jedes Glied mit Drehpfeil davor (↻ im Uhrzeigersinn, ↺ dagegen) und mit Einheiten
+    const unknownItem = { sign: m.unknownSense, body: mark('mu', turn(m.unknownSense, momentTerm(texName(m.unknown), length(m.unknownLever, decimals), ''))) };
     const items = [unknownItem, ...m.terms
-      .map((t, i) => ({ t, i }))
-      .filter(({ t }) => active.includes(t))
-      .map(({ t, i }) => ({ sign: Math.sign(t.moment), body: mark(`m:${i}`, turn(Math.sign(t.moment), `${forceBody(t, decimals)} \\cdot ${length(t.lever, decimals)}`)) }))];
+      .map((term, i) => ({ term, i }))
+      .filter(({ term }) => active.includes(term))
+      .map(({ term, i }) => ({ sign: Math.sign(term.moment), body: mark(`m:${i}`, turn(Math.sign(term.moment), momentBody(term, decimals))) }))];
     // Drehpunkt direkt hier umschalten; die Rechnung folgt sofort.
-    const pivotButtons = (result.reactions || [])
-      .map((r) => `<button type="button" data-pivot="${escapeHtml(r.name)}" class="${r.name === m.pivot ? 'on' : ''}" aria-pressed="${r.name === m.pivot}">${tr`Lager ${escapeHtml(r.name)}`}</button>`)
-      .join('');
-    let body = `<div class="pivot-switch" role="group" aria-label="${t('Drehpunkt wählen')}">${t('Drehpunkt:')}${pivotButtons}</div>`;
-    body += `<div class="sol-eq">${tex(`\\sum M_{(${m.pivot})} = 0:\\quad ${joinSigned(items)} = 0`)}</div>`;
+    let body = pivotSwitch((result.reactions || []).map((r) => r.name), m.pivot);
+    body += `<div class="sol-eq">${tex(equationTex('M', items, m.pivot))}</div>`;
     if (Math.abs(m.known) > 1e-9) {
-      const knownTurn = m.known > 0 ? ROTATE_CW : ROTATE_CCW;
       const knownText = m.known > 0 ? t('im Uhrzeigersinn') : t('gegen den Uhrzeigersinn');
-      body += `<p class="sol-note">${tr`Resultierendes Moment der bekannten Kräfte um ${escapeHtml(m.pivot)}: ${tex(`${n(Math.abs(m.known), decimals)}${unit('kNm')}\\ ${knownTurn}`)} (${knownText}). ${htmlName(m.unknown)} muss es mit Gegendrehung ausgleichen.`}</p>`;
+      body += `<p class="sol-note">${tr`Resultierendes Moment der bekannten Kräfte um ${escapeHtml(m.pivot)}: ${tex(`${n(Math.abs(m.known), decimals)}${unit('kNm')}\\ ${senseTex(m.known)}`)} (${knownText}). ${htmlName(m.unknown)} muss es mit Gegendrehung ausgleichen.`}</p>`;
     }
     const rhs = -m.known * m.unknownSense;
     const rhsText = n(rhs, decimals);
     const leverText = length(m.unknownLever, decimals);
-    body += `<div class="sol-eq">${tex(`${texName(m.unknown)} \\cdot ${leverText} ${relation(-shownMomentSum(active, decimals) * m.unknownSense, rhsText)} ${rhsText}${unit('kNm')}`)}</div>`;
+    body += `<div class="sol-eq">${tex(`${texName(m.unknown)} \\cdot ${leverText}${unit('m')} ${relation(-shownMomentSum(active, decimals) * m.unknownSense, rhsText)} ${rhsText}${unit('kNm')}`)}</div>`;
     // Die Division ausgeschrieben: „=“ nur, wenn die gezeigten Zahlen genau das gezeigte Ergebnis ergeben
     // (111.64 / 5.25 = 21.265 → 21.26, das Ergebnis aus den genauen Werten ist 21.27: „≈“)
     const resultText = n(m.result, decimals);
     body += `<div class="sol-eq">${tex(`${texName(m.unknown)} = \\dfrac{${rhsText}}{${leverText}} ${relation(Number(rhsText) / Number(leverText), resultText)} ${resultText}${unit('kN')}`)}</div>`;
-    body += `<div class="sol-res">${tex(resultLine(m.unknown, m.result, decimals, 'up', 'down'))}</div>`;
+    body += `<div class="sol-res">${tex(reactionTex(m.unknown, m.result, decimals))}</div>`;
 
     // Gliedertabelle (gegebene Werte wie eingegeben, Resultierende und Momente gerundet)
-    const rows = m.terms.map((t, i) => {
-      const dirArrow = { up: '↑', down: '↓', right: '→', left: '←' }[t.dir] || '';
-      const what = t.kind === 'q' ? `${qLabel(t)} = ${t.half ? '½ · ' : ''}${length(t.q, decimals)} kN/m · ${length(t.length, decimals)} m` : htmlName(t.label);
-      const sense = t.lever < 1e-9 || Math.abs(t.moment) < 1e-12 ? '–' : t.moment > 0 ? '<span class="cw">↷</span>' : '<span class="ccw">↶</span>';
-      return `<tr data-term="m:${i}"><td>${what}</td><td class="num">${t.kind === 'q' ? fixed(t.force, decimals) : forceText(t, decimals)} kN ${dirArrow}</td><td class="num">${length(t.lever, decimals)} m</td><td class="c">${sense}</td><td class="num">${fixed(t.moment, decimals)}</td></tr>`;
+    const rows = m.terms.map((term, i) => {
+      const dirArrow = { up: '↑', down: '↓', right: '→', left: '←' }[term.dir] || '';
+      const what = term.kind === 'q' ? `${qLabel(term)} = ${term.half ? '½ · ' : ''}${length(term.q, decimals)} kN/m · ${length(term.length, decimals)} m` : htmlName(term.label);
+      const sense = term.lever < 1e-9 || Math.abs(term.moment) < 1e-12 ? '–' : senseHtml(term.moment);
+      return `<tr data-term="m:${i}"><td>${what}</td><td class="num">${term.kind === 'q' ? fixed(term.force, decimals) : forceText(term, decimals)} kN ${dirArrow}</td><td class="num">${length(term.lever, decimals)} m</td><td class="c">${sense}</td><td class="num">${fixed(term.moment, decimals)}</td></tr>`;
     });
-    const unknownRow = `<tr class="unknown" data-term="mu"><td>${tr`${htmlName(m.unknown)} (gesucht)`}</td><td class="num">?</td><td class="num">${length(m.unknownLever, decimals)} m</td><td class="c">${m.unknownSense > 0 ? '<span class="cw">↷</span>' : '<span class="ccw">↶</span>'}</td><td class="num">${m.unknownSense > 0 ? '+' : '−'}${length(m.unknownLever, decimals)} · ${htmlName(m.unknown)}</td></tr>`;
+    const unknownRow = `<tr class="unknown" data-term="mu"><td>${tr`${htmlName(m.unknown)} (gesucht)`}</td><td class="num">?</td><td class="num">${length(m.unknownLever, decimals)} m</td><td class="c">${senseHtml(m.unknownSense)}</td><td class="num">${m.unknownSense > 0 ? '+' : '−'}${length(m.unknownLever, decimals)} · ${htmlName(m.unknown)}</td></tr>`;
     body += `<details class="sol-details"><summary>${t('Glieder der Momentensumme (Kraft · Hebelarm)')}</summary><table class="sol-table"><thead><tr><th>${t('Kraft')}</th><th class="num">${t('Betrag')}</th><th class="num">${t('Hebelarm')}</th><th class="c">${t('Drehsinn')}</th><th class="num">${t('Moment [kNm]')}</th></tr></thead><tbody>${unknownRow}${rows.join('')}<tr class="sum"><td colspan="4">${t('Summe der bekannten Glieder')}</td><td class="num">${fixed(m.known, decimals)}</td></tr></tbody></table></details>`;
     if (zeroLever.length) {
       body += `<p class="sol-note">${tr`Hebelarm 0 (Wirkungslinie durch den Drehpunkt): ${zeroLever.map((term) => qLabel(term)).join(', ')}.`}</p>`;
     }
     if (explain) body += explainM(result, decimals);
-    blocks.push(step(2, t_`Σ M = 0 (DP: ${escapeHtml(m.pivot)})`, t_('<span class="cw">↷</span> im Uhrzeigersinn positiv · <span class="ccw">↶</span> gegen den Uhrzeigersinn negativ'), body));
+    blocks.push(step(2, sumTitle('M', escapeHtml(m.pivot)), SENSE_HINT, body));
   }
 
   // 3) ΣV = 0
   {
     const v = steps.v;
     // Einzellasten wie eingegeben (length), Streckenlasten als Produkt q · l
-    const shownV = (t) => (t.q !== undefined
-      ? (t.half ? 0.5 : 1) * Math.abs(Number(length(t.q, decimals))) * Math.abs(Number(length(t.length, decimals)))
-      : Math.abs(Number(length(t.value, decimals))));
+    const shownV = (term) => (term.q !== undefined
+      ? (term.half ? 0.5 : 1) * Math.abs(Number(length(term.q, decimals))) * Math.abs(Number(length(term.length, decimals)))
+      : Math.abs(Number(length(term.value, decimals))));
     const items = [
       { sign: 1, body: mark('vu', texName(v.unknown)) },
       { sign: 1, body: mark('vk', texName(v.knownName)) },
-      ...v.terms.map((t, i) => ({ sign: Math.sign(t.value) || 1, body: mark(`v:${i}`, t.q !== undefined ? qProduct(t, decimals) : length(Math.abs(t.value), decimals)) })),
+      ...v.terms.map((term, i) => ({ sign: Math.sign(term.value) || 1, body: mark(`v:${i}`, term.q !== undefined ? `(${qProduct(term, decimals)})` : length(Math.abs(term.value), decimals)) })),
     ];
-    let body = `<div class="sol-eq">${tex(`\\sum V = 0:\\quad ${joinSigned(items)} = 0`)}</div>`;
+    let body = `<div class="sol-eq">${tex(equationTex('V', items))}</div>`;
     const known = v.known;
     const down = n(v.downward, decimals);
     const knownText = n(Math.abs(known), decimals);
@@ -282,20 +267,20 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     const vCalc = Number(down) + (known >= 0 ? -1 : 1) * Number(knownText);
     // Summe der Lasten mit den gezeigten Gliedern: geht sie nicht genau auf (Teillänge einer Last mit Vorzeichenwechsel,
     // mehr als drei Stellen), steht schon vor ihr „≈“
-    const downCalc = -v.terms.reduce((sum, t) => sum + (Math.sign(t.value) || 1) * shownV(t), 0);
+    const downCalc = -v.terms.reduce((sum, term) => sum + (Math.sign(term.value) || 1) * shownV(term), 0);
     body += `<div class="sol-eq">${tex(`${texName(v.unknown)} ${relation(downCalc, down)} ${down} ${known >= 0 ? '-' : '+'} ${knownText} ${relation(vCalc, vText)} ${vText}${unit('kN')}`)}</div>`;
-    body += `<div class="sol-res">${tex(resultLine(v.unknown, v.result, decimals, 'up', 'down'))}</div>`;
+    body += `<div class="sol-res">${tex(reactionTex(v.unknown, v.result, decimals))}</div>`;
     if (explain) body += explainV(result, decimals);
-    blocks.push(step(3, 'Σ V = 0', t_('Kräfte nach oben positiv'), body));
+    blocks.push(step(3, sumTitle('V'), AXIS_HINT.V, body));
   }
 
   // 4) Kontrolle
   {
     const c = steps.check;
     const ok = Math.abs(c.residual) < 1e-6;
-    let body = `<div class="sol-eq">${tex(`\\sum M_{(${c.pivot})} = ${n(c.residual, Math.max(decimals, 2))}${unit('kNm')}\\ ${ok ? '\\checkmark' : '\\times'}`)}</div><p class="sol-note">${t('Momentensumme aller Kräfte und Reaktionen um das andere Lager.')}</p>`;
+    let body = `<div class="sol-eq">${tex(`\\Sigma M_{(${c.pivot})} = ${n(c.residual, Math.max(decimals, 2))}${unit('kNm')}\\ ${ok ? '\\checkmark' : '\\times'}`)}</div><p class="sol-note">${t('Momentensumme aller Kräfte und Lagerkräfte um das andere Lager.')}</p>`;
     if (explain) body += explainCheck(result, decimals);
-    blocks.push(step(4, t_`Kontrolle: Σ M = 0 (DP: ${escapeHtml(c.pivot)})`, '', body));
+    blocks.push(step(4, checkTitle(escapeHtml(c.pivot)), '', body));
   }
 
   // 5) Schnittgrössen
@@ -327,8 +312,10 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
       }
       body += '</ul>';
     }
-    // \allowbreak: In einer schmalen Spalte darf die Lage „(x = …)“ unter den Wert rutschen, statt abgeschnitten zu werden
-    body += `<div class="sol-res">${tex(`M_{\\max} = ${n(forces.mMax.m, decimals)}${unit('kNm')}\\allowbreak\\ \\ (x = ${measure(forces.mMax.x)}\\,\\text{m}),\\qquad M_{\\min} = ${n(forces.mMin.m, decimals)}${unit('kNm')}\\allowbreak\\ \\ (x = ${measure(forces.mMin.x)}\\,\\text{m})`)}</div>`;
+    // M_max und M_min je auf einer eigenen Zeile (Prüfrunde 2, SC2-6): Wert und Ort „(x = …)“ bleiben zusammen; nur
+    // wenn ein Paar allein nicht in die Spalte passt, darf der Ort unter den Wert rutschen (\allowbreak)
+    body += `<div class="sol-res">${tex(`M_{\\max} = ${n(forces.mMax.m, decimals)}${unit('kNm')}\\allowbreak\\ \\ (x = ${measure(forces.mMax.x)}\\,\\text{m})`)}</div>`;
+    body += `<div class="sol-res">${tex(`M_{\\min} = ${n(forces.mMin.m, decimals)}${unit('kNm')}\\allowbreak\\ \\ (x = ${measure(forces.mMin.x)}\\,\\text{m})`)}</div>`;
     body += `<div class="sol-res">${tex(`V_{\\max} = ${n(forces.vMax.v, decimals)}${unit('kN')},\\qquad V_{\\min} = ${n(forces.vMin.v, decimals)}${unit('kN')}`)}</div>`;
     if (forces.couples.length) {
       body += `<p class="sol-note">${tr`Kräfte neben der Trägerachse (Stiel, Konsole, Stütze) wirken auf den Träger als Einzelmoment Kraft · Abstand: ${forces.couples.map((c) => tr`${htmlName(c.label)}: ${label(c.c, decimals)} kNm bei x = ${measure(c.x)} m`).join('; ')}.`}</p>`;
@@ -341,14 +328,24 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     blocks.push(step(5, t_('Schnittgrössen'), '', `<p class="sol-note">${escapeHtml(forces.reason)}</p>`));
   }
 
+  // Lagerkräfte als Karten, Index tiefgestellt wie im Lösungsweg (A<sub>z</sub>, X-10); Lagerart kurz (X-9)
   const summary = result.reactions.map((r) => {
     const pieces = [];
-    if (r.hasRx) pieces.push(`${r.name}x = ${fixed(Math.abs(r.Rx), decimals)} kN ${Math.abs(r.Rx) < 1e-9 ? '' : r.Rx > 0 ? '→' : '←'}`);
-    pieces.push(`${r.name}z = ${fixed(Math.abs(r.Rz), decimals)} kN ${Math.abs(r.Rz) < 1e-9 ? '' : r.Rz > 0 ? '↑' : '↓'}`);
-    return `<div class="chip"><span class="chip-name">${escapeHtml(r.name)}</span><span>${escapeHtml(r.type === 'fest' ? t('Gelenklager (fest)') : t('Rollenlager'))}</span><strong>${pieces.map(escapeHtml).join(' · ')}</strong></div>`;
+    if (r.hasRx) pieces.push(`<span class="chip-val">${escapeHtml(r.name)}<sub>x</sub> = ${fixed(Math.abs(r.Rx), decimals)} kN ${Math.abs(r.Rx) < 1e-9 ? '' : r.Rx > 0 ? '→' : '←'}</span>`);
+    pieces.push(`<span class="chip-val">${escapeHtml(r.name)}<sub>z</sub> = ${fixed(Math.abs(r.Rz), decimals)} kN ${Math.abs(r.Rz) < 1e-9 ? '' : r.Rz > 0 ? '↑' : '↓'}</span>`);
+    return `<div class="chip"><span class="chip-name">${escapeHtml(r.name)}</span><span>${escapeHtml(r.type === 'fest' ? t('Festlager') : t('Loslager'))}</span><strong>${pieces.join(' · ')}</strong></div>`;
   });
 
-  return `<div class="sol-summary">${summary.join('')}</div>${blocks.join('')}`;
+  const stepsHtml = blocks.join('');
+  // Gemeinsamer Hinweis zu „≈“ unter dem Kopf, nur wenn im Lösungsweg ein „≈“ aus relation() steht (ein „≈“ in den
+  // „Warum?“-Kästen zählt nicht)
+  return `${roundingNote(approx)}<div class="sol-summary">${summary.join('')}</div>${stepsHtml}`;
+}
+
+// Mindestens eine Last (Einzellast oder Streckenlast) im System; exportiert für die App (Flächen ohne Lasten ausblenden, SC2-21)
+export function hasLoads(result) {
+  const resolved = result.resolved || {};
+  return (resolved.points || []).length + (resolved.qloads || []).length > 0;
 }
 
 // Warnungen und Hinweise kommen schon übersetzt aus statik.js

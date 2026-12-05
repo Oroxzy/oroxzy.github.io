@@ -4,21 +4,23 @@ import { parseFileText, looksLikeModel, beamSmithFile, droppedText } from './fil
 import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams } from '../shared/diagrams.js';
-import { renderSolution, renderMessages } from './solution.js';
-import { EXAMPLES, exampleById, emptyModel, deletionPlan } from './examples.js';
-import { parseNumber, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
+import { renderSolution, renderMessages, hasLoads } from './solution.js';
+import { EXAMPLES, EXAMPLE_GROUPS, exampleById, emptyModel, deletionPlan } from './examples.js';
+import { parseNumber, readNumber, numberIssue, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
 import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, deflectionAt, deflectionBasis, deflectionMarks } from './design-ui.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
-import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
+import { initZoom, initModeSwitch, initJumpBar, initTheme, storageWorks } from '../shared/ui-prefs.js';
+import { initHeader } from '../shared/header.js';
+import { initServiceWorker } from '../shared/sw-update.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
 import { initPhotoImport, resetImport } from '../shared/photo-import.js';
 import { PHOTO_APP, isPhotoTask, photoTaskModel } from './photo-task.js';
 import { exportImage } from '../shared/export-image.js';
-import { flash, flashFigure, changedItems } from '../shared/flash.js';
+import { flash, flashFigure, changedItems, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { shearDerivation, momentDerivation, shearAreas, deflectionDerivation } from './cursor-derive.js';
 import { initI18n, initLangSwitch, t, t_, tr, locale } from '../shared/i18n.js';
-import { initWide, isWide, outsideWide, splitDragging, wideFigureColumn } from './wide.js';
+import { initWide, isWide, splitDragging, wideFigureColumn } from './wide.js';
 
 // Sprache vor allem anderen: Englisch lädt die Wörterbücher nach (Deutsch lädt nichts zusätzlich)
 await initI18n(() => Promise.all([import('../shared/i18n-en.js'), import('./i18n-en.js')]));
@@ -152,12 +154,101 @@ function hasExampleTitle(model, exampleId) {
   return !!example && (model.title || '').trim() === t(example.title);
 }
 
+// ---------- Zwei Tabs ----------
+// Kein Tab überschreibt still die Arbeit eines anderen (gleich in allen Apps): Der gespeicherte Stand trägt die
+// Kennung des Tabs, der ihn schrieb. Stammt er von einem anderen Tab, kommt er vor dem eigenen Speichern unter
+// „Zuletzt“. Ändert ein anderer Tab etwas, meldet dieser Tab das einmal; er behält seinen Stand.
+const TAB_KEY = 'staticulator-tab';
+const TAB_ID = (() => {
+  // je Tab fest, auch nach Neuladen (sessionStorage gehört zum Tab)
+  try {
+    const known = sessionStorage.getItem(TAB_KEY);
+    if (known) return known;
+    const id = Math.random().toString(36).slice(2, 10);
+    sessionStorage.setItem(TAB_KEY, id);
+    return id;
+  } catch (error) {
+    return Math.random().toString(36).slice(2, 10);
+  }
+})();
+// Speichert der Browser überhaupt? Sonst einmal ein ruhiger Hinweis über den Meldungen (BS2-2)
+const STORAGE_OK = storageWorks();
+let foreignKey = '';
+// Stand im Speicher, den dieser Tab zuletzt gelesen (beim Start) oder geschrieben hat
+let lastSeenRaw = null;
+// schon gemeldet: '' (noch nichts), 'kept' (anderer Tab geändert) oder 'recent' (und sein Stand liegt unter „Zuletzt“)
+let otherTabNoticed = '';
+
+// fremden Stand (von einem anderen Tab) unter „Zuletzt“ legen; ein späterer Stand desselben Tabs ersetzt ihn dort.
+// Ergebnis: 'recent' (liegt unter „Zuletzt“), 'kept' (anders als hier, aber nicht gemerkt: unverändertes Beispiel,
+// Vorlage von „Neu“, ohne Lasten) oder '' (gleich wie hier oder unlesbar)
+function rememberForeign(stored) {
+  if (!stored || !stored.model || !stored.tab || stored.tab === TAB_ID) return '';
+  try {
+    const other = sanitizeModel(stored.model);
+    const key = systemKey(other);
+    if (key === systemKey(state.model)) return '';
+    if (foreignKey && foreignKey !== key) dropRecent(foreignKey);
+    if (rememberModel(other, typeof stored.exampleId === 'string' ? stored.exampleId : '')) {
+      foreignKey = key;
+      return 'recent';
+    }
+    return 'kept';
+  } catch (error) {
+    // unlesbar: nichts zu merken
+    return '';
+  }
+}
+
 function storeModel() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ model: state.model, decimals: state.decimals, exampleId: state.exampleId, exampleTitle: hasExampleTitle(state.model, state.exampleId), view: state.view }));
+    const json = JSON.stringify({ model: state.model, decimals: state.decimals, exampleId: state.exampleId, exampleTitle: hasExampleTitle(state.model, state.exampleId), view: state.view, tab: TAB_ID });
+    const raw = localStorage.getItem(STORAGE_KEY);
+    const before = JSON.parse(raw || 'null');
+    // nur geöffnet, nichts geändert: nicht schreiben (der andere Tab bekäme sonst eine Meldung ohne Grund)
+    if (before && before.tab !== TAB_ID && JSON.stringify({ ...before, tab: TAB_ID }) === json) {
+      lastSeenRaw = raw;
+      return;
+    }
+    // Seit dem Laden bzw. dem letzten eigenen Speichern hat ein anderer Tab geschrieben: dessen Stand vorher merken.
+    // (Ein Stand von einem früheren, inzwischen geschlossenen Tab, den dieser Tab beim Start übernommen hat, zählt nicht.)
+    if (raw && raw !== lastSeenRaw && before && before.tab !== TAB_ID) rememberForeign(before);
+    if (raw !== json) localStorage.setItem(STORAGE_KEY, json);
+    lastSeenRaw = json;
   } catch (error) {
     // Privater Modus oder voller Speicher: Ohne Zwischenspeicher weiterarbeiten.
   }
+}
+
+// Ein anderer Tab hat gespeichert: seinen Stand nach einer kurzen Pause unter „Zuletzt“ (damit nicht jeder
+// Tastendruck dort einen Eintrag macht) und einmal melden – „liegt unter „Zuletzt““ nur, wenn er wirklich dort liegt
+let foreignTimer = null;
+function watchOtherTabs() {
+  window.addEventListener('storage', (event) => {
+    if (event.key === RECENT_KEY) {
+      renderRecent();
+      return;
+    }
+    if (event.key !== STORAGE_KEY || !event.newValue) return;
+    let other = null;
+    try {
+      other = JSON.parse(event.newValue);
+    } catch (error) {
+      return;
+    }
+    if (!other || !other.tab || other.tab === TAB_ID) return;
+    clearTimeout(foreignTimer);
+    foreignTimer = setTimeout(() => {
+      const where = rememberForeign(other);
+      if (where === 'recent' && otherTabNoticed !== 'recent') {
+        otherTabNoticed = 'recent';
+        toast(t('In einem anderen Tab geändert. Dieser Tab behält seinen Stand; der andere liegt unter „Zuletzt“.'), 7000);
+      } else if (where === 'kept' && !otherTabNoticed) {
+        otherTabNoticed = 'kept';
+        toast(t('In einem anderen Tab geändert. Dieser Tab behält seinen Stand.'), 6000);
+      }
+    }, 1200);
+  });
 }
 
 // Darstellungseinstellungen aus dem Speicher (gelten auch, wenn ein geteilter Link geöffnet wird).
@@ -192,7 +283,8 @@ function restoreSettings(stored) {
 function initialModel() {
   let stored = null;
   try {
-    stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    lastSeenRaw = localStorage.getItem(STORAGE_KEY);
+    stored = JSON.parse(lastSeenRaw || 'null');
   } catch (error) {
     stored = null;
   }
@@ -209,7 +301,7 @@ function initialModel() {
       try {
         if (stored && stored.model) {
           const previous = sanitizeModel(stored.model);
-          if (systemKey(previous) !== systemKey(linked) && rememberModel(previous, typeof stored.exampleId === 'string' ? stored.exampleId : '')) {
+          if (STORAGE_OK && systemKey(previous) !== systemKey(linked) && rememberModel(previous, typeof stored.exampleId === 'string' ? stored.exampleId : '')) {
             toast(t('Link geöffnet. Dein bisheriges System liegt unter „Zuletzt“.'), 5000);
           }
         }
@@ -254,11 +346,11 @@ function renderSupportTable() {
   const rows = state.model.supports.map((s, i) => `<tr data-index="${i}">
       <td class="label strong">${escapeHtml(s.name)}</td>
       <td class="type"><select data-field="type" aria-label="${tr`Lagerart ${escapeHtml(s.name)}`}">
-        <option value="fest"${s.type === 'fest' ? ' selected' : ''}>${t('Gelenklager')}</option>
-        <option value="rolle"${s.type === 'rolle' ? ' selected' : ''}>${t('Rollenlager')}</option>
+        <option value="fest"${s.type === 'fest' ? ' selected' : ''}>${t('Festlager')}</option>
+        <option value="rolle"${s.type === 'rolle' ? ' selected' : ''}>${t('Loslager')}</option>
       </select></td>
       <td><label class="cell"><span>x</span>${input('x', s.x, `aria-label="${tr`x von Lager ${escapeHtml(s.name)}`}"`)}</label></td>
-      <td><label class="cell"><span>z</span>${input('z', s.z, `placeholder="${t('Achse')}" aria-label="${tr`z von Lager ${escapeHtml(s.name)} (leer = auf der Achse)`}"`)}</label></td>
+      <td><label class="cell"><span>z</span>${input('z', s.z, `placeholder="–" aria-label="${tr`z von Lager ${escapeHtml(s.name)} (leer = auf der Achse)`}"`)}</label></td>
       <td class="pivot"><label class="pivot-pick" title="${t('Drehpunkt (DP) für die Momentensumme')}"><input type="radio" name="pivotPick" data-pivot="${escapeHtml(s.name)}"${state.model.pivot === s.name ? ' checked' : ''}>${t('DP')}</label></td>
     </tr>`);
   $('supportTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
@@ -302,7 +394,7 @@ function renderLoadTable() {
       .join('');
     const position = isQ
       ? `<td><label class="cell"><span>${t('von')}</span>${input('x1', l.x1, `aria-label="${tr`x am Anfang von ${escapeHtml(labels[i])}`}"`)}</label></td><td><label class="cell"><span>${t('bis')}</span>${input('x2', l.x2, `aria-label="${tr`x am Ende von ${escapeHtml(labels[i])}`}"`)}</label></td>`
-      : `<td><label class="cell"><span>x</span>${input('x', l.x, `aria-label="${tr`x von ${escapeHtml(labels[i])}`}"`)}</label></td><td><label class="cell"><span>z</span>${input('z', l.z, `placeholder="${t('Achse')}" aria-label="${tr`z von ${escapeHtml(labels[i])} (leer = auf der Achse)`}"`)}</label></td>`;
+      : `<td><label class="cell"><span>x</span>${input('x', l.x, `aria-label="${tr`x von ${escapeHtml(labels[i])}`}"`)}</label></td><td><label class="cell"><span>z</span>${input('z', l.z, `placeholder="–" aria-label="${tr`z von ${escapeHtml(labels[i])} (leer = auf der Achse)`}"`)}</label></td>`;
     return `<tr data-index="${i}" class="${isQ ? 'is-q' : 'is-f'}">
       <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(l.name || '')}" placeholder="${escapeHtml(auto[i])}" maxlength="12" autocomplete="off" spellcheck="false" aria-label="${tr`Name der Last ${escapeHtml(auto[i])}`}" title="${tr`Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer: ${escapeHtml(auto[i])}`}"></td>
       <td class="dir"><select data-field="dir" title="${t('Richtung')}" aria-label="${tr`Richtung ${escapeHtml(labels[i])}`}">${options}</select></td>
@@ -500,7 +592,8 @@ function update() {
   hideDiagramCursor();
   drawFigure();
 
-  if (forces && forces.ok) {
+  // Ohne Lasten keine Flächen (zwei leere Diagramme wären nur Nullen, SC2-21); der Lösungsweg sagt dann, wie es weitergeht
+  if (forces && forces.ok && hasLoads(result)) {
     setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals, { textScale: drawingTextScale() }));
     $('diagramCard').hidden = false;
   } else {
@@ -517,7 +610,7 @@ function update() {
   $('solution').querySelectorAll('details > summary').forEach((s) => { if (openSections.includes(s.textContent)) s.parentElement.open = true; });
   // Übersicht: pro Schritt Titel und Ergebnis, die Rechnung zum Aufklappen
   enhanceSteps($('solution'), { explain: state.view.explain });
-  setHtml($('messages'), renderMessages(result));
+  setHtml($('messages'), renderMessages(result) + storageNote());
   const example = exampleById(state.exampleId);
   const title = (model.title || '').trim();
   setHtml($('taskTitle'), title
@@ -615,6 +708,14 @@ function stepHistory(back) {
 
 const ISSUE_TABLES = { axis: 'axisTable', support: 'supportTable', load: 'loadTable' };
 
+// Einheit eines Zahlenfelds der Tabellen: Lage in m, Kraft in kN, Streckenlast in kN/m. Ein Wert mit dieser Einheit
+// („6.5 m“, „12 kN“) gilt, eine Länge in mm oder cm wird umgerechnet, eine andere Einheit gemeldet (SC2-13).
+function fieldUnit(table, field, index) {
+  if (field !== 'value' && field !== 'value2') return 'm';
+  const load = table === 'load' || table === 'loadTable' ? state.model.loads[index] : null;
+  return load && load.kind === 'q' ? 'kN/m' : 'kN';
+}
+
 function checkInputs(model) {
   const issues = [];
   const add = (level, table, index, field, text) => issues.push({ level, table, index, field, text });
@@ -658,14 +759,14 @@ function checkInputs(model) {
   const sumH = horizontal.reduce((sum, { l }) => sum + (l.dir === 'right' ? l.value : -l.value), 0);
   const fixed = model.supports.filter((s) => s.type === 'fest').length;
   if (fixed === 0 && Math.abs(sumH) > 1e-9) {
-    add('error', 'support', 0, 'type', tr`Kein Gelenklager, aber Horizontalkräfte (ΣH = ${plain(Math.round(sumH * 1000) / 1000)} kN): Ein Rollenlager nimmt nur senkrechte Kräfte auf. Ein Lager muss ein Gelenklager sein.`);
+    add('error', 'support', 0, 'type', tr`Kein Festlager, aber Horizontalkräfte (ΣH = ${plain(Math.round(sumH * 1000) / 1000)} kN): Ein Loslager nimmt nur senkrechte Kräfte auf. Ein Lager muss ein Festlager sein.`);
     add('error', 'support', 1, 'type', null);
     horizontal.forEach(({ i }) => add('error', 'load', i, 'dir', null));
   } else if (fixed === 0) {
-    add('warn', 'support', 0, 'type', t('Zwei Rollenlager: Das System ist horizontal verschieblich (labil). Üblich ist ein Gelenklager und ein Rollenlager.'));
+    add('warn', 'support', 0, 'type', t('Zwei Loslager: Das System ist horizontal verschieblich (labil). Üblich ist ein Festlager und ein Loslager.'));
     add('warn', 'support', 1, 'type', null);
   } else if (fixed === 2 && horizontal.length) {
-    add('warn', 'support', 0, 'type', t('Zwei Gelenklager mit Horizontalkraft: horizontal statisch unbestimmt. Die Horizontalkraft wird vereinfachend ganz einem Lager zugewiesen.'));
+    add('warn', 'support', 0, 'type', t('Zwei Festlager mit Horizontalkraft: horizontal statisch unbestimmt. Die Horizontalkraft wird vereinfachend ganz einem Lager zugewiesen.'));
     add('warn', 'support', 1, 'type', null);
   }
 
@@ -701,12 +802,30 @@ function checkInputs(model) {
 
 // Markiert die betroffenen Felder (rot/orange, Tooltip) und listet die Meldungen unter der Tabelle.
 function showInputIssues(issues) {
-  document.querySelectorAll('.inputs [data-field].invalid, .inputs [data-field].warn').forEach((field) => {
+  document.querySelectorAll('.inputs [data-field].invalid, .inputs [data-field].warn, .inputs [data-field][aria-describedby]').forEach((field) => {
     field.classList.remove('invalid', 'warn');
+    field.removeAttribute('aria-invalid');
+    field.removeAttribute('aria-describedby');
     if (field.dataset.baseTitle !== undefined) field.title = field.dataset.baseTitle;
   });
   document.querySelectorAll('.inputs tr.has-error, .inputs tr.has-warn').forEach((row) => row.classList.remove('has-error', 'has-warn'));
+  // Meldung ohne eigenen Text (weiteres Feld zur selben Meldung, z. B. alle Achspunkte bei „keine Länge“): das Feld
+  // zeigt auf die Meldung davor in derselben Tabelle
+  const lastText = {};
+  // Steht im Feld eine Zahl mit falscher Einheit, sagt die Meldung das dazu: „Lager B: x ist keine gültige Zahl
+  // (Einheit passt nicht: erwartet m).“ (numberIssue, shared/format.js)
+  const shown = new Map();
   for (const issue of issues) {
+    if (!issue.text || issue.level !== 'error') continue;
+    const row = document.querySelector(`#${ISSUE_TABLES[issue.table]} tr[data-index="${issue.index}"]`);
+    const field = row && row.querySelector(`input[data-field="${issue.field}"]`);
+    const unit = fieldUnit(issue.table, issue.field, issue.index);
+    if (field && readNumber(field.value, unit).issue === 'unit') shown.set(issue, `${issue.text.replace(/\.$/, '')} (${numberIssue(field.value, unit)}).`);
+  }
+  const textOf = (issue) => shown.get(issue) || issue.text;
+  for (const issue of issues) {
+    if (issue.text) lastText[issue.table] = issueId(issue);
+    const describedBy = issue.text ? issueId(issue) : lastText[issue.table];
     const row = document.querySelector(`#${ISSUE_TABLES[issue.table]} tr[data-index="${issue.index}"]`);
     const field = row && row.querySelector(`[data-field="${issue.field}"]`);
     if (!field) continue;
@@ -714,16 +833,30 @@ function showInputIssues(issues) {
     if (error) field.classList.remove('warn');
     if (error || !field.classList.contains('invalid')) field.classList.add(error ? 'invalid' : 'warn');
     row.classList.add(error ? 'has-error' : 'has-warn');
+    if (field.classList.contains('invalid')) field.setAttribute('aria-invalid', 'true');
+    // Bildschirmleser lesen die Meldung unter der Tabelle beim Feld vor
+    if (describedBy && !field.hasAttribute('aria-describedby')) field.setAttribute('aria-describedby', describedBy);
     if (field.dataset.baseTitle === undefined) field.dataset.baseTitle = field.title || '';
-    if (issue.text) field.title = issue.text;
+    if (issue.text) field.title = textOf(issue);
   }
   document.querySelectorAll('.inputs tr.has-error.has-warn').forEach((row) => row.classList.remove('has-warn'));
   for (const [table, listId] of [['axis', 'axisIssues'], ['support', 'supportIssues'], ['load', 'loadIssues']]) {
     const items = issues
       .filter((issue) => issue.table === table && issue.text)
-      .map((issue) => `<li class="${issue.level}"><button type="button" data-goto="${table}:${issue.index}:${issue.field}">${escapeHtml(issue.text)}</button></li>`);
+      .map((issue) => `<li class="${issue.level}" id="${issueId(issue)}"><button type="button" data-goto="${table}:${issue.index}:${issue.field}">${escapeHtml(textOf(issue))}</button></li>`);
     setHtml($(listId), items.join(''));
   }
+}
+
+// Speichert der Browser nichts, sagt die App es einmal ruhig über den Meldungen (sonst ginge die Arbeit beim
+// Schliessen still verloren)
+function storageNote() {
+  return STORAGE_OK ? '' : `<ul class="messages"><li class="note">${escapeHtml(t('Dieser Browser speichert nichts – System vor dem Schliessen mit „Speichern“ oder „Link kopieren“ sichern.'))}</li></ul>`;
+}
+
+// Kennung der Meldung unter der Tabelle (aria-describedby des Felds)
+function issueId(issue) {
+  return `issue-${issue.table}-${issue.index}-${issue.field}`;
 }
 
 // Klick auf eine Meldung: zum Feld springen und es auswählen
@@ -741,6 +874,9 @@ function gotoIssue(target) {
 // Papier nicht verkleinert werden (sonst würde die Bildschirmbreite aufs Blatt gestaucht)
 const PRINT_WIDTH = 700;
 let printing = false;
+// Breite für „Bild speichern“ (shared/export-image.js, EXPORT_WIDTH): solange gesetzt, zeichnen Skizze und Flächen
+// in dieser Breite und mit Schriftfaktor 1 – am Handy, im Breitbild und am Desktop entsteht dasselbe Bild (SC2-9)
+let exportWidth = 0;
 
 // Nur die Zeichnungen neu (Skizze, V-/M-Fläche, Biegelinie), ohne Speichern und Rückgängig-Schritt
 function redrawDrawings() {
@@ -748,7 +884,7 @@ function redrawDrawings() {
   hideDiagramCursor();
   drawFigure();
   const { result, forces } = state.last;
-  if (forces && forces.ok) setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals, { textScale: drawingTextScale() }));
+  if (forces && forces.ok && hasLoads(result)) setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals, { textScale: drawingTextScale() }));
   updateDesign();
 }
 
@@ -760,6 +896,7 @@ function figureInner() {
 }
 
 function figureWidth() {
+  if (exportWidth) return exportWidth;
   if (printing) return PRINT_WIDTH;
   const inner = figureInner();
   return Math.round(Math.min(1600, Math.max(440, inner || 1000)));
@@ -767,9 +904,9 @@ function figureWidth() {
 
 // Schriftfaktor der Flächen und der Biegelinie (shared/diagrams.js, textScale): Unter 440 px wird das Bild verkleinert
 // gezeigt, die Schrift fiele auf 7 bis 8 px; die Flächen setzen sie dann entsprechend grösser (höchstens 1.4-fach).
-// Im Druck 1.
+// Im Druck und im gespeicherten Bild 1. Die Skizze nimmt denselben Faktor (renderFigure, textScale; SC2-3).
 function drawingTextScale() {
-  if (printing) return 1;
+  if (printing || exportWidth) return 1;
   const inner = figureInner();
   return inner > 0 && inner < 440 ? 440 / inner : 1;
 }
@@ -779,6 +916,7 @@ function drawFigure() {
   if (!state.last) return;
   const figure = renderFigure(state.last.result, state.last.resolved, {
     width: figureWidth(),
+    textScale: drawingTextScale(),
     decimals: state.decimals,
     grid: { show: state.view.grid, step: state.view.step },
     showAngles: state.view.angles,
@@ -1030,7 +1168,7 @@ function applyHighlight() {
     row.classList.toggle('row-sel', selected.has(ref));
     row.classList.toggle('row-hover', hovered.has(ref));
   });
-  // Platz bleibt immer reserviert, damit die Skizze beim Anwählen nicht springt
+  // Der Hinweis liegt über der Zeile „Bedienung“ (app.css): Die Skizze springt beim Anwählen nicht
   $('selectionHint').classList.toggle('is-hidden', !anySelected);
 }
 
@@ -1047,7 +1185,53 @@ function setSelection(list, source) {
   state.selectionSource = next.length ? source : '';
   if (next.length === state.selection.length && next.every((ref, i) => ref === state.selection[i])) return;
   state.selection = next;
+  announceSelection();
   scheduleFigure();
+}
+
+// Satz zur Auswahl für Bildschirmleser (Live-Zeile #figureStatus unter der Skizze, SC2-18): „Lager B, Loslager,
+// x = 6.5 m“, „F1 = 30 kN nach unten, x = 4 m“, „Achspunkt P2, x = 6 m, z = 0 m“. Mehrere: „3 Elemente gewählt“.
+const DIR_TEXT = { down: 'nach unten', up: 'nach oben', left: 'nach links', right: 'nach rechts' };
+
+function selectionText(list) {
+  if (!list.length) return '';
+  if (list.length > 1) return tr`${list.length} Elemente gewählt`;
+  const m = (value) => length(value, state.decimals);
+  const [kind, indexText] = String(list[0]).split(':');
+  const index = Number(indexText);
+  if (kind === 'S') {
+    const s = state.model.supports[index];
+    if (!s) return '';
+    const z = Number.isFinite(s.z) ? `, z = ${m(s.z)} m` : '';
+    return `${tr`Lager ${s.name}`}, ${s.type === 'rolle' ? t('Loslager') : t('Festlager')}, x = ${m(s.x)} m${z}`;
+  }
+  if (kind === 'L') {
+    const l = state.model.loads[index];
+    if (!l) return '';
+    const name = (l.name || '').trim() || autoLabels()[index];
+    const dir = DIR_TEXT[l.dir] ? ` ${t(DIR_TEXT[l.dir])}` : '';
+    if (l.kind === 'q') {
+      const end = Number.isFinite(l.value2) ? ` … ${plain(l.value2)}` : '';
+      return `${name} = ${plain(l.value)}${end} kN/m${dir}, ${tr`von x = ${m(l.x1)} bis ${m(l.x2)} m`}`;
+    }
+    const z = Number.isFinite(l.z) ? `, z = ${m(l.z)} m` : '';
+    return `${name} = ${plain(l.value)} kN${dir}, x = ${m(l.x)} m${z}`;
+  }
+  if (kind === 'P') {
+    const p = state.model.axis[index];
+    return p ? `${tr`Achspunkt P${index + 1}`}, x = ${m(p.x)} m, z = ${m(p.z)} m` : '';
+  }
+  if (kind === 'A') {
+    const element = $('figure').querySelector(`[data-ref="${list[0]}"]`);
+    const ends = element ? (element.getAttribute('data-ends') || '').split(',').map((e) => Number(e.split(':')[1]) + 1) : [];
+    return ends.length === 2 ? tr`Achsabschnitt P${ends[0]}–P${ends[1]}` : '';
+  }
+  return '';
+}
+
+function announceSelection() {
+  const status = $('figureStatus');
+  if (status) status.textContent = selectionText(state.selection);
 }
 
 function clearSelection() {
@@ -1521,6 +1705,7 @@ function nudgeSelection(dx, dz) {
   const before = clone(state.model);
   nudgeSteps(dx, dz);
   flashChanges(before);
+  announceSelection();
 }
 
 function nudgeSteps(dx, dz) {
@@ -1611,7 +1796,7 @@ function closeDimEditor(commit) {
   const { input, info } = dimEditor;
   dimEditor = null;
   input.remove();
-  if (commit) applyDimension(info, parseNumber(input.value));
+  if (commit) applyDimension(info, parseNumber(input.value, 'm'));
 }
 
 function openDimEditor(textElement) {
@@ -1749,7 +1934,7 @@ function setField(target) {
     if (relabel) refreshLoadPlaceholders();
     return;
   }
-  const value = parseNumber(target.value);
+  const value = parseNumber(target.value, fieldUnit(table.id, field, index));
   // z (Last neben der Achse) und der Wert am Ende einer Streckenlast dürfen leer sein; leer heisst „fehlt“ (null),
   // Text „keine gültige Zahl“ (NaN)
   const optional = (field === 'z' && table.id !== 'axisTable') || field === 'value2';
@@ -1763,6 +1948,8 @@ function setField(target) {
     target.classList.remove('invalid');
     item[field] = value;
   }
+  if (target.classList.contains('invalid')) target.setAttribute('aria-invalid', 'true');
+  else target.removeAttribute('aria-invalid');
 }
 
 function addLoad(kind) {
@@ -1940,6 +2127,18 @@ function rememberModel(model, exampleId) {
   return true;
 }
 
+// Eintrag aus „Zuletzt“ nehmen (ein überholter Stand eines anderen Tabs)
+function dropRecent(key) {
+  const list = readRecent();
+  const rest = list.filter((entry) => entry.key !== key);
+  if (rest.length === list.length) return;
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(rest));
+  } catch (error) {
+    // ohne Speicher: nichts zu tun
+  }
+}
+
 function agoText(time) {
   const minutes = Math.round((Date.now() - time) / 60000);
   if (minutes < 1) return t('gerade eben');
@@ -1953,7 +2152,7 @@ function agoText(time) {
 function renderRecent() {
   const list = readRecent();
   $('recentPicker').hidden = !list.length;
-  $('recentSelect').innerHTML = `<option value="">${t('zurückholen …')}</option>`
+  $('recentSelect').innerHTML = `<option value="">${t('Verlauf …')}</option>`
     + list.map((entry, i) => `<option value="${i}">${escapeHtml(entry.title)} · ${agoText(entry.at)}</option>`).join('');
   $('recentSelect').value = '';
 }
@@ -2028,14 +2227,6 @@ function tabFigure(step) {
   return false;
 }
 
-function toast(message, duration = 2600) {
-  const element = $('toast');
-  element.textContent = message;
-  element.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { element.hidden = true; }, duration);
-}
-
 async function copyShareLink() {
   // Der Link geht nur in die Zwischenablage, nicht in die Adresszeile: sonst würde F5 später
   // diesen Stand laden und die inzwischen weitergeführte Arbeit überschreiben.
@@ -2058,40 +2249,46 @@ function saveFile() {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  toast(tr`Als „${name}“ gespeichert.`);
 }
 
-// Skizze (und Flächen) als Bild: ohne Auswahl, Hebelarm und Mauszeiger, immer im hellen Farbschema
+// Skizze (und Flächen) als Bild: ohne Auswahl, Hebelarm und Mauszeiger, immer im hellen Farbschema.
+// Funktionsform von exportImage: Es ruft die Zeichenfunktion mit der festen Breite auf (Skizze und Flächen in
+// EXPORT_WIDTH, Schriftfaktor 1), kopiert sofort und ruft danach restore auf – die gewöhnliche Ansicht kommt zurück,
+// bevor der Browser die Bildbreite zeigt. Das Bild ist so unabhängig von Fensterbreite und Breitbild (SC2-9, BS2-4).
 async function saveImage(format) {
   const root = document.documentElement;
   const theme = root.getAttribute('data-theme');
   const selection = state.selection.slice();
   const name = (state.model.title || 'staticulator').replace(/[^\wäöüÄÖÜ.-]+/g, '_').slice(0, 60) || 'staticulator';
-  // Im Breitbild werden die Zeichnungen für das Bild so breit gezeichnet wie ohne Breitbild: Das Bild bleibt dasselbe.
-  // exportImage kopiert sie gleich beim Aufruf (vor seinem ersten await); danach kommen die Spalten sofort zurück,
-  // ohne dass der Browser die gewöhnliche Ansicht zeigt.
-  const wide = isWide();
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    exportWidth = 0;
+    if (theme) root.setAttribute('data-theme', theme);
+    else root.removeAttribute('data-theme');
+    state.selection = selection;
+    redrawDrawings();
+    drawSelectionLever();
+  };
   try {
     root.setAttribute('data-theme', 'light');
     state.selection = [];
     removeLever();
     hideDiagramCursor();
-    const saving = outsideWide(() => {
-      if (wide) redrawDrawings();
-      else drawFigure();
+    await exportImage(format, (width) => {
+      exportWidth = width;
+      redrawDrawings();
       const svgs = [$('figure').querySelector('svg')];
-      if ($('exportDiagrams').checked) svgs.push(...document.querySelectorAll('#diagrams svg.diagram, #deflectionDiagram:not([hidden]) svg.diagram'));
-      return exportImage(format, svgs, state.model.title, name);
-    }, redrawDrawings);
-    await saving;
+      if ($('exportDiagrams').checked && !$('diagramCard').hidden) svgs.push(...document.querySelectorAll('#diagrams svg.diagram, #deflectionDiagram:not([hidden]) svg.diagram'));
+      return svgs;
+    }, state.model.title, name, { restore });
     toast(format === 'svg' ? t('Bild als SVG gespeichert.') : t('Bild als PNG gespeichert.'));
   } catch (error) {
     toast(error.message || t('Das Bild liess sich nicht speichern.'));
   } finally {
-    if (theme) root.setAttribute('data-theme', theme);
-    state.selection = selection;
-    if (wide) redrawDrawings();
-    else drawFigure();
-    drawSelectionLever();
+    restore();
   }
 }
 
@@ -2146,6 +2343,8 @@ function openFile(file) {
 
 const NICE_STEPS = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000];
 const SCALE_FIELDS = { length: 'scaleLength', force: 'scaleForce', moment: 'scaleMoment' };
+// Einheit je Grösse (Massstab „1 cm ≙ … m“ und Umrechner): „2 m“ oder „5 kN“ im Feld gilt ebenfalls
+const CONVERTER_UNITS = { length: 'm', force: 'kN', moment: 'kNm' };
 
 function niceScale(value, maxCm) {
   if (!(value > 0)) return 1;
@@ -2271,10 +2470,10 @@ function renderScaleCard() {
 function updateConverter() {
   const scales = currentScales();
   const unitScale = { length: scales.length, force: scales.force, moment: scales.moment };
-  const value = parseNumber($('convValue').value);
   const unit = $('convUnit').value;
+  const value = parseNumber($('convValue').value, CONVERTER_UNITS[unit]);
   $('convToPaper').textContent = Number.isFinite(value) ? fixed(value / unitScale[unit], 2) : '–';
-  const paper = parseNumber($('convPaper').value);
+  const paper = parseNumber($('convPaper').value, 'cm');
   $('convFromPaper').textContent = Number.isFinite(paper)
     ? `${fixed(paper * scales.length, 3)} m · ${fixed(paper * scales.force, 2)} kN · ${fixed(paper * scales.moment, 2)} kNm`
     : '–';
@@ -2284,8 +2483,10 @@ function initScaleCard() {
   fillScaleInputs(currentScales(), true);
   for (const [key, id] of Object.entries(SCALE_FIELDS)) {
     $(id).addEventListener('input', () => {
-      const value = parseNumber($(id).value);
+      const value = parseNumber($(id).value, CONVERTER_UNITS[key]);
       $(id).classList.toggle('invalid', !(value > 0));
+      if (value > 0) $(id).removeAttribute('aria-invalid');
+      else $(id).setAttribute('aria-invalid', 'true');
       if (!(value > 0)) return;
       state.view.scale = { ...currentScales(), [key]: value, custom: true };
       storeModel();
@@ -2295,7 +2496,10 @@ function initScaleCard() {
   }
   $('scaleSuggest').addEventListener('click', () => {
     state.view.scale = { ...suggestScales(), custom: false };
-    Object.values(SCALE_FIELDS).forEach((id) => $(id).classList.remove('invalid'));
+    Object.values(SCALE_FIELDS).forEach((id) => {
+      $(id).classList.remove('invalid');
+      $(id).removeAttribute('aria-invalid');
+    });
     fillScaleInputs(state.view.scale, true);
     storeModel();
     renderScaleCard();
@@ -2315,7 +2519,7 @@ function termInfo(key) {
   const f = (value) => fixed(value, state.decimals);
   const name = (text) => String(text).replace('_', '');
   const dirWord = { up: t('nach oben'), down: t('nach unten'), right: t('nach rechts'), left: t('nach links') };
-  const senseText = (moment) => (moment > 0 ? t('dreht im Uhrzeigersinn ↷ → positiv') : t('dreht gegen den Uhrzeigersinn ↶ → negativ'));
+  const senseText = (moment) => (moment > 0 ? t('dreht im Uhrzeigersinn ↻ → positiv') : t('dreht gegen den Uhrzeigersinn ↺ → negativ'));
   // Teil einer Trapezlast: „ (Dreieck)“ bzw. „ (Rechteck)“ hinter dem Namen
   const partText = (part) => (part ? ` (${part === 'tri' ? t('Dreieck') : t('Rechteck')})` : '');
   const pivot = { pivotX: m.pivotX, pivotZ: m.pivotZ, pivotName: m.pivot };
@@ -2395,7 +2599,7 @@ function dimTextWidth(content) {
 
 // Wirkungslinie (gestrichelt), Hebelarm als farbiges Mass (Doppelpfeil mit Plakette auf der Linie), Drehpunkt
 // (Ring mit Hof) und bei gewählter Last der Drehsinn als Bogenpfeil mit dem Moment daneben.
-// Farbe nach Drehsinn wie im Lösungsweg: ↷ blau, ↶ orange (über CSS, auch im Dark Mode).
+// Farbe nach Drehsinn wie im Lösungsweg ([data-rot]): ↻ violett, ↺ grau (über CSS, auch im Dark Mode).
 function drawLever(info) {
   removeLever();
   const svg = $('figure').querySelector('svg');
@@ -2535,7 +2739,7 @@ function drawLever(info) {
       arc();
       const cw = info.sense > 0;
       const f = (value) => fixed(value, state.decimals);
-      const content = `M = ${f(info.force)} · ${length(info.lever, state.decimals)} = ${f(Math.abs(info.moment))} kNm ${cw ? '↷' : '↶'}`;
+      const content = `M = ${f(info.force)} · ${length(info.lever, state.decimals)} = ${f(Math.abs(info.moment))} kNm ${cw ? '↻' : '↺'}`;
       parts.push(placePill(content, momentAt));
     }
   }
@@ -3033,9 +3237,13 @@ function showDerivePanel(kind, x, snap, values, event) {
     panel.classList.remove('compact');
     const where = `x = ${length(x, state.decimals)} m`;
     if (kind === 'V') {
-      panel.innerHTML = `<div class="dp-head">${tr`<b>Querkraft V</b> bei ${where} · Schnitt, alle Kräfte links davon`}</div><div class="dp-sketch figure-box"></div>`
+      // am Handy ohne die kleine Skizze: verkleinert wäre ihre Schrift unlesbar, und die grosse Skizze zeigt den
+      // Schnitt schon (SC2-14, wie BeamSmith BS2-14)
+      const sketch = document.documentElement.clientWidth >= DERIVE_SKETCH_MIN;
+      panel.classList.toggle('wide', sketch);
+      panel.innerHTML = `<div class="dp-head">${tr`<b>Querkraft V</b> bei ${where} · Schnitt, alle Kräfte links davon`}</div>${sketch ? '<div class="dp-sketch figure-box"></div>' : ''}`
         + `<div class="dp-body">${shearDerivation(result, forces, x, side, state.decimals)}</div>`;
-      panel.querySelector('.dp-sketch').appendChild(deriveSketchAt(x, side));
+      if (sketch) panel.querySelector('.dp-sketch').appendChild(deriveSketchAt(x, side));
     } else if (kind === 'W') {
       const ei = Math.round(basis.EI).toLocaleString(locale());
       panel.innerHTML = `<div class="dp-head">${tr`<b>Durchbiegung w</b> bei ${where} · Anteil jeder Last (Überlagerung)${basis.name ? ` · ${escapeHtml(basis.name)}` : ''}, EI = ${ei} kNm²`}</div>`
@@ -3057,6 +3265,9 @@ function showDerivePanel(kind, x, snap, values, event) {
   placeDerivePanel(panel, kind, event);
 }
 
+// Kleine Skizze in der Herleitung von V erst ab dieser Fensterbreite (darunter wäre ihre Schrift zu klein)
+const DERIVE_SKETCH_MIN = 600;
+
 // Kopie der Skizze, rechts vom Schnitt abgedeckt; die Kopie wird nur bei einer neuen Skizze neu gemacht
 function deriveSketchAt(x, side) {
   const source = $('figure').querySelector('svg');
@@ -3067,7 +3278,14 @@ function deriveSketchAt(x, side) {
     copy.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'));
     copy.removeAttribute('id');
     copy.setAttribute('aria-hidden', 'true');
-    copy.querySelectorAll('.hl-layer, .hit-layer, .lever-layer, .drag-ghost, .grip, .grip-node, .grip-mid, .vertex, .pivot-toggle').forEach((element) => element.remove());
+    copy.querySelectorAll('.hl-layer, .hit-layer, .lever-layer, .drag-ghost, .grip, .grip-node, .grip-mid, .vertex, .pivot-toggle, .touch-hit').forEach((element) => element.remove());
+    // ohne Vermassung: Die Skizze ist unten abgeschnitten, Masshilfslinien endeten sonst im Leeren (SC2-14)
+    copy.querySelectorAll('.dim-ext, .dim-line, .dim-tick, .dim-line-color, .dim-tick-color').forEach((element) => element.remove());
+    copy.querySelectorAll('text.dim-text, text[data-dim]').forEach((element) => {
+      const parent = element.parentNode;
+      if (parent && parent !== copy && parent.tagName === 'g' && !parent.hasAttribute('data-ref')) parent.remove();
+      else element.remove();
+    });
     copy.classList.remove('has-sel', 'has-hover', 'dragging', 'lever-focus');
     // nur der Träger mit Lasten, Lagern und Lagerkräften (ohne Vermassung und Kopfzeile): so wird er grösser
     let y1 = Infinity;
@@ -3084,11 +3302,18 @@ function deriveSketchAt(x, side) {
     if (Number.isFinite(y1) && y2 - y1 < full.height - 30) copy.setAttribute('viewBox', `${full.x} ${Math.round(y1 - 16)} ${full.width} ${Math.round(y2 - y1 + 26)}`);
     const cut = document.createElementNS(SVG_NS, 'g');
     cut.setAttribute('class', 'dp-cut');
-    cut.innerHTML = `<rect class="dp-fade"/><line class="dp-cut-line"/><text class="dp-cut-text" text-anchor="middle">${t('Schnitt')}</text>`;
+    cut.innerHTML = `<rect class="dp-fade"/><g class="dp-labels"></g><line class="dp-cut-line"/><text class="dp-cut-text" text-anchor="middle">${t('Schnitt')}</text>`;
     copy.appendChild(cut);
-    deriveSketch = { source, copy };
+    // Beschriftungen über die Abdeckung legen: Sie werden je nach Seite ihres Lagers bzw. ihrer Last ganz gezeigt oder
+    // ganz abgeblendet, nie mitten im Wort (SC2-14)
+    const labelLayer = cut.querySelector('.dp-labels');
+    const labels = [...copy.querySelectorAll('g.lbl[data-ref]')].map((element) => {
+      labelLayer.appendChild(element);
+      return { element, ref: element.getAttribute('data-ref') };
+    });
+    deriveSketch = { source, copy, labels };
   }
-  const { copy } = deriveSketch;
+  const { copy, labels } = deriveSketch;
   const vb = copy.viewBox.baseVal;
   const cx = layout.X(x) + (side === 'right' ? 3 : -3);
   const beamY = state.top + (layout.zmax - state.last.forces.z0) * layout.scale;
@@ -3097,14 +3322,35 @@ function deriveSketchAt(x, side) {
   rect.setAttribute('y', vb.y);
   rect.setAttribute('width', Math.max(0, vb.x + vb.width - cx));
   rect.setAttribute('height', vb.height);
+  // Seite eines Elements nach seiner Lage im System (aufgelöste Werte): links vom Schnitt (zählt mit) oder rechts
+  // davon (abgeblendet). Am Anfang (side 'right') und an einer Einzelkraft (side 'both') zählen Kräfte genau an der
+  // Stelle mit. Streckenlasten zählen ab ihrem Anfang.
+  const resolved = state.last.resolved || {};
+  const startOf = (ref) => {
+    const [kind, index] = String(ref).split(':');
+    const n = Number(index);
+    if (kind === 'S') return ((resolved.supports || [])[n] || {}).x;
+    if (kind !== 'L') return null;
+    const point = (resolved.points || []).find((item) => item.source === n);
+    if (point) return point.x;
+    const q = (resolved.qloads || []).find((item) => item.source === n);
+    return q ? Math.min(q.x1, q.x2) : null;
+  };
+  for (const { element, ref } of labels) {
+    const start = startOf(ref);
+    const right = Number.isFinite(start) && (side === 'left' ? start > x - 1e-9 : start > x + 1e-9);
+    element.classList.toggle('dp-faded', right);
+  }
+  // Schnittlinie über und unter dem Träger; „Schnitt“ unter dem unteren Ende (dort liegt keine Lastbeschriftung)
   const cutLine = copy.querySelector('.dp-cut-line');
+  const lineBottom = Math.min(vb.y + vb.height - 16, beamY + 44);
   cutLine.setAttribute('x1', cx);
   cutLine.setAttribute('x2', cx);
-  cutLine.setAttribute('y2', Math.min(vb.y + vb.height, beamY + 44));
+  cutLine.setAttribute('y1', Math.max(vb.y + 4, beamY - 44));
+  cutLine.setAttribute('y2', lineBottom);
   const cutText = copy.querySelector('.dp-cut-text');
   cutText.setAttribute('x', Math.min(vb.x + vb.width - 24, Math.max(vb.x + 24, cx)));
-  cutText.setAttribute('y', Math.max(vb.y + 11, beamY - 50));
-  cutLine.setAttribute('y1', Math.max(vb.y + 14, beamY - 44));
+  cutText.setAttribute('y', lineBottom + 12);
   return copy;
 }
 
@@ -3232,30 +3478,6 @@ function initTermHover() {
   window.addEventListener('scroll', () => { if (activeTerm) showFigurePeek(); }, { passive: true });
 }
 
-// ---------- Farbschema ----------
-
-const THEME_KEY = 'staticulator-theme';
-const THEME_ORDER = ['auto', 'light', 'dark'];
-// Beschriftung nur markiert (Modulebene, vor der Wahl der Sprache), übersetzt in applyTheme
-const THEME_LABELS = { auto: t_('◐ Auto'), light: t_('☀ Hell'), dark: t_('☾ Dunkel') };
-let themeMemory = 'auto';
-
-function themeChoice() {
-  try {
-    const stored = localStorage.getItem(THEME_KEY);
-    return THEME_ORDER.includes(stored) ? stored : themeMemory;
-  } catch (error) {
-    return themeMemory;
-  }
-}
-
-function applyTheme(choice) {
-  themeMemory = choice;
-  const dark = choice === 'dark' || (choice === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  $('themeButton').textContent = t(THEME_LABELS[choice] || THEME_LABELS.auto);
-}
-
 // ---------- Cursor-Koordinaten (Haken „Koordinaten“) ----------
 
 function hideCursorCoords() {
@@ -3312,7 +3534,17 @@ function renderCursorLayer() {
 
 function init() {
   const select = $('exampleSelect');
-  select.innerHTML = `<option value="">${t('– eigenes System –')}</option>` + EXAMPLES.map((e) => `<option value="${e.id}">${escapeHtml(t(e.title))}</option>`).join('');
+  // Beispiele in Gruppen (Übungen, weitere), wie in den anderen Apps
+  const option = (e) => `<option value="${e.id}">${escapeHtml(t(e.title))}</option>`;
+  select.innerHTML = `<option value="">${t('– eigenes System –')}</option>`
+    + EXAMPLE_GROUPS.map((group) => `<optgroup label="${escapeHtml(t(group.label))}">${EXAMPLES.filter((e) => e.group === group.id).map(option).join('')}</optgroup>`).join('')
+    + EXAMPLES.filter((e) => !EXAMPLE_GROUPS.some((group) => group.id === e.group)).map(option).join('');
+  // Kopfzeile (am Handy „☰ Menü“, beim Blättern bleibt nur die Knopfzeile) vor dem Messen der Schriftgrösse
+  initHeader();
+  // Auswahlhinweis über der Skizze: auf Touch-Geräten ohne Esc; der ganze Text auch als Tooltip (die Zeile kürzt mit …)
+  const hint = $('selectionHint');
+  if (window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches) hint.textContent = t('Masse nur für die Auswahl · daneben tippen zeigt alle');
+  hint.title = hint.textContent;
 
   const initial = initialModel();
   state.model = initial.model;
@@ -3346,7 +3578,8 @@ function init() {
   state.view.explain = solMode === 'explain';
   // Schriftgrösse (A− 100 % A+): Skizze und Diagramme neu zeichnen, weil sich die Breite ändert
   initZoom($('zoomControl'), () => scheduleUpdate());
-  initLangSwitch($('langControl'));
+  // Sprache: Seite neu laden; speichert der Browser nichts, reist das System in der Adresse mit (BS2-2)
+  initLangSwitch($('langControl'), { link: () => `#m=${encodeModel(state.model)}` });
   initJumpBar();
   // Breitbild (js/wide.js): Skizze, Flächen und Biegelinie gleich in der neuen Spaltenbreite zeichnen
   initWide({ onLayout: redrawDrawings, toast });
@@ -3424,7 +3657,7 @@ function init() {
       const item = row && target.matches(POSITION_FIELDS)
         ? (target.closest('#supportTable') ? state.model.supports : state.model.loads)[Number(row.dataset.index)]
         : null;
-      const typed = parseNumber(target.value);
+      const typed = parseNumber(target.value, 'm');
       const clipped = item && Number.isFinite(typed) && Number.isFinite(item[target.dataset.field]) && Math.abs(item[target.dataset.field] - typed) > 1e-9;
       if (moved.length || clipped) {
         toast(spanMessage(moved.length ? moved : [{ kind: target.closest('#supportTable') ? 'support' : 'load', index: Number(row.dataset.index) }]), 5000);
@@ -3529,22 +3762,8 @@ function init() {
     hideCursorCoords();
   });
 
-  // Farbschema: Auto (folgt dem System), Hell, Dunkel
-  applyTheme(themeChoice());
-  $('themeButton').addEventListener('click', () => {
-    const next = THEME_ORDER[(THEME_ORDER.indexOf(themeChoice()) + 1) % THEME_ORDER.length];
-    try {
-      localStorage.setItem(THEME_KEY, next);
-    } catch (error) {
-      // ohne Speicher gilt die Wahl nur bis zum Neuladen
-    }
-    applyTheme(next);
-  });
-  if (window.matchMedia) {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-      if (themeChoice() === 'auto') applyTheme('auto');
-    });
-  }
+  // Farbschema: Auto (folgt dem System), Hell, Dunkel – gemeinsam mit den anderen Apps (shared/ui-prefs.js)
+  initTheme($('themeButton'), { own: 'staticulator-theme' });
   document.addEventListener('keydown', (event) => {
     // Esc beim Ziehen: zurück auf die alte Lage
     if (event.key === 'Escape' && drag) {
@@ -3599,7 +3818,7 @@ function init() {
     }
   });
   // Neue Kartenbreite (Fenstergrösse, Bildlaufleiste): Skizze und Diagramme 1:1 neu zeichnen. Beim Ziehen am Griff
-  // des Breitbilds werden die Zeichnungen nur gestreckt; neu gezeichnet wird beim Loslassen (js/wide.js onLayout).
+  // des Breitbilds zeichnet js/wide.js selbst neu (onLayout, einmal je Bild).
   if (window.ResizeObserver) {
     let lastWidth = figureWidth();
     new ResizeObserver(() => {
@@ -3753,6 +3972,7 @@ function init() {
     history.replaceState(null, '', location.pathname + location.search);
     renderInputs();
     update();
+    toast(t('Neu angefangen. ↶ holt den bisherigen Stand zurück.'), 4000);
   });
   $('undoButton').addEventListener('click', () => stepHistory(true));
   $('redoButton').addEventListener('click', () => stepHistory(false));
@@ -3783,26 +4003,70 @@ function init() {
     $('printName').classList.toggle('blank', !name);
     $('printDate').textContent = new Date().toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' });
   });
+  // Link im offenen Tab (Adresszeile, Lesezeichen): Der Link bekommt einen eigenen Verlaufseintrag mit beiden
+  // Ständen (ohne #m= in der Adresse, sonst lüde F5 später wieder den Link). „Zurück“ holt beim ersten Mal das
+  // System von vorher, „Vor“ wieder das aus dem Link (BS2-24).
+  let linkBack = null;
+  const showSystem = (model) => {
+    cancelDrag();
+    rememberCurrent();
+    state.model = model;
+    resetSteps();
+    state.exampleId = '';
+    clearSelection();
+    // ein anderes System: Hinweis und Originalfoto eines früheren Foto-Imports gehören nicht mehr dazu
+    resetImport();
+    renderInputs();
+    update();
+  };
   window.addEventListener('hashchange', () => {
     const hash = location.hash.replace(/^#/, '');
     if (!hash.startsWith('m=')) return;
-    history.replaceState(null, '', location.pathname + location.search);
     try {
       const linked = decodeModel(hash.slice(2));
-      cancelDrag();
-      rememberCurrent();
-      state.model = linked;
-      resetSteps();
-      state.exampleId = '';
-      clearSelection();
-      // ein anderes System: Hinweis und Originalfoto eines früheren Foto-Imports gehören nicht mehr dazu
-      resetImport();
-      renderInputs();
-      update();
+      const before = encodeModel(state.model);
+      history.replaceState({ scLink: hash.slice(2), scBefore: before }, '', location.pathname + location.search);
+      linkBack = before;
+      showSystem(linked);
+      toast(t('Link geöffnet. Dein bisheriges System liegt unter „Zuletzt“.'), 5000);
     } catch (error) {
+      history.replaceState(null, '', location.pathname + location.search);
       toast(t('Der Link enthält kein gültiges System.'));
     }
   });
+  window.addEventListener('popstate', (event) => {
+    // ein neuer Link im selben Tab kommt erst als popstate, dann als hashchange: den erledigt hashchange
+    if (location.hash.startsWith('#m=')) return;
+    const entry = event.state;
+    try {
+      if (entry && entry.scLink) {
+        linkBack = entry.scBefore || null;
+        showSystem(decodeModel(entry.scLink));
+        toast(t('Wieder das System aus dem Link.'));
+      } else if (linkBack) {
+        const before = decodeModel(linkBack);
+        linkBack = null;
+        showSystem(before);
+        toast(t('Zurück: wieder das System von vor dem Link. Das aus dem Link liegt unter „Zuletzt“.'), 5000);
+      }
+    } catch (error) {
+      linkBack = null;
+    }
+  });
+  watchOtherTabs();
+  // Offline-Speicher und Hinweis auf neue Versionen (nur auf der Website)
+  initServiceWorker();
+  // Sprunglinks „Zur Skizze“ und „Zum Ergebnis“ (erste Elemente der Seite, nur mit Tab sichtbar, SC2-18 wie BS2-19):
+  // ohne #-Eintrag in der Adresse; das Ziel bekommt den Fokus, Tab geht von dort weiter
+  document.querySelectorAll('.skip-link[data-skip]').forEach((link) => link.addEventListener('click', (event) => {
+    event.preventDefault();
+    const target = $(link.dataset.skip);
+    if (!target) return;
+    const focusTarget = target.id === 'figure' ? target : target.querySelector('h2') || target;
+    if (!focusTarget.hasAttribute('tabindex')) focusTarget.setAttribute('tabindex', '-1');
+    target.scrollIntoView({ block: target.id === 'figure' ? 'center' : 'start' });
+    focusTarget.focus({ preventScroll: true });
+  }));
 }
 
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);

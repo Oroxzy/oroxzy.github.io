@@ -5,7 +5,7 @@
 // die erste Position aus einer Kandidatenliste, die nichts überdeckt.
 // Ziehbare Elemente tragen data-drag="art:index" (siehe app.js).
 import { axisZAt, isNum } from './statik.js';
-import { label, measure, escapeHtml } from '../shared/format.js';
+import { label, measure, indexName, indexParts, svgIndexText } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
 import { t, tr } from '../shared/i18n.js';
 
@@ -98,17 +98,12 @@ function textSvg(x, y, content, options = {}) {
   const color = options.color || COLORS.text;
   const weight = options.weight ? ` font-weight="${options.weight}"` : '';
   const extra = options.attrs || '';
-  return `<text x="${r(x)}" y="${r(y)}" text-anchor="${anchor}" font-size="${size}" fill="${color}"${weight}${extra} paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">${richText(content, size)}</text>`;
+  return `<text x="${r(x)}" y="${r(y)}" text-anchor="${anchor}" font-size="${size}" fill="${color}"${weight}${extra} paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">${svgIndexText(content, size, INDEX_RATIO)}</text>`;
 }
 
-// Name mit Index tiefgestellt: „F_A = 85.00 kN“ → F mit kleinem A.
-function richText(content, size) {
-  const match = String(content).match(/^([^\s_=]+)_([^\s=]+)(.*)$/);
-  if (!match) return escapeHtml(content);
-  const shift = r(size * 0.28);
-  return `${escapeHtml(match[1])}<tspan dy="${shift}" font-size="${r(size * 0.78)}">${escapeHtml(match[2])}</tspan>`
-    + `<tspan dy="${-shift}">${escapeHtml(match[3])}</tspan>`;
-}
+// Name mit Index tiefgestellt (shared/format.js svgIndexText, gleich wie BeamSmith): „F_A = 85.00 kN“ → F mit kleinem
+// A. Index etwas kleiner als die Schrift: bei 12 px (am Handy und am Desktop gleich gross gezeigt) noch 10 px (SC2-3)
+const INDEX_RATIO = 0.84;
 
 // ---------- Kollisionsfreie Beschriftung ----------
 
@@ -178,11 +173,20 @@ function textWidth(content, size, weight) {
     if (!measureContext) measureContext = document.createElement('canvas').getContext('2d');
     if (measureContext) {
       measureContext.font = `${weight || 400} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-      return measureContext.measureText(String(content).replace('_', '')).width;
+      // tiefgestellter Index in kleinerer Schrift (svgIndexText)
+      const parts = indexParts(content);
+      if (!parts) return measureContext.measureText(String(content)).width;
+      return measureContext.measureText(parts[0] + parts[2]).width + measureContext.measureText(parts[1]).width * INDEX_RATIO;
     }
   }
-  return String(content).length * size * (weight ? 0.6 : 0.56);
+  const parts = indexParts(content);
+  const length = parts ? parts[0].length + parts[2].length + parts[1].length * INDEX_RATIO : String(content).length;
+  return length * size * (weight ? 0.6 : 0.56);
 }
+
+// Schriftfaktor der Beschriftungen (renderFigure, options.textScale, wie BeamSmith): Am Handy wird die Skizze
+// verkleinert gezeigt; damit Werte dort nicht auf 7 bis 9 px fallen, stehen sie im Bild grösser (1 bis 1.4, SC2-3)
+let fontScale = 1;
 
 function createPlacer(width, height, minY = 0) {
   const boxes = [];
@@ -232,7 +236,7 @@ function createPlacer(width, height, minY = 0) {
     // Sicherheitsnetz: Text liegt nie auf Text. Überdeckt die beste Stelle noch eine andere Beschriftung,
     // wird rund um die Kandidaten nach einer Stelle ohne Textüberdeckung gesucht.
     place(content, candidates, options = {}) {
-      const size = options.size || 13;
+      const size = (options.size || 13) * fontScale;
       const w = textWidth(content, size, options.weight) + 6;
       const textHit = (rect) => boxes.reduce((sum, b) => sum + (b.text ? overlap(rect, b) : 0), 0);
       const outside = (rect) => rect.x1 < 2 || rect.x2 > width - 2 || rect.y1 < minY + 2 || rect.y2 > height - 2;
@@ -261,7 +265,7 @@ function createPlacer(width, height, minY = 0) {
         if (found) best = found;
       }
       boxes.push({ ...best.rect, x1: best.rect.x1 - 3, x2: best.rect.x2 + 3, y1: best.rect.y1 - 2, y2: best.rect.y2 + 2, weight: 1, text: true });
-      const text = textSvg(best.c.x, best.c.y, content, { ...options, anchor: best.c.anchor || 'middle' });
+      const text = textSvg(best.c.x, best.c.y, content, { ...options, size, anchor: best.c.anchor || 'middle' });
       return options.ref ? `<g class="lbl" data-ref="${options.ref}">${text}</g>` : text;
     },
   };
@@ -304,6 +308,7 @@ function axisExtremeZ(axis, x1, x2, wantMax) {
 export function renderFigure(result, resolved, options = {}) {
   // Beim Ziehen bleibt der Massstab fest (options.layout), sonst folgt ein Achspunkt nicht dem Zeiger
   const layout = options.layout || computeLayout(resolved, options.width);
+  fontScale = Number.isFinite(options.textScale) ? Math.min(1.4, Math.max(1, options.textScale)) : 1;
   const { X } = layout;
   const decimals = options.decimals ?? 2;
   // Halbe Breite eines Lagersymbols in Metern: so nah gilt etwas als „am Lager“.
@@ -364,7 +369,7 @@ export function renderFigure(result, resolved, options = {}) {
     return stackBottom(p.x, p.dir === 'down' ? 'down' : 'up');
   };
   // Abstand vom Lagerpunkt bis unter alles, was unter dem Lager liegt (Symbol, Lastblöcke,
-  // aufwärts wirkende Lastpfeile): dort beginnt der Stapel der Auflagerreaktionen.
+  // aufwärts wirkende Lastpfeile): dort beginnt der Stapel der Lagerkräfte.
   const supportBase = (s) => {
     const hanging = s.z > s.axisZ + 1e-9;
     const onAxis = Math.abs(s.z - s.axisZ) <= 1e-9;
@@ -404,6 +409,8 @@ export function renderFigure(result, resolved, options = {}) {
     if (hanging) needUp(s.z, extent);
     else needDown(s.z, extent);
   }
+  // Ohne Lasten klebte der Träger direkt unter der Legende „Drehpunkt (DP)“: oben mindestens 40 px Luft (SC2-21)
+  if (!resolved.points.length && !resolved.qloads.length) needAbove = Math.max(needAbove, 40);
   const naturalTop = 44 + needAbove;
   const top = Number.isFinite(options.top) ? options.top : naturalTop;
   // Beim Ziehen bleibt die Lage fest (options.top). Braucht der Inhalt oben mehr Platz, wächst die
@@ -423,21 +430,25 @@ export function renderFigure(result, resolved, options = {}) {
   shapes.push(arrowSvg(18, 34, 50, 34, COLORS.muted, 1.4, 7), textSvg(56, 38, 'x', { anchor: 'start', size: 12, color: COLORS.muted }));
   shapes.push(arrowSvg(18, 34, 18, 6, COLORS.muted, 1.4, 7), textSvg(26, 14, 'z', { anchor: 'start', size: 12, color: COLORS.muted }));
   placer.box(8, 0, 70, 44);
+  // Legende des Drehpunkts (anklickbar) mit dem Schriftfaktor wie die übrigen Beschriftungen: am Handy sonst unter
+  // 9 px (SC2-3). Die Kopfzeile ist 44 hoch; 12 · 1.4 passt mit der Grundlinie 34 hinein.
+  const legendEnd = 84 + 216 * fontScale;
   if (pivotName) {
     // Klick auf die Legende wechselt den Drehpunkt (siehe app.js)
     const pivotText = tr`Drehpunkt (DP): Lager ${pivotName}`;
+    const size = 12 * fontScale;
     shapes.push(`<g class="pivot-toggle" data-pivot-toggle="1"><title>${t('Klicken: Drehpunkt wechseln')}</title>`
-      + `<rect x="82" y="18" width="250" height="24" rx="6" fill="transparent"/>`
+      + `<rect x="82" y="18" width="${r(250 * fontScale)}" height="24" rx="6" fill="transparent"/>`
       + `<circle cx="92" cy="30" r="5" fill="#ffffff" stroke="${COLORS.pivot}" stroke-width="2"/>`
-      + textSvg(102, 34, pivotText, { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600 })
-      + textSvg(102 + 7 * pivotText.length + 6, 34, '⇄', { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600, attrs: ' class="pivot-swap"' })
+      + textSvg(102, 34, pivotText, { anchor: 'start', size, color: COLORS.pivot, weight: 600 })
+      + textSvg(102 + (7 * pivotText.length + 6) * fontScale, 34, '⇄', { anchor: 'start', size, color: COLORS.pivot, weight: 600, attrs: ' class="pivot-swap"' })
       + '</g>');
-    placer.box(84, 18, 300, 42, 1, 0, true);
+    placer.box(84, 18, legendEnd, 42, 1, 0, true);
   }
   if (paper) {
     const ratio = Math.round(paper.length * 100 * 1000) / 1000;
     const legend = tr`Massstab 1:${ratio}  ·  1 cm ≙ ${paper.force} kN`;
-    const legendX = pivotName ? 300 : 84;
+    const legendX = pivotName ? legendEnd : 84;
     shapes.push(textSvg(legendX, 34, legend, { anchor: 'start', size: 12, color: COLORS.text, weight: 600 }));
     placer.box(legendX - 4, 18, legendX + 260, 42, 1, 0, true);
   }
@@ -608,7 +619,7 @@ export function renderFigure(result, resolved, options = {}) {
     supportGeometry.push({ s, index: i, x, y, hanging, dirSign });
   });
 
-  // Auflagerreaktionen als Stapel unter dem Lager: Vertikal- und Horizontalkomponente
+  // Lagerkräfte als Stapel unter dem Lager: Vertikal- und Horizontalkomponente
   // gehen vom selben Punkt aus (Ecke), die Horizontalkomponente zur Aussenseite.
   const reactionArrows = [];
   if (reactions) {
@@ -832,7 +843,7 @@ export function renderFigure(result, resolved, options = {}) {
   // auf der Innenseite des senkrechten Pfeils, so bleibt der Stapel am Lager kompakt.
   const reactionSize = { size: 12, color: COLORS.reaction, weight: 600 };
   for (const a of reactionArrows.filter((item) => item.kind === 'x')) {
-    const content = `${a.rx.name}x = ${label(Math.abs(a.rx.Rx), decimals)} kN${cmText(a.rx.Rx)}`;
+    const content = `${a.rx.name}_x = ${label(Math.abs(a.rx.Rx), decimals)} kN${cmText(a.rx.Rx)}`;
     const midX = (a.x1 + a.x2) / 2;
     const outerEnd = a.outerSide > 0 ? a.x2 : a.x1;
     // bündig neben dem senkrechten Reaktionspfeil am Lager, damit die Zahl ihn nicht überdeckt
@@ -851,7 +862,7 @@ export function renderFigure(result, resolved, options = {}) {
     ], { ...reactionSize, ref: a.ref }));
   }
   for (const a of reactionArrows.filter((item) => item.kind === 'z')) {
-    const content = `${a.rx.name}z = ${label(Math.abs(a.rx.Rz), decimals)} kN${cmText(a.rx.Rz)}`;
+    const content = `${a.rx.name}_z = ${label(Math.abs(a.rx.Rz), decimals)} kN${cmText(a.rx.Rz)}`;
     const mid = (a.y1 + a.y2) / 2 + 4;
     const end = a.y2 + a.dirSign * 16 + (a.dirSign < 0 ? 8 : 0);
     const inner = -a.outerSide;
@@ -867,8 +878,8 @@ export function renderFigure(result, resolved, options = {}) {
   for (const b of qBlocks) {
     // Trapezlast: Wert am Anfang … Wert am Ende
     const content = b.q.trapez
-      ? `${b.q.label} = ${label(b.q.value, decimals)} … ${label(b.q.value2, decimals)} kN/m`
-      : `${b.q.label} = ${label(b.q.value, decimals)} kN/m`;
+      ? `${indexName(b.q.label)} = ${label(b.q.value, decimals)} … ${label(b.q.value2, decimals)} kN/m`
+      : `${indexName(b.q.label)} = ${label(b.q.value, decimals)} kN/m`;
     const center = (b.x1 + b.x2) / 2;
     const above = b.yTop - 6;
     const belowY = b.yTop + b.h + 15;
@@ -892,7 +903,7 @@ export function renderFigure(result, resolved, options = {}) {
 
   // Einzellasten
   for (const { p, tail, tip } of pointArrows) {
-    const content = `${p.label} = ${label(p.value, decimals)} kN${cmText(p.value)}`;
+    const content = `${indexName(p.label)} = ${label(p.value, decimals)} kN${cmText(p.value)}`;
     let candidates;
     if (p.dir === 'down') {
       candidates = [
@@ -1092,6 +1103,6 @@ export function renderFigure(result, resolved, options = {}) {
     // für den Hebelarm (app.js): Höhe der Masskette und Unterkante des Gezeichneten an einer Stelle x [m]
     dimY,
     lowestAt,
-    svg: `<svg class="figure" viewBox="0 ${r(viewTop)} ${layout.width} ${r(height - viewTop)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t('Systemskizze mit Lasten und Auflagerreaktionen')}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${defs}${gridParts.join('')}${shapes.map(drawShape).join('')}${guides.join('')}${labels.join('')}${handles.join('')}</svg>`,
+    svg: `<svg class="figure" viewBox="0 ${r(viewTop)} ${layout.width} ${r(height - viewTop)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t('Systemskizze mit Lasten und Lagerkräften')}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${defs}${gridParts.join('')}${shapes.map(drawShape).join('')}${guides.join('')}${labels.join('')}${handles.join('')}</svg>`,
   };
 }

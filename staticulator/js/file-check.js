@@ -55,6 +55,6 @@ export function droppedText(report) {
   add(r.points, t('1 Achspunkt'), tr`${r.points} Achspunkte`);
   add(r.values, t('1 Wert (keine Zahl)'), tr`${r.values} Werte (keine Zahlen)`);
   add(r.dirs, t('1 unbekannte Richtung (↓ angenommen)'), tr`${r.dirs} unbekannte Richtungen (↓ angenommen)`);
-  add(r.types, t('1 unbekannte Lagerart (Gelenklager angenommen)'), tr`${r.types} unbekannte Lagerarten (Gelenklager angenommen)`);
+  add(r.types, t('1 unbekannte Lagerart (Festlager angenommen)'), tr`${r.types} unbekannte Lagerarten (Festlager angenommen)`);
   return parts.join(', ');
 }

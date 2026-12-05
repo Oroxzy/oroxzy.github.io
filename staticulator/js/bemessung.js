@@ -277,6 +277,6 @@ export function findSteelBeam(profiles, options, extraCheck) {
   return null;
 }
 
-// Holzträger b × h (mm): W = b·h²/6, tau = 1.5·V/(b·h); Querdruck am Auflager; grösste Spannweite eines
+// Holzträger b × h (mm): W = b·h²/6, tau = 1.5·V/(b·h); Querdruck am Lager; grösste Spannweite eines
 // Einfeldträgers – alles in shared/beam-check.js (gleich in BeamSmith Web)
 export { timberBeam, timberBearing, maxSpan };

@@ -44,8 +44,8 @@ export function beamWhy(title, x) {
         ? tr`Für die Biegung zählt der grösste Betrag von M – beim Einfeldträger das Feldmoment, beim Durchlaufträger oft das Stützmoment über einem Innenlager (Zug oben), beim Kragarm das Moment an der Einspannung bzw. über dem Lager. Hier |M|<sub>max</sub> = ${kn(Math.abs(a.M))} kNm bei x = ${f(a.xM, 2)} m.`
         : t('Für die Biegung zählt der grösste Betrag von M – beim Einfeldträger das Feldmoment, beim Durchlaufträger oft das Stützmoment über einem Innenlager, beim Kragarm das Moment an der Einspannung. Hier sind M<sub>d</sub> und V<sub>d</sub> von Hand eingegeben.'),
       fromSystem && Number.isFinite(a.V)
-        ? tr`Für den Schub der grösste Betrag von V, meist direkt am Auflager: hier |V|<sub>max</sub> = ${kn(Math.abs(a.V))} kN bei x = ${f(a.xV, 2)} m.`
-        : t('Für den Schub der grösste Betrag von V, meist direkt am Auflager.'),
+        ? tr`Für den Schub der grösste Betrag von V, meist direkt am Lager: hier |V|<sub>max</sub> = ${kn(Math.abs(a.V))} kN bei x = ${f(a.xV, 2)} m.`
+        : t('Für den Schub der grösste Betrag von V, meist direkt am Lager.'),
       `${t('Lasten für die Tragsicherheit: q<sub>d</sub> = 1.35·g<sub>k</sub> + 1.5·q<sub>k</sub>. Sind im System schon Bemessungswerte eingegeben, bleibt γ<sub>F</sub> = 1.')}${Math.abs(gamma - 1) > 1e-9 ? ` ${tr`Hier γ<sub>F</sub> = ${f(gamma, 2)}: Die Lasten oben gelten als charakteristisch.`}` : ''}`,
       ...app(x.loadNote),
     ]);
@@ -71,7 +71,7 @@ export function beamWhy(title, x) {
       x.sls
         ? t('Die Durchbiegung zählt hier auch für die Wahl des Querschnitts („… auch nach Durchbiegung wählen“).')
         : t('Für die Wahl des Querschnitts zählt die Durchbiegung erst mit dem Haken „… auch nach Durchbiegung wählen“; im Nachweis steht sie immer.'),
-      steel ? '' : t('Der Querdruck am Auflager bestimmt den Querschnitt nicht: Er hat eine eigene Nachweiszeile. Reicht die Auflagerlänge nicht, braucht es ein längeres Auflager.'),
+      steel ? '' : t('Der Querdruck am Lager bestimmt den Querschnitt nicht: Er hat eine eigene Nachweiszeile. Reicht die Auflagerlänge nicht, muss der Balken länger aufliegen.'),
       ...app(x.list),
       t(NOT_CHECKED_BEAM),
     ]);
@@ -137,12 +137,12 @@ export function beamWhy(title, x) {
   }
   if (key === 'Schub') {
     return why(t('Warum der Faktor 1.5?'), [
-      t('Im Rechteck ist die Schubspannung parabelförmig verteilt: in der Mitte 1.5-mal so gross wie V/A. V<sub>d</sub> nimmt man am Auflager.'),
+      t('Im Rechteck ist die Schubspannung parabelförmig verteilt: in der Mitte 1.5-mal so gross wie V/A. V<sub>d</sub> nimmt man am Lager.'),
     ]);
   }
   if (key.startsWith('Querdruck')) {
     return why(t('Warum Querdruck?'), [
-      t('Quer zur Faser ist Holz weich: Am Auflager drückt die Auflagerkraft auf die Fläche b·l<sub>A</sub>. Bei Holzbalken ist dieser Nachweis immer zu führen.'),
+      t('Quer zur Faser ist Holz weich: Am Lager drückt die Lagerkraft auf die Fläche b·l<sub>A</sub>. Bei Holzbalken ist dieser Nachweis immer zu führen.'),
       t('Daraus die nötige Auflagerlänge l<sub>A</sub> = A<sub>d</sub>/(b·f<sub>c,90,d</sub>) – oder bei gegebener Auflagerlänge die Mindestbreite b<sub>min</sub> = A<sub>d</sub>/(l<sub>A</sub>·f<sub>c,90,d</sub>). Beim Durchlaufträger trägt das Innenlager meist am meisten.'),
     ]);
   }

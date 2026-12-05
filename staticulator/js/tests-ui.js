@@ -1,12 +1,12 @@
 // Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
-// (js/photo-task.js), Griff des Breitbilds (js/wide.js)
+// (js/photo-task.js), Griff des Breitbilds (js/wide.js), Gruppen der Beispielauswahl (js/examples.js)
 import { parseFileText, looksLikeModel, beamSmithFile, droppedText } from './file-check.js';
-import { emptyModel, EXAMPLES, deletionPlan } from './examples.js';
+import { emptyModel, EXAMPLES, EXAMPLE_GROUPS, deletionPlan } from './examples.js';
 import { isPhotoTask, photoTaskModel } from './photo-task.js';
 import { solve, internalForces, resolveModel } from './statik.js';
 import { computeLayout } from './figure.js';
 import { renderDiagrams } from '../shared/diagrams.js';
-import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN } from './wide.js';
+import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN } from './wide.js';
 
 // Entf in der Skizze (wie BeamSmith Web, Prüfrunde 05.12.): welche Lasten der Auswahl gelöscht werden (examples.js)
 export function deleteChecks() {
@@ -38,7 +38,10 @@ export function diagramChecks() {
   const sizes = (svg) => [...svg.matchAll(/font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
   const heights = (svg) => [...svg.matchAll(/viewBox="0 0 [\d.]+ ([\d.]+)"/g)].map((m) => Number(m[1]));
   add(Math.min(...sizes(big)) >= 14.7 - 1e-9 && Math.min(...sizes(plain)) === 10.5, `Faktor 1.4: kleinste Schrift ${Math.min(...sizes(big))} statt ${Math.min(...sizes(plain))} (bei 0.7-fach verkleinertem Bild rund 10 px)`);
-  add(same(heights(big), heights(plain).map((h, i) => (i ? 294 + 26 : 294))) && big.includes('dg-scaled'), `Bild höher: ${heights(plain).join('/')} → ${heights(big).join('/')}, Klasse dg-scaled (CSS lässt den Untertitel dann in Ruhe)`);
+  // Faktor 1.4: 1.4-fache Höhe und dazu der Kopf 18 · 1.4 = 25.2 (SC2-23), die Fläche beginnt um so viel tiefer
+  const bases = (svg) => [...svg.matchAll(/data-base="([\d.]+)"/g)].map((m) => Number(m[1]));
+  add(same(heights(big), heights(plain).map((h, i) => (i ? 294 + 26 : 294) + 25.2)) && big.includes('dg-scaled'), `Bild höher: ${heights(plain).join('/')} → ${heights(big).join('/')}, Klasse dg-scaled (CSS lässt den Untertitel dann in Ruhe)`);
+  add(bases(big).length === 2 && bases(big).every((b, i) => Math.abs(b - (bases(plain)[i] * 1.4 + 25.2)) < 0.15), `Achse mit Faktor 1.4 tiefer: ${bases(plain).join('/')} → ${bases(big).join('/')}`);
   add(renderDiagrams(forces, layout, result, 2, { textScale: 3 }) === big && renderDiagrams(forces, layout, result, 2, { textScale: 0.5 }) === plain, 'Faktor begrenzt auf 1 bis 1.4');
   const zero = plain.match(/<rect class="dg-paper"[^>]*\/><text[^>]*>V = 0 bei x = [^<]*<\/text>/);
   add(zero, `„V = 0 bei x“ auf einer Fläche in Papierfarbe${zero ? '' : ' – fehlt'}`);
@@ -109,6 +112,36 @@ export function wideChecks() {
   add(shownSplit(480, 402) === 0.544 && shownSplit(582, 400) === 0.593 && shownSplit(100, 900) === SPLIT_MIN && shownSplit(0, 400) === null && shownSplit(500, undefined) === null,
     'Anteil für aria-valuenow aus den gezeigten Spaltenbreiten (480/402: 54 %), begrenzt auf 25–75 %');
   add(stepSplit(shownSplit(582, 400), -1) === 0.563, 'Pfeiltaste vom gezeigten Anteil aus: steht die Skizze an der Grenze (59 %), wirkt schon der erste Schritt zurück');
+  // Grenzen für Griff und Tasten aus den Mindestbreiten (Prüfrunde 2: Ende und Pfeiltasten liefen ins Leere)
+  const b1014 = splitBounds(1014);
+  add(b1014.min === 0.489 && b1014.max === 0.593, `Raster 1014 px: Griff zwischen 48.9 und 59.3 % (${b1014.min}–${b1014.max}), wie die Mindestbreiten 480 und 400 px`);
+  const b2000 = splitBounds(2000);
+  add(b2000.min === SPLIT_MIN && b2000.max === SPLIT_MAX, `Breites Raster (2000 px): die festen Grenzen 25–75 % (${b2000.min}–${b2000.max})`);
+  const b800 = splitBounds(800);
+  add(b800.min === b800.max && b800.min === 0.552, `Zu schmal für beide Mindestbreiten (800 px): beide Grenzen in der Mitte (${b800.min})`);
+  add(same(splitBounds(0), { min: SPLIT_MIN, max: SPLIT_MAX }) && same(splitBounds(NaN), { min: SPLIT_MIN, max: SPLIT_MAX }), 'Raster ohne Breite: feste Grenzen');
+  add(clampToBounds(0.3, b1014) === 0.489 && clampToBounds(0.7, b1014) === 0.593 && clampToBounds(0.55, b1014) === 0.55, 'Pfeiltasten und Ende bleiben in den Grenzen des Rasters');
+  return checks;
+}
+
+// Beispielauswahl in zwei Gruppen (Prüfrunde 2, X-20): jedes Beispiel in genau einer bekannten Gruppe
+export function exampleGroupChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const ids = EXAMPLE_GROUPS.map((g) => g.id);
+  add(same(ids, ['uebungen', 'lernaufgaben', 'pruefungen', 'trapez']) && EXAMPLE_GROUPS.every((g) => typeof g.label === 'string' && g.label), `Gruppen ${ids.join(', ')} mit Namen`);
+  const stray = EXAMPLES.filter((e) => !ids.includes(e.group)).map((e) => e.id);
+  add(!stray.length, stray.length ? `ohne Gruppe: ${stray.join(', ')}` : 'Jedes Beispiel hat eine Gruppe');
+  for (const g of EXAMPLE_GROUPS) {
+    const n = EXAMPLES.filter((e) => e.group === g.id).length;
+    add(n > 0, `Gruppe ${g.id}: ${n} Beispiele`);
+  }
+  const groupOf = (id) => EXAMPLES.find((e) => e.id === id).group;
+  add(groupOf('uebung1') === 'uebungen' && groupOf('la2a4') === 'lernaufgaben' && groupOf('ss23a2') === 'pruefungen' && groupOf('dreieck') === 'trapez' && groupOf('trapez3') === 'trapez',
+    'Übung 1, Lernaufgabe 2/4, Semesterprüfung 2023/2 und die Dreieckslast je in ihrer Gruppe');
+  // Reihenfolge der Liste: Gruppen hintereinander, innerhalb einer Gruppe wie in EXAMPLES
+  const order = EXAMPLE_GROUPS.flatMap((g) => EXAMPLES.filter((e) => e.group === g.id).map((e) => e.id));
+  add(order.length === EXAMPLES.length && order[0] === 'uebung1' && order[order.length - 1] === 'trapez3', `Liste mit ${order.length} Beispielen, von uebung1 bis trapez3`);
   return checks;
 }
 
@@ -147,7 +180,7 @@ export function uiFileChecks() {
   const lost = droppedText({ supports: 1, values: 2, dirs: 1 });
   add(droppedText({}) === '' && droppedText(null) === '' && lost === '1 Lager, 2 Werte (keine Zahlen), 1 unbekannte Richtung (↓ angenommen)',
     `Datei gekürzt: „Nicht übernommen: ${lost}“`);
-  add(droppedText({ loads: 3, points: 1, types: 2 }) === '3 Lasten, 1 Achspunkt, 2 unbekannte Lagerarten (Gelenklager angenommen)', 'Einzahl und Mehrzahl je Art');
+  add(droppedText({ loads: 3, points: 1, types: 2 }) === '3 Lasten, 1 Achspunkt, 2 unbekannte Lagerarten (Festlager angenommen)', 'Einzahl und Mehrzahl je Art');
   return checks;
 }
 

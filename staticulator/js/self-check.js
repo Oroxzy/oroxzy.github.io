@@ -1,7 +1,9 @@
 // „Eigene Lösung prüfen“: Lagerkräfte und Momente aus der Handrechnung eintragen und mit der Rechnung der App
 // vergleichen. Rückmeldung pro Wert: stimmt, fast (Rundung), Richtung falsch oder daneben (mit Abweichung).
-import { parseNumber, fixed, escapeHtml, htmlName } from '../shared/format.js';
+// Aufbau wie Fachwerker (Gruppen „Lagerkräfte“ und „Schnittgrössen“, „A_z =“, mehrere Spalten; shared/self-check.js).
+import { fixed, htmlName } from '../shared/format.js';
 import { t, tr } from '../shared/i18n.js';
+import { judgeValue, evaluateEntries, summaryText, selfCheckFieldsHtml, showVerdicts } from '../shared/self-check.js';
 
 const $ = (id) => document.getElementById(id);
 let ctx = null; // { getLast, getDecimals }
@@ -60,100 +62,42 @@ export function clearSelfCheck() {
   if (ctx) updateSelfCheck(true);
 }
 
-// Felder aus dem aktuellen Ergebnis: Lagerkräfte (x nur beim festen Lager) und, wo vorhanden, M_max und M_min
+// Felder aus dem aktuellen Ergebnis: Lagerkräfte (x nur beim Festlager) und, wo vorhanden, M_max und M_min
 function targets() {
   const { result, forces } = ctx.getLast() || {};
   if (!result || !result.ok) return [];
   const list = [];
   for (const r of result.reactions || []) {
-    if (r.hasRx) list.push({ key: `${r.name}x`, label: htmlName(`${r.name}_x`), unit: 'kN', value: r.Rx });
-    list.push({ key: `${r.name}z`, label: htmlName(`${r.name}_z`), unit: 'kN', value: r.Rz });
+    if (r.hasRx) list.push({ key: `${r.name}x`, group: 'support', label: htmlName(`${r.name}_x`), unit: 'kN', value: r.Rx });
+    list.push({ key: `${r.name}z`, group: 'support', label: htmlName(`${r.name}_z`), unit: 'kN', value: r.Rz });
   }
   if (forces && forces.ok) {
-    if (forces.mMax && forces.mMax.m > 1e-9) list.push({ key: 'Mmax', label: 'M<sub>max</sub>', unit: 'kNm', value: forces.mMax.m, hint: tr`bei x = ${fixed(forces.mMax.x, 2)} m` });
-    if (forces.mMin && forces.mMin.m < -1e-9) list.push({ key: 'Mmin', label: 'M<sub>min</sub>', unit: 'kNm', value: forces.mMin.m, hint: tr`bei x = ${fixed(forces.mMin.x, 2)} m` });
+    const at = (x) => tr`bei x = ${fixed(x, 2)} m`;
+    if (forces.mMax && forces.mMax.m > 1e-9) list.push({ key: 'Mmax', group: 'forces', label: 'M<sub>max</sub>', unit: 'kNm', value: forces.mMax.m, hint: at(forces.mMax.x), hintText: at(forces.mMax.x) });
+    if (forces.mMin && forces.mMin.m < -1e-9) list.push({ key: 'Mmin', group: 'forces', label: 'M<sub>min</sub>', unit: 'kNm', value: forces.mMin.m, hint: at(forces.mMin.x), hintText: at(forces.mMin.x) });
   }
   return list;
 }
+
+// Bewertung, Felder und Gruppen kommen aus shared/self-check.js (gleich in allen Apps); judgeValue für die Tests
+export { judgeValue };
 
 export function updateSelfCheck(force = false) {
   if (!ctx) return;
   const list = targets();
   $('selfCheck').hidden = !list.length;
-  const keys = list.map((t) => t.key).join('|');
+  const keys = list.map((item) => `${item.key}:${item.hint || ''}`).join('|');
   if (force || keys !== lastKeys) {
     lastKeys = keys;
-    $('selfCheckFields').innerHTML = list.map((t) => `<label class="self-check-row"><span class="self-check-name">${t.label}</span>`
-      + `<input type="text" inputmode="decimal" data-key="${t.key}" value="${escapeHtml(values[t.key] || '')}" placeholder="?" autocomplete="off">`
-      + `<span class="self-check-unit">${t.unit}</span><span class="self-check-verdict" data-verdict="${t.key}"></span></label>`).join('');
+    $('selfCheckFields').innerHTML = selfCheckFieldsHtml(list, values);
   }
   evaluate(list);
 }
 
-// Bewertung eines eingetragenen Werts: 'good' (stimmt), 'near' (fast – Rundung?), 'flip' (Betrag stimmt, Richtung
-// falsch) oder 'off' (daneben). Toleranzen an die Dezimalstellen gebunden (1 bzw. 3 Einheiten der letzten Stelle,
-// relativ 0.5 % bzw. 2 %). Das Vorzeichen zuerst: Auch ein kleiner Wert mit falscher Richtung ist falsch, nicht „fast“.
-export function judgeValue(entered, value, decimals = 2) {
-  const diff = entered - value;
-  const step = Math.pow(10, -decimals);
-  const tol = Math.max(step, Math.abs(value) * 0.005);
-  const near = Math.max(3 * step, Math.abs(value) * 0.02);
-  if (Math.abs(value) >= step / 2 && entered * value < 0 && Math.abs(entered + value) <= near) return { state: 'flip', diff };
-  if (Math.abs(diff) <= tol) return { state: 'good', diff };
-  if (Math.abs(diff) <= near) return { state: 'near', diff };
-  return { state: 'off', diff };
-}
-
 function evaluate(list = targets()) {
-  const decimals = Math.max(2, ctx.getDecimals());
-  let filled = 0;
-  let right = 0;
-  // (item statt t: t ist die Übersetzung)
-  for (const item of list) {
-    const cell = document.querySelector(`[data-verdict="${item.key}"]`);
-    const input = document.querySelector(`input[data-key="${item.key}"]`);
-    if (!cell || !input) continue;
-    const solution = `${fixed(item.value, decimals)} ${item.unit}${item.hint ? ` ${item.hint}` : ''}`;
-    const entered = parseNumber(values[item.key] ?? '');
-    let html = '';
-    let state = '';
-    if (entered === null || !checked) {
-      html = shown ? `<span class="sc-solution">${escapeHtml(solution)}</span>` : '';
-    } else if (Number.isNaN(entered)) {
-      html = t('keine Zahl');
-      state = 'bad';
-    } else {
-      filled++;
-      const { state: verdict, diff } = judgeValue(entered, item.value, decimals);
-      if (verdict === 'flip') {
-        html = t('✕ Betrag stimmt, Richtung bzw. Vorzeichen falsch');
-        state = 'bad';
-      } else if (verdict === 'good') {
-        html = t('✓ stimmt');
-        state = 'good';
-        right++;
-      } else if (verdict === 'near') {
-        html = t('≈ fast – Rundung?');
-        state = 'near';
-        right++;
-      } else {
-        html = tr`✕ daneben um ${diff > 0 ? '+' : '−'}${fixed(Math.abs(diff), decimals)} ${item.unit}`;
-        state = 'bad';
-      }
-      if (shown) html += ` <span class="sc-solution">${tr`richtig: ${escapeHtml(solution)}`}</span>`;
-    }
-    cell.innerHTML = html;
-    cell.className = `self-check-verdict${state ? ` ${state}` : ''}`;
-    input.classList.toggle('sc-good', state === 'good' || state === 'near');
-    input.classList.toggle('sc-bad', state === 'bad');
-  }
+  const { verdicts, filled, right, invalid } = evaluateEntries(list, values, { decimals: ctx.getDecimals(), checked, shown });
+  showVerdicts($('selfCheckFields'), list, verdicts);
   $('selfCheckShow').textContent = shown ? t('Lösung verbergen') : t('Lösung zeigen');
-  // Einzahl/Mehrzahl und Lob je als ganzer Satz
-  let summary = '';
-  if (checked && filled) {
-    if (filled === 1) summary = right === filled ? tr`${right} von ${filled} Wert stimmt – sauber gerechnet!` : tr`${right} von ${filled} Wert stimmt.`;
-    else summary = right === filled ? tr`${right} von ${filled} Werten stimmen – sauber gerechnet!` : tr`${right} von ${filled} Werten stimmen.`;
-  }
-  $('selfCheckSummary').textContent = summary;
+  $('selfCheckSummary').textContent = checked ? summaryText(filled, right, invalid) : '';
   syncCover();
 }

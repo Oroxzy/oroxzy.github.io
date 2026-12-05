@@ -1,6 +1,6 @@
 // Formular und Listen der Bemessungskarte, gleich in StatiCulator Web und BeamSmith Web (Grundregel: gleiche Wörter,
 // gleiche Bausteine, gleiche Spalten). Die Apps liefern nur ihre Daten. Was nur eine App hat, baut sie mit denselben
-// Bausteinen: BeamSmith Verwendung, Kategorie, Suche, 2x Profil, Eigengewicht und Lager mit Auflagerkraft;
+// Bausteinen: BeamSmith Verwendung, Kategorie, Suche, 2× Profil, Eigengewicht und Lager mit Lagerkraft;
 // StatiCulator die Profilauswahl der Reihe, freie Holzmasse, Stütze aus der Skizze und Flächenlasten.
 //
 // Listen (Profilliste): Profil · ✓ · η vorne (beim waagrechten Scrollen bleibt der Name stehen), danach die Werte;
@@ -53,9 +53,15 @@ export function segmented(path, options, value, label = '') {
   return `<div class="d-seg" role="radiogroup"${label ? ` aria-label="${escapeHtml(label)}"` : ''}>${options.map(([v, text, title]) => `<button type="button" role="radio" aria-checked="${v === value}" data-set="${path}" data-value="${v}" class="${v === value ? 'on' : ''}"${title ? ` title="${escapeHtml(title)}"` : ''}>${text}</button>`).join('')}</div>`;
 }
 
+// Umschalter mit der Beschriftung darüber wie bei Zahl- und Auswahlfeldern: alle Beschriftungen einer Zeile auf
+// derselben Höhe, die Felder auf einer Grundlinie (BS2-11; vorher „Werkstoff“ links daneben, mittig)
+export function segmentedField(path, labelText, options, value) {
+  return `<div class="d-field d-seg-field"><span>${labelText}</span>${segmented(path, options, value, labelText)}</div>`;
+}
+
 // Werkstoff Stahl | Holz (erste Zeile von Träger und Stütze)
 export function materialRow(path, value, extra = '') {
-  return `<div class="d-row"><span class="d-label">${t(WORDS.material)}</span>${segmented(path, [['steel', t('Stahl')], ['timber', t('Holz')]], value, t(WORDS.material))}${extra}</div>`;
+  return `<div class="d-row">${segmentedField(path, t(WORDS.material), [['steel', t('Stahl')], ['timber', t('Holz')]], value)}${extra}</div>`;
 }
 
 // Stahlsorte mit Fliessgrenze: „S235 (fy = 235 N/mm²)“; fyOf(grade) → N/mm² (sonst nur der Name)
@@ -159,32 +165,64 @@ export function countText(fit, total, shown = null) {
   return tr`${fit} von ${total} passen${cut}`;
 }
 
-// Box mit Zähler, „nur passende zeigen“ und der scrollbaren Tabelle (title von der App: schon übersetzt)
-export function candidateBox({ title = t(WORDS.list), head, body, count, onlyFit = false, tools = '', empty = '' }) {
+// Box mit Zähler, „nur passende zeigen“ und der scrollbaren Tabelle (title von der App: schon übersetzt);
+// note: Zeile unter der Tabelle (HTML, z. B. cantileverNote)
+export function candidateBox({ title = t(WORDS.list), head, body, count, onlyFit = false, tools = '', empty = '', note = '' }) {
   const none = empty || (onlyFit ? t('Kein passendes Profil – „nur passende zeigen“ ausschalten, um alle zu sehen.') : t('Kein Profil für diese Filter.'));
   return `<details class="sol-details d-candidates${onlyFit ? ' only-fit' : ''}" open><summary>${title}</summary>`
     + `<div class="d-cand-tools"><label class="check"><input type="checkbox" data-only-fit${onlyFit ? ' checked' : ''}> ${t(WORDS.onlyFit)}</label><span class="d-cand-count">${count}</span>${tools}</div>`
-    + `<div class="d-cand-scroll"><table class="sol-table d-table"><thead>${head}</thead><tbody>${body || `<tr><td colspan="12" class="d-hint">${none}</td></tr>`}</tbody></table></div></details>`;
+    + `<div class="d-cand-scroll"><table class="sol-table d-table"><thead>${head}</thead><tbody>${body || `<tr><td colspan="12" class="d-hint">${none}</td></tr>`}</tbody></table></div>${note}</details>`;
+}
+
+// Unter der Liste, was „K“ in der Spalte w heisst – nur, wenn ein K vorkommt (SC2-24: vorher nur im Tooltip, am
+// Handy und im Druck gar nicht). slsList: die Durchbiegungen der Zeilen (wie für deflectionCell)
+export function cantileverNote(slsList) {
+  return slsList.some((sls) => sls && deflectionCell(sls).endsWith(' K')) ? `<p class="d-cand-note">${t('K = Durchbiegung am Kragarm')}</p>` : '';
 }
 
 const pct = (eta, show = true) => (Number.isFinite(eta) && show ? `${percentText(eta)} %` : '–');
 
 // Tabelle aus Spalten. columns: [{ head, title, cls ('num' | 'c'), opt (am Handy weg), cell(row), cellCls(row),
 // cellTitle(row) }]; rows: [{ key, chosen, good (true | false | null), … }]; attr: Attribut mit dem Schlüssel der Zeile
-// (Klick = dieses Profil nehmen)
+// (Klick = dieses Profil nehmen). Im Tab-Lauf steht nur eine Zeile (die gewählte, sonst die erste passende); mit den
+// Pfeiltasten geht es zur nächsten (rowKeys), Enter oder Leertaste nimmt sie (SC2-18)
 export function listTable(columns, rows, attr = 'data-profile') {
   const classes = (c, extra = '') => [c.cls || '', c.opt ? 'col-opt' : '', c.name ? 'col-name' : '', extra].filter(Boolean).join(' ');
   const attrClass = (text) => (text ? ` class="${text}"` : '');
   const head = `<tr>${columns.map((c) => `<th${attrClass(classes(c))}${c.title ? ` title="${escapeHtml(c.title)}"` : ''}>${c.head}</th>`).join('')}</tr>`;
-  const body = rows.map((r) => {
+  const entry = rowEntry(rows);
+  const body = rows.map((r, index) => {
     const cls = [r.chosen ? 'chosen' : '', r.good === false ? 'fail' : ''].filter(Boolean).join(' ');
     const cells = columns.map((c) => {
       const title = c.cellTitle ? c.cellTitle(r) : '';
       return `<td${attrClass(classes(c, c.cellCls ? c.cellCls(r) : ''))}${title ? ` title="${escapeHtml(title)}"` : ''}>${c.cell(r)}</td>`;
     }).join('');
-    return `<tr ${attr}="${escapeHtml(String(r.key))}"${cls ? ` class="${cls}"` : ''} tabindex="0" aria-selected="${!!r.chosen}">${cells}</tr>`;
+    return `<tr ${attr}="${escapeHtml(String(r.key))}"${cls ? ` class="${cls}"` : ''} tabindex="${index === entry ? 0 : -1}" aria-selected="${!!r.chosen}">${cells}</tr>`;
   }).join('');
   return { head, body };
+}
+
+// Zeile im Tab-Lauf: die gewählte, sonst die erste passende, sonst die erste (rows: [{ chosen, good }])
+export function rowEntry(rows) {
+  const chosen = rows.findIndex((r) => r.chosen);
+  if (chosen >= 0) return chosen;
+  const good = rows.findIndex((r) => r.good !== false);
+  return good >= 0 ? good : 0;
+}
+
+// Pfeiltasten in einer Liste aus listTable (bzw. gleich gebauten Zeilen): ↑/↓ zur sichtbaren Nachbarzeile, Pos1/Ende
+// zur ersten/letzten; die Zeile mit dem Fokus kommt in den Tab-Lauf. Liefert true, wenn die Taste verbraucht ist.
+export function rowKeys(event, selector) {
+  const row = event.target.closest(selector);
+  if (!row || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return false;
+  const rows = [...row.parentElement.querySelectorAll(selector)].filter((r) => r.getClientRects().length);
+  const at = rows.indexOf(row);
+  const next = rows[event.key === 'Home' ? 0 : event.key === 'End' ? rows.length - 1 : Math.min(rows.length - 1, Math.max(0, at + (event.key === 'ArrowDown' ? 1 : -1)))];
+  event.preventDefault();
+  if (!next || next === row) return true;
+  for (const r of row.parentElement.querySelectorAll(selector)) r.tabIndex = r === next ? 0 : -1;
+  next.focus({ preventScroll: false });
+  return true;
 }
 
 // gemeinsame Spalten: Name, ✓, η, Profilreihe, Stahlsorte bzw. Holzklasse, Gewicht (Köpfe und Titel von der App:
@@ -233,7 +271,7 @@ export function columnListParts(rows, opts = {}) {
     etaColumn(true),
     ...extraColumns(opts),
     weightColumn(false),
-    { head: 'A [cm²]', cls: 'num', opt: true, cell: (r) => fixed(r.A, 1) },
+    { head: 'A [cm²]', cls: 'num', opt: true, cell: (r) => fixed(r.A, 2) },
     { head: 'N<sub>K,Rd,y</sub> [kN]', title: t('Knickwiderstand um y (fett: massgebend)'), cls: 'num', cell: nCell('y'), cellTitle: (r) => (r.eff ? t('Querschnittsklasse 4: mit der wirksamen Fläche A_eff (EN 1993-1-5)') : '') },
     { head: 'N<sub>K,Rd,z</sub> [kN]', title: t('Knickwiderstand um z (fett: massgebend)'), cls: 'num', cell: nCell('z') },
   ];

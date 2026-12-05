@@ -32,12 +32,12 @@ import { termsBox } from '../shared/design-terms.js';
 import { beamWhy, columnWhy, tensionWhy } from '../shared/explain.js';
 import { enhanceSteps } from '../shared/step-list.js';
 import { flash } from '../shared/flash.js';
-import { fixed, escapeHtml, parseNumber, plain } from '../shared/format.js';
+import { fixed, escapeHtml, parseNumber, numberIssue, plain } from '../shared/format.js';
 import { timberCharacteristic, GAMMA_M_TIMBER } from '../shared/timber-values.js';
 // Formular und Listen gemeinsam mit BeamSmith Web (gleiche Wörter, Bausteine und Spalten)
 import {
-  inputField, selectField, checkField, segmented, materialRow, gradeOptions, exposureOptions, beamSourceRow, limitField,
-  spanRow, lengthRows, kcTableField, candidateBox, countText, beamListParts, columnListParts, tensionListParts, lengthHead, WORDS,
+  inputField, selectField, checkField, segmentedField, materialRow, gradeOptions, exposureOptions, beamSourceRow, limitField,
+  spanRow, lengthRows, kcTableField, candidateBox, cantileverNote, rowEntry, rowKeys, countText, beamListParts, columnListParts, tensionListParts, lengthHead, WORDS,
 } from '../shared/design-form.js';
 // Sprache: Texte werden hier übersetzt, wo sie entstehen; Schritt-Titel und -Untertitel, Nachweis-Labels und Texte,
 // an denen Logik hängt (Bezeichnung der Stütze, „Höhe automatisch“ …), bleiben deutsch und sind nur markiert (t_) –
@@ -247,7 +247,7 @@ function columnForm(d) {
     const emptyHint = c.shape === 'round'
       ? t('leer = kleinster passender Querschnitt')
       : c.zOwn ? t('leer = kleinster passender Querschnitt (beide leer: Rechteck mit der kleinsten Fläche)') : t('leer = kleinster passender Querschnitt (beide leer: quadratisch)');
-    rows.push(`<div class="d-row"><span class="d-label">${t('Querschnitt')}</span>${segmented('column.shape', [['rect', t('Rechteck')], ['round', t('Rundholz')]], c.shape)}${dims}${selectField('column.step', t('aufrunden'), stepOptions(), c.step)}<span class="d-hint">${emptyHint}</span></div>`);
+    rows.push(`<div class="d-row">${segmentedField('column.shape', t('Querschnitt'), [['rect', t('Rechteck')], ['round', t('Rundholz')]], c.shape)}${dims}${selectField('column.step', t('aufrunden'), stepOptions(), c.step)}<span class="d-hint">${emptyHint}</span></div>`);
   }
   return rows.join('');
 }
@@ -336,7 +336,7 @@ function explanation(title) {
   const x = exp;
   if (key.startsWith('Stütze auf Lager') && x.input && x.input.column) {
     const col = x.input.column;
-    return why(t('Warum ist die Auflagerkraft die Normalkraft?'), [
+    return why(t('Warum ist die Lagerkraft die Normalkraft?'), [
       tr`Die Stütze steht auf Lager ${escapeHtml(col.name)}. Was der Träger dort abgibt (${col.name}<sub>z</sub> = ${kn(col.Rz)} kN), läuft durch die Stütze in den Boden. Ohne Last entlang der Stütze ist die Normalkraft über die ganze Höhe gleich.`,
       tr`Die Länge ist der Höhenunterschied zwischen Trägerachse und Stützenfuss: ${f(col.L, 2)} m. Zieht man das Lager in der Skizze tiefer, wird die Stütze länger und knickt leichter.`,
       t('Das Eigengewicht der Stütze ist (wie an der Bauschule üblich) nicht eingerechnet.'),
@@ -346,8 +346,8 @@ function explanation(title) {
     const col = x.input.column;
     return why(t('Warum Zug – und warum kein Knicken?'), [
       col.below
-        ? tr`Lager ${escapeHtml(col.name)} liegt unter der Achse, aber die Auflagerkraft zeigt nach unten (${col.name}<sub>z</sub> = ${kn(col.Rz)} kN): Der Stab muss den Träger festhalten, damit er nicht abhebt. Er wird gezogen.`
-        : tr`Lager ${escapeHtml(col.name)} liegt über der Achse, und die Auflagerkraft zeigt nach oben (${col.name}<sub>z</sub> = ${kn(col.Rz)} kN): Der Träger hängt an diesem Stab wie an einem Seil. Der Stab wird gezogen.`,
+        ? tr`Lager ${escapeHtml(col.name)} liegt unter der Achse, aber die Lagerkraft zeigt nach unten (${col.name}<sub>z</sub> = ${kn(col.Rz)} kN): Der Stab muss den Träger festhalten, damit er nicht abhebt. Er wird gezogen.`
+        : tr`Lager ${escapeHtml(col.name)} liegt über der Achse, und die Lagerkraft zeigt nach oben (${col.name}<sub>z</sub> = ${kn(col.Rz)} kN): Der Träger hängt an diesem Stab wie an einem Seil. Der Stab wird gezogen.`,
       t('Knicken ist ein Ausweichen unter Druck. Ein gezogener Stab wird dagegen gerade gezogen – er kann nicht ausknicken. Darum gibt es keine Knicklänge, und die Länge spielt für die Tragfähigkeit keine Rolle.'),
       t('Nachgewiesen wird nur, dass der Querschnitt die Zugkraft aushält: N<sub>d</sub> ≤ N<sub>t,Rd</sub>. Das Eigengewicht des Stabs ist (wie an der Bauschule üblich) nicht eingerechnet.'),
     ]);
@@ -599,22 +599,24 @@ function candidateTable(results, chosen, kind, extra = {}) {
       gov: Math.abs(r.y.nRd - r.z.nRd) < 1e-9 ? null : r.governing.axis, eff: r.cls === 4,
     })));
   }
-  return candidateBox({ head: parts.head, body: parts.body, count: countText(count, results.length), onlyFit });
+  const note = kind === 'beam' ? cantileverNote(results.map((r) => r.sls)) : '';
+  return candidateBox({ head: parts.head, body: parts.body, count: countText(count, results.length), onlyFit, note });
 }
 
 // Holz hat keine Profilreihe: stattdessen eine Liste der Masse in den Rundungsschritten der automatischen
 // Wahl, vom kleinsten passenden Mass aus ein paar Schritte darunter und darüber, das gewählte markiert.
 // rows: [{ value, label, good, cells }]; pick: Pfad der Eingabe, die ein Klick auf die Zeile setzt
-function sizeTable(summary, head, rows, current, pick) {
+function sizeTable(summary, head, rows, current, pick, note = '') {
   // Kopf: ✓ gleich nach dem Mass (wie die Profilliste, shared/design-form.js)
   const headRow = head.replace('<th class="c"></th></tr>', '</tr>').replace(/^<tr><th>([^<]*)<\/th>/, `<tr><th class="col-name">$1</th><th class="c" title="${t('✓: alle Nachweise erfüllt')}"></th>`);
-  const body = rows.map((row) => {
+  const entry = rowEntry(rows.map((row) => ({ chosen: Math.abs(row.value - current) < 1e-9, good: row.good })));
+  const body = rows.map((row, index) => {
     const chosen = Math.abs(row.value - current) < 1e-9;
     const cls = [chosen ? 'chosen' : '', row.good ? '' : 'fail'].filter(Boolean).join(' ');
-    return `<tr data-pick="${pick}" data-value="${row.value}" class="${cls}" tabindex="0" aria-selected="${chosen}"><td class="col-name">${row.label}</td><td class="c ${row.good ? 'yes' : 'no'}">${row.good ? '✓' : '✕'}</td>${row.cells}</tr>`;
+    return `<tr data-pick="${pick}" data-value="${row.value}" class="${cls}" tabindex="${index === entry ? 0 : -1}" aria-selected="${chosen}"><td class="col-name">${row.label}</td><td class="c ${row.good ? 'yes' : 'no'}">${row.good ? '✓' : '✕'}</td>${row.cells}</tr>`;
   }).join('');
   // summary schon übersetzt
-  return candidateBox({ title: tr`${summary} (Zeile anklicken = dieses Mass nehmen)`, head: headRow, body, count: countText(rows.filter((row) => row.good).length, rows.length), onlyFit });
+  return candidateBox({ title: tr`${summary} (Zeile anklicken = dieses Mass nehmen)`, head: headRow, body, count: countText(rows.filter((row) => row.good).length, rows.length), onlyFit, note });
 }
 
 // Werte von lo bis hi in Schritten: das kleinste passende Mass suchen und rundherum auflisten; das
@@ -753,19 +755,20 @@ function timberBeamResult(d, last, decimals) {
       value: hh,
       label: `${f(b.b, 0)}/${f(hh, 0)}`,
       good: fit,
+      sls,
       cells: `<td class="num">${pctText(Math.max(x.etaM, x.etaV, sls ? sls.eta : 0))} %</td><td class="num">${f(x.mRd, 1)}</td><td class="num">${f(x.vRd, 1)}</td><td class="num col-opt">${pctText(x.etaM)} %</td><td class="num col-opt">${pctText(x.etaV)} %</td><td class="num">${deflectionCell(sls)}</td>`,
     };
   });
   const list = sizeTable(tr`Höhen bei b = ${f(b.b, 0)} mm`,
     `<tr><th>b/h [mm]</th><th class="num" title="${t('massgebende Ausnutzung')}">η</th><th class="num">M<sub>Rd</sub> [kNm]</th><th class="num">V<sub>Rd</sub> [kN]</th><th class="num col-opt">η<sub>M</sub></th><th class="num col-opt">η<sub>V</sub></th><th class="num" title="${t('massgebende Durchbiegung, K = am Kragarm')}">w [mm]</th><th class="c"></th></tr>`,
-    rows, h, 'beam.h');
+    rows, h, 'beam.h', cantileverNote(rows.map((row) => row.sls)));
   return { top: resultTop(top, list, timberSectionSvg({ shape: 'rect', b: b.b, h }), `b/h = ${f(b.b, 0)}/${f(h, 0)} mm`), steps: html };
 }
 
 // ---------- Stütze ----------
 
 // Stützen im System: Lager, die nicht auf der Trägerachse liegen. Unter der Achse ist es ein
-// Stützenfuss (Druck bei Auflagerkraft nach oben), über der Achse ein Hänger (Zug).
+// Stützenfuss (Druck bei Lagerkraft nach oben), über der Achse ein Hänger (Zug).
 export function systemColumns(last) {
   if (!last || !last.result || !last.result.ok) return [];
   return last.result.reactions
@@ -820,19 +823,19 @@ function columnInput(c, last, decimals) {
     // Schritt-Untertitel deutsch (übersetzt erst steps.step())
     const hint = t_('aus dem System oben');
     const factorText = factor ? 'γ<sub>F</sub> · ' : '';
-    // γ_F · Auflagerkraft: die Kraft mit mindestens 2 Dezimalen (wie die Schnittgrössen der Bemessung), „≈“ wenn nötig
+    // γ_F · Lagerkraft: die Kraft mit mindestens 2 Dezimalen (wie die Schnittgrössen der Bemessung), „≈“ wenn nötig
     const gText = f(gamma, 2);
     const forceText = (value) => f(value, designDigits(decimals));
     if (col.compression < 0) {
-      // Zug: Hänger über der Achse (Auflagerkraft nach oben) oder Stab unter der Achse, der den Träger nach unten hält
+      // Zug: Hänger über der Achse (Lagerkraft nach oben) oder Stab unter der Achse, der den Träger nach unten hält
       const Nt = gamma * -col.compression;
       const force = col.below ? `-${name}_z` : `${name}_z`;
       let body = lengthLine + res(factor
         ? `N_d = \\gamma_F \\cdot ${col.below ? `(${force})` : force} = ${gText} \\cdot ${forceText(-col.compression)} ${rel(toNum(gText) * toNum(forceText(-col.compression)), kn(Nt))} ${uu(kn(Nt), 'kN')}\\quad (\\text{${t('Zug')}})`
         : `N_d = ${force} = ${uu(f(Nt, decimals), 'kN')}\\quad (\\text{${t('Zug')}})`);
       let text = col.below
-        ? tr`Lager ${escapeHtml(name)} liegt unter der Achse, die Auflagerkraft zeigt aber nach unten: Der Stab hält den Träger nach unten fest (Zuganker) und ist auf Zug beansprucht.`
-        : tr`Lager ${escapeHtml(name)} liegt über der Achse und die Auflagerkraft zeigt nach oben: Der Träger hängt an diesem Stab, er ist auf Zug beansprucht.`;
+        ? tr`Lager ${escapeHtml(name)} liegt unter der Achse, die Lagerkraft zeigt aber nach unten: Der Stab hält den Träger nach unten fest (Zuganker) und ist auf Zug beansprucht.`
+        : tr`Lager ${escapeHtml(name)} liegt über der Achse und die Lagerkraft zeigt nach oben: Der Träger hängt an diesem Stab, er ist auf Zug beansprucht.`;
       text += ` ${t('Ein gezogener Stab knickt nicht – darum gibt es hier keine Knicklänge, sondern den Zugnachweis.')}`;
       if (Math.abs(col.Rx) > 1e-6) {
         text += ` ${tr`<b class="d-warn">${name}<sub>x</sub> = ${kn(Math.abs(col.Rx))} kN</b> wirkt quer zum Stab und erzeugt am Träger ein Biegemoment von ${factorText}${name}<sub>x</sub> · L = ${kn(gamma * Math.abs(col.Rx) * col.L)} kNm – Zug mit Biegung ist hier nicht nachgewiesen.`}`;
@@ -842,13 +845,13 @@ function columnInput(c, last, decimals) {
       return { L: col.L, Nd: Nt, gamma, tension: true, column: col, step: { title: columnLabel(col), hint, body } };
     }
     const Nd = gamma * col.compression;
-    // Stütze unter der Achse: Druck bei Auflagerkraft nach oben. Stab über der Achse: Druck, wenn das Lager nach unten drückt.
+    // Stütze unter der Achse: Druck bei Lagerkraft nach oben. Stab über der Achse: Druck, wenn das Lager nach unten drückt.
     const force = col.below ? `${name}_z` : `-${name}_z`;
     let body = lengthLine + res(factor
       ? `N_d = \\gamma_F \\cdot ${col.below ? force : `(${force})`} = ${gText} \\cdot ${forceText(col.compression)} ${rel(toNum(gText) * toNum(forceText(col.compression)), kn(Nd))} ${uu(kn(Nd), 'kN')}`
       : `N_d = ${force} = ${uu(f(Nd, decimals), 'kN')}`);
     let text = col.below
-      ? tr`Länge und Normalkraft kommen aus der Skizze: Lager ${escapeHtml(name)} ist der Stützenfuss, die Auflagerkraft ${name}<sub>z</sub> ist die Normalkraft der Stütze.`
+      ? tr`Länge und Normalkraft kommen aus der Skizze: Lager ${escapeHtml(name)} ist der Stützenfuss, die Lagerkraft ${name}<sub>z</sub> ist die Normalkraft der Stütze.`
       : tr`Länge und Normalkraft kommen aus der Skizze: Lager ${escapeHtml(name)} liegt über der Achse und drückt nach unten, der Stab dazwischen ist gedrückt.`;
     if (Math.abs(col.Rx) > 1e-6) {
       text += ` ${tr`<b class="d-warn">${name}<sub>x</sub> = ${kn(Math.abs(col.Rx))} kN</b> wirkt quer zur Stütze und erzeugt am Träger ein Biegemoment von ${factorText}${name}<sub>x</sub> · L = ${kn(gamma * Math.abs(col.Rx) * col.L)} kNm – Knicken mit Biegung ist hier nicht nachgewiesen.`}`;
@@ -877,7 +880,7 @@ function columnInput(c, last, decimals) {
       },
     };
   }
-  if (!(c.N > 0)) return { error: t('Bitte die Normalkraft N (Druck, kN) eingeben – oder eine Auflagerkraft aus dem System übernehmen.') };
+  if (!(c.N > 0)) return { error: t('Bitte die Normalkraft N (Druck, kN) eingeben – oder eine Lagerkraft aus dem System übernehmen.') };
   // Schritt „Bemessungslast“ von Hand wie in BeamSmith Web (shared/column-steps.js)
   return { L: c.L, Nd: gamma * c.N, gamma, manualN: c.N };
 }
@@ -1235,8 +1238,9 @@ export function updateDesign() {
   if (info) {
     const col = pickColumn(d.column, columns);
     let html;
-    if (!last || !last.result || !last.result.ok) html = `<span>${t('System oben noch nicht lösbar')}</span>`;
-    else if (!col) html = `<b class="d-warn">${t('Kein Lager neben der Achse')}</b> <span>${t('– Lager in der Skizze nach unten ziehen (Stützenfuss) oder nach oben (Hänger)')}</span>`;
+    // ohne lösbares System oder ohne Lager neben der Achse sagt es der Kasten darunter (columnInput), nicht noch
+    // einmal hier (BS2-11, wie BeamSmith)
+    if (!last || !last.result || !last.result.ok || !col) html = '';
     else if (col.compression < -1e-9) html = `<span class="d-col-chip">${t(columnLabel(col))}: L = ${f(col.L, 2)} m · ${tr`N = ${kn(-col.compression)} kN Zug → Zugnachweis`}</span>`;
     // „Druckstab an Lager A“ bzw. „Stütze auf Lager A“ (columnLabel, deutsch gleich)
     else if (!col.below) html = `<span class="d-col-chip">${t(columnLabel(col))}: L = ${f(col.L, 2)} m · N = ${kn(col.compression)} kN</span>`;
@@ -1245,10 +1249,10 @@ export function updateDesign() {
   }
   const take = $('designReactions');
   if (take) {
-    // nur drückende Auflagerkräfte (nach oben) als Normalkraft anbieten
+    // nur drückende Lagerkräfte (nach oben) als Normalkraft anbieten
     const reactions = last && last.result && last.result.ok ? last.result.reactions.filter((r) => r.Rz > 1e-9) : [];
     const html = reactions.length
-      ? `<span>${t('aus dem System:')}</span>${reactions.map((r) => `<button type="button" class="small" data-take="${Math.abs(r.Rz)}" title="${t('Auflagerkraft als Normalkraft übernehmen')}">${escapeHtml(r.name)}<sub>z</sub> = ${kn(Math.abs(r.Rz))} kN</button>`).join('')}`
+      ? `<span>${t('aus dem System:')}</span>${reactions.map((r) => `<button type="button" class="small" data-take="${Math.abs(r.Rz)}" title="${t('Lagerkraft als Normalkraft übernehmen')}">${escapeHtml(r.name)}<sub>z</sub> = ${kn(Math.abs(r.Rz))} kN</button>`).join('')}`
       : '';
     if (take.__html !== html) { take.__html = html; take.innerHTML = html; }
   }
@@ -1364,13 +1368,18 @@ function readValue(element) {
     if (['euler', 'eulerZ', 'step', 'limit'].includes(key)) return Number(element.value);
     return element.value;
   }
-  const value = parseNumber(element.value);
+  // Einheit des Felds (hinter dem Feld, z. B. mm): „0.16 m“ wird umgerechnet, „16 kN“ in einem mm-Feld gemeldet (SC2-13)
+  const unitText = element.parentElement && element.parentElement.querySelector('em');
+  const unit = unitText ? unitText.textContent.trim() : undefined;
+  const value = parseNumber(element.value, unit);
   // M und V dürfen negativ sein, g_k und q_k null; alles andere muss grösser als 0 sein (Grenzen wie sanitizeDesign)
   const range = FIELD_RANGES[key] || [1e-9, 1e6];
   const bad = Number.isNaN(value) || (value !== null && (value < range[0] || value > range[1]));
   element.classList.toggle('invalid', bad);
-  let tip = '';
-  if (bad) tip = range[0] < 1e-6 && range[0] > 0 ? tr`Bitte eine Zahl grösser als 0 und höchstens ${range[1]} eingeben` : tr`Bitte eine Zahl ab ${range[0]} und höchstens ${range[1]} eingeben`;
+  if (bad) element.setAttribute('aria-invalid', 'true');
+  else element.removeAttribute('aria-invalid');
+  let tip = Number.isNaN(value) ? numberIssue(element.value, unit) : '';
+  if (bad && !tip) tip = range[0] < 1e-6 && range[0] > 0 ? tr`Bitte eine Zahl grösser als 0 und höchstens ${range[1]} eingeben` : tr`Bitte eine Zahl ab ${range[0]} und höchstens ${range[1]} eingeben`;
   element.title = tip;
   return !bad && Number.isFinite(value) ? value : null;
 }
@@ -1401,14 +1410,19 @@ export function initDesign(context) {
     $('designResult').__html = null;
     centerChosenRow($('designResult'));
   });
-  // Tastatur: Profilzeile mit Enter/Leertaste wählen, Tabs mit Pfeil links/rechts wechseln
+  // Tastatur: Profilzeile mit Enter/Leertaste wählen (der Fokus bleibt auf der gewählten Zeile), mit Pfeil auf/ab
+  // wechseln (nur eine Zeile im Tab-Lauf, SC2-18); Tabs mit Pfeil links/rechts wechseln
   card.addEventListener('keydown', (event) => {
-    const row = event.target.closest('tr[data-profile], tr[data-pick]');
+    const rowSelector = 'tr[data-profile], tr[data-pick]';
+    const row = event.target.closest(rowSelector);
     if (row && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
       row.click();
+      const chosen = $('designResult').querySelector('tr[aria-selected="true"]');
+      if (chosen) chosen.focus({ preventScroll: true });
       return;
     }
+    if (rowKeys(event, rowSelector)) return;
     const tab = event.target.closest('[role="tab"]');
     if (tab && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
       const tabs = [...card.querySelectorAll('[role="tab"]')];

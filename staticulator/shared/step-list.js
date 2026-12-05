@@ -3,8 +3,12 @@
 // Blick), in „Prüfung“ und „Erklärt“ offen (shared/ui-prefs.js). Was man selbst auf- oder zuklappt, bleibt
 // beim Neuaufbau erhalten, bis die Stufe wechselt.
 //
+// Die Überschrift bleibt eine echte Überschrift (Bildschirmleser finden die Schritte in der Überschriftenliste); der
+// Knopf zum Auf- und Zuklappen steckt in ihr (<h3><button aria-expanded>…</button></h3>, Prüfrunde 2: SC2-18, BS2-7,
+// FW2-17, TB2-18). Fachwerker und TrigoBro können enhanceSteps() so übernehmen.
+//
 // enhanceSteps() ordnet jede <section class="sol-step"> nach dem Rendern um:
-//   h3 (klickbar)  ·  div.sol-key (Ergebnis: .sol-res und Prüfzeilen; ohne Ergebnis die Formeln)  ·  div.sol-body (Rechnung)
+//   h3 > button.sol-toggle  ·  div.sol-key (Ergebnis: .sol-res und Prüfzeilen; ohne Ergebnis die Formeln)  ·  div.sol-body (Rechnung)
 
 import { t } from './i18n.js';
 
@@ -14,8 +18,8 @@ let onToggle = null;
 
 function setOpen(section, open) {
   section.classList.toggle('is-open', open);
-  const head = section.querySelector(':scope > h3');
-  if (head) head.setAttribute('aria-expanded', String(open));
+  const toggleButton = section.querySelector(':scope > h3 > .sol-toggle');
+  if (toggleButton) toggleButton.setAttribute('aria-expanded', String(open));
 }
 
 function toggle(section) {
@@ -65,21 +69,16 @@ function buildStep(section, key, open) {
   const chev = document.createElement('span');
   chev.className = 'sol-chev';
   chev.setAttribute('aria-hidden', 'true');
-  head.prepend(chev);
-  head.setAttribute('role', 'button');
-  head.tabIndex = 0;
-  head.title = t('Rechnung auf- oder zuklappen');
-  head.addEventListener('click', (event) => {
-    // Knöpfe im Kopf (z. B. Drehpunkt) nicht als Aufklappen werten
-    if (event.target.closest('button, a, input, select')) return;
-    toggle(section);
-  });
-  head.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      toggle(section);
-    }
-  });
+  // Inhalt der Überschrift (Nummer, Titel, grauer Hinweis) in einen Knopf; Enter und Leertaste kann er von sich aus
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'sol-toggle';
+  button.title = t('Rechnung auf- oder zuklappen');
+  // Knöpfe und Links in der Überschrift bleiben ausserhalb (kein Knopf im Knopf)
+  const inner = [...head.childNodes].filter((node) => !(node.nodeType === 1 && node.matches('button, a, input, select, label')));
+  button.append(chev, ...inner);
+  head.prepend(button);
+  button.addEventListener('click', () => toggle(section));
   setOpen(section, chosen.has(key) ? chosen.get(key) : open);
 }
 

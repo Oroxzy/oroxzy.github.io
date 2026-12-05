@@ -183,7 +183,7 @@ export function timberHeights({ Md, Vd, fmd, fvd, b }) {
   return { hM: Math.sqrt((6 * Md * 1e6) / (fmd * b)), hV: (1.5 * Vd * 1000) / (fvd * b) };
 }
 
-// Querdruck am Auflager: sigma_c,90,d = R_d / (b · l_A) ≤ f_c,90,d · eta_w (R in kN, b und l_A in mm)
+// Querdruck am Lager: sigma_c,90,d = R_d / (b · l_A) ≤ f_c,90,d · eta_w (R in kN, b und l_A in mm)
 export function timberBearing({ material, R, b, lA, etaW = 1 }) {
   const fc90d = material.fc90d * etaW;
   const sigma = (Math.abs(R) * 1000) / (b * lA);

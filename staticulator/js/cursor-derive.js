@@ -3,6 +3,7 @@
 // M als Summe der Querkraftflächen vom Trägeranfang bis zum Schnitt (dM/dx = V), dazu die Momentensumme
 // links vom Schnitt als Kontrolle. Reine Rechnung und HTML, das Zeichnen macht app.js.
 import { tex as renderTex } from './solution.js';
+import { relation } from '../shared/steps.js';
 import { fixed, texName, htmlName, length } from '../shared/format.js';
 import { solve, internalForces } from './statik.js';
 import { deflection } from './bemessung.js';
@@ -22,6 +23,9 @@ function tex(source) {
   return html;
 }
 const unit = (u) => `\\,\\text{${u}}`;
+// „=“ nur, wenn die gezeigten Zahlen das gezeigte Ergebnis ergeben, sonst „≈“ (wie im Lösungsweg; BS2-1, SC2-14)
+const rel = (calc, shown) => relation(calc, shown);
+const num = (text) => Number(String(text).replace(/[−–]/g, '-'));
 
 // Glieder mit Vorzeichen zu einer Summe verbinden: [+a, −b] → „a − b“
 function joinSigned(items) {
@@ -115,6 +119,12 @@ const qNumber = (i, decimals) => {
   if (Math.abs(i.q) < EPS || Math.abs(i.qb) < EPS) return `\\tfrac{1}{2} \\cdot ${fixed(Math.max(Math.abs(i.q), Math.abs(i.qb)), decimals)}`;
   return `\\tfrac{${fixed(Math.abs(i.q), decimals)} + ${fixed(Math.abs(i.qb), decimals)}}{2}`;
 };
+// gezeigter Wert von q als Zahl (gleichmässig, Mittelwert beim Trapez, ½ · q beim Dreieck), für „=“ oder „≈“
+const qShown = (i, decimals) => {
+  if (!i.trapez) return num(fixed(Math.abs(i.q), decimals));
+  if (Math.abs(i.q) < EPS || Math.abs(i.qb) < EPS) return 0.5 * num(fixed(Math.max(Math.abs(i.q), Math.abs(i.qb)), decimals));
+  return (num(fixed(Math.abs(i.q), decimals)) + num(fixed(Math.abs(i.qb), decimals))) / 2;
+};
 // Einzelmoment aus einer Kraft neben der Achse: ΔM mit dem Namen der Kraft
 const coupleName = (c) => `\\Delta M_{${texName(c.label)}}`;
 
@@ -124,7 +134,9 @@ function shearSum(items, decimals) {
   const names = joinSigned(items.map((i) => ({ sign: Math.sign(i.fz), body: i.kind === 'q' ? `${qName(i)} \\cdot ${len(i.len)}` : texName(i.name) })));
   const numbers = joinSigned(items.map((i) => ({ sign: Math.sign(i.fz), body: i.kind === 'q' ? `${qNumber(i, decimals)} \\cdot ${len(i.len)}` : fixed(Math.abs(i.fz), decimals) })));
   const value = items.reduce((sum, i) => sum + i.fz, 0);
-  return { names, numbers, value, single: items.length === 1 && items[0].kind !== 'q' };
+  // dieselbe Summe mit den gezeigten Zahlen
+  const shown = items.reduce((sum, i) => sum + Math.sign(i.fz) * (i.kind === 'q' ? qShown(i, decimals) * num(len(i.len)) : num(fixed(Math.abs(i.fz), decimals))), 0);
+  return { names, numbers, value, shown, single: items.length === 1 && items[0].kind !== 'q' };
 }
 
 // Querkraft an der Stelle x. side: 'left' | 'right' | 'both' (an einer Einzelkraft: links und Sprung)
@@ -138,7 +150,8 @@ export function shearDerivation(result, forces, x, side, decimals) {
     html += line(`${name} = 0${unit('kN')}`) + `<p class="dp-note">${t('Links vom Schnitt greift noch keine Kraft an.')}</p>`;
   } else {
     const tail = sum.single ? '' : ` = ${sum.numbers}`;
-    html += line(`${name} = ${sum.names}${tail} = ${fixed(sum.value, decimals)}${unit('kN')}`);
+    const shownValue = fixed(sum.value, decimals);
+    html += line(`${name} = ${sum.names}${tail} ${sum.single ? '=' : rel(sum.shown, shownValue)} ${shownValue}${unit('kN')}`);
   }
   if (side === 'both') {
     // Kräfte genau an der Stelle: V springt um ihren Betrag
@@ -146,7 +159,8 @@ export function shearDerivation(result, forces, x, side, decimals) {
     const right = sum.value + jump.reduce((s, i) => s + i.fz, 0);
     const jumpText = joinSigned(jump.map((i) => ({ sign: Math.sign(i.fz), body: `${fixed(Math.abs(i.fz), decimals)}` })));
     const sign = jumpText.startsWith('-') ? ` ${jumpText.replace(/^-/, '- ')}` : ` + ${jumpText}`;
-    html += line(`V_{\\text{${t('rechts')}}} = ${fixed(sum.value, decimals)}${sign} = ${fixed(right, decimals)}${unit('kN')}`);
+    const jumpShown = jump.reduce((s, i) => s + Math.sign(i.fz) * num(fixed(Math.abs(i.fz), decimals)), 0);
+    html += line(`V_{\\text{${t('rechts')}}} = ${fixed(sum.value, decimals)}${sign} ${rel(num(fixed(sum.value, decimals)) + jumpShown, fixed(right, decimals))} ${fixed(right, decimals)}${unit('kN')}`);
     html += `<p class="dp-note">${tr`Hier greift ${jump.map((i) => `<b>${htmlName(i.name)}</b>`).join(', ')} an: V springt um diesen Betrag (Kraft nach oben: V wird grösser).`}</p>`;
   }
   if (side === 'both' && Math.abs(x - forces.xmax) < 1e-9) {
@@ -179,8 +193,15 @@ export function momentDerivation(result, forces, x, inclusive, decimals, slopes)
           : p.shape === 'para'
             ? `\\tfrac{${w}}{6} \\cdot (${value(p.va)} + 4 \\cdot ${value(p.vm)} + ${value(p.vb)})`
             : `\\tfrac{${value(p.va)} + ${value(p.vb)}}{2} \\cdot ${w}`;
+      // dieselbe Fläche mit den gezeigten Zahlen
+      const W = num(w);
+      const V = (v) => num(value(v));
+      const calc = p.shape === 'rect' ? V(p.va) * W
+        : p.shape === 'tri' ? 0.5 * V(Math.abs(p.va) > Math.abs(p.vb) ? p.va : p.vb) * W
+          : p.shape === 'para' ? (W / 6) * (V(p.va) + 4 * V(p.vm) + V(p.vb))
+            : ((V(p.va) + V(p.vb)) / 2) * W;
       const shape = t({ rect: t_('Rechteck'), tri: t_('Dreieck'), trap: t_('Trapez'), para: t_('Parabelfläche (Simpson-Regel, exakt)') }[p.shape]);
-      return `<tr><td>${tex(`A_{${p.n}}`)}</td><td>${tex(`= ${formula} = ${value(p.area)}`)}</td><td class="dp-shape">${shape}${p.area < 0 ? t(', V negativ: zählt minus') : ''}</td></tr>`;
+      return `<tr><td>${tex(`A_{${p.n}}`)}</td><td>${tex(`= ${formula} ${rel(calc, value(p.area))} ${value(p.area)}`)}</td><td class="dp-shape">${shape}${p.area < 0 ? t(', V negativ: zählt minus') : ''}</td></tr>`;
     });
     for (const c of couples) {
       rows.push(`<tr><td>${tex(coupleName(c))}</td><td>${tex(`= ${value(c.c)}`)}</td><td class="dp-shape">${tr`Einzelmoment aus ${htmlName(c.label)} (Kraft · Abstand zur Achse)`}${c.c < 0 ? t(', zählt minus') : ''}</td></tr>`);
@@ -189,7 +210,8 @@ export function momentDerivation(result, forces, x, inclusive, decimals, slopes)
     const parts = [...pieces.map((p) => ({ sign: Math.sign(p.area), body: `A_{${p.n}}`, v: p.area })), ...couples.map((c) => ({ sign: Math.sign(c.c), body: coupleName(c), v: c.c }))];
     const total = exact + couples.reduce((s, c) => s + c.c, 0);
     const numbers = joinSigned(parts.map((p) => ({ sign: p.sign, body: value(p.v) })));
-    html += line(`M = ${joinSigned(parts)}${parts.length > 1 ? ` = ${numbers}` : ''} = ${fixed(total, decimals)}${unit('kNm')}`);
+    const partsShown = parts.reduce((s, p) => s + p.sign * num(value(p.v)), 0);
+    html += line(`M = ${joinSigned(parts)}${parts.length > 1 ? ` = ${numbers}` : ''} ${parts.length > 1 ? rel(partsShown, fixed(total, decimals)) : '='} ${fixed(total, decimals)}${unit('kNm')}`);
   }
   // Kontrolle: Momente aller Kräfte links vom Schnitt um den Schnitt (nur, wenn mindestens eine Kraft einen Hebelarm hat)
   const armItems = items.filter((i) => x - i.x > 1e-9);
@@ -201,13 +223,15 @@ export function momentDerivation(result, forces, x, inclusive, decimals, slopes)
         name: i.kind === 'q' ? `${qName(i)} \\cdot ${len(i.len)} \\cdot ${arm}` : `${texName(i.name)} \\cdot ${arm}`,
         number: i.kind === 'q' ? `${qNumber(i, decimals)} \\cdot ${len(i.len)} \\cdot ${arm}` : `${value(i.fz)} \\cdot ${arm}`,
         v: i.fz * (x - i.x),
+        shown: Math.sign(i.fz) * (i.kind === 'q' ? qShown(i, decimals) * num(len(i.len)) : num(value(i.fz))) * num(arm),
       };
     });
-    for (const c of couples) terms.push({ sign: Math.sign(c.c), name: coupleName(c), number: value(c.c), v: c.c });
+    for (const c of couples) terms.push({ sign: Math.sign(c.c), name: coupleName(c), number: value(c.c), v: c.c, shown: Math.sign(c.c) * num(value(c.c)) });
     const total = terms.reduce((s, t) => s + t.v, 0);
+    const termsShown = terms.reduce((s, term) => s + term.shown, 0);
     html += `<div class="dp-control"><p class="dp-sub">${t('Kontrolle: Momente der Kräfte links vom Schnitt um den Schnitt (Streckenlast: Resultierende in ihrer Mitte, beim Trapez im Schwerpunkt)')}</p>`
       + line(`M = ${joinSigned(terms.map((t) => ({ sign: t.sign, body: t.name })))}`)
-      + line(`\\phantom{M} = ${joinSigned(terms.map((t) => ({ sign: t.sign, body: t.number })))} = ${fixed(total, decimals)}${unit('kNm')}`)
+      + line(`\\phantom{M} = ${joinSigned(terms.map((t) => ({ sign: t.sign, body: t.number })))} ${rel(termsShown, fixed(total, decimals))} ${fixed(total, decimals)}${unit('kNm')}`)
       + '</div>';
   }
   // Steigung: die gestrichelte Tangente an der M-Linie hat die Steigung V
@@ -370,7 +394,7 @@ export function deflectionDerivation(model, last, x, EI, decimals) {
   const shownTotal = shown.reduce((s, p) => s + Number(fixed(p.w, wd)), 0);
   html += line(`w = ${names}${shown.length > 1 ? ` = ${numbers}` : ''} = ${mm(shown.length > 1 ? shownTotal : total)}${unit('mm')}`);
   html += `<p class="dp-note">${anyNumeric.value
-    ? t('Jede Last biegt den Träger für sich (mit ihren eigenen Auflagerkräften); die Anteile werden zusammengezählt. <span class="dp-arrow down">↓</span> blau = nach unten, <span class="dp-arrow up">↑</span> orange = nach oben. Gerechnet mit den Lasten ohne Lastbeiwert; Anteile ohne Tabellenformel numerisch aus EI · w″ = −M.')
-    : t('Jede Last biegt den Träger für sich (mit ihren eigenen Auflagerkräften); die Anteile werden zusammengezählt. <span class="dp-arrow down">↓</span> blau = nach unten, <span class="dp-arrow up">↑</span> orange = nach oben. Gerechnet mit den Lasten ohne Lastbeiwert.')}</p>`;
+    ? t('Jede Last biegt den Träger für sich (mit ihren eigenen Lagerkräften); die Anteile werden zusammengezählt. <span class="dp-arrow down">↓</span> blau = nach unten, <span class="dp-arrow up">↑</span> orange = nach oben. Gerechnet mit den Lasten ohne Lastbeiwert; Anteile ohne Tabellenformel numerisch aus EI · w″ = −M.')
+    : t('Jede Last biegt den Träger für sich (mit ihren eigenen Lagerkräften); die Anteile werden zusammengezählt. <span class="dp-arrow down">↓</span> blau = nach unten, <span class="dp-arrow up">↑</span> orange = nach oben. Gerechnet mit den Lasten ohne Lastbeiwert.')}</p>`;
   return html;
 }

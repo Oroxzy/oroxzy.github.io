@@ -13,6 +13,8 @@ import { renderSolution, renderMessages } from './solution.js';
 import { renderFigure } from './figure.js';
 import { renderDesignHtml, defaultDesign } from './design-ui.js';
 import { PROFILES } from '../data/profiles.js';
+import { shellGroups } from '../shared/tests-shell.js';
+import { exampleGroupChecks } from './tests-ui.js';
 
 const DICTS = [shared, app];
 
@@ -50,5 +52,9 @@ export function englishGroups() {
       source: 'js/examples.js; jeder Text mit Eintrag, kein Deutsch übrig',
       checks: englishTextChecks(DICTS, EXAMPLES.map((example) => ({ title: `${example.id}: ${example.title}`, render: () => exampleOutputs(example) }))),
     },
+    // gemeinsame Bedienung (Prüfrunde 2): hier eingehängt, damit tests.html und tools/run-web-tests.mjs sie ohne
+    // Änderung an js/tests.js mitnehmen
+    ...shellGroups(),
+    { title: 'Beispielauswahl: Übungen, Lernaufgaben, Prüfungen, Trapez- und Dreieckslasten', source: 'js/examples.js (EXAMPLE_GROUPS)', checks: exampleGroupChecks() },
   ];
 }
