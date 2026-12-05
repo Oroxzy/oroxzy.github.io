@@ -1,0 +1,63 @@
+/* StatiCulator Web: Regeln nur dieser App. Alles, was BeamSmith Web genauso hat, steht in shared/app.css. */
+
+/* ---------- Breitbild-Modus (Knopf „▥ Breitbild“ in der Kopfzeile, js/wide.js) ----------
+   Drei Spalten statt untereinander: Eingabe | Skizze mit Querkraft- und Momentenfläche | Ergebnisse (Aufgabe und
+   Meldungen, Zeichnen im Massstab, Bemessung, Lösungsweg). Skizze und Flächen bleiben zusammen, weil sie denselben
+   Längenmassstab haben (die Linie „Werte ablesen“ geht durch alle). Ihre Spalte bleibt beim Blättern im Lösungsweg
+   stehen – das Glied einer Gleichung und seine Last in der Skizze sind so gleichzeitig zu sehen – und hat wie die
+   Eingabe einen eigenen Bildlauf, wenn sie höher ist als das Fenster. Zwischen Skizze und Ergebnissen sitzt ein Griff;
+   der Anteil kommt als --wide-sketch / --wide-results (in fr) von js/wide.js bzw. dem Skript im Kopf von index.html.
+   Die Rahmen .wide-figures und .wide-results sind sonst wirkungslos (display: contents): unter 1400 px Breite der App,
+   ohne Breitbild und im Druck sieht alles aus wie bisher. „Bild speichern“ zeichnet app.js ohne Breitbild. */
+.wide-figures, .wide-results { display: contents; }
+.wide-split { display: none; }
+/* „< 1400px“ statt „max-width: 1399px“: dazwischen (Bruchteile, Schrift-Zoom) gäbe es sonst den Knopf ohne Wirkung */
+@container app (width < 1400px) { #wideButton { display: none; } }
+.wide-button[aria-pressed="true"],
+.wide-button[aria-pressed="true"]:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+
+@media screen {
+  @container app (min-width: 1400px) {
+    html.wide .layout { grid-template-columns: minmax(380px, 430px) minmax(0, 1fr); }
+    html.wide .results {
+      display: grid;
+      /* Skizze mindestens 480 px: abzüglich Bildlaufleiste und Karte bleiben 440 px, so wird sie noch 1:1 gezeichnet
+         (app.js figureWidth). Bei 1400 px Breite bleiben rechts 408 px. */
+      grid-template-columns: minmax(480px, var(--wide-sketch, 1fr)) 14px minmax(400px, var(--wide-results, 1fr));
+      /* Zeile 1: Aufgabe und Meldungen über den Ergebnissen; Zeile 2 nimmt auf, was die Skizzen-Spalte höher ist */
+      grid-template-rows: auto 1fr;
+      column-gap: 6px;
+      row-gap: 12px;
+      align-items: start;
+    }
+    html.wide .result-head { grid-column: 3; grid-row: 1; min-width: 0; }
+    html.wide .wide-results { display: flex; flex-direction: column; gap: 12px; grid-column: 3; grid-row: 2; min-width: 0; }
+    html.wide .wide-figures {
+      display: flex; flex-direction: column; gap: 12px; grid-column: 1; grid-row: 1 / -1; min-width: 0;
+      position: sticky; top: calc(var(--topbar-h, 62px) + 12px); z-index: 2;
+      max-height: calc(100vh - var(--topbar-h, 62px) - 24px); overflow: hidden auto;
+      /* Platz für die Bildlaufleiste immer frei halten: sonst wird die Skizze mit der Leiste schmaler, damit
+         niedriger, die Leiste verschwindet, die Skizze wird wieder breiter … */
+      scrollbar-gutter: stable; scrollbar-width: thin;
+    }
+    html.wide .wide-split { display: block; grid-column: 2; grid-row: 1 / -1; align-self: stretch; }
+  }
+}
+/* Sprungleiste (Handy, Tablet): die Karten stehen in den Rahmen, nicht direkt in .results (vgl. shared/app.css) */
+@container app (max-width: 980px) { :is(.wide-figures, .wide-results) > .card { scroll-margin-top: 58px; } }
+
+/* Griff zwischen Skizze und Ergebnissen: schmale Leiste mit Rillen, bleibt beim Blättern in der Mitte des Fensters */
+.wide-split { position: relative; cursor: col-resize; touch-action: none; border-radius: 7px; outline: none; }
+.wide-split-grip {
+  position: sticky; top: calc(50vh + var(--topbar-h, 62px) / 2 - 32px); display: block; width: 8px; height: 64px; margin: 0 auto;
+  border: 1px solid var(--line); border-radius: 4px; background-color: var(--card);
+  background-image: repeating-linear-gradient(to bottom, transparent 0 5px, var(--muted) 5px 6px);
+  background-size: 4px 100%; background-repeat: no-repeat; background-position: center;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12); transition: border-color 0.15s, box-shadow 0.15s;
+}
+.wide-split::before { content: ""; position: absolute; top: 0; bottom: 0; left: 50%; width: 2px; margin-left: -1px; border-radius: 1px; background: transparent; transition: background-color 0.15s; }
+.wide-split:hover::before, .wide-split.dragging::before, .wide-split:focus-visible::before { background: var(--accent); opacity: 0.45; }
+.wide-split:hover .wide-split-grip, .wide-split.dragging .wide-split-grip { border-color: var(--accent); box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 22%, transparent); }
+.wide-split:focus-visible .wide-split-grip { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 2px; }
+html.split-dragging, html.split-dragging * { cursor: col-resize !important; user-select: none !important; }
+@media print { .wide-split, #wideButton { display: none !important; } }

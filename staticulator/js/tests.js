@@ -6,7 +6,7 @@ import { tableGroups } from './tests-tables.js';
 import { englishGroups } from './tests-english.js';
 import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
-import { uiFileChecks, photoTaskChecks } from './tests-ui.js';
+import { uiFileChecks, photoTaskChecks, wideChecks } from './tests-ui.js';
 
 const TOLERANCE = 0.02; // kN bzw. kNm, Musterlösungen runden auf 2 Stellen
 
@@ -55,6 +55,7 @@ export function runTests() {
   // Bedienung: Dateien und Links öffnen (js/file-check.js, gleiche Regeln wie BeamSmith Web)
   results.push({ example: { title: 'Bedienung: Dateien und Links öffnen', source: 'js/file-check.js' }, checks: uiFileChecks() });
   results.push({ example: { title: 'Foto-Import: Antwort des Workers übernehmen', source: 'js/photo-task.js, Auftrag „staticulator“ im Foto-Worker (worker/)' }, checks: photoTaskChecks() });
+  results.push({ example: { title: 'Breitbild: Grenze zwischen Skizze und Lösungsweg', source: 'js/wide.js' }, checks: wideChecks() });
   // Ungültiges z (Text statt Zahl): Fehler statt still auf der Achse rechnen; leer heisst weiter „auf der Achse“
   const base = { axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }], loads: [{ kind: 'F', dir: 'down', value: 10, x: 3, z: null, name: '' }], pivot: 'B' };
   const twoSupports = (zA) => [{ name: 'A', type: 'fest', x: 0, z: zA }, { name: 'B', type: 'rolle', x: 6 }];

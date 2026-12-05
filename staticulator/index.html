@@ -37,6 +37,15 @@
       var mode = localStorage.getItem('baustatik-web-solution-mode');
       document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
     } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
+    // Breitbild und Anteil der Skizze (js/wide.js, gleiche Schlüssel und Grenzen; wirkt erst ab 1400 px Breite)
+    try {
+      if (localStorage.getItem('staticulator-wide') === '1') document.documentElement.classList.add('wide');
+      var split = Number(localStorage.getItem('staticulator-wide-split'));
+      if (split >= 0.25 && split <= 0.75) {
+        document.documentElement.style.setProperty('--wide-sketch', (split * 100).toFixed(1) + 'fr');
+        document.documentElement.style.setProperty('--wide-results', ((1 - split) * 100).toFixed(1) + 'fr');
+      }
+    } catch (e) { /* ohne Speicher: wie gewohnt */ }
     // Sprache (shared/i18n.js chooseLang): ?lang=, gespeichert, sonst Browser; Englisch: Seite verborgen, bis übersetzt
     try {
       var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1];
@@ -58,54 +67,56 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202611301823">
+<link rel="stylesheet" href="shared/app.css?v=202612051042">
+<link rel="stylesheet" href="css/staticulator.css?v=202612051042">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202611301823",
-    "./js/bemessung.js": "./js/bemessung.js?v=202611301823",
-    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202611301823",
-    "./js/design-ui.js": "./js/design-ui.js?v=202611301823",
-    "./js/examples.js": "./js/examples.js?v=202611301823",
-    "./js/figure.js": "./js/figure.js?v=202611301823",
-    "./js/file-check.js": "./js/file-check.js?v=202611301823",
-    "./js/i18n-en.js": "./js/i18n-en.js?v=202611301823",
-    "./js/photo-task.js": "./js/photo-task.js?v=202611301823",
-    "./js/self-check.js": "./js/self-check.js?v=202611301823",
-    "./js/solution.js": "./js/solution.js?v=202611301823",
-    "./js/statik.js": "./js/statik.js?v=202611301823",
-    "./shared/beam-check.js": "./shared/beam-check.js?v=202611301823",
-    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202611301823",
-    "./shared/column-check.js": "./shared/column-check.js?v=202611301823",
-    "./shared/column-steps.js": "./shared/column-steps.js?v=202611301823",
-    "./shared/design-form.js": "./shared/design-form.js?v=202611301823",
-    "./shared/design-terms.js": "./shared/design-terms.js?v=202611301823",
-    "./shared/diagrams.js": "./shared/diagrams.js?v=202611301823",
-    "./shared/dimension.js": "./shared/dimension.js?v=202611301823",
-    "./shared/explain.js": "./shared/explain.js?v=202611301823",
-    "./shared/export-image.js": "./shared/export-image.js?v=202611301823",
-    "./shared/flash.js": "./shared/flash.js?v=202611301823",
-    "./shared/format.js": "./shared/format.js?v=202611301823",
-    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202611301823",
-    "./shared/i18n.js": "./shared/i18n.js?v=202611301823",
-    "./shared/photo-import.js": "./shared/photo-import.js?v=202611301823",
-    "./shared/section-svg.js": "./shared/section-svg.js?v=202611301823",
-    "./shared/sources.js": "./shared/sources.js?v=202611301823",
-    "./shared/span.js": "./shared/span.js?v=202611301823",
-    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202611301823",
-    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202611301823",
-    "./shared/step-list.js": "./shared/step-list.js?v=202611301823",
-    "./shared/steps.js": "./shared/steps.js?v=202611301823",
-    "./shared/timber-values.js": "./shared/timber-values.js?v=202611301823",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611301823",
-    "./data/profiles.js": "./data/profiles.js?v=202611301823"
+    "./js/app.js": "./js/app.js?v=202612051042",
+    "./js/bemessung.js": "./js/bemessung.js?v=202612051042",
+    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202612051042",
+    "./js/design-ui.js": "./js/design-ui.js?v=202612051042",
+    "./js/examples.js": "./js/examples.js?v=202612051042",
+    "./js/figure.js": "./js/figure.js?v=202612051042",
+    "./js/file-check.js": "./js/file-check.js?v=202612051042",
+    "./js/i18n-en.js": "./js/i18n-en.js?v=202612051042",
+    "./js/photo-task.js": "./js/photo-task.js?v=202612051042",
+    "./js/self-check.js": "./js/self-check.js?v=202612051042",
+    "./js/solution.js": "./js/solution.js?v=202612051042",
+    "./js/statik.js": "./js/statik.js?v=202612051042",
+    "./js/wide.js": "./js/wide.js?v=202612051042",
+    "./shared/beam-check.js": "./shared/beam-check.js?v=202612051042",
+    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202612051042",
+    "./shared/column-check.js": "./shared/column-check.js?v=202612051042",
+    "./shared/column-steps.js": "./shared/column-steps.js?v=202612051042",
+    "./shared/design-form.js": "./shared/design-form.js?v=202612051042",
+    "./shared/design-terms.js": "./shared/design-terms.js?v=202612051042",
+    "./shared/diagrams.js": "./shared/diagrams.js?v=202612051042",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612051042",
+    "./shared/explain.js": "./shared/explain.js?v=202612051042",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612051042",
+    "./shared/flash.js": "./shared/flash.js?v=202612051042",
+    "./shared/format.js": "./shared/format.js?v=202612051042",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612051042",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612051042",
+    "./shared/photo-import.js": "./shared/photo-import.js?v=202612051042",
+    "./shared/section-svg.js": "./shared/section-svg.js?v=202612051042",
+    "./shared/sources.js": "./shared/sources.js?v=202612051042",
+    "./shared/span.js": "./shared/span.js?v=202612051042",
+    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202612051042",
+    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202612051042",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612051042",
+    "./shared/steps.js": "./shared/steps.js?v=202612051042",
+    "./shared/timber-values.js": "./shared/timber-values.js?v=202612051042",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051042",
+    "./data/profiles.js": "./data/profiles.js?v=202612051042"
   }
 }
 </script>
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202611301823"></script>
+<script type="module" src="js/app.js?v=202612051042"></script>
 </head>
 <body>
 <header class="topbar">
@@ -127,6 +138,7 @@
     <input type="file" id="fileInput" accept=".json,.bmxj,application/json" hidden>
     <button type="button" id="photoButton" title="Aufgabe von einem Foto übernehmen (KI)" hidden>Aus Foto</button>
     <button type="button" id="printButton">Drucken / PDF</button>
+    <button type="button" id="wideButton" class="wide-button" aria-pressed="false" title="Breitbild für grosse Bildschirme: Skizze mit Querkraft- und Momentenfläche in der Mitte, Aufgabe, Bemessung und Lösungsweg rechts daneben – beim Blättern im Lösungsweg bleibt die Skizze stehen"><span aria-hidden="true">▥</span> Breitbild</button>
     <span id="zoomControl"></span>
     <span id="langControl"></span>
     <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel">◐ Auto</button>
@@ -217,6 +229,9 @@
       <div id="summary" aria-live="polite"></div>
       <div id="messages" aria-live="polite"></div>
     </section>
+    <!-- Skizze und Flächen: gewöhnlich wie die übrigen Karten untereinander, im Breitbild eine eigene Spalte
+         (css/staticulator.css, js/wide.js) -->
+    <div class="wide-figures">
     <section class="card" id="figureCard">
       <div class="card-head"><h2>System und Auflagerreaktionen</h2></div>
       <div id="photoRef" class="photo-ref" hidden>
@@ -275,6 +290,11 @@
       <div id="diagrams" class="figure-box" data-scheme="family"></div>
       <div id="deflectionDiagram" class="figure-box deflection-box" hidden></div>
     </section>
+    </div>
+    <!-- Breitbild: Griff zwischen Skizze und Ergebnissen (js/wide.js); ziehen, Pfeiltasten, Pos1 oder Doppelklick = zurück -->
+    <div class="wide-split" id="wideSplit" role="separator" aria-orientation="vertical" tabindex="0" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" aria-label="Breite von Skizze und Lösungsweg verteilen" title="Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Pos1 oder Doppelklick: wieder halb und halb"><span class="wide-split-grip" aria-hidden="true"></span></div>
+    <!-- Massstab, Bemessung und Lösungsweg: im Breitbild rechts neben der Skizze unter der Aufgabe -->
+    <div class="wide-results">
     <section class="card" id="scaleCard" hidden>
       <div class="card-head"><h2>Zeichnen im Massstab</h2></div>
       <p class="help">Für die Zeichnung auf dem Blatt: Längen, Kräfte und Momente in Zentimeter umgerechnet. Massstäbe wie in der Aufgabe einstellen oder den Vorschlag übernehmen (passt auf ein A4-Blatt).</p>
@@ -325,6 +345,7 @@
       <div id="solution"></div>
       <div id="designSteps" class="d-steps"></div>
     </section>
+    </div>
   </section>
 </main>
 

@@ -20,6 +20,10 @@ export default {
   "Träger: M und V kommen aus dem System oben. Stütze: ein Lager in der Skizze nach unten ziehen, Hänger: nach oben – Länge und Normalkraft kommen dann von dort, Druck wird auf Knicken, Zug mit dem Zugnachweis bemessen. Die Rechnung steht unten im Lösungsweg.": "Beam: M and V come from the system above. Column: drag a support down in the sketch, hanger: up – length and axial force then come from there; compression is designed for buckling, tension with the tension check. The calculation is shown below in the solution steps.",
   "Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Vorzeichen: x nach rechts und z nach oben positiv, Moment positiv = Zug unten.": "Enter values from your hand calculation (leave empty what you do not want to check). Signs: x to the right and z upwards positive, moment positive = tension at the bottom.",
   "Starrkörper-Gleichgewicht mit ΣH = 0, ΣM = 0 und ΣV = 0. Querkraft- und Momentenfläche für gerade Träger, positive Werte unten. Ohne Gewähr – Ergebnisse bitte selbst prüfen.": "Rigid-body equilibrium with ΣH = 0, ΣM = 0 and ΣV = 0. Shear force and bending moment diagrams for straight beams, positive values plotted downwards. Without warranty – please check the results yourself.",
+  "Breitbild": "Widescreen",
+  "Breitbild für grosse Bildschirme: Skizze mit Querkraft- und Momentenfläche in der Mitte, Aufgabe, Bemessung und Lösungsweg rechts daneben – beim Blättern im Lösungsweg bleibt die Skizze stehen": "Widescreen for large screens: sketch with shear force and bending moment diagrams in the middle, task, design and solution on the right – the sketch stays in view while you scroll through the solution",
+  "Breite von Skizze und Lösungsweg verteilen": "Divide the width between sketch and solution",
+  "Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Pos1 oder Doppelklick: wieder halb und halb": "Drag: sketch wider or narrower · arrow keys ← → · Home or double-click: back to half and half",
   // js/app.js
   "Punkt entfernen": "Remove point",
   "Die Achse hat keine Länge: alle Punkte haben dasselbe x.": "The axis has no length: all points have the same x.",
@@ -194,4 +198,10 @@ export default {
   "Lager ${0} liegt ausserhalb der Trägerachse; angenommen wird die Höhe des nächsten Achsendes (z = ${1}).": "Support ${0} is outside the beam axis; the height of the nearest axis end is assumed (z = ${1}).",
   "${0} liegt ausserhalb der Trägerachse; angenommen wird die Höhe des nächsten Achsendes (z = ${1}).": "${0} is outside the beam axis; the height of the nearest axis end is assumed (z = ${1}).",
   "Eine Last hat bei z keine gültige Zahl (rot markiert).": "A load has no valid number for z (marked red).",
+  // js/wide.js
+  "Breitbild ausschalten: Lösungsweg und Bemessung wieder unter Skizze und Flächen": "Turn off widescreen: solution and design back below the sketch and diagrams",
+  "Skizze ${0} % der Breite": "Sketch ${0} % of the width",
+  "Breitbild: Skizze und Lösungsweg nebeneinander.": "Widescreen: sketch and solution side by side.",
+  "Breitbild aus: alles wieder untereinander.": "Widescreen off: everything one below the other again.",
+  "Skizze und Lösungsweg wieder gleich breit.": "Sketch and solution equally wide again.",
 };

@@ -1,9 +1,42 @@
 // Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
-// (js/photo-task.js)
+// (js/photo-task.js), Griff des Breitbilds (js/wide.js)
 import { parseFileText, looksLikeModel, beamSmithFile } from './file-check.js';
 import { emptyModel, EXAMPLES } from './examples.js';
 import { isPhotoTask, photoTaskModel } from './photo-task.js';
 import { solve } from './statik.js';
+import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP } from './wide.js';
+
+// Breitbild (js/wide.js): Anteil der Skizze zwischen 25 und 75 %, gespeicherte Werte prüfen, Pfeiltasten, Zeiger
+export function wideChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const near = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 1e-9;
+  add(SPLIT_MIN === 0.25 && SPLIT_MAX === 0.75 && SPLIT_DEFAULT === 0.5, 'Grenzen 25 % und 75 %, Standard halb und halb (gleich wie im Skript im Kopf von index.html)');
+  add([null, undefined, '', 'abc', true, NaN, Infinity, 0, 0.2499, 0.7501, 1, -0.5].every((v) => splitValue(v) === null),
+    'Ungültige gespeicherte Anteile (leer, Text, ausserhalb 25–75 %) gelten als Standard');
+  add(splitValue('0.25') === 0.25 && splitValue(0.75) === 0.75 && splitValue('0.412') === 0.412, 'Gültige Anteile, auch als Text aus dem Speicher, bleiben genau');
+  add(clampSplit(0.1) === SPLIT_MIN && clampSplit(0.9) === SPLIT_MAX && clampSplit(0.4) === 0.4 && clampSplit(-Infinity) === SPLIT_MIN,
+    'Begrenzen auf 25–75 %');
+  const shares = splitShares(0.4);
+  add(shares && shares.sketch === '40.0fr' && shares.results === '60.0fr' && splitShares('x') === null && splitShares(0.8) === null,
+    'Spaltenanteile 40.0fr / 60.0fr (Summe über 1fr), ungültig: keine');
+  // Raster 1000 CSS-px ab x = 500: Griff mittig unter dem Zeiger, Platz für die Spalten 1000 − 14 − 2·6
+  const avail = 1000 - SPLIT_GRIP - 2 * SPLIT_GAP;
+  const at = (r, zoom = 1) => 500 + (SPLIT_GRIP / 2 + SPLIT_GAP + r * avail) * zoom;
+  add(near(splitRatioAt(at(0.5), { left: 500, width: 1000, cssWidth: 1000 }), 0.5)
+    && near(splitRatioAt(at(0.62), { left: 500, width: 1000, cssWidth: 1000 }), 0.62),
+    'Zeiger auf dem Griff: Anteil 50 % bzw. 62 %');
+  add(near(splitRatioAt(at(0.4, 1.2), { left: 500, width: 1200, cssWidth: 1000 }), 0.4), 'Mit Schrift-Zoom 120 %: Anteil aus CSS-Pixeln (40 %)');
+  add(splitRatioAt(0, { left: 500, width: 1000, cssWidth: 1000 }) === SPLIT_MIN && splitRatioAt(5000, { left: 500, width: 1000, cssWidth: 1000 }) === SPLIT_MAX,
+    'Zeiger weit links oder rechts: 25 % bzw. 75 %');
+  add(splitRatioAt(700, { left: 500, width: 0, cssWidth: 0 }) === SPLIT_DEFAULT, 'Raster ohne Breite (ausgeblendet): Standard');
+  add(stepSplit(null, 1) === 0.53 && stepSplit(null, -1) === 0.47 && stepSplit('0.6', 1) === 0.63, 'Pfeiltasten: 3 % je Schritt, ohne gespeicherten Anteil ab 50 %');
+  let r = SPLIT_DEFAULT;
+  for (let i = 0; i < 3; i++) r = stepSplit(r, 1);
+  add(r === 0.59, `Drei Schritte nach rechts: genau 0.59 (ohne Rundungsreste, ${r})`);
+  add(stepSplit(0.74, 1) === SPLIT_MAX && stepSplit(0.26, -1) === SPLIT_MIN && stepSplit(SPLIT_MAX, 1) === SPLIT_MAX, 'Pfeiltasten bleiben in 25–75 %');
+  return checks;
+}
 
 export function uiFileChecks() {
   const checks = [];
