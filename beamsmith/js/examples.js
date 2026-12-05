@@ -139,6 +139,18 @@ export function exampleById(id) {
   return EXAMPLES.find((e) => e.id === id) || null;
 }
 
+// Entf in der Skizze (app.js deleteSelection): welche Lager und Lasten aus der Auswahl ("S:1", "L:0" …) gelöscht
+// werden – Indizes absteigend, damit splice der Reihe nach passt. Das letzte Lager bleibt wie beim Knopf in der
+// Tabelle (bei allen gewählten das mit dem kleinsten Index); Trägerende und Achse ("P:", "A:") löscht Entf nicht.
+export function deletionPlan(model, refs) {
+  const picked = (kind, list) => [...new Set(refs.filter((ref) => String(ref).startsWith(`${kind}:`)).map((ref) => Number(String(ref).slice(2))))]
+    .filter((i) => Number.isInteger(i) && i >= 0 && list[i])
+    .sort((a, b) => b - a);
+  const supportsPicked = picked('S', model.supports);
+  const supports = supportsPicked.slice(0, Math.max(0, model.supports.length - 1));
+  return { loads: picked('L', model.loads), supports, keptSupport: supports.length < supportsPicked.length };
+}
+
 export function emptyModel() {
   return {
     title: '',

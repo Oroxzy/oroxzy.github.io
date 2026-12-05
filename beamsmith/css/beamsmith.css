@@ -72,16 +72,31 @@
   box-shadow: 0 2px 8px rgba(15, 23, 42, 0.16), 0 0 0 3px var(--bg, transparent);
   transition: border-color 0.15s, color 0.15s, box-shadow 0.15s, transform 0.15s; }
 .wide-split-grip svg { display: block; }
-.wide-split:hover::before, .wide-split.dragging::before, .wide-split:focus-visible::before { background: var(--accent); width: 3px; margin-left: -1.5px; }
-.wide-split:hover .wide-split-grip, .wide-split.dragging .wide-split-grip, .wide-split:focus-visible .wide-split-grip {
+.wide-split:not(.locked):hover::before, .wide-split.dragging::before, .wide-split:focus-visible::before { background: var(--accent); width: 3px; margin-left: -1.5px; }
+.wide-split:not(.locked):hover .wide-split-grip, .wide-split.dragging .wide-split-grip, .wide-split:focus-visible .wide-split-grip {
   border-color: var(--accent); color: var(--accent); transform: scale(1.08);
   box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28), 0 0 0 3px var(--bg, transparent); }
 .wide-split.dragging .wide-split-grip { background: var(--accent); color: #fff; }
+/* Kaum Spielraum (js/wide.js: unter 60 px, z. B. bei 1400 px Fensterbreite stehen beide Spalten an ihrer
+   Mindestbreite): gesperrt – nur die Trennlinie, ohne Pille und ohne Hover (wie StatiCulator Web) */
+.wide-split.locked { cursor: default; }
+.wide-split.locked .wide-split-grip { visibility: hidden; }
 @media screen {
   html[data-theme="dark"] .wide-split::before { background: #475569; }
   html[data-theme="dark"] .wide-split-grip { border-color: #64748b; color: #cbd5e1; background: #1e2633; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 0 3px var(--bg, transparent); }
-  html[data-theme="dark"] .wide-split:hover::before, html[data-theme="dark"] .wide-split.dragging::before { background: #60a5fa; }
-  html[data-theme="dark"] .wide-split:hover .wide-split-grip, html[data-theme="dark"] .wide-split.dragging .wide-split-grip { border-color: #60a5fa; color: #93c5fd; }
+  html[data-theme="dark"] .wide-split:not(.locked):hover::before, html[data-theme="dark"] .wide-split.dragging::before { background: #60a5fa; }
+  html[data-theme="dark"] .wide-split:not(.locked):hover .wide-split-grip, html[data-theme="dark"] .wide-split.dragging .wide-split-grip { border-color: #60a5fa; color: #93c5fd; }
 }
 html.split-dragging, html.split-dragging * { cursor: col-resize !important; user-select: none !important; }
 @media print { .wide-split, #wideButton { display: none !important; } }
+
+/* Kontrast im hellen Schema mindestens 4.5:1 auf der hellblauen Zeile bzw. dem Abzeichen der Bemessung (Prüfrunde
+   05.12., BS-20): Akzent- und Grüntöne eine Stufe dunkler */
+@media screen {
+  html:not([data-theme="dark"]) .d-auto { color: #1d4ed8; }
+  html:not([data-theme="dark"]) .d-table tr.chosen td.yes { color: #166534; }
+}
+
+/* Kopfzeile (Prüfrunde 05.12., BS-16): Sprache und Farbschema als Gruppe – bei 800 px stand sonst „◐ Auto“ allein
+   in einer dritten Zeile */
+.pref-group { display: inline-flex; align-items: center; gap: 6px; }

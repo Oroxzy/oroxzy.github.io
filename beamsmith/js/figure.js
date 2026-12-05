@@ -152,32 +152,97 @@ function textWidth(content, size, weight) {
   return String(content).length * size * (weight ? 0.6 : 0.56);
 }
 
+// Spaltenraster für die Suche: jedes Rechteck und jede Strecke steht in den Spalten, die es berührt. So prüft eine
+// Kandidatenstelle nur die Nachbarn statt aller Elemente (bei 512 Lasten sonst über eine Sekunde je Tastendruck).
+const BIN = 48;
+// Ab diesem Abstand (px) zwischen Beschriftung und ihrem Pfeil verbindet eine dünne Führungslinie die beiden
+const LEADER_MIN = 16;
+// Schriftfaktor der Beschriftungen (renderFigure, options.textScale): am Handy wird die Skizze verkleinert gezeigt;
+// damit Masszahlen und Werte dort nicht unter rund 10 px fallen, werden sie im Bild entsprechend grösser gesetzt
+let fontScale = 1;
+
 function createPlacer(width, height, minY = 0) {
   const boxes = [];
   const segments = [];
+  const boxBins = new Map();
+  const textBins = new Map();
+  const segmentBins = new Map();
+  let stamp = 0;
   const overlap = (a, b) => Math.max(0, Math.min(a.x2, b.x2) - Math.max(a.x1, b.x1)) * Math.max(0, Math.min(a.y2, b.y2) - Math.max(a.y1, b.y1));
+  // Zellen BIN × BIN/2 (Beschriftungen sind breiter als hoch); Schlüssel aus Spalte und Zeile
+  const cells = (x1, y1, x2, y2, visit) => {
+    const ca = Math.floor(Math.min(x1, x2) / BIN);
+    const cb = Math.floor(Math.max(x1, x2) / BIN);
+    const ra = Math.floor(Math.min(y1, y2) / (BIN / 2));
+    const rb = Math.floor(Math.max(y1, y2) / (BIN / 2));
+    for (let c = ca; c <= cb; c++) for (let row = ra; row <= rb; row++) visit(c * 100003 + row);
+  };
+  const file = (bins, item, x1, y1, x2, y2) => cells(x1, y1, x2, y2, (key) => {
+    const list = bins.get(key);
+    if (list) list.push(item);
+    else bins.set(key, [item]);
+  });
+  // Elemente in den Zellen des Rechtecks, jedes nur einmal
+  const near = (bins, x1, y1, x2, y2, visit) => {
+    stamp += 1;
+    cells(x1, y1, x2, y2, (key) => {
+      const list = bins.get(key);
+      if (!list) return;
+      for (const item of list) {
+        if (item.seen === stamp) continue;
+        item.seen = stamp;
+        visit(item);
+      }
+    });
+  };
+  const addBox = (box) => {
+    boxes.push(box);
+    file(boxBins, box, box.x1, box.y1, box.x2, box.y2);
+    if (box.text) file(textBins, box, box.x1, box.y1, box.x2, box.y2);
+  };
+  const addSegment = (s) => {
+    segments.push(s);
+    // lange Strecken (Träger, Masslinie) schräg durch viele Zellen: in ihr Hüllrechteck einordnen, das genügt
+    file(segmentBins, s, Math.min(s.x1, s.x2) - s.pad, Math.min(s.y1, s.y2) - s.pad, Math.max(s.x1, s.x2) + s.pad, Math.max(s.y1, s.y2) + s.pad);
+  };
 
   const textRect = (c, w, size) => {
     const x1 = c.anchor === 'start' ? c.x : c.anchor === 'end' ? c.x - w : c.x - w / 2;
     return { x1, y1: c.y - size * 0.92, x2: x1 + w, y2: c.y + size * 0.3 }; // voller Schriftkasten (Ober- und Unterlängen)
   };
+  const crossesSegment = (rect, s) => segmentHitsRect(s, { x1: rect.x1 - s.pad, y1: rect.y1 - s.pad, x2: rect.x2 + s.pad, y2: rect.y2 + s.pad });
   const cost = (rect) => {
     let total = 0;
     if (rect.x1 < 2 || rect.x2 > width - 2 || rect.y1 < minY + 2 || rect.y2 > height - 2) total += 100000;
-    for (const b of boxes) total += overlap(rect, b) * b.weight;
-    for (const s of segments) {
-      const padded = { x1: rect.x1 - s.pad, y1: rect.y1 - s.pad, x2: rect.x2 + s.pad, y2: rect.y2 + s.pad };
-      if (segmentHitsRect(s, padded)) total += 600 * s.weight;
-    }
+    near(boxBins, rect.x1, rect.y1, rect.x2, rect.y2, (b) => { total += overlap(rect, b) * b.weight; });
+    near(segmentBins, rect.x1 - 4, rect.y1 - 4, rect.x2 + 4, rect.y2 + 4, (s) => { if (crossesSegment(rect, s)) total += 600 * s.weight; });
     return total;
   };
+  const textHit = (rect) => {
+    let sum = 0;
+    near(textBins, rect.x1, rect.y1, rect.x2, rect.y2, (b) => { sum += overlap(rect, b); });
+    return sum;
+  };
+  // Läuft eine Linie (auch eine Masshilfslinie) durch den Text? Dann bekommt er eine Fläche in Papierfarbe.
+  // Liegt das Rechteck auf einem Pfeil oder einer Linie voller Stärke (nicht nur auf einer Masshilfslinie)?
+  const onArrow = (rect) => {
+    let hit = false;
+    near(segmentBins, rect.x1 - 4, rect.y1 - 4, rect.x2 + 4, rect.y2 + 4, (s) => { if (!hit && s.weight >= 1 && crossesSegment(rect, s)) hit = true; });
+    return hit;
+  };
+  const crossed = (rect) => {
+    let hit = false;
+    near(segmentBins, rect.x1, rect.y1, rect.x2, rect.y2, (s) => { if (!hit && segmentHitsRect(s, rect)) hit = true; });
+    return hit;
+  };
+  const outside = (rect) => rect.x1 < 2 || rect.x2 > width - 2 || rect.y1 < minY + 2 || rect.y2 > height - 2;
 
   return {
     box(x1, y1, x2, y2, weight = 1, pad = 0, text = false) {
-      boxes.push({ x1: Math.min(x1, x2) - pad, y1: Math.min(y1, y2) - pad, x2: Math.max(x1, x2) + pad, y2: Math.max(y1, y2) + pad, weight, text });
+      addBox({ x1: Math.min(x1, x2) - pad, y1: Math.min(y1, y2) - pad, x2: Math.max(x1, x2) + pad, y2: Math.max(y1, y2) + pad, weight, text });
     },
     segment(x1, y1, x2, y2, weight = 1, pad = 3) {
-      segments.push({ x1, y1, x2, y2, weight, pad });
+      addSegment({ x1, y1, x2, y2, weight, pad });
     },
     // Ist das Rechteck frei (nichts überdeckt, keine Linie geschnitten)?
     free(x1, y1, x2, y2) {
@@ -193,40 +258,69 @@ function createPlacer(width, height, minY = 0) {
       return right;
     },
     // Wählt die erste freie Kandidatenposition, sonst die mit der kleinsten Überdeckung.
-    // Sicherheitsnetz: Text liegt nie auf Text. Überdeckt die beste Stelle noch eine andere Beschriftung,
-    // wird rund um die Kandidaten nach einer Stelle ohne Textüberdeckung gesucht.
+    // options.short: kürzere Fassung (nur der Name, z. B. „F2“), wenn die volle an keiner Kandidatenstelle frei ist –
+    // bei dicht gesetzten Lasten; der volle Text steht dann im Tooltip, der Wert in der Tabelle.
+    // Sicherheitsnetz: Text liegt nie auf Text und möglichst nicht auf einem Pfeil. Ist die beste Stelle so belegt,
+    // wird rund um die Kandidaten weiter gesucht; landet die Beschriftung dabei weiter weg, verbindet sie eine dünne
+    // Führungslinie mit options.leader (Punkt am Pfeil).
     place(content, candidates, options = {}) {
-      const size = options.size || 13;
-      const w = textWidth(content, size, options.weight) + 6;
-      const textHit = (rect) => boxes.reduce((sum, b) => sum + (b.text ? overlap(rect, b) : 0), 0);
-      const outside = (rect) => rect.x1 < 2 || rect.x2 > width - 2 || rect.y1 < minY + 2 || rect.y2 > height - 2;
-      let best = null;
-      for (const c of candidates) {
-        const rect = textRect(c, w, size);
-        const c0 = cost(rect);
-        if (!best || c0 < best.cost - 1e-9) best = { c, rect, cost: c0 };
-        if (c0 === 0) break;
-      }
+      const size = (options.size || 13) * fontScale;
+      const pick = (text) => {
+        const w = textWidth(text, size, options.weight) + 6;
+        let best = null;
+        for (const c of candidates) {
+          const rect = textRect(c, w, size);
+          const c0 = cost(rect);
+          if (!best || c0 < best.cost - 1e-9) best = { c, rect, cost: c0 };
+          if (c0 === 0) break;
+        }
+        return best && { ...best, w, text };
+      };
+      let best = pick(content);
       if (!best) return '';
-      if (best.cost > 0 && textHit(best.rect) > 0) {
+      // kurze Fassung nur, wenn die volle wirklich keinen Platz hat (liegt auf Text oder einem Pfeil), nicht schon wegen
+      // einer dünnen Masshilfslinie
+      if (options.short && options.short !== content && (textHit(best.rect) > 0 || onArrow(best.rect))) {
+        const short = pick(options.short);
+        if (short.cost < best.cost) best = short;
+      }
+      const { w, text: shown } = best;
+      if (best.cost > 0 && (textHit(best.rect) > 0 || (options.leader && onArrow(best.rect)))) {
         let found = null;
-        for (const base of [best.c, ...candidates]) {
+        // sehr viele Beschriftungen (über 150): nur rund um die beste Stelle suchen, sonst wird jeder Tastendruck zäh
+        for (const base of boxes.length > 300 ? [best.c] : [best.c, ...candidates]) {
           for (const dy of [0, -14, 14, -28, 28, -42, 42, -56, 56, -70, 70]) {
             for (const dx of [0, 24, -24, 48, -48, 72, -72, 100, -100, 130, -130, 160, -160]) {
               const c = { ...base, x: base.x + dx, y: base.y + dy };
               const rect = textRect(c, w, size);
               if (outside(rect) || textHit(rect) > 0) continue;
-              const c0 = cost(rect);
+              // weiter weg kostet etwas mehr: bei gleicher Überdeckung die nähere Stelle
+              const c0 = cost(rect) + (Math.abs(dx) + Math.abs(dy)) * 0.5;
               if (!found || c0 < found.cost) found = { c, rect, cost: c0 };
             }
           }
           if (found) break;
         }
-        if (found) best = found;
+        if (found && (textHit(best.rect) > 0 || found.cost < best.cost)) best = { ...found, w, text: shown };
       }
-      boxes.push({ ...best.rect, x1: best.rect.x1 - 3, x2: best.rect.x2 + 3, y1: best.rect.y1 - 2, y2: best.rect.y2 + 2, weight: 1, text: true });
-      const text = textSvg(best.c.x, best.c.y, content, { ...options, anchor: best.c.anchor || 'middle' });
-      return options.ref ? `<g class="lbl" data-ref="${options.ref}">${text}</g>` : text;
+      const rect = best.rect;
+      addBox({ ...rect, x1: rect.x1 - 3, x2: rect.x2 + 3, y1: rect.y1 - 2, y2: rect.y2 + 2, weight: 1, text: true });
+      const parts = [];
+      // Führungslinie vom Rand des Textes zum Pfeil, wenn er weit weg steht
+      const lead = options.leader;
+      if (lead) {
+        const px = Math.max(rect.x1, Math.min(rect.x2, lead.x));
+        const py = Math.max(rect.y1 + 1, Math.min(rect.y2 - 1, lead.y));
+        if (Math.hypot(px - lead.x, py - lead.y) > LEADER_MIN) {
+          parts.push(`<line class="lbl-leader" x1="${r(px)}" y1="${r(py)}" x2="${r(lead.x)}" y2="${r(lead.y)}" stroke="${options.color || COLORS.text}" stroke-width="0.8" stroke-dasharray="2 2" opacity="0.8"/>`);
+          addSegment({ x1: px, y1: py, x2: lead.x, y2: lead.y, weight: 0.3, pad: 1 });
+        }
+      }
+      if (crossed(rect)) parts.push(`<rect class="lbl-bg" x="${r(rect.x1 + 2)}" y="${r(rect.y1 + 1)}" width="${r(rect.x2 - rect.x1 - 4)}" height="${r(rect.y2 - rect.y1 - 1)}" rx="2" fill="#ffffff" opacity="0.88"/>`);
+      const title = shown !== content ? `<title>${escapeHtml(content)}</title>` : '';
+      parts.push(textSvg(best.c.x, best.c.y, shown, { ...options, size: Math.round(size * 10) / 10, anchor: best.c.anchor || 'middle' }));
+      if (options.ref) return `<g class="lbl" data-ref="${options.ref}">${title}${parts.join('')}</g>`;
+      return parts.length > 1 || title ? `<g>${title}${parts.join('')}</g>` : parts[0];
     },
   };
 }
@@ -268,6 +362,7 @@ function axisExtremeZ(axis, x1, x2, wantMax) {
 export function renderFigure(result, resolved, options = {}) {
   // Beim Ziehen bleibt der Massstab fest (options.layout), sonst folgt ein Achspunkt nicht dem Zeiger
   const layout = options.layout || computeLayout(resolved, options.width);
+  fontScale = Number.isFinite(options.textScale) ? Math.min(1.4, Math.max(1, options.textScale)) : 1;
   const { X } = layout;
   const decimals = options.decimals ?? 2;
   // Halbe Breite eines Lagersymbols in Metern: so nah gilt etwas als „am Lager“.
@@ -842,7 +937,7 @@ export function renderFigure(result, resolved, options = {}) {
       { ...besideShaft, y: above },
       { x: midX, y: further },
       { ...besideShaft, y: further },
-    ], { ...reactionSize, ref: a.ref }));
+    ], { ...reactionSize, ref: a.ref, short: `${a.rx.name}x`, leader: { x: midX, y: a.y } }));
   }
   // Einspannmoment: Beschriftung aussen neben dem Bogenpfeil, sonst darüber oder darunter
   for (const a of reactionArrows.filter((item) => item.kind === 'm')) {
@@ -859,7 +954,7 @@ export function renderFigure(result, resolved, options = {}) {
       { x: a.x - side * 4, y: a.y - a.radius - 8, anchor: side < 0 ? 'start' : 'end' },
       { x: a.x + side * 4, y: a.y - a.radius - 8, anchor },
       { x: a.x - side * 10, y: a.y + a.radius + 30, anchor: side < 0 ? 'start' : 'end' },
-    ], { ...reactionSize, ref: a.ref }));
+    ], { ...reactionSize, ref: a.ref, short: `M${a.rx.name}`, leader: { x: a.x + side * a.radius, y: a.y } }));
   }
   for (const a of reactionArrows.filter((item) => item.kind === 'z')) {
     const content = `${a.rx.name}z = ${label(Math.abs(a.rx.Rz), decimals)} kN${cmText(a.rx.Rz)}`;
@@ -871,7 +966,7 @@ export function renderFigure(result, resolved, options = {}) {
       { x: a.x - inner * 8, y: mid + 12, anchor: inner > 0 ? 'end' : 'start' },
       { x: a.x, y: end, anchor: 'middle' },
       { x: a.x + inner * 8, y: a.y2, anchor: inner > 0 ? 'start' : 'end' },
-    ], { ...reactionSize, ref: a.ref }));
+    ], { ...reactionSize, ref: a.ref, short: `${a.rx.name}z`, leader: { x: a.x, y: (a.y1 + a.y2) / 2 } }));
   }
 
   // Streckenlasten
@@ -898,7 +993,7 @@ export function renderFigure(result, resolved, options = {}) {
       { x: b.x1 - 6, y: inside, anchor: 'end' },
       { x: b.x2 + 6, y: inside, anchor: 'start' },
       { x: b.x1 + 6, y: inside, anchor: 'start' },
-    ], { size: 12, color: COLORS.q, weight: 500, ref: `L:${b.q.source}` }));
+    ], { size: 12, color: COLORS.q, weight: 500, ref: `L:${b.q.source}`, short: b.q.label, leader: { x: center, y: b.down ? b.yTop : b.yTop + b.h } }));
   }
 
   // Einzellasten
@@ -948,7 +1043,7 @@ export function renderFigure(result, resolved, options = {}) {
         { x: midX, y: tail.y + 34 },
       ];
     }
-    labels.push(placer.place(content, candidates, { size: 12, color: COLORS.load, weight: 500, ref: `L:${p.source}` }));
+    labels.push(placer.place(content, candidates, { size: 12, color: COLORS.load, weight: 500, ref: `L:${p.source}`, short: p.label, leader: { x: tail.x, y: tail.y } }));
   }
 
   // Höhenmass rechts hinter allen Pfeilen, Lasten und Beschriftungen (deshalb zuletzt)

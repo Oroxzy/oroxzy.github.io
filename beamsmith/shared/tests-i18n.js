@@ -102,16 +102,16 @@ export function i18nCoreChecks() {
 
 // Sollwerte der englischen Fingerabdrücke je Fall; null = nicht prüfen (gleich in beiden Apps)
 export const BEAM_EXPLAIN_HASH_EN = {
-  steel: 'e0d7418b', 'steel-cantilever': '8dd1d039', 'steel-elastic': '036b4c2d', 'steel-span': '796394f4', 'steel-manual': '70022f33', 'steel-class3': 'f399270e', timber: '91689760', 'timber-bearing': '91689760',
+  steel: 'b17125a8', 'steel-cantilever': 'e29faada', 'steel-elastic': 'a33a5d23', 'steel-span': '6bb4bd77', 'steel-manual': 'b375bdc9', 'steel-class3': 'fbd26e85', timber: '7156eb9d', 'timber-bearing': '7156eb9d',
 };
 export const COLUMN_TEXT_HASH_EN = {
-  heb200: 'acc1116a', hea260: '8f09f333', ipe600: '1c3c3a1c', rrk200: '62a4c965', c24: 'a97ecc95', 'gl24h-wet': '4db92b97', 'heb200-z': '683b4194', 'c24-z': '1928352e',
+  heb200: '1e00f47a', hea260: 'dc3fd4ac', ipe600: '3c07ead0', rrk200: '30288fee', c24: 'd109b3ce', 'gl24h-wet': '80f86023', 'heb200-z': '625862f4', 'c24-z': 'd53cf55d',
 };
 export const COLUMN_EXPLAIN_HASH_EN = {
-  heb200: 'a19d95d5', hea260: '7ebd0b7f', ipe600: '95e0acb5', rrk200: '303f7c98', c24: '8976a8d6', 'gl24h-wet': 'c742886f', 'heb200-z': 'a3dc06e1', 'c24-z': 'a40e8443',
+  heb200: 'a19d95d5', hea260: '7ebd0b7f', ipe600: '95e0acb5', rrk200: '303f7c98', c24: '1b4af74f', 'gl24h-wet': '6e75e460', 'heb200-z': 'a3dc06e1', 'c24-z': '8aa4d62a',
 };
-export const TENSION_TEXT_HASH_EN = { steel: '54b9147e', timber: '2ec672df' };
-export const TENSION_EXPLAIN_HASH_EN = { steel: '71fbe790', timber: 'b582d240' };
+export const TENSION_TEXT_HASH_EN = { steel: 'a6c2650d', timber: '68fd7e26' };
+export const TENSION_EXPLAIN_HASH_EN = { steel: 'c07513d2', timber: '83e43b7a' };
 
 function caseCheck(dicts, c, render, { kind, from = 0 }) {
   let html = '';

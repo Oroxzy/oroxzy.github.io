@@ -78,7 +78,7 @@ export function curveReason(p, axis) {
   if (family === 'RRW') return t('warmgefertigtes Hohlprofil');
   if (family === 'RRK') return t('kaltgefertigtes Hohlprofil');
   if (family === 'ROR') return t('Rundrohr, im Katalog „nahtlos und geschweisst“ – nicht sicher warmgefertigt, darum vorsichtig wie kaltgefertigt');
-  if (family === 'UPE' || family === 'UPN') return t('U-Profil');
+  if (family === 'UPE' || family === 'UPN') return t('gewalztes U-Profil');
   const tf = p.tf || 0;
   const ratio = (p.h - tf) / p.b;
   if (tf > 100) return `t<sub>f</sub> = ${tf} mm > 100 mm`;

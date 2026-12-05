@@ -1,13 +1,13 @@
 // BeamSmith Web – Oberfläche (Aufbau und Darstellung wie StatiCulator Web)
 import { solve, internalForces, resolveModel, axisZAt, SUPPORT_TYPES, SUPPORT_TEXT, DEFAULT_BEAM, indeterminacy } from './statik.js';
 import { fromDesktopFile, toDesktopFile, isDesktopFile } from './desktop-file.js';
-import { parseFileText, looksLikeModel, staticulatorLosses, supportHeight } from './file-check.js';
+import { parseFileText, looksLikeModel, staticulatorLosses, replacedEntries, supportHeight, encodeShare, decodeShare, shareSettings } from './file-check.js';
 import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams, renderDeflection } from '../shared/diagrams.js';
 import { buildBeamLine, lineDeflectionAt, lineMarks } from './beam-line.js';
 import { renderSolution, renderMessages } from './solution.js';
-import { EXAMPLES, exampleById, emptyModel } from './examples.js';
+import { EXAMPLES, exampleById, emptyModel, deletionPlan } from './examples.js';
 import { parseNumber, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
 import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, designBeamLine } from './design-ui.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
@@ -34,6 +34,8 @@ const DIRECTION_OPTIONS = {
 // Grenzen wie in der Desktop-App (BeamModel.MaximumSupportCount / MaximumLoadCount)
 const MAX_SUPPORTS = 128;
 const MAX_LOADS = 512;
+// Längere Träger rechnet die App, warnt aber (meist mm statt m getippt)
+const MAX_PLAUSIBLE_LENGTH = 1000;
 // Eingabefelder, in denen getippt wird (Strg+Z und Pfeile bleiben dort im Feld)
 const TEXT_INPUT_TYPES = ['text', 'search', 'number', 'email', 'url', 'tel', 'password'];
 // Lagernamen A, B, C … in der Reihenfolge der Tabelle
@@ -79,20 +81,25 @@ function positiveLoad(load) {
   return load;
 }
 
-function encodeModel(model) {
-  const json = JSON.stringify({ v: 1, model });
-  const bytes = new TextEncoder().encode(json);
-  let binary = '';
-  bytes.forEach((b) => { binary += String.fromCharCode(b); });
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+// Link und Datei: System samt Dezimalstellen und „Bemessung an“ (js/file-check.js encodeShare, shareSettings)
+function currentSettings() {
+  return { decimals: state.decimals, design: state.view.design };
 }
 
+function applySettings(settings) {
+  if (!settings) return;
+  if (Number.isInteger(settings.decimals)) state.decimals = settings.decimals;
+  if (typeof settings.design === 'boolean') state.view.design = settings.design;
+}
+
+function encodeModel(model) {
+  return encodeShare(model, currentSettings());
+}
+
+// → { model, settings }
 function decodeModel(text) {
-  const base64 = text.replace(/-/g, '+').replace(/_/g, '/');
-  const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
-  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
-  const data = JSON.parse(new TextDecoder().decode(bytes));
-  return sanitizeModel(data.model || data);
+  const { raw, settings } = decodeShare(text);
+  return { model: sanitizeModel(raw), settings };
 }
 
 function numberOrNull(value) {
@@ -173,9 +180,16 @@ function sanitizeDesktop(raw) {
   };
 }
 
+// Steht der Titel des Beispiels unverändert da (in der Sprache der Seite)? Dann übersetzt ihn init() nach einem
+// Sprachwechsel mit (exampleTitle im Speicher, wie StatiCulator Web)
+function hasExampleTitle(model, exampleId) {
+  const example = exampleById(exampleId);
+  return !!example && (model.title || '').trim() === t(example.title);
+}
+
 function storeModel() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ model: state.model, decimals: state.decimals, exampleId: state.exampleId, view: state.view }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ model: state.model, decimals: state.decimals, exampleId: state.exampleId, exampleTitle: hasExampleTitle(state.model, state.exampleId), view: state.view }));
   } catch (error) {
     // Privater Modus oder voller Speicher: Ohne Zwischenspeicher weiterarbeiten.
   }
@@ -224,7 +238,7 @@ function initialModel() {
     // Stand aus dem Link und überschreibt die inzwischen weitergeführte Arbeit.
     history.replaceState(null, '', location.pathname + location.search);
     try {
-      const linked = decodeModel(hash.slice(2));
+      const { model: linked, settings } = decodeModel(hash.slice(2));
       // Link in einem neuen Tab: das bisher gespeicherte System nicht verlieren, sondern wie bei Beispiel, Neu,
       // Öffnen und Link im selben Tab unter „Zuletzt“ merken
       try {
@@ -237,6 +251,8 @@ function initialModel() {
       } catch (error) {
         // gespeicherter Stand unlesbar: nichts zu merken
       }
+      // Dezimalstellen und „Bemessung an“ wie beim Absender (ältere Links ohne sie: eigene Einstellungen)
+      applySettings(settings);
       return { model: linked, exampleId: '' };
     } catch (error) {
       toast(t('Der Link enthält kein gültiges System.'));
@@ -244,7 +260,7 @@ function initialModel() {
   }
   try {
     if (stored && stored.model) {
-      return { model: sanitizeModel(stored.model), exampleId: typeof stored.exampleId === 'string' ? stored.exampleId : '' };
+      return { model: sanitizeModel(stored.model), exampleId: typeof stored.exampleId === 'string' ? stored.exampleId : '', exampleTitle: stored.exampleTitle === true };
     }
   } catch (error) {
     // ignorieren
@@ -283,8 +299,8 @@ function renderSupportTable() {
       <td class="type"><select data-field="type" aria-label="${tr`Lagerart ${escapeHtml(s.name)}`}">
         ${SUPPORT_TYPES.map((type) => `<option value="${type}"${s.type === type ? ' selected' : ''}>${t(SUPPORT_TEXT[type])}</option>`).join('')}
       </select></td>
-      <td><label class="cell"><span>x</span>${input('x', s.x)}</label></td>
-      <td><label class="cell" title="${t('Höhe des Lagers: leer = auf der Achse, unten (z &lt; 0) = Stützenfuss, oben = Hänger. Auch durch Ziehen in der Skizze.')}"><span>z</span>${input('z', s.z, `placeholder="${t('Achse')}"${s.type === 'einspannung' ? ' disabled' : ''}`)}</label></td>
+      <td><label class="cell"><span>x</span>${input('x', s.x, `aria-label="${tr`Lager ${escapeHtml(s.name)}: x in m`}"`)}</label></td>
+      <td><label class="cell" title="${t('Höhe des Lagers: leer = auf der Achse, unten (z &lt; 0) = Stützenfuss, oben = Hänger. Auch durch Ziehen in der Skizze.')}"><span>z</span>${input('z', s.z, `aria-label="${tr`Lager ${escapeHtml(s.name)}: Höhe z in m (leer = auf der Achse)`}" placeholder="${t('Achse')}"${s.type === 'einspannung' ? ' disabled' : ''}`)}</label></td>
       <td class="pivot">${pivotShown ? `<label class="pivot-pick" title="${t('Drehpunkt (DP) für die Momentensumme')}"><input type="radio" name="pivotPick" data-pivot="${escapeHtml(s.name)}"${state.model.pivot === s.name ? ' checked' : ''}>${t('DP')}</label>` : ''}</td>
       <td class="tools">${many ? `<button type="button" class="icon" data-action="remove-support" title="${t('Lager entfernen')}" aria-label="${tr`Lager ${escapeHtml(s.name)} entfernen`}">✕</button>` : ''}</td>
     </tr>`);
@@ -331,14 +347,14 @@ function renderLoadTable() {
       .map(([value, text]) => `<option value="${value}"${l.dir === value ? ' selected' : ''}>${text}</option>`)
       .join('');
     const position = isQ
-      ? `<td><label class="cell"><span>${t('von')}</span>${input('x1', l.x1)}</label></td><td><label class="cell"><span>${t('bis')}</span>${input('x2', l.x2)}</label></td>`
-      : `<td><label class="cell"><span>x</span>${input('x', l.x)}</label></td><td></td>`;
+      ? `<td><label class="cell"><span>${t('von')}</span>${input('x1', l.x1, `aria-label="${tr`${escapeHtml(labels[i])}: von x in m`}"`)}</label></td><td><label class="cell"><span>${t('bis')}</span>${input('x2', l.x2, `aria-label="${tr`${escapeHtml(labels[i])}: bis x in m`}"`)}</label></td>`
+      : `<td><label class="cell"><span>x</span>${input('x', l.x, `aria-label="${tr`${escapeHtml(labels[i])}: x in m`}"`)}</label></td><td></td>`;
     return `<tr data-index="${i}" class="${isQ ? 'is-q' : 'is-f'}">
       <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(l.name || '')}" placeholder="${escapeHtml(auto[i])}" maxlength="12" autocomplete="off" spellcheck="false" aria-label="${tr`Name der Last ${escapeHtml(auto[i])}`}" title="${tr`Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer: ${escapeHtml(auto[i])}`}"></td>
       <td class="dir"><select data-field="dir" title="${t('Richtung')}" aria-label="${tr`Richtung ${escapeHtml(labels[i])}`}">${options}</select></td>
       ${isQ
     ? `<td><div class="cell q-values" title="${t('Wert am Anfang („von“) und am Ende („bis“). Ende leer = gleichmässig, anderer Wert = Trapezlast, 0 = Dreieckslast')}"><span>kN/m</span>${input('value', l.value, `aria-label="${tr`Wert am Anfang von ${escapeHtml(labels[i])}`}"`)}<span class="q-to" aria-hidden="true">→</span>${input('value2', l.value2, `placeholder="=" aria-label="${tr`Wert am Ende von ${escapeHtml(labels[i])} (leer = gleichmässig)`}"`)}</div></td>`
-    : `<td><label class="cell"><span>kN</span>${input('value', l.value)}</label></td>`}
+    : `<td><label class="cell"><span>kN</span>${input('value', l.value, `aria-label="${tr`${escapeHtml(labels[i])}: Wert in kN`}"`)}</label></td>`}
       ${position}
       <td class="tools"><button type="button" class="icon" data-action="remove-load" title="${t('Last entfernen')}" aria-label="${tr`Last ${escapeHtml(labels[i])} entfernen`}">✕</button></td>
     </tr>`;
@@ -497,12 +513,6 @@ function update() {
   // Beim Ziehen nur Skizze und Diagramme nachführen (je unter 1 ms). Der Lösungsweg mit KaTeX
   // kostet rund 10 ms und folgt beim Loslassen, ebenso das Speichern.
   if (drag) return;
-  // Aufgeklappte Abschnitte (z. B. „Glieder der Momentensumme“) bleiben nach dem Neuaufbau offen
-  const openSections = [...$('solution').querySelectorAll('details[open] > summary')].map((s) => s.textContent);
-  setHtml($('solution'), renderSolution(result, forces, state.decimals, { explain: state.view.explain }));
-  $('solution').querySelectorAll('details > summary').forEach((s) => { if (openSections.includes(s.textContent)) s.parentElement.open = true; });
-  // Übersicht: pro Schritt Titel und Ergebnis, die Rechnung zum Aufklappen
-  enhanceSteps($('solution'), { explain: state.view.explain });
   setHtml($('messages'), renderMessages(result));
   const example = exampleById(state.exampleId);
   const title = (model.title || '').trim();
@@ -516,6 +526,54 @@ function update() {
   updateSelfCheck();
   storeModel();
   recordHistory();
+  // Lösungsweg (KaTeX, bei vielen Lasten der teuerste Teil): beim Tippen erst kurz nach der letzten Taste, sonst gleich.
+  // Skizze, Diagramme, Bemessung, Speicher und Rückgängig sind schon auf dem neuen Stand.
+  scheduleSolution(typing || Date.now() - lastSolutionAt < SOLUTION_DELAY);
+}
+
+// ---------- Lösungsweg (entprellt) ----------
+const SOLUTION_DELAY = 180; // ms nach der letzten Eingabe
+let solutionTimer = 0;
+let solutionDue = false;
+let lastSolutionAt = 0;
+let solutionBasis = ''; // Grundlage der Biegelinie im gezeigten Lösungsweg (Vergleich bei einer Änderung der Bemessung)
+
+function scheduleSolution(debounce = false) {
+  clearTimeout(solutionTimer);
+  solutionDue = true;
+  if (debounce) solutionTimer = setTimeout(renderSolutionNow, SOLUTION_DELAY);
+  else renderSolutionNow();
+}
+
+// Ausstehenden Lösungsweg sofort zeichnen (Drucken, Bild der Lösung, Selbstprüfung …)
+function flushSolution() {
+  if (solutionDue) renderSolutionNow();
+}
+
+function renderSolutionNow() {
+  clearTimeout(solutionTimer);
+  solutionDue = false;
+  lastSolutionAt = Date.now();
+  if (!state.last) return;
+  const { result, forces } = state.last;
+  const deflection = deflectionInfo();
+  solutionBasis = JSON.stringify(deflection);
+  // Aufgeklappte Abschnitte (z. B. „Glieder der Momentensumme“) bleiben nach dem Neuaufbau offen
+  const openSections = [...$('solution').querySelectorAll('details[open] > summary')].map((s) => s.textContent);
+  setHtml($('solution'), renderSolution(result, forces, state.decimals, { explain: state.view.explain, deflection }));
+  $('solution').querySelectorAll('details > summary').forEach((s) => { if (openSections.includes(s.textContent)) s.parentElement.open = true; });
+  // Übersicht: pro Schritt Titel und Ergebnis, die Rechnung zum Aufklappen
+  enhanceSteps($('solution'), { explain: state.view.explain });
+}
+
+// Grundlage der Biegelinie wie im Bild (BS-5): gewähltes Profil der Bemessung oder E und I der Karte „Träger“
+function deflectionInfo() {
+  const forces = state.last && state.last.forces;
+  const line = forces && forces.ok ? shownBeamLine() : null;
+  if (!line || !line.line) return null;
+  const chosen = line === state.beamLine ? null : designBeamLine();
+  const info = { w: line.line.max.w, x: line.line.max.x };
+  return chosen ? { ...info, name: chosen.name, E: chosen.E, I: chosen.I, EI: chosen.EI, selfWeight: chosen.selfWeight || 0 } : info;
 }
 
 // ---------- Rückgängig / Wiederholen ----------
@@ -618,6 +676,8 @@ function checkInputs(model) {
   const lengthField = typeof document !== 'undefined' ? document.querySelector('#beamTable input[data-field="L"]') : null;
   const typedL = lengthField ? parseNumber(lengthField.value) : null;
   if (!validL) add('error', 'beam', 1, 'L', tr`Trägerlänge L ${num(L) || Number.isFinite(typedL) ? notPositive() : missing(L)}.`);
+  // Tippfehler in der Einheit (mm statt m): gerechnet wird trotzdem, aber mit einem Hinweis
+  else if (L > MAX_PLAUSIBLE_LENGTH) add('warn', 'beam', 1, 'L', tr`Trägerlänge L = ${plain(L)} m ist aussergewöhnlich lang (mehr als ${MAX_PLAUSIBLE_LENGTH} m). Stimmt die Einheit (Meter)?`);
   const beam = model.beam;
   [['E', t('E (Elastizitätsmodul)')], ['I', t('I (Trägheitsmoment)')], ['A', t('A (Fläche)')]].forEach(([field, text]) => {
     if (!num(beam[field]) || beam[field] <= 0) add('error', 'beam', field === 'E' ? 1 : 'section', field, `${text} ${num(beam[field]) ? notPositive() : missing(beam[field])}.`);
@@ -637,6 +697,20 @@ function checkInputs(model) {
       add('error', 'support', twin, 'x', null);
     }
   });
+  // Zwei Lager fast an derselben Stelle (unter L/1000, höchstens 5 cm): rechnerisch möglich, die Auflagerkräfte werden
+  // aber riesig
+  if (validL) {
+    const placed = model.supports.map((s, i) => ({ s, i })).filter(({ s }) => num(s.x) && onBeam(s.x)).sort((a, b) => a.s.x - b.s.x);
+    for (let k = 1; k < placed.length; k++) {
+      const a = placed[k - 1];
+      const b = placed[k];
+      const gap = b.s.x - a.s.x;
+      if (gap >= 1e-6 && gap < Math.min(L / 1000, 0.05)) {
+        add('warn', 'support', b.i, 'x', tr`Lager ${a.s.name} und ${b.s.name} liegen fast aufeinander (${plain(Math.round(gap * 1e6) / 1e6)} m auseinander): Die Auflagerkräfte werden dadurch sehr gross. Stimmt die Lage?`);
+        add('warn', 'support', a.i, 'x', null);
+      }
+    }
+  }
   if (model.supports.length && model.supports.every((s) => num(s.x)) && indeterminacy(model.supports) < 0) {
     add('error', 'support', 0, 'type', t('Das System ist verschieblich: Es braucht mindestens zwei Lager oder eine Einspannung.'));
   }
@@ -731,7 +805,7 @@ function redrawDrawings() {
 function drawDiagrams() {
   const { result, forces } = state.last;
   if (forces && forces.ok) {
-    setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals));
+    setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals, { textScale: figureTextScale() }));
     $('diagramCard').hidden = false;
   } else {
     setHtml($('diagrams'), '');
@@ -746,7 +820,7 @@ function drawDeflection() {
   const { result, forces } = state.last;
   const line = forces && forces.ok ? shownBeamLine() : null;
   setHtml($('deflectionDiagram'), line
-    ? renderDeflection(line, state.layout, result.reactions.map((s) => [s.x, s.name]), forces.events.map((e) => e.x), Math.max(1, state.decimals))
+    ? renderDeflection(line, state.layout, result.reactions.map((s) => [s.x, s.name]), forces.events.map((e) => e.x), Math.max(1, state.decimals), { textScale: figureTextScale() })
     : '');
   $('deflectionDiagram').hidden = !line;
 }
@@ -797,12 +871,23 @@ function deflectionBasis() {
   return line ? { EI: line.EI, name: line.name } : null;
 }
 
-function figureWidth() {
-  if (printing) return PRINT_WIDTH;
+function figureInner() {
   const box = $('figure');
   const style = getComputedStyle(box);
-  const inner = box.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
-  return Math.round(Math.min(1600, Math.max(440, inner || 1000)));
+  return box.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
+}
+
+function figureWidth() {
+  if (printing) return PRINT_WIDTH;
+  return Math.round(Math.min(1600, Math.max(440, figureInner() || 1000)));
+}
+
+// Am Handy ist die Skizze schmaler als ihre Mindestbreite (440) und wird verkleinert gezeigt: Beschriftungen um
+// denselben Faktor grösser setzen, damit Masszahlen und Werte lesbar bleiben (mindestens rund 10 px)
+function figureTextScale() {
+  if (printing) return 1;
+  const inner = figureInner();
+  return inner > 0 && inner < 440 ? 440 / inner : 1;
 }
 
 // Nur die Skizze neu zeichnen (Auswahl, Raster, Winkel): Rechnung und Lösungsweg bleiben.
@@ -810,6 +895,7 @@ function drawFigure() {
   if (!state.last) return;
   const figure = renderFigure(state.last.result, state.last.resolved, {
     width: figureWidth(),
+    textScale: figureTextScale(),
     decimals: state.decimals,
     grid: { show: state.view.grid, step: state.view.step },
     showAngles: false,
@@ -1905,6 +1991,55 @@ function loadCount(model) {
   return model.loads.length + (beam.selfWeight && Number.isFinite(beam.g) && beam.g !== 0 ? 1 : 0);
 }
 
+// Entf in der Skizze: gewählte Lager und Lasten löschen, ein Schritt im Rückgängig. Das letzte Lager bleibt wie beim
+// Knopf in der Tabelle; Trägerende und Achse lassen sich nicht löschen. true, wenn etwas gelöscht wurde.
+function deleteSelection() {
+  const { loads, supports, keptSupport } = deletionPlan(state.model, state.selection);
+  const total = loads.length + supports.length;
+  if (!total) {
+    if (keptSupport) toast(t('Das letzte Lager bleibt – ein Träger braucht mindestens ein Lager.'));
+    return false;
+  }
+  cancelDrag();
+  loads.forEach((i) => state.model.loads.splice(i, 1));
+  supports.forEach((i) => state.model.supports.splice(i, 1));
+  if (supports.length) renameSupports();
+  clearSelection();
+  historyKey = null;
+  renderSupportTable();
+  renderPivotSelect();
+  renderLoadTable();
+  state.exampleId = '';
+  $('exampleSelect').value = '';
+  scheduleUpdate();
+  toast(total === 1 ? t('1 Element gelöscht – ↶ holt es zurück.') : tr`${total} Elemente gelöscht – ↶ holt sie zurück.`);
+  return true;
+}
+
+// Reihenfolge für Tab in der Skizze: Lager, Lasten, Trägerende (nur, was gezeichnet ist)
+function figureRefs() {
+  const svg = $('figure').querySelector('svg');
+  if (!svg) return [];
+  const drawn = new Set([...svg.querySelectorAll('[data-ref]')].map((element) => element.getAttribute('data-ref')));
+  return [...state.model.supports.map((_, i) => `S:${i}`), ...state.model.loads.map((_, i) => `L:${i}`), 'P:1'].filter((ref) => drawn.has(ref));
+}
+
+// Tab (step 1) bzw. Umschalt+Tab (−1) in der Skizze: nächstes Element wählen. false am Ende: Fokus geht weiter, die
+// Auswahl aus der Skizze wird aufgehoben.
+function tabFigure(step) {
+  const refs = figureRefs();
+  const current = state.selection.length === 1 ? refs.indexOf(state.selection[0]) : -1;
+  // noch nichts (oder mehreres) gewählt: Tab beginnt beim ersten, Umschalt+Tab beim letzten Element
+  const next = current < 0 ? (step > 0 ? 0 : refs.length - 1) : current + step;
+  if (next >= 0 && next < refs.length) {
+    setSelection([refs[next]], 'figure');
+    revealRow(refs[next]);
+    return true;
+  }
+  if (state.selectionSource === 'figure') setSelection([], '');
+  return false;
+}
+
 function handleAction(action, button) {
   cancelDrag();
   const row = button.closest('tr[data-index]');
@@ -2046,10 +2181,13 @@ function rememberCurrent() {
 function rememberModel(model, exampleId) {
   if (!model || !(model.loads || []).some((load) => Number.isFinite(load.value))) return false;
   const key = systemKey(model);
+  // „Neu“ und nichts geändert: das unberührte Startsystem ist nichts Eigenes
+  if (key === systemKey(sanitizeModel(emptyModel()))) return false;
   if (exampleId) {
     const example = exampleById(exampleId);
-    // Titel wie beim Laden des Beispiels (loadExample: in der gewählten Sprache)
-    if (example && systemKey(sanitizeModel({ ...clone(example.model), title: t(example.title) })) === key) return false;
+    // Beispiel ohne Blick auf den Titel vergleichen: der steht je nach Sprache deutsch oder englisch da (wie StatiCulator)
+    const untitled = (m) => systemKey({ ...m, title: '' });
+    if (example && untitled(model) === untitled(sanitizeModel(clone(example.model)))) return false;
   }
   const { design, ...system } = model;
   const list = readRecent().filter((entry) => entry.key !== key);
@@ -2127,9 +2265,10 @@ async function copyShareLink() {
 }
 
 // Gespeichert wird im Format der Desktop-App (.bmxj): Die Datei öffnet sich auch in BeamSmith. Titel, Namen und
-// Einstellungen der Web-Version stehen zusätzlich unter „web“ (die Desktop-App übergeht sie).
+// Einstellungen der Web-Version stehen zusätzlich unter „web“ (die Desktop-App übergeht sie), dazu wie im Link die
+// Dezimalstellen und „Bemessung an“.
 function saveFile() {
-  const data = { ...toDesktopFile(state.model), web: { app: 'BeamSmith Web', v: 1, model: state.model } };
+  const data = { ...toDesktopFile(state.model), web: { app: 'BeamSmith Web', v: 1, model: state.model, ...currentSettings() } };
   const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
   const name = ((state.model.title || 'beamsmith').replace(/[^\wäöüÄÖÜ.-]+/g, '_').slice(0, 60) || 'beamsmith') + '.bmxj';
   const link = document.createElement('a');
@@ -2192,9 +2331,13 @@ function openFile(file) {
       // Datei aus StatiCulator Web: Horizontallasten und den Knick der Achse gibt es hier nicht \u2013 beim \u00D6ffnen sagen,
       // was wegf\u00E4llt, statt es still zu verwerfen (die H\u00F6he eines Lagers bleibt: St\u00FCtze bzw. H\u00E4nger)
       const lost = fromDesktop ? [] : staticulatorLosses(raw, { maxSupports: MAX_SUPPORTS, maxLoads: MAX_LOADS });
+      // eigene oder fremde JSON-Datei: was beim Einlesen ersetzt wird (unbekannte Lagerart, Text statt Zahl …) nennen
+      const replaced = fromDesktop ? [] : replacedEntries(raw, { maxSupports: MAX_SUPPORTS, maxLoads: MAX_LOADS });
       const model = sanitizeModel(raw);
       cancelDrag();
       rememberCurrent();
+      // Datei der Web-Version: Dezimalstellen und „Bemessung an“ wie beim Speichern (ältere Dateien ohne sie: wie bisher)
+      if (webModel) applySettings(shareSettings(data.web));
       // Datei aus der Web-Version: mit ihren Einstellungen der Bemessung; Desktop-Datei: Bemessung bleibt, nur ihr
       // Lastfaktor des Trägernachweises (integration.profileDemandFactor) wird zum Lastbeiwert γ_F
       state.model = webModel && webModel.design ? model : { ...model, design: state.model.design };
@@ -2219,8 +2362,13 @@ function openFile(file) {
       renderInputs();
       update();
       if (fromDesktop) toast(tr`Datei der Desktop-App geöffnet (Lastbeiwert γF = ${plain(desktopGamma)} wie dort).`);
-      else if (lost.length) toast(tr`System geöffnet. Nicht übernommen, weil es das in BeamSmith nicht gibt: ${lost.join('; ')}.`, 9000);
-      else toast(t('System geöffnet.'));
+      else if (lost.length || replaced.length) {
+        const parts = [
+          lost.length ? tr`Nicht übernommen, weil es das in BeamSmith nicht gibt: ${lost.join('; ')}.` : '',
+          replaced.length ? tr`Angepasst: ${[...replaced.slice(0, 6), ...(replaced.length > 6 ? [tr`${replaced.length - 6} weitere`] : [])].join('; ')}.` : '',
+        ].filter(Boolean);
+        toast(`${t('System geöffnet.')} ${parts.join(' ')}`, 9000);
+      } else toast(t('System geöffnet.'));
     } catch (error) {
       // genaue Meldung der Desktop-Datei (z. B. „Diese Dateiversion wird nicht unterstützt.“), sonst allgemein.
       // 'Kein gültiges Modell.' (sanitizeModel) bleibt deutsch: nur Kennung für diesen Vergleich, nie angezeigt
@@ -3409,10 +3557,10 @@ function init() {
   const initial = initialModel();
   state.model = initial.model;
   state.exampleId = initial.exampleId;
-  if (state.exampleId && !state.model.title) {
-    const example = exampleById(state.exampleId);
-    if (example) state.model.title = t(example.title);
-  }
+  // Titel eines Beispiels in der Sprache der Seite: auch nach einem Sprachwechsel, solange er nicht geändert wurde
+  // (gespeichert als exampleTitle; ältere Stände: der deutsche Titel). Mit dem Titel kommt auch die Quellenzeile zurück.
+  const example = state.exampleId ? exampleById(state.exampleId) : null;
+  if (example && (!state.model.title || initial.exampleTitle || state.model.title === example.title)) state.model.title = t(example.title);
 
   renderInputs();
   // Bemessung (Träger, Stütze): eigene Karte, rechnet mit M, V und den Auflagerkräften des Systems
@@ -3429,7 +3577,12 @@ function init() {
     // „Profil übernehmen“ wie in der Desktop-App: E, I, A und Eigengewicht g des Profils in die Karte „Träger“
     getModel: () => state.model,
     // Bemessung neu gerechnet: Biegelinie mit dem gewählten Profil (bzw. wieder mit der Karte „Träger“)
-    redrawDeflection: () => { if (state.last) drawDeflection(); },
+    // Biegelinie im Bild und im Schritt „Biegelinie“ des Lösungswegs nachführen (gleiche Grundlage, BS-5)
+    redrawDeflection: () => {
+      if (!state.last) return;
+      drawDeflection();
+      if (JSON.stringify(deflectionInfo()) !== solutionBasis) scheduleSolution(true);
+    },
     applyProfile: ({ name, E, I, A, g, selfWeight }) => {
       const before = clone(state.model);
       const beam = state.model.beam;
@@ -3689,6 +3842,18 @@ function init() {
       event.preventDefault();
       return;
     }
+    const plainKey = !event.ctrlKey && !event.metaKey && !event.altKey;
+    // Entf bzw. Rücktaste ausserhalb eines Felds: gewählte Lager und Lasten löschen (wie Fachwerker); ↶ holt sie zurück
+    if ((event.key === 'Delete' || event.key === 'Backspace') && plainKey && state.selection.length && !drag && !field) {
+      if (deleteSelection()) event.preventDefault();
+      return;
+    }
+    // Skizze mit der Tastatur: Tab wählt darin nacheinander Lager, Lasten und Trägerende, Umschalt+Tab rückwärts;
+    // nach dem letzten (bzw. vor dem ersten) geht der Fokus weiter wie sonst
+    if (event.key === 'Tab' && plainKey && !drag && document.activeElement === $('figure')) {
+      if (tabFigure(event.shiftKey ? -1 : 1)) event.preventDefault();
+      return;
+    }
     if (arrows[event.key] && state.selection.length && !drag && !ownArrows) {
       const step = state.view.step * (event.shiftKey ? 10 : 1);
       // je Auswahl ein eigener Schritt: gehaltene Pfeile am selben Element bleiben einer, ein anderes Element nicht
@@ -3716,6 +3881,8 @@ function init() {
   // wird nur für den Druck aufgehoben und danach wiederhergestellt.
   let printSelection = null;
   window.addEventListener('beforeprint', () => {
+    // entprellter Lösungsweg: im Ausdruck der aktuelle Stand
+    flushSolution();
     printSelection = state.selection.length ? { list: [...state.selection], source: state.selectionSource } : null;
     if (state.selection.length || state.hover) clearSelection();
     printing = true;
@@ -3888,10 +4055,11 @@ function init() {
     if (!hash.startsWith('m=')) return;
     history.replaceState(null, '', location.pathname + location.search);
     try {
-      const linked = decodeModel(hash.slice(2));
+      const { model: linked, settings } = decodeModel(hash.slice(2));
       cancelDrag();
       rememberCurrent();
       state.model = linked;
+      applySettings(settings);
       resetSteps();
       state.exampleId = '';
       clearSelection();

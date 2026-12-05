@@ -67,61 +67,66 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202612051126">
-<link rel="stylesheet" href="css/beamsmith.css?v=202612051126">
+<link rel="stylesheet" href="shared/app.css?v=202612051658">
+<link rel="stylesheet" href="css/beamsmith.css?v=202612051658">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202612051126",
-    "./js/beam-core.js": "./js/beam-core.js?v=202612051126",
-    "./js/beam-line.js": "./js/beam-line.js?v=202612051126",
-    "./js/bemessung.js": "./js/bemessung.js?v=202612051126",
-    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202612051126",
-    "./js/design-ui.js": "./js/design-ui.js?v=202612051126",
-    "./js/desktop-file.js": "./js/desktop-file.js?v=202612051126",
-    "./js/examples.js": "./js/examples.js?v=202612051126",
-    "./js/figure.js": "./js/figure.js?v=202612051126",
-    "./js/file-check.js": "./js/file-check.js?v=202612051126",
-    "./js/i18n-en.js": "./js/i18n-en.js?v=202612051126",
-    "./js/photo-task.js": "./js/photo-task.js?v=202612051126",
-    "./js/self-check.js": "./js/self-check.js?v=202612051126",
-    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202612051126",
-    "./js/solution.js": "./js/solution.js?v=202612051126",
-    "./js/statik.js": "./js/statik.js?v=202612051126",
-    "./js/three-moment.js": "./js/three-moment.js?v=202612051126",
-    "./js/wide.js": "./js/wide.js?v=202612051126",
-    "./shared/beam-check.js": "./shared/beam-check.js?v=202612051126",
-    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202612051126",
-    "./shared/column-check.js": "./shared/column-check.js?v=202612051126",
-    "./shared/column-steps.js": "./shared/column-steps.js?v=202612051126",
-    "./shared/design-form.js": "./shared/design-form.js?v=202612051126",
-    "./shared/design-terms.js": "./shared/design-terms.js?v=202612051126",
-    "./shared/diagrams.js": "./shared/diagrams.js?v=202612051126",
-    "./shared/dimension.js": "./shared/dimension.js?v=202612051126",
-    "./shared/explain.js": "./shared/explain.js?v=202612051126",
-    "./shared/export-image.js": "./shared/export-image.js?v=202612051126",
-    "./shared/flash.js": "./shared/flash.js?v=202612051126",
-    "./shared/format.js": "./shared/format.js?v=202612051126",
-    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612051126",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612051126",
-    "./shared/photo-import.js": "./shared/photo-import.js?v=202612051126",
-    "./shared/section-svg.js": "./shared/section-svg.js?v=202612051126",
-    "./shared/sources.js": "./shared/sources.js?v=202612051126",
-    "./shared/span.js": "./shared/span.js?v=202612051126",
-    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202612051126",
-    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202612051126",
-    "./shared/step-list.js": "./shared/step-list.js?v=202612051126",
-    "./shared/steps.js": "./shared/steps.js?v=202612051126",
-    "./shared/timber-values.js": "./shared/timber-values.js?v=202612051126",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051126",
-    "./data/profiles.js": "./data/profiles.js?v=202612051126"
+    "./js/app.js": "./js/app.js?v=202612051658",
+    "./js/beam-core.js": "./js/beam-core.js?v=202612051658",
+    "./js/beam-line.js": "./js/beam-line.js?v=202612051658",
+    "./js/bemessung.js": "./js/bemessung.js?v=202612051658",
+    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202612051658",
+    "./js/design-ui.js": "./js/design-ui.js?v=202612051658",
+    "./js/desktop-file.js": "./js/desktop-file.js?v=202612051658",
+    "./js/examples.js": "./js/examples.js?v=202612051658",
+    "./js/figure.js": "./js/figure.js?v=202612051658",
+    "./js/file-check.js": "./js/file-check.js?v=202612051658",
+    "./js/i18n-en.js": "./js/i18n-en.js?v=202612051658",
+    "./js/photo-task.js": "./js/photo-task.js?v=202612051658",
+    "./js/self-check.js": "./js/self-check.js?v=202612051658",
+    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202612051658",
+    "./js/solution.js": "./js/solution.js?v=202612051658",
+    "./js/statik.js": "./js/statik.js?v=202612051658",
+    "./js/three-moment.js": "./js/three-moment.js?v=202612051658",
+    "./js/wide.js": "./js/wide.js?v=202612051658",
+    "./shared/beam-check.js": "./shared/beam-check.js?v=202612051658",
+    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202612051658",
+    "./shared/column-check.js": "./shared/column-check.js?v=202612051658",
+    "./shared/column-steps.js": "./shared/column-steps.js?v=202612051658",
+    "./shared/design-form.js": "./shared/design-form.js?v=202612051658",
+    "./shared/design-terms.js": "./shared/design-terms.js?v=202612051658",
+    "./shared/diagrams.js": "./shared/diagrams.js?v=202612051658",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612051658",
+    "./shared/explain.js": "./shared/explain.js?v=202612051658",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612051658",
+    "./shared/flash.js": "./shared/flash.js?v=202612051658",
+    "./shared/format.js": "./shared/format.js?v=202612051658",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612051658",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612051658",
+    "./shared/photo-import.js": "./shared/photo-import.js?v=202612051658",
+    "./shared/section-svg.js": "./shared/section-svg.js?v=202612051658",
+    "./shared/sources.js": "./shared/sources.js?v=202612051658",
+    "./shared/span.js": "./shared/span.js?v=202612051658",
+    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202612051658",
+    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202612051658",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612051658",
+    "./shared/steps.js": "./shared/steps.js?v=202612051658",
+    "./shared/timber-values.js": "./shared/timber-values.js?v=202612051658",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051658",
+    "./data/profiles.js": "./data/profiles.js?v=202612051658"
   }
 }
 </script>
+<link rel="modulepreload" href="js/design-ui.js?v=202612051658">
+<link rel="modulepreload" href="js/figure.js?v=202612051658">
+<link rel="modulepreload" href="js/beam-core.js?v=202612051658">
+<link rel="modulepreload" href="js/bemessung.js?v=202612051658">
+<link rel="modulepreload" href="shared/beam-steps.js?v=202612051658">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612051126"></script>
+<script type="module" src="js/app.js?v=202612051658"></script>
 </head>
 <body>
 <header class="topbar">
@@ -145,8 +150,9 @@
     <button type="button" id="printButton">Drucken / PDF</button>
     <button type="button" id="wideButton" class="wide-button" aria-pressed="false" title="Breitbild: Auflagerkräfte, Bemessung und Lösungsweg rechts neben der Skizze mit Querkraft, Moment und Biegelinie – Eingabe, Skizze und Lösungsweg nebeneinander (für breite Bildschirme)">▥ Breitbild</button>
     <span id="zoomControl"></span>
-    <span id="langControl"></span>
-    <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel">◐ Auto</button>
+    <!-- Sprache und Farbschema bleiben zusammen (bricht die Zeile um, gehen beide in die nächste) -->
+    <span class="pref-group"><span id="langControl"></span>
+    <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel">◐ Auto</button></span>
   </nav>
 </header>
 <!-- Handy und Tablet: Sprungleiste zu den Abschnitten (shared/ui-prefs.js initJumpBar, CSS .jump-bar) -->
@@ -182,8 +188,8 @@
       <div class="card-head">
         <h2>Aufgabe</h2>
       </div>
-      <input type="text" id="titleInput" class="title-input" placeholder="Titel (optional)">
-      <input type="text" id="nameInput" class="title-input author-input" placeholder="Dein Name (steht im Ausdruck)" autocomplete="name">
+      <input type="text" id="titleInput" class="title-input" placeholder="Titel (optional)" aria-label="Titel der Aufgabe">
+      <input type="text" id="nameInput" class="title-input author-input" placeholder="Dein Name (steht im Ausdruck)" aria-label="Dein Name (steht im Ausdruck)" autocomplete="name">
     </section>
 
     <section class="card">
@@ -280,9 +286,9 @@
         <span id="selectionHint" class="selection-hint is-hidden">Masse nur für die Auswahl · blaues Mass anklicken zum Ändern · Esc zeigt alle</span>
       </div>
       <details class="drag-help"><summary>Bedienung: ziehen, wählen, Tasten</summary>
-      <p class="drag-hint">Lager, Lasten, Streckenlasten und das Trägerende mit der Maus oder dem Finger ziehen. Alt: ohne Einrasten, Pfeiltasten: Auswahl um einen Rasterschritt verschieben, Esc bricht ab. Ein Klick wählt ein Element aus (Strg+Klick: mehrere), die Masse zeigen dann nur noch die Auswahl. Strg+Z macht rückgängig, Strg+Y wiederholt. Fährt man im Lösungsweg mit der Maus über ein Glied einer Gleichung (auf dem Handy: antippen), zeigt die Skizze die Last und ihren Hebelarm. Mit „Massstab“ zeichnet die Skizze nach Längen- und Kräftemassstab (Werte in cm fürs Blatt).</p>
+      <p class="drag-hint">Lager, Lasten, Streckenlasten und das Trägerende mit der Maus oder dem Finger ziehen. Alt: ohne Einrasten, Pfeiltasten: Auswahl um einen Rasterschritt verschieben, Entf: Auswahl löschen, Esc bricht ab. Ein Klick wählt ein Element aus (Strg+Klick: mehrere), die Masse zeigen dann nur noch die Auswahl. Mit der Tastatur: Tab bis in die Skizze, dann wählt Tab nacheinander Lager, Lasten und Trägerende. Strg+Z macht rückgängig, Strg+Y wiederholt. Fährt man im Lösungsweg mit der Maus über ein Glied einer Gleichung (auf dem Handy: antippen), zeigt die Skizze die Last und ihren Hebelarm. Mit „Massstab“ zeichnet die Skizze nach Längen- und Kräftemassstab (Werte in cm fürs Blatt).</p>
       </details>
-      <div id="figure" class="figure-box"></div>
+      <div id="figure" class="figure-box" tabindex="0" role="group" aria-label="Skizze: Tab wählt Lager, Lasten und Trägerende, Pfeiltasten verschieben, Entf löscht, Esc hebt die Auswahl auf"></div>
     </section>
     <section class="card" id="diagramCard">
       <div class="card-head"><h2>Querkraft, Moment und Biegelinie</h2>

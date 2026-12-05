@@ -1,11 +1,16 @@
 // Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
 // (js/photo-task.js), Breitbild (js/wide.js)
-import { parseFileText, looksLikeModel, staticulatorLosses, supportHeight } from './file-check.js';
-import { emptyModel, EXAMPLES } from './examples.js';
+import { parseFileText, looksLikeModel, staticulatorLosses, replacedEntries, supportHeight, encodeShare, decodeShare, shareSettings } from './file-check.js';
+import { emptyModel, EXAMPLES, deletionPlan } from './examples.js';
 import { toDesktopFile } from './desktop-file.js';
 import { isPhotoTask, photoTaskModel } from './photo-task.js';
-import { solve, DEFAULT_BEAM } from './statik.js';
-import { SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, SPLIT_GRIP, SPLIT_GAP, splitValue, clampSplit, splitShares, splitRatioAt, stepSplit } from './wide.js';
+import { solve, internalForces, DEFAULT_BEAM } from './statik.js';
+import { renderSolution, sectionTex } from './solution.js';
+import { buildBeamLine } from './beam-line.js';
+import {
+  SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN,
+  splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, splitRange, clampToRange, shownSplit,
+} from './wide.js';
 
 export function uiFileChecks() {
   const checks = [];
@@ -41,6 +46,37 @@ export function uiFileChecks() {
   add(EXAMPLES.every((e) => !staticulatorLosses(e.model).length), 'Beispiele von BeamSmith: kein Hinweis');
   const many = { axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }], supports: [{ x: 0 }, { x: 6 }], loads: Array.from({ length: 600 }, () => ({ kind: 'F', dir: 'down', value: 1, x: 3 })) };
   add(staticulatorLosses(many).some((t) => t.includes('512')), 'Mehr als 512 Lasten: Hinweis, dass nur 512 übernommen werden');
+
+  // Fremde oder von Hand geänderte Datei: was beim Öffnen ersetzt wird, steht im Hinweis statt still zu verschwinden
+  const odd = {
+    axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }],
+    supports: [{ type: 'gelenk', x: 0 }, { type: 'rolle', x: '6' }, null],
+    loads: [{ kind: 'F', dir: 'down', value: '12', x: 3, name: 'G' }, { kind: 'p', dir: 'down', value: 2, x: 1 }, { kind: 'q', dir: 'nach unten', value: 3, x1: 0, x2: 'L' }, { kind: 'F', dir: 'right', value: 'x', x: 2 }],
+  };
+  const replaced = replacedEntries(odd);
+  add(replaced.length === 7, `Ersetzte Einträge werden genannt (7) – ${replaced.join(' | ')}`);
+  add(replaced.some((t) => t.includes('Lager A') && t.includes('gelenk')) && replaced.some((t) => t.includes('Lager B') && t.includes('x = „6“')) && replaced.some((t) => t.startsWith('Lager C')),
+    'Unbekannte Lagerart, Lage als Text und kaputter Eintrag mit dem Namen des Lagers');
+  add(replaced.some((t) => t.startsWith('G:') && t.includes('value')) && replaced.some((t) => t.includes('Lastart')) && replaced.some((t) => t.startsWith('q1') && t.includes('Richtung')) && replaced.some((t) => t.startsWith('q1') && t.includes('x2')),
+    'Last mit eigenem Namen bzw. F1, q1 …: Wert als Text, unbekannte Lastart und Richtung, Ende als Text');
+  add(!replaced.some((t) => t.includes('„x“')), 'Horizontallast fehlt hier (die nennt schon staticulatorLosses)');
+  add(EXAMPLES.every((e) => !replacedEntries(e.model).length) && !replacedEntries(emptyModel()).length && !replacedEntries({}).length, 'Beispiele, Neu und kein System: nichts ersetzt');
+
+  // Link und Datei: Dezimalstellen und „Bemessung an“ reisen mit (ältere Links ohne sie bleiben gültig)
+  const model = EXAMPLES[0].model;
+  const shared = decodeShare(encodeShare(model, { decimals: 3, design: true }));
+  add(JSON.stringify(shared.raw) === JSON.stringify(model) && shared.settings.decimals === 3 && shared.settings.design === true, 'Link mit System, 3 Dezimalstellen und Bemessung an: alles kommt an');
+  const umlaut = decodeShare(encodeShare({ ...model, title: 'Träger – Grösse ½' }, { decimals: 0, design: false }));
+  add(umlaut.raw.title === 'Träger – Grösse ½' && umlaut.settings.decimals === 0 && umlaut.settings.design === false, 'Umlaute und Sonderzeichen im Titel, 0 Dezimalstellen und Bemessung aus');
+  const legacy = btoa(JSON.stringify({ v: 1, model: { axis: [{ x: 0, z: 0 }, { x: 5, z: 0 }], supports: [{ type: 'fest', x: 0 }], loads: [] } }))
+    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const old = decodeShare(legacy);
+  add(looksLikeModel(old.raw) && !Object.keys(old.settings).length, 'Älterer Link ohne Einstellungen: System gilt, eigene Einstellungen bleiben');
+  add(JSON.stringify(shareSettings({ decimals: 7, design: 'ja' })) === '{}' && JSON.stringify(shareSettings({ decimals: 2.5 })) === '{}' && shareSettings({ decimals: 5 }).decimals === 5 && JSON.stringify(shareSettings(null)) === '{}',
+    'Ungültige Einstellungen (7 Stellen, 2.5, Text) werden übergangen');
+  let broken = false;
+  try { decodeShare('%%%'); } catch (error) { broken = true; }
+  add(broken, 'Kaputter Link: Fehler statt leerem System');
   return checks;
 }
 
@@ -152,5 +188,63 @@ export function wideChecks() {
   let r = null;
   for (let i = 0; i < 20; i++) r = stepSplit(r, 1);
   add(r === SPLIT_MAX, '20 × → nach rechts: genau 75 %');
+
+  // Wirksamer Bereich (Prüfrunde 05.12., BS-14): Mindestbreiten Skizze 480 px, Ergebnisse 380 px wie css/beamsmith.css
+  add(SKETCH_MIN === 480 && RESULTS_MIN === 380 && SPLIT_PLAY_MIN === 60, 'Mindestbreiten 480 px (Skizze) und 380 px (Ergebnisse), Griff ab 60 px Spielraum');
+  // 1920 px Fenster: Raster rund 1440 px → Platz 1408 px; Skizze erst ab 480/1408 = 34.1 % breiter als ihr Minimum
+  const wide1920 = splitRange(1440);
+  add(wide1920.min === 0.341 && wide1920.max === 0.73, `Raster 1440 px: wirksam ${wide1920.min} … ${wide1920.max} (statt 25 … 75 %, kein toter Bereich)`);
+  add(clampToRange(0.25, wide1920) === 0.341 && clampToRange(0.9, wide1920) === 0.73 && clampToRange(0.5, wide1920) === 0.5, 'Ziehen und Pfeile bleiben im wirksamen Bereich');
+  // 1400 px Fenster: Raster rund 920 px → 920 − 32 − 480 − 380 = 28 px Spielraum: gesperrt
+  add(splitPlay(920) === 28 && splitPlay(920) < SPLIT_PLAY_MIN && splitPlay(1440) === 548, 'Spielraum: 28 px bei 1400 px Fenster (Griff gesperrt), 548 px bei 1920 px');
+  const tight = splitRange(880);
+  add(tight.min === tight.max && tight.min > 0.5 && tight.min < 0.6, `Zu schmal für beide Mindestbreiten: ein fester Anteil (${tight.min})`);
+  add(splitRange(0).min === SPLIT_MIN && splitRange(0).max === SPLIT_MAX, 'Raster ohne Breite: 25 … 75 %');
+  add(shownSplit(480, 928) === 0.341 && shownSplit(0, 500) === null && shownSplit(1200, 100) === SPLIT_MAX, 'Gezeigter Anteil aus den Spaltenbreiten (aria-valuenow), begrenzt auf 25–75 %');
+  return checks;
+}
+
+// Entf in der Skizze (Prüfrunde 05.12., BS-19): welche Lager und Lasten der Auswahl gelöscht werden (examples.js)
+export function deleteChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const demo = EXAMPLES.find((e) => e.id === 'demo').model;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const plan = deletionPlan(demo, ['L:0', 'S:1', 'L:1', 'L:0']);
+  add(same(plan.loads, [1, 0]) && same(plan.supports, [1]) && !plan.keptSupport, `Lasten und Lager der Auswahl, absteigend und ohne Doppel (Lasten ${plan.loads}, Lager ${plan.supports})`);
+  const all = deletionPlan(demo, demo.supports.map((_, i) => `S:${i}`));
+  add(same(all.supports, [2, 1]) && all.keptSupport, 'Alle Lager gewählt: das erste (A) bleibt stehen, mit Hinweis');
+  const one = deletionPlan({ supports: [{ name: 'A' }], loads: [] }, ['S:0']);
+  add(one.supports.length === 0 && one.keptSupport, 'Nur ein Lager: nichts gelöscht, Hinweis');
+  const other = deletionPlan(demo, ['P:1', 'A:0', 'L:9', 'S:x', '']);
+  add(other.loads.length === 0 && other.supports.length === 0 && !other.keptSupport, 'Trägerende, Achse, nicht vorhandene und kaputte Verweise: nichts');
+  return checks;
+}
+
+// Lösungsweg, Schritt „Biegelinie“ (js/solution.js): dieselbe Grundlage wie das Bild der Biegelinie – mit eingeschalteter
+// Bemessung das gewählte Profil, sonst E und I der Karte „Träger“ (BS-5); I und EI mit eigener Stellenregel (BS-23)
+export function deflectionStepChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const example = EXAMPLES.find((e) => e.id === 'demo') || EXAMPLES[0];
+  const model = { ...example.model, beam: { ...DEFAULT_BEAM, ...(example.model.beam || {}), I: 8360, E: 210000 } };
+  const result = solve(model);
+  const forces = internalForces(result);
+  const stepOf = (html) => {
+    const at = html.indexOf('Biegelinie<span class="sol-hint">');
+    return at < 0 ? '' : html.slice(at);
+  };
+  const plain = stepOf(renderSolution(result, forces, 3, {}));
+  add(plain.includes('Karte „Träger“'), 'Ohne Bemessung: Schritt nennt E und I der Karte „Träger“');
+  add(plain.includes('8\\,360') && !plain.includes('8360.000') && plain.includes('210\\,000'),'I und E als ganze Zahl mit Tausenderabstand, nicht mit den 3 Dezimalen der Kräfte');
+  const line = buildBeamLine(result, model);
+  const basis = { w: line.line.max.w * 4, x: line.line.max.x, name: 'IPE 200 · S235', E: 210000, I: 2090, EI: line.EI / 4, selfWeight: 0.224 };
+  const withProfile = stepOf(renderSolution(result, forces, 2, { deflection: basis }));
+  const wmm = (line.line.max.w * 4 * 1000).toFixed(2);
+  add(withProfile.includes('IPE 200 · S235') && withProfile.includes('2\\,090') && withProfile.includes('Eigengewicht g = 0.224'),
+    'Mit Bemessung: Schritt nennt das gewählte Profil, sein I und das Eigengewicht');
+  add(withProfile.includes(`w_{\\max} = ${wmm}`),`w_max wie im Bild der Biegelinie (${wmm} mm)`);
+  add(sectionTex(8360) === '8\\,360' && sectionTex(53.8) === '53.8' && sectionTex(1.234) === '1.23' && sectionTex(0.0456) === '0.0456' && sectionTex(1234567) === '1\\,234\\,567',
+    'Stellenregel: ab 100 ganze Zahl, darunter 3 gültige Stellen');
   return checks;
 }

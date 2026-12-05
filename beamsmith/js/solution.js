@@ -1,6 +1,6 @@
 // Lösungsweg im Stil der Musterlösungen (ΣH = 0, ΣM = 0 (DP), ΣV = 0, Kontrolle).
-import { fixed, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
-import { tex, unit, step, why, relation } from '../shared/steps.js';
+import { fixed, label, measure, escapeHtml, texName, htmlName, length } from '../shared/format.js';
+import { tex, unit, step, why, relation, listText } from '../shared/steps.js';
 import { cantileverBlocks, continuousBlocks } from './solution-continuous.js';
 import { t, t_, tr } from '../shared/i18n.js';
 
@@ -147,7 +147,7 @@ function explainCheck(result, decimals) {
   return why(t('Wozu die Kontrolle?'), [
     tr`Zur Kontrolle bildet man ΣM um den <b>anderen</b> Punkt ${escapeHtml(c.pivot)} – jetzt mit allen Lasten und beiden Reaktionen. Diese Gleichung wurde zum Rechnen nicht benutzt, sie prüft also wirklich.`,
     ok
-      ? tr`Hier kommt ${fixed(c.residual, Math.max(decimals, 2))} kNm heraus: Die Reaktionen stimmen.`
+      ? tr`Hier kommt ${label(c.residual, Math.max(decimals, 2))} kNm heraus: Die Reaktionen stimmen.`
       : t('Hier kommt nicht 0 heraus – dann steckt ein Fehler in einem Vorzeichen oder Hebelarm.'),
   ]);
 }
@@ -159,10 +159,12 @@ export function explainForces(forces, zeros, decimals, supportsX = []) {
   return why(t('Wie liest man V und M?'), [
     t('V springt bei Einzellasten und Lagerkräften um deren Betrag. Unter einer Streckenlast steigt oder fällt V gleichmässig (Steigung = −q); unter einer Trapez- oder Dreieckslast ist V eine Parabel und M eine Kurve 3. Grades.'),
     zeros.length
-      ? tr`Wo V das Vorzeichen wechselt – hier bei x = ${zeros.map((z) => measure(z.x)).join(t(' m und '))} m –, hat M ein Extremum, denn die Steigung von M ist V (dM/dx = V).`
+      // „bei x = 2.40 m, 3.00 m und 4.83 m“ (die Vorlage setzt das letzte „m“), wie StatiCulator Web
+      ? tr`Wo V das Vorzeichen wechselt – hier bei x = ${listText(zeros.map((z, i) => (i < zeros.length - 1 ? `${measure(z.x)} m` : measure(z.x))))} m –, hat M ein Extremum, denn die Steigung von M ist V (dM/dx = V).`
       : t('V wechselt innerhalb eines Feldes nicht das Vorzeichen; das grösste Moment liegt dann an einer Last oder einem Lager.'),
-    tr`M<sub>max</sub> = ${fixed(forces.mMax.m, decimals)} kNm bei x = ${measure(forces.mMax.x)} m`
-      + (Math.abs(forces.mMin.m) > 1e-9 ? `${tr`, M<sub>min</sub> = ${fixed(forces.mMin.m, decimals)} kNm bei x = ${measure(forces.mMin.x)} m`}${cantilever ? t(' (beim Kragarm meist das Stützmoment über dem Lager)') : ''}.` : '.'),
+    // label: negative Werte mit echtem Minus „−“ wie in der übrigen Ausgabe
+    tr`M<sub>max</sub> = ${label(forces.mMax.m, decimals)} kNm bei x = ${measure(forces.mMax.x)} m`
+      + (Math.abs(forces.mMin.m) > 1e-9 ? `${tr`, M<sub>min</sub> = ${label(forces.mMin.m, decimals)} kNm bei x = ${measure(forces.mMin.x)} m`}${cantilever ? t(' (beim Kragarm meist das Stützmoment über dem Lager)') : ''}.` : '.'),
     couples
       ? t('An einem freien Trägerende und an einem Gelenk- oder Rollenlager am Trägerende ist M = 0. Eine Einspannung nimmt dagegen ein Moment auf: Dort ist M gleich dem Einspannmoment, meist negativ (Zug oben).')
       : t('An einem freien Trägerende und an einem Lager am Trägerende ist M = 0: Dort kann kein Moment aufgenommen werden.'),
@@ -175,18 +177,21 @@ export function explainForces(forces, zeros, decimals, supportsX = []) {
 const BLOCKED_TEXT = t_('Noch kein Lösungsweg: zuerst die rote Meldung oben beheben.');
 export const SOLUTION_BLOCKED = `<p class="sol-blocked">${BLOCKED_TEXT}</p>`;
 
+// options.deflection: Grundlage der Biegelinie wie im Bild (app.js deflectionInfo: gewähltes Profil der Bemessung oder
+// E und I der Karte „Träger“); ohne Angabe E und I des Rechenkerns
 export function renderSolution(result, forces, decimals = 2, options = {}) {
   const explain = !!options.explain;
+  const basis = options.deflection || null;
   if (!result) return '';
   const blocks = [];
 
   // Nicht lösbar: Die rote Meldung steht schon oben in der Ergebniskarte, hier nicht noch einmal
   if (!result.ok) return `<p class="sol-blocked">${t(BLOCKED_TEXT)}</p>`;
   // Kragarm mit Einspannung und statisch unbestimmte Systeme: eigener Lösungsweg (solution-continuous.js)
-  if (result.kind === 'cantilever') return `${summaryChips(result, decimals)}${cantileverBlocks(result, decimals, explain).join('')}${tailBlocks(result, forces, decimals, explain, 4).join('')}`;
+  if (result.kind === 'cantilever') return `${summaryChips(result, decimals)}${cantileverBlocks(result, decimals, explain).join('')}${tailBlocks(result, forces, decimals, explain, 4, basis).join('')}`;
   if (result.kind === 'continuous') {
     const blocks = continuousBlocks(result, decimals, explain);
-    return `${summaryChips(result, decimals)}${blocks.join('')}${tailBlocks(result, forces, decimals, explain, blocks.length + 1).join('')}`;
+    return `${summaryChips(result, decimals)}${blocks.join('')}${tailBlocks(result, forces, decimals, explain, blocks.length + 1, basis).join('')}`;
   }
 
   const { steps } = result;
@@ -285,7 +290,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     blocks.push(step(4, t_`Kontrolle: Σ M = 0 (DP: ${escapeHtml(c.pivot)})`, '', body));
   }
 
-  blocks.push(...tailBlocks(result, forces, decimals, explain, 5));
+  blocks.push(...tailBlocks(result, forces, decimals, explain, 5, basis));
   return `${summaryChips(result, decimals)}${blocks.join('')}`;
 }
 
@@ -304,7 +309,7 @@ export function summaryChips(result, decimals) {
 }
 
 // Schnittgrössen und Biegelinie: gleich für alle Systeme
-export function tailBlocks(result, forces, decimals, explain, number) {
+export function tailBlocks(result, forces, decimals, explain, number, basis = null) {
   const blocks = [];
   if (forces && forces.ok) {
     const rows = forces.events.map((e) => {
@@ -343,7 +348,7 @@ export function tailBlocks(result, forces, decimals, explain, number) {
     body += `<details class="sol-details"><summary>${t('Werte an allen Stellen (links / rechts der Stelle)')}</summary><table class="sol-table"><thead><tr><th class="num">x [m]</th><th class="num">V [kN]</th><th class="num">M [kNm]</th></tr></thead><tbody>${rows.join('')}</tbody></table></details>`;
     if (explain) body += explainForces(forces, zeros, decimals, result.reactions.map((r) => r.x));
     blocks.push(step(number, t_('Schnittgrössen'), t_('V positiv: Kräfte links vom Schnitt nach oben · M positiv: Zug unten'), body));
-    const deflection = deflectionBlock(result, decimals, explain);
+    const deflection = deflectionBlock(result, decimals, explain, basis);
     if (deflection) blocks.push(step(number + 1, t_('Biegelinie'), t_('w positiv nach unten'), deflection));
   } else if (forces && !forces.ok) {
     // forces.reason ist schon übersetzt (statik.js, internalForces)
@@ -352,18 +357,39 @@ export function tailBlocks(result, forces, decimals, explain, number) {
   return blocks;
 }
 
-// Durchbiegung aus dem Rechenkern: grösster Wert und Stelle, EI
-function deflectionBlock(result, decimals, explain) {
+// Querschnittswerte (E, I, EI) mit eigener Stellenregel statt der Dezimalen der Kräfte: ab 100 ganze Zahl mit
+// schmalem Tausenderabstand, darunter 3 gültige Stellen (TeX)
+export function sectionTex(value) {
+  if (!Number.isFinite(value)) return '–';
+  const abs = Math.abs(value);
+  if (abs >= 100) return String(Math.round(value)).replace(/\B(?=(\d{3})+(?!\d))/g, '\\,');
+  if (abs === 0) return '0';
+  return n(value, Math.min(6, Math.max(0, 2 - Math.floor(Math.log10(abs)))));
+}
+
+// Durchbiegung: grösster Wert und Stelle, EI – dieselbe Linie wie im Bild der Biegelinie. basis (app.js): gewähltes
+// Profil der Bemessung (name, E in N/mm², I in cm⁴, EI, w, x, selfWeight) bzw. ohne name die Linie mit E und I der
+// Karte „Träger“; ohne basis aus dem Rechenkern (E und I der Karte)
+function deflectionBlock(result, decimals, explain, basis = null) {
   const core = result.core;
   if (!core || !(core.maxDeflection > 0)) return '';
   const xmin = Math.min(...result.resolved.axis.map((p) => p.x));
-  const EI = core.model.E * core.model.I;
-  const x = xmin + core.maxDeflectionPosition();
-  const w = core.signedMaxDeflection * 1000;
+  const profile = basis && basis.name ? basis : null;
+  const E = profile ? profile.E : core.model.E / 1000;
+  const I = profile ? profile.I : core.model.I * 1e8;
+  const EI = profile ? profile.EI : core.model.E * core.model.I;
+  const x = basis && Number.isFinite(basis.x) ? basis.x : xmin + core.maxDeflectionPosition();
+  const w = (basis && Number.isFinite(basis.w) ? basis.w : core.signedMaxDeflection) * 1000;
   const wd = Math.max(decimals, Math.abs(w) < 1 ? 3 : 2);
-  const eiText = String(Math.round(EI)).replace(/\B(?=(\d{3})+(?!\d))/g, '\\,');
-  let body = `<div class="sol-eq">${tex(`E \\cdot I = ${n(core.model.E / 1000, 0)}${unit('N/mm^2')} \\cdot ${n(core.model.I * 1e8, decimals)}${unit('cm^4')} = ${eiText}${unit('kNm^2')}`)}</div>`;
+  let body = `<div class="sol-eq">${tex(`E \\cdot I = ${sectionTex(E)}${unit('N/mm^2')} \\cdot ${sectionTex(I)}${unit('cm^4')} = ${sectionTex(EI)}${unit('kNm^2')}`)}</div>`;
   body += `<div class="sol-res">${tex(`w_{\\max} = ${n(w, wd)}${unit('mm')}\\ \\ {(x = ${measure(x)}\\,\\text{m})}`)}</div>`;
+  // Welches I? Mit eingeschalteter Bemessung das gewählte Profil (wie die Biegelinie im Bild), sonst die Karte „Träger“
+  const source = !profile
+    ? t('Mit E und I aus der Karte „Träger“, wie die Biegelinie im Bild.')
+    : profile.selfWeight > 0
+      ? tr`Mit dem gewählten Profil der Bemessung (${escapeHtml(profile.name)}) samt Eigengewicht g = ${fixed(profile.selfWeight, 3)} kN/m, wie die Biegelinie im Bild.`
+      : tr`Mit dem gewählten Profil der Bemessung (${escapeHtml(profile.name)}), wie die Biegelinie im Bild.`;
+  body += `<p class="sol-note">${source}</p>`;
   body += `<p class="sol-note">${t('Gerechnet mit dem Übertragungsverfahren der BeamSmith-Desktop-App (EI · w″ = −M, w = 0 an jedem Lager, an einer Einspannung auch w′ = 0).')}</p>`;
   if (explain) {
     body += why(t('Wie entsteht die Biegelinie?'), [

@@ -22,13 +22,14 @@ import {
 import { solve, internalForces } from './statik.js';
 import { deflectionSpans } from './beam-line.js';
 import {
-  step as baseStep, res, note, given, why, unit, underlined, proofLine, proofStep, designHead, percentText,
+  step as baseStep, res, note, given, why, unit, underlined, proofLine, proofStep, designHead, percentText, relation,
 } from '../shared/steps.js';
 import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
 // Trägernachweis gemeinsam mit StatiCulator Web
 import { TIMBER_BEAM, TIMBER_EXPOSURE, DEFLECTION_LIMITS, timberHeights, governingDeflection } from '../shared/beam-check.js';
 import {
   failText, deflectionOnlyText, deflectionChoice, governingText, deflectionText, deflectionCell, actionsStep, steelBeamSteps, timberBeamSteps,
+  ceilMm, designDigits,
 } from '../shared/beam-steps.js';
 // Stützennachweis gemeinsam mit StatiCulator Web
 import { columnLengths, steelGeometry } from '../shared/column-check.js';
@@ -54,7 +55,7 @@ let ctx = null; // { getDesign, getLast, getDecimals, getExplain, getLayout, get
 let explainOn = false; // Erklärmodus des Lösungswegs: „Warum?“-Boxen auch in der Bemessung
 let supportSignature = ''; // Lager mit Auflagerkraft im Formular der Stütze (Formular passt sich an)
 let applyTarget = null; // gewähltes Trägerprofil für „Profil übernehmen“
-let designLine = null; // gewählter Träger für die Biegelinie unter der M-Fläche: { result, EI, name, checks }
+let designLine = null; // gewählter Träger für die Biegelinie unter der M-Fläche: { result, EI, E, I, name, selfWeight, checks }
 
 // Biegelinie des gewählten Trägers (Reiter „Träger“, Bemessung eingeschaltet, Schnittgrössen aus dem System) oder null
 export function designBeamLine() {
@@ -396,6 +397,8 @@ const beamHooks = {
 };
 
 const kn = (value) => fixed(value, Math.abs(value) >= 100 ? 1 : 2);
+// „=“ oder „≈“ aus den gezeigten Zahlen (shared/steps.js relation), wie StatiCulator Web
+const toNum = (text) => Number(text);
 
 // „Warum?“-Boxen: gemeinsam mit StatiCulator Web (shared/explain.js). Hier nur, was BeamSmith anders anbietet:
 // Profilliste mit Filtern, Eigengewicht-Haken, 2x Profil, Achse z, Stütze auf einem Lager des Trägers.
@@ -496,8 +499,12 @@ function setResult(html) {
   if (element.__html === html) return;
   element.__html = html;
   element.innerHTML = html;
-  centerChosenRow(element);
+  // erst vor dem nächsten Bild messen: sonst rechnet der Browser mitten in der Neuberechnung das ganze Layout
+  // (bei vielen Lasten rund 100 ms je Tastendruck) und danach wegen Skizze und Lösungsweg gleich noch einmal
+  cancelAnimationFrame(centerFrame);
+  centerFrame = requestAnimationFrame(() => centerChosenRow(element));
 }
+let centerFrame = 0;
 
 // Ergebnis oben: links Kopf und Profilliste, rechts gross die Querschnittsskizze (schmal: darunter)
 function resultTop(headHtml, tableHtml, sketchSvg, caption) {
@@ -774,7 +781,14 @@ function beamResult(d, last) {
   const nameText = `${r.n > 1 ? `${r.n}x ` : ''}${p.name}`;
   // Biegelinie unter der M-Fläche wie in StatiCulator Web: mit dem gewählten Profil und dem Grenzwert
   if (r.actions && r.actions.result && r.EI > 0) {
-    designLine = { result: r.actions.result, EI: r.EI, name: steel ? `${nameText} · ${r.gradeText}` : `${r.grade} ${fixed(r.b, 0)}/${fixed(r.h, 0)}`, checks: r.sls ? r.sls.checks : [] };
+    // E in N/mm², I in cm⁴ (samt Anzahl Profile) für den Schritt „Biegelinie“ im Lösungsweg (gleiche Linie wie im Bild)
+    const E = elasticModulus(p);
+    designLine = {
+      result: r.actions.result, EI: r.EI, E, I: (r.EI * 1e5) / E,
+      name: steel ? `${nameText} · ${r.gradeText}` : `${r.grade} ${fixed(r.b, 0)}/${fixed(r.h, 0)}`,
+      selfWeight: b.selfWeight && r.actions.selfWeight > 0 ? r.actions.selfWeight : 0,
+      checks: r.sls ? r.sls.checks : [],
+    };
   }
   const actions = { ...r.actions };
   // Eigengewicht des Profils als Angabe (Schritt 1), das System ist damit gerechnet
@@ -842,10 +856,10 @@ function beamResult(d, last) {
     const bearing = r.bearing;
     if (tb.etaM > 1 + 1e-9) fails.push(t('Biegung'));
     if (tb.etaV > 1 + 1e-9) fails.push(t('Schub'));
-    if (!bearing.ok) fails.push(tr`Querdruck (l<sub>A</sub> ≥ ${fixed(bearing.lAerfMax, 0)} mm nötig)`);
+    if (!bearing.ok) fails.push(tr`Querdruck (l<sub>A</sub> ≥ ${ceilMm(bearing.lAerfMax)} mm nötig)`);
     deflectionFail();
     const { b: bw, h: hw } = timberDims(p, axis);
-    if (bearing.list.length && !bearing.lAGiven) cautions.push(tr`Auflagerlänge l<sub>A</sub> ≥ ${fixed(bearing.lAerfMax, 0)} mm (Querdruck)`);
+    if (bearing.list.length && !bearing.lAGiven) cautions.push(tr`Auflagerlänge l<sub>A</sub> ≥ ${ceilMm(bearing.lAerfMax)} mm (Querdruck)`);
     if (hw / bw > 6) cautions.push(tr`sehr schlank (h/b = ${fixed(hw / bw, 1)}): Breite erhöhen – Kippen ist hier nicht untersucht`);
     if (actions.clamps.length) cautions.push(tr`Querdruck an der Einspannung ${actions.clamps.map(escapeHtml).join(', ')} nicht nachgewiesen`);
     title = `${escapeHtml(p.grade)} · b/h = ${fixed(bw, 0)}/${fixed(hw, 0)} mm${badge}`;
@@ -1020,9 +1034,11 @@ function columnIntro(input, k) {
     // wie StatiCulator Web: Länge aus der Skizze, N_d = γ_F · B_z (unter der Achse) bzw. γ_F · (−B_z) (darüber)
     const col = input.column;
     const force = col.below ? texName(`${col.name}_z`) : `-${texName(`${col.name}_z`)}`;
+    const gText = fixed(input.gamma, 2);
+    const forceText = (value) => fixed(value, designDigits(ctx.getDecimals ? ctx.getDecimals() : 2));
     let body = sketchLengthLine(col);
     body += res(Math.abs(input.gamma - 1) > 1e-9
-      ? `N_d = \\gamma_F \\cdot ${col.below ? force : `(${force})`} = ${fixed(input.gamma, 2)} \\cdot ${kn(col.compression)} = ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`
+      ? `N_d = \\gamma_F \\cdot ${col.below ? force : `(${force})`} = ${gText} \\cdot ${forceText(col.compression)} ${relation(toNum(gText) * toNum(forceText(col.compression)), kn(input.NEd))} ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`
       : `N_d = ${force} = ${underlined(`${kn(input.NEd)}${unit('kN')}`)}`);
     const name = escapeHtml(col.name);
     body += note(`${col.below
@@ -1094,9 +1110,11 @@ function tensionResult(c, input) {
   const col = input.column;
   const title = columnLabel(col);
   const force = col.below ? `-${texName(`${s.name}_z`)}` : texName(`${s.name}_z`);
+  const gText = fixed(input.gamma, 2);
+  const forceText = (value) => fixed(value, designDigits(ctx.getDecimals ? ctx.getDecimals() : 2));
   let load = sketchLengthLine(col);
   load += res(Math.abs(input.gamma - 1) > 1e-9
-    ? `N_d = \\gamma_F \\cdot ${col.below ? `(${force})` : force} = ${fixed(input.gamma, 2)} \\cdot ${kn(-col.compression)} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{${t('Zug')}})`
+    ? `N_d = \\gamma_F \\cdot ${col.below ? `(${force})` : force} = ${gText} \\cdot ${forceText(-col.compression)} ${relation(toNum(gText) * toNum(forceText(-col.compression)), kn(Nd))} ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{${t('Zug')}})`
     : `N_d = ${force} = ${underlined(`${kn(Nd)}${unit('kN')}`)}\\quad (\\text{${t('Zug')}})`);
   load += note(`${col.below
     ? tr`Lager ${escapeHtml(s.name)} liegt unter der Achse, die Auflagerkraft zeigt aber nach unten: Der Stab hält den Träger nach unten fest (Zuganker) und ist auf Zug beansprucht.`

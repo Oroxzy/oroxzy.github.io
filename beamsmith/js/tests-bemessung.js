@@ -757,6 +757,25 @@ function solutionFormTests() {
     const boxes = (beamExplained.match(/<details class="why">/g) || []).length;
     checks.push({ ok: JSON.stringify(stepOutline(beamExplained).steps.map((s) => s.title)) === JSON.stringify(plainBeam) && boxes >= min, text: `Erklärmodus ${what}: gleiche Schritte, ${boxes} „Warum?“-Boxen` });
   }
+  // Stahlstütze von Hand, die leichteren Profile nur zu schlank (λ_K > 200, slenderLast schiebt sie nach hinten):
+  // in StatiCulator Web stürzte das ab („gewählt wegen der Biegung“ ohne Biegung, input.column.name ohne Stütze aus
+  // der Skizze). BeamSmith rechnet die Stütze ohne Biegung – derselbe Fall muss trotzdem durchlaufen.
+  {
+    const x = defaultDesign();
+    x.tab = 'column';
+    Object.assign(x.column, { source: 'manual', category: '', family: 'HEM', N: 131.4, gammaN: 1, L: 5.21, euler: 1, profile: '' });
+    let ok = false;
+    let text;
+    try {
+      const out = renderDesignHtml(x, last, { tables, model });
+      const name = (out.top.match(/HEM \d+/) || [])[0];
+      ok = !!name && name !== 'HEM 100' && !out.steps.includes('wegen der Biegung') && !/NaN|undefined/.test(out.top + out.steps) && stepOutline(out.steps).steps.length === 7;
+      text = `${name || 'kein Profil'} automatisch, ${stepOutline(out.steps).steps.length} Schritte`;
+    } catch (e) {
+      text = `Absturz: ${e.message}`;
+    }
+    checks.push({ ok, text: `Stahlstütze von Hand, leichtere Profile zu schlank (HEM, 131.4 kN, 5.21 m, Eulerfall 1): ${text}` });
+  }
   // Formelzeichen wie im Unterricht: keine Desktop-Namen mehr im Lösungsweg
   const all = cases.map(([, edit, , own]) => { const x = defaultDesign(); edit(x); return renderDesignHtml(x, own ? lastOf(own) : last, { tables, model: own || model }).steps; }).join('');
   const old = ['N_{Ed}', 'M_{Ed}', 'N_{Rd}', 'N_{b,Rd', 'L_{cr}', 'W_{req', '\\gamma_M ', '\\gamma_M}', 'Ausnutzung', 'M_R ', 'M_{R}', 'M_{R,', 'M_{max,p}', 'f_{m,d,eff}', 'k_h', 'k_{sys}'].filter((s) => all.includes(s));

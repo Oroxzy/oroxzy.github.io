@@ -16,6 +16,12 @@ export const SPLIT_STEP = 0.03;
 // Griff und die Abstände links und rechts davon (wie css/beamsmith.css; 20 px wie in Eisenlister und den anderen Apps)
 export const SPLIT_GRIP = 20;
 export const SPLIT_GAP = 6;
+// Mindestbreiten von Skizze und Ergebnissen (wie css/beamsmith.css: minmax(480px, …) und minmax(380px, …)) und der
+// Spielraum, ab dem der Griff etwas bewirkt. Darunter (z. B. 1400 px Fensterbreite) ist er gesperrt: nur die
+// Trennlinie, Ziehen und Tasten bleiben ohne Wirkung (gleich wie StatiCulator Web)
+export const SKETCH_MIN = 480;
+export const RESULTS_MIN = 380;
+export const SPLIT_PLAY_MIN = 60;
 
 // ---------- reine Rechnung (Tests in js/tests-ui.js) ----------
 
@@ -53,6 +59,38 @@ export function splitRatioAt(pointerX, { left, width, cssWidth }) {
 export function stepSplit(current, direction) {
   const from = splitValue(current) ?? SPLIT_DEFAULT;
   return clampSplit(Math.round((from + direction * SPLIT_STEP) * 1000) / 1000);
+}
+
+// Spielraum in CSS-Pixeln, um den sich die Grenze bei der Rasterbreite cssWidth (offsetWidth von .results) verschieben
+// lässt: was über Griff, Abstände und die beiden Mindestbreiten hinaus bleibt
+export function splitPlay(cssWidth) {
+  if (!Number.isFinite(cssWidth)) return 0;
+  return Math.max(0, cssWidth - SPLIT_GRIP - 2 * SPLIT_GAP - SKETCH_MIN - RESULTS_MIN);
+}
+
+// Wirksamer Bereich des Anteils bei der Rasterbreite cssWidth: innerhalb 25–75 %, aber nur so weit, wie keine Spalte an
+// ihrer Mindestbreite steht – darüber hinaus bewegt sich nichts mehr (toter Bereich beim Ziehen und bei den Pfeilen)
+export function splitRange(cssWidth) {
+  const avail = cssWidth - SPLIT_GRIP - 2 * SPLIT_GAP;
+  if (!(avail > 0)) return { min: SPLIT_MIN, max: SPLIT_MAX };
+  const min = Math.max(SPLIT_MIN, Math.ceil((SKETCH_MIN / avail) * 1000) / 1000);
+  const max = Math.min(SPLIT_MAX, Math.floor((1 - RESULTS_MIN / avail) * 1000) / 1000);
+  if (min > max) {
+    const middle = Math.round(((min + max) / 2) * 1000) / 1000;
+    return { min: middle, max: middle };
+  }
+  return { min, max };
+}
+
+export function clampToRange(r, range) {
+  return Math.min(range.max, Math.max(range.min, r));
+}
+
+// Wirklicher Anteil der Skizze aus den gezeigten Spaltenbreiten (begrenzt auf 25–75 %), ohne Breiten null. Er kann vom
+// gewählten Anteil abweichen, wenn eine Spalte an ihrer Mindestbreite steht
+export function shownSplit(sketch, results) {
+  if (!(sketch > 0) || !(results > 0)) return null;
+  return clampSplit(Math.round((sketch / (sketch + results)) * 1000) / 1000);
 }
 
 // ---------- Seite ----------
@@ -113,10 +151,56 @@ function applySplit(r) {
     style.removeProperty('--wide-sketch');
     style.removeProperty('--wide-results');
   }
+  measureSplit();
+}
+
+// Breite des Rasters und der Skizzen-Spalte in CSS-Pixeln (ohne Breitbild null)
+function splitBoxes() {
+  const grid = document.querySelector('.results');
+  const sketch = document.querySelector('.figure-col');
+  if (!grid || !sketch || !isWide()) return null;
+  const gridWidth = grid.offsetWidth;
+  const sketchWidth = sketch.offsetWidth;
+  if (!(gridWidth > 0) || !(sketchWidth > 0)) return null;
+  return { gridWidth, sketchWidth, resultsWidth: gridWidth - sketchWidth - SPLIT_GRIP - 2 * SPLIT_GAP };
+}
+
+// Anteil, wie er zu sehen ist (Spaltenbreiten), sonst der gewählte bzw. der Standard
+function seenSplit() {
+  const boxes = splitBoxes();
+  const seen = boxes ? shownSplit(boxes.sketchWidth, boxes.resultsWidth) : null;
+  return seen ?? current ?? SPLIT_DEFAULT;
+}
+
+let locked = false;
+let baseTitle = '';
+// aria-valuenow aus den wirklichen Spaltenbreiten, aria-valuemin/-max aus dem wirksamen Bereich; Griff sperren, wenn
+// kaum Spielraum bleibt (splitPlay)
+function measureSplit() {
   const split = document.getElementById('wideSplit');
-  const percent = Math.round((current ?? SPLIT_DEFAULT) * 100);
+  if (!split) return;
+  const boxes = splitBoxes();
+  const range = boxes ? splitRange(boxes.gridWidth) : { min: SPLIT_MIN, max: SPLIT_MAX };
+  const percent = Math.round(clampToRange(seenSplit(), range) * 100);
   split.setAttribute('aria-valuenow', String(percent));
   split.setAttribute('aria-valuetext', tr`Skizze ${percent} %`);
+  // ohne Breitbild ist der Griff nicht zu sehen: Zustand lassen, bis er wieder erscheint
+  if (!boxes || !split.offsetWidth) return;
+  split.setAttribute('aria-valuemin', String(Math.round(range.min * 100)));
+  split.setAttribute('aria-valuemax', String(Math.round(range.max * 100)));
+  const now = splitPlay(boxes.gridWidth) < SPLIT_PLAY_MIN;
+  if (now === locked) return;
+  locked = now;
+  split.classList.toggle('locked', locked);
+  split.tabIndex = locked ? -1 : 0;
+  if (locked) {
+    split.setAttribute('aria-disabled', 'true');
+    split.title = t('Kein Platz zum Verschieben: Skizze und Ergebnisse stehen beide an ihrer Mindestbreite. Ein breiteres Fenster oder kleinere Schrift (A−) gibt Spielraum.');
+    if (document.activeElement === split) split.blur();
+  } else {
+    split.removeAttribute('aria-disabled');
+    split.title = baseTitle;
+  }
 }
 
 // onLayout: Skizze und Flächen an die neue Spaltenbreite anpassen; toast: kurze Meldung
@@ -125,13 +209,22 @@ export function initWide({ onLayout, toast }) {
   const split = document.getElementById('wideSplit');
   const grid = document.querySelector('.results');
   if (!button || !split || !grid) return;
+  baseTitle = split.title;
   applyWide(readPref(WIDE_KEY) === '1');
   applySplit(splitValue(readPref(SPLIT_KEY)));
+  // Fensterbreite, Schrift-Zoom, Breitbild ein/aus: Spielraum, Bereich und Anteil neu bestimmen
+  if (typeof ResizeObserver === 'function') {
+    const observer = new ResizeObserver(() => measureSplit());
+    observer.observe(grid);
+    const sketch = document.querySelector('.figure-col');
+    if (sketch) observer.observe(sketch);
+  }
 
   button.addEventListener('click', () => {
     const on = !isWide();
     writePref(WIDE_KEY, on ? '1' : '0');
     applyWide(on);
+    measureSplit();
     onLayout();
     toast(on ? t('Breitbild: Eingabe, Skizze und Lösungsweg nebeneinander.') : t('Ergebnisse und Lösungsweg wieder unter der Skizze.'));
   });
@@ -144,10 +237,11 @@ export function initWide({ onLayout, toast }) {
   let drag = null;
   const ratioAt = (clientX) => {
     const box = grid.getBoundingClientRect();
-    return splitRatioAt(clientX, { left: box.left, width: box.width, cssWidth: grid.offsetWidth });
+    // nur im wirksamen Bereich: darüber hinaus stünde eine Spalte an ihrer Mindestbreite und nichts bewegte sich
+    return clampToRange(splitRatioAt(clientX, { left: box.left, width: box.width, cssWidth: grid.offsetWidth }), splitRange(grid.offsetWidth));
   };
   split.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0) return;
+    if (event.button !== 0 || locked) return;
     event.preventDefault();
     split.focus({ preventScroll: true });
     try { split.setPointerCapture(event.pointerId); } catch (error) { /* Zeiger schon weg */ }
@@ -175,11 +269,12 @@ export function initWide({ onLayout, toast }) {
   split.addEventListener('pointercancel', end);
   split.addEventListener('lostpointercapture', end);
   split.addEventListener('dblclick', () => {
+    if (locked) return;
     reset();
     toast(t('Skizze und Ergebnisse wieder gleich breit.'));
   });
   split.addEventListener('keydown', (event) => {
-    if (event.key !== 'Home' && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    if (locked || (event.key !== 'Home' && event.key !== 'ArrowLeft' && event.key !== 'ArrowRight')) return;
     // die Pfeile gehören hier dem Griff (sonst verschiebt app.js zugleich die Auswahl in der Skizze)
     event.preventDefault();
     event.stopPropagation();
@@ -187,7 +282,8 @@ export function initWide({ onLayout, toast }) {
       reset();
       return;
     }
-    const r = stepSplit(current, event.key === 'ArrowRight' ? 1 : -1);
+    // vom Anteil aus, der zu sehen ist, und nur im wirksamen Bereich: jeder Schritt bewegt die Grenze sichtbar
+    const r = clampToRange(stepSplit(seenSplit(), event.key === 'ArrowRight' ? 1 : -1), splitRange(grid.offsetWidth));
     writePref(SPLIT_KEY, r.toFixed(3));
     applySplit(r);
     onLayout();

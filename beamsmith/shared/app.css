@@ -210,6 +210,9 @@ label.cell input { width: 100%; min-width: 46px; text-align: right; }
 .sol-step.sol-acc:not(.sol-flat) h3 { cursor: pointer; user-select: none; }
 .sol-step.sol-acc:not(.sol-flat) h3:hover .sol-chev { color: var(--text); }
 .sol-step h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+/* Lange Wörter im Schrittkopf („Bemessungsschnittgrössen“, „Dreimomentengleichungen“) brechen um, mit Trennstrich,
+   wo der Browser trennen kann: Am Handy mit grosser Schrift machten sie die Seite sonst breiter als den Schirm */
+.sol-step h3 { overflow-wrap: break-word; hyphens: auto; }
 /* Winkel: zu → zeigt nach rechts, offen → nach unten */
 .sol-chev { position: absolute; left: 2px; top: 13px; width: 14px; height: 14px; color: var(--muted); }
 .sol-chev::before { content: ""; position: absolute; left: 3px; top: 3px; width: 6px; height: 6px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); transition: transform 0.15s; }
@@ -235,6 +238,8 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 /* mehrere Werte in einer Zeile (shared/steps.js tex): jeder bleibt ganz, umgebrochen wird nur dazwischen */
 .tex-part { display: inline-block; white-space: nowrap; vertical-align: baseline; }
 .tex-part:not(:last-child) { margin-right: 1.5em; }
+/* Zusatz zu einem Wert („M_max = 134.62 kNm“ (x = 6.00 m)): kleiner Abstand, bricht nur um, wenn der Platz fehlt */
+.tex-part.tex-joined:not(:last-child) { margin-right: 0.4em; }
 .sol-res { color: var(--green); font-size: 15.5px; }
 /* Handy: Formeln eine Spur kleiner, damit ein Wert mit Lage („M_max = … (x = …)“) in eine Zeile passt */
 @container app (max-width: 420px) { .sol-eq { font-size: 14px; } .sol-res { font-size: 14.5px; } }
@@ -258,11 +263,23 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
   .sol-key .d-check-line { justify-content: flex-start; }
   .sol-body { margin-left: 4px; padding-left: 10px; }
 }
+/* Lösungsweg in einer schmalen Spalte bei breitem Fenster (z. B. Breitbild mit Skizze daneben): gleich wie am Handy,
+   sonst stünden Ergebnis und Untertitel in je rund 100 bis 200 px nebeneinander und würden abgeschnitten bzw.
+   stark umbrochen. Abgefragt wird die Breite des Lösungswegs selbst, nicht die des Fensters. */
+:is(#solution, #designSteps) { container: steps / inline-size; }
+@container steps (max-width: 450px) {
+  .sol-step { grid-template-columns: minmax(0, 1fr); }
+  .sol-step h3 { padding: 10px 0 2px 46px; }
+  .sol-chev { left: 0; top: 12px; }
+  .sol-num { left: 18px; top: 10px; }
+  .sol-key, .sol-step:has(.sol-proof) > .sol-key { align-items: flex-start; padding: 0 0 8px 46px; }
+  .sol-key .d-check-line { justify-content: flex-start; }
+  .sol-body { margin-left: 4px; padding-left: 10px; }
+}
 @media print {
   .sol-body { display: block !important; }
   .sol-chev, #stepsToggle, .sol-key-clone, .d-switch input { display: none !important; }
   .sol-step .sol-hint { display: block !important; }
-  .sol-step { break-inside: avoid; }
 }
 .sol-details summary { cursor: pointer; color: var(--accent); font-size: 12.8px; }
 .sol-table { border-collapse: collapse; margin-top: 6px; font-size: 12.8px; min-width: 60%; }
@@ -300,17 +317,19 @@ html:not([data-sol-mode="exam"]) .sol-body .sol-in-key { display: none; }
 
 @media print {
   html, body { background: #fff; }
-  /* „Erklärt“: Schritte mit offenen „Warum?“-Boxen sind oft höher als eine halbe Seite – sie dürfen umbrechen
-     (der Titel bleibt bei seiner Rechnung, jede Box und jede Formelzeile bleibt ganz) */
-  html[data-sol-mode="explain"] .sol-step { break-inside: auto; }
-  html[data-sol-mode="explain"] .sol-step h3 { break-after: avoid; }
-  html[data-sol-mode="explain"] :is(.sol-eq, .sol-res, .d-sec-wrap) { break-inside: avoid; }
+  /* Schritte dürfen in allen Modi umbrechen: Mit offenen „Warum?“-Boxen (Erklärt) oder vielen Gliedern
+     (Durchlaufträger, Bemessung) sind sie oft höher als eine halbe Seite und liessen ganz auf die nächste Seite
+     gerückt unten viel leer. Titel und Zwischentitel bleiben bei ihrer Rechnung, jede Formelzeile, Tabelle, Liste
+     und Box bleibt ganz. */
+  .sol-step { break-inside: auto; }
+  .sol-step h3, .sol-step .sol-sub { break-after: avoid; }
+  .sol-step :is(.sol-eq, .sol-res, .sol-table, .sol-list, .d-sec-wrap) { break-inside: avoid; }
   .topbar .actions, .inputs, .footer, .toast { display: none !important; }
   .topbar { position: static; border: none; padding: 0 0 8px; }
   .layout { display: block; padding: 0; }
   .card { border: none; padding: 6px 0; }
-  /* lange Karten (Lösungsweg) dürfen über Seiten laufen, Skizzen und einzelne Schritte nicht */
-  #figure, .figure-box svg.diagram, .sol-step, .scale-tables { break-inside: avoid; }
+  /* lange Karten (Lösungsweg) dürfen über Seiten laufen, Skizzen nicht */
+  #figure, .figure-box svg.diagram, .scale-tables { break-inside: avoid; }
   .sol-details { display: block; }
   .sol-details > summary { display: none; }
 }
@@ -371,6 +390,9 @@ table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2563eb; color: #2563
 .figure-box { touch-action: pan-y; }
 .figure-box svg, .figure-box svg text { -webkit-user-select: none; user-select: none; }
 .figure-box .drag, .figure-box .vertex { touch-action: none; }
+/* Skizze mit der Tastatur (tabindex in index.html): Tab erreicht sie, darin wählt Tab die Elemente (js/app.js) */
+.figure-box:focus { outline: none; }
+.figure-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .drag-hint { margin: 2px 0 6px; color: var(--muted); font-size: 13px; }
 
 /* Werkzeugleiste über der Skizze */
@@ -385,7 +407,11 @@ table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2563eb; color: #2563
   .figure .hl-hover, .figure .hl-sel { filter: none !important; opacity: 1 !important; }
   .figure .hl-layer { display: none; }
   .figure :is([data-ref], .axis-base) { opacity: 1 !important; }
-  .figure .lbl text { stroke: #ffffff !important; stroke-width: 3px !important; }
+  /* Auf Papier ohne weissen Schein um die Beschriftungen (stroke mit paint-order): Der PDF-Druck des Browsers
+     schreibt solche Texte zweimal in die Textebene („VV--FFllääcchhee“ beim Kopieren und Suchen). Wo eine Linie durch
+     eine Beschriftung liefe, setzt sie aus (Masshilfslinien) oder die Beschriftung liegt auf einer Fläche in
+     Papierfarbe („V = 0 bei x“, diagrams.js) */
+  .figure-box svg text, .figure .lbl text { stroke: none !important; }
 }
 
 /* Eigene Lastnamen: das Namensfeld sieht aus wie eine Beschriftung, bis man es anklickt */
@@ -852,6 +878,9 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .figure-tools .selection-hint { margin-left: auto; }
 /* versteckt, aber mit Platz: Die Skizze springt beim Wählen nicht nach unten */
 .selection-hint.is-hidden { visibility: hidden; }
+/* Handy: Der Hinweis steht dort ohnehin in einer eigenen Zeile (zwei Zeilen hoch) – leer liesse er nur eine Lücke über
+   „Bedienung“ */
+@container app (max-width: 600px) { .selection-hint.is-hidden { display: none; } }
 .drag-help { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
 .drag-help > summary { display: inline-block; cursor: pointer; color: var(--accent); font-size: 12.5px; }
 .drag-help .drag-hint { margin: 4px 0 2px; }
@@ -916,7 +945,8 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 @media print { .diagram-cursor { display: none; } }
 
 /* Haken „Cursor“ und „Herleitung“ neben den Farben */
-.diagram-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; }
+/* min-width/max-width: am Handy mit grosser Schrift (englisch lang) bleibt die Zeile in der Kartenbreite und bricht um */
+.diagram-tools { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; min-width: 0; max-width: 100%; }
 .diagram-tools label.check { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--text); cursor: pointer; }
 .diagram-tools label.check:has(input:disabled) { color: var(--muted); cursor: default; }
 @media print { .diagram-tools label.check { display: none; } }
@@ -1113,9 +1143,10 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 @container app (max-width: 640px) { .self-check-row { grid-template-columns: 56px 1fr 32px; } .self-check-verdict { grid-column: 1 / -1; } }
 @media print { .self-check { display: none !important; } }
 /* „Eigene Lösung prüfen“ offen und noch nicht geprüft (js/self-check.js): Lösung verdecken – Lösungsweg, Lagerkarten,
-   Bemessung und die Flächen unscharf, die Lagerkräfte in der Skizze (Pfeile und Zahlen in der Reaktionsfarbe) weg */
+   Bemessung, die Flächen und die Werte in cm der Karte „Zeichnen im Massstab“ (#scaleTables; die Eingaben dort
+   bleiben bedienbar) unscharf, die Lagerkräfte in der Skizze (Pfeile und Zahlen in der Reaktionsfarbe) weg */
 @media screen {
-  html.sc-cover :is(#solution, #staticsPart, #designResult, #designSteps, #diagrams, #deflectionDiagram) { filter: blur(7px); pointer-events: none; user-select: none; }
+  html.sc-cover :is(#solution, #staticsPart, #designResult, #designSteps, #diagrams, #deflectionDiagram, #scaleTables) { filter: blur(7px); pointer-events: none; user-select: none; }
   html.sc-cover #figure :is([stroke="#15803d"], [fill="#15803d"]) { visibility: hidden; }
 }
 @media screen { html[data-theme="dark"] .self-check-actions .primary { color: #0f141b; } html[data-theme="dark"] .self-check-verdict.near { color: #fbbf24; } }
@@ -1202,6 +1233,11 @@ html[data-sol-mode="exam"] .sol-note.sol-given { color: var(--text); }
   html[data-sol-mode="exam"] .sol-body { margin-left: 46px; }
   html[data-sol-mode="exam"] .sol-step.sol-flat > .sol-key { padding-left: 46px; }
 }
+/* schmale Spalte (siehe „container: steps“ oben) */
+@container steps (max-width: 450px) {
+  html[data-sol-mode="exam"] .sol-body { margin-left: 46px; }
+  html[data-sol-mode="exam"] .sol-step.sol-flat > .sol-key { padding-left: 46px; }
+}
 
 /* ---------- Angaben, Seitenangaben, Nachweis (shared/steps.js) ---------- */
 .sol-given { color: var(--text); }
@@ -1227,8 +1263,9 @@ html[data-sol-mode="exam"] .sol-note.sol-given { color: var(--text); }
 }
 @media screen and (max-width: 480px) {
   .sol-summary .chip { min-width: 0; flex: 1 1 140px; }
-  /* Die Flächen werden am Handy verkleinert gezeigt: Untertitel („+ unten, − oben“) grösser setzen (diagrams.js) */
-  svg.diagram .dg-sub { font-size: 14px; }
+  /* Die Flächen werden am Handy verkleinert gezeigt: Untertitel („+ unten, − oben“) grösser setzen (diagrams.js).
+     Mit Schriftfaktor (svg.dg-scaled, options.textScale) bringt das Bild die Grösse selbst mit */
+  svg.diagram:not(.dg-scaled) .dg-sub { font-size: 14px; }
 }
 
 /* Handy und Tablet (Prüfrunde C10): Sprungleiste zu den Abschnitten, klebt oben; die leere Titelkarte fällt weg */

@@ -11,7 +11,7 @@ import { cutForces, shearAreas, deflectionParts, tableDeflection } from './curso
 import { buildBeamLine } from './beam-line.js';
 import { toDesktopFile, fromDesktopFile } from './desktop-file.js';
 import { renderSolution } from './solution.js';
-import { uiFileChecks, photoTaskChecks, wideChecks } from './tests-ui.js';
+import { uiFileChecks, photoTaskChecks, wideChecks, deflectionStepChecks, deleteChecks } from './tests-ui.js';
 import { englishGroups } from './tests-english.js';
 
 const TOLERANCE = 0.005; // kN bzw. kNm: Sollwerte sind exakte Formeln
@@ -265,7 +265,9 @@ export function allTestGroups() {
   groups.push(...tableGroups());
   groups.push({ title: 'Bedienung: Dateien und Links öffnen', source: 'js/file-check.js (gleiche Regeln wie StatiCulator Web)', checks: uiFileChecks() });
   groups.push({ title: 'Foto-Import: Antwort des Workers übernehmen', source: 'js/photo-task.js, Auftrag „beamsmith“ im Foto-Worker (Repo StatiCulator, worker/)', checks: photoTaskChecks() });
+  groups.push({ title: 'Lösungsweg: Biegelinie wie im Bild', source: 'js/solution.js: gewähltes Profil der Bemessung bzw. E und I der Karte „Träger“; Stellenregel für I und EI', checks: deflectionStepChecks() });
   groups.push({ title: 'Bedienung: Breitbild', source: 'js/wide.js: Grenze zwischen Skizze und Ergebnissen (Ziehen, Pfeiltasten, gespeicherter Anteil)', checks: wideChecks() });
+  groups.push({ title: 'Bedienung: Entf in der Skizze', source: 'js/examples.js deletionPlan, js/app.js deleteSelection (Rückgängig mit Strg+Z)', checks: deleteChecks() });
   groups.push(...englishGroups());
   return groups;
 }
