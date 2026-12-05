@@ -15,6 +15,7 @@
 // Balken stehen nur im Ergebniskopf (designHead). stepOutline() liest die Gliederung für die Tests.
 import { escapeHtml, fixed } from './format.js';
 import { BOOKS } from './sources.js';
+import { t, t_, tr, isEnglish } from './i18n.js';
 
 export function tex(source, display = false) {
   if (typeof window !== 'undefined' && window.katex) {
@@ -26,43 +27,72 @@ export function tex(source, display = false) {
       trust: (context) => context.command === '\\htmlData',
     });
     // Mehrere Werte in einer Zeile („M_max = …,\qquad M_min = …“): jeder Wert für sich und ohne Umbruch – die
-    // Zeile bricht nur zwischen den Werten um, nie hinter einem „=“ mitten in einem Wert
-    const parts = display ? [source] : texParts(source);
-    if (parts.length < 2) return render(source);
-    return parts.map((part) => `<span class="tex-part">${render(part)}</span>`).join(' ');
+    // Zeile bricht nur zwischen den Werten um, nie hinter einem „=“ mitten in einem Wert. Bei \allowbreak darf
+    // ein Wert vor einem Zusatz umbrechen („M_max = 134.62 kNm“ | „(x = 6.00 m)“); der Zusatz steht sonst mit
+    // kleinem Abstand dahinter (.tex-joined), nicht mit dem grossen zwischen zwei Werten
+    const pieces = display ? [{ tex: source, glue: false }] : texPieces(source);
+    if (pieces.length < 2) return render(source);
+    return pieces.map((piece, i) => `<span class="tex-part${pieces[i + 1] && pieces[i + 1].glue ? ' tex-joined' : ''}">${render(piece.tex)}</span>`).join(' ');
   }
   return `<code>${escapeHtml(source)}</code>`;
 }
 
-// TeX an „,\qquad“ ausserhalb von Klammern teilen; das Komma bleibt beim linken Teil
-export function texParts(source) {
-  const parts = [];
+// TeX ausserhalb von Klammern teilen: an „,\qquad“ (zwei Werte; das Komma bleibt beim linken Teil) und an
+// „\allowbreak“ (Umbruch erlaubt; der Teil danach hängt am Teil davor: glue). Leerraum und TeX-Abstände (\ , \,)
+// an einem \allowbreak fallen weg, den Abstand gibt dort CSS. Liefert [{ tex, glue }].
+export function texPieces(source) {
+  const pieces = [];
   let depth = 0;
   let start = 0;
+  let glue = false;
   const s = String(source);
+  const cut = (end, nextGlue) => {
+    pieces.push({ tex: s.slice(start, end), glue, joined: nextGlue });
+    glue = nextGlue;
+  };
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (c === '\\') {
+      if (depth === 0 && s.startsWith('\\allowbreak', i) && !/[a-zA-Z]/.test(s[i + 11] || '')) {
+        cut(i, true);
+        start = i + 11;
+        i += 10;
+        continue;
+      }
       i++; // Befehl bzw. maskiertes Zeichen (\{ \} \\): das nächste Zeichen zählt nicht als Klammer
       continue;
     }
     if (c === '{') depth++;
     else if (c === '}') depth = Math.max(0, depth - 1);
     else if (c === ',' && depth === 0 && s.startsWith('\\qquad', i + 1) && !/[a-zA-Z]/.test(s[i + 7] || '')) {
-      parts.push(s.slice(start, i + 1));
+      cut(i + 1, false);
       start = i + 7;
       i += 6;
     }
   }
-  parts.push(s.slice(start));
-  return parts.map((p) => p.trim()).filter(Boolean);
+  cut(s.length, false);
+  const space = /(?:\s|\\[ ,;:])+/;
+  return pieces
+    .map((p) => {
+      let tex = p.tex;
+      if (p.glue) tex = tex.replace(new RegExp(`^${space.source}`), '');
+      if (p.joined) tex = tex.replace(new RegExp(`${space.source}$`), '');
+      return { tex: tex.trim(), glue: p.glue };
+    })
+    .filter((p) => p.tex);
+}
+
+// Nur die TeX-Teile (Tests und ältere Aufrufer)
+export function texParts(source) {
+  return texPieces(source).map((p) => p.tex);
 }
 
 // Einheit hinter einer Zahl; Hochzahlen wie in „N/mm^2“ werden echt hochgestellt
 export const unit = (u) => `\\,\\text{${u.replace(/\^(\d)/g, '}^{$1}\\text{')}}`;
 
 export function step(number, title, hint, bodyHtml) {
-  return `<section class="sol-step"><h3><span class="sol-num">${number}</span>${title}${hint ? `<span class="sol-hint">${hint}</span>` : ''}</h3>${bodyHtml}</section>`;
+  // Titel und Untertitel kommen deutsch (explain.js und die Tests erkennen die Schritte daran), übersetzt wird hier
+  return `<section class="sol-step"><h3><span class="sol-num">${number}</span>${t(title)}${hint ? `<span class="sol-hint">${t(hint)}</span>` : ''}</h3>${bodyHtml}</section>`;
 }
 
 export const eq = (source) => `<div class="sol-eq">${tex(source)}</div>`;
@@ -74,6 +104,18 @@ export const given = (html) => `<p class="sol-note sol-given">${html}</p>`;
 export const underlined = (source) => `\\underline{\\underline{${source}}}`;
 // TeX: Haken bzw. Kreuz hinter einer Bedingung (grün erfüllt, rot nicht erfüllt)
 export const checkMark = (good) => (good ? '\\ {\\color{#15803d}\\checkmark}' : '\\ {\\color{#b91c1c}\\times}');
+
+// Aufzählung „a, b und c“ (englisch „a, b and c“) statt „a und b und c“; ein Eintrag allein bleibt, wie er ist
+export function listText(items) {
+  const list = items.map(String);
+  if (list.length < 2) return list.join('');
+  return `${list.slice(0, -1).join(', ')}${t(' und ')}${list[list.length - 1]}`;
+}
+
+// Index „erforderlich“ bzw. „zulässig“ in Formeln (W_{pl,y,erf}, A_{v,erf}, w_{zul}): englisch req (required) und lim
+// (limit). Wird beim Erzeugen des Lösungswegs gelesen, also in der Sprache, die dann gilt.
+export const subReq = () => (isEnglish() ? 'req' : 'erf');
+export const subLim = () => (isEnglish() ? 'lim' : 'zul');
 
 // TeX: „=“ oder „≈“ vor einem Ergebnis. Gerechnet wird immer mit den genauen Werten; die Zeile zeigt die eingesetzten
 // Zahlen aber gerundet. Ergibt die Rechnung mit den gezeigten Zahlen (calc) nicht genau das gezeigte Ergebnis
@@ -91,7 +133,7 @@ export function relation(calc, shown) {
 export function srcText(ref) {
   const book = ref && BOOKS[ref.book];
   if (!book) return '';
-  return ref.page ? `${book.short} S. ${ref.page}` : book.short;
+  return ref.page ? tr`${book.short} S. ${ref.page}` : book.short;
 }
 
 // Seitenangabe als Nachschlage-Hinweis markieren (gerechneter Wert, die Seite zeigt den Vergleich im Buch)
@@ -100,7 +142,7 @@ export const lookupRef = (ref) => (ref ? { ...ref, lookup: true } : ref);
 export function src(ref) {
   const book = ref && BOOKS[ref.book];
   if (!book) return '';
-  const title = `${ref.lookup ? 'Zum Nachschlagen (Wert selbst gerechnet): ' : ''}${book.title}${ref.page ? `, S. ${ref.page}` : ''}${ref.what ? ` – ${ref.what}` : ''}`;
+  const title = `${ref.lookup ? t('Zum Nachschlagen (Wert selbst gerechnet): ') : ''}${t(book.title)}${ref.page ? tr`, S. ${ref.page}` : ''}${ref.what ? ` – ${ref.what}` : ''}`;
   return `<span class="sol-src" title="${escapeHtml(title)}">${escapeHtml(srcText(ref))}</span>`;
 }
 
@@ -140,7 +182,7 @@ export function proofTex(item) {
   const rel = !good ? '>' : Number(shown) >= 1 ? '\\le' : '<';
   const digits = item.digits ?? 1;
   const value = (v) => (typeof v === 'string' ? v : fixed(v, digits));
-  const label = item.label ? `\\text{${item.label}:}\\quad ` : '';
+  const label = item.label ? `\\text{${t(item.label)}:}\\quad ` : '';
   // „0.50 < 1.0 ✓“ in Klammern: KaTeX bricht nur zwischen den Gleichheitszeichen um, nicht vor „1.0“
   return `${label}\\dfrac{${item.numName}}{${item.denName}} = \\dfrac{${value(item.num)}}{${value(item.den)}} = {${underlined(shown)} ${rel} 1.0${checkMark(good)}}`;
 }
@@ -149,15 +191,16 @@ export function proofTex(item) {
 // Bildschirmen zwischen Bezeichnung und Formel um, statt rechts abgeschnitten zu werden
 export function proofLine(item) {
   const eta = Number.isFinite(item.eta) ? item.eta : item.num / item.den;
-  const label = item.label ? `<span class="sol-proof-label">${escapeHtml(item.label)}:</span> ` : '';
+  const label = item.label ? `<span class="sol-proof-label">${escapeHtml(t(item.label))}:</span> ` : '';
   return `<div class="sol-res sol-proof ${eta <= 1 + 1e-9 ? 'ok' : 'bad'}">${label}${tex(proofTex({ ...item, label: '' }))}</div>`;
 }
 
-// Letzter Schritt jedes Nachweises. items: eine oder mehrere Zeilen (Biegung, Querkraft, Durchbiegung …);
-// extra: weitere HTML-Teile darunter (z. B. ein Hinweis, was nicht nachgewiesen ist)
+// Letzter Schritt jedes Nachweises. items: eine oder mehrere Zeilen (Biegung, Querkraft, Durchbiegung …; label
+// deutsch wie die Titel, übersetzt erst in proofTex/proofLine); extra: weitere HTML-Teile darunter (z. B. ein Hinweis,
+// was nicht nachgewiesen ist)
 export function proofStep(number, items, extra = '') {
   const list = items.filter(Boolean);
-  return step(number, 'Nachweis', '', list.map(proofLine).join('') + extra);
+  return step(number, t_('Nachweis'), '', list.map(proofLine).join('') + extra);
 }
 
 // ---------- Ergebniskopf der Bemessung (Prozent und Balken nur hier, nicht im Lösungsweg) ----------
@@ -174,13 +217,13 @@ export function etaBar(eta) {
   if (!Number.isFinite(eta)) return '<span class="d-bar bad"><span style="width:100%"></span></span><strong class="d-eta bad">– %</strong>';
   const pct = Math.max(0, eta * 100);
   const cls = eta > 1 + 1e-9 ? 'bad' : eta > 0.9 ? 'tight' : 'good';
-  return `<span class="d-bar ${cls}" title="Ausnutzung ${percentText(eta)} %"><span style="width:${Math.min(100, pct).toFixed(1)}%"></span></span><strong class="d-eta ${cls}">${percentText(eta)} %</strong>`;
+  return `<span class="d-bar ${cls}" title="${tr`Ausnutzung ${percentText(eta)} %`}"><span style="width:${Math.min(100, pct).toFixed(1)}%"></span></span><strong class="d-eta ${cls}">${percentText(eta)} %</strong>`;
 }
 
 // state: 'good' | 'warn' (erfüllt, aber nur teilweise geprüft – warn sagt, was: „Nur Knicken geprüft“) | 'bad'.
 // verdict ersetzt den Standardtext nur in Sonderfällen (kein Profil in der Liste); eta NaN: ohne Balken.
 export function designHead({ title, eta = NaN, state = 'good', warn = '', verdict = '', govern = '', detail = '', bar = true }) {
-  const text = verdict || (state === 'bad' ? '✕ Nachweis nicht erfüllt' : state === 'warn' ? `⚠ ${warn}` : '✓ Nachweis erfüllt');
+  const text = verdict || (state === 'bad' ? t('✕ Nachweis nicht erfüllt') : state === 'warn' ? `⚠ ${warn}` : t('✓ Nachweis erfüllt'));
   return `<div class="d-head ${state}"><div class="d-head-title">${title}</div><div class="d-head-eta">${bar ? etaBar(eta) : ''}${govern ? `<span class="d-gov">${govern}</span>` : ''}<span class="d-verdict">${text}</span></div>${detail ? `<div class="d-head-detail">${detail}</div>` : ''}</div>`;
 }
 
@@ -216,7 +259,7 @@ export function stepOutline(html) {
     steps.push({ number: num && /^\d+$/.test(num[1].trim()) ? Number(num[1]) : null, title, shown });
     bodies.push(m[2]);
   }
-  const endsWithProof = steps.length > 0 && steps[steps.length - 1].title === 'Nachweis';
+  const endsWithProof = steps.length > 0 && steps[steps.length - 1].title === t('Nachweis');
   const proofs = [];
   if (endsWithProof) {
     const parts = bodies[bodies.length - 1].split('<div class="sol-res sol-proof ').slice(1);

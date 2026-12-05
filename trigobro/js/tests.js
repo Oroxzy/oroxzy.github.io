@@ -1,28 +1,24 @@
 // Sammelt alle Testgruppen von TrigoBro Web (Browser: tests.html, Node: tools/run-web-tests.mjs).
 // Jedes Modul tests-*.js exportiert testGroups(): [{ title, checks: [{ ok, text }] }] (auch async erlaubt).
-// Ein Modul, das es noch nicht gibt, wird übersprungen und als Hinweis gemeldet.
+// Jedes Modul der Liste muss laden: Fehlt es selbst oder eine Datei, die es (auch über Umwege) importiert – etwa ein
+// Modul in shared/, das eine neue Fassung von StatiCulator Web zusätzlich braucht –, zählt das als Fehler. Früher
+// wurden solche Module still als „Noch nicht vorhanden“ übersprungen; so blieb unbemerkt, dass die App nicht mehr lud.
 const MODULES = [
   './tests-core.js',
   './tests-angle.js',
   './tests-i18n.js',
   './tests-figure.js',
   './tests-ui.js',
+  './tests-shared.js',
 ];
-
-const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(error && error.message));
 
 export async function allTestGroups() {
   const groups = [];
-  const skipped = [];
   for (const path of MODULES) {
     let mod;
     try {
       mod = await import(path);
     } catch (error) {
-      if (missing(error)) {
-        skipped.push(path);
-        continue;
-      }
       groups.push({ title: path, checks: [{ ok: false, text: `Laden fehlgeschlagen: ${error && error.stack ? error.stack : error}` }] });
       continue;
     }
@@ -32,7 +28,6 @@ export async function allTestGroups() {
       groups.push({ title: path, checks: [{ ok: false, text: `Absturz: ${error && error.stack ? error.stack : error}` }] });
     }
   }
-  if (skipped.length) groups.push({ title: 'Noch nicht vorhanden', checks: [{ ok: true, text: skipped.join(', ') }] });
   return groups;
 }
 

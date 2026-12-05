@@ -27,6 +27,8 @@ import {
 import {
   setLanguage, currentLanguage, isUsingSystemLanguage, t, text, auto, languageDisplayName, onLanguageChange,
 } from './i18n.js';
+// Sprache der gemeinsamen Module (shared/i18n.js) folgt der von TrigoBro – vor dem eigenen Zuhörer auf Sprachwechsel
+import './shared-lang.js';
 import { renderOutput, sideTex, solutionMenuItemText, stripErrorPrefix } from './solution.js';
 import { EXAMPLES, exampleById, emptyModel } from './examples.js';
 import { renderTriangleSvg, bindFigureInteractions, zoomAt, stepFontSize, canvasHoverKey } from './figure.js';
@@ -34,6 +36,7 @@ import { initConverter, refreshConverter } from './converter.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch } from '../shared/ui-prefs.js';
 import { escapeHtml } from '../shared/format.js';
+import { tr as sharedTr } from '../shared/i18n.js';
 
 // ---------- Felder (AllInputFields, Reihenfolge wie Desktop) ----------
 // c: Schlüssel der Grösse (data-c, Farbe), hover: Schlüssel der Skizze (SetCanvasHoverKey), htmlKey: Schlüssel im
@@ -2240,7 +2243,9 @@ function init() {
     renderTaskTitle();
   }
 
-  // Knöpfe aus shared/ui-prefs.js (dort deutsch, Byte für Byte mit StatiCulator geteilt): hier übersetzen
+  // Knöpfe aus shared/ui-prefs.js (Byte für Byte mit StatiCulator geteilt): Sie übersetzen sich selbst
+  // (shared/i18n.js, Sprache aus js/shared-lang.js), aber nur beim Aufbau und – die Schriftgrösse – nach einem Klick.
+  // Nach einem Sprachwechsel ohne Neuladen hier nachführen; die Stufen tragen dabei TrigoBros eigene Tooltips.
   function localizeSharedControls() {
     const modes = { overview: ['modeOverview', 'modeOverviewTip'], exam: ['modeExam', 'modeExamTip'], explain: ['modeExplain', 'modeExplainTip'] };
     const solMode = $('solMode');
@@ -2258,7 +2263,8 @@ function init() {
     const reset = zoom.querySelector('[data-zoom="0"]');
     if (down) { down.title = msg('zoomSmaller'); down.setAttribute('aria-label', msg('zoomSmaller')); }
     if (up) { up.title = msg('zoomBigger'); up.setAttribute('aria-label', msg('zoomBigger')); }
-    if (reset) { reset.title = msg('zoomReset'); reset.setAttribute('aria-label', `${msg('zoomGroup')} ${reset.textContent}, ${msg('zoomReset')}`); }
+    // Vorlesetext gleich wie nach einem Klick (ui-prefs.js, derselbe Schlüssel im gemeinsamen Wörterbuch)
+    if (reset) { reset.title = msg('zoomReset'); reset.setAttribute('aria-label', sharedTr`Schriftgrösse ${parseInt(reset.textContent, 10) || 100} %, zurück auf 100 %`); }
   }
 
   function renderExampleSelect() {

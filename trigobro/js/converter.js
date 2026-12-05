@@ -3,6 +3,7 @@
 // in die Ausgabeeinheit, Ausgabe formatieren). Rechnet bei jeder Eingabe neu (TextChanged), Enter ebenso.
 import { convert, parseAngleText, normalizeUnit, toRadians, displayName, description, formatNumber } from './angle.js';
 import { t, text, auto, formula } from './i18n.js';
+import './shared-lang.js';
 import { escapeHtml } from '../shared/format.js';
 import { tex, step } from '../shared/steps.js';
 import { enhanceSteps } from '../shared/step-list.js';

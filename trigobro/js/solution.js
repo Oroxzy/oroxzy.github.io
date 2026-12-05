@@ -20,6 +20,8 @@
 import { escapeHtml } from '../shared/format.js';
 import { tex, step, note, underlined } from '../shared/steps.js';
 import { auto, formula, t, text } from './i18n.js';
+// step() schlägt Titel mit shared/i18n.js nach: dessen Sprache folgt der von TrigoBro (js/shared-lang.js)
+import './shared-lang.js';
 import {
   additionalFormulaSteps, classificationFormulaSteps, derivedValueFormulaSteps, failureFormulaSteps, resultFormulaSteps,
 } from './trig-core.js';
