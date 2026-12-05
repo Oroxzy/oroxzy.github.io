@@ -110,6 +110,34 @@ export async function kvSetMany(entries, { strict = false } = {}) {
   });
 }
 
+// Schlüssel lesen, ändern und zurückschreiben in einer Transaktion (zwei Tabs gleichzeitig verlieren so nichts):
+// fn(alter Wert) liefert den neuen (undefined = löschen). Ergebnis: der neue Wert (bei einem Fehler undefined)
+export async function kvUpdate(key, fn) {
+  const db = await open();
+  if (!db) {
+    const next = fn(memory.has(key) ? structuredClone(memory.get(key)) : undefined);
+    if (next === undefined) memory.delete(key); else memory.set(key, structuredClone(next));
+    return next;
+  }
+  return new Promise((resolve) => {
+    let next;
+    try {
+      const t = tx(db, 'readwrite');
+      const st = t.objectStore(STORE);
+      const req = st.get(key);
+      req.onsuccess = () => {
+        next = fn(req.result);
+        if (next === undefined) st.delete(key); else st.put(next, key);
+      };
+      t.oncomplete = () => resolve(next);
+      t.onerror = () => resolve(undefined);
+      t.onabort = () => resolve(undefined);
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
 // alle Einträge, deren Schlüssel mit prefix beginnt (z. B. 'i:' = ganzer Index): [{ key, value }]
 export async function kvList(prefix) {
   const db = await open();

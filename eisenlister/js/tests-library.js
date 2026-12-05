@@ -1,9 +1,9 @@
 // Tests Bibliothek im Browser (library.js, storage.js): Indexeintrag, Zähler rev, Übernahme aus älteren Fassungen.
 // Die Prüfungen mit Speicher laufen nur ohne IndexedDB (Node, Rückfall auf den Arbeitsspeicher) – im Browser
 // (tests.html) schrieben sie sonst in die echte Bibliothek.
-import { createModel, sanitizeModel } from './model.js';
+import { createModel, sanitizeModel, createPosition } from './model.js';
 import { exampleModel } from './example.js';
-import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, pKey, iKey, dKey, INDEX_VERSION } from './library.js';
+import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, pKey, iKey, dKey, tKey, INDEX_VERSION, duplicateModel, trashProject, restoreProject, listTrash, deleteFromTrash, purgeTrash, getAnsicht, setAnsicht, mergeAnsicht, TRASH_DAYS } from './library.js';
 import { kvGet, kvList, kvSetMany, saveProject, storageLost } from './storage.js';
 
 const example = () => sanitizeModel(exampleModel({ today: '05.12.2026' }));
@@ -38,6 +38,23 @@ export async function testGroups() {
   const copy = copyModel(ex, 'Browser-Stand');
   checks.push({ ok: copy.projekt.id !== ex.projekt.id && copy.projekt.id.length === 36 && copy.projekt.objekt.endsWith('(Browser-Stand)') && ex.projekt.objekt && !ex.projekt.objekt.includes('Browser-Stand'), text: 'Kopie: neue volle UUID, Zusatz am Objekt, Original unverändert' });
   checks.push({ ok: createModel().projekt.id.length === 36, text: 'Neue Projekte bekommen die volle UUID (Schlüssel der Bibliothek und der Sperre)' });
+  const dup = duplicateModel(ex);
+  checks.push({ ok: dup.projekt.id !== ex.projekt.id && dup.projekt.objekt.endsWith('(Kopie)') && JSON.stringify(dup.projekt.listen) === JSON.stringify(ex.projekt.listen), text: 'Kopie: alles mit neuer id und «(Kopie)»' });
+  const src = sanitizeModel(JSON.parse(JSON.stringify(ex)));
+  src.projekt.listen[0].liefertermin = '12.01.2027';
+  src.projekt.listen[0].beton = '12.5';
+  src.projekt.listen[0].datum = '01.01.2020';
+  src.projekt.adresse = 'Seestrasse 4';
+  const tpl = duplicateModel(src, { vorlage: true });
+  const l0 = tpl.projekt.listen[0];
+  const d = new Date();
+  const todayText = `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`;
+  checks.push({
+    ok: tpl.projekt.id !== src.projekt.id && tpl.projekt.adresse === 'Seestrasse 4' && tpl.projekt.listen.length === src.projekt.listen.length
+      && tpl.projekt.listen.every((l, i) => l.art === src.projekt.listen[i].art && l.bauteil === src.projekt.listen[i].bauteil && !l.positionen.length && !l.matten.length && !l.zubehoer.length && !l.revisionen.length && !l.listeNr && l.id !== src.projekt.listen[i].id)
+      && l0.liefertermin === '' && l0.beton === '' && l0.datum === todayText && tpl.projekt.objekt.endsWith('(neu)'),
+    text: 'Vorlage: Kopf und Listen (Art, Bauteil) ohne Positionen, Matten, Revisionen; Liefertermin und Beton leer, Datum heute',
+  });
 
   if (typeof indexedDB !== 'undefined') return [{ title: 'Bibliothek im Browser', checks }];
 
@@ -92,6 +109,58 @@ export async function testGroups() {
   const idx = await loadIndex();
   const eb = idx.find((e) => e.id === B.projekt.id);
   checks.push({ ok: idx.length === 3 && eb && eb.iv === INDEX_VERSION && eb.objekt === 'Alt B' && (await kvGet(iKey(B.projekt.id))).iv === INDEX_VERSION, text: 'Index mit alter Version wird aus dem Satz neu gerechnet' });
+
+  // ---------- Papierkorb ----------
+  await clearMemory();
+  const T = named('In den Papierkorb');
+  T.projekt.listen[0].positionen.push(createPosition({ pos: 1 }));
+  const rt = makeRecord({ model: T, geaendert: 10, saved: null });
+  await saveProject(T.projekt.id, rt, indexEntry(rt), 0);
+  await kvSetMany([[dKey(T.projekt.id), { name: 'T.eisenliste', handle: { kind: 'file' } }]]);
+  const gone = await trashProject(T.projekt.id, 1000);
+  const tr = await listTrash();
+  checks.push({
+    ok: gone && !(await kvGet(pKey(T.projekt.id))) && !(await kvGet(iKey(T.projekt.id))) && !(await kvGet(dKey(T.projekt.id))) && (await loadIndex()).length === 0
+      && tr.length === 1 && tr[0].id === T.projekt.id && tr[0].am === 1000 && !tr[0].gesichert && tr[0].objekt === 'In den Papierkorb',
+    text: 'Papierkorb: Satz, Index und Datei-Verweis wandern nach t:<id>, die Übersicht zeigt das Projekt nicht mehr',
+  });
+  const back = await restoreProject(T.projekt.id);
+  checks.push({ ok: back === T.projekt.id && (await kvGet(pKey(back))).model.projekt.listen[0].positionen.length === 1 && (await kvGet(dKey(back))).name === 'T.eisenliste' && (await loadIndex()).length === 1 && !(await kvGet(tKey(back))), text: 'Papierkorb: Wiederherstellen bringt alles zurück, samt Datei-Verweis' });
+  await trashProject(T.projekt.id, 2000);
+  const again = makeRecord({ model: named('Wieder importiert', { id: T.projekt.id }), geaendert: 20 });
+  await saveProject(T.projekt.id, again, indexEntry(again), 0);
+  const asCopy = await restoreProject(T.projekt.id);
+  checks.push({ ok: asCopy && asCopy !== T.projekt.id && (await kvGet(pKey(T.projekt.id))).model.projekt.objekt === 'Wieder importiert' && (await kvGet(pKey(asCopy))).model.projekt.objekt.endsWith('(aus dem Papierkorb)'), text: 'Papierkorb: liegt unter der id inzwischen ein anderes Projekt, kommt das gelöschte als Kopie zurück' });
+  await clearMemory();
+  const now = 100 * 24 * 60 * 60 * 1000;
+  const old = now - (TRASH_DAYS + 1) * 24 * 60 * 60 * 1000;
+  const mk = async (objekt, isSaved, am) => {
+    const m = named(objekt);
+    const r = makeRecord({ model: m, saved: isSaved ? JSON.stringify(m) : null, geaendert: 5 });
+    await saveProject(m.projekt.id, r, indexEntry(r), 0);
+    await trashProject(m.projekt.id, am);
+    return m.projekt.id;
+  };
+  await mk('Alt, als Datei gesichert', true, old);
+  const keepUnsaved = await mk('Alt, nur im Browser', false, old);
+  const keepRecent = await mk('Neu gelöscht', true, now - 1000);
+  const purged = await purgeTrash(now);
+  const left = (await listTrash()).map((t) => t.id).sort().join();
+  checks.push({ ok: purged === 1 && left === [keepUnsaved, keepRecent].sort().join(), text: `Papierkorb: nach ${TRASH_DAYS} Tagen geht nur, was als Datei gesichert ist; was nur im Browser lag, bleibt` });
+  await deleteFromTrash(keepUnsaved);
+  checks.push({ ok: (await listTrash()).length === 1, text: 'Papierkorb: endgültig löschen' });
+
+  // ---------- Marken ----------
+  await setAnsicht('p1', { angeheftet: true });
+  await setAnsicht('p2', { archiviert: true });
+  const a1 = await setAnsicht('p1', { archiviert: true });
+  checks.push({ ok: a1.p1.archiviert && !a1.p1.angeheftet && a1.p2.archiviert, text: 'Marken: Archivieren löst Anheften' });
+  const a2 = await setAnsicht('p1', { angeheftet: true });
+  const a3 = await setAnsicht('p2', { archiviert: false });
+  checks.push({ ok: a2.p1.angeheftet && !a2.p1.archiviert && !a3.p2 && (await getAnsicht()).p1.angeheftet, text: 'Marken: Anheften holt aus dem Archiv; ohne Marke verschwindet der Eintrag' });
+  await mergeAnsicht({ p3: { archiviert: true, angeheftet: false } });
+  const a4 = await getAnsicht();
+  checks.push({ ok: a4.p1.angeheftet && a4.p3.archiviert, text: 'Marken aus einer Sicherung kommen dazu, vorhandene bleiben' });
   await clearMemory();
   return [{ title: 'Bibliothek im Browser', checks }];
 }

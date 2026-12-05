@@ -1,0 +1,253 @@
+// Startseite «Projekte» (ohne DOM): Zeilen aus der Bibliothek im Browser und aus den Team-Ordnern, Suche, Filter,
+// Ordnung und Zeitabschnitte. Je Projekt-id eine Zeile; eine Konfliktkopie im Ordner bekommt eine eigene.
+//
+// Zeile { key, id, titel, objekt, unternehmer, listen, nListen, kg, geaendert, von, ort, ordner, pfad, lib, datei,
+//         lokalGeaendert, konflikt, lock, fehler, archiviert, angeheftet, offen, treffer }
+//   key   'lib:<id>' oder 'dir:<Ordner-Schlüssel>:<Pfad>' (wie bisher unter «Zuletzt»)
+//   ort   'ordner' (Datei im Team-Ordner), 'datei' (als Datei gespeichert oder aus einer Datei geöffnet),
+//         'browser' (nur in diesem Browser – geht mit dem Browser-Speicher verloren)
+
+export const PINNED_MAX = 5;
+const DAY = 24 * 60 * 60 * 1000;
+
+// ---------- Suche ----------
+const stripAccents = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+const umlautsLong = (s) => s.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
+const SEP = /[-./_,:;\s]+/g;
+
+// Text in drei vergleichbare Formen: «ae» für ä, «a» für ä, ohne Trennzeichen (Nummern «50127-101.1» = «50127101 1»)
+export function fold(text) {
+  const low = String(text || '').toLowerCase();
+  const long = stripAccents(umlautsLong(low));
+  const short = stripAccents(low).replace(/ß/g, 'ss');
+  return { long, short, compact: long.replace(SEP, '') };
+}
+
+const hit = (hay, word) => hay.long.includes(word.long) || hay.short.includes(word.short) || (word.compact.length > 1 && hay.compact.includes(word.compact));
+
+// Suchwörter: Leerzeichen trennen; «50127-101» bleibt ein Wort
+export function queryWords(text) {
+  return String(text || '').trim().split(/\s+/).filter(Boolean).slice(0, 8).map(fold);
+}
+
+// passt die Zeile? Jedes Wort muss vorkommen (in den Projektfeldern oder in einer Liste). Ergebnis null oder
+// { treffer: [{ i, nr, plan, bauteil }] } – die Listen, in denen alle Wörter vorkommen; gibt es keine solche, die
+// Listen mit wenigstens einem Wort («decke 3og» nennt so nur «Decke 3.OG», nicht jede Decke)
+export function matchRow(row, words) {
+  if (!words.length) return { treffer: [] };
+  const head = fold([row.objekt, row.unternehmer, row.adresse, row.titel, row.pfad, row.such].filter(Boolean).join(' '));
+  const lists = (row.listen || []).map((l) => fold([l.nr, l.plan, l.bauteil].filter(Boolean).join(' ')));
+  const hits = lists.map(() => 0);
+  for (const w of words) {
+    let found = hit(head, w);
+    lists.forEach((l, i) => {
+      if (hit(l, w)) {
+        hits[i]++;
+        found = true;
+      }
+    });
+    if (!found) return null;
+  }
+  const best = Math.max(0, ...hits);
+  const want = best === words.length ? words.length : 1;
+  const treffer = [];
+  hits.forEach((n, i) => { if (n >= want) treffer.push({ i, ...row.listen[i] }); });
+  return { treffer };
+}
+
+// Zeilen, die zur Suche passen, mit den passenden Listen (treffer)
+export function search(rows, text) {
+  const words = queryWords(text);
+  if (!words.length) return rows.map((r) => ({ ...r, treffer: [] }));
+  const out = [];
+  for (const r of rows) {
+    const m = matchRow(r, words);
+    if (m) out.push({ ...r, treffer: m.treffer });
+  }
+  return out;
+}
+
+// ---------- Zeilen ----------
+const fileTime = (e) => Date.parse(e.gespeichert) || e.geaendert || 0;
+
+function baseRow(e) {
+  return {
+    id: e.id,
+    titel: e.titel || e.objekt || 'Ohne Namen',
+    objekt: e.objekt || '',
+    unternehmer: e.unternehmer || '',
+    listen: Array.isArray(e.listen) ? e.listen : [],
+    nListen: e.nListen || 0,
+    kg: e.kg || 0,
+    such: e.such || '',
+  };
+}
+
+// library: Indexeinträge der Bibliothek (loadIndex); folders: [{ key, name, items, locks }] (Team-Ordner, eingelesen);
+// ansicht: { [id]: { archiviert, angeheftet } }; current: id des offenen Projekts
+export function buildRows({ library = [], folders = [], ansicht = {}, current = null } = {}) {
+  const libById = new Map(library.filter((e) => e && e.id).map((e) => [e.id, e]));
+  const claimed = new Set();
+  const rows = [];
+  for (const f of folders) {
+    for (const it of f.items || []) {
+      const lock = (f.locks && f.locks[it.path]) || null;
+      const key = `dir:${f.key}:${it.path}`;
+      const where = { ort: 'ordner', ordner: { key: f.key, name: f.name || '' }, pfad: it.path };
+      if (!it.entry) {
+        const name = it.name || String(it.path).split('/').pop();
+        rows.push({ ...baseRow({ id: '', titel: name }), key, ...where, geaendert: 0, von: '', lib: null, datei: null, lokalGeaendert: false, konflikt: '', lock, fehler: it.error || 'nicht lesbar' });
+        continue;
+      }
+      const e = it.entry;
+      // dieselbe id in einem zweiten Ordner oder als Konfliktkopie: eigene Zeile, ohne den Stand im Browser
+      const own = !e.konflikt && !claimed.has(e.id);
+      const lib = own ? libById.get(e.id) || null : null;
+      if (own) claimed.add(e.id);
+      const lokal = Boolean(lib && !lib.gesichert);
+      const shown = lokal ? lib : e;
+      rows.push({
+        ...baseRow(shown),
+        key,
+        ...where,
+        geaendert: Math.max(fileTime(e), lokal ? lib.geaendert || 0 : 0),
+        von: e.von || '',
+        lib,
+        datei: e,
+        lokalGeaendert: lokal,
+        konflikt: e.konflikt || '',
+        lock,
+        fehler: '',
+      });
+    }
+  }
+  for (const e of library) {
+    if (!e || !e.id || claimed.has(e.id)) continue;
+    const browser = (e.quelle || 'browser') === 'browser' && !e.gesichert;
+    rows.push({
+      ...baseRow(e),
+      key: `lib:${e.id}`,
+      ort: browser ? 'browser' : 'datei',
+      ordner: null,
+      pfad: '',
+      geaendert: e.geaendert || e.geoeffnet || 0,
+      von: '',
+      lib: e,
+      datei: null,
+      lokalGeaendert: !browser && !e.gesichert,
+      konflikt: '',
+      lock: null,
+      fehler: '',
+    });
+  }
+  for (const r of rows) {
+    const a = (r.id && ansicht[r.id]) || {};
+    r.archiviert = Boolean(a.archiviert);
+    r.angeheftet = Boolean(a.angeheftet) && !r.archiviert;
+    r.offen = Boolean(current && r.id === current && !r.konflikt);
+    r.treffer = [];
+  }
+  return rows;
+}
+
+// ---------- Filter ----------
+export const CHIPS = ['aktiv', 'browser', 'archiv'];
+
+// Zähler je Filter; mit Suche zählt «Aktiv» das Archiv mit (Treffer dort sollen nicht verschwinden)
+export function chipCounts(rows, { suche = false } = {}) {
+  return {
+    aktiv: rows.filter((r) => suche || !r.archiviert).length,
+    browser: rows.filter((r) => r.ort === 'browser').length,
+    archiv: rows.filter((r) => r.archiviert).length,
+  };
+}
+
+export function filterRows(rows, chip = 'aktiv', { suche = false } = {}) {
+  if (chip === 'browser') return rows.filter((r) => r.ort === 'browser');
+  if (chip === 'archiv') return rows.filter((r) => r.archiviert);
+  return rows.filter((r) => suche || !r.archiviert);
+}
+
+// ---------- Ordnung ----------
+const collator = typeof Intl !== 'undefined' ? new Intl.Collator('de-CH', { numeric: true, sensitivity: 'base' }) : null;
+const cmpText = (a, b) => (collator ? collator.compare(a, b) : a.localeCompare(b));
+
+// key: 'geaendert' (Standard, neuste zuerst), 'objekt' (A–Z), 'kg' (schwerste zuerst); dir 'asc' | 'desc'
+export function sortRows(rows, key = 'geaendert', dir = null) {
+  const d = dir || (key === 'objekt' ? 'asc' : 'desc');
+  const sign = d === 'asc' ? 1 : -1;
+  const name = (r) => r.objekt || r.titel || '';
+  const by = {
+    geaendert: (a, b) => (a.geaendert - b.geaendert) * sign,
+    objekt: (a, b) => cmpText(name(a), name(b)) * sign,
+    kg: (a, b) => (a.kg - b.kg) * sign,
+  }[key] || ((a, b) => (a.geaendert - b.geaendert) * sign);
+  // bei Gleichstand: neuste zuerst, dann Objekt
+  return [...rows].sort((a, b) => by(a, b) || b.geaendert - a.geaendert || cmpText(name(a), name(b)));
+}
+
+// ---------- Zeitabschnitte ----------
+const startOfDay = (t) => {
+  const d = new Date(t);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+// Montag 00:00 der Woche von t
+const startOfWeek = (t) => {
+  const d = new Date(startOfDay(t));
+  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
+  return d.getTime();
+};
+
+// Zeilen (nach Geändert geordnet) in Abschnitte: «Angeheftet» (höchstens 5), «Diese Woche», «Diesen Monat»,
+// «Früher in 2026», «2025» … Ergebnis [{ titel, rows }] ohne leere Abschnitte
+export function groupRows(rows, now = Date.now()) {
+  const pinned = rows.filter((r) => r.angeheftet).slice(0, PINNED_MAX);
+  const pinnedKeys = new Set(pinned.map((r) => r.key));
+  const n = new Date(now);
+  const week = startOfWeek(now);
+  const month = new Date(n.getFullYear(), n.getMonth(), 1).getTime();
+  const year = new Date(n.getFullYear(), 0, 1).getTime();
+  const groups = [];
+  const add = (titel, r) => {
+    let g = groups.find((x) => x.titel === titel);
+    if (!g) {
+      g = { titel, rows: [] };
+      groups.push(g);
+    }
+    g.rows.push(r);
+  };
+  if (pinned.length) groups.push({ titel: 'Angeheftet', rows: pinned });
+  for (const r of rows) {
+    if (pinnedKeys.has(r.key)) continue;
+    const t = r.geaendert || 0;
+    if (!t) add('Ohne Datum', r);
+    else if (t >= week) add('Diese Woche', r);
+    else if (t >= month) add('Diesen Monat', r);
+    else if (t >= year) add(`Früher in ${n.getFullYear()}`, r);
+    else add(String(new Date(t).getFullYear()), r);
+  }
+  // «Ohne Datum» ans Ende
+  const i = groups.findIndex((g) => g.titel === 'Ohne Datum');
+  if (i >= 0 && i < groups.length - 1) groups.push(...groups.splice(i, 1));
+  return groups;
+}
+
+// Datum kurz: «heute», «gestern», «2.12.», «12.8.2025»
+export function dateText(ms, now = Date.now()) {
+  if (!ms) return '';
+  const day = startOfDay(ms);
+  const today = startOfDay(now);
+  if (day === today) return 'heute';
+  if (day === startOfDay(today - DAY / 2)) return 'gestern';
+  const d = new Date(ms);
+  const dm = `${d.getDate()}.${d.getMonth() + 1}.`;
+  return d.getFullYear() === new Date(now).getFullYear() ? dm : `${dm}${d.getFullYear()}`;
+}
+
+// Gewicht in t mit zwei Stellen («1.24 t»), unter 10 kg in kg
+export function weightText(kg) {
+  if (!kg) return '–';
+  if (kg < 10) return `${Math.round(kg * 10) / 10} kg`;
+  return `${(kg / 1000).toFixed(2)} t`;
+}

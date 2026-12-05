@@ -12,7 +12,7 @@ import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTempl
 import { editorSvg, compactSvg, cmText, formText, envelopeSvg } from './sketch.js';
 import { HistoryStack } from './history.js';
 import { kvGet, kvSet, kvList, kvSetMany, saveProject, storageOk, storageLost, requestPersist, prefGet, prefSet, sessionGet, sessionSet } from './storage.js';
-import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, pKey, iKey, dKey } from './library.js';
+import { modelHasContent, projectTitle, indexEntry, makeRecord, copyModel, recordSaved, loadIndex, migrate, trashProject, pKey, iKey, dKey } from './library.js';
 import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE } from './files.js';
 import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
@@ -24,6 +24,7 @@ import { sshvFigure, figureText, SSHV_SOURCE } from './figure.js';
 import { summarizeMatten } from './matten.js';
 import { betonM3, listeGehalt, projektGehalt, gehaltHtml, gehaltHinweis, kgm3Text } from './gehalt.js';
 import { createMattenUi } from './matten-ui.js';
+import { createStartUi } from './start.js';
 import { shareLink, decodeShare, isShareHash } from './share.js';
 import { scanFolder, markConflictCopies, readLock, writeLock, removeLock, lockActive, resolvePath, LOCK_RENEW_MS } from './folder.js';
 import { mergeProject } from './merge.js';
@@ -38,7 +39,7 @@ const state = {
   draft: null,
   editingId: null,
   profile: createProfile(),
-  library: [], // Indexeinträge aller Projekte im Browser (library.js), für «Zuletzt»
+  library: [], // Indexeinträge aller Projekte im Browser (library.js), für die Übersicht «Projekte»
   saved: null, // Modell (JSON) beim letzten Speichern/Öffnen als Datei
   basis: null, // Modell (JSON) beim Öffnen aus der Datei bzw. letzten Speichern dorthin (Zusammenführen)
   geaendert: 0, // letzte Änderung am Modell (ms) – Tippen im Editor zählt nicht
@@ -100,6 +101,38 @@ const isMatList = () => liste().art === 'matten';
 // eslint-disable-next-line no-use-before-define
 // commit: Modell ändern ohne die Mattentabelle neu zu zeichnen (Fokus in einer Zelle bleibt); die Zeile zeichnet matUi selbst
 const matUi = createMattenUi({ liste, changeModel: (...a) => changeModel(...a), commit: (mutate) => { mutate(state.model); committed(); renderLists(); renderRevisions(); renderHeadSummary(); }, toast: (...a) => toast(...a), revState: () => listRevState(), newId, LIMITS, askChoice: (...a) => askChoice(...a), draftChanged: () => scheduleAutosave() });
+// Startseite «Projekte» (start.js): was sie vom Zustand der App braucht, kommt über diese Funktionen
+const startUi = createStartUi({
+  esc,
+  toast: (...a) => toast(...a),
+  askChoice: (...a) => askChoice(...a),
+  library: () => state.library,
+  folders: () => team.folders.map((f) => ({ key: f.key, name: f.name, granted: f.granted, ...(team.results.get(f.key) || { items: [], locks: {} }) })),
+  foldersReady: () => team.ready || null, // Zwischenspeicher der Team-Ordner geladen (sonst stünden Ordnerprojekte kurz als «nur im Browser» da)
+  hintTab: () => HINT_TAB,
+  current: () => ({ id: state.model.projekt.id, titel: projectTitle(state.model, state.listIndex), hasContent: hasContent() }),
+  openRow: (r) => openRow(r),
+  modelFor: (r) => modelForRow(r),
+  addProject: (m) => addProject(m),
+  openNew: (m, note) => openNewModel(m, note),
+  saveRowFile: (r) => saveRowFile(r),
+  trash: (id) => trashFromStart(id),
+  putProject: (...a) => putProject(...a),
+  libraryChanged: (ids) => libraryChanged(ids),
+  pickFiles: () => pickFiles(),
+  openFile: (file, handle) => openFile(file, handle),
+  newProject: () => newList(),
+  loadExample: () => loadExample(),
+  connectFolder: (h) => connectFolder(h),
+  canFolders: () => canFolders(),
+  profile: () => state.profile,
+  userName: () => prefGet('name', ''),
+  download: (...a) => download(...a),
+  flush: () => saveWorkNow(),
+  broadcast: (msg) => { if (tabs) { try { tabs.postMessage({ ...msg, tab: TAB_ID, v: 2 }); } catch { /* Kanal zu */ } } },
+});
+// Editor-Kürzel (Strg+S, Strg+Z, U …) nur, solange die Übersicht nicht offen ist
+const editorActive = () => !startUi.isOpen();
 
 // Karten je nach Art der offenen Liste zeigen; die Sprungleiste springt zu den sichtbaren
 function renderMode() {
@@ -162,11 +195,11 @@ function toastRun(t, ms) {
   t.end = Date.now() + ms;
   t.timer = setTimeout(() => toastDrop(t), ms);
 }
-function toast(message, duration = 0) {
+function toast(message, duration = 0, { action = null } = {}) {
   const text = String(message);
   duration = Math.max(duration, 3200, 1200 + text.length * 55); // lange Meldungen länger stehen lassen
   toastHome();
-  const same = toasts.find((t) => t.text === text);
+  const same = !action && toasts.find((t) => t.text === text);
   if (same) {
     toastRun(same, Math.max(duration, same.end - Date.now()));
     same.el.classList.remove('again');
@@ -181,6 +214,15 @@ function toast(message, duration = 0) {
   el.firstChild.textContent = text;
   const t = { el, text, end: 0, left: 0, timer: 0 };
   el.lastChild.addEventListener('click', () => toastDrop(t));
+  // Knopf in der Meldung (z. B. «Rückgängig»): schliesst sie und führt die Aktion aus
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.className = 'toast-action';
+    b.textContent = action.label;
+    b.addEventListener('click', () => { toastDrop(t); action.run(); });
+    el.insertBefore(b, el.lastChild);
+  }
   // zum Lesen anhalten: Restzeit merken, beim Verlassen mindestens 2.5 s weiter
   el.addEventListener('pointerenter', () => { t.left = Math.max(0, t.end - Date.now()); clearTimeout(t.timer); });
   el.addEventListener('pointerleave', () => toastRun(t, Math.max(2500, t.left)));
@@ -267,12 +309,17 @@ async function saveConflict(id) {
   toast(`Dieses Projekt wurde inzwischen in einem anderen Tab geändert. Nichts wurde überschrieben: Der Stand von hier ist als «${copy.projekt.objekt}» gesichert und offen.`, 15000);
 }
 
-// Eintrag in state.library ersetzen oder anfügen; render = «Zuletzt» neu zeichnen
+// Eintrag in state.library ersetzen oder anfügen; render = Übersicht neu zeichnen
 function updateLibrary(entry, render = true) {
   const i = state.library.findIndex((e) => e.id === entry.id);
   if (i >= 0) state.library[i] = entry; else state.library.push(entry);
   if (render) renderRecent();
 }
+function dropFromLibrary(id, render = true) {
+  state.library = state.library.filter((e) => e.id !== id);
+  if (render) renderRecent();
+}
+const broadcastLib = (id) => { if (tabs) { try { tabs.postMessage({ type: 'lib', id, tab: TAB_ID, v: 2 }); } catch { /* Kanal zu */ } } };
 
 // Sicherung im Browser gesperrt oder voll: einmal deutlich sagen (sonst wäre beim Schliessen des Tabs alles weg)
 let storageWarned = false;
@@ -371,7 +418,7 @@ function lockTaken(id) {
 }
 
 // Projekt in einem anderen Tab: nur «Hier weiterarbeiten» (übernimmt es zurück, mit dem dort gesicherten Stand)
-// oder «Neue Liste»; Esc schliesst den Dialog nicht, sonst arbeitete man an einem Stand weiter, der nicht mehr gilt
+// oder «Neues Projekt»; Esc schliesst den Dialog nicht, sonst arbeitete man an einem Stand weiter, der nicht mehr gilt
 let takenOpen = false;
 async function showTaken() {
   syncLockHint();
@@ -383,7 +430,7 @@ async function showTaken() {
     choice = await askChoice({
       title: 'In einem anderen Tab übernommen',
       text: `«${projectTitle(state.model, state.listIndex)}» wird jetzt in einem anderen Tab bearbeitet. Der Stand von hier ist gesichert; hier weiterzuarbeiten ergäbe zwei Stände.`,
-      choices: [{ value: 'here', label: 'Hier weiterarbeiten', primary: true }, { value: 'new', label: 'Neue Liste' }],
+      choices: [{ value: 'here', label: 'Hier weiterarbeiten', primary: true }, { value: 'new', label: 'Neues Projekt' }],
     });
   } while (choice === 'cancel');
   takenOpen = false;
@@ -428,7 +475,9 @@ function initTabs() {
       return;
     }
     if (msg.type === 'abgeben') handOver(msg.id);
-    else if (msg.type === 'lib' && msg.id) kvGet(iKey(msg.id)).then((entry) => { if (entry) updateLibrary(entry); });
+    else if (msg.type === 'lib' && msg.id) kvGet(iKey(msg.id)).then((entry) => { if (entry) updateLibrary(entry); else dropFromLibrary(msg.id); startUi.reloadTrash(); });
+    else if (msg.type === 'lib-alle') loadIndex().then((all) => { state.library = all; renderRecent(); });
+    else if (msg.type === 'ansicht') startUi.reloadAnsicht();
   });
   // ältere Tabs sollen weiter merken, dass noch ein Tab offen ist (sie warnen dann selbst)
   send('hello');
@@ -2292,7 +2341,7 @@ function collapseHeadIfFilled() {
   if (state.model.projekt.objekt && liste().bauteil) $('listHeadCard').open = false;
 }
 
-// ---------- Neu, Zuletzt, Dateien ----------
+// ---------- Neu, Projekte, Dateien ----------
 function ago(at) {
   const min = Math.round((Date.now() - at) / 60000);
   if (min < 1) return 'gerade eben';
@@ -2302,59 +2351,9 @@ function ago(at) {
   return new Date(at).toLocaleDateString('de-CH');
 }
 
-// «Zuletzt»: Projekte im verbundenen Team-Ordner (neueste Datei zuerst) und die zuletzt geöffneten, die nur im Browser
-// liegen; ohne Team-Ordner nur diese. Ab 8 Einträgen hilft ein Suchfeld (bis zur Übersicht auf der Startseite).
-const RECENT_SHOWN = 20;
-const FOLDER_SHOWN = 60;
-const UNSAVED_WARN = 10;
-let recentWarned = false;
+// Übersicht «Projekte» neu zeichnen, wenn sie offen ist (Bibliothek oder Team-Ordner geändert)
 function renderRecent() {
-  const cur = state.model.projekt.id;
-  const q = $('recentFilter').value.trim().toLowerCase();
-  const match = (e, extra = '') => !q || `${e.such || ''} ${e.titel || ''} ${extra}`.toLowerCase().includes(q);
-  const byId = new Map(state.library.map((e) => [e.id, e]));
-  const folderItems = [];
-  for (const f of team.folders) {
-    const r = team.results.get(f.key);
-    if (r) for (const it of r.items) if (it.entry) folderItems.push({ f, it, lock: r.locks[it.path] || null });
-  }
-  const inFolder = new Set(folderItems.map((x) => x.it.entry.id));
-  const others = state.library.filter((e) => e.id !== cur && !inFolder.has(e.id)).sort((a, b) => (b.geoeffnet || 0) - (a.geoeffnet || 0));
-  const shownFolder = folderItems
-    .filter(({ it }) => (it.entry.id !== cur || it.entry.konflikt) && match(it.entry, it.path))
-    .sort((a, b) => (b.it.entry.geaendert || 0) - (a.it.entry.geaendert || 0));
-  const shownLib = others.filter((e) => match(e));
-  const total = folderItems.length + others.length;
-  $('recentPicker').hidden = !total;
-  $('recentFilter').hidden = total < 8 && !q;
-  const libOption = (e) => `<option value="lib:${esc(e.id)}">${esc(e.titel)} · ${ago(e.geaendert || e.geoeffnet)}${e.gesichert ? '' : ' · ungesichert'}</option>`;
-  const folderOption = ({ f, it, lock }) => {
-    const e = it.entry;
-    const local = byId.get(e.id);
-    const bits = [`${ago(Date.parse(e.gespeichert) || e.geaendert)}${e.von ? ` von ${e.von}` : ''}`];
-    if (lockActive(lock, HINT_TAB)) bits.push(`offen bei ${lock.von || 'jemandem'}`);
-    if (e.konflikt) bits.push(`Konfliktkopie? (${it.name})`);
-    if (local && !local.gesichert) bits.push('Änderungen im Browser');
-    return `<option value="dir:${esc(f.key)}:${esc(it.path)}" title="${esc(`${f.name}/${it.path}`)}">${esc(e.titel)} · ${esc(bits.join(' · '))}</option>`;
-  };
-  const more = (n, what) => (n > 0 ? `<option value="" disabled>… und ${n} weitere${what}</option>` : '');
-  const libMax = q ? 200 : RECENT_SHOWN;
-  let html = '<option value="">…</option>';
-  if (!team.folders.length) {
-    html += shownLib.slice(0, libMax).map(libOption).join('') + more(shownLib.length - libMax, q ? '' : ' im Browser');
-  } else {
-    const folderMax = q ? 200 : FOLDER_SHOWN;
-    const names = team.folders.map((f) => `«${f.name}»${f.granted ? '' : ' – nicht verbunden'}`).join(', ');
-    html += `<optgroup label="Im Ordner ${esc(names)}">${shownFolder.slice(0, folderMax).map(folderOption).join('') || `<option value="" disabled>${q ? 'nichts gefunden' : 'keine Eisenlisten'}</option>`}${more(shownFolder.length - folderMax, ' – Suchfeld nutzen')}</optgroup>`;
-    if (shownLib.length) html += `<optgroup label="Nur im Browser">${shownLib.slice(0, libMax).map(libOption).join('')}${more(shownLib.length - libMax, '')}</optgroup>`;
-  }
-  $('recentSelect').innerHTML = html;
-  // der Browser-Speicher ist kein Archiv: liegen viele Projekte nur hier, einmal pro Sitzung mahnen
-  const unsaved = others.filter((e) => !e.gesichert).length;
-  if (unsaved > UNSAVED_WARN && !recentWarned) {
-    recentWarned = true;
-    toast(`${unsaved} Projekte liegen nur im Browser (unter «Zuletzt» mit «ungesichert»). Bitte als Datei speichern – der Browser-Speicher ist kein Archiv.`, 12000);
-  }
+  startUi.refresh();
 }
 
 // offenes Projekt verlassen: sichern und (ausser es geht gleich wieder um dasselbe) die Sperre freigeben
@@ -2394,19 +2393,20 @@ function applyRecord(rec) {
 
 // Projekt aus der Bibliothek in diesem Tab zeigen (die Sperre ist schon geholt)
 function enterRecord(rec, { reopened = false } = {}) {
+  startUi.hide();
   applyRecord(rec);
   matUi.reset();
   if (rec.mat && isMatList()) matUi.setWork(rec.mat);
   state.file = null;
   restoreFileHandle();
   history.reset(snapshot());
-  if (!reopened) scheduleAutosave(); // geoeffnet für «Zuletzt»
+  if (!reopened) scheduleAutosave(); // geoeffnet für die Übersicht
   renderAll();
   renderRecent();
   collapseHeadIfFilled();
 }
 
-// Projekt aus der Bibliothek öffnen («Zuletzt»): sperren (anderer Tab? fragen), Offenes sichern, laden. true = offen
+// Projekt aus der Bibliothek öffnen (Übersicht «Projekte»): sperren (anderer Tab? fragen), Offenes sichern, laden. true = offen
 async function openLibraryProject(id) {
   if (id === state.model.projekt.id) return true;
   const entry = state.library.find((e) => e.id === id);
@@ -2424,8 +2424,10 @@ async function openLibraryProject(id) {
   return true;
 }
 
-// neues oder aus Datei/Link geöffnetes Modell laden (das bisherige ist mit leaveProject verlassen)
-function loadModel(model, { saved = null, file = null, fileId = null, listIndex = 0, basis = null, geaendert = 0 } = {}) {
+// neues oder aus Datei/Link geöffnetes Modell laden (das bisherige ist mit leaveProject verlassen); stay = die
+// Übersicht bleibt offen (offenes Projekt in den Papierkorb gelegt)
+function loadModel(model, { saved = null, file = null, fileId = null, listIndex = 0, basis = null, geaendert = 0, stay = false } = {}) {
+  if (!stay) startUi.hide();
   state.model = sanitizeModel(model);
   modelChanged();
   state.pristine = null;
@@ -2465,7 +2467,7 @@ function blankModel() {
 function startNew() {
   releaseLock(state.model.projekt.id);
   loadModel(blankModel());
-  toast('Neue Liste.');
+  toast('Neues Projekt.');
 }
 
 async function loadExample() {
@@ -2474,7 +2476,7 @@ async function loadExample() {
   await leaveProject();
   loadModel(exampleModel({ today: todayText() }));
   state.pristine = modelJson();
-  toast(`Beispielliste geladen (alle Angaben erfunden).${kept ? ' Die vorherige Liste steht unter «Zuletzt».' : ''}`, 6000);
+  toast(`Beispielprojekt geladen (alle Angaben erfunden).${kept ? ' Das vorherige steht unter «Projekte».' : ''}`, 6000);
 }
 
 // Masse als Text übernehmen; true = übernommen oder nichts zu tun
@@ -2558,7 +2560,7 @@ async function newList() {
   const kept = worthStoring();
   await leaveProject();
   loadModel(blankModel());
-  toast(kept ? 'Neue Liste. Die vorherige steht unter «Zuletzt».' : 'Neue Liste.');
+  toast(kept ? 'Neues Projekt. Das vorherige steht unter «Projekte».' : 'Neues Projekt.');
 }
 
 function download(name, data, type) {
@@ -2575,7 +2577,7 @@ function download(name, data, type) {
 
 // ---------- Datei: direkt hineinspeichern (Chrome, Edge) ----------
 // File System Access: einmal Datei wählen, danach schreibt Strg+S still in diese Datei. Der Verweis liegt je Projekt
-// (id) im Browser-Speicher (kv «dateien»), damit er nach dem Neuladen und unter «Zuletzt» wieder gilt; der Browser
+// (id) im Browser-Speicher (kv «dateien»), damit er nach dem Neuladen und in der Übersicht wieder gilt; der Browser
 // fragt dann einmal pro Sitzung, ob die App die Datei wieder beschreiben darf. Ohne diese Schnittstelle (Firefox,
 // Safari) wird wie bisher heruntergeladen.
 const canPickFiles = () => typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function';
@@ -2591,7 +2593,7 @@ function renderFileName() {
 }
 
 // Datei zum offenen Projekt merken (oder vergessen): Verweis unter d:<id>, damit Strg+S nach dem Neuladen und beim
-// Öffnen aus «Zuletzt» wieder in dieselbe Datei schreibt. expectId = id des Projekts, das jetzt in der Datei steht:
+// Öffnen aus der Übersicht wieder in dieselbe Datei schreibt. expectId = id des Projekts, das jetzt in der Datei steht:
 // Strg+S prüft vorher, ob das noch so ist. Eine Datei gehört immer nur zu einem Projekt – andere Verweise auf dieselbe
 // Datei fallen weg (sonst überschriebe Strg+S dort später eine andere Fassung).
 // trustTime = false: die Datei hat nicht den Stand von hier (eigenen Stand weitergeführt) – dann zählt beim Speichern
@@ -2840,7 +2842,7 @@ function applyMerged(model) {
 // darf (dafür braucht es einen Klick: «Ordner wieder verbinden»). Je Ordner merkt sich der Browser, was er schon
 // gelesen hat (kv f:<key>), und liest beim nächsten Mal nur Geändertes.
 const canFolders = () => typeof window.showDirectoryPicker === 'function';
-const team = { folders: [], results: new Map(), scannedAt: 0, scanning: null };
+const team = { folders: [], results: new Map(), scannedAt: 0, scanning: null, ready: null };
 // folders: [{ key, handle, name, granted }]; results: key → { items: [{ path, name, entry, error }], locks, cache }
 const RESCAN_MS = 20000;
 
@@ -2906,7 +2908,7 @@ function scanTeam({ loud = false } = {}) {
     team.scannedAt = Date.now();
     renderFolderButton();
     renderRecent();
-    if (loud && notes.length) toast(`Team-Ordner ${notes.join('; ')}. Die Projekte stehen unter «Zuletzt».`, 7000);
+    if (loud && notes.length) toast(`Team-Ordner ${notes.join('; ')}. Die Projekte stehen in der Übersicht «Projekte».`, 7000);
   })().finally(() => { team.scanning = null; });
   return team.scanning;
 }
@@ -2918,7 +2920,7 @@ function renderFolderButton() {
   b.classList.toggle('needs', waiting.length > 0);
   if (!team.folders.length) {
     b.textContent = 'Team-Ordner …';
-    b.title = 'Ordner auf dem Netzlaufwerk oder in OneDrive verbinden: seine Eisenlisten stehen dann unter «Zuletzt», und wer speichert, nimmt die Änderungen der anderen mit';
+    b.title = 'Ordner auf dem Netzlaufwerk oder in OneDrive verbinden: seine Eisenlisten stehen dann in der Übersicht «Projekte», und wer speichert, nimmt die Änderungen der anderen mit';
   } else if (waiting.length) {
     b.textContent = '⟳ Ordner verbinden';
     b.title = `Der Browser fragt nach dem Neuladen, ob Eisenlister wieder in ${waiting.map((f) => `«${f.name}»`).join(', ')} darf`;
@@ -2934,7 +2936,7 @@ async function folderCommand() {
   const n = [...team.results.values()].reduce((s, r) => s + r.items.filter((it) => it.entry).length, 0);
   const choice = await askChoice({
     title: 'Team-Ordner',
-    text: `Verbunden: ${team.folders.map((f) => `«${f.name}»`).join(', ')} mit ${n === 1 ? '1 Eisenliste' : `${n} Eisenlisten`} (unter «Zuletzt»). Wer speichert, nimmt die Änderungen der anderen mit; offene Projekte zeigen «offen bei …».`,
+    text: `Verbunden: ${team.folders.map((f) => `«${f.name}»`).join(', ')} mit ${n === 1 ? '1 Eisenliste' : `${n} Eisenlisten`} (in der Übersicht). Wer speichert, nimmt die Änderungen der anderen mit; offene Projekte zeigen «offen bei …».`,
     choices: [{ value: 'scan', label: 'Neu einlesen', primary: true }, { value: 'add', label: 'Weiteren Ordner …' }, { value: 'drop', label: 'Trennen' }, { value: 'cancel', label: 'Abbrechen' }],
   });
   if (choice === 'scan') await scanTeam({ loud: true });
@@ -3057,7 +3059,7 @@ async function locateInFolders(handle) {
   return null;
 }
 
-// Datei aus dem Team-Ordner öffnen («Zuletzt»): Hinweis «wird bearbeitet von» zeigen, dann wie eine Datei öffnen
+// Datei aus dem Team-Ordner öffnen (Übersicht): Hinweis «wird bearbeitet von» zeigen, dann wie eine Datei öffnen
 async function openFolderItem(key, path) {
   const f = team.folders.find((x) => x.key === key);
   if (!f) return;
@@ -3156,18 +3158,26 @@ async function foreignLock(folder) {
 }
 
 function initTeam() {
-  $('recentFilter').addEventListener('input', renderRecent);
   renderFolderButton();
-  // Test im Browser (nur lokal): ein OPFS-Verzeichnis als Team-Ordner, ohne Ordnerdialog
+  // Test im Browser (nur lokal): ein OPFS-Verzeichnis als Team-Ordner, ohne Ordnerdialog; Dateien importieren ohne Dialog
   const local = ['localhost', '127.0.0.1'].includes(location.hostname);
-  if (local) window.eisenlisterTest = { connectFolder: (h) => connectFolder(h), scanTeam: () => scanTeam({ loud: true }) };
+  if (local) {
+    window.eisenlisterTest = {
+      connectFolder: (h) => connectFolder(h),
+      scanTeam: () => scanTeam({ loud: true }),
+      importFiles: (files) => startUi.importItems(files.map((file) => ({ file, handle: null }))),
+    };
+  }
   if (!canFolders() && !local) return;
   $('folderButton').addEventListener('click', folderCommand);
-  loadFolders().then(() => {
+  const loaded = loadFolders();
+  team.ready = loaded.catch(() => {});
+  loaded.then(() => {
     renderRecent();
     // Hinweisdatei: vor dem Laden der Ordner (Neuladen mit ungesicherten Änderungen) kam sie nicht an – jetzt setzen
     if (hint.id) { clearInterval(hint.timer); hint.id = null; syncLockHint(); }
     if (state.file && state.file.handle && !state.file.folder) relocateOpenFile();
+    if (pendingLink) openPendingLink();
     return scanTeam();
   }).catch((error) => console.warn(error));
   // zurück im Tab oder Fenster: neu einlesen (Kollegen haben vielleicht gespeichert)
@@ -3246,7 +3256,7 @@ async function copyShareLink() {
 }
 
 // Link mit #e1.… geöffnet (beim Laden oder in der offenen Seite): Projekt übernehmen, die bisherige Arbeit kommt
-// unter «Zuletzt»
+// unter «Projekte»
 let openingShare = false;
 async function openShareHash() {
   if (openingShare) return;
@@ -3279,7 +3289,7 @@ async function openShareHash() {
     loadModel(opened, { listIndex: shared.offen });
     const l = liste();
     const name = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ');
-    toast(`Geteiltes Projekt geöffnet${name ? ` (${name})` : ''}.${shown ? ' Die bisherige Arbeit steht unter «Zuletzt».' : ''} Mit «Speichern» als eigene Datei ablegen.`, 7000);
+    toast(`Geteiltes Projekt geöffnet${name ? ` (${name})` : ''}.${shown ? ' Die bisherige Arbeit steht unter «Projekte».' : ''} Mit «Speichern» als eigene Datei ablegen.`, 7000);
   } finally {
     openingShare = false;
   }
@@ -3370,7 +3380,7 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
           if (linked) { state.basis = json; rememberFile(linked, id); }
           updateChrome();
           scheduleAutosave();
-          toast('Liste geöffnet (derselbe Stand war schon im Browser).', 4000);
+          toast('Projekt geöffnet (derselbe Stand war schon im Browser).', 4000);
         } else {
           toast(`Stand aus dem Browser geöffnet. «${file.name}» ist unverändert und nicht verknüpft.`, 7000);
         }
@@ -3389,7 +3399,7 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
       await askChoice({ title: 'BenderPro-Liste eingelesen – bitte prüfen', text: result.notes.join(' '), choices: [{ value: 'ok', label: 'OK', primary: true }] });
     } else {
       const by = inTeam && result.meta && result.meta.von ? ` (zuletzt gespeichert von ${result.meta.von}${result.meta.gespeichert ? `, ${timeText(result.meta.gespeichert)}` : ''})` : '';
-      toast([fromBpro ? 'BenderPro-Liste eingelesen.' : `Liste geöffnet${by}.`, ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
+      toast([fromBpro ? 'BenderPro-Liste eingelesen.' : `Projekt geöffnet${by}.`, ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
     }
   } catch (error) {
     toast(error && error.message ? error.message : 'Datei konnte nicht gelesen werden.', 6000);
@@ -3583,6 +3593,11 @@ function initKeys() {
     const mod = event.ctrlKey || event.metaKey;
     // offener Dialog (Profil, Rückfrage): keine Kürzel für die Liste dahinter
     if (document.querySelector('dialog[open]')) {
+      if (mod && event.key.toLowerCase() === 's') event.preventDefault();
+      return;
+    }
+    // Übersicht offen: keine Kürzel für das Projekt dahinter (start.js hat eigene); Strg+S öffnet nicht «Seite speichern»
+    if (!editorActive()) {
       if (mod && event.key.toLowerCase() === 's') event.preventDefault();
       return;
     }
@@ -3813,10 +3828,9 @@ function initMoreMenu() {
   document.addEventListener('click', (event) => {
     if (!compact || !menu.open) return;
     if (!event.target.closest('#moreMenu')) { menu.open = false; return; }
-    // Befehl gewählt: Menü zu (Export ▾, Zuletzt, Zoom und Farbschema lassen es offen)
-    if (event.target.closest('#exampleButton, #openButton, #folderButton, #printButton, #profileButton, [data-export]')) menu.open = false;
+    // Befehl gewählt: Menü zu (Export ▾, Zoom und Farbschema lassen es offen)
+    if (event.target.closest('#exampleButton, #openButton, #printButton, #profileButton, [data-export]')) menu.open = false;
   });
-  $('recentSelect').addEventListener('change', () => { if (compact) menu.open = false; });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && compact && menu.open && !$('exportMenu').open) {
       menu.open = false;
@@ -3850,8 +3864,16 @@ async function init() {
   try { await migrate(); } catch (error) { console.warn(error); }
   state.library = await loadIndex();
   // Welches Projekt? Neuladen: das dieses Tabs (sessionStorage; bis 202612051602 hiess der Schlüssel tab-projekt).
+  // Link aus der Übersicht (Strg+Klick, neuer Tab): #p/<id> bzw. #f/<Ordner>/<Pfad> (öffnet, sobald der Ordner da ist).
   // Neuer Tab: das zuletzt geöffnete, das kein anderer Tab offen hat.
-  const wanted = sessionGet('offen') || sessionGet('tab-projekt');
+  const link = parseStartLink(location.hash);
+  if (link) window.history.replaceState(null, '', location.pathname + location.search);
+  if (link && link.f) pendingLink = link.f;
+  const wanted = (link && link.id) || sessionGet('offen') || sessionGet('tab-projekt');
+  // Startseite: in einem neuen Tab (ohne Projekt in sessionStorage) ab 2 Projekten, mit #projekte und für einen
+  // Ordner-Link (bis er offen ist); beim Neuladen, beim ersten Besuch und für geteilte Links der Editor
+  const startFirst = location.hash === '#projekte' || Boolean(pendingLink)
+    || (!wanted && !isShareHash(location.hash) && state.library.length + (await folderOnlyCount()) >= 2);
   let rec = null;
   let blocked = null; // eigenes Projekt, das ein anderer Tab offen hat (z. B. duplizierter Tab): danach fragen
   if (wanted) {
@@ -3902,6 +3924,7 @@ async function init() {
   initInlineEdit();
   initProfile();
   initKeys();
+  startUi.init();
   initSketchDrag($('sketchBox'), {
     getDraft: () => state.draft,
     getView: () => state.view,
@@ -3967,25 +3990,15 @@ async function init() {
   });
   $('openButton').addEventListener('click', openPicked);
   $('fileInput').addEventListener('change', () => {
-    const file = $('fileInput').files[0];
+    const files = [...$('fileInput').files];
     $('fileInput').value = '';
-    if (file) openFile(file);
-  });
-  $('recentSelect').addEventListener('change', async () => {
-    const value = $('recentSelect').value;
-    $('recentSelect').value = '';
-    if (value.startsWith('dir:')) {
-      // dir:<Ordner>:<Pfad im Ordner>
-      const rest = value.slice(4);
-      const cut = rest.indexOf(':');
-      await openFolderItem(rest.slice(0, cut), rest.slice(cut + 1));
+    if (!files.length) return;
+    // mehrere Dateien oder eine Sicherung (.zip): importieren, Bericht auf der Übersicht
+    if (files.length > 1 || startUi.isOpen() || files[0].name.toLowerCase().endsWith('.zip')) {
+      startUi.show().then(() => startUi.importItems(files.map((file) => ({ file, handle: null }))));
       return;
     }
-    const id = value.startsWith('lib:') ? value.slice(4) : value;
-    const entry = state.library.find((e) => e.id === id);
-    if (!entry) return;
-    if (!(await confirmDraft())) return;
-    if (await openLibraryProject(id)) toast(`«${entry.titel}» geöffnet.`);
+    openFile(files[0]);
   });
   $('printButton').addEventListener('click', printList);
   $('exportMenu').addEventListener('click', (event) => {
@@ -4023,9 +4036,196 @@ async function init() {
   watchSketchSize();
   if (state.sketchMax) { applySketchMax(); splitDone(); }
   window.addEventListener('hashchange', () => { if (isShareHash(location.hash)) openShareHash(); });
-  if (rec) scheduleAutosave(); // geöffnet: für «Zuletzt» festhalten
+  if (rec) scheduleAutosave(); // geöffnet: für die Übersicht festhalten
   if (isShareHash(location.hash)) openShareHash();
   else if (blocked) reopenBlocked(blocked);
+  else if (startFirst) startUi.show({ replace: true });
+}
+
+// Link aus der Übersicht: { id } für #p/<id>, { f: { key, path } } für #f/<Ordner>/<Pfad>; sonst null
+function parseStartLink(hash) {
+  try {
+    let m = /^#p\/([^/]+)$/.exec(hash || '');
+    if (m) return { id: decodeURIComponent(m[1]) };
+    m = /^#f\/([^/]+)\/(.+)$/.exec(hash || '');
+    if (m) return { f: { key: decodeURIComponent(m[1]), path: m[2].split('/').map(decodeURIComponent).join('/') } };
+  } catch {
+    // kaputte Kodierung: kein Link
+  }
+  return null;
+}
+let pendingLink = null; // Datei im Team-Ordner aus einem Link: öffnen, sobald die Ordner geladen sind
+
+function openPendingLink() {
+  const { key, path } = pendingLink;
+  pendingLink = null;
+  const f = team.folders.find((x) => x.key === key);
+  if (f && f.granted) { openFolderItem(key, path); return; }
+  toast(f ? `Der Team-Ordner «${f.name}» ist in diesem Tab noch nicht freigegeben: «⟳ Ordner verbinden» antippen und das Projekt dann in der Liste öffnen.` : 'Dieser Team-Ordner ist in diesem Browser nicht verbunden.', 9000);
+}
+
+// Projekte nur im Team-Ordner (Zwischenspeicher vom letzten Einlesen), die nicht auch in der Bibliothek stehen
+async function folderOnlyCount() {
+  const ids = new Set(state.library.map((e) => e.id));
+  const folders = await kvGet('ordner');
+  let n = 0;
+  for (const f of Array.isArray(folders) ? folders : []) {
+    if (!f || !f.key) continue;
+    const cache = await kvGet(`f:${f.key}`);
+    for (const c of Object.values(cache || {})) if (c && c.id && !ids.has(c.id)) { ids.add(c.id); n++; }
+  }
+  return n;
+}
+
+// ---------- Startseite «Projekte»: Anbindung (start.js) ----------
+// Zeile der Übersicht öffnen: Projekt im Browser oder Datei im Team-Ordner
+async function openRow(r) {
+  if (r.key.startsWith('dir:')) { await openFolderItem(r.ordner.key, r.pfad); return; }
+  if (r.id === state.model.projekt.id) { startUi.leave(); return; }
+  if (!(await confirmDraft())) return;
+  if (await openLibraryProject(r.id)) toast(`«${r.objekt || r.titel}» geöffnet.`);
+}
+
+// Modell zu einer Zeile (für Kopie und Vorlage): das offene, der Satz im Browser oder die Datei im Ordner
+async function modelForRow(r) {
+  try {
+    if (r.id && r.id === state.model.projekt.id && !r.konflikt) return sanitizeModel(clone(state.model));
+    if (r.key.startsWith('lib:') || r.lokalGeaendert) {
+      const rec = await kvGet(pKey(r.id));
+      if (rec && rec.model) return sanitizeModel(rec.model);
+    }
+    if (r.key.startsWith('dir:')) {
+      const f = team.folders.find((x) => x.key === r.ordner.key);
+      if (!f || !(await permitted(f.handle, true))) return null;
+      const loc = await resolvePath(f.handle, r.pfad);
+      const res = parseFile(await (await loc.handle.getFile()).text(), loc.name);
+      return res.kind === 'model' ? res.model : null;
+    }
+  } catch (error) {
+    console.warn(error);
+  }
+  return null;
+}
+
+// neues Projekt in die Bibliothek (Kopie), ohne es zu öffnen; Ergebnis: id oder null
+async function addProject(model) {
+  const rec = makeRecord({ model, geaendert: Date.now() });
+  const index = indexEntry(rec);
+  const r = await saveProject(model.projekt.id, rec, index, 0, { strict: true });
+  if (!r.written) { toast('Das Projekt liess sich nicht im Browser sichern.', 6000); return null; }
+  updateLibrary({ ...index, rev: r.rev });
+  broadcastLib(model.projekt.id);
+  return model.projekt.id;
+}
+
+// neues Projekt öffnen (Vorlage aus einem anderen)
+async function openNewModel(model, note) {
+  if (!(await confirmDraft())) return;
+  await leaveProject();
+  loadModel(model);
+  toast(note, 7000);
+}
+
+// «Als Datei speichern» aus der Übersicht: Projekt öffnen und speichern (mit allen Rückfragen wie Strg+S)
+async function saveRowFile(r) {
+  if (r.id !== state.model.projekt.id) {
+    if (!(await confirmDraft())) return;
+    if (!(await openLibraryProject(r.id))) return;
+  } else {
+    startUi.hide();
+  }
+  await saveFile();
+}
+
+// Projekt in den Papierkorb: nur, wenn kein anderer Tab es offen hat (Sperre); das offene hier wird zuvor gesichert,
+// danach ist ein neues, leeres offen. true = im Papierkorb
+async function trashFromStart(id) {
+  const cur = id === state.model.projekt.id;
+  if (cur && lockLostId === id) { toast('Dieses Projekt wird gerade in einem anderen Tab bearbeitet.', 6000); return false; }
+  if (!cur && !(await requestLock(id, 'try'))) {
+    toast('Dieses Projekt ist in einem anderen Tab offen – dort zuerst ein anderes öffnen oder den Tab schliessen.', 7000);
+    return false;
+  }
+  try {
+    if (cur) await saveWorkNow(); // der letzte Stand kommt mit in den Papierkorb
+    if (!(await trashProject(id))) return false;
+    dropFromLibrary(id);
+    broadcastLib(id);
+    if (cur) {
+      await dropLockHint();
+      loadModel(blankModel(), { stay: true });
+    }
+    return true;
+  } finally {
+    releaseLock(id);
+  }
+}
+
+// Import: Satz in die Bibliothek; replace = einen vorhandenen ersetzen (nur ohne Sperre eines Tabs; keepCopy: der
+// bisherige Stand liegt in keiner Datei und bleibt als Kopie). handle = Datei-Verweis (Strg+S speichert dorthin).
+// Ergebnis 'ok', 'offen' (in einem Tab offen, nicht ersetzt) oder 'fehler'
+async function putProject(id, rec, { replace = false, keepCopy = false, handle = null } = {}) {
+  const index = indexEntry(rec);
+  if (replace) {
+    if (id === state.model.projekt.id || !(await requestLock(id, 'try'))) return 'offen';
+    try {
+      const old = await kvGet(pKey(id));
+      if (keepCopy && old && old.model && !recordSaved(old)) await keepAsCopy(old);
+      const r = await saveProject(id, rec, index, old ? old.rev || 0 : 0, { strict: true });
+      if (!r.written) return r.conflict ? 'offen' : 'fehler';
+      updateLibrary({ ...index, rev: r.rev }, false);
+    } finally {
+      releaseLock(id);
+    }
+  } else {
+    const r = await saveProject(id, rec, index, 0, { strict: true });
+    if (!r.written) return r.conflict ? 'offen' : 'fehler';
+    updateLibrary({ ...index, rev: r.rev }, false);
+  }
+  if (handle) await kvSetMany([[dKey(id), { handle, name: handle.name, expectId: id, modified: null, folder: null, at: Date.now() }]]);
+  return 'ok';
+}
+
+// Bibliothek nach Import oder Wiederherstellen nachführen und den anderen Tabs melden
+async function libraryChanged(ids) {
+  if (ids.length > 20) {
+    state.library = await loadIndex();
+    if (tabs) { try { tabs.postMessage({ type: 'lib-alle', tab: TAB_ID, v: 2 }); } catch { /* Kanal zu */ } }
+  } else {
+    for (const id of ids) {
+      const entry = await kvGet(iKey(id));
+      if (entry) updateLibrary(entry, false); else dropFromLibrary(id, false);
+      broadcastLib(id);
+    }
+  }
+  renderRecent();
+}
+
+// mehrere Dateien wählen (mit Datei-Verweisen, wo der Browser das kann); null = abgebrochen bzw. Dateifeld geöffnet
+async function pickFiles() {
+  if (!canPickFiles()) { $('fileInput').click(); return null; }
+  let handles;
+  try {
+    handles = await window.showOpenFilePicker({
+      id: 'eisenlister',
+      multiple: true,
+      types: [{ description: 'Eisenliste, Sicherung, Profil, BenderPro-Liste', accept: { 'application/json': [EXT_LIST, EXT_PROFILE, '.json'], 'application/zip': ['.zip'], 'text/plain': ['.bprolist'] } }],
+    });
+  } catch (error) {
+    if (error && error.name === 'AbortError') return null;
+    console.warn(error);
+    $('fileInput').click();
+    return null;
+  }
+  const items = [];
+  for (const handle of handles) {
+    try {
+      items.push({ file: await handle.getFile(), handle });
+    } catch {
+      toast(`«${handle.name}» liess sich nicht lesen.`, 6000);
+    }
+  }
+  return items;
 }
 
 // Neuladen bzw. duplizierter Tab, dessen Projekt ein anderer Tab offen hat: übernehmen oder hier neu beginnen

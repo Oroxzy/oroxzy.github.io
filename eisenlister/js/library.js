@@ -4,18 +4,23 @@
 //           basis  = Modell-JSON beim Öffnen aus einer Datei bzw. beim letzten Speichern dorthin (Zusammenführen, Stufe 2)
 //           rev    = Zähler; jedes Sichern erhöht ihn (saveProject prüft ihn, damit kein Tab still den anderen überschreibt)
 //   i:<id>  Indexeintrag, aus dem Satz abgeleitet (indexEntry) – jederzeit neu rechenbar
-//   d:<id>  Datei-Verweis { handle, name, expectId, modified, at }
+//   d:<id>  Datei-Verweis { handle, name, expectId, modified, at, folder }
+//   t:<id>  Papierkorb { rec, index, datei, am }: die drei Schlüssel oben, beim Löschen hierher verschoben
+//   ansicht Marken dieses Browsers je Projekt-id { archiviert, angeheftet } (gehören nicht ins Projekt, die Datei
+//           bleibt unverändert; gelten für Projekte im Browser und im Team-Ordner gleich)
 // Leere Projekte kommen nicht hinein (sonst füllte jedes «Neu» die Bibliothek mit «Ohne Namen»).
-import { sanitizeModel, newProjectId } from './model.js';
+import { sanitizeModel, newProjectId, createListe } from './model.js';
 import { summarize } from './rebar-core.js';
 import { summarizeMatten } from './matten.js';
-import { kvGet, kvList, kvSetMany } from './storage.js';
+import { kvGet, kvList, kvSetMany, kvUpdate } from './storage.js';
 
 export const RECORD_VERSION = 2;
 export const INDEX_VERSION = 1;
 export const pKey = (id) => `p:${id}`;
 export const iKey = (id) => `i:${id}`;
 export const dKey = (id) => `d:${id}`;
+export const tKey = (id) => `t:${id}`;
+export const TRASH_DAYS = 30;
 
 // hat das Projekt etwas, das man vermissen würde? (Objekt, mehrere Listen, Positionen, Matten, Zubehör, Listen-Kopf)
 export function modelHasContent(model) {
@@ -101,6 +106,105 @@ export function copyModel(model, suffix) {
   m.projekt.id = newProjectId();
   m.projekt.objekt = `${m.projekt.objekt || projectTitle(m)} (${suffix})`.slice(0, 200);
   return m;
+}
+
+// «Kopie» (alles, neue id, «(Kopie)») oder «Vorlage» für ein neues Projekt: Kopf und Listen (Art, Bauteil, Sorte,
+// gezeichnet/geprüft) ohne Positionen, Matten, Zubehör und Revisionen; Listen-/Plan-Nr., Liefertermin und Beton leer,
+// Datum heute
+export function duplicateModel(model, { vorlage = false } = {}) {
+  if (!vorlage) return copyModel(model, 'Kopie');
+  const src = sanitizeModel(JSON.parse(JSON.stringify(model)));
+  const p = src.projekt;
+  const m = sanitizeModel({
+    ...src,
+    projekt: {
+      ...p,
+      id: newProjectId(),
+      objekt: `${p.objekt || projectTitle(src)} (neu)`.slice(0, 200),
+      listen: p.listen.map((l) => createListe({ art: l.art, bauteil: l.bauteil, sorte: l.sorte, gez: l.gez, gepr: l.gepr })),
+    },
+  });
+  return m;
+}
+
+// ---------- Papierkorb ----------
+// Projekt in den Papierkorb: Satz, Indexeintrag und Datei-Verweis wandern in einer Transaktion nach t:<id>.
+// Ergebnis true, wenn es das Projekt gab
+export async function trashProject(id, now = Date.now()) {
+  const [rec, index, datei] = await Promise.all([kvGet(pKey(id)), kvGet(iKey(id)), kvGet(dKey(id))]);
+  if (!rec || !rec.model) return false;
+  await kvSetMany([[tKey(id), { rec, index: index || null, datei: datei || null, am: now }], [pKey(id), undefined], [iKey(id), undefined], [dKey(id), undefined]], { strict: true });
+  return true;
+}
+
+// zurückholen; liegt unter der id inzwischen ein anderes Projekt (wieder importiert), kommt es als Kopie zurück.
+// Ergebnis: id des wiederhergestellten Projekts (oder null)
+export async function restoreProject(id) {
+  const t = await kvGet(tKey(id));
+  if (!t || !t.rec || !t.rec.model) return null;
+  if (await kvGet(pKey(id))) {
+    const model = copyModel(t.rec.model, 'aus dem Papierkorb');
+    const rec = makeRecord({ ...t.rec, model, saved: null, basis: null, quelle: 'browser' });
+    const nid = model.projekt.id;
+    await kvSetMany([[pKey(nid), { ...rec, rev: 1 }], [iKey(nid), { ...indexEntry(rec), rev: 1 }], [tKey(id), undefined]], { strict: true });
+    return nid;
+  }
+  const rec = t.rec;
+  const index = t.index && t.index.iv === INDEX_VERSION ? t.index : { ...indexEntry({ ...rec, model: sanitizeModel(rec.model) }), rev: rec.rev };
+  const writes = [[pKey(id), rec], [iKey(id), index], [tKey(id), undefined]];
+  if (t.datei) writes.push([dKey(id), t.datei]);
+  await kvSetMany(writes, { strict: true });
+  return id;
+}
+
+// Inhalt des Papierkorbs, zuletzt gelöschte zuerst: [{ id, titel, objekt, am, gesichert, quelle, kg, nListen }]
+export async function listTrash() {
+  const rows = await kvList('t:');
+  return rows
+    .filter(({ value }) => value && value.rec && value.rec.model)
+    .map(({ key, value }) => {
+      const e = value.index || {};
+      return { id: key.slice(2), titel: e.titel || projectTitle(sanitizeModel(value.rec.model)), objekt: e.objekt || '', am: value.am || 0, gesichert: recordSaved(value.rec), quelle: value.rec.quelle || 'browser', kg: e.kg || 0, nListen: e.nListen || 0 };
+    })
+    .sort((a, b) => b.am - a.am);
+}
+
+// endgültig löschen
+export async function deleteFromTrash(id) {
+  await kvSetMany([[tKey(id), undefined]], { strict: true });
+}
+
+// Papierkorb aufräumen: nach 30 Tagen nur, was als Datei gesichert ist – was nur im Browser lag, bleibt, bis man es
+// von Hand endgültig löscht. Ergebnis: Anzahl gelöschter Projekte
+export async function purgeTrash(now = Date.now()) {
+  const old = (await listTrash()).filter((t) => t.gesichert && now - t.am > TRASH_DAYS * 24 * 60 * 60 * 1000);
+  if (old.length) await kvSetMany(old.map((t) => [tKey(t.id), undefined]), { strict: true });
+  return old.length;
+}
+
+// ---------- Marken (Archiv, Anheften) ----------
+export async function getAnsicht() {
+  const a = await kvGet('ansicht');
+  return a && typeof a === 'object' ? a : {};
+}
+
+// Marken eines Projekts ändern (patch { archiviert?, angeheftet? }); archiviert löst angeheftet. Ergebnis: alle Marken
+export async function setAnsicht(id, patch) {
+  const next = await kvUpdate('ansicht', (old) => {
+    const all = old && typeof old === 'object' ? { ...old } : {};
+    const m = { ...(all[id] || {}), ...patch };
+    if (patch.angeheftet) m.archiviert = false;
+    if (m.archiviert) m.angeheftet = false;
+    if (m.archiviert || m.angeheftet) all[id] = { archiviert: Boolean(m.archiviert), angeheftet: Boolean(m.angeheftet) };
+    else delete all[id];
+    return all;
+  });
+  return next && typeof next === 'object' ? next : getAnsicht();
+}
+
+// Marken vieler Projekte auf einmal setzen (Wiederherstellen einer Sicherung); vorhandene bleiben
+export async function mergeAnsicht(marks) {
+  return kvUpdate('ansicht', (old) => ({ ...(old && typeof old === 'object' ? old : {}), ...marks }));
 }
 
 // ganzer Index: Einträge mit alter Indexversion aus dem Satz neu rechnen (Formatänderung kostet so nie Daten)
