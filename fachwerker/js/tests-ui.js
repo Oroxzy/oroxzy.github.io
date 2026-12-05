@@ -21,6 +21,8 @@ import { solveTruss } from './truss-core.js';
 import { toBb2d } from './bb2d.js';
 import { setLanguage, lang } from './i18n.js';
 import { ritterCut } from './ritter.js';
+import { lang as sharedLang, t as sharedT, tr as sharedTr } from '../shared/i18n.js';
+import { step } from '../shared/steps.js';
 
 const near = (a, b, tol = 1e-9) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
 const example = (id) => clone(EXAMPLES.find((e) => e.id === id).model);
@@ -474,8 +476,22 @@ function wideGroup() {
   return { title: 'Oberfläche: Breitbild', checks };
 }
 
+// Gemeinsame Module (web/shared/, Byte für Byte von StatiCulator Web) übersetzen mit shared/i18n.js. Fachwerker ruft
+// dort nie useLang/initI18n auf: Die Sprache bleibt Deutsch, t() und tr geben den Text unverändert zurück, und
+// Fachwerker übersetzt selbst (L(), localizeSteps, localizeSharedControls). Sonst würden Titel doppelt übersetzt.
+function sharedGroup() {
+  const checks = [];
+  setLanguage('en', { store: false });
+  const english = { lang: sharedLang(), t: sharedT('Nachweis'), tr: sharedTr`Schriftgrösse ${120} %, zurück auf 100 %`, step: step(2, 'Equilibrium at node A', 'hint') };
+  setLanguage('de', { store: false });
+  checks.push({ ok: english.lang === 'de', text: 'Gemeinsame Module: Sprache von shared/i18n.js bleibt Deutsch, auch wenn Fachwerker Englisch zeigt' });
+  checks.push({ ok: english.t === 'Nachweis' && english.tr === 'Schriftgrösse 120 %, zurück auf 100 %', text: 'Gemeinsame Module: t() und tr geben den Text unverändert zurück (übersetzt wird in app.js)' });
+  checks.push({ ok: english.step.includes('Equilibrium at node A') && english.step.includes('<span class="sol-hint">hint</span>'), text: 'Gemeinsame Module: step() lässt die Titel von Fachwerker, wie sie sind' });
+  return { title: 'Oberfläche: gemeinsame Module', checks };
+}
+
 export function testGroups() {
   setLanguage('de', { store: false });
-  return [textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup()];
+  return [textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), sharedGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup()];
 }
 

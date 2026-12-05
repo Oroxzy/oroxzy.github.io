@@ -13,13 +13,15 @@
 //   Erklärt   – alles offen mit Hinweisen, „Warum?“-Boxen und Begriffen
 // Die Stufe steht als data-sol-mode auf <html>; das CSS blendet danach aus (siehe app.css, „Prüfungsmodus“).
 
+import { t, t_, tr } from './i18n.js';
+
 export const ZOOM_KEY = 'baustatik-web-zoom';
 export const MODE_KEY = 'baustatik-web-solution-mode';
 export const ZOOM_STEPS = [0.9, 1, 1.1, 1.2, 1.3, 1.4, 1.5];
 export const MODES = [
-  ['overview', 'Übersicht', 'Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf'],
-  ['exam', 'Prüfung', 'Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt'],
-  ['explain', 'Erklärt', 'Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt'],
+  ['overview', t_('Übersicht'), t_('Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf')],
+  ['exam', t_('Prüfung'), t_('Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt')],
+  ['explain', t_('Erklärt'), t_('Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt')],
 ];
 
 function load(key) {
@@ -94,17 +96,17 @@ export function initZoom(container, onChange) {
   if (!container) return;
   container.classList.add('zoom-buttons');
   container.setAttribute('role', 'group');
-  container.setAttribute('aria-label', 'Schriftgrösse');
-  container.innerHTML = '<button type="button" data-zoom="-1" title="Schrift kleiner" aria-label="Schrift kleiner">A−</button>'
-    + '<button type="button" data-zoom="0" class="zoom-value" title="Schriftgrösse zurück auf 100 %"></button>'
-    + '<button type="button" data-zoom="1" title="Schrift grösser" aria-label="Schrift grösser">A+</button>';
+  container.setAttribute('aria-label', t('Schriftgrösse'));
+  container.innerHTML = `<button type="button" data-zoom="-1" title="${t('Schrift kleiner')}" aria-label="${t('Schrift kleiner')}">A−</button>`
+    + `<button type="button" data-zoom="0" class="zoom-value" title="${t('Schriftgrösse zurück auf 100 %')}"></button>`
+    + `<button type="button" data-zoom="1" title="${t('Schrift grösser')}" aria-label="${t('Schrift grösser')}">A+</button>`;
   const render = (z) => {
     const i = ZOOM_STEPS.indexOf(z);
     container.querySelector('[data-zoom="-1"]').disabled = i <= 0;
     container.querySelector('[data-zoom="1"]').disabled = i >= ZOOM_STEPS.length - 1;
     const value = container.querySelector('.zoom-value');
     value.textContent = `${Math.round(z * 100)} %`;
-    value.setAttribute('aria-label', `Schriftgrösse ${Math.round(z * 100)} %, zurück auf 100 %`);
+    value.setAttribute('aria-label', tr`Schriftgrösse ${Math.round(z * 100)} %, zurück auf 100 %`);
   };
   container.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-zoom]');
@@ -148,8 +150,8 @@ export function initModeSwitch(container, onChange, fallback = 'overview') {
   if (!container) return current;
   container.classList.add('d-seg', 'mode-switch');
   container.setAttribute('role', 'radiogroup');
-  container.setAttribute('aria-label', 'Darstellung des Lösungswegs');
-  container.innerHTML = MODES.map(([id, text, title]) => `<button type="button" role="radio" data-mode="${id}" title="${title}">${text}</button>`).join('');
+  container.setAttribute('aria-label', t('Darstellung des Lösungswegs'));
+  container.innerHTML = MODES.map(([id, text, title]) => `<button type="button" role="radio" data-mode="${id}" title="${t(title)}">${t(text)}</button>`).join('');
   const render = (mode) => {
     container.querySelectorAll('button[data-mode]').forEach((button) => {
       const on = button.dataset.mode === mode;

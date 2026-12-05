@@ -15,6 +15,7 @@
 // Balken stehen nur im Ergebniskopf (designHead). stepOutline() liest die Gliederung für die Tests.
 import { escapeHtml, fixed } from './format.js';
 import { BOOKS } from './sources.js';
+import { t, t_, tr } from './i18n.js';
 
 export function tex(source, display = false) {
   if (typeof window !== 'undefined' && window.katex) {
@@ -62,7 +63,8 @@ export function texParts(source) {
 export const unit = (u) => `\\,\\text{${u.replace(/\^(\d)/g, '}^{$1}\\text{')}}`;
 
 export function step(number, title, hint, bodyHtml) {
-  return `<section class="sol-step"><h3><span class="sol-num">${number}</span>${title}${hint ? `<span class="sol-hint">${hint}</span>` : ''}</h3>${bodyHtml}</section>`;
+  // Titel und Untertitel kommen deutsch (explain.js und die Tests erkennen die Schritte daran), übersetzt wird hier
+  return `<section class="sol-step"><h3><span class="sol-num">${number}</span>${t(title)}${hint ? `<span class="sol-hint">${t(hint)}</span>` : ''}</h3>${bodyHtml}</section>`;
 }
 
 export const eq = (source) => `<div class="sol-eq">${tex(source)}</div>`;
@@ -91,7 +93,7 @@ export function relation(calc, shown) {
 export function srcText(ref) {
   const book = ref && BOOKS[ref.book];
   if (!book) return '';
-  return ref.page ? `${book.short} S. ${ref.page}` : book.short;
+  return ref.page ? tr`${book.short} S. ${ref.page}` : book.short;
 }
 
 // Seitenangabe als Nachschlage-Hinweis markieren (gerechneter Wert, die Seite zeigt den Vergleich im Buch)
@@ -100,7 +102,7 @@ export const lookupRef = (ref) => (ref ? { ...ref, lookup: true } : ref);
 export function src(ref) {
   const book = ref && BOOKS[ref.book];
   if (!book) return '';
-  const title = `${ref.lookup ? 'Zum Nachschlagen (Wert selbst gerechnet): ' : ''}${book.title}${ref.page ? `, S. ${ref.page}` : ''}${ref.what ? ` – ${ref.what}` : ''}`;
+  const title = `${ref.lookup ? t('Zum Nachschlagen (Wert selbst gerechnet): ') : ''}${t(book.title)}${ref.page ? tr`, S. ${ref.page}` : ''}${ref.what ? ` – ${ref.what}` : ''}`;
   return `<span class="sol-src" title="${escapeHtml(title)}">${escapeHtml(srcText(ref))}</span>`;
 }
 
@@ -140,7 +142,7 @@ export function proofTex(item) {
   const rel = !good ? '>' : Number(shown) >= 1 ? '\\le' : '<';
   const digits = item.digits ?? 1;
   const value = (v) => (typeof v === 'string' ? v : fixed(v, digits));
-  const label = item.label ? `\\text{${item.label}:}\\quad ` : '';
+  const label = item.label ? `\\text{${t(item.label)}:}\\quad ` : '';
   // „0.50 < 1.0 ✓“ in Klammern: KaTeX bricht nur zwischen den Gleichheitszeichen um, nicht vor „1.0“
   return `${label}\\dfrac{${item.numName}}{${item.denName}} = \\dfrac{${value(item.num)}}{${value(item.den)}} = {${underlined(shown)} ${rel} 1.0${checkMark(good)}}`;
 }
@@ -149,15 +151,16 @@ export function proofTex(item) {
 // Bildschirmen zwischen Bezeichnung und Formel um, statt rechts abgeschnitten zu werden
 export function proofLine(item) {
   const eta = Number.isFinite(item.eta) ? item.eta : item.num / item.den;
-  const label = item.label ? `<span class="sol-proof-label">${escapeHtml(item.label)}:</span> ` : '';
+  const label = item.label ? `<span class="sol-proof-label">${escapeHtml(t(item.label))}:</span> ` : '';
   return `<div class="sol-res sol-proof ${eta <= 1 + 1e-9 ? 'ok' : 'bad'}">${label}${tex(proofTex({ ...item, label: '' }))}</div>`;
 }
 
-// Letzter Schritt jedes Nachweises. items: eine oder mehrere Zeilen (Biegung, Querkraft, Durchbiegung …);
-// extra: weitere HTML-Teile darunter (z. B. ein Hinweis, was nicht nachgewiesen ist)
+// Letzter Schritt jedes Nachweises. items: eine oder mehrere Zeilen (Biegung, Querkraft, Durchbiegung …; label
+// deutsch wie die Titel, übersetzt erst in proofTex/proofLine); extra: weitere HTML-Teile darunter (z. B. ein Hinweis,
+// was nicht nachgewiesen ist)
 export function proofStep(number, items, extra = '') {
   const list = items.filter(Boolean);
-  return step(number, 'Nachweis', '', list.map(proofLine).join('') + extra);
+  return step(number, t_('Nachweis'), '', list.map(proofLine).join('') + extra);
 }
 
 // ---------- Ergebniskopf der Bemessung (Prozent und Balken nur hier, nicht im Lösungsweg) ----------
@@ -174,13 +177,13 @@ export function etaBar(eta) {
   if (!Number.isFinite(eta)) return '<span class="d-bar bad"><span style="width:100%"></span></span><strong class="d-eta bad">– %</strong>';
   const pct = Math.max(0, eta * 100);
   const cls = eta > 1 + 1e-9 ? 'bad' : eta > 0.9 ? 'tight' : 'good';
-  return `<span class="d-bar ${cls}" title="Ausnutzung ${percentText(eta)} %"><span style="width:${Math.min(100, pct).toFixed(1)}%"></span></span><strong class="d-eta ${cls}">${percentText(eta)} %</strong>`;
+  return `<span class="d-bar ${cls}" title="${tr`Ausnutzung ${percentText(eta)} %`}"><span style="width:${Math.min(100, pct).toFixed(1)}%"></span></span><strong class="d-eta ${cls}">${percentText(eta)} %</strong>`;
 }
 
 // state: 'good' | 'warn' (erfüllt, aber nur teilweise geprüft – warn sagt, was: „Nur Knicken geprüft“) | 'bad'.
 // verdict ersetzt den Standardtext nur in Sonderfällen (kein Profil in der Liste); eta NaN: ohne Balken.
 export function designHead({ title, eta = NaN, state = 'good', warn = '', verdict = '', govern = '', detail = '', bar = true }) {
-  const text = verdict || (state === 'bad' ? '✕ Nachweis nicht erfüllt' : state === 'warn' ? `⚠ ${warn}` : '✓ Nachweis erfüllt');
+  const text = verdict || (state === 'bad' ? t('✕ Nachweis nicht erfüllt') : state === 'warn' ? `⚠ ${warn}` : t('✓ Nachweis erfüllt'));
   return `<div class="d-head ${state}"><div class="d-head-title">${title}</div><div class="d-head-eta">${bar ? etaBar(eta) : ''}${govern ? `<span class="d-gov">${govern}</span>` : ''}<span class="d-verdict">${text}</span></div>${detail ? `<div class="d-head-detail">${detail}</div>` : ''}</div>`;
 }
 
@@ -216,7 +219,7 @@ export function stepOutline(html) {
     steps.push({ number: num && /^\d+$/.test(num[1].trim()) ? Number(num[1]) : null, title, shown });
     bodies.push(m[2]);
   }
-  const endsWithProof = steps.length > 0 && steps[steps.length - 1].title === 'Nachweis';
+  const endsWithProof = steps.length > 0 && steps[steps.length - 1].title === t('Nachweis');
   const proofs = [];
   if (endsWithProof) {
     const parts = bodies[bodies.length - 1].split('<div class="sol-res sol-proof ').slice(1);
