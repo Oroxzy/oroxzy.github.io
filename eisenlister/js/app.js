@@ -23,6 +23,7 @@ import { sshvFigure, figureText, SSHV_SOURCE } from './figure.js';
 import { summarizeMatten } from './matten.js';
 import { betonM3, listeGehalt, projektGehalt, gehaltHtml, gehaltHinweis, kgm3Text } from './gehalt.js';
 import { createMattenUi } from './matten-ui.js';
+import { shareLink, decodeShare, isShareHash } from './share.js';
 import { paletteIcon, freeFormIcon, STAR_SVG } from './palette-icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -1962,14 +1963,14 @@ function renderRecent() {
   $('recentSelect').innerHTML = `<option value="">…</option>${others.map((e) => `<option value="${esc(e.key)}">${esc(e.title)} · ${ago(e.at)}</option>`).join('')}`;
 }
 
-function loadModel(model, { saved = null, file = null, fileId = null } = {}) {
+function loadModel(model, { saved = null, file = null, fileId = null, listIndex = 0 } = {}) {
   state.model = sanitizeModel(model);
   modelChanged();
   state.pristine = null;
   lastPick = null;
   state.file = null;
   if (file) rememberFile(file, fileId || state.model.projekt.id); else restoreFileHandle();
-  state.listIndex = 0;
+  state.listIndex = Number.isInteger(listIndex) && listIndex > 0 && listIndex < state.model.projekt.listen.length ? listIndex : 0;
   matUi.reset();
   state.picked = new Set();
   state.editingId = null;
@@ -2253,6 +2254,82 @@ async function openPicked() {
   await openFile(file, handle);
 }
 
+// eine andere Fassung desselben Projekts (gleiche id, anderer Inhalt) bekommt eine eigene id – sonst ersetzte sie unter
+// «Zuletzt» die Fassung, an der eben gearbeitet wurde (nach rememberCurrent aufrufen)
+function distinctId(model) {
+  const opened = sanitizeModel(model);
+  const same = state.recent.find((e) => e.key === opened.projekt.id);
+  if (same && JSON.stringify(sanitizeModel(same.model)) !== JSON.stringify(opened)) opened.projekt.id = newId();
+  return opened;
+}
+
+// ---------- Teilen per Link (share.js) ----------
+// Der Link geht in die Zwischenablage, nicht in die Adresszeile (sonst lädt F5 später diesen Stand). Safari schreibt
+// nur aus dem Klick heraus: darum ClipboardItem mit einem Promise, sonst writeText nach dem Packen.
+async function copyShareLink() {
+  const pending = shareLink(state.model, `${location.origin}${location.pathname}`, { offen: state.listIndex });
+  let copied = false;
+  if (typeof ClipboardItem !== 'undefined' && navigator.clipboard && navigator.clipboard.write) {
+    try {
+      const blob = pending.then((r) => { if (r.tooLong) throw new Error('lang'); return new Blob([r.url], { type: 'text/plain' }); });
+      await navigator.clipboard.write([new ClipboardItem({ 'text/plain': blob })]);
+      copied = true;
+    } catch { copied = false; }
+  }
+  let r;
+  try {
+    r = await pending;
+  } catch (error) {
+    console.error(error);
+    toast('Der Link liess sich nicht erstellen – bitte als Datei speichern.', 6000);
+    return;
+  }
+  if (r.tooLong) { toast(`Das Projekt ist zu gross für einen Link (${r.length.toLocaleString('de-CH')} Zeichen) – bitte als Datei speichern und die Datei schicken.`, 8000); return; }
+  if (!copied && navigator.clipboard && navigator.clipboard.writeText) {
+    try { await navigator.clipboard.writeText(r.url); copied = true; } catch { copied = false; }
+  }
+  if (!copied) { window.prompt('Link zum Kopieren (enthält das ganze Projekt):', r.url); return; }
+  const n = state.model.projekt.listen.length;
+  const parts = [
+    `Link kopiert (${r.length.toLocaleString('de-CH')} Zeichen). Er enthält das ganze Projekt mit ${n === 1 ? '1 Liste' : `${n} Listen`}, ohne Logo und Excel-Vorlagen; die Daten stehen im Link selbst und gehen über keinen Server.`,
+    r.warn ? 'Achtung, langer Link: Manche Mail- und Chatprogramme kürzen ihn – sicherer ist die Datei.' : '',
+    draftDirty() && !isMatList() ? 'Die Position im Editor ist noch nicht in der Liste und fehlt im Link.' : '',
+    isMatList() && matUi.dirty() ? 'Die Matte im Editor ist noch nicht in der Liste und fehlt im Link.' : '',
+  ];
+  toast(parts.filter(Boolean).join(' '), r.warn ? 10000 : 7000);
+}
+
+// Link mit #e1.… geöffnet (beim Laden oder in der offenen Seite): Projekt übernehmen, die bisherige Arbeit kommt
+// unter «Zuletzt»
+let openingShare = false;
+async function openShareHash() {
+  if (openingShare) return;
+  const hash = location.hash;
+  // aus der Adresse nehmen: sonst öffnete F5 später wieder den Stand aus dem Link
+  window.history.replaceState(null, '', location.pathname + location.search);
+  openingShare = true;
+  try {
+    let shared;
+    try {
+      shared = await decodeShare(hash);
+    } catch (error) {
+      toast(error && error.message ? error.message : 'Der Link liess sich nicht lesen.', 8000);
+      return;
+    }
+    if (!(await confirmDraft())) { toast('Geteiltes Projekt nicht geöffnet. Den Link einfach nochmals öffnen.', 6000); return; }
+    const before = state.model.projekt.id;
+    // «Zuletzt» nur erwähnen, wenn dort wirklich ein anderer Stand steht (gleicher Inhalt behält die id und ist offen)
+    const kept = rememberCurrent();
+    loadModel(distinctId(shared.model), { listIndex: shared.offen });
+    const shown = kept && before !== state.model.projekt.id && state.recent.some((e) => e.key === before);
+    const l = liste();
+    const name = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ');
+    toast(`Geteiltes Projekt geöffnet${name ? ` (${name})` : ''}.${shown ? ' Die bisherige Arbeit steht unter «Zuletzt».' : ''} Mit «Speichern» als eigene Datei ablegen.`, 7000);
+  } finally {
+    openingShare = false;
+  }
+}
+
 async function openFile(file, handle = null) {
   try {
     const text = await file.text();
@@ -2281,10 +2358,8 @@ async function openFile(file, handle = null) {
     const fromBpro = file.name.toLowerCase().endsWith('.bprolist');
     // eine andere Fassung derselben Liste (gleiche id, anderer Inhalt) bekommt eine eigene id – sonst ersetzte sie
     // unter «Zuletzt» die Fassung, an der eben gearbeitet wurde
-    const opened = sanitizeModel(result.model);
-    const fileId = opened.projekt.id;
-    const same = state.recent.find((e) => e.key === opened.projekt.id);
-    if (same && JSON.stringify(sanitizeModel(same.model)) !== JSON.stringify(opened)) opened.projekt.id = newId();
+    const fileId = result.model.projekt.id;
+    const opened = distinctId(result.model);
     // eine .eisenliste aus dem Dateidialog: Strg+S speichert danach in dieselbe Datei
     const linked = handle && !fromBpro && file.name.toLowerCase().endsWith(EXT_LIST) ? handle : null;
     loadModel(opened, { saved: fromBpro ? null : JSON.stringify(opened), file: linked, fileId });
@@ -2798,6 +2873,7 @@ async function init() {
     const b = event.target.closest('[data-save]');
     if (!b) return;
     $('saveMenu').open = false;
+    if (b.dataset.save === 'link') { copyShareLink(); return; }
     saveFile({ as: b.dataset.save === 'as', copy: b.dataset.save === 'copy' });
   });
   $('openButton').addEventListener('click', openPicked);
@@ -2843,6 +2919,8 @@ async function init() {
   restoreFileHandle(); // Strg+S speichert wieder in die zuletzt gewählte Datei dieses Projekts
   watchSketchSize();
   if (state.sketchMax) { applySketchMax(); splitDone(); }
+  window.addEventListener('hashchange', () => { if (isShareHash(location.hash)) openShareHash(); });
+  if (isShareHash(location.hash)) openShareHash();
 }
 
 // Skizze neu zeichnen, wenn sich ihre Breite ändert (Handy drehen, Fenster ziehen, A− / A+): sonst blieben Masse,
