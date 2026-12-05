@@ -5,7 +5,7 @@
 // die erste Position aus einer Kandidatenliste, die nichts überdeckt.
 // Ziehbare Elemente tragen data-drag="art:index" (siehe app.js).
 import { axisZAt, isNum } from './statik.js';
-import { label, measure, escapeHtml } from '../shared/format.js';
+import { label, measure, escapeHtml, indexName, indexParts, svgIndexText } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
 import { t, tr } from '../shared/i18n.js';
 
@@ -100,17 +100,14 @@ function textSvg(x, y, content, options = {}) {
   const color = options.color || COLORS.text;
   const weight = options.weight ? ` font-weight="${options.weight}"` : '';
   const extra = options.attrs || '';
-  return `<text x="${r(x)}" y="${r(y)}" text-anchor="${anchor}" font-size="${size}" fill="${color}"${weight}${extra} paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">${richText(content, size)}</text>`;
+  return `<text x="${r(x)}" y="${r(y)}" text-anchor="${anchor}" font-size="${size}" fill="${color}"${weight}${extra} paint-order="stroke" stroke="#ffffff" stroke-width="3" stroke-linejoin="round">${svgIndexText(content, size, INDEX_RATIO)}</text>`;
 }
 
-// Name mit Index tiefgestellt: „F_A = 85.00 kN“ → F mit kleinem A.
-function richText(content, size) {
-  const match = String(content).match(/^([^\s_=]+)_([^\s=]+)(.*)$/);
-  if (!match) return escapeHtml(content);
-  const shift = r(size * 0.28);
-  return `${escapeHtml(match[1])}<tspan dy="${shift}" font-size="${r(size * 0.78)}">${escapeHtml(match[2])}</tspan>`
-    + `<tspan dy="${-shift}">${escapeHtml(match[3])}</tspan>`;
-}
+// Name mit Index tiefgestellt (shared/format.js, gleich wie StatiCulator): „F_A = 85.00 kN“ → F mit kleinem A; ein
+// Index über 3 Zeichen („Schnee_Dach“) ist Teil des Namens und bleibt normaler Text (BS2-18). Namen der Lasten mit
+// indexName: „F1“ → „F_1“, „q2 (Teil 1)“ → „q_2 (Teil 1)“ (X-10). Index etwas kleiner als die Schrift: bei 12 px (am
+// Handy und am Desktop gleich gross gezeigt) noch 10 px (SC2-3).
+const INDEX_RATIO = 0.84;
 
 // ---------- Kollisionsfreie Beschriftung ----------
 
@@ -146,10 +143,15 @@ function textWidth(content, size, weight) {
     if (!measureContext) measureContext = document.createElement('canvas').getContext('2d');
     if (measureContext) {
       measureContext.font = `${weight || 400} ${size}px system-ui, -apple-system, "Segoe UI", sans-serif`;
-      return measureContext.measureText(String(content).replace('_', '')).width;
+      // tiefgestellter Index in kleinerer Schrift (svgIndexText)
+      const parts = indexParts(content);
+      if (!parts) return measureContext.measureText(String(content)).width;
+      return measureContext.measureText(parts[0] + parts[2]).width + measureContext.measureText(parts[1]).width * INDEX_RATIO;
     }
   }
-  return String(content).length * size * (weight ? 0.6 : 0.56);
+  const parts = indexParts(content);
+  const length = parts ? parts[0].length + parts[2].length + parts[1].length * INDEX_RATIO : String(content).length;
+  return length * size * (weight ? 0.6 : 0.56);
 }
 
 // Spaltenraster für die Suche: jedes Rechteck und jede Strecke steht in den Spalten, die es berührt. So prüft eine
@@ -463,7 +465,8 @@ export function renderFigure(result, resolved, options = {}) {
     if (hanging) needUp(s.z, extent);
     else needDown(s.z, extent);
   }
-  const naturalTop = 44 + needAbove;
+  // oben das Band der Legende (am Handy mit der Schrift vergrössert)
+  const naturalTop = 44 * fontScale + needAbove;
   const top = Number.isFinite(options.top) ? options.top : naturalTop;
   // Beim Ziehen bleibt die Lage fest (options.top). Braucht der Inhalt oben mehr Platz, wächst die
   // Fläche über y = 0 hinaus nach oben (viewTop < 0); app.js gleicht das mit der Bildlaufposition aus.
@@ -478,27 +481,30 @@ export function renderFigure(result, resolved, options = {}) {
   const reactions = result && result.ok ? result.reactions : null;
   const pivotName = result && result.ok ? result.pivotName : null;
 
-  // Koordinatenrichtung und Legende
-  shapes.push(arrowSvg(18, 34, 50, 34, COLORS.muted, 1.4, 7), textSvg(56, 38, 'x', { anchor: 'start', size: 12, color: COLORS.muted }));
-  shapes.push(arrowSvg(18, 34, 18, 6, COLORS.muted, 1.4, 7), textSvg(26, 14, 'z', { anchor: 'start', size: 12, color: COLORS.muted }));
-  placer.box(8, 0, 70, 44);
+  // Koordinatenrichtung und Legende; am Handy mit der Schrift vergrössert wie die Beschriftungen (SC2-3: keine Schrift
+  // unter 10 px), oben links verankert
+  const ls = fontScale;
+  const scaled = (svg) => (ls === 1 ? svg : `<g transform="scale(${r(ls * 100) / 100})">${svg}</g>`);
+  shapes.push(scaled(arrowSvg(18, 34, 50, 34, COLORS.muted, 1.4, 7) + textSvg(56, 38, 'x', { anchor: 'start', size: 12, color: COLORS.muted })
+    + arrowSvg(18, 34, 18, 6, COLORS.muted, 1.4, 7) + textSvg(26, 14, 'z', { anchor: 'start', size: 12, color: COLORS.muted })));
+  placer.box(8 * ls, 0, 70 * ls, 44 * ls);
   if (pivotName) {
     // Klick auf die Legende wechselt den Drehpunkt (siehe app.js)
     const pivotText = tr`Drehpunkt (DP): Lager ${pivotName}`;
-    shapes.push(`<g class="pivot-toggle" data-pivot-toggle="1"><title>${t('Klicken: Drehpunkt wechseln')}</title>`
+    shapes.push(scaled(`<g class="pivot-toggle" data-pivot-toggle="1"><title>${t('Klicken: Drehpunkt wechseln')}</title>`
       + `<rect x="82" y="18" width="250" height="24" rx="6" fill="transparent"/>`
       + `<circle cx="92" cy="30" r="5" fill="#ffffff" stroke="${COLORS.pivot}" stroke-width="2"/>`
       + textSvg(102, 34, pivotText, { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600 })
       + textSvg(102 + 7 * pivotText.length + 6, 34, '⇄', { anchor: 'start', size: 12, color: COLORS.pivot, weight: 600, attrs: ' class="pivot-swap"' })
-      + '</g>');
-    placer.box(84, 18, 300, 42, 1, 0, true);
+      + '</g>'));
+    placer.box(84 * ls, 18 * ls, 300 * ls, 42 * ls, 1, 0, true);
   }
   if (paper) {
     const ratio = Math.round(paper.length * 100 * 1000) / 1000;
     const legend = tr`Massstab 1:${ratio}  ·  1 cm ≙ ${paper.force} kN`;
     const legendX = pivotName ? 300 : 84;
-    shapes.push(textSvg(legendX, 34, legend, { anchor: 'start', size: 12, color: COLORS.text, weight: 600 }));
-    placer.box(legendX - 4, 18, legendX + 260, 42, 1, 0, true);
+    shapes.push(scaled(textSvg(legendX, 34, legend, { anchor: 'start', size: 12, color: COLORS.text, weight: 600 })));
+    placer.box((legendX - 4) * ls, 18 * ls, (legendX + 260) * ls, 42 * ls, 1, 0, true);
   }
 
   // Feines Raster im Hintergrund (Häkchen „Raster anzeigen“)
@@ -921,7 +927,7 @@ export function renderFigure(result, resolved, options = {}) {
   // auf der Innenseite des senkrechten Pfeils, so bleibt der Stapel am Lager kompakt.
   const reactionSize = { size: 12, color: COLORS.reaction, weight: 600 };
   for (const a of reactionArrows.filter((item) => item.kind === 'x')) {
-    const content = `${a.rx.name}x = ${label(Math.abs(a.rx.Rx), decimals)} kN${cmText(a.rx.Rx)}`;
+    const content = `${a.rx.name}_x = ${label(Math.abs(a.rx.Rx), decimals)} kN${cmText(a.rx.Rx)}`;
     const midX = (a.x1 + a.x2) / 2;
     const outerEnd = a.outerSide > 0 ? a.x2 : a.x1;
     // bündig neben dem senkrechten Reaktionspfeil am Lager, damit die Zahl ihn nicht überdeckt
@@ -937,11 +943,11 @@ export function renderFigure(result, resolved, options = {}) {
       { ...besideShaft, y: above },
       { x: midX, y: further },
       { ...besideShaft, y: further },
-    ], { ...reactionSize, ref: a.ref, short: `${a.rx.name}x`, leader: { x: midX, y: a.y } }));
+    ], { ...reactionSize, ref: a.ref, short: `${a.rx.name}_x`, leader: { x: midX, y: a.y } }));
   }
   // Einspannmoment: Beschriftung aussen neben dem Bogenpfeil, sonst darüber oder darunter
   for (const a of reactionArrows.filter((item) => item.kind === 'm')) {
-    const content = `M${a.rx.name} = ${label(Math.abs(a.rx.M), decimals)} kNm`;
+    const content = `M_${a.rx.name} = ${label(Math.abs(a.rx.M), decimals)} kNm`;
     const side = a.outer;
     const anchor = side < 0 ? 'end' : 'start';
     // zuerst aussen unter dem Bogen (dort ist neben der Wand Platz), dann aussen daneben, dann über dem Träger
@@ -954,10 +960,10 @@ export function renderFigure(result, resolved, options = {}) {
       { x: a.x - side * 4, y: a.y - a.radius - 8, anchor: side < 0 ? 'start' : 'end' },
       { x: a.x + side * 4, y: a.y - a.radius - 8, anchor },
       { x: a.x - side * 10, y: a.y + a.radius + 30, anchor: side < 0 ? 'start' : 'end' },
-    ], { ...reactionSize, ref: a.ref, short: `M${a.rx.name}`, leader: { x: a.x + side * a.radius, y: a.y } }));
+    ], { ...reactionSize, ref: a.ref, short: `M_${a.rx.name}`, leader: { x: a.x + side * a.radius, y: a.y } }));
   }
   for (const a of reactionArrows.filter((item) => item.kind === 'z')) {
-    const content = `${a.rx.name}z = ${label(Math.abs(a.rx.Rz), decimals)} kN${cmText(a.rx.Rz)}`;
+    const content = `${a.rx.name}_z = ${label(Math.abs(a.rx.Rz), decimals)} kN${cmText(a.rx.Rz)}`;
     const mid = (a.y1 + a.y2) / 2 + 4;
     const end = a.y2 + a.dirSign * 16 + (a.dirSign < 0 ? 8 : 0);
     const inner = -a.outerSide;
@@ -966,15 +972,15 @@ export function renderFigure(result, resolved, options = {}) {
       { x: a.x - inner * 8, y: mid + 12, anchor: inner > 0 ? 'end' : 'start' },
       { x: a.x, y: end, anchor: 'middle' },
       { x: a.x + inner * 8, y: a.y2, anchor: inner > 0 ? 'start' : 'end' },
-    ], { ...reactionSize, ref: a.ref, short: `${a.rx.name}z`, leader: { x: a.x, y: (a.y1 + a.y2) / 2 } }));
+    ], { ...reactionSize, ref: a.ref, short: `${a.rx.name}_z`, leader: { x: a.x, y: (a.y1 + a.y2) / 2 } }));
   }
 
   // Streckenlasten
   for (const b of qBlocks) {
     // Trapezlast: Wert am Anfang … Wert am Ende
     const content = b.q.trapez
-      ? `${b.q.label} = ${label(b.q.value, decimals)} … ${label(b.q.value2, decimals)} kN/m`
-      : `${b.q.label} = ${label(b.q.value, decimals)} kN/m`;
+      ? `${indexName(b.q.label)} = ${label(b.q.value, decimals)} … ${label(b.q.value2, decimals)} kN/m`
+      : `${indexName(b.q.label)} = ${label(b.q.value, decimals)} kN/m`;
     const center = (b.x1 + b.x2) / 2;
     const above = b.yTop - 6;
     const belowY = b.yTop + b.h + 15;
@@ -993,12 +999,12 @@ export function renderFigure(result, resolved, options = {}) {
       { x: b.x1 - 6, y: inside, anchor: 'end' },
       { x: b.x2 + 6, y: inside, anchor: 'start' },
       { x: b.x1 + 6, y: inside, anchor: 'start' },
-    ], { size: 12, color: COLORS.q, weight: 500, ref: `L:${b.q.source}`, short: b.q.label, leader: { x: center, y: b.down ? b.yTop : b.yTop + b.h } }));
+    ], { size: 12, color: COLORS.q, weight: 500, ref: `L:${b.q.source}`, short: indexName(b.q.label), leader: { x: center, y: b.down ? b.yTop : b.yTop + b.h } }));
   }
 
   // Einzellasten
   for (const { p, tail, tip } of pointArrows) {
-    const content = `${p.label} = ${label(p.value, decimals)} kN${cmText(p.value)}`;
+    const content = `${indexName(p.label)} = ${label(p.value, decimals)} kN${cmText(p.value)}`;
     let candidates;
     if (p.dir === 'down') {
       candidates = [
@@ -1043,7 +1049,7 @@ export function renderFigure(result, resolved, options = {}) {
         { x: midX, y: tail.y + 34 },
       ];
     }
-    labels.push(placer.place(content, candidates, { size: 12, color: COLORS.load, weight: 500, ref: `L:${p.source}`, short: p.label, leader: { x: tail.x, y: tail.y } }));
+    labels.push(placer.place(content, candidates, { size: 12, color: COLORS.load, weight: 500, ref: `L:${p.source}`, short: indexName(p.label), leader: { x: tail.x, y: tail.y } }));
   }
 
   // Höhenmass rechts hinter allen Pfeilen, Lasten und Beschriftungen (deshalb zuletzt)
@@ -1188,6 +1194,6 @@ export function renderFigure(result, resolved, options = {}) {
     // für den Hebelarm (app.js): Höhe der Masskette und Unterkante des Gezeichneten an einer Stelle x [m]
     dimY,
     lowestAt,
-    svg: `<svg class="figure" viewBox="0 ${r(viewTop)} ${layout.width} ${r(height - viewTop)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t('Systemskizze mit Lasten und Auflagerreaktionen')}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${defs}${gridParts.join('')}${shapes.join('')}${guides.join('')}${labels.join('')}${handles.join('')}</svg>`,
+    svg: `<svg class="figure" viewBox="0 ${r(viewTop)} ${layout.width} ${r(height - viewTop)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t('Systemskizze mit Lasten und Lagerkräften')}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${defs}${gridParts.join('')}${shapes.join('')}${guides.join('')}${labels.join('')}${handles.join('')}</svg>`,
   };
 }

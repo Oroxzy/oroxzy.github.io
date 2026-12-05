@@ -97,6 +97,39 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   html:not([data-theme="dark"]) .d-table tr.chosen td.yes { color: #166534; }
 }
 
-/* Kopfzeile (Prüfrunde 05.12., BS-16): Sprache und Farbschema als Gruppe – bei 800 px stand sonst „◐ Auto“ allein
-   in einer dritten Zeile */
-.pref-group { display: inline-flex; align-items: center; gap: 6px; }
+/* ---------- Prüfrunde 2 (05.12.) ---------- */
+/* Handy (BS2-3): Ein Wisch über die Skizze rollt die Seite, auch wenn er auf einem Lager oder einer Last beginnt
+   (senkrechtes Rollen erlaubt, js/app.js bricht das Ziehen dann ab). Die Griffe am gewählten Element ziehen sofort.
+   Tippflächen (.touch-layer, nur bei grobem Zeiger) sind unsichtbar; nach langem Drücken zeigt ein Rahmen „frei ziehen“. */
+.figure-box .drag, .figure-box .vertex, .figure-box .touch-hit { touch-action: pan-y; }
+.figure-box :is(.grip-node, .grip-mid, .grip-hit) { touch-action: none; }
+.figure-box.drag-armed { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 8px; }
+@media print { .figure .touch-layer { display: none; } }
+
+/* Hinweise je Gerät (BS2-17, X-21): am Handy (kein Überfahren, grober Zeiger) keine Maus- und Tastenhinweise;
+   die Handy-Gruppe nur, wo es einen Touch-Zeiger gibt */
+.selection-hint .for-touch { display: none; }
+.drag-help .help-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px 20px; margin: 6px 0 2px; }
+.drag-help .help-title { margin: 0 0 2px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.drag-help ul { margin: 0; padding-left: 18px; }
+.drag-help li { margin: 1px 0; }
+@media (hover: none) and (pointer: coarse) {
+  .selection-hint .for-mouse, .drag-help .help-mouse, .drag-help .help-keys { display: none; }
+  .selection-hint .for-touch { display: inline; }
+}
+@media not all and (any-pointer: coarse) { .drag-help .help-touch { display: none; } }
+/* Fokus nach Klick oder Tippen in die Skizze (für Entf und Pfeiltasten) ohne Rahmen; mit Tab wie gewohnt */
+.figure-box.pointer-focus:focus-visible { outline: none; }
+
+/* Namensfeld der Lasten am Desktop breiter (voller Name im Tooltip); der Umbruch langer Titel (BS2-18) steht jetzt
+   für alle Apps in shared/app.css (.task-title) */
+@media (min-width: 700px) {
+  #loadTable td.label { width: 72px; }
+  #loadTable .name-input[type="text"] { width: 68px; }
+}
+
+
+/* BS2-12: Karte „Träger“ – L, E, I, A gleich gesetzt, Einheit hinter dem Feld, das Feld des Eigengewichts in der
+   Spalte von E und A */
+#beamTable td.label.strong { font-weight: 600; color: var(--text); vertical-align: middle; }
+#beamTable label.cell.unit-after span { min-width: 40px; text-align: left; }

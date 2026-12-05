@@ -13,19 +13,64 @@
 // Jeder Nachweis endet mit proofStep(): „Nachweis“ mit der Zeile  N_d / N_K,Rd = 850 / 877 = 0.97 < 1.0 ✓.
 // Die Zwischenschritte zeigen den berechneten Wert (M_Rd = 140.6 kNm), keine Vergleiche „≤ ✓“; Prozent und
 // Balken stehen nur im Ergebniskopf (designHead). stepOutline() liest die Gliederung für die Tests.
-import { escapeHtml, fixed } from './format.js';
+import { escapeHtml, fixed, texName } from './format.js';
 import { BOOKS } from './sources.js';
 import { t, t_, tr, isEnglish } from './i18n.js';
 
+// Umbruch in einer Formelzeile (inline): KaTeX bricht von sich aus nach jedem „=“ und nach „+“/„−“ um. Nach einem „=“
+// stand dann der Wert allein auf der nächsten Zeile („ℛ₁ =“ | „46.66 kNm²“). Darum: vor jedem Relationszeichen auf
+// oberster Ebene (=, ≈, <, >, ≤, ≥, ⇒) darf die Zeile brechen (\allowbreak), direkt danach nie (\nobreak). Nach „+“/„−“
+// bleibt der Umbruch erlaubt, lange Summen passen so weiter auf schmale Bildschirme. In Klammern ({…}, \left…\right)
+// wird nichts eingefügt: Brüche, Ergebnisse (\underline{…}) und markierte Glieder bleiben ganz.
+const REL_AT = /^(?:\\approx|\\leq|\\geq|\\le|\\ge|\\Rightarrow)(?![a-zA-Z])/;
+export function breakBeforeRelations(source) {
+  const s = String(source);
+  let out = '';
+  let depth = 0;
+  let lr = 0; // \left … \right
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') {
+      const word = s.slice(i).match(/^\\([a-zA-Z]+|.)/);
+      const name = word ? word[1] : '';
+      if (name === 'left') lr++;
+      else if (name === 'right') lr = Math.max(0, lr - 1);
+      const rel = depth === 0 && lr === 0 && out.trim() ? s.slice(i).match(REL_AT) : null;
+      if (rel) {
+        out += `\\allowbreak ${rel[0]}\\nobreak `;
+        i += rel[0].length - 1;
+        continue;
+      }
+      out += word ? word[0] : c;
+      i += (word ? word[0].length : 1) - 1;
+      continue;
+    }
+    if (c === '{') depth++;
+    else if (c === '}') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && lr === 0 && out.trim() && (c === '=' || c === '<' || c === '>')) {
+      out += `\\allowbreak ${c}\\nobreak `;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
 export function tex(source, display = false) {
   if (typeof window !== 'undefined' && window.katex) {
-    const render = (part) => window.katex.renderToString(part, {
-      throwOnError: false,
-      displayMode: display,
-      strict: 'ignore',
-      // \htmlData markiert Glieder für den Hover (Last und Hebelarm in der Skizze)
-      trust: (context) => context.command === '\\htmlData',
-    });
+    const render = (part) => {
+      const html = window.katex.renderToString(display ? part : breakBeforeRelations(part), {
+        throwOnError: false,
+        displayMode: display,
+        strict: 'ignore',
+        // \htmlData markiert Glieder für den Hover (Last und Hebelarm in der Skizze) und den Drehsinn (data-rot)
+        trust: (context) => context.command === '\\htmlData',
+      });
+      // In der Annotation (Quelltext für Bildschirmleser, Kopieren und die Tests) steht die Formel ohne die
+      // eingefügten Umbruchbefehle
+      if (display) return html;
+      return html.replace(/(<annotation encoding="application\/x-tex">)[\s\S]*?(<\/annotation>)/, (all, open, close) => `${open}${escapeHtml(part).replace(/&#39;/g, "'")}${close}`);
+    };
     // Mehrere Werte in einer Zeile („M_max = …,\qquad M_min = …“): jeder Wert für sich und ohne Umbruch – die
     // Zeile bricht nur zwischen den Werten um, nie hinter einem „=“ mitten in einem Wert. Bei \allowbreak darf
     // ein Wert vor einem Zusatz umbrechen („M_max = 134.62 kNm“ | „(x = 6.00 m)“); der Zusatz steht sonst mit
@@ -119,11 +164,111 @@ export const subLim = () => (isEnglish() ? 'lim' : 'zul');
 
 // TeX: „=“ oder „≈“ vor einem Ergebnis. Gerechnet wird immer mit den genauen Werten; die Zeile zeigt die eingesetzten
 // Zahlen aber gerundet. Ergibt die Rechnung mit den gezeigten Zahlen (calc) nicht genau das gezeigte Ergebnis
-// (shown, Text wie „38.98“), steht „≈“ – z. B. 73.13 − 34.14 ≈ 38.98, weil genau 73.125 − 34.141 = 38.984.
+// (shown, Text wie „38.98“ oder „−3.41“ mit echtem Minus), steht „≈“ – z. B. 73.13 − 34.14 ≈ 38.98, weil genau
+// 73.125 − 34.141 = 38.984. Eine Regel für alle Apps: Lösungsweg, Bemessung, Herleitung am Zeiger.
+// Jedes „≈“, das relation() liefert, wird gezählt (Markierung für roundingNote, siehe unten).
 export function relation(calc, shown) {
-  const text = String(shown);
+  const text = String(shown).trim();
   const digits = (text.split('.')[1] || '').length;
-  return Number.isFinite(calc) && fixed(calc, digits) === fixed(Number(text), digits) ? '=' : '\\approx';
+  const exact = Number.isFinite(calc) && fixed(calc, digits) === fixed(shownNumber(text), digits);
+  if (!exact) approxCount++;
+  return exact ? '=' : '\\approx';
+}
+
+// Gezeigte Zahl als Wert: „−3.41“ (echtes Minus), „1 234.5“ (Tausenderabstand) – für relation() und gezeigte Summen
+export function shownNumber(text) {
+  return Number(String(text).trim().replace(/[−–]/g, '-').replace(/[\s  ]/g, ''));
+}
+
+// Summe gezeigter Glieder (Texte mit Vorzeichen) und „=“ oder „≈“ zum gezeigten Ergebnis:
+// sumRelation([['+', '3.36'], ['−', '9.96'], ['+', '3.18']], '−3.41') → { calc: −3.42, rel: '\\approx' }
+export function sumRelation(terms, shown) {
+  const calc = terms.reduce((sum, [sign, text]) => sum + (/^[-−–]$/.test(String(sign)) ? -1 : 1) * shownNumber(text), 0);
+  return { calc, rel: relation(calc, shown) };
+}
+
+// Gemeinsamer Hinweis zu „≈“ (alle Apps gleich): steht unter dem Kopf des Lösungswegs, sobald im Lösungsweg ein „≈“
+// aus relation() steht. Erkannt wird das an einer Markierung, nicht am Zeichen im HTML: Die „Warum?“-Kästen der Stufe
+// „Erklärt“ erklären „≈“ im Text und lösten den Hinweis sonst fälschlich aus. Ablauf:
+//   const mark = approxMark();            vor dem Aufbau des Lösungswegs
+//   … Schritte bauen (relation() zählt jedes „≈“) …
+//   roundingNote(mark) + schritte         Hinweis nur, wenn seit mark ein „≈“ entstand
+// Wer einen Aufbau verwirft und neu beginnt (Fachwerker baut einen Schritt mit mehr Stellen neu), setzt die Zählung
+// mit approxRewind(mark) auf den Stand davor zurück. Ein „≈“, das nicht aus relation() kommt, zählt nicht.
+let approxCount = 0;
+export const approxMark = () => approxCount;
+export const approxRewind = (mark) => { approxCount = mark; };
+export const ROUNDING_NOTE = t_('≈: Mit den gezeigten, gerundeten Zahlen geht die Rechnung nicht genau auf.');
+export const roundingNoteHtml = () => `<p class="sol-round-note">${escapeHtml(t(ROUNDING_NOTE))}</p>`;
+export const roundingNote = (mark) => (Number.isFinite(mark) && approxCount > mark ? roundingNoteHtml() : '');
+
+// ---------- Gleichgewicht: ΣH = 0, ΣV = 0, ΣM = 0 ----------
+// Eine Schreibweise für alle Statik-Apps (StatiCulator, BeamSmith, Fachwerker; Prüfrunde 2, X-4):
+//   Titel ohne Abstand: „ΣH = 0“, „ΣV = 0“, „ΣM = 0 (DP: B)“, „Kontrolle: ΣM = 0 (DP: A)“ (sumTitle, checkTitle)
+//   Glieder der Momentensumme mit Einheiten: „↻ 10.00 kN · 2.00 m“ (momentTerm, turn); ein Symbolpaar ↻ / ↺ und
+//   ein Satz dazu (SENSE_HINT); Ergebnisse immer mit Einheit: „A_x = 0.00 kN“ (reactionTex);
+//   „Keine waagrechten Kräfte.“ (NO_HORIZONTAL); Drehpunkt-Knöpfe direkt im Schritt (pivotSwitch).
+// Der Drehsinn ist nur am Pfeil farbig (data-rot, Farben in shared/app.css): violett ↻, grau ↺ – frei von den
+// Kraftfarben der Apps (Lasten rot, Lagerkräfte grün; Fachwerker zusätzlich Rot = Druck, Türkis = Zug).
+// Titel und Hinweise kommen deutsch und markiert zurück; step() übersetzt sie.
+
+export function sumTitle(axis, pivot = '') {
+  if (axis === 'M') return t_`ΣM = 0 (DP: ${pivot})`;
+  return axis === 'H' ? t_('ΣH = 0') : t_('ΣV = 0');
+}
+export const checkTitle = (pivot) => t_`Kontrolle: ΣM = 0 (DP: ${pivot})`;
+export const AXIS_HINT = { H: t_('Kräfte nach rechts positiv'), V: t_('Kräfte nach oben positiv') };
+export const SENSE_HINT = t_('<span class="rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv · <span class="rot" data-rot="ccw">↺</span> gegen den Uhrzeigersinn negativ');
+export const NO_HORIZONTAL = t_('Keine waagrechten Kräfte.');
+// Drehsinn als Zeichen im Text (Gliedertabelle, Hinweise): ↻ bzw. ↺, farbig wie in der Formel
+export const senseHtml = (sense) => (sense > 0 ? '<span class="rot" data-rot="cw">↻</span>' : sense < 0 ? '<span class="rot" data-rot="ccw">↺</span>' : '–');
+
+// TeX: Drehsinn-Pfeil vor einem Glied (sense > 0: ↻ im Uhrzeigersinn, < 0: ↺), als Zeichen (nicht als Relation)
+export const senseTex = (sense) => `\\htmlData{rot=${sense > 0 ? 'cw' : 'ccw'}}{{${sense > 0 ? '\\circlearrowright' : '\\circlearrowleft'}}}`;
+export const turn = (sense, body) => `${senseTex(sense)}\\, ${body}`;
+
+// TeX: Glied der Momentensumme „Kraft · Hebelarm“ mit Einheiten. force ist schon Text: gezeigte Zahl (forceUnit 'kN'),
+// ein Name wie „A_{z}“ oder ein Produkt „(q · l)“ mit eigenen Einheiten (forceUnit '')
+export function momentTerm(force, lever, forceUnit = 'kN') {
+  return `${force}${forceUnit ? unit(forceUnit) : ''} \\cdot ${lever}${unit('m')}`;
+}
+
+// Glieder mit Vorzeichen zu einer Summe verbinden: [{ sign, body }] → „a - b + c“ (ohne Glieder „0“)
+export function signedSum(items) {
+  let out = '';
+  items.forEach((item, index) => {
+    const negative = item.sign < 0;
+    if (index === 0) out += negative ? `-${item.body}` : item.body;
+    else out += negative ? ` - ${item.body}` : ` + ${item.body}`;
+  });
+  return out || '0';
+}
+
+// TeX der Bedingung: „ΣH = 0:  A_x + 5.00 = 0“, „ΣM_(B) = 0:  …“ (axis 'H', 'V' oder 'M' mit Drehpunkt)
+export function equationTex(axis, items, pivot = '') {
+  const lhs = axis === 'M' ? `\\Sigma M_{(${pivot})}` : `\\Sigma ${axis}`;
+  return `${lhs} = 0{:}\\quad ${signedSum(items)} = 0`;
+}
+
+const ARROW_TEX = { up: '\\uparrow', down: '\\downarrow', right: '\\rightarrow', left: '\\leftarrow' };
+
+// TeX: Lagerkraft als Ergebnis, doppelt unterstrichen und immer mit Einheit: „A_z = 108.65 kN ↑“, null „A_x = 0.00 kN“,
+// negativ „B_z = −12.00 kN ⇒ 12.00 kN ↓“. dirs: Richtung bei positivem und negativem Wert (['up', 'down'] bzw.
+// ['right', 'left']). rel: „=“ oder „≈“ (relation()), wenn der Wert direkt aus gezeigten Zahlen folgt.
+export function reactionTex(name, value, decimals, dirs = ['up', 'down'], unitText = 'kN', rel = '=') {
+  const shown = fixed(value, decimals);
+  const head = `${texName(name)} ${rel} `;
+  if (Number(shown) === 0) return underlined(`${head}${shown}${unit(unitText)}`);
+  const arrow = ARROW_TEX[value >= 0 ? dirs[0] : dirs[1]];
+  const magnitude = fixed(Math.abs(value), decimals);
+  if (value >= 0) return underlined(`${head}${magnitude}${unit(unitText)}\\ ${arrow}`);
+  return `${head}${shown}${unit(unitText)}\\ \\Rightarrow\\ ${underlined(`${magnitude}${unit(unitText)}\\ ${arrow}`)}`;
+}
+
+// Knöpfe „Lager A | Lager B“: Drehpunkt direkt im Schritt ΣM wechseln (die App hört auf Klicks mit data-pivot)
+export function pivotSwitch(names, current) {
+  const buttons = names.map((name) => `<button type="button" data-pivot="${escapeHtml(name)}"${name === current ? ' class="on"' : ''} aria-pressed="${name === current}">${tr`Lager ${escapeHtml(name)}`}</button>`).join('');
+  return `<div class="pivot-switch" role="group" aria-label="${escapeHtml(t('Drehpunkt wählen'))}">${t('Drehpunkt:')}${buttons}</div>`;
 }
 
 // ---------- Seitenangaben ----------

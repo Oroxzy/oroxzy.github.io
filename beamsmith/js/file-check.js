@@ -63,7 +63,7 @@ export function staticulatorLosses(raw, { maxSupports = 128, maxLoads = 512 } = 
   return lost;
 }
 
-// Was das Öffnen (sanitizeModel in app.js) still ersetzen würde: unbekannte Lagerart (→ Gelenklager), unbekannte
+// Was das Öffnen (sanitizeModel in app.js) still ersetzen würde: unbekannte Lagerart (→ Festlager), unbekannte
 // Richtung bzw. Lastart (→ ↓ bzw. Einzellast), Werte und Lagen, die keine Zahl sind (Feld bleibt leer, z. B. "12"
 // als Text). Kurze Texte für den Hinweis beim Öffnen einer eigenen oder fremden JSON-Datei (nicht für Desktop-Dateien,
 // die prüft desktop-file.js). Horizontallasten nennt schon staticulatorLosses.
@@ -78,10 +78,10 @@ export function replacedEntries(raw, { maxSupports = 128, maxLoads = 512 } = {})
   supports.forEach((s, i) => {
     const name = i < 26 ? String.fromCharCode(65 + i) : `A${i - 25}`;
     if (!s || typeof s !== 'object') {
-      out.push(tr`Lager ${name}: kein gültiger Eintrag (Gelenklager ohne Lage)`);
+      out.push(tr`Lager ${name}: kein gültiger Eintrag (Festlager ohne Lage)`);
       return;
     }
-    if (given(s.type) && !SUPPORT_KINDS.includes(s.type)) out.push(tr`Lager ${name}: Lagerart ${shown(s.type)} unbekannt (→ Gelenklager)`);
+    if (given(s.type) && !SUPPORT_KINDS.includes(s.type)) out.push(tr`Lager ${name}: Lagerart ${shown(s.type)} unbekannt (→ Festlager)`);
     for (const key of ['x', 'z']) if (given(s[key]) && !isNum(s[key])) out.push(tr`Lager ${name}: ${key} = ${shown(s[key])} ist keine Zahl (Feld leer)`);
   });
   let f = 0;

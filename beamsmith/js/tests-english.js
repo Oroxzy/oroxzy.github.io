@@ -14,6 +14,7 @@ import { renderFigure } from './figure.js';
 import { renderDesignHtml, defaultDesign } from './design-ui.js';
 import { buildLibrary } from './bemessung.js';
 import { PROFILES, SOURCES } from '../data/profiles.js';
+import { shellGroups } from '../shared/tests-shell.js';
 
 const DICTS = [shared, app];
 let library = null;
@@ -53,5 +54,8 @@ export function englishGroups() {
       source: 'js/examples.js; jeder Text mit Eintrag, kein Deutsch übrig',
       checks: englishTextChecks(DICTS, EXAMPLES.map((example) => ({ title: `${example.id}: ${example.title}`, render: () => exampleOutputs(example) }))),
     },
+    // gemeinsame Bedienung (Prüfrunde 2: Sprache, Farbschema, Kopfzeile, neue Version) wie StatiCulator Web: hier
+    // eingehängt, damit tests.html und tools/run-web-tests.mjs sie ohne Änderung an js/tests.js mitnehmen
+    ...shellGroups(),
   ];
 }

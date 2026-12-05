@@ -23,10 +23,15 @@
 <meta name="theme-color" content="#1d4ed8">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <script>
-  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel
+  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel – gemeinsamer Schlüssel aller
+  // Apps, sonst einmalig der alte eigene oder der einer anderen App (wie shared/ui-prefs.js readTheme)
   (function () {
     try {
-      var choice = localStorage.getItem('beamsmith-theme') || 'auto';
+      var themes = /^(auto|light|dark)$/;
+      var choice = localStorage.getItem('baustatik-web-theme');
+      var old = ['beamsmith-theme', 'staticulator-theme', 'trigobro-theme', 'fachwerker-theme'];
+      for (var k = 0; !themes.test(choice) && k < old.length; k++) choice = localStorage.getItem(old[k]);
+      if (!themes.test(choice)) choice = 'auto';
       var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     } catch (e) { /* ohne Speicher: hell */ }
@@ -46,10 +51,13 @@
         document.documentElement.style.setProperty('--wide-results', ((1 - split) * 100).toFixed(1) + 'fr');
       }
     } catch (e) { /* ohne Speicher: wie gewohnt */ }
-    // Sprache (shared/i18n.js chooseLang): ?lang=, gespeichert, sonst Browser; Englisch: Seite verborgen, bis übersetzt
+    // Sprache (shared/i18n.js chooseLang): ?lang=, gespeichert (auch einmalig der alte Schlüssel von TrigoBro oder
+    // Fachwerker), sonst Browser; Englisch: Seite verborgen, bis übersetzt
     try {
       var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1];
       if (!lang) lang = localStorage.getItem('baustatik-web-lang');
+      if (lang !== 'de' && lang !== 'en') lang = localStorage.getItem('trigobro-web-language');
+      if (lang !== 'de' && lang !== 'en') lang = localStorage.getItem('fachwerker-web-language');
       if (lang !== 'de' && lang !== 'en') {
         lang = 'de';
         var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
@@ -67,92 +75,99 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202612051658">
-<link rel="stylesheet" href="css/beamsmith.css?v=202612051658">
+<link rel="stylesheet" href="shared/app.css?v=202612052225">
+<link rel="stylesheet" href="css/beamsmith.css?v=202612052225">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202612051658",
-    "./js/beam-core.js": "./js/beam-core.js?v=202612051658",
-    "./js/beam-line.js": "./js/beam-line.js?v=202612051658",
-    "./js/bemessung.js": "./js/bemessung.js?v=202612051658",
-    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202612051658",
-    "./js/design-ui.js": "./js/design-ui.js?v=202612051658",
-    "./js/desktop-file.js": "./js/desktop-file.js?v=202612051658",
-    "./js/examples.js": "./js/examples.js?v=202612051658",
-    "./js/figure.js": "./js/figure.js?v=202612051658",
-    "./js/file-check.js": "./js/file-check.js?v=202612051658",
-    "./js/i18n-en.js": "./js/i18n-en.js?v=202612051658",
-    "./js/photo-task.js": "./js/photo-task.js?v=202612051658",
-    "./js/self-check.js": "./js/self-check.js?v=202612051658",
-    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202612051658",
-    "./js/solution.js": "./js/solution.js?v=202612051658",
-    "./js/statik.js": "./js/statik.js?v=202612051658",
-    "./js/three-moment.js": "./js/three-moment.js?v=202612051658",
-    "./js/wide.js": "./js/wide.js?v=202612051658",
-    "./shared/beam-check.js": "./shared/beam-check.js?v=202612051658",
-    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202612051658",
-    "./shared/column-check.js": "./shared/column-check.js?v=202612051658",
-    "./shared/column-steps.js": "./shared/column-steps.js?v=202612051658",
-    "./shared/design-form.js": "./shared/design-form.js?v=202612051658",
-    "./shared/design-terms.js": "./shared/design-terms.js?v=202612051658",
-    "./shared/diagrams.js": "./shared/diagrams.js?v=202612051658",
-    "./shared/dimension.js": "./shared/dimension.js?v=202612051658",
-    "./shared/explain.js": "./shared/explain.js?v=202612051658",
-    "./shared/export-image.js": "./shared/export-image.js?v=202612051658",
-    "./shared/flash.js": "./shared/flash.js?v=202612051658",
-    "./shared/format.js": "./shared/format.js?v=202612051658",
-    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612051658",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612051658",
-    "./shared/photo-import.js": "./shared/photo-import.js?v=202612051658",
-    "./shared/section-svg.js": "./shared/section-svg.js?v=202612051658",
-    "./shared/sources.js": "./shared/sources.js?v=202612051658",
-    "./shared/span.js": "./shared/span.js?v=202612051658",
-    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202612051658",
-    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202612051658",
-    "./shared/step-list.js": "./shared/step-list.js?v=202612051658",
-    "./shared/steps.js": "./shared/steps.js?v=202612051658",
-    "./shared/timber-values.js": "./shared/timber-values.js?v=202612051658",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051658",
-    "./data/profiles.js": "./data/profiles.js?v=202612051658"
+    "./js/app.js": "./js/app.js?v=202612052225",
+    "./js/beam-core.js": "./js/beam-core.js?v=202612052225",
+    "./js/beam-line.js": "./js/beam-line.js?v=202612052225",
+    "./js/bemessung.js": "./js/bemessung.js?v=202612052225",
+    "./js/cursor-derive.js": "./js/cursor-derive.js?v=202612052225",
+    "./js/design-ui.js": "./js/design-ui.js?v=202612052225",
+    "./js/desktop-file.js": "./js/desktop-file.js?v=202612052225",
+    "./js/examples.js": "./js/examples.js?v=202612052225",
+    "./js/figure.js": "./js/figure.js?v=202612052225",
+    "./js/file-check.js": "./js/file-check.js?v=202612052225",
+    "./js/i18n-en.js": "./js/i18n-en.js?v=202612052225",
+    "./js/photo-task.js": "./js/photo-task.js?v=202612052225",
+    "./js/self-check.js": "./js/self-check.js?v=202612052225",
+    "./js/solution-continuous.js": "./js/solution-continuous.js?v=202612052225",
+    "./js/solution.js": "./js/solution.js?v=202612052225",
+    "./js/statik.js": "./js/statik.js?v=202612052225",
+    "./js/three-moment.js": "./js/three-moment.js?v=202612052225",
+    "./js/wide.js": "./js/wide.js?v=202612052225",
+    "./shared/beam-check.js": "./shared/beam-check.js?v=202612052225",
+    "./shared/beam-steps.js": "./shared/beam-steps.js?v=202612052225",
+    "./shared/column-check.js": "./shared/column-check.js?v=202612052225",
+    "./shared/column-steps.js": "./shared/column-steps.js?v=202612052225",
+    "./shared/design-form.js": "./shared/design-form.js?v=202612052225",
+    "./shared/design-terms.js": "./shared/design-terms.js?v=202612052225",
+    "./shared/diagrams.js": "./shared/diagrams.js?v=202612052225",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612052225",
+    "./shared/explain.js": "./shared/explain.js?v=202612052225",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612052225",
+    "./shared/flash.js": "./shared/flash.js?v=202612052225",
+    "./shared/format.js": "./shared/format.js?v=202612052225",
+    "./shared/header.js": "./shared/header.js?v=202612052225",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612052225",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612052225",
+    "./shared/photo-import.js": "./shared/photo-import.js?v=202612052225",
+    "./shared/section-svg.js": "./shared/section-svg.js?v=202612052225",
+    "./shared/self-check.js": "./shared/self-check.js?v=202612052225",
+    "./shared/sources.js": "./shared/sources.js?v=202612052225",
+    "./shared/span.js": "./shared/span.js?v=202612052225",
+    "./shared/steel-buckling.js": "./shared/steel-buckling.js?v=202612052225",
+    "./shared/steel-sections.js": "./shared/steel-sections.js?v=202612052225",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612052225",
+    "./shared/steps.js": "./shared/steps.js?v=202612052225",
+    "./shared/sw-update.js": "./shared/sw-update.js?v=202612052225",
+    "./shared/timber-values.js": "./shared/timber-values.js?v=202612052225",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612052225",
+    "./data/profiles.js": "./data/profiles.js?v=202612052225"
   }
 }
 </script>
-<link rel="modulepreload" href="js/design-ui.js?v=202612051658">
-<link rel="modulepreload" href="js/figure.js?v=202612051658">
-<link rel="modulepreload" href="js/beam-core.js?v=202612051658">
-<link rel="modulepreload" href="js/bemessung.js?v=202612051658">
-<link rel="modulepreload" href="shared/beam-steps.js?v=202612051658">
+<link rel="modulepreload" href="js/design-ui.js?v=202612052225">
+<link rel="modulepreload" href="js/figure.js?v=202612052225">
+<link rel="modulepreload" href="js/beam-core.js?v=202612052225">
+<link rel="modulepreload" href="js/bemessung.js?v=202612052225">
+<link rel="modulepreload" href="shared/beam-steps.js?v=202612052225">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612051658"></script>
+<script type="module" src="js/app.js?v=202612052225"></script>
 </head>
 <body>
-<header class="topbar">
+<a class="skip-link" href="#figure" data-skip="figure">Zur Skizze</a>
+<a class="skip-link" href="#solutionCard" data-skip="solutionCard">Zum Ergebnis</a>
+<!-- Kopfzeile wie in allen Apps (shared/header.js, Aussehen shared/app.css): Name und Knöpfe in einer Zeile, sobald
+     sie passen; am Handy stehen Neu, Link, Speichern, Öffnen, Aus Foto, Drucken, Sprache und Farbschema hinter „☰ Menü“ -->
+<header class="topbar" data-header>
   <div class="brand">
     <img class="logo" src="favicon.svg" alt="" width="45" height="36">
     <div>
       <h1 translate="no">Beam<span>Smith</span></h1>
-      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span>Durchlaufträger · Lagerkräfte, Schnittgrössen und Biegelinie mit Lösungsweg · <span class="credit" translate="no">© 2026 Jeremy Meile</span></p>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span>Durchlaufträger · Lagerkräfte, Schnittgrössen und Biegelinie mit Lösungsweg<span class="credit-sep"> · </span><span class="credit" translate="no">© 2026 Jeremy Meile</span></p>
     </div>
   </div>
-  <nav class="actions">
+  <nav class="actions" aria-label="Werkzeuge">
+    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="recentPicker newButton shareButton saveButton openButton photoButton printButton zoomControl langControl themeButton" title="Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema"><span aria-hidden="true">☰</span> Menü</button>
     <label class="example-picker"><span>Beispiel</span><select id="exampleSelect"></select></label>
     <label class="example-picker recent-picker" id="recentPicker" hidden title="Zuletzt bearbeitete Systeme (im Browser gespeichert)"><span>Zuletzt</span><select id="recentSelect"></select></label>
-    <button type="button" id="newButton">Neu</button>
+    <button type="button" id="newButton" class="hdr-menu-item" title="Neu: einfacher Träger als Ausgangspunkt – ↶ holt den bisherigen Stand zurück">Neu</button>
     <span class="history-buttons"><button type="button" id="undoButton" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>↶</button><button type="button" id="redoButton" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled>↷</button></span>
-    <button type="button" id="shareButton">Link kopieren</button>
-    <button type="button" id="saveButton">Speichern</button>
-    <button type="button" id="openButton">Öffnen</button>
+    <button type="button" id="shareButton" class="hdr-menu-item" title="Link mit dem ganzen System in die Zwischenablage kopieren"><span class="hdr-long">Link kopieren</span><span class="hdr-short">Link</span></button>
+    <button type="button" id="saveButton" class="hdr-menu-item" title="Als Datei speichern (.bmxj, auch für die Desktop-App)">Speichern</button>
+    <button type="button" id="openButton" class="hdr-menu-item" title="Gespeicherte Datei öffnen">Öffnen</button>
     <input type="file" id="fileInput" accept=".bmxj,.json,application/json" hidden>
-    <button type="button" id="photoButton" title="Aufgabe von einem Foto übernehmen (KI)" hidden>Aus Foto</button>
-    <button type="button" id="printButton">Drucken / PDF</button>
-    <button type="button" id="wideButton" class="wide-button" aria-pressed="false" title="Breitbild: Auflagerkräfte, Bemessung und Lösungsweg rechts neben der Skizze mit Querkraft, Moment und Biegelinie – Eingabe, Skizze und Lösungsweg nebeneinander (für breite Bildschirme)">▥ Breitbild</button>
-    <span id="zoomControl"></span>
-    <!-- Sprache und Farbschema bleiben zusammen (bricht die Zeile um, gehen beide in die nächste) -->
-    <span class="pref-group"><span id="langControl"></span>
-    <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel">◐ Auto</button></span>
+    <button type="button" id="photoButton" class="hdr-menu-item" title="Aufgabe von einem Foto übernehmen (KI)" hidden>Aus Foto</button>
+    <button type="button" id="printButton" class="hdr-menu-item" title="Drucken oder als PDF speichern"><span>Drucken</span><span class="hdr-wide"> / PDF</span></button>
+    <button type="button" id="wideButton" class="wide-button" aria-pressed="false" title="Breitbild: Eingabe, Skizze und Ergebnisse nebeneinander (für breite Bildschirme)"><span aria-hidden="true">▥</span> Breitbild</button>
+    <!-- Schriftgrösse, Sprache und Farbschema bleiben zusammen (rechtsbündig; bricht die Zeile um, gehen alle in die nächste) -->
+    <span class="pref-group"><span id="zoomControl"></span><span id="langControl" class="hdr-menu-item"></span>
+    <button type="button" id="themeButton" class="theme-button hdr-menu-item" title="Farbschema: automatisch, hell oder dunkel"><span aria-hidden="true">◐</span><span class="theme-word"> Auto</span></button></span>
   </nav>
 </header>
 <!-- Handy und Tablet: Sprungleiste zu den Abschnitten (shared/ui-prefs.js initJumpBar, CSS .jump-bar) -->
@@ -203,10 +218,10 @@
 
     <section class="card">
       <div class="card-head">
-        <h2>Auflager</h2>
+        <h2>Lager</h2>
         <button type="button" class="small" data-action="add-support">+ Lager</button>
       </div>
-      <p class="help">Beliebig viele Lager. Gelenk- und Rollenlager nehmen eine senkrechte Kraft auf, eine Einspannung (nur am Trägeranfang oder -ende) zusätzlich ein Moment. Mehr Lager als nötig: Durchlaufträger, statisch unbestimmt.</p>
+      <p class="help">Beliebig viele Lager. Ein Festlager (Gelenklager) nimmt eine senkrechte und eine waagrechte Kraft auf, ein Loslager (Rollenlager) nur eine senkrechte, eine Einspannung (nur am Trägeranfang oder -ende) beide Kräfte und ein Moment. Mehr Lager als nötig: Durchlaufträger, statisch unbestimmt.</p>
       <table class="grid" id="supportTable"></table>
       <ul class="issues" id="supportIssues" aria-live="polite"></ul>
     </section>
@@ -247,7 +262,7 @@
          (css/beamsmith.css, js/wide.js) -->
     <div class="figure-col">
     <section class="card" id="figureCard">
-      <div class="card-head"><h2>System und Auflagerreaktionen</h2></div>
+      <div class="card-head"><h2>System und Lagerkräfte</h2></div>
       <div id="photoRef" class="photo-ref" hidden>
         <div class="photo-ref-head">
           <button type="button" class="photo-ref-toggle" id="photoRefToggle" aria-expanded="true" aria-controls="photoRefImg">Originalfoto <span aria-hidden="true">▾</span></button>
@@ -258,7 +273,7 @@
       </div>
       <div class="figure-tools">
         <label class="check"><input type="checkbox" id="snapCheck" checked> Einrasten</label>
-        <label class="check"><input type="checkbox" id="gridCheck"> Raster anzeigen</label>
+        <label class="check"><input type="checkbox" id="gridCheck"> Raster</label>
         <label class="check" title="Bei gewählter Last Hebelarm und Drehsinn zum Drehpunkt zeigen"><input type="checkbox" id="leverCheck" checked> Hebelarm</label>
         <label class="check" title="Skizze nach Längen- und Kräftemassstab zeichnen, Werte in cm fürs Blatt"><input type="checkbox" id="scaleCheck"> Massstab</label>
         <details class="view-menu" id="viewMenu">
@@ -283,12 +298,37 @@
             <label class="check"><input type="checkbox" id="exportDiagrams" checked> mit Querkraft, Moment und Biegelinie</label>
           </div>
         </details>
-        <span id="selectionHint" class="selection-hint is-hidden">Masse nur für die Auswahl · blaues Mass anklicken zum Ändern · Esc zeigt alle</span>
+        <span id="selectionHint" class="selection-hint is-hidden"><span class="for-mouse">Masse nur für die Auswahl · blaues Mass anklicken zum Ändern · Esc zeigt alle</span><span class="for-touch">Masse nur für die Auswahl · daneben tippen zeigt alle</span></span>
       </div>
       <details class="drag-help"><summary>Bedienung: ziehen, wählen, Tasten</summary>
-      <p class="drag-hint">Lager, Lasten, Streckenlasten und das Trägerende mit der Maus oder dem Finger ziehen. Alt: ohne Einrasten, Pfeiltasten: Auswahl um einen Rasterschritt verschieben, Entf: Auswahl löschen, Esc bricht ab. Ein Klick wählt ein Element aus (Strg+Klick: mehrere), die Masse zeigen dann nur noch die Auswahl. Mit der Tastatur: Tab bis in die Skizze, dann wählt Tab nacheinander Lager, Lasten und Trägerende. Strg+Z macht rückgängig, Strg+Y wiederholt. Fährt man im Lösungsweg mit der Maus über ein Glied einer Gleichung (auf dem Handy: antippen), zeigt die Skizze die Last und ihren Hebelarm. Mit „Massstab“ zeichnet die Skizze nach Längen- und Kräftemassstab (Werte in cm fürs Blatt).</p>
+      <!-- Bedienhinweise als kurze Liste (Prüfrunde 2, X-21): Maus und Tastatur nicht am Handy, Handy nur mit Touch -->
+      <div class="help-groups">
+        <div class="help-group help-mouse"><h3 class="help-title">Maus</h3><ul>
+          <li>Lager, Lasten, Streckenlasten und Trägerende ziehen; ein Lager nach oben oder unten wird Hänger bzw. Stütze</li>
+          <li>Klick wählt ein Element, die Masse zeigen dann nur die Auswahl; Strg+Klick: mehrere</li>
+          <li>Blaues Mass anklicken: Wert ändern</li>
+          <li>Beim Ziehen: Alt ohne Einrasten, Umschalttaste nur waagrecht oder senkrecht</li>
+          <li>Über ein Glied einer Gleichung im Lösungsweg fahren: Die Skizze zeigt Last und Hebelarm</li>
+        </ul></div>
+        <div class="help-group help-keys"><h3 class="help-title">Tastatur</h3><ul>
+          <li>Tab bis in die Skizze, dann wählt Tab nacheinander Lager, Lasten und Trägerende</li>
+          <li>Pfeiltasten: Auswahl verschieben, mit Umschalttaste in grossen Schritten</li>
+          <li>Entf: Auswahl löschen</li>
+          <li>Esc: Auswahl aufheben (beim Ziehen: zurück an die alte Stelle)</li>
+          <li>Strg+Z / Strg+Y: rückgängig / wiederholen</li>
+        </ul></div>
+        <div class="help-group help-touch"><h3 class="help-title">Handy</h3><ul>
+          <li>Antippen wählt ein Element, die Masse zeigen dann nur die Auswahl; daneben tippen zeigt wieder alle</li>
+          <li>Waagrecht ziehen verschiebt; ein Wisch nach oben oder unten rollt nur die Seite</li>
+          <li>Lager anheben oder absenken (Hänger, Stütze): lange drücken, dann ziehen – oder Feld z in der Karte „Lager“</li>
+          <li>Blaues Mass antippen: Wert ändern</li>
+          <li>Glied einer Gleichung im Lösungsweg antippen: Die Skizze zeigt Last und Hebelarm</li>
+        </ul></div>
+      </div>
+      <p class="drag-hint">Mit „Massstab“ zeichnet die Skizze nach Längen- und Kräftemassstab (Werte in cm fürs Blatt).</p>
       </details>
       <div id="figure" class="figure-box" tabindex="0" role="group" aria-label="Skizze: Tab wählt Lager, Lasten und Trägerende, Pfeiltasten verschieben, Entf löscht, Esc hebt die Auswahl auf"></div>
+      <div id="figureStatus" class="visually-hidden" aria-live="polite"></div>
     </section>
     <section class="card" id="diagramCard">
       <div class="card-head"><h2>Querkraft, Moment und Biegelinie</h2>
@@ -305,7 +345,7 @@
     </section>
     </div>
     <!-- Breitbild: Griff zwischen Skizze und Ergebnissen (js/wide.js); ziehen, Pfeiltasten, Pos1 oder Doppelklick = zurück -->
-    <div class="wide-split" id="wideSplit" role="separator" aria-orientation="vertical" tabindex="0" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" aria-label="Grenze zwischen Skizze und Ergebnissen verschieben" title="Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Pos1 oder Doppelklick: zurücksetzen"><span class="wide-split-grip" aria-hidden="true"><svg viewBox="0 0 10 24" width="10" height="24"><g fill="currentColor"><circle cx="2.6" cy="3.5" r="1.7"/><circle cx="7.4" cy="3.5" r="1.7"/><circle cx="2.6" cy="12" r="1.7"/><circle cx="7.4" cy="12" r="1.7"/><circle cx="2.6" cy="20.5" r="1.7"/><circle cx="7.4" cy="20.5" r="1.7"/></g></svg></span></div>
+    <div class="wide-split" id="wideSplit" role="separator" aria-orientation="vertical" tabindex="0" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" aria-label="Grenze zwischen Skizze und Ergebnissen verschieben" title="Grenze verschieben – Pfeiltasten; Pos1 oder Doppelklick: zurücksetzen"><span class="wide-split-grip" aria-hidden="true"><svg viewBox="0 0 10 24" width="10" height="24"><g fill="currentColor"><circle cx="2.6" cy="3.5" r="1.7"/><circle cx="7.4" cy="3.5" r="1.7"/><circle cx="2.6" cy="12" r="1.7"/><circle cx="7.4" cy="12" r="1.7"/><circle cx="2.6" cy="20.5" r="1.7"/><circle cx="7.4" cy="20.5" r="1.7"/></g></svg></span></div>
     <section class="card" id="scaleCard" hidden>
       <div class="card-head"><h2>Zeichnen im Massstab</h2></div>
       <p class="help">Für die Zeichnung auf dem Blatt: Längen, Kräfte und Momente in Zentimeter umgerechnet. Massstäbe wie in der Aufgabe einstellen oder den Vorschlag übernehmen (passt auf ein A4-Blatt).</p>
@@ -331,7 +371,7 @@
           <button type="button" role="tab" data-tab="column" aria-controls="designForm">Stütze</button>
         </div>
       </div>
-      <p class="help d-help">Träger: M, V und die Biegelinie kommen aus dem System oben, gerechnet wie im Unterricht (wie StatiCulator Web). Stütze wie der Stützenfinder der Desktop-App, mit der Auflagerkraft eines Lagers als Normalkraft. Die Rechnung steht unten im Lösungsweg.</p>
+      <p class="help d-help">Träger: M, V und die Biegelinie kommen aus dem System oben, gerechnet wie im Unterricht (wie StatiCulator Web). Stütze wie der Stützenfinder der Desktop-App, mit der Lagerkraft eines Lagers als Normalkraft. Die Rechnung steht unten im Lösungsweg.</p>
       <div id="designForm" class="d-form" role="tabpanel"></div>
       <div id="designResult" class="d-result"></div>
     </section>
@@ -352,7 +392,7 @@
           <p id="selfCheckSummary" class="self-check-summary" role="status"></p>
         </div>
       </details>
-      <h3 class="sol-part" id="staticsPart" hidden>Auflagerreaktionen und Schnittgrössen</h3>
+      <h3 class="sol-part" id="staticsPart" hidden>Lagerkräfte und Schnittgrössen</h3>
       <div id="solution"></div>
       <div id="designSteps" class="d-steps"></div>
     </section>
@@ -362,7 +402,7 @@
 <footer class="footer">
   <p class="footer-credit" translate="no">© 2026 Jeremy Meile · BeamSmith</p>
   <p>Balken nach Bernoulli mit konstantem EI, gerechnet mit dem Übertragungsverfahren der BeamSmith-Desktop-App; Lösungsweg mit Gleichgewicht bzw. Dreimomentengleichung. Querkraft, Moment und Biegelinie positiv unten. Lern- und Auswahlhilfe ohne Gewähr – Ergebnisse bitte selbst prüfen.</p>
-  <p data-t><a href="tests.html">Selbsttest: Rechenkern gegen die Referenzwerte der Desktop-App</a> · Formeln mit <a href="https://katex.org" rel="noopener">KaTeX</a> (MIT-Lizenz) · Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</p>
+  <p data-t><a href="tests.html">Selbsttest</a>: Rechenkern gegen die Referenzwerte der Desktop-App · Formeln mit <a href="https://katex.org" rel="noopener">KaTeX</a> (MIT-Lizenz) · Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</p>
 </footer>
 <div id="toast" class="toast" role="status" hidden></div>
 <dialog id="photoDialog" class="photo-dialog" aria-labelledby="photoTitle">
@@ -386,11 +426,10 @@
 <div id="termTip" class="term-tip" role="tooltip" hidden></div>
 <div id="figurePeek" class="figure-peek" aria-hidden="true" hidden></div>
 <div id="derivePanel" class="derive-panel" aria-hidden="true" hidden></div>
-<!-- Nur auf der Website (lokal stört es beim Entwickeln): Offline-Speicher (sw.js) und
-     Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies) -->
+<!-- Nur auf der Website: Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies). Den Offline-Speicher
+     (sw.js) meldet js/app.js über shared/sw-update.js an, ebenfalls nur auf der Website. -->
 <script>
   if (location.hostname === 'oroxzy.github.io') {
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
     const beacon = document.createElement('script');
     beacon.type = 'module';
     beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';

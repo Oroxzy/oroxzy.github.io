@@ -6,21 +6,23 @@ import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams, renderDeflection } from '../shared/diagrams.js';
 import { buildBeamLine, lineDeflectionAt, lineMarks } from './beam-line.js';
-import { renderSolution, renderMessages } from './solution.js';
-import { EXAMPLES, exampleById, emptyModel, deletionPlan } from './examples.js';
-import { parseNumber, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
+import { renderSolution, renderMessages, hasLoads } from './solution.js';
+import { EXAMPLES, EXAMPLE_GROUPS, exampleById, emptyModel, deletionPlan } from './examples.js';
+import { parseNumber, readNumber, numberIssue, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
 import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, designBeamLine } from './design-ui.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
-import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
+import { initZoom, initModeSwitch, initJumpBar, initTheme } from '../shared/ui-prefs.js';
+import { initHeader } from '../shared/header.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
 import { initPhotoImport, resetImport } from '../shared/photo-import.js';
 import { PHOTO_APP, isPhotoTask, photoTaskModel } from './photo-task.js';
 import { exportImage } from '../shared/export-image.js';
-import { flash, flashFigure, changedItems } from '../shared/flash.js';
+import { flash, flashFigure, changedItems, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { shearDerivation, momentDerivation, shearAreas, deflectionDerivation } from './cursor-derive.js';
 import { initI18n, initLangSwitch, t, t_, tr, locale } from '../shared/i18n.js';
 import { initWide, outsideWide, wideFigureColumn } from './wide.js';
+import { initServiceWorker } from '../shared/sw-update.js';
 
 // Sprache vor allem anderen: Englisch lädt die Wörterbücher nach (Deutsch lädt nichts zusätzlich)
 await initI18n(() => Promise.all([import('../shared/i18n-en.js'), import('./i18n-en.js')]));
@@ -187,9 +189,48 @@ function hasExampleTitle(model, exampleId) {
   return !!example && (model.title || '').trim() === t(example.title);
 }
 
+// Zwei Tabs (BS2-5): Kein Tab überschreibt still die Arbeit eines anderen. Der gespeicherte Stand trägt die Kennung
+// seines Tabs; stammt er beim Speichern von einem anderen Tab, kommt er vorher unter „Zuletzt“. Jeder Tab hält
+// seinen Stand zusätzlich in sessionStorage und nimmt ihn beim Neuladen (ein neuer Tab nimmt den zuletzt gespeicherten).
+const TAB_KEY = 'beamsmith-tab';
+const TAB_MODEL_KEY = 'beamsmith-web-model-tab';
+const TAB_ID = (() => {
+  try {
+    const known = sessionStorage.getItem(TAB_KEY);
+    if (known) return known;
+    const id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    sessionStorage.setItem(TAB_KEY, id);
+    return id;
+  } catch (error) {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  }
+})();
+
+// Stand eines anderen Tabs unter „Zuletzt“ legen (true, wenn er dort neu bzw. wieder oben steht). Je Tab ein Eintrag:
+// Tippt der andere Tab weiter, ersetzt sein neuer Stand den vorigen (sonst füllte jeder Tastendruck die Liste).
+const foreignKeys = new Map();
+function rememberForeign(raw) {
+  try {
+    const stored = JSON.parse(raw || 'null');
+    if (!stored || !stored.model || !stored.tab || stored.tab === TAB_ID) return false;
+    // derselbe Stand wie hier (z. B. der andere Tab hat ihn nur geladen): nichts zu merken
+    const model = sanitizeModel(stored.model);
+    const key = systemKey(model);
+    if (key === systemKey(state.model)) return false;
+    const kept = rememberModel(model, typeof stored.exampleId === 'string' ? stored.exampleId : '', foreignKeys.get(stored.tab));
+    if (kept) foreignKeys.set(stored.tab, key);
+    return kept;
+  } catch (error) {
+    return false;
+  }
+}
+
 function storeModel() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ model: state.model, decimals: state.decimals, exampleId: state.exampleId, exampleTitle: hasExampleTitle(state.model, state.exampleId), view: state.view }));
+    rememberForeign(localStorage.getItem(STORAGE_KEY));
+    const payload = JSON.stringify({ model: state.model, decimals: state.decimals, exampleId: state.exampleId, exampleTitle: hasExampleTitle(state.model, state.exampleId), view: state.view, tab: TAB_ID });
+    localStorage.setItem(STORAGE_KEY, payload);
+    try { sessionStorage.setItem(TAB_MODEL_KEY, payload); } catch (error) { /* ohne Sitzungsspeicher */ }
   } catch (error) {
     // Privater Modus oder voller Speicher: Ohne Zwischenspeicher weiterarbeiten.
   }
@@ -227,7 +268,10 @@ function restoreSettings(stored) {
 function initialModel() {
   let stored = null;
   try {
-    stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    // derselbe Tab neu geladen: sein eigener Stand (auch wenn ein anderer Tab inzwischen gespeichert hat)
+    let own = null;
+    try { own = sessionStorage.getItem(TAB_MODEL_KEY); } catch (error) { own = null; }
+    stored = JSON.parse(own || localStorage.getItem(STORAGE_KEY) || 'null');
   } catch (error) {
     stored = null;
   }
@@ -271,6 +315,37 @@ function initialModel() {
 
 // ---------- Eingabetabellen ----------
 
+// aria-invalid folgt der Klasse „invalid“ (rot markierte Felder), in der ganzen App, auch in den Bausteinen aus
+// shared/ und der Bemessung (Abschnitt 3 der Prüfrunde 2): Screenreader melden das Feld dann als ungültig.
+// Entfernt wird nur, was von hier kommt (data-aria-invalid): „Eigene Lösung prüfen“ setzt es selbst.
+function syncInvalid(element) {
+  if (element.classList.contains('invalid')) {
+    element.setAttribute('aria-invalid', 'true');
+    element.dataset.ariaInvalid = 'class';
+  } else if (element.dataset.ariaInvalid === 'class') {
+    element.removeAttribute('aria-invalid');
+    delete element.dataset.ariaInvalid;
+  }
+}
+function watchInvalid() {
+  const fields = 'input, select, textarea';
+  document.querySelectorAll(fields).forEach(syncInvalid);
+  new MutationObserver((records) => {
+    for (const record of records) {
+      if (record.type === 'attributes') {
+        if (record.target.matches(fields)) syncInvalid(record.target);
+        continue;
+      }
+      for (const node of record.addedNodes) {
+        // Skizze und Flächen (SVG) enthalten keine Felder
+        if (node.nodeType !== 1 || node instanceof SVGElement) continue;
+        if (node.matches(fields)) syncInvalid(node);
+        node.querySelectorAll('input.invalid, select.invalid, textarea.invalid').forEach(syncInvalid);
+      }
+    }
+  }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+}
+
 function input(field, value, attrs = '') {
   return `<input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-field="${field}" value="${escapeHtml(plain(value))}" ${attrs}>`;
 }
@@ -281,13 +356,13 @@ function renderBeamTable() {
   const L = state.model.axis[1].x;
   const gTitle = t('Eigengewicht als Gleichlast über die ganze Länge (kN/m); mit einem Profil aus der Bemessung kommt es aus der Profiltabelle');
   $('beamTable').innerHTML = `<tbody>
-      <tr data-index="1"><td class="label strong">L</td><td><label class="cell"><span>m</span>${input('L', L, `aria-label="${t('Trägerlänge in m')}"`)}</label></td>
-        <td class="label">E</td><td><label class="cell"><span>N/mm²</span>${input('E', beam.E, `aria-label="${t('Elastizitätsmodul in N/mm²')}"`)}</label></td></tr>
-      <tr data-index="section"><td class="label strong">I</td><td><label class="cell"><span>cm⁴</span>${input('I', beam.I, `aria-label="${t('Trägheitsmoment in cm⁴')}"`)}</label></td>
-        <td class="label">A</td><td><label class="cell"><span>cm²</span>${input('A', beam.A, `aria-label="${t('Querschnittsfläche in cm²')}"`)}</label></td></tr>
-      <tr data-index="selfweight"><td class="label" colspan="2"><label class="check self-weight" title="${gTitle}"><input type="checkbox" data-field="selfWeight"${beam.selfWeight ? ' checked' : ''}> ${t('Eigengewicht g')}</label></td>
-        <td colspan="2"><label class="cell" title="${gTitle}"><span>kN/m</span>${input('g', beam.g, `placeholder="0" aria-label="${t('Eigengewicht in kN/m')}"${beam.selfWeight ? '' : ' disabled'}`)}</label></td></tr>
-      ${beam.profile ? `<tr data-index="profile"><td class="label">${t('Profil')}</td><td colspan="3" class="profile-name">${escapeHtml(beam.profile)} <button type="button" class="icon" data-action="clear-profile" title="${t('Profilbindung lösen (Werte bleiben)')}" aria-label="${t('Profilbindung lösen')}">✕</button></td></tr>` : ''}
+      <tr data-index="1"><td class="label strong">L</td><td><label class="cell unit-after">${input('L', L, `aria-label="${t('Trägerlänge in m')}"`)}<span>m</span></label></td>
+        <td class="label strong">E</td><td><label class="cell unit-after">${input('E', beam.E, `aria-label="${t('Elastizitätsmodul in N/mm²')}"`)}<span>N/mm²</span></label></td></tr>
+      <tr data-index="section"><td class="label strong">I</td><td><label class="cell unit-after">${input('I', beam.I, `aria-label="${t('Trägheitsmoment in cm⁴')}"`)}<span>cm⁴</span></label></td>
+        <td class="label strong">A</td><td><label class="cell unit-after">${input('A', beam.A, `aria-label="${t('Querschnittsfläche in cm²')}"`)}<span>cm²</span></label></td></tr>
+      <tr data-index="selfweight"><td class="label" colspan="3"><label class="check self-weight" title="${gTitle}"><input type="checkbox" data-field="selfWeight"${beam.selfWeight ? ' checked' : ''}> ${t('Eigengewicht g')}</label></td>
+        <td><label class="cell unit-after" title="${gTitle}">${input('g', beam.g, `placeholder="0" aria-label="${t('Eigengewicht in kN/m')}"${beam.selfWeight ? '' : ' disabled'}`)}<span>kN/m</span></label></td></tr>
+      ${beam.profile ? `<tr data-index="profile"><td class="label">${t('Profil')}</td><td colspan="3" class="profile-name">${escapeHtml(beam.profile.replace(/^(\d+)x /, '$1× '))} <button type="button" class="icon" data-action="clear-profile" title="${t('Profilbindung lösen (Werte bleiben)')}" aria-label="${t('Profilbindung lösen')}">✕</button></td></tr>` : ''}
     </tbody>`;
 }
 
@@ -307,7 +382,7 @@ function renderSupportTable() {
   $('supportTable').innerHTML = rows.length ? `<tbody>${rows.join('')}</tbody>` : `<tbody><tr><td class="empty">${t('Noch keine Lager.')}</td></tr></tbody>`;
 }
 
-// Drehpunkt wählbar nur beim Träger auf zwei Lagern (Gelenk- und Rollenlager): dort ΣM um einen Lagerpunkt
+// Drehpunkt wählbar nur beim Träger auf zwei Lagern (Fest- und Loslager): dort ΣM um einen Lagerpunkt
 function pivotRelevant(model = state.model) {
   return model.supports.length === 2 && model.supports.every((s) => s.type !== 'einspannung');
 }
@@ -350,7 +425,7 @@ function renderLoadTable() {
       ? `<td><label class="cell"><span>${t('von')}</span>${input('x1', l.x1, `aria-label="${tr`${escapeHtml(labels[i])}: von x in m`}"`)}</label></td><td><label class="cell"><span>${t('bis')}</span>${input('x2', l.x2, `aria-label="${tr`${escapeHtml(labels[i])}: bis x in m`}"`)}</label></td>`
       : `<td><label class="cell"><span>x</span>${input('x', l.x, `aria-label="${tr`${escapeHtml(labels[i])}: x in m`}"`)}</label></td><td></td>`;
     return `<tr data-index="${i}" class="${isQ ? 'is-q' : 'is-f'}">
-      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(l.name || '')}" placeholder="${escapeHtml(auto[i])}" maxlength="12" autocomplete="off" spellcheck="false" aria-label="${tr`Name der Last ${escapeHtml(auto[i])}`}" title="${tr`Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer: ${escapeHtml(auto[i])}`}"></td>
+      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(l.name || '')}" placeholder="${escapeHtml(auto[i])}" maxlength="20" autocomplete="off" spellcheck="false" aria-label="${tr`Name der Last ${escapeHtml(auto[i])}`}" title="${l.name ? `${escapeHtml(l.name)}&#10;` : ''}${tr`Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer: ${escapeHtml(auto[i])}`}"></td>
       <td class="dir"><select data-field="dir" title="${t('Richtung')}" aria-label="${tr`Richtung ${escapeHtml(labels[i])}`}">${options}</select></td>
       ${isQ
     ? `<td><div class="cell q-values" title="${t('Wert am Anfang („von“) und am Ende („bis“). Ende leer = gleichmässig, anderer Wert = Trapezlast, 0 = Dreieckslast')}"><span>kN/m</span>${input('value', l.value, `aria-label="${tr`Wert am Anfang von ${escapeHtml(labels[i])}`}"`)}<span class="q-to" aria-hidden="true">→</span>${input('value2', l.value2, `placeholder="=" aria-label="${tr`Wert am Ende von ${escapeHtml(labels[i])} (leer = gleichmässig)`}"`)}</div></td>`
@@ -659,6 +734,17 @@ function stepHistory(back) {
 
 const ISSUE_TABLES = { beam: 'beamTable', support: 'supportTable', load: 'loadTable' };
 
+// Einheit eines Zahlenfelds der Tabellen: Lage und Länge in m, Kraft in kN, Streckenlast in kN/m, Querschnitt wie
+// angeschrieben. Ein Wert mit dieser Einheit („6.5 m“, „12 kN“) gilt, eine Länge in mm oder cm wird umgerechnet, eine
+// andere Einheit gemeldet (BS2-15, wie StatiCulator SC2-13).
+const BEAM_UNITS = { L: 'm', E: 'N/mm²', I: 'cm⁴', A: 'cm²', g: 'kN/m' };
+function fieldUnit(table, field, index) {
+  if (table === 'beam' || table === 'beamTable') return BEAM_UNITS[field] || 'm';
+  if (field !== 'value' && field !== 'value2') return 'm';
+  const load = table === 'load' || table === 'loadTable' ? state.model.loads[index] : null;
+  return load && load.kind === 'q' ? 'kN/m' : 'kN';
+}
+
 function checkInputs(model) {
   const issues = [];
   const add = (level, table, index, field, text) => issues.push({ level, table, index, field, text });
@@ -674,7 +760,7 @@ function checkInputs(model) {
   // Träger: Länge und Querschnitt (Zeile 1 = Länge und E, die anderen Felder über ihr data-field). Eine getippte 0 oder
   // negative Länge steht im Modell als ungültig (NaN, damit nichts ans Trägerende rückt): Meldung nach dem Feld
   const lengthField = typeof document !== 'undefined' ? document.querySelector('#beamTable input[data-field="L"]') : null;
-  const typedL = lengthField ? parseNumber(lengthField.value) : null;
+  const typedL = lengthField ? parseNumber(lengthField.value, 'm') : null;
   if (!validL) add('error', 'beam', 1, 'L', tr`Trägerlänge L ${num(L) || Number.isFinite(typedL) ? notPositive() : missing(L)}.`);
   // Tippfehler in der Einheit (mm statt m): gerechnet wird trotzdem, aber mit einem Hinweis
   else if (L > MAX_PLAUSIBLE_LENGTH) add('warn', 'beam', 1, 'L', tr`Trägerlänge L = ${plain(L)} m ist aussergewöhnlich lang (mehr als ${MAX_PLAUSIBLE_LENGTH} m). Stimmt die Einheit (Meter)?`);
@@ -706,7 +792,7 @@ function checkInputs(model) {
       const b = placed[k];
       const gap = b.s.x - a.s.x;
       if (gap >= 1e-6 && gap < Math.min(L / 1000, 0.05)) {
-        add('warn', 'support', b.i, 'x', tr`Lager ${a.s.name} und ${b.s.name} liegen fast aufeinander (${plain(Math.round(gap * 1e6) / 1e6)} m auseinander): Die Auflagerkräfte werden dadurch sehr gross. Stimmt die Lage?`);
+        add('warn', 'support', b.i, 'x', tr`Lager ${a.s.name} und ${b.s.name} liegen fast aufeinander (${plain(Math.round(gap * 1e6) / 1e6)} m auseinander): Die Lagerkräfte werden dadurch sehr gross. Stimmt die Lage?`);
         add('warn', 'support', a.i, 'x', null);
       }
     }
@@ -716,7 +802,7 @@ function checkInputs(model) {
   }
   const rollers = model.supports.filter((s) => s.type === 'rolle').length;
   if (model.supports.length >= 2 && rollers === model.supports.length) {
-    add('warn', 'support', 0, 'type', t('Nur Rollenlager: Für senkrechte Lasten geht die Rechnung, waagrecht wäre das System aber verschieblich. Üblich ist ein Gelenklager.'));
+    add('warn', 'support', 0, 'type', t('Nur Loslager: Für senkrechte Lasten geht die Rechnung, waagrecht wäre das System aber verschieblich. Üblich ist ein Festlager.'));
   }
 
   // Lasten
@@ -750,13 +836,31 @@ function checkInputs(model) {
 }
 
 // Markiert die betroffenen Felder (rot/orange, Tooltip) und listet die Meldungen unter der Tabelle.
+// Wie StatiCulator: das Feld zeigt auf seine Meldung (aria-describedby), eine falsche Einheit steht in der Meldung.
 function showInputIssues(issues) {
-  document.querySelectorAll('.inputs [data-field].invalid, .inputs [data-field].warn').forEach((field) => {
+  document.querySelectorAll('.inputs [data-field].invalid, .inputs [data-field].warn, .inputs [data-field][aria-describedby]').forEach((field) => {
     field.classList.remove('invalid', 'warn');
+    field.removeAttribute('aria-describedby');
     if (field.dataset.baseTitle !== undefined) field.title = field.dataset.baseTitle;
   });
   document.querySelectorAll('.inputs tr.has-error, .inputs tr.has-warn').forEach((row) => row.classList.remove('has-error', 'has-warn'));
+  // Meldung ohne eigenen Text (weiteres Feld zur selben Meldung): das Feld zeigt auf die Meldung davor in derselben
+  // Tabelle
+  const lastText = {};
+  // Steht im Feld eine Zahl mit falscher Einheit, sagt die Meldung das dazu: „Lager B: x ist keine gültige Zahl
+  // (Einheit passt nicht: erwartet m).“ (numberIssue, shared/format.js)
+  const shown = new Map();
   for (const issue of issues) {
+    if (!issue.text || issue.level !== 'error') continue;
+    const row = document.querySelector(`#${ISSUE_TABLES[issue.table]} tr[data-index="${issue.index}"]`);
+    const field = row && row.querySelector(`input[data-field="${issue.field}"]`);
+    const unit = fieldUnit(issue.table, issue.field, issue.index);
+    if (field && readNumber(field.value, unit).issue === 'unit') shown.set(issue, `${issue.text.replace(/\.$/, '')} (${numberIssue(field.value, unit)}).`);
+  }
+  const textOf = (issue) => shown.get(issue) || issue.text;
+  for (const issue of issues) {
+    if (issue.text) lastText[issue.table] = issueId(issue);
+    const describedBy = issue.text ? issueId(issue) : lastText[issue.table];
     const row = document.querySelector(`#${ISSUE_TABLES[issue.table]} tr[data-index="${issue.index}"]`);
     const field = row && row.querySelector(`[data-field="${issue.field}"]`);
     if (!field) continue;
@@ -764,16 +868,23 @@ function showInputIssues(issues) {
     if (error) field.classList.remove('warn');
     if (error || !field.classList.contains('invalid')) field.classList.add(error ? 'invalid' : 'warn');
     row.classList.add(error ? 'has-error' : 'has-warn');
+    // Bildschirmleser lesen die Meldung unter der Tabelle beim Feld vor
+    if (describedBy && !field.hasAttribute('aria-describedby')) field.setAttribute('aria-describedby', describedBy);
     if (field.dataset.baseTitle === undefined) field.dataset.baseTitle = field.title || '';
-    if (issue.text) field.title = issue.text;
+    if (issue.text) field.title = textOf(issue);
   }
   document.querySelectorAll('.inputs tr.has-error.has-warn').forEach((row) => row.classList.remove('has-warn'));
   for (const [table, listId] of [['beam', 'beamIssues'], ['support', 'supportIssues'], ['load', 'loadIssues']]) {
     const items = issues
       .filter((issue) => issue.table === table && issue.text)
-      .map((issue) => `<li class="${issue.level}"><button type="button" data-goto="${table}:${issue.index}:${issue.field}">${escapeHtml(issue.text)}</button></li>`);
+      .map((issue) => `<li class="${issue.level}" id="${issueId(issue)}"><button type="button" data-goto="${table}:${issue.index}:${issue.field}">${escapeHtml(textOf(issue))}</button></li>`);
     setHtml($(listId), items.join(''));
   }
+}
+
+// Kennung der Meldung unter der Tabelle (aria-describedby des Felds)
+function issueId(issue) {
+  return `issue-${issue.table}-${issue.index}-${issue.field}`;
 }
 
 // Klick auf eine Meldung: zum Feld springen und es auswählen
@@ -791,6 +902,9 @@ function gotoIssue(target) {
 // Papier nicht verkleinert werden (sonst würde die Bildschirmbreite aufs Blatt gestaucht)
 const PRINT_WIDTH = 700;
 let printing = false;
+// Breite für „Bild speichern“ (shared/export-image.js, EXPORT_WIDTH): solange gesetzt, zeichnen Skizze und Flächen
+// in dieser Breite und mit Schriftfaktor 1 – das Bild ist am Handy, am Desktop und im Breitbild gleich (BS2-4)
+let exportWidth = 0;
 
 // Nur die Zeichnungen neu (Skizze, V-/M-Fläche, Biegelinie), ohne Speichern und Rückgängig-Schritt
 function redrawDrawings() {
@@ -801,10 +915,11 @@ function redrawDrawings() {
   updateDesign();
 }
 
-// Querkraft, Moment und Biegelinie (die Biegelinie gehört in BeamSmith immer zum System)
+// Querkraft, Moment und Biegelinie (die Biegelinie gehört in BeamSmith immer zum System). Ohne Lasten keine Flächen
+// (wie StatiCulator SC2-21: leere Diagramme wären nur Nullen); der Lösungsweg sagt dann, wie es weitergeht
 function drawDiagrams() {
   const { result, forces } = state.last;
-  if (forces && forces.ok) {
+  if (forces && forces.ok && hasLoads(result)) {
     setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals, { textScale: figureTextScale() }));
     $('diagramCard').hidden = false;
   } else {
@@ -879,13 +994,14 @@ function figureInner() {
 
 function figureWidth() {
   if (printing) return PRINT_WIDTH;
+  if (exportWidth) return exportWidth;
   return Math.round(Math.min(1600, Math.max(440, figureInner() || 1000)));
 }
 
 // Am Handy ist die Skizze schmaler als ihre Mindestbreite (440) und wird verkleinert gezeigt: Beschriftungen um
 // denselben Faktor grösser setzen, damit Masszahlen und Werte lesbar bleiben (mindestens rund 10 px)
 function figureTextScale() {
-  if (printing) return 1;
+  if (printing || exportWidth) return 1;
   const inner = figureInner();
   return inner > 0 && inner < 440 ? 440 / inner : 1;
 }
@@ -1042,7 +1158,7 @@ function expandRefs(refs) {
   const out = new Set(refs.filter(Boolean));
   for (const ref of refs) {
     if (!ref || !ref.startsWith('A:')) continue;
-    const element = $('figure').querySelector(`[data-ref="${ref}"]`);
+    const element = $('figure').querySelector(`[data-ref="${ref}"]:not(.touch-hit)`);
     const ends = element && element.getAttribute('data-ends');
     if (ends) ends.split(',').forEach((end) => out.add(end));
   }
@@ -1052,7 +1168,7 @@ function expandRefs(refs) {
 // Umgebendes Rechteck aller Teile eines Elements (Form, Pfeile, Beschriftungen).
 function refBox(svg, ref) {
   let box = null;
-  svg.querySelectorAll(`[data-ref="${ref}"]`).forEach((element) => {
+  svg.querySelectorAll(`[data-ref="${ref}"]:not(.touch-hit)`).forEach((element) => {
     const b = element.getBBox();
     if (!b.width && !b.height) return;
     box = box
@@ -1067,7 +1183,7 @@ function dragKey(ref) {
   const [kind, index] = String(ref).split(':');
   if (kind === 'S' || kind === 'P') return ref;
   if (kind === 'A') {
-    const element = $('figure').querySelector(`[data-ref="${ref}"]`);
+    const element = $('figure').querySelector(`[data-ref="${ref}"]:not(.touch-hit)`);
     const ends = element ? (element.getAttribute('data-ends') || '').split(',').map((e) => e.split(':')[1]) : [];
     return ends.length === 2 ? `Am:${ends[0]}:${ends[1]}` : null;
   }
@@ -1092,6 +1208,44 @@ function drawSelectionHits(svg) {
     const pad = 4;
     Object.entries({ x: box.x1 - pad, y: box.y1 - pad, width: box.x2 - box.x1 + 2 * pad, height: box.y2 - box.y1 + 2 * pad, fill: 'transparent', class: 'sel-hit', 'data-hit-ref': ref })
       .forEach(([key, value]) => rect.setAttribute(key, String(value)));
+    layer.appendChild(rect);
+  }
+  const anchor = svg.querySelector(':scope > .touch-layer') || svg.querySelector(':scope > g.grid') || svg.querySelector(':scope > defs');
+  if (anchor) anchor.after(layer);
+  else svg.prepend(layer);
+}
+
+// Am Handy (grober Zeiger): unsichtbare Tippflächen von mindestens 44 × 44 px um alles, was sich ziehen lässt
+// (Lager, Lastpfeil, Streckenlast, Trägerende, Griffe). Sie liegen unter den Formen: Wer ein Element direkt trifft,
+// bekommt dieses, die Fläche fängt nur das Tippen knapp daneben. Beim Ziehen nicht neu (jedes Bild).
+const COARSE = typeof matchMedia === 'function' ? matchMedia('(pointer: coarse)') : null;
+const TOUCH_TARGET = 44;
+
+function drawTouchHits(svg) {
+  if (!COARSE || !COARSE.matches || drag || svg.querySelector(':scope > .touch-layer')) return;
+  const width = svg.getBoundingClientRect().width;
+  const viewBox = svg.viewBox && svg.viewBox.baseVal;
+  if (!width || !viewBox || !viewBox.width) return;
+  const size = (TOUCH_TARGET * viewBox.width) / width;
+  const layer = document.createElementNS(SVG_NS, 'g');
+  layer.setAttribute('class', 'touch-layer');
+  // Griffe (nur am gewählten Element) zuletzt, damit sie vor den Nachbarn liegen
+  const elements = [...svg.querySelectorAll('[data-drag]')].sort((a, b) => Number(a.matches('.grip-node, .grip-mid, .vertex, .edge')) - Number(b.matches('.grip-node, .grip-mid, .vertex, .edge')));
+  for (const element of elements) {
+    let box;
+    try {
+      box = element.getBBox();
+    } catch (error) {
+      continue;
+    }
+    const w = Math.max(box.width, size);
+    const h = Math.max(box.height, size);
+    const rect = document.createElementNS(SVG_NS, 'rect');
+    const grip = element.matches('.grip-node, .grip-mid');
+    Object.entries({
+      x: box.x + box.width / 2 - w / 2, y: box.y + box.height / 2 - h / 2, width: w, height: h, fill: 'transparent',
+      class: grip ? 'touch-hit grip-hit' : 'touch-hit', 'data-drag': element.dataset.drag, 'data-ref': element.dataset.ref,
+    }).forEach(([key, value]) => rect.setAttribute(key, String(value)));
     layer.appendChild(rect);
   }
   const anchor = svg.querySelector(':scope > g.grid') || svg.querySelector(':scope > defs');
@@ -1154,6 +1308,7 @@ function applyHighlight() {
     // Abblenden beim Überfahren nur von der Tabelle aus; in der Skizze selbst würde es beim Bewegen flackern
     svg.classList.toggle('has-hover', anyHovered && state.hoverSource === 'table');
     drawSelectionHits(svg);
+    drawTouchHits(svg);
     drawFrames(svg);
   }
   document.querySelectorAll('.inputs tr[data-index]').forEach((row) => {
@@ -1178,7 +1333,53 @@ function setSelection(list, source) {
   state.selectionSource = next.length ? source : '';
   if (next.length === state.selection.length && next.every((ref, i) => ref === state.selection[i])) return;
   state.selection = next;
+  announceSelection();
   scheduleFigure();
+}
+
+// Satz zur Auswahl für Bildschirmleser (Live-Zeile #figureStatus unter der Skizze, BS2-7, wie StatiCulator SC2-18):
+// „Lager B, Loslager, x = 6.5 m“, „F1 = 30 kN nach unten, x = 4 m“, „Trägerende, x = 6 m“. Mehrere: „3 Elemente gewählt“.
+const DIR_TEXT = { down: 'nach unten', up: 'nach oben' };
+
+function selectionText(list) {
+  if (!list.length) return '';
+  if (list.length > 1) return tr`${list.length} Elemente gewählt`;
+  const m = (value) => length(value, state.decimals);
+  const [kind, indexText] = String(list[0]).split(':');
+  const index = Number(indexText);
+  if (kind === 'S') {
+    const s = state.model.supports[index];
+    if (!s) return '';
+    const z = Number.isFinite(s.z) ? `, z = ${m(s.z)} m` : '';
+    return `${tr`Lager ${s.name}`}, ${t(SUPPORT_TEXT[s.type] || '')}, x = ${m(s.x)} m${z}`;
+  }
+  if (kind === 'L') {
+    const l = state.model.loads[index];
+    if (!l) return '';
+    const name = (l.name || '').trim() || autoLabels()[index];
+    const dir = DIR_TEXT[l.dir] ? ` ${t(DIR_TEXT[l.dir])}` : '';
+    if (l.kind === 'q') {
+      const end = Number.isFinite(l.value2) ? ` … ${plain(l.value2)}` : '';
+      return `${name} = ${plain(l.value)}${end} kN/m${dir}, ${tr`von x = ${m(l.x1)} bis ${m(l.x2)} m`}`;
+    }
+    const z = Number.isFinite(l.z) ? `, z = ${m(l.z)} m` : '';
+    return `${name} = ${plain(l.value)} kN${dir}, x = ${m(l.x)} m${z}`;
+  }
+  // BeamSmith: der Träger (A) und sein Ende (P) – die Länge ändert sich mit dem Trägerende
+  if (kind === 'P') {
+    const p = state.model.axis[index];
+    return p ? tr`Trägerende, x = ${m(p.x)} m` : '';
+  }
+  if (kind === 'A') {
+    const end = state.model.axis[state.model.axis.length - 1];
+    return end && Number.isFinite(end.x) ? tr`Träger, L = ${m(end.x)} m` : '';
+  }
+  return '';
+}
+
+function announceSelection() {
+  const status = $('figureStatus');
+  if (status) status.textContent = selectionText(state.selection);
 }
 
 function clearSelection() {
@@ -1216,6 +1417,12 @@ function figurePointerDown(event) {
       return;
     }
   }
+  // Fokus in die Skizze (startDrag verhindert den gewöhnlichen Fokus): Entf und Pfeiltasten wirken nur dort
+  // (ohne Fokusrahmen: der gehört zur Tastatur)
+  if (!$('figure').contains(document.activeElement)) {
+    $('figure').classList.add('pointer-focus');
+    $('figure').focus({ preventScroll: true, focusVisible: false });
+  }
   // Blaues Mass: wird beim Klick bearbeitet (click-Handler), Auswahl bleibt bestehen
   const dim = event.target.closest('[data-dim]');
   if (dim && (dim.dataset.a || dim.dataset.b)) return;
@@ -1226,6 +1433,7 @@ function figurePointerDown(event) {
     return;
   }
   // Treffer auf ein Element, sonst auf die Grifffläche (Auswahlrahmen) eines gewählten Elements
+  const selectionBefore = state.selection.slice();
   const target = event.target.closest('[data-ref]');
   const hit = event.target.closest('[data-hit-ref]');
   const ref = target ? target.getAttribute('data-ref') : hit ? hit.getAttribute('data-hit-ref') : null;
@@ -1244,6 +1452,7 @@ function figurePointerDown(event) {
   // Ziehen am Element selbst, an seiner Beschriftung oder irgendwo in seinem Auswahlrahmen
   const handle = event.target.closest('[data-drag]');
   startDrag(event, handle ? handle.dataset.drag : ref && !multi ? dragKey(ref) : null);
+  if (drag && drag.touch) drag.selectionBefore = selectionBefore;
 }
 
 // ---------- Ziehen mit der Maus ----------
@@ -1311,7 +1520,7 @@ function selectedSegmentOther(index) {
   const svg = $('figure').querySelector('svg');
   for (const ref of state.selection) {
     if (!ref.startsWith('A:') || !svg) continue;
-    const element = svg.querySelector(`[data-ref="${ref}"]`);
+    const element = svg.querySelector(`[data-ref="${ref}"]:not(.touch-hit)`);
     const ends = element ? (element.getAttribute('data-ends') || '').split(',').map((e) => Number(e.split(':')[1])) : [];
     if (ends.length === 2 && ends.includes(index)) return ends[0] === index ? ends[1] : ends[0];
   }
@@ -1326,7 +1535,7 @@ function captureGhost(refs) {
   const parts = [];
   svg.querySelectorAll('[data-ref]').forEach((element) => {
     if (!wanted.has(element.getAttribute('data-ref'))) return;
-    if (element.matches('.lbl, .vertex, .grip-node, .grip-mid, .edge')) return;
+    if (element.matches('.lbl, .vertex, .grip-node, .grip-mid, .edge, .touch-hit')) return;
     parts.push(element.outerHTML);
   });
   return parts.join('').replace(/ data-(ref|drag|ends)="[^"]*"/g, '').replace(/ class="[^"]*"/g, '');
@@ -1370,7 +1579,21 @@ function startDrag(event, key) {
     snapshot: clone(state.model),
     ghost: captureGhost(ghostRefs),
     moved: false,
+    // Finger oder Stift: ein Wisch rollt die Seite und verändert nie das System. Gezogen wird erst, wenn die
+    // Bewegung überwiegend waagrecht beginnt; senkrecht (Höhe z) erst nach langem Drücken. Griffe am gewählten
+    // Element (Quadrat, Kreis) sind gezielt getroffen und ziehen sofort in jede Richtung (BS2-3).
+    touch: event.pointerType === 'touch' || event.pointerType === 'pen',
+    grip: !!(event.target.closest && event.target.closest('.grip-node, .grip-mid, .grip-hit')),
+    longPress: false,
   };
+  if (drag.touch && !drag.grip) {
+    const current = drag;
+    drag.pressTimer = setTimeout(() => {
+      if (drag !== current || current.moved) return;
+      current.longPress = true;
+      $('figure').classList.add('drag-armed');
+    }, LONG_PRESS_MS);
+  }
   // Endgriff von Stütze, Hänger oder Stiel: Knoten am Stabende, Spur entlang der (senkrechten) Stabachse
   if (kind === 'Sn' || kind === 'Fn') {
     const axisZ = axisZModel(item.x);
@@ -1410,6 +1633,9 @@ function startDrag(event, key) {
 }
 
 const SNAP_PIXELS = 9;
+// Finger: so weit (px) darf er sich bewegen, bevor die Richtung feststeht; so lange (ms) drücken für „frei ziehen“
+const TOUCH_SLOP = 10;
+const LONG_PRESS_MS = 350;
 
 function roundMm(value) {
   return Math.round(value * 1000) / 1000;
@@ -1476,8 +1702,21 @@ function moveDrag(event) {
   if (!drag || event.pointerId !== drag.pointerId) return;
   let dx = ((event.clientX - drag.startX) * drag.unitsPerPixel) / drag.scale;
   let dz = (-(event.clientY - drag.startY) * drag.unitsPerPixel) / drag.scale;
-  if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 3) return;
+  const anyDirection = !drag.touch || drag.grip || drag.longPress;
+  if (!drag.moved) {
+    const ax = Math.abs(event.clientX - drag.startX);
+    const ay = Math.abs(event.clientY - drag.startY);
+    if (Math.hypot(ax, ay) < (anyDirection ? 3 : TOUCH_SLOP)) return;
+    // Finger beginnt überwiegend senkrecht: Das ist Rollen der Seite, kein Ziehen
+    if (!anyDirection && ay > ax) {
+      touchScrolled();
+      return;
+    }
+    clearTimeout(drag.pressTimer);
+  }
   drag.moved = true;
+  // am Handy ohne langes Drücken nur waagrecht (die Höhe z bleibt)
+  if (!anyDirection) dz = 0;
   // Umschalttaste: nur waagrecht oder senkrecht. Alt: ohne Einrasten.
   if (event.shiftKey) {
     if (Math.abs(dx) >= Math.abs(dz)) dz = 0;
@@ -1625,6 +1864,23 @@ function moveDrag(event) {
   scheduleUpdate();
 }
 
+// Hat das Ziehen ein Lager von der Achse genommen (Hänger oder Stütze)? Dann immer sagen, was geschah (BS2-3).
+function supportLeftAxis(target) {
+  if (target.kind !== 'S' && target.kind !== 'Sn') return '';
+  const support = state.model.supports[target.index];
+  if (!support) return '';
+  const onAxis = (item) => {
+    const axisZ = axisZModel(item.x);
+    return !Number.isFinite(item.z) || !Number.isFinite(axisZ) || Math.abs(item.z - axisZ) < 1e-6;
+  };
+  if (!onAxis(target.start) || onAxis(support)) return '';
+  const z = support.z.toFixed(2).replace('-', '−');
+  const name = support.name || '';
+  return support.z > axisZModel(support.x)
+    ? tr`Lager ${name} ist jetzt ein Hänger (z = ${z} m) – ↶ holt es zurück.`
+    : tr`Lager ${name} steht jetzt auf einer Stütze (z = ${z} m) – ↶ holt es zurück.`;
+}
+
 function endDrag(event) {
   if (!drag || (event && event.pointerId !== drag.pointerId)) return;
   removeGhost();
@@ -1632,12 +1888,16 @@ function endDrag(event) {
   const before = drag.snapshot;
   // die letzte Bewegung ist evtl. noch nicht gerechnet (nächstes Bild): jetzt mit dem Stand vor dem Ziehen
   if (moved && (drag.kind === 'P' || drag.kind === 'Am')) state.spanMoved = keepOnBeam();
+  const leftAxis = moved ? supportLeftAxis(drag) : '';
+  clearTimeout(drag.pressTimer);
   drag = null;
   state.guide = null;
   state.dragInfo = '';
+  $('figure').classList.remove('drag-armed');
   const svg = $('figure').querySelector('svg');
   if (svg) svg.classList.remove('dragging');
   if (moved && state.spanMoved && state.spanMoved.length) toast(spanMessage(state.spanMoved), 5000);
+  else if (leftAxis) toast(leftAxis, 6000);
   if (moved) {
     $('exampleSelect').value = '';
     if (sortSupports()) renderPivotSelect();
@@ -1658,6 +1918,7 @@ function nudgeSelection(dx, dz) {
   const before = clone(state.model);
   nudgeSteps(dx, dz);
   flashChanges(before);
+  announceSelection();
 }
 
 function nudgeSteps(dx, dz) {
@@ -1722,7 +1983,7 @@ function nudgeApply(dx, dz, base = null) {
     } else if (kind === 'P') {
       moveNodes([index], false);
     } else if (kind === 'A') {
-      const element = svg && svg.querySelector(`[data-ref="${ref}"]`);
+      const element = svg && svg.querySelector(`[data-ref="${ref}"]:not(.touch-hit)`);
       const ends = element ? (element.getAttribute('data-ends') || '').split(',').map((e) => Number(e.split(':')[1])) : [];
       if (ends.length === 2) moveNodes(ends, true);
     }
@@ -1758,7 +2019,7 @@ function closeDimEditor(commit) {
   const { input, info } = dimEditor;
   dimEditor = null;
   input.remove();
-  if (commit) applyDimension(info, parseNumber(input.value));
+  if (commit) applyDimension(info, parseNumber(input.value, 'm'));
 }
 
 function openDimEditor(textElement) {
@@ -1860,9 +2121,11 @@ function cancelDrag() {
   if (!drag) return;
   removeGhost();
   const pointerId = drag.pointerId;
+  clearTimeout(drag.pressTimer);
   drag = null;
   state.guide = null;
   state.dragInfo = '';
+  $('figure').classList.remove('drag-armed');
   try {
     $('figure').releasePointerCapture(pointerId);
   } catch (error) {
@@ -1870,6 +2133,30 @@ function cancelDrag() {
   }
   const svg = $('figure').querySelector('svg');
   if (svg) svg.classList.remove('dragging');
+}
+
+// Am Handy wird aus dem Antippen ein Rollen der Seite: Lage und Auswahl bleiben wie vorher
+function touchScrolled() {
+  const before = drag && drag.selectionBefore;
+  revertDrag();
+  if (before) setSelection(before, 'figure');
+}
+
+// Wo Entf, Rücktaste und Pfeiltasten wirken (Abschnitt 3 der Prüfrunde 2): in der Skizze und in den Zeilen der Eingabe
+const EDIT_SCOPE = '#figure, .inputs tr[data-index]';
+
+// Ziehen abbrechen und die alte Lage wiederherstellen (Esc; am Handy, wenn der Browser die Geste als Rollen übernimmt)
+function revertDrag() {
+  if (!drag) return;
+  const snapshot = drag.snapshot;
+  const moved = drag.moved;
+  cancelDrag();
+  if (!moved) return;
+  if (snapshot) state.model = snapshot;
+  renderBeamTable();
+  renderSupportTable();
+  renderLoadTable();
+  scheduleUpdate();
 }
 
 // ---------- Ereignisse ----------
@@ -1889,7 +2176,7 @@ function setField(target) {
       return;
     }
     if (field === 'L') {
-      const value = parseNumber(target.value);
+      const value = parseNumber(target.value, 'm');
       const ok = Number.isFinite(value) && value > 0;
       target.classList.toggle('invalid', !ok);
       state.model.axis[1].x = ok ? value : value === null ? null : NaN;
@@ -1904,7 +2191,9 @@ function setField(target) {
 
   if (field === 'name') {
     // eigener Name wie in der Aufgabe; leer = automatischer Name
-    item.name = target.value.trim().slice(0, 12);
+    item.name = target.value.trim().slice(0, 20);
+    // voller Name im Tooltip (das Feld zeigt am Handy nur die ersten Zeichen, BS2-18)
+    target.title = `${item.name ? `${item.name}\n` : ''}${tr`Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer: ${target.placeholder}`}`;
     return;
   }
   if (target.tagName === 'SELECT') {
@@ -1922,7 +2211,7 @@ function setField(target) {
     }
     return;
   }
-  const value = parseNumber(target.value);
+  const value = parseNumber(target.value, fieldUnit(table.id, field, index));
   // der Wert am Ende einer Streckenlast und das Eigengewicht dürfen leer sein; leer heisst „fehlt“ (null), Text
   // „keine gültige Zahl“ (NaN)
   const optional = field === 'value2' || field === 'g' || field === 'z';
@@ -1948,8 +2237,8 @@ function addLoad(kind) {
   else state.model.loads.push({ kind: 'F', dir: 'down', value: 10, x: middle, z: null, name: '' });
 }
 
-// Neues Lager: in die grösste Lücke zwischen den vorhandenen Lagern und den Trägerenden (Mitte), als Rollenlager;
-// das erste Lager ist ein Gelenklager am Trägeranfang
+// Neues Lager: in die grösste Lücke zwischen den vorhandenen Lagern und den Trägerenden (Mitte), als Loslager;
+// das erste Lager ist ein Festlager am Trägeranfang
 function addSupport() {
   const L = Number.isFinite(state.model.axis[1].x) ? state.model.axis[1].x : 6;
   const xs = [0, L, ...state.model.supports.map((s) => s.x).filter(Number.isFinite)].sort((a, b) => a - b);
@@ -2178,7 +2467,8 @@ function rememberCurrent() {
 }
 
 // System (mit seiner Bemessung) in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (keine Last, unverändertes Beispiel)
-function rememberModel(model, exampleId) {
+// replaceKey: dieser frühere Eintrag geht dabei weg (neuer Stand desselben anderen Tabs)
+function rememberModel(model, exampleId, replaceKey = null) {
   if (!model || !(model.loads || []).some((load) => Number.isFinite(load.value))) return false;
   const key = systemKey(model);
   // „Neu“ und nichts geändert: das unberührte Startsystem ist nichts Eigenes
@@ -2190,7 +2480,7 @@ function rememberModel(model, exampleId) {
     if (example && untitled(model) === untitled(sanitizeModel(clone(example.model)))) return false;
   }
   const { design, ...system } = model;
-  const list = readRecent().filter((entry) => entry.key !== key);
+  const list = readRecent().filter((entry) => entry.key !== key && (replaceKey === null || entry.key !== replaceKey));
   list.unshift({ key, title: model.title || t('ohne Titel'), at: Date.now(), model: system, design });
   try {
     localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
@@ -2214,7 +2504,7 @@ function agoText(time) {
 function renderRecent() {
   const list = readRecent();
   $('recentPicker').hidden = !list.length;
-  $('recentSelect').innerHTML = `<option value="">${t('zurückholen …')}</option>`
+  $('recentSelect').innerHTML = `<option value="">${t('Verlauf …')}</option>`
     + list.map((entry, i) => `<option value="${i}">${escapeHtml(entry.title)} · ${agoText(entry.at)}</option>`).join('');
   $('recentSelect').value = '';
 }
@@ -2242,14 +2532,6 @@ function restoreRecent(index) {
   renderInputs();
   update();
   toast(tr`„${entry.title}“ wieder geladen.`);
-}
-
-function toast(message, duration = 2600) {
-  const element = $('toast');
-  element.textContent = message;
-  element.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { element.hidden = true; }, duration);
 }
 
 async function copyShareLink() {
@@ -2281,40 +2563,51 @@ function saveFile() {
   // Die Desktop-App öffnet nur gültige Systeme (BeamModel.FromJSONItem): sonst darauf hinweisen
   const result = state.last && state.last.result;
   if (result && !result.ok) toast(tr`Gespeichert. Die Desktop-App öffnet die Datei erst, wenn das System gültig ist: ${result.error}`, 7000);
+  // sonst wie in allen Apps: sagen, unter welchem Namen (X-11)
+  else toast(tr`Als „${name}“ gespeichert.`, 4000);
 }
 
 // Skizze (und Flächen) als Bild: ohne Auswahl, Hebelarm und Mauszeiger, immer im hellen Farbschema
+// Skizze (und Flächen) als Bild: ohne Auswahl, Hebelarm und Mauszeiger, immer im hellen Farbschema.
+// Funktionsform von exportImage wie StatiCulator: Es ruft die Zeichenfunktion mit der festen Breite auf (Skizze und
+// Flächen in EXPORT_WIDTH, Schriftfaktor 1, ohne Breitbild), kopiert sofort und ruft danach restore auf – die
+// gewöhnliche Ansicht kommt zurück, bevor der Browser die Bildbreite zeigt. Das Bild ist so unabhängig von
+// Fensterbreite und Breitbild (BS2-4, SC2-9).
 async function saveImage(format) {
   const root = document.documentElement;
   const theme = root.getAttribute('data-theme');
   const selection = state.selection.slice();
   const name = (state.model.title || 'beamsmith').replace(/[^\wäöüÄÖÜ.-]+/g, '_').slice(0, 60) || 'beamsmith';
-  let wasWide = false;
+  let restored = false;
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    exportWidth = 0;
+    if (theme) root.setAttribute('data-theme', theme);
+    else root.removeAttribute('data-theme');
+    state.selection = selection;
+    redrawDrawings();
+    drawSelectionLever();
+  };
   try {
     root.setAttribute('data-theme', 'light');
     state.selection = [];
     removeLever();
     hideDiagramCursor();
-    // Im Breitbild in der Breite der gewöhnlichen Ansicht zeichnen, damit das Bild gleich wird wie ohne Breitbild.
-    // exportImage übernimmt die Zeichnungen gleich beim Aufruf (vor dem ersten await), danach gilt das Breitbild wieder.
-    const job = outsideWide((wide) => {
-      wasWide = wide;
+    await exportImage(format, (width) => outsideWide(() => {
+      exportWidth = width;
       drawFigure();
-      if (wide) drawDiagrams();
+      drawDiagrams();
+      // Tippflächen fürs Handy und die übrigen Bedienebenen entfernt shared/export-image.js
       const svgs = [$('figure').querySelector('svg')];
       if ($('exportDiagrams').checked) svgs.push(...document.querySelectorAll('#diagrams svg.diagram, #deflectionDiagram:not([hidden]) svg.diagram'));
-      return exportImage(format, svgs, state.model.title, name);
-    });
-    await job;
+      return svgs;
+    }), state.model.title, name, { restore });
     toast(format === 'svg' ? t('Bild als SVG gespeichert.') : t('Bild als PNG gespeichert.'));
   } catch (error) {
     toast(error.message || t('Das Bild liess sich nicht speichern.'));
   } finally {
-    if (theme) root.setAttribute('data-theme', theme);
-    state.selection = selection;
-    drawFigure();
-    if (wasWide) drawDiagrams();
-    drawSelectionLever();
+    restore();
   }
 }
 
@@ -2385,6 +2678,8 @@ function openFile(file) {
 
 const NICE_STEPS = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000];
 const SCALE_FIELDS = { length: 'scaleLength', force: 'scaleForce', moment: 'scaleMoment' };
+// Einheit je Grösse (Massstab „1 cm ≙ … m“ und Umrechner): „2 m“ oder „5 kN“ im Feld gilt ebenfalls
+const CONVERTER_UNITS = { length: 'm', force: 'kN', moment: 'kNm' };
 
 function niceScale(value, maxCm) {
   if (!(value > 0)) return 1;
@@ -2510,10 +2805,10 @@ function renderScaleCard() {
 function updateConverter() {
   const scales = currentScales();
   const unitScale = { length: scales.length, force: scales.force, moment: scales.moment };
-  const value = parseNumber($('convValue').value);
   const unit = $('convUnit').value;
+  const value = parseNumber($('convValue').value, CONVERTER_UNITS[unit]);
   $('convToPaper').textContent = Number.isFinite(value) ? fixed(value / unitScale[unit], 2) : '–';
-  const paper = parseNumber($('convPaper').value);
+  const paper = parseNumber($('convPaper').value, 'cm');
   $('convFromPaper').textContent = Number.isFinite(paper)
     ? `${fixed(paper * scales.length, 3)} m · ${fixed(paper * scales.force, 2)} kN · ${fixed(paper * scales.moment, 2)} kNm`
     : '–';
@@ -2523,7 +2818,7 @@ function initScaleCard() {
   fillScaleInputs(currentScales(), true);
   for (const [key, id] of Object.entries(SCALE_FIELDS)) {
     $(id).addEventListener('input', () => {
-      const value = parseNumber($(id).value);
+      const value = parseNumber($(id).value, CONVERTER_UNITS[key]);
       $(id).classList.toggle('invalid', !(value > 0));
       if (!(value > 0)) return;
       state.view.scale = { ...currentScales(), [key]: value, custom: true };
@@ -2555,7 +2850,7 @@ function termInfo(key) {
   const f = (value) => fixed(value, state.decimals);
   const name = (text) => String(text).replace('_', '');
   const dirWord = { up: t('nach oben'), down: t('nach unten'), right: t('nach rechts'), left: t('nach links') };
-  const senseText = (moment) => (moment > 0 ? t('dreht im Uhrzeigersinn ↷ → positiv') : t('dreht gegen den Uhrzeigersinn ↶ → negativ'));
+  const senseText = (moment) => (moment > 0 ? t('dreht im Uhrzeigersinn ↻ → positiv') : t('dreht gegen den Uhrzeigersinn ↺ → negativ'));
   // Teil einer Trapezlast: „ (Dreieck)“ bzw. „ (Rechteck)“ hinter dem Namen
   const partText = (part) => (part ? ` (${part === 'tri' ? t('Dreieck') : t('Rechteck')})` : '');
   const pivot = { pivotX: m.pivotX, pivotZ: m.pivotZ, pivotName: m.pivot };
@@ -2635,7 +2930,7 @@ function dimTextWidth(content) {
 
 // Wirkungslinie (gestrichelt), Hebelarm als farbiges Mass (Doppelpfeil mit Plakette auf der Linie), Drehpunkt
 // (Ring mit Hof) und bei gewählter Last der Drehsinn als Bogenpfeil mit dem Moment daneben.
-// Farbe nach Drehsinn wie im Lösungsweg: ↷ blau, ↶ orange (über CSS, auch im Dark Mode).
+// Farbe nach Drehsinn wie im Lösungsweg ([data-rot]): ↻ violett, ↺ grau (über CSS, auch im Dark Mode).
 function drawLever(info) {
   removeLever();
   const svg = $('figure').querySelector('svg');
@@ -2775,7 +3070,7 @@ function drawLever(info) {
       arc();
       const cw = info.sense > 0;
       const f = (value) => fixed(value, state.decimals);
-      const content = `M = ${f(info.force)} · ${length(info.lever, state.decimals)} = ${f(Math.abs(info.moment))} kNm ${cw ? '↷' : '↶'}`;
+      const content = `M = ${f(info.force)} · ${length(info.lever, state.decimals)} = ${f(Math.abs(info.moment))} kNm ${cw ? '↻' : '↺'}`;
       parts.push(placePill(content, momentAt));
     }
   }
@@ -3248,6 +3543,8 @@ function tangentMarks(values, x, forces, X, px, Yv, max, amp, r1) {
 // abgedeckt), M aus den Querkraftflächen. Inhalt nur neu, wenn sich Stelle oder Rechnung ändern.
 let deriveKey = '';
 let deriveSketch = null;
+// Fensterbreite (CSS-Pixel), ab der das Herleitungs-Fenster bei V die kleine Skizze mit dem Schnitt zeigt
+const DERIVE_SKETCH_MIN = 600;
 
 function showDerivePanel(kind, x, snap, values, event) {
   const panel = $('derivePanel');
@@ -3273,11 +3570,17 @@ function showDerivePanel(kind, x, snap, values, event) {
     panel.classList.remove('compact');
     const where = `x = ${length(x, state.decimals)} m`;
     if (kind === 'V') {
-      panel.innerHTML = `<div class="dp-head">${tr`<b>Querkraft V</b> bei ${where} · Schnitt, alle Kräfte links davon`}</div><div class="dp-sketch figure-box"></div>`
+      // am Handy ohne die kleine Skizze: verkleinert wäre ihre Schrift unlesbar, und die grosse Skizze zeigt den
+      // Schnitt schon (Prüfrunde 2, BS2-14)
+      const sketch = document.documentElement.clientWidth >= DERIVE_SKETCH_MIN;
+      panel.classList.toggle('wide', sketch);
+      panel.innerHTML = `<div class="dp-head">${tr`<b>Querkraft V</b> bei ${where} · Schnitt, alle Kräfte links davon`}</div>${sketch ? '<div class="dp-sketch figure-box"></div>' : ''}`
         + `<div class="dp-body">${shearDerivation(result, forces, x, side, state.decimals)}</div>`;
-      panel.querySelector('.dp-sketch').appendChild(deriveSketchAt(x, side));
+      if (sketch) panel.querySelector('.dp-sketch').appendChild(deriveSketchAt(x, side));
     } else if (kind === 'W') {
-      const ei = Math.round(basis.EI).toLocaleString(locale());
+      // EI mit schmalem Leerzeichen (U+2009) als Tausendertrennung wie I im Untertitel der Biegelinie (beam-line.js) und
+      // „\,“ im Lösungsweg – nicht mehr mit dem Apostroph von toLocaleString (BS2-16)
+      const ei = String(Math.round(basis.EI)).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
       panel.innerHTML = `<div class="dp-head">${tr`<b>Durchbiegung w</b> bei ${where} · Anteil jeder Last (Überlagerung)${basis.name ? ` · ${escapeHtml(basis.name)}` : ''}, EI = ${ei} kNm²`}</div>`
         + `<div class="dp-body">${deflectionDerivation(state.model, state.last, x, basis.EI, state.decimals)}</div>`;
     } else {
@@ -3307,13 +3610,20 @@ function deriveSketchAt(x, side) {
     copy.querySelectorAll('[id]').forEach((element) => element.removeAttribute('id'));
     copy.removeAttribute('id');
     copy.setAttribute('aria-hidden', 'true');
-    copy.querySelectorAll('.hl-layer, .hit-layer, .lever-layer, .drag-ghost, .grip, .grip-node, .grip-mid, .vertex, .pivot-toggle').forEach((element) => element.remove());
+    copy.querySelectorAll('.hl-layer, .hit-layer, .lever-layer, .drag-ghost, .grip, .grip-node, .grip-mid, .vertex, .pivot-toggle, .touch-layer').forEach((element) => element.remove());
+    // ohne Vermassung: Die Skizze ist unten abgeschnitten, Masshilfslinien endeten sonst im Leeren (SC2-14)
+    copy.querySelectorAll('.dim-ext, .dim-line, .dim-tick, .dim-line-color, .dim-tick-color').forEach((element) => element.remove());
+    copy.querySelectorAll('text.dim-text, text[data-dim]').forEach((element) => {
+      const parent = element.parentNode;
+      if (parent && parent !== copy && parent.tagName === 'g' && !parent.hasAttribute('data-ref')) parent.remove();
+      else element.remove();
+    });
     copy.classList.remove('has-sel', 'has-hover', 'dragging', 'lever-focus');
     // nur der Träger mit Lasten, Lagern und Lagerkräften (ohne Vermassung und Kopfzeile): so wird er grösser
     let y1 = Infinity;
     let y2 = -Infinity;
     for (const element of source.querySelectorAll('[data-ref]')) {
-      if (element.closest('.hit-layer, .hl-layer, .lever-layer')) continue;
+      if (element.closest('.hit-layer, .hl-layer, .lever-layer, .touch-layer')) continue;
       let box;
       try { box = element.getBBox(); } catch (error) { continue; }
       if (!(box.width > 0 || box.height > 0)) continue;
@@ -3324,11 +3634,18 @@ function deriveSketchAt(x, side) {
     if (Number.isFinite(y1) && y2 - y1 < full.height - 30) copy.setAttribute('viewBox', `${full.x} ${Math.round(y1 - 16)} ${full.width} ${Math.round(y2 - y1 + 26)}`);
     const cut = document.createElementNS(SVG_NS, 'g');
     cut.setAttribute('class', 'dp-cut');
-    cut.innerHTML = `<rect class="dp-fade"/><line class="dp-cut-line"/><text class="dp-cut-text" text-anchor="middle">${t('Schnitt')}</text>`;
+    cut.innerHTML = `<rect class="dp-fade"/><g class="dp-labels"></g><line class="dp-cut-line"/><text class="dp-cut-text" text-anchor="middle">${t('Schnitt')}</text>`;
     copy.appendChild(cut);
-    deriveSketch = { source, copy };
+    // Beschriftungen über die Abdeckung legen: Sie werden je nach Seite ihres Lagers bzw. ihrer Last ganz gezeigt oder
+    // ganz abgeblendet, nie mitten im Wort (SC2-14, BS2-14)
+    const labelLayer = cut.querySelector('.dp-labels');
+    const labels = [...copy.querySelectorAll('g.lbl[data-ref]')].map((element) => {
+      labelLayer.appendChild(element);
+      return { element, ref: element.getAttribute('data-ref') };
+    });
+    deriveSketch = { source, copy, labels };
   }
-  const { copy } = deriveSketch;
+  const { copy, labels } = deriveSketch;
   const vb = copy.viewBox.baseVal;
   const cx = layout.X(x) + (side === 'right' ? 3 : -3);
   const beamY = state.top + (layout.zmax - state.last.forces.z0) * layout.scale;
@@ -3337,14 +3654,29 @@ function deriveSketchAt(x, side) {
   rect.setAttribute('y', vb.y);
   rect.setAttribute('width', Math.max(0, vb.x + vb.width - cx));
   rect.setAttribute('height', vb.height);
+  // Seite eines Elements nach seiner Lage im System: links vom Schnitt (zählt mit) oder rechts davon (abgeblendet).
+  // Am Anfang (side 'right') und an einer Einzelkraft (side 'both') zählen Kräfte genau an der Stelle mit.
+  const startOf = (ref) => {
+    const [kind, index] = String(ref).split(':');
+    const item = kind === 'S' ? state.model.supports[Number(index)] : kind === 'L' ? state.model.loads[Number(index)] : null;
+    if (!item) return null;
+    return item.kind === 'q' ? Math.min(item.x1, item.x2) : item.x;
+  };
+  for (const { element, ref } of labels) {
+    const start = startOf(ref);
+    const right = Number.isFinite(start) && (side === 'left' ? start > x - 1e-9 : start > x + 1e-9);
+    element.classList.toggle('dp-faded', right);
+  }
+  // Schnittlinie über und unter dem Träger; „Schnitt“ unter dem unteren Ende (dort liegt keine Lastbeschriftung)
   const cutLine = copy.querySelector('.dp-cut-line');
+  const lineBottom = Math.min(vb.y + vb.height - 16, beamY + 44);
   cutLine.setAttribute('x1', cx);
   cutLine.setAttribute('x2', cx);
-  cutLine.setAttribute('y2', Math.min(vb.y + vb.height, beamY + 44));
+  cutLine.setAttribute('y1', Math.max(vb.y + 4, beamY - 44));
+  cutLine.setAttribute('y2', lineBottom);
   const cutText = copy.querySelector('.dp-cut-text');
   cutText.setAttribute('x', Math.min(vb.x + vb.width - 24, Math.max(vb.x + 24, cx)));
-  cutText.setAttribute('y', Math.max(vb.y + 11, beamY - 50));
-  cutLine.setAttribute('y1', Math.max(vb.y + 14, beamY - 44));
+  cutText.setAttribute('y', lineBottom + 12);
   return copy;
 }
 
@@ -3362,6 +3694,11 @@ function placeDerivePanel(panel, kind, event) {
   const kinds = kind === 'M' ? ['V', 'M'] : kind === 'W' ? ['W'] : ['V'];
   const rects = cursorSvgs().filter((s) => kinds.includes(s.dataset.kind)).map((s) => s.getBoundingClientRect());
   const keep = rects.map((r) => ({ x: r.left, y: r.top, width: Math.max(0, Math.min(r.right, cx + 80) - r.left), height: r.height }));
+  // die übrigen Flächen (z. B. M und Biegelinie unter V): möglichst frei lassen, das liest man als Nächstes (BS2-14)
+  const others = cursorSvgs().filter((s) => !kinds.includes(s.dataset.kind)).map((s) => {
+    const r = s.getBoundingClientRect();
+    return { x: r.left, y: r.top, width: r.width, height: r.height };
+  });
   const pointer = { x: cx - 30, y: cy - 30, width: 60, height: 60 };
   const keepTop = rects.length ? Math.min(...rects.map((r) => r.top)) : cy;
   const keepBottom = rects.length ? Math.max(...rects.map((r) => r.bottom)) : cy;
@@ -3373,6 +3710,7 @@ function placeDerivePanel(panel, kind, event) {
       [nearX, keepBottom + 8], // unter den Flächen
       [nearX, keepTop - 8 - h], // darüber
       [cx + 70, cy - h / 2], // rechts vom Cursor
+      [cx - 70 - w, cy - h / 2], // links vom Cursor
       [vw - w - 8, vh - h - 8],
       [vw - w - 8, top0],
       [8, vh - h - 8],
@@ -3386,7 +3724,8 @@ function placeDerivePanel(panel, kind, event) {
         width: w,
         height: h,
       };
-      const cost = keep.reduce((sum, r) => sum + overlapArea(box, r), 0) + 50 * overlapArea(box, pointer);
+      const cost = keep.reduce((sum, r) => sum + overlapArea(box, r), 0) + 0.3 * others.reduce((sum, r) => sum + overlapArea(box, r), 0)
+        + 50 * overlapArea(box, pointer);
       if (!best || cost < best.cost - 1) best = { box, cost };
       if (cost === 0) break;
     }
@@ -3472,30 +3811,6 @@ function initTermHover() {
   window.addEventListener('scroll', () => { if (activeTerm) showFigurePeek(); }, { passive: true });
 }
 
-// ---------- Farbschema ----------
-
-const THEME_KEY = 'beamsmith-theme';
-const THEME_ORDER = ['auto', 'light', 'dark'];
-// Beschriftung nur markiert (Modulebene, vor der Wahl der Sprache), übersetzt in applyTheme
-const THEME_LABELS = { auto: t_('◐ Auto'), light: t_('☀ Hell'), dark: t_('☾ Dunkel') };
-let themeMemory = 'auto';
-
-function themeChoice() {
-  try {
-    const stored = localStorage.getItem(THEME_KEY);
-    return THEME_ORDER.includes(stored) ? stored : themeMemory;
-  } catch (error) {
-    return themeMemory;
-  }
-}
-
-function applyTheme(choice) {
-  themeMemory = choice;
-  const dark = choice === 'dark' || (choice === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  $('themeButton').textContent = t(THEME_LABELS[choice] || THEME_LABELS.auto);
-}
-
 // ---------- Cursor-Koordinaten (Haken „Koordinaten“) ----------
 
 function hideCursorCoords() {
@@ -3552,7 +3867,14 @@ function renderCursorLayer() {
 
 function init() {
   const select = $('exampleSelect');
-  select.innerHTML = `<option value="">${t('– eigenes System –')}</option>` + EXAMPLES.map((e) => `<option value="${e.id}">${escapeHtml(t(e.title))}</option>`).join('');
+  // in Gruppen (Einfeld, Durchlauf, Einspannung); ein Beispiel ohne Gruppe käme am Ende dazu
+  const option = (e) => `<option value="${e.id}">${escapeHtml(t(e.title))}</option>`;
+  const grouped = new Set(EXAMPLE_GROUPS.flatMap((group) => group.ids));
+  select.innerHTML = `<option value="">${t('– eigenes System –')}</option>`
+    + EXAMPLE_GROUPS.map((group) => `<optgroup label="${escapeHtml(t(group.title))}">${group.ids.map(exampleById).filter(Boolean).map(option).join('')}</optgroup>`).join('')
+    + EXAMPLES.filter((e) => !grouped.has(e.id)).map(option).join('');
+  // Kopfzeile (am Handy „☰ Menü“, beim Blättern bleibt nur die Knopfzeile) vor dem Messen der Schriftgrösse
+  initHeader();
 
   const initial = initialModel();
   state.model = initial.model;
@@ -3612,7 +3934,8 @@ function init() {
   state.view.explain = solMode === 'explain';
   // Schriftgrösse (A− 100 % A+): Skizze und Diagramme neu zeichnen, weil sich die Breite ändert
   initZoom($('zoomControl'), () => scheduleUpdate());
-  initLangSwitch($('langControl'));
+  // Sprache: Seite neu laden; speichert der Browser nichts, reist das System in der Adresse mit (BS2-2)
+  initLangSwitch($('langControl'), { link: () => `#m=${encodeModel(state.model)}` });
   initJumpBar();
   // Menü „Ansicht“: ragt es rechts hinaus (mittlere Fensterbreite, Schrift-Zoom), nach links aufklappen
   document.querySelectorAll('.view-menu').forEach((menu) => menu.addEventListener('toggle', () => {
@@ -3671,7 +3994,7 @@ function init() {
       const item = row && target.matches(POSITION_FIELDS)
         ? (target.closest('#supportTable') ? state.model.supports : state.model.loads)[Number(row.dataset.index)]
         : null;
-      const typed = parseNumber(target.value);
+      const typed = parseNumber(target.value, 'm');
       const clipped = item && Number.isFinite(typed) && Number.isFinite(item[target.dataset.field]) && Math.abs(item[target.dataset.field] - typed) > 1e-9;
       if (moved.length || clipped) {
         toast(spanMessage(moved.length ? moved : [{ kind: target.closest('#supportTable') ? 'support' : 'load', index: Number(row.dataset.index) }]), 5000);
@@ -3768,6 +4091,8 @@ function init() {
   });
   const figureBox = $('figure');
   figureBox.addEventListener('pointerdown', figurePointerDown);
+  figureBox.addEventListener('blur', () => figureBox.classList.remove('pointer-focus'));
+  figureBox.addEventListener('keydown', (event) => { if (event.key === 'Tab') figureBox.classList.remove('pointer-focus'); });
   figureBox.addEventListener('click', (event) => {
     const dim = event.target.closest('[data-dim]');
     if (dim) openDimEditor(dim);
@@ -3778,8 +4103,34 @@ function init() {
   });
   figureBox.addEventListener('pointermove', moveDrag);
   figureBox.addEventListener('pointerup', endDrag);
-  figureBox.addEventListener('pointercancel', endDrag);
+  // Am Handy übernimmt der Browser einen senkrechten Wisch als Rollen (pointercancel): nichts ändern (BS2-3)
+  figureBox.addEventListener('pointercancel', (event) => {
+    if (drag && drag.touch && event.pointerId === drag.pointerId) touchScrolled();
+    else endDrag(event);
+  });
   figureBox.addEventListener('lostpointercapture', endDrag);
+  // Steht das Ziehen fest (waagrecht begonnen, langes Drücken oder Griff), rollt die Seite nicht mehr mit.
+  // Die Touch-Ereignisse gehen immer an das zuerst berührte Element; die Skizze wird beim Antippen aber neu
+  // gezeichnet (Auswahl), dann hängt es nicht mehr im Dokument. Darum hört das Element selbst mit.
+  const holdPage = (event) => {
+    if (drag && drag.touch && (drag.moved || drag.longPress || drag.grip) && event.cancelable) event.preventDefault();
+  };
+  figureBox.addEventListener('touchmove', holdPage, { passive: false });
+  figureBox.addEventListener('touchstart', (event) => {
+    const target = event.target;
+    if (!target || target === figureBox) return;
+    const done = () => {
+      target.removeEventListener('touchmove', holdPage);
+      target.removeEventListener('touchend', done);
+      target.removeEventListener('touchcancel', done);
+    };
+    target.addEventListener('touchmove', holdPage, { passive: false });
+    target.addEventListener('touchend', done);
+    target.addEventListener('touchcancel', done);
+  }, { passive: true });
+  figureBox.addEventListener('contextmenu', (event) => {
+    if (drag && drag.touch) event.preventDefault();
+  });
   figureBox.addEventListener('pointerover', (event) => {
     if (drag) return;
     const target = event.target.closest('[data-ref]');
@@ -3793,32 +4144,13 @@ function init() {
     hideCursorCoords();
   });
 
-  // Farbschema: Auto (folgt dem System), Hell, Dunkel
-  applyTheme(themeChoice());
-  $('themeButton').addEventListener('click', () => {
-    const next = THEME_ORDER[(THEME_ORDER.indexOf(themeChoice()) + 1) % THEME_ORDER.length];
-    try {
-      localStorage.setItem(THEME_KEY, next);
-    } catch (error) {
-      // ohne Speicher gilt die Wahl nur bis zum Neuladen
-    }
-    applyTheme(next);
-  });
-  if (window.matchMedia) {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-      if (themeChoice() === 'auto') applyTheme('auto');
-    });
-  }
+  // Farbschema: Auto (folgt dem System), Hell, Dunkel – gemeinsam mit den anderen Apps (shared/ui-prefs.js); die
+  // alte Wahl unter „beamsmith-theme“ wird einmal übernommen. Ein anderer Tab, der umstellt, wirkt hier sofort mit.
+  initTheme($('themeButton'), { own: 'beamsmith-theme' });
   document.addEventListener('keydown', (event) => {
     // Esc beim Ziehen: zurück auf die alte Lage
     if (event.key === 'Escape' && drag) {
-      const snapshot = drag.snapshot;
-      cancelDrag();
-      if (snapshot) state.model = snapshot;
-      renderBeamTable();
-      renderSupportTable();
-      renderLoadTable();
-      scheduleUpdate();
+      revertDrag();
       event.preventDefault();
       return;
     }
@@ -3843,8 +4175,12 @@ function init() {
       return;
     }
     const plainKey = !event.ctrlKey && !event.metaKey && !event.altKey;
+    // Entf, Rücktaste und Pfeiltasten ändern das System nur mit dem Fokus in der Skizze oder in einer Zeile der
+    // Eingabetabellen (wie Fachwerker): Wer nach einem Klick in die Ergebnisse den Lösungsweg liest, rollt mit den
+    // Pfeilen nur die Seite
+    const inScope = !!(event.target && event.target.closest && event.target.closest(EDIT_SCOPE));
     // Entf bzw. Rücktaste ausserhalb eines Felds: gewählte Lager und Lasten löschen (wie Fachwerker); ↶ holt sie zurück
-    if ((event.key === 'Delete' || event.key === 'Backspace') && plainKey && state.selection.length && !drag && !field) {
+    if ((event.key === 'Delete' || event.key === 'Backspace') && plainKey && inScope && state.selection.length && !drag && !field) {
       if (deleteSelection()) event.preventDefault();
       return;
     }
@@ -3854,7 +4190,7 @@ function init() {
       if (tabFigure(event.shiftKey ? -1 : 1)) event.preventDefault();
       return;
     }
-    if (arrows[event.key] && state.selection.length && !drag && !ownArrows) {
+    if (arrows[event.key] && inScope && state.selection.length && !drag && !ownArrows) {
       const step = state.view.step * (event.shiftKey ? 10 : 1);
       // je Auswahl ein eigener Schritt: gehaltene Pfeile am selben Element bleiben einer, ein anderes Element nicht
       historyKey = `nudge:${state.selection.join(',')}`;
@@ -3876,7 +4212,7 @@ function init() {
     }).observe(figureBox);
   }
   // Breitbild (Knopf in der Kopfzeile, nur ab 1400 px): Eingabe, Skizze und Ergebnisse nebeneinander
-  initWide({ onLayout: relayout, toast });
+  initWide({ onLayout: relayout, onDrag: () => { if (state.last) { hideDiagramCursor(); drawFigure(); drawDiagrams(); } }, toast });
   // Ausdruck immer mit allen Massen und ohne Markierung, Skizze und Flächen in der Breite der Seite. Die Auswahl
   // wird nur für den Druck aufgehoben und danach wiederhergestellt.
   let printSelection = null;
@@ -3927,8 +4263,23 @@ function init() {
   $('scaleCheck').checked = state.view.scaleMode;
   initTermHover();
   initDiagramCursor();
+  // Ohne Netz sagt der Foto-Dialog das gleich beim Öffnen und sperrt „Auswerten“ (shared/photo-import.js, BS2-22)
   initPhotoImport({ app: PHOTO_APP, isTask: isPhotoTask, apply: applyPhotoTask });
+  // Offline-Speicher und Hinweis „Neue Version da“ (nur auf der Website)
+  initServiceWorker();
+  // Sprunglinks „Zur Skizze“ und „Zum Ergebnis“ (erste Elemente der Seite, nur mit Tab sichtbar, BS2-19 wie
+  // StatiCulator SC2-18): ohne #-Eintrag in der Adresse; das Ziel bekommt den Fokus, Tab geht von dort weiter
+  document.querySelectorAll('.skip-link[data-skip]').forEach((link) => link.addEventListener('click', (event) => {
+    event.preventDefault();
+    const target = $(link.dataset.skip);
+    if (!target) return;
+    const focusTarget = target.id === 'figure' ? target : target.querySelector('h2') || target;
+    if (!focusTarget.hasAttribute('tabindex')) focusTarget.setAttribute('tabindex', '-1');
+    target.scrollIntoView({ block: target.id === 'figure' ? 'center' : 'start' });
+    focusTarget.focus({ preventScroll: true });
+  }));
   initSelfCheck({ getLast: () => state.last, getDecimals: () => state.decimals });
+  watchInvalid();
   updateSelfCheck();
   // Farbschema der V- und M-Fläche (nur CSS, kein Neuzeichnen nötig)
   $('schemeSelect').value = state.view.scheme;
@@ -4020,6 +4371,8 @@ function init() {
     history.replaceState(null, '', location.pathname + location.search);
     renderInputs();
     update();
+    // was „Neu“ macht und wie man zurückkommt (X-3)
+    toast(t('Neu angefangen. ↶ holt den bisherigen Stand zurück.'), 4000);
   });
   $('undoButton').addEventListener('click', () => stepHistory(true));
   $('redoButton').addEventListener('click', () => stepHistory(false));
@@ -4050,25 +4403,83 @@ function init() {
     $('printName').classList.toggle('blank', !name);
     $('printDate').textContent = new Date().toLocaleDateString(locale(), { day: '2-digit', month: '2-digit', year: 'numeric' });
   });
+  // Link im offenen Tab (BS2-24): Der Browser legt dafür einen Verlaufseintrag an. Er bekommt die blanke Adresse
+  // (replaceState) und merkt sich, welcher Link es war; „Zurück“ holt beim ersten Druck das System von vorher,
+  // „Vor“ öffnet den Link wieder. Das System von vorher liegt ausserdem unter „Zuletzt“.
+  const linkBefore = new Map();
+  // Kennung = Zeitpunkt: wächst auch über ein Neuladen hinweg (ältere Einträge haben kleinere Kennungen)
+  let linkEntry = history.state && history.state.beamsmithLink ? history.state.beamsmithLink : null;
+  let linkCount = 0;
+  const openLink = (code) => {
+    const { model: linked, settings } = decodeModel(code);
+    cancelDrag();
+    const before = { model: clone(state.model), exampleId: state.exampleId };
+    const kept = rememberModel(state.model, state.exampleId);
+    clearSelfCheck();
+    state.model = linked;
+    applySettings(settings);
+    resetSteps();
+    state.exampleId = '';
+    clearSelection();
+    // ein anderes System: Hinweis und Originalfoto eines früheren Foto-Imports gehören nicht mehr dazu
+    resetImport();
+    renderInputs();
+    update();
+    toast(kept ? t('Link geöffnet. Dein bisheriges System liegt unter „Zuletzt“.') : t('Link geöffnet.'), 5000);
+    return before;
+  };
   window.addEventListener('hashchange', () => {
     const hash = location.hash.replace(/^#/, '');
     if (!hash.startsWith('m=')) return;
-    history.replaceState(null, '', location.pathname + location.search);
+    const id = Math.max(Date.now(), linkCount + 1);
+    linkCount = id;
+    history.replaceState({ beamsmithLink: id, code: hash.slice(2) }, '', location.pathname + location.search);
     try {
-      const { model: linked, settings } = decodeModel(hash.slice(2));
-      cancelDrag();
-      rememberCurrent();
-      state.model = linked;
-      applySettings(settings);
-      resetSteps();
-      state.exampleId = '';
-      clearSelection();
-      // ein anderes System: Hinweis und Originalfoto eines früheren Foto-Imports gehören nicht mehr dazu
-      resetImport();
-      renderInputs();
-      update();
+      linkBefore.set(id, openLink(hash.slice(2)));
+      linkEntry = id;
     } catch (error) {
       toast(t('Der Link enthält kein gültiges System.'));
+    }
+  });
+  window.addEventListener('popstate', (event) => {
+    const arriving = event.state && event.state.beamsmithLink ? event.state : null;
+    const leaving = linkEntry;
+    linkEntry = arriving ? arriving.beamsmithLink : null;
+    if (leaving !== null && (!arriving || arriving.beamsmithLink < leaving) && linkBefore.has(leaving)) {
+      // zurück vor den Link: das System von damals
+      const before = linkBefore.get(leaving);
+      cancelDrag();
+      rememberCurrent();
+      state.model = sanitizeModel(before.model);
+      state.exampleId = before.exampleId && exampleById(before.exampleId) ? before.exampleId : '';
+      resetSteps();
+      clearSelection();
+      resetImport();
+      $('exampleSelect').value = state.exampleId;
+      renderInputs();
+      update();
+      toast(t('Zurück: das System von vor dem Link.'), 4000);
+    } else if (arriving && (leaving === null || arriving.beamsmithLink > leaving)) {
+      // wieder vor: den Link noch einmal öffnen
+      try {
+        linkBefore.set(arriving.beamsmithLink, openLink(arriving.code));
+      } catch (error) {
+        toast(t('Der Link enthält kein gültiges System.'));
+      }
+    }
+  });
+  // Zwei Tabs (BS2-5): Hat ein anderer Tab gespeichert, behält dieser Tab seinen Stand; der andere kommt unter
+  // „Zuletzt“, einmal mit Hinweis. „Zuletzt“ gilt sofort in allen Tabs (das Farbschema: shared/ui-prefs.js initTheme).
+  let tabNoticeShown = false;
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY && event.newValue) {
+      // nur melden, wenn der andere Tab wirklich ein anderes System hat (nicht beim blossen Öffnen)
+      if (rememberForeign(event.newValue) && !tabNoticeShown) {
+        tabNoticeShown = true;
+        toast(t('In einem anderen Tab geändert. Dieser Tab behält seinen Stand; der andere liegt unter „Zuletzt“.'), 6000);
+      }
+    } else if (event.key === RECENT_KEY && document.activeElement !== $('recentSelect')) {
+      renderRecent();
     }
   });
 }

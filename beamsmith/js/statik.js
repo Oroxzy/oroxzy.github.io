@@ -17,10 +17,10 @@ import { threeMomentSteps } from './three-moment.js';
 import { t, t_, tr } from '../shared/i18n.js';
 
 export const EPS = 1e-9;
-// Lagerarten: Einspannung, Gelenklager (fest), Rollenlager
+// Lagerarten: Einspannung, Festlager (Gelenklager), Loslager (Rollenlager)
 export const SUPPORT_TYPES = ['einspannung', 'fest', 'rolle'];
 // Texte nur markiert (Modulebene): bei der Ausgabe t(SUPPORT_TEXT[type])
-export const SUPPORT_TEXT = { einspannung: t_('Einspannung'), fest: t_('Gelenklager'), rolle: t_('Rollenlager') };
+export const SUPPORT_TEXT = { einspannung: t_('Einspannung'), fest: t_('Festlager'), rolle: t_('Loslager') };
 // Unbekannte Lagerreaktionen je Lagerart (nur senkrechte Lasten: Einspannung V und M, sonst V)
 const SUPPORT_UNKNOWNS = { einspannung: 2, fest: 1, rolle: 1 };
 // Vorgaben für den Querschnitt (wie das Startmodell der Desktop-App: E = 210 000 N/mm², I = 8356 cm⁴, A = 53.8 cm²)
@@ -246,17 +246,17 @@ export function qParts(q) {
   return parts;
 }
 
-// Auflagerreaktionen aus ΣH = 0, ΣM = 0 (Drehpunkt) und ΣV = 0, mit allen Schritten (Träger auf zwei Lagern).
+// Lagerkräfte aus ΣH = 0, ΣM = 0 (Drehpunkt) und ΣV = 0, mit allen Schritten (Träger auf zwei Lagern).
 function twoSupportSolve(model, resolved) {
   const { supports, points, qloads } = resolved;
   const warnings = [...resolved.warnings];
   const notes = [];
   const fail = (error) => ({ ok: false, error, warnings, notes, resolved });
 
-  if (supports.length !== 2) return fail(t('Es braucht genau zwei Auflager.'));
-  if (!supports.every((s) => isNum(s.x))) return fail(t('Beide Auflager brauchen eine x-Position.'));
+  if (supports.length !== 2) return fail(t('Es braucht genau zwei Lager.'));
+  if (!supports.every((s) => isNum(s.x))) return fail(t('Beide Lager brauchen eine x-Position.'));
   if (Math.abs(supports[0].x - supports[1].x) <= EPS) {
-    return fail(t('Die beiden Auflager liegen senkrecht übereinander. Dann lassen sich die vertikalen Reaktionen nicht bestimmen.'));
+    return fail(t('Die beiden Lager liegen senkrecht übereinander. Dann lassen sich die vertikalen Reaktionen nicht bestimmen.'));
   }
 
   const sumFx = points.reduce((s, p) => s + p.fx, 0);
@@ -269,17 +269,17 @@ function twoSupportSolve(model, resolved) {
   let hSupport = null;
   if (fixed.length === 0) {
     if (Math.abs(sumFx) > 1e-9) {
-      return fail(t('Beide Auflager sind Rollenlager: Das System ist horizontal verschieblich und kann die Horizontalkräfte nicht aufnehmen. Ein Lager muss ein festes Gelenklager sein.'));
+      return fail(t('Beide Lager sind Loslager: Das System ist horizontal verschieblich und kann die Horizontalkräfte nicht aufnehmen. Ein Lager muss ein Festlager sein.'));
     }
-    notes.push(t('Beide Auflager sind Rollenlager. Ohne Horizontalkräfte ist das System im Gleichgewicht, horizontal aber verschieblich.'));
+    notes.push(t('Beide Lager sind Loslager. Ohne Horizontalkräfte ist das System im Gleichgewicht, horizontal aber verschieblich.'));
   } else if (fixed.length === 1) {
     hSupport = fixed[0];
   } else {
     hSupport = fixed.find((s) => s.takesH) || fixed[0];
     if (Math.abs(sumFx) > 1e-9) {
-      notes.push(tr`Beide Auflager sind feste Gelenklager. Die Horizontalkraft ist damit statisch unbestimmt und wird hier vereinfachend ganz im Lager ${hSupport.name} angesetzt.`);
+      notes.push(tr`Beide Lager sind Festlager. Die Horizontalkraft ist damit statisch unbestimmt und wird hier vereinfachend ganz im Lager ${hSupport.name} angesetzt.`);
     } else {
-      notes.push(t('Beide Auflager sind feste Gelenklager. Ohne Horizontalkräfte sind beide Horizontalreaktionen null.'));
+      notes.push(t('Beide Lager sind Festlager. Ohne Horizontalkräfte sind beide Horizontalreaktionen null.'));
     }
   }
 
@@ -505,10 +505,10 @@ function cantileverSteps(resolved, reactions) {
 // Schnittgrössen V und M für einen geraden, waagrechten Träger.
 // Kräfte ausserhalb der Achse (Stiel, Konsole, Stütze) wirken als Einzelmoment Fx · Δz.
 export function internalForces(result) {
-  if (!result || !result.ok) return { ok: false, reason: t('Keine gültigen Auflagerreaktionen.') };
+  if (!result || !result.ok) return { ok: false, reason: t('Keine gültigen Lagerkräfte.') };
   const { axis, points, qloads } = result.resolved;
   if (!isStraightAxis(axis)) {
-    return { ok: false, reason: t('Querkraft- und Momentenfläche werden nur für gerade, waagrechte Träger gezeichnet. Bei geknickten oder abgestuften Trägern berechnet die App nur die Auflagerreaktionen.') };
+    return { ok: false, reason: t('Querkraft- und Momentenfläche werden nur für gerade, waagrechte Träger gezeichnet. Bei geknickten oder abgestuften Trägern berechnet die App nur die Lagerkräfte.') };
   }
   const z0 = axis[0].z;
   const { xmin, xmax } = axisRange(axis);

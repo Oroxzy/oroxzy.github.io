@@ -1,58 +1,68 @@
 // Offline-Speicher (Service Worker) für BeamSmith Web: Beim ersten Besuch werden alle Dateien der App
-// gespeichert, danach funktioniert sie auch ohne Internet (ausser Foto-Import und Besucherstatistik).
+// gespeichert, danach funktioniert sie auch ohne Internet (ausser Foto-Import, Selbsttest und Besucherstatistik).
 // Die Seite selbst kommt zuerst aus dem Netz (damit Updates sofort da sind), sonst aus dem Speicher;
 // alle anderen Dateien tragen eine Versionsnummer (?v=…) und kommen direkt aus dem Speicher.
 // Liste und Version setzt tools/stamp-web-version.mjs bei jedem Veröffentlichen.
+//
+// Neue Version (BS2-23): Der neue Service Worker übernimmt sofort, auch offene alte Tabs. Den Speicher der vorigen
+// Version behält er, bis keine alte Seite mehr offen ist – sonst bekäme ein alter Tab unter alter Adresse Dateien
+// der neuen Version (z. B. data/profiles.js, das erst beim Einschalten der Bemessung geladen wird). Die Seite fragt
+// nach der Version (shared/sw-update.js) und zeigt bei einer anderen den Toast „Neue Version da“ mit „Neu laden“.
+// Offline (BS2-22) gibt es die App nur unter ihrer eigenen Adresse; andere Seiten (Selbsttest, unbekannte Pfade)
+// bekommen eine kurze Offline-Seite statt der App. Gleich aufgebaut wie sw.js von StatiCulator Web.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612051658';
+const VERSION = '202612052225';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612051658",
-  "./css/beamsmith.css?v=202612051658",
-  "./js/app.js?v=202612051658",
-  "./js/beam-core.js?v=202612051658",
-  "./js/beam-line.js?v=202612051658",
-  "./js/bemessung.js?v=202612051658",
-  "./js/cursor-derive.js?v=202612051658",
-  "./js/design-ui.js?v=202612051658",
-  "./js/desktop-file.js?v=202612051658",
-  "./js/examples.js?v=202612051658",
-  "./js/figure.js?v=202612051658",
-  "./js/file-check.js?v=202612051658",
-  "./js/i18n-en.js?v=202612051658",
-  "./js/photo-task.js?v=202612051658",
-  "./js/self-check.js?v=202612051658",
-  "./js/solution-continuous.js?v=202612051658",
-  "./js/solution.js?v=202612051658",
-  "./js/statik.js?v=202612051658",
-  "./js/three-moment.js?v=202612051658",
-  "./js/wide.js?v=202612051658",
-  "./shared/beam-check.js?v=202612051658",
-  "./shared/beam-steps.js?v=202612051658",
-  "./shared/column-check.js?v=202612051658",
-  "./shared/column-steps.js?v=202612051658",
-  "./shared/design-form.js?v=202612051658",
-  "./shared/design-terms.js?v=202612051658",
-  "./shared/diagrams.js?v=202612051658",
-  "./shared/dimension.js?v=202612051658",
-  "./shared/explain.js?v=202612051658",
-  "./shared/export-image.js?v=202612051658",
-  "./shared/flash.js?v=202612051658",
-  "./shared/format.js?v=202612051658",
-  "./shared/i18n-en.js?v=202612051658",
-  "./shared/i18n.js?v=202612051658",
-  "./shared/photo-import.js?v=202612051658",
-  "./shared/section-svg.js?v=202612051658",
-  "./shared/sources.js?v=202612051658",
-  "./shared/span.js?v=202612051658",
-  "./shared/steel-buckling.js?v=202612051658",
-  "./shared/steel-sections.js?v=202612051658",
-  "./shared/step-list.js?v=202612051658",
-  "./shared/steps.js?v=202612051658",
-  "./shared/timber-values.js?v=202612051658",
-  "./shared/ui-prefs.js?v=202612051658",
-  "./data/profiles.js?v=202612051658",
+  "./shared/app.css?v=202612052225",
+  "./css/beamsmith.css?v=202612052225",
+  "./js/app.js?v=202612052225",
+  "./js/beam-core.js?v=202612052225",
+  "./js/beam-line.js?v=202612052225",
+  "./js/bemessung.js?v=202612052225",
+  "./js/cursor-derive.js?v=202612052225",
+  "./js/design-ui.js?v=202612052225",
+  "./js/desktop-file.js?v=202612052225",
+  "./js/examples.js?v=202612052225",
+  "./js/figure.js?v=202612052225",
+  "./js/file-check.js?v=202612052225",
+  "./js/i18n-en.js?v=202612052225",
+  "./js/photo-task.js?v=202612052225",
+  "./js/self-check.js?v=202612052225",
+  "./js/solution-continuous.js?v=202612052225",
+  "./js/solution.js?v=202612052225",
+  "./js/statik.js?v=202612052225",
+  "./js/three-moment.js?v=202612052225",
+  "./js/wide.js?v=202612052225",
+  "./shared/beam-check.js?v=202612052225",
+  "./shared/beam-steps.js?v=202612052225",
+  "./shared/column-check.js?v=202612052225",
+  "./shared/column-steps.js?v=202612052225",
+  "./shared/design-form.js?v=202612052225",
+  "./shared/design-terms.js?v=202612052225",
+  "./shared/diagrams.js?v=202612052225",
+  "./shared/dimension.js?v=202612052225",
+  "./shared/explain.js?v=202612052225",
+  "./shared/export-image.js?v=202612052225",
+  "./shared/flash.js?v=202612052225",
+  "./shared/format.js?v=202612052225",
+  "./shared/header.js?v=202612052225",
+  "./shared/i18n-en.js?v=202612052225",
+  "./shared/i18n.js?v=202612052225",
+  "./shared/photo-import.js?v=202612052225",
+  "./shared/section-svg.js?v=202612052225",
+  "./shared/self-check.js?v=202612052225",
+  "./shared/sources.js?v=202612052225",
+  "./shared/span.js?v=202612052225",
+  "./shared/steel-buckling.js?v=202612052225",
+  "./shared/steel-sections.js?v=202612052225",
+  "./shared/step-list.js?v=202612052225",
+  "./shared/steps.js?v=202612052225",
+  "./shared/sw-update.js?v=202612052225",
+  "./shared/timber-values.js?v=202612052225",
+  "./shared/ui-prefs.js?v=202612052225",
+  "./data/profiles.js?v=202612052225",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -84,18 +94,58 @@ const FILES = [
 ];
 // precache:end
 
-const CACHE = `beamsmith-${VERSION}`;
+const PREFIX = 'beamsmith-';
+const CACHE = `${PREFIX}${VERSION}`;
+// Adresse der App (Ordner des Service Workers), z. B. /beamsmith/
+const SCOPE = new URL(self.registration.scope).pathname;
+
+// Speicher älterer Versionen, älteste zuerst (Name endet auf JJJJMMTThhmm)
+const olderCaches = (keys) => keys.filter((key) => key.startsWith(PREFIX) && key !== CACHE).sort();
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
-  // alte Versionen löschen
+  // die vorige Version bleibt für offene alte Tabs, noch ältere gehen weg
   event.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((key) => key.startsWith('beamsmith-') && key !== CACHE).map((key) => caches.delete(key))))
+    .then((keys) => Promise.all(olderCaches(keys).slice(0, -1).map((key) => caches.delete(key))))
     .then(() => self.clients.claim()));
 });
+
+// Die Seite fragt nach der Version (shared/sw-update.js). Ist sie selbst schon auf dieser Version und die einzige
+// offene Seite der App, braucht niemand mehr den alten Speicher.
+self.addEventListener('message', (event) => {
+  const data = event.data || {};
+  if (data.type !== 'version') return;
+  if (event.source) event.source.postMessage({ type: 'version', version: VERSION });
+  if (data.version !== VERSION) return;
+  event.waitUntil(self.clients.matchAll({ type: 'window' }).then((list) => (list.length > 1 ? null
+    : caches.keys().then((keys) => Promise.all(olderCaches(keys).map((key) => caches.delete(key)))))));
+});
+
+// zuerst im Speicher dieser Version, dann in einem älteren (alte Tabs mit ihren alten Adressen)
+const fromCache = (request, options) => caches.open(CACHE)
+  .then((cache) => cache.match(request, options))
+  .then((hit) => hit || caches.match(request, options));
+
+// kurze Seite, wenn offline etwas anderes als die App aufgerufen wird; in beiden Sprachen (die Wahl liegt im
+// Speicher der Seite, den der Service Worker nicht lesen kann)
+function offlinePage(url) {
+  const tests = url.pathname.endsWith('/tests.html');
+  const de = tests ? 'Der Selbsttest braucht eine Internetverbindung.' : 'Diese Seite ist ohne Internetverbindung nicht verfügbar.';
+  const en = tests ? 'The self-test needs an internet connection.' : 'This page is not available without an internet connection.';
+  const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline – BeamSmith</title><style>
+body { margin: 0; padding: 32px 16px; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f3f5f8; color: #1f2933; }
+main { max-width: 560px; margin: 0 auto; background: #fff; border: 1px solid #dde3ea; border-radius: 12px; padding: 18px 22px; }
+h1 { margin: 0 0 8px; font-size: 19px; } p { margin: 6px 0; } .en { color: #526071; }
+a { color: #2563eb; font-weight: 600; } a:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 4px; }
+@media (prefers-color-scheme: dark) { body { background: #0f141b; color: #e5e9ef; } main { background: #171d26; border-color: #2a3442; } .en { color: #9aa7b6; } a { color: #7aa7ff; } }
+</style></head><body><main><h1>Offline</h1><p>${de}</p><p class="en" lang="en">${en}</p>
+<p><a href="${SCOPE}">← BeamSmith</a> – offline verfügbar · <span lang="en">available offline</span></p></main></body></html>`;
+  return new Response(html, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
@@ -104,8 +154,8 @@ self.addEventListener('fetch', (event) => {
   // fremde Adressen (Foto-Import, Turnstile, Statistik) gehen direkt ins Netz
   if (url.origin !== self.location.origin) return;
   if (request.mode === 'navigate') {
-    // Seite: zuerst aus dem Netz, offline die gespeicherte
-    const isApp = url.pathname.endsWith('/') || url.pathname.endsWith('/index.html');
+    // Seite: zuerst aus dem Netz, offline die gespeicherte – nur die App selbst, nicht jede Adresse darunter
+    const isApp = url.pathname === SCOPE || url.pathname === `${SCOPE}index.html`;
     event.respondWith(fetch(request)
       .then((response) => {
         if (isApp && response.ok) {
@@ -114,11 +164,12 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match('./', { ignoreSearch: true })));
+      .catch(() => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null))
+        .then((hit) => hit || offlinePage(url))));
     return;
   }
   // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)
-  event.respondWith(caches.match(request).then((hit) => hit || fetch(request).then((response) => {
+  event.respondWith(fromCache(request).then((hit) => hit || fetch(request).then((response) => {
     if (response.ok && response.type === 'basic') {
       const copy = response.clone();
       caches.open(CACHE).then((cache) => cache.put(request, copy));

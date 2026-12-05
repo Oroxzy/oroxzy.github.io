@@ -5,7 +5,7 @@
 //   Stahl: 1 Bemessungsschnittgrössen · 2 Erforderliches Widerstandsmoment · 3 Gewählt: … · 4 Querkraft ·
 //          5 Durchbiegung · (Grösste Spannweite) · Nachweis
 //   Holz:  1 Bemessungsschnittgrössen · 2 Festigkeiten · 3 Erforderliche Höhe · 4 Biegung · 5 Schub ·
-//          6 Querdruck am Auflager · 7 Durchbiegung · (Grösste Spannweite) · Nachweis
+//          6 Querdruck am Lager · 7 Durchbiegung · (Grösste Spannweite) · Nachweis
 // Alle Werte sind selbst gerechnet (Profilwerte aus steel-sections.js, Holz aus timber-values.js); Seitenangaben
 // (C5, HBT) stehen nur als Marke zum Nachschlagen an der Zeile. Profilwerte in den Einheiten von beam-check.js
 // (A cm², I cm⁴, W cm³, Masse mm).
@@ -463,7 +463,7 @@ export function timberBeamSteps(input, hooks) {
   html += step(n++, t_('Biegung'), '', withSketch(timberSectionSvg({ shape: 'rect', b, h }), tr`b/h = ${bText}/${hText} mm · Biegung um ${axis}: die Höhe h zählt im Quadrat.`,
     eq(`${W} = \\dfrac{b \\cdot h^2}{6} = \\dfrac{${bText} \\cdot ${hText}^2}{6} ${rel((num(bText) * num(hText) ** 2) / 6 / 1e6, wText)} ${wText} \\cdot 10^6${unit('mm^3')}`)
     + res(`M_{Rd} = ${W} \\cdot f_{m,d} = ${wText} \\cdot 10^6 \\cdot ${fmdR}\\,\\text{Nmm} ${rel(num(wText) * num(fmdR), mRdText)} ${uu(mRdText, 'kNm')}`)));
-  html += step(n++, t_('Schub'), t_('am Auflager'),
+  html += step(n++, t_('Schub'), t_('am Lager'),
     res(`V_{Rd} = \\dfrac{b \\cdot h \\cdot f_{v,d}}{1.5} = \\dfrac{${bText} \\cdot ${hText} \\cdot ${fvd2}}{1.5}\\,\\text{N} ${rel((num(bText) * num(hText) * num(fvd2)) / 1.5 / 1000, vRdText)} ${uu(vRdText, 'kN')}`)
     + note(t('Im Rechteck ist die Schubspannung τ<sub>d</sub> = 1.5 · V<sub>d</sub> / (b · h) in der Mitte am grössten; umgestellt nach V folgt V<sub>Rd</sub>.')));
   const bearingProofs = [];
@@ -491,10 +491,10 @@ export function timberBeamSteps(input, hooks) {
         const need = f(x.lAerf, 1);
         return res(`l_{A,${x.name}} \\ge \\dfrac{${x.name}_d}{b \\cdot f_{c,90,d}} = \\dfrac{${rdText} \\cdot 10^3}{${bText} \\cdot ${fcText}} ${rel((num(rdText) * 1e3) / (num(bText) * num(fcText)), need)} ${need}\\,\\text{mm} \\;\\rightarrow\\; ${uu(String(ceilMm(x.lAerf)), 'mm')}`);
       }).join('');
-      body2 += note(t('Aus σ<sub>c,90,d</sub> = A<sub>d</sub> / (b · l<sub>A</sub>) ≤ f<sub>c,90,d</sub>: So lang muss das Auflager mindestens sein, aufgerundet auf ganze mm. Mit einer eingegebenen Auflagerlänge wird stattdessen die Pressung nachgewiesen.'));
+      body2 += note(t('Aus σ<sub>c,90,d</sub> = A<sub>d</sub> / (b · l<sub>A</sub>) ≤ f<sub>c,90,d</sub>: So lang muss der Balken mindestens aufliegen, aufgerundet auf ganze mm. Mit einer eingegebenen Auflagerlänge wird stattdessen die Pressung nachgewiesen.'));
     }
     if (input.bearingNote) body2 += note(input.bearingNote);
-    html += step(n++, t_('Querdruck am Auflager'), lAGiven ? t_`l<sub>A</sub> = ${f(input.lA, 0)} mm` : t_('nötige Auflagerlänge'), body2);
+    html += step(n++, t_('Querdruck am Lager'), lAGiven ? t_`l<sub>A</sub> = ${f(input.lA, 0)} mm` : t_('nötige Auflagerlänge'), body2);
   }
   if (limit && r.sls) {
     // N/mm² · mm⁴ = Nmm² = 10⁻⁹ kNm²

@@ -23,6 +23,9 @@ const TIMEOUT_MS = 180000;
 
 const $ = (id) => document.getElementById(id);
 const PICK_TEXT = t_('Foto wählen, hineinziehen oder mit Strg+V einfügen …');
+const OFFLINE_TEXT = t_('Aus Foto braucht eine Internetverbindung.');
+// ohne Netz (Browser meldet offline): Hinweis gleich beim Öffnen, „Auswerten“ bleibt gesperrt
+const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
 
 // Feste Fehlermeldungen des Foto-Workers (Repo StatiCulator, worker/src/index.js, Feld data.error). Der Worker
 // antwortet immer deutsch; übersetzt wird hier bei der Anzeige mit t(). Die Liste markiert die Texte nur für
@@ -85,12 +88,19 @@ export function initPhotoImport({ app, isTask, apply }) {
   const dialog = $('photoDialog');
   const open = () => {
     if (dialog.open) return;
-    setStatus('');
-    updateRun();
+    showOnline();
     dialog.showModal();
     // Bot-Schutz schon beim Öffnen starten: bis das Foto gewählt ist, liegt der Nachweis meist vor
-    ensureTurnstile().catch(() => {});
+    if (!offline()) ensureTurnstile().catch(() => {});
   };
+  // Netz weg oder wieder da, während der Dialog offen ist
+  const onlineChanged = () => {
+    if (!dialog.open || running) return;
+    showOnline();
+    if (!offline()) ensureTurnstile().catch(() => {});
+  };
+  window.addEventListener('online', onlineChanged);
+  window.addEventListener('offline', onlineChanged);
   button.addEventListener('click', open);
   $('photoInput').addEventListener('change', (event) => {
     const file = event.target.files[0];
@@ -146,7 +156,7 @@ async function useFile(file) {
   setStatus(t('Foto wird vorbereitet …'));
   try {
     setImage(await prepareImage(file));
-    setStatus('');
+    showOnline();
   } catch (error) {
     setImage(null);
     setStatus(t('Dieses Bild kann der Browser nicht lesen. Bitte als JPG oder PNG versuchen.'), 'error');
@@ -172,9 +182,15 @@ function setImage(next) {
 }
 
 function updateRun() {
-  $('photoRun').disabled = !image || !!running;
+  $('photoRun').disabled = !image || !!running || offline();
   $('photoHint').disabled = !!running;
   $('photoInput').disabled = !!running;
+}
+
+// Status leeren bzw. ohne Netz den Hinweis zeigen; Knopf „Auswerten“ danach
+function showOnline() {
+  setStatus(offline() ? t(OFFLINE_TEXT) : '', offline() ? 'error' : '');
+  updateRun();
 }
 
 function setStatus(text, kind = '') {
@@ -221,6 +237,10 @@ async function prepareImage(file) {
 async function run(apply) {
   const endpoint = photoEndpoint();
   if (!image || running || !endpoint) return;
+  if (offline()) {
+    showOnline();
+    return;
+  }
   const controller = new AbortController();
   running = { controller, started: Date.now(), timer: null, timeout: null };
   updateRun();

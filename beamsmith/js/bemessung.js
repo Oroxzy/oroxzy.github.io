@@ -474,7 +474,7 @@ export function beamCandidates({ library, filter, actionsFor, double = false, on
     const check = beamCheck({ ...options, profile: p, actions, count: n, gradeFilter: filter.grade });
     if (!check.valid) continue;
     const fits = check.hasDemand ? check.ok : null;
-    rows.push({ ...check, index, fits, label: `${n > 1 ? `${n}x ` : ''}${p.name}` });
+    rows.push({ ...check, index, fits, label: `${n > 1 ? `${n}× ` : ''}${p.name}` });
   }
   const hasDemand = rows.some((r) => r.hasDemand);
   let visible;

@@ -89,7 +89,7 @@ export const EXAMPLES = [
   },
   {
     id: 'einspannung-rolle',
-    title: t_('Einspannung und Rollenlager'),
+    title: t_('Einspannung und Loslager'),
     source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): Einspannmoment −q·L²/8'),
     model: { axis: beam(6), beam: IPE300, supports: [S('einspannung', 0), S('rolle', 6)], loads: [Q('down', 10, 0, 6)] },
     expect: { reactions: { A: 37.5, B: 22.5 }, clamp: { A: -45 }, moments: [[3.75, 25.3125]] },
@@ -133,6 +133,13 @@ export const EXAMPLES = [
       loads: [Q('down', 4, 4, 6), F('down', 2, 10), F('down', 1, 2)],
     },
   },
+];
+
+// Gruppen der Beispielliste (Prüfrunde 2, X-20; wie Fachwerker): Reihenfolge der Liste, jedes Beispiel genau einmal
+export const EXAMPLE_GROUPS = [
+  { title: t_('Einfeld'), ids: ['einfeld-q', 'einfeld-f', 'dreieck', 'teil-q', 'ueberstand'] },
+  { title: t_('Durchlauf'), ids: ['demo', 'zweifeld', 'zweifeld-1', 'dreifeld'] },
+  { title: t_('Einspannung'), ids: ['kragarm', 'kragarm-q', 'kragarm-rechts', 'einspannung-rolle', 'beidseitig', 'desktop-beispiel'] },
 ];
 
 export function exampleById(id) {

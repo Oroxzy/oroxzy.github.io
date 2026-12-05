@@ -1,17 +1,18 @@
 // Selbsttest der BeamSmith-Web-Version: Rechenkern gegen die Referenzfälle der Desktop-App, Beispiele mit
 // Sollwerten, unabhängige Gegenrechnung (Weggrössenverfahren), Lösungsweg (Dreimomentengleichung), Herleitung
 // am Cursor, Desktop-Dateiformat und Bemessung. Läuft im Browser (tests.html) und mit tools/run-web-tests.mjs.
-import { EXAMPLES } from './examples.js';
-import { solve, internalForces } from './statik.js';
+import { EXAMPLES, EXAMPLE_GROUPS } from './examples.js';
+import { solve, internalForces, resolveModel } from './statik.js';
+import { renderFigure } from './figure.js';
 import { runDesignTests } from './tests-bemessung.js';
 import { runCoreTests } from './tests-core.js';
 import { tableGroups } from './tests-tables.js';
 import { crossCheck, stiffnessSolve } from './tests-crosscheck.js';
-import { cutForces, shearAreas, deflectionParts, tableDeflection } from './cursor-derive.js';
+import { cutForces, shearAreas, deflectionParts, tableDeflection, momentDerivation, shearDerivation } from './cursor-derive.js';
 import { buildBeamLine } from './beam-line.js';
 import { toDesktopFile, fromDesktopFile } from './desktop-file.js';
 import { renderSolution } from './solution.js';
-import { uiFileChecks, photoTaskChecks, wideChecks, deflectionStepChecks, deleteChecks } from './tests-ui.js';
+import { uiFileChecks, photoTaskChecks, wideChecks, deflectionStepChecks, deleteChecks, diagramChecks } from './tests-ui.js';
 import { englishGroups } from './tests-english.js';
 
 const TOLERANCE = 0.005; // kN bzw. kNm: Sollwerte sind exakte Formeln
@@ -208,6 +209,69 @@ function deriveCheck(result, forces) {
   return { ok: worst < 1e-6, text: `Herleitung am Cursor: V aus den Kräften links, M aus den Querkraftflächen und als Momentensumme an ${n + 1} Stellen und links/rechts jeder Last- und Lagerstelle, grösste Abweichung ${worst.toExponential(1)}` };
 }
 
+// Herleitung am Zeiger (V, M aus den Flächen, Kontrolle mit der Momentensumme): „=“ nur, wenn die gezeigten Zahlen
+// das gezeigte Ergebnis ergeben, sonst „≈“ (Prüfrunde 2, BS2-1/SC2-14). Unabhängig nachgerechnet wie in StatiCulator
+// Web: Der letzte Zahlenausdruck jeder Zeile wird mit den gezeigten Zahlen ausgewertet und gerundet mit dem Ergebnis
+// verglichen. BeamSmith hält das letzte Glied und das Ergebnis in einer Gruppe {…} zusammen (kein Umbruch dazwischen);
+// die Klammern zählen für die Rechnung nicht.
+function deriveRelationCheck() {
+  const roundsTo = (calc, shown) => {
+    const f = 10 ** (String(shown).split('.')[1] || '').length;
+    return Math.abs((Math.sign(calc) * Math.floor(Math.abs(calc) * f + 0.5 + 1e-7)) / f - Number(shown)) < 1e-9;
+  };
+  // TeX der gezeigten Zahlen → Rechenausdruck; null, wenn noch Namen darin stehen
+  const toExpr = (texSource) => {
+    let s = texSource.replace(/\\phantom\{M\}/g, '').replace(/\\cdot/g, '*');
+    for (let i = 0; i < 4; i++) s = s.replace(/\\tfrac\{([^{}]*)\}\{([^{}]*)\}/g, '(($1)/($2))');
+    s = s.replace(/[{}]/g, '');
+    return /^[-+*/().\d\s]+$/.test(s) ? s : null;
+  };
+  let lines = 0;
+  let approx = 0;
+  const bad = [];
+  const look = (id, html) => {
+    for (const [, code] of html.matchAll(/<code>(.*?)<\/code>/g)) {
+      const source = code.replace(/&amp;/g, '&').replace(/\\,\\text\{[^}]*\}/g, '');
+      const parts = source.split(/ (=|\\approx) /);
+      if (parts.length < 5) continue;
+      const shown = parts[parts.length - 1].replace(/\}+$/, '').trim();
+      const rel = parts[parts.length - 2];
+      const expr = toExpr(parts[parts.length - 3]);
+      if (!expr || !/^-?\d+(\.\d+)?$/.test(shown)) continue;
+      const calc = Function(`return (${expr});`)();
+      lines++;
+      if (rel !== '=') approx++;
+      if ((rel === '=') !== roundsTo(calc, shown)) bad.push(`${id}: ${source}`);
+    }
+  };
+  for (const example of EXAMPLES) {
+    const result = solve({ pivot: 'B', ...example.model });
+    if (!result.ok) continue;
+    const forces = internalForces(result);
+    if (!forces.ok) continue;
+    for (const decimals of [1, 2, 3]) {
+      for (let k = 1; k < 40; k++) {
+        const x = forces.xmin + ((forces.xmax - forces.xmin) * k) / 40;
+        look(example.id, shearDerivation(result, forces, x, 'left', decimals));
+        look(example.id, momentDerivation(result, forces, x, false, decimals, []).html);
+      }
+      for (const e of forces.events) {
+        if (e.x <= forces.xmin + 1e-9 || e.x >= forces.xmax - 1e-9) continue;
+        look(example.id, shearDerivation(result, forces, e.x, 'both', decimals));
+        look(example.id, momentDerivation(result, forces, e.x, true, decimals, []).html);
+      }
+    }
+  }
+  const demo = EXAMPLES[0];
+  const result = solve({ pivot: 'B', ...demo.model });
+  const forces = internalForces(result);
+  const at = momentDerivation(result, forces, 3.97, false, 2, []).html;
+  const demoOk = at.includes('3.36 - 9.96 + 3.18 + {3.82 \\approx 0.41\\,\\text{kNm}}');
+  return [
+    { ok: lines > 100 && approx > 0 && !bad.length, text: `Herleitung am Zeiger: ${lines} Zeilen mit Zahlen nachgerechnet, davon ${approx} mit „≈“${bad.length ? ` – falsch: ${bad.slice(0, 3).join(' | ')}` : ''}` },
+    { ok: demoOk, text: 'Herleitung am Cursor, Beispiel 1 bei x = 3.97 m: M = 3.36 − 9.96 + 3.18 + 3.82 ≈ 0.41 kNm' },
+  ];
+}
 
 // Sonderfälle aus der Prüfrunde: Trapezlast mit Vorzeichenwechsel (wie der Desktop-Kern), Lösungsweg ohne
 // doppeltes Minus bei Lasten nach oben, Desktop-Datei mit Lastfaktor und Profilnachweis
@@ -253,13 +317,42 @@ export function specialChecks() {
   return checks;
 }
 
+// Skizze: Indizes tiefgestellt wie im Lösungsweg (Prüfrunde 2, X-10, BS2-18): A_z, M_A, F_1, „F_A“; ein Index über
+// 3 Zeichen („Schnee_Dach“) bleibt normaler Text
+function sketchIndexChecks() {
+  const base = EXAMPLES.find((e) => e.id === 'kragarm');
+  const model = JSON.parse(JSON.stringify(base.model));
+  const checks = [];
+  const sub = (svg, name, index) => new RegExp(`>${name}<tspan [^>]*font-size="[\\d.]+">${index}</tspan>`).test(svg);
+  const draw = (names) => {
+    names.forEach((name, i) => { if (model.loads[i]) model.loads[i].name = name; });
+    const result = solve(model);
+    return renderFigure(result, result.resolved || resolveModel(model), {}).svg;
+  };
+  let svg = draw(['']);
+  checks.push({ ok: sub(svg, 'M', 'A') && sub(svg, 'A', 'z') && sub(svg, 'F', '1'), text: 'Kragarm: M_A, A_z und F_1 mit tiefgestelltem Index' });
+  svg = draw(['F_A']);
+  checks.push({ ok: sub(svg, 'F', 'A'), text: 'Eigener Name „F_A“: A tiefgestellt' });
+  svg = draw(['Schnee_Dach']);
+  checks.push({ ok: svg.includes('>Schnee_Dach = ') && !sub(svg, 'Schnee', 'Dach'), text: 'Eigener Name „Schnee_Dach“: Index über 3 Zeichen bleibt normaler Text' });
+  return checks;
+}
+
+// Beispielliste in Gruppen (Prüfrunde 2, X-20): jedes Beispiel genau einmal, keine unbekannte Kennung
+function exampleGroupChecks() {
+  const ids = EXAMPLE_GROUPS.flatMap((group) => group.ids);
+  const known = new Set(EXAMPLES.map((e) => e.id));
+  const once = EXAMPLES.every((e) => ids.filter((id) => id === e.id).length === 1);
+  return [{ ok: once && ids.every((id) => known.has(id)), text: `Beispielliste: ${EXAMPLES.length} Beispiele in ${EXAMPLE_GROUPS.length} Gruppen (${EXAMPLE_GROUPS.map((g) => g.title).join(', ')}), jedes genau einmal` }];
+}
+
 // Alle Gruppen für tests.html und tools/run-web-tests.mjs
 export function allTestGroups() {
   const groups = runTests().map(({ example, checks }) => ({ title: example.title, source: example.source, checks }));
   for (const group of runCoreTests()) groups.push({ title: `Rechenkern: ${group.title}`, source: 'BeamSmith Desktop: Selbsttest (BeamAnalysisSelfTest), Lehrbuchformeln', checks: group.checks });
   groups.push({ title: 'Gegenrechnung: 300 Zufallsmodelle', source: 'wie „Beispiel erzeugen“ der Desktop-App, dazu Einspannungen und Kragarme; Weggrössenverfahren', checks: crossCheck(300, 1) });
   groups.push({ title: 'Herleitung am Cursor: Tabellenformeln der Biegelinie', source: 'Einfeldträger, Bautabellen', checks: tableDeflectionChecks() });
-  groups.push({ title: 'Sonderfälle aus der Prüfrunde', source: 'Vorzeichenwechsel wie der Desktop-Kern, Lösungsweg, Desktop-Datei', checks: specialChecks() });
+  groups.push({ title: 'Sonderfälle aus der Prüfrunde', source: 'Vorzeichenwechsel wie der Desktop-Kern, Lösungsweg, Desktop-Datei', checks: [...specialChecks(), ...deriveRelationCheck()] });
   groups.push({ title: 'Trapez- und Dreieckslasten (Stichproben)', source: 'Sollwerte aus unabhängiger numerischer Integration (StatiCulator)', checks: trapezChecks() });
   for (const group of runDesignTests()) groups.push({ title: `Bemessung: ${group.title}`, source: group.source || '', checks: group.checks });
   groups.push(...tableGroups());
@@ -267,7 +360,10 @@ export function allTestGroups() {
   groups.push({ title: 'Foto-Import: Antwort des Workers übernehmen', source: 'js/photo-task.js, Auftrag „beamsmith“ im Foto-Worker (Repo StatiCulator, worker/)', checks: photoTaskChecks() });
   groups.push({ title: 'Lösungsweg: Biegelinie wie im Bild', source: 'js/solution.js: gewähltes Profil der Bemessung bzw. E und I der Karte „Träger“; Stellenregel für I und EI', checks: deflectionStepChecks() });
   groups.push({ title: 'Bedienung: Breitbild', source: 'js/wide.js: Grenze zwischen Skizze und Ergebnissen (Ziehen, Pfeiltasten, gespeicherter Anteil)', checks: wideChecks() });
+  groups.push({ title: 'Skizze: Indizes tiefgestellt', source: 'js/figure.js mit shared/format.js indexName, svgIndexText', checks: sketchIndexChecks() });
+  groups.push({ title: 'Bedienung: Beispielliste', source: 'js/examples.js EXAMPLE_GROUPS (Einfeld, Durchlauf, Einspannung)', checks: exampleGroupChecks() });
   groups.push({ title: 'Bedienung: Entf in der Skizze', source: 'js/examples.js deletionPlan, js/app.js deleteSelection (Rückgängig mit Strg+Z)', checks: deleteChecks() });
+  groups.push({ title: 'V- und M-Fläche: Schrift am Handy, „V = 0 bei x“', source: 'shared/diagrams.js (textScale, Papierfläche; gleiche Erwartung wie StatiCulator Web)', checks: diagramChecks() });
   groups.push(...englishGroups());
   return groups;
 }

@@ -4,7 +4,9 @@ import { parseFileText, looksLikeModel, staticulatorLosses, replacedEntries, sup
 import { emptyModel, EXAMPLES, deletionPlan } from './examples.js';
 import { toDesktopFile } from './desktop-file.js';
 import { isPhotoTask, photoTaskModel } from './photo-task.js';
-import { solve, internalForces, DEFAULT_BEAM } from './statik.js';
+import { solve, internalForces, resolveModel, DEFAULT_BEAM } from './statik.js';
+import { computeLayout } from './figure.js';
+import { renderDiagrams } from '../shared/diagrams.js';
 import { renderSolution, sectionTex } from './solution.js';
 import { buildBeamLine } from './beam-line.js';
 import {
@@ -205,6 +207,55 @@ export function wideChecks() {
 }
 
 // Entf in der Skizze (Prüfrunde 05.12., BS-19): welche Lager und Lasten der Auswahl gelöscht werden (examples.js)
+// V- und M-Fläche (shared/diagrams.js) wie StatiCulator Web (gleiche Erwartung): Schriftfaktor am Handy, der Kopf
+// wächst mit (SC2-23), „V = 0 bei x“ auf Papierfarbe und im eigenen Feld
+export function diagramChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const model = EXAMPLES.find((e) => e.id === 'dreieck').model;
+  const result = solve(model);
+  const forces = internalForces(result);
+  const layout = computeLayout(result.resolved || resolveModel(model), 440);
+  const plain = renderDiagrams(forces, layout, result, 2);
+  add(plain === renderDiagrams(forces, layout, result, 2, { textScale: 1 }) && !plain.includes('dg-scaled'), 'Ohne Schriftfaktor (oder 1) wie bisher');
+  const big = renderDiagrams(forces, layout, result, 2, { textScale: 1.4 });
+  const sizes = (svg) => [...svg.matchAll(/font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
+  const heights = (svg) => [...svg.matchAll(/viewBox="0 0 [\d.]+ ([\d.]+)"/g)].map((m) => Number(m[1]));
+  add(Math.min(...sizes(big)) >= 14.7 - 1e-9 && Math.min(...sizes(plain)) === 10.5, `Faktor 1.4: kleinste Schrift ${Math.min(...sizes(big))} statt ${Math.min(...sizes(plain))} (bei 0.7-fach verkleinertem Bild rund 10 px)`);
+  // Faktor 1.4: 1.4-fache Höhe und dazu der Kopf 18 · 1.4 = 25.2 (SC2-23), die Fläche beginnt um so viel tiefer
+  const bases = (svg) => [...svg.matchAll(/data-base="([\d.]+)"/g)].map((m) => Number(m[1]));
+  add(same(heights(big), heights(plain).map((h, i) => (i ? 294 + 26 : 294) + 25.2)) && big.includes('dg-scaled'), `Bild höher: ${heights(plain).join('/')} → ${heights(big).join('/')}, Klasse dg-scaled (CSS lässt den Untertitel dann in Ruhe)`);
+  add(bases(big).length === 2 && bases(big).every((b, i) => Math.abs(b - (bases(plain)[i] * 1.4 + 25.2)) < 0.15), `Achse mit Faktor 1.4 tiefer: ${bases(plain).join('/')} → ${bases(big).join('/')}`);
+  add(renderDiagrams(forces, layout, result, 2, { textScale: 3 }) === big && renderDiagrams(forces, layout, result, 2, { textScale: 0.5 }) === plain, 'Faktor begrenzt auf 1 bis 1.4');
+  const zero = plain.match(/<rect class="dg-paper"[^>]*\/><text[^>]*>V = 0 bei x = [^<]*<\/text>/);
+  add(zero, `„V = 0 bei x“ auf einer Fläche in Papierfarbe${zero ? '' : ' – fehlt'}`);
+  // „V = 0 bei x“ bleibt im Feld seiner Nullstelle: zwischen Punkt und Textanfang (Anker) liegt kein Lager
+  let labels = 0;
+  const astray = [];
+  for (const e of EXAMPLES) {
+    const r = solve(e.model);
+    const f = r.ok ? internalForces(r) : null;
+    if (!f || !f.ok) continue;
+    const lay = computeLayout(r.resolved || resolveModel(e.model), 440);
+    const supportX = r.reactions.map((s) => lay.X(s.x));
+    const zeros = f.zeroCrossings.filter((z) => z.inSegment);
+    for (const k of [1, 1.4]) {
+      const svg = renderDiagrams(f, lay, r, 2, { textScale: k });
+      for (const m of svg.matchAll(/<text x="([\d.-]+)"[^>]*>V = 0 bei x = ([^<]*)<\/text>/g)) {
+        const z = zeros.find((c) => Math.abs(c.x - Number(m[2])) < 0.01);
+        if (!z) continue;
+        labels++;
+        const dot = lay.X(z.x);
+        const at = Number(m[1]);
+        if (supportX.some((s) => (s - dot) * (s - at) < 0 && Math.abs(s - dot) > 0.5)) astray.push(`${e.id} (${k}) x = ${m[2]}`);
+      }
+    }
+  }
+  add(labels > 10 && !astray.length, `„V = 0 bei x“ im eigenen Feld, kein Lager zwischen Punkt und Text (${labels} Texte in allen Beispielen, Faktor 1 und 1.4)${astray.length ? ' – daneben: ' + astray.join(', ') : ''}`);
+  return checks;
+}
+
 export function deleteChecks() {
   const checks = [];
   const add = (ok, text) => checks.push({ ok: !!ok, text });

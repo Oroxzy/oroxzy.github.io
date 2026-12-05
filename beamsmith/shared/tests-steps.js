@@ -1,9 +1,11 @@
 // Tests zu den Bausteinen des Lösungswegs (shared/steps.js), gleich in beiden Apps: Formeln mit mehreren Werten
 // brechen nur zwischen den Werten um, die Nachweiszeile hält „0.50 < 1.0 ✓“ zusammen.
-import { texParts, texPieces, proofTex, ratioText, step, relation, given, listText, subReq, subLim } from './steps.js';
+import { texParts, texPieces, proofTex, ratioText, step, relation, given, listText, subReq, subLim, sumRelation, roundingNote, roundingNoteHtml, approxMark, approxRewind, ROUNDING_NOTE, breakBeforeRelations, sumTitle, checkTitle, turn, momentTerm, equationTex, reactionTex, senseHtml, NO_HORIZONTAL, pivotSwitch } from './steps.js';
 import { ceilMm, designDigits } from './beam-steps.js';
 import { relationErrors } from './tests-beam.js';
-import { fixed } from './format.js';
+import { fixed, parseNumber, numberIssue, grouped, indexName, indexParts, svgIndexText } from './format.js';
+import { t } from './i18n.js';
+import { evaluateEntries, summaryText, selfCheckFieldsHtml, withUnit } from './self-check.js';
 import { termsBox } from './design-terms.js';
 import { steelColumn, timberColumn, timberTension, TIMBER_COLUMN, tooSlender, slenderLast } from './column-check.js';
 import { steelColumnSteps, timberColumnSteps, timberTensionSteps, bucklingCaption } from './column-steps.js';
@@ -144,4 +146,116 @@ export function stepsChecks() {
   const tHtml = timberTensionSteps({ start: 2, r: tension, material: c30, grade: 'C30' }, step).html;
   checks.push({ ok: /<p class="sol-note sol-given">C30: f<sub>t,0,d<\/sub> = f<sub>t,0,k<\/sub> \/ γ<sub>M<\/sub> = 19 \/ 1\.7 = 11\.2 N\/mm²/.test(tHtml), text: 'Holz-Zugstab C30: f_t,0,d = f_t,0,k / γ_M = 19 / 1.7 = 11.2 N/mm² als Angabe' });
   return checks;
+}
+
+// ---------- Prüfrunde 2 (Inhalt): Zahlenleser, Gleichgewicht, Rundung ----------
+
+// Zahlenleser mit Einheit (SC2-13, BS2-15, FW2-7, TB2-20) und Tausendertrennung (BS2-16)
+export function parserChecks() {
+  const cases = [
+    ['12,5', undefined, 12.5], ['1 200', undefined, 1200], ["1'200", undefined, 1200], ['1.2e3', undefined, 1200],
+    ['−15', undefined, -15], ['–2', undefined, -2], ['—2', undefined, -2], ['.5', undefined, 0.5], [' 3.25 ', undefined, 3.25],
+    ['1.000,5', undefined, 1000.5], ['1,000.5', undefined, 1000.5],
+    ['12.5 kN', 'kN', 12.5], ['12,5kN', 'kN', 12.5], ['12 kN/m', ['kN', 'kN/m'], 12], ['2,4 m', 'm', 2.4], ['2.4m', 'm', 2.4],
+    ['240 cm', 'm', 2.4], ['10 kN·m', 'kNm', 10], ['235 MPa', 'N/mm²', 235], ['a = 3', 'm', 3], ['F1=10', 'kN', 10],
+    ['', 'kN', null], ['5 N', 'kN', NaN], ['12.5 kN', undefined, NaN], ['abc', 'kN', NaN],
+  ];
+  const same = (a, b) => (Number.isNaN(b) ? Number.isNaN(a) : a === b);
+  const bad = cases.filter(([text, unit, want]) => !same(parseNumber(text, unit), want)).map(([text, unit]) => `„${text}“${unit ? ` (${unit})` : ''} → ${parseNumber(text, unit)}`);
+  return [
+    { ok: !bad.length, text: `${cases.length} Eingaben: Komma, Tausender, −/–/—, Einheit des Felds, cm → m${bad.length ? ` – falsch: ${bad.join(' | ')}` : ''}` },
+    { ok: numberIssue('5 N', 'kN') === 'Einheit passt nicht: erwartet kN' && numberIssue('12.5 kN') === 'Zahl ohne Einheit eingeben' && numberIssue('abc') === 'keine gültige Zahl' && numberIssue('12.5 kN', 'kN') === '',
+      text: `Grund: „5 N“ im kN-Feld → „${numberIssue('5 N', 'kN')}“` },
+    { ok: grouped(17556.4) === '17\u202f556' && grouped(-8360) === '−8\u202f360' && grouped(999) === '999' && grouped(1234.5, 1) === '1\u202f234.5',
+      text: `Tausendertrennung mit schmalem Leerzeichen: ${grouped(17556.4)}, ${grouped(-8360)}, ${grouped(1234.5, 1)}` },
+  ];
+}
+
+// Namen mit Index in Skizzen und Flächen (X-10, BS2-18): „F1“ → F mit tiefgestellter 1, ein langer Teil nach „_“
+// („Schnee_Dach“) gehört zum Namen und bleibt normaler Text
+export function indexChecks() {
+  const names = [['F1', 'F_1'], ['q2 (Teil 1)', 'q_2 (Teil 1)'], ['F_A', 'F_A'], ['Wind', 'Wind'], ['F1234', 'F1234'], ['Schnee_Dach', 'Schnee_Dach']];
+  const badNames = names.filter(([name, want]) => indexName(name) !== want).map(([name]) => `„${name}“ → „${indexName(name)}“`);
+  const svg = svgIndexText('A_z = 20.00 kN', 12, 0.84);
+  return [
+    { ok: !badNames.length, text: `Namen: F1 → F_1, q2 (Teil 1) → q_2 (Teil 1); F_A, Wind, F1234 und Schnee_Dach bleiben${badNames.length ? ` – falsch: ${badNames.join(' | ')}` : ''}` },
+    { ok: JSON.stringify(indexParts('M_max = 3 kNm')) === JSON.stringify(['M', 'max', ' = 3 kNm']) && indexParts('Schnee_Dach = 2 kN/m') === null && indexParts('Wind') === null,
+      text: 'Index höchstens 3 Zeichen: M_max ja, Schnee_Dach nein' },
+    { ok: svg.startsWith('A<tspan dy="3.4" font-size="10.1">z</tspan>') && svgIndexText('Schnee_Dach = 2 kN/m', 12) === 'Schnee_Dach = 2 kN/m',
+      text: `SVG: A_z bei 12 px → Index 10.1 px (${svg.slice(0, 48)}…)` },
+  ];
+}
+
+// Gleichgewichts-Baustein (X-4): Titel, Glieder mit Einheiten, Ergebnisse mit Einheit, Rundungshinweis
+export function equilibriumChecks() {
+  const checks = [];
+  checks.push({ ok: sumTitle('H') === 'ΣH = 0' && sumTitle('V') === 'ΣV = 0' && sumTitle('M', 'B') === 'ΣM = 0 (DP: B)' && checkTitle('A') === 'Kontrolle: ΣM = 0 (DP: A)',
+    text: `Titel ohne Abstand: ${sumTitle('H')}, ${sumTitle('M', 'B')}, ${checkTitle('A')}` });
+  const term = turn(-1, momentTerm('10.00', '2.00'));
+  checks.push({ ok: term === '\\htmlData{rot=ccw}{{\\circlearrowleft}}\\, 10.00\\,\\text{kN} \\cdot 2.00\\,\\text{m}', text: `Glied der Momentensumme mit Einheiten und ↺: ${term}` });
+  const eqTex = equationTex('M', [{ sign: 1, body: 'A_{z} \\cdot 6.00' }, { sign: -1, body: '20.00' }], 'B');
+  checks.push({ ok: eqTex === '\\Sigma M_{(B)} = 0{:}\\quad A_{z} \\cdot 6.00 - 20.00 = 0', text: `Bedingung: ${eqTex}` });
+  const zero = reactionTex('A_x', 0, 2, ['right', 'left']);
+  const neg = reactionTex('B_z', -12, 2);
+  checks.push({ ok: zero === '\\underline{\\underline{A_{x} = 0.00\\,\\text{kN}}}' && /^B_\{z\} = -12\.00\\,\\text\{kN\}\\ \\Rightarrow\\ \\underline\{\\underline\{12\.00\\,\\text\{kN\}\\ \\downarrow\}\}$/.test(neg),
+    text: `Lagerkräfte mit Einheit: ${zero} · ${neg}` });
+  checks.push({ ok: /data-rot="cw">↻/.test(senseHtml(1)) && /data-rot="ccw">↺/.test(senseHtml(-1)) && senseHtml(0) === '–' && t(NO_HORIZONTAL) === 'Keine waagrechten Kräfte.',
+    text: 'ein Symbolpaar ↻ / ↺, „Keine waagrechten Kräfte.“' });
+  const pivots = pivotSwitch(['A', 'B'], 'B');
+  checks.push({ ok: /role="group"/.test(pivots) && /data-pivot="B" class="on" aria-pressed="true"/.test(pivots) && /data-pivot="A" aria-pressed="false"/.test(pivots) && !/class=""/.test(pivots), text: 'Drehpunkt-Knöpfe im Schritt (aria-pressed, kein leeres class)' });
+  return checks;
+}
+
+// Rundung: „=“ nur, wenn die gezeigten Zahlen aufgehen; Hinweis zu „≈“; Umbruch nur vor Relationszeichen
+export function roundingChecks() {
+  const checks = [];
+  const a = sumRelation([['+', '3.36'], ['−', '9.96'], ['+', '3.18']], '−3.41');
+  const b = sumRelation([['+', '36.38'], ['-', '20.03']], '16.35');
+  checks.push({ ok: a.rel === '\\approx' && b.rel === '=' && relation(-3.42, '−3.42') === '=', text: `3.36 − 9.96 + 3.18 ${a.rel === '=' ? '=' : '≈'} −3.41 · 36.38 − 20.03 ${b.rel === '=' ? '=' : '≈'} 16.35 · echtes Minus` });
+  // Markierung statt Suche im HTML: ein „≈“ im Text (z. B. in einem „Warum?“-Kasten) löst den Hinweis nicht aus
+  const m0 = approxMark();
+  const exact = relation(16.35, '16.35');
+  const none = roundingNote(m0);
+  const m1 = approxMark();
+  relation(16.36, '16.35');
+  relation(-3.40, '−3.41');
+  const one = roundingNote(m1);
+  const twice = approxMark() - m1;
+  approxRewind(m1);
+  checks.push({ ok: exact === '=' && none === '' && one.includes(ROUNDING_NOTE) && one === roundingNoteHtml() && twice === 2 && roundingNote(m1) === '' && roundingNote(undefined) === '',
+    text: 'Hinweis „≈: …“ nur, wenn seit der Markierung relation() ein „≈“ lieferte (nicht wegen „≈“ im Text); approxRewind verwirft einen Versuch' });
+  const broken = breakBeforeRelations('M = \\dfrac{a = b}{c} \\approx 3.00 \\le 4');
+  checks.push({ ok: broken === 'M \\allowbreak =\\nobreak  \\dfrac{a = b}{c} \\allowbreak \\approx\\nobreak  3.00 \\allowbreak \\le\\nobreak  4',
+    text: `Formelzeile bricht vor „=“, „≈“, „≤“ um, nie danach und nie in Klammern: ${broken}` });
+  return checks;
+}
+
+// Eigene Lösung prüfen (X-17, SC2-12): Einheit im Feld wird gelesen, ungültige Eingabe zählt und verhindert das Lob
+export function selfCheckChecks() {
+  const targets = [
+    { key: 'Ax', group: 'support', label: 'A<sub>x</sub>', unit: 'kN', value: 0 },
+    { key: 'Az', group: 'support', label: 'A<sub>z</sub>', unit: 'kN', value: 108.65 },
+    { key: 'Bz', group: 'support', label: 'B<sub>z</sub>', unit: 'kN', value: 86.35 },
+    { key: 'Mmax', group: 'forces', label: 'M<sub>max</sub>', unit: 'kNm', value: 134.62 },
+  ];
+  const all = evaluateEntries(targets, { Ax: '0', Az: '108.65', Bz: ' 86.35 kN', Mmax: '134,62' }, { checked: true });
+  const bad = evaluateEntries(targets, { Ax: '0', Az: '108.65', Bz: '86.35 N', Mmax: '134.62' }, { checked: true });
+  const html = selfCheckFieldsHtml(targets, {});
+  // Winkel: Grad ohne Abstand; eigener Zahlenleser der App (z. B. TrigoBro: gon) über read/issueText
+  const angle = [{ key: 'a', label: 'α', unit: '°', value: 76.102 }];
+  const deg = evaluateEntries(angle, { a: '80' }, { checked: true, shown: true, decimals: 3 });
+  const gon = evaluateEntries(angle, { a: '84.558 gon' }, { checked: true, decimals: 3,
+    read: (raw) => (/gon$/.test(raw) ? parseFloat(raw) * 0.9 : NaN), issueText: () => 'eigener Grund' });
+  const odd = evaluateEntries(angle, { a: 'abc' }, { checked: true, read: () => NaN, issueText: () => 'eigener Grund' });
+  return [
+    { ok: all.right === 4 && all.invalid === 0 && summaryText(all.filled, all.right, all.invalid) === '4 von 4 Werten stimmen – sauber gerechnet!',
+      text: `„ 86.35 kN“ im kN-Feld gilt: ${summaryText(all.filled, all.right, all.invalid)}` },
+    { ok: bad.invalid === 1 && bad.verdicts.Bz.text === 'Einheit passt nicht: erwartet kN' && bad.verdicts.Bz.invalid && !/sauber/.test(summaryText(bad.filled, bad.right, bad.invalid)),
+      text: `„86.35 N“: ${bad.verdicts.Bz.text} – ${summaryText(bad.filled, bad.right, bad.invalid)}` },
+    { ok: /<p class="sc-group">Lagerkräfte<\/p>/.test(html) && /<p class="sc-group">Schnittgrössen<\/p>/.test(html) && /A<sub>z<\/sub> =/.test(html) && /aria-describedby="sc-Az"/.test(html),
+      text: 'Felder mit Gruppen „Lagerkräfte“ und „Schnittgrössen“, Name „A_z =“, Rückmeldung am Feld (aria-describedby)' },
+    { ok: deg.verdicts.a.text === '✕ daneben um +3.898°' && deg.verdicts.a.solution === '76.102°' && withUnit('3.00', 'm') === '3.00 m' && withUnit('2', '') === '2'
+      && gon.right === 1 && odd.invalid === 1 && odd.verdicts.a.text === 'eigener Grund',
+      text: `Grad ohne Abstand („${deg.verdicts.a.text}“, „${deg.verdicts.a.solution}“); eigener Zahlenleser der App: „84.558 gon“ stimmt, „abc“ meldet den Grund der App` },
+  ];
 }

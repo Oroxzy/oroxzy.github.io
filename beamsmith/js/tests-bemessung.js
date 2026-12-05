@@ -183,7 +183,7 @@ function beamSteelTests() {
   const graded = beamCandidates({ library: lib(), filter: { preset: 'all', grade: 'S355' }, actionsFor: () => a, onlyFit: false });
   checks.push({ ok: graded.rows.every((x) => !x.profile.timber && (x.profile.grade === 'S355' || x.profile.grade === '')), text: 'Güte S355: Profile mit S355 und ohne Güte, kein Holz' });
   const doubled = beamCandidates({ library: lib(), filter: { preset: 'beam', family: 'IPE', grade: 'S235' }, actionsFor: () => a, double: true });
-  checks.push({ ok: doubled.rows[0].label.startsWith('2x ') && doubled.rows[0].n === 2, text: `2x Profil in der Liste: ${doubled.rows[0].label}` });
+  checks.push({ ok: doubled.rows[0].label.startsWith('2× ') && doubled.rows[0].n === 2, text: `2x Profil in der Liste: ${doubled.rows[0].label}` });
   const none = beamCandidates({ library: lib(), filter: { preset: 'beam', family: 'IPE', grade: 'S235' }, actionsFor: () => ({ ...a, Md: 0, Vd: 0 }) });
   checks.push({ ok: !none.hasDemand && none.rows.length === 22 && none.rows.every((x) => x.fits === null), text: 'ohne Last im System: alle Profile ohne Ausnutzung (nur Profilwerte)' });
   // Querschnittsklasse (Biegung um y): HEA 260 S355 Klasse 3 (Flansch c/t = (260 − 7.5 − 48) / 2 / 12.5 = 8.18 > 10 ε = 8.14)

@@ -1,7 +1,7 @@
 // Querkraft- und Momentenfläche als SVG, im gleichen x-Massstab wie die Systemskizze.
 // Schulkonvention (Musterlösungen): positive Werte unterhalb der Achse.
-import { label, measure, escapeHtml } from './format.js';
-import { t, tr, locale } from './i18n.js';
+import { label, measure, escapeHtml, grouped, svgIndexText } from './format.js';
+import { t, tr } from './i18n.js';
 
 // Flächen wie in den Musterlösungen schraffiert, dazu ein Farbverlauf (an der Achse hell, zur
 // Linie hin kräftig). Die Flächenfarben kommen aus CSS (--dg-pos, --dg-neg), auch für den Dark Mode.
@@ -11,7 +11,7 @@ const HEIGHT = 210;
 // Unter der jeweils untersten Fläche (M, Biegelinie) ein eigener Streifen für das Mass am Mauszeiger (app.js),
 // damit es nie mit den Beschriftungen der Fläche zusammenstösst
 export const CURSOR_BAND = 26;
-const AMPLITUDE = 72;
+const AMPLITUDE = 66;
 
 // Breite einer Beschriftung (fett gemessen, damit die Platzierung sicher ist; ohne Browser geschätzt)
 let measureCtx = null;
@@ -42,11 +42,17 @@ function scaleOf(options) {
 
 // Höhe, Ausschlag und Achse eines Diagramms beim Faktor k, dazu die Grösse des Untertitels: ohne Faktor 11 (am Handy
 // setzt app.css 14, darum wird so viel Platz frei gehalten), mit Faktor gilt die Grösse im Bild (svg.dg-scaled)
+// Achse etwas tiefer und Ausschlag etwas kleiner als früher (Achse 109 → 115, Ausschlag 72 → 66 bei Faktor 1): Werte
+// über dem höchsten Punkt der Linie stehen so nie auf Höhe von Titel und Untertitel (Prüfrunde 2, SC2-23), auch nicht
+// mit Schriftfaktor; unter dem tiefsten Punkt bleibt Platz für eine Zeile Werte. Höhe des Bilds unverändert.
+// Mit Schriftfaktor (Handy) wächst der Kopf um 18 · k: Die Fläche beginnt so viel tiefer, Werte über ihr halten
+// eine Zeile Abstand zum Untertitel (SC2-23). Ohne Faktor bleibt alles wie bisher.
 function frameOf(k) {
-  const height = HEIGHT * k;
+  const head = k > 1 ? 18 * k : 0;
+  const height = HEIGHT * k + head;
   const amp = AMPLITUDE * k;
   const subSize = k > 1 ? Math.max(11 * k, SUB_MOBILE) : 11;
-  return { k, height, amp, base: height / 2 + 4 * k, subSize, subRoom: Math.max(subSize, SUB_MOBILE) };
+  return { k, height, amp, base: (HEIGHT * k) / 2 + 10 * k + head, subSize, subRoom: Math.max(subSize, SUB_MOBILE) };
 }
 
 // Senkrechte Hilfslinie an einer Ereignisstelle; links unter dem Untertitel beginnt sie erst unter ihm
@@ -64,7 +70,9 @@ function text(x, y, content, options = {}) {
   const color = options.color || '#1f2933';
   const weight = options.weight ? ` font-weight="${options.weight}"` : '';
   const cls = options.cls ? ` class="${options.cls}"` : '';
-  return `<text${cls} x="${r(x)}" y="${r(y)}" text-anchor="${anchor}" font-size="${r(size)}" fill="${color}"${weight} paint-order="stroke" stroke="#ffffff" stroke-width="${r(options.halo || 3)}" stroke-linejoin="round">${escapeHtml(content)}</text>`;
+  // Index tiefgestellt wie im Lösungsweg: „M_max = …“ (X-10)
+  // (Index 7/8 so gross: nicht kleiner als die kleinste Schrift der Fläche, die Lagernamen)
+  return `<text${cls} x="${r(x)}" y="${r(y)}" text-anchor="${anchor}" font-size="${r(size)}" fill="${color}"${weight} paint-order="stroke" stroke="#ffffff" stroke-width="${r(options.halo || 3)}" stroke-linejoin="round">${svgIndexText(content, size, 0.875)}</text>`;
 }
 
 // Fläche in Papierfarbe hinter einer Beschriftung (#ffffff: im dunklen Schema setzt app.css die Kartenfarbe, im Druck
@@ -113,11 +121,22 @@ function hatchDefs(kind, base, amp = AMPLITUDE) {
     + `${gradient(`dg-grad-pos-${kind}`, 'pos', base + amp)}${gradient(`dg-grad-neg-${kind}`, 'neg', base - amp)}</defs>`;
 }
 
-// Lagermarke auf der Achse (Dreieck) mit Namen daneben; Fläche, die für Beschriftungen belegt ist
+// Lagermarke auf der Achse (Dreieck); Fläche, die für Beschriftungen belegt ist. Den Namen setzt placeSupportName.
 function supportMark(X, x, name, base, k) {
-  const svg = `<path d="M${r(X(x))},${r(base)} l${r(-5.5 * k)},${r(9 * k)} l${r(11 * k)},0 Z" fill="#ffffff" stroke="#1f2933" stroke-width="1"/>`
-    + text(X(x) + 8 * k, base + 12 * k, name, { anchor: 'start', size: 10.5 * k, weight: 700, color: '#52606d', halo: 3 * k });
-  return { svg, box: { left: X(x) - 7 * k, right: X(x) + 17 * k, top: base, bottom: base + 14 * k } };
+  const svg = `<path d="M${r(X(x))},${r(base)} l${r(-5.5 * k)},${r(9 * k)} l${r(11 * k)},0 Z" fill="#ffffff" stroke="#1f2933" stroke-width="1"/>`;
+  return { svg, box: { left: X(x) - 7 * k, right: X(x) + 7 * k, top: base, bottom: base + 10 * k } };
+}
+
+// Name der Lagermarke dort, wo keine Linie ihn kreuzt (BS2-8): rechts neben dem Dreieck, links daneben, mittig darunter,
+// über der Achse; sonst die Stelle mit den wenigsten Linien. tryPlace: wie im Diagramm (Text nie auf Text).
+function placeSupportName(X, x, name, base, k, tryPlace) {
+  const px = X(x);
+  const y = base + 12 * k;
+  const candidates = [
+    { x: px + 8 * k, y, anchor: 'start' }, { x: px - 8 * k, y, anchor: 'end' }, { x: px, y: base + 21 * k },
+    { x: px + 6 * k, y: base - 5 * k, anchor: 'start' }, { x: px - 6 * k, y: base - 5 * k, anchor: 'end' },
+  ];
+  return tryPlace(name, candidates, { size: 10.5 * k, weight: 700, color: '#52606d', fewest: true });
 }
 
 // Liang–Barsky: schneidet die Strecke das Rechteck {left, right, top, bottom}?
@@ -227,11 +246,13 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
       const b = boxOf(c.x, c.y, content, c.anchor || 'middle', size);
       if (inside(b) && !hitsText(b) && !lineHits(b)) return take(c, b);
     }
+    // ohne linienfreie Stelle: mit Papierfläche bzw. style.fewest die Stelle mit den wenigsten Linien (eine Zahl liegt
+    // so nicht mit dem Minus auf der Linie, BS2-8), sonst die erste ohne Text
     let best = null;
     for (const c of candidates) {
       const b = boxOf(c.x, c.y, content, c.anchor || 'middle', size);
       if (!inside(b) || hitsText(b)) continue;
-      if (!style.paper) return take(c, b);
+      if (!style.paper && !style.fewest) return take(c, b);
       const hits = lineHits(b);
       if (!best || hits < best.hits) best = { c, b, hits };
     }
@@ -240,13 +261,11 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
   // Untertitel mit der Grösse am Handy (CSS .dg-sub: 14 px), damit dort nichts in ihn hineinläuft
   placed.push(boxOf(8 * k, 16 * k, `${title} [${unit}]`, 'start', 13 * k), boxOf(8 * k, 32 * k, subtitle, 'start', frame.subRoom));
 
-  // Lagermarken auf der Achse; der Name steht neben dem Dreieck, damit ein Sprung der
-  // Linie an der Lagerstelle ihn nicht durchschneidet.
-  for (const [x, name] of supportsByX) {
-    const mark = supportMark(X, x, name, base, k);
-    parts.push(mark.svg);
-    placed.push(mark.box);
-  }
+  // Lagermarken auf der Achse; der Name dort, wo kein Sprung der Linie ihn durchschneidet
+  const supportMarks = supportsByX.map(([x, name]) => supportMark(X, x, name, base, k));
+  for (const mark of supportMarks) parts.push(mark.svg);
+  for (const [x, name] of supportsByX) placeSupportName(X, x, name, base, k, tryPlace);
+  for (const mark of supportMarks) placed.push(mark.box);
   // Punkte für V = 0 vorab als belegt markieren
   const crossings = kind === 'V' ? forces.zeroCrossings.filter((z) => z.inSegment) : [];
   for (const z of crossings) {
@@ -258,10 +277,25 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
   // Werte an den Ereignisstellen. Derselbe Wert gleich daneben (konstante Strecke) nur einmal;
   // bei Platzmangel weicht die Zahl senkrecht vom Linienzug weg aus, nie seitlich zu einem
   // anderen Sprung hin.
-  const place = (x, y, content, anchor, value) => {
-    if (placed.some((p) => p.text === content && Math.abs(p.x - x) < 140)) return;
-    const away = (y > base ? 13 : -13) * k;
-    tryPlace(content, [0, 1, 2].map((n) => ({ x, y: y + n * away, anchor })), { size: 12 * k, color: colorOf(value), weight: 600, cls: signClass(value) });
+  // Die Werte werden erst gesammelt und dann nach Betrag gesetzt: Der grösste Wert (V_max, V_min) bekommt zuerst
+  // seinen Platz und fällt nie weg (SC2-1); findet er keine freie Stelle, steht er trotzdem an der ersten.
+  const queue = [];
+  const place = (x, y, content, anchor, value) => queue.push({ x, y, content, anchor, value });
+  const flush = (extremes) => {
+    queue.sort((a, b) => Math.abs(b.value) - Math.abs(a.value));
+    for (const { x, y, content, anchor, value } of queue) {
+      if (placed.some((p) => p.text === content && Math.abs(p.x - x) < 140)) continue;
+      const away = (y > base ? 13 : -13) * k;
+      const side = anchor === 'end' ? -1 : 1;
+      const rows = [0, 1, 2].map((n) => ({ x, y: y + n * away, anchor }));
+      const sideways = [1, 2].map((n) => ({ x: x + side * n * 14 * k, y: y + away, anchor }));
+      const style = { size: 12 * k, color: colorOf(value), weight: 600, cls: signClass(value), fewest: true };
+      const must = extremes.some((v) => Math.abs(v - value) < 1e-9);
+      if (!tryPlace(content, [...rows, ...sideways], style) && must) {
+        placed.push({ ...boxOf(x, y, content, anchor, 12 * k), x, text: content });
+        parts.push(text(x, y, content, { ...style, anchor, halo }));
+      }
+    }
   };
   const valueY = (v) => (v > 0 ? Yv(v) + 15 * k : Yv(v) - 6 * k);
   const colorOf = (v) => (v >= 0 ? POS_LINE : NEG_LINE);
@@ -271,8 +305,8 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
   // Mmax/Mmin zuerst setzen; gleiche Werte werden an der Stelle nicht noch einmal beschriftet.
   const marks = [];
   if (kind === 'M') {
-    if (forces.mMax.m > 0.5 * Math.pow(10, -decimals)) marks.push({ ...forces.mMax, text: 'Mmax' });
-    if (forces.mMin.m < -0.5 * Math.pow(10, -decimals)) marks.push({ ...forces.mMin, text: 'Mmin' });
+    if (forces.mMax.m > 0.5 * Math.pow(10, -decimals)) marks.push({ ...forces.mMax, text: 'M_max' });
+    if (forces.mMin.m < -0.5 * Math.pow(10, -decimals)) marks.push({ ...forces.mMin, text: 'M_min' });
     for (const mark of marks) {
       const x = X(mark.x);
       const y = Yv(mark.m);
@@ -318,6 +352,7 @@ function diagram(forces, layout, kind, decimals, supportsByX, band = 0, k = 1) {
       if (Math.abs(c.v) > 0.5 * Math.pow(10, -decimals)) place(X(c.x), valueY(c.v), label(c.v, decimals), 'middle', c.v);
     }
   }
+  flush(kind === 'V' ? [forces.vMax.v, forces.vMin.v].filter((v) => Math.abs(v) > 0.5 * Math.pow(10, -decimals)) : []);
 
   // „V = 0 bei x = …“: zuerst über der Achse auf der Seite, auf der die Linie unten verläuft (frei),
   // dann unter der Achse auf der anderen Seite, dann weiter aussen und seitlich weiter weg. Immer auf Papierfarbe:
@@ -376,7 +411,8 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
   const Yv = (w) => base + (w / maxAbs) * amp;
   const kind = 'W';
   const title = t('Biegelinie w [mm]');
-  const subtitle = tr`+ unten, − oben · ${data.name}, E·I = ${Math.round(data.EI).toLocaleString(locale())} kNm²`;
+  // E·I mit schmalem Leerzeichen als Tausendertrennung wie überall (BS2-16: nicht „17'556“ neben „8 360“)
+  const subtitle = tr`+ unten, − oben · ${data.name}, E·I = ${grouped(data.EI)} kNm²`;
   const parts = [];
   parts.push(text(8 * k, 16 * k, title, { anchor: 'start', size: 13 * k, weight: 700, halo }));
   parts.push(text(8 * k, 32 * k, subtitle, { anchor: 'start', size: frame.subSize, color: '#64748b', cls: 'dg-sub', halo }));
@@ -396,11 +432,31 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
   const gap = 3 * k;
   const free = (b) => b.top >= 1 && b.bottom <= height - 1 && b.left >= 1 && b.right <= layout.width - 1
     && !placed.some((p) => b.left < p.right + gap && b.right > p.left - gap && b.top < p.bottom + gap && b.bottom > p.top - gap);
-  for (const [x, name] of supportsByX) {
-    const mark = supportMark(X, x, name, base, k);
-    parts.push(mark.svg);
-    placed.push(mark.box);
-  }
+  // Linienzug und Achse: Beschriftungen kreuzen sie möglichst nicht (SC2-8: „w Kragarm“ lag auf der Kurve)
+  const lines = [];
+  for (let i = 1; i < pts.length; i++) lines.push([X(pts[i - 1][0]), Yv(pts[i - 1][1]), X(pts[i][0]), Yv(pts[i][1])]);
+  lines.push([X(pts[0][0]), base, X(pts[pts.length - 1][0]), base]);
+  const lineHits = (b) => lines.filter(([x1, y1, x2, y2]) => segmentHitsRect(x1, y1, x2, y2, b)).length;
+  // erste Stelle ohne Text und ohne Linie, sonst die ohne Text mit den wenigsten Linien
+  const tryPlace = (content, candidates, style) => {
+    const size = style.size || 12;
+    let best = null;
+    for (const c of candidates) {
+      const b = boxOf(c.x, c.y, content, c.anchor || 'middle', size);
+      if (!free(b)) continue;
+      const hits = lineHits(b);
+      if (!best || hits < best.hits) best = { c, b, hits };
+      if (!hits) break;
+    }
+    if (!best) return false;
+    placed.push(best.b);
+    parts.push(text(best.c.x, best.c.y, content, { ...style, anchor: best.c.anchor || 'middle', halo }));
+    return true;
+  };
+  const supportMarks = supportsByX.map(([x, name]) => supportMark(X, x, name, base, k));
+  for (const mark of supportMarks) parts.push(mark.svg);
+  for (const [x, name] of supportsByX) placeSupportName(X, x, name, base, k, tryPlace);
+  for (const mark of supportMarks) placed.push(mark.box);
   // Massgebende Werte wie Mmax: Marke auf der Linie, Wert mit Grenzwert, über bzw. unter der Linie
   const marks = data.checks.length ? data.checks : [{ what: 'Feld', w: data.line.max.w, x: data.line.max.x, up: false, allowed: null }];
   for (const c of marks) {
@@ -422,16 +478,13 @@ export function renderDeflection(data, layout, supportsByX, eventXs = [], decima
     // zuletzt die andere Seite der Linie (z. B. Kragarm links oben, wo der Untertitel steht): der Wert fehlt sonst
     const other = w >= 0 ? y - 8 * k : y + 17 * k;
     const dx = 8 * k;
-    const candidates = [{ x, y: ty }, { x: x + dx, y: ty, anchor: 'start' }, { x: x - dx, y: ty, anchor: 'end' }, { x, y: ty + away }, { x: x + dx, y: ty + away, anchor: 'start' }, { x: x - dx, y: ty + away, anchor: 'end' },
-      { x: x + dx, y: other, anchor: 'start' }, { x, y: other }, { x: x - dx, y: other, anchor: 'end' }];
-    for (const cand of candidates) {
-      const anchor = cand.anchor || 'middle';
-      const b = boxOf(cand.x, cand.y, content, anchor, size);
-      if (!free(b)) continue;
-      placed.push(b);
-      parts.push(text(cand.x, cand.y, content, { ...style, anchor }));
-      break;
-    }
+    // aussen an der Linie (nicht in der Fläche), auch weiter weg; seitlich weiter, wo der Untertitel steht
+    const outside = [ty, ty + away, ty + 2 * away];
+    const candidates = [];
+    for (const row of outside) candidates.push({ x, y: row }, { x: x + dx, y: row, anchor: 'start' }, { x: x - dx, y: row, anchor: 'end' });
+    for (const n of [1, 2, 3]) candidates.push({ x: x + dx + n * 30 * k, y: ty + away, anchor: 'start' }, { x: x - dx - n * 30 * k, y: ty + away, anchor: 'end' });
+    candidates.push({ x: x + dx, y: other, anchor: 'start' }, { x, y: other }, { x: x - dx, y: other, anchor: 'end' });
+    tryPlace(content, candidates, style);
   }
   return `<svg class="diagram dg-${kind}${k > 1 ? ' dg-scaled' : ''}" viewBox="0 0 ${layout.width} ${r(height + CURSOR_BAND)}" data-band="${CURSOR_BAND}" data-kind="${kind}" data-base="${r(base)}" data-max="${maxAbs}" data-amp="${r(amp)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(title)}" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${parts.join('')}</svg>`;
 }
