@@ -74,8 +74,19 @@ export function createListe(over = {}) {
   };
 }
 
+// Projekt-id: die volle UUID (36 Zeichen) – sie ist Schlüssel der Bibliothek, des Datei-Verweises und der Sperre pro
+// Tab; 8 Zeichen wie bei Positionen wären bei Tausenden Projekten in einem Team-Ordner zu knapp
+export function newProjectId() {
+  try {
+    if (globalThis.crypto && globalThis.crypto.randomUUID) return globalThis.crypto.randomUUID();
+  } catch {
+    // ohne Krypto-Schnittstelle: Zufall
+  }
+  return `${newId()}-${newId()}-${newId()}`;
+}
+
 export function createProjekt(over = {}) {
-  return { id: newId(), objekt: '', adresse: '', verfasser: '', unternehmer: '', listen: [createListe()], ...over };
+  return { id: newProjectId(), objekt: '', adresse: '', verfasser: '', unternehmer: '', listen: [createListe()], ...over };
 }
 
 export function createModel() {

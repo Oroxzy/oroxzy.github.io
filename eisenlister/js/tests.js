@@ -23,6 +23,7 @@ const MODULES = [
   './tests-revision.js', // Revisionen: Stand einfrieren, Änderungen markieren
   './tests-inputs.js', // Eingabehilfen und Beispielliste
   './tests-ui.js', // Oberflächenlogik ohne DOM
+  './tests-library.js', // Bibliothek im Browser: Index, Übernahme alter Daten, Zähler rev
 ];
 
 const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(error && error.message));
