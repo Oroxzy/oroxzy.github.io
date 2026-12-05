@@ -5,9 +5,12 @@
 //   eckMasse(lay)  Teilung und Überstand an der Ecke unten rechts des Stücks (was die Lupe bemasst)
 //   matteSvg(m, { width, height, small })  grosse Skizze: ab 420 px «Übersicht und Lupe» (Variante B), schmaler «Matte im
 //                  Massrahmen» (Variante A); small = Miniskizze für Liste und Druck (reine Linien, schwarz-weiss druckbar)
+//   biegeProfilSvg(m, { width, height })  gebogene Matte: Biegeform im Schnitt (wie ein Stab, Aussenmasse in cm);
+//                  in Skizze und Miniskizze stehen die Knicke als gestrichelte Linien quer über die Matte
 //   matteZoomSvg(m, { width, height, view })  Editor am Bildschirm: zoomen und schieben, bemasst wird, was im Bild ist
 //                  (zoomRahmen, fitView, clampView, zoomUm, schiebeView rechnen die Ansicht; matten-ui.js bedient sie)
-import { katalogById, barLayout } from './matten.js';
+import { katalogById, barLayout, biegeStellen, biegeDs } from './matten.js';
+import { compactSvg } from './sketch.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const cmT = (mm) => { const v = Math.round(mm) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
@@ -460,6 +463,7 @@ export function matteZoomSvg(m, { width = 560, height = 360, view = null, id = '
   s += `<defs><clipPath id="${id}-clip"><rect x="${r1(area.x0)}" y="${r1(area.y0)}" width="${r1(aw)}" height="${r1(ah)}"/></clipPath></defs><g clip-path="url(#${id}-clip)">`;
   if (lay.cut) s += ghost(lay, X(0), Y(0), k);
   s += steelGrid({ xs: lay.px, ys: lay.py, mx0, my0, mx1, my1, x0: X(mx0), y0: Y(my0), k, wOf, ribs: wOf(dsMax) >= 3.2, pad: wOf(dsMax) / 2 / k + 1 });
+  s += knickLinien(m, X, Y, L, B, { width: 1.6, label: true });
   s += '</g>';
 
   // ---- Masse ----
@@ -565,7 +569,20 @@ export function ausduennen(list, k, minPx = 2.6) {
   const off = Math.floor(((list.length - 1) % n) / 2);
   return list.filter((_, i) => i >= off && (i - off) % n === 0);
 }
-function mini(m, { width = 150, height = 64, stil = 'strich' } = {}) {
+function mini(m, { width = 150, height = 64, stil = 'strich', planAnteil = 0.48, profilFont = 13 } = {}) {
+  if (m && m.biegung) return miniGebogen(m, { width, height, stil, planAnteil, profilFont });
+  return miniFlach(m, { width, height, stil });
+}
+// gebogen: links die Matte mit den Knicken (Anteil planAnteil), rechts die Biegeform; profilFont = Schrift der Masse
+function miniGebogen(m, { width, height, stil, planAnteil, profilFont }) {
+  const wl = Math.round(width * planAnteil);
+  const flat = miniFlach(m, { width: wl, height, stil, knicke: true });
+  const prof = biegeProfilSvg(m, { width: width - wl, height, labels: width >= 250, fontSize: profilFont });
+  // verschachtelte SVG brauchen Breite und Höhe (sonst füllen sie das ganze Bild)
+  const inner = (svg, x, w) => svg.replace(/^<svg/, `<svg x="${x}" y="0" width="${w}" height="${height}"`);
+  return `${svgOpen(width, height)}${inner(flat, 0, wl)}<path d="M${wl + 0.5} 6V${height - 6}" stroke="#cbd5e1" stroke-width="0.8"/>${inner(prof, wl, width - wl)}</svg>`;
+}
+function miniFlach(m, { width = 150, height = 64, stil = 'strich', knicke = false } = {}) {
   const lay = mattenLage(m);
   const { L, B } = lay;
   const pad = 5;
@@ -585,12 +602,39 @@ function mini(m, { width = 150, height = 64, stil = 'strich' } = {}) {
     for (const b of xs) add(b.ds, `M${r1(x0 + b.p * k)} ${r1(y0)}V${r1(y0 + B * k)}`);
     for (const [ds, d] of groups) s += `<path d="${d}" fill="none" stroke="#111827" stroke-width="${r1(Math.max(0.55, 1.15 * ds / dsMax))}"/>`;
   }
+  if (knicke) s += knickLinien(m, (p) => x0 + p * k, (p) => y0 + p * k, L, B, { width: 1.1 });
   return `${s}</svg>`;
 }
 
+// Knicke einer gebogenen Matte: gestrichelt quer über die Matte (Längsstäbe gebogen: senkrechte Linien bei den
+// Schenkelsummen; Querstäbe gebogen: waagrechte); label = Nummer des Knicks am Rand
+function knickLinien(m, X, Y, L, B, { width = 1.4, label = false } = {}) {
+  if (!m || !m.biegung) return '';
+  const quer = m.biegung.stab === 'quer';
+  let s = '';
+  biegeStellen(m.biegung).forEach((p, i) => {
+    if (quer ? p >= B : p >= L) return;
+    const d = quer ? `M${r1(X(0))} ${r1(Y(p))}H${r1(X(L))}` : `M${r1(X(p))} ${r1(Y(0))}V${r1(Y(B))}`;
+    s += `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${r1(width + 2)}" stroke-opacity="0.75"/><path d="${d}" fill="none" stroke="${RUST}" stroke-width="${width}" stroke-dasharray="${r1(width * 4)} ${r1(width * 2.5)}"/>`;
+    if (label) {
+      const [x, y] = quer ? [X(0) + 12, Y(p) - 5] : [X(p) + 4, Y(0) + 14];
+      s += `<text x="${r1(x)}" y="${r1(y)}" font-size="11" font-weight="700" fill="${RUST}" paint-order="stroke" stroke="#ffffff" stroke-width="3">Knick ${i + 1}</text>`;
+    }
+  });
+  return s;
+}
+
+// Biegeform einer gebogenen Matte im Schnitt: gezeichnet wie ein Stab (Biegerolle d3 des gebogenen Stabs),
+// Schenkel in cm aussen; ohne Biegung ein leeres Bild
+export function biegeProfilSvg(m, { width = 420, height = 150, labels = true, fontSize = 15 } = {}) {
+  if (!m || !m.biegung) return svgOpen(width, height) + '</svg>';
+  const ds = biegeDs(m) || 8;
+  return compactSvg(m.biegung.schenkel, ds, 'd3', { width, height, labels, fontSize, fixedSize: false, rollLabel: false });
+}
+
 // Skizze einer Matte: small = Miniskizze; sonst ab 420 px Breite Variante B (Übersicht und Lupe), schmaler A
-export function matteSvg(m, { width = 560, height = 360, small = false, stil = 'strich' } = {}) {
-  if (small) return mini(m, { width, height, stil });
+export function matteSvg(m, { width = 560, height = 360, small = false, stil = 'strich', planAnteil, profilFont } = {}) {
+  if (small) return mini(m, { width, height, stil, planAnteil, profilFont });
   // Typ ohne Katalog: Ø und Teilung sind unbekannt – keine Lupe mit erfundenen Massen, nur die Matte schematisch
   return width >= 420 && !mattenLage(m).schematisch ? varB(m, { width, height }) : varA(m, { width, height });
 }

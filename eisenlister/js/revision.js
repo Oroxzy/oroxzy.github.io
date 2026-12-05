@@ -27,7 +27,7 @@ export function nextRevIndex(current) {
 // Inhalt, der für die Biegerei zählt (die Reihenfolge in der Liste nicht)
 const posKey = (p) => JSON.stringify([p.pos, p.stk, p.ds, p.rolle, cleanLegs(p.form && p.form.schenkel), p.bemerkung || '']);
 const accKey = (z) => JSON.stringify([z.art, z.hoehe || 0, z.stk || 0, z.bemerkung || '']);
-const matKey = (m) => JSON.stringify([m.pos, m.stk, m.art, m.katalog || null, m.typ || '', m.L, m.B, m.kgFormat || 0, m.art === 'liste' ? [m.laengs, m.quer] : null, m.bemerkung || '']);
+const matKey = (m) => JSON.stringify([m.pos, m.stk, m.art, m.katalog || null, m.typ || '', m.L, m.B, m.kgFormat || 0, m.art === 'liste' ? [m.laengs, m.quer] : null, m.bemerkung || '', m.biegung || null]);
 
 function diff(from, to, key) {
   const before = new Map((from || []).map((x) => [x.id, x]));

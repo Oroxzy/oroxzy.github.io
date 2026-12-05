@@ -537,3 +537,18 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
    die Pos.-Zelle über dem Feld «Stk.» liegen) */
 .pos-table.mat-table td.pos, .pos-table.mat-table th:first-child { position: sticky; left: 0; }
 .pos-table.mat-table th:nth-child(2) { position: static; }
+
+/* gebogene Matte (matten-ui.js renderBend, drawProfile) */
+.mat-bend { margin: 6px 0 4px; }
+.mat-bend > label select { width: 100%; }
+.mat-bend-forms { display: flex; flex-wrap: wrap; gap: 4px; margin: 6px 0 4px; }
+.mat-bend-forms button { min-width: 48px; }
+.mat-legs { margin-top: 2px; }
+.mat-legs td:last-child { width: 30px; text-align: center; }
+.mat-legs-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 4px; }
+.mat-table td.mat-typ-cell small.mat-bent { color: #9a3412; }
+.mat-profile { margin: 8px 0 0; }
+.mat-profile-svg { background: #f8fafc; border-radius: 10px; }
+.mat-profile-svg svg { width: 100%; height: auto; display: block; }
+.mat-profile figcaption { margin-top: 3px; }
+@media screen { html[data-theme="dark"] .mat-table td.mat-typ-cell small.mat-bent { color: #fdba74; } }

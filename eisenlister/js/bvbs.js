@@ -9,7 +9,7 @@
 // von «@C») mod 32. Die Richtlinie selbst (bvbs.de) ist frei erhältlich; ihr Text wird hier nicht wiedergegeben.
 // Matten (BFMA) siehe unten bei bfmaLine.
 import { positionFigures, rollDiameter, cleanLegs, legRoll, bendSetbackMm } from './rebar-core.js';
-import { matteFigures, katalogById } from './matten.js';
+import { matteFigures, katalogById, biegeDs } from './matten.js';
 
 const MAP = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', é: 'e', è: 'e', à: 'a', ç: 'c', Ø: 'D', ø: 'd', '°': 'Grad' };
 export function asciiField(value, max = 30) {
@@ -66,8 +66,11 @@ export function bf2dLine({ projekt = '', plan = '', index = '', pos, lengthMm, s
 // Beispiel der Richtlinie. Listenmatten bekommen ihre Stäbe als Stabblöcke im X-Y-System (kleinstes x und y = 0):
 //   Y = Längsstäbe (laufen in y, liegen unten), X = Querstäbe (laufen in x);
 //   Block «Yd8@x75@y0@l5000@e150,12@» = erster Stab bei x75 / y0, 5000 lang, dann 12 × im Abstand 150.
-export function bfmaLine({ projekt = '', plan = '', index = '', pos, lengthMm, widthMm, stk, kgPiece, sorte, typ = '', bars = '' }) {
-  const body = `BFMA@Hj${asciiField(projekt)}@r${asciiField(plan)}@i${asciiField(index, 10)}@p${asciiField(pos, 10)}@l${num(lengthMm)}@n${num(stk)}@e${num(kgPiece, 3)}@g${asciiField(sorte, 10)}@s@m${asciiField(typ, 20).replace(/\s+/g, '')}@b${num(widthMm)}@v@${bars}C`;
+// Gebogene Matte: Biegeblock vor den Stäben (wie im gebogenen Beispiel der Richtlinie), «Gy» = Längsstäbe (Y) gebogen,
+// «Gx» = Querstäbe (X) gebogen, Schenkel und Winkel wie bei BF2D; s = Biegerolle d3 des gebogenen Stabs.
+export function bfmaLine({ projekt = '', plan = '', index = '', pos, lengthMm, widthMm, stk, kgPiece, sorte, typ = '', bars = '', bend = null, rollMm = null }) {
+  const g = bend ? `G${bend.stab === 'quer' ? 'x' : 'y'}${bend.schenkel.map((x, i) => `l${num(x.L)}@w${i < bend.schenkel.length - 1 ? num(x.A, 1) : '0'}@`).join('')}` : '';
+  const body = `BFMA@Hj${asciiField(projekt)}@r${asciiField(plan)}@i${asciiField(index, 10)}@p${asciiField(pos, 10)}@l${num(lengthMm)}@n${num(stk)}@e${num(kgPiece, 3)}@g${asciiField(sorte, 10)}@s${rollMm ? num(rollMm) : ''}@m${asciiField(typ, 20).replace(/\s+/g, '')}@b${num(widthMm)}@v@${g}${bars}C`;
   return `${body}${checksum(body)}@`;
 }
 
@@ -84,11 +87,15 @@ function mattenToBvbs(proj, l) {
   const lines = [];
   let lager = 0;
   let liste = 0;
+  const bent = [];
+  const noDs = [];
   for (const m of l.matten) {
     if (!(m.stk > 0) || !(m.L > 0) || !(m.B > 0)) continue;
     const f = matteFigures(m);
     const k = m.art === 'lager' ? katalogById(m.katalog) : null;
     if (m.art === 'liste') liste++; else lager++;
+    const ds = m.biegung ? biegeDs(m) : null;
+    if (m.biegung) { bent.push(m.pos); if (!ds) noDs.push(m.pos); }
     lines.push(bfmaLine({
       projekt: l.listeNr || proj.objekt,
       plan: l.planNr,
@@ -101,11 +108,15 @@ function mattenToBvbs(proj, l) {
       sorte: k ? k.sorte : l.sorte, // eine Lagermatte gibt es nur in ihrer Sorte
       typ: m.art === 'liste' ? `LM${m.pos}` : (k ? k.id : m.typ),
       bars: m.art === 'liste' ? matteBars(m) : '',
+      bend: m.biegung,
+      rollMm: ds ? rollDiameter(ds, 'd3') : null,
     }));
   }
   const notes = [];
   if (lager) notes.push('Lagermatten stehen mit Typ und Zuschnittmass (ohne Stäbe), wie in der BVBS-Richtlinie.');
   if (liste) notes.push('Listenmatten mit allen Stäben (Typ «LM» + Pos.).');
+  if (bent.length) notes.push(`Gebogen: Pos. ${bent.join(', ')} mit Biegeblock (Gy = Längsstäbe, Gx = Querstäbe gebogen) – Annahme mit dem Mattenbieger klären.`);
+  if (noDs.length) notes.push(`Pos. ${noDs.join(', ')}: Ø der gebogenen Stäbe unbekannt, Biegerolle (s) leer.`);
   return { text: lines.map((line) => `${line}\r\n`).join(''), notes };
 }
 

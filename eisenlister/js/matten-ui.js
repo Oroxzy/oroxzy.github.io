@@ -4,8 +4,10 @@
 // «Hinzufügen» / «Übernehmen» ändert die Liste.
 import { escapeHtml as esc, fixed, parseNumber } from '../shared/format.js';
 import { flash } from '../shared/flash.js';
-import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, checkMatte, summarizeMatten, matteText, nextMattePos } from './matten.js';
-import { matteSvg, mattenLage, matteZoomSvg, zoomRahmen, fitView, clampView, zoomUm, schiebeView, istGezoomt, randFang } from './matten-svg.js';
+import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, checkMatte, summarizeMatten, matteText, nextMattePos,
+  BIEGE_MAX, BIEGE_FORMEN, biegeForm, biegeSumme, mitBiegung, biegeText, biegeDs } from './matten.js';
+import { matteSvg, mattenLage, matteZoomSvg, zoomRahmen, fitView, clampView, zoomUm, schiebeView, istGezoomt, randFang, biegeProfilSvg } from './matten-svg.js';
+import { outlinePoints, rollDiameter } from './rebar-core.js';
 import { evalExpr } from './inputs.js';
 import { revMarkSvg } from './revision.js';
 import { schnittPlan, schnittSvg, bildText, MAX_TEILE } from './matten-schnitt.js';
@@ -15,7 +17,7 @@ const clone = (x) => JSON.parse(JSON.stringify(x));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const cm = (mm) => { const v = Math.round(Number(mm) || 0) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
 const mText = (mm) => fixed((Number(mm) || 0) / 1000, 2);
-const key = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '']);
+const key = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '', d.biegung || null]);
 
 export function createMattenUi({ liste, changeModel, toast, revState, newId, LIMITS, askChoice }) {
   let draft = createMatte();
@@ -80,6 +82,7 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     setVal('matL', cm(draft.L));
     setVal('matB', cm(draft.B));
     $('matSizeHelp').textContent = lager ? (cut ? 'Zuschnitt aus der Lagermatte' : 'Format der ganzen Matte – für ein Stück «Zuschnitt» wählen') : `Stäbe mittig verteilt, Überstand mindestens ${UE_MIN} mm`;
+    renderBend();
     setVal('matPos', draft.pos ? String(draft.pos) : '');
     setVal('matStk', String(draft.stk));
     setVal('matBem', draft.bemerkung || '');
@@ -101,14 +104,131 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     $('matFigures').innerHTML = parts.join(' · ');
     $('matIssues').innerHTML = checkMatte(draft, { sorte: liste().sorte }).map((m) => `<li class="${m.level}">${esc(m.text)}</li>`).join('');
     drawSketch();
+    drawProfile();
     $('matSketchInfo').textContent = matteText(draft) + (mattenLage(draft).sicher ? '' : ' · Lage der Querstäbe angenommen (Z-Matte)');
+  }
+
+  // ---------- gebogene Matte: Richtung, Schnellformen, Schenkeltabelle, Biegeform im Schnitt ----------
+  // Die Schenkel bestimmen die Länge (Längsstäbe gebogen) bzw. Breite (Querstäbe gebogen); dieses Feld ist dann gesperrt.
+  // Die Tabelle wird nur neu gebaut, wenn sich die Zahl der Schenkel ändert (sonst verlöre das Feld beim Tippen den Fokus).
+  function renderBend() {
+    const b = draft.biegung;
+    if (!focused($('matBendStab'))) $('matBendStab').value = b ? b.stab : '';
+    $('matBendBox').hidden = !b;
+    if (!b) return;
+    $(b.stab === 'quer' ? 'matB' : 'matL').disabled = true;
+    $('matSizeHelp').textContent += ` · ${b.stab === 'quer' ? 'Breite' : 'Länge'} = Summe der Schenkel`;
+    const t = $('matLegs');
+    const n = b.schenkel.length;
+    if (t.dataset.n !== String(n)) {
+      t.dataset.n = String(n);
+      t.innerHTML = '<thead><tr><th></th><th>Schenkel <small>cm</small></th><th>Knick danach <small>°</small></th><th></th></tr></thead><tbody>'
+        + b.schenkel.map((x, i) => `<tr data-i="${i}"><td class="unit">${i + 1}</td><td><input type="text" inputmode="decimal" data-leg="L" aria-label="Schenkel ${i + 1} in cm"></td>`
+          + `<td>${i < n - 1 ? `<input type="text" inputmode="decimal" data-leg="A" aria-label="Winkel nach Schenkel ${i + 1} in Grad" title="+ im Uhrzeigersinn, − dagegen">` : '<span class="muted">Ende</span>'}</td>`
+          + `<td>${n > 2 ? `<button type="button" class="icon" data-leg-del title="Schenkel löschen" aria-label="Schenkel ${i + 1} löschen">✕</button>` : ''}</td></tr>`).join('')
+        + '</tbody>';
+    }
+    t.querySelectorAll('tr[data-i]').forEach((tr) => {
+      const x = b.schenkel[Number(tr.dataset.i)];
+      const L = tr.querySelector('[data-leg="L"]'), A = tr.querySelector('[data-leg="A"]');
+      if (L && !focused(L)) { L.value = cm(x.L); L.classList.remove('invalid'); }
+      if (A && !focused(A)) { A.value = String(x.A); A.classList.remove('invalid'); }
+    });
+    $('matBendSum').textContent = `Summe ${cm(biegeSumme(b))} cm · Winkel + im Uhrzeigersinn, − dagegen`;
+    $('matLegAdd').disabled = n >= BIEGE_MAX;
+  }
+
+  function drawProfile() {
+    const b = draft.biegung;
+    $('matProfileWrap').hidden = !b;
+    if (!b) { $('matProfile').innerHTML = ''; return; }
+    const w = Math.max(300, Math.round($('matSketch').clientWidth || 560));
+    $('matProfile').innerHTML = biegeProfilSvg(draft, { width: w, height: Math.round(Math.max(150, Math.min(240, w * 0.32))) });
+    const ds = biegeDs(draft);
+    // Ummass der Form, wie sie gezeichnet ist (rechtwinklig zum ersten Schenkel), nicht schräg wie das Hüllrechteck der Stäbe
+    const pts = outlinePoints(b.schenkel);
+    const ext = (k) => Math.max(...pts.map((p) => p[k])) - Math.min(...pts.map((p) => p[k]));
+    $('matProfileInfo').textContent = `Biegeform im Schnitt – ${biegeText(b)} · Ummass ${cm(Math.max(ext('x'), ext('y')))} × ${cm(Math.min(ext('x'), ext('y')))} cm`
+      + (ds ? ` · Ø ${ds}, Biegerolle d3 = ${cm(rollDiameter(ds, 'd3'))} cm` : ' · Ø unbekannt') + ' · Masse aussen';
+  }
+
+  // Gesamtmass der gebogenen Richtung von aussen geändert (Zuschnitt aus, anderes Format): Schenkel nachziehen –
+  // der längste Schenkel nimmt den Unterschied auf, sonst wieder ein einfacher Winkel
+  function passeBiegung(d) {
+    const b = d.biegung;
+    if (!b) return;
+    const D = b.stab === 'quer' ? d.B : d.L;
+    const diff = D - biegeSumme(b);
+    if (!diff) return;
+    let i = 0;
+    b.schenkel.forEach((x, j) => { if (x.L > b.schenkel[i].L) i = j; });
+    if (b.schenkel[i].L + diff >= 50) b.schenkel[i].L += diff;
+    else b.schenkel = biegeForm('winkel', D);
+  }
+
+  function initBend() {
+    $('matBendForms').innerHTML = BIEGE_FORMEN.map((x) => `<button type="button" class="small" data-bend-form="${x.id}" title="${esc(x.title)}">${esc(x.name)}</button>`).join('');
+    $('matBendStab').addEventListener('change', () => {
+      const v = $('matBendStab').value;
+      change((d) => {
+        if (!v) { d.biegung = null; return; }
+        if (d.biegung && d.biegung.stab === v) return;
+        d.biegung = { stab: v, schenkel: biegeForm('winkel', v === 'quer' ? d.B : d.L) };
+        Object.assign(d, mitBiegung(d));
+      }, true);
+    });
+    $('matBendForms').addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-bend-form]');
+      if (!btn || !draft.biegung) return;
+      change((d) => {
+        d.biegung = { ...d.biegung, schenkel: biegeForm(btn.dataset.bendForm, biegeSumme(d.biegung)) };
+        Object.assign(d, mitBiegung(d));
+      }, true);
+    });
+    const t = $('matLegs');
+    t.addEventListener('input', (e) => {
+      const el = e.target.closest('[data-leg]');
+      const tr = el && el.closest('tr[data-i]');
+      if (!tr || !draft.biegung) return;
+      const i = Number(tr.dataset.i);
+      const v = parseNumber(el.value);
+      const ok = el.dataset.leg === 'L' ? Number.isFinite(v) && v > 0 && v <= 2000 : Number.isFinite(v) && Math.abs(v) >= 1 && Math.abs(v) <= 180;
+      el.classList.toggle('invalid', !ok && el.value.trim() !== '');
+      if (!ok) return;
+      change((d) => {
+        if (el.dataset.leg === 'L') d.biegung.schenkel[i].L = Math.round(v * 10);
+        else d.biegung.schenkel[i].A = Math.round(v * 10) / 10;
+        Object.assign(d, mitBiegung(d));
+      }, true);
+    });
+    t.addEventListener('click', (e) => {
+      const del = e.target.closest('[data-leg-del]');
+      const tr = del && del.closest('tr[data-i]');
+      if (!tr || !draft.biegung || draft.biegung.schenkel.length <= 2) return;
+      change((d) => {
+        d.biegung.schenkel.splice(Number(tr.dataset.i), 1);
+        d.biegung.schenkel[d.biegung.schenkel.length - 1].A = 0;
+        Object.assign(d, mitBiegung(d));
+      }, true);
+    });
+    $('matLegAdd').addEventListener('click', () => {
+      if (!draft.biegung || draft.biegung.schenkel.length >= BIEGE_MAX) return;
+      change((d) => {
+        const legs = d.biegung.schenkel;
+        if (!legs[legs.length - 1].A) legs[legs.length - 1].A = 90;
+        legs.push({ L: 300, A: 0 });
+        Object.assign(d, mitBiegung(d));
+      }, true);
+      const last = $('matLegs').querySelector('tr[data-i]:last-child [data-leg="L"]');
+      if (last) { last.focus(); last.select(); }
+    });
   }
 
   // ---------- Skizze: zoomen und schieben (matteZoomSvg) ----------
   // Ansicht { cx, cy, k } bleibt, solange die Matte gleich bleibt; neue Masse, Typ oder Stäbe = wieder ganze Matte.
   // Mausrad zoomt erst nach einem Klick in die Skizze (sonst scrollt die Seite) oder mit Strg; zwei Finger zoomen immer.
   const zm = { view: null, geo: '', w: 0, h: 0, active: false, ptr: new Map(), drag: null, raf: 0, hintAt: 0, hintT: 0 };
-  const geoKey = (d) => JSON.stringify([d.art, d.katalog, d.L, d.B, d.formatL, d.formatB, d.laengs, d.quer]);
+  const geoKey = (d) => JSON.stringify([d.art, d.katalog, d.L, d.B, d.formatL, d.formatB, d.laengs, d.quer, d.biegung && d.biegung.stab]);
   const frame = () => zoomRahmen(draft, { width: zm.w, height: zm.h });
   function drawSketch() {
     const box = $('matSketch');
@@ -271,12 +391,14 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
         if (id === 'frei') {
           if (d.katalog !== 'frei') { d.katalog = 'frei'; d.typ = ''; }
         } else {
+          const whole = d.art === 'lager' && d.L === d.formatL && d.B === d.formatB;
           Object.assign(d, withKatalog(d, id));
+          if (whole && d.biegung) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); } // ganze Matte bleibt ganz
         }
       }, true);
     });
     $('matCut').addEventListener('change', () => change((d) => {
-      if (!$('matCut').checked) { d.L = d.formatL; d.B = d.formatB; }
+      if (!$('matCut').checked) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); }
     }, true));
     const onSize = (id, keyName) => $(id).addEventListener('input', () => {
       const v = cmInput($(id));
@@ -291,7 +413,7 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
       change((d) => {
         const whole = d.L === d.formatL && d.B === d.formatB && !$('matCut').checked;
         d[keyName] = v;
-        if (whole) { d.L = d.formatL; d.B = d.formatB; }
+        if (whole) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); }
       });
       setVal('matL', cm(draft.L));
       setVal('matB', cm(draft.B));
@@ -324,6 +446,7 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     $('matCancel').addEventListener('click', () => { fresh(); renderEditor(); });
     initList();
     initZoom();
+    initBend();
     draft = firstDraft();
     base = key(draft);
     ready = true;
@@ -375,10 +498,11 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
       const typ = m.art === 'liste'
         ? `<span class="mat-typ">Listenmatte</span><small>Ø ${m.laengs.ds}/${m.laengs.e} · Ø ${m.quer.ds}/${m.quer.e}</small>`
         : `<span class="mat-typ">${esc(m.typ || 'Lagermatte')}</span>${f.cut ? '<small>Zuschnitt</small>' : ''}`;
+      const bent = m.biegung ? `<small class="mat-bent">${esc(biegeText(m.biegung, { kurz: true }))}</small>` : '';
       return `<tr data-id="${m.id}"${m.id === editingId ? ' class="row-sel"' : ''}>`
         + `<td class="pos">${m.pos}${mark ? `<span class="rev-badge" title="geändert oder neu in rev. ${esc(mark)}">${revMarkSvg(mark, { size: 15 })}</span>` : ''}${issues.length ? ` <span class="warn-dot" title="${esc(issues.map((x) => x.text).join('\n'))}">!</span>` : ''}</td>`
         + `<td><input type="text" inputmode="numeric" class="cell-stk" value="${m.stk}" aria-label="Stückzahl Pos. ${m.pos}"></td>`
-        + `<td class="mat-typ-cell">${typ}</td>`
+        + `<td class="mat-typ-cell">${typ}${bent}</td>`
         + `<td class="num">${mText(m.L)}</td><td class="num">${mText(m.B)}</td><td class="num">${fixed(f.kgStk, 2)}</td><td class="num">${fixed(f.kgTotal, 2)}</td>`
         + `<td class="mat-mini" title="${esc(matteText(m))}">${matteSvg(m, { width: 150, height: 64, small: true, fixedSize: false })}</td>`
         + `<td><input type="text" class="cell-bem" value="${esc(m.bemerkung)}" aria-label="Bemerkung Pos. ${m.pos}"${m.bemerkung ? ` title="${esc(m.bemerkung)}"` : ''}></td>`

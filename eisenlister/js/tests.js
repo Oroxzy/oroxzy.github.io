@@ -9,6 +9,7 @@ const MODULES = [
   './tests-figure.js', // SSHV-Figur und Bearbeitungsgrad
   './tests-matten.js', // Bewehrungsmatten
   './tests-schnitt.js', // Schneideskizze der Matten-Zuschnitte
+  './tests-biegen.js', // gebogene Matten
   './tests-sketch.js', // Skizzen (SVG)
   './tests-files.js', // .eisenliste, .eisenprofil, Import .bprolist
   './tests-zip.js', // ZIP lesen/schreiben

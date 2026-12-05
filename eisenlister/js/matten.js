@@ -3,16 +3,22 @@
 // Die Richtlinie Betonstahlverarbeitung 2025 verlangt für Matten eine eigene Liste (Ziff. 4.2.3), gibt aber kein
 // Schema vor. Eine Mattenliste ist eine Liste mit art 'matten'; ihre Positionen stehen in liste.matten:
 //
-//   Matte { id, pos, stk, art: 'lager' | 'liste', katalog, typ, L, B, formatL, formatB, kgFormat, laengs, quer, bemerkung }
+//   Matte { id, pos, stk, art: 'lager' | 'liste', katalog, typ, L, B, formatL, formatB, kgFormat, laengs, quer, biegung, bemerkung }
 //     Lagermatte  katalog = id aus MATTEN_KATALOG (oder 'frei': Typ, Format und kg/Matte selbst eingegeben);
 //                 formatL × formatB = Format der ganzen Matte, L × B = Zuschnitt (gleich dem Format = ganze Matte);
 //                 kgFormat = Gewicht der ganzen Matte, ein Zuschnitt zählt nach Fläche
 //     Listenmatte auf Mass: L × B, Stäbe laengs { ds, e } (parallel zu L) und quer { ds, e } in mm; die App legt die
 //                 Stäbe mittig mit gleichen Überständen (mindestens 25 mm) und rechnet Stabzahl, Querschnitt, Gewicht
 //
+//   biegung     null = flache Matte, sonst { stab: 'laengs' | 'quer', schenkel: [{ L, A }] } (BVBS-Block Gy / Gx):
+//                 'laengs' = Längsstäbe gebogen (Knicke quer über die Matte), Summe der Schenkel = Länge L;
+//                 'quer' = Querstäbe gebogen, Summe = Breite B. Schenkel als Aussenmasse wie bei Stäben, A = Winkel nach
+//                 dem Schenkel in Grad (+ im Uhrzeigersinn), letzter A = 0. Gerechnet, zugeschnitten und verrechnet wird
+//                 die flache Matte L × B (wie die Stablänge als Summe der Aussenmasse).
+//
 // Längen in mm. Katalog: technische Angaben aus öffentlichen Lagermatten-Listen (Debrunner Acifer, Stand 2021–2026),
 // ohne Preise – vor der Bestellung beim Händler prüfen; Gewichte gelten für die ganze Matte.
-import { kgPerM } from './rebar-core.js';
+import { kgPerM, legMinDetail, rollDiameter } from './rebar-core.js';
 
 export const MATTEN_QUELLE = 'Lagermatten nach Händlerlisten (Debrunner Acifer, bewehrungstechnik.ch) – Gewichte vor der Bestellung prüfen';
 export const UE_MIN = 25; // kleinster Überstand der Stäbe (mm), Listenmatten-Programm Debrunner Acifer
@@ -46,7 +52,7 @@ export function createMatte(over = {}) {
   return {
     id: null, pos: null, stk: 2, art: 'lager', katalog: k.id, typ: k.typ,
     L: k.formatL, B: k.formatB, formatL: k.formatL, formatB: k.formatB, kgFormat: k.kg,
-    laengs: { ds: 8, e: 150 }, quer: { ds: 8, e: 150 }, bemerkung: '',
+    laengs: { ds: 8, e: 150 }, quer: { ds: 8, e: 150 }, biegung: null, bemerkung: '',
     ...over,
   };
 }
@@ -56,10 +62,87 @@ export function withKatalog(m, id) {
   const k = katalogById(id);
   if (!k) return { ...m, art: 'lager', katalog: 'frei' };
   const cut = m.art === 'lager' && m.katalog && m.katalog !== 'frei' && (m.L !== m.formatL || m.B !== m.formatB);
-  return {
+  return mitBiegung({
     ...m, art: 'lager', katalog: k.id, typ: k.typ, formatL: k.formatL, formatB: k.formatB, kgFormat: k.kg,
     L: cut ? Math.min(m.L, k.formatL) : k.formatL, B: cut ? Math.min(m.B, k.formatB) : k.formatB,
-  };
+  });
+}
+
+// ---------- gebogene Matten ----------
+export const BIEGE_MAX = 12; // Schenkel
+export const BIEGE_STAB = { laengs: 'Längsstäbe', quer: 'Querstäbe' };
+
+// Biegung bereinigen: 2 bis BIEGE_MAX Schenkel; Knicke mit 0° (kein Knick) legen die Schenkel zusammen; sonst null
+export function sanitizeBiegung(b) {
+  if (!b || typeof b !== 'object' || (b.stab !== 'laengs' && b.stab !== 'quer') || !Array.isArray(b.schenkel)) return null;
+  const legs = [];
+  for (const x of b.schenkel.slice(0, BIEGE_MAX * 2)) {
+    const L = Math.round(clamp(x && x.L, 1, 20000, 0));
+    if (!(L > 0)) continue;
+    const A = Math.round(clamp(x && x.A, -180, 180, 0) * 10) / 10;
+    const prev = legs[legs.length - 1];
+    if (prev && prev.A === 0) { prev.L += L; prev.A = A; } else legs.push({ L, A });
+  }
+  if (legs.length > BIEGE_MAX) legs.length = BIEGE_MAX;
+  if (legs.length < 2) return null;
+  legs[legs.length - 1].A = 0;
+  return { stab: b.stab, schenkel: legs };
+}
+export const biegeSumme = (b) => (b && Array.isArray(b.schenkel) ? b.schenkel.reduce((s, x) => s + (Number(x.L) || 0), 0) : 0);
+
+// Länge (Längsstäbe gebogen) bzw. Breite (Querstäbe gebogen) = Summe der Schenkel
+export function mitBiegung(m) {
+  if (!m || !m.biegung) return m;
+  const sum = Math.min(20000, Math.round(biegeSumme(m.biegung)));
+  if (!(sum > 0)) return m;
+  return m.biegung.stab === 'quer' ? { ...m, B: sum } : { ...m, L: sum };
+}
+
+// Schnellformen über die Gesamtlänge D (mm): Winkel, U, Z, Hut (wie das gebogene Beispiel der BVBS-Richtlinie)
+export const BIEGE_FORMEN = [
+  { id: 'winkel', name: 'Winkel', title: 'ein Knick (90°)' },
+  { id: 'u', name: 'U', title: 'zwei Knicke gleichsinnig (Bügelmatte, Randabschluss)' },
+  { id: 'z', name: 'Z', title: 'zwei Knicke gegensinnig (Kröpfung, Absatz)' },
+  { id: 'hut', name: 'Hut', title: 'vier Knicke: Flansch, Steg, Rücken, Steg, Flansch' },
+];
+export function biegeForm(id, D) {
+  const r10 = (v) => Math.max(10, Math.round(v / 10) * 10);
+  const a = r10(Math.min(500, D / 4));
+  if (id === 'u') return [{ L: a, A: 90 }, { L: D - 2 * a, A: 90 }, { L: a, A: 0 }];
+  if (id === 'z') return [{ L: a, A: 90 }, { L: D - 2 * a, A: -90 }, { L: a, A: 0 }];
+  if (id === 'hut') {
+    const f = r10(Math.min(200, D / 10)), h = r10(Math.min(600, D / 5));
+    return [{ L: f, A: -90 }, { L: h, A: 90 }, { L: D - 2 * f - 2 * h, A: 90 }, { L: h, A: -90 }, { L: f, A: 0 }];
+  }
+  return [{ L: D - a, A: 90 }, { L: a, A: 0 }];
+}
+
+// Ø der gebogenen Stäbe: Listenmatte aus den Stäben, Lagermatte aus dem Katalog («Ø 8 / 150»), sonst null
+export function biegeDs(m) {
+  if (!m || !m.biegung) return null;
+  const dir = m.biegung.stab === 'quer' ? 'quer' : 'laengs';
+  if (m.art === 'liste') return m[dir] && m[dir].ds > 0 ? m[dir].ds : null;
+  const k = katalogById(m.katalog);
+  const hit = k && /Ø\s*([\d.]+)/.exec(k[dir]);
+  return hit ? Number(hit[1]) : null;
+}
+
+// «Längsstäbe gebogen: 50 / 400 / 50 cm» und, wo nicht 90°, die Winkel
+export function biegeText(b, { kurz = false } = {}) {
+  if (!b) return '';
+  const masse = b.schenkel.map((x) => cmT(x.L)).join(kurz ? '/' : ' / ');
+  const winkel = b.schenkel.slice(0, -1).map((x) => Math.abs(x.A));
+  const schraeg = winkel.some((w) => w !== 90) ? ` · ${winkel.map((w) => `${w}°`).join(', ')}` : '';
+  return kurz ? `gebogen ${masse}${schraeg}` : `${BIEGE_STAB[b.stab]} gebogen: ${masse} cm${schraeg}`;
+}
+
+// Lage der Knicke über die gebogene Richtung (mm, an den Aussenecken = Summe der Schenkel bis dort)
+export function biegeStellen(b) {
+  const out = [];
+  let s = 0;
+  if (!b) return out;
+  b.schenkel.slice(0, -1).forEach((x) => { s += x.L; out.push(s); });
+  return out;
 }
 
 export function sanitizeMatte(raw, index = 0) {
@@ -82,10 +165,11 @@ export function sanitizeMatte(raw, index = 0) {
     kgFormat: Math.round(clamp(src.kgFormat, 0, 5000, 0) * 100) / 100,
     laengs: bars(src.laengs),
     quer: bars(src.quer),
+    biegung: sanitizeBiegung(src.biegung),
     bemerkung: text(src.bemerkung),
   };
   if (k) { out.typ = k.typ; out.formatL = k.formatL; out.formatB = k.formatB; out.kgFormat = k.kg; } // Katalog gilt
-  return out;
+  return mitBiegung(out);
 }
 
 // Stäbe einer Listenmatte über die Breite b (mm) mit Abstand e: Anzahl und Überstand je Seite
@@ -120,9 +204,10 @@ const mT = (mm) => (num(mm) / 1000).toFixed(2);
 // kurzer Text: «K 188 · 5.00 × 2.00 m», Zuschnitt «K 188 · Zuschnitt 2.40 × 2.00 m», Listenmatte «Ø 8/150 · Ø 8/150»
 export function matteText(m) {
   if (!m) return '';
-  if (m.art === 'liste') return `Listenmatte Ø ${m.laengs.ds}/${m.laengs.e} · Ø ${m.quer.ds}/${m.quer.e}`;
+  const bent = m.biegung ? ' · gebogen' : '';
+  if (m.art === 'liste') return `Listenmatte Ø ${m.laengs.ds}/${m.laengs.e} · Ø ${m.quer.ds}/${m.quer.e}${bent}`;
   const cut = m.L !== m.formatL || m.B !== m.formatB;
-  return `${m.typ || 'Lagermatte'}${cut ? ` · Zuschnitt ${mT(m.L)} × ${mT(m.B)} m` : ` · ${mT(m.L)} × ${mT(m.B)} m`}`;
+  return `${m.typ || 'Lagermatte'}${cut ? ` · Zuschnitt ${mT(m.L)} × ${mT(m.B)} m` : ` · ${mT(m.L)} × ${mT(m.B)} m`}${bent}`;
 }
 
 // Prüfungen: { level: 'error' | 'warn' | 'hint', text }; sorte = Stahlsorte der Liste (Lagermatte anderer Sorte: Warnung)
@@ -148,7 +233,36 @@ export function checkMatte(m, { sorte = null } = {}) {
     if (!fits) push('error', `Zuschnitt grösser als die Matte (${mT(m.formatL)} × ${mT(m.formatB)} m).`);
     else if (m.L !== m.formatL || m.B !== m.formatB) push('hint', 'Zuschnitt: Gewicht nach Fläche – verrechnet wird je nach Händler die ganze Matte.');
   }
+  if (m.biegung) checkBiegung(m, push);
   return out;
+}
+
+// Prüfungen der Biegung: Mindestschenkel wie bei Stäben (RL 2025, Biegerolle d3 des gebogenen Stabs) und bei
+// Listenmatten Querstäbe im Biegebereich (dort sitzt ein Schweisspunkt)
+function checkBiegung(m, push) {
+  const b = m.biegung;
+  const legs = b.schenkel;
+  const ds = biegeDs(m);
+  const stab = BIEGE_STAB[b.stab];
+  if (!ds) { push('hint', `Ø der gebogenen ${stab} unbekannt: Mindestschenkel nicht geprüft.`); return; }
+  const short = [];
+  legs.forEach((x, i) => {
+    const d = legMinDetail(legs, i, ds, 'd3');
+    if (d && x.L < d.need - 0.5) short.push(`Schenkel ${i + 1}: ${cmT(x.L)} cm (mind. ${cmT(Math.ceil(d.need / 10) * 10)})`);
+  });
+  if (short.length) push('warn', `Zu kurz für Ø ${ds} mit Biegerolle d3 (${cmT(rollDiameter(ds, 'd3'))} cm): ${short.join(', ')}.`);
+  if (legs.slice(0, -1).some((x) => Math.abs(x.A) > 135)) push('hint', 'Knick über 135°: mit dem Mattenbieger klären.');
+  if (m.art === 'liste') {
+    // Stäbe der anderen Richtung (die Schweisspunkte) über die gebogene Richtung
+    const other = b.stab === 'quer' ? m.laengs : m.quer;
+    const lay = barLayout(b.stab === 'quer' ? m.B : m.L, other.e);
+    const zone = rollDiameter(ds, 'd3') / 2 + ds + other.ds; // Bogen mit Aussenradius und halbem Querstab
+    const hits = biegeStellen(b).map((s, i) => ({ s, i })).filter(({ s }) => {
+      for (let j = 0; j < lay.n; j++) if (Math.abs(lay.ue + j * other.e - s) < zone) return true;
+      return false;
+    });
+    if (hits.length) push('hint', `${hits.map((h) => `Knick ${h.i + 1} (bei ${cmT(h.s)} cm)`).join(', ')}: ${b.stab === 'quer' ? 'Längsstab' : 'Querstab'} im Biegebereich – dort ist ein Schweisspunkt. Knick zwischen zwei Stäbe legen (Teilung ${other.e} mm) oder mit dem Werk klären.`);
+  }
 }
 
 // Zusammenzug einer Mattenliste: je Lagermatten-Typ Stück, Fläche, Gewicht; Listenmatten zusammen; Totale

@@ -5,7 +5,7 @@ import { positionFigures, rollText } from './rebar-core.js';
 import { formTextFull } from './inputs.js';
 import { revisionState } from './revision.js';
 import { sshvFigure } from './figure.js';
-import { matteFigures } from './matten.js';
+import { matteFigures, biegeText } from './matten.js';
 
 const cell = (v) => {
   const s = v === null || v === undefined ? '' : String(v);
@@ -15,11 +15,11 @@ const cell = (v) => {
 // Mattenliste: je Matte Art, Typ, Masse, Stäbe (Listenmatte) und Gewicht
 function mattenToCsv(l) {
   const { marks } = revisionState(l);
-  const lines = [['Pos.', 'rev.', 'Stk.', 'Art', 'Typ', 'Länge m', 'Breite m', 'Ø längs mm', 'Abstand längs mm', 'Ø quer mm', 'Abstand quer mm', 'Fläche m²', 'kg je Stk.', 'Gewicht kg', 'Stahlsorte', 'Bemerkung']];
+  const lines = [['Pos.', 'rev.', 'Stk.', 'Art', 'Typ', 'Länge m', 'Breite m', 'Ø längs mm', 'Abstand längs mm', 'Ø quer mm', 'Abstand quer mm', 'Fläche m²', 'kg je Stk.', 'Gewicht kg', 'Stahlsorte', 'Biegung', 'Bemerkung']];
   for (const m of l.matten) {
     const f = matteFigures(m);
     const liste = m.art === 'liste';
-    lines.push([m.pos, marks.get(m.id) || '', m.stk, liste ? 'Listenmatte' : (f.cut ? 'Lagermatte Zuschnitt' : 'Lagermatte'), liste ? '' : m.typ, (m.L / 1000).toFixed(2), (m.B / 1000).toFixed(2), liste ? m.laengs.ds : '', liste ? m.laengs.e : '', liste ? m.quer.ds : '', liste ? m.quer.e : '', f.m2Total.toFixed(2), f.kgStk.toFixed(2), f.kgTotal.toFixed(2), l.sorte, m.bemerkung]);
+    lines.push([m.pos, marks.get(m.id) || '', m.stk, liste ? 'Listenmatte' : (f.cut ? 'Lagermatte Zuschnitt' : 'Lagermatte'), liste ? '' : m.typ, (m.L / 1000).toFixed(2), (m.B / 1000).toFixed(2), liste ? m.laengs.ds : '', liste ? m.laengs.e : '', liste ? m.quer.ds : '', liste ? m.quer.e : '', f.m2Total.toFixed(2), f.kgStk.toFixed(2), f.kgTotal.toFixed(2), l.sorte, biegeText(m.biegung), m.bemerkung]);
   }
   return `\uFEFF${lines.map((row) => row.map(cell).join(';')).join('\r\n')}\r\n`;
 }

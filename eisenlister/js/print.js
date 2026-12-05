@@ -6,8 +6,8 @@
 // Tabellenkopf steht auch in Safari auf jeder Seite.
 import { escapeHtml as esc, fixed } from '../shared/format.js';
 import { summarize, positionFigures, kgPerM, DIAMETERS, rollText, summarizeAccessories } from './rebar-core.js';
-import { summarizeMatten, matteFigures } from './matten.js';
-import { matteSvg } from './matten-svg.js';
+import { summarizeMatten, matteFigures, BIEGE_STAB } from './matten.js';
+import { matteSvg, biegeProfilSvg } from './matten-svg.js';
 import { schnittPlan, schnittSvg, bildText, MAX_TEILE } from './matten-schnitt.js';
 import { compactSvg } from './sketch.js';
 import { revisionState, revisionSummary, revMarkSvg } from './revision.js';
@@ -225,12 +225,13 @@ function matPage(model, items, pageNo, pages, marks = new Map()) {
     const f = matteFigures(m);
     const mark = marks.get(m.id);
     const typ = m.art === 'liste' ? `Listenmatte<br><small>Ø ${m.laengs.ds}/${m.laengs.e} längs<br>Ø ${m.quer.ds}/${m.quer.e} quer</small>` : `${esc(m.typ || 'Lagermatte')}${f.cut ? '<br><small>Zuschnitt</small>' : ''}`;
-    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}</td><td class="n">${fixed(m.L / 1000, 2)}</td><td class="n">${fixed(m.B / 1000, 2)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)}/Stk.</small></td><td class="pp-form">${matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div>${esc(m.bemerkung)}</div></td></tr>`;
+    const bent = m.biegung ? `<br><small>gebogen (${BIEGE_STAB[m.biegung.stab]})</small>` : '';
+    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${fixed(m.L / 1000, 2)}</td><td class="n">${fixed(m.B / 1000, 2)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)}/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div>${esc(m.bemerkung)}</div></td></tr>`;
   }).join('');
   return `<section class="pp-page pp-list">
   ${strip(l, pageNo, pages)}
   <table class="pp-mat">
-    <thead><tr><th>Position</th><th>Anzahl</th><th>Typ</th><th class="n">Länge<br>m</th><th class="n">Breite<br>m</th><th class="n">Gewicht<br>kg</th><th>Skizze (Längsstäbe waagrecht)</th><th>Bemerkungen</th></tr></thead>
+    <thead><tr><th>Position</th><th>Anzahl</th><th>Typ</th><th class="n">Länge<br>m</th><th class="n">Breite<br>m</th><th class="n">Gewicht<br>kg</th><th>${items.some((m) => m.biegung) ? 'Skizze (Längsstäbe waagrecht) bzw. Biegeform (cm)' : 'Skizze (Längsstäbe waagrecht)'}</th><th>Bemerkungen</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
 </section>`;

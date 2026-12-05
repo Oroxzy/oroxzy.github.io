@@ -7,7 +7,7 @@ import { summarize, positionFigures, kgPerM, DIAMETERS, summarizeAccessories, ro
 import { compactSvg, formText } from './sketch.js';
 import { sshvFigure } from './figure.js';
 import { revisionState, revisionSummary } from './revision.js';
-import { summarizeMatten, matteFigures } from './matten.js';
+import { summarizeMatten, matteFigures, biegeText } from './matten.js';
 import { matteSvg } from './matten-svg.js';
 
 export const DEFAULT_TEMPLATE_URL = 'vorlagen/eisenliste.xlsx';
@@ -131,7 +131,8 @@ export function mattenTemplateData(model, profile = {}) {
     return {
       POS: m.pos, STK: m.stk,
       ART: liste ? 'Listenmatte' : (f.cut ? 'Lagermatte Zuschnitt' : 'Lagermatte'),
-      TYP: liste ? `Listenmatte\n${staebe}` : `${m.typ || 'Lagermatte'}${f.cut ? '\nZuschnitt' : ''}`,
+      TYP: (liste ? `Listenmatte\n${staebe}` : `${m.typ || 'Lagermatte'}${f.cut ? '\nZuschnitt' : ''}`) + (m.biegung ? `\n${biegeText(m.biegung, { kurz: true })}` : ''),
+      BIEGUNG: biegeText(m.biegung),
       MATTENTYP: liste ? '' : m.typ,
       STAEBE: staebe,
       DS_L: liste ? m.laengs.ds : null, E_L: liste ? m.laengs.e : null, DS_Q: liste ? m.quer.ds : null, E_Q: liste ? m.quer.e : null,
