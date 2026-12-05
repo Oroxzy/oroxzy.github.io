@@ -24,19 +24,22 @@ import { parseAngleText, parseNumberText, toRadians, fromRadians, displayName, s
 import {
   circleArea, circleCircumference, piValue, radiusFromCircleArea, radiusFromCircleCircumference, relativeTolerance, triangleArea, cstr,
 } from './trig-math.js';
-import {
-  setLanguage, currentLanguage, isUsingSystemLanguage, t, text, auto, languageDisplayName, onLanguageChange,
-} from './i18n.js';
+import { setLanguage, currentLanguage, t, text, auto, onLanguageChange } from './i18n.js';
 // Sprache der gemeinsamen Module (shared/i18n.js) folgt der von TrigoBro – vor dem eigenen Zuhörer auf Sprachwechsel
 import './shared-lang.js';
 import { renderOutput, sideTex, solutionMenuItemText, stripErrorPrefix } from './solution.js';
 import { EXAMPLES, exampleById, emptyModel } from './examples.js';
-import { renderTriangleSvg, bindFigureInteractions, zoomAt, stepFontSize, canvasHoverKey } from './figure.js';
+import { renderTriangleSvg, bindFigureInteractions, zoomAt, stepFontSize, canvasHoverKey, clampOffset, defaultTexts } from './figure.js';
 import { initConverter, refreshConverter } from './converter.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
-import { initZoom, initModeSwitch } from '../shared/ui-prefs.js';
-import { escapeHtml } from '../shared/format.js';
-import { tr as sharedTr } from '../shared/i18n.js';
+import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
+import { escapeHtml, readNumber } from '../shared/format.js';
+import { initLangSwitch, setLangButtons } from '../shared/i18n.js';
+import { initHeader } from '../shared/header.js';
+import { toast, scrollBehavior } from '../shared/flash.js';
+import { initServiceWorker } from '../shared/sw-update.js';
+import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
+import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 
 // ---------- Felder (AllInputFields, Reihenfolge wie Desktop) ----------
 // c: Schlüssel der Grösse (data-c, Farbe), hover: Schlüssel der Skizze (SetCanvasHoverKey), htmlKey: Schlüssel im
@@ -66,6 +69,47 @@ export const FIELDS = [
 const FIELD = Object.fromEntries(FIELDS.map((f) => [f.name, f]));
 const FIELD_NAMES = FIELDS.map((f) => f.name);
 const ANGLE_FIELD = { alpha: 'InputAngleAlpha', beta: 'InputAngleBeta', gamma: 'InputAngleGamma' };
+
+// Nur Web (Prüfrunde 2, TB2-20): eingefügte oder getippte Werte mit Formelzeichen davor („a = 3“, „h_a=2“) oder Einheit
+// dahinter. Längen, Flächen und Kreiswerte: „mm“, „cm“, „dm“, „m“, „km“ (auch „m²“) fallen weg – gerechnet wird ohne
+// Einheit. Winkel: „gon“, „rad“, „Grad“/„deg“/„°“ oder π im Wert stellen die Einheit des Felds um (englisch heisst
+// „grad“ Gon). Gibt { text, unit } zurück (unit nur, wenn die Einheit wechseln soll) oder null, wenn nichts zu tun ist
+// oder der Rest auch keine gültige Angabe wäre (dann meldet die App den Wert wie bisher).
+// Ob eine Einheit zu einer Länge passt, entscheidet der Zahlenleser der anderen Apps (shared/format.js readNumber mit
+// LENGTH_UNITS); die Zahl selbst liest TrigoBro weiter wie die Desktop-App (parseNumberText).
+export const LENGTH_UNITS = ['mm', 'cm', 'dm', 'm', 'km'].flatMap((unit) => [unit, `${unit}²`, `${unit}³`]);
+const TRAILING_UNIT = /\s*[A-Za-zµμ°%][A-Za-z0-9µμ°%²³⁴/·.]*$/;
+// Zahl mit Längeneinheit lesen (shared/format.js): „3 cm“, „12 m²“, „12 m^2“ → { value, issue, unit }
+export function readLength(source) {
+  return readNumber(String(source).trim().replace(/\^([23])$/, (all, power) => (power === '2' ? '²' : '³')), LENGTH_UNITS);
+}
+// Zahl mit einer Einheit, die nicht ins Feld passt („3 kg“, „5 kN“, „30 %“); ein einzelner Buchstabe („4x“) gilt als
+// Tippfehler, nicht als Einheit
+export function foreignUnit(source, expected) {
+  const read = readNumber(String(source).trim(), expected);
+  return read.issue === 'unit' && /^(?:[A-Za-zµ]{2,}[A-Za-z0-9²³/]*|[°%])$/.test(read.unit);
+}
+export function tidyFieldText(source, angleUnit = '', language = 'de') {
+  const typed = String(source ?? '').trim();
+  if (!typed) return null;
+  let value = typed.replace(/^[A-Za-zα-ωΑ-Ω]{1,5}(?:_\{?[A-Za-z0-9]{1,2}\}?)?\s*=\s*(?=\S)/, '');
+  if (!angleUnit) {
+    const read = readLength(value);
+    if (read.unit && !read.issue) value = value.replace(/\^[23]$/, '').replace(TRAILING_UNIT, '');
+    return value !== typed && parseNumberText(value) !== null ? { text: value, unit: '' } : null;
+  }
+  let unit = angleUnit;
+  const suffix = value.match(/^(.*?\S)\s*(gon|rad|grad|deg|°)$/i);
+  if (suffix) {
+    const word = suffix[2].toLowerCase();
+    unit = word === 'gon' || (word === 'grad' && language === 'en') ? 'Gon' : word === 'rad' ? 'Radiant' : 'Grad';
+    value = suffix[1];
+  } else if (/π|pi/i.test(value) && angleUnit !== 'Radiant') {
+    unit = 'Radiant';
+  }
+  if (value === typed && unit === angleUnit) return null;
+  return parseAngleText(value, unit).ok ? { text: value, unit: unit === angleUnit ? '' : unit } : null;
+}
 const ANGLE_LABEL = { alpha: 'Alpha', beta: 'Beta', gamma: 'Gamma' };
 // Lösungsweg-Schlüssel → Skizze und Eingabefelder (für Hover aus Lösungsweg und Skizze)
 const KEY_TARGETS = {
@@ -108,7 +152,8 @@ export function autoFieldDisplayText(fullText, decimals) {
   const value = Number(raw);
   if (!raw || !Number.isFinite(value)) return String(fullText ?? '');
   const d = Number.isInteger(decimals) && decimals >= 0 ? decimals : 3;
-  return formatMeasure(value, d).replace(/'/g, '');
+  // Prüfrunde 2 (TB2-12): mit Tausendertrennung wie im Ergebnis und in der Skizze (der volle Wert steht im Modell)
+  return formatMeasure(value, d);
 }
 
 const inputTolerance = (reference) => relativeTolerance(reference);
@@ -172,6 +217,8 @@ export class MainWindow {
     this.pendingCanvasHoverSource = '';
     this.pendingCanvasHoverHtmlKey = '';
     this.status = { text: '', level: 'info' };
+    // Meldung des Rechenkerns, wenn sofortiges Rechnen ausblieb, weil Angaben fehlen (autoCalculate)
+    this.autoHint = '';
     this.lastDirectValues = {};
     this.reformattingPreview = false;
     this.output = { kind: 'ready' };
@@ -734,6 +781,8 @@ export class MainWindow {
       angleNames.filter((angle) => this.given[angle] >= piValue() * (1 - 1e-12)).forEach((angle) => this.highlightConflict(ANGLE_FIELD[angle]));
     }
     if (has('Winkelsumme')) angleNames.filter((angle) => this.given[angle] > 0).forEach((angle) => this.highlightConflict(ANGLE_FIELD[angle]));
+    // Nur Web (Prüfrunde 2): Die Dreiecksungleichung betrifft die gegebenen Seiten (die Meldung nennt keine einzelne)
+    if (has('Dreiecksungleichung')) this.sideInputFields().filter((name) => this.fieldText(name).trim() && !this.isAutoFilledInputField(name)).forEach((name) => this.highlightConflict(name));
     for (const name of FIELD_NAMES) {
       if (this.marks[name] === 'invalid' && this.fieldText(name).trim() === '') {
         delete this.marks[name];
@@ -937,7 +986,11 @@ export class MainWindow {
         }
       }
     }
-    if (v.a > 0 && v.b > 0 && v.c > 0) {
+    // Nur Web (Prüfrunde 2, TB2-4): U und s nur für drei Seiten, die ein Dreieck bilden (sonst stünden graue Werte
+    // für ein Dreieck da, das es nicht gibt)
+    const longestSide = Math.max(v.a, v.b, v.c);
+    const sidesFormTriangle = longestSide < v.a + v.b + v.c - longestSide - inputTolerance(longestSide);
+    if (v.a > 0 && v.b > 0 && v.c > 0 && sidesFormTriangle) {
       const derivedPerimeter = v.a + v.b + v.c;
       if (this.setDerivedFieldValue('InputPerimeter', derivedPerimeter, sourceName, steps, 'Umfang aus Seiten', 'U=a+b+c', `U=${S(v.a)}+${S(v.b)}+${S(v.c)}=${S(derivedPerimeter)}`)) {
         v.perimeter = derivedPerimeter;
@@ -1258,11 +1311,102 @@ export class MainWindow {
   // Tippen in ein Feld (TextChanged): richtige Behandlung je Feld wie im Desktop
   textChanged(name, value) {
     this.texts[name] = String(value ?? '');
+    this.autoHint = '';
     const field = FIELD[name];
     if (!field) return;
     if (field.angle) this.markAngleInputChanged(name);
     else if (field.circle) this.markCircleInputChanged(name, field.circle[0], field.circle[1]);
     else this.markMeasurementInputChanged(name);
+  }
+
+  // ---------- Sofort rechnen (nur Web, Prüfrunde 2, X-13) ----------
+
+  // Getippte Werte, die keine gültige Angabe sind, als ganze Sätze in der Reihenfolge der Felder (X-5):
+  // [{ name, message }]. Leere und grau ergänzte Felder zählen nicht.
+  inputProblems() {
+    const problems = [];
+    for (const name of FIELD_NAMES) {
+      if (this.isAutoFilledInputField(name)) continue;
+      const typed = this.fieldText(name).trim();
+      if (!typed) continue;
+      const label = fieldLabel(name);
+      const field = FIELD[name];
+      let value;
+      if (field.angle) {
+        const parsed = parseAngleText(typed, this.units[field.angle]);
+        if (!parsed.ok) {
+          const reason = String(parsed.error || '').trim();
+          // Prüfrunde 2 (TB2-20): Zahl mit einer Einheit, die kein Winkel ist („30 kN“) – den Grund nennen
+          if (foreignUnit(typed, ['°', 'gon', 'rad', 'grad', 'deg'])) {
+            problems.push({ name, message: text(`${label}: Einheit passt nicht – erwartet eine Zahl ohne Einheit oder mit °, gon, rad.`, `${label}: unit does not fit – expected a number without a unit or with °, gon, rad.`) });
+            continue;
+          }
+          if (!reason || reason === 'Ungültiger Winkelwert.' || reason.startsWith('Ungültiger Radiantwert')) {
+            problems.push({ name, message: text(`${label} ist keine gültige Zahl.`, `${label} is not a valid number.`) });
+          } else if (reason === 'Winkelwerte dürfen nicht negativ sein.') {
+            problems.push({ name, message: text(`${label} darf nicht negativ sein.`, `${label} must not be negative.`) });
+          } else {
+            problems.push({ name, message: text(`${label} ist ungültig: ${reason}`, `${label} is invalid: ${auto(reason)}`) });
+          }
+          continue;
+        }
+        value = parsed.value;
+      } else {
+        value = parseNumberText(typed);
+        if (value === null) {
+          // Prüfrunde 2 (TB2-20): Zahl mit einer Einheit, die keine Länge ist („3 kg“) – den Grund nennen
+          const foreign = foreignUnit(typed, LENGTH_UNITS);
+          problems.push({ name, message: foreign
+            ? text(`${label}: Einheit passt nicht – erwartet eine Zahl ohne Einheit oder mit mm, cm, m, km.`, `${label}: unit does not fit – expected a number without a unit or with mm, cm, m, km.`)
+            : text(`${label} ist keine gültige Zahl.`, `${label} is not a valid number.`) });
+          continue;
+        }
+        if (value < 0) {
+          problems.push({ name, message: text(`${label} darf nicht negativ sein.`, `${label} must not be negative.`) });
+          continue;
+        }
+      }
+      if (value === 0) problems.push({ name, message: text(`${label} muss grösser als 0 sein.`, `${label} must be greater than 0.`) });
+    }
+    return problems;
+  }
+
+  // Unabhängige Angaben: je Seite, Winkel und Höhe eine, Fläche eine, Umfang/Halbumfang zusammen eine, je Kreis eine
+  givenCount() {
+    const count = (names) => this.countFilledInputs(names);
+    return count(this.sideInputFields()) + count(this.angleInputFields()) + count(this.heightInputFields())
+      + (this.hasInput('InputArea') ? 1 : 0)
+      + (this.hasInput('InputPerimeter') || this.hasInput('InputSemiperimeter') ? 1 : 0)
+      + (count(this.incircleInputFields()) > 0 ? 1 : 0)
+      + (count(this.circumcircleInputFields()) > 0 ? 1 : 0);
+  }
+
+  // Wie viele Angaben fehlen mindestens noch (ein Dreieck braucht drei; rechtwinklig zählt γ = 90° mit)
+  missingInputCount() {
+    return Math.max(0, 3 - this.givenCount());
+  }
+
+  // Rechnet, sobald alle getippten Werte gültig sind und genug Angaben dastehen. Meldet der Rechenkern nur „zu wenig
+  // Angaben“, bleibt es beim Hinweis (keine Fehlerseite beim Tippen). Rückgabe: ob gerechnet wurde.
+  autoCalculate() {
+    this.autoHint = '';
+    if (this.lastOutputFromCalculation) return false;
+    if (this.missingInputCount() > 0 || this.inputProblems().length) return false;
+    const read = this.readCalculationInputs();
+    if (read.ok) {
+      let probe = null;
+      try {
+        probe = solve(read.input);
+      } catch {
+        probe = null;
+      }
+      if (probe && !probe.success && isMissingDataMessage(probe.message)) {
+        this.autoHint = String(probe.message);
+        return false;
+      }
+    }
+    this.calculate();
+    return true;
   }
 
   // ---------- Einheiten und Haken ----------
@@ -1553,6 +1697,9 @@ export class MainWindow {
       if (m.solutionIndex === 2 && this.currentSolution) this.selectSolutionIndex(2);
     } else if (!Object.keys(m.fields).length) {
       this.updateInputGuidance(true);
+    } else if (this.autoCalculate() && m.solutionIndex === 2 && this.currentSolution) {
+      // Prüfrunde 2 (X-13): Was vollständig und gültig ist, wird auch beim Laden gerechnet
+      this.selectSolutionIndex(2);
     }
     this.refreshCanvas();
   }
@@ -1666,13 +1813,36 @@ const STORAGE_KEY = 'trigobro-web-model-v1';
 const RECENT_KEY = 'trigobro-recent';
 const RECENT_MAX = 6;
 const NAME_KEY = 'trigobro-name';
-const THEME_KEY = 'trigobro-theme';
-const THEME_ORDER = ['auto', 'light', 'dark'];
 const WIDE_KEY = 'trigobro-wide';
 const SPLIT_KEY = 'trigobro-wide-split';
 const HISTORY_LIMIT = 100;
 const HISTORY_SAME_KEY_MS = 4000;
 const HISTORY_BURST_MS = 250;
+
+// Zwei Tabs (Prüfrunde 2, Abschnitt 3, wie BeamSmith Web): Kein Tab überschreibt still die Arbeit eines anderen. Der
+// gespeicherte Stand trägt die Kennung seines Tabs; stammt er beim Speichern von einem anderen Tab, kommt er vorher
+// unter „Zuletzt“. Jeder Tab hält seinen Stand zusätzlich in sessionStorage und nimmt ihn beim Neuladen (ein neuer
+// Tab nimmt den zuletzt gespeicherten).
+const TAB_KEY = 'trigobro-tab';
+const TAB_MODEL_KEY = 'trigobro-web-model-tab';
+const newTabId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+function tabId() {
+  try {
+    const known = sessionStorage.getItem(TAB_KEY);
+    if (known) return known;
+    const id = newTabId();
+    sessionStorage.setItem(TAB_KEY, id);
+    return id;
+  } catch {
+    return newTabId();
+  }
+}
+function loadTab(key) {
+  try { return sessionStorage.getItem(key); } catch { return null; }
+}
+function saveTab(key, value) {
+  try { sessionStorage.setItem(key, value); } catch { /* ohne Sitzungsspeicher */ }
+}
 
 // Texte der Oberfläche, die es nur im Web gibt (data-l10n="…"); Schlüssel mit Punkt kommen aus i18n.t()
 const UI_TEXTS = {
@@ -1683,20 +1853,28 @@ const UI_TEXTS = {
   recent: ['Zuletzt', 'Recent'],
   recentTip: ['Zuletzt bearbeitete Dreiecke (im Browser gespeichert)', 'Recently edited triangles (stored in the browser)'],
   new: ['Neu', 'New'],
-  newTip: ['Alle Eingaben leeren', 'Clear all inputs'],
+  // Prüfrunde 2 (X-3, X-15): wie in den anderen Apps – was der Knopf tut und wie man zurückkommt
+  newTip: ['Neu: leeres Dreieck beginnen – ↶ holt den bisherigen Stand zurück', 'New: start an empty triangle – ↶ brings back the previous state'],
   undo: ['Rückgängig', 'Undo'],
   undoTip: ['Rückgängig (Strg+Z)', 'Undo (Ctrl+Z)'],
   redo: ['Wiederholen', 'Redo'],
   redoTip: ['Wiederholen (Strg+Y)', 'Redo (Ctrl+Y)'],
   share: ['Link kopieren', 'Copy link'],
+  shareTip: ['Link mit dem ganzen Dreieck in die Zwischenablage kopieren', 'Copy a link with the whole triangle to the clipboard'],
   save: ['Speichern', 'Save'],
+  saveTip: ['Als Datei speichern (.json mit allen Angaben)', 'Save as a file (.json with all inputs)'],
   open: ['Öffnen', 'Open'],
-  print: ['Drucken / PDF', 'Print / PDF'],
-  wide: ['▥ Breitbild', '▥ Wide view'],
+  openTip: ['Gespeicherte Datei öffnen (.json)', 'Open a saved file (.json)'],
+  // Kopfzeile (shared/header.js): mittlere Breite „Link“ und „Drucken“ ohne „/ PDF“, am Handy hinter „☰ Menü“
+  shareShort: ['Link', 'Link'],
+  printShort: ['Drucken', 'Print'],
+  printWide: [' / PDF', ' / PDF'],
+  menu: ['Menü', 'Menu'],
+  menuTip: ['Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', 'Recent, new, link, save, open, print, font size, language and colour scheme'],
+  printTip: ['Drucken oder als PDF speichern: Aufgabe, Skizze, Ergebnis und Lösungsweg', 'Print or save as PDF: task, sketch, result and worked solution'],
+  wide: ['Breitbild', 'Wide view'],
   wideSplit: ['Grenze zwischen Skizze und Lösungsweg verschieben', 'Move the border between sketch and worked solution'],
   wideSplitTip: ['Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Pos1 oder Doppelklick: zurücksetzen', 'Drag: sketch wider or narrower · arrow keys ← → · Home or double-click: reset'],
-  language: ['Sprache', 'Language'],
-  languageTip: ['Sprache der Oberfläche und des Lösungswegs', 'Language of the interface and the worked solution'],
   themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
   printTask: ['Aufgabe', 'Task'],
   printName: ['Name', 'Name'],
@@ -1712,11 +1890,31 @@ const UI_TEXTS = {
   unitGamma: ['Einheit für γ', 'Unit for γ'],
   anglesHelp: ['Einheit je Winkel wählen. Radiant versteht auch π/2, pi/3 oder 2*pi/3.', 'Choose a unit per angle. Radians also accept π/2, pi/3 or 2*pi/3.'],
   cardTriangle: ['Fläche und Umfang', 'Area and perimeter'],
-  calculate: ['Berechnen', 'Calculate'],
-  calculateTip: ['Dreieck berechnen (Enter)', 'Calculate triangle (Enter)'],
+  display: ['Darstellung', 'Display'],
+  // Prüfrunde 2 (X-14): Sprungleiste am Handy
+  jumpTo: ['Springen zu', 'Jump to'],
+  // Prüfrunde 2 (TB2-18)
+  skipToInput: ['Zur Eingabe', 'Skip to input'],
+  skipToResult: ['Zum Ergebnis', 'Skip to result'],
+  toolsNav: ['Werkzeuge', 'Tools'],
+  // Prüfrunde 2: „Eigene Lösung prüfen“ (js/self-check.js, wie Fachwerker Web)
+  selfCheck: ['Eigene Lösung prüfen', 'Check your own solution'],
+  selfCheckHelp: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Winkel in der Einheit ihres Felds oder mit Einheit („76.1°“, „1.33 rad“).', 'Enter the values from your hand calculation (leave empty what you do not want to check). Angles in the unit of their field or with a unit (“76.1°”, “1.33 rad”).'],
+  selfCheckRun: ['Prüfen', 'Check'],
+  selfCheckShow: ['Lösung zeigen', 'Show solution'],
+  selfCheckClear: ['Leeren', 'Clear'],
+  jumpInputs: ['Eingabe', 'Input'],
+  jumpFigure: ['Skizze', 'Sketch'],
+  jumpResult: ['Ergebnis', 'Result'],
+  jumpSolution: ['Lösung', 'Solution'],
   sketch: ['Skizze', 'Sketch'],
-  figureReset: ['Zurücksetzen', 'Reset'],
-  figureResetTip: ['Lage, Zoom und Drehung zurücksetzen (Strg+Doppelklick: nur Lage und Drehung)', 'Reset position, zoom and rotation (Ctrl+double-click: position and rotation only)'],
+  // Prüfrunde 2 (X-19): ein Wort für die Grundansicht in allen Apps
+  figureReset: ['Einpassen', 'Fit'],
+  figureResetTip: ['Ganzes Dreieck zeigen: Lage, Zoom und Drehung zurücksetzen (Strg+Doppelklick: nur Lage und Drehung)', 'Show the whole triangle: reset position, zoom and rotation (Ctrl+double-click: position and rotation only)'],
+  exportImage: ['Bild speichern', 'Save image'],
+  exportTip: ['Skizze als Bild speichern (für Berichte und Abgaben)', 'Save the sketch as an image (for reports and assignments)'],
+  exportPng: ['PNG – Bild für Word und Abgabe', 'PNG – image for Word and assignments'],
+  exportSvg: ['SVG – Vektor, beliebig gross', 'SVG – vector, any size'],
   figureMirror: ['Spiegeln', 'Mirror'],
   figureMirrorTip: ['Skizze spiegeln (Doppelklick)', 'Mirror the sketch (double-click)'],
   figureRotate: ['Drehen', 'Rotate'],
@@ -1727,21 +1925,34 @@ const UI_TEXTS = {
   figureFontUpTip: ['Beschriftung grösser (Umschalt+Mausrad)', 'Larger labels (Shift+mouse wheel)'],
   figureView: ['Ansicht', 'View'],
   figureViewTip: ['Weitere Einstellungen der Skizze', 'More sketch settings'],
-  showHelpers: ['Höhen und Hilfslinien', 'Heights and helper lines'],
+  // Prüfrunde 2 (TB2-9): „Höhen und Hilfslinien“ zeichnete keine Höhe (die kamen mit „Konstruktion“) – jetzt heisst
+  // die Option, was sie zeigt; der Hilfsrahmen fällt weg, die Lageangabe heisst „Lage und Drehung“
   showCircles: ['In- und Umkreis', 'Incircle and circumcircle'],
-  showConstruction: ['Konstruktion', 'Construction'],
-  showHints: ['Hinweise in der Skizze', 'Hints in the sketch'],
+  showConstruction: ['Alle Höhen', 'All heights'],
+  showHints: ['Lage und Drehung', 'Position and rotation'],
   dragHelpSummary: ['Bedienung: ziehen, zoomen, drehen', 'How to use: drag, zoom, rotate'],
-  dragHelp: [
-    'Skizze mit der Maus oder dem Finger verschieben, mit dem Mausrad zoomen (Umschalttaste: Schriftgrösse). Mit gedrückter rechter Maustaste ziehen dreht (Umschalttaste: in 45°-Schritten), Doppelklick spiegelt, Strg+Doppelklick setzt Lage und Drehung zurück. Fährt man über ein Eingabefeld, einen Schritt im Lösungsweg oder ein Element der Skizze, werden die zugehörigen Teile überall hervorgehoben.',
-    'Drag the sketch with the mouse or a finger, zoom with the mouse wheel (Shift: font size). Dragging with the right mouse button rotates (Shift: in 45° steps), double-click mirrors, Ctrl+double-click resets position and rotation. Hovering an input field, a step of the worked solution or an element of the sketch highlights the related parts everywhere.',
-  ],
+  // Prüfrunde 2 (X-21): kurze Liste Maus · Tastatur · Handy wie in den anderen Apps
+  helpMouse: ['Maus', 'Mouse'],
+  helpMouse1: ['Ziehen verschiebt die Skizze, das Mausrad zoomt (Umschalttaste: Schriftgrösse)', 'Dragging moves the sketch, the mouse wheel zooms (Shift: font size)'],
+  helpMouse2: ['Mit gedrückter rechter Maustaste ziehen dreht (Umschalttaste: in 45°-Schritten)', 'Dragging with the right mouse button rotates (Shift: in 45° steps)'],
+  helpMouse3: ['Doppelklick spiegelt, Strg+Doppelklick setzt Lage und Drehung zurück', 'Double-click mirrors, Ctrl+double-click resets position and rotation'],
+  helpMouse4: ['Über ein Feld, einen Schritt im Lösungsweg oder ein Element der Skizze fahren: Die zugehörigen Teile leuchten überall auf', 'Hover a field, a step of the worked solution or an element of the sketch: the related parts light up everywhere'],
+  helpKeys: ['Tastatur', 'Keyboard'],
+  helpKeys1: ['Enter im Feld: sofort rechnen', 'Enter in a field: calculate at once'],
+  helpKeys2: ['Strg+Z / Strg+Y: rückgängig / wiederholen', 'Ctrl+Z / Ctrl+Y: undo / redo'],
+  helpKeys3: ['Knöpfe über der Skizze: einpassen, spiegeln, drehen, Schrift', 'Buttons above the sketch: fit, mirror, rotate, font size'],
+  helpTouch: ['Handy', 'Phone'],
+  helpTouch1: ['Ein Finger rollt die Seite, zwei Finger verschieben und zoomen die Skizze', 'One finger scrolls the page, two fingers move and zoom the sketch'],
+  helpTouch2: ['Doppeltipp spiegelt; drehen und Schrift mit den Knöpfen über der Skizze', 'Double-tap mirrors; rotate and font size with the buttons above the sketch'],
+  helpTouch3: ['Ein Element der Skizze oder einen Schritt antippen: Die zugehörigen Teile leuchten auf', 'Tap an element of the sketch or a step: the related parts light up'],
   solutionPath: ['Lösungsweg', 'Worked solution'],
   footerText: [
-    'Dreiecksberechnung mit Sinussatz, Kosinussatz, Winkelsumme, Höhen-, Flächen- und Kreisformeln – derselbe Rechenkern wie die Desktop-App TrigoBro 15.3. Ohne Gewähr – Ergebnisse bitte selbst prüfen.',
-    'Triangle calculation with the laws of sines and cosines, the angle sum, height, area and circle formulas – the same solver as the TrigoBro 15.3 desktop app. No warranty – please check the results yourself.',
+    'Dreiecksberechnung mit Sinussatz, Kosinussatz, Winkelsumme, Höhen-, Flächen- und Kreisformeln – derselbe Rechenkern wie die Desktop-App TrigoBro 15.3. Lernhilfe ohne Gewähr.',
+    'Triangle calculation with the laws of sines and cosines, the angle sum, height, area and circle formulas – the same solver as the TrigoBro 15.3 desktop app. Learning aid, no warranty.',
   ],
-  footerTests: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: solver, examples and interface recalculated'],
+  // Prüfrunde 2 (X-23): Fusszeile wie in den anderen Apps – „Selbsttest“, die Erklärung im Tooltip
+  footerTests: ['Selbsttest', 'Self-test'],
+  footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: solver, examples and interface recalculated'],
   footerKatex: ['Formeln mit', 'Formulas with'],
   footerLicense: ['(MIT-Lizenz)', '(MIT licence)'],
   footerStats: ['Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies', 'Anonymous visitor statistics with Cloudflare Web Analytics, without cookies'],
@@ -1760,37 +1971,39 @@ export const MESSAGES = {
   linkPrompt: ['Link zum Kopieren:', 'Link to copy:'],
   linkInvalid: ['Der Link enthält kein gültiges Dreieck.', 'The link does not contain a valid triangle.'],
   opened: ['Dreieck geöffnet.', 'Triangle opened.'],
+  // Prüfrunde 2 (X-3, X-11, X-24, Abschnitt 3): Rückmeldungen wie in den anderen Apps
+  newDone: ['Neu angefangen. ↶ holt den bisherigen Stand zurück.', 'Started anew. ↶ brings back the previous state.'],
+  linkOpened: ['Link geöffnet.', 'Link opened.'],
+  linkOpenedKept: ['Link geöffnet. Dein bisheriges Dreieck liegt unter „Zuletzt“.', 'Link opened. Your previous triangle is under “Recent”.'],
+  linkBack: ['Zurück: das Dreieck von vor dem Link.', 'Back: the triangle from before the link.'],
+  otherTab: ['In einem anderen Tab geändert. Dieser Tab behält seinen Stand; der andere liegt unter „Zuletzt“.', 'Changed in another tab. This tab keeps its state; the other one is under “Recent”.'],
   fileInvalid: ['Die Datei enthält kein gültiges TrigoBro-Dreieck.', 'The file does not contain a valid TrigoBro triangle.'],
   undone: ['Rückgängig gemacht', 'Undone'],
   redone: ['Wiederholt', 'Redone'],
   restored: ['wieder geladen.', 'restored.'],
-  stale: ['Eingabe geändert – mit Enter oder „Berechnen“ neu rechnen.', 'Input changed – press Enter or “Calculate” to recalculate.'],
+  // Prüfrunde 2 (X-13): gerechnet wird sofort; abgeblendet bleibt, was zur vorherigen Eingabe gehört
+  stale: ['Ergebnis und Lösungsweg gehören noch zur vorherigen Eingabe.', 'Result and worked solution still belong to the previous input.'],
+  statusEmpty: ['Gib drei bekannte Werte ein – Seiten, Winkel, Höhen, Fläche, Umfang oder Kreiswerte, beliebig kombiniert. Gerechnet wird sofort.', 'Enter three known values – sides, angles, heights, area, perimeter or circle values, in any combination. The calculation follows at once.'],
+  suggestHint: ['Gelb umrandet: Felder, die passen würden.', 'Outlined in yellow: fields that would fit.'],
   printTitle: ['Dreiecksberechnung', 'Triangle calculation'],
-  themeAuto: ['◐ Auto', '◐ Auto'],
-  themeLight: ['☀ Hell', '☀ Light'],
-  themeDark: ['☾ Dunkel', '☾ Dark'],
-  wideTip: ['Breitbild: Skizze und Lösungsweg nebeneinander, die Eingabe links daneben (für breite Bildschirme)', 'Wide view: sketch and worked solution side by side, with the input on the left (for wide screens)'],
-  wideOffTip: ['Breitbild aus: Lösungsweg wieder unter der Skizze', 'Wide view off: worked solution back below the sketch'],
-  wideOn: ['Breitbild: Eingabe, Skizze und Lösungsweg nebeneinander.', 'Wide view: input, sketch and worked solution side by side.'],
-  wideOff: ['Lösungsweg wieder unter der Skizze.', 'Worked solution back below the sketch.'],
+  // Prüfrunde 2 (X-16): ein Wortlaut für alle Apps
+  wideTip: ['Breitbild: Eingabe, Skizze und Ergebnisse nebeneinander (für breite Bildschirme)', 'Wide view: input, sketch and results side by side (for wide screens)'],
+  wideOffTip: ['Breitbild aus: alles wieder untereinander', 'Wide view off: everything stacked again'],
+  wideOn: ['Breitbild: Eingabe, Skizze und Ergebnisse nebeneinander.', 'Wide view: input, sketch and results side by side.'],
+  wideOff: ['Breitbild aus: alles wieder untereinander.', 'Wide view off: everything stacked again.'],
   wideSplitReset: ['Skizze und Lösungsweg wieder in der Standardbreite.', 'Sketch and worked solution back to the default width.'],
-  stepToggle: ['Rechnung auf- oder zuklappen', 'Show or hide the calculation'],
-  modeOverview: ['Übersicht', 'Overview'],
-  modeOverviewTip: ['Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf', 'Title and result per step; click to show the calculation'],
-  modeExam: ['Prüfung', 'Exam'],
-  modeExamTip: ['Alles offen, ohne Erklärungen: nur Formeln mit Zahlen und Ergebnisse', 'Everything open, without explanations: only formulas with numbers and results'],
-  modeExplain: ['Erklärt', 'Explained'],
-  modeExplainTip: ['Alles offen, mit den Erklärungen zu jedem Schritt', 'Everything open, with the explanation of each step'],
-  modeGroup: ['Darstellung des Lösungswegs', 'Display of the worked solution'],
-  zoomGroup: ['Schriftgrösse', 'Font size'],
-  zoomSmaller: ['Schrift kleiner', 'Smaller text'],
-  zoomBigger: ['Schrift grösser', 'Larger text'],
-  zoomReset: ['Schriftgrösse zurück auf 100 %', 'Reset font size to 100 %'],
+  overviewTip: ['Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf', 'Title and result per step; click to show the calculation'],
+  examTip: ['Alles offen, ohne Erklärungen: nur Formeln mit Zahlen und Ergebnisse', 'Everything open, without explanations: only formulas with numbers and results'],
+  explainTip: ['Alles offen, mit den Erklärungen zu jedem Schritt', 'Everything open, with the explanation of each step'],
   solutionSwitch: ['Lösung wählen', 'Choose solution'],
   figureEmpty: ['Die Skizze erscheint nach der Berechnung.', 'The sketch appears after the calculation.'],
 };
 
 const msg = (key) => text(MESSAGES[key][0], MESSAGES[key][1]);
+// „Noch 2 Angaben nötig.“ (Prüfrunde 2, X-13: unvollständig ist kein Fehler, nur ein Hinweis)
+export function missingText(count) {
+  return count === 1 ? text('Noch 1 Angabe nötig.', '1 more value needed.') : text(`Noch ${count} Angaben nötig.`, `${count} more values needed.`);
+}
 export function uiTextTable() { return { ...UI_TEXTS, ...MESSAGES }; }
 
 // Tooltips der Felder (ConfigureInputTooltips)
@@ -1819,6 +2032,29 @@ function inputTooltip(name) {
     case 'InputCircumcircleArea': return `${text('Umkreisfläche Fᵤ', 'Circumcircle area Fᵤ')}\nFᵤ = πR².`;
     default: return '';
   }
+}
+
+// Name eines Felds in Sätzen („Seite a ist keine gültige Zahl.“, Prüfrunde 2, X-5); Winkel mit Formelzeichen
+const FIELD_LABELS = {
+  InputSideA: ['Seite a', 'Side a'], InputSideB: ['Seite b', 'Side b'], InputSideC: ['Seite c', 'Side c'],
+  InputAngleAlpha: ['Winkel α', 'Angle α'], InputAngleBeta: ['Winkel β', 'Angle β'], InputAngleGamma: ['Winkel γ', 'Angle γ'],
+  InputHeightA: ['Höhe zu a', 'Height to a'], InputHeightB: ['Höhe zu b', 'Height to b'], InputHeightC: ['Höhe zu c', 'Height to c'],
+  InputArea: ['Fläche F', 'Area F'], InputPerimeter: ['Umfang U', 'Perimeter U'], InputSemiperimeter: ['Halbumfang s', 'Semiperimeter s'],
+  InputInradius: ['Inkreisradius r', 'Incircle radius r'], InputIncircleDiameter: ['Inkreisdurchmesser dᵢ', 'Incircle diameter dᵢ'],
+  InputIncircleCircumference: ['Inkreisumfang Uᵢ', 'Incircle circumference Uᵢ'], InputIncircleArea: ['Inkreisfläche Fᵢ', 'Incircle area Fᵢ'],
+  InputCircumradius: ['Umkreisradius R', 'Circumcircle radius R'], InputCircumcircleDiameter: ['Umkreisdurchmesser dᵤ', 'Circumcircle diameter dᵤ'],
+  InputCircumcircleCircumference: ['Umkreisumfang Uᵤ', 'Circumcircle circumference Uᵤ'], InputCircumcircleArea: ['Umkreisfläche Fᵤ', 'Circumcircle area Fᵤ'],
+};
+export function fieldLabel(name) {
+  const label = FIELD_LABELS[name];
+  return label ? text(label[0], label[1]) : name;
+}
+
+// Meldungen des Rechenkerns, die nur „zu wenig Angaben“ sagen (beim Tippen keine Fehlerseite, nur der Hinweis)
+export function isMissingDataMessage(message) {
+  const value = String(message ?? '');
+  return value.includes('verwertbare Angaben') || value.includes('ohne genug Seiten- oder Winkelinformation')
+    || value.includes('bestimmen ein Dreieck nicht eindeutig') || value.includes('bestimmen das Dreieck nicht eindeutig');
 }
 
 function unitTooltip(angle) {
@@ -1871,7 +2107,7 @@ function init() {
   const app = {
     exampleId: '',
     title: '',
-    figure: { zoom: 0.9, offsetX: 0, offsetY: 0, rotation: 0, mirror: false, fontSize: 14, showHelpers: true, showCircles: true, showConstruction: false, showHints: false },
+    figure: { zoom: 0.9, offsetX: 0, offsetY: 0, rotation: 0, mirror: false, fontSize: 14, showCircles: true, showConstruction: false, showHints: false },
     linkedKey: '',
     linkedSource: '',
     figureHover: '',
@@ -1921,11 +2157,28 @@ function init() {
     const room = el.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
     return measure.measureText(el.value).width > room - 1;
   }
-  function fitField(el) {
+  // Prüfrunde 2 (TB2-12): alle Felder einer Karte in derselben Grösse (die kleinste nötige), höchstens bis 11 px; was
+  // dann noch nicht passt, endet mit „…“ und zeigt den ganzen Wert im Tooltip
+  function fitLevel(el) {
     el.classList.remove('tb-fit-1', 'tb-fit-2');
-    if (!el.value || !el.offsetWidth || !fieldOverflows(el)) return;
+    if (!el.value || !el.offsetWidth || !fieldOverflows(el)) return 0;
     el.classList.add('tb-fit-1');
-    if (fieldOverflows(el)) el.classList.replace('tb-fit-1', 'tb-fit-2');
+    return fieldOverflows(el) ? 2 : 1;
+  }
+  function fitField(el) {
+    const card = el.closest('.tb-group');
+    const fields = card ? [...card.querySelectorAll('input.tb-in')] : [el];
+    const level = Math.max(...fields.map(fitLevel));
+    for (const one of fields) {
+      one.classList.remove('tb-fit-1', 'tb-fit-2');
+      if (level) one.classList.add(`tb-fit-${level}`);
+      // grau ergänzte Felder nennen den vollen Wert schon (renderField)
+      if (fieldAuto[one.id]) continue;
+      const marker = `\n${text('Voller Wert', 'Full value')}: `;
+      const base = one.title.split(marker)[0];
+      const title = level === 2 && fieldOverflows(one) ? `${base}${marker}${one.value.trim()}` : base;
+      if (one.title !== title) one.title = title;
+    }
   }
   function refreshAllFields() {
     FIELD_NAMES.forEach(renderField);
@@ -1947,16 +2200,24 @@ function init() {
     setUnit(angle, unit) { if (unitEl[angle]) unitEl[angle].value = unit; },
     setUnitEnabled(angle, enabled) { if (unitEl[angle]) unitEl[angle].disabled = !enabled; },
     setChecked(id, value) { if ($(id)) $(id).checked = value; },
-    setStatus(textValue, level) {
-      const el = $('inputStatus');
-      el.textContent = auto(textValue);
-      el.className = `tb-status is-${level || 'info'}`;
-      // die rot markierten Felder erst nach dem Handler (HighlightConflict folgt oft nach SetInputStatus)
-      queueMicrotask(renderIssues);
+    setStatus() {
+      // erst nach dem Handler zeichnen (HighlightConflict folgt oft nach SetInputStatus)
+      queueMicrotask(renderStatus);
     },
-    showOutput(output, ctx) { renderCards(output, ctx); },
-    markOutputStale(stale) { renderStale(stale); },
-    refreshCanvas() { scheduleFigure(); },
+    // Während der kurzen Pause beim Tippen bleiben Karten und Skizze stehen (abgeblendet, s. renderStale) und werden
+    // erst danach neu gezeichnet – mit der neuen Rechnung oder ohne sie; sonst springt die Seite bei jedem Zeichen
+    showOutput(output, ctx) {
+      if (autoTimer) { deferredOutput = true; return; }
+      renderCards(output, ctx);
+    },
+    markOutputStale(stale) {
+      if (autoTimer) document.querySelector('.results').classList.toggle('tb-stale', stale);
+      else renderStale(stale);
+    },
+    refreshCanvas() {
+      if (autoTimer) return;
+      scheduleFigure();
+    },
     refreshSolutionMenu() { renderSolutionSwitch(); },
     showHtmlTarget(key, preferGiven, scroll) { highlightKey(key, preferGiven, scroll); },
     clearHtmlTarget() { highlightKey('', false, false); },
@@ -1978,6 +2239,18 @@ function init() {
     }
   }
 
+  // Prüfrunde 2 (TB2-12): Ergebniskacheln brechen nicht hinter „F =“ um; sind Werte breiter als eine Kachel, werden
+  // alle Kacheln so breit wie der breiteste Wert (weniger Spalten, gleich hohe Zeilen)
+  function fitResultGrid() {
+    const grid = document.querySelector('#result .tb-result-grid');
+    if (!grid || !grid.clientWidth) return;
+    grid.style.removeProperty('--tb-res-min');
+    const widest = Math.max(0, ...[...grid.querySelectorAll('.tb-result-item:not(.is-text) .tb-value > *')].map((el) => el.getBoundingClientRect().width));
+    if (widest > 176) grid.style.setProperty('--tb-res-min', `${Math.ceil(widest + 14)}px`);
+    grid.classList.toggle('tb-res-wide', widest + 14 > (grid.clientWidth - 10) / 2);
+  }
+  window.addEventListener('resize', () => fitResultGrid());
+
   // Stufe „Erklärt“: „Warum?“-Boxen zu jedem Schritt (js/explain.js); Übersicht und Prüfung ohne
   const explainMode = () => document.documentElement.dataset.solMode === 'explain';
 
@@ -1987,10 +2260,14 @@ function init() {
     setHtml($('summary'), cards.summary);
     setHtml($('messages'), '');
     $('resultCard').hidden = !cards.showResult;
+    $('jumpResult').hidden = !cards.showResult;
     setHtml($('result'), cards.result);
     setHtml($('solution'), cards.solution);
+    // Schritte als <h3><button aria-expanded> (shared/step-list.js); Tooltip „Rechnung auf- oder zuklappen“ übersetzt
+    // der Baustein selbst (Sprache aus js/shared-lang.js)
     enhanceSteps($('solution'));
-    localizeStepToggles($('solution'));
+    fitResultGrid();
+    updateSelfCheck();
     // Neuaufbau ohne neue Rechnung (Stufe gewechselt): eine veraltete Ausgabe bleibt als veraltet markiert
     renderStale(Boolean(win.outputStale));
     renderSolutionSwitch();
@@ -2007,18 +2284,136 @@ function init() {
     }
   }
 
-  // Unter der Statuszeile: Sprung zu den rot markierten Feldern (wichtig auf dem Handy, wo das Feld weit oben liegt)
-  function renderIssues() {
-    const bad = win.status.level === 'error' ? FIELD_NAMES.filter((name) => win.marks[name] === 'invalid') : [];
-    setHtml($('inputIssues'), bad.map((name) => `<li class="error"><button type="button" data-goto="${name}">${escapeHtml(inputTooltip(name).split('\n')[0])}</button></li>`).join(''));
+  // ---------- Status und Fehler (Prüfrunde 2, X-5 und X-13) ----------
+  // Über dem Ergebnis: „Noch n Angaben nötig.“ (kein Rot, solange nur etwas fehlt) oder ein roter Kasten mit ganzen
+  // Sätzen („Seite a ist keine gültige Zahl.“); derselbe Satz steht in der Karte beim Feld, das Feld ist rot und
+  // aria-invalid. Das Feld, in das gerade getippt wird, meldet sich erst nach der kurzen Pause (sonst blinkt „π/“ auf
+  // dem Weg zu „π/2“ rot auf).
+  const AUTO_CALC_MS = 350;
+  let autoTimer = 0;
+  let typingField = '';
+  let deferredOutput = false;
+  function renderStatus() {
+    const pending = Boolean(autoTimer);
+    const quiet = (name) => pending && name === typingField;
+    const allProblems = win.inputProblems();
+    const output = win.output || { kind: 'ready' };
+    const fresh = !win.outputStale && (output.kind === 'solution' || output.kind === 'failure');
+    let errors = allProblems.filter((p) => !quiet(p.name)).map((p) => ({ name: p.name, text: p.message }));
+    // Meldungen ohne einzelnes falsches Feld (z. B. R < 2r); eine frische Fehlerseite sagt es selbst
+    if (!allProblems.length && win.status.level === 'error' && !(fresh && output.kind === 'failure')) {
+      errors = [{ name: FIELD_NAMES.find((name) => win.marks[name] === 'invalid') || '', text: auto(win.status.text) }];
+    }
+    const box = $('inputError');
+    box.hidden = !errors.length;
+    setHtml(box, errors.map((e) => (e.name
+      ? `<p><button type="button" class="tb-goto" data-goto="${e.name}">${escapeHtml(e.text)}</button></p>`
+      : `<p>${escapeHtml(e.text)}</p>`)).join(''));
+    // dieselben Sätze in der Karte des Felds
+    const byCard = new Map();
+    for (const e of errors) {
+      const card = e.name && fieldEl[e.name] ? fieldEl[e.name].closest('.card') : null;
+      if (!card) continue;
+      if (!byCard.has(card)) byCard.set(card, []);
+      byCard.get(card).push(e);
+    }
+    document.querySelectorAll('.inputs .tb-group').forEach((card) => {
+      const items = byCard.get(card) || [];
+      let list = card.querySelector('ul.tb-field-issues');
+      if (!list && !items.length) return;
+      if (!list) {
+        list = document.createElement('ul');
+        list.className = 'issues tb-field-issues';
+        card.appendChild(list);
+      }
+      setHtml(list, items.map((e) => `<li class="error" id="issue-${e.name}"><button type="button" data-goto="${e.name}">${escapeHtml(e.text)}</button></li>`).join(''));
+    });
+    const bad = new Set(errors.map((e) => e.name).filter(Boolean));
+    for (const name of FIELD_NAMES) {
+      const el = fieldEl[name];
+      if (!el) continue;
+      const invalid = bad.has(name) || (win.marks[name] === 'invalid' && !quiet(name));
+      el.classList.toggle('invalid', invalid);
+      if (invalid) el.setAttribute('aria-invalid', 'true');
+      else el.removeAttribute('aria-invalid');
+      if (bad.has(name)) el.setAttribute('aria-describedby', `issue-${name}`);
+      else el.removeAttribute('aria-describedby');
+    }
+    // Hinweis, solange noch gar nicht gerechnet werden kann
+    let line = '';
+    let level = 'info';
+    if (!errors.length && !fresh) {
+      const missing = win.missingInputCount();
+      if (!win.givenCount()) {
+        line = msg('statusEmpty');
+      } else if (missing > 0) {
+        line = missingText(missing);
+        if (FIELD_NAMES.some((name) => win.marks[name] === 'suggest')) line += ` ${msg('suggestHint')}`;
+      } else if (win.autoHint) {
+        const onlyAngles = win.countFilledInputs(win.angleInputFields()) === win.givenCount();
+        line = onlyAngles
+          ? text('Winkel legen nur die Form fest, nicht die Grösse. Gib noch eine Länge ein: Seite, Höhe, Fläche, Umfang oder einen Kreiswert.',
+            'Angles fix only the shape, not the size. Add a length: a side, height, area, perimeter or a circle value.')
+          : auto(stripErrorPrefix(win.autoHint));
+        level = 'hint';
+      }
+    }
+    const status = $('inputStatus');
+    status.className = `tb-status is-${level}`;
+    if (status.textContent !== line) status.textContent = line;
+    $('resultHead').classList.toggle('tb-has-status', Boolean(line) || errors.length > 0);
   }
 
+  // Abgeblendet, was zur vorherigen Eingabe gehört (CSS mit kurzer Verzögerung, damit es beim Tippen nicht flackert)
   function renderStale(stale) {
-    setHtml($('messages'), stale ? `<p class="tb-warning">${escapeHtml(msg('stale'))}</p>` : '');
+    document.querySelector('.results').classList.toggle('tb-stale', stale);
+    setHtml($('messages'), stale ? `<p class="tb-stale-note">${escapeHtml(msg('stale'))}</p>` : '');
   }
 
-  function localizeStepToggles(root) {
-    root.querySelectorAll('.sol-step h3[title]').forEach((h3) => { h3.title = msg('stepToggle'); });
+  // Nach der Pause rechnen, sobald die Angaben reichen und gültig sind (win.autoCalculate); kein eigener Schritt für ↶
+  function scheduleAuto(name) {
+    typingField = name;
+    clearTimeout(autoTimer);
+    autoTimer = setTimeout(runAuto, AUTO_CALC_MS);
+    // ab jetzt gehört die Ausgabe zur vorherigen Eingabe: abgeblendet erst nach der Pause (CSS), der Satz dazu erst,
+    // wenn danach nicht gerechnet wird (sonst verschiebt er die Seite bei jedem Zeichen)
+    if (win.output && win.output.kind !== 'ready') document.querySelector('.results').classList.add('tb-stale');
+  }
+  // Prüfrunde 2 (TB2-20): Einheit und „a =“ nach der Pause bzw. mit Enter weg, Winkeleinheit umstellen (ohne Umrechnen)
+  function tidyFields() {
+    for (const name of FIELD_NAMES) {
+      const el = fieldEl[name];
+      const field = FIELD[name];
+      if (!el || el.readOnly || el.disabled) continue;
+      const tidy = tidyFieldText(el.value, field.angle ? win.units[field.angle] : '', currentLanguage());
+      if (!tidy) continue;
+      if (tidy.unit) {
+        win.units[field.angle] = tidy.unit;
+        win.lastAngleUnit[field.angle] = tidy.unit;
+        const select = document.querySelector(`select.tb-unit[data-angle="${field.angle}"]`);
+        if (select) select.value = tidy.unit;
+        toast(text(`Einheit von ${fieldLabel(name)} auf „${displayName(tidy.unit)}“ gestellt.`, `Unit of ${fieldLabel(name)} set to “${displayName(tidy.unit)}”.`), 4000);
+      }
+      el.value = tidy.text;
+      win.textChanged(name, tidy.text);
+    }
+  }
+  function runAuto() {
+    clearTimeout(autoTimer);
+    autoTimer = 0;
+    typingField = '';
+    tidyFields();
+    const calculated = win.autoCalculate();
+    if (calculated) {
+      storeState();
+      if (undoHistory.current !== null) undoHistory.current = modelKey();
+    } else if (deferredOutput) {
+      renderCards(win.output, win.outputCtx);
+    }
+    deferredOutput = false;
+    renderStale(Boolean(win.outputStale));
+    scheduleFigure();
+    renderStatus();
   }
 
   function renderSolutionSwitch() {
@@ -2033,7 +2428,7 @@ function init() {
     const second = current.solutionIndex === 2 ? current : current.alternativeSolution;
     box.hidden = false;
     setHtml(box, `<div class="d-seg" role="radiogroup" aria-label="${escapeHtml(msg('solutionSwitch'))}">${[first, second].map((s) => `<button type="button" role="radio" data-solution="${s.solutionIndex}"`
-      + ` class="${s === current ? 'on' : ''}" aria-checked="${s === current}" title="${escapeHtml(solutionMenuItemText(s, win.dezimalstellen))}">${escapeHtml(t('toolbar.solution'))} ${s.solutionIndex}</button>`).join('')}</div>`);
+      + ` class="${s === current ? 'on' : ''}" aria-checked="${s === current}" tabindex="${s === current ? 0 : -1}" title="${escapeHtml(solutionMenuItemText(s, win.dezimalstellen))}">${escapeHtml(t('toolbar.solution'))} ${s.solutionIndex}</button>`).join('')}</div>`);
   }
 
   // ---------- Hervorheben über die Schlüssel (trigobroScrollToKey) ----------
@@ -2075,7 +2470,7 @@ function init() {
       target.classList.add('tb-hl', 'tb-hl-active');
       if (scroll && twoColumns()) {
         const details = target.closest('details');
-        if (!details || details.open) target.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+        if (!details || details.open) target.scrollIntoView({ block: 'nearest', behavior: scrollBehavior() });
       }
     }
   }
@@ -2116,13 +2511,23 @@ function init() {
 
   // ---------- Skizze ----------
 
+  // Nur Web (Prüfrunde 2, TB2-4): ohne Dreieck (leer oder „Nicht lösbar“) nur ein niedriger Streifen statt 600 px Leere
+  function figureHasTriangle() {
+    return Boolean(win.currentSolution);
+  }
   function figureSize() {
     const box = $('figure');
     const width = Math.max(260, Math.round(box.clientWidth || 640));
+    if (!figureHasTriangle()) return { width, height: win.output && win.output.kind === 'failure' ? 120 : 170 };
     let height = Math.round(Math.max(260, Math.min(560, width * 0.62)));
     // Breitbild: die Skizze klebt oben und soll ganz ins Fenster passen
     if (wideActive()) height = Math.max(260, Math.min(height, figureRoom()));
     return { width, height };
+  }
+
+  // Gerät ohne Maus (Handy, Tablet): Finger-Hinweise statt Maus-Hinweisen (Prüfrunde 2, TB2-24)
+  function coarsePointer() {
+    return typeof window.matchMedia === 'function' && window.matchMedia('(hover: none) and (pointer: coarse)').matches;
   }
 
   // Breitbild eingeschaltet und wirksam (unter 1400 px blendet die CSS den Griff aus: dann wie gewohnt)
@@ -2160,9 +2565,10 @@ function init() {
       hoverKey: app.figureHover || win.canvasHoverKey,
       hoverSourceName: app.figureHover ? (app.figureHoverSource || '') : win.canvasHoverSource,
       angleUnits,
-      watermarkText: 'TrigoBro',
-      // eingeschaltet: Standard der Skizze (aus bei „Nur Seiten/Winkel“), ausgeschaltet: aus
-      showHelpers: app.figure.showHelpers ? undefined : false,
+      // Nur Web (Prüfrunde 2): kein Wasserzeichen (TB2-10), kein Hilfsrahmen (TB2-9), eigener Text bei „Nicht lösbar“
+      // (TB2-4), Finger-Bedienung statt Maus-Hinweisen auf Geräten ohne Maus (TB2-24)
+      failure: Boolean(win.output && win.output.kind === 'failure'),
+      texts: coarsePointer() ? { controls: defaultTexts().controlsTouch } : undefined,
       showHints: app.figure.showHints,
       showCircles: app.figure.showCircles ? undefined : false,
       // aus: wie Desktop nur die überfahrene Höhe; ein: alle Konstruktionslinien
@@ -2191,11 +2597,61 @@ function init() {
     figureFrame = requestAnimationFrame(drawFigure);
   }
 
+  // Prüfrunde 2 (X-19): Skizze als Bild (PNG/SVG) wie in den anderen Apps, mit der Funktionsform von
+  // shared/export-image.js: exportImage ruft draw(width, height) mit der festen Breite EXPORT_WIDTH (860) und der Höhe
+  // aus der Option height auf – das Bild ist am Handy, am Desktop und im Breitbild gleich gross. Die Fläche hat dafür
+  // ein festes Seitenverhältnis (4 : 3, nicht das der Skizze am Bildschirm, sonst wäre das Dreieck am Handy grösser);
+  // Zoom gilt, die Verschiebung im selben Verhältnis. Gezeichnet wird eine eigene Fassung im hellen Farbschema, ohne Hervorhebung; exportImage kopiert sie
+  // vor dem ersten await, gleich danach stellt restore das gewählte Farbschema wieder her.
+  const EXPORT_RATIO = 0.75;
+  async function saveImage(format) {
+    const root = document.documentElement;
+    const theme = root.getAttribute('data-theme');
+    const holder = document.createElement('div');
+    holder.className = 'figure-box tb-figure';
+    holder.setAttribute('aria-hidden', 'true');
+    const draw = (width, height) => {
+      const state = figureState();
+      const offsetX = state.offsetX * (width / Math.max(1, state.width));
+      const offsetY = state.offsetY * (height / Math.max(1, state.height));
+      root.setAttribute('data-theme', 'light');
+      holder.style.cssText = `position:absolute;left:-10000px;top:0;width:${width}px;`;
+      holder.innerHTML = renderTriangleSvg({ ...state, width, height, offsetX, offsetY, hoverKey: '', hoverSourceName: '', texts: undefined });
+      document.body.appendChild(holder);
+      const svg = holder.querySelector('svg');
+      if (!svg) return [];
+      svg.style.width = `${width}px`;
+      svg.style.maxWidth = 'none';
+      // Schrift fürs Bild: Word und andere Programme kennen system-ui nicht (über die berechneten Stile übernommen)
+      svg.style.fontFamily = "'Segoe UI', Arial, Helvetica, sans-serif";
+      return [svg];
+    };
+    const restore = () => {
+      root.setAttribute('data-theme', theme);
+      holder.remove();
+    };
+    try {
+      if (!win.currentSolution) throw new Error('keine Skizze');
+      const title = app.title.trim() || (exampleById(app.exampleId) ? text(exampleById(app.exampleId).title, exampleById(app.exampleId).titleEn) : '');
+      await exportImage(format, draw, title, fileName(), { width: EXPORT_WIDTH, height: (width) => width * EXPORT_RATIO, restore });
+      toast(format === 'svg' ? text('Bild als SVG gespeichert.', 'Image saved as SVG.') : text('Bild als PNG gespeichert.', 'Image saved as PNG.'), 4000);
+    } catch (error) {
+      toast(win.currentSolution ? text('Das Bild liess sich nicht speichern.', 'The image could not be saved.') : text('Noch keine Skizze zum Speichern – zuerst ein Dreieck berechnen.', 'No sketch to save yet – calculate a triangle first.'), 4000);
+      if (win.currentSolution) console.error(error);
+    } finally {
+      restore();
+    }
+  }
+
   function setFigure(changes) {
     Object.assign(app.figure, changes);
     app.figure.fontSize = Math.max(10, Math.min(30, Math.round(app.figure.fontSize)));
     app.figure.zoom = Math.max(0.3, Math.min(3, app.figure.zoom));
     app.figure.rotation = ((app.figure.rotation % 360) + 360) % 360;
+    // Nur Web (Prüfrunde 2, TB2-1): mindestens ein Drittel des Dreiecks bleibt in der Fläche
+    if ('offsetX' in changes || 'offsetY' in changes || 'zoom' in changes || 'rotation' in changes) {
+      Object.assign(app.figure, clampOffset(figureState()));
+    }
     storeState();
     scheduleFigure();
   }
@@ -2226,9 +2682,7 @@ function init() {
       select.value = selected;
       select.title = unitTooltip(angle);
     }
-    const languageSelect = $('languageSelect');
-    [...languageSelect.options].forEach((option) => { option.textContent = languageDisplayName(option.value || 'system'); });
-    languageSelect.value = isUsingSystemLanguage() ? '' : lang;
+    setLangButtons($('langControl'), lang);
     // Titel eines Beispiels in der neuen Sprache
     const example = exampleById(app.exampleId);
     if (example && (app.title === example.title || app.title === example.titleEn)) {
@@ -2238,33 +2692,10 @@ function init() {
     renderExampleSelect();
     renderRecent();
     applyWide(document.documentElement.classList.contains('wide'));
-    applyTheme(themeChoice());
-    localizeSharedControls();
+    // Knöpfe aus shared/ui-prefs.js (Schriftgrösse, Stufen, Farbschema) in der neuen Sprache; die gemeinsamen Module
+    // sprechen sie schon (js/shared-lang.js hört vor diesem Neuaufbau auf onLanguageChange)
+    relabelPrefs();
     renderTaskTitle();
-  }
-
-  // Knöpfe aus shared/ui-prefs.js (Byte für Byte mit StatiCulator geteilt): Sie übersetzen sich selbst
-  // (shared/i18n.js, Sprache aus js/shared-lang.js), aber nur beim Aufbau und – die Schriftgrösse – nach einem Klick.
-  // Nach einem Sprachwechsel ohne Neuladen hier nachführen; die Stufen tragen dabei TrigoBros eigene Tooltips.
-  function localizeSharedControls() {
-    const modes = { overview: ['modeOverview', 'modeOverviewTip'], exam: ['modeExam', 'modeExamTip'], explain: ['modeExplain', 'modeExplainTip'] };
-    const solMode = $('solMode');
-    solMode.setAttribute('aria-label', msg('modeGroup'));
-    solMode.querySelectorAll('button[data-mode]').forEach((button) => {
-      const [label, tip] = modes[button.dataset.mode] || [];
-      if (!label) return;
-      button.textContent = msg(label);
-      button.title = msg(tip);
-    });
-    const zoom = $('zoomControl');
-    zoom.setAttribute('aria-label', msg('zoomGroup'));
-    const down = zoom.querySelector('[data-zoom="-1"]');
-    const up = zoom.querySelector('[data-zoom="1"]');
-    const reset = zoom.querySelector('[data-zoom="0"]');
-    if (down) { down.title = msg('zoomSmaller'); down.setAttribute('aria-label', msg('zoomSmaller')); }
-    if (up) { up.title = msg('zoomBigger'); up.setAttribute('aria-label', msg('zoomBigger')); }
-    // Vorlesetext gleich wie nach einem Klick (ui-prefs.js, derselbe Schlüssel im gemeinsamen Wörterbuch)
-    if (reset) { reset.title = msg('zoomReset'); reset.setAttribute('aria-label', sharedTr`Schriftgrösse ${parseInt(reset.textContent, 10) || 100} %, zurück auf 100 %`); }
   }
 
   function renderExampleSelect() {
@@ -2274,28 +2705,36 @@ function init() {
     select.value = app.exampleId || '';
   }
 
-  // ---------- Farbschema ----------
-
-  let themeMemory = 'auto';
-  function themeChoice() {
-    const stored = load(THEME_KEY);
-    return THEME_ORDER.includes(stored) ? stored : themeMemory;
-  }
-  function applyTheme(choice) {
-    themeMemory = choice;
-    const dark = choice === 'dark' || (choice === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-    $('themeButton').textContent = msg(choice === 'light' ? 'themeLight' : choice === 'dark' ? 'themeDark' : 'themeAuto');
-  }
-
   // ---------- Speichern, Zuletzt, Rückgängig ----------
 
   function currentModel() {
     return win.snapshot(app.title);
   }
 
+  const TAB_ID = tabId();
   function storeState() {
-    save(STORAGE_KEY, JSON.stringify({ model: currentModel(), exampleId: app.exampleId, figure: app.figure }));
+    rememberForeign(load(STORAGE_KEY));
+    const payload = JSON.stringify({ model: currentModel(), exampleId: app.exampleId, figure: app.figure, tab: TAB_ID });
+    save(STORAGE_KEY, payload);
+    saveTab(TAB_MODEL_KEY, payload);
+  }
+
+  // Stand eines anderen Tabs unter „Zuletzt“ legen (true, wenn er dort neu bzw. wieder oben steht). Je Tab ein Eintrag:
+  // Tippt der andere Tab weiter, ersetzt sein neuer Stand den vorigen (sonst füllte jeder Tastendruck die Liste).
+  const foreignKeys = new Map();
+  function rememberForeign(raw) {
+    try {
+      const stored = JSON.parse(raw || 'null');
+      if (!stored || !stored.model || !stored.tab || stored.tab === TAB_ID) return false;
+      const key = triangleKey(stored.model);
+      // derselbe Stand wie hier (z. B. hat der andere Tab ihn nur geladen): nichts zu merken
+      if (key === triangleKey(currentModel())) return false;
+      const kept = rememberModel(stored.model, typeof stored.exampleId === 'string' ? stored.exampleId : '', foreignKeys.get(stored.tab));
+      if (kept) foreignKeys.set(stored.tab, key);
+      return kept;
+    } catch {
+      return false;
+    }
   }
 
   const undoHistory = { undo: [], redo: [], current: null, lastChange: 0, lastKey: null };
@@ -2352,7 +2791,7 @@ function init() {
   }
 
   function loadModel(model, exampleId = '', { remember = true } = {}) {
-    if (remember) rememberCurrent();
+    const kept = remember ? rememberCurrent() : false;
     const m = sanitizeModel(model);
     app.exampleId = exampleId && exampleById(exampleId) ? exampleId : '';
     app.title = m.title;
@@ -2362,9 +2801,12 @@ function init() {
     $('titleInput').value = app.title;
     $('decimalsSelect').value = String(m.decimals);
     resetSteps();
+    // ein anderes Dreieck: die eigenen Werte gehören nicht mehr dazu (Rückgängig und Start behalten sie)
+    if (remember) clearSelfCheck();
     win.applyModel(m);
     renderExampleSelect();
     renderTaskTitle();
+    return kept;
   }
 
   function readRecent() {
@@ -2381,18 +2823,24 @@ function init() {
     return JSON.stringify({ fields: m.fields, units: m.units, right: m.right });
   };
 
-  // bevor ein anderes Dreieck geladen wird: das bisherige merken, wenn es etwas Eigenes ist
+  // bevor ein anderes Dreieck geladen wird: das bisherige merken, wenn es etwas Eigenes ist (true: steht unter „Zuletzt“)
   function rememberCurrent() {
-    const model = currentModel();
-    if (!Object.keys(model.fields).length) return;
+    return rememberModel(currentModel(), app.exampleId);
+  }
+
+  // replaceKey: dieser frühere Eintrag geht dabei weg (neuer Stand desselben anderen Tabs)
+  function rememberModel(raw, exampleId, replaceKey = null) {
+    const model = sanitizeModel(raw);
+    if (!Object.keys(model.fields).length) return false;
     const key = triangleKey(model);
-    const example = exampleById(app.exampleId);
-    if (example && triangleKey(example.model) === key) return;
-    const list = readRecent().filter((entry) => entry.key !== key);
+    const example = exampleById(exampleId);
+    if (example && triangleKey(example.model) === key) return false;
+    const list = readRecent().filter((entry) => entry.key !== key && (replaceKey === null || entry.key !== replaceKey));
     const label = model.title.trim() || Object.entries(model.fields).slice(0, 3).map(([name, value]) => `${SYMBOL[FIELD[name].c] || FIELD[name].c} = ${value}`).join(', ');
     list.unshift({ key, title: label, at: Date.now(), model });
     save(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
     renderRecent();
+    return true;
   }
 
   function agoText(time) {
@@ -2411,14 +2859,6 @@ function init() {
     $('recentSelect').innerHTML = `<option value="">${escapeHtml(msg('recentPick'))}</option>`
       + list.map((entry, i) => `<option value="${i}">${escapeHtml(entry.title || msg('untitled'))} · ${escapeHtml(agoText(entry.at))}</option>`).join('');
     $('recentSelect').value = '';
-  }
-
-  function toast(message) {
-    const element = $('toast');
-    element.textContent = message;
-    element.hidden = false;
-    clearTimeout(toast.timer);
-    toast.timer = setTimeout(() => { element.hidden = true; }, 2600);
   }
 
   async function copyShareLink() {
@@ -2440,11 +2880,14 @@ function init() {
     const blob = new Blob([JSON.stringify({ app: 'TrigoBro Web', v: 1, model: currentModel() }, null, 2)], { type: 'application/json' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = `${fileName()}.json`;
+    const name = `${fileName()}.json`;
+    link.download = name;
     document.body.appendChild(link);
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    // Prüfrunde 2 (X-11): sagen, unter welchem Namen
+    toast(text(`Als „${name}“ gespeichert.`, `Saved as “${name}”.`), 4000);
   }
 
   function openFile(file) {
@@ -2463,19 +2906,57 @@ function init() {
     reader.readAsText(file);
   }
 
+  // Link im offenen Tab (Prüfrunde 2, TB2-22, wie BeamSmith Web): Der Browser legt dafür einen Verlaufseintrag an. Er
+  // bekommt die blanke Adresse (replaceState) und merkt sich, welcher Link es war; „Zurück“ holt beim ersten Druck
+  // das Dreieck von vorher, „Vor“ öffnet den Link wieder. Das Dreieck von vorher liegt ausserdem unter „Zuletzt“.
+  const linkBefore = new Map();
+  // Kennung = Zeitpunkt: wächst auch über ein Neuladen hinweg (ältere Einträge haben kleinere Kennungen)
+  let linkEntry = history.state && history.state.trigobroLink ? history.state.trigobroLink : null;
+  let linkCount = 0;
+  function openLink(code) {
+    const model = decodeModel(code);
+    const before = { model: currentModel(), exampleId: app.exampleId };
+    const kept = loadModel(model, '');
+    changed();
+    toast(msg(kept ? 'linkOpenedKept' : 'linkOpened'), 5000);
+    return before;
+  }
+
   function loadLinkedHash() {
     const hash = location.hash.replace(/^#/, '');
     if (!hash.startsWith('m=')) return false;
-    history.replaceState(null, '', location.pathname + location.search);
+    const id = Math.max(Date.now(), linkCount + 1);
+    linkCount = id;
+    history.replaceState({ trigobroLink: id, code: hash.slice(2) }, '', location.pathname + location.search);
     try {
-      loadModel(decodeModel(hash.slice(2)), '');
-      changed();
+      linkBefore.set(id, openLink(hash.slice(2)));
+      linkEntry = id;
       return true;
     } catch {
       toast(msg('linkInvalid'));
       return false;
     }
   }
+
+  window.addEventListener('popstate', (event) => {
+    const arriving = event.state && event.state.trigobroLink ? event.state : null;
+    const leaving = linkEntry;
+    linkEntry = arriving ? arriving.trigobroLink : null;
+    if (leaving !== null && (!arriving || arriving.trigobroLink < leaving) && linkBefore.has(leaving)) {
+      // zurück vor den Link: das Dreieck von damals
+      const before = linkBefore.get(leaving);
+      loadModel(before.model, before.exampleId, { remember: false });
+      changed();
+      toast(msg('linkBack'), 4000);
+    } else if (arriving && (leaving === null || arriving.trigobroLink > leaving)) {
+      // wieder vor: den Link noch einmal öffnen
+      try {
+        linkBefore.set(arriving.trigobroLink, openLink(arriving.code));
+      } catch {
+        toast(msg('linkInvalid'));
+      }
+    }
+  });
 
   // ---------- Eingaben ----------
 
@@ -2492,11 +2973,26 @@ function init() {
       return;
     }
     if (FIELD[target.id]) {
-      if (app.exampleId) { app.exampleId = ''; $('exampleSelect').value = ''; }
+      leaveExample();
+      // zuerst die Pause starten: was textChanged zeigt, wartet auf die Rechnung danach
+      scheduleAuto(target.id);
       win.textChanged(target.id, target.value);
       changed(target.id);
     }
   });
+  // Prüfrunde 2 (TB2-7): Wer die Werte eines Beispiels ändert, rechnet ein eigenes Dreieck – der Titel des Beispiels
+  // fällt weg, solange er unverändert ist (ein selbst getippter Titel bleibt)
+  function leaveExample() {
+    if (!app.exampleId) return;
+    const example = exampleById(app.exampleId);
+    app.exampleId = '';
+    $('exampleSelect').value = '';
+    if (example && (app.title === example.title || app.title === example.titleEn)) {
+      app.title = '';
+      $('titleInput').value = '';
+    }
+    renderTaskTitle();
+  }
   inputsBox.addEventListener('keydown', (event) => {
     const target = event.target;
     if (event.key !== 'Enter' || !FIELD[target.id]) return;
@@ -2504,7 +3000,8 @@ function init() {
     // NumericInputKeyDown / AngleInputKeyDown: nächstes Feld, dann rechnen
     const next = fieldEl[FIELD[target.id].next];
     if (next) next.focus();
-    win.calculate();
+    // Prüfrunde 2 (X-13): Enter rechnet ohne Pause, aber wie beim Tippen nur, wenn die Angaben reichen
+    runAuto();
     // Nur Web (Prüfrunde 05.12., TB-10): Der Fokus im nächsten Feld blendet die Skizze nicht ab; wer die Lösung
     // nach Enter ansieht, sieht sie in voller Stärke. Ein Klick oder Tab in ein Feld hebt es wie bisher hervor.
     if (next) win.clearActiveInputSelection(next.id);
@@ -2514,12 +3011,16 @@ function init() {
     const target = event.target;
     if (target.matches('select.tb-unit')) {
       win.angleUnitChanged(target.dataset.angle, target.value);
+      runAuto();
       changed();
     } else if (target.id === 'CheckRightTriangle') {
+      leaveExample();
       win.checkRightTriangleChanged(target.checked);
+      runAuto();
       changed();
     } else if (target.id === 'CheckCoreTriangleOnly') {
       win.checkCoreTriangleOnlyChanged(target.checked);
+      runAuto();
       changed();
     } else if (target.id === 'decimalsSelect') {
       win.setDecimals(Number(target.value));
@@ -2540,16 +3041,31 @@ function init() {
     el.addEventListener('mouseenter', () => win.setCanvasHoverKey(field.hover, field.name, field.htmlKey || ''));
     el.addEventListener('mouseleave', () => win.clearCanvasHoverKey(field.hover, field.name));
   }
-  inputsBox.addEventListener('click', (event) => {
-    const issue = event.target.closest('button[data-goto]');
-    if (issue && fieldEl[issue.dataset.goto]) fieldEl[issue.dataset.goto].focus();
-  });
-  $('calculateButton').addEventListener('click', () => {
-    win.calculate();
-    changed();
+  // Satz im Fehlerkasten oder beim Feld: zum Feld springen (wichtig auf dem Handy, wo es weit oben liegt)
+  document.addEventListener('click', (event) => {
+    const issue = event.target.closest && event.target.closest('button[data-goto]');
+    const field = issue && fieldEl[issue.dataset.goto];
+    if (!field) return;
+    field.focus({ preventScroll: true });
+    field.scrollIntoView({ block: 'center', behavior: scrollBehavior() });
   });
 
   // ---------- Ergebnis und Lösungsweg ----------
+
+  // Prüfrunde 2 (TB2-18): Sprunglinks ins erste Feld und zum Ergebnis, ohne die Adresse zu ändern; beim Ergebnis
+  // bekommt die Überschrift den Fokus (wie StatiCulator), Tab geht von dort weiter
+  $('skipToInput').addEventListener('click', (event) => {
+    event.preventDefault();
+    $('InputSideA').focus();
+  });
+  $('skipToResult').addEventListener('click', (event) => {
+    event.preventDefault();
+    const card = $('resultCard');
+    const heading = card.querySelector('h2') || card;
+    if (!heading.hasAttribute('tabindex')) heading.setAttribute('tabindex', '-1');
+    card.scrollIntoView({ block: 'start' });
+    heading.focus({ preventScroll: true });
+  });
 
   const results = document.querySelector('.results');
   results.addEventListener('click', (event) => {
@@ -2557,6 +3073,21 @@ function init() {
     if (!button) return;
     win.selectSolutionIndex(Number(button.dataset.solution));
     changed();
+  });
+  // Prüfrunde 2 (TB2-18): Umschalter „Lösung 1 | Lösung 2“ wie eine Radiogruppe – ein Tabstopp, Pfeiltasten wechseln
+  results.addEventListener('keydown', (event) => {
+    const button = event.target.closest('[role="radiogroup"] button[data-solution]');
+    if (!button || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    const buttons = [...button.parentElement.querySelectorAll('button[data-solution]')];
+    const at = buttons.indexOf(button);
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1
+      : (at + (event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length;
+    event.preventDefault();
+    const index = Number(buttons[next].dataset.solution);
+    win.selectSolutionIndex(index);
+    changed();
+    const again = document.querySelector(`#solutionSwitch button[data-solution="${index}"]`);
+    if (again) again.focus();
   });
   for (const id of ['solution', 'result']) {
     const box = $(id);
@@ -2591,21 +3122,29 @@ function init() {
   $('figureRotateRight').addEventListener('click', () => setFigure({ rotation: app.figure.rotation + 15 }));
   $('figureFontDown').addEventListener('click', () => setFigure({ fontSize: app.figure.fontSize - 1 }));
   $('figureFontUp').addEventListener('click', () => setFigure({ fontSize: app.figure.fontSize + 1 }));
-  for (const id of ['showHelpers', 'showCircles', 'showConstruction', 'showHints']) {
+  for (const id of ['showCircles', 'showConstruction', 'showHints']) {
     $(id).addEventListener('change', (event) => setFigure({ [id]: event.target.checked }));
   }
-  const viewMenu = $('figureViewMenu');
-  document.addEventListener('pointerdown', (event) => { if (viewMenu.open && !viewMenu.contains(event.target)) viewMenu.open = false; });
-  viewMenu.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || !viewMenu.open) return;
-    viewMenu.open = false;
-    viewMenu.querySelector('summary').focus();
-  });
-  viewMenu.addEventListener('toggle', () => {
-    const panel = viewMenu.querySelector('.view-menu-panel');
-    if (!viewMenu.open || !panel) return;
-    panel.classList.remove('to-left');
-    if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
+  // „Ansicht“ und „Bild speichern“ (Prüfrunde 2, X-19): Klick daneben oder Esc schliesst, das Feld bleibt im Fenster
+  for (const viewMenu of [$('figureViewMenu'), $('exportMenu')]) {
+    document.addEventListener('pointerdown', (event) => { if (viewMenu.open && !viewMenu.contains(event.target)) viewMenu.open = false; });
+    viewMenu.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !viewMenu.open) return;
+      viewMenu.open = false;
+      viewMenu.querySelector('summary').focus();
+    });
+    viewMenu.addEventListener('toggle', () => {
+      const panel = viewMenu.querySelector('.view-menu-panel');
+      if (!viewMenu.open || !panel) return;
+      panel.classList.remove('to-left');
+      if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
+    });
+  }
+  $('exportMenu').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-export]');
+    if (!button) return;
+    $('exportMenu').open = false;
+    saveImage(button.dataset.export);
   });
   const refitFigure = () => {
     const { width, height } = figureSize();
@@ -2734,6 +3273,8 @@ function init() {
   $('newButton').addEventListener('click', () => {
     loadModel(emptyModel(), '');
     changed();
+    // Prüfrunde 2 (X-3): was „Neu“ macht und wie man zurückkommt
+    toast(msg('newDone'), 4000);
   });
   $('undoButton').addEventListener('click', () => stepHistory(true));
   $('redoButton').addEventListener('click', () => stepHistory(false));
@@ -2745,14 +3286,12 @@ function init() {
     event.target.value = '';
   });
   $('printButton').addEventListener('click', () => window.print());
-  $('languageSelect').addEventListener('change', (event) => setLanguage(event.target.value));
-  $('themeButton').addEventListener('click', () => {
-    const next = THEME_ORDER[(THEME_ORDER.indexOf(themeChoice()) + 1) % THEME_ORDER.length];
-    save(THEME_KEY, next);
-    applyTheme(next);
-  });
-  if (window.matchMedia) {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { if (themeChoice() === 'auto') applyTheme('auto'); });
+  // Prüfrunde 2 (X-1): Sprachwechsel an einer Stelle – von den Knöpfen DE | EN in der Kopfzeile (shared/i18n.js
+  // initLangSwitch ohne Neuladen; der Knopf speichert unter baustatik-web-lang). Alles Weitere (Texte, Lösungsweg,
+  // Skizze, Umrechner) erledigt onLanguageChange unten.
+  function chooseLanguage(code) {
+    setLanguage(code === 'en' ? 'en' : 'de');
+    setLangButtons($('langControl'), currentLanguage());
   }
   // Nur Web (Prüfrunde 05.12., TB-25): Nach Enter steht der Fokus immer im nächsten Feld. Wurde dort seit dem Fokus
   // nichts getippt, hätte das Rückgängig des Browsers nichts zu tun: Strg+Z/Strg+Y gehen dann an die App.
@@ -2858,32 +3397,58 @@ function init() {
     $('printDate').textContent = new Date().toLocaleDateString(currentLanguage() === 'de' ? 'de-CH' : 'en-GB', { day: '2-digit', month: '2-digit', year: 'numeric' });
     $('converterCard').classList.toggle('is-empty', !document.querySelector('#converter input[type="text"]') || !document.querySelector('#converter input[type="text"]').value.trim());
   });
-  window.addEventListener('hashchange', () => { if (loadLinkedHash()) toast(msg('opened')); });
+  window.addEventListener('hashchange', loadLinkedHash);
+  // Zwei Tabs (Prüfrunde 2, Abschnitt 3): Hat ein anderer Tab gespeichert, behält dieser Tab seinen Stand; der andere
+  // kommt unter „Zuletzt“, einmal mit Hinweis. Farbschema und „Zuletzt“ gelten sofort in allen Tabs.
+  let tabNoticeShown = false;
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY && event.newValue) {
+      // nur melden, wenn der andere Tab wirklich ein anderes Dreieck hat (nicht beim blossen Öffnen)
+      if (rememberForeign(event.newValue) && !tabNoticeShown) {
+        tabNoticeShown = true;
+        toast(msg('otherTab'), 6000);
+      }
+    } else if (event.key === RECENT_KEY && document.activeElement !== $('recentSelect')) {
+      renderRecent();
+    }
+  });
 
   // ---------- Start ----------
 
+  // Kopfzeile wie in allen Apps (Menü am Handy, gekürzt bei mittlerer Breite, einzeilig breit), vor initZoom
+  initHeader();
   // Stufe gewechselt: neu aufbauen (die „Warum?“-Boxen gibt es nur in „Erklärt“), auf- und zuklappen macht
   // enhanceSteps nach der Stufe
+  // Pfeiltasten, Pos1 und Ende (TB2-18) kann der gemeinsame Baustein selbst. Die Tooltips sind TrigoBros eigene
+  // (nur Formeln, kein „Warum?“), Knopftexte und Gruppenname aus dem gemeinsamen Wörterbuch.
   initModeSwitch($('solMode'), () => {
     renderCards(win.output, win.outputCtx);
-  });
+  }, 'overview', { title: (mode) => msg(`${mode}Tip`) });
   initZoom($('zoomControl'), () => scheduleFigure());
+  // Farbschema mit dem gemeinsamen Schlüssel baustatik-web-theme (trigobro-theme wird einmal übernommen)
+  initTheme($('themeButton'), { own: 'trigobro-theme' });
+  initLangSwitch($('langControl'), { onChange: (code) => chooseLanguage(code) });
+  initJumpBar();
   initConverter($('converter'), { getDecimals: () => win.dezimalstellen });
   try { $('nameInput').value = load(NAME_KEY) || ''; } catch { /* ohne Speicher */ }
 
   let stored = null;
-  try { stored = JSON.parse(load(STORAGE_KEY) || 'null'); } catch { stored = null; }
+  // derselbe Tab neu geladen: sein eigener Stand (auch wenn ein anderer Tab inzwischen gespeichert hat)
+  try { stored = JSON.parse(loadTab(TAB_MODEL_KEY) || load(STORAGE_KEY) || 'null'); } catch { stored = null; }
   if (stored && stored.figure && typeof stored.figure === 'object') {
     const f = stored.figure;
-    for (const key of ['showHelpers', 'showCircles', 'showConstruction', 'showHints', 'mirror']) if (typeof f[key] === 'boolean') app.figure[key] = f[key];
+    for (const key of ['showCircles', 'showConstruction', 'showHints', 'mirror']) if (typeof f[key] === 'boolean') app.figure[key] = f[key];
     if (Number.isFinite(f.fontSize)) app.figure.fontSize = Math.max(10, Math.min(30, Math.round(f.fontSize)));
   }
-  for (const id of ['showHelpers', 'showCircles', 'showConstruction', 'showHints']) $(id).checked = app.figure[id];
+  for (const id of ['showCircles', 'showConstruction', 'showHints']) $(id).checked = app.figure[id];
   applyLocalization();
+  // Englisch: das Kopfskript in index.html hat die Seite verborgen, bis die Texte stehen
+  document.documentElement.classList.remove('i18n-wait');
   onLanguageChange(() => {
     applyLocalization();
     win.applyLanguage();
     refreshConverter();
+    updateSelfCheck(true);
   });
 
   startupSequence({
@@ -2898,8 +3463,18 @@ function init() {
     recordHistory,
     loadLinkedHash,
   });
+  // „Eigene Lösung prüfen“: nur bei einer Lösung; verdeckt neu zeichnen (Skizze ohne Werte, siehe trigobro.css)
+  initSelfCheck({
+    getSolution: () => (win.output && win.output.kind === 'solution' ? win.currentSolution : null),
+    getContext: () => win.outputCtx,
+    getDecimals: () => win.dezimalstellen,
+    onCover: () => scheduleFigure(),
+  });
+  updateSelfCheck(true);
   renderRecent();
   scheduleFigure();
+  // Offline-Speicher und Hinweis „Neue Version da“ (nur auf der Website; Prüfrunde 2, TB2-21; shared/sw-update.js)
+  initServiceWorker();
 }
 
 // Nur auf der Seite der App starten (tests.html lädt dieses Modul für js/tests-ui.js, ohne die Oberfläche)

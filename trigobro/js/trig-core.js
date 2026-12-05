@@ -2592,7 +2592,8 @@ function relativeTolerance(reference) {
 // Wert; erst beim Auflösen ist bekannt, wo die Zahl steht:
 // - eingegebene Werte so, wie sie eingegeben wurden,
 // - das Ergebnis (nach „=“ am Ende der Formel bzw. vor „,“, „\quad“, „\\“, „&“) mit den eingestellten
-//   Dezimalstellen und „\approx“ statt „=“, wenn dabei gerundet wurde,
+//   Dezimalstellen und „\approx“ statt „=“, wenn die gezeigten Zahlen es nicht ergeben (Prüfrunde 2, X-4:
+//   traceShownRelationIsEqual; vorher „≈“ bei jedem gerundeten Ergebnis),
 // - Zwischenwerte mit zwei Stellen mehr.
 // Beträge unter 1 behalten genug gültige Ziffern (formatMeasure: 0.00361 statt 0.004).
 const TRACE_MARK = /\u0002([NSA])([^\u0003]*)\u0003/g;
@@ -2628,6 +2629,185 @@ function traceRoundedDiffers(text, value) {
   return abs(shown - value) > 0.000000000001 * max(abs(value), 1e-300);
 }
 
+// Nur Web (Prüfrunde 2, X-4/TB2-16): Rundungsregel der Statik-Apps. „=“ steht vor dem Ergebnis, wenn die Rechnung
+// mit den gezeigten Zahlen – auf die eingestellten Stellen gerundet – das gezeigte Ergebnis gibt; sonst „≈“. Dass
+// das Ergebnis selbst gerundet ist, zählt nicht („α = arccos(0.8) = 36.87°“, wie „706.25 / 6.50 = 108.65 kN“).
+// prefix: aufgelöster Text bis und mit dem „=“ vor dem Ergebnis. Lässt sich der letzte Ausdruck nicht lesen, gilt
+// die alte Regel (≈, wenn das Ergebnis gerundet ist).
+function traceShownRelationIsEqual(prefix, formatted, value) {
+  const expression = traceLastExpression(prefix);
+  if (!/[0-9]|\\pi/.test(expression)) return true;
+  const calc = texNumericValue(expression);
+  if (calc === null) return !traceRoundedDiffers(formatted, value);
+  return formatMeasure(calc, activeDecimalPlaces) === formatted;
+}
+
+// letzter Ausdruck vor dem „=“ am Ende: nach dem letzten „=“, „\approx“, „,“, „\quad“, „&“ … ausserhalb von Klammern
+function traceLastExpression(prefix) {
+  const s = String(prefix).replace(/=\s*$/, '');
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '{' || c === '(' || c === '[') depth++;
+    else if (c === '}' || c === ')' || c === ']') depth = max(0, depth - 1);
+    else if (c === '\\') {
+      const word = /^\\(?:[a-zA-Z]+|.)/.exec(s.slice(i))[0];
+      if (depth === 0 && /^\\(?:approx|quad|qquad|Rightarrow|ne|neq|le|leq|ge|geq|\\|;)$/.test(word)) start = i + word.length;
+      i += word.length - 1;
+    } else if (depth === 0 && (c === '=' || c === ',' || c === '<' || c === '>' || c === '&')) {
+      start = i + 1;
+    }
+  }
+  return s.slice(start);
+}
+
+// Rechenrauschen an ±1 (8 · sin 30° / 4 = 0.9999999999999999) wäre hinter arcsin/arccos fast ein Millionstel Grad
+const unitArgument = (x) => (Math.abs(Math.abs(x) - 1) <= 1e-12 ? Math.sign(x) : x);
+const TEX_FUNCTIONS = {
+  sin: (x) => Math.sin(x * Math.PI / 180),
+  cos: (x) => Math.cos(x * Math.PI / 180),
+  tan: (x) => Math.tan(x * Math.PI / 180),
+  arcsin: (x) => Math.asin(unitArgument(x)) * 180 / Math.PI,
+  arccos: (x) => Math.acos(unitArgument(x)) * 180 / Math.PI,
+  arctan: (x) => Math.atan(x) * 180 / Math.PI,
+};
+
+// Zahlenwert eines eingesetzten TeX-Ausdrucks wie „\frac{1}{2}\cdot \text{4}\cdot \text{5}\cdot\sin(36.8699^{\circ})“.
+// Winkel stehen im Lösungsweg in Grad (^{\circ}); sin/cos/tan rechnen darum in Grad, arcsin/arccos/arctan geben Grad.
+// null, wenn der Ausdruck etwas anderes enthält (Text, Symbole, mehrzeilige Formeln).
+export function texNumericValue(source) {
+  const s = String(source);
+  let i = 0;
+  const fail = () => { throw new Error('tex'); };
+  const skip = () => {
+    for (;;) {
+      if (/\s/.test(s[i] || '')) { i++; continue; }
+      const m = /^\\(?:[;,!: ]|left(?![a-zA-Z])|right(?![a-zA-Z])|displaystyle(?![a-zA-Z]))/.exec(s.slice(i));
+      if (!m) return;
+      i += m[0].length;
+    }
+  };
+  const command = () => { const m = /^\\([a-zA-Z]+)/.exec(s.slice(i)); return m ? m[1] : null; };
+  const group = () => {
+    skip();
+    if (s[i] !== '{') fail();
+    i++;
+    const v = sum();
+    skip();
+    if (s[i] !== '}') fail();
+    i++;
+    return v;
+  };
+  const startsFactor = () => {
+    skip();
+    const c = s[i];
+    if (c === undefined) return false;
+    if (/[0-9.({[]/.test(c)) return true;
+    const name = c === '\\' ? command() : null;
+    return Boolean(name) && (name === 'text' || name === 'mathrm' || name === 'pi' || name === 'sqrt' || /^[dt]?frac$/.test(name)
+      || name === 'max' || name === 'min' || Object.prototype.hasOwnProperty.call(TEX_FUNCTIONS, name));
+  };
+  const primary = () => {
+    skip();
+    const c = s[i];
+    if (c === undefined) fail();
+    if (/[0-9.]/.test(c)) {
+      const m = /^[0-9.]+/.exec(s.slice(i));
+      i += m[0].length;
+      const v = Number(m[0]);
+      if (!Number.isFinite(v)) fail();
+      return v;
+    }
+    if (c === '(' || c === '[') {
+      i++;
+      const v = sum();
+      skip();
+      if (s[i] !== (c === '(' ? ')' : ']')) fail();
+      i++;
+      return v;
+    }
+    if (c === '{') return group();
+    const name = c === '\\' ? command() : null;
+    if (!name) fail();
+    i += name.length + 1;
+    if (name === 'text' || name === 'mathrm') {
+      skip();
+      if (s[i] !== '{') fail();
+      const end = s.indexOf('}', i);
+      if (end < 0) fail();
+      const content = s.slice(i + 1, end).replace(/'/g, '').trim();
+      i = end + 1;
+      if (!/^-?[0-9.]+(?:e[-+]?[0-9]+)?$/.test(content)) fail();
+      return Number(content);
+    }
+    if (name === 'pi') return Math.PI;
+    if (/^[dt]?frac$/.test(name)) { const top = group(); return top / group(); }
+    if (name === 'sqrt') return Math.sqrt(group());
+    if (name === 'max' || name === 'min') {
+      skip();
+      if (s[i] !== '(') fail();
+      i++;
+      const values = [sum()];
+      for (;;) {
+        skip();
+        if (s[i] === ',') { i++; values.push(sum()); continue; }
+        if (s[i] !== ')') fail();
+        i++;
+        return name === 'max' ? Math.max(...values) : Math.min(...values);
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(TEX_FUNCTIONS, name)) return TEX_FUNCTIONS[name](power());
+    return fail();
+  };
+  const power = () => {
+    let v = primary();
+    for (;;) {
+      skip();
+      if (s[i] !== '^') return v;
+      i++;
+      skip();
+      const degree = /^(?:\{\s*\\circ\s*\}|\\circ(?![a-zA-Z]))/.exec(s.slice(i));
+      if (degree) { i += degree[0].length; continue; }
+      let exponent;
+      if (s[i] === '{') exponent = group();
+      else if (/[0-9]/.test(s[i] || '')) { exponent = Number(s[i]); i++; } else fail();
+      v = Math.pow(v, exponent);
+    }
+  };
+  const unary = () => {
+    skip();
+    if (s[i] === '-') { i++; return -unary(); }
+    if (s[i] === '+') { i++; return unary(); }
+    return power();
+  };
+  const product = () => {
+    let v = unary();
+    for (;;) {
+      skip();
+      const name = s[i] === '\\' ? command() : null;
+      if (name === 'cdot' || name === 'times') { i += name.length + 1; v *= unary(); continue; }
+      if (s[i] === '/') { i++; v /= unary(); continue; }
+      if (startsFactor()) { v *= power(); continue; }
+      return v;
+    }
+  };
+  const sum = () => {
+    let v = product();
+    for (;;) {
+      skip();
+      if (s[i] === '+') { i++; v += product(); } else if (s[i] === '-') { i++; v -= product(); } else return v;
+    }
+  };
+  try {
+    const v = sum();
+    skip();
+    return i >= s.length && Number.isFinite(v) ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 export function resolveTraceText(text) {
   const source = text == null ? '' : String(text);
   if (!source.includes('\u0002')) return source;
@@ -2646,7 +2826,7 @@ export function resolveTraceText(text) {
       formatted = formatExact(shownValue, kind === 'A' ? 12 : 15);
     } else if (/=\s*$/.test(before) && traceResultFollows(rest)) {
       formatted = formatMeasure(shownValue, activeDecimalPlaces);
-      if (traceApproximate && kind !== 'N' && traceRoundedDiffers(formatted, shownValue)) before = before.replace(/=\s*$/, '\\approx ');
+      if (traceApproximate && kind !== 'N' && !traceShownRelationIsEqual(output + before, formatted, shownValue)) before = before.replace(/=\s*$/, '\\approx ');
     } else {
       formatted = formatMeasure(shownValue, activeDecimalPlaces + (kind === 'N' ? 0 : 2));
     }
@@ -2949,21 +3129,29 @@ export function classificationFormulaSteps(solution, decimalPlaces) {
     isObtuseKind = (!isRightKind) && (longestSquare > otherSquareSum);
   }
 
+  // Nur Web (Prüfrunde 2, TB2-16): Die Regel heisst „c² = a² + b²“; in der Zahlenzeile steht „=“, wenn beide Seiten
+  // genau gleich sind (3/4/5: „25 = 25“), sonst „≈“ (rechtwinklig nur innerhalb der Toleranz). Die Regelzeile für
+  // den Winkel ist allgemein („grösster Winkel = 90°“), damit sie nicht wörtlich der Zahlenzeile darunter gleicht.
+  let shownRelation;
   if (isRightKind) {
     angleKind = 'rechtwinklig';
-    relation = '\\approx ';
-    angleFormula = longestAngleSymbol + '=90^{\\circ} \\Rightarrow \\text{rechtwinklig}';
+    relation = '=';
+    shownRelation = abs(longestSquare - otherSquareSum) <= 0.000000000001 * max(longestSquare, otherSquareSum) ? '=' : '\\approx ';
+    angleFormula = '\\text{grösster Winkel}=90^{\\circ}';
   } else if (isObtuseKind) {
     angleKind = 'stumpfwinklig';
     relation = '>';
-    angleFormula = longestAngleSymbol + '>90^{\\circ} \\Rightarrow \\text{stumpfwinklig}';
+    shownRelation = relation;
+    angleFormula = '\\text{grösster Winkel}>90^{\\circ}';
   } else {
     angleKind = 'spitzwinklig';
     relation = '<';
-    angleFormula = '\\alpha,\\beta,\\gamma<90^{\\circ} \\Rightarrow \\text{spitzwinklig}';
+    shownRelation = relation;
+    angleFormula = '\\text{grösster Winkel}<90^{\\circ}';
   }
+  angleFormula += ' \\Rightarrow \\text{' + angleKind + '}';
 
-  addFormulaStep(steps, 'Winkelart über längste Seite', longestSymbol + '=\\max(a,b,c),\\quad ' + longestSymbol + '^2' + relation + other1Symbol + '^2+' + other2Symbol + '^2 \\Rightarrow \\text{' + angleKind + '}', longestSymbol + '^2=' + traceSideTex(longestValue) + '^2=' + traceSideTex(longestSquare) + '\\quad ' + relation + '\\quad ' + other1Symbol + '^2+' + other2Symbol + '^2=' + traceSideTex(other1Value) + '^2+' + traceSideTex(other2Value) + '^2=' + traceSideTex(otherSquareSum) + '\\Rightarrow \\text{' + angleKind + '}');
+  addFormulaStep(steps, 'Winkelart über längste Seite', longestSymbol + '=\\max(a,b,c),\\quad ' + longestSymbol + '^2' + relation + other1Symbol + '^2+' + other2Symbol + '^2 \\Rightarrow \\text{' + angleKind + '}', longestSymbol + '^2=' + traceSideTex(longestValue) + '^2=' + traceSideTex(longestSquare) + '\\quad ' + shownRelation + '\\quad ' + other1Symbol + '^2+' + other2Symbol + '^2=' + traceSideTex(other1Value) + '^2+' + traceSideTex(other2Value) + '^2=' + traceSideTex(otherSquareSum) + '\\Rightarrow \\text{' + angleKind + '}');
   addFormulaStep(steps, 'Grösster Gegenwinkel', angleFormula, longestAngleSymbol + '=' + traceAngleTex(longestAngleValue) + '\\Rightarrow \\text{' + angleKind + '}');
   return steps;
 }

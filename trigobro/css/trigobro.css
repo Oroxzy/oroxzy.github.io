@@ -1,16 +1,17 @@
 /* TrigoBro Web – eigene Stile. Grundlage ist shared/app.css (Byte für Byte wie StatiCulator Web, nie dort ändern);
    hier nur, was der Dreiecksrechner zusätzlich braucht: Eingabefelder mit den Farben der Desktop-App, Statuszeile
-   und Knopf „Berechnen“, Ergebnis mit Quellen-Marken, Lösungsweg-Ergänzungen, Skizze und Winkelumrechner. */
+   und Fehlerkasten über dem Ergebnis, Ergebnis mit Quellen-Marken, Lösungsweg-Ergänzungen, Skizze und Winkelumrechner. */
 
-/* ---------- Farben je Grösse (wie Desktop: ResetInputFieldColors, TriangleOutputHtml theme-*) ---------- */
+/* ---------- Farben je Grösse (Farbtöne wie Desktop: ResetInputFieldColors, TriangleOutputHtml theme-*) ---------- */
 :root {
-  /* Feldhintergrund wie in der Desktop-App */
-  --k-a: #ffcc99; --k-b: #c0ffc0; --k-c: #ffcccc;
-  --k-alpha: #fffacd; --k-beta: #e0ffff; --k-gamma: #dda0dd;
+  /* Feldhintergrund: Farbtöne der Desktop-App, im Web alle etwa gleich hell (Prüfrunde 2, TB2-23: γ war satt, F/U/s und
+     die Kreisfelder fast weiss wie gesperrt, in den Kreiskarten ein Verlauf); Skizze für a … γ gleich (figure.js) */
+  --k-a: #ffdcb8; --k-b: #cdf7cd; --k-c: #ffd6d6;
+  --k-alpha: #fff6c2; --k-beta: #d6f7f7; --k-gamma: #ecc8ec;
   --k-heightA: #ffe6cc; --k-heightB: #d9ffd9; --k-heightC: #ffd9d9;
-  --k-area: #eef5ff; --k-perimeter: #f4f8ff; --k-semiperimeter: #fafcff;
-  --k-inradius: #eaf8ef; --k-incircleDiameter: #f0faf4; --k-incircleCircumference: #f6fcf8; --k-incircleArea: #fbfefc;
-  --k-circumradius: #ffefea; --k-circumcircleDiameter: #fff4f0; --k-circumcircleCircumference: #fff8f5; --k-circumcircleArea: #fffcfa;
+  --k-area: #e6efff; --k-perimeter: #e6efff; --k-semiperimeter: #e6efff;
+  --k-inradius: #dff3e7; --k-incircleDiameter: #dff3e7; --k-incircleCircumference: #dff3e7; --k-incircleArea: #dff3e7;
+  --k-circumradius: #ffe4dc; --k-circumcircleDiameter: #ffe4dc; --k-circumcircleCircumference: #ffe4dc; --k-circumcircleArea: #ffe4dc;
   /* kräftigere Fassung derselben Farbtöne für Striche (Lösungsweg, Ergebnis, Dark Mode) */
   --s-a: #f5a35c; --s-b: #5cd65c; --s-c: #f08a8a;
   --s-alpha: #e2c932; --s-beta: #3fc9c9; --s-gamma: #c27ac2;
@@ -23,26 +24,9 @@
   --tb-suggest-text: #92400e;
 }
 
-/* ---------- Kopfzeile: Sprachwahl ---------- */
-/* „Zuletzt“ erst, wenn es etwas zurückzuholen gibt (.example-picker setzt display: flex und schlägt sonst [hidden]) */
-.recent-picker[hidden] { display: none; }
-/* breit: die Kopfzeile bleibt einzeilig, auch auf Deutsch mit „Zuletzt“ bei 1400 px (die Liste zeigt sonst den
-   längsten Eintrag in voller Breite; die Beispielnamen passen in 255 px) */
-@container app (min-width: 981px) {
-  .recent-picker select { max-width: 110px; }
-  .example-picker select#exampleSelect { max-width: 255px; }
-}
-/* ab 1400 px (mit dem Knopf „▥ Breitbild“): eher bricht der Untertitel um, als dass die Knöpfe in eine zweite Zeile
-   rutschen (bei 1920 px fehlen sonst rund 70 px) */
-@container app (min-width: 1400px) { .brand { flex: 1 1 420px; min-width: 0; } }
-/* 1400–1600 px: Die Knöpfe passen nur ohne die Beschriftungen „Beispiel“ und „Zuletzt“ in eine Zeile (sonst rutscht
-   „◐ Auto“ allein in eine zweite); sie bleiben für Vorleser, die Auswahlen sprechen für sich (Prüfrunde 05.12., TB-19) */
-@container app (min-width: 1400px) and (max-width: 1600px) {
-  .example-picker > span { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
-  .example-picker select#exampleSelect { max-width: 220px; }
-}
-.lang-picker { display: inline-flex; align-items: center; }
-.lang-picker select { padding: 5px 6px; }
+/* ---------- Kopfzeile ----------
+   Aufbau, Menü am Handy, Breitenstufen, DE | EN und Farbschema kommen aus shared/app.css (shared/header.js), wie in
+   StatiCulator, BeamSmith und Fachwerker. TrigoBro hat dieselben Knöpfe wie StatiCulator (ohne „Aus Foto“). */
 
 /* ---------- Eingabekarten ---------- */
 .inputs .card-head h2 { margin-right: auto; }
@@ -50,15 +34,16 @@ table.tb-grid { table-layout: fixed; }
 table.tb-grid td { padding: 3px 4px 3px 0; }
 table.tb-grid td:last-child { padding-right: 0; }
 .tb-cell { gap: 5px; }
-label.cell .tb-sym { min-width: 18px; color: var(--text); font-size: 14px; font-style: italic; font-family: "Cambria Math", "Times New Roman", serif; text-align: right; }
+label.cell .tb-sym { min-width: 18px; color: var(--text); font-size: var(--fs-m); font-style: italic; font-family: "Cambria Math", "Times New Roman", serif; text-align: right; }
 label.cell .tb-sym sub { font-size: 0.72em; }
 label.cell input.tb-in { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; text-overflow: ellipsis; }
 /* passt der Wert nicht ins Feld, kleinere Schrift in zwei Stufen (app.js fitField); erst danach „…“ (Prüfrunde 05.12., TB-13) */
 label.cell input.tb-in.tb-fit-1 { font-size: 88%; }
-label.cell input.tb-in.tb-fit-2 { font-size: 76%; letter-spacing: -0.02em; }
+label.cell input.tb-in.tb-fit-2 { font-size: 11px; letter-spacing: -0.02em; }
 table.tb-circle label.cell .tb-sym { min-width: 20px; }
-.tb-units td { padding-top: 0; }
-.tb-units select { width: 100%; padding: 3px 4px; font-size: 12.5px; }
+/* Prüfrunde 2 (TB2-23): Auswahl bündig unter ihrem Feld (Formelzeichen 18 px + Abstand 5 px) */
+table.tb-grid .tb-units td { padding-top: 0; padding-left: 23px; }
+.tb-units select { width: 100%; padding: 3px 4px; font-size: var(--fs-s); }
 
 /* Hintergrund wie Desktop (geringe Spezifität: .invalid und .warn aus app.css gewinnen) */
 .tb-in[data-c="a"] { background: var(--k-a); }
@@ -94,24 +79,25 @@ select.tb-unit:disabled { opacity: 0.6; }
 .tb-check { display: inline-flex; align-items: center; gap: 6px; color: var(--text); font-size: 12.8px; cursor: pointer; user-select: none; }
 .tb-check input { margin: 0; accent-color: var(--accent); }
 
-/* Karte „Berechnen“: bleibt unten in der Eingabespalte sichtbar */
-.tb-calc { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 8px; box-shadow: 0 -6px 14px -8px rgba(15, 23, 42, 0.22); }
-.tb-calc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
-.tb-calc .issues { margin: 0; }
-.tb-primary { border-color: var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; padding: 7px 18px; }
-.tb-primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000000); border-color: var(--accent); }
-.tb-decimals { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12.5px; }
-.tb-decimals select { padding: 3px 6px; }
+/* Prüfrunde 2 (X-13): Statuszeile über dem Ergebnis – nur ein Hinweis, solange Angaben fehlen (kein Rot); Fehler
+   stehen als ganze Sätze im roten Kasten (.sol-error aus app.css) und noch einmal in der Karte beim Feld */
 .tb-status { margin: 0; font-size: 13px; line-height: 1.4; }
 .tb-status:empty { display: none; }
 .tb-status.is-info { color: var(--muted); }
-.tb-status.is-ok { color: #0f766e; }
 .tb-status.is-hint { color: #8a6100; }
-.tb-status.is-error { color: var(--red); font-weight: 600; }
+.tb-input-error p { margin: 0; }
+.tb-input-error p + p { margin-top: 4px; }
+.tb-goto { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.tb-goto:hover { text-decoration: underline; }
+.tb-field-issues { margin-top: 6px; }
+/* Handy: Kopf mit Hinweis oder Fehler zeigen, auch wenn noch kein Ergebnis darin steht (app.css blendet ihn sonst aus) */
+@media screen { @container app (max-width: 980px) { .result-head.tb-has-status { display: flex !important; } } }
+@media print { #inputStatus, #inputError { display: none !important; } }
+/* veraltet: abgeblendet, mit kurzer Verzögerung (beim Tippen wird nach 350 ms neu gerechnet, das soll nicht flackern) */
+.results :is(#summary, #resultCard, #solutionCard) { transition: opacity 0.12s; }
+.results.tb-stale :is(#summary, #resultCard, #solutionCard) { opacity: 0.42; transition: opacity 0.2s ease 0.45s; }
+.tb-stale-note { margin: 0; color: var(--muted); font-size: 13px; }
 
-@container app (max-width: 980px) {
-  .tb-calc { position: static; box-shadow: none; }
-}
 @container app (max-width: 420px) {
   table.tb-circle, table.tb-circle tbody, table.tb-circle tr { display: block; }
   table.tb-circle tr { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 6px; }
@@ -122,6 +108,7 @@ select.tb-unit:disabled { opacity: 0.6; }
 .tb-note { margin: 0; padding: 8px 11px; border-left: 4px solid #64748b; border-radius: 6px; background: var(--soft); font-size: 13px; }
 .tb-note strong { display: block; margin-bottom: 1px; }
 .tb-note.is-ok { border-left-color: #0f766e; background: #eefaf7; }
+.tb-note.is-inline strong { display: inline; margin: 0; }
 .tb-note.is-bad { border-left-color: #b42318; background: #fff1f0; }
 .tb-note.is-preview { border-left-color: #2563eb; background: var(--accent-soft); }
 .tb-case { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; font-size: 13px; color: var(--muted); }
@@ -136,7 +123,7 @@ select.tb-unit:disabled { opacity: 0.6; }
 .tb-status-card.status-warn { border-left-color: #d28b00; }
 .tb-status-card.status-bad { border-left-color: #b42318; }
 .tb-status-card.status-neutral { border-left-color: #64748b; }
-.tb-status-title { color: var(--muted); font-size: 11.5px; font-weight: 700; }
+.tb-status-title { color: var(--muted); font-size: var(--fs-xs); font-weight: 700; }
 .tb-status-value { font-size: 13px; font-weight: 700; }
 .tb-status-detail { color: var(--muted); font-size: 12px; line-height: 1.35; }
 .tb-more { font-size: 12.8px; }
@@ -145,13 +132,18 @@ select.tb-unit:disabled { opacity: 0.6; }
 
 .tb-solution-switch .d-seg button { padding: 4px 12px; }
 
-.tb-result-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 12px; }
+/* Prüfrunde 2 (TB2-12): --tb-res-min setzt app.js (fitResultGrid) auf die Breite des breitesten Werts */
+.tb-result-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tb-res-min, 190px)), 1fr)); gap: 6px 12px; }
 .tb-result-item { padding: 5px 4px 5px 10px; border-top: 1px solid var(--line); box-shadow: inset 4px 0 0 var(--s, var(--s-neutral)); border-radius: 0 4px 4px 0; min-width: 0; }
 .tb-result-item .tb-label-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-bottom: 1px; color: var(--muted); font-size: 12px; }
-.tb-result-item .tb-value { font-size: 15px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
+.tb-result-item .tb-value { font-size: 15px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; white-space: nowrap; }
 .tb-result-item .tb-value::-webkit-scrollbar { display: none; }
 .tb-result-item.is-text { grid-column: 1 / -1; }
-.tb-result-item .tb-value-text { display: block; padding: 2px 0; font-size: 14px; font-weight: 600; white-space: normal; }
+/* Prüfrunde 2 (TB2-6): am Handy zwei Spalten statt zwanzig Zeilen à 60 px */
+@container app (max-width: 640px) { .tb-result-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; } }
+/* Prüfrunde 2 (TB2-12): passt ein Wert nicht in eine halbe Breite, einspaltig statt Umbruch hinter „=“ (app.js) */
+@container app (max-width: 640px) { .tb-result-grid.tb-res-wide { grid-template-columns: minmax(0, 1fr); } }
+.tb-result-item .tb-value-text { display: block; padding: 2px 0; font-size: var(--fs-m); font-weight: 600; white-space: normal; }
 .tb-kind { margin: 10px 0 4px; font-size: 13.5px; }
 .tb-stack > p { margin: 0; }
 .tb-other { margin-top: 10px; color: var(--muted); font-size: 12.8px; }
@@ -168,7 +160,7 @@ select.tb-unit:disabled { opacity: 0.6; }
 .tb-empty { margin: 4px 0; color: var(--muted); font-size: 13px; }
 .tb-given { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px 12px; margin: 2px 0 10px; }
 .tb-given-item { padding: 4px 4px 4px 10px; border-top: 1px solid var(--line); box-shadow: inset 4px 0 0 var(--s, var(--s-neutral)); border-radius: 0 4px 4px 0; }
-.tb-given-label { display: block; color: var(--muted); font-size: 11.5px; }
+.tb-given-label { display: block; color: var(--muted); font-size: var(--fs-xs); }
 .tb-given-value { display: block; font-size: 13.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tb-given-title { margin: 4px 0 6px; font-size: 13.5px; font-weight: 600; }
 /* Prüfungsmodus: nur Formeln mit Zahlen und Ergebnisse, ohne die allgemeine Formel */
@@ -193,31 +185,50 @@ html[data-sol-mode="exam"] .tb-pre, html[data-sol-mode="exam"] .tb-section.tb-ra
 html[data-sol-mode="exam"] .tb-round-note { display: none; }
 /* „Warum?“-Boxen (Stufe „Erklärt“, js/explain.js): Indizes wie h_a ohne grösseren Zeilenabstand */
 .why p :is(sub, sup) { line-height: 0; }
+/* Prüfrunde 2 (TB2-8): ruhiger – fast jeder Schritt hat eine Box; ohne gelbe Fläche, nur der Strich, Text gedämpft */
+#solution .why { border: 0; border-left: 3px solid #f59e0b; border-radius: 0; background: transparent; }
+#solution .why summary, #solution .why p { color: var(--muted); }
+/* Zusatzwerte (Umfang bis Kreisflächen) unter einer Zwischenüberschrift */
+.tb-derived-head { margin: 14px 0 4px; color: var(--muted); font-size: 13px; font-weight: 650; }
+/* Prüfrunde 2 (TB2-8): Ergebnis in der Einsetzzeile doppelt unterstrichen – sichtbar in „Prüfung“ und im Druck; dort
+   fehlt dafür die grüne Ergebniszeile darunter (sonst stünde es zweimal untereinander) */
+@media screen { html:not([data-sol-mode="exam"]) .tb-eq-final .katex .underline-line { border-bottom-color: transparent; } }
+html[data-sol-mode="exam"] .sol-body .tb-res-dup { display: none !important; }
 
 /* ---------- Skizze ---------- */
 .tb-figure-tools { margin: 0; }
-.tb-seg { display: inline-flex; align-items: center; }
-.tb-seg button:first-child { border-radius: 8px 0 0 8px; }
-.tb-seg button:last-child { margin-left: -1px; border-radius: 0 8px 8px 0; }
+/* Prüfrunde 2 (TB2-11): ein Mass in der Skizzenleiste – Knöpfe, Schriftwert, „Ansicht“ und „Bild speichern“ gleich hoch
+   wie die kleinen Knöpfe der anderen Apps (--ctl-h-s aus shared/app.css), am Handy die gemeinsame Tipphöhe
+   (--ctl-h-touch, TB2-24); der Schriftwert füllt die Höhe der Knöpfe daneben */
+.tb-figure-tools { --tb-tool-h: var(--ctl-h-s); }
+.tb-figure-tools :is(button.small, .tb-seg-value, .view-menu > summary) { box-sizing: border-box; height: var(--tb-tool-h); min-height: var(--tb-tool-h); }
+@container app (max-width: 980px) { .tb-figure-tools { --tb-tool-h: var(--ctl-h-touch); } }
+.tb-seg { display: inline-flex; align-items: stretch; }
+.tb-seg button:first-child { border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
+.tb-seg button:last-child { margin-left: -1px; border-radius: 0 var(--r-ctl) var(--r-ctl) 0; }
 .tb-seg button + button { margin-left: -1px; }
 .tb-seg-value { display: inline-flex; align-items: center; justify-content: center; min-width: 30px; height: 100%; padding: 3px 4px; margin-left: -1px; border: 1px solid var(--line); background: var(--card); color: var(--text); font-size: 12px; font-variant-numeric: tabular-nums; }
 .tb-seg-value + button { margin-left: -1px; }
-.tb-figure { position: relative; min-height: 220px; touch-action: none; cursor: grab; user-select: none; -webkit-user-select: none; border-radius: 8px; }
+/* Prüfrunde 2 (TB2-1): ein Finger scrollt die Seite, zwei Finger verschieben und zoomen die Skizze */
+.tb-figure { position: relative; min-height: 120px; touch-action: pan-x pan-y; cursor: grab; user-select: none; -webkit-user-select: none; border-radius: 8px; }
 .tb-figure.is-dragging { cursor: grabbing; }
 .tb-figure .tb-empty { padding: 60px 10px; text-align: center; }
 @media print { .tb-figure { min-height: 0; } }
 
 /* ---------- Winkelumrechner ---------- */
-.tb-conv { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1.2fr); align-items: center; gap: 8px; }
+/* Prüfrunde 2 (TB2-19): Einheiten breiter als die Zahlenfelder, damit „Gon, Neuminute, Neusekunde“ ganz zu lesen ist */
+.tb-conv { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr) auto minmax(0, 1.5fr) minmax(0, 1fr); align-items: center; gap: 8px; }
 #converterOutput { font-weight: 600; }
 .tb-conv input[type="text"] { width: 100%; }
 .tb-conv select { width: 100%; }
+/* Prüfrunde 2 (TB2-19): Ausgabe als Ergebnis, nicht als zweites Eingabefeld */
+.tb-conv input.tb-conv-result { border-color: transparent; background: var(--soft); font-weight: 700; }
 .tb-conv-arrow { color: var(--muted); font-weight: 700; }
 .tb-conv-out { margin: 10px 0 4px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .tb-conv-out .from { color: var(--muted); font-size: 13px; }
 .tb-conv-out .arrow { color: var(--muted); font-weight: 700; }
 .tb-conv-out .to { font-size: 18px; font-weight: 700; }
-.tb-conv-notes { display: grid; gap: 3px; margin: 0 0 6px; color: var(--muted); font-size: 12.5px; }
+.tb-conv-notes { display: grid; gap: 3px; margin: 0 0 6px; color: var(--muted); font-size: var(--fs-s); }
 @container app (max-width: 640px) {
   .tb-conv { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
   .tb-conv input[type="text"] { grid-column: 1 / -1; }
@@ -298,19 +309,17 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   html[data-theme="dark"] input[type="text"].tb-in.invalid { background: #3a1d1d; }
   html[data-theme="dark"] input[type="text"].tb-in.warn { background: #33290f; }
   html[data-theme="dark"] input[type="text"].tb-in.suggest { border-color: #a07c10; }
-  html[data-theme="dark"] .tb-status.is-ok { color: #2dd4bf; }
   html[data-theme="dark"] .tb-status.is-hint { color: #fbbf24; }
-  html[data-theme="dark"] .tb-primary { border-color: var(--accent); background: var(--accent); color: #0f141b; }
-  html[data-theme="dark"] .tb-primary:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 85%, #ffffff); }
   html[data-theme="dark"] .tb-note.is-ok { background: #10261f; }
   html[data-theme="dark"] .tb-note.is-bad { background: #3a1d1d; }
   html[data-theme="dark"] .tb-warning { background: #33290f; color: #fde68a; }
   html[data-theme="dark"] .tb-advice { background: #131f36; color: #bfdbfe; }
+  html[data-theme="dark"] #solution .why { background: transparent; border-left-color: #fbbf24; }
+  html[data-theme="dark"] #solution .why summary { color: var(--muted); }
   html[data-theme="dark"] .tb-badge.source-given { background: #10261f; color: #5eead4; }
   html[data-theme="dark"] .tb-badge.source-calculated { background: #131f36; color: #93c5fd; }
   html[data-theme="dark"] .tb-badge.source-derived { background: #1f2732; color: #a3b0c2; }
   html[data-theme="dark"] .tb-badge.source-normalized { background: #2a2410; color: #fcd34d; }
-  html[data-theme="dark"] .tb-calc { box-shadow: 0 -6px 14px -8px rgba(0, 0, 0, 0.6); }
 }
 
 /* ---------- Ausdruck ---------- */
@@ -334,10 +343,60 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   .tb-print-figure svg { display: block; width: 100%; max-width: 15cm; height: auto; margin: 0 auto; }
   /* „Warum?“-Boxen stehen schon bei der ersten Lösung; bei der zweiten nur der Rechenweg */
   [data-section="other"] .why { display: none; }
-  /* Zusatzwerte (Umfang bis Kreisflächen) zweispaltig, der gleiche Satz nur beim ersten */
+  /* Zusatzwerte (Umfang bis Kreisflächen) zweispaltig, die Zwischenüberschrift bei ihnen */
   .tb-derived { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 18px; }
-  .tb-derived .sol-derived:not(:first-child) .sol-note { display: none; }
+  .tb-derived-head { break-after: avoid; }
+  /* Prüfrunde 2 (TB2-8): Ergebnis nach seiner Herleitung – in der Einsetzzeile unterstrichen, nicht vorab in grün */
+  .sol-step:has(.sol-in-key.tb-res-dup) > .sol-key { display: none !important; }
+  .sol-body .tb-res-dup { display: none !important; }
   .tb-derived .sol-step { min-width: 0; }
   .tb-derived { border-bottom: 1px solid var(--line); }
   .tb-derived .sol-step:last-of-type { border-bottom: none; }
+  /* Prüfrunde 2 (TB2-15): Teilüberschrift nie allein unten auf der Seite, „Dreiecksart“ (drei Zeilen) als Ganzes; die
+     Skizze höchstens 85 mm hoch, dann passt das Ergebnis noch auf Seite 1 */
+  h3.sol-part { break-after: avoid; }
+  [data-section="classification"] { break-inside: avoid; }
+  #figure > svg { width: auto; max-width: 100%; height: auto; max-height: 85mm; margin: 0 auto; }
+  /* Ergebnis vierspaltig und enger, damit es mit der Skizze auf Seite 1 passt (lange Werte: weniger Spalten, app.js) */
+  .tb-result-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--tb-res-min, 150px)), 1fr)); gap: 2px 10px; }
+  .tb-result-item { padding-block: 3px; }
+  /* ohne Dreieck (leer oder „Nicht lösbar“) keine leere Skizze im Ausdruck – die Meldung steht oben */
+  #figureCard:has(#figure > svg:not([data-status="ok"])) { display: none !important; }
+}
+
+/* Prüfrunde 2 (X-21): Bedienhinweise als kurze Liste Maus · Tastatur · Handy (wie BeamSmith Web); Maus und Tastatur
+   nicht am Handy, Handy nur mit Touch */
+.drag-help .help-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 6px 20px; margin: 6px 0 2px; }
+.drag-help .help-title { margin: 0 0 2px; font-size: var(--fs-s); font-weight: 600; color: var(--text); }
+.drag-help ul { margin: 0; padding-left: 18px; }
+.drag-help li { margin: 1px 0; }
+@media (hover: none) and (pointer: coarse) { .drag-help .help-mouse, .drag-help .help-keys { display: none; } }
+@media not all and (any-pointer: coarse) { .drag-help .help-touch { display: none; } }
+
+/* Prüfrunde 2: „Eigene Lösung prüfen“ (js/self-check.js mit shared/self-check.js, Aussehen aus shared/app.css) – offen und noch nicht geprüft:
+   Ergebnis unscharf (der Lösungsweg schon über shared/app.css), grau ergänzte Felder leer, Werte in der Skizze weg */
+.self-check-name i { font-family: "Cambria Math", "Times New Roman", serif; }
+#resultCard .self-check { margin-top: 2px; }
+@media screen {
+  html.sc-cover #result { filter: blur(7px); pointer-events: none; user-select: none; }
+  html.sc-cover .tb-in.auto { color: transparent !important; }
+  html.sc-cover #figure .tri-labels { visibility: hidden; }
+}
+
+/* Prüfrunde 2 (TB2-24): Tippziele am Handy in der gemeinsamen Höhe (--ctl-h-touch, wie shared/app.css für Kontrollkästchen
+   und aufklappbare Zeilen) – Kontrollkästchen „Nur Seiten/Winkel“, aufklappbare Zeilen im Ergebnis und im Lösungsweg
+   grösser, ohne die Zeile höher zu machen */
+@container app (max-width: 980px) {
+  #coreLabel { display: inline-flex; align-items: center; min-height: var(--ctl-h-touch); }
+  #selfCheck > summary { padding-block: 11px; }
+  :is(.tb-more, .tb-section) > summary { padding-block: 11px; margin-block: -11px; }
+  .tb-more[open] > summary { margin-bottom: -3px; }
+  .tb-section[open] > summary { margin-bottom: -7px; }
+}
+
+/* Prüfrunde 2 (TB2-25): Kontrastdesign (erzwungene Farben) – gewählte Lösung (aria-checked) und Fehlerfelder regelt
+   shared/app.css für alle Apps; hier nur die Skizze: Sie behält ihre Farben auf ihrem Grund (die Feldarten erkennt man an
+   Formelzeichen und Kursivschrift, nicht nur an der Farbe) */
+@media (forced-colors: active) {
+  .tb-figure { forced-color-adjust: none; background: var(--card); }
 }

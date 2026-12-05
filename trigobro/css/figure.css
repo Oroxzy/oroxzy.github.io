@@ -9,6 +9,12 @@
   --tri-muted: var(--muted, #526071);
   --tri-halo: var(--card, #ffffff);
   --tri-height: #4472c4;
+  /* Prüfrunde 2 (TB2-9): Höhen in der Farbe ihrer Seite, je Kreis eine Farbe für Linie, Radius und „r“/„R“ */
+  --tri-height-a: #d97a1f;
+  --tri-height-b: #2f9e44;
+  --tri-height-c: #d64550;
+  --tri-incircle: #3f9d63;
+  --tri-circumcircle: #d9694b;
   --tri-bounds: #808080;
   --tri-extension: #94a3b8;
   --tri-watermark: #cdcdcd;
@@ -18,7 +24,8 @@
   max-width: 100%;
   overflow: hidden;
   cursor: grab;
-  touch-action: none;
+  /* Prüfrunde 2 (TB2-1): ein Finger scrollt die Seite; verschoben und gezoomt wird mit zwei Fingern (figure.js) */
+  touch-action: pan-x pan-y;
   -webkit-user-select: none;
   user-select: none;
   -webkit-touch-callout: none;
@@ -28,12 +35,12 @@
 .tri-dragging, .tri-dragging .tri-figure, .tri-dragging .tri-figure * { cursor: grabbing !important; }
 
 /* Badge-, Bogen- und Kreisfarben (Desktop; Rand = 80 % der Füllung) */
-.tri-figure .c-a { --tri-bg: #ffcc99; --tri-bd: #cca37a; }
-.tri-figure .c-b { --tri-bg: #c0ffc0; --tri-bd: #99cc99; }
-.tri-figure .c-c { --tri-bg: #ffcccc; --tri-bd: #cca3a3; }
-.tri-figure .c-alpha { --tri-bg: #fffacd; --tri-bd: #ccc8a4; }
-.tri-figure .c-beta { --tri-bg: #e0ffff; --tri-bd: #b3cccc; }
-.tri-figure .c-gamma { --tri-bg: #dda0dd; --tri-bd: #b080b0; }
+.tri-figure .c-a { --tri-bg: #ffdcb8; --tri-bd: #ccb093; }
+.tri-figure .c-b { --tri-bg: #cdf7cd; --tri-bd: #a4c5a4; }
+.tri-figure .c-c { --tri-bg: #ffd6d6; --tri-bd: #ccabab; }
+.tri-figure .c-alpha { --tri-bg: #fff6c2; --tri-bd: #ccc49b; }
+.tri-figure .c-beta { --tri-bg: #d6f7f7; --tri-bd: #abc5c5; }
+.tri-figure .c-gamma { --tri-bg: #ecc8ec; --tri-bd: #bca0bc; }
 .tri-figure .c-heightA { --tri-bg: #ffe6cc; --tri-bd: #ccb8a3; }
 .tri-figure .c-heightB { --tri-bg: #d9ffd9; --tri-bd: #adccad; }
 .tri-figure .c-heightC { --tri-bg: #ffd9d9; --tri-bd: #ccadad; }
@@ -57,11 +64,18 @@
 .tri-figure .tri-area.is-filled { fill: var(--tri-bg); }
 .tri-figure .tri-arc, .tri-figure .tri-badge-bg { fill: var(--tri-bg); stroke: var(--tri-bd); }
 .tri-figure .tri-arc-dot { fill: var(--tri-bd); }
-.tri-figure .tri-circle-line, .tri-figure .tri-radius-line { stroke: var(--tri-bd); }
-.tri-figure .tri-radius-head, .tri-figure .tri-center { fill: var(--tri-bd); stroke: var(--tri-bd); }
-.tri-figure .tri-center { stroke: none; }
+.tri-figure .k-incircle { --tri-circle: var(--tri-incircle); }
+.tri-figure .k-circumcircle { --tri-circle: var(--tri-circumcircle); }
+.tri-figure .tri-circle-line, .tri-figure .tri-radius-line { stroke: var(--tri-circle); }
+.tri-figure .tri-center { fill: var(--tri-circle); stroke: none; }
+.tri-figure .tri-radius-label text { fill: var(--tri-circle); stroke: var(--tri-halo); }
+.tri-figure .k-heightA { --tri-height: var(--tri-height-a); }
+.tri-figure .k-heightB { --tri-height: var(--tri-height-b); }
+.tri-figure .k-heightC { --tri-height: var(--tri-height-c); }
 .tri-figure .tri-height-line, .tri-figure .tri-right-angle { stroke: var(--tri-height); }
 .tri-figure .tri-foot { fill: var(--tri-height); }
+.tri-figure .tri-leader { stroke: var(--tri-bd); }
+.tri-figure .tri-circle-cut { fill: var(--tri-muted); }
 .tri-figure .tri-extension { stroke: var(--tri-extension); }
 .tri-figure .tri-badge-text { fill: var(--tri-text); }
 .tri-figure .tri-vertex text { fill: var(--tri-text); stroke: var(--tri-halo); }
@@ -70,6 +84,11 @@
 @media screen {
   html[data-theme="dark"] .tri-figure {
     --tri-height: #7aa2e8;
+    --tri-height-a: #f0a35c;
+    --tri-height-b: #6fcf7f;
+    --tri-height-c: #f08a8f;
+    --tri-incircle: #6fcb93;
+    --tri-circumcircle: #f39c84;
     --tri-bounds: #94a3b8;
     --tri-extension: #64748b;
     --tri-watermark: #64748b;
@@ -99,5 +118,6 @@
 @media print {
   .tri-figure { cursor: default; }
   .tri-figure .is-dim { opacity: 1 !important; }
-  .tri-figure .tri-hint-position { display: none; }
+  /* Prüfrunde 2 (TB2-4): Bedienhinweise nie drucken */
+  .tri-figure .tri-hint-position, .tri-figure .tri-hint-controls { display: none; }
 }

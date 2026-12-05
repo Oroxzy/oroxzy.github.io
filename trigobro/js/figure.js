@@ -83,10 +83,11 @@ export const COLORS = {
 };
 
 // Badge-Farben wie im Desktop (DrawSideLabels, DrawAngleLabels, DrawHeightLabels, SupplementBadgeColor) und wie die
-// theme-*-Klassen im Lösungsweg; der Rand ist 80 % davon (BadgeBorderColor).
+// theme-*-Klassen im Lösungsweg; der Rand ist 80 % davon (BadgeBorderColor). Nur Web (Prüfrunde 2, TB2-23): a … γ
+// gleich hell wie die Eingabefelder (dort --k-*), dieselben Farbtöne.
 export const BADGE_COLORS = {
-  a: '#ffcc99', b: '#c0ffc0', c: '#ffcccc',
-  alpha: '#fffacd', beta: '#e0ffff', gamma: '#dda0dd',
+  a: '#ffdcb8', b: '#cdf7cd', c: '#ffd6d6',
+  alpha: '#fff6c2', beta: '#d6f7f7', gamma: '#ecc8ec',
   heightA: '#ffe6cc', heightB: '#d9ffd9', heightC: '#ffd9d9',
   area: '#eef5ff', perimeter: '#f4f8ff', semiperimeter: '#fafcff',
   incircle: '#eaf8ef', incircleDiameter: '#f0faf4', incircleCircumference: '#f6fcf8', incircleArea: '#fbfefc',
@@ -112,6 +113,14 @@ const DIM_LABEL = 0.45;
 // Grundabstand der Eckbeschriftung (A, B, C) von der Ecke
 const DIM_OFFSET = 18;
 
+// Umkreis einpassen nur, solange das Dreieck mindestens so gross bleibt (Anteil am Massstab ohne Kreis, TB2-5)
+const CIRCLE_FIT_MIN = 0.85;
+
+// Nur Web (Prüfrunde 2, TB2-9): Höhen in der Farbe ihrer Seite (kräftiger als die Badges, damit die gestrichelte
+// Linie auf Weiss sichtbar bleibt); Kreise und Radien in einer Farbe je Kreis
+export const HEIGHT_COLORS = { heightA: '#d97a1f', heightB: '#2f9e44', heightC: '#d64550' };
+export const CIRCLE_COLORS = { incircle: '#3f9d63', circumcircle: '#d9694b' };
+
 // ---------- Texte ----------
 
 // Standardtexte (Sprache aus i18n.js); die App kann jeden über state.texts ersetzen.
@@ -126,11 +135,21 @@ export function defaultTexts() {
       'No triangle yet. Enter three matching values, e.g. three sides, two sides and an angle, or one side and two angles.',
     ),
     controls: text(
-      'Ziehen: verschieben · Mausrad: zoomen · Shift + Mausrad: Schriftgrösse · Doppelklick: spiegeln · Strg + Doppelklick: zurücksetzen',
-      'Drag: move · Wheel: zoom · Shift + wheel: font size · Double-click: mirror · Ctrl + double-click: reset',
+      'Ziehen: verschieben · Mausrad: zoomen · Shift + Mausrad: Schriftgrösse · Doppelklick: spiegeln · Strg + Doppelklick: einpassen',
+      'Drag: move · Wheel: zoom · Shift + wheel: font size · Double-click: mirror · Ctrl + double-click: fit',
     ),
+    // Nur Web (Prüfrunde 2, TB2-24): auf Geräten ohne Maus (die App wählt den Text)
+    controlsTouch: text(
+      'Zwei Finger: verschieben und zoomen · Doppeltipp: spiegeln · Knöpfe oben: drehen, Schrift',
+      'Two fingers: move and zoom · Double-tap: mirror · Buttons above: rotate, font size',
+    ),
+    // Nur Web (Prüfrunde 2, TB2-4): Text bei „Nicht lösbar“ statt des leeren Hinweises
+    failure: text('Kein Dreieck möglich – siehe Meldung oben.', 'No triangle possible – see the message above.'),
+    // Nur Web (Prüfrunde 2, TB2-5): Umkreis passt nicht ganz in die Fläche
+    circleCut: text('Umkreis angeschnitten', 'Circumcircle cut off'),
     aria: text('Dreiecksskizze', 'Triangle sketch'),
-    rotation: 'Rotation',
+    position: text('Lage', 'Position'),
+    rotation: text('Drehung', 'Rotation'),
   };
 }
 
@@ -155,6 +174,25 @@ export function zoomAt(view, factor, x, y) {
   const ax = Number.isFinite(x) ? x : width / 2;
   const ay = Number.isFinite(y) ? y : height / 2;
   return { zoom: next, offsetX: (ax - width / 2) * (1 - f) + f * offsetX, offsetY: (ay - height / 2) * (1 - f) + f * offsetY };
+}
+
+// Nur Web (Prüfrunde 2, TB2-1): Verschieben begrenzen, sodass mindestens ein Drittel des Dreiecks (bzw. der Fläche,
+// wenn das Dreieck grösser ist) in der Fläche bleibt. state wie renderTriangleSvg → { offsetX, offsetY } (ohne
+// gültige Lage unverändert).
+export function clampOffset(state) {
+  const s = state && typeof state === 'object' ? state : {};
+  const offsetX = Number.isFinite(s.offsetX) ? s.offsetX : 0;
+  const offsetY = Number.isFinite(s.offsetY) ? s.offsetY : 0;
+  const layout = computeTriangleLayout({ ...s, offsetX: 0, offsetY: 0 });
+  if (!layout.ok) return { offsetX, offsetY };
+  const points = [layout.A, layout.B, layout.C];
+  const range = (axis, size, value) => {
+    const low = Math.min(...points.map((p) => p[axis]));
+    const high = Math.max(...points.map((p) => p[axis]));
+    const keep = Math.min(Math.max(high - low, 1), size) / 3;
+    return Math.max(keep - high, Math.min(size - keep - low, value));
+  };
+  return { offsetX: range('x', layout.width, offsetX), offsetY: range('y', layout.height, offsetY) };
 }
 
 // Shift + Mausrad: Schriftgrösse der Beschriftungen 10 … 30 (MainWindow.MouseWheel).
@@ -360,11 +398,15 @@ function normalizeState(input) {
     hoverKey: canvasHoverKey(hoverRaw),
     sourceName: given(s.hoverSourceName) ? String(s.hoverSourceName).trim() : '',
     units: { alpha: unitOf('alpha'), beta: unitOf('beta'), gamma: unitOf('gamma') },
-    watermark: s.watermarkText === undefined || s.watermarkText === null ? 'TrigoBro' : String(s.watermarkText),
+    // Nur Web (Prüfrunde 2, TB2-10): ohne Wasserzeichen, ausser es wird ausdrücklich verlangt
+    watermark: s.watermarkText === undefined || s.watermarkText === null ? '' : String(s.watermarkText),
+    // Nur Web (Prüfrunde 2, TB2-4): „Nicht lösbar“ – eigener Text statt „Noch kein Dreieck …“
+    failure: !!s.failure,
     texts: { ...defaultTexts(), ...(s.texts && typeof s.texts === 'object' ? s.texts : {}) },
     // wie ShowCanvasHelpers, ShowCanvasHints, ShowCircleHelpers; showConstruction null = Desktop (nur die
-    // überfahrene Höhe), true = alle drei Höhen, false = keine
-    showHelpers: flag(s.showHelpers, !coreOnly),
+    // überfahrene Höhe), true = alle drei Höhen, false = keine. Nur Web (Prüfrunde 2, TB2-9): der Hilfsrahmen
+    // (showHelpers) ist ohne Angabe aus – ein Rechteck ohne erkennbare Bedeutung.
+    showHelpers: flag(s.showHelpers, false),
     showHints: flag(s.showHints, false),
     showCircles: flag(s.showCircles, !coreOnly),
     showConstruction: typeof s.showConstruction === 'boolean' ? s.showConstruction : null,
@@ -400,14 +442,14 @@ function positive(value) {
 }
 
 // Umriss von Dreieck und Umkreis im ungedrehten Massstab 1 (B = (0, 0), C = (a, 0), A oben, y nach unten wie im SVG);
-// null, wenn der Umkreis mehr als doppelt so gross ist wie die längste Seite oder nicht bestimmbar (TB-9)
+// null, wenn der Umkreis nicht bestimmbar ist (TB-9)
 function circumcircleBox(a, c, beta, longest) {
   const ax = c * Math.cos(beta);
   const ay = -c * Math.sin(beta);
   if (!finite(ax, ay) || Math.abs(ay) < 1e-12 * longest) return null;
   const oy = ((ax - a / 2) ** 2 + ay ** 2 - (a * a) / 4) / (2 * ay);
   const radius = Math.hypot(a / 2, oy);
-  if (!finite(oy, radius) || radius > longest * 1.0001) return null;
+  if (!finite(oy, radius)) return null;
   return {
     minX: Math.min(0, ax, a / 2 - radius),
     maxX: Math.max(a, ax, a / 2 + radius),
@@ -444,13 +486,18 @@ function layoutFor(st, W, H) {
   const maxHeight = H - 2 * margin;
   if (maxWidth <= 0 || maxHeight <= 0) return fail('small');
   const longest = Math.max(aOrig, bOrig, cOrig);
-  // Nur Web (Prüfrunde 05.12., TB-9): Mit „In- und Umkreis“ passt die Skizze auch den Umkreis ein, solange er
-  // höchstens doppelt so gross ist wie die längste Seite (bis 150° beim grössten Winkel). Das Dreieck wird dafür nie
-  // grösser als nach Desktop-Massstab, nur kleiner und auf die Mitte von Dreieck und Kreis gesetzt. Bei noch
-  // stumpferen Dreiecken bliebe vom Dreieck kaum etwas übrig; dort bleibt es wie in der Desktop-App beim Bogen.
-  const fitCircle = st.showCircles ? circumcircleBox(aOrig, cOrig, beta, longest) : null;
+  // Nur Web (Prüfrunde 05.12., TB-9): Mit „In- und Umkreis“ passt die Skizze auch den Umkreis ein. Das Dreieck wird
+  // dafür nie grösser als nach Desktop-Massstab, nur kleiner und auf die Mitte von Dreieck und Kreis gesetzt.
+  // Prüfrunde 2 (TB2-5): Das Dreieck ist die Hauptsache. Der Umkreis wird nur eingepasst, solange das Dreieck dabei
+  // höchstens 15 % kleiner wird als ohne Kreis (Verhältnis ≈ sin des grössten Winkels, also bis etwa 122°);
+  // stumpfere Dreiecke behalten den Desktop-Massstab, der Kreis wird angeschnitten (Vermerk unten rechts).
   let fitScale = Math.min(maxWidth / longest, maxHeight / longest);
-  if (fitCircle) fitScale = Math.min(fitScale, maxWidth / (fitCircle.maxX - fitCircle.minX), maxHeight / (fitCircle.maxY - fitCircle.minY));
+  let fitCircle = st.showCircles ? circumcircleBox(aOrig, cOrig, beta, longest) : null;
+  if (fitCircle) {
+    const circleScale = Math.min(fitScale, maxWidth / (fitCircle.maxX - fitCircle.minX), maxHeight / (fitCircle.maxY - fitCircle.minY));
+    if (circleScale >= CIRCLE_FIT_MIN * fitScale) fitScale = circleScale;
+    else fitCircle = null;
+  }
   const scale = fitScale * st.zoom;
   if (!Number.isFinite(scale) || scale <= 0) return fail('scale');
   const a = aOrig * scale;
@@ -547,7 +594,7 @@ function layoutFor(st, W, H) {
 
   return {
     ok: true, width: W, height: H, scale, aOrig, bOrig, cOrig, alpha, beta, gamma, values,
-    pre, A, B, C, centroid, rot, bounds, incircle, circumcircle,
+    pre, A, B, C, centroid, rot, bounds, incircle, circumcircle, circleFitted: !!fitCircle,
   };
 }
 
@@ -632,25 +679,6 @@ function createPlacer(W, H) {
 
 // ---------- Zeichenteile ----------
 
-// Pfeil wie in der Technischen Zeichnung (StatiCulator arrowHeadPath): schlankes, gefülltes Dreieck.
-function arrowHeadPath(x, y, angle, head = 7) {
-  const half = head * 0.36;
-  const bx = x - head * Math.cos(angle);
-  const by = y - head * Math.sin(angle);
-  const px = -Math.sin(angle) * half;
-  const py = Math.cos(angle) * half;
-  return `M${r(x)},${r(y)} L${r(bx + px)},${r(by + py)} L${r(bx - px)},${r(by - py)} Z`;
-}
-
-function arrowSvg(from, to, color, width = 1, head = 7, attrs = '') {
-  const length = dist(from, to);
-  if (!(length > head + 1)) return '';
-  const angle = Math.atan2(to.y - from.y, to.x - from.x);
-  const end = pt(to.x - (head - 0.5) * Math.cos(angle), to.y - (head - 0.5) * Math.sin(angle));
-  return `<line class="tri-radius-line"${attrs} ${lineAttrs(from, end)} stroke="${color}" stroke-width="${r(width * 10) / 10}" stroke-linecap="butt"${crisp(from, end)}/>`
-    + `<path class="tri-radius-head" d="${arrowHeadPath(to.x, to.y, angle, head)}" fill="${color}" stroke="${color}" stroke-width="0.5" stroke-linejoin="miter"/>`;
-}
-
 // Lage einer Seite p–q für ihre Beschriftung: Richtung, Normale nach aussen (vom Gegenpunkt weg) und Mitte.
 function sideGeometry(p, q, opposite) {
   const length = dist(p, q);
@@ -685,12 +713,12 @@ function watermarkSvg(st, W, H) {
   return `<g class="tri-watermark" transform="translate(${r(W / 2)} ${r(H / 2)}) rotate(45)" fill="${COLORS.watermark}" fill-opacity="0.09" font-size="12" pointer-events="none" aria-hidden="true">${items.join('')}</g>`;
 }
 
-// Hinweis ohne Lösung (in der Mitte) und die Bedienung darunter.
+// Hinweis ohne Lösung (in der Mitte) und die Bedienung darunter; bei „Nicht lösbar“ nur der Verweis auf die Meldung.
 function emptyHintSvg(st, W, H) {
   const maxWidth = Math.max(80, W - 48);
   const lines = [];
-  for (const paragraph of String(st.texts.empty || '').split('\n')) lines.push(...wrapText(paragraph, 13, maxWidth));
-  const controls = st.texts.controls ? wrapText(String(st.texts.controls), 11.5, maxWidth) : [];
+  for (const paragraph of String((st.failure ? st.texts.failure : st.texts.empty) || '').split('\n')) lines.push(...wrapText(paragraph, 13, maxWidth));
+  const controls = st.texts.controls && !st.failure ? wrapText(String(st.texts.controls), 11.5, maxWidth) : [];
   if (!lines.length && !controls.length) return '';
   const total = lines.length * 19 + (controls.length ? 10 + controls.length * 16 : 0);
   let y = H / 2 - total / 2 + 13;
@@ -707,9 +735,9 @@ function emptyHintSvg(st, W, H) {
   return `<g class="tri-hint" pointer-events="none">${parts.join('')}</g>`;
 }
 
-const formatFixed2 = (value) => {
-  const text2 = (Math.round(value * 100) / 100).toFixed(2);
-  return text2 === '-0.00' ? '0.00' : text2;
+const formatWhole = (value) => {
+  const whole = Math.round(Number(value) || 0);
+  return whole === 0 ? '0' : String(whole).replace('-', '−');
 };
 
 // ---------- Skizze ----------
@@ -725,7 +753,7 @@ export function renderTriangleSvg(state) {
   const layout = layoutFor(st, W, H);
   if (!layout.ok) {
     const front = layout.reason === 'empty' ? emptyHintSvg(st, W, H) : '';
-    return svgRoot(st, W, H, layout.reason === 'empty' ? 'empty' : 'invalid', false, back.join('') + front);
+    return svgRoot(st, W, H, layout.reason === 'empty' ? (st.failure ? 'failure' : 'empty') : 'invalid', false, back.join('') + front);
   }
 
   const { A, B, C, values } = layout;
@@ -754,27 +782,37 @@ export function renderTriangleSvg(state) {
   const areaFilled = !st.coreOnly && st.hoverKey === 'area';
   shapes.push(`<polygon class="tri-area c-area${stateClass('area')}${areaFilled ? ' is-filled' : ''}" data-key="area" points="${xy(A)} ${xy(B)} ${xy(C)}" fill="${areaFilled ? BADGE_COLORS.area : 'transparent'}"${areaFilled ? ' fill-opacity="0.8"' : ''} stroke="none"/>`);
 
-  // Kreise (DrawCircles): gestrichelt, Radius als Masspfeil vom Mittelpunkt, Mittelpunkt als Punkt
+  // Kreise (DrawCircles): gestrichelt, Radius als Strich vom Mittelpunkt, Mittelpunkt als Punkt. Nur Web (Prüfrunde 2,
+  // TB2-9): eine Farbe je Kreis (hell wie dunkel), beide Radien ohne Pfeilspitze und klein mit „r“ bzw. „R“ beschriftet
+  // (die Beschriftung folgt unten mit den anderen, damit sie ihnen ausweicht)
   const maxCircle = 20 * Math.max(W, H);
-  const circleSvg = (key, radiusKey, circle, radius, radiusEnd) => {
+  const radiusLabels = [];
+  let circleCut = false;
+  const circleSvg = (key, radiusKey, circle, radius, radiusEnd, name) => {
     const variant = colorVariant(st, key);
-    const color = borderColor(BADGE_COLORS[variant]);
+    const color = CIRCLE_COLORS[key];
     const width = pen(key, 1, 2.5);
     const center = pt(circle.x, circle.y);
     const parts = [`<circle class="tri-circle-line" cx="${r(center.x)}" cy="${r(center.y)}" r="${r(radius)}" fill="none" stroke="${color}" stroke-width="${r(width * 10) / 10}" stroke-dasharray="8 4"/>`];
-    const arrow = arrowSvg(center, radiusEnd, color, Math.max(0.8, width * 0.8), 7);
-    if (arrow) parts.push(`<g class="tri-radius" data-key="${radiusKey}">${arrow}</g>`);
+    const length = dist(center, radiusEnd);
+    if (length > 4) {
+      parts.push(`<g class="tri-radius" data-key="${radiusKey}"><line class="tri-radius-line" ${lineAttrs(center, radiusEnd)} stroke="${color}" stroke-width="${r(Math.max(0.8, width * 0.8) * 10) / 10}" stroke-linecap="butt"${crisp(center, radiusEnd)}/></g>`);
+      if (length > 18) radiusLabels.push({ key, radiusKey, name, center, end: radiusEnd });
+    }
     parts.push(`<circle class="tri-center" cx="${r(center.x)}" cy="${r(center.y)}" r="2" fill="${color}"/>`);
     shapes.push(`<g class="tri-circle k-${key} c-${variant}${stateClass(key)}" data-key="${key}" pointer-events="none"${dimAttr(key, DIM_SHAPE)}>${parts.join('')}</g>`);
     hits.push(`<circle class="tri-hit" data-key="${key}" cx="${r(center.x)}" cy="${r(center.y)}" r="${r(radius)}" fill="none" stroke="transparent" stroke-width="10"/>`);
-    if (dist(center, radiusEnd) > 4) hits.push(`<line class="tri-hit" data-key="${radiusKey}" ${lineAttrs(center, radiusEnd)} stroke="transparent" stroke-width="10"/>`);
+    if (length > 4) hits.push(`<line class="tri-hit" data-key="${radiusKey}" ${lineAttrs(center, radiusEnd)} stroke="transparent" stroke-width="10"/>`);
     placer.segment(center, radiusEnd, 1, 0.5);
   };
   if (st.showCircles) {
     const cc = layout.circumcircle;
-    if (cc && cc.R <= maxCircle) circleSvg('circumcircle', 'circumradius', cc, cc.R, A);
+    if (cc && cc.R <= maxCircle) {
+      circleSvg('circumcircle', 'circumradius', cc, cc.R, A, 'R');
+      circleCut = cc.x - cc.R < -0.5 || cc.y - cc.R < -0.5 || cc.x + cc.R > W + 0.5 || cc.y + cc.R > H + 0.5;
+    }
     const ic = layout.incircle;
-    if (ic && ic.r <= maxCircle) circleSvg('incircle', 'inradius', ic, ic.r, ic.touch);
+    if (ic && ic.r <= maxCircle) circleSvg('incircle', 'inradius', ic, ic.r, ic.touch, 'r');
   }
 
   // Winkelbögen (DrawAngleArc): Sektor, rechter Winkel mit Punkt
@@ -839,7 +877,7 @@ export function renderTriangleSvg(state) {
       const from = foot.t < 0 ? h.p : h.q;
       parts.push(`<line class="tri-extension" ${lineAttrs(from, footPoint)} stroke="${COLORS.extension}" stroke-width="1" stroke-dasharray="2 3"${crisp(from, footPoint)}/>`);
     }
-    parts.push(`<line class="tri-height-line" ${lineAttrs(h.vertex, footPoint)} stroke="${COLORS.height}" stroke-width="${r(pen(h.key, 1, 2.4) * 10) / 10}" stroke-dasharray="4 4" stroke-linecap="butt"${crisp(h.vertex, footPoint)}/>`);
+    parts.push(`<line class="tri-height-line" ${lineAttrs(h.vertex, footPoint)} stroke="${HEIGHT_COLORS[h.key]}" stroke-width="${r(pen(h.key, 1.2, 2.4) * 10) / 10}" stroke-dasharray="4 4" stroke-linecap="butt"${crisp(h.vertex, footPoint)}/>`);
     const along = unit(sub(h.q, h.p));
     const towardSide = foot.t > 0.5 ? mul(along, -1) : along;
     const up = unit(sub(h.vertex, footPoint));
@@ -849,9 +887,9 @@ export function renderTriangleSvg(state) {
       const c2 = add(c1, mul(up, m));
       const c3 = add(footPoint, mul(up, m));
       const sharp = axisAligned(footPoint, c1) ? ' shape-rendering="crispEdges"' : '';
-      parts.push(`<path class="tri-right-angle" d="M${xy(c1)} L${xy(c2)} L${xy(c3)}" fill="none" stroke="${COLORS.height}" stroke-width="1"${sharp}/>`);
+      parts.push(`<path class="tri-right-angle" d="M${xy(c1)} L${xy(c2)} L${xy(c3)}" fill="none" stroke="${HEIGHT_COLORS[h.key]}" stroke-width="1"${sharp}/>`);
     }
-    parts.push(`<circle class="tri-foot" cx="${r(footPoint.x)}" cy="${r(footPoint.y)}" r="2.2" fill="${COLORS.height}"/>`);
+    parts.push(`<circle class="tri-foot" cx="${r(footPoint.x)}" cy="${r(footPoint.y)}" r="2.2" fill="${HEIGHT_COLORS[h.key]}"/>`);
     shapes.push(`<g class="tri-height k-${h.key}${stateClass(h.key)}" data-key="${h.key}" pointer-events="none"${dimAttr(h.key, DIM_LINE)}>${parts.join('')}</g>`);
     hits.push(`<line class="tri-hit" data-key="${h.key}" ${lineAttrs(h.vertex, footPoint)} stroke="transparent" stroke-width="10"/>`);
     placer.segment(h.vertex, footPoint, 2, 1);
@@ -910,14 +948,26 @@ export function renderTriangleSvg(state) {
   const placeBadge = (spec, candidates, ignoreLines = false) => drawBadge(spec, placer.place(spec.w, spec.h, candidates, ignoreLines));
 
   // Lageangabe unten rechts (DrawHints, im Desktop aus): vor allen Beschriftungen als belegt anmelden, sonst liegt
-  // sie auf schmalen Skizzen (375 px) über Badges
+  // sie auf schmalen Skizzen (375 px) über Badges. Nur Web (Prüfrunde 2, TB2-9): in der Sprache der Seite und
+  // ganzzahlig („Lage 0 / 0 · Drehung 0°“) statt „X: 0.00, Y: 0.00, Rotation: 0.00°“.
   const hintInfo = st.showHints
-    ? `X: ${formatFixed2(st.offsetX)}, Y: ${formatFixed2(st.offsetY)}, ${st.texts.rotation || 'Rotation'}: ${formatFixed2(st.rotation)}°`
+    ? `${st.texts.position || 'Lage'} ${formatWhole(st.offsetX)} / ${formatWhole(st.offsetY)} · ${st.texts.rotation || 'Drehung'} ${formatWhole(st.rotation)}°`
     : '';
+  let noteY = H - 10;
   if (hintInfo) {
     const hintWidth = textWidth(hintInfo, 12) + 4;
-    placer.reserve(W - 10 - hintWidth, H - 10 - 12, hintWidth, 16);
+    placer.reserve(W - 10 - hintWidth, noteY - 12, hintWidth, 16);
+    noteY -= 16;
   }
+  // Nur Web (Prüfrunde 2, TB2-5): Umkreis nicht eingepasst und über den Rand → kleiner Vermerk unten rechts
+  const cutNote = circleCut && st.texts.circleCut ? String(st.texts.circleCut) : '';
+  if (cutNote) {
+    const cutWidth = textWidth(cutNote, 11) + 4;
+    placer.reserve(W - 10 - cutWidth, noteY - 11, cutWidth, 15);
+  }
+
+  // Nur Web (Prüfrunde 2, TB2-1): Beschriftungen nur zu Punkten in der Fläche (sonst stauen sie sich am Rand)
+  const inView = (p) => pointFinite(p) && p.x >= -2 && p.y >= -2 && p.x <= W + 2 && p.y <= H + 2;
 
   // Eckpunkte A, B, C aussen an der Ecke (Winkelhalbierende)
   const vertexDefs = [
@@ -927,6 +977,7 @@ export function renderTriangleSvg(state) {
   ];
   for (const v of vertexDefs) {
     v.out = outwardBisector(v.vertex, v.p, v.q);
+    if (!inView(v.vertex)) continue;
     const w = textWidth(v.name, size, 700) + 2;
     const h = size * 1.05;
     const candidates = [0, 0.6, -0.6, 1.2, -1.2, 1.8, -1.8].map((turn) => {
@@ -945,6 +996,7 @@ export function renderTriangleSvg(state) {
     c: layout.rot(mid(layout.pre.B, layout.pre.A)),
   };
   for (const side of sides) {
+    if (!inView(mid(side.p, side.q))) continue;
     const spec = singleBadge(side.key, side.key, `${side.key} = ${fmt(side.value)}`);
     const candidates = [];
     if (side.geometry) {
@@ -959,18 +1011,20 @@ export function renderTriangleSvg(state) {
     placeBadge(spec, candidates);
   }
 
-  // Höhen (DrawHeightLabels): bei 35 % vom Eckpunkt zum Fusspunkt, neben der Linie
+  // Höhen (DrawHeightLabels). Nur Web (Prüfrunde 2, TB2-9): zuerst an der Mitte der Linie, 8 px seitlich (Desktop:
+  // bei 35 % vom Eckpunkt), damit die Beschriftung sichtbar zu ihrer Linie gehört
   for (const h of heights) {
+    if (!inView(mid(h.vertex, h.foot))) continue;
     const spec = singleBadge(h.key, h.key, `h_${h.key.slice(-1).toLowerCase()} = ${fmt(h.value)}`);
     const dir = unit(sub(h.foot, h.vertex));
     const normal = pt(-dir.y, dir.x);
-    const offset = halfExtent(normal, spec.w, spec.h) + 5;
+    const offset = halfExtent(normal, spec.w, spec.h) + 8;
     const candidates = [];
-    for (const f of [0.35, 0.5, 0.22, 0.65]) {
+    for (const f of [0.5, 0.35, 0.65, 0.22]) {
       const p = add(h.vertex, mul(sub(h.foot, h.vertex), f));
       candidates.push(add(p, mul(normal, offset)), add(p, mul(normal, -offset)));
     }
-    candidates.push(add(h.vertex, mul(sub(h.foot, h.vertex), 0.35)));
+    candidates.push(add(h.vertex, mul(sub(h.foot, h.vertex), 0.5)));
     placeBadge(spec, candidates);
   }
 
@@ -990,17 +1044,50 @@ export function renderTriangleSvg(state) {
     gamma: layout.rot(pt(layout.pre.C.x + 10, layout.pre.C.y + 20)),
   };
   const angleValues = { alpha: layout.alpha, beta: layout.beta, gamma: layout.gamma };
+  // Nur Web (Prüfrunde 2, TB2-9): zuerst innen auf der Winkelhalbierenden direkt hinter dem Bogen, dann aussen an
+  // der Ecke; landet die Beschriftung trotzdem weiter weg, führt eine dünne Linie in der Farbe des Winkels zum Bogen.
   for (const v of vertexDefs) {
+    if (!inView(v.vertex)) continue;
     const spec = singleBadge(v.key, v.key, angleText(v.key, angleValues[v.key]));
-    const candidates = [];
+    const arcRadius = arcs[v.key] ? arcs[v.key].radius : 16;
+    const inward = mul(v.out, -1);
+    const candidates = [add(v.vertex, mul(inward, arcRadius + 4 + halfExtent(inward, spec.w, spec.h)))];
     for (const turn of [0, 0.5, -0.5, 1, -1]) {
       const u = rotateVector(v.out, turn);
       candidates.push(add(v.vertex, mul(u, DIM_OFFSET + 12 + halfExtent(u, spec.w, spec.h))));
     }
-    const arcRadius = arcs[v.key] ? arcs[v.key].radius : 16;
-    candidates.push(add(v.vertex, mul(v.out, -(arcRadius + 6 + halfExtent(v.out, spec.w, spec.h)))));
     candidates.push(desktopAngle[v.key]);
-    placeBadge(spec, candidates);
+    const rect = placer.place(spec.w, spec.h, candidates);
+    const center = pt(rect.x + rect.w / 2, rect.y + rect.h / 2);
+    const toward = unit(sub(center, v.vertex));
+    const near = DIM_OFFSET + 12 + halfExtent(toward, spec.w, spec.h);
+    if (dist(center, v.vertex) > Math.max(near, arcRadius + 4 + halfExtent(toward, spec.w, spec.h)) + 14) {
+      const from = add(v.vertex, mul(toward, arcRadius));
+      const to = add(center, mul(toward, -halfExtent(toward, spec.w, spec.h)));
+      if (dist(from, to) > 6) {
+        shapes.push(`<line class="tri-leader c-${v.key}${stateClass(v.key)}" data-key="${v.key}" ${lineAttrs(from, to)} stroke="${borderColor(BADGE_COLORS[v.key])}" stroke-width="1" pointer-events="none"${dimAttr(v.key, DIM_LINE)}/>`);
+      }
+    }
+    drawBadge(spec, rect);
+  }
+
+  // Radien: klein „r“ bzw. „R“ an der Mitte des Strichs, in der Farbe des Kreises
+  for (const item of radiusLabels) {
+    if (!inView(mid(item.center, item.end))) continue;
+    const fontSize = Math.max(11, Math.round(size * 0.8));
+    const w = textWidth(item.name, fontSize, 600) + 4;
+    const h = fontSize * 1.1;
+    const dir = unit(sub(item.end, item.center));
+    const normal = pt(-dir.y, dir.x);
+    const candidates = [];
+    for (const f of [0.5, 0.35, 0.65]) {
+      const p = add(item.center, mul(sub(item.end, item.center), f));
+      candidates.push(add(p, mul(normal, halfExtent(normal, w, h) + 3)), add(p, mul(normal, -(halfExtent(normal, w, h) + 3))));
+    }
+    const rect = placer.place(w, h, candidates);
+    const color = CIRCLE_COLORS[item.key];
+    labels.push(`<g class="tri-label tri-radius-label k-${item.key}${stateClass(item.key)}" data-key="${item.radiusKey}" data-bbox="${r(rect.x)},${r(rect.y)},${r(rect.w)},${r(rect.h)}"${dimAttr(item.key, DIM_LABEL)}>`
+      + `<text x="${r(rect.x + rect.w / 2)}" y="${r(rect.y + rect.h / 2 + fontSize * 0.36)}" text-anchor="middle" font-size="${fontSize}" font-weight="600" fill="${color}" paint-order="stroke" stroke="${COLORS.halo}" stroke-width="3" stroke-linejoin="round">${item.name}</text></g>`);
   }
 
   // Ergänzungs-Badges beim Überfahren (DrawSupplementHoverLabels)
@@ -1047,10 +1134,15 @@ export function renderTriangleSvg(state) {
     const info = hintInfo;
     front.push(`<text class="tri-hint-position" x="${r(W - 10)}" y="${r(H - 10)}" text-anchor="end" font-size="12" fill="${COLORS.bounds}"${active ? ` fill-opacity="${DIM_LINE}"` : ''} pointer-events="none">${escapeHtml(info)}</text>`);
   }
+  if (cutNote) {
+    front.push(`<text class="tri-circle-cut" x="${r(W - 10)}" y="${r(noteY)}" text-anchor="end" font-size="11" fill="${COLORS.muted}" pointer-events="none">${escapeHtml(cutNote)}</text>`);
+  }
 
   const body = back.join('') + `<g class="tri-shapes">${shapes.join('')}</g>` + `<g class="tri-hits">${hits.join('')}</g>`
     + `<g class="tri-labels">${labels.join('')}</g>` + front.join('');
-  return svgRoot(st, W, H, 'ok', active, body);
+  // Nur Web (Prüfrunde 2, TB2-18): Bildschirmleser hören die Masse, nicht nur „Dreiecksskizze“
+  const spoken = [...sideDefs.map((side) => `${side.key} = ${fmt(side.value)}`), ...vertexDefs.map((v) => angleText(v.key, angleValues[v.key]))];
+  return svgRoot({ ...st, texts: { ...st.texts, aria: `${st.texts.aria}: ${spoken.join(', ')}` } }, W, H, 'ok', active, body);
 }
 
 // ---------- Bedienung im Browser ----------
@@ -1059,8 +1151,12 @@ export function renderTriangleSvg(state) {
 // ersetzt werden, die Bindung bleibt am Container). handlers (alle optional):
 //   onHover(key | '')            Zeiger über einem Element mit data-key bzw. ausserhalb
 //   onClick(key | '')            Klick/Tippen ohne Ziehen (Touch ohne onClick: Tippen setzt bzw. löscht den Hover)
-//   onPan(dx, dy)                Ziehen (links bzw. ein Finger), Verschiebung in SVG-Pixeln seit dem letzten Aufruf
+//   onPan(dx, dy)                Ziehen (linke Maustaste bzw. zwei Finger), Verschiebung in SVG-Pixeln seit dem
+//                                letzten Aufruf
 //   onZoom(factor, x, y)         Mausrad bzw. zwei Finger, Faktor > 1 = grösser, (x, y) Mittelpunkt in SVG-Pixeln
+// Nur Web (Prüfrunde 2, TB2-1): Ein Finger verschiebt nicht, damit die Seite über der Skizze scrollt (CSS
+// touch-action: pan-x pan-y); Tippen bleibt Tippen. Mit zwei Fingern wird verschoben und gezoomt, solange sie liegen
+// (auch mit dem letzten, wenn einer gehoben wird); touchmove mit zwei Fingern hält die Seite dabei an.
 //   onFontSize(delta)            Shift + Mausrad: +1 bzw. −1
 //   onReset()                    Strg + Doppelklick (Desktop: Lage und Drehung zurücksetzen)
 //   onMirror()                   Doppelklick ohne Strg (Desktop: spiegeln)
@@ -1127,7 +1223,8 @@ export function bindFigureInteractions(container, handlers = {}) {
       // Zeiger schon weg: ohne Fangen weiter
     }
     if (pointers.size === 1) {
-      drag = { mode: mouse && event.button === 2 ? 'rotate' : 'pan', moved: false, startRotation: svgNumber('data-rotation'), total: 0, last: null };
+      const mode = event.pointerType === 'touch' ? 'tap' : mouse && event.button === 2 ? 'rotate' : 'pan';
+      drag = { mode, moved: false, startRotation: svgNumber('data-rotation'), total: 0, last: null };
     } else {
       drag = { mode: 'pinch', moved: true, ...pinchInfo() };
     }
@@ -1147,6 +1244,8 @@ export function bindFigureInteractions(container, handlers = {}) {
     p.y = event.clientY;
     if (!drag) return;
     if (Math.hypot(event.clientX - p.startX, event.clientY - p.startY) > 4) drag.moved = true;
+    // ein Finger: nichts verschieben und die Seite nicht anhalten (sie scrollt)
+    if (drag.mode === 'tap') return;
     if (drag.mode === 'pinch' && pointers.size >= 2) {
       const now = pinchInfo();
       if (now.x !== drag.x || now.y !== drag.y) call('onPan', (now.x - drag.x) * m.kx, (now.y - drag.y) * m.ky);
@@ -1235,6 +1334,10 @@ export function bindFigureInteractions(container, handlers = {}) {
     if (has('onRotate')) event.preventDefault();
   };
   const onDragStart = (event) => event.preventDefault();
+  // zwei Finger: die Seite nicht scrollen oder zoomen lassen, solange die Skizze verschoben wird
+  const onTouchMove = (event) => {
+    if (event.touches && event.touches.length >= 2 && event.cancelable !== false) event.preventDefault();
+  };
 
   const listeners = [
     ['pointerdown', onPointerDown],
@@ -1247,6 +1350,7 @@ export function bindFigureInteractions(container, handlers = {}) {
     ['dblclick', onDoubleClick],
     ['contextmenu', onContextMenu],
     ['dragstart', onDragStart],
+    ['touchmove', onTouchMove, { passive: false }],
   ];
   for (const [type, listener, options] of listeners) container.addEventListener(type, listener, options);
   return () => {

@@ -15,16 +15,21 @@
 //   die Wortgrenzen-Prüfung (IsWordLetter) liest darum immer den ganzen Codepunkt vor und nach dem Treffer.
 //
 // Abweichungen von der Desktop-Fassung (nur Umgebung, nicht Inhalt):
-// - Die Sprachwahl steht im localStorage unter 'trigobro-web-language' ('de', 'en' oder 'system') statt in
-//   settings.json. Ohne localStorage (Node, gesperrter Speicher) gilt sie nur zur Laufzeit.
-// - Systemsprache: navigator.languages[0] bzw. navigator.language statt Locale.Current; ohne Browser (Node)
-//   Deutsch. „System“ folgt einem Sprachwechsel des Browsers (Ereignis languagechange).
+// - Die Sprachwahl steht im localStorage unter 'baustatik-web-lang' ('de' oder 'en'; gemeinsam für alle Web-Apps,
+//   shared/i18n.js) statt in settings.json. Beim Start gilt ?lang=de bzw. ?lang=en in der Adresse, sonst die
+//   gespeicherte Wahl, sonst einmalig der frühere eigene Schlüssel 'trigobro-web-language' (shared/i18n.js pickLang
+//   und chooseLang, die ihn übernehmen). Ohne localStorage (Node, gesperrter Speicher) gilt sie nur zur Laufzeit.
+// - Ohne Wahl („System“, setLanguage('')): die erste von Deutsch und Englisch in den Browsersprachen, sonst Deutsch
+//   (shared/i18n.js browserLang, wie in den anderen Apps) statt Locale.Current; ohne Browser (Node) Deutsch.
+//   „System“ folgt einem Sprachwechsel des Browsers (Ereignis languagechange). Die Kopfzeile bietet nur DE | EN.
 // - t() entfernt die Menü-Kürzel der Desktop-Menüs: „&Über TrigoBro“ → „Über TrigoBro“, „&&“ → „&“.
 // - EndOfLine ist '\n'.
 // - Block „nur Web“ (vor englishText, von Hand gepflegt): Übersetzungen für Texte, die die Web-Fassung zur Laufzeit
 //   mit Werten zusammensetzt. auto() prüft ihn zuerst; die Ergebnisse für die Desktop-Literale bleiben gleich.
 
-export const STORAGE_KEY = 'trigobro-web-language';
+import { LANG_KEY, pickLang, chooseLang, browserLang } from '../shared/i18n.js';
+
+export const STORAGE_KEY = LANG_KEY;
 
 const APP_NAME = 'TrigoBro';
 // Version wie in TrigoBro.xojo_project (MajorVersion, MinorVersion, SubVersion, NonRelease).
@@ -95,31 +100,36 @@ function isSupportedLanguageCode(value) {
 function systemLanguageCode() {
   if (!inBrowser()) return 'de';
   try {
-    const nav = window.navigator;
-    const first = nav && nav.languages && nav.languages.length ? nav.languages[0] : nav && nav.language;
-    if (trimLower(first).startsWith('de')) return 'de';
+    return browserLang();
   } catch {
-    // wie Desktop: im Zweifel Englisch
+    return 'de';
   }
-  return 'en';
 }
 
+// ?lang= in der Adresse, die gespeicherte Wahl oder einmalig der alte Schlüssel von TrigoBro (bzw. Fachwerker);
+// sonst bleibt es bei „System“. chooseLang() speichert ?lang= und den alten Wert unter baustatik-web-lang und nimmt
+// ?lang= aus der Adresse.
 function loadSavedLanguageOverride() {
-  const store = storage();
-  if (!store) return;
+  if (!inBrowser()) return;
   try {
-    const value = trimLower(store.getItem(STORAGE_KEY));
-    languageOverride = isSupportedLanguageCode(value) ? value : '';
+    const store = storage();
+    const asked = new URLSearchParams(window.location.search).get('lang');
+    const { code, from } = pickLang({ asked, get: (key) => (store ? store.getItem(key) : null), browser: systemLanguageCode() });
+    if (from === 'browser') return;
+    if (from !== 'stored') chooseLang();
+    languageOverride = code;
   } catch {
     // Speicher gesperrt: Systemsprache
   }
 }
 
+// gewählt: 'de' oder 'en' speichern; „System“: keine Wahl gespeichert
 function saveLanguagePreference() {
   const store = storage();
   if (!store) return;
   try {
-    store.setItem(STORAGE_KEY, isSupportedLanguageCode(languageOverride) ? languageOverride : 'system');
+    if (isSupportedLanguageCode(languageOverride)) store.setItem(STORAGE_KEY, languageOverride);
+    else store.removeItem(STORAGE_KEY);
   } catch {
     // privates Fenster o. Ä.: dann eben nur für diese Sitzung
   }
@@ -341,8 +351,15 @@ export function auto(value) {
 // Desktop: L10n.Formula
 export function formula(value) {
   if (currentLanguage() === 'de') return value;
-  return englishFormula(desktopSpelling(value === null || value === undefined ? '' : String(value)));
+  let text = value === null || value === undefined ? '' : String(value);
+  // nur Web: Formeltexte, die es am Desktop nicht gibt (Prüfrunde 2, TB2-16: Regelzeile „grösster Winkel = 90°“)
+  for (const [de, en] of WEB_FORMULA_REPLACEMENTS) text = text.split(de).join(en);
+  return englishFormula(desktopSpelling(text));
 }
+
+const WEB_FORMULA_REPLACEMENTS = [
+  ['\\text{grösster Winkel}', '\\text{largest angle}'],
+];
 
 // Übersetzung, die erst beim Aufruf über T() geholt wird (wie T("…") im Xojo-Code).
 function tRef(key) {
@@ -1228,6 +1245,9 @@ const WEB_CASES = new Map([
   ['Es fehlen Angaben: Ein Dreieck braucht drei unabhängige Werte, darunter mindestens eine Länge.',
     'Data is missing: a triangle needs three independent values, at least one of them a length.'],
   ['Nur, wenn dadurch ein gültiger dritter Winkel bleibt.', 'Only if this leaves a valid third angle.'],
+  // Prüfrunde 2, TB2-4: Kachel „Seiten/Winkel“ bei einem Widerspruch
+  ['Überbestimmt', 'Overdetermined'],
+  ['Widersprüchlich', 'Contradictory'],
   // Prüfrunde 05.12., TB-16: Rat bei Eingabefehlern
   ['Gib eine Zahl mit Punkt oder Komma ein, ohne Einheit, z. B. 4.5 oder 4,5.',
     'Enter a number with a decimal point or comma and without a unit, e.g. 4.5 or 4,5.'],

@@ -7,19 +7,24 @@
 import {
   MainWindow, NullView, inputNumberText, sanitizeModel, uiTextTable, FIELDS, autoFieldDisplayText, startupSequence,
   SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, parseSplit, splitFr, splitForKey, splitAt, decodeModel, modelFromData,
-  splitBounds, effectiveSplit, SPLIT_SKETCH_MIN_PX, SPLIT_SOLUTION_MIN_PX,
+  splitBounds, effectiveSplit, SPLIT_SKETCH_MIN_PX, SPLIT_SOLUTION_MIN_PX, isMissingDataMessage, missingText, fieldLabel, tidyFieldText,
+  readLength, foreignUnit, LENGTH_UNITS,
 } from './app.js';
 import {
   renderOutput, keysForText, scrollKeysForText, themeClassForText, resultSourceForLabel, resultOfFormula, orderedSolutionSteps, givenInputs,
-  failureAdvice, solverCaseExplanation,
+  failureAdvice, solverCaseExplanation, APPROX_NOTE, displayFractions,
 } from './solution.js';
 import { explainKind } from './explain.js';
-import { convertAngle } from './converter.js';
+import { convertAngle, isPlainNumber } from './converter.js';
 import { EXAMPLES } from './examples.js';
 import { fromRadians } from './angle.js';
 import { setLanguage, currentLanguage, isUsingSystemLanguage, auto } from './i18n.js';
-import { additionalFormulaSteps, classificationFormulaSteps, failureFormulaSteps } from './trig-core.js';
+import { additionalFormulaSteps, classificationFormulaSteps, failureFormulaSteps, texNumericValue } from './trig-core.js';
 import { renderTriangleSvg } from './figure.js';
+import { versionFrom, isNewVersion } from '../shared/sw-update.js';
+import { selfCheckTargets, evaluateEntries, summaryText, readEntry, judgeValue } from './self-check.js';
+import { selfCheckFieldsHtml } from '../shared/self-check.js';
+import sharedEnglish from '../shared/i18n-en.js';
 
 const TOLERANCE = 1e-4;
 const ANGLES = new Set(['alpha', 'beta', 'gamma']);
@@ -41,6 +46,33 @@ function cardsHtml(win, explain = false) {
 // „Warum?“-Boxen und Schritte im HTML
 const whyBoxes = (html) => String(html).match(/<details class="why">[\s\S]*?<\/details>/g) || [];
 const stepCount = (html) => (String(html).match(/<section class="sol-step[ "]/g) || []).length;
+// Prüfrunde 2 (TB2-8): In einer Gruppe von Zusatzwerten steht jede Art von Box nur einmal; diese Schritte brauchen keine
+// eigene. Rückgabe: Schritte ohne Box, die keine solche Wiederholung sind, und Gruppen mit doppelten Boxen.
+function boxGaps(html) {
+  const unexplained = [];
+  const doubled = [];
+  const summaryOf = (box) => plainText((/<summary[^>]*>([\s\S]*?)<\/summary>/.exec(box) || [])[1] || '');
+  let seen = null;
+  for (const piece of String(html).split(/(?=<h4 class="sol-sub tb-derived-head">|<section class="sol-step[ "])/)) {
+    if (piece.startsWith('<h4 class="sol-sub tb-derived-head">')) {
+      seen = new Set();
+      continue;
+    }
+    if (!piece.startsWith('<section class="sol-step')) continue;
+    const derived = /^<section class="sol-step[^"]*\bsol-derived\b/.test(piece);
+    if (!derived) seen = null;
+    const boxes = whyBoxes(piece);
+    if (derived && seen) {
+      for (const title of boxes.map(summaryOf)) {
+        if (seen.has(title)) doubled.push(title);
+        seen.add(title);
+      }
+      continue;
+    }
+    if (!boxes.length) unexplained.push(plainText((/<h3>([\s\S]*?)<\/h3>/.exec(piece) || [])[1] || ''));
+  }
+  return { unexplained, doubled };
+}
 
 // Fenster für die Prüfungen der Oberfläche: alle Beispiele (mit Lösung 2), Direktwerte, Fehlerseiten, numerisch
 function sampleWindows() {
@@ -213,7 +245,7 @@ function englishChecks() {
   const checks = [];
   // 1. jeder eigene Text hat eine englische Fassung
   const table = uiTextTable();
-  const same = new Set(['Name', '◐ Auto']);
+  const same = new Set(['Name', 'Link', ' / PDF']);
   const missing = Object.entries(table).filter(([, [de, en]]) => !String(en || '').trim() || (en === de && !same.has(de)));
   checks.push({ ok: !missing.length, text: `${Object.keys(table).length} Texte der Oberfläche mit englischer Fassung${missing.length ? ` – fehlt: ${missing.map(([key]) => key).join(', ')}` : ''}` });
 
@@ -312,8 +344,8 @@ function autoFieldChecks() {
   const check = (ok, textValue) => checks.push({ ok: Boolean(ok), text: textValue });
 
   check(autoFieldDisplayText('11.40033918527', 3) === '11.4' && autoFieldDisplayText('75.00000000000001', 3) === '75'
-    && autoFieldDisplayText('12345.6789', 2) === '12345.68' && autoFieldDisplayText('0.0001234', 3) === '0.000123' && autoFieldDisplayText('', 3) === '',
-  'Anzeige grauer Felder: 11.40033918527 → 11.4, 75.00000000000001 → 75, 12345.6789 → 12345.68 (ohne Apostroph), 0.0001234 → 0.000123');
+    && autoFieldDisplayText('12345.6789', 2) === "12'345.68" && autoFieldDisplayText('0.0001234', 3) === '0.000123' && autoFieldDisplayText('', 3) === '',
+  "Anzeige grauer Felder: 11.40033918527 → 11.4, 75.00000000000001 → 75, 12345.6789 → 12'345.68 (Prüfrunde 2, TB2-12: Tausendertrennung wie im Ergebnis), 0.0001234 → 0.000123");
 
   const ssa = EXAMPLES.find((e) => e.id === 'ssa-two');
   const { win, view } = displayWindow(ssa.model);
@@ -393,7 +425,8 @@ function explainChecks() {
       const explained = cardsHtml(win, true);
       const boxes = whyBoxes(explained);
       steps += stepCount(explained);
-      if (boxes.length !== stepCount(explained)) missing.push(`${id}: ${stepCount(explained)} Schritte, ${boxes.length} Boxen`);
+      const gaps = boxGaps(explained);
+      if (gaps.unexplained.length || gaps.doubled.length) missing.push(`${id}: ohne Box ${gaps.unexplained.join(', ')}; doppelt ${gaps.doubled.join(' / ')}`);
       if (whyBoxes(cardsHtml(win, false)).length) extra.push(id);
       for (const box of boxes) {
         const textValue = plainText(box);
@@ -412,7 +445,7 @@ function explainChecks() {
         }
       }
     }
-    check(!missing.length && steps > 300, `${language}: Erklärt – jeder Schritt hat eine „Warum?“-Box (${steps} Schritte)${missing.length ? ` – ${missing.join('; ')}` : ''}`);
+    check(!missing.length && steps > 300, `${language}: Erklärt – jeder Schritt hat eine „Warum?“-Box, Zusatzwerte je Art einmal (${steps} Schritte)${missing.length ? ` – ${missing.join('; ')}` : ''}`);
     check(!extra.length, `${language}: Übersicht ohne „Warum?“-Boxen${extra.length ? ` – ${extra.join(', ')}` : ''}`);
     check(!bad.length, `${language}: Boxen ohne undefined/NaN und ohne fehlende Werte${bad.length ? ` – ${bad.slice(0, 5).join('; ')}` : ''}`);
     if (language === 'de') check(!generic.length, `de: jeder Schritt hat eine passende Box, keine allgemeine${generic.length ? ` – ${generic.slice(0, 8).join('; ')}` : ''}`);
@@ -456,11 +489,16 @@ function logicChecks() {
   check(win.isAutoFilledInputField('InputHeightA') && win.solutionFilledFieldNames.includes('InputHeightA'), 'Lösungswerte grau und als Lösungswerte gemerkt');
   win.textChanged('InputSideC', '10');
   check(!win.currentSolution && !win.lastOutputFromCalculation, 'Änderung nach der Rechnung: Lösung verworfen');
-  check(win.fieldText('InputPerimeter') === '17' && !win.solutionFilledFieldNames.includes('InputPerimeter'), 'U neu als Direktwert 17 (gehört nicht mehr der Lösung)');
+  // Prüfrunde 2 (TB2-4): 3 + 4 < 10 ist kein Dreieck – kein grauer Umfang für ein Dreieck, das es nicht gibt
+  check(win.fieldText('InputPerimeter') === '' && !win.solutionFilledFieldNames.includes('InputPerimeter'), 'TB2-4: a = 3, b = 4, c = 10: kein U als Direktwert (Dreiecksungleichung verletzt)');
   win.calculate();
   check(win.output.kind === 'failure' && win.status.text.startsWith('Nicht lösbar'), `a = 3, b = 4, c = 10: Fehlerseite (${win.status.text})`);
-  check(win.fieldText('InputPerimeter') === '17', 'Fehler: nur Lösungswerte geleert, Direktwert U bleibt (Fix 24.11.2026)');
   check(win.fieldText('InputHeightA') === '', 'Fehler: grauer Lösungswert hₐ geleert');
+  win.textChanged('InputSideC', '6');
+  check(win.fieldText('InputPerimeter') === '13' && !win.solutionFilledFieldNames.includes('InputPerimeter'), 'U neu als Direktwert 13 (gehört nicht mehr der Lösung)');
+  win.textChanged('InputAngleGamma', '90');
+  win.calculate();
+  check(win.output.kind === 'failure' && win.fieldText('InputPerimeter') === '13', `a = 3, b = 4, c = 6, γ = 90°: Fehlerseite, Direktwert U bleibt (Fix 24.11.2026; ${win.status.text})`);
 
   // Lesefehler mit Markierung des Felds
   win = new MainWindow(new NullView());
@@ -729,14 +767,14 @@ async function reviewChecks() {
   // begründet sie und nennt S (und P) mit denselben Werten
   const sumProductCases = [
     ['a = 5, α = 30°, U = 20', [['InputSideA', '5'], ['InputAngleAlpha', '30'], ['InputPerimeter', '20']], false,
-      'S=\\text{20}-\\text{5}=\\text{15},\\quad P=\\frac{\\text{15}^2-\\text{5}^2}{2(1+\\cos(30^{\\circ}))}\\approx \\text{53.59}', 'P = (S² − a²) / (2(1 + cos α))'],
+      'S=\\text{20}-\\text{5}=\\text{15},\\quad P=\\frac{\\text{15}^2-\\text{5}^2}{2(1+\\cos(30^{\\circ}))}=\\text{53.59}', 'P = (S² − a²) / (2(1 + cos α))'],
     ['F = 10, U = 20, a = 6', [['InputArea', '10'], ['InputPerimeter', '20'], ['InputSideA', '6']], false,
       's=\\frac{\\text{20}}{2}=\\text{10},\\quad S=\\text{20}-\\text{6}=\\text{14},\\quad P=\\text{10}\\cdot \\text{4}+\\frac{\\text{10}^2}{\\text{10}\\cdot \\text{4}}=\\text{42.5}', 'P = s(s − a) + F² / (s(s − a))'],
     ['F = 10, a = 5, α = 30°', [['InputArea', '10'], ['InputSideA', '5'], ['InputAngleAlpha', '30']], false,
-      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\sqrt{\\text{5}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}\\approx \\text{13.202}', 'S = √(a² + 2P(1 + cos α))'],
+      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\sqrt{\\text{5}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}=\\text{13.202}', 'S = √(a² + 2P(1 + cos α))'],
     ['F = 10, U = 20, α = 30°', [['InputArea', '10'], ['InputPerimeter', '20'], ['InputAngleAlpha', '30']], false,
-      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\frac{\\text{20}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}{2\\cdot \\text{20}}\\approx \\text{13.732}', 'S = (U² + 2P(1 + cos α)) / (2U)'],
-    ['rechtwinklig c = 10, F = 20', [['InputSideC', '10'], ['InputArea', '20']], true, 'S=\\sqrt{\\text{10}^2+4\\cdot \\text{20}}\\approx \\text{13.416}', 'a + b = √(c² + 4F)'],
+      'P=\\frac{2\\cdot \\text{10}}{\\sin(30^{\\circ})}=\\text{40},\\quad S=\\frac{\\text{20}^2+2\\cdot \\text{40}(1+\\cos(30^{\\circ}))}{2\\cdot \\text{20}}=\\text{13.732}', 'S = (U² + 2P(1 + cos α)) / (2U)'],
+    ['rechtwinklig c = 10, F = 20', [['InputSideC', '10'], ['InputArea', '20']], true, 'S=\\sqrt{\\text{10}^2+4\\cdot \\text{20}}=\\text{13.416}', 'a + b = √(c² + 4F)'],
   ];
   for (const [id, entries, right, coreTex, reason] of sumProductCases) {
     win = typedWindow(entries, { right });
@@ -762,7 +800,7 @@ async function reviewChecks() {
   win = typedWindow([['InputArea', '20'], ['InputAngleAlpha', '50'], ['InputAngleBeta', '60']]);
   boxes = explainedBoxes(win);
   const areaScaleStep = orderedSolutionSteps(win.currentSolution, '', win.outputCtx).find((s) => s.title === 'Seite a aus Fläche F und Winkeln berechnet.');
-  check(areaScaleStep && areaScaleStep.substitutedFormula === 'm=\\sqrt{\\frac{2\\cdot \\text{20}}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}}\\approx \\text{8.01},\\quad a=\\text{8.01023}\\cdot\\sin(50^{\\circ})\\approx \\text{6.136}'
+  check(areaScaleStep && areaScaleStep.substitutedFormula === 'm=\\sqrt{\\frac{2\\cdot \\text{20}}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}}=\\text{8.01},\\quad a=\\text{8.01023}\\cdot\\sin(50^{\\circ})=\\text{6.136}'
     && boxes.some((b) => b.includes('m = √(2F / (sin α · sin β · sin γ))') && b.includes('Hier: m = 8.01, a = 6.136')), 'E8: F = 20, α = 50°, β = 60°: m = 8.01, a = m · sin 50° = 6.136 (Formel und Box)');
   boxes = explainedBoxes(typedWindow([['InputPerimeter', '20'], ['InputAngleAlpha', '50'], ['InputAngleBeta', '60']]));
   check(boxes.some((b) => b.includes('m = U / (sin α + sin β + sin γ)') && b.includes('Hier: m = 7.777, b = 6.735')), 'E8: U = 20: m = U / (Σ sin) = 7.777');
@@ -795,8 +833,21 @@ async function reviewChecks() {
   win = typedWindow([['InputSideA', '5'], ['InputAngleGamma', '40'], ['InputPerimeter', '20']]);
   setLanguage('en');
   const englishSummary = plainText(cardsHtml(win));
-  check(englishSummary.includes('Case: Propagation – stepwise derivation: derived values gradually provide enough information.') && englishSummary.includes('Case Propagation: stepwise derivation: derived values gradually provide enough information.'),
-    'E10: englisch in der Fallzeile und in „Lage der Angaben“');
+  // Prüfrunde 2 (TB2-14): ein Satz zum Fall im Kasten und in „Lage der Angaben“, ohne „Berechenbar“ und Fallzeile
+  check(englishSummary.includes('Solvable. The missing sides and angles follow step by step from the inputs.')
+    && (englishSummary.match(/The missing sides and angles follow step by step from the inputs./g) || []).length === 2
+    && !englishSummary.includes('Case:') && !englishSummary.includes('normalized first'),
+  'E10/TB2-14: englisch „Solvable.“ mit einem Satz zum Fall, derselbe Satz in „Lage der Angaben“');
+  setLanguage('de');
+  const caseSummaries = [
+    [[['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5']], 'Lösbar. Drei Seiten sind gegeben (SSS).'],
+    [[['InputSideB', '4'], ['InputSideC', '5'], ['InputAngleAlpha', '60']], 'Lösbar. Zwei Seiten und der Winkel dazwischen sind gegeben (SWS).'],
+    [[['InputSideA', '8'], ['InputSideB', '6'], ['InputAngleAlpha', '50']], 'Lösbar. Zwei Seiten und ein Winkel, der nicht dazwischen liegt, sind gegeben (SSW).'],
+  ].filter(([entries, expected]) => !plainText(renderOutput(typedWindow(entries).output, typedWindow(entries).outputCtx).summary).startsWith(expected));
+  check(!caseSummaries.length, `TB2-14: Kasten „Lösbar.“ mit deutschen Kürzeln SSS, SWS, SSW${caseSummaries.length ? ` – falsch: ${caseSummaries.map(([, e]) => e).join(' | ')}` : ''}`);
+  const sssResult = renderOutput(typedWindow([['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5']]).output, typedWindow([['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5']]).outputCtx).result;
+  check(sssResult.includes('<span>Winkel α</span>') && !sssResult.includes('Winkel Alpha</span>') && sssResult.includes('data-scroll-keys'), 'TB2-14: Ergebnis „Winkel α“ wie im Lösungsweg (Schlüssel unverändert)');
+  setLanguage('en');
   setLanguage('de');
 
   // E11: Rundungshinweis nur bei einer Lösung, im Prüfungsmodus ausgeblendet
@@ -871,12 +922,12 @@ async function wideChecks() {
   const keys = ['wide', 'wideTip', 'wideOffTip', 'wideOn', 'wideOff', 'wideSplit', 'wideSplitTip', 'wideSplitReset'];
   const missing = keys.filter((key) => !table[key] || !table[key][0] || !table[key][1] || table[key][0] === table[key][1]);
   check(!missing.length, `Texte zum Breitbild deutsch und englisch${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`);
-  check(table.wide[0].startsWith('▥ ') && table.wide[1].startsWith('▥ ') && table.wideSplitTip[0].includes('Pos1') && table.wideSplitTip[1].includes('Home'),
+  check(table.wide[0] === 'Breitbild' && table.wide[1] === 'Wide view' && table.wideSplitTip[0].includes('Pos1') && table.wideSplitTip[1].includes('Home'),
     `Knopf „${table.wide[0]}“ / „${table.wide[1]}“, Tooltip des Griffs nennt Pos1/Home`);
 
   // Aufbau: Knopf, Griff und rechte Spalte in index.html, Gleichlauf mit dem Skript im Kopf
   const html = await readWebFile('../index.html');
-  check(/<button type="button" id="wideButton" class="wide-button" aria-pressed="false"[^>]*data-l10n="wide"/.test(html), 'index.html: Knopf #wideButton mit aria-pressed und Text aus i18n');
+  check(/<button type="button" id="wideButton" class="wide-button" aria-pressed="false"[^>]*><span aria-hidden="true">▥<\/span> <span data-l10n="wide">/.test(html), 'index.html: Knopf #wideButton mit aria-pressed, Zeichen ▥ für Vorleser verborgen und Text aus i18n');
   const splitTag = (html.match(/<div class="wide-split" id="wideSplit"[^>]*><span class="wide-split-grip" id="wideSplitGrip"[^>]*>/) || [''])[0];
   check(['role="separator"', 'aria-orientation="vertical"', 'tabindex="0"', 'aria-valuemin="25"', 'aria-valuemax="75"', 'data-l10n-aria="wideSplit"', 'data-l10n-title="wideSplitTip"'].every((attr) => splitTag.includes(attr))
     && !/<div class="wide-split"[^>]*tabindex/.test(html),
@@ -992,11 +1043,15 @@ async function reviewRoundDecemberChecks() {
     `TB-8: graue Feldwerte ${autoColor} kursiv, schlechtester Kontrast ${worst.toFixed(2)} : 1 auf ${backgrounds.length} Feldfarben`);
 
   // TB-13: zu lange Werte mit kleinerer Schrift statt abgeschnitten; TB-19: Kopfzeile bei 1400–1600 px einzeilig
-  check(/input\.tb-in \{[^}]*text-overflow: ellipsis;/.test(css) && /\.tb-in\.tb-fit-1 \{ font-size: 88%; \}/.test(css) && /\.tb-in\.tb-fit-2 \{ font-size: 76%;/.test(css),
-    'TB-13: Feldschrift in zwei Stufen kleiner (tb-fit-1/-2), danach „…“');
-  check(/@container app \(min-width: 1400px\) and \(max-width: 1600px\) \{\n {2}\.example-picker > span \{ position: absolute;/.test(css)
-    && uiTextTable().recentPick.join('|') === 'Verlauf …|History …',
-  'TB-19: bei 1400–1600 px Beschriftungen nur für Vorleser; Platzhalter „Verlauf …“ / „History …“');
+  check(/input\.tb-in \{[^}]*text-overflow: ellipsis;/.test(css) && /\.tb-in\.tb-fit-1 \{ font-size: 88%; \}/.test(css) && /\.tb-in\.tb-fit-2 \{ font-size: 11px;/.test(css),
+    'TB-13/TB2-12: Feldschrift in zwei Stufen kleiner (tb-fit-1/-2, höchstens bis 11 px), danach „…“');
+  // Seit Prüfrunde 2 (Phase B) kommen die Breitenstufen der Kopfzeile aus shared/app.css (wie StatiCulator, BeamSmith
+  // und Fachwerker); TrigoBro hat keine Knöpfe mehr als StatiCulator und braucht keine eigene Stufe (nachgemessen:
+  // Knopfzeile von 981 bis 1920 px einzeilig, Deutsch und Englisch, mit und ohne „Zuletzt“)
+  const sharedCss = await readWebFile('../shared/app.css');
+  check(/@container app \(min-width: 1280px\) and \(max-width: 1599px\) \{\n {2}\.topbar \.actions:has\(#recentPicker:not\(\[hidden\]\)\) \.example-picker > span \{ position: absolute;/.test(sharedCss)
+    && !/\.example-picker|\.recent-picker|\.topbar/.test(css) && uiTextTable().recentPick.join('|') === 'Verlauf …|History …',
+  'TB-19: Kopfzeile mit „Zuletzt“ bis 1599 px mit Beschriftungen nur für Vorleser (shared/app.css, keine eigene Stufe); Platzhalter „Verlauf …“ / „History …“');
 
   // TB-23: Namen für Vorleser (Dreh- und Schriftknöpfe, Einheiten, Titel/Name, Eingabefelder)
   const page = await readWebFile('../index.html');
@@ -1011,9 +1066,11 @@ async function reviewRoundDecemberChecks() {
   const twoWin = windowFor(EXAMPLES.find((e) => e.id === 'ssa-two').model);
   const two = renderOutput(twoWin.output, twoWin.outputCtx);
   const onPaper = (html) => html.replace(/<(p|span) class="[^"]*tb-screen-only[^"]*">[\s\S]*?<\/\1>/g, '');
-  check(/umschalten/.test(two.summary) && /wechseln/.test(two.summary) && !/umschalten|wechseln/.test(plainText(onPaper(two.summary)))
+  // Prüfrunde 2 (TB2-14): am Bildschirm nennt nur der gelbe Hinweis die zweite Lösung (keine Zeile „Aktiv: …“)
+  check(/wechseln/.test(two.summary) && !/umschalten|wechseln/.test(plainText(onPaper(two.summary))) && !two.summary.includes('Aktiv')
+    && (plainText(two.summary).match(/zwei (Lösungen|mögliche Dreiecke)|zweite Lösung/g) || []).length <= 2
     && two.summary.includes('class="tb-case tb-print-only">Es gibt zwei Lösungen. Hier steht Lösung 1; Lösung 2 folgt vollständig am Ende.'),
-  'TB-7: „umschalten“/„wechseln“ nur am Bildschirm, im Druck „Lösung 2 folgt vollständig am Ende“');
+  'TB-7/TB2-14: „wechseln“ nur im gelben Hinweis am Bildschirm, im Druck „Lösung 2 folgt vollständig am Ende“');
   const otherPart = two.solution.slice(two.solution.indexOf('<div data-section="other">'));
   check(otherPart.startsWith('<div data-section="other"><div class="tb-print-figure" data-other-figure></div><div class="tb-result-grid">'),
     'TB-7: Lösung 2 mit Platz für die Skizze, Ergebnis vor dem Rechenweg');
@@ -1031,9 +1088,16 @@ async function reviewRoundDecemberChecks() {
   const derivedSteps = (two.solution.match(/class="sol-step [^"]*sol-derived/g) || []).length;
   check(groups.length === 2 && derivedSteps >= 26 && groups.every((group) => group.includes('Umfang') && group.includes('Umkreisfläche')),
     `TB-26: Zusatzwerte je Lösung in einer Gruppe (${groups.length} Gruppen, ${derivedSteps} Schritte)`);
+  // Prüfrunde 2 (TB2-8): statt des Satzes bei jedem Schritt eine Zwischenüberschrift über der Gruppe
   check(css.includes('.tb-derived { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);')
-    && css.includes('.tb-derived .sol-derived:not(:first-child) .sol-note { display: none; }') && css.includes('.tb-result-grid { break-inside: avoid; }'),
-  'TB-26: Druck zweispaltig, Satz „Zusatzwert …“ nur beim ersten, Ergebnisraster mit break-inside: avoid');
+    && two.solution.split('<h4 class="sol-sub tb-derived-head">Zusatzwerte aus dem vollständigen Dreieck</h4><div class="tb-derived">').length === 3
+    && !two.solution.includes('Zusatzwert aus dem vollständigen Dreieck berechnet.') && css.includes('.tb-result-grid { break-inside: avoid; }'),
+  'TB-26/TB2-8: Druck zweispaltig, „Zusatzwerte aus dem vollständigen Dreieck“ einmal je Gruppe, Ergebnisraster mit break-inside: avoid');
+  // TB2-8: Ergebnis in der Einsetzzeile doppelt unterstrichen; die grüne Zeile ist dann in „Prüfung“ und im Druck aus
+  const sssSolution = renderOutput(windowFor(EXAMPLES.find((e) => e.id === 'sss-345').model).output, windowFor(EXAMPLES.find((e) => e.id === 'sss-345').model).outputCtx).solution;
+  check((sssSolution.match(/class="sol-eq tb-eq-final"/g) || []).length > 5 && (sssSolution.match(/class="sol-res tb-res-dup"/g) || []).length === (sssSolution.match(/class="sol-eq tb-eq-final"/g) || []).length
+    && css.includes('html[data-sol-mode="exam"] .sol-body .tb-res-dup { display: none !important; }') && css.includes('.sol-step:has(.sol-in-key.tb-res-dup) > .sol-key { display: none !important; }'),
+  'TB2-8: Ergebnis in der Einsetzzeile unterstrichen, ohne grüne Doppelzeile in „Prüfung“ und im Druck');
 
   // TB-28: Schriften der Formeln früh laden (nur die beiden häufigsten, mit crossorigin)
   const preloads = page.match(/<link rel="preload" as="font" type="font\/woff2" crossorigin href="vendor\/katex\/fonts\/KaTeX_[A-Za-z-]+\.woff2">/g) || [];
@@ -1056,6 +1120,214 @@ async function reviewRoundDecemberChecks() {
   return checks;
 }
 
+// ---------- Prüfrunde 2: sofort rechnen, Fehler als Sätze, Aufbau der Seite ----------
+
+async function reviewRound2Checks() {
+  const checks = [];
+  const check = (ok, textValue) => checks.push({ ok: Boolean(ok), text: textValue });
+  setLanguage('de');
+
+  // X-13: rechnet, sobald drei gültige Angaben dastehen; vorher nur „Noch n Angaben nötig.“, kein Rot
+  let win = typedWindow([['InputSideA', '3']], { calculate: false });
+  check(win.missingInputCount() === 2 && !win.autoCalculate() && win.output.kind !== 'failure' && !Object.values(win.marks).includes('invalid')
+    && missingText(2) === 'Noch 2 Angaben nötig.' && missingText(1) === 'Noch 1 Angabe nötig.',
+  'X-13: nur a: keine Rechnung, keine Fehlerseite, nichts rot; „Noch 2 Angaben nötig.“');
+  win.textChanged('InputSideB', '4');
+  win.textChanged('InputSideC', '5');
+  check(win.autoCalculate() && win.output.kind === 'solution' && win.currentSolution && Math.abs(win.currentSolution.gamma - Math.PI / 2) < 1e-9,
+    'X-13: a, b, c: wird sofort gerechnet (γ = 90°)');
+  check(!win.autoCalculate(), 'X-13: ohne Änderung nicht noch einmal');
+  win.textChanged('InputSideC', '20');
+  check(win.autoCalculate() && win.output.kind === 'failure', 'X-13: vollständig, aber unmöglich (c = 20): Fehlerseite wie bisher');
+  win = typedWindow([['InputAngleAlpha', '60'], ['InputAngleBeta', '60'], ['InputAngleGamma', '60']], { calculate: false });
+  check(win.missingInputCount() === 0 && !win.autoCalculate() && win.output.kind !== 'failure' && isMissingDataMessage(win.autoHint),
+    `X-13: drei Winkel: keine Fehlerseite, nur der Hinweis (${win.autoHint.slice(0, 60)} …)`);
+  win = typedWindow([['InputSideA', '3'], ['InputHeightA', '2'], ['InputArea', '3']], { calculate: false });
+  check(!win.autoCalculate() && win.output.kind !== 'failure', 'X-13: a, h_a, F (abhängig): nicht eindeutig – Hinweis statt Fehlerseite');
+  win = typedWindow([['InputArea', '6'], ['InputPerimeter', '12'], ['InputSemiperimeter', '6']], { calculate: false });
+  check(win.givenCount() === 2, 'X-13: U und s zählen zusammen als eine Angabe');
+
+  // Laden: vollständige Angaben werden auch ohne „calculated“ gerechnet (ältere Dateien und Links)
+  win = new MainWindow(new NullView());
+  win.applyModel({ fields: { InputSideA: '3', InputSideB: '4', InputSideC: '5' }, calculated: false });
+  check(win.output.kind === 'solution', 'X-13: geladenes Modell ohne „calculated“, aber vollständig: gerechnet');
+  win = new MainWindow(new NullView());
+  win.applyModel({ fields: { InputSideA: '3' }, calculated: false });
+  check(win.output.kind !== 'solution' && win.output.kind !== 'failure', 'X-13: geladenes Modell mit nur a: keine Rechnung');
+
+  // X-5: ganze Sätze je Feld
+  win = typedWindow([['InputSideA', '3'], ['InputSideB', '4x'], ['InputAngleAlpha', '-30'], ['InputArea', '0'], ['InputCircumradius', 'abc']], { calculate: false });
+  const problems = win.inputProblems().map((p) => `${p.name}: ${p.message}`);
+  check(problems.join(' | ') === 'InputSideB: Seite b ist keine gültige Zahl. | InputAngleAlpha: Winkel α darf nicht negativ sein. | InputArea: Fläche F muss grösser als 0 sein. | InputCircumradius: Umkreisradius R ist keine gültige Zahl.'
+    && !win.autoCalculate(), `X-5: Sätze je Feld in der Reihenfolge der Felder (${problems.join(' | ')})`);
+  setLanguage('en');
+  check(win.inputProblems()[0].message === 'Side b is not a valid number.' && fieldLabel('InputAngleGamma') === 'Angle γ', 'X-5: englisch „Side b is not a valid number.“');
+  setLanguage('de');
+
+  // TB2-4: Kachel „Seiten/Winkel“ bei Widerspruch neutral
+  win = typedWindow([['InputSideA', '5'], ['InputSideB', '7'], ['InputSideC', '20'], ['InputAngleAlpha', '40']]);
+  const failure = renderOutput(win.output, win.outputCtx).summary;
+  check(failure.includes('Überbestimmt') && !failure.includes('Form bestimmt') && failure.includes('class="sol-error tb-failure"')
+    && ['InputSideA', 'InputSideB', 'InputSideC'].every((name) => win.marks[name] === 'invalid'),
+  'TB2-4/X-5: Dreiecksungleichung: roter Kasten, „Überbestimmt“ statt grün „Form bestimmt“, die Seiten rot');
+
+  // Aufbau: keine klebende Karte „Berechnen“, „Darstellung“ mit Nur Seiten/Winkel und Dezimalstellen, Sprungleiste
+  const page = await readWebFile('../index.html');
+  const css = await readWebFile('../css/trigobro.css');
+  const view = page.slice(page.indexOf('id="viewCard"'), page.indexOf('</aside>'));
+  check(!page.includes('tb-calc') && !page.includes('calculateButton') && view.includes('id="CheckCoreTriangleOnly"') && view.includes('id="decimalsSelect"')
+    && !css.includes('.tb-calc') && !/aria-live/.test(page.slice(page.indexOf('id="summary"'), page.indexOf('id="figureCard"'))),
+  'X-13: ohne Karte „Berechnen“, Einstellungen in „Darstellung“, #summary ohne aria-live');
+  const head = page.slice(page.indexOf('id="resultHead"'), page.indexOf('id="summary"'));
+  check(head.includes('id="inputStatus" class="tb-status" role="status"') && head.includes('id="inputError" class="sol-error tb-input-error" hidden'),
+    'X-5: Statuszeile und roter Kasten im Ergebniskopf');
+  const jump = (page.match(/<nav class="jump-bar"[\s\S]*?<\/nav>/) || [''])[0];
+  check(['data-jump=".inputs"', 'data-jump="#figureCard"', 'data-jump="#resultCard"', 'data-jump="#solutionCard"'].every((part) => jump.includes(part))
+    && uiTextTable().jumpTo && uiTextTable().jumpResult, 'X-14: Sprungleiste Eingabe, Skizze, Ergebnis, Lösung');
+  check(/\.results\.tb-stale :is\(#summary, #resultCard, #solutionCard\) \{ opacity: 0\.42; transition: opacity 0\.2s ease 0\.45s; \}/.test(css)
+    && uiTextTable().stale[0] === 'Ergebnis und Lösungsweg gehören noch zur vorherigen Eingabe.',
+  'X-5: veraltete Ausgabe abgeblendet (mit Verzögerung), Satz ohne „Berechnen“');
+  check(/@container app \(max-width: 640px\) \{ \.tb-result-grid \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/.test(css), 'TB2-6: Ergebnis am Handy zweispaltig');
+
+  // X-4/TB2-16: Rundungsregel der Statik-Apps – „=“, wo die gezeigten Zahlen das gezeigte Ergebnis ergeben, sonst „≈“
+  const texCases = [
+    ['\\frac{1}{2}\\cdot \\text{4}\\cdot \\text{5}\\cdot\\sin(36.8699^{\\circ})', 6.0000003],
+    ['\\arccos\\left(\\frac{\\text{4}^2+\\text{5}^2-\\text{3}^2}{2\\cdot \\text{4}\\cdot \\text{5}}\\right)', 36.869898],
+    ['2\\pi\\cdot \\text{1}', 6.283185],
+    ['\\frac{\\text{1.5}(\\sin(50^{\\circ})+\\sin(60^{\\circ})+\\sin(70^{\\circ}))}{\\sin(50^{\\circ})\\sin(60^{\\circ})\\sin(70^{\\circ})}', 6.1883],
+    ['\\arcsin\\left(\\frac{\\text{8}\\cdot\\sin(30^{\\circ})}{\\text{4}}\\right)', 90],
+    ['\\text{1\'234.5}-\\text{0.5}', 1234],
+  ].filter(([source, expected]) => !(Math.abs(texNumericValue(source) - expected) <= 1e-4 * Math.max(1, Math.abs(expected))));
+  check(!texCases.length && texNumericValue('\\text{rechtwinklig}') === null && texNumericValue('a+b') === null,
+    `X-4: Zahlenwert der eingesetzten Formeln (Grad, Brüche, Wurzeln, π, Tausendertrennzeichen)${texCases.length ? ` – falsch: ${texCases.map(([s]) => s).join(' | ')}` : ''}`);
+  const sss = typedWindow([['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5']]);
+  const sssHtml = cardsHtml(sss);
+  const kinds = classificationFormulaSteps(sss.currentSolution, 3);
+  check(!sssHtml.includes('\\approx') && !sssHtml.includes(APPROX_NOTE[0]) && sssHtml.includes('\\right)=\\underline{\\underline{36.87^{\\circ}}}')
+    && sssHtml.includes('=\\underline{\\underline{\\text{6.283}}}') && !sssHtml.includes('markiert ein gerundetes Ergebnis'),
+  'X-4: 3/4/5: α = arccos(…) = 36.87°, Uᵢ = 2π · 1 = 6.283 – kein „≈“ und kein Hinweis');
+  check(kinds[1].symbolicFormula.includes('c^2=a^2+b^2') && kinds[1].substitutedFormula.includes('=\\text{25}\\quad =\\quad a^2')
+    && kinds[2].symbolicFormula === '\\text{grösster Winkel}=90^{\\circ} \\Rightarrow \\text{rechtwinklig}' && kinds[2].substitutedFormula !== kinds[2].symbolicFormula,
+  'TB2-16: 3/4/5: „c² = a² + b²“ und „25 = 25“; Regel „grösster Winkel = 90°“ statt zweimal „γ = 90°“');
+  const acute = classificationFormulaSteps(typedWindow([['InputSideA', '5'], ['InputSideB', '7'], ['InputAngleGamma', '60']]).currentSolution, 3);
+  check(acute[2].symbolicFormula === '\\text{grösster Winkel}<90^{\\circ} \\Rightarrow \\text{spitzwinklig}' && acute[1].substitutedFormula.includes('\\quad <\\quad '),
+    'TB2-16: spitzwinklig: „grösster Winkel < 90°“, Zahlenzeile mit „<“');
+  check(sssHtml.includes('\\mathrel{\\Rightarrow \\text{rechtwinklig}}') && !sssHtml.replace(/\\mathrel\{\\Rightarrow \\text\{[^{}]*\}\}/g, '').includes('\\Rightarrow'),
+    'TB2-16: „⇒ rechtwinklig“ bricht nicht um (\\mathrel um Pfeil und Wort)');
+  const sasHtml = cardsHtml(typedWindow([['InputSideA', '7'], ['InputSideB', '5'], ['InputAngleGamma', '60']]));
+  const approxAt = sasHtml.indexOf(APPROX_NOTE[0]);
+  check(sasHtml.includes('s=\\dfrac{\\text{18.245}}{2}\\approx') && approxAt >= 0 && approxAt < sasHtml.indexOf('data-section="given"')
+    && sasHtml.includes('class="sol-note sol-given tb-approx-note"'),
+  'X-4: a = 7, b = 5, γ = 60°: s = 18.245 / 2 ≈ 9.122 (genau 9.1225) – Hinweis „≈: …“ oben im Lösungsweg');
+  // TB2-13: Brüche in den Formelzeilen in voller Grösse, ein Bruch im Bruch bleibt klein
+  check(displayFractions('a=\\frac{\\frac{1}{2}}{b}+\\sqrt{\\frac{c}{d}}') === 'a=\\dfrac{\\frac{1}{2}}{b}+\\sqrt{\\dfrac{c}{d}}'
+    && displayFractions('\\left(\\frac{x}{y}\\right)\\cdot\\tfrac{1}{2}') === '\\left(\\dfrac{x}{y}\\right)\\cdot\\tfrac{1}{2}'
+    && sssHtml.includes('\\arccos\\left(\\dfrac{') && !/<code>[^<]*[^d]\\frac\{[^<]*<\/code>/.test(sasHtml.replace(/\\dfrac\{\\frac/g, '')),
+  'TB2-13: \\dfrac statt \\frac in den Formelzeilen (verschachtelt innen \\frac)');
+  setLanguage('en');
+  const sssEn = cardsHtml(typedWindow([['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5']]));
+  const sasEn = cardsHtml(typedWindow([['InputSideA', '7'], ['InputSideB', '5'], ['InputAngleGamma', '60']]));
+  setLanguage('de');
+  check(sssEn.includes('\\text{largest angle}=90^{\\circ}') && sasEn.includes(APPROX_NOTE[1]), 'X-4/TB2-16 englisch: „largest angle = 90°“, Hinweis zu „≈“');
+
+  // X-3, X-11, X-15, X-16, X-23, X-24: Wortlaute wie in den anderen Apps
+  const texts = uiTextTable();
+  check(texts.newTip[0] === 'Neu: leeres Dreieck beginnen – ↶ holt den bisherigen Stand zurück' && texts.newDone[0] === 'Neu angefangen. ↶ holt den bisherigen Stand zurück.'
+    && ['newButton" class="hdr-menu-item" data-l10n="new" title="Neu: leeres Dreieck', 'data-l10n-title="shareTip"', 'data-l10n-title="saveTip"', 'data-l10n-title="openTip"', 'data-l10n-title="printTip"'].every((part) => page.includes(part)),
+  'X-3/X-15: Tooltips für Neu, Link, Speichern, Öffnen, Drucken; Neu meldet „↶ holt den bisherigen Stand zurück“');
+  check(texts.wideOn[0] === 'Breitbild: Eingabe, Skizze und Ergebnisse nebeneinander.' && texts.wideOff[0] === 'Breitbild aus: alles wieder untereinander.'
+    && texts.wideSplitTip[0].endsWith('Pos1 oder Doppelklick: zurücksetzen') && texts.recentPick[0] === 'Verlauf …', 'X-16/X-18: Breitbild-Meldungen, Griff und „Verlauf …“ einheitlich');
+  check(texts.linkOpenedKept[0] === 'Link geöffnet. Dein bisheriges Dreieck liegt unter „Zuletzt“.' && texts.otherTab[0].startsWith('In einem anderen Tab geändert.')
+    && texts.footerTests[0] === 'Selbsttest' && texts.footerText[0].endsWith('Lernhilfe ohne Gewähr.') && texts.footerText[1].endsWith('no warranty.')
+    && sharedEnglish['Schriftgrösse zurück auf 100 %'] === 'Reset text size to 100 %', 'X-23/X-24/X-12: Link-Meldung, zwei Tabs, Fusszeile „Selbsttest“ und „Lernhilfe ohne Gewähr“');
+  // TB2-21: offline nur die App selbst, sonst eine Offline-Seite; Hinweis „Neue Version da“
+  const sw = await readWebFile('../sw.js');
+  check(sw.includes('url.pathname === SCOPE || url.pathname === `${SCOPE}index.html`') && sw.includes('function offlinePage(url)')
+    && sw.includes('Der Selbsttest braucht eine Internetverbindung.') && sw.includes('"./shared/sw-update.js?v=') && !sw.includes('"./js/sw-update.js') && !page.includes("navigator.serviceWorker.register('sw.js')")
+    && versionFrom('https://x/shared/sw-update.js?v=202612051727') === '202612051727' && isNewVersion('1', '2') && !isNewVersion('', '2') && !isNewVersion('1', '1'),
+  'TB2-21: Service Worker liefert offline nur die App, sonst die Offline-Seite; Versionsvergleich für „Neue Version da“');
+  // X-19, X-21: „Einpassen“, „Bild speichern“ (PNG/SVG) und Bedienhinweise als Liste Maus · Tastatur · Handy
+  check(texts.figureReset[0] === 'Einpassen' && page.includes('id="exportMenu"') && page.includes('data-export="png"') && page.includes('data-export="svg"')
+    && texts.exportImage[0] === 'Bild speichern' && texts.exportPng[0].startsWith('PNG') && texts.exportSvg[0].startsWith('SVG'),
+  'X-19: „Einpassen“ und „Bild speichern“ (PNG/SVG) wie in den anderen Apps');
+  check(['help-mouse', 'help-keys', 'help-touch'].every((part) => page.includes(`help-group ${part}`)) && !page.includes('data-l10n="dragHelp"')
+    && texts.helpMouse1 && texts.helpKeys1 && texts.helpTouch1 && !('dragHelp' in texts), 'X-21: Bedienhinweise als Liste Maus · Tastatur · Handy statt eines langen Absatzes');
+
+  // TB2-15: Druck ohne Überschrift allein am Seitenende, Dreiecksart als Ganzes, Skizze höchstens 85 mm
+  const printCss = css.slice(css.indexOf('Prüfrunde 2 (TB2-15)'));
+  check(printCss.includes('h3.sol-part { break-after: avoid; }') && printCss.includes('[data-section="classification"] { break-inside: avoid; }')
+    && printCss.includes('max-height: 85mm') && printCss.includes('#figureCard:has(#figure > svg:not([data-status="ok"]))'),
+  'TB2-15: Druck – Teilüberschrift bleibt bei ihrem Inhalt, „Dreiecksart“ ganz, Skizze ≤ 85 mm, leere Skizze nicht gedruckt');
+  // TB2-18: Struktur für Bildschirmleser
+  const sas = typedWindow([['InputSideA', '7'], ['InputSideB', '5'], ['InputAngleGamma', '60']]);
+  const ariaSvg = renderTriangleSvg({ solution: sas.currentSolution, width: 600, height: 400 });
+  check((page.match(/<table role="presentation" class="grid tb-grid/g) || []).length === 6 && !/<table class="grid tb-grid/.test(page)
+    && page.includes('<nav class="actions" aria-label="Werkzeuge"') && page.includes('id="skipToInput"') && texts.skipToInput[0] === 'Zur Eingabe'
+    && page.includes('id="skipToResult" href="#resultCard"') && texts.skipToResult[0] === 'Zum Ergebnis'
+    && /aria-label="Dreiecksskizze: a = 7, b = 5, c = 6\.245, α = 76\.102°, β = 43\.898°, γ = 60°"/.test(ariaSvg),
+  'TB2-18: Eingabetabellen als Layout, Werkzeugleiste benannt, Sprunglinks „Zur Eingabe“ und „Zum Ergebnis“, Skizze mit Werten für Vorleser');
+  // TB2-19: Winkelumrechner
+  const plain = convertAngle('30,5', 'Grad', 'Radiant', 3).html;
+  const dmsConv = convertAngle("30°15'", 'Grad, Minute, Sekunde', 'Radiant', 3).html;
+  check(isPlainNumber('30,5') && isPlainNumber(' -2.5 ') && !isPlainNumber('π/3') && !isPlainNumber("30°15'")
+    && !plain.includes('Eingabe lesen') && plain.includes('Ausgabe schreiben') && dmsConv.includes('Eingabe lesen') && !dmsConv.includes('normalisieren'),
+  'TB2-19: Umrechner – „Eingabe lesen“ nur beim Umformen (nicht bei „30,5“), „Ausgabe schreiben“');
+  // TB2-20: Werte mit Einheit oder Formelzeichen
+  const tidy = (value, unit, lang) => JSON.stringify(tidyFieldText(value, unit, lang));
+  check(tidy('3 cm', '') === '{"text":"3","unit":""}' && tidy('a = 3,5 m', '') === '{"text":"3,5","unit":""}' && tidy('12 m²', '') === '{"text":"12","unit":""}'
+    && tidyFieldText('3 kg', '') === null && tidyFieldText('3', '') === null
+    && tidy('40 gon', 'Grad') === '{"text":"40","unit":"Gon"}' && tidy('0.6435 rad', 'Grad') === '{"text":"0.6435","unit":"Radiant"}'
+    && tidy('π/5', 'Grad') === '{"text":"π/5","unit":"Radiant"}' && tidy('36.87 Grad', 'Grad') === '{"text":"36.87","unit":""}'
+    && tidy('50 grad', 'Grad', 'en') === '{"text":"50","unit":"Gon"}' && tidyFieldText("30°15'", 'Grad, Minute, Sekunde') === null,
+  'TB2-20: „3 cm“, „a = 3“, „12 m²“ → Zahl; „40 gon“, „0.6435 rad“, „π/5“ stellen die Winkeleinheit um');
+  const kg = typedWindow([['InputSideA', '3 kg'], ['InputSideB', 'drei']], { calculate: false }).inputProblems().map((p) => p.message);
+  check(kg[0] === 'Seite a: Einheit passt nicht – erwartet eine Zahl ohne Einheit oder mit mm, cm, m, km.' && kg[1] === 'Seite b ist keine gültige Zahl.',
+    `TB2-20: fremde Einheit mit Grund gemeldet („${kg[0]}“)`);
+  // Phase B: Einheiten entscheidet der Zahlenleser der anderen Apps (shared/format.js readNumber), auch bei Winkeln
+  const angleKn = typedWindow([['InputSideA', '3'], ['InputAngleAlpha', '30 kN'], ['InputAngleBeta', '4x']], { calculate: false }).inputProblems().map((p) => p.message);
+  check(readLength('12 m^2').value === 12 && readLength('3 cm.').unit === 'cm' && readLength('3 kg').issue === 'unit' && LENGTH_UNITS.includes('m²')
+    && foreignUnit('5 kN', LENGTH_UNITS) && !foreignUnit('4x', LENGTH_UNITS) && !foreignUnit('40 gon', ['°', 'gon', 'rad', 'grad', 'deg'])
+    && tidy('12 m^2', '') === '{"text":"12","unit":""}' && tidy('3cm', '') === '{"text":"3","unit":""}'
+    && angleKn[0] === 'Winkel α: Einheit passt nicht – erwartet eine Zahl ohne Einheit oder mit °, gon, rad.' && angleKn[1] === 'Winkel β ist keine gültige Zahl.',
+  `Phase B: Längeneinheiten über shared/format.js readNumber, fremde Einheit im Winkelfeld mit Grund („${angleKn[0]}“), „4x“ bleibt ein Tippfehler`);
+  // TB2-11, TB2-23, TB2-24, TB2-25: Höhen, Farben, Tippziele, Kontrastdesign
+  check(css.includes('.tb-figure-tools :is(button.small, .tb-seg-value, .view-menu > summary) { box-sizing: border-box; height: var(--tb-tool-h);')
+    && css.includes('table.tb-grid .tb-units td { padding-top: 0; padding-left: 23px; }') && css.includes('--k-gamma: #ecc8ec;') && css.includes('--k-incircleArea: #dff3e7;')
+    && css.includes('.tb-figure-tools { --tb-tool-h: var(--ctl-h-s); }') && css.includes('.tb-figure-tools { --tb-tool-h: var(--ctl-h-touch); }')
+    && css.includes('#coreLabel { display: inline-flex; align-items: center; min-height: var(--ctl-h-touch); }')
+    && css.includes('@media (forced-colors: active)') && !/forced-colors[^@]*Highlight/.test(css) && !/\b44px\b/.test(css),
+  'TB2-11/23/24/25: Skizzenleiste in den gemeinsamen Höhen (--ctl-h-s, am Handy --ctl-h-touch), Einheiten bündig, Feldfarben gleich hell, Kontrastdesign aus shared/app.css');
+
+  // „Eigene Lösung prüfen“ (wie Fachwerker Web): Ziele sind die nicht gegebenen Grössen
+  const targets = selfCheckTargets(sas.currentSolution, sas.outputCtx);
+  const keys = targets.map((t) => t.key).join(',');
+  check(keys === 'c,alpha,beta,area,perimeter,heightA,heightB,heightC,inradius,circumradius' && targets.find((t) => t.key === 'alpha').unit === '°'
+    && page.includes('id="selfCheck" class="self-check" hidden') && texts.selfCheck[0] === 'Eigene Lösung prüfen',
+  `Eigene Lösung prüfen: a = 7, b = 5, γ = 60° → gesucht ${keys}`);
+  const alpha = targets.find((t) => t.key === 'alpha');
+  const side = targets.find((t) => t.key === 'c');
+  check(alpha && side && Math.abs(readEntry(alpha, '76.1°') - 76.1) < 1e-9 && Math.abs(readEntry(alpha, '1.3282 rad') - 76.1003) < 1e-3
+    && Math.abs(readEntry(alpha, '84.558 gon') - 76.1022) < 1e-3
+    && readEntry(side, 'c = 6.245 cm') === 6.245 && readEntry(side, '6,245') === 6.245 && Number.isNaN(readEntry(side, 'sechs')) && readEntry(side, ' ') === null,
+  'Eigene Lösung prüfen: „76.1°“, „1.3282 rad“, „84.558 gon“ in Grad umgerechnet; „c = 6.245 cm“ und „6,245“ gelesen');
+  const result = evaluateEntries(targets, { c: '6.245', alpha: '76.1', beta: '44.5', area: 'viel', perimeter: '18 kg' }, { decimals: 3, checked: true, shown: true });
+  const v = result.verdicts;
+  check(v.c.state === 'good' && v.alpha.state === 'good' && v.beta.state === 'near' && v.area.state === 'bad' && v.area.invalid
+    && result.filled === 3 && result.right === 3 && result.invalid === 2 && v.alpha.solution === '76.102°' && v.c.solution === '6.245'
+    && v.area.text === 'keine gültige Zahl' && v.perimeter.text.startsWith('Einheit passt nicht – erwartet eine Zahl ohne Einheit oder mit mm')
+    && summaryText(result.filled, result.right, result.invalid) === '3 von 3 Werten stimmen. 2 Eingaben sind ungültig – bitte korrigieren.'
+    && summaryText(2, 2).endsWith('sauber gerechnet!') && judgeValue(-5, 5, 2).state === 'flip',
+  'Eigene Lösung prüfen (shared/self-check.js): stimmt / fast / keine Zahl / fremde Einheit; ungültige Eingaben in der Zusammenfassung und dann kein Lob');
+  const wrong = evaluateEntries(targets, { alpha: '80' }, { decimals: 3, checked: true }).verdicts.alpha;
+  const fields = selfCheckFieldsHtml(targets, {}, [{ id: 'angle', title: 'Winkel' }]);
+  check(wrong.state === 'bad' && wrong.text === '✕ daneben um +3.898°' && fields.includes('<p class="sc-group">Winkel</p>')
+    && fields.includes('<span class="self-check-name">α =</span>') && fields.includes('aria-describedby="sc-alpha"'),
+  `Eigene Lösung prüfen: Felder und Gruppen aus shared/self-check.js („α =“, .sc-group, Rückmeldung per aria-describedby), Abweichung „${wrong.text}“`);
+  check(css.includes('html.sc-cover #result { filter: blur(7px);') && css.includes('html.sc-cover .tb-in.auto { color: transparent !important; }'),
+    'Eigene Lösung prüfen: Ergebnis, graue Felder und Werte der Skizze verdeckt, bis geprüft wird');
+  return checks;
+}
+
 export async function testGroups() {
   const before = isUsingSystemLanguage() ? '' : currentLanguage();
   const groups = [];
@@ -1074,6 +1346,8 @@ export async function testGroups() {
     groups.push({ title: 'Oberfläche: Befunde aus dem Review (U1–U5, E1–E12)', checks: await reviewChecks() });
     groups.push({ title: 'Oberfläche: Breitbild (Grenze zwischen Skizze und Lösungsweg, Aufbau)', checks: await wideChecks() });
     groups.push({ title: 'Oberfläche: Prüfrunde 05.12. (Meldungen, Markierungen, Druck, Barrierefreiheit)', checks: await reviewRoundDecemberChecks() });
+    setLanguage('de');
+    groups.push({ title: 'Oberfläche: Prüfrunde 2 (sofort rechnen, Fehler als Sätze, Aufbau)', checks: await reviewRound2Checks() });
   } finally {
     setLanguage(before);
   }

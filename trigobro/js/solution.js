@@ -66,15 +66,11 @@ export function exactSideTex(value) {
   return `\\text{${escapeTexText(formatExact(value))}}`;
 }
 
-const isRounded = (shown, value) => {
-  const number = Number(String(shown).replace(/'/g, ''));
-  return Number.isFinite(number) && Number.isFinite(value) && Math.abs(number - value) > 1e-12 * Math.max(Math.abs(value), 1e-300);
-};
-
-// „=\text{6}“ bzw. „\approx\text{6.2832}“ für das Ergebnis einer Zeile
+// „=\text{6.283}“ für das Ergebnis einer Zeile. Prüfrunde 2 (X-4): Rundungsregel der Statik-Apps – „≈“ nur, wenn die
+// gezeigten Zahlen das gezeigte Ergebnis nicht ergeben. Die Umrechnungen hier setzen nur eingegebene Werte ein (genau),
+// also steht immer „=“ (vorher „≈“ bei jedem gerundeten Ergebnis).
 export function resultSideTex(value, decimals) {
-  const shown = formatMeasure(value, decimals);
-  return `${isRounded(shown, value) ? '\\approx ' : '='}\\text{${escapeTexText(shown)}}`;
+  return `=\\text{${escapeTexText(formatMeasure(value, decimals))}}`;
 }
 
 // Gradzeichen, Bogenminute und -sekunde hängen direkt an der Zahl („41.81°“), Einheiten aus Buchstaben stehen mit
@@ -122,11 +118,9 @@ export function angleDegreesTex(radians, decimals) {
   return `${formatMeasure(fromRadians(radians, 'Grad'), decimals)}^{\\circ}`;
 }
 
-// „=41.81^{\circ}“ bzw. „\approx 41.81^{\circ}“
+// „=41.81^{\circ}“ (eingegebener Winkel in Grad umgerechnet; wie resultSideTex immer „=“)
 export function resultAngleDegreesTex(radians, decimals) {
-  const degrees = fromRadians(radians, 'Grad');
-  const shown = formatMeasure(degrees, decimals);
-  return `${isRounded(shown, degrees) ? '\\approx ' : '='}${shown}^{\\circ}`;
+  return `=${formatMeasure(fromRadians(radians, 'Grad'), decimals)}^{\\circ}`;
 }
 
 export function stripErrorPrefix(message) {
@@ -355,6 +349,25 @@ export function solverCaseExplanation(caseName) {
   }
 }
 
+// Nur Web (Prüfrunde 2, TB2-14): ein Satz zum Fall, ohne Fachjargon, mit den Kürzeln der Auswahl (deutsch SSS, SWS,
+// WSW, SSW; englisch SSS, SAS, ASA, SSA). Schon in der Sprache der Oberfläche (nicht durch auto()).
+export function caseSentence(caseName, coreOnly = false) {
+  const sentences = {
+    SSS: ['Drei Seiten sind gegeben (SSS).', 'Three sides are given (SSS).'],
+    SAS: ['Zwei Seiten und der Winkel dazwischen sind gegeben (SWS).', 'Two sides and the angle between them are given (SAS).'],
+    'ASA/AAS': ['Zwei Winkel und eine Seite sind gegeben (WSW).', 'Two angles and one side are given (ASA).'],
+    SSA: ['Zwei Seiten und ein Winkel, der nicht dazwischen liegt, sind gegeben (SSW).', 'Two sides and an angle that is not between them are given (SSA).'],
+    HHH: ['Die drei Höhen sind gegeben; sie bestimmen die Seiten.', 'The three heights are given; they determine the sides.'],
+    Rechtwinklig: ['Das Dreieck ist rechtwinklig; dafür genügen kürzere Formeln.', 'The triangle is right-angled, so shorter formulas suffice.'],
+    Numerisch: ['Die Angaben werden zusammen als Gleichungssystem gelöst.', 'The inputs are solved together as a system of equations.'],
+    Propagation: ['Aus den Angaben folgen Schritt für Schritt die fehlenden Seiten und Winkel.', 'The missing sides and angles follow step by step from the inputs.'],
+  };
+  const pair = sentences[trimmed(caseName)];
+  let sentence = pair ? text(pair[0], pair[1]) : '';
+  if (coreOnly) sentence = `${sentence} ${text('Ergänzt werden nur Seiten und Winkel.', 'Only sides and angles are completed.')}`.trim();
+  return sentence;
+}
+
 // Der Rechenkern meldet SSS, SAS, ASA/AAS und SSA nur, wenn die Ausgangswerte dieser Route eingegeben sind; sonst
 // „Propagation“. Darum passt die Erklärung oben (wie im Desktop) ohne Abgleich mit der Eingabe.
 
@@ -380,10 +393,8 @@ export function solverMatrix(solution, failureMessage, given) {
       if (solution.alternativeSolution || trimmed(solution.ambiguousMessage)) {
         card('Gesamt', 'Mehrdeutig', 'Mehr als ein Dreieck passt zu den Angaben.', 'status-warn');
       } else {
-        let caseDetail = `Fall ${auto(solution.caseName)}`;
-        const explanation = solverCaseExplanation(solution.caseName);
-        if (trimmed(explanation)) caseDetail += `: ${explanation}`;
-        card('Gesamt', 'Eindeutig lösbar', caseDetail, 'status-ok');
+        // Prüfrunde 2 (TB2-14): derselbe Satz wie im Kasten darüber (schon übersetzt)
+        cards.push({ title: 'Gesamt', value: 'Eindeutig lösbar', detail: caseSentence(solution.caseName), cls: 'status-ok', localized: true });
       }
     }
   } else if (has(message, 'nicht eindeutig') || has(message, 'mehrere')) {
@@ -394,7 +405,12 @@ export function solverMatrix(solution, failureMessage, given) {
     card('Gesamt', 'Noch offen', 'Weitere Angaben ergänzen.', 'status-neutral');
   }
 
-  if (n.sides >= 3) card('Seiten/Winkel', 'Form bestimmt', `${n.sides} Seiten, ${n.angles} Winkel`, 'status-ok');
+  // Nur Web (Prüfrunde 2, TB2-4): Bei einem Widerspruch ist die Form nicht „bestimmt“ (grün neben rot „Nicht möglich“),
+  // sondern überbestimmt bzw. widersprüchlich – neutral grau
+  const contradiction = !solution && trimmed(message) && !has(message, 'nicht eindeutig') && !has(message, 'mehrere');
+  if (contradiction && (n.sides >= 3 || (n.sides >= 1 && n.angles >= 2))) {
+    card('Seiten/Winkel', n.sides + n.angles > 3 ? 'Überbestimmt' : 'Widersprüchlich', `${n.sides} Seiten, ${n.angles} Winkel`, 'status-neutral');
+  } else if (n.sides >= 3) card('Seiten/Winkel', 'Form bestimmt', `${n.sides} Seiten, ${n.angles} Winkel`, 'status-ok');
   else if (n.sides >= 1 && n.angles >= 2) card('Seiten/Winkel', 'Form bestimmt', 'Sinussatz/Winkelsumme reichen aus.', 'status-ok');
   else if (n.sides >= 2 && n.angles >= 1) card('Seiten/Winkel', 'Prüfbar', 'SAS/SSA kann eindeutig oder mehrdeutig sein.', 'status-warn');
   else card('Seiten/Winkel', 'Unvollständig', `${n.sides} Seiten, ${n.angles} Winkel`, 'status-neutral');
@@ -673,44 +689,132 @@ function lastTopLevelSeparator(source, separators) {
   return found;
 }
 
-const texHtml = (source) => tex(formula(source));
+// Prüfrunde 2 (TB2-16): „⇒ Ergebnis“ bricht nicht um („… = 74 ⇒“ | „spitzwinklig“); \mathrel hält Pfeil und Wort
+// zusammen, der Abstand bleibt wie bei einem einzelnen Pfeil
+const keepConclusion = (source) => String(source).replace(/\\Rightarrow\s*(\\text\{[^{}]*\})/g, '\\mathrel{\\Rightarrow $1}');
+
+// Prüfrunde 2 (TB2-13): Brüche in den Formelzeilen in voller Grösse (\dfrac statt \frac; im Textstil waren Zähler und
+// Nenner die kleinste Schrift der Seite). Ein Bruch in Zähler oder Nenner eines anderen bleibt \frac, sonst wird die
+// Zeile übermässig hoch.
+export function displayFractions(source) {
+  const s = String(source);
+  let out = '';
+  let depth = 0;
+  let pendingAt = -1;
+  let pending = 0;
+  const fracGroups = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (c === '\\') {
+      const word = (/^\\(?:[a-zA-Z]+|.)/.exec(s.slice(i)) || ['\\'])[0];
+      if (word === '\\frac') {
+        out += fracGroups.length ? word : '\\dfrac';
+        pendingAt = depth;
+        pending = 2;
+      } else {
+        out += word;
+      }
+      i += word.length - 1;
+      continue;
+    }
+    if (c === '{') {
+      if (pending > 0 && depth === pendingAt) {
+        fracGroups.push(depth);
+        pending--;
+      }
+      depth++;
+    } else if (c === '}') {
+      depth--;
+      if (fracGroups.length && fracGroups[fracGroups.length - 1] === depth) fracGroups.pop();
+    }
+    out += c;
+  }
+  return out;
+}
+
+// TeX einer Formelzeile des Lösungswegs (auch im Winkelumrechner)
+export const stepTex = (source) => tex(displayFractions(keepConclusion(formula(source))));
+const texHtml = stepTex;
+
+// Prüfrunde 2 (X-4): Hinweis zu „≈“ wie in den Statik-Apps, nur wenn im Lösungsweg ein „≈“ vorkommt. stepHtml zählt
+// die Zeilen mit „≈“; renderSolutionOutput und renderFailureOutput setzen den Zähler zurück und den Hinweis oben hin.
+export const APPROX_NOTE = ['≈: Mit den gezeigten, gerundeten Zahlen geht die Rechnung nicht genau auf.', '≈: with the rounded numbers shown, the calculation does not come out exactly.'];
+let approxCount = 0;
+const approxNoteHtml = () => (approxCount ? `<p class="sol-note sol-given tb-approx-note">${html(text(...APPROX_NOTE))}</p>` : '');
+
+// Nur Web (Prüfrunde 2, X-8 und TB2-8): Titel als Stichwort, der Rest als graue Hinweiszeile – „Seite c“ und darunter
+// „über Sinussatz“ statt „Seite c über Sinussatz berechnet.“; einheitlich ohne Schlusspunkt. Nur die Anzeige:
+// Schlüssel, „Warum?“-Boxen und Tests arbeiten weiter mit dem deutschen Titel des Rechenkerns.
+export function stepTitleParts(title) {
+  const shown = trimmed(auto(title));
+  const match = text(
+    /^(.+?) ((?:aus|über|mit|als) .+?)(?: berechnet)?\.?$/.exec(shown),
+    /^(.+?) (?:calculated )?((?:from|via|with|as) .+?)\.?$/.exec(shown),
+  );
+  // „SSA: …“ heisst auf Deutsch wie in der Beispielauswahl „SSW“
+  const keyword = (match ? match[1] : shown.replace(/\.$/, '')).replace(/^SSA:/, text('SSW:', 'SSA:'));
+  return { keyword, hint: match ? match[2] : '' };
+}
 
 // Ein Schritt mit Nummer, Titel (übersetzt), Erklärung (nur Erklärt/aufgeklappt), allgemeiner Formel (nicht im
 // Prüfungsmodus), eingesetzter Formel und Ergebnis (in der Übersicht neben dem Titel). x: Zusammenhang für die
-// „Warum?“-Box (explainContext); ohne x bzw. ausserhalb der Stufe „Erklärt“ keine Box.
-export function stepHtml(number, item, x = null) {
+// „Warum?“-Box (explainContext); ohne x bzw. ausserhalb der Stufe „Erklärt“ keine Box. seenWhy: Titel der Boxen, die
+// in dieser Gruppe von Zusatzwerten schon stehen (Prüfrunde 2, TB2-8: „Welche Kreisformel?“ nur einmal).
+export function stepHtml(number, item, x = null, seenWhy = null) {
   const key = keyAttributes(item.title, item.symbolicFormula, item.substitutedFormula);
   const symbolic = trimmed(item.symbolicFormula);
   const substituted = trimmed(item.substitutedFormula);
   let body = '';
-  if (trimmed(item.detail)) body += note(multiline(auto(item.detail)));
+  // Zusatzwerte: der gemeinsame Satz steht einmal über der Gruppe (stepsHtml)
+  if (trimmed(item.detail) && !item.derived) body += note(multiline(auto(item.detail)));
   if (symbolic) body += `<div class="sol-eq sol-symbolic">${texHtml(symbolic)}</div>`;
   if (substituted) {
+    if (substituted.includes('\\approx')) approxCount++;
     const result = resultOfFormula(substituted);
-    if (!result || !result.onlyResult) body += `<div class="sol-eq">${texHtml(substituted)}</div>`;
-    if (result) body += `<div class="sol-res">${texHtml(`${result.lhs}${result.approx ? '\\approx ' : '='}${underlined(result.value)}`)}</div>`;
+    // Prüfrunde 2 (TB2-8): Steht das Ergebnis am Ende der Einsetzzeile, ist es dort doppelt unterstrichen; „Prüfung“
+    // und der Druck zeigen dann die grüne Ergebniszeile nicht noch einmal (tb-res-dup, css/trigobro.css)
+    const final = Boolean(result && !result.onlyResult && substituted.endsWith(result.value));
+    if (!result || !result.onlyResult) {
+      const source = final ? `${substituted.slice(0, substituted.length - result.value.length)}${underlined(result.value)}` : substituted;
+      body += `<div class="sol-eq${final ? ' tb-eq-final' : ''}">${texHtml(source)}</div>`;
+    }
+    if (result) body += `<div class="sol-res${final ? ' tb-res-dup' : ''}">${texHtml(`${result.lhs}${result.approx ? '\\approx ' : '='}${underlined(result.value)}`)}</div>`;
   }
-  if (x) body += explainStep(item, x);
-  const head = step(number, html(auto(item.title)), '', body);
+  if (x) {
+    let box = explainStep(item, x);
+    const boxTitle = (/<summary[^>]*>([\s\S]*?)<\/summary>/.exec(box) || [])[1] || '';
+    if (seenWhy && item.derived && boxTitle) {
+      if (seenWhy.has(boxTitle)) box = '';
+      else seenWhy.add(boxTitle);
+    }
+    body += box;
+  }
+  const title = stepTitleParts(item.title);
+  const head = step(number, html(title.keyword), html(title.hint), body);
   return head.replace('<section class="sol-step">', `<section class="sol-step ${key.theme}${item.derived ? ' sol-derived' : ''}"${key.attrs}${key.style}>`);
 }
 
 // Nur Web (Prüfrunde 05.12., TB-26): aufeinanderfolgende Zusatzwerte (Umfang bis Kreisflächen) in einer Gruppe; der
-// Ausdruck setzt sie zweispaltig und nennt „Zusatzwert aus dem vollständigen Dreieck berechnet.“ nur einmal
+// Ausdruck setzt sie zweispaltig. Prüfrunde 2 (TB2-8): Die Gruppe hat eine Zwischenüberschrift; der Satz „Zusatzwert
+// aus dem vollständigen Dreieck berechnet.“ steht nicht mehr bei jedem Schritt, gleiche „Warum?“-Boxen nur einmal.
 function stepsHtml(items, start = 1, x = null) {
   let out = '';
   let group = '';
+  const seenWhy = new Set();
+  const closeGroup = () => {
+    if (group) out += `<h4 class="sol-sub tb-derived-head">${html(text('Zusatzwerte aus dem vollständigen Dreieck', 'Derived values from the complete triangle'))}</h4><div class="tb-derived">${group}</div>`;
+    group = '';
+  };
   items.forEach((item, i) => {
-    const itemHtml = stepHtml(start + i, item, x);
+    const itemHtml = stepHtml(start + i, item, x, seenWhy);
     if (item.derived) {
       group += itemHtml;
       return;
     }
-    if (group) out += `<div class="tb-derived">${group}</div>`;
-    group = '';
+    closeGroup();
     out += itemHtml;
   });
-  if (group) out += `<div class="tb-derived">${group}</div>`;
+  closeGroup();
   return out;
 }
 
@@ -740,7 +844,7 @@ function givenGridHtml(ctx) {
 }
 
 // Winkel im Ergebnis: Zahl und Einheit wie im Lösungsweg (Grad direkt angehängt, gon/rad mit schmalem Abstand)
-const RESULT_ANGLES = { 'Winkel Alpha': ['alpha', '\\alpha'], 'Winkel Beta': ['beta', '\\beta'], 'Winkel Gamma': ['gamma', '\\gamma'] };
+const RESULT_ANGLES = { 'Winkel Alpha': ['alpha', '\\alpha', 'α'], 'Winkel Beta': ['beta', '\\beta', 'β'], 'Winkel Gamma': ['gamma', '\\gamma', 'γ'] };
 
 function resultGridHtml(solution, ctx) {
   const d = ctx.decimals;
@@ -760,7 +864,9 @@ function resultGridHtml(solution, ctx) {
     // reiner Text (Dreiecksart) als Text, damit er umbrechen kann
     const plain = /^\s*\\text\{([^{}]*)\}\s*$/.exec(formula(value));
     const valueHtml = plain ? `<span class="tb-value-text">${html(plain[1])}</span>` : texHtml(value);
-    return `<div class="tb-result-item ${key.theme}${plain ? ' is-text' : ''}"${key.attrs}${key.style}><div class="tb-label-row"><span>${html(auto(item.title))}</span>`
+    // Prüfrunde 2 (TB2-14): „Winkel α“ wie im Lösungsweg (die Schlüssel bleiben beim Titel „Winkel Alpha“)
+    const label = angle ? text(`Winkel ${angle[2]}`, `Angle ${angle[2]}`) : auto(item.title);
+    return `<div class="tb-result-item ${key.theme}${plain ? ' is-text' : ''}"${key.attrs}${key.style}><div class="tb-label-row"><span>${html(label)}</span>`
       + `<span class="tb-badge ${resultSourceClass(source)}">${html(sourceLabelText(source))}</span></div>`
       + `<div class="tb-value">${valueHtml}</div></div>`;
   }).join('')}</div>`;
@@ -768,7 +874,7 @@ function resultGridHtml(solution, ctx) {
 
 function statusGridHtml(cards) {
   return `<div class="tb-status-grid">${cards.map((c) => `<div class="tb-status-card ${c.cls}"><div class="tb-status-title">${html(auto(c.title))}</div>`
-    + `<div class="tb-status-value">${html(auto(c.value))}</div>${trimmed(c.detail) ? `<div class="tb-status-detail">${html(auto(c.detail))}</div>` : ''}</div>`).join('')}</div>`;
+    + `<div class="tb-status-value">${html(auto(c.value))}</div>${trimmed(c.detail) ? `<div class="tb-status-detail">${html(c.localized ? c.detail : auto(c.detail))}</div>` : ''}</div>`).join('')}</div>`;
 }
 
 function infoNoteHtml(title, detail, cls) {
@@ -794,33 +900,20 @@ function classificationStepsHtml(solution, ctx) {
   return items.length ? stepsHtml(items, 1, explainContext(ctx, 'classification', solution)) : '';
 }
 
-// Zeile „Fall: SSS – …“ (ShowSolutionOutput)
-function caseLineHtml(solution, ctx) {
-  let solutionText = solverCaseExplanation(solution.caseName);
-  if (ctx.coreOnly) solutionText = trimmed(solutionText) ? `${solutionText} Modus Nur Seiten/Winkel ist aktiv.` : 'Modus Nur Seiten/Winkel ist aktiv.';
-  // eine Textzeile (bricht wie Fliesstext um; als zwei Flex-Teile begann die Erklärung sonst auf einer eigenen
-  // Zeile mit dem Strich)
-  return `<div class="tb-case"><span>${html(text('Fall', 'Case'))}: <strong>${html(auto(solution.caseName))}</strong>`
-    + `${trimmed(solutionText) ? ` – ${html(auto(solutionText))}` : ''}</span></div>`;
-}
-
-function solutionInfoDetail(solution, ctx) {
-  let detail = 'Die vorhandenen Angaben reichen aus. Der Ablauf darunter zeigt, welche Werte zuerst normalisiert wurden und welche Ableitungen danach zum vollständigen Dreieck geführt haben.';
-  if (solution) {
-    if (solution.alternativeSolution) detail += ' Es gibt zwei mögliche Dreiecke; die zweite Lösung wird weiter unten separat angezeigt.';
-    else if (trimmed(solution.ambiguousMessage)) detail += ' Es gibt eine Mehrdeutigkeit; der Hinweis unter der Berechnung erklärt, warum zusätzliche Angaben hilfreich sind.';
-  }
-  if (ctx.coreOnly) detail += ' Modus Nur Seiten/Winkel ist aktiv: Zusatzwerte werden nicht automatisch ergänzt.';
-  return detail;
+// Kasten über dem Ergebnis (ShowSolutionOutput). Nur Web (Prüfrunde 2, TB2-14): ein Satz statt „Berechenbar“ mit
+// Programmierersprache und eigener Fallzeile; zwei Lösungen nennt nur der gelbe Hinweis darunter.
+function solvedNoteHtml(solution, ctx) {
+  const sentence = caseSentence(solution.caseName, ctx.coreOnly);
+  return `<div class="tb-note is-ok is-inline"><strong>${html(text('Lösbar.', 'Solvable.'))}</strong>${sentence ? ` ${html(sentence)}` : ''}</div>`;
 }
 
 // Hinweis zur Rundung über dem Ablauf (nur Web): Die Schritte rechnen mit den ungerundeten Zwischenwerten, angezeigt
 // sind gerundete – sonst wirkt z. B. „F = 6 · 7.6 / 2 = 22.801“ falsch. Im Prüfungsmodus (und in dessen Druck)
-// ausgeblendet (css/trigobro.css).
+// ausgeblendet (css/trigobro.css). Prüfrunde 2 (X-4): „≈“ erklärt der gemeinsame Hinweis oben (APPROX_NOTE).
 function roundingNoteHtml() {
   return `<p class="tb-round-note">${html(text(
-    'Gerechnet wird mit ungerundeten Werten. Eingaben stehen so da, wie sie eingegeben wurden, Zwischenwerte mit zwei Stellen mehr als das Ergebnis; ≈ markiert ein gerundetes Ergebnis.',
-    'The calculation uses unrounded values. Inputs are shown as entered, intermediate values with two more digits than the result; ≈ marks a rounded result.',
+    'Gerechnet wird mit ungerundeten Werten. Eingaben stehen so da, wie sie eingegeben wurden, Zwischenwerte mit zwei Stellen mehr als das Ergebnis.',
+    'The calculation uses unrounded values. Inputs are shown as entered, intermediate values with two more digits than the result.',
   ))}</p>`;
 }
 
@@ -831,8 +924,8 @@ function matrixDetailsHtml(cards, open) {
 // ---------- Karten ----------
 
 const EMPTY_SOLUTION = () => `<p class="tb-empty">${html(text(
-  'Noch keine Berechnung. Bekannte Werte links eingeben und mit Enter oder „Berechnen“ rechnen.',
-  'No calculation yet. Enter the known values on the left and press Enter or “Calculate”.',
+  'Noch keine Berechnung. Gib die bekannten Werte in der Eingabe ein – gerechnet wird, sobald sie reichen.',
+  'No calculation yet. Enter the known values – the calculation follows as soon as they suffice.',
 ))}</p>`;
 
 function renderSolutionOutput(output, ctx) {
@@ -840,17 +933,17 @@ function renderSolutionOutput(output, ctx) {
   const d = ctx.decimals;
   // Ergebnis-Kopf
   let summary = '<div class="tb-stack">';
-  summary += infoNoteHtml('Berechenbar', solutionInfoDetail(solution, ctx), 'is-ok');
-  summary += caseLineHtml(solution, ctx);
+  summary += solvedNoteHtml(solution, ctx);
   if (solution.alternativeSolution) {
-    // Nur Web (Prüfrunde 05.12., TB-7): Auf Papier kann man nicht umschalten; der Ausdruck hängt die andere Lösung an
-    summary += `<p class="tb-case tb-screen-only">${html(text('Aktiv', 'Active'))}: ${html(t('toolbar.solution'))} ${solution.solutionIndex} ${html(text('von', 'of'))} 2. `
-      + `${html(text('Beim Ergebnis zwischen Lösung 1 und 2 umschalten.', 'Switch between solution 1 and 2 next to the result.'))}</p>`;
+    // Nur Web (Prüfrunde 05.12., TB-7): Auf Papier kann man nicht umschalten; der Ausdruck hängt die andere Lösung an.
+    // Prüfrunde 2 (TB2-14): am Bildschirm nennt nur der gelbe Hinweis die zweite Lösung (keine Zeile „Aktiv: …“ mehr)
     summary += `<p class="tb-case tb-print-only">${html(text(`Es gibt zwei Lösungen. Hier steht Lösung ${solution.solutionIndex}; Lösung ${solution.alternativeSolution.solutionIndex} folgt vollständig am Ende.`,
       `There are two solutions. This is solution ${solution.solutionIndex}; solution ${solution.alternativeSolution.solutionIndex} follows in full at the end.`))}</p>`;
   }
   if (trimmed(solution.ambiguousMessage)) {
-    const ambiguity = html(auto(solution.ambiguousMessage)) + (solution.alternativeSolution
+    // Prüfrunde 2 (TB2-14): auf Deutsch heisst der Fall wie in der Auswahl und im Kasten darüber „SSW“
+    const ambiguityText = text(String(solution.ambiguousMessage).replace(/\bSSA-Lösung/g, 'SSW-Lösung'), auto(solution.ambiguousMessage));
+    const ambiguity = html(ambiguityText) + (solution.alternativeSolution
       ? `<span class="tb-screen-only">${html(text(' Mit „Lösung 1 / Lösung 2“ beim Ergebnis kannst du zwischen den Lösungen wechseln.', ' Use “Solution 1 / Solution 2” next to the result to switch between the solutions.'))}</span>`
       : html(auto(' Der Solver hat hier aber keine zweite vollständige passende Lösung gespeichert; es ist nur ein Hinweis auf eine mögliche Mehrdeutigkeit.')));
     summary += `<p class="tb-warning"><strong>${html(text('Hinweis:', 'Note:'))}</strong> ${ambiguity}</p>`;
@@ -903,7 +996,8 @@ function renderFailureOutput(output, ctx) {
   const title = has(message, 'nicht eindeutig') || has(message, 'mehrere') ? 'Nicht eindeutig lösbar' : 'Nicht lösbar';
   const explanation = failureExplanation(message, ctx);
   let summary = '<div class="tb-stack">';
-  summary += infoNoteHtml(title, stripErrorPrefix(message), 'is-bad');
+  // Prüfrunde 2 (X-5): roter Kasten wie in den Statik-Apps, Titel und Meldung als ein Satz
+  summary += `<div class="sol-error tb-failure"><strong>${html(auto(title))}:</strong> ${multiline(auto(stripErrorPrefix(message)))}</div>`;
   summary += explanation.warning + explanation.advice;
   // Nur Web (Prüfrunde 05.12., TB-16): Bei einem Lesefehler (ungültige Zahl, negativ, 0) ist nichts gelesen; die
   // „Lage der Angaben“ zeigte dann „0 Seiten, 0 Winkel“ und noch einmal die Meldung.
@@ -938,10 +1032,13 @@ function renderPreviewOutput(output, ctx) {
 export function renderOutput(output, ctx) {
   const kind = output && output.kind;
   const context = ctx || {};
-  if (kind === 'solution' && output.solution) return renderSolutionOutput(output, context);
-  if (kind === 'failure') return renderFailureOutput(output, context);
-  if (kind === 'preview') return renderPreviewOutput(output, context);
-  return { summary: '', result: '', solution: EMPTY_SOLUTION(), showResult: false };
+  const render = { solution: output && output.solution ? renderSolutionOutput : null, failure: renderFailureOutput, preview: renderPreviewOutput }[kind];
+  if (!render) return { summary: '', result: '', solution: EMPTY_SOLUTION(), showResult: false };
+  // Prüfrunde 2 (X-4): Hinweis zu „≈“ oben im Lösungsweg, nur wenn eine Zeile „≈“ enthält (stepHtml zählt)
+  approxCount = 0;
+  const cards = render(output, context);
+  if (approxCount) cards.solution = approxNoteHtml() + cards.solution;
+  return cards;
 }
 
 // Text der Lösungsauswahl (SolutionMenuItemText)

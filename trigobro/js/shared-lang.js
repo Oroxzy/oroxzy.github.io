@@ -1,13 +1,15 @@
 // TrigoBro Web – Sprache der gemeinsamen Module (shared/, Byte für Byte von StatiCulator Web) an die Sprachwahl von
 // TrigoBro koppeln.
 //
-// TrigoBro behält seine eigene Sprachverwaltung (js/i18n.js: Auswahl „System / Deutsch / English“, gespeichert unter
-// trigobro-web-language, Wechsel ohne Neuladen, „System“ folgt dem Browser). Die gemeinsamen Module übersetzen ihre
-// Texte selbst mit shared/i18n.js (t, tr) und dem gemeinsamen Wörterbuch shared/i18n-en.js – in TrigoBro der Tooltip
-// „Rechnung auf- oder zuklappen“ (step-list.js) und die Knöpfe für Schriftgrösse und Stufe samt Vorlesetext nach
-// jedem Klick (ui-prefs.js); dazu alles, was eine neue Fassung von StatiCulator dort übersetzt. Dieses Modul stellt
-// ihre Sprache beim Laden und nach jedem Wechsel auf die von TrigoBro (useLang). Die Sprachwahl von shared/i18n.js
-// selbst (initI18n, ?lang=, Speicher baustatik-web-lang, Umschalter DE | EN mit Neuladen) braucht TrigoBro nicht.
+// TrigoBro behält seine eigene Sprachverwaltung (js/i18n.js, Port der Desktop-App: Wechsel ohne Neuladen, eigene
+// Texte mit text(de, en) und auto()). Gespeichert wird seit Prüfrunde 2 wie in allen Apps unter baustatik-web-lang;
+// ?lang= und die Übernahme des alten Schlüssels trigobro-web-language kommen aus shared/i18n.js (pickLang,
+// chooseLang), die Knöpfe DE | EN in der Kopfzeile ebenso (initLangSwitch mit onChange, ohne Neuladen; js/app.js).
+// Die gemeinsamen Module übersetzen ihre Texte selbst mit shared/i18n.js (t, tr) und dem gemeinsamen Wörterbuch
+// shared/i18n-en.js – in TrigoBro u. a. der Tooltip „Rechnung auf- oder zuklappen“ (step-list.js), die Knöpfe für
+// Schriftgrösse, Stufe und Farbschema (ui-prefs.js), „Eigene Lösung prüfen“ (self-check.js), die Kopfzeile
+// (header.js) und „Neue Version da“ (sw-update.js). Dieses Modul stellt ihre Sprache beim Laden und nach jedem
+// Wechsel auf die von TrigoBro (useLang); initI18n() und das Neuladen beim Umschalten braucht TrigoBro nicht.
 //
 // TrigoBro gibt seine eigenen Texte schon übersetzt an die gemeinsamen Module (z. B. Schritt-Titel an step(), das
 // sie mit t() nachschlägt). Sie haben im gemeinsamen Wörterbuch keinen Eintrag und bleiben, wie sie sind

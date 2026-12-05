@@ -23,10 +23,15 @@
 <meta name="theme-color" content="#d97706">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <script>
-  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel
+  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel – gemeinsamer Schlüssel aller
+  // Apps, sonst einmalig der alte eigene oder der einer anderen App (wie shared/ui-prefs.js readTheme)
   (function () {
     try {
-      var choice = localStorage.getItem('trigobro-theme') || 'auto';
+      var themes = /^(auto|light|dark)$/;
+      var choice = localStorage.getItem('baustatik-web-theme');
+      var old = ['trigobro-theme', 'staticulator-theme', 'beamsmith-theme', 'fachwerker-theme'];
+      for (var k = 0; !themes.test(choice) && k < old.length; k++) choice = localStorage.getItem(old[k]);
+      if (!themes.test(choice)) choice = 'auto';
       var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     } catch (e) { /* ohne Speicher: hell */ }
@@ -37,11 +42,27 @@
       var mode = localStorage.getItem('baustatik-web-solution-mode');
       document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
     } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
-    // Sprache (js/i18n.js): gespeicherte Wahl, sonst die des Browsers
+    // Sprache (js/i18n.js mit shared/i18n.js pickLang): ?lang=, gespeichert unter baustatik-web-lang (gemeinsam für
+    // alle Apps; einmalig der alte Schlüssel von TrigoBro oder Fachwerker), sonst Browser; Englisch: Seite verborgen,
+    // bis app.js die Texte gesetzt hat
     try {
-      var lang = localStorage.getItem('trigobro-web-language');
-      if (lang !== 'de' && lang !== 'en') lang = /^de\b/i.test(navigator.language || '') ? 'de' : 'en';
-      document.documentElement.setAttribute('lang', lang);
+      var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1];
+      if (!lang) lang = localStorage.getItem('baustatik-web-lang');
+      if (lang !== 'de' && lang !== 'en') lang = localStorage.getItem('trigobro-web-language');
+      if (lang !== 'de' && lang !== 'en') lang = localStorage.getItem('fachwerker-web-language');
+      if (lang !== 'de' && lang !== 'en') {
+        lang = 'de';
+        var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+        for (var i = 0; i < list.length; i++) {
+          var code = String(list[i]).slice(0, 2).toLowerCase();
+          if (code === 'de' || code === 'en') { lang = code; break; }
+        }
+      }
+      if (lang === 'en') {
+        document.documentElement.lang = 'en';
+        document.documentElement.classList.add('i18n-wait');
+        setTimeout(function () { document.documentElement.classList.remove('i18n-wait'); }, 4000);
+      }
     } catch (e) { /* ohne Speicher: Deutsch */ }
     // Breitbild (js/app.js initWide) und Anteil der Skizze, damit die Seite gleich richtig aufgeteilt erscheint
     try {
@@ -58,68 +79,86 @@
 <!-- die zwei KaTeX-Schriften jeder Formel gleich mit laden, sonst springen die Formeln nach dem ersten Zeichnen (Prüfrunde 05.12., TB-28) -->
 <link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/katex/fonts/KaTeX_Main-Regular.woff2">
 <link rel="preload" as="font" type="font/woff2" crossorigin href="vendor/katex/fonts/KaTeX_Math-Italic.woff2">
-<link rel="stylesheet" href="shared/app.css?v=202612051727">
-<link rel="stylesheet" href="css/figure.css?v=202612051727">
-<link rel="stylesheet" href="css/trigobro.css?v=202612051727">
+<link rel="stylesheet" href="shared/app.css?v=202612052226">
+<link rel="stylesheet" href="css/figure.css?v=202612052226">
+<link rel="stylesheet" href="css/trigobro.css?v=202612052226">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/angle.js": "./js/angle.js?v=202612051727",
-    "./js/app.js": "./js/app.js?v=202612051727",
-    "./js/converter.js": "./js/converter.js?v=202612051727",
-    "./js/examples.js": "./js/examples.js?v=202612051727",
-    "./js/explain.js": "./js/explain.js?v=202612051727",
-    "./js/figure.js": "./js/figure.js?v=202612051727",
-    "./js/i18n.js": "./js/i18n.js?v=202612051727",
-    "./js/shared-lang.js": "./js/shared-lang.js?v=202612051727",
-    "./js/solution.js": "./js/solution.js?v=202612051727",
-    "./js/trig-core.js": "./js/trig-core.js?v=202612051727",
-    "./js/trig-math.js": "./js/trig-math.js?v=202612051727",
-    "./shared/dimension.js": "./shared/dimension.js?v=202612051727",
-    "./shared/export-image.js": "./shared/export-image.js?v=202612051727",
-    "./shared/flash.js": "./shared/flash.js?v=202612051727",
-    "./shared/format.js": "./shared/format.js?v=202612051727",
-    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612051727",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612051727",
-    "./shared/sources.js": "./shared/sources.js?v=202612051727",
-    "./shared/step-list.js": "./shared/step-list.js?v=202612051727",
-    "./shared/steps.js": "./shared/steps.js?v=202612051727",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051727"
+    "./js/angle.js": "./js/angle.js?v=202612052226",
+    "./js/app.js": "./js/app.js?v=202612052226",
+    "./js/converter.js": "./js/converter.js?v=202612052226",
+    "./js/examples.js": "./js/examples.js?v=202612052226",
+    "./js/explain.js": "./js/explain.js?v=202612052226",
+    "./js/figure.js": "./js/figure.js?v=202612052226",
+    "./js/i18n.js": "./js/i18n.js?v=202612052226",
+    "./js/self-check.js": "./js/self-check.js?v=202612052226",
+    "./js/shared-lang.js": "./js/shared-lang.js?v=202612052226",
+    "./js/solution.js": "./js/solution.js?v=202612052226",
+    "./js/trig-core.js": "./js/trig-core.js?v=202612052226",
+    "./js/trig-math.js": "./js/trig-math.js?v=202612052226",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612052226",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612052226",
+    "./shared/flash.js": "./shared/flash.js?v=202612052226",
+    "./shared/format.js": "./shared/format.js?v=202612052226",
+    "./shared/header.js": "./shared/header.js?v=202612052226",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612052226",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612052226",
+    "./shared/self-check.js": "./shared/self-check.js?v=202612052226",
+    "./shared/sources.js": "./shared/sources.js?v=202612052226",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612052226",
+    "./shared/steps.js": "./shared/steps.js?v=202612052226",
+    "./shared/sw-update.js": "./shared/sw-update.js?v=202612052226",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612052226"
   }
 }
 </script>
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612051727"></script>
+<script type="module" src="js/app.js?v=202612052226"></script>
 </head>
 <body>
-<header class="topbar">
+<!-- Prüfrunde 2 (TB2-18): erst beim Tabben sichtbar; springen ohne #-Adresse (die gehört den Links) ins erste Feld
+     bzw. zum Ergebnis (wie „Zur Skizze“ und „Zum Ergebnis“ in StatiCulator und BeamSmith) -->
+<a class="skip-link" id="skipToInput" href="#inputs" data-l10n="skipToInput">Zur Eingabe</a>
+<a class="skip-link" id="skipToResult" href="#resultCard" data-l10n="skipToResult">Zum Ergebnis</a>
+<!-- Kopfzeile wie in allen Apps (shared/header.js, CSS „Kopfzeile“ in shared/app.css): am Handy „☰ Menü“ für die
+     Knöpfe mit .hdr-menu-item, mittlere Breite mit kurzen Beschriftungen, breit eine Zeile -->
+<header class="topbar" data-header>
   <div class="brand">
     <img class="logo" src="favicon.svg" alt="" width="45" height="36">
     <div>
-      <h1>Trigo<span>Bro</span></h1>
-      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools" data-l10n="homeLink" data-l10n-title="homeLinkTip">← Alle Tools</a> · </span><span data-l10n="subtitle">Dreiecksrechner · Seiten, Winkel, Höhen und Kreise mit Lösungsweg</span> · <span class="credit">© 2026 Jeremy Meile</span></p>
+      <h1 translate="no">Trigo<span>Bro</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools" data-l10n="homeLink" data-l10n-title="homeLinkTip">← Alle Tools</a> · </span><span data-l10n="subtitle">Dreiecksrechner · Seiten, Winkel, Höhen und Kreise mit Lösungsweg</span><span class="credit-sep"> · </span><span class="credit" translate="no">© 2026 Jeremy Meile</span></p>
     </div>
   </div>
-  <nav class="actions">
+  <nav class="actions" aria-label="Werkzeuge" data-l10n-aria="toolsNav">
+    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="recentPicker newButton shareButton saveButton openButton printButton zoomControl langControl themeButton" title="Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema" data-l10n-title="menuTip"><span aria-hidden="true">☰</span> <span data-l10n="menu">Menü</span></button>
     <label class="example-picker"><span data-l10n="example">Beispiel</span><select id="exampleSelect"></select></label>
     <label class="example-picker recent-picker" id="recentPicker" hidden title="Zuletzt bearbeitete Dreiecke (im Browser gespeichert)" data-l10n-title="recentTip"><span data-l10n="recent">Zuletzt</span><select id="recentSelect"></select></label>
-    <button type="button" id="newButton" data-l10n="new" title="Alle Eingaben leeren" data-l10n-title="newTip">Neu</button>
+    <button type="button" id="newButton" class="hdr-menu-item" data-l10n="new" title="Neu: leeres Dreieck beginnen – ↶ holt den bisherigen Stand zurück" data-l10n-title="newTip">Neu</button>
     <span class="history-buttons"><button type="button" id="undoButton" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" data-l10n-title="undoTip" data-l10n-aria="undo" disabled>↶</button><button type="button" id="redoButton" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" data-l10n-title="redoTip" data-l10n-aria="redo" disabled>↷</button></span>
-    <button type="button" id="shareButton" data-l10n="share">Link kopieren</button>
-    <button type="button" id="saveButton" data-l10n="save">Speichern</button>
-    <button type="button" id="openButton" data-l10n="open">Öffnen</button>
+    <button type="button" id="shareButton" class="hdr-menu-item" title="Link mit dem ganzen Dreieck in die Zwischenablage kopieren" data-l10n-title="shareTip"><span class="hdr-long" data-l10n="share">Link kopieren</span><span class="hdr-short" data-l10n="shareShort">Link</span></button>
+    <button type="button" id="saveButton" class="hdr-menu-item" data-l10n="save" title="Als Datei speichern (.json mit allen Angaben)" data-l10n-title="saveTip">Speichern</button>
+    <button type="button" id="openButton" class="hdr-menu-item" data-l10n="open" title="Gespeicherte Datei öffnen (.json)" data-l10n-title="openTip">Öffnen</button>
     <input type="file" id="fileInput" accept=".json,application/json" hidden>
-    <button type="button" id="printButton" data-l10n="print">Drucken / PDF</button>
-    <button type="button" id="wideButton" class="wide-button" aria-pressed="false" title="Breitbild: Skizze und Lösungsweg nebeneinander, die Eingabe links daneben (für breite Bildschirme)" data-l10n="wide">▥ Breitbild</button>
-    <span id="zoomControl"></span>
-    <label class="lang-picker" title="Sprache" data-l10n-title="languageTip"><span class="visually-hidden" data-l10n="language">Sprache</span><select id="languageSelect" aria-label="Sprache" data-l10n-aria="language">
-      <option value="">System</option><option value="de">Deutsch</option><option value="en">English</option>
-    </select></label>
-    <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel" data-l10n-title="themeTip">◐ Auto</button>
+    <button type="button" id="printButton" class="hdr-menu-item" title="Drucken oder als PDF speichern: Aufgabe, Skizze, Ergebnis und Lösungsweg" data-l10n-title="printTip"><span data-l10n="printShort">Drucken</span><span class="hdr-wide" data-l10n="printWide"> / PDF</span></button>
+    <button type="button" id="wideButton" class="wide-button" aria-pressed="false" title="Breitbild: Eingabe, Skizze und Ergebnisse nebeneinander (für breite Bildschirme)"><span aria-hidden="true">▥</span> <span data-l10n="wide">Breitbild</span></button>
+    <span class="pref-group">
+      <span id="zoomControl"></span>
+      <span id="langControl" class="hdr-menu-item"></span>
+      <button type="button" id="themeButton" class="theme-button hdr-menu-item" title="Farbschema: automatisch, hell oder dunkel" data-l10n-title="themeTip"><span aria-hidden="true">◐</span><span class="theme-word"> Auto</span></button>
+    </span>
   </nav>
 </header>
+<!-- Handy und Tablet: Sprungleiste zu den Abschnitten (shared/ui-prefs.js initJumpBar, CSS .jump-bar) -->
+<nav class="jump-bar" aria-label="Springen zu" data-l10n-aria="jumpTo">
+  <button type="button" data-jump=".inputs" data-l10n="jumpInputs">Eingabe</button>
+  <button type="button" data-jump="#figureCard" data-l10n="jumpFigure">Skizze</button>
+  <button type="button" data-jump="#resultCard" data-l10n="jumpResult" id="jumpResult">Ergebnis</button>
+  <button type="button" data-jump="#solutionCard" data-l10n="jumpSolution">Lösung</button>
+</nav>
 
 <!-- Kopfzeile nur im Ausdruck / PDF -->
 <div class="print-head" aria-hidden="true">
@@ -143,7 +182,7 @@
         <h2 data-l10n="group.sides">Seiten</h2>
       </div>
       <p class="help" data-l10n="sidesHelp">Seite a liegt gegenüber dem Winkel α, b gegenüber β, c gegenüber γ. Leere Felder sind gesucht.</p>
-      <table class="grid tb-grid">
+      <table role="presentation" class="grid tb-grid">
         <tbody>
           <tr>
             <td><label class="cell tb-cell"><span class="tb-sym">a</span><input type="text" class="tb-in" id="InputSideA" data-c="a" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
@@ -160,7 +199,7 @@
         <label class="check tb-check" id="rightLabel"><input type="checkbox" id="CheckRightTriangle"> <span data-l10n="ui.right_triangle">Dreieck ist rechtwinklig</span></label>
       </div>
       <p class="help" data-l10n="anglesHelp">Einheit je Winkel wählen. Radiant versteht auch π/2, pi/3 oder 2*pi/3.</p>
-      <table class="grid tb-grid tb-angles">
+      <table role="presentation" class="grid tb-grid tb-angles">
         <tbody>
           <tr>
             <td><label class="cell tb-cell"><span class="tb-sym">α</span><input type="text" class="tb-in" id="InputAngleAlpha" data-c="alpha" autocomplete="off" spellcheck="false"></label></td>
@@ -180,7 +219,7 @@
       <div class="card-head">
         <h2 data-l10n="group.heights">Höhen</h2>
       </div>
-      <table class="grid tb-grid">
+      <table role="presentation" class="grid tb-grid">
         <tbody>
           <tr>
             <td><label class="cell tb-cell"><span class="tb-sym">h<sub>a</sub></span><input type="text" class="tb-in" id="InputHeightA" data-c="heightA" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
@@ -195,7 +234,7 @@
       <div class="card-head">
         <h2 data-l10n="cardTriangle">Fläche und Umfang</h2>
       </div>
-      <table class="grid tb-grid">
+      <table role="presentation" class="grid tb-grid">
         <tbody>
           <tr>
             <td><label class="cell tb-cell"><span class="tb-sym">F</span><input type="text" class="tb-in" id="InputArea" data-c="area" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
@@ -210,7 +249,7 @@
       <div class="card-head">
         <h2 data-l10n="group.incircle">Inkreis</h2>
       </div>
-      <table class="grid tb-grid tb-circle">
+      <table role="presentation" class="grid tb-grid tb-circle">
         <tbody>
           <tr>
             <td><label class="cell tb-cell"><span class="tb-sym">r</span><input type="text" class="tb-in" id="InputInradius" data-c="inradius" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
@@ -226,7 +265,7 @@
       <div class="card-head">
         <h2 data-l10n="group.circumcircle">Umkreis</h2>
       </div>
-      <table class="grid tb-grid tb-circle">
+      <table role="presentation" class="grid tb-grid tb-circle">
         <tbody>
           <tr>
             <td><label class="cell tb-cell"><span class="tb-sym">R</span><input type="text" class="tb-in" id="InputCircumradius" data-c="circumradius" inputmode="decimal" autocomplete="off" spellcheck="false"></label></td>
@@ -238,13 +277,15 @@
       </table>
     </section>
 
-    <section class="card tb-calc" aria-label="Berechnen" data-l10n-aria="calculate">
-      <p id="inputStatus" class="tb-status is-info" role="status" aria-live="polite"></p>
-      <ul class="issues" id="inputIssues" aria-live="polite"></ul>
-      <div class="tb-calc-row">
-        <button type="button" id="calculateButton" class="tb-primary" title="Dreieck berechnen (Enter)" data-l10n-title="calculateTip"><span data-l10n="toolbar.calculate">Berechnen</span></button>
-        <label class="check tb-check" id="coreLabel"><input type="checkbox" id="CheckCoreTriangleOnly"> <span data-l10n="ui.core_only">Nur Seiten/Winkel</span></label>
-        <label class="tb-decimals"><span data-l10n="toolbar.decimals">Dezimalstellen</span> <select id="decimalsSelect">
+    <!-- Prüfrunde 2 (X-13): gerechnet wird sofort, sobald die Angaben reichen; die klebende Karte „Berechnen“ ist weg,
+         ihre Einstellungen stehen wie in den anderen Apps in „Darstellung“ -->
+    <section class="card" id="viewCard">
+      <div class="card-head">
+        <h2 data-l10n="display">Darstellung</h2>
+      </div>
+      <div class="options tb-options">
+        <label class="check" id="coreLabel"><input type="checkbox" id="CheckCoreTriangleOnly"> <span data-l10n="ui.core_only">Nur Seiten/Winkel</span></label>
+        <label><span data-l10n="toolbar.decimals">Dezimalstellen</span> <select id="decimalsSelect">
           <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3" selected>3</option><option value="4">4</option><option value="5">5</option><option value="6">6</option><option value="7">7</option><option value="8">8</option>
         </select></label>
       </div>
@@ -252,32 +293,61 @@
   </aside>
 
   <section class="results">
-    <section class="card result-head">
+    <section class="card result-head" id="resultHead">
       <div id="taskTitle" class="task-title"></div>
-      <div id="summary" aria-live="polite"></div>
-      <div id="messages" aria-live="polite"></div>
+      <!-- Prüfrunde 2 (X-5, X-13): Hinweis „Noch n Angaben nötig“ und Fehlerkasten mit ganzen Sätzen (js/app.js renderStatus) -->
+      <p id="inputStatus" class="tb-status" role="status"></p>
+      <div id="inputError" class="sol-error tb-input-error" hidden></div>
+      <div id="summary"></div>
+      <div id="messages"></div>
     </section>
 
     <section class="card" id="figureCard">
       <div class="card-head"><h2 data-l10n="sketch">Skizze</h2>
         <div class="figure-tools tb-figure-tools">
-          <button type="button" class="small" id="figureReset" title="Lage, Zoom und Drehung zurücksetzen (Strg+Doppelklick: nur Lage und Drehung)" data-l10n-title="figureResetTip" data-l10n="figureReset">Zurücksetzen</button>
+          <button type="button" class="small" id="figureReset" title="Ganzes Dreieck zeigen: Lage, Zoom und Drehung zurücksetzen (Strg+Doppelklick: nur Lage und Drehung)" data-l10n-title="figureResetTip" data-l10n="figureReset">Einpassen</button>
           <button type="button" class="small" id="figureMirror" title="Skizze spiegeln (Doppelklick)" data-l10n-title="figureMirrorTip" data-l10n="figureMirror">Spiegeln</button>
           <span class="tb-seg" role="group" aria-label="Drehen" data-l10n-aria="figureRotate"><button type="button" class="small" id="figureRotateLeft" title="15° nach links drehen" aria-label="15° nach links drehen" data-l10n-title="figureRotateLeftTip" data-l10n-aria="figureRotateLeftTip">⟲</button><button type="button" class="small" id="figureRotateRight" title="15° nach rechts drehen" aria-label="15° nach rechts drehen" data-l10n-title="figureRotateRightTip" data-l10n-aria="figureRotateRightTip">⟳</button></span>
           <span class="tb-seg" role="group" aria-label="Schrift der Skizze" data-l10n-aria="figureFont"><button type="button" class="small" id="figureFontDown" title="Beschriftung kleiner (Umschalt+Mausrad)" aria-label="Beschriftung kleiner (Umschalt+Mausrad)" data-l10n-title="figureFontDownTip" data-l10n-aria="figureFontDownTip">a−</button><span class="tb-seg-value" id="figureFontValue">14</span><button type="button" class="small" id="figureFontUp" title="Beschriftung grösser (Umschalt+Mausrad)" aria-label="Beschriftung grösser (Umschalt+Mausrad)" data-l10n-title="figureFontUpTip" data-l10n-aria="figureFontUpTip">a+</button></span>
           <details class="view-menu" id="figureViewMenu">
             <summary title="Weitere Einstellungen der Skizze" data-l10n-title="figureViewTip" data-l10n="figureView">Ansicht</summary>
             <div class="view-menu-panel">
-              <label class="check"><input type="checkbox" id="showHelpers" checked> <span data-l10n="showHelpers">Höhen und Hilfslinien</span></label>
+              <label class="check"><input type="checkbox" id="showConstruction"> <span data-l10n="showConstruction">Alle Höhen</span></label>
               <label class="check"><input type="checkbox" id="showCircles" checked> <span data-l10n="showCircles">In- und Umkreis</span></label>
-              <label class="check"><input type="checkbox" id="showConstruction"> <span data-l10n="showConstruction">Konstruktion</span></label>
-              <label class="check"><input type="checkbox" id="showHints"> <span data-l10n="showHints">Hinweise in der Skizze</span></label>
+              <label class="check"><input type="checkbox" id="showHints"> <span data-l10n="showHints">Lage und Drehung</span></label>
+            </div>
+          </details>
+          <!-- Prüfrunde 2 (X-19): wie in den anderen Apps (shared/export-image.js) -->
+          <details class="view-menu" id="exportMenu">
+            <summary title="Skizze als Bild speichern (für Berichte und Abgaben)" data-l10n-title="exportTip" data-l10n="exportImage">Bild speichern</summary>
+            <div class="view-menu-panel">
+              <button type="button" data-export="png" data-l10n="exportPng">PNG – Bild für Word und Abgabe</button>
+              <button type="button" data-export="svg" data-l10n="exportSvg">SVG – Vektor, beliebig gross</button>
             </div>
           </details>
         </div>
       </div>
       <details class="drag-help"><summary data-l10n="dragHelpSummary">Bedienung: ziehen, zoomen, drehen</summary>
-        <p class="drag-hint" data-l10n="dragHelp">Skizze mit der Maus oder dem Finger verschieben, mit dem Mausrad zoomen (Umschalttaste: Schriftgrösse). Mit gedrückter rechter Maustaste ziehen dreht (Umschalttaste: in 45°-Schritten), Doppelklick spiegelt, Strg+Doppelklick setzt Lage und Drehung zurück. Fährt man über ein Eingabefeld, einen Schritt im Lösungsweg oder ein Element der Skizze, werden die zugehörigen Teile überall hervorgehoben.</p>
+        <!-- Prüfrunde 2 (X-21): kurze Liste Maus · Tastatur · Handy wie in den anderen Apps; Maus und Tastatur nicht am
+             Handy, Handy nur mit Touch -->
+        <div class="help-groups">
+          <div class="help-group help-mouse"><h3 class="help-title" data-l10n="helpMouse">Maus</h3><ul>
+            <li data-l10n="helpMouse1">Ziehen verschiebt die Skizze, das Mausrad zoomt (Umschalttaste: Schriftgrösse)</li>
+            <li data-l10n="helpMouse2">Mit gedrückter rechter Maustaste ziehen dreht (Umschalttaste: in 45°-Schritten)</li>
+            <li data-l10n="helpMouse3">Doppelklick spiegelt, Strg+Doppelklick setzt Lage und Drehung zurück</li>
+            <li data-l10n="helpMouse4">Über ein Feld, einen Schritt im Lösungsweg oder ein Element der Skizze fahren: Die zugehörigen Teile leuchten überall auf</li>
+          </ul></div>
+          <div class="help-group help-keys"><h3 class="help-title" data-l10n="helpKeys">Tastatur</h3><ul>
+            <li data-l10n="helpKeys1">Enter im Feld: sofort rechnen</li>
+            <li data-l10n="helpKeys2">Strg+Z / Strg+Y: rückgängig / wiederholen</li>
+            <li data-l10n="helpKeys3">Knöpfe über der Skizze: einpassen, spiegeln, drehen, Schrift</li>
+          </ul></div>
+          <div class="help-group help-touch"><h3 class="help-title" data-l10n="helpTouch">Handy</h3><ul>
+            <li data-l10n="helpTouch1">Ein Finger rollt die Seite, zwei Finger verschieben und zoomen die Skizze</li>
+            <li data-l10n="helpTouch2">Doppeltipp spiegelt; drehen und Schrift mit den Knöpfen über der Skizze</li>
+            <li data-l10n="helpTouch3">Ein Element der Skizze oder einen Schritt antippen: Die zugehörigen Teile leuchten auf</li>
+          </ul></div>
+        </div>
       </details>
       <div id="figure" class="figure-box tb-figure"></div>
     </section>
@@ -292,6 +362,21 @@
       <div class="card-head"><h2 data-l10n="section.result">Ergebnis</h2>
         <div class="card-tools"><div id="solutionSwitch" class="tb-solution-switch" hidden></div></div>
       </div>
+      <!-- Prüfrunde 2: wie Fachwerker Web (js/self-check.js); offen und noch nicht geprüft: Ergebnis, Lösungsweg, graue
+           Felder und Werte der Skizze verdeckt -->
+      <details id="selfCheck" class="self-check" hidden>
+        <summary data-l10n="selfCheck">Eigene Lösung prüfen</summary>
+        <div class="self-check-body">
+          <p class="help" data-l10n="selfCheckHelp">Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Winkel in der Einheit ihres Felds oder mit Einheit („76.1°“, „1.33 rad“).</p>
+          <div id="selfCheckFields" class="self-check-fields"></div>
+          <div class="self-check-actions">
+            <button type="button" class="primary" id="selfCheckRun" data-l10n="selfCheckRun">Prüfen</button>
+            <button type="button" id="selfCheckShow" data-l10n="selfCheckShow">Lösung zeigen</button>
+            <button type="button" id="selfCheckClear" data-l10n="selfCheckClear">Leeren</button>
+          </div>
+          <p id="selfCheckSummary" class="self-check-summary" role="status"></p>
+        </div>
+      </details>
       <div id="result"></div>
     </section>
 
@@ -312,15 +397,14 @@
 
 <footer class="footer">
   <p class="footer-credit">© 2026 Jeremy Meile · TrigoBro</p>
-  <p data-l10n="footerText">Dreiecksberechnung mit Sinussatz, Kosinussatz, Winkelsumme, Höhen-, Flächen- und Kreisformeln – derselbe Rechenkern wie die Desktop-App TrigoBro 15.3. Ohne Gewähr – Ergebnisse bitte selbst prüfen.</p>
-  <p><a href="tests.html" data-l10n="footerTests">Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
+  <p data-l10n="footerText">Dreiecksberechnung mit Sinussatz, Kosinussatz, Winkelsumme, Höhen-, Flächen- und Kreisformeln – derselbe Rechenkern wie die Desktop-App TrigoBro 15.3. Lernhilfe ohne Gewähr.</p>
+  <p><a href="tests.html" data-l10n="footerTests" data-l10n-title="footerTestsTip" title="Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet">Selbsttest</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
 </footer>
 <div id="toast" class="toast" role="status" hidden></div>
-<!-- Nur auf der Website (lokal stört es beim Entwickeln): Offline-Speicher (sw.js) und
-     Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies) -->
+<!-- Nur auf der Website (lokal stört es beim Entwickeln): Cloudflare Web Analytics (anonyme Besucherstatistik ohne
+     Cookies). Den Offline-Speicher (sw.js) meldet shared/sw-update.js an, mit dem Toast „Neue Version da“. -->
 <script>
   if (location.hostname === 'oroxzy.github.io') {
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
     const beacon = document.createElement('script');
     beacon.type = 'module';
     beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';

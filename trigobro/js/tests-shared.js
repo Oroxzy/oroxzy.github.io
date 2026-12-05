@@ -2,9 +2,11 @@
 // lädt samt seinen Importen, und die Sprache der gemeinsamen Module (shared/i18n.js) folgt der Sprachwahl von
 // TrigoBro (js/shared-lang.js). Ohne Browser lauffähig (node tools/run-web-tests.mjs) und in tests.html.
 //
-// Die gemeinsamen Tests von StatiCulator (shared/tests-*.js) laufen hier nicht mit: Sie prüfen Module, die nur
-// StatiCulator und BeamSmith haben (Träger, Stützen, Profile, Holz) und die TrigoBro nicht übernimmt.
-import { useLang, lang as sharedLang, t as sharedT, tr as sharedTr, LANG_KEY as SHARED_LANG_KEY } from '../shared/i18n.js';
+// Von den gemeinsamen Tests (shared/tests-*.js) läuft hier nur shared/tests-shell.js mit (Sprache, Farbschema,
+// Kopfzeile, neue Version – gleich in allen Apps). Die übrigen prüfen Module, die nur StatiCulator und BeamSmith haben
+// (Träger, Stützen, Profile, Holz) und die TrigoBro nicht übernimmt.
+import { useLang, lang as sharedLang, t as sharedT, tr as sharedTr, LANG_KEY as SHARED_LANG_KEY, LEGACY_LANG_KEYS, pickLang } from '../shared/i18n.js';
+import { shellGroups } from '../shared/tests-shell.js';
 import sharedEnglish from '../shared/i18n-en.js';
 import { MODES } from '../shared/ui-prefs.js';
 import { step, srcText, listText } from '../shared/steps.js';
@@ -72,7 +74,7 @@ function couplingChecks() {
     ok: seen.every(([, own, shared]) => own === shared),
     text: `Sprachwahl von TrigoBro stellt die gemeinsamen Module mit um: ${seen.map(([choice, own, shared]) => `${choice} → TrigoBro ${own}, shared ${shared}`).join(' · ')}`,
   });
-  checks.push({ ok: isUsingSystemLanguage(), text: '„Systemsprache“ bleibt als Wahl erhalten (Auswahl zeigt wieder „System“)' });
+  checks.push({ ok: isUsingSystemLanguage(), text: 'Ohne Wahl (setLanguage mit leerem Text) gilt die Sprache des Browsers („System“); die Kopfzeile bietet nur DE | EN' });
 
   setLanguage('en');
   const en = {
@@ -110,22 +112,74 @@ function couplingChecks() {
   return checks;
 }
 
-// Eigener Speicher bleibt: TrigoBro speichert unter trigobro-web-language, nie unter dem Schlüssel von StatiCulator
+// Speicher: seit Prüfrunde 2 (Phase B) ein Schlüssel für alle Apps (baustatik-web-lang). Der frühere eigene Schlüssel
+// trigobro-web-language gilt beim Start einmal und wird übernommen (shared/i18n.js pickLang und chooseLang).
 function storageChecks() {
   const checks = [];
-  checks.push({ ok: STORAGE_KEY === 'trigobro-web-language' && SHARED_LANG_KEY === 'baustatik-web-lang', text: `Speicher: TrigoBro ${STORAGE_KEY}, gemeinsame Apps ${SHARED_LANG_KEY}` });
+  checks.push({ ok: STORAGE_KEY === 'baustatik-web-lang' && SHARED_LANG_KEY === STORAGE_KEY && LEGACY_LANG_KEYS.includes('trigobro-web-language'),
+    text: `Speicher: TrigoBro und die anderen Apps unter ${STORAGE_KEY}; alter Schlüssel trigobro-web-language wird übernommen` });
+  const from = (table, extra = {}) => pickLang({ get: (key) => (key in table ? table[key] : null), browser: 'de', ...extra });
+  const legacy = from({ 'trigobro-web-language': 'en' });
+  const stored = from({ 'baustatik-web-lang': 'de', 'trigobro-web-language': 'en' });
+  const asked = from({ 'baustatik-web-lang': 'de' }, { asked: 'en' });
+  const system = from({ 'trigobro-web-language': 'system' }, { browser: 'en' });
+  checks.push({
+    ok: legacy.code === 'en' && legacy.from === 'legacy' && stored.code === 'de' && stored.from === 'stored' && asked.code === 'en' && asked.from === 'url'
+      && system.code === 'en' && system.from === 'browser',
+    text: `Sprache beim Start: alter Wert „en“ → ${legacy.code} (${legacy.from}), gespeichert vor alt → ${stored.code}, ?lang=en vor gespeichert → ${asked.code}, alter Wert „system“ → Browser (${system.code})`,
+  });
   let store = null;
   try { store = !inNode && typeof localStorage !== 'undefined' ? localStorage : null; } catch { store = null; }
   if (store) {
-    const before = { own: store.getItem(STORAGE_KEY), shared: store.getItem(SHARED_LANG_KEY) };
+    const before = store.getItem(STORAGE_KEY);
     const choice = isUsingSystemLanguage() ? '' : currentLanguage();
     setLanguage('en');
-    const own = store.getItem(STORAGE_KEY);
-    const shared = store.getItem(SHARED_LANG_KEY);
+    const en = store.getItem(STORAGE_KEY);
+    setLanguage('de');
+    const de = store.getItem(STORAGE_KEY);
     setLanguage(choice);
-    if (before.own === null) store.removeItem(STORAGE_KEY);
-    checks.push({ ok: own === 'en' && shared === before.shared, text: `Sprachwechsel speichert nur unter ${STORAGE_KEY} (${own}); ${SHARED_LANG_KEY} bleibt ${before.shared === null ? 'leer' : before.shared}` });
+    if (before === null) store.removeItem(STORAGE_KEY);
+    else store.setItem(STORAGE_KEY, before);
+    checks.push({ ok: en === 'en' && de === 'de', text: `Sprachwechsel speichert unter ${STORAGE_KEY} (${en}, ${de})` });
   }
+  return checks;
+}
+
+// ---------- Kopfzeile und Bedienung wie in allen Apps (Prüfrunde 2, Phase B) ----------
+
+async function shellChecks() {
+  const checks = [];
+  const page = await readWebFile('../index.html');
+  const app = await readWebFile('./app.js');
+  const css = await readWebFile('../css/trigobro.css');
+  const head = page.slice(0, page.indexOf('</head>'));
+  const header = page.slice(page.indexOf('<header'), page.indexOf('</header>'));
+  const controls = ((header.match(/id="menuButton"[^>]*aria-controls="([^"]+)"/) || [])[1] || '').split(' ');
+  const menuItems = controls.filter((id) => new RegExp(`id="${id}" class="[^"]*hdr-menu-item`).test(header));
+  checks.push({
+    ok: header.startsWith('<header class="topbar" data-header>') && controls.length === 9 && menuItems.length === 7 && controls[0] === 'recentPicker' && controls.includes('zoomControl')
+      && /<span class="pref-group">\s*<span id="zoomControl"><\/span>\s*<span id="langControl" class="hdr-menu-item"><\/span>\s*<button type="button" id="themeButton" class="theme-button hdr-menu-item"/.test(header)
+      && header.includes('<h1 translate="no">') && header.includes('<span class="credit-sep"> · </span><span class="credit" translate="no">©')
+      && header.includes('class="hdr-long"') && header.includes('class="hdr-short"') && header.includes('class="hdr-wide"') && !header.includes('languageSelect'),
+    text: `Kopfzeile nach shared/header.js: ☰ Menü für ${controls.join(', ')} (am Handy auch „Zuletzt“ und Schriftgrösse); Schriftgrösse, DE | EN und Farbschema als Gruppe; © in eigener Zeile am Handy; lange/kurze Beschriftungen`,
+  });
+  checks.push({
+    ok: head.includes("localStorage.getItem('baustatik-web-theme')") && head.includes("'trigobro-theme'") && head.includes("localStorage.getItem('baustatik-web-lang')")
+      && head.includes("localStorage.getItem('trigobro-web-language')") && head.includes("classList.add('i18n-wait')") && app.includes("document.documentElement.classList.remove('i18n-wait')")
+      && page.includes('<a class="skip-link" id="skipToInput"'),
+    text: 'Kopfskript: Farbschema baustatik-web-theme (alt: trigobro-theme), Sprache baustatik-web-lang (alt: trigobro-web-language), Englisch verborgen bis übersetzt; Sprunglink .skip-link',
+  });
+  checks.push({
+    ok: /import \{ initHeader \} from '\.\.\/shared\/header\.js'/.test(app) && /initTheme\(\$\('themeButton'\), \{ own: 'trigobro-theme' \}\)/.test(app)
+      && /initLangSwitch\(\$\('langControl'\), \{ onChange:/.test(app) && /import \{ toast, scrollBehavior \} from '\.\.\/shared\/flash\.js'/.test(app)
+      && /import \{ initServiceWorker \} from '\.\.\/shared\/sw-update\.js'/.test(app) && !/function toast\(/.test(app) && !app.includes('THEME_KEY')
+      && app.indexOf('initHeader();') < app.indexOf("initZoom($('zoomControl')") && (await readWebFile('./sw-update.js')) === '',
+    text: 'js/app.js: Kopfzeile, Farbschema, DE | EN (ohne Neuladen), Toast, weiches Scrollen und „Neue Version da“ aus shared/; keine eigenen Kopien mehr',
+  });
+  checks.push({
+    ok: !/\.lang-picker|\.update-toast|\.tb-skip|\.tb-sc-group|\.topbar|\.example-picker/.test(css),
+    text: 'css/trigobro.css: keine eigenen Regeln mehr für Kopfzeile, Sprachwahl, Toast, Sprunglink und Gruppen der Selbstprüfung',
+  });
   return checks;
 }
 
@@ -243,6 +297,8 @@ export async function testGroups() {
     groups.push({ title: 'Gemeinsamer Teil: Sprache folgt der Sprachwahl von TrigoBro', checks: [...couplingChecks(), ...storageChecks()] });
     groups.push({ title: 'Gemeinsamer Teil: englisches Wörterbuch vollständig', checks: await dictionaryChecks() });
     groups.push({ title: 'Gemeinsamer Teil: keine doppelte Übersetzung', checks: noDoubleTranslationChecks() });
+    groups.push({ title: 'Gemeinsamer Teil: Kopfzeile und Bedienung wie in allen Apps', checks: await shellChecks() });
+    for (const group of shellGroups()) groups.push({ title: `Gemeinsamer Teil: ${group.title}`, checks: group.checks });
   } finally {
     setLanguage(before);
   }

@@ -1,13 +1,15 @@
 // TrigoBro Web – Karte „Winkelumrechner“. Port von AngleConverterWindow.xojo_window (TrigoBro 15.3.0):
-// Eingabe, Ein- und Ausgabeeinheit, Ergebnis und Rechenweg in vier Schritten (Eingabe normalisieren, in Radiant,
-// in die Ausgabeeinheit, Ausgabe formatieren). Rechnet bei jeder Eingabe neu (TextChanged), Enter ebenso.
+// Eingabe, Ein- und Ausgabeeinheit, Ergebnis und Rechenweg in vier Schritten (Eingabe lesen, in Radiant,
+// in die Ausgabeeinheit, Ausgabe schreiben). Rechnet bei jeder Eingabe neu (TextChanged), Enter ebenso.
+// Nur Web (Prüfrunde 2, TB2-19): Vorgabe Grad → Radiant (Desktop: Gon, Neuminute, Neusekunde); „Eingabe lesen“ nur,
+// wenn wirklich umgeformt wird (Grad/Minute/Sekunde, π, Rechnung), nicht bei einer blossen Zahl wie „30,5“.
 import { convert, parseAngleText, normalizeUnit, toRadians, displayName, description, formatNumber } from './angle.js';
-import { t, text, auto, formula } from './i18n.js';
+import { t, text, auto } from './i18n.js';
 import './shared-lang.js';
 import { escapeHtml } from '../shared/format.js';
-import { tex, step } from '../shared/steps.js';
+import { step } from '../shared/steps.js';
 import { enhanceSteps } from '../shared/step-list.js';
-import { escapeTexText } from './solution.js';
+import { escapeTexText, stepTex } from './solution.js';
 
 // Reihenfolge wie LocalizeAngleUnitPopup im Desktop
 export const CONVERTER_UNITS = ['Gon', 'Grad', 'Radiant', 'Umdrehung', 'Bogenminute', 'Bogensekunde', 'NATO Mil', 'Sowjetischer Mil',
@@ -15,7 +17,7 @@ export const CONVERTER_UNITS = ['Gon', 'Grad', 'Radiant', 'Umdrehung', 'Bogenmin
 
 let root = null;
 let options = { getDecimals: () => 3 };
-const state = { inputUnit: 'Grad', outputUnit: 'Gon, Neuminute, Neusekunde' };
+const state = { inputUnit: 'Grad', outputUnit: 'Radiant' };
 
 const html = (value) => escapeHtml(String(value ?? ''));
 const texText = (value) => `\\text{${escapeTexText(value)}}`;
@@ -103,7 +105,7 @@ function fromRadiansSubstituted(unitName, radiant, outputValue) {
 
 function calcStepHtml(number, title, symbolicFormula, substitutedFormula) {
   return step(number, html(title), '',
-    `<div class="sol-eq sol-symbolic">${tex(formula(symbolicFormula))}</div><div class="sol-eq">${tex(formula(substitutedFormula))}</div>`);
+    `<div class="sol-eq sol-symbolic">${stepTex(symbolicFormula)}</div><div class="sol-eq">${stepTex(substitutedFormula)}</div>`);
 }
 
 function infoNoteHtml(title, detail, cls) {
@@ -143,14 +145,22 @@ export function conversionOutputHtml(winkelText, eingabeEinheit, ausgabeEinheit,
   const input = escapeTexText(t('converter.input'));
   const output = escapeTexText(t('converter.output'));
   body += '<div class="tb-conv-steps" id="converterSteps">';
-  body += calcStepHtml(1, text('Eingabe normalisieren', 'Normalize input'), `\\theta_{\\text{${input}}}\\rightarrow ${angleVariable(inputUnit)}`,
-    `${angleVariable(inputUnit)}=${texText(winkelText)}=${texNumber(inputValue)}`);
-  body += calcStepHtml(2, text('Eingabe in Radiant', 'Input to radians'), toRadiansSymbolic(inputUnit), toRadiansSubstituted(inputUnit, inputValue, radiant));
-  body += calcStepHtml(3, text('Radiant in Ausgabe', 'Radians to output'), fromRadiansSymbolic(outputUnit), fromRadiansSubstituted(outputUnit, radiant, ergebnisWert));
-  body += calcStepHtml(4, text('Ausgabe formatieren', 'Format output'), `${angleVariable(outputUnit)}\\rightarrow\\theta_{\\text{${output}}}`,
+  let n = 0;
+  if (!isPlainNumber(winkelText)) {
+    body += calcStepHtml(++n, text('Eingabe lesen', 'Read input'), `\\theta_{\\text{${input}}}\\rightarrow ${angleVariable(inputUnit)}`,
+      `${angleVariable(inputUnit)}=${texText(winkelText)}=${texNumber(inputValue)}`);
+  }
+  body += calcStepHtml(++n, text('Eingabe in Radiant', 'Input to radians'), toRadiansSymbolic(inputUnit), toRadiansSubstituted(inputUnit, inputValue, radiant));
+  body += calcStepHtml(++n, text('Radiant in Ausgabe', 'Radians to output'), fromRadiansSymbolic(outputUnit), fromRadiansSubstituted(outputUnit, radiant, ergebnisWert));
+  body += calcStepHtml(++n, text('Ausgabe schreiben', 'Write output'), `${angleVariable(outputUnit)}\\rightarrow\\theta_{\\text{${output}}}`,
     `\\theta_{\\text{${output}}}=${texText(ergebnisText)}`);
   body += '</div>';
   return body;
+}
+
+// Nur Web (TB2-19): eine blosse Zahl (auch mit Dezimalkomma) – dann ist „Eingabe lesen“ kein Schritt
+export function isPlainNumber(source) {
+  return /^\s*[+-]?(\d+([.,]\d*)?|[.,]\d+)\s*$/.test(String(source ?? ''));
 }
 
 // Calculate / CalculateAndShow: { ok, result, html }
@@ -168,8 +178,10 @@ export function convertAngle(winkelText, eingabeEinheit, ausgabeEinheit, dezimal
   }
 }
 
+// Nur Web (TB2-19): Text des leeren Zustands ohne „schlicht als Formelweg“ (Desktop-Text bleibt in i18n.js)
 function initialOutputHtml() {
-  return infoNoteHtml(t('converter.initial_title'), t('converter.initial_detail'), 'is-ok');
+  return infoNoteHtml(t('converter.initial_title'), text('Winkel eingeben und Einheiten wählen – die Umrechnung erscheint hier Schritt für Schritt.',
+    'Enter an angle and choose the units – the conversion appears here step by step.'), 'is-ok');
 }
 
 const $ = (id) => (root ? root.querySelector(`#${id}`) : null);
@@ -233,7 +245,7 @@ export function initConverter(container, opts = {}) {
     + '<select id="converterInUnit"></select>'
     + '<span class="tb-conv-arrow" aria-hidden="true">→</span>'
     + '<select id="converterOutUnit"></select>'
-    + '<input type="text" id="converterOutput" readonly tabindex="-1">'
+    + '<input type="text" id="converterOutput" class="tb-conv-result" readonly tabindex="-1">'
     + '</div>'
     + '<div class="tb-conv-body" id="converterBody"></div>';
   applyLocalization();

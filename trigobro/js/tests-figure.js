@@ -3,7 +3,7 @@
 // Die Lösungen entstehen hier aus a, b, c (Kosinussatz, Heron), unabhängig vom Rechenkern.
 import {
   renderTriangleSvg, computeTriangleLayout, bindFigureInteractions, canvasHoverKey, zoomAt, stepFontSize,
-  FIGURE_KEYS, BADGE_COLORS, textWidth,
+  FIGURE_KEYS, BADGE_COLORS, textWidth, clampOffset,
 } from './figure.js';
 
 // Lösung wie TriangleSolution (Winkel in Radiant) aus drei Seiten.
@@ -187,8 +187,13 @@ export async function testGroups() {
     const ok = solutionFromSides(3, 4, 5);
     const empty = renderTriangleSvg({ ...BASE, solution: null, texts: { empty: 'Hinweis ohne Lösung', controls: 'Ziehen: verschieben' } });
     check(validSvg(empty) && empty.includes('data-status="empty"') && empty.includes('Hinweis ohne Lösung') && empty.includes('Ziehen: verschieben'), 'ohne Lösung: Hinweis und Bedienung in der Mitte');
-    check(empty.includes('tri-watermark') && empty.includes('>TrigoBro<'), 'ohne Lösung: Wasserzeichen „TrigoBro“ (Standard)');
+    // Prüfrunde 2 (TB2-10): ohne Angabe kein Wasserzeichen (wirkte wie Schmutz), auf Wunsch weiterhin
+    check(!empty.includes('tri-watermark') && renderTriangleSvg({ ...BASE, solution: null, watermarkText: 'TrigoBro' }).includes('>TrigoBro<'), 'TB2-10: Wasserzeichen nur, wenn watermarkText gesetzt ist');
     check(!renderTriangleSvg({ ...BASE, solution: null, watermarkText: '' }).includes('tri-watermark'), 'leeres watermarkText: kein Wasserzeichen');
+    // Prüfrunde 2 (TB2-4): „Nicht lösbar“ – eigener Text, keine Bedienhinweise
+    const failed = renderTriangleSvg({ ...BASE, solution: null, failure: true, texts: { failure: 'Kein Dreieck möglich – siehe Meldung oben.', controls: 'Ziehen: verschieben' } });
+    check(failed.includes('data-status="failure"') && failed.includes('Kein Dreieck möglich') && !failed.includes('Ziehen: verschieben') && !failed.includes('Noch kein Dreieck'),
+      'TB2-4: Nicht lösbar: „Kein Dreieck möglich – siehe Meldung oben.“ ohne Bedienhinweise');
     check(renderTriangleSvg({ ...BASE, solution: { ...ok, success: false } }).includes('data-status="empty"'), 'success = false gilt als keine Lösung');
     const invalid = [
       ['Seite NaN', { solution: { ...ok, a: NaN } }],
@@ -348,13 +353,14 @@ export async function testGroups() {
     const turnedSvg = renderTriangleSvg({ ...BASE, solution, rotationDegrees: 30 });
     check(/data-key="a"[^>]*><line class="tri-line"(?![^>]*crispEdges)/.test(turnedSvg) && /data-key="a"[^>]*><line class="tri-line"[^>]*crispEdges/.test(renderTriangleSvg({ ...BASE, solution })), 'waagrechte Seite scharf (crispEdges), schräg geglättet');
 
-    // Nur Web (Prüfrunde 05.12., TB-9): Umkreis mit „In- und Umkreis“ ganz in der Fläche, bis 150° beim grössten Winkel
+    // Nur Web (Prüfrunde 05.12., TB-9): Umkreis mit „In- und Umkreis“ ganz in der Fläche; Prüfrunde 2 (TB2-5): nur, solange
+    // das Dreieck dabei höchstens 15 % kleiner wird (bis etwa 122° beim grössten Winkel)
     const inside = (layout) => {
       const cc = layout.circumcircle;
       return cc.x - cc.R >= 29.9 && cc.x + cc.R <= layout.width - 29.9 && cc.y - cc.R >= 29.9 && cc.y + cc.R <= layout.height - 29.9;
     };
     const obtuse = (degrees) => solutionFromSides(1, 1, 2 * Math.sin((degrees / 2) * (Math.PI / 180)));
-    const fits = [['gleichseitig', solutionFromSides(5, 5, 5)], ['γ = 120°', obtuse(120)], ['γ = 150°', obtuse(150)], ['3-4-5', solution], ['spitz 6-7-8', solutionFromSides(6, 7, 8)]]
+    const fits = [['gleichseitig', solutionFromSides(5, 5, 5)], ['γ = 120°', obtuse(120)], ['3-4-5', solution], ['spitz 6-7-8', solutionFromSides(6, 7, 8)]]
       .map(([name, value]) => [name, computeTriangleLayout({ ...BASE, solution: value, zoom: 1 })]);
     const outside = fits.filter(([, layout]) => !inside(layout)).map(([name]) => name);
     check(!outside.length, `TB-9: Umkreis ganz sichtbar (Zoom 1): ${fits.map(([name]) => name).join(', ')}${outside.length ? ` – abgeschnitten: ${outside.join(', ')}` : ''}`);
@@ -363,6 +369,21 @@ export async function testGroups() {
     const steep = computeTriangleLayout({ ...BASE, solution: obtuse(160) });
     check(Math.abs(plain.scale - (360 / 5) * 0.9) < 1e-9 && Math.abs(steep.scale - (360 / steep.cOrig) * 0.9) < 1e-9 && base.scale === computeTriangleLayout({ ...BASE, solution, showCircles: false }).scale,
       'TB-9: ohne Kreise und ab 150° Massstab wie Desktop; 3-4-5 (Umkreis = Hypotenuse) unverändert');
+    const blunt = computeTriangleLayout({ ...BASE, solution: obtuse(150) });
+    const bluntSvg = renderTriangleSvg({ ...BASE, solution: obtuse(150), texts: { circleCut: 'Umkreis angeschnitten' } });
+    check(Math.abs(blunt.scale - (360 / blunt.cOrig) * 0.9) < 1e-9 && !blunt.circleFitted && bluntSvg.includes('class="tri-circle-cut"') && bluntSvg.includes('>Umkreis angeschnitten<')
+      && !renderTriangleSvg({ ...BASE, solution, texts: { circleCut: 'Umkreis angeschnitten' } }).includes('tri-circle-cut'),
+    'TB2-5: γ = 150°: Dreieck im Desktop-Massstab, Umkreis angeschnitten und vermerkt (3-4-5 ohne Vermerk)');
+    // Prüfrunde 2 (TB2-1): Verschieben begrenzt, ein Drittel des Dreiecks bleibt sichtbar
+    const far = clampOffset({ ...BASE, solution, offsetX: 5000, offsetY: -5000 });
+    const farLayout = computeTriangleLayout({ ...BASE, solution, ...far });
+    const xs = [farLayout.A.x, farLayout.B.x, farLayout.C.x];
+    const ys = [farLayout.A.y, farLayout.B.y, farLayout.C.y];
+    const visibleX = Math.min(640, Math.max(...xs)) - Math.max(0, Math.min(...xs));
+    const visibleY = Math.min(420, Math.max(...ys)) - Math.max(0, Math.min(...ys));
+    check(far.offsetX < 5000 && far.offsetY > -5000 && visibleX >= (Math.max(...xs) - Math.min(...xs)) / 3 - 1e-6 && visibleY >= (Math.max(...ys) - Math.min(...ys)) / 3 - 1e-6
+      && JSON.stringify(clampOffset({ ...BASE, solution, offsetX: 25, offsetY: -12 })) === '{"offsetX":25,"offsetY":-12}',
+    `TB2-1: Verschieben begrenzt (${Math.round(far.offsetX)} / ${Math.round(far.offsetY)}), kleine Verschiebung unverändert`);
   }
 
   // 7. Texte und Zahlen
@@ -385,7 +406,7 @@ export async function testGroups() {
     check(/>A<\/text>/.test(svg) && />B<\/text>/.test(svg) && />C<\/text>/.test(svg), 'Ecken A, B, C beschriftet');
     check(!/class="dim-(tick|ext|line)"/.test(svg) && !svg.includes('tri-dim'), 'keine Masslinien: Seiten tragen ihre Beschriftung direkt (wie Desktop)');
     const hints = renderTriangleSvg({ ...BASE, solution, showHints: true, offsetX: -3, rotationDegrees: 12.5 });
-    check(hints.includes('X: -3.00, Y: 0.00, Rotation: 12.50°'), 'showHints: Lageangabe wie DrawHints');
+    check(hints.includes('Lage −3 / 0 · Drehung 13°') || hints.includes('Lage −3 / 0 · Drehung 12°'), 'showHints: Lageangabe deutsch und ganzzahlig („Lage −3 / 0 · Drehung 13°“, TB2-9)');
     // Lageangabe als belegtes Rechteck: auf schmalen Skizzen (375 px) liegt kein Badge darüber
     {
       let covered = 0;
@@ -395,7 +416,7 @@ export async function testGroups() {
         for (const [, a, b, c] of CASES) {
           for (const hoverKey of ['', 'area', 'perimeter', 'incircle', 'circumcircle']) {
             const state = { ...BASE, solution: solutionFromSides(a, b, c), width, height, hoverKey, offsetX: 12.5, offsetY: -40, rotationDegrees: 33 };
-            const w = textWidth('X: 12.50, Y: -40.00, Rotation: 33.00°', 12) + 4;
+            const w = textWidth('Lage 13 / −40 · Drehung 33°', 12) + 4;
             const hintRect = [width - 10 - w, height - 22, w, 16];
             const on = boxes(renderTriangleSvg({ ...state, showHints: true })).filter((box) => overlaps(box, hintRect)).length;
             const off = boxes(renderTriangleSvg({ ...state, showHints: false })).filter((box) => overlaps(box, hintRect)).length;
@@ -467,6 +488,15 @@ export async function testGroups() {
     box.fire('pointerup', { pointerId: 2, pointerType: 'mouse', clientX: 100, clientY: 112, target: box });
     check(JSON.stringify(log) === '[["rotate",40],["rotate",45]]', `rechte Maustaste: Drehung ab data-rotation, Shift rastet auf 45° (${JSON.stringify(log)})`);
     check(box.fire('contextmenu', {}).defaultPrevented, 'Kontextmenü unterdrückt, solange onRotate gesetzt ist');
+    log.length = 0;
+    // Prüfrunde 2 (TB2-1): ein Finger verschiebt nicht und hält die Seite nicht an (sie scrollt)
+    box.fire('pointerdown', { pointerId: 7, pointerType: 'touch', clientX: 100, clientY: 200, target: target('') });
+    const swipe = box.fire('pointermove', { pointerId: 7, pointerType: 'touch', clientX: 100, clientY: 20, target: target('') });
+    box.fire('pointercancel', { pointerId: 7, pointerType: 'touch', clientX: 100, clientY: 20, target: box });
+    check(!log.length && !swipe.defaultPrevented, `TB2-1: ein Finger wischt: kein Verschieben, Seite scrollt (${JSON.stringify(log)})`);
+    const twoFingers = box.fire('touchmove', { touches: [{}, {}] });
+    const oneFinger = box.fire('touchmove', { touches: [{}] });
+    check(twoFingers.defaultPrevented && !oneFinger.defaultPrevented, 'TB2-1: touchmove mit zwei Fingern hält die Seite an, mit einem nicht');
     log.length = 0;
     box.fire('pointerdown', { pointerId: 3, pointerType: 'touch', clientX: 100, clientY: 100, target: target('') });
     box.fire('pointerdown', { pointerId: 4, pointerType: 'touch', clientX: 140, clientY: 100, target: target('') });
