@@ -13,8 +13,18 @@ export const PROFILE_FORMAT = 'eisenlister-profil';
 
 const stripBom = (text) => String(text).replace(/^﻿/, '').trim();
 
-export function serializeModel(model) {
-  return JSON.stringify(sanitizeModel(model), null, 1);
+// meta (optional) steht neben dem Projekt, nicht darin: { gespeichert: ISO-Zeit, von: Name/Kürzel } – wer die Datei
+// zuletzt gespeichert hat (Team-Ordner). Ältere Fassungen lesen es nicht und lassen es beim Speichern weg.
+export function serializeModel(model, meta = null) {
+  const m = sanitizeMeta(meta);
+  return JSON.stringify(m ? { ...sanitizeModel(model), meta: m } : sanitizeModel(model), null, 1);
+}
+
+export function sanitizeMeta(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const at = typeof raw.gespeichert === 'string' && raw.gespeichert.length <= 40 && Number.isFinite(Date.parse(raw.gespeichert)) ? raw.gespeichert : '';
+  const von = typeof raw.von === 'string' ? raw.von.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60) : '';
+  return at || von ? { gespeichert: at, von } : null;
 }
 
 // ---------- Profil ----------
@@ -66,7 +76,7 @@ export function parseFile(text, name = '') {
   if (!looksLikeModel(raw)) throw new Error(tr`Die Datei ist keine Eisenliste.`);
   const notes = [];
   if (Number(raw.v) > 1) notes.push(tr`Die Datei stammt aus einer neueren Version – unbekannte Angaben fallen weg.`);
-  return { kind: 'model', model: sanitizeModel(raw), notes };
+  return { kind: 'model', model: sanitizeModel(raw), meta: sanitizeMeta(raw.meta), notes };
 }
 
 // ---------- BenderPro (.bprolist) ----------

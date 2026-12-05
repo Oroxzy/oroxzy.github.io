@@ -232,6 +232,9 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
 /* «Zuletzt» nicht über die ganze Zeile */
 .recent-picker { flex: 0 1 auto; }
 .recent-picker select { width: auto; max-width: 170px; }
+.recent-filter { width: 130px; min-width: 0; }
+.folder-button { max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-button.needs { border-color: var(--rust); color: var(--rust); font-weight: 600; }
 .param-fields { align-items: end; }
 /* Positionsliste: Pos. bleibt beim seitlichen Scrollen stehen */
 .pos-table th { white-space: nowrap; }
@@ -283,6 +286,7 @@ textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; 
   .more-body > button, .more-body > .menu > summary { width: 100%; justify-content: flex-start; text-align: left; }
   .more-body > .menu .menu-body { position: static; box-shadow: none; margin-top: 4px; min-width: 0; }
   .more-body .recent-picker { flex: none; }
+  .more-body .recent-filter, .more-body .folder-button { width: 100%; max-width: none; }
   .unsaved .unsaved-text { display: none; }
   .unsaved .unsaved-short { display: inline; }
   .menu > summary, .more-menu > summary { min-height: 40px; }

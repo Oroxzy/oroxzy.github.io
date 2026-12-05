@@ -25,6 +25,8 @@ import { summarizeMatten } from './matten.js';
 import { betonM3, listeGehalt, projektGehalt, gehaltHtml, gehaltHinweis, kgm3Text } from './gehalt.js';
 import { createMattenUi } from './matten-ui.js';
 import { shareLink, decodeShare, isShareHash } from './share.js';
+import { scanFolder, markConflictCopies, readLock, writeLock, removeLock, lockActive, resolvePath, LOCK_RENEW_MS } from './folder.js';
+import { mergeProject } from './merge.js';
 import { paletteIcon, freeFormIcon, STAR_SVG } from './palette-icons.js';
 
 const $ = (id) => document.getElementById(id);
@@ -372,6 +374,7 @@ function lockTaken(id) {
 // oder «Neue Liste»; Esc schliesst den Dialog nicht, sonst arbeitete man an einem Stand weiter, der nicht mehr gilt
 let takenOpen = false;
 async function showTaken() {
+  syncLockHint();
   if (takenOpen) return;
   takenOpen = true;
   const id = lockLostId;
@@ -524,6 +527,7 @@ function updateChrome() {
   $('redoButton').disabled = !history.canRedo;
   $('unsavedBadge').hidden = !(hasContent() && modelJson() !== state.saved);
   updateDraftState();
+  syncLockHint();
 }
 
 // Zustand der Position im Editor an der Skizze: oranger Rand und «Übernehmen»/«Hinzufügen», solange sie geändert,
@@ -2298,16 +2302,53 @@ function ago(at) {
   return new Date(at).toLocaleDateString('de-CH');
 }
 
-// «Zuletzt»: die 20 zuletzt geöffneten Projekte aus der Bibliothek (alle bis zur Übersicht auf der Startseite)
+// «Zuletzt»: Projekte im verbundenen Team-Ordner (neueste Datei zuerst) und die zuletzt geöffneten, die nur im Browser
+// liegen; ohne Team-Ordner nur diese. Ab 8 Einträgen hilft ein Suchfeld (bis zur Übersicht auf der Startseite).
 const RECENT_SHOWN = 20;
+const FOLDER_SHOWN = 60;
 const UNSAVED_WARN = 10;
 let recentWarned = false;
 function renderRecent() {
   const cur = state.model.projekt.id;
-  const others = state.library.filter((e) => e.id !== cur).sort((a, b) => (b.geoeffnet || 0) - (a.geoeffnet || 0));
-  $('recentPicker').hidden = !others.length;
-  $('recentSelect').innerHTML = `<option value="">…</option>${others.slice(0, RECENT_SHOWN).map((e) => `<option value="${esc(e.id)}">${esc(e.titel)} · ${ago(e.geaendert || e.geoeffnet)}${e.gesichert ? '' : ' · ungesichert'}</option>`).join('')}`
-    + (others.length > RECENT_SHOWN ? `<option value="" disabled>… und ${others.length - RECENT_SHOWN} ältere im Browser</option>` : '');
+  const q = $('recentFilter').value.trim().toLowerCase();
+  const match = (e, extra = '') => !q || `${e.such || ''} ${e.titel || ''} ${extra}`.toLowerCase().includes(q);
+  const byId = new Map(state.library.map((e) => [e.id, e]));
+  const folderItems = [];
+  for (const f of team.folders) {
+    const r = team.results.get(f.key);
+    if (r) for (const it of r.items) if (it.entry) folderItems.push({ f, it, lock: r.locks[it.path] || null });
+  }
+  const inFolder = new Set(folderItems.map((x) => x.it.entry.id));
+  const others = state.library.filter((e) => e.id !== cur && !inFolder.has(e.id)).sort((a, b) => (b.geoeffnet || 0) - (a.geoeffnet || 0));
+  const shownFolder = folderItems
+    .filter(({ it }) => (it.entry.id !== cur || it.entry.konflikt) && match(it.entry, it.path))
+    .sort((a, b) => (b.it.entry.geaendert || 0) - (a.it.entry.geaendert || 0));
+  const shownLib = others.filter((e) => match(e));
+  const total = folderItems.length + others.length;
+  $('recentPicker').hidden = !total;
+  $('recentFilter').hidden = total < 8 && !q;
+  const libOption = (e) => `<option value="lib:${esc(e.id)}">${esc(e.titel)} · ${ago(e.geaendert || e.geoeffnet)}${e.gesichert ? '' : ' · ungesichert'}</option>`;
+  const folderOption = ({ f, it, lock }) => {
+    const e = it.entry;
+    const local = byId.get(e.id);
+    const bits = [`${ago(Date.parse(e.gespeichert) || e.geaendert)}${e.von ? ` von ${e.von}` : ''}`];
+    if (lockActive(lock, HINT_TAB)) bits.push(`offen bei ${lock.von || 'jemandem'}`);
+    if (e.konflikt) bits.push(`Konfliktkopie? (${it.name})`);
+    if (local && !local.gesichert) bits.push('Änderungen im Browser');
+    return `<option value="dir:${esc(f.key)}:${esc(it.path)}" title="${esc(`${f.name}/${it.path}`)}">${esc(e.titel)} · ${esc(bits.join(' · '))}</option>`;
+  };
+  const more = (n, what) => (n > 0 ? `<option value="" disabled>… und ${n} weitere${what}</option>` : '');
+  const libMax = q ? 200 : RECENT_SHOWN;
+  let html = '<option value="">…</option>';
+  if (!team.folders.length) {
+    html += shownLib.slice(0, libMax).map(libOption).join('') + more(shownLib.length - libMax, q ? '' : ' im Browser');
+  } else {
+    const folderMax = q ? 200 : FOLDER_SHOWN;
+    const names = team.folders.map((f) => `«${f.name}»${f.granted ? '' : ' – nicht verbunden'}`).join(', ');
+    html += `<optgroup label="Im Ordner ${esc(names)}">${shownFolder.slice(0, folderMax).map(folderOption).join('') || `<option value="" disabled>${q ? 'nichts gefunden' : 'keine Eisenlisten'}</option>`}${more(shownFolder.length - folderMax, ' – Suchfeld nutzen')}</optgroup>`;
+    if (shownLib.length) html += `<optgroup label="Nur im Browser">${shownLib.slice(0, libMax).map(libOption).join('')}${more(shownLib.length - libMax, '')}</optgroup>`;
+  }
+  $('recentSelect').innerHTML = html;
   // der Browser-Speicher ist kein Archiv: liegen viele Projekte nur hier, einmal pro Sitzung mahnen
   const unsaved = others.filter((e) => !e.gesichert).length;
   if (unsaved > UNSAVED_WARN && !recentWarned) {
@@ -2336,7 +2377,9 @@ function applyRecord(rec) {
   let saved = typeof rec.saved === 'string' ? rec.saved : null;
   try { if (saved) saved = JSON.stringify(sanitizeModel(JSON.parse(saved))); } catch { /* alter Stand bleibt */ }
   state.saved = saved;
-  state.basis = typeof rec.basis === 'string' ? rec.basis : null;
+  let basis = typeof rec.basis === 'string' ? rec.basis : null;
+  try { if (basis) basis = JSON.stringify(sanitizeModel(JSON.parse(basis))); } catch { /* alter Stand bleibt */ }
+  state.basis = basis;
   state.geaendert = rec.geaendert || Date.now();
   state.geoeffnet = Date.now();
   state.quelle = rec.quelle || 'browser';
@@ -2551,16 +2594,25 @@ function renderFileName() {
 // Öffnen aus «Zuletzt» wieder in dieselbe Datei schreibt. expectId = id des Projekts, das jetzt in der Datei steht:
 // Strg+S prüft vorher, ob das noch so ist. Eine Datei gehört immer nur zu einem Projekt – andere Verweise auf dieselbe
 // Datei fallen weg (sonst überschriebe Strg+S dort später eine andere Fassung).
-async function rememberFile(handle, expectId = state.model.projekt.id) {
+// trustTime = false: die Datei hat nicht den Stand von hier (eigenen Stand weitergeführt) – dann zählt beim Speichern
+// nur der Inhalt, nicht die Änderungszeit.
+async function rememberFile(handle, expectId = state.model.projekt.id, { trustTime = true } = {}) {
   // id vor dem ersten await: wechselt inzwischen das Projekt, gehört die Datei trotzdem zu dem, für das sie gewählt wurde
   const id = state.model.projekt.id;
-  state.file = handle ? { handle, name: handle.name, expectId, modified: null } : null;
+  state.file = handle ? { handle, name: handle.name, expectId, modified: null, folder: null } : null;
   if (handle && state.quelle === 'browser') state.quelle = 'datei';
   renderFileName();
-  // Änderungszeit merken: Strg+S fragt, wenn die Datei inzwischen anderswo geändert wurde
+  // Änderungszeit merken (ohne Basis erkennt Strg+S daran, ob die Datei inzwischen anderswo geändert wurde) und ob
+  // sie in einem Team-Ordner liegt (Hinweisdatei «wird bearbeitet von»)
   let modified = null;
-  if (handle) { try { modified = (await handle.getFile()).lastModified; } catch { modified = null; } }
-  if (state.file && state.file.handle === handle && state.model.projekt.id === id) state.file.modified = modified;
+  if (handle && trustTime) { try { modified = (await handle.getFile()).lastModified; } catch { modified = null; } }
+  const folder = handle ? await locateInFolders(handle) : null;
+  if (state.file && state.file.handle === handle && state.model.projekt.id === id) {
+    state.file.modified = modified;
+    state.file.folder = folder;
+    if (folder) state.quelle = 'ordner';
+    syncLockHint();
+  }
   if (!handle) { await kvSetMany([[dKey(id), undefined]]); return; }
   const writes = [];
   if (typeof handle.isSameEntry === 'function') {
@@ -2569,7 +2621,7 @@ async function rememberFile(handle, expectId = state.model.projekt.id) {
       try { if (await handle.isSameEntry(value.handle)) writes.push([key, undefined]); } catch { /* Verweis unlesbar */ }
     }
   }
-  writes.push([dKey(id), { handle, name: handle.name, expectId, modified, at: Date.now() }]);
+  writes.push([dKey(id), { handle, name: handle.name, expectId, modified, folder, at: Date.now() }]);
   await kvSetMany(writes);
 }
 
@@ -2577,13 +2629,15 @@ async function restoreFileHandle() {
   const id = state.model.projekt.id;
   const e = await kvGet(dKey(id));
   if (state.model.projekt.id !== id) return; // inzwischen ein anderes Projekt
-  state.file = e && e.handle ? { handle: e.handle, name: e.name || e.handle.name, expectId: e.expectId || id, modified: e.modified || null } : null;
+  state.file = e && e.handle ? { handle: e.handle, name: e.name || e.handle.name, expectId: e.expectId || id, modified: e.modified || null, folder: e.folder || null } : null;
   renderFileName();
+  syncLockHint();
 }
 
 async function mayWrite(handle) {
   const opts = { mode: 'readwrite' };
-  if (typeof handle.queryPermission === 'function' && (await handle.queryPermission(opts)) === 'granted') return true;
+  if (typeof handle.queryPermission !== 'function') return true; // ohne Rechteabfrage (privater Ordner des Browsers)
+  if ((await handle.queryPermission(opts)) === 'granted') return true;
   return typeof handle.requestPermission === 'function' && (await handle.requestPermission(opts)) === 'granted';
 }
 
@@ -2593,17 +2647,30 @@ function markSaved(json = modelJson()) {
   updateChrome();
 }
 
-// Projekt-id und Änderungszeit einer vorhandenen Datei ({ id: null } = leer, unlesbar oder keine Eisenliste)
+// Inhalt einer vorhandenen Datei: Projekt-id, Änderungszeit, Modell (bereinigt) mit JSON und «gespeichert von»
+// ({ id: null } = leer, unlesbar oder keine Eisenliste)
 async function fileInfo(handle) {
   let file = null;
   try {
     file = await handle.getFile();
-    const raw = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
-    return { id: raw && raw.projekt && typeof raw.projekt.id === 'string' ? raw.projekt.id : null, modified: file.lastModified };
+    const text = await file.text();
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ''));
+    const id = raw && raw.projekt && typeof raw.projekt.id === 'string' ? raw.projekt.id : null;
+    let parsed = null;
+    try { parsed = parseFile(text, handle.name); } catch { parsed = null; }
+    const model = parsed && parsed.kind === 'model' ? parsed.model : null;
+    return { id, modified: file.lastModified, model, meta: model ? parsed.meta : null, json: model ? JSON.stringify(model) : null };
   } catch (error) {
     if (error && error.name === 'NotFoundError') throw error;
-    return { id: null, modified: file ? file.lastModified : null };
+    return { id: null, modified: file ? file.lastModified : null, model: null, meta: null, json: null };
   }
+}
+
+// Steht in der verknüpften Datei noch, was hier zuletzt gelesen oder gespeichert wurde (oder schon der Stand von hier)?
+// Ohne Basis (vor dieser Fassung geöffnet) entscheidet die Änderungszeit.
+function fileUnchanged(cur) {
+  if (cur.json === modelJson() || (state.basis && cur.json === state.basis) || (state.saved && cur.json === state.saved)) return true;
+  return !state.basis && Boolean(state.file.modified && cur.modified) && Math.abs(cur.modified - state.file.modified) <= 2000;
 }
 
 // as = neue Datei wählen («Speichern unter …»); copy = als Kopie herunterladen (die verknüpfte Datei bleibt, wie sie
@@ -2619,36 +2686,45 @@ async function saveFile({ as = false, copy = false } = {}) {
   }
 }
 async function saveFileNow({ as, copy }) {
-  const data = serializeModel(state.model);
-  const json = modelJson(); // als gesichert gilt dieser Stand, auch wenn während des Schreibens weitergetippt wird
+  const meta = () => ({ gespeichert: new Date().toISOString(), von: prefGet('name', '') });
+  let data = serializeModel(state.model, meta());
+  let json = modelJson(); // als gesichert gilt dieser Stand, auch wenn während des Schreibens weitergetippt wird
   const name = `${fileBaseName(state.model)}${EXT_LIST}`;
-  if (canPickFiles() && !copy) {
+  // direkt in die Datei: mit Dateidialog oder in eine schon verknüpfte Datei (z. B. aus dem Team-Ordner)
+  if (!copy && (canPickFiles() || Boolean(!as && state.file && state.file.handle))) {
     let handle = null;
     try {
       const linked = !as && state.file && state.file.handle;
-      handle = linked || await window.showSaveFilePicker({ id: 'eisenlister', suggestedName: name, types: LIST_TYPES });
+      // «Speichern unter …» beginnt im Team-Ordner, wenn einer verbunden ist
+      const start = team.folders.find((f) => f.granted);
+      handle = linked || await window.showSaveFilePicker({ id: start ? 'eisenlister-team' : 'eisenlister', ...(start ? { startIn: start.handle } : {}), suggestedName: name, types: LIST_TYPES });
       if (!(await mayWrite(handle))) {
         toast('Ohne Erlaubnis kann der Browser nicht in die Datei schreiben – «Speichern unter …» wählt eine neue.', 7000);
         return;
       }
+      let mergeNote = '';
       if (linked) {
         // steht in der Datei noch das, was die App zuletzt dort gelesen oder gespeichert hat?
-        const info = await fileInfo(handle);
-        const other = info.id && info.id !== state.file.expectId && info.id !== state.model.projekt.id;
-        // gleiches Projekt, aber seit dem Öffnen bzw. letzten Speichern anderswo geändert (Kollege, anderer Rechner, Tab)
-        const newer = !other && info.modified && state.file.modified && Math.abs(info.modified - state.file.modified) > 2000;
-        if (other || newer) {
+        const cur = await fileInfo(handle);
+        const other = cur.id && cur.id !== state.file.expectId && cur.id !== state.model.projekt.id;
+        if (other) {
           const choice = await askChoice({
             title: `«${handle.name}» überschreiben?`,
-            text: other
-              ? 'In der Datei steht inzwischen ein anderes Projekt oder eine andere Fassung (anderswo gespeichert). Überschreiben ersetzt sie durch dieses Projekt.'
-              : `Die Datei wurde seit dem Öffnen bzw. letzten Speichern anderswo geändert (${new Date(info.modified).toLocaleString('de-CH')}). Überschreiben ersetzt diese Fassung durch den Stand hier.`,
+            text: 'In der Datei steht inzwischen ein anderes Projekt oder eine andere Fassung (anderswo gespeichert). Überschreiben ersetzt sie durch dieses Projekt.',
             choices: [{ value: 'as', label: 'Speichern unter …', primary: true }, { value: 'over', label: 'Überschreiben' }, { value: 'cancel', label: 'Abbrechen' }],
           });
           if (choice === 'cancel') return;
           if (choice === 'as') { await saveFileNow({ as: true, copy: false }); return; }
+        } else if (cur.model && !fileUnchanged(cur)) {
+          // dasselbe Projekt, inzwischen anderswo gespeichert (Kollege, anderer Rechner, Tab): zusammenführen
+          const merged = await mergeIntoHere(cur);
+          if (!merged) return;
+          mergeNote = merged.note;
+          data = serializeModel(state.model, meta());
+          json = modelJson();
         }
       }
+      const foreign = state.file && state.file.handle === handle && state.file.folder ? await foreignLock(state.file.folder) : null;
       const w = await handle.createWritable();
       try {
         await w.write(data);
@@ -2658,9 +2734,13 @@ async function saveFileNow({ as, copy }) {
         throw error;
       }
       await rememberFile(handle);
+      state.basis = json;
       markSaved(json);
+      if (team.folders.length) scanTeam();
       const note = draftNote('in der Datei');
-      toast(`Gespeichert in «${handle.name}».${note}`, note ? 8000 : 3200);
+      const lockNote = foreign ? ` ${foreign.von || 'Jemand'} hat das Projekt seit ${timeText(foreign.seit)} offen – dort werden die Stände beim Speichern zusammengeführt.` : '';
+      const long = note || mergeNote || lockNote;
+      toast(`Gespeichert in «${handle.name}».${mergeNote ? ` ${mergeNote}` : ''}${lockNote}${note}`, long ? 10000 : 3200);
       return;
     } catch (error) {
       if (error && error.name === 'AbortError') return; // Dialog abgebrochen
@@ -2677,6 +2757,424 @@ async function saveFileNow({ as, copy }) {
   const note = draftNote('in der Datei');
   if (copy) toast(`Kopie heruntergeladen${state.file ? ' – die verknüpfte Datei ist unverändert' : ''}.${note}`, note ? 8000 : 3200);
   else { markSaved(json); if (note) toast(`Heruntergeladen.${note}`, 8000); }
+}
+
+// ---------- Zusammenführen beim Speichern (merge.js) ----------
+const HEAD_LABELS = { objekt: 'Objekt', adresse: 'Adresse', verfasser: 'Verfasser', unternehmer: 'Unternehmer' };
+const listText = (titles) => titles.map((t) => `«${t}»`).join(', ');
+const WHAT = { neu: ' (neu)', geloescht: ' (dort gelöscht)', geaendert: '' };
+
+// Stand aus der Datei (cur) mit dem von hier zusammenführen; bei Konflikten je Liste fragen. null = abgebrochen,
+// sonst { note } für die Meldung. Das Ergebnis ist danach offen (ein Schritt im Verlauf: Strg+Z nimmt es zurück).
+async function mergeIntoHere(cur) {
+  const von = (cur.meta && cur.meta.von) || '';
+  const who = von || 'jemand anderes';
+  let basis = null;
+  try { basis = state.basis ? JSON.parse(state.basis) : null; } catch { basis = null; }
+  let r = mergeProject(basis, state.model, cur.model, { von });
+  if (r.conflicts.length) {
+    const choices = {};
+    for (const c of r.conflicts) {
+      const choice = await askConflict(c, von, who);
+      if (choice === 'cancel') { toast('Nicht gespeichert – die Datei ist unverändert.', 5000); return null; }
+      choices[c.id] = choice;
+    }
+    r = mergeProject(basis, state.model, cur.model, { von, choices });
+  }
+  if (r.changed) applyMerged(r.model);
+  const parts = [];
+  const taken = [...r.fromTheirs.map((x) => `«${x.title}»${WHAT[x.what] || ''}`), ...r.headFromTheirs.map((f) => HEAD_LABELS[f] || f)];
+  if (taken.length) parts.push(`Von ${who} übernommen: ${taken.join(', ')}.`);
+  const both = r.conflicts.filter((c) => c.choice === 'both' && c.kind === 'beide');
+  if (both.length) parts.push(`Beide Stände behalten bei ${listText(both.map((c) => c.title))} – der von ${who} steht als eigene Liste daneben.`);
+  if (r.headKept.length) parts.push(`Im Projektkopf gilt dein Wert bei ${r.headKept.map((f) => HEAD_LABELS[f] || f).join(', ')} (${who} hatte ihn auch geändert).`);
+  return { note: parts.join(' ') || `Die Datei war inzwischen von ${who} gespeichert worden – zusammengeführt.` };
+}
+
+function askConflict(c, von, who) {
+  const theirs = von ? `Die von ${von}` : 'Die aus der Datei';
+  if (c.kind === 'geloescht-dort') {
+    return askChoice({
+      title: `Liste «${c.title}»: dort gelöscht`,
+      text: `${who[0].toUpperCase()}${who.slice(1)} hat diese Liste gelöscht, du hast sie seit dem Öffnen geändert.`,
+      choices: [{ value: 'mine', label: 'Behalten', primary: true }, { value: 'theirs', label: 'Löschen' }, { value: 'cancel', label: 'Abbrechen' }],
+    });
+  }
+  if (c.kind === 'geloescht-hier') {
+    return askChoice({
+      title: `Liste «${c.title}»: hier gelöscht`,
+      text: `Du hast diese Liste gelöscht, ${who} hat sie inzwischen geändert.`,
+      choices: [{ value: 'theirs', label: 'Wiederherstellen', primary: true }, { value: 'mine', label: 'Gelöscht lassen' }, { value: 'cancel', label: 'Abbrechen' }],
+    });
+  }
+  return askChoice({
+    title: `Liste «${c.title}»: beide geändert`,
+    text: `Du und ${who} habt diese Liste seit dem Öffnen geändert. «Beide behalten» legt die von ${who} als eigene Liste daneben – so geht nichts verloren.`,
+    choices: [{ value: 'both', label: 'Beide behalten', primary: true }, { value: 'mine', label: 'Meine' }, { value: 'theirs', label: theirs }, { value: 'cancel', label: 'Abbrechen' }],
+  });
+}
+
+// zusammengeführten Stand übernehmen: offene Liste (nach id) und bearbeitete Position bleiben, wenn es sie noch gibt
+function applyMerged(model) {
+  const openId = liste().id;
+  const before = JSON.stringify(liste());
+  const id = state.model.projekt.id;
+  state.model = sanitizeModel(model);
+  state.model.projekt.id = id;
+  modelChanged();
+  state.geaendert = Date.now();
+  const i = state.model.projekt.listen.findIndex((l) => l.id === openId);
+  state.listIndex = i >= 0 ? i : 0;
+  if (state.editingId && !(liste().positionen || []).some((p) => p.id === state.editingId)) state.editingId = null;
+  if (isMatList() && JSON.stringify(liste()) !== before) matUi.reset();
+  lastPick = null;
+  history.record(snapshot());
+  history.seal();
+  scheduleAutosave();
+  renderAll();
+}
+
+// ---------- Team-Ordner (folder.js) ----------
+// Ein Ordner auf dem Netzlaufwerk oder in OneDrive mit den .eisenliste-Dateien des Teams (nur Chrome/Edge am Desktop).
+// Der Verweis liegt im Browser (kv «ordner»); nach dem Neuladen fragt der Browser einmal, ob die App wieder hinein
+// darf (dafür braucht es einen Klick: «Ordner wieder verbinden»). Je Ordner merkt sich der Browser, was er schon
+// gelesen hat (kv f:<key>), und liest beim nächsten Mal nur Geändertes.
+const canFolders = () => typeof window.showDirectoryPicker === 'function';
+const team = { folders: [], results: new Map(), scannedAt: 0, scanning: null };
+// folders: [{ key, handle, name, granted }]; results: key → { items: [{ path, name, entry, error }], locks, cache }
+const RESCAN_MS = 20000;
+
+const timeText = (iso) => {
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return '?';
+  const time = d.toLocaleTimeString('de-CH', { hour: '2-digit', minute: '2-digit' });
+  return d.toDateString() === new Date().toDateString() ? time : `${d.toLocaleDateString('de-CH')} ${time}`;
+};
+
+async function permitted(handle, ask = false) {
+  const opts = { mode: 'readwrite' };
+  try {
+    if (typeof handle.queryPermission !== 'function') return true;
+    if ((await handle.queryPermission(opts)) === 'granted') return true;
+    return ask && typeof handle.requestPermission === 'function' && (await handle.requestPermission(opts)) === 'granted';
+  } catch {
+    return false;
+  }
+}
+
+// Stand aus dem Zwischenspeicher, bis der Ordner (wieder) gelesen ist
+function resultFromCache(cache) {
+  const items = Object.entries(cache || {}).filter(([, c]) => c && c.entry).map(([path, c]) => ({ path, name: path.split('/').pop(), entry: c.entry, error: '' }));
+  return { items: markConflictCopies(items), locks: {}, cache: cache || {} };
+}
+
+async function loadFolders() {
+  const saved = await kvGet('ordner');
+  team.folders = [];
+  for (const f of Array.isArray(saved) ? saved : []) {
+    if (!f || !f.handle || !f.key) continue;
+    team.folders.push({ key: f.key, handle: f.handle, name: f.name || f.handle.name || 'Ordner', granted: await permitted(f.handle) });
+    team.results.set(f.key, resultFromCache(await kvGet(`f:${f.key}`)));
+  }
+  renderFolderButton();
+}
+
+const saveFolders = () => kvSetMany([['ordner', team.folders.map(({ key, handle, name }) => ({ key, handle, name }))]], { strict: true });
+
+// alle erlaubten Ordner einlesen (nur Neues und Geändertes wird gelesen); loud = Ergebnis melden
+function scanTeam({ loud = false } = {}) {
+  if (team.scanning) return team.scanning;
+  team.scanning = (async () => {
+    const notes = [];
+    for (const f of team.folders) {
+      if (!f.granted) continue;
+      try {
+        const prev = team.results.get(f.key);
+        const r = await scanFolder(f.handle, prev ? prev.cache : {});
+        team.results.set(f.key, { items: r.items, locks: r.locks, cache: r.cache });
+        await kvSetMany([[`f:${f.key}`, r.cache]]);
+        const ok = r.items.filter((it) => it.entry).length;
+        const bad = r.items.length - ok;
+        notes.push(`«${f.name}»: ${ok === 1 ? '1 Eisenliste' : `${ok} Eisenlisten`}${bad ? `, ${bad} nicht lesbar (offline oder kaputt)` : ''}`);
+      } catch (error) {
+        // Laufwerk getrennt oder Erlaubnis entzogen: der letzte Stand bleibt sichtbar
+        console.warn(error);
+        if (error && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) f.granted = false;
+        notes.push(`«${f.name}» liess sich nicht lesen${error && error.name === 'NotFoundError' ? ' (verschoben, umbenannt oder Laufwerk getrennt)' : ''}`);
+      }
+    }
+    team.scannedAt = Date.now();
+    renderFolderButton();
+    renderRecent();
+    if (loud && notes.length) toast(`Team-Ordner ${notes.join('; ')}. Die Projekte stehen unter «Zuletzt».`, 7000);
+  })().finally(() => { team.scanning = null; });
+  return team.scanning;
+}
+
+function renderFolderButton() {
+  const b = $('folderButton');
+  b.hidden = !canFolders();
+  const waiting = team.folders.filter((f) => !f.granted);
+  b.classList.toggle('needs', waiting.length > 0);
+  if (!team.folders.length) {
+    b.textContent = 'Team-Ordner …';
+    b.title = 'Ordner auf dem Netzlaufwerk oder in OneDrive verbinden: seine Eisenlisten stehen dann unter «Zuletzt», und wer speichert, nimmt die Änderungen der anderen mit';
+  } else if (waiting.length) {
+    b.textContent = '⟳ Ordner verbinden';
+    b.title = `Der Browser fragt nach dem Neuladen, ob Eisenlister wieder in ${waiting.map((f) => `«${f.name}»`).join(', ')} darf`;
+  } else {
+    b.textContent = `Ordner: ${team.folders.map((f) => f.name).join(', ')}`;
+    b.title = 'Team-Ordner: neu einlesen, weiteren verbinden oder trennen';
+  }
+}
+
+async function folderCommand() {
+  if (team.folders.some((f) => !f.granted)) { await reconnectFolders(); return; }
+  if (!team.folders.length) { await connectFolder(); return; }
+  const n = [...team.results.values()].reduce((s, r) => s + r.items.filter((it) => it.entry).length, 0);
+  const choice = await askChoice({
+    title: 'Team-Ordner',
+    text: `Verbunden: ${team.folders.map((f) => `«${f.name}»`).join(', ')} mit ${n === 1 ? '1 Eisenliste' : `${n} Eisenlisten`} (unter «Zuletzt»). Wer speichert, nimmt die Änderungen der anderen mit; offene Projekte zeigen «offen bei …».`,
+    choices: [{ value: 'scan', label: 'Neu einlesen', primary: true }, { value: 'add', label: 'Weiteren Ordner …' }, { value: 'drop', label: 'Trennen' }, { value: 'cancel', label: 'Abbrechen' }],
+  });
+  if (choice === 'scan') await scanTeam({ loud: true });
+  else if (choice === 'add') await connectFolder();
+  else if (choice === 'drop') await disconnectFolders();
+}
+
+async function reconnectFolders() {
+  for (const f of team.folders) if (!f.granted) f.granted = await permitted(f.handle, true);
+  renderFolderButton();
+  if (team.folders.some((f) => f.granted)) await scanTeam({ loud: true });
+  else toast('Ohne Erlaubnis kann Eisenlister den Ordner nicht lesen – nochmals «Ordner verbinden» und «Zulassen» wählen.', 7000);
+}
+
+// handle = schon gewählter Ordner (Test: OPFS-Verzeichnis), sonst Ordnerdialog
+async function connectFolder(handle = null) {
+  if (!handle) {
+    try {
+      handle = await window.showDirectoryPicker({ id: 'eisenlister-team', mode: 'readwrite' });
+    } catch (error) {
+      if (!(error && error.name === 'AbortError')) toast('Der Ordner liess sich nicht verbinden.', 6000);
+      return;
+    }
+  }
+  for (const f of team.folders) {
+    let same = false;
+    try { same = await f.handle.isSameEntry(handle); } catch { same = false; }
+    if (same) {
+      f.handle = handle;
+      f.granted = await permitted(handle, true);
+      await saveFolders();
+      await scanTeam({ loud: true });
+      return;
+    }
+  }
+  if (team.folders.length) {
+    const choice = await askChoice({
+      title: 'Weiteren Ordner verbinden?',
+      text: `Verbunden ist schon ${team.folders.map((f) => `«${f.name}»`).join(', ')}. «${handle.name || 'Ordner'}» kann dazukommen oder ihn ersetzen.`,
+      choices: [{ value: 'add', label: 'Zusätzlich verbinden', primary: true }, { value: 'replace', label: 'Ersetzen' }, { value: 'cancel', label: 'Abbrechen' }],
+    });
+    if (choice === 'cancel') return;
+    if (choice === 'replace') await dropFolders();
+  }
+  team.folders.push({ key: newId(), handle, name: handle.name || 'Ordner', granted: await permitted(handle, true) });
+  await saveFolders();
+  renderFolderButton();
+  if (!prefGet('name', '')) await askName();
+  await scanTeam({ loud: true });
+  relocateOpenFile(); // die offene Datei liegt vielleicht im neuen Ordner (Hinweisdatei)
+}
+
+// liegt die verknüpfte Datei (noch) in einem verbundenen Ordner? Nur das nachführen – Änderungszeit und Basis bleiben
+async function relocateOpenFile() {
+  const file = state.file;
+  if (!file || !file.handle) return;
+  const id = state.model.projekt.id;
+  const folder = await locateInFolders(file.handle);
+  if (state.file !== file || state.model.projekt.id !== id) return;
+  file.folder = folder;
+  if (folder) state.quelle = 'ordner';
+  const e = await kvGet(dKey(id));
+  if (e && e.handle) await kvSetMany([[dKey(id), { ...e, folder }]]);
+  syncLockHint();
+}
+
+async function dropFolders() {
+  await kvSetMany(team.folders.map((f) => [`f:${f.key}`, undefined]));
+  team.folders = [];
+  team.results.clear();
+}
+
+async function disconnectFolders() {
+  await dropLockHint();
+  await dropFolders();
+  await saveFolders();
+  await relocateOpenFile();
+  renderFolderButton();
+  renderRecent();
+  toast('Team-Ordner getrennt. Die Dateien darin bleiben, wie sie sind; geöffnete Projekte speichern weiter in ihre Datei.', 6000);
+}
+
+// Name oder Kürzel für «gespeichert von» und «offen bei» (nur in diesem Browser; auch im Profil änderbar)
+function askName() {
+  return new Promise((resolve) => {
+    const dlg = document.createElement('dialog');
+    dlg.className = 'profile-dialog choice-dialog';
+    dlg.innerHTML = `<form method="dialog"><h2>Wer bist du?</h2>
+      <p>Im Team-Ordner sieht man so, wer eine Liste zuletzt gespeichert hat und wer sie gerade offen hat. Der Name bleibt in diesem Browser (änderbar unter «Profil»).</p>
+      <label>Name oder Kürzel <input type="text" name="name" maxlength="60" placeholder="z. B. M. Keller oder MK" autocomplete="name"></label>
+      <div class="dialog-actions"><button value="ok" class="primary">Übernehmen</button><button value="cancel">Später</button></div></form>`;
+    document.body.appendChild(dlg);
+    const input = dlg.querySelector('input');
+    let done = false;
+    const finish = (ok) => {
+      if (done) return;
+      done = true;
+      const name = ok ? input.value.trim().slice(0, 60) : '';
+      if (name) prefSet('name', name);
+      try { if (dlg.open) dlg.close(); } catch { /* schon zu */ }
+      dlg.remove();
+      resolve(name);
+    };
+    dlg.querySelectorAll('button[value]').forEach((b) => b.addEventListener('click', (event) => { event.preventDefault(); finish(b.value === 'ok'); }));
+    dlg.querySelector('form').addEventListener('submit', (event) => { event.preventDefault(); finish(true); });
+    dlg.addEventListener('cancel', (event) => { event.preventDefault(); finish(false); });
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    input.focus();
+  });
+}
+
+// liegt die Datei in einem verbundenen Ordner? { key, path } oder null
+async function locateInFolders(handle) {
+  for (const f of team.folders) {
+    try {
+      const parts = typeof f.handle.resolve === 'function' ? await f.handle.resolve(handle) : null;
+      if (parts && parts.length) return { key: f.key, path: parts.join('/') };
+    } catch { /* kein Zugriff */ }
+  }
+  return null;
+}
+
+// Datei aus dem Team-Ordner öffnen («Zuletzt»): Hinweis «wird bearbeitet von» zeigen, dann wie eine Datei öffnen
+async function openFolderItem(key, path) {
+  const f = team.folders.find((x) => x.key === key);
+  if (!f) return;
+  if (!f.granted) {
+    await reconnectFolders();
+    if (!f.granted) return;
+  }
+  let loc;
+  try {
+    loc = await resolvePath(f.handle, path);
+  } catch {
+    toast(`«${path}» gibt es im Ordner «${f.name}» nicht mehr (verschoben, umbenannt oder gelöscht).`, 7000);
+    scanTeam();
+    return;
+  }
+  const info = await readLock(loc.dir, loc.name);
+  if (lockActive(info, HINT_TAB)) {
+    const choice = await askChoice({
+      title: 'Wird gerade bearbeitet',
+      text: `${info.von || 'Jemand'} hat «${loc.name}» seit ${timeText(info.seit)} offen und noch nicht gespeichert. Ändert ihr beide, führt Eisenlister die Stände beim Speichern zusammen; wer dieselbe Liste ändert, wird gefragt.`,
+      choices: [{ value: 'open', label: 'Trotzdem öffnen', primary: true }, { value: 'cancel', label: 'Abbrechen' }],
+    });
+    if (choice !== 'open') return;
+  }
+  let file;
+  try {
+    file = await loc.handle.getFile();
+  } catch (error) {
+    toast(`«${loc.name}» liess sich nicht lesen${error && error.name === 'NotReadableError' ? ' (offline oder nur online in OneDrive?)' : ''}.`, 7000);
+    return;
+  }
+  await openFile(file, loc.handle, { team: true });
+}
+
+// ---------- Hinweisdatei «<Datei>.lock» ----------
+// Solange ein Projekt aus einem Team-Ordner hier ungesicherte Änderungen hat, liegt neben der Datei ein Hinweis «offen
+// bei …» (alle 2 min erneuert, beim Speichern oder Verlassen entfernt; bleibt er liegen, gilt er nach 5 min als
+// verwaist). Er sperrt nichts – er sagt den anderen nur, dass hier gerade jemand daran ist.
+const hint = { id: null, key: null, path: null, seit: null, timer: 0 };
+// Kennung im Hinweis: bleibt beim Neuladen desselben Tabs (sessionStorage) – sonst hielte der Tab seinen eigenen
+// Hinweis, den er beim Verlassen nicht mehr löschen konnte, 5 min lang für den eines anderen
+const HINT_TAB = sessionGet('hinweis-tab') || (() => { const t = newId(); sessionSet('hinweis-tab', t); return t; })();
+
+async function hintLoc(key, path) {
+  const f = team.folders.find((x) => x.key === key);
+  if (!f || !f.granted) return null;
+  try { return await resolvePath(f.handle, path); } catch { return null; }
+}
+
+function syncLockHint() {
+  const f = state.file && state.file.folder;
+  const id = state.model.projekt.id;
+  const dirty = Boolean(f) && lockLostId !== id && hasContent() && modelJson() !== state.saved;
+  const want = dirty ? `${id}|${f.key}|${f.path}` : '';
+  const have = hint.id ? `${hint.id}|${hint.key}|${hint.path}` : '';
+  if (want === have) return;
+  if (have) dropLockHint();
+  if (want) placeLockHint(id, f);
+}
+
+function placeLockHint(id, f) {
+  Object.assign(hint, { id, key: f.key, path: f.path, seit: null });
+  const write = async () => {
+    if (hint.id !== id) return;
+    const loc = await hintLoc(f.key, f.path);
+    if (!loc || hint.id !== id) return;
+    try {
+      // wer zuerst da war, steht im Hinweis (wie bei LibreOffice): einen fremden, noch gültigen nie überschreiben
+      if (lockActive(await readLock(loc.dir, loc.name), HINT_TAB)) return;
+      const seit = await writeLock(loc.dir, loc.name, { von: prefGet('name', ''), tab: HINT_TAB, seit: hint.seit });
+      if (hint.id === id) hint.seit = seit;
+      else await removeLock(loc.dir, loc.name, HINT_TAB); // inzwischen gespeichert oder verlassen
+    } catch (error) {
+      console.warn(error);
+    }
+  };
+  write();
+  clearInterval(hint.timer);
+  hint.timer = setInterval(write, LOCK_RENEW_MS);
+}
+
+function dropLockHint() {
+  const { id, key, path } = hint;
+  clearInterval(hint.timer);
+  Object.assign(hint, { id: null, key: null, path: null, seit: null, timer: 0 });
+  if (!id) return Promise.resolve();
+  return hintLoc(key, path).then((loc) => loc && removeLock(loc.dir, loc.name, HINT_TAB)).catch(() => {});
+}
+
+// Hinweis von jemand anderem neben der Datei (vor dem Speichern: nur melden, nie blockieren)
+async function foreignLock(folder) {
+  const loc = await hintLoc(folder.key, folder.path);
+  if (!loc) return null;
+  const info = await readLock(loc.dir, loc.name);
+  return lockActive(info, HINT_TAB) ? info : null;
+}
+
+function initTeam() {
+  $('recentFilter').addEventListener('input', renderRecent);
+  renderFolderButton();
+  // Test im Browser (nur lokal): ein OPFS-Verzeichnis als Team-Ordner, ohne Ordnerdialog
+  const local = ['localhost', '127.0.0.1'].includes(location.hostname);
+  if (local) window.eisenlisterTest = { connectFolder: (h) => connectFolder(h), scanTeam: () => scanTeam({ loud: true }) };
+  if (!canFolders() && !local) return;
+  $('folderButton').addEventListener('click', folderCommand);
+  loadFolders().then(() => {
+    renderRecent();
+    // Hinweisdatei: vor dem Laden der Ordner (Neuladen mit ungesicherten Änderungen) kam sie nicht an – jetzt setzen
+    if (hint.id) { clearInterval(hint.timer); hint.id = null; syncLockHint(); }
+    if (state.file && state.file.handle && !state.file.folder) relocateOpenFile();
+    return scanTeam();
+  }).catch((error) => console.warn(error));
+  // zurück im Tab oder Fenster: neu einlesen (Kollegen haben vielleicht gespeichert)
+  const rescan = () => { if (team.folders.length && Date.now() - team.scannedAt > RESCAN_MS) scanTeam(); };
+  window.addEventListener('focus', rescan);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') rescan(); });
+  window.addEventListener('pagehide', () => { dropLockHint(); });
 }
 
 // Satz für Meldungen: geänderte Position bzw. Matte im Editor ist noch nicht in der Liste
@@ -2788,10 +3286,20 @@ async function openShareHash() {
 }
 
 // Datei mit einer Projekt-id, die es im Browser schon gibt: 'same' (gleicher Inhalt), 'file', 'browser' oder 'cancel'
-async function chooseVersion(known, json, fileName) {
+async function chooseVersion(known, json, fileName, { team: inTeam = false } = {}) {
   const kmodel = sanitizeModel(known.model);
   if (JSON.stringify(kmodel) === json) return 'same';
   const unsaved = !recordSaved(known);
+  // Team-Ordner: ohne eigene ungesicherte Änderungen gilt die Datei; sonst eigenen Stand weiterführen (beim Speichern
+  // kommt dazu, was andere inzwischen in der Datei gespeichert haben) oder den Dateistand öffnen
+  if (inTeam && !unsaved) return 'file';
+  if (inTeam) {
+    return askChoice({
+      title: 'Eigene Änderungen im Browser',
+      text: `Im Browser liegt ein nicht gespeicherter Stand von «${projectTitle(kmodel, known.listIndex)}» (geändert ${ago(known.geaendert || Date.now())}). Weiterführen: Beim Speichern kommen die Änderungen aus «${fileName}» dazu. Dateistand: Der Stand aus dem Browser bleibt als Kopie.`,
+      choices: [{ value: 'mine', label: 'Meine weiterführen', primary: true }, { value: 'file', label: 'Dateistand öffnen' }, { value: 'cancel', label: 'Abbrechen' }],
+    });
+  }
   return askChoice({
     title: 'Dieses Projekt gibt es schon im Browser',
     text: `«${fileName}» ist eine andere Fassung von «${projectTitle(kmodel, known.listIndex)}» (im Browser zuletzt geändert ${ago(known.geaendert || Date.now())}).${unsaved ? ' Der Stand im Browser ist nicht als Datei gesichert – öffnest du die Datei, bleibt er als Kopie erhalten.' : ''}`,
@@ -2809,7 +3317,7 @@ async function keepAsCopy(rec) {
   return model.projekt.id;
 }
 
-async function openFile(file, handle = null, { profileOnly = false } = {}) {
+async function openFile(file, handle = null, { profileOnly = false, team: inTeam = false } = {}) {
   try {
     const text = await file.text();
     const result = parseFile(text, file.name);
@@ -2843,8 +3351,17 @@ async function openFile(file, handle = null, { profileOnly = false } = {}) {
     // dasselbe Projekt liegt schon im Browser?
     const known = fromBpro ? null : await kvGet(pKey(id));
     if (known && known.model) {
-      const choice = await chooseVersion(known, json, file.name);
+      const choice = await chooseVersion(known, json, file.name, { team: inTeam && Boolean(linked) });
       if (choice === 'cancel') return;
+      if (choice === 'mine') {
+        // eigenen Stand weiterführen, mit der Datei verknüpft: Basis bleibt der Stand beim letzten Öffnen/Speichern,
+        // Strg+S führt mit der Datei zusammen
+        if (!(await openLibraryProject(id))) return;
+        await rememberFile(linked, id, { trustTime: false });
+        scheduleAutosave();
+        toast(`Dein Stand aus dem Browser ist offen und mit «${file.name}» verknüpft. Beim Speichern kommen die Änderungen aus der Datei dazu.`, 8000);
+        return;
+      }
       if (choice === 'same' || choice === 'browser') {
         if (!(await openLibraryProject(id))) return;
         if (choice === 'same') {
@@ -2871,7 +3388,8 @@ async function openFile(file, handle = null, { profileOnly = false } = {}) {
     if (fromBpro && result.notes.length) {
       await askChoice({ title: 'BenderPro-Liste eingelesen – bitte prüfen', text: result.notes.join(' '), choices: [{ value: 'ok', label: 'OK', primary: true }] });
     } else {
-      toast([fromBpro ? 'BenderPro-Liste eingelesen.' : 'Liste geöffnet.', ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
+      const by = inTeam && result.meta && result.meta.von ? ` (zuletzt gespeichert von ${result.meta.von}${result.meta.gespeichert ? `, ${timeText(result.meta.gespeichert)}` : ''})` : '';
+      toast([fromBpro ? 'BenderPro-Liste eingelesen.' : `Liste geöffnet${by}.`, ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
     }
   } catch (error) {
     toast(error && error.message ? error.message : 'Datei konnte nicht gelesen werden.', 6000);
@@ -2886,6 +3404,7 @@ function saveProfile() {
 function renderProfileDialog() {
   const p = state.profile;
   $('profVerfasser').value = p.verfasser;
+  $('profName').value = prefGet('name', '');
   $('profLogoPreview').hidden = !p.logo;
   $('profLogoRemove').hidden = !p.logo;
   if (p.logo) $('profLogoPreview').src = p.logo;
@@ -2933,6 +3452,8 @@ function initProfile() {
   });
   $('profDs').addEventListener('change', () => { state.profile.standard.ds = Number($('profDs').value); saveProfile(); });
   $('profSorte').addEventListener('change', () => { state.profile.standard.sorte = $('profSorte').value; saveProfile(); });
+  // Name/Kürzel: je Browser (localStorage), nicht im Profil – das wird im Team weitergegeben
+  $('profName').addEventListener('change', () => prefSet('name', $('profName').value.trim().slice(0, 60)));
   $('profLogo').addEventListener('change', async () => {
     const file = $('profLogo').files[0];
     $('profLogo').value = '';
@@ -3293,7 +3814,7 @@ function initMoreMenu() {
     if (!compact || !menu.open) return;
     if (!event.target.closest('#moreMenu')) { menu.open = false; return; }
     // Befehl gewählt: Menü zu (Export ▾, Zuletzt, Zoom und Farbschema lassen es offen)
-    if (event.target.closest('#exampleButton, #openButton, #printButton, #profileButton, [data-export]')) menu.open = false;
+    if (event.target.closest('#exampleButton, #openButton, #folderButton, #printButton, #profileButton, [data-export]')) menu.open = false;
   });
   $('recentSelect').addEventListener('change', () => { if (compact) menu.open = false; });
   document.addEventListener('keydown', (event) => {
@@ -3451,9 +3972,17 @@ async function init() {
     if (file) openFile(file);
   });
   $('recentSelect').addEventListener('change', async () => {
-    const id = $('recentSelect').value;
-    const entry = state.library.find((e) => e.id === id);
+    const value = $('recentSelect').value;
     $('recentSelect').value = '';
+    if (value.startsWith('dir:')) {
+      // dir:<Ordner>:<Pfad im Ordner>
+      const rest = value.slice(4);
+      const cut = rest.indexOf(':');
+      await openFolderItem(rest.slice(0, cut), rest.slice(cut + 1));
+      return;
+    }
+    const id = value.startsWith('lib:') ? value.slice(4) : value;
+    const entry = state.library.find((e) => e.id === id);
     if (!entry) return;
     if (!(await confirmDraft())) return;
     if (await openLibraryProject(id)) toast(`«${entry.titel}» geöffnet.`);
@@ -3487,6 +4016,7 @@ async function init() {
   renderRecent();
   collapseHeadIfFilled();
   restoreFileHandle(); // Strg+S speichert wieder in die zuletzt gewählte Datei dieses Projekts
+  initTeam();
   storageOk().then((ok) => { if (!ok) warnStorage(); });
   // ohne Datei-Schnittstelle (Firefox, Safari) laden «Speichern», «Speichern unter …» und «Als Kopie» dasselbe herunter
   if (!canPickFiles()) document.querySelectorAll('[data-save="as"], [data-save="copy"]').forEach((b) => { b.hidden = true; });

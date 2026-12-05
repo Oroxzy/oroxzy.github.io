@@ -24,6 +24,8 @@ const MODULES = [
   './tests-inputs.js', // Eingabehilfen und Beispielliste
   './tests-ui.js', // Oberflächenlogik ohne DOM
   './tests-library.js', // Bibliothek im Browser: Index, Übernahme alter Daten, Zähler rev
+  './tests-merge.js', // Zusammenführen zweier Stände (Team-Ordner)
+  './tests-folder.js', // Team-Ordner: Einlesen, Zwischenspeicher, Hinweisdatei
 ];
 
 const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(error && error.message));

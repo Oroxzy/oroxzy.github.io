@@ -1,0 +1,100 @@
+// Zwei Stände desselben Projekts zusammenführen (ohne DOM), für den Team-Ordner: Beim Speichern steht in der Datei
+// inzwischen ein Stand von jemand anderem (theirs). basis = Stand beim Öffnen bzw. letzten Speichern (gemeinsamer
+// Ursprung), mine = Stand hier. Zusammengeführt wird je Liste (nach id), der Projektkopf je Feld:
+//   - nur eine Seite hat die Liste geändert, neu angelegt oder gelöscht → diese Seite gilt
+//   - beide haben dieselbe Liste geändert → Konflikt; Wahl 'mine', 'theirs' oder 'both' (beide behalten: die Liste
+//     von dort kommt als eigene Liste dazu, «… (Stand von MK)»). Ohne Wahl: 'both' – es geht nie etwas verloren.
+//   - eine Seite hat gelöscht, die andere geändert → Konflikt; ohne Wahl bleibt die geänderte Liste
+//   - Kopffeld auf beiden Seiten verschieden geändert → der Wert von hier gilt (wird gemeldet)
+// Ohne basis (Datei vor dieser Fassung geöffnet) gilt jede Liste, die verschieden ist, als Konflikt.
+import { sanitizeModel, newId } from './model.js';
+
+const key = (x) => JSON.stringify(x);
+const listTitle = (l, i) => [l.listeNr || `Liste ${i + 1}`, l.bauteil].filter(Boolean).join(' · ');
+
+// Ergebnis { model, conflicts, fromTheirs, headFromTheirs, headKept, changed }
+//   conflicts: [{ id, kind: 'beide' | 'geloescht-dort' | 'geloescht-hier', title }] (mit der Wahl aus choices)
+//   fromTheirs: Listen, die von dort übernommen wurden: [{ title, what: 'geaendert' | 'neu' | 'geloescht' }]
+//   headFromTheirs: Kopffelder, die von dort kommen; headKept: Kopffelder, bei denen beide geändert haben (hier gilt)
+export function mergeProject(basis, mine, theirs, { choices = {}, von = '' } = {}) {
+  const b = basis ? sanitizeModel(basis) : null;
+  const m = sanitizeModel(mine);
+  const t = sanitizeModel(theirs);
+  const B = new Map((b ? b.projekt.listen : []).map((l) => [l.id, l]));
+  const M = new Map(m.projekt.listen.map((l) => [l.id, l]));
+  const T = new Map(t.projekt.listen.map((l) => [l.id, l]));
+  const conflicts = [];
+  const fromTheirs = [];
+  const decided = new Map(); // id → [Listen] an der Stelle dieser id
+  const titleOf = (l) => listTitle(l, Math.max(0, [...M.keys(), ...T.keys()].indexOf(l.id)));
+
+  for (const id of new Set([...M.keys(), ...T.keys()])) {
+    const lb = B.get(id);
+    const lm = M.get(id);
+    const lt = T.get(id);
+    if (lm && lt) {
+      if (key(lm) === key(lt)) { decided.set(id, [lm]); continue; }
+      const mChanged = !lb || key(lm) !== key(lb);
+      const tChanged = !lb || key(lt) !== key(lb);
+      if (!tChanged) { decided.set(id, [lm]); continue; }
+      if (!mChanged) { decided.set(id, [lt]); fromTheirs.push({ title: titleOf(lt), what: 'geaendert' }); continue; }
+      const choice = choices[id] || 'both';
+      conflicts.push({ id, kind: 'beide', title: titleOf(lm), choice });
+      if (choice === 'mine') decided.set(id, [lm]);
+      else if (choice === 'theirs') decided.set(id, [lt]);
+      else {
+        const copy = JSON.parse(JSON.stringify(lt));
+        copy.id = newId();
+        const who = von ? `Stand von ${von}` : 'Stand aus der Datei';
+        copy.bauteil = `${lt.bauteil || lt.listeNr || 'Liste'} (${who})`.slice(0, 200);
+        decided.set(id, [lm, copy]);
+      }
+    } else if (lm) {
+      // dort fehlt sie: dort gelöscht (war in der Basis) oder hier neu
+      if (!lb) { decided.set(id, [lm]); continue; }
+      if (key(lm) === key(lb)) { decided.set(id, []); fromTheirs.push({ title: titleOf(lm), what: 'geloescht' }); continue; }
+      const choice = choices[id] || 'mine';
+      conflicts.push({ id, kind: 'geloescht-dort', title: titleOf(lm), choice });
+      decided.set(id, choice === 'theirs' ? [] : [lm]);
+    } else {
+      // hier fehlt sie: hier gelöscht (war in der Basis) oder dort neu
+      if (!lb) { decided.set(id, [lt]); fromTheirs.push({ title: titleOf(lt), what: 'neu' }); continue; }
+      if (key(lt) === key(lb)) { decided.set(id, []); continue; }
+      const choice = choices[id] || 'theirs';
+      conflicts.push({ id, kind: 'geloescht-hier', title: titleOf(lt), choice });
+      decided.set(id, choice === 'mine' ? [] : [lt]);
+    }
+  }
+
+  // Reihenfolge: wie hier; Listen, die es nur dort gibt, nach ihrem Vorgänger von dort (sonst ans Ende)
+  const listen = [];
+  for (const l of m.projekt.listen) listen.push(...(decided.get(l.id) || []));
+  const tOrder = t.projekt.listen.map((l) => l.id);
+  for (const [i, id] of tOrder.entries()) {
+    if (M.has(id)) continue;
+    const add = decided.get(id) || [];
+    if (!add.length) continue;
+    let at = listen.length;
+    for (let j = i - 1; j >= 0; j--) {
+      const k = listen.findIndex((l) => l.id === tOrder[j]);
+      if (k >= 0) { at = k + 1; break; }
+    }
+    listen.splice(at, 0, ...add);
+  }
+
+  // Projektkopf je Feld (ohne id und Listen)
+  const headKept = [];
+  const headFromTheirs = [];
+  const head = { ...m.projekt };
+  for (const f of new Set([...Object.keys(m.projekt), ...Object.keys(t.projekt)])) {
+    if (f === 'id' || f === 'listen') continue;
+    const vb = b ? key(b.projekt[f]) : undefined;
+    const vm = key(m.projekt[f]);
+    const vt = key(t.projekt[f]);
+    if (vm === vt) continue;
+    if (b && vm === vb) { head[f] = t.projekt[f]; headFromTheirs.push(f); continue; } // nur dort geändert
+    if (!b || vt !== vb) headKept.push(f); // beide geändert: hier gilt
+  }
+  const model = sanitizeModel({ ...m, projekt: { ...head, id: m.projekt.id, listen: listen.length ? listen : m.projekt.listen } });
+  return { model, conflicts, fromTheirs, headFromTheirs, headKept, changed: key(model) !== key(m) };
+}

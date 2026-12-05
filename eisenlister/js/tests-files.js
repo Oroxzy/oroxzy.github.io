@@ -28,6 +28,8 @@ export function testGroups() {
   const text = serializeModel(m);
   const back = parseFile(text, 'x.eisenliste');
   checks.push({ ok: back.kind === 'model' && back.model.projekt.objekt === 'MFH Test' && back.model.projekt.listen[0].positionen[0].stk === 4, text: 'Speichern und Öffnen ergibt dasselbe' });
+  const withMeta = parseFile(serializeModel(m, { gespeichert: '2026-12-05T15:00:00.000Z', von: 'MK' }), 'x.eisenliste');
+  checks.push({ ok: withMeta.meta && withMeta.meta.von === 'MK' && withMeta.meta.gespeichert === '2026-12-05T15:00:00.000Z' && JSON.stringify(withMeta.model) === JSON.stringify(back.model) && back.meta === null, text: 'Datei mit «gespeichert von» (meta neben dem Projekt): das Modell bleibt gleich' });
   checks.push({ ok: parseFile('﻿' + text, 'x.eisenliste').kind === 'model', text: 'BOM am Anfang wird ignoriert' });
   let err = '';
   try { parseFile('{}', 'x.eisenliste'); } catch (e) { err = e.message; }
