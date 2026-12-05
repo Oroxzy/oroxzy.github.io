@@ -1,11 +1,11 @@
 // StatiCulator Web – Oberfläche
 import { solve, internalForces, resolveModel, axisZAt } from './statik.js';
-import { parseFileText, looksLikeModel, beamSmithFile } from './file-check.js';
+import { parseFileText, looksLikeModel, beamSmithFile, droppedText } from './file-check.js';
 import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams } from '../shared/diagrams.js';
 import { renderSolution, renderMessages } from './solution.js';
-import { EXAMPLES, exampleById, emptyModel } from './examples.js';
+import { EXAMPLES, exampleById, emptyModel, deletionPlan } from './examples.js';
 import { parseNumber, plain, escapeHtml, label, fixed, htmlName, length } from '../shared/format.js';
 import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, deflectionAt, deflectionBasis, deflectionMarks } from './design-ui.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
@@ -93,27 +93,47 @@ function numberOrNull(value) {
   return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
-// Nimmt nur bekannte Felder mit passenden Typen an (Datei, Link, Speicher).
-function sanitizeModel(raw) {
+// Nimmt nur bekannte Felder mit passenden Typen an (Datei, Link, Speicher). report (optional): zählt, was dabei
+// wegfällt oder ersetzt wird (supports, loads, points, values, dirs, types), damit openFile es melden kann
+function sanitizeModel(raw, report = null) {
   // {} , [] oder ein Link ohne Modell ({"v":1}) sind kein System (js/file-check.js), statt sie als leeres zu übernehmen.
   // Die Meldung bleibt deutsch: Sie wird nie angezeigt (die Aufrufer melden selbst, was nicht ging)
   if (!looksLikeModel(raw)) throw new Error('Kein gültiges Modell.');
-  const axis = Array.isArray(raw.axis) ? raw.axis.slice(0, 50).map((p) => ({ x: numberOrNull(p && p.x), z: numberOrNull(p && p.z) ?? 0 })) : [];
-  const supports = (Array.isArray(raw.supports) ? raw.supports : []).slice(0, 2).map((s, i) => ({
-    name: i === 0 ? 'A' : 'B',
-    type: s && s.type === 'rolle' ? 'rolle' : 'fest',
-    x: numberOrNull(s && s.x),
-    z: numberOrNull(s && s.z),
-  }));
+  const note = (key, count = 1) => { if (report && count > 0) report[key] = (report[key] || 0) + count; };
+  const given = (value) => value !== undefined && value !== null && value !== '';
+  // Zahl oder null; ein angegebener Wert, der keine Zahl ist (z. B. der Text "12"), zählt als verworfen
+  const num = (value) => {
+    const n = numberOrNull(value);
+    if (n === null && given(value)) note('values');
+    return n;
+  };
+  const listOf = (list, max, key) => {
+    if (!Array.isArray(list)) return [];
+    note(key, list.length - max);
+    return list.slice(0, max);
+  };
+  const axis = listOf(raw.axis, 50, 'points').map((p) => ({ x: num(p && p.x), z: num(p && p.z) ?? 0 }));
+  const supports = listOf(raw.supports, 2, 'supports').map((s, i) => {
+    if (s && given(s.type) && s.type !== 'rolle' && s.type !== 'fest') note('types');
+    return {
+      name: i === 0 ? 'A' : 'B',
+      type: s && s.type === 'rolle' ? 'rolle' : 'fest',
+      x: num(s && s.x),
+      z: num(s && s.z),
+    };
+  });
   while (supports.length < 2) supports.push({ name: supports.length === 0 ? 'A' : 'B', type: supports.length === 0 ? 'fest' : 'rolle', x: null, z: null });
-  const loads = (Array.isArray(raw.loads) ? raw.loads : []).slice(0, MAX_LOADS).map((l) => {
+  const loads = listOf(raw.loads, MAX_LOADS, 'loads').map((l) => {
     if (l && l.kind === 'q') {
+      if (given(l.dir) && l.dir !== 'up' && l.dir !== 'down') note('dirs');
       // value2: Wert am Ende einer Trapez- oder Dreieckslast (fehlt = gleichmässig)
-      const value2 = numberOrNull(l.value2);
-      return positiveLoad({ kind: 'q', dir: l.dir === 'up' ? 'up' : 'down', value: numberOrNull(l.value), ...(value2 !== null ? { value2 } : {}), x1: numberOrNull(l.x1), x2: numberOrNull(l.x2), name: typeof l.name === 'string' ? l.name.slice(0, 20) : '' });
+      const value2 = num(l.value2);
+      return positiveLoad({ kind: 'q', dir: l.dir === 'up' ? 'up' : 'down', value: num(l.value), ...(value2 !== null ? { value2 } : {}), x1: num(l.x1), x2: num(l.x2), name: typeof l.name === 'string' ? l.name.slice(0, 20) : '' });
     }
-    const dir = ['down', 'up', 'right', 'left'].includes(l && l.dir) ? l.dir : 'down';
-    return positiveLoad({ kind: 'F', dir, value: numberOrNull(l && l.value), x: numberOrNull(l && l.x), z: numberOrNull(l && l.z), name: typeof (l && l.name) === 'string' ? l.name.slice(0, 20) : '' });
+    const known = ['down', 'up', 'right', 'left'].includes(l && l.dir);
+    if (!known && l && given(l.dir)) note('dirs');
+    const dir = known ? l.dir : 'down';
+    return positiveLoad({ kind: 'F', dir, value: num(l && l.value), x: num(l && l.x), z: num(l && l.z), name: typeof (l && l.name) === 'string' ? l.name.slice(0, 20) : '' });
   });
   return {
     title: typeof raw.title === 'string' ? raw.title.slice(0, 200) : '',
@@ -125,9 +145,16 @@ function sanitizeModel(raw) {
   };
 }
 
+// Steht der Titel des Beispiels unverändert da (in der Sprache der Seite)? Dann übersetzt ihn init() nach einem
+// Sprachwechsel mit (exampleTitle im Speicher)
+function hasExampleTitle(model, exampleId) {
+  const example = exampleById(exampleId);
+  return !!example && (model.title || '').trim() === t(example.title);
+}
+
 function storeModel() {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ model: state.model, decimals: state.decimals, exampleId: state.exampleId, view: state.view }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ model: state.model, decimals: state.decimals, exampleId: state.exampleId, exampleTitle: hasExampleTitle(state.model, state.exampleId), view: state.view }));
   } catch (error) {
     // Privater Modus oder voller Speicher: Ohne Zwischenspeicher weiterarbeiten.
   }
@@ -196,7 +223,7 @@ function initialModel() {
   }
   try {
     if (stored && stored.model) {
-      return { model: sanitizeModel(stored.model), exampleId: typeof stored.exampleId === 'string' ? stored.exampleId : '' };
+      return { model: sanitizeModel(stored.model), exampleId: typeof stored.exampleId === 'string' ? stored.exampleId : '', exampleTitle: stored.exampleTitle === true };
     }
   } catch (error) {
     // ignorieren
@@ -212,10 +239,12 @@ function input(field, value, attrs = '') {
 }
 
 function renderAxisTable() {
+  // die Tabelle zeigt wieder die Werte des Systems: eine abgelehnte Eingabe ist damit weg
+  spanRejected = null;
   const rows = state.model.axis.map((p, i) => `<tr data-index="${i}">
       <td class="label">P${i + 1}</td>
-      <td><label class="cell"><span>x</span>${input('x', p.x)}</label></td>
-      <td><label class="cell"><span>z</span>${input('z', p.z)}</label></td>
+      <td><label class="cell"><span>x</span>${input('x', p.x, `aria-label="${tr`x von P${i + 1}`}"`)}</label></td>
+      <td><label class="cell"><span>z</span>${input('z', p.z, `aria-label="${tr`z von P${i + 1}`}"`)}</label></td>
       <td class="tools">${state.model.axis.length > 2 ? `<button type="button" class="icon" data-action="remove-axis" title="${t('Punkt entfernen')}" aria-label="${t('Punkt entfernen')}">✕</button>` : ''}</td>
     </tr>`);
   $('axisTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
@@ -228,8 +257,8 @@ function renderSupportTable() {
         <option value="fest"${s.type === 'fest' ? ' selected' : ''}>${t('Gelenklager')}</option>
         <option value="rolle"${s.type === 'rolle' ? ' selected' : ''}>${t('Rollenlager')}</option>
       </select></td>
-      <td><label class="cell"><span>x</span>${input('x', s.x)}</label></td>
-      <td><label class="cell"><span>z</span>${input('z', s.z, `placeholder="${t('Achse')}"`)}</label></td>
+      <td><label class="cell"><span>x</span>${input('x', s.x, `aria-label="${tr`x von Lager ${escapeHtml(s.name)}`}"`)}</label></td>
+      <td><label class="cell"><span>z</span>${input('z', s.z, `placeholder="${t('Achse')}" aria-label="${tr`z von Lager ${escapeHtml(s.name)} (leer = auf der Achse)`}"`)}</label></td>
       <td class="pivot"><label class="pivot-pick" title="${t('Drehpunkt (DP) für die Momentensumme')}"><input type="radio" name="pivotPick" data-pivot="${escapeHtml(s.name)}"${state.model.pivot === s.name ? ' checked' : ''}>${t('DP')}</label></td>
     </tr>`);
   $('supportTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
@@ -272,14 +301,14 @@ function renderLoadTable() {
       .map(([value, text]) => `<option value="${value}"${l.dir === value ? ' selected' : ''}>${text}</option>`)
       .join('');
     const position = isQ
-      ? `<td><label class="cell"><span>${t('von')}</span>${input('x1', l.x1)}</label></td><td><label class="cell"><span>${t('bis')}</span>${input('x2', l.x2)}</label></td>`
-      : `<td><label class="cell"><span>x</span>${input('x', l.x)}</label></td><td><label class="cell"><span>z</span>${input('z', l.z, `placeholder="${t('Achse')}"`)}</label></td>`;
+      ? `<td><label class="cell"><span>${t('von')}</span>${input('x1', l.x1, `aria-label="${tr`x am Anfang von ${escapeHtml(labels[i])}`}"`)}</label></td><td><label class="cell"><span>${t('bis')}</span>${input('x2', l.x2, `aria-label="${tr`x am Ende von ${escapeHtml(labels[i])}`}"`)}</label></td>`
+      : `<td><label class="cell"><span>x</span>${input('x', l.x, `aria-label="${tr`x von ${escapeHtml(labels[i])}`}"`)}</label></td><td><label class="cell"><span>z</span>${input('z', l.z, `placeholder="${t('Achse')}" aria-label="${tr`z von ${escapeHtml(labels[i])} (leer = auf der Achse)`}"`)}</label></td>`;
     return `<tr data-index="${i}" class="${isQ ? 'is-q' : 'is-f'}">
       <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(l.name || '')}" placeholder="${escapeHtml(auto[i])}" maxlength="12" autocomplete="off" spellcheck="false" aria-label="${tr`Name der Last ${escapeHtml(auto[i])}`}" title="${tr`Name wie in der Aufgabe, z. B. F_A, G oder Q_1 (Unterstrich = Index). Leer: ${escapeHtml(auto[i])}`}"></td>
       <td class="dir"><select data-field="dir" title="${t('Richtung')}" aria-label="${tr`Richtung ${escapeHtml(labels[i])}`}">${options}</select></td>
       ${isQ
     ? `<td><div class="cell q-values" title="${t('Wert am Anfang („von“) und am Ende („bis“). Ende leer = gleichmässig, anderer Wert = Trapezlast, 0 = Dreieckslast')}"><span>kN/m</span>${input('value', l.value, `aria-label="${tr`Wert am Anfang von ${escapeHtml(labels[i])}`}"`)}<span class="q-to" aria-hidden="true">→</span>${input('value2', l.value2, `placeholder="=" aria-label="${tr`Wert am Ende von ${escapeHtml(labels[i])} (leer = gleichmässig)`}"`)}</div></td>`
-    : `<td><label class="cell"><span>kN</span>${input('value', l.value)}</label></td>`}
+    : `<td><label class="cell"><span>kN</span>${input('value', l.value, `aria-label="${tr`Wert von ${escapeHtml(labels[i])} in kN`}"`)}</label></td>`}
       ${position}
       <td class="tools"><button type="button" class="icon" data-action="remove-load" title="${t('Last entfernen')}" aria-label="${tr`Last ${escapeHtml(labels[i])} entfernen`}">✕</button></td>
     </tr>`;
@@ -337,6 +366,9 @@ const POSITION_FIELDS = '#supportTable input[data-field="x"], #loadTable input[d
 // Stand beim Fokus auf ein Lagefeld: { model, base, kind, index, field }. kind null = Länge bzw. Achspunkt
 // (alles darf zurückkommen), sonst Lager oder Last, deren getipptes Feld als einziges vom Stand abweicht.
 let spanBase = null;
+// Getipptes x eines Achspunkts, das nicht übernommen wurde, weil danach beide Lager auf einem Punkt lägen:
+// { index, value }. Das Feld zeigt die Zahl rot, bis weitergetippt oder das Feld verlassen wird (dann alter Wert)
+let spanRejected = null;
 let nudgeSeries = null; // Pfeiltasten am Trägerende bzw. an Achspunkten (siehe nudgeSelection)
 
 function spanTarget(element) {
@@ -384,7 +416,44 @@ function keepOnBeam(field = document.activeElement) {
     return []; // schon beim Tastendruck begrenzt
   }
   if (base) restoreFrom(state.model, base, keep);
+  // Getippter Achspunkt, nach dem beide Lager neben der Achse auf dasselbe Trägerende rückten (z. B. P2 x = −3 bei
+  // Lagern zwischen 0 und 8): nicht übernehmen, statt alles auf einen Punkt zu schieben. Die Achse bleibt beim Stand
+  // vor der Eingabe, das Feld wird rot (inputIssues)
+  if (base && !drag && spanBase && spanBase.kind === null && supportsCollapse(state.model.supports, range)) {
+    const row = field && field.closest && field.closest('#axisTable tr[data-index]');
+    const index = row ? Number(row.dataset.index) : -1;
+    if (index >= 0 && state.model.axis[index] && base.axis.length === state.model.axis.length) {
+      spanRejected = { index, value: state.model.axis[index].x };
+      state.model.axis.splice(0, state.model.axis.length, ...clone(base.axis));
+      const back = axisXRange();
+      return fitToSpan(state.model, back.min, back.max, base);
+    }
+  }
   return fitToSpan(state.model, range.min, range.max, base);
+}
+
+// Lägen beide Lager (an verschiedenen x) nach dem Begrenzen auf die Achse range am selben Punkt?
+function supportsCollapse(supports, range) {
+  const [a, b] = supports;
+  const num = (value) => typeof value === 'number' && Number.isFinite(value);
+  if (!a || !b || !num(a.x) || !num(b.x) || Math.abs(a.x - b.x) < 1e-9) return false;
+  if (!num(range.min) || !num(range.max) || range.max - range.min < 1e-6) return false;
+  const within = (x) => Math.min(range.max, Math.max(range.min, x));
+  return Math.abs(within(a.x) - within(b.x)) < 1e-9;
+}
+
+// Meldung zur nicht übernommenen Achseingabe (spanRejected); mit again: Hinweis beim Verlassen des Feldes
+function rejectedText(rejected, again = false) {
+  const text = tr`P${rejected.index + 1}: x = ${plain(rejected.value)} nicht übernommen – beide Lager lägen neben der Trägerachse und rückten auf denselben Punkt.`;
+  const point = state.model.axis[rejected.index];
+  return again && point ? `${text} ${tr`Es gilt wieder x = ${plain(point.x)}.`}` : text;
+}
+
+// Meldungen zu den Feldern: checkInputs und dazu die abgelehnte Achseingabe, die im Modell nicht steht
+function inputIssues(model) {
+  const issues = checkInputs(model);
+  if (spanRejected) issues.unshift({ level: 'error', table: 'axis', index: spanRejected.index, field: 'x', text: rejectedText(spanRejected) });
+  return issues;
 }
 
 function spanMessage(moved) {
@@ -410,7 +479,7 @@ function refreshPositionTables() {
   }
   // Rot/Orange der Felder gehört zu den neuen Zeilen: sonst fehlt die Markierung, wenn das Neuzeichnen (setTimeout
   // nach dem Verlassen des Feldes) erst nach der Rechnung kommt
-  if (state.last) showInputIssues(checkInputs(state.model));
+  if (state.last) showInputIssues(inputIssues(state.model));
 }
 
 function update() {
@@ -432,7 +501,7 @@ function update() {
   drawFigure();
 
   if (forces && forces.ok) {
-    setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals));
+    setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals, { textScale: drawingTextScale() }));
     $('diagramCard').hidden = false;
   } else {
     setHtml($('diagrams'), '');
@@ -455,7 +524,7 @@ function update() {
     ? `<strong>${escapeHtml(title)}</strong>${example && t(example.title) === title ? `<span>${escapeHtml(t(example.source))}</span>` : ''}`
     : `<strong>${t('Eigenes System')}</strong>`);
   setHtml($('summary'), result.ok ? '' : `<div class="sol-error">${escapeHtml(result.error)}</div>`);
-  showInputIssues(checkInputs(model));
+  showInputIssues(inputIssues(model));
   renderScaleCard();
   updateDesign();
   updateSelfCheck();
@@ -555,8 +624,10 @@ function checkInputs(model) {
   const axisXs = model.axis.map((p) => p.x).filter(num);
   const xmin = axisXs.length ? Math.min(...axisXs) : 0;
   const xmax = axisXs.length ? Math.max(...axisXs) : 0;
-  // Achse ohne Länge: die Lage der Lager und Lasten sagt nichts aus (keine Meldungen „0 bis 0 m“, wie BeamSmith)
-  const onAxis = (x) => (axisXs.length >= 2 && xmax - xmin < 1e-9) || (axisXs.length >= 2 && x >= xmin - 1e-9 && x <= xmax + 1e-9);
+  // Achse unvollständig (ein Punkt leer oder mit Text) oder ohne Länge: Die Lage der Lager und Lasten sagt dann nichts
+  // aus (keine Meldungen „0 bis 0 m“, wie BeamSmith); es gilt nur die rote Meldung an der Achse
+  const axisUsable = axisXs.length >= 2 && model.axis.every((p) => num(p.x) && num(p.z)) && xmax - xmin >= 1e-9;
+  const onAxis = (x) => !axisUsable || (x >= xmin - 1e-9 && x <= xmax + 1e-9);
 
   // Trägerachse
   model.axis.forEach((p, i) => {
@@ -677,16 +748,30 @@ function redrawDrawings() {
   hideDiagramCursor();
   drawFigure();
   const { result, forces } = state.last;
-  if (forces && forces.ok) setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals));
+  if (forces && forces.ok) setHtml($('diagrams'), renderDiagrams(forces, state.layout, result, state.decimals, { textScale: drawingTextScale() }));
   updateDesign();
+}
+
+// Innenbreite der Skizzenkarte (ohne Polsterung); 0, solange sie nicht zu sehen ist
+function figureInner() {
+  const box = $('figure');
+  const style = getComputedStyle(box);
+  return box.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
 }
 
 function figureWidth() {
   if (printing) return PRINT_WIDTH;
-  const box = $('figure');
-  const style = getComputedStyle(box);
-  const inner = box.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
+  const inner = figureInner();
   return Math.round(Math.min(1600, Math.max(440, inner || 1000)));
+}
+
+// Schriftfaktor der Flächen und der Biegelinie (shared/diagrams.js, textScale): Unter 440 px wird das Bild verkleinert
+// gezeigt, die Schrift fiele auf 7 bis 8 px; die Flächen setzen sie dann entsprechend grösser (höchstens 1.4-fach).
+// Im Druck 1.
+function drawingTextScale() {
+  if (printing) return 1;
+  const inner = figureInner();
+  return inner > 0 && inner < 440 ? 440 / inner : 1;
 }
 
 // Nur die Skizze neu zeichnen (Auswahl, Raster, Winkel): Rechnung und Lösungsweg bleiben.
@@ -1830,14 +1915,18 @@ function rememberCurrent() {
   rememberModel(state.model, state.exampleId);
 }
 
-// System (mit seiner Bemessung) in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (keine Last, unverändertes Beispiel)
+// System (mit seiner Bemessung) in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (keine Last, unverändertes
+// Beispiel, unberührtes leeres System)
 function rememberModel(model, exampleId) {
   if (!model || !(model.loads || []).some((load) => Number.isFinite(load.value))) return false;
   const key = systemKey(model);
+  // Vorlage von „Neu“ ohne eigene Eingabe
+  if (key === systemKey(sanitizeModel(emptyModel()))) return false;
   if (exampleId) {
     const example = exampleById(exampleId);
-    // Titel wie beim Laden des Beispiels (loadExample: in der gewählten Sprache)
-    if (example && systemKey(sanitizeModel({ ...clone(example.model), title: t(example.title) })) === key) return false;
+    // Beispiel ohne Blick auf den Titel vergleichen: der steht je nach Sprache deutsch oder englisch da
+    const untitled = (m) => systemKey({ ...m, title: '' });
+    if (example && untitled(model) === untitled(sanitizeModel(clone(example.model)))) return false;
   }
   const { design, ...system } = model;
   const list = readRecent().filter((entry) => entry.key !== key);
@@ -1892,6 +1981,51 @@ function restoreRecent(index) {
   renderInputs();
   update();
   toast(tr`„${entry.title}“ wieder geladen.`);
+}
+
+// Entf in der Skizze: gewählte Lasten löschen, ein Schritt im Rückgängig (wie BeamSmith Web). Die Lager A und B
+// bleiben, Achspunkte ebenso (✕ in der Tabelle). true, wenn etwas gelöscht wurde.
+function deleteSelection() {
+  const { loads, keptSupport } = deletionPlan(state.model, state.selection);
+  if (!loads.length) {
+    if (keptSupport) toast(t('Die Lager A und B bleiben – Entf löscht nur Lasten.'));
+    return false;
+  }
+  cancelDrag();
+  loads.forEach((i) => state.model.loads.splice(i, 1));
+  clearSelection();
+  historyKey = null;
+  renderLoadTable();
+  state.exampleId = '';
+  $('exampleSelect').value = '';
+  scheduleUpdate();
+  toast(loads.length === 1 ? t('1 Element gelöscht – ↶ holt es zurück.') : tr`${loads.length} Elemente gelöscht – ↶ holt sie zurück.`);
+  return true;
+}
+
+// Reihenfolge für Tab in der Skizze: Lager, Lasten, Achspunkte (nur, was gezeichnet ist)
+function figureRefs() {
+  const svg = $('figure').querySelector('svg');
+  if (!svg) return [];
+  const drawn = new Set([...svg.querySelectorAll('[data-ref]')].map((element) => element.getAttribute('data-ref')));
+  return [...state.model.supports.map((_, i) => `S:${i}`), ...state.model.loads.map((_, i) => `L:${i}`), ...state.model.axis.map((_, i) => `P:${i}`)]
+    .filter((ref) => drawn.has(ref));
+}
+
+// Tab (step 1) bzw. Umschalt+Tab (−1) in der Skizze: nächstes Element wählen. false am Ende: Fokus geht weiter, die
+// Auswahl aus der Skizze wird aufgehoben.
+function tabFigure(step) {
+  const refs = figureRefs();
+  const current = state.selection.length === 1 ? refs.indexOf(state.selection[0]) : -1;
+  // noch nichts (oder mehreres) gewählt: Tab beginnt beim ersten, Umschalt+Tab beim letzten Element
+  const next = current < 0 ? (step > 0 ? 0 : refs.length - 1) : current + step;
+  if (next >= 0 && next < refs.length) {
+    setSelection([refs[next]], 'figure');
+    revealRow(refs[next]);
+    return true;
+  }
+  if (state.selectionSource === 'figure') setSelection([], '');
+  return false;
 }
 
 function toast(message, duration = 2600) {
@@ -1976,9 +2110,10 @@ function openFile(file) {
         return;
       }
       // Querschnitt und Bemessung von BeamSmith passen nicht zur Karte hier: die eigene Bemessung bleibt
+      const dropped = {};
       const model = fromBeamSmith
         ? sanitizeModel({ ...fromBeamSmith.model, design: state.model.design })
-        : sanitizeModel(data.model || data);
+        : sanitizeModel(data.model || data, dropped);
       cancelDrag();
       rememberCurrent();
       state.model = model;
@@ -1995,7 +2130,8 @@ function openFile(file) {
           ? tr`Datei aus BeamSmith Web geöffnet (Träger, Lager und Lasten). Nicht übernommen: ${fromBeamSmith.notes.join(', ')}.`
           : t('Datei aus BeamSmith Web geöffnet (Träger, Lager und Lasten).'), notes ? 7000 : 4000);
       } else {
-        toast(t('System geöffnet.'));
+        const lost = droppedText(dropped);
+        toast(lost ? tr`System geöffnet. Nicht übernommen: ${lost}.` : t('System geöffnet.'), lost ? 7000 : undefined);
       }
     } catch (error) {
       toast(t('Die Datei enthält kein gültiges StatiCulator-System.'));
@@ -3181,10 +3317,10 @@ function init() {
   const initial = initialModel();
   state.model = initial.model;
   state.exampleId = initial.exampleId;
-  if (state.exampleId && !state.model.title) {
-    const example = exampleById(state.exampleId);
-    if (example) state.model.title = t(example.title);
-  }
+  // Titel eines Beispiels in der Sprache der Seite: auch nach einem Sprachwechsel, solange er nicht geändert wurde
+  // (gespeichert als exampleTitle; ältere Stände: der deutsche Titel)
+  const example = exampleById(state.exampleId);
+  if (example && (!state.model.title || initial.exampleTitle || state.model.title === example.title)) state.model.title = t(example.title);
 
   renderInputs();
   // Bemessung (Träger, Stütze): eigene Karte, rechnet mit M, V und den Auflagerkräften des Systems
@@ -3194,6 +3330,7 @@ function init() {
     getDecimals: () => state.decimals,
     getExplain: () => state.view.explain,
     getLayout: () => state.layout,
+    getTextScale: () => drawingTextScale(),
     getEnabled: () => state.view.design,
     setEnabled: (on) => { state.view.design = on; },
     onChange: storeModel,
@@ -3245,6 +3382,8 @@ function init() {
       const row = target.closest('tr[data-index]');
       const table = target.closest('table');
       historyKey = `${table ? table.id : ''}:${row ? row.dataset.index : ''}:${target.dataset.field}`;
+      // neue Zahl im Achsfeld: keepOnBeam prüft sie neu
+      if (table && table.id === 'axisTable') spanRejected = null;
       setField(target);
       state.exampleId = '';
       $('exampleSelect').value = '';
@@ -3268,6 +3407,15 @@ function init() {
     const target = event.target;
     if (target.matches(SPAN_FIELDS) || target.matches(POSITION_FIELDS)) {
       const moved = keepOnBeam(target);
+      // Achspunkt nicht übernommen (beide Lager auf einem Punkt): Feld zeigt wieder den alten Wert
+      if (spanRejected && target.closest('#axisTable')) {
+        const rejected = spanRejected;
+        spanRejected = null;
+        const point = state.model.axis[rejected.index];
+        if (point) target.value = plain(point.x);
+        toast(rejectedText(rejected, true), 6000);
+        scheduleUpdate();
+      }
       // Enter: Feld bleibt aktiv, weiteres Tippen geht vom neuen Stand aus
       spanBase = null;
       if (document.activeElement === target) startSpanEdit(target);
@@ -3428,6 +3576,18 @@ function init() {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing && (key === 'z' || key === 'y')) {
       stepHistory(key === 'z' && !event.shiftKey);
       event.preventDefault();
+      return;
+    }
+    const plainKey = !event.ctrlKey && !event.metaKey && !event.altKey;
+    // Entf bzw. Rücktaste ausserhalb eines Felds: gewählte Lasten löschen (wie BeamSmith Web); ↶ holt sie zurück
+    if ((event.key === 'Delete' || event.key === 'Backspace') && plainKey && state.selection.length && !drag && !field) {
+      if (deleteSelection()) event.preventDefault();
+      return;
+    }
+    // Skizze mit der Tastatur: Tab wählt darin nacheinander Lager, Lasten und Achspunkte, Umschalt+Tab rückwärts;
+    // nach dem letzten (bzw. vor dem ersten) geht der Fokus weiter wie sonst
+    if (event.key === 'Tab' && plainKey && !drag && document.activeElement === $('figure')) {
+      if (tabFigure(event.shiftKey ? -1 : 1)) event.preventDefault();
       return;
     }
     if (arrows[event.key] && state.selection.length && !drag && !ownArrows) {

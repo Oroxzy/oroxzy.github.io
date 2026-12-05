@@ -2,8 +2,37 @@
 // also gleiche Schnittgrössen, gleiches Profil) erwarten beide Apps dieselben Schritttitel, dieselben
 // Nachweiszeilen und – wo hier angegeben – dieselben Verhältnisse. Jede App gibt eine Funktion mit, die einen Fall
 // mit ihrem eigenen Formular rechnet und den Lösungsweg (HTML) liefert; die Erwartung steht nur hier.
-import { stepOutline, outlineErrors } from './steps.js';
+import { stepOutline, outlineErrors, relation } from './steps.js';
 import { TIMBER_BEAM } from './beam-check.js';
+
+// „=“ nur, wenn die gezeigten Zahlen aufgehen (sonst „≈“, steps.js relation): prüft im Lösungsweg alle Stellen, an denen
+// nur Zahlen stehen – Brüche \dfrac{a · b}{c} und Produkte = a · b · c (in N, Ergebnis in kN) vor „=“ bzw. „\approx“.
+// Liefert { errors, count } (count: geprüfte Stellen).
+const decodeTex = (s) => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;|&#39;/g, "'").replace(/&amp;/g, '&');
+const NUM = String.raw`-?\d+(?:\.\d+)?`;
+const product = (text) => {
+  const parts = text.split(/\s*\\cdot\s*/).map((p) => p.trim());
+  return parts.every((p) => new RegExp(`^${NUM}$`).test(p)) ? parts.reduce((a, p) => a * Number(p), 1) : NaN;
+};
+export function relationErrors(html) {
+  const sources = [...String(html).matchAll(/<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>|<code>([\s\S]*?)<\/code>/g)].map((m) => decodeTex(m[1] || m[2]));
+  const errors = [];
+  let count = 0;
+  const result = String.raw`(=|\\approx) (?:\\underline\{\\underline\{)?(${NUM})`;
+  const fraction = new RegExp(String.raw`\\dfrac\{([^{}]+)\}\{([^{}]+)\} ${result}`, 'g');
+  const times = new RegExp(String.raw`= ((?:${NUM} \\cdot )+${NUM})(\\,\\text\{N\})? ${result}`, 'g');
+  const test = (calc, sign, shown, where) => {
+    if (!Number.isFinite(calc)) return;
+    count++;
+    const want = relation(calc, shown) === '=' ? '=' : '\\approx';
+    if (sign !== want) errors.push(`„${sign === '=' ? '=' : '≈'}“ falsch in ${where} (gerechnet ${calc.toPrecision(8)}, gezeigt ${shown})`);
+  };
+  for (const tex of sources) {
+    for (const m of tex.matchAll(fraction)) test(product(m[1]) / product(m[2]), m[3], m[4], m[0]);
+    for (const m of tex.matchAll(times)) test(product(m[1]) / (m[2] ? 1000 : 1), m[3], m[4], m[0]);
+  }
+  return { errors, count };
+}
 
 // system: Länge in m, Lager [Art, x], Gleichlasten q in kN/m von x1 bis x2 (nach unten)
 // design: material 'steel' (family, profile, grade, plastic) oder 'timber' (timber, b, h, exposure, lA); gamma, limit
@@ -202,7 +231,9 @@ export function beamOutlineChecks(render) {
       if (!line || line.value !== value) errors.push(`${label} ${line ? line.value : '–'} statt ${value}`);
     }
     errors.push(...explain.errors);
-    checks.push({ ok: !errors.length, text: `${c.title}: ${titles.map((t, i) => `${i + 1}. ${t}`).join(', ')} – ${outline.proofs.map((p) => `${p.label} ${p.value} ${p.rel} 1.0`).join('; ')} [Erklärt ${explain.hash}]${errors.length ? ` (${errors.join('; ')})` : ''}` });
+    const signs = relationErrors(html);
+    errors.push(...signs.errors);
+    checks.push({ ok: !errors.length, text: `${c.title}: ${titles.map((t, i) => `${i + 1}. ${t}`).join(', ')} – ${outline.proofs.map((p) => `${p.label} ${p.value} ${p.rel} 1.0`).join('; ')} [Erklärt ${explain.hash}, ${signs.count}× „=“/„≈“ geprüft]${errors.length ? ` (${errors.join('; ')})` : ''}` });
   }
   return checks;
 }

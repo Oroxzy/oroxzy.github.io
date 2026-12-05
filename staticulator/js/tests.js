@@ -6,7 +6,9 @@ import { tableGroups } from './tests-tables.js';
 import { englishGroups } from './tests-english.js';
 import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
-import { uiFileChecks, photoTaskChecks, wideChecks } from './tests-ui.js';
+import { uiFileChecks, photoTaskChecks, wideChecks, deleteChecks, diagramChecks } from './tests-ui.js';
+import { renderSolution } from './solution.js';
+import { segmentOutside } from './figure.js';
 
 const TOLERANCE = 0.02; // kN bzw. kNm, Musterlösungen runden auf 2 Stellen
 
@@ -56,6 +58,8 @@ export function runTests() {
   results.push({ example: { title: 'Bedienung: Dateien und Links öffnen', source: 'js/file-check.js' }, checks: uiFileChecks() });
   results.push({ example: { title: 'Foto-Import: Antwort des Workers übernehmen', source: 'js/photo-task.js, Auftrag „staticulator“ im Foto-Worker (worker/)' }, checks: photoTaskChecks() });
   results.push({ example: { title: 'Breitbild: Grenze zwischen Skizze und Lösungsweg', source: 'js/wide.js' }, checks: wideChecks() });
+  results.push({ example: { title: 'Bedienung: Entf in der Skizze', source: 'js/examples.js deletionPlan, js/app.js deleteSelection (Rückgängig mit Strg+Z)' }, checks: deleteChecks() });
+  results.push({ example: { title: 'V- und M-Fläche: Schrift am Handy, „V = 0 bei x“', source: 'shared/diagrams.js (textScale, Papierfläche)' }, checks: diagramChecks() });
   // Ungültiges z (Text statt Zahl): Fehler statt still auf der Achse rechnen; leer heisst weiter „auf der Achse“
   const base = { axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }], loads: [{ kind: 'F', dir: 'down', value: 10, x: 3, z: null, name: '' }], pivot: 'B' };
   const twoSupports = (zA) => [{ name: 'A', type: 'fest', x: 0, z: zA }, { name: 'B', type: 'rolle', x: 6 }];
@@ -67,7 +71,58 @@ export function runTests() {
     { ok: !badLoad.ok && /keine gültige Zahl/.test(badLoad.error), text: `Last mit z „oben“: ${badLoad.ok ? 'gerechnet' : badLoad.error}` },
     { ok: empty.ok && Math.abs(empty.reactions[0].Rz - 5) < 1e-9, text: 'z leer: Lager auf der Achse, A_z = 5 kN' },
   ] });
+  // Achse unvollständig (x leer oder Text) oder ohne Länge: rote Meldung statt eines alten Lösungswegs, und keine
+  // Warnungen „liegt ausserhalb der Trägerachse“ dazu (Prüfrunde: fünf Zeilen bei Länge 0)
+  const lager = twoSupports(null);
+  const gap = solve({ ...base, axis: [{ x: 0, z: 0 }, { x: null, z: 0 }], supports: lager });
+  const word = solve({ ...base, axis: [{ x: 0, z: 0 }, { x: 3, z: 0 }, { x: NaN, z: 0 }], supports: lager });
+  const zero = solve({ ...base, axis: [{ x: 0, z: 0 }, { x: 0, z: 0 }], supports: lager });
+  results.push({ example: { title: 'Bedienung: Achse unvollständig oder ohne Länge', source: 'js/statik.js' }, checks: [
+    { ok: !gap.ok && /P2 braucht ein gültiges x/.test(gap.error) && !gap.warnings.length, text: `P2 x leer: ${gap.ok ? 'gerechnet' : gap.error}` },
+    { ok: !word.ok && /P3 braucht ein gültiges x/.test(word.error) && !word.warnings.length, text: `P3 x „abc“: ${word.ok ? 'gerechnet' : word.error}` },
+    { ok: !zero.ok && !zero.warnings.length, text: `Länge 0: ${zero.ok ? 'gerechnet' : zero.error} – ${zero.warnings.length} Warnungen` },
+  ] });
+  results.push({ example: { title: 'Lösungsweg: „=“ nur, wenn die gezeigten Zahlen aufgehen', source: 'js/solution.js, shared/steps.js relation()' }, checks: relationChecks() });
+  results.push({ example: { title: 'Skizze: Masshilfslinien setzen an Beschriftungen aus', source: 'js/figure.js' }, checks: [
+    { ok: JSON.stringify(segmentOutside({ x1: 0, y1: 0, x2: 0, y2: 100 }, [{ x1: -5, y1: 20, x2: 5, y2: 30 }, { x1: -5, y1: 25, x2: 5, y2: 40 }, { x1: 10, y1: 0, x2: 20, y2: 100 }])) === '[[0,0.2],[0.4,1]]',
+      text: 'senkrechte Hilfslinie durch zwei überlappende Beschriftungen: ein Stück davor, eines danach' },
+    { ok: JSON.stringify(segmentOutside({ x1: 0, y1: 50, x2: 100, y2: 50 }, [{ x1: -10, y1: 40, x2: 10, y2: 60 }])) === '[[0.1,1]]'
+      && JSON.stringify(segmentOutside({ x1: 0, y1: 50, x2: 100, y2: 50 }, [])) === '[[0,1]]',
+      text: 'waagrechte Hilfslinie: Anfang unter der Beschriftung fällt weg, ohne Beschriftung ganz' },
+  ] });
   return results;
+}
+
+// Schritte 2 und 3 aller Beispiele mit 1, 2 und 3 Dezimalen: „B_z = a / l = b“ und „A_z = s ± B_z = c“ nur mit „=“,
+// wenn die gezeigten Zahlen gerundet das gezeigte Ergebnis ergeben, sonst „≈“ (Prüfrunde: 12.35 / 4.00 = 3.09,
+// 36.38 − 20.03 = 16.34). Die Summe der Lasten in ΣV prüft das Prüferskript über 1800 Zufallssysteme.
+function relationChecks() {
+  const roundsTo = (calc, shown) => {
+    const f = 10 ** (String(shown).split('.')[1] || '').length;
+    return Math.abs((Math.sign(calc) * Math.floor(Math.abs(calc) * f + 0.5 + 1e-7)) / f - Number(shown)) < 1e-9;
+  };
+  let lines = 0;
+  let approx = 0;
+  const bad = [];
+  for (const example of EXAMPLES) {
+    const result = solve(example.model);
+    if (!result.ok) continue;
+    const forces = internalForces(result);
+    for (const decimals of [1, 2, 3]) {
+      const html = renderSolution(result, forces, decimals, { explain: true });
+      for (const [, line] of html.matchAll(/<div class="sol-(?:eq|res)"><code>(.*?)<\/code>/g)) {
+        const div = line.match(/\\dfrac\{(-?[\d.]+)\}\{([\d.]+)\} (=|\\approx) (-?[\d.]+)/);
+        const sum = line.match(/^[A-Z]_\{z\} (?:=|\\approx) (-?[\d.]+) ([-+]) ([\d.]+) (=|\\approx) (-?[\d.]+)/);
+        const found = div ? { rel: div[3], calc: Number(div[1]) / Number(div[2]), shown: div[4] }
+          : sum ? { rel: sum[4], calc: Number(sum[1]) + (sum[2] === '-' ? -1 : 1) * Number(sum[3]), shown: sum[5] } : null;
+        if (!found) continue;
+        lines++;
+        if (found.rel !== '=') approx++;
+        if ((found.rel === '=') !== roundsTo(found.calc, found.shown)) bad.push(`${example.id}, ${decimals} Dez.: ${line}`);
+      }
+    }
+  }
+  return [{ ok: lines > 0 && !bad.length, text: `${lines} Zeilen geprüft, davon ${approx} mit „≈“${bad.length ? ` – falsch: ${bad.slice(0, 3).join(' | ')}` : ''}` }];
 }
 
 // Herleitung am Cursor: V als Summe der Kräfte links vom Schnitt, M als Summe der Querkraftflächen (plus

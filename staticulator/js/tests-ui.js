@@ -1,10 +1,75 @@
 // Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
 // (js/photo-task.js), Griff des Breitbilds (js/wide.js)
-import { parseFileText, looksLikeModel, beamSmithFile } from './file-check.js';
-import { emptyModel, EXAMPLES } from './examples.js';
+import { parseFileText, looksLikeModel, beamSmithFile, droppedText } from './file-check.js';
+import { emptyModel, EXAMPLES, deletionPlan } from './examples.js';
 import { isPhotoTask, photoTaskModel } from './photo-task.js';
-import { solve } from './statik.js';
-import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP } from './wide.js';
+import { solve, internalForces, resolveModel } from './statik.js';
+import { computeLayout } from './figure.js';
+import { renderDiagrams } from '../shared/diagrams.js';
+import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN } from './wide.js';
+
+// Entf in der Skizze (wie BeamSmith Web, Prüfrunde 05.12.): welche Lasten der Auswahl gelöscht werden (examples.js)
+export function deleteChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const model = EXAMPLES.find((e) => e.id === 'uebung1').model;
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const plan = deletionPlan(model, ['L:0', 'L:3', 'S:1', 'L:0', 'P:1']);
+  add(same(plan.loads, [3, 0]) && plan.supports.length === 0 && plan.keptSupport, `Lasten der Auswahl absteigend und ohne Doppel (${plan.loads}), Lager bleiben mit Hinweis`);
+  const supports = deletionPlan(model, ['S:0', 'S:1']);
+  add(supports.loads.length === 0 && supports.keptSupport, 'Nur Lager gewählt: nichts gelöscht, Hinweis „Die Lager A und B bleiben“');
+  const other = deletionPlan(model, ['P:0', 'A:0', 'L:99', 'S:7', 'L:x', '']);
+  add(other.loads.length === 0 && !other.keptSupport, 'Achspunkte, Abschnitte, nicht vorhandene und kaputte Verweise: nichts gelöscht, kein Hinweis');
+  return checks;
+}
+
+// V- und M-Fläche (shared/diagrams.js, Prüfrunde 05.12., BS-11 und BS-20): Schriftfaktor am Handy und „V = 0 bei x“
+// auf Papierfarbe
+export function diagramChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const model = EXAMPLES.find((e) => e.id === 'trapez2').model;
+  const result = solve(model);
+  const forces = internalForces(result);
+  const layout = computeLayout(result.resolved || resolveModel(model), 440);
+  const plain = renderDiagrams(forces, layout, result, 2);
+  add(plain === renderDiagrams(forces, layout, result, 2, { textScale: 1 }) && !plain.includes('dg-scaled'), 'Ohne Schriftfaktor (oder 1) wie bisher');
+  const big = renderDiagrams(forces, layout, result, 2, { textScale: 1.4 });
+  const sizes = (svg) => [...svg.matchAll(/font-size="([\d.]+)"/g)].map((m) => Number(m[1]));
+  const heights = (svg) => [...svg.matchAll(/viewBox="0 0 [\d.]+ ([\d.]+)"/g)].map((m) => Number(m[1]));
+  add(Math.min(...sizes(big)) >= 14.7 - 1e-9 && Math.min(...sizes(plain)) === 10.5, `Faktor 1.4: kleinste Schrift ${Math.min(...sizes(big))} statt ${Math.min(...sizes(plain))} (bei 0.7-fach verkleinertem Bild rund 10 px)`);
+  add(same(heights(big), heights(plain).map((h, i) => (i ? 294 + 26 : 294))) && big.includes('dg-scaled'), `Bild höher: ${heights(plain).join('/')} → ${heights(big).join('/')}, Klasse dg-scaled (CSS lässt den Untertitel dann in Ruhe)`);
+  add(renderDiagrams(forces, layout, result, 2, { textScale: 3 }) === big && renderDiagrams(forces, layout, result, 2, { textScale: 0.5 }) === plain, 'Faktor begrenzt auf 1 bis 1.4');
+  const zero = plain.match(/<rect class="dg-paper"[^>]*\/><text[^>]*>V = 0 bei x = [^<]*<\/text>/);
+  add(zero, `„V = 0 bei x“ auf einer Fläche in Papierfarbe${zero ? '' : ' – fehlt'}`);
+  // „V = 0 bei x“ bleibt im Feld seiner Nullstelle: zwischen Punkt und Textanfang (Anker) liegt kein Lager
+  let labels = 0;
+  const astray = [];
+  for (const e of EXAMPLES) {
+    const r = solve(e.model);
+    const f = r.ok ? internalForces(r) : null;
+    if (!f || !f.ok) continue;
+    const lay = computeLayout(r.resolved || resolveModel(e.model), 440);
+    const supportX = r.reactions.map((s) => lay.X(s.x));
+    const zeros = f.zeroCrossings.filter((z) => z.inSegment);
+    for (const k of [1, 1.4]) {
+      const svg = renderDiagrams(f, lay, r, 2, { textScale: k });
+      for (const m of svg.matchAll(/<text x="([\d.-]+)"[^>]*>V = 0 bei x = ([^<]*)<\/text>/g)) {
+        const z = zeros.find((c) => Math.abs(c.x - Number(m[2])) < 0.01);
+        if (!z) continue;
+        labels++;
+        const dot = lay.X(z.x);
+        const at = Number(m[1]);
+        if (supportX.some((s) => (s - dot) * (s - at) < 0 && Math.abs(s - dot) > 0.5)) astray.push(`${e.id} (${k}) x = ${m[2]}`);
+      }
+    }
+  }
+  add(labels > 10 && !astray.length, `„V = 0 bei x“ im eigenen Feld, kein Lager zwischen Punkt und Text (${labels} Texte in allen Beispielen, Faktor 1 und 1.4)${astray.length ? ' – daneben: ' + astray.join(', ') : ''}`);
+  return checks;
+}
+function same(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
 
 // Breitbild (js/wide.js): Anteil der Skizze zwischen 25 und 75 %, gespeicherte Werte prüfen, Pfeiltasten, Zeiger
 export function wideChecks() {
@@ -37,6 +102,13 @@ export function wideChecks() {
   for (let i = 0; i < 3; i++) r = stepSplit(r, 1);
   add(r === 0.59, `Drei Schritte nach rechts: genau 0.59 (ohne Rundungsreste, ${r})`);
   add(stepSplit(0.74, 1) === SPLIT_MAX && stepSplit(0.26, -1) === SPLIT_MIN && stepSplit(SPLIT_MAX, 1) === SPLIT_MAX, 'Pfeiltasten bleiben in 25–75 %');
+  // Spielraum (Prüfrunde: bei 1400 px bewegte der Griff die Skizze nur von 480 auf 482 px)
+  add(SKETCH_MIN === 480 && RESULTS_MIN === 400 && SPLIT_PLAY_MIN === 60, 'Mindestbreiten 480 und 400 px (wie css/staticulator.css), Griff erst ab 60 px Spielraum');
+  add(splitPlay(480 + 402 + SPLIT_GRIP + 2 * SPLIT_GAP) === 2 && splitPlay(1014) === 102 && splitPlay(800) === 0 && splitPlay(NaN) === 0,
+    'Spielraum: 1400 px Fenster (Raster 914 px) 2 px – gesperrt; 1500 px (1014 px) 102 px');
+  add(shownSplit(480, 402) === 0.544 && shownSplit(582, 400) === 0.593 && shownSplit(100, 900) === SPLIT_MIN && shownSplit(0, 400) === null && shownSplit(500, undefined) === null,
+    'Anteil für aria-valuenow aus den gezeigten Spaltenbreiten (480/402: 54 %), begrenzt auf 25–75 %');
+  add(stepSplit(shownSplit(582, 400), -1) === 0.563, 'Pfeiltaste vom gezeigten Anteil aus: steht die Skizze an der Grenze (59 %), wirkt schon der erste Schritt zurück');
   return checks;
 }
 
@@ -71,6 +143,11 @@ export function uiFileChecks() {
   add(desktop && !desktop.model && /Desktop-App/.test(desktop.message), 'Datei der BeamSmith-Desktop-App: Meldung statt Unsinn');
   const desktopNoFormat = beamSmithFile({ length: 6, supports: [{ kind: 1, position: 0 }], loads: [] });
   add(desktopNoFormat && /Desktop-App/.test(desktopNoFormat.message), 'Desktop-Datei ohne „format“ (nur kind/position) wird erkannt');
+  // eigene JSON-Datei: was beim Übernehmen wegfällt, steht in der Meldung (app.js sanitizeModel zählt es)
+  const lost = droppedText({ supports: 1, values: 2, dirs: 1 });
+  add(droppedText({}) === '' && droppedText(null) === '' && lost === '1 Lager, 2 Werte (keine Zahlen), 1 unbekannte Richtung (↓ angenommen)',
+    `Datei gekürzt: „Nicht übernommen: ${lost}“`);
+  add(droppedText({ loads: 3, points: 1, types: 2 }) === '3 Lasten, 1 Achspunkt, 2 unbekannte Lagerarten (Gelenklager angenommen)', 'Einzahl und Mehrzahl je Art');
   return checks;
 }
 

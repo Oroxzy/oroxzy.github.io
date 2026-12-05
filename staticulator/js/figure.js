@@ -137,6 +137,40 @@ function segmentHitsRect(s, rect) {
   return true;
 }
 
+// Stücke einer Strecke ausserhalb der Rechtecke, als Bereiche [t0, t1] ihres Parameters (0 = Anfang, 1 = Ende):
+// Masshilfslinien setzen an Beschriftungen aus, statt durch die Schrift zu laufen
+export function segmentOutside(s, rects) {
+  const cuts = [];
+  for (const rect of rects) {
+    const dx = s.x2 - s.x1;
+    const dy = s.y2 - s.y1;
+    const p = [-dx, dx, -dy, dy];
+    const q = [s.x1 - rect.x1, rect.x2 - s.x1, s.y1 - rect.y1, rect.y2 - s.y1];
+    let t0 = 0;
+    let t1 = 1;
+    let inside = true;
+    for (let i = 0; i < 4 && inside; i++) {
+      if (Math.abs(p[i]) < 1e-12) {
+        if (q[i] < 0) inside = false;
+      } else {
+        const t = q[i] / p[i];
+        if (p[i] < 0) t0 = Math.max(t0, t);
+        else t1 = Math.min(t1, t);
+      }
+    }
+    if (inside && t1 > t0) cuts.push([t0, t1]);
+  }
+  cuts.sort((a, b) => a[0] - b[0]);
+  const pieces = [];
+  let from = 0;
+  for (const [a, b] of cuts) {
+    if (a > from) pieces.push([from, a]);
+    from = Math.max(from, b);
+  }
+  if (from < 1) pieces.push([from, 1]);
+  return pieces;
+}
+
 // Genaue Textbreite (Canvas), ausserhalb des Browsers eine Schätzung
 let measureContext = null;
 function textWidth(content, size, weight) {
@@ -180,6 +214,10 @@ function createPlacer(width, height, minY = 0) {
     // Ist das Rechteck frei (nichts überdeckt, keine Linie geschnitten)?
     free(x1, y1, x2, y2) {
       return cost({ x1, y1, x2, y2 }) === 0;
+    },
+    // Flächen der Beschriftungen (mit ihrem Rand), um Masshilfslinien dort auszusetzen
+    textBoxes() {
+      return boxes.filter((b) => b.text);
     },
     // Rechter Rand aller Elemente in einem waagrechten Band (für das Höhenmass).
     extentRight(y1, y2) {
@@ -695,7 +733,9 @@ export function renderFigure(result, resolved, options = {}) {
   const DIM_OVER = DIM_STYLE.lineOver;
   const EXT_OVER = DIM_STYLE.extOver;
   const tick = (x, y, vertical = false) => dimSlash(x, y, vertical);
-  const extension = (x1, y1, x2, y2) => extLine(x1, y1, x2, y2);
+  // Masshilfslinie: erst am Schluss gezeichnet (drawShape), wenn alle Beschriftungen stehen, und dort unterbrochen,
+  // wo eine liegt (z. B. Az = 108.65 kN über der Hilfslinie bei x = 4 m)
+  const extension = (x1, y1, x2, y2) => ({ ext: { x1, y1, x2, y2 } });
   // Unterkante dessen, was an der Stelle x gezeichnet ist: Achse, Lager samt Reaktionspfeil,
   // Lastpfeile, Lastblöcke. Dort beginnt die Masshilfslinie.
   const lowestAt = (xm) => {
@@ -1033,6 +1073,16 @@ export function renderFigure(result, resolved, options = {}) {
     + `<feFlood flood-color="${COLORS.pivot}" flood-opacity="${opacity}"/><feComposite in2="b" operator="in" result="h"/>`
     + '<feMerge><feMergeNode in="h"/><feMergeNode in="SourceGraphic"/></feMerge></filter>';
   const defs = `<defs>${halo('sc-hl-hover', 0.32)}${halo('sc-hl-sel', 0.6)}</defs>`;
+  const textBoxes = placer.textBoxes();
+  const drawShape = (shape) => {
+    if (typeof shape === 'string') return shape;
+    const e = shape.ext;
+    const length = Math.hypot(e.x2 - e.x1, e.y2 - e.y1);
+    return segmentOutside(e, textBoxes)
+      .filter(([a, b]) => (b - a) * length >= 1)
+      .map(([a, b]) => extLine(e.x1 + a * (e.x2 - e.x1), e.y1 + a * (e.y2 - e.y1), e.x1 + b * (e.x2 - e.x1), e.y1 + b * (e.y2 - e.y1)))
+      .join('');
+  };
 
   return {
     layout,
@@ -1042,6 +1092,6 @@ export function renderFigure(result, resolved, options = {}) {
     // für den Hebelarm (app.js): Höhe der Masskette und Unterkante des Gezeichneten an einer Stelle x [m]
     dimY,
     lowestAt,
-    svg: `<svg class="figure" viewBox="0 ${r(viewTop)} ${layout.width} ${r(height - viewTop)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t('Systemskizze mit Lasten und Auflagerreaktionen')}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${defs}${gridParts.join('')}${shapes.join('')}${guides.join('')}${labels.join('')}${handles.join('')}</svg>`,
+    svg: `<svg class="figure" viewBox="0 ${r(viewTop)} ${layout.width} ${r(height - viewTop)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${t('Systemskizze mit Lasten und Auflagerreaktionen')}" shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">${defs}${gridParts.join('')}${shapes.map(drawShape).join('')}${guides.join('')}${labels.join('')}${handles.join('')}</svg>`,
   };
 }

@@ -1,6 +1,9 @@
 // Tests zu den Bausteinen des Lösungswegs (shared/steps.js), gleich in beiden Apps: Formeln mit mehreren Werten
 // brechen nur zwischen den Werten um, die Nachweiszeile hält „0.50 < 1.0 ✓“ zusammen.
-import { texParts, proofTex, ratioText, step, relation, given } from './steps.js';
+import { texParts, texPieces, proofTex, ratioText, step, relation, given, listText, subReq, subLim } from './steps.js';
+import { ceilMm, designDigits } from './beam-steps.js';
+import { relationErrors } from './tests-beam.js';
+import { fixed } from './format.js';
 import { termsBox } from './design-terms.js';
 import { steelColumn, timberColumn, timberTension, TIMBER_COLUMN, tooSlender, slenderLast } from './column-check.js';
 import { steelColumnSteps, timberColumnSteps, timberTensionSteps, bucklingCaption } from './column-steps.js';
@@ -20,6 +23,30 @@ export function stepsChecks() {
   // zwei Werte: am „,\qquad“ geteilt, das Komma bleibt links
   let p = texParts('M_{\\max} = 70.00\\,\\text{kNm}\\ \\ (x = 3.00\\,\\text{m}),\\qquad M_{\\min} = -40.00\\,\\text{kNm}');
   checks.push({ ok: same(p, ['M_{\\max} = 70.00\\,\\text{kNm}\\ \\ (x = 3.00\\,\\text{m}),', 'M_{\\min} = -40.00\\,\\text{kNm}']), text: `M_max und M_min je für sich (${p.length} Teile)` });
+
+  // \allowbreak: ein Wert darf vor seinem Zusatz umbrechen („M_max = 70.00 kNm“ | „(x = 3.00 m)“); der Zusatz hängt
+  // am Wert (glue, in tex() mit kleinem Abstand), Leerraum an der Bruchstelle fällt weg
+  const mLine = 'M_{\\max} = 70.00\\,\\text{kNm}\\allowbreak\\ \\ (x = 3.00\\,\\text{m}),\\qquad M_{\\min} = -40.00\\,\\text{kNm}\\allowbreak\\ \\ (x = 6.00\\,\\text{m})';
+  const pieces = texPieces(mLine);
+  checks.push({
+    ok: same(pieces, [
+      { tex: 'M_{\\max} = 70.00\\,\\text{kNm}', glue: false }, { tex: '(x = 3.00\\,\\text{m}),', glue: true },
+      { tex: 'M_{\\min} = -40.00\\,\\text{kNm}', glue: false }, { tex: '(x = 6.00\\,\\text{m})', glue: true },
+    ]) && same(texParts(mLine), pieces.map((piece) => piece.tex)),
+    text: `\\allowbreak: Wert und Stelle je für sich, die Stelle angehängt (${pieces.length} Teile)`,
+  });
+  checks.push({
+    ok: texPieces('\\text{a\\allowbreak b}').length === 1 && texPieces('a\\allowbreakfoo').length === 1 && same(texPieces('a = 1\\allowbreak'), [{ tex: 'a = 1', glue: false }]),
+    text: '\\allowbreak in Klammern, als Teil eines längeren Namens oder am Ende teilt nicht',
+  });
+
+  // fixed(): kaufmännisch, auch wo die Binärzahl knapp darunter liegt (1.005, 2.675), ohne bei grossen Beträgen die
+  // letzte Stelle zu kippen (Prüfrunde: 1e9 kN · 6.30 m zeigte 6300000000.01)
+  checks.push({
+    ok: fixed(1.005, 2) === '1.01' && fixed(2.675, 2) === '2.68' && fixed(-2.675, 2) === '-2.68' && fixed(46.05, 1) === '46.1'
+      && fixed(1e9 * 6.3, 2) === '6300000000.00' && fixed(123456789.125, 2) === '123456789.13' && fixed(-1e-4, 2) === '0.00',
+    text: `fixed(): 1.005 → ${fixed(1.005, 2)}, 2.675 → ${fixed(2.675, 2)}, 1e9 · 6.3 → ${fixed(1e9 * 6.3, 2)}`,
+  });
 
   // „=“ nur, wenn die gezeigten Zahlen genau das gezeigte Ergebnis ergeben, sonst „≈“
   checks.push({
@@ -100,6 +127,16 @@ export function stepsChecks() {
   checks.push({ ok: JSON.stringify(gradeOptions(['S235', 'C24'], (g) => (g === 'S235' ? 235 : null))) === JSON.stringify([['S235', 'S235 (fy = 235 N/mm²)'], ['C24', 'C24']]), text: 'Stahlsorte mit f_y: „S235 (fy = 235 N/mm²)“' });
   checks.push({ ok: EULER_CASES.map((e) => `${e.id}:${e.beta}`).join(',') === '1:2,2:1,3:0.7,4:0.5', text: 'Eulerfälle 1–4 in dieser Reihenfolge (β 2, 1, 0.7, 0.5)' });
   checks.push({ ok: lengthHead({ zOwn: false, LkY: 3, beta: 1 }, { euler: 2, beta: null }) === 'L<sub>K</sub> = 3.00 m (Fall 2, β = 1)' && lengthHead({ zOwn: true, LkY: 4, LkZ: 2.5, beta: 0.8, betaZ: 1 }, { euler: 2, beta: 0.8, eulerZ: 2, betaZ: null }).includes('L<sub>K,z</sub> = 2.50 m (Fall 2, β = 1)'), text: 'Kopf der Stütze: „L_K = 3.00 m (Fall 2, β = 1)“' });
+
+  // Aufzählung und Indizes (BeamSmith-Prüfung BS-13): „a, b und c“ statt „a und b und c“; deutsch erf/zul
+  checks.push({ ok: listText([]) === '' && listText(['2.40 m']) === '2.40 m' && listText(['a', 'b']) === 'a und b' && listText(['2.40 m', '3.00 m', '4.83']) === '2.40 m, 3.00 m und 4.83', text: `Aufzählung: „${listText(['2.40 m', '3.00 m', '4.83'])} m“` });
+  checks.push({ ok: subReq() === 'erf' && subLim() === 'zul', text: 'Indizes auf Deutsch: erf, zul (englisch req, lim)' });
+  // Auflagerlänge aufrunden (BS-9), Bemessungswerte mit mindestens 2 Dezimalen (BS-1/BS-8)
+  checks.push({ ok: ceilMm(141.2) === 142 && ceilMm(141) === 141 && ceilMm(141 + 1e-12) === 141 && ceilMm(0.3) === 1, text: 'nötige Auflagerlänge aufgerundet: 141.2 → 142 mm, 141 bleibt 141' });
+  checks.push({ ok: designDigits(1) === 2 && designDigits(2) === 2 && designDigits(3) === 3 && designDigits(undefined) === 2, text: 'Schnittgrössen in der Bemessung mit mindestens 2 Dezimalen' });
+  // „=“/„≈“ in Zahlenzeilen: der Prüfer selbst (relationErrors) erkennt ein falsches „=“ und ein unnötiges „≈“
+  const probe = relationErrors('<code>\\dfrac{500}{8.54} = 58.5</code><code>\\dfrac{2700}{34.6} = 77.9</code><code>= 0.437 \\cdot 12.4 \\cdot 26400\\,\\text{N} \\approx 143.1</code><code>\\dfrac{36.4}{76.4} \\approx \\underline{\\underline{0.476}}</code>');
+  checks.push({ ok: probe.count === 4 && probe.errors.length === 3 && probe.errors.some((e) => e.includes('77.9')) && probe.errors.some((e) => e.includes('143.1')) && probe.errors.some((e) => e.includes('0.476')), text: `Prüfung „=“/„≈“: 4 Stellen, 3 falsch erkannt (${probe.errors.length})` });
 
   // Holz-Zugstab: f_t,0,d mit Herleitung als Angabe (bleibt in der Prüfungsstufe)
   const c30 = TIMBER_COLUMN.C30;

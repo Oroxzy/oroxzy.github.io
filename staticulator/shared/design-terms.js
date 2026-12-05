@@ -3,8 +3,9 @@
 // jeder Begriff erscheint nur beim ersten Schritt, in dem er vorkommt. Zeichen, die nur in einer App vorkommen
 // (z. B. R_k in BeamSmith, A_E und N_t,Rd in StatiCulator), stören die andere nicht: Sie werden dort nie gefunden.
 // Sprache: text ist auf Modulebene nur markiert (t_) und wird erst in termsBox übersetzt; sym (Formel-HTML) und die
-// regulären Ausdrücke bleiben (seen merkt sich sym, unabhängig von der Sprache).
-import { t, t_ } from './i18n.js';
+// regulären Ausdrücke bleiben (seen merkt sich sym, unabhängig von der Sprache). en: angezeigtes Zeichen auf Englisch,
+// wo der Index übersetzt ist (erf → req, zul → lim, steps.js subReq/subLim).
+import { t, t_, isEnglish } from './i18n.js';
 
 const TERMS = [
   // Einwirkungen
@@ -25,13 +26,13 @@ const TERMS = [
   { re: /W_\{pl,[yz]/, sym: 'W<sub>pl</sub>', text: t_('Plastisches Widerstandsmoment um die Biegeachse (y stark, z schwach): wie viel Biegung der Querschnitt aufnimmt, wenn er ganz durchfliessen darf. Steht in der Profiltabelle, in cm³ (Index tot: alle Profile zusammen).') },
   { re: /W_\{el,[yz]/, sym: 'W<sub>el</sub>', text: t_('Elastisches Widerstandsmoment: nur die äusserste Faser erreicht f<sub>y</sub>. Etwas kleiner als W<sub>pl</sub>, Profiltabelle in cm³.') },
   { re: /\\bar\{W\}_/, sym: 'W̄<sub>y</sub>', text: t_('Widerstandsmoment auf die Flanschmitte, I<sub>y</sub> / ((h − t<sub>f</sub>)/2): für Doppel-T-Profile der Querschnittsklasse 3 wie in SIA 263 (in C5 eine eigene Spalte), etwas grösser als W<sub>el,y</sub>.') },
-  { re: /,erf\}|_\{v,erf\}|_\{erf\}/, sym: 'erf', text: t_('Index „erforderlich“: so gross muss der Wert mindestens sein, damit der Nachweis aufgeht.') },
+  { re: /,(erf|req)\}|_\{(erf|req)\}/, sym: 'erf', en: 'req', text: t_('Index „erforderlich“: so gross muss der Wert mindestens sein, damit der Nachweis aufgeht.') },
   { re: /M_\{Rd\}/, sym: 'M<sub>Rd</sub>', text: t_('Biegewiderstand: so viel Moment hält der Querschnitt aus. R = „resistance“ (Widerstand), d = Bemessungswert. Nachweis: M<sub>d</sub> ≤ M<sub>Rd</sub>.') },
   { re: /A_\{?v/, sym: 'A<sub>v</sub>', text: t_('Schubfläche: der Teil des Querschnitts, der die Querkraft trägt – beim I-Profil vor allem der Steg.') },
   { re: /V_\{Rd\}/, sym: 'V<sub>Rd</sub>', text: t_('Querkraftwiderstand: so viel Querkraft hält der Querschnitt aus. Nachweis: V<sub>d</sub> ≤ V<sub>Rd</sub>.') },
   // Steifigkeit, Durchbiegung
   { re: /E \\cdot I|E_\{0,mean\}/, sym: 'E · I', text: t_('Biegesteifigkeit: E-Modul (wie steif das Material ist) mal Trägheitsmoment I (wie weit das Material von der Achse weg liegt). Je grösser, desto weniger biegt sich der Träger durch.') },
-  { re: /w_\{\\text|w_\{zul\}/, sym: 'w, w<sub>zul</sub>', text: t_('Durchbiegung und zulässige Durchbiegung (Spannweite des Feldes geteilt durch die Grenze, z. B. l/400; am Kragarm 2 · c / 400).') },
+  { re: /w_\{\\text|w_\{(zul|lim)\}/, sym: 'w, w<sub>zul</sub>', en: 'w, w<sub>lim</sub>', text: t_('Durchbiegung und zulässige Durchbiegung (Spannweite des Feldes geteilt durch die Grenze, z. B. l/400; am Kragarm 2 · c / 400).') },
   { re: /l_V|l_M|l_\{\\max\}/, sym: 'l<sub>V</sub>, l<sub>M</sub>', text: t_('Grösste Spannweite, bei der gerade noch der Schub (V) bzw. die Biegung (M) aufgeht.') },
   // Querschnitt, Knicken (Stahl und Holz)
   // A allein (nicht als Index wie z_{A} oder A_z – das ist das Lager A)
@@ -113,6 +114,6 @@ export function termsBox(html, seen) {
   if (!found.length) return '';
   found.sort((a, b) => a.at - b.at);
   for (const x of found) seen.add(x.term.sym);
-  const items = found.map(({ term }) => `<div><dt>${term.sym}</dt><dd>${t(term.text)}</dd></div>`).join('');
+  const items = found.map(({ term }) => `<div><dt>${isEnglish() && term.en ? term.en : term.sym}</dt><dd>${t(term.text)}</dd></div>`).join('');
   return `<div class="d-terms"><div class="d-terms-title"><svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path d="M4 4.5A2.5 2.5 0 0 1 6.5 2H20v17H6.5A2.5 2.5 0 0 0 4 21.5zM6.5 19H18v-2H6.5a.5.5 0 0 0 0 1z" fill="currentColor"/></svg>${t('Begriffe')}</div><dl>${items}</dl></div>`;
 }

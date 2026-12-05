@@ -229,8 +229,19 @@ export function solve(model) {
   const { supports, points, qloads } = resolved;
   const warnings = [...resolved.warnings];
   const notes = [];
-  const fail = (error) => ({ ok: false, error, warnings, notes, resolved });
+  // Ohne Rechnung keine Warnungen: „angenommen wird …“ gilt für eine Rechnung, die es dann nicht gibt (bei Länge 0
+  // stünde sonst unter der roten Meldung jedes Lager und jede Last als „ausserhalb der Trägerachse“). Was in der
+  // Eingabe fehlt, zeigen die Tabellen ohnehin (app.js checkInputs).
+  const fail = (error) => ({ ok: false, error, warnings: [], notes, resolved });
 
+  // Achspunkt leer oder mit Text (rot markiert): keine Rechnung. Sonst stünden weiter die Lagerkräfte da – beim leeren
+  // Punkt einer zweipunktigen Achse die eines Trägers, den es nicht gibt, bei mehr Punkten die einer anderen Achse.
+  const badAxis = (model.axis || []).findIndex((p) => !p || !isNum(p.x) || !isNum(p.z));
+  if (badAxis >= 0) {
+    const field = model.axis[badAxis] && isNum(model.axis[badAxis].x) ? 'z' : 'x';
+    return fail(tr`Trägerachse unvollständig: P${badAxis + 1} braucht ein gültiges ${field} (rot markiert).`);
+  }
+  if (resolved.axis.length < 2) return fail(t('Die Trägerachse braucht mindestens zwei Punkte.'));
   // Achse ohne Länge (z. B. Länge 0 getippt): keine Rechnung, sonst stünde die Lösung eines Trägers da, den es nicht gibt
   if (resolved.axis.length >= 2) {
     const { xmin, xmax } = axisRange(resolved.axis);

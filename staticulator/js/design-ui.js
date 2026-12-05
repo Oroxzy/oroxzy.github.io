@@ -11,14 +11,14 @@ import {
 } from './bemessung.js';
 import {
   tex, step as baseStep, eq, res, note, given, eqSrc, givenSrc, resSrc, src, why, unit, underlined, checkMark,
-  proofLine, proofStep, designHead, percentText, lookupRef,
+  proofLine, proofStep, designHead, percentText, lookupRef, relation,
 } from '../shared/steps.js';
 import { c4Page, c5Page, hbtPage } from '../shared/sources.js';
 // Trägernachweis (Rechnung und Lösungsweg) gemeinsam mit BeamSmith Web
 import { DEFLECTION_LIMITS, serviceabilityChecks, governingDeflection, timberHeights, timberBearings } from '../shared/beam-check.js';
 import {
   hbtStrength, withSketch, failText, deflectionOnlyText, deflectionChoice, governingText as governing, deflectionText, deflectionCell,
-  actionsStep as sharedActionsStep, steelBeamSteps, timberBeamSteps,
+  actionsStep as sharedActionsStep, steelBeamSteps, timberBeamSteps, ceilMm, designDigits,
 } from '../shared/beam-steps.js';
 // Stützennachweis (Rechnung und Lösungsweg) gemeinsam mit BeamSmith Web
 import { columnLengths as sharedLengths, tooSlender, slenderLast } from '../shared/column-check.js';
@@ -167,6 +167,9 @@ const kn = (value) => f(value, Math.abs(value) >= 100 ? 1 : 2);
 const pctText = percentText;
 // Ergebnis doppelt unterstrichen mit Einheit (TeX)
 const uu = (value, u) => underlined(`${value}${unit(u)}`);
+// „=“ nur, wenn die gezeigten Zahlen aufgehen, sonst „≈“ (calc aus den gezeigten Texten, wie shared/beam-steps.js)
+const rel = (calc, shown) => relation(calc, shown);
+const toNum = (text) => Number(text);
 // Holzfestigkeiten mit Seitenangabe (hbtStrength, HBT_PLAIN) und Nachweiszeile (proofItem): shared/beam-steps.js
 
 // ---------- Formular ----------
@@ -422,7 +425,8 @@ function bendingStep(number, input, bending) {
   const col = input.column;
   const gamma = input.gamma || 1;
   const factor = Math.abs(gamma - 1) > 1e-9;
-  let body = res(`M_d = ${factor ? '\\gamma_F \\cdot ' : ''}${col.name}_x \\cdot L = ${factor ? `${f(gamma, 2)} \\cdot ` : ''}${kn(Math.abs(col.Rx))} \\cdot ${f(col.L, 2)} = ${uu(kn(bending.M), 'kNm')}`);
+  const [gText, rxText, lText, mText] = [f(gamma, 2), kn(Math.abs(col.Rx)), f(col.L, 2), kn(bending.M)];
+  let body = res(`M_d = ${factor ? '\\gamma_F \\cdot ' : ''}${col.name}_x \\cdot L = ${factor ? `${gText} \\cdot ` : ''}${rxText} \\cdot ${lText} ${rel((factor ? toNum(gText) : 1) * toNum(rxText) * toNum(lText), mText)} ${uu(mText, 'kNm')}`);
   body += res(`M_{Rd} = ${bending.mRdTex ? `${bending.mRdTex} = ` : ''}${uu(kn(bending.mRd), 'kNm')}`);
   body += note(input.tension
     ? tr`${escapeHtml(col.name)}<sub>x</sub> wirkt quer zum Stab und biegt ihn am Stabende. Zug mit Biegung (Interaktion) ist hier nicht nachgewiesen; verglichen wird nur mit der reinen Biegung.`
@@ -707,11 +711,11 @@ function timberBeamResult(d, last, decimals) {
   const fails = [];
   if (r.etaM > 1 + 1e-9) fails.push(t('Biegung'));
   if (r.etaV > 1 + 1e-9) fails.push(t('Schub'));
-  if (!bearingsOk) fails.push(tr`Querdruck (l<sub>A</sub> ≥ ${f(lAerfMax, 0)} mm nötig)`);
+  if (!bearingsOk) fails.push(tr`Querdruck (l<sub>A</sub> ≥ ${ceilMm(lAerfMax)} mm nötig)`);
   if (r.sls && !r.sls.good) fails.push(t('Durchbiegung'));
   const slender = h / b.b;
   const cautions = [];
-  if (bearings.length && !lAGiven) cautions.push(tr`Auflagerlänge l<sub>A</sub> ≥ ${f(lAerfMax, 0)} mm (Querdruck)`);
+  if (bearings.length && !lAGiven) cautions.push(tr`Auflagerlänge l<sub>A</sub> ≥ ${ceilMm(lAerfMax)} mm (Querdruck)`);
   if (slender > 6) cautions.push(tr`sehr schlank (h/b = ${f(slender, 1)}): Breite erhöhen – Kippen ist hier nicht untersucht`);
   const wGov = governingDeflection(r.sls);
   exp.deflection = wGov;
@@ -816,12 +820,15 @@ function columnInput(c, last, decimals) {
     // Schritt-Untertitel deutsch (übersetzt erst steps.step())
     const hint = t_('aus dem System oben');
     const factorText = factor ? 'γ<sub>F</sub> · ' : '';
+    // γ_F · Auflagerkraft: die Kraft mit mindestens 2 Dezimalen (wie die Schnittgrössen der Bemessung), „≈“ wenn nötig
+    const gText = f(gamma, 2);
+    const forceText = (value) => f(value, designDigits(decimals));
     if (col.compression < 0) {
       // Zug: Hänger über der Achse (Auflagerkraft nach oben) oder Stab unter der Achse, der den Träger nach unten hält
       const Nt = gamma * -col.compression;
       const force = col.below ? `-${name}_z` : `${name}_z`;
       let body = lengthLine + res(factor
-        ? `N_d = \\gamma_F \\cdot ${col.below ? `(${force})` : force} = ${f(gamma, 2)} \\cdot ${f(-col.compression, decimals)} = ${uu(kn(Nt), 'kN')}\\quad (\\text{${t('Zug')}})`
+        ? `N_d = \\gamma_F \\cdot ${col.below ? `(${force})` : force} = ${gText} \\cdot ${forceText(-col.compression)} ${rel(toNum(gText) * toNum(forceText(-col.compression)), kn(Nt))} ${uu(kn(Nt), 'kN')}\\quad (\\text{${t('Zug')}})`
         : `N_d = ${force} = ${uu(f(Nt, decimals), 'kN')}\\quad (\\text{${t('Zug')}})`);
       let text = col.below
         ? tr`Lager ${escapeHtml(name)} liegt unter der Achse, die Auflagerkraft zeigt aber nach unten: Der Stab hält den Träger nach unten fest (Zuganker) und ist auf Zug beansprucht.`
@@ -838,7 +845,7 @@ function columnInput(c, last, decimals) {
     // Stütze unter der Achse: Druck bei Auflagerkraft nach oben. Stab über der Achse: Druck, wenn das Lager nach unten drückt.
     const force = col.below ? `${name}_z` : `-${name}_z`;
     let body = lengthLine + res(factor
-      ? `N_d = \\gamma_F \\cdot ${col.below ? force : `(${force})`} = ${f(gamma, 2)} \\cdot ${f(col.compression, decimals)} = ${uu(kn(Nd), 'kN')}`
+      ? `N_d = \\gamma_F \\cdot ${col.below ? force : `(${force})`} = ${gText} \\cdot ${forceText(col.compression)} ${rel(toNum(gText) * toNum(forceText(col.compression)), kn(Nd))} ${uu(kn(Nd), 'kN')}`
       : `N_d = ${force} = ${uu(f(Nd, decimals), 'kN')}`);
     let text = col.below
       ? tr`Länge und Normalkraft kommen aus der Skizze: Lager ${escapeHtml(name)} ist der Stützenfuss, die Auflagerkraft ${name}<sub>z</sub> ist die Normalkraft der Stütze.`
@@ -865,7 +872,7 @@ function columnInput(c, last, decimals) {
         // Titel und Untertitel deutsch (explanation erkennt den Schritt daran), übersetzt erst steps.step()
         title: t_('Bemessungslast'),
         hint: t_('aus Flächenlasten'),
-        body: res(`N_d = (1.35 \\cdot g_k + 1.5 \\cdot q_k) \\cdot A_E = (1.35 \\cdot ${f(g, 2)} + 1.5 \\cdot ${f(q, 2)}) \\cdot ${f(c.area, 2)} = ${f(qd, 3)} \\cdot ${f(c.area, 2)} = ${uu(kn(Nd), 'kN')}`)
+        body: res(`N_d = (1.35 \\cdot g_k + 1.5 \\cdot q_k) \\cdot A_E = (1.35 \\cdot ${f(g, 2)} + 1.5 \\cdot ${f(q, 2)}) \\cdot ${f(c.area, 2)} ${rel(1.35 * toNum(f(g, 2)) + 1.5 * toNum(f(q, 2)), f(qd, 3))} ${f(qd, 3)} \\cdot ${f(c.area, 2)} ${rel(toNum(f(qd, 3)) * toNum(f(c.area, 2)), kn(Nd))} ${uu(kn(Nd), 'kN')}`)
           + note(t('A<sub>E</sub> = Einzugsfläche der Stütze. Das Eigengewicht der Stütze ist nicht eingerechnet.')),
       },
     };
@@ -1025,7 +1032,11 @@ function steelColumnResult(d, last, decimals) {
   const bendEta = bending ? bending.M / bending.mRd : 0;
   // quadratische Hohlprofile: beide Achsen gleich, keine „massgebende“ Achse
   const sameSteelAxes = Math.abs(chosen.y.nRd - chosen.z.nRd) < 1e-9;
-  const byBending = auto && results.find((r) => r.ok) !== chosen;
+  // Hat die Biegung das Profil bestimmt? Nur wenn es Biegung gibt und die Wahl ohne sie (gleiche Reihenfolge, zu
+  // schlanke zuletzt) ein anderes Profil wäre. Der Vergleich mit dem ersten passenden Profil war auch ohne Biegung
+  // wahr, sobald slenderLast ein zu schlankes nach hinten schob – bei „von Hand“ ohne Stütze aus der Skizze stürzte
+  // dann input.column.name ab (z. B. HEM, 131.4 kN, 5.21 m, Eulerfall 1)
+  const byBending = auto && !!bending && slenderLast(results.filter((r) => r.ok), (r) => r)[0] !== chosen;
   const top = head(`${escapeHtml(p.n)} · ${c.grade}${auto ? ` <span class="d-auto">${t('automatisch gewählt')}</span>` : ''}`, Math.max(chosen.eta, bendEta), chosen.ok && (!bending || bending.enough),
     `N<sub>K,Rd</sub> = ${kn(chosen.nRd)} kN${sameSteelAxes ? '' : ` ${tr`(Knicken um ${gov.axis})`}`} · N<sub>d</sub> = ${kn(Nd)} kN${input.column ? ` · ${t(columnLabel(input.column))}` : ''} · ${lengthHead(k, c)}${bending ? `<br><span class="d-caution">${bending.text}</span>` : ''}`,
     { warn: bending ? t('Nur Knicken geprüft') : '', govern: bendEta > chosen.eta ? tr`Biegung aus ${escapeHtml(input.column.name)}<sub>x</sub> massgebend` : sameSteelAxes ? t('beide Achsen gleich') : tr`Knicken um ${gov.axis} massgebend` });
@@ -1309,7 +1320,8 @@ function renderBeamLine(d, last) {
   const layout = ctx.getLayout ? ctx.getLayout() : null;
   const ok = d.tab === 'beam' && beamLine && layout && last && last.result && last.result.ok;
   const events = last.forces && last.forces.ok ? last.forces.events.map((e) => e.x) : [];
-  const html = ok ? renderDeflection(beamLine, layout, last.result.reactions.map((s) => [s.x, s.name]), events, ctx.getDecimals ? ctx.getDecimals() : 1) : '';
+  const textScale = ctx.getTextScale ? ctx.getTextScale() : 1;
+  const html = ok ? renderDeflection(beamLine, layout, last.result.reactions.map((s) => [s.x, s.name]), events, ctx.getDecimals ? ctx.getDecimals() : 1, { textScale }) : '';
   if (box.__html !== html) { box.__html = html; box.innerHTML = html; }
   box.hidden = !html;
   // Kartentitel mit der Biegelinie wie in BeamSmith Web („Querkraft, Moment und Biegelinie“)

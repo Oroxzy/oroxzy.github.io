@@ -316,6 +316,24 @@ function solutionFormTests() {
   const explained = renderDesignHtml(d, lastOf(columns), { tables, explain: true }).steps;
   const whyCount = (explained.match(/<details class="why">/g) || []).length;
   checks.push({ ok: JSON.stringify(stepOutline(explained).steps.map((s) => s.title)) === JSON.stringify(plainSteps) && whyCount >= 5, text: `Erklärmodus Stahlstütze: gleiche Schritte, ${whyCount} „Warum?“-Boxen` });
+  // Stahlstütze von Hand, die leichteren Profile nur zu schlank (λ_K > 200, slenderLast schiebt sie nach hinten), ohne
+  // Horizontalkraft: früher „gewählt wegen der Biegung“ und Absturz bei input.column.name (keine Stütze aus der Skizze)
+  {
+    const x = defaultDesign();
+    x.tab = 'column';
+    Object.assign(x.column, { material: 'steel', source: 'direct', family: 'HEM', N: 131.4, L: 5.21, euler: 1, profile: '' });
+    let ok = false;
+    let text;
+    try {
+      const out = renderDesignHtml(x, lastOf(columns), { tables });
+      const name = (out.top.match(/HEM \d+/) || [])[0];
+      ok = !!name && name !== 'HEM 100' && !out.steps.includes('wegen der Biegung') && stepOutline(out.steps).steps.length === 7;
+      text = `${name || 'kein Profil'} automatisch, ohne „gewählt wegen der Biegung“`;
+    } catch (e) {
+      text = `Absturz: ${e.message}`;
+    }
+    checks.push({ ok, text: `Stahlstütze von Hand, leichtere Profile zu schlank (HEM, 131.4 kN, 5.21 m, Eulerfall 1): ${text}` });
+  }
   // Keine Vergleiche „≤ … ✓“ mit Balken mehr in den Zwischenschritten, keine alten Seitentexte im Untertitel
   const all = cases.map(([, model, edit]) => { const x = defaultDesign(); edit(x); return renderDesignHtml(x, lastOf(model), { tables }).steps; }).join('');
   checks.push({ ok: !all.includes('d-check-line') && !all.includes('d-bar') && !all.includes('HBT S. 52</span></h3>') && !/sol-hint">[^<]*HBT 2021/.test(all), text: 'Zwischenschritte ohne Vergleichszeile und Balken, Seitenangaben als Marke statt im Untertitel' });

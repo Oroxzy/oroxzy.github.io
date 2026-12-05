@@ -247,6 +247,18 @@ export function exampleById(id) {
   return EXAMPLES.find((e) => e.id === id) || null;
 }
 
+// Entf in der Skizze (app.js deleteSelection): welche Lasten der Auswahl („L:0“ …) gelöscht werden – Indizes
+// absteigend, damit splice der Reihe nach passt. Lager („S:“) bleiben, der Träger hat immer die beiden Lager A und B
+// (keptSupport: eines war gewählt, die App sagt warum). Achspunkte und Abschnitte („P:“, „A:“) löscht Entf nicht,
+// wie das Trägerende in BeamSmith Web; dafür gibt es ✕ in der Tabelle. Gleicher Aufbau wie dort ({ loads, supports }).
+export function deletionPlan(model, refs) {
+  const loads = [...new Set(refs.filter((ref) => String(ref).startsWith('L:')).map((ref) => Number(String(ref).slice(2))))]
+    .filter((i) => Number.isInteger(i) && i >= 0 && model.loads[i])
+    .sort((a, b) => b - a);
+  const keptSupport = refs.some((ref) => /^S:\d+$/.test(String(ref)) && !!model.supports[Number(String(ref).slice(2))]);
+  return { loads, supports: [], keptSupport };
+}
+
 export function emptyModel() {
   return {
     title: '',

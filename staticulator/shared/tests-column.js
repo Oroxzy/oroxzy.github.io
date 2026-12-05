@@ -4,7 +4,7 @@
 // gibt eine Funktion mit, die einen Fall mit ihrem eigenen Formular rechnet und den Lösungsweg (HTML) liefert; die
 // Erwartung steht nur hier.
 import { stepOutline, outlineErrors } from './steps.js';
-import { stepBlocks, textHash, explainErrors } from './tests-beam.js';
+import { stepBlocks, textHash, explainErrors, relationErrors } from './tests-beam.js';
 
 export { textHash };
 
@@ -136,8 +136,8 @@ export function stepTexts(html) {
 
 // Sollwerte des Fingerabdrucks je Fall (Rechnung mit column-check.js, Lösungsweg mit column-steps.js); null = nicht prüfen
 export const COLUMN_TEXT_HASH = {
-  heb200: '405ae764', hea260: '4af67b3e', ipe600: '11b7fa67', rrk200: 'e3155a2a', c24: '52699a74', 'gl24h-wet': '813befc9',
-  'heb200-z': '4ff1a30f', 'c24-z': 'ce553fcb',
+  heb200: 'fc060104', hea260: '368180b1', ipe600: '3de826e5', rrk200: '9f51d891', c24: 'eb32cdb9', 'gl24h-wet': '1b21d90b',
+  'heb200-z': 'fd08ad1b', 'c24-z': 'e860f926',
 };
 
 // Sollwerte des Fingerabdrucks im Erklärmodus („Warum?“-Boxen ohne die Absätze nur einer App, Begriffe); null = nicht prüfen
@@ -178,9 +178,11 @@ export function columnOutlineChecks(render) {
     if (want && hash !== want) errors.push(`Text und Formeln anders als erwartet (Fingerabdruck ${hash} statt ${want}): ${formulas.slice(1).map((lines) => lines[lines.length - 1]).filter(Boolean).join(' | ')}`);
     const explain = explainErrors(explained, COLUMN_EXPLAIN_HASH[c.id]);
     errors.push(...explain.errors);
+    const signs = relationErrors(html);
+    errors.push(...signs.errors);
     const result = formulas[5] && formulas[5][formulas[5].length - 1];
     const shown = result ? `${result.replace(/\\underline\{\\underline\{([^{}]*)\}\}/, '$1').replace(/\\,\\text\{kN\}/, ' kN')}; ` : '';
-    checks.push({ ok: !errors.length, text: `${c.title}: ${titles.map((t, i) => `${i + 1}. ${t}`).join(', ')} – ${shown}${outline.proofs.map((p) => `${p.value} ${p.rel} 1.0`).join('; ')} [${hash}, Erklärt ${explain.hash}]${errors.length ? ` (${errors.join('; ')})` : ''}` });
+    checks.push({ ok: !errors.length, text: `${c.title}: ${titles.map((t, i) => `${i + 1}. ${t}`).join(', ')} – ${shown}${outline.proofs.map((p) => `${p.value} ${p.rel} 1.0`).join('; ')} [${hash}, Erklärt ${explain.hash}, ${signs.count}× „=“/„≈“ geprüft]${errors.length ? ` (${errors.join('; ')})` : ''}` });
   }
   return checks;
 }
@@ -209,7 +211,7 @@ export const TENSION_CASES = [
 ];
 
 // Sollwerte der Fingerabdrücke (Text ab Schritt 2, Erklärungen ab Schritt 2); null = nicht prüfen
-export const TENSION_TEXT_HASH = { steel: 'eb430fa5', timber: '6edd9609' };
+export const TENSION_TEXT_HASH = { steel: '3c372566', timber: '6edd9609' };
 export const TENSION_EXPLAIN_HASH = { steel: '9c4919c8', timber: '1e023eab' };
 
 // render(fall, { explain }) → HTML des Lösungswegs der App
@@ -237,7 +239,9 @@ export function tensionOutlineChecks(render) {
     if (want && hash !== want) errors.push(`Text und Formeln ab Schritt 2 anders als erwartet (Fingerabdruck ${hash} statt ${want})`);
     const explain = explainErrors(explained, TENSION_EXPLAIN_HASH[c.id], 1);
     errors.push(...explain.errors);
-    checks.push({ ok: !errors.length, text: `${c.title}: ${titles.map((t, i) => `${i + 1}. ${t}`).join(', ')} – ${outline.proofs.map((p) => `${p.value} ${p.rel} 1.0`).join('; ')} [${hash}, Erklärt ${explain.hash}]${errors.length ? ` (${errors.join('; ')})` : ''}` });
+    const signs = relationErrors(html);
+    errors.push(...signs.errors);
+    checks.push({ ok: !errors.length, text: `${c.title}: ${titles.map((t, i) => `${i + 1}. ${t}`).join(', ')} – ${outline.proofs.map((p) => `${p.value} ${p.rel} 1.0`).join('; ')} [${hash}, Erklärt ${explain.hash}, ${signs.count}× „=“/„≈“ geprüft]${errors.length ? ` (${errors.join('; ')})` : ''}` });
   }
   return checks;
 }

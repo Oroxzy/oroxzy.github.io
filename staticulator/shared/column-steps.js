@@ -9,7 +9,7 @@
 //   Zugstab Holz:  (App: Stab mit der Last) · Zugfestigkeit · Erforderliche Querschnittsfläche · Zugwiderstand · Nachweis
 // Einheiten wie im Unterricht: Stahl in cm und kN (A cm², i cm, L_K in cm in λ_K, f_y in kN/cm²), Holz in mm und N.
 // Alle Werte selbst gerechnet; Seitenangaben (C4, C5, HBT) nur als Marke zum Nachschlagen an der Zeile.
-import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, lookupRef, checkMark } from './steps.js';
+import { eq, res, note, given, givenSrc, eqSrc, resSrc, unit, underlined, lookupRef, checkMark, relation, subReq } from './steps.js';
 import { fixed, escapeHtml } from './format.js';
 import { c4Page, c5Page, hbtPage } from './sources.js';
 import { steelSectionSvg, timberSectionSvg } from './section-svg.js';
@@ -19,6 +19,13 @@ import { GAMMA_M1, E_STEEL, CURVE_ALPHA, curveReason } from './column-check.js';
 import { t, t_, tr } from './i18n.js';
 
 const f = (value, digits) => fixed(value, digits);
+// „=“ nur, wenn die gezeigten Zahlen (calc: mit ihnen gerechnet) gerundet das gezeigte Ergebnis (Text) ergeben, sonst
+// „≈“ – gleiche Regel wie im Statik-Teil (steps.js relation); relText für HTML-Text
+const rel = (calc, shown) => relation(calc, shown);
+const relText = (calc, shown) => (relation(calc, shown) === '=' ? '=' : '≈');
+const num = (text) => Number(text);
+// Trägheitsradius in cm mit drei Dezimalen (mit zwei geht λ_K = L_K / i bis 0.4 % daneben)
+const cmI = (value) => f(value, 3);
 // Kraft in kN: zwei Stellen unter 100 kN, sonst eine
 const kn = (value) => f(value, Math.abs(value) >= 100 ? 1 : 2);
 // Ergebnis doppelt unterstrichen mit Einheit (TeX)
@@ -53,15 +60,20 @@ export function axialProofItems(label, numName, denName, Nd, nRd, eta, bending =
 export function manualLoadStep(number, { N, gamma = 1 }, step) {
   const factor = Math.abs(gamma - 1) > 1e-9;
   const Nd = gamma * N;
-  return step(number, t_('Bemessungslast'), t_('von Hand'), res(factor ? `N_d = \\gamma_F \\cdot N = ${f(gamma, 2)} \\cdot ${kn(N)} = ${uu(kn(Nd), 'kN')}` : `N_d = ${uu(kn(Nd), 'kN')}`));
+  const [gText, nText, ndText] = [f(gamma, 2), kn(N), kn(Nd)];
+  return step(number, t_('Bemessungslast'), t_('von Hand'), res(factor ? `N_d = \\gamma_F \\cdot N = ${gText} \\cdot ${nText} ${rel(num(gText) * num(nText), ndText)} ${uu(ndText, 'kN')}` : `N_d = ${uu(ndText, 'kN')}`));
 }
 
 // Schritt „Knicklänge“; k aus column-check.js columnLengths (L, β, L_K um y und z, Texte der Eulerfälle). yText und
 // zText liefert columnLengths schon in der Sprache der App (nicht noch einmal t())
 export function lengthStep(number, k, step) {
   let body = given(k.zOwn ? tr`Um y: ${k.yText}. Um z: ${k.zText}.` : k.yText);
-  body += res(`L_{K${k.zOwn ? ',y' : ''}} = \\beta \\cdot L = ${k.beta} \\cdot ${f(k.L, 2)} = ${uu(f(k.LkY, 2), 'm')}`);
-  if (k.zOwn) body += res(`L_{K,z} = \\beta_z \\cdot L_z = ${k.betaZ} \\cdot ${f(k.Lz, 2)} = ${uu(f(k.LkZ, 2), 'm')}`);
+  const product = (beta, L, Lk) => {
+    const [lText, lkText] = [f(L, 2), f(Lk, 2)];
+    return `${beta} \\cdot ${lText} ${rel(num(beta) * num(lText), lkText)} ${uu(lkText, 'm')}`;
+  };
+  body += res(`L_{K${k.zOwn ? ',y' : ''}} = \\beta \\cdot L = ${product(k.beta, k.L, k.LkY)}`);
+  if (k.zOwn) body += res(`L_{K,z} = \\beta_z \\cdot L_z = ${product(k.betaZ, k.Lz, k.LkZ)}`);
   body += note(k.zOwn ? t('Um die schwache Achse z ist die Stütze anders gehalten: eigene Länge und Lagerung.') : t('Gleiche Knicklänge um beide Achsen, massgebend ist dann die schwache Achse.'));
   return step(number, t_('Knicklänge'), t_('Eulerfall'), body);
 }
@@ -94,7 +106,8 @@ export function classLines(r) {
   const limitText = (i) => `${Math.round(part.limits[i] / (tube ? info.eps * info.eps : info.eps))} ε${tube ? '²' : ''} = ${f(part.limits[i], 1)}`;
   const limit = limitText(2);
   const ratio = tube ? 'd/t' : 'c/t';
-  const ct = `${ratio} = ${mm(part.c)}/${mm(part.t)} = ${f(part.ratio, 1)}`;
+  const ratioValue = f(part.ratio, 1);
+  const ct = `${ratio} = ${mm(part.c)}/${mm(part.t)} ${relText(num(mm(part.c)) / num(mm(part.t)), ratioValue)} ${ratioValue}`;
   if (info.cls < 4) {
     // die Spanne der genannten Klasse (wie beim Träger, beam-check.js classPart)
     const range = info.cls === 1 ? `${ct} ≤ ${limitText(0)}` : `${limitText(info.cls - 2)} &lt; ${ct} ≤ ${limitText(info.cls - 1)}`;
@@ -106,12 +119,26 @@ export function classLines(r) {
   const reduced = eff.parts.filter((x) => x.rho < 1 - 1e-12);
   for (const x of reduced) {
     const internal = x.type === 'internal';
-    html += eq(`\\bar{\\lambda}_{p} = \\dfrac{c/t}{28.4\\,\\varepsilon \\sqrt{k_\\sigma}} = \\dfrac{${f(x.c / x.t, 2)}}{28.4 \\cdot ${f(eff.eps, 3)} \\cdot \\sqrt{${f(x.ksigma, 2)}}} = ${f(x.lambdaP, 3)},\\qquad \\rho = \\dfrac{\\bar{\\lambda}_p - ${internal ? '0.22' : '0.188'}}{\\bar{\\lambda}_p^2} = ${f(x.rho, 3)}\\quad (\\text{${t(x.name)}${x.count > 1 ? `, ${x.count} ×` : ''}})`);
+    const [ctText, epsText, kText, lpText] = [f(x.c / x.t, 2), f(eff.eps, 3), f(x.ksigma, 2), f(x.lambdaP, 3)];
+    const lpCalc = num(ctText) / (28.4 * num(epsText) * Math.sqrt(num(kText)));
+    html += eq(`\\bar{\\lambda}_{p} = \\dfrac{c/t}{28.4\\,\\varepsilon \\sqrt{k_\\sigma}} = \\dfrac{${ctText}}{28.4 \\cdot ${epsText} \\cdot \\sqrt{${kText}}} ${rel(lpCalc, lpText)} ${lpText},\\qquad \\rho = \\dfrac{\\bar{\\lambda}_p - ${internal ? '0.22' : '0.188'}}{\\bar{\\lambda}_p^2} = ${f(x.rho, 3)}\\quad (\\text{${t(x.name)}${x.count > 1 ? `, ${x.count} ×` : ''}})`);
   }
   const terms = reduced.map((x) => `${x.count > 1 ? `${x.count} \\cdot ` : ''}(1 - ${f(x.rho, 3)}) \\cdot ${mm(x.c)} \\cdot ${mm(x.t)}`).join(' - ');
-  html += res(`A_{eff} = A - \\sum (1 - \\rho)\\, c\\, t = ${f(eff.A, 0)} - ${terms} = ${f(eff.Aeff, 0)}${unit('mm^2')} = ${uu(f(eff.Aeff / 100, 2), 'cm^2')}`);
+  const aText = f(eff.A, 0);
+  const aeffText = f(eff.Aeff, 0);
+  const aeffCm2 = f(eff.Aeff / 100, 2);
+  const aeffCalc = num(aText) - reduced.reduce((sum, x) => sum + (x.count > 1 ? x.count : 1) * (1 - num(f(x.rho, 3))) * num(mm(x.c)) * num(mm(x.t)), 0);
+  html += res(`A_{eff} = A - \\sum (1 - \\rho)\\, c\\, t = ${aText} - ${terms} ${rel(aeffCalc, aeffText)} ${aeffText}${unit('mm^2')} ${rel(num(aeffText) / 100, aeffCm2)} ${uu(aeffCm2, 'cm^2')}`);
   html += note(t('Querschnittsklasse 4: Die dünnen Bleche beulen örtlich aus, bevor der Querschnitt fliesst. Wirksame Fläche nach EN 1993-1-5, 4.4 (SIA 263, 4.5.4): b<sub>eff</sub> = ρ · c je gedrücktes Blech, Innenteil k<sub>σ</sub> = 4, aussenliegender Flansch k<sub>σ</sub> = 0.43, gerechnet bei f<sub>y</sub> (sichere Seite).'));
   return html;
+}
+
+// Φ_K und χ_K einer Achse (λ̄_K > 0.2) mit den gezeigten Zahlen s (steelColumnSteps)
+function phiChiLines(a, s) {
+  const phiCalc = 0.5 * (1 + a.alpha * (num(s.bar) - 0.2) + num(s.bar) ** 2);
+  const chiCalc = 1 / (num(s.phi) + Math.sqrt(num(s.phi) ** 2 - num(s.bar) ** 2));
+  return eq(`\\Phi_{K,${a.axis}} = 0.5 \\left[1 + \\alpha_K (\\bar{\\lambda}_K - 0.2) + \\bar{\\lambda}_K^2\\right] = 0.5 \\cdot [1 + ${a.alpha} \\cdot (${s.bar} - 0.2) + ${s.bar}^2] ${rel(phiCalc, s.phi)} ${s.phi}`)
+    + res(`\\chi_{K,${a.axis}} = \\dfrac{1}{\\Phi_K + \\sqrt{\\Phi_K^2 - \\bar{\\lambda}_K^2}} = \\dfrac{1}{${s.phi} + \\sqrt{${s.phi}^2 - ${s.bar}^2}} ${rel(chiCalc, s.chi)} ${underlined(s.chi)}`);
 }
 
 // Schritte 3 … 6 der Stahlstütze: Querschnittswerte, Schlankheit, Knickspannungskurve und Abminderung,
@@ -130,19 +157,28 @@ export function steelColumnSteps(input, step) {
   const weak = weakerAxis(chosen.y, chosen.z);
   const sketch = input.sketch || steelSectionSvg(p, { buckling: same ? null : gov.axis });
   html += step(n++, t_`Querschnittswerte ${escapeHtml(p.n)}`, input.hint || t_('Profiltabelle'), withSketch(sketch, same ? tr`${escapeHtml(p.n)} · beide Achsen gleich. Masse in mm.` : bucklingCaption(gov.axis, weak),
-    eqSrc(`A = ${f(p.A, 2)}${unit('cm^2')},\\qquad i_y = ${f(chosen.y.i, 2)}${unit('cm')},\\qquad i_z = ${f(chosen.z.i, 2)}${unit('cm')}`, lookupRef(c5Page(p.f, 'section', p.n, grade)))
+    eqSrc(`A = ${f(p.A, 2)}${unit('cm^2')},\\qquad i_y = ${cmI(chosen.y.i)}${unit('cm')},\\qquad i_z = ${cmI(chosen.z.i)}${unit('cm')}`, lookupRef(c5Page(p.f, 'section', p.n, grade)))
     + given(steelDims(p))
     + note(t('Bei gleicher Knicklänge knickt die Stütze um die Achse mit dem kleineren Trägheitsradius i.'))
     + classLines(chosen)
     + note(steelSource(p))));
   const ax = [chosen.y, chosen.z];
   const slender = ax.filter((a) => a.lambdaK > 200).sort((a, b) => b.lambdaK - a.lambdaK); // grösste zuerst
+  // gezeigte Zahlen je Achse: jede Zeile setzt die der Zeile davor ein
+  const shown = (a) => ({ lk: f(a.Lk * 100, 0), i: cmI(a.i), lambda: f(a.lambdaK, 1), lambdaE: f(a.lambdaE, 1), aeff: f(a.Aeff, 2), a: f(a.A, 2), bar: f(a.lambdaBar, 3), phi: f(a.phi, 3), chi: f(a.chi, a.chiDigits || 3) });
+  const lambdaE = f(chosen.y.lambdaE, 1);
   html += step(n++, t_('Schlankheit'), '',
-    ax.map((a) => eq(`\\lambda_{K,${a.axis}} = \\dfrac{L_{K${zOwn ? `,${a.axis}` : ''}}}{i_${a.axis}} = \\dfrac{${f(a.Lk * 100, 0)}}{${f(a.i, 2)}} = ${f(a.lambdaK, 1)}`)).join('')
-    + eq(`\\lambda_E = \\pi \\sqrt{\\dfrac{E}{f_y}} = \\pi \\sqrt{\\dfrac{${E_STEEL}}{${fy}}} = ${f(chosen.y.lambdaE, 1)}`)
-    + ax.map((a) => res(a.cls === 4
-      ? `\\bar{\\lambda}_{K,${a.axis}} = \\dfrac{\\lambda_{K,${a.axis}}}{\\lambda_E} \\sqrt{\\dfrac{A_{eff}}{A}} = \\dfrac{${f(a.lambdaK, 1)}}{${f(a.lambdaE, 1)}} \\sqrt{\\dfrac{${f(a.Aeff, 2)}}{${f(a.A, 2)}}} = ${underlined(f(a.lambdaBar, 3))}`
-      : `\\bar{\\lambda}_{K,${a.axis}} = \\dfrac{\\lambda_{K,${a.axis}}}{\\lambda_E} = \\dfrac{${f(a.lambdaK, 1)}}{${f(a.lambdaE, 1)}} = ${underlined(f(a.lambdaBar, 3))}`)).join('')
+    ax.map((a) => {
+      const s = shown(a);
+      return eq(`\\lambda_{K,${a.axis}} = \\dfrac{L_{K${zOwn ? `,${a.axis}` : ''}}}{i_${a.axis}} = \\dfrac{${s.lk}}{${s.i}} ${rel(num(s.lk) / num(s.i), s.lambda)} ${s.lambda}`);
+    }).join('')
+    + eq(`\\lambda_E = \\pi \\sqrt{\\dfrac{E}{f_y}} = \\pi \\sqrt{\\dfrac{${E_STEEL}}{${fy}}} ${rel(Math.PI * Math.sqrt(E_STEEL / fy), lambdaE)} ${lambdaE}`)
+    + ax.map((a) => {
+      const s = shown(a);
+      return res(a.cls === 4
+        ? `\\bar{\\lambda}_{K,${a.axis}} = \\dfrac{\\lambda_{K,${a.axis}}}{\\lambda_E} \\sqrt{\\dfrac{A_{eff}}{A}} = \\dfrac{${s.lambda}}{${s.lambdaE}} \\sqrt{\\dfrac{${s.aeff}}{${s.a}}} ${rel((num(s.lambda) / num(s.lambdaE)) * Math.sqrt(num(s.aeff) / num(s.a)), s.bar)} ${underlined(s.bar)}`
+        : `\\bar{\\lambda}_{K,${a.axis}} = \\dfrac{\\lambda_{K,${a.axis}}}{\\lambda_E} = \\dfrac{${s.lambda}}{${s.lambdaE}} ${rel(num(s.lambda) / num(s.lambdaE), s.bar)} ${underlined(s.bar)}`);
+    }).join('')
     + (chosen.cls === 4 ? note(t('Querschnittsklasse 4: Die bezogene Schlankheit gilt für die wirksame Fläche (EN 1993-1-1, 6.3.1.2: λ̄<sub>K</sub> = √(A<sub>eff</sub> · f<sub>y</sub> / N<sub>cr</sub>)).')) : '')
     + (slender.length ? given(tr`<b class="d-warn">λ<sub>K</sub> = ${f(slender[0].lambdaK, 0)} &gt; 200:</b> zu schlank für ein Haupttragelement (Grenzen: 200 Haupttragelemente, 250 Verbände).`) : ''));
   html += step(n++, t_('Knickspannungskurve und Abminderung'), 'SIA 263',
@@ -152,14 +188,17 @@ export function steelColumnSteps(input, step) {
       // λ̄_K ≤ 0.2: kein Knicken, χ_K = 1 (SIA 263 wie EN 1993-1-1, 6.3.1.2); die Formel ergäbe mehr als 1
       + (a.lambdaBar <= 0.2 + 1e-12
         ? res(`\\bar{\\lambda}_{K,${a.axis}} = ${f(a.lambdaBar, 3)} \\le 0.2 \\;\\Rightarrow\\; \\chi_{K,${a.axis}} = ${underlined(f(1, 3))}`)
-        : eq(`\\Phi_{K,${a.axis}} = 0.5 \\left[1 + \\alpha_K (\\bar{\\lambda}_K - 0.2) + \\bar{\\lambda}_K^2\\right] = 0.5 \\cdot [1 + ${a.alpha} \\cdot (${f(a.lambdaBar, 3)} - 0.2) + ${f(a.lambdaBar, 3)}^2] = ${f(a.phi, 3)}`)
-      + res(`\\chi_{K,${a.axis}} = \\dfrac{1}{\\Phi_K + \\sqrt{\\Phi_K^2 - \\bar{\\lambda}_K^2}} = \\dfrac{1}{${f(a.phi, 3)} + \\sqrt{${f(a.phi, 3)}^2 - ${f(a.lambdaBar, 3)}^2}} = ${underlined(f(a.chi, a.chiDigits || 3))}`))).join('')
+        : phiChiLines(a, shown(a)))).join('')
     + (ax.some((a) => a.lambdaBar <= 0.2 + 1e-12) ? note(t('λ̄<sub>K</sub> ≤ 0.2: Die Stütze knickt nicht, χ<sub>K</sub> = 1.0 (die Formel ergäbe mehr als 1).')) : '')
     + note(tr`χ<sub>K</sub> auf drei Stellen gerundet wie von Hand${ax.some((a) => a.chiDigits > 3) ? t(' (unter 0.1 auf drei geltende Ziffern)') : ''}. Statt mit der Formel kann man χ<sub>K</sub> auch aus einer Tabelle der Abminderungsfaktoren über λ̄<sub>K</sub> ablesen – sie folgt derselben Formel.`));
   // Seite der SZS-C4-Tafeln nur zum Nachschlagen an der gerechneten Zeile (der Wert ist selbst gerechnet)
   const area = chosen.cls === 4 ? 'A_{eff}' : 'A';
+  const fyText = f(fy / 10, 1);
   let body = ax.map((a) => {
-    const line = `N_{K,Rd,${a.axis}} = \\dfrac{\\chi_{K,${a.axis}} \\cdot ${area} \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${f(a.chi, a.chiDigits || 3)} \\cdot ${f(a.Aeff, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${kn(a.nRd)}${unit('kN')}`;
+    const s = shown(a);
+    const nText = kn(a.nRd);
+    const chiText = a.lambdaBar <= 0.2 + 1e-12 ? f(1, 3) : s.chi;
+    const line = `N_{K,Rd,${a.axis}} = \\dfrac{\\chi_{K,${a.axis}} \\cdot ${area} \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${s.chi} \\cdot ${s.aeff} \\cdot ${fyText}}{${GAMMA_M1}} ${rel((num(chiText) * num(s.aeff) * num(fyText)) / GAMMA_M1, nText)} ${nText}${unit('kN')}`;
     const ref = c4Page(p.f, grade, a.axis, a.Lk, p.n);
     return ref ? eqSrc(line, lookupRef(ref)) : eq(line);
   }).join('');
@@ -220,16 +259,20 @@ export function timberColumnSteps(input, step) {
   const ax = round && Math.abs(r.y.Lk - r.z.Lk) < 1e-12 ? [r.governing] : [r.y, r.z];
   const sub = (a) => (ax.length === 1 ? '' : `_${a.axis}`);
   const subComma = (a) => (ax.length === 1 ? '' : `,${a.axis}`);
+  const [aText, iyText, izText, dText, bText, hText] = [f(r.section.A, 0), f(r.y.i, 1), f(r.z.i, 1), f(dw, 0), f(bw, 0), f(hw, 0)];
   const section = round
-    ? res(`A = \\dfrac{\\pi \\cdot d^2}{4} = \\dfrac{\\pi \\cdot ${f(dw, 0)}^2}{4} = ${uu(f(r.section.A, 0), 'mm^2')},\\qquad i = \\dfrac{d}{4} = ${uu(f(r.y.i, 1), 'mm')}`)
-    : res(`A = b \\cdot h = ${f(bw, 0)} \\cdot ${f(hw, 0)} = ${uu(f(r.section.A, 0), 'mm^2')}`)
-      + res(`i_y = \\dfrac{h}{\\sqrt{12}} = \\dfrac{${f(hw, 0)}}{\\sqrt{12}} = ${uu(f(r.y.i, 1), 'mm')},\\qquad i_z = \\dfrac{b}{\\sqrt{12}} = \\dfrac{${f(bw, 0)}}{\\sqrt{12}} = ${uu(f(r.z.i, 1), 'mm')}`);
+    ? res(`A = \\dfrac{\\pi \\cdot d^2}{4} = \\dfrac{\\pi \\cdot ${dText}^2}{4} ${rel((Math.PI * num(dText) ** 2) / 4, aText)} ${uu(aText, 'mm^2')},\\qquad i = \\dfrac{d}{4} ${rel(num(dText) / 4, iyText)} ${uu(iyText, 'mm')}`)
+    : res(`A = b \\cdot h = ${bText} \\cdot ${hText} ${rel(num(bText) * num(hText), aText)} ${uu(aText, 'mm^2')}`)
+      + res(`i_y = \\dfrac{h}{\\sqrt{12}} = \\dfrac{${hText}}{\\sqrt{12}} ${rel(num(hText) / Math.sqrt(12), iyText)} ${uu(iyText, 'mm')},\\qquad i_z = \\dfrac{b}{\\sqrt{12}} = \\dfrac{${bText}}{\\sqrt{12}} ${rel(num(bText) / Math.sqrt(12), izText)} ${uu(izText, 'mm')}`);
   const sketch = timberSectionSvg({ shape: r.section.shape, b: bw, h: hw, d: dw }, { buckling: sameAxes ? null : r.governing.axis, title: `${grade} ${name}` });
   html += step(n++, t_('Querschnittswerte'), name, withSketch(sketch, sameAxes ? (round ? tr`${name} · in jede Richtung gleich.` : tr`${name} · beide Achsen gleich.`) : bucklingCaption(r.governing.axis, weakerAxis(r.y, r.z)),
     section + (round ? '' : note(t('i = h/√12 = 0.289 · h; für Knicken um z zählt die Breite b.')))));
   const slender = ax.filter((a) => a.lambda > 150).sort((a, b) => b.lambda - a.lambda); // grösste zuerst
   html += step(n++, t_('Schlankheit'), '',
-    ax.map((a) => res(`\\lambda${sub(a)} = \\dfrac{L_{K${zOwn ? `,${a.axis}` : ''}}}{i${sub(a)}} = \\dfrac{${f(a.Lk * 1000, 0)}}{${f(a.i, 1)}} = ${f(a.lambda, 1)},\\qquad \\lambda_{rel${subComma(a)}} = \\dfrac{\\lambda${sub(a)}}{${material.lambda0}} = ${underlined(f(a.lambdaRel, 3))}`)).join('')
+    ax.map((a) => {
+      const [lk, i, lambda] = [f(a.Lk * 1000, 0), f(a.i, 1), f(a.lambda, 1)];
+      return res(`\\lambda${sub(a)} = \\dfrac{L_{K${zOwn ? `,${a.axis}` : ''}}}{i${sub(a)}} = \\dfrac{${lk}}{${i}} ${rel(num(lk) / num(i), lambda)} ${lambda},\\qquad \\lambda_{rel${subComma(a)}} = \\dfrac{\\lambda${sub(a)}}{${material.lambda0}} = ${underlined(f(a.lambdaRel, 3))}`);
+    }).join('')
     + (slender.length ? given(tr`<b class="d-warn">λ = ${f(slender[0].lambda, 0)} &gt; 150: zu schlank</b> (Grenze 150, Windverbände 200).`) : '')
     + note((material.glulam
       ? tr`λ<sub>rel</sub> = λ / ${material.lambda0} für Brettschichtholz (vereinfacht, wie an der Bauschule üblich).`
@@ -241,10 +284,12 @@ export function timberColumnSteps(input, step) {
       const row = `\\lambda_{rel${subComma(a)}} = ${f(a.lambdaRel, 3)} \\;\\rightarrow\\; \\text{${t('Zeile ')}} ${f(a.used, 2)}`;
       return resSrc(a.k === null ? `${row} \\;\\Rightarrow\\; k_{c${subComma(a)}} = ${underlined('1.0')}` : `${row}:\\quad k_{c${subComma(a)}} = ${underlined(f(a.kc, 3))}`, hbtPage('kc'));
     }
-    return a.k === null
-      ? res(`\\lambda_{rel${subComma(a)}} = ${f(a.lambdaRel, 3)} \\le 0.3 \\;\\Rightarrow\\; k_{c${subComma(a)}} = ${underlined('1.0')}`)
-      : eq(`k${sub(a)} = 0.5 \\left[1 + \\beta_c (\\lambda_{rel} - 0.3) + \\lambda_{rel}^2\\right] = 0.5 \\left[1 + ${betaC} \\cdot (${f(a.lambdaRel, 3)} - 0.3) + ${f(a.lambdaRel, 3)}^2\\right] = ${f(a.k, 3)}`)
-        + res(`k_{c${subComma(a)}} = \\dfrac{1}{k + \\sqrt{k^2 - \\lambda_{rel}^2}} = \\dfrac{1}{${f(a.k, 3)} + \\sqrt{${f(a.k, 3)}^2 - ${f(a.lambdaRel, 3)}^2}} = ${underlined(f(a.kc, 3))}`);
+    if (a.k === null) return res(`\\lambda_{rel${subComma(a)}} = ${f(a.lambdaRel, 3)} \\le 0.3 \\;\\Rightarrow\\; k_{c${subComma(a)}} = ${underlined('1.0')}`);
+    const [lr, k, kc] = [f(a.lambdaRel, 3), f(a.k, 3), f(a.kc, 3)];
+    const kCalc = 0.5 * (1 + betaC * (num(lr) - 0.3) + num(lr) ** 2);
+    const kcCalc = 1 / (num(k) + Math.sqrt(num(k) ** 2 - num(lr) ** 2));
+    return eq(`k${sub(a)} = 0.5 \\left[1 + \\beta_c (\\lambda_{rel} - 0.3) + \\lambda_{rel}^2\\right] = 0.5 \\left[1 + ${betaC} \\cdot (${lr} - 0.3) + ${lr}^2\\right] ${rel(kCalc, k)} ${k}`)
+      + res(`k_{c${subComma(a)}} = \\dfrac{1}{k + \\sqrt{k^2 - \\lambda_{rel}^2}} = \\dfrac{1}{${k} + \\sqrt{${k}^2 - ${lr}^2}} ${rel(kcCalc, kc)} ${underlined(kc)}`);
   };
   const betaText = material.glulam ? t_('β<sub>c</sub> = 0.1 (Brettschichtholz)') : t_('β<sub>c</sub> = 0.2 (Vollholz)');
   html += step(n++, t_('<span>Knickbeiwert k<sub>c</sub></span>'), table ? t_('aus der Tabelle abgelesen') : betaText,
@@ -255,13 +300,21 @@ export function timberColumnSteps(input, step) {
       : t('Formel nach SIA 265, exakt ohne Tabellenrundung.')));
   const fc0d = r.y.fc0d;
   let body = givenSrc(fc0dText(grade, material.fc0d, 1), lookupRef(hbtPlain()));
-  if (etaW < 1) body += given(`η<sub>w</sub> = ${etaW} (${exposureText})`) + eq(`f_{c,0,d} \\cdot \\eta_w = ${f(material.fc0d, 1)} \\cdot ${etaW} = ${f(fc0d, 2)}${unit('N/mm^2')}`);
-  const nLine = (a) => `N_{K,Rd${subComma(a)}} = k_{c${subComma(a)}} \\cdot f_{c,0,d}${etaW < 1 ? ' \\cdot \\eta_w' : ''} \\cdot A = ${f(a.kc, 3)} \\cdot ${f(fc0d, 2)} \\cdot ${f(a.A, 0)}\\,\\text{N}`;
+  const fcText = f(fc0d, 2);
+  if (etaW < 1) {
+    const fc1 = f(material.fc0d, 1);
+    body += given(`η<sub>w</sub> = ${etaW} (${exposureText})`) + eq(`f_{c,0,d} \\cdot \\eta_w = ${fc1} \\cdot ${etaW} ${rel(num(fc1) * etaW, fcText)} ${fcText}${unit('N/mm^2')}`);
+  }
+  // k_c · f_c,0,d · A in N, das Ergebnis in kN; „=“ nur, wenn die gezeigten Zahlen aufgehen
+  const nLine = (a, nText) => {
+    const [kc, area] = [f(a.kc, 3), f(a.A, 0)];
+    return `N_{K,Rd${subComma(a)}} = k_{c${subComma(a)}} \\cdot f_{c,0,d}${etaW < 1 ? ' \\cdot \\eta_w' : ''} \\cdot A = ${kc} \\cdot ${fcText} \\cdot ${area}\\,\\text{N} ${rel((num(kc) * num(fcText) * num(area)) / 1000, nText)}`;
+  };
   if (ax.length > 1) {
-    body += ax.map((a) => eq(`${nLine(a)} = ${kn(a.nRd)}${unit('kN')}`)).join('');
+    body += ax.map((a) => eq(`${nLine(a, kn(a.nRd))} ${kn(a.nRd)}${unit('kN')}`)).join('');
     body += res(`N_{K,Rd} = \\min(N_{K,Rd,y}, N_{K,Rd,z}) = \\min(${kn(r.y.nRd)}, ${kn(r.z.nRd)}) = ${uu(kn(r.nRd), 'kN')}\\quad (\\text{${sameAxes ? t('beide Achsen gleich') : tr`Knicken um ${r.governing.axis}`}})`);
   } else {
-    body += res(`${nLine(ax[0])} = ${uu(kn(r.nRd), 'kN')}`);
+    body += res(`${nLine(ax[0], kn(r.nRd))} ${uu(kn(r.nRd), 'kN')}`);
   }
   if (input.heightNote) body += note(input.heightNote);
   html += step(n++, t_('Knickwiderstand'), escapeHtml(material.text), body);
@@ -280,16 +333,17 @@ export function steelTensionSteps(input, step) {
   let n = input.start;
   let html = '';
   const aErf = (Nd * GAMMA_M1) / (fy / 10);
+  const [ndText, fyText, aErfText] = [kn(Nd), f(fy / 10, 1), f(aErf, 2)];
   html += step(n++, t_('Erforderliche Querschnittsfläche'), t_('Zug'),
-    given(`f<sub>y</sub> = ${fy} N/mm² = ${f(fy / 10, 1)} kN/cm², γ<sub>M1</sub> = ${GAMMA_M1} (SIA 263)`)
-    + res(`A_{erf} = \\dfrac{N_d \\cdot \\gamma_{M1}}{f_y} = \\dfrac{${kn(Nd)}\\,\\text{kN} \\cdot ${GAMMA_M1}}{${f(fy / 10, 1)}\\,\\text{kN/cm}^2} = ${uu(f(aErf, 2), 'cm^2')}`)
+    given(`f<sub>y</sub> = ${fy} N/mm² = ${fyText} kN/cm², γ<sub>M1</sub> = ${GAMMA_M1} (SIA 263)`)
+    + res(`A_{${subReq()}} = \\dfrac{N_d \\cdot \\gamma_{M1}}{f_y} = \\dfrac{${ndText}\\,\\text{kN} \\cdot ${GAMMA_M1}}{${fyText}\\,\\text{kN/cm}^2} ${rel((num(ndText) * GAMMA_M1) / num(fyText), aErfText)} ${uu(aErfText, 'cm^2')}`)
     + note(t('Aus N<sub>d</sub> ≤ N<sub>t,Rd</sub> = A · f<sub>y</sub> / γ<sub>M1</sub>.')));
   if (!r || !p) return { html, next: n };
   const enough = p.A >= aErf - 1e-9;
   html += step(n++, t_`Gewählt: ${escapeHtml(p.n)}`, input.hint || '', withSketch(input.sketch || steelSectionSvg(p), tr`${escapeHtml(p.n)} · auf Zug trägt die ganze Fläche A. Masse in mm.`,
     givenSrc(tr`Profilwerte ${escapeHtml(p.n)}: A = ${f(p.A, 2)} cm², ${f(p.g, 1)} kg/m`, lookupRef(c5Page(p.f, 'section', p.n, grade)))
-    + eq(`A = ${f(p.A, 2)}${unit('cm^2')} ${enough ? '\\ge' : '<'} A_{erf} = ${f(aErf, 2)}${unit('cm^2')}${checkMark(enough)}`)
-    + res(`N_{t,Rd} = \\dfrac{A \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${f(p.A, 2)} \\cdot ${f(fy / 10, 1)}}{${GAMMA_M1}} = ${uu(kn(r.nRd), 'kN')}`)
+    + eq(`A = ${f(p.A, 2)}${unit('cm^2')} ${enough ? '\\ge' : '<'} A_{${subReq()}} = ${f(aErf, 2)}${unit('cm^2')}${checkMark(enough)}`)
+    + res(`N_{t,Rd} = \\dfrac{A \\cdot f_y}{\\gamma_{M1}} = \\dfrac{${f(p.A, 2)} \\cdot ${fyText}}{${GAMMA_M1}} ${rel((num(f(p.A, 2)) * num(fyText)) / GAMMA_M1, kn(r.nRd))} ${uu(kn(r.nRd), 'kN')}`)
     + note(t('Bruttoquerschnitt. Hat der Anschluss Schraubenlöcher, zusätzlich den Nettoquerschnitt nachweisen: N<sub>u,Rd</sub> = 0.9 · A<sub>net</sub> · f<sub>u</sub> / γ<sub>M2</sub> mit γ<sub>M2</sub> = 1.25 (SIA 263).'))));
   return { html, next: n };
 }
@@ -304,25 +358,27 @@ export function timberTensionSteps(input, step) {
   const round = r.section.shape === 'round';
   const name = round ? `Ø ${f(r.d, 0)} mm` : `b/h = ${f(r.b, 0)}/${f(r.h, 0)} mm`;
   const section = round ? `\\varnothing\\,${f(r.d, 0)}` : `b/h = ${f(r.b, 0)}/${f(r.h, 0)}`;
+  const [ftText, ft1, aText, ndText, aErfText, nText] = [f(r.ft0d, 2), f(material.ft0d, 1), f(r.section.A, 0), kn(r.Nd), f(r.aErf, 0), kn(r.nRd)];
   // f_t,0,d ist aus f_t,0,k / γ_M hergeleitet, nicht aus der HBT abgelesen: darum ohne Seitenangabe
   html += step(n++, t_('Zugfestigkeit'), alongGrainHint(material.text),
     // Herleitung f_t,0,k / γ_M als Angabe: bleibt wie f_c,0,d der Druckstütze auch in der Prüfungsstufe stehen
     given(ft0dText(grade, material.ft0d))
     + (etaW < 1
-      ? given(`η<sub>w</sub> = ${etaW} (${exposureText})`) + res(`f_{t,0,d} = ${f(material.ft0d, 1)} \\cdot ${etaW} = ${uu(f(r.ft0d, 2), 'N/mm^2')}`)
-      : res(`f_{t,0,d} = ${uu(f(r.ft0d, 2), 'N/mm^2')}`))
+      ? given(`η<sub>w</sub> = ${etaW} (${exposureText})`) + res(`f_{t,0,d} = ${ft1} \\cdot ${etaW} ${rel(num(ft1) * etaW, ftText)} ${uu(ftText, 'N/mm^2')}`)
+      : res(`f_{t,0,d} = ${uu(ftText, 'N/mm^2')}`))
     + note(material.glulam
       ? t('Brettschichtholz, γ<sub>M</sub> = 1.5: hergeleitet wie f<sub>m,d</sub> und f<sub>c,0,d</sub> der HBT 2021 – mit der eigenen HBT-Ausgabe vergleichen.')
       : t('Vollholz, γ<sub>M</sub> = 1.7: hergeleitet wie f<sub>m,d</sub> und f<sub>c,0,d</sub> der HBT 2021 – mit der eigenen HBT-Ausgabe vergleichen.')));
   html += step(n++, t_('Erforderliche Querschnittsfläche'), '',
-    res(`A_{erf} = \\dfrac{N_d}{f_{t,0,d}} = \\dfrac{${kn(r.Nd)} \\cdot 10^3}{${f(r.ft0d, 2)}} = ${uu(f(r.aErf, 0), 'mm^2')}`)
+    res(`A_{${subReq()}} = \\dfrac{N_d}{f_{t,0,d}} = \\dfrac{${ndText} \\cdot 10^3}{${ftText}} ${rel((num(ndText) * 1000) / num(ftText), aErfText)} ${uu(aErfText, 'mm^2')}`)
     + res(`\\text{${auto ? t('gewählt: ') : t('gewählt (von Hand): ')}} ${uu(section, 'mm')}`));
+  const [dText, bText, hText] = [f(r.d, 0), f(r.b, 0), f(r.h, 0)];
   const area = round
-    ? eq(`A = \\dfrac{\\pi \\cdot d^2}{4} = \\dfrac{\\pi \\cdot ${f(r.d, 0)}^2}{4} = ${f(r.section.A, 0)}${unit('mm^2')}`)
-    : eq(`A = b \\cdot h = ${f(r.b, 0)} \\cdot ${f(r.h, 0)} = ${f(r.section.A, 0)}${unit('mm^2')}`);
+    ? eq(`A = \\dfrac{\\pi \\cdot d^2}{4} = \\dfrac{\\pi \\cdot ${dText}^2}{4} ${rel((Math.PI * num(dText) ** 2) / 4, aText)} ${aText}${unit('mm^2')}`)
+    : eq(`A = b \\cdot h = ${bText} \\cdot ${hText} ${rel(num(bText) * num(hText), aText)} ${aText}${unit('mm^2')}`);
   html += step(n++, t_('Zugwiderstand'), name, withSketch(timberSectionSvg({ shape: r.section.shape, b: r.b, h: r.h, d: r.d }), tr`${name} · auf Zug trägt die ganze Fläche.`,
     area
-    + res(`N_{t,Rd} = f_{t,0,d} \\cdot A = ${f(r.ft0d, 2)} \\cdot ${f(r.section.A, 0)}\\,\\text{N} = ${uu(kn(r.nRd), 'kN')}`)
+    + res(`N_{t,Rd} = f_{t,0,d} \\cdot A = ${ftText} \\cdot ${aText}\\,\\text{N} ${rel((num(ftText) * num(aText)) / 1000, nText)} ${uu(nText, 'kN')}`)
     + note(t('Bruttoquerschnitt. Bohrungen, Einschnitte und Verbindungsmittel schwächen das Holz: Am Anschluss mit dem Nettoquerschnitt nachweisen – dort entscheidet sich ein Zugstab aus Holz meistens.'))));
   return { html, next: n };
 }

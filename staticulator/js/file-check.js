@@ -44,3 +44,17 @@ export function beamSmithFile(data) {
     notes,
   };
 }
+
+// Was sanitizeModel (app.js) beim Öffnen einer Datei verworfen oder ersetzt hat, als Aufzählung („1 Lager, 2 Werte (keine Zahlen)“), sonst ''
+export function droppedText(report) {
+  const parts = [];
+  const add = (count, one, many) => { if (count) parts.push(count === 1 ? one : many); };
+  const r = report || {};
+  add(r.supports, t('1 Lager'), tr`${r.supports} Lager`);
+  add(r.loads, t('1 Last'), tr`${r.loads} Lasten`);
+  add(r.points, t('1 Achspunkt'), tr`${r.points} Achspunkte`);
+  add(r.values, t('1 Wert (keine Zahl)'), tr`${r.values} Werte (keine Zahlen)`);
+  add(r.dirs, t('1 unbekannte Richtung (↓ angenommen)'), tr`${r.dirs} unbekannte Richtungen (↓ angenommen)`);
+  add(r.types, t('1 unbekannte Lagerart (Gelenklager angenommen)'), tr`${r.types} unbekannte Lagerarten (Gelenklager angenommen)`);
+  return parts.join(', ');
+}

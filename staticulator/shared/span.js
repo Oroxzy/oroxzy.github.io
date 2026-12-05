@@ -4,6 +4,7 @@
 //   Streckenlast, teils draussen   am Trägerende abgeschnitten; eine Trapezlast behält ihre Neigung
 //                                  (der Wert am neuen Ende wird interpoliert)
 //   Streckenlast, ganz draussen    rückt mit ihrer Länge ans nächste Trägerende
+//   Streckenlast mit Länge 0       bleibt stehen, wenn sie auf dem Träger liegt (die App meldet „hat keine Länge“)
 // base: Stand vor der Änderung (beim Ziehen des Trägerendes, beim Tippen der Länge). Daraus kommen Länge und
 // Werte einer Streckenlast, damit sie wieder vollständig ist, wenn der Träger zurück auf die alte Länge geht.
 const EPS = 1e-9;
@@ -43,9 +44,12 @@ export function fitToSpan(model, xmin, xmax, base = null) {
     const b = { x: flipped ? load.x1 : load.x2, v: isNum(load.value2) ? (flipped ? load.value : load.value2) : null };
     const uniform = b.v === null;
     const valueAt = (x) => (uniform || Math.abs(b.x - a.x) < EPS ? a.v : a.v + ((b.v - a.v) * (x - a.x)) / (b.x - a.x));
-    const outside = a.x >= xmax - 1e-6 || b.x <= xmin + 1e-6 || b.x - a.x < 1e-6;
+    // Länge 0 (z. B. „bis“ = „von“ getippt): bleibt stehen, solange sie auf dem Träger liegt – die App meldet
+    // „hat keine Länge“. Nicht als „ausserhalb“ ans Trägerende schieben, dorthin hat sie niemand gesetzt.
+    const zero = b.x - a.x < 1e-6;
+    const outside = zero ? a.x > xmax + EPS || b.x < xmin - EPS : a.x >= xmax - 1e-6 || b.x <= xmin + 1e-6;
     if (outside) {
-      // ganz draussen (oder beim Kürzen zusammengeschoben): mit der ursprünglichen Länge ans nächste Ende
+      // ganz draussen: mit der ursprünglichen Länge ans nächste Ende
       const length = Math.min(xmax - xmin, Math.abs(original.x2 - original.x1) || (b.x - a.x));
       const right = (original.x1 + original.x2) / 2 >= (xmin + xmax) / 2;
       const x1 = roundMm(right ? Math.max(xmin, xmax - length) : xmin);
