@@ -1,0 +1,100 @@
+// Meldungen des Bereichs "wall" (siehe messages.js): code: (params) => L('Deutsch', 'English')
+// Quelle der Texte: StuetzwandEingabe.xojo_code (:110-224) und StuetzwandBerechnung.xojo_code (:1078-1110).
+import { L } from './i18n.js';
+
+// Zahl für den Text: höchstens 3 Stellen, echtes Minuszeichen; ohne Zahl „…“ (nie „undefined“/„NaN“)
+const fmt = (value) => {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '…';
+  return String(Math.round(value * 1000) / 1000).replace('-', '−');
+};
+
+const FIELDS = {
+  bL: ['Fundament links (Sporn)', 'Left footing (toe)'],
+  bR: ['Fundament rechts (Ferse)', 'Right footing (heel)'],
+  bW: ['Wandbreite unten', 'Bottom wall width'],
+  bWtop: ['Wandbreite oben', 'Top wall width'],
+  hFL: ['Fundamenthöhe links', 'Left footing height'],
+  hFM: ['Fundamenthöhe Mitte', 'Middle footing height'],
+  hFR: ['Fundamenthöhe rechts', 'Right footing height'],
+  hW: ['Wandhöhe', 'Wall height'],
+  crown: ['Kronenüberstand', 'Top overhang'],
+  gammaStab: ['γ_stabil', 'γ_stab'],
+  gammaPhi: ['γ_φ', 'γ_φ'],
+  gammaE: ['γ_Erddruck', 'γ_earth pressure'],
+  gammaC: ['γ_c', 'γ_c'],
+  influenceDepth: ['Einflusstiefe', 'Influence depth'],
+  Js: ['Setzungsbeiwert J_s', 'Settlement coefficient J_s'],
+};
+const field = (key) => {
+  const entry = FIELDS[key];
+  return entry ? L(entry[0], entry[1]) : L('Der Wert', 'The value');
+};
+
+const AXES = {
+  toeL: ['Kipp L (Spornkante links)', 'tilt L (toe edge, left)'],
+  wallL: ['Wand L (Wandvorderkante)', 'wall L (front of wall)'],
+  wallR: ['Wand R (Wandrückseite)', 'wall R (back of wall)'],
+  heelR: ['Kipp R (Fersenkante rechts)', 'tilt R (heel edge, right)'],
+};
+const axis = (key) => {
+  const entry = AXES[key];
+  return entry ? L(entry[0], entry[1]) : L('die gewählte Achse', 'the selected axis');
+};
+
+const layer = (p) => (Number.isFinite(p.layer) ? ` ${p.layer}` : '');
+
+export const MESSAGES = {
+  // Eingabe der Geometrie (Desktop-Prüfung)
+  wallNoGeometry: () => L('Es fehlen die Masse der Stützmauer.', 'The retaining wall dimensions are missing.'),
+  wallValueNegative: (p) => L(`${field(p.field)} muss eine Zahl grösser/gleich 0 cm sein.`, `${field(p.field)} must be a number greater than or equal to 0 cm.`),
+  wallValueNotPositive: (p) => L(`${field(p.field)} muss eine Zahl grösser als 0 cm sein.`, `${field(p.field)} must be a number greater than 0 cm.`),
+  wallTopWiderThanBottom: () => L('Wandbreite oben darf nicht grösser als die Wandbreite unten sein.', 'Top wall width must not be greater than bottom wall width.'),
+  wallFootLeftTooHigh: () => L('Fundamenthöhe links darf nicht grösser als die Fundamenthöhe Mitte sein.', 'Left footing height must not be greater than middle footing height.'),
+  wallFootRightTooHigh: () => L('Fundamenthöhe rechts darf nicht grösser als die Fundamenthöhe Mitte sein.', 'Right footing height must not be greater than middle footing height.'),
+  wallFootWidthZero: () => L('Die gesamte Fundamentbreite muss grösser als 0 cm sein.', 'The total footing width must be greater than 0 cm.'),
+  wallAlphaInvalid: () => L('Mit dieser Wandneigung α lässt sich die Wand nicht zeichnen.', 'The wall cannot be drawn with this wall inclination α.'),
+  wallSurchargeInvalid: () => L('Auflast muss eine Zahl grösser/gleich 0 kN/m² sein.', 'Surcharge must be a number greater than or equal to 0 kN/m².'),
+  wallFactorInvalid: (p) => L(`${field(p.field)} muss grösser als 0 sein.`, `${field(p.field)} must be greater than 0.`),
+
+  // Erddruck als Eingabe
+  wallEarthPressureMissing: () => L('Für die Stützmauer fehlt der aktive Erddruck.', 'The active earth pressure for the retaining wall is missing.'),
+  wallEarthPressureInvalid: () => L('Der Erddruck enthält Fehler; Kippen, Gleiten und Sohldruck werden nicht gerechnet.', 'The earth pressure contains errors; overturning, sliding and base pressure are not calculated.'),
+  wallCohesionMissing: (p) => L(
+    `Schicht${layer(p)} hat eine Kohäsion, aber keinen Kohäsionsanteil im Erddruck. Die Stützmauer rechnet ohne ihn nicht weiter.`,
+    `Layer${layer(p)} has cohesion but no cohesion share in the earth pressure. The retaining wall is not calculated without it.`),
+
+  // Nachweise
+  wallSoleOutsideLayers: (p) => L(
+    `Die Fundamentunterkante (${fmt(p.depth)} m unter Gelände) liegt ausserhalb der erfassten aktiven Bodenschichten. Bitte eine ausreichend tiefe Schicht ergänzen.`,
+    `The footing underside (${fmt(p.depth)} m below ground) lies outside the recorded active soil layers. Please add a sufficiently deep layer.`),
+  wallSolePhiInvalid: (p) => L(
+    `Für das Gleiten braucht die Schicht${layer(p)} an der Fundamentunterkante einen Reibungswinkel zwischen 0° und 90°.`,
+    `For sliding, layer${layer(p)} at the footing underside needs a friction angle between 0° and 90°.`),
+  wallResultantOutsideBase: () => L(
+    'Die Resultierende liegt ausserhalb der Fundamentsohle; der Sohldruck lässt sich nicht berechnen.',
+    'The resultant lies outside the footing base; the base pressure cannot be calculated.'),
+
+  // Hinweise
+  wallAxisFallback: (p) => L(
+    `Die Kippachse ${axis(p.from)} liegt auf keiner vorhandenen Kante; gerechnet wird mit ${axis(p.to)}.`,
+    `The overturning axis ${axis(p.from)} is not on an existing edge; ${axis(p.to)} is used instead.`),
+  wallEmbedmentMismatch: (p) => L(
+    `Der Erddruck wurde mit T = ${fmt(p.value)} m gerechnet, die Stützmauer verlangt T = ${fmt(p.expected)} m (UK Fundament − H).`,
+    `The earth pressure was calculated with T = ${fmt(p.value)} m, the retaining wall needs T = ${fmt(p.expected)} m (footing underside − H).`),
+  wallBaseAboveSole: (p) => L(
+    `Die Fundamentunterkante (${fmt(p.depth)} m) liegt höher als die Sohle H = ${fmt(p.H)} m. Erddruck unter der Fundamentunterkante wirkt mit umgekehrtem Hebel.`,
+    `The footing underside (${fmt(p.depth)} m) is higher than the base level H = ${fmt(p.H)} m. Earth pressure below the footing underside acts with a reversed lever arm.`),
+  wallMinPressureGoverns: (p) => L(
+    `In Schicht${layer(p)} ist der Mindesterddruck massgebend; Kippen und Gleiten rechnen mit ihm (ohne Kohäsionsabzug).`,
+    `In layer${layer(p)} the minimum earth pressure governs; overturning and sliding use it (without cohesion deduction).`),
+  wallSettlementInputMissing: () => L(
+    'Für die Setzung braucht es Einflusstiefe und Setzungsbeiwert J_s.',
+    'The settlement needs both the influence depth and the settlement coefficient J_s.'),
+  wallSettlementValueInvalid: (p) => L(`${field(p.field)} muss grösser als 0 sein; die Setzung wird nicht gerechnet.`, `${field(p.field)} must be greater than 0; the settlement is not calculated.`),
+  wallSettlementNoME: (p) => L(
+    `Für die Setzung fehlt M_E in Schicht${layer(p)}.`,
+    `M_E is missing in layer${layer(p)} for the settlement.`),
+  wallSettlementProfileShort: (p) => L(
+    `Die Bodenschichten reichen nicht bis zur Einflusstiefe (${fmt(p.depth)} m unter Gelände); die Setzung wird nicht gerechnet.`,
+    `The soil layers do not reach the influence depth (${fmt(p.depth)} m below ground); the settlement is not calculated.`),
+};

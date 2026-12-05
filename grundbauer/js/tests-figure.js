@@ -1,0 +1,391 @@
+// Tests der Skizze (figure.js): alle Beispiele in jeder Breite, Druckansicht und Sprache, Inhalt je Modus,
+// „Eigene Lösung prüfen“ (cover) ohne Ergebnisse, Lage der Flächen und Koten, Netto-Verlauf, Extremfälle.
+// Die Beiwerte der Spundwand in diesen Tests sind frei erfundene runde Zahlen, keine Tabellenwerte.
+import { drawFigure, netSegments, levelText, COLORS } from './figure.js';
+import { EXAMPLES } from './examples.js';
+import { computeEarthPressure } from './earth-pressure.js';
+import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
+import { computeWall, wallEmbedment } from './retaining-wall.js';
+import { sanitizeModel, emptyModel, clone, activeLayers, passiveLayers } from './model.js';
+import { setLanguage, lang } from './i18n.js';
+import { fixed } from '../shared/format.js';
+
+const WIDTHS = [322, 700, 1400]; // 322 px: Skizzenbreite auf einem Handy mit 375 px
+const VIEWS = ['normal', 'overlay', 'cohesion'];
+const BAD = /NaN|undefined|Infinity|\[object/;
+const check = (ok, text) => ({ ok: Boolean(ok), text });
+const count = (text, needle) => text.split(needle).length - 1;
+const byId = (id) => EXAMPLES.find((e) => e.id === id);
+
+// Farbkennung wie in der Oberfläche: Platz in der Tabelle (aktiv, dann passiv)
+const colorOfFor = (model) => (id) => {
+  const order = [...activeLayers(model), ...passiveLayers(model)];
+  const at = order.findIndex((layer) => layer.id === id);
+  return at < 0 ? 1 : (at % 8) + 1;
+};
+
+// Rechnet ein Modell wie die Oberfläche: Erddruck (Stützmauer mit abgeleiteter Einbindetiefe), Spundwand, Stützmauer
+function solve(raw) {
+  const model = sanitizeModel(clone(raw));
+  const ep = model.mode === 'wall' ? computeEarthPressure(model, { T: wallEmbedment(model) }) : computeEarthPressure(model);
+  const extra = {
+    sheetPile: model.mode === 'sheetPile' ? computeSheetPile(model, ep) : undefined,
+    wall: model.mode === 'wall' ? computeWall(model, ep) : undefined,
+  };
+  return { model, ep, extra };
+}
+
+function draw(solved, view = {}) {
+  return drawFigure(solved.model, solved.ep, solved.extra, { width: 700, decimals: 2, pressure: 'normal', colorOf: colorOfFor(solved.model), ...view });
+}
+
+// Sichtbarer Text einer Skizze (ohne Markup)
+const textOf = (svg) => [...svg.matchAll(/<text[^>]*>(.*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, '').replace(/​/g, '')).join(' | ');
+
+// Punkte aller Vielecke mit einer Klasse: [[x, y], …]
+function polygonPoints(svg, cls) {
+  const out = [];
+  for (const m of svg.matchAll(new RegExp(`<polygon class="[^"]*\\b${cls}\\b[^"]*" points="([^"]+)"`, 'g'))) {
+    out.push(m[1].split(' ').map((pair) => pair.split(',').map(Number)));
+  }
+  return out;
+}
+
+// deutsche Wörter, die im englischen Bild nicht stehen dürfen
+const GERMAN = /[äöüÄÖÜß]|GWS|Sohle|Kippachse|Anker|Raumseite|Koten|Masse|Drücke|verkleinert|Mindest|Skizze|\berf\b|\bund\b|\bunter\b|\büber\b/;
+
+function withLanguage(code, fn) {
+  const before = lang();
+  setLanguage(code, { store: false });
+  try {
+    return fn();
+  } finally {
+    setLanguage(before, { store: false });
+  }
+}
+
+export function testGroups() {
+  const groups = [];
+  const solvedAll = EXAMPLES.map((ex) => ({ ex, solved: solve(ex.model) }));
+
+  // ---------------------------------------------------------------- alle Beispiele, Breiten, Ansichten
+  {
+    const checks = [];
+    for (const { ex, solved } of solvedAll) {
+      for (const width of WIDTHS) {
+        for (const pressure of VIEWS) {
+          let out = null;
+          let error = null;
+          try {
+            out = draw(solved, { width, pressure });
+          } catch (e) {
+            error = e;
+          }
+          if (error || !out) {
+            checks.push(check(false, `${ex.id} @${width} ${pressure}: Absturz ${error && error.stack}`));
+            continue;
+          }
+          const { svg, frame } = out;
+          const box = svg.match(/viewBox="0 0 (\d+) (\d+)"/);
+          const ok = svg.startsWith('<svg') && svg.endsWith('</svg>') && !BAD.test(svg) && !frame.failed
+            && box && Number(box[1]) === frame.width && Number(box[2]) === frame.height && frame.width === width && frame.height > 120 && frame.height < 1400
+            && count(svg, '<g') === count(svg, '</g>') && frame.results === true && frame.scale > 0;
+          checks.push(check(ok, `${ex.id} @${width} ${pressure}: gültiges SVG ${frame.width}×${frame.height}, ohne NaN/undefined, mit Ergebnissen`));
+        }
+      }
+    }
+    groups.push({ title: 'Skizze: alle Beispiele in jeder Breite und Druckansicht', checks });
+  }
+
+  // ---------------------------------------------------------------- Inhalt je Beispiel
+  {
+    const checks = [];
+    for (const { ex, solved } of solvedAll) {
+      const { model, ep } = solved;
+      const { svg, frame } = draw(solved, { width: 1000 });
+      const text = textOf(svg);
+      const act = activeLayers(model);
+      checks.push(check(text.includes('±0.00') && text.includes(levelText(model.H)), `${ex.id}: Koten ±0.00 und Sohle ${levelText(model.H)}`));
+      checks.push(check(act.every((layer) => text.includes(`γ = ${layer.gamma}`)) && act.every((layer) => svg.includes(`var(--gb-layer-${colorOfFor(model)(layer.id)},`)),
+        `${ex.id}: jede aktive Schicht mit γ beschriftet und in ihrer Farbkennung`));
+      checks.push(check(model.q > 0 ? text.includes(`q = ${model.q} kN/m²`) && svg.includes('gb-load-arrow') : !svg.includes('gb-load-arrow'), `${ex.id}: Auflast q als Lastpfeile`));
+      if (model.gws !== null) checks.push(check(text.includes(`GWS ${levelText(model.gws)}`) && svg.includes('gb-water-line') && svg.includes('gb-water-mark'), `${ex.id}: GWS mit Kotensymbol`));
+      else checks.push(check(!svg.includes('gb-water-line'), `${ex.id}: ohne Grundwasser keine Wasserlinie`));
+      const side = ep.active || ep.atRest;
+      const areas = polygonPoints(svg, 'gb-area-active');
+      checks.push(check(side && areas.length === side.parts.length, `${ex.id}: eine Druckfläche je Teilschicht (${areas.length})`));
+      const last = side.parts[side.parts.length - 1];
+      checks.push(check(text.includes(fixed(last.eBottom, 2)) && text.includes(`= ${fixed(side.E, 2)} kN/m`) && text.includes(`z = ${fixed(side.z, 2)} m`),
+        `${ex.id}: Randwert ${fixed(last.eBottom, 2)}, Resultierende ${fixed(side.E, 2)} und Lage z = ${fixed(side.z, 2)}`));
+      checks.push(check(ep.passive ? polygonPoints(svg, 'gb-area-passive').length === ep.passive.parts.length && text.includes(`= ${fixed(ep.passive.E, 2)} kN/m`) : !svg.includes('gb-area-passive'),
+        `${ex.id}: Erdwiderstand ${ep.passive ? 'als Fläche links der Achse mit Resultierender' : 'fehlt'}`));
+      checks.push(check(ep.water ? polygonPoints(svg, 'gb-area-water').length === ep.water.parts.length && text.includes(`W = ${fixed(ep.water.E, 2)}`) : !svg.includes('gb-area-water'),
+        `${ex.id}: Wasserdruck ${ep.water ? 'auf eigener Achse' : 'fehlt'}`));
+      checks.push(check(svg.includes(`gb-mode-${model.mode}`) && frame.wallX < frame.sectionRight && frame.axisX > frame.sectionRight, `${ex.id}: Modus ${model.mode}, Achse rechts vom Schnitt`));
+    }
+    // Modus-Besonderheiten
+    {
+      const rest = draw(solve(byId('ruhedruck').model)).svg;
+      checks.push(check(textOf(rest).includes('Raumseite') && !rest.includes('gb-sole') && /e<tspan[^>]*>0<\/tspan>/.test(rest), 'Ruhedruck: Raumseite ohne Boden, Fläche heisst e0'));
+      const free = draw(solve(byId('spundwand-frei').model)).svg;
+      const anch = draw(solve(byId('spundwand-anker').model)).svg;
+      checks.push(check(free.includes('gb-pile') && !free.includes('gb-anchor') && anch.includes('gb-anchor-head') && textOf(anch).includes('Anker'), 'Spundwand: Bohle, Anker nur wenn verankert'));
+      const ankerY = Number(anch.match(/class="gb-anchor gb-anchor-head" x="[-\d.]+" y="([-\d.]+)"/)[1]) + 8;
+      const frame = draw(solve(byId('spundwand-anker').model)).frame;
+      checks.push(check(Math.abs(ankerY - frame.toY(0.2 * 6)) < 0.2, 'Spundwand: Anker auf 0.2·H'));
+      checks.push(check(textOf(anch).includes('T = 4.00') && textOf(anch).includes('H = 6.00') && textOf(anch).includes('10.00'), 'Spundwand: Masskette H, T und Gesamtlänge'));
+      const wallSolved = solve(byId('stuetzmauer').model);
+      const wall = draw(wallSolved, { width: 1000 });
+      const wt = textOf(wall.svg);
+      checks.push(check(count(wall.svg, 'class="gb-concrete"') === 2 && wall.svg.includes('class="gb-axis"') && wt.includes('Kippachse'), 'Stützmauer: Wand und Fundament, Kippachse markiert'));
+      checks.push(check(count(wall.svg, 'class="gb-earth-load"') === 2 && wt.includes('0.40') && wt.includes('0.80') && wt.includes('3.20') && wt.includes('4.40'), 'Stützmauer: Erdlasten über Ferse und Sporn, Masskette b_L, b_W, b_R und b'));
+      const spr = wallSolved.extra.wall.soilPressure;
+      checks.push(check(wall.svg.includes('gb-base-pressure') && wt.includes(`σ = ${fixed(spr.sigmaMax, 2)}`) && wt.includes(`= ${fixed(wallSolved.extra.wall.bodies.total.G, 2)}`), 'Stützmauer: Sohldruck und Gewichte als Ergebnis'));
+    }
+    groups.push({ title: 'Skizze: Inhalt (Schichten, Koten, Lasten, Flächen, Bauteile)', checks });
+  }
+
+  // ---------------------------------------------------------------- Lage: nichts überdeckt ein Bauteil
+  {
+    const checks = [];
+    for (const { ex, solved } of solvedAll) {
+      for (const width of WIDTHS) {
+        for (const pressure of VIEWS) {
+          const { svg, frame } = draw(solved, { width, pressure });
+          const areas = polygonPoints(svg, 'gb-area');
+          const concrete = [...polygonPoints(svg, 'gb-concrete'), ...polygonPoints(svg, 'gb-pile')];
+          const maxY = Math.max(...concrete.flat().map((p) => p[1]));
+          const maxX = Math.max(...concrete.flat().map((p) => p[0]));
+          const clear = areas.length > 0 && areas.every((poly) => poly.every((p) => (frame.stacked ? p[1] > maxY + 10 : p[0] > maxX + 4 && p[0] >= frame.sectionRight)));
+          const inside = areas.every((poly) => poly.every((p) => p[0] >= 0 && p[0] <= frame.width && p[1] >= 0 && p[1] <= frame.height));
+          const levels = [...svg.matchAll(/class="gb-t gb-level-text" x="([-\d.]+)"/g)].map((m) => Number(m[1]));
+          const minX = Math.min(...concrete.flat().map((p) => p[0]));
+          checks.push(check(clear && inside && levels.length >= 2 && levels.every((x) => x > 0 && x < minX),
+            `${ex.id} @${width} ${pressure}: Druckflächen ${frame.stacked ? 'unter' : 'rechts neben'} dem Schnitt, Koten im Korridor links der Wand`));
+        }
+      }
+    }
+    const texts = [];
+    for (const { solved } of solvedAll) {
+      for (const width of WIDTHS) {
+        const { svg, frame } = draw(solved, { width });
+        for (const m of svg.matchAll(/<text[^>]* x="([-\d.]+)" y="([-\d.]+)"[^>]*text-anchor="(\w+)"/g)) {
+          if (Number(m[1]) < -1 || Number(m[1]) > frame.width + 1 || Number(m[2]) < 0 || Number(m[2]) > frame.height) texts.push(`${width}: ${m[0]}`);
+        }
+      }
+    }
+    checks.push(check(texts.length === 0, `Kein Text ausserhalb des Bildes${texts.length ? `: ${texts[0]}` : ''}`));
+    const wide = draw(solve(byId('stuetzmauer').model), { width: 1000 }).frame;
+    const phone = draw(solve(byId('stuetzmauer').model), { width: 322 }).frame;
+    checks.push(check(!wide.stacked && phone.stacked && phone.scale > 25, `Stützmauer auf dem Handy: Druckflächen unter dem Schnitt, Mauer bleibt lesbar (${fixed(phone.scale, 1)} px/m)`));
+    groups.push({ title: 'Skizze: Flächen überdecken keine Bauteile, Koten im Korridor', checks });
+  }
+
+  // ---------------------------------------------------------------- Druckansichten
+  {
+    const checks = [];
+    const koh = solve(byId('kohaesion-gws').model);
+    const normal = draw(koh, { pressure: 'normal' }).svg;
+    const integrated = draw(koh, { pressure: 'cohesion' }).svg;
+    const overlay = draw(koh, { pressure: 'overlay' }).svg;
+    const p2 = koh.ep.active.parts[1];
+    checks.push(check(count(normal, 'gb-area-cohesion') === 2 && count(textOf(normal), `σc = ${fixed(p2.sigmaC, 2)}`) === 1 && textOf(normal).includes(fixed(p2.eTop, 2)),
+      'normal: Brutto-Fläche, Kohäsion als schraffierter Streifen (einmal beschriftet)'));
+    checks.push(check(!integrated.includes('gb-area-cohesion') && textOf(integrated).includes(fixed(p2.pTop, 2)) && !textOf(integrated).includes(fixed(p2.eTop, 2)),
+      `Kohäsion integriert: Netto-Randwert ${fixed(p2.pTop, 2)} statt brutto ${fixed(p2.eTop, 2)}`));
+    checks.push(check(overlay.includes('gb-area-net') && !overlay.includes('gb-area-water') && normal.includes('gb-area-water') && !normal.includes('gb-area-net'),
+      'überlagert: eine Netto-Fläche, Wasser nicht mehr getrennt'));
+    const lastA = koh.ep.active.parts[koh.ep.active.parts.length - 1];
+    const lastW = koh.ep.water.parts[koh.ep.water.parts.length - 1];
+    checks.push(check(textOf(overlay).includes(fixed(lastA.pBottom + lastW.eBottom, 2)), `überlagert: unterster Randwert = Erddruck + Wasser = ${fixed(lastA.pBottom + lastW.eBottom, 2)}`));
+    const start = draw(solve(byId('start').model), { pressure: 'normal' }).svg;
+    checks.push(check(start.includes('gb-min-line') && textOf(draw(solve(byId('start').model), { pressure: 'cohesion', width: 1200 }).svg).includes('Mindesterddruck'),
+      'Mindesterddruck: normal als gestrichelte Linie, integriert als Fläche mit Namen'));
+
+    // Netto-Verlauf rechnerisch
+    const pas = solve(byId('passiv').model);
+    const segs = netSegments(pas.ep.active, pas.ep.passive, pas.ep.water);
+    const area = segs.reduce((sum, s) => sum + ((s.v0 + s.v1) / 2) * (s.z1 - s.z0), 0);
+    checks.push(check(Math.abs(area - (pas.ep.active.E - pas.ep.passive.E)) < 1e-6, `Netto-Fläche = E_ah − E_ph = ${fixed(area, 3)} kN/m`));
+    checks.push(check(segs.every((s) => s.z1 > s.z0 && s.v0 * s.v1 >= -1e-9) && segs.some((s) => s.v1 < -1) && segs.some((s) => s.v0 > 1), 'Netto-Verlauf: jedes Stück mit einem Vorzeichen, Nulldurchgang als Teilung'));
+    const lastSeg = segs[segs.length - 1];
+    const ap = pas.ep.active.parts[pas.ep.active.parts.length - 1];
+    const pp = pas.ep.passive.parts[pas.ep.passive.parts.length - 1];
+    checks.push(check(Math.abs(lastSeg.v1 - (ap.pBottom - pp.pBottom)) < 1e-9, `Netto am Wandfuss = ${fixed(lastSeg.v1, 2)} kN/m²`));
+    const segsW = netSegments(koh.ep.active, null, koh.ep.water);
+    const areaW = segsW.reduce((sum, s) => sum + ((s.v0 + s.v1) / 2) * (s.z1 - s.z0), 0);
+    checks.push(check(Math.abs(areaW - (koh.ep.active.E + koh.ep.water.E)) < 1e-6, `Netto-Fläche mit Wasser = E_ah + W = ${fixed(areaW, 3)} kN/m`));
+    checks.push(check(netSegments(null, null, null).length === 0, 'Netto-Verlauf ohne Eingaben ist leer'));
+    const ov = draw(pas, { pressure: 'overlay' });
+    const pos = polygonPoints(ov.svg, 'gb-area-active');
+    const neg = polygonPoints(ov.svg, 'gb-area-passive');
+    checks.push(check(pos.length > 0 && neg.length > 0 && pos.every((poly) => poly.every((p) => p[0] >= ov.frame.axisX - 0.1)) && neg.every((poly) => poly.every((p) => p[0] <= ov.frame.axisX + 0.1)),
+      'überlagert: Belastung rechts der Achse, Überschuss des Erdwiderstands links'));
+    checks.push(check(draw(pas, { pressure: 'unbekannt' }).svg.includes('gb-view-normal'), 'Unbekannte Druckansicht gilt als normal'));
+    groups.push({ title: 'Skizze: Druckansichten normal, überlagert, Kohäsion integriert', checks });
+  }
+
+  // ---------------------------------------------------------------- Eigene Lösung prüfen: keine Ergebnisse
+  {
+    const checks = [];
+    for (const { ex, solved } of solvedAll) {
+      const { model, ep, extra } = solved;
+      for (const pressure of VIEWS) {
+        const { svg, frame } = draw(solved, { cover: true, pressure, width: 1000 });
+        const text = textOf(svg);
+        const side = ep.active || ep.atRest;
+        const numbers = [side.E, side.z, side.parts[0].eBottom, ep.passive && ep.passive.E, ep.water && ep.water.E,
+          extra.wall && extra.wall.soilPressure && extra.wall.soilPressure.sigmaMax, extra.wall && extra.wall.bodies && extra.wall.bodies.total.G]
+          .filter((v) => Number.isFinite(v)).map((v) => fixed(v, 2));
+        const leaked = numbers.filter((n) => text.includes(n) && !text.includes(`${n} m`) && ![levelText(model.H).slice(1), fixed(model.H, 2), fixed(model.T, 2)].includes(n));
+        checks.push(check(!svg.includes('gb-res') && !svg.includes('gb-area') && !svg.includes('gb-results') && frame.results === false && leaked.length === 0 && svg.includes('gb-cover'),
+          `${ex.id} ${pressure}: abgedeckt ohne Druckflächen, Kräfte und Hebel${leaked.length ? ` (sichtbar: ${leaked.join(', ')})` : ''}`));
+        checks.push(check(text.includes('±0.00') && text.includes(`γ = ${activeLayers(model)[0].gamma}`) && (model.q > 0 ? text.includes(`q = ${model.q}`) : true) && !BAD.test(svg),
+          `${ex.id} ${pressure}: abgedeckt bleiben Koten, Schichten und Lasten`));
+      }
+    }
+    // Spundwand mit Beiwerten: Länge und Ankerkraft sind Ergebnisse
+    const raw = clone(byId('spundwand-anker').model);
+    Object.assign(raw.sheetPile, { coefAlpha: 2, coefBeta: 1, coefDelta: 0.5 });
+    raw.sheetPile.coefFor = coefSituationKey(sanitizeModel(raw));
+    const sheet = solve(raw);
+    const open = draw(sheet, { width: 1000 });
+    const shut = draw(sheet, { width: 1000, cover: true });
+    const sp = sheet.extra.sheetPile;
+    checks.push(check(Number.isFinite(sp.length) && Number.isFinite(sp.A) && open.svg.includes('gb-sheet-result') && textOf(open.svg).includes(`L = ${fixed(sp.length, 2)} m`) && textOf(open.svg).includes(`A = ${fixed(sp.A, 2)} kN/m`),
+      `Spundwand mit Beiwerten: Länge L = ${fixed(sp.length, 2)} m als Masskette, Ankerkraft A = ${fixed(sp.A, 2)} kN/m`));
+    checks.push(check(open.frame.toY(sp.H + sp.Tgov) < open.frame.height - 20 && open.svg.includes('gb-foot-required'), 'Spundwand: die Skizze reicht bis zur massgebenden Tiefe'));
+    checks.push(check(!shut.svg.includes('gb-sheet-result') && !textOf(shut.svg).includes(fixed(sp.A, 2)) && textOf(shut.svg).includes('Anker') && !shut.svg.includes('gb-res'),
+      'Spundwand abgedeckt: ohne Länge und Ankerkraft, Anker bleibt als Angabe'));
+    groups.push({ title: 'Skizze: „Eigene Lösung prüfen“ zeigt nur die Angaben', checks });
+  }
+
+  // ---------------------------------------------------------------- Sprache
+  {
+    const checks = [];
+    const collect = () => solvedAll.flatMap(({ solved }) => VIEWS.flatMap((pressure) => [322, 1000].map((width) => textOf(draw(solved, { width, pressure }).svg)))).join(' | ');
+    const de = withLanguage('de', collect);
+    const en = withLanguage('en', collect);
+    const found = [...new Set([...en.matchAll(new RegExp(GERMAN.source, 'g'))].map((m) => m[0]))];
+    checks.push(check(found.length === 0, `Englisch ohne deutsche Wörter${found.length ? `: ${found.join(', ')}` : ''}`));
+    checks.push(check(['GWS', 'Kippachse', 'Anker', 'Raumseite', 'Koten', 'verkleinert'].every((word) => de.includes(word)), 'Deutsch: GWS, Kippachse, Anker, Raumseite, Koten'));
+    checks.push(check(['GWL', 'axis of overturning', 'anchor', 'room side', 'levels', 'reduced scale'].every((word) => en.includes(word)), 'Englisch: GWL, axis of overturning, anchor, room side, levels'));
+    const cover = withLanguage('en', () => solvedAll.map(({ solved }) => textOf(draw(solved, { cover: true }).svg)).join(' | '));
+    checks.push(check(!GERMAN.test(cover), 'Englisch abgedeckt ohne deutsche Wörter'));
+    const out = withLanguage('en', () => drawFigure(null, null, null, null));
+    checks.push(check(lang() === 'de' || lang() === 'en', 'Sprache nach dem Test wiederhergestellt'));
+    checks.push(check(out.svg.startsWith('<svg') && !GERMAN.test(textOf(out.svg)), 'Englisch ohne Modell: gültiges Bild'));
+    groups.push({ title: 'Skizze: Deutsch und Englisch', checks });
+  }
+
+  // ---------------------------------------------------------------- Extremfälle
+  {
+    const checks = [];
+    const sound = (name, model, { ep, extra, view = {}, solved = true, expect = null } = {}) => {
+      for (const width of [322, 900]) {
+        for (const pressure of VIEWS) {
+          let out = null;
+          let error = null;
+          try {
+            if (solved) out = draw(solve(model), { width, pressure, ...view });
+            else out = drawFigure(model, ep, extra, { width, pressure, decimals: 2, ...view });
+          } catch (e) {
+            error = e;
+          }
+          const ok = !error && out && typeof out.svg === 'string' && out.svg.startsWith('<svg') && out.svg.endsWith('</svg>') && !BAD.test(out.svg) && !out.frame.failed
+            && out.frame.width > 0 && out.frame.height > 0 && (!expect || expect(out));
+          checks.push(check(ok, `${name} @${width} ${pressure}${error ? `: ${error.stack}` : out && out.frame.failed ? `: ${out.frame.error && out.frame.error.stack}` : ''}`));
+        }
+      }
+    };
+    const base = (id, changes = {}, edit = null) => {
+      const model = clone(byId(id).model);
+      Object.assign(model, changes);
+      if (edit) edit(model);
+      return model;
+    };
+    sound('Einbindung ohne passive Schicht', base('passiv', {}, (m) => { m.layers = m.layers.filter((l) => l.side !== 'passive'); }));
+    sound('Passiv aus dem aktiven Profil', base('passiv', { passiveFromActive: true }, (m) => { m.layers = m.layers.filter((l) => l.side !== 'passive'); }));
+    sound('GWS über dem Gelände', base('kohaesion-gws', { gws: -1 }));
+    sound('GWS auf dem Gelände', base('kohaesion-gws', { gws: 0 }), { expect: (out) => out.svg.includes('gb-water-line') });
+    sound('GWS unter der Sohle', base('passiv', { gws: 6 }), { expect: (out) => out.svg.includes('gb-water-line') });
+    sound('GWS unter der Wand', base('passiv', { gws: 40 }), { expect: (out) => !out.svg.includes('gb-water-line') && textOf(out.svg).includes('GWS −40.00') });
+    sound('Kohäsion mit Druckbeginn t0', base('kohaesion-gws', { gws: null, minPressure: false }, (m) => { m.layers[0].c = 25; m.layers[1].c = 40; }));
+    sound('Kohäsion passiv', base('passiv', {}, (m) => { m.layers[2].c = 15; }), { expect: (out) => out.frame.results !== true || !out.svg.includes('gb-view-normal') || out.svg.includes('gb-area-cohesion') });
+    sound('Leere Eingabe', emptyModel(), { expect: (out) => out.frame.results === false });
+    sound('Eine sehr dünne und eine sehr dicke Schicht', base('start', { H: 40 }, (m) => { m.layers[0].h = 0.05; m.layers[1].h = 60; }));
+    sound('30 Schichten', base('start', { H: 15 }, (m) => { m.layers = Array.from({ length: 30 }, (_, id) => ({ id, side: 'active', h: 0.5, gamma: 18 + (id % 5), phi: 25 + (id % 4) * 2.5, c: id % 3 ? 0 : 5, ME: null })); }));
+    sound('Wand- und Geländeneigung positiv', base('start', { alpha: 15, beta: 20 }), { expect: (out) => textOf(out.svg).includes('α = 15°') && textOf(out.svg).includes('β = 20°') });
+    sound('Wand- und Geländeneigung negativ', base('passiv', { alpha: -15, beta: -15, alphaP: -10, betaP: -20 }));
+    sound('Steile Neigungen', base('start', { alpha: 45, beta: 45 }));
+    sound('Auflast an der Sohle', base('passiv', { pSole: 20 }), { expect: (out) => out.svg.includes('gb-load-sole') && textOf(out.svg).includes('p = 20') });
+    sound('Ohne Auflast', base('passiv', { q: 0 }));
+    sound('Spundwand mit Kopfüberstand', base('spundwand-frei', {}, (m) => { m.sheetPile.u = 0.6; }), { expect: (out) => textOf(out.svg).includes('+0.60') });
+    sound('Spundwand mit Beiwerten', base('spundwand-frei', {}, (m) => { Object.assign(m.sheetPile, { coefAlpha: 2, coefBeta: 1 }); }));
+    sound('Spundwand: massgebende Tiefe weit unter der Eingabe', base('spundwand-frei', { T: 0.2 }, (m) => { Object.assign(m.sheetPile, { coefAlpha: 9, coefBeta: 1 }); }));
+    sound('Stützmauer mit Grundwasser', base('stuetzmauer', { gws: 2 }));
+    sound('Stützmauer mit Wandneigung und Geländekeil', base('stuetzmauer', { alpha: 8, beta: 15 }, (m) => { m.wall.terrainWedge = true; m.wall.crown = 30; }));
+    for (const axis of ['wallL', 'wallR', 'heelR']) sound(`Stützmauer Kippachse ${axis}`, base('stuetzmauer', {}, (m) => { m.wall.axis = axis; }), { expect: (out) => out.svg.includes('class="gb-axis"') });
+    sound('Stützmauer ohne Sporn und Ferse', base('stuetzmauer', {}, (m) => { m.wall.bL = 0; m.wall.bR = 0; }));
+    sound('Stützmauer mit ungültigen Massen', base('stuetzmauer', {}, (m) => { m.wall.bW = 0; m.wall.hW = -5; }));
+    sound('Stützmauer abgedeckt', base('stuetzmauer'), { view: { cover: true } });
+    sound('Druckansicht für den Ausdruck', base('passiv'), { view: { print: true }, expect: (out) => /class="figure gb-sketch[^"]* print/.test(out.svg) });
+    for (const decimals of [0, 1, 3, 4]) sound(`${decimals} Dezimalen`, base('kohaesion-gws'), { view: { decimals } });
+
+    // ohne Ergebnisse, mit halben Ergebnissen, mit Unsinn
+    const pas = solve(byId('passiv').model);
+    const wallSolved = solve(byId('stuetzmauer').model);
+    const sheetSolved = solve(byId('spundwand-anker').model);
+    sound('Ohne Erddruck-Ergebnis', pas.model, { solved: false, ep: undefined, extra: undefined, expect: (out) => out.frame.results === false && textOf(out.svg).includes('±0.00') });
+    sound('Erddruck null, extra leer', pas.model, { solved: false, ep: null, extra: {} });
+    sound('Erddruck mit Fehlern ohne Seiten', pas.model, { solved: false, ep: { ok: false, errors: [{ code: 'x' }], active: null, passive: null, water: null }, extra: {} });
+    sound('Erddruck mit kaputten Teilschichten', pas.model, { solved: false, ep: { active: { kind: 'active', parts: [{ top: 0, bottom: 2 }, null, { top: 1, bottom: 1, eTop: 1, eBottom: 2 }], E: NaN, z: null }, passive: { parts: 'x' }, water: { parts: [] } }, extra: {} });
+    sound('Stützmauer ohne extra', wallSolved.model, { solved: false, ep: wallSolved.ep, extra: undefined, expect: (out) => !out.svg.includes('class="gb-axis"') });
+    sound('Stützmauer mit Fehlerergebnis', wallSolved.model, { solved: false, ep: wallSolved.ep, extra: { wall: { ok: false, errors: [{ code: 'wallNoGeometry' }], geometry: null } } });
+    sound('Stützmauer nur mit Geometrie', wallSolved.model, { solved: false, ep: null, extra: { wall: { geometry: wallSolved.extra.wall.geometry } }, expect: (out) => count(out.svg, 'class="gb-concrete"') === 2 });
+    sound('Stützmauer mit halber Geometrie', wallSolved.model, { solved: false, ep: wallSolved.ep, extra: { wall: { geometry: { b: 4, D: 5, footing: [{ x: 0, y: 0 }], wall: null } } } });
+    sound('Spundwand ohne extra', sheetSolved.model, { solved: false, ep: sheetSolved.ep, extra: undefined, expect: (out) => out.svg.includes('gb-anchor') });
+    sound('Spundwand mit unendlicher Tiefe', sheetSolved.model, { solved: false, ep: sheetSolved.ep, extra: { sheetPile: { Tgov: Infinity, length: Infinity, A: NaN, anchorDepth: null } } });
+    sound('Modell null', null, { solved: false, ep: null, extra: null });
+    sound('Modell mit Unsinn', { mode: 'x', H: 'a', q: -5, gws: 'tief', alpha: NaN, beta: Infinity, T: -3, layers: [null, 5, { h: -1 }, { h: 2, gamma: 'x', phi: null, c: NaN, id: 'a', side: 7 }], sheetPile: 3, wall: null, view: 1 }, { solved: false, ep: 'x', extra: 5 });
+    sound('Modell ohne Schichten', { mode: 'sheetPile', H: 4, T: 2, layers: [], sheetPile: { anchored: true } }, { solved: false, ep: null, extra: null });
+
+    // Ansicht fehlt, Breite ausserhalb
+    let out = null;
+    let error = null;
+    try {
+      out = drawFigure(pas.model, pas.ep, pas.extra);
+    } catch (e) {
+      error = e;
+    }
+    checks.push(check(!error && out && out.svg.startsWith('<svg') && out.frame.width === 700 && !BAD.test(out.svg), 'Ohne Ansicht: Standardbreite 700'));
+    const tiny = drawFigure(pas.model, pas.ep, pas.extra, { width: 10 });
+    const huge = drawFigure(pas.model, pas.ep, pas.extra, { width: 99999, colorOf: () => 99 });
+    checks.push(check(tiny.frame.width === 240 && huge.frame.width === 2400 && !BAD.test(tiny.svg + huge.svg) && !tiny.frame.failed && !huge.frame.failed && huge.svg.includes('--gb-layer-8'), 'Breite und Farbkennung werden begrenzt'));
+    const broken = drawFigure(pas.model, pas.ep, pas.extra, { width: 700, colorOf: () => { throw new Error('kaputt'); } });
+    checks.push(check(broken.frame.failed === true && broken.svg.startsWith('<svg') && broken.svg.endsWith('</svg>') && !BAD.test(broken.svg), 'Fehler beim Zeichnen: Notbild statt Ausnahme'));
+    groups.push({ title: 'Skizze: Extremfälle werfen nicht', checks });
+  }
+
+  // ---------------------------------------------------------------- Farben, Abbildung
+  {
+    const checks = [];
+    const pas = solve(byId('passiv').model);
+    const { svg, frame } = draw(pas, { width: 900 });
+    checks.push(check([COLORS.active, COLORS.passive, COLORS.load, COLORS.layerLine, COLORS.concrete].every((color) => svg.includes(`"${color}"`)), 'Helle Farben stehen als Attribut am Element (Bild ohne CSS)'));
+    checks.push(check(!/style="[^"]*(?:#1f2933|#d0312d)/.test(svg) && count(svg, 'var(--gb-layer-') >= 3, 'Schichtfarben über die Variablen --gb-layer-N'));
+    checks.push(check(!draw(pas).svg.includes(' print') && draw(pas, { print: true }).svg.includes(' print'), 'Klasse print nur für den Ausdruck'));
+    checks.push(check(Math.abs(frame.toY(pas.model.H) - frame.toY(0) - pas.model.H * frame.scale) < 1e-9 && frame.toY(1) > frame.toY(0), 'Abbildung: Tiefe z nach unten im Massstab'));
+    checks.push(check(frame.levels.includes(0) && frame.levels.includes(5) && frame.levels.includes(7.5) && frame.levels.includes(3), 'Koten: ±0.00, Schichtgrenze, Sohle und Wandfuss'));
+    const close = clone(byId('passiv').model);
+    close.layers[0].h = 4.95; // Schichtgrenze 5 cm über der Sohle
+    const near = draw(solve(close), { width: 900 });
+    const xs = [...near.svg.matchAll(/class="gb-t gb-level-text" x="([-\d.]+)" y="([-\d.]+)"/g)].map((m) => [Number(m[1]), Number(m[2])]);
+    const sameLane = xs.some((a, i) => xs.some((b, j) => j > i && Math.abs(a[0] - b[0]) < 1 && Math.abs(a[1] - b[1]) < 12));
+    checks.push(check(near.frame.lanes === 2 && !sameLane && xs.length === 4, 'Koten auf fast gleicher Höhe staffeln in eine zweite Spur, die Höhe bleibt exakt'));
+    checks.push(check(levelText(0) === '±0.00' && levelText(5) === '−5.00' && levelText(-0.5) === '+0.50' && levelText(NaN) === '–', 'Kotentext: ±0.00, −5.00, +0.50'));
+    groups.push({ title: 'Skizze: Farben, Abbildung, Koten', checks });
+  }
+
+  return groups;
+}

@@ -1,0 +1,379 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Grundbauer – Erddruck, Spundwand und Stützmauer mit Lösungsweg</title>
+<meta name="description" content="Grundbau im Browser: Erddruck aktiv und passiv, Ruhedruck, Spundwand mit hydraulischem Grundbruch und Stützmauer (Kippen, Gleiten, Sohldruck, Setzung) – mit Lösungsweg Schritt für Schritt.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="author" content="Jeremy Meile">
+<!-- Link-Vorschau (WhatsApp, Teams, Mail, soziale Netzwerke) -->
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Grundbauer">
+<meta property="og:title" content="Grundbauer – Erddruck, Spundwand und Stützmauer mit Lösungsweg">
+<meta property="og:description" content="Erddruck, Ruhedruck, Spundwand und Stützmauer mit Lösungsweg Schritt für Schritt – direkt im Browser.">
+<meta property="og:url" content="https://oroxzy.github.io/grundbauer/">
+<meta property="og:image" content="https://oroxzy.github.io/grundbauer/og-image.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:locale" content="de_CH">
+<meta name="twitter:card" content="summary_large_image">
+<!-- als App installierbar und offline nutzbar (manifest.webmanifest, sw.js) -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#7a6010">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<script>
+  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel
+  (function () {
+    try {
+      var choice = localStorage.getItem('grundbauer-web-theme') || 'auto';
+      var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    } catch (e) { /* ohne Speicher: hell */ }
+    // Schriftgrösse und Stufe des Lösungswegs (gemeinsam mit den anderen Apps, shared/ui-prefs.js)
+    try {
+      var zoom = parseFloat(localStorage.getItem('baustatik-web-zoom'));
+      if (zoom >= 0.9 && zoom <= 1.5 && zoom !== 1) document.documentElement.style.zoom = String(zoom);
+      var mode = localStorage.getItem('baustatik-web-solution-mode');
+      document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
+    } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
+    // Sprache (js/i18n.js): gespeicherte Wahl, sonst die des Browsers
+    try {
+      var lang = localStorage.getItem('grundbauer-web-language');
+      if (lang !== 'de' && lang !== 'en') lang = /^de\b/i.test(navigator.language || '') ? 'de' : 'en';
+      document.documentElement.setAttribute('lang', lang);
+    } catch (e) { /* ohne Speicher: Deutsch */ }
+    // Breitbild und Grenze zwischen Skizze und Ergebnissen (js/app.js initWide): vor dem ersten Zeichnen, kein Springen
+    try {
+      if (localStorage.getItem('grundbauer-web-wide') === '1') document.documentElement.classList.add('wide');
+      var split = parseFloat(localStorage.getItem('grundbauer-web-wide-split'));
+      if (split >= 0.25 && split <= 0.75) {
+        document.documentElement.style.setProperty('--gb-sketch-fr', (split * 100).toFixed(1) + 'fr');
+        document.documentElement.style.setProperty('--gb-result-fr', ((1 - split) * 100).toFixed(1) + 'fr');
+      }
+    } catch (e) { /* ohne Speicher: wie gewohnt */ }
+  })();
+</script>
+<link rel="stylesheet" href="vendor/katex/katex.min.css">
+<link rel="stylesheet" href="shared/app.css?v=202612051930">
+<link rel="stylesheet" href="css/grundbauer.css?v=202612051930">
+<link rel="stylesheet" href="css/figure.css?v=202612051930">
+<link rel="stylesheet" href="css/solution.css?v=202612051930">
+<script defer src="vendor/katex/katex.min.js"></script>
+<!-- version:start (tools/stamp-web-version.mjs) -->
+<script type="importmap">
+{
+  "imports": {
+    "./js/app.js": "./js/app.js?v=202612051930",
+    "./js/earth-pressure.js": "./js/earth-pressure.js?v=202612051930",
+    "./js/erdinator-file.js": "./js/erdinator-file.js?v=202612051930",
+    "./js/examples.js": "./js/examples.js?v=202612051930",
+    "./js/figure.js": "./js/figure.js?v=202612051930",
+    "./js/i18n.js": "./js/i18n.js?v=202612051930",
+    "./js/messages-earth.js": "./js/messages-earth.js?v=202612051930",
+    "./js/messages-sheet.js": "./js/messages-sheet.js?v=202612051930",
+    "./js/messages-wall.js": "./js/messages-wall.js?v=202612051930",
+    "./js/messages.js": "./js/messages.js?v=202612051930",
+    "./js/model.js": "./js/model.js?v=202612051930",
+    "./js/profiles.js": "./js/profiles.js?v=202612051930",
+    "./js/retaining-wall.js": "./js/retaining-wall.js?v=202612051930",
+    "./js/self-check.js": "./js/self-check.js?v=202612051930",
+    "./js/sheet-pile.js": "./js/sheet-pile.js?v=202612051930",
+    "./js/solution-sheet.js": "./js/solution-sheet.js?v=202612051930",
+    "./js/solution-wall.js": "./js/solution-wall.js?v=202612051930",
+    "./js/solution.js": "./js/solution.js?v=202612051930",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612051930",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612051930",
+    "./shared/flash.js": "./shared/flash.js?v=202612051930",
+    "./shared/format.js": "./shared/format.js?v=202612051930",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612051930",
+    "./shared/sources.js": "./shared/sources.js?v=202612051930",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612051930",
+    "./shared/steps.js": "./shared/steps.js?v=202612051930",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051930"
+  }
+}
+</script>
+<link rel="modulepreload" href="./js/earth-pressure.js?v=202612051930">
+<link rel="modulepreload" href="./js/erdinator-file.js?v=202612051930">
+<link rel="modulepreload" href="./js/examples.js?v=202612051930">
+<link rel="modulepreload" href="./js/figure.js?v=202612051930">
+<link rel="modulepreload" href="./js/i18n.js?v=202612051930">
+<link rel="modulepreload" href="./js/messages-earth.js?v=202612051930">
+<link rel="modulepreload" href="./js/messages-sheet.js?v=202612051930">
+<link rel="modulepreload" href="./js/messages-wall.js?v=202612051930">
+<link rel="modulepreload" href="./js/messages.js?v=202612051930">
+<link rel="modulepreload" href="./js/model.js?v=202612051930">
+<link rel="modulepreload" href="./js/profiles.js?v=202612051930">
+<link rel="modulepreload" href="./js/retaining-wall.js?v=202612051930">
+<link rel="modulepreload" href="./js/self-check.js?v=202612051930">
+<link rel="modulepreload" href="./js/sheet-pile.js?v=202612051930">
+<link rel="modulepreload" href="./js/solution-sheet.js?v=202612051930">
+<link rel="modulepreload" href="./js/solution-wall.js?v=202612051930">
+<link rel="modulepreload" href="./js/solution.js?v=202612051930">
+<link rel="modulepreload" href="./shared/dimension.js?v=202612051930">
+<link rel="modulepreload" href="./shared/export-image.js?v=202612051930">
+<link rel="modulepreload" href="./shared/flash.js?v=202612051930">
+<link rel="modulepreload" href="./shared/format.js?v=202612051930">
+<link rel="modulepreload" href="./shared/i18n.js?v=202612051930">
+<link rel="modulepreload" href="./shared/sources.js?v=202612051930">
+<link rel="modulepreload" href="./shared/step-list.js?v=202612051930">
+<link rel="modulepreload" href="./shared/steps.js?v=202612051930">
+<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612051930">
+<!-- version:end -->
+<script type="module" src="js/app.js?v=202612051930"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img class="logo" src="favicon.svg" alt="" width="45" height="36">
+    <div>
+      <h1>Grund<span>bauer</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools" data-l10n="homeLink" data-l10n-title="homeLinkTip">← Alle Tools</a> · </span><span data-l10n="subtitle">Erddruck, Spundwand, Stützmauer</span><span class="gb-credit-sep"> · </span><span class="credit">© 2026 Jeremy Meile</span></p>
+    </div>
+  </div>
+  <nav class="actions">
+    <label class="example-picker"><span data-l10n="example">Beispiel</span><select id="exampleSelect"></select></label>
+    <label class="example-picker recent-picker" id="recentPicker" hidden title="Zuletzt bearbeitete Aufgaben (im Browser gespeichert)" data-l10n-title="recentTip"><span data-l10n="recent">Zuletzt</span><select id="recentSelect"></select></label>
+    <button type="button" id="menuButton" class="gb-menu-button" aria-expanded="false" aria-controls="newButton shareButton saveMenu openButton printButton languageSelect themeButton" title="Neu, Link, Speichern, Öffnen, Drucken, Sprache, Farbschema" data-l10n-title="menuTip"><span aria-hidden="true">☰</span> <span data-l10n="menu">Menü</span></button>
+    <button type="button" id="newButton" class="gb-menu-item" data-l10n="new" title="Leere Aufgabe beginnen" data-l10n-title="newTip">Neu</button>
+    <span class="history-buttons"><button type="button" id="undoButton" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" data-l10n-title="undoTip" data-l10n-aria="undo" disabled>↶</button><button type="button" id="redoButton" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" data-l10n-title="redoTip" data-l10n-aria="redo" disabled>↷</button></span>
+    <button type="button" id="shareButton" class="gb-menu-item" title="Link mit der ganzen Aufgabe in die Zwischenablage kopieren" data-l10n-title="shareTip"><span class="gb-share-long" data-l10n="share">Link kopieren</span><span class="gb-share-short" data-l10n="shareShort">Link</span></button>
+    <!-- Speichern: kleines Menü (.json oder .erdinator für die Desktop-App) -->
+    <details class="view-menu gb-save-menu gb-menu-item" id="saveMenu">
+      <summary id="saveButton" title="Aufgabe als Datei speichern: .json (mit allen Angaben) oder .erdinator (für die Desktop-App Erdinator)" data-l10n-title="saveTip"><span data-l10n="save">Speichern</span></summary>
+      <div class="view-menu-panel">
+        <button type="button" data-save="json" data-l10n="saveJson">.json – mit allen Angaben von Grundbauer</button>
+        <button type="button" data-save="erdinator" id="saveErdinator" data-l10n="saveErdinator" hidden>.erdinator – für die Desktop-App Erdinator</button>
+      </div>
+    </details>
+    <button type="button" id="openButton" class="gb-menu-item" data-l10n="open" title="Gespeicherte Aufgabe öffnen (.json oder .erdinator)" data-l10n-title="openTip">Öffnen</button>
+    <input type="file" id="fileInput" accept=".json,.erdinator,application/json" hidden>
+    <button type="button" id="printButton" class="gb-menu-item"><span data-l10n="print">Drucken</span><span class="gb-print-pdf"> / PDF</span></button>
+    <!-- Breitbild (app.js initWide): nur ab 1400 px Breite sichtbar; Titel je nach Zustand setzt applyWide -->
+    <button type="button" id="wideButton" class="gb-wide-button" aria-pressed="false" aria-label="Breitbild" data-l10n-aria="wide" title="Breitbild"><span class="gb-wide-icon" aria-hidden="true">▥</span><span class="gb-wide-label" data-l10n="wide">Breitbild</span></button>
+    <span id="zoomControl"></span>
+    <label class="lang-picker gb-menu-item" title="Sprache der Oberfläche und des Lösungswegs" data-l10n-title="languageTip"><span class="visually-hidden" data-l10n="language">Sprache</span><select id="languageSelect" aria-label="Sprache" data-l10n-aria="language">
+      <option value="" data-l10n="langSystem">System</option><option value="de">Deutsch</option><option value="en">English</option>
+    </select></label>
+    <button type="button" id="themeButton" class="theme-button gb-menu-item" title="Farbschema: automatisch, hell oder dunkel" data-l10n-title="themeTip" aria-label="Farbschema: Auto"><span aria-hidden="true">◐</span><span class="gb-theme-word"> Auto</span></button>
+  </nav>
+</header>
+<!-- Handy und Tablet: Sprungleiste zu den Abschnitten (shared/ui-prefs.js initJumpBar, CSS .jump-bar) -->
+<nav class="jump-bar" aria-label="Springen zu" data-l10n-aria="jumpTo">
+  <button type="button" data-jump=".inputs" data-l10n="jumpInputs">Eingabe</button>
+  <button type="button" data-jump="#figureCard" data-l10n="jumpFigure">Skizze</button>
+  <button type="button" data-jump="#epCard" data-l10n="jumpEarth">Erddruck</button>
+  <button type="button" data-jump="#sheetCard" data-l10n="jumpSheet">Spundwand</button>
+  <button type="button" data-jump="#wallCard" data-l10n="jumpWall">Stützmauer</button>
+  <button type="button" data-jump="#solutionCard" data-l10n="jumpSolution">Lösung</button>
+</nav>
+
+<!-- Kopfzeile nur im Ausdruck / PDF -->
+<div class="print-head" aria-hidden="true">
+  <div><span data-l10n="printTask">Aufgabe</span><strong id="printTitle"></strong></div>
+  <div><span data-l10n="printName">Name</span><strong id="printName"></strong></div>
+  <div><span data-l10n="printDate">Datum</span><strong id="printDate"></strong></div>
+</div>
+
+<main class="layout">
+  <aside class="inputs" id="inputs" aria-label="Eingabe" data-l10n-aria="inputs">
+    <section class="card" id="taskCard">
+      <div class="card-head">
+        <h2 data-l10n="task">Aufgabe</h2>
+      </div>
+      <div class="d-seg gb-mode" id="modeSwitch" role="radiogroup" aria-label="Berechnung wählen" data-l10n-aria="modeLabel">
+        <button type="button" role="radio" data-mode="earth" data-l10n="modeEarth" title="Erddruck aktiv und – mit Einbindetiefe – passiv, Wasserdruck, Kräfteparallelogramm" data-l10n-title="modeEarthTip">Erddruck</button><button type="button" role="radio" data-mode="atRest" data-l10n="modeAtRest" title="Ruhedruck mit K₀ = 1 − sin φ, ohne passive Seite" data-l10n-title="modeAtRestTip">Ruhedruck</button><button type="button" role="radio" data-mode="sheetPile" data-l10n="modeSheet" title="Spundwand unverankert oder einfach verankert, mit hydraulischem Grundbruch" data-l10n-title="modeSheetTip">Spundwand</button><button type="button" role="radio" data-mode="wall" data-l10n="modeWall" title="Stützmauer: Kippen, Gleiten, Sohldruck, Setzung" data-l10n-title="modeWallTip">Stützmauer</button>
+      </div>
+      <div id="modeNotice" class="gb-mode-notice" aria-live="polite"></div>
+      <input type="text" id="titleInput" class="title-input" maxlength="120" placeholder="Titel (optional)" data-l10n-placeholder="titlePlaceholder" aria-label="Titel der Aufgabe" data-l10n-aria="titleAria">
+      <input type="text" id="nameInput" class="title-input author-input" placeholder="Dein Name (steht im Ausdruck)" data-l10n-placeholder="namePlaceholder" aria-label="Dein Name" data-l10n-aria="nameAria" autocomplete="name">
+    </section>
+
+    <section class="card" id="generalCard">
+      <div class="card-head"><h2 data-l10n="general">Allgemein</h2></div>
+      <p class="help" data-l10n="generalHelp">Tiefen zählen ab Oberkante Gelände der Erdseite nach unten. GWS leer = kein Grundwasser.</p>
+      <table class="grid gb-form" id="generalTable"></table>
+      <ul class="issues" id="generalIssues" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" id="passiveCard">
+      <div class="card-head"><h2 data-l10n="passive">Einbindung und passive Seite</h2></div>
+      <p class="help" id="passiveHelp"></p>
+      <table class="grid gb-form" id="passiveTable"></table>
+      <ul class="issues" id="passiveIssues" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" id="layerCard">
+      <div class="card-head">
+        <h2 data-l10n="layers">Bodenschichten</h2>
+      </div>
+      <p class="help" id="layerHelp"></p>
+      <table class="grid gb-layers" id="layerTable"></table>
+      <ul class="issues" id="layerIssues" aria-live="polite"></ul>
+      <div class="options gb-options" id="layerOptions"></div>
+    </section>
+
+    <section class="card" id="sheetInputCard">
+      <div class="card-head"><h2 data-l10n="sheetInput">Spundwand</h2></div>
+      <table class="grid gb-form" id="sheetTable"></table>
+      <h3 class="gb-sub" data-l10n="coefTitle">Beiwerte α, β, δ</h3>
+      <p class="help gb-coef-for" id="coefFor" aria-live="polite"></p>
+      <table class="grid gb-form" id="coefTable"></table>
+      <div id="coefNotice" class="gb-mode-notice" aria-live="polite"></div>
+      <h3 class="gb-sub" data-l10n="hydTitle">Hydraulischer Grundbruch</h3>
+      <table class="grid gb-form" id="hydTable"></table>
+      <details class="gb-more" id="sigmaDetails">
+        <summary data-l10n="sigmaTitle">Zulässige Spannung σ je Stahlsorte</summary>
+        <table class="grid gb-form" id="sigmaTable"></table>
+      </details>
+      <ul class="issues" id="sheetIssues" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" id="wallInputCard">
+      <div class="card-head">
+        <h2 data-l10n="wallInput">Stützmauer</h2>
+        <button type="button" class="small" data-action="wall-suggest" data-l10n="wallSuggest" title="Übliche Abmessungen aus der Wandhöhe H vorschlagen (auf 5 cm gerundet)" data-l10n-title="wallSuggestTip">Vorschlagswerte</button>
+      </div>
+      <p class="help" data-l10n="wallHelp">Masse in cm. Sporn links (Luftseite), Ferse rechts (Erdseite).</p>
+      <div class="gb-wall-geo">
+        <svg class="gb-wall-sketch" viewBox="0 -4 234 182" role="img" aria-label="Skizze der Masse der Stützmauer" data-l10n-aria="wallSketchAria">
+          <!-- Erde rechts, Gelände -->
+          <path class="gb-ws-soil" d="M118 34H214V112H190V118H118z"/>
+          <path class="gb-ws-ground" d="M118 34H214"/>
+          <path class="gb-ws-ground" d="M6 112H60"/>
+          <!-- Fundament (Sechseck) und Wand -->
+          <path class="gb-ws-body" d="M60 150V124L96 112H118L190 120V150z"/>
+          <path class="gb-ws-body" d="M96 112 104 24H118V112z"/>
+          <!-- Massketten -->
+          <g class="gb-ws-dim">
+            <path d="M60 160H96M96 160H118M118 160H190M60 156v8M96 156v8M118 156v8M190 156v8"/>
+            <path d="M104 14H118M104 10v8M118 10v8"/>
+            <path d="M200 24V112M196 24h8M196 112h8"/>
+            <path d="M48 124V150M44 124h8M44 150h8"/>
+            <path d="M107 114V148M103 114h8M103 148h8" class="gb-ws-in"/>
+            <path d="M204 120V150M200 120h8M200 150h8"/>
+            <path d="M126 24V34M122 24h8" />
+          </g>
+          <g class="gb-ws-text">
+            <text x="78" y="172" text-anchor="middle">b<tspan dy="2.5" font-size="7">L</tspan></text>
+            <text x="107" y="172" text-anchor="middle">b<tspan dy="2.5" font-size="7">W</tspan></text>
+            <text x="154" y="172" text-anchor="middle">b<tspan dy="2.5" font-size="7">R</tspan></text>
+            <text x="111" y="6" text-anchor="middle">b<tspan dy="2.5" font-size="7">Wo</tspan></text>
+            <text x="188" y="72" text-anchor="end">h<tspan dy="2.5" font-size="7">W</tspan></text>
+            <text x="44" y="140" text-anchor="end">h<tspan dy="2.5" font-size="7">FL</tspan></text>
+            <text x="112" y="134">h<tspan dy="2.5" font-size="7">FM</tspan></text>
+            <text x="208" y="138">h<tspan dy="2.5" font-size="7">FR</tspan></text>
+            <text x="131" y="31">ü</text>
+          </g>
+          <!-- Kippachsen -->
+          <g class="gb-ws-axis">
+            <circle cx="60" cy="150" r="3"/><circle cx="96" cy="150" r="3"/><circle cx="118" cy="150" r="3"/><circle cx="190" cy="150" r="3"/>
+          </g>
+        </svg>
+        <table class="grid gb-form gb-wall-table" id="wallTable"></table>
+      </div>
+      <table class="grid gb-form" id="wallOptionTable"></table>
+      <details class="gb-more" id="wallFactors">
+        <summary data-l10n="wallFactors">Teilsicherheitsbeiwerte</summary>
+        <table class="grid gb-form" id="wallFactorTable"></table>
+      </details>
+      <ul class="issues" id="wallIssues" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" id="viewCard">
+      <div class="card-head"><h2 data-l10n="display">Darstellung</h2></div>
+      <div class="options gb-options">
+        <label><span data-l10n="decimals">Dezimalstellen</span> <select id="decimalsSelect" data-path="view.decimals" data-kind="selnum">
+          <option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option>
+        </select></label>
+        <label title="Darstellung der Druckflächen in der Skizze" data-l10n-title="pressureTip"><span data-l10n="pressure">Druckanzeige</span> <select id="pressureSelect" data-path="view.pressure" data-kind="sel">
+          <option value="normal" data-l10n="pressureNormal">normal</option><option value="overlay" data-l10n="pressureOverlay">überlagert (aktiv − passiv)</option><option value="cohesion" data-l10n="pressureCohesion">Kohäsion integriert</option>
+        </select></label>
+      </div>
+    </section>
+  </aside>
+
+  <section class="results">
+    <!-- Spalten nur im Breitbild (CSS html.wide): Skizze | Griff | Ergebnisse. Sonst display: contents. -->
+    <div class="gb-sketch-col" id="sketchCol">
+    <section class="card result-head">
+      <div id="taskTitle" class="task-title"></div>
+    </section>
+
+    <section class="card" id="figureCard">
+      <div class="card-head"><h2 data-l10n="figureTitle">Skizze</h2></div>
+      <div id="figure" class="figure-box gb-figure-box" role="img" aria-label="Skizze: Geländeschnitt mit Bodenschichten, Wand und Grundwasserspiegel" data-l10n-aria="figureAria"></div>
+      <p class="gb-note" id="figureNote"></p>
+      <!-- Meldungen unter der Skizze -->
+      <div class="gb-figure-notes">
+        <div id="summary" aria-live="polite"></div>
+        <div id="messages" aria-live="polite"></div>
+      </div>
+    </section>
+    </div>
+
+    <!-- Breitbild: Griff zwischen Skizze und Ergebnissen (app.js initSplit) -->
+    <div class="wide-split" id="wideSplit" role="separator" aria-orientation="vertical" aria-controls="sketchCol" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" tabindex="0" aria-label="Grenze zwischen Skizze und Ergebnissen verschieben" data-l10n-aria="wideSplit" title="Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Doppelklick oder Pos1: zurücksetzen" data-l10n-title="wideSplitTip"><span class="wide-split-grip" aria-hidden="true"><svg viewBox="0 0 10 24" width="10" height="24"><g fill="currentColor"><circle cx="2.6" cy="3.5" r="1.7"/><circle cx="7.4" cy="3.5" r="1.7"/><circle cx="2.6" cy="12" r="1.7"/><circle cx="7.4" cy="12" r="1.7"/><circle cx="2.6" cy="20.5" r="1.7"/><circle cx="7.4" cy="20.5" r="1.7"/></g></svg></span></div>
+
+    <div class="gb-result-col" id="resultCol">
+    <section class="card" id="epCard">
+      <div class="card-head"><h2 id="epTitle" data-l10n="epTitle">Erddruck</h2></div>
+      <div id="epBody" class="gb-result"></div>
+    </section>
+
+    <section class="card" id="sheetCard">
+      <div class="card-head"><h2 data-l10n="sheetTitle">Spundwand und hydraulischer Grundbruch</h2></div>
+      <div id="sheetBody" class="gb-result"></div>
+    </section>
+
+    <section class="card" id="wallCard">
+      <div class="card-head"><h2 data-l10n="wallTitle">Stützmauer: Kippen, Gleiten, Sohldruck, Setzung</h2></div>
+      <div id="wallBody" class="gb-result"></div>
+    </section>
+
+    <section class="card" id="solutionCard">
+      <div class="card-head"><h2 data-l10n="solutionTitle">Lösungsweg</h2>
+        <div class="card-tools gb-solution-tools">
+          <div id="solMode"></div>
+        </div>
+      </div>
+      <details id="selfCheck" class="self-check" hidden>
+        <summary data-l10n="selfCheck">Eigene Lösung prüfen</summary>
+        <div class="self-check-body">
+          <p class="help" data-l10n="selfCheckHelp">Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Kräfte je Meter Wand in kN/m.</p>
+          <div id="selfCheckFields" class="self-check-fields"></div>
+          <div class="self-check-actions">
+            <button type="button" class="primary" id="selfCheckRun" data-l10n="selfCheckRun">Prüfen</button>
+            <button type="button" id="selfCheckShow" data-l10n="selfCheckShow">Lösung zeigen</button>
+            <button type="button" id="selfCheckClear" data-l10n="selfCheckClear">Leeren</button>
+          </div>
+          <p id="selfCheckSummary" class="self-check-summary" role="status"></p>
+        </div>
+      </details>
+      <div id="solution"></div>
+    </section>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <p class="footer-credit">© 2026 Jeremy Meile · Grundbauer</p>
+  <p data-l10n="footerText">Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit Beiwerten aus der eigenen Unterlage, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung. Wichte des Wassers 10 kN/m³. Ohne Gewähr – Ergebnisse bitte selbst prüfen.</p>
+  <p><a href="tests.html" data-l10n="footerTests">Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
+</footer>
+<div id="toast" class="toast" role="status" hidden></div>
+<!-- Nur auf der Website (lokal stört es beim Entwickeln): Offline-Speicher (sw.js) und
+     Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies) -->
+<script>
+  if (location.hostname === 'oroxzy.github.io') {
+    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+    const beacon = document.createElement('script');
+    beacon.type = 'module';
+    beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';
+    beacon.setAttribute('data-cf-beacon', '{"token": "6373fa06aa584f6f83a182a83b758754"}');
+    document.body.appendChild(beacon);
+  }
+</script>
+</body>
+</html>

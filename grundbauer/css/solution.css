@@ -1,0 +1,62 @@
+/* Lösungsweg Erddruck, Erdwiderstand, Ruhedruck (js/solution.js).
+   Die Bausteine (Schritte, Formeln, Ergebnisse, „Warum?“-Boxen, Prüfungs- und Übersichtsmodus) gestaltet
+   shared/app.css; hier steht nur, was Grundbauer zusätzlich braucht.
+   [data-flip]: In der Coulomb-Formel ist die Wandneigung α mit umgekehrtem Vorzeichen eingesetzt
+   (\htmlData{flip=1}{…}); die Markierung macht das sichtbar. Dunkel nur am Bildschirm, gedruckt bleibt es hell. */
+
+#solution [data-flip] {
+  padding: 0 0.12em;
+  border-radius: 3px;
+  background: #fff4b8;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+@media screen {
+  html[data-theme="dark"] #solution [data-flip] { background: #5c4a14; }
+}
+
+@media print {
+  #solution [data-flip] {
+    background: none;
+    text-decoration: underline;
+    text-decoration-color: #b8860b;
+    text-underline-offset: 0.15em;
+  }
+}
+
+/* Übersicht, Schritt zugeklappt: In der Ergebnisspalte steht nur „Name = Ergebnis“ (wie der Knopf verspricht: „Je
+   Schritt Titel und Ergebnis“). Die Ergebniszeilen von Grundbauer enthalten die ganze Rechnung
+   („E = (e_o + e_u)/2 · h = … = 32.22 kN/m“); zugeklappt würde sie in der schmalen Spalte mitten im Bruch umbrechen.
+   KaTeX setzt jede Zeile aus .base-Stücken zusammen (Umbruchstellen nach „=“ und Rechenzeichen): Sichtbar bleiben das
+   erste Stück („Name =“), das Stück mit dem unterstrichenen Ergebnis und alles dahinter („≥ 1.0 ✓“). Aufgeklappt, in
+   „Prüfung“/„Erklärt“ und im Druck steht die ganze Zeile da. Zeilen ohne unterstrichenes Ergebnis bleiben ganz. */
+@media screen {
+  #solution .sol-step:not(.is-open) > .sol-key > .sol-res:has(.underline) > .katex > .katex-html > .base:not(:has(.underline)):not(.base:has(.underline) ~ .base):not(:first-child),
+  #solution .sol-step:not(.is-open) > .sol-key > .sol-res:has(.underline) > .tex-part:is(:has(.underline), .tex-joined) > .katex > .katex-html > .base:not(:has(.underline)):not(.base:has(.underline) ~ .base):not(:first-child),
+  #solution .sol-step:not(.is-open) > .sol-key > .sol-res:has(.underline) > .tex-part.tex-joined ~ .tex-part > .katex > .katex-html > .base:not(:has(.underline)):not(.base:has(.underline) ~ .base) { display: none; }
+  /* Fortsetzungen einer umbrechbaren Summe („+ 0.02“) wären dann leer: ganz weglassen, samt Abstand */
+  #solution .sol-step:not(.is-open) > .sol-key > .sol-res:has(.underline) > .tex-part.tex-joined ~ .tex-part:not(:has(.underline)) { display: none; }
+  #solution .sol-step:not(.is-open) > .sol-key > .sol-res:has(.underline) > .tex-part.tex-joined { margin-right: 0; }
+}
+
+/* Stützmauer, Momententabelle (js/solution-wall.js): ↓ haltend grün, ↑ kippend rot. Die Farbe kommt nur dazu – Pfeil
+   und Text in der Spalte „Wirkung“ sagen dasselbe. Die Variablen wechseln im dunklen Thema; gedruckt bleibt es hell. */
+#solution .sol-table tr.gb-m-hold > td:is(.c, :last-child) { color: var(--gb-ok); }
+#solution .sol-table tr.gb-m-tip > td:is(.c, :last-child) { color: var(--red); }
+#solution .sol-table tr:is(.gb-m-hold, .gb-m-tip) > td.c { font-weight: 700; }
+
+/* Schritt aufgeklappt (Erklärt, oder in der Übersicht selbst geöffnet) und im Druck: Die Ergebniszeilen stehen an
+   ihrer Stelle in der Rechnung, wie in „Prüfung“ und wie auf dem Blatt – nicht oben neben dem Titel. Grund: Bei
+   Grundbauer ist die Ergebniszeile die letzte Zeile der Rechnung („E = E_Rechteck + E_Dreieck = …“); neben dem Titel
+   stünde sie vor den Zeilen, aus denen sie entsteht, und bräche in der schmalen Spalte mitten im Bruch um.
+   Zugeklappt bleibt die Ergebnisspalte (Regel oben). Schritte ohne Rechnung (.sol-flat) behalten sie immer. */
+#solution .sol-step.is-open:not(.sol-flat) { grid-template-columns: minmax(0, 1fr); }
+#solution .sol-step.is-open:not(.sol-flat) > h3 { padding-bottom: 4px; }
+#solution .sol-step.is-open:not(.sol-flat) > .sol-key { display: none; }
+#solution .sol-step.is-open > .sol-body .sol-in-key { display: block; }
+@media print {
+  #solution .sol-step:not(.sol-flat) { grid-template-columns: minmax(0, 1fr); }
+  #solution .sol-step:not(.sol-flat) > .sol-key { display: none; }
+  #solution .sol-step > .sol-body .sol-in-key { display: block; }
+}

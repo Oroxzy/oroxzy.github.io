@@ -1,0 +1,499 @@
+// Spundwand nach Kap. 8 (unverankert und einfach verankert) und Nachweis gegen hydraulischen Grundbruch.
+// Läuft ohne DOM. Genaues Ergebnis-Schema: docs/web/schema-spundwand.md.
+//
+// Portiert aus der Desktop-App: ErddruckBerechnung (Falltyp, H', L, T, M, W), SpundwandBemessung (Zulässigkeit,
+// Profilvorschlag), SpundwandWorkflow/SpundwandAusgabe (massgebende Tiefe, fail-closed), HydraulischerGrundbruch,
+// ErdinatorEingabeSchichten.SpundwandBodenprofil (Bodenprofil bis zum Spundwandfuss).
+//
+// Unterschiede zur Desktop-App (bewusst):
+// - Die Beiwerte α, β (Länge, Moment) und δ (Ankerkraft) aus Kap. 8 gibt der Nutzer ein (Tabelle nicht im Web).
+//   φ muss darum nicht auf einer Tabellenzeile liegen. δ als Tausenderwert (111) oder Zahl (0.111): Werte > 1 sind
+//   Tausenderwerte wie im Desktop-Lader.
+// - σ_zul je Stahlsorte ist eine Eingabe (Standard 160 / 180 / 240 N/mm²).
+// - F_min des hydraulischen Grundbruchs auch als eigener Wert.
+// - Kap. 8 gilt für senkrechte Wand und waagrechtes Gelände; die Desktop-App setzt α = β = α_p = β_p = 0 im
+//   Spundwandmodus fest, das Web meldet einen Fehler, wenn sie nicht 0 sind.
+// - W ≥ W_erf mit einer relativen Toleranz von 1e-9 (Rundung der Gleitkommazahlen); bei gleichem W gilt das zuerst
+//   aufgeführte Profil der Serie (Desktop: zufällige Reihenfolge des Dictionary).
+// - Die Einbindetiefe wird nicht still überschrieben: computeSheetPile rechnet mit model.T und meldet T_gov;
+//   solveSheetPileDepth macht die automatische Übernahme der Desktop-App nach (höchstens 3 Schritte).
+
+import { GAMMA_W, STEELS, activeLayers, passiveLayers } from './model.js';
+import { PROFILES, PROFILE_UNIT } from './profiles.js';
+
+const EPS = 1e-9;
+const ANGLE_FIELDS = ['alpha', 'beta', 'alphaP', 'betaP'];
+
+export const FMIN = { fine: 1.78, coarse: 1.56 }; // hydraulischer Grundbruch: feinkörnig (siltig) / grobkörnig (kiesig)
+export const ANCHOR_RATIO = 0.2; // einfach verankert: Anker auf 0.2·H unter OK Gelände
+export const SIGMA_DEFAULT = { S240: 160, S270: 180, S355: 240 }; // N/mm²
+
+const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+const isEmpty = (value) => value === null || value === undefined || value === '';
+
+// ---------- Grundwasserfall ----------
+
+// Desktop ErddruckBerechnung.SpundwandFalltyp: 1 kein GWS oder GWS unter dem Spundwandfuss (> H + T);
+// 2 H ≤ GWS ≤ H + T; 3 H/2 ≤ GWS < H; 4 GWS < H/2. 0 bei ungültiger Wandhöhe.
+export function sheetPileCase(H, T, gws) {
+  if (!(finite(H) && H > 0)) return 0;
+  if (!finite(gws) || gws < 0) return 1;
+  const toe = H + (finite(T) ? T : 0);
+  if (gws > toe) return 1;
+  if (gws >= H) return 2;
+  if (gws >= H / 2) return 3;
+  return 4;
+}
+
+// ---------- Bodenprofil bis zum Spundwandfuss ----------
+
+// Wie Desktop SpundwandBodenprofil: Aktive Schichten ab OK Gelände übereinander. Gibt es eigene passive Schichten (und
+// ist „Passivprofil aus Aktivprofil“ aus), enden die aktiven an der Sohle H und die passiven folgen ab H; sonst gilt
+// das aktive Profil auch unter der Sohle. Mit continueLast reicht die unterste Schicht bis zur verlangten Tiefe.
+// Liefert { layers: [ProfileLayer], ok, covered, depth }.
+export function soilProfile(model, depth) {
+  const H = model.H;
+  const active = activeLayers(model);
+  const passive = model.passiveFromActive ? [] : passiveLayers(model).filter((layer) => finite(layer.h) && layer.h > 0);
+  const explicitPassive = passive.length > 0;
+  const layers = [];
+  const item = (layer, side, nr, top, bottom, enteredBottom) => ({
+    layerId: layer.id, side, nr, top, bottom, h: bottom - top, enteredBottom, continued: false,
+    gamma: layer.gamma, phi: layer.phi, c: finite(layer.c) ? layer.c : 0,
+  });
+  let z = 0;
+  active.forEach((layer, index) => {
+    if (!(finite(layer.h) && layer.h > 0)) return;
+    const top = z;
+    const bottom = z + layer.h;
+    z = bottom;
+    const end = explicitPassive ? Math.min(bottom, H) : bottom;
+    if (end <= top + EPS) return;
+    layers.push(item(layer, 'active', index + 1, top, end, bottom));
+  });
+  const extendTo = (target) => {
+    const last = layers[layers.length - 1];
+    if (!last || last.bottom >= target - EPS) return;
+    last.bottom = target;
+    last.h = last.bottom - last.top;
+    last.continued = last.bottom > last.enteredBottom + EPS;
+  };
+  if (explicitPassive) {
+    if (model.continueLast) extendTo(H);
+    let top = H;
+    passive.forEach((layer, index) => {
+      layers.push(item(layer, 'passive', index + 1, top, top + layer.h, top + layer.h));
+      top += layer.h;
+    });
+  }
+  if (model.continueLast) extendTo(depth);
+  let covered = 0;
+  for (const layer of layers) {
+    if (layer.bottom <= covered + EPS) continue;
+    if (layer.top > covered + EPS) break;
+    covered = Math.max(covered, layer.bottom);
+  }
+  return { layers, ok: covered >= depth - EPS, covered, depth };
+}
+
+// Zulässigkeit nach Kap. 8 (Desktop PruefeKapitel8Bodenkennwerte): bis zur Tiefe depth ein einheitlicher,
+// kohäsionsloser Boden (gleiches φ und gleiche Gesamtwichte γ in allen Schichten, auch unter Wasser und auf der
+// passiven Seite). Liefert { ok, phi, gamma, profile, error: { code, params } | null }.
+export function kap8Soil(model, depth) {
+  const profile = soilProfile(model, depth);
+  const fail = (code, params = {}) => ({ ok: false, phi: null, gamma: null, profile, error: { code, params } });
+  if (!profile.ok) return fail('spProfileGap', { depth, covered: profile.covered });
+  let ref = null;
+  let covered = 0;
+  for (const layer of profile.layers) {
+    if (layer.top >= depth - EPS) continue;
+    const h = Math.min(layer.bottom, depth) - layer.top;
+    if (h <= 0) continue;
+    if (Math.abs(layer.c) > 1e-9) return fail('spCohesion', { side: layer.side, layer: layer.nr, c: layer.c });
+    if (!ref) ref = layer;
+    else if (Math.abs(layer.phi - ref.phi) > 1e-6 || Math.abs(layer.gamma - ref.gamma) > 1e-6) {
+      return fail('spLayered', { side: layer.side, layer: layer.nr, phi: layer.phi, gamma: layer.gamma, phiRef: ref.phi, gammaRef: ref.gamma });
+    }
+    covered += h;
+  }
+  if (!ref || Math.abs(covered - depth) > 1e-9) return fail('spProfileGap', { depth, covered });
+  return { ok: true, phi: ref.phi, gamma: ref.gamma, profile, error: null };
+}
+
+// ---------- Beiwerte (Nutzereingabe) ----------
+
+const keyNumber = (value) => String(Number(value.toFixed(4)));
+
+// Situation, für die die Beiwerte gelten: verankert?, Grundwasserfall, φ des Kap.-8-Bodens.
+export function coefSituation(model) {
+  const sp = model.sheetPile || {};
+  const anchored = Boolean(sp.anchored);
+  const kase = sheetPileCase(model.H, model.T, model.gws);
+  const depth = (finite(model.H) ? model.H : 0) + (finite(model.T) ? model.T : 0);
+  const soil = finite(model.H) && model.H > 0 && Array.isArray(model.layers) ? kap8Soil(model, depth) : { ok: false };
+  const phi = soil.ok ? soil.phi : null;
+  const need = anchored ? ['alpha', 'beta', 'delta'] : ['alpha', 'beta'];
+  const key = `${anchored ? 'verankert' : 'unverankert'}|Fall ${kase}|phi ${phi === null ? '?' : keyNumber(phi)}`;
+  return { anchored, case: kase, phi, need, key };
+}
+
+// Text-Schlüssel der Situation, z. B. 'unverankert|Fall 3|phi 30'. Die Oberfläche speichert ihn in
+// model.sheetPile.coefFor, sobald der Nutzer Beiwerte eingibt oder bestätigt.
+export const coefSituationKey = (model) => coefSituation(model).key;
+
+// Eingegebene Beiwerte lesen; δ > 1 gilt als Tausenderwert (111 → 0.111).
+export function readCoefficients(sheetPile, need) {
+  const sp = sheetPile || {};
+  const input = { alpha: sp.coefAlpha, beta: sp.coefBeta, delta: sp.coefDelta };
+  const coef = { alpha: null, beta: null, delta: null, deltaInput: isEmpty(sp.coefDelta) ? null : sp.coefDelta, deltaPerMille: false };
+  const missing = [];
+  const invalid = [];
+  for (const name of need) {
+    const raw = input[name];
+    if (isEmpty(raw)) {
+      missing.push(name);
+      continue;
+    }
+    let value = typeof raw === 'number' ? raw : NaN;
+    if (name === 'delta' && finite(value) && Math.abs(value) > 1) {
+      value /= 1000;
+      coef.deltaPerMille = true;
+    }
+    if (!finite(value) || value <= 0 || (name === 'delta' && value > 10)) {
+      invalid.push(name);
+      continue;
+    }
+    coef[name] = value;
+  }
+  return { coef, missing, invalid };
+}
+
+// ---------- Profilvorschlag ----------
+
+const fits = (W, Wreq) => W >= Wreq - 1e-9 * Math.max(1, Math.abs(Wreq));
+
+// Je Serie und Stahlsorte das kleinste Profil mit W ≥ W_erf (Desktop BerechneProfilvorschlaege).
+// Wreq = { S240, S270, S355 } [cm³/m]. Liefert für jede Kombination einen Eintrag; name null = kein Profil reicht.
+export function suggestProfiles(Wreq, list = PROFILES) {
+  const series = [...new Set(list.map((profile) => profile.series))];
+  const out = [];
+  for (const name of series) {
+    const members = list.filter((profile) => profile.series === name);
+    for (const steel of STEELS) {
+      const need = Wreq ? Wreq[steel] : null;
+      let best = null;
+      if (finite(need)) {
+        for (const profile of members) if (fits(profile.W, need) && (!best || profile.W < best.W)) best = profile;
+      }
+      out.push({
+        series: name, steel, Wreq: finite(need) ? need : null,
+        name: best ? best.name : null, W: best ? best.W : null, unit: PROFILE_UNIT, source: best ? best.source : null,
+        equal: best ? members.filter((profile) => profile !== best && profile.W === best.W).map((profile) => profile.name) : [],
+      });
+    }
+  }
+  return out;
+}
+
+// ---------- Hydraulischer Grundbruch ----------
+
+// Desktop HydraulischerGrundbruch.Berechne: nur bei 0 ≤ GWS < H. h_w = H − GWS, G' = Σ (γ − γ_w)·Δz über H … H + T,
+// F = G' / (γ_w·h_w) ≥ F_min. Erforderliche Tiefe schichtweise aus Σ G' = F_min·γ_w·h_w; die unterste Schicht gilt
+// darunter weiter; ohne γ' > 0 ist sie unendlich. ep (Erddruck) wird nicht gebraucht.
+export function hydraulicFailure(model, ep = null) { // eslint-disable-line no-unused-vars
+  const sp = model.sheetPile || {};
+  const H = model.H;
+  const T = model.T;
+  const gws = model.gws;
+  const soil = sp.soil === 'coarse' || sp.soil === 'custom' ? sp.soil : 'fine';
+  const u = finite(sp.u) && sp.u > 0 ? sp.u : 0;
+  const res = {
+    needed: false, reason: null, valid: true, ok: true, errors: [], warnings: [],
+    H, T, gws, gammaW: GAMMA_W, hw: 0, soil, Fmin: soil === 'custom' ? (finite(sp.Fmin) ? sp.Fmin : null) : FMIN[soil],
+    layers: [], hSum: 0, gammaMean: null, phiMean: null, gammaEffMean: null, Gp: null, F: null,
+    Greq: null, treq: null, treqInfinite: false, steps: [], length: null,
+  };
+  const fail = (code, params = {}) => {
+    res.valid = false;
+    res.ok = false;
+    res.errors.push({ code, params });
+    return res;
+  };
+  if (gws === null || gws === undefined) {
+    res.reason = 'noGroundwater';
+    return res;
+  }
+  if (!finite(H) || H <= 0) return fail('spValueInvalid', { name: 'H' });
+  if (!finite(T) || T < 0) return fail('spValueInvalid', { name: 'T' });
+  if (!finite(gws) || gws < 0) return fail('spValueInvalid', { name: 'gws' });
+  if (gws >= H) {
+    res.reason = 'belowSole';
+    return res;
+  }
+  res.needed = true;
+  res.hw = H - gws;
+  if (!finite(res.Fmin) || res.Fmin <= 0) return fail('spHydFminInvalid', { value: sp.Fmin });
+  const profile = soilProfile(model, H + T);
+  if (!profile.ok) return fail('spProfileGap', { depth: H + T, covered: profile.covered });
+
+  const toe = H + T;
+  let gammaSum = 0;
+  let phiSum = 0;
+  let G = 0;
+  for (const layer of profile.layers) {
+    const top = Math.max(layer.top, H);
+    const bottom = Math.min(layer.bottom, toe);
+    const h = bottom - top;
+    if (h <= EPS) continue;
+    const gammaEff = layer.gamma - GAMMA_W;
+    res.layers.push({ layerId: layer.layerId, side: layer.side, nr: layer.nr, top, bottom, h, gamma: layer.gamma, phi: layer.phi, gammaEff, G: gammaEff * h });
+    res.hSum += h;
+    gammaSum += layer.gamma * h;
+    phiSum += layer.phi * h;
+    G += gammaEff * h;
+  }
+  if (res.hSum < T - 1e-9) return fail('spProfileGap', { depth: toe, covered: H + res.hSum });
+  if (res.hSum > 0) {
+    res.gammaMean = gammaSum / res.hSum;
+    res.phiMean = phiSum / res.hSum;
+    res.gammaEffMean = G / res.hSum;
+  }
+  res.Gp = G;
+  res.F = G / (GAMMA_W * res.hw);
+  res.ok = res.F >= res.Fmin - 1e-12;
+  if (res.hSum > 0 && G <= 0) res.warnings.push({ code: 'spHydWeightNonPositive', params: { Gp: G } });
+
+  // erforderliche Einbindetiefe schichtweise (Desktop BerechneErforderlicheEinbindtiefe)
+  res.Greq = res.Fmin * GAMMA_W * res.hw;
+  let sum = 0;
+  let lastBottom = H;
+  let lastGammaEff = 0;
+  let lastLayer = null;
+  for (const layer of profile.layers) {
+    const from = Math.max(layer.top, H);
+    const h = Math.max(0, layer.bottom - from);
+    const gammaEff = layer.gamma - GAMMA_W;
+    if (layer.bottom >= H - EPS && layer.bottom >= lastBottom - EPS) {
+      lastBottom = Math.max(H, layer.bottom);
+      lastGammaEff = gammaEff;
+      lastLayer = layer;
+    }
+    if (h <= 0) continue;
+    const base = { layerId: layer.layerId, side: layer.side, nr: layer.nr, top: from, gammaEff, continued: false };
+    if (gammaEff > 0) {
+      const rest = res.Greq - sum;
+      if (rest <= gammaEff * h + EPS) {
+        const part = Math.max(0, rest / gammaEff);
+        res.steps.push({ ...base, bottom: from + part, h: part, G: gammaEff * part, Gsum: sum + gammaEff * part, reached: true });
+        res.treq = from - H + part;
+        break;
+      }
+    }
+    sum += gammaEff * h;
+    res.steps.push({ ...base, bottom: from + h, h, G: gammaEff * h, Gsum: sum, reached: false });
+  }
+  if (res.treq === null) {
+    if (lastLayer && lastGammaEff > 0) {
+      const part = Math.max(0, res.Greq - sum) / lastGammaEff;
+      res.steps.push({
+        layerId: lastLayer.layerId, side: lastLayer.side, nr: lastLayer.nr, top: lastBottom, bottom: lastBottom + part,
+        h: part, gammaEff: lastGammaEff, G: lastGammaEff * part, Gsum: sum + lastGammaEff * part, reached: true, continued: true,
+      });
+      res.treq = lastBottom - H + part;
+    } else {
+      res.treq = Infinity;
+      res.treqInfinite = true;
+      res.warnings.push({ code: 'spHydTreqInfinite', params: {} });
+    }
+  }
+  res.length = res.treqInfinite ? Infinity : u + H + res.treq;
+  if (!res.ok) res.warnings.push({ code: 'spHydInsufficient', params: { F: res.F, Fmin: res.Fmin, T, treq: res.treq } });
+  return res;
+}
+
+// ---------- Spundwand Kap. 8 ----------
+
+function emptyResult(model) {
+  const sp = model.sheetPile || {};
+  return {
+    ok: false, errors: [], warnings: [],
+    mode: model.mode, anchored: Boolean(sp.anchored), H: model.H, T: model.T, gws: model.gws, q: model.q,
+    u: sp.u, gammaG: sp.gammaG, sigma: { ...SIGMA_DEFAULT, ...(sp.sigma || {}) },
+    profile: null, soil: null, phi: null, gamma: null,
+    case: null, situation: null, need: Boolean(sp.anchored) ? ['alpha', 'beta', 'delta'] : ['alpha', 'beta'],
+    coef: { alpha: null, beta: null, delta: null, deltaInput: null, deltaPerMille: false, missing: [], invalid: [], ready: false, forKey: '', stale: false },
+    Hfict: null, surcharge: false, L: null, Treq: null, Lexisting: null, reserve: null, M: null, A: null,
+    anchorDepth: Boolean(sp.anchored) && finite(model.H) ? ANCHOR_RATIO * model.H : null,
+    W: null, profiles: [],
+    hydraulic: null,
+    Tgov: null, TgovBy: null, length: null, caseAtTgov: null, Tdelta: null,
+  };
+}
+
+// Bemessung mit der eingegebenen Einbindetiefe model.T. ep (Ergebnis von computeEarthPressure) ist optional und wird
+// für die Bemessung nicht gebraucht (Kap. 8 rechnet mit H', α, β, δ, nicht mit dem schichtweisen Erddruck).
+export function computeSheetPile(model, ep = null) { // eslint-disable-line no-unused-vars
+  const r = emptyResult(model);
+  const sp = model.sheetPile || {};
+  const err = (code, params = {}) => r.errors.push({ code, params });
+  const warn = (code, params = {}) => r.warnings.push({ code, params });
+  const { H, T, gws, q } = model;
+
+  // Grundeingaben
+  if (!finite(H) || H <= 0) err('spValueInvalid', { name: 'H', value: H });
+  if (!finite(T) || T < 0) err('spValueInvalid', { name: 'T', value: T });
+  if (gws !== null && gws !== undefined && (!finite(gws) || gws < 0)) err('spValueInvalid', { name: 'gws', value: gws });
+  if (!finite(q) || q < 0) err('spValueInvalid', { name: 'q', value: q });
+  if (!isEmpty(sp.u) && (!finite(sp.u) || sp.u < 0)) err('spValueInvalid', { name: 'u', value: sp.u });
+  const layers = Array.isArray(model.layers) ? model.layers : [];
+  if (!layers.some((layer) => layer.side !== 'passive')) err('spNoLayers');
+  const counters = { active: 0, passive: 0 };
+  for (const layer of layers) {
+    const side = layer.side === 'passive' ? 'passive' : 'active';
+    counters[side] += 1;
+    if (side === 'passive' && model.passiveFromActive) continue;
+    const bad = !(finite(layer.h) && layer.h > 0) || !(finite(layer.gamma) && layer.gamma > 0) || !(finite(layer.phi) && layer.phi > 0)
+      || !(isEmpty(layer.c) || (finite(layer.c) && layer.c >= 0));
+    if (bad) err('spLayerInvalid', { side, layer: counters[side] });
+  }
+  if (r.errors.length) return r;
+  const u = finite(sp.u) ? sp.u : 0;
+  r.u = u;
+  r.Lexisting = H + T;
+
+  // hydraulischer Grundbruch (unabhängig von Kap. 8)
+  const hyd = hydraulicFailure(model);
+  r.hydraulic = hyd;
+  for (const item of hyd.errors) r.errors.push(item);
+  for (const item of hyd.warnings) r.warnings.push(item);
+
+  // Kap. 8: Voraussetzungen
+  const angles = ANGLE_FIELDS.filter((key) => finite(model[key]) && Math.abs(model[key]) > 1e-9);
+  if (angles.length) err('spAnglesNotZero', { names: angles });
+  const gammaG = sp.gammaG;
+  const gammaGok = finite(gammaG) && gammaG > 0;
+  if (!gammaGok) err('spValueInvalid', { name: 'gammaG', value: gammaG });
+  const depth = H + T;
+  const soil = kap8Soil(model, depth);
+  r.profile = soil.profile.layers;
+  if (!soil.ok) err(soil.error.code, soil.error.params);
+  else {
+    r.soil = { phi: soil.phi, gamma: soil.gamma };
+    r.phi = soil.phi;
+    r.gamma = soil.gamma;
+  }
+  r.case = sheetPileCase(H, T, gws);
+  const situation = coefSituation(model);
+  r.situation = situation;
+  r.need = situation.need;
+
+  // Beiwerte
+  const { coef, missing, invalid } = readCoefficients(sp, situation.need);
+  Object.assign(r.coef, coef, { missing, invalid, ready: !missing.length && !invalid.length, forKey: typeof sp.coefFor === 'string' ? sp.coefFor : '' });
+  for (const name of invalid) err('spCoefInvalid', { name });
+  const situationParams = { anchored: situation.anchored, case: situation.case, phi: situation.phi, names: situation.need };
+  if (missing.length) warn('spCoefMissing', { ...situationParams, missing });
+  if (missing.length < situation.need.length && soil.ok) {
+    if (!r.coef.forKey) {
+      r.coef.stale = true;
+      warn('spCoefUnconfirmed', { expected: situation.key });
+    } else if (r.coef.forKey !== situation.key) {
+      r.coef.stale = true;
+      warn('spCoefStale', { expected: situation.key, given: r.coef.forKey });
+    }
+  }
+
+  // Bemessung: H', L, T, M, A, W, Profile
+  const kap8ok = soil.ok && !angles.length && gammaGok;
+  if (kap8ok) {
+    const gamma = soil.gamma;
+    r.Hfict = Math.max(0, H - 0.5 + q / gamma);
+    r.surcharge = Math.abs(r.Hfict - H) > 1e-9;
+    if (finite(r.coef.alpha)) {
+      r.L = gammaG * r.coef.alpha * r.Hfict;
+      r.Treq = Math.max(0, r.L - H);
+      r.reserve = r.Lexisting - r.L;
+    }
+    if (finite(r.coef.beta)) {
+      r.M = gammaG * r.coef.beta * gamma * r.Hfict ** 3 / 6;
+      r.W = {};
+      for (const steel of STEELS) {
+        const sigma = r.sigma[steel];
+        if (!finite(sigma) || sigma <= 0) {
+          err('spSigmaInvalid', { steel, value: sigma });
+          r.W[steel] = null;
+        } else {
+          r.W[steel] = (r.M * 1000) / sigma; // M·10⁶ / σ / 1000 → cm³/m
+        }
+      }
+      r.profiles = suggestProfiles(r.W);
+    }
+    if (r.anchored && finite(r.coef.delta)) r.A = gammaG * r.coef.delta * gamma * r.Hfict ** 2;
+  }
+
+  // massgebende Einbindetiefe (Desktop SpundwandAusgabe:614-648, SpundwandWorkflow fail-closed)
+  if (hyd.needed && !hyd.valid) {
+    err('spGovUndetermined', { reason: 'hydraulic' });
+  } else if (finite(r.Treq) && !r.errors.length) {
+    const tHyd = hyd.needed ? hyd.treq : null;
+    r.Tgov = tHyd !== null && tHyd > r.Treq ? tHyd : r.Treq;
+    r.TgovBy = tHyd !== null && tHyd > r.Treq ? 'hydraulic' : 'sheetPile';
+    r.length = finite(r.Tgov) ? u + H + r.Tgov : Infinity;
+    if (finite(r.Tgov)) {
+      // Zieltiefe prüfen (Desktop PruefeKapitel8Zieltiefe): bis H + T_gov muss der Boden Kap. 8 erfüllen
+      if (r.Tgov > T + 1e-6) {
+        const target = kap8Soil(model, H + r.Tgov);
+        if (!target.ok) {
+          err('spTargetInvalid', { depth: H + r.Tgov, reason: target.error.code, layer: target.error.params.layer, side: target.error.params.side });
+          r.Tgov = null;
+          r.TgovBy = null;
+          r.length = null;
+        }
+      }
+      if (r.Tgov !== null) {
+        r.caseAtTgov = sheetPileCase(H, r.Tgov, gws);
+        r.Tdelta = T - r.Tgov;
+        if (r.caseAtTgov !== r.case) warn('spCaseChangesAtTgov', { case: r.case, caseNew: r.caseAtTgov, depth: r.Tgov });
+        if (T < r.Tgov - 1e-6) warn('spTBelowGov', { T, Tgov: r.Tgov });
+      }
+    }
+  }
+  r.ok = r.errors.length === 0;
+  return r;
+}
+
+// ---------- Einbindetiefe übernehmen (Desktop: automatische Aktualisierung, höchstens 3 Schritte) ----------
+
+const ceilTo = (value, step) => Math.round(Math.ceil(value / step - 1e-9) * step * 1e9) / 1e9;
+
+// Rechnet wie die Desktop-App mit der massgebenden Einbindetiefe weiter, bis sie sich nicht mehr ändert (T_gov auf
+// step aufgerundet, Desktop: auf die Dezimalstellen gerundet). Bricht nach maxSteps Übernahmen oder bei einem Kreis
+// ab und lässt dann T wie eingegeben (reason 'convergence'); ergibt eine übernommene Tiefe keine gültige Bemessung,
+// ebenso (reason 'validation'). Wechselt mit der neuen Tiefe der Grundwasserfall, passen die eingegebenen Beiwerte
+// nicht mehr (die Desktop-App liest sie neu aus ihrer Tabelle): T bleibt, reason 'caseChanged'.
+// Liefert { ok, T, changed, reason, case, caseNew, steps: [{ T, Tgov, case }], result }.
+export function solveSheetPileDepth(model, { step = 0.01, maxSteps = 3 } = {}) {
+  const start = model.T;
+  const keyOf = (value) => value.toFixed(6);
+  const visited = new Set([finite(start) ? keyOf(start) : 'x']);
+  const steps = [];
+  const startCase = sheetPileCase(model.H, start, model.gws);
+  const stop = (reason, result, extra = {}) => ({ ok: false, T: start, changed: false, reason, case: startCase, caseNew: null, steps, result, ...extra });
+  let T = start;
+  for (let i = 0; ; i += 1) {
+    const result = computeSheetPile({ ...model, T });
+    steps.push({ T, Tgov: result.Tgov, case: result.case });
+    if (i > 0 && result.case !== startCase) return stop('caseChanged', computeSheetPile(model), { caseNew: result.case });
+    if (!result.ok || !finite(result.Tgov)) {
+      if (i === 0) return stop(result.ok ? 'undetermined' : 'invalid', result);
+      return stop('validation', computeSheetPile(model));
+    }
+    const next = ceilTo(result.Tgov, step);
+    if (Math.abs(next - T) <= 1e-9) {
+      return { ok: true, T, changed: Math.abs(T - start) > 1e-9, reason: 'converged', case: startCase, caseNew: result.case, steps, result };
+    }
+    if (i >= maxSteps || visited.has(keyOf(next))) return stop('convergence', computeSheetPile(model));
+    visited.add(keyOf(next));
+    T = next;
+  }
+}

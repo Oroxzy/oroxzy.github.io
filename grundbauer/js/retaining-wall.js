@@ -1,0 +1,843 @@
+// Stützmauer (Winkelstützmauer): Geometrie, Schwerpunkte, Erdlasten, Kippen, Gleiten, Sohldruck, Setzung.
+// Port der Desktop-App: StuetzwandBerechnung.xojo_code (:1-2222, ohne Debug, ohne Optimierer, ohne Sohlenneigung),
+// StuetzwandPolygon.xojo_code, StuetzwandEingabe.xojo_code (:110-224), StuetzwandNachweisWorkflow.xojo_code (:36-73),
+// AuflastKategorien.xojo_code. Läuft ohne DOM. Schema des Ergebnisses: docs/web/schema-stuetzmauer.md.
+//
+// Der Erddruck kommt fertig aus computeEarthPressure (earth-pressure.js, Schema EP in docs/web/ARCHITEKTUR.md); die
+// Oberfläche ruft dafür computeEarthPressure(model, { T: wallEmbedment(model) }) auf.
+//
+// Intern wird wie in der Desktop-App in cm gerechnet, im Zeichnungssystem des Desktop-Canvas mit Massstab 1:
+// x nach rechts (zur Erdseite), y nach UNTEN, Ursprung links unten am Fundament (Sporn-Ecke an der Sohle).
+// Nach aussen gibt das Modul Meter mit y nach OBEN aus (siehe toM / schema-stuetzmauer.md).
+
+import { activeLayers } from './model.js';
+
+// ---------- Feste Werte der Desktop-App ----------
+export const WALL_GAMMA_CONCRETE = 25; // Beton [kN/m³] (StuetzwandBerechnung :1071-1074)
+export const WALL_GAMMA_PASSIVE = 0.7; // Faktor auf passive Momente beim Kippen „γ_passiv“ (:1130)
+export const WALL_FRICTION_FACTOR = 0.8; // Faktor auf N·tan φ beim Gleiten, Desktop „GammaG“ (:1131, :1692)
+export const WALL_GAMMA_E_INF = 0.7; // Faktor auf den passiven Widerstand beim Gleiten „γ_E,inf“ (:1133, :1696)
+export const WALL_REQUIRED = 1.0; // Kriterium F_K ≥ 1.0 und F_G ≥ 1.0 (StuetzwandNachweisAusgabe :122-123)
+export const WALL_NO_DRIVE = Infinity; // Desktop zeigt 999 bzw. ∞, wenn nichts treibt (:1705, :1723)
+export const WALL_AXIS_MIN_CM = 0.0001; // Kippachse nur auf einer vorhandenen Kante (LaengeVorhanden :162)
+export const WALL_FAVOURABLE_CATEGORIES = ['G', 'GE']; // ständige Auflast wirkt auch haltend (AuflastKategorien)
+export const WALL_AXES_ORDER = ['toeL', 'wallL', 'wallR', 'heelR']; // Fallback-Reihenfolge (:101-108)
+
+const POLY_TOL = 1.0e-6; // NormalisierePolygon (:733)
+const AREA_MIN_M2 = 1.0e-9; // Fläche gilt als leer (:765)
+const FORCE_MIN = 1.0e-9; // Beiträge darunter entfallen (FuegeDruckbeitragHinzu :342)
+const RAD = Math.PI / 180;
+const T_TOLERANCE = 0.0005; // m: Abweichung ep.T ↔ wallEmbedment, ab der gewarnt wird
+
+const clean = (value) => (Object.is(value, -0) ? 0 : value);
+const P = (x, y) => ({ x, y });
+// cm, y nach unten → m, y nach oben
+const toM = (p) => ({ x: clean(p.x / 100), y: clean(-p.y / 100) });
+const polyM = (poly) => poly.map(toM);
+const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+
+// ---------- Höhenlage aus der Geometrie ----------
+
+// Tiefe der Fundamentunterkante unter OK Gelände der aktiven Seite [m] (UnterkanteTiefeAbGelaendeCm :946):
+// Gelände liegt auf Höhe h_W über OK Fundament (Mitte), die Sohle des Fundaments h_FM tiefer.
+export function wallBaseDepth(model) {
+  const w = model && model.wall;
+  if (!w || !(w.hW > 0) || !(w.hFM >= 0)) return null;
+  return Math.round(((w.hW + w.hFM) / 100) * 1e9) / 1e9;
+}
+
+// Einbindetiefe T der Stützmauer [m] = UK Fundament − H, nie negativ
+// (Desktop BerechneteStuetzwandEinbindtiefeText, ErdinatorFensterWorkflow.xojo_code:708-718).
+// H ist die Tiefe der Sohle bzw. des Geländes auf der passiven Seite (Hauptfenster „Wandhöhe“).
+export function wallEmbedment(model) {
+  const base = wallBaseDepth(model);
+  if (base === null || !(model.H > 0)) return 0;
+  return Math.round(Math.max(0, base - model.H) * 1e9) / 1e9;
+}
+
+// ---------- Kippachse (:77-158) ----------
+
+function axisValid(w, key) {
+  switch (key) {
+    case 'toeL': return w.bL > WALL_AXIS_MIN_CM;
+    case 'wallL':
+    case 'wallR': return w.bW > WALL_AXIS_MIN_CM;
+    case 'heelR': return w.bR > WALL_AXIS_MIN_CM;
+    default: return false;
+  }
+}
+
+export function wallAxisWithFallback(w, key) {
+  if (axisValid(w, key)) return key;
+  for (const candidate of WALL_AXES_ORDER) if (axisValid(w, candidate)) return candidate;
+  return 'toeL';
+}
+
+function axisXcm(w, key) {
+  switch (key) {
+    case 'wallL': return w.bL;
+    case 'wallR': return w.bL + w.bW;
+    case 'heelR': return w.bL + w.bW + w.bR;
+    default: return 0;
+  }
+}
+
+// ---------- Polygone (StuetzwandPolygon) ----------
+
+// Shoelace wie BerechneSchwerpunkt: x_s in cm, y_s in cm als Höhe über der Sohle (Vorzeichen gedreht), A in m²
+function centroid(points) {
+  const none = { A: 0, xs: 0, ys: 0 };
+  if (points.length < 3) return none;
+  let a2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < points.length; i++) {
+    const p1 = points[i];
+    const p2 = points[(i + 1) % points.length];
+    const f = p1.x * p2.y - p2.x * p1.y;
+    a2 += f;
+    cx += (p1.x + p2.x) * f;
+    cy += (p1.y + p2.y) * f;
+  }
+  const A = 0.5 * a2;
+  if (Math.abs(A) < 1e-9) return none;
+  return { A: Math.abs(A) / 10000, xs: cx / (6 * A), ys: -(cy / (6 * A)) };
+}
+
+function signedArea(points) {
+  if (points.length < 3) return 0;
+  let s = 0;
+  for (let i = 0; i < points.length; i++) {
+    const j = (i + 1) % points.length;
+    s += points[i].x * points[j].y - points[j].x * points[i].y;
+  }
+  return 0.5 * s;
+}
+
+function epsFromBounds(minX, minY, maxX, maxY) {
+  const size = Math.max(maxX - minX, maxY - minY);
+  return size <= 0 ? 1e-9 : size * 1e-9;
+}
+
+function bounds(points) {
+  let minX = points[0].x;
+  let maxX = points[0].x;
+  let minY = points[0].y;
+  let maxY = points[0].y;
+  for (const p of points) {
+    if (p.x < minX) minX = p.x;
+    if (p.x > maxX) maxX = p.x;
+    if (p.y < minY) minY = p.y;
+    if (p.y > maxY) maxY = p.y;
+  }
+  return { minX, minY, maxX, maxY };
+}
+
+function lineIntersection(a1, a2, b1, b2, eps) {
+  const dxA = a2.x - a1.x;
+  const dyA = a2.y - a1.y;
+  const dxB = b2.x - b1.x;
+  const dyB = b2.y - b1.y;
+  const denom = dxA * dyB - dyA * dxB;
+  if (Math.abs(denom) <= eps) return null;
+  const ua = ((b1.x - a1.x) * dyB - (b1.y - a1.y) * dxB) / denom;
+  return P(a1.x + ua * dxA, a1.y + ua * dyA);
+}
+
+function isInside(p, a, b, ccw, eps) {
+  const cross = (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+  return ccw ? cross >= -eps : cross <= eps;
+}
+
+// Sutherland-Hodgman (ClippeSutherlandHodgman)
+function clipPolygon(subject, clip) {
+  if (subject.length === 0 || clip.length < 3) return subject;
+  const sb = bounds(subject);
+  const cb = bounds(clip);
+  const eps = epsFromBounds(Math.min(sb.minX, cb.minX), Math.min(sb.minY, cb.minY), Math.max(sb.maxX, cb.maxX), Math.max(sb.maxY, cb.maxY));
+  let output = subject.slice();
+  const ccw = signedArea(clip) > 0;
+  for (let i = 0; i < clip.length; i++) {
+    const input = output;
+    const a = clip[i];
+    const b = clip[(i + 1) % clip.length];
+    if (input.length === 0) break;
+    output = [];
+    for (let j = 0; j < input.length; j++) {
+      const p = input[j];
+      const q = input[(j + 1) % input.length];
+      const inP = isInside(p, a, b, ccw, eps);
+      const inQ = isInside(q, a, b, ccw, eps);
+      if (inQ) {
+        if (!inP) {
+          const s = lineIntersection(a, b, p, q, eps);
+          if (s) output.push(s);
+        }
+        output.push(q);
+      } else if (inP) {
+        const s = lineIntersection(a, b, p, q, eps);
+        if (s) output.push(s);
+      }
+    }
+  }
+  return output;
+}
+
+const near = (a, b, tol) => Math.abs(a.x - b.x) <= tol && Math.abs(a.y - b.y) <= tol;
+const collinear = (a, b, c, tol) => Math.abs((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) <= tol;
+
+// NormalisierePolygon (:733): doppelte und kollineare Punkte weg, leere Flächen → []
+function normalize(poly, tol = POLY_TOL) {
+  const result = [];
+  for (const p of poly) if (!result.length || !near(result[result.length - 1], p, tol)) result.push(p);
+  if (result.length > 1 && near(result[0], result[result.length - 1], tol)) result.pop();
+  let changed = true;
+  while (changed && result.length >= 3) {
+    changed = false;
+    for (let i = 0; i < result.length; i++) {
+      const prev = result[i === 0 ? result.length - 1 : i - 1];
+      const next = result[i === result.length - 1 ? 0 : i + 1];
+      if (collinear(prev, result[i], next, tol)) {
+        result.splice(i, 1);
+        changed = true;
+        break;
+      }
+    }
+  }
+  if (result.length < 3) return [];
+  if (centroid(result).A <= AREA_MIN_M2) return [];
+  return result;
+}
+
+const xOnSegmentAtY = (x1, y1, x2, y2, y) => {
+  if (Math.abs(y2 - y1) <= 1e-9) return x1;
+  const t = Math.max(0, Math.min(1, (y - y1) / (y2 - y1)));
+  return x1 + t * (x2 - x1);
+};
+const yOnSegmentAtX = (x1, y1, x2, y2, x) => {
+  if (Math.abs(x2 - x1) <= 1e-9) return y1;
+  const t = Math.max(0, Math.min(1, (x - x1) / (x2 - x1)));
+  return y1 + t * (y2 - y1);
+};
+
+// ---------- Eingabeprüfung (StuetzwandEingabe :110-224) ----------
+
+const DIMENSIONS = [
+  // [Feld, > 0 verlangt] – Reihenfolge wie die Desktop-Prüfung
+  ['bL', false], ['bR', false], ['bW', true], ['bWtop', false],
+  ['hFL', false], ['hFM', true], ['hFR', false], ['hW', true],
+];
+const FACTORS = ['gammaStab', 'gammaPhi', 'gammaE', 'gammaC'];
+
+function validate(model, errors) {
+  const w = model.wall;
+  const err = (code, field, params = {}) => errors.push({ code, field, params });
+  let parsed = true;
+  for (const [key, positive] of DIMENSIONS) {
+    const value = w[key];
+    if (!finite(value) || (positive ? value <= 0 : value < 0)) {
+      err(positive ? 'wallValueNotPositive' : 'wallValueNegative', `wall.${key}`, { field: key });
+      parsed = false;
+    }
+  }
+  if (w.crown !== null && w.crown !== undefined && !(finite(w.crown) && w.crown >= 0)) {
+    err('wallValueNegative', 'wall.crown', { field: 'crown' });
+    parsed = false;
+  }
+  if (parsed) {
+    // ValidiereWandGeometrie (:203-224)
+    if (w.bWtop > w.bW) err('wallTopWiderThanBottom', 'wall.bWtop');
+    if (w.hFL > w.hFM) err('wallFootLeftTooHigh', 'wall.hFL');
+    if (w.hFR > w.hFM) err('wallFootRightTooHigh', 'wall.hFR');
+    if (w.bL + w.bW + w.bR <= 0) err('wallFootWidthZero', 'wall.bL');
+  }
+  if (!finite(model.alpha) || Math.abs(Math.cos(model.alpha * RAD)) <= 1e-9) err('wallAlphaInvalid', 'alpha');
+  if (!(finite(model.q) && model.q >= 0)) err('wallSurchargeInvalid', 'q'); // ValidiereAuflast (:227)
+  // Partialfaktoren: der Desktop fällt still auf den Standardwert zurück (:1122-1126); hier ein Fehler
+  for (const key of FACTORS) if (!(finite(w[key]) && w[key] > 0)) err('wallFactorInvalid', `wall.${key}`, { field: key });
+  return parsed && errors.length === 0;
+}
+
+// ---------- Geometrie (BerechneGeometriePunkte :391-517, FundamentPolygon :1597, WandPolygon :1650) ----------
+
+function buildGeometry(w, alphaDeg) {
+  const alpha = alphaDeg * RAD;
+  const crown = Math.max(0, w.crown || 0);
+  const xML = w.bL;
+  const xMR = w.bL + w.bW;
+  const xR = w.bL + w.bW + w.bR;
+  const hTotal = w.hW + crown; // WandGesamthoeheCm
+  const footing = [P(0, 0), P(0, -w.hFL), P(xML, -w.hFM), P(xMR, -w.hFM), P(xR, -w.hFR), P(xR, 0)];
+  const lowL = P(xML, -w.hFM);
+  const lowR = P(xMR, -w.hFM);
+  const length = hTotal / Math.cos(alpha); // WandHoehenVektor
+  const topR = P(lowR.x + Math.sin(alpha) * length, lowR.y - Math.cos(alpha) * length);
+  const topL = P(topR.x - w.bWtop, topR.y);
+  const t = hTotal > 0 ? crown / hTotal : 0; // SetzeGelaendeStartpunkt
+  const terrainR = P(topR.x + t * (lowR.x - topR.x), topR.y + t * (lowR.y - topR.y));
+  const terrainL = P(topL.x + t * (lowL.x - topL.x), topL.y + t * (lowL.y - topL.y));
+  const wall = topR.x >= topL.x ? [lowL, lowR, topR, topL] : [lowL, lowR, topL, topR];
+  return { w, alphaDeg, crown, xML, xMR, xR, hTotal, footing, wall, lowL, lowR, topL, topR, terrainL, terrainR };
+}
+
+// Rechteckfall für den Lösungsweg (StuetzwandSchwerpunktAusgabe.IstZweiRechteckForm :144)
+function isTwoRectangles(w, alphaDeg) {
+  const tol = 0.0001;
+  const b = w.bL + w.bW + w.bR;
+  if (b <= tol || w.hFM <= tol || w.bW <= tol || w.hW + Math.max(0, w.crown || 0) <= tol) return false;
+  return Math.abs(alphaDeg) <= tol && Math.abs(w.hFL - w.hFM) <= tol && Math.abs(w.hFR - w.hFM) <= tol && Math.abs(w.bW - w.bWtop) <= tol;
+}
+
+// x der Wandkante auf Höhe y (WandKanteXBeiY :666), rechts = Rückseite (Erdseite)
+function wallEdgeXAtY(g, y, right) {
+  const top = right ? g.topR : g.topL;
+  const low = right ? g.lowR : g.lowL;
+  if (Math.abs(low.y - top.y) <= 1e-9) return low.x;
+  const t = Math.max(0, Math.min(1, (y - top.y) / (low.y - top.y)));
+  return top.x + t * (low.x - top.x);
+}
+
+// ---------- Erdlasten (BerechneErdlasten :520-940) ----------
+
+// Erdkörper über der Ferse: zwischen Wandrückseite, Gelände (mit β nur bei Geländekeil) und Fundamentoberseite
+function activeClip(g, betaDeg) {
+  const p1 = g.lowR;
+  let p2 = g.terrainR;
+  const p3 = P(g.xR, -g.w.hFR);
+  if (p2.x > p3.x) p2 = P(p3.x, yOnSegmentAtX(p1.x, p1.y, p2.x, p2.y, p3.x));
+  const p4 = P(p3.x, p2.y + Math.tan(betaDeg * RAD) * (p2.x - p3.x));
+  return normalize([p1, p2, p4, p3]);
+}
+
+const passiveSurfaceY = (x, xRef, yRef, betaRad) => yRef + Math.tan(betaRad) * (xRef - x);
+
+// Erdkörper über dem Sporn (PassiveFussErdlastClippingPolygon :582-621). ySurface: Gelände der passiven Seite.
+function passiveClip(g, ySurface, betaDeg) {
+  const w = g.w;
+  if (w.bL <= 0) return [];
+  const betaRad = betaDeg * RAD;
+  const yFootL = -w.hFL;
+  const yFootR = -w.hFM;
+  if (Math.max(yFootL, yFootR) <= ySurface + 1e-6) return [];
+  const xWallFoot = g.lowL.x;
+  const xSurfaceR = Math.max(0, wallEdgeXAtY(g, ySurface, false));
+  const ySurfaceL = passiveSurfaceY(0, xSurfaceR, ySurface, betaRad);
+  const ySurfaceFoot = passiveSurfaceY(xWallFoot, xSurfaceR, ySurface, betaRad);
+  // Schnitt Fundamentoberseite ↔ Gelände (PassiveFussOberflaechenSchnittX :624)
+  let xCut;
+  {
+    const eps = epsFromBounds(0, Math.min(yFootL, ySurface), Math.max(xWallFoot, xSurfaceR), Math.max(yFootR, ySurfaceL));
+    const s = lineIntersection(P(0, yFootL), P(xWallFoot, yFootR), P(0, ySurfaceL), P(xSurfaceR, ySurface), eps);
+    xCut = s ? Math.max(0, Math.min(xWallFoot, s.x)) : xOnSegmentAtY(0, yFootL, xWallFoot, yFootR, ySurface);
+  }
+  let xBottomL = 0;
+  let xBottomR = xWallFoot;
+  if (yFootL <= ySurfaceL + 1e-6) xBottomL = xCut;
+  if (yFootR <= ySurfaceFoot + 1e-6) xBottomR = xCut;
+  let xSurfaceClipped = xSurfaceR;
+  if (xBottomR < xWallFoot - 1e-6) xSurfaceClipped = xBottomR;
+  if (xSurfaceClipped <= xBottomL + 1e-6) return [];
+  const poly = [
+    P(xBottomL, passiveSurfaceY(xBottomL, xSurfaceR, ySurface, betaRad)),
+    P(xSurfaceClipped, passiveSurfaceY(xSurfaceClipped, xSurfaceR, ySurface, betaRad)),
+  ];
+  if (xBottomR >= xWallFoot - 1e-6) poly.push(P(xWallFoot, yFootR));
+  else poly.push(P(xBottomR, passiveSurfaceY(xBottomR, xSurfaceR, ySurface, betaRad)));
+  if (xBottomL <= 1e-6 && yFootL > ySurfaceL + 1e-6) poly.push(P(0, yFootL));
+  return normalize(poly);
+}
+
+// Schichtpolygon (ErdlastSchichtPolygon :844): oberste Schicht bei β > 0 mit Böschung
+function layerPolygon(xL, xR, yTop, hCm, betaRad, slope) {
+  const pB = P(xR, yTop);
+  if (slope) pB.y -= Math.tan(betaRad) * (xR - xL);
+  return [P(xL, yTop), pB, P(xR, yTop + hCm), P(xL, yTop + hCm)];
+}
+
+// FuegeErdlastSchichtenHinzu (:784): Schichten von yStart nach unten stapeln und auf den Erdkörper schneiden
+function soilFaces(side, layers, clip, xL, xR, yStart, betaDeg) {
+  const faces = [];
+  const betaRad = betaDeg * RAD;
+  const limitY = side === 'passive' ? yStart : clip[2].y;
+  let yTop = yStart;
+  layers.forEach((layer, index) => {
+    const hCm = layer.h * 100;
+    if (!(hCm > 0 && layer.gamma > 0)) return;
+    const poly = layerPolygon(xL, xR, yTop, hCm, betaRad, index === 0 && betaDeg > 0);
+    const clipped = normalize(clipPolygon(poly, clip));
+    if (clipped.length) {
+      const c = centroid(clipped);
+      const G = c.A * layer.gamma;
+      if (G > 0) faces.push({ side, index: index + 1, layer, poly: clipped, A: c.A, xs: c.xs, ys: c.ys, G });
+    }
+    yTop = Math.max(yTop + hCm, limitY);
+  });
+  return faces;
+}
+
+const partLayer = (part) => ({
+  layerId: part.layerId, nr: part.nr, piece: part.piece ?? 0, top: part.top, h: part.h,
+  gamma: finite(part.gammaEff) ? part.gammaEff : part.gamma, wet: Boolean(part.wet),
+});
+
+function computeEarthLoads(g, model, ep) {
+  const wedge = Boolean(model.wall.terrainWedge);
+  const betaActive = wedge ? model.beta || 0 : 0;
+  // Abweichung vom Desktop: vor der Wand gilt die passive Geländeneigung β_p (fällt bei β_p < 0 von der Wand weg);
+  // der Desktop nimmt dort das aktive β gespiegelt (FuegePassiveFussErdlastenHinzu :569 mit betaGrad).
+  const betaPassive = wedge ? -(model.betaP || 0) : 0;
+  const yTerrain = g.terrainR.y;
+  const activeParts = (ep && ep.active && ep.active.parts) || [];
+  const passiveParts = ((ep && ep.passive && ep.passive.parts) || []).filter((part) => part.h > 0);
+
+  const clipA = activeClip(g, betaActive);
+  let faces = [];
+  if (clipA.length >= 3) {
+    const xLeft = Math.min(g.lowR.x, g.terrainR.x); // ErdlastXSchichtLinksCm
+    faces = faces.concat(soilFaces('active', activeParts.map(partLayer), clipA, xLeft, g.xR, yTerrain, betaActive));
+  }
+  let clipP = [];
+  let ySurfaceP = null;
+  if (passiveParts.length) {
+    ySurfaceP = yTerrain + passiveParts[0].top * 100; // PassiveFussOberflaecheCm
+    clipP = passiveClip(g, ySurfaceP, betaPassive);
+    if (clipP.length >= 3) {
+      const xRight = Math.max(...clipP.map((p) => p.x));
+      faces = faces.concat(soilFaces('passive', passiveParts.map(partLayer), clipP, 0, xRight, ySurfaceP, betaPassive));
+    }
+  }
+  const sum = (list) => {
+    const G = list.reduce((s, f) => s + f.G, 0);
+    if (!(G > 0)) return null;
+    return { G, xs: list.reduce((s, f) => s + f.xs * f.G, 0) / G, ys: list.reduce((s, f) => s + f.ys * f.G, 0) / G };
+  };
+  return {
+    faces, clipA, clipP, ySurfaceP, wedge, betaActive, betaPassive,
+    total: sum(faces), active: sum(faces.filter((f) => f.side === 'active')), passive: sum(faces.filter((f) => f.side === 'passive')),
+  };
+}
+
+// ---------- Erddruckbeiträge (:264-369, :972-1055) ----------
+
+// Druckbeginn in der Teilschicht bei aktiver Kohäsion (AktivDruckStartTiefe :321)
+function pressureStart(eTop, eBottom, sigmaC, h) {
+  if (h <= 0) return 0;
+  if (eTop - sigmaC >= 0) return 0;
+  if (eBottom - sigmaC <= 0) return h;
+  if (Math.abs(eBottom - eTop) <= 1e-9) return h;
+  return Math.max(0, Math.min(h, h * ((sigmaC - eTop) / (eBottom - eTop))));
+}
+
+// Liste der horizontalen Druckanteile mit Hebel zur Sohle. Alle Kippachsen liegen in der Sohle (y = 0), der Hebel ist
+// deshalb für jede Achse gleich: Höhe des Angriffspunkts über der Sohle = D − z (HebelarmZurKippachse :335).
+function pressureContributions(ep, D, options, errors, warnings) {
+  const list = [];
+  let broken = false;
+  const add = (item) => {
+    if (!finite(item.F) || !finite(item.z)) {
+      broken = true;
+      return;
+    }
+    if (Math.abs(item.F) <= FORCE_MIN) return;
+    item.lever = D - item.z;
+    item.y = item.lever;
+    item.M = (item.resisting ? 1 : -1) * item.F * item.lever; // ErzeugeDruckbeitrag :212
+    list.push(item);
+  };
+  const base = (part, side) => ({ side, layerId: part.layerId ?? null, nr: part.nr ?? 0, piece: part.piece ?? 0, top: part.top, bottom: part.bottom, h: part.h });
+  const useMin = options.minPressure !== false;
+
+  for (const part of (ep.active && ep.active.parts) || []) {
+    const h = part.h;
+    if (!(h > 0)) continue;
+    if (useMin && part.governs === 'min' && part.min) {
+      // Mindesterddruck massgebend: Rechteck + Dreieck aus den Mindest-Ordinaten, ohne Kohäsionsabzug (Abweichung)
+      const eT = part.min.top;
+      const eB = part.min.bottom;
+      add({ ...base(part, 'active'), type: 'rect', source: 'min', resisting: false, F: eT * h, z: part.top + h / 2, eStart: eT, eEnd: eB, tStart: 0, hPressure: h });
+      add({ ...base(part, 'active'), type: 'tri', source: 'min', resisting: false, F: 0.5 * (eB - eT) * h, z: part.top + (2 * h) / 3, eStart: eT, eEnd: eB, tStart: 0, hPressure: h });
+      warnings.push({ code: 'wallMinPressureGoverns', params: { layer: part.nr } });
+      continue;
+    }
+    const Ec = finite(part.Ec) ? part.Ec : 0;
+    if ((part.c || 0) > 0 && !(Ec > 0)) {
+      // Kein stiller Ersatz mit φ = 30° wie AktiveKohaesionskraft (:353-369)
+      errors.push({ code: 'wallCohesionMissing', params: { layer: part.nr, side: 'active' } });
+      continue;
+    }
+    if (Ec > 0) {
+      // Rechteck, Dreieck und Kohäsion getrennt ab dem Druckbeginn (FuegeKlassischeAktivAnteileMitKohaesionHinzu :299)
+      const sigmaC = Ec / h;
+      const tStart = pressureStart(part.eTop, part.eBottom, sigmaC, h);
+      const hPressure = Math.max(0, h - tStart);
+      if (hPressure <= 0) continue;
+      const slope = (part.eBottom - part.eTop) / h;
+      const eStart = part.eTop + slope * tStart;
+      const eEnd = part.eBottom;
+      const common = { ...base(part, 'active'), source: 'net', eStart, eEnd, tStart, hPressure, sigmaC };
+      add({ ...common, type: 'rect', resisting: false, F: Math.max(0, eStart * hPressure), z: part.top + tStart + hPressure / 2 });
+      add({ ...common, type: 'tri', resisting: false, F: Math.max(0, 0.5 * (eEnd - eStart) * hPressure), z: part.top + tStart + (hPressure * 2) / 3 });
+      add({ ...common, type: 'cohesion', resisting: true, F: sigmaC * hPressure, z: part.top + tStart + hPressure / 2 });
+    } else {
+      const common = { ...base(part, 'active'), source: 'gross', eStart: part.eTop, eEnd: part.eBottom, tStart: 0, hPressure: h };
+      add({ ...common, type: 'rect', resisting: false, F: part.rect, z: part.top + h / 2 });
+      add({ ...common, type: 'tri', resisting: false, F: part.tri, z: part.top + (h * 2) / 3 });
+    }
+  }
+
+  // Wasser (WasserdruckBeitraege :1025): aktiv treibend, passiv haltend
+  let waterIndex = 0;
+  for (const wp of (ep.water && ep.water.parts) || []) {
+    const h = wp.bottom - wp.top;
+    if (!(wp.E > 0) || !(h > 0)) continue;
+    waterIndex++;
+    const eT = Math.max(0, wp.eTop);
+    const eB = Math.max(0, wp.eBottom);
+    const zRel = eT + eB <= 0 ? h / 2 : (h * (eT + 2 * eB)) / (3 * (eT + eB));
+    const resisting = wp.side === 'passive';
+    add({ side: 'water', layerId: null, nr: waterIndex, piece: 0, top: wp.top, bottom: wp.bottom, h, type: 'water', source: 'water', resisting, F: wp.E, z: wp.top + zRel, eStart: wp.eTop, eEnd: wp.eBottom, tStart: 0, hPressure: h });
+  }
+
+  // Passiv (PassiveErddruckBeitraege :972): Kohäsion, Rechteck, Dreieck – alle haltend
+  for (const part of (ep.passive && ep.passive.parts) || []) {
+    const h = part.h;
+    if (!(h > 0)) continue;
+    const Ec = finite(part.Ec) ? part.Ec : 0;
+    if ((part.c || 0) > 0 && !(Ec > 0)) {
+      errors.push({ code: 'wallCohesionMissing', params: { layer: part.nr, side: 'passive' } });
+      continue;
+    }
+    const common = { ...base(part, 'passive'), source: 'gross', eStart: part.eTop, eEnd: part.eBottom, tStart: 0, hPressure: h, resisting: true };
+    if (Ec > 0) add({ ...common, type: 'cohesion', F: Ec, z: part.top + h / 2, sigmaC: Ec / h });
+    add({ ...common, type: 'rect', F: part.rect, z: part.top + h / 2 });
+    add({ ...common, type: 'tri', F: part.tri, z: part.top + (h * 2) / 3 });
+  }
+  if (broken) errors.push({ code: 'wallEarthPressureInvalid', params: {} });
+  return list;
+}
+
+const isActiveCohesion = (item) => item.type === 'cohesion' && item.side === 'active';
+
+// ---------- Bodenprofil für Sohlschicht und Setzung ----------
+
+// Aktive Schichten ab OK Gelände gestapelt; mit „unterste Schicht fortsetzen“ reicht die letzte bis `bottom`
+function activeProfile(model, bottom) {
+  const layers = activeLayers(model);
+  const out = [];
+  let top = 0;
+  layers.forEach((layer, index) => {
+    const h = Math.max(0, finite(layer.h) ? layer.h : 0);
+    let low = top + h;
+    if (index === layers.length - 1 && model.continueLast && bottom > low) low = bottom;
+    out.push({ layerId: layer.id, nr: index + 1, top, bottom: low, h: low - top, phi: layer.phi, c: layer.c || 0, ME: layer.ME });
+    top += h;
+  });
+  return out;
+}
+
+// SohlSchichtIndex (:1287): Schicht an der Fundamentunterkante; an einer inneren Grenze die untere,
+// auf der Unterkante der letzten Schicht noch die letzte
+function soleLayerIndex(profile, depth) {
+  const t = Math.max(0, depth);
+  let cumulated = 0;
+  for (let i = 0; i < profile.length; i++) {
+    const h = Math.max(0, profile[i].h);
+    const top = Math.max(cumulated, Math.max(0, profile[i].top));
+    const bottom = top + h;
+    const inside = t >= top - 1e-9 && t < bottom - 1e-9;
+    const onLast = i === profile.length - 1 && h > 1e-9 && t >= top - 1e-9 && t <= bottom + 1e-9;
+    if (inside || onLast) return i;
+    cumulated = Math.max(cumulated + h, bottom);
+  }
+  return -1;
+}
+
+// ---------- Nachweise (Kippsicherheitswerte :1711, Gleitsicherheitswerte :1686) ----------
+
+export function wallTippingValues({ stabRaw, passiveRaw, driveRaw, cohesionRaw = 0, gammaStab = 0.9, gammaPassive = WALL_GAMMA_PASSIVE, gammaE = 1.35 }) {
+  const MstabDesign = stabRaw * gammaStab + passiveRaw * gammaPassive;
+  const driveNetRaw = Math.max(0, driveRaw - Math.max(0, cohesionRaw));
+  const MdriveDesign = driveNetRaw * gammaE;
+  const noDrive = MdriveDesign <= 0;
+  const S = noDrive ? WALL_NO_DRIVE : MstabDesign / MdriveDesign;
+  return { MstabDesign, driveNetRaw, MdriveDesign, noDrive, S, numerator: MstabDesign, denominator: MdriveDesign };
+}
+
+export function wallSlidingValues({ N, EAct, EPass, phi, cDotL, ECoh = 0, friction = WALL_FRICTION_FACTOR, gammaE = 1.35, gammaEInf = WALL_GAMMA_E_INF, gammaPhi = 1.2 }) {
+  const tanPhi = Math.tan(phi * RAD);
+  const Rfriction = friction * N * (tanPhi / gammaPhi);
+  const Rcohesion = cDotL > 0 ? cDotL : 0;
+  const numerator = Rfriction + Rcohesion;
+  const EActNet = Math.max(0, EAct - Math.max(0, ECoh));
+  const denominator = gammaE * EActNet - gammaEInf * EPass;
+  const trivial = denominator <= 0;
+  return { tanPhi, Rfriction, Rcohesion, numerator, EActNet, denominator, trivial, F: trivial ? WALL_NO_DRIVE : numerator / denominator };
+}
+
+// Setzung (SetzeSetzungsResultat :1202): s = p·B·J_s / (1000·M_E,m), M_E,m harmonisch über die Einflusstiefe.
+// profile: [{ layerId, nr, top, bottom, ME }] ab OK Gelände; base: Tiefe der Fundamentunterkante [m].
+export function wallSettlementFromProfile({ profile, base, influenceDepth, Js, pressure, width }) {
+  const target = base + influenceDepth;
+  const layers = [];
+  const missing = [];
+  let hSum = 0;
+  let compliance = 0;
+  for (const layer of profile) {
+    const hEff = Math.max(0, Math.min(layer.bottom, target) - Math.max(layer.top, base));
+    if (!(hEff > 0)) continue;
+    if (!(layer.ME > 0)) {
+      missing.push(layer.nr);
+      continue;
+    }
+    hSum += hEff;
+    compliance += hEff / layer.ME;
+    layers.push({ layerId: layer.layerId, nr: layer.nr, top: Math.max(layer.top, base), bottom: Math.min(layer.bottom, target), h: hEff, ME: layer.ME, ratio: hEff / layer.ME });
+  }
+  if (missing.length) return { valid: false, reason: 'ME', missing };
+  if (hSum + 0.000001 < influenceDepth || compliance <= 0) return { valid: false, reason: 'profile', depth: target };
+  const MEm = hSum / compliance;
+  if (!(width > 0) || !(pressure > 0) || !(MEm > 0)) return { valid: false, reason: 'pressure' };
+  const s = (pressure * width * Js) / (1000 * MEm);
+  return { valid: true, influenceDepth, Js, base, target, layers, hSum, compliance, MEm, B: width, p: pressure, s, sCm: s * 100 };
+}
+
+// ---------- Hauptfunktion ----------
+
+const bodyOut = (name, poly, c, xAxisCm) => {
+  const G = c.A * WALL_GAMMA_CONCRETE;
+  const lever = (c.xs - xAxisCm) / 100;
+  return { name, points: poly ? polyM(poly) : null, A: c.A, xs: c.xs / 100, ys: c.ys / 100, G, lever, M: G * lever };
+};
+
+// Gleiche Warnungen (z. B. je GWS-Teil derselben Schicht) nur einmal; ok = keine Fehler
+function finish(result) {
+  const seen = new Set();
+  const unique = result.warnings.filter((item) => {
+    const key = `${item.code}|${JSON.stringify(item.params || {})}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  result.warnings.splice(0, result.warnings.length, ...unique);
+  result.ok = result.errors.length === 0;
+  return result;
+}
+
+export function computeWall(model, ep, options = {}) {
+  const errors = [];
+  const warnings = [];
+  const result = {
+    ok: false, errors, warnings,
+    input: null, geometry: null, bodies: null, earthLoads: null, surcharge: null, axis: null,
+    pressures: [], moments: null, tipping: null, sliding: null, soilPressure: null, settlement: null,
+  };
+  if (!model || typeof model !== 'object' || !model.wall || typeof model.wall !== 'object') {
+    errors.push({ code: 'wallNoGeometry', params: {} });
+    return finish(result);
+  }
+  if (!validate(model, errors)) return finish(result);
+
+  const w = model.wall;
+  const g = buildGeometry(w, model.alpha);
+  const b = g.xR / 100;
+  const D = wallBaseDepth(model);
+  const T = wallEmbedment(model);
+
+  result.input = {
+    H: model.H, q: model.q, qCategory: model.qCategory, gws: model.gws, alpha: model.alpha, beta: model.beta, betaP: model.betaP,
+    wall: { ...w }, D, T, minPressure: options.minPressure !== false,
+  };
+
+  // Kippachse
+  const axisKey = wallAxisWithFallback(w, w.axis);
+  if (axisKey !== w.axis) warnings.push({ code: 'wallAxisFallback', params: { from: w.axis, to: axisKey } });
+  const xAxisCm = axisXcm(w, axisKey);
+  result.axis = { key: axisKey, requested: w.axis, fallback: axisKey !== w.axis, x: xAxisCm / 100, y: 0 };
+
+  // Geometrie in m (y nach oben, Ursprung links unten an der Sohle)
+  const ySole = finite(model.H) ? D - model.H : null; // Gelände der passiven Seite als y
+  result.geometry = {
+    b, D, T, H: model.H,
+    bL: w.bL / 100, bW: w.bW / 100, bWtop: w.bWtop / 100, bR: w.bR / 100,
+    hFL: w.hFL / 100, hFM: w.hFM / 100, hFR: w.hFR / 100, hW: w.hW / 100, crown: g.crown / 100, alpha: model.alpha,
+    x: { toeL: 0, wallL: g.xML / 100, wallR: g.xMR / 100, heelR: b },
+    y: { base: 0, footingTop: w.hFM / 100, terrain: D, passiveSurface: ySole, wallTop: (w.hFM + g.hTotal) / 100 },
+    footing: polyM(g.footing),
+    wall: polyM(g.wall),
+    wallTop: { left: toM(g.topL), right: toM(g.topR) },
+    terrainAtWall: { left: toM(g.terrainL), right: toM(g.terrainR) },
+    rectangles: isTwoRectangles(w, model.alpha),
+  };
+
+  // Betonkörper (SchwerpunktWerte :1336, StuetzwandLastbeitrag :1071)
+  const cF = centroid(g.footing);
+  const cW = centroid(g.wall);
+  const A = cF.A + cW.A;
+  const cT = { A, xs: A > 0 ? (cF.xs * cF.A + cW.xs * cW.A) / A : 0, ys: A > 0 ? (cF.ys * cF.A + cW.ys * cW.A) / A : 0 };
+  result.bodies = {
+    gamma: WALL_GAMMA_CONCRETE,
+    footing: bodyOut('footing', g.footing, cF, xAxisCm),
+    wall: bodyOut('wall', g.wall, cW, xAxisCm),
+    total: bodyOut('concrete', null, cT, xAxisCm),
+  };
+
+  // Mismatch T / H-Lage melden
+  if (ep && finite(ep.T) && Math.abs(ep.T - T) > T_TOLERANCE) warnings.push({ code: 'wallEmbedmentMismatch', params: { value: ep.T, expected: T } });
+  if (finite(model.H) && D < model.H - 1e-9) warnings.push({ code: 'wallBaseAboveSole', params: { depth: D, H: model.H } });
+
+  if (!ep || typeof ep !== 'object' || !ep.active) {
+    errors.push({ code: 'wallEarthPressureMissing', params: {} });
+    return finish(result);
+  }
+  if (ep.ok === false) {
+    errors.push({ code: 'wallEarthPressureInvalid', params: {} });
+    return finish(result);
+  }
+
+  // Erdlasten über Ferse und Sporn
+  const loads = computeEarthLoads(g, model, ep);
+  const soilTotal = loads.total;
+  const soilOut = (sum) => (sum ? { G: sum.G, xs: sum.xs / 100, ys: sum.ys / 100, lever: (sum.xs - xAxisCm) / 100, M: sum.G * ((sum.xs - xAxisCm) / 100) } : null);
+  result.earthLoads = {
+    terrainWedge: loads.wedge, betaActive: loads.betaActive, betaPassive: loads.betaPassive,
+    regions: { active: polyM(loads.clipA), passive: polyM(loads.clipP) },
+    passiveSurface: loads.ySurfaceP === null ? null : -loads.ySurfaceP / 100,
+    faces: loads.faces.map((f) => ({
+      side: f.side, index: f.index, layerId: f.layer.layerId, nr: f.layer.nr, piece: f.layer.piece, wet: f.layer.wet,
+      gamma: f.layer.gamma, points: polyM(f.poly), A: f.A, xs: f.xs / 100, ys: f.ys / 100, G: f.G,
+      lever: (f.xs - xAxisCm) / 100, M: f.G * ((f.xs - xAxisCm) / 100),
+    })),
+    active: soilOut(loads.active), passive: soilOut(loads.passive), total: soilOut(soilTotal),
+  };
+
+  // Auflast (SetzeAuflastUndSohle :1140, SetzeGueltigenAuflastWiderstandsanteil :1258)
+  const q = model.q;
+  const bR = w.bR / 100;
+  const Gq = q * bR;
+  const xq = (w.bL + w.bW + w.bR / 2) / 100;
+  const leverQ = xq - xAxisCm / 100;
+  const Mq = Gq * leverQ;
+  const category = model.qCategory;
+  const favourable = WALL_FAVOURABLE_CATEGORIES.includes(model.qCategory);
+  const resistingQ = favourable && Mq > 0;
+  result.surcharge = {
+    q, category, favourable, width: bR, G: Gq, x: xq, lever: leverQ, M: Mq,
+    resisting: resistingQ, driving: Mq < 0, Gresisting: resistingQ ? Gq : 0, Mresisting: resistingQ ? Mq : 0,
+  };
+
+  // Druckanteile
+  const pressures = pressureContributions(ep, D, options, errors, warnings);
+  result.pressures = pressures;
+
+  // Momententabelle (StuetzwandNachweisAusgabe :280-392): Stützwand, Erdschichten, Auflast, Druckanteile
+  const weights = [{ kind: 'concrete', A: result.bodies.total.A, F: result.bodies.total.G, lever: result.bodies.total.lever, M: result.bodies.total.M }];
+  if (soilTotal) weights.push({ kind: 'soil', A: 0, F: soilTotal.G, lever: (soilTotal.xs - xAxisCm) / 100, M: soilTotal.G * ((soilTotal.xs - xAxisCm) / 100) });
+  const rows = [];
+  for (const row of weights) rows.push({ ...row, use: row.M > 0 ? 'stab' : row.M < 0 ? 'drive' : 'none', down: row.M >= 0 });
+  if (Gq > 0 && Math.abs(leverQ) > 1e-9) {
+    rows.push({ kind: 'surcharge', F: Gq, lever: leverQ, M: Mq, resisting: resistingQ, use: resistingQ ? 'stab' : Mq < 0 ? 'drive' : 'none', down: Mq >= 0 });
+  }
+  pressures.forEach((item, index) => {
+    const use = isActiveCohesion(item) && item.M > 0 ? 'cohesion' : item.M > 0 ? 'passive' : item.M < 0 ? 'drive' : 'none';
+    rows.push({ kind: 'pressure', pressure: index, side: item.side, type: item.type, nr: item.nr, piece: item.piece, F: item.F, lever: item.lever, M: item.M, use, down: item.M >= 0 });
+  });
+  const sumUse = (key) => rows.filter((row) => row.use === key).reduce((s, row) => s + Math.abs(row.M), 0);
+  const sums = { stabRaw: sumUse('stab'), driveRaw: sumUse('drive'), passiveRaw: sumUse('passive'), cohesionRaw: sumUse('cohesion') };
+  result.moments = { rows, sums };
+
+  if (errors.length) return finish(result);
+
+  // Sohlschicht (SetzeSohlParameter :1269)
+  const profile = activeProfile(model, Math.max(D, ep.bottomActive || 0));
+  const soleIndex = soleLayerIndex(profile, D);
+  if (soleIndex < 0) {
+    errors.push({ code: 'wallSoleOutsideLayers', params: { depth: D } });
+    return finish(result);
+  }
+  const sole = profile[soleIndex];
+  if (!(sole.phi > 0 && sole.phi < 90)) {
+    errors.push({ code: 'wallSolePhiInvalid', params: { layer: sole.nr } });
+    return finish(result);
+  }
+
+  // Kippen
+  const tipping = wallTippingValues({ ...sums, gammaStab: w.gammaStab, gammaE: w.gammaE });
+  result.tipping = {
+    gammaStab: w.gammaStab, gammaPassive: WALL_GAMMA_PASSIVE, gammaE: w.gammaE, ...sums, ...tipping,
+    required: WALL_REQUIRED, ok: tipping.noDrive || tipping.S >= WALL_REQUIRED,
+  };
+
+  // Gleiten
+  const Nweights = weights.reduce((s, row) => s + Math.abs(row.F), 0);
+  const N = Nweights + (resistingQ ? Gq : 0);
+  const EAct = pressures.filter((item) => !item.resisting).reduce((s, item) => s + Math.abs(item.F), 0);
+  const EPass = pressures.filter((item) => item.resisting && !isActiveCohesion(item)).reduce((s, item) => s + Math.abs(item.F), 0);
+  const ECoh = pressures.filter(isActiveCohesion).reduce((s, item) => s + Math.abs(item.F), 0);
+  const L = b;
+  const cDotL = (Math.max(0, sole.c) / w.gammaC) * L;
+  const sliding = wallSlidingValues({ N, EAct, EPass, ECoh, phi: sole.phi, cDotL, gammaE: w.gammaE, gammaPhi: w.gammaPhi });
+  result.sliding = {
+    sole: { layerId: sole.layerId, nr: sole.nr, phi: sole.phi, c: Math.max(0, sole.c), depth: D },
+    friction: WALL_FRICTION_FACTOR, gammaPhi: w.gammaPhi, gammaC: w.gammaC, gammaE: w.gammaE, gammaEInf: WALL_GAMMA_E_INF,
+    Nweights, Nsurcharge: resistingQ ? Gq : 0, N, L, cDotL, EAct, ECoh, EPass, ...sliding,
+    required: WALL_REQUIRED, ok: sliding.trivial || sliding.F >= WALL_REQUIRED,
+  };
+
+  // Sohldruck (SetzeSohldruckResultat :1154): volle Auflast, Momente um die linke Fundamentkante
+  const Gc = Math.max(0, result.bodies.total.G);
+  const Gs = soilTotal ? soilTotal.G : 0;
+  const Nsoil = Gc + Math.max(0, Gs) + Math.max(0, Gq);
+  const Mv = { concrete: Gc * (cT.xs / 100), soil: Gs > 0 ? Gs * (soilTotal.xs / 100) : 0, surcharge: Gq > 0 ? Gq * xq : 0 };
+  Mv.total = Mv.concrete + Mv.soil + Mv.surcharge;
+  const MhResisting = pressures.filter((item) => item.M > 0).reduce((s, item) => s + item.M, 0);
+  const MhDriving = pressures.filter((item) => item.M < 0).reduce((s, item) => s + Math.abs(item.M), 0);
+  const sp = { b, N: Nsoil, kern: b / 6, Mv, MhResisting, MhDriving, Mh: MhResisting - MhDriving, valid: false, inCore: false, gaping: false };
+  result.soilPressure = sp;
+  if (b > 0 && Nsoil > 0) {
+    sp.M = Mv.total + sp.Mh;
+    sp.xR = sp.M / Nsoil;
+    sp.e = Math.abs(b / 2 - sp.xR);
+    sp.sigmaMean = Nsoil / b;
+    sp.a = b / 2 - sp.e;
+    if (sp.e <= sp.kern + 1e-9) {
+      sp.inCore = true;
+      sp.bContact = b;
+      sp.sigmaMax = sp.sigmaMean * (1 + (6 * sp.e) / b);
+      sp.sigmaMin = Math.max(0, sp.sigmaMean * (1 - (6 * sp.e) / b));
+      sp.valid = true;
+    } else {
+      sp.gaping = true;
+      if (sp.a > 0) {
+        sp.bContact = 3 * sp.a;
+        sp.sigmaMin = 0;
+        sp.sigmaMax = (2 * Nsoil) / sp.bContact;
+        sp.valid = true;
+      } else {
+        warnings.push({ code: 'wallResultantOutsideBase', params: {} });
+      }
+    }
+    // Lage der grössten Pressung: auf der Seite, zu der die Resultierende liegt
+    if (sp.valid) sp.maxAt = sp.xR <= b / 2 ? 'left' : 'right';
+  }
+
+  // Setzung (SetzeSetzungsResultat :1202) – nur mit Einflusstiefe, J_s und M_E der betroffenen Schichten
+  const t = w.influenceDepth;
+  const js = w.Js;
+  const given = (value) => value !== null && value !== undefined;
+  if (given(t) || given(js)) {
+    if (!given(t) || !given(js)) {
+      warnings.push({ code: 'wallSettlementInputMissing', params: {} });
+    } else if (!(finite(t) && t > 0) || !(finite(js) && js > 0)) {
+      warnings.push({ code: 'wallSettlementValueInvalid', params: { field: !(finite(t) && t > 0) ? 'influenceDepth' : 'Js' } });
+    } else if (sp.valid) {
+      const width = sp.gaping ? sp.bContact : b;
+      const pressure = sp.gaping ? Nsoil / sp.bContact : sp.sigmaMean;
+      const settlement = wallSettlementFromProfile({ profile: activeProfile(model, D + t), base: D, influenceDepth: t, Js: js, pressure, width });
+      if (settlement.valid) result.settlement = settlement;
+      else if (settlement.reason === 'ME') for (const nr of settlement.missing) warnings.push({ code: 'wallSettlementNoME', params: { layer: nr } });
+      else if (settlement.reason === 'profile') warnings.push({ code: 'wallSettlementProfileShort', params: { depth: settlement.depth } });
+    }
+  }
+
+  return finish(result);
+}

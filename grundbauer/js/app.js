@@ -1,0 +1,2498 @@
+// Oberfläche von Grundbauer Web: Eingaben links, Ergebnisse rechts. Rechnet bei jeder Eingabe neu.
+// Die Fachmodule (earth-pressure.js, sheet-pile.js, retaining-wall.js, erdinator-file.js, figure.js, solution.js)
+// werden dynamisch geladen; fehlt eines, zeigt die Seite an seiner Stelle einen Platzhalter.
+// Alles, was ohne DOM auskommt (Link, Datei, Verlauf, Moduswechsel, Ergebnis-HTML, Meldungen), ist exportiert und wird
+// in js/tests-ui.js geprüft. Die Seite selbst startet erst ganz unten (init), und nur im Browser.
+//
+// Schnittstellen zu den Modulen der Phase 2:
+//   drawFigure(model, ep, extra, view)  extra = { sheetPile, wall } (Ergebnisse oder null),
+//       view = { width, decimals, pressure, print, cover, lang, colorOf(layerId) → 1…8 (CSS --gb-layer-N) }
+//   renderSolution(model, ep, extra, { mode, decimals, lang })  mode = 'overview' | 'exam' | 'explain'
+import {
+  MODES, STEELS, LIMITS, clone, nextId, activeLayers, passiveLayers, layerNumber, wallSuggestion, emptyModel,
+  sanitizeModel, inputIssues, modelKey,
+} from './model.js';
+import { EXAMPLES } from './examples.js';
+import { L, lang, languageChoice, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
+import { message } from './messages.js';
+import { parseNumber, plain, escapeHtml, fixed } from '../shared/format.js';
+import { enhanceSteps, resetSteps } from '../shared/step-list.js';
+import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
+import { flash } from '../shared/flash.js';
+import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
+
+export const STORAGE_KEY = 'grundbauer-web-model-v1';
+export const RECENT_KEY = 'grundbauer-web-recent';
+export const NAME_KEY = 'grundbauer-web-name';
+export const THEME_KEY = 'grundbauer-web-theme';
+export const WIDE_KEY = 'grundbauer-web-wide';
+export const SPLIT_KEY = 'grundbauer-web-wide-split';
+export const RECENT_MAX = 6;
+export const APP_NAME = 'Grundbauer';
+export const LAYER_COLORS = 8; // CSS --gb-layer-1 … --gb-layer-8
+const TEXT_INPUT_TYPES = ['text', 'search', 'number', 'email', 'url', 'tel', 'password'];
+
+// ---------------------------------------------------------------- Texte der Oberfläche (data-l10n in index.html)
+
+export const UI_TEXTS = {
+  pageTitle: ['Grundbauer – Erddruck, Spundwand und Stützmauer mit Lösungsweg', 'Grundbauer – earth pressure, sheet pile and retaining walls with worked solutions'],
+  homeLink: ['← Alle Tools', '← All tools'],
+  homeLinkTip: ['Zur Übersicht aller Tools', 'To the overview of all tools'],
+  subtitle: ['Erddruck, Spundwand, Stützmauer', 'Earth pressure, sheet pile, retaining wall'],
+  example: ['Beispiel', 'Example'],
+  recent: ['Zuletzt', 'Recent'],
+  recentTip: ['Zuletzt bearbeitete Aufgaben (im Browser gespeichert)', 'Recently edited tasks (stored in the browser)'],
+  menu: ['Menü', 'Menu'],
+  menuTip: ['Neu, Link, Speichern, Öffnen, Drucken, Sprache, Farbschema', 'New, link, save, open, print, language, colour scheme'],
+  new: ['Neu', 'New'],
+  newTip: ['Leere Aufgabe beginnen', 'Start an empty task'],
+  undo: ['Rückgängig', 'Undo'],
+  undoTip: ['Rückgängig (Strg+Z)', 'Undo (Ctrl+Z)'],
+  redo: ['Wiederholen', 'Redo'],
+  redoTip: ['Wiederholen (Strg+Y)', 'Redo (Ctrl+Y)'],
+  share: ['Link kopieren', 'Copy link'],
+  shareShort: ['Link', 'Link'],
+  shareTip: ['Link mit der ganzen Aufgabe in die Zwischenablage kopieren', 'Copy a link containing the whole task to the clipboard'],
+  save: ['Speichern', 'Save'],
+  saveTip: ['Aufgabe als Datei speichern: .json (mit allen Angaben) oder .erdinator (für die Desktop-App Erdinator)', 'Save the task as a file: .json (with all details) or .erdinator (for the Erdinator desktop app)'],
+  saveJson: ['.json – mit allen Angaben von Grundbauer', '.json – with all Grundbauer details'],
+  saveErdinator: ['.erdinator – für die Desktop-App Erdinator', '.erdinator – for the Erdinator desktop app'],
+  open: ['Öffnen', 'Open'],
+  openTip: ['Gespeicherte Aufgabe öffnen (.json oder .erdinator)', 'Open a saved task (.json or .erdinator)'],
+  print: ['Drucken', 'Print'],
+  wide: ['Breitbild', 'Wide view'],
+  wideTip: ['Breitbild: Ergebnisse und Lösungsweg rechts neben der Skizze – Eingabe, Skizze und Ergebnisse nebeneinander (für breite Bildschirme)', 'Wide view: results and worked solution to the right of the sketch – input, sketch and results side by side (for wide screens)'],
+  wideTipOff: ['Breitbild ausschalten: Skizze und Ergebnisse wieder untereinander', 'Turn off wide view: sketch and results stacked again'],
+  wideOn: ['Breitbild ein: Skizze und Ergebnisse nebeneinander.', 'Wide view on: sketch and results side by side.'],
+  wideOff: ['Breitbild aus.', 'Wide view off.'],
+  wideSplit: ['Grenze zwischen Skizze und Ergebnissen verschieben', 'Move the boundary between sketch and results'],
+  wideSplitTip: ['Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Doppelklick oder Pos1: zurücksetzen', 'Drag: sketch wider or narrower · arrow keys ← → · double-click or Home: reset'],
+  wideSplitReset: ['Aufteilung zurückgesetzt.', 'Split reset.'],
+  language: ['Sprache', 'Language'],
+  languageTip: ['Sprache der Oberfläche und des Lösungswegs', 'Language of the interface and the worked solution'],
+  langSystem: ['System', 'System'],
+  themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
+  jumpTo: ['Springen zu', 'Jump to'],
+  jumpInputs: ['Eingabe', 'Input'],
+  jumpFigure: ['Skizze', 'Sketch'],
+  jumpEarth: ['Erddruck', 'Earth pressure'],
+  jumpSheet: ['Spundwand', 'Sheet pile'],
+  jumpWall: ['Stützmauer', 'Retaining wall'],
+  jumpSolution: ['Lösung', 'Solution'],
+  printTask: ['Aufgabe', 'Task'],
+  printName: ['Name', 'Name'],
+  printDate: ['Datum', 'Date'],
+  inputs: ['Eingabe', 'Input'],
+  task: ['Aufgabe', 'Task'],
+  modeLabel: ['Berechnung wählen', 'Choose the calculation'],
+  modeEarth: ['Erddruck', 'Earth pressure'],
+  modeEarthTip: ['Erddruck aktiv und – mit Einbindetiefe – passiv, Wasserdruck, Kräfteparallelogramm', 'Active and – with an embedment depth – passive earth pressure, water pressure, parallelogram of forces'],
+  modeAtRest: ['Ruhedruck', 'At rest'],
+  modeAtRestTip: ['Ruhedruck mit K₀ = 1 − sin φ, ohne passive Seite', 'Earth pressure at rest with K₀ = 1 − sin φ, without a passive side'],
+  modeSheet: ['Spundwand', 'Sheet pile'],
+  modeSheetTip: ['Spundwand unverankert oder einfach verankert, mit hydraulischem Grundbruch', 'Sheet pile wall, cantilever or with one anchor, with hydraulic heave'],
+  modeWall: ['Stützmauer', 'Retaining wall'],
+  modeWallTip: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement'],
+  titlePlaceholder: ['Titel (optional)', 'Title (optional)'],
+  titleAria: ['Titel der Aufgabe', 'Title of the task'],
+  namePlaceholder: ['Dein Name (steht im Ausdruck)', 'Your name (shown on the printout)'],
+  nameAria: ['Dein Name', 'Your name'],
+  general: ['Allgemein', 'General'],
+  generalHelp: ['Tiefen zählen ab Oberkante Gelände der Erdseite nach unten. GWS leer = kein Grundwasser.', 'Depths are measured downwards from ground level on the retained side. GWL empty = no groundwater.'],
+  passive: ['Einbindung und passive Seite', 'Embedment and passive side'],
+  layers: ['Bodenschichten', 'Soil layers'],
+  sheetInput: ['Spundwand', 'Sheet pile wall'],
+  coefTitle: ['Beiwerte α, β, δ', 'Coefficients α, β, δ'],
+  hydTitle: ['Hydraulischer Grundbruch', 'Hydraulic heave'],
+  sigmaTitle: ['Zulässige Spannung σ je Stahlsorte', 'Permissible stress σ per steel grade'],
+  wallInput: ['Stützmauer', 'Retaining wall'],
+  wallSuggest: ['Vorschlagswerte', 'Suggested values'],
+  wallSuggestTip: ['Übliche Abmessungen aus der Wandhöhe H vorschlagen (auf 5 cm gerundet)', 'Suggest usual dimensions from the wall height H (rounded to 5 cm)'],
+  wallHelp: ['Masse in cm. Sporn links (Luftseite), Ferse rechts (Erdseite).', 'Dimensions in cm. Toe on the left (open side), heel on the right (retained side).'],
+  wallSketchAria: ['Skizze der Masse der Stützmauer', 'Sketch of the retaining wall dimensions'],
+  wallFactors: ['Teilsicherheitsbeiwerte', 'Partial safety factors'],
+  display: ['Darstellung', 'Display'],
+  decimals: ['Dezimalstellen', 'Decimal places'],
+  pressure: ['Druckanzeige', 'Pressure display'],
+  pressureTip: ['Darstellung der Druckflächen in der Skizze', 'How the pressure areas are drawn in the sketch'],
+  pressureNormal: ['normal', 'normal'],
+  pressureOverlay: ['überlagert (aktiv − passiv)', 'superimposed (active − passive)'],
+  pressureCohesion: ['Kohäsion integriert', 'cohesion included'],
+  figureTitle: ['Skizze', 'Sketch'],
+  figureAria: ['Skizze: Geländeschnitt mit Bodenschichten, Wand und Grundwasserspiegel', 'Sketch: ground section with soil layers, wall and groundwater level'],
+  epTitle: ['Erddruck', 'Earth pressure'],
+  sheetTitle: ['Spundwand und hydraulischer Grundbruch', 'Sheet pile wall and hydraulic heave'],
+  wallTitle: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement'],
+  solutionTitle: ['Lösungsweg', 'Worked solution'],
+  selfCheck: ['Eigene Lösung prüfen', 'Check your own solution'],
+  selfCheckHelp: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Kräfte je Meter Wand in kN/m.', 'Enter the values from your hand calculation (leave empty what you do not want to check). Forces per metre of wall in kN/m.'],
+  selfCheckRun: ['Prüfen', 'Check'],
+  selfCheckShow: ['Lösung zeigen', 'Show solution'],
+  selfCheckClear: ['Leeren', 'Clear'],
+  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit Beiwerten aus der eigenen Unterlage, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung. Wichte des Wassers 10 kN/m³. Ohne Gewähr – Ergebnisse bitte selbst prüfen.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with coefficients from your own course notes, retaining wall with overturning, sliding, bearing pressure and settlement. Unit weight of water 10 kN/m³. No warranty – please check the results yourself.'],
+  footerTests: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
+  footerKatex: ['Formeln mit', 'Formulas with'],
+  footerLicense: ['(MIT-Lizenz)', '(MIT licence)'],
+  footerStats: ['Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies', 'Anonymous visitor statistics with Cloudflare Web Analytics, without cookies'],
+};
+
+export function uiTextTable() {
+  return { ...UI_TEXTS };
+}
+
+const T = (key) => {
+  const entry = UI_TEXTS[key];
+  return entry ? L(entry[0], entry[1]) : key;
+};
+
+// ---------------------------------------------------------------- kleine Helfer
+
+const esc = escapeHtml;
+// wie esc, dazu Indizes: „E_ph“ wird E<sub>ph</sub> (für Hinweistexte mit Formelzeichen)
+export const escSub = (text) => esc(text).replace(/([A-Za-z\u0370-\u03FF])_([A-Za-z0-9]+)/g, '$1<sub>$2</sub>');
+// Zahl für die Ausgabe: feste Dezimalstellen, echtes Minus, „–“ wenn nicht berechenbar
+export const fx = (value, decimals = 2) => (Number.isFinite(value) ? fixed(value, decimals).replace('-', '−') : '–');
+// Zahl wie eingegeben (ohne überflüssige Nullen), echtes Minus
+const pl = (value) => (Number.isFinite(value) ? plain(value).replace('-', '−') : '–');
+
+export function getPath(object, path) {
+  let value = object;
+  for (const key of path.split('.')) {
+    if (value === null || value === undefined) return undefined;
+    value = value[key];
+  }
+  return value;
+}
+
+export function setPath(object, path, value) {
+  const keys = path.split('.');
+  let target = object;
+  for (const key of keys.slice(0, -1)) {
+    if (!target[key] || typeof target[key] !== 'object') target[key] = {};
+    target = target[key];
+  }
+  target[keys[keys.length - 1]] = value;
+}
+
+export function modeName(mode) {
+  if (mode === 'atRest') return L('Ruhedruck', 'Earth pressure at rest');
+  if (mode === 'sheetPile') return L('Spundwand', 'Sheet pile wall');
+  if (mode === 'wall') return L('Stützmauer', 'Retaining wall');
+  return L('Erddruck', 'Earth pressure');
+}
+
+// Farbkennung einer Schicht: Platz in der Reihenfolge der Tabelle (aktive Seite, dann passive) → 1 … LAYER_COLORS
+export function layerColorIndex(model, id) {
+  const order = [...activeLayers(model), ...passiveLayers(model)];
+  const at = order.findIndex((layer) => layer.id === id);
+  return at < 0 ? 1 : (at % LAYER_COLORS) + 1;
+}
+
+export function countsText(model) {
+  const a = activeLayers(model).length;
+  const p = model.mode === 'atRest' ? 0 : passiveLayers(model).length;
+  const parts = [L(`${a} ${a === 1 ? 'Schicht' : 'Schichten'}`, `${a} ${a === 1 ? 'layer' : 'layers'}`)];
+  if (p) parts.push(L(`${p} passiv`, `${p} passive`));
+  if (Number.isFinite(model.H)) parts.push(`H = ${pl(model.H)} m`);
+  return parts.join(' · ');
+}
+
+// ---------------------------------------------------------------- Moduswechsel
+// Die Desktop-App setzt beim Wechsel Vorgaben (Spundwand: δ/φ = 1/3, α = β = 0). Hier gilt: nichts still überschreiben.
+// Werte, die der Nutzer nicht selbst gesetzt hat (Beispiel, neue Aufgabe), werden angepasst und das wird angezeigt;
+// selbst gesetzte Werte bleiben stehen, und ein Hinweis mit Knopf „Vorgaben übernehmen“ nennt die Abweichung.
+
+export const MODE_FIELDS = ['delta', 'alpha', 'beta'];
+
+// Vorgaben eines Modus: [{ path, value }]
+export function modeAssumptions(mode) {
+  if (mode === 'sheetPile') return [{ path: 'delta', value: '1/3' }, { path: 'alpha', value: 0 }, { path: 'beta', value: 0 }];
+  return [];
+}
+
+// „δ/φ = 1/3“, „β = 10°“
+export function fieldText(path, value) {
+  if (path === 'delta') return `δ/φ = ${value}`;
+  const sym = { alpha: 'α', beta: 'β', alphaP: 'α_p', betaP: 'β_p' }[path] || path;
+  return `${sym} = ${pl(Number(value))}°`;
+}
+
+// Vorgaben des aktuellen Modus, die das Modell nicht erfüllt
+export function modeDeviations(model) {
+  return modeAssumptions(model.mode).filter((item) => getPath(model, item.path) !== item.value)
+    .map((item) => ({ path: item.path, value: getPath(model, item.path), want: item.value }));
+}
+
+// Wechsel in einen anderen Modus. touched: Pfade, die der Nutzer selbst gesetzt hat (bleiben unverändert).
+// Liefert ein neues Modell, die gesetzten Vorgaben (applied) und die stehen gelassenen Abweichungen (kept).
+export function switchMode(model, mode, touched = []) {
+  const next = clone(model);
+  next.mode = MODES.includes(mode) ? mode : 'earth';
+  const own = new Set(touched);
+  const applied = [];
+  const kept = [];
+  for (const item of modeAssumptions(next.mode)) {
+    const from = getPath(next, item.path);
+    if (from === item.value) continue;
+    if (own.has(item.path)) {
+      kept.push({ path: item.path, value: from, want: item.value });
+    } else {
+      setPath(next, item.path, item.value);
+      applied.push({ path: item.path, from, to: item.value });
+    }
+  }
+  return { model: next, applied, kept };
+}
+
+// alle Vorgaben des aktuellen Modus setzen (Knopf „Vorgaben übernehmen“)
+export function applyModeDefaults(model) {
+  const next = clone(model);
+  const applied = [];
+  for (const item of modeAssumptions(next.mode)) {
+    const from = getPath(next, item.path);
+    if (from === item.value) continue;
+    setPath(next, item.path, item.value);
+    applied.push({ path: item.path, from, to: item.value });
+  }
+  return { model: next, applied };
+}
+
+export function modeDescription(mode) {
+  if (mode === 'atRest') return L('Ruhedruck mit K₀ = 1 − sin φ bis zur Tiefe H: ohne passive Seite und ohne Kohäsion. Wandneigung, Geländeneigung und Wandreibung wirken hier nicht.', 'Earth pressure at rest with K₀ = 1 − sin φ down to depth H: no passive side and no cohesion. Wall inclination, ground slope and wall friction have no effect here.');
+  if (mode === 'sheetPile') return L('Spundwand in gleichmässigem Boden ohne Kohäsion: Länge, Moment und Profil mit den Beiwerten aus deiner Tabelle, dazu der hydraulische Grundbruch. Vorgaben: δ/φ = 1/3, α = β = 0.', 'Sheet pile wall in uniform soil without cohesion: length, moment and section from the coefficients in your table, plus hydraulic heave. Assumptions: δ/φ = 1/3, α = β = 0.');
+  if (mode === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck und Setzung. Die Einbindetiefe ergibt sich aus der Geometrie der Mauer.', 'Retaining wall: overturning, sliding, bearing pressure and settlement. The embedment depth follows from the wall geometry.');
+  return L('Aktiver Erddruck bis zur Sohle; mit einer Einbindetiefe T > 0 zusätzlich der Erdwiderstand (passiv) und das Verhältnis E_ph / E_ah.', 'Active earth pressure down to excavation level; with an embedment depth T > 0 also the passive resistance and the ratio E_ph / E_ah.');
+}
+
+// Hinweis unter der Moduswahl (HTML). info: { applied: [{ path, from, to }] } vom letzten Wechsel oder null
+export function modeNoticeHtml(model, info = null) {
+  const parts = [`<p class="is-plain">${escSub(modeDescription(model.mode))}</p>`];
+  const applied = info && Array.isArray(info.applied) ? info.applied.filter((item) => getPath(model, item.path) === item.to) : [];
+  if (applied.length) {
+    const list = applied.map((item) => `${fieldText(item.path, item.to)} (${L('vorher', 'was')} ${fieldText(item.path, item.from).split(' = ')[1]})`).join(', ');
+    parts.push(`<p>${esc(L(`Vorgaben für „${modeName(model.mode)}“ gesetzt: ${list}. ↶ macht es rückgängig.`, `Defaults for “${modeName(model.mode)}” applied: ${list}. ↶ undoes this.`))}</p>`);
+  }
+  const off = modeDeviations(model);
+  if (off.length) {
+    const list = off.map((item) => `${fieldText(item.path, item.value)} (${L('Vorgabe', 'default')} ${fieldText(item.path, item.want).split(' = ')[1]})`).join(', ');
+    parts.push(`<p class="is-warn">${esc(L(`Deine Eingabe weicht von den Vorgaben für „${modeName(model.mode)}“ ab: ${list}. Sie bleibt stehen, bis du sie änderst.`, `Your input differs from the defaults for “${modeName(model.mode)}”: ${list}. It stays as it is until you change it.`))}`
+      + `<br><button type="button" class="small" data-action="mode-defaults">${esc(L('Vorgaben übernehmen', 'Apply defaults'))}</button></p>`);
+  }
+  return parts.join('');
+}
+
+// ---------------------------------------------------------------- Spundwand: Situation der Beiwerte
+
+// Grundwasserfall 1…4 wie Desktop (SpundwandFalltyp); gilt, solange js/sheet-pile.js nicht geladen ist
+export function sheetCaseLocal(H, T, gws) {
+  if (gws === null || gws === undefined || !Number.isFinite(gws) || gws > H + T) return 1;
+  if (gws >= H) return 2;
+  if (gws >= H / 2) return 3;
+  return 4;
+}
+
+// Schlüssel der Situation, für die Beiwerte gelten. Mit js/sheet-pile.js dessen coefSituationKey, sonst derselbe Aufbau.
+export function situationKey(model, sheetModule = null) {
+  if (sheetModule && typeof sheetModule.coefSituationKey === 'function') {
+    try {
+      const key = sheetModule.coefSituationKey(model);
+      if (typeof key === 'string' && key) return key;
+    } catch {
+      // unten der eigene Schlüssel
+    }
+  }
+  const first = activeLayers(model)[0];
+  const phi = first && Number.isFinite(first.phi) ? plain(first.phi) : '?';
+  const c = sheetCaseLocal(model.H, Number.isFinite(model.T) ? model.T : 0, model.gws);
+  return `${model.sheetPile.anchored ? 'verankert' : 'unverankert'}|Fall ${c}|phi ${phi}`;
+}
+
+// Schlüssel lesbar und in der Sprache der Oberfläche: „unverankert, Fall 3, φ = 30°“
+export function situationLabel(key) {
+  return String(key || '').split('|').map((part) => {
+    const text = part.trim();
+    if (/^unverankert$/i.test(text)) return L('unverankert', 'cantilever (no anchor)');
+    if (/^verankert$/i.test(text)) return L('einfach verankert', 'one anchor');
+    const fall = text.match(/^(?:Fall|case)\s*(\d+)$/i);
+    if (fall) return L(`Fall ${fall[1]}`, `case ${fall[1]}`);
+    const phi = text.match(/^phi\s*(.+)$/i);
+    if (phi) return `φ = ${phi[1].replace('-', '−')}°`;
+    return text;
+  }).filter(Boolean).join(', ');
+}
+
+export function sheetCaseText(c) {
+  if (c === 2) return L('Fall 2: Grundwasserspiegel zwischen Sohle und Wandfuss', 'Case 2: groundwater level between excavation level and wall toe');
+  if (c === 3) return L('Fall 3: Grundwasserspiegel in der unteren Hälfte der Wandhöhe H', 'Case 3: groundwater level in the lower half of the wall height H');
+  if (c === 4) return L('Fall 4: Grundwasserspiegel in der oberen Hälfte der Wandhöhe H', 'Case 4: groundwater level in the upper half of the wall height H');
+  return L('Fall 1: kein Grundwasser oder Grundwasserspiegel unter dem Wandfuss', 'Case 1: no groundwater, or groundwater level below the wall toe');
+}
+
+// ---------------------------------------------------------------- Link #m=
+
+function toBase64Url(text) {
+  const bytes = new TextEncoder().encode(text);
+  let binary = '';
+  bytes.forEach((b) => { binary += String.fromCharCode(b); });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function fromBase64Url(text) {
+  const base64 = String(text).replace(/-/g, '+').replace(/_/g, '/');
+  const binary = atob(base64 + '='.repeat((4 - (base64.length % 4)) % 4));
+  const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+// Link-Inhalt: { v: 1, model }
+export function encodeLink(model) {
+  return toBase64Url(JSON.stringify({ v: 1, model }));
+}
+
+// wirft, wenn der Text kein Modell enthält
+export function decodeLink(text) {
+  const data = JSON.parse(fromBase64Url(text));
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('notModel');
+  const raw = data.model && typeof data.model === 'object' ? data.model : data;
+  if (!looksLikeModel(raw)) throw new Error('notModel');
+  return { model: sanitizeModel(raw) };
+}
+
+// sanitizeModel macht aus allem ein Modell; ein Link oder eine Datei muss wenigstens danach aussehen
+function looksLikeModel(raw) {
+  return !!raw && typeof raw === 'object' && !Array.isArray(raw) && (Array.isArray(raw.layers) || 'H' in raw || 'mode' in raw);
+}
+
+// ---------------------------------------------------------------- Dateien
+
+export function fileKind(name) {
+  const lower = String(name || '').toLowerCase();
+  if (lower.endsWith('.erdinator')) return 'erdinator';
+  if (lower.endsWith('.json')) return 'json';
+  return '';
+}
+
+export function modelFileText(model) {
+  return JSON.stringify({ app: APP_NAME, v: 1, model }, null, 1);
+}
+
+// Text einer Datei lesen: .json von Grundbauer Web oder .erdinator der Desktop-App (erkannt am Inhalt; gelesen von
+// js/erdinator-file.js, hier als erdinator übergeben). Liefert { model, kind, warnings: [{ code, params }] };
+// wirft Error('notJson' | 'notModel' | 'noErdinator' | 'erdinator' mit detail = { code, params } des Lesefehlers).
+export function parseModelFile(text, { erdinator = null } = {}) {
+  const source = String(text).replace(/^\uFEFF/, '');
+  const desktop = /^\s*ERDINATOR-PROJEKT/.test(source);
+  let data = null;
+  if (!desktop) {
+    try {
+      data = JSON.parse(source.trim());
+    } catch {
+      throw new Error('notJson');
+    }
+  }
+  if (desktop || (data && typeof data === 'object' && data.format === 'ErdinatorProject')) {
+    if (!erdinator || typeof erdinator.parseErdinatorFile !== 'function') throw new Error('noErdinator');
+    const read = erdinator.parseErdinatorFile(source);
+    if (!read || !read.ok || !read.model) {
+      const error = new Error('erdinator');
+      error.detail = read && read.error ? read.error : null; // { code, params } für message()
+      throw error;
+    }
+    return { model: sanitizeModel(read.model), kind: 'erdinator', warnings: Array.isArray(read.warnings) ? read.warnings : [] };
+  }
+  const raw = data && typeof data === 'object' && data.model ? data.model : data;
+  if (!looksLikeModel(raw)) throw new Error('notModel');
+  return { model: sanitizeModel(raw), kind: 'json', warnings: [] };
+}
+
+
+export function fileBaseName(title) {
+  const base = String(title || '').trim().replace(/[^\wäöüÄÖÜéèàç.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+  return base || 'grundbauer';
+}
+
+// ---------------------------------------------------------------- Rückgängig / Wiederholen
+
+// Schnappschüsse als JSON-Text. Tippen im selben Feld innerhalb von 4 s und schnelle Folgen (< 250 ms) zählen als
+// ein Schritt; höchstens limit Schritte.
+export class HistoryStack {
+  constructor({ limit = 100, sameKeyMs = 4000, burstMs = 250 } = {}) {
+    this.limit = limit;
+    this.sameKeyMs = sameKeyMs;
+    this.burstMs = burstMs;
+    this.reset(null);
+  }
+
+  reset(snapshot) {
+    this.undoList = [];
+    this.redoList = [];
+    this.current = snapshot;
+    this.lastChange = 0;
+    this.lastKey = null;
+  }
+
+  get canUndo() { return this.undoList.length > 0; }
+
+  get canRedo() { return this.redoList.length > 0; }
+
+  // Schrittgrenze: die nächste Änderung wird ein eigener Schritt (nach dem Laden, nach einem Moduswechsel)
+  boundary() {
+    this.lastChange = -Infinity;
+    this.lastKey = null;
+  }
+
+  // neuer Stand; key: Herkunft (Feld) zum Zusammenfassen. Liefert true, wenn ein Schritt entstand oder wuchs.
+  record(snapshot, key = null, time = Date.now()) {
+    if (this.current === null) {
+      this.current = snapshot;
+      return false;
+    }
+    if (snapshot === this.current) return false;
+    const since = time - this.lastChange;
+    const merge = since < this.burstMs || (key !== null && key === this.lastKey && since < this.sameKeyMs);
+    if (!merge) {
+      this.undoList.push(this.current);
+      if (this.undoList.length > this.limit) this.undoList.shift();
+    }
+    this.lastChange = time;
+    this.lastKey = key;
+    this.redoList = [];
+    this.current = snapshot;
+    return true;
+  }
+
+  undo() {
+    if (!this.undoList.length) return null;
+    this.redoList.push(this.current);
+    this.current = this.undoList.pop();
+    this.lastChange = 0;
+    this.lastKey = null;
+    return this.current;
+  }
+
+  redo() {
+    if (!this.redoList.length) return null;
+    this.undoList.push(this.current);
+    this.current = this.redoList.pop();
+    this.lastChange = 0;
+    this.lastKey = null;
+    return this.current;
+  }
+}
+
+// Schnappschuss: ungültige Zahlen (beim Tippen NaN) bleiben ungültig statt zu null zu werden
+const NAN_MARK = '\u0000NaN';
+export function snapshotText(data) {
+  return JSON.stringify(data, (key, value) => (typeof value === 'number' && Number.isNaN(value) ? NAN_MARK : value));
+}
+
+export function reviveSnapshot(text) {
+  const data = JSON.parse(text, (key, value) => (value === NAN_MARK ? NaN : value));
+  return { model: data.model, exampleId: typeof data.exampleId === 'string' ? data.exampleId : '', touched: Array.isArray(data.touched) ? data.touched : [] };
+}
+
+// ---------------------------------------------------------------- Zuletzt, Beispiele
+
+export function agoText(time, now = Date.now()) {
+  const minutes = Math.round((now - time) / 60000);
+  if (minutes < 1) return L('gerade eben', 'just now');
+  if (minutes < 60) return L(`vor ${minutes} min`, `${minutes} min ago`);
+  const hours = Math.round(minutes / 60);
+  if (hours < 24) return L(`vor ${hours} h`, `${hours} h ago`);
+  const days = Math.round(hours / 24);
+  return days === 1 ? L('gestern', 'yesterday') : L(`vor ${days} Tagen`, `${days} days ago`);
+}
+
+export function exampleMenu(examples) {
+  const groups = [];
+  for (const e of examples) {
+    if (e.hidden) continue;
+    const key = e.group || 'weitere';
+    let g = groups.find((item) => item.key === key);
+    if (!g) {
+      g = { key, title: L(e.groupTitle || 'Weitere', e.groupTitleEn || e.groupTitle || 'More'), items: [] };
+      groups.push(g);
+    }
+    g.items.push(e);
+  }
+  return groups;
+}
+
+export const exampleById = (id) => EXAMPLES.find((e) => e.id === id) || null;
+export const exampleTitle = (example) => L(example.title, example.titleEn || example.title);
+
+export function exampleModel(example) {
+  const model = sanitizeModel(clone(example.model));
+  model.title = exampleTitle(example);
+  return model;
+}
+
+// Schlüssel für „Zuletzt“ und für „unverändertes Beispiel“: ohne Titel (der wechselt mit der Sprache)
+export const contentKey = (model) => modelKey({ ...model, title: '' });
+
+// ---------------------------------------------------------------- Rechnen
+
+// Rechnet mit den geladenen Modulen. Liefert { ep, sheet, wall, crashed: [Bereich …] }; fehlende Module → null.
+export function compute(model, modules = {}) {
+  const out = { ep: null, sheet: null, wall: null, crashed: [] };
+  const run = (area, fn) => {
+    try {
+      return fn();
+    } catch (error) {
+      out.crashed.push(area);
+      if (typeof console !== 'undefined') console.error(`Grundbauer: Rechnung „${area}“ fehlgeschlagen`, error);
+      return null;
+    }
+  };
+  // Stützmauer: T folgt aus der Geometrie (UK Fundament − H), nicht aus der Eingabe
+  const wallT = model.mode === 'wall' && modules.wall && typeof modules.wall.wallEmbedment === 'function' ? run('wall', () => modules.wall.wallEmbedment(model)) : null;
+  if (modules.earth) out.ep = run('earth', () => (Number.isFinite(wallT) ? modules.earth.computeEarthPressure(model, { T: wallT }) : modules.earth.computeEarthPressure(model)));
+  if (out.ep && model.mode === 'sheetPile' && modules.sheet) out.sheet = run('sheet', () => modules.sheet.computeSheetPile(model, out.ep));
+  if (out.ep && model.mode === 'wall' && modules.wall) out.wall = run('wall', () => modules.wall.computeWall(model, out.ep));
+  return out;
+}
+
+const list = (value) => (Array.isArray(value) ? value : []);
+
+// Fehler und Warnungen der Ergebnisse als Texte: { errors: [text], warnings: [text] } (ohne Doppelte)
+export function resultMessages(result) {
+  const errors = [];
+  const warnings = [];
+  const add = (target, item) => {
+    const text = message(item);
+    if (text && !target.includes(text)) target.push(text);
+  };
+  for (const part of [result.ep, result.sheet, result.wall]) {
+    if (!part) continue;
+    list(part.errors).forEach((item) => add(errors, item));
+    list(part.warnings).forEach((item) => add(warnings, item));
+  }
+  for (const area of list(result.crashed)) {
+    errors.push(L(`Die Rechnung „${area}“ ist abgestürzt – bitte die Eingaben prüfen.`, `The calculation “${area}” crashed – please check the input.`));
+  }
+  return { errors, warnings };
+}
+
+const CARD_OF_FIELD = [
+  [/^(H|q|qCategory|gws|alpha|beta|delta)$/, 'general'],
+  [/^(T|alphaP|betaP|pSole)$/, 'passive'],
+  [/^(layers|layer\.)/, 'layer'],
+  [/^sheetPile\./, 'sheet'],
+  [/^wall\./, 'wall'],
+];
+export const cardOfField = (field) => (CARD_OF_FIELD.find(([pattern]) => pattern.test(String(field))) || [null, ''])[1];
+
+// Spundwand-Meldungen nennen ihr Feld über params.name bzw. params.steel (sheet-pile.js): auf den Pfad der Eingabe
+// abbilden. H, T, GWS und q prüft schon inputIssues – sonst stünde dieselbe Sache zweimal am Feld.
+const SHEET_VALUE_FIELD = { u: 'sheetPile.u', gammaG: 'sheetPile.gammaG' };
+const SHEET_COEF_FIELD = { alpha: 'sheetPile.coefAlpha', beta: 'sheetPile.coefBeta', delta: 'sheetPile.coefDelta' };
+export function sheetField(item) {
+  const p = (item && item.params) || {};
+  if (item.code === 'spValueInvalid') return SHEET_VALUE_FIELD[p.name] || null;
+  if (item.code === 'spCoefInvalid') return SHEET_COEF_FIELD[p.name] || null;
+  if (item.code === 'spSigmaInvalid') return p.steel ? `sheetPile.sigma.${p.steel}` : null;
+  if (item.code === 'spHydFminInvalid') return 'sheetPile.Fmin';
+  return null;
+}
+
+// Meldungen, die an ein Feld gehören: Eingabeprüfung (inputIssues) und Fehler/Warnungen der Ergebnisse, wenn sie ein
+// Feld nennen (field und id direkt oder in params). Liefert [{ level, card, field, id, text }].
+export function issueEntries(model, result = {}) {
+  const entries = [];
+  const seen = new Set();
+  const push = (level, item, field, id) => {
+    const text = message(item);
+    const key = `${field}|${id ?? ''}|${text}`;
+    if (!field || seen.has(key)) return;
+    seen.add(key);
+    let shown = text;
+    if (String(field).startsWith('layer.') && id !== undefined && id !== null) {
+      const layer = model.layers.find((entry) => entry.id === id);
+      const side = layer && layer.side === 'passive' ? L('passiv', 'passive') : L('aktiv', 'active');
+      shown = `${L('Schicht', 'Layer')} ${layerNumber(model, id)} (${side}), ${String(field).slice(6).replace('gamma', 'γ').replace('phi', 'φ').replace('ME', 'M_E')}: ${text}`;
+    }
+    entries.push({ level, card: cardOfField(field), field, id: id ?? null, text: shown });
+  };
+  for (const issue of inputIssues(model)) push(issue.code === 'noActiveLayer' ? 'warn' : 'error', issue, issue.field, issue.id);
+  for (const part of [result.ep, result.sheet, result.wall]) {
+    if (!part) continue;
+    for (const [level, items] of [['error', list(part.errors)], ['warn', list(part.warnings)]]) {
+      for (const item of items) {
+        const params = item.params || {};
+        const field = item.field || params.field || (part === result.sheet ? sheetField(item) : null);
+        const id = item.id ?? params.id ?? params.layerId;
+        if (field) push(level, item, field, Number.isInteger(id) ? id : undefined);
+      }
+    }
+  }
+  return entries;
+}
+
+// Zustand für den Ergebniskopf: { level: 'ok' | 'warn' | 'bad' | 'hint', html }
+export function statusOf(model, result, available = {}) {
+  const hint = (text) => ({ level: 'hint', html: esc(text) });
+  const bad = (text) => ({ level: 'bad', html: esc(text) });
+  const issues = inputIssues(model);
+  if (issues.length && issues.every((issue) => issue.code === 'noActiveLayer')) return hint(L('Zuerst eine Bodenschicht auf der aktiven Seite eingeben.', 'First enter a soil layer on the active side.'));
+  if (issues.length) return bad(L(`${issues.length} ${issues.length === 1 ? 'Eingabe' : 'Eingaben'} prüfen – siehe die rot markierten Felder.`, `Check ${issues.length} ${issues.length === 1 ? 'input' : 'inputs'} – see the fields marked red.`));
+  if (!available.earth) return hint(L('Der Rechenkern für den Erddruck fehlt noch – die Eingaben sind schon gespeichert.', 'The earth pressure core is not available yet – your input is already saved.'));
+  const { errors, warnings } = resultMessages(result);
+  const ep = result.ep;
+  if (!ep || !ep.ok) return bad(errors[0] || L('Der Erddruck liess sich nicht berechnen.', 'The earth pressure could not be calculated.'));
+  const d = model.view.decimals;
+  const level = warnings.length ? 'warn' : 'ok';
+  if (model.mode === 'sheetPile') {
+    if (!available.sheet) return hint(L('Der Rechenkern für die Spundwand fehlt noch; der Erddruck ist gerechnet.', 'The sheet pile core is not available yet; the earth pressure has been calculated.'));
+    const sheet = result.sheet;
+    if (!sheet || !sheet.ok) return bad(errors[0] || L('Die Spundwand liess sich nicht berechnen.', 'The sheet pile wall could not be calculated.'));
+    const hydFails = sheet.hydraulic && sheet.hydraulic.needed && sheet.hydraulic.ok === false;
+    if (sheet.coef && sheet.coef.ready === false && !Number.isFinite(sheet.L) && !Number.isFinite(sheet.M)) {
+      const text = L('Beiwerte aus deiner Tabelle (Kap. 8) eingeben – dann rechnet die App Länge, Moment und Profil.', 'Enter the coefficients from your table (chapter 8) – then the app calculates length, moment and section.');
+      return hydFails ? bad(`${L('Hydraulischer Grundbruch nicht erfüllt.', 'Hydraulic heave check not satisfied.')} ${text}`) : hint(text);
+    }
+    const parts = [];
+    if (Number.isFinite(sheet.length)) parts.push(`${esc(L('Wandlänge', 'Wall length'))} ${fx(sheet.length, d)} m`);
+    if (Number.isFinite(sheet.Tgov)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} ${fx(sheet.Tgov, d)} m`);
+    if (Number.isFinite(sheet.M)) parts.push(`M<sub>max</sub> = ${fx(sheet.M, d)} kNm/m`);
+    const hydBad = sheet.hydraulic && sheet.hydraulic.needed && sheet.hydraulic.ok === false;
+    return { level: hydBad ? 'bad' : level, html: parts.join(' · ') || esc(L('Spundwand berechnet.', 'Sheet pile wall calculated.')) };
+  }
+  if (model.mode === 'wall') {
+    if (!available.wall) return hint(L('Der Rechenkern für die Stützmauer fehlt noch; der Erddruck ist gerechnet.', 'The retaining wall core is not available yet; the earth pressure has been calculated.'));
+    const wall = result.wall;
+    if (!wall || !wall.ok) return bad(errors[0] || L('Die Stützmauer liess sich nicht berechnen.', 'The retaining wall could not be calculated.'));
+    const checks = wallChecks(wall);
+    const failed = checks.filter((item) => item.ok === false);
+    if (failed.length) return { level: 'bad', html: esc(L(`Nicht erfüllt: ${failed.map((item) => item.name).join(', ')}`, `Not satisfied: ${failed.map((item) => item.name).join(', ')}`)) };
+    const passed = checks.filter((item) => item.ok === true);
+    return { level, html: esc(passed.length ? L(`Erfüllt: ${passed.map((item) => item.name).join(', ')}`, `Satisfied: ${passed.map((item) => item.name).join(', ')}`) : L('Stützmauer berechnet.', 'Retaining wall calculated.')) };
+  }
+  if (model.mode === 'atRest') {
+    const E = ep.atRest && ep.atRest.E;
+    return { level, html: `E<sub>0</sub> = ${fx(E, d)} kN/m${ep.water ? ` · W = ${fx(ep.water.E, d)} kN/m` : ''}` };
+  }
+  const parts = [];
+  if (ep.active) parts.push(`E<sub>ah</sub> = ${fx(ep.active.E, d)} kN/m`);
+  if (ep.passive) parts.push(`E<sub>ph</sub> = ${fx(ep.passive.E, d)} kN/m`);
+  if (ep.water) parts.push(`W = ${fx(ep.water.E, d)} kN/m`);
+  if (ep.ratio) {
+    parts.push(`E<sub>ph</sub>/E<sub>ah</sub> = ${fx(ep.ratio.value, 2)} ${ep.ratio.ok ? '≥' : '<'} ${fx(ep.ratio.required, 2)}`);
+    if (!ep.ratio.ok) return { level: 'bad', html: parts.join(' · ') };
+  }
+  return { level, html: parts.join(' · ') };
+}
+
+// Nachweise der Stützmauer, soweit das Ergebnis sie als { ok } führt (Schema: docs/web/schema-stuetzmauer.md)
+export function wallChecks(wall) {
+  const names = { tipping: L('Kippen', 'overturning'), sliding: L('Gleiten', 'sliding'), soilPressure: L('Sohldruck', 'bearing pressure'), settlement: L('Setzung', 'settlement') };
+  const out = [];
+  for (const [key, name] of Object.entries(names)) {
+    const part = wall && wall[key];
+    if (part && typeof part === 'object' && typeof part.ok === 'boolean') out.push({ key, name, ok: part.ok });
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- Ergebnisse als HTML (ohne DOM)
+
+const swatch = (index) => (index ? `<span class="gb-swatch" style="background: var(--gb-layer-${index})" aria-hidden="true"></span>` : '');
+const tag = (text, cls = '') => `<span class="gb-tag${cls ? ` ${cls}` : ''}">${esc(text)}</span>`;
+
+function sideTitle(kind) {
+  if (kind === 'passive') return `${esc(L('Erdwiderstand (passive Seite)', 'Passive resistance'))} E<sub>ph</sub>`;
+  if (kind === 'atRest') return `${esc(L('Ruhedruck', 'Earth pressure at rest'))} E<sub>0</sub>`;
+  return `${esc(L('Aktiver Erddruck', 'Active earth pressure'))} E<sub>ah</sub>`;
+}
+
+const K_SYMBOL = { active: 'K<sub>ah</sub>', passive: 'K<sub>ph</sub>', atRest: 'K<sub>0</sub>' };
+
+function sideTable(kind, side, d, colorOf) {
+  const rows = list(side.parts).map((part) => {
+    const tags = [];
+    if (part.piece === 1) tags.push(tag(L('über GWS', 'above GWL')));
+    if (part.piece === 2 || (part.wet && part.piece !== 1)) tags.push(tag(L('unter GWS', 'below GWL'), 'is-water'));
+    if (part.continued) tags.push(tag(L('fortgesetzt', 'continued')));
+    if (part.governs === 'min') tags.push(tag(L('Mindesterddruck', 'minimum pressure'), 'is-accent'));
+    if (part.governs === 'net') tags.push(tag(L('mit Kohäsion', 'with cohesion'), 'is-accent'));
+    if (part.net && Number.isFinite(part.net.t0)) tags.push(tag(`t₀ = ${fx(part.net.t0, d)} m`));
+    const useMin = part.governs === 'min' && Number.isFinite(part.Kmin);
+    const top = Number.isFinite(part.pTop) ? part.pTop : part.eTop;
+    const bottom = Number.isFinite(part.pBottom) ? part.pBottom : part.eBottom;
+    return `<tr><th scope="row">${swatch(colorOf ? colorOf(part.layerId) : 0)}${esc(String(part.nr ?? ''))}${tags.join('')}</th>`
+      + `<td>${fx(part.top, 2)} – ${fx(part.bottom, 2)}</td>`
+      + `<td>${fx(useMin ? part.Kmin : part.K, 3)}</td>`
+      + `<td>${fx(top, d)}</td><td>${fx(bottom, d)}</td>`
+      + `<td>${fx(part.E, d)}</td><td>${fx(part.z, d)}</td></tr>`;
+  }).join('');
+  const head = `<tr><th scope="col">${esc(L('Schicht', 'Layer'))}</th><th scope="col">${esc(L('Tiefe', 'Depth'))}<small>m</small></th><th scope="col">${K_SYMBOL[kind]}<small>–</small></th>`
+    + `<th scope="col">e ${esc(L('oben', 'top'))}<small>kN/m²</small></th><th scope="col">e ${esc(L('unten', 'bottom'))}<small>kN/m²</small></th>`
+    + `<th scope="col">E<small>kN/m</small></th><th scope="col" title="${esc(L('Angriffspunkt: Tiefe ab Oberkante Gelände der aktiven Seite', 'Point of action: depth below ground level on the active side'))}">z<small>m</small></th></tr>`;
+  const foot = `<tr><th scope="row" colspan="5">Σ ${kind === 'passive' ? 'E<sub>ph</sub>' : kind === 'atRest' ? 'E<sub>0</sub>' : 'E<sub>ah</sub>'}</th><td>${fx(side.E, d)}</td><td>${fx(side.z, d)}</td></tr>`;
+  return `<section><h3>${sideTitle(kind)}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div></section>`;
+}
+
+function waterTable(water, d) {
+  const rows = list(water.parts).map((part) => `<tr><th scope="row">${fx(part.top, 2)} – ${fx(part.bottom, 2)}</th><td>${fx(part.eTop, d)}</td><td>${fx(part.eBottom, d)}</td><td>${fx(part.E, d)}</td><td>${fx(part.z, d)}</td></tr>`).join('');
+  const head = `<tr><th scope="col">${esc(L('Tiefe', 'Depth'))}<small>m</small></th><th scope="col">w ${esc(L('oben', 'top'))}<small>kN/m²</small></th><th scope="col">w ${esc(L('unten', 'bottom'))}<small>kN/m²</small></th><th scope="col">W<small>kN/m</small></th><th scope="col">z<small>m</small></th></tr>`;
+  const foot = `<tr><th scope="row" colspan="3">Σ W</th><td>${fx(water.E, d)}</td><td>${fx(water.z, d)}</td></tr>`;
+  const note = Number.isFinite(water.hw) ? `<p class="gb-muted">${escSub(L(`Wasserdruck (netto), Wasserhöhe h_w = ${fx(water.hw, 2)} m, γ_w = 10 kN/m³`, `Water pressure (net), water head h_w = ${fx(water.hw, 2)} m, γ_w = 10 kN/m³`))}</p>` : '';
+  return `<section><h3>${esc(L('Wasserdruck', 'Water pressure'))} W</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>${note}</section>`;
+}
+
+function polygonTable(polygon, d) {
+  const names = { active: [L('aktiv', 'active'), 'E<sub>ah</sub>', 'E<sub>a</sub>', 'E<sub>av</sub>'], passive: [L('passiv', 'passive'), 'E<sub>ph</sub>', 'E<sub>p</sub>', 'E<sub>pv</sub>'], atRest: [L('Ruhedruck', 'at rest'), 'E<sub>0h</sub>', 'E<sub>0</sub>', 'E<sub>0v</sub>'] };
+  const rows = [];
+  const notes = [];
+  for (const key of ['active', 'passive', 'atRest']) {
+    const p = polygon && polygon[key];
+    if (!p) continue;
+    const [name, hSym, eSym, vSym] = names[key];
+    rows.push(`<tr><th scope="row">${esc(name)}</th><td>${hSym} = ${fx(p.Eh, d)}</td><td>${fx(p.phiMean, 2)}°</td><td>${fx(p.delta, 2)}°</td><td>${fx(p.theta, 2)}°</td><td>${eSym} = ${fx(p.E, d)}</td><td>${vSym} = ${fx(p.Ev, d)}</td></tr>`);
+    // Eh = Boden + Wasser, Ehw = nur der Boden (earth-pressure.js, Poly)
+    if (p.withWater && Number.isFinite(p.Ehw)) notes.push(L(`${name}: horizontal mit Wasser ${fx(p.Eh, d)} kN/m (Boden ${fx(p.Ehw, d)} + Wasser ${fx(p.Ewater, d)}); zerlegt wird nur der Bodenanteil.`, `${name}: horizontal with water ${fx(p.Eh, d)} kN/m (soil ${fx(p.Ehw, d)} + water ${fx(p.Ewater, d)}); only the soil part is resolved.`));
+  }
+  if (!rows.length) return '';
+  const head = `<tr><th scope="col">${esc(L('Seite', 'Side'))}</th><th scope="col">${esc(L('horizontal', 'horizontal'))}<small>kN/m</small></th><th scope="col">φ<sub>m</sub></th><th scope="col">δ</th><th scope="col" title="${esc(L('Neigung der Resultierenden gegen die Horizontale', 'Inclination of the resultant to the horizontal'))}">θ</th><th scope="col">${esc(L('Resultierende', 'Resultant'))}<small>kN/m</small></th><th scope="col">${esc(L('vertikal', 'vertical'))}<small>kN/m</small></th></tr>`;
+  return `<section><h3>${esc(L('Kräfteparallelogramm', 'Parallelogram of forces'))}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows.join('')}</tbody></table></div>${notes.map((text) => `<p class="gb-muted">${esc(text)}</p>`).join('')}</section>`;
+}
+
+export function ratioHtml(ratio) {
+  if (!ratio || !Number.isFinite(ratio.value)) return '';
+  const good = !!ratio.ok;
+  return `<p class="gb-verdict ${good ? 'is-ok' : 'is-bad'}">E<sub>ph</sub> / E<sub>ah</sub> = ${fx(ratio.Eph, 2)} / ${fx(ratio.Eah, 2)} = ${fx(ratio.value, 2)} ${good ? '≥' : '&lt;'} ${fx(ratio.required, 2)} ${good ? '✓' : '✗'} `
+    + `<span>${esc(good ? L('– Einbindung genügt', '– embedment is sufficient') : L('– Einbindung genügt nicht', '– embedment is not sufficient'))}</span></p>`;
+}
+
+// Erddruck-Tabellen nach dem Schema EP (docs/web/ARCHITEKTUR.md). colorOf(layerId) → Farbnummer der Schicht
+export function earthHtml(ep, { decimals = 2, colorOf = null, available = true } = {}) {
+  if (!available) return `<p class="gb-empty">${esc(L('Die Erddruck-Tabelle erscheint, sobald der Rechenkern bereitsteht.', 'The earth pressure table appears as soon as the calculation core is available.'))}</p>`;
+  if (!ep || !ep.ok) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – siehe die Meldungen unter der Skizze und an den Eingabefeldern.', 'No result yet – see the messages below the sketch and at the input fields.'))}</p>`;
+  const parts = [];
+  for (const kind of ['active', 'passive', 'atRest']) {
+    const side = ep[kind];
+    if (side && list(side.parts).length) parts.push(sideTable(kind, side, decimals, colorOf));
+  }
+  if (ep.water && list(ep.water.parts).length) parts.push(waterTable(ep.water, decimals));
+  parts.push(polygonTable(ep.polygon, decimals));
+  // E_ph/E_ah gehört zur Wand mit Einbindung; die Spundwand weist Kap. 8 nach, die Stützmauer Kippen/Gleiten
+  if (ep.mode !== 'wall' && ep.mode !== 'sheetPile') parts.push(ratioHtml(ep.ratio));
+  const html = parts.filter(Boolean).join('');
+  return html || `<p class="gb-empty">${esc(L('Kein Erddruck: Die Schichten ergeben keine Kraft.', 'No earth pressure: the layers give no force.'))}</p>`;
+}
+
+const kvRow = (name, value, unit = '') => `<tr><th scope="row">${name}</th><td>${value}</td><td>${unit}</td></tr>`;
+
+// Spundwand nach dem Ergebnis von computeSheetPile (docs/web/ARCHITEKTUR.md; fehlende Werte werden ausgelassen)
+// T: Einbindetiefe der Eingabe – weicht sie von der massgebenden ab, bietet die Karte „übernehmen“ an (wie die
+// Desktop-App, die T selbst übernimmt; hier rechnet solveSheetPileDepth und meldet einen Fallwechsel)
+export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = {}) {
+  if (!available) return `<p class="gb-empty">${esc(L('Die Bemessung der Spundwand erscheint, sobald ihr Rechenkern bereitsteht. Der Erddruck ist oben schon gerechnet.', 'The sheet pile design appears as soon as its calculation core is available. The earth pressure above is already calculated.'))}</p>`;
+  if (!sheet) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst muss der Erddruck berechenbar sein.', 'No result yet – the earth pressure must be calculable first.'))}</p>`;
+  const d = decimals;
+  const has = (value) => Number.isFinite(value);
+  const parts = [];
+  const rows = [];
+  if (has(sheet.case)) rows.push(kvRow(esc(L('Grundwasserfall', 'Groundwater case')), esc(String(sheet.case)), ''));
+  if (has(sheet.phi)) rows.push(kvRow('φ', fx(sheet.phi, 1), '°'));
+  if (has(sheet.gamma)) rows.push(kvRow('γ', fx(sheet.gamma, 1), 'kN/m³'));
+  if (has(sheet.Hfict)) rows.push(kvRow(`${esc(L('Fiktive Höhe', 'Fictitious height'))} H′`, fx(sheet.Hfict, d), 'm'));
+  const coef = sheet.coef || {};
+  if (has(coef.alpha)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} α`, pl(coef.alpha), ''));
+  if (has(coef.beta)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} β`, pl(coef.beta), ''));
+  if (has(coef.delta)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} δ`, pl(coef.delta), ''));
+  if (has(sheet.L)) rows.push(kvRow(`${esc(L('Erforderliche Länge', 'Required length'))} L<sub>${esc(L('erf', 'req'))}</sub>`, fx(sheet.L, d), 'm'));
+  if (has(sheet.Treq)) rows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} T<sub>${esc(L('erf', 'req'))}</sub>`, fx(sheet.Treq, d), 'm'));
+  if (has(sheet.M)) rows.push(kvRow(`${esc(L('Grösstes Moment', 'Maximum moment'))} M<sub>max</sub>`, fx(sheet.M, d), 'kNm/m'));
+  if (has(sheet.A)) rows.push(kvRow(`${esc(L('Ankerkraft', 'Anchor force'))} A`, fx(sheet.A, d), 'kN/m'));
+  if (rows.length) parts.push(`<section><h3>${esc(L('Bemessung', 'Design'))}</h3><table class="gb-kv"><tbody>${rows.join('')}</tbody></table></section>`);
+
+  const W = sheet.W || {};
+  const profiles = list(sheet.profiles);
+  if (STEELS.some((steel) => has(W[steel]))) {
+    const series = [...new Set(profiles.map((p) => p.series))];
+    const cell = (name, steel) => {
+      const p = profiles.find((item) => item.series === name && item.steel === steel);
+      return p && p.name ? `${esc(String(p.name))} <small>(${fx(p.W, 0)})</small>` : '–';
+    };
+    const head = `<tr><th scope="col">${esc(L('Stahlsorte', 'Steel grade'))}</th>${STEELS.map((steel) => `<th scope="col">${steel}</th>`).join('')}</tr>`;
+    const body = `<tr><th scope="row">W<sub>${esc(L('erf', 'req'))}</sub> <small>cm³/m</small></th>${STEELS.map((steel) => `<td>${fx(W[steel], 0)}</td>`).join('')}</tr>`
+      + series.map((name) => `<tr><th scope="row">${esc(String(name))}</th>${STEELS.map((steel) => `<td>${cell(name, steel)}</td>`).join('')}</tr>`).join('');
+    parts.push(`<section><h3>${esc(L('Widerstandsmoment und Profilvorschlag', 'Section modulus and suggested sections'))}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
+      + `${series.length ? `<p class="gb-muted">${escSub(L('Je Serie das kleinste Profil mit W ≥ W_erf (in Klammern W in cm³/m).', 'Per series the smallest section with W ≥ W_req (W in cm³/m in brackets).'))}</p>` : ''}</section>`);
+  }
+
+  const hyd = sheet.hydraulic;
+  if (hyd) {
+    if (hyd.needed === false) {
+      parts.push(`<section><h3>${esc(L('Hydraulischer Grundbruch', 'Hydraulic heave'))}</h3><p class="gb-verdict is-info">${esc(L('Kein Nachweis nötig: Der Grundwasserspiegel liegt nicht über der Sohle.', 'No check needed: the groundwater level is not above excavation level.'))}</p></section>`);
+    } else {
+      const hRows = [];
+      if (has(hyd.hw)) hRows.push(kvRow(`${esc(L('Wasserspiegeldifferenz', 'Head difference'))} h<sub>w</sub>`, fx(hyd.hw, d), 'm'));
+      if (has(hyd.Gp)) hRows.push(kvRow(`${esc(L('Gewicht unter Auftrieb', 'Buoyant weight'))} G′`, fx(hyd.Gp, d), 'kN/m²'));
+      if (has(hyd.treq)) hRows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} t<sub>${esc(L('erf', 'req'))}</sub>`, fx(hyd.treq, d), 'm'));
+      const verdict = has(hyd.F) ? `<p class="gb-verdict ${hyd.ok ? 'is-ok' : 'is-bad'}">F = ${fx(hyd.F, 2)} ${hyd.ok ? '≥' : '&lt;'} F<sub>min</sub> = ${fx(hyd.Fmin, 2)} ${hyd.ok ? '✓' : '✗'}</p>` : '';
+      parts.push(`<section><h3>${esc(L('Hydraulischer Grundbruch', 'Hydraulic heave'))}</h3><table class="gb-kv"><tbody>${hRows.join('')}</tbody></table>${verdict}</section>`);
+    }
+  }
+  if (has(sheet.Tgov) || has(sheet.length)) {
+    const bits = [];
+    if (has(sheet.Tgov)) bits.push(`${esc(L('Massgebende Einbindetiefe', 'Governing embedment'))} T = ${fx(sheet.Tgov, d)} m`);
+    if (has(sheet.length)) bits.push(`${esc(L('Wandlänge', 'Wall length'))} = ${fx(sheet.length, d)} m`);
+    const Tnew = has(sheet.Tgov) ? Math.ceil(sheet.Tgov * 100 - 1e-6) / 100 : NaN;
+    const offer = has(Tnew) && has(T) && Math.abs(T - Tnew) > 0.005
+      ? `<br><button type="button" class="small" data-action="sheet-adopt">${esc(L(`Einbindetiefe T = ${fx(Tnew, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(Tnew, 2)} m`))}</button>`
+      : '';
+    parts.push(`<p class="gb-verdict is-info">${bits.join(' · ')}${offer}</p>`);
+  }
+  return parts.join('') || `<p class="gb-empty">${esc(L('Noch kein Ergebnis – siehe die Meldungen unter der Skizze und an den Eingabefeldern.', 'No result yet – see the messages below the sketch and at the input fields.'))}</p>`;
+}
+
+// Stützmauer nach dem Ergebnis von computeWall (retaining-wall.js): Nachweise Kippen und Gleiten, Sohldruck, Setzung
+// und die Momententabelle um die Kippachse. Fehlende Teile werden ausgelassen.
+const wallRowName = (row) => {
+  if (row.kind === 'concrete') return L('Stützmauer (Beton)', 'Retaining wall (concrete)');
+  if (row.kind === 'soil') return L('Erde über dem Fundament', 'Soil above the footing');
+  if (row.kind === 'surcharge') return L('Auflast über der Ferse', 'Surcharge above the heel');
+  const side = row.side === 'passive' ? L('passiv', 'passive') : row.side === 'water' ? L('Wasser', 'water') : L('aktiv', 'active');
+  const type = row.type === 'cohesion' ? L(', Kohäsion', ', cohesion') : row.type === 'rect' ? L(', Rechteck', ', rectangle') : row.type === 'tri' ? L(', Dreieck', ', triangle') : '';
+  const nr = Number.isFinite(row.nr) ? ` ${L('Schicht', 'layer')} ${row.nr}${row.piece ? `.${row.piece}` : ''}` : '';
+  return `${L('Druck', 'Pressure')} ${side}${nr}${type}`;
+};
+const wallUseName = (use) => ({
+  stab: L('haltend', 'stabilising'), drive: L('treibend', 'destabilising'), passive: L('haltend (passiv)', 'stabilising (passive)'),
+  cohesion: L('mindert treibend', 'reduces destabilising'), none: '–',
+}[use] || '–');
+const safety = (value) => (value === Infinity ? '∞' : fx(value, 2));
+
+export function wallHtml(wall, { decimals = 2, available = true } = {}) {
+  if (!available) return `<p class="gb-empty">${esc(L('Die Nachweise der Stützmauer erscheinen, sobald ihr Rechenkern bereitsteht. Der Erddruck ist oben schon gerechnet.', 'The retaining wall checks appear as soon as their calculation core is available. The earth pressure above is already calculated.'))}</p>`;
+  if (!wall) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst muss der Erddruck berechenbar sein.', 'No result yet – the earth pressure must be calculable first.'))}</p>`;
+  const d = decimals;
+  const has = (value) => Number.isFinite(value);
+  const parts = [];
+  const verdict = (ok, html) => `<p class="gb-verdict ${ok ? 'is-ok' : 'is-bad'}">${html} ${ok ? '✓' : '✗'}</p>`;
+  const section = (title, rows, extra = '') => `<section><h3>${esc(title)}</h3>${rows.length ? `<table class="gb-kv"><tbody>${rows.join('')}</tbody></table>` : ''}${extra}</section>`;
+
+  const g = wall.geometry;
+  if (g && (has(g.b) || has(g.T))) {
+    const rows = [];
+    if (has(g.b)) rows.push(kvRow(`${esc(L('Fundamentbreite', 'Footing width'))} b`, fx(g.b, d), 'm'));
+    if (has(g.D)) rows.push(kvRow(`${esc(L('Fundamentunterkante unter Gelände', 'Footing underside below ground level'))} D`, fx(g.D, d), 'm'));
+    if (has(g.T)) rows.push(kvRow(`${esc(L('Einbindetiefe', 'Embedment'))} T = D − H`, fx(g.T, d), 'm'));
+    const bodies = wall.bodies && wall.bodies.total;
+    if (bodies && has(bodies.G)) rows.push(kvRow(`${esc(L('Eigengewicht Beton', 'Self-weight of concrete'))} G<sub>${esc(L('Mauer', 'wall'))}</sub>`, fx(bodies.G, d), 'kN/m'));
+    const soil = wall.earthLoads && wall.earthLoads.total;
+    if (soil && has(soil.G)) rows.push(kvRow(`${esc(L('Erde über dem Fundament', 'Soil above the footing'))} G<sub>${esc(L('Erde', 'soil'))}</sub>`, fx(soil.G, d), 'kN/m'));
+    parts.push(section(L('Geometrie und Gewichte', 'Geometry and weights'), rows));
+  }
+
+  const tip = wall.tipping;
+  if (tip && typeof tip.ok === 'boolean') {
+    const rows = [];
+    if (has(tip.stabRaw)) rows.push(kvRow(`${esc(L('Haltende Momente', 'Stabilising moments'))} ΣM<sub>stb</sub>`, fx(tip.stabRaw, d), 'kNm/m'));
+    if (has(tip.passiveRaw) && tip.passiveRaw > 0) rows.push(kvRow(`${esc(L('davon passiver Erddruck (zusätzlich)', 'passive earth pressure (in addition)'))}`, fx(tip.passiveRaw, d), 'kNm/m'));
+    if (has(tip.driveNetRaw)) rows.push(kvRow(`${esc(L('Treibende Momente', 'Destabilising moments'))} ΣM<sub>dst</sub>`, fx(tip.driveNetRaw, d), 'kNm/m'));
+    if (has(tip.MstabDesign)) rows.push(kvRow(`M<sub>stb,d</sub>`, fx(tip.MstabDesign, d), 'kNm/m'));
+    if (has(tip.MdriveDesign)) rows.push(kvRow(`M<sub>dst,d</sub>`, fx(tip.MdriveDesign, d), 'kNm/m'));
+    const text = tip.noDrive
+      ? esc(L('Kein treibendes Moment – Kippen ist nicht massgebend', 'No destabilising moment – overturning does not govern'))
+      : `F<sub>K</sub> = ${safety(tip.S)} ${tip.ok ? '≥' : '&lt;'} ${fx(tip.required, 2)}`;
+    parts.push(section(L('Kippen', 'Overturning'), rows, verdict(tip.ok, text)));
+  }
+
+  const sl = wall.sliding;
+  if (sl && typeof sl.ok === 'boolean') {
+    const rows = [];
+    if (has(sl.N)) rows.push(kvRow(`${esc(L('Normalkraft in der Sohle', 'Normal force in the base'))} N`, fx(sl.N, d), 'kN/m'));
+    if (sl.sole && has(sl.sole.phi)) rows.push(kvRow(`${esc(L('Boden in der Sohle', 'Soil at the base'))} φ`, fx(sl.sole.phi, 1), '°'));
+    if (has(sl.Rfriction)) rows.push(kvRow(`${esc(L('Reibungswiderstand', 'Friction resistance'))} R<sub>φ</sub>`, fx(sl.Rfriction, d), 'kN/m'));
+    if (has(sl.Rcohesion) && sl.Rcohesion > 0) rows.push(kvRow(`${esc(L('Kohäsionswiderstand', 'Cohesion resistance'))} R<sub>c</sub>`, fx(sl.Rcohesion, d), 'kN/m'));
+    if (has(sl.EActNet)) rows.push(kvRow(`${esc(L('Treibender Erddruck abzüglich Kohäsion', 'Destabilising earth pressure less cohesion'))} E<sub>ah</sub> − E<sub>c</sub>`, fx(sl.EActNet, d), 'kN/m'));
+    if (has(sl.EPass) && sl.EPass > 0) rows.push(kvRow(`${esc(L('Passiver Erddruck', 'Passive earth pressure'))} E<sub>p</sub>`, fx(sl.EPass, d), 'kN/m'));
+    const text = sl.trivial
+      ? esc(L('Keine treibende Kraft – Gleiten ist nicht massgebend', 'No destabilising force – sliding does not govern'))
+      : `F<sub>G</sub> = ${safety(sl.F)} ${sl.ok ? '≥' : '&lt;'} ${fx(sl.required, 2)}`;
+    parts.push(section(L('Gleiten', 'Sliding'), rows, verdict(sl.ok, text)));
+  }
+
+  const sp = wall.soilPressure;
+  if (sp && has(sp.N)) {
+    const rows = [kvRow(`${esc(L('Vertikalkraft', 'Vertical force'))} N`, fx(sp.N, d), 'kN/m')];
+    if (has(sp.e)) rows.push(kvRow(`${esc(L('Ausmitte', 'Eccentricity'))} e`, fx(sp.e, d), 'm'));
+    if (has(sp.kern)) rows.push(kvRow(`${esc(L('Kernweite', 'Core width'))} b/6`, fx(sp.kern, d), 'm'));
+    if (has(sp.sigmaMax)) rows.push(kvRow(`σ<sub>max</sub>${sp.maxAt ? ` <small>(${esc(sp.maxAt === 'left' ? L('links, am Sporn', 'left, at the toe') : L('rechts, an der Ferse', 'right, at the heel'))})</small>` : ''}`, fx(sp.sigmaMax, d), 'kN/m²'));
+    if (has(sp.sigmaMin)) rows.push(kvRow('σ<sub>min</sub>', fx(sp.sigmaMin, d), 'kN/m²'));
+    if (sp.gaping && has(sp.bContact)) rows.push(kvRow(`${esc(L('Gedrückte Breite', 'Width in compression'))} 3a`, fx(sp.bContact, d), 'm'));
+    let note = '';
+    if (sp.valid && sp.inCore) note = `<p class="gb-verdict is-ok">${esc(L('Die Resultierende liegt im Kern (e ≤ b/6): Die ganze Sohle ist gedrückt.', 'The resultant lies within the core (e ≤ b/6): the whole base is in compression.'))}</p>`;
+    else if (sp.valid) note = `<p class="gb-verdict is-warn">${esc(L('Die Resultierende liegt ausserhalb des Kerns (e > b/6): klaffende Fuge.', 'The resultant lies outside the core (e > b/6): the base joint opens.'))}</p>`;
+    else note = `<p class="gb-verdict is-bad">${esc(L('Die Resultierende liegt ausserhalb der Sohle – kein Sohldruck bestimmbar.', 'The resultant lies outside the base – no bearing pressure can be determined.'))}</p>`;
+    parts.push(section(L('Sohldruck', 'Bearing pressure'), rows, note));
+  }
+
+  const st = wall.settlement;
+  if (st && has(st.s)) {
+    const rows = [];
+    if (has(st.p)) rows.push(kvRow(`${esc(L('Sohlpressung', 'Bearing pressure'))} p`, fx(st.p, d), 'kN/m²'));
+    if (has(st.B)) rows.push(kvRow(`${esc(L('Breite', 'Width'))} B`, fx(st.B, d), 'm'));
+    if (has(st.MEm)) rows.push(kvRow('M<sub>E,m</sub>', fx(st.MEm, 1), 'MN/m²'));
+    rows.push(kvRow(`${esc(L('Setzung', 'Settlement'))} s`, fx(st.sCm, d), 'cm'));
+    parts.push(section(L('Setzung', 'Settlement'), rows));
+  }
+
+  const rows = wall.moments && list(wall.moments.rows);
+  if (rows && rows.length) {
+    const axis = wall.axis && has(wall.axis.x) ? ` (x = ${fx(wall.axis.x, d)} m)` : '';
+    const head = `<tr><th scope="col">${esc(L('Anteil', 'Component'))}</th><th scope="col">F <small>kN/m</small></th><th scope="col">${esc(L('Hebel', 'Lever'))} <small>m</small></th><th scope="col">M <small>kNm/m</small></th><th scope="col">${esc(L('Wirkung', 'Effect'))}</th></tr>`;
+    const body = rows.map((row) => `<tr><th scope="row">${esc(wallRowName(row))}</th><td>${fx(row.F, d)}</td><td>${fx(row.lever, d)}</td><td>${fx(row.M, d)}</td><td>${esc(wallUseName(row.use))}</td></tr>`).join('');
+    parts.push(`<details class="gb-more gb-details"><summary>${esc(L(`Momente um die Kippachse${axis}`, `Moments about the axis of overturning${axis}`))}</summary><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
+      + `<p class="gb-muted">${esc(L('Positiv = haltend (dreht gegen das Kippen), negativ = treibend.', 'Positive = stabilising (acts against overturning), negative = destabilising.'))}</p></details>`);
+  }
+  return parts.join('') || `<p class="gb-empty">${esc(L('Noch kein Ergebnis – siehe die Meldungen unter der Skizze und an den Eingabefeldern.', 'No result yet – see the messages below the sketch and at the input fields.'))}</p>`;
+}
+
+// ---------------------------------------------------------------- vorläufige Skizze (bis js/figure.js da ist)
+
+// Geländeschnitt als SVG-Text: Schichten in ihrer Farbkennung, Wand, Sohle, Grundwasserspiegel, Auflast, H und T.
+// Erdseite rechts, Luftseite links (wie Desktop). Ohne Druckflächen – die zeichnet js/figure.js.
+export function fallbackFigure(model, { T: givenT = null } = {}) {
+  const num = (value, fallback = 0) => (Number.isFinite(value) ? value : fallback);
+  const H = Math.max(0.1, num(model.H, 1));
+  const T = model.mode === 'atRest' ? 0 : Math.max(0, num(Number.isFinite(givenT) ? givenT : model.T, 0));
+  const act = activeLayers(model).filter((layer) => Number.isFinite(layer.h) && layer.h > 0);
+  const pas = model.mode === 'atRest' ? [] : passiveLayers(model).filter((layer) => Number.isFinite(layer.h) && layer.h > 0);
+  const sumA = act.reduce((sum, layer) => sum + layer.h, 0);
+  const depth = Math.max(H + T, H * 1.2, Math.min(sumA, (H + T) * 1.5));
+  const s = Math.min(48, 300 / depth);
+  const top = 62;
+  const y = (z) => top + z * s;
+  const left = 24;
+  const right = 696;
+  const xw = 300;
+  const ww = 12;
+  const height = Math.round(y(depth) + 26);
+  const out = [];
+  const band = (x0, x1, z0, z1, color, text, atLeft = false) => {
+    if (z1 <= z0) return;
+    out.push(`<rect class="gb-fig-layer" x="${x0}" y="${y(z0).toFixed(1)}" width="${x1 - x0}" height="${((z1 - z0) * s).toFixed(1)}" style="fill: var(--gb-layer-${color})"/>`);
+    if ((z1 - z0) * s >= 17 && text) out.push(`<text class="gb-fig-in" x="${atLeft ? x0 + 10 : x1 - 10}" y="${(y((z0 + z1) / 2) + 4).toFixed(1)}" text-anchor="${atLeft ? 'start' : 'end'}">${esc(text)}</text>`);
+  };
+  const info = (layer) => `${layerNumber(model, layer.id)}: γ = ${pl(layer.gamma)} · φ = ${pl(layer.phi)}°${layer.c > 0 ? ` · c = ${pl(layer.c)}` : ''}`;
+  // Schichtgrenzen einer Seite zwischen from und to; die letzte Schicht reicht bei „fortsetzen“ bis to
+  const stack = (layers, start, from, to) => {
+    const bands = [];
+    let z = start;
+    layers.forEach((layer, index) => {
+      let end = z + layer.h;
+      if (index === layers.length - 1 && model.continueLast) end = Math.max(end, to);
+      bands.push({ layer, z0: Math.max(z, from), z1: Math.min(end, to) });
+      z += layer.h;
+    });
+    return bands.filter((item) => item.z1 > item.z0);
+  };
+  // Erdseite rechts
+  out.push(`<rect class="gb-fig-rest" x="${xw + ww}" y="${y(0)}" width="${right - xw - ww}" height="${(depth * s).toFixed(1)}"/>`);
+  for (const item of stack(act, 0, 0, depth)) band(xw + ww, right, item.z0, item.z1, layerColorIndex(model, item.layer.id), info(item.layer));
+  // Luftseite links: unter der Sohle nur mit Einbindung
+  if (T > 0) {
+    out.push(`<rect class="gb-fig-rest" x="${left}" y="${y(H).toFixed(1)}" width="${xw - left}" height="${((depth - H) * s).toFixed(1)}"/>`);
+    const bands = pas.length ? stack(pas, H, H, depth) : model.passiveFromActive ? stack(act, 0, H, depth) : [];
+    for (const item of bands) band(left, xw, item.z0, item.z1, layerColorIndex(model, item.layer.id), pas.length ? info(item.layer) : '', true);
+  }
+  // Gelände und Sohle
+  const beta = Math.max(-25, Math.min(25, num(model.mode === 'atRest' ? 0 : model.beta, 0)));
+  const rise = Math.tan((beta * Math.PI) / 180) * (right - xw - ww);
+  if (Math.abs(rise) > 0.5) out.push(`<path class="gb-fig-layer" d="M${xw + ww} ${y(0)}L${right} ${(y(0) - rise).toFixed(1)}L${right} ${y(0)}z" style="fill: var(--gb-layer-${act.length ? layerColorIndex(model, act[0].id) : 1})"/>`);
+  out.push(`<path class="gb-fig-ground" d="M${xw + ww} ${y(0)}L${right} ${(y(0) - Math.max(-40, Math.min(40, rise))).toFixed(1)}"/>`);
+  out.push(`<path class="gb-fig-ground" d="M${left} ${y(H).toFixed(1)}H${xw}"/>`);
+  // Wand
+  const u = model.mode === 'sheetPile' ? Math.max(0, num(model.sheetPile.u, 0)) : 0;
+  out.push(`<rect class="gb-fig-wall" x="${xw}" y="${(y(0) - u * s).toFixed(1)}" width="${ww}" height="${((H + T + u) * s).toFixed(1)}" rx="1.5"/>`);
+  // Auflast
+  if (num(model.q, 0) > 0) {
+    const yq = y(0) - Math.max(0, rise) - 30;
+    for (let i = 0; i < 5; i++) {
+      const x = xw + ww + 40 + i * 60;
+      out.push(`<path class="gb-fig-load" d="M${x} ${yq.toFixed(1)}v18"/><path class="gb-fig-load-head" d="M${x - 4} ${(yq + 16).toFixed(1)}h8l-4 8z"/>`);
+    }
+    out.push(`<path class="gb-fig-load" d="M${xw + ww + 40} ${yq.toFixed(1)}H${xw + ww + 280}"/>`);
+    out.push(`<text x="${xw + ww + 290}" y="${(yq + 4).toFixed(1)}">q = ${pl(model.q)} kN/m²</text>`);
+  }
+  // Grundwasserspiegel
+  if (model.gws !== null && Number.isFinite(model.gws) && model.gws >= 0 && model.gws <= depth) {
+    const yg = y(model.gws).toFixed(1);
+    out.push(`<path class="gb-fig-water" d="M${xw + ww} ${yg}H${right}"/><path class="gb-fig-water-mark" d="M${right - 40} ${(Number(yg) - 9).toFixed(1)}h12l-6 9z"/>`);
+    out.push(`<text class="gb-fig-blue" x="${right - 46}" y="${(Number(yg) - 4).toFixed(1)}" text-anchor="end">${esc(L('GWS', 'GWL'))} −${pl(model.gws)} m</text>`);
+  }
+  // Masse H und T links der Wand
+  const xd = xw - 22;
+  const dim = (z0, z1, text) => {
+    out.push(`<path class="gb-fig-dim" d="M${xd} ${y(z0).toFixed(1)}V${y(z1).toFixed(1)}M${xd - 5} ${y(z0).toFixed(1)}h10M${xd - 5} ${y(z1).toFixed(1)}h10"/>`);
+    out.push(`<text x="${xd - 9}" y="${(y((z0 + z1) / 2) + 4).toFixed(1)}" text-anchor="end">${esc(text)}</text>`);
+  };
+  dim(0, H, `H = ${pl(H)} m`);
+  if (T > 0) dim(H, H + T, `T = ${pl(T)} m`);
+  out.push(`<text class="gb-fig-muted" x="${left}" y="${(y(H) - 8).toFixed(1)}">${esc(model.mode === 'atRest' ? L('Raumseite', 'room side') : L('Sohle', 'excavation level'))}</text>`);
+  out.push(`<text class="gb-fig-muted" x="${right}" y="${height - 8}" text-anchor="end">${esc(L('Erdseite (aktiv)', 'retained side (active)'))}</text>`);
+  return `<svg class="figure gb-fig" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 ${height}" width="720" height="${height}">${out.join('')}</svg>`;
+}
+
+// ---------------------------------------------------------------- Breitbild (rein, tests-ui.js)
+
+export const SPLIT_MIN = 0.25;
+export const SPLIT_MAX = 0.75;
+export const SPLIT_DEFAULT = 0.5;
+export const SPLIT_STEP = 0.03;
+const SPLIT_GRIP = 20; // Breite der Griffspalte (CSS .results im Breitbild)
+const SPLIT_GAP = 6; // Abstand links und rechts davon
+const limitSplit = (r) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, r));
+
+export function clampSplit(value) {
+  const r = value === null || value === undefined || value === '' ? NaN : Number(value);
+  return Number.isFinite(r) && r > 0 ? limitSplit(r) : null;
+}
+
+export function splitAt(x, width) {
+  const free = width - SPLIT_GRIP - 2 * SPLIT_GAP;
+  return free > 0 ? limitSplit((x - SPLIT_GAP - SPLIT_GRIP / 2) / free) : SPLIT_DEFAULT;
+}
+
+export function stepSplit(value, dir) {
+  const r = clampSplit(value) ?? SPLIT_DEFAULT;
+  return limitSplit(Math.round((r + Math.sign(dir) * SPLIT_STEP) * 1000) / 1000);
+}
+
+export function splitColumns(value) {
+  const r = clampSplit(value);
+  return r === null ? null : { sketch: `${(r * 100).toFixed(1)}fr`, result: `${((1 - r) * 100).toFixed(1)}fr` };
+}
+
+export function stickyTop(viewport, height, topbar) {
+  const top = topbar + 12;
+  return height + top + 12 <= viewport ? top : Math.round(viewport - height - 12);
+}
+
+// ================================================================ Seite (ab hier mit DOM)
+
+const $ = (id) => document.getElementById(id);
+
+const state = {
+  model: null,
+  exampleId: '',
+  touched: [], // vom Nutzer selbst gesetzte Felder aus MODE_FIELDS (bleiben beim Moduswechsel stehen)
+  modeInfo: null, // { applied } vom letzten Moduswechsel
+  last: null, // { ep, sheet, wall, crashed }
+};
+
+const mods = { earth: null, sheet: null, wall: null, erdinator: null, figure: null, solution: null };
+const undoStack = new HistoryStack();
+let historyKey = null;
+let printing = false;
+const PRINT_WIDTH = 700;
+
+function setHtml(element, html) {
+  if (!element || element.__html === html) return;
+  element.__html = html;
+  element.innerHTML = html;
+}
+
+function toast(text, duration = 2600) {
+  const element = $('toast');
+  element.textContent = text;
+  element.hidden = false;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { element.hidden = true; }, duration);
+}
+
+// ---------- Module der anderen Beteiligten (fehlen sie, läuft die Seite mit Platzhaltern)
+
+async function tryImport(path) {
+  try {
+    return await import(path);
+  } catch (error) {
+    const missing = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed|Cannot find module/i.test(String(error && error.message));
+    if (!missing) console.warn(`Grundbauer: ${path} liess sich nicht laden`, error);
+    return null;
+  }
+}
+
+async function loadModules() {
+  const [earth, sheet, wall, erdinator, figure, solution] = await Promise.all([
+    tryImport('./earth-pressure.js'), tryImport('./sheet-pile.js'), tryImport('./retaining-wall.js'),
+    tryImport('./erdinator-file.js'), tryImport('./figure.js'), tryImport('./solution.js'),
+  ]);
+  mods.earth = earth && typeof earth.computeEarthPressure === 'function' ? earth : null;
+  mods.sheet = sheet && typeof sheet.computeSheetPile === 'function' ? sheet : null;
+  mods.wall = wall && typeof wall.computeWall === 'function' ? wall : null;
+  mods.erdinator = erdinator && typeof erdinator.parseErdinatorFile === 'function' ? erdinator : null;
+  mods.figure = figure && typeof figure.drawFigure === 'function' ? figure : null;
+  mods.solution = solution && typeof solution.renderSolution === 'function' ? solution : null;
+}
+
+// ---------- Laden und Speichern
+
+function storeModel() {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ model: state.model, exampleId: state.exampleId, touched: state.touched }));
+  } catch {
+    // privater Modus oder voller Speicher: ohne Zwischenspeicher weiter
+  }
+}
+
+const cleanTouched = (value) => (Array.isArray(value) ? value.filter((path) => MODE_FIELDS.includes(path)) : []);
+
+function initialModel() {
+  let stored = null;
+  try {
+    stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+  } catch {
+    stored = null;
+  }
+  const hash = location.hash.replace(/^#/, '');
+  if (hash.startsWith('m=')) {
+    // Den Link nach dem Einlesen aus der Adresse nehmen, sonst lädt F5 später wieder den alten Stand
+    window.history.replaceState(null, '', location.pathname + location.search);
+    try {
+      const linked = decodeLink(hash.slice(2));
+      try {
+        const previous = stored && stored.model ? sanitizeModel(stored.model) : null;
+        if (previous && contentKey(previous) !== contentKey(linked.model) && rememberModel(previous, typeof stored.exampleId === 'string' ? stored.exampleId : '')) {
+          setTimeout(() => toast(L('Link geöffnet. Deine bisherige Aufgabe liegt unter „Zuletzt“.', 'Link opened. Your previous task is under “Recent”.'), 5000), 0);
+        }
+      } catch {
+        // gespeicherter Stand unlesbar: nichts zu merken
+      }
+      return { model: linked.model, exampleId: '', touched: [...MODE_FIELDS] };
+    } catch {
+      setTimeout(() => toast(L('Der Link enthält keine gültige Aufgabe.', 'The link does not contain a valid task.')), 0);
+    }
+  }
+  if (stored && stored.model && typeof stored.model === 'object') {
+    return {
+      model: sanitizeModel(stored.model),
+      exampleId: typeof stored.exampleId === 'string' && exampleById(stored.exampleId) ? stored.exampleId : '',
+      touched: cleanTouched(stored.touched),
+    };
+  }
+  const first = EXAMPLES[0];
+  return { model: exampleModel(first), exampleId: first.id, touched: [] };
+}
+
+// ---------- Eingabetabellen
+
+const formRow = (sym, desc, control, { path = '', tip = '' } = {}) => `<tr data-row="${path}"${tip ? ` title="${esc(tip)}"` : ''}><td class="gb-sym">${sym}</td><td class="gb-desc">${esc(desc)}</td><td class="gb-val">${control}</td></tr>`;
+
+// kind: 'num' (Pflicht, leer = Fehler), 'numzero' (leer = 0), 'numnull' (leer = keine Angabe)
+function numInput(path, unit, desc, { kind = 'num', placeholder = '', signed = false, attrs = '' } = {}) {
+  const value = getPath(state.model, path);
+  const shown = Number.isFinite(value) && !(kind === 'numzero' && value === 0 && placeholder) ? plain(value) : '';
+  return `<label class="cell"><input type="text"${signed ? '' : ' inputmode="decimal"'} autocomplete="off" spellcheck="false" data-path="${path}" data-kind="${kind}" value="${esc(shown)}" placeholder="${esc(placeholder)}" aria-label="${esc(`${desc}${unit ? ` (${unit})` : ''}`)}"${attrs}><span>${esc(unit)}</span></label>`;
+}
+
+function selectInput(path, desc, options, { kind = 'sel' } = {}) {
+  const value = String(getPath(state.model, path));
+  return `<select data-path="${path}" data-kind="${kind}" aria-label="${esc(desc)}">${options.map(([key, text]) => `<option value="${esc(String(key))}"${String(key) === value ? ' selected' : ''}>${esc(text)}</option>`).join('')}</select>`;
+}
+
+const checkInput = (path, text, tip = '') => `<label class="check"${tip ? ` title="${esc(tip)}"` : ''}><input type="checkbox" data-path="${path}" data-kind="check"${getPath(state.model, path) ? ' checked' : ''}> <span>${esc(text)}</span></label>`;
+
+function renderGeneral() {
+  const m = state.model;
+  const rows = [];
+  let desc = L('Wandhöhe: Tiefe der Sohle unter Oberkante Gelände', 'Wall height: depth of excavation level below ground level');
+  rows.push(formRow('H', desc, numInput('H', 'm', desc), { path: 'H' }));
+  desc = L('Auflast auf dem Gelände der Erdseite', 'Surcharge on the ground of the retained side');
+  if (m.mode === 'wall') {
+    const catDesc = L('Kategorie der Auflast', 'Category of the surcharge');
+    const cat = selectInput('qCategory', catDesc, [['G', 'G'], ['GE', 'G,E'], ['Q1', 'Q,1'], ['Q2', 'Q,2']]);
+    rows.push(formRow('q', `${desc} · ${L('Kategorie: G und G,E (ständig) wirken auch als haltendes Gewicht', 'category: G and G,E (permanent) also act as stabilising weight')}`,
+      `<div class="gb-pair">${numInput('q', 'kN/m²', desc, { kind: 'numzero' })}${cat}</div>`, { path: 'q' }));
+  } else {
+    rows.push(formRow('q', desc, numInput('q', 'kN/m²', desc, { kind: 'numzero' }), { path: 'q' }));
+  }
+  desc = L('Grundwasserspiegel: Tiefe unter Oberkante Gelände', 'Groundwater level: depth below ground level');
+  rows.push(formRow(esc(L('GWS', 'GWL')), desc, numInput('gws', 'm', desc, { kind: 'numnull', placeholder: L('keines', 'none') }), { path: 'gws' }));
+  if (m.mode !== 'atRest') {
+    desc = L('Wandneigung', 'Wall inclination');
+    rows.push(formRow('α', desc, numInput('alpha', '°', desc, { kind: 'numzero', signed: true }), { path: 'alpha' }));
+    desc = L('Geländeneigung der Erdseite', 'Ground slope on the retained side');
+    rows.push(formRow('β', desc, numInput('beta', '°', desc, { kind: 'numzero', signed: true }), { path: 'beta' }));
+    desc = L('Wandreibung aktiv als Anteil von φ', 'Active wall friction as a fraction of φ');
+    rows.push(formRow('δ/φ', desc, selectInput('delta', desc, [['0', L('0 (glatt)', '0 (smooth)')], ['1/3', L('1/3 (Stahl)', '1/3 (steel)')], ['2/3', L('2/3 (Beton)', '2/3 (concrete)')]]), { path: 'delta' }));
+  }
+  $('generalTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+}
+
+function renderPassive() {
+  const m = state.model;
+  const card = $('passiveCard');
+  card.hidden = m.mode === 'atRest';
+  if (card.hidden) return;
+  const rows = [];
+  let desc = L('Einbindetiefe unter der Sohle', 'Embedment depth below excavation level');
+  if (m.mode === 'wall') {
+    rows.push(formRow('T', L('Einbindetiefe: aus der Geometrie der Mauer (Unterkante Fundament − H)', 'Embedment depth: from the wall geometry (underside of footing − H)'), '<span class="gb-readonly" id="wallT">–</span>', { path: 'T' }));
+  } else {
+    rows.push(formRow('T', `${desc} · ${L('0 = keine passive Seite', '0 = no passive side')}`, numInput('T', 'm', desc, { kind: 'numzero', placeholder: '0' }), { path: 'T' }));
+  }
+  desc = L('Wandneigung der passiven Seite', 'Wall inclination on the passive side');
+  rows.push(formRow('α<sub>p</sub>', desc, numInput('alphaP', '°', desc, { kind: 'numzero', signed: true }), { path: 'alphaP' }));
+  desc = L('Geländeneigung der passiven Seite (Böschungsfuss)', 'Ground slope on the passive side (toe of slope)');
+  rows.push(formRow('β<sub>p</sub>', desc, numInput('betaP', '°', desc, { kind: 'numzero', signed: true }), { path: 'betaP' }));
+  desc = L('Auflast auf der Sohle', 'Surcharge at excavation level');
+  rows.push(formRow(`p<sub>${esc(L('Sohle', 'exc'))}</sub>`, desc, numInput('pSole', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'pSole' }));
+  $('passiveTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+  $('passiveHelp').innerHTML = escSub(m.mode === 'wall'
+    ? L('Der Erdwiderstand vor dem Sporn wirkt haltend. Wandreibung passiv fest δ_p = −φ/3.', 'The passive resistance in front of the toe is stabilising. Passive wall friction fixed at δ_p = −φ/3.')
+    : L('Mit T > 0 rechnet die App den Erdwiderstand unter der Sohle. Wandreibung passiv fest δ_p = −φ/3.', 'With T > 0 the app calculates the passive resistance below excavation level. Passive wall friction fixed at δ_p = −φ/3.'));
+}
+
+function layerColumns() {
+  const mode = state.model.mode;
+  const cols = [['h', 'h', 'm'], ['gamma', 'γ', 'kN/m³'], ['phi', 'φ', '°']];
+  if (mode !== 'atRest') cols.push(['c', 'c', 'kN/m²']);
+  if (mode === 'wall') cols.push(['ME', 'M<sub>E</sub>', 'MN/m²']);
+  return cols;
+}
+
+const LAYER_FIELD_NAME = {
+  h: () => L('Schichtdicke h', 'Layer thickness h'), gamma: () => L('Wichte γ', 'Unit weight γ'), phi: () => L('Reibungswinkel φ', 'Friction angle φ'),
+  c: () => L('Kohäsion c', 'Cohesion c'), ME: () => L('Steifemodul M_E', 'Constrained modulus M_E'),
+};
+
+function renderLayers() {
+  const m = state.model;
+  const cols = layerColumns();
+  const span = cols.length + 2;
+  const head = `<tr><th scope="col"><span class="visually-hidden">${esc(L('Schicht', 'Layer'))}</span></th>${cols.map(([, sym, unit]) => `<th scope="col">${sym}<small>${esc(unit)}</small></th>`).join('')}<th scope="col"><span class="visually-hidden">${esc(L('Aktionen', 'Actions'))}</span></th></tr>`;
+  const section = (side, title, layers, emptyText) => {
+    const rows = layers.map((layer, index) => {
+      const nr = index + 1;
+      const sideText = side === 'passive' ? L('passiv', 'passive') : L('aktiv', 'active');
+      const cells = cols.map(([field, , unit]) => {
+        const kind = field === 'c' ? 'numzero' : field === 'ME' ? 'numnull' : 'num';
+        const value = layer[field];
+        const shown = Number.isFinite(value) && !(field === 'c' && value === 0) ? plain(value) : '';
+        return `<td><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="layer.${field}" data-id="${layer.id}" data-kind="${kind}" value="${esc(shown)}" placeholder="${field === 'c' ? '0' : field === 'ME' ? '–' : ''}" aria-label="${esc(`${LAYER_FIELD_NAME[field]()} (${unit}), ${L('Schicht', 'layer')} ${nr} ${sideText}`)}"></td>`;
+      }).join('');
+      const label = `${L('Schicht', 'Layer')} ${nr} ${sideText}`;
+      return `<tr data-layer="${layer.id}"><td class="gb-nr">${swatch(layerColorIndex(m, layer.id))}${nr}</td>${cells}<td class="tools">`
+        + `<button type="button" class="icon gb-move" data-action="layer-up" data-id="${layer.id}"${index === 0 ? ' disabled' : ''} title="${esc(L('nach oben', 'Move up'))}" aria-label="${esc(`${label}: ${L('nach oben', 'move up')}`)}">↑</button>`
+        + `<button type="button" class="icon gb-move" data-action="layer-down" data-id="${layer.id}"${index === layers.length - 1 ? ' disabled' : ''} title="${esc(L('nach unten', 'Move down'))}" aria-label="${esc(`${label}: ${L('nach unten', 'move down')}`)}">↓</button>`
+        + `<button type="button" class="icon" data-action="layer-remove" data-id="${layer.id}" title="${esc(L('Schicht entfernen', 'Remove layer'))}" aria-label="${esc(`${label}: ${L('entfernen', 'remove')}`)}">✕</button></td></tr>`;
+    }).join('');
+    return `<tr class="gb-side"><td colspan="${span}"><div class="gb-side-row"><strong>${esc(title)}</strong><button type="button" class="small" data-action="layer-add" data-side="${side}">${esc(L('+ Schicht', '+ Layer'))}</button></div></td></tr>`
+      + (rows || `<tr><td class="empty" colspan="${span}">${esc(emptyText)}</td></tr>`);
+  };
+  let body = section('active', L('Aktive Seite (Erdseite, ab Oberkante Gelände)', 'Active side (retained side, from ground level)'), activeLayers(m), L('Noch keine Schicht – „+ Schicht“.', 'No layer yet – “+ Layer”.'));
+  if (m.mode !== 'atRest') {
+    body += section('passive', L('Passive Seite (ab der Sohle)', 'Passive side (from excavation level)'), passiveLayers(m),
+      L('Keine eigenen Schichten – siehe „Passivprofil aus Aktivprofil“.', 'No own layers – see “Passive profile from active profile”.'));
+  }
+  $('layerTable').innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
+  $('layerHelp').innerHTML = escSub(m.mode === 'wall'
+    ? L('Von oben nach unten. Unter dem Grundwasserspiegel rechnet die App mit γ′ = γ − 10. M_E wird nur für die Setzung gebraucht.', 'From top to bottom. Below the groundwater level the app uses γ′ = γ − 10. M_E is only needed for the settlement.')
+    : m.mode === 'sheetPile'
+      ? L('Von oben nach unten. Die Bemessung der Spundwand verlangt gleichmässigen Boden ohne Kohäsion bis zum Wandfuss.', 'From top to bottom. The sheet pile design requires uniform soil without cohesion down to the wall toe.')
+      : L('Von oben nach unten. Unter dem Grundwasserspiegel rechnet die App mit γ′ = γ − 10.', 'From top to bottom. Below the groundwater level the app uses γ′ = γ − 10.'));
+  const options = [checkInput('continueLast', L('Unterste Schicht fortsetzen', 'Continue the lowest layer'), L('Die unterste Schicht jeder Seite gilt bis zur Unterkante der Berechnung', 'The lowest layer on each side extends to the lower edge of the calculation'))];
+  if (m.mode !== 'atRest') {
+    options.push(checkInput('passiveFromActive', L('Passivprofil aus Aktivprofil', 'Passive profile from active profile'), L('Ohne eigene passive Schichten gilt unter der Sohle das Profil der aktiven Seite', 'Without own passive layers the profile of the active side applies below excavation level')));
+    options.push(checkInput('minPressure', L('Mindesterddruck (φ = 40°) bei Kohäsion', 'Minimum earth pressure (φ = 40°) with cohesion'), L('Bei Schichten mit Kohäsion zählt mindestens der Erddruck mit φ = 40° ohne Kohäsion', 'For layers with cohesion at least the earth pressure with φ = 40° without cohesion counts')));
+  }
+  $('layerOptions').innerHTML = options.join('');
+}
+
+function renderSheetInputs() {
+  const m = state.model;
+  const card = $('sheetInputCard');
+  card.hidden = m.mode !== 'sheetPile';
+  if (card.hidden) return;
+  let desc = L('Einfach verankert (Anker auf 0.2 H)', 'One anchor (at 0.2 H)');
+  const rows = [formRow('', L('Statisches System', 'Structural system'), checkInput('sheetPile.anchored', L('verankert', 'anchored'), desc), { path: 'sheetPile.anchored' })];
+  desc = L('Kopfüberstand über Oberkante Gelände', 'Projection of the wall head above ground level');
+  rows.push(formRow('u', desc, numInput('sheetPile.u', 'm', desc, { kind: 'numzero', placeholder: '0' }), { path: 'sheetPile.u' }));
+  desc = L('Partialfaktor', 'Partial factor');
+  rows.push(formRow('γ<sub>G</sub>', desc, selectInput('sheetPile.gammaG', desc, [['1', '1.00'], ['1.35', '1.35']], { kind: 'selnum' }), { path: 'sheetPile.gammaG' }));
+  $('sheetTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+
+  const coefs = [];
+  desc = L('Beiwert α für die Länge', 'Coefficient α for the length');
+  coefs.push(formRow('α', desc, numInput('sheetPile.coefAlpha', '', desc, { kind: 'numnull', placeholder: L('aus Tabelle', 'from table') }), { path: 'sheetPile.coefAlpha' }));
+  desc = L('Beiwert β für das Moment', 'Coefficient β for the moment');
+  coefs.push(formRow('β', desc, numInput('sheetPile.coefBeta', '', desc, { kind: 'numnull', placeholder: L('aus Tabelle', 'from table') }), { path: 'sheetPile.coefBeta' }));
+  if (m.sheetPile.anchored) {
+    desc = L('Beiwert δ für die Ankerkraft (0.111 oder 111 ‰)', 'Coefficient δ for the anchor force (0.111 or 111 ‰)');
+    coefs.push(formRow('δ', desc, numInput('sheetPile.coefDelta', '', desc, { kind: 'numnull', placeholder: L('aus Tabelle', 'from table') }), { path: 'sheetPile.coefDelta' }));
+  }
+  $('coefTable').innerHTML = `<tbody>${coefs.join('')}</tbody>`;
+
+  desc = L('Bodenart für die Mindestsicherheit', 'Soil type for the minimum safety factor');
+  const hyd = [formRow(`F<sub>min</sub>`, desc, selectInput('sheetPile.soil', desc, [['fine', L('feinkörnig (1.78)', 'fine-grained (1.78)')], ['coarse', L('grobkörnig (1.56)', 'coarse-grained (1.56)')], ['custom', L('eigener Wert', 'own value')]]), { path: 'sheetPile.soil' })];
+  if (m.sheetPile.soil === 'custom') {
+    desc = L('Eigene Mindestsicherheit', 'Own minimum safety factor');
+    hyd.push(formRow('', desc, numInput('sheetPile.Fmin', '', desc, { kind: 'numnull', placeholder: 'F_min' }), { path: 'sheetPile.Fmin' }));
+  }
+  $('hydTable').innerHTML = `<tbody>${hyd.join('')}</tbody>`;
+
+  $('sigmaTable').innerHTML = `<tbody>${STEELS.map((steel) => {
+    const text = L(`Zulässige Spannung ${steel}`, `Permissible stress ${steel}`);
+    return formRow(steel, text, numInput(`sheetPile.sigma.${steel}`, 'N/mm²', text), { path: `sheetPile.sigma.${steel}` });
+  }).join('')}</tbody>`;
+  renderCoefNotice();
+}
+
+// „aus deiner Tabelle Kap. 8 für: unverankert, Fall 3, φ = 30°“ und der Hinweis, wenn die Beiwerte für eine andere
+// Situation eingegeben wurden
+function renderCoefNotice() {
+  const m = state.model;
+  if (m.mode !== 'sheetPile') return;
+  const key = situationKey(m, mods.sheet);
+  const c = mods.sheet && typeof mods.sheet.sheetPileCase === 'function'
+    ? mods.sheet.sheetPileCase(m.H, Number.isFinite(m.T) ? m.T : 0, m.gws)
+    : sheetCaseLocal(m.H, Number.isFinite(m.T) ? m.T : 0, m.gws);
+  setHtml($('coefFor'), `${esc(L('Aus deiner Tabelle Kap. 8 für:', 'From your table (chapter 8) for:'))} <strong>${esc(situationLabel(key))}</strong><br>${esc(sheetCaseText(c))}. ${esc(L('Die Tabelle selbst ist nicht in der App.', 'The table itself is not part of the app.'))}`);
+  const sp = m.sheetPile;
+  const any = [sp.coefAlpha, sp.coefBeta, sp.coefDelta].some((value) => value !== null);
+  let html = '';
+  if (any && sp.coefFor && sp.coefFor !== key) {
+    html = `<p class="is-warn">${esc(L(`Die Beiwerte wurden für „${situationLabel(sp.coefFor)}“ eingegeben. Jetzt gilt „${situationLabel(key)}“ – bitte in der Tabelle nachsehen und anpassen.`, `The coefficients were entered for “${situationLabel(sp.coefFor)}”. Now “${situationLabel(key)}” applies – please look them up in the table and adjust.`))}`
+      + `<br><button type="button" class="small" data-action="coef-confirm">${esc(L('Beiwerte gelten auch hier', 'Coefficients apply here too'))}</button></p>`;
+  }
+  setHtml($('coefNotice'), html);
+}
+
+const WALL_GEOMETRY = [
+  ['hW', 'h<sub>W</sub>', () => L('Wandhöhe', 'Wall height')],
+  ['bWtop', 'b<sub>Wo</sub>', () => L('Wandbreite oben', 'Wall width at the top')],
+  ['bW', 'b<sub>W</sub>', () => L('Wandbreite unten', 'Wall width at the base')],
+  ['bL', 'b<sub>L</sub>', () => L('Fundament links (Sporn)', 'Footing left (toe)')],
+  ['bR', 'b<sub>R</sub>', () => L('Fundament rechts (Ferse)', 'Footing right (heel)')],
+  ['hFL', 'h<sub>FL</sub>', () => L('Fundamenthöhe links', 'Footing depth left')],
+  ['hFM', 'h<sub>FM</sub>', () => L('Fundamenthöhe unter der Wand', 'Footing depth below the wall')],
+  ['hFR', 'h<sub>FR</sub>', () => L('Fundamenthöhe rechts', 'Footing depth right')],
+  ['crown', 'ü', () => L('Kronenüberstand über dem Gelände', 'Crest projection above ground level')],
+];
+
+function renderWallInputs() {
+  const m = state.model;
+  const card = $('wallInputCard');
+  card.hidden = m.mode !== 'wall';
+  if (card.hidden) return;
+  $('wallTable').innerHTML = `<tbody>${WALL_GEOMETRY.map(([key, sym, text]) => formRow(sym, text(), numInput(`wall.${key}`, 'cm', text()), { path: `wall.${key}` })).join('')}</tbody>`;
+  const rows = [];
+  let desc = L('Kippachse (Punkte in der Skizze, von links)', 'Axis of overturning (dots in the sketch, from the left)');
+  rows.push(formRow('', desc, selectInput('wall.axis', desc, [['toeL', L('Sporn aussen (Kipp L)', 'toe, outer edge')], ['wallL', L('Wand links', 'wall, left face')], ['wallR', L('Wand rechts', 'wall, right face')], ['heelR', L('Ferse aussen (Kipp R)', 'heel, outer edge')]]), { path: 'wall.axis' }));
+  rows.push(formRow('', L('Geländeneigung β', 'Ground slope β'), checkInput('wall.terrainWedge', L('Geländekeil mitrechnen', 'Include the ground wedge'), L('Gewicht des Erdkeils über der Ferse bei geneigtem Gelände mitrechnen', 'Include the weight of the soil wedge above the heel for sloping ground')), { path: 'wall.terrainWedge' }));
+  desc = L('Setzung: Einflusstiefe (leer = keine Setzung)', 'Settlement: depth of influence (empty = no settlement)');
+  rows.push(formRow(`t<sub>s</sub>`, desc, numInput('wall.influenceDepth', 'm', desc, { kind: 'numnull', placeholder: '–' }), { path: 'wall.influenceDepth' }));
+  desc = L('Setzung: Setzungsbeiwert aus deiner Unterlage', 'Settlement: settlement coefficient from your course notes');
+  rows.push(formRow('J<sub>s</sub>', desc, numInput('wall.Js', '', desc, { kind: 'numnull', placeholder: '–' }), { path: 'wall.Js' }));
+  $('wallOptionTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+  const factors = [
+    ['gammaStab', `γ<sub>${esc(L('stabil', 'stab'))}</sub>`, L('Haltende Einwirkungen', 'Stabilising actions')],
+    ['gammaPhi', 'γ<sub>φ</sub>', L('Reibung (tan φ)', 'Friction (tan φ)')],
+    ['gammaE', 'γ<sub>E</sub>', L('Erddruck (treibend)', 'Earth pressure (destabilising)')],
+    ['gammaC', 'γ<sub>c</sub>', L('Kohäsion', 'Cohesion')],
+  ];
+  $('wallFactorTable').innerHTML = `<tbody>${factors.map(([key, sym, text]) => formRow(sym, text, numInput(`wall.${key}`, '', text), { path: `wall.${key}` })).join('')}</tbody>`;
+}
+
+function renderModeSwitch() {
+  $('modeSwitch').querySelectorAll('button[data-mode]').forEach((button) => {
+    const on = button.dataset.mode === state.model.mode;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-checked', String(on));
+    button.tabIndex = on ? 0 : -1;
+  });
+}
+
+function renderInputs() {
+  $('titleInput').value = state.model.title || '';
+  renderModeSwitch();
+  renderGeneral();
+  renderPassive();
+  renderLayers();
+  renderSheetInputs();
+  renderWallInputs();
+  $('decimalsSelect').value = String(state.model.view.decimals);
+  $('pressureSelect').value = state.model.view.pressure;
+  $('exampleSelect').value = state.exampleId || '';
+}
+
+// Tabelle neu aufbauen und den Fokus auf demselben Feld lassen
+function rerender(fn) {
+  const active = document.activeElement;
+  const path = active && active.dataset ? active.dataset.path : '';
+  const id = active && active.dataset ? active.dataset.id : '';
+  fn();
+  if (!path) return;
+  const next = document.querySelector(`.inputs [data-path="${path}"]${id ? `[data-id="${id}"]` : ''}`);
+  if (next && next !== document.activeElement) next.focus();
+}
+
+// Feld → Modell
+function applyField(target) {
+  const { kind, path } = target.dataset;
+  if (!path) return false;
+  let value;
+  if (kind === 'check') value = target.checked;
+  else if (kind === 'sel') value = target.value;
+  else if (kind === 'selnum') value = Number(target.value);
+  else {
+    const n = parseNumber(target.value);
+    value = n === null ? (kind === 'numnull' ? null : kind === 'numzero' ? 0 : NaN) : n;
+  }
+  const model = state.model;
+  if (path.startsWith('layer.')) {
+    const layer = model.layers.find((item) => String(item.id) === target.dataset.id);
+    if (!layer) return false;
+    layer[path.slice(6)] = value;
+  } else {
+    setPath(model, path, value);
+  }
+  if (MODE_FIELDS.includes(path) && !state.touched.includes(path)) state.touched.push(path);
+  // Beiwerte gelten für die Situation, in der sie eingegeben wurden
+  if (/^sheetPile\.coef(Alpha|Beta|Delta)$/.test(path)) model.sheetPile.coefFor = situationKey(model, mods.sheet);
+  historyKey = `${path}:${target.dataset.id || ''}`;
+  return true;
+}
+
+// ---------- Rechnen und Anzeigen
+
+let pending = 0;
+function scheduleUpdate() {
+  cancelAnimationFrame(pending);
+  pending = requestAnimationFrame(update);
+}
+
+const colorOf = (id) => layerColorIndex(state.model, id);
+const available = () => ({ earth: !!mods.earth, sheet: !!mods.sheet, wall: !!mods.wall });
+
+function update() {
+  cancelAnimationFrame(pending);
+  const model = state.model;
+  state.last = compute(model, mods);
+  // Karten je Modus
+  for (const [id, show] of [['sheetCard', model.mode === 'sheetPile'], ['wallCard', model.mode === 'wall']]) {
+    $(id).hidden = !show;
+    const jump = document.querySelector(`.jump-bar [data-jump="#${id}"]`);
+    if (jump) jump.hidden = !show;
+  }
+  renderResultHead();
+  drawFigure();
+  renderResults();
+  showIssues();
+  setHtml($('modeNotice'), modeNoticeHtml(model, state.modeInfo));
+  renderCoefNotice();
+  const wallT = $('wallT');
+  if (wallT) {
+    const t = wallEmbedment();
+    wallT.textContent = Number.isFinite(t) ? `${fx(t, 2)} m` : L('folgt aus der Rechnung', 'follows from the calculation');
+  }
+  scheduleSolution();
+  updateSelfCheck();
+  storeModel();
+  recordHistory();
+}
+
+// Einbindetiefe der Stützmauer aus dem Ergebnis (Geometrie der Mauer bzw. der damit gerechnete Erddruck)
+function wallEmbedment() {
+  const last = state.last || {};
+  const g = last.wall && last.wall.geometry;
+  if (g && Number.isFinite(g.T)) return g.T;
+  if (last.wall && last.ep && Number.isFinite(last.ep.T)) return last.ep.T;
+  return NaN;
+}
+
+function renderResultHead() {
+  const model = state.model;
+  const example = exampleById(state.exampleId);
+  const title = (model.title || '').trim();
+  const sub = [modeName(model.mode), example ? L('Beispiel', 'Example') : '', countsText(model)].filter(Boolean).join(' · ');
+  let st = statusOf(model, state.last, available());
+  if (isCovered() && (st.level === 'ok' || st.level === 'warn')) st = { level: 'hint', html: esc(L('Ergebnis verdeckt, solange „Eigene Lösung prüfen“ offen ist.', 'Result hidden while “Check your own solution” is open.')) };
+  const mark = st.level === 'ok' ? '✓ ' : st.level === 'warn' ? '! ' : st.level === 'hint' ? '→ ' : '✕ ';
+  setHtml($('taskTitle'), `<strong title="${esc(title)}">${esc(title || L('Eigene Aufgabe', 'Your task'))}</strong><span>${esc(sub)}</span>`
+    + `<span class="gb-status is-${st.level}">${mark}${st.html}</span>`);
+  const { errors, warnings } = resultMessages(state.last);
+  setHtml($('summary'), errors.map((text) => `<div class="sol-error">${esc(text)}</div>`).join(''));
+  setHtml($('messages'), warnings.length ? `<ul class="messages">${warnings.map((text) => `<li class="warn">${esc(text)}</li>`).join('')}</ul>` : '');
+}
+
+function figureWidth() {
+  if (printing) return PRINT_WIDTH;
+  const box = $('figure');
+  return Math.max(280, Math.round(box.clientWidth || 700));
+}
+
+let shownFigureWidth = 0;
+function drawFigure() {
+  const model = state.model;
+  const last = state.last || {};
+  const box = $('figure');
+  shownFigureWidth = figureWidth();
+  let svg = '';
+  if (mods.figure) {
+    try {
+      const drawn = mods.figure.drawFigure(model, last.ep, { sheetPile: last.sheet, wall: last.wall }, {
+        width: shownFigureWidth, decimals: model.view.decimals, pressure: model.view.pressure, print: printing, cover: isCovered(), lang: lang(), colorOf,
+      });
+      svg = drawn && typeof drawn.svg === 'string' ? drawn.svg : '';
+    } catch (error) {
+      console.error('Grundbauer: Skizze fehlgeschlagen', error);
+    }
+  }
+  const fallback = !svg;
+  if (fallback) svg = fallbackFigure(model, { T: model.mode === 'wall' ? wallEmbedment() : null });
+  setHtml(box, svg);
+  $('figureNote').textContent = fallback ? L('Vorläufige Skizze: Schichten, Wand, Grundwasser und Auflast. Druckflächen und Masse folgen.', 'Preliminary sketch: layers, wall, groundwater and surcharge. Pressure areas and dimensions will follow.') : '';
+}
+
+function renderResults() {
+  const model = state.model;
+  const last = state.last || {};
+  const d = model.view.decimals;
+  const avail = available();
+  $('epTitle').textContent = model.mode === 'atRest' ? L('Ruhedruck', 'Earth pressure at rest') : T('epTitle');
+  setHtml($('epBody'), earthHtml(last.ep, { decimals: d, colorOf, available: avail.earth }));
+  if (model.mode === 'sheetPile') setHtml($('sheetBody'), sheetHtml(last.sheet, { decimals: d, available: avail.sheet, T: model.T }));
+  if (model.mode === 'wall') setHtml($('wallBody'), wallHtml(last.wall, { decimals: d, available: avail.wall }));
+}
+
+// ---------- Lösungsweg (kurz entprellt: beim Tippen folgen Tabellen sofort, der Lösungsweg nach einer Pause)
+
+export const SOLUTION_DELAY = 180;
+let solutionTimer = 0;
+let solutionDirty = false;
+
+function scheduleSolution() {
+  solutionDirty = true;
+  clearTimeout(solutionTimer);
+  if (printing || !mods.solution) {
+    renderSolution();
+    return;
+  }
+  $('solution').classList.add('gb-stale');
+  solutionTimer = setTimeout(renderSolution, SOLUTION_DELAY);
+}
+
+function renderSolution() {
+  clearTimeout(solutionTimer);
+  solutionDirty = false;
+  const box = $('solution');
+  box.classList.remove('gb-stale');
+  const last = state.last || {};
+  if (!mods.solution) {
+    setHtml(box, `<p class="sol-blocked">${esc(L('Der Lösungsweg mit allen Zwischenschritten folgt. Die Ergebnisse stehen schon in den Tabellen oben.', 'The worked solution with all intermediate steps will follow. The results are already shown in the tables above.'))}</p>`);
+    return;
+  }
+  if (!last.ep || !last.ep.ok) {
+    setHtml(box, `<p class="sol-blocked">${esc(L('Der Lösungsweg erscheint, sobald die Eingaben vollständig sind.', 'The worked solution appears as soon as the input is complete.'))}</p>`);
+    return;
+  }
+  const mode = document.documentElement.dataset.solMode || 'overview';
+  let html = '';
+  try {
+    const made = mods.solution.renderSolution(state.model, last.ep, { sheetPile: last.sheet, wall: last.wall }, { mode, decimals: state.model.view.decimals, lang: lang() });
+    html = typeof made === 'string' ? made : String((made && made.html) || '');
+  } catch (error) {
+    console.error('Grundbauer: Lösungsweg fehlgeschlagen', error);
+    html = `<div class="sol-error">${esc(L('Der Lösungsweg liess sich nicht erstellen.', 'The worked solution could not be created.'))}</div>`;
+  }
+  const open = [...box.querySelectorAll('details[open] > summary')].map((s) => s.textContent);
+  setHtml(box, html);
+  box.querySelectorAll('details > summary').forEach((s) => { if (open.includes(s.textContent)) s.parentElement.open = true; });
+  enhanceSteps(box, { explain: mode === 'explain' });
+  box.querySelectorAll('section.sol-step > h3[role="button"]').forEach((head) => {
+    head.title = L('Rechnung auf- oder zuklappen', 'Expand or collapse the calculation');
+  });
+}
+
+// ---------- Eingabefehler am Feld und je Karte
+
+const ISSUE_LISTS = { general: 'generalIssues', passive: 'passiveIssues', layer: 'layerIssues', sheet: 'sheetIssues', wall: 'wallIssues' };
+
+function fieldElement(field, id) {
+  if (String(field).startsWith('layer.')) return document.querySelector(`.inputs [data-path="${field}"][data-id="${id}"]`);
+  return document.querySelector(`.inputs [data-path="${field}"]`);
+}
+
+function showIssues() {
+  const issues = issueEntries(state.model, state.last || {});
+  document.querySelectorAll('.inputs [data-path].warn, .inputs [data-path].invalid').forEach((field) => field.classList.remove('warn', 'invalid'));
+  document.querySelectorAll('.inputs tr.has-error, .inputs tr.has-warn').forEach((row) => row.classList.remove('has-error', 'has-warn'));
+  for (const issue of issues) {
+    const field = fieldElement(issue.field, issue.id);
+    if (!field) continue;
+    field.classList.add(issue.level === 'error' ? 'invalid' : 'warn');
+    field.setAttribute('aria-invalid', issue.level === 'error' ? 'true' : 'false');
+    const row = field.closest('tr');
+    if (row) row.classList.add(issue.level === 'error' ? 'has-error' : 'has-warn');
+  }
+  document.querySelectorAll('.inputs [aria-invalid="true"]:not(.invalid)').forEach((field) => field.removeAttribute('aria-invalid'));
+  document.querySelectorAll('.inputs tr.has-error.has-warn').forEach((row) => row.classList.remove('has-warn'));
+  for (const [card, listId] of Object.entries(ISSUE_LISTS)) {
+    const items = issues.filter((issue) => issue.card === card)
+      .map((issue) => `<li class="${issue.level}"><button type="button" data-goto="${esc(`${issue.field}|${issue.id ?? ''}`)}">${esc(issue.text)}</button></li>`);
+    setHtml($(listId), items.join(''));
+  }
+}
+
+function gotoIssue(target) {
+  const [field, id] = target.split('|');
+  const element = fieldElement(field, id) || (field === 'layers' ? document.querySelector('.inputs [data-action="layer-add"]') : null);
+  if (!element) return;
+  const details = element.closest('details');
+  if (details) details.open = true;
+  element.focus();
+  if (typeof element.select === 'function') element.select();
+}
+
+// ---------- Rückgängig / Wiederholen
+
+function modelSnapshot() {
+  return snapshotText({ model: state.model, exampleId: state.exampleId, touched: state.touched });
+}
+
+function recordHistory() {
+  const key = historyKey;
+  historyKey = null;
+  undoStack.record(modelSnapshot(), key);
+  updateHistoryButtons();
+}
+
+function updateHistoryButtons() {
+  $('undoButton').disabled = !undoStack.canUndo;
+  $('redoButton').disabled = !undoStack.canRedo;
+}
+
+function stepHistory(back) {
+  const snapshot = back ? undoStack.undo() : undoStack.redo();
+  if (!snapshot) return;
+  const restored = reviveSnapshot(snapshot);
+  state.model = restored.model;
+  state.exampleId = restored.exampleId && exampleById(restored.exampleId) ? restored.exampleId : '';
+  state.touched = cleanTouched(restored.touched);
+  state.modeInfo = null;
+  resetSteps();
+  renderInputs();
+  update();
+  updateHistoryButtons();
+  toast(back ? L('Rückgängig gemacht', 'Undone') : L('Wiederholt', 'Redone'));
+}
+
+// ---------- Aktionen in den Eingabekarten
+
+function focusLayer(id, field = 'h') {
+  const input = document.querySelector(`.inputs [data-path="layer.${field}"][data-id="${id}"]`);
+  if (input) {
+    input.focus();
+    input.select();
+  }
+}
+
+function changed({ boundary = true } = {}) {
+  if (boundary) undoStack.boundary();
+  update();
+  if (boundary) undoStack.boundary();
+}
+
+function handleAction(action, button) {
+  const model = state.model;
+  if (action === 'layer-add') {
+    if (model.layers.length >= LIMITS.layers) {
+      toast(L(`Höchstens ${LIMITS.layers} Schichten.`, `At most ${LIMITS.layers} layers.`));
+      return;
+    }
+    const side = button.dataset.side === 'passive' ? 'passive' : 'active';
+    const same = model.layers.filter((layer) => layer.side === side);
+    const last = same[same.length - 1] || activeLayers(model).slice(-1)[0];
+    const layer = { id: nextId(model.layers), side, h: last && Number.isFinite(last.h) ? last.h : 2, gamma: last && Number.isFinite(last.gamma) ? last.gamma : 20, phi: last && Number.isFinite(last.phi) ? last.phi : 30, c: 0, ME: null };
+    model.layers.push(layer);
+    renderLayers();
+    changed();
+    focusLayer(layer.id);
+    flash(document.querySelector(`.inputs tr[data-layer="${layer.id}"]`));
+  } else if (action === 'layer-remove') {
+    const id = Number(button.dataset.id);
+    model.layers = model.layers.filter((layer) => layer.id !== id);
+    renderLayers();
+    changed();
+    toast(L('Schicht entfernt – ↶ holt sie zurück.', 'Layer removed – ↶ brings it back.'));
+  } else if (action === 'layer-up' || action === 'layer-down') {
+    const id = Number(button.dataset.id);
+    const layer = model.layers.find((item) => item.id === id);
+    if (!layer) return;
+    const same = model.layers.filter((item) => item.side === layer.side);
+    const at = same.indexOf(layer);
+    const other = same[at + (action === 'layer-up' ? -1 : 1)];
+    if (!other) return;
+    const i = model.layers.indexOf(layer);
+    const j = model.layers.indexOf(other);
+    [model.layers[i], model.layers[j]] = [model.layers[j], model.layers[i]];
+    renderLayers();
+    changed();
+    const again = document.querySelector(`.inputs [data-action="${action}"][data-id="${id}"]`);
+    if (again && !again.disabled) again.focus();
+    else focusLayer(id);
+    flash(document.querySelector(`.inputs tr[data-layer="${id}"]`));
+  } else if (action === 'wall-suggest') {
+    if (!Number.isFinite(model.H) || model.H <= 0) {
+      toast(L('Zuerst die Wandhöhe H eingeben.', 'Enter the wall height H first.'));
+      return;
+    }
+    Object.assign(model.wall, wallSuggestion(model.H));
+    renderWallInputs();
+    changed();
+    flash([...document.querySelectorAll('#wallTable input')]);
+    toast(L(`Vorschlagswerte für H = ${pl(model.H)} m gesetzt – ↶ macht es rückgängig.`, `Suggested values for H = ${pl(model.H)} m applied – ↶ undoes this.`), 4000);
+  } else if (action === 'mode-defaults') {
+    const result = applyModeDefaults(model);
+    state.model = result.model;
+    state.touched = state.touched.filter((path) => !result.applied.some((item) => item.path === path));
+    state.modeInfo = { applied: result.applied };
+    renderInputs();
+    changed();
+    flash(result.applied.map((item) => fieldElement(item.path)));
+  } else if (action === 'coef-confirm') {
+    model.sheetPile.coefFor = situationKey(model, mods.sheet);
+    changed();
+  } else if (action === 'sheet-adopt') {
+    adoptSheetDepth();
+  }
+}
+
+// Massgebende Einbindetiefe der Spundwand übernehmen (sheet-pile.js solveSheetPileDepth: rechnet mit der neuen Tiefe
+// weiter, bis sie sich nicht mehr ändert; wechselt dabei der Grundwasserfall, bleibt T stehen und die Meldung sagt,
+// für welchen Fall die Beiwerte fehlen)
+const DEPTH_REASON = { caseChanged: 'spDepthCaseChanged', convergence: 'spDepthConvergence', validation: 'spDepthValidation' };
+function adoptSheetDepth() {
+  if (!mods.sheet || typeof mods.sheet.solveSheetPileDepth !== 'function') return;
+  const adopt = mods.sheet.solveSheetPileDepth(state.model);
+  if (adopt.ok && adopt.changed && Number.isFinite(adopt.T)) {
+    state.model.T = adopt.T;
+    if (!state.touched.includes('T')) state.touched.push('T');
+    renderInputs();
+    changed();
+    flash(fieldElement('T'));
+    toast(L(`Einbindetiefe T = ${pl(adopt.T)} m übernommen – ↶ macht es rückgängig.`, `Embedment depth T = ${pl(adopt.T)} m adopted – ↶ undoes this.`), 4000);
+    return;
+  }
+  if (adopt.ok) {
+    toast(L('Die Einbindetiefe stimmt schon mit der massgebenden überein.', 'The embedment depth already matches the governing one.'));
+    return;
+  }
+  const code = DEPTH_REASON[adopt.reason];
+  toast(code ? message({ code, params: { case: adopt.case, caseNew: adopt.caseNew } })
+    : L('Die massgebende Einbindetiefe lässt sich noch nicht bestimmen – siehe die Meldungen.', 'The governing embedment depth cannot be determined yet – see the messages.'), 7000);
+}
+
+function setMode(mode) {
+  if (!MODES.includes(mode) || mode === state.model.mode) return;
+  const result = switchMode(state.model, mode, state.touched);
+  state.model = result.model;
+  state.modeInfo = { applied: result.applied };
+  resetSteps();
+  renderInputs();
+  changed();
+}
+
+// ---------- Zuletzt
+
+function readRecent() {
+  try {
+    const items = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    return Array.isArray(items) ? items.filter((entry) => entry && entry.model && typeof entry.key === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// Aufgabe in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (ohne Schichten oder unverändertes Beispiel)
+function rememberModel(model, exampleId) {
+  if (!model || !Array.isArray(model.layers) || !model.layers.length) return false;
+  const key = contentKey(model);
+  const example = exampleById(exampleId);
+  if (example && contentKey(sanitizeModel(clone(example.model))) === key) return false;
+  const items = readRecent().filter((entry) => entry.key !== key);
+  items.unshift({ key, title: model.title || '', at: Date.now(), model });
+  try {
+    localStorage.setItem(RECENT_KEY, JSON.stringify(items.slice(0, RECENT_MAX)));
+  } catch {
+    // voller Speicher: ohne Liste weiter
+  }
+  renderRecent();
+  return true;
+}
+
+function renderRecent() {
+  const items = readRecent();
+  $('recentPicker').hidden = !items.length;
+  $('recentSelect').innerHTML = `<option value="">${esc(L('zurückholen …', 'restore …'))}</option>`
+    + items.map((entry, i) => {
+      const model = sanitizeModel(entry.model);
+      return `<option value="${i}">${esc(entry.title || `${modeName(model.mode)} · ${countsText(model)}`)} · ${esc(agoText(entry.at))}</option>`;
+    }).join('');
+  $('recentSelect').value = '';
+}
+
+// ---------- andere Aufgabe laden (Beispiel, Neu, Öffnen, Link, Zuletzt)
+
+function loadModel(model, { exampleId = '', remember = true, text = '', touched = [], reveal = false } = {}) {
+  if (remember) {
+    clearSelfCheck();
+    rememberModel(state.model, state.exampleId);
+  }
+  state.model = model;
+  state.exampleId = exampleId;
+  state.touched = cleanTouched(touched);
+  state.modeInfo = null;
+  resetSteps();
+  window.history.replaceState(null, '', location.pathname + location.search);
+  renderInputs();
+  changed();
+  if (text) toast(text, 4000);
+  if (reveal && document.body.clientWidth <= 980) {
+    const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    requestAnimationFrame(() => $('figureCard').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' }));
+  }
+}
+
+function loadExample(id) {
+  const example = exampleById(id);
+  if (example) loadModel(exampleModel(example), { exampleId: id, reveal: true });
+}
+
+function restoreRecent(index) {
+  const entry = readRecent()[index];
+  if (!entry) return;
+  loadModel(sanitizeModel(entry.model), { touched: MODE_FIELDS, text: L(`„${entry.title || 'ohne Titel'}“ wieder geladen.`, `“${entry.title || 'untitled'}” loaded again.`) });
+}
+
+async function copyShareLink() {
+  // Der Link geht nur in die Zwischenablage, nicht in die Adresszeile (sonst lädt F5 später diesen Stand)
+  const url = `${location.origin}${location.pathname}#m=${encodeLink(sanitizeModel(state.model))}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast(L('Link kopiert – er enthält die ganze Aufgabe.', 'Link copied – it contains the whole task.'));
+  } catch {
+    window.prompt(L('Link zum Kopieren:', 'Link to copy:'), url);
+  }
+}
+
+function download(blob, name) {
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// kind: 'json' (Web-Format mit allen Angaben) oder 'erdinator' (Desktop-App, über js/erdinator-file.js)
+function saveFile(kind = 'json') {
+  const model = state.model;
+  if (inputIssues(model).some((issue) => issue.code !== 'noActiveLayer')) {
+    toast(L('Zuerst die rot markierten Felder korrigieren.', 'Correct the fields marked red first.'), 4000);
+    return;
+  }
+  if (kind === 'erdinator') {
+    if (!mods.erdinator || typeof mods.erdinator.writeErdinatorFile !== 'function') {
+      toast(L('Das Desktop-Format steht noch nicht bereit – bitte als .json speichern.', 'The desktop format is not available yet – please save as .json.'), 4000);
+      return;
+    }
+    try {
+      download(new Blob([mods.erdinator.writeErdinatorFile(model)], { type: 'application/json' }), `${fileBaseName(model.title)}.erdinator`);
+      const notes = typeof mods.erdinator.erdinatorExportWarnings === 'function' ? mods.erdinator.erdinatorExportWarnings(model).map((item) => message(item)).filter(Boolean) : [];
+      toast([L('Als .erdinator gespeichert.', 'Saved as .erdinator.'), ...notes, L('Alle Angaben von Grundbauer behält „Speichern ▸ .json“.', 'All Grundbauer details are kept by “Save ▸ .json”.')].join(' '), notes.length ? 9000 : 5000);
+    } catch (error) {
+      console.error('Grundbauer: .erdinator fehlgeschlagen', error);
+      toast(L('Die Datei .erdinator liess sich nicht erstellen – bitte als .json speichern.', 'The .erdinator file could not be created – please save as .json.'), 5000);
+    }
+    return;
+  }
+  download(new Blob([modelFileText(model)], { type: 'application/json' }), `${fileBaseName(model.title)}.json`);
+  toast(L('Als .json gespeichert.', 'Saved as .json.'), 3000);
+}
+
+function openFile(file) {
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    let read;
+    try {
+      read = parseModelFile(reader.result, { erdinator: mods.erdinator });
+    } catch (error) {
+      const code = error && error.message;
+      const detail = code === 'erdinator' && error.detail ? message(error.detail) : '';
+      toast(detail ? L(`Die Datei .erdinator lässt sich nicht öffnen: ${detail}`, `The .erdinator file cannot be opened: ${detail}`) : code === 'notJson'
+        ? L('Die Datei ist keine gespeicherte Aufgabe – erwartet wird eine .json- oder .erdinator-Datei.', 'The file is not a saved task – expected a .json or .erdinator file.')
+        : code === 'noErdinator'
+          ? L('Dateien der Desktop-App (.erdinator) lassen sich noch nicht öffnen.', 'Files of the desktop app (.erdinator) cannot be opened yet.')
+          : L('Die Datei enthält keine gültige Aufgabe.', 'The file does not contain a valid task.'), 5000);
+      return;
+    }
+    const model = read.model;
+    if (!model.title) model.title = file.name.replace(/\.(erdinator|json)$/i, '').slice(0, LIMITS.title);
+    const notes = read.warnings.map((item) => message(item)).filter(Boolean);
+    const base = read.kind === 'erdinator' ? L('Aufgabe geöffnet (.erdinator).', 'Task opened (.erdinator).') : L('Aufgabe geöffnet.', 'Task opened.');
+    loadModel(model, { touched: MODE_FIELDS, text: [base, ...notes].join(' ') });
+  };
+  reader.readAsText(file);
+}
+
+// ---------- Farbschema
+
+const THEME_ORDER = ['auto', 'light', 'dark'];
+let themeMemory = 'auto';
+
+function themeChoice() {
+  try {
+    const stored = localStorage.getItem(THEME_KEY);
+    return THEME_ORDER.includes(stored) ? stored : themeMemory;
+  } catch {
+    return themeMemory;
+  }
+}
+
+function applyTheme(choice) {
+  themeMemory = choice;
+  const dark = choice === 'dark' || (choice === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+  const [icon, word] = choice === 'light' ? ['☀', L('Hell', 'Light')] : choice === 'dark' ? ['☾', L('Dunkel', 'Dark')] : ['◐', 'Auto'];
+  $('themeButton').innerHTML = `<span aria-hidden="true">${icon}</span><span class="gb-theme-word"> ${esc(word)}</span>`;
+  $('themeButton').setAttribute('aria-label', `${L('Farbschema', 'Colour scheme')}: ${word}`);
+}
+
+// ---------- Breitbild
+// Eingabe | Skizze | Ergebnisse nebeneinander (CSS html.wide, nur ab 1400 px Breite wirksam). Die Skizze bleibt beim
+// Blättern stehen; die Grenze zwischen Skizze und Ergebnissen lässt sich ziehen.
+
+let splitValue = null;
+
+function readPref(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function writePref(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, value);
+  } catch {
+    // ohne Speicher gilt die Wahl nur bis zum Neuladen
+  }
+}
+
+const wideOn = () => document.documentElement.classList.contains('wide');
+const pageZoom = () => parseFloat(document.documentElement.style.zoom) || 1;
+
+function wideLayout() {
+  return wideOn() && getComputedStyle(document.querySelector('.results')).display === 'grid';
+}
+
+function applyWide(on) {
+  document.documentElement.classList.toggle('wide', on);
+  const button = $('wideButton');
+  button.setAttribute('aria-pressed', String(on));
+  button.title = on ? T('wideTipOff') : T('wideTip');
+}
+
+function shownSplit() {
+  if (!wideLayout()) return splitValue ?? SPLIT_DEFAULT;
+  const a = $('sketchCol').getBoundingClientRect().width;
+  const b = $('resultCol').getBoundingClientRect().width;
+  return a + b > 0 ? a / (a + b) : SPLIT_DEFAULT;
+}
+
+function updateSplitAria() {
+  const percent = Math.round(shownSplit() * 100);
+  const split = $('wideSplit');
+  split.setAttribute('aria-valuenow', String(percent));
+  split.setAttribute('aria-valuetext', L(`Skizze ${percent} %`, `Sketch ${percent} %`));
+}
+
+function applySplit(value) {
+  splitValue = clampSplit(value);
+  const cols = splitColumns(splitValue);
+  const root = document.documentElement.style;
+  if (cols) {
+    root.setProperty('--gb-sketch-fr', cols.sketch);
+    root.setProperty('--gb-result-fr', cols.result);
+  } else {
+    root.removeProperty('--gb-sketch-fr');
+    root.removeProperty('--gb-result-fr');
+  }
+}
+
+function storeSplit() {
+  writePref(SPLIT_KEY, splitValue === null ? null : splitValue.toFixed(3));
+}
+
+function updateStickyTop() {
+  const card = $('figureCard');
+  if (!wideLayout()) {
+    card.style.removeProperty('--gb-sketch-top');
+    return;
+  }
+  const z = pageZoom();
+  const topbar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 62;
+  card.style.setProperty('--gb-sketch-top', `${stickyTop(window.innerHeight / z, card.getBoundingClientRect().height / z, topbar)}px`);
+}
+
+function checkFigureWidth() {
+  if (!state.last || printing) return;
+  if (mods.figure && Math.abs(figureWidth() - shownFigureWidth) > 1) drawFigure();
+}
+
+function wideChanged() {
+  updateStickyTop();
+  updateSplitAria();
+  checkFigureWidth();
+}
+
+function initSplit() {
+  const split = $('wideSplit');
+  const res = document.querySelector('.results');
+  applySplit(readPref(SPLIT_KEY));
+  const ratioAt = (clientX) => {
+    const box = res.getBoundingClientRect();
+    const z = res.offsetWidth ? box.width / res.offsetWidth : 1;
+    return splitAt((clientX - box.left) / z, res.clientWidth);
+  };
+  const reset = () => {
+    applySplit(null);
+    storeSplit();
+    wideChanged();
+  };
+  let drag = null;
+  split.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0) return;
+    event.preventDefault();
+    split.focus({ preventScroll: true });
+    try { split.setPointerCapture(event.pointerId); } catch { /* Zeiger schon weg */ }
+    drag = { moved: false };
+    split.classList.add('dragging');
+    document.documentElement.classList.add('gb-split-dragging');
+  });
+  split.addEventListener('pointermove', (event) => {
+    if (!drag) return;
+    drag.moved = true;
+    applySplit(ratioAt(event.clientX));
+    updateSplitAria();
+  });
+  const end = () => {
+    if (!drag) return;
+    const { moved } = drag;
+    drag = null;
+    split.classList.remove('dragging');
+    document.documentElement.classList.remove('gb-split-dragging');
+    if (moved) storeSplit();
+    wideChanged();
+  };
+  split.addEventListener('pointerup', end);
+  split.addEventListener('pointercancel', end);
+  split.addEventListener('lostpointercapture', end);
+  split.addEventListener('dblclick', () => {
+    reset();
+    toast(T('wideSplitReset'));
+  });
+  split.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home') return;
+    event.preventDefault();
+    if (event.key === 'Home') {
+      reset();
+      return;
+    }
+    applySplit(stepSplit(shownSplit(), event.key === 'ArrowRight' ? 1 : -1));
+    storeSplit();
+    wideChanged();
+  });
+}
+
+function initWide() {
+  applyWide(readPref(WIDE_KEY) === '1');
+  initSplit();
+  $('wideButton').addEventListener('click', () => {
+    const on = !wideOn();
+    writePref(WIDE_KEY, on ? '1' : null);
+    applyWide(on);
+    wideChanged();
+    toast(T(on ? 'wideOn' : 'wideOff'));
+  });
+  if (window.ResizeObserver) {
+    const observer = new ResizeObserver(() => updateStickyTop());
+    observer.observe($('figureCard'));
+    const bar = document.querySelector('.topbar');
+    if (bar) observer.observe(bar);
+  }
+  window.addEventListener('resize', () => {
+    updateStickyTop();
+    updateSplitAria();
+  });
+  updateStickyTop();
+  updateSplitAria();
+}
+
+// ---------- Sprache
+
+// Knöpfe aus shared/ui-prefs.js (dort deutsch, Byte für Byte mit StatiCulator geteilt): hier übersetzen
+function localizeSharedControls() {
+  const modes = {
+    overview: [L('Übersicht', 'Overview'), L('Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf', 'Title and result per step; click to expand the calculation')],
+    exam: [L('Prüfung', 'Exam'), L('Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt', 'Everything open, without explanations: only what you write down in an exam')],
+    explain: [L('Erklärt', 'Explained'), L('Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt', 'Everything open, with hints and “Why?” for each step')],
+  };
+  const solMode = $('solMode');
+  solMode.setAttribute('aria-label', L('Darstellung des Lösungswegs', 'Display of the worked solution'));
+  solMode.querySelectorAll('button[data-mode]').forEach((button) => {
+    const entry = modes[button.dataset.mode];
+    if (!entry) return;
+    button.textContent = entry[0];
+    button.title = entry[1];
+  });
+  const zoom = $('zoomControl');
+  zoom.setAttribute('aria-label', L('Schriftgrösse', 'Font size'));
+  const down = zoom.querySelector('[data-zoom="-1"]');
+  const up = zoom.querySelector('[data-zoom="1"]');
+  const reset = zoom.querySelector('[data-zoom="0"]');
+  if (down) { down.title = L('Schrift kleiner', 'Smaller text'); down.setAttribute('aria-label', down.title); }
+  if (up) { up.title = L('Schrift grösser', 'Larger text'); up.setAttribute('aria-label', up.title); }
+  if (reset) {
+    reset.title = L('Schriftgrösse zurück auf 100 %', 'Reset text size to 100 %');
+    reset.setAttribute('aria-label', `${L('Schriftgrösse', 'Font size')} ${reset.textContent}, ${L('zurück auf 100 %', 'reset to 100 %')}`);
+  }
+}
+
+function renderExampleSelect() {
+  const select = $('exampleSelect');
+  select.innerHTML = `<option value="">${esc(L('– eigene Aufgabe –', '– your own task –'))}</option>`
+    + exampleMenu(EXAMPLES).map((g) => `<optgroup label="${esc(g.title)}">${g.items.map((e) => `<option value="${e.id}">${esc(exampleTitle(e))}</option>`).join('')}</optgroup>`).join('');
+  select.value = state.exampleId || '';
+}
+
+// Titel eines unveränderten Beispiels in der aktuellen Sprache
+function localizeExampleTitle() {
+  const example = exampleById(state.exampleId);
+  if (example && [example.title, example.titleEn].includes(state.model.title)) state.model.title = exampleTitle(example);
+}
+
+function applyLocalization() {
+  document.title = T('pageTitle');
+  document.documentElement.setAttribute('lang', lang());
+  applyTexts(document, UI_TEXTS);
+  localizeSharedControls();
+  renderExampleSelect();
+  renderRecent();
+  applyTheme(themeChoice());
+  applyWide(wideOn());
+  updateSplitAria();
+  $('languageSelect').value = languageChoice();
+  localizeExampleTitle();
+  renderInputs();
+  $('figure').__html = null;
+  // die Sprache ist kein Schritt für „Rückgängig“
+  historyKey = null;
+  if (state.last) update();
+  updateSelfCheck(true);
+}
+
+// ---------- Start
+
+function init() {
+  const initial = initialModel();
+  state.model = initial.model;
+  state.exampleId = initial.exampleId;
+  state.touched = initial.touched;
+  localizeExampleTitle();
+
+  onLanguageChange(() => applyLocalization());
+
+  initModeSwitch($('solMode'), () => {
+    resetSteps();
+    if (state.last) renderSolution();
+  });
+  // ui-prefs.js beschriftet die Zoom-Knöpfe nach dem Aufruf neu (deutsch): danach übersetzen
+  initZoom($('zoomControl'), () => {
+    setTimeout(localizeSharedControls, 0);
+    wideChanged();
+  });
+  initJumpBar();
+
+  applyTexts(document, UI_TEXTS);
+  document.title = T('pageTitle');
+  localizeSharedControls();
+  renderExampleSelect();
+  applyTheme(themeChoice());
+  initWide();
+  $('languageSelect').value = languageChoice();
+  renderInputs();
+  update();
+  if (!window.katex) window.addEventListener('load', () => { if (state.last) renderSolution(); }, { once: true });
+  // Module der anderen Beteiligten nachladen und neu rechnen
+  loadModules().then(() => {
+    $('saveErdinator').hidden = !(mods.erdinator && typeof mods.erdinator.writeErdinatorFile === 'function');
+    $('figure').__html = null;
+    // dasselbe Modell: kein neuer Schritt im Verlauf
+    update();
+  });
+
+  const inputs = $('inputs');
+  inputs.addEventListener('input', (event) => {
+    const target = event.target;
+    if (target.id === 'titleInput') {
+      historyKey = 'title';
+      state.model.title = target.value;
+      scheduleUpdate();
+      return;
+    }
+    if (target.id === 'nameInput') {
+      try { localStorage.setItem(NAME_KEY, target.value.trim()); } catch { /* ohne Speicher */ }
+      return;
+    }
+    if (target.matches('input[type="text"][data-path]') && applyField(target)) scheduleUpdate();
+  });
+  inputs.addEventListener('change', (event) => {
+    const target = event.target;
+    if (!target.matches('select[data-path], input[type="checkbox"][data-path]')) return;
+    if (!applyField(target)) return;
+    const path = target.dataset.path;
+    // Felder, die von dieser Wahl abhängen
+    if (path === 'sheetPile.anchored' || path === 'sheetPile.soil') rerender(renderSheetInputs);
+    changed();
+  });
+  inputs.addEventListener('click', (event) => {
+    const issue = event.target.closest('button[data-goto]');
+    if (issue) {
+      gotoIssue(issue.dataset.goto);
+      return;
+    }
+    const modeButton = event.target.closest('#modeSwitch button[data-mode]');
+    if (modeButton) {
+      setMode(modeButton.dataset.mode);
+      return;
+    }
+    const button = event.target.closest('button[data-action]');
+    if (button) handleAction(button.dataset.action, button);
+  });
+  // Knöpfe in der Ergebniskarte der Spundwand (Einbindetiefe übernehmen)
+  $('sheetCard').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-action]');
+    if (button) handleAction(button.dataset.action, button);
+  });
+  // Moduswahl mit den Pfeiltasten (Radiogruppe)
+  $('modeSwitch').addEventListener('keydown', (event) => {
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    event.preventDefault();
+    const next = MODES[(MODES.indexOf(state.model.mode) + step + MODES.length) % MODES.length];
+    setMode(next);
+    const button = $('modeSwitch').querySelector(`button[data-mode="${next}"]`);
+    if (button) button.focus();
+  });
+  // Enter in einem Zahlenfeld: weiter zum nächsten Feld (in den Schichten zur selben Spalte der nächsten Zeile)
+  inputs.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || !event.target.matches('input[type="text"][data-path]')) return;
+    event.preventDefault();
+    const target = event.target;
+    let next = null;
+    if (target.dataset.id !== undefined) {
+      const column = [...document.querySelectorAll(`.inputs [data-path="${target.dataset.path}"]`)];
+      next = column[column.indexOf(target) + 1] || null;
+    }
+    if (!next) {
+      const all = [...inputs.querySelectorAll('input[type="text"][data-path], select[data-path]')].filter((el) => el.offsetParent);
+      next = all[all.indexOf(target) + 1] || null;
+    }
+    if (next) {
+      next.focus();
+      if (typeof next.select === 'function') next.select();
+    }
+  });
+
+  // Menü „Speichern“: schliessen bei Klick daneben und mit Esc
+  const saveMenu = $('saveMenu');
+  document.addEventListener('pointerdown', (event) => {
+    if (saveMenu.open && !saveMenu.contains(event.target)) saveMenu.open = false;
+  });
+  saveMenu.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || !saveMenu.open) return;
+    saveMenu.open = false;
+    saveMenu.querySelector('summary').focus();
+    event.stopPropagation();
+  });
+  saveMenu.addEventListener('focusout', (event) => {
+    if (saveMenu.open && event.relatedTarget && !saveMenu.contains(event.relatedTarget)) saveMenu.open = false;
+  });
+  saveMenu.addEventListener('toggle', () => {
+    const panel = saveMenu.querySelector('.view-menu-panel');
+    if (!saveMenu.open || !panel) return;
+    panel.classList.remove('to-left');
+    if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
+  });
+
+  // Kopfzeile
+  $('exampleSelect').addEventListener('change', (event) => {
+    if (event.target.value) loadExample(event.target.value);
+  });
+  $('newButton').addEventListener('click', () => {
+    const model = emptyModel();
+    model.mode = state.model.mode;
+    loadModel(model, { reveal: false });
+    toast(L('Neue Aufgabe: Wandhöhe und Bodenschichten eingeben.', 'New task: enter the wall height and the soil layers.'), 4000);
+    const first = document.querySelector('.inputs [data-path="H"]');
+    if (first && document.body.clientWidth > 980) first.focus();
+  });
+  // Handy: Datei-Knöpfe, Sprache und Farbschema hinter „☰ Menü“ (CSS .gb-menu-item)
+  const actions = document.querySelector('.topbar .actions');
+  $('menuButton').addEventListener('click', () => {
+    const open = !actions.classList.contains('gb-menu-open');
+    actions.classList.toggle('gb-menu-open', open);
+    $('menuButton').setAttribute('aria-expanded', String(open));
+  });
+  actions.addEventListener('click', (event) => {
+    if (event.target.closest('#newButton, #shareButton, [data-save], #openButton, #printButton')) {
+      actions.classList.remove('gb-menu-open');
+      $('menuButton').setAttribute('aria-expanded', 'false');
+    }
+  });
+  $('undoButton').addEventListener('click', () => stepHistory(true));
+  $('redoButton').addEventListener('click', () => stepHistory(false));
+  $('shareButton').addEventListener('click', copyShareLink);
+  saveMenu.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-save]');
+    if (!button) return;
+    saveMenu.open = false;
+    saveFile(button.dataset.save);
+  });
+  $('openButton').addEventListener('click', () => $('fileInput').click());
+  $('fileInput').addEventListener('change', (event) => {
+    openFile(event.target.files[0]);
+    event.target.value = '';
+  });
+  $('printButton').addEventListener('click', () => window.print());
+  renderRecent();
+  $('recentSelect').addEventListener('change', (event) => {
+    if (event.target.value !== '') restoreRecent(Number(event.target.value));
+    renderRecent();
+  });
+  $('languageSelect').addEventListener('change', (event) => {
+    setLanguage(event.target.value);
+    $('languageSelect').value = languageChoice();
+  });
+  window.addEventListener('languagechange', () => {
+    if (!languageChoice()) setLanguage('', { store: false });
+  });
+
+  // Farbschema: Auto (folgt dem System), Hell, Dunkel
+  $('themeButton').addEventListener('click', () => {
+    const next = THEME_ORDER[(THEME_ORDER.indexOf(themeChoice()) + 1) % THEME_ORDER.length];
+    try {
+      localStorage.setItem(THEME_KEY, next);
+    } catch {
+      // ohne Speicher gilt die Wahl nur bis zum Neuladen
+    }
+    applyTheme(next);
+    if (mods.figure) {
+      $('figure').__html = null;
+      drawFigure();
+    }
+  });
+  if (window.matchMedia) {
+    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+      if (themeChoice() === 'auto') applyTheme('auto');
+    });
+  }
+
+  // .json oder .erdinator auf die Seite ziehen öffnet sie
+  document.addEventListener('dragover', (event) => {
+    if (event.dataTransfer && [...event.dataTransfer.types].includes('Files')) event.preventDefault();
+  });
+  document.addEventListener('drop', (event) => {
+    const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
+    if (!file) return;
+    event.preventDefault();
+    openFile(file);
+  });
+
+  // Tastatur: Strg+S speichert, Strg+Z / Strg+Y nur ausserhalb von Eingabefeldern (dort gilt das Rückgängig des Feldes)
+  document.addEventListener('keydown', (event) => {
+    const key = String(event.key || '').toLowerCase();
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && key === 's') {
+      event.preventDefault();
+      saveFile('json');
+      return;
+    }
+    const field = event.target && event.target.closest ? event.target.closest('input, select, textarea, [contenteditable]') : null;
+    const typing = !!field && (field.tagName === 'TEXTAREA' || field.isContentEditable
+      || (field.tagName === 'INPUT' && TEXT_INPUT_TYPES.includes(String(field.type || 'text').toLowerCase())));
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing && (key === 'z' || key === 'y')) {
+      stepHistory(key === 'z' && !event.shiftKey);
+      event.preventDefault();
+    }
+  });
+
+  // Neue Kartenbreite (Fenster, Breitbild, Griff): Skizze neu zeichnen
+  if (window.ResizeObserver) new ResizeObserver(checkFigureWidth).observe($('figure'));
+
+  // Name für die Kopfzeile im Ausdruck (bleibt im Browser gespeichert)
+  try { $('nameInput').value = localStorage.getItem(NAME_KEY) || ''; } catch { /* ohne Speicher */ }
+
+  // Druck: Skizze in der Breite der Seite, Lösungsweg fertig gebaut; danach wie vorher
+  window.addEventListener('beforeprint', () => {
+    printing = true;
+    if (solutionDirty) renderSolution();
+    $('figure').__html = null;
+    drawFigure();
+    const name = $('nameInput').value.trim();
+    $('printTitle').textContent = (state.model.title || '').trim() || `${L('Eigene Aufgabe', 'Your task')} (${modeName(state.model.mode)})`;
+    $('printName').textContent = name;
+    $('printName').classList.toggle('blank', !name);
+    $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  });
+  window.addEventListener('afterprint', () => {
+    printing = false;
+    $('figure').__html = null;
+    drawFigure();
+  });
+
+  // Link in derselben Seite geöffnet
+  window.addEventListener('hashchange', () => {
+    const hash = location.hash.replace(/^#/, '');
+    if (!hash.startsWith('m=')) return;
+    try {
+      loadModel(decodeLink(hash.slice(2)).model, { touched: MODE_FIELDS });
+    } catch {
+      window.history.replaceState(null, '', location.pathname + location.search);
+      toast(L('Der Link enthält keine gültige Aufgabe.', 'The link does not contain a valid task.'));
+    }
+  });
+
+  initSelfCheck({
+    getModel: () => state.model,
+    getResult: () => state.last && state.last.ep,
+    getExtra: () => ({ sheetPile: state.last && state.last.sheet, wall: state.last && state.last.wall }),
+    getDecimals: () => state.model.view.decimals,
+    // Verdecken ein/aus: Ergebniskopf und Skizze neu (ohne bzw. mit Ergebnis)
+    onCover: () => {
+      $('figure').__html = null;
+      if (state.last) {
+        renderResultHead();
+        drawFigure();
+      }
+    },
+  });
+  updateSelfCheck(true);
+}
+
+// Nur auf der Seite der App starten (tests.html lädt dieses Modul für js/tests-ui.js, ohne die Oberfläche)
+if (typeof document !== 'undefined' && typeof window !== 'undefined') {
+  const start = () => { if (document.getElementById('inputs') && document.getElementById('figure')) init(); };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+}

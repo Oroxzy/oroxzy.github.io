@@ -1,0 +1,566 @@
+// Tests der Oberfläche von Grundbauer Web ohne Browser (node tools/run-web-tests.mjs und tests.html): Link #m=,
+// Datei .json, Unsinn im Link und in der Datei, Beispiele, Moduswechsel-Vorgaben, Rückgängig-Stapel, Ergebnis-HTML,
+// Eigene Lösung prüfen und alle Texte der Oberfläche in Deutsch und Englisch (deutsche Reste im Englischen sind Fehler).
+import {
+  UI_TEXTS, uiTextTable, encodeLink, decodeLink, parseModelFile, modelFileText, fileKind, fileBaseName, HistoryStack,
+  snapshotText, reviveSnapshot, agoText, exampleMenu, exampleModel, exampleTitle, contentKey, getPath, setPath,
+  modeAssumptions, modeDeviations, switchMode, applyModeDefaults, modeNoticeHtml, modeDescription, modeName, fieldText,
+  sheetCaseLocal, sheetCaseText, situationKey, situationLabel, compute, resultMessages, issueEntries, cardOfField, statusOf, sheetField,
+  earthHtml, sheetHtml, wallHtml, ratioHtml, fallbackFigure, countsText, layerColorIndex, LAYER_COLORS, fx,
+  clampSplit, splitAt, stepSplit, splitColumns, stickyTop, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT,
+  STORAGE_KEY, RECENT_KEY, NAME_KEY, THEME_KEY, WIDE_KEY, SPLIT_KEY, MODE_FIELDS,
+} from './app.js';
+import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
+import { EXAMPLES } from './examples.js';
+import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey } from './model.js';
+import { setLanguage, lang, LANGUAGE_KEY } from './i18n.js';
+
+const check = (ok, text) => ({ ok: Boolean(ok), text });
+const near = (a, b, tol = 1e-9) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
+const plainText = (html) => String(html).replace(/<[^>]+>/g, ' ').replace(/&[a-z]+;|&#\d+;/g, ' ').replace(/\s+/g, ' ');
+const b64 = (text) => {
+  let binary = '';
+  new TextEncoder().encode(text).forEach((b) => { binary += String.fromCharCode(b); });
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+};
+const throws = (fn) => {
+  try {
+    fn();
+    return '';
+  } catch (error) {
+    return String(error && error.message) || 'error';
+  }
+};
+
+// deutsche Wörter, die in der englischen Ausgabe nicht vorkommen dürfen (Umlaute oder typische Wörter)
+const GERMAN = /[äöüÄÖÜß]|(?<![\p{L}])(?:der|das|und|nicht|ist|mit|oder|für|von|vom|zum|zur|ein|eine|einen|wird|sind|bis|bei|auf|aus|Schicht|Schichten|Sohle|Erddruck|Ruhedruck|Erdwiderstand|Spundwand|Stützmauer|Gelände|Tiefe|oben|unten|links|rechts|aktiv|passiv|Beiwert|Beiwerte|Wasserdruck|Grundwasser|Lösung|Werte|Wert|Eingabe|Eingaben|Aufgabe|Beispiel|Kippen|Gleiten|Sohldruck|Setzung|Vorgabe|Vorgaben|gesetzt|vorher|über|unter|kein|keine|keines|noch|bitte|siehe|zuerst|Länge|Wandlänge|Einbindetiefe|Kohäsion|Mindesterddruck|fortgesetzt|Seite|erfüllt|stimmt|fast|daneben|gestern|vor|Tagen|gerade|eben|verankert|unverankert|Fall|Fehler|folgt|Skizze|Stahl|Beton|glatt|GWS)(?![\p{L}])/u;
+const germanIn = (text) => {
+  const found = new Set();
+  const re = new RegExp(GERMAN.source, 'gu');
+  for (const m of String(text).matchAll(re)) found.add(m[0]);
+  return [...found];
+};
+
+// ---------- Musterergebnisse nach dem Schema EP (docs/web/ARCHITEKTUR.md), damit die Tabellen ohne Rechenkern prüfbar sind
+
+const part = (o = {}) => ({
+  layerId: 0, nr: 1, piece: 0, top: 0, bottom: 2, h: 2, continued: false, gamma: 20, gammaEff: 20, wet: false, phi: 30, c: 0,
+  alpha: 0, beta: 0, deltaRatio: 2 / 3, delta: 20, K: 0.279, Kexact: 0.27941, Kmin: null, sv: 10, eTop: 2.79, eBottom: 13.95,
+  rect: 5.58, tri: 11.16, Egross: 16.74, sigmaC: 0, Ec: 0, net: null, min: null, governs: 'gross', E: 16.74, zRel: 1.222, z: 1.222,
+  pTop: 2.79, pBottom: 13.95, ...o,
+});
+
+function mockEp() {
+  const active = {
+    kind: 'active', E: 61.42, Egross: 70, Ec: 8.58, z: 3.111, phiMean: 28.5,
+    parts: [
+      part(),
+      part({ layerId: 1, nr: 2, piece: 1, top: 2, bottom: 3.5, h: 1.5, c: 8, governs: 'net', net: { top: -1.2, bottom: 6.4, E: 4.1, zRel: 1.1, tension: true, t0: 0.42 }, E: 4.1, z: 3.1, pTop: -1.2, pBottom: 6.4 }),
+      part({ layerId: 1, nr: 2, piece: 2, top: 3.5, bottom: 7, h: 3.5, wet: true, continued: true, c: 8, Kmin: 0.202, governs: 'min', min: { top: 12, bottom: 20, E: 40.58, zRel: 1.85 }, E: 40.58, z: 5.4, pTop: 12, pBottom: 20 }),
+    ],
+  };
+  const passive = { kind: 'passive', E: 123.456, Egross: 123.456, Ec: 0, z: 6.333, phiMean: 30, parts: [part({ layerId: 2, nr: 1, top: 5, bottom: 7, K: 4.0, eTop: 0, eBottom: 160, E: 123.456, z: 6.333, pTop: 0, pBottom: 160 })] };
+  const water = { gws: 3.5, hw: 1.5, parts: [{ top: 3.5, bottom: 5, eTop: 0, eBottom: 15, E: 11.25, zRel: 1, z: 4.5 }, { top: 5, bottom: 7, eTop: 15, eBottom: 15, E: 30, zRel: 1, z: 6 }], E: 41.25, z: 5.59 };
+  return {
+    ok: true, errors: [], warnings: [], issues: [], mode: 'earth', H: 5, T: 2, gws: 3.5, bottomActive: 7, bottomPassive: 7,
+    active, passive, atRest: null, water,
+    polygon: {
+      active: { Eh: 61.42, phiMean: 28.5, deltaRatio: 2 / 3, delta: 19, alpha: 0, theta: 19, Ev: 21.15, E: 64.96, withWater: true, Ehw: 102.67, Ewater: 41.25 },
+      passive: { Eh: 123.456, phiMean: 30, deltaRatio: -1 / 3, delta: -10, alpha: 0, theta: -10, Ev: -21.77, E: 125.36, withWater: false, Ehw: 123.456, Ewater: 0 },
+      atRest: null,
+    },
+    ratio: { Eph: 123.456, Eah: 61.42, value: 2.01, required: 1.35, ok: true },
+  };
+}
+
+function mockSheet() {
+  return {
+    ok: true, errors: [], warnings: [], case: 3, phi: 30, gamma: 19, Hfict: 4.026, need: ['alpha', 'beta'], coef: { alpha: 1.95, beta: 0.82, delta: null },
+    L: 7.65, Treq: 3.65, M: 169.4, A: NaN, W: { S240: 1059, S270: 941, S355: 706 },
+    profiles: [{ series: 'Serie A', steel: 'S240', name: 'A 12', W: 1200, unit: 'cm³/m' }, { series: 'Serie A', steel: 'S355', name: 'A 8', W: 800, unit: 'cm³/m' }],
+    hydraulic: { needed: true, hw: 2, Gp: 32, F: 1.6, Fmin: 1.78, ok: false, treq: 3.9, layers: [] }, Tgov: 3.9, length: 7.9,
+  };
+}
+
+// index.html lesen (Node: Datei, Browser: fetch) – für die Prüfung der data-l10n-Schlüssel
+async function readIndexHtml() {
+  try {
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFileSync } = await import('node:fs');
+      return readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    }
+    const response = await fetch(new URL('../index.html', import.meta.url));
+    return response.ok ? await response.text() : '';
+  } catch {
+    return '';
+  }
+}
+
+async function tryImport(path) {
+  try {
+    return await import(path);
+  } catch {
+    return null;
+  }
+}
+
+async function textGroup() {
+  const checks = [];
+  const table = uiTextTable();
+  const keys = Object.keys(table);
+  const same = new Set(['Name', 'System', 'Link', 'normal']);
+  const bad = keys.filter((key) => {
+    const [de, en] = table[key];
+    return !String(de || '').trim() || !String(en || '').trim() || (de === en && !same.has(de));
+  });
+  checks.push(check(!bad.length && keys.length > 80, `${keys.length} Texte der Oberfläche mit deutscher und englischer Fassung${bad.length ? ` – fehlt: ${bad.join(', ')}` : ''}`));
+  const leftovers = keys.map((key) => [key, germanIn(table[key][1])]).filter(([, words]) => words.length);
+  checks.push(check(!leftovers.length, `UI_TEXTS: keine deutschen Reste im Englischen${leftovers.length ? ` – ${leftovers.map(([k, w]) => `${k}: ${w.join(', ')}`).join('; ')}` : ''}`));
+  const sharp = keys.filter((key) => /ß/.test(table[key][0]));
+  checks.push(check(!sharp.length, `UI_TEXTS: Schweizer Schreibweise ohne ß${sharp.length ? ` – ${sharp.join(', ')}` : ''}`));
+  const html = await readIndexHtml();
+  if (html) {
+    const used = new Set([...html.matchAll(/data-l10n(?:-title|-aria|-placeholder)?="([^"]+)"/g)].map((m) => m[1]));
+    const missing = [...used].filter((key) => !table[key]);
+    checks.push(check(used.size > 60 && !missing.length, `index.html: alle ${used.size} data-l10n-Schlüssel stehen in UI_TEXTS${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`));
+    const unused = keys.filter((key) => !used.has(key) && !['pageTitle', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplitReset', 'epTitle'].includes(key));
+    checks.push(check(!unused.length, `UI_TEXTS: kein Text ohne Platz in index.html${unused.length ? ` – ${unused.join(', ')}` : ''}`));
+    checks.push(check(html.includes('"grundbauer-web-theme"') || html.includes("'grundbauer-web-theme'"), 'index.html setzt das Farbschema aus grundbauer-web-theme vor dem ersten Zeichnen'));
+    checks.push(check(/location\.hostname === 'oroxzy\.github\.io'/.test(html) && html.includes("register('sw.js')"), 'Service Worker und Statistik nur auf oroxzy.github.io'));
+  }
+  const storageKeys = [STORAGE_KEY, RECENT_KEY, NAME_KEY, THEME_KEY, WIDE_KEY, SPLIT_KEY, LANGUAGE_KEY];
+  checks.push(check(storageKeys.every((key) => key.startsWith('grundbauer-web-')) && new Set(storageKeys).size === storageKeys.length, 'Speicherschlüssel beginnen mit grundbauer-web- und sind verschieden'));
+  return { title: 'Oberfläche: Texte Deutsch und Englisch', checks };
+}
+
+function linkGroup() {
+  const checks = [];
+  const models = EXAMPLES.map((e) => sanitizeModel(clone(e.model)));
+  const roundTrip = models.every((model) => modelKey(decodeLink(encodeLink(model)).model) === modelKey(model));
+  checks.push(check(roundTrip, `Link #m=: alle ${models.length} Beispiele hin und zurück unverändert`));
+  const m = defaultModel();
+  m.title = 'Übung 3 – Stützmauer «Süd» ✓';
+  m.gws = 2.5;
+  m.sheetPile.coefAlpha = 1.95;
+  m.sheetPile.coefFor = 'unverankert|Fall 1|phi 30';
+  const code = encodeLink(m);
+  checks.push(check(/^[A-Za-z0-9_-]+$/.test(code), 'Link ist base64url (nur Buchstaben, Ziffern, - und _)'));
+  const back = decodeLink(code).model;
+  checks.push(check(back.title === m.title && back.gws === 2.5 && back.sheetPile.coefAlpha === 1.95 && back.sheetPile.coefFor === m.sheetPile.coefFor, 'Link behält Titel mit Umlauten und Sonderzeichen, GWS und Beiwerte'));
+  const payload = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(code.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
+  checks.push(check(payload.v === 1 && payload.model && payload.model.H === 7, 'Link-Inhalt ist { v: 1, model }'));
+  checks.push(check(decodeLink(b64(JSON.stringify(m))).model.H === 7, 'Link mit dem blossen Modell (ohne Hülle) wird gelesen'));
+  checks.push(check(throws(() => decodeLink('%%%')) && throws(() => decodeLink(b64('kein json'))), 'Unsinn im Link: Fehler statt Absturz der Seite'));
+  checks.push(check(throws(() => decodeLink(b64('[1,2,3]'))) === 'notModel' && throws(() => decodeLink(b64('{"x":1}'))) === 'notModel' && throws(() => decodeLink(b64('null'))) === 'notModel', 'Link ohne Modell (Liste, fremdes Objekt, null) wird abgelehnt'));
+  const dirty = decodeLink(b64(JSON.stringify({ v: 1, model: { mode: 'hack', H: '<script>', q: -5, layers: [{ h: 'x', side: 7 }, 3, null], view: { decimals: 99 }, wall: 'nein', sheetPile: [] } }))).model;
+  checks.push(check(dirty.mode === 'earth' && dirty.H === 5 && dirty.layers.length === 1 && dirty.layers[0].side === 'active' && dirty.view.decimals === 4 && typeof dirty.wall.hW === 'number' && dirty.sheetPile.soil === 'fine', 'Link mit Unsinn in den Feldern: sanitizeModel liefert ein vollständiges Modell'));
+  checks.push(check(inputIssues(dirty).some((issue) => issue.field === 'q') && inputIssues(dirty).some((issue) => issue.field === 'layer.h'), 'Werte ausserhalb der Grenzen bleiben sichtbar (Eingabeprüfung meldet sie)'));
+  return { title: 'Oberfläche: Link', checks };
+}
+
+async function fileGroup() {
+  const checks = [];
+  const models = EXAMPLES.map((e) => sanitizeModel(clone(e.model)));
+  const ok = models.every((model) => {
+    const read = parseModelFile(modelFileText(model));
+    return read.kind === 'json' && modelKey(read.model) === modelKey(model);
+  });
+  checks.push(check(ok, `Datei .json: alle ${models.length} Beispiele hin und zurück unverändert`));
+  const data = JSON.parse(modelFileText(models[0]));
+  checks.push(check(data.app === 'Grundbauer' && data.v === 1 && data.model.layers.length === 2, 'Datei-Inhalt ist { app: "Grundbauer", v: 1, model }'));
+  checks.push(check(parseModelFile(`﻿${modelFileText(models[1])}\n`).model.gws === 3.5, 'Datei mit BOM und Leerzeile am Ende wird gelesen'));
+  checks.push(check(parseModelFile(JSON.stringify(models[2])).model.T === 2.5, 'Datei mit dem blossen Modell wird gelesen'));
+  checks.push(check(throws(() => parseModelFile('kein json')) === 'notJson' && throws(() => parseModelFile('')) === 'notJson', 'Datei ohne JSON: Fehler notJson'));
+  checks.push(check(throws(() => parseModelFile('[]')) === 'notModel' && throws(() => parseModelFile('{"a":1}')) === 'notModel' && throws(() => parseModelFile('42')) === 'notModel', 'Datei ohne Modell: Fehler notModel'));
+  const desktop = JSON.stringify({ format: 'ErdinatorProject', version: 1 });
+  checks.push(check(throws(() => parseModelFile(desktop)) === 'noErdinator', 'Desktop-Datei ohne js/erdinator-file.js: Fehler noErdinator (klare Meldung statt falschem Modell)'));
+  const fake = { parseErdinatorFile: () => ({ ok: true, model: { ...defaultModel(), H: 9 }, warnings: [{ code: 'x', params: {} }] }) };
+  const read = parseModelFile(desktop, { erdinator: fake });
+  checks.push(check(read.kind === 'erdinator' && read.model.H === 9 && read.warnings.length === 1, 'Desktop-Datei wird über js/erdinator-file.js gelesen (Modell durch sanitizeModel, Hinweise weitergereicht)'));
+  checks.push(check(throws(() => parseModelFile(desktop, { erdinator: { parseErdinatorFile: () => ({ ok: false, model: null, warnings: [] }) } })) === 'erdinator', 'Desktop-Datei, die sich nicht lesen lässt: Fehler erdinator'));
+  const real = await tryImport('./erdinator-file.js');
+  if (real && typeof real.writeErdinatorFile === 'function') {
+    const kept = models.every((model) => {
+      const back = parseModelFile(real.writeErdinatorFile(model), { erdinator: real });
+      return back.kind === 'erdinator' && back.model.mode === model.mode && back.model.H === model.H && back.model.layers.length === model.layers.length;
+    });
+    checks.push(check(kept, `Datei .erdinator (mit Kopfzeilen): alle ${models.length} Beispiele speichern und wieder öffnen – Modus, H und Schichten bleiben`));
+    let detail = null;
+    try {
+      parseModelFile('ERDINATOR-PROJEKT\nFormat-Version: 1\nPayload: JSON\n\n{ kaputt', { erdinator: real });
+    } catch (error) {
+      detail = error.message === 'erdinator' ? error.detail : null;
+    }
+    checks.push(check(!!detail && typeof detail.code === 'string', 'Kaputte .erdinator-Datei: Fehler mit Code für die Meldung'));
+  }
+  checks.push(check(fileKind('a.JSON') === 'json' && fileKind('Übung.erdinator') === 'erdinator' && fileKind('x.txt') === '', 'Dateiart aus der Endung'));
+  checks.push(check(fileBaseName('  Übung 3: Stützmauer/Süd ') === 'Übung_3_Stützmauer_Süd' && fileBaseName('') === 'grundbauer', 'Dateiname aus dem Titel'));
+  return { title: 'Oberfläche: Datei', checks };
+}
+
+async function exampleGroup() {
+  const checks = [];
+  const ids = EXAMPLES.map((e) => e.id);
+  checks.push(check(EXAMPLES.length >= 7 && new Set(ids).size === ids.length, `${EXAMPLES.length} Beispiele mit eindeutiger ID`));
+  checks.push(check(EXAMPLES.every((e) => e.title && e.titleEn && e.title !== e.titleEn && e.groupTitle && e.groupTitleEn), 'Jedes Beispiel hat Titel und Gruppe in beiden Sprachen'));
+  const dirty = EXAMPLES.filter((e) => inputIssues(sanitizeModel(clone(e.model))).length).map((e) => e.id);
+  checks.push(check(!dirty.length, `Beispiele ohne Eingabefehler${dirty.length ? ` – ${dirty.join(', ')}` : ''}`));
+  const changed = EXAMPLES.filter((e) => JSON.stringify(sanitizeModel(clone(e.model))) !== JSON.stringify(e.model)).map((e) => e.id);
+  checks.push(check(!changed.length, `Beispiele sind vollständige Modelle (sanitizeModel ändert nichts)${changed.length ? ` – ${changed.join(', ')}` : ''}`));
+  checks.push(check(modelKey(EXAMPLES[0].model) === modelKey(defaultModel()), 'Erstes Beispiel ist das Startbeispiel der Desktop-App'));
+  for (const mode of MODES) checks.push(check(EXAMPLES.some((e) => e.model.mode === mode), `Beispiel für den Modus ${mode}`));
+  const sheets = EXAMPLES.filter((e) => e.model.mode === 'sheetPile');
+  checks.push(check(sheets.length >= 2 && sheets.some((e) => e.model.sheetPile.anchored) && sheets.some((e) => !e.model.sheetPile.anchored), 'Spundwand unverankert und verankert'));
+  checks.push(check(sheets.every((e) => e.model.sheetPile.coefAlpha === null && e.model.sheetPile.coefBeta === null && e.model.sheetPile.coefDelta === null && e.model.delta === '1/3' && e.model.alpha === 0 && e.model.beta === 0), 'Spundwand-Beispiele: Beiwerte leer (kommen aus der eigenen Unterlage), δ/φ = 1/3, α = β = 0'));
+  checks.push(check(sheets.every((e) => e.model.layers.length === 1 && e.model.layers[0].c === 0), 'Spundwand-Beispiele: ein gleichmässiger Boden ohne Kohäsion'));
+  checks.push(check(EXAMPLES.some((e) => e.model.gws !== null && e.model.layers.some((l) => l.c > 0)), 'Beispiel mit Kohäsion und Grundwasser'));
+  checks.push(check(EXAMPLES.some((e) => e.model.mode === 'earth' && e.model.T > 0 && e.model.layers.some((l) => l.side === 'passive')), 'Beispiel mit passiver Seite'));
+  const menu = exampleMenu(EXAMPLES);
+  checks.push(check(menu.length === 3 && menu.reduce((sum, g) => sum + g.items.length, 0) === EXAMPLES.length, 'Beispielmenü in drei Gruppen (Erddruck, Spundwand, Stützmauer)'));
+  setLanguage('en', { store: false });
+  const en = exampleModel(EXAMPLES[1]).title;
+  setLanguage('de', { store: false });
+  const de = exampleModel(EXAMPLES[1]).title;
+  checks.push(check(en === EXAMPLES[1].titleEn && de === EXAMPLES[1].title && exampleTitle(EXAMPLES[0]) === EXAMPLES[0].title, 'Beispieltitel in der Sprache der Oberfläche'));
+  const a = exampleModel(EXAMPLES[0]);
+  const b = clone(a);
+  b.title = 'anders';
+  checks.push(check(contentKey(a) === contentKey(b) && contentKey(a) !== contentKey(exampleModel(EXAMPLES[1])), '„Unverändertes Beispiel“ hängt nicht am Titel'));
+  const figures = EXAMPLES.map((e) => fallbackFigure(sanitizeModel(clone(e.model))));
+  checks.push(check(figures.every((svg) => svg.startsWith('<svg') && svg.endsWith('</svg>') && !/NaN|undefined|Infinity/.test(svg)), 'Vorläufige Skizze für alle Beispiele ohne NaN/undefined'));
+  const broken = defaultModel();
+  broken.H = NaN;
+  broken.layers[0].h = NaN;
+  broken.gws = 3;
+  checks.push(check(!/NaN|undefined|Infinity/.test(fallbackFigure(broken)) && !/NaN/.test(fallbackFigure(emptyModel())), 'Vorläufige Skizze hält ungültige und fehlende Eingaben aus'));
+
+  // mit Rechenkern: jedes Beispiel ergibt einen Erddruck
+  const earth = await tryImport('./earth-pressure.js');
+  if (earth && typeof earth.computeEarthPressure === 'function') {
+    const modules = { earth, sheet: await tryImport('./sheet-pile.js'), wall: await tryImport('./retaining-wall.js') };
+    if (!modules.sheet || typeof modules.sheet.computeSheetPile !== 'function') modules.sheet = null;
+    if (!modules.wall || typeof modules.wall.computeWall !== 'function') modules.wall = null;
+    const failed = [];
+    for (const e of EXAMPLES) {
+      const result = compute(sanitizeModel(clone(e.model)), modules);
+      if (!result.ep || !result.ep.ok || result.crashed.length) failed.push(`${e.id}${result.ep ? `: ${resultMessages(result).errors.join(' | ')}` : ''}`);
+    }
+    checks.push(check(!failed.length, `Erddruck: alle Beispiele rechnen ohne Fehler (ep.ok)${failed.length ? ` – ${failed.join('; ')}` : ''}`));
+    const html = EXAMPLES.map((e) => earthHtml(compute(sanitizeModel(clone(e.model)), modules).ep, { decimals: 2 }));
+    checks.push(check(html.every((text) => text.includes('<table') && !/NaN|undefined/.test(text)), 'Erddruck-Tabelle für alle Beispiele ohne NaN/undefined'));
+    if (modules.wall) {
+      const wallExample = EXAMPLES.find((e) => e.model.mode === 'wall');
+      const result = compute(sanitizeModel(clone(wallExample.model)), modules);
+      checks.push(check(result.wall && result.wall.ok && !result.crashed.length, `Stützmauer-Beispiel rechnet ohne Fehler${result.wall && !result.wall.ok ? ` – ${resultMessages(result).errors.join(' | ')}` : ''}`));
+    }
+    if (modules.sheet) {
+      const crashed = EXAMPLES.filter((e) => e.model.mode === 'sheetPile').filter((e) => {
+        const result = compute(sanitizeModel(clone(e.model)), modules);
+        return result.crashed.length || !result.sheet;
+      }).map((e) => e.id);
+      checks.push(check(!crashed.length, `Spundwand-Beispiele: Rechnung ohne Absturz, auch ohne Beiwerte${crashed.length ? ` – ${crashed.join(', ')}` : ''}`));
+    }
+  }
+  return { title: 'Oberfläche: Beispiele', checks };
+}
+
+function modeGroup() {
+  const checks = [];
+  const start = defaultModel(); // δ/φ = 2/3, β = 10
+  const fresh = switchMode(start, 'sheetPile', []);
+  checks.push(check(fresh.model.mode === 'sheetPile' && fresh.model.delta === '1/3' && fresh.model.beta === 0 && fresh.model.alpha === 0, 'Wechsel zu Spundwand: Vorgaben δ/φ = 1/3, α = β = 0 (wie Desktop), wenn der Nutzer sie nicht selbst gesetzt hat'));
+  checks.push(check(fresh.applied.length === 2 && fresh.applied.some((a) => a.path === 'delta' && a.from === '2/3' && a.to === '1/3') && fresh.applied.some((a) => a.path === 'beta' && a.from === 10 && a.to === 0) && !fresh.kept.length, 'Der Wechsel meldet, was gesetzt wurde (mit altem Wert)'));
+  checks.push(check(start.mode === 'earth' && start.delta === '2/3' && start.beta === 10, 'Das Ausgangsmodell bleibt unverändert (neues Modell)'));
+  const own = switchMode(start, 'sheetPile', ['beta', 'delta']);
+  checks.push(check(own.model.beta === 10 && own.model.delta === '2/3' && own.applied.length === 0 && own.kept.length === 2, 'Selbst gesetzte Werte werden nicht überschrieben'));
+  checks.push(check(modeDeviations(own.model).length === 2 && modeDeviations(fresh.model).length === 0, 'Abweichungen von den Vorgaben werden erkannt'));
+  const mixed = switchMode(start, 'sheetPile', ['beta']);
+  checks.push(check(mixed.model.beta === 10 && mixed.model.delta === '1/3' && mixed.applied.length === 1 && mixed.kept.length === 1, 'Gemischt: eigenes β bleibt, δ/φ wird gesetzt'));
+  const applied = applyModeDefaults(own.model);
+  checks.push(check(applied.model.beta === 0 && applied.model.delta === '1/3' && applied.applied.length === 2 && own.model.beta === 10, '„Vorgaben übernehmen“ setzt alle Vorgaben'));
+  const rest = switchMode(start, 'atRest', []);
+  checks.push(check(rest.model.mode === 'atRest' && rest.model.beta === 10 && rest.model.T === start.T && rest.applied.length === 0, 'Wechsel zu Ruhedruck überschreibt nichts (α, β, δ und passive Seite wirken dort nur nicht)'));
+  const back = switchMode(fresh.model, 'earth', []);
+  checks.push(check(back.model.mode === 'earth' && back.model.delta === '1/3' && back.applied.length === 0, 'Zurück zu Erddruck: nichts wird still zurückgestellt'));
+  checks.push(check(switchMode(start, 'unsinn', []).model.mode === 'earth' && modeAssumptions('wall').length === 0 && modeAssumptions('earth').length === 0, 'Unbekannter Modus → Erddruck; Erddruck und Stützmauer ohne Vorgaben'));
+  checks.push(check(JSON.stringify(switchMode(start, 'wall', []).model.layers) === JSON.stringify(start.layers), 'Der Wechsel lässt Schichten und übrige Eingaben stehen'));
+  const notice = modeNoticeHtml(fresh.model, { applied: fresh.applied });
+  checks.push(check(notice.includes('δ/φ = 1/3') && notice.includes('vorher 2/3') && notice.includes('vorher 10°') && !notice.includes('data-action'), 'Hinweis nach dem Wechsel nennt die gesetzten Vorgaben und die alten Werte'));
+  const warn = modeNoticeHtml(own.model, null);
+  checks.push(check(warn.includes('data-action="mode-defaults"') && warn.includes('β = 10°') && warn.includes('is-warn'), 'Hinweis bei Abweichung mit Knopf „Vorgaben übernehmen“'));
+  const edited = clone(fresh.model);
+  edited.beta = 5;
+  const later = modeNoticeHtml(edited, { applied: fresh.applied });
+  checks.push(check(!later.includes('vorher 10°') && later.includes('β = 5°'), 'Nach eigener Änderung verschwindet „gesetzt“ für dieses Feld, die Abweichung wird gezeigt'));
+  checks.push(check(MODES.every((mode) => modeDescription(mode).length > 30 && modeName(mode)), 'Jeder Modus hat Name und Beschreibung'));
+  checks.push(check(fieldText('delta', '1/3') === 'δ/φ = 1/3' && fieldText('alpha', -10) === 'α = −10°', 'Feldtexte mit echtem Minus'));
+  checks.push(check(MODE_FIELDS.every((path) => modeAssumptions('sheetPile').some((a) => a.path === path)), 'Alle Vorgabefelder sind bekannt'));
+  return { title: 'Oberfläche: Moduswechsel', checks };
+}
+
+function sheetSituationGroup() {
+  const checks = [];
+  checks.push(check(sheetCaseLocal(6, 3, null) === 1 && sheetCaseLocal(6, 3, 9.5) === 1 && sheetCaseLocal(6, 3, 9) === 2 && sheetCaseLocal(6, 3, 6) === 2 && sheetCaseLocal(6, 3, 5.9) === 3 && sheetCaseLocal(6, 3, 3) === 3 && sheetCaseLocal(6, 3, 2.9) === 4 && sheetCaseLocal(6, 3, 0) === 4, 'Grundwasserfall 1–4 wie Desktop (Grenzen H + T, H, H/2)'));
+  const m = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'spundwand-anker').model));
+  const key = situationKey(m, null);
+  checks.push(check(key === 'verankert|Fall 3|phi 32.5', `Schlüssel der Situation ohne Rechenkern: ${key}`));
+  checks.push(check(situationKey(m, { coefSituationKey: () => 'unverankert|Fall 1|phi 30' }) === 'unverankert|Fall 1|phi 30' && situationKey(m, { coefSituationKey: () => { throw new Error('x'); } }) === key, 'Mit js/sheet-pile.js gilt dessen Schlüssel; stürzt er ab, der eigene'));
+  checks.push(check(situationLabel('unverankert|Fall 3|phi 30') === 'unverankert, Fall 3, φ = 30°' && situationLabel(key) === 'einfach verankert, Fall 3, φ = 32.5°', 'Situation lesbar: „unverankert, Fall 3, φ = 30°“'));
+  setLanguage('en', { store: false });
+  const en = [situationLabel('unverankert|Fall 3|phi 30'), situationLabel(key), ...[1, 2, 3, 4].map(sheetCaseText)];
+  setLanguage('de', { store: false });
+  checks.push(check(en[0] === 'cantilever (no anchor), case 3, φ = 30°' && !germanIn(en.join(' ')).length, `Situation englisch ohne deutsche Reste${germanIn(en.join(' ')).length ? ` – ${germanIn(en.join(' ')).join(', ')}` : ''}`));
+  checks.push(check(new Set([1, 2, 3, 4].map(sheetCaseText)).size === 4, 'Jeder Fall hat eine eigene Erklärung'));
+  return { title: 'Oberfläche: Spundwand-Beiwerte', checks };
+}
+
+function historyGroup() {
+  const checks = [];
+  const stack = new HistoryStack();
+  stack.record('a', null, 0);
+  checks.push(check(!stack.canUndo && !stack.canRedo, 'Erster Stand ist kein Schritt'));
+  stack.record('b', 'H:', 10000);
+  stack.record('c', 'H:', 11000);
+  checks.push(check(stack.undoList.length === 1, 'Tippen im selben Feld innert 4 s ist ein Schritt'));
+  stack.record('d', 'q:', 12000);
+  checks.push(check(stack.undoList.length === 2 && stack.undo() === 'c' && stack.undo() === 'a' && stack.undo() === null, 'Anderes Feld ist ein neuer Schritt; Rückgängig in der richtigen Reihenfolge'));
+  checks.push(check(stack.redo() === 'c' && stack.redo() === 'd' && stack.redo() === null, 'Wiederholen'));
+  stack.undo();
+  stack.record('e', null, 99000);
+  checks.push(check(!stack.canRedo && stack.current === 'e', 'Neue Änderung verwirft „Wiederholen“'));
+  stack.record('e', null, 99500);
+  checks.push(check(stack.undoList.length === 2, 'Gleicher Stand ist kein Schritt'));
+  stack.boundary();
+  stack.record('f', 'H:', 99600);
+  checks.push(check(stack.undoList.length === 3, 'Nach einer Schrittgrenze entsteht ein eigener Schritt'));
+  const small = new HistoryStack({ limit: 3 });
+  for (let i = 0; i < 10; i++) small.record(`s${i}`, null, i * 1000);
+  checks.push(check(small.undoList.length === 3, 'Höchstens „limit“ Schritte'));
+  const m = defaultModel();
+  m.H = NaN;
+  m.layers[0].phi = NaN;
+  m.gws = null;
+  const revived = reviveSnapshot(snapshotText({ model: m, exampleId: 'start', touched: ['beta'] }));
+  checks.push(check(Number.isNaN(revived.model.H) && Number.isNaN(revived.model.layers[0].phi) && revived.model.gws === null && revived.exampleId === 'start' && revived.touched[0] === 'beta', 'Schnappschuss behält ungültige Zahlen (NaN) und „kein Grundwasser“ (null)'));
+  checks.push(check(inputIssues(revived.model).some((issue) => issue.field === 'H'), 'Ungültige Zahl bleibt nach Rückgängig als Eingabefehler sichtbar'));
+  const now = 1e12;
+  checks.push(check(agoText(now - 20000, now) === 'gerade eben' && agoText(now - 5 * 60000, now) === 'vor 5 min' && agoText(now - 3 * 3600000, now) === 'vor 3 h' && agoText(now - 26 * 3600000, now) === 'gestern' && agoText(now - 4 * 86400000, now) === 'vor 4 Tagen', '„Zuletzt“: Zeitangaben'));
+  const o = {};
+  setPath(o, 'a.b.c', 5);
+  checks.push(check(getPath(o, 'a.b.c') === 5 && getPath(o, 'x.y') === undefined && getPath(defaultModel(), 'sheetPile.sigma.S355') === 240, 'Feldpfade lesen und setzen'));
+  return { title: 'Oberfläche: Rückgängig, Zuletzt', checks };
+}
+
+function resultGroup() {
+  const checks = [];
+  const ep = mockEp();
+  const html = earthHtml(ep, { decimals: 2, colorOf: (id) => id + 1 });
+  const text = plainText(html);
+  checks.push(check((html.match(/<table/g) || []).length === 4, 'Erddruck: Tabellen für aktiv, passiv, Wasser und Kräfteparallelogramm'));
+  checks.push(check(html.includes('K<sub>ah</sub>') && html.includes('K<sub>ph</sub>') && text.includes('0.279') && text.includes('4.000'), 'Beiwerte K_ah und K_ph mit drei Stellen'));
+  checks.push(check(text.includes('0.00 – 2.00') && text.includes('3.50 – 7.00') && text.includes('16.74') && text.includes('1.22'), 'Je Teilschicht Tiefe von–bis, E und Angriff'));
+  checks.push(check(text.includes('0.202') && text.includes('Mindesterddruck') && text.includes('mit Kohäsion') && text.includes('t₀ = 0.42 m') && text.includes('unter GWS') && text.includes('über GWS') && text.includes('fortgesetzt'), 'Kennzeichen: über/unter GWS, fortgesetzt, mit Kohäsion (t₀), Mindesterddruck (mit K bei φ = 40°)'));
+  checks.push(check(text.includes('−1.20'), 'Negative Ordinate (Zug bei Kohäsion) mit echtem Minus'));
+  checks.push(check(text.includes('61.42') && text.includes('123.46') && text.includes('41.25'), 'Summen E_ah, E_ph und W'));
+  checks.push(check(html.includes('E<sub>a</sub> = 64.96') && html.includes('E<sub>av</sub> = 21.15') && text.includes('102.67'), 'Kräfteparallelogramm mit E_a, E_av und dem Anteil mit Wasser'));
+  checks.push(check(html.includes('gb-verdict is-ok') && text.includes('2.01 ≥ 1.35 ✓'), 'E_ph / E_ah erfüllt: grün mit ✓'));
+  const badRatio = ratioHtml({ Eph: 50, Eah: 61.42, value: 0.81, required: 1.35, ok: false });
+  checks.push(check(badRatio.includes('is-bad') && plainText(badRatio).includes('✗') && badRatio.includes('&lt; 1.35'), 'E_ph / E_ah nicht erfüllt: rot mit ✗'));
+  checks.push(check(html.includes('var(--gb-layer-1)') && html.includes('var(--gb-layer-2)'), 'Farbkennung der Schichten in der Tabelle'));
+  checks.push(check(earthHtml(ep, { decimals: 0 }).includes('<td>61</td>') && earthHtml(ep, { decimals: 3 }).includes('61.420'), 'Dezimalstellen wie eingestellt'));
+  checks.push(check(earthHtml(null, { available: false }).includes('gb-empty') && earthHtml({ ok: false }).includes('gb-empty') && earthHtml(null).includes('gb-empty'), 'Ohne Rechenkern oder ohne Ergebnis: Platzhalter statt leerer Karte'));
+  const rest = { ...ep, mode: 'atRest', active: null, passive: null, water: null, ratio: null, polygon: { active: null, passive: null, atRest: null }, atRest: { kind: 'atRest', E: 33.3, z: 2, parts: [part({ K: 0.5 })] } };
+  checks.push(check(earthHtml(rest).includes('K<sub>0</sub>') && (earthHtml(rest).match(/<table/g) || []).length === 1, 'Ruhedruck: eine Tabelle mit K_0'));
+  checks.push(check(!/NaN|undefined/.test(html) && fx(NaN) === '–' && fx(-0.001, 2) === '0.00' && fx(-1.5, 1) === '−1.5', 'Zahlen: „–“ statt NaN, kein „−0.00“'));
+
+  const sheet = sheetHtml(mockSheet(), { decimals: 2 });
+  const sheetText = plainText(sheet);
+  checks.push(check(sheetText.includes('7.65') && sheetText.includes('169.40') && sheetText.includes('1059') && sheetText.includes('A 12') && !sheetText.includes('Ankerkraft'), 'Spundwand: Länge, Moment, W_erf je Stahlsorte, Profilvorschlag; ohne Anker keine Ankerkraft'));
+  checks.push(check(sheet.includes('is-bad') && sheetText.includes('F = 1.60') && sheetText.includes('1.78') && sheetText.includes('3.90'), 'Hydraulischer Grundbruch nicht erfüllt: rot, mit erforderlicher Tiefe'));
+  const noHyd = sheetHtml({ ...mockSheet(), hydraulic: { needed: false } });
+  checks.push(check(plainText(noHyd).includes('Kein Nachweis nötig'), 'Hydraulischer Grundbruch nicht nötig: Hinweis'));
+  checks.push(check(sheetHtml(null, { available: false }).includes('gb-empty') && sheetHtml(null).includes('gb-empty') && sheetHtml({ ok: false, errors: [] }).includes('gb-empty'), 'Spundwand ohne Rechenkern oder Ergebnis: Platzhalter'));
+  const wall = wallHtml({ ok: true, tipping: { ok: true, S: 1.85, required: 1, stabRaw: 300, driveNetRaw: 120 }, sliding: { ok: false, F: 0.82, required: 1, N: 200 }, soilPressure: { N: 210, e: 0.31, kern: 0.5, sigmaMax: 96.5, sigmaMin: 12, valid: true, inCore: true, maxAt: 'left' }, settlement: null, moments: { rows: [{ kind: 'concrete', F: 80, lever: 1.2, M: 96, use: 'stab' }, { kind: 'pressure', side: 'active', type: 'tri', nr: 1, piece: 0, F: 40, lever: -1.5, M: -60, use: 'drive' }] } });
+  checks.push(check(wall.includes('is-ok') && wall.includes('is-bad') && plainText(wall).includes('= 1.85 ≥ 1.00') && plainText(wall).includes('= 0.82 ') && plainText(wall).includes('96.50') && plainText(wall).includes('treibend'), 'Stützmauer: Kippen und Gleiten mit ✓/✗, Sohldruck und Momententabelle'));
+  checks.push(check(wallHtml(null, { available: false }).includes('gb-empty'), 'Stützmauer ohne Rechenkern: Platzhalter'));
+  return { title: 'Oberfläche: Ergebnisse', checks };
+}
+
+function statusGroup() {
+  const checks = [];
+  const all = { earth: true, sheet: true, wall: true };
+  const m = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'passiv').model));
+  const ep = mockEp();
+  const ok = statusOf(m, { ep, sheet: null, wall: null, crashed: [] }, all);
+  checks.push(check(ok.level === 'ok' && ok.html.includes('E<sub>ah</sub> = 61.42 kN/m') && ok.html.includes('2.01 ≥ 1.35'), 'Ergebniskopf grün mit E_ah, E_ph und Verhältnis'));
+  const low = statusOf(m, { ep: { ...ep, ratio: { ...ep.ratio, value: 1.1, ok: false } }, crashed: [] }, all);
+  checks.push(check(low.level === 'bad' && low.html.includes('1.10 &lt; 1.35') === false && low.html.includes('1.10 < 1.35'), 'Verhältnis nicht erfüllt: rot'));
+  const warned = statusOf(m, { ep: { ...ep, warnings: [{ code: 'irgendwas', params: {} }] }, crashed: [] }, all);
+  checks.push(check(warned.level === 'warn', 'Warnung des Rechenkerns: orange'));
+  const failed = statusOf(m, { ep: { ok: false, errors: [{ code: 'fehlerCode', params: {} }], warnings: [] }, crashed: [] }, all);
+  checks.push(check(failed.level === 'bad' && failed.html.includes('fehlerCode'), 'Fehler des Rechenkerns: rot mit Meldung (unbekannter Code bleibt sichtbar)'));
+  checks.push(check(statusOf(m, { ep: null, crashed: [] }, { earth: false }).level === 'hint', 'Ohne Rechenkern: Hinweis statt Fehler'));
+  const empty = emptyModel();
+  checks.push(check(statusOf(empty, { ep: null, crashed: [] }, all).level === 'hint', 'Neue Aufgabe ohne Schicht: Hinweis, kein Fehler'));
+  const broken = clone(m);
+  broken.H = NaN;
+  broken.layers[0].phi = 95;
+  const st = statusOf(broken, { ep: null, crashed: [] }, all);
+  checks.push(check(st.level === 'bad' && st.html.includes('2 Eingaben'), 'Eingabefehler: rot mit Anzahl'));
+  const sm = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'spundwand-frei').model));
+  checks.push(check(statusOf(sm, { ep, sheet: null, crashed: [] }, { earth: true, sheet: false }).level === 'hint', 'Spundwand ohne Rechenkern: Hinweis'));
+  const sp = statusOf(sm, { ep, sheet: mockSheet(), crashed: [] }, all);
+  checks.push(check(sp.level === 'bad' && sp.html.includes('7.90 m'), 'Spundwand mit nicht erfülltem Grundbruch: rot, Wandlänge im Kopf'));
+  const spOk = statusOf(sm, { ep, sheet: { ...mockSheet(), hydraulic: { needed: false } }, crashed: [] }, all);
+  checks.push(check(spOk.level === 'ok', 'Spundwand ohne Befund: grün'));
+  const spMissing = statusOf(sm, { ep, sheet: { ok: false, errors: [{ code: 'spCoefMissing', params: {} }], warnings: [] }, crashed: [] }, all);
+  checks.push(check(spMissing.level === 'bad', 'Spundwand ohne Beiwerte: rot mit Meldung des Rechenkerns'));
+  const wm = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'stuetzmauer').model));
+  const w = statusOf(wm, { ep, wall: { ok: true, tipping: { ok: true }, sliding: { ok: false } }, crashed: [] }, all);
+  checks.push(check(w.level === 'bad' && w.html.includes('Gleiten'), 'Stützmauer: nicht erfüllter Nachweis rot'));
+  checks.push(check(statusOf(wm, { ep, wall: { ok: true, tipping: { ok: true }, sliding: { ok: true } }, crashed: [] }, all).level === 'ok', 'Stützmauer: alle Nachweise erfüllt grün'));
+  const crashed = resultMessages({ ep: null, sheet: null, wall: null, crashed: ['earth'] });
+  checks.push(check(crashed.errors.length === 1, 'Abgestürzte Rechnung wird gemeldet'));
+  const twice = resultMessages({ ep: { errors: [{ code: 'a' }], warnings: [{ code: 'w' }] }, sheet: { errors: [{ code: 'a' }], warnings: [] }, wall: null, crashed: [] });
+  checks.push(check(twice.errors.length === 1 && twice.warnings.length === 1, 'Gleiche Meldung nur einmal'));
+  const logError = console.error;
+  console.error = () => {}; // der absichtliche Absturz soll die Konsole nicht füllen
+  const thrown = compute(m, { earth: { computeEarthPressure: () => { throw new Error('test'); } } });
+  console.error = logError;
+  // (die Konsole meldet den Absturz, das ist hier gewollt)
+  checks.push(check(thrown.ep === null && thrown.crashed[0] === 'earth', 'Stürzt ein Rechenkern ab, läuft die Seite weiter'));
+  const order = [];
+  compute(sm, { earth: { computeEarthPressure: () => { order.push('e'); return ep; } }, sheet: { computeSheetPile: () => { order.push('s'); return mockSheet(); } }, wall: { computeWall: () => { order.push('w'); return {}; } } });
+  checks.push(check(order.join('') === 'es', 'Spundwand rechnet nur im Modus Spundwand, Stützmauer nur im Modus Stützmauer'));
+  checks.push(check(compute(m, {}).ep === null, 'Ohne Module: kein Ergebnis, kein Absturz'));
+
+  const issues = issueEntries(broken, { ep: { errors: [{ code: 'epX', params: { field: 'beta' } }, { code: 'epY', params: { field: 'layer.c', layerId: broken.layers[1].id } }], warnings: [{ code: 'epW', field: 'T' }] } });
+  checks.push(check(issues.some((i) => i.field === 'H' && i.card === 'general' && i.level === 'error') && issues.some((i) => i.field === 'layer.phi' && i.card === 'layer' && i.text.startsWith('Schicht 1 (aktiv), φ:')), 'Eingabefehler am Feld: H und φ der Schicht, mit Karte und Text'));
+  checks.push(check(issues.some((i) => i.field === 'beta' && i.level === 'error') && issues.some((i) => i.field === 'layer.c' && i.id === broken.layers[1].id) && issues.some((i) => i.field === 'T' && i.level === 'warn' && i.card === 'passive'), 'Fehler und Warnungen der Ergebnisse landen am genannten Feld'));
+  checks.push(check(issueEntries(emptyModel()).length === 1 && issueEntries(emptyModel())[0].level === 'warn', 'Fehlende Schicht ist ein Hinweis, kein roter Fehler'));
+  checks.push(check(cardOfField('wall.bW') === 'wall' && cardOfField('sheetPile.coefAlpha') === 'sheet' && cardOfField('pSole') === 'passive' && cardOfField('layers') === 'layer' && cardOfField('view.decimals') === '', 'Felder gehören zur richtigen Karte'));
+  checks.push(check(countsText(m) === '2 Schichten · 1 passiv · H = 5 m' && layerColorIndex(m, 2) === 3 && layerColorIndex(m, 99) === 1 && LAYER_COLORS === 8, 'Zählung und Farbkennung der Schichten'));
+  return { title: 'Oberfläche: Zustand und Meldungen', checks };
+}
+
+// Spundwand: Meldungen ans richtige Feld, „Einbindetiefe übernehmen“ nur bei Abweichung, E_ph/E_ah nicht bei Kap. 8
+function sheetUiGroup() {
+  const checks = [];
+  checks.push(check(sheetField({ code: 'spValueInvalid', params: { name: 'u' } }) === 'sheetPile.u' && sheetField({ code: 'spValueInvalid', params: { name: 'gammaG' } }) === 'sheetPile.gammaG', 'u und γ_G am eigenen Feld'));
+  checks.push(check(sheetField({ code: 'spValueInvalid', params: { name: 'H' } }) === null, 'H prüft schon inputIssues (nicht doppelt)'));
+  checks.push(check(sheetField({ code: 'spCoefInvalid', params: { name: 'beta' } }) === 'sheetPile.coefBeta' && sheetField({ code: 'spSigmaInvalid', params: { steel: 'S270' } }) === 'sheetPile.sigma.S270' && sheetField({ code: 'spHydFminInvalid', params: {} }) === 'sheetPile.Fmin', 'Beiwert, σ_zul und F_min am eigenen Feld'));
+  const sm = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'spundwand-frei').model));
+  const marked = issueEntries(sm, { sheet: { errors: [{ code: 'spSigmaInvalid', params: { steel: 'S355', value: 0 } }], warnings: [] } });
+  checks.push(check(marked.some((i) => i.field === 'sheetPile.sigma.S355' && i.card === 'sheet' && i.level === 'error'), 'Spundwand-Fehler erscheint in der Spundwand-Karte'));
+  const offer = sheetHtml({ ...mockSheet(), Tgov: 3.901 }, { T: 2.5 });
+  checks.push(check(offer.includes('data-action="sheet-adopt"') && offer.includes('3.91'), 'Abweichende Einbindetiefe: Knopf mit aufgerundetem T_gov'));
+  checks.push(check(!sheetHtml({ ...mockSheet(), Tgov: 3.9 }, { T: 3.9 }).includes('sheet-adopt') && !sheetHtml(mockSheet()).includes('sheet-adopt'), 'T stimmt bzw. unbekannt: kein Knopf'));
+  const ep = mockEp();
+  checks.push(check(!plainText(earthHtml({ ...ep, mode: 'sheetPile' })).includes('/ E') && plainText(earthHtml({ ...ep, mode: 'earth' })).length > 0, 'E_ph/E_ah nicht im Spundwand-Modus'));
+  return { title: 'Oberfläche: Spundwand-Bedienung', checks };
+}
+
+function selfCheckGroup() {
+  const checks = [];
+  checks.push(check(judgeValue(10, 10).state === 'good' && judgeValue(10.02, 10).state === 'good' && judgeValue(10.15, 10).state === 'near' && judgeValue(11, 10).state === 'off' && judgeValue(-10, 10).state === 'flip', 'Bewertung: stimmt, fast, daneben, Vorzeichen'));
+  const ep = mockEp();
+  const m = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'passiv').model));
+  const targets = selfCheckTargets(m, ep);
+  const keys = targets.map((t) => t.key).join(',');
+  checks.push(check(keys === 'aE,az,pE,pz,wE,wz,ratio', `Ziele: E_ah, E_ph, Wasser je mit Angriff, Verhältnis (${keys})`));
+  checks.push(check(selfCheckTargets(m, null).length === 0 && selfCheckTargets(m, { ok: false }).length === 0, 'Ohne Ergebnis keine Felder'));
+  const rest = selfCheckTargets(m, { ok: true, active: null, passive: null, water: null, ratio: null, atRest: { E: 33.3, z: 2 } });
+  checks.push(check(rest.length === 2 && rest[0].label.includes('E<sub>0</sub>'), 'Ruhedruck: E_0 und Angriff'));
+  const result = evaluateEntries(targets, { aE: '61,42', pE: '120', wE: 'abc', az: '' }, { decimals: 2, checked: true });
+  checks.push(check(result.verdicts.aE.state === 'good' && result.verdicts.pE.state === 'bad' && result.verdicts.wE.state === 'bad' && result.verdicts.az.state === '' && result.filled === 2 && result.right === 1, 'Prüfen: Komma als Dezimalzeichen, daneben, keine Zahl, leer'));
+  checks.push(check(evaluateEntries(targets, { aE: '5' }, { checked: false }).verdicts.aE.text === '' && evaluateEntries(targets, {}, { shown: true }).verdicts.aE.solution === '61.42 kN/m', 'Vor dem Prüfen keine Bewertung; „Lösung zeigen“ nennt den Wert'));
+  checks.push(check(summaryText(2, 2).includes('2 von 2') && summaryText(0, 0) === '' && groupTitle('water') === 'Wasserdruck', 'Zusammenfassung'));
+  // Spundwand: nur die Werte nach Kap. 8 (der geschichtete Erddruck spielt dort keine Rolle), A nur verankert
+  const sm = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'spundwand-frei').model));
+  const sheet = { Hfict: 5.2, L: 7.1, Treq: 2.1, M: 120.5, A: 55, W: { S240: 753, S270: 669, S355: 502 }, anchored: false, hydraulic: { needed: true, Gp: 40, F: 2 } };
+  const spKeys = selfCheckTargets(sm, ep, { sheetPile: sheet }).map((t) => t.key).join(',');
+  checks.push(check(spKeys === 'spHf,spL,spT,spM,spW,hydG,hydF', `Spundwand: H′, L, T, M, W_erf, Grundbruch, ohne Anker kein A (${spKeys})`));
+  const spAnchored = selfCheckTargets(sm, ep, { sheetPile: { ...sheet, anchored: true, hydraulic: { needed: false } } }).map((t) => t.key).join(',');
+  checks.push(check(spAnchored === 'spHf,spL,spT,spM,spA,spW', `Spundwand verankert: mit A, Grundbruch nicht nötig (${spAnchored})`));
+  checks.push(check(selfCheckTargets(sm, ep, {}).length === 0 && selfCheckTargets(sm, ep).length === 0, 'Spundwand ohne Ergebnis: keine Felder'));
+  // Stützmauer: Erddruck und die Nachweise; Unendliches (ohne Antrieb) und ungültiger Sohldruck fallen weg
+  const wm = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'stuetzmauer').model));
+  const wall = { tipping: { S: 1.85 }, sliding: { F: 1.42, trivial: false }, soilPressure: { valid: true, e: 0.31, sigmaMax: 96.5 }, settlement: { valid: true, sCm: 1.2 } };
+  const wAll = selfCheckTargets(wm, ep, { wall }).map((t) => t.key);
+  const wKeys = wAll.join(',');
+  checks.push(check(/aE,az,.*mTip,mSlide,mE,mSmax,mSet$/.test(wKeys) && !wAll.includes('ratio') && new Set(wAll).size === wAll.length, `Stützmauer: Erddruck, Kippen, Gleiten, Sohldruck, Setzung, Schlüssel eindeutig (${wKeys})`));
+  const wNone = selfCheckTargets(wm, ep, { wall: { tipping: { S: Infinity }, sliding: { F: 3, trivial: true }, soilPressure: { valid: false, e: 9 }, settlement: null } }).filter((t) => t.key.startsWith('m'));
+  checks.push(check(wNone.length === 0, 'Stützmauer: ohne Antrieb, trivial oder ungültig keine Felder'));
+  checks.push(check(groupTitle('sheet').includes('Spundwand') && groupTitle('hydraulic').includes('Grundbruch') && groupTitle('wall').includes('Kippen'), 'Überschriften für Spundwand, Grundbruch und Stützmauer'));
+  return { title: 'Oberfläche: Eigene Lösung prüfen', checks };
+}
+
+function wideGroup() {
+  const checks = [];
+  checks.push(check(clampSplit('0.1') === SPLIT_MIN && clampSplit(0.9) === SPLIT_MAX && clampSplit('') === null && clampSplit('x') === null && clampSplit(0.4) === 0.4, 'Breitbild: Anteil der Skizze auf 25–75 % begrenzt, leer = Standard'));
+  checks.push(check(near(splitAt(516, 1032), 0.5, 1e-9) && splitAt(0, 1032) === SPLIT_MIN && splitAt(5, 10) === SPLIT_DEFAULT, 'Anteil aus der Lage des Zeigers'));
+  checks.push(check(stepSplit(null, 1) === 0.53 && stepSplit(0.74, 1) === SPLIT_MAX && stepSplit(0.26, -1) === SPLIT_MIN, 'Pfeiltasten in 3-%-Schritten'));
+  checks.push(check(splitColumns(null) === null && splitColumns(0.4).sketch === '40.0fr' && splitColumns(0.4).result === '60.0fr', 'Spalten fürs CSS'));
+  checks.push(check(stickyTop(900, 500, 62) === 74 && stickyTop(600, 700, 62) === -112, 'Stehenbleibende Skizze: Abstand oben'));
+  return { title: 'Oberfläche: Breitbild', checks };
+}
+
+// ganze englische Ausgabe der Oberflächenlogik ohne deutsche Wörter
+function englishGroup() {
+  const checks = [];
+  setLanguage('en', { store: false });
+  let outputs = [];
+  let isEn = false;
+  try {
+    isEn = lang() === 'en';
+    const ep = mockEp();
+    const m = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'passiv').model));
+    const sm = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'spundwand-frei').model));
+    const wm = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'stuetzmauer').model));
+    const all = { earth: true, sheet: true, wall: true };
+    const broken = clone(m);
+    broken.H = NaN;
+    broken.layers[2].gamma = 5;
+    const start = defaultModel();
+    const fresh = switchMode(start, 'sheetPile', []);
+    const own = switchMode(start, 'sheetPile', ['beta', 'delta']);
+    const targets = selfCheckTargets(m, ep);
+    outputs = [
+      ['earthHtml', plainText(earthHtml(ep))],
+      ['earthHtml leer', plainText(earthHtml(null) + earthHtml(null, { available: false }))],
+      ['atRest', plainText(earthHtml({ ok: true, atRest: { E: 1, z: 1, parts: [part()] }, polygon: { atRest: { Eh: 1, phiMean: 30, delta: 0, theta: 0, E: 1, Ev: 0 } } }))],
+      ['sheetHtml', plainText(sheetHtml({ ...mockSheet(), A: 55 }) + sheetHtml(null) + sheetHtml(null, { available: false }) + sheetHtml({ ...mockSheet(), hydraulic: { needed: false } }))],
+      ['wallHtml', plainText(wallHtml({ ...{ ok: true, tipping: { ok: true, S: 1.85, required: 1, stabRaw: 300, driveNetRaw: 120 }, sliding: { ok: false, F: 0.82, required: 1, N: 200 }, soilPressure: { N: 210, e: 0.31, kern: 0.5, sigmaMax: 96.5, sigmaMin: 12, valid: true, inCore: true, maxAt: 'left' }, settlement: null, moments: { rows: [{ kind: 'concrete', F: 80, lever: 1.2, M: 96, use: 'stab' }, { kind: 'pressure', side: 'active', type: 'tri', nr: 1, piece: 0, F: 40, lever: -1.5, M: -60, use: 'drive' }] } }, geometry: { b: 3, D: 4.5, T: 0.5 }, settlement: { s: 0.01, sCm: 1, p: 80, B: 3, MEm: 30 }, soilPressure: { N: 210, e: 0.7, kern: 0.5, sigmaMax: 96.5, sigmaMin: 0, valid: true, gaping: true, bContact: 2.4 }, axis: { x: 0 } }) + wallHtml({ tipping: { ok: true, noDrive: true }, sliding: { ok: true, trivial: true }, soilPressure: { N: 1, valid: false } }) + wallHtml(null) + wallHtml(null, { available: false }))],
+      ['status', plainText([
+        statusOf(m, { ep, crashed: [] }, all), statusOf(m, { ep: null, crashed: [] }, {}), statusOf(emptyModel(), { ep: null, crashed: [] }, all), statusOf(broken, { ep: null, crashed: [] }, all),
+        statusOf(m, { ep: { ok: false, errors: [], warnings: [] }, crashed: [] }, all), statusOf(sm, { ep, sheet: mockSheet(), crashed: [] }, all), statusOf(sm, { ep, crashed: [] }, { earth: true }),
+        statusOf(sm, { ep, sheet: { ok: false, errors: [] }, crashed: [] }, all), statusOf(wm, { ep, crashed: [] }, { earth: true }), statusOf(wm, { ep, wall: { ok: false, errors: [] }, crashed: [] }, all),
+        statusOf(wm, { ep, wall: { ok: true, tipping: { ok: false }, sliding: { ok: true } }, crashed: [] }, all), statusOf(wm, { ep, wall: { ok: true, tipping: { ok: true } }, crashed: [] }, all), statusOf(wm, { ep, wall: { ok: true }, crashed: [] }, all),
+        statusOf({ ...m, mode: 'atRest' }, { ep: { ok: true, atRest: { E: 3 }, water: { E: 1 } }, crashed: [] }, all),
+      ].map((s) => s.html).join(' '))],
+      ['messages', resultMessages({ ep: null, crashed: ['earth'] }).errors.join(' ')],
+      ['issues', issueEntries(broken).map((i) => i.text).join(' ') + issueEntries(emptyModel()).map((i) => i.text).join(' ')],
+      ['modes', MODES.map((mode) => `${modeName(mode)} ${modeDescription(mode)}`).join(' ')],
+      ['modeNotice', plainText(modeNoticeHtml(fresh.model, { applied: fresh.applied }) + modeNoticeHtml(own.model, null))],
+      ['figure', plainText(EXAMPLES.map((e) => fallbackFigure(sanitizeModel(clone(e.model)))).join(' '))],
+      ['counts', EXAMPLES.map((e) => countsText(e.model)).join(' ')],
+      ['examples', EXAMPLES.map((e) => `${exampleTitle(e)} ${exampleModel(e).title}`).join(' ') + exampleMenu(EXAMPLES).map((g) => g.title).join(' ')],
+      ['ago', [0, 5, 200, 1500, 6000].map((min) => agoText(1e12 - min * 60000, 1e12)).join(' ')],
+      ['selfCheck', plainText(targets.map((t) => t.label).join(' ')) + Object.values(evaluateEntries(targets, { aE: '61.42', az: '3.15', pE: '-123.456', pz: '9', wE: 'x' }, { checked: true, shown: true }).verdicts).map((v) => `${v.text} ${v.solution}`).join(' ')
+        + summaryText(2, 2) + summaryText(1, 1) + summaryText(3, 1) + ['earth', 'water', 'check'].map(groupTitle).join(' ')],
+    ];
+  } finally {
+    setLanguage('de', { store: false });
+  }
+  const found = outputs.map(([id, text]) => [id, germanIn(text)]).filter(([, words]) => words.length);
+  checks.push(check(isEn && !found.length, `Englische Ausgabe (${outputs.length} Teile: Tabellen, Zustand, Meldungen, Moduswechsel, Skizze, Prüfen) ohne deutsche Wörter${found.length ? ` – ${found.slice(0, 8).map(([id, words]) => `${id}: ${words.join(', ')}`).join('; ')}` : ''}`));
+  checks.push(check(lang() === 'de', 'Danach gilt wieder Deutsch'));
+  return { title: 'Oberfläche: Englisch ohne deutsche Reste', checks };
+}
+
+export async function testGroups() {
+  return [
+    await textGroup(), linkGroup(), await fileGroup(), await exampleGroup(), modeGroup(), sheetSituationGroup(), historyGroup(),
+    resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(),
+  ];
+}

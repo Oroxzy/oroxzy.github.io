@@ -1,0 +1,74 @@
+/* Skizze (js/figure.js), Wurzel <svg class="figure gb-sketch">.
+   Hell: Die Farben stehen als Attribut am Element (Bild-Export und Druck ohne CSS, COLORS in js/figure.js); die
+   Schichten tragen ihre Farbe als Variable --gb-layer-N (css/grundbauer.css, gleich wie in den Tabellen).
+   Dunkel (nur am Bildschirm, html[data-theme="dark"]): Variablen je Rolle, den Klassen und Farbattributen zugeordnet.
+   Druck und Bild für den Ausdruck (Klasse print) bleiben immer hell. */
+
+.gb-sketch text { -webkit-user-select: none; user-select: none; font-variant-numeric: tabular-nums; }
+.gb-sketch { pointer-events: none; }
+/* Stützmauer auf schmalem Bildschirm: Druckflächen stehen unter dem Schnitt, das Bild darf höher als 62vh werden */
+.gb-figure-box svg.gb-sketch.gb-stacked { max-height: none; }
+/* Breite Ansicht: Die Skizze bleibt beim Rollen stehen und muss deshalb ganz ins Fenster passen */
+@media screen { @container app (min-width: 1400px) { html.wide #figureCard svg.gb-sketch.gb-stacked { max-height: calc(100vh - 150px); } } }
+
+@media screen {
+  html[data-theme="dark"] .gb-sketch:not(.print) {
+    --gbf-ink: #e5e7eb; /* Linien, Schrift */
+    --gbf-muted: #a3b0c2; /* Nebentexte, Winkel */
+    --gbf-paper: var(--card, #171d26); /* Saum der Schrift */
+    --gbf-guide: #3b4656; /* Hilfslinien */
+    --gbf-active: #ff7a70; /* Erddruck */
+    --gbf-passive: #4ade80; /* Erdwiderstand */
+    --gbf-water: #6cb6f5; /* Wasser */
+    --gbf-cohesion: #c4b5fd; /* Kohäsion */
+    --gbf-load: #fbbf24; /* Auflasten */
+    --gbf-result: #2dd4bf; /* Bemessungswerte */
+    --gbf-concrete: #5b6675; /* Wand, Fundament */
+    --gbf-concrete-line: #cbd5e1;
+    --gbf-pile: #9aa7b8; /* Spundbohle */
+    --gbf-rest: #262e3a; /* Boden ohne Angabe */
+    --gbf-layer-line: #d8c58a; /* Gelände, Sohle */
+    --gbf-layer-ink: #f6efd9; /* Schrift auf den Schichten */
+  }
+
+  /* Farbattribute → Rollen (js/figure.js COLORS) */
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#1f2933"] { stroke: var(--gbf-ink); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [fill="#1f2933"] { fill: var(--gbf-ink); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#64748b"] { stroke: var(--gbf-muted); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [fill="#64748b"] { fill: var(--gbf-muted); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#ffffff"] { stroke: var(--gbf-paper); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [fill="#ffffff"] { fill: var(--gbf-paper); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#cbd5e1"] { stroke: var(--gbf-guide); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#d0312d"] { stroke: var(--gbf-active); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [fill="#d0312d"] { fill: var(--gbf-active); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#15803d"] { stroke: var(--gbf-passive); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [fill="#15803d"] { fill: var(--gbf-passive); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#1d6fb8"] { stroke: var(--gbf-water); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [fill="#1d6fb8"] { fill: var(--gbf-water); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#7c3aed"] { stroke: var(--gbf-cohesion); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [fill="#7c3aed"] { fill: var(--gbf-cohesion); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#b45309"] { stroke: var(--gbf-load); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [fill="#b45309"] { fill: var(--gbf-load); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [stroke="#0f766e"] { stroke: var(--gbf-result); }
+  html[data-theme="dark"] .gb-sketch:not(.print) [fill="#0f766e"] { fill: var(--gbf-result); }
+
+  /* Bauteile und Boden */
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-concrete { fill: var(--gbf-concrete); stroke: var(--gbf-concrete-line); }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-pile { fill: var(--gbf-pile); stroke: var(--gbf-concrete-line); }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-plain { fill: var(--gbf-rest); stroke: var(--gbf-guide); }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-layer { stroke: var(--gbf-layer-line); }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-terrain { stroke: var(--gbf-layer-line); }
+  html[data-theme="dark"] .gb-sketch:not(.print) text.gb-in { fill: var(--gbf-layer-ink); }
+  /* Druckflächen auf dunklem Grund etwas kräftiger */
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-area:not(.gb-area-cohesion) { fill-opacity: 0.3; }
+
+  /* Massketten (shared/dimension.js) */
+  html[data-theme="dark"] .gb-sketch:not(.print) .dim-line { stroke: #94a3b8; }
+  html[data-theme="dark"] .gb-sketch:not(.print) .dim-ext { stroke: #64748b; }
+  html[data-theme="dark"] .gb-sketch:not(.print) .dim-tick { stroke: #cbd5e1; }
+  html[data-theme="dark"] .gb-sketch:not(.print) text.dim-text { fill: #cbd5e1; }
+}
+
+@media print {
+  .gb-sketch .gb-area:not(.gb-area-cohesion) { fill-opacity: 0.16; }
+}
