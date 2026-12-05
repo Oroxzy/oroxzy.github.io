@@ -1,0 +1,17 @@
+{
+  "name": "Mauerwerker – Mauerwerk planen mit Bedarfsliste",
+  "short_name": "Mauerwerker",
+  "description": "Wände im Läuferverband planen: Steine, Zuschnitte, Stürze und Mörtel nach den Regeln der Desktop-App Mauerwerker; Öffnungen rasten beim Ziehen an Steinkanten ein.",
+  "lang": "de-CH",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#a3402b",
+  "icons": [
+    { "src": "icons/icon-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

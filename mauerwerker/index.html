@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- noch nicht auf der Übersicht (heimlich): nicht in Suchmaschinen; beim offiziellen Start entfernen -->
+<meta name="robots" content="noindex, nofollow">
+<title>Mauerwerker – Mauerwerk planen mit Bedarfsliste</title>
+<meta name="description" content="Wände im Läuferverband planen: Steine, Zuschnitte, Stürze und Mörtel rechnet die App nach den Regeln der Desktop-App Mauerwerker. Öffnungen rasten beim Ziehen an Steinkanten ein.">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<meta name="author" content="Jeremy Meile">
+<!-- als App installierbar und offline nutzbar (manifest.webmanifest, sw.js) -->
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#a3402b">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<script>
+  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel
+  (function () {
+    try {
+      var choice = localStorage.getItem('mauerwerker-theme') || 'auto';
+      var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
+      document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+    } catch (e) { /* ohne Speicher: hell */ }
+    // Schriftgrösse (gemeinsam mit den anderen Apps, shared/ui-prefs.js)
+    try {
+      var zoom = parseFloat(localStorage.getItem('baustatik-web-zoom'));
+      if (zoom >= 0.9 && zoom <= 1.5 && zoom !== 1) document.documentElement.style.zoom = String(zoom);
+    } catch (e) { /* ohne Speicher: 100 % */ }
+    // Sprache (shared/i18n.js chooseLang): ?lang=, gespeichert, sonst Browser; Englisch: Seite verborgen, bis übersetzt
+    try {
+      var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1];
+      if (!lang) lang = localStorage.getItem('baustatik-web-lang');
+      if (lang !== 'de' && lang !== 'en') {
+        lang = 'de';
+        var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+        for (var i = 0; i < list.length; i++) {
+          var code = String(list[i]).slice(0, 2).toLowerCase();
+          if (code === 'de' || code === 'en') { lang = code; break; }
+        }
+      }
+      if (lang === 'en') {
+        document.documentElement.lang = 'en';
+        document.documentElement.classList.add('i18n-wait');
+        setTimeout(function () { document.documentElement.classList.remove('i18n-wait'); }, 4000);
+      }
+    } catch (e) { /* ohne Speicher: Deutsch */ }
+  })();
+</script>
+<link rel="stylesheet" href="shared/app.css?v=202612051811">
+<link rel="stylesheet" href="css/mauerwerker.css?v=202612051811">
+<link rel="stylesheet" href="css/print.css?v=202612051811">
+<!-- version:start (tools/stamp-web-version.mjs) -->
+<script type="importmap">
+{
+  "imports": {
+    "./js/app.js": "./js/app.js?v=202612051811",
+    "./js/catalog-data.js": "./js/catalog-data.js?v=202612051811",
+    "./js/catalog.js": "./js/catalog.js?v=202612051811",
+    "./js/examples.js": "./js/examples.js?v=202612051811",
+    "./js/i18n-en.js": "./js/i18n-en.js?v=202612051811",
+    "./js/plan-svg.js": "./js/plan-svg.js?v=202612051811",
+    "./js/project-file.js": "./js/project-file.js?v=202612051811",
+    "./js/required.js": "./js/required.js?v=202612051811",
+    "./js/settings.js": "./js/settings.js?v=202612051811",
+    "./js/snap.js": "./js/snap.js?v=202612051811",
+    "./shared/flash.js": "./shared/flash.js?v=202612051811",
+    "./shared/format.js": "./shared/format.js?v=202612051811",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612051811",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612051811",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051811"
+  }
+}
+</script>
+<link rel="modulepreload" href="./js/catalog-data.js?v=202612051811">
+<link rel="modulepreload" href="./js/catalog.js?v=202612051811">
+<link rel="modulepreload" href="./js/examples.js?v=202612051811">
+<link rel="modulepreload" href="./js/plan-svg.js?v=202612051811">
+<link rel="modulepreload" href="./js/project-file.js?v=202612051811">
+<link rel="modulepreload" href="./js/required.js?v=202612051811">
+<link rel="modulepreload" href="./js/settings.js?v=202612051811">
+<link rel="modulepreload" href="./js/snap.js?v=202612051811">
+<link rel="modulepreload" href="./shared/flash.js?v=202612051811">
+<link rel="modulepreload" href="./shared/format.js?v=202612051811">
+<link rel="modulepreload" href="./shared/i18n.js?v=202612051811">
+<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612051811">
+<!-- version:end -->
+<script type="module" src="js/app.js?v=202612051811"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <img class="logo" src="favicon.svg" alt="" width="36" height="36">
+    <div>
+      <h1 translate="no">Mauer<span>werker</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools">← Alle Tools</a> · </span><span>Mauerwerk planen mit Bedarfsliste</span><span class="credit" translate="no"> · © 2026 Jeremy Meile</span></p>
+    </div>
+  </div>
+  <nav class="actions">
+    <label class="example-picker"><span>Beispiel</span><select id="exampleSelect" aria-label="Beispiel laden"></select></label>
+    <button type="button" id="newButton" title="Neue Wand mit Standardwerten beginnen">Neu</button>
+    <span class="history-buttons"><button type="button" id="undoButton" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" disabled>↶</button><button type="button" id="redoButton" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" disabled>↷</button></span>
+    <button type="button" id="openButton" title="Projekt öffnen (.mwjson, auch Dateien der Desktop-App)">Öffnen</button>
+    <button type="button" id="saveButton" title="Projekt als Datei speichern (.mwjson, Strg+S) – lässt sich auch in der Desktop-App öffnen">Speichern</button>
+    <input type="file" id="fileInput" accept=".mwjson,.json,application/json" hidden>
+    <button type="button" id="printButton" title="Wandbild und Bedarfsliste drucken oder als PDF sichern">Drucken / PDF</button>
+    <span id="zoomControl"></span>
+    <span id="langSwitch"></span>
+    <button type="button" id="themeButton" class="theme-button" title="Farbschema: automatisch, hell oder dunkel">◐ Auto</button>
+  </nav>
+</header>
+<!-- Handy und Tablet: Sprungleiste zu den Abschnitten (shared/ui-prefs.js initJumpBar) -->
+<nav class="jump-bar" aria-label="Springen zu">
+  <button type="button" data-jump="#inputs">Eingabe</button>
+  <button type="button" data-jump="#planCard">Wandbild</button>
+  <button type="button" data-jump="#listCard">Bedarfsliste</button>
+</nav>
+
+<!-- Kopfzeile nur im Ausdruck / PDF -->
+<div class="print-head" aria-hidden="true">
+  <div><span>Projekt</span><strong id="printTitle"></strong></div>
+  <div><span>Datum</span><strong id="printDate"></strong></div>
+</div>
+
+<main class="layout">
+  <aside class="inputs" id="inputs" aria-label="Eingabe">
+    <section class="card" id="projectCard">
+      <div class="card-head"><h2>Projekt</h2><span class="file-name" id="fileName" hidden></span></div>
+      <input type="text" id="titleInput" class="title-input" maxlength="200" placeholder="Titel im Ausdruck (z. B. Objekt, Wand, Geschoss)">
+    </section>
+
+    <section class="card" id="geometryCard">
+      <div class="card-head">
+        <h2>Wände und Öffnungen</h2>
+        <span class="row-actions inline">
+          <button type="button" class="small" id="addWallButton" title="Weitere Wand rechts neben der letzten">+ Wand</button>
+          <button type="button" class="small" id="addOpeningButton" title="Öffnung in der gewählten Wand">+ Öffnung</button>
+        </span>
+      </div>
+      <p class="help">Masse in m, Ursprung unten links. Öffnungen lassen sich im Wandbild ziehen: Kanten rasten an Steinkanten und gültigen Sturzlagen ein.</p>
+      <div class="table-scroll"><table class="grid geo-table" id="geoTable"></table></div>
+      <ul class="issues" id="geoIssues" aria-live="polite"></ul>
+    </section>
+
+    <section class="card" id="settingsCard">
+      <div class="card-head"><h2>Einstellungen</h2></div>
+      <div class="form-grid">
+        <label>Berechnung<select id="profileSelect"></select></label>
+        <label>Wandstärke<select id="thicknessSelect"></select></label>
+        <label class="check wide"><input type="checkbox" id="strictCheck"> nur Material dieser Breite</label>
+        <label class="check"><input type="checkbox" id="halfCheck"> 1. Schicht mit Halbstein</label>
+        <label>Halbstein-Seite<select id="halfSideSelect"><option value="links">links</option><option value="rechts">rechts</option></select></label>
+        <label class="check"><input type="checkbox" id="perfectCheck"> perfekter Verband</label>
+        <label class="check"><input type="checkbox" id="compBottomCheck"> Ausgleich unten</label>
+      </div>
+      <fieldset class="joint-set">
+        <legend>Randfugen</legend>
+        <label class="check"><input type="checkbox" id="boundLeftCheck"> links</label>
+        <label class="check"><input type="checkbox" id="boundRightCheck"> rechts</label>
+        <label class="check"><input type="checkbox" id="boundBottomCheck"> unten</label>
+        <label class="check" title="Deckenfuge unter einer bestehenden Decke"><input type="checkbox" id="topFillCheck"> oben (Deckenfuge)</label>
+      </fieldset>
+      <details class="fine" id="fineDetails">
+        <summary>Fugen in mm <span class="head-summary" id="fineSummary"></span></summary>
+        <div class="fine-grid" id="fineGrid"></div>
+        <p class="help">Normalfugen bleiben zwischen 8 und 30 mm. Die Sturzfuge ist die Lagerfuge direkt unter und über einem Sturz; wirksam nie unter dem Normalfugen-Maximum und nie über 30 mm.</p>
+        <ul class="issues" id="fineIssues" aria-live="polite"></ul>
+        <div class="row-actions"><button type="button" class="small" id="fineResetButton">Standard 8/10/15</button></div>
+      </details>
+    </section>
+
+    <section class="card" id="materialCard">
+      <div class="card-head">
+        <h2>Material</h2>
+        <span class="head-summary" id="materialSummary"></span>
+      </div>
+      <p class="help">Häkchen = die Berechnung darf das Material verwenden. Die Wandstärke setzt die Häkchen nach Breite.</p>
+      <input type="text" id="materialSearch" class="title-input" placeholder="Suchen, z. B. K 15 oder 6.5/12" autocomplete="off">
+      <div class="material-groups" id="materialGroups"></div>
+    </section>
+  </aside>
+
+  <section class="results">
+    <section class="card" id="planCard">
+      <div class="card-head">
+        <h2>Wandbild</h2>
+        <span class="calc-status" id="calcStatus" role="status" aria-live="polite"></span>
+      </div>
+      <div class="plan-notice" id="planNotice" hidden></div>
+      <div class="figure-box figure plan-figure" id="planFigure"></div>
+      <div class="plan-legend" id="planLegend"></div>
+    </section>
+
+    <section class="card" id="figuresCard">
+      <div class="key-figures" id="keyFigures"></div>
+    </section>
+
+    <section class="card" id="listCard">
+      <div class="card-head"><h2>Bedarfsliste</h2><span class="head-summary" id="listSummary"></span></div>
+      <div class="table-scroll"><table class="req-table" id="reqTable"></table></div>
+      <p class="help small-print" id="listFoot"></p>
+    </section>
+  </section>
+</main>
+
+<!-- nur im Ausdruck ohne gültigen Plan (R-P4-REP-004: kein Ausdruck, kein PDF) -->
+<div class="print-blocked-note" aria-hidden="true">Kein gültiger Plan: Ausdruck und PDF gibt es erst, wenn die Berechnung einen gültigen Plan gefunden hat.</div>
+
+<footer class="footer">
+  <p><span class="footer-credit" translate="no">Mauerwerker</span> · <span>Rechenkern der Desktop-App, übersetzt nach JavaScript; rechnet im Browser, nichts geht an einen Server.</span></p>
+  <p>Die Bedarfsliste ist eine Planungshilfe. Masse, Stürze und Auflager vor dem Bestellen prüfen.</p>
+</footer>
+<div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>

@@ -1,0 +1,37 @@
+/* Ausdruck / PDF von Mauerwerker Web: Kopf (Projekt, Datum), Wandbild, Kennzahlen, Bedarfsliste; keine Bedienelemente.
+   Ohne gültigen Plan gibt es keinen Ausdruck (R-P4-REP-004): html.print-blocked zeigt nur einen Hinweis. */
+.print-blocked-note { display: none; }
+@media print {
+  @page { size: A4 portrait; margin: 12mm 11mm; }
+  html { zoom: 1 !important; }
+  html, body { background: #fff !important; color: #111 !important; }
+  .print-head { grid-template-columns: 2.6fr 1fr; }
+  .jump-bar, .plan-legend .legend-hint, .calc-status, .toast, .topbar .actions { display: none !important; }
+  .results { gap: 6px; }
+  .card { break-inside: auto; }
+  #planCard { break-inside: avoid; }
+  .plan-figure { border: none; padding: 0; background: #fff; }
+  .plan-figure svg.plan { max-height: 150mm; }
+  .plan .opening .corner-grip, .plan .drag-guide { display: none; }
+  .plan-notice { break-inside: avoid; }
+  .figures { grid-template-columns: repeat(5, 1fr); gap: 4px; }
+  .figure-tile { padding: 4px 7px; background: #fff; border-color: #999; }
+  .figure-tile strong { font-size: 14px; color: #111; }
+  table.req-table { font-size: 10.5px; }
+  table.req-table th { color: #333; border-bottom-color: #333; }
+  table.req-table td { border-bottom-color: #ccc; }
+  table.req-table tr { break-inside: avoid; }
+  table.req-table thead { display: table-header-group; }
+  .key-figures.stale .figures, table.req-table.stale tbody, .plan.stale .pieces, .plan.stale .elev, .plan.stale .elev-text { opacity: 1; }
+  /* Legende und Hinweise sind Hintergrundfarben: ohne diese Angabe lässt der Druck sie weg */
+  .swatch, .calc-hints, table.req-table tr.warning td { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .plan .dim-text { font-size: 15px; fill: #000; }
+  .plan .elev-text { font-size: 13px; fill: #000; }
+  .plan .cut-label, .plan .lintel-label { font-size: 12px; }
+  .plan .dim, .plan .elev { stroke: #333; }
+  .plan .piece { stroke-width: 0.9; }
+  .plan .opening.selected .opening-main { stroke: var(--ink); stroke-width: 1.3; }
+  /* Kein gültiger Plan: nur der Hinweis */
+  html.print-blocked body > *:not(.print-blocked-note) { display: none !important; }
+  html.print-blocked .print-blocked-note { display: block; margin: 30mm 0 0; font: 14pt/1.4 system-ui, sans-serif; text-align: center; }
+}

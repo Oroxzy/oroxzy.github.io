@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Mauerwerker – Selbsttest</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/mauerwerker.css">
+<style>
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 24px; color: #18212b; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 15px; margin: 18px 0 2px; }
+  ul { margin: 4px 0; padding-left: 18px; }
+  .ok { color: #15803d; }
+  .bad { color: #b91c1c; font-weight: 600; }
+  #summary { font-size: 16px; font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>Mauerwerker – Selbsttest</h1>
+<p><a href="./">← zurück zu Mauerwerker</a> · Die Rechnungen laufen im Browser; die Seite ist ein paar Sekunden beschäftigt.</p>
+<div id="out">Läuft …</div>
+<script type="module">
+  import { renderTests } from './js/tests.js';
+  setTimeout(() => renderTests(document.getElementById('out')).catch((error) => {
+    document.getElementById('out').textContent = 'Absturz: ' + (error && error.stack ? error.stack : error);
+  }), 50);
+</script>
+</body>
+</html>
