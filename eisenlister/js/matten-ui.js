@@ -5,12 +5,13 @@
 import { escapeHtml as esc, fixed, parseNumber } from '../shared/format.js';
 import { flash } from '../shared/flash.js';
 import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, checkMatte, summarizeMatten, matteText, nextMattePos } from './matten.js';
-import { matteSvg, mattenLage } from './matten-svg.js';
+import { matteSvg, mattenLage, matteZoomSvg, zoomRahmen, fitView, clampView, zoomUm, schiebeView, istGezoomt, randFang } from './matten-svg.js';
 import { evalExpr } from './inputs.js';
 import { revMarkSvg } from './revision.js';
 
 const $ = (id) => document.getElementById(id);
 const clone = (x) => JSON.parse(JSON.stringify(x));
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const cm = (mm) => { const v = Math.round(Number(mm) || 0) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
 const mText = (mm) => fixed((Number(mm) || 0) / 1000, 2);
 const key = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '']);
@@ -98,15 +99,146 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     else parts.push(`<span class="muted nw">${fixed(f.kgM2, 2)} kg/m²</span>`);
     $('matFigures').innerHTML = parts.join(' · ');
     $('matIssues').innerHTML = checkMatte(draft, { sorte: liste().sorte }).map((m) => `<li class="${m.level}">${esc(m.text)}</li>`).join('');
-    const box = $('matSketch');
-    const w = Math.max(300, Math.round(box.clientWidth || 560));
-    // Breitbild «bis zum unteren Rand»: im Seitenverhältnis ohne Obergrenze (die Breite wählt dann app.js)
-    // Breitbild «bis zum unteren Rand»: so hoch wie die Box (app.js setzt die Höhe), sonst nach der Breite
-    const h = box.style.height && box.clientHeight > 200 ? Math.round(box.clientHeight) : Math.round(Math.max(240, Math.min(460, w * 0.62)));
-    box.innerHTML = matteSvg(draft, { width: w, height: h, fixedSize: false });
-    const svg = box.firstElementChild;
-    if (svg) svg.setAttribute('aria-label', matteText(draft));
+    drawSketch();
     $('matSketchInfo').textContent = matteText(draft) + (mattenLage(draft).sicher ? '' : ' · Lage der Querstäbe angenommen (Z-Matte)');
+  }
+
+  // ---------- Skizze: zoomen und schieben (matteZoomSvg) ----------
+  // Ansicht { cx, cy, k } bleibt, solange die Matte gleich bleibt; neue Masse, Typ oder Stäbe = wieder ganze Matte.
+  // Mausrad zoomt erst nach einem Klick in die Skizze (sonst scrollt die Seite) oder mit Strg; zwei Finger zoomen immer.
+  const zm = { view: null, geo: '', w: 0, h: 0, active: false, ptr: new Map(), drag: null, raf: 0, hintAt: 0, hintT: 0 };
+  const geoKey = (d) => JSON.stringify([d.art, d.katalog, d.L, d.B, d.formatL, d.formatB, d.laengs, d.quer]);
+  const frame = () => zoomRahmen(draft, { width: zm.w, height: zm.h });
+  function drawSketch() {
+    const box = $('matSketch');
+    const g = geoKey(draft);
+    if (g !== zm.geo) { zm.geo = g; zm.view = null; }
+    zm.w = Math.max(300, Math.round(box.clientWidth || 560));
+    // Breitbild «bis zum unteren Rand»: so hoch wie die Box (app.js setzt die Höhe), sonst nach der Breite
+    zm.h = box.style.height && box.clientHeight > 200 ? Math.round(box.clientHeight) : Math.round(Math.max(240, Math.min(460, zm.w * 0.62)));
+    const fr = frame();
+    if (zm.view) zm.view = clampView(zm.view, fr);
+    if (zm.view && !istGezoomt(zm.view, fr)) zm.view = null;
+    box.innerHTML = matteZoomSvg(draft, { width: zm.w, height: zm.h, view: zm.view });
+    const k = (zm.view || fitView(fr)).k;
+    box.classList.toggle('zoomed', Boolean(zm.view));
+    box.setAttribute('aria-label', `Skizze ${matteText(draft)} – zoomen mit Mausrad nach Klick, + und −, schieben mit den Pfeiltasten, 0: ganze Matte`);
+    $('matZoomIn').disabled = k >= fr.kMax - 1e-9;
+    $('matZoomOut').disabled = k <= fr.kMin + 1e-9;
+    $('matZoomFit').disabled = !zm.view;
+  }
+  // Ziehen, Pinch und Mausrad bündeln sich über requestAnimationFrame; Knöpfe, Tasten und Doppelklick zeichnen
+  // sofort (rAF ruht, solange die Seite verdeckt ist – die Ansicht soll trotzdem gleich stimmen).
+  const redraw = () => { if (!zm.raf) zm.raf = requestAnimationFrame(() => { zm.raf = 0; drawSketch(); }); };
+  const setView = (v, sofort = false) => {
+    zm.view = v;
+    if (!sofort && !document.hidden) { redraw(); return; }
+    if (zm.raf) { cancelAnimationFrame(zm.raf); zm.raf = 0; }
+    drawSketch();
+  };
+  // Zeigerposition in Einheiten der Zeichnung (die Seite kann per CSS gezoomt sein)
+  const pt = (e) => {
+    const svg = $('matSketch').firstElementChild;
+    const r = (svg || $('matSketch')).getBoundingClientRect();
+    return { x: (e.clientX - r.left) * zm.w / Math.max(1, r.width), y: (e.clientY - r.top) * zm.h / Math.max(1, r.height) };
+  };
+  const mitte = (fr) => ({ x: zm.w / 2, y: (fr.area.y0 + fr.area.y1) / 2 });
+  function zoomBy(f, at, sofort = false) {
+    const fr = frame();
+    const p = at || mitte(fr);
+    setView(zoomUm(zm.view, f, p.x, p.y, fr), sofort);
+  }
+  function initZoom() {
+    const box = $('matSketch');
+    const activate = (on) => { zm.active = on; box.classList.toggle('active', on); };
+    const hint = () => {
+      const now = Date.now();
+      if (now - zm.hintAt < 5000) return;
+      zm.hintAt = now;
+      $('matZoomHint').classList.add('show');
+      clearTimeout(zm.hintT);
+      zm.hintT = setTimeout(() => $('matZoomHint').classList.remove('show'), 1600);
+    };
+    box.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      activate(true);
+      if (document.activeElement !== box) box.focus({ preventScroll: true });
+      zm.ptr.set(e.pointerId, pt(e));
+      const fr = frame();
+      const v0 = zm.view ? clampView(zm.view, fr) : fitView(fr);
+      if (zm.ptr.size === 2) {
+        const [a, b] = [...zm.ptr.values()];
+        zm.drag = { pinch: true, d0: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), m0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, v0 };
+      } else if (zm.ptr.size === 1) {
+        const p = zm.ptr.get(e.pointerId);
+        zm.drag = { x: p.x, y: p.y, v0, moved: false };
+      }
+      try { box.setPointerCapture(e.pointerId); } catch { /* ältere Browser */ }
+    });
+    box.addEventListener('pointermove', (e) => {
+      if (!zm.ptr.has(e.pointerId) || !zm.drag) return;
+      zm.ptr.set(e.pointerId, pt(e));
+      const fr = frame();
+      if (zm.drag.pinch) {
+        if (zm.ptr.size < 2) return;
+        const [a, b] = [...zm.ptr.values()];
+        const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+        const v = zoomUm(zm.drag.v0, Math.hypot(a.x - b.x, a.y - b.y) / zm.drag.d0, zm.drag.m0.x, zm.drag.m0.y, fr);
+        setView(schiebeView(v, m.x - zm.drag.m0.x, m.y - zm.drag.m0.y, fr));
+        return;
+      }
+      const p = zm.ptr.get(e.pointerId);
+      const dx = p.x - zm.drag.x, dy = p.y - zm.drag.y;
+      if (!zm.drag.moved && Math.hypot(dx, dy) < 3) return;
+      if (!zm.view) return; // eingepasst: nichts zu schieben
+      zm.drag.moved = true;
+      box.classList.add('dragging');
+      setView(schiebeView(zm.drag.v0, dx, dy, fr));
+    });
+    const up = (e) => {
+      zm.ptr.delete(e.pointerId);
+      if (zm.ptr.size === 1 && zm.drag && zm.drag.pinch) {
+        const [p] = zm.ptr.values();
+        zm.drag = { x: p.x, y: p.y, v0: zm.view ? clampView(zm.view, frame()) : fitView(frame()), moved: true };
+      } else if (!zm.ptr.size) { zm.drag = null; box.classList.remove('dragging'); }
+    };
+    box.addEventListener('pointerup', up);
+    box.addEventListener('pointercancel', up);
+    box.addEventListener('wheel', (e) => {
+      if (!zm.active && !e.ctrlKey) { hint(); return; }
+      e.preventDefault();
+      const unit = e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1;
+      zoomBy(Math.exp(-clamp(e.deltaY * unit, -300, 300) * 0.0022), pt(e));
+    }, { passive: false });
+    box.addEventListener('dblclick', (e) => {
+      if (zm.view) { setView(null, true); return; }
+      const fr = frame();
+      // hinein, bis eine Teilung rund 90 px breit ist (mindestens dreifach)
+      const lay = fr.lay;
+      const gaps = [lay.px, lay.py].flatMap((l) => l.slice(1).map((b, i) => b.p - l[i].p)).sort((a, b) => a - b);
+      const g = gaps.length ? gaps[Math.floor(gaps.length / 2)] : 150;
+      const p = pt(e);
+      setView(randFang(zoomUm(null, Math.max(3, 90 / g / fitView(fr).k), p.x, p.y, fr), fr), true);
+    });
+    box.addEventListener('keydown', (e) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      const fr = frame();
+      const aw = fr.area.x1 - fr.area.x0, ah = fr.area.y1 - fr.area.y0;
+      const pan = { ArrowLeft: [aw * 0.2, 0], ArrowRight: [-aw * 0.2, 0], ArrowUp: [0, ah * 0.2], ArrowDown: [0, -ah * 0.2] }[e.key];
+      if (e.key === '+' || e.key === '=') zoomBy(1.5, null, true);
+      else if (e.key === '-' || e.key === '_') zoomBy(1 / 1.5, null, true);
+      else if (e.key === '0') setView(null, true);
+      else if (pan) setView(schiebeView(zm.view, pan[0], pan[1], fr), true);
+      else if (e.key === 'Escape') { activate(false); box.blur(); return; }
+      else return;
+      e.preventDefault();
+      activate(true);
+    });
+    box.addEventListener('blur', () => activate(false));
+    document.addEventListener('pointerdown', (e) => { if (zm.active && !box.contains(e.target)) activate(false); }, true);
+    $('matZoomIn').addEventListener('click', () => zoomBy(1.6, null, true));
+    $('matZoomOut').addEventListener('click', () => zoomBy(1 / 1.6, null, true));
+    $('matZoomFit').addEventListener('click', () => setView(null, true));
   }
 
   function change(mutate, fields = false) {
@@ -190,6 +322,7 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     $('matAddNew').addEventListener('click', () => addOrUpdate(true));
     $('matCancel').addEventListener('click', () => { fresh(); renderEditor(); });
     initList();
+    initZoom();
     draft = firstDraft();
     base = key(draft);
     ready = true;

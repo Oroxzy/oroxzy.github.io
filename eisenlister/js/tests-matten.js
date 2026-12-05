@@ -1,6 +1,6 @@
 // Tests Bewehrungsmatten: Katalog, Listenmatten, Zuschnitt, Zusammenzug, Modell und Revisionen
 import { MATTEN_KATALOG, katalogById, createMatte, withKatalog, sanitizeMatte, matteFigures, barLayout, asPerM, checkMatte, summarizeMatten, matteText } from './matten.js';
-import { matteSvg, mattenLage, eckMasse, kontaktFolge, ausduennen } from './matten-svg.js';
+import { matteSvg, mattenLage, eckMasse, kontaktFolge, ausduennen, matteZoomSvg, zoomRahmen, fitView, clampView, zoomUm, schiebeView, istGezoomt, randFang } from './matten-svg.js';
 import { createListe, sanitizeModel, createModel } from './model.js';
 import { kgPerM } from './rebar-core.js';
 import { revisionState, createRevision } from './revision.js';
@@ -152,6 +152,55 @@ export function testGroups() {
   // verschiedene Ø bleiben unterscheidbar (Strichbreiten in Übersicht und Lupe)
   const sw = (svg) => new Set([...svg.matchAll(new RegExp('stroke="#2a3038" stroke-width="([\\d.]+)"', 'g'))].map((x) => x[1]));
   checks.push({ ok: sw(matteSvg(listeM(4200, 2300, 6, 150, 10, 200))).size >= 4 && sw(matteSvg(listeM(12000, 3000, 6, 50, 16, 50))).size >= 4 && sw(matteSvg(listeM(4200, 2300, 6, 150, 10, 200), { width: 322, height: 240 })).size >= 2, text: 'Ø 6 und Ø 10 (auch Ø 6/16 bei 50er-Teilung): verschiedene Stabbreiten in Übersicht, Lupe und schmaler Skizze' });
+  // ---- Zoom-Ansicht im Editor (matteZoomSvg): bemasst, was im Bild ist ----
+  const zW = 560, zH = 347;
+  const kz = lagerM('K335');
+  const zfr = zoomRahmen(kz, { width: zW, height: zH });
+  const zFit = matteZoomSvg(kz, { width: zW, height: zH });
+  const ecke = zoomUm(null, 6, zW - 70, zfr.area.y1 - 55, zfr);
+  const zEcke = matteZoomSvg(kz, { width: zW, height: zH, view: ecke });
+  checks.push({ ok: zFit.includes('>500<') && zFit.includes('>200<') && !zFit.includes('>15<') && !zFit.includes('fill-opacity="0.15"') && zEcke.includes('>15<') && zEcke.includes('>10<') && zEcke.includes('>2.5<') && zEcke.includes('fill="#fff7ed"') && zEcke.includes('fill-opacity="0.15"') && !zEcke.includes('>500<'), text: 'Zoom K 335: eingepasst 500 × 200 ohne Teilungen; in der Ecke unten rechts Teilung 15, Überstände 10 und 2.5 (rostfarben), Kärtchen mit dem Ausschnitt, kein Gesamtmass mehr' });
+  // Rechnen der Ansicht: Grenzen, Punkt unter dem Zeiger bleibt, Schieben endet am Rand
+  const acx = (zfr.area.x0 + zfr.area.x1) / 2, acy = (zfr.area.y0 + zfr.area.y1) / 2;
+  const unter = (v, sx, sy) => [v.cx + (sx - acx) / v.k, v.cy + (sy - acy) / v.k];
+  const v1 = zoomUm(fitView(zfr), 3, 200, 150, zfr);
+  const [ax, ay] = unter(fitView(zfr), 200, 150), [bx, by] = unter(v1, 200, 150);
+  const ganzRechts = schiebeView(v1, -1e6, 0, zfr);
+  const xL = acx + (5000 - ganzRechts.cx) * ganzRechts.k;
+  checks.push({ ok: clampView({ k: 1e-6 }, zfr).k === zfr.kMin && clampView({ k: 99 }, zfr).k === zfr.kMax && Math.abs(ax - bx) < 0.01 && Math.abs(ay - by) < 0.01 && Math.abs(v1.k / fitView(zfr).k - 3) < 1e-9 && Math.abs(xL - (zfr.area.x1 - 62)) < 0.01 && !istGezoomt(null, zfr) && !istGezoomt(fitView(zfr), zfr) && istGezoomt(v1, zfr), text: `Zoom rechnen: zwischen eingepasst und ${zfr.kMax.toFixed(2)} px/mm, der Punkt unter dem Zeiger bleibt stehen, Schieben endet am Rand (Platz für die Masse)` });
+  const fang = randFang(ecke, zfr);
+  const fX = acx + (5000 - fang.cx) * fang.k, fY = acy + (2000 - fang.cy) * fang.k;
+  const mitteV = zoomUm(null, 10, zW / 2, acy, zfr);
+  const fM = randFang(mitteV, zfr);
+  checks.push({ ok: Math.abs(fX - (zfr.area.x1 - 62)) < 0.01 && Math.abs(fY - (zfr.area.y1 - 50)) < 0.01 && fang.k === ecke.k && fM.cx === mitteV.cx && fM.cy === mitteV.cy, text: 'Doppelklick in die Ecke: der Rand rückt herein, bis seine Masse Platz haben; mitten in der Matte bleibt die Ansicht' });
+  const kleinCut = lagerM('K188', { L: 600, B: 400 });
+  const kfr = zoomRahmen(kleinCut, { width: zW, height: zH });
+  const zz = lagerM('Z248.5');
+  const zzfr = zoomRahmen(zz, { width: zW, height: zH });
+  const zRand = matteZoomSvg(zz, { width: zW, height: zH, view: zoomUm(null, 5, zW / 2, zzfr.area.y1 - 55, zzfr) });
+  checks.push({ ok: fitView(kfr).k > kfr.kMin * 3 && matteZoomSvg(kleinCut, { width: zW, height: zH }).includes('>60<') && zRand.includes('>10<') && zRand.includes('>2.5<') && zRand.includes('Lage angenommen'), text: 'Zoom: kleiner Zuschnitt 0.60 × 0.40 füllt eingepasst das Bild; Z 248.5 am Rand: Randzone 10 cm und Überstand 2.5 cm bemasst' });
+  // streng: alle Matten × Flächen × Ansichten – nichts ausserhalb der Zeichenfläche (der beschnittene Teil zählt nicht),
+  // keine ungültigen Zahlen, keine Pillen übereinander
+  const zSchlecht = [];
+  const pillen = (svg) => [...svg.matchAll(/<rect x="(-?[\d.]+)" y="(-?[\d.]+)" width="([\d.]+)" height="([\d.]+)" rx=/g)].map((x) => x.slice(1, 5).map(Number));
+  for (const [name, mm] of faelle) {
+    for (const [w, h] of [[300, 240], [560, 347], [937, 600]]) {
+      const fr = zoomRahmen(mm, { width: w, height: h });
+      const ansichten = { eingepasst: null, ecke: zoomUm(null, 6, w - 60, fr.area.y1 - 50, fr), mitte: zoomUm(null, 10, w / 2, (fr.area.y0 + fr.area.y1) / 2, fr), obenlinks: zoomUm(null, 5, 50, fr.area.y0 + 40, fr), ganz: zoomUm(null, 1e4, w - 60, fr.area.y1 - 50, fr) };
+      for (const [an, view] of Object.entries(ansichten)) {
+        const svg = matteZoomSvg(mm, { width: w, height: h, view });
+        if (/NaN|undefined|Infinity/.test(svg)) { zSchlecht.push(`${name} ${w}×${h} ${an}: ungültige Zahl`); continue; }
+        const e = svgFehler(svg.replace(/<g clip-path=[^>]*>[\s\S]*?<\/g>/, ''), w, h);
+        if (e.length) zSchlecht.push(`${name} ${w}×${h} ${an}: ${e[0]}`);
+        const P = pillen(svg);
+        for (let i = 0; i < P.length; i++) for (let j = i + 1; j < P.length; j++) {
+          const [x1, y1, w1, h1] = P[i], [x2, y2, w2, h2] = P[j];
+          if (x1 < x2 + w2 - 0.5 && x2 < x1 + w1 - 0.5 && y1 < y2 + h2 - 0.5 && y2 < y1 + h1 - 0.5) zSchlecht.push(`${name} ${w}×${h} ${an}: Pillen übereinander`);
+        }
+      }
+    }
+  }
+  checks.push({ ok: zSchlecht.length === 0, text: `Zoom streng: ${faelle.length} Matten × 3 Flächen × 5 Ansichten – nichts ragt hinaus, keine Pille über einer anderen${zSchlecht.length ? ` (${zSchlecht.length} Fehler, z. B. ${[...new Set(zSchlecht)].slice(0, 6).join(' | ')})` : ''}` });
   // Druck und CSV der Mattenliste
   const pm = createModel();
   pm.projekt.listen[0] = createListe({ art: 'matten', listeNr: 'M-1', matten: Array.from({ length: 12 }, (_, i) => sanitizeMatte({ ...(i % 2 ? lm : k188), id: 'p' + i, pos: i + 1 })) });

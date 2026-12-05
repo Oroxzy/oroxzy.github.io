@@ -5,6 +5,8 @@
 //   eckMasse(lay)  Teilung und Überstand an der Ecke unten rechts des Stücks (was die Lupe bemasst)
 //   matteSvg(m, { width, height, small })  grosse Skizze: ab 420 px «Übersicht und Lupe» (Variante B), schmaler «Matte im
 //                  Massrahmen» (Variante A); small = Miniskizze für Liste und Druck (reine Linien, schwarz-weiss druckbar)
+//   matteZoomSvg(m, { width, height, view })  Editor am Bildschirm: zoomen und schieben, bemasst wird, was im Bild ist
+//                  (zoomRahmen, fitView, clampView, zoomUm, schiebeView rechnen die Ansicht; matten-ui.js bedient sie)
 import { katalogById, barLayout } from './matten.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
@@ -103,10 +105,12 @@ function steelLines(segs, w, horiz, { ribs = true, shadow = true } = {}) {
   const d = (o = 0) => segs.map((s) => (horiz ? `M${r1(s.a)} ${r1(s.c + o)}H${r1(s.b)}` : `M${r1(s.c + o)} ${r1(s.a)}V${r1(s.b)}`)).join('');
   const P = (o, col, sw, extra = '') => `<path d="${d(o)}" fill="none" stroke="${col}" stroke-width="${r1(sw)}"${extra}/>`;
   let s = '';
-  if (shadow) s += `<path d="${d()}" fill="none" stroke="${ST.shadow}" stroke-opacity="0.16" stroke-width="${r1(w + 0.6)}" transform="translate(${r1(Math.max(0.6, w * 0.22))} ${r1(Math.max(0.9, w * 0.36))})"/>`;
+  if (shadow) s += `<path d="${d()}" fill="none" stroke="${ST.shadow}" stroke-opacity="0.16" stroke-width="${r1(w + 0.6)}" transform="translate(${r1(clamp(w * 0.22, 0.6, 1.8))} ${r1(clamp(w * 0.36, 0.9, 2.6))})"/>`;
   s += P(0, ST.edge, w);
   if (w < 1.7) return s + P(-w * 0.12, ST.light, w * 0.4);
-  s += P(-w * 0.05, ST.body, w * 0.74) + P(-w * 0.15, ST.light, w * 0.4);
+  s += P(-w * 0.05, ST.body, w * 0.74);
+  if (w >= 6) s += P(w * 0.27, ST.edge, w * 0.2, ' stroke-opacity="0.45"');
+  s += P(-w * 0.15, ST.light, w * 0.4);
   if (ribs && w >= 2.1) {
     const p = Math.max(2.3, w * 0.9);
     s += P(0, ST.rib, w * 0.84, ` stroke-opacity="0.5" stroke-dasharray="${r1(p * 0.26)} ${r1(p * 0.74)}"`);
@@ -131,11 +135,12 @@ export function kontaktFolge(stellen) {
 // Gitter: xs/ys [{ p, ds }] in mm, Ausschnitt [mx0, mx1] × [my0, my1] in mm, abgebildet ab (x0, y0) mit Massstab k.
 // wOf(ds) = Stabbreite px. Die Längsstäbe liegen oben (oben = 'laengs') und werfen an jeder Kreuzung einen
 // Kontaktschatten auf den Querstab – als EINE gestrichelte Linie je Stabdicke (Strichfolge aus den Querstab-Lagen).
-function steelGrid({ xs, ys, mx0 = 0, my0 = 0, mx1, my1, x0, y0, k, wOf, oben = 'laengs', ribs = true }) {
+// pad (mm): auch Stäbe knapp ausserhalb des Ausschnitts zeichnen (ihre halbe Dicke ragt noch hinein – Zoom-Ansicht)
+function steelGrid({ xs, ys, mx0 = 0, my0 = 0, mx1, my1, x0, y0, k, wOf, oben = 'laengs', ribs = true, pad = 0 }) {
   const X = (p) => x0 + (p - mx0) * k;
   const Y = (p) => y0 + (p - my0) * k;
-  const inX = xs.filter((b) => b.p >= mx0 && b.p <= mx1);
-  const inY = ys.filter((b) => b.p >= my0 && b.p <= my1);
+  const inX = xs.filter((b) => b.p >= mx0 - pad && b.p <= mx1 + pad);
+  const inY = ys.filter((b) => b.p >= my0 - pad && b.p <= my1 + pad);
   const groups = (list) => { const g = new Map(); for (const b of list) { if (!g.has(b.ds)) g.set(b.ds, []); g.get(b.ds).push(b); } return [...g.entries()]; };
   const layer = (list, horiz) => groups(list).map(([ds, bars]) => steelLines(bars.map((b) => (horiz ? { a: X(mx0), b: X(mx1), c: Y(b.p) } : { a: Y(my0), b: Y(my1), c: X(b.p) })), wOf(ds), horiz, { ribs })).join('');
   const lower = oben === 'laengs' ? inX : inY;
@@ -352,6 +357,196 @@ function varB(m, { width = 560, height = 360 } = {}) {
   s += label(dx0, dy0 - 6, D >= 190 ? 'Ecke vergrössert · Masse in cm' : 'Ecke vergrössert', { size: 11 });
   s += drawFlow(capLines, dx0, dy0 + D + 16, { size: 11, lh: 14 });
   s += drawFlow(footLines, 16, height - foot + 9, { size: 11, lh: 14 });
+  return `${s}</svg>`;
+}
+
+// =====================================================================================================================
+// Zoom-Ansicht (Editor am Bildschirm, ersetzt dort die Lupe): die Matte eingepasst; mit Mausrad, zwei Fingern oder
+// Knöpfen zoomen und schieben (matten-ui.js). Bemasst wird, was man gerade sieht:
+//   unten        Teilungen der sichtbaren Querstäbe, Überstände an sichtbaren Rändern (rostfarben)
+//   rechts       dasselbe für die Längsstäbe
+//   oben, links  Länge und Breite des Stücks, sobald beide Enden im Bild sind
+// Liegt der Rand der Matte ausserhalb, kleben die Massketten am Bildrand (heller Streifen dahinter). Kopf: Typ, Grösse
+// und Stäbe, beim Zoomen rechts ein Kärtchen mit dem Ausschnitt; Fuss: Überstände und Hinweise als Text.
+// view = { cx, cy, k }: Bildmitte in mm (im Format, Länge waagrecht) und Massstab px/mm; null = eingepasst.
+// =====================================================================================================================
+const ZPAD = { l: 58, r: 62, t: 42, b: 50 }; // Platz um die Matte für die Masse (px)
+const Z_DETAIL = 30; // ab dieser Teilung (px) werden Teilungen und Überstände bemasst
+const Z_MIN_MM = 120; // so weit hinein zoomen, bis die kürzere Bildseite noch 12 cm zeigt
+const mitteAbst = (list) => { const g = []; for (let i = 1; i < list.length; i++) g.push(list[i].p - list[i - 1].p); g.sort((a, b) => a - b); return g.length ? g[Math.floor((g.length - 1) / 2)] : Infinity; };
+const kopfTitel = (m, lay) => `${titleOf(m)}${lay.cut ? ' · Zuschnitt' : ''}`;
+const kopfGroesse = (lay) => `${mT(lay.L)} × ${mT(lay.B)} m${lay.cut ? ` aus ${mT(lay.gedreht ? lay.FB : lay.FL)} × ${mT(lay.gedreht ? lay.FL : lay.FB)} m` : ''}`;
+export function zoomRahmen(m, { width = 560, height = 360 } = {}) {
+  const lay = mattenLage(m);
+  const mapW = width >= 420 ? 120 : 76;
+  const textW = width - 32 - mapW - 12;
+  const titel = kopfTitel(m, lay), groesse = kopfGroesse(lay);
+  const groesseOben = tw(titel, 13) * 1.06 + 12 + tw(groesse, 11.5) <= textW; // Grösse neben dem Titel, sonst darunter
+  const kenn = lay.schematisch ? [{ t: 'Stäbe schematisch (Typ ohne Katalog)' }] : [{ icon: 'h', strong: true, t: `längs ${lay.py.length} × ${lay.txtL}` }, { icon: 'v', strong: true, t: `quer ${lay.px.length} × ${lay.txtQ}` }];
+  const headLines = flow([...(groesseOben ? [] : [{ t: groesse }]), ...kenn], textW);
+  const head = 31 + headLines.length * 15;
+  const footLines = flow([...(lay.schematisch ? [] : ueTeile(lay)), ...hinweise(lay)], width - 32, 11);
+  const foot = 10 + footLines.length * 14;
+  const area = { x0: 0, y0: head, x1: width, y1: Math.max(head + 60, height - foot) };
+  const aw = area.x1 - area.x0, ah = area.y1 - area.y0;
+  const kMin = Math.max(1e-4, Math.min(Math.max(20, aw - ZPAD.l - ZPAD.r) / lay.FL, Math.max(20, ah - ZPAD.t - ZPAD.b) / lay.FB));
+  const kMax = Math.max(kMin, Math.min(aw, ah) / Z_MIN_MM);
+  return { lay, width, height, mapW, titel, groesse, groesseOben, headLines, footLines, head, foot, area, kMin, kMax };
+}
+// Ansicht begrenzen: Massstab zwischen eingepasst und kMax; nicht weiter schieben, als Matte und Masse reichen
+const achse = (c, span, sicht, a, b) => (sicht >= span + a + b ? (span + b - a) / 2 : clamp(c, sicht / 2 - a, span + b - sicht / 2));
+export function clampView(view, fr) {
+  const k = clamp(Number(view && view.k) || fr.kMin, fr.kMin, fr.kMax);
+  const aw = fr.area.x1 - fr.area.x0, ah = fr.area.y1 - fr.area.y0;
+  const cx = Number.isFinite(view && view.cx) ? view.cx : fr.lay.FL / 2, cy = Number.isFinite(view && view.cy) ? view.cy : fr.lay.FB / 2;
+  return { k, cx: achse(cx, fr.lay.FL, aw / k, ZPAD.l / k, ZPAD.r / k), cy: achse(cy, fr.lay.FB, ah / k, ZPAD.t / k, ZPAD.b / k) };
+}
+// eingepasst: die ganze Matte – ein kleiner Zuschnitt (unter einem Viertel der Matte) füllt dagegen selbst das Bild
+export function fitView(fr) {
+  const { lay, area } = fr;
+  const klein = lay.cut && lay.L * lay.B < 0.25 * lay.FL * lay.FB;
+  if (!klein) return clampView({ k: fr.kMin }, fr);
+  const aw = area.x1 - area.x0, ah = area.y1 - area.y0;
+  const k = clamp(Math.min((aw - ZPAD.l - ZPAD.r) / lay.L, (ah - ZPAD.t - ZPAD.b) / lay.B), fr.kMin, fr.kMax);
+  return clampView({ k, cx: lay.L / 2 + (ZPAD.r - ZPAD.l) / 2 / k, cy: lay.B / 2 + (ZPAD.b - ZPAD.t) / 2 / k }, fr);
+}
+// zoomen um einen Punkt (px in der Zeichnung): der Punkt bleibt unter dem Zeiger
+export function zoomUm(view, faktor, sx, sy, fr) {
+  const v = view ? clampView(view, fr) : fitView(fr);
+  const acx = (fr.area.x0 + fr.area.x1) / 2, acy = (fr.area.y0 + fr.area.y1) / 2;
+  const mx = v.cx + (sx - acx) / v.k, my = v.cy + (sy - acy) / v.k;
+  const k = clamp(v.k * faktor, fr.kMin, fr.kMax);
+  return clampView({ k, cx: mx - (sx - acx) / k, cy: my - (sy - acy) / k }, fr);
+}
+export function schiebeView(view, dx, dy, fr) {
+  const v = view ? clampView(view, fr) : fitView(fr);
+  return clampView({ k: v.k, cx: v.cx - dx / v.k, cy: v.cy - dy / v.k }, fr);
+}
+// Doppelklick in eine Ecke: ein Rand, der knapp im Bild oder knapp daneben liegt, rückt so weit herein, dass seine Masse
+// Platz haben (wie ganz an den Rand geschoben) – sonst klebt die Masskette über der Matte
+export function randFang(view, fr) {
+  const v = clampView(view, fr);
+  const { area, lay } = fr;
+  const acx = (area.x0 + area.x1) / 2, acy = (area.y0 + area.y1) / 2;
+  const X = (p) => acx + (p - v.cx) * v.k, Y = (p) => acy + (p - v.cy) * v.k;
+  const nah = (d, pad) => d > 0.5 && d < 2 * pad;
+  let dx = 0, dy = 0;
+  if (nah(X(lay.L) - (area.x1 - ZPAD.r), ZPAD.r)) dx = area.x1 - ZPAD.r - X(lay.L);
+  else if (nah(area.x0 + ZPAD.l - X(0), ZPAD.l)) dx = area.x0 + ZPAD.l - X(0);
+  if (nah(Y(lay.B) - (area.y1 - ZPAD.b), ZPAD.b)) dy = area.y1 - ZPAD.b - Y(lay.B);
+  else if (nah(area.y0 + ZPAD.t - Y(0), ZPAD.t)) dy = area.y0 + ZPAD.t - Y(0);
+  return dx || dy ? schiebeView(v, dx, dy, fr) : v;
+}
+// Ist die Ansicht gegenüber «eingepasst» gezoomt oder verschoben?
+export function istGezoomt(view, fr) {
+  if (!view) return false;
+  const v = clampView(view, fr), f = fitView(fr);
+  return v.k > f.k * 1.02 || Math.hypot(v.cx - f.cx, v.cy - f.cy) * v.k > 3;
+}
+export function matteZoomSvg(m, { width = 560, height = 360, view = null, id = 'mz' } = {}) {
+  const fr = zoomRahmen(m, { width, height });
+  const { lay, area } = fr;
+  const { L, B } = lay;
+  const v = view ? clampView(view, fr) : fitView(fr);
+  const k = v.k;
+  const acx = (area.x0 + area.x1) / 2, acy = (area.y0 + area.y1) / 2;
+  const X = (p) => acx + (p - v.cx) * k, Y = (p) => acy + (p - v.cy) * k;
+  const vis = { x0: v.cx - (acx - area.x0) / k, x1: v.cx + (area.x1 - acx) / k, y0: v.cy - (acy - area.y0) / k, y1: v.cy + (area.y1 - acy) / k };
+  const wOf = widthFn(k, lay, 1.5);
+  const dsMax = Math.max(1, ...lay.px.map((b) => b.ds), ...lay.py.map((b) => b.ds));
+  const mx0 = clamp(vis.x0, 0, L), mx1 = clamp(vis.x1, 0, L), my0 = clamp(vis.y0, 0, B), my1 = clamp(vis.y1, 0, B);
+  const aw = area.x1 - area.x0, ah = area.y1 - area.y0;
+  let s = svgOpen(width, height);
+  s += `<defs><clipPath id="${id}-clip"><rect x="${r1(area.x0)}" y="${r1(area.y0)}" width="${r1(aw)}" height="${r1(ah)}"/></clipPath></defs><g clip-path="url(#${id}-clip)">`;
+  if (lay.cut) s += ghost(lay, X(0), Y(0), k);
+  s += steelGrid({ xs: lay.px, ys: lay.py, mx0, my0, mx1, my1, x0: X(mx0), y0: Y(my0), k, wOf, ribs: wOf(dsMax) >= 3.2, pad: wOf(dsMax) / 2 / k + 1 });
+  s += '</g>';
+
+  // ---- Masse ----
+  const small = { size: 11, h: 17, weight: 600, padX: 10 };
+  const ueStyle = { ...small, line: RUST, stroke: '#fdba74', color: '#9a3412', fill: '#fff7ed' };
+  const sichtbar = X(0) < area.x1 && X(L) > area.x0 && Y(0) < area.y1 && Y(B) > area.y0;
+  const det = (list, len) => !lay.schematisch && sichtbar && list.length > 0 && (list.length > 1 ? mitteAbst(list) * k >= Z_DETAIL : len * k >= 60);
+  const detX = det(lay.px, L), detY = det(lay.py, B);
+  const yK = clamp(Y(B) + 26, area.y0 + 16, area.y1 - 14); // Kette unten
+  const xK = clamp(X(L) + 30, area.x0 + 26, area.x1 - 26); // Kette rechts
+  const klebtX = yK < Y(B) + 25, klebtY = xK < X(L) + 29;
+  // beide Ketten am Bildrand: die Ecke unten rechts gehört keiner (sonst überdecken sich die Pillen)
+  const xGrenze = detY && klebtY && detX && klebtX ? xK - 24 : area.x1 - 2;
+  const yGrenze = detX && klebtX && detY && klebtY ? yK - 16 : area.y1 - 2;
+  let bands = '', linien = '', pillen = '';
+  if (detX && klebtX) bands += `<rect x="${r1(area.x0)}" y="${r1(yK - 13)}" width="${r1(aw)}" height="26" fill="#f8fafc" fill-opacity="0.68"/>`;
+  if (detY && klebtY) bands += `<rect x="${r1(xK - 22)}" y="${r1(area.y0)}" width="44" height="${r1(ah)}" fill="#f8fafc" fill-opacity="0.68"/>`;
+  const linieH = (xa, xb, y, col = DIM) => `<path d="M${r1(xa)} ${r1(y)}H${r1(xb)}M${r1(xa)} ${r1(y - 5)}v10M${r1(xb)} ${r1(y - 5)}v10" fill="none" stroke="${col}" stroke-width="1"/>`;
+  const linieV = (x, ya, yb, col = DIM) => `<path d="M${r1(x)} ${r1(ya)}V${r1(yb)}M${r1(x - 5)} ${r1(ya)}h10M${r1(x - 5)} ${r1(yb)}h10" fill="none" stroke="${col}" stroke-width="1"/>`;
+  // Pillen nie übereinander: jede gesetzte Pille belegt ihren Platz; eine Teilung ohne Platz behält nur ihre Linie,
+  // ein Überstand probiert der Reihe nach andere Plätze (innen, aussen, seitlich)
+  const belegt = [];
+  const pille = (cx, cy, txt, o) => {
+    const w = pillW(txt, o), h = o.h;
+    if (cx - w / 2 < area.x0 + 1 || cx + w / 2 > area.x1 - 1 || cy - h / 2 < area.y0 + 1 || cy + h / 2 > area.y1 - 1) return false;
+    if (!belegt.every((r) => Math.abs(r.cx - cx) * 2 >= r.w + w + 2 || Math.abs(r.cy - cy) * 2 >= r.h + h + 2)) return false;
+    belegt.push({ cx, cy, w, h });
+    pillen += pill(cx, cy, txt, o);
+    return true;
+  };
+  // Länge oben und Breite links, wenn beide Enden im Bild sind
+  const gross = { size: 14, h: 24 };
+  if (X(0) >= area.x0 + 2 && X(L) <= area.x1 - 2 && X(L) - X(0) >= pillW(cmT(L), gross) + 8 && pille((X(0) + X(L)) / 2, Y(0) - 22, cmT(L), gross)) linien += linieH(X(0), X(L), Y(0) - 22);
+  if (Y(0) >= area.y0 + 2 && Y(B) <= area.y1 - 2 && Y(B) - Y(0) >= 32 && pille(X(0) - 28, (Y(0) + Y(B)) / 2, cmT(B), gross)) linien += linieV(X(0) - 28, Y(0), Y(B));
+  // Überstände (rostfarben): erst innen, dann aussen daneben, dann auf der anderen Seite
+  const ueH = (a, b, aussen, txt) => {
+    const pw = pillW(txt, ueStyle), m = (a + b) / 2, d = (b - a) / 2 + pw / 2 + 4;
+    const plaetze = [...(b - a >= pw + 6 ? [0] : []), aussen * d, -aussen * d];
+    if (plaetze.some((dx) => pille(m + dx, yK, txt, ueStyle))) linien += linieH(a, b, yK, RUST);
+  };
+  const ueV = (a, b, aussen, txt) => {
+    const pw = pillW(txt, ueStyle), m = (a + b) / 2, side = pw / 2 + 9, d = (b - a) / 2 + ueStyle.h / 2 + 4;
+    const plaetze = [...(b - a >= 23 ? [[0, 0]] : []), [side, 0], [-side, 0], [0, aussen * d], [0, -aussen * d]];
+    if (plaetze.some(([dx, dy]) => pille(xK + dx, m + dy, txt, ueStyle))) linien += linieV(xK, a, b, RUST);
+  };
+  if (detX) {
+    const a = lay.px[0], b = lay.px[lay.px.length - 1];
+    if (a.p > 0.5 && X(0) >= area.x0 + 2 && X(a.p) <= xGrenze) ueH(X(0), X(a.p), -1, cmT(a.p));
+    if (L - b.p > 0.5 && X(b.p) >= area.x0 + 2 && X(L) <= xGrenze) ueH(X(b.p), X(L), 1, cmT(L - b.p));
+  }
+  if (detY) {
+    const a = lay.py[0], b = lay.py[lay.py.length - 1];
+    if (a.p > 0.5 && Y(0) >= area.y0 + 2 && Y(a.p) <= yGrenze) ueV(Y(0), Y(a.p), -1, cmT(a.p));
+    if (B - b.p > 0.5 && Y(b.p) >= area.y0 + 2 && Y(B) <= yGrenze) ueV(Y(b.p), Y(B), 1, cmT(B - b.p));
+  }
+  // Teilungen der sichtbaren Stäbe
+  if (detX) {
+    const P = lay.px;
+    for (let i = 0; i + 1 < P.length; i++) {
+      const xa = X(P[i].p), xb = X(P[i + 1].p), t = cmT(P[i + 1].p - P[i].p);
+      if (xa >= area.x0 + 2 && xb <= xGrenze && xb - xa >= pillW(t, small) + 6) { linien += linieH(xa, xb, yK); pille((xa + xb) / 2, yK, t, small); }
+    }
+  }
+  if (detY) {
+    const P = lay.py;
+    for (let i = 0; i + 1 < P.length; i++) {
+      const ya = Y(P[i].p), yb = Y(P[i + 1].p);
+      if (ya >= area.y0 + 2 && yb <= yGrenze && yb - ya >= small.h + 6) { linien += linieV(xK, ya, yb); pille(xK, (ya + yb) / 2, cmT(P[i + 1].p - P[i].p), small); }
+    }
+  }
+  s += bands + linien + pillen;
+
+  // ---- Kopf: Titel, Grösse, Stäbe; beim Zoomen das Kärtchen mit dem Ausschnitt ----
+  s += label(16, 20, fr.titel, { size: 13, weight: 700, color: '#1f2933' });
+  if (fr.groesseOben) s += label(16 + tw(fr.titel, 13) * 1.06 + 12, 20, fr.groesse, { size: 11.5 });
+  s += drawFlow(fr.headLines, 16, 36);
+  if (istGezoomt(view, fr)) {
+    const ms = Math.min(fr.mapW / lay.FL, (fr.head - 14) / lay.FB);
+    const mw = lay.FL * ms, mh = lay.FB * ms, mx = width - 12 - mw, my = (fr.head - mh) / 2;
+    const vx0 = clamp(vis.x0, 0, lay.FL), vx1 = clamp(vis.x1, 0, lay.FL), vy0 = clamp(vis.y0, 0, lay.FB), vy1 = clamp(vis.y1, 0, lay.FB);
+    const rw = Math.max(3, (vx1 - vx0) * ms), rh = Math.max(3, (vy1 - vy0) * ms);
+    const rx = clamp(mx + vx0 * ms, mx, mx + mw - rw), ry = clamp(my + vy0 * ms, my, my + mh - rh);
+    s += `<rect x="${r1(mx)}" y="${r1(my)}" width="${r1(mw)}" height="${r1(mh)}" fill="#ffffff" stroke="#94a3b8"${lay.cut ? ' stroke-dasharray="3 2"' : ''}/>`
+      + `<rect x="${r1(mx)}" y="${r1(my)}" width="${r1(L * ms)}" height="${r1(B * ms)}" fill="#cbd5e1"/>`
+      + `<rect x="${r1(rx)}" y="${r1(ry)}" width="${r1(rw)}" height="${r1(rh)}" fill="#2563eb" fill-opacity="0.15" stroke="#2563eb" stroke-width="1.5"/>`;
+  }
+  s += drawFlow(fr.footLines, 16, height - fr.foot + 14, { size: 11, lh: 14 });
   return `${s}</svg>`;
 }
 

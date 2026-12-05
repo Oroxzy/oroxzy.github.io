@@ -443,8 +443,17 @@ table.rev-table td.tools { padding-top: 6px; }
 .mat-cut { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text); margin: 4px 0 2px; }
 #matCard .form-grid { margin-top: 6px; }
 #matCard input:disabled { opacity: 0.65; }
-.mat-sketch { background: #f8fafc; border-radius: 10px; }
+.mat-sketch { background: #f8fafc; border-radius: 10px; touch-action: pan-x pan-y; outline: none; user-select: none; -webkit-user-select: none; }
 .mat-sketch svg { width: 100%; height: auto; display: block; }
+/* Zoom: Rahmen, solange das Mausrad zoomt; gezoomt greift die Hand (ein Finger schiebt dann die Skizze, nicht die Seite) */
+.mat-sketch:focus-visible, .mat-sketch.active { box-shadow: 0 0 0 2px #93c5fd; }
+.mat-sketch.zoomed { touch-action: none; cursor: grab; }
+.mat-sketch.zoomed.dragging { cursor: grabbing; }
+.mat-sketch-wrap { position: relative; }
+.mat-zoom { display: flex; gap: 4px; margin-left: auto; }
+.mat-zoom button { min-width: 30px; }
+.mat-zoom-hint { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 8px 14px; border-radius: 8px; background: rgba(15, 23, 42, 0.8); color: #fff; font-size: 13px; pointer-events: none; opacity: 0; transition: opacity 0.25s; white-space: nowrap; }
+.mat-zoom-hint.show { opacity: 1; }
 .mat-table td.mat-typ-cell { white-space: nowrap; }
 .mat-table td.mat-typ-cell .mat-typ { font-weight: 650; }
 .mat-table td.mat-typ-cell small { display: block; color: var(--muted); font-size: 11px; }
