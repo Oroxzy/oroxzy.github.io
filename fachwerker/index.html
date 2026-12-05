@@ -43,74 +43,83 @@
       if (lang !== 'de' && lang !== 'en') lang = /^de\b/i.test(navigator.language || '') ? 'de' : 'en';
       document.documentElement.setAttribute('lang', lang);
     } catch (e) { /* ohne Speicher: Deutsch */ }
+    // Breitbild und Grenze zwischen Skizze und Ergebnissen (js/app.js initWide): vor dem ersten Zeichnen, kein Springen
+    try {
+      if (localStorage.getItem('fachwerker-wide') === '1') document.documentElement.classList.add('wide');
+      var split = parseFloat(localStorage.getItem('fachwerker-wide-split'));
+      if (split >= 0.25 && split <= 0.75) {
+        document.documentElement.style.setProperty('--fw-sketch-fr', (split * 100).toFixed(1) + 'fr');
+        document.documentElement.style.setProperty('--fw-result-fr', ((1 - split) * 100).toFixed(1) + 'fr');
+      }
+    } catch (e) { /* ohne Speicher: wie gewohnt */ }
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202611301604">
-<link rel="stylesheet" href="css/figure.css?v=202611301604">
-<link rel="stylesheet" href="css/solution.css?v=202611301604">
-<link rel="stylesheet" href="css/fachwerker.css?v=202611301604">
+<link rel="stylesheet" href="shared/app.css?v=202612051033">
+<link rel="stylesheet" href="css/figure.css?v=202612051033">
+<link rel="stylesheet" href="css/solution.css?v=202612051033">
+<link rel="stylesheet" href="css/fachwerker.css?v=202612051033">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202611301604",
-    "./js/bb2d.js": "./js/bb2d.js?v=202611301604",
-    "./js/colors.js": "./js/colors.js?v=202611301604",
-    "./js/cremona.js": "./js/cremona.js?v=202611301604",
-    "./js/editor.js": "./js/editor.js?v=202611301604",
-    "./js/examples.js": "./js/examples.js?v=202611301604",
-    "./js/explain.js": "./js/explain.js?v=202611301604",
-    "./js/figure.js": "./js/figure.js?v=202611301604",
-    "./js/force-figure.js": "./js/force-figure.js?v=202611301604",
-    "./js/i18n.js": "./js/i18n.js?v=202611301604",
-    "./js/lever.js": "./js/lever.js?v=202611301604",
-    "./js/messages.js": "./js/messages.js?v=202611301604",
-    "./js/model.js": "./js/model.js?v=202611301604",
-    "./js/ritter.js": "./js/ritter.js?v=202611301604",
-    "./js/self-check.js": "./js/self-check.js?v=202611301604",
-    "./js/solution.js": "./js/solution.js?v=202611301604",
-    "./js/truss-core.js": "./js/truss-core.js?v=202611301604",
-    "./js/truss-plan.js": "./js/truss-plan.js?v=202611301604",
-    "./shared/dimension.js": "./shared/dimension.js?v=202611301604",
-    "./shared/export-image.js": "./shared/export-image.js?v=202611301604",
-    "./shared/flash.js": "./shared/flash.js?v=202611301604",
-    "./shared/format.js": "./shared/format.js?v=202611301604",
-    "./shared/sources.js": "./shared/sources.js?v=202611301604",
-    "./shared/step-list.js": "./shared/step-list.js?v=202611301604",
-    "./shared/steps.js": "./shared/steps.js?v=202611301604",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202611301604"
+    "./js/app.js": "./js/app.js?v=202612051033",
+    "./js/bb2d.js": "./js/bb2d.js?v=202612051033",
+    "./js/colors.js": "./js/colors.js?v=202612051033",
+    "./js/cremona.js": "./js/cremona.js?v=202612051033",
+    "./js/editor.js": "./js/editor.js?v=202612051033",
+    "./js/examples.js": "./js/examples.js?v=202612051033",
+    "./js/explain.js": "./js/explain.js?v=202612051033",
+    "./js/figure.js": "./js/figure.js?v=202612051033",
+    "./js/force-figure.js": "./js/force-figure.js?v=202612051033",
+    "./js/i18n.js": "./js/i18n.js?v=202612051033",
+    "./js/lever.js": "./js/lever.js?v=202612051033",
+    "./js/messages.js": "./js/messages.js?v=202612051033",
+    "./js/model.js": "./js/model.js?v=202612051033",
+    "./js/ritter.js": "./js/ritter.js?v=202612051033",
+    "./js/self-check.js": "./js/self-check.js?v=202612051033",
+    "./js/solution.js": "./js/solution.js?v=202612051033",
+    "./js/truss-core.js": "./js/truss-core.js?v=202612051033",
+    "./js/truss-plan.js": "./js/truss-plan.js?v=202612051033",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612051033",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612051033",
+    "./shared/flash.js": "./shared/flash.js?v=202612051033",
+    "./shared/format.js": "./shared/format.js?v=202612051033",
+    "./shared/sources.js": "./shared/sources.js?v=202612051033",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612051033",
+    "./shared/steps.js": "./shared/steps.js?v=202612051033",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051033"
   }
 }
 </script>
-<link rel="modulepreload" href="./js/bb2d.js?v=202611301604">
-<link rel="modulepreload" href="./js/colors.js?v=202611301604">
-<link rel="modulepreload" href="./js/cremona.js?v=202611301604">
-<link rel="modulepreload" href="./js/editor.js?v=202611301604">
-<link rel="modulepreload" href="./js/examples.js?v=202611301604">
-<link rel="modulepreload" href="./js/explain.js?v=202611301604">
-<link rel="modulepreload" href="./js/figure.js?v=202611301604">
-<link rel="modulepreload" href="./js/force-figure.js?v=202611301604">
-<link rel="modulepreload" href="./js/i18n.js?v=202611301604">
-<link rel="modulepreload" href="./js/lever.js?v=202611301604">
-<link rel="modulepreload" href="./js/messages.js?v=202611301604">
-<link rel="modulepreload" href="./js/model.js?v=202611301604">
-<link rel="modulepreload" href="./js/ritter.js?v=202611301604">
-<link rel="modulepreload" href="./js/self-check.js?v=202611301604">
-<link rel="modulepreload" href="./js/solution.js?v=202611301604">
-<link rel="modulepreload" href="./js/truss-core.js?v=202611301604">
-<link rel="modulepreload" href="./js/truss-plan.js?v=202611301604">
-<link rel="modulepreload" href="./shared/dimension.js?v=202611301604">
-<link rel="modulepreload" href="./shared/export-image.js?v=202611301604">
-<link rel="modulepreload" href="./shared/flash.js?v=202611301604">
-<link rel="modulepreload" href="./shared/format.js?v=202611301604">
-<link rel="modulepreload" href="./shared/sources.js?v=202611301604">
-<link rel="modulepreload" href="./shared/step-list.js?v=202611301604">
-<link rel="modulepreload" href="./shared/steps.js?v=202611301604">
-<link rel="modulepreload" href="./shared/ui-prefs.js?v=202611301604">
+<link rel="modulepreload" href="./js/bb2d.js?v=202612051033">
+<link rel="modulepreload" href="./js/colors.js?v=202612051033">
+<link rel="modulepreload" href="./js/cremona.js?v=202612051033">
+<link rel="modulepreload" href="./js/editor.js?v=202612051033">
+<link rel="modulepreload" href="./js/examples.js?v=202612051033">
+<link rel="modulepreload" href="./js/explain.js?v=202612051033">
+<link rel="modulepreload" href="./js/figure.js?v=202612051033">
+<link rel="modulepreload" href="./js/force-figure.js?v=202612051033">
+<link rel="modulepreload" href="./js/i18n.js?v=202612051033">
+<link rel="modulepreload" href="./js/lever.js?v=202612051033">
+<link rel="modulepreload" href="./js/messages.js?v=202612051033">
+<link rel="modulepreload" href="./js/model.js?v=202612051033">
+<link rel="modulepreload" href="./js/ritter.js?v=202612051033">
+<link rel="modulepreload" href="./js/self-check.js?v=202612051033">
+<link rel="modulepreload" href="./js/solution.js?v=202612051033">
+<link rel="modulepreload" href="./js/truss-core.js?v=202612051033">
+<link rel="modulepreload" href="./js/truss-plan.js?v=202612051033">
+<link rel="modulepreload" href="./shared/dimension.js?v=202612051033">
+<link rel="modulepreload" href="./shared/export-image.js?v=202612051033">
+<link rel="modulepreload" href="./shared/flash.js?v=202612051033">
+<link rel="modulepreload" href="./shared/format.js?v=202612051033">
+<link rel="modulepreload" href="./shared/sources.js?v=202612051033">
+<link rel="modulepreload" href="./shared/step-list.js?v=202612051033">
+<link rel="modulepreload" href="./shared/steps.js?v=202612051033">
+<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612051033">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202611301604"></script>
+<script type="module" src="js/app.js?v=202612051033"></script>
 </head>
 <body>
 <header class="topbar">
@@ -132,6 +141,9 @@
     <button type="button" id="openButton" class="fw-menu-item" data-l10n="open" title="Gespeichertes Fachwerk öffnen (.bb2d oder .json)" data-l10n-title="openTip">Öffnen</button>
     <input type="file" id="fileInput" accept=".bb2d,.json,application/json" hidden>
     <button type="button" id="printButton" class="fw-menu-item" data-l10n="print">Drucken / PDF</button>
+    <!-- Breitbild (app.js initWide): nur ab 1400 px Breite sichtbar, bis 1720 px nur «▥» (sonst bricht die Kopfzeile
+         um); Titel je nach Zustand setzt applyWide -->
+    <button type="button" id="wideButton" class="fw-wide-button" aria-pressed="false" aria-label="Breitbild" data-l10n-aria="wide" title="Breitbild: Stabkräfte, Krafteck und Lösungsweg rechts neben der Skizze – Eingabe, Skizze und Ergebnisse nebeneinander (für breite Bildschirme)"><span class="fw-wide-icon" aria-hidden="true">▥</span><span class="fw-wide-label" data-l10n="wide">Breitbild</span></button>
     <span id="zoomControl"></span>
     <label class="lang-picker fw-menu-item" title="Sprache der Oberfläche und des Lösungswegs" data-l10n-title="languageTip"><span class="visually-hidden" data-l10n="language">Sprache</span><select id="languageSelect" aria-label="Sprache" data-l10n-aria="language">
       <option value="" data-l10n="langSystem">System</option><option value="de">Deutsch</option><option value="en">English</option>
@@ -244,6 +256,9 @@
   </aside>
 
   <section class="results">
+    <!-- Spalten nur im Breitbild (CSS html.wide): Skizze | Griff | Ergebnisse. Sonst display: contents, die Karten
+         stehen wie gewohnt untereinander (auch im Ausdruck). -->
+    <div class="fw-sketch-col" id="sketchCol">
     <section class="card result-head">
       <div id="taskTitle" class="task-title"></div>
     </section>
@@ -309,7 +324,12 @@
         <div id="messages" aria-live="polite"></div>
       </div>
     </section>
+    </div>
 
+    <!-- Breitbild: Griff zwischen Skizze und Ergebnissen (app.js initSplit); ziehen, Pfeiltasten, Doppelklick oder Pos1 = zurück -->
+    <div class="wide-split" id="wideSplit" role="separator" aria-orientation="vertical" aria-controls="sketchCol" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" tabindex="0" aria-label="Grenze zwischen Skizze und Ergebnissen verschieben" data-l10n-aria="wideSplit" title="Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Doppelklick oder Pos1: zurücksetzen" data-l10n-title="wideSplitTip"><span class="wide-split-grip" aria-hidden="true"></span></div>
+
+    <div class="fw-result-col" id="resultCol">
     <section class="card" id="forcesCard">
       <div class="card-head"><h2 data-l10n="forcesTitle">Stabkräfte und Lagerkräfte</h2>
         <div class="card-tools"><div class="d-seg" id="tableLayout" role="radiogroup" aria-label="Darstellung der Tabelle" data-l10n-aria="tableLayout">
@@ -368,6 +388,7 @@
       <p class="fw-method-print" id="methodPrint"></p>
       <div id="solution"></div>
     </section>
+    </div>
   </section>
 </main>
 <div id="termTip" class="term-tip" role="tooltip" hidden></div>

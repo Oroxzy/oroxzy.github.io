@@ -7,6 +7,7 @@ import {
   directionOf, angleFrom, alphaOf, parseAlpha, isOblique, positiveLoad, forcesHtml, resultTexts, issueEntries, agoText, changedRefs,
   isZeroShown, exampleMenu, barGroup, sortedBars, ritterHtml, miniArrow, slopeText, countsText, plural, cutReady, cutNumber,
   htmlBarName, normalizeMethod, solutionOptions, restoreView, methodName,
+  WIDE_KEY, SPLIT_KEY, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, splitAt, stepSplit, splitColumns, stickyTop,
 } from './app.js';
 import {
   snapPoint, snapToGrid, addNode, addBar, toggleSupport, addLoadAt, deleteRefs, nodesOfRefs, moveNodes, overlappingNode, refsInRect,
@@ -447,8 +448,33 @@ function englishGroup() {
   return { title: 'Oberfläche: englische Ausgabe', checks };
 }
 
+// Breitbild: Anteil der Skizze zwischen 25 und 75 %, Griff, Pfeiltasten, Spalten fürs CSS, stehenbleibende Skizze
+function wideGroup() {
+  const checks = [];
+  checks.push({ ok: WIDE_KEY === 'fachwerker-wide' && SPLIT_KEY === 'fachwerker-wide-split', text: 'Breitbild: Speicher fachwerker-wide und fachwerker-wide-split (wie im Skript im <head>)' });
+  checks.push({ ok: SPLIT_MIN === 0.25 && SPLIT_MAX === 0.75 && SPLIT_DEFAULT === 0.5 && SPLIT_STEP === 0.03, text: 'Breitbild: Anteil 25–75 %, Standard 50 %, Schritt 3 %' });
+  const clamped = [[0.4, 0.4], ['0.6', 0.6], [0.1, 0.25], [0.9, 0.75], ['0.750', 0.75], [1.5, 0.75], [0, null], [-0.3, null], ['', null], [null, null], [undefined, null], ['abc', null], [NaN, null], [Infinity, null]];
+  const badClamp = clamped.filter(([value, want]) => clampSplit(value) !== want);
+  checks.push({ ok: !badClamp.length, text: `Breitbild: gespeicherter Anteil begrenzt, leer oder ungültig = Standard${badClamp.length ? ` – falsch: ${badClamp.map(([v]) => String(v)).join(', ')}` : ''}` });
+  // Fläche 1000 px: Griff 14 px mit je 6 px Abstand, für die beiden Spalten bleiben 974 px
+  checks.push({ ok: near(splitAt(500, 1000), 0.5) && near(splitAt(13 + 0.4 * 974, 1000), 0.4) && splitAt(0, 1000) === 0.25 && splitAt(990, 1000) === 0.75 && splitAt(-50, 1000) === 0.25, text: 'Breitbild: Griff ziehen – Anteil aus der Zeigerlage, am Rand begrenzt' });
+  checks.push({ ok: splitAt(10, 20) === SPLIT_DEFAULT && splitAt(10, 0) === SPLIT_DEFAULT, text: 'Breitbild: ohne Platz (Fläche schmaler als der Griff) gilt der Standard' });
+  checks.push({ ok: stepSplit(0.5, 1) === 0.53 && stepSplit(0.5, -1) === 0.47 && stepSplit(null, 1) === 0.53 && stepSplit('', -1) === 0.47, text: 'Breitbild: Pfeiltasten → ← um 3 %, ohne Wert vom Standard aus' });
+  checks.push({ ok: stepSplit(0.74, 1) === 0.75 && stepSplit(0.75, 1) === 0.75 && stepSplit(0.26, -1) === 0.25 && stepSplit(0.25, -1) === 0.25, text: 'Breitbild: Pfeiltasten bleiben zwischen 25 und 75 %' });
+  let r = SPLIT_DEFAULT;
+  for (let i = 0; i < 20; i++) r = stepSplit(r, 1);
+  for (let i = 0; i < 7; i++) r = stepSplit(r, -1);
+  checks.push({ ok: r === 0.54, text: `Breitbild: 20 × → und 7 × ← ohne Rundungsfehler (${r})` });
+  const cols = splitColumns(0.4);
+  checks.push({ ok: !!cols && cols.sketch === '40.0fr' && cols.result === '60.0fr' && splitColumns(null) === null && splitColumns('x') === null && splitColumns(0.9).sketch === '75.0fr', text: 'Breitbild: Spalten fürs CSS (40.0fr | 60.0fr), Standard ohne Angabe' });
+  checks.push({ ok: stickyTop(900, 600, 62) === 74 && stickyTop(900, 814, 62) === 74, text: 'Breitbild: Skizze passt – bleibt unter der Kopfzeile stehen' });
+  checks.push({ ok: stickyTop(700, 800, 62) === -112 && stickyTop(700, 640, 62) === 48, text: 'Breitbild: Skizze höher als der Platz – ihr unterer Rand bleibt sichtbar' });
+  checks.push({ ok: ['wide', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplit', 'wideSplitTip', 'wideSplitReset'].every((key) => Array.isArray(UI_TEXTS[key]) && UI_TEXTS[key][0] && UI_TEXTS[key][1]), text: 'Breitbild: Knopf, Griff und Meldungen zweisprachig' });
+  return { title: 'Oberfläche: Breitbild', checks };
+}
+
 export function testGroups() {
   setLanguage('de', { store: false });
-  return [textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup()];
+  return [textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup()];
 }
 
