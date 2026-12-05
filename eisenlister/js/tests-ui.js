@@ -2,10 +2,10 @@
 import { HistoryStack } from './history.js';
 import { lengthFromDrag, angleFromDrag, nearestChoice } from './sketch.js';
 import { applyLegLength, applyBendAngle } from './editor.js';
-import { addRecent, RECENT_MAX } from './storage.js';
+import { addRecent, RECENT_MAX, unsavedRecent, pruneHandles, saveWork, kvSet, storageLost } from './storage.js';
 import { templateById, toSchenkel, defaultParams } from './shapes.js';
 
-export function testGroups() {
+export async function testGroups() {
   const checks = [];
   const h = new HistoryStack();
   h.reset('a');
@@ -48,9 +48,41 @@ export function testGroups() {
   const fixed = applyLegLength(hf2, 0, 100);
   checks.push({ ok: fixed.vorlage === 'buegel135' && fixed.schenkel[0].L === 100 && fixed.schenkel[5].L === 100, text: 'Doppelklick-Korrektur am Bügel: beide Haken auf das Mindestmass (gleicher Parameter H)' });
   let list = [];
-  for (let i = 0; i < RECENT_MAX + 2; i++) list = addRecent(list, { key: `k${i}`, title: `L${i}` });
-  checks.push({ ok: list.length === RECENT_MAX && list[0].key === `k${RECENT_MAX + 1}`, text: `Zuletzt: höchstens ${RECENT_MAX}, neuster vorne` });
-  list = addRecent(list, { key: 'k3', title: 'neu' });
+  for (let i = 0; i < RECENT_MAX + 2; i++) list = addRecent(list, { key: `k${i}`, title: `L${i}`, savedClean: true });
+  checks.push({ ok: list.length === RECENT_MAX && list[0].key === `k${RECENT_MAX + 1}`, text: `Zuletzt: höchstens ${RECENT_MAX} gesicherte, neuster vorne` });
+  list = addRecent(list, { key: 'k3', title: 'neu', savedClean: true });
   checks.push({ ok: list[0].title === 'neu' && list.filter((e) => e.key === 'k3').length === 1, text: 'Zuletzt: dieselbe Liste ersetzt ihren alten Eintrag' });
-  return [{ title: 'Oberflächenlogik', checks }];
+  return [{ title: 'Oberflächenlogik', checks }, await storageChecks()];
+}
+
+// Speicher im Browser: nichts Ungesichertes fällt still weg (Prüfrunde 5.12.2026)
+async function storageChecks() {
+  const checks = [];
+  let list = [];
+  for (let i = 0; i < RECENT_MAX + 3; i++) list = addRecent(list, { key: `u${i}`, title: `U${i}` });
+  checks.push({ ok: list.length === RECENT_MAX + 3 && unsavedRecent(list) === RECENT_MAX + 3, text: 'Zuletzt: ungesicherte Projekte fallen nie weg, auch über die Grenze hinaus' });
+  let mixed = [];
+  mixed = addRecent(mixed, { key: 's-alt', savedClean: true });
+  for (let i = 0; i < RECENT_MAX; i++) mixed = addRecent(mixed, { key: `u${i}` });
+  checks.push({ ok: mixed.length === RECENT_MAX && !mixed.some((e) => e.key === 's-alt') && unsavedRecent(mixed) === RECENT_MAX, text: 'Zuletzt: ist die Liste voll, fällt zuerst das gesicherte Projekt' });
+
+  const map = {};
+  for (let i = 0; i < 40; i++) map[`p${i}`] = { at: i };
+  const pruned = pruneHandles(map, new Set(['p0', 'p1']), 30);
+  checks.push({ ok: Object.keys(pruned).length === 32 && pruned.p0 && pruned.p1 && pruned.p39 && !pruned.p2 && map.p2, text: 'Datei-Verweise: offenes Projekt und «Zuletzt» behalten ihren, sonst die 30 neusten (Eingabe unverändert)' });
+
+  // nur ohne IndexedDB (Node): im Browser (tests.html) schrieben diese Prüfungen in die echte Arbeit unter «arbeit»
+  if (typeof indexedDB !== 'undefined') return { title: 'Speicher im Browser', checks };
+  // saveWork rechnet dann im Arbeitsspeicher, meldet aber ok = false (nicht dauerhaft gesichert)
+  const proj = (id, objekt) => ({ format: 'eisenlister', v: 1, projekt: { id, objekt, listen: [{ listeNr: 'L-1', positionen: [] }] } });
+  const toEntry = (w) => ({ key: w.model.projekt.id, title: w.model.projekt.objekt, model: w.model, savedClean: false });
+  const a = await saveWork({ model: proj('tab-a', 'Projekt A') }, toEntry);
+  const a2 = await saveWork({ model: proj('tab-a', 'Projekt A, geändert') }, toEntry);
+  const b = await saveWork({ model: proj('tab-b', 'Projekt B') }, toEntry);
+  checks.push({ ok: a.recent === null && a2.recent === null, text: 'Autosave: dasselbe Projekt verdrängt nichts' });
+  checks.push({ ok: Array.isArray(b.recent) && b.recent[0].key === 'tab-a' && b.recent[0].title === 'Projekt A, geändert', text: 'Autosave: ein anderes Projekt (zweiter Tab) schiebt den letzten Stand des ersten nach «Zuletzt»' });
+  const c = await saveWork({ model: proj('tab-c', 'Projekt C') }, () => null);
+  checks.push({ ok: c.recent === null, text: 'Autosave: nichts zu retten (eigener Tab, leeres Projekt) – «Zuletzt» bleibt, wie es ist' });
+  checks.push({ ok: a.ok === false && (await kvSet('test-x', 1)) === false && !storageLost(), text: 'Ohne Datenbank meldet die Sicherung false (die App warnt) statt still true' });
+  return { title: 'Speicher im Browser', checks };
 }

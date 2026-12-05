@@ -11,7 +11,7 @@ import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessory
 import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTemplate, carryRolls } from './shapes.js';
 import { editorSvg, compactSvg, cmText, formText, envelopeSvg } from './sketch.js';
 import { HistoryStack } from './history.js';
-import { kvGet, kvSet, storageOk, requestPersist, prefGet, prefSet, addRecent, mergeRecent } from './storage.js';
+import { kvGet, kvSet, storageOk, storageLost, requestPersist, prefGet, prefSet, addRecent, mergeRecent, unsavedRecent, pruneHandles, saveWork, RECENT_MAX } from './storage.js';
 import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE } from './files.js';
 import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
@@ -198,9 +198,33 @@ let persistAsked = false;
 function saveWorkNow() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  kvSet('arbeit', { model: state.model, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, listIndex: state.listIndex, saved: state.saved, mat: matUi.getWork() })
-    .then((ok) => { if (!ok) warnStorage(); });
+  const work = { model: state.model, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, listIndex: state.listIndex, saved: state.saved, mat: matUi.getWork(), at: Date.now(), tab: WORK_TAB };
+  tabProject(state.model.projekt.id);
+  // arbeitet ein zweiter Tab an einem anderen Projekt, kommt dessen Stand unter «Zuletzt» (statt überschrieben)
+  saveWork(work, displacedEntry).then(({ ok, recent }) => {
+    if (!ok) warnStorage();
+    if (recent) { state.recent = recent; renderRecent(); }
+  });
   if (tabs) tabs.postMessage({ type: 'saved', tab: TAB_ID });
+}
+
+// Stand, den saveWork unter «arbeit» verdrängt: nach «Zuletzt» – ausser er stammt aus diesem Tab (den hat
+// rememberCurrent beim Projektwechsel schon eingeordnet, auch bewusst nicht: leer, unverändertes Beispiel) oder ist leer
+function displacedEntry(old) {
+  if (old.tab && old.tab === WORK_TAB) return null;
+  const entry = recentEntry(old);
+  return hasContent(entry.model) ? entry : null;
+}
+
+// Projekt dieses Tabs (sessionStorage gilt je Tab und übersteht das Neuladen): Hat inzwischen ein anderer Tab ein
+// anderes Projekt gesichert, öffnet das Neuladen trotzdem wieder das eigene (aus «Zuletzt»). id = null: nur lesen.
+function tabProject(id) {
+  try {
+    if (id) sessionStorage.setItem('eisenlister-tab-projekt', id);
+    return sessionStorage.getItem('eisenlister-tab-projekt');
+  } catch {
+    return null;
+  }
 }
 
 // Sicherung im Browser gesperrt oder voll: einmal deutlich sagen (sonst wäre beim Schliessen des Tabs alles weg)
@@ -208,12 +232,24 @@ let storageWarned = false;
 function warnStorage() {
   if (storageWarned) return;
   storageWarned = true;
-  toast('Achtung: Der Browser lässt keine automatische Sicherung zu (Speicher gesperrt, voll oder privates Fenster). Bitte mit «Speichern» als Datei sichern.', 15000);
+  if (storageLost()) toast('Achtung: Eisenlister wurde in einem anderen Tab erneuert – dieser Tab kann nichts mehr im Browser sichern. Bitte mit «Speichern» als Datei sichern und den Tab neu laden.', 20000);
+  else toast('Achtung: Der Browser lässt keine automatische Sicherung zu (Speicher gesperrt, voll oder privates Fenster). Bitte mit «Speichern» als Datei sichern.', 15000);
 }
 
 // ---------- Mehrere Tabs ----------
-// Die Sicherung im Browser gibt es nur einmal: Arbeiten zwei Tabs gleichzeitig, überschreibt der eine den anderen.
+// Die automatische Sicherung im Browser gibt es nur einmal: Arbeiten zwei Tabs am selben Projekt, gilt der zuletzt
+// gesicherte Stand; ein anderes Projekt verdrängt den Stand des anderen Tabs nach «Zuletzt» (saveWork).
 const TAB_ID = newId();
+// Kennung dieses Tabs für den Autosave: wie TAB_ID, übersteht aber das Neuladen (sessionStorage gilt je Tab)
+const WORK_TAB = (() => {
+  try {
+    let id = sessionStorage.getItem('eisenlister-tab-id');
+    if (!id) { id = newId(); sessionStorage.setItem('eisenlister-tab-id', id); }
+    return id;
+  } catch {
+    return TAB_ID;
+  }
+})();
 let tabs = null;
 let tabWarned = false;
 const otherTabs = new Map(); // Tab → zuletzt gehört (ms)
@@ -221,7 +257,7 @@ const otherTabs = new Map(); // Tab → zuletzt gehört (ms)
 // der Drosselung im Browser oft nur noch einmal pro Minute; «bye» beim Schliessen kommt nicht in jedem Browser an)
 const TAB_PING_MS = 20000;
 const TAB_STALE_MS = 150000;
-const TAB_TEXT = 'Eisenlister ist noch in einem anderen Tab offen. Bitte nur in einem Tab arbeiten – die automatische Sicherung im Browser gibt es nur einmal (Speichern als Datei ist sicher).';
+const TAB_TEXT = 'Eisenlister ist noch in einem anderen Tab offen. Bitte nur in einem Tab arbeiten: Am selben Projekt gilt der zuletzt gesicherte Stand, ein anderes Projekt steht danach unter «Zuletzt» (Speichern als Datei ist sicher).';
 // Hinweis im Kopf bleibt stehen, solange ein anderer Tab offen ist (die Meldung unten verschwindet nach ein paar Sekunden)
 function showTabBadge() {
   const b = $('tabBadge');
@@ -2112,11 +2148,7 @@ function collapseHeadIfFilled() {
 // true = unter «Zuletzt» abgelegt; ein unverändertes Beispiel nicht (es lässt sich jederzeit neu laden)
 function rememberCurrent() {
   if (!hasContent() || (state.pristine && modelJson() === state.pristine)) return false;
-  const l = liste();
-  const n = state.model.projekt.listen.length;
-  const count = l.art === 'matten' ? `${l.matten.length} Matten` : `${l.positionen.length} Positionen`;
-  const title = ([l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ') || count) + (n > 1 ? ` · ${n} Listen` : '');
-  const entry = { key: state.model.projekt.id, title, at: Date.now(), model: clone(state.model), listIndex: state.listIndex, savedClean: state.saved === modelJson() };
+  const entry = { ...recentEntry({ model: clone(state.model), listIndex: state.listIndex }), savedClean: state.saved === modelJson() };
   state.recent = addRecent(state.recent, entry);
   renderRecent();
   // ein zweiter Tab kann «Zuletzt» inzwischen ergänzt haben: frisch lesen und zusammenführen, nicht überschreiben
@@ -2137,10 +2169,28 @@ function ago(at) {
   return new Date(at).toLocaleDateString('de-CH');
 }
 
+// Eintrag für «Zuletzt» aus einem Arbeitsstand { model, listIndex, saved, at } – auch für den Stand eines anderen Tabs,
+// den saveWork verdrängt (darum ohne state und ohne DOM). savedClean = steht so in einer Datei.
+function recentEntry(work) {
+  const m = sanitizeModel(work.model);
+  const n = m.projekt.listen.length;
+  const l = m.projekt.listen[Number.isInteger(work.listIndex) && work.listIndex > 0 && work.listIndex < n ? work.listIndex : 0];
+  const count = l.art === 'matten' ? `${l.matten.length} Matten` : `${l.positionen.length} Positionen`;
+  const title = ([l.listeNr, m.projekt.objekt || l.bauteil].filter(Boolean).join(' ') || count) + (n > 1 ? ` · ${n} Listen` : '');
+  return { key: m.projekt.id, title, at: work.at || Date.now(), model: m, listIndex: work.listIndex || 0, savedClean: typeof work.saved === 'string' && work.saved === JSON.stringify(m) };
+}
+
+let recentWarned = false;
 function renderRecent() {
   const others = state.recent.filter((e) => e.key !== state.model.projekt.id);
   $('recentPicker').hidden = !others.length;
-  $('recentSelect').innerHTML = `<option value="">…</option>${others.map((e) => `<option value="${esc(e.key)}">${esc(e.title)} · ${ago(e.at)}</option>`).join('')}`;
+  $('recentSelect').innerHTML = `<option value="">…</option>${others.map((e) => `<option value="${esc(e.key)}">${esc(e.title)} · ${ago(e.at)}${e.savedClean ? '' : ' · ungesichert'}</option>`).join('')}`;
+  // ungesicherte Projekte fallen unter «Zuletzt» nie weg (addRecent) – werden es mehr als sonst Platz haben, mahnen
+  const unsaved = unsavedRecent(others);
+  if (unsaved > RECENT_MAX && !recentWarned) {
+    recentWarned = true;
+    toast(`Unter «Zuletzt» stehen ${unsaved} Projekte, die nur im Browser liegen. Bitte als Datei speichern – der Browser-Speicher ist kein Archiv.`, 12000);
+  }
 }
 
 function loadModel(model, { saved = null, file = null, fileId = null, listIndex = 0 } = {}) {
@@ -2292,18 +2342,21 @@ function renderFileName() {
   $('saveButton').title = state.file ? `In «${state.file.name}» speichern (Strg+S)` : 'Projekt als Datei speichern (.eisenliste, Strg+S) – die sichere Ablage, der Browser-Speicher kann gelöscht werden';
 }
 
-// Datei zum offenen Projekt merken (oder vergessen); höchstens 30 Verweise, die ältesten fallen weg. expectId = id des
-// Projekts, das jetzt in der Datei steht: Strg+S prüft vorher, ob das noch so ist. Eine Datei gehört immer nur zu
-// einem Projekt – andere Verweise auf dieselbe Datei fallen weg (sonst überschriebe Strg+S dort später eine andere Fassung).
+// Datei zum offenen Projekt merken (oder vergessen). Das offene Projekt und die unter «Zuletzt» behalten ihren Verweis,
+// von den übrigen bleiben die 30 neusten (pruneHandles). expectId = id des Projekts, das jetzt in der Datei steht:
+// Strg+S prüft vorher, ob das noch so ist. Eine Datei gehört immer nur zu einem Projekt – andere Verweise auf dieselbe
+// Datei fallen weg (sonst überschriebe Strg+S dort später eine andere Fassung).
 async function rememberFile(handle, expectId = state.model.projekt.id) {
+  // id vor dem ersten await: wechselt inzwischen das Projekt, gehört die Datei trotzdem zu dem, für das sie gewählt wurde
+  // (vorher landete der Verweis dann beim neuen Projekt – und dessen Strg+S schrieb in die fremde Datei)
+  const id = state.model.projekt.id;
   state.file = handle ? { handle, name: handle.name, expectId, modified: null } : null;
   renderFileName();
   // Änderungszeit merken: Strg+S fragt, wenn die Datei inzwischen anderswo geändert wurde
   let modified = null;
   if (handle) { try { modified = (await handle.getFile()).lastModified; } catch { modified = null; } }
-  if (state.file && state.file.handle === handle) state.file.modified = modified;
+  if (state.file && state.file.handle === handle && state.model.projekt.id === id) state.file.modified = modified;
   const map = await fileHandles();
-  const id = state.model.projekt.id;
   if (handle) {
     for (const key of Object.keys(map)) {
       if (key === id || !map[key] || !map[key].handle || typeof handle.isSameEntry !== 'function') continue;
@@ -2313,8 +2366,7 @@ async function rememberFile(handle, expectId = state.model.projekt.id) {
   } else {
     delete map[id];
   }
-  for (const key of Object.keys(map).sort((a, b) => (map[b].at || 0) - (map[a].at || 0)).slice(30)) delete map[key];
-  await kvSet('dateien', map);
+  await kvSet('dateien', pruneHandles(map, new Set([id, state.model.projekt.id, ...state.recent.map((e) => e.key)])));
 }
 
 async function restoreFileHandle() {
@@ -3025,9 +3077,15 @@ async function init() {
     applyTheme(next);
   });
 
-  const [profil, zuletzt, work] = await Promise.all([kvGet('profil'), kvGet('zuletzt'), kvGet('arbeit')]);
+  const [profil, zuletzt, stored] = await Promise.all([kvGet('profil'), kvGet('zuletzt'), kvGet('arbeit')]);
   state.profile = sanitizeProfile(profil);
   state.recent = zuletzt || [];
+  // Neuladen: Hatte dieser Tab ein anderes Projekt offen, als jetzt unter «arbeit» steht (ein zweiter Tab hat seither
+  // gesichert und es nach «Zuletzt» verdrängt), das eigene wieder öffnen – ohne den Positionsentwurf, den gibt es dort nicht.
+  let work = stored;
+  const mine = tabProject(null);
+  const own = mine && stored && stored.model && stored.model.projekt && stored.model.projekt.id !== mine ? state.recent.find((e) => e.key === mine && e.model) : null;
+  if (own) work = { model: own.model, listIndex: own.listIndex, saved: own.savedClean ? JSON.stringify(sanitizeModel(own.model)) : null };
   // offene Änderung sofort sichern, wenn die Seite verlassen oder verborgen wird
   window.addEventListener('pagehide', () => { if (autosaveTimer) saveWorkNow(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden' && autosaveTimer) saveWorkNow(); });
@@ -3048,6 +3106,7 @@ async function init() {
     state.draft = newDraft();
   }
   history.reset(snapshot());
+  tabProject(state.model.projekt.id);
   // Vergleichsstand des Entwurfs mitgesichert: eine noch nicht hinzugefügte Position bleibt nach dem Neuladen «geändert»
   if (work && work.model && !state.editingId && typeof work.draftBase === 'string') state.draftBase = work.draftBase;
   else markDraftClean();
