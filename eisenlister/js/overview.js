@@ -2,7 +2,7 @@
 // Ordnung und Zeitabschnitte. Je Projekt-id eine Zeile; eine Konfliktkopie im Ordner bekommt eine eigene.
 //
 // Zeile { key, id, titel, objekt, unternehmer, listen, nListen, kg, geaendert, von, ort, ordner, pfad, lib, datei,
-//         lokalGeaendert, konflikt, lock, fehler, archiviert, angeheftet, still, offen, treffer,
+//         lokalGeaendert, konflikt, zweit, lock, fehler, archiviert, angeheftet, still, offen, treffer,
 //         nAb, termin, terminListe, nachAbgabe }
 //   nAb        Anzahl abgegebener Listen; termin = nächster erkannter Liefertermin einer noch nicht abgegebenen Liste
 //              (termin.js, mit terminListe = ihr Index); nachAbgabe = eine abgegebene Liste wurde seither geändert
@@ -10,7 +10,7 @@
 //   ort   'ordner' (Datei im Team-Ordner), 'datei' (als Datei gespeichert oder aus einer Datei geöffnet),
 //         'browser' (nur in diesem Browser – geht mit dem Browser-Speicher verloren)
 
-import { parseTermin, terminBald } from './termin.js';
+import { parseTermin, terminBezug, terminBald } from './termin.js';
 
 export const PINNED_MAX = 5;
 export const ARCHIVE_AFTER_DAYS = 183; // Archiv vorschlagen: ganz abgegeben und so lange unverändert
@@ -19,14 +19,19 @@ const DAY = 24 * 60 * 60 * 1000;
 // ---------- Suche ----------
 const stripAccents = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 const umlautsLong = (s) => s.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
-const SEP = /[-./_,:;\s]+/g;
+const SEP = /[-./_,:;]+/g;
 
-// Text in drei vergleichbare Formen: «ae» für ä, «a» für ä, ohne Trennzeichen (Nummern «50127-101.1» = «50127101 1»)
+// ohne Trennzeichen, aber je Wort: «50127-101.1» = «501271011», «3. OG» = «3og» (Leerzeichen neben einem
+// Trennzeichen fällt weg); «101 1. OG» bleibt «101 1og», «Büro Stadthaus» bleibt zwei Wörter
+const compactOf = (s) => s.replace(/[ \t ]*([-./_,:;])[ \t ]*/g, '$1').split(/\s+/).map((w) => w.replace(SEP, '')).filter(Boolean).join(' ');
+
+// Text in drei vergleichbare Formen: «ae» für ä, «a» für ä, ohne Trennzeichen (Nummern «50127-101.1» = «501271011»).
+// Felder mit Zeilenumbruch verbinden: ein Wort reicht nie über zwei Felder
 export function fold(text) {
-  const low = String(text || '').toLowerCase();
+  const low = String(text || '').normalize('NFC').toLowerCase();
   const long = stripAccents(umlautsLong(low));
   const short = stripAccents(low).replace(/ß/g, 'ss');
-  return { long, short, compact: long.replace(SEP, '') };
+  return { long, short, compact: compactOf(long) };
 }
 
 const hit = (hay, word) => hay.long.includes(word.long) || hay.short.includes(word.short) || (word.compact.length > 1 && hay.compact.includes(word.compact));
@@ -41,8 +46,8 @@ export function queryWords(text) {
 // Listen mit wenigstens einem Wort («decke 3og» nennt so nur «Decke 3.OG», nicht jede Decke)
 export function matchRow(row, words) {
   if (!words.length) return { treffer: [] };
-  const head = fold([row.objekt, row.unternehmer, row.adresse, row.titel, row.pfad, row.such].filter(Boolean).join(' '));
-  const lists = (row.listen || []).map((l) => fold([l.nr, l.plan, l.bauteil].filter(Boolean).join(' ')));
+  const head = fold([row.objekt, row.unternehmer, row.adresse, row.titel, row.pfad, row.such].filter(Boolean).join('\n'));
+  const lists = (row.listen || []).map((l) => fold([l.nr, l.plan, l.bauteil].filter(Boolean).join('\n')));
   const hits = lists.map(() => 0);
   for (const w of words) {
     let found = hit(head, w);
@@ -100,18 +105,28 @@ export function listStats(listen, now = Date.now()) {
       if (l.nachAbgabe) nachAbgabe = true;
       return;
     }
-    const t = parseTermin(l.termin, now);
+    const t = parseTermin(l.termin, now, terminBezug(l.datum));
     if (t && (!next || t.von < next.t.von)) next = { t, i };
   });
   return { nAb, termin: next ? next.t : null, terminListe: next ? next.i : -1, nachAbgabe };
 }
 
 // library: Indexeinträge der Bibliothek (loadIndex); folders: [{ key, name, items, locks }] (Team-Ordner, eingelesen);
-// ansicht: { [id]: { archiviert, angeheftet, still } }; current: id des offenen Projekts
-export function buildRows({ library = [], folders = [], ansicht = {}, current = null, now = Date.now() } = {}) {
+// ansicht: { [id]: { archiviert, angeheftet, still } }; current: id des offenen Projekts; links: Map id → { key, path }
+// (Datei, mit der das Projekt im Browser verknüpft ist, d:<id>)
+export function buildRows({ library = [], folders = [], ansicht = {}, current = null, now = Date.now(), links = null } = {}) {
   const libById = new Map(library.filter((e) => e && e.id).map((e) => [e.id, e]));
   const claimed = new Set();
   const rows = [];
+  // Der Stand im Browser gehört zu der Datei, mit der das Projekt verknüpft ist (gleiche id in zwei Dateien: Variante
+  // mit «Speichern unter …», Konfliktkopie); ohne Verweis zur ersten Datei, die nicht als Konfliktkopie gilt
+  const owner = new Map(); // id → key der Zeile mit dem Stand im Browser
+  for (const f of folders) {
+    for (const it of f.items || []) {
+      const l = it.entry && links && typeof links.get === 'function' ? links.get(it.entry.id) : null;
+      if (l && l.key === f.key && l.path === it.path) owner.set(it.entry.id, `dir:${f.key}:${it.path}`);
+    }
+  }
   for (const f of folders) {
     for (const it of f.items || []) {
       const lock = (f.locks && f.locks[it.path]) || null;
@@ -124,9 +139,9 @@ export function buildRows({ library = [], folders = [], ansicht = {}, current = 
       }
       const e = it.entry;
       // dieselbe id in einem zweiten Ordner oder als Konfliktkopie: eigene Zeile, ohne den Stand im Browser
-      const own = !e.konflikt && !claimed.has(e.id);
+      const own = owner.has(e.id) ? owner.get(e.id) === key : !e.konflikt && !claimed.has(e.id);
       const lib = own ? libById.get(e.id) || null : null;
-      if (own) claimed.add(e.id);
+      if (own) { claimed.add(e.id); owner.set(e.id, key); }
       const lokal = Boolean(lib && !lib.gesichert);
       const shown = lokal ? lib : e;
       rows.push({
@@ -147,6 +162,7 @@ export function buildRows({ library = [], folders = [], ansicht = {}, current = 
   for (const e of library) {
     if (!e || !e.id || claimed.has(e.id)) continue;
     const browser = (e.quelle || 'browser') === 'browser' && !e.gesichert;
+    owner.set(e.id, `lib:${e.id}`);
     rows.push({
       ...baseRow(e),
       key: `lib:${e.id}`,
@@ -164,11 +180,14 @@ export function buildRows({ library = [], folders = [], ansicht = {}, current = 
     });
   }
   for (const r of rows) {
-    const a = (r.id && ansicht[r.id]) || {};
+    // Archiv und Anheften gelten je id: nur für die Zeile, der die id gehört (nicht für eine Konfliktkopie oder
+    // dieselbe Datei in einem zweiten Ordner – die bleiben sichtbar und bekommen diese Aktionen nicht)
+    r.zweit = Boolean(r.id && owner.get(r.id) !== r.key);
+    const a = (r.id && !r.zweit && ansicht[r.id]) || {};
     r.archiviert = Boolean(a.archiviert);
     r.angeheftet = Boolean(a.angeheftet) && !r.archiviert;
     r.still = Boolean(a.still);
-    r.offen = Boolean(current && r.id === current && !r.konflikt);
+    r.offen = Boolean(current && r.id === current && owner.get(r.id) === r.key);
     r.treffer = [];
     Object.assign(r, listStats(r.listen, now));
   }
@@ -223,7 +242,7 @@ export function sortRows(rows, key = 'geaendert', dir = null) {
 // Projekte, die ganz abgegeben und seit einem halben Jahr unverändert sind (nicht angeheftet, nicht schon archiviert,
 // nicht «nicht mehr fragen»)
 export function archiveSuggestions(rows, now = Date.now(), days = ARCHIVE_AFTER_DAYS) {
-  return rows.filter((r) => r.id && !r.fehler && !r.konflikt && !r.archiviert && !r.angeheftet && !r.still && !r.offen
+  return rows.filter((r) => r.id && !r.fehler && !r.konflikt && !r.zweit && !r.archiviert && !r.angeheftet && !r.still && !r.offen
     && r.nListen > 0 && r.nAb === r.nListen && r.geaendert && now - r.geaendert > days * DAY);
 }
 

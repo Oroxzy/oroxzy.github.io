@@ -2,7 +2,8 @@
 import { createModel, createPosition, sanitizeModel } from './model.js';
 import { makeRecord } from './library.js';
 import { serializeModel, serializeProfile, createProfile, parseFile } from './files.js';
-import { writeZip, readZip, text } from './zip.js';
+import { writeZip, readZip, text, utf8 } from './zip.js';
+import { fileBaseName } from './files.js';
 import { backupEntries, backupMarks, backupName, planImport, importSummary, importKind, BACKUP_INFO } from './backup.js';
 
 const project = (objekt, extra = {}) => {
@@ -91,5 +92,37 @@ export async function testGroups() {
     text: `Import: ein Bericht in einer Zeile («${importSummary(steps)}»)`,
   });
   checks.push({ ok: importSummary([]) === 'nichts importiert', text: 'Import: leer' });
+
+  // ---------- Prüfrunde 4: ZIP tolerant, Prüfsumme, Datum je Eintrag, Namen ----------
+  const z3 = await writeZip([['a.eisenliste', '{"a":1}', 0], ['b.eisenliste', 'x'.repeat(400), 0], ['c.eisenliste', '{"c":3}', 0]]);
+  // in b (komprimiert, zweiter Eintrag) Bytes verändern
+  const hurt = z3.slice();
+  const bAt = (() => { for (let i = 0; i < hurt.length - 4; i++) if (hurt[i] === 0x50 && hurt[i + 1] === 0x4b && hurt[i + 2] === 3 && hurt[i + 3] === 4 && text(hurt.subarray(i + 30, i + 42)) === 'b.eisenliste') return i; return -1; })();
+  for (let k = 0; k < 6; k++) hurt[bAt + 42 + k] ^= 0xff;
+  const errs = [];
+  const okMap = await readZip(hurt, { errors: errs });
+  let strict = '';
+  try { await readZip(hurt); } catch (error) { strict = error.message; }
+  checks.push({ ok: bAt > 0 && okMap.size === 2 && okMap.has('a.eisenliste') && okMap.has('c.eisenliste') && errs.length === 1 && errs[0].name === 'b.eisenliste' && /beschädigt/.test(errs[0].error) && /b.eisenliste/.test(strict), text: 'ZIP: ein beschädigter Eintrag wird gemeldet, die anderen kommen trotzdem (Prüfsumme je Eintrag)' });
+  const stored = await writeZip([['s.json', utf8('{"x":1}'), 0]]);
+  const st2 = stored.slice();
+  const sAt = st2.indexOf(0x7b, 30); // «{» im ungepackten Eintrag
+  st2[sAt + 5] = 0x39; // {"x":9}
+  const e2 = [];
+  const m2 = await readZip(st2, { errors: e2 });
+  checks.push({ ok: m2.size === 0 && e2.length === 1 && /Prüfsumme/.test(e2[0].error), text: 'ZIP: veränderter ungepackter Eintrag fällt an der Prüfsumme auf' });
+  const when = new Date(2026, 10, 20, 14, 31, 10).getTime();
+  const dated = await writeZip([['d.txt', 'd', when], ['e.txt', 'e', 0]]);
+  const dv = new DataView(dated.buffer);
+  const t0 = dv.getUint16(10, true);
+  const d0 = dv.getUint16(12, true);
+  checks.push({ ok: (d0 >> 9) + 1980 === 2026 && ((d0 >> 5) & 15) === 11 && (d0 & 31) === 20 && (t0 >> 11) === 14 && ((t0 >> 5) & 63) === 31, text: 'ZIP: jeder Eintrag trägt seine Zeit (Sicherung: letzte Änderung), ohne Zeit fest 1.1.2026' });
+  const nfd = project('Haus ä');
+  const nfc = project('Haus ä');
+  const en = backupEntries([makeRecord({ model: nfd }), makeRecord({ model: nfc })]).map(([n]) => n);
+  const longName = fileBaseName(project('x'.repeat(79) + '😀y'));
+  checks.push({ ok: en[0] === 'Haus ä.eisenliste' && en[1] === 'Haus ä (2).eisenliste' && [...longName].length === 80 && longName.endsWith('😀'), text: 'Sicherung: Namen in NFC (ä einmal, nicht zweimal unsichtbar verschieden), gekürzt nach Zeichen' });
+  const fromZip = await planImport([{ name: 'z.eisenliste', text: serializeModel(project('Aus ZIP')), zip: true }], () => undefined);
+  checks.push({ ok: fromZip[0].action === 'neu' && fromZip[0].zip === true, text: 'Import aus einer Sicherung: als solcher markiert (gilt danach nicht als «als Datei gesichert»)' });
   return [{ title: 'Sicherung und Import', checks }];
 }

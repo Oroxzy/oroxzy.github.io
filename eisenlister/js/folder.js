@@ -88,8 +88,9 @@ export async function scanFolder(root, cache = {}, { onProgress = null } = {}) {
         item.entry = old.entry;
       } else {
         read++;
+        const text = await file.text(); // Lesefehler (offline, gesperrt) nicht merken: beim nächsten Mal nochmals lesen
         try {
-          const result = parseFile(await file.text(), f.name);
+          const result = parseFile(text, f.name);
           if (result.kind !== 'model') throw new Error('keine Eisenliste');
           item.entry = folderEntry(result.model, result.meta, file, f.path);
         } catch (error) {
@@ -137,19 +138,22 @@ export function markConflictCopies(items) {
 // ---------- Hinweisdatei ----------
 export async function readLockHandle(handle) {
   try {
-    const raw = JSON.parse(await (await handle.getFile()).text());
+    const file = await handle.getFile();
+    const raw = JSON.parse(await file.text());
     if (!raw || typeof raw !== 'object') return null;
-    return { von: String(raw.von || '').slice(0, 60), seit: String(raw.seit || ''), erneuert: String(raw.erneuert || raw.seit || ''), tab: String(raw.tab || '').slice(0, 60) };
+    return { von: String(raw.von || '').slice(0, 60), seit: String(raw.seit || ''), erneuert: String(raw.erneuert || raw.seit || ''), tab: String(raw.tab || '').slice(0, 60), geaendert: file.lastModified || 0 };
   } catch {
     return null;
   }
 }
 
-// gilt der Hinweis noch (nicht verwaist) und stammt er von einem anderen Tab?
+// gilt der Hinweis noch (nicht verwaist) und stammt er von einem anderen Tab? «erneuert» kommt von der Uhr des
+// anderen Rechners, die Änderungszeit der Datei vom Dateisystem: gilt, wenn eines von beiden frisch ist
 export function lockActive(info, tab, now = Date.now()) {
   if (!info || (tab && info.tab === tab)) return false;
   const t = Date.parse(info.erneuert);
-  return Number.isFinite(t) && now - t < LOCK_STALE_MS;
+  const fresh = (x) => Number.isFinite(x) && x > 0 && Math.abs(now - x) < LOCK_STALE_MS;
+  return fresh(t) || fresh(info.geaendert);
 }
 
 export async function readLock(dir, name) {

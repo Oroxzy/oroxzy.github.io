@@ -15,8 +15,10 @@ export function backupName(now = Date.now()) {
   return `Eisenlister-Sicherung ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}.zip`;
 }
 
-// eindeutige Dateinamen (Windows unterscheidet Gross/Klein nicht)
-function uniqueName(base, ext, used) {
+// eindeutige Dateinamen (Windows unterscheidet Gross/Klein nicht; «ä» als ein Zeichen oder a + Trema ist derselbe
+// Name – darum NFC)
+function uniqueName(rawBase, ext, used) {
+  const base = String(rawBase).normalize('NFC');
   let name = `${base}${ext}`;
   for (let n = 2; used.has(name.toLowerCase()); n++) name = `${base} (${n})${ext}`;
   used.add(name.toLowerCase());
@@ -35,7 +37,7 @@ export function backupEntries(records, { profile = null, ansicht = {}, now = Dat
     const id = model.projekt.id;
     const name = uniqueName(fileBaseName(model), EXT_LIST, used);
     const gespeichert = rec.geaendert ? new Date(rec.geaendert).toISOString() : '';
-    entries.push([name, serializeModel(model, gespeichert || von ? { gespeichert, von } : null)]);
+    entries.push([name, serializeModel(model, gespeichert || von ? { gespeichert, von } : null), rec.geaendert || 0]);
     const a = ansicht[id] || {};
     projekte.push({ id, datei: name, geaendert: gespeichert, ...(a.archiviert ? { archiviert: true } : {}), ...(a.angeheftet ? { angeheftet: true } : {}) });
   }
@@ -84,7 +86,8 @@ export async function planImport(files, lookup) {
   const planned = new Map(); // id → { json, t } aus diesem Import
   const steps = [];
   for (const f of files) {
-    const step = { name: f.name, action: 'fehler', model: null, meta: null, notes: [], error: '', handle: f.handle || null, keepCopy: false, pruefen: false };
+    // zip: aus einer Sicherung – der Stand steht in keiner verknüpften Datei
+    const step = { name: f.name, action: 'fehler', model: null, meta: null, notes: [], error: '', handle: f.handle || null, keepCopy: false, pruefen: false, zip: Boolean(f.zip) };
     steps.push(step);
     let result;
     try {

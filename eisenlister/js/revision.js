@@ -43,13 +43,20 @@ function diff(from, to, key) {
   return { changed, added, removed };
 }
 
-// Fingerabdruck des Inhalts (Positionen, Matten, Zubehör), wie ihn die Biegerei sieht: bei der Abgabe festgehalten
-// (liste.abgabeStand), daran erkennt die App «seither geändert». Umsortieren zählt nicht (nach id geordnet).
+// Fingerabdruck des Inhalts (Positionen, Matten, Zubehör, Stahlsorte), wie ihn die Biegerei sieht: bei der Abgabe
+// festgehalten (liste.abgabeStand), daran erkennt die App «seither geändert». Umsortieren zählt nicht (nach id
+// geordnet). Die Sorte zählt erst, wenn sie nicht B500B ist – so bleiben Abgaben von vor dieser Regel gültig.
 export function contentStamp(liste) {
   const l = liste || {};
   const byId = (a, key) => (Array.isArray(a) ? a : []).map((x) => [String(x.id), key(x)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
-  const s = JSON.stringify([byId(l.positionen, posKey), byId(l.matten, matKey), byId(l.zubehoer, accKey)]);
-  // FNV-1a, zweimal mit verschiedenem Anfang (64 Bit genügen, um zufällige Gleichheit auszuschliessen)
+  const parts = [byId(l.positionen, posKey), byId(l.matten, matKey), byId(l.zubehoer, accKey)];
+  if (l.sorte && l.sorte !== 'B500B') parts.push(String(l.sorte));
+  return textHash(JSON.stringify(parts));
+}
+
+// kurzer Hash eines Texts: FNV-1a, zweimal mit verschiedenem Anfang (64 Bit genügen, um zufällige Gleichheit
+// auszuschliessen), Base36
+export function textHash(s) {
   let a = 0x811c9dc5;
   let b = 0x01000193 ^ 0x5bd1e995;
   for (let i = 0; i < s.length; i++) {

@@ -31,8 +31,10 @@ const dec = new TextDecoder();
 export const utf8 = (text) => enc.encode(text);
 export const text = (bytes) => dec.decode(bytes);
 
-// ZIP lesen: Map Name → Bytes (in der Reihenfolge des Archivs)
-export async function readZip(input) {
+// ZIP lesen: Map Name → Bytes (in der Reihenfolge des Archivs). Jeder Eintrag wird mit seiner Prüfsumme (CRC aus dem
+// Verzeichnis) verglichen. errors: Liste – dann werden beschädigte Einträge übergangen und dort gemeldet
+// ({ name, error }), statt dass das ganze Archiv scheitert (Sicherung mit einem kaputten Projekt)
+export async function readZip(input, { errors = null } = {}) {
   const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   let eocd = -1;
@@ -43,37 +45,61 @@ export async function readZip(input) {
   const count = view.getUint16(eocd + 10, true);
   let p = view.getUint32(eocd + 16, true);
   const files = new Map();
+  const inRange = (a, n) => a >= 0 && a + n <= bytes.length;
   for (let n = 0; n < count; n++) {
-    if (view.getUint32(p, true) !== 0x02014b50) throw new Error('ZIP-Verzeichnis beschädigt.');
+    if (!inRange(p, 46) || view.getUint32(p, true) !== 0x02014b50) throw new Error('ZIP-Verzeichnis beschädigt.');
     const method = view.getUint16(p + 10, true);
+    const crc = view.getUint32(p + 16, true);
     const csize = view.getUint32(p + 20, true);
     const nameLen = view.getUint16(p + 28, true);
     const extraLen = view.getUint16(p + 30, true);
     const commentLen = view.getUint16(p + 32, true);
     const local = view.getUint32(p + 42, true);
+    if (!inRange(p + 46, nameLen)) throw new Error('ZIP-Verzeichnis beschädigt.');
     const name = text(bytes.subarray(p + 46, p + 46 + nameLen));
     p += 46 + nameLen + extraLen + commentLen;
-    if (view.getUint32(local, true) !== 0x04034b50) throw new Error(`ZIP-Eintrag beschädigt: ${name}`);
-    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
-    const data = bytes.subarray(start, start + csize);
     if (name.endsWith('/')) continue;
-    if (method === 0) files.set(name, data.slice());
-    else if (method === 8) files.set(name, await inflateRaw(data));
-    else throw new Error(`ZIP-Kompression ${method} wird nicht unterstützt: ${name}`);
+    try {
+      if (!inRange(local, 30) || view.getUint32(local, true) !== 0x04034b50) throw new Error('beschädigt');
+      const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+      if (!inRange(start, csize)) throw new Error('abgeschnitten');
+      const data = bytes.subarray(start, start + csize);
+      let out;
+      if (method === 0) out = data.slice();
+      else if (method === 8) {
+        try { out = await inflateRaw(data); } catch { throw new Error('beschädigt (lässt sich nicht entpacken)'); }
+      } else throw new Error(`Kompression ${method} wird nicht unterstützt`);
+      if (crc32(out) !== crc) throw new Error('beschädigt (Prüfsumme stimmt nicht)');
+      files.set(name, out);
+    } catch (error) {
+      const msg = (error && error.message) || 'beschädigt';
+      if (!errors) throw new Error(`ZIP-Eintrag «${name}»: ${msg}.`);
+      errors.push({ name, error: msg });
+    }
   }
   return files;
 }
 
-// ZIP schreiben: entries = Map oder [[Name, Bytes|Text]]; [Content_Types].xml kommt zuerst (wie Excel es macht)
+// Zeit eines Eintrags im DOS-Format (Ortszeit, 2-s-Schritte); ohne Zeit fest 1.1.2026 12:00 (gleiche Eingabe, gleiche Datei)
+function dosTime(ms) {
+  const d = ms ? new Date(ms) : null;
+  if (!d || !(d.getFullYear() >= 1980 && d.getFullYear() <= 2107)) return { time: 12 << 11, date: ((2026 - 1980) << 9) | (1 << 5) | 1 };
+  return {
+    time: (d.getHours() << 11) | (d.getMinutes() << 5) | Math.floor(d.getSeconds() / 2),
+    date: ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate(),
+  };
+}
+
+// ZIP schreiben: entries = Map oder [[Name, Bytes|Text, Zeit (ms, wahlweise)]]; [Content_Types].xml kommt zuerst (wie
+// Excel es macht)
 export async function writeZip(entries) {
-  const list = [...(entries instanceof Map ? entries.entries() : entries)].map(([name, data]) => [name, typeof data === 'string' ? utf8(data) : data]);
+  const list = [...(entries instanceof Map ? entries.entries() : entries)].map(([name, data, ms]) => [name, typeof data === 'string' ? utf8(data) : data, ms || 0]);
   list.sort((a, b) => (a[0] === '[Content_Types].xml' ? -1 : b[0] === '[Content_Types].xml' ? 1 : 0));
   const chunks = [];
   const central = [];
   let offset = 0;
-  const time = (12 << 11) | (0 << 5); // 12:00
-  const date = ((2026 - 1980) << 9) | (1 << 5) | 1; // 1.1.2026 (feste Zeit: gleiche Eingabe, gleiche Datei)
-  for (const [name, data] of list) {
+  for (const [name, data, ms] of list) {
+    const { time, date } = dosTime(ms);
     const nameBytes = utf8(name);
     const crc = crc32(data);
     let method = 8;

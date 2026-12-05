@@ -55,6 +55,8 @@ export function createPosition(over = {}) {
   };
 }
 
+// Felder in derselben Reihenfolge wie sanitizeListe: sonst hätte eine neue Liste ein anderes JSON als dieselbe Liste
+// nach dem Neuladen (gälte als «ungesichert», Speichern in den Team-Ordner sähe eine Änderung)
 export function createListe(over = {}) {
   return {
     id: newId(),
@@ -63,17 +65,17 @@ export function createListe(over = {}) {
     rev: '',
     datum: today(),
     bauteil: '',
-    sorte: 'B500B',
     gez: '',
     gepr: '',
     liefertermin: '',
     beton: '',
+    sorte: 'B500B',
     bemerkung: '',
     status: '',
     abgegebenAm: '',
     abgabeStand: '',
-    art: 'staebe',
     positionen: [],
+    art: 'staebe',
     matten: [],
     zubehoer: [],
     revisionen: [],
@@ -175,6 +177,14 @@ export function sanitizeZubehoer(z) {
   };
 }
 
+// JJJJ-MM-TT und ein Tag, den es gibt (nicht «2026-13-45»)
+export function validIsoDate(v) {
+  const m = typeof v === 'string' ? /^(\d{4})-(\d{2})-(\d{2})$/.exec(v) : null;
+  if (!m) return false;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return d.getFullYear() === Number(m[1]) && d.getMonth() === Number(m[2]) - 1 && d.getDate() === Number(m[3]);
+}
+
 export function sanitizeListe(l) {
   const src = l && typeof l === 'object' ? l : {};
   const fields = ['listeNr', 'planNr', 'rev', 'datum', 'bauteil', 'gez', 'gepr', 'liefertermin'];
@@ -185,7 +195,7 @@ export function sanitizeListe(l) {
   out.bemerkung = text(src.bemerkung, LIMITS.langtext);
   // Status der Liste: nur «abgegeben» gilt, sonst in Arbeit (ohne Datum und Fingerabdruck)
   out.status = src.status === 'abgegeben' ? 'abgegeben' : '';
-  out.abgegebenAm = out.status && typeof src.abgegebenAm === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(src.abgegebenAm) ? src.abgegebenAm : '';
+  out.abgegebenAm = out.status && validIsoDate(src.abgegebenAm) ? src.abgegebenAm : '';
   out.abgabeStand = out.status && typeof src.abgabeStand === 'string' && /^[0-9a-z]{1,16}$/.test(src.abgabeStand) ? src.abgabeStand : '';
   out.positionen = Array.isArray(src.positionen) ? src.positionen.slice(0, LIMITS.positionen).map(sanitizePosition) : [];
   // doppelte ids (z. B. von Hand kopierte Zeilen) würden Bearbeiten und Löschen in die falsche Zeile lenken
@@ -234,10 +244,19 @@ export function nextListeNr(nr) {
 }
 
 
+// höchstens so viele Listen je Projekt (Zusammenführen prüft vorher, damit nichts still wegfällt)
+export const MAX_LISTEN = 50;
+
 export function sanitizeModel(raw) {
   const src = raw && typeof raw === 'object' ? raw : {};
   const p = src.projekt && typeof src.projekt === 'object' ? src.projekt : {};
-  const listen = Array.isArray(p.listen) && p.listen.length ? p.listen.slice(0, 50).map(sanitizeListe) : [createListe()];
+  const listen = Array.isArray(p.listen) && p.listen.length ? p.listen.slice(0, MAX_LISTEN).map(sanitizeListe) : [createListe()];
+  // doppelte Listen-ids (von Hand bearbeitete Datei) brächten Zusammenführen und Öffnen durcheinander
+  const seen = new Set();
+  for (const l of listen) {
+    while (seen.has(l.id)) l.id = newId();
+    seen.add(l.id);
+  }
   return {
     format: FORMAT,
     v: VERSION,

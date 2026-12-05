@@ -187,6 +187,8 @@ export function fileBaseName(model) {
   const p = model && model.projekt ? model.projekt : {};
   const l = p.listen && p.listen[0] ? p.listen[0] : {};
   const parts = [l.listeNr || l.planNr, p.objekt || l.bauteil].filter(Boolean).join(' ');
-  const base = parts.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80);
+  // NFC und nach Zeichen gekürzt (nicht nach UTF-16-Einheiten: ein Emoji an der Grenze würde zerschnitten)
+  const clean = parts.normalize('NFC').replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').replace(/\s+/g, ' ').trim();
+  const base = [...clean].slice(0, 80).join('').trim();
   return base || 'Eisenliste';
 }

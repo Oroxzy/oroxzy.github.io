@@ -124,7 +124,9 @@ export async function testGroups() {
   await writeLock(dir, name, { von: 'LB', tab: 't-lb', seit: '2026-12-05T13:00:00.000Z' });
   const l2 = await readLock(dir, name);
   checks.push({ ok: l2.seit === '2026-12-05T13:00:00.000Z' && l2.erneuert !== l2.seit, text: 'Hinweis erneuern: «seit» bleibt, «erneuert» rückt nach' });
-  checks.push({ ok: !lockActive(l2, 't-mk', Date.parse(l2.erneuert) + LOCK_STALE_MS + 1) && !lockActive(null, 't-mk'), text: 'Hinweis älter als 5 min gilt als verwaist' });
+  checks.push({ ok: !lockActive({ ...l2, geaendert: 0 }, 't-mk', Date.parse(l2.erneuert) + LOCK_STALE_MS + 1) && !lockActive(null, 't-mk'), text: 'Hinweis älter als 5 min gilt als verwaist' });
+  const now5 = Date.parse('2026-12-05T14:00:00.000Z');
+  checks.push({ ok: lockActive({ von: 'MK', erneuert: new Date(now5 - 6 * 60000).toISOString(), tab: 'x', geaendert: now5 - 30000 }, 't-lb', now5) && !lockActive({ von: 'MK', erneuert: new Date(now5 - 6 * 60000).toISOString(), tab: 'x', geaendert: now5 - 6 * 60000 }, 't-lb', now5) && typeof l2.geaendert === 'number', text: 'Hinweis: gilt auch, wenn nur die Dateizeit frisch ist (Uhr des anderen Rechners geht nach)' });
   checks.push({ ok: !(await removeLock(dir, name, 't-mk')) && (await readLock(dir, name)) && (await removeLock(dir, name, 't-lb')) && !(await readLock(dir, name)), text: 'Fremden Hinweis nie löschen, eigenen schon' });
   // Ordner weg (Laufwerk getrennt): Fehler, nicht «leer» – sonst verschwänden alle Projekte aus «Zuletzt»
   const gone = { kind: 'directory', name: 'weg', async *entries() { throw notFound('weg'); } };

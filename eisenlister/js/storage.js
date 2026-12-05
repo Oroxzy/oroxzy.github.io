@@ -160,8 +160,9 @@ export async function kvList(prefix) {
 
 // Projekt sichern: Satz p:<id> und Indexeintrag i:<id> in einer Transaktion, aber nur, wenn dort noch der Stand liegt,
 // von dem dieser Tab ausgeht (rev === expectRev; 0 = noch nie gesichert). Sonst hat inzwischen ein anderer Tab
-// gesichert: nichts überschreiben, { conflict: gespeicherter Satz } zurück (die App legt dann eine Kopie an).
-// Ergebnis { written, durable, rev, conflict }.
+// gesichert: nichts überschreiben, { conflict: gespeicherter Satz } zurück (die App legt dann eine Kopie an). Fehlt der
+// Satz ganz (Papierkorb, Speicher geleert), obwohl der Tab ein rev erwartet: { missing: true } – die App entscheidet,
+// ob sie ihn neu anlegt (expectRev 0). Ergebnis { written, durable, rev, conflict, missing }.
 export async function saveProject(id, record, index, expectRev, { strict = false } = {}) {
   const pk = `p:${id}`;
   const ik = `i:${id}`;
@@ -169,7 +170,7 @@ export async function saveProject(id, record, index, expectRev, { strict = false
   if (!db) {
     const old = memory.get(pk);
     const rev = (old && old.rev) || 0;
-    if (rev !== expectRev) return { written: false, durable: false, rev, conflict: structuredClone(old) };
+    if (rev !== expectRev) return { written: false, durable: false, rev, conflict: old ? structuredClone(old) : null, missing: !old };
     memory.set(pk, structuredClone({ ...record, rev: rev + 1 }));
     memory.set(ik, structuredClone({ ...index, rev: rev + 1 }));
     return { written: true, durable: false, rev: rev + 1, conflict: null };
@@ -183,7 +184,7 @@ export async function saveProject(id, record, index, expectRev, { strict = false
       req.onsuccess = () => {
         const old = req.result;
         const rev = (old && old.rev) || 0;
-        if (rev !== expectRev) { result = { written: false, durable: true, rev, conflict: old }; return; }
+        if (rev !== expectRev) { result = { written: false, durable: true, rev, conflict: old || null, missing: !old }; return; }
         st.put({ ...record, rev: rev + 1 }, pk);
         st.put({ ...index, rev: rev + 1 }, ik);
         result = { written: true, durable: true, rev: rev + 1, conflict: null };

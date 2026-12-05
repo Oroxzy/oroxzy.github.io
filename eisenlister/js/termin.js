@@ -1,7 +1,7 @@
 // Liefertermin erkennen (ohne DOM). Der Liefertermin bleibt Freitext («12.12.», «KW 50», «nach Abruf», «ab 14.12.
 // vormittags»); für Übersicht, Filter «Termin bald» und Ordnung nimmt die App das erste Datum im Text.
 //
-// parseTermin(text, now) → null oder { von, bis, kind, kw?, jahr }   von/bis = Mitternacht (Ortszeit) des ersten und
+// parseTermin(text, now, ref) → null oder { von, bis, kind, kw?, kw2?, jahr }   von/bis = Mitternacht (Ortszeit) des ersten und
 //   letzten Tags: beim Datum derselbe Tag, bei «KW 50» Montag bis Freitag der ISO-Woche
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -35,49 +35,105 @@ function isoWeekMonday(y, w) {
   return thursday.getFullYear() === y ? d.getTime() : null;
 }
 
-// ohne Jahr: das Jahr, das am nächsten bei heute liegt («20.12.» im Januar = vergangener Dezember)
-function nearest(now, make) {
-  const y = new Date(now).getFullYear();
+// Jahr zu einem Datum ohne Jahr. Mit Bezug (Listendatum): das Jahr, in dem das Datum zwischen 2 Monaten vor und
+// 10 Monaten nach dem Bezug liegt – so bleibt die Deutung, wie sie beim Eintragen war («15.6.» bleibt überfällig,
+// auch im Dezember). Ohne Bezug: das Jahr, das am nächsten bei heute liegt («20.12.» im Januar = vergangener Dezember).
+const BEFORE = 61 * DAY;
+const AFTER = 304 * DAY;
+function pickYear(base, make, fixed) {
+  const y = new Date(base).getFullYear();
   let best = null;
   for (const year of [y - 1, y, y + 1]) {
     const t = make(year);
-    if (t !== null && (best === null || Math.abs(t - now) < Math.abs(best.t - now))) best = { t, year };
+    if (t === null) continue;
+    if (fixed && t >= base - BEFORE && t < base + AFTER) return { t, year };
+    if (best === null || Math.abs(t - base) < Math.abs(best.t - base)) best = { t, year };
   }
   return best;
 }
 
 const fullYear = (s) => (s.length === 2 ? 2000 + Number(s) : Number(s));
 
-// 2026-12-12 | 12.12.2026, 12.12.26, 12.12. (mit Punkt am Schluss: «3.5 t» ist kein Datum) | KW 50, KW50, KW 50/2026
-const PATTERN = /(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)|(?<![\d.])(\d{1,2})\.\s?(\d{1,2})\.(?:\s?(\d{4}|\d{2})(?![\d.]))?|\bKW\s?(\d{1,2})(?:\s?[/.-]\s?(\d{4}|\d{2})(?!\d))?(?!\d)/gi;
+// Jahr hinter «TT.MM.»: zwei- oder vierstellig direkt nach dem Punkt («12.12.26», «12.12.2026»), mit Leerschlag nur
+// vierstellig («12.12. 2026»). Keine Uhrzeit («12.12. 14 Uhr», «12.12.08:00», «14.12. 16h»); ein Satzpunkt darf folgen.
+const YEAR = String.raw`(?:(\d{4}|\d{2})|\s(\d{4}))(?!\d|\.\d|:|\s?(?:Uhr|h)\b)`;
+const DM = String.raw`(?<![\d.])(\d{1,2})\.\s?(\d{1,2})\.`;
+// Reihenfolge der Muster: ISO | «14.–18.12.» | «12.12.[Jahr][–18.12.[Jahr]]» | «KW 50[/2026 | /51 | -51]»
+const PATTERN = new RegExp([
+  String.raw`(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)`,
+  String.raw`(?<![\d.])(\d{1,2})\.?\s?[–-]\s?(\d{1,2})\.\s?(\d{1,2})\.(?:${YEAR})?`,
+  String.raw`${DM}(?:${YEAR})?(?:\s?[–-]\s?(\d{1,2})\.\s?(\d{1,2})\.(?:${YEAR})?)?`,
+  String.raw`\bKW\s?(\d{1,2})(?:\s?([/.–-])\s?(\d{4}|\d{2})(?!\d))?(?!\d)`,
+].join('|'), 'gi');
 
-export function parseTermin(text, now = Date.now()) {
+// Bezug für Termine ohne Jahr aus dem Listendatum («05.12.2026», «5.12.26», «2026-12-05»); null, wenn keines
+export function terminBezug(datum) {
+  const s = String(datum || '').trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  if (m) return validDate(Number(m[1]), Number(m[2]), Number(m[3]));
+  m = /^(\d{1,2})\.\s?(\d{1,2})\.\s?(\d{4}|\d{2})$/.exec(s);
+  return m ? validDate(fullYear(m[3]), Number(m[2]), Number(m[1])) : null;
+}
+
+// ref: Bezug für Daten ohne Jahr (terminBezug des Listendatums); ohne ref zählt heute
+export function parseTermin(text, now = Date.now(), ref = null) {
   const s = String(text || '').slice(0, 200);
   if (!s.trim()) return null;
-  const today = startOfDay(now);
+  const fixed = typeof ref === 'number' && Number.isFinite(ref);
+  const base = fixed ? ref : startOfDay(now);
+  const dayOf = (d, mo, y2, y4) => {
+    const y = y2 || y4;
+    if (y) { const t = validDate(fullYear(y), mo, d); return t === null ? null : { t, year: fullYear(y) }; }
+    return pickYear(base, (yy) => validDate(yy, mo, d), fixed);
+  };
+  const range = (a, b) => ({ von: a.t, bis: b && b.t >= a.t && b.t - a.t <= 62 * DAY ? b.t : a.t, kind: 'datum', jahr: a.year });
   for (const m of s.matchAll(PATTERN)) {
     if (m[1]) {
       const t = validDate(Number(m[1]), Number(m[2]), Number(m[3]));
       if (t !== null) return { von: t, bis: t, kind: 'datum', jahr: Number(m[1]) };
     } else if (m[4]) {
-      const d = Number(m[4]);
-      const mo = Number(m[5]);
-      if (m[6]) {
-        const y = fullYear(m[6]);
-        const t = validDate(y, mo, d);
-        if (t !== null) return { von: t, bis: t, kind: 'datum', jahr: y };
-      } else {
-        const best = nearest(today, (y) => validDate(y, mo, d));
-        if (best) return { von: best.t, bis: best.t, kind: 'datum', jahr: best.year };
+      // «14.–18.12.»: Bereich im selben Monat
+      const b = dayOf(Number(m[5]), Number(m[6]), m[7], m[8]);
+      const a = b && validDate(b.year, Number(m[6]), Number(m[4]));
+      if (b && a !== null) return range({ t: a, year: b.year }, b);
+    } else if (m[9]) {
+      const a = dayOf(Number(m[9]), Number(m[10]), m[11], m[12]);
+      if (!a) continue;
+      // «14.12.–18.12.»: zweites Datum ohne Jahr im Jahr des ersten (bzw. im nächsten, wenn es sonst davor läge)
+      let b = null;
+      if (m[13]) {
+        const d2 = Number(m[13]);
+        const mo2 = Number(m[14]);
+        if (m[15] || m[16]) b = dayOf(d2, mo2, m[15], m[16]);
+        else {
+          const t2 = validDate(a.year, mo2, d2);
+          const t3 = t2 !== null && t2 < a.t ? validDate(a.year + 1, mo2, d2) : t2;
+          if (t3 !== null) b = { t: t3, year: new Date(t3).getFullYear() };
+        }
       }
-    } else if (m[7]) {
-      const w = Number(m[7]);
-      const best = m[8] ? ((y) => { const t = isoWeekMonday(y, w); return t === null ? null : { t, year: y }; })(fullYear(m[8])) : nearest(today, (y) => isoWeekMonday(y, w));
-      if (best) {
-        const fri = new Date(best.t);
-        fri.setDate(fri.getDate() + 4);
-        return { von: best.t, bis: fri.getTime(), kind: 'kw', kw: w, jahr: best.year };
+      return range(a, b);
+    } else if (m[17]) {
+      const w = Number(m[17]);
+      const sep = m[18];
+      const n = m[19];
+      let year = null;
+      let w2 = 0;
+      if (n && n.length === 4) year = Number(n);
+      else if (n) {
+        // zweistellig: eine zweite Woche («KW 50/51», «KW 50-51») oder ein Jahr («KW 50/26», nur nahe beim Bezug)
+        const k = Number(n);
+        const near = Math.abs(2000 + k - new Date(base).getFullYear()) <= 1;
+        if (k > w && k - w <= 4 && k <= 53) w2 = k;
+        else if (sep === '/' && near) year = 2000 + k;
       }
+      const best = year !== null
+        ? ((y) => { const t = isoWeekMonday(y, w); return t === null ? null : { t, year: y }; })(year)
+        : pickYear(base, (y) => isoWeekMonday(y, w), fixed);
+      if (!best) continue;
+      const endMonday = w2 ? isoWeekMonday(best.year, w2) : best.t;
+      const fri = new Date(endMonday === null ? best.t : endMonday);
+      fri.setDate(fri.getDate() + 4);
+      return { von: best.t, bis: fri.getTime(), kind: 'kw', kw: w, ...(w2 && endMonday !== null ? { kw2: w2 } : {}), jahr: best.year };
     }
   }
   return null;
@@ -101,13 +157,15 @@ export function terminText(t, now = Date.now()) {
   const today = startOfDay(now);
   const thisYear = new Date(now).getFullYear();
   if (t.kind === 'kw') {
-    const label = `KW ${t.kw}${t.jahr !== thisYear ? `/${t.jahr}` : ''}`;
+    const label = `KW ${t.kw}${t.kw2 ? `–${t.kw2}` : ''}${t.jahr !== thisYear ? `/${t.jahr}` : ''}`;
     if (t.bis < today) return `überfällig (${label})`;
     if (t.von <= today) return `diese Woche (${label})`;
     return label;
   }
   const n = daysBetween(today, t.von);
-  if (n < 0) return `überfällig seit ${new Date(t.von).getFullYear() === thisYear ? dm(t.von) : dmy(t.von)}`;
+  const short = (x) => (new Date(x).getFullYear() === thisYear ? dm(x) : dmy(x));
+  if (t.bis < today) return `überfällig seit ${short(t.bis)}`;
+  if (n < 0) return `läuft bis ${short(t.bis)}`; // Bereich «14.–18.12.», schon begonnen
   if (n === 0) return 'heute';
   if (n === 1) return 'morgen';
   if (n < 7) return `in ${n} Tagen`;
@@ -118,7 +176,8 @@ export function terminText(t, now = Date.now()) {
 export function terminLang(t) {
   if (!t) return '';
   const wd = (x) => WEEKDAYS[new Date(x).getDay()];
-  if (t.kind === 'kw') return `KW ${t.kw}: ${wd(t.von)} ${dm(t.von)} – ${wd(t.bis)} ${dmy(t.bis)}`;
+  if (t.kind === 'kw') return `KW ${t.kw}${t.kw2 ? `–${t.kw2}` : ''}: ${wd(t.von)} ${dm(t.von)} – ${wd(t.bis)} ${dmy(t.bis)}`;
+  if (t.bis !== t.von) return `${wd(t.von)} ${dm(t.von)} – ${wd(t.bis)} ${dmy(t.bis)}`;
   return `${wd(t.von)} ${dmy(t.von)}`;
 }
 

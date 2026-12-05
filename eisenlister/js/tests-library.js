@@ -110,6 +110,53 @@ export async function testGroups() {
   const eb = idx.find((e) => e.id === B.projekt.id);
   checks.push({ ok: idx.length === 3 && eb && eb.iv === INDEX_VERSION && eb.objekt === 'Alt B' && (await kvGet(iKey(B.projekt.id))).iv === INDEX_VERSION, text: 'Index mit alter Version wird aus dem Satz neu gerechnet' });
 
+  // «arbeit» ohne Zeit (Fassung bis 202612051602): zählt als neuster Stand, kommt bei jeder Änderung wieder
+  await clearMemory();
+  const U = named('Ohne Zeit');
+  const Uold = sanitizeModel({ ...U, projekt: { ...U.projekt, objekt: 'Ohne Zeit, älter' } });
+  await kvSetMany([
+    ['arbeit', { model: U, listIndex: 0, saved: null, draft: null }],
+    ['zuletzt', [{ key: U.projekt.id, at: 500, model: Uold }, { key: B.projekt.id, at: 800, model: B }]],
+  ]);
+  const u1 = await migrate(5000);
+  const pu = await kvGet(pKey(U.projekt.id));
+  const ordered = (await loadIndex()).sort((x, y) => (y.geoeffnet || 0) - (x.geoeffnet || 0));
+  checks.push({ ok: u1.offen === U.projekt.id && pu.model.projekt.objekt === 'Ohne Zeit' && pu.geoeffnet === 5000 && ordered[0].id === U.projekt.id, text: 'Übernahme: «arbeit» ohne Zeit gewinnt gegen «zuletzt» und steht zuoberst (Zeit = jetzt)' });
+  const u2 = await migrate(6000);
+  const U2 = sanitizeModel({ ...U, projekt: { ...U.projekt, objekt: 'Ohne Zeit, weiter' } });
+  await kvSetMany([['arbeit', { model: U2, listIndex: 0, saved: null, draft: null }]]);
+  const u3 = await migrate(7000);
+  checks.push({ ok: u2.neu + u2.ersetzt + u2.kopien === 0 && u2.offen === null && u3.ersetzt === 1 && (await kvGet(pKey(U.projekt.id))).model.projekt.objekt === 'Ohne Zeit, weiter', text: 'Übernahme: «arbeit» ohne Zeit nur bei geändertem Inhalt nochmals (Fingerabdruck)' });
+
+  // migriert-bis rückt wegen eines anderen Projekts vor: die Arbeit eines neuen Tabs wird trotzdem nicht ersetzt
+  await clearMemory();
+  const X = named('X');
+  await kvSetMany([['zuletzt', [{ key: X.projekt.id, at: 100, model: X }]]]);
+  await migrate(150);
+  const px = await kvGet(pKey(X.projekt.id));
+  const xNew = makeRecord({ ...px, model: sanitizeModel({ ...X, projekt: { ...X.projekt, objekt: 'X, neuer Tab' } }), geaendert: 200 });
+  await saveProject(X.projekt.id, xNew, indexEntry(xNew), px.rev);
+  const Y = named('Y');
+  await kvSetMany([['zuletzt', [{ key: X.projekt.id, at: 100, model: X }, { key: Y.projekt.id, at: 300, model: Y }]]]);
+  await migrate(350);
+  await kvSetMany([['arbeit', { model: sanitizeModel({ ...X, projekt: { ...X.projekt, objekt: 'X, alter Tab' } }), listIndex: 0, at: 400 }]]);
+  const x3 = await migrate(450);
+  const xs = (await kvList('p:')).map((e) => e.value.model.projekt.objekt);
+  checks.push({ ok: (await kvGet('migriert-bis')) === 400 && x3.kopien === 1 && x3.ersetzt === 0 && xs.includes('X, neuer Tab') && xs.some((o) => o.startsWith('X, alter Tab') && o.endsWith('(älterer Tab)')), text: 'Übernahme: ein vom neuen Tab gesicherter Satz wird nie ersetzt, auch wenn migriert-bis inzwischen jünger ist' });
+
+  // Satz fehlt (Papierkorb in einem anderen Tab, Speicher geleert), der Tab erwartet aber ein rev
+  const lost = await saveProject('fehlt-' + X.projekt.id, xNew, indexEntry(xNew), 3);
+  checks.push({ ok: !lost.written && lost.missing === true && !lost.conflict && !(await kvGet(pKey('fehlt-' + X.projekt.id))), text: 'Sichern ohne Satz, aber mit erwartetem rev: nicht geschrieben, «missing» gemeldet (die App legt ihn neu an)' });
+
+  // Index v2 hielt ältere, als Datei gespeicherte Projekte für ungesichert (rechnete nach dem Bereinigen)
+  const raw = JSON.parse(JSON.stringify(named('Älter gespeichert')));
+  delete raw.projekt.listen[0].status;
+  delete raw.projekt.listen[0].abgabeStand;
+  const rawRec = { ...makeRecord({ model: raw, saved: JSON.stringify(raw), geaendert: 10 }), rev: 1 };
+  await kvSetMany([[pKey(raw.projekt.id), rawRec], [iKey(raw.projekt.id), { ...indexEntry(rawRec), iv: 2 }]]);
+  const er = (await loadIndex()).find((e) => e.id === raw.projekt.id);
+  checks.push({ ok: er && er.iv === INDEX_VERSION && er.gesichert === true && er.rev === 1, text: 'Index v3: «gesichert» aus dem ungekürzten Satz (älter gespeicherte Projekte gelten weiter als gesichert)' });
+
   // ---------- Papierkorb ----------
   await clearMemory();
   const T = named('In den Papierkorb');

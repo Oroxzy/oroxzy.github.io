@@ -6,7 +6,7 @@
 import { initZoom, initJumpBar } from '../shared/ui-prefs.js';
 import { parseNumber, escapeHtml, fixed } from '../shared/format.js';
 import { flash } from '../shared/flash.js';
-import { createModel, createListe, sanitizeModel, sanitizeListe, sanitizePosition, sanitizeZubehoer, newId, newProjectId, nextPos, renumber, nextListeNr, ZUBEHOER_ARTEN, LIMITS } from './model.js';
+import { createModel, createListe, sanitizeModel, sanitizeListe, sanitizePosition, sanitizeZubehoer, newId, newProjectId, nextPos, renumber, nextListeNr, ZUBEHOER_ARTEN, LIMITS, MAX_LISTEN } from './model.js';
 import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessoryFigures, cleanLegs, minLegFor, rollText, rollLabel, rollDiameter, sanitizeRoll, legRoll, isCustomRoll } from './rebar-core.js';
 import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTemplate, carryRolls } from './shapes.js';
 import { editorSvg, compactSvg, cmText, formText, envelopeSvg } from './sketch.js';
@@ -18,7 +18,7 @@ import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
 import { renderPrint } from './print.js';
 import { revisionState, revisionSummary, createRevision, nextRevIndex, revMarkSvg, contentStamp, changedSinceIssue } from './revision.js';
-import { parseTermin, terminText, terminLang, terminVorbei, datumKurz, heuteIso } from './termin.js';
+import { parseTermin, terminBezug, terminText, terminLang, terminVorbei, datumKurz, heuteIso } from './termin.js';
 import { evalExpr, isExpression, barsFromSpacing, applyFormText, parseQuickLine, positionsToTsv, tsvToPositions, formTextFull } from './inputs.js';
 import { exampleModel } from './example.js';
 import { sshvFigure, figureText, SSHV_SOURCE } from './figure.js';
@@ -43,6 +43,7 @@ const state = {
   library: [], // Indexeinträge aller Projekte im Browser (library.js), für die Übersicht «Projekte»
   saved: null, // Modell (JSON) beim letzten Speichern/Öffnen als Datei
   basis: null, // Modell (JSON) beim Öffnen aus der Datei bzw. letzten Speichern dorthin (Zusammenführen)
+  mergeGen: 0, // Anzahl Zusammenführungen im jetzigen Verlaufsschritt (steht im Schnappschuss, siehe mergeLog)
   geaendert: 0, // letzte Änderung am Modell (ms) – Tippen im Editor zählt nicht
   geoeffnet: 0, // wann dieser Tab das Projekt geöffnet hat
   quelle: 'browser', // browser | datei | ordner
@@ -52,6 +53,9 @@ const state = {
   listIndex: 0, // offene Liste im Projekt
 };
 const history = new HistoryStack();
+// Je Zusammenführung die Basis davor und danach: Strg+Z über eine Zusammenführung hinweg setzt die Basis zurück –
+// sonst gälte die Datei beim nächsten Speichern als «unverändert» und die Änderungen von dort gingen verloren
+let mergeLog = [];
 
 // offene Liste des Projekts (state.listIndex); Ausgaben bekommen eine Sicht nur mit dieser Liste (outputModel)
 const liste = () => {
@@ -88,7 +92,7 @@ function historyModelJson() {
   }
   return historyCache;
 }
-const snapshot = () => `{"model":${historyModelJson()},"draft":${JSON.stringify(state.draft)},"draftBase":${JSON.stringify(state.draftBase ?? null)},"editingId":${JSON.stringify(state.editingId)},"listIndex":${state.listIndex}}`;
+const snapshot = () => `{"model":${historyModelJson()},"draft":${JSON.stringify(state.draft)},"draftBase":${JSON.stringify(state.draftBase ?? null)},"editingId":${JSON.stringify(state.editingId)},"listIndex":${state.listIndex},"mg":${state.mergeGen}}`;
 
 // Revisionsstand der offenen Liste: einmal je Modellstand (Liste, Revisionen und Zusammenfassung brauchen ihn)
 let revMemo = { v: -1, i: -1, rs: null };
@@ -109,6 +113,7 @@ const startUi = createStartUi({
   askChoice: (...a) => askChoice(...a),
   library: () => state.library,
   folders: () => team.folders.map((f) => ({ key: f.key, name: f.name, granted: f.granted, ...(team.results.get(f.key) || { items: [], locks: {} }) })),
+  links: () => team.links, // Projekt-id → Datei im Ordner, mit der es verknüpft ist
   foldersReady: () => team.ready || null, // Zwischenspeicher der Team-Ordner geladen (sonst stünden Ordnerprojekte kurz als «nur im Browser» da)
   hintTab: () => HINT_TAB,
   current: () => ({ id: state.model.projekt.id, titel: projectTitle(state.model, state.listIndex), hasContent: hasContent() }),
@@ -251,8 +256,10 @@ const revs = new Map(); // Projekt-id → rev des Satzes, den dieser Tab zuletzt
 let saveChain = Promise.resolve();
 let indexMemo = { key: '', entry: null };
 
-// gehört das offene Projekt in die Bibliothek? Leer oder unverändertes Beispiel: nein – ausser es steht schon drin
-const worthStoring = () => revs.has(state.model.projekt.id) || (hasContent() && !(state.pristine && modelJson() === state.pristine));
+// gehört das offene Projekt in die Bibliothek? Leer oder unverändertes Beispiel: nein – ausser es steht schon drin.
+// Eine angefangene Position im Editor zählt mit (sie geht sonst beim Neuladen verloren).
+const worthStoring = () => revs.has(state.model.projekt.id) || (hasContent() && !(state.pristine && modelJson() === state.pristine))
+  || draftDirty() || (isMatList() && matUi.dirty());
 
 function currentRecord() {
   return makeRecord({ model: state.model, listIndex: state.listIndex, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, mat: matUi.getWork(), saved: state.saved, basis: state.basis, geaendert: state.geaendert, geoeffnet: state.geoeffnet, quelle: state.quelle });
@@ -278,19 +285,34 @@ function saveWorkNow() {
   return saveChain;
 }
 
+// Ergebnis: true = der Stand liegt sicher im Browser (bei einem Konflikt als Kopie)
 async function writeProject(id, rec, index) {
-  const r = await saveProject(id, rec, index, revs.get(id) || 0);
-  if (r.conflict) { await saveConflict(id); return; }
+  let r = await saveProject(id, rec, index, revs.get(id) || 0);
+  // Satz fehlt, obwohl dieser Tab ihn kannte (in einem anderen Tab in den Papierkorb gelegt, Websitedaten gelöscht):
+  // das offene Projekt neu anlegen – sonst sicherte der Autosave still gar nichts mehr
+  if (r.missing && !trashedHere.has(id) && state.model.projekt.id === id) {
+    revs.delete(id);
+    r = await saveProject(id, rec, index, 0);
+  }
+  if (r.conflict) { await saveConflict(id); return true; }
   if (r.written) {
     revs.set(id, r.rev);
     updateLibrary({ ...index, rev: r.rev }, false);
     if (tabs) tabs.postMessage({ type: 'lib', id, tab: TAB_ID, v: 2 });
   }
-  if (!r.durable) warnStorage();
+  const ok = Boolean(r.written && r.durable);
+  if (id === state.model.projekt.id) saveFailed = !ok;
+  // misslungen: melden; gelungen: beim nächsten Misserfolg wieder melden
+  if (ok) storageWarned = false; else warnStorage();
+  return ok;
 }
+const trashedHere = new Set(); // in diesem Tab in den Papierkorb gelegt: nicht wieder anlegen
+let saveFailed = false; // letztes Sichern des offenen Projekts im Browser misslungen (leaveProject fragt dann)
 
 // Ein anderer Tab hat dieses Projekt inzwischen gesichert (ohne Sperre: alter Browser, älterer Tab): nichts
-// überschreiben – der Stand hier wird ein eigenes Projekt («Kopie aus diesem Tab») und bleibt offen.
+// überschreiben – der Stand hier wird ein eigenes Projekt («Kopie aus diesem Tab») und bleibt offen (beim Verlassen
+// steht es danach unter «Projekte»).
+let leaving = false;
 async function saveConflict(id) {
   if (state.model.projekt.id !== id) return;
   const copy = copyModel(state.model, 'Kopie aus diesem Tab');
@@ -308,7 +330,7 @@ async function saveConflict(id) {
   history.reset(snapshot());
   renderAll();
   saveWorkNow();
-  toast(`Dieses Projekt wurde inzwischen in einem anderen Tab geändert. Nichts wurde überschrieben: Der Stand von hier ist als «${copy.projekt.objekt}» gesichert und offen.`, 15000);
+  toast(`Dieses Projekt wurde inzwischen in einem anderen Tab geändert. Nichts wurde überschrieben: Der Stand von hier ist als «${copy.projekt.objekt}» gesichert${leaving ? ' und steht unter «Projekte»' : ' und offen'}.`, 15000);
 }
 
 // Eintrag in state.library ersetzen oder anfügen; render = Übersicht neu zeichnen
@@ -441,8 +463,15 @@ async function showTaken() {
   if (!(await takeOver(id))) { showTaken(); return; }
   const rec = await kvGet(pKey(id));
   lockLostId = null;
-  if (rec && rec.model) enterRecord(rec, { reopened: true });
-  toast('Projekt wieder hier offen – mit dem zuletzt gesicherten Stand.', 5000);
+  if (rec && rec.model) {
+    enterRecord(rec, { reopened: true });
+    toast('Projekt wieder hier offen – mit dem zuletzt gesicherten Stand.', 5000);
+    return;
+  }
+  // im anderen Tab gelöscht (Papierkorb): der Stand von hier bleibt offen und wird neu gesichert
+  revs.delete(id);
+  saveWorkNow();
+  toast('Projekt wieder hier offen. Im Browser war es nicht mehr gespeichert (im anderen Tab in den Papierkorb gelegt?) – der Stand von hier ist wieder gesichert.', 9000);
 }
 
 // Tabs mit älterem Code (ohne v: 2) kennen die Sperre nicht und schreiben noch in «arbeit»: Hinweis im Kopf
@@ -480,6 +509,8 @@ function initTabs() {
     else if (msg.type === 'lib' && msg.id) kvGet(iKey(msg.id)).then((entry) => { if (entry) updateLibrary(entry); else dropFromLibrary(msg.id); startUi.reloadTrash(); });
     else if (msg.type === 'lib-alle') loadIndex().then((all) => { state.library = all; renderRecent(); });
     else if (msg.type === 'ansicht') startUi.reloadAnsicht();
+    else if (msg.type === 'papierkorb') startUi.reloadTrash();
+    else if (msg.type === 'sicherung') startUi.reloadSicherung();
   });
   // ältere Tabs sollen weiter merken, dass noch ein Tab offen ist (sie warnen dann selbst)
   send('hello');
@@ -547,6 +578,7 @@ function restore(text) {
   if (typeof s.draftBase === 'string') state.draftBase = s.draftBase;
   state.editingId = s.editingId;
   state.listIndex = Number.isInteger(s.listIndex) ? s.listIndex : 0;
+  restoreMergeGen(Number.isInteger(s.mg) ? s.mg : 0);
   lastPick = null;
   if (state.listIndex !== beforeList) matUi.reset();
   scheduleAutosave();
@@ -560,6 +592,21 @@ function restore(text) {
   } else {
     renderAll();
   }
+}
+
+// Rückgängig/Wiederholen über eine Zusammenführung: Basis dazu passend (der Stand hier stammt dann wieder von der
+// Basis vor bzw. nach dem Zusammenführen ab). Zurück: «gesichert» gilt nicht mehr (in der Datei steht der
+// zusammengeführte Stand); fehlte die Basis, «null» statt null – sonst entschiede die Dateizeit «unverändert».
+function restoreMergeGen(mg) {
+  if (mg === state.mergeGen) return;
+  if (mg < state.mergeGen && mergeLog[mg]) {
+    state.basis = mergeLog[mg].before === null ? 'null' : mergeLog[mg].before;
+    state.saved = null;
+    toast('Zusammenführung zurückgenommen. Beim nächsten Speichern kommen die Änderungen aus der Datei wieder dazu.', 7000);
+  } else if (mg > state.mergeGen && mergeLog[mg - 1]) {
+    state.basis = mergeLog[mg - 1].after;
+  }
+  state.mergeGen = mg;
 }
 
 // Markierung der bearbeiteten Zeile umschalten, ohne die Liste neu zu bauen
@@ -637,7 +684,7 @@ function initHeadFields() {
       obj[key] = el.value;
       committed(`field:${el.dataset.field}`);
       renderHeadSummary();
-      if (el.dataset.field === 'liste.liefertermin') renderTerminHint();
+      if (el.dataset.field === 'liste.liefertermin' || el.dataset.field === 'liste.datum') renderTerminHint(); // Datum = Bezug für Termine ohne Jahr
       if (/^liste\.(listeNr|bauteil|rev|beton|liefertermin)$/.test(el.dataset.field)) {
         clearTimeout(headListTimer);
         headListTimer = setTimeout(renderLists, 150); // nicht bei jedem Zeichen alle Listen neu rechnen
@@ -656,14 +703,15 @@ const listName = (l, i = state.listIndex) => l.listeNr || l.bauteil || `Liste ${
 const issueAsked = new Set(); // Listen-ids: in dieser Sitzung schon gefragt («Ohne Revision ändern» fragt nicht mehr)
 
 // Liste (nach id) abgeben oder zurück in Arbeit; ein Schritt im Verlauf
-function setIssued(listId, on) {
+// stamp: Fingerabdruck des abgegebenen Stands (nach Druck/Export: der damalige), sonst der jetzige
+function setIssued(listId, on, stamp = null) {
   const i = state.model.projekt.listen.findIndex((l) => l.id === listId);
   if (i < 0) return;
   changeModel((m) => {
     const l = m.projekt.listen[i];
     l.status = on ? 'abgegeben' : '';
     l.abgegebenAm = on ? heuteIso() : '';
-    l.abgabeStand = on ? contentStamp(l) : '';
+    l.abgabeStand = on ? stamp || contentStamp(l) : '';
   });
   issueAsked.delete(listId);
   renderStatus();
@@ -682,7 +730,7 @@ function statusChip(l, i) {
     const changed = changedSinceIssue(l);
     return `<button type="button" class="status-chip on${changed ? ' changed' : ''}" data-status-toggle="${i}" title="Abgegeben${l.abgegebenAm ? ` am ${datumKurz(l.abgegebenAm)}` : ''}${changed ? ' – seither geändert, ohne Revision' : ''}. Antippen: wieder in Arbeit">✓ ${esc(datumKurz(l.abgegebenAm) || 'abgegeben')}${changed ? ' Δ' : ''}</button>`;
   }
-  const t = parseTermin(l.liefertermin);
+  const t = parseTermin(l.liefertermin, Date.now(), terminBezug(l.datum));
   const late = terminVorbei(t);
   return `<button type="button" class="status-chip" data-status-toggle="${i}" title="In Arbeit${t ? ` – Liefertermin ${terminLang(t)}` : ''}. Antippen: als abgegeben markieren">in Arbeit</button>${t ? ` <span class="list-termin${late ? ' late' : ''}">${esc(terminText(t))}</span>` : ''}`;
 }
@@ -702,7 +750,7 @@ function renderStatus() {
 
 function renderTerminHint() {
   const v = String(liste().liefertermin || '').trim();
-  const t = parseTermin(v);
+  const t = parseTermin(v, Date.now(), terminBezug(liste().datum));
   const el = $('terminHint');
   el.textContent = !v ? '' : t ? `→ ${terminLang(t)}` : 'kein Datum erkannt – zählt nicht für «Termin bald»';
   el.classList.toggle('none', Boolean(v) && !t);
@@ -718,37 +766,60 @@ function checkIssued(before) {
   try { prev = JSON.parse(before).model.projekt.listen.find((x) => x.id === l.id) || null; } catch { prev = null; }
   if (!prev || contentStamp(prev) === contentStamp(l)) return; // nur Kopf geändert (oder ohne Vorstand)
   issueAsked.add(l.id);
-  const basis = { positionen: prev.positionen || [], matten: prev.matten || [], zubehoer: prev.zubehoer || [] };
-  setTimeout(() => askIssued(l.id, basis), 0);
+  // Grundlage der Revision: der abgegebene Stand – meist der vor dieser Änderung, sonst der letzte passende im Verlauf.
+  // Fehlt er (schon vorher ohne Revision geändert, neu geladen), bekommen nur die Änderungen ab jetzt das Dreieck.
+  const issued = contentStamp(prev) === l.abgabeStand ? prev : issuedInHistory(l.id, l.abgabeStand);
+  const src = issued || prev;
+  const basis = { positionen: src.positionen || [], matten: src.matten || [], zubehoer: src.zubehoer || [] };
+  // nach dem Zeichnen fragen; Listenwechsel, Druck und Export warten darauf (confirmDraft)
+  const p = new Promise((resolve) => { setTimeout(() => askIssued(l.id, basis, Boolean(issued)).finally(resolve), 0); });
+  pendingIssue = p;
+  p.then(() => { if (pendingIssue === p) pendingIssue = null; });
+}
+let pendingIssue = null; // offene Frage «Revision anlegen?»
+
+// letzter Stand im Verlauf, in dem die Liste genau so war wie bei der Abgabe (Fingerabdruck); sonst null
+function issuedInHistory(listId, stamp) {
+  if (!stamp) return null;
+  for (let k = history.undoList.length - 1; k >= 0; k--) {
+    let l = null;
+    try { l = JSON.parse(history.undoList[k]).model.projekt.listen.find((x) => x.id === listId) || null; } catch { l = null; }
+    if (l && contentStamp(l) === stamp) return l;
+  }
+  return null;
 }
 
-async function askIssued(listId, basis) {
+async function askIssued(listId, basis, fromIssue) {
   const l = liste();
-  if (l.id !== listId || !changedSinceIssue(l)) return; // inzwischen rückgängig gemacht oder andere Liste
+  // inzwischen andere Liste oder rückgängig gemacht: bei der nächsten Änderung wieder fragen
+  if (l.id !== listId || !changedSinceIssue(l)) { issueAsked.delete(listId); return; }
   const { index } = nextFreeRev(l);
+  const earlier = fromIssue ? '' : ' Die Liste wurde schon vorher ohne Revision geändert – diese früheren Änderungen bekommen kein Dreieck.';
   const choice = await askChoice({
     title: `Liste «${listName(l)}» ist abgegeben`,
-    text: `Abgegeben am ${datumKurz(l.abgegebenAm) || '…'} – die Biegerei hat diesen Stand vielleicht schon. Für die Änderung Revision ${index} anlegen? Geänderte und neue Positionen bekommen dann das Dreieck ${index}, in der Liste, im Druck, in Excel und CSV.`,
+    text: `Abgegeben am ${datumKurz(l.abgegebenAm) || '…'} – die Biegerei hat diesen Stand vielleicht schon. Für die Änderung Revision ${index} anlegen? Geänderte und neue Positionen bekommen dann das Dreieck ${index}, in der Liste, im Druck, in Excel und CSV.${earlier}`,
     choices: [{ value: 'rev', label: `Revision ${index} anlegen`, primary: true }, { value: 'keep', label: 'Ohne Revision ändern' }, { value: 'undo', label: 'Rückgängig' }],
   });
-  if (liste().id !== listId) return;
+  if (liste().id !== listId) { issueAsked.delete(listId); return; }
   if (choice === 'undo') {
     undo();
     issueAsked.delete(listId);
     return;
   }
-  if (choice === 'rev') addRevision({ index, datum: todayText(), text: '', gez: liste().gez || '' }, basis);
+  if (choice === 'rev') addRevision({ index, datum: todayText(), text: '', gez: liste().gez || '' }, basis, fromIssue ? 'seit der Abgabe' : 'ab der letzten Änderung');
 }
 
 // nach Druck und Export (PDF, ABS, Excel): anbieten, die offene Liste als abgegeben zu markieren
 let offeredAt = 0;
+let printedStart = false; // Strg+P auf der Übersicht: gedruckt wurde die Projekttabelle, keine Liste
 function offerIssue() {
   const l = liste();
   if (l.status === 'abgegeben' || !(l.art === 'matten' ? l.matten.length : l.positionen.length)) return;
   if (Date.now() - offeredAt < 4000) return; // Druck: nach window.print() und afterprint nur einmal
   offeredAt = Date.now();
   const id = l.id;
-  toast(`Liste «${listName(l)}» abgegeben?`, 12000, { action: { label: 'Als abgegeben markieren', run: () => setIssued(id, true) } });
+  const stamp = contentStamp(l); // der gedruckte bzw. exportierte Stand, nicht der beim Klick
+  toast(`Liste «${listName(l)}» abgegeben?`, 12000, { action: { label: 'Als abgegeben markieren', run: () => setIssued(id, true, stamp) } });
 }
 
 function initStatus() {
@@ -1418,8 +1489,10 @@ function initPicking() {
       toast('Der Browser gibt die Zwischenablage hier nicht frei – mit Strg+V einfügen.');
     }
   });
+  // Einfügen, Kopieren und Drucken wirken nur im Projekt – nicht auf der Übersicht «Projekte», unter der das zuletzt
+  // offene Projekt verdeckt geladen bleibt
   document.addEventListener('paste', (event) => {
-    if (isTextField(document.activeElement) || document.querySelector('dialog[open]')) return;
+    if (!editorActive() || isTextField(document.activeElement) || document.querySelector('dialog[open]')) return;
     const text = event.clipboardData && event.clipboardData.getData('text/plain');
     if (!text) return;
     event.preventDefault();
@@ -1427,7 +1500,7 @@ function initPicking() {
   });
   // Strg+C mit Auswahl (und ohne markierten Text): Positionen kopieren
   document.addEventListener('copy', (event) => {
-    if (!state.picked.size || isTextField(document.activeElement) || String(window.getSelection && window.getSelection()).trim()) return;
+    if (!editorActive() || !state.picked.size || isTextField(document.activeElement) || String(window.getSelection && window.getSelection()).trim()) return;
     const tsv = copyPicked();
     if (!tsv) return;
     event.clipboardData.setData('text/plain', tsv);
@@ -1530,7 +1603,7 @@ async function openList(i) {
   state.picked = new Set();
   lastPick = null;
   freshDraft();
-  committed();
+  committed(null, { draftOnly: true }); // Listenwechsel ändert das Projekt nicht («Geändert» bleibt)
   matUi.reset();
   renderAll();
   const l = liste();
@@ -1965,6 +2038,12 @@ function askChoice({ title, text, choices }) {
 
 // Vor dem Ersetzen des Entwurfs fragen, was mit der geänderten Position geschehen soll. true = weitermachen
 async function confirmDraft() {
+  const ok = await confirmDraftNow();
+  // hat das Übernehmen eine abgegebene Liste geändert: erst die Frage «Revision anlegen?» beantworten
+  if (ok && pendingIssue) await pendingIssue;
+  return ok;
+}
+async function confirmDraftNow() {
   if (isMatList()) return matUi.confirmDraft();
   if (!draftDirty()) return true;
   const editing = Boolean(state.editingId);
@@ -2399,7 +2478,8 @@ function nextFreeRev(l) {
 
 // Revision an der offenen Liste anlegen; basis = Stand, ab dem Änderungen zählen (ohne: der jetzige). Eine abgegebene
 // Liste ist danach wieder in Arbeit (sie wird mit der Revision neu abgegeben).
-function addRevision(answer, basis = null) {
+// since: wofür die Grundlage steht (Text der Meldung)
+function addRevision(answer, basis = null, since = 'seit der Abgabe') {
   const l = liste();
   if (l.revisionen.length >= LIMITS.revisionen) { toast(`Höchstens ${LIMITS.revisionen} Revisionen pro Liste.`); return false; }
   const wasIssued = l.status === 'abgegeben';
@@ -2415,7 +2495,7 @@ function addRevision(answer, basis = null) {
   });
   issueAsked.delete(liste().id);
   renderHeadFields();
-  toast(`Revision ${answer.index} angelegt: Änderungen ${basis ? 'seit der Abgabe' : 'ab jetzt'} werden mit «${answer.index}» markiert.${wasIssued ? ' Die Liste ist wieder in Arbeit; nach dem Druck als abgegeben markieren.' : ''}`, 7000);
+  toast(`Revision ${answer.index} angelegt: Änderungen ${basis ? since : 'ab jetzt'} werden mit «${answer.index}» markiert.${wasIssued ? ' Die Liste ist wieder in Arbeit; nach dem Druck als abgegeben markieren.' : ''}`, 7000);
   return true;
 }
 
@@ -2513,11 +2593,39 @@ function renderRecent() {
   startUi.refresh();
 }
 
-// offenes Projekt verlassen: sichern und (ausser es geht gleich wieder um dasselbe) die Sperre freigeben
+// offenes Projekt verlassen: sichern und (ausser es geht gleich wieder um dasselbe) die Sperre freigeben. Liess sich
+// der Stand nicht im Browser sichern (Speicher voll oder gesperrt), zuerst fragen.
+// Ergebnis: false = abgebrochen (nichts verlassen), sonst { saved } – saved: das Bisherige steht unter «Projekte»
 async function leaveProject(nextId = null) {
   const id = state.model.projekt.id;
-  if (lockLostId !== id) await saveWorkNow();
-  if (nextId !== id) releaseLock(id);
+  const taken = lockLostId === id;
+  if (!taken) {
+    leaving = true;
+    try {
+      // bis nichts mehr nachkommt (ein Konflikt sichert danach noch die Kopie)
+      let p = saveWorkNow();
+      await p;
+      while (p !== saveChain) { p = saveChain; await p; }
+    } finally {
+      leaving = false;
+    }
+  }
+  const cur = state.model.projekt.id; // nach einem Konflikt: die Kopie
+  const worth = worthStoring();
+  if (!taken && saveFailed && worth && state.saved !== modelJson()) {
+    const choice = await askChoice({
+      title: 'Im Browser nicht abgelegt',
+      text: `«${projectTitle(state.model, state.listIndex)}» liess sich im Browser nicht ablegen (Speicher voll oder gesperrt). Wer jetzt wechselt, verliert alles seit dem letzten Speichern als Datei.`,
+      choices: [{ value: 'file', label: 'Als Datei speichern', primary: true }, { value: 'go', label: 'Trotzdem wechseln' }, { value: 'cancel', label: 'Abbrechen' }],
+    });
+    if (choice === 'cancel') return false;
+    if (choice === 'file') {
+      await saveFile();
+      if (state.model.projekt.id !== cur || state.saved !== modelJson()) return false; // nicht gespeichert
+    }
+  }
+  if (nextId !== cur) releaseLock(cur);
+  return { saved: worth && !taken && !saveFailed };
 }
 
 // Satz aus der Bibliothek in den Zustand übernehmen (ohne Zeichnen)
@@ -2544,6 +2652,10 @@ function applyRecord(rec) {
   if (!state.editingId && typeof rec.draftBase === 'string') state.draftBase = rec.draftBase;
   else markDraftClean();
   revs.set(state.model.projekt.id, rec.rev || 0);
+  trashedHere.delete(state.model.projekt.id);
+  saveFailed = false;
+  state.mergeGen = 0;
+  mergeLog = [];
   lockLostId = null;
   sessionSet('offen', state.model.projekt.id);
 }
@@ -2576,7 +2688,7 @@ async function openLibraryProject(id) {
     toast('Dieses Projekt ist nicht mehr im Browser gespeichert.', 6000);
     return false;
   }
-  await leaveProject(id);
+  if (!(await leaveProject(id))) { releaseLock(id); return false; }
   enterRecord(rec);
   return true;
 }
@@ -2595,6 +2707,10 @@ function loadModel(model, { saved = null, file = null, fileId = null, listIndex 
   state.geoeffnet = Date.now();
   state.quelle = file ? 'datei' : 'browser';
   lockLostId = null;
+  trashedHere.delete(state.model.projekt.id);
+  saveFailed = false;
+  state.mergeGen = 0;
+  mergeLog = [];
   requestLock(state.model.projekt.id);
   sessionSet('offen', state.model.projekt.id);
   if (file) rememberFile(file, fileId || state.model.projekt.id); else restoreFileHandle();
@@ -2629,11 +2745,11 @@ function startNew() {
 
 async function loadExample() {
   if (!(await confirmDraft())) return;
-  const kept = worthStoring();
-  await leaveProject();
+  const left = await leaveProject();
+  if (!left) return;
   loadModel(exampleModel({ today: todayText() }));
   state.pristine = modelJson();
-  toast(`Beispielprojekt geladen (alle Angaben erfunden).${kept ? ' Das vorherige steht unter «Projekte».' : ''}`, 6000);
+  toast(`Beispielprojekt geladen (alle Angaben erfunden).${left.saved ? ' Das vorherige steht unter «Projekte».' : ''}`, 6000);
 }
 
 // Masse als Text übernehmen; true = übernommen oder nichts zu tun
@@ -2714,10 +2830,10 @@ function spacingDialog() {
 
 async function newList() {
   if (!(await confirmDraft())) return;
-  const kept = worthStoring();
-  await leaveProject();
+  const left = await leaveProject();
+  if (!left) return;
   loadModel(blankModel());
-  toast(kept ? 'Neues Projekt. Das vorherige steht unter «Projekte».' : 'Neues Projekt.');
+  toast(left.saved ? 'Neues Projekt. Das vorherige steht unter «Projekte».' : 'Neues Projekt.');
 }
 
 function download(name, data, type) {
@@ -2755,9 +2871,11 @@ function renderFileName() {
 // Datei fallen weg (sonst überschriebe Strg+S dort später eine andere Fassung).
 // trustTime = false: die Datei hat nicht den Stand von hier (eigenen Stand weitergeführt) – dann zählt beim Speichern
 // nur der Inhalt, nicht die Änderungszeit.
+let fileEpoch = 0; // zählt jedes Setzen des Verweises: ein langsames restoreFileHandle überschreibt kein neueres
 async function rememberFile(handle, expectId = state.model.projekt.id, { trustTime = true } = {}) {
   // id vor dem ersten await: wechselt inzwischen das Projekt, gehört die Datei trotzdem zu dem, für das sie gewählt wurde
   const id = state.model.projekt.id;
+  fileEpoch++;
   state.file = handle ? { handle, name: handle.name, expectId, modified: null, folder: null } : null;
   if (handle && state.quelle === 'browser') state.quelle = 'datei';
   renderFileName();
@@ -2777,17 +2895,19 @@ async function rememberFile(handle, expectId = state.model.projekt.id, { trustTi
   if (typeof handle.isSameEntry === 'function') {
     for (const { key, value } of await kvList('d:')) {
       if (key === dKey(id) || !value || !value.handle) continue;
-      try { if (await handle.isSameEntry(value.handle)) writes.push([key, undefined]); } catch { /* Verweis unlesbar */ }
+      try { if (await handle.isSameEntry(value.handle)) { writes.push([key, undefined]); team.links.delete(key.slice(2)); } } catch { /* Verweis unlesbar */ }
     }
   }
   writes.push([dKey(id), { handle, name: handle.name, expectId, modified, folder, at: Date.now() }]);
+  if (folder) team.links.set(id, folder); else team.links.delete(id);
   await kvSetMany(writes);
 }
 
 async function restoreFileHandle() {
   const id = state.model.projekt.id;
+  const epoch = ++fileEpoch;
   const e = await kvGet(dKey(id));
-  if (state.model.projekt.id !== id) return; // inzwischen ein anderes Projekt
+  if (state.model.projekt.id !== id || fileEpoch !== epoch) return; // inzwischen ein anderes Projekt bzw. eine andere Datei gewählt
   state.file = e && e.handle ? { handle: e.handle, name: e.name || e.handle.name, expectId: e.expectId || id, modified: e.modified || null, folder: e.folder || null } : null;
   renderFileName();
   syncLockHint();
@@ -2806,22 +2926,35 @@ function markSaved(json = modelJson()) {
   updateChrome();
 }
 
-// Inhalt einer vorhandenen Datei: Projekt-id, Änderungszeit, Modell (bereinigt) mit JSON und «gespeichert von»
-// ({ id: null } = leer, unlesbar oder keine Eisenliste)
+// Inhalt einer vorhandenen Datei: Projekt-id, Änderungszeit, Grösse, Modell (bereinigt) mit JSON und «gespeichert
+// von» ({ id: null } = leer oder keine Eisenliste; unreadable = liess sich gerade nicht lesen)
 async function fileInfo(handle) {
   let file = null;
+  let text = '';
   try {
     file = await handle.getFile();
-    const text = await file.text();
-    const raw = JSON.parse(text.replace(/^\uFEFF/, ''));
-    const id = raw && raw.projekt && typeof raw.projekt.id === 'string' ? raw.projekt.id : null;
-    let parsed = null;
-    try { parsed = parseFile(text, handle.name); } catch { parsed = null; }
-    const model = parsed && parsed.kind === 'model' ? parsed.model : null;
-    return { id, modified: file.lastModified, model, meta: model ? parsed.meta : null, json: model ? JSON.stringify(model) : null };
+    text = await file.text();
   } catch (error) {
     if (error && error.name === 'NotFoundError') throw error;
-    return { id: null, modified: file ? file.lastModified : null, model: null, meta: null, json: null };
+    return { id: null, modified: file ? file.lastModified : null, size: file ? file.size : null, model: null, meta: null, json: null, unreadable: true };
+  }
+  const info = { id: null, modified: file.lastModified, size: file.size, model: null, meta: null, json: null };
+  try {
+    const raw = JSON.parse(text.replace(/^\uFEFF/, ''));
+    info.id = raw && raw.projekt && typeof raw.projekt.id === 'string' ? raw.projekt.id : null;
+    const parsed = parseFile(text, handle.name);
+    if (parsed && parsed.kind === 'model') Object.assign(info, { model: parsed.model, meta: parsed.meta, json: JSON.stringify(parsed.model) });
+  } catch { /* kein JSON bzw. keine Eisenliste */ }
+  return info;
+}
+
+// hat sich die Datei seit fileInfo geändert (Zeit oder Grösse)? Nicht lesbar: nein (das Schreiben zeigt den Fehler)
+async function fileChangedSince(handle, cur) {
+  try {
+    const f = await handle.getFile();
+    return f.lastModified !== cur.modified || f.size !== cur.size;
+  } catch {
+    return false;
   }
 }
 
@@ -2845,6 +2978,7 @@ async function saveFile({ as = false, copy = false } = {}) {
   }
 }
 async function saveFileNow({ as, copy }) {
+  const id = state.model.projekt.id; // wechselt während des Schreibens das Projekt, gilt das Ergebnis diesem
   const meta = () => ({ gespeichert: new Date().toISOString(), von: prefGet('name', '') });
   let data = serializeModel(state.model, meta());
   let json = modelJson(); // als gesichert gilt dieser Stand, auch wenn während des Schreibens weitergetippt wird
@@ -2863,24 +2997,43 @@ async function saveFileNow({ as, copy }) {
       }
       let mergeNote = '';
       if (linked) {
-        // steht in der Datei noch das, was die App zuletzt dort gelesen oder gespeichert hat?
-        const cur = await fileInfo(handle);
-        const other = cur.id && cur.id !== state.file.expectId && cur.id !== state.model.projekt.id;
-        if (other) {
-          const choice = await askChoice({
-            title: `«${handle.name}» überschreiben?`,
-            text: 'In der Datei steht inzwischen ein anderes Projekt oder eine andere Fassung (anderswo gespeichert). Überschreiben ersetzt sie durch dieses Projekt.',
-            choices: [{ value: 'as', label: 'Speichern unter …', primary: true }, { value: 'over', label: 'Überschreiben' }, { value: 'cancel', label: 'Abbrechen' }],
-          });
-          if (choice === 'cancel') return;
-          if (choice === 'as') { await saveFileNow({ as: true, copy: false }); return; }
-        } else if (cur.model && !fileUnchanged(cur)) {
-          // dasselbe Projekt, inzwischen anderswo gespeichert (Kollege, anderer Rechner, Tab): zusammenführen
-          const merged = await mergeIntoHere(cur);
-          if (!merged) return;
-          mergeNote = merged.note;
-          data = serializeModel(state.model, meta());
-          json = modelJson();
+        // steht in der Datei noch das, was die App zuletzt dort gelesen oder gespeichert hat? Unmittelbar vor dem
+        // Schreiben nochmals nachsehen: Rückfragen können dauern, inzwischen kann jemand wieder gespeichert haben –
+        // dann dasselbe nochmals (höchstens viermal)
+        for (let round = 0; round < 4; round++) {
+          const cur = await fileInfo(handle);
+          if (state.model.projekt.id !== id) return; // inzwischen ein anderes Projekt offen
+          if (cur.unreadable) {
+            // nicht lesbar ist nicht «unverändert»: blind geschrieben gingen Änderungen von dort verloren
+            const choice = await askChoice({
+              title: `«${handle.name}» gerade nicht lesbar`,
+              text: 'Die Datei lässt sich im Moment nicht lesen (OneDrive noch nicht abgeglichen, gesperrt oder Netz weg). Ohne sie zu lesen, könnte Speichern Änderungen von anderen überschreiben – am besten etwas später nochmals speichern.',
+              choices: [{ value: 'cancel', label: 'Abbrechen', primary: true }, { value: 'as', label: 'Speichern unter …' }, { value: 'over', label: 'Trotzdem überschreiben' }],
+            });
+            if (choice === 'cancel') return;
+            if (choice === 'as') { await saveFileNow({ as: true, copy: false }); return; }
+            break;
+          }
+          const other = cur.id && cur.id !== state.file.expectId && cur.id !== state.model.projekt.id;
+          if (other) {
+            const choice = await askChoice({
+              title: `«${handle.name}» überschreiben?`,
+              text: 'In der Datei steht inzwischen ein anderes Projekt oder eine andere Fassung (anderswo gespeichert). Überschreiben ersetzt sie durch dieses Projekt.',
+              choices: [{ value: 'as', label: 'Speichern unter …', primary: true }, { value: 'over', label: 'Überschreiben' }, { value: 'cancel', label: 'Abbrechen' }],
+            });
+            if (choice === 'cancel') return;
+            if (choice === 'as') { await saveFileNow({ as: true, copy: false }); return; }
+            break;
+          }
+          if (cur.model && !fileUnchanged(cur)) {
+            // dasselbe Projekt, inzwischen anderswo gespeichert (Kollege, anderer Rechner, Tab): zusammenführen
+            const merged = await mergeIntoHere(cur);
+            if (!merged) return;
+            mergeNote = [mergeNote, merged.note].filter(Boolean).join(' ');
+            data = serializeModel(state.model, meta());
+            json = modelJson();
+          }
+          if (!(await fileChangedSince(handle, cur))) break;
         }
       }
       const foreign = state.file && state.file.handle === handle && state.file.folder ? await foreignLock(state.file.folder) : null;
@@ -2891,6 +3044,12 @@ async function saveFileNow({ as, copy }) {
       } catch (error) {
         try { await w.abort(); } catch { /* schon zu */ }
         throw error;
+      }
+      if (state.model.projekt.id !== id) {
+        // während des Schreibens ein anderes Projekt geöffnet: Verweis für das gespeicherte nachführen, sonst nichts
+        if (!linked) await kvSetMany([[dKey(id), { handle, name: handle.name, expectId: id, modified: null, folder: null, at: Date.now() }]]);
+        toast(`Gespeichert in «${handle.name}».`, 3200);
+        return;
       }
       await rememberFile(handle);
       state.basis = json;
@@ -2927,30 +3086,36 @@ const WHAT = { neu: ' (neu)', geloescht: ' (dort gelöscht)', geaendert: '', sta
 // sonst { note } für die Meldung. Das Ergebnis ist danach offen (ein Schritt im Verlauf: Strg+Z nimmt es zurück).
 async function mergeIntoHere(cur) {
   const von = (cur.meta && cur.meta.von) || '';
-  const who = von || 'jemand anderes';
+  const who = von || 'jemand anderem'; // nach «von», «mit»
   let basis = null;
   try { basis = state.basis ? JSON.parse(state.basis) : null; } catch { basis = null; }
   let r = mergeProject(basis, state.model, cur.model, { von });
   if (r.conflicts.length) {
     const choices = {};
     for (const c of r.conflicts) {
-      const choice = await askConflict(c, von, who);
+      const choice = await askConflict(c, von);
       if (choice === 'cancel') { toast('Nicht gespeichert – die Datei ist unverändert.', 5000); return null; }
       choices[c.id] = choice;
     }
     r = mergeProject(basis, state.model, cur.model, { von, choices });
   }
-  if (r.changed) applyMerged(r.model);
+  if (r.overflow) {
+    toast(`Nicht gespeichert: Zusammen mit dem Stand von ${who} wären es ${r.overflow} Listen, ein Projekt hat höchstens ${MAX_LISTEN}. Bitte Listen in ein eigenes Projekt verschieben oder hier löschen und nochmals speichern – die Datei ist unverändert.`, 12000);
+    return null;
+  }
+  applyMerged(r.changed ? r.model : null, cur.json);
   const parts = [];
   const taken = [...r.fromTheirs.map((x) => `«${x.title}»${WHAT[x.what] || ''}`), ...r.headFromTheirs.map((f) => HEAD_LABELS[f] || f)];
   if (taken.length) parts.push(`Von ${who} übernommen: ${taken.join(', ')}.`);
   const both = r.conflicts.filter((c) => c.choice === 'both' && c.kind === 'beide');
   if (both.length) parts.push(`Beide Stände behalten bei ${listText(both.map((c) => c.title))} – der von ${who} steht als eigene Liste daneben.`);
-  if (r.headKept.length) parts.push(`Im Projektkopf gilt dein Wert bei ${r.headKept.map((f) => HEAD_LABELS[f] || f).join(', ')} (${who} hatte ihn auch geändert).`);
-  return { note: parts.join(' ') || `Die Datei war inzwischen von ${who} gespeichert worden – zusammengeführt.` };
+  if (r.headKept.length) parts.push(`Im Projektkopf gilt dein Wert bei ${r.headKept.map((f) => HEAD_LABELS[f] || f).join(', ')} (${von || 'jemand anders'} hatte ihn auch geändert).`);
+  if (!parts.length && r.changed) parts.push(`Die Datei war inzwischen von ${who} gespeichert worden – zusammengeführt.`);
+  return { note: parts.join(' ') };
 }
 
-function askConflict(c, von, who) {
+function askConflict(c, von) {
+  const who = von || 'jemand anders'; // «… hat», «Du und … habt»
   const theirs = von ? `Die von ${von}` : 'Die aus der Datei';
   if (c.kind === 'geloescht-dort') {
     return askChoice({
@@ -2968,13 +3133,21 @@ function askConflict(c, von, who) {
   }
   return askChoice({
     title: `Liste «${c.title}»: beide geändert`,
-    text: `Du und ${who} habt diese Liste seit dem Öffnen geändert. «Beide behalten» legt die von ${who} als eigene Liste daneben – so geht nichts verloren.`,
+    text: `Du und ${who} habt diese Liste seit dem Öffnen geändert. «Beide behalten» legt die von ${von || 'jemand anderem'} als eigene Liste daneben – so geht nichts verloren.`,
     choices: [{ value: 'both', label: 'Beide behalten', primary: true }, { value: 'mine', label: 'Meine' }, { value: 'theirs', label: theirs }, { value: 'cancel', label: 'Abbrechen' }],
   });
 }
 
-// zusammengeführten Stand übernehmen: offene Liste (nach id) und bearbeitete Position bleiben, wenn es sie noch gibt
-function applyMerged(model) {
+// zusammengeführten Stand übernehmen (model null: nichts zu ändern): offene Liste (nach id) und bearbeitete Position
+// bleiben, wenn es sie noch gibt. Neue Basis ist der gelesene Dateistand – der offene Stand enthält ihn; scheitert
+// danach das Schreiben, fragt das nächste Speichern nicht dieselben Konflikte nochmals (sonst zweite Kopie).
+// Ein eigener Schritt im Verlauf; Strg+Z darüber setzt auch die Basis zurück (restoreMergeGen).
+function applyMerged(model, fileJson) {
+  if (!model) { state.basis = fileJson; return; }
+  mergeLog.length = state.mergeGen;
+  mergeLog.push({ before: state.basis, after: fileJson });
+  state.basis = fileJson;
+  history.seal(); // die letzte eigene Änderung bleibt ein eigener Schritt
   const openId = liste().id;
   const before = JSON.stringify(liste());
   const id = state.model.projekt.id;
@@ -2987,6 +3160,7 @@ function applyMerged(model) {
   if (state.editingId && !(liste().positionen || []).some((p) => p.id === state.editingId)) state.editingId = null;
   if (isMatList() && JSON.stringify(liste()) !== before) matUi.reset();
   lastPick = null;
+  state.mergeGen++;
   history.record(snapshot());
   history.seal();
   scheduleAutosave();
@@ -2999,7 +3173,7 @@ function applyMerged(model) {
 // darf (dafür braucht es einen Klick: «Ordner wieder verbinden»). Je Ordner merkt sich der Browser, was er schon
 // gelesen hat (kv f:<key>), und liest beim nächsten Mal nur Geändertes.
 const canFolders = () => typeof window.showDirectoryPicker === 'function';
-const team = { folders: [], results: new Map(), scannedAt: 0, scanning: null, ready: null };
+const team = { folders: [], results: new Map(), scannedAt: 0, scanning: null, ready: null, links: new Map() };
 // folders: [{ key, handle, name, granted }]; results: key → { items: [{ path, name, entry, error }], locks, cache }
 const RESCAN_MS = 20000;
 
@@ -3045,11 +3219,14 @@ function scanTeam({ loud = false } = {}) {
   if (team.scanning) return team.scanning;
   team.scanning = (async () => {
     const notes = [];
+    await loadLinks();
     for (const f of team.folders) {
       if (!f.granted) continue;
       try {
         const prev = team.results.get(f.key);
-        const r = await scanFolder(f.handle, prev ? prev.cache : {});
+        // «Neu einlesen»: auch Dateien, die beim letzten Mal kaputt waren, nochmals lesen
+        const cache = prev ? (loud ? Object.fromEntries(Object.entries(prev.cache).filter(([, v]) => !v.error)) : prev.cache) : {};
+        const r = await scanFolder(f.handle, cache);
         team.results.set(f.key, { items: r.items, locks: r.locks, cache: r.cache });
         await kvSetMany([[`f:${f.key}`, r.cache]]);
         const ok = r.items.filter((it) => it.entry).length;
@@ -3065,9 +3242,35 @@ function scanTeam({ loud = false } = {}) {
     team.scannedAt = Date.now();
     renderFolderButton();
     renderRecent();
+    noteFileChanged();
     if (loud && notes.length) toast(`Team-Ordner ${notes.join('; ')}. Die Projekte stehen in der Übersicht «Projekte».`, 7000);
   })().finally(() => { team.scanning = null; });
   return team.scanning;
+}
+
+// Verweise d:<id> mit Ordner und Pfad (für die Übersicht: welche Datei zum Stand im Browser gehört)
+async function loadLinks() {
+  try {
+    team.links = new Map((await kvList('d:')).filter((x) => x.value && x.value.folder).map((x) => [x.key.slice(2), x.value.folder]));
+  } catch { /* bleibt */ }
+}
+
+// Die offene, verknüpfte Datei wurde inzwischen anderswo gespeichert (Ordner neu eingelesen): einmal je neuem Stand
+// sagen – sonst zeigten Editor, Druck und Export still den alten Stand, bis jemand Strg+S drückt
+let fileChangeNoted = '';
+function noteFileChanged() {
+  const f = state.file;
+  if (!f || !f.folder || !f.modified) return;
+  const res = team.results.get(f.folder.key);
+  const c = res && res.cache ? res.cache[f.folder.path] : null;
+  if (!c || !c.lastModified || Math.abs(c.lastModified - f.modified) <= 2000 || !c.entry || c.entry.id !== state.model.projekt.id) return;
+  const sig = `${state.model.projekt.id}|${c.lastModified}`;
+  if (fileChangeNoted === sig) return;
+  fileChangeNoted = sig;
+  const who = c.entry.von || 'jemand anderem';
+  const mine = state.basis !== null && modelJson() !== state.basis;
+  const { key, path } = f.folder;
+  toast(`«${f.name}» wurde inzwischen von ${who} gespeichert – hier steht noch der Stand davor (auch für Druck und Export).${mine ? ' Beim Speichern kommen die Änderungen von dort dazu.' : ''}`, 15000, { action: { label: 'Dateistand laden', run: () => openFolderItem(key, path) } });
 }
 
 function renderFolderButton() {
@@ -3136,7 +3339,7 @@ async function connectFolder(handle = null) {
       choices: [{ value: 'add', label: 'Zusätzlich verbinden', primary: true }, { value: 'replace', label: 'Ersetzen' }, { value: 'cancel', label: 'Abbrechen' }],
     });
     if (choice === 'cancel') return;
-    if (choice === 'replace') await dropFolders();
+    if (choice === 'replace') { await dropLockHint(); await dropFolders(); } // eigene Hinweisdatei im alten Ordner weg
   }
   team.folders.push({ key: newId(), handle, name: handle.name || 'Ordner', granted: await permitted(handle, true) });
   await saveFolders();
@@ -3441,35 +3644,51 @@ async function openShareHash() {
     // andere Fassung eines Projekts von hier (oder hier mit einer Datei verknüpft): eigene id, sonst ersetzte sie den
     // Stand im Browser bzw. schriebe Strg+S sie still in die fremde Datei
     if ((known && known.model) || (await kvGet(dKey(id)))) opened.projekt.id = newProjectId();
-    const shown = worthStoring();
-    await leaveProject();
+    const left = await leaveProject();
+    if (!left) { toast('Geteiltes Projekt nicht geöffnet. Den Link einfach nochmals öffnen.', 6000); return; }
     loadModel(opened, { listIndex: shared.offen });
     const l = liste();
     const name = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ');
-    toast(`Geteiltes Projekt geöffnet${name ? ` (${name})` : ''}.${shown ? ' Die bisherige Arbeit steht unter «Projekte».' : ''} Mit «Speichern» als eigene Datei ablegen.`, 7000);
+    toast(`Geteiltes Projekt geöffnet${name ? ` (${name})` : ''}.${left.saved ? ' Die bisherige Arbeit steht unter «Projekte».' : ''} Mit «Speichern» als eigene Datei ablegen.`, 7000);
   } finally {
     openingShare = false;
   }
 }
 
 // Datei mit einer Projekt-id, die es im Browser schon gibt: 'same' (gleicher Inhalt), 'file', 'browser' oder 'cancel'
-async function chooseVersion(known, json, fileName, { team: inTeam = false } = {}) {
+// Satz = Basis (zuletzt aus der verknüpften Datei gelesen bzw. dorthin geschrieben)?
+function recordAtBasis(rec) {
+  if (!rec || typeof rec.basis !== 'string') return false;
+  try { return JSON.stringify(sanitizeModel(rec.model)) === JSON.stringify(sanitizeModel(JSON.parse(rec.basis))); } catch { return false; }
+}
+
+async function chooseVersion(known, json, fileName, { team: inTeam = false, otherFile = null } = {}) {
   const kmodel = sanitizeModel(known.model);
   if (JSON.stringify(kmodel) === json) return 'same';
+  if (inTeam && otherFile) {
+    // der Stand im Browser gehört zu einer anderen Datei: nicht mit dieser verknüpfen (Strg+S vermischte sonst beide)
+    const elsewhere = recordAtBasis(known) ? ` steht in «${otherFile}»` : ' bleibt als Kopie';
+    return askChoice({
+      title: 'Stand aus einer anderen Datei',
+      text: `Dieses Projekt ist im Browser mit «${otherFile}» verknüpft, nicht mit «${fileName}» (gleiche Projekt-id, z. B. eine Variante aus «Speichern unter …»). Geöffnet wird «${fileName}»; der Stand aus dem Browser${elsewhere}.`,
+      choices: [{ value: 'file', label: 'Dateistand öffnen', primary: true }, { value: 'cancel', label: 'Abbrechen' }],
+    });
+  }
   const unsaved = !recordSaved(known);
-  // Team-Ordner: ohne eigene ungesicherte Änderungen gilt die Datei; sonst eigenen Stand weiterführen (beim Speichern
-  // kommt dazu, was andere inzwischen in der Datei gespeichert haben) oder den Dateistand öffnen
-  if (inTeam && !unsaved) return 'file';
+  // Team-Ordner: steht im Browser nichts über den zuletzt mit der Datei abgeglichenen Stand hinaus, gilt die Datei;
+  // sonst eigenen Stand weiterführen (beim Speichern kommt dazu, was andere inzwischen in der Datei gespeichert haben)
+  // oder den Dateistand öffnen. «Gesichert» genügt nicht: das kann ein Download sein, der nicht in der Datei steht.
+  if (inTeam && recordAtBasis(known)) return 'file';
   if (inTeam) {
     return askChoice({
       title: 'Eigene Änderungen im Browser',
-      text: `Im Browser liegt ein nicht gespeicherter Stand von «${projectTitle(kmodel, known.listIndex)}» (geändert ${ago(known.geaendert || Date.now())}). Weiterführen: Beim Speichern kommen die Änderungen aus «${fileName}» dazu. Dateistand: Der Stand aus dem Browser bleibt als Kopie.`,
+      text: `Im Browser liegt ein Stand von «${projectTitle(kmodel, known.listIndex)}» (geändert ${ago(known.geaendert || Date.now())}), der nicht in «${fileName}» steht. Weiterführen: Beim Speichern kommen die Änderungen aus der Datei dazu. Dateistand: Der Stand aus dem Browser bleibt als Kopie.`,
       choices: [{ value: 'mine', label: 'Meine weiterführen', primary: true }, { value: 'file', label: 'Dateistand öffnen' }, { value: 'cancel', label: 'Abbrechen' }],
     });
   }
   return askChoice({
     title: 'Dieses Projekt gibt es schon im Browser',
-    text: `«${fileName}» ist eine andere Fassung von «${projectTitle(kmodel, known.listIndex)}» (im Browser zuletzt geändert ${ago(known.geaendert || Date.now())}).${unsaved ? ' Der Stand im Browser ist nicht als Datei gesichert – öffnest du die Datei, bleibt er als Kopie erhalten.' : ''}`,
+    text: `«${fileName}» ist eine andere Fassung von «${projectTitle(kmodel, known.listIndex)}» (im Browser zuletzt geändert ${ago(known.geaendert || Date.now())}).${unsaved ? ' Der Stand im Browser ist nicht als Datei gespeichert – öffnest du die Datei, bleibt er als Kopie erhalten.' : ''}`,
     choices: [{ value: 'file', label: 'Dateistand öffnen', primary: true }, { value: 'browser', label: 'Browser-Stand öffnen' }, { value: 'cancel', label: 'Abbrechen' }],
   });
 }
@@ -3480,7 +3699,9 @@ async function keepAsCopy(rec) {
   const copy = makeRecord({ ...rec, model, saved: null, basis: null, quelle: 'browser' });
   const index = indexEntry(copy);
   const r = await saveProject(model.projekt.id, copy, index, 0, { strict: true });
-  if (r.written) updateLibrary({ ...index, rev: r.rev });
+  if (!r.written) return null; // Speicher voll: der Aufrufer ersetzt dann nichts
+  updateLibrary({ ...index, rev: r.rev });
+  broadcastLib(model.projekt.id);
   return model.projekt.id;
 }
 
@@ -3518,7 +3739,13 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
     // dasselbe Projekt liegt schon im Browser?
     const known = fromBpro ? null : await kvGet(pKey(id));
     if (known && known.model) {
-      const choice = await chooseVersion(known, json, file.name, { team: inTeam && Boolean(linked) });
+      // gleiche Projekt-id, aber im Browser mit einer anderen Datei verknüpft (Variante, Konfliktkopie)?
+      let otherFile = null;
+      const link = linked ? await kvGet(dKey(id)) : null;
+      if (link && link.handle && typeof linked.isSameEntry === 'function') {
+        try { if (!(await linked.isSameEntry(link.handle))) otherFile = link.name || link.handle.name || 'einer anderen Datei'; } catch { /* Verweis unlesbar */ }
+      }
+      const choice = await chooseVersion(known, json, file.name, { team: inTeam && Boolean(linked), otherFile });
       if (choice === 'cancel') return;
       if (choice === 'mine') {
         // eigenen Stand weiterführen, mit der Datei verknüpft: Basis bleibt der Stand beim letzten Öffnen/Speichern,
@@ -3547,11 +3774,22 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
       if (id !== state.model.projekt.id && !(await ensureLock(id, projectTitle(sanitizeModel(known.model))))) return;
       if (id === state.model.projekt.id) await saveWorkNow(); // offener Stand zuerst in den Browser, dann frisch lesen
       const fresh = (await kvGet(pKey(id))) || known;
-      if (!recordSaved(fresh)) await keepAsCopy(fresh);
+      // Kopie, wenn der Browser-Stand in keiner Datei steht – im Team-Ordner auch, wenn er nicht der dieser Datei ist
+      const keep = !recordSaved(fresh) || (inTeam && !recordAtBasis(fresh));
+      if (keep && !(await keepAsCopy(fresh))) {
+        if (id !== state.model.projekt.id) releaseLock(id);
+        toast('Der Stand im Browser liess sich nicht als Kopie sichern (Speicher voll?). Die Datei wurde darum nicht geöffnet.', 9000);
+        return;
+      }
       revs.set(id, fresh.rev || 0);
     }
-    await leaveProject(id);
-    loadModel(opened, { saved: fromBpro ? null : json, file: linked, fileId: id, basis: linked ? json : null, geaendert: file.lastModified || 0 });
+    if (!(await leaveProject(id))) {
+      if (id !== state.model.projekt.id) releaseLock(id);
+      return;
+    }
+    // geändert: wann die Datei gespeichert wurde (meta) – die Änderungszeit der Datei ist oft die des Herunterladens
+    const savedAt = (result.meta && Date.parse(result.meta.gespeichert)) || 0;
+    loadModel(opened, { saved: fromBpro ? null : json, file: linked, fileId: id, basis: linked ? json : null, geaendert: savedAt || file.lastModified || 0 });
     if (fromBpro && result.notes.length) {
       await askChoice({ title: 'BenderPro-Liste eingelesen – bitte prüfen', text: result.notes.join(' '), choices: [{ value: 'ok', label: 'OK', primary: true }] });
     } else {
@@ -4021,7 +4259,8 @@ async function init() {
 
   state.profile = sanitizeProfile(await kvGet('profil'));
   // Bibliothek: was ältere Fassungen unter arbeit/zuletzt/dateien gesichert haben, übernehmen (auch von alten Tabs)
-  try { await migrate(); } catch (error) { console.warn(error); }
+  let migrated = null;
+  try { migrated = await migrate(); } catch (error) { console.warn(error); }
   state.library = await loadIndex();
   // Welches Projekt? Neuladen: das dieses Tabs (sessionStorage; bis 202612051602 hiess der Schlüssel tab-projekt).
   // Link aus der Übersicht (Strg+Klick, neuer Tab): #p/<id> bzw. #f/<Ordner>/<Pfad> (öffnet, sobald der Ordner da ist).
@@ -4029,7 +4268,8 @@ async function init() {
   const link = parseStartLink(location.hash);
   if (link) window.history.replaceState(null, '', location.pathname + location.search);
   if (link && link.f) pendingLink = link.f;
-  const wanted = (link && link.id) || sessionGet('offen') || sessionGet('tab-projekt');
+  // Nach der Übernahme aus einer älteren Fassung: deren offene Arbeit («arbeit»)
+  const wanted = (link && link.id) || sessionGet('offen') || sessionGet('tab-projekt') || (migrated && migrated.offen) || null;
   // Startseite: in einem neuen Tab (ohne Projekt in sessionStorage) ab 2 Projekten, mit #projekte und für einen
   // Ordner-Link (bis er offen ist); beim Neuladen, beim ersten Besuch und für geteilte Links der Editor
   const startFirst = location.hash === '#projekte' || Boolean(pendingLink)
@@ -4177,6 +4417,7 @@ async function init() {
   // Strg+P bzw. Drucken im Browsermenü: Druckansicht sofort (synchron) zeichnen, sonst druckt der Browser die leere Seite
   window.addEventListener('beforeprint', () => {
     if ($('printArea').innerHTML) return;
+    if (!editorActive()) { $('printArea').innerHTML = startUi.printHtml(); printedStart = true; return; }
     flushFocusedField(); // eben getippte Zelle mitdrucken
     try {
       $('printArea').innerHTML = renderPrint(outputModel(), state.profile);
@@ -4184,7 +4425,11 @@ async function init() {
       console.error(error);
     }
   });
-  window.addEventListener('afterprint', () => { $('printArea').innerHTML = ''; offerIssue(); });
+  window.addEventListener('afterprint', () => {
+    $('printArea').innerHTML = '';
+    if (!printedStart && editorActive()) offerIssue();
+    printedStart = false;
+  });
 
   renderAll();
   renderRecent();
@@ -4197,7 +4442,7 @@ async function init() {
   watchSketchSize();
   if (state.sketchMax) { applySketchMax(); splitDone(); }
   window.addEventListener('hashchange', () => { if (isShareHash(location.hash)) openShareHash(); });
-  if (rec) scheduleAutosave(); // geöffnet: für die Übersicht festhalten
+  if (rec && !startFirst) scheduleAutosave(); // geöffnet: für die Übersicht festhalten (nicht, solange nur die Übersicht offen ist)
   if (isShareHash(location.hash)) openShareHash();
   else if (blocked) reopenBlocked(blocked);
   else if (startFirst) startUi.show({ replace: true });
@@ -4289,7 +4534,7 @@ async function addProject(model) {
 // neues Projekt öffnen (Vorlage aus einem anderen)
 async function openNewModel(model, note) {
   if (!(await confirmDraft())) return;
-  await leaveProject();
+  if (!(await leaveProject())) return;
   loadModel(model);
   toast(note, 7000);
 }
@@ -4317,6 +4562,8 @@ async function trashFromStart(id) {
   try {
     if (cur) await saveWorkNow(); // der letzte Stand kommt mit in den Papierkorb
     if (!(await trashProject(id))) return false;
+    trashedHere.add(id);
+    revs.delete(id);
     dropFromLibrary(id);
     broadcastLib(id);
     if (cur) {
@@ -4331,14 +4578,21 @@ async function trashFromStart(id) {
 
 // Import: Satz in die Bibliothek; replace = einen vorhandenen ersetzen (nur ohne Sperre eines Tabs; keepCopy: der
 // bisherige Stand liegt in keiner Datei und bleibt als Kopie). handle = Datei-Verweis (Strg+S speichert dorthin).
-// Ergebnis 'ok', 'offen' (in einem Tab offen, nicht ersetzt) oder 'fehler'
-async function putProject(id, rec, { replace = false, keepCopy = false, handle = null } = {}) {
-  const index = indexEntry(rec);
+// Ergebnis 'ok', 'offen' (in einem Tab offen, nicht ersetzt) oder 'fehler'. fromBackup: Stand aus einer Sicherung –
+// ersetzt er einen Satz, bleiben dessen Datei-Angaben (gesichert, Basis, Quelle): in der Datei steht weiter der alte Stand
+async function putProject(id, recIn, { replace = false, keepCopy = false, handle = null, fromBackup = false } = {}) {
+  let rec = recIn;
+  let index = indexEntry(rec);
   if (replace) {
     if (id === state.model.projekt.id || !(await requestLock(id, 'try'))) return 'offen';
     try {
       const old = await kvGet(pKey(id));
-      if (keepCopy && old && old.model && !recordSaved(old)) await keepAsCopy(old);
+      if (fromBackup && old && old.model) {
+        rec = { ...rec, saved: typeof old.saved === 'string' ? old.saved : null, basis: typeof old.basis === 'string' ? old.basis : null, quelle: old.quelle || rec.quelle };
+        index = indexEntry(rec);
+      }
+      // der bisherige Stand liegt in keiner Datei: erst als Kopie sichern; gelingt das nicht, nichts ersetzen
+      if (keepCopy && old && old.model && !recordSaved(old) && !(await keepAsCopy(old))) return 'fehler';
       const r = await saveProject(id, rec, index, old ? old.rev || 0 : 0, { strict: true });
       if (!r.written) return r.conflict ? 'offen' : 'fehler';
       updateLibrary({ ...index, rev: r.rev }, false);
@@ -4404,7 +4658,7 @@ async function reopenBlocked(rec) {
     return;
   }
   const fresh = await kvGet(pKey(id));
-  await leaveProject(id);
+  if (!(await leaveProject(id))) { releaseLock(id); return; }
   enterRecord(fresh && fresh.model ? fresh : rec);
 }
 

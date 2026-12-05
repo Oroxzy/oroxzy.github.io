@@ -13,23 +13,28 @@ import { sanitizeModel, newProjectId, createListe } from './model.js';
 import { summarize } from './rebar-core.js';
 import { summarizeMatten } from './matten.js';
 import { kvGet, kvList, kvSetMany, kvUpdate } from './storage.js';
-import { changedSinceIssue } from './revision.js';
+import { changedSinceIssue, textHash } from './revision.js';
 
 export const RECORD_VERSION = 2;
 // 2: je Liste Status, Abgabedatum, Liefertermin und «seit der Abgabe geändert» (ältere Einträge baut loadIndex neu)
-export const INDEX_VERSION = 2;
+// 3: Listendatum (Bezug für einen Liefertermin ohne Jahr); «gesichert» aus dem ungekürzten Satz (v2 rechnete es nach
+//    dem Bereinigen und hielt darum jedes ältere, als Datei gespeicherte Projekt für ungesichert)
+export const INDEX_VERSION = 3;
 export const pKey = (id) => `p:${id}`;
 export const iKey = (id) => `i:${id}`;
 export const dKey = (id) => `d:${id}`;
 export const tKey = (id) => `t:${id}`;
 export const TRASH_DAYS = 30;
 
-// hat das Projekt etwas, das man vermissen würde? (Objekt, mehrere Listen, Positionen, Matten, Zubehör, Listen-Kopf)
+// hat das Projekt etwas, das man vermissen würde? Alles, was jemand getippt hat: Objekt, Adresse, Unternehmer,
+// mehrere Listen, Positionen, Matten, Zubehör, Revisionen und der Listenkopf (der Verfasser kommt aus dem Profil, das
+// Datum von selbst – die zählen nicht)
 export function modelHasContent(model) {
   const p = model && model.projekt;
   if (!p) return false;
-  return Boolean(p.objekt) || p.listen.length > 1
-    || p.listen.some((l) => l.positionen.length > 0 || l.matten.length > 0 || l.zubehoer.length > 0 || Boolean(l.bauteil || l.listeNr));
+  return Boolean(p.objekt || p.adresse || p.unternehmer) || p.listen.length > 1
+    || p.listen.some((l) => l.positionen.length > 0 || l.matten.length > 0 || l.zubehoer.length > 0 || (l.revisionen || []).length > 0
+      || Boolean(l.bauteil || l.listeNr || l.planNr || l.liefertermin || l.bemerkung || l.gez || l.gepr || l.beton));
 }
 
 // Titel für «Zuletzt»: Listen-Nr. und Objekt (bzw. Bauteil) der offenen Liste, sonst die Anzahl Positionen
@@ -68,6 +73,7 @@ export function indexEntry(rec) {
     status: l.status === 'abgegeben' ? 'abgegeben' : '',
     ab: l.abgegebenAm || '',
     termin: l.liefertermin || '',
+    datum: l.datum || '',
     nachAbgabe: changedSinceIssue(l),
   }));
   const such = [p.objekt, p.adresse, p.unternehmer, ...listen.flatMap((l) => [l.nr, l.plan, l.bauteil])].filter(Boolean).join(' ').toLowerCase();
@@ -156,7 +162,7 @@ export async function restoreProject(id) {
     return nid;
   }
   const rec = t.rec;
-  const index = t.index && t.index.iv === INDEX_VERSION ? t.index : { ...indexEntry({ ...rec, model: sanitizeModel(rec.model) }), rev: rec.rev };
+  const index = t.index && t.index.iv === INDEX_VERSION ? t.index : rebuiltEntry(rec);
   const writes = [[pKey(id), rec], [iKey(id), index], [tKey(id), undefined]];
   if (t.datei) writes.push([dKey(id), t.datei]);
   await kvSetMany(writes, { strict: true });
@@ -223,6 +229,12 @@ export async function mergeAnsicht(marks) {
   return kvUpdate('ansicht', (old) => ({ ...(old && typeof old === 'object' ? old : {}), ...marks }));
 }
 
+// Indexeintrag eines Satzes aus einer älteren Fassung neu rechnen: Inhalt bereinigt (neue Felder), «gesichert» aber
+// aus dem Satz, wie er ist (saved und model stammen aus derselben Fassung; bereinigt wären sie verschieden)
+function rebuiltEntry(rec) {
+  return { ...indexEntry({ ...rec, model: sanitizeModel(rec.model) }), gesichert: recordSaved(rec), rev: rec.rev };
+}
+
 // ganzer Index: Einträge mit alter Indexversion aus dem Satz neu rechnen (Formatänderung kostet so nie Daten)
 export async function loadIndex() {
   const rows = await kvList('i:');
@@ -233,7 +245,7 @@ export async function loadIndex() {
     if (value.iv === INDEX_VERSION) { out.push(value); continue; }
     const rec = await kvGet(pKey(value.id));
     if (!rec || !rec.model) continue;
-    const entry = { ...indexEntry({ ...rec, model: sanitizeModel(rec.model) }), rev: rec.rev };
+    const entry = rebuiltEntry(rec);
     fix.push([iKey(value.id), entry]);
     out.push(entry);
   }
@@ -242,30 +254,36 @@ export async function loadIndex() {
 }
 
 // Übernahme aus den Schlüsseln älterer Fassungen (arbeit, zuletzt, dateien). Läuft bei jedem Start: Was nach der
-// letzten Übernahme (migriert-bis) noch ein alter Tab geschrieben hat, kommt dazu – mit anderem Inhalt als der
-// Bibliothekssatz, den seither ein neuer Tab geändert hat, als Kopie «älterer Tab», sonst ersetzt es ihn.
-// Die alten Schlüssel bleiben stehen (alte Tabs arbeiten weiter damit). Ergebnis { neu, ersetzt, kopien, offen }:
-// offen = id des Projekts aus «arbeit» (das zuletzt offene).
-export async function migrate() {
-  const [arbeit, zuletzt, dateien, mark] = await Promise.all([kvGet('arbeit'), kvGet('zuletzt'), kvGet('dateien'), kvGet('migriert-bis')]);
+// letzten Übernahme noch ein alter Tab geschrieben hat, kommt dazu. Die alten Schlüssel bleiben stehen (alte Tabs
+// arbeiten weiter damit).
+// - «zuletzt» und «dateien» tragen eine Zeit (at): neu ist, was nach migriert-bis geschrieben wurde.
+// - «arbeit» ist der zuletzt offene Stand eines alten Tabs. Mit Zeit wie oben; die Fassung bis 202612051602 schrieb
+//   keine Zeit – dann zählt der Inhalt (Fingerabdruck in migriert-arbeit), und der Stand gilt als der neuste.
+// Ein übernommener Satz trägt ausAltemTab; sichert ihn ein neuer Tab, fällt die Marke weg. Ersetzt wird ein Satz der
+// Bibliothek nur, solange er noch so aus der Übernahme stammt – sonst kommt der Stand des alten Tabs als Kopie
+// «älterer Tab» dazu. Ergebnis { neu, ersetzt, kopien, offen }: offen = id des Projekts aus «arbeit».
+export async function migrate(now = Date.now()) {
+  const [arbeit, zuletzt, dateien, mark, markArbeit] = await Promise.all([kvGet('arbeit'), kvGet('zuletzt'), kvGet('dateien'), kvGet('migriert-bis'), kvGet('migriert-arbeit')]);
   const since = typeof mark === 'number' ? mark : -1;
   const sources = [];
   if (Array.isArray(zuletzt)) {
     for (const e of zuletzt) {
-      if (!e || !e.model) continue;
+      if (!e || !e.model || !((e.at || 0) > since)) continue;
       sources.push({ model: e.model, listIndex: e.listIndex, saved: e.savedClean ? 'clean' : null, at: e.at || 0 });
     }
   }
+  let arbeitSig = null;
   if (arbeit && arbeit.model) {
-    sources.push({ ...arbeit, at: arbeit.at || 0, arbeit: true });
+    const timed = typeof arbeit.at === 'number' && arbeit.at > 0;
+    arbeitSig = textHash(JSON.stringify([arbeit.model, arbeit.listIndex || 0, arbeit.draft || null]));
+    if (timed ? arbeit.at > since : arbeitSig !== markArbeit) sources.push({ ...arbeit, at: timed ? arbeit.at : now, arbeit: true });
   }
   const result = { neu: 0, ersetzt: 0, kopien: 0, offen: null };
   let newest = since;
   // je Projekt nur der neuste Stand (dasselbe Projekt kann in «arbeit» und «zuletzt» stehen)
   const byId = new Map();
   for (const s of sources) {
-    if (s.at <= since) continue;
-    newest = Math.max(newest, s.at);
+    if (s.at <= now) newest = Math.max(newest, s.at);
     let model;
     try {
       model = sanitizeModel(s.model);
@@ -276,7 +294,7 @@ export async function migrate() {
     const id = model.projekt.id;
     if (s.arbeit) result.offen = id;
     const prev = byId.get(id);
-    if (!prev || s.at >= prev.s.at) byId.set(id, { s, model });
+    if (!prev || s.at > prev.s.at || (s.at === prev.s.at && s.arbeit)) byId.set(id, { s, model });
   }
   const writes = [];
   for (const [id, { s, model }] of byId) {
@@ -286,17 +304,20 @@ export async function migrate() {
     else if (typeof s.saved === 'string') {
       try { saved = JSON.stringify(sanitizeModel(JSON.parse(s.saved))); } catch { saved = null; }
     }
-    const rec = makeRecord({
-      model,
-      listIndex: s.listIndex,
-      draft: s.arbeit && s.draft && s.draft.form ? s.draft : null,
-      draftBase: s.arbeit ? s.draftBase : null,
-      editingId: s.arbeit ? s.editingId : null,
-      mat: s.arbeit ? s.mat : null,
-      saved,
-      geaendert: s.at,
-      geoeffnet: s.at,
-    });
+    const rec = {
+      ...makeRecord({
+        model,
+        listIndex: s.listIndex,
+        draft: s.arbeit && s.draft && s.draft.form ? s.draft : null,
+        draftBase: s.arbeit ? s.draftBase : null,
+        editingId: s.arbeit ? s.editingId : null,
+        mat: s.arbeit ? s.mat : null,
+        saved,
+        geaendert: s.at,
+        geoeffnet: s.at,
+      }),
+      ausAltemTab: true,
+    };
     const old = await kvGet(pKey(id));
     if (!old || !old.model) {
       writes.push([pKey(id), { ...rec, rev: 1 }], [iKey(id), { ...indexEntry(rec), rev: 1 }]);
@@ -304,14 +325,16 @@ export async function migrate() {
       continue;
     }
     if (JSON.stringify(sanitizeModel(old.model)) === json) continue;
-    if ((old.geaendert || 0) <= since) {
-      // seit der letzten Übernahme hat kein neuer Tab daran gearbeitet: der Stand des alten Tabs ist der neuere
+    // stammt der Satz noch aus einer Übernahme (kein neuer Tab hat ihn seither gesichert)? Sätze aus der ersten
+    // Fassung dieser Übernahme tragen die Marke nicht: dort heisst «unberührt» rev 1 und nicht jünger als migriert-bis
+    const untouched = old.ausAltemTab === true || ((old.rev || 0) === 1 && (old.geaendert || 0) <= since);
+    if (untouched) {
       const rev = (old.rev || 0) + 1;
       writes.push([pKey(id), { ...rec, rev }], [iKey(id), { ...indexEntry(rec), rev }]);
       result.ersetzt++;
     } else {
       const copy = copyModel(model, 'älterer Tab');
-      const crec = makeRecord({ ...rec, model: copy, saved: null });
+      const crec = { ...makeRecord({ ...rec, model: copy, saved: null }), ausAltemTab: true };
       writes.push([pKey(copy.projekt.id), { ...crec, rev: 1 }], [iKey(copy.projekt.id), { ...indexEntry(crec), rev: 1 }]);
       if (result.offen === id) result.offen = copy.projekt.id;
       result.kopien++;
@@ -326,6 +349,7 @@ export async function migrate() {
     }
   }
   if (newest > since) writes.push(['migriert-bis', newest]);
+  if (arbeitSig && arbeitSig !== markArbeit) writes.push(['migriert-arbeit', arbeitSig]);
   if (writes.length) await kvSetMany(writes, { strict: true });
   return result;
 }

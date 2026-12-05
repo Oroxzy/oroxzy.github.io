@@ -1,7 +1,7 @@
 // Tests Startseite «Projekte» (overview.js): Zeilen aus Bibliothek und Team-Ordner, Suche, Filter, Ordnung, Abschnitte
 import { createModel, createListe, sanitizeModel } from './model.js';
 import { indexEntry, makeRecord } from './library.js';
-import { buildRows, search, filterRows, chipCounts, sortRows, groupRows, dateText, weightText, PINNED_MAX } from './overview.js';
+import { buildRows, search, filterRows, chipCounts, sortRows, groupRows, dateText, weightText, archiveSuggestions, PINNED_MAX } from './overview.js';
 
 const project = (objekt, extra = {}, lists = null) => {
   const m = createModel();
@@ -33,6 +33,16 @@ export function testGroups() {
   const wand = search(rows0, 'wand')[0].treffer;
   checks.push({ ok: n109.length === 1 && n109[0].i === 8 && wand.length === 5, text: 'Suche: Treffer sind die Listen mit allen Wörtern («50127 109» nur Liste 9), sonst die mit einem' });
   checks.push({ ok: search(rows0, 'müller 999').length === 0 && search(rows0, '  ').length === 2 && search(rows0, '').every((r) => r.treffer.length === 0), text: 'Suche: fehlt ein Wort, keine Zeile; leere Suche zeigt alles' });
+
+  // Trennzeichen fallen nur innerhalb eines Worts weg: keine Treffer über Wort- und Feldgrenzen
+  const garage = entry(project('Neubau Garage Müller', {}, [{ listeNr: '50127-101.1', bauteil: 'Decke 3. OG' }]));
+  const buero = entry(project('Büro Stadthaus', {}, [{ listeNr: '101', bauteil: '1. OG Wände' }]));
+  const rows9 = buildRows({ library: [garage, buero] });
+  checks.push({ ok: ids(search(rows9, '101.1')) === garage.objekt && ids(search(rows9, '1011')) === garage.objekt, text: 'Suche: «101.1» findet «50127-101.1», nicht Liste «101» mit Bauteil «1. OG»' });
+  checks.push({ ok: search(rows9, 'ost').length === 0 && search(rows9, 'ug').length === 0, text: 'Suche: «ost» und «ug» verbinden keine Wörter («Büro Stadthaus», «Neubau Garage»)' });
+  checks.push({ ok: ids(search(rows9, '3og')) === garage.objekt && ids(search(rows9, '3.og')) === garage.objekt, text: 'Suche: «3og» findet «3. OG» (Leerzeichen nach dem Punkt zählt nicht)' });
+  const nfd = buildRows({ library: [entry(project('Mu\u0308ller Halle'.normalize('NFD')))] });
+  checks.push({ ok: search(nfd, 'mueller').length === 1 && search(nfd, 'müller').length === 1, text: 'Suche: zerlegte Umlaute (macOS-Dateinamen) werden mit «ue» gefunden' });
 
   // ---------- Zeilen aus Bibliothek und Ordner ----------
   const A = project('A nur Browser');
@@ -66,11 +76,23 @@ export function testGroups() {
   const rD = by('dir:f1:Sub/D.eisenliste');
   const rBad = by('dir:f1:Kaputt.eisenliste');
   checks.push({ ok: rows.length === 6 && !by(`lib:${C.projekt.id}`), text: 'Zeilen: Ordnerdatei und Browser-Satz derselben id ergeben eine Zeile' });
+  // verknüpft mit der zweiten Datei derselben id (Variante aus «Speichern unter …»): der Browser-Stand gehört dorthin
+  const linkedRows = buildRows({ library: [libA, libB, libC], folders, ansicht, current: C.projekt.id, links: new Map([[C.projekt.id, { key: 'f1', path: 'C-PC-MK.eisenliste' }]]) });
+  const lC = linkedRows.find((r) => r.key === 'dir:f1:C.eisenliste');
+  const lCopy = linkedRows.find((r) => r.key === 'dir:f1:C-PC-MK.eisenliste');
+  checks.push({ ok: lCopy.lib === libC && lCopy.offen && lCopy.lokalGeaendert && !lC.lib && !lC.offen && !lC.lokalGeaendert, text: 'Gleiche id in zwei Dateien: Browser-Stand und «offen» bei der verknüpften Datei' });
   checks.push({ ok: rA.ort === 'browser' && rB.ort === 'datei' && rC.ort === 'ordner' && rD.ort === 'ordner' && rC.ordner.name === 'Team', text: 'Ort: nur im Browser, Datei, Ordner «Team»' });
   checks.push({ ok: rC.lokalGeaendert && rC.lib === libC && rC.geaendert === 9000 && rC.von === 'MK' && !rD.lokalGeaendert && rD.lock.von === 'LB', text: 'Ordnerprojekt mit ungesicherten Änderungen im Browser: markiert, Zeit der Änderung im Browser' });
   checks.push({ ok: rCopy.konflikt === 'C.eisenliste' && rCopy.lib === null && !rCopy.offen && rC.offen, text: 'Konfliktkopie: eigene Zeile, ohne Browser-Stand; offen ist nur das Original' });
   checks.push({ ok: rBad.fehler === 'kein JSON' && rBad.titel === 'Kaputt.eisenliste' && rD.geaendert === 2000, text: 'Nicht lesbare Datei: Zeile mit Fehler; ohne «gespeichert» gilt die Änderungszeit der Datei' });
   checks.push({ ok: rA.archiviert && !rA.angeheftet && rB.angeheftet && !rB.archiviert, text: 'Marken: archiviert und angeheftet zugleich gibt es nicht (Archiv gewinnt)' });
+  // Archiv und Anheften gelten nur für die Zeile, der die id gehört – eine Konfliktkopie bleibt sichtbar
+  const arch = buildRows({ library: [libA, libB, libC], folders, ansicht: { [C.projekt.id]: { archiviert: true } }, current: null });
+  const aC = arch.find((r) => r.key === 'dir:f1:C.eisenliste');
+  const aCopy = arch.find((r) => r.key === 'dir:f1:C-PC-MK.eisenliste');
+  checks.push({ ok: aC.archiviert && !aC.zweit && aCopy.zweit && !aCopy.archiviert && !aCopy.angeheftet, text: 'Konfliktkopie: Archiv des Originals gilt nicht für die Kopie (zweite Zeile derselben id)' });
+  const old = { ...aCopy, konflikt: '', nAb: 1, nListen: 1, geaendert: 1000 };
+  checks.push({ ok: !archiveSuggestions([old], at(2030, 1, 1)).length && archiveSuggestions([{ ...old, zweit: false }], at(2030, 1, 1)).length === 1, text: 'Archiv-Vorschlag: nie für eine zweite Zeile derselben id' });
 
   // ---------- Filter ----------
   const c1 = chipCounts(rows);

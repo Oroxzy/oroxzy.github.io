@@ -711,7 +711,7 @@ button.projects-button[aria-pressed="true"] { border-color: var(--rust); color: 
 /* Übersicht offen: Editor, Sprungleiste und Befehle für das offene Projekt verbergen (es bleibt geladen) */
 body.start-mode #screen, body.start-mode .jump-bar, body.start-mode .history-buttons, body.start-mode .save-group,
 body.start-mode #unsavedBadge, body.start-mode #printButton, body.start-mode #exportMenu, body.start-mode #wideButton { display: none !important; }
-.start-view { position: relative; max-width: 1180px; margin: 0 auto; padding: 16px 20px 28px; box-sizing: border-box; }
+.start-view { position: relative; max-width: 1180px; min-height: 60vh; margin: 0 auto; padding: 16px 20px 28px; box-sizing: border-box; }
 .start-view[hidden] { display: none; }
 .start-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-bottom: 12px; }
 .start-head h2 { margin: 0; font-size: 21px; }
@@ -727,6 +727,8 @@ body.start-mode #unsavedBadge, body.start-mode #printButton, body.start-mode #ex
 .start-progress { display: flex; align-items: center; gap: 10px; margin: 0 0 10px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--soft); font-size: 13.5px; }
 .start-bar { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 8px; }
 .st-chip { border-radius: 999px; padding: 4px 12px; font-size: 13px; }
+/* «Ordnen» als Auswahl nur am Handy (dort fehlt der Tabellenkopf mit den Sortierknöpfen) */
+.st-sortsel { display: none; }
 .st-chip[aria-pressed="true"] { border-color: var(--rust); background: var(--rust-soft); color: var(--rust); font-weight: 600; }
 .st-count { color: var(--muted); font-weight: 400; }
 .st-chip[aria-pressed="true"] .st-count { color: inherit; }
@@ -738,7 +740,7 @@ body.start-mode #unsavedBadge, body.start-mode #printButton, body.start-mode #ex
 .start-table tbody tr[data-key] { cursor: pointer; }
 .start-table tbody tr[data-key]:hover td { background: var(--soft); }
 .start-table tbody tr.sel td { background: var(--accent-soft); }
-.start-table tbody tr.is-open td:first-child { box-shadow: inset 3px 0 0 var(--rust); }
+.start-table tbody tr.is-open td:first-child { box-shadow: inset 3px 0 0 var(--st-mark, var(--rust)); }
 .start-table tbody tr.is-arch .st-title { color: var(--muted); }
 .st-sort { border: 0; background: none; padding: 0; color: inherit; font: inherit; cursor: pointer; }
 .st-sort:hover { background: none; text-decoration: underline; }
@@ -775,7 +777,7 @@ button.linkish:hover { background: none; text-decoration: underline; }
 /* Hineinziehen */
 .start-drop-hint { display: none; }
 .start-view.drop { outline: 3px dashed var(--rust); outline-offset: -6px; border-radius: 14px; }
-.start-view.drop .start-drop-hint { display: block; position: absolute; inset: 40% 0 auto; margin: 0; text-align: center; font-size: 18px; font-weight: 600; color: var(--rust); pointer-events: none; }
+.start-view.drop .start-drop-hint { display: block; position: absolute; inset: 40% 0 auto; margin: 0; text-align: center; font-size: 18px; font-weight: 600; color: var(--st-mark, var(--rust)); pointer-events: none; }
 /* Handy: Karten statt Tabelle, Suchfeld auf eigener Zeile, Aktionen hinter ⋯ mit 44 px Fläche */
 @container app (max-width: 720px) {
   .start-view { padding: 12px 10px 24px; }
@@ -796,13 +798,15 @@ button.linkish:hover { background: none; text-decoration: underline; }
   .start-table td.st-c-ort .st-local { display: inline; margin-left: 6px; }
   .start-table td.st-c-kg.st-none { display: none; } /* ohne Gewicht kein «· – ·» */
   .st-unit { display: inline; }
-  .start-table tbody tr.is-open { border-left: 4px solid var(--rust); }
+  .start-table tbody tr.is-open { border-left: 4px solid var(--st-mark, var(--rust)); }
   .start-table tbody tr.is-open td:first-child { box-shadow: none; }
   .st-act { min-width: 44px; min-height: 44px; }
   .st-menu { right: 0; top: 46px; }
   .start-table td.st-trash-act { position: static; display: flex; flex: 1 1 100%; justify-content: flex-start; margin-top: 8px; }
   .start-continue { font-size: 14px; }
   .start-continue .sc-key { display: none; }
+  .st-sortsel { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; font-size: 13px; color: var(--muted); }
+  .st-sortsel select { min-height: 36px; font-size: 14px; }
 }
 @media screen {
   html[data-theme="dark"] .start-warn, html[data-theme="dark"] .st-badge.warn { background: #3b2a0a; border-color: #b45309; color: #fbbf24; }
@@ -812,6 +816,8 @@ button.linkish:hover { background: none; text-decoration: underline; }
   html[data-theme="dark"] .start-continue { border-left-color: #ea7a45; }
   html[data-theme="dark"] a.st-title:hover { color: #fdba74; }
   html[data-theme="dark"] .start-view.drop { outline-color: #ea7a45; }
+  /* Rost ist auf dunklem Grund zu dunkel: Marke «offen» und Hinweis beim Hineinziehen heller */
+  html[data-theme="dark"] .start-view { --st-mark: #ea7a45; }
 }
 @media print { .start-view { display: none !important; } }
 /* Knopf in einer Meldung («Rückgängig», «Öffnen») */
@@ -888,6 +894,9 @@ button.st-hit-list { font-size: inherit; }
   .st-l-rev, .st-l-kg { display: none; }
   .st-l-termin { grid-column: 1; grid-row: 3; }
   .st-l-st { grid-column: 2; grid-row: 1; text-align: right; }
+  /* Finger: Aufklappen und Suchtreffer mit genug Fläche */
+  .st-expand { min-width: 40px; min-height: 40px; margin: -10px 2px -10px -10px; font-size: 16px; }
+  button.st-hit-list { display: inline-block; min-height: 32px; padding: 4px 2px; }
 }
 @media screen {
   html[data-theme="dark"] .st-l-st.changed { color: #fbbf24; }

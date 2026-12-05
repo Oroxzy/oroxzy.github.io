@@ -10,7 +10,8 @@
 // Der Status einer Liste (status, abgegebenAm, abgabeStand) ist dabei kein Inhalt: «MK markiert ab, LB ändert eine
 // Position» gibt keinen Konflikt. Er wird danach für sich bestimmt: geändert hat ihn nur eine Seite → diese Seite;
 // beide → «abgegeben» mit dem späteren Datum (what: 'status' in fromTheirs, wenn er von dort kommt).
-import { sanitizeModel, newId } from './model.js';
+import { sanitizeModel, newId, MAX_LISTEN } from './model.js';
+import { contentStamp } from './revision.js';
 
 const key = (x) => JSON.stringify(x);
 const STATUS_FIELDS = ['status', 'abgegebenAm', 'abgabeStand'];
@@ -36,7 +37,7 @@ function pickStatus(lb, lm, lt) {
 }
 const listTitle = (l, i) => [l.listeNr || `Liste ${i + 1}`, l.bauteil].filter(Boolean).join(' · ');
 
-// Ergebnis { model, conflicts, fromTheirs, headFromTheirs, headKept, changed }
+// Ergebnis { model, conflicts, fromTheirs, headFromTheirs, headKept, changed, overflow } (overflow: zusammen zu viele Listen)
 //   conflicts: [{ id, kind: 'beide' | 'geloescht-dort' | 'geloescht-hier', title }] (mit der Wahl aus choices)
 //   fromTheirs: Listen, die von dort übernommen wurden: [{ title, what: 'geaendert' | 'neu' | 'geloescht' }]
 //   headFromTheirs: Kopffelder, die von dort kommen; headKept: Kopffelder, bei denen beide geändert haben (hier gilt)
@@ -59,7 +60,15 @@ export function mergeProject(basis, mine, theirs, { choices = {}, von = '' } = {
     if (lm && lt) {
       // Inhalt (ohne Status) entscheiden, danach den Status für sich
       const st = pickStatus(lb, lm, lt);
-      const withStatus = (l) => ({ ...l, ...st.value });
+      // beide abgegeben: es gilt der Stempel, der zum zusammengeführten Inhalt passt (das Datum bleibt das spätere) –
+      // sonst hiesse die Liste «seither geändert», obwohl eine der Abgaben genau diesen Inhalt deckt
+      const withStatus = (l) => {
+        const out = { ...l, ...st.value };
+        if (out.status !== 'abgegeben' || lm.status !== 'abgegeben' || lt.status !== 'abgegeben') return out;
+        const stamp = contentStamp(out);
+        if (out.abgabeStand !== stamp && (lm.abgabeStand === stamp || lt.abgabeStand === stamp)) out.abgabeStand = stamp;
+        return out;
+      };
       let contentFrom = 'mine';
       if (content(lm) === content(lt)) decided.set(id, [withStatus(lm)]);
       else {
@@ -77,11 +86,13 @@ export function mergeProject(basis, mine, theirs, { choices = {}, von = '' } = {
             copy.id = newId();
             const who = von ? `Stand von ${von}` : 'Stand aus der Datei';
             copy.bauteil = `${lt.bauteil || lt.listeNr || 'Liste'} (${who})`.slice(0, 200);
-            decided.set(id, [withStatus(lm), copy]);
+            // beide behalten: jede Fassung mit ihrem eigenen Status
+            decided.set(id, [lm, copy]);
+            contentFrom = 'both';
           }
         }
       }
-      if (st.from === 'theirs' && contentFrom !== 'theirs' && key(statusOf(lm)) !== key(st.value)) fromTheirs.push({ title: titleOf(lt), what: 'status' });
+      if (st.from === 'theirs' && contentFrom === 'mine' && key(statusOf(lm)) !== key(st.value)) fromTheirs.push({ title: titleOf(lt), what: 'status' });
     } else if (lm) {
       // dort fehlt sie: dort gelöscht (war in der Basis) oder hier neu
       if (!lb) { decided.set(id, [lm]); continue; }
@@ -128,6 +139,9 @@ export function mergeProject(basis, mine, theirs, { choices = {}, von = '' } = {
     if (b && vm === vb) { head[f] = t.projekt[f]; headFromTheirs.push(f); continue; } // nur dort geändert
     if (!b || vt !== vb) headKept.push(f); // beide geändert: hier gilt
   }
+  // mehr Listen, als ein Projekt haben kann: sanitizeModel schnitte die letzten still ab – overflow = Anzahl, die App
+  // speichert dann nicht
+  const overflow = listen.length > MAX_LISTEN ? listen.length : 0;
   const model = sanitizeModel({ ...m, projekt: { ...head, id: m.projekt.id, listen: listen.length ? listen : m.projekt.listen } });
-  return { model, conflicts, fromTheirs, headFromTheirs, headKept, changed: key(model) !== key(m) };
+  return { model, conflicts, fromTheirs, headFromTheirs, headKept, changed: key(model) !== key(m), overflow };
 }
