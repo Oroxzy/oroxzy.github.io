@@ -27,14 +27,15 @@ export function zuschnitte(liste) {
     const key = keyOf(m);
     const k = katalogById(m.katalog);
     if (!gruppen.has(key)) {
-      gruppen.set(key, { key, typ: m.typ || 'Lagermatte', FL: m.formatL, FB: m.formatB, kgFormat: m.kgFormat, drehbar: Boolean(k && k.laengs === k.quer), teile: [], ganz: 0 });
+      gruppen.set(key, { key, typ: m.typ || 'Lagermatte', FL: m.formatL, FB: m.formatB, kgFormat: m.kgFormat, drehbar: Boolean(k && k.laengs === k.quer), teile: [], n: 0, ganz: 0 });
     }
     const g = gruppen.get(key);
     const whole = (m.L === m.formatL && m.B === m.formatB) || (m.L === m.formatB && m.B === m.formatL);
     if (whole) { g.ganz += m.stk; continue; }
     const fits = (m.L <= m.formatL && m.B <= m.formatB) || (m.L <= m.formatB && m.B <= m.formatL);
     if (!fits) { passtNicht.push({ pos: m.pos, typ: g.typ }); continue; }
-    for (let i = 0; i < m.stk; i++) g.teile.push({ pos: m.pos, id: m.id, L: m.L, B: m.B });
+    g.n += m.stk; // ausgerollt höchstens bis über die Grenze (50 Pos. × 99 999 Stk. wären sonst Millionen Objekte)
+    for (let i = 0; i < m.stk && g.teile.length <= MAX_TEILE; i++) g.teile.push({ pos: m.pos, id: m.id, L: m.L, B: m.B });
   }
   return { gruppen: [...gruppen.values()], passtNicht };
 }
@@ -89,7 +90,9 @@ function zusammen(free) {
   return list;
 }
 
-function packe(g, sortKey, fitKey, regel) {
+// erste: Lage des ersten Stücks einer neuen Matte ('gerade' oder, wo erlaubt, 'gedreht' – z. B. 4 × 2.00×1.25 hochkant
+// in eine K 188)
+function packe(g, sortKey, fitKey, regel, erste = 'gerade') {
   const teileSortiert = g.teile.slice().sort(SORT[sortKey]);
   const bins = [];
   const score = FIT[fitKey];
@@ -108,7 +111,7 @@ function packe(g, sortKey, fitKey, regel) {
     }
     if (!best) {
       bins.push({ free: [{ x: 0, y: 0, w: g.FL, h: g.FB }], teile: [] });
-      best = { bi: bins.length - 1, fi: 0, o: opts[0] };
+      best = { bi: bins.length - 1, fi: 0, o: erste === 'gedreht' ? opts[opts.length - 1] : opts[0] };
     }
     const bin = bins[best.bi];
     const f = bin.free[best.fi];
@@ -133,12 +136,17 @@ function bilder(bins) {
   return [...map.values()].map((x) => { const out = { ...x, von: n, bis: n + x.anzahl - 1 }; n += x.anzahl; return out; });
 }
 
+// gerechnete Gruppen merken: die Skizze rechnet bei jeder Änderung neu, meist ändert sich nur ein Mattentyp
+const memo = new Map();
 export function packGruppe(g) {
+  const sig = `${g.FL}x${g.FB}|${g.drehbar}|${g.teile.map((t) => `${t.pos},${t.id},${t.L},${t.B}`).join(';')}`;
+  if (memo.has(sig)) return memo.get(sig);
   let best = null;
+  for (const erste of g.drehbar ? ['gerade', 'gedreht'] : ['gerade']) {
   for (const sortKey of Object.keys(SORT)) {
     for (const fitKey of Object.keys(FIT)) {
       for (const regel of ['kurz', 'lang', 'quer', 'laengs']) {
-        const bins = packe(g, sortKey, fitKey, regel);
+        const bins = packe(g, sortKey, fitKey, regel, erste);
         const rest = Math.max(0, ...bins.map((b) => Math.max(0, ...b.reste.map((r) => r.w * r.h))));
         const arten = new Set(bins.map(signatur)).size;
         const sc = [bins.length, -rest, arten];
@@ -146,6 +154,9 @@ export function packGruppe(g) {
       }
     }
   }
+  }
+  memo.set(sig, best.bins);
+  if (memo.size > 24) memo.delete(memo.keys().next().value);
   return best.bins;
 }
 
@@ -156,8 +167,8 @@ export function schnittPlan(liste) {
   const out = [];
   for (const g of gruppen) {
     if (!g.teile.length) continue;
-    const base = { typ: g.typ, key: g.key, FL: g.FL, FB: g.FB, kgFormat: g.kgFormat, drehbar: g.drehbar, ganz: g.ganz, stueck: g.teile.length };
-    if (g.teile.length > MAX_TEILE) { out.push({ ...base, zuViele: true, matten: 0, bilder: [], flaecheTeile: 0, verschnittM2: 0, verschnittKg: 0, verschnittPct: 0 }); continue; }
+    const base = { typ: g.typ, key: g.key, FL: g.FL, FB: g.FB, kgFormat: g.kgFormat, drehbar: g.drehbar, ganz: g.ganz, stueck: g.n };
+    if (g.n > MAX_TEILE) { out.push({ ...base, zuViele: true, matten: 0, bilder: [], flaecheTeile: 0, verschnittM2: 0, verschnittKg: 0, verschnittPct: 0 }); continue; }
     const bins = packGruppe(g);
     const fA = g.FL * g.FB;
     const teileA = g.teile.reduce((a, t) => a + t.L * t.B, 0);
@@ -204,7 +215,8 @@ export function schnittSvg(gruppe, bild, { width = 560, id = 'sk', stab = true }
   // Stäbe des Formats (Längsstäbe waagrecht), sehr hell
   if (stab) {
     const lay = mattenLage({ art: 'lager', katalog: gruppe.key, typ: gruppe.typ, L: gruppe.FL, B: gruppe.FB, formatL: gruppe.FL, formatB: gruppe.FB });
-    const d = lay.ys.map((b) => `M${X(0)} ${Y(b.p)}H${X(gruppe.FL)}`).join('') + lay.xs.map((b) => `M${X(b.p)} ${Y(0)}V${Y(gruppe.FB)}`).join('');
+    // eigener Typ ohne Katalog: Ø und Teilung unbekannt – lieber keine Stäbe als erfundene
+    const d = lay.schematisch ? '' : lay.ys.map((b) => `M${X(0)} ${Y(b.p)}H${X(gruppe.FL)}`).join('') + lay.xs.map((b) => `M${X(b.p)} ${Y(0)}V${Y(gruppe.FB)}`).join('');
     s += `<path d="${d}" stroke="#cbd5e1" stroke-width="0.6" fill="none"/>`;
   }
   // Reste

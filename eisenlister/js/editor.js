@@ -5,6 +5,7 @@ import { toMm, toPx, lengthFromDrag, angleFromDrag, angleDragOffset, nearestChoi
 import { snapLength } from './snap.js';
 import { templateById, toSchenkel, legParam, bendParam, carryRolls } from './shapes.js';
 import { cleanLegs } from './rebar-core.js';
+import { LIMITS } from './model.js';
 
 // Neue Form nach dem Ziehen: Vorlage bleibt, wenn der gezogene Wert ein Parameter ist, sonst freie Form
 export function applyLegLength(form, i, L) {
@@ -63,6 +64,7 @@ export function initSketchDrag(box, api) {
     box.focus({ preventScroll: true });
     const handle = event.target.closest('[data-drag]');
     if (!handle || event.button > 0) return;
+    if (drag) return; // zweiter Finger auf einem anderen Griff: der laufende Zug bleibt
     const view = api.getView();
     const g = api.getGeometry();
     if (!view || !g) return;
@@ -112,7 +114,7 @@ export function initSketchDrag(box, api) {
     let guide = null;
     if (drag.kind === 'len') {
       const leg = drag.g.legs[drag.index];
-      let L = lengthFromDrag(drag.legs[drag.index].L, leg.dir, drag.p0, p, { step: event.shiftKey ? 50 : 10 });
+      let L = lengthFromDrag(drag.legs[drag.index].L, leg.dir, drag.p0, p, { step: event.shiftKey ? 50 : 10, max: LIMITS.laenge });
       // Einrasten an Kanten, Ecken und gleich langen Parallelen (nicht mit Umschalt- oder Alt-Taste)
       if (!event.altKey && !event.shiftKey) {
         const tpl = templateById(drag.form.vorlage);
@@ -122,7 +124,7 @@ export function initSketchDrag(box, api) {
           sameParam: (j) => Boolean(tpl && key && legParam(tpl, j) === key),
           earlierMoves: Boolean(tpl && key && tpl.legs.slice(0, drag.index).some((l) => l.L === key)),
         });
-        L = snap.L;
+        L = Math.min(snap.L, Math.max(LIMITS.laenge, drag.legs[drag.index].L)); // höchstens 20 m wie die Felder
         guide = snap.guide;
       }
       form = applyLegLength(drag.form, drag.index, L);

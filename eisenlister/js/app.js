@@ -11,7 +11,7 @@ import { DIAMETERS, SORTEN, positionFigures, checkPosition, summarize, accessory
 import { TEMPLATES, FREE_ID, templateById, defaultParams, toSchenkel, matchTemplate, carryRolls } from './shapes.js';
 import { editorSvg, compactSvg, cmText, formText, envelopeSvg } from './sketch.js';
 import { HistoryStack } from './history.js';
-import { kvGet, kvSet, requestPersist, prefGet, prefSet, addRecent } from './storage.js';
+import { kvGet, kvSet, storageOk, requestPersist, prefGet, prefSet, addRecent, mergeRecent } from './storage.js';
 import { parseFile, serializeModel, serializeProfile, sanitizeProfile, createProfile, fileBaseName, EXT_LIST, EXT_PROFILE } from './files.js';
 import { initSketchDrag, applyLegLength, applyBendAngle } from './editor.js';
 // statisch: Strg+P (beforeprint) muss die Druckansicht sofort zeichnen können, nicht erst nach dem Laden
@@ -101,9 +101,11 @@ function renderMode() {
   for (const id of ['matCard', 'matSketchCard', 'matListCard', 'matSumCard']) $(id).hidden = !mat;
   if (!mat) $('matCutCard').hidden = true; // bei Mattenlisten entscheidet matUi.renderSummary (nur mit Zuschnitten)
   const jump = { '#posCard': '#matCard', '#sketchCard': '#matSketchCard', '#listCard': '#matListCard', '#sumCard': '#matSumCard' };
+  const matLabel = { '#posCard': 'Matte', '#listCard': 'Matten' };
   document.querySelectorAll('.jump-bar [data-jump]').forEach((b) => {
-    if (!b.dataset.jumpBar) b.dataset.jumpBar = b.dataset.jump;
+    if (!b.dataset.jumpBar) { b.dataset.jumpBar = b.dataset.jump; b.dataset.jumpLabel = b.textContent; }
     b.dataset.jump = mat && jump[b.dataset.jumpBar] ? jump[b.dataset.jumpBar] : b.dataset.jumpBar;
+    b.textContent = mat && matLabel[b.dataset.jumpBar] ? matLabel[b.dataset.jumpBar] : b.dataset.jumpLabel;
   });
 }
 
@@ -123,8 +125,11 @@ function newDraft(over = {}) {
 }
 
 // ---------- Melden ----------
-function toast(message, duration = 3200) {
+function toast(message, duration = 0) {
+  duration = Math.max(duration, 3200, 1200 + String(message).length * 55); // lange Meldungen länger stehen lassen
   const element = $('toast');
+  const host = document.querySelector('dialog[open]') || document.body;
+  if (element.parentNode !== host) host.appendChild(element);
   element.textContent = message;
   element.hidden = false;
   clearTimeout(toast.timer);
@@ -138,8 +143,17 @@ let persistAsked = false;
 function saveWorkNow() {
   clearTimeout(autosaveTimer);
   autosaveTimer = null;
-  kvSet('arbeit', { model: state.model, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, listIndex: state.listIndex, saved: state.saved });
+  kvSet('arbeit', { model: state.model, draft: state.draft, draftBase: state.draftBase || null, editingId: state.editingId, listIndex: state.listIndex, saved: state.saved })
+    .then((ok) => { if (!ok) warnStorage(); });
   if (tabs) tabs.postMessage({ type: 'saved', tab: TAB_ID });
+}
+
+// Sicherung im Browser gesperrt oder voll: einmal deutlich sagen (sonst wäre beim Schliessen des Tabs alles weg)
+let storageWarned = false;
+function warnStorage() {
+  if (storageWarned) return;
+  storageWarned = true;
+  toast('Achtung: Der Browser lässt keine automatische Sicherung zu (Speicher gesperrt, voll oder privates Fenster). Bitte mit «Speichern» als Datei sichern.', 15000);
 }
 
 // ---------- Mehrere Tabs ----------
@@ -292,6 +306,7 @@ function renderHeadSummary() {
   $('headSummary').textContent = text;
 }
 
+let headListTimer = null;
 function initHeadFields() {
   $('sorteSelect').innerHTML = SORTEN.map((s) => `<option>${s}</option>`).join('');
   document.querySelectorAll('[data-field]').forEach((el) => {
@@ -300,7 +315,10 @@ function initHeadFields() {
       obj[key] = el.value;
       committed(`field:${el.dataset.field}`);
       renderHeadSummary();
-      if (/^liste\.(listeNr|bauteil|rev|beton)$/.test(el.dataset.field)) renderLists();
+      if (/^liste\.(listeNr|bauteil|rev|beton)$/.test(el.dataset.field)) {
+        clearTimeout(headListTimer);
+        headListTimer = setTimeout(renderLists, 150); // nicht bei jedem Zeichen alle Listen neu rechnen
+      }
       if (el.dataset.field === 'liste.sorte') {
         if (isMatList()) { matUi.renderList(); matUi.renderSummary(); matUi.renderEditor(); } else renderSummary();
       }
@@ -337,6 +355,7 @@ function renderPalette() {
 }
 
 function choosePalette(id) {
+  if (id === (state.draft.form.vorlage || FREE_ID)) return; // schon gewählt: Masse nicht auf die Vorgaben zurücksetzen
   changeDraft((d) => {
     if (id === FREE_ID) {
       d.form = { vorlage: null, params: null, schenkel: cleanLegs(d.form.schenkel).length ? cleanLegs(d.form.schenkel) : [{ L: 1000, A: 0 }] };
@@ -346,6 +365,12 @@ function choosePalette(id) {
     const params = defaultParams(tpl);
     d.form = { vorlage: tpl.id, params, schenkel: toSchenkel(tpl, params) };
   }, { fields: true });
+  // gleich die Masse eintippen: erstes Feld wählen, der Browser rollt es ins Bild (nur mit Maus – auf Touch nicht
+  // ungefragt die Tastatur öffnen)
+  if (window.matchMedia && matchMedia('(hover: hover) and (pointer: fine)').matches) {
+    const first = (id === FREE_ID ? $('legsTable') : $('paramFields')).querySelector('input');
+    if (first) { first.focus(); first.select(); }
+  }
 }
 
 function dsOptions(selected) {
@@ -354,8 +379,12 @@ function dsOptions(selected) {
 }
 
 // Felder des Entwurfs aus dem Zustand füllen (nach Kachelwahl, Laden, Ziehen, Rückgängig)
-function renderDraftFields() {
+// force: auch das Feld mit dem Fokus neu füllen (nach Hinzufügen, Verwerfen, Positionswechsel – sonst stünde dort der
+// alte Text, während der Entwurf schon leer ist)
+function renderDraftFields({ force = false } = {}) {
   const d = state.draft;
+  const typing = (el) => !force && document.activeElement === el;
+  const plain = (el) => { el.classList.remove('invalid'); el.title = ''; };
   if (!keepBendPop) closeBendPopover(); // andere Position, Vorlage, Rückgängig …
   const editing = Boolean(state.editingId);
   $('posTitle').textContent = editing ? `Position ${d.pos} bearbeiten` : 'Neue Position';
@@ -363,16 +392,16 @@ function renderDraftFields() {
   $('saveAsNewButton').hidden = !editing;
   $('cancelEditButton').hidden = !editing;
   $('posCard').classList.toggle('editing', editing);
-  if (document.activeElement !== $('posInput')) $('posInput').value = d.pos ?? '';
-  if (document.activeElement !== $('stkInput')) $('stkInput').value = d.stk ?? '';
-  if (document.activeElement !== $('formTextInput')) { $('formTextInput').value = formText(d.form.schenkel); $('formTextInput').classList.remove('invalid'); }
+  if (!typing($('posInput'))) { $('posInput').value = d.pos ?? ''; plain($('posInput')); }
+  if (!typing($('stkInput'))) { $('stkInput').value = d.stk ?? ''; plain($('stkInput')); }
+  if (!typing($('formTextInput'))) { $('formTextInput').value = formText(d.form.schenkel); $('formTextInput').classList.remove('invalid'); }
   $('dsSelect').innerHTML = dsOptions(d.ds);
   const customRoll = isCustomRoll(d.rolle);
   $('rolleSelect').value = customRoll ? 'eigen' : d.rolle;
   $('rolleMmLabel').hidden = !customRoll;
-  if (document.activeElement !== $('rolleMm')) $('rolleMm').value = customRoll ? String(d.rolle) : '';
+  if (!typing($('rolleMm'))) { $('rolleMm').value = customRoll ? String(d.rolle) : ''; $('rolleMm').classList.remove('invalid'); }
   renderBendRolls(true);
-  if (document.activeElement !== $('bemInput')) $('bemInput').value = d.bemerkung || '';
+  if (!typing($('bemInput'))) $('bemInput').value = d.bemerkung || '';
   const tpl = templateById(d.form.vorlage);
   $('freeForm').hidden = Boolean(tpl);
   $('paramFields').hidden = !tpl;
@@ -449,6 +478,7 @@ function renderBendRolls(force = false) {
 // Klick (ohne Ziehen) auf einen orangen Winkelgriff bzw. auf eine Rollenscheibe öffnet ein kleines Feld an der Biegung.
 // Es bleibt offen, solange man darin arbeitet; Klick daneben, Esc, Ziehen oder ein Wechsel der Position schliesst es.
 let bendPop = null; // { i, el }
+let dragMark = null; // Verlauf beim Anfassen eines Griffs (für ein abgebrochenes Ziehen)
 let keepBendPop = false; // true, während das Feld selbst den Entwurf ändert
 
 function closeBendPopover() {
@@ -821,7 +851,7 @@ function appendPositions(list, { select = true } = {}) {
   }
   // Blitzen nur für die letzten Zeilen (flash misst jede Zeile einzeln – bei Hunderten friert die Seite sonst ein)
   const rows = added.slice(-12).map((id) => document.querySelector(`#posTable tr[data-id="${id}"]`)).filter(Boolean);
-  if (rows.length) { flash(rows); rows[rows.length - 1].scrollIntoView({ block: 'nearest' }); }
+  if (rows.length) { flash(rows); if (select) rows[rows.length - 1].scrollIntoView({ block: 'nearest' }); }
   return { n: added.length, cut: list.length - items.length };
 }
 const cutNote = (cut) => (cut ? ` – ${cut} nicht, höchstens ${LIMITS.positionen} Positionen pro Liste` : '');
@@ -843,7 +873,7 @@ function pasteText(text) {
     list = clone(state.clip.positions); // aus der App: genau gleich (Biegerollen je Biegung, Vorlagen)
   } else {
     const r = tsvToPositions(text);
-    if (!r.positions.length) { toast(`Nichts eingefügt: ${r.errors[0] || 'keine Positionen erkannt'}. Erwartet: Tabelle mit Stk., Ø, Form (z. B. 45/90-15/-90-50), Rolle, Bemerkung.`, 9000); return; }
+    if (!r.positions.length) { toast(`Nichts eingefügt: ${r.errors[0] || 'keine Positionen erkannt'}. Erwartet: Tabelle mit Kopfzeile (Stk., Ø, Form …) oder ohne Kopf die Spalten Pos., Stk., Ø, Form (z. B. 45/90-15/-90-50), Rolle, Bemerkung.`, 9000); return; }
     list = r.positions;
     notes = [
       r.errors.length ? `${r.errors.length} Zeile${r.errors.length === 1 ? '' : 'n'} übersprungen (${r.errors.slice(0, 2).join('; ')}${r.errors.length > 2 ? ' …' : ''})` : '',
@@ -978,14 +1008,18 @@ function initPicking() {
   };
   quick.addEventListener('input', hint);
   quick.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || event.ctrlKey || event.metaKey) return;
+    if (event.key !== 'Enter') return;
     event.preventDefault();
+    event.stopPropagation(); // Strg+Enter wie Enter: die getippte Zeile, nicht den Entwurf im Editor
     const r = parseQuickLine(quick.value, { stk: state.draft.stk, ds: state.draft.ds, rolle: state.draft.rolle });
     if (r.error) { quick.classList.add('invalid'); toast(r.error, 6000); return; }
     const { n, cut } = appendPositions([r.position], { select: false });
     if (n) {
       quick.value = '';
       hint();
+      const last = liste().positionen[liste().positionen.length - 1];
+      // die Seite rollt nicht zur neuen Zeile (das Feld bliebe sonst ausser Sicht): Bestätigung hier
+      if (last) $('quickHint').textContent = `✓ Pos. ${last.pos} angelegt (${last.stk} Stk. Ø ${last.ds}) – Strg+Z nimmt sie zurück.`;
     } else if (cut) {
       toast(`Eine Liste hat höchstens ${LIMITS.positionen} Positionen – für mehr eine zweite Liste anlegen.`, 6000);
     }
@@ -1210,7 +1244,7 @@ function initDraftFields() {
   // Stückzahl auch als Rechnung («2×14+3»); beim Verlassen steht das Ergebnis im Feld
   $('stkInput').addEventListener('input', () => {
     const v = evalExpr($('stkInput').value);
-    const bad = Number.isNaN(v) || (v !== null && v < 0);
+    const bad = Number.isNaN(v) || (v !== null && (v < 0 || v > LIMITS.stk));
     $('stkInput').classList.toggle('invalid', bad);
     $('stkInput').title = !bad && v !== null && isExpression($('stkInput').value) ? `= ${Math.round(v)} Stk.` : '';
     if (bad) return;
@@ -1230,6 +1264,7 @@ function initDraftFields() {
   });
   $('posInput').addEventListener('input', () => {
     const v = parseNumber($('posInput').value);
+    $('posInput').classList.toggle('invalid', v !== null && !(Number.isFinite(v) && v > 0 && v <= 9999));
     changeDraft((d) => { d.pos = Number.isFinite(v) && v > 0 ? Math.round(v) : null; }, { key: 'pos' });
   });
   $('bemInput').addEventListener('input', () => changeDraft((d) => { d.bemerkung = $('bemInput').value; }, { key: 'bem' }));
@@ -1242,7 +1277,9 @@ function initDraftFields() {
     const raw = parseNumber(el.value);
     // Längen der Vorlage mindestens 1 cm (0 zerlegte die Form); das Feld zeigt den zu kleinen Wert als ungültig
     const tooShort = def.kind !== 'angle' && raw !== null && !Number.isNaN(raw) && raw * 10 < 10;
-    el.classList.toggle('invalid', raw === null || Number.isNaN(raw) || tooShort);
+    const tooLong = def.kind !== 'angle' && raw !== null && !Number.isNaN(raw) && raw * 10 > LIMITS.laenge;
+    el.classList.toggle('invalid', raw === null || Number.isNaN(raw) || tooShort || tooLong);
+    el.title = tooLong ? `höchstens ${LIMITS.laenge / 10} cm` : '';
     if (raw === null || Number.isNaN(raw)) return;
     const value = def.kind === 'angle' ? Math.max(-180, Math.min(180, raw)) : Math.min(LIMITS.laenge, Math.max(10, Math.round(raw * 10)));
     changeDraft((d) => {
@@ -1270,8 +1307,10 @@ function initDraftFields() {
   $('legsTable').addEventListener('input', (event) => {
     const el = event.target;
     const raw = parseNumber(el.value);
-    const bad = raw === null || Number.isNaN(raw);
+    const tooLong = el.dataset.legL !== undefined && raw !== null && raw * 10 > LIMITS.laenge;
+    const bad = raw === null || Number.isNaN(raw) || tooLong;
     el.classList.toggle('invalid', bad);
+    el.title = tooLong ? `höchstens ${LIMITS.laenge / 10} cm` : '';
     if (bad) return;
     if (el.dataset.legL !== undefined) {
       const i = Number(el.dataset.legL);
@@ -1345,6 +1384,13 @@ function toggleFavorite(id) {
 // ---------- Position hinzufügen / übernehmen ----------
 function addOrUpdate(asNew) {
   const d = state.draft;
+  // rot markiertes Feld (unfertige Rechnung, Tippfehler): sonst gälte still der letzte gültige Wert, der nirgends steht
+  const bad = [...document.querySelectorAll('#posCard .invalid, .bend-pop .invalid')].find((el) => !el.closest('[hidden]'));
+  if (bad) {
+    toast('Eingabe prüfen: Das rot markierte Feld enthält keinen gültigen Wert.', 5000);
+    bad.focus();
+    return false;
+  }
   const errors = checkPosition(d).filter((m) => m.level === 'error');
   if (errors.length) {
     toast(errors[0].text);
@@ -1357,7 +1403,9 @@ function addOrUpdate(asNew) {
     return false;
   }
   let id = editing ? state.editingId : newId();
-  const pos = editing ? (d.pos || nextPos(l)) : (asNew || !d.pos ? nextPos(l) : d.pos);
+  const old = editing ? l.positionen.find((p) => p.id === id) : null;
+  // beim Bearbeiten ohne Nummer im Feld: die bisherige behalten (nicht still die nächste freie)
+  const pos = editing ? (d.pos || (old && old.pos) || nextPos(l)) : (asNew || !d.pos ? nextPos(l) : d.pos);
   const position = sanitizePosition({ ...d, id, pos }, l.positionen.length);
   // passt die Form noch zur Vorlage?
   const tpl = templateById(position.form.vorlage);
@@ -1374,7 +1422,7 @@ function addOrUpdate(asNew) {
   state.draft = newDraft({ ds: d.ds, stk: d.stk, rolle: d.rolle, form: clone(d.form) });
   markDraftClean();
   committed();
-  renderDraftFields();
+  renderDraftFields({ force: true });
   renderAllViews();
   const row = document.querySelector(`#posTable tr[data-id="${id}"]`);
   if (row) flash([row]);
@@ -1427,7 +1475,7 @@ function revertDraft() {
 function discardDraft() {
   if (!revertDraft()) return;
   committed(null, { draftOnly: true });
-  renderDraftFields();
+  renderDraftFields({ force: true });
   renderDraftViews();
   toast('Änderung verworfen – Strg+Z holt sie zurück.');
 }
@@ -1445,7 +1493,9 @@ function askChoice({ title, text, choices }) {
   return new Promise((resolve) => {
     const dlg = document.createElement('dialog');
     dlg.className = 'profile-dialog choice-dialog';
-    dlg.innerHTML = `<form method="dialog"><h2>${esc(title)}</h2><p>${esc(text)}</p><div class="dialog-actions">${choices.map((c) => `<button value="${c.value}"${c.primary ? ' class="primary"' : ''}>${esc(c.label)}</button>`).join('')}</div></form>`;
+    const hid = `dlg-${newId()}`;
+    dlg.setAttribute('aria-labelledby', hid);
+    dlg.innerHTML = `<form method="dialog"><h2 id="${hid}">${esc(title)}</h2><p>${esc(text)}</p><div class="dialog-actions">${choices.map((c) => `<button value="${c.value}"${c.primary ? ' class="primary"' : ''}>${esc(c.label)}</button>`).join('')}</div></form>`;
     document.body.appendChild(dlg);
     // Wahl direkt über die Knöpfe melden (das close-Ereignis kommt in manchen Umgebungen spät oder gar nicht)
     let done = false;
@@ -1493,7 +1543,7 @@ async function editPosition(id) {
   state.editingId = id;
   state.draft = clone(p);
   committed(null, { draftOnly: true });
-  renderDraftFields();
+  renderDraftFields({ force: true });
   renderDraftViews();
   markSelectedRow();
   if (window.matchMedia('(max-width: 980px)').matches) $('posCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1678,7 +1728,11 @@ function initList() {
     let field = null;
     if (event.target.classList.contains('cell-stk')) {
       const v = evalExpr(event.target.value);
-      if (!Number.isFinite(v) || v === null || v < 0) { event.target.value = p.stk; return; }
+      if (!Number.isFinite(v) || v === null || v < 0) {
+        toast(`Stk. «${event.target.value}» ist keine gültige Zahl – Pos. ${p.pos} behält ${p.stk} Stk.`, 5000);
+        event.target.value = p.stk;
+        return;
+      }
       field = 'stk';
       p.stk = Math.min(LIMITS.stk, Math.round(v));
       if (editing) state.draft.stk = p.stk;
@@ -1753,7 +1807,7 @@ function renderSummary() {
       + `<span>BG 1 <b>${fixed(bg[1], 2)} kg</b></span><span>BG 2 <b>${fixed(bg[2], 2)} kg</b></span><span>BG S <b>${fixed(bg.S, 2)} kg</b>${unsure > 0 ? ` <span class="muted">(davon freie Formen ${fixed(unsure, 2)} kg)</span>` : ''}</span></p>`
     : '';
   $('summary').innerHTML = `<div class="sum-grid">${table('Fix- und Lagerlängen', s.fix, s.totalFixM, s.totalFixKg)}${table('Bearbeitet', s.bearb, s.totalBearbM, s.totalBearbKg)}</div>`
-    + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span>${gehaltHtml(listeGehalt(liste(), s.totalKg))}<span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`
+    + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span class="sum-main">Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span>${gehaltHtml(listeGehalt(liste(), s.totalKg))}<span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`
     + bgLine;
 }
 
@@ -1774,17 +1828,33 @@ function renderAccessories() {
 }
 
 function initAccessories() {
-  $('addAccButton').addEventListener('click', () => changeModel((m) => m.projekt.listen[state.listIndex].zubehoer.push(sanitizeZubehoer({ art: 'DK ohne Fuss', hoehe: 0, stk: 10 }))));
+  $('addAccButton').addEventListener('click', () => {
+    if (liste().zubehoer.length >= LIMITS.zubehoer) { toast(`Höchstens ${LIMITS.zubehoer} Zeilen Zubehör pro Liste.`); return; }
+    changeModel((m) => m.projekt.listen[state.listIndex].zubehoer.push(sanitizeZubehoer({ art: 'DK ohne Fuss', hoehe: 0, stk: 10 })));
+  });
   $('accTable').addEventListener('change', (event) => {
     const row = event.target.closest('tr[data-id]');
     const z = row && liste().zubehoer.find((x) => x.id === row.dataset.id);
     const key = event.target.dataset.acc;
     if (!z || !key) return;
-    changeModel(() => {
-      if (key === 'art' || key === 'bemerkung') z[key] = event.target.value.slice(0, 200);
-      if (key === 'hoehe') { const v = parseNumber(event.target.value); z.hoehe = Number.isFinite(v) && v > 0 ? Math.round(v * 10) : 0; }
-      if (key === 'stk') { const v = parseNumber(event.target.value); z.stk = Number.isFinite(v) && v > 0 ? Math.round(v) : 0; }
-    });
+    if (key === 'art') z.art = event.target.value.slice(0, 60);
+    if (key === 'bemerkung') z.bemerkung = event.target.value.slice(0, 200);
+    if (key === 'hoehe') {
+      const v = parseNumber(event.target.value);
+      z.hoehe = Number.isFinite(v) && v > 0 ? Math.min(5000, Math.round(v * 10)) : 0; // wie die Datei: höchstens 500 cm
+      event.target.value = z.hoehe ? cmText(z.hoehe) : '';
+    }
+    if (key === 'stk') {
+      const v = parseNumber(event.target.value);
+      z.stk = Number.isFinite(v) && v > 0 ? Math.min(LIMITS.stk, Math.round(v)) : 0;
+      event.target.value = z.stk || '';
+    }
+    committed();
+    // die Tabelle nicht neu bauen (Tab und Klick ins nächste Feld gingen sonst ins Leere): Infozelle und Zusammenzug
+    const f = accessoryFigures(z);
+    row.querySelector('.acc-info').textContent = f.isDk ? `${fixed(f.bunde, f.bunde % 1 ? 1 : 0)} Bund · ${fixed(f.laengeM, 2)} m` : '';
+    renderLists();
+    if (isMatList()) matUi.renderSummary(); else renderSummary();
   });
   $('accTable').addEventListener('click', (event) => {
     if (!event.target.closest('[data-acc-del]')) return;
@@ -1876,10 +1946,10 @@ function initRevisions() {
     const tr = event.target.closest('tr[data-rev]');
     if (!el || !tr) return;
     const k = Number(tr.dataset.rev);
-    changeModel((m) => {
-      const r = m.projekt.listen[state.listIndex].revisionen[k];
-      if (r) r[el.dataset.revField] = el.value.slice(0, el.dataset.revField === 'text' ? 200 : 20);
-    });
+    const r = liste().revisionen[k];
+    if (!r) return;
+    r[el.dataset.revField] = el.value.slice(0, el.dataset.revField === 'text' ? 200 : 20);
+    committed(); // Tabelle bleibt stehen: der Fokus geht mit Tab ins nächste Feld
   });
   $('revTable').addEventListener('click', async (event) => {
     if (!event.target.closest('[data-rev-del]')) return;
@@ -1941,10 +2011,18 @@ function collapseHeadIfFilled() {
 function rememberCurrent() {
   if (!hasContent() || (state.pristine && modelJson() === state.pristine)) return false;
   const l = liste();
-  const title = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ') || `${l.positionen.length} Positionen`;
-  state.recent = addRecent(state.recent, { key: state.model.projekt.id, title, at: Date.now(), model: clone(state.model) });
-  kvSet('zuletzt', state.recent);
+  const n = state.model.projekt.listen.length;
+  const count = l.art === 'matten' ? `${l.matten.length} Matten` : `${l.positionen.length} Positionen`;
+  const title = ([l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ') || count) + (n > 1 ? ` · ${n} Listen` : '');
+  const entry = { key: state.model.projekt.id, title, at: Date.now(), model: clone(state.model), listIndex: state.listIndex, savedClean: state.saved === modelJson() };
+  state.recent = addRecent(state.recent, entry);
   renderRecent();
+  // ein zweiter Tab kann «Zuletzt» inzwischen ergänzt haben: frisch lesen und zusammenführen, nicht überschreiben
+  kvGet('zuletzt').then((stored) => {
+    state.recent = mergeRecent(state.recent, stored);
+    kvSet('zuletzt', state.recent);
+    renderRecent();
+  });
   return true;
 }
 
@@ -2001,6 +2079,7 @@ function applyFormTextInput() {
   el.classList.toggle('invalid', !form);
   if (!form) { toast('Masse als Text: z. B. 45-15-54-50 (cm); Winkel nach «/», z. B. 45/90-15/-90-50.', 6000); return false; }
   if (form.schenkel.length > LIMITS.schenkel) { el.classList.add('invalid'); toast(`Eine Form hat höchstens ${LIMITS.schenkel} Schenkel.`); return false; }
+  if (form.schenkel.some((s) => s.L > LIMITS.laenge)) { el.classList.add('invalid'); toast(`Ein Schenkel ist länger als ${LIMITS.laenge / 1000} m.`); return false; }
   changeDraft((d) => { d.form = form; }, { fields: true });
   return true;
 }
@@ -2115,8 +2194,12 @@ function renderFileName() {
 // Projekts, das jetzt in der Datei steht: Strg+S prüft vorher, ob das noch so ist. Eine Datei gehört immer nur zu
 // einem Projekt – andere Verweise auf dieselbe Datei fallen weg (sonst überschriebe Strg+S dort später eine andere Fassung).
 async function rememberFile(handle, expectId = state.model.projekt.id) {
-  state.file = handle ? { handle, name: handle.name, expectId } : null;
+  state.file = handle ? { handle, name: handle.name, expectId, modified: null } : null;
   renderFileName();
+  // Änderungszeit merken: Strg+S fragt, wenn die Datei inzwischen anderswo geändert wurde
+  let modified = null;
+  if (handle) { try { modified = (await handle.getFile()).lastModified; } catch { modified = null; } }
+  if (state.file && state.file.handle === handle) state.file.modified = modified;
   const map = await fileHandles();
   const id = state.model.projekt.id;
   if (handle) {
@@ -2124,7 +2207,7 @@ async function rememberFile(handle, expectId = state.model.projekt.id) {
       if (key === id || !map[key] || !map[key].handle || typeof handle.isSameEntry !== 'function') continue;
       try { if (await handle.isSameEntry(map[key].handle)) delete map[key]; } catch { /* Verweis unlesbar */ }
     }
-    map[id] = { handle, name: handle.name, expectId, at: Date.now() };
+    map[id] = { handle, name: handle.name, expectId, modified, at: Date.now() };
   } else {
     delete map[id];
   }
@@ -2136,7 +2219,7 @@ async function restoreFileHandle() {
   const id = state.model.projekt.id;
   const e = (await fileHandles())[id];
   if (state.model.projekt.id !== id) return; // inzwischen ein anderes Projekt
-  state.file = e && e.handle ? { handle: e.handle, name: e.name || e.handle.name, expectId: e.expectId || id } : null;
+  state.file = e && e.handle ? { handle: e.handle, name: e.name || e.handle.name, expectId: e.expectId || id, modified: e.modified || null } : null;
   renderFileName();
 }
 
@@ -2146,21 +2229,22 @@ async function mayWrite(handle) {
   return typeof handle.requestPermission === 'function' && (await handle.requestPermission(opts)) === 'granted';
 }
 
-function markSaved() {
-  state.saved = modelJson();
+function markSaved(json = modelJson()) {
+  state.saved = json;
   scheduleAutosave();
   updateChrome();
 }
 
-// Projekt-id in einer vorhandenen Datei (null = leer, unlesbar oder keine Eisenliste)
-async function fileProjectId(handle) {
+// Projekt-id und Änderungszeit einer vorhandenen Datei ({ id: null } = leer, unlesbar oder keine Eisenliste)
+async function fileInfo(handle) {
+  let file = null;
   try {
-    const text = await (await handle.getFile()).text();
-    const raw = JSON.parse(text.replace(/^\uFEFF/, ''));
-    return raw && raw.projekt && typeof raw.projekt.id === 'string' ? raw.projekt.id : null;
+    file = await handle.getFile();
+    const raw = JSON.parse((await file.text()).replace(/^\uFEFF/, ''));
+    return { id: raw && raw.projekt && typeof raw.projekt.id === 'string' ? raw.projekt.id : null, modified: file.lastModified };
   } catch (error) {
     if (error && error.name === 'NotFoundError') throw error;
-    return null;
+    return { id: null, modified: file ? file.lastModified : null };
   }
 }
 
@@ -2178,6 +2262,7 @@ async function saveFile({ as = false, copy = false } = {}) {
 }
 async function saveFileNow({ as, copy }) {
   const data = serializeModel(state.model);
+  const json = modelJson(); // als gesichert gilt dieser Stand, auch wenn während des Schreibens weitergetippt wird
   const name = `${fileBaseName(state.model)}${EXT_LIST}`;
   if (canPickFiles() && !copy) {
     let handle = null;
@@ -2190,11 +2275,16 @@ async function saveFileNow({ as, copy }) {
       }
       if (linked) {
         // steht in der Datei noch das, was die App zuletzt dort gelesen oder gespeichert hat?
-        const inFile = await fileProjectId(handle);
-        if (inFile && inFile !== state.file.expectId && inFile !== state.model.projekt.id) {
+        const info = await fileInfo(handle);
+        const other = info.id && info.id !== state.file.expectId && info.id !== state.model.projekt.id;
+        // gleiches Projekt, aber seit dem Öffnen bzw. letzten Speichern anderswo geändert (Kollege, anderer Rechner, Tab)
+        const newer = !other && info.modified && state.file.modified && Math.abs(info.modified - state.file.modified) > 2000;
+        if (other || newer) {
           const choice = await askChoice({
             title: `«${handle.name}» überschreiben?`,
-            text: 'In der Datei steht inzwischen ein anderes Projekt oder eine andere Fassung (anderswo gespeichert). Überschreiben ersetzt sie durch dieses Projekt.',
+            text: other
+              ? 'In der Datei steht inzwischen ein anderes Projekt oder eine andere Fassung (anderswo gespeichert). Überschreiben ersetzt sie durch dieses Projekt.'
+              : `Die Datei wurde seit dem Öffnen bzw. letzten Speichern anderswo geändert (${new Date(info.modified).toLocaleString('de-CH')}). Überschreiben ersetzt diese Fassung durch den Stand hier.`,
             choices: [{ value: 'as', label: 'Speichern unter …', primary: true }, { value: 'over', label: 'Überschreiben' }, { value: 'cancel', label: 'Abbrechen' }],
           });
           if (choice === 'cancel') return;
@@ -2210,8 +2300,9 @@ async function saveFileNow({ as, copy }) {
         throw error;
       }
       await rememberFile(handle);
-      markSaved();
-      toast(`Gespeichert in «${handle.name}».`);
+      markSaved(json);
+      const note = draftNote('in der Datei');
+      toast(`Gespeichert in «${handle.name}».${note}`, note ? 8000 : 3200);
       return;
     } catch (error) {
       if (error && error.name === 'AbortError') return; // Dialog abgebrochen
@@ -2225,8 +2316,16 @@ async function saveFileNow({ as, copy }) {
     }
   }
   download(name, data, 'application/json');
-  if (copy) toast('Kopie heruntergeladen – die verknüpfte Datei ist unverändert.');
-  else markSaved();
+  const note = draftNote('in der Datei');
+  if (copy) toast(`Kopie heruntergeladen${state.file ? ' – die verknüpfte Datei ist unverändert' : ''}.${note}`, note ? 8000 : 3200);
+  else { markSaved(json); if (note) toast(`Heruntergeladen.${note}`, 8000); }
+}
+
+// Satz für Meldungen: geänderte Position bzw. Matte im Editor ist noch nicht in der Liste
+function draftNote(where) {
+  const mat = isMatList();
+  if (!(mat ? matUi.dirty() : draftDirty())) return '';
+  return ` Achtung: Die ${mat ? 'Matte' : 'Position'} im Editor ist noch nicht in der Liste und fehlt ${where}.`;
 }
 
 // Öffnen mit Datei-Verweis (danach speichert Strg+S in dieselbe Datei); sonst das gewohnte Dateifeld
@@ -2320,7 +2419,11 @@ async function openShareHash() {
     const before = state.model.projekt.id;
     // «Zuletzt» nur erwähnen, wenn dort wirklich ein anderer Stand steht (gleicher Inhalt behält die id und ist offen)
     const kept = rememberCurrent();
-    loadModel(distinctId(shared.model), { listIndex: shared.offen });
+    const opened = distinctId(shared.model);
+    // dieselbe Projekt-id hatte hier schon eine Datei: eigene id, sonst schriebe Strg+S die fremde Fassung still hinein
+    if ((await fileHandles())[opened.projekt.id]) opened.projekt.id = newId();
+    loadModel(opened, { listIndex: shared.offen });
+    rememberCurrent(); // auch unter «Zuletzt»: arbeitet ein anderer Tab weiter, ginge der Stand sonst verloren
     const shown = kept && before !== state.model.projekt.id && state.recent.some((e) => e.key === before);
     const l = liste();
     const name = [l.listeNr, state.model.projekt.objekt || l.bauteil].filter(Boolean).join(' ');
@@ -2330,10 +2433,11 @@ async function openShareHash() {
   }
 }
 
-async function openFile(file, handle = null) {
+async function openFile(file, handle = null, { profileOnly = false } = {}) {
   try {
     const text = await file.text();
     const result = parseFile(text, file.name);
+    if (profileOnly && result.kind !== 'profile') { toast(`«${file.name}» ist kein Profil (${EXT_PROFILE}) – Listen über «Öffnen» laden.`, 6000); return; }
     if (result.kind === 'profile') {
       const cur = state.profile;
       const n = (cur.vorlagen || []).length;
@@ -2363,7 +2467,11 @@ async function openFile(file, handle = null) {
     // eine .eisenliste aus dem Dateidialog: Strg+S speichert danach in dieselbe Datei
     const linked = handle && !fromBpro && file.name.toLowerCase().endsWith(EXT_LIST) ? handle : null;
     loadModel(opened, { saved: fromBpro ? null : JSON.stringify(opened), file: linked, fileId });
-    toast([fromBpro ? 'BenderPro-Liste eingelesen.' : 'Liste geöffnet.', ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
+    if (fromBpro && result.notes.length) {
+      await askChoice({ title: 'BenderPro-Liste eingelesen – bitte prüfen', text: result.notes.join(' '), choices: [{ value: 'ok', label: 'OK', primary: true }] });
+    } else {
+      toast([fromBpro ? 'BenderPro-Liste eingelesen.' : 'Liste geöffnet.', ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
+    }
   } catch (error) {
     toast(error && error.message ? error.message : 'Datei konnte nicht gelesen werden.', 6000);
   }
@@ -2409,9 +2517,11 @@ function initProfile() {
     renderProfileDialog();
     if (dialog.showModal) dialog.showModal(); else dialog.setAttribute('open', '');
   });
+  let profTimer = null;
   $('profVerfasser').addEventListener('input', () => {
     state.profile.verfasser = $('profVerfasser').value;
-    saveProfile();
+    clearTimeout(profTimer);
+    profTimer = setTimeout(saveProfile, 400); // das Profil trägt alle Excel-Vorlagen mit
   });
   $('profVerfasser').addEventListener('change', () => {
     // leeres Feld in der aktuellen Liste gleich füllen
@@ -2467,21 +2577,35 @@ function initProfile() {
     else return;
     saveProfile();
   });
-  $('templateList').addEventListener('click', (event) => {
+  $('templateList').addEventListener('click', async (event) => {
     const del = event.target.closest('[data-tpl-del]');
     if (!del) return;
+    const tpl = state.profile.vorlagen.find((v) => v.id === del.dataset.tplDel);
+    const choice = await askChoice({
+      title: `Vorlage «${tpl ? tpl.name : ''}» entfernen?`,
+      text: 'Sie ist danach nur noch in der Originaldatei vorhanden – das lässt sich nicht rückgängig machen.',
+      choices: [{ value: 'del', label: 'Entfernen' }, { value: 'cancel', label: 'Abbrechen', primary: true }],
+    });
+    if (choice !== 'del') return;
     state.profile.vorlagen = state.profile.vorlagen.filter((v) => v.id !== del.dataset.tplDel);
     state.profile = sanitizeProfile(state.profile);
     saveProfile();
     renderProfileDialog();
   });
   $('profSaveFile').addEventListener('click', () => download(`Eisenlister-Profil${EXT_PROFILE}`, serializeProfile(state.profile), 'application/json'));
-  $('profLoadFile').addEventListener('click', () => $('fileInput').click());
+  $('profLoadFile').addEventListener('click', () => {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = `${EXT_PROFILE},.json,application/json`;
+    input.addEventListener('change', () => { if (input.files[0]) openFile(input.files[0], null, { profileOnly: true }); });
+    input.click();
+  });
 }
 
 // ---------- Ausgaben (Module werden erst bei Bedarf geladen) ----------
 async function runExport(kind) {
   $('exportMenu').open = false;
+  if (!(await confirmDraft())) return; // geänderte Position im Editor: erst hinzufügen oder verwerfen
   const mat = isMatList();
   if (!(mat ? liste().matten.length : liste().positionen.length)) { toast('Die Liste hat noch keine Positionen.'); return; }
   try {
@@ -2491,6 +2615,7 @@ async function runExport(kind) {
     } else if (kind === 'abs') {
       const { listToBvbs } = await import('./bvbs.js');
       const { text, notes } = listToBvbs(outputModel());
+      if (!text.trim()) { toast(['Keine Position lässt sich als ABS schreiben – es entsteht keine Datei.', ...notes].join(' '), 9000); return; }
       download(`${fileBaseName(outputModel())}.abs`, text, 'text/plain');
       toast([`ABS-Datei erstellt${mat ? ' (BVBS-Matten BFMA)' : ''}. Annahme vorher mit der Biegerei klären; die PDF-Liste gehört immer dazu.`, ...notes].join(' '), 9000);
     } else if (kind === 'xlsx') {
@@ -2506,6 +2631,7 @@ async function runExport(kind) {
 }
 
 async function printList() {
+  if (!(await confirmDraft())) return;
   try {
     $('printArea').innerHTML = renderPrint(outputModel(), state.profile);
   } catch (error) {
@@ -2521,6 +2647,15 @@ function isTextField(el) {
   return el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !['button', 'checkbox', 'radio', 'file'].includes(el.type)));
 }
 
+// Feld mit dem Fokus verlassen, damit «change» seinen Wert übernimmt (Zellen der Listen, Masse als Text, Feld an der
+// Biegung) – vor Speichern und Drucken. Liefert eine Funktion, die den Fokus wieder zurückgibt.
+function flushFocusedField() {
+  const a = document.activeElement;
+  if (!a || !/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) || typeof a.blur !== 'function') return () => {};
+  a.blur();
+  return () => { if (a.isConnected && !document.querySelector('dialog[open]') && document.activeElement === document.body) a.focus({ preventScroll: true }); };
+}
+
 function initKeys() {
   document.addEventListener('keydown', (event) => {
     const mod = event.ctrlKey || event.metaKey;
@@ -2529,10 +2664,13 @@ function initKeys() {
       if (mod && event.key.toLowerCase() === 's') event.preventDefault();
       return;
     }
+    // Strg+Enter im Listen- oder Projektkopf (Bemerkung zur Liste, Bauteil …): dort keine Position anlegen
+    if (mod && event.key === 'Enter' && document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-field]')) return;
     if (mod && event.key === 'Enter' && isMatList()) {
       event.preventDefault();
       const a = document.activeElement;
-      if (a && a.closest && a.closest('#matTable, #revTable, #accTable') && typeof a.blur === 'function') a.blur();
+      // Felder, die erst beim Verlassen übernehmen (Zellen, Format eines eigenen Typs): vorher verlassen
+      if (a && a.closest && a.closest('#matTable, #revTable, #accTable, #matFormatL, #matFormatB') && typeof a.blur === 'function') a.blur();
       matUi.addOrUpdate(false);
       return;
     }
@@ -2548,7 +2686,9 @@ function initKeys() {
     }
     if (mod && event.key.toLowerCase() === 's') {
       event.preventDefault();
-      saveFile({ as: event.shiftKey });
+      // eine eben getippte Zelle übernimmt erst beim Verlassen: vorher verlassen, sonst fehlte sie in der Datei
+      const back = flushFocusedField();
+      Promise.resolve(saveFile({ as: event.shiftKey })).finally(back);
       return;
     }
     // U: Ummass ein/aus (nicht beim Tippen, nicht in der Mattenliste)
@@ -2558,7 +2698,10 @@ function initKeys() {
       toast(state.envelope ? 'Ummass: Rechteck um die Aussenkanten (U blendet die Masse wieder ein).' : 'Skizze wieder mit allen Massen.');
       return;
     }
-    if (mod && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase()) && !isTextField(document.activeElement)) {
+    // im leeren Feld der Schnelleingabe bzw. «Bemerkung für alle» gibt es nichts zurückzunehmen: dort gilt der Verlauf der App
+    const a = document.activeElement;
+    const emptyQuick = a && (a.id === 'quickInput' || a.id === 'selBem') && !a.value;
+    if (mod && !event.altKey && ['z', 'y'].includes(event.key.toLowerCase()) && (!isTextField(a) || emptyQuick)) {
       event.preventDefault();
       if (event.key.toLowerCase() === 'y' || event.shiftKey) redo(); else undo();
     }
@@ -2829,7 +2972,7 @@ async function init() {
     getView: () => state.view,
     getGeometry: () => state.geometry,
     // gezogener Griff (state.dragInfo): Hervorhebung und Anzeige des Werts in der Skizze
-    dragStart(info) { closeBendPopover(); closeInlineEdit(); state.dragInfo = info; renderSketch(state.view); },
+    dragStart(info) { closeBendPopover(); closeInlineEdit(); dragMark = history.mark(); state.dragInfo = info; renderSketch(state.view); },
     preview(form, view, info) {
       state.draft.form = form;
       state.dragInfo = info || null;
@@ -2837,9 +2980,20 @@ async function init() {
       renderSketch(view);
       syncFormFieldValues();
     },
-    commit() { state.dragInfo = null; renderDraftViews(); renderDraftFields(); },
+    // jeder Zug ein eigener Rückgängig-Schritt (sonst fasste der Verlauf zwei Züge innert 4 s zusammen)
+    commit() { state.dragInfo = null; dragMark = null; history.seal(); renderDraftViews(); renderDraftFields(); },
     bendClick(i) { openBendPopover(i); },
-    cancel(form) { state.dragInfo = null; state.draft.form = form; committed(null, { draftOnly: true }); renderDraftViews(); renderDraftFields(); },
+    // abgebrochen (z. B. der Browser übernimmt die Geste): Verlauf wie vor dem Zug – kein Schritt, Wiederholen bleibt
+    cancel(form) {
+      state.dragInfo = null;
+      state.draft.form = form;
+      if (dragMark) history.rollback(dragMark); else committed(null, { draftOnly: true });
+      dragMark = null;
+      scheduleAutosave();
+      updateChrome();
+      renderDraftViews();
+      renderDraftFields();
+    },
     // Doppelklick auf einen Längengriff: zu kurzen Schenkel auf den Mindestschenkel (RL 2025 Tabelle 1/2) setzen
     minLeg(i) {
       const need = minLegFor(state.draft, i);
@@ -2887,7 +3041,8 @@ async function init() {
     if (!entry) return;
     if (!(await confirmDraft())) { $('recentSelect').value = ''; return; }
     rememberCurrent();
-    loadModel(entry.model);
+    loadModel(entry.model, { listIndex: entry.listIndex });
+    if (entry.savedClean) { state.saved = modelJson(); updateChrome(); } // war als Datei gesichert: nicht «ungesichert»
     toast(`«${entry.title}» geöffnet.`);
   });
   $('printButton').addEventListener('click', printList);
@@ -2901,10 +3056,12 @@ async function init() {
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && $('exportMenu').open) { $('exportMenu').open = false; $('exportMenu').querySelector('summary').focus(); }
+    if (event.key === 'Escape' && $('saveMenu').open) { $('saveMenu').open = false; $('saveMenu').querySelector('summary').focus(); }
   });
   // Strg+P bzw. Drucken im Browsermenü: Druckansicht sofort (synchron) zeichnen, sonst druckt der Browser die leere Seite
   window.addEventListener('beforeprint', () => {
     if ($('printArea').innerHTML) return;
+    flushFocusedField(); // eben getippte Zelle mitdrucken
     try {
       $('printArea').innerHTML = renderPrint(outputModel(), state.profile);
     } catch (error) {
@@ -2917,6 +3074,9 @@ async function init() {
   renderRecent();
   collapseHeadIfFilled();
   restoreFileHandle(); // Strg+S speichert wieder in die zuletzt gewählte Datei dieses Projekts
+  storageOk().then((ok) => { if (!ok) warnStorage(); });
+  // ohne Datei-Schnittstelle (Firefox, Safari) laden «Speichern», «Speichern unter …» und «Als Kopie» dasselbe herunter
+  if (!canPickFiles()) document.querySelectorAll('[data-save="as"], [data-save="copy"]').forEach((b) => { b.hidden = true; });
   watchSketchSize();
   if (state.sketchMax) { applySketchMax(); splitDone(); }
   window.addEventListener('hashchange', () => { if (isShareHash(location.hash)) openShareHash(); });

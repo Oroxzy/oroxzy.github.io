@@ -3,6 +3,7 @@ import { readZip, writeZip, text, utf8 } from './zip.js';
 import { fillTemplate, templateProblem, templateKinds, indexToCol, colToIndex, numText } from './xlsx-template.js';
 import { buildXlsx, templateData, mattenTemplateData, matteExcelSvg, excelSvg, DEFAULT_TEMPLATE_URL, DEFAULT_MAT_TEMPLATE_URL } from './xlsx-export.js';
 import { createModel, createPosition } from './model.js';
+import { createRevision } from './revision.js';
 import { createMatte, sanitizeMatte, matteFigures, summarizeMatten } from './matten.js';
 
 const isNode = typeof process !== 'undefined' && process.versions && process.versions.node;
@@ -90,9 +91,9 @@ export async function testGroups() {
   checks.push({ ok: cell(s1, 'C27') === '107.79 kg' && cell(s1, 'I28') === '116.67 kg', text: 'Totale als Text mit kg' });
   checks.push({ ok: cell(s1, 'B35') === 'DK mit Fuss' && cell(s1, 'D35') === 60 && cell(s1, 'E35') === 18 && cell(s1, 'F35') === 150 && cell(s1, 'H36') === 'Wand', text: 'Distanzkörbe als Schleife: 60 Stk, 18 cm, 150 m' });
   const ids1 = rowIds(s1);
-  checks.push({ ok: new Set(ids1).size === ids1.length && Math.max(...ids1) === 39, text: 'Zeilen unter den Distanzkörben eine Zeile nach unten (bis 39)' });
+  checks.push({ ok: new Set(ids1).size === ids1.length && Math.max(...ids1) === 41, text: 'Zeilen unter den Distanzkörben eine Zeile nach unten (Bemerkung, Revisionen bis 41)' });
   checks.push({ ok: s1.includes('ref="B36:C36"') && s1.includes('ref="H36:I36"'), text: 'Merges der DK-Zeile kopiert' });
-  checks.push({ ok: /Zusammenfassung!\$A\$1:\$I\$39/.test(wb), text: 'Druckbereich Zusammenfassung bis I39' });
+  checks.push({ ok: /Zusammenfassung!\$A\$1:\$I\$41/.test(wb), text: 'Druckbereich Zusammenfassung bis I41' });
   // Bilder
   const drawings = [...out.keys()].filter((k) => /^xl\/drawings\/drawing\d+\.xml$/.test(k));
   const dx = drawings.map((k) => text(out.get(k)));
@@ -130,6 +131,27 @@ export async function testGroups() {
   noDk.projekt.listen[0].zubehoer = [];
   const nd = await buildXlsx(noDk, {}, tpl, stubRaster);
   checks.push({ ok: nd.notes.length === 0, text: `ohne Distanzkörbe: keine Meldung über DK-Platzhalter${nd.notes.length ? ` (${nd.notes.join(' ')})` : ''}` });
+  // Angaben, die im Druck stehen, auch in der Standardvorlage (RL 4.2.1: Platz für den Unternehmer)
+  const full = sampleModel();
+  Object.assign(full.projekt, { adresse: 'Seestrasse 5, 8800 Thalwil', unternehmer: 'Bau AG\nZürich' });
+  Object.assign(full.projekt.listen[0], { liefertermin: '12.12.2026', bemerkung: 'Abruf 2 Tage vorher', beton: '12.5' });
+  full.projekt.listen[0].revisionen = [Object.assign(createRevision(full.projekt.listen[0], { index: 'a', id: 'r1' }), { datum: '01.12.2026', text: 'Pos. 2 länger' })];
+  const fx = await buildXlsx(full, {}, tpl, stubRaster);
+  const f1 = text((await readZip(fx.bytes)).get('xl/worksheets/sheet1.xml'));
+  checks.push({ ok: fx.notes.length === 0, text: `Standardvorlage nimmt Adresse, Unternehmer, Liefertermin, Bemerkung, Revisionen, Gehalt auf${fx.notes.length ? ` (${fx.notes.join(' ')})` : ''}` });
+  checks.push({ ok: cell(f1, 'C5') === 'Seestrasse 5, 8800 Thalwil' && cell(f1, 'C7') === 'Bau AG, Zürich' && cell(f1, 'F30') === 'Liefertermin: 12.12.2026' && /^Bewehrungsgehalt: \d/.test(cell(f1, 'A30')), text: `Zusammenfassung: Adresse C5, Unternehmer C7, Gehalt A30, Liefertermin F30 (${cell(f1, 'A30')})` });
+  checks.push({ ok: cell(f1, 'A40') === 'Bemerkung: Abruf 2 Tage vorher' && String(cell(f1, 'A41')).startsWith('Revisionen: a 01.12.2026 Pos. 2 länger'), text: `Bemerkung und Revisionen unter den Distanzkörben, mit der Schleife verschoben (${cell(f1, 'A41')})` });
+  const st = text(out.get('xl/styles.xml'));
+  const xfList = /<cellXfs[^>]*>([\s\S]*?)<\/cellXfs>/.exec(st)[1].match(/<xf\b[^>]*?(?:\/>|>[\s\S]*?<\/xf>)/g);
+  const fmtOf = (xml, ref) => {
+    const s = /s="(\d+)"/.exec((new RegExp(`<c r="${ref}"[^>]*>`).exec(xml) || [''])[0]);
+    return s ? /numFmtId="(\d+)"/.exec(xfList[Number(s[1])])[1] : null;
+  };
+  checks.push({ ok: fmtOf(s2, 'D5') === '200' && fmtOf(s2, 'E6') === '200' && fmtOf(s1, 'F35') === '200' && /numFmtId="200" formatCode="0\.00"/.test(st), text: 'Längen in m mit zwei Dezimalen (3.00 statt 3)' });
+  const own = book('<worksheet><sheetData><row r="1"><c r="A1" t="str"><v>{{#ROW}}{{ pos }}</v></c><c r="B1" t="str"><v>{{Stk}} / {{LÄNGE}}</v></c></row></sheetData></worksheet>');
+  const ow = await fillTemplate(own, { header: {}, loops: { ROW: [{ POS: 3, STK: 4 }] } });
+  const owx = text(ow.files.get('xl/worksheets/sheet1.xml'));
+  checks.push({ ok: cell(owx, 'A1') === 3 && cell(owx, 'B1') === '4 / ' && [...ow.unknown].join() === 'LÄNGE', text: `Platzhalter mit Leerzeichen und klein geschrieben gelten, unlesbare werden gemeldet und entfernt (${cell(owx, 'B1')} · ${[...ow.unknown].join()})` });
   const data = templateData(model, {});
   checks.push({ ok: data.images.LOGO === null && data.loops.ROW.length === 3 && data.header.LISTE_NR === '50127-101.1', text: 'ohne Logo im Profil: kein Bild' });
   return [{ title: 'Excel aus Vorlage', checks }, { title: 'Excel: Formeln, Bereiche, Sonderfälle', checks: await specialChecks() }, { title: 'Excel: Mattenliste', checks: await matChecks(tpl) }];
@@ -182,7 +204,7 @@ async function matChecks(barTpl) {
   const tot = numText(summarizeMatten(l).totalKg);
   checks.push({ ok: cell(s1, 'C17') === '192.89 kg' && cell(s1, 'C18') === 4 && cell(s1, 'I18') === `${tot} kg`, text: `Totale: Lagermatten 192.89 kg, 4 Positionen, gesamt ${tot} kg` });
   checks.push({ ok: cell(s1, 'A12') === 'Typ' && cell(s1, 'A10') === 'Zusammenfassung der Mattenliste' && cell(s1, 'B25') === 'DK mit Fuss' && cell(s1, 'H26') === 'Wand', text: 'Distanzkörbe unter dem Zusammenzug' });
-  checks.push({ ok: /Zusammenfassung!\$A\$1:\$I\$29/.test(wb), text: 'Druckbereich Zusammenfassung mitgewachsen (bis I29)' });
+  checks.push({ ok: /Zusammenfassung!\$A\$1:\$I\$31/.test(wb), text: 'Druckbereich Zusammenfassung mitgewachsen (bis I31)' });
   const drawings = [...out.keys()].filter((x) => /^xl\/drawings\/drawing\d+\.xml$/.test(x)).map((x) => text(out.get(x)));
   checks.push({ ok: drawings.some((x) => (x.match(/<xdr:oneCellAnchor>/g) || []).length === 4) && [...out.keys()].filter((x) => x.endsWith('.svg')).length === 4, text: '4 Mattenskizzen als Bild (PNG und SVG) und das Logo' });
   checks.push({ ok: /^<svg width="300" height="80" /.test(matteExcelSvg(l.matten[3])), text: 'Mattenskizze mit fester Grösse für das PNG' });

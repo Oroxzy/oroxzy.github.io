@@ -40,6 +40,26 @@ export class HistoryStack {
     return true;
   }
 
+  // die nächste Änderung beginnt einen eigenen Schritt (z. B. nach dem Loslassen beim Ziehen)
+  seal() {
+    this.lastChange = 0;
+    this.lastKey = null;
+  }
+
+  // Stand merken und später genau so zurückholen (abgebrochenes Ziehen: kein Schritt, Wiederholen bleibt)
+  mark() {
+    return { undo: this.undoList.slice(), redo: this.redoList.slice(), current: this.current, lastChange: this.lastChange, lastKey: this.lastKey };
+  }
+
+  rollback(m) {
+    if (!m) return;
+    this.undoList = m.undo;
+    this.redoList = m.redo;
+    this.current = m.current;
+    this.lastChange = m.lastChange;
+    this.lastKey = m.lastKey;
+  }
+
   undo() {
     if (!this.undoList.length) return null;
     this.redoList.push(this.current);

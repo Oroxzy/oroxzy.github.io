@@ -102,7 +102,8 @@ export function testGroups() {
     checks.push({ ok: has(checkPosition(pos([{ L: 600, A: 90 }, { L: 600, A: 0 }])), 'Freie Form') && !has(checkPosition(pos([{ L: 600, A: 90 }, { L: 600, A: 0 }]), { fromPalette: true }), 'Freie Form'), text: 'Hinweis «Freie Form» nur ausserhalb der Palette' });
     const U = pos([{ L: 90, A: 90 }, { L: 110, A: 90 }, { L: 100, A: 0 }]);
     checks.push({ ok: minLegFor(U, 0) === 100 && minLegFor(U, 1) === 120 && minLegFor(U, 2) === 100, text: 'Mindestschenkel je Schenkel: Ø 12 Ende 9.6 → 10 cm, Mitte 12 cm (auf ganze cm aufgerundet)' });
-    checks.push({ ok: minLegFor(pos([{ L: 3000, A: 0 }]), 0) === null && minLegFor(pos([{ L: 600, A: 90 }, { L: 600, A: 0 }], { rolle: 'd2' }), 0) === null && minLegFor(U, 5) === null, text: 'kein Mindestschenkel: gerader Stab, d2, ungültiger Schenkel' });
+    checks.push({ ok: minLegFor(pos([{ L: 3000, A: 0 }]), 0) === null && minLegFor(U, 5) === null, text: 'kein Mindestschenkel: gerader Stab, ungültiger Schenkel' });
+    checks.push({ ok: minLegFor(pos([{ L: 600, A: 90 }, { L: 600, A: 0 }], { rolle: 'd2' }), 0) === 110 && minLegFor(pos([{ L: 1000, A: 90 }, { L: 50, A: 0 }, { L: 1000, A: 0 }]), 1) === null, text: 'd2 wie d3 plus grössere Rolle (Ø 12: 9.6 + 1.2 → 11 cm); Schenkel in einer Flucht: kein Mindestschenkel' });
     groups.push({ title: 'Prüfungen nach RL 2025', checks });
   }
   {
@@ -114,7 +115,11 @@ export function testGroups() {
     checks.push({ ok: minLegs(12, 150).end === 216 && minLegs(12, 60).end === 96, text: 'eigener Ø 150 (Ø 12) → Tabelle d1, Ø 60 → Tabelle d3 (Mitte zwischen d3 = 48 und d1 = 180)' });
     const u = [{ L: 300, A: 90, R: 'd1' }, { L: 400, A: 90 }, { L: 300, A: 0 }];
     const mid = legMinDetail(cleanLegs(u), 1, 12, 'd3');
-    checks.push({ ok: mid.need === 312 && mid.roll === 'd1' && minLegFor(pos(u), 1) === 320 && minLegFor(pos(u), 2) === 100, text: 'Mittelschenkel zwischen d1- und d3-Biegung: die strengere Rolle gilt (26Ø = 31.2 → 32 cm); Endschenkel an d3: 10 cm' });
+    checks.push({ ok: mid.mixed && mid.need === 216 && mid.low === 96 && minLegFor(pos(u), 1) === 220 && minLegFor(pos(u), 2) === 100, text: 'Mittelschenkel zwischen d1- und d3-Biegung: C_min 18Ø = 21.6 → 22 cm, D_min 8Ø als untere Grenze (Tabelle 2); Endschenkel an d3: 10 cm' });
+    const between = checkPosition(pos([{ L: 300, A: 90, R: 'd1' }, { L: 150, A: 90 }, { L: 300, A: 0 }]));
+    checks.push({ ok: between.some((m) => m.level === 'hint' && m.leg === 1 && m.text.includes('Figur 2')) && !between.some((m) => m.level === 'warn' && m.leg === 1), text: 'Schenkel zwischen d1- und d3-Biegung über D_min: Hinweis «je nach Lage (Figur 2)», keine Warnung' });
+    const big = minLegFor(pos([{ L: 300, A: 90 }, { L: 300, A: 0 }], { ds: 10, rolle: 1000 }), 0);
+    checks.push({ ok: big === 610, text: 'eigene Rolle ⌀1000 bei Ø 10: Mindestschenkel 18Ø + (1000 − 150) / 2 = 60.5 → 61 cm' });
     const small = checkPosition(pos([{ L: 300, A: 90 }, { L: 300, A: 0 }], { rolle: 40 }));
     checks.push({ ok: has(small, 'kleiner als d3') && has(small, 'Eigene Biegerolle'), text: 'eigener Ø 40 bei Ø 12 (d3 = 48): Warnung kleiner als d3, Hinweis Bearbeitungsgrad S' });
     const mixed = checkPosition(pos(u));

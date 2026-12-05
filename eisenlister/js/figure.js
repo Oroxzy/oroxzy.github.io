@@ -9,7 +9,7 @@
 // zeichnerisch: 102 mit gleich langen Schenkeln, 103 mit ungleichen – wie 205/206 beim U (Fassungen 2014 und 2025
 // gleich; aus den Zeichnungen abgeleitet, nicht als Text belegt). Beide sind BG 1.
 import { templateById, matchTemplate, recognize } from './shapes.js';
-import { cleanLegs, legRoll, positionFigures, isCustomRoll } from './rebar-core.js';
+import { cleanLegs, legRoll, positionFigures, isCustomRoll, kgPerM } from './rebar-core.js';
 
 export const SSHV_SOURCE = 'Figurenliste SSHV (Richtlinie Betonstahlverarbeitung 2025, Anhang B)';
 export const BG_ORDER = ['Fix', '1', '2', 'S'];
@@ -24,10 +24,10 @@ function paletteFigure(id, legs, rolle) {
   switch (id) {
     case 'gerade': return ['Fix', 'Fix'];
     case 'winkel90': return [l90(legs), '1'];
-    case 'winkel': return near(bend(0), 90) ? [l90(legs), '1'] : near(bend(0), 180) ? ['101', '1'] : [bend(0) < 90 ? '104' : '105', '1'];
+    case 'winkel': return bend(0) < 4 ? null : near(bend(0), 90) ? [l90(legs), '1'] : near(bend(0), 180) ? ['101', '1'] : [bend(0) < 90 ? '104' : '105', '1'];
     case 'u': return [legs[0].L === legs[2].L ? '205' : '206', '1'];
     case 'z': return ['231', '2'];
-    case 'kroepfung': return near(bend(0), 90) ? ['231', '2'] : ['209', '1'];
+    case 'kroepfung': return near(bend(0), 90) ? ['231', '2'] : bend(0) >= 4 && bend(0) < 90 ? ['209', '1'] : null; // stumpf (z. B. zwei 180°-Haken): keine Kröpfung
     case 'buegel135': return ['553', '2'];
     case 'buegel90': return ['501', '1'];
     case 'haken1': return near(bend(0), 180) ? ['101', '1'] : near(bend(0), 135) ? ['105', '1'] : [l90(legs), '1'];
@@ -94,8 +94,19 @@ export function figureText(fig) {
 
 // Gewicht je Bearbeitungsgrad (Fix, 1, 2, S) – zum Abschätzen der Kosten; freie Formen zählen zu S
 export function weightByBg(liste) {
-  const out = { Fix: 0, 1: 0, 2: 0, S: 0 };
-  for (const p of (liste && liste.positionen) || []) out[sshvFigure(p).bg] += positionFigures(p).kgTotal;
-  for (const k of Object.keys(out)) out[k] = Math.round(out[k] * 100) / 100;
+  // wie der Zusammenzug: Meter je Ø sammeln, dann mit dem Metergewicht – sonst wichen die Summen um Rappen ab
+  const meters = { Fix: new Map(), 1: new Map(), 2: new Map(), S: new Map() };
+  for (const p of (liste && liste.positionen) || []) {
+    const f = positionFigures(p);
+    if (!(f.ds > 0) || !(f.totalM > 0)) continue;
+    const m = meters[sshvFigure(p).bg];
+    m.set(f.ds, Math.round(((m.get(f.ds) || 0) + f.totalM) * 100) / 100);
+  }
+  const out = {};
+  for (const k of Object.keys(meters)) {
+    let kg = 0;
+    for (const [ds, len] of meters[k]) kg += Math.round(len * kgPerM(ds) * 100) / 100;
+    out[k] = Math.round(kg * 100) / 100;
+  }
   return out;
 }

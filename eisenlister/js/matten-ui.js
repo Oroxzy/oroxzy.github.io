@@ -246,7 +246,10 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
       change((d) => {
         const legs = d.biegung.schenkel;
         if (!legs[legs.length - 1].A) legs[legs.length - 1].A = 90;
-        legs.push({ L: 300, A: 0 });
+        let i = 0;
+        legs.forEach((x, j) => { if (x.L > legs[i].L) i = j; });
+        const add = Math.min(300, legs[i].L - 100); // der längste Schenkel gibt ab (bleibt mind. 10 cm)
+        if (add >= 50) { legs[i].L -= add; legs.push({ L: add, A: 0 }); } else legs.push({ L: 300, A: 0 });
         Object.assign(d, mitBiegung(d));
       }, true);
       const last = $('matLegs').querySelector('tr[data-i]:last-child [data-leg="L"]');
@@ -424,6 +427,10 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
           const whole = d.art === 'lager' && d.L === d.formatL && d.B === d.formatB;
           Object.assign(d, withKatalog(d, id));
           if (whole && d.biegung) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); } // ganze Matte bleibt ganz
+          else if (d.biegung && !((d.L <= d.formatL && d.B <= d.formatB) || (d.L <= d.formatB && d.B <= d.formatL))) {
+            // gebogener Zuschnitt, der nicht mehr ins neue Format passt: begrenzen, der längste Schenkel nimmt es auf
+            d.L = Math.min(d.L, d.formatL); d.B = Math.min(d.B, d.formatB); passeBiegung(d);
+          }
         }
       }, true);
     });
@@ -447,7 +454,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
           const whole = d.L === d.formatL && d.B === d.formatB && !cutOn;
           d[keyName] = v;
           if (whole) { d.L = d.formatL; d.B = d.formatB; passeBiegung(d); }
-        });
+        }, Boolean(draft.biegung)); // gebogen: Schenkeltabelle und Summe nachführen
         setVal('matL', cm(draft.L));
         setVal('matB', cm(draft.B));
       });
@@ -670,7 +677,7 @@ export function createMattenUi({ liste, changeModel, commit, toast, revState, ne
     $('matSummary').innerHTML = `<table class="sum-table mat-sum"><thead><tr><th>Typ</th><th class="num">Stück</th><th></th><th class="num">Fläche m²</th><th class="num">Gewicht kg</th></tr></thead>`
       + `<tbody>${rows.join('') || '<tr><td colspan="5" class="empty">–</td></tr>'}</tbody>`
       + `<tfoot><tr><td colspan="4">Total Lagermatten</td><td class="num">${fixed(s.lagerKg, 2)} kg</td></tr>${s.liste.stk ? `<tr><td colspan="4">Total Listenmatten</td><td class="num">${fixed(s.listeKg, 2)} kg</td></tr>` : ''}</tfoot></table>`
-      + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span>${gehaltHtml(listeGehalt(liste(), s.totalKg))}<span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`;
+      + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span class="sum-main">Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span>${gehaltHtml(listeGehalt(liste(), s.totalKg))}<span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`;
     renderCuts();
   }
 

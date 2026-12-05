@@ -1,7 +1,7 @@
 // Excel-Export von Eisenlister Web: Liste → Werte für die Vorlage (templateData bzw. mattenTemplateData), Vorlage
 // füllen, Bilder rendern. Vorlage: die im Profil gewählte (je für Stab- und Mattenlisten), sonst die Standardvorlage
 // web/vorlagen/eisenliste.xlsx bzw. web/vorlagen/mattenliste.xlsx.
-import { readZip, writeZip } from './zip.js';
+import { readZip, writeZip, text as decode } from './zip.js';
 import { fillTemplate, templateProblem, templateKinds } from './xlsx-template.js';
 import { summarize, positionFigures, kgPerM, DIAMETERS, summarizeAccessories, rollText } from './rebar-core.js';
 import { compactSvg, formText } from './sketch.js';
@@ -30,7 +30,7 @@ function commonData(model, profile) {
   const header = {
     DATUM: l.datum, DATE: l.datum,
     PROJEKT: proj.objekt, PROJECT: proj.objekt, BAUOBJEKT: proj.objekt, OBJEKT: proj.objekt, ADRESSE: proj.adresse,
-    PLAN: l.planNr, PLAN_NR: l.planNr, LISTE_NR: l.listeNr || l.planNr, LIST_NR: l.listeNr || l.planNr,
+    PLAN: l.planNr, PLAN_NR: l.planNr, LISTE_NR: l.listeNr, LIST_NR: l.listeNr, // leer bleibt leer (wie im Druck)
     BAUTEIL: l.bauteil, BEARBEITER: l.gez, EDITOR: l.gez, GEZ: l.gez, INGENIEUR: l.gez,
     GEPR: l.gepr, GEPRUEFT: l.gepr, REV: l.rev,
     VERFASSER: verf.join(', '), VERFASSER_1: verf[0] || '', VERFASSER_REST: rest,
@@ -214,7 +214,26 @@ export async function buildXlsx(model, profile, bytes, rasterize) {
     notes.push(`Im Zusammenzug der Vorlage fehlt eine Zeile für ${text} – dort fehlen Länge und Gewicht (die Totale stimmen).`);
   }
   notes.push(...result.notes);
+  const lacking = missingFields(files, model);
+  if (lacking.length) notes.push(`Die Vorlage hat keinen Platz für: ${lacking.join(', ')} – im Druck stehen sie, in dieser Excel-Datei nicht (Platzhalter siehe Selbsttest bzw. README).`);
   return { bytes: await writeZip(result.files), notes };
+}
+
+// Angaben der Liste, die in der Vorlage keinen Platzhalter haben (Unternehmer, Liefertermin, Bemerkung, Revisionen …)
+function missingFields(files, model) {
+  let all = '';
+  for (const [path, data] of files) if (/^xl\/(sharedStrings|worksheets\/sheet\d+)\.xml$/.test(path)) all += decode(data);
+  const has = (re) => re.test(all);
+  const p = model.projekt;
+  const l = p.listen[0];
+  return [
+    p.unternehmer && !has(/\{\{\s*UNTERNEHMER\s*\}\}/i) ? 'Unternehmer' : '',
+    p.adresse && !has(/\{\{\s*ADRESSE\s*\}\}/i) ? 'Adresse' : '',
+    l.liefertermin && !has(/\{\{\s*LIEFERTERMIN\s*\}\}/i) ? 'Liefertermin' : '',
+    l.bemerkung && !has(/\{\{\s*BEMERKUNG_LISTE\s*\}\}/i) ? 'Bemerkung zur Liste' : '',
+    l.revisionen.length && !has(/\{\{\s*(#REVISION|REVISIONEN|REV_TEXT|REV_AENDERUNG)\s*\}\}/i) ? 'Revisionen' : '',
+    l.beton && !has(/\{\{\s*(GEHALT|GEHALT_TEXT|BETON_M3)\s*\}\}/i) ? 'Bewehrungsgehalt' : '',
+  ].filter(Boolean);
 }
 
 export async function exportXlsx(model, profile) {

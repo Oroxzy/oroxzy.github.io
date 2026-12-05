@@ -185,6 +185,28 @@ export function envelopeMm(schenkel) {
   return best;
 }
 
+// Passt die Form in irgendeiner Lage in ein Rechteck short × long [mm] (RL 3.3: 2.4 × 12 m)? Gedreht in 0.5°-Schritten.
+// Nicht die schmalste Lage allein: ein Winkel 11.95 × 1.50 m passt achsparallel, schräg gelegt wäre er länger als 12 m.
+export function fitsRectMm(schenkel, short = 2400, long = 12000) {
+  const pts = outlinePoints(schenkel);
+  if (pts.length < 2) return true;
+  for (let i = 0; i < 360; i++) {
+    const c = Math.cos((i * Math.PI) / 360);
+    const s = Math.sin((i * Math.PI) / 360);
+    let minX = Infinity; let maxX = -Infinity; let minY = Infinity; let maxY = -Infinity;
+    for (const p of pts) {
+      const rx = p.x * c - p.y * s;
+      const ry = p.x * s + p.y * c;
+      minX = Math.min(minX, rx); maxX = Math.max(maxX, rx);
+      minY = Math.min(minY, ry); maxY = Math.max(maxY, ry);
+    }
+    const w = maxX - minX;
+    const h = maxY - minY;
+    if (Math.min(w, h) <= short + 1e-6 && Math.max(w, h) <= long + 1e-6) return true;
+  }
+  return false;
+}
+
 // Kennzahlen einer Position
 export function positionFigures(position) {
   const ds = Number(position && position.ds) || 0;
@@ -216,8 +238,10 @@ export function positionFigures(position) {
 // level: 'error' (so nicht sinnvoll), 'warn' (gegen die Richtlinie), 'hint' (gut zu wissen, z. B. Verrechnung)
 
 // Mindestschenkel [mm] nach RL 2025 Tabelle 1 (d3) und Tabelle 2 (d1). Bei d1 prüft die App den Mittelschenkel
-// zwischen zwei Biegungen (A_min 26Ø) und Anfangs-/Endschenkel (B_min 18Ø); die Masse C/D für Mischformen nicht.
-// Eigener Rollendurchmesser: Tabelle d1, wenn er näher bei d1 als bei d3 liegt, sonst d3 (Näherung, Sonderfall)
+// zwischen zwei Biegungen (A_min 26Ø) und Anfangs-/Endschenkel (B_min 18Ø); ein Mittelschenkel zwischen einer d1- und
+// einer d3-Biegung bekommt C_min 18Ø bzw. D_min 8Ø (Figur 2) als Hinweis (legMinDetail).
+// Eigener Rollendurchmesser: Tabelle d1, wenn er näher bei d1 als bei d3 liegt, sonst d3 (Näherung, Sonderfall);
+// die grössere Rolle verlängert den Mindestschenkel um den grösseren Anschnitt (legMinDetail)
 export function rollTable(ds, rolle = 'd3') {
   if (rolle === 'd1' || rolle === 'd3') return rolle;
   if (isCustomRoll(rolle) && ds > 0) return rolle >= (rollDiameter(ds, 'd3') + rollDiameter(ds, 'd1')) / 2 ? 'd1' : 'd3';
@@ -233,20 +257,29 @@ export function minLegs(ds, rolle = 'd3') {
 }
 
 // Mindestschenkel für Schenkel i [mm] mit der massgebenden Rolle: Liegen an seinen beiden Enden Biegungen mit
-// verschiedenen Rollen, gilt die strengere. null, wo keiner gilt (gerader Stab, d2, ungültiger Schenkel).
+// verschiedenen Rollen, gilt die strengere. Eine grössere Rolle als die der Tabelle (eigener Ø, d2) verlängert ihn um
+// den halben Unterschied je Biegung (der Bogen beginnt so viel früher). Mittelschenkel zwischen einer d1- und einer
+// d3-Biegung: { mixed, need = C_min 18Ø, low = D_min 8Ø } – welcher gilt, zeigt nur Figur 2. null, wo keiner gilt
+// (gerader Stab, ungültiger Schenkel, Schenkel in einer Flucht mit dem nächsten).
 export function legMinDetail(legs, i, ds, rolle = 'd3') {
   if (legs.length < 2 || !(i >= 0 && i < legs.length) || !(ds > 0)) return null;
   const end = i === 0 || i === legs.length - 1;
-  let best = null;
+  const sides = [];
   for (const b of [i - 1, i]) {
     if (b < 0 || b >= legs.length - 1) continue;
+    if (Math.abs(Number(legs[b].A) || 0) < 0.5) return null; // keine Biegung: «zusammenfassen» meldet checkPosition
     const r = legRoll(legs[b], rolle);
-    const min = minLegs(ds, r);
-    if (!min) continue;
-    const need = end ? min.end : min.middle;
-    if (!best || need > best.need) best = { need, roll: r, table: rollTable(ds, r), end };
+    const table = rollTable(ds, r) || 'd3'; // d2 (nicht mehr in der RL): mindestens wie d3, plus grössere Rolle
+    const min = minLegs(ds, table);
+    sides.push({ r, table, need: end ? min.end : min.middle, extra: Math.max(0, (rollDiameter(ds, r) - rollDiameter(ds, table)) / 2) });
   }
-  return best;
+  if (!sides.length) return null;
+  const extra = sides.reduce((a, s) => a + s.extra, 0);
+  if (!end && sides.length === 2 && sides[0].table !== sides[1].table) {
+    return { need: 18 * ds + extra, low: 8 * ds + extra, roll: 'd1', table: 'd1', end, mixed: true };
+  }
+  const top = sides.reduce((a, s) => (s.need > a.need ? s : a));
+  return { need: top.need + extra, roll: top.r, table: top.table, end };
 }
 
 // Mindestschenkel für Schenkel i einer Position [mm], auf ganze cm aufgerundet; null, wo keiner gilt.
@@ -295,6 +328,11 @@ export function checkPosition(position, { fromPalette = false } = {}) {
     legs.forEach((s, i) => {
       const m = legMinDetail(legs, i, ds, rolle);
       if (!m || s.L + 1e-6 >= m.need) return;
+      if (m.mixed) {
+        if (s.L + 1e-6 >= m.low) push('hint', tr`Schenkel ${i + 1} (${cm(s.L)} cm) liegt zwischen einer d1- und einer d3-Biegung: Tabelle 2 verlangt je nach Lage (Figur 2) mindestens ${cm(m.need)} cm (C) oder ${cm(m.low)} cm (D) – mit der Biegerei klären.`, i);
+        else push('warn', tr`Schenkel ${i + 1} (${cm(s.L)} cm) ist kürzer als der kleinste Mittelschenkel ${cm(m.low)} cm zwischen einer d1- und einer d3-Biegung (RL 3.2, Tabelle 2).`, i);
+        return;
+      }
       const r = isCustomRoll(m.roll) ? `${rollLabel(m.roll)} ≈ ${m.table}` : m.roll;
       push('warn', m.end
         ? tr`Schenkel ${i + 1} (${cm(s.L)} cm) ist kürzer als der Mindestschenkel ${cm(m.need)} cm für Anfangs- und Endschenkel (RL 3.2, ${r}).`
@@ -313,15 +351,14 @@ export function checkPosition(position, { fromPalette = false } = {}) {
     const d3 = rollDiameter(ds, 'd3');
     const at = bentLegs.find((b) => b.roll === r).i;
     if (ds > 0 && r < d3) push('warn', tr`Biegerolle ⌀${r} mm ist kleiner als d3 = ⌀${d3} mm (RL 3.1.2) – so nur mit Nachweis.`, at);
-    push('hint', tr`Eigene Biegerolle ⌀${r} mm: Bearbeitungsgrad S, Rolle an die Form schreiben; Mindestschenkel nach Tabelle ${rollTable(ds, r) || 'd3'} angenähert.`);
+    push('hint', tr`Eigene Biegerolle ⌀${r} mm: Bearbeitungsgrad S, Rolle an die Form schreiben; Mindestschenkel nach Tabelle ${rollTable(ds, r) || 'd3'}, verlängert um den grösseren Anschnitt der Rolle.`);
   }
   if (new Set(rolls.map(String)).size > 1) push('hint', tr`Verschiedene Biegerollen in einer Position: In der Regel eine Biegerolle pro Position (RL 3.1.3) – Bearbeitungsgrad S, Rollen an die Form schreiben.`);
 
   // Grenzen für Herstellung und Transport (RL 3.3)
   if (f.lengthMm > 14000) push('warn', tr`Abgewickelte Länge ${f.lengthM.toFixed(2)} m über 14 m – so nicht lieferbar.`);
   else if (f.lengthMm > 12000) push('hint', tr`Abgewickelte Länge ${f.lengthM.toFixed(2)} m über 12 m: nur ausnahmsweise bis 14 m.`);
-  const env = envelopeMm(legs);
-  if (env.short > 2400 + 1e-6 || env.long > 12000 + 1e-6) push('warn', tr`Die Form passt nicht in ein Rechteck von 2.4 × 12 m (RL 3.3).`);
+  if (!fitsRectMm(legs)) push('warn', tr`Die Form passt nicht in ein Rechteck von 2.4 × 12 m (RL 3.3).`);
   if (f.kgPiece > 60) push('warn', tr`Ein Stab wiegt ${f.kgPiece.toFixed(1)} kg – Stäbe über 60 kg vermeiden (RL 3.3).`);
 
   // Verrechnung (RL 7)

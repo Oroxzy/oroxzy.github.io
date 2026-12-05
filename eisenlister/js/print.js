@@ -23,6 +23,8 @@ export function paginate(items, perPage = ROWS_PER_PAGE) {
 }
 
 const lines = (text) => String(text || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+// lange Bemerkung (bis 200 Zeichen) in kleinerer Schrift, damit sie in die 21 mm hohe Zelle passt
+const bemClass = (n) => (n > 140 ? ' class="xs"' : n > 90 ? ' class="s"' : '');
 const br = (text) => lines(text).map(esc).join('<br>');
 
 // Platz auf dem Deckblatt in mm, nach css/print.css und im Browser nachgemessen (mit etwas Reserve): Was nicht
@@ -202,7 +204,7 @@ function positionsPage(model, items, pageNo, pages, marks = new Map()) {
   const rows = items.map((p) => {
     const f = positionFigures(p);
     const mark = marks.get(p.id);
-    return `<tr><td class="c strong">${p.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${p.stk}</td><td class="c">${p.ds}</td><td class="n">${fixed(f.lengthM, 2)}</td><td class="n">${fixed(f.totalM, 2)}</td><td class="pp-form">${compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 380, height: 110, fontSize: 15, fixedSize: false, rollLabel: false })}</td><td class="pp-bem"><div>${rollNote(p, '')}${rollNote(p, '') && p.bemerkung ? '<br>' : ''}${esc(p.bemerkung)}</div></td></tr>`;
+    return `<tr><td class="c strong">${p.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${p.stk}</td><td class="c">${p.ds}</td><td class="n">${fixed(f.lengthM, 2)}</td><td class="n">${fixed(f.totalM, 2)}</td><td class="pp-form">${compactSvg(p.form.schenkel, p.ds, p.rolle, { width: 380, height: 110, fontSize: 15, fixedSize: false, rollLabel: false })}</td><td class="pp-bem"><div${bemClass(rollNote(p, '').length + String(p.bemerkung || '').length)}>${rollNote(p, '')}${rollNote(p, '') && p.bemerkung ? '<br>' : ''}${esc(p.bemerkung)}</div></td></tr>`;
   }).join('');
   return `<section class="pp-page pp-list">
   ${strip(l, pageNo, pages)}
@@ -247,11 +249,11 @@ function matPage(model, items, pageNo, pages, marks = new Map()) {
     const mark = marks.get(m.id);
     const typ = m.art === 'liste' ? `Listenmatte<br><small>Ø ${m.laengs.ds}/${m.laengs.e} längs<br>Ø ${m.quer.ds}/${m.quer.e} quer</small>` : `${esc(m.typ || 'Lagermatte')}${f.cut ? '<br><small>Zuschnitt</small>' : ''}`;
     const bent = m.biegung ? `<br><small>gebogen (${BIEGE_STAB[m.biegung.stab]})</small>` : '';
-    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${mMass(m.L)}</td><td class="n">${mMass(m.B)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)}/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div>${esc(m.bemerkung)}</div></td></tr>`;
+    return `<tr><td class="c strong">${m.pos}${mark ? revMarkSvg(mark, { size: 4.2, unit: 'mm', color: '#000' }) : ''}</td><td class="c">${m.stk}</td><td>${typ}${bent}</td><td class="n">${mMass(m.L)}</td><td class="n">${mMass(m.B)}</td><td class="n">${fixed(f.kgTotal, 2)}<br><small>${fixed(f.kgStk, 2)}/Stk.</small></td><td class="pp-form">${m.biegung ? biegeProfilSvg(m, { width: 240, height: 160, fontSize: 17 }) : matteSvg(m, { width: 300, height: 80, small: true, fixedSize: false })}</td><td class="pp-bem"><div${bemClass(String(m.bemerkung || '').length)}>${esc(m.bemerkung)}</div></td></tr>`;
   }).join('');
   return `<section class="pp-page pp-list">
   ${strip(l, pageNo, pages)}
-  <table class="pp-mat">
+  <table class="pp-mat${items.some((m) => m.biegung) ? '' : ' pp-flat'}">
     <thead><tr><th>Position</th><th>Anzahl</th><th>Typ</th><th class="n">Länge<br>m</th><th class="n">Breite<br>m</th><th class="n">Gewicht<br>kg</th><th>${items.some((m) => m.biegung) ? 'Skizze (Längsstäbe waagrecht) bzw. Biegeform (cm)' : 'Skizze (Längsstäbe waagrecht)'}</th><th>Bemerkungen</th></tr></thead>
     <tbody>${rows}</tbody>
   </table>
@@ -332,7 +334,7 @@ function renderMattenPrint(model, profile) {
   // Platz auf dem Deckblatt wie bei der Stabliste schätzen (die Mattentabelle ist kürzer – sicher gerechnet)
   const matRows = s.lager.length + (s.liste.stk ? 1 : 0);
   const plan = { ...planCover(model, profile, { fix: [], bearb: [], zubehoer, matRows, matFoot: s.liste.stk ? 3 : 2 }), zubehoer: zubehoer.length > 0 };
-  const pages = paginate(l.matten, MAT_ROWS_PER_PAGE);
+  const pages = l.matten.length ? paginate(l.matten, MAT_ROWS_PER_PAGE) : []; // nur Zubehör: keine leere Seite
   const cut = schnittPlan(l);
   const cutPages = cut.gruppen.length ? planCutPages(cut) : cut.passtNicht.length ? [[]] : [];
   const front = 1 + plan.more.length;
@@ -354,7 +356,7 @@ export function renderPrint(model, profile = {}) {
   if (l.art === 'matten') return renderMattenPrint(model, profile);
   const s = summarize(l);
   const plan = planCover(model, profile, s);
-  const pages = paginate(l.positionen);
+  const pages = l.positionen.length ? paginate(l.positionen) : [];
   const front = 1 + plan.more.length;
   const total = front + pages.length;
   let noteSeen = false;

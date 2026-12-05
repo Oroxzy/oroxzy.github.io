@@ -84,9 +84,11 @@ export function createModel() {
 
 // ---------- Bereinigen ----------
 
-const text = (value, max = LIMITS.text) => (typeof value === 'string' ? value : value === null || value === undefined ? '' : String(value)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').slice(0, max);
+// nur Text und Zahlen gelten (ein Objekt aus einer fremden Datei würde sonst zu «[object Object]»)
+const text = (value, max = LIMITS.text) => (typeof value === 'string' ? value : typeof value === 'number' && Number.isFinite(value) ? String(value) : '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/g, '').slice(0, max);
 const num = (value, min, max, fallback) => {
-  const n = Number(value);
+  // null, '', true oder [5] sind keine Zahl (Number() machte daraus 0, 1 bzw. 5)
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
   return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback;
 };
 const id = (value) => (typeof value === 'string' && /^[\w-]{1,40}$/.test(value) ? value : newId());

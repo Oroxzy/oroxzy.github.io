@@ -1809,7 +1809,12 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
       const dy = m.y - c.y;
       const len = Math.hypot(dx, dy) || 1;
       const off = size * 0.9;
-      angles.push({ x: m.x + (dx / len) * off, y: m.y + (dy / len) * off, txt: `${Math.round(Math.abs(bend.A))}°` });
+      const txt = `${Math.round(Math.abs(bend.A) * 10) / 10}°`; // wie im Editor: 22.5° bleibt 22.5°
+      const hw = textW(txt, size * 0.85) / 2 + 1;
+      // im Bild halten (im Druck schneidet der Rand sonst «135°» an)
+      const x = Math.min(width - hw, Math.max(hw, m.x + (dx / len) * off));
+      const y = Math.min(height - size * 0.45, Math.max(size * 0.55, m.y + (dy / len) * off));
+      angles.push({ x, y, txt });
     }
     // Biegungen mit einer anderen Rolle als die Position: Kurzbezeichnung innen an der Biegung («d1», «⌀120»)
     const rollMarks = [];
@@ -1828,6 +1833,7 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
     // Hakenstrichen; kurze Schräge einer Kröpfung), kommt es später waagrecht an einen freien Platz in der Nähe, mit
     // kurzer Hinweislinie zum Schenkel.
     const moved = [];
+    const dims = []; // gesetzte Masse { idx, txt, x, y }
     const items = g.legs.map((leg, idx) => {
       // nach einem Haken liegt der Eckpunkt nicht auf der Schenkelachse: dort zählt der Anfang des geraden Stücks
       const a = vAdd(toPx(view, idx > 0 && Math.abs(legs[idx - 1].A) > 90.5 ? leg.a : leg.start), shiftOf(idx));
@@ -1839,8 +1845,11 @@ export function compactSvg(schenkel, ds = 10, rolle = 'd3', opts = {}) {
     });
     for (const it of items.slice().sort((p, q) => q.leg.L - p.leg.L || p.idx - q.idx)) {
       const { leg, txt, angle, T } = it;
-      // gleiche Zahl dicht daneben nur einmal (zwei gleich lange Haken an einer Bügelecke, auch versetzt gezeichnet)
-      if (placed.some((p) => p.txt === txt && Math.hypot(p.x - T.x, p.y - T.y) < size * 2.6)) continue;
+      // gleiche Zahl dicht daneben nur einmal – nur bei den zwei Haken an einer Bügelecke (erster und letzter Schenkel,
+      // auch versetzt gezeichnet); gleich lange Nachbarn sonst (Treppe, Z 15/15/15) tragen jeder ihr Mass
+      const hook = (k) => k === 0 || k === g.legs.length - 1;
+      if (g.legs.length > 2 && hook(it.idx) && dims.some((p) => hook(p.idx) && p.idx !== it.idx && p.txt === txt && Math.hypot(p.x - T.x, p.y - T.y) < size * 2.6)) continue;
+      dims.push({ idx: it.idx, txt, x: T.x, y: T.y });
       const box = boxAt(T.x, T.y, txt, size, angle);
       let clash = false;
       if (g.legs.length > 1) {
@@ -1920,11 +1929,11 @@ export function formText(schenkel) {
 // ---------- Ziehen in der Skizze (reine Rechnung, ohne DOM) ----------
 // Länge: Verschiebung des Zeigers in Richtung des Schenkels, auf step mm gerundet (1 cm, mit Umschalt 5 cm).
 // Liegt L0 nicht auf dem Raster (z. B. 1234 mm), springt der Wert nie gegen die Zugrichtung.
-export function lengthFromDrag(L0, dir, p0, p, { step = 10, min = 10 } = {}) {
+export function lengthFromDrag(L0, dir, p0, p, { step = 10, min = 10, max = Infinity } = {}) {
   const d = (p.x - p0.x) * dir.x + (p.y - p0.y) * dir.y;
   let L = Math.round((L0 + d) / step) * step;
   if ((L - L0) * d < 0) L = L0;
-  return Math.max(min, L);
+  return Math.min(Math.max(max, L0), Math.max(min, L));
 }
 
 // Winkel nach Schenkel i: Richtung vom Eckpunkt zum Zeiger gegenüber der Richtung des Schenkels.

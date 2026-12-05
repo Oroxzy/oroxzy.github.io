@@ -8,8 +8,10 @@ import { sshvFigure } from './figure.js';
 import { matteFigures, biegeText, katalogById, mMass } from './matten.js';
 import { fixed } from '../shared/format.js';
 
+// Text, der mit = + - @ beginnt, läse Excel als Formel (auch aus einer fremden Datei oder einem Link): mit ' einleiten
 const cell = (v) => {
-  const s = v === null || v === undefined ? '' : String(v);
+  let s = v === null || v === undefined ? '' : String(v);
+  if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(?:[.,]\d+)?$/.test(s)) s = `'${s}`;
   return /[;"\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 };
 

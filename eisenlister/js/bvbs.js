@@ -89,8 +89,9 @@ function mattenToBvbs(proj, l) {
   let liste = 0;
   const bent = [];
   const noDs = [];
+  const skipped = [];
   for (const m of l.matten) {
-    if (!(m.stk > 0) || !(m.L > 0) || !(m.B > 0)) continue;
+    if (!(m.stk > 0) || !(m.L > 0) || !(m.B > 0)) { skipped.push(m.pos); continue; }
     const f = matteFigures(m);
     const k = m.art === 'lager' ? katalogById(m.katalog) : null;
     if (m.art === 'liste') liste++; else lager++;
@@ -113,6 +114,7 @@ function mattenToBvbs(proj, l) {
     }));
   }
   const notes = [];
+  if (skipped.length) notes.push(`Pos. ${skipped.join(', ')}: nicht in der ABS-Datei (Stückzahl oder Mass 0).`);
   if (lager) notes.push('Lagermatten stehen mit Typ und Zuschnittmass (ohne Stäbe), wie in der BVBS-Richtlinie.');
   if (liste) notes.push('Listenmatten mit allen Stäben (Typ «LM» + Pos.).');
   if (bent.length) notes.push(`Gebogen: Pos. ${bent.join(', ')} mit Biegeblock (Gy = Längsstäbe, Gx = Querstäbe gebogen) – Annahme mit dem Mattenbieger klären.`);
@@ -128,9 +130,10 @@ export function listToBvbs(model) {
   const lines = [];
   const withArcs = [];
   const tooShort = [];
+  const skipped = [];
   for (const p of l.positionen) {
     const legs = cleanLegs(p.form.schenkel);
-    if (!legs.length || !(p.stk > 0)) continue;
+    if (!legs.length || !(p.stk > 0)) { skipped.push(p.pos); continue; }
     const f = positionFigures(p);
     const block = geometryBlock(legs, p.ds, p.rolle);
     if (block.arcs) withArcs.push(p.pos);
@@ -150,6 +153,7 @@ export function listToBvbs(model) {
       geo: block.geo,
     }));
   }
+  if (skipped.length) notes.push(`Pos. ${skipped.join(', ')}: nicht in der ABS-Datei (Stückzahl 0 oder keine Form).`);
   if (withArcs.length) notes.push(`Pos. ${withArcs.join(', ')}: verschiedene Biegerollen – die grösseren als Bögen (r) geschrieben, mit der Biegerei klären.`);
   if (tooShort.length) notes.push(`Pos. ${tooShort.join(', ')}: ein Schenkel ist kürzer als der Bogen der grösseren Biegerolle.`);
   if (lines.some((line) => line.length > 1000)) notes.push('Mindestens eine Position ist für BVBS zu lang (über 1000 Zeichen).');

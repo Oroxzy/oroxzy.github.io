@@ -189,6 +189,8 @@ export function parseQuickLine(text, defaults = {}) {
   if (out.formText === null) return { error: 'Masse fehlen – z. B. «4 Ø12 45-15-54-50 untere Lage».' };
   if (parseFormText(out.formText).some((p) => p.L > LIMITS.laenge)) return { error: `Ein Schenkel ist länger als ${LIMITS.laenge / 1000} m.` };
   const second = out.bemerkung[0];
+  // «2,5 Ø12 300»: die Kommazahl wurde als Mass gelesen, Ø und Masse landeten in der Bemerkung
+  if (second && out.ds === null && DS_WORD.test(second)) return { error: `«${out.formText}» vor «${second}»: Stk. als ganze Zahl zuerst, dann Ø und Masse (z. B. «4 Ø12 300»).` };
   if (second && MULTI_LEG.test(second) && parseFormText(second)) return { error: `Zwei Massangaben («${out.formText}» und «${second}») – Ø als «Ø12» schreiben, Stk. zuerst.` };
   const form = applyFormText({ vorlage: null, params: null, schenkel: [] }, out.formText);
   return {
@@ -268,7 +270,7 @@ export function parseTable(text) {
 const HEADS = {
   stk: /^(stk|stück|stueck|anz|menge)/,
   ds: /^([øØ⌀∅φ]|durchm|ds\b|d\s*mm\b|d$|dm\b)/,
-  form: /form|masse|maße|abmess|schenkel/,
+  form: /^(biege)?(form|mass|maß)|^abmess|^schenkel/, // Wortanfang: «Information» ist keine Form-Spalte
   rolle: /rolle|dorn/,
   bem: /^(bem|notiz|hinweis)/,
 };
@@ -314,7 +316,10 @@ export function tsvToPositions(text) {
   if (!rows.length) return { positions: [], errors: ['Leer.'], warnings: [] };
   let cols = null;
   let body = rows;
+  // eine Zeile mit blossen Zahlen oder Massen («4», «45-15-54») ist eine Datenzeile, kein Kopf (auch wenn «Ø12» darin steht)
+  const dataLike = (cells) => cells.some((c) => /^\s*\d+(?:[.,]\d+)?\s*$/.test(c) || (MULTI_LEG.test(c) && Boolean(parseFormText(c.trim()))));
   for (let k = 0; k < Math.min(rows.length, 4); k++) {
+    if (dataLike(rows[k].cells)) break;
     const c = headColumns(rows[k].cells);
     if (c.form !== undefined && (c.stk !== undefined || c.ds !== undefined)) { cols = c; body = rows.slice(k + 1); break; }
   }
@@ -322,7 +327,12 @@ export function tsvToPositions(text) {
     const missing = [cols.stk === undefined ? '«Stk.»' : '', cols.ds === undefined ? '«Ø»' : ''].filter(Boolean).join(' und ');
     return { positions: [], errors: [`Spalte ${missing} in der Kopfzeile nicht gefunden`], warnings: [] };
   }
-  if (!cols) cols = { stk: 1, ds: 2, form: 3, rolle: 4, bem: 5 };
+  if (!cols) {
+    // ohne Kopf: Pos., Stk., Ø, Form … wie positionsToTsv – oder ohne Pos.-Spalte, wenn die Masse in der dritten Spalte stehen
+    const first = body[0].cells;
+    const f = first.findIndex((c) => MULTI_LEG.test(c) && Boolean(parseFormText(c.trim())));
+    cols = f === 2 ? { stk: 0, ds: 1, form: 2, rolle: 3, bem: 4 } : { stk: 1, ds: 2, form: 3, rolle: 4, bem: 5 };
+  }
   const positions = [];
   const errors = [];
   const warnings = [];
@@ -335,6 +345,7 @@ export function tsvToPositions(text) {
     const stk = evalExpr(get('stk'));
     if (parsed.some((p) => p.L > LIMITS.laenge)) { errors.push(`Zeile ${line}: Schenkel über ${LIMITS.laenge / 1000} m`); continue; }
     if (!(Number.isFinite(stk) && stk >= 0 && stk <= LIMITS.stk)) { errors.push(`Zeile ${line}: Stk. «${get('stk') || '–'}» nicht lesbar`); continue; }
+    if (!Number.isInteger(stk)) { errors.push(`Zeile ${line}: Stk. «${get('stk')}» ist keine ganze Zahl`); continue; }
     const dm = /^[øØ⌀∅φΦd]?\s*(\d+(?:[.,]\d+)?)\s*(?:mm)?$/i.exec(get('ds'));
     const ds = dm ? Number(dm[1].replace(',', '.')) : NaN;
     if (!(ds >= 4 && ds <= 60)) { errors.push(`Zeile ${line}: Ø «${get('ds') || '–'}» nicht lesbar`); continue; }

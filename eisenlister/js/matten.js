@@ -137,7 +137,10 @@ export function biegeDs(m) {
   const dir = m.biegung.stab === 'quer' ? 'quer' : 'laengs';
   if (m.art === 'liste') return m[dir] && m[dir].ds > 0 ? m[dir].ds : null;
   const k = katalogById(m.katalog);
-  const hit = k && /Ø\s*([\d.]+)/.exec(k[dir]);
+  // Stück liegt quer in der Matte (passt nur so, wie mattenLage es zeichnet): Längs- und Querstäbe der Matte vertauscht
+  const gedreht = !(m.L <= m.formatL && m.B <= m.formatB) && m.L <= m.formatB && m.B <= m.formatL;
+  const kdir = gedreht ? (dir === 'quer' ? 'laengs' : 'quer') : dir;
+  const hit = k && /Ø\s*([\d.]+)/.exec(k[kdir]);
   return hit ? Number(hit[1]) : null;
 }
 
@@ -145,8 +148,12 @@ export function biegeDs(m) {
 export function biegeText(b, { kurz = false } = {}) {
   if (!b) return '';
   const masse = b.schenkel.map((x) => cmT(x.L)).join(kurz ? '/' : ' / ');
-  const winkel = b.schenkel.slice(0, -1).map((x) => Math.abs(x.A));
-  const schraeg = winkel.some((w) => w !== 90) ? ` · ${winkel.map((w) => `${w}°`).join(', ')}` : '';
+  const raw = b.schenkel.slice(0, -1).map((x) => Number(x.A) || 0);
+  const winkel = raw.map((a) => Math.abs(a));
+  // gegenläufige Knicke (Z, Hut): mit Vorzeichen – sonst läsen sich U und Z gleich
+  const gegen = raw.some((a) => a > 0) && raw.some((a) => a < 0);
+  const schraeg = gegen ? ` · ${raw.map((a) => `${a < 0 ? '−' : '+'}${Math.abs(a)}°`).join(', ')}`
+    : winkel.some((w) => w !== 90) ? ` · ${winkel.map((w) => `${w}°`).join(', ')}` : '';
   return kurz ? `gebogen ${masse}${schraeg}` : `${BIEGE_STAB[b.stab]} gebogen: ${masse} cm${schraeg}`;
 }
 
@@ -292,14 +299,18 @@ export function summarizeMatten(liste) {
     const kg = r2(f.kgTotal);
     const m2 = r2(f.m2Total);
     if (m.art === 'liste') { listeKg = r2(listeKg + kg); listeM2 = r2(listeM2 + m2); listeStk += m.stk; continue; }
-    const key = m.typ || 'Lagermatte';
-    const row = byTyp.get(key) || { typ: key, stk: 0, m2: 0, kg: 0, ganz: 0, zuschnitt: 0 };
+    // wie die Schneideskizze: Katalogtyp, sonst Name + Format + kg (zwei eigene Typen gleichen Namens bleiben getrennt)
+    const key = m.katalog && m.katalog !== 'frei' ? m.katalog : `frei|${m.typ}|${m.formatL}|${m.formatB}|${m.kgFormat}`;
+    const row = byTyp.get(key) || { typ: m.typ || 'Lagermatte', format: `${mMass(m.formatL)} × ${mMass(m.formatB)} m`, stk: 0, m2: 0, kg: 0, ganz: 0, zuschnitt: 0 };
     row.stk += m.stk; row.m2 = r2(row.m2 + m2); row.kg = r2(row.kg + kg);
     if (f.cut) row.zuschnitt += m.stk; else row.ganz += m.stk;
     byTyp.set(key, row);
     lagerKg = r2(lagerKg + kg);
   }
-  const lager = [...byTyp.values()].sort((a, b) => a.typ.localeCompare(b.typ, 'de', { numeric: true }));
+  const rows = [...byTyp.values()];
+  // gleicher Name, anderes Format: Format dazuschreiben, sonst sähe man beim Bestellen nur eine Zeile
+  for (const r of rows) if (rows.some((o) => o !== r && o.typ === r.typ)) r.typ = `${r.typ} (${r.format})`;
+  const lager = rows.sort((a, b) => a.typ.localeCompare(b.typ, 'de', { numeric: true }));
   return { lager, liste: { stk: listeStk, m2: listeM2, kg: listeKg }, lagerKg, listeKg, totalKg: r2(lagerKg + listeKg), anzahl: list.length };
 }
 

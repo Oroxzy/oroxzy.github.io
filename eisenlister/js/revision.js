@@ -104,7 +104,7 @@ export function createRevision(liste, { index, datum = '', text = '', gez = '', 
 
 // Dreieck mit Revisionsbuchstabe (wie auf Plänen) als SVG; size in px bzw. mit unit in mm
 export function revMarkSvg(index, { size = 16, unit = 'px', color = 'currentColor' } = {}) {
-  const t = String(index).slice(0, 3).replace(/[<>&"]/g, '');
-  const fs = t.length > 1 ? 7.5 : 9.5;
+  const t = String(index).slice(0, 5).replace(/[<>&"]/g, '');
+  const fs = t.length > 4 ? 4.4 : t.length > 3 ? 5.4 : t.length > 1 ? 7.5 : 9.5; // «2026a» passt noch ins Dreieck
   return `<svg class="rev-mark" viewBox="0 0 20 18" width="${size}${unit === 'px' ? '' : unit}" height="${(size * 0.9).toFixed(2)}${unit === 'px' ? '' : unit}" role="img" aria-label="rev. ${t}"><path d="M10 1.2 L18.8 16.8 L1.2 16.8 Z" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round"/><text x="10" y="14.6" font-size="${fs}" font-weight="700" text-anchor="middle" fill="${color}" font-family="Arial, Helvetica, sans-serif">${t}</text></svg>`;
 }

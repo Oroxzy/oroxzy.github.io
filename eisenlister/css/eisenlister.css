@@ -69,7 +69,8 @@ input.invalid { border-color: var(--red); background: #fdecec; }
 .bem { margin-top: 8px; }
 .pos-figures { margin: 8px 0 4px; font-size: 12.8px; }
 .muted { color: var(--muted); }
-.pos-actions { display: flex; gap: 8px; margin-top: 6px; }
+.pos-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; }
+.pos-actions .pos-figures { flex: 1 1 100%; margin: 2px 0 0; }
 #posCard.editing { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent-soft); }
 .issues li.hint { background: #eef4ff; color: #1e3a8a; }
 .issues li.hint button::before { content: "i"; left: 11px; font-style: italic; }
@@ -565,3 +566,118 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
 .sum-total .gehalt-hint { font-size: 12px; }
 :is(#betonOut, .sum-total .gehalt, .lists-table td).warn { color: #b45309; }
 @media screen { html[data-theme="dark"] :is(#betonOut, .sum-total .gehalt, .lists-table td).warn { color: #fbbf24; } }
+
+/* ---------- Prüfrunde 05.12.: Optik und Bedienung ---------- */
+/* Positionsliste mit wenig Platz (Handy, Tablet, Breitbild-Spalte): jede Zeile zweizeilig statt seitlich scrollen –
+   oben Auswahl, Pos., Stk., Ø, Längen, kg und Knöpfe, darunter Form und Bemerkung. Gebunden an die Breite der Liste. */
+.list-col { container: liste / inline-size; }
+@container liste (max-width: 760px) {
+  #posTable, #posTable > thead, #posTable > tbody, #matTable, #matTable > thead, #matTable > tbody { display: block; }
+  #posTable tr, #matTable tr { display: grid; align-items: center; border-bottom: 1px solid var(--soft); }
+  :is(#posTable, #matTable) thead tr { border-bottom-color: var(--line); }
+  :is(#posTable, #matTable) :is(th, td) { border-bottom: none; position: static; background: transparent; }
+  :is(#posTable, #matTable) td.tools { grid-column: -2 / -1; grid-row: 1; justify-self: end; }
+  :is(#posTable, #matTable) td.empty { grid-column: 1 / -1; }
+  /* jede Zeile ist ein eigenes Raster: nur feste oder gleich verteilte Spalten, damit Kopf und Zeilen übereinander
+     stehen (Knopfspalte: 5 × 28 px + Abstand vor ✕ + Rand; Touch 5 × 40 px, Handy nur ✎ ✕) */
+  :is(#posTable, #matTable) tr { --tools: 154px; }
+  /* Stäbe: Auswahl | Pos. | Stk. | Ø | abgew. L | Total | kg | Knöpfe – darunter Form | Bemerkung */
+  #posTable tr { grid-template-columns: 30px 58px 62px 70px repeat(3, minmax(46px, 1fr)) var(--tools); }
+  #posTable thead th:nth-child(8), #posTable thead th:nth-child(9) { display: none; }
+  #posTable td.form { grid-row: 2; grid-column: 1 / 5; width: auto; min-width: 0; max-width: 250px; padding: 0 4px 6px 8px; }
+  #posTable td:nth-child(9) { grid-row: 2; grid-column: 5 / -1; padding-bottom: 6px; }
+  /* Matten: Pos. | Stk. | Typ | L | B | kg/Stk. | kg total | Knöpfe – darunter Skizze | Bemerkung */
+  #matTable tr { grid-template-columns: 58px 62px minmax(64px, 1.4fr) repeat(4, minmax(44px, 1fr)) var(--tools); }
+  #matTable thead th:nth-child(8), #matTable thead th:nth-child(9) { display: none; }
+  #matTable td.mat-mini { grid-row: 2; grid-column: 1 / 4; width: auto; min-width: 0; max-width: 200px; padding: 0 4px 6px; }
+  #matTable td:nth-child(9) { grid-row: 2; grid-column: 4 / -1; padding-bottom: 6px; }
+  :is(#posTable, #matTable) .cell-bem { min-width: 0; }
+  /* Hintergrund an der Zeile statt an den Zellen (sonst Lücken zwischen den Rasterzellen) */
+  :is(#posTable, #matTable) tbody tr:hover { background: #f8fafc; }
+  :is(#posTable, #matTable) tr.row-picked { background: #eef6ff; }
+  :is(#posTable, #matTable) tr.row-sel { background: #e6efff; }
+  html[data-theme="dark"] :is(#posTable, #matTable) tbody tr:hover { background: #1f2732; }
+  html[data-theme="dark"] :is(#posTable, #matTable) tr.row-picked { background: #18263b; }
+  html[data-theme="dark"] :is(#posTable, #matTable) tr.row-sel { background: #1e2a44; }
+}
+@container app (max-width: 980px) { :is(#posTable, #matTable) tr { --tools: 214px; } }
+/* sehr schmale Liste am Desktop (z. B. 1024 px, zwei Spalten): ↑ ↓ weg wie am Handy, sonst lägen ✎ ✕ ausserhalb */
+@container liste (max-width: 520px) {
+  :is(#posTable, #matTable) tr { --tools: 98px; }
+  :is(#posTable, #matTable) td.tools button:is([data-act="up"], [data-act="down"]) { display: none; }
+  #posTable tr { grid-template-columns: 30px 58px 62px 70px repeat(3, minmax(44px, 1fr)) var(--tools); }
+  #matTable tr { grid-template-columns: 58px 62px minmax(60px, 1.4fr) repeat(4, minmax(42px, 1fr)) var(--tools); }
+}
+/* Handy: Längen und kg sind ausgeblendet (Regel weiter oben) – Spalten entsprechend, Form neben der Bemerkung;
+   Matten: Knöpfe in die zweite Zeile */
+@container app (max-width: 640px) {
+  :is(#posTable, #matTable) tr { --tools: 94px; }
+  #posTable tr { grid-template-columns: 30px minmax(40px, 1fr) 62px 70px var(--tools); }
+  #posTable td.form { grid-column: 1 / 4; }
+  #posTable td:nth-child(9) { grid-column: 4 / -1; }
+  #matTable tr { grid-template-columns: minmax(40px, 1fr) 56px minmax(56px, 1.3fr) repeat(3, minmax(40px, 1fr)); }
+  #matTable td.tools { grid-row: 2; grid-column: 5 / -1; }
+  #matTable td:nth-child(9) { grid-column: 1 / 5; }
+}
+
+/* Kopf am Handy: nur der Punkt statt «● ungesichert» (sonst über den Rand geschoben); Untertitel ohne Copyright */
+@container app (max-width: 430px) {
+  .unsaved .unsaved-short { display: none; }
+  .unsaved { font-size: 17px; line-height: 1; }
+  .topbar .actions { min-width: 0; }
+}
+@container app (max-width: 640px) { .brand p .credit { display: none; } }
+
+/* Sprungleiste am Handy ohne seitliches Schieben */
+@container app (max-width: 430px) {
+  .jump-bar { gap: 3px; padding-inline: 8px; }
+  .jump-bar button { padding: 4px 7px; font-size: 12.5px; }
+}
+
+/* Meldungen: so breit wie nötig (bis 640 px), auch am Handy fast ganze Breite */
+.toast { left: 12px; right: 12px; transform: none; margin-inline: auto; width: fit-content; max-width: min(640px, calc(100% - 24px)); box-sizing: border-box; line-height: 1.35; }
+
+/* Symbolknöpfe: Rot beim Überfahren nur für Löschen */
+button.icon:not(.del, [data-acc-del], [data-rev-del]):hover { color: var(--accent); background: var(--accent-soft); }
+@media screen { html[data-theme="dark"] button.icon:not(.del, [data-acc-del], [data-rev-del]):hover { color: #93c5fd; background: #1e2a44; } }
+
+/* Zahlen rechtsbündig (Projekt-Tabelle, Stückzahl), Abstand vor der Form */
+.lists-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; padding-left: 12px; }
+.pos-table .cell-stk { text-align: right; font-variant-numeric: tabular-nums; }
+.pos-table td.form, #posTable th:nth-child(8) { padding-left: 14px; }
+
+/* Knopf «e =» neben der Stückzahl als Knopf erkennbar */
+.with-button > .icon { border: 1px solid var(--line); border-radius: 7px; background: var(--card); color: var(--text); font-style: normal; font-weight: 600; }
+
+/* Zeilenknöpfe am Desktop grösser (Touch: 40 px aus shared), Löschen mit Abstand */
+@container app (min-width: 981px) { .pos-table td.tools .icon { min-width: 28px; min-height: 28px; font-size: 14.5px; border-radius: 6px; } }
+.pos-table td.tools .icon.del { margin-left: 6px; }
+
+/* Einheit auf der Zeile der Beschriftung («Schenkel A cm» statt zwei Zeilen) */
+:is(.form-grid, .pos-fields, .param-fields) label:has(> small), label.wide:has(> small) { display: grid; grid-template-columns: auto 1fr; column-gap: 5px; align-items: baseline; }
+:is(.form-grid, .pos-fields, .param-fields) label:has(> small) > :is(input, select, textarea, .with-button, .beton-row), label.wide:has(> small) > :is(input, textarea) { grid-column: 1 / -1; }
+small.scope { color: var(--muted); font-size: 11px; font-weight: 400; }
+
+/* Skizzen-Hilfe: im Breitbild auf eigener Zeile unter dem Titel; Tastenkürzel nicht auf Touch-Geräten */
+html.wide #sketchCard .card-head { flex-wrap: wrap; }
+html.wide .sketch-help { order: 9; flex-basis: 100%; }
+@media (hover: none) { .sketch-roll kbd { display: none; } }
+
+/* Schnelleingabe: Muster sichtbar, solange keine Meldung dasteht */
+.quick-hint:empty::before { content: "Stk. Ø Masse Bemerkung, z. B. «4 Ø12 45-15-54-50 untere Lage» – Enter legt die Position an"; }
+.quick-entry input::placeholder { color: var(--muted); opacity: 0.85; }
+
+/* Zusammenzug: Gesamttotal hervorheben */
+.sum-total { align-items: baseline; }
+.sum-total .sum-main { order: -1; font-size: 15px; }
+.sum-total .sum-main b { font-size: 17px; font-variant-numeric: tabular-nums; }
+
+/* Kontrast: Warnpunkt und leerer Stern */
+.warn-dot { background: #b45309; }
+@media screen { html[data-theme="dark"] .warn-dot { background: #fbbf24; color: #1f2933; } }
+html:not([data-theme="dark"]) .palette { --off: #7c8a9c; }
+
+/* Eingabespalte: «Hinzufügen» und Länge/Gewicht bleiben unten im Bild, auch wenn die Felder darunter liegen */
+@container app (min-width: 981px) {
+  #posCard .pos-actions { position: sticky; bottom: -1px; z-index: 3; margin: 6px -14px 0; padding: 8px 14px 10px; background: var(--card); border-top: 1px solid var(--line); }
+}

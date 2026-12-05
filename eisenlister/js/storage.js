@@ -19,7 +19,13 @@ function open() {
       if (typeof indexedDB === 'undefined') return resolve(null);
       const req = indexedDB.open(DB, 1);
       req.onupgradeneeded = () => req.result.createObjectStore(STORE);
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        // vom Browser geschlossen (Speicher geleert, neue Version in einem anderen Tab): beim nächsten Mal neu öffnen
+        db.onclose = () => { dbPromise = null; };
+        db.onversionchange = () => { db.close(); dbPromise = null; };
+        resolve(db);
+      };
       req.onerror = () => resolve(null);
       req.onblocked = () => resolve(null);
     } catch {
@@ -27,6 +33,11 @@ function open() {
     }
   });
   return dbPromise;
+}
+
+// true = IndexedDB steht zur Verfügung (sonst nur der Arbeitsspeicher dieser Sitzung)
+export async function storageOk() {
+  return Boolean(await open());
 }
 
 export async function kvGet(key) {
@@ -94,7 +105,28 @@ export function prefSet(name, value) {
 export const RECENT_MAX = 6;
 
 // neuen Eintrag vorne einfügen; derselbe Schlüssel (Projekt-id) ersetzt den alten Eintrag
+// Ist die Liste voll, fällt zuerst der älteste Eintrag, der als Datei gesichert ist (savedClean) – ein nie gespeicherter
+// Stand steht sonst nirgends mehr; erst wenn alle ungesichert sind, der älteste.
 export function addRecent(list, entry, max = RECENT_MAX) {
-  const rest = (Array.isArray(list) ? list : []).filter((e) => e && e.key !== entry.key);
-  return [entry, ...rest].slice(0, max);
+  const all = [entry, ...(Array.isArray(list) ? list : []).filter((e) => e && e.key !== entry.key)];
+  while (all.length > max) {
+    let k = all.length - 1;
+    for (let j = all.length - 1; j > 0; j--) if (all[j].savedClean) { k = j; break; }
+    all.splice(k, 1);
+  }
+  return all;
+}
+
+// zwei Stände von «Zuletzt» zusammenführen (anderer Tab): je Projekt der neuere Eintrag, neueste vorne
+export function mergeRecent(a, b, max = RECENT_MAX) {
+  const byKey = new Map();
+  for (const e of [...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]) {
+    if (!e || !e.key) continue;
+    const old = byKey.get(e.key);
+    if (!old || (e.at || 0) > (old.at || 0)) byKey.set(e.key, e);
+  }
+  // älteste zuerst einfügen: die neuste landet vorne, verdrängt wird wie in addRecent
+  let list = [];
+  for (const e of [...byKey.values()].sort((x, y) => (x.at || 0) - (y.at || 0))) list = addRecent(list, e, max);
+  return list;
 }

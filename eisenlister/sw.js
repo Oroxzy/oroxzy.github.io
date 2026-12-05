@@ -7,43 +7,43 @@
 // die eigenen.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612051401';
+const VERSION = '202612051442';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612051401",
-  "./css/eisenlister.css?v=202612051401",
-  "./css/print.css?v=202612051401",
-  "./js/app.js?v=202612051401",
-  "./js/bvbs.js?v=202612051401",
-  "./js/csv.js?v=202612051401",
-  "./js/editor.js?v=202612051401",
-  "./js/example.js?v=202612051401",
-  "./js/figure.js?v=202612051401",
-  "./js/files.js?v=202612051401",
-  "./js/gehalt.js?v=202612051401",
-  "./js/history.js?v=202612051401",
-  "./js/inputs.js?v=202612051401",
-  "./js/matten-schnitt.js?v=202612051401",
-  "./js/matten-svg.js?v=202612051401",
-  "./js/matten-ui.js?v=202612051401",
-  "./js/matten.js?v=202612051401",
-  "./js/model.js?v=202612051401",
-  "./js/palette-icons.js?v=202612051401",
-  "./js/print.js?v=202612051401",
-  "./js/rebar-core.js?v=202612051401",
-  "./js/revision.js?v=202612051401",
-  "./js/shapes.js?v=202612051401",
-  "./js/share.js?v=202612051401",
-  "./js/sketch.js?v=202612051401",
-  "./js/snap.js?v=202612051401",
-  "./js/storage.js?v=202612051401",
-  "./js/xlsx-export.js?v=202612051401",
-  "./js/xlsx-template.js?v=202612051401",
-  "./js/zip.js?v=202612051401",
-  "./shared/flash.js?v=202612051401",
-  "./shared/format.js?v=202612051401",
-  "./shared/i18n.js?v=202612051401",
-  "./shared/ui-prefs.js?v=202612051401",
+  "./shared/app.css?v=202612051442",
+  "./css/eisenlister.css?v=202612051442",
+  "./css/print.css?v=202612051442",
+  "./js/app.js?v=202612051442",
+  "./js/bvbs.js?v=202612051442",
+  "./js/csv.js?v=202612051442",
+  "./js/editor.js?v=202612051442",
+  "./js/example.js?v=202612051442",
+  "./js/figure.js?v=202612051442",
+  "./js/files.js?v=202612051442",
+  "./js/gehalt.js?v=202612051442",
+  "./js/history.js?v=202612051442",
+  "./js/inputs.js?v=202612051442",
+  "./js/matten-schnitt.js?v=202612051442",
+  "./js/matten-svg.js?v=202612051442",
+  "./js/matten-ui.js?v=202612051442",
+  "./js/matten.js?v=202612051442",
+  "./js/model.js?v=202612051442",
+  "./js/palette-icons.js?v=202612051442",
+  "./js/print.js?v=202612051442",
+  "./js/rebar-core.js?v=202612051442",
+  "./js/revision.js?v=202612051442",
+  "./js/shapes.js?v=202612051442",
+  "./js/share.js?v=202612051442",
+  "./js/sketch.js?v=202612051442",
+  "./js/snap.js?v=202612051442",
+  "./js/storage.js?v=202612051442",
+  "./js/xlsx-export.js?v=202612051442",
+  "./js/xlsx-template.js?v=202612051442",
+  "./js/zip.js?v=202612051442",
+  "./shared/flash.js?v=202612051442",
+  "./shared/format.js?v=202612051442",
+  "./shared/i18n.js?v=202612051442",
+  "./shared/ui-prefs.js?v=202612051442",
   "./vorlagen/eisenliste.xlsx",
   "./vorlagen/mattenliste.xlsx",
   "./favicon.svg",
@@ -85,7 +85,8 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match('./', { ignoreSearch: true })));
+      // offline: nur die App selbst aus dem Speicher (sonst erschiene unter tests.html oder varianten/… die App)
+      .catch(() => (isApp ? caches.match('./', { ignoreSearch: true }) : Response.error())));
     return;
   }
   // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)

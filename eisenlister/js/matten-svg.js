@@ -9,12 +9,12 @@
 //                  in Skizze und Miniskizze stehen die Knicke als gestrichelte Linien quer über die Matte
 //   matteZoomSvg(m, { width, height, view })  Editor am Bildschirm: zoomen und schieben, bemasst wird, was im Bild ist
 //                  (zoomRahmen, fitView, clampView, zoomUm, schiebeView rechnen die Ansicht; matten-ui.js bedient sie)
-import { katalogById, barLayout, biegeStellen, biegeDs } from './matten.js';
+import { katalogById, barLayout, biegeStellen, biegeDs, mMass } from './matten.js';
 import { compactSvg } from './sketch.js';
 
 const r1 = (v) => Math.round(v * 10) / 10;
 const cmT = (mm) => { const v = Math.round(mm) / 10; return Number.isInteger(v) ? String(v) : v.toFixed(1); };
-const mT = (mm) => (mm / 1000).toFixed(2);
+const mT = (mm) => mMass(mm); // «2.405» statt abgeschnitten «2.40», wie Liste und Text
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const pos = (v, def) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : def);
@@ -612,13 +612,17 @@ function knickLinien(m, X, Y, L, B, { width = 1.4, label = false } = {}) {
   if (!m || !m.biegung) return '';
   const quer = m.biegung.stab === 'quer';
   let s = '';
-  biegeStellen(m.biegung).forEach((p, i) => {
+  // Längsstäbe gebogen: Beschriftungen nebeneinander – zu eng für «Knick n», dann nur die Nummer, sehr eng versetzt
+  const stellen = biegeStellen(m.biegung);
+  const gaps = stellen.slice(1).map((p, i) => Math.abs(X(p) - X(stellen[i])));
+  const eng = !quer && gaps.some((g) => g < 46);
+  stellen.forEach((p, i) => {
     if (quer ? p >= B : p >= L) return;
     const d = quer ? `M${r1(X(0))} ${r1(Y(p))}H${r1(X(L))}` : `M${r1(X(p))} ${r1(Y(0))}V${r1(Y(B))}`;
     s += `<path d="${d}" fill="none" stroke="#ffffff" stroke-width="${r1(width + 2)}" stroke-opacity="0.75"/><path d="${d}" fill="none" stroke="${RUST}" stroke-width="${width}" stroke-dasharray="${r1(width * 4)} ${r1(width * 2.5)}"/>`;
     if (label) {
-      const [x, y] = quer ? [X(0) + 12, Y(p) - 5] : [X(p) + 4, Y(0) + 14];
-      s += `<text x="${r1(x)}" y="${r1(y)}" font-size="11" font-weight="700" fill="${RUST}" paint-order="stroke" stroke="#ffffff" stroke-width="3">Knick ${i + 1}</text>`;
+      const [x, y] = quer ? [X(0) + 12, Y(p) - 5] : [X(p) + 4, Y(0) + 14 + (eng && i % 2 && gaps[i - 1] < 14 ? 13 : 0)];
+      s += `<text x="${r1(x)}" y="${r1(y)}" font-size="11" font-weight="700" fill="${RUST}" paint-order="stroke" stroke="#ffffff" stroke-width="3">${eng ? '' : 'Knick '}${i + 1}</text>`;
     }
   });
   return s;

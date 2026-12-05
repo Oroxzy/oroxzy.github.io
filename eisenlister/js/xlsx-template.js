@@ -16,7 +16,8 @@
 // Unbekannte Platzhalter werden entfernt und gemeldet.
 import { text as decode, utf8 } from './zip.js';
 
-const TOKEN = /\{\{([#A-Z0-9_]+)\}\}/g;
+const TOKEN = /\{\{\s*([#A-Za-z0-9_]+)\s*\}\}/g; // «{{ Stk }}» gilt wie «{{STK}}»
+const ODD = /\{\{([^{}]{1,40})\}\}/g; // was danach noch wie ein Platzhalter aussieht («{{LÄNGE}}»)
 const ROW_RE = /<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g;
 const CELL_RE = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
 const EMU = 9525; // pro Pixel (96 dpi)
@@ -88,9 +89,10 @@ export function mapRefs(formula, fn, { sheet = null, local = true } = {}) {
 }
 
 // Zeilen eingefügt (Schleife ab r0 um delta länger): Bezüge unterhalb rutschen mit, Bereiche bis r0 werden länger
-const insertRows = (r0, delta) => ({ row, col, role }) => ({ col, row: (role === 'end' ? row >= r0 : row > r0) ? row + delta : row });
+const MAX_ROW = 1048576; // letzte Zeile eines Blatts: ganze Spalten (A1:A1048576) bleiben ganze Spalten
+const insertRows = (r0, delta) => ({ row, col, role }) => ({ col, row: Math.min(MAX_ROW, (role === 'end' ? row >= r0 : row > r0) ? row + delta : row) });
 // Kopie i der Schleifenzeile: wie Kopieren in Excel (relative Zeilen + i), dazu die eingefügten Zeilen
-const copyRow = (r0, delta, i) => ({ row, absRow, col }) => ({ col, row: (row > r0 ? row + delta : row) + (absRow ? 0 : i) });
+const copyRow = (r0, delta, i) => ({ row, absRow, col }) => ({ col, row: Math.min(MAX_ROW, (row > r0 ? row + delta : row) + (absRow ? 0 : i)) });
 
 // Bereichsangabe «A1:B5 D7» (sqref, ref) verschieben
 const mapSqref = (sqref, fn) => String(sqref).split(/\s+/).filter(Boolean).map((range) => {
@@ -227,18 +229,21 @@ function readSharedStrings(xml) {
 function fillText(raw, lookup, unknown) {
   const source = raw.replace(/\{\{#[A-Z0-9_]+\}\}/g, ''); // Schleifen-Marken fallen weg
   const tokens = [...source.matchAll(TOKEN)];
-  if (!tokens.length) return { value: source, changed: false };
+  const odd = (s) => s.replace(ODD, (_, n) => { unknown.add(n.trim()); return ''; });
+  if (!tokens.length) return ODD.test(source) ? { value: odd(source), changed: true } : { value: source, changed: false };
   const only = tokens.length === 1 && tokens[0][0] === source.trim();
   if (only) {
-    const v = lookup(tokens[0][1]);
-    if (v === undefined) unknown.add(tokens[0][1]);
-    return { value: v === undefined || v === null ? '' : v, changed: true, token: tokens[0][1] };
+    const name = tokens[0][1].toUpperCase();
+    const v = lookup(name);
+    if (v === undefined) unknown.add(name);
+    return { value: v === undefined || v === null ? '' : v, changed: true, token: name };
   }
-  const value = source.replace(TOKEN, (_, name) => {
+  const value = odd(source.replace(TOKEN, (_, n) => {
+    const name = n.toUpperCase();
     const v = lookup(name);
     if (v === undefined) { unknown.add(name); return ''; }
     return numText(v);
-  });
+  }));
   return { value, changed: true };
 }
 
@@ -616,7 +621,8 @@ export async function fillTemplate(input, data, { rasterize } = {}) {
   for (const shift of ctx.shifts) {
     if (!shift.delta) continue;
     wb = wb.replace(/<definedName\b([^>]*)>([\s\S]*?)<\/definedName>/g, (whole, attrs, body) => {
-      if (attr(attrs, 'localSheetId') !== String(shift.sheet.index) && !unesc(body).includes(`${shift.sheet.name}'!`) && !unesc(body).startsWith(`${shift.sheet.name}!`)) return whole;
+      const quoted = `'${shift.sheet.name.replace(/'/g, "''")}'!`; // genau dieses Blatt: «'Alt Positionen'!» ist nicht «Positionen»
+      if (attr(attrs, 'localSheetId') !== String(shift.sheet.index) && !unesc(body).includes(quoted) && !new RegExp(`(^|[,(])${shift.sheet.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}!`).test(unesc(body))) return whole;
       // nur die Bezüge hinter «!» (ein Blatt «EG12» bleibt EG12); auch reine Zeilenbereiche wie Wiederholungszeilen $5:$5
       const fn = insertRows(shift.r0, shift.delta);
       const moved = unesc(body).replace(/!([^,!]+)/g, (_, refs) => `!${refs

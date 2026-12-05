@@ -2,7 +2,7 @@
 // Zeichnung, Druck, CSV, Excel und ABS-Datei (BVBS-Biegeblock Gy / Gx)
 import { sanitizeMatte, sanitizeBiegung, biegeForm, biegeSumme, biegeDs, biegeText, biegeStellen, checkMatte, matteFigures, matteText, withKatalog, BIEGE_MAX } from './matten.js';
 import { matteSvg, matteZoomSvg, biegeProfilSvg } from './matten-svg.js';
-import { createModel, sanitizeModel } from './model.js';
+import { createModel, createPosition, sanitizeModel } from './model.js';
 import { renderPrint } from './print.js';
 import { listToCsv } from './csv.js';
 import { listToBvbs, bfmaLine } from './bvbs.js';
@@ -69,6 +69,11 @@ export function testGroups() {
   const html = renderPrint(model, {});
   checks.push({ ok: html.includes('gebogen (Längsstäbe)') && html.includes('gebogen (Querstäbe)') && html.includes('bzw. Biegeform (cm)'), text: 'Druck: «gebogen (Längs-/Querstäbe)» beim Typ, Biegeform in der Skizzenspalte' });
   const csv = listToCsv(model).split(/\r\n/);
+  const evil = createModel();
+  evil.projekt.listen[0].positionen.push(createPosition({ pos: 1, stk: 2, ds: 10, form: { vorlage: null, params: null, schenkel: [{ L: 1000, A: 0 }] }, bemerkung: '=HYPERLINK("x")' }));
+  const evilCsv = listToCsv(evil);
+  checks.push({ ok: evilCsv.includes(`;"'=HYPERLINK(""x"")"`) && !/;=/.test(evilCsv), text: 'CSV: Text mit «=» am Anfang wird mit \' eingeleitet (keine Formel in Excel)' });
+  checks.push({ ok: biegeText({ stab: 'laengs', schenkel: [{ L: 300, A: 90 }, { L: 1000, A: -90 }, { L: 300, A: 0 }] }) === 'Längsstäbe gebogen: 30 / 100 / 30 cm · +90°, −90°', text: `Z-Form: Winkel mit Vorzeichen, sonst gleich wie U (${biegeText({ stab: 'laengs', schenkel: [{ L: 300, A: 90 }, { L: 1000, A: -90 }, { L: 300, A: 0 }] })})` });
   checks.push({ ok: csv[0].endsWith(';Biegung;Bemerkung') && csv[1].includes(';Längsstäbe gebogen: 45 / 200 / 45 cm;') && csv[4].endsWith(';;'), text: 'CSV: Spalte «Biegung»' });
   const xd = mattenTemplateData(model, {});
   const row = xd.loops.MATTE[0];
