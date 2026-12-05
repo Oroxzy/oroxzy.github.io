@@ -1,10 +1,11 @@
 // Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
-// (js/photo-task.js)
+// (js/photo-task.js), Breitbild (js/wide.js)
 import { parseFileText, looksLikeModel, staticulatorLosses, supportHeight } from './file-check.js';
 import { emptyModel, EXAMPLES } from './examples.js';
 import { toDesktopFile } from './desktop-file.js';
 import { isPhotoTask, photoTaskModel } from './photo-task.js';
 import { solve, DEFAULT_BEAM } from './statik.js';
+import { SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, SPLIT_GRIP, SPLIT_GAP, splitValue, clampSplit, splitShares, splitRatioAt, stepSplit } from './wide.js';
 
 export function uiFileChecks() {
   const checks = [];
@@ -106,5 +107,46 @@ export function photoTaskChecks() {
   });
   add(old.model.axis.length === 4 && old.lost.length === 2 && old.lost.some((t) => t.includes('Trägerachse')) && old.lost.some((t) => t.includes('Horizontallast H')),
     `Antwort im StatiCulator-Format: Achse und Horizontallast werden genannt, die Lagerhöhe bleibt – ${old.lost.join(' | ')}`);
+  return checks;
+}
+
+// Breitbild (js/wide.js): Anteil der Skizze neben der Eingabe – gespeicherte Werte, Ziehen (auch mit Schrift-Zoom),
+// Pfeiltasten und die Spaltenanteile fürs CSS
+export function wideChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const near = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 1e-9;
+
+  add(SPLIT_MIN === 0.25 && SPLIT_MAX === 0.75 && SPLIT_DEFAULT === 0.5 && SPLIT_STEP === 0.03,
+    'Grenzen 25–75 %, Standard 50 % (Skizze und Ergebnisse gleich breit), Schritt 3 %');
+  add(near(splitValue('0.6'), 0.6) && near(splitValue(0.25), 0.25) && near(splitValue('0.75'), 0.75),
+    'Gespeicherter Anteil im Bereich wird übernommen (auch genau an den Grenzen)');
+  add([null, undefined, '', 'abc', '0.2', '0.8', '-1', 'NaN', 'Infinity'].every((v) => splitValue(v) === null),
+    'Leer, kaputt oder ausserhalb 25–75 %: Standard');
+  add(clampSplit(0.1) === 0.25 && clampSplit(0.9) === 0.75 && near(clampSplit(0.4), 0.4), 'Ziehen über den Rand hinaus: auf 25 % bzw. 75 % begrenzt');
+
+  const shares = splitShares(0.6);
+  add(shares && shares.sketch === '60.0fr' && shares.results === '40.0fr', 'CSS-Anteile 60 % → 60.0fr | 40.0fr');
+  add(splitShares(null) === null && splitShares(0.9) === null, 'Ohne gültigen Anteil keine CSS-Anteile (dann gilt 1fr | 1fr aus css/beamsmith.css)');
+  add([0.25, 0.4, 0.5, 0.75].every((r) => { const s = splitShares(r); return Math.abs(parseFloat(s.sketch) + parseFloat(s.results) - 100) < 1e-9; }),
+    'Summe der Anteile 100fr (über 1fr: fällt eine Spalte auf ihre Mindestbreite, bekommt die andere den ganzen Rest)');
+
+  // Raster 1000 CSS-Pixel breit ab x = 100; Griff 14 px, je 6 px Abstand: Platz für Skizze und Ergebnisse 974 px
+  const grid = { left: 100, width: 1000, cssWidth: 1000 };
+  const avail = 1000 - SPLIT_GRIP - 2 * SPLIT_GAP;
+  add(near(splitRatioAt(100 + SPLIT_GRIP / 2 + SPLIT_GAP + avail / 2, grid), 0.5), 'Zeiger in der Mitte: 50 % (Griff mittig unter dem Zeiger)');
+  add(near(splitRatioAt(100 + 13 + 0.3 * avail, grid), 0.3), 'Zeiger bei 30 % der Breite: Anteil 30 %');
+  add(splitRatioAt(0, grid) === 0.25 && splitRatioAt(5000, grid) === 0.75, 'Zeiger weit links oder rechts: 25 % bzw. 75 %');
+  // Schrift-Zoom 125 %: Bildschirm-Pixel sind 1.25 CSS-Pixel
+  const zoomed = { left: 125, width: 1250, cssWidth: 1000 };
+  add(near(splitRatioAt(125 + 1.25 * (13 + 0.6 * avail), zoomed), 0.6), 'Mit Schrift-Zoom 125 %: gleicher Anteil wie ohne Zoom');
+  add(splitRatioAt(300, { left: 0, width: 0, cssWidth: 0 }) === SPLIT_DEFAULT, 'Raster ohne Breite (ausgeblendet): Standard');
+
+  add(stepSplit(null, 1) === 0.53 && stepSplit(null, -1) === 0.47, 'Pfeiltaste ohne gespeicherten Anteil: vom Standard 50 % aus ± 3 %');
+  add(stepSplit('0.6', 1) === 0.63 && stepSplit(0.6, -1) === 0.57, 'Pfeiltaste: ± 3 % vom gespeicherten Anteil, ohne Rundungsrest');
+  add(stepSplit(0.74, 1) === 0.75 && stepSplit(0.26, -1) === 0.25 && stepSplit('0.9', 1) === 0.53, 'Pfeiltaste am Rand: bleibt bei 25 % bzw. 75 %; ungültiger Wert zählt als Standard');
+  let r = null;
+  for (let i = 0; i < 20; i++) r = stepSplit(r, 1);
+  add(r === SPLIT_MAX, '20 × → nach rechts: genau 75 %');
   return checks;
 }

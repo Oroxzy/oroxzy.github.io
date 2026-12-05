@@ -20,6 +20,7 @@ import { flash, flashFigure, changedItems } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { shearDerivation, momentDerivation, shearAreas, deflectionDerivation } from './cursor-derive.js';
 import { initI18n, initLangSwitch, t, t_, tr, locale } from '../shared/i18n.js';
+import { initWide, outsideWide, wideFigureColumn } from './wide.js';
 
 // Sprache vor allem anderen: Englisch lädt die Wörterbücher nach (Deutsch lädt nichts zusätzlich)
 await initI18n(() => Promise.all([import('../shared/i18n-en.js'), import('./i18n-en.js')]));
@@ -830,7 +831,7 @@ function drawFigure() {
     // Fläche ist oben gewachsen (oder wieder geschrumpft): Seite um denselben Betrag verschieben,
     // damit die Zeichnung am Platz bleibt und das gezogene Element unter dem Zeiger.
     const shift = previousViewTop - figure.viewTop;
-    if (Math.abs(shift) > 0.01) window.scrollBy(0, shift * (svg.getBoundingClientRect().width / figure.layout.width));
+    if (Math.abs(shift) > 0.01) scrollFigureBy(shift * (svg.getBoundingClientRect().width / figure.layout.width));
   }
   applyHighlight();
   if (figurePop) {
@@ -848,6 +849,20 @@ function drawFigure() {
   }
   drawSelectionLever();
   renderCursorLayer();
+}
+
+// Skizze um dy Bildschirm-Pixel verschieben (beim Ziehen, wenn die Fläche oben wächst). Im Breitbild steht die Skizze
+// in einer eigenen Spalte mit Bildlauf: zuerst diese verschieben, was dort nicht geht, mit der Seite.
+function scrollFigureBy(dy) {
+  const column = wideFigureColumn();
+  if (column) {
+    const z = pageZoom();
+    const before = column.scrollTop;
+    column.scrollTop = before + dy / z;
+    dy -= (column.scrollTop - before) * z;
+    if (Math.abs(dy) < 0.5) return;
+  }
+  window.scrollBy(0, dy);
 }
 
 let pending = 0;
@@ -2135,15 +2150,23 @@ async function saveImage(format) {
   const theme = root.getAttribute('data-theme');
   const selection = state.selection.slice();
   const name = (state.model.title || 'beamsmith').replace(/[^\wäöüÄÖÜ.-]+/g, '_').slice(0, 60) || 'beamsmith';
+  let wasWide = false;
   try {
     root.setAttribute('data-theme', 'light');
     state.selection = [];
     removeLever();
     hideDiagramCursor();
-    drawFigure();
-    const svgs = [$('figure').querySelector('svg')];
-    if ($('exportDiagrams').checked) svgs.push(...document.querySelectorAll('#diagrams svg.diagram, #deflectionDiagram:not([hidden]) svg.diagram'));
-    await exportImage(format, svgs, state.model.title, name);
+    // Im Breitbild in der Breite der gewöhnlichen Ansicht zeichnen, damit das Bild gleich wird wie ohne Breitbild.
+    // exportImage übernimmt die Zeichnungen gleich beim Aufruf (vor dem ersten await), danach gilt das Breitbild wieder.
+    const job = outsideWide((wide) => {
+      wasWide = wide;
+      drawFigure();
+      if (wide) drawDiagrams();
+      const svgs = [$('figure').querySelector('svg')];
+      if ($('exportDiagrams').checked) svgs.push(...document.querySelectorAll('#diagrams svg.diagram, #deflectionDiagram:not([hidden]) svg.diagram'));
+      return exportImage(format, svgs, state.model.title, name);
+    });
+    await job;
     toast(format === 'svg' ? t('Bild als SVG gespeichert.') : t('Bild als PNG gespeichert.'));
   } catch (error) {
     toast(error.message || t('Das Bild liess sich nicht speichern.'));
@@ -2151,6 +2174,7 @@ async function saveImage(format) {
     if (theme) root.setAttribute('data-theme', theme);
     state.selection = selection;
     drawFigure();
+    if (wasWide) drawDiagrams();
     drawSelectionLever();
   }
 }
@@ -3442,7 +3466,10 @@ function init() {
     const panel = menu.querySelector('.view-menu-panel');
     if (!menu.open || !panel) return;
     panel.classList.remove('to-left');
-    if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
+    // im Breitbild endet der sichtbare Bereich am Rand der Skizzen-Spalte (eigener Bildlauf)
+    const column = wideFigureColumn();
+    const right = column ? Math.min(column.getBoundingClientRect().right, document.documentElement.clientWidth) : document.documentElement.clientWidth;
+    if (panel.getBoundingClientRect().right > right - 8) panel.classList.add('to-left');
   }));
   update();
   // KaTeX wird als normales Skript geladen; falls es noch fehlt, nach dem Laden neu setzen.
@@ -3670,17 +3697,21 @@ function init() {
       event.preventDefault();
     }
   });
-  // Neue Kartenbreite (Fenstergrösse, Bildlaufleiste): Skizze und Diagramme 1:1 neu zeichnen
+  // Neue Kartenbreite (Fenstergrösse, Bildlaufleiste, Breitbild): Skizze und Diagramme 1:1 neu zeichnen. Solange der
+  // Griff des Breitbilds gezogen wird, wird die Zeichnung nur gestreckt; neu gezeichnet wird beim Loslassen.
+  let lastWidth = figureWidth();
+  const relayout = () => {
+    lastWidth = figureWidth();
+    scheduleUpdate();
+  };
   if (window.ResizeObserver) {
-    let lastWidth = figureWidth();
     new ResizeObserver(() => {
       const width = figureWidth();
-      if (width !== lastWidth && !drag) {
-        lastWidth = width;
-        scheduleUpdate();
-      }
+      if (width !== lastWidth && !drag && !document.documentElement.classList.contains('split-dragging')) relayout();
     }).observe(figureBox);
   }
+  // Breitbild (Knopf in der Kopfzeile, nur ab 1400 px): Eingabe, Skizze und Ergebnisse nebeneinander
+  initWide({ onLayout: relayout, toast });
   // Ausdruck immer mit allen Massen und ohne Markierung, Skizze und Flächen in der Breite der Seite. Die Auswahl
   // wird nur für den Druck aufgehoben und danach wiederhergestellt.
   let printSelection = null;
