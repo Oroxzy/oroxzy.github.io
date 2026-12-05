@@ -8,6 +8,7 @@ import { MATTEN_KATALOG, MATTEN_DS, MATTEN_QUELLE, UE_MIN, katalogById, createMa
   BIEGE_MAX, BIEGE_FORMEN, biegeForm, biegeSumme, mitBiegung, biegeText, biegeDs } from './matten.js';
 import { matteSvg, mattenLage, matteZoomSvg, zoomRahmen, fitView, clampView, zoomUm, schiebeView, istGezoomt, randFang, biegeProfilSvg } from './matten-svg.js';
 import { outlinePoints, rollDiameter } from './rebar-core.js';
+import { listeGehalt, gehaltHtml } from './gehalt.js';
 import { evalExpr } from './inputs.js';
 import { revMarkSvg } from './revision.js';
 import { schnittPlan, schnittSvg, bildText, MAX_TEILE } from './matten-schnitt.js';
@@ -588,7 +589,7 @@ export function createMattenUi({ liste, changeModel, toast, revState, newId, LIM
     $('matSummary').innerHTML = `<table class="sum-table mat-sum"><thead><tr><th>Typ</th><th class="num">Stück</th><th></th><th class="num">Fläche m²</th><th class="num">Gewicht kg</th></tr></thead>`
       + `<tbody>${rows.join('') || '<tr><td colspan="5" class="empty">–</td></tr>'}</tbody>`
       + `<tfoot><tr><td colspan="4">Total Lagermatten</td><td class="num">${fixed(s.lagerKg, 2)} kg</td></tr>${s.liste.stk ? `<tr><td colspan="4">Total Listenmatten</td><td class="num">${fixed(s.listeKg, 2)} kg</td></tr>` : ''}</tfoot></table>`
-      + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span><span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`;
+      + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span>${gehaltHtml(listeGehalt(liste(), s.totalKg))}<span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`;
     renderCuts();
   }
 

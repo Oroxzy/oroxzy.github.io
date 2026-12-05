@@ -10,6 +10,7 @@ const MODULES = [
   './tests-matten.js', // Bewehrungsmatten
   './tests-schnitt.js', // Schneideskizze der Matten-Zuschnitte
   './tests-biegen.js', // gebogene Matten
+  './tests-gehalt.js', // Bewehrungsgehalt kg/m³
   './tests-sketch.js', // Skizzen (SVG)
   './tests-files.js', // .eisenliste, .eisenprofil, Import .bprolist
   './tests-zip.js', // ZIP lesen/schreiben

@@ -118,3 +118,6 @@
 .pp-cut-fig { margin: 0; }
 .pp-cut-fig svg { width: 100%; height: auto; display: block; }
 .pp-cut-fig figcaption { font-size: 8pt; line-height: 1.3; margin-top: 0.6mm; }
+
+/* Bewehrungsgehalt unter dem Gesamttotal (nur mit Betonvolumen) */
+:is(.pp-sum, .pp-matsum) tfoot tr.pp-gehalt td { font-weight: 400; }

@@ -19,7 +19,7 @@ export function exampleModel({ today = '' } = {}) {
   m.projekt.unternehmer = 'Bauunternehmung Beispiel\n8000 Musterstadt';
   const l = createListe({
     listeNr: 'B-001.1', planNr: 'B-101', bauteil: 'Decke über EG, 1. Etappe', sorte: 'B500B',
-    gez: 'ab', gepr: 'cd', datum: today || '01.12.2026', liefertermin: 'nach Abruf',
+    gez: 'ab', gepr: 'cd', datum: today || '01.12.2026', liefertermin: 'nach Abruf', beton: '6.2×4.6×0.24',
     bemerkung: 'Beispielliste zum Kennenlernen – alle Angaben sind erfunden.\nUntere Lage zuerst liefern.',
   });
   m.projekt.listen[0] = l;

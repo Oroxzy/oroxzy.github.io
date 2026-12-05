@@ -9,6 +9,7 @@ import { sshvFigure } from './figure.js';
 import { revisionState, revisionSummary } from './revision.js';
 import { summarizeMatten, matteFigures, biegeText } from './matten.js';
 import { matteSvg } from './matten-svg.js';
+import { listeGehalt, gehaltFelder } from './gehalt.js';
 
 export const DEFAULT_TEMPLATE_URL = 'vorlagen/eisenliste.xlsx';
 export const DEFAULT_MAT_TEMPLATE_URL = 'vorlagen/mattenliste.xlsx';
@@ -72,6 +73,7 @@ export function templateData(model, profile = {}) {
     TOTAL_M_FIX: s.totalFixM, TOTAL_KG_FIX: s.totalFixKg, TOTAL_M_BEARB: s.totalBearbM, TOTAL_KG_BEARB: s.totalBearbKg,
     TOTAL_FIX_TEXT: `${s.totalFixM.toFixed(2)} m / ${s.totalFixKg.toFixed(2)} kg`,
     TOTAL_BEARB_TEXT: `${s.totalBearbM.toFixed(2)} m / ${s.totalBearbKg.toFixed(2)} kg`,
+    ...gehaltFelder(listeGehalt(l, s.totalKg)),
   };
   const all = new Set([...DIAMETERS, ...s.fix.map((r) => r.ds), ...s.bearb.map((r) => r.ds)]);
   for (const ds of all) {
@@ -124,6 +126,7 @@ export function mattenTemplateData(model, profile = {}) {
     TOTAL_KG: s.totalKg, TOTAL_KG_LAGER: s.lagerKg, TOTAL_KG_LISTE: s.listeKg,
     TOTAL_M2: r2(all.reduce((a, x) => a + x.f.m2Total, 0)),
     LISTE_STK: s.liste.stk, LISTE_M2: s.liste.m2,
+    ...gehaltFelder(listeGehalt(l, s.totalKg)),
   };
   const rows = all.map(({ m, f }) => {
     const liste = m.art === 'liste';

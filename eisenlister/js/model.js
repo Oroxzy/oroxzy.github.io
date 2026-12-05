@@ -3,10 +3,11 @@
 //   Datei    { format: 'eisenlister', v: 1, projekt }
 //   Projekt  { id, objekt, adresse, verfasser, unternehmer, listen: [Liste] }   höchstens 50 Listen, die App zeigt eine davon
 //            verfasser = Projektverfasser (Firma, Adresse, Telefon/Mail) für das Deckblatt (RL 4.2.1)
-//   Liste    { id, art, listeNr, planNr, rev, datum, bauteil, sorte, gez, gepr, liefertermin, bemerkung,
+//   Liste    { id, art, listeNr, planNr, rev, datum, bauteil, sorte, gez, gepr, liefertermin, beton, bemerkung,
 //              positionen: [Position], matten: [Matte], zubehoer: [Zubehoer], revisionen: [Revision] }
 //            art = 'staebe' (Betonstahlliste) oder 'matten' (Mattenliste, RL 4.2.3: Matten auf eigener Liste);
-//            eine Mattenliste hat ihre Positionen in matten (matten.js), positionen bleibt leer
+//            eine Mattenliste hat ihre Positionen in matten (matten.js), positionen bleibt leer;
+//            beton = Betonvolumen in m³ als Text, auch als Rechnung (gehalt.js: Bewehrungsgehalt)
 //   Revision { id, index, datum, text, gez, basis: { positionen, matten, zubehoer } }   basis = Stand beim Anlegen (revision.js)
 //   Position { id, pos, stk, ds, rolle, form: { vorlage, params, schenkel: [{ L, A, R? }] }, bemerkung }
 //            rolle = 'd3' | 'd1' | 'd2' oder eigener Rollendurchmesser in mm (Zahl); R = abweichende Rolle der Biegung
@@ -62,6 +63,7 @@ export function createListe(over = {}) {
     gez: '',
     gepr: '',
     liefertermin: '',
+    beton: '',
     bemerkung: '',
     art: 'staebe',
     positionen: [],
@@ -158,6 +160,7 @@ export function sanitizeListe(l) {
   const fields = ['listeNr', 'planNr', 'rev', 'datum', 'bauteil', 'gez', 'gepr', 'liefertermin'];
   const out = { id: id(src.id) };
   for (const key of fields) out[key] = text(src[key]);
+  out.beton = text(src.beton, 60);
   out.sorte = SORTEN.includes(src.sorte) ? src.sorte : (text(src.sorte, 20) || 'B500B');
   out.bemerkung = text(src.bemerkung, LIMITS.langtext);
   out.positionen = Array.isArray(src.positionen) ? src.positionen.slice(0, LIMITS.positionen).map(sanitizePosition) : [];

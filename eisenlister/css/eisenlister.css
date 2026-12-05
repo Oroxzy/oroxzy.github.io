@@ -552,3 +552,11 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
 .mat-profile-svg svg { width: 100%; height: auto; display: block; }
 .mat-profile figcaption { margin-top: 3px; }
 @media screen { html[data-theme="dark"] .mat-table td.mat-typ-cell small.mat-bent { color: #fdba74; } }
+
+/* Bewehrungsgehalt (gehalt.js): Betonvolumen im Listenkopf mit Ergebnis daneben, Zeile im Zusammenzug, Spalte im Projekt */
+.beton-row { display: flex; gap: 10px; align-items: center; }
+.beton-row > input { flex: 0 1 190px; min-width: 0; }
+#betonOut { color: var(--text); font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sum-total .gehalt-hint { font-size: 12px; }
+:is(#betonOut, .sum-total .gehalt, .lists-table td).warn { color: #b45309; }
+@media screen { html[data-theme="dark"] :is(#betonOut, .sum-total .gehalt, .lists-table td).warn { color: #fbbf24; } }

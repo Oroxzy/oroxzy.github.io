@@ -11,6 +11,7 @@ import { matteSvg, biegeProfilSvg } from './matten-svg.js';
 import { schnittPlan, schnittSvg, bildText, MAX_TEILE } from './matten-schnitt.js';
 import { compactSvg } from './sketch.js';
 import { revisionState, revisionSummary, revMarkSvg } from './revision.js';
+import { listeGehalt, kgm3Text } from './gehalt.js';
 
 export const ROWS_PER_PAGE = 10;
 
@@ -66,7 +67,7 @@ function coverFixedMm(model, s, profile) {
   const meta = Math.max(18, Math.min(32, 6.5 + wrapped(p.unternehmer, 50) * LINE_MM), (4 + (l.liefertermin ? 1 : 0)) * 4.75) + 5;
   const used = new Set([...s.fix.map((r) => r.ds), ...s.bearb.map((r) => r.ds)]);
   const rows = new Set([...DIAMETERS, ...used]).size;
-  const sum = 7.5 + 29 + rows * 5.6; // Titel und Tabelle (13 Ø gemessen 101.6 mm)
+  const sum = 7.5 + 29 + rows * 5.6 + (listeGehalt(l, 0).m3 ? 6 : 0); // Titel und Tabelle (13 Ø gemessen 101.6 mm), Zeile Bewehrungsgehalt
   return head + object + meta + sum + revBlockMm(l) + RESERVE_MM;
 }
 
@@ -128,6 +129,15 @@ function coverHead(model, profile) {
   ${revTable(l)}`;
 }
 
+// Bewehrungsgehalt unter dem Gesamttotal (nur mit Betonvolumen in der Liste); cols = Spalten der Tabelle (7 Stäbe, 5 Matten)
+function gehaltRow(l, kg, cols) {
+  const g = listeGehalt(l, kg);
+  if (g.kgm3 === null) return '';
+  return cols === 7
+    ? `<tr class="pp-gehalt"><td colspan="2">Betonvolumen</td><td class="n">${fixed(g.m3, 2)} m³</td><td></td><td colspan="2">Bewehrungsgehalt</td><td class="n">${kgm3Text(g.kgm3)}</td></tr>`
+    : `<tr class="pp-gehalt"><td colspan="2">Betonvolumen</td><td class="c">${fixed(g.m3, 2)} m³</td><td>Bewehrungsgehalt</td><td class="n">${kgm3Text(g.kgm3)}</td></tr>`;
+}
+
 function cover(model, profile, s, plan, pageNo, pages) {
   const p = model.projekt;
   const l = p.listen[0];
@@ -150,7 +160,7 @@ function cover(model, profile, s, plan, pageNo, pages) {
     <tr><th>Ø mm</th><th class="n">Länge [m]</th><th class="n">Gewicht [kg]</th><th class="n">[kg/m]</th><th>Ø mm</th><th class="n">Länge [m]</th><th class="n">Gewicht [kg]</th></tr></thead>
     <tbody>${sumRows}</tbody>
     <tfoot><tr><td colspan="2">Total Fix- und Lagerlängen</td><td class="n">${fixed(s.totalFixKg, 2)} kg</td><td></td><td colspan="2">Total bearbeitet</td><td class="n">${fixed(s.totalBearbKg, 2)} kg</td></tr>
-    <tr><td colspan="2">Anzahl Positionen</td><td class="n">${s.anzahl}</td><td></td><td colspan="2">Gesamttotal</td><td class="n strong">${fixed(s.totalKg, 2)} kg</td></tr></tfoot>
+    <tr><td colspan="2">Anzahl Positionen</td><td class="n">${s.anzahl}</td><td></td><td colspan="2">Gesamttotal</td><td class="n strong">${fixed(s.totalKg, 2)} kg</td></tr>${gehaltRow(l, s.totalKg, 7)}</tfoot>
   </table>
   ${dkTable(plan.cover.dk)}
   ${noteBlock(plan.cover.note)}
@@ -210,7 +220,7 @@ function matCover(model, profile, s, plan, pageNo, pages) {
     <thead><tr><th>Typ</th><th class="n">Stück</th><th class="c">davon Zuschnitt</th><th class="n">Fläche [m²]</th><th class="n">Gewicht [kg]</th></tr></thead>
     <tbody>${rows.join('') || '<tr><td colspan="5">–</td></tr>'}</tbody>
     <tfoot><tr><td colspan="4">Total Lagermatten</td><td class="n">${fixed(s.lagerKg, 2)} kg</td></tr>${s.liste.stk ? `<tr><td colspan="4">Total Listenmatten</td><td class="n">${fixed(s.listeKg, 2)} kg</td></tr>` : ''}
-    <tr><td colspan="2">Anzahl Positionen</td><td class="c">${s.anzahl}</td><td>Gesamttotal</td><td class="n strong">${fixed(s.totalKg, 2)} kg</td></tr></tfoot>
+    <tr><td colspan="2">Anzahl Positionen</td><td class="c">${s.anzahl}</td><td>Gesamttotal</td><td class="n strong">${fixed(s.totalKg, 2)} kg</td></tr>${gehaltRow(l, s.totalKg, 5)}</tfoot>
   </table>
   ${dkTable(plan.cover.dk)}
   ${noteBlock(plan.cover.note)}

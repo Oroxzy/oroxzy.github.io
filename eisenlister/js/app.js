@@ -21,6 +21,7 @@ import { evalExpr, isExpression, barsFromSpacing, applyFormText, parseQuickLine,
 import { exampleModel } from './example.js';
 import { sshvFigure, figureText, SSHV_SOURCE } from './figure.js';
 import { summarizeMatten } from './matten.js';
+import { betonM3, listeGehalt, projektGehalt, gehaltHtml, gehaltHinweis, kgm3Text } from './gehalt.js';
 import { createMattenUi } from './matten-ui.js';
 import { paletteIcon, freeFormIcon, STAR_SVG } from './palette-icons.js';
 
@@ -296,10 +297,11 @@ function initHeadFields() {
       obj[key] = el.value;
       committed(`field:${el.dataset.field}`);
       renderHeadSummary();
-      if (/^liste\.(listeNr|bauteil|rev)$/.test(el.dataset.field)) renderLists();
+      if (/^liste\.(listeNr|bauteil|rev|beton)$/.test(el.dataset.field)) renderLists();
       if (el.dataset.field === 'liste.sorte') {
         if (isMatList()) { matUi.renderList(); matUi.renderSummary(); matUi.renderEditor(); } else renderSummary();
       }
+      if (el.dataset.field === 'liste.beton') { if (isMatList()) matUi.renderSummary(); else renderSummary(); }
     };
     el.addEventListener(el.tagName === 'SELECT' ? 'change' : 'input', handler);
   });
@@ -986,6 +988,26 @@ function initPicking() {
   });
 }
 
+// Betonvolumen im Listenkopf: Ergebnis der Rechnung und Bewehrungsgehalt der Liste gleich neben dem Feld
+function renderBetonOut() {
+  const out = $('betonOut');
+  const l = liste();
+  const v = betonM3(l.beton);
+  out.classList.remove('warn');
+  out.title = '';
+  if (v === null) { out.textContent = ''; return; }
+  if (Number.isNaN(v)) {
+    out.textContent = 'keine gültige Zahl';
+    out.classList.add('warn');
+    return;
+  }
+  const g = listeGehalt(l);
+  const hint = gehaltHinweis(g);
+  out.textContent = `${isExpression(l.beton) ? `= ${fixed(v, 2)} m³ · ` : ''}${kgm3Text(g.kgm3)}`;
+  out.title = `Stahl dieser Liste ${fixed(g.kg, 2)} kg / ${fixed(v, 2)} m³ Beton${hint ? ` – ${hint}` : ''}`;
+  if (hint) out.classList.add('warn');
+}
+
 // ---------- Mehrere Listen pro Projekt ----------
 // Projekt-Karte: alle Listen mit Positionen, Gewicht und Revision, Gesamtgewicht; neue Liste, Liste kopieren,
 // Liste löschen. Gearbeitet wird immer in einer Liste (state.listIndex); Druck und Exporte gelten für sie.
@@ -993,20 +1015,29 @@ function initPicking() {
 function renderLists() {
   const all = state.model.projekt.listen;
   let total = 0;
+  // Spalte kg/m³ erst, wenn eine Liste ein Betonvolumen hat (gehalt.js)
+  const pg = projektGehalt(state.model.projekt);
+  const withG = pg.mit > 0;
   const rows = all.map((l, i) => {
     const mat = l.art === 'matten';
     const s = mat ? summarizeMatten(l) : summarize(l);
     total += s.totalKg;
     const cur = i === state.listIndex;
+    const g = withG ? listeGehalt(l, s.totalKg) : null;
+    const gCell = withG ? `<td class="num${gehaltHinweis(g) ? ' warn' : ''}"${g.m3 ? ` title="${esc(`${fixed(g.kg, 2)} kg / ${fixed(g.m3, 2)} m³ Beton`)}"` : ''}>${g.kgm3 !== null ? fixed(g.kgm3, 1) : ''}</td>` : '';
     return `<tr data-list="${i}" class="${cur ? 'list-cur' : ''}" tabindex="0" title="${cur ? 'Offene Liste' : 'Liste öffnen'}">`
       + `<td class="list-mark">${cur ? '●' : ''}</td><td>${esc(l.listeNr || `Liste ${i + 1}`)}${mat ? '<span class="list-art" title="Mattenliste">Matten</span>' : ''}</td><td>${esc(l.bauteil || '–')}</td>`
-      + `<td class="num">${mat ? l.matten.length : l.positionen.length}</td><td class="num">${fixed(s.totalKg, 1)}</td><td class="num">${esc(l.rev || '')}</td></tr>`;
+      + `<td class="num">${mat ? l.matten.length : l.positionen.length}</td><td class="num">${fixed(s.totalKg, 1)}</td>${gCell}<td class="num">${esc(l.rev || '')}</td></tr>`;
   });
-  $('listsTable').innerHTML = `<thead><tr><th></th><th>Liste</th><th>Bauteil</th><th class="num">Pos.</th><th class="num">kg</th><th class="num">rev.</th></tr></thead><tbody>${rows.join('')}</tbody>`
-    + (all.length > 1 ? `<tfoot><tr><td></td><td colspan="2">Projekt total</td><td class="num">${all.reduce((n, l) => n + l.positionen.length, 0)}</td><td class="num">${fixed(total, 1)}</td><td></td></tr></tfoot>` : '');
+  const nPos = all.reduce((n, l) => n + (l.art === 'matten' ? l.matten.length : l.positionen.length), 0);
+  const ohne = pg.ohne ? ` – ${pg.ohne} Liste${pg.ohne === 1 ? '' : 'n'} ohne eigenes Volumen mitgezählt` : '';
+  const gFoot = withG ? `<td class="num${gehaltHinweis(pg) ? ' warn' : ''}" title="${esc(`Projekt: ${fixed(pg.kg, 2)} kg Stahl aller Listen / ${fixed(pg.m3, 2)} m³ Beton${ohne}`)}">${fixed(pg.kgm3, 1)}</td>` : '';
+  $('listsTable').innerHTML = `<thead><tr><th></th><th>Liste</th><th>Bauteil</th><th class="num">Pos.</th><th class="num">kg</th>${withG ? '<th class="num" title="Bewehrungsgehalt: kg Stahl je m³ Beton">kg/m³</th>' : ''}<th class="num">rev.</th></tr></thead><tbody>${rows.join('')}</tbody>`
+    + (all.length > 1 ? `<tfoot><tr><td></td><td colspan="2">Projekt total</td><td class="num">${nPos}</td><td class="num">${fixed(total, 1)}</td>${gFoot}<td></td></tr></tfoot>` : '');
+  renderBetonOut();
   // mit mehreren Listen aufgeklappt, solange man die Karte nicht selbst zugeklappt hat
   if (all.length > 1 && !$('projectCard').dataset.userToggled) $('projectCard').open = true;
-  $('projectSummary').textContent = all.length > 1 ? `${all.length} Listen · ${fixed(total, 1)} kg` : '1 Liste';
+  $('projectSummary').textContent = all.length > 1 ? `${all.length} Listen · ${fixed(total, 1)} kg${withG ? ` · ${kgm3Text(pg.kgm3)}` : ''}` : '1 Liste';
   $('deleteListButton').disabled = all.length < 2;
   $('newListButton').disabled = all.length >= 50;
   $('newMatListButton').disabled = all.length >= 50;
@@ -1717,7 +1748,7 @@ function renderSummary() {
       + `<span>BG 1 <b>${fixed(bg[1], 2)} kg</b></span><span>BG 2 <b>${fixed(bg[2], 2)} kg</b></span><span>BG S <b>${fixed(bg.S, 2)} kg</b>${unsure > 0 ? ` <span class="muted">(davon freie Formen ${fixed(unsure, 2)} kg)</span>` : ''}</span></p>`
     : '';
   $('summary').innerHTML = `<div class="sum-grid">${table('Fix- und Lagerlängen', s.fix, s.totalFixM, s.totalFixKg)}${table('Bearbeitet', s.bearb, s.totalBearbM, s.totalBearbKg)}</div>`
-    + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span><span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`
+    + `<p class="sum-total"><span>Anzahl Positionen <b>${s.anzahl}</b></span><span>Gesamttotal <b>${fixed(s.totalKg, 2)} kg</b></span>${gehaltHtml(listeGehalt(liste(), s.totalKg))}<span class="muted">Stahlsorte ${esc(liste().sorte)}</span></p>`
     + bgLine;
 }
 
