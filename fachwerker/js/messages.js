@@ -26,7 +26,7 @@ export const MESSAGES = {
   // Kern (truss-core.js)
   noNodes: () => L('Noch keine Knoten – Knoten in der Tabelle oder in der Skizze setzen.', 'No nodes yet – add nodes in the table or in the sketch.'),
   noBars: () => L('Noch keine Stäbe – zwei Knoten mit einem Stab verbinden.', 'No bars yet – connect two nodes with a bar.'),
-  inputErrors: (p) => L(`${p.count} Eingabefehler – siehe Markierungen links.`, `${p.count} input ${p.count === 1 ? 'error' : 'errors'} – see the marks on the left.`),
+  inputErrors: (p) => L(`${p.count} Eingabefehler – die Felder sind rot markiert.`, `${p.count} input ${p.count === 1 ? 'error' : 'errors'} – the fields are marked red.`),
   noSupport: () => L('Kein Lager – das Fachwerk braucht ein Festlager und ein Loslager.', 'No support – the truss needs a pinned and a roller support.'),
   noLoads: () => L('Keine Last – alle Kräfte sind 0.', 'No load – all forces are 0.'),
   supportTooFew: (p) => L(`Die Lager halten das Fachwerk nicht: nur ${p.r === 1 ? 'eine Lagerkomponente' : `${p.r} Lagerkomponenten`}, nötig sind 3 (Festlager + Loslager).`, `The supports do not hold the truss: only ${p.r === 1 ? 'one support component' : `${p.r} support components`}, 3 are needed (pinned + roller).`),

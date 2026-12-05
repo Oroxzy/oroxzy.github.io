@@ -20,13 +20,18 @@
 <meta name="twitter:card" content="summary_large_image">
 <!-- als App installierbar und offline nutzbar (manifest.webmanifest, sw.js) -->
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#0f766e">
+<meta name="theme-color" content="#2563eb">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <script>
-  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel
+  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel – gemeinsamer Schlüssel aller
+  // Apps, sonst einmalig der alte eigene oder der einer anderen App (wie shared/ui-prefs.js readTheme)
   (function () {
     try {
-      var choice = localStorage.getItem('fachwerker-theme') || 'auto';
+      var themes = /^(auto|light|dark)$/;
+      var choice = localStorage.getItem('baustatik-web-theme');
+      var old = ['fachwerker-theme', 'staticulator-theme', 'beamsmith-theme', 'trigobro-theme'];
+      for (var k = 0; !themes.test(choice) && k < old.length; k++) choice = localStorage.getItem(old[k]);
+      if (!themes.test(choice)) choice = 'auto';
       var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     } catch (e) { /* ohne Speicher: hell */ }
@@ -37,11 +42,26 @@
       var mode = localStorage.getItem('baustatik-web-solution-mode');
       document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
     } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
-    // Sprache (js/i18n.js): gespeicherte Wahl, sonst die des Browsers
+    // Sprache (shared/i18n.js chooseLang, js/i18n.js): ?lang=, gespeichert (baustatik-web-lang, auch einmalig der alte
+    // Schlüssel von Fachwerker oder TrigoBro), sonst Browser; Englisch: Seite verborgen, bis die Texte stehen
     try {
-      var lang = localStorage.getItem('fachwerker-web-language');
-      if (lang !== 'de' && lang !== 'en') lang = /^de\b/i.test(navigator.language || '') ? 'de' : 'en';
-      document.documentElement.setAttribute('lang', lang);
+      var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1];
+      if (!lang) lang = localStorage.getItem('baustatik-web-lang');
+      if (lang !== 'de' && lang !== 'en') lang = localStorage.getItem('trigobro-web-language');
+      if (lang !== 'de' && lang !== 'en') lang = localStorage.getItem('fachwerker-web-language');
+      if (lang !== 'de' && lang !== 'en') {
+        lang = 'de';
+        var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+        for (var i = 0; i < list.length; i++) {
+          var code = String(list[i]).slice(0, 2).toLowerCase();
+          if (code === 'de' || code === 'en') { lang = code; break; }
+        }
+      }
+      if (lang === 'en') {
+        document.documentElement.lang = 'en';
+        document.documentElement.classList.add('i18n-wait');
+        setTimeout(function () { document.documentElement.classList.remove('i18n-wait'); }, 4000);
+      }
     } catch (e) { /* ohne Speicher: Deutsch */ }
     // Breitbild und Grenze zwischen Skizze und Ergebnissen (js/app.js initWide): vor dem ersten Zeichnen, kein Springen
     try {
@@ -55,109 +75,124 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202612051658">
-<link rel="stylesheet" href="css/figure.css?v=202612051658">
-<link rel="stylesheet" href="css/solution.css?v=202612051658">
-<link rel="stylesheet" href="css/fachwerker.css?v=202612051658">
+<link rel="stylesheet" href="shared/app.css?v=202612052226">
+<link rel="stylesheet" href="css/figure.css?v=202612052226">
+<link rel="stylesheet" href="css/solution.css?v=202612052226">
+<link rel="stylesheet" href="css/fachwerker.css?v=202612052226">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202612051658",
-    "./js/bb2d.js": "./js/bb2d.js?v=202612051658",
-    "./js/colors.js": "./js/colors.js?v=202612051658",
-    "./js/cremona.js": "./js/cremona.js?v=202612051658",
-    "./js/editor.js": "./js/editor.js?v=202612051658",
-    "./js/examples.js": "./js/examples.js?v=202612051658",
-    "./js/explain.js": "./js/explain.js?v=202612051658",
-    "./js/figure.js": "./js/figure.js?v=202612051658",
-    "./js/force-figure.js": "./js/force-figure.js?v=202612051658",
-    "./js/i18n.js": "./js/i18n.js?v=202612051658",
-    "./js/lever.js": "./js/lever.js?v=202612051658",
-    "./js/messages.js": "./js/messages.js?v=202612051658",
-    "./js/model.js": "./js/model.js?v=202612051658",
-    "./js/ritter.js": "./js/ritter.js?v=202612051658",
-    "./js/self-check.js": "./js/self-check.js?v=202612051658",
-    "./js/solution.js": "./js/solution.js?v=202612051658",
-    "./js/truss-core.js": "./js/truss-core.js?v=202612051658",
-    "./js/truss-plan.js": "./js/truss-plan.js?v=202612051658",
-    "./shared/dimension.js": "./shared/dimension.js?v=202612051658",
-    "./shared/export-image.js": "./shared/export-image.js?v=202612051658",
-    "./shared/flash.js": "./shared/flash.js?v=202612051658",
-    "./shared/format.js": "./shared/format.js?v=202612051658",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612051658",
-    "./shared/sources.js": "./shared/sources.js?v=202612051658",
-    "./shared/step-list.js": "./shared/step-list.js?v=202612051658",
-    "./shared/steps.js": "./shared/steps.js?v=202612051658",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051658"
+    "./js/app.js": "./js/app.js?v=202612052226",
+    "./js/bb2d.js": "./js/bb2d.js?v=202612052226",
+    "./js/colors.js": "./js/colors.js?v=202612052226",
+    "./js/cremona.js": "./js/cremona.js?v=202612052226",
+    "./js/editor.js": "./js/editor.js?v=202612052226",
+    "./js/examples.js": "./js/examples.js?v=202612052226",
+    "./js/explain.js": "./js/explain.js?v=202612052226",
+    "./js/figure.js": "./js/figure.js?v=202612052226",
+    "./js/force-figure.js": "./js/force-figure.js?v=202612052226",
+    "./js/i18n.js": "./js/i18n.js?v=202612052226",
+    "./js/lever.js": "./js/lever.js?v=202612052226",
+    "./js/messages.js": "./js/messages.js?v=202612052226",
+    "./js/model.js": "./js/model.js?v=202612052226",
+    "./js/ritter.js": "./js/ritter.js?v=202612052226",
+    "./js/self-check.js": "./js/self-check.js?v=202612052226",
+    "./js/shared-lang.js": "./js/shared-lang.js?v=202612052226",
+    "./js/solution.js": "./js/solution.js?v=202612052226",
+    "./js/truss-core.js": "./js/truss-core.js?v=202612052226",
+    "./js/truss-plan.js": "./js/truss-plan.js?v=202612052226",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612052226",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612052226",
+    "./shared/flash.js": "./shared/flash.js?v=202612052226",
+    "./shared/format.js": "./shared/format.js?v=202612052226",
+    "./shared/header.js": "./shared/header.js?v=202612052226",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612052226",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612052226",
+    "./shared/self-check.js": "./shared/self-check.js?v=202612052226",
+    "./shared/sources.js": "./shared/sources.js?v=202612052226",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612052226",
+    "./shared/steps.js": "./shared/steps.js?v=202612052226",
+    "./shared/sw-update.js": "./shared/sw-update.js?v=202612052226",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612052226"
   }
 }
 </script>
-<link rel="modulepreload" href="./js/bb2d.js?v=202612051658">
-<link rel="modulepreload" href="./js/colors.js?v=202612051658">
-<link rel="modulepreload" href="./js/cremona.js?v=202612051658">
-<link rel="modulepreload" href="./js/editor.js?v=202612051658">
-<link rel="modulepreload" href="./js/examples.js?v=202612051658">
-<link rel="modulepreload" href="./js/explain.js?v=202612051658">
-<link rel="modulepreload" href="./js/figure.js?v=202612051658">
-<link rel="modulepreload" href="./js/force-figure.js?v=202612051658">
-<link rel="modulepreload" href="./js/i18n.js?v=202612051658">
-<link rel="modulepreload" href="./js/lever.js?v=202612051658">
-<link rel="modulepreload" href="./js/messages.js?v=202612051658">
-<link rel="modulepreload" href="./js/model.js?v=202612051658">
-<link rel="modulepreload" href="./js/ritter.js?v=202612051658">
-<link rel="modulepreload" href="./js/self-check.js?v=202612051658">
-<link rel="modulepreload" href="./js/solution.js?v=202612051658">
-<link rel="modulepreload" href="./js/truss-core.js?v=202612051658">
-<link rel="modulepreload" href="./js/truss-plan.js?v=202612051658">
-<link rel="modulepreload" href="./shared/dimension.js?v=202612051658">
-<link rel="modulepreload" href="./shared/export-image.js?v=202612051658">
-<link rel="modulepreload" href="./shared/flash.js?v=202612051658">
-<link rel="modulepreload" href="./shared/format.js?v=202612051658">
-<link rel="modulepreload" href="./shared/i18n.js?v=202612051658">
-<link rel="modulepreload" href="./shared/sources.js?v=202612051658">
-<link rel="modulepreload" href="./shared/step-list.js?v=202612051658">
-<link rel="modulepreload" href="./shared/steps.js?v=202612051658">
-<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612051658">
+<link rel="modulepreload" href="./js/bb2d.js?v=202612052226">
+<link rel="modulepreload" href="./js/colors.js?v=202612052226">
+<link rel="modulepreload" href="./js/cremona.js?v=202612052226">
+<link rel="modulepreload" href="./js/editor.js?v=202612052226">
+<link rel="modulepreload" href="./js/examples.js?v=202612052226">
+<link rel="modulepreload" href="./js/explain.js?v=202612052226">
+<link rel="modulepreload" href="./js/figure.js?v=202612052226">
+<link rel="modulepreload" href="./js/force-figure.js?v=202612052226">
+<link rel="modulepreload" href="./js/i18n.js?v=202612052226">
+<link rel="modulepreload" href="./js/lever.js?v=202612052226">
+<link rel="modulepreload" href="./js/messages.js?v=202612052226">
+<link rel="modulepreload" href="./js/model.js?v=202612052226">
+<link rel="modulepreload" href="./js/ritter.js?v=202612052226">
+<link rel="modulepreload" href="./js/self-check.js?v=202612052226">
+<link rel="modulepreload" href="./js/shared-lang.js?v=202612052226">
+<link rel="modulepreload" href="./js/solution.js?v=202612052226">
+<link rel="modulepreload" href="./js/truss-core.js?v=202612052226">
+<link rel="modulepreload" href="./js/truss-plan.js?v=202612052226">
+<link rel="modulepreload" href="./shared/dimension.js?v=202612052226">
+<link rel="modulepreload" href="./shared/export-image.js?v=202612052226">
+<link rel="modulepreload" href="./shared/flash.js?v=202612052226">
+<link rel="modulepreload" href="./shared/format.js?v=202612052226">
+<link rel="modulepreload" href="./shared/header.js?v=202612052226">
+<link rel="modulepreload" href="./shared/i18n-en.js?v=202612052226">
+<link rel="modulepreload" href="./shared/i18n.js?v=202612052226">
+<link rel="modulepreload" href="./shared/self-check.js?v=202612052226">
+<link rel="modulepreload" href="./shared/sources.js?v=202612052226">
+<link rel="modulepreload" href="./shared/step-list.js?v=202612052226">
+<link rel="modulepreload" href="./shared/steps.js?v=202612052226">
+<link rel="modulepreload" href="./shared/sw-update.js?v=202612052226">
+<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612052226">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612051658"></script>
+<script type="module" src="js/app.js?v=202612052226"></script>
 </head>
 <body>
-<header class="topbar">
+<!-- Sprunglinks wie StatiCulator und BeamSmith (erste Elemente der Seite, nur mit Tab sichtbar, shared/app.css .skip-link) -->
+<a class="skip-link" href="#figure" data-skip="figure" data-l10n="skipFigure">Zur Skizze</a>
+<a class="skip-link" href="#solutionCard" data-skip="solutionCard" data-l10n="skipResult">Zum Ergebnis</a>
+<!-- Kopfzeile wie in allen Apps (shared/header.js, CSS „Kopfzeile“ in shared/app.css): am Handy „☰ Menü“ für die
+     Knöpfe mit .hdr-menu-item, mittlere Breite mit kurzen Beschriftungen, breit eine Zeile -->
+<header class="topbar" data-header>
   <div class="brand">
     <img class="logo" src="favicon.svg" alt="" width="45" height="36">
     <div>
-      <h1>Fach<span>werker</span></h1>
-      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools" data-l10n="homeLink" data-l10n-title="homeLinkTip">← Alle Tools</a> · </span><span data-l10n="subtitle">Fachwerke mit Lösungsweg</span><span class="fw-credit-sep"> · </span><span class="credit">© 2026 Jeremy Meile</span></p>
+      <h1 translate="no">Fach<span>werker</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools" data-l10n="homeLink" data-l10n-title="homeLinkTip">← Alle Tools</a> · </span><span data-l10n="subtitle">Fachwerke · Lager- und Stabkräfte, Krafteck und Ritterschnitt mit Lösungsweg</span><span class="credit-sep"> · </span><span class="credit" translate="no">© 2026 Jeremy Meile</span></p>
     </div>
   </div>
-  <nav class="actions">
+  <nav class="actions" aria-label="Datei und Ansicht" data-l10n-aria="navLabel">
+    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="recentPicker newButton shareButton saveMenu openButton printButton zoomControl langControl themeButton" title="Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema" data-l10n-title="menuTip"><span aria-hidden="true">☰</span> <span data-l10n="menu">Menü</span></button>
     <label class="example-picker"><span data-l10n="example">Beispiel</span><select id="exampleSelect"></select></label>
     <label class="example-picker recent-picker" id="recentPicker" hidden title="Zuletzt bearbeitete Fachwerke (im Browser gespeichert)" data-l10n-title="recentTip"><span data-l10n="recent">Zuletzt</span><select id="recentSelect"></select></label>
-    <button type="button" id="menuButton" class="fw-menu-button" aria-expanded="false" aria-controls="newButton shareButton saveMenu openButton printButton languageSelect themeButton" title="Neu, Link, Speichern, Öffnen, Drucken, Sprache, Farbschema" data-l10n-title="menuTip"><span aria-hidden="true">☰</span> <span data-l10n="menu">Menü</span></button>
-    <button type="button" id="newButton" class="fw-menu-item" data-l10n="new" title="Leeres Fachwerk beginnen" data-l10n-title="newTip">Neu</button>
+    <button type="button" id="newButton" class="hdr-menu-item" data-l10n="new" title="Neu: leeres Fachwerk beginnen – ↶ holt den bisherigen Stand zurück" data-l10n-title="newTip">Neu</button>
     <span class="history-buttons"><button type="button" id="undoButton" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" data-l10n-title="undoTip" data-l10n-aria="undo" disabled>↶</button><button type="button" id="redoButton" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" data-l10n-title="redoTip" data-l10n-aria="redo" disabled>↷</button></span>
-    <button type="button" id="shareButton" class="fw-menu-item" title="Link mit dem ganzen Fachwerk in die Zwischenablage kopieren" data-l10n-title="shareTip"><span class="fw-share-long" data-l10n="share">Link kopieren</span><span class="fw-share-short" data-l10n="shareShort">Link</span></button>
+    <button type="button" id="shareButton" class="hdr-menu-item" title="Link mit dem ganzen Fachwerk in die Zwischenablage kopieren" data-l10n-title="shareTip"><span class="hdr-long" data-l10n="share">Link kopieren</span><span class="hdr-short" data-l10n="shareShort">Link</span></button>
     <!-- Speichern: kleines Menü wie „Bild speichern“ (.bb2d oder .json), auch am Handy erreichbar -->
-    <details class="view-menu fw-save-menu fw-menu-item" id="saveMenu">
-      <summary id="saveButton" title="Fachwerk als Datei speichern: .bb2d (auch für die Desktop-App) oder .json (mit allen Angaben)" data-l10n-title="saveTip"><span data-l10n="save">Speichern</span></summary>
+    <details class="view-menu fw-save-menu hdr-menu-item" id="saveMenu">
+      <summary id="saveButton" title="Als Datei speichern (.bb2d, auch für die Desktop-App, oder .json mit allen Angaben)" data-l10n-title="saveTip"><span data-l10n="save">Speichern</span></summary>
       <div class="view-menu-panel">
         <button type="button" data-save="bb2d" data-l10n="saveBb2d">Fachwerk-Datei .bb2d – auch für die Desktop-App</button>
         <button type="button" data-save="json" data-l10n="saveJson">.json – mit allen Angaben (z. B. „zieht am Knoten“)</button>
       </div>
     </details>
-    <button type="button" id="openButton" class="fw-menu-item" data-l10n="open" title="Gespeichertes Fachwerk öffnen (.bb2d oder .json)" data-l10n-title="openTip">Öffnen</button>
+    <button type="button" id="openButton" class="hdr-menu-item" data-l10n="open" title="Gespeicherte Datei öffnen (.bb2d oder .json)" data-l10n-title="openTip">Öffnen</button>
     <input type="file" id="fileInput" accept=".bb2d,.json,application/json" hidden>
-    <button type="button" id="printButton" class="fw-menu-item"><span data-l10n="print">Drucken</span><span class="fw-print-pdf"> / PDF</span></button>
-    <!-- Breitbild (app.js initWide): nur ab 1400 px Breite sichtbar, immer mit Beschriftung (bis 1500 px ist dafür die
-         Beispielauswahl schmaler, css/fachwerker.css); Titel je nach Zustand setzt applyWide -->
+    <button type="button" id="printButton" class="hdr-menu-item" title="Drucken oder als PDF speichern" data-l10n-title="printTip"><span data-l10n="print">Drucken</span><span class="hdr-wide"> / PDF</span></button>
+    <!-- Breitbild (app.js initWide): nur ab 1400 px Breite sichtbar, immer mit Beschriftung wie in den anderen Apps;
+         Titel je nach Zustand setzt applyWide -->
     <button type="button" id="wideButton" class="fw-wide-button" aria-pressed="false" aria-label="Breitbild" data-l10n-aria="wide" title="Breitbild: Stabkräfte, Krafteck und Lösungsweg rechts neben der Skizze – Eingabe, Skizze und Ergebnisse nebeneinander (für breite Bildschirme)"><span class="fw-wide-icon" aria-hidden="true">▥</span><span class="fw-wide-label" data-l10n="wide">Breitbild</span></button>
-    <span id="zoomControl"></span>
-    <label class="lang-picker fw-menu-item" title="Sprache der Oberfläche und des Lösungswegs" data-l10n-title="languageTip"><span class="visually-hidden" data-l10n="language">Sprache</span><select id="languageSelect" aria-label="Sprache" data-l10n-aria="language">
-      <option value="" data-l10n="langSystem">System</option><option value="de">Deutsch</option><option value="en">English</option>
-    </select></label>
-    <button type="button" id="themeButton" class="theme-button fw-menu-item" title="Farbschema: automatisch, hell oder dunkel" data-l10n-title="themeTip" aria-label="Farbschema: Auto"><span aria-hidden="true">◐</span><span class="fw-theme-word"> Auto</span></button>
+    <span class="pref-group">
+      <span id="zoomControl"></span>
+      <span id="langControl" class="hdr-menu-item"></span>
+      <button type="button" id="themeButton" class="theme-button hdr-menu-item" title="Farbschema: automatisch, hell oder dunkel" data-l10n-title="themeTip"><span aria-hidden="true">◐</span><span class="theme-word"> Auto</span></button>
+    </span>
   </nav>
 </header>
 <!-- Handy und Tablet: Sprungleiste zu den Abschnitten (shared/ui-prefs.js initJumpBar, CSS .jump-bar) -->
@@ -211,7 +246,7 @@
         <h2 data-l10n="supports">Lager</h2>
         <button type="button" class="small" data-action="add-support" data-l10n="addSupport">+ Lager</button>
       </div>
-      <p class="help" data-l10n="supportsHelp">Festlager nimmt Kräfte in x und z auf, Loslager nur senkrecht zur Seite, an der es steht: unten/oben nur z, links/rechts (Wandlager) nur x. Üblich: ein Festlager und ein Loslager.</p>
+      <p class="help" data-l10n="supportsHelp">Festlager (Gelenklager) nimmt Kräfte in x und z auf, Loslager (Rollenlager) nur senkrecht zur Seite, an der es steht: unten/oben nur z, links/rechts (Wandlager) nur x. Üblich: ein Festlager und ein Loslager.</p>
       <table class="grid fw-grid" id="supportTable"></table>
       <ul class="issues" id="supportIssues" aria-live="polite"></ul>
     </section>
@@ -275,7 +310,7 @@
     <section class="card" id="figureCard">
       <div class="card-head"><h2 data-l10n="figureTitle">System und Stabkräfte</h2></div>
       <div class="fw-toolbar" id="toolBar" role="toolbar" aria-label="Werkzeuge" data-l10n-aria="toolsLabel">
-        <span class="fw-seg" role="radiogroup">
+        <span class="fw-seg" role="radiogroup" aria-label="Werkzeug" data-l10n-aria="toolGroupLabel">
           <button type="button" role="radio" data-tool="select" title="Auswählen und verschieben (1)" data-l10n-title="toolSelectTip"><span class="fw-ico" aria-hidden="true">↖</span><span data-l10n="toolSelect">Auswählen</span></button>
           <button type="button" role="radio" data-tool="node" title="Knoten setzen: Klick ins Raster (2)" data-l10n-title="toolNodeTip"><span class="fw-ico" aria-hidden="true">●</span><span data-l10n="toolNode">Knoten</span></button>
           <button type="button" role="radio" data-tool="bar" title="Stab: von Knoten zu Knoten ziehen oder nacheinander anklicken (3)" data-l10n-title="toolBarTip"><span class="fw-ico" aria-hidden="true">╱</span><span data-l10n="toolBar">Stab</span></button>
@@ -323,20 +358,22 @@
         <span id="selectionHint" class="selection-hint is-hidden" data-l10n="selectionHint">Entf löscht · Pfeiltasten verschieben · Esc hebt auf</span>
       </div>
       <div class="fw-tool-options" id="toolOptions" aria-live="polite"></div>
-      <details class="drag-help"><summary data-l10n="dragHelpSummary">Bedienung: zeichnen, wählen, Tasten</summary>
-        <p class="drag-hint" data-l10n="dragHelp">Werkzeuge oben wählen (Tasten 1–6). Knoten: Klick ins Raster setzt einen Knoten. Stab: von Knoten zu Knoten ziehen oder nacheinander anklicken; endet der Stab im Leeren, entsteht dort ein Knoten. Lager: Knoten anklicken (nochmals = Fest/Los, Alt+Klick = Seite drehen). Last: am Knoten in Wirkrichtung ziehen, danach den Betrag eintippen. Schnitt: 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Auswählen: Klick wählt, Strg+Klick oder Strg+Ziehen wählt mehrere, Knoten ziehen verschiebt. Einrasten am Raster und an Knoten; Alt zieht frei, Umschalttaste nur waagrecht oder senkrecht, Esc bricht ab. Entf löscht die Auswahl, Pfeiltasten verschieben um einen Rasterschritt (Umschalt: zehn). Mausrad zoomt, leere Fläche oder mittlere Maustaste ziehen verschiebt die Ansicht. Strg+Z macht rückgängig, Strg+Y wiederholt. Lösungsweg: Im Kopf der Karte „Lösungsweg“ das Verfahren wählen (Einsetzen, Cramer oder Ritter).</p>
-      </details>
-      <div id="figure" class="figure-box fw-figure-box" tabindex="0" role="group" aria-label="Skizze des Fachwerks. Pfeiltasten verschieben die Auswahl (auch aus den Tabellen), Entf löscht sie, Esc hebt sie auf, Tasten 1 bis 6 wählen das Werkzeug." data-l10n-aria="figureAria"></div>
+      <div id="figure" class="figure-box fw-figure-box" tabindex="0" role="group" aria-label="Skizze des Fachwerks. Pfeiltasten verschieben die Auswahl (auch aus den Eingabetabellen), Entf löscht sie, Esc hebt sie auf, Tasten 1 bis 6 wählen das Werkzeug." data-l10n-aria="figureAria"></div>
+      <p id="figureNote" class="fw-fig-note" hidden></p>
       <!-- Meldungen unter der Skizze: wechselnde Länge verschiebt die Skizze beim Zeichnen nicht -->
       <div class="fw-figure-notes">
         <div id="summary" aria-live="polite"></div>
         <div id="messages" aria-live="polite"></div>
       </div>
+      <!-- Bedienung unter der Skizze (FW2-22): weniger Fläche zwischen Werkzeugen und Skizze -->
+      <details class="drag-help"><summary data-l10n="dragHelpSummary">Bedienung: zeichnen, wählen, Tasten</summary>
+        <div class="drag-hint fw-help" id="dragHelpBody"></div>
+      </details>
     </section>
     </div>
 
     <!-- Breitbild: Griff zwischen Skizze und Ergebnissen (app.js initSplit); ziehen, Pfeiltasten, Doppelklick oder Pos1 = zurück -->
-    <div class="wide-split" id="wideSplit" role="separator" aria-orientation="vertical" aria-controls="sketchCol" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" tabindex="0" aria-label="Grenze zwischen Skizze und Ergebnissen verschieben" data-l10n-aria="wideSplit" title="Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Doppelklick oder Pos1: zurücksetzen" data-l10n-title="wideSplitTip"><span class="wide-split-grip" aria-hidden="true"><svg viewBox="0 0 10 24" width="10" height="24"><g fill="currentColor"><circle cx="2.6" cy="3.5" r="1.7"/><circle cx="7.4" cy="3.5" r="1.7"/><circle cx="2.6" cy="12" r="1.7"/><circle cx="7.4" cy="12" r="1.7"/><circle cx="2.6" cy="20.5" r="1.7"/><circle cx="7.4" cy="20.5" r="1.7"/></g></svg></span></div>
+    <div class="wide-split" id="wideSplit" role="separator" aria-orientation="vertical" aria-controls="sketchCol" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" tabindex="0" aria-label="Grenze zwischen Skizze und Ergebnissen verschieben" data-l10n-aria="wideSplit" title="Grenze verschieben – Pfeiltasten; Pos1 oder Doppelklick: zurücksetzen" data-l10n-title="wideSplitTip"><span class="wide-split-grip" aria-hidden="true"><svg viewBox="0 0 10 24" width="10" height="24"><g fill="currentColor"><circle cx="2.6" cy="3.5" r="1.7"/><circle cx="7.4" cy="3.5" r="1.7"/><circle cx="2.6" cy="12" r="1.7"/><circle cx="7.4" cy="12" r="1.7"/><circle cx="2.6" cy="20.5" r="1.7"/><circle cx="7.4" cy="20.5" r="1.7"/></g></svg></span></div>
 
     <div class="fw-result-col" id="resultCol">
     <section class="card" id="forcesCard">
@@ -351,7 +388,7 @@
     <section class="card" id="polygonCard">
       <div class="card-head"><h2 data-l10n="polygonTitle">Krafteck und Cremonaplan</h2>
         <div class="card-tools fw-polygon-tools">
-          <div class="d-seg" id="polygonMode" role="radiogroup">
+          <div class="d-seg" id="polygonMode" role="radiogroup" aria-label="Krafteck oder Cremonaplan" data-l10n-aria="polygonModeLabel">
             <button type="button" role="radio" data-mode="node" data-l10n="polygonModeNode">Krafteck je Knoten</button><button type="button" role="radio" data-mode="cremona" data-l10n="polygonModeCremona">Cremonaplan</button>
           </div>
         </div>
@@ -360,7 +397,7 @@
         <label id="polygonNodeLabel"><span data-l10n="polygonNode">Knoten</span> <select id="polygonNode"></select></label>
         <label class="check" title="Werte wie aus der Zeichnung abgelesen: ganze kN mit ≙" data-l10n-title="readOffTip"><input type="checkbox" id="polygonReadOff"> <span data-l10n="readOff">abgelesen (ganze kN)</span></label>
         <label><span data-l10n="polygonSense">Umlaufsinn</span> <select id="polygonSense">
-          <option value="cw" data-l10n="senseCw">im Uhrzeigersinn ↻</option><option value="ccw" data-l10n="senseCcw">im Gegenuhrzeigersinn ↺</option>
+          <option value="cw" data-l10n="senseCw">im Uhrzeigersinn ↻</option><option value="ccw" data-l10n="senseCcw">gegen den Uhrzeigersinn ↺</option>
         </select></label>
       </div>
       <div id="polygonBody" class="figure-box fw-polygon"></div>
@@ -405,15 +442,14 @@
 
 <footer class="footer">
   <p class="footer-credit">© 2026 Jeremy Meile · Fachwerker</p>
-  <p data-l10n="footerText">Ebene Fachwerke aus Pendelstäben mit Einzelkräften an den Knoten: Gleichgewicht ΣH = 0, ΣV = 0 und ΣM = 0, Knotenverfahren, Ritterschnitt, Krafteck und Cremonaplan. Zug positiv, Druck negativ. Ohne Gewähr – Ergebnisse bitte selbst prüfen.</p>
-  <p><a href="tests.html" data-l10n="footerTests">Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
+  <p data-l10n="footerText">Ebene Fachwerke aus Pendelstäben mit Einzelkräften an den Knoten: Gleichgewicht ΣH = 0, ΣV = 0 und ΣM = 0, Knotenverfahren, Ritterschnitt, Krafteck und Cremonaplan. Zug positiv, Druck negativ. Lernhilfe ohne Gewähr.</p>
+  <p><a href="tests.html" data-l10n="footerTests" data-l10n-title="footerTestsTip" title="Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet">Selbsttest</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
 </footer>
 <div id="toast" class="toast" role="status" hidden></div>
-<!-- Nur auf der Website (lokal stört es beim Entwickeln): Offline-Speicher (sw.js) und
-     Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies) -->
+<!-- Nur auf der Website: Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies); den Offline-Speicher
+     (sw.js) meldet js/app.js über shared/sw-update.js an, ebenfalls nur auf der Website -->
 <script>
   if (location.hostname === 'oroxzy.github.io') {
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
     const beacon = document.createElement('script');
     beacon.type = 'module';
     beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';

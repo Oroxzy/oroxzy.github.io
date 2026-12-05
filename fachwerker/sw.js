@@ -1,44 +1,57 @@
 // Offline-Speicher (Service Worker) für Fachwerker Web: Beim ersten Besuch werden alle Dateien der App
-// gespeichert, danach funktioniert sie auch ohne Internet.
+// gespeichert, danach funktioniert sie auch ohne Internet (ausser der Besucherstatistik).
 // Die Seite selbst kommt zuerst aus dem Netz (damit Updates sofort da sind), sonst aus dem Speicher;
 // alle anderen Dateien tragen eine Versionsnummer (?v=…) und kommen direkt aus dem Speicher.
-// Liste und Version setzt tools/stamp-web-version.mjs bei jedem Veröffentlichen (Registrierung nur auf der Website).
+// Liste und Version setzt tools/stamp-web-version.mjs bei jedem Veröffentlichen. Angemeldet wird er nur auf der
+// Website (js/app.js über shared/sw-update.js).
+//
+// Neue Version (wie StatiCulator Web sw.js): Der neue Service Worker übernimmt sofort, auch offene alte Tabs. Den
+// Speicher der vorigen Version behält er, bis keine alte Seite mehr offen ist – sonst bekäme ein alter Tab unter alter
+// Adresse Dateien der neuen Version (z. B. ein Modul, das erst später nachgeladen wird). Die Seite fragt nach der
+// Version (shared/sw-update.js) und zeigt bei einer anderen den Toast „Neue Version da“ mit „Neu laden“.
+// Offline gibt es die App nur unter ihrer eigenen Adresse; andere Seiten (Selbsttest, unbekannte Pfade) bekommen
+// eine kurze Offline-Seite statt der App (FW2-23).
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612051658';
+const VERSION = '202612052226';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612051658",
-  "./css/fachwerker.css?v=202612051658",
-  "./css/figure.css?v=202612051658",
-  "./css/solution.css?v=202612051658",
-  "./js/app.js?v=202612051658",
-  "./js/bb2d.js?v=202612051658",
-  "./js/colors.js?v=202612051658",
-  "./js/cremona.js?v=202612051658",
-  "./js/editor.js?v=202612051658",
-  "./js/examples.js?v=202612051658",
-  "./js/explain.js?v=202612051658",
-  "./js/figure.js?v=202612051658",
-  "./js/force-figure.js?v=202612051658",
-  "./js/i18n.js?v=202612051658",
-  "./js/lever.js?v=202612051658",
-  "./js/messages.js?v=202612051658",
-  "./js/model.js?v=202612051658",
-  "./js/ritter.js?v=202612051658",
-  "./js/self-check.js?v=202612051658",
-  "./js/solution.js?v=202612051658",
-  "./js/truss-core.js?v=202612051658",
-  "./js/truss-plan.js?v=202612051658",
-  "./shared/dimension.js?v=202612051658",
-  "./shared/export-image.js?v=202612051658",
-  "./shared/flash.js?v=202612051658",
-  "./shared/format.js?v=202612051658",
-  "./shared/i18n.js?v=202612051658",
-  "./shared/sources.js?v=202612051658",
-  "./shared/step-list.js?v=202612051658",
-  "./shared/steps.js?v=202612051658",
-  "./shared/ui-prefs.js?v=202612051658",
+  "./shared/app.css?v=202612052226",
+  "./css/fachwerker.css?v=202612052226",
+  "./css/figure.css?v=202612052226",
+  "./css/solution.css?v=202612052226",
+  "./js/app.js?v=202612052226",
+  "./js/bb2d.js?v=202612052226",
+  "./js/colors.js?v=202612052226",
+  "./js/cremona.js?v=202612052226",
+  "./js/editor.js?v=202612052226",
+  "./js/examples.js?v=202612052226",
+  "./js/explain.js?v=202612052226",
+  "./js/figure.js?v=202612052226",
+  "./js/force-figure.js?v=202612052226",
+  "./js/i18n.js?v=202612052226",
+  "./js/lever.js?v=202612052226",
+  "./js/messages.js?v=202612052226",
+  "./js/model.js?v=202612052226",
+  "./js/ritter.js?v=202612052226",
+  "./js/self-check.js?v=202612052226",
+  "./js/shared-lang.js?v=202612052226",
+  "./js/solution.js?v=202612052226",
+  "./js/truss-core.js?v=202612052226",
+  "./js/truss-plan.js?v=202612052226",
+  "./shared/dimension.js?v=202612052226",
+  "./shared/export-image.js?v=202612052226",
+  "./shared/flash.js?v=202612052226",
+  "./shared/format.js?v=202612052226",
+  "./shared/header.js?v=202612052226",
+  "./shared/i18n-en.js?v=202612052226",
+  "./shared/i18n.js?v=202612052226",
+  "./shared/self-check.js?v=202612052226",
+  "./shared/sources.js?v=202612052226",
+  "./shared/step-list.js?v=202612052226",
+  "./shared/steps.js?v=202612052226",
+  "./shared/sw-update.js?v=202612052226",
+  "./shared/ui-prefs.js?v=202612052226",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -61,18 +74,58 @@ const FILES = [
 ];
 // precache:end
 
-const CACHE = `fachwerker-${VERSION}`;
+const PREFIX = 'fachwerker-';
+const CACHE = `${PREFIX}${VERSION}`;
+// Adresse der App (Ordner des Service Workers), z. B. /fachwerker/
+const SCOPE = new URL(self.registration.scope).pathname;
+
+// Speicher älterer Versionen, älteste zuerst (Name endet auf JJJJMMTThhmm)
+const olderCaches = (keys) => keys.filter((key) => key.startsWith(PREFIX) && key !== CACHE).sort();
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(FILES)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
-  // alte Versionen löschen
+  // die vorige Version bleibt für offene alte Tabs, noch ältere gehen weg
   event.waitUntil(caches.keys()
-    .then((keys) => Promise.all(keys.filter((key) => key.startsWith('fachwerker-') && key !== CACHE).map((key) => caches.delete(key))))
+    .then((keys) => Promise.all(olderCaches(keys).slice(0, -1).map((key) => caches.delete(key))))
     .then(() => self.clients.claim()));
 });
+
+// Die Seite fragt nach der Version (shared/sw-update.js). Ist sie selbst schon auf dieser Version und die einzige
+// offene Seite der App, braucht niemand mehr den alten Speicher.
+self.addEventListener('message', (event) => {
+  const data = event.data || {};
+  if (data.type !== 'version') return;
+  if (event.source) event.source.postMessage({ type: 'version', version: VERSION });
+  if (data.version !== VERSION) return;
+  event.waitUntil(self.clients.matchAll({ type: 'window' }).then((list) => (list.length > 1 ? null
+    : caches.keys().then((keys) => Promise.all(olderCaches(keys).map((key) => caches.delete(key)))))));
+});
+
+// zuerst im Speicher dieser Version, dann in einem älteren (alte Tabs mit ihren alten Adressen)
+const fromCache = (request, options) => caches.open(CACHE)
+  .then((cache) => cache.match(request, options))
+  .then((hit) => hit || caches.match(request, options));
+
+// kurze Seite, wenn offline etwas anderes als die App aufgerufen wird; in beiden Sprachen (die Wahl liegt im
+// Speicher der Seite, den der Service Worker nicht lesen kann). Aufbau wie in StatiCulator Web.
+function offlinePage(url) {
+  const tests = url.pathname.endsWith('/tests.html');
+  const de = tests ? 'Der Selbsttest braucht eine Internetverbindung – seine Dateien sind nicht im Offline-Speicher.' : 'Diese Seite ist ohne Internetverbindung nicht verfügbar.';
+  const en = tests ? 'The self-test needs an internet connection – its files are not stored for offline use.' : 'This page is not available without an internet connection.';
+  const html = `<!doctype html><html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Offline – Fachwerker</title><style>
+body { margin: 0; padding: 32px 16px; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f3f5f8; color: #1f2933; }
+main { max-width: 560px; margin: 0 auto; background: #fff; border: 1px solid #dde3ea; border-radius: 12px; padding: 18px 22px; }
+h1 { margin: 0 0 8px; font-size: 19px; } p { margin: 6px 0; } .en { color: #526071; }
+a { color: #2563eb; font-weight: 600; } a:focus-visible { outline: 2px solid #2563eb; outline-offset: 2px; border-radius: 4px; }
+@media (prefers-color-scheme: dark) { body { background: #0f141b; color: #e5e9ef; } main { background: #171d26; border-color: #2a3442; } .en { color: #9aa7b6; } a { color: #7aa7ff; } }
+</style></head><body><main><h1>Offline</h1><p>${de}</p><p class="en" lang="en">${en}</p>
+<p><a href="${SCOPE}">← Fachwerker</a> – offline verfügbar · <span lang="en">available offline</span></p></main></body></html>`;
+  return new Response(html, { status: 503, headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } });
+}
 
 self.addEventListener('fetch', (event) => {
   const request = event.request;
@@ -81,8 +134,8 @@ self.addEventListener('fetch', (event) => {
   // fremde Adressen (Statistik) gehen direkt ins Netz
   if (url.origin !== self.location.origin) return;
   if (request.mode === 'navigate') {
-    // Seite: zuerst aus dem Netz, offline die gespeicherte
-    const isApp = url.pathname.endsWith('/') || url.pathname.endsWith('/index.html');
+    // Seite: zuerst aus dem Netz, offline die gespeicherte – nur die App selbst, nicht jede Adresse darunter
+    const isApp = url.pathname === SCOPE || url.pathname === `${SCOPE}index.html`;
     event.respondWith(fetch(request)
       .then((response) => {
         if (isApp && response.ok) {
@@ -91,11 +144,12 @@ self.addEventListener('fetch', (event) => {
         }
         return response;
       })
-      .catch(() => caches.match('./', { ignoreSearch: true })));
+      .catch(() => (isApp ? fromCache('./', { ignoreSearch: true }) : Promise.resolve(null))
+        .then((hit) => hit || offlinePage(url))));
     return;
   }
   // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)
-  event.respondWith(caches.match(request).then((hit) => hit || fetch(request).then((response) => {
+  event.respondWith(fromCache(request).then((hit) => hit || fetch(request).then((response) => {
     if (response.ok && response.type === 'basic') {
       const copy = response.clone();
       caches.open(CACHE).then((cache) => cache.put(request, copy));

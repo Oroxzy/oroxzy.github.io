@@ -379,16 +379,16 @@ function figureGroup() {
   checks.push({ ok: /A<tspan dy="[\d.]+" font-size="[\d.]+">z<\/tspan>/.test(fa.svg) && /D<tspan dy="[\d.]+" font-size="[\d.]+">1<\/tspan>/.test(fa.svg), text: 'Namen mit tiefgestelltem Index (A_z, D₁)' });
   const nodePrime = forcePolygon(trapez, r, 5);
   checks.push({ ok: /D′<tspan dy="[\d.]+" font-size="[\d.]+">1<\/tspan>/.test(drawForcePolygon(nodePrime).svg), text: 'D1\' als D′₁ (Strich direkt am Buchstaben)' });
-  checks.push({ ok: faText.includes('D1 = −25.61 kN') && faText.includes('U1 = 16.00 kN') && plainText(drawForcePolygon(nodeA, { decimals: 1 }).svg).includes('D1 = −25.6 kN'), text: 'Beschriftung mit Namen und Stabkraft mit Vorzeichen (Druck −), Dezimalen wählbar' });
+  checks.push({ ok: faText.includes('D1 = −25.61 kN') && faText.includes('U1 = +16.00 kN') && plainText(drawForcePolygon(nodeA, { decimals: 1 }).svg).includes('D1 = −25.6 kN'), text: 'Beschriftung mit Namen und Stabkraft mit Vorzeichen wie in der Skizze (Zug +, Druck −, FW2-12), Dezimalen wählbar' });
   const read = plainText(drawForcePolygon(nodeA, { readOff: true }).svg);
-  checks.push({ ok: read.includes('D1 ≙ −26 kN') && read.includes('U1 ≙ 16 kN'), text: 'abgelesen: ganze kN mit ≙ (D1 ≙ −26 kN)' });
+  checks.push({ ok: read.includes('D1 ≙ −26 kN') && read.includes('U1 ≙ +16 kN'), text: 'abgelesen: ganze kN mit ≙ (D1 ≙ −26 kN)' });
   // Farben nach Stab wie im Kurs: Stab in seiner Farbe (gleich wie Lageplan, dunkel eigene Palette), Lasten orange
   const barStyle = (i) => `color="${barColor(i)}" style="--ff-c:${barColor(i)};--ff-cd:${barColorDark(i)}"`;
   const byBar = drawForcePolygon(nodeA, { colorBy: 'bar', withNode: true }).svg;
   checks.push({ ok: byBar.includes(`${barStyle(0)} data-ref="A:0"`) && byBar.includes(`${barStyle(1)} data-ref="A:1"`) && byBar.includes('.ff-fig:not(.print) .ff-bar{color:var(--ff-cd)}'), text: 'colorBy bar: Stäbe in barColor(Index), im Dunkeln barColorDark(Index)' });
-  checks.push({ ok: byBar.includes(`class="ff-plan" color="${BAR_MODE_LOAD}" data-ref="R:0"`) && plainText(byBar).includes('D1 = −25.61 kN (Druck)') && plainText(byBar).includes('U1 = 16.00 kN (Zug)'), text: 'colorBy bar: Lagerkraft orange (BAR_MODE_LOAD), Zug/Druck im Text' });
+  checks.push({ ok: byBar.includes(`class="ff-plan" color="${BAR_MODE_LOAD}" data-ref="R:0"`) && plainText(byBar).includes('D1 = −25.61 kN (Druck)') && plainText(byBar).includes('U1 = +16.00 kN (Zug)'), text: 'colorBy bar: Lagerkraft orange (BAR_MODE_LOAD), Zug/Druck im Text' });
   const planBar = drawCremona(plan, { colorBy: 'bar' }).svg;
-  checks.push({ ok: trapez.bars.every((b, i) => planBar.includes(`${barStyle(i)} data-ref="A:${b.id}"`)) && plainText(planBar).includes('D1 = −25.61 kN') && plainText(planBar).includes('U2 = 28.00 kN'), text: 'colorBy bar: Cremonaplan und Lageplan in denselben Stabfarben, Werte mit Vorzeichen' });
+  checks.push({ ok: trapez.bars.every((b, i) => planBar.includes(`${barStyle(i)} data-ref="A:${b.id}"`)) && plainText(planBar).includes('D1 = −25.61 kN') && plainText(planBar).includes('U2 = +28.00 kN'), text: 'colorBy bar: Cremonaplan und Lageplan in denselben Stabfarben, Werte mit Vorzeichen' });
   const mech = forcePolygon(trapez, { ...r, mechanism: { nodes: [0], modes: [] }, warnings: [{ code: 'mechanismUnloaded' }] }, 1);
   checks.push({ ok: mech.ok && mech.closed, text: 'gelöst mit Mechanismus-Warnung: Krafteck geht normal' });
   const fixed = drawForcePolygon(nodeA, { scale: 5 });

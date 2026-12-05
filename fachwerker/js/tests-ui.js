@@ -8,12 +8,14 @@ import {
   isZeroShown, exampleMenu, barGroup, sortedBars, ritterHtml, miniArrow, slopeText, countsText, plural, cutReady, cutNumber,
   htmlBarName, normalizeMethod, solutionOptions, restoreView, methodName, systemKey, bb2dSavedText, choosePeekCorner, PEEK_MAX_W, PEEK_MAX_H,
   geometryKey, solutionDelay, SOLUTION_DELAY, rangeCode,
+  editKey, EDIT_SCOPE, nudgeText, recentWith, RECENT_MAX, EXPORT_WIDTH, savedText, helpHtml, headErrorText, radioTarget, RADIO_GROUPS, named as namedTitle, FIELD_UNITS,
   WIDE_KEY, SPLIT_KEY, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, splitAt, stepSplit, splitColumns, stickyTop,
 } from './app.js';
 import {
   snapPoint, snapToGrid, addNode, addBar, toggleSupport, addLoadAt, deleteRefs, nodesOfRefs, moveNodes, overlappingNode, refsInRect,
-  barsCrossingSegment, loadAngleFromDrag, zoomViewBox, zoomAround, lockedViewBox, parseViewBox, fallbackFigure, displayAngle, axisLock,
+  barsCrossingSegment, loadAngleFromDrag, zoomViewBox, zoomAround, zoomAnchor, angleText, lockedViewBox, parseViewBox, fallbackFigure, displayAngle, axisLock,
 } from './editor.js';
+import { drawFigure, triangleSize } from './figure.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText } from './self-check.js';
 import { EXAMPLES } from './examples.js';
 import { barColor, barColorDark, barColorIndex, barColorRules } from './colors.js';
@@ -21,10 +23,13 @@ import { emptyModel, clone, modelKey, inputIssues, sanitizeModel, LIMITS } from 
 import { messageText } from './messages.js';
 import { solveTruss } from './truss-core.js';
 import { toBb2d } from './bb2d.js';
-import { setLanguage, lang } from './i18n.js';
+import { setLanguage, lang, LANGUAGE_KEY } from './i18n.js';
 import { ritterCut } from './ritter.js';
-import { lang as sharedLang, t as sharedT, tr as sharedTr } from '../shared/i18n.js';
-import { step } from '../shared/steps.js';
+import { planSolution } from './truss-plan.js';
+import { renderSolution, supportChips, APPROX_NOTE } from './solution.js';
+import { lang as sharedLang, t as sharedT, tr as sharedTr, pickLang, LANG_KEY } from '../shared/i18n.js';
+import { step, roundingNoteHtml, pivotSwitch } from '../shared/steps.js';
+import { parseNumber, numberIssue, grouped } from '../shared/format.js';
 
 const near = (a, b, tol = 1e-9) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
 const example = (id) => clone(EXAMPLES.find((e) => e.id === id).model);
@@ -59,6 +64,8 @@ function textGroup() {
   checks.push({ ok: !leftovers.length, text: `UI_TEXTS: keine deutschen Reste im Englischen${leftovers.length ? ` – ${leftovers.map(([k, w]) => `${k}: ${w.join(', ')}`).join('; ')}` : ''}` });
   // Platzhalter in index.html: jeder Schlüssel steht in der Tabelle (nur im Browser prüfbar, hier über die Liste)
   checks.push({ ok: UI_TEXTS.figureTitle[0] === 'System und Stabkräfte' && UI_TEXTS.figureTitle[1] === 'System and bar forces', text: 'Kartentitel „System und Stabkräfte“ zweisprachig' });
+  // Phase B: Sprunglinks wie StatiCulator (dieselben Wörter wie dort in js/i18n-en.js)
+  checks.push({ ok: UI_TEXTS.skipFigure.join('|') === 'Zur Skizze|Skip to sketch' && UI_TEXTS.skipResult.join('|') === 'Zum Ergebnis|Skip to result', text: 'Sprunglinks „Zur Skizze“ und „Zum Ergebnis“ wie StatiCulator (DE/EN)' });
   // FW-19: Skizze per Tab erreichbar, ihr Name erklärt die Tasten
   checks.push({ ok: /Pfeiltasten/.test(UI_TEXTS.figureAria[0]) && /Arrow keys/.test(UI_TEXTS.figureAria[1]) && /1 bis 6/.test(UI_TEXTS.figureAria[0]), text: 'Skizze: zugänglicher Name mit Pfeiltasten, Entf, Esc und Werkzeugtasten (DE/EN)' });
   // FW-12: Speichern als Menü mit beiden Formaten statt versteckter Umschalt+Klick-Variante
@@ -346,10 +353,10 @@ function selfCheckGroup() {
   const result = solveTruss(model);
   const targets = selfCheckTargets(model, result);
   const supportKeys = targets.filter((t) => t.group === 'support').map((t) => t.label).join(',');
-  checks.push({ ok: targets.length === 3 + 11 && supportKeys === 'A<sub>x</sub> =,A<sub>z</sub> =,B<sub>z</sub> =', text: 'Felder: A_x, A_z, B_z und 11 Stabkräfte' });
+  checks.push({ ok: targets.length === 3 + 11 && supportKeys === 'A<sub>x</sub>,A<sub>z</sub>,B<sub>z</sub>', text: 'Felder: A_x, A_z, B_z und 11 Stabkräfte' });
   const order = sortedBars(model).map((e) => e.bar.id);
   const ordered = selfCheckTargets(model, result, { barOrder: order }).filter((t) => t.group === 'bar');
-  checks.push({ ok: ordered.map((t) => t.key).join(',') === order.map((id) => `N${id}`).join(',') && ordered[0].label === 'O<sub>1</sub> =' && ordered.some((t) => t.label === 'O′<sub>1</sub> ='), text: 'Felder mit Stabnamen („O₁ =“, Strich am Buchstaben) in der Reihenfolge der Tabelle (O, U, D, V)' });
+  checks.push({ ok: ordered.map((t) => t.key).join(',') === order.map((id) => `N${id}`).join(',') && ordered[0].label === 'O<sub>1</sub>' && ordered.some((t) => t.label === 'O′<sub>1</sub>'), text: 'Felder mit Stabnamen („O₁ =“, Strich am Buchstaben) in der Reihenfolge der Tabelle (O, U, D, V)' });
   const values = {};
   for (const t of targets) values[t.key] = String(Math.round(t.value * 100) / 100);
   values.N0 = '25.61'; // Druck als Zug eingetragen
@@ -360,6 +367,11 @@ function selfCheckGroup() {
   const unchecked = evaluateEntries(targets, values, { decimals: 2, checked: false, shown: true });
   checks.push({ ok: unchecked.filled === 0 && unchecked.verdicts.R0z.solution === '20.00 kN', text: 'vor dem Prüfen keine Bewertung; „Lösung zeigen“ liefert den Wert' });
   checks.push({ ok: selfCheckTargets(model, solveTruss(emptyModel())).length === 0, text: 'ohne Lösung keine Felder' });
+  // Phase B: Bewertung aus shared/self-check.js – Einheit im Feld erlaubt, fremde Einheit ungültig mit Grund (FW2-7)
+  const unit = { ...values, N0: `${values.N2} kN`, N2: `${values.N2} kN`, N3: '12 m' };
+  const withUnit = evaluateEntries(targets, unit, { decimals: 2, checked: true });
+  checks.push({ ok: withUnit.verdicts.N2.state === 'good' && withUnit.verdicts.N3.state === 'bad' && withUnit.verdicts.N3.invalid && /Einheit passt nicht: erwartet kN/.test(withUnit.verdicts.N3.text) && withUnit.invalid === 2, text: `Einheit im Feld: „… kN“ gilt, „12 m“ ist ungültig – ${withUnit.verdicts.N3.text}` });
+  checks.push({ ok: summaryText(12, 11, 2) === '11 von 12 Werten stimmen. 2 Eingaben sind ungültig – bitte korrigieren.' && summaryText(3, 3, 1) === '3 von 3 Werten stimmen. 1 Eingabe ist ungültig – bitte korrigieren.', text: 'Zusammenfassung: ungültige Eingaben gezählt, Lob nur ohne sie' });
   return { title: 'Oberfläche: Eigene Lösung prüfen', checks };
 }
 
@@ -377,6 +389,14 @@ function resultGroup() {
   const dash = (html) => (html.match(/<td class="num fw-none"[^>]*>–<\/td>/g) || []).length;
   checks.push({ ok: !/fw-[ct]"[^>]*>–/.test(hidden + hiddenRows) && dash(hidden) === 2 * 11 + 3 && dash(hiddenRows) === 11 + 3, text: `ohne Lösung: „–“ gedämpft in Spalten-, Zeilen- und Lagertabelle (${dash(hidden)} bzw. ${dash(hiddenRows)} Platzhalter)` });
   checks.push({ ok: html.includes('20.00 <span class="fw-dir">↑</span>'), text: 'Lagerkraft als Betrag mit Pfeil (kein doppeltes Vorzeichen)' });
+  // FW2-20: grosse Kräfte mit Tausendertrennung (schmales Leerzeichen, echtes Minus) wie in BeamSmith
+  const big = { ...result, N: result.N.map((N) => N * 1000) };
+  const bigColumns = forcesHtml(model, big, { decimals: 2 });
+  const bigRows = forcesHtml(model, big, { decimals: 2, layout: 'rows' });
+  const most = big.N.reduce((m, N) => (Math.abs(N) > Math.abs(m) ? N : m), 0);
+  const bigText = grouped(Math.abs(most), 2);
+  checks.push({ ok: bigText.includes('\u202f') && bigColumns.includes(`>${bigText}</td>`) && bigRows.includes(`>${grouped(most, 2)}</td>`) && !/\d{4}\.\d\d/.test(bigColumns + bigRows),
+    text: `Stabkräfte ab 1 000 mit Tausendertrennung: „${bigText}“, in der Zeilenform „${grouped(most, 2)}“` });
   checks.push({ ok: isZeroShown(0.004, 2) && !isZeroShown(0.006, 2) && isZeroShown(0, 0), text: 'auf 0 gerundete Werte heissen Nullstab' });
   // Nullstab im Beispiel „Fachwerk mit Last nach oben“ oder Turm suchen
   const withZero = EXAMPLES.map((e) => [e, solveTruss(clone(e.model))]).find(([, r]) => r.ok && r.N.some((n) => n === 0));
@@ -527,12 +547,22 @@ function wideGroup() {
 // Fachwerker übersetzt selbst (L(), localizeSteps, localizeSharedControls). Sonst würden Titel doppelt übersetzt.
 function sharedGroup() {
   const checks = [];
+  // Prüfrunde 2, Phase B: Fachwerker steuert shared/i18n.js über js/shared-lang.js (useLang mit shared/i18n-en.js)
   setLanguage('en', { store: false });
-  const english = { lang: sharedLang(), t: sharedT('Nachweis'), tr: sharedTr`Schriftgrösse ${120} %, zurück auf 100 %`, step: step(2, 'Equilibrium at node A', 'hint') };
+  const english = { lang: sharedLang(), t: sharedT('Rechnung auf- oder zuklappen'), tr: sharedTr`Schriftgrösse ${120} %, zurück auf 100 %`, step: step(2, 'Equilibrium at node A', 'hint') };
   setLanguage('de', { store: false });
-  checks.push({ ok: english.lang === 'de', text: 'Gemeinsame Module: Sprache von shared/i18n.js bleibt Deutsch, auch wenn Fachwerker Englisch zeigt' });
-  checks.push({ ok: english.t === 'Nachweis' && english.tr === 'Schriftgrösse 120 %, zurück auf 100 %', text: 'Gemeinsame Module: t() und tr geben den Text unverändert zurück (übersetzt wird in app.js)' });
+  const german = { lang: sharedLang(), t: sharedT('Rechnung auf- oder zuklappen'), tr: sharedTr`Schriftgrösse ${120} %, zurück auf 100 %` };
+  checks.push({ ok: english.lang === 'en' && german.lang === 'de', text: 'Gemeinsame Module: Sprache von shared/i18n.js folgt Fachwerker (en, dann wieder de)' });
+  checks.push({ ok: english.t === 'Expand or collapse the calculation' && english.tr === 'Font size 120 %, reset to 100 %', text: `Gemeinsame Module: t() und tr übersetzen auf Englisch mit shared/i18n-en.js – ${english.t} / ${english.tr}` });
+  checks.push({ ok: german.t === 'Rechnung auf- oder zuklappen' && german.tr === 'Schriftgrösse 120 %, zurück auf 100 %', text: 'Gemeinsame Module: auf Deutsch geben t() und tr den Text unverändert zurück' });
   checks.push({ ok: english.step.includes('Equilibrium at node A') && english.step.includes('<span class="sol-hint">hint</span>'), text: 'Gemeinsame Module: step() lässt die Titel von Fachwerker, wie sie sind' });
+  // gemeinsamer Schlüssel aller Apps; der alte fachwerker-web-language gilt einmal, solange der gemeinsame fehlt
+  const stored = { 'fachwerker-web-language': 'en' };
+  const legacy = pickLang({ get: (key) => stored[key] || null, browser: 'de' });
+  const both = pickLang({ get: (key) => ({ ...stored, [LANG_KEY]: 'de' })[key] || null, browser: 'en' });
+  const asked = pickLang({ asked: 'en', get: () => 'de', browser: 'de' });
+  checks.push({ ok: LANGUAGE_KEY === 'baustatik-web-lang' && LANG_KEY === LANGUAGE_KEY, text: 'Sprache: gespeichert unter baustatik-web-lang wie in allen Apps' });
+  checks.push({ ok: legacy.code === 'en' && legacy.from === 'legacy' && both.code === 'de' && both.from === 'stored' && asked.code === 'en' && asked.from === 'url', text: 'Sprache: ?lang= vor dem Speicher, alter Schlüssel fachwerker-web-language nur ohne gemeinsamen' });
   return { title: 'Oberfläche: gemeinsame Module', checks };
 }
 
@@ -598,8 +628,111 @@ function limitGroup() {
   return { title: 'Oberfläche: Grenzen der Eingabe', checks };
 }
 
+// Prüfrunde 2 (05.12.2026): Tastenkürzel nur in der Skizze, zwei Tabs, Texte
+function roundTwoGroup() {
+  const checks = [];
+  // FW2-1: Entf und Pfeile nur mit Fokus in der Skizze oder in einer Eingabezeile; Rücktaste nie
+  const inSketch = { scope: true, field: '', selection: 2 };
+  checks.push({ ok: editKey('Delete', inSketch) === 'delete' && editKey('ArrowUp', inSketch) === 'nudge' && editKey('ArrowLeft', inSketch) === 'nudge', text: 'FW2-1: Fokus in der Skizze – Entf löscht, Pfeile verschieben' });
+  checks.push({ ok: editKey('Backspace', inSketch) === null, text: 'FW2-1: Rücktaste löscht nie' });
+  checks.push({ ok: editKey('Delete', { scope: false, selection: 2 }) === null && editKey('ArrowDown', { scope: false, selection: 2 }) === null, text: 'FW2-1: Fokus ausserhalb (z. B. nach Klick in die Stabkräfte, beim Lesen des Lösungswegs) – Tasten ändern nichts' });
+  checks.push({ ok: editKey('Delete', { scope: true, selection: 0 }) === null && editKey('ArrowUp', { ...inSketch, busy: true }) === null && editKey('ArrowUp', { ...inSketch, field: 'own' }) === null && editKey('Delete', { ...inSketch, field: 'other' }) === null, text: 'FW2-1: ohne Auswahl, beim Zeichnen und in Auswahllisten nichts' });
+  checks.push({ ok: EDIT_SCOPE === '#figure, .inputs tr[data-ref]', text: 'FW2-1: Bereich der Tasten: Skizze und Zeilen der Eingabetabellen' });
+  checks.push({ ok: nudgeText(['2', '4'], 0, -0.5) === 'Knoten 2, 4 um 0.50 m nach unten verschoben – ↶ holt sie zurück.' && nudgeText(['B'], 0.1, 0) === 'Knoten B um 0.10 m nach rechts verschoben – ↶ holt ihn zurück.', text: 'FW2-1: Meldung, wenn die Skizze beim Verschieben nicht zu sehen ist' });
+  // FW2-2: je anderem Tab nur der jüngste Stand unter „Zuletzt“, dasselbe Fachwerk nur einmal
+  const e = (key, tab) => ({ key, tab, model: {}, at: 0 });
+  const list = recentWith([e('a'), e('b', 't1'), e('c')], e('d', 't1'));
+  checks.push({ ok: list.map((x) => x.key).join() === 'd,a,c', text: 'FW2-2: neuer Stand eines anderen Tabs ersetzt dessen älteren unter „Zuletzt“' });
+  const same = recentWith([e('a'), e('b')], e('b'));
+  const many = recentWith(Array.from({ length: RECENT_MAX }, (_, i) => e(String(i))), e('x'));
+  checks.push({ ok: same.map((x) => x.key).join() === 'b,a' && many.length === RECENT_MAX && many[0].key === 'x', text: 'FW2-2: dasselbe Fachwerk nur einmal, höchstens ' + RECENT_MAX + ' Einträge' });
+  // FW2-3: Pfeile an kurzen Stäben kleiner, unter rund 35 px keine
+  const t60 = triangleSize(60);
+  const t200 = triangleSize(200);
+  checks.push({ ok: !!t60 && 2 * t60.half <= 0.15 * 60 + 1e-9 && 2 * t60.half >= 6 && t60.at < t200.at && t200.half === 5.5 && triangleSize(30) === null, text: `FW2-3: Zug/Druck-Pfeile höchstens 15 % der Stablänge (60 px: ${(2 * t60.half).toFixed(1)} px), lange Stäbe wie bisher, unter 35 px keine` });
+  // FW2-3: Hinweis „siehe Tabelle“ unter der Skizze (HTML), nicht im Bild; gezoomt kommen die Werte zurück
+  const tz = example('trapez');
+  const named = { labels: { nodes: true, bars: true } };
+  const phone = drawFigure(tz, solveTruss(tz), { width: 322, ...named });
+  const zoomed = drawFigure(tz, solveTruss(tz), { width: 322, ...named, zoom: 2.744, pan: [-150, -60] });
+  checks.push({ ok: /siehe Tabelle/.test(phone.frame.note) && !phone.svg.includes('siehe Tabelle') && !zoomed.frame.note && /= [+−]\d/.test(zoomed.svg.replace(/<[^>]+>/g, '')), text: 'FW2-3: Hinweis „siehe Tabelle“ als Zeile unter der Skizze; am Handy hineingezoomt wieder Stabkräfte an den Stäben' });
+  checks.push({ ok: zoomed.svg.includes('fw-panel-bg') && !phone.svg.includes('fw-panel-bg'), text: 'FW2-16: gezoomt Achsenkreuz und Legende mit Grund, ungezoomt ohne' });
+  // FW2-3: Zoom-Knöpfe um die Mitte des sichtbaren Fachwerks
+  const vis = { x0: 0, y0: 0, x1: 320, y1: 300 };
+  const a1 = zoomAnchor(vis, { x0: 20, y0: 100, x1: 240, y1: 160 });
+  const a2 = zoomAnchor({ x0: 0, y0: 0, x1: 320, y1: 120 }, { x0: 20, y0: 100, x1: 240, y1: 160 });
+  const a3 = zoomAnchor(vis, null);
+  checks.push({ ok: a1[0] === 130 && a1[1] === 130 && a2[1] === 110 && a3[0] === 160 && a3[1] === 150, text: 'FW2-3: Zoom-Knöpfe um die Mitte des Fachwerks im sichtbaren Ausschnitt, ohne Knoten um die Mitte des Ausschnitts' });
+  // FW2-9: Last ziehen – Richtung wie in der Tabelle
+  checks.push({ ok: angleText(285) === '↘ α = 75°' && angleText(270) === '↓' && angleText(135) === '↖ α = 45°' && angleText(0) === '→' && angleText(200) === '↙ α = 20°', text: 'FW2-9: beim Ziehen einer Last „↘ α = 75°“ wie in der Tabelle (statt „α = -75°“)' });
+  // Wortlaute wie in den anderen Apps (verteilung.md §2, X-3, X-11, X-16, X-18, X-21, X-23, X-9)
+  const de = (key) => UI_TEXTS[key][0];
+  checks.push({ ok: de('subtitle') === 'Fachwerke · Lager- und Stabkräfte, Krafteck und Ritterschnitt mit Lösungsweg' && de('newTip') === 'Neu: leeres Fachwerk beginnen – ↶ holt den bisherigen Stand zurück', text: 'X-23/X-3: Untertitel und Tooltip „Neu“ nach dem gemeinsamen Muster' });
+  checks.push({ ok: de('wideOn') === 'Breitbild: Eingabe, Skizze und Ergebnisse nebeneinander.' && de('wideOff') === 'Breitbild aus: alles wieder untereinander.' && de('wideTipOff') === 'Breitbild aus: alles wieder untereinander' && de('wideSplitTip') === 'Grenze verschieben – Pfeiltasten; Pos1 oder Doppelklick: zurücksetzen', text: 'X-16: Breitbild-Meldungen und Griff wie in den anderen Apps' });
+  checks.push({ ok: savedText('Trapez.json') === 'Als „Trapez.json“ gespeichert.' && de('shareTip') === 'Link mit dem ganzen Fachwerk in die Zwischenablage kopieren' && de('openTip').startsWith('Gespeicherte Datei öffnen'), text: 'X-11: „Als „Name.json“ gespeichert.“, Tooltips nach dem gemeinsamen Muster' });
+  checks.push({ ok: de('footerTests') === 'Selbsttest' && de('footerText').includes('Lernhilfe ohne Gewähr') && UI_TEXTS.footerText[1].includes('no warranty'), text: 'X-23: Fusszeile „Lernhilfe ohne Gewähr“, Link „Selbsttest“' });
+  checks.push({ ok: de('supportsHelp').includes('Festlager (Gelenklager)') && de('supportsHelp').includes('Loslager (Rollenlager)'), text: 'X-9: Lagerarten beim ersten Vorkommen mit beiden Namen' });
+  const help = helpHtml();
+  checks.push({ ok: (help.match(/<h4>/g) || []).length === 3 && help.includes('<h4>Maus</h4>') && help.includes('<h4>Tastatur</h4>') && help.includes('<h4>Handy</h4>') && help.includes('<li>Strg+Z / Strg+Y: rückgängig / wiederholen</li>') && help.includes('<li>Esc: Auswahl aufheben</li>') && help.includes('<li>Pfeiltasten: Auswahl verschieben, mit Umschalttaste in grossen Schritten</li>'), text: 'X-21: Bedienhinweise als Liste Maus · Tastatur · Handy mit den gemeinsamen Zeilen' });
+  checks.push({ ok: EXPORT_WIDTH === 860, text: 'FW2-6: „Bild speichern“ immer in der festen Breite aller Apps (shared/export-image.js, 860 px; am Handy mit Stabkräften)' });
+
+  // X-4, X-22: Kopf und Gleichgewichts-Schreibweise des Lösungswegs
+  const trapez = EXAMPLES.find((x) => x.id === 'trapez');
+  const tr = solveTruss(trapez.model);
+  const html = renderSolution(trapez.model, tr, planSolution(trapez.model, tr, {}), { decimals: 2 });
+  const approx = html.indexOf('sol-round-note');
+  const chips = html.indexOf('sol-summary fw-sol-chips');
+  checks.push({ ok: approx >= 0 && approx < chips && chips < html.indexOf('fw-sol-method') && html.startsWith(roundingNoteHtml()) && html.includes(APPROX_NOTE) && APPROX_NOTE === '≈: Mit den gezeigten, gerundeten Zahlen geht die Rechnung nicht genau auf.', text: 'X-4: Hinweis zu „≈“ oben im Lösungsweg (dasselbe HTML wie roundingNoteHtml in shared/steps.js), darunter die Lagerkarten und das Verfahren' });
+  const mismatch = EXAMPLES.filter((ex) => {
+    const r = solveTruss(ex.model);
+    if (!r.ok) return false;
+    const h = renderSolution(ex.model, r, planSolution(ex.model, r, {}), { decimals: 2 });
+    return h.includes('\\approx') !== h.includes('sol-round-note');
+  }).map((ex) => ex.id);
+  checks.push({ ok: !mismatch.length, text: `X-4: Hinweis zu „≈“ genau dann, wenn im Lösungsweg ein „≈“ steht${mismatch.length ? ` – falsch: ${mismatch.join(', ')}` : ''}` });
+  checks.push({ ok: html.includes('<span class="chip-name">A</span><span>Festlager (Gelenklager) · Knoten 1</span><strong><span class="fw-chip-val">A<sub>x</sub> = 0.00&nbsp;kN</span> · <span class="fw-chip-val">A<sub>z</sub> = 20.00&nbsp;kN&nbsp;↑</span></strong>') && html.includes('Loslager (Rollenlager)') && supportChips(trapez.model, { ...tr, ok: false }) === '', text: 'X-22: grüne Lagerkarten mit Lagerart, Knoten und Kräften (0.00 kN ohne Pfeil); ohne Ergebnis keine' });
+  checks.push({ ok: html.includes(pivotSwitch(['A', 'B'], 'A')) && html.includes('<div class="pivot-switch" role="group" aria-label="Drehpunkt wählen">Drehpunkt:<button type="button" data-pivot="A" class="on" aria-pressed="true">Lager A</button>'), text: 'X-4: Drehpunkt-Knöpfe im Schritt ΣM = 0 (DP: A) wie in allen Apps (shared/steps.js pivotSwitch)' });
+  const htmlB = renderSolution(trapez.model, tr, planSolution(trapez.model, tr, { pivot: 'B' }), { decimals: 2, pivot: 'B' });
+  checks.push({ ok: htmlB.includes('ΣM = 0 (DP: B)') && htmlB.includes('data-pivot="B" class="on" aria-pressed="true"'), text: 'X-4: Drehpunkt B gewählt – Schritt ΣM = 0 (DP: B), Knopf „Lager B“ gedrückt' });
+  checks.push({ ok: html.includes('↻</span> im Uhrzeigersinn positiv · <span class="rot" data-rot="ccw">↺</span> gegen den Uhrzeigersinn negativ') && !html.includes('dagegen negativ'), text: 'X-4: Drehsinn „↻ im Uhrzeigersinn positiv · ↺ gegen den Uhrzeigersinn negativ“' });
+  checks.push({ ok: /\\Sigma M_\{\(B\)\} = [^<]*\d+\.\d+\\,\\text\{kN\} \\cdot \d+\.\d+\\,\\text\{m\}[^<]*\d\\,\\text\{kNm\}/.test(html), text: 'X-4: Kontrolle ΣM mit Einheiten in den Gliedern und im Ergebnis' });
+  checks.push({ ok: html.includes('\\underline{\\underline{A_{x} = 0.00\\,\\text{kN}}}'), text: 'X-4: Ergebnis 0 mit Einheit „A_x = 0.00 kN“' });
+
+  // X-5: Eingabefehler als ganzer Satz im Ergebniskopf
+  const one = [{ card: 'node', ref: 'P:3', field: 'x', level: 'error', name: '3', message: 'Knoten ohne gültige Koordinaten' }];
+  const kept = [{ card: 'load', ref: 'L:1', field: 'F', level: 'error', name: 'F1', message: 'Wert zu gross (höchstens 10⁹ kN)', kept: true }];
+  checks.push({ ok: headErrorText(one) === 'Knoten 3: Knoten ohne gültige Koordinaten – das Feld ist rot markiert.'
+    && headErrorText(kept) === 'Last F1: Wert zu gross (höchstens 10⁹ kN) – das Feld ist rot markiert. Gerechnet wird mit dem bisherigen Wert.'
+    && headErrorText([...one, ...kept]) === 'Knoten 3: Knoten ohne gültige Koordinaten – dazu ein weiterer Eingabefehler, alle rot markiert.' && headErrorText([...one, ...one, ...kept]).includes('– dazu 2 weitere Eingabefehler, alle rot markiert.')
+    && headErrorText([{ ...one[0], level: 'warn' }]) === '', text: 'X-5: Eingabefehler im Ergebniskopf als ganzer Satz (ein Fehler, nicht übernommener Wert, mehrere; Hinweise nicht)' });
+  const broken = clone(trapez.model);
+  broken.nodes[2].x = NaN;
+  const entries = issueEntries(broken, { roman: false }).filter((e) => e.level === 'error');
+  checks.push({ ok: entries.length === 1 && entries[0].name && entries[0].message && headErrorText(entries).endsWith('– das Feld ist rot markiert.'), text: 'X-5: ein ungültiges x gibt einen Fehler (keine Folgefehler „Länge 0“ an den Stäben), mit Name und Meldung für den Kasten' });
+  // FW2-17: Pfeiltasten in den Umschaltern (Werkzeug, Tabellen, Krafteck/Cremona, Verfahren) wie in einer Radiogruppe
+  const all = [true, true, true, true];
+  checks.push({ ok: radioTarget('ArrowRight', 0, all) === 1 && radioTarget('ArrowDown', 3, all) === 0 && radioTarget('ArrowLeft', 0, all) === 3 && radioTarget('ArrowUp', 2, all) === 1
+    && radioTarget('Home', 2, all) === 0 && radioTarget('End', 0, all) === 3, text: 'FW2-17: Pfeile wählen die nächste Wahl (am Ende wieder vorn), Pos1/Ende die erste/letzte' });
+  checks.push({ ok: radioTarget('ArrowRight', 0, [true, false, true]) === 2 && radioTarget('Home', 2, [false, true, true]) === 1 && radioTarget('ArrowRight', 0, [false, false]) === -1
+    && radioTarget('Enter', 0, all) === -1 && radioTarget('a', 0, all) === -1, text: 'FW2-17: gesperrte Wahl wird übersprungen, andere Tasten bleiben beim Browser' });
+  checks.push({ ok: RADIO_GROUPS.length === 4 && RADIO_GROUPS.includes('#polygonMode') && RADIO_GROUPS.includes('#methodSwitch'), text: 'FW2-17: vier Umschalter-Gruppen mit Pfeiltasten' });
+  // FW2-20: lange Namen im Feld abgeschnitten, ganz im Tooltip
+  checks.push({ ok: namedTitle('Obergurt links aussen', 'Name des Stabs') === 'Obergurt links aussen – Name des Stabs' && namedTitle('', 'Name des Stabs') === 'Name des Stabs', text: 'FW2-20: Tooltip des Namensfelds zeigt den ganzen Namen vor dem Hinweis' });
+  // FW2-14: Prüffeld – jede Stabgruppe (O, U, D, V …) beginnt eine neue Zeile
+  const scModel = example('trapez');
+  const scBars = selfCheckTargets(scModel, solveTruss(scModel)).filter((t) => t.group === 'bar');
+  checks.push({ ok: scBars.length > 0 && scBars.every((t) => /^[A-Z0-9]$/.test(t.sub)) && new Set(scBars.map((t) => t.sub)).size > 1, text: 'FW2-14: Felder der Stabkräfte tragen ihre Gruppe (erster Buchstabe des Namens)' });
+  // Phase B: Zahlenleser mit Einheit (shared/format.js parseNumber(text, unit), FW2-7)
+  const read = (text, field) => parseNumber(text, FIELD_UNITS[field]);
+  checks.push({ ok: read('6.5 m', 'x') === 6.5 && read('650 cm', 'z') === 6.5 && read('12.5 kN', 'F') === 12.5 && read('–3', 'F') === -3 && Number.isNaN(read('12 kN', 'x')) && Number.isNaN(read('2 m', 'F')),
+    text: 'FW2-7: Felder lesen „6.5 m“, „650 cm“, „12.5 kN“ und „–3“; fremde Einheit ist ungültig' });
+  checks.push({ ok: parseAlpha('30°') === 30 && parseAlpha('30') === 30 && Math.abs(parseAlpha('3:2') - 33.690067525979785) < 1e-9 && Number.isNaN(parseAlpha('30 kN')), text: 'FW2-7: α mit „°“, als Zahl oder als Steigung 3:2; „30 kN“ ist ungültig' });
+  checks.push({ ok: numberIssue('12 kN', FIELD_UNITS.x) === 'Einheit passt nicht: erwartet m' && numberIssue('abc', FIELD_UNITS.F) === 'keine gültige Zahl', text: 'FW2-7: Grund zur ungültigen Eingabe (Einheit bzw. keine Zahl)' });
+  return { title: 'Oberfläche: Prüfrunde 2', checks };
+}
+
 export function testGroups() {
   setLanguage('de', { store: false });
-  return [largeGroup(), limitGroup(), textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), sharedGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup()];
+  return [largeGroup(), limitGroup(), textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), sharedGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup(), roundTwoGroup()];
 }
 

@@ -37,7 +37,7 @@ export const COLORS = {
   cut: '#7c3aed', // Ritterschnitt
   mechanism: '#d0312d', // beweglicher Teil (labil), Eingabefehler
   redundant: '#b45309', // überzählige Stäbe (statisch unbestimmt)
-  preview: FORCE_COLORS.accent, // Petrol: Gummiband beim Zeichnen, Masse der Auswahl (Blau bleibt für Zug)
+  preview: FORCE_COLORS.accent, // Akzent Blau: Gummiband beim Zeichnen, Masse der Auswahl
   paper: '#ffffff', // Hintergrund von Knoten, Symbolen und Wertschildern
 };
 
@@ -58,6 +58,15 @@ const DEG = Math.PI / 180;
 const r1 = (v) => Math.round(v * 10) / 10;
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+
+// Zug/Druck-Dreieck für einen Stab von lenPx Bildpunkten: { half, wing, at } oder null (zu kurz für Pfeile)
+export function triangleSize(lenPx) {
+  if (!fin(lenPx)) return null;
+  const half = Math.min(TRI_HALF, Math.max(3, 0.075 * lenPx));
+  const k = half / TRI_HALF;
+  const at = NODE_R + half + (TRI_AT - NODE_R - TRI_HALF) * k;
+  return lenPx >= 2 * (at + half) + 6 ? { half, wing: TRI_WING * k, at } : null;
+}
 
 // ---------------------------------------------------------------- Werte
 
@@ -706,7 +715,7 @@ function denseFigure(model, nodes, v) {
     const b = nodes.get(bar.b);
     if (a && b && a !== b) lengths.push(Math.hypot(b.x - a.x, b.z - a.z));
   }
-  if (lengths.length < 2) return false;
+  if (lengths.length < 2) return { dense: false, meanPx: Infinity };
   const mean = lengths.reduce((s, l) => s + l, 0) / lengths.length;
   let s;
   if (v.lock && fin(v.lock.scale)) {
@@ -720,10 +729,10 @@ function denseFigure(model, nodes, v) {
     s = Infinity;
     if (spanX > 1e-9) s = Math.max(1e-6, v.width - 120) / spanX;
     if (spanZ > 1e-9) s = Math.min(s, maxH / spanZ);
-    if (!Number.isFinite(s)) return false;
+    if (!Number.isFinite(s)) return { dense: false, meanPx: Infinity };
     s *= v.zoom;
   }
-  return mean * s < DENSE_PX;
+  return { dense: mean * s < DENSE_PX, meanPx: mean * s };
 }
 
 function computeBase(nodesList, plans, v) {
@@ -844,7 +853,10 @@ export function drawFigure(model, result, view = {}) {
   for (const n of model.nodes || []) if (fin(n.x) && fin(n.z) && !nodes.has(n.id)) nodes.set(n.id, n);
   const nodesList = [...nodes.values()];
   const solved = !!(result && result.ok && Array.isArray(result.N) && result.N.length === model.bars.length);
-  v.dense = denseFigure(model, nodes, v);
+  const density = denseFigure(model, nodes, v);
+  v.dense = density.dense;
+  // schmal, aber hineingezoomt (FW2-3): Sind die Stäbe am Bildschirm lang genug, kommen die Werte zurück
+  v.short = v.dense || (v.k.compact && !(v.zoom > 1.01 && density.meanPx >= 2 * DENSE_PX));
   const plans = planDecorations(model, nodes, solved, result, v);
   // (fast) leer: höchstens ein Stab. Dann Ursprung und Meterzahlen zeigen, damit man weiss, wo man zeichnet
   const nearlyEmpty = model.bars.length < 2;
@@ -922,6 +934,8 @@ export function drawFigure(model, result, view = {}) {
   // ---------- Koordinatenkreuz (beim fast leeren Blatt als Ursprung im Modell) und Legende
   const origin = S(0, 0);
   const showOrigin = nearlyEmpty && !v.print && origin[0] >= 30 && origin[0] < W - 50 && origin[1] > 50 && origin[1] < H - 30;
+  // gezoomt: Achsenkreuz und Legende über der Zeichnung (sonst lägen Stäbe und Schilder darauf)
+  const panelParts = v.lock ? [] : shapes;
   if (showOrigin) {
     const [ox0, oy0] = origin;
     shapes.push(`<g class="fw-axes fw-origin">${arrowSvg(ox0, oy0, ox0 + 30, oy0, COLORS.muted, 1.4, 7)}${textSvg(ox0 + 34, oy0 + 4, 'x', '', { anchor: 'start', color: COLORS.muted })}`
@@ -929,7 +943,9 @@ export function drawFigure(model, result, view = {}) {
       + `<circle cx="${r1(ox0)}" cy="${r1(oy0)}" r="2.6" fill="${COLORS.muted}"/></g>`);
     placer.rect(ox0 - 4, oy0 - 36, ox0 + 44, oy0 + 6, 3);
   } else {
-    shapes.push(`<g class="fw-axes">${arrowSvg(18, 34, 50, 34, COLORS.muted, 1.4, 7)}${textSvg(56, 38, 'x', '', { anchor: 'start', color: COLORS.muted })}`
+    // gezoomt oder verschoben liegt die Zeichnung unter Achsenkreuz und Legende: mit Grund und feinem Rand (FW2-16)
+    const panel = v.lock ? `<rect class="fw-panel-bg" x="6" y="2" width="68" height="42" rx="6" fill="#ffffff" fill-opacity="0.9" stroke="#dde3ea"/>` : '';
+    panelParts.push(`<g class="fw-axes">${panel}${arrowSvg(18, 34, 50, 34, COLORS.muted, 1.4, 7)}${textSvg(56, 38, 'x', '', { anchor: 'start', color: COLORS.muted })}`
       + `${arrowSvg(18, 34, 18, 6, COLORS.muted, 1.4, 7)}${textSvg(26, 14, 'z', '', { anchor: 'start', color: COLORS.muted })}</g>`);
     placer.rect(8, 0, 70, 44, 8);
   }
@@ -974,8 +990,10 @@ export function drawFigure(model, result, view = {}) {
     let lg = legend(v.k.compact);
     if (lg.x >= W - 8 && !v.k.compact) lg = legend(true);
     if (lg.x < W - 4) {
-      const bg = `<rect class="fw-legend-bg" x="${lg.left}" y="16" width="${r1(lg.x - lg.left)}" height="20" rx="4" fill="#ffffff" fill-opacity="0.92"/>`;
-      shapes.push(`<g class="fw-fig-legend">${bg}${lg.parts.join('')}</g>`);
+      const bg = v.lock
+        ? `<rect class="fw-legend-bg fw-panel-bg" x="${lg.left - 4}" y="12" width="${r1(lg.x - lg.left + 4)}" height="28" rx="6" fill="#ffffff" fill-opacity="0.9" stroke="#dde3ea"/>`
+        : `<rect class="fw-legend-bg" x="${lg.left}" y="16" width="${r1(lg.x - lg.left)}" height="20" rx="4" fill="#ffffff" fill-opacity="0.92"/>`;
+      panelParts.push(`<g class="fw-fig-legend">${bg}${lg.parts.join('')}</g>`);
       placer.rect(lg.left, 14, lg.x, 38, 8);
     }
   }
@@ -1060,16 +1078,19 @@ export function drawFigure(model, result, view = {}) {
     const nrm = [-u[1], u[0]];
     // Zug/Druck-Pfeile wie im Kurs-Lageplan: offene Dreiecke nahe jedem Knoten, Zug vom Knoten weg zur Stabmitte,
     // Druck zum Knoten hin
-    if (v.showArrows && (state === 'tension' || state === 'compression') && lenPx >= 2 * (TRI_AT + 8) + 6) {
+    // Kurze Stäbe am Bildschirm (Handy, FW2-3): Pfeile höchstens 15 % der Stablänge (mindestens 6 px) und näher am
+    // Knoten, damit Linie und Farbe sichtbar bleiben; unter rund 35 px keine Pfeile (Farbe und Tabelle genügen)
+    const tri = triangleSize(lenPx);
+    if (v.showArrows && (state === 'tension' || state === 'compression') && tri) {
       for (const [p, dir] of [[a, u], [b, [-u[0], -u[1]]]]) {
-        const c = [p[0] + dir[0] * TRI_AT, p[1] + dir[1] * TRI_AT];
+        const c = [p[0] + dir[0] * tri.at, p[1] + dir[1] * tri.at];
         const s = state === 'tension' ? 1 : -1;
-        const apex = [c[0] + dir[0] * s * TRI_HALF, c[1] + dir[1] * s * TRI_HALF];
-        const base = [c[0] - dir[0] * s * TRI_HALF, c[1] - dir[1] * s * TRI_HALF];
-        const wing = [-dir[1] * TRI_WING, dir[0] * TRI_WING];
+        const apex = [c[0] + dir[0] * s * tri.half, c[1] + dir[1] * s * tri.half];
+        const base = [c[0] - dir[0] * s * tri.half, c[1] - dir[1] * s * tri.half];
+        const wing = [-dir[1] * tri.wing, dir[0] * tri.wing];
         extra.push(`<path class="fw-tri" d="M${r1(apex[0])},${r1(apex[1])} L${r1(base[0] + wing[0])},${r1(base[1] + wing[1])} L${r1(base[0] - wing[0])},${r1(base[1] - wing[1])} Z"`
-          + ` fill="#ffffff" stroke="${color}" stroke-width="1.7" stroke-linejoin="round"/>`);
-        placer.circle(c[0], c[1], 6.5, 3);
+          + ` fill="#ffffff" stroke="${color}" stroke-width="${tri.half < TRI_HALF ? 1.4 : 1.7}" stroke-linejoin="round"/>`);
+        placer.circle(c[0], c[1], tri.half + 1, 3);
       }
     }
     // Nullstab wie im Kurs und in der Desktop-App: zwei Querstriche „//“ über der Stabmitte
@@ -1425,26 +1446,34 @@ export function drawFigure(model, result, view = {}) {
       const { bar, lengthM, N } = info;
       const name = v.labels.bars ? barLabel(model, bar.id) : '';
       const force = !namesOnly && solved && v.showForces ? forceText(N, dec) : '';
-      const len = !namesOnly && v.showLengths ? `${lengthText(lengthM, dec)} m` : '';
-      const parts = [force, len].filter(Boolean);
-      if (!name && !parts.length) continue;
-      const tail = name ? (parts.length ? `${force ? ' = ' : ' · '}${parts.join(' · ')}` : '') : parts.join(' · ');
+      const len = !namesOnly && v.showLengths ? `L = ${lengthText(lengthM, dec)} m` : '';
+      if (!name && !force && !len) continue;
+      // gezoomt: Stäbe mit der Mitte ausserhalb des Ausschnitts bekommen kein Schild (es wäre nicht zu sehen)
+      if (v.lock) {
+        const mx = (info.a[0] + info.b[0]) / 2;
+        const my = (info.a[1] + info.b[1]) / 2;
+        if (mx < 0 || mx > W || my < 0 || my > H) continue;
+      }
+      // Länge abgesetzt und gedämpft (FW2-8: „·“ ist sonst das Malzeichen): „O₄ = +111.80 | L = 3.354 m“
+      const alone = !name && !force;
+      const more = len && !alone ? ` | ${len}` : '';
+      const tail = alone ? len : name ? (force ? ` = ${force}` : '') : force;
       const size = v.k.value;
       // nur Namen (zu dicht): mit Vorzeichen, damit Zug/Druck auch ohne Farbe lesbar bleibt (O₁ −, D₂ +, V₁ 0)
       const sign = namesOnly && solved && name ? { tension: ' +', compression: ' −', zero: ' 0' }[info.state] || '' : '';
       let variants;
-      if (namesOnly) variants = [{ name, tail: sign, size }];
-      else if (v.k.compact) variants = [{ name, tail: name ? (parts.length ? ` ${parts.join(' · ')}` : '') : parts.join(' · '), size }];
-      else {
-        variants = [{ name, tail, size }];
-        if (name && parts.length) variants.push({ name: '', tail: parts.join(' · '), size });
-      }
-      variants.push({ name: variants[variants.length - 1].name, tail: variants[variants.length - 1].tail, size: Math.min(size, 9.5 * v.k.scale) });
+      // wird es eng, entfällt zuerst die Länge, nie der Name (FW2-8, FW2-20)
+      if (namesOnly) variants = [{ name, tail: sign, more: '', size }];
+      else if (v.k.compact && v.short) variants = [{ name, tail: name && force ? ` ${force}` : tail, more, size }];
+      else variants = [{ name, tail, more, size }];
+      if (!namesOnly && more && (name || force)) variants.push({ name, tail: variants[0].tail, more: '', size });
+      const last = variants[variants.length - 1];
+      variants.push({ name: last.name, tail: last.tail, more: last.more, size: Math.min(size, 9.5 * v.k.scale) });
       for (const vr of variants) {
-        vr.w = richWidth(vr.name, vr.tail, vr.size, 600) + (vr.size < 11 ? 7 : 10);
+        vr.w = richWidth(vr.name, vr.tail + vr.more, vr.size, 600) + (vr.size < 11 ? 7 : 10);
         vr.h = vr.size + (vr.size < 11 ? 4 : 6);
         // nur der Name (mit Vorzeichen): aufrecht, gedreht wären 6 und 9 verwechselbar
-        vr.upright = namesOnly || !vr.tail;
+        vr.upright = namesOnly || (!vr.tail && !vr.more);
       }
       texts.push({ info, variants, slack: info.lenPx - variants[0].w });
     }
@@ -1523,7 +1552,7 @@ export function drawFigure(model, result, view = {}) {
       const lead = leaderOf(c, vr);
       // schmal oder dicht: jedes Schild, das nicht auf seinem Stab sitzt oder etwas überdeckt, spricht für „nur Namen“
       // (bzw. bei den Namen selbst für „keine Schilder“)
-      if (best.hard || ((v.k.compact || v.dense) && (lead || (namesOnly && best.onText)))) tight++;
+      if (best.hard || (v.short && (lead || (namesOnly && best.onText)))) tight++;
       const color = info.color;
       const own = info.own ? ' fw-own' : '';
       const style = info.own ? ` style="--fw-own: ${info.color}; --fw-own-dark: ${info.ownDark}"` : '';
@@ -1535,11 +1564,12 @@ export function drawFigure(model, result, view = {}) {
         : '';
       out.push(`<g class="lbl fw-value fw-${state}${own}${hl(ref)}" data-ref="${ref}"${style} transform="translate(${r1(c.cx)} ${r1(c.cy)})${deg ? ` rotate(${deg})` : ''}">${leader}`
         + `<rect x="${r1(-vr.w / 2)}" y="${r1(-vr.h / 2)}" width="${r1(vr.w)}" height="${r1(vr.h)}" rx="3.5" fill="#ffffff" stroke="${color}" stroke-width="1"/>`
-        + `<text x="0" y="${r1(vr.size * 0.36)}" text-anchor="middle" font-size="${vr.size}" font-weight="600" fill="${info.ink || color}" paint-order="stroke">${richSvg(vr.name, vr.tail, vr.size)}</text></g>`);
+        + `<text x="0" y="${r1(vr.size * 0.36)}" text-anchor="middle" font-size="${vr.size}" font-weight="600" fill="${info.ink || color}" paint-order="stroke">${richSvg(vr.name, vr.tail, vr.size)}`
+        + `${vr.more ? `<tspan class="fw-len-part" fill="${COLORS.muted}" font-weight="500">${escapeHtml(vr.more)}</tspan>` : ''}</text></g>`);
     }
     return { out, tight };
   };
-  const short = v.k.compact || v.dense;
+  const short = v.short;
   let barsDone = barPass(false);
   let namesOnly = false;
   let noBarLabels = false;
@@ -1615,14 +1645,15 @@ export function drawFigure(model, result, view = {}) {
   }
 
   // Nur Stabnamen oder keine Schilder (zu dicht): Hinweis unter der Skizze
+  let noteText = '';
   if (namesOnly || noBarLabels) {
     const forces = solved && v.showForces;
     const note = noBarLabels && v.labels.bars
       ? (forces ? L('Stabnamen und Stabkräfte: siehe Tabelle', 'Bar names and forces: see table') : L('Stabnamen: siehe Tabelle', 'Bar names: see table'))
       : L('Stabkräfte: siehe Tabelle', 'Bar forces: see table');
-    const y = Math.min(growable ? Infinity : H - 6, placer.extentBottom() + 14);
-    labels.push(`<g class="fw-note">${textSvg(8, y, note, '', { anchor: 'start', size: 10.5, color: COLORS.muted })}</g>`);
-    placer.rect(6, y - 11, 8 + textWidth(note, 10.5) + 4, y + 4, 2);
+    // als Zeile unter der Skizze (HTML, FW2-3), nicht im Bild: lag am Handy auf der Masskette, im gespeicherten Bild
+    // fehlt die Tabelle
+    noteText = note;
   }
 
   // ---------- Vorschau beim Zeichnen (Gummiband)
@@ -1720,7 +1751,9 @@ export function drawFigure(model, result, view = {}) {
     const muted = { size: 10, color: COLORS.muted };
     const { x0, x1, z0, z1 } = frame.visible;
     const sx = stepFor(30);
-    for (let k = Math.ceil(x0 / sx); k * sx <= x1 && rulers.length < 400; k++) {
+    // steht unten schon die Masskette (ab dem ersten Stab), entfallen die unteren Meterzahlen – sie lägen darauf (FW2-15)
+    const chainBelow = dimsBottom > -Infinity;
+    for (let k = Math.ceil(x0 / sx); !chainBelow && k * sx <= x1 && rulers.length < 400; k++) {
       const px = S(k * sx, 0)[0];
       if (px < 34 || px > W - 10) continue;
       rulers.push(`<line x1="${r1(px)}" y1="${H}" x2="${r1(px)}" y2="${H - 5}" stroke="${COLORS.muted}" stroke-width="1"/>`);
@@ -1759,10 +1792,11 @@ export function drawFigure(model, result, view = {}) {
   const svg = `<svg class="${classes.join(' ')}" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(aria)}"`
     + ` shape-rendering="geometricPrecision" text-rendering="geometricPrecision" font-family="system-ui, -apple-system, 'Segoe UI', sans-serif">`
     + `${defs}${grid.join('')}${layer('fw-ruler', rulers)}${ghost.length ? `<g class="drag-ghost">${ghost.join('')}</g>` : ''}${layer('fw-under', under)}`
-    + `${shapes.join('')}${layer('fw-dims', dimParts)}${layer('fw-cut-layer', overlay)}${valueLabels.join('')}${labels.join('')}`
+    + `${shapes.join('')}${layer('fw-dims', dimParts)}${layer('fw-cut-layer', overlay)}${valueLabels.join('')}${labels.join('')}${panelParts === shapes ? '' : panelParts.join('')}`
     + `${previews.length ? `<g class="fw-preview">${previews.join('')}</g>` : ''}${handles.join('')}</svg>`;
   // gesetzte Beschriftungen (Mitte, Grösse, Neigung) – z. B. für Treffer und Tests; Stabschilder als value:A:id
   frame.labels = placer.placed;
+  frame.note = noteText;
   return { svg, frame };
 }
 

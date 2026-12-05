@@ -53,8 +53,8 @@ export function whyMoment(x) {
       `The support reactions at ${x.pivot} do not turn about the pivot ${x.pivot} – their lever arm is 0. So only <b>${x.unknown}</b> remains unknown in ΣM = 0.`),
     L(`Hebelarm = senkrechter Abstand der Wirkungslinie vom Drehpunkt: bei senkrechten Kräften der waagrechte Abstand, bei waagrechten Kräften der Höhenunterschied. ${x.unknown} hat den Hebelarm ${x.lever} m.${x.zero ? ` Keinen Hebelarm haben ${x.zero} (Wirkungslinie durch ${x.pivot}).` : ''}`,
       `Lever arm = perpendicular distance of the line of action from the pivot: the horizontal distance for vertical forces, the difference in height for horizontal forces. ${x.unknown} has the lever arm ${x.lever} m.${x.zero ? ` No lever arm: ${x.zero} (line of action through ${x.pivot}).` : ''}`),
-    L('Vorzeichen: <span class="fw-rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv, <span class="fw-rot" data-rot="ccw">↺</span> dagegen negativ. Man kann auch den Drehsinn des ersten Glieds als positiv festlegen – das Ergebnis ist dasselbe. <span class="no-print"><b>Fahre mit der Maus über ein Glied</b> (auf dem Handy: antippen): Die Skizze zeigt Kraft, Wirkungslinie, Hebelarm und Drehpunkt.</span>',
-      'Signs: <span class="fw-rot" data-rot="cw">↻</span> clockwise positive, <span class="fw-rot" data-rot="ccw">↺</span> anticlockwise negative. You may also take the turning sense of the first term as positive – the result is the same. <span class="no-print"><b>Move the mouse over a term</b> (on a phone: tap it): the sketch shows the force, its line of action, the lever arm and the pivot.</span>'),
+    L('Vorzeichen: <span class="rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv, <span class="rot" data-rot="ccw">↺</span> gegen den Uhrzeigersinn negativ. Man kann auch den Drehsinn des ersten Glieds als positiv festlegen – das Ergebnis ist dasselbe. <span class="no-print"><b>Fahre mit der Maus über ein Glied</b> (auf dem Handy: antippen): Die Skizze zeigt Kraft, Wirkungslinie, Hebelarm und Drehpunkt.</span>',
+      'Signs: <span class="rot" data-rot="cw">↻</span> clockwise positive, <span class="rot" data-rot="ccw">↺</span> anticlockwise negative. You may also take the turning sense of the first term as positive – the result is the same. <span class="no-print"><b>Move the mouse over a term</b> (on a phone: tap it): the sketch shows the force, its line of action, the lever arm and the pivot.</span>'),
     x.loose
       ? L(`Der Drehpunkt darf auch am Loslager liegen (hier ${x.pivot}). Dann liefert ΣM die Festlagerkraft ${x.unknown}.`,
         `The pivot may also be at the roller support (here ${x.pivot}). Then ΣM gives the pinned support reaction ${x.unknown}.`)
@@ -218,7 +218,7 @@ export function whyRitterPoint(x) {
         `The lever arm of ${x.bar} is the perpendicular distance of its line of action from the pivot: ${x.lever} m.${x.zero ? ` No lever arm: ${x.zero}.` : ''}`)
       : L(`Der Drehpunkt muss kein Knoten sein: Es ist der Schnittpunkt der verlängerten Wirkungslinien (Ritterpunkt). Der Hebelarm von ${x.bar} ist ${x.lever} m.`,
         `The pivot does not have to be a node: it is the intersection of the extended lines of action (Ritter point). The lever arm of ${x.bar} is ${x.lever} m.`),
-    L('Vorzeichen: <span class="fw-rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv, <span class="fw-rot" data-rot="ccw">↺</span> dagegen negativ.', 'Signs: <span class="fw-rot" data-rot="cw">↻</span> clockwise positive, <span class="fw-rot" data-rot="ccw">↺</span> anticlockwise negative.'),
+    L('Vorzeichen: <span class="rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv, <span class="rot" data-rot="ccw">↺</span> gegen den Uhrzeigersinn negativ.', 'Signs: <span class="rot" data-rot="cw">↻</span> clockwise positive, <span class="rot" data-rot="ccw">↺</span> anticlockwise negative.'),
   ]);
 }
 

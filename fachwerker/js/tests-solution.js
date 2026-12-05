@@ -84,7 +84,10 @@ function relationErrors(html, d) {
         checked++;
       }
     }
-    for (const t of sec.ress) {
+    // Lagerkräfte rechnen in einer eigenen Zeile vor dem unterstrichenen Ergebnis (shared/steps.js reactionTex):
+    // „B_{z} = \dfrac{240.00}{12.00} = 20.00\,\text{kN}“ – auch diese nachrechnen
+    const reactionCalc = sec.eqs.filter((t) => /^[A-Z]'*_\{[xz]\} = .* (=|\\approx) -?[\d.]+\\,\\text\{kN\}$/.test(t));
+    for (const t of [...sec.ress, ...reactionCalc]) {
       const m = t.match(/^(.*?) = (.*) (=|\\approx) (?:\\underline\{\\underline\{)?(-?\d+(?:\.\d+)?)/);
       // ohne Rechnung: Nullstab-Zeile „S1 = S6 = 0“ bzw. Zeile mit Text
       if (!m || /\\text\{/.test(m[2]) || /\\underline/.test(m[2]) || /[A-Za-z]_\{/.test(m[2])) continue;
@@ -117,9 +120,9 @@ function solutionErrors(model, result, html, d, lang) {
     const N = result.N[i];
     const T = primeFirst(texLabel(barLabel(model, bar.id)));
     const zero = Math.abs(N) < 0.5 * Math.pow(10, -d);
-    const want = zero ? '\\underline{\\underline{0}}' : `\\underline{\\underline{${fixed(N, d)}\\,\\text{kN}}}`;
+    const want = zero ? `\\underline{\\underline{${fixed(0, d)}\\,\\text{kN}}}` : `\\underline{\\underline{${fixed(N, d)}\\,\\text{kN}}}`;
     const inLine = allRes.some((t) => t.startsWith(`${T} = `) && t.includes(want) && t.includes(`\\text{(${kind(N)})`));
-    const inZero = zero && allRes.some((t) => t.includes(`${T} = `) && t.includes('\\underline{\\underline{0}}'));
+    const inZero = zero && allRes.some((t) => t.includes(`${T} = `) && t.includes(`\\underline{\\underline{${fixed(0, d)}\\,\\text{kN}}}`));
     if (!inLine && !inZero) errors.push(`${barLabel(model, bar.id)} = ${fixed(N, d)} fehlt im Lösungsweg`);
     // Tabelle der Zusammenfassung
     const row = html.match(new RegExp(`<tr data-ref="A:${bar.id}">([\\s\\S]*?)</tr>`));
@@ -135,9 +138,15 @@ function solutionErrors(model, result, html, d, lang) {
       const name = `${letters[i]}_{${comp}}`;
       const zero = Math.abs(v) < 0.5 * Math.pow(10, -d);
       const dir = comp === 'x' ? (v > 0 ? '\\rightarrow' : '\\leftarrow') : v > 0 ? '\\uparrow' : '\\downarrow';
-      const want = zero ? '\\underline{\\underline{0}}' : `\\underline{\\underline{${fixed(Math.abs(v), d)}\\,\\text{kN}\\ ${dir}}}`;
-      if (!allRes.some((t) => t.startsWith(`${name} = `) && t.includes(want))) errors.push(`${name} = ${fixed(v, d)} fehlt im Lösungsweg`);
-      const sum = zero ? `${name} = 0` : `${name} = ${fixed(Math.abs(v), d)}\\,\\text{kN}\\ ${dir}`;
+      // Schreibweise von shared/steps.js reactionTex: ganze Zeile doppelt unterstrichen („A_{z} = 20.00 kN ↑“, „A_{x} = 0.00 kN“),
+      // negativ „A_{x} = −5.00 kN ⇒ 5.00 kN ←“ (nur Betrag und Pfeil unterstrichen); „≈“ statt „=“, wenn gerundet
+      const reacts = (t) => ['=', '\\approx'].some((rel) => (zero
+        ? t.includes(`\\underline{\\underline{${name} ${rel} ${fixed(0, d)}\\,\\text{kN}}}`)
+        : v > 0
+          ? t.includes(`\\underline{\\underline{${name} ${rel} ${fixed(v, d)}\\,\\text{kN}\\ ${dir}}}`)
+          : t.startsWith(`${name} ${rel} `) && t.includes(`\\Rightarrow\\ \\underline{\\underline{${fixed(-v, d)}\\,\\text{kN}\\ ${dir}}}`)));
+      if (!allRes.some(reacts)) errors.push(`${name} = ${fixed(v, d)} fehlt im Lösungsweg`);
+      const sum = zero ? `${name} = ${fixed(0, d)}\\,\\text{kN}` : `${name} = ${fixed(Math.abs(v), d)}\\,\\text{kN}\\ ${dir}`;
       if (!secs[secs.length - 1].ress.some((t) => t.includes(sum))) errors.push(`${name} fehlt in der Zusammenfassung`);
     }
   });
@@ -219,28 +228,29 @@ export function testGroups() {
       return { e, r, html: decode(flatten(renderSolution(e.model, r, planSolution(e.model, r, {}), { decimals: d, ...opts }))) };
     };
     let { html } = render('trapez', 2);
-    checks.push({ ok: html.includes('B_{z} = \\dfrac{240.00}{12.00} = \\underline{\\underline{20.00\\,\\text{kN}\\ \\uparrow}}'), text: 'Trapez: B_z = 240.00/12.00 = 20.00 kN ↑ (ΣM um A: 10·2 + 5·4 + 10·6 + 5·8 + 10·10 = 240)' });
-    checks.push({ ok: html.includes('\\Sigma M_{(A)}\\;{=}\\;0:') && html.includes('ΣM = 0 (DP: A)'), text: 'Trapez: „ΣM = 0 (DP: A)“' });
+    // Lagerkräfte in der Schreibweise von shared/steps.js (wie StatiCulator): Rechnung, dann ‗B_z = 20.00 kN ↑‗
+    checks.push({ ok: html.includes('B_{z} \\cdot 12.00\\,\\text{m} = 240.00\\,\\text{kNm}') && html.includes('B_{z} = \\dfrac{240.00}{12.00} = 20.00\\,\\text{kN}') && html.includes('\\underline{\\underline{B_{z} = 20.00\\,\\text{kN}\\ \\uparrow}}'), text: 'Trapez: B_z · 12.00 m = 240.00 kNm, B_z = 240.00/12.00 = 20.00 kN ↑ (ΣM um A: 10·2 + 5·4 + 10·6 + 5·8 + 10·10 = 240)' });
+    checks.push({ ok: html.includes('\\Sigma M_{(A)} = 0{:}\\quad -\\htmlData{term=m:u}{\\htmlData{rot=ccw}{{\\circlearrowleft}}\\, B_{z} \\cdot 12.00\\,\\text{m}}') && html.includes('ΣM = 0 (DP: A)'), text: 'Trapez: „ΣM = 0 (DP: A)“, Gleichung „ΣM_(A) = 0: −↺ B_z · 12.00 m + …“ mit der Unbekannten zuerst' });
     checks.push({ ok: html.includes('\\alpha = \\arctan\\left(\\dfrac{2.50}{2.00}\\right) = 51.34^{\\circ}'), text: 'Trapez: α = arctan(2.50/2.00) = 51.34°' });
     checks.push({ ok: html.includes('D_{1} = \\dfrac{-20.00}{\\sin \\alpha} = \\underline{\\underline{-25.61\\,\\text{kN}}}\\ \\ \\text{(Druck)}'), text: 'Trapez, Knoten 1: D1 = −20.00/sin α = −25.61 kN (Druck)' });
     checks.push({ ok: html.includes('U_{1} = 25.61\\cdot \\sin \\alpha') === false && html.includes('U_{1} = {25.61\\cdot \\cos \\alpha} = \\underline{\\underline{16.00\\,\\text{kN}}}\\ \\ \\text{(Zug)}'), text: 'Trapez, Knoten 1: U1 = 25.61 · cos α = 16.00 kN (Zug)' });
     // −10/sin 51.34° + 25.61 = 12.8034 → 12.80, genau 12.8062 → 12.81: „≈“
     checks.push({ ok: html.includes('D_{2} = \\dfrac{-10.00}{\\sin \\alpha} + 25.61 \\approx \\underline{\\underline{12.81\\,\\text{kN}}}'), text: 'Trapez, Knoten 2: D2 = −10.00/sin α + 25.61 ≈ 12.81 (gerechnet 12.80, genau 12.806)' });
-    checks.push({ ok: html.includes('\\Sigma M_{(B)} = ') && /\\Sigma M_\{\(B\)\} = [^<]*\\;\{=\}\\;0\\ \\ \{\\color\{#15803d\}\\checkmark\}/.test(html), text: 'Trapez: Kontrolle ΣM um B = 0 ✓' });
+    checks.push({ ok: html.includes('\\Sigma M_{(B)} = ') && /\\Sigma M_\{\(B\)\} = [^<]*\\;\{=\}\\;0\.00\\,\\text\{kNm\}\\ \\ \{\\color\{#15803d\}\\checkmark\}/.test(html), text: 'Trapez: Kontrolle ΣM um B = 0 ✓' });
     checks.push({ ok: !html.includes('\\begin{') && !/det\s*=/.test(html), text: 'Trapez: keine Matrix, keine Determinante' });
     ({ html } = render('sichel-kurs', 2));
-    checks.push({ ok: html.includes('B_{z} = \\dfrac{219.00}{12.00} = \\underline{\\underline{18.25\\,\\text{kN}\\ \\uparrow}}'), text: 'Sichel: B_z = (6·20 + 3.5·4 + 8.5·10)/12 = 219.00/12.00 = 18.25 kN' });
-    checks.push({ ok: html.includes('A_{z} = 20.00 + 4.00 + 10.00 - 18.25 = \\underline{\\underline{15.75\\,\\text{kN}\\ \\uparrow}}'), text: 'Sichel: A_z = 34.00 − 18.25 = 15.75 kN' });
+    checks.push({ ok: html.includes('B_{z} = \\dfrac{219.00}{12.00} = 18.25\\,\\text{kN}') && html.includes('\\underline{\\underline{B_{z} = 18.25\\,\\text{kN}\\ \\uparrow}}'), text: 'Sichel: B_z = (6·20 + 3.5·4 + 8.5·10)/12 = 219.00/12.00 = 18.25 kN' });
+    checks.push({ ok: html.includes('A_{z} = 20.00 + 4.00 + 10.00 - 18.25 = 15.75\\,\\text{kN}') && html.includes('\\underline{\\underline{A_{z} = 15.75\\,\\text{kN}\\ \\uparrow}}'), text: 'Sichel: A_z = 34.00 − 18.25 = 15.75 kN' });
     checks.push({ ok: html.includes('O_{1} = \\dfrac{-{U_{1}\\cdot \\cos \\beta}}{\\cos \\alpha} = -{1.1275\\cdot U_{1}}') && html.includes('U_{1} = \\dfrac{-15.75}{-0.3410} \\approx \\underline{\\underline{46.21'), text: 'Sichel, Knoten 1: Einsetzungsverfahren O1 = −1.1275 · U1, U1 = −15.75/−0.3410 ≈ 46.21 (gerechnet 46.19)' });
     ({ html } = render('la1-a5', 1));
-    checks.push({ ok: html.includes('ΣM = 0 (DP: A)') && html.includes('B_{z} = \\dfrac{100.00}{4.00} = \\underline{\\underline{25.0\\,\\text{kN}\\ \\uparrow}}'), text: 'Dreiecksfachwerk (A = Loslager): ΣM um A, B_z = 100.00/4.00 = 25.0 kN' });
+    checks.push({ ok: html.includes('ΣM = 0 (DP: A)') && html.includes('B_{z} = \\dfrac{100.00}{4.00} = 25.0\\,\\text{kN}') && html.includes('\\underline{\\underline{B_{z} = 25.0\\,\\text{kN}\\ \\uparrow}}'), text: 'Dreiecksfachwerk (A = Loslager): ΣM um A, B_z = 100.00/4.00 = 25.0 kN' });
     // 25.00 / sin 39.81° = 39.048 → 39.0, genau 39.051 → 39.1: „≈“
     checks.push({ ok: html.includes('S_{1} = \\dfrac{25.00}{\\sin \\alpha} \\approx \\underline{\\underline{39.1\\,\\text{kN}}}'), text: 'Dreiecksfachwerk, 1 Dezimale: S1 = 25.00/sin α ≈ 39.1 (gerechnet 39.05 → 39.0)' });
     ({ html } = render('kap4-b8', 2));
     checks.push({ ok: html.includes('F_{1,x} = 2.00\\cdot\\cos 45.00^{\\circ} = 1.41\\,\\text{kN}\\ \\rightarrow'), text: 'Bock mit zwei Lasten: schräge Last zerlegt, F1,x = 2.00 · cos 45.00° = 1.41 kN →' });
-    checks.push({ ok: html.includes('B_{x} = -{10.22\\cdot \\cos \\alpha} \\approx -5.41\\,\\text{kN}\\ \\Rightarrow\\ \\underline{\\underline{5.41\\,\\text{kN}\\ \\leftarrow}}'), text: 'Bock mit zwei Lasten, zwei Festlager: B_x aus dem Knoten, −5.41 kN ⇒ 5.41 kN ←' });
+    checks.push({ ok: html.includes('B_{x} = -{10.22\\cdot \\cos \\alpha} \\approx -5.41\\,\\text{kN}') && html.includes('B_{x} = -5.41\\,\\text{kN}\\ \\Rightarrow\\ \\underline{\\underline{5.41\\,\\text{kN}\\ \\leftarrow}}'), text: 'Bock mit zwei Lasten, zwei Festlager: B_x aus dem Knoten, −5.41 kN ⇒ 5.41 kN ←' });
     ({ html } = render('kap4-b10', 2));
-    checks.push({ ok: html.includes('Regel 2') && /V_\{1\} = \\underline\{\\underline\{0\}\}/.test(html) && html.includes('\\text{Kontrolle}\\ \\Sigma V\\;{=}\\;0:\\quad 0\\;{=}\\;0'), text: 'Rechteck mit Diagonale: Nullstab nach Regel 2, Kontrolle ΣV: 0 = 0' });
+    checks.push({ ok: html.includes('Regel 2') && /V_\{1\} = \\underline\{\\underline\{0\.00\\,\\text\{kN\}\}\}/.test(html) && html.includes('\\text{Kontrolle}\\ \\Sigma V\\;{=}\\;0:\\quad 0\\;{=}\\;0'), text: 'Rechteck mit Diagonale: Nullstab nach Regel 2, Kontrolle ΣV: 0 = 0' });
     ({ html } = render('uebpr-a4', 2));
     checks.push({ ok: html.includes('Regel 1') && html.includes('Regel 2'), text: 'Quadrat mit Nullstäben: Nullstäbe nach Regel 1 und 2' });
     groups.push({ title: 'Lösungsweg: Stichproben von Hand', checks });
@@ -334,7 +344,7 @@ export function testGroups() {
     const vorb = EXAMPLES.find((e) => e.id === 'vorb2-pruefung');
     r = solveTruss(vorb.model);
     let html = decode(flatten(renderRitter(vorb.model, r, ritterForBar(vorb.model, r, 5), { decimals: 1 })));
-    checks.push({ ok: html.includes('aus ΣM = 0 (DP: 23)') && html.includes('\\Sigma M_{(23)}\\;{=}\\;0:') && html.includes('S_{35} = \\dfrac{50.00}{2.50} = \\underline{\\underline{20.0\\,\\text{kN}}}\\ \\ \\text{(Zug)}') && !relationErrors(html, 1).errors.length, text: 'Parallelgurtträger mit Kragarmen: Stab 35 mit ΣM um DP 23 → 50.00/2.50 = 20.0 kN (Zug)' });
+    checks.push({ ok: html.includes('aus ΣM = 0 (DP: 23)') && html.includes('\\Sigma M_{(23)} = 0{:}\\quad ') && html.includes('S_{35} \\cdot 2.50\\,\\text{m} = 50.00\\,\\text{kNm}') && html.includes('S_{35} = \\dfrac{50.00}{2.50} = \\underline{\\underline{20.0\\,\\text{kN}}}\\ \\ \\text{(Zug)}') && !relationErrors(html, 1).errors.length, text: 'Parallelgurtträger mit Kragarmen: Stab 35 mit ΣM um DP 23 → 50.00/2.50 = 20.0 kN (Zug)' });
     html = decode(flatten(renderRitter(vorb.model, r, ritterForBar(vorb.model, r, 10), { decimals: 1 })));
     checks.push({ ok: html.includes('aus ΣV = 0') && html.includes('\\Sigma V\\;{=}\\;0:\\quad -F_{1} - F_{2} + A_{z} + {S_{40}\\cdot \\sin\\alpha}\\;{=}\\;0') && html.includes('\\underline{\\underline{14.1\\,\\text{kN}}}\\ \\ \\text{(Zug)}') && !relationErrors(html, 1).errors.length, text: 'Parallelgurtträger mit Kragarmen: Stab 40 über ΣV (Gurte parallel) → 14.1 kN (Zug)' });
     html = renderRitter(vorb.model, r, ritterForBar(vorb.model, r, 5), { decimals: 2, explain: true });
@@ -350,7 +360,7 @@ export function testGroups() {
         const out = renderRitter(e.model, res, cut, { decimals: 2 });
         const N = res.N[e.model.bars.indexOf(bar)];
         const T = primeFirst(texLabel(barLabel(e.model, bar.id)));
-        const want = Math.abs(N) < 0.005 ? '\\underline{\\underline{0}}' : `\\underline{\\underline{${fixed(N, 2)}\\,\\text{kN}}}`;
+        const want = Math.abs(N) < 0.005 ? `\\underline{\\underline{0.00\\,\\text{kN}}}` : `\\underline{\\underline{${fixed(N, 2)}\\,\\text{kN}}}`;
         const rel = relationErrors(out, 2);
         if (!sections(out).some((s) => s.ress.some((t) => t.startsWith(`${T} = `) && t.includes(want))) || rel.errors.length || shapeErrors(out).length || BAD.test(plainText(out))) errors.push(`${e.title}, Stab ${barLabel(e.model, bar.id)}`);
         count++;
@@ -395,7 +405,7 @@ export function testGroups() {
     const html = renderSolution(trapez.model, r, planSolution(trapez.model, r, {}), { decimals: 2 });
     const dec = decode(html);
     checks.push({ ok: !/style="color:#/.test(html) && html.includes(`class="num fw-sol-c" style="--fw-col:${COLORS.compressionInk}"`) && /class="sol-res fw-sol-table"/.test(html), text: 'Zusammenfassung: Zug/Druck über Klassen (hell aus colors.js, dunkel aus css/solution.css)' });
-    checks.push({ ok: dec.includes('\\overset{\\htmlData{rot=cw}{\\displaystyle \\curvearrowright}}') && !dec.includes('\\color{#1d4ed8}\\curvearrow'), text: 'Bogenpfeile in voller Grösse, Farbe über data-rot (hell und dunkel)' });
+    checks.push({ ok: dec.includes('\\htmlData{rot=cw}{{\\circlearrowright}}\\, ') && dec.includes('\\htmlData{rot=ccw}{{\\circlearrowleft}}\\, ') && !dec.includes('\\curvearrow') && !dec.includes('\\color{#1d4ed8}'), text: 'Drehpfeile vor dem Glied wie in allen Apps (shared/steps.js turn), Farbe über data-rot (hell und dunkel)' });
     checks.push({ ok: html.includes('<div class="sol-res fw-sol-text">keine Nullstäbe nach den Regeln 1, 2, 3</div>') && /<div class="sol-res"><code>\{11 = 2\\cdot 7 - 3\}[^<]*<\/code> <span class="fw-sol-word">\(statisch bestimmt\)<\/span><\/div>/.test(html), text: 'Handy: Textzeilen als HTML, Gleichung „11 = 2·7 − 3“ als Gruppe, Urteil als Text dahinter' });
     checks.push({ ok: dec.includes("D'_{1} = \\dfrac{-20.00}{\\sin \\alpha}") && !dec.includes("D_{1}'") && html.includes('D′<sub>1</sub>') && !html.includes('</sub>′') && /D′<tspan dy="3\.5" font-size="9">1<\/tspan>/.test(html), text: 'Stabnamen mit Index, Strich direkt am Buchstaben: D′₁ in TeX, HTML und Skizze' });
     checks.push({ ok: html.includes('<div class="fw-node-step"><div class="fw-node-flex"><div class="fw-node-sketch">'), text: 'Knotenschritt: Skizze und Rechnung in .fw-node-flex (breit nebeneinander, schmal Skizze darüber)' });
@@ -404,7 +414,7 @@ export function testGroups() {
     const cutHtml = renderRitter(trapez.model, r, ritterCut(trapez.model, r, [6, 8, 2]), { decimals: 2 });
     checks.push({ ok: words && cutHtml.includes('<span class="fw-sol-lead">Am Teil:</span> <code>') && !/\\text\{[^}]*(Am Teil|Druck|Zug|Nullstab|Kontrolle)/.test(decode(cutHtml)), text: '„(Druck)“, „(Zug)“, „Kontrolle“, „Am Teil:“ als HTML in der Schrift der Oberfläche, nicht in KaTeX' });
     checks.push({ ok: html.includes(`<g class="fws-unknown" color="${COLORS.unsolved}">`) && !html.includes(`color="${COLORS.accent}"`), text: 'Freischnitt: Unbekannte schiefergrau, nicht im Petrol-Akzent (neben dem Zug-Türkis)' });
-    checks.push({ ok: !/class="c?cw"/.test(html) && html.includes('<span class="fw-rot" data-rot="cw">↻</span>') && /data-rot=ccw|rot=ccw/.test(dec), text: 'Drehsinn ↻/↺ über data-rot (violett/grau in css/solution.css), nicht Blau/Orange neben Zug/Druck' });
+    checks.push({ ok: !/class="c?cw"/.test(html) && !html.includes('fw-rot') && html.includes('<span class="rot" data-rot="cw">↻</span>') && /data-rot=ccw|rot=ccw/.test(dec), text: 'Drehsinn ↻/↺ über data-rot (violett/grau aus shared/app.css), nicht Blau/Orange neben Zug/Druck' });
     checks.push({ ok: /<section class="sol-step fw-sol-top"><h3><span class="sol-num">\d+<\/span>Zusammenfassung/.test(html), text: 'Zusammenfassung: Kopf oben bündig neben der Tabelle' });
     setLanguage('en', { store: false });
     const en = plainText(renderSolution(trapez.model, r, planSolution(trapez.model, r, {}), { decimals: 2, explain: true }) + renderRitter(trapez.model, r, ritterCut(trapez.model, r, [6, 8, 2]), { explain: true }));

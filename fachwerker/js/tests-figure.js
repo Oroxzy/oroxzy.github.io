@@ -267,7 +267,10 @@ export function testGroups() {
     const { svg } = drawFigure(t, null, { width: 800 });
     checks.push({ ok: !svg.includes('fw-tension') && !svg.includes('fw-value') && !svg.includes('data-ref="R:') && count(svg, 'fw-bar fw-plain') === t.bars.length && svg.includes(`stroke="${FC.unsolved}"`), text: 'ohne Ergebnis: Stäbe neutral, ohne Werte und Reaktionen' });
     const { svg: lengths } = drawFigure(t, null, { width: 800, showLengths: true });
-    checks.push({ ok: lengths.includes(`>${lengthText(4, 2)} m<`) && lengths.includes(`>${lengthText(Math.hypot(2, 2.5), 2)} m<`), text: 'showLengths: Stablängen in m' });
+    checks.push({ ok: lengths.includes(`>L = ${lengthText(4, 2)} m<`) && lengths.includes(`>L = ${lengthText(Math.hypot(2, 2.5), 2)} m<`), text: 'showLengths: Stablängen „L = 4.00 m“' });
+    // FW2-8: mit Namen und Kraft die Länge abgesetzt und gedämpft – „·“ wäre das Malzeichen
+    const { svg: both } = drawFigure(t, tr, { width: 1200, showLengths: true, labels: { nodes: true, bars: true } });
+    checks.push({ ok: both.includes(`<tspan class="fw-len-part" fill="#64748b" font-weight="500"> | L = ${lengthText(4, 2)} m</tspan>`) && !/\d · \d/.test(both), text: 'showLengths mit Kraft: „O₁ = −24.00 | L = 4.00 m“, Länge gedämpft, kein „·“ zwischen Kraft und Länge' });
     const { svg: off } = drawFigure(t, tr, { width: 800, showForces: false });
     const { svg: offAlias } = drawFigure(t, tr, { width: 800, showValues: false });
     checks.push({ ok: !off.includes('fw-value') && !offAlias.includes('fw-value') && off.includes('fw-bar fw-compression'), text: 'showForces/showValues: false – Farben ohne Werte' });
@@ -440,7 +443,7 @@ export function testGroups() {
     // Prüfrunde 05.12. (FW-4): am Handy keine Schilder, die Stäbe und Knoten verdecken – finden auch die Namen keinen
     // sauberen Platz, entfallen die Schilder (Farbe, Tabelle, Hinweis); Lasten nur mit Namen
     const phone = drawFigure(tz.model, solveTruss(tz.model), { width: 322, ...named });
-    checks.push({ ok: !overlaps(phone.frame).length && phone.frame.labels.some((b) => b.tag === 'L:0') && !phone.svg.includes('fw-value') && phone.svg.includes('Stabnamen und Stabkräfte: siehe Tabelle'), text: 'Handy 322 px, Trapez: keine Beschriftung überdeckt eine andere, statt der Schilder der Hinweis „Stabnamen und Stabkräfte: siehe Tabelle“' });
+    checks.push({ ok: !overlaps(phone.frame).length && phone.frame.labels.some((b) => b.tag === 'L:0') && !phone.svg.includes('fw-value') && phone.frame.note === 'Stabnamen und Stabkräfte: siehe Tabelle' && !phone.svg.includes('siehe Tabelle'), text: 'Handy 322 px, Trapez: keine Beschriftung überdeckt eine andere, statt der Schilder der Hinweis „Stabnamen und Stabkräfte: siehe Tabelle“' });
     const wideTz = drawFigure(tz.model, solveTruss(tz.model), { width: 800, ...named }).svg;
     const firstValue = wideTz.indexOf('class="lbl fw-value');
     const lastValue = wideTz.lastIndexOf('class="lbl fw-value');
@@ -495,9 +498,9 @@ export function testGroups() {
     const reactOrange = groupsWithRef(bar, 'R').filter((g) => g.cls.startsWith('fw-reaction')).every((g) => !g.body.includes(FC.reaction));
     const darkVars = tz.model.bars.every((b, i) => barState(tr.N[i]) === 'zero' || bar.includes(`--fw-own-dark: ${barColorDark(i)}`));
     checks.push({ ok: loadsOrange && reactOrange && darkVars, text: "colorBy 'bar': Lasten und Lagerkräfte orange (BAR_MODE_LOAD), dunkle Stabfarbe je Stab als --fw-own-dark" });
-    // kein Blau ausser Zug: Auswahl, Masse der Auswahl, Vorschau in Petrol
+    // Akzent Blau (Prüfrunde 2): Masse der Auswahl und Vorschau in der Akzentfarbe aus colors.js
     const sel = drawFigure(tz.model, tr, { width: 800, selection: ['P:0'], preview: { kind: 'node', at: [1, 1] } }).svg;
-    checks.push({ ok: !sel.includes('#2563eb') && sel.includes(`fill="${FC.accent}"`) && sel.includes(`stroke="${FC.accent}"`), text: 'kein zweites Blau: Masse der Auswahl und Vorschau in Petrol' });
+    checks.push({ ok: FC.accent === '#2563eb' && sel.includes(`fill="${FC.accent}"`) && sel.includes(`stroke="${FC.accent}"`), text: 'Masse der Auswahl und Vorschau in der Akzentfarbe Blau (#2563eb)' });
     // nur Namen: aufrechte Schilder (6/9 nicht verwechselbar)
     const namesOnly = drawFigure(tz.model, tr, { width: 800, ...named, showForces: false }).svg;
     const transforms = [...namesOnly.matchAll(/class="lbl fw-value[^"]*"[^>]*transform="([^"]+)"/g)].map((m) => m[1]);
@@ -510,10 +513,12 @@ export function testGroups() {
     const dense = byId('la2-a2');
     if (dense) {
       const rd = solveTruss(dense.model);
-      const narrow = drawFigure(dense.model, rd, { width: 360, ...named }).svg;
-      const wide = drawFigure(dense.model, rd, { width: 800, ...named }).svg;
+      const narrowFig = drawFigure(dense.model, rd, { width: 360, ...named });
+      const narrow = narrowFig.svg;
+      const wideFig = drawFigure(dense.model, rd, { width: 800, ...named });
+      const wide = wideFig.svg;
       const narrowTexts = [...narrow.matchAll(/class="lbl fw-value[^>]*>.*?<text[^>]*>(.*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-      checks.push({ ok: narrow.includes('Stabkräfte: siehe Tabelle') && narrowTexts.every((t) => !/\d\.\d/.test(t)) && !wide.includes('fw-note') && wide.includes('fw-value fw-compression'), text: `Pultdach-Kragfachwerk an der Wand: bei 360 px nur Stabnamen mit Hinweis auf die Tabelle, bei 800 px mit Werten (${narrowTexts.slice(0, 3).join(', ')})` });
+      checks.push({ ok: /Stabkräfte: siehe Tabelle$/.test(narrowFig.frame.note) && !narrow.includes('siehe Tabelle') && narrowTexts.every((t) => !/\d\.\d/.test(t)) && !wideFig.frame.note && wide.includes('fw-value fw-compression'), text: `Pultdach-Kragfachwerk an der Wand: bei 360 px nur Stabnamen mit Hinweis auf die Tabelle, bei 800 px mit Werten (${narrowTexts.slice(0, 3).join(', ')})` });
     }
     // Lagerbuchstabe nicht doppelt, wenn der Knoten so heisst
     const ab = model({ nodes: [[0, 0], [4, 0], [2, 2]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 10, 270]] });
@@ -618,14 +623,14 @@ export function testGroups() {
     let signed = true;
     for (const ex of EXAMPLES.filter((e) => !e.hidden && e.expected && e.expected.N)) {
       for (const width of [322, 453]) {
-        const { svg } = drawFigure(ex.model, solveTruss(ex.model), { width, ...named });
+        const { svg, frame: { note } } = drawFigure(ex.model, solveTruss(ex.model), { width, ...named });
         const texts = [...svg.matchAll(/class="lbl fw-value[^>]*>.*?<text[^>]*>(.*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
         // gemischt = Werte mit Vorzeichen (+12.81) neben blossen Vorzeichen (O₁ −)
         const values = texts.filter((x) => /[+−]\d/.test(x)).length;
         const bare = texts.filter((x) => / [+−]$/.test(x)).length;
         if (values && bare) uniform = false;
-        if (svg.includes('fw-note') && !texts.every((x) => / [+−0]$/.test(x))) signed = false;
-        if (!svg.includes('fw-note') && svg.includes('fw-leader')) uniform = false;
+        if (note && !texts.every((x) => / [+−0]$/.test(x))) signed = false;
+        if (!note && svg.includes('fw-leader')) uniform = false;
       }
     }
     checks.push({ ok: uniform, text: 'schmal (322/453 px): Schilder einheitlich, ohne Bezugslinien – sonst nur Namen' });
@@ -703,7 +708,7 @@ export function testGroups() {
     const d24 = drawFigure(g24, solveTruss(g24), { width: 874, ...named });
     const values24 = textsOf(d24.svg, 'fw-value').filter((t) => /\d\.\d/.test(t));
     const loads24 = textsOf(d24.svg, 'fw-load-label');
-    checks.push({ ok: !values24.length && loads24.length > 0 && loads24.every((t) => /^F\d+$/.test(t)) && /siehe Tabelle/.test(d24.svg), text: `Träger mit 24 Feldern bei 874 px: keine Werte an den Stäben, Lasten nur mit Namen, Hinweis auf die Tabelle (${loads24.slice(0, 3).join(', ')} …)` });
+    checks.push({ ok: !values24.length && loads24.length > 0 && loads24.every((t) => /^F\d+$/.test(t)) && /siehe Tabelle/.test(d24.frame.note), text: `Träger mit 24 Feldern bei 874 px: keine Werte an den Stäben, Lasten nur mit Namen, Hinweis auf die Tabelle (${loads24.slice(0, 3).join(', ')} …)` });
     // dicht: Last- und Knotennamen entfallen, wenn sie nur auf anderen Beschriftungen Platz fänden
     const g99 = girder(99);
     const d99 = drawFigure(g99, solveTruss(g99), { width: 874, ...named });
@@ -724,10 +729,10 @@ export function testGroups() {
       const ex = byId(id);
       const fig = drawFigure(ex.model, solveTruss(ex.model), { width: 335, ...named });
       const loadTexts = textsOf(fig.svg, 'fw-load-label');
-      checks.push({ ok: !fig.svg.includes('fw-value') && loadTexts.every((t) => !t.includes('=')) && /siehe Tabelle/.test(fig.svg), text: `Handy 335 px, ${ex.title}: keine Stabschilder auf Stäben und Knoten, Lasten nur mit Namen` });
+      checks.push({ ok: !fig.svg.includes('fw-value') && loadTexts.every((t) => !t.includes('=')) && /siehe Tabelle/.test(fig.frame.note), text: `Handy 335 px, ${ex.title}: keine Stabschilder auf Stäben und Knoten, Lasten nur mit Namen` });
     }
     setLanguage('en', { store: false });
-    const enNote = drawFigure(byId('trapez').model, solveTruss(byId('trapez').model), { width: 322, ...named }).svg;
+    const enNote = drawFigure(byId('trapez').model, solveTruss(byId('trapez').model), { width: 322, ...named }).frame.note;
     setLanguage('de', { store: false });
     checks.push({ ok: enNote.includes('Bar names and forces: see table'), text: 'Hinweis auf Englisch: „Bar names and forces: see table“' });
     groups.push({ title: 'Skizze: Handy und dichte Fachwerke (Prüfrunde 05.12.)', checks });

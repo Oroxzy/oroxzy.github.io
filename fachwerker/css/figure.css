@@ -13,7 +13,7 @@
 
 /* Freies Pfeilende einer Last: Richtung ziehen (app.css setzt bei .drag.edge ew-resize) */
 .figure .fw-load-end.drag.edge { cursor: crosshair; }
-.figure .fw-load-end .grip { stroke: #0f766e; }
+.figure .fw-load-end .grip { stroke: #2563eb; }
 
 /* Abblenden bei Auswahl bzw. Hover aus der Tabelle: Werte und Lasten bleiben lesbar (app.css: 0.25 / 0.45) */
 #figure[data-dim="1"] svg.fw-sketch.has-sel [data-ref]:not(.hl-sel):not(.hl-hover) { opacity: 0.5; }
@@ -35,7 +35,6 @@
     --fw-cut: #a78bfa;
     --fw-mech: #f87171;
     --fw-redundant: #fbbf24;
-    --fw-preview: #2dd4bf; /* Petrol, hell */
     --fw-plan-load: #fb923c; /* Lasten und Lagerkräfte im Modus „je Stab“ */
   }
 
@@ -81,10 +80,8 @@
   html[data-theme="dark"] .fw-sketch:not(.print) circle.fw-mech:not(.fw-mech-soft) { fill: var(--fw-mech); }
   html[data-theme="dark"] .fw-sketch:not(.print) .fw-redundant { stroke: var(--fw-redundant); }
   html[data-theme="dark"] .fw-sketch:not(.print) .fw-cut-number text { fill: var(--fw-cut); }
-  /* Petrol: Vorschau, Masse der Auswahl, Griff am Lastende */
-  html[data-theme="dark"] .fw-sketch:not(.print) [stroke="#0f766e"] { stroke: var(--fw-preview); }
-  html[data-theme="dark"] .fw-sketch:not(.print) [fill="#0f766e"] { fill: var(--fw-preview); }
-  html[data-theme="dark"] .figure .fw-load-end .grip { stroke: #2dd4bf; }
+  /* Akzent (Vorschau, Masse der Auswahl): #2563eb wird in shared/app.css hell; Griff am Lastende ebenso */
+  html[data-theme="dark"] .figure .fw-load-end .grip { stroke: #60a5fa; }
 }
 
 @media print {
@@ -104,4 +101,9 @@ html[lang="en"] .figure-peek::before { content: "Sketch"; }
   html[data-theme="dark"] svg.fw-sketch .lever-layer { color: #c4b5fd; }
   html[data-theme="dark"] svg.fw-sketch .lever-layer.ccw { color: #a3b0c2; }
   html[data-theme="dark"] svg.fw-sketch .lever-layer.ccw .lv-pill rect { fill: currentColor; }
+}
+
+/* Prüfrunde 2 (FW2-16): Grund hinter Achsenkreuz und Legende, wenn gezoomt – im dunklen Thema mit dunklem Rand */
+@media screen {
+  html[data-theme="dark"] .fw-sketch:not(.print) .fw-panel-bg { stroke: var(--line); }
 }

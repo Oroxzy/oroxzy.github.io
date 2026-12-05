@@ -1,8 +1,9 @@
 // Lösungsweg von Fachwerker Web im Schulstil (Skript Kapitel 5, docs/web/kurs-fachwerke.md §3 und §4.2):
 //   1. Statische Bestimmtheit „s = 2·k − 3“ (bzw. s + r = 2·k) mit Zahlen und ✓, sonst Erklärung (labil, unbestimmt,
 //      beweglich aber im Gleichgewicht);
-//   2. Lagerkräfte mit ΣM = 0 (DP: A), ΣH = 0, ΣV = 0 und Kontrolle wie StatiCulator Web (Glieder „Kraft · Hebelarm“
-//      mit Bogenpfeil, Ergebnis doppelt unterstrichen mit Richtungspfeil);
+//   2. Lagerkräfte mit ΣM = 0 (DP: A), ΣH = 0, ΣV = 0 und Kontrolle mit dem Gleichgewichts-Baustein aller Apps
+//      (shared/steps.js: Titel, Hinweise, Drehsinn ↻/↺ vor den Gliedern „Kraft · Hebelarm“ mit Einheiten, Drehpunkt-Knöpfe,
+//      Ergebnis doppelt unterstrichen mit Einheit und Richtungspfeil);
 //   3. Nullstäbe nach den Regeln 1–3;
 //   4. Knotenverfahren je Knoten „Knoten n: (ΣH = 0; ΣV = 0)“ mit Freischnittskizze, „Bekannt/Gesucht“, Winkel
 //      α = arctan(Δz/Δx), Gleichungen mit cos α und sin α, Unbekannte als Zug, „↳“-Zeilen bis „D1 = −25.61 kN (Druck)“;
@@ -18,8 +19,14 @@
 // Liegt ein „≈“ mit den gezeigten Zahlen nachgerechnet trotzdem mehr als 0.2 % daneben (grosse Glieder, die sich fast
 // aufheben), baut precise() den Schritt mit mehr Stellen neu. Läuft ohne DOM (Node-Tests).
 import { L } from './i18n.js';
+import './shared-lang.js';
+import { t } from '../shared/i18n.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
-import { tex, step, eq, res, note, given, relation, underlined, unit, checkMark, why } from '../shared/steps.js';
+import {
+  tex, step, eq, res, note, given, relation, approxMark, approxRewind, roundingNote, underlined, unit, checkMark, why,
+  ROUNDING_NOTE, sumTitle, checkTitle, AXIS_HINT, SENSE_HINT, NO_HORIZONTAL, senseHtml, turn, momentTerm as momentTex, signedSum,
+  equationTex, reactionTex, pivotSwitch as pivotButtons,
+} from '../shared/steps.js';
 import { nodeLabel, barLabel, loadLabel, supportLetters, texLabel, reactsX, reactsZ, loadComponents, nodeMap, indexMap } from './model.js';
 import { COLORS, forceKind, barColor, barColorIndex, BAR_MODE_LOAD } from './colors.js';
 import { messageText } from './messages.js';
@@ -38,6 +45,14 @@ const ARROW = { up: '\\uparrow', down: '\\downarrow', right: '\\rightarrow', lef
 const ARROW_TEXT = { up: '↑', down: '↓', right: '→', left: '←' };
 // „= 0“ ohne Umbruch vor der Null: KaTeX bricht nur nach Relationen und Operatoren um, {=} ist keine
 const EQ0 = '\\;{=}\\;0';
+
+// „≈“ (Prüfrunde 2, X-4): Kommt im Lösungsweg bzw. Ritterschnitt eins vor, steht oben der gemeinsame Hinweis
+// (shared/steps.js: relation() zählt jedes „≈“, roundingNote(mark) zeigt den Hinweis, wenn seit approxMark() eines
+// dazukam – gezählt statt im HTML gesucht, weil die „Warum?“-Boxen der Stufe „Erklärt“ das Zeichen „≈“ im Text
+// erklären). precise() verwirft die „≈“ eines verworfenen Versuchs mit approxRewind.
+export const APPROX_NOTE = ROUNDING_NOTE;
+// Ergebnis 0 immer mit Einheit („A_x = 0.00 kN“, X-4)
+const zeroTex = (d) => `${fixed(0, d)}${unit('kN')}`;
 
 // ---------------------------------------------------------------- Kontext, Namen, Zahlen
 
@@ -225,8 +240,10 @@ function noteDeviation(ctx, sol, value) {
 // Schritt mit den Stellen von ctx bauen; liegt ein „≈“ mit den gezeigten Zahlen nachgerechnet mehr als 0.2 % daneben
 // (fast parallele Stäbe: kleine Differenz grosser Glieder), mit mehr Stellen für Winkel, Zwischenwerte und Beiwerte
 function precise(ctx, render) {
+  const mark = approxMark();
   let html = '';
   for (let extra = 0; extra <= 4; extra++) {
+    approxRewind(mark);
     const c = { ...ctx, mid: ctx.mid + extra, sig: ctx.sig + extra, dev: 0 };
     html = render(c);
     if (!(c.dev > 1)) break;
@@ -240,25 +257,27 @@ function barRes(ctx, barId, value, sol, extra = '') {
   const d = ctx.d;
   const vt = valueText(value, d);
   const middle = sol && sol.tex ? `${sol.tex} ${relation(sol.calc, vt)} ` : '';
-  const shown = isZero(value, d) ? '0' : `${vt}${unit('kN')}`;
+  const shown = isZero(value, d) ? zeroTex(d) : `${vt}${unit('kN')}`;
   return resWord(`${barTex(ctx, barId)} = ${middle}${paintTex(barTint(ctx, barId), underlined(shown))}`, `(${kindText(value, d)})${extra}`);
 }
 
-// Ergebnis einer Lagerkraft wie StatiCulator: positiv „‗A_z = 20 kN ↑‗“, negativ „−18 kN ⇒ ‗18 kN ↓‗“
-function reactionRes(ctx, name, value, comp, sol) {
+// Ergebnis einer Lagerkraft wie in allen Apps (shared/steps.js reactionTex), als HTML-Zeilen: positiv
+// „‗A_z = 20.00 kN ↑‗“, negativ „B_z = −18.00 kN ⇒ ‗18.00 kN ↓‗“, null „‗A_x = 0.00 kN‗“. Mit Rechnung (sol) steht
+// diese davor in einer eigenen Zeile wie in StatiCulator: „B_z = 100.00 / 4.00 = 25.00 kN“ (Bruch; „=“ oder „≈“)
+function reactionRes(ctx, si, comp, value, sol) {
   noteDeviation(ctx, sol, value);
   const d = ctx.d;
-  const [pos, neg] = comp === 'x' ? ['right', 'left'] : ['up', 'down'];
+  const dirs = comp === 'x' ? ['right', 'left'] : ['up', 'down'];
+  const name = `${letterOf(ctx, si)}_${comp}`;
   const vt = valueText(value, d);
-  const middle = sol && sol.tex ? `${sol.tex} ${relation(sol.calc, vt)} ` : '';
-  if (isZero(value, d)) return `${name} = ${middle}${underlined('0')}`;
-  if (value > 0) return `${name} = ${middle}${underlined(`${vt}${unit('kN')}\\ ${ARROW[pos]}`)}`;
-  return `${name} = ${middle}${vt}${unit('kN')}\\ \\Rightarrow\\ ${underlined(`${fixed(-value, d)}${unit('kN')}\\ ${ARROW[neg]}`)}`;
+  const shownValue = isZero(value, d) ? 0 : value;
+  if (sol && sol.tex) return eq(`${supTex(ctx, si, comp)} = ${sol.tex} ${relation(sol.calc, vt)} ${vt}${unit('kN')}`) + res(reactionTex(name, shownValue, d, dirs));
+  return res(reactionTex(name, shownValue, d, dirs, 'kN', sol && Number.isFinite(sol.calc) ? relation(sol.calc, vt) : '='));
 }
 
-// Kraft mit Betrag und Pfeil (Bekannt-Zeile, Zusammenfassung): „A_z = 20.00 kN ↑“, „A_x = 0“
+// Kraft mit Betrag und Pfeil (Bekannt-Zeile, Zusammenfassung): „A_z = 20.00 kN ↑“, „A_x = 0.00 kN“
 function forceTex(name, value, comp, digits) {
-  if (isZero(value, digits)) return `${name} = 0`;
+  if (isZero(value, digits)) return `${name} = ${zeroTex(digits)}`;
   const dir = comp === 'x' ? (value > 0 ? 'right' : 'left') : value > 0 ? 'up' : 'down';
   return `${name} = ${fixed(Math.abs(value), digits)}${unit('kN')}\\ ${ARROW[dir]}`;
 }
@@ -266,7 +285,7 @@ function forceTex(name, value, comp, digits) {
 // ---------------------------------------------------------------- Momentengleichung (Lager und Ritterschnitt)
 
 // Glied „Kraft · Hebelarm“ aus einem Planer- bzw. Ritter-Glied { kind, load|support, node, comp, value, force, dir, lever, moment, sense }
-function momentTerm(ctx, t) {
+function termOf(ctx, t) {
   return {
     name: t.kind === 'load' ? loadHtml(ctx, t.load, t.comp) : supHtml(ctx, t.support, t.comp),
     forceText: t.kind === 'load' ? loadValueText(ctx, t.load, t.force) : fixed(t.force, ctx.mid),
@@ -310,10 +329,6 @@ function termInfo(ctx, key, pivot, t) {
 
 const termData = (infos) => (infos.length ? `<div class="fw-terms" hidden data-terms="${escapeHtml(JSON.stringify(infos.filter(Boolean)))}"></div>` : '');
 
-// Bogenpfeil über dem Glied wie im Kurs: blau ↻ im Uhrzeigersinn, orange ↺ dagegen
-// Farbe über data-rot aus css/solution.css (blau ↻, orange ↺, hell und dunkel); Pfeil in voller Grösse (\displaystyle)
-const turn = (sense, body) => `\\overset{\\htmlData{rot=${sense > 0 ? 'cw' : 'ccw'}}{\\displaystyle ${sense > 0 ? '\\curvearrowright' : '\\curvearrowleft'}}}{${body}}`;
-
 // ΣM = 0 um pointTex mit den bekannten Gliedern und der Unbekannten (Hebelarm, Drehsinn bei positivem Ansatz).
 // Liefert { html (Zeilen), sol ({ tex, calc } für die Ergebniszeile), zero (Glieder ohne Hebelarm), table }.
 // hover = { prefix, pivot: { node, name }, unknown: { node, comp, ref } }: Glieder für die Hebelarm-Vorschau markieren
@@ -336,13 +351,16 @@ function momentLines(ctx, { pointTex, terms, unknownSym, unknownName, unknownLev
   const keyOf = (t) => (hover ? `${hover.prefix}:${terms.indexOf(t)}` : '');
   const unknownKey = hover ? `${hover.prefix}:u` : '';
   const marked = (key, body) => (key ? markTerm(key, body) : body);
-  const items = active.map((t) => ({ neg: t.sense < 0, body: marked(keyOf(t), turn(t.sense, `${t.forceText}${unit('kN')}\\cdot ${t.leverText}${unit('m')}`)) }));
-  items.push({ neg: unknownSense < 0, body: marked(unknownKey, turn(unknownSense, `${unknownSym}\\cdot ${leverText}${unit('m')}`)) });
-  let html = eq(`\\Sigma M_{(${pointTex})}${EQ0}:\\quad ${joinTerms(items)}${EQ0}`);
-  html += eq(`\\hookrightarrow\\ ${unknownSym}\\cdot ${leverText}${unit('m')} = ${rhsText}${unit('kNm')}`);
+  // Gleichung wie in allen Apps (shared/steps.js equationTex): die Unbekannte zuerst, jedes Glied mit Drehsinn davor
+  const items = [{ sign: unknownSense, body: marked(unknownKey, turn(unknownSense, momentTex(unknownSym, leverText, ''))) },
+    ...active.map((t) => ({ sign: t.sense, body: marked(keyOf(t), turn(t.sense, momentTex(t.forceText, t.leverText))) }))];
+  let html = eq(equationTex('M', items, pointTex));
+  // „B_z · 12.00 m = 240.00 kNm“ wie StatiCulator: „≈“, wenn die gezeigten Glieder nicht genau die rechte Seite ergeben
+  const shownRhs = -active.reduce((sum, t) => sum + t.sense * Number(t.forceText) * Number(t.leverText), 0) * unknownSense;
+  html += eq(`${unknownSym} \\cdot ${leverText}${unit('m')} ${relation(shownRhs, rhsText)} ${rhsText}${unit('kNm')}`);
   const sol = { tex: `\\dfrac{${rhsText}}{${leverText}}`, calc: Number(rhsText) / Number(leverText) };
   // Gliedertabelle wie StatiCulator (nur in Übersicht und Erklärt)
-  const sense = (s) => (s > 0 ? '<span class="fw-rot" data-rot="cw">↻</span>' : s < 0 ? '<span class="fw-rot" data-rot="ccw">↺</span>' : '–');
+  const sense = senseHtml;
   const termAttr = (key) => (key ? ` data-term="${key}"` : '');
   const rows = terms.map((t) => `<tr${termAttr(keyOf(t))}><td>${t.name}</td><td class="num">${hnum(Number(t.forceText), ctx.mid)} kN ${ARROW_TEXT[t.dir] || ''}</td><td class="num">${t.leverText} m</td><td class="c">${sense(t.sense)}</td><td class="num">${hnum(t.moment, ctx.mid)}</td></tr>`);
   const unknownRow = `<tr class="unknown"${termAttr(unknownKey)}><td>${unknownName} (${escapeHtml(L('gesucht', 'unknown'))})</td><td class="num">?</td><td class="num">${leverText} m</td><td class="c">${sense(unknownSense)}</td><td class="num">${unknownSense > 0 ? '+' : '−'}${leverText} · ${unknownName}</td></tr>`;
@@ -435,15 +453,45 @@ function determinacyStep(ctx, det, number) {
 
 // ---------------------------------------------------------------- 2. Lagerkräfte
 
+// Lagerkräfte als grüne Karten am Anfang des Lösungswegs wie in BeamSmith und StatiCulator (X-22): je Lager Name,
+// Art (beim ersten Vorkommen mit beiden Namen) und Knoten, dazu die Kräfte als Betrag mit Pfeil
+export function supportChips(model, result, { decimals = 2, roman = false } = {}) {
+  if (!model || !result || !result.ok || !model.supports.length) return '';
+  const ctx = makeContext(model, result, { decimals, roman });
+  const d = ctx.d;
+  const chips = model.supports.map((s, i) => {
+    const pieces = [];
+    const piece = (comp, pos, neg) => {
+      const v = reactionRef(ctx, i, comp);
+      if (!Number.isFinite(v)) return;
+      const zero = isZero(v, d);
+      pieces.push(`<span class="fw-chip-val">${supHtml(ctx, i, comp)} = ${fixed(zero ? 0 : Math.abs(v), d)}&nbsp;kN${zero ? '' : `&nbsp;${v > 0 ? pos : neg}`}</span>`);
+    };
+    if (reactsX(s)) piece('x', '→', '←');
+    if (reactsZ(s)) piece('z', '↑', '↓');
+    const type = s.kind === 'fest' ? L('Festlager (Gelenklager)', 'Pinned support') : L('Loslager (Rollenlager)', 'Roller support');
+    return `<div class="chip" data-ref="S:${i}"><span class="chip-name">${escapeHtml(letterOf(ctx, i))}</span><span>${escapeHtml(`${type} · ${L('Knoten', 'node')} ${nodeName(ctx, s.node)}`)}</span><strong>${pieces.join(' · ')}</strong></div>`;
+  });
+  return `<div class="sol-summary fw-sol-chips">${chips.join('')}</div>`;
+}
+
+// Drehpunkt direkt im Schritt wählen wie in allen Apps (shared/steps.js pivotSwitch, X-4); app.js hört auf
+// button[data-pivot]
+function pivotSwitch(ctx, current) {
+  const letters = [...new Set(ctx.letters)].filter(Boolean).sort();
+  if (letters.length < 2) return '';
+  return pivotButtons(letters, letterOf(ctx, current));
+}
+
 function momentReactionStep(ctx, reactions, number) {
   const mo = reactions.moment;
   const P = letterOf(ctx, mo.point.support);
   const u = mo.unknown;
   const U = supTex(ctx, u.support, u.comp);
-  const terms = mo.terms.map((t) => momentTerm(ctx, t));
+  const terms = mo.terms.map((t) => termOf(ctx, t));
   const hover = { prefix: 'm', pivot: { node: mo.point.node, support: mo.point.support, name: escapeHtml(P) }, unknown: { node: u.node, comp: u.comp, ref: `S:${u.support}` } };
   const m = momentLines(ctx, { pointTex: P, terms, unknownSym: U, unknownName: supHtml(ctx, u.support, u.comp), unknownLever: u.lever, unknownSense: u.sense, hover });
-  let body = m.html + res(reactionRes(ctx, U, reactionRef(ctx, u.support, u.comp), u.comp, m.sol));
+  let body = m.html + reactionRes(ctx, u.support, u.comp, reactionRef(ctx, u.support, u.comp), m.sol);
   body += zeroLeverNote(ctx, m.zero, escapeHtml(P)) + m.table;
   if (ctx.explain) {
     body += whyMoment({
@@ -451,7 +499,7 @@ function momentReactionStep(ctx, reactions, number) {
       zero: m.zero.map((t) => t.name).join(', '), loose: ctx.model.supports[mo.point.support].kind === 'los',
     });
   }
-  return step(number, L(`ΣM = 0 (DP: ${escapeHtml(P)})`, `ΣM = 0 (about ${escapeHtml(P)})`), L('<span class="fw-rot" data-rot="cw">↻</span> im Uhrzeigersinn positiv · <span class="fw-rot" data-rot="ccw">↺</span> dagegen negativ', '<span class="fw-rot" data-rot="cw">↻</span> clockwise positive · <span class="fw-rot" data-rot="ccw">↺</span> anticlockwise negative'), body);
+  return step(number, sumTitle('M', escapeHtml(P)), SENSE_HINT, pivotSwitch(ctx, mo.point.support) + body);
 }
 
 // Glieder für ΣH bzw. ΣV am ganzen Fachwerk: Lasten (Betrag mit Vorzeichen der Richtung) und bekannte Lagerkräfte
@@ -468,15 +516,15 @@ function axisReactionStep(ctx, reactions, axis, number) {
   const U = supTex(ctx, a.unknown.support, comp);
   const items = axisItems(ctx, a.terms, comp);
   const unknownItem = { sign: 1, sym: U, trig: null, unknown: true };
-  let body = eq(`\\Sigma ${axis}${EQ0}:\\quad ${symLine([unknownItem, ...items])}${EQ0}`);
+  let body = eq(equationTex(axis, [unknownItem, ...items].map((it) => ({ sign: it.sign, body: withTrig(it.sym, it.trig) }))));
   if (items.length) body += eq(`\\hookrightarrow\\ ${subLine([unknownItem, ...items])}${EQ0}`);
-  body += res(reactionRes(ctx, U, reactionRef(ctx, a.unknown.support, comp), comp, solveFor(items, 1, null)));
-  if (!items.length) body += note(axis === 'H' ? L('Keine waagrechten Kräfte.', 'No horizontal forces.') : L('Keine senkrechten Kräfte.', 'No vertical forces.'));
+  body += reactionRes(ctx, a.unknown.support, comp, reactionRef(ctx, a.unknown.support, comp), solveFor(items, 1, null));
+  if (!items.length) body += note(axis === 'H' ? t(NO_HORIZONTAL) : L('Keine senkrechten Kräfte.', 'No vertical forces.'));
   if (ctx.explain) {
     const loose = ctx.model.supports.findIndex((s) => s.kind === 'los');
     body += whyAxis({ axis, unknown: supHtml(ctx, a.unknown.support, comp), support: escapeHtml(letterOf(ctx, a.unknown.support)), loose: axis === 'H' && loose >= 0 && loose !== a.unknown.support && reactsZ(ctx.model.supports[loose]) ? escapeHtml(letterOf(ctx, loose)) : '', hasLoads: a.terms.some((t) => t.kind === 'load') });
   }
-  return step(number, `Σ${axis} = 0`, axis === 'H' ? L('Kräfte nach rechts positiv', 'forces to the right positive') : L('Kräfte nach oben positiv', 'forces upwards positive'), body);
+  return step(number, sumTitle(axis), AXIS_HINT[axis], body);
 }
 
 // Kontrolle: ΣM um das andere Lager mit allen Lasten und den gefundenen Lagerkräften (gezeigte Werte)
@@ -506,15 +554,16 @@ function checkStep(ctx, reactions, number) {
   });
   const active = terms.filter((t) => t.sense !== 0);
   // Glieder für die Hebelarm-Vorschau markieren (c:0, c:1 …)
-  const items = active.map((t) => ({ neg: t.sense < 0, body: markTerm(`c:${terms.indexOf(t)}`, turn(t.sense, `${t.forceText}\\cdot ${t.leverText}`)) }));
+  const items = active.map((t) => ({ sign: t.sense, body: markTerm(`c:${terms.indexOf(t)}`, turn(t.sense, momentTex(t.forceText, t.leverText))) }));
   const sum = active.reduce((s, t) => s + t.sense * Number(t.forceText) * Number(t.leverText), 0);
   const ok = Math.abs(reactions.check.residual) <= 1e-6 * Math.max(1, Math.abs(ctx.result.scale || 1));
   const Ql = letterOf(ctx, Q.support);
-  let body = eq(`\\Sigma M_{(${Ql})} = ${joinTerms(items)}\\;{${relation(sum, fixed(0, ctx.mid))}}\\;0\\ ${checkMark(ok)}`);
+  const zero = fixed(0, ctx.mid);
+  let body = eq(`\\Sigma M_{(${Ql})} = ${signedSum(items)}\\;{${relation(sum, zero)}}\\;${zero}${unit('kNm')}\\ ${checkMark(ok)}`);
   body += termData(active.map((t) => termInfo(ctx, `c:${terms.indexOf(t)}`, { node: Q.node, support: Q.support, name: escapeHtml(Ql) }, t)));
-  body += note(L(`Momentensumme aller Lasten und Lagerkräfte um das andere Lager ${escapeHtml(Ql)}, in kNm (gerechnet mit den gerundeten Werten).`, `Moment sum of all loads and support reactions about the other support ${escapeHtml(Ql)}, in kNm (with the rounded values).`));
+  body += note(L(`Momentensumme aller Lasten und Lagerkräfte um das andere Lager ${escapeHtml(Ql)} (gerechnet mit den gerundeten Werten).`, `Moment sum of all loads and support reactions about the other support ${escapeHtml(Ql)} (with the rounded values).`));
   if (ctx.explain) body += whyCheck({ point: escapeHtml(Ql) });
-  return step(number, L(`Kontrolle: ΣM = 0 (DP: ${escapeHtml(Ql)})`, `Check: ΣM = 0 (about ${escapeHtml(Ql)})`), '', body);
+  return step(number, checkTitle(escapeHtml(Ql)), SENSE_HINT, body);
 }
 
 function fixedDirectStep(ctx, plan, number, fixedNumbers) {
@@ -531,10 +580,10 @@ function fixedDirectStep(ctx, plan, number, fixedNumbers) {
 function globalReactionStep(ctx, number) {
   const parts = [];
   ctx.model.supports.forEach((s, i) => {
-    if (reactsX(s)) parts.push(reactionRes(ctx, supTex(ctx, i, 'x'), reactionRef(ctx, i, 'x'), 'x', null));
-    if (reactsZ(s)) parts.push(reactionRes(ctx, supTex(ctx, i, 'z'), reactionRef(ctx, i, 'z'), 'z', null));
+    if (reactsX(s)) parts.push(reactionRes(ctx, i, 'x', reactionRef(ctx, i, 'x'), null));
+    if (reactsZ(s)) parts.push(reactionRes(ctx, i, 'z', reactionRef(ctx, i, 'z'), null));
   });
-  let body = parts.map((p) => res(p)).join('');
+  let body = parts.join('');
   body += note(L('Bei dieser Lagerung reichen ΣH, ΣV und ΣM am ganzen Fachwerk nicht. Die Lagerkräfte stammen aus dem Gesamtsystem (alle Knotengleichungen zusammen).', 'With these supports ΣH, ΣV and ΣM for the whole truss are not enough. The support reactions come from the whole system (all node equations together).'));
   if (ctx.explain) body += whyGlobal();
   return step(number, L('Lagerkräfte (Gesamtsystem)', 'Support reactions (whole system)'), '', body);
@@ -566,7 +615,7 @@ function zeroStep(ctx, plan, number) {
       body += note(`${L(`Knoten ${escapeHtml(name)}`, `Node ${escapeHtml(name)}`)}: ${why}${already}`);
       for (const id of hit.bars) if (!all.includes(id)) all.push(id);
     }
-    body += res(`${all.map((id) => barTex(ctx, id)).join(' = ')} = ${underlined('0')}`);
+    body += res(`${all.map((id) => barTex(ctx, id)).join(' = ')} = ${underlined(zeroTex(ctx.d))}`);
     body += note(L('In der Skizze mit „//“ markieren. Sie fallen in den folgenden Knotengleichungen weg.', 'Mark them with “//” in the sketch. They drop out of the following node equations.'));
   }
   if (ctx.explain) body += whyZeroBars();
@@ -870,7 +919,7 @@ function nodeStepOnce(ctx, plan, s, number) {
         const unknownItem = { sign: 1, sym: U, trig: null, unknown: true };
         lines.push(eq(`${head(eqn)} ${symLine([unknownItem, ...it])}${EQ0}`));
         if (it.length) lines.push(eq(`\\hookrightarrow\\ ${subLine([unknownItem, ...it])}${EQ0}`));
-        lines.push(res(reactionRes(ctx, U, reactionRef(ctx, o.support, o.reaction), o.reaction, solveFor(it, 1, null))));
+        lines.push(reactionRes(ctx, o.support, o.reaction, reactionRef(ctx, o.support, o.reaction), solveFor(it, 1, null)));
         continue;
       }
       lines.push(eq(`${head(eqn)} ${symLine(it)}${EQ0}`));
@@ -1044,8 +1093,8 @@ function stuckStep(ctx, plan, number, cutOption) {
   for (const id of open) body += barRes(ctx, id, barRef(ctx, id), null, L(' – aus dem Gesamtsystem', ' – from the whole system'));
   for (const si of st.missingReactions || []) {
     const s = ctx.model.supports[si];
-    if (reactsX(s)) body += res(reactionRes(ctx, supTex(ctx, si, 'x'), reactionRef(ctx, si, 'x'), 'x', null));
-    if (reactsZ(s)) body += res(reactionRes(ctx, supTex(ctx, si, 'z'), reactionRef(ctx, si, 'z'), 'z', null));
+    if (reactsX(s)) body += reactionRes(ctx, si, 'x', reactionRef(ctx, si, 'x'), null);
+    if (reactsZ(s)) body += reactionRes(ctx, si, 'z', reactionRef(ctx, si, 'z'), null);
   }
   if (ctx.explain) body += whyStuck({ open: open.map((id) => barHtml(ctx, id)).join(', '), cut: cutText });
   return step(number, L('Knotenverfahren bleibt stecken', 'Method of joints gets stuck'), L('offene Stäbe aus dem Gesamtsystem', 'open bars from the whole system'), body);
@@ -1224,15 +1273,18 @@ export function renderSolution(model, result, plan, opts = {}) {
     return `<p class="sol-blocked">${escapeHtml(L('Noch kein Lösungsweg: zuerst die rote Meldung oben beheben.', 'No worked solution yet: first fix the red message above.'))}</p>`;
   }
   const ctx = makeContext(model, result, opts);
+  const approxStart = approxMark();
   const p = result.ok ? coursePlan(model, result, plan, opts) : null;
   const det = p && p.determinacy ? p.determinacy : countDeterminacy(model, result);
   const blocks = [];
   let n = 0;
   blocks.push(determinacyStep(ctx, det, ++n));
-  if (!result.ok) return blocks.join('');
+  if (!result.ok) return roundingNote(approxStart) + blocks.join('');
+  // Kopf: Hinweis zu „≈“ (nur wenn eins vorkommt), grüne Lagerkarten, Verfahren
+  const chips = supportChips(model, result, opts);
   if (!p || !p.ok) {
     blocks.push(summaryStep(ctx, ++n, note(L('Der Rechenweg Knoten für Knoten ist nicht verfügbar; die Werte stammen aus dem Gesamtsystem.', 'The node-by-node calculation is not available; the values come from the whole system.'))));
-    return blocks.join('');
+    return roundingNote(approxStart) + chips + blocks.join('');
   }
 
   // 2. Lagerkräfte
@@ -1274,7 +1326,7 @@ export function renderSolution(model, result, plan, opts = {}) {
   const warn = p.mismatches && p.mismatches.length ? `<div class="sol-error">${escapeHtml(messageText({ code: 'planMismatch', params: { count: p.mismatches.length } }))}</div>` : '';
   blocks.push(summaryStep(ctx, ++n, warn));
   const chosen = chosenError ? `<p class="sol-note">${escapeHtml(L('Der gewählte Schnitt lässt sich nicht rechnen:', 'The chosen section cannot be calculated:'))} ${escapeHtml(messageText(chosenError))}</p>` : '';
-  return methodNote(ctx, cutNumbers) + chosen + blocks.join('');
+  return roundingNote(approxStart) + chips + methodNote(ctx, cutNumbers) + chosen + blocks.join('');
 }
 
 // ---------------------------------------------------------------- Ritterschnitt
@@ -1306,11 +1358,11 @@ function ritterEquationOnce(ctx, cut, e, number) {
     const pointName = atNode ? nodeHtml(ctx, e.point.node) : 'R';
     const others = e.point.bars.map((id) => barHtml(ctx, id)).join(L(' und ', ' and '));
     title = L(`${Hb} aus ΣM = 0 (DP: ${pointName})`, `${Hb} from ΣM = 0 (about ${pointName})`);
-    hint = e.point.bars.length === 1
-      ? L(`Drehpunkt auf ${others} – dessen Hebelarm ist 0 · <span class="fw-rot" data-rot="cw">↻</span> positiv`, `pivot on ${others} – its lever arm is 0 · <span class="fw-rot" data-rot="cw">↻</span> positive`)
-      : L(`Drehpunkt: Schnittpunkt von ${others} · <span class="fw-rot" data-rot="cw">↻</span> positiv`, `pivot: intersection of ${others} · <span class="fw-rot" data-rot="cw">↻</span> positive`);
+    hint = `${e.point.bars.length === 1
+      ? L(`Drehpunkt auf ${others} – dessen Hebelarm ist 0`, `pivot on ${others} – its lever arm is 0`)
+      : L(`Drehpunkt: Schnittpunkt von ${others}`, `pivot: intersection of ${others}`)} · ${t(SENSE_HINT)}`;
     if (!atNode) body += given(L(`R = Schnittpunkt der Wirkungslinien von ${others}: x = ${length(e.point.x, mid)} m, z = ${length(e.point.z, mid)} m`, `R = intersection of the lines of action of ${others}: x = ${length(e.point.x, mid)} m, z = ${length(e.point.z, mid)} m`));
-    const terms = e.terms.map((t) => momentTerm(ctx, t));
+    const terms = e.terms.map((t) => termOf(ctx, t));
     const m = momentLines(ctx, { pointTex, terms, unknownSym: T, unknownName: Hb, unknownLever: e.unknown.lever, unknownSense: e.unknown.sense });
     body += m.html + barRes(ctx, e.bar, ref, m.sol) + zeroLeverNote(ctx, m.zero, pointName) + m.table;
     if (ctx.explain && e.point.bars.length === 1) {
@@ -1373,7 +1425,9 @@ export function renderRitter(model, result, cut, opts = {}) {
   const ctx = makeContext(model, result, opts);
   // Schnittnummer „n–n“: opts.number (z. B. Nummer des Vorschlags), sonst aus ritterForBar, sonst 1
   const number = Number.isInteger(opts.number) && opts.number > 0 ? opts.number : cut.cut && cut.cut.number ? cut.cut.number : 1;
-  return ritterSteps(ctx, cut, number, 1).join('');
+  const approxStart = approxMark();
+  const steps = ritterSteps(ctx, cut, number, 1).join('');
+  return roundingNote(approxStart) + steps;
 }
 
 // Schritte eines Ritterschnitts: Kopf „Schnitt n–n“ mit der Schrittnummer first, danach je Stab eine Gleichung
@@ -1403,7 +1457,7 @@ function ritterSteps(ctx, cut, number, first) {
   body += forces.length
     ? eqLead(L('Am Teil:', 'On the part:'), forces.join(',\\qquad '))
     : `<div class="sol-eq fw-sol-text">${escapeHtml(L('Am Teil wirkt keine äussere Kraft.', 'No external force acts on the part.'))}</div>`;
-  if (cut.trivial) body += res(`${cut.bars.map((id) => barTex(ctx, id)).join(' = ')} = ${underlined('0')}`);
+  if (cut.trivial) body += res(`${cut.bars.map((id) => barTex(ctx, id)).join(' = ')} = ${underlined(zeroTex(ctx.d))}`);
   // Seitenwahl begründen (ritter.js: sideReason)
   if (cut.sideReason === 'shorter') body += note(L(`Gerechnet am kürzeren Teil: Am Teil mit Lager A wirken ${cut.sides[cut.sideA].terms} Kraftkomponenten, hier nur ${part.terms}. Beide Teile geben dasselbe Ergebnis.`, `Calculated on the shorter part: ${cut.sides[cut.sideA].terms} force components act on the part with support A, only ${part.terms} here. Both parts give the same result.`));
   else if (cut.sideReason === 'reactions') body += note(L('Gerechnet am Teil ohne Lager: Bei dieser Lagerung kommen die Lagerkräfte nur aus dem Gesamtsystem.', 'Calculated on the part without supports: with these supports the support reactions come only from the whole system.'));

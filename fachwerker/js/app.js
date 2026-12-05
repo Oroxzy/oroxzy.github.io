@@ -1,6 +1,7 @@
 // Fachwerker Web – Oberfläche: Zustand, Eingabetabellen, Live-Rechnung, Ergebniskarten, Auswahl Tabelle ↔ Skizze,
 // Rückgängig/Wiederholen, Zuletzt, Link, Speichern/Öffnen (.bb2d der Desktop-App), Drucken, Bild, Sprache, Farbschema.
 // Vorlage: StatiCulator Web js/app.js (abgeschrieben und angepasst, nicht kopiert), Zweisprachigkeit wie TrigoBro Web.
+// Kopfzeile, DE | EN, Farbschema, Toast und „Neue Version da“ kommen aus shared/ (gleich in allen Apps).
 //
 // Aufbau:
 //   - Reine Logik ohne DOM (exportiert, js/tests-ui.js): Texte der Oberfläche (UI_TEXTS), Link #m=, Datei erkennen und
@@ -18,13 +19,17 @@ import { step, eq, res, underlined, unit } from '../shared/steps.js';
 import { solveTruss } from './truss-core.js';
 import { isBb2d, fromBb2d, toBb2d } from './bb2d.js';
 import { EXAMPLES } from './examples.js';
-import { L, lang, languageChoice, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
+import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
+import './shared-lang.js';
+import { initLangSwitch } from '../shared/i18n.js';
 import { messageText } from './messages.js';
-import { parseNumber, plain, escapeHtml, fixed } from '../shared/format.js';
+import { parseNumber, readNumber, numberIssue, plain, escapeHtml, fixed, grouped } from '../shared/format.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
-import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
-import { exportImage } from '../shared/export-image.js';
-import { flash, flashFigure } from '../shared/flash.js';
+import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
+import { initHeader } from '../shared/header.js';
+import { initServiceWorker } from '../shared/sw-update.js';
+import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
+import { flash, flashFigure, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { drawLever, removeLever, peekRegion, fadePeek } from './lever.js';
 import { createEditor, fallbackFigure, displayAngle, deleteRefs, nodesOfRefs, moveNodes, overlappingNode, barsCrossingSegment, roundMm, TOOLS } from './editor.js';
@@ -32,7 +37,8 @@ import { createEditor, fallbackFigure, displayAngle, deleteRefs, nodesOfRefs, mo
 export const STORAGE_KEY = 'fachwerker-web-model-v1';
 export const RECENT_KEY = 'fachwerker-recent';
 export const NAME_KEY = 'fachwerker-name';
-export const THEME_KEY = 'fachwerker-theme';
+// früherer eigener Schlüssel des Farbschemas; gilt einmal, solange baustatik-web-theme fehlt (shared/ui-prefs.js)
+export const OLD_THEME_KEY = 'fachwerker-theme';
 export const RECENT_MAX = 6;
 export const APP_NAME = 'Fachwerker Web';
 const GRID_STEPS = [0.05, 0.1, 0.2, 0.25, 0.5, 1];
@@ -45,14 +51,14 @@ export const UI_TEXTS = {
   pageTitle: ['Fachwerker – Fachwerke mit Lösungsweg', 'Fachwerker – trusses with worked solutions'],
   homeLink: ['← Alle Tools', '← All tools'],
   homeLinkTip: ['Zur Übersicht aller Tools', 'To the overview of all tools'],
-  subtitle: ['Fachwerke mit Lösungsweg', 'Trusses with worked solutions'],
+  subtitle: ['Fachwerke · Lager- und Stabkräfte, Krafteck und Ritterschnitt mit Lösungsweg', 'Trusses · support reactions and bar forces, force polygon and method of sections with worked solution'],
   example: ['Beispiel', 'Example'],
   recent: ['Zuletzt', 'Recent'],
   recentTip: ['Zuletzt bearbeitete Fachwerke (im Browser gespeichert)', 'Recently edited trusses (stored in the browser)'],
   menu: ['Menü', 'Menu'],
-  menuTip: ['Neu, Link, Speichern, Öffnen, Drucken, Sprache, Farbschema', 'New, link, save, open, print, language, colour scheme'],
+  menuTip: ['Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', 'Recent, new, link, save, open, print, font size, language and colour scheme'],
   new: ['Neu', 'New'],
-  newTip: ['Leeres Fachwerk beginnen', 'Start an empty truss'],
+  newTip: ['Neu: leeres Fachwerk beginnen – ↶ holt den bisherigen Stand zurück', 'New: start an empty truss – ↶ brings back the previous state'],
   undo: ['Rückgängig', 'Undo'],
   undoTip: ['Rückgängig (Strg+Z)', 'Undo (Ctrl+Z)'],
   redo: ['Wiederholen', 'Redo'],
@@ -61,25 +67,23 @@ export const UI_TEXTS = {
   shareShort: ['Link', 'Link'],
   shareTip: ['Link mit dem ganzen Fachwerk in die Zwischenablage kopieren', 'Copy a link containing the whole truss to the clipboard'],
   save: ['Speichern', 'Save'],
-  saveTip: ['Fachwerk als Datei speichern: .bb2d (auch für die Desktop-App) oder .json (mit allen Angaben)', 'Save the truss as a file: .bb2d (also for the desktop app) or .json (with all details)'],
+  saveTip: ['Als Datei speichern (.bb2d, auch für die Desktop-App, oder .json mit allen Angaben)', 'Save as a file (.bb2d, also for the desktop app, or .json with all details)'],
   saveBb2d: ['Fachwerk-Datei .bb2d – auch für die Desktop-App', 'Truss file .bb2d – also for the desktop app'],
   saveJson: ['.json – mit allen Angaben (z. B. „zieht am Knoten“)', '.json – with all details (e.g. “pulls on the node”)'],
   open: ['Öffnen', 'Open'],
-  openTip: ['Gespeichertes Fachwerk öffnen (.bb2d oder .json)', 'Open a saved truss (.bb2d or .json)'],
+  openTip: ['Gespeicherte Datei öffnen (.bb2d oder .json)', 'Open a saved file (.bb2d or .json)'],
   print: ['Drucken', 'Print'],
-  language: ['Sprache', 'Language'],
-  languageTip: ['Sprache der Oberfläche und des Lösungswegs', 'Language of the interface and the worked solution'],
-  langSystem: ['System', 'System'],
   themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
   wide: ['Breitbild', 'Wide view'],
   wideTip: ['Breitbild: Stabkräfte, Krafteck und Lösungsweg rechts neben der Skizze – Eingabe, Skizze und Ergebnisse nebeneinander (für breite Bildschirme)', 'Wide view: bar forces, force polygon and worked solution to the right of the sketch – input, sketch and results side by side (for wide screens)'],
-  wideTipOff: ['Breitbild aus: Ergebnisse wieder unter der Skizze', 'Wide view off: results below the sketch again'],
+  wideTipOff: ['Breitbild aus: alles wieder untereinander', 'Wide view off: everything stacked again'],
   wideOn: ['Breitbild: Eingabe, Skizze und Ergebnisse nebeneinander.', 'Wide view: input, sketch and results side by side.'],
-  wideOff: ['Ergebnisse wieder unter der Skizze.', 'Results below the sketch again.'],
+  wideOff: ['Breitbild aus: alles wieder untereinander.', 'Wide view off: everything stacked again.'],
   wideSplit: ['Grenze zwischen Skizze und Ergebnissen verschieben', 'Move the border between sketch and results'],
-  wideSplitTip: ['Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Doppelklick oder Pos1: zurücksetzen', 'Drag: sketch wider or narrower · arrow keys ← → · double-click or Home: reset'],
+  wideSplitTip: ['Grenze verschieben – Pfeiltasten; Pos1 oder Doppelklick: zurücksetzen', 'Move the divider – arrow keys; Home or double-click: reset'],
   wideSplitReset: ['Skizze und Ergebnisse wieder in der Standardbreite.', 'Sketch and results back to the default width.'],
   jumpTo: ['Springen zu', 'Jump to'],
+  navLabel: ['Datei und Ansicht', 'File and view'],
   jumpInputs: ['Eingabe', 'Input'],
   jumpFigure: ['Skizze', 'Sketch'],
   jumpForces: ['Kräfte', 'Forces'],
@@ -100,7 +104,7 @@ export const UI_TEXTS = {
   barsHelp: ['Jeder Stab verbindet zwei Knoten. Name wie in der Aufgabe (O1, U2, D1′ …), leer = S1, S2 … Länge nur zur Kontrolle.', 'Each bar connects two nodes. Name as in the task (O1, U2, D1′ …), empty = S1, S2 … Length for checking only.'],
   supports: ['Lager', 'Supports'],
   addSupport: ['+ Lager', '+ Support'],
-  supportsHelp: ['Festlager nimmt Kräfte in x und z auf, Loslager nur senkrecht zur Seite, an der es steht: unten/oben nur z, links/rechts (Wandlager) nur x. Üblich: ein Festlager und ein Loslager.', 'A pinned support takes forces in x and z, a roller support only perpendicular to its side: bottom/top only z, left/right (wall support) only x. Usual: one pinned and one roller support.'],
+  supportsHelp: ['Festlager (Gelenklager) nimmt Kräfte in x und z auf, Loslager (Rollenlager) nur senkrecht zur Seite, an der es steht: unten/oben nur z, links/rechts (Wandlager) nur x. Üblich: ein Festlager und ein Loslager.', 'A pinned support takes forces in x and z, a roller support only perpendicular to its side: bottom/top only z, left/right (wall support) only x. Usual: one pinned and one roller support.'],
   loads: ['Lasten', 'Loads'],
   addLoad: ['+ Last', '+ Load'],
   loadsHelp: ['Einzelkräfte in kN an Knoten. Richtung ↓ ↑ → ← oder schräg (↘ ↙ ↗ ↖) mit Winkel α zur Horizontalen. „drückt“: Pfeilspitze am Knoten, „zieht“: Pfeil beginnt am Knoten. Ein Minus beim Betrag dreht den Pfeil um.', 'Point loads in kN at nodes. Direction ↓ ↑ → ← or inclined (↘ ↙ ↗ ↖) with angle α to the horizontal. “pushes”: arrow tip at the node, “pulls”: arrow starts at the node. A minus sign on the magnitude reverses the arrow.'],
@@ -115,7 +119,10 @@ export const UI_TEXTS = {
   gridShow: ['Raster anzeigen', 'Show grid'],
   gridStep: ['Rasterweite', 'Grid spacing'],
   figureTitle: ['System und Stabkräfte', 'System and bar forces'],
+  skipFigure: ['Zur Skizze', 'Skip to sketch'],
+  skipResult: ['Zum Ergebnis', 'Skip to result'],
   toolsLabel: ['Werkzeuge', 'Tools'],
+  toolGroupLabel: ['Werkzeug', 'Tool'],
   toolSelect: ['Auswählen', 'Select'],
   toolSelectTip: ['Auswählen und verschieben (1)', 'Select and move (1)'],
   toolNode: ['Knoten', 'Node'],
@@ -171,22 +178,32 @@ export const UI_TEXTS = {
   exportPng: ['PNG – Bild für Word und Abgabe', 'PNG – image for Word and assignments'],
   exportSvg: ['SVG – Vektor, beliebig gross', 'SVG – vector, any size'],
   selectionHint: ['Entf löscht · Pfeiltasten verschieben · Esc hebt auf', 'Del deletes · arrow keys move · Esc clears'],
-  figureAria: ['Skizze des Fachwerks. Pfeiltasten verschieben die Auswahl (auch aus den Tabellen), Entf löscht sie, Esc hebt sie auf, Tasten 1 bis 6 wählen das Werkzeug.', 'Sketch of the truss. Arrow keys move the selection (also from the tables), Del deletes it, Esc clears it, keys 1 to 6 choose the tool.'],
+  figureAria: ['Skizze des Fachwerks. Pfeiltasten verschieben die Auswahl (auch aus den Eingabetabellen), Entf löscht sie, Esc hebt sie auf, Tasten 1 bis 6 wählen das Werkzeug.', 'Sketch of the truss. Arrow keys move the selection (also from the input tables), Del deletes it, Esc clears it, keys 1 to 6 choose the tool.'],
   dragHelpSummary: ['Bedienung: zeichnen, wählen, Tasten', 'How to use: draw, select, keys'],
-  dragHelp: ['Werkzeuge oben wählen (Tasten 1–6). Knoten: Klick ins Raster setzt einen Knoten. Stab: von Knoten zu Knoten ziehen oder nacheinander anklicken; endet der Stab im Leeren, entsteht dort ein Knoten. Lager: Knoten anklicken (nochmals = Fest/Los, Alt+Klick = Seite drehen). Last: am Knoten in Wirkrichtung ziehen, danach den Betrag eintippen. Schnitt: 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Auswählen: Klick wählt, Strg+Klick oder Strg+Ziehen wählt mehrere, Knoten ziehen verschiebt. Einrasten am Raster und an Knoten; Alt zieht frei, Umschalttaste nur waagrecht oder senkrecht, Esc bricht ab. Entf löscht die Auswahl, Pfeiltasten verschieben um einen Rasterschritt (Umschalt: zehn). Mausrad zoomt, leere Fläche oder mittlere Maustaste ziehen verschiebt die Ansicht. Strg+Z macht rückgängig, Strg+Y wiederholt. Lösungsweg: Im Kopf der Karte „Lösungsweg“ das Verfahren wählen (Einsetzen, Cramer oder Ritter).',
-    'Choose a tool above (keys 1–6). Node: a click on the grid places a node. Bar: drag from node to node or click them one after another; a bar ending in empty space creates a node there. Support: click a node (again = pinned/roller, Alt+click = turn side). Load: drag from a node in the direction of action, then type the magnitude. Section: click 2 or 3 bars or drag a line across the truss. Select: a click selects, Ctrl+click or Ctrl+drag selects several, dragging a node moves it. Snapping to the grid and to nodes; Alt drags freely, Shift only horizontally or vertically, Esc cancels. Del deletes the selection, arrow keys move by one grid step (Shift: ten). The mouse wheel zooms, dragging empty space or with the middle button pans the view. Ctrl+Z undoes, Ctrl+Y redoes. Worked solution: choose the method in the header of the “Worked solution” card (substitution, Cramer or Ritter).'],
+  // Bedienhinweise als kurze Liste in drei Gruppen (X-21); je Zeile ein Eintrag, getrennt mit \n (helpHtml)
+  helpMouse: ['Maus', 'Mouse'],
+  helpMouseList: ['Knoten: Klick ins Raster setzt einen Knoten\nStab: von Knoten zu Knoten ziehen oder nacheinander anklicken; im Leeren entsteht ein Knoten\nLager: Knoten anklicken – nochmals: Fest/Los, Alt+Klick: Seite drehen\nLast: am Knoten in Wirkrichtung ziehen, dann den Betrag eintippen\nSchnitt: 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen\nAuswählen: Klick wählt, Strg+Klick oder Strg+Ziehen wählt mehrere, Knoten ziehen verschiebt\nAlt: frei ziehen ohne Einrasten · Umschalttaste: nur waagrecht oder senkrecht\nMausrad: zoomen · leere Fläche oder mittlere Maustaste ziehen: Ansicht verschieben',
+    'Node: a click on the grid places a node\nBar: drag from node to node or click them one after another; a node appears in empty space\nSupport: click a node – again: pinned/roller, Alt+click: turn side\nLoad: drag from a node in the direction of action, then type the magnitude\nSection: click 2 or 3 bars or drag a line across the truss\nSelect: a click selects, Ctrl+click or Ctrl+drag selects several, dragging a node moves it\nAlt: drag freely without snapping · Shift: only horizontally or vertically\nMouse wheel: zoom · drag empty space or with the middle button: pan the view'],
+  helpKeys: ['Tastatur', 'Keyboard'],
+  helpKeysList: ['1 bis 6: Werkzeug wählen\nStrg+Z / Strg+Y: rückgängig / wiederholen\nEsc: Auswahl aufheben\nEntf: Auswahl löschen (Fokus in der Skizze)\nPfeiltasten: Auswahl verschieben, mit Umschalttaste in grossen Schritten\nStrg+S: als .bb2d speichern',
+    '1 to 6: choose the tool\nCtrl+Z / Ctrl+Y: undo / redo\nEsc: clear the selection\nDel: delete the selection (focus in the sketch)\nArrow keys: move the selection, with Shift in large steps\nCtrl+S: save as .bb2d'],
+  helpTouch: ['Handy', 'Phone'],
+  helpTouchList: ['Werkzeug oben wählen, dann in die Skizze tippen oder ziehen\nZwei Finger: zoomen und verschieben · + − Einpassen: Ansicht\n☰ Menü: Neu, Link, Speichern, Öffnen, Drucken',
+    'Choose a tool above, then tap or drag in the sketch\nTwo fingers: zoom and pan · + − Fit: view\n☰ Menu: new, link, save, open, print'],
   forcesTitle: ['Stabkräfte und Lagerkräfte', 'Bar forces and support reactions'],
   polygonTitle: ['Krafteck und Cremonaplan', 'Force polygon and Cremona diagram'],
   polygonModeNode: ['Krafteck je Knoten', 'Force polygon per node'],
   polygonModeCremona: ['Cremonaplan', 'Cremona diagram'],
   polygonNode: ['Knoten', 'Node'],
+  polygonNodeHighlight: ['Hervorheben: Knoten', 'Highlight: node'],
   polygonSense: ['Umlaufsinn', 'Direction'],
   senseCw: ['im Uhrzeigersinn ↻', 'clockwise ↻'],
-  senseCcw: ['im Gegenuhrzeigersinn ↺', 'anticlockwise ↺'],
+  senseCcw: ['gegen den Uhrzeigersinn ↺', 'anticlockwise ↺'],
   ritterTitle: ['Ritterschnitt', 'Method of sections (Ritter)'],
   ritterHelp: ['Werkzeug „Schnitt“ wählen, dann 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen. Der Schnitt teilt das Fachwerk in zwei Teile; je Teil gelten ΣH = 0, ΣV = 0 und ΣM = 0.', 'Choose the “Section” tool, then click 2 or 3 bars or drag a line across the truss. The section splits the truss into two parts; for each part ΣH = 0, ΣV = 0 and ΣM = 0 hold.'],
   solutionTitle: ['Lösungsweg', 'Worked solution'],
   methodLabel: ['Verfahren', 'Method'],
+  polygonModeLabel: ['Krafteck oder Cremonaplan', 'Force polygon or Cremona diagram'],
   methodJoints: ['Einsetzen', 'Substitution'],
   methodJointsTip: ['Knotenverfahren: an jedem Knoten ΣH = 0 und ΣV = 0, die zweite Unbekannte durch Einsetzen', 'Method of joints: ΣH = 0 and ΣV = 0 at each node, the second unknown by substitution'],
   methodCramer: ['Cramer', 'Cramer'],
@@ -198,8 +215,9 @@ export const UI_TEXTS = {
   selfCheckRun: ['Prüfen', 'Check'],
   selfCheckShow: ['Lösung zeigen', 'Show solution'],
   selfCheckClear: ['Leeren', 'Clear'],
-  footerText: ['Ebene Fachwerke aus Pendelstäben mit Einzelkräften an den Knoten: Gleichgewicht ΣH = 0, ΣV = 0 und ΣM = 0, Knotenverfahren, Ritterschnitt, Krafteck und Cremonaplan. Zug positiv, Druck negativ. Ohne Gewähr – Ergebnisse bitte selbst prüfen.', 'Plane trusses of pin-jointed bars with point loads at the nodes: equilibrium ΣH = 0, ΣV = 0 and ΣM = 0, method of joints, method of sections, force polygon and Cremona diagram. Tension positive, compression negative. No warranty – please check the results yourself.'],
-  footerTests: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
+  footerText: ['Ebene Fachwerke aus Pendelstäben mit Einzelkräften an den Knoten: Gleichgewicht ΣH = 0, ΣV = 0 und ΣM = 0, Knotenverfahren, Ritterschnitt, Krafteck und Cremonaplan. Zug positiv, Druck negativ. Lernhilfe ohne Gewähr.', 'Plane trusses of pin-jointed bars with point loads at the nodes: equilibrium ΣH = 0, ΣV = 0 and ΣM = 0, method of joints, method of sections, force polygon and Cremona diagram. Tension positive, compression negative. Learning aid, no warranty.'],
+  footerTests: ['Selbsttest', 'Self-test'],
+  footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
   footerKatex: ['Formeln mit', 'Formulas with'],
   footerLicense: ['(MIT-Lizenz)', '(MIT licence)'],
   footerStats: ['Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies', 'Anonymous visitor statistics with Cloudflare Web Analytics, without cookies'],
@@ -269,7 +287,12 @@ export function slopeText(alpha) {
   return null;
 }
 
-// Eingabe α: Grad (26.55) oder Steigung Δx:Δz wie im Raster der Prüfungsskizzen (3:2 → 33.69°).
+// Einheit der Zahlenfelder für den Zahlenleser (shared/format.js parseNumber/numberIssue, FW2-7): Die Einheit darf
+// im Feld stehen („6.5 m“, „650 cm“ → 6.5 m, „12 kN“), eine fremde nicht („12 kN“ im Feld x → „Einheit passt nicht:
+// erwartet m“). loadF: Betrag neuer Lasten in der Werkzeugleiste
+export const FIELD_UNITS = { x: 'm', z: 'm', F: 'kN', alpha: '°', loadF: 'kN' };
+
+// Eingabe α: Grad (26.55, auch „26.55°“) oder Steigung Δx:Δz wie im Raster der Prüfungsskizzen (3:2 → 33.69°).
 // Leer → null, ungültig → NaN.
 export function parseAlpha(text) {
   const t = String(text ?? '').trim();
@@ -279,7 +302,7 @@ export function parseAlpha(text) {
     if (!Number.isFinite(dx) || !Number.isFinite(dz) || (dx === 0 && dz === 0)) return NaN;
     return (Math.atan2(Math.abs(dz), Math.abs(dx)) * 180) / Math.PI;
   }
-  const value = parseNumber(t);
+  const value = parseNumber(t, FIELD_UNITS.alpha);
   return value === null ? null : value;
 }
 
@@ -481,10 +504,16 @@ export function systemKey(model) {
   return modelKey({ ...model, nodes: model.nodes.map((n) => ({ ...n, x: n.x - minX, z: n.z - minZ })) });
 }
 
+// Rückmeldung nach dem Speichern wie in den anderen Apps (X-11): „Als „Name.json“ gespeichert.“
+export function savedText(fileName) {
+  return L(`Als „${fileName}“ gespeichert.`, `Saved as “${fileName}”.`);
+}
+
 // Hinweis nach dem Speichern als .bb2d: Raster und was das Format nicht kennt („zieht am Knoten“, Ursprung,
 // Knoten neben ganzen Zentimetern)
-export function bb2dSavedText(model, { rasterCm, offGrid = false } = {}) {
-  const parts = [L(`Als .bb2d gespeichert (Raster ${rasterCm} cm).`, `Saved as .bb2d (grid ${rasterCm} cm).`)];
+export function bb2dSavedText(model, { rasterCm, offGrid = false, fileName = '' } = {}) {
+  const parts = [fileName ? L(`Als „${fileName}“ gespeichert (Raster ${rasterCm} cm).`, `Saved as “${fileName}” (grid ${rasterCm} cm).`)
+    : L(`Als .bb2d gespeichert (Raster ${rasterCm} cm).`, `Saved as .bb2d (grid ${rasterCm} cm).`)];
   if (model.loads.some((l) => l.pull)) parts.push(L('Das .bb2d-Format kennt „zieht am Knoten“ nicht: Diese Lasten werden mit gleicher Richtung und Grösse als drückend gespeichert.', 'The .bb2d format has no “pulls on the node”: these loads are saved as pushing with the same direction and magnitude.'));
   if (model.nodes.length) {
     const minX = Math.min(...model.nodes.map((n) => n.x));
@@ -560,6 +589,7 @@ export function isZeroShown(value, decimals) {
 }
 
 // Tabelle „Stab | Druck [kN] | Zug [kN] | Länge [m]“ wie im Kursskript, dazu die Lagerkräfte
+// Kräfte mit Tausendertrennung (grouped: schmales Leerzeichen ab 1 000, echtes Minus; FW2-20 wie BS2-16)
 export function forcesHtml(model, result, { decimals = 2, roman = false, layout = 'columns', colorBy = 'sign' } = {}) {
   if (!model.bars.length) return `<p class="fw-empty">${escapeHtml(L('Noch keine Stäbe.', 'No bars yet.'))}</p>`;
   const ok = result && result.ok;
@@ -576,7 +606,7 @@ export function forcesHtml(model, result, { decimals = 2, roman = false, layout 
       const values = g.items.map((e) => {
         const N = ok ? result.N[e.i] : NaN;
         const cls = !ok || !Number.isFinite(N) ? 'fw-none' : isZeroShown(N, decimals) ? 'fw-zero' : N < 0 ? 'fw-c' : 'fw-t';
-        const text = !ok || !Number.isFinite(N) ? '–' : isZeroShown(N, decimals) ? '0' : fixed(N, decimals).replace('-', '−');
+        const text = !ok || !Number.isFinite(N) ? '–' : isZeroShown(N, decimals) ? '0' : grouped(N, decimals);
         return `<td class="num ${cls}" data-ref="A:${e.bar.id}">${text}</td>`;
       }).join('');
       return `<div class="fw-table-wrap"><table class="fw-forces-table fw-rows"><caption>${escapeHtml(groupName[g.key])}</caption><tbody>`
@@ -591,8 +621,8 @@ export function forcesHtml(model, result, { decimals = 2, roman = false, layout 
       // ohne Lösung: Platzhalter gedämpft, nicht in der Farbe von Druck bzw. Zug (sähe nach einem Wert aus)
       if (!ok || !Number.isFinite(N)) cells = '<td class="num fw-none">–</td><td class="num fw-none">–</td>';
       else if (isZeroShown(N, decimals)) cells = `<td class="num fw-zero" colspan="2">0 <span class="fw-zero-note">(${escapeHtml(L('Nullstab', 'zero-force bar'))})</span></td>`;
-      else if (N < 0) cells = `<td class="num fw-c">${fixed(-N, decimals)}</td><td class="num fw-t"></td>`;
-      else cells = `<td class="num fw-c"></td><td class="num fw-t">${fixed(N, decimals)}</td>`;
+      else if (N < 0) cells = `<td class="num fw-c">${grouped(-N, decimals)}</td><td class="num fw-t"></td>`;
+      else cells = `<td class="num fw-c"></td><td class="num fw-t">${grouped(N, decimals)}</td>`;
       return `<tr data-ref="A:${bar.id}"><th scope="row">${swatch(i)}<span class="fw-bar-name">${htmlBarName(barLabel(model, bar.id))}</span> <span class="fw-ends">${escapeHtml(ends)}</span></th>${cells}<td class="num fw-len">${g && Number.isFinite(g.L) ? fixed(g.L, Math.max(2, Math.min(3, decimals))) : '–'}</td></tr>`;
     });
     const head = `<thead><tr><th scope="col">${escapeHtml(L('Stab', 'Bar'))}</th><th scope="col" class="num fw-c">${escapeHtml(L('Druck', 'Compression'))} [kN]</th><th scope="col" class="num fw-t">${escapeHtml(L('Zug', 'Tension'))} [kN]</th><th scope="col" class="num">${escapeHtml(L('Länge', 'Length'))} [m]</th></tr></thead>`;
@@ -604,7 +634,7 @@ export function forcesHtml(model, result, { decimals = 2, roman = false, layout 
       if (!active) return '<td class="num fw-na">–</td>';
       if (!ok || !Number.isFinite(value)) return '<td class="num fw-none">–</td>';
       if (isZeroShown(value, decimals)) return `<td class="num">${fixed(0, decimals)}</td>`;
-      return `<td class="num">${fixed(Math.abs(value), decimals)} <span class="fw-dir">${value > 0 ? pos : neg}</span></td>`;
+      return `<td class="num">${grouped(Math.abs(value), decimals)} <span class="fw-dir">${value > 0 ? pos : neg}</span></td>`;
     };
     const kindName = (s) => (s.kind === 'fest' ? L('Festlager', 'pinned') : L('Loslager', 'roller'));
     const supportRows = model.supports.map((s, i) => {
@@ -747,7 +777,7 @@ export function resultTexts(model, result, { roman = true, decimals = 2 } = {}) 
         : L('Nächster Schritt: Lager setzen', 'Next step: add supports');
     status = { ok: false, hint: true, text: step };
   } else if (result.status === 'invalid') {
-    status = { ok: false, text: L('Eingabefehler – siehe Markierungen links', 'Input errors – see the marks on the left') };
+    status = { ok: false, text: L('Eingabefehler – die Felder sind rot markiert', 'Input errors – the fields are marked red') };
   } else if (result.status === 'indeterminate') {
     status = { ok: false, text: L(`Statisch unbestimmt: ${count}`, `Statically indeterminate: ${count}`) };
   } else {
@@ -756,19 +786,42 @@ export function resultTexts(model, result, { roman = true, decimals = 2 } = {}) 
   return { status, errors, hints, warnings };
 }
 
-// Eingabefehler je Karte mit Zeile und Feld: [{ card, ref, field, level, text }]
+// FW2-20: title eines Namensfelds: der ganze Name (die Spalte zeigt nur den Anfang), dahinter der Hinweis
+export const named = (name, hint) => (name ? `${name} – ${hint}` : hint);
+// Attribute für das Namensfeld: der Hinweis bleibt in data-hint, damit setField den Tooltip beim Tippen nachführt
+const nameTitle = (name, hint) => `data-hint="${escapeHtml(hint)}" title="${escapeHtml(named(name, hint))}"`;
+
+// X-5: Eingabefehler als ganzer Satz für den roten Kasten im Ergebniskopf (die Zeile beim Feld bleibt).
+// entries aus issueEntries bzw. rejectedEntries (kept: Wert nicht übernommen, gerechnet wird mit dem bisherigen).
+const ISSUE_WORDS = { node: ['Knoten', 'Node'], bar: ['Stab', 'Bar'], support: ['Lager', 'Support'], load: ['Last', 'Load'] };
+export function headErrorText(entries) {
+  const errors = (entries || []).filter((e) => e.level === 'error');
+  if (!errors.length) return '';
+  const first = errors[0];
+  const word = ISSUE_WORDS[first.card] ? L(...ISSUE_WORDS[first.card]) : '';
+  const what = `${word ? `${word} ` : ''}${first.name ?? ''}: ${String(first.message ?? first.text).replace(/\.\s*$/, '')}`;
+  const kept = errors.every((e) => e.kept) ? L(' Gerechnet wird mit dem bisherigen Wert.', ' The previous value is used.') : '';
+  // der erste Fehler steht vorn: Wird der Satz gekürzt („…“), bleibt das Wichtigste sichtbar
+  if (errors.length === 1) return L(`${what} – das Feld ist rot markiert.${kept}`, `${what} – the field is marked red.${kept}`);
+  const more = errors.length - 1;
+  return L(`${what} – dazu ${more === 1 ? 'ein weiterer Eingabefehler' : `${more} weitere Eingabefehler`}, alle rot markiert.${kept}`,
+    `${what} – plus ${more === 1 ? 'one more input error' : `${more} more input errors`}, all marked red.${kept}`);
+}
+
+// Eingabefehler je Karte mit Zeile und Feld: [{ card, ref, field, level, text, name, message }]
 export function issueEntries(model, { roman = true } = {}) {
   const out = [];
   const letters = supportLetters(model);
+  const entry = (card, ref, field, name, message) => ({ card, ref, field, level: 'error', text: `${name}: ${message}`, name, message });
   for (const issue of inputIssues(model)) {
     const params = { ...(issue.params || {}) };
     if (issue.code === 'nodeSame') params.otherName = nodeName(model, params.other, roman);
     if (issue.code === 'barDouble' || issue.code === 'nodeOnBar') params.otherName = barLabel(model, params.other);
     const text = messageText({ code: issue.code, params });
-    if (issue.kind === 'node') out.push({ card: 'node', ref: `P:${issue.id}`, field: issue.code === 'nodeRange' ? params.field || 'x' : 'x', level: 'error', text: `${nodeName(model, issue.id, roman)}: ${text}` });
-    else if (issue.kind === 'bar') out.push({ card: 'bar', ref: `A:${issue.id}`, field: issue.code === 'barSelf' ? 'b' : 'a', level: 'error', text: `${barLabel(model, issue.id)}: ${text}` });
-    else if (issue.kind === 'support') out.push({ card: 'support', ref: `S:${issue.id}`, field: 'node', level: 'error', text: `${letters[issue.id] || '?'}: ${text}` });
-    else if (issue.kind === 'load') out.push({ card: 'load', ref: `L:${issue.id}`, field: issue.code === 'loadValue' || issue.code === 'loadRange' ? 'F' : 'node', level: 'error', text: `${loadLabel(model, issue.id)}: ${text}` });
+    if (issue.kind === 'node') out.push(entry('node', `P:${issue.id}`, issue.code === 'nodeRange' ? params.field || 'x' : 'x', nodeName(model, issue.id, roman), text));
+    else if (issue.kind === 'bar') out.push(entry('bar', `A:${issue.id}`, issue.code === 'barSelf' ? 'b' : 'a', barLabel(model, issue.id), text));
+    else if (issue.kind === 'support') out.push(entry('support', `S:${issue.id}`, 'node', letters[issue.id] || '?', text));
+    else if (issue.kind === 'load') out.push(entry('load', `L:${issue.id}`, issue.code === 'loadValue' || issue.code === 'loadRange' ? 'F' : 'node', loadLabel(model, issue.id), text));
   }
   // Hinweise (orange): Knoten ohne Stab, Last 0
   const used = new Set();
@@ -782,6 +835,38 @@ export function issueEntries(model, { roman = true } = {}) {
     if (l.F === 0) out.push({ card: 'load', ref: `L:${l.id}`, field: 'F', level: 'warn', text: L(`${loadLabel(model, l.id)}: Der Betrag ist 0, die Last wirkt nicht.`, `${loadLabel(model, l.id)}: the magnitude is 0, the load has no effect.`) });
   }
   return out;
+}
+
+// ---------------------------------------------------------------- Bedienhinweise (X-21)
+
+// „Bedienung: …“ als kurze Liste in drei Gruppen Maus · Tastatur · Handy (rein, tests-ui.js)
+export function helpHtml() {
+  return ['helpMouse', 'helpKeys', 'helpTouch'].map((key) => `<div class="fw-help-group"><h4>${escapeHtml(T(key))}</h4><ul>`
+    + T(`${key}List`).split('\n').map((line) => `<li>${escapeHtml(line)}</li>`).join('') + '</ul></div>').join('');
+}
+
+// ---------------------------------------------------------------- Tastenkürzel, die das Fachwerk ändern
+
+// Wo Entf und Pfeiltasten wirken: in der Skizze und in den Zeilen der Eingabetabellen (Löschkreuz, „drückt/zieht“)
+export const EDIT_SCOPE = '#figure, .inputs tr[data-ref]';
+
+// FW2-1: Welche Taste ändert das Fachwerk? 'delete' (nur Entf – die Rücktaste nie, sie gehört zum Tippen und zum
+// Zurückblättern), 'nudge' (Pfeiltasten) oder null. scope: Fokus in EDIT_SCOPE; field: '' (kein Feld), 'own' (Feld mit
+// eigenen Pfeiltasten: Textfeld, Auswahlliste) oder 'other'; selection: Anzahl gewählter Elemente; busy: Zeichnen läuft.
+export function editKey(key, { scope = false, field = '', selection = 0, busy = false } = {}) {
+  if (!scope || !selection) return null;
+  if (key === 'Delete') return field ? null : 'delete';
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(key)) return field === 'own' || busy ? null : 'nudge';
+  return null;
+}
+
+// Rückmeldung nach dem Verschieben per Taste, wenn die Skizze nicht zu sehen ist (FW2-1)
+export function nudgeText(names, dx, dz) {
+  const dist = fixed(Math.abs(dx || dz), 2);
+  const dir = dx > 0 ? L('nach rechts', 'to the right') : dx < 0 ? L('nach links', 'to the left') : dz > 0 ? L('nach oben', 'upwards') : L('nach unten', 'downwards');
+  const one = names.length === 1;
+  return L(`Knoten ${names.join(', ')} um ${dist} m ${dir} verschoben – ↶ holt ${one ? 'ihn' : 'sie'} zurück.`,
+    `${one ? 'Node' : 'Nodes'} ${names.join(', ')} moved ${dist} m ${dir} – ↶ brings ${one ? 'it' : 'them'} back.`);
 }
 
 // ---------------------------------------------------------------- ab hier nur im Browser
@@ -829,14 +914,6 @@ function setHtml(element, html) {
   highlightRows = null;
 }
 
-function toast(message, duration = 2600) {
-  const element = $('toast');
-  element.textContent = message;
-  element.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { element.hidden = true; }, duration);
-}
-
 // ---------- Module der anderen Beteiligten (fehlen sie, läuft die Seite mit Platzhaltern)
 
 async function tryImport(path) {
@@ -863,15 +940,53 @@ async function loadModules() {
 
 // ---------- Laden und Speichern
 
+// Zwei Tabs (FW2-2): Jeder Tab hält seinen Stand zusätzlich in sessionStorage und nimmt ihn beim Neuladen zuerst.
+// localStorage trägt den Stand des zuletzt schreibenden Tabs (für einen neuen Tab). Hat seit dem letzten eigenen
+// Schreiben ein anderer Tab dort etwas abgelegt, kommt es unter „Zuletzt“, bevor dieser Tab es überschreibt.
+const TAB_ID = Math.random().toString(36).slice(2, 10);
+let lastWritten = null;
+const toastedTabs = new Set();
+
 function storeModel() {
+  const raw = JSON.stringify({
+    model: state.model, exampleId: state.exampleId, decimals: state.decimals, view: state.view,
+    toolOptions: state.toolOptions, cut: state.cut.bars, polygon: state.polygon, tab: TAB_ID,
+  });
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({
-      model: state.model, exampleId: state.exampleId, decimals: state.decimals, view: state.view,
-      toolOptions: state.toolOptions, cut: state.cut.bars, polygon: state.polygon,
-    }));
+    sessionStorage.setItem(STORAGE_KEY, raw);
+  } catch {
+    // ohne Speicher je Tab weiter
+  }
+  try {
+    const current = localStorage.getItem(STORAGE_KEY);
+    if (current && current !== lastWritten && current !== raw) rememberForeign(current);
+    localStorage.setItem(STORAGE_KEY, raw);
+    lastWritten = raw;
   } catch {
     // privater Modus oder voller Speicher: ohne Zwischenspeicher weiter
   }
+}
+
+// Stand eines anderen Tabs unter „Zuletzt“ legen (je Tab ein Eintrag, der jüngste); true, wenn etwas dazukam
+function rememberForeign(raw, { notify = false } = {}) {
+  let other = null;
+  try {
+    other = JSON.parse(raw);
+  } catch {
+    return false;
+  }
+  if (!other || typeof other !== 'object' || other.tab === TAB_ID) return false;
+  const model = other.model ? sanitizeModel(other.model) : null;
+  if (!model || systemKey(model) === systemKey(state.model)) return false;
+  const cut = Array.isArray(other.cut) ? other.cut.filter((id) => model.bars.some((b) => b.id === id)).slice(0, 3) : [];
+  const added = rememberModel(model, typeof other.exampleId === 'string' ? other.exampleId : '', { cut, tab: typeof other.tab === 'string' ? other.tab : '' });
+  const tab = typeof other.tab === 'string' ? other.tab : '?';
+  if (added && notify && !toastedTabs.has(tab)) {
+    toastedTabs.add(tab);
+    toast(L('In einem anderen Tab geändert. Dieser Tab behält seinen Stand; der andere liegt unter „Zuletzt“.',
+      'Changed in another tab. This tab keeps its state; the other one is under “Recent”.'), 6000);
+  }
+  return added;
 }
 
 // Darstellung aus dem Speicher (gilt auch, wenn ein geteilter Link geöffnet wird)
@@ -919,11 +1034,29 @@ function exampleModel(example) {
 
 function initialModel() {
   let stored = null;
+  let shared = null;
   try {
-    stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    lastWritten = localStorage.getItem(STORAGE_KEY);
+    shared = JSON.parse(lastWritten || 'null');
+  } catch {
+    shared = null;
+  }
+  // derselbe Tab neu geladen: sein eigener Stand, auch wenn ein anderer Tab inzwischen gespeichert hat (FW2-2)
+  try {
+    stored = JSON.parse(sessionStorage.getItem(STORAGE_KEY) || 'null');
   } catch {
     stored = null;
   }
+  if (stored && stored.model && shared && shared.model) {
+    const own = sanitizeModel(stored.model);
+    const other = sanitizeModel(shared.model);
+    if (own && other && systemKey(own) !== systemKey(other)
+      && rememberModel(other, typeof shared.exampleId === 'string' ? shared.exampleId : '', { cut: Array.isArray(shared.cut) ? shared.cut : [], tab: typeof shared.tab === 'string' ? shared.tab : '' })) {
+      setTimeout(() => toast(L('In einem anderen Tab geändert. Dieser Tab behält seinen Stand; der andere liegt unter „Zuletzt“.',
+        'Changed in another tab. This tab keeps its state; the other one is under “Recent”.'), 6000), 0);
+    }
+  }
+  if (!stored || !stored.model) stored = shared;
   restoreSettings(stored);
   const hash = location.hash.replace(/^#/, '');
   if (hash.startsWith('m=')) {
@@ -987,10 +1120,10 @@ function renderNodeTable() {
     // Felder mit Knotennamen, damit ein Screenreader sagt, welcher Knoten gemeint ist (FW-19)
     const shown = nodeName(model, n.id, state.view.roman);
     return `<tr data-index="${i}" data-ref="P:${n.id}">
-      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(n.name)}" placeholder="${escapeHtml(auto)}" maxlength="${LIMITS.name}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(L(`Name des Knotens ${auto}`, `Name of node ${auto}`))}" title="${escapeHtml(L(`Eigener Name, leer = ${auto}`, `Own name, empty = ${auto}`))}"></td>
+      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(n.name)}" placeholder="${escapeHtml(auto)}" maxlength="${LIMITS.name}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(L(`Name von Knoten ${shown}`, `Name of node ${shown}`))}" ${nameTitle(n.name, L(`Eigener Name, leer = ${auto}`, `Own name, empty = ${auto}`))}></td>
       <td><label class="cell"><span>x</span>${num(n.x)} data-field="x" aria-label="${escapeHtml(L(`x von Knoten ${shown} in m`, `x of node ${shown} in m`))}"></label></td>
       <td><label class="cell"><span>z</span>${num(n.z)} data-field="z" aria-label="${escapeHtml(L(`z von Knoten ${shown} in m`, `z of node ${shown} in m`))}"></label></td>
-      <td class="tools"><button type="button" class="icon" data-action="remove" title="${escapeHtml(L('Knoten entfernen (mit seinen Stäben, Lagern und Lasten)', 'Remove node (with its bars, supports and loads)'))}" aria-label="${escapeHtml(L(`Knoten ${auto} entfernen`, `Remove node ${auto}`))}">✕</button></td>
+      <td class="tools"><button type="button" class="icon" data-action="remove" title="${escapeHtml(L('Knoten entfernen (mit seinen Stäben, Lagern und Lasten)', 'Remove node (with its bars, supports and loads)'))}" aria-label="${escapeHtml(L(`Knoten ${shown} entfernen`, `Remove node ${shown}`))}">✕</button></td>
     </tr>`;
   });
   $('nodeTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
@@ -1011,7 +1144,7 @@ function renderBarTable() {
   const rows = model.bars.map((bar, i) => {
     const auto = `S${i + 1}`;
     return `<tr data-index="${i}" data-ref="A:${bar.id}">
-      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(bar.name)}" placeholder="${auto}" maxlength="${LIMITS.name}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(L(`Name des Stabs ${auto}`, `Name of bar ${auto}`))}" title="${escapeHtml(L(`Name wie in der Aufgabe, z. B. O1, U2, D1′; leer = ${auto}`, `Name as in the task, e.g. O1, U2, D1′; empty = ${auto}`))}"></td>
+      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(bar.name)}" placeholder="${auto}" maxlength="${LIMITS.name}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(L(`Name von Stab ${barLabel(model, bar.id)}`, `Name of bar ${barLabel(model, bar.id)}`))}" ${nameTitle(bar.name, L(`Name wie in der Aufgabe, z. B. O1, U2, D1′; leer = ${auto}`, `Name as in the task, e.g. O1, U2, D1′; empty = ${auto}`))}></td>
       <td><label class="cell"><span>${escapeHtml(L('von', 'from'))}</span><select data-field="a" aria-label="${escapeHtml(L(`Anfangsknoten von Stab ${barLabel(model, bar.id)}`, `Start node of bar ${barLabel(model, bar.id)}`))}">${nodeOptions(bar.a)}</select></label></td>
       <td><label class="cell"><span>${escapeHtml(L('bis', 'to'))}</span><select data-field="b" aria-label="${escapeHtml(L(`Endknoten von Stab ${barLabel(model, bar.id)}`, `End node of bar ${barLabel(model, bar.id)}`))}">${nodeOptions(bar.b)}</select></label></td>
       <td class="fw-len" data-len>${escapeHtml(barLengthText(bar))}</td>
@@ -1082,7 +1215,7 @@ function renderLoadTable() {
       : L('Pfeil drückt auf den Knoten (Spitze am Knoten, „zum Knoten hin“) – Klick: zieht', 'Arrow pushes on the node (tip at the node, “towards the node”) – click: pulls');
     const loadName = loadLabel(model, load.id);
     const main = `<tr data-index="${i}" data-ref="L:${load.id}" class="${oblique ? 'is-oblique' : ''}">
-      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(load.name)}" placeholder="${auto}" maxlength="${LIMITS.name}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(L(`Name der Last ${auto}`, `Name of load ${auto}`))}" title="${escapeHtml(L(`Name wie in der Aufgabe, z. B. F1, H oder G; leer = ${auto}`, `Name as in the task, e.g. F1, H or G; empty = ${auto}`))}"></td>
+      <td class="label strong"><input type="text" class="name-input" data-field="name" value="${escapeHtml(load.name)}" placeholder="${auto}" maxlength="${LIMITS.name}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(L(`Name von Last ${loadName}`, `Name of load ${loadName}`))}" ${nameTitle(load.name, L(`Name wie in der Aufgabe, z. B. F1, H oder G; leer = ${auto}`, `Name as in the task, e.g. F1, H or G; empty = ${auto}`))}></td>
       <td class="fw-node"><select data-field="node" aria-label="${escapeHtml(L(`Knoten der Last ${loadName}`, `Node of load ${loadName}`))}" title="${escapeHtml(L('Knoten', 'Node'))}">${nodeOptions(load.node)}</select></td>
       <td><label class="cell"><span>kN</span>${num(load.F)} data-field="F" aria-label="${escapeHtml(L(`Betrag von ${loadName} in kN`, `Magnitude of ${loadName} in kN`))}"></label></td>
       <td class="dir"><select data-field="dir" title="${escapeHtml(L('Richtung (schräg: Pfeil wählen, dann α)', 'Direction (inclined: choose the arrow, then α)'))}" aria-label="${escapeHtml(L(`Richtung von ${loadName}`, `Direction of ${loadName}`))}">${options}</select></td>
@@ -1219,6 +1352,8 @@ function setField(target) {
   const field = target.dataset.field;
   if (field === 'name') {
     item.name = target.value.trim().slice(0, LIMITS.name);
+    // Tooltip mit dem ganzen Namen gleich nachführen (die Zeile wird beim Tippen nicht neu aufgebaut)
+    if (target.dataset.hint) target.title = named(item.name, target.dataset.hint);
     return kind === 'P' ? 'labels' : null;
   }
   if (target.tagName === 'SELECT') {
@@ -1253,7 +1388,7 @@ function setField(target) {
     else state.slopes.delete(item.id);
     return null;
   }
-  const value = parseNumber(target.value);
+  const value = parseNumber(target.value, FIELD_UNITS[field]);
   const valid = value !== null && !Number.isNaN(value);
   // über der Grenze: Feld rot mit Meldung, im Modell bleibt der bisherige Wert (sonst fiele der Knoten bzw. die Last
   // beim Neuladen weg, model.js sanitizeModel)
@@ -1290,7 +1425,8 @@ function rejectedEntries() {
       continue;
     }
     const name = node ? nodeName(state.model, id, state.view.roman) : loadLabel(state.model, id);
-    out.push({ card: node ? 'node' : 'load', ref, field, level: 'error', text: `${name}: ${messageText({ code })}` });
+    const message = messageText({ code });
+    out.push({ card: node ? 'node' : 'load', ref, field, level: 'error', text: `${name}: ${message}`, name, message, kept: true });
   }
   return out;
 }
@@ -1305,8 +1441,14 @@ function markChanged(key) {
 
 // ---------- Rechnen und Darstellen
 
+// „Bild speichern“: immer in der festen Breite von shared/export-image.js (EXPORT_WIDTH, 860 wie in allen Apps), auch
+// am Handy und im Breitbild (FW2-6) – sonst fehlen im Bild am Handy die Stabkräfte
+export { EXPORT_WIDTH };
+let exportWidth = 0;
+
 function figureWidth() {
   if (printing) return PRINT_WIDTH;
+  if (exportWidth) return exportWidth;
   const box = $('figure');
   const style = getComputedStyle(box);
   const inner = box.clientWidth - parseFloat(style.paddingLeft || '0') - parseFloat(style.paddingRight || '0');
@@ -1446,6 +1588,13 @@ function drawFigure() {
   }
   if (!out || !out.svg || !out.frame) out = fallbackFigure(state.model, shownResult(), view);
   setHtml($('figure'), out.svg);
+  // „Stabkräfte: siehe Tabelle“ als Zeile unter der Skizze, nicht im Bild (FW2-3)
+  const note = $('figureNote');
+  if (note.textContent !== (out.frame.note || '')) note.textContent = out.frame.note || '';
+  note.hidden = !out.frame.note;
+  // leeres Blatt: nichts als Bild zu speichern (FW2-24)
+  const empty = !state.model.nodes.length;
+  for (const button of $('exportMenu').querySelectorAll('[data-export]')) button.disabled = empty;
   state.frame = out.frame;
   // neues Fachwerk zeichnen: Abbildung des ersten Bildes festhalten (siehe drawingLock)
   if (state.drawFit && !state.drawFrame && out.frame.base && !printing) state.drawFrame = out.frame;
@@ -1591,10 +1740,17 @@ function renderResultHead() {
   const st = texts.status;
   const cls = st.ok ? 'is-ok' : st.warn ? 'is-warn' : st.hint ? 'is-hint' : 'is-bad';
   const mark = st.ok ? '✓ ' : st.warn ? '! ' : st.hint ? '→ ' : '✕ ';
-  setHtml($('taskTitle'), `<strong title="${escapeHtml(title)}">${escapeHtml(title || L('Eigenes Fachwerk', 'Your truss'))}</strong><span>${escapeHtml(sub)}</span>`
-    + `<span class="fw-status ${cls}" title="${escapeHtml(st.text)}">${mark}${escapeHtml(st.text)}</span>`);
-  // ausführliche Meldungen unter der Skizze; Aufbau-Hinweise neutral, nicht als Fehler
-  setHtml($('summary'), texts.errors.map((text) => `<div class="sol-error">${escapeHtml(text)}</div>`).join(''));
+  // Eingabefehler (X-5): roter Kasten mit ganzem Satz statt der Zustandszeile, gleich hoch (css/fachwerker.css);
+  // ein Klick springt zum ersten roten Feld
+  const issues = [...issueEntries(model, { roman: state.view.roman }), ...rejectedEntries()].filter((e) => e.level === 'error');
+  const errorText = headErrorText(issues);
+  const status = errorText
+    ? `<span class="fw-status is-bad sol-error fw-head-error"><button type="button" data-goto="${escapeHtml(`${issues[0].ref}|${issues[0].field}`)}" title="${escapeHtml(errorText)}">${escapeHtml(errorText)}</button></span>`
+    : `<span class="fw-status ${cls}" title="${escapeHtml(st.text)}">${mark}${escapeHtml(st.text)}</span>`;
+  setHtml($('taskTitle'), `<strong title="${escapeHtml(title)}">${escapeHtml(title || L('Eigenes Fachwerk', 'Your truss'))}</strong><span>${escapeHtml(sub)}</span>${status}`);
+  // ausführliche Meldungen unter der Skizze; Aufbau-Hinweise neutral, nicht als Fehler. Eingabefehler stehen schon
+  // im Kasten oben und bei den Feldern
+  setHtml($('summary'), (result.status === 'invalid' && errorText ? [] : texts.errors).map((text) => `<div class="sol-error">${escapeHtml(text)}</div>`).join(''));
   const items = [...texts.hints.map((text) => `<li class="note">${escapeHtml(text)}</li>`), ...texts.warnings.map((text) => `<li class="warn">${escapeHtml(text)}</li>`)];
   setHtml($('messages'), items.length ? `<ul class="messages">${items.join('')}</ul>` : '');
 }
@@ -1664,6 +1820,8 @@ function renderPolygon() {
   $('polygonReadOff').checked = !!p.readOff;
   $('polygonNode').value = nodeId === null ? '' : String(nodeId);
   $('polygonSense').value = p.sense;
+  // FW2-21: im Cremonaplan steuert die Knotenwahl nur die hervorgehobene Fläche
+  $('polygonNodeLabel').querySelector('span').textContent = T(p.mode === 'cremona' ? 'polygonNodeHighlight' : 'polygonNode');
   $('polygonMode').querySelectorAll('button[data-mode]').forEach((button) => {
     const on = button.dataset.mode === p.mode;
     button.classList.toggle('on', on);
@@ -1838,7 +1996,6 @@ function renderRitter() {
   }
   setHtml($('ritterBody'), parts.join(''));
   enhanceSteps($('ritterBody'), { explain: document.documentElement.dataset.solMode === 'explain' });
-  localizeSteps($('ritterBody'));
   applyHighlight();
 }
 
@@ -1932,7 +2089,6 @@ function renderSolution() {
   collectTerms(box);
   box.querySelectorAll('details > summary').forEach((s) => { if (open.includes(s.textContent)) s.parentElement.open = true; });
   enhanceSteps(box, { explain, changed: () => renderLazyTex() });
-  localizeSteps(box);
   solutionCost = performance.now() - started;
 }
 
@@ -2178,13 +2334,6 @@ function prepareSolutionForPrint() {
   renderLazyTex(true);
 }
 
-// shared/step-list.js setzt einen deutschen Tooltip auf die Schritttitel: übersetzen
-function localizeSteps(root) {
-  root.querySelectorAll('section.sol-step > h3[role="button"]').forEach((head) => {
-    head.title = L('Rechnung auf- oder zuklappen', 'Expand or collapse the calculation');
-  });
-}
-
 // ---------- Eingabefehler je Karte
 
 const ISSUE_LISTS = { node: 'nodeIssues', bar: 'barIssues', support: 'supportIssues', load: 'loadIssues' };
@@ -2194,7 +2343,7 @@ function showIssues() {
   document.querySelectorAll('.inputs [data-field].warn, .inputs [data-field].invalid').forEach((field) => {
     field.classList.remove('warn', 'fw-issue');
     // rot bleibt nur ein Zahlenfeld, das sich nicht lesen lässt (leer oder keine Zahl)
-    const value = field.tagName === 'INPUT' && field.dataset.field !== 'name' ? parseNumber(field.value) : 0;
+    const value = field.tagName === 'INPUT' && field.dataset.field !== 'name' ? parseNumber(field.value, FIELD_UNITS[field.dataset.field]) : 0;
     if (Number.isFinite(value)) field.classList.remove('invalid');
   });
   document.querySelectorAll('.inputs tr.has-error, .inputs tr.has-warn').forEach((row) => row.classList.remove('has-error', 'has-warn'));
@@ -2206,11 +2355,27 @@ function showIssues() {
     if (field) field.classList.add(issue.level === 'error' ? 'invalid' : 'warn', 'fw-issue');
   }
   document.querySelectorAll('.inputs tr.has-error.has-warn').forEach((row) => row.classList.remove('has-warn'));
+  // FW2-7: Fehler nicht nur an der Farbe – Bildschirmleser melden das Feld als ungültig
+  document.querySelectorAll('.inputs [data-field]').forEach((field) => {
+    if (field.classList.contains('invalid')) field.setAttribute('aria-invalid', 'true');
+    else field.removeAttribute('aria-invalid');
+  });
   for (const [card, listId] of Object.entries(ISSUE_LISTS)) {
     const items = issues.filter((issue) => issue.card === card)
-      .map((issue) => `<li class="${issue.level}"><button type="button" data-goto="${issue.ref}|${issue.field}">${escapeHtml(issue.text)}</button></li>`);
+      .map((issue) => `<li class="${issue.level}"><button type="button" data-goto="${issue.ref}|${issue.field}">${escapeHtml(withUnitIssue(issue))}</button></li>`);
     setHtml($(listId), items.join(''));
   }
+}
+
+// Steht in einem Feld der Zeile eine Zahl mit fremder Einheit, sagt die Meldung das dazu (wie StatiCulator):
+// „K3: Knoten ohne gültige Koordinaten (Einheit passt nicht: erwartet m)“
+function withUnitIssue(issue) {
+  if (issue.level !== 'error') return issue.text;
+  for (const input of document.querySelectorAll(`.inputs tr[data-ref="${issue.ref}"] input[data-field]`)) {
+    const unit = FIELD_UNITS[input.dataset.field];
+    if (unit && readNumber(input.value, unit).issue === 'unit') return `${issue.text} (${numberIssue(input.value, unit)})`;
+  }
+  return issue.text;
 }
 
 function gotoIssue(target) {
@@ -2562,7 +2727,8 @@ function deleteSelection() {
   markChanged(null);
   renderInputs();
   scheduleUpdate();
-  toast(L(`${total} ${total === 1 ? 'Element' : 'Elemente'} gelöscht – ↶ holt sie zurück.`, `${total} ${total === 1 ? 'element' : 'elements'} deleted – ↶ brings them back.`));
+  toast(total === 1 ? L('1 Element gelöscht – ↶ holt es zurück.', '1 element deleted – ↶ brings it back.')
+    : L(`${total} Elemente gelöscht – ↶ holt sie zurück.`, `${total} elements deleted – ↶ brings them back.`));
 }
 
 // Pfeiltasten: gewählte Knoten (und Stabenden) um einen Rasterschritt verschieben
@@ -2588,6 +2754,11 @@ function nudgeSelection(dx, dz) {
   refreshInputValues();
   flash(ids.map((id) => findRow(`P:${id}`)));
   scheduleUpdate();
+  // Skizze nicht zu sehen (Fokus in der Knotentabelle, Handy): sagen, was die Taste getan hat (FW2-1)
+  const box = $('figure').getBoundingClientRect();
+  if (box.bottom < 60 || box.top > window.innerHeight - 60) {
+    toast(nudgeText(ids.map((id) => nodeName(state.model, id, state.view.roman)), dx, dz));
+  }
 }
 
 // ---------- Inline-Feld für den Betrag einer Last (nach dem Setzen in der Skizze)
@@ -2599,7 +2770,7 @@ function closeLoadEditor(commit) {
   const { input, loadId } = loadEditor;
   loadEditor = null;
   if (commit) {
-    const value = parseNumber(input.value);
+    const value = parseNumber(input.value, FIELD_UNITS.F);
     const load = state.model.loads.find((l) => l.id === loadId);
     if (load && Number.isFinite(value) && value !== 0) {
       Object.assign(load, positiveLoad({ ...load, F: value }));
@@ -2653,6 +2824,51 @@ function openLoadEditor(loadId, clientX, clientY) {
   }, 0);
 }
 
+// ---------- Radiogruppen wie im Muster (FW2-17): ein Tab-Halt (der gewählte Knopf), Pfeiltasten wechseln und wählen,
+// Pos1/Ende springen an den Anfang bzw. ans Ende. Der Tab-Halt folgt aria-checked (MutationObserver).
+export const RADIO_GROUPS = ['#toolBar .fw-seg[role="radiogroup"]', '#tableLayout', '#polygonMode', '#methodSwitch'];
+const RADIO_KEYS = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1, Home: 'first', End: 'last' };
+
+// Ziel einer Taste in einer Liste von Knöpfen (rein, tests-ui.js): Index oder -1; gesperrte werden übersprungen
+export function radioTarget(key, index, enabled) {
+  const step = RADIO_KEYS[key];
+  const n = enabled.length;
+  if (!step || !n || !enabled.some(Boolean)) return -1;
+  if (step === 'first') return enabled.indexOf(true);
+  if (step === 'last') return enabled.lastIndexOf(true);
+  for (let k = 1; k <= n; k++) {
+    const i = (((index + step * k) % n) + n) % n;
+    if (enabled[i]) return i;
+  }
+  return -1;
+}
+
+function syncRoving(group) {
+  const radios = [...group.querySelectorAll('[role="radio"]')];
+  const current = radios.find((r) => r.getAttribute('aria-checked') === 'true' && !r.disabled) || radios.find((r) => !r.disabled) || radios[0];
+  radios.forEach((r) => { r.tabIndex = r === current ? 0 : -1; });
+}
+
+function initRadioGroups() {
+  for (const selector of RADIO_GROUPS) {
+    const group = document.querySelector(selector);
+    if (!group) continue;
+    syncRoving(group);
+    new MutationObserver(() => syncRoving(group)).observe(group, { subtree: true, attributes: true, attributeFilter: ['aria-checked', 'disabled'], childList: true });
+    group.addEventListener('keydown', (event) => {
+      const radio = event.target.closest('[role="radio"]');
+      if (!radio || event.altKey || event.ctrlKey || event.metaKey || !(event.key in RADIO_KEYS)) return;
+      const radios = [...group.querySelectorAll('[role="radio"]')];
+      const next = radioTarget(event.key, radios.indexOf(radio), radios.map((r) => !r.disabled));
+      if (next < 0) return;
+      event.preventDefault();
+      event.stopPropagation();
+      radios[next].click();
+      radios[next].focus();
+    });
+  }
+}
+
 // ---------- Werkzeug-Optionen über der Skizze
 
 function renderToolOptions() {
@@ -2671,8 +2887,8 @@ function renderToolOptions() {
   else if (tool === 'support') {
     const kinds = [['auto', L('Art: automatisch', 'Type: automatic')], ['fest', L('Festlager', 'Pinned')], ['los', L('Loslager', 'Roller')]];
     const sides = [['unten', L('unten', 'bottom')], ['oben', L('oben', 'top')], ['links', L('links (Wand)', 'left (wall)')], ['rechts', L('rechts (Wand)', 'right (wall)')]];
-    html = `<label>${escapeHtml(L('Neues Lager', 'New support'))} <select data-option="supportKind">${kinds.map(([v, t]) => `<option value="${v}"${o.supportKind === v ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>`
-      + `<label>${escapeHtml(L('Seite', 'Side'))} <select data-option="supportSide">${sides.map(([v, t]) => `<option value="${v}"${o.supportSide === v ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>`
+    html = `<label><span class="fw-opt-label">${escapeHtml(L('Neues Lager', 'New support'))}</span> <select data-option="supportKind" aria-label="${escapeHtml(L('Art des neuen Lagers', 'Type of the new support'))}">${kinds.map(([v, t]) => `<option value="${v}"${o.supportKind === v ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>`
+      + `<label><span class="fw-opt-label">${escapeHtml(L('Seite', 'Side'))}</span> <select data-option="supportSide" aria-label="${escapeHtml(L('Seite des neuen Lagers', 'Side of the new support'))}">${sides.map(([v, t]) => `<option value="${v}"${o.supportSide === v ? ' selected' : ''}>${escapeHtml(t)}</option>`).join('')}</select></label>`
       + hint(L('Knoten anklicken · nochmals = Fest/Los · Alt+Klick = Seite drehen', 'Click a node · again = pinned/roller · Alt+click = turn side'));
   } else if (tool === 'load') {
     html = `<label>${escapeHtml(L('Betrag neuer Lasten', 'Magnitude of new loads'))} <input type="text" inputmode="decimal" data-option="loadF" value="${escapeHtml(plain(o.loadF))}" class="fw-option-num"> kN</label>`
@@ -2682,6 +2898,13 @@ function renderToolOptions() {
 }
 
 // ---------- Zuletzt
+
+// „Zuletzt“ mit einem neuen Eintrag vorn: ohne dasselbe Fachwerk und ohne den älteren Stand desselben anderen Tabs
+// (rein, tests-ui.js)
+export function recentWith(list, entry, max = RECENT_MAX) {
+  const rest = list.filter((e) => e.key !== entry.key && !(entry.tab && e.tab === entry.tab));
+  return [entry, ...rest].slice(0, max);
+}
 
 function readRecent() {
   try {
@@ -2693,15 +2916,15 @@ function readRecent() {
 }
 
 // Fachwerk in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (leer oder unverändertes Beispiel)
-function rememberModel(model, exampleId) {
+// cut: Ritterschnitt dieses Fachwerks; tab: Herkunft, wenn es aus einem anderen Tab stammt (je Tab nur der jüngste Stand)
+function rememberModel(model, exampleId, { cut = state.cut.bars, tab = '' } = {}) {
   if (!model || !model.nodes.length || !model.bars.length) return false;
   const key = systemKey(model);
   const example = exampleById(exampleId);
   if (example && systemKey(sanitizeModel(clone(example.model))) === key) return false;
-  const list = readRecent().filter((entry) => entry.key !== key);
-  list.unshift({ key, title: model.title || '', at: Date.now(), model, cut: state.cut.bars });
+  const list = recentWith(readRecent(), { key, title: model.title || '', at: Date.now(), model, cut, ...(tab ? { tab } : {}) });
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(list.slice(0, RECENT_MAX)));
+    localStorage.setItem(RECENT_KEY, JSON.stringify(list));
   } catch {
     // voller Speicher: ohne Liste weiter
   }
@@ -2717,7 +2940,7 @@ function rememberCurrent() {
 function renderRecent() {
   const list = readRecent();
   $('recentPicker').hidden = !list.length;
-  $('recentSelect').innerHTML = `<option value="">${escapeHtml(L('zurückholen …', 'restore …'))}</option>`
+  $('recentSelect').innerHTML = `<option value="">${escapeHtml(L('Verlauf …', 'History …'))}</option>`
     + list.map((entry, i) => `<option value="${i}">${escapeHtml(entry.title || `${L('ohne Titel', 'untitled')} · ${countsText(sanitizeModel(entry.model) || emptyModel())}`)} · ${escapeHtml(agoText(entry.at))}</option>`).join('');
   $('recentSelect').value = '';
 }
@@ -2819,7 +3042,7 @@ function saveFile(kind = 'bb2d') {
   if (kind === 'json') {
     const json = JSON.stringify({ app: APP_NAME, v: 1, model }, null, 1);
     download(new Blob([json], { type: 'application/json' }), `${fileBaseName(model.title)}.json`);
-    toast(L('Als .json gespeichert (mit allen Angaben).', 'Saved as .json (with all details).'), 3500);
+    toast(savedText(`${fileBaseName(model.title)}.json`), 3500);
     return;
   }
   // Der Desktop-Leser ist streng: doppelte Stäbe, Knoten aufeinander usw. machen die ganze Datei unlesbar
@@ -2829,7 +3052,7 @@ function saveFile(kind = 'bb2d') {
   }
   const { text, rasterCm, offGrid } = toBb2d(model, { name: model.title || '', prefer: Math.round((state.view.gridStep || 1) * 100) });
   download(new Blob([text], { type: 'application/json' }), `${fileBaseName(model.title)}.bb2d`);
-  const note = bb2dSavedText(model, { rasterCm, offGrid });
+  const note = bb2dSavedText(model, { rasterCm, offGrid, fileName: `${fileBaseName(model.title)}.bb2d` });
   toast(note, note.length > 60 ? 8000 : 3500);
 }
 
@@ -2865,59 +3088,46 @@ async function saveImage(format) {
   const theme = root.getAttribute('data-theme');
   const selection = state.selection.slice();
   const zoom = state.zoom;
-  // Breitbild: Bild trotzdem so breit wie in der gewohnten Ansicht. Die Spalten wechseln nur kurz, ohne dass der
-  // Browser dazwischen zeichnet: exportImage misst und kopiert die Skizze gleich beim Aufruf.
-  const wide = root.classList.contains('wide');
-  try {
-    root.setAttribute('data-theme', 'light');
-    root.classList.remove('wide');
-    state.selection = [];
-    state.zoom = null;
-    $('figure').__html = null;
-    drawFigure();
-    const svg = $('figure').querySelector('svg');
-    svg.querySelectorAll('.fw-overlay, .cursor-layer, .hl-layer').forEach((el) => el.remove());
-    // Schrift fürs Bild: Word und andere Programme kennen system-ui nicht (wird über die berechneten Stile übernommen)
-    svg.style.fontFamily = "'Segoe UI', Arial, Helvetica, sans-serif";
-    const saving = exportImage(format, [svg], state.model.title, fileBaseName(state.model.title));
-    root.classList.toggle('wide', wide);
-    await saving;
-    toast(format === 'svg' ? L('Bild als SVG gespeichert.', 'Image saved as SVG.') : L('Bild als PNG gespeichert.', 'Image saved as PNG.'));
-  } catch (error) {
-    toast(L('Das Bild liess sich nicht speichern.', 'The image could not be saved.'));
-    console.error(error);
-  } finally {
-    root.classList.toggle('wide', wide);
+  let restored = false;
+  // nach dem Kopieren (exportImage ruft es gleich auf) wieder die gewöhnliche Ansicht
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    exportWidth = 0;
     if (theme) root.setAttribute('data-theme', theme);
     state.selection = selection;
     state.zoom = zoom;
     $('figure').__html = null;
     drawFigure();
-  }
-}
-
-// ---------- Farbschema
-
-const THEME_ORDER = ['auto', 'light', 'dark'];
-let themeMemory = 'auto';
-
-function themeChoice() {
+  };
   try {
-    const stored = localStorage.getItem(THEME_KEY);
-    return THEME_ORDER.includes(stored) ? stored : themeMemory;
-  } catch {
-    return themeMemory;
+    root.setAttribute('data-theme', 'light');
+    state.selection = [];
+    state.zoom = null;
+    // Funktionsform: Die Skizze wird für das Bild in der festen Breite gezeichnet (unabhängig von Fenster und
+    // Breitbild) und von exportImage sofort kopiert, bevor der Browser zeichnet
+    await exportImage(format, (width) => {
+      exportWidth = width;
+      $('figure').__html = null;
+      drawFigure();
+      const svg = $('figure').querySelector('svg');
+      if (!svg) return [];
+      svg.style.width = `${width}px`;
+      svg.style.maxWidth = 'none';
+      // Cursor-, Hervorhebungs- und Trefferebenen entfernt shared/export-image.js; Fachwerkers eigene Einblendungen hier
+      svg.querySelectorAll('.fw-overlay').forEach((el) => el.remove());
+      // Schrift fürs Bild: Word und andere Programme kennen system-ui nicht (wird über die berechneten Stile übernommen)
+      svg.style.fontFamily = "'Segoe UI', Arial, Helvetica, sans-serif";
+      return [svg];
+    }, state.model.title, fileBaseName(state.model.title), { restore });
+    toast(format === 'svg' ? L('Bild als SVG gespeichert.', 'Image saved as SVG.') : L('Bild als PNG gespeichert.', 'Image saved as PNG.'));
+  } catch (error) {
+    // Meldungen von shared/export-image.js kommen schon übersetzt
+    toast(error && error.message ? error.message : L('Das Bild liess sich nicht speichern.', 'The image could not be saved.'));
+    console.error(error);
+  } finally {
+    restore();
   }
-}
-
-function applyTheme(choice) {
-  themeMemory = choice;
-  const dark = choice === 'dark' || (choice === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  // Zeichen und Wort getrennt: Zwischen 981 und 1200 px steht nur das Zeichen (Kopfzeile in zwei Zeilen, FW-15)
-  const [icon, word] = choice === 'light' ? ['☀', L('Hell', 'Light')] : choice === 'dark' ? ['☾', L('Dunkel', 'Dark')] : ['◐', 'Auto'];
-  $('themeButton').innerHTML = `<span aria-hidden="true">${icon}</span><span class="fw-theme-word"> ${escapeHtml(word)}</span>`;
-  $('themeButton').setAttribute('aria-label', `${L('Farbschema', 'Colour scheme')}: ${word}`);
 }
 
 // ---------- Breitbild
@@ -3105,11 +3315,18 @@ function initSplit() {
     toast(T('wideSplitReset'));
   });
   split.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight' && event.key !== 'Home') return;
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
     event.stopPropagation(); // nicht die Auswahl in der Skizze verschieben
     if (event.key === 'Home') {
       reset();
+      return;
+    }
+    // Ende: Skizze so breit wie möglich (aria-valuemax), statt die Seite ans Ende zu blättern (FW2-24)
+    if (event.key === 'End') {
+      applySplit(SPLIT_MAX);
+      storeSplit();
+      wideChanged();
       return;
     }
     applySplit(stepSplit(shownSplit(), event.key === 'ArrowRight' ? 1 : -1));
@@ -3145,34 +3362,6 @@ function initWide() {
 
 // ---------- Sprache
 
-// Knöpfe aus shared/ui-prefs.js (dort deutsch, Byte für Byte mit StatiCulator geteilt): hier übersetzen
-function localizeSharedControls() {
-  const modes = {
-    overview: [L('Übersicht', 'Overview'), L('Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf', 'Title and result per step; click to expand the calculation')],
-    exam: [L('Prüfung', 'Exam'), L('Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt', 'Everything open, without explanations: only what you write down in an exam')],
-    explain: [L('Erklärt', 'Explained'), L('Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt', 'Everything open, with hints and “Why?” for each step')],
-  };
-  const solMode = $('solMode');
-  solMode.setAttribute('aria-label', L('Darstellung des Lösungswegs', 'Display of the worked solution'));
-  solMode.querySelectorAll('button[data-mode]').forEach((button) => {
-    const entry = modes[button.dataset.mode];
-    if (!entry) return;
-    button.textContent = entry[0];
-    button.title = entry[1];
-  });
-  const zoom = $('zoomControl');
-  zoom.setAttribute('aria-label', L('Schriftgrösse', 'Font size'));
-  const down = zoom.querySelector('[data-zoom="-1"]');
-  const up = zoom.querySelector('[data-zoom="1"]');
-  const reset = zoom.querySelector('[data-zoom="0"]');
-  if (down) { down.title = L('Schrift kleiner', 'Smaller text'); down.setAttribute('aria-label', down.title); }
-  if (up) { up.title = L('Schrift grösser', 'Larger text'); up.setAttribute('aria-label', up.title); }
-  if (reset) {
-    reset.title = L('Schriftgrösse zurück auf 100 %', 'Reset text size to 100 %');
-    reset.setAttribute('aria-label', `${L('Schriftgrösse', 'Font size')} ${reset.textContent}, ${L('zurück auf 100 %', 'reset to 100 %')}`);
-  }
-}
-
 function renderExampleSelect() {
   const select = $('exampleSelect');
   select.innerHTML = `<option value="">${escapeHtml(L('– eigenes Fachwerk –', '– your own truss –'))}</option>`
@@ -3184,13 +3373,13 @@ function applyLocalization() {
   document.title = T('pageTitle');
   document.documentElement.setAttribute('lang', lang());
   applyTexts(document, UI_TEXTS);
-  localizeSharedControls();
+  $('dragHelpBody').innerHTML = helpHtml();
+  // Knöpfe aus shared/ui-prefs.js (Schriftgrösse, Stufen, Farbschema) in der gültigen Sprache (Wechsel ohne Neuladen)
+  relabelPrefs();
   renderExampleSelect();
   renderRecent();
-  applyTheme(themeChoice());
   applyWide(wideOn());
   updateSplitAria();
-  $('languageSelect').value = languageChoice();
   // Titel eines unveränderten Beispiels in der neuen Sprache
   const example = exampleById(state.exampleId);
   if (example && [example.title, example.titleEn].includes(state.model.title)) state.model.title = exampleTitle(example);
@@ -3284,19 +3473,22 @@ function init() {
     if (example && [example.title, example.titleEn].includes(state.model.title)) state.model.title = exampleTitle(example);
   }
 
-  // Sprache: gespeicherte Wahl gilt schon (i18n.js); Wechsel baut alles neu
+  // Sprache: Die Wahl gilt schon (i18n.js, shared chooseLang); DE | EN wechselt ohne Neuladen und baut alles neu
   onLanguageChange(() => applyLocalization());
 
+  // Kopfzeile wie in allen Apps (Menü am Handy, ein- oder zweizeilig, --topbar-h), vor initZoom
+  initHeader();
   initModeSwitch($('solMode'), () => {
     storeModel();
     scheduleUpdate();
   });
-  // ui-prefs.js beschriftet die Zoom-Knöpfe nach dem Aufruf neu (deutsch): danach übersetzen
-  initZoom($('zoomControl'), () => {
-    setTimeout(localizeSharedControls, 0);
-    scheduleUpdate();
-  });
+  initZoom($('zoomControl'), () => scheduleUpdate());
   initJumpBar();
+  // DE | EN: shared speichert die Wahl (baustatik-web-lang), Fachwerker setzt die Texte selbst neu – die Arbeit samt
+  // Rückgängig bleibt
+  initLangSwitch($('langControl'), { onChange: (code) => setLanguage(code, { store: false }) });
+  // Farbschema Auto · Hell · Dunkel, ein Schlüssel für alle Apps (alter eigener Schlüssel wird einmal übernommen)
+  initTheme($('themeButton'), { own: OLD_THEME_KEY });
 
   editor = createEditor({
     box: $('figure'),
@@ -3341,11 +3533,11 @@ function init() {
 
   applyTexts(document, UI_TEXTS);
   document.title = T('pageTitle');
-  localizeSharedControls();
+  $('dragHelpBody').innerHTML = helpHtml();
+  // Knöpfe aus shared/ui-prefs.js (Schriftgrösse, Stufen, Farbschema) in der gültigen Sprache (Wechsel ohne Neuladen)
+  relabelPrefs();
   renderExampleSelect();
-  applyTheme(themeChoice());
   initWide();
-  $('languageSelect').value = languageChoice();
   renderInputs();
   renderToolOptions();
   // KaTeX wird als normales Skript geladen; falls es noch fehlt, nach dem Laden neu setzen
@@ -3488,6 +3680,23 @@ function init() {
   }
   // Lösungsweg: Glied der Momentensumme überfahren → Hebelarm in der Skizze
   initTermHover();
+  // Drehpunkt-Knöpfe im Schritt ΣM = 0 (X-4): wie die Auswahl „Drehpunkt (DP)“, der Fokus bleibt auf dem Knopf
+  $('solution').addEventListener('click', (event) => {
+    const button = event.target.closest('button[data-pivot]');
+    if (!button || button.classList.contains('on') || !state.last) return;
+    state.view.pivot = button.dataset.pivot;
+    renderPivotSelect();
+    storeModel();
+    state.last.plan = undefined;
+    renderSolution();
+    const again = $('solution').querySelector(`button[data-pivot="${CSS.escape(state.view.pivot)}"]`);
+    if (again) again.focus({ preventScroll: true });
+  });
+  // Eingabefehler im Ergebniskopf (X-5): Klick springt zum Feld
+  $('taskTitle').addEventListener('click', (event) => {
+    const issue = event.target.closest('button[data-goto]');
+    if (issue) gotoIssue(issue.dataset.goto);
+  });
   // Stabfarben „je Stab“ im Lösungsweg (data-barc): Regeln aus colors.js, damit sie zur Skizze passen
   const barStyle = document.createElement('style');
   barStyle.id = 'fwBarColors';
@@ -3539,12 +3748,22 @@ function init() {
     const option = event.target.dataset.option;
     if (!option) return;
     if (option === 'loadF') {
-      const value = parseNumber(event.target.value);
+      const value = parseNumber(event.target.value, FIELD_UNITS.loadF);
       if (Number.isFinite(value) && value > 0) state.toolOptions.loadF = value;
       event.target.value = plain(state.toolOptions.loadF);
     } else state.toolOptions[option] = event.target.value;
     storeModel();
   });
+  initRadioGroups();
+  // FW2-23: Der Selbsttest ist nicht im Offline-Speicher – offline gleich sagen, statt eine leere Seite zu öffnen
+  const testsLink = document.querySelector('footer a[href="tests.html"]');
+  if (testsLink) {
+    testsLink.addEventListener('click', (event) => {
+      if (navigator.onLine !== false) return;
+      event.preventDefault();
+      toast(L('Der Selbsttest braucht eine Internetverbindung – Fachwerker selbst läuft auch offline.', 'The self-test needs an internet connection – Fachwerker itself also works offline.'), 5000);
+    });
+  }
   $('zoomInButton').addEventListener('click', () => editor.zoomBy(1.4));
   $('zoomOutButton').addEventListener('click', () => editor.zoomBy(1 / 1.4));
   $('fitButton').addEventListener('click', () => {
@@ -3589,21 +3808,7 @@ function init() {
   $('newButton').addEventListener('click', () => {
     const model = emptyModel();
     loadModel(model, { tool: 'node', reveal: true });
-    toast(L('Neues Fachwerk: Knoten in der Skizze setzen (Werkzeug „Knoten“) oder in der Tabelle eingeben.', 'New truss: place nodes in the sketch (“Node” tool) or enter them in the table.'), 4500);
-  });
-  // Handy: Datei-Knöpfe, Sprache und Farbschema hinter „☰ Menü“ (CSS .fw-menu-item)
-  const actions = document.querySelector('.topbar .actions');
-  $('menuButton').addEventListener('click', () => {
-    const open = !actions.classList.contains('fw-menu-open');
-    actions.classList.toggle('fw-menu-open', open);
-    $('menuButton').setAttribute('aria-expanded', String(open));
-  });
-  actions.addEventListener('click', (event) => {
-    // nach einer Aktion im Menü wieder zuklappen (nicht bei Sprache und Farbschema, die man durchprobiert)
-    if (event.target.closest('#newButton, #shareButton, [data-save], #openButton, #printButton')) {
-      actions.classList.remove('fw-menu-open');
-      $('menuButton').setAttribute('aria-expanded', 'false');
-    }
+    toast(L('Neu angefangen. ↶ holt den bisherigen Stand zurück. Nächster Schritt: Knoten in der Skizze setzen (Werkzeug „Knoten“) oder in der Tabelle eingeben.', 'Started anew. ↶ brings back the previous state. Next step: place nodes in the sketch (“Node” tool) or enter them in the table.'), 5000);
   });
   $('undoButton').addEventListener('click', () => stepHistory(true));
   $('redoButton').addEventListener('click', () => stepHistory(false));
@@ -3630,31 +3835,14 @@ function init() {
     if (event.target.value !== '') restoreRecent(Number(event.target.value));
     renderRecent();
   });
-  $('languageSelect').addEventListener('change', (event) => {
-    setLanguage(event.target.value);
-    // gleiche Sprache wie vorher (z. B. System = Deutsch): nur die Wahl speichern
-    $('languageSelect').value = languageChoice();
+  // anderer Tab (FW2-2): dessen Stand unter „Zuletzt“ legen, einmal je Tab Bescheid geben; „Zuletzt“ aktuell halten
+  window.addEventListener('storage', (event) => {
+    if (event.storageArea !== localStorage) return;
+    if (event.key === STORAGE_KEY && event.newValue) {
+      rememberForeign(event.newValue, { notify: true });
+      lastWritten = event.newValue;
+    } else if (event.key === RECENT_KEY && document.activeElement !== $('recentSelect')) renderRecent();
   });
-  window.addEventListener('languagechange', () => {
-    if (!languageChoice()) setLanguage('', { store: false });
-  });
-
-  // Farbschema: Auto (folgt dem System), Hell, Dunkel
-  $('themeButton').addEventListener('click', () => {
-    const next = THEME_ORDER[(THEME_ORDER.indexOf(themeChoice()) + 1) % THEME_ORDER.length];
-    try {
-      localStorage.setItem(THEME_KEY, next);
-    } catch {
-      // ohne Speicher gilt die Wahl nur bis zum Neuladen
-    }
-    applyTheme(next);
-  });
-  if (window.matchMedia) {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-      if (themeChoice() === 'auto') applyTheme('auto');
-    });
-  }
-
   // .bb2d oder .json auf die Seite ziehen öffnet sie
   document.addEventListener('dragover', (event) => {
     if (event.dataTransfer && [...event.dataTransfer.types].includes('Files')) event.preventDefault();
@@ -3697,13 +3885,19 @@ function init() {
       return;
     }
     if (typing || event.ctrlKey || event.metaKey || event.altKey) return;
-    if ((event.key === 'Delete' || event.key === 'Backspace') && state.selection.length && !field) {
+    // Entf und Pfeiltasten ändern das Fachwerk nur mit dem Fokus in der Skizze oder in einer Zeile der Eingabetabellen
+    // (FW2-1): Wer nach einem Klick in die Ergebnisse den Lösungsweg liest, scrollt mit den Pfeilen nur die Seite
+    const action = editKey(event.key, {
+      scope: !!(event.target && event.target.closest && event.target.closest(EDIT_SCOPE)),
+      field: field ? (ownArrows ? 'own' : 'other') : '', selection: state.selection.length, busy: editor.active(),
+    });
+    if (action === 'delete') {
       deleteSelection();
       event.preventDefault();
       return;
     }
-    const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
-    if (arrows[event.key] && state.selection.length && !ownArrows && !editor.active()) {
+    if (action === 'nudge') {
+      const arrows = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, 1], ArrowDown: [0, -1] };
       const step = state.view.gridStep * (event.shiftKey ? 10 : 1);
       nudgeSelection(arrows[event.key][0] * step, arrows[event.key][1] * step);
       event.preventDefault();
@@ -3787,6 +3981,21 @@ function init() {
     },
   });
   updateSelfCheck(true);
+  // Englisch: Das Skript im <head> hat die Seite verborgen, bis die Texte stehen (html.i18n-wait)
+  document.documentElement.classList.remove('i18n-wait');
+  // Offline-Speicher und „Neue Version da“ (nur auf der Website, shared/sw-update.js)
+  initServiceWorker();
+  // Sprunglinks „Zur Skizze“ und „Zum Ergebnis“ wie StatiCulator (SC2-18) und BeamSmith (BS2-19): ohne #-Eintrag in der
+  // Adresse; das Ziel bekommt den Fokus (Lösungsweg: seine Überschrift), Tab geht von dort weiter
+  document.querySelectorAll('.skip-link[data-skip]').forEach((link) => link.addEventListener('click', (event) => {
+    event.preventDefault();
+    const target = $(link.dataset.skip);
+    if (!target) return;
+    const focusTarget = target.id === 'figure' ? target : target.querySelector('h2') || target;
+    if (!focusTarget.hasAttribute('tabindex')) focusTarget.setAttribute('tabindex', '-1');
+    target.scrollIntoView({ block: target.id === 'figure' ? 'center' : 'start' });
+    focusTarget.focus({ preventScroll: true });
+  }));
 }
 
 // Nur auf der Seite der App starten (tests.html lädt dieses Modul für js/tests-ui.js, ohne die Oberfläche)

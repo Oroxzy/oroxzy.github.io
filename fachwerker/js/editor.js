@@ -255,6 +255,22 @@ export function zoomViewBox(base, frame, zoom) {
 
 // Neuer Zoom, wenn um den Faktor gezoomt wird und der Punkt (ax, ay) (SVG-Einheiten) am Platz bleibt.
 // vb: die gerade gezeigte viewBox, frame: Abbildung des gezeigten Bildes (mit Zoom von figure.js oder ohne)
+// Bezugspunkt der Zoom-Knöpfe: Mitte des Fachwerks (box), wenn sie zu sehen ist; sonst die Mitte des sichtbaren Teils
+// des Fachwerks, sonst die Mitte des Ausschnitts (visible); beides { x0, y0, x1, y1 } in SVG-Einheiten (rein, tests-ui.js)
+export function zoomAnchor(visible, box) {
+  if (box) {
+    const cx = (box.x0 + box.x1) / 2;
+    const cy = (box.y0 + box.y1) / 2;
+    if (cx >= visible.x0 && cx <= visible.x1 && cy >= visible.y0 && cy <= visible.y1) return [cx, cy];
+    const x0 = Math.max(visible.x0, box.x0);
+    const x1 = Math.min(visible.x1, box.x1);
+    const y0 = Math.max(visible.y0, box.y0);
+    const y1 = Math.min(visible.y1, box.y1);
+    if (x1 >= x0 && y1 >= y0) return [(x0 + x1) / 2, (y0 + y1) / 2];
+  }
+  return [(visible.x0 + visible.x1) / 2, (visible.y0 + visible.y1) / 2];
+}
+
 export function zoomAround(current, vb, frame, factor, ax, ay) {
   const k0 = current ? current.k : 1;
   const k1 = Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, k0 * factor));
@@ -826,7 +842,7 @@ export function createEditor(ctx) {
         const n = state.model.nodes.find((node) => node.id === op.node);
         if (!n) return;
         op.angle = loadAngleFromDrag(mx - n.x, mz - n.z, { free: event.altKey, lock: event.shiftKey });
-        op.info = `α = ${displayAngle(op.angle)}°`;
+        op.info = angleText(op.angle);
         ctx.redraw();
         return;
       }
@@ -838,7 +854,7 @@ export function createEditor(ctx) {
         const dx = op.end === 'tail' ? n.x - mx : mx - n.x;
         const dz = op.end === 'tail' ? n.z - mz : mz - n.z;
         load.angle = loadAngleFromDrag(dx, dz, { free: event.altKey, lock: event.shiftKey });
-        op.info = `α = ${displayAngle(load.angle)}°`;
+        op.info = angleText(load.angle);
         ctx.dragUpdate();
         return;
       }
@@ -1061,12 +1077,22 @@ export function createEditor(ctx) {
     ctx.viewChanged();
   }
 
+  // Knöpfe + und −: um die Mitte des Fachwerks im sichtbaren Ausschnitt (FW2-3), nicht um die Mitte des ganzen Bildes
+  // (dort liegen auch Masse und Reaktionen, der Ausschnitt rutschte nach rechts unten)
   function zoomBy(factor) {
     const svg = svgEl();
     const f = frame();
     if (!svg || !f) return;
     const vb = currentViewBox(svg);
-    state.zoom = zoomAround(state.zoom, vb, f, factor, vb.x + vb.w / 2, vb.y + vb.h / 2);
+    const rect = svg.getBoundingClientRect();
+    const view = typeof window !== 'undefined' ? [window.innerWidth, window.innerHeight] : [rect.right, rect.bottom];
+    const [vx0, vy0] = toUser(Math.max(rect.left, 0), Math.max(rect.top, 0), null);
+    const [vx1, vy1] = toUser(Math.min(rect.right, view[0]), Math.min(rect.bottom, view[1]), null);
+    const visible = vx1 > vx0 && vy1 > vy0 ? { x0: vx0, y0: vy0, x1: vx1, y1: vy1 } : { x0: vb.x, y0: vb.y, x1: vb.x + vb.w, y1: vb.y + vb.h };
+    const points = state.model.nodes.filter((n) => Number.isFinite(n.x) && Number.isFinite(n.z)).map((n) => f.toScreen(n.x, n.z));
+    const box = points.length ? { x0: Math.min(...points.map((p) => p[0])), x1: Math.max(...points.map((p) => p[0])), y0: Math.min(...points.map((p) => p[1])), y1: Math.max(...points.map((p) => p[1])) } : null;
+    const [ax, ay] = zoomAnchor(visible, box);
+    state.zoom = zoomAround(state.zoom, vb, f, factor, ax, ay);
     ctx.viewChanged();
   }
 
@@ -1161,12 +1187,16 @@ export function createEditor(ctx) {
       if (n) {
         const [nx, ny] = px(n.x, n.z);
         const { fx, fz } = loadComponents({ F: 1, angle: op.angle });
+        // wie die fertige Last („drückt“, FW2-9): Spitze am Knoten, Schaft entgegen der Ziehrichtung – das Bild springt
+        // beim Loslassen nicht mehr
         const len = 52 * unit;
-        const tip = [r2(nx + fx * len), r2(ny - fz * len)];
+        const gap = 7 * unit;
+        const tip = [r2(nx - fx * gap), r2(ny + fz * gap)];
+        const tail = [r2(tip[0] - fx * len), r2(tip[1] + fz * len)];
         const h = 10 * unit;
         const w = 5 * unit;
         const base = [tip[0] - fx * h, tip[1] + fz * h];
-        parts.push(line([nx, ny], [r2(base[0]), r2(base[1])], 'fw-load-preview'));
+        parts.push(line(tail, [r2(base[0]), r2(base[1])], 'fw-load-preview'));
         parts.push(`<path d="M${tip[0]} ${tip[1]} L${r2(base[0] - fz * w)} ${r2(base[1] - fx * w)} L${r2(base[0] + fz * w)} ${r2(base[1] + fx * w)}z" class="fw-load-head"/>`);
       }
     }
@@ -1316,6 +1346,17 @@ export function createEditor(ctx) {
 }
 
 // Winkel für die Anzeige im Bereich (−180°, 180°]
+// Richtung einer Last wie in der Tabelle (FW2-9): ↓ ↑ → ← oder Quadrantenpfeil mit α zur Horizontalen (0° … 90°)
+export function angleText(angle) {
+  const a = normAngle(angle);
+  const key = Math.round(a * 1e6) / 1e6;
+  const straight = { 0: '→', 90: '↑', 180: '←', 270: '↓' }[key];
+  if (straight) return straight;
+  const alpha = a <= 90 ? a : a <= 180 ? 180 - a : a <= 270 ? a - 180 : 360 - a;
+  const arrow = a < 90 ? '↗' : a < 180 ? '↖' : a < 270 ? '↙' : '↘';
+  return `${arrow} α = ${Math.round(alpha * 100) / 100}°`;
+}
+
 export function displayAngle(angle) {
   let a = normAngle(angle);
   if (a > 180) a -= 360;

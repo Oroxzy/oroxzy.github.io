@@ -1,72 +1,54 @@
 /* Fachwerker Web – eigene Stile. Grundlage ist shared/app.css (Byte für Byte wie StatiCulator Web, nie dort ändern);
-   hier nur, was die Fachwerk-App zusätzlich braucht: Akzent Petrol, Werkzeugleiste der Skizze, Eingabetabellen für
+   hier nur, was die Fachwerk-App zusätzlich braucht: Werkzeugleiste der Skizze, Eingabetabellen für
    Knoten/Stäbe/Lager/Lasten, Tabelle „Stab | Druck | Zug“, Krafteck, Ritterschnitt, Vorschau beim Zeichnen.
-   Blau und Rot bleiben für Zug und Druck reserviert: Auswahl und Bedienelemente sind darum Petrol statt Blau. */
+   Akzent Blau wie in den anderen Apps (Prüfrunde 2, X-7: Bedienelemente, Fokus, Links, Namensteil, Auswahl). Zug ist
+   Türkis (#6bbcc8/#1f7f8c), Druck Koralle/Rot, Nullstab Grau, Lagerkräfte Grün – Blau bleibt davon klar getrennt. */
 
 :root {
-  --accent: #0f766e;
-  --accent-soft: #e3f4f1;
   --fw-tension: #1f7f8c; /* Schrift: dunklerer Ton der Desktop-Farbe Zug #6bbcc8 (colors.js tensionInk) */
   --fw-compression: #d1372d; /* Schrift: dunklerer Ton der Desktop-Farbe Druck #ff6a61 (compressionInk) */
   --fw-zero: #6b7280;
   --fw-reaction: #15803d;
   --fw-load: #b8329e;
-  --fw-sel: #0f766e;
-  --fw-sel-soft: #e3f4f1;
-  --fw-sel-hover: #def0ec;
+  --fw-sel: #2563eb;
+  --fw-sel-soft: #e6efff;
+  --fw-sel-hover: #f3f7ff;
 }
 
 /* ---------- Kopfzeile ---------- */
-.brand h1 span { color: #0f766e; }
-/* „Zuletzt“ erst, wenn es etwas zurückzuholen gibt */
-.recent-picker[hidden] { display: none; }
-/* „☰ Menü“ nur am Handy: dort stehen Neu, Link, Speichern, Öffnen, Drucken, Sprache und Farbschema dahinter */
-.fw-menu-button { display: none; }
-@container app (max-width: 640px) {
-  .fw-menu-button { display: inline-flex; align-items: center; gap: 5px; }
-  .topbar .actions:not(.fw-menu-open) .fw-menu-item { display: none; }
-  .topbar .actions.fw-menu-open .fw-menu-button { border-color: var(--accent); color: var(--accent); }
-  .topbar { gap: 6px 12px; padding-top: 8px; padding-bottom: 8px; }
-  .brand .logo { width: 36px; height: 29px; }
-  .brand h1 { font-size: 17px; }
-  .brand p { font-size: 12px; }
-}
-@container app (min-width: 981px) {
-  .recent-picker select { max-width: 120px; }
-  .example-picker select#exampleSelect { max-width: 250px; }
-}
-.lang-picker { display: inline-flex; align-items: center; }
-.lang-picker select { padding: 5px 6px; }
+/* Aufbau, Menü am Handy, Höhen und Breitenstufen: shared/header.js und shared/app.css („Kopfzeile“), gleich in allen
+   Apps. Hier nur, was Fachwerker dazu hat: „Speichern“ als kleines Menü (weiter unten, FW-12) und „▥ Breitbild“
+   (Abschnitt Breitbild). */
 
-/* ---------- Auswahl in Petrol (shared/app.css nimmt Blau, das hier „Zug“ heisst) ---------- */
+/* ---------- Auswahl (Blau wie shared/app.css, Bänder um die Stäbe) ---------- */
 .figure .hl-frame-sel { stroke: var(--fw-sel); }
-.figure .hl-frame-hover { stroke: #8fd1c6; fill: rgba(15, 118, 110, 0.04); }
-.figure .fw-hl-band.hl-frame-sel { stroke: rgba(15, 118, 110, 0.36); stroke-dasharray: none; }
-.figure .fw-hl-band.hl-frame-hover { stroke: rgba(15, 118, 110, 0.28); stroke-dasharray: none; fill: none; }
+.figure .hl-frame-hover { stroke: #a9c4f5; fill: rgba(37, 99, 235, 0.035); }
+.figure .fw-hl-band.hl-frame-sel { stroke: rgba(37, 99, 235, 0.36); stroke-dasharray: none; }
+.figure .fw-hl-band.hl-frame-hover { stroke: rgba(37, 99, 235, 0.28); stroke-dasharray: none; fill: none; }
 .figure .hl-corner { stroke: var(--fw-sel); }
 /* „Rest abblenden“: Unbeteiligtes bleibt lesbar (shared/app.css blendet auf 25 % ab) */
 #figure[data-dim="1"] svg.has-sel [data-ref]:not(.hl-sel):not(.hl-hover) { opacity: 0.5; }
 #figure[data-dim="1"] svg.has-sel [data-ref].hl-hover { opacity: 0.8; }
 #figure[data-dim="1"] svg.has-hover:not(.has-sel) [data-ref]:not(.hl-hover) { opacity: 0.6; }
-/* Hinweise (nächster Schritt) mit Petrol- statt Blau-Rand */
-.messages li.note { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
-.figure .vertex:hover, .figure.dragging .vertex.active { fill: rgba(15, 118, 110, 0.18); stroke: var(--fw-sel); }
+.figure .vertex:hover, .figure.dragging .vertex.active { fill: rgba(37, 99, 235, 0.18); stroke: var(--fw-sel); }
 .figure .vertex.hl-hover, .figure .vertex.hl-sel { stroke: var(--fw-sel); }
-.figure .vertex.hl-sel { fill: #c8ebe5; }
+.figure .vertex.hl-sel { fill: #dbe7ff; }
 table.grid tr.row-hover td, .fw-forces-table tr.row-hover > * { background: var(--fw-sel-hover); }
 table.grid tr.row-sel td, .fw-forces-table tr.row-sel > * { background: var(--fw-sel-soft); }
 table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 var(--fw-sel); color: var(--fw-sel); }
 .fw-forces-table tr.row-sel > th { box-shadow: inset 3px 0 0 var(--fw-sel); }
 .selection-hint { color: var(--fw-sel); }
 .name-input[type="text"]:focus { border-color: var(--accent); }
-#figure[data-hl="glow"] .lbl.hl-hover text { stroke: #d4efe9; }
-#figure[data-hl="glow"] .lbl.hl-sel text { stroke: #b6e3da; }
+#figure[data-hl="glow"] .lbl.hl-hover text { stroke: #dbe7ff; }
+#figure[data-hl="glow"] .lbl.hl-sel text { stroke: #bcd2fb; }
 .self-check-actions .primary:hover { background: color-mix(in srgb, var(--accent) 88%, #000000); border-color: var(--accent); }
 
 /* ---------- Eingabekarten ---------- */
 .inputs .card-head h2 { margin-right: auto; }
 table.fw-grid td.label { width: 56px; }
-table.fw-grid .name-input[type="text"] { width: 52px; }
+table.fw-grid .name-input[type="text"] { width: 52px; text-overflow: ellipsis; }
+/* FW2-20: lange Namen enden mit „…“ (der ganze Name steht im title); beim Tippen ohne „…“ */
+table.fw-grid .name-input[type="text"]:focus { text-overflow: clip; }
 table.fw-grid td.fw-len { width: 64px; color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 table.fw-grid td.fw-node { width: 64px; }
 table.fw-grid td.fw-node select { min-width: 52px; }
@@ -110,12 +92,28 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 /* ---------- Ergebniskopf ---------- */
 /* Ergebniskopf: immer drei einzeilige Zeilen (Titel, Anzahl, Zustand) – seine Höhe ändert sich beim Zeichnen nicht */
 .result-head .task-title > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.task-title .fw-status { margin-top: 3px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
-.task-title .fw-status.is-ok { color: #0f766e; }
+.task-title .fw-status { margin-top: 3px; color: var(--muted); font-size: 12.5px; font-weight: 600; line-height: 18px; padding: 2px 0; border: 1px solid transparent; }
+/* Eingabefehler (X-5): roter Kasten .sol-error statt der Zustandszeile, genauso hoch (die Skizze springt nicht);
+   der ganze Satz steht im Kasten, zu lang endet er mit „…“ und steht ganz im title */
+.task-title .fw-status.fw-head-error { padding: 2px 8px; border-radius: 6px; border-color: #f3b4b4; font-weight: 600; }
+.fw-head-error button { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; }
+.fw-head-error button:hover { text-decoration: underline; }
+/* am Handy stehen die Eingaben über dem Kopf: der Satz darf umbrechen, die Felder springen dabei nicht */
+@container app (max-width: 640px) {
+  .result-head .task-title > .fw-head-error, .fw-head-error button { white-space: normal; }
+}
+.task-title .fw-status.is-ok { color: var(--green, #15803d); }
 .task-title .fw-status.is-warn { color: #b45309; }
 .task-title .fw-status.is-bad { color: var(--red); }
 .task-title .fw-status.is-hint { color: var(--accent); }
 /* ausführliche Meldungen unter der Skizze */
+.fw-fig-note { margin: 4px 2px 0; font-size: 12px; color: var(--muted); }
+#figureCard .drag-help { margin: 8px 0 0; }
+/* Bedienhinweise (X-21): drei kurze Listen nebeneinander, schmal untereinander */
+.fw-help { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 4px 18px; }
+.fw-help h4 { margin: 4px 0 2px; font-size: 12.5px; color: var(--text); }
+.fw-help ul { margin: 0; padding-left: 18px; }
+.fw-help li { margin: 1px 0; }
 .fw-figure-notes { display: flex; flex-direction: column; gap: 6px; }
 .fw-figure-notes:has(#summary:empty):has(#messages:empty) { display: none; }
 .fw-figure-notes #summary { display: flex; flex-direction: column; gap: 6px; }
@@ -125,20 +123,21 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 /* ---------- Skizze: Werkzeuge ---------- */
 
 .fw-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin: 4px 0 6px; }
-.fw-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: 9px; overflow: hidden; background: var(--card); }
+.fw-seg { display: inline-flex; flex-wrap: wrap; border: 1px solid var(--line); border-radius: var(--r-ctl); overflow: hidden; background: var(--card); }
 .fw-seg button { display: inline-flex; align-items: center; gap: 6px; border: none; border-radius: 0; padding: 6px 11px; background: var(--card); font-size: 13px; }
-.fw-seg button:focus-visible, .d-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
-.fw-seg button.on:focus-visible, .d-seg button.on:focus-visible { outline-color: #ffffff; }
+/* Fokus wie in den Umschaltern von shared/app.css (.d-seg): Ring nach innen, auf dem blauen Knopf weiss */
+.fw-seg button:focus-visible { position: relative; z-index: 1; outline-offset: -3px; }
+.fw-seg button.on:focus-visible { outline-color: #ffffff; box-shadow: inset 0 0 0 5px var(--accent); }
 .fw-seg button + button { border-left: 1px solid var(--line); }
 .fw-seg button:hover { background: var(--soft); }
 .fw-seg button.on { background: var(--accent); color: #ffffff; font-weight: 600; }
 .fw-seg .fw-ico { display: inline-block; min-width: 14px; text-align: center; font-size: 14px; line-height: 1; }
 .fw-zoom { display: inline-flex; }
 .fw-zoom button { border-radius: 0; }
-.fw-zoom button:first-child { border-radius: 8px 0 0 8px; }
+.fw-zoom button:first-child { border-radius: var(--r-ctl) 0 0 var(--r-ctl); }
 .fw-zoom button + button { margin-left: -1px; }
-.fw-zoom button:last-child { border-radius: 0 8px 8px 0; min-width: 34px; }
-.fw-zoom button:first-child { min-width: 34px; }
+.fw-zoom button:last-child { border-radius: 0 var(--r-ctl) var(--r-ctl) 0; min-width: var(--ctl-h); }
+.fw-zoom button:first-child { min-width: var(--ctl-h); }
 .figure-tools input[type="checkbox"], .view-menu-panel input[type="checkbox"] { accent-color: var(--accent); }
 /* Hinweise je Werkzeug: Platz für zwei Zeilen fest reserviert (schmal drei), damit die Skizze nicht springt */
 .fw-tool-options { display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 4px 14px; height: 28px; overflow: hidden; margin: 0 0 6px; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
@@ -149,8 +148,7 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 
 /* Zeichenfläche: Mauszeiger je Werkzeug, Touch zeichnet statt zu scrollen (ausser beim Auswählen) */
 /* FW-19: per Tab erreichbar; Rahmen nur bei Tastatur-Fokus */
-#figure:focus { outline: none; }
-#figure:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#figure:focus:not(:focus-visible) { outline: none; }
 /* Touch: auf leerer Fläche darf die Seite scrollen (nur im Werkzeug „Auswählen“ ohne Zoom); wo gezogen wird
    (Knoten, Lasten, Lager, Griffe) und beim Zeichnen oder Zoomen fängt die Skizze den Finger selbst */
 #figure .figure { touch-action: pan-y; }
@@ -172,13 +170,13 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .figure .fw-ghost-node { fill: none; stroke: #94a3b8; stroke-width: 1.4; stroke-dasharray: 3 2; }
 .figure .fw-rubber { stroke: var(--accent); stroke-width: 2.4; stroke-dasharray: 7 5; stroke-linecap: round; }
 .figure .fw-new-node { fill: #ffffff; stroke: var(--accent); stroke-width: 2; }
-.figure .fw-snap-node { fill: rgba(15, 118, 110, 0.25); stroke: var(--accent); stroke-width: 2; }
-.figure .fw-chain { fill: rgba(15, 118, 110, 0.12); stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 3 3; }
+.figure .fw-snap-node { fill: rgba(37, 99, 235, 0.25); stroke: var(--accent); stroke-width: 2; }
+.figure .fw-chain { fill: rgba(37, 99, 235, 0.12); stroke: var(--accent); stroke-width: 1.6; stroke-dasharray: 3 3; }
 .figure .fw-load-preview { stroke: var(--fw-load); stroke-width: 2.6; }
 .figure .fw-load-head { fill: var(--fw-load); }
 .figure .fw-cut-preview { stroke: #7c3aed; stroke-width: 2.2; stroke-dasharray: 9 5; stroke-linecap: round; }
 .figure .fw-cut-preview.fw-cut-kept { opacity: 0.8; }
-.figure .fw-rect { fill: rgba(15, 118, 110, 0.07); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; }
+.figure .fw-rect { fill: rgba(37, 99, 235, 0.07); stroke: var(--accent); stroke-width: 1; stroke-dasharray: 4 3; }
 /* Inline-Feld für den Betrag einer gesetzten Last */
 #figureCard { position: relative; }
 .dim-editor.fw-load-editor[type="text"] { border-color: var(--fw-load); color: #86198f; box-shadow: 0 2px 10px rgba(184, 50, 158, 0.25); }
@@ -241,29 +239,21 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .fw-chip.fw-suggest:hover { border-color: var(--accent); background: var(--accent-soft); }
 
 /* ---------- Eigene Lösung prüfen ---------- */
-#selfCheckFields { grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); column-gap: 18px; }
-#selfCheckFields .fw-sc-group { grid-column: 1 / -1; }
-#selfCheckFields .self-check-row { grid-template-columns: 52px minmax(70px, 120px) 26px; row-gap: 2px; }
-#selfCheckFields .self-check-verdict { grid-column: 2 / -1; }
-#selfCheckFields .self-check-verdict:empty { display: none; }
-@container app (max-width: 640px) {
-  #selfCheckFields { grid-template-columns: minmax(0, 1fr); }
-  #selfCheckFields .self-check-row { grid-template-columns: 52px minmax(0, 1fr) 28px; }
-  #selfCheckFields .self-check-verdict { grid-column: 2 / -1; }
-}
-.fw-sc-group { margin: 6px 0 0; color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: 0.2px; }
-.fw-sc-group:first-child { margin-top: 0; }
+/* Raster, Gruppen (.sc-group) und Rückmeldung unter dem Feld: shared/app.css (.self-check-fields). Hier nur FW2-14:
+   Name und Feld oben bündig, auch wenn die Bewertung daneben zweizeilig ist; jede Stabgruppe (O, U, D, V) beginnt
+   eine neue Zeile */
+#selfCheckFields { align-items: start; }
+#selfCheckFields .self-check-row { align-content: start; }
+#selfCheckFields .self-check-row.fw-sc-first { grid-column-start: 1; }
 /* verdeckt, solange „Eigene Lösung prüfen“ offen ist: alle Ergebnisse der App und die Farben Zug/Druck der Skizze */
 @media screen {
   html.sc-cover #figure :is(.fw-tri, .fw-zero-mark, [data-ref^="R:"]) { visibility: hidden; }
 }
 
-/* Toast am Handy: so breit wie nötig, höchstens Bildschirmbreite */
-.toast { width: max-content; max-width: calc(100vw - 32px); }
-/* Tippflächen ab 40 px auf Tablet und Handy: Menüs „Ansicht“ und „Bild speichern“, Sprungleiste */
+/* Tippflächen ab 40 px (--ctl-h-touch) auf Tablet und Handy: Menüs „Ansicht“ und „Bild speichern“, Sprungleiste */
 @container app (max-width: 980px) {
-  .view-menu > summary { min-height: 40px; }
-  .jump-bar button { min-height: 40px; }
+  .view-menu > summary { min-height: var(--ctl-h-touch); }
+  .jump-bar button { min-height: var(--ctl-h-touch); }
 }
 
 /* Einrasten und Raster: breit in der Werkzeugleiste, am Handy im Menü „Ansicht“ */
@@ -271,21 +261,21 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 @container app (max-width: 640px) {
   .fw-wide-only { display: none !important; }
   .view-menu-panel .fw-narrow-only { display: inline-flex !important; }
-  /* Werkzeughinweis am Handy nur als Tooltip: weniger Fläche vor der Skizze */
-  .fw-tool-options { height: auto !important; min-height: 0; margin-bottom: 4px; }
+  /* Handy: Optionszeile immer gleich hoch (eine Zeile), damit die Skizze beim Werkzeugwechsel nicht springt (FW2-10);
+     ohne Felder steht der Hinweis einzeilig darin, Lager ohne die Wörter vor den Auswahllisten */
+  .fw-tool-options { height: 36px !important; min-height: 0; flex-wrap: nowrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; }
   .fw-tool-options .fw-hint { display: none; }
-}
-/* Tablet: Beispiel und Zuletzt nebeneinander */
-@container app (min-width: 641px) and (max-width: 980px) {
-  .topbar .example-picker { flex: 1 1 calc(50% - 6px); }
+  .fw-tool-options > .fw-hint:only-child { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fw-tool-options .fw-opt-label { display: none; }
+  .fw-tool-options select { max-width: 50vw; }
 }
 /* Tippflächen ab 40 px: Löschkreuze, ↶ ↷, Zoom der Skizze, „Eigene Lösung prüfen“, Schritte des Lösungswegs */
 @container app (max-width: 980px) {
-  table.grid button.icon { min-width: 40px; }
-  table.grid td.tools { width: 40px; }
-  .history-buttons button, .fw-zoom button, .fw-zoom button:first-child, .fw-zoom button:last-child { min-width: 40px; }
+  table.grid button.icon { min-width: var(--ctl-h-touch); }
+  table.grid td.tools { width: var(--ctl-h-touch); }
+  .history-buttons button, .fw-zoom button, .fw-zoom button:first-child, .fw-zoom button:last-child { min-width: var(--ctl-h-touch); }
   .self-check > summary { display: list-item; padding-top: 11px; padding-bottom: 11px; }
-  .sol-step.sol-acc:not(.sol-flat) > h3 { min-height: 40px; }
+  .sol-step.sol-acc:not(.sol-flat) > h3 { min-height: var(--ctl-h-touch); }
 }
 /* sehr schmal (Handy mit Schrift 150 %): Länge der Stäbe weglassen, Tabellen nicht breiter als die Karte */
 @container app (max-width: 300px) {
@@ -307,8 +297,8 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 
 /* ---------- Schmal: Tablet und Handy ---------- */
 @container app (max-width: 980px) {
-  .fw-seg button { min-height: 40px; }
-  .fw-zoom button { min-height: 40px; }
+  .fw-seg button { min-height: var(--ctl-h-touch); }
+  .fw-zoom button { min-height: var(--ctl-h-touch); }
 }
 @container app (max-width: 640px) {
   .fw-angle-body { flex-direction: column; }
@@ -356,27 +346,22 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 /* ---------- Dunkel (Ausdruck bleibt hell) ---------- */
 @media screen {
   html[data-theme="dark"] {
-    --accent: #2dd4bf;
-    --accent-soft: #10302c;
     --fw-tension: #6bbcc8; /* Desktop-Töne, gleich wie css/figure.css im Dunkeln */
     --fw-compression: #ff6a61;
     --fw-zero: #9aa3ad;
     --fw-reaction: #4ade80;
     --fw-load: #e879f9;
-    --fw-sel: #2dd4bf;
-    --fw-sel-soft: #12302c;
-    --fw-sel-hover: #15262a;
+    --fw-sel: #60a5fa;
+    --fw-sel-soft: #1e2a44;
+    --fw-sel-hover: #1b2433;
   }
-  html[data-theme="dark"] .brand h1 span { color: #2dd4bf; }
-  html[data-theme="dark"] .fw-seg button.on, html[data-theme="dark"] .d-seg button.on, html[data-theme="dark"] .self-check-actions .primary { background: #0f766e; border-color: #0f766e; color: #ffffff; }
-  html[data-theme="dark"] .figure .hl-frame-hover { stroke: #1f5f57; fill: rgba(45, 212, 191, 0.05); }
-  html[data-theme="dark"] .figure .fw-hl-band.hl-frame-sel { stroke: rgba(45, 212, 191, 0.38); }
-  html[data-theme="dark"] .figure .fw-hl-band.hl-frame-hover { stroke: rgba(45, 212, 191, 0.28); }
+  /* gewählter Knopf wie .d-seg im dunklen Thema (shared/app.css): kräftiges Blau, weisse Schrift */
+  html[data-theme="dark"] .fw-seg button.on { background: #2563eb; border-color: #2563eb; color: #ffffff; }
+  html[data-theme="dark"] .figure .hl-frame-hover { stroke: #35507e; fill: rgba(96, 165, 250, 0.05); }
+  html[data-theme="dark"] .figure .fw-hl-band.hl-frame-sel { stroke: rgba(96, 165, 250, 0.4); }
+  html[data-theme="dark"] .figure .fw-hl-band.hl-frame-hover { stroke: rgba(96, 165, 250, 0.28); }
   html[data-theme="dark"] .fw-bar-swatch { background: var(--fw-swatch-dark, var(--fw-swatch)); }
-  html[data-theme="dark"] .figure .vertex.hl-hover, html[data-theme="dark"] .figure .vertex.hl-sel { fill: var(--card); stroke: #2dd4bf; }
-  html[data-theme="dark"] table.grid tr.row-sel td.label { box-shadow: inset 3px 0 0 #2dd4bf; color: #5eead4; }
-  html[data-theme="dark"] .selection-hint { color: #5eead4; }
-  html[data-theme="dark"] .task-title .fw-status.is-ok { color: #5eead4; }
+  html[data-theme="dark"] .task-title .fw-status.is-ok { color: #4ade80; }
   html[data-theme="dark"] .figure .fw-new-node { fill: var(--card); }
   html[data-theme="dark"] .fw-chip { border-color: #6b5420; background: #33290f; color: #fcd34d; }
   html[data-theme="dark"] .fw-chip .fw-chip-x { color: #fbbf24; }
@@ -385,6 +370,7 @@ table.fw-grid td.fw-node select { min-width: 52px; }
   html[data-theme="dark"] .fw-angle-sketch .fw-ax { stroke: #4a5668; }
   html[data-theme="dark"] .figure .fw-cut-preview { stroke: #a78bfa; }
   html[data-theme="dark"] .task-title .fw-status.is-warn { color: #fbbf24; }
+  html[data-theme="dark"] .task-title .fw-status.fw-head-error { border-color: #7f2d2d; }
 }
 
 /* Ritterschnitt: gewählter Vorschlag hervorgehoben, Nummer wie im Kurs (Schnitt 1–1) */
@@ -407,59 +393,35 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 @container figcard (max-width: 620px) {
   .fw-toolbar .fw-seg button { font-size: 12px; padding: 6px 3px; overflow-wrap: anywhere; line-height: 1.2; }
 }
-/* K6: Kopfzeile breit mit einheitlicher Höhe aller Knöpfe und Auswahlfelder */
-@container app (min-width: 981px) {
-  .topbar .actions :is(button, select) { height: 34px; }
-  .topbar .actions .fw-save-menu > summary { height: 34px; }
-  .topbar .actions .zoom-buttons button { padding-top: 0; padding-bottom: 0; }
-}
-/* Prüfrunde 05.12. (FW-12): „Speichern“ als kleines Menü (.bb2d oder .json), sieht aus wie die übrigen Knöpfe */
-.topbar .fw-save-menu > summary { box-sizing: border-box; padding: 6px 11px; border-radius: 8px; background: var(--card); }
+/* Prüfrunde 05.12. (FW-12): „Speichern“ als kleines Menü (.bb2d oder .json), sieht aus wie die übrigen Knöpfe. Die
+   Regeln der Kopfzeile in shared/app.css gelten für <button>; der <summary> bekommt hier dieselbe Höhe und bei
+   mittlerer Breite dieselben engeren Ränder. */
+.topbar .fw-save-menu > summary { box-sizing: border-box; padding: 6px 11px; border-radius: var(--r-ctl); background: var(--card); }
 .topbar .fw-save-menu > summary:hover { border-color: #b8c2cc; }
 .topbar .fw-save-menu .view-menu-panel { min-width: 250px; }
 .topbar .fw-save-menu .view-menu-panel button { height: auto; }
+@container app (min-width: 981px) {
+  .topbar .actions .fw-save-menu > summary { height: var(--ctl-h); }
+}
+@container app (min-width: 981px) and (max-width: 1100px) {
+  .topbar .actions .fw-save-menu > summary { padding-left: 8px; padding-right: 8px; }
+}
+@container app (min-width: 1101px) and (max-width: 1279px) {
+  .topbar .actions:has(#recentPicker:not([hidden])) .fw-save-menu > summary { padding-left: 8px; padding-right: 8px; }
+}
+@container app (max-width: 980px) {
+  .topbar .fw-save-menu > summary { min-height: var(--ctl-h-touch); }
+}
 @container app (max-width: 640px) {
   .topbar .actions { position: relative; }
-  .topbar .fw-save-menu > summary { min-height: 40px; }
-}
-/* Prüfrunde 05.12. (FW-15): 981–1200 px Kopfzeile in zwei Zeilen (Titel, Knöpfe): Beschriftung „Beispiel“ und
-   „Zuletzt“ nur für Screenreader, Auswahl schmaler, Farbschema nur als Zeichen, „Drucken“ ohne „/ PDF“, engere Abstände */
-@container app (min-width: 981px) and (max-width: 1200px) {
-  .topbar .actions { gap: 4px; }
-  .topbar .example-picker > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .topbar .example-picker select#exampleSelect { max-width: 190px; }
-  .topbar .recent-picker select { max-width: 116px; }
-  .topbar :is(.fw-theme-word, .fw-print-pdf) { display: none; }
-  .topbar .theme-button { min-width: 0; }
-}
-/* mit „Zuletzt“-Liste reicht der Platz nicht: bis 1100 px Beispielauswahl noch schmaler, Knöpfe enger und „Link“ statt „Link kopieren“,
-   1201–1399 px wie oben zwischen 981 und 1200 px (Beschriftungen nur für Screenreader, Farbschema als Zeichen) */
-.fw-share-short { display: none; }
-@container app (min-width: 981px) and (max-width: 1100px) {
-  .topbar .actions:has(> #recentPicker:not([hidden])) select#exampleSelect { max-width: 140px; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) :is(#newButton, #shareButton, #openButton, #printButton, #themeButton, .fw-save-menu > summary) { padding-left: 8px; padding-right: 8px; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) .fw-share-long { display: none; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) .fw-share-short { display: inline; }
-}
-@container app (min-width: 1201px) and (max-width: 1399px) {
-  .topbar .actions:has(> #recentPicker:not([hidden])) .example-picker > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) select#exampleSelect { max-width: 220px; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) .recent-picker select { max-width: 120px; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) :is(.fw-theme-word, .fw-print-pdf) { display: none; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) .theme-button { min-width: 0; }
-}
-/* K7: Kopfzeile am Handy: Copyright auf eigener Zeile, Beispiel und Zuletzt bündig */
-@container app (max-width: 640px) {
-  .brand .fw-credit-sep { display: none; }
-  .brand .credit { display: block; }
-  .topbar .example-picker > span { flex: 0 0 56px; }
 }
 /* K9: Leerzustände überall gleich (kursiv, grau) */
 #solution .sol-blocked { font-style: italic; }
 .fw-polygon-options :disabled, #polygonMode button:disabled { opacity: 0.5; cursor: default; }
-/* K14: Aufblitzen nach Änderungen ruhiger, in Petrol statt Neongrün (shared/app.css: --flash …) */
-:root { --flash: #14b8a6; --flash-dim: rgba(20, 184, 166, 0.3); --flash-glow: rgba(20, 184, 166, 0.45); }
-@media screen { html[data-theme="dark"] { --flash: #2dd4bf; --flash-dim: rgba(45, 212, 191, 0.3); --flash-glow: rgba(45, 212, 191, 0.5); } }
+/* K14: Aufblitzen nach Änderungen ruhiger, in der Akzentfarbe statt Neongrün (shared/app.css: --flash …): Grün heisst
+   hier „Lagerkraft“, Türkis „Zug“ */
+:root { --flash: #3b82f6; --flash-dim: rgba(59, 130, 246, 0.3); --flash-glow: rgba(59, 130, 246, 0.45); }
+@media screen { html[data-theme="dark"] { --flash: #60a5fa; --flash-dim: rgba(96, 165, 250, 0.3); --flash-glow: rgba(96, 165, 250, 0.5); } }
 
 /* ---------- Lösungsweg: Verfahren (Einsetzen | Cramer | Ritter) neben den Stufen ---------- */
 .fw-solution-tools { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px 10px; }
@@ -488,11 +450,13 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .fw-sketch-col, .fw-result-col { display: contents; }
 .wide-split { display: none; }
 .fw-wide-button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
-.fw-wide-button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
-@container app (max-width: 1399px) { #wideButton { display: none; } }
-/* Immer mit Beschriftung «▥ Breitbild» wie in den anderen Apps. Bis 1500 px ist die Beispielauswahl dafür etwas
-   schmaler (sonst bräche die Knopfleiste auf Deutsch mit „Zuletzt“ in zwei Zeilen um); die Liste zeigt die Namen ganz. */
-@container app (min-width: 1400px) and (max-width: 1499px) { .example-picker select#exampleSelect { max-width: 190px; } }
+/* gedrückt wie in StatiCulator (.wide-button) */
+.fw-wide-button[aria-pressed="true"],
+.fw-wide-button[aria-pressed="true"]:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); font-weight: 600; }
+/* „< 1400px“ wie StatiCulator: dazwischen (Bruchteile, Schrift-Zoom) gäbe es sonst den Knopf ohne Wirkung */
+@container app (width < 1400px) { #wideButton { display: none; } }
+/* Immer mit Beschriftung «▥ Breitbild» wie in den anderen Apps (die Breitenstufen der Kopfzeile in shared/app.css
+   halten die Knopfzeile auch damit einzeilig, nachgemessen 981–1920 px, Deutsch und Englisch, mit und ohne „Zuletzt“) */
 @container app (max-width: 980px) { .fw-sketch-col > .card, .fw-result-col > .card { scroll-margin-top: 58px; } }
 @media screen {
   @container app (min-width: 1400px) {
@@ -519,7 +483,7 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 
 /* Griff zwischen Skizze und Ergebnissen (Breitbild), gleich wie in Eisenlister Web: durchgehende Trennlinie und runder
    Griff mit sechs Punkten, der beim Blättern oben im Bild bleibt; Hover und Ziehen in der Akzentfarbe. Wo Eisenlister
-   sein Blau fest einträgt, steht hier Petrol: Schatten aus #0f766e, dunkel #2dd4bf (Akzent) und #5eead4 (Tönung) */
+   sein Blau fest einträgt, gleich hier: Schatten aus #2563eb, dunkel #60a5fa (Akzent) und #93c5fd (Tönung) */
 .wide-split { position: relative; cursor: col-resize; touch-action: none; outline: none; }
 .wide-split::before { content: ""; position: absolute; top: 6px; bottom: 6px; left: 50%; width: 2px; margin-left: -1px; border-radius: 2px;
   background: #cbd5e1; transition: background 0.15s, width 0.15s, margin 0.15s; }
@@ -532,13 +496,13 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .wide-split:hover::before, .wide-split.dragging::before, .wide-split:focus-visible::before { background: var(--accent); width: 3px; margin-left: -1.5px; }
 .wide-split:hover .wide-split-grip, .wide-split.dragging .wide-split-grip, .wide-split:focus-visible .wide-split-grip {
   border-color: var(--accent); color: var(--accent); transform: scale(1.08);
-  box-shadow: 0 4px 14px rgba(15, 118, 110, 0.28), 0 0 0 3px var(--bg, transparent); }
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28), 0 0 0 3px var(--bg, transparent); }
 .wide-split.dragging .wide-split-grip { background: var(--accent); color: #fff; }
 @media screen {
   html[data-theme="dark"] .wide-split::before { background: #475569; }
   html[data-theme="dark"] .wide-split-grip { border-color: #64748b; color: #cbd5e1; background: #1e2633; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 0 3px var(--bg, transparent); }
-  html[data-theme="dark"] .wide-split:hover::before, html[data-theme="dark"] .wide-split.dragging::before { background: #2dd4bf; }
-  html[data-theme="dark"] .wide-split:hover .wide-split-grip, html[data-theme="dark"] .wide-split.dragging .wide-split-grip { border-color: #2dd4bf; color: #5eead4; }
+  html[data-theme="dark"] .wide-split:hover::before, html[data-theme="dark"] .wide-split.dragging::before { background: #60a5fa; }
+  html[data-theme="dark"] .wide-split:hover .wide-split-grip, html[data-theme="dark"] .wide-split.dragging .wide-split-grip { border-color: #60a5fa; color: #93c5fd; }
 }
 html.fw-split-dragging, html.fw-split-dragging * { cursor: col-resize !important; user-select: none !important; }
 @media (prefers-reduced-motion: reduce) { .wide-split-grip, .wide-split::before { transition: none; } }
@@ -549,3 +513,14 @@ html.fw-split-dragging, html.fw-split-dragging * { cursor: col-resize !important
 .figure-peek svg { max-height: 35vh; }
 /* FW-19: Löschkreuze der Eingabetabellen mindestens 24 × 24 px (WCAG 2.2, 2.5.8) */
 table.grid button.icon { min-width: 24px; min-height: 24px; }
+/* FW2-4: Kontrastmodus (forced-colors) – gewählte Umschalter in Highlight/HighlightText: shared/app.css („Erzwungene
+   Farben“) über aria-checked/aria-pressed, das alle Umschalter von Fachwerker tragen */
+/* FW2-24: Menü „Ansicht“ – die Auswahllisten „Farben“ und „Markierung“ beginnen an derselben Stelle */
+#viewMenu .view-menu-panel > label:not(.check) { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 10px; }
+#viewMenu .view-menu-panel > label:not(.check) > span { min-width: 5.5em; }
+/* FW2-19: Tablet (einspaltig, ab 700 px Breite): Eingabekarten zweispaltig – kürzere Zeilen für das Auge, die Skizze
+   rückt rund 700 px nach oben. Aufgabe und Darstellung über beide Spalten. */
+@container app (min-width: 700px) and (max-width: 980px) {
+  .inputs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+  .inputs > :is(#taskCard, #viewCard) { grid-column: 1 / -1; }
+}

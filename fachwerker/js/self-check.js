@@ -1,24 +1,16 @@
 // „Eigene Lösung prüfen“ (Fachwerker Web): Lagerkräfte und Stabkräfte aus der Handrechnung eintragen und mit der
-// Rechnung der App vergleichen. Rückmeldung je Wert: stimmt, fast (Rundung), Vorzeichen falsch oder daneben.
-// Muster: StatiCulator Web js/self-check.js (judgeValue unverändert). Die Logik (Ziele, Bewertung, Zusammenfassung)
-// läuft ohne DOM (js/tests-ui.js); initSelfCheck/updateSelfCheck/clearSelfCheck verbinden sie mit der Seite.
-import { parseNumber, fixed, escapeHtml } from '../shared/format.js';
+// Rechnung der App vergleichen. Rückmeldung je Wert: stimmt, fast (Rundung), Zug und Druck vertauscht, daneben oder
+// ungültig (keine Zahl, fremde Einheit: „12.5 kN“ gilt, „12.5 m“ nicht).
+// Bewertung, Zusammenfassung und Felder kommen aus shared/self-check.js (gleich in allen Apps, Muster war dieses
+// Modul); hier stehen nur die Ziele (Lager- und Stabkräfte in der Reihenfolge der Tabelle) und die Verdrahtung mit der
+// Seite. Die Logik läuft ohne DOM (js/tests-ui.js); initSelfCheck/updateSelfCheck/clearSelfCheck verbinden sie mit
+// der Seite.
+import { escapeHtml } from '../shared/format.js';
+import { judgeValue, evaluateEntries as evaluateShared, summaryText, selfCheckFieldsHtml, showVerdicts } from '../shared/self-check.js';
 import { barLabel, supportLetters, reactsX, reactsZ } from './model.js';
 import { L } from './i18n.js';
 
-// Bewertung eines eingetragenen Werts: 'good' (stimmt), 'near' (fast – Rundung?), 'flip' (Betrag stimmt, Vorzeichen
-// falsch) oder 'off' (daneben). Toleranzen an die Dezimalstellen gebunden (1 bzw. 3 Einheiten der letzten Stelle,
-// relativ 0.5 % bzw. 2 %). Das Vorzeichen zuerst: Auch ein kleiner Wert mit falscher Richtung ist falsch, nicht „fast“.
-export function judgeValue(entered, value, decimals = 2) {
-  const diff = entered - value;
-  const step = Math.pow(10, -decimals);
-  const tol = Math.max(step, Math.abs(value) * 0.005);
-  const near = Math.max(3 * step, Math.abs(value) * 0.02);
-  if (Math.abs(value) >= step / 2 && entered * value < 0 && Math.abs(entered + value) <= near) return { state: 'flip', diff };
-  if (Math.abs(diff) <= tol) return { state: 'good', diff };
-  if (Math.abs(diff) <= near) return { state: 'near', diff };
-  return { state: 'off', diff };
-}
+export { judgeValue, summaryText };
 
 // Name mit Index als HTML: „O1“ → O<sub>1</sub>, „A_x“ → A<sub>x</sub>
 function htmlLabel(name) {
@@ -32,7 +24,8 @@ function htmlLabel(name) {
 }
 
 // Felder aus dem Ergebnis: je Lager die wirkenden Komponenten (A_x, A_z …), dann alle Stabkräfte (Zug +, Druck −),
-// beschriftet wie im Kurs („D₁ =“) und in der Reihenfolge der Tabelle (barOrder: Stab-IDs, z. B. O, U, D, V)
+// beschriftet wie im Kurs („D₁ =“, das „=“ setzt shared/self-check.js) und in der Reihenfolge der Tabelle
+// (barOrder: Stab-IDs, z. B. O, U, D, V)
 export function selfCheckTargets(model, result, { barOrder = null } = {}) {
   if (!model || !result || !result.ok) return [];
   const list = [];
@@ -40,8 +33,8 @@ export function selfCheckTargets(model, result, { barOrder = null } = {}) {
   model.supports.forEach((support, i) => {
     const r = result.reactions[i];
     if (!r) return;
-    if (reactsX(support) && Number.isFinite(r.rx)) list.push({ key: `R${i}x`, group: 'support', label: `${htmlLabel(`${letters[i]}_x`)} =`, unit: 'kN', value: r.rx, ref: `S:${i}` });
-    if (reactsZ(support) && Number.isFinite(r.rz)) list.push({ key: `R${i}z`, group: 'support', label: `${htmlLabel(`${letters[i]}_z`)} =`, unit: 'kN', value: r.rz, ref: `S:${i}` });
+    if (reactsX(support) && Number.isFinite(r.rx)) list.push({ key: `R${i}x`, group: 'support', label: htmlLabel(`${letters[i]}_x`), unit: 'kN', value: r.rx, ref: `S:${i}` });
+    if (reactsZ(support) && Number.isFinite(r.rz)) list.push({ key: `R${i}z`, group: 'support', label: htmlLabel(`${letters[i]}_z`), unit: 'kN', value: r.rz, ref: `S:${i}` });
   });
   const index = new Map(model.bars.map((bar, i) => [bar.id, i]));
   const ids = Array.isArray(barOrder) && barOrder.length === model.bars.length ? barOrder : model.bars.map((bar) => bar.id);
@@ -49,58 +42,28 @@ export function selfCheckTargets(model, result, { barOrder = null } = {}) {
     const i = index.get(id);
     const N = i === undefined ? NaN : result.N[i];
     if (!Number.isFinite(N)) continue;
-    list.push({ key: `N${id}`, group: 'bar', label: `${htmlLabel(barLabel(model, id))} =`, unit: 'kN', value: N, ref: `A:${id}` });
+    // sub: Gruppe nach dem ersten Buchstaben (O, U, D, V …): jede beginnt im Prüffeld eine neue Zeile (FW2-14)
+    list.push({ key: `N${id}`, group: 'bar', sub: barLabel(model, id).charAt(0).toUpperCase(), label: htmlLabel(barLabel(model, id)), unit: 'kN', value: N, ref: `A:${id}` });
   }
   return list;
 }
 
-// Bewertung aller Felder: { verdicts: { key: { state, text, solution } }, filled, right }
-// state: '' (leer/nicht geprüft), 'good', 'near', 'bad'
-export function evaluateEntries(targets, values, { decimals = 2, checked = false, shown = false } = {}) {
-  const d = Math.max(2, decimals);
-  const verdicts = {};
-  let filled = 0;
-  let right = 0;
-  for (const t of targets) {
-    const solution = `${fixed(t.value, d)} ${t.unit}`;
-    const entered = parseNumber(values[t.key] ?? '');
-    let text = '';
-    let state = '';
-    if (entered === null || !checked) {
-      text = '';
-    } else if (Number.isNaN(entered)) {
-      text = L('keine Zahl', 'not a number');
-      state = 'bad';
-    } else {
-      filled++;
-      const { state: verdict, diff } = judgeValue(entered, t.value, d);
-      if (verdict === 'flip') {
-        text = t.group === 'bar'
-          ? L('✕ Betrag stimmt, aber Zug und Druck vertauscht', '✕ magnitude right, but tension and compression swapped')
-          : L('✕ Betrag stimmt, Richtung bzw. Vorzeichen falsch', '✕ magnitude right, direction or sign wrong');
-        state = 'bad';
-      } else if (verdict === 'good') {
-        text = L('✓ stimmt', '✓ correct');
-        state = 'good';
-        right++;
-      } else if (verdict === 'near') {
-        text = L('≈ fast – Rundung?', '≈ close – rounding?');
-        state = 'near';
-        right++;
-      } else {
-        text = L(`✕ daneben um ${diff > 0 ? '+' : '−'}${fixed(Math.abs(diff), d)} ${t.unit}`, `✕ off by ${diff > 0 ? '+' : '−'}${fixed(Math.abs(diff), d)} ${t.unit}`);
-        state = 'bad';
-      }
-    }
-    verdicts[t.key] = { state, text, solution: shown ? solution : '' };
-  }
-  return { verdicts, filled, right };
+// Zwischenüberschriften: „Lagerkräfte“ übersetzt shared selbst (t), der Titel der Stabkräfte ist schon übersetzt
+// (t() findet ihn nicht im gemeinsamen Wörterbuch und lässt ihn stehen)
+export function selfCheckGroups() {
+  return [
+    { id: 'support', title: 'Lagerkräfte' },
+    { id: 'bar', title: L('Stabkräfte (Zug +, Druck −)', 'Bar forces (tension +, compression −)') },
+  ];
 }
 
-export function summaryText(filled, right) {
-  if (!filled) return '';
-  if (right === filled) return L(`${right} von ${filled} ${filled === 1 ? 'Wert stimmt' : 'Werten stimmen'} – sauber gerechnet!`, `${right} of ${filled} ${filled === 1 ? 'value is' : 'values are'} correct – well done!`);
-  return L(`${right} von ${filled} ${filled === 1 ? 'Wert stimmt' : 'Werten stimmen'}.`, `${right} of ${filled} ${filled === 1 ? 'value is' : 'values are'} correct.`);
+// Bewertung aller Felder (shared/self-check.js): { verdicts: { key: { state, text, solution, invalid } }, filled,
+// right, invalid }; bei Stäben heisst „Betrag stimmt, Vorzeichen falsch“ hier „Zug und Druck vertauscht“
+export function evaluateEntries(targets, values, options = {}) {
+  return evaluateShared(targets, values, {
+    ...options,
+    flipText: (item) => (item.group === 'bar' ? L('✕ Betrag stimmt, aber Zug und Druck vertauscht', '✕ magnitude right, but tension and compression swapped') : null),
+  });
 }
 
 // ---------------------------------------------------------------- Seite
@@ -177,39 +140,23 @@ export function updateSelfCheck(force = false) {
   const keys = list.map((t) => `${t.key}:${t.label}`).join('|');
   if (force || keys !== lastKeys) {
     lastKeys = keys;
-    const row = (t) => `<label class="self-check-row"><span class="self-check-name">${t.label}</span>`
-      + `<input type="text" inputmode="decimal" data-key="${t.key}" value="${escapeHtml(values[t.key] || '')}" placeholder="?" autocomplete="off" spellcheck="false">`
-      + `<span class="self-check-unit">${t.unit}</span><span class="self-check-verdict" data-verdict="${t.key}"></span></label>`;
-    const supports = list.filter((t) => t.group === 'support');
+    const box = $('selfCheckFields');
+    box.innerHTML = selfCheckFieldsHtml(list, values, selfCheckGroups(), 'fw-sc');
+    // FW2-14: jede weitere Stabgruppe (O, U, D, V …) beginnt eine neue Zeile
+    const rows = new Map([...box.querySelectorAll('input[data-key]')].map((input) => [input.dataset.key, input.closest('.self-check-row')]));
     const bars = list.filter((t) => t.group === 'bar');
-    $('selfCheckFields').innerHTML = (supports.length ? `<p class="fw-sc-group">${escapeHtml(L('Lagerkräfte', 'Support reactions'))}</p>${supports.map(row).join('')}` : '')
-      + (bars.length ? `<p class="fw-sc-group">${escapeHtml(L('Stabkräfte (Zug +, Druck −)', 'Bar forces (tension +, compression −)'))}</p>${bars.map(row).join('')}` : '');
+    bars.forEach((t, i) => {
+      if (i > 0 && t.sub !== bars[i - 1].sub && rows.get(t.key)) rows.get(t.key).classList.add('fw-sc-first');
+    });
   }
   evaluate(list);
 }
 
 function evaluate(list = targets()) {
-  const { verdicts, filled, right } = evaluateEntries(list, values, { decimals: ctx.getDecimals(), checked, shown });
-  // Felder einmal suchen (nicht je Ziel im ganzen Dokument: bei grossen Fachwerken sehr viele)
-  const box = $('selfCheckFields');
-  const cells = new Map([...box.querySelectorAll('[data-verdict]')].map((element) => [element.dataset.verdict, element]));
-  const inputs = new Map([...box.querySelectorAll('input[data-key]')].map((element) => [element.dataset.key, element]));
-  for (const t of list) {
-    const cell = cells.get(t.key);
-    const input = inputs.get(t.key);
-    if (!cell || !input) continue;
-    const v = verdicts[t.key];
-    let html = escapeHtml(v.text);
-    if (v.solution) html += `${html ? ' ' : ''}<span class="sc-solution">${escapeHtml(v.text ? L(`richtig: ${v.solution}`, `correct: ${v.solution}`) : v.solution)}</span>`;
-    if (cell.__html !== html) {
-      cell.__html = html;
-      cell.innerHTML = html;
-    }
-    cell.className = `self-check-verdict${v.state ? ` ${v.state}` : ''}`;
-    input.classList.toggle('sc-good', v.state === 'good' || v.state === 'near');
-    input.classList.toggle('sc-bad', v.state === 'bad');
-  }
+  const { verdicts, filled, right, invalid } = evaluateEntries(list, values, { decimals: ctx.getDecimals(), checked, shown });
+  // Rückmeldung, Farbe und aria-invalid (nur ungültige Eingaben) wie in allen Apps
+  showVerdicts($('selfCheckFields'), list, verdicts);
   $('selfCheckShow').textContent = shown ? L('Lösung verbergen', 'Hide solution') : L('Lösung zeigen', 'Show solution');
-  $('selfCheckSummary').textContent = checked ? summaryText(filled, right) : '';
+  $('selfCheckSummary').textContent = checked ? summaryText(filled, right, invalid) : '';
   syncCover();
 }

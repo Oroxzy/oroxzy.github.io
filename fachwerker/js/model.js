@@ -207,7 +207,8 @@ export function inputIssues(model) {
       continue;
     }
     const g = barGeometry(model, bar, nodes);
-    if (!(g.L > SAME_POINT)) issues.push({ code: 'barZero', kind: 'bar', id: bar.id });
+    // ungültige Koordinate (NaN) meldet schon der Knoten – keine Folgefehler „Länge 0“ an seinen Stäben
+    if (Number.isFinite(g.L) && !(g.L > SAME_POINT)) issues.push({ code: 'barZero', kind: 'bar', id: bar.id });
     const key = bar.a < bar.b ? `${bar.a}-${bar.b}` : `${bar.b}-${bar.a}`;
     if (seenPair.has(key)) issues.push({ code: 'barDouble', kind: 'bar', id: bar.id, params: { other: seenPair.get(key) } });
     else seenPair.set(key, bar.id);

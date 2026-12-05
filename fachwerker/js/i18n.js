@@ -2,11 +2,18 @@
 // Jeder Text steht an seiner Stelle zweisprachig: L('Knoten', 'Node'). Oberflächentexte in index.html tragen
 // data-l10n="schlüssel" (Text), data-l10n-title, data-l10n-aria, data-l10n-placeholder; die Tabelle dazu
 // (UI_TEXTS in app.js) gibt je Schlüssel [de, en]. Ohne Browser (Node-Tests) gilt Deutsch, setLanguage() schaltet um.
-export const LANGUAGE_KEY = 'fachwerker-web-language';
+//
+// Welche Sprache gilt, entscheidet beim Laden dasselbe wie in allen Apps (shared/i18n.js chooseLang): ?lang=de|en in
+// der Adresse, sonst die gemeinsame Wahl baustatik-web-lang, sonst einmalig der alte Schlüssel
+// fachwerker-web-language (bzw. der von TrigoBro), sonst die erste von de/en in den Browsersprachen, sonst Deutsch.
+// Gewechselt wird mit den Knöpfen DE | EN (shared initLangSwitch) ohne Neuladen: Die Arbeit samt Rückgängig bleibt.
+// Die gemeinsamen Module (shared/) folgen über js/shared-lang.js.
+import { LANG_KEY, chooseLang } from '../shared/i18n.js';
+
+export const LANGUAGE_KEY = LANG_KEY;
 
 const listeners = new Set();
-let choice = ''; // '' = Sprache des Browsers
-let current = 'de';
+let current = typeof document === 'undefined' ? 'de' : chooseLang();
 
 function storage() {
   try {
@@ -16,26 +23,7 @@ function storage() {
   }
 }
 
-function systemLanguage() {
-  const nav = typeof navigator !== 'undefined' ? navigator.language || '' : '';
-  if (!nav) return 'de';
-  return /^de\b/i.test(nav) ? 'de' : 'en';
-}
-
-function resolve() {
-  return choice === 'de' || choice === 'en' ? choice : systemLanguage();
-}
-
-// Beim Laden: gespeicherte Wahl übernehmen
-(function init() {
-  const store = storage();
-  const saved = store ? store.getItem(LANGUAGE_KEY) : null;
-  choice = saved === 'de' || saved === 'en' ? saved : '';
-  current = typeof navigator === 'undefined' && !choice ? 'de' : resolve();
-})();
-
 export const lang = () => current;
-export const languageChoice = () => choice;
 export const isEnglish = () => current === 'en';
 
 // Text in der aktuellen Sprache
@@ -43,16 +31,15 @@ export function L(de, en) {
   return current === 'en' && en !== undefined ? en : de;
 }
 
-// code: 'de' | 'en' | '' (System). Ruft die Zuhörer auf, wenn sich die Sprache ändert.
+// code: 'de' | 'en'. Ruft die Zuhörer auf, wenn sich die Sprache ändert (zuerst js/shared-lang.js, dann die Seite).
+// store: false, wenn die Wahl schon gespeichert ist (Knöpfe DE | EN) oder nur für einen Test gilt
 export function setLanguage(code, { store = true } = {}) {
-  choice = code === 'de' || code === 'en' ? code : '';
   const before = current;
-  current = typeof navigator === 'undefined' && !choice ? 'de' : resolve();
+  current = code === 'en' ? 'en' : 'de';
   const s = store ? storage() : null;
   if (s) {
     try {
-      if (choice) s.setItem(LANGUAGE_KEY, choice);
-      else s.removeItem(LANGUAGE_KEY);
+      s.setItem(LANGUAGE_KEY, current);
     } catch {
       // ohne Speicher: nur für diese Sitzung
     }

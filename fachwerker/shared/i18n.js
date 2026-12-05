@@ -8,6 +8,9 @@
 //                                                     aber nicht – für Tabellen, die erst bei der Ausgabe t() bekommen
 // Auf Deutsch geben tr und t genau den Text der Vorlage zurück. Darum bleiben Fingerabdrücke und die Logik, die an
 // deutschen Texten hängt (Schritt-Titel, explain.js), gleich: übersetzt wird erst bei der Ausgabe.
+// Einen Text ohne Eintrag lassen t und tr stehen, wie er ist (Absicht, kein Fehler): Apps mit eigener Übersetzung
+// (TrigoBro, Fachwerker) geben gemeinsamen Bausteinen ihre Texte schon übersetzt mit, z. B. Schritt-Titel an step(),
+// Gruppentitel und flipText an shared/self-check.js. In der Entwicklung listet missingTexts() solche Texte mit auf.
 // Englisch steht in zwei Wörterbüchern, die nur bei Englisch geladen werden: shared/i18n-en.js (gemeinsame Module
 // und Texte, die beide Apps haben) und js/i18n-en.js (Texte nur dieser App). Platzhalter ${0}, ${1} … stehen für die
 // Werte der Vorlage und dürfen im Englischen umgestellt werden. tools/i18n-check.mjs prüft, dass jeder umhüllte Text
@@ -18,10 +21,11 @@
 // translate="no" (Name der App, © …) bleiben, wie sie sind.
 //
 // Welche Sprache? ?lang=en bzw. ?lang=de in der Adresse (wird gespeichert), sonst die gespeicherte Wahl
-// (baustatik-web-lang, gemeinsam für beide Apps wie der Schrift-Zoom), sonst die erste von de/en in den
-// Browsersprachen, sonst Deutsch. Ein kleines Skript im <head> von index.html wählt gleich und verbirgt die Seite
-// bei Englisch, bis die Texte übersetzt sind (html.i18n-wait). Umschalten lädt die Seite neu: Das System bleibt,
-// weil die Apps es ohnehin im Browser speichern.
+// (baustatik-web-lang, gemeinsam für alle Apps wie der Schrift-Zoom), sonst einmalig ein alter Schlüssel von
+// TrigoBro oder Fachwerker (LEGACY_LANG_KEYS), sonst die erste von de/en in den Browsersprachen, sonst Deutsch.
+// Ein kleines Skript im <head> von index.html wählt gleich und verbirgt die Seite bei Englisch, bis die Texte
+// übersetzt sind (html.i18n-wait). Umschalten lädt die Seite neu (oder ohne Neuladen, siehe initLangSwitch): Das
+// System bleibt, weil die Apps es ohnehin im Browser speichern – ohne Speicher reist es in der Adresse mit.
 
 export const LANG_KEY = 'baustatik-web-lang';
 export const LANGS = ['de', 'en'];
@@ -126,20 +130,40 @@ export function tr(strings, ...values) {
 
 // ---------- Welche Sprache? ----------
 
-function load() {
+function loadKey(key) {
   try {
-    return localStorage.getItem(LANG_KEY);
+    return localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
+// true, wenn die Wahl wirklich gespeichert ist (zurückgelesen)
 function save(code) {
   try {
     localStorage.setItem(LANG_KEY, code);
+    return localStorage.getItem(LANG_KEY) === code;
   } catch {
-    // privates Fenster o. Ä.: dann eben nur für diese Sitzung
+    // privates Fenster, gesperrter Speicher: dann eben nur für diese Sitzung
+    return false;
   }
+}
+
+// Frühere eigene Schlüssel von TrigoBro Web und Fachwerker Web (Werte de/en; „system“ = Browser, zählt nicht).
+// Fehlt der gemeinsame Schlüssel, gilt einmalig der erste, der eine Sprache enthält, und wird übernommen.
+export const LEGACY_LANG_KEYS = ['trigobro-web-language', 'fachwerker-web-language'];
+
+// Welche Sprache? asked: ?lang= aus der Adresse, get(key): liest den Speicher, browser: Sprache des Browsers.
+// Liefert { code, from } mit from = 'url' | 'stored' | 'legacy' | 'browser' (rein, für die Tests)
+export function pickLang({ asked = null, get = () => null, browser = 'de' } = {}) {
+  if (LANGS.includes(asked)) return { code: asked, from: 'url' };
+  const stored = get(LANG_KEY);
+  if (LANGS.includes(stored)) return { code: stored, from: 'stored' };
+  for (const key of LEGACY_LANG_KEYS) {
+    const value = get(key);
+    if (LANGS.includes(value)) return { code: value, from: 'legacy' };
+  }
+  return { code: LANGS.includes(browser) ? browser : 'de', from: 'browser' };
 }
 
 export function browserLang(list = typeof navigator === 'undefined' ? [] : navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || '']) {
@@ -150,21 +174,21 @@ export function browserLang(list = typeof navigator === 'undefined' ? [] : navig
   return 'de';
 }
 
-// ?lang= in der Adresse gilt (und wird gespeichert), danach die gespeicherte Wahl, sonst der Browser
+// ?lang= in der Adresse gilt (und wird gespeichert), danach die gespeicherte Wahl, dann einmalig ein alter Schlüssel
+// (TrigoBro, Fachwerker), sonst der Browser
 export function chooseLang() {
-  if (typeof location !== 'undefined') {
-    const asked = new URLSearchParams(location.search).get('lang');
-    if (LANGS.includes(asked)) {
-      save(asked);
-      // aus der Adresse nehmen, damit ein späteres Umschalten nicht wieder überschrieben wird
-      const url = new URL(location.href);
-      url.searchParams.delete('lang');
-      try { history.replaceState(history.state, '', url.pathname + url.search + url.hash); } catch { /* egal */ }
-      return asked;
-    }
+  const asked = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('lang');
+  const { code, from } = pickLang({ asked, get: loadKey, browser: browserLang() });
+  if (from === 'url') {
+    save(code);
+    // aus der Adresse nehmen, damit ein späteres Umschalten nicht wieder überschrieben wird
+    const url = new URL(location.href);
+    url.searchParams.delete('lang');
+    try { history.replaceState(history.state, '', url.pathname + url.search + url.hash); } catch { /* egal */ }
+  } else if (from === 'legacy') {
+    save(code);
   }
-  const stored = load();
-  return LANGS.includes(stored) ? stored : browserLang();
+  return code;
 }
 
 // Beim Start der App, vor dem ersten Zeichnen: loadEnglish() liefert die Wörterbücher (dynamisches import(), damit
@@ -230,8 +254,34 @@ export function translatePage() {
 }
 
 // ---------- Umschalter DE | EN in der Kopfzeile ----------
+// Gleich in allen Apps: zwei Knöpfe „DE | EN“ (keine Auswahlliste, kein „System“) in einem Platzhalter, z. B.
+// <span id="langControl" class="hdr-menu-item"></span>. Gespeichert unter baustatik-web-lang.
+//   initLangSwitch(el)                          Seite neu laden (BeamSmith, StatiCulator): Das System bleibt, weil
+//                                               die App es im Browser speichert
+//   initLangSwitch(el, { link: () => '#m=…' })  dazu: Speichert der Browser nichts, geht es mit ?lang=en und dem
+//                                               System in der Adresse neu los, damit die Arbeit nicht verloren geht
+//   initLangSwitch(el, { onChange: (code) => … })  ohne Neuladen (TrigoBro, Fachwerker): die App setzt die Texte
+//                                               selbst neu; setLangButtons(el, code) zeigt die Wahl
 
-export function initLangSwitch(container) {
+export function setLangButtons(container, code) {
+  if (!container) return;
+  container.querySelectorAll('button[data-lang]').forEach((button) => {
+    const on = button.dataset.lang === code;
+    button.classList.toggle('on', on);
+    button.setAttribute('aria-pressed', String(on));
+  });
+}
+
+// Adresse für den Neustart in einer anderen Sprache ohne Speicher: ?lang=xx (sonstige Parameter bleiben) und das
+// System als #m=… (link), sonst der bisherige Teil nach #
+export function langReloadUrl(href, code, hash = '') {
+  const url = new URL(href);
+  url.searchParams.set('lang', code);
+  url.hash = hash ? hash.replace(/^#?/, '#') : url.hash;
+  return url.pathname + url.search + url.hash;
+}
+
+export function initLangSwitch(container, { onChange = null, link = null } = {}) {
   if (!container) return;
   container.classList.add('lang-switch');
   container.setAttribute('role', 'group');
@@ -239,8 +289,15 @@ export function initLangSwitch(container) {
   container.innerHTML = LANGS.map((code) => `<button type="button" data-lang="${code}" lang="${code}" title="${LANG_NAMES[code]}" aria-pressed="${code === current}"${code === current ? ' class="on"' : ''}>${code.toUpperCase()}</button>`).join('');
   container.addEventListener('click', (event) => {
     const button = event.target.closest('button[data-lang]');
-    if (!button || button.dataset.lang === current) return;
-    save(button.dataset.lang);
-    location.reload();
+    const code = button && button.dataset.lang;
+    if (!code || code === current) return;
+    const saved = save(code);
+    if (onChange) {
+      setLangButtons(container, code);
+      onChange(code, saved);
+      return;
+    }
+    if (saved) location.reload();
+    else location.assign(langReloadUrl(location.href, code, link ? link() : ''));
   });
 }

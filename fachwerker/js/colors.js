@@ -13,7 +13,7 @@ export const COLORS = {
   reaction: '#15803d',
   load: '#111827',
   planLoad: '#ea580c',
-  accent: '#0f766e',
+  accent: '#2563eb', // Akzent Blau wie die anderen Apps (Vorschau, Masse der Auswahl); Zug ist Türkis
 };
 
 // Stabfarben für den Modus „je Stab“ (wie im Kurs: jeder Stab eigene Farbe, gleich in Lage- und Kräfteplan).

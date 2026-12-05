@@ -22,12 +22,6 @@
 .fw-node-fbd .fws-tension text { fill: #1f7f8c; }
 .fw-node-fbd .fws-compression text { fill: #d1372d; }
 
-/* ---------- Drehsinn (\htmlData{rot=…} über den Gliedern, .fw-rot in Hinweisen): violett ↻, grau ↺ – bewusst weit
-   weg von Zug (Türkis) und Druck (Koralle); die Richtung trägt zusätzlich die Form des Pfeils ---------- */
-[data-rot="cw"] { color: #6d28d9; }
-[data-rot="ccw"] { color: #64748b; }
-.fw-rot { font-weight: 700; font-size: 1.2em; line-height: 1; }
-
 /* ---------- Wörter in Formelzeilen als HTML in der Schrift der Oberfläche (nicht KaTeX-Serifen) ---------- */
 :is(.sol-res, .sol-eq).fw-sol-text { font-size: 14.5px; line-height: 1.35; }
 .fw-sol-word { font-size: 14px; }
@@ -44,6 +38,13 @@
 .fw-sol-summary { margin-top: 0; }
 .fw-sol-summary :is(.fw-sol-c, .fw-sol-t) { color: var(--fw-col); }
 
+/* ---------- Kopf des Lösungswegs: grüne Lagerkarten (shared .sol-summary/.chip, X-22); Hinweis zu „≈“ und Drehsinn
+   ↻/↺ ([data-rot], span.rot) kommen aus shared/app.css ---------- */
+.fw-sol-chips { margin-bottom: 10px; }
+.fw-sol-chips .chip strong { font-variant-numeric: tabular-nums; }
+/* ein Wert bricht nie in sich um, nur zwischen den Werten (shared färbt span in .chip grau: hier wie strong) */
+.fw-sol-chips .chip strong .fw-chip-val { color: inherit; font-size: inherit; white-space: nowrap; }
+
 @media screen {
   html[data-theme="dark"] .fw-node-fbd :is(.fws-tension, .fws-compression) text { fill: currentColor; }
   html[data-theme="dark"] .fw-node-fbd .fws-tension { color: #6bbcc8; }
@@ -55,8 +56,6 @@
   html[data-theme="dark"] .fw-node-fbd .fws-stub { stroke-opacity: 0.45; }
   /* Farben „je Stab“: Lasten und Lagerkräfte orange wie in der Skizze (Stäbe über data-barc, js/colors.js) */
   html[data-theme="dark"] .fw-node-fbd .fws-plan:is(.fws-load, .fws-reaction) { color: #fb923c; }
-  html[data-theme="dark"] [data-rot="cw"] { color: #c4b5fd; }
-  html[data-theme="dark"] [data-rot="ccw"] { color: #a3b0c2; }
   html[data-theme="dark"] .fw-sol-summary .fw-sol-c { color: #ff6a61; }
   html[data-theme="dark"] .fw-sol-summary .fw-sol-t { color: #6bbcc8; }
 }
