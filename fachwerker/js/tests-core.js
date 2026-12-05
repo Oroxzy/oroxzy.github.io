@@ -1,8 +1,9 @@
 // Tests: Modell, Rechenkern (truss-core.js), Desktop-Dateien (bb2d.js) und die Unterrichtsbeispiele.
 import { solveTruss, nodeBalance } from './truss-core.js';
-import { sanitizeModel, inputIssues, loadComponents, normAngle, roman, supportLetters, texLabel, clone } from './model.js';
+import { sanitizeModel, inputIssues, loadComponents, normAngle, roman, romanName, nodeLabel, supportLetters, texLabel, clone } from './model.js';
 import { fromBb2d, toBb2d, chooseRaster } from './bb2d.js';
 import { EXAMPLES } from './examples.js';
+import { messageText } from './messages.js';
 
 const close = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b));
 
@@ -120,10 +121,10 @@ function statusGroup() {
   // Kollineare Kette ohne Steifigkeit quer → Mechanismus
   const chain = makeModel({ nodes: [[0, 0], [1, 0], [2, 0]], bars: [[0, 1], [1, 2]], supports: [[0, 'fest', 'unten'], [2, 'fest', 'unten']], loads: [[1, 1, 270]] });
   checks.push({ ok: solveTruss(chain).status === 'unstable', text: 'Knoten auf einer Geraden zwischen zwei Stäben, Last quer dazu → labil' });
-  // Dynamikbereich: 1e12 neben 1 bleibt im Gleichgewicht, Kleinkraft bleibt erhalten
-  const big = makeModel({ nodes: [[0, 0], [2, 0], [1, 1]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 1e12, 270], [2, 1, 0]] });
+  // Dynamikbereich 1e12: 1e9 (Grenze der Eingabe, model.js LIMITS) neben 0.001 bleibt im Gleichgewicht
+  const big = makeModel({ nodes: [[0, 0], [2, 0], [1, 1]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 1e9, 270], [2, 1e-3, 0]] });
   const rb = solveTruss(big);
-  checks.push({ ok: rb.ok && maxResidual(big, rb) / 1e12 < 1e-11, text: 'Lasten 1e12 kN und 1 kN am selben Knoten: Gleichgewicht bleibt erfüllt' });
+  checks.push({ ok: rb.ok && maxResidual(big, rb) / 1e9 < 1e-11, text: 'Lasten 1e9 kN und 0.001 kN am selben Knoten: Gleichgewicht bleibt erfüllt' });
   const small = makeModel({ nodes: [[0, 0], [2, 0], [1, 1]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 1e-13, 270]] });
   const rs = solveTruss(small);
   checks.push({ ok: rs.ok && rs.N.some((value) => Math.abs(value) > 1e-14), text: 'sehr kleine Last 1e-13 kN: Stabkräfte werden nicht zu 0' });
@@ -152,6 +153,21 @@ function statusGroup() {
   const flat = makeModel({ nodes: [[0, 0], [10, 0], [5, 0.001]], bars: [[0, 1], [1, 2], [2, 0]], supports: [[0, 'fest', 'unten'], [1, 'los', 'unten']], loads: [[2, 10, 270]] });
   const rFlat = solveTruss(flat);
   checks.push({ ok: rFlat.ok && rFlat.warnings.some((w) => w.code === 'nearlyUnstable'), text: 'sehr flaches Dreieck (1 mm Stich) → Warnung „nahezu labil“' });
+  // Prüfrunde 05.12. (FW-8): langer Parallelgurtträger (99 Felder, 2 m hoch, Diagonalen 45°) ist nicht „nahezu labil“,
+  // obwohl die Gurtkraft über 1000-mal so gross ist wie eine einzelne Last – Bezug ist die Summe der Lasten
+  const long = { nodes: [], bars: [], supports: [[0, 'fest', 'unten'], [198, 'los', 'unten']], loads: [] };
+  for (let i = 0; i <= 99; i++) long.nodes.push([2 * i, 0], [2 * i, 2]);
+  for (let i = 0; i <= 99; i++) {
+    long.bars.push([2 * i, 2 * i + 1]);
+    if (i < 99) long.bars.push([2 * i, 2 * i + 2], [2 * i + 1, 2 * i + 3], [2 * i + 1, 2 * i + 2]);
+  }
+  for (let i = 1; i < 99; i++) long.loads.push([2 * i + 1, 10, 270]);
+  const rLong = solveTruss(makeModel(long));
+  const longRatio = rLong.ok ? Math.max(...rLong.N.map(Math.abs)) / 10 : 0;
+  checks.push({ ok: rLong.ok && longRatio > 1000 && !rLong.warnings.some((w) => w.code === 'nearlyUnstable'), text: `langer Träger (99 Felder, Gurtkraft ${Math.round(longRatio)}-mal die Einzellast) → keine Warnung „nahezu labil“` });
+  const flatWarn = rFlat.warnings.find((w) => w.code === 'nearlyUnstable');
+  const flatText = flatWarn ? messageText(flatWarn) : '';
+  checks.push({ ok: !!flatWarn && flatWarn.params.ratio > 1000 && /alle Lasten zusammen|all loads together/.test(flatText), text: `Warnung „nahezu labil“ vergleicht mit allen Lasten zusammen: „${flatText}“` });
   // Ohne Lager, ohne Stäbe, Eingabefehler
   checks.push({ ok: solveTruss(makeModel({ nodes: [[0, 0], [1, 0]], bars: [[0, 1]], supports: [], loads: [] })).status === 'noSupport', text: 'ohne Lager → Meldung noSupport' });
   checks.push({ ok: solveTruss(makeModel({ nodes: [[0, 0]], bars: [], supports: [], loads: [] })).status === 'empty', text: 'ohne Stäbe → leer' });
@@ -263,6 +279,13 @@ function fileGroup() {
 function modelGroup() {
   const checks = [];
   checks.push({ ok: roman(4) === 'IV' && roman(9) === 'IX' && roman(14) === 'XIV', text: 'römische Zahlen' });
+  checks.push({ ok: romanName('3') === 'III' && romanName("12'") === "XII'" && romanName('K3') === 'K3' && romanName('0') === '0' && romanName('1000') === '1000', text: 'reine Zahlen als Knotennamen werden römisch (3 → III, 12′ → XII′), andere Namen nicht' });
+  {
+    const m = { nodes: [{ id: 0, name: '1' }, { id: 1, name: '2' }, { id: 2, name: '' }, { id: 3, name: 'A' }, { id: 4, name: 'IV' }, { id: 5, name: '4' }] };
+    const shown = m.nodes.map((n) => nodeLabel(m, n.id, { roman: true })).join(',');
+    const plain = m.nodes.map((n) => nodeLabel(m, n.id)).join(',');
+    checks.push({ ok: shown === 'I,II,III,A,IV,4' && plain === '1,2,3,A,IV,4', text: `Knoten römisch auch bei Zahlennamen, ausdrücklich „IV“ hat Vorrang (${shown})` });
+  }
   checks.push({ ok: normAngle(-90) === 270 && normAngle(450) === 90 && normAngle(359.9999999999) === 0, text: 'Winkel auf 0 … 360°' });
   const down = loadComponents({ F: 10, angle: 270 });
   checks.push({ ok: down.fx === 0 && down.fz === -10, text: 'Last nach unten exakt (0; −10)' });

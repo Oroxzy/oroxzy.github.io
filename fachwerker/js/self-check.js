@@ -190,14 +190,21 @@ export function updateSelfCheck(force = false) {
 
 function evaluate(list = targets()) {
   const { verdicts, filled, right } = evaluateEntries(list, values, { decimals: ctx.getDecimals(), checked, shown });
+  // Felder einmal suchen (nicht je Ziel im ganzen Dokument: bei grossen Fachwerken sehr viele)
+  const box = $('selfCheckFields');
+  const cells = new Map([...box.querySelectorAll('[data-verdict]')].map((element) => [element.dataset.verdict, element]));
+  const inputs = new Map([...box.querySelectorAll('input[data-key]')].map((element) => [element.dataset.key, element]));
   for (const t of list) {
-    const cell = document.querySelector(`[data-verdict="${t.key}"]`);
-    const input = document.querySelector(`input[data-key="${t.key}"]`);
+    const cell = cells.get(t.key);
+    const input = inputs.get(t.key);
     if (!cell || !input) continue;
     const v = verdicts[t.key];
     let html = escapeHtml(v.text);
     if (v.solution) html += `${html ? ' ' : ''}<span class="sc-solution">${escapeHtml(v.text ? L(`richtig: ${v.solution}`, `correct: ${v.solution}`) : v.solution)}</span>`;
-    cell.innerHTML = html;
+    if (cell.__html !== html) {
+      cell.__html = html;
+      cell.innerHTML = html;
+    }
     cell.className = `self-check-verdict${v.state ? ` ${v.state}` : ''}`;
     input.classList.toggle('sc-good', v.state === 'good' || v.state === 'near');
     input.classList.toggle('sc-bad', v.state === 'bad');

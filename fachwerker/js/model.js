@@ -114,15 +114,27 @@ export function roman(n) {
   return out;
 }
 
-// Anzeige-Namen. options.roman: Knoten als I, II, III …
+// Reine Zahlennamen („1“, „12“, „3'“) erscheinen mit roman als I, XII, III' (Prüfrunde 05.12.: alle Beispiele haben
+// solche Namen, das Häkchen wirkte sonst nie). Nur die Anzeige: Datei und Link behalten den Namen.
+export function romanName(name) {
+  const m = /^([1-9]\d{0,2})(['′’]*)$/.exec(String(name ?? ''));
+  return m ? roman(Number(m[1])) + m[2] : name;
+}
+
+// Anzeige-Namen. options.roman: Knoten als I, II, III … (ohne Namen und mit reinem Zahlennamen)
 export function nodeLabel(model, nodeId, { roman: useRoman = false } = {}) {
   const i = model.nodes.findIndex((node) => node.id === nodeId);
   if (i < 0) return '?';
   const name = model.nodes[i].name;
-  if (name) return name;
+  if (name) {
+    if (!useRoman) return name;
+    const shown = romanName(name);
+    // heisst ein anderer Knoten ausdrücklich so (z. B. „IV“ neben „4“), bleibt die Zahl
+    return shown !== name && model.nodes.some((node) => node.name === shown) ? name : shown;
+  }
   const auto = useRoman ? roman(i + 1) : String(i + 1);
-  // Trägt ein anderer Knoten diesen Namen ausdrücklich, nicht doppelt vergeben
-  return model.nodes.some((node) => node.name === auto) ? `K${i + 1}` : auto;
+  // Trägt ein anderer Knoten diesen Namen (ausdrücklich oder als römische Zahl angezeigt), nicht doppelt vergeben
+  return model.nodes.some((node) => node.name === auto || (useRoman && node.name && romanName(node.name) === auto)) ? `K${i + 1}` : auto;
 }
 
 export function barLabel(model, barId) {
@@ -171,9 +183,12 @@ export function inputIssues(model) {
   const issues = [];
   const nodes = nodeMap(model);
   const seenPair = new Map();
+  // Werte über den Grenzen (LIMITS) liessen sich nicht speichern: sanitizeModel verwirft sie beim Neuladen
+  const tooBig = (value, limit) => typeof value === 'number' && Math.abs(value) > limit;
   for (let i = 0; i < model.nodes.length; i++) {
     const n = model.nodes[i];
     if (!Number.isFinite(n.x) || !Number.isFinite(n.z)) issues.push({ code: 'nodeCoord', kind: 'node', id: n.id });
+    if (tooBig(n.x, LIMITS.coord) || tooBig(n.z, LIMITS.coord)) issues.push({ code: 'nodeRange', kind: 'node', id: n.id, params: { field: tooBig(n.x, LIMITS.coord) ? 'x' : 'z' } });
     for (let j = 0; j < i; j++) {
       const m = model.nodes[j];
       if (Math.abs(n.x - m.x) <= SAME_POINT && Math.abs(n.z - m.z) <= SAME_POINT) {
@@ -226,6 +241,7 @@ export function inputIssues(model) {
   for (const load of model.loads) {
     if (!nodes.has(load.node)) issues.push({ code: 'loadNode', kind: 'load', id: load.id });
     if (!Number.isFinite(load.F) || !Number.isFinite(load.angle)) issues.push({ code: 'loadValue', kind: 'load', id: load.id });
+    if (tooBig(load.F, LIMITS.force)) issues.push({ code: 'loadRange', kind: 'load', id: load.id });
   }
   return issues;
 }

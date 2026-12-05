@@ -13,11 +13,14 @@ export function parseNumber(text) {
 }
 
 // Fester Dezimalstellen-Text ohne „-0.00“, kaufmännisch gerundet: toFixed allein rundet
-// 3.425 zu 3.42 (binäre Darstellung 3.42499…), hier wird es 3.43.
+// 3.425 zu 3.42 (binäre Darstellung 3.42499…), hier wird es 3.43. Der Zuschlag dafür wächst mit dem Betrag, aber
+// höchstens bis 0.001 der letzten Stelle: sonst kippte er bei sehr grossen Zahlen die letzte Stelle
+// (6300000000.00 wurde 6300000000.01).
 export function fixed(value, decimals = 2) {
   if (!Number.isFinite(value)) return '–';
   const factor = Math.pow(10, decimals);
-  const rounded = (Math.sign(value) * Math.round(Math.abs(value) * factor * (1 + 1e-12))) / factor;
+  const scaled = Math.abs(value) * factor;
+  const rounded = (Math.sign(value) * Math.round(scaled + Math.min(scaled * 1e-12, 1e-3))) / factor;
   const v = Math.abs(rounded) < 0.5 / factor ? 0 : rounded;
   return v.toFixed(decimals);
 }

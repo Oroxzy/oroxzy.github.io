@@ -60,6 +60,7 @@ export function buildSystem(model) {
   let fx = 0;
   let fz = 0;
   let scale = 0;
+  let total = 0;
   for (const load of model.loads) {
     const i = index.get(load.node);
     if (i === undefined) continue;
@@ -69,8 +70,9 @@ export function buildSystem(model) {
     fx += c.fx;
     fz += c.fz;
     scale = Math.max(scale, Math.abs(load.F));
+    total += Math.abs(load.F);
   }
-  return { k, n, A, f, cols, index, loadSum: { fx, fz }, scale };
+  return { k, n, A, f, cols, index, loadSum: { fx, fz }, scale, total };
 }
 
 // Gauss-Jordan mit Vollpivotisierung auf einer Kopie von M (rows × cols, optional rechte Seiten in extra Spalten).
@@ -327,10 +329,13 @@ function solveSystem(sys, rows, n, base) {
   base.residual = residual;
   base.condition = condition;
   if (residual > 1e-8 * Math.max(1, sys.scale)) base.warnings.push({ code: 'residual', params: { residual } });
-  // Sehr flaches Fachwerk: Stabkräfte viel grösser als die Lasten (oder numerisch schlecht gestellt)
+  // Sehr flaches Fachwerk: grösste Stabkraft mehr als 1000-mal so gross wie alle Lasten zusammen
+  // (oder numerisch schlecht gestellt). Bezug ist die Summe der Lasten, nicht die grösste Einzellast:
+  // Bei langen Trägern mit vielen Lasten ist die Gurtkraft gross, ohne dass ein Winkel flach ist.
   let maxN = 0;
   for (let j = 0; j < n; j++) maxN = Math.max(maxN, Math.abs(t[j]));
-  if (condition < 1e-6 || (sys.scale > 0 && maxN > 1000 * sys.scale)) base.warnings.push({ code: 'nearlyUnstable', params: { condition, ratio: sys.scale > 0 ? maxN / sys.scale : 0 } });
+  const total = sys.total ?? sys.scale;
+  if (condition < 1e-6 || (total > 0 && maxN > 1000 * total)) base.warnings.push({ code: 'nearlyUnstable', params: { condition, ratio: total > 0 ? maxN / total : 0 } });
   base.status = 'ok';
   base.ok = true;
   return true;

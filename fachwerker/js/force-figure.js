@@ -41,7 +41,7 @@ const STYLE = '<style>'
   + '.ff-fig .ff-reak{color:var(--ff-reak)}.ff-fig .ff-plan{color:var(--ff-plan)}.ff-fig .ff-bar{color:var(--ff-c)}'
   + '.ff-fig .ff-hilfe{color:var(--ff-hilfe)}'
   + `.ff-fig .ff-zug text{fill:${COLORS.tensionInk}}.ff-fig .ff-druck text{fill:${COLORS.compressionInk}}`
-  + '.ff-fig .ff-halo{stroke:var(--ff-halo)}.ff-fig .ff-knot{fill:var(--ff-node)}.ff-fig .ff-hi{fill:var(--ff-hi)}'
+  + '.ff-fig .ff-halo{stroke:var(--ff-halo)}.ff-fig .ff-halo-bg{fill:var(--ff-halo)}.ff-fig .ff-knot{fill:var(--ff-node)}.ff-fig .ff-hi{fill:var(--ff-hi)}'
   + '@media screen{html[data-theme="dark"] .ff-fig:not(.print){--ff-ink:#e5e7eb;--ff-muted:#94a3b8;--ff-zug:#6bbcc8;'
   + '--ff-druck:#ff6a61;--ff-null:#8b98a9;--ff-last:#e5e7eb;--ff-reak:#4ade80;--ff-plan:#fb923c;'
   + '--ff-hilfe:#a3b0c2;--ff-halo:var(--card,#171d26);--ff-node:var(--card,#171d26);--ff-hi:rgba(148,163,184,0.16)}'
@@ -190,9 +190,12 @@ function textWidth(content, size) {
   return w * size;
 }
 
-function textEl(x, y, content, { size = 12, anchor = 'middle', weight = '', italic = false, names = null } = {}) {
+// bg: Kasten { x1, x2, y1, y2 } – liegt der Text auf einer Linie, bekommt er dort einen Grund in Kartenfarbe (der
+// schmale Saum allein lässt die Linie zwischen den Zeichen durchscheinen)
+function textEl(x, y, content, { size = 12, anchor = 'middle', weight = '', italic = false, names = null, bg = null } = {}) {
   const extra = (weight ? ` font-weight="${weight}"` : '') + (italic ? ' font-style="italic"' : '');
-  return `<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}"${extra} fill="currentColor" class="ff-halo" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${rich(content, size, names)}</text>`;
+  const back = bg ? `<rect class="ff-halo-bg" x="${r1(bg.x1 - 1)}" y="${r1(bg.y1)}" width="${r1(bg.x2 - bg.x1 + 2)}" height="${r1(bg.y2 - bg.y1)}" rx="3" fill="#ffffff" fill-opacity="0.92" stroke="none"/>` : '';
+  return `${back}<text x="${r1(x)}" y="${r1(y)}" text-anchor="${anchor}" font-size="${size}"${extra} fill="currentColor" class="ff-halo" stroke="#ffffff" stroke-width="3" stroke-linejoin="round" paint-order="stroke">${rich(content, size, names)}</text>`;
 }
 
 // Text in Zeilen von höchstens maxWidth px umbrechen
@@ -283,6 +286,7 @@ function makePlacer(bounds) {
   const segs = [];
   const placer = {
     boxes,
+    segs,
     crowded: 0,
     seg(x1, y1, x2, y2, weight = 1) {
       segs.push({ x1, y1, x2, y2, weight });
@@ -312,7 +316,9 @@ function makePlacer(bounds) {
         placer.crowded++;
       }
       boxes.push({ x1: best.b.x1 - 2, x2: best.b.x2 + 2, y1: best.b.y1 - 1, y2: best.b.y2 + 1, weight: 1, label: true });
-      return { x: best.x, y: best.y + size * 0.36, box: best.b };
+      // liegt der Text auf einer Linie? Dann bekommt er einen Grund (textEl bg)
+      const onLine = segs.some((sg) => segmentHitsRect(sg, best.b));
+      return { x: best.x, y: best.y + size * 0.36, box: best.b, bg: onLine ? best.b : null };
     },
   };
   return placer;
@@ -552,7 +558,7 @@ export function drawForcePolygon(data, opts = {}) {
     const [nx, ny] = outward(x1, y1, x2, y2, cx, cy);
     const content = `${v.label} ${P.relation} ${P.value(v, { signed: true })}${P.byBar ? P.stateWord(v) : ''}`;
     const at = placer.place(content, 12, segCandidates(x1, y1, x2, y2, nx, ny, content, 12));
-    labels.push(P.paint(v, textEl(at.x, at.y, content, { size: 12 }), ` data-ref="${v.ref}"`, 'lbl'));
+    labels.push(P.paint(v, textEl(at.x, at.y, content, { size: 12, bg: at.bg }), ` data-ref="${v.ref}"`, 'lbl'));
   }
   const startText = L('Start', 'Start');
   const sAt = placer.place(startText, 11, pointCandidates(sx, sy, startText, 11, -1, 1, 8), { optional: true });
@@ -678,7 +684,7 @@ function freeBody(data, { x, y, R, P }) {
 // opts: width (640), scale (kN pro cm; leer = automatisch), decimals (2), withTruss (Lageplan mit Feldern oben,
 // Standard ja), node (Knoten-ID: dessen Krafteck im Plan hervorheben), maxHeight (px für den Plan), colorBy ('sign' |
 // 'bar'; nach Stäben stehen die Werte mit Vorzeichen, Zug +, Druck −), readOff (ganze kN mit ≙).
-// Beschriftung „B_z = 20.00 kN“ wie im Krafteck; schmal nur die Namen (die Werte stehen in der Tabelle).
+// Beschriftung „B_z = 20.00 kN“ wie im Krafteck; schmal oder dicht nur die Namen (die Werte stehen in der Tabelle).
 export function drawCremona(data, opts = {}) {
   if (!data || !data.ok) return { svg: '', scale: null, pxPerKN: null };
   const P = painter(opts);
@@ -700,12 +706,6 @@ export function drawCremona(data, opts = {}) {
 
   // Kräfteplan
   const M = compact ? 44 : 64;
-  const sense = data.clockwise ? L('Umlaufsinn: Uhrzeigersinn', 'direction: clockwise') : L('Umlaufsinn: Gegenuhrzeigersinn', 'direction: anticlockwise');
-  const titleParts = [L('Cremonaplan (Gesamtkrafteck)', 'Cremona diagram (combined force polygon)'), sense];
-  if (compact) titleParts.push(L('Werte in der Tabelle der Stabkräfte', 'values in the bar forces table'));
-  const head = titleLines(titleParts, TITLE, width0 - 16);
-  parts.push(titleSvg(8, y + 18, head));
-  const top = y + 18 + (head.length - 1) * TITLE_STEP + 10;
   const pts = data.fields.map((f) => [f.x, f.z]);
   const xs = pts.map((p) => p[0]);
   const zs = pts.map((p) => p[1]);
@@ -723,6 +723,17 @@ export function drawCremona(data, opts = {}) {
   const polyW = (maxX - minX) * k;
   const polyH = (maxZ - minZ) * k;
   const width = opts.scale > 0 ? Math.max(width0, polyW + 2 * M) : width0;
+  // Dicht (Prüfrunde 05.12.): Bräuchten die Schilder „S1 = −12.34 kN“ zusammen mehr als ein Viertel der Fläche des
+  // Plans, stehen wie am Handy nur die Namen (Werte in der Tabelle)
+  const drawnBars = data.bars.filter((b) => b.F > tiny).length;
+  const dense = !compact && drawnBars * 1400 > 0.25 * (polyW + 2 * M) * (polyH + 2 * M);
+  const short = compact || dense;
+  const sense = data.clockwise ? L('Umlaufsinn: Uhrzeigersinn', 'direction: clockwise') : L('Umlaufsinn: Gegenuhrzeigersinn', 'direction: anticlockwise');
+  const titleParts = [L('Cremonaplan (Gesamtkrafteck)', 'Cremona diagram (combined force polygon)'), sense];
+  if (short) titleParts.push(L('Werte in der Tabelle der Stabkräfte', 'values in the bar forces table'));
+  const head = titleLines(titleParts, TITLE, width0 - 16);
+  parts.push(titleSvg(8, y + 18, head));
+  const top = y + 18 + (head.length - 1) * TITLE_STEP + 10;
   const x0 = (width - polyW) / 2;
   const y0 = top + M;
   const X = (x) => x0 + (x - minX) * k;
@@ -807,23 +818,23 @@ export function drawCremona(data, opts = {}) {
       dy = -1;
     }
     const at = placer.place(f.label, 13, pointCandidates(px, py, f.label, 13, dx, dy, 4));
-    labels.push(group('ink', textEl(at.x, at.y, f.label, { size: 13, weight: 700, italic: f.kind === 'outer' }), ` data-field="${escapeHtml(f.label)}"`));
+    labels.push(group('ink', textEl(at.x, at.y, f.label, { size: 13, weight: 700, italic: f.kind === 'outer', bg: at.bg }), ` data-field="${escapeHtml(f.label)}"`));
   }
   // „Name = Wert“; findet das nirgends frei Platz, nur der Name (schmal immer nur der Name). Stabnamen entfallen
   // schmal, wenn auch der Name keinen Platz hat; Kräfte der Lastlinie stehen immer.
   const size = 11.5;
   for (const s of [...lineSegs, ...segs]) {
     const [nx, ny] = outward(s.x1, s.y1, s.x2, s.y2, cx, cy);
-    const tries = compact ? [s.label] : [`${s.label} ${P.relation} ${P.value(s.item, { signed: true })}`, s.label];
+    const tries = short ? [s.label] : [`${s.label} ${P.relation} ${P.value(s.item, { signed: true })}`, s.label];
     let at = null;
     let content = '';
     for (const [i, text] of tries.entries()) {
       const last = i === tries.length - 1;
       content = text;
-      at = placer.place(text, size, segCandidates(s.x1, s.y1, s.x2, s.y2, nx, ny, text, size, 3), { optional: !last || (compact && s.item.kind === 'bar') });
+      at = placer.place(text, size, segCandidates(s.x1, s.y1, s.x2, s.y2, nx, ny, text, size, 3), { optional: !last || (short && s.item.kind === 'bar') });
       if (at) break;
     }
-    if (at) labels.push(P.paint(s.item, textEl(at.x, at.y, content, { size }), ` data-ref="${s.ref}"`, 'lbl'));
+    if (at) labels.push(P.paint(s.item, textEl(at.x, at.y, content, { size, bg: at.bg }), ` data-ref="${s.ref}"`, 'lbl'));
   }
 
   // Fuss
@@ -840,7 +851,7 @@ export function drawCremona(data, opts = {}) {
   const yMin = Math.min(0, ...allBoxes.map((b) => b.y1 - 4));
   const yMax = Math.max(height, ...allBoxes.map((b) => b.y2 + 4));
   const svg = wrapSvg(width, yMin, yMax - yMin, parts.join('') + labels.join(''), 'ff-cremona');
-  return { svg, scale: kNPerCm, pxPerKN: k, width, height: yMax - yMin, crowded: placers.reduce((s, p) => s + p.crowded, 0) };
+  return { svg, scale: kNPerCm, pxPerKN: k, width, height: yMax - yMin, crowded: placers.reduce((s, p) => s + p.crowded, 0), dense };
 }
 
 // Lageplan: Fachwerk, äussere Kräfte aussen (Pfeile auf ihrer Seite), Feldbezeichnungen a, b … und 1, 2 …;
@@ -856,19 +867,35 @@ function trussPanel(data, { width, y, P, compact }) {
   const M = compact ? 48 : 78;
   const ARROW = compact ? 32 : 40;
   const head = titleLines([L('Lageplan mit Feldern', 'Space diagram with regions'), L('Bow’sche Bezeichnung', 'Bow’s notation')], TITLE, width - 16);
-  const top = y + 18 + (head.length - 1) * TITLE_STEP + 10;
+  const top0 = y + 18 + (head.length - 1) * TITLE_STEP + 10;
   const availW = width - 2 * M;
   const availH = Math.min(300, width * 0.42);
   const spanX = maxX - minX;
   const spanZ = maxZ - minZ;
   const s = Math.min(spanX > 0 ? availW / spanX : Infinity, spanZ > 0 ? availH / spanZ : Infinity, 400);
   const scale = Number.isFinite(s) ? s : 100;
+  // Höhe aus dem wirklich Gezeichneten (Prüfrunde 05.12.): Reichen Pfeile oder Namen über den Rand, rückt der Plan
+  // unter die Überschrift bzw. die nächste Überschrift unter den Plan
+  const first = panelBody(data, { width, top: top0, P, M, ARROW, scale, minX, maxZ, minZ, availW, spanX });
+  const limit = top0 - 4;
+  const shift = first.minY < limit ? limit - first.minY : 0;
+  const out = shift ? panelBody(data, { width, top: top0 + shift, P, M, ARROW, scale, minX, maxZ, minZ, availW, spanX }) : first;
+  return {
+    svg: titleSvg(8, y + 18, head) + out.svg,
+    labels: out.labels,
+    height: Math.max(out.bottom, out.maxY + 4) - y + 6,
+    placer: out.placer,
+  };
+}
+
+function panelBody(data, { width, top, P, M, ARROW, scale, minX, maxZ, minZ, availW, spanX }) {
+  const g = data.geometry;
   const X = (x) => M + (availW - spanX * scale) / 2 + (x - minX) * scale;
   const Y = (z) => top + M * 0.7 + (maxZ - z) * scale;
   const bottom = Y(minZ) + M * 0.7;
   const placer = makePlacer({ x1: 2, x2: width - 2, y1: top, y2: bottom });
   const nodes = new Map(g.nodes.map((n) => [n.id, n]));
-  const parts = [titleSvg(8, y + 18, head)];
+  const parts = [];
   const labels = [];
   for (const b of g.bars) {
     const A = nodes.get(b.a);
@@ -906,7 +933,7 @@ function trussPanel(data, { width, y, P, compact }) {
     const base = outer ? [ax + dx * 20, ay + dy * 20] : [ax, ay];
     const cands = outer ? pointCandidates(base[0], base[1], f.label, 14, dx, dy, 0) : [{ x: ax, y: ay }, ...pointCandidates(ax, ay, f.label, 14, 0, -1, 2)];
     const at = placer.place(f.label, 14, cands);
-    labels.push(group(outer ? 'ink' : 'muted', textEl(at.x, at.y, f.label, { size: 14, weight: 700, italic: outer }), ` data-field="${escapeHtml(f.label)}"`));
+    labels.push(group(outer ? 'ink' : 'muted', textEl(at.x, at.y, f.label, { size: 14, weight: 700, italic: outer, bg: at.bg }), ` data-field="${escapeHtml(f.label)}"`));
   }
   for (const f of g.externals) {
     const n = nodes.get(f.node);
@@ -914,15 +941,27 @@ function trussPanel(data, { width, y, P, compact }) {
     const dx = Math.cos(a);
     const dy = -Math.sin(a);
     const at = placer.place(f.label, 12, pointCandidates(X(n.x) + ARROW * dx, Y(n.z) + ARROW * dy, f.label, 12, dx, dy, 3));
-    labels.push(P.paint(f, textEl(at.x, at.y, f.label, { size: 12 }), ` data-ref="${f.ref}"`, 'lbl'));
+    labels.push(P.paint(f, textEl(at.x, at.y, f.label, { size: 12, bg: at.bg }), ` data-ref="${f.ref}"`, 'lbl'));
   }
   for (const b of g.bars) {
     const A = nodes.get(b.a);
     const B = nodes.get(b.b);
     const [x1, y1, x2, y2] = [X(A.x), Y(A.z), X(B.x), Y(B.z)];
     const len = Math.hypot(x2 - x1, y2 - y1) || 1;
-    const at = placer.place(b.label, 11, segCandidates(x1, y1, x2, y2, -(y2 - y1) / len, (x2 - x1) / len, b.label, 11, 2), { optional: true });
-    if (at) labels.push(P.paint(b, textEl(at.x, at.y, b.label, { size: 11 }), ` data-ref="A:${b.id}"`, 'lbl'));
+    // nur nah am Stab (zwei Abstände je Seite): weiter weg gehört ein Name scheinbar zu einem anderen Stab oder Pfeil
+    const at = placer.place(b.label, 11, segCandidates(x1, y1, x2, y2, -(y2 - y1) / len, (x2 - x1) / len, b.label, 11, 2).slice(0, 28), { optional: true });
+    if (at) labels.push(P.paint(b, textEl(at.x, at.y, b.label, { size: 11, bg: at.bg }), ` data-ref="A:${b.id}"`, 'lbl'));
   }
-  return { svg: parts.join(''), labels: labels.join(''), height: bottom - y + 6, placer };
+  // Ausdehnung von Beschriftungen, Pfeilen und Knoten (für den Abstand zu den Überschriften)
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const b of placer.boxes) {
+    minY = Math.min(minY, b.y1);
+    maxY = Math.max(maxY, b.y2);
+  }
+  for (const sg of placer.segs) {
+    minY = Math.min(minY, sg.y1 - 2, sg.y2 - 2);
+    maxY = Math.max(maxY, sg.y1 + 2, sg.y2 + 2);
+  }
+  return { svg: parts.join(''), labels: labels.join(''), bottom, minY, maxY, placer };
 }

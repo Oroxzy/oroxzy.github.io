@@ -15,7 +15,7 @@
 // Balken stehen nur im Ergebniskopf (designHead). stepOutline() liest die Gliederung für die Tests.
 import { escapeHtml, fixed } from './format.js';
 import { BOOKS } from './sources.js';
-import { t, t_, tr } from './i18n.js';
+import { t, t_, tr, isEnglish } from './i18n.js';
 
 export function tex(source, display = false) {
   if (typeof window !== 'undefined' && window.katex) {
@@ -27,36 +27,64 @@ export function tex(source, display = false) {
       trust: (context) => context.command === '\\htmlData',
     });
     // Mehrere Werte in einer Zeile („M_max = …,\qquad M_min = …“): jeder Wert für sich und ohne Umbruch – die
-    // Zeile bricht nur zwischen den Werten um, nie hinter einem „=“ mitten in einem Wert
-    const parts = display ? [source] : texParts(source);
-    if (parts.length < 2) return render(source);
-    return parts.map((part) => `<span class="tex-part">${render(part)}</span>`).join(' ');
+    // Zeile bricht nur zwischen den Werten um, nie hinter einem „=“ mitten in einem Wert. Bei \allowbreak darf
+    // ein Wert vor einem Zusatz umbrechen („M_max = 134.62 kNm“ | „(x = 6.00 m)“); der Zusatz steht sonst mit
+    // kleinem Abstand dahinter (.tex-joined), nicht mit dem grossen zwischen zwei Werten
+    const pieces = display ? [{ tex: source, glue: false }] : texPieces(source);
+    if (pieces.length < 2) return render(source);
+    return pieces.map((piece, i) => `<span class="tex-part${pieces[i + 1] && pieces[i + 1].glue ? ' tex-joined' : ''}">${render(piece.tex)}</span>`).join(' ');
   }
   return `<code>${escapeHtml(source)}</code>`;
 }
 
-// TeX an „,\qquad“ ausserhalb von Klammern teilen; das Komma bleibt beim linken Teil
-export function texParts(source) {
-  const parts = [];
+// TeX ausserhalb von Klammern teilen: an „,\qquad“ (zwei Werte; das Komma bleibt beim linken Teil) und an
+// „\allowbreak“ (Umbruch erlaubt; der Teil danach hängt am Teil davor: glue). Leerraum und TeX-Abstände (\ , \,)
+// an einem \allowbreak fallen weg, den Abstand gibt dort CSS. Liefert [{ tex, glue }].
+export function texPieces(source) {
+  const pieces = [];
   let depth = 0;
   let start = 0;
+  let glue = false;
   const s = String(source);
+  const cut = (end, nextGlue) => {
+    pieces.push({ tex: s.slice(start, end), glue, joined: nextGlue });
+    glue = nextGlue;
+  };
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (c === '\\') {
+      if (depth === 0 && s.startsWith('\\allowbreak', i) && !/[a-zA-Z]/.test(s[i + 11] || '')) {
+        cut(i, true);
+        start = i + 11;
+        i += 10;
+        continue;
+      }
       i++; // Befehl bzw. maskiertes Zeichen (\{ \} \\): das nächste Zeichen zählt nicht als Klammer
       continue;
     }
     if (c === '{') depth++;
     else if (c === '}') depth = Math.max(0, depth - 1);
     else if (c === ',' && depth === 0 && s.startsWith('\\qquad', i + 1) && !/[a-zA-Z]/.test(s[i + 7] || '')) {
-      parts.push(s.slice(start, i + 1));
+      cut(i + 1, false);
       start = i + 7;
       i += 6;
     }
   }
-  parts.push(s.slice(start));
-  return parts.map((p) => p.trim()).filter(Boolean);
+  cut(s.length, false);
+  const space = /(?:\s|\\[ ,;:])+/;
+  return pieces
+    .map((p) => {
+      let tex = p.tex;
+      if (p.glue) tex = tex.replace(new RegExp(`^${space.source}`), '');
+      if (p.joined) tex = tex.replace(new RegExp(`${space.source}$`), '');
+      return { tex: tex.trim(), glue: p.glue };
+    })
+    .filter((p) => p.tex);
+}
+
+// Nur die TeX-Teile (Tests und ältere Aufrufer)
+export function texParts(source) {
+  return texPieces(source).map((p) => p.tex);
 }
 
 // Einheit hinter einer Zahl; Hochzahlen wie in „N/mm^2“ werden echt hochgestellt
@@ -76,6 +104,18 @@ export const given = (html) => `<p class="sol-note sol-given">${html}</p>`;
 export const underlined = (source) => `\\underline{\\underline{${source}}}`;
 // TeX: Haken bzw. Kreuz hinter einer Bedingung (grün erfüllt, rot nicht erfüllt)
 export const checkMark = (good) => (good ? '\\ {\\color{#15803d}\\checkmark}' : '\\ {\\color{#b91c1c}\\times}');
+
+// Aufzählung „a, b und c“ (englisch „a, b and c“) statt „a und b und c“; ein Eintrag allein bleibt, wie er ist
+export function listText(items) {
+  const list = items.map(String);
+  if (list.length < 2) return list.join('');
+  return `${list.slice(0, -1).join(', ')}${t(' und ')}${list[list.length - 1]}`;
+}
+
+// Index „erforderlich“ bzw. „zulässig“ in Formeln (W_{pl,y,erf}, A_{v,erf}, w_{zul}): englisch req (required) und lim
+// (limit). Wird beim Erzeugen des Lösungswegs gelesen, also in der Sprache, die dann gilt.
+export const subReq = () => (isEnglish() ? 'req' : 'erf');
+export const subLim = () => (isEnglish() ? 'lim' : 'zul');
 
 // TeX: „=“ oder „≈“ vor einem Ergebnis. Gerechnet wird immer mit den genauen Werten; die Zeile zeigt die eingesetzten
 // Zahlen aber gerundet. Ergibt die Rechnung mit den gezeigten Zahlen (calc) nicht genau das gezeigte Ergebnis

@@ -13,7 +13,9 @@ export function isBb2d(data) {
 }
 
 // Desktop-Datei → { model, notes: [{ code, params }] }
-// Koordinaten werden so verschoben, dass der linke und der untere Knoten bei 0 liegen (in m, auf 1e-12 gerundet).
+// Koordinaten werden so verschoben, dass der linke und der untere Knoten bei 0 liegen (in m, auf 1e-12 gerundet):
+// Das Format kennt keinen Ursprung (der Desktop-Leser nimmt keine zusätzlichen Felder an); darauf weist der Hinweis
+// nach dem Speichern hin (app.js bb2dSavedText), und „Zuletzt“ hält verschobene Fassungen für dasselbe Fachwerk.
 export function fromBb2d(data) {
   if (!isBb2d(data)) throw new Error('keine BeamBro2D-Datei');
   const notes = [];
@@ -52,7 +54,9 @@ export function fromBb2d(data) {
       F = -F;
       angle += 180;
     }
-    model.loads.push({ id: model.loads.length, node: f.knotenID, F, angle: normAngle(angle), name: typeof f.name === 'string' ? f.name : '' });
+    // auf 1e-9° runden: 33.3° kommt sonst als 33.30000000000001 zurück (213.3 + 180 − 360)
+    const a = Math.round(normAngle(angle) * 1e9) / 1e9;
+    model.loads.push({ id: model.loads.length, node: f.knotenID, F, angle: a >= 360 ? 0 : a, name: typeof f.name === 'string' ? f.name : '' });
   }
   if (Array.isArray(data.reaktionen) && data.reaktionen.length) notes.push({ code: 'bb2dResultsIgnored' });
   return { model, notes, rasterCm: raster };

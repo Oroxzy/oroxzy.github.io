@@ -148,7 +148,9 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .fw-hint { color: var(--muted); }
 
 /* Zeichenfläche: Mauszeiger je Werkzeug, Touch zeichnet statt zu scrollen (ausser beim Auswählen) */
+/* FW-19: per Tab erreichbar; Rahmen nur bei Tastatur-Fokus */
 #figure:focus { outline: none; }
+#figure:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Touch: auf leerer Fläche darf die Seite scrollen (nur im Werkzeug „Auswählen“ ohne Zoom); wo gezogen wird
    (Knoten, Lasten, Lager, Griffe) und beim Zeichnen oder Zoomen fängt die Skizze den Finger selbst */
 #figure .figure { touch-action: pan-y; }
@@ -199,6 +201,7 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 .fw-forces-table .fw-zero-note { font-weight: 400; font-size: 12px; }
 .fw-forces-table td.fw-len { color: var(--muted); }
 .fw-forces-table td.fw-na { color: var(--line); }
+.fw-forces-table td.fw-none { color: var(--muted); font-weight: 400; }
 .fw-reactions td.num { color: var(--fw-reaction); font-weight: 600; }
 .fw-bar-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; vertical-align: -1px; background: var(--fw-swatch); }
 .fw-forces-table sub, .fw-chip sub { font-size: 0.78em; }
@@ -335,7 +338,15 @@ table.fw-grid td.fw-node select { min-width: 52px; }
   .fw-forces-table { font-size: 11px; max-width: none; }
   .fw-forces-table th, .fw-forces-table td { padding: 3px 8px; }
   .fw-forces-table tbody tr { cursor: default; }
-  #forcesCard, #polygonCard, #ritterCard { break-inside: avoid; }
+  /* Karten dürfen umbrechen (sonst bleibt unter der Skizze eine halbe Seite leer); zusammen bleiben Titel mit Inhalt,
+     Tabellenzeilen, Krafteck/Cremonaplan als Bild und der kurze Ritterschnitt */
+  :is(#forcesCard, #polygonCard, #solutionCard) > .card-head { break-after: avoid; }
+  .fw-forces-table tr, .fw-forces-table thead { break-inside: avoid; }
+  #polygonBody svg, #polygonBody .ff-fig { break-inside: avoid; }
+  #ritterCard { break-inside: avoid; }
+  #forcesCard .fw-note { break-before: avoid; }
+  /* Verfahren steht schon in der ersten Zeile des Lösungswegs */
+  .fw-method-print:has(+ #solution .fw-sol-method) { display: none; }
   #ritterCard:has(.fw-cut-row .fw-muted) { display: none !important; }
   .fw-note { font-size: 10px; }
   .fw-chip { border: none; background: none; padding: 0 6px 0 0; }
@@ -399,7 +410,43 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 /* K6: Kopfzeile breit mit einheitlicher Höhe aller Knöpfe und Auswahlfelder */
 @container app (min-width: 981px) {
   .topbar .actions :is(button, select) { height: 34px; }
+  .topbar .actions .fw-save-menu > summary { height: 34px; }
   .topbar .actions .zoom-buttons button { padding-top: 0; padding-bottom: 0; }
+}
+/* Prüfrunde 05.12. (FW-12): „Speichern“ als kleines Menü (.bb2d oder .json), sieht aus wie die übrigen Knöpfe */
+.topbar .fw-save-menu > summary { box-sizing: border-box; padding: 6px 11px; border-radius: 8px; background: var(--card); }
+.topbar .fw-save-menu > summary:hover { border-color: #b8c2cc; }
+.topbar .fw-save-menu .view-menu-panel { min-width: 250px; }
+.topbar .fw-save-menu .view-menu-panel button { height: auto; }
+@container app (max-width: 640px) {
+  .topbar .actions { position: relative; }
+  .topbar .fw-save-menu > summary { min-height: 40px; }
+}
+/* Prüfrunde 05.12. (FW-15): 981–1200 px Kopfzeile in zwei Zeilen (Titel, Knöpfe): Beschriftung „Beispiel“ und
+   „Zuletzt“ nur für Screenreader, Auswahl schmaler, Farbschema nur als Zeichen, „Drucken“ ohne „/ PDF“, engere Abstände */
+@container app (min-width: 981px) and (max-width: 1200px) {
+  .topbar .actions { gap: 4px; }
+  .topbar .example-picker > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .topbar .example-picker select#exampleSelect { max-width: 190px; }
+  .topbar .recent-picker select { max-width: 116px; }
+  .topbar :is(.fw-theme-word, .fw-print-pdf) { display: none; }
+  .topbar .theme-button { min-width: 0; }
+}
+/* mit „Zuletzt“-Liste reicht der Platz nicht: bis 1100 px Beispielauswahl noch schmaler, Knöpfe enger und „Link“ statt „Link kopieren“,
+   1201–1399 px wie oben zwischen 981 und 1200 px (Beschriftungen nur für Screenreader, Farbschema als Zeichen) */
+.fw-share-short { display: none; }
+@container app (min-width: 981px) and (max-width: 1100px) {
+  .topbar .actions:has(> #recentPicker:not([hidden])) select#exampleSelect { max-width: 140px; }
+  .topbar .actions:has(> #recentPicker:not([hidden])) :is(#newButton, #shareButton, #openButton, #printButton, #themeButton, .fw-save-menu > summary) { padding-left: 8px; padding-right: 8px; }
+  .topbar .actions:has(> #recentPicker:not([hidden])) .fw-share-long { display: none; }
+  .topbar .actions:has(> #recentPicker:not([hidden])) .fw-share-short { display: inline; }
+}
+@container app (min-width: 1201px) and (max-width: 1399px) {
+  .topbar .actions:has(> #recentPicker:not([hidden])) .example-picker > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .topbar .actions:has(> #recentPicker:not([hidden])) select#exampleSelect { max-width: 220px; }
+  .topbar .actions:has(> #recentPicker:not([hidden])) .recent-picker select { max-width: 120px; }
+  .topbar .actions:has(> #recentPicker:not([hidden])) :is(.fw-theme-word, .fw-print-pdf) { display: none; }
+  .topbar .actions:has(> #recentPicker:not([hidden])) .theme-button { min-width: 0; }
 }
 /* K7: Kopfzeile am Handy: Copyright auf eigener Zeile, Beispiel und Zuletzt bündig */
 @container app (max-width: 640px) {
@@ -427,6 +474,11 @@ table.fw-grid td.fw-node select { min-width: 52px; }
   .fw-method { display: none !important; }
   .fw-method-print { display: block; margin: 0 0 6px; color: #334155; font-size: 11px; }
 }
+/* Grosse Fachwerke: Der Lösungsweg entsteht kurz nach der letzten Eingabe neu (app.js scheduleSolution), bis dahin blass */
+#solution.fw-stale { opacity: 0.5; transition: opacity 0.12s 0.05s; }
+@media print { #solution.fw-stale { opacity: 1; } }
+/* … und Schritte ausserhalb des Bildschirms setzt der Browser erst beim Hinscrollen (Hunderttausende Elemente) */
+@media screen { #solution section.sol-step { content-visibility: auto; contain-intrinsic-size: auto 90px; overflow-clip-margin: 8px; } }
 
 /* ---------- Breitbild (Knopf «▥ Breitbild», app.js initWide) ---------- */
 /* Ab 1400 px drei Spalten: Eingabe | Skizze | Stabkräfte, Krafteck, Ritterschnitt und Lösungsweg. Die Skizze bleibt
@@ -490,3 +542,10 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 }
 html.fw-split-dragging, html.fw-split-dragging * { cursor: col-resize !important; user-select: none !important; }
 @media (prefers-reduced-motion: reduce) { .wide-split-grip, .wide-split::before { transition: none; } }
+
+/* Prüfrunde 05.12. (FW-16): kleine Ansicht beim Hebelarm höchstens 440 px breit und 35 % der Fensterhöhe hoch;
+   die Ecke wählt app.js (choosePeekCorner) so, dass der ganze Schritt frei bleibt */
+.figure-peek { width: min(440px, calc(100vw - 28px)); }
+.figure-peek svg { max-height: 35vh; }
+/* FW-19: Löschkreuze der Eingabetabellen mindestens 24 × 24 px (WCAG 2.2, 2.5.8) */
+table.grid button.icon { min-width: 24px; min-height: 24px; }

@@ -327,7 +327,9 @@ export function testGroups() {
     const named = clone(t);
     named.nodes.forEach((n, i) => { n.name = `K${i + 1}`; });
     named.nodes[6].name = "3'";
-    checks.push({ ok: names(drawFigure(named, null, { width: 800, roman: true }).svg) === '3′,K1,K2,K3,K4,K5,K6', text: 'eigene Knotennamen gehen vor, Strich als ′ (K₁, 3′ …)' });
+    checks.push({ ok: names(drawFigure(named, null, { width: 800 }).svg) === '3′,K1,K2,K3,K4,K5,K6', text: 'eigene Knotennamen gehen vor, Strich als ′ (K₁, 3′ …)' });
+    // Prüfrunde 05.12. (FW-11): reine Zahlennamen werden mit „römisch“ zu römischen Zahlen, andere Namen bleiben
+    checks.push({ ok: names(drawFigure(named, null, { width: 800, roman: true }).svg) === 'III′,K1,K2,K3,K4,K5,K6', text: 'römisch: Name „3′“ erscheint als III′, K₁ … bleiben' });
     checks.push({ ok: !drawFigure(t, result, { width: 800, labels: false }).svg.includes('fw-node-name'), text: 'labels: false ohne Knotennamen' });
     const k = byId('la2-a1') || byId('sichel');
     const withBars = drawFigure(k.model, null, { width: 1400, labels: { nodes: true, bars: true } }).svg;
@@ -435,17 +437,21 @@ export function testGroups() {
     const narrow = visible.flatMap((ex) => overlaps(drawFigure(ex.model, solveTruss(ex.model), { width: 440, ...named }).frame));
     checks.push({ ok: narrow.length <= 2, text: `440 px: höchstens 2 knappe Überdeckungen (${narrow.length})` });
     const tz = byId('trapez');
+    // Prüfrunde 05.12. (FW-4): am Handy keine Schilder, die Stäbe und Knoten verdecken – finden auch die Namen keinen
+    // sauberen Platz, entfallen die Schilder (Farbe, Tabelle, Hinweis); Lasten nur mit Namen
     const phone = drawFigure(tz.model, solveTruss(tz.model), { width: 322, ...named });
-    const loadValue = (p, q) => [p, q].some((t) => t.startsWith('L:')) && [p, q].some((t) => t.startsWith('value:'));
-    checks.push({ ok: !overlaps(phone.frame, loadValue).length && phone.frame.labels.some((b) => b.tag === 'L:0') && phone.frame.labels.some((b) => b.tag.startsWith('value:A:')), text: 'Handy 322 px, Trapez: Lasttexte und Stabschilder überdecken sich nicht' });
-    const firstValue = phone.svg.indexOf('class="lbl fw-value');
-    const lastValue = phone.svg.lastIndexOf('class="lbl fw-value');
-    const firstLoad = phone.svg.indexOf('class="lbl fw-load-label');
+    checks.push({ ok: !overlaps(phone.frame).length && phone.frame.labels.some((b) => b.tag === 'L:0') && !phone.svg.includes('fw-value') && phone.svg.includes('Stabnamen und Stabkräfte: siehe Tabelle'), text: 'Handy 322 px, Trapez: keine Beschriftung überdeckt eine andere, statt der Schilder der Hinweis „Stabnamen und Stabkräfte: siehe Tabelle“' });
+    const wideTz = drawFigure(tz.model, solveTruss(tz.model), { width: 800, ...named }).svg;
+    const firstValue = wideTz.indexOf('class="lbl fw-value');
+    const lastValue = wideTz.lastIndexOf('class="lbl fw-value');
+    const firstLoad = wideTz.indexOf('class="lbl fw-load-label');
     checks.push({ ok: firstValue > 0 && firstLoad > lastValue, text: 'Stabschilder liegen unter den übrigen Beschriftungen (Lasttext nie verdeckt)' });
     const loadTexts = [...phone.svg.matchAll(/class="lbl fw-load-label[^"]*" data-ref="L:\d+"><text[^>]*>(.*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-    checks.push({ ok: loadTexts.length === tz.model.loads.length && loadTexts.every((t) => /^\S+ = [\d.]+$/.test(t)) && phone.svg.includes('>[kN]<'), text: `Handy: Lasten knapp ohne Einheit, Einheit in der Legende [kN] (${loadTexts[0]})` });
-    const pills = [...phone.svg.matchAll(/class="lbl fw-value[^"]*"[^>]*>.*?<text[^>]*>(.*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
-    checks.push({ ok: pills.length === tz.model.bars.length && pills.every((t) => !t.includes(' = ')), text: `Handy: Stabschilder knapp („O₁ −24.00“ bzw. nur der Wert): ${pills.slice(0, 2).join(', ')}` });
+    checks.push({ ok: loadTexts.length === tz.model.loads.length && loadTexts.every((t) => /^F\d+$/.test(t)) && phone.svg.includes('>[kN]<'), text: `Handy: Lasten nur mit Namen (${loadTexts.join(', ')}), Werte in der Lastentabelle` });
+    const tri = byId('la1-a5');
+    const triSvg = drawFigure(tri.model, solveTruss(tri.model), { width: 322, ...named }).svg;
+    const pills = [...triSvg.matchAll(/class="lbl fw-value[^"]*"[^>]*>.*?<text[^>]*>(.*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+    checks.push({ ok: pills.length === tri.model.bars.length && pills.every((t) => !t.includes(' = ') && /\d\.\d/.test(t)), text: `Handy, Dreieck (Platz genug): Stabschilder knapp mit Wert („O₁ −24.00“): ${pills.slice(0, 2).join(', ')}` });
 
     // leeres Blatt wie von der Oberfläche (fit 0…8 × 0…3 m): Mindesthöhe, Ursprung mit x/z, Meterzahlen
     const empty = { v: 1, title: '', nodes: [], bars: [], supports: [], loads: [] };
@@ -496,8 +502,8 @@ export function testGroups() {
     const namesOnly = drawFigure(tz.model, tr, { width: 800, ...named, showForces: false }).svg;
     const transforms = [...namesOnly.matchAll(/class="lbl fw-value[^"]*"[^>]*transform="([^"]+)"/g)].map((m) => m[1]);
     checks.push({ ok: transforms.length === tz.model.bars.length && transforms.every((t) => !t.includes('rotate')), text: 'Schilder nur mit dem Namen stehen aufrecht' });
-    // Bezugslinie bei versetzten Schildern
-    const phone = drawFigure(tz.model, tr, { width: 360, ...named }).svg;
+    // Bezugslinie bei versetzten Schildern (520 px: gerade noch nicht schmal, die Schilder weichen aus)
+    const phone = drawFigure(tz.model, tr, { width: 520, ...named }).svg;
     const leaders = [...phone.matchAll(/<g class="lbl fw-value[^"]*"[^>]*>(<line class="fw-leader"[^>]*\/>)?<rect/g)];
     checks.push({ ok: leaders.length === tz.model.bars.length && leaders.some((m) => m[1]), text: `versetzte Schilder mit Bezugslinie zum Stab (${leaders.filter((m) => m[1]).length} von ${leaders.length})` });
     // dicht und schmal: nur die Stabnamen, Hinweis auf die Tabelle; breit bleiben die Werte
@@ -673,6 +679,58 @@ export function testGroups() {
     checks.push({ ok: de.includes('aria-label="Systemskizze des Fachwerks mit Lasten') && de.includes('Stabkräfte [kN]:') && de.includes('>Druck −<') && de.includes('>Nullstab<') && deBar.includes('Farbe je Stab'), text: 'Deutsch: aria-label und Legende' });
     checks.push({ ok: en.includes('aria-label="Truss diagram with loads') && en.includes('Bar forces [kN]:') && en.includes('>compression −<') && enBar.includes('one colour per bar') && enPlain.includes('aria-label="Truss diagram"'), text: 'Englisch: aria-label und Legende' });
     groups.push({ title: 'Skizze: Texte DE/EN', checks });
+  }
+
+  // ---------------------------------------------------------------- Prüfrunde 05.12.: Handy und dichte Fachwerke
+  {
+    const checks = [];
+    const named = { labels: { nodes: true, bars: true } };
+    const girder = (fields) => {
+      const pts = [];
+      const prs = [];
+      for (let i = 0; i <= fields; i++) pts.push([2 * i, 0], [2 * i, 2]);
+      for (let i = 0; i <= fields; i++) {
+        prs.push([2 * i, 2 * i + 1]);
+        if (i < fields) prs.push([2 * i, 2 * i + 2], [2 * i + 1, 2 * i + 3], [2 * i + 1, 2 * i + 2]);
+      }
+      const loads = [];
+      for (let i = 1; i < fields; i++) loads.push([2 * i + 1, 10, 270]);
+      return model({ nodes: pts, bars: prs, supports: [[0, 'fest', 'unten'], [2 * fields, 'los', 'unten']], loads });
+    };
+    const textsOf = (svg, cls) => [...svg.matchAll(new RegExp(`class="lbl ${cls}[^"]*"[^>]*>(?:<line[^>]*/>)?(?:<rect[^>]*/>)?<text[^>]*>(.*?)</text>`, 'g'))].map((m) => m[1].replace(/<[^>]+>/g, ''));
+    // 50 Knoten / 97 Stäbe bei 874 px (Karte bei 1400 px): mittlere Stablänge rund 35 px → keine Werte an den Stäben
+    const g24 = girder(24);
+    const d24 = drawFigure(g24, solveTruss(g24), { width: 874, ...named });
+    const values24 = textsOf(d24.svg, 'fw-value').filter((t) => /\d\.\d/.test(t));
+    const loads24 = textsOf(d24.svg, 'fw-load-label');
+    checks.push({ ok: !values24.length && loads24.length > 0 && loads24.every((t) => /^F\d+$/.test(t)) && /siehe Tabelle/.test(d24.svg), text: `Träger mit 24 Feldern bei 874 px: keine Werte an den Stäben, Lasten nur mit Namen, Hinweis auf die Tabelle (${loads24.slice(0, 3).join(', ')} …)` });
+    // dicht: Last- und Knotennamen entfallen, wenn sie nur auf anderen Beschriftungen Platz fänden
+    const g99 = girder(99);
+    const d99 = drawFigure(g99, solveTruss(g99), { width: 874, ...named });
+    const loads99 = textsOf(d99.svg, 'fw-load-label').length;
+    checks.push({ ok: loads99 > 0 && loads99 < 98, text: `Träger mit 99 Feldern: nur die Lastnamen, die frei Platz finden (${loads99} von 98)` });
+    // nicht dicht: 9 Felder (mittlere Stablänge über 70 px) behalten Werte und Lasten mit Wert
+    const g9 = girder(9);
+    const d9 = drawFigure(g9, solveTruss(g9), { width: 874, ...named });
+    checks.push({ ok: textsOf(d9.svg, 'fw-value').some((t) => /\d\.\d/.test(t)) && textsOf(d9.svg, 'fw-load-label').every((t) => / = /.test(t)), text: 'Träger mit 9 Feldern bei 874 px: Werte an den Stäben und an den Lasten wie bisher' });
+    // gezoomt wird die Skizze wieder weit genug: Werte kommen zurück
+    const zoomed = drawFigure(g24, solveTruss(g24), { width: 874, ...named, zoom: 4 });
+    checks.push({ ok: textsOf(zoomed.svg, 'fw-value').some((t) => /\d\.\d/.test(t)), text: 'Träger mit 24 Feldern, Zoom 400 %: Werte an den Stäben wieder da' });
+    // kein Beispiel gilt bei 800 px als dicht (Werte wie bisher)
+    const lost = EXAMPLES.filter((e) => !e.hidden && solveTruss(e.model).ok && e.model.bars.length > 2).filter((e) => !textsOf(drawFigure(e.model, solveTruss(e.model), { width: 800, ...named }).svg, 'fw-value').some((t) => /\d\.\d/.test(t)));
+    checks.push({ ok: !lost.length, text: `Beispiele bei 800 px: alle mit Werten an den Stäben${lost.length ? ` – ohne: ${lost.map((e) => e.id).join(', ')}` : ''}` });
+    // Handy: Schilder verdecken keine Knoten mehr; Lasten nur mit Namen (Wert in der Tabelle)
+    for (const id of ['strukturtest', 'la2-a2', 'vorb2-pruefung']) {
+      const ex = byId(id);
+      const fig = drawFigure(ex.model, solveTruss(ex.model), { width: 335, ...named });
+      const loadTexts = textsOf(fig.svg, 'fw-load-label');
+      checks.push({ ok: !fig.svg.includes('fw-value') && loadTexts.every((t) => !t.includes('=')) && /siehe Tabelle/.test(fig.svg), text: `Handy 335 px, ${ex.title}: keine Stabschilder auf Stäben und Knoten, Lasten nur mit Namen` });
+    }
+    setLanguage('en', { store: false });
+    const enNote = drawFigure(byId('trapez').model, solveTruss(byId('trapez').model), { width: 322, ...named }).svg;
+    setLanguage('de', { store: false });
+    checks.push({ ok: enNote.includes('Bar names and forces: see table'), text: 'Hinweis auf Englisch: „Bar names and forces: see table“' });
+    groups.push({ title: 'Skizze: Handy und dichte Fachwerke (Prüfrunde 05.12.)', checks });
   }
 
   return groups;

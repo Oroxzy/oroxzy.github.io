@@ -6,7 +6,8 @@ import {
   UI_TEXTS, uiTextTable, encodeLink, decodeLink, parseModelFile, fileKind, fileBaseName, HistoryStack, reviveSnapshot,
   directionOf, angleFrom, alphaOf, parseAlpha, isOblique, positiveLoad, forcesHtml, resultTexts, issueEntries, agoText, changedRefs,
   isZeroShown, exampleMenu, barGroup, sortedBars, ritterHtml, miniArrow, slopeText, countsText, plural, cutReady, cutNumber,
-  htmlBarName, normalizeMethod, solutionOptions, restoreView, methodName,
+  htmlBarName, normalizeMethod, solutionOptions, restoreView, methodName, systemKey, bb2dSavedText, choosePeekCorner, PEEK_MAX_W, PEEK_MAX_H,
+  geometryKey, solutionDelay, SOLUTION_DELAY, rangeCode,
   WIDE_KEY, SPLIT_KEY, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, splitAt, stepSplit, splitColumns, stickyTop,
 } from './app.js';
 import {
@@ -16,7 +17,8 @@ import {
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText } from './self-check.js';
 import { EXAMPLES } from './examples.js';
 import { barColor, barColorDark, barColorIndex, barColorRules } from './colors.js';
-import { emptyModel, clone, modelKey } from './model.js';
+import { emptyModel, clone, modelKey, inputIssues, sanitizeModel, LIMITS } from './model.js';
+import { messageText } from './messages.js';
 import { solveTruss } from './truss-core.js';
 import { toBb2d } from './bb2d.js';
 import { setLanguage, lang } from './i18n.js';
@@ -47,7 +49,7 @@ function textGroup() {
   const checks = [];
   const table = uiTextTable();
   const keys = Object.keys(table);
-  const same = new Set(['Name', 'System', 'Zoom', 'horizontal', 'Cramer', 'Ritter']);
+  const same = new Set(['Name', 'System', 'Zoom', 'horizontal', 'Cramer', 'Ritter', 'Link']);
   const bad = keys.filter((key) => {
     const [de, en] = table[key];
     return !String(de || '').trim() || !String(en || '').trim() || (de === en && !same.has(de));
@@ -57,6 +59,10 @@ function textGroup() {
   checks.push({ ok: !leftovers.length, text: `UI_TEXTS: keine deutschen Reste im Englischen${leftovers.length ? ` – ${leftovers.map(([k, w]) => `${k}: ${w.join(', ')}`).join('; ')}` : ''}` });
   // Platzhalter in index.html: jeder Schlüssel steht in der Tabelle (nur im Browser prüfbar, hier über die Liste)
   checks.push({ ok: UI_TEXTS.figureTitle[0] === 'System und Stabkräfte' && UI_TEXTS.figureTitle[1] === 'System and bar forces', text: 'Kartentitel „System und Stabkräfte“ zweisprachig' });
+  // FW-19: Skizze per Tab erreichbar, ihr Name erklärt die Tasten
+  checks.push({ ok: /Pfeiltasten/.test(UI_TEXTS.figureAria[0]) && /Arrow keys/.test(UI_TEXTS.figureAria[1]) && /1 bis 6/.test(UI_TEXTS.figureAria[0]), text: 'Skizze: zugänglicher Name mit Pfeiltasten, Entf, Esc und Werkzeugtasten (DE/EN)' });
+  // FW-12: Speichern als Menü mit beiden Formaten statt versteckter Umschalt+Klick-Variante
+  checks.push({ ok: /\.bb2d/.test(UI_TEXTS.saveBb2d[0]) && /\.json/.test(UI_TEXTS.saveJson[0]) && /\.json/.test(UI_TEXTS.saveJson[1]) && !/Umschalt|Shift/.test(UI_TEXTS.saveTip.join(' ')), text: 'Speichern-Menü: .bb2d und .json als eigene Einträge, Tipp ohne Umschalt+Klick' });
   return { title: 'Oberfläche: Texte DE/EN', checks };
 }
 
@@ -127,6 +133,25 @@ function fileGroup() {
   const read = parseModelFile(JSON.stringify(desktop));
   checks.push({ ok: read.kind === 'bb2d' && read.model.loads[0].angle === 270 && read.notes.some((n) => n.code === 'bb2dPivotIgnored') && read.notes.some((n) => n.code === 'bb2dResultsIgnored'), text: '.bb2d-Datei: Winkel 90° (Herkunft) → Wirkrichtung ↓, Hinweise zu Drehpunkt und alten Ergebnissen' });
   checks.push({ ok: fileBaseName('Trapez: Übung 1/2') === 'Trapez_Übung_1_2' && fileBaseName('') === 'fachwerk', text: 'Dateiname aus dem Titel' });
+  // FW-11: „Knoten römisch“ ändert nur die Anzeige – Datei und Link behalten Zahlennamen
+  const numbered = example('trapez');
+  numbered.nodes.forEach((n, i) => { n.name = String(i + 1); });
+  const names = numbered.nodes.map((n) => n.name).join(',');
+  const viaFile = parseModelFile(toBb2d(numbered, { name: 'x' }).text).model.nodes.map((n) => n.name).join(',');
+  const viaLink = decodeLink(encodeLink(numbered)).model.nodes.map((n) => n.name).join(',');
+  checks.push({ ok: viaFile === names && viaLink === names, text: 'Zahlen als Knotennamen bleiben in .bb2d und Link Zahlen (römisch nur in der Anzeige)' });
+  // FW-13: .bb2d kennt keinen Ursprung – Hinweis nach dem Speichern, Winkel exakt, „Zuletzt“ erkennt das Fachwerk wieder
+  const shifted = { title: 'T', nodes: [{ id: 0, x: -3.333, z: 1.2345, name: '' }, { id: 5, x: 2, z: 0, name: '' }, { id: 9, x: 0, z: 3, name: '' }], bars: [{ id: 0, a: 0, b: 5, name: '' }, { id: 1, a: 5, b: 9, name: '' }, { id: 2, a: 9, b: 0, name: '' }], supports: [{ node: 0, kind: 'fest', side: 'links' }, { node: 5, kind: 'los', side: 'rechts' }], loads: [{ id: 0, node: 9, F: 12.345, angle: 33.3, name: 'Wind' }] };
+  const saved = toBb2d(shifted, { name: 'T' });
+  const reread = parseModelFile(saved.text).model;
+  checks.push({ ok: reread.loads[0].angle === 33.3 && reread.nodes.map((n) => n.x).join(',') === '0,5.333,3.333', text: `.bb2d: Winkel 33.3° kommt exakt zurück, linker Knoten bei x = 0 (${reread.nodes.map((n) => n.x).join(', ')})` });
+  checks.push({ ok: systemKey(reread) === systemKey(shifted) && systemKey(example('trapez')) !== systemKey(shifted), text: '„Zuletzt“: dasselbe Fachwerk, nur verschoben, ist kein zweiter Eintrag' });
+  const noteDe = bb2dSavedText(shifted, saved);
+  const noteFlat = bb2dSavedText(example('trapez'), toBb2d(example('trapez')));
+  setLanguage('en', { store: false });
+  const noteEn = bb2dSavedText(shifted, saved);
+  setLanguage('de', { store: false });
+  checks.push({ ok: /keinen Ursprung/.test(noteDe) && noteDe.includes('Δx = +3.333 m') && !noteDe.includes('Δz') && /„Speichern ▸ \.json“/.test(noteDe) && /no origin/.test(noteEn) && !germanIn(noteEn).length && !/Ursprung|Speichern ▸/.test(noteFlat), text: `Hinweis nach dem Speichern nennt die Verschiebung nur, wenn es eine gibt (${(noteDe.match(/Δ[^)]*/) || [''])[0]})` });
   return { title: 'Oberfläche: Speichern und Öffnen', checks };
 }
 
@@ -149,6 +174,15 @@ function historyGroup() {
   h.record('H', null, 20000);
   checks.push({ ok: !h.canRedo, text: 'neue Änderung löscht Wiederholen' });
   checks.push({ ok: h.record('H', null, 30000) === false, text: 'gleicher Stand: kein Schritt' });
+  // FW-18: Schrittgrenze (nach dem Laden, bei Richtungswechsel der Pfeiltasten) verschmilzt auch in schneller Folge nicht
+  const nudge = new HistoryStack();
+  nudge.record('Beispiel', null, 0);
+  nudge.boundary();
+  nudge.record('→1', 'nudge:1,0:P:3', 100);
+  nudge.record('→2', 'nudge:1,0:P:3', 400);
+  nudge.boundary();
+  nudge.record('↑', 'nudge:0,-1:P:3', 500);
+  checks.push({ ok: nudge.undoList.join(' ') === 'Beispiel →2' && nudge.undo() === '→2' && nudge.undo() === 'Beispiel', text: 'Pfeiltasten: gleiche Richtung ein Schritt, Richtungswechsel und Laden je eine Grenze (2× Strg+Z → Beispiel)' });
   const big = new HistoryStack({ limit: 100 });
   for (let i = 0; i <= 150; i++) big.record(`S${i}`, null, i * 1000);
   checks.push({ ok: big.undoList.length === 100 && big.undoList[0] === 'S50', text: 'höchstens 100 Schritte' });
@@ -338,6 +372,10 @@ function resultGroup() {
   checks.push({ ok: html.includes('<td class="num fw-c">25.61</td>') && html.includes('<td class="num fw-t">16.00</td>'), text: 'Druck als Betrag in der Spalte „Druck“, Zug in „Zug“' });
   const hidden = forcesHtml(model, null, { decimals: 2 });
   checks.push({ ok: !/fw-c">\d|fw-t">\d|fw-zero/.test(hidden) && hidden.includes('4.00'), text: 'verdeckt (Eigene Lösung prüfen): Tabelle ohne Werte und ohne Zug/Druck-Spalte, Längen bleiben' });
+  // FW-20: Platzhalter ohne Lösung gedämpft (fw-none), nicht in der Farbe von Druck/Zug
+  const hiddenRows = forcesHtml(model, null, { decimals: 2, layout: 'rows' });
+  const dash = (html) => (html.match(/<td class="num fw-none"[^>]*>–<\/td>/g) || []).length;
+  checks.push({ ok: !/fw-[ct]"[^>]*>–/.test(hidden + hiddenRows) && dash(hidden) === 2 * 11 + 3 && dash(hiddenRows) === 11 + 3, text: `ohne Lösung: „–“ gedämpft in Spalten-, Zeilen- und Lagertabelle (${dash(hidden)} bzw. ${dash(hiddenRows)} Platzhalter)` });
   checks.push({ ok: html.includes('20.00 <span class="fw-dir">↑</span>'), text: 'Lagerkraft als Betrag mit Pfeil (kein doppeltes Vorzeichen)' });
   checks.push({ ok: isZeroShown(0.004, 2) && !isZeroShown(0.006, 2) && isZeroShown(0, 0), text: 'auf 0 gerundete Werte heissen Nullstab' });
   // Nullstab im Beispiel „Fachwerk mit Last nach oben“ oder Turm suchen
@@ -453,6 +491,14 @@ function englishGroup() {
 // Breitbild: Anteil der Skizze zwischen 25 und 75 %, Griff, Pfeiltasten, Spalten fürs CSS, stehenbleibende Skizze
 function wideGroup() {
   const checks = [];
+  // FW-16: kleine Ansicht beim Hebelarm höchstens 440 px × 35 %, in der Ecke, die den ganzen Schritt frei lässt
+  const rect = (left, top, right, bottom) => ({ left, top, right, bottom });
+  const step = rect(575, 479, 1365, 657);
+  const tipRect = rect(790, 524, 1210, 574);
+  const c1 = choosePeekCorner({ width: 440, height: 378, viewW: 1400, viewH: 1000, top: 110, keep: [step, tipRect] });
+  const c2 = choosePeekCorner({ width: 440, height: 378, viewW: 1400, viewH: 1000, top: 110, keep: [rect(20, 600, 480, 980)] });
+  const c3 = choosePeekCorner({ width: 440, height: 378, viewW: 1400, viewH: 1000, top: 110, keep: [rect(0, 120, 1400, 990)] });
+  checks.push({ ok: PEEK_MAX_W === 440 && PEEK_MAX_H === 0.35 && c1.cover === 0 && c1.x === 14 && c2.cover === 0 && c2.x === 1400 - 14 - 440 && c2.y === 120 && c3.cover > 0, text: `Hebelarm-Vorschau: Ecke ohne Überdeckung des Schritts, am weitesten entfernt (${c1.x}/${c1.y}, ${c2.x}/${c2.y}); sonst die mit der kleinsten Überdeckung` });
   checks.push({ ok: WIDE_KEY === 'fachwerker-wide' && SPLIT_KEY === 'fachwerker-wide-split', text: 'Breitbild: Speicher fachwerker-wide und fachwerker-wide-split (wie im Skript im <head>)' });
   checks.push({ ok: SPLIT_MIN === 0.25 && SPLIT_MAX === 0.75 && SPLIT_DEFAULT === 0.5 && SPLIT_STEP === 0.03, text: 'Breitbild: Anteil 25–75 %, Standard 50 %, Schritt 3 %' });
   const clamped = [[0.4, 0.4], ['0.6', 0.6], [0.1, 0.25], [0.9, 0.75], ['0.750', 0.75], [1.5, 0.75], [0, null], [-0.3, null], ['', null], [null, null], [undefined, null], ['abc', null], [NaN, null], [Infinity, null]];
@@ -490,8 +536,70 @@ function sharedGroup() {
   return { title: 'Oberfläche: gemeinsame Module', checks };
 }
 
+// Grosse Fachwerke (Prüfrunde 05.12., FW-3): Lösungsweg verzögert, Ritter-Vorschläge je Geometrie gemerkt
+function largeGroup() {
+  const checks = [];
+  checks.push({ ok: solutionDelay(0) === 0 && solutionDelay(12) === 0 && solutionDelay(40) === 0, text: 'Grosse Fachwerke: schnell gebauter Lösungsweg (bis 40 ms) folgt jeder Eingabe sofort' });
+  checks.push({ ok: SOLUTION_DELAY === 250 && solutionDelay(41) === 250 && solutionDelay(3000) === 250, text: 'Grosse Fachwerke: langsamer Lösungsweg erst 250 ms nach der letzten Eingabe' });
+  checks.push({ ok: solutionDelay(3000, true) === 0 && solutionDelay(NaN) === 0, text: 'Grosse Fachwerke: im Druck immer sofort (der Ausdruck zeigt den aktuellen Lösungsweg)' });
+  const m = example('trapez');
+  const key = geometryKey(m);
+  const loads = clone(m);
+  loads.loads[0].F = 99;
+  loads.supports[0].kind = 'los';
+  loads.nodes[0].name = 'Q';
+  const moved = clone(m);
+  moved.nodes[1].x += 0.5;
+  const rewired = clone(m);
+  rewired.bars[0].b = rewired.bars[1].b;
+  checks.push({ ok: geometryKey(loads) === key && geometryKey(moved) !== key && geometryKey(rewired) !== key, text: 'Grosse Fachwerke: Ritter-Vorschläge nur nach Knoten und Stäben neu (eine Last zu ändern rechnet sie nicht neu)' });
+  return { title: 'Oberfläche: grosse Fachwerke', checks };
+}
+
+// Grenzen der Eingabe (FW-2): Werte über LIMITS nicht annehmen, sonst fielen sie beim Neuladen weg
+function limitGroup() {
+  const checks = [];
+  checks.push({ ok: rangeCode('x', 100000) === null && rangeCode('z', -100000) === null && rangeCode('x', 200000) === 'nodeRange' && rangeCode('z', -1e6) === 'nodeRange', text: 'Grenzen: Koordinaten bis ±100 000 m, darüber Meldung nodeRange' });
+  checks.push({ ok: rangeCode('F', 1e9) === null && rangeCode('F', 2e9) === 'loadRange' && rangeCode('F', -2e9) === 'loadRange' && rangeCode('F', Infinity) === 'loadRange' && rangeCode('F', NaN) === null && rangeCode('name', 1e12) === null, text: 'Grenzen: Lasten bis 10⁹ kN (auch 1e999), NaN bleibt „keine Zahl“' });
+  const m = example('trapez');
+  m.nodes[1].x = 2e5;
+  m.loads[0].F = 3e9;
+  const codes = inputIssues(m).map((i) => `${i.code}:${i.id}${i.params && i.params.field ? `:${i.params.field}` : ''}`);
+  checks.push({ ok: codes.includes(`nodeRange:${m.nodes[1].id}:x`) && codes.includes(`loadRange:${m.loads[0].id}`), text: `Grenzen: inputIssues meldet zu grosse Werte (Speichern warnt, keine Rechnung) – ${codes.join(', ')}` });
+  const result = solveTruss(m);
+  checks.push({ ok: !result.ok, text: 'Grenzen: Fachwerk mit zu grossen Werten wird nicht gerechnet' });
+  const entries = issueEntries(m, { roman: false });
+  const node = entries.find((e) => e.ref === `P:${m.nodes[1].id}` && e.level === 'error');
+  const load = entries.find((e) => e.ref === `L:${m.loads[0].id}` && e.level === 'error');
+  checks.push({ ok: !!node && node.field === 'x' && node.text.includes('höchstens 100 000 m') && !!load && load.field === 'F' && load.text.includes('10⁹ kN'), text: `Grenzen: Meldung am Feld – ${node && node.text} / ${load && load.text}` });
+  setLanguage('en', { store: false });
+  const en = [messageText({ code: 'nodeRange' }), messageText({ code: 'loadRange' })];
+  setLanguage('de', { store: false });
+  checks.push({ ok: en[0] === 'Value too large (at most 100 000 m)' && en[1] === 'Value too large (at most 10⁹ kN)', text: `Grenzen: Meldungen auf Englisch (${en.join(' / ')})` });
+  const edge = example('trapez');
+  edge.nodes[1].x = LIMITS.coord;
+  edge.loads[0].F = LIMITS.force;
+  const back = sanitizeModel(JSON.parse(JSON.stringify(edge)));
+  checks.push({ ok: !inputIssues(edge).some((i) => /Range/.test(i.code)) && back.nodes.length === edge.nodes.length && back.loads.length === edge.loads.length, text: 'Grenzen: Werte genau an der Grenze bleiben auch nach dem Neuladen erhalten' });
+  // Prüfrunde 05.12. (FW-14): Lasten unter der Anzeigegenauigkeit → Hinweis statt lauter „Nullstäbe“ ohne Erklärung
+  const tiny = example('la1-a5');
+  tiny.loads.forEach((l) => { l.F = 0.004; });
+  const rTiny = solveTruss(tiny);
+  const hint = (d) => resultTexts(tiny, rTiny, { roman: false, decimals: d }).hints.join(' ');
+  const de2 = hint(2);
+  const de3 = hint(3);
+  setLanguage('en', { store: false });
+  const en2 = hint(2);
+  setLanguage('de', { store: false });
+  checks.push({ ok: rTiny.ok && de2.includes('kleiner als 0.01 kN') && de2.includes('mehr Dezimalstellen') && !de3.includes('kleiner als') && en2.includes('smaller than 0.01 kN') && en2.includes('more decimals'), text: `Lasten 0.004 kN: Hinweis bei 2 Dezimalen, keiner bei 3 – „${de2}“` });
+  const unloaded = example('la1-a5');
+  unloaded.loads = [];
+  checks.push({ ok: !resultTexts(unloaded, solveTruss(unloaded), { decimals: 2 }).hints.some((h) => h.includes('kleiner als')), text: 'ohne Lasten: kein Hinweis „Lasten kleiner als …“' });
+  return { title: 'Oberfläche: Grenzen der Eingabe', checks };
+}
+
 export function testGroups() {
   setLanguage('de', { store: false });
-  return [textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), sharedGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup()];
+  return [largeGroup(), limitGroup(), textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), sharedGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup()];
 }
 

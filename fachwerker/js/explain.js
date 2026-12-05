@@ -25,6 +25,9 @@ export function whyDeterminacy(x) {
   if (x.verdict === 'mechanismUnloaded') {
     paragraphs.push(L(`Hier geht die Zählung nicht auf, das Fachwerk ist trotzdem im Gleichgewicht: Am Knoten ${x.free} liegen alle Stäbe und die Lagerrichtung auf einer Linie. Quer dazu hält ihn nichts – aber es wirkt auch keine Last in diese Richtung. Die Gleichung quer dazu heisst dann nur 0 = 0 (z. B. ist die waagrechte Lagerkraft 0, wenn an einem Lager nur ein senkrechter Stab hängt). Schon eine kleine Querlast würde das System bewegen.`,
       `Here the count does not work out, yet the truss is in equilibrium: at node ${x.free} all bars and the support direction lie on one line. Nothing holds it across that line – but no load acts in that direction either. The equation across it is just 0 = 0 (e.g. the horizontal support reaction is 0 when only a vertical bar is attached at a support). Even a small transverse load would move the system.`));
+  } else if (x.verdict === 'supportsMechanism') {
+    paragraphs.push(L('Die Zählregel ist nur eine notwendige Bedingung. Hier stimmt sie, und das Fachwerk ist in sich starr – aber die Lagerung hält es nicht. Die drei Lagerkomponenten müssen das Fachwerk gegen Verschieben in beide Richtungen und gegen Drehen halten. Gehen ihre Wirkungslinien durch einen Punkt (z. B. die des Loslagers durch das Festlager) oder sind alle parallel, kann es sich als Ganzes drehen oder verschieben. Abhilfe: ein Lager versetzen oder anders ausrichten.',
+      'The counting rule is only a necessary condition. Here it holds and the truss itself is rigid – but the supports do not hold it. The three support components must hold the truss against shifting in both directions and against rotating. If their lines of action pass through one point (e.g. the roller’s through the pinned support) or are all parallel, it can rotate or shift as a whole. Remedy: move a support or turn it.'));
   } else if (x.verdict === 'mechanism') {
     paragraphs.push(L(`Die Zählregel ist nur eine notwendige Bedingung. Hier stimmt sie, trotzdem ist ein Teil beweglich (Knoten ${x.free}) – typisch ist ein Viereck ohne Diagonale, das sich zu einem Parallelogramm verschieben lässt. Abhilfe: eine Diagonale einsetzen bzw. einen Stab dorthin verschieben.`,
       `The counting rule is only a necessary condition. Here it holds, yet part of the truss can move (nodes ${x.free}) – typically a quadrilateral without a diagonal, which can shift into a parallelogram. Remedy: add a diagonal or move a bar there.`));
@@ -174,8 +177,11 @@ export function whyStuck(x) {
   return why(L('Warum geht es nicht weiter?', 'Why does it get stuck?'), [
     L('Ein einfaches Fachwerk entsteht, indem man an ein Dreieck immer wieder einen Knoten mit zwei Stäben anhängt. Dann gibt es stets einen Knoten mit höchstens 2 Unbekannten. Hier nicht: An jedem offenen Knoten sind 3 oder mehr Stabkräfte unbekannt.',
       'A simple truss is built by attaching a node with two bars to a triangle again and again. Then there is always a node with at most 2 unknowns. Not here: at every open node 3 or more bar forces are unknown.'),
-    L(`Abhilfe: Ritterschnitt. Man schneidet genau 3 Stäbe und rechnet am abgeschnittenen Teil ΣM um den Schnittpunkt zweier Stäbe – so steht nur eine Unbekannte in der Gleichung.${x.cut ? ` Vorschlag: ${x.cut}.` : ''}`,
-      `Remedy: method of sections. Cut exactly 3 bars and take ΣM about the intersection of two of them on the cut-off part – then only one unknown is in the equation.${x.cut ? ` Suggestion: ${x.cut}.` : ''}`),
+    x.cut
+      ? L(`Abhilfe: Ritterschnitt. Man schneidet genau 3 Stäbe und rechnet am abgeschnittenen Teil ΣM um den Schnittpunkt zweier Stäbe – so steht nur eine Unbekannte in der Gleichung. Vorschlag: ${x.cut}.`,
+        `Remedy: method of sections. Cut exactly 3 bars and take ΣM about the intersection of two of them on the cut-off part – then only one unknown is in the equation. Suggestion: ${x.cut}.`)
+      : L('Auch ein Ritterschnitt hilft hier nicht: Kein Schnitt durch 2 oder 3 Stäbe trennt das Fachwerk so, dass ein offener Stab dabei ist (komplexes Fachwerk). Für dieses Fachwerk braucht es das Gesamtsystem aller Knotengleichungen – mit ihm rechnet die App, daher stammen die Werte unten.',
+        'A method-of-sections cut does not help here either: no cut through 2 or 3 bars splits the truss so that an open bar is among them (complex truss). This truss needs the whole system of all node equations – the app solves it, the values below come from it.'),
   ]);
 }
 

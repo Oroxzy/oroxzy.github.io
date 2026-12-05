@@ -8,7 +8,7 @@ import { EXAMPLES } from './examples.js';
 import { solveTruss } from './truss-core.js';
 import { planSolution } from './truss-plan.js';
 import { ritterCut, ritterForBar } from './ritter.js';
-import { renderSolution, renderRitter, primeFirst } from './solution.js';
+import { renderSolution, renderRitter, primeFirst, sigText, angleText, lenText } from './solution.js';
 import { stepOutline, outlineErrors } from '../shared/steps.js';
 import { setLanguage } from './i18n.js';
 import { fixed } from '../shared/format.js';
@@ -618,6 +618,122 @@ export function testGroups() {
     // Namen mit ^ oder ~: als Zeichen setzen (\^{}, \~{}), nicht als Akzent über dem nächsten Zeichen
     checks.push({ ok: texLabel('x~') === '\\mathrm{x\\~{}}' && texLabel('a^b') === '\\mathrm{a\\^{}b}' && texLabel('R&D') === '\\mathrm{R\\&D}', text: 'Namen mit ^ und ~ werden in den Formeln als Zeichen gesetzt' });
     groups.push({ title: 'Lösungsweg: Hebelarm-Vorschau und Farben je Stab', checks });
+  }
+
+  // ---------------------------------------------------------------- Prüfrunde 05.12.: Genauigkeit der Zwischenwerte, Texte
+  {
+    const checks = [];
+    const mk = (pts, prs, sup, ls) => ({
+      v: 1, title: '',
+      nodes: pts.map(([id, x, z]) => ({ id, x, z, name: '' })),
+      bars: prs.map(([id, a, b]) => ({ id, a, b, name: '' })),
+      supports: sup.map(([node, kind, side]) => ({ node, kind, side })),
+      loads: ls.map(([id, node, F, angle]) => ({ id, node, F, angle, name: '' })),
+    });
+    const tri = (rise, F) => mk([[0, 0, 0], [1, 4, 0], [2, 2, rise]], [[0, 0, 2], [1, 1, 2], [2, 0, 1]], [[0, 'fest', 'unten'], [1, 'los', 'unten']], [[0, 2, F, 270]]);
+    // Zufallsfachwerke #293 und #582 der Prüfung (Seed 12345) und das sehr flache Dreieck (1 mm Stich auf 4 m)
+    const r293 = mk([[1, 5.5, 2], [4, 1, 3], [7, 4.25, 2], [10, 2.75, 3], [13, 3, 0.25], [16, 5.75, 0.5], [19, 0, 1.5], [22, 0.5, 1], [25, 5.5, 0.75]],
+      [[5, 1, 4], [7, 4, 7], [9, 7, 1], [11, 10, 4], [13, 10, 1], [15, 13, 7], [17, 13, 1], [19, 16, 10], [21, 16, 1], [23, 19, 16], [25, 19, 7], [27, 22, 13], [29, 22, 19], [31, 25, 22], [33, 25, 19]],
+      [[19, 'fest', 'unten'], [7, 'los', 'rechts']], [[0, 16, 36.5, 100], [1, 1, 60.75, 330], [2, 1, 25, 140], [3, 7, 67, 150]]);
+    const r582 = mk([[1, 12, 2.5], [4, 5.5, 4.5], [7, 2.5, 3], [10, 12, 5.5], [13, 12, 0], [16, 1, 2.5], [19, 3, 2.5], [22, 10, 3.5], [25, 3.5, 5], [28, 5, 3]],
+      [[5, 1, 4], [7, 4, 7], [9, 7, 1], [11, 10, 7], [13, 10, 4], [15, 13, 1], [17, 13, 4], [19, 16, 4], [21, 16, 7], [23, 19, 13], [25, 19, 16], [27, 22, 1], [29, 22, 4], [31, 25, 1], [33, 25, 16], [35, 28, 25], [37, 28, 10]],
+      [[22, 'fest', 'unten'], [16, 'los', 'unten']], [[0, 28, 20, 270], [1, 7, 74, 180]]);
+    // Jede Ergebniszeile mit „≈“: Mit den gezeigten Zahlen nachgerechnet höchstens 0.5 % (bzw. 2 Einheiten der letzten Stelle) daneben
+    const deviationErrors = (html, d) => {
+      const errors = [];
+      let checked = 0;
+      for (const sec of sections(html)) {
+        const angles = {};
+        for (const t of sec.eqs) {
+          const m = t.match(/^(\\[a-z]+) = \\arctan\\left\(\\dfrac\{([\d.]+)\}\{([\d.]+)\}\\right\) (?:=|\\approx) ([\d.]+)\^\{\\circ\}/);
+          if (m) angles[m[1]] = Number(m[4]);
+        }
+        for (const t of sec.ress) {
+          const m = t.match(/^(.*?) = (.*) \\approx (?:\\underline\{\\underline\{)?(-?\d+(?:\.\d+)?)/);
+          if (!m || /\\text\{/.test(m[2]) || /\\underline/.test(m[2]) || /[A-Za-z]_\{/.test(m[2])) continue;
+          const value = evalTex(m[2], angles);
+          const shown = Number(m[3]);
+          const digits = m[3].includes('.') ? m[3].split('.')[1].length : d;
+          const gap = Math.abs(value - shown);
+          if (!Number.isFinite(value) || (gap > 0.005 * Math.max(Math.abs(value), Math.abs(shown)) && gap > 2 * Math.pow(10, -digits))) errors.push(`${t} (gerechnet ${value})`);
+          checked++;
+        }
+      }
+      return { errors, checked };
+    };
+    const cases = [
+      ...solvable.map((e) => ({ title: e.title, model: e.model, decs: [0, 1, 2, 3, 4] })),
+      { title: 'Zufallsfachwerk #293', model: r293, decs: [2, 3] },
+      { title: 'Zufallsfachwerk #582', model: r582, decs: [2, 3] },
+      { title: 'flaches Dreieck (1 mm)', model: tri(0.001, 10), decs: [2, 3] },
+    ];
+    let devChecked = 0;
+    const devErrors = [];
+    const relErrors = [];
+    for (const c of cases) {
+      const result = solveTruss(c.model);
+      const plan = planSolution(c.model, result, {});
+      for (const method of ['joints', 'cramer', 'ritter']) {
+        for (const d of c.decs) {
+          const html = renderSolution(c.model, result, plan, { decimals: d, method, explain: true });
+          const dev = deviationErrors(html, d);
+          devChecked += dev.checked;
+          devErrors.push(...dev.errors.map((x) => `${c.title} ${method} d${d}: ${x}`));
+          relErrors.push(...relationErrors(html, d).errors.map((x) => `${c.title} ${method} d${d}: ${x}`));
+        }
+      }
+    }
+    checks.push({ ok: devChecked > 500 && !devErrors.length, text: `„≈“ nie mehr als 0.5 % daneben (${devChecked} Zeilen mit „≈“, alle Beispiele und drei Verfahren mit 0–4 Dezimalen, Zufallsfachwerke #293/#582, flaches Dreieck)${devErrors.length ? ` – ${devErrors.slice(0, 3).join(' | ')}` : ''}` });
+    checks.push({ ok: !relErrors.length, text: `dabei „=“ und „≈“ jeweils richtig gesetzt${relErrors.length ? ` – ${relErrors.slice(0, 3).join(' | ')}` : ''}` });
+    // Gezielte Fälle aus der Prüfung: #293, Ritter, 3 Dezimalen zeigte „S10 = 5.446 / 0.241 ≈ 21.731“ (nachgerechnet 22.598)
+    const r293html = decode(flatten(renderSolution(r293, solveTruss(r293), planSolution(r293, solveTruss(r293), {}), { decimals: 3, method: 'ritter' })));
+    const s10 = r293html.match(/S_\{10\} = \\dfrac\{(-?[\d.]+)\}\{([\d.]+)\} \\approx \\underline\{\\underline\{(-?[\d.]+)/);
+    const s10gap = s10 ? Math.abs(Number(s10[1]) / Number(s10[2]) - Number(s10[3])) / Math.abs(Number(s10[3])) : 1;
+    checks.push({ ok: !!s10 && s10gap < 0.005, text: `Zufallsfachwerk #293, Ritter, 3 Dezimalen: ${s10 ? `S10 = ${s10[1]} / ${s10[2]} ≈ ${s10[3]}` : 'S10 fehlt'} (nachgerechnet ${(s10gap * 100).toFixed(2)} % daneben)` });
+    const flatModel = tri(0.001, 10);
+    const flatHtml = decode(flatten(renderSolution(flatModel, solveTruss(flatModel), planSolution(flatModel, solveTruss(flatModel), {}), { decimals: 2 })));
+    checks.push({ ok: /0\.02865\^\{\\circ\}/.test(flatHtml) && !/ 0\.03\^\{\\circ\}/.test(flatHtml), text: 'flaches Dreieck: Winkel unter 1° mit 4 gültigen Stellen (0.02865° statt 0.03°)' });
+    // Hilfsfunktionen
+    checks.push({ ok: sigText(0.24101, 2) === '0.241' && sigText(0.24101, 2, 4) === '0.2410' && sigText(0.5, 2, 4) === '0.50' && sigText(12.346, 2) === '12.35' && sigText(0.000123456, 2) === '0.000123', text: 'sigText: gültige Stellen für kleine Werte, exakte Werte ohne Nullen' });
+    checks.push({ ok: angleText(0.0286479, 2) === '0.02865' && angleText(45, 2) === '45.00' && angleText(89.971352, 2) === '89.97135' && lenText(0.0382, 2) === '0.0382' && lenText(4, 2) === '4.00', text: 'angleText/lenText: Winkel nahe 0° oder 90° und kurze Hebel mit genug Stellen' });
+
+    // FW-14: sehr kleine Last (0.004 kN) – kein „−0.00“ beim Einsetzen, in keinem Verfahren
+    const tiny = tri(2, 0.004);
+    const rt = solveTruss(tiny);
+    const tinyBad = [];
+    for (const method of ['joints', 'cramer', 'ritter']) {
+      for (const d of [1, 2]) {
+        const html = renderSolution(tiny, rt, planSolution(tiny, rt, {}), { decimals: d, method, explain: true });
+        if (BAD.test(plainText(html))) tinyBad.push(`${method} d${d}: ${plainText(html).match(BAD)[0]}`);
+      }
+    }
+    checks.push({ ok: !tinyBad.length, text: `Last 0.004 kN: kein „−0.00“ im Lösungsweg (Einsetzen, Cramer, Ritter, 1–2 Dezimalen)${tinyBad.length ? ` – ${tinyBad.join(' | ')}` : ''}` });
+
+    // FW-5: Lager halten das Fachwerk nicht (Loslager-Wirkungslinie durch das Festlager) → kein Rat „Diagonale einsetzen“
+    const rot = mk([[0, 0, 0], [1, 3, 0], [2, 1.5, 2]], [[0, 0, 1], [1, 1, 2], [2, 2, 0]], [[0, 'fest', 'unten'], [1, 'los', 'links']], [[0, 2, 10, 270]]);
+    const rRot = solveTruss(rot);
+    for (const lang of ['de', 'en']) {
+      setLanguage(lang, { store: false });
+      for (const explain of [false, true]) {
+        const text = plainText(renderSolution(rot, rRot, null, { decimals: 2, explain }));
+        const ok = rRot.errors[0]?.code === 'supportsMechanism' && (lang === 'de' ? /Lagerung hält es nicht/.test(text) && !/Diagonale/.test(text) : /supports do not hold it/.test(text) && !/diagonal/.test(text) && !GERMAN.test(text));
+        checks.push({ ok, text: `Lager halten nicht (${lang}${explain ? ', erklärt' : ''}): Lösungsweg nennt die Lagerung, keine Diagonale` });
+      }
+    }
+    // FW-21: komplexes Fachwerk (Sechseck mit drei Diagonalen) – kein Ritterschnitt möglich, also auch kein Hinweis darauf
+    const hex = mk([[0, 0, 0], [1, 4, 0], [2, 6, 3], [3, 4, 6.5], [4, 0, 6], [5, -2, 3]], [[0, 0, 1], [1, 1, 2], [2, 2, 3], [3, 3, 4], [4, 4, 5], [5, 5, 0], [6, 0, 3], [7, 1, 4], [8, 2, 5]], [[0, 'fest', 'unten'], [1, 'los', 'unten']], [[0, 3, 10, 270], [1, 5, 5, 0]]);
+    const rHex = solveTruss(hex);
+    const hexPlan = planSolution(hex, rHex, {});
+    for (const lang of ['de', 'en']) {
+      setLanguage(lang, { store: false });
+      for (const explain of [false, true]) {
+        const text = plainText(renderSolution(hex, rHex, hexPlan, { decimals: 2, explain }));
+        const ok = rHex.ok && hexPlan.status === 'stuck' && (lang === 'de' ? /Gesamtsystem/.test(text) && !/Ritterschnitt kann weiterhelfen|Ritterschnitt, z\. B\./.test(text) : /whole system/.test(text) && !/can help|e\.g\. through/.test(text) && !GERMAN.test(text));
+        checks.push({ ok, text: `komplexes Fachwerk (${lang}${explain ? ', erklärt' : ''}): kein Hinweis auf einen Ritterschnitt, sondern aufs Gesamtsystem` });
+      }
+    }
+    setLanguage('de', { store: false });
+    groups.push({ title: 'Lösungsweg: Genauigkeit der Zwischenwerte und Texte (Prüfrunde 05.12.)', checks });
   }
   setLanguage('de', { store: false });
   return groups;

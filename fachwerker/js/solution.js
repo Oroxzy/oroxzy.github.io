@@ -13,7 +13,10 @@
 //
 // Zahlen: Gerechnet wird in jeder Zeile mit den gezeigten (gerundeten) Zahlen; geht das gezeigte Ergebnis damit nicht
 // genau auf, steht „≈“ (relation()). Winkel, Zwischenwerte und wieder eingesetzte Werte mit max(2, decimals) Stellen,
-// Ergebnisse mit decimals, Beiwerte beim Einsetzungsverfahren mit 4 Stellen. Läuft ohne DOM (Node-Tests).
+// Ergebnisse mit decimals, Beiwerte beim Einsetzungsverfahren mit 4 Stellen. Kleine Teiler, Hebelarme, Beiwerte und
+// Determinanten zeigen mindestens 3 gültige Ziffern (sigText: Hebelarm 0.0991 statt 0.099), Winkel nahe 0° oder 90° 4.
+// Liegt ein „≈“ mit den gezeigten Zahlen nachgerechnet trotzdem mehr als 0.2 % daneben (grosse Glieder, die sich fast
+// aufheben), baut precise() den Schritt mit mehr Stellen neu. Läuft ohne DOM (Node-Tests).
 import { L } from './i18n.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
 import { tex, step, eq, res, note, given, relation, underlined, unit, checkMark, why } from '../shared/steps.js';
@@ -46,6 +49,8 @@ function makeContext(model, result, { decimals = 2, roman = false, explain = fal
   });
   return {
     model, result, d, mid: Math.max(2, d), roman: !!roman, explain: !!explain,
+    sig: 3, // gültige Ziffern für kleine Teiler, Zähler und Beiwerte (sigText); precise() erhöht sie bei Bedarf
+    dev: 0, // grösste Abweichung „≈“ in diesem Schritt (barRes, reactionRes), 1 = Grenze
     method: method === 'cramer' || method === 'ritter' ? method : 'joints', // Verfahren der Stabkräfte
     byBar: colorBy === 'bar', // Farben „je Stab“: Stabnamen und ihre Werte in der Farbe des Stabs (wie Skizze und Kräfteplan)
     letters: supportLetters(model), nodes: nodeMap(model), barIndex: indexMap(model.bars), loadIndex: indexMap(model.loads), supportAt,
@@ -118,6 +123,29 @@ function loadHtml(ctx, loadId, comp) {
 const loadValueText = (ctx, loadId, value) => (loadInfo(ctx, loadId).inclined ? fixed(Math.abs(value), ctx.mid) : length(Math.abs(value), ctx.mid));
 
 const hnum = (v, digits) => fixed(v, digits).replace('-', '−');
+
+// Dezimalen für sig gültige Ziffern, mindestens min, höchstens 8
+export function sigDigits(v, min, sig = 3) {
+  const a = Math.abs(v);
+  if (!Number.isFinite(a) || !(a > 0)) return min;
+  return Math.min(8, Math.max(min, sig - 1 - Math.floor(Math.log10(a))));
+}
+// Zahl mit mindestens min Dezimalen und sig gültigen Ziffern; glatte Werte ohne angehängte Nullen (wie length():
+// 0.25 bleibt 0.25, 0.0991234 wird 0.0991)
+export function sigText(v, min, sig = 3, max = sigDigits(v, min, sig)) {
+  for (let d = min; d < max; d++) {
+    if (Math.abs(v - Math.round(v * Math.pow(10, d)) / Math.pow(10, d)) < 1e-9) return fixed(v, d);
+  }
+  return fixed(v, max);
+}
+// Länge (Hebelarm): wie length() bis 3 Dezimalen, kleine Werte mit sig gültigen Ziffern
+export const lenText = (v, mid, sig = 3) => sigText(v, mid, sig, Math.max(3, mid, sigDigits(v, mid, sig)));
+// Winkel in Grad: mid Dezimalen; nahe 0° oder 90° (Abstand unter 1°) 4 gültige Ziffern des Abstands, sonst wären
+// sin bzw. cos daraus um Prozente falsch (α = 0.03° statt 0.02865°)
+export function angleText(deg, mid) {
+  const gap = Math.min(Math.abs(deg), Math.abs(90 - deg));
+  return gap > 0 && gap < 1 ? sigText(deg, mid, 4, sigDigits(gap, mid, 4)) : fixed(deg, mid);
+}
 const isZero = (v, d) => !Number.isFinite(v) || Math.abs(v) < 0.5 * Math.pow(10, -d);
 const valueText = (v, d) => (isZero(v, d) ? fixed(0, d) : fixed(v, d));
 const barRef = (ctx, id) => ctx.result.N[ctx.barIndex.get(id)];
@@ -147,8 +175,9 @@ function joinTerms(items) {
 const withTrig = (core, trig) => (trig ? `${core}\\cdot ${trig.tex}` : core);
 const bracket = (text) => (text.startsWith('-') ? `(${text})` : text);
 const symLine = (items) => joinTerms(items.map((it) => ({ neg: it.sign < 0, body: withTrig(it.sym, it.trig) })));
+// eine gezeigte 0 ohne Minus („0.00“, nicht „−0.00“)
 const subLine = (items) => joinTerms(items.map((it) => ({
-  neg: it.sign < 0,
+  neg: it.sign < 0 && (it.unknown || Number(it.text) !== 0),
   body: withTrig(it.unknown ? it.subst || it.sym : paintTex(it.tint, bracket(it.text)), it.trig),
 })));
 const contribution = (it) => it.sign * it.num * (it.trig ? it.trig.f : 1);
@@ -185,8 +214,29 @@ function solveFor(items, sign, trig) {
 const resWord = (source, word) => `<div class="sol-res">${tex(source)} <span class="fw-sol-word">${escapeHtml(word)}</span></div>`;
 const eqLead = (lead, source) => `<div class="sol-eq"><span class="fw-sol-lead">${escapeHtml(lead)}</span> ${tex(source)}</div>`;
 
+// Wie weit liegt das mit den gezeigten Zahlen gerechnete calc neben dem Ergebnis? 1 = Grenze (0.2 %, mindestens eine
+// halbe Einheit der letzten gezeigten Stelle); merkt sich das Grösste in ctx.dev
+function noteDeviation(ctx, sol, value) {
+  if (!sol || !sol.tex || !Number.isFinite(sol.calc) || !Number.isFinite(value)) return;
+  const dev = Math.abs(sol.calc - value) / Math.max(2e-3 * Math.abs(value), 0.5 * Math.pow(10, -ctx.d));
+  ctx.dev = Math.max(ctx.dev || 0, dev);
+}
+
+// Schritt mit den Stellen von ctx bauen; liegt ein „≈“ mit den gezeigten Zahlen nachgerechnet mehr als 0.2 % daneben
+// (fast parallele Stäbe: kleine Differenz grosser Glieder), mit mehr Stellen für Winkel, Zwischenwerte und Beiwerte
+function precise(ctx, render) {
+  let html = '';
+  for (let extra = 0; extra <= 4; extra++) {
+    const c = { ...ctx, mid: ctx.mid + extra, sig: ctx.sig + extra, dev: 0 };
+    html = render(c);
+    if (!(c.dev > 1)) break;
+  }
+  return html;
+}
+
 // Ergebniszeile einer Stabkraft: „D_1 = … = ‗−25.61 kN‗“ und dahinter „(Druck)“ (extra: weiterer Text)
 function barRes(ctx, barId, value, sol, extra = '') {
+  noteDeviation(ctx, sol, value);
   const d = ctx.d;
   const vt = valueText(value, d);
   const middle = sol && sol.tex ? `${sol.tex} ${relation(sol.calc, vt)} ` : '';
@@ -196,6 +246,7 @@ function barRes(ctx, barId, value, sol, extra = '') {
 
 // Ergebnis einer Lagerkraft wie StatiCulator: positiv „‗A_z = 20 kN ↑‗“, negativ „−18 kN ⇒ ‗18 kN ↓‗“
 function reactionRes(ctx, name, value, comp, sol) {
+  noteDeviation(ctx, sol, value);
   const d = ctx.d;
   const [pos, neg] = comp === 'x' ? ['right', 'left'] : ['up', 'down'];
   const vt = valueText(value, d);
@@ -219,7 +270,7 @@ function momentTerm(ctx, t) {
   return {
     name: t.kind === 'load' ? loadHtml(ctx, t.load, t.comp) : supHtml(ctx, t.support, t.comp),
     forceText: t.kind === 'load' ? loadValueText(ctx, t.load, t.force) : fixed(t.force, ctx.mid),
-    leverText: length(t.lever, ctx.mid),
+    leverText: lenText(t.lever, ctx.mid),
     lever: t.lever, moment: t.moment, sense: t.sense, dir: t.dir,
     // für die Hebelarm-Vorschau in der Skizze: Angriffspunkt, Richtung und Verweis auf Last bzw. Lager
     node: t.node, comp: t.comp, ref: t.kind === 'load' ? `L:${t.load}` : `S:${t.support}`,
@@ -244,7 +295,7 @@ function termInfo(ctx, key, pivot, t) {
   const P = ctx.nodes.get(pivot.node);
   const N = ctx.nodes.get(t.node);
   if (!P || !N) return null;
-  const leverText = length(t.lever, ctx.mid);
+  const leverText = t.leverText || lenText(t.lever, ctx.mid);
   const arm = t.sense === 0
     ? `${L('Hebelarm 0', 'lever arm 0')}: ${senseWords(0)}`
     : `${L('Hebelarm', 'lever arm')} ${leverText} m ${L('bis', 'to')} ${pivot.name} · ${senseWords(t.sense)}`;
@@ -269,15 +320,25 @@ const turn = (sense, body) => `\\overset{\\htmlData{rot=${sense > 0 ? 'cw' : 'cc
 function momentLines(ctx, { pointTex, terms, unknownSym, unknownName, unknownLever, unknownSense, hover = null }) {
   const active = terms.filter((t) => t.sense !== 0);
   const zero = terms.filter((t) => t.sense === 0);
-  const leverText = length(unknownLever, ctx.mid);
+  // Hebelarme und rechte Seite mit mindestens 3 gültigen Ziffern; heben sich grosse Glieder fast auf, mit mehr, damit
+  // der Bruch mit den gezeigten Zahlen höchstens 0.1 % neben dem Ergebnis liegt
+  const exact = -active.reduce((sum, t) => sum + t.sense * Number(t.forceText) * t.lever, 0) * unknownSense / unknownLever;
+  let leverText = '';
+  let rhsText = '';
+  for (let extra = 0; extra <= 3; extra++) {
+    for (const t of terms) t.leverText = lenText(t.lever, ctx.mid, ctx.sig + extra);
+    leverText = lenText(unknownLever, ctx.mid, ctx.sig + extra);
+    const shown = active.reduce((sum, t) => sum + t.sense * Number(t.forceText) * Number(t.leverText), 0);
+    rhsText = fixed(-shown * unknownSense, ctx.mid + extra);
+    const calc = Number(rhsText) / Number(leverText);
+    if (!Number.isFinite(exact) || Math.abs(calc - exact) <= Math.max(1e-3 * Math.abs(exact), 0.5 * Math.pow(10, -ctx.d))) break;
+  }
   const keyOf = (t) => (hover ? `${hover.prefix}:${terms.indexOf(t)}` : '');
   const unknownKey = hover ? `${hover.prefix}:u` : '';
   const marked = (key, body) => (key ? markTerm(key, body) : body);
   const items = active.map((t) => ({ neg: t.sense < 0, body: marked(keyOf(t), turn(t.sense, `${t.forceText}${unit('kN')}\\cdot ${t.leverText}${unit('m')}`)) }));
   items.push({ neg: unknownSense < 0, body: marked(unknownKey, turn(unknownSense, `${unknownSym}\\cdot ${leverText}${unit('m')}`)) });
   let html = eq(`\\Sigma M_{(${pointTex})}${EQ0}:\\quad ${joinTerms(items)}${EQ0}`);
-  const knownShown = active.reduce((s, t) => s + t.sense * Number(t.forceText) * Number(t.leverText), 0);
-  const rhsText = fixed(-knownShown * unknownSense, ctx.mid);
   html += eq(`\\hookrightarrow\\ ${unknownSym}\\cdot ${leverText}${unit('m')} = ${rhsText}${unit('kNm')}`);
   const sol = { tex: `\\dfrac{${rhsText}}{${leverText}}`, calc: Number(rhsText) / Number(leverText) };
   // Gliedertabelle wie StatiCulator (nur in Übersicht und Erklärt)
@@ -290,10 +351,10 @@ function momentLines(ctx, { pointTex, terms, unknownSym, unknownName, unknownLev
   // Angaben zum Zeichnen: bekannte Glieder (auch die ohne Hebelarm, sie stehen in der Tabelle) und die Unbekannte
   if (hover) {
     const infos = terms.map((t) => termInfo(ctx, keyOf(t), hover.pivot, t));
-    infos.push(termInfo(ctx, unknownKey, hover.pivot, { ...hover.unknown, name: unknownName, wanted: true, lever: unknownLever, sense: unknownSense }));
+    infos.push(termInfo(ctx, unknownKey, hover.pivot, { ...hover.unknown, name: unknownName, wanted: true, lever: unknownLever, leverText, sense: unknownSense }));
     html += termData(infos);
   }
-  return { html, sol, zero, table };
+  return { html, sol, zero, table, leverText };
 }
 
 const zeroLeverNote = (ctx, zero, pointText) => (zero.length
@@ -346,11 +407,16 @@ function determinacyStep(ctx, det, number) {
   body += `<div class="sol-res">${tex(`{${lhs} ${rel} ${right}}${mark}`)} <span class="fw-sol-word">(${escapeHtml(word)})</span></div>`;
   const free = (det.freeNodes || []).map((id) => nodeHtml(ctx, id)).join(', ');
   const redundant = det.redundant && det.redundant.bars ? det.redundant.bars.map((id) => barHtml(ctx, id)).join(', ') : '';
+  const supportsMoving = !!(ctx.result && Array.isArray(ctx.result.errors) && ctx.result.errors.some((m) => m && m.code === 'supportsMechanism'));
   if (det.verdict === 'determinate') {
     body += note(L('Die Zählregel stimmt, und kein Knoten ist beweglich: Die Gleichgewichtsbedingungen reichen für alle Stab- und Lagerkräfte.', 'The count is right and no node can move: the equilibrium conditions are enough for all bar and support reactions.'));
   } else if (det.verdict === 'mechanismUnloaded') {
     for (const id of det.freeNodes || []) body += given(freeNodeText(ctx, id));
     body += note(L('Das Fachwerk ist hier beweglich, wird aber nur so belastet, dass es im Gleichgewicht bleibt. Die freie Gleichung ergibt im Knotenschritt nur die Kontrolle 0 = 0.', 'The truss can move here, but it is loaded only in a way that keeps it in equilibrium. In the node step the free equation is just the check 0 = 0.'));
+  } else if (det.verdict === 'mechanism' && supportsMoving) {
+    // in sich starr, nur die Lagerung hält nicht (Kern: supportsMechanism) – eine Diagonale hilft hier nicht
+    body += note(L('Die Zählregel stimmt, und das Fachwerk ist in sich starr, aber die Lagerung hält es nicht: Die Wirkungslinien der Lagerkräfte schneiden sich in einem Punkt oder sind parallel – das Fachwerk kann sich als Ganzes drehen oder verschieben. Ohne stabile Lagerung gibt es keine Stabkräfte; ein Lager versetzen oder anders ausrichten.',
+      'The count is right and the truss itself is rigid, but the supports do not hold it: the lines of action of the support reactions meet in one point or are parallel – the truss can rotate or shift as a whole. Without stable supports there are no bar forces; move a support or turn it.'));
   } else if (det.verdict === 'mechanism') {
     body += given(L(`Bewegliche Knoten: ${free}.`, `Movable nodes: ${free}.`));
     body += note(L('Die Zählregel stimmt, aber ein Teil des Fachwerks kann sich bewegen – typisch ist ein Viereck ohne Diagonale. Ohne stabiles Fachwerk gibt es keine Stabkräfte; zuerst eine Diagonale einsetzen.', 'The count is right, but part of the truss can move – typically a quadrilateral without a diagonal. An unstable truss has no bar forces; add a diagonal first.'));
@@ -363,7 +429,7 @@ function determinacyStep(ctx, det, number) {
     body += given(L(`${extra === 1 ? '1 Stab oder Lagerkomponente' : `${extra} Stäbe oder Lagerkomponenten`} zu viel${redundant ? `; überzählig ist ein Stab aus: ${redundant}` : ''}.`, `${extra === 1 ? '1 bar or support component' : `${extra} bars or support components`} too many${redundant ? `; one of these is redundant: ${redundant}` : ''}.`));
     body += note(L('Mit mehr Unbekannten als Gleichungen reicht das Gleichgewicht allein nicht – das Fachwerk ist statisch unbestimmt. Einen überzähligen Stab entfernen (oder ein Lager lösen), dann folgt der Lösungsweg.', 'With more unknowns than equations, equilibrium alone is not enough – the truss is statically indeterminate. Remove a redundant bar (or release a support), then the worked solution follows.'));
   }
-  if (ctx.explain) body += whyDeterminacy({ k, s, r, form: det.form, verdict: det.verdict, free, redundant });
+  if (ctx.explain) body += whyDeterminacy({ k, s, r, form: det.form, verdict: det.verdict === 'mechanism' && supportsMoving ? 'supportsMechanism' : det.verdict, free, redundant });
   return step(number, L('Statische Bestimmtheit', 'Static determinacy'), course ? L('Festlager + Loslager: r = 3', 'pinned + roller support: r = 3') : L('allgemein: s + r = 2·k', 'general: s + r = 2·k'), body);
 }
 
@@ -381,7 +447,7 @@ function momentReactionStep(ctx, reactions, number) {
   body += zeroLeverNote(ctx, m.zero, escapeHtml(P)) + m.table;
   if (ctx.explain) {
     body += whyMoment({
-      pivot: escapeHtml(P), unknown: supHtml(ctx, u.support, u.comp), lever: length(u.lever, ctx.mid),
+      pivot: escapeHtml(P), unknown: supHtml(ctx, u.support, u.comp), lever: m.leverText,
       zero: m.zero.map((t) => t.name).join(', '), loose: ctx.model.supports[mo.point.support].kind === 'los',
     });
   }
@@ -686,7 +752,7 @@ function angleGroups(ctx, members) {
     let g = groups.find((x) => Math.abs(x.alpha - m.alpha) < 1e-7);
     if (!g) {
       const [t, h] = GREEK[groups.length % GREEK.length];
-      const text = fixed(m.alpha, ctx.mid);
+      const text = angleText(m.alpha, ctx.mid);
       g = { alpha: m.alpha, tex: t, html: h, text, deg: Number(text), bars: [], dx: m.dxAbs, dz: m.dzAbs };
       groups.push(g);
     }
@@ -706,7 +772,7 @@ function angleLine(ctx, g, barsTex) {
 function loadComponentLine(ctx, l) {
   const info = loadInfo(ctx, l.load);
   const phi = Math.atan(Math.abs(l.fz) / Math.abs(l.fx)) / DEG;
-  const phiText = fixed(phi, ctx.mid);
+  const phiText = angleText(phi, ctx.mid);
   const FText = length(info.F, ctx.mid);
   const part = (comp, value, fn) => {
     const text = fixed(Math.abs(value), ctx.mid);
@@ -718,6 +784,10 @@ function loadComponentLine(ctx, l) {
 }
 
 function nodeStepHtml(ctx, plan, s, number) {
+  return precise(ctx, (c) => nodeStepOnce(c, plan, s, number));
+}
+
+function nodeStepOnce(ctx, plan, s, number) {
   const c = s.course;
   const mid = ctx.mid;
   const members = new Map(c.members.map((m) => [m.bar, m]));
@@ -727,7 +797,7 @@ function nodeStepHtml(ctx, plan, s, number) {
     let g = groups.find((x) => x.bars.includes(bar));
     if (!g) {
       const m = members.get(bar);
-      const text = fixed(m.alpha, mid);
+      const text = angleText(m.alpha, mid);
       g = { tex: '\\alpha', deg: Number(text) };
     }
     return { tex: `\\${factor} ${g.tex}`, f: Math[factor](g.deg * DEG) };
@@ -767,16 +837,16 @@ function nodeStepHtml(ctx, plan, s, number) {
       };
       return { c: [coef(b1), coef(b2)], r: -knownItems.reduce((acc, x) => acc + contribution(x), 0) };
     });
-    const cText = (v) => (Math.abs(v) < 1e-12 ? '0' : Math.abs(Math.abs(v) - 1) < 1e-12 ? (v < 0 ? '-1' : '1') : fixed(v, COEF));
+    const cText = (v) => (Math.abs(v) < 1e-12 ? '0' : Math.abs(Math.abs(v) - 1) < 1e-12 ? (v < 0 ? '-1' : '1') : sigText(v, COEF, ctx.sig));
     const A = rows.map((row) => row.c.map(cText));
     const R = rows.map((row) => fixed(row.r, mid));
     const det2 = (a, b, c2, d) => Number(a) * Number(d) - Number(b) * Number(c2);
     const prod = (a, d, b, c2) => `${bracket(a)}\\cdot ${bracket(d)} - ${bracket(b)}\\cdot ${bracket(c2)}`;
     const matrix = (kind, m) => `\\begin{${kind}} ${m[0][0]} & ${m[0][1]} \\\\ ${m[1][0]} & ${m[1][1]} \\end{${kind}}`;
-    const D = fixed(det2(A[0][0], A[0][1], A[1][0], A[1][1]), COEF);
+    const D = sigText(det2(A[0][0], A[0][1], A[1][0], A[1][1]), COEF, ctx.sig);
     if (Number(D) === 0) return null;
-    const D1 = fixed(det2(R[0], A[0][1], R[1], A[1][1]), COEF);
-    const D2 = fixed(det2(A[0][0], R[0], A[1][0], R[1]), COEF);
+    const D1 = sigText(det2(R[0], A[0][1], R[1], A[1][1]), COEF, ctx.sig);
+    const D2 = sigText(det2(A[0][0], R[0], A[1][0], R[1]), COEF, ctx.sig);
     const S1 = barTex(ctx, b1);
     const S2 = barTex(ctx, b2);
     out.push(eq(`${matrix('pmatrix', A)}\\cdot\\begin{pmatrix} ${S1} \\\\ ${S2} \\end{pmatrix} = \\begin{pmatrix} ${R[0]} \\\\ ${R[1]} \\end{pmatrix}`));
@@ -836,7 +906,7 @@ function nodeStepHtml(ctx, plan, s, number) {
       const b = u2.sign * (u2.trig ? u2.trig.f : 1);
       const K = knownItems.reduce((acc, x) => acc + contribution(x), 0);
       const pText = fixed(-K / a, mid);
-      const qText = fixed(-b / a, COEF);
+      const qText = sigText(-b / a, COEF, ctx.sig);
       const p = Number(pText);
       const q = Number(qText);
       const flipped = knownItems.map((x) => {
@@ -846,10 +916,10 @@ function nodeStepHtml(ctx, plan, s, number) {
       flipped.push({ neg: -u2.sign * u1.sign < 0, body: withTrig(u2.sym, u2.trig) });
       const numer = joinTerms(flipped);
       const frac = u1.trig ? `\\dfrac{${numer}}{${u1.trig.tex}}` : numer;
-      const qAbs = fixed(Math.abs(q), COEF);
+      const qAbs = qText.replace('-', '');
       const pq = p !== 0 ? `${pText} ${q < 0 ? '-' : '+'} {${qAbs}\\cdot ${u2.sym}}` : `${q < 0 ? '-' : ''}{${qAbs}\\cdot ${u2.sym}}`;
       lines.push(eq(`\\hookrightarrow\\ ${u1.sym} = ${frac} = ${pq}`));
-      expressed = { bar: o.bar, other: o.in, p, q, pText, pq };
+      expressed = { bar: o.bar, other: o.in, p, q, pText, qAbs, pq };
     } else if (o.method === 'insert' && expressed) {
       // in ΣV einsetzen: S2 · (Beiwert) = Rest
       const eqn = eqOf('V');
@@ -864,10 +934,10 @@ function nodeStepHtml(ctx, plan, s, number) {
       const d1 = v1.sign * (v1.trig ? v1.trig.f : 1);
       const e2 = v2.sign * (v2.trig ? v2.trig.f : 1);
       const rhsText = fixed(-KV - d1 * expressed.p, mid);
-      const denText = fixed(d1 * expressed.q + e2, COEF);
+      const denText = sigText(d1 * expressed.q + e2, COEF, ctx.sig);
       const c1 = v1.sign * expressed.q;
       const denExpr = joinTerms([
-        { neg: c1 < 0, body: withTrig(fixed(Math.abs(c1), COEF), v1.trig) },
+        { neg: c1 < 0, body: withTrig(expressed.qAbs, v1.trig) },
         { neg: v2.sign < 0, body: v2.trig ? v2.trig.tex : '1' },
       ]);
       lines.push(eq(`\\hookrightarrow\\ ${v2.sym}\\cdot\\left(${denExpr}\\right) = ${rhsText}`));
@@ -876,7 +946,7 @@ function nodeStepHtml(ctx, plan, s, number) {
       setFound(o.bar, ref);
     } else if (o.method === 'back' && expressed) {
       const s2 = found.get(expressed.other);
-      const qAbs = fixed(Math.abs(expressed.q), COEF);
+      const qAbs = expressed.qAbs;
       const lead = expressed.p !== 0 ? `${expressed.pText} ${expressed.q < 0 ? '-' : '+'} ` : expressed.q < 0 ? '-' : '';
       const ref = barRef(ctx, o.bar);
       lines.push(barRes(ctx, o.bar, ref, { tex: `${lead}{${qAbs}\\cdot ${bracket(s2.text)}}`, calc: expressed.p + expressed.q * s2.num }));
@@ -948,8 +1018,15 @@ function stuckStep(ctx, plan, number, cutOption) {
   const st = plan.stuck;
   const open = st.openBars;
   let body = '';
-  const msg = plan.notes.find((n) => /^planStuck/.test(n.code));
-  if (open.length) body += given(escapeHtml(messageText(msg || { code: 'planStuck', params: { bars: open.map((id) => barName(ctx, id)), count: open.length } })));
+  const msg = plan.notes.find((n) => /^planStuck/.test(n.code)) || { code: 'planStuck', params: { bars: open.map((id) => barName(ctx, id)), count: open.length } };
+  // erster gültiger Schnitt, der einen offenen Stab trifft; ohne ihn hilft der Ritterschnitt nicht weiter
+  let sug = null;
+  try {
+    sug = open.length ? suggestCuts(ctx.model, ctx.result, { limit: 24 }).find((c) => c.bars.some((id) => open.includes(id))) || null : null;
+  } catch {
+    sug = null;
+  }
+  if (open.length) body += given(escapeHtml(messageText({ code: msg.code, params: { ...(msg.params || {}), cut: !!sug } })));
   const reasons = {
     tooMany: (n) => L(`${n.unknown.length} unbekannte Stäbe (${n.unknown.map((id) => barHtml(ctx, id)).join(', ')})`, `${n.unknown.length} unknown bars (${n.unknown.map((id) => barHtml(ctx, id)).join(', ')})`),
     blocked: () => L('Festlager, Lagerkraft noch unbekannt', 'pinned support, support reaction still unknown'),
@@ -959,14 +1036,7 @@ function stuckStep(ctx, plan, number, cutOption) {
   };
   const items = st.nodes.map((n) => `<li>${L(`Knoten ${nodeHtml(ctx, n.node)}`, `Node ${nodeHtml(ctx, n.node)}`)}: ${(reasons[n.reason] || reasons.inactive)(n)}</li>`);
   if (items.length) body += `<ul class="sol-list sol-note">${items.join('')}</ul>`;
-  let cutText = '';
-  try {
-    // erster gültiger Schnitt, der einen offenen Stab trifft
-    const sug = open.length ? suggestCuts(ctx.model, ctx.result, { limit: 24 }).find((c) => c.bars.some((id) => open.includes(id))) : null;
-    if (sug) cutText = sug.bars.map((id) => barHtml(ctx, id)).join(', ');
-  } catch {
-    cutText = '';
-  }
+  const cutText = sug ? sug.bars.map((id) => barHtml(ctx, id)).join(', ') : '';
   if (cutText) body += given(L(`Weiter mit dem Ritterschnitt, z. B. durch ${cutText} (Karte „Ritterschnitt“).`, `Continue with the method of sections, e.g. through ${cutText} (card “Method of sections”).`));
   if (Array.isArray(cutOption) && cutOption.some((id) => open.includes(id))) {
     body += note(L(`Der gewählte Schnitt (${cutOption.map((id) => barHtml(ctx, id)).join(', ')}) enthält offene Stäbe – die Rechnung steht in der Karte „Ritterschnitt“.`, `The chosen section (${cutOption.map((id) => barHtml(ctx, id)).join(', ')}) contains open bars – the calculation is in the card “Method of sections”.`));
@@ -1219,6 +1289,10 @@ function partWords(ctx, cut) {
 }
 
 function ritterEquationStep(ctx, cut, e, number) {
+  return precise(ctx, (c) => ritterEquationOnce(c, cut, e, number));
+}
+
+function ritterEquationOnce(ctx, cut, e, number) {
   const T = barTex(ctx, e.bar);
   const Hb = barHtml(ctx, e.bar);
   const ref = barRef(ctx, e.bar);
@@ -1241,10 +1315,10 @@ function ritterEquationStep(ctx, cut, e, number) {
     body += m.html + barRes(ctx, e.bar, ref, m.sol) + zeroLeverNote(ctx, m.zero, pointName) + m.table;
     if (ctx.explain && e.point.bars.length === 1) {
       body += why(L(`Warum um Knoten ${pointName}?`, `Why about node ${pointName}?`), [
-        L(`Der Knoten ${pointName} liegt auf dem anderen geschnittenen Stab ${others}: Dessen Hebelarm ist 0, in ΣM = 0 bleibt nur <b>${Hb}</b> (Hebelarm ${length(e.unknown.lever, mid)} m).`,
-          `Node ${pointName} lies on the other cut bar ${others}: its lever arm is 0, so only <b>${Hb}</b> is unknown in ΣM = 0 (lever arm ${length(e.unknown.lever, mid)} m).`),
+        L(`Der Knoten ${pointName} liegt auf dem anderen geschnittenen Stab ${others}: Dessen Hebelarm ist 0, in ΣM = 0 bleibt nur <b>${Hb}</b> (Hebelarm ${m.leverText} m).`,
+          `Node ${pointName} lies on the other cut bar ${others}: its lever arm is 0, so only <b>${Hb}</b> is unknown in ΣM = 0 (lever arm ${m.leverText} m).`),
       ]);
-    } else if (ctx.explain) body += whyRitterPoint({ bar: Hb, point: atNode ? L(`Knoten ${pointName}`, `node ${pointName}`) : 'R', others, lever: length(e.unknown.lever, mid), node: atNode, zero: m.zero.map((t) => t.name).join(', ') });
+    } else if (ctx.explain) body += whyRitterPoint({ bar: Hb, point: atNode ? L(`Knoten ${pointName}`, `node ${pointName}`) : 'R', others, lever: m.leverText, node: atNode, zero: m.zero.map((t) => t.name).join(', ') });
   } else {
     const axis = e.type === 'P' ? 'F_{\\perp}' : e.type;
     const comp = e.type === 'V' ? 'z' : 'x';
@@ -1259,10 +1333,10 @@ function ritterEquationStep(ctx, cut, e, number) {
     const coef = e.unknown.coef;
     let trig = null;
     if (e.type === 'P') {
-      const text = fixed(Math.abs(coef), COEF);
+      const text = sigText(Math.abs(coef), COEF, ctx.sig);
       trig = { tex: text, f: Number(text) };
     } else if (dxA > 1e-9 && dzA > 1e-9) {
-      const text = fixed(Math.atan(dzA / dxA) / DEG, mid);
+      const text = angleText(Math.atan(dzA / dxA) / DEG, mid);
       const g = { tex: '\\alpha', text, deg: Number(text), dz: dzA, dx: dxA };
       body += angleLine(ctx, g, T);
       const fn = e.type === 'V' ? 'sin' : 'cos';

@@ -361,8 +361,9 @@ function createPlacer(width, height) {
     },
     // candidates: [{ cx, cy, ang }]; w, h: Kastengrösse. Wählt die erste freie Stelle, sonst die mit den kleinsten
     // Kosten. Liegt die beste Stelle noch auf einer anderen Beschriftung, wird rundherum weiter gesucht – höchstens
-    // reach px weit (Knotennamen: nah am Knoten, sonst gehört der Name scheinbar zu etwas anderem).
-    place(candidates, w, h, { ignore, search = true, tag, reach = Infinity } = {}) {
+    // reach px weit (Knotennamen: nah am Knoten, sonst gehört der Name scheinbar zu etwas anderem). optional: liegt
+    // auch die gefundene Stelle noch auf einer Beschriftung, entfällt der Text (dichte Skizze).
+    place(candidates, w, h, { ignore, search = true, tag, reach = Infinity, optional = false } = {}) {
       let best = this.best(candidates, w, h, ignore);
       if (!best) return null;
       if (search && best.cost > 0 && textHit(best.box)) {
@@ -382,6 +383,8 @@ function createPlacer(width, height) {
         }
         if (found) best = found;
       }
+      // optional: entfällt auf einer Beschriftung, einem Knoten, Lager oder der Legende (Stäbe darunter sind erlaubt)
+      if (optional && cost(best.box, ignore) > 0 && (heaviest >= 5 || textHit(best.box))) return null;
       add(makeBox(best.box.cx, best.box.cy, best.box.hw + 2, best.box.hh + 1, best.box.ang), 8, true);
       if (tag) placed.push({ tag, cx: best.box.cx, cy: best.box.cy, w, h, ang: best.box.ang || 0 });
       return best.c;
@@ -648,7 +651,9 @@ function planDecorations(model, nodes, solved, result, v) {
     const entry = { load, u, d, tipAtNode, tail: tipAtNode ? far : near, tip: tipAtNode ? near : far, free: far };
     const name = loadLabel(model, load.id);
     entry.name = name;
-    entry.text = ` = ${label(load.F, v.decimals)}${unit}`;
+    // schmal oder dicht: nur der Name, der Wert steht in der Lastentabelle (sonst verdecken die Texte die Stäbe
+    // und schieben das Fachwerk vom Rand weg)
+    entry.text = v.k.compact || v.dense ? '' : ` = ${label(load.F, v.decimals)}${unit}`;
     const w = richWidth(name, entry.text, v.k.label, 500) + 6;
     const lh = v.k.label * 1.4;
     const p = beside(far, u, w, lh);
@@ -689,6 +694,37 @@ function drawnRight(plan) {
 }
 
 // ---------------------------------------------------------------- Massstab und Abbildung
+
+// Dichte Skizze: mittlere Stablänge am Bildschirm unter DENSE_PX. Dann wie am Handy knapp beschriften (Lasten nur
+// mit Namen, Stabschilder erst mit Wert, sonst nur Namen, sonst keine). Der Massstab wird hier nur geschätzt (Rand
+// je Seite rund 60 px, Höhe wie computeBase); gezoomt zählt der festgehaltene Massstab mal Zoom.
+export const DENSE_PX = 70;
+function denseFigure(model, nodes, v) {
+  const lengths = [];
+  for (const bar of model.bars) {
+    const a = nodes.get(bar.a);
+    const b = nodes.get(bar.b);
+    if (a && b && a !== b) lengths.push(Math.hypot(b.x - a.x, b.z - a.z));
+  }
+  if (lengths.length < 2) return false;
+  const mean = lengths.reduce((s, l) => s + l, 0) / lengths.length;
+  let s;
+  if (v.lock && fin(v.lock.scale)) {
+    s = v.lock.scale * v.zoom;
+  } else {
+    const list = [...nodes.values()];
+    const fit = v.fit || { x0: Math.min(...list.map((n) => n.x)), x1: Math.max(...list.map((n) => n.x)), z0: Math.min(...list.map((n) => n.z)), z1: Math.max(...list.map((n) => n.z)) };
+    const spanX = fit.x1 - fit.x0;
+    const spanZ = fit.z1 - fit.z0;
+    const maxH = Math.min(480, Math.max(220, 0.45 * v.width));
+    s = Infinity;
+    if (spanX > 1e-9) s = Math.max(1e-6, v.width - 120) / spanX;
+    if (spanZ > 1e-9) s = Math.min(s, maxH / spanZ);
+    if (!Number.isFinite(s)) return false;
+    s *= v.zoom;
+  }
+  return mean * s < DENSE_PX;
+}
 
 function computeBase(nodesList, plans, v) {
   const W = v.width;
@@ -808,6 +844,7 @@ export function drawFigure(model, result, view = {}) {
   for (const n of model.nodes || []) if (fin(n.x) && fin(n.z) && !nodes.has(n.id)) nodes.set(n.id, n);
   const nodesList = [...nodes.values()];
   const solved = !!(result && result.ok && Array.isArray(result.N) && result.N.length === model.bars.length);
+  v.dense = denseFigure(model, nodes, v);
   const plans = planDecorations(model, nodes, solved, result, v);
   // (fast) leer: höchstens ein Stab. Dann Ursprung und Meterzahlen zeigen, damit man weiss, wo man zeichnet
   const nearlyEmpty = model.bars.length < 2;
@@ -1194,12 +1231,12 @@ export function drawFigure(model, result, view = {}) {
     contentRight = Math.max(contentRight, p[0] + e.r);
   }
   // ---------- Beschriftungen
-  const placeText = (name, tail, candidates, { size = 12, color = COLORS.ink, weight, cls = '', ref, attrs = '' } = {}) => {
+  const placeText = (name, tail, candidates, { size = 12, color = COLORS.ink, weight, cls = '', ref, attrs = '', reach, optional } = {}) => {
     const w = richWidth(name, tail, size, weight) + 9; // etwas Luft zu Stäben und Pfeilen
     // mit Index reicht die Schrift tiefer: Kasten höher, Grundlinie etwas höher
     const sub = !!splitName(name).sub;
     const h = size * (sub ? 1.4 : 1.2);
-    const c = placer.place(candidates.map((k) => (k.cx !== undefined ? k : anchorToCenter(k, w, size))), w, h, { tag: ref });
+    const c = placer.place(candidates.map((k) => (k.cx !== undefined ? k : anchorToCenter(k, w, size))), w, h, { tag: ref, reach, optional });
     if (!c) return;
     const text = textSvg(c.cx, c.cy + size * (sub ? 0.24 : 0.34), name, tail, { size, color, weight, attrs });
     labels.push(ref ? `<g class="lbl${cls ? ` ${cls}` : ''}${hl(ref)}" data-ref="${ref}">${text}</g>` : cls ? `<g class="${cls}">${text}</g>` : text);
@@ -1253,7 +1290,8 @@ export function drawFigure(model, result, view = {}) {
       beside(mid, [-nrm[0], -nrm[1]], w, h, 6),
       beside(free, u, w, h, 20),
     ];
-    placeText(l.name, l.text, cands, { size, weight: 500, ref, cls: 'fw-load-label', color: loadColor });
+    // dicht: nahe am Pfeil oder gar nicht (sonst stehen Namen weit weg über anderen Pfeilen)
+    placeText(l.name, l.text, cands, { size, weight: 500, ref, cls: 'fw-load-label', color: loadColor, ...(v.dense ? { reach: 30, optional: true } : {}) });
   }
 
   // Masskette in x unter allem, was bisher gezeichnet und beschriftet ist (Lager, Reaktionen, Lasten), mit Platz für
@@ -1370,7 +1408,7 @@ export function drawFigure(model, result, view = {}) {
       const cands = [];
       for (const gap of [5, 11]) for (const d of ranked) cands.push(beside(p, [Math.cos(d.ang), Math.sin(d.ang)], w, h, NODE_R + gap));
       const ref = `P:${n.id}`;
-      const c = placer.place(cands, w, h, { tag: ref, reach: 30 });
+      const c = placer.place(cands, w, h, { tag: ref, reach: 30, optional: v.dense });
       if (c) nodeNameLabels.push(`<g class="lbl fw-node-name${hl(ref)}" data-ref="${ref}">${textSvg(c.cx, c.cy + size * 0.34, name, '', { size, weight: 600 })}</g>`);
     }
   };
@@ -1483,8 +1521,9 @@ export function drawFigure(model, result, view = {}) {
       const { vr, best } = chosen;
       const c = placer.place([best.c], vr.w, vr.h, { ignore: ref, search: false, tag: `value:${ref}` });
       const lead = leaderOf(c, vr);
-      // schmal: jedes Schild, das nicht auf seinem Stab sitzt oder etwas überdeckt, spricht für „nur Namen“
-      if (best.hard || (v.k.compact && !namesOnly && lead)) tight++;
+      // schmal oder dicht: jedes Schild, das nicht auf seinem Stab sitzt oder etwas überdeckt, spricht für „nur Namen“
+      // (bzw. bei den Namen selbst für „keine Schilder“)
+      if (best.hard || ((v.k.compact || v.dense) && (lead || (namesOnly && best.onText)))) tight++;
       const color = info.color;
       const own = info.own ? ' fw-own' : '';
       const style = info.own ? ` style="--fw-own: ${info.color}; --fw-own-dark: ${info.ownDark}"` : '';
@@ -1500,14 +1539,24 @@ export function drawFigure(model, result, view = {}) {
     }
     return { out, tight };
   };
+  const short = v.k.compact || v.dense;
   let barsDone = barPass(false);
   let namesOnly = false;
-  // schmal: sobald ein Schild eine Bezugslinie bräuchte oder auf Knoten, Lagern oder Beschriftungen läge
-  if (barsDone.tight >= 1 && v.k.compact && v.labels.bars && solved && (v.showForces || v.showLengths)) {
+  let noBarLabels = false;
+  // schmal oder dicht: sobald ein Schild eine Bezugslinie bräuchte oder auf Knoten, Lagern oder Beschriftungen läge
+  if (barsDone.tight >= 1 && short && v.labels.bars && solved && (v.showForces || v.showLengths)) {
     // zuerst die Stabnamen, dann die Knotennamen um sie herum
     placer.reset(beforeNodeNames);
     barsDone = barPass(true);
     namesOnly = true;
+    placeNodeNames();
+  }
+  // auch die Namen finden keinen sauberen Platz (Prüfrunde 05.12.: „104 +“ auf Knoten und Stäben am Handy, Block aus
+  // Schildern über den Stäben): gar keine Schilder – Farbe und Tabelle genügen, Antippen eines Stabs zeigt die Zeile
+  if (barsDone.tight >= 1 && short && barsDone.out.length) {
+    placer.reset(beforeNodeNames);
+    barsDone = { out: [], tight: 0 };
+    noBarLabels = true;
     placeNodeNames();
   }
   valueLabels.push(...barsDone.out);
@@ -1565,9 +1614,12 @@ export function drawFigure(model, result, view = {}) {
     }
   }
 
-  // Nur Stabnamen (zu dicht für die Werte): Hinweis unter der Skizze
-  if (namesOnly) {
-    const note = L('Stabkräfte: siehe Tabelle', 'Bar forces: see table');
+  // Nur Stabnamen oder keine Schilder (zu dicht): Hinweis unter der Skizze
+  if (namesOnly || noBarLabels) {
+    const forces = solved && v.showForces;
+    const note = noBarLabels && v.labels.bars
+      ? (forces ? L('Stabnamen und Stabkräfte: siehe Tabelle', 'Bar names and forces: see table') : L('Stabnamen: siehe Tabelle', 'Bar names: see table'))
+      : L('Stabkräfte: siehe Tabelle', 'Bar forces: see table');
     const y = Math.min(growable ? Infinity : H - 6, placer.extentBottom() + 14);
     labels.push(`<g class="fw-note">${textSvg(8, y, note, '', { anchor: 'start', size: 10.5, color: COLORS.muted })}</g>`);
     placer.rect(6, y - 11, 8 + textWidth(note, 10.5) + 4, y + 4, 2);

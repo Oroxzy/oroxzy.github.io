@@ -489,6 +489,63 @@ function figureGroup() {
   return { title: 'Krafteck und Cremonaplan als SVG', checks };
 }
 
+// Prüfrunde 05.12.: Überschriften frei (FW-9), Grund unter Texten auf Linien (FW-10), dichte Pläne nur mit Namen (FW-6)
+function layoutGroup() {
+  const checks = [];
+  // Textkästen aus dem SVG (Breite grob wie force-figure.js textWidth)
+  const boxes = (svg) => [...svg.matchAll(/<text x="([\d.-]+)" y="([\d.-]+)" text-anchor="(\w+)" font-size="([\d.]+)"[^>]*>(.*?)<\/text>/g)].map((m) => {
+    const t = m[5].replace(/<[^>]+>/g, '');
+    const size = Number(m[4]);
+    let w = 0;
+    for (const ch of t) w += /[0-9.,−\-+ ]/.test(ch) ? 0.56 : /[ilI'′|]/.test(ch) ? 0.3 : /[mwMW≙]/.test(ch) ? 0.85 : 0.6;
+    w *= size;
+    const x = Number(m[1]);
+    const x1 = m[3] === 'start' ? x : m[3] === 'end' ? x - w : x - w / 2;
+    return { t, x1, x2: x1 + w, y1: Number(m[2]) - size * 0.8, y2: Number(m[2]) + size * 0.2 };
+  });
+  const titles = /^(Lageplan mit Feldern|Bow’sche Bezeichnung|Cremonaplan|Umlaufsinn|Werte in der Tabelle)/;
+  const hits = [];
+  for (const id of ['strukturtest', 'pruefung2-a1', 'vorb2-pruefung', 'la2-a2', 'trapez', 'fachwerk2']) {
+    const ex = EXAMPLES.find((e) => e.id === id);
+    const result = solveTruss(ex.model);
+    for (const width of [335, 351, 600, 874]) {
+      const list = boxes(drawCremona(cremonaPlan(ex.model, result, { clockwise: true }), { width }).svg);
+      for (const head of list.filter((b) => titles.test(b.t))) {
+        for (const other of list) {
+          if (other === head || titles.test(other.t)) continue;
+          if (Math.min(head.x2, other.x2) - Math.max(head.x1, other.x1) > 2 && Math.min(head.y2, other.y2) - Math.max(head.y1, other.y1) > 2) hits.push(`${id} ${width}: ${head.t.slice(0, 20)} × ${other.t}`);
+        }
+      }
+    }
+  }
+  checks.push({ ok: !hits.length, text: `Cremonaplan: Überschriften liegen auf keiner Beschriftung (6 Beispiele, 335–874 px)${hits.length ? ` – ${hits.slice(0, 3).join(' | ')}` : ''}` });
+  // Texte auf Linien bekommen einen Grund in Kartenfarbe (dunkel: var(--card) über --ff-halo)
+  const st = EXAMPLES.find((e) => e.id === 'strukturtest');
+  const stSvg = drawCremona(cremonaPlan(st.model, solveTruss(st.model), { clockwise: true }), { width: 874 }).svg;
+  const backs = stSvg.match(/<rect class="ff-halo-bg"[^>]*\/><text/g) || [];
+  checks.push({ ok: backs.length >= 3 && stSvg.includes('.ff-halo-bg{fill:var(--ff-halo)}'), text: `Parallelgurtträger mit schrägen Lasten: ${backs.length} Beschriftungen auf Linien mit Grund in Kartenfarbe` });
+  // dichter Plan (24 Felder): nur Namen, Hinweis auf die Tabelle; kein Beispiel ist dicht
+  const pts = [];
+  const prs = [];
+  for (let i = 0; i <= 24; i++) pts.push([2 * i, 0], [2 * i, 2]);
+  for (let i = 0; i <= 24; i++) {
+    prs.push([2 * i, 2 * i + 1]);
+    if (i < 24) prs.push([2 * i, 2 * i + 2], [2 * i + 1, 2 * i + 3], [2 * i + 1, 2 * i + 2]);
+  }
+  const loads = [];
+  for (let i = 1; i < 24; i++) loads.push([2 * i + 1, 10, 270]);
+  const g24 = makeModel({ nodes: pts, bars: prs, supports: [[0, 'fest', 'unten'], [48, 'los', 'unten']], loads });
+  const dense = drawCremona(cremonaPlan(g24, solveTruss(g24), { clockwise: true }), { width: 874 });
+  const withValue = boxes(dense.svg).filter((b) => / = [-−]?[\d.]+ kN/.test(b.t));
+  checks.push({ ok: dense.dense && !withValue.length && dense.svg.includes('Werte in der Tabelle der Stabkräfte'), text: `Träger mit 24 Feldern: Cremonaplan nur mit Namen (${withValue.length} Texte mit Wert)` });
+  const denseExamples = EXAMPLES.filter((e) => solveTruss(e.model).ok).filter((e) => {
+    const plan = cremonaPlan(e.model, solveTruss(e.model), { clockwise: true });
+    return plan.ok && drawCremona(plan, { width: 874 }).dense;
+  });
+  checks.push({ ok: !denseExamples.length, text: `Beispiele: kein Cremonaplan gilt als dicht (Werte bleiben)${denseExamples.length ? ` – ${denseExamples.map((e) => e.id).join(', ')}` : ''}` });
+  return { title: 'Cremonaplan: Überschriften, Grund unter Texten, dichte Pläne (Prüfrunde 05.12.)', checks };
+}
+
 export function testGroups() {
-  return [polygonGroup(), stepGroup(), cremonaGroup(), failureGroup(), figureGroup()];
+  return [polygonGroup(), stepGroup(), cremonaGroup(), failureGroup(), figureGroup(), layoutGroup()];
 }
