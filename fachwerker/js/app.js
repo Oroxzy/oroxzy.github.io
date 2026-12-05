@@ -2687,7 +2687,7 @@ export const SPLIT_MIN = 0.25;
 export const SPLIT_MAX = 0.75;
 export const SPLIT_DEFAULT = 0.5;
 export const SPLIT_STEP = 0.03;
-const SPLIT_GRIP = 14; // Breite des Griffs (CSS .results im Breitbild)
+const SPLIT_GRIP = 20; // Breite der Griffspalte (CSS .results im Breitbild, wie Eisenlister)
 const SPLIT_GAP = 6; // Abstand links und rechts davon
 
 const limitSplit = (r) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, r));

@@ -456,8 +456,9 @@ function wideGroup() {
   const clamped = [[0.4, 0.4], ['0.6', 0.6], [0.1, 0.25], [0.9, 0.75], ['0.750', 0.75], [1.5, 0.75], [0, null], [-0.3, null], ['', null], [null, null], [undefined, null], ['abc', null], [NaN, null], [Infinity, null]];
   const badClamp = clamped.filter(([value, want]) => clampSplit(value) !== want);
   checks.push({ ok: !badClamp.length, text: `Breitbild: gespeicherter Anteil begrenzt, leer oder ungültig = Standard${badClamp.length ? ` – falsch: ${badClamp.map(([v]) => String(v)).join(', ')}` : ''}` });
-  // Fläche 1000 px: Griff 14 px mit je 6 px Abstand, für die beiden Spalten bleiben 974 px
-  checks.push({ ok: near(splitAt(500, 1000), 0.5) && near(splitAt(13 + 0.4 * 974, 1000), 0.4) && splitAt(0, 1000) === 0.25 && splitAt(990, 1000) === 0.75 && splitAt(-50, 1000) === 0.25, text: 'Breitbild: Griff ziehen – Anteil aus der Zeigerlage, am Rand begrenzt' });
+  // Fläche 1000 px: Griffspalte 20 px mit je 6 px Abstand (wie Eisenlister: Breite − 20 − 12, Versatz 16), für die
+  // beiden Spalten bleiben 968 px
+  checks.push({ ok: near(splitAt(500, 1000), 0.5) && near(splitAt(16 + 0.4 * 968, 1000), 0.4) && near(splitAt(16 + 0.6 * 968, 1000), 0.6) && splitAt(0, 1000) === 0.25 && splitAt(990, 1000) === 0.75 && splitAt(-50, 1000) === 0.25, text: 'Breitbild: Griff ziehen – Anteil aus der Zeigerlage, am Rand begrenzt' });
   checks.push({ ok: splitAt(10, 20) === SPLIT_DEFAULT && splitAt(10, 0) === SPLIT_DEFAULT, text: 'Breitbild: ohne Platz (Fläche schmaler als der Griff) gilt der Standard' });
   checks.push({ ok: stepSplit(0.5, 1) === 0.53 && stepSplit(0.5, -1) === 0.47 && stepSplit(null, 1) === 0.53 && stepSplit('', -1) === 0.47, text: 'Breitbild: Pfeiltasten → ← um 3 %, ohne Wert vom Standard aus' });
   checks.push({ ok: stepSplit(0.74, 1) === 0.75 && stepSplit(0.75, 1) === 0.75 && stepSplit(0.26, -1) === 0.25 && stepSplit(0.25, -1) === 0.25, text: 'Breitbild: Pfeiltasten bleiben zwischen 25 und 75 %' });
