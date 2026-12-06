@@ -74,10 +74,20 @@
   .gb-sketch .gb-area:not(.gb-area-cohesion) { fill-opacity: 0.16; }
 }
 
-/* ---------------------------------------------------------------- Stile „Schraffur“ und „Tusche“ (view.style = 'hatch' |
-   'accent', js/figure.js STYLES). Wurzel: .gb-textbook.gb-style-hatch bzw. .gb-textbook.gb-style-accent. Hell stehen alle
-   Farben als Attribut (auch in den Mustern in <defs>); hier nur das dunkle Thema und der Druck. Die einfache Skizze ist
-   davon nicht betroffen. */
+/* ---------------------------------------------------------------- Stile „Schraffur“, „Lehrbuch“, „Sepia“ und „Tusche“
+   (view.style = 'hatch' | 'book' | 'sepia' | 'accent', js/figure.js STYLES). Wurzel: .gb-textbook.gb-style-<Stil>, auch
+   bei den Skizzen im Lösungsweg. Hell stehen alle Farben als Attribut (auch in den Mustern in <defs>); hier nur das
+   dunkle Thema, der Druck und die Massketten von Sepia. Die einfache Skizze ist davon nicht betroffen. */
+/* Sepia: Massketten (shared/dimension.js, Farbe als Attribut) in brauner Tinte statt schiefergrau – am Bildschirm, im
+   Druck und im Bild (shared/export-image.js übernimmt die berechneten Farben) */
+.gb-sketch.gb-style-sepia .dim-line { stroke: #7a6650; }
+.gb-sketch.gb-style-sepia .dim-ext { stroke: #a8977c; }
+.gb-sketch.gb-style-sepia .dim-tick { stroke: #4a3828; }
+.gb-sketch.gb-style-sepia text.dim-text { fill: #4a3828; }
+/* Sepia im Lösungsweg: Rahmen der Skizze (css/solution-sketch.css .sol-sk) in Papierfarbe, das Blatt reicht bis an den Rand */
+#solution .sol-sk:has(> svg.gb-style-sepia) { background: #f6eedb; }
+@media screen { html[data-theme="dark"] #solution .sol-sk:has(> svg.gb-style-sepia) { background: #2a2118; } }
+
 @media screen {
   html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) { --gbf-sig: var(--gbf-layer-line); --gbf-pile: #dfe5ec; }
   /* Tusche: Schnitt in heller Tinte auf der Karte (Boden ohne Farbe), die Druckfiguren behalten ihre kräftigen Farben;
@@ -86,6 +96,50 @@
     --gbf-sig: #bfc7d2; --gbf-layer-line: var(--gbf-ink); --gbf-layer-ink: var(--gbf-ink); --gbf-load: var(--gbf-ink);
     --gbf-concrete: #2c3541; --gbf-concrete-line: var(--gbf-ink); --gbf-pile: var(--gbf-ink); --gbf-rest: var(--gbf-paper);
   }
+  /* Lehrbuch: helle Tinte auf der Karte (das Papier wird zur Kartenfarbe, Beton bleibt ohne Farbe), Signaturen eine Spur
+     leiser als die Linien; Druckfiguren gedämpft wie hell, Wasser blau wie in der einfachen Skizze */
+  html[data-theme="dark"] .gb-sketch.gb-style-book:not(.print) {
+    --gbf-sig: #bfc7d2; --gbf-layer-line: var(--gbf-ink); --gbf-layer-ink: var(--gbf-ink); --gbf-load: var(--gbf-ink);
+    --gbf-concrete: var(--gbf-paper); --gbf-concrete-line: var(--gbf-ink); --gbf-pile: var(--gbf-ink); --gbf-rest: var(--gbf-paper);
+    --gbf-active: #e5a19a; --gbf-passive: #8fcaa5; --gbf-cohesion: #b9aae6; --gbf-result: #86c8c1;
+  }
+  /* Sepia: dunkelbraunes Papier (Hintergrund der ganzen Skizze), cremefarbene Tinte, Druckfiguren und Wasser gedämpft */
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) {
+    --gbf-paper: #2a2118; --gbf-ink: #eadcc0; --gbf-muted: #b5a487; --gbf-guide: #5a4b3a;
+    --gbf-sig: #cdbd9e; --gbf-layer-line: var(--gbf-ink); --gbf-layer-ink: var(--gbf-ink); --gbf-load: var(--gbf-ink);
+    --gbf-concrete: var(--gbf-paper); --gbf-concrete-line: var(--gbf-ink); --gbf-pile: var(--gbf-ink); --gbf-rest: var(--gbf-paper);
+    --gbf-active: #e3a08c; --gbf-passive: #b3c996; --gbf-water: #93bbd8; --gbf-cohesion: #c9b1d8; --gbf-result: #93c9c0;
+  }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) .dim-line { stroke: #b5a487; }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) .dim-ext { stroke: #8a7a62; }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) .dim-tick { stroke: #eadcc0; }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) text.dim-text { fill: #eadcc0; }
+  /* Farbattribute von Lehrbuch und Sepia → Rollen (js/figure.js STYLES.book.colors bzw. STYLES.sepia.colors) */
+  html[data-theme="dark"] .gb-sketch.gb-style-book:not(.print) [stroke="#9a3a34"] { stroke: var(--gbf-active); }
+  html[data-theme="dark"] .gb-sketch.gb-style-book:not(.print) [fill="#9a3a34"] { fill: var(--gbf-active); }
+  html[data-theme="dark"] .gb-sketch.gb-style-book:not(.print) [stroke="#2f6f4a"] { stroke: var(--gbf-passive); }
+  html[data-theme="dark"] .gb-sketch.gb-style-book:not(.print) [fill="#2f6f4a"] { fill: var(--gbf-passive); }
+  html[data-theme="dark"] .gb-sketch.gb-style-book:not(.print) [stroke="#5d4b8c"] { stroke: var(--gbf-cohesion); }
+  html[data-theme="dark"] .gb-sketch.gb-style-book:not(.print) [fill="#5d4b8c"] { fill: var(--gbf-cohesion); }
+  html[data-theme="dark"] .gb-sketch.gb-style-book:not(.print) [stroke="#285e63"] { stroke: var(--gbf-result); }
+  html[data-theme="dark"] .gb-sketch.gb-style-book:not(.print) [fill="#285e63"] { fill: var(--gbf-result); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [stroke="#3b2a1a"] { stroke: var(--gbf-ink); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [fill="#3b2a1a"] { fill: var(--gbf-ink); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [stroke="#7a6650"] { stroke: var(--gbf-muted); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [fill="#7a6650"] { fill: var(--gbf-muted); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [stroke="#f6eedb"] { stroke: var(--gbf-paper); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [fill="#f6eedb"] { fill: var(--gbf-paper); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [stroke="#cdbf9f"] { stroke: var(--gbf-guide); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [stroke="#8f3b2e"] { stroke: var(--gbf-active); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [fill="#8f3b2e"] { fill: var(--gbf-active); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [stroke="#4d6b3a"] { stroke: var(--gbf-passive); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [fill="#4d6b3a"] { fill: var(--gbf-passive); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [stroke="#3f6f94"] { stroke: var(--gbf-water); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [fill="#3f6f94"] { fill: var(--gbf-water); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [stroke="#6b4f7a"] { stroke: var(--gbf-cohesion); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [fill="#6b4f7a"] { fill: var(--gbf-cohesion); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [stroke="#2f5d58"] { stroke: var(--gbf-result); }
+  html[data-theme="dark"] .gb-sketch.gb-style-sepia:not(.print) [fill="#2f5d58"] { fill: var(--gbf-result); }
   html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-sig-f { fill: var(--gbf-sig); }
   html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-sig-s { stroke: var(--gbf-sig); }
   html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-hatch-concrete { stroke: var(--gbf-concrete-line); stroke-opacity: 0.7; }

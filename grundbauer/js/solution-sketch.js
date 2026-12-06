@@ -2,21 +2,25 @@
 // (Node-Tests: tests-sketch.js).
 //
 // Jeder Schritt mit Skizze bekommt in der Überschrift einen Knopf „Skizze“ (aria-expanded, aria-controls); das Bild
-// steht zugeklappt (hidden) unter der Überschrift. Aufgeklappt bleibt aufgeklappt, auch wenn der Lösungsweg neu entsteht
-// (Eingabe, Stufe, Sprache, Stil): Der Zustand hängt an einem festen Schlüssel je Skizze (Art, Seite, Schicht), steht
-// hier im Modul und nicht im Modell (Datei, Link und „unverändert“ bleiben gleich) und wird schon beim Erzeugen ins HTML
-// geschrieben. Gedruckt wird nur, was aufgeklappt ist (css/solution-sketch.css). Breit steht das Bild rechts neben der
-// Rechnung, schmal (Handy) über die ganze Breite unter der Überschrift.
+// steht unter der Überschrift, anfangs aufgeklappt (Wunsch des Nutzers, 06.12.2026). Zugeklappt bleibt zugeklappt, auch
+// wenn der Lösungsweg neu entsteht (Eingabe, Stufe, Sprache, Stil): Der Zustand hängt an einem festen Schlüssel je
+// Skizze (Art, Seite, Schicht), steht hier im Modul und nicht im Modell (Datei, Link und „unverändert“ bleiben gleich)
+// und wird schon beim Erzeugen ins HTML geschrieben (zugeklappt: hidden). Gedruckt wird nur, was aufgeklappt ist
+// (css/solution-sketch.css). Breit steht das Bild rechts neben der Rechnung, schmal (Handy) über die ganze Breite unter
+// der Überschrift.
 //
 // Stil wie die grosse Skizze (model.view.style, js/figure.js): 'simple' Farbflächen, 'hatch' Schraffur (Signaturen
 // über den aufgehellten Schichtfarben, Beton schraffiert, Druckflächen mit Umriss und Schraffur senkrecht zur Wand,
-// Formelzeichen kursiv), 'accent' Tusche (Schnitt schwarzweiss, Druckfiguren farbig). Die Farben stehen als Attribut
+// Formelzeichen kursiv), 'book' Lehrbuch und 'sepia' Sepia (Tinte auf Papier, Serifenschrift; Sepia auf getöntem
+// Papier), 'accent' Tusche (Schnitt schwarzweiss, Druckfiguren farbig). Die Farben stehen als Attribut
 // (COLORS bzw. die Palette des Stils), dunkel über css/figure.css (.gb-sketch, .gb-textbook); der Druck bleibt hell.
 //
 // Gezeichnet wird aus den Ergebnisobjekten, nicht aus eigenen Annahmen über die Rechnung:
 //   Erddruck   Teilschichten, Ordinaten und massgebende Verteilung (part.pTop/pBottom, governs, net, min), Winkel je
 //              Teilschicht (part.alpha/beta/delta), Resultierende side.E und side.z
-//   Stützmauer geometry, bodies, earthLoads, axis, pressures[].F/z/lever, moments.rows, sliding, soilPressure.
+//   Stützmauer geometry, bodies, earthLoads, axis, surcharge, pressures[].F/z/lever, moments.rows, sliding,
+//              soilPressure; Teilflächen von Fundament und Wand mit Eckpunkten aus solution-wall.js (data.parts, Nummern
+//              wie in der Tabelle des Schritts).
 //              Angriffsebene des Erddrucks: pressures[].x, sonst wall.pressurePlane.x, sonst das Fersenende
 //              (geometry.x.heelR); trägt ein Anteil eine senkrechte Komponente (pressures[].Fv, > 0 nach unten), ist
 //              sein Pfeil entsprechend geneigt. Mit Ferse (pressurePlane.heel) ist die Ebene durch das Fersenende
@@ -32,15 +36,15 @@
 //   sketchLast(ctx, kind, data)              → letzter Schritt in ctx.blocks (solution-sheet.js, solution-wall.js)
 //   bindSketches(root)                       → Knöpfe (app.js nach enhanceSteps)
 //   drawSketch(kind, data, { style, uid })   → nur das Bild (Tests)
-// kind: coef · layer · total · dimensions · pressures · tipping · sliding · base · sheetHeight · anchor · heave ·
-//       embedment
+// kind: coef · layer · total · dimensions · bodies · weight · soilLoad · surcharge · pressures · moments · tipping ·
+//       sliding · base · sheetHeight · anchor · heave · embedment
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
 import { COLORS, FIGURE_STYLE_DEFS, soilKind } from './figure.js';
 
-export const SKETCH_KINDS = ['coef', 'layer', 'total', 'dimensions', 'pressures', 'tipping', 'sliding', 'base', 'sheetHeight', 'anchor', 'heave', 'embedment'];
-const STYLE_NAMES = ['simple', 'hatch', 'accent'];
+export const SKETCH_KINDS = ['coef', 'layer', 'total', 'dimensions', 'bodies', 'weight', 'soilLoad', 'surcharge', 'pressures', 'moments', 'tipping', 'sliding', 'base', 'sheetHeight', 'anchor', 'heave', 'embedment'];
+const STYLE_NAMES = ['simple', ...Object.keys(FIGURE_STYLE_DEFS)]; // wie FIGURE_STYLES in figure.js
 
 const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 const DEG = Math.PI / 180;
@@ -86,7 +90,7 @@ function plainWidth(text, size, weight) {
       }
     }
     if (measureContext) {
-      measureContext.font = `${weight || 400} ${size}px ${FONT}`;
+      measureContext.font = `${weight || 400} ${size}px ${(S && S.font) || FONT}`; // Schrift des Stils (Lehrbuch, Sepia: Serifen)
       return measureContext.measureText(t).width;
     }
   }
@@ -405,7 +409,9 @@ function svgRoot(W, H, body, aria) {
   const defs = PATS.size ? `<defs>${[...PATS.values()].join('')}</defs>` : '';
   const w = Math.ceil(W);
   const h = Math.ceil(H);
-  return `<svg class="${cls.join(' ')}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${esc(aria)}" font-family="${FONT}">${defs}${body}</svg>`;
+  // Sepia: Papier als Hintergrund des ganzen Bilds; Lehrbuch und Sepia in ihrer Serifenschrift
+  const paper = S && S.bg ? `<rect class="gb-paper-bg" width="${w}" height="${h}" fill="${P.paper}"/>` : '';
+  return `<svg class="${cls.join(' ')}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="img" aria-label="${esc(aria)}" font-family="${(S && S.font) || FONT}">${defs}${paper}${body}</svg>`;
 }
 
 // ---------------------------------------------------------------- Boden: Farbe und Signatur je Schicht
@@ -1087,23 +1093,13 @@ function dimensionsSketch(d) {
 
 // ---------------------------------------------------------------- 5 Erddruck-Anteile und Hebel
 
-function pressuresSketch(d) {
-  const wall = d.wall;
-  const list = (Array.isArray(wall.pressures) ? wall.pressures : []).filter((p) => p && fin(p.F) && Math.abs(p.F) > EPS && fin(p.lever));
-  if (!list.length) return '';
-  const shape = wallShape(wall, d.model);
-  const dd = fin(d.decimals) ? d.decimals : 2;
-  const m = Math.max(2, dd);
-  const W = 320;
-  const size = 9;
-  const colorOf = (p) => (p.side === 'water' ? P.water : p.side === 'passive' ? P.passive : p.type === 'cohesion' ? P.cohesion : p.type === 'surcharge' ? P.load : P.active);
-  const fromLeft = (p) => p.side === 'passive' || (p.resisting && p.side !== 'active' && p.side !== 'water' && p.type !== 'cohesion');
-  const anyLeft = list.some(fromLeft);
-  const F = wallFrame(shape, W, { left: anyLeft ? 84 : 34, right: 88, top: 22, bottom: 34 }, 160);
-  const lab = new Labels(W);
-  let body = wallBase(shape, F, { soilOp: 0.45 });
-  blockWall(lab, shape, F);
-  body += planeLine(shape, F, lab, size);
+// Anteil von links (Erdwiderstand und haltende Anteile auf der Luftseite)
+const pressureFromLeft = (p) => p.side === 'passive' || (p.resisting && p.side !== 'active' && p.side !== 'water' && p.type !== 'cohesion');
+
+// Druckanteile als Pfeile auf Höhe ihres Angriffspunkts, je Seite ein Massstab mit den Hebeln ab der Sohle, Namen mit
+// Formzeichen (Erddruck-Anteile und Momente). colorOf(p) Farbe des Anteils
+function pressureArrows(lab, F, wall, list, colorOf, { size, m }) {
+  let body = '';
   const Fmax = Math.max(...list.map((p) => Math.abs(p.F)));
   const len = (p) => 12 + 32 * (Math.abs(p.F) / Fmax);
   const arrows = [];
@@ -1112,7 +1108,7 @@ function pressuresSketch(d) {
     const color = colorOf(p);
     const L0 = len(p);
     const vy = fin(p.Fv) && Math.abs(p.Fv) > EPS ? (p.Fv / Math.abs(p.F)) : 0; // Neigung aus der senkrechten Komponente
-    if (fromLeft(p)) {
+    if (pressureFromLeft(p)) {
       const x2 = F.X(fin(p.x) ? p.x : 0);
       const x1 = Math.min(F.X(F.xMin), x2) - L0;
       body += arrow(x1, y - vy * L0, x2 - 1, y, color, { w: 1.6, head: 6 });
@@ -1172,6 +1168,29 @@ function pressuresSketch(d) {
     lab.put([{ x: tx, y: yb + 3, anchor }, { x: tx, y: yb + 9, anchor }], '0', { size: size - 0.5, color: P.muted });
     if (sc.dir > 0 || scales.length === 1) lab.put([{ x: sc.x, y: sc.top - 9, anchor: 'middle' }, { x: sc.x + 4 * sc.dir, y: sc.top - 9, anchor: sc.dir > 0 ? 'end' : 'start' }], 'h [m]', { size: 8.5, color: P.muted });
   });
+  return { body, icons };
+}
+
+function pressuresSketch(d) {
+  const wall = d.wall;
+  const list = (Array.isArray(wall.pressures) ? wall.pressures : []).filter((p) => p && fin(p.F) && Math.abs(p.F) > EPS && fin(p.lever));
+  if (!list.length) return '';
+  const shape = wallShape(wall, d.model);
+  const dd = fin(d.decimals) ? d.decimals : 2;
+  const m = Math.max(2, dd);
+  const W = 320;
+  const size = 9;
+  const colorOf = (p) => (p.side === 'water' ? P.water : p.side === 'passive' ? P.passive : p.type === 'cohesion' ? P.cohesion : p.type === 'surcharge' ? P.load : P.active);
+  const anyLeft = list.some(pressureFromLeft);
+  const F = wallFrame(shape, W, { left: anyLeft ? 84 : 34, right: 88, top: 22, bottom: 34 }, 160);
+  const lab = new Labels(W);
+  let body = wallBase(shape, F, { soilOp: 0.45 });
+  blockWall(lab, shape, F);
+  body += planeLine(shape, F, lab, size);
+  const drawn = pressureArrows(lab, F, wall, list, colorOf, { size, m });
+  body += drawn.body;
+  const icons = drawn.icons;
+  const yb = F.yb;
   // Kippachse
   const axis = wall.axis && fin(wall.axis.x) ? wall.axis : { x: 0 };
   const yText = Math.max(yb, F.yLow) + 24;
@@ -1486,6 +1505,462 @@ function baseSketch(d) {
     ? `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}: N = ${nf(sp.N, dd)} kN/m, e = ${nf(e, m3)} m, b/6 = ${nf(b / 6, m3)} m, σ_max = ${nf(sp.sigmaMax, dd)} kN/m², σ_min = ${nf(num(sp.sigmaMin), dd)} kN/m²${sp.gaping ? L(', klaffende Fuge', ', gaping joint') : ''}.`
     : `${L('Skizze zum Sohldruck', 'Sketch for the base pressure')}: N = ${nf(sp.N, dd)} kN/m ${L('liegt ausserhalb der Sohle', 'lies outside the base')}, e = ${nf(e, m3)} m, b = ${nf(b, Math.max(2, dd))} m.`;
   return svgRoot(W, Math.max(yB + size + 8, lab.bottom + 3), body + lab.svg, aria);
+}
+
+// ---------------------------------------------------------------- Stützmauer: Bausteine für Teilflächen und Gewichte
+
+// Rahmen für einen Ausschnitt (Meter → px), wie wallFrame, aber mit eigenen Grenzen
+function boxFrame(xMin, xMax, yMin, yMax, W, margins, maxH) {
+  const s = Math.min((W - margins.left - margins.right) / Math.max(xMax - xMin, EPS), maxH / Math.max(yMax - yMin, EPS));
+  const x0 = margins.left + (W - margins.left - margins.right - (xMax - xMin) * s) / 2;
+  const X = (x) => x0 + (x - xMin) * s;
+  const Y = (y) => margins.top + (yMax - y) * s;
+  return { s, X, Y, yb: Y(0), yLow: Y(yMin), xMin, xMax, H: Y(yMin) + margins.bottom };
+}
+
+// Punkt im Vieleck (px)?
+function insidePoly(poly, x, y) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [xi, yi] = poly[i];
+    const [xj, yj] = poly[j];
+    if ((yi > y) !== (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+// Abstand eines Punkts zum Rand eines Vielecks (px)
+function edgeDistance(poly, x, y) {
+  let best = Infinity;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const [x1, y1] = poly[j];
+    const [x2, y2] = poly[i];
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? clamp(((x - x1) * dx + (y - y1) * dy) / len2, 0, 1) : 0;
+    best = Math.min(best, Math.hypot(x - (x1 + t * dx), y - (y1 + t * dy)));
+  }
+  return best;
+}
+
+const BADGE_R = 6.3;
+// Plätze für eine Nummer: zuerst im eigenen Vieleck (neben dem Schwerpunkt-Punkt), dann ringsum ausserhalb der
+// gesperrten Vielecke (Beton), mit wachsendem Abstand
+function badgeSpots(own, at, avoid) {
+  const r = BADGE_R + 1.2;
+  const spots = [];
+  for (const [dx, dy] of [[0, -11], [0, 11], [11, 0], [-11, 0], [9, -9], [-9, -9], [9, 9], [-9, 9]]) {
+    const c = [at[0] + dx, at[1] + dy];
+    if (own && insidePoly(own, c[0], c[1]) && edgeDistance(own, c[0], c[1]) >= r) spots.push(c);
+  }
+  const dirs = [[0, -1], [0, 1], [1, 0], [-1, 0], [0.71, -0.71], [-0.71, -0.71], [0.71, 0.71], [-0.71, 0.71]];
+  for (const dist of [14, 21, 28, 36, 46]) {
+    for (const [ux, uy] of dirs) {
+      const c = [at[0] + ux * dist, at[1] + uy * dist];
+      if (avoid.every((poly) => !insidePoly(poly, c[0], c[1]) && edgeDistance(poly, c[0], c[1]) >= r)) spots.push(c);
+    }
+  }
+  return spots;
+}
+
+// Nummer im Kreis wie in der Tabelle des Schritts; steht sie nicht beim Punkt at, führt ein feiner Strich zu ihm
+function badge(lab, spots, n, at, color) {
+  const r = BADGE_R;
+  for (const c of spots) {
+    if (!fin(c[0]) || !fin(c[1])) continue;
+    const box = { x1: c[0] - r - 1, x2: c[0] + r + 1, y1: c[1] - r - 1, y2: c[1] + r + 1 };
+    if (!lab.fits(box)) continue;
+    lab.boxes.push(box);
+    lab.bottom = Math.max(lab.bottom, box.y2);
+    let out = '';
+    const dist = Math.hypot(at[0] - c[0], at[1] - c[1]);
+    if (dist > r + 5) {
+      const ux = (at[0] - c[0]) / dist;
+      const uy = (at[1] - c[1]) / dist;
+      out += ln(c[0] + ux * r, c[1] + uy * r, at[0] - ux * 2.5, at[1] - uy * 2.5, color, { w: 0.7 });
+    }
+    out += `<circle class="sol-sk-no" cx="${r1(c[0])}" cy="${r1(c[1])}" r="${r}" fill="${P.paper}" stroke="${color}" stroke-width="1"/>`;
+    out += txt(c[0], c[1] + 3.1, String(n), { size: 8.5, color, anchor: 'middle', weight: 600, halo: false });
+    return out;
+  }
+  return '';
+}
+
+// Schwerpunkt: Kreis mit zwei gefüllten Vierteln
+function centroidMark(x, y, color, r = 4.2) {
+  const q = (a) => `M${r1(x)},${r1(y)}L${r1(x + a * r)},${r1(y)}A${r1(r)},${r1(r)} 0 0 1 ${r1(x)},${r1(y + a * r)}Z`;
+  return `<circle cx="${r1(x)}" cy="${r1(y)}" r="${r1(r)}" fill="${P.paper}" stroke="${color}" stroke-width="1.1"/><path d="${q(1)}${q(-1)}" fill="${color}"/>`;
+}
+const dot = (x, y, color, r = 1.7) => `<circle cx="${r1(x)}" cy="${r1(y)}" r="${r}" fill="${color}"/>`;
+// Beton blass (der Teil, um den es im Schritt nicht geht)
+const faintConcrete = (points) => `<g opacity="0.4">${concreteFill(points)}</g>`;
+
+// Masslinie unter dem Bild von x1 nach x2 (px) mit Hilfslinie vom Punkt from und Beschriftung
+function dimRow(lab, x1, x2, y, from, text, color, size) {
+  let out = dimH(x1, x2, y, { color, ext: from });
+  lab.block(Math.min(x1, x2) - 3, y - 2, Math.max(x1, x2) + 3, y + 2);
+  if (Math.abs(x2 - x1) < 0.5) out = '';
+  dimHLabel(lab, x1, x2, y, text, { color, size });
+  return out;
+}
+
+// ---------------------------------------------------------------- 4a Fundament bzw. Wand: Teilflächen und Schwerpunkt
+
+function bodiesSketch(d) {
+  const wall = d.wall;
+  const which = d.which === 'wall' ? 'wall' : 'footing';
+  const res = wall.bodies && wall.bodies[which];
+  const parts = Array.isArray(d.parts) ? d.parts : [];
+  if (!res || !fin(res.A) || !(res.A > EPS) || !fin(res.xs) || !fin(res.ys) || !parts.length) return '';
+  if (!parts.every((p) => p && Array.isArray(p.pts) && p.pts.length >= 3 && p.pts.every((q) => fin(q[0]) && fin(q[1])) && fin(p.x) && fin(p.y) && fin(p.A))) return '';
+  const shape = wallShape(wall, d.model);
+  const g = shape.g;
+  const dd = fin(d.decimals) ? d.decimals : 2;
+  const m = Math.max(2, dd);
+  const isF = which === 'footing';
+  const idx = isF ? 'F' : 'W';
+  const W = 300;
+  const size = 9;
+  const hFM = num(g.hFM);
+  const pad = Math.max(0.06 * shape.b, 0.1);
+  // Fundament: Ausschnitt mit einem Stück Wand darüber; Wand: ganzer Schnitt (y zählt ab der Sohle)
+  const stub = Math.min(Math.max(shape.wallTopY - hFM, 0), Math.max(0.45 * hFM, 0.3));
+  const yTop = isF ? hFM + stub : shape.wallTopY;
+  const F = boxFrame(-pad, shape.b + pad, 0, yTop, W, { left: 62, right: 14, top: 18, bottom: 0 }, isF ? 120 : 175);
+  const lab = new Labels(W);
+  const Pts = (list) => list.map(([x, y]) => [F.X(x), F.Y(y)]);
+  const footPx = Pts(shape.footing);
+  const wallPx = Pts(shape.wall);
+  const own = isF ? footPx : wallPx;
+  let body = ln(F.X(-pad), F.yb, F.X(shape.b + pad), F.yb, P.layerLine, { w: 0.8, cls: 'gb-terrain', op: 0.6 });
+  if (isF) {
+    const cut = clipBelow(shape.wall, yTop);
+    if (cut.length >= 3) {
+      body += faintConcrete(Pts(cut));
+      const xs = cut.filter((p) => Math.abs(p[1] - yTop) < 1e-6).map((p) => F.X(p[0]));
+      if (xs.length >= 2) body += breakLine(Math.min(...xs) - 4, Math.max(...xs) + 4, F.Y(yTop));
+    }
+    body += concreteFill(footPx);
+  } else {
+    body += faintConcrete(footPx) + concreteFill(wallPx);
+  }
+  // Teilflächen: Grenzen gestrichelt, Schwerpunkt als Punkt
+  const partPx = parts.map((p) => Pts(p.pts));
+  body += partPx.map((poly) => pg(poly, { stroke: P.ink, w: 0.8, dash: '3 2', sop: 0.8 })).join('');
+  const dots = parts.map((p) => [F.X(p.x), F.Y(p.y)]);
+  body += dots.map(([x, y]) => dot(x, y, P.ink)).join('');
+  dots.forEach(([x, y]) => lab.block(x - 2.5, y - 2.5, x + 2.5, y + 2.5));
+  // gemeinsamer Schwerpunkt
+  const sx = F.X(res.xs);
+  const sy = F.Y(res.ys);
+  lab.block(sx - 5.5, sy - 5.5, sx + 5.5, sy + 5.5);
+  // Masse: x ab der linken Fundamentkante, y ab der Sohle (Plätze sperren, bevor die Nummern kommen)
+  const xd = F.X(-pad) - 14;
+  lab.block(xd - 2, sy - 3, xd + 2, F.yb + 3);
+  // Nummern wie in der Tabelle
+  let marks = '';
+  parts.forEach((p, i) => {
+    marks += badge(lab, badgeSpots(partPx[i], dots[i], [footPx, wallPx]), i + 1, dots[i], P.ink);
+  });
+  marks += centroidMark(sx, sy, P.result);
+  lab.put([{ x: sx + 7, y: sy - 5 }, { x: sx - 7, y: sy - 5, anchor: 'end' }, { x: sx + 7, y: sy + 12 }, { x: sx - 7, y: sy + 12, anchor: 'end' }, { x: sx, y: sy - 9, anchor: 'middle' }],
+    `S_${idx}`, { size, color: P.result, weight: 700 });
+  const yd = Math.max(F.yb + 22, lab.bottom + 13);
+  body += dimRow(lab, F.X(0), sx, yd, [[F.X(0), F.yb + 2], [sx, sy + 5]], `x_${idx} = ${nf(res.xs, m)}`, P.result, size);
+  body += dimV(xd, F.yb, sy, { color: P.result, ext: [[sx - 5, sy], [F.X(Math.min(0, ...shape.footing.map((q) => q[0]))) - 2, F.yb]] });
+  dimVLabel(lab, xd, F.yb, sy, `y_${idx} = ${nf(res.ys, m)}`, { color: P.result, size, side: 'left' });
+
+  const shapeName = (p) => (p.shape === 'rect' ? L('Rechteck', 'rectangle') : L('Dreieck', 'triangle'));
+  const list = parts.map((p, i) => {
+    const name = Array.isArray(p.name) ? L(...p.name) : '';
+    const label = name && name !== shapeName(p) ? `${name}, ${shapeName(p)}` : shapeName(p);
+    return `${i + 1} ${label}: A = ${nf(p.A, m)} m², x = ${nf(p.x, m)} m, y = ${nf(p.y, m)} m`;
+  });
+  const aria = `${isF ? L('Skizze der Teilflächen des Fundaments', 'Sketch of the parts of the footing') : L('Skizze der Teilflächen der Wand', 'Sketch of the parts of the wall stem')}`
+    + ` (${L('Nummern wie in der Tabelle, x ab der linken Fundamentkante, y ab der Sohle', 'numbers as in the table, x from the left edge of the footing, y from the base')}): ${list.join('; ')}; `
+    + `${L('gemeinsamer Schwerpunkt', 'common centroid')} S_${idx}: x_${idx} = ${nf(res.xs, m)} m, y_${idx} = ${nf(res.ys, m)} m.`;
+  return svgRoot(W, Math.max(yd + 6, lab.bottom + 3), body + marks + lab.svg, aria);
+}
+
+// ---------------------------------------------------------------- 4b Eigengewicht: Schwerpunkte und Gewicht
+
+function weightSketch(d) {
+  const wall = d.wall;
+  const bd = wall.bodies;
+  const Fb = bd.footing;
+  const Wb = bd.wall;
+  const T = bd.total;
+  if (![Fb, Wb, T].every((b) => b && fin(b.xs) && fin(b.ys)) || !fin(T.G) || !(T.G > EPS)) return '';
+  const shape = wallShape(wall, d.model);
+  const dd = fin(d.decimals) ? d.decimals : 2;
+  const m = Math.max(2, dd);
+  const W = 300;
+  const size = 9;
+  const pad = Math.max(0.08 * shape.b, 0.15);
+  const F = boxFrame(-pad, shape.b + pad, 0, shape.wallTopY, W, { left: 22, right: 22, top: 16, bottom: 0 }, 165);
+  const lab = new Labels(W);
+  const Pts = (list) => list.map(([x, y]) => [F.X(x), F.Y(y)]);
+  let body = ln(F.X(-pad), F.yb, F.X(shape.b + pad), F.yb, P.layerLine, { w: 0.8, cls: 'gb-terrain', op: 0.6 });
+  body += concreteFill(Pts(shape.footing)) + concreteFill(Pts(shape.wall));
+  const pF = [F.X(Fb.xs), F.Y(Fb.ys)];
+  const pW = [F.X(Wb.xs), F.Y(Wb.ys)];
+  const pT = [F.X(T.xs), F.Y(T.ys)];
+  // S liegt auf der Verbindung von S_F und S_W (flächengewichtet)
+  body += ln(pF[0], pF[1], pW[0], pW[1], P.muted, { w: 0.9, dash: '3 2' });
+  let marks = centroidMark(...pF, P.muted, 3.4) + centroidMark(...pW, P.muted, 3.4);
+  [pF, pW].forEach(([x, y]) => lab.block(x - 4.5, y - 4.5, x + 4.5, y + 4.5));
+  const len = 30;
+  marks += arrow(pT[0], pT[1] + 4.5, pT[0], pT[1] + 4.5 + len, P.result, { w: 1.7, head: 6 }) + centroidMark(...pT, P.result, 4.4);
+  lab.block(pT[0] - 5.5, pT[1] - 5.5, pT[0] + 5.5, pT[1] + 5 + len);
+  const xa = wall.axis && fin(wall.axis.x) ? wall.axis.x : 0;
+  const name = L('Mauer', 'wall');
+  lab.put([{ x: pT[0] + 7, y: pT[1] + len - 2 }, { x: pT[0] - 7, y: pT[1] + len - 2, anchor: 'end' }, { x: pT[0] + 7, y: pT[1] + 14 }, { x: pT[0] - 7, y: pT[1] + 14, anchor: 'end' }],
+    `G_{${name}} = ${nf(T.G, dd)}`, { size, color: P.result, weight: 700 });
+  lab.put([{ x: pT[0] + 7, y: pT[1] - 4 }, { x: pT[0] - 7, y: pT[1] - 4, anchor: 'end' }, { x: pT[0], y: pT[1] - 8, anchor: 'middle' }], 'S', { size, color: P.result, weight: 700 });
+  for (const [p, t] of [[pF, 'S_F'], [pW, 'S_W']]) {
+    lab.put([{ x: p[0] + 6, y: p[1] - 4 }, { x: p[0] - 6, y: p[1] - 4, anchor: 'end' }, { x: p[0] + 6, y: p[1] + 11 }, { x: p[0] - 6, y: p[1] + 11, anchor: 'end' }], t, { size: size - 0.5, color: P.muted, weight: 600 });
+  }
+  // unter dem Bild: x_Mauer ab der linken Kante, a_Mauer ab der Kippachse
+  const tipY = pT[1] + 4.5 + len;
+  let y = Math.max(F.yb, tipY) + 16;
+  body += dimRow(lab, F.X(0), pT[0], y, [[F.X(0), F.yb + 2], [pT[0], tipY + 2]], `x_{${name}} = ${nf(T.xs, m)}`, P.result, size);
+  const lever = fin(T.lever) ? T.lever : T.xs - xa;
+  if (Math.abs(xa) > EPS) {
+    y += 15;
+    body += dimRow(lab, F.X(xa), pT[0], y, [[F.X(xa), F.yb + 4]], `a_{${name}} = ${nf(Math.abs(lever), m)}`, lever >= 0 ? P.passive : P.active, size);
+  }
+  const yText = y + 22;
+  body += axisWithLabel(lab, F, xa, yText, L('Kippachse', 'overturning axis'), size - 0.5);
+  const gamma = fin(bd.gamma) ? bd.gamma : null;
+  const aria = `${L('Skizze zum Eigengewicht', 'Sketch of the self-weight')}: ${L('Schwerpunkt des Fundaments', 'centroid of the footing')} S_F (x = ${nf(Fb.xs, m)} m, y = ${nf(Fb.ys, m)} m), `
+    + `${L('der Wand', 'of the wall stem')} S_W (x = ${nf(Wb.xs, m)} m, y = ${nf(Wb.ys, m)} m); ${L('gemeinsamer Schwerpunkt', 'common centroid')} S ${L('auf ihrer Verbindungslinie', 'on the line between them')}: `
+    + `x_${name} = ${nf(T.xs, m)} m, y_${name} = ${nf(T.ys, m)} m; G_${name} = ${nf(T.G, dd)} kN/m${gamma !== null && fin(T.A) ? ` (γ = ${nf(gamma, 1)} kN/m³ · A = ${nf(T.A, m)} m²)` : ''}`
+    + `${Math.abs(xa) > EPS ? `; ${L('Hebel zur Kippachse', 'lever arm to the overturning axis')} a_${name} = ${nf(Math.abs(lever), m)} m` : ''}.`;
+  return svgRoot(W, Math.max(yText + 6, lab.bottom + 3), body + marks + lab.svg, aria);
+}
+
+// ---------------------------------------------------------------- 4c Erdlast über Ferse und Sporn
+
+function soilLoadSketch(d) {
+  const wall = d.wall;
+  const loads = wall.earthLoads;
+  const faces = loads && Array.isArray(loads.faces) ? loads.faces : [];
+  const tot = loads && loads.total;
+  if (!faces.length || !tot || !fin(tot.G) || !(tot.G > EPS) || !fin(tot.xs) || !fin(tot.ys)) return '';
+  if (!faces.every((f) => f && Array.isArray(f.points) && f.points.length >= 3 && f.points.every((p) => p && fin(p.x) && fin(p.y)) && fin(f.xs) && fin(f.ys) && fin(f.G))) return '';
+  const shape = wallShape(wall, d.model);
+  const dd = fin(d.decimals) ? d.decimals : 2;
+  const m = Math.max(2, dd);
+  const W = 310;
+  const size = 9;
+  const F = wallFrame(shape, W, { left: 28, right: 28, top: 18, bottom: 0 }, 160);
+  const lab = new Labels(W);
+  const Pts = (list) => list.map(([x, y]) => [F.X(x), F.Y(y)]);
+  const book = soilBook(d.model);
+  let body = `<g opacity="0.4">${wallBase(shape, F, { soilOp: 0.5 })}</g>`;
+  const facePx = faces.map((f) => Pts(f.points.map((p) => [p.x, p.y])));
+  faces.forEach((f, i) => {
+    body += soilFill(facePx[i], book(f.layerId, f), { op: 0.85 });
+    if (f.wet) body += waterTint(facePx[i]);
+  });
+  body += facePx.map((poly) => pg(poly, { stroke: P.result, w: 1.3 })).join('');
+  const footPx = Pts(shape.footing);
+  const wallPx = Pts(shape.wall);
+  body += concreteFill(footPx) + concreteFill(wallPx);
+  body += planeLine(shape, F, lab, size);
+  const dots = faces.map((f) => [F.X(f.xs), F.Y(f.ys)]);
+  dots.forEach(([x, y]) => lab.block(x - 2.5, y - 2.5, x + 2.5, y + 2.5));
+  let marks = dots.map(([x, y]) => dot(x, y, P.ink)).join('');
+  const pT = [F.X(tot.xs), F.Y(tot.ys)];
+  const len = 30;
+  lab.block(pT[0] - 5.5, pT[1] - 5.5, pT[0] + 5.5, pT[1] + 5 + len);
+  faces.forEach((f, i) => {
+    marks += badge(lab, badgeSpots(facePx[i], dots[i], [footPx, wallPx]), i + 1, dots[i], P.ink);
+  });
+  marks += arrow(pT[0], pT[1] + 4.5, pT[0], pT[1] + 4.5 + len, P.result, { w: 1.7, head: 6 }) + centroidMark(...pT, P.result, 4.4);
+  const name = L('Erde', 'soil');
+  lab.put([{ x: pT[0] + 7, y: pT[1] + len - 2 }, { x: pT[0] - 7, y: pT[1] + len - 2, anchor: 'end' }, { x: pT[0] + 7, y: pT[1] - 5 }, { x: pT[0] - 7, y: pT[1] - 5, anchor: 'end' }],
+    `G_{${name}} = ${nf(tot.G, dd)}`, { size, color: P.result, weight: 700 });
+  const xa = wall.axis && fin(wall.axis.x) ? wall.axis.x : 0;
+  const tipY = pT[1] + 4.5 + len;
+  let y = Math.max(F.yb, F.yLow, tipY) + 16;
+  body += dimRow(lab, F.X(0), pT[0], y, [[F.X(0), F.yb + 2], [pT[0], tipY + 2]], `x_{${name}} = ${nf(tot.xs, m)}`, P.result, size);
+  const lever = fin(tot.lever) ? tot.lever : tot.xs - xa;
+  if (Math.abs(xa) > EPS) {
+    y += 15;
+    body += dimRow(lab, F.X(xa), pT[0], y, [[F.X(xa), F.yb + 4]], `a_{${name}} = ${nf(Math.abs(lever), m)}`, lever >= 0 ? P.passive : P.active, size);
+  }
+  const yText = y + 22;
+  body += axisWithLabel(lab, F, xa, yText, L('Kippachse', 'overturning axis'), size - 0.5);
+  const faceText = (f, i) => {
+    const where = f.side === 'passive' ? L('Sporn', 'toe') : L('Ferse', 'heel');
+    const nr = f.piece > 0 ? `${f.nr}.${f.piece + 1}` : `${f.nr}`;
+    return `${i + 1} ${where}, ${L('Schicht', 'layer')} ${nr}${f.wet ? ` (γ′)` : ''}: G = ${nf(f.G, dd)} kN/m, x = ${nf(f.xs, m)} m`;
+  };
+  const where = shape.plane ? L(' bis zur lotrechten Ebene durch das Fersenende', ' up to the vertical plane through the heel end') : '';
+  const aria = `${L('Skizze der Erdlast', 'Sketch of the soil load')}: ${L('Erdkörper über Ferse und Sporn', 'soil bodies above heel and toe')}${where} (${L('Nummern wie in der Tabelle', 'numbers as in the table')}): `
+    + `${faces.map(faceText).join('; ')}; G_${name} = ${nf(tot.G, dd)} kN/m ${L('bei', 'at')} x_${name} = ${nf(tot.xs, m)} m`
+    + `${Math.abs(xa) > EPS ? `, ${L('Hebel zur Kippachse', 'lever arm to the overturning axis')} a_${name} = ${nf(Math.abs(lever), m)} m` : ''}.`;
+  return svgRoot(W, Math.max(yText + 6, lab.bottom + 3), body + marks + lab.svg, aria);
+}
+
+// ---------------------------------------------------------------- 4d Auflast auf der Ferse
+
+function surchargeSketch(d) {
+  const wall = d.wall;
+  const s = wall.surcharge;
+  const g = wall.geometry;
+  if (!s || !fin(s.q) || !fin(s.G) || !(s.G > EPS) || !fin(s.x)) return '';
+  const shape = wallShape(wall, d.model);
+  const dd = fin(d.decimals) ? d.decimals : 2;
+  const m = Math.max(2, dd);
+  const W = 300;
+  const size = 9;
+  const F = wallFrame(shape, W, { left: 24, right: 24, top: 60, bottom: 0 }, 140);
+  const lab = new Labels(W);
+  let body = wallBase(shape, F, { soilOp: 0.5 });
+  blockWall(lab, shape, F);
+  const x1 = num(g.bL) + num(g.bW);
+  const x2 = shape.b;
+  const ty = (x) => shape.terrain.y0 + shape.terrain.slope * (x - shape.terrain.x0);
+  // Flächenlast q auf dem Gelände über der Ferse
+  const len = 13;
+  const n = Math.max(3, Math.round((F.X(x2) - F.X(x1)) / 15) + 1);
+  const tops = [];
+  for (let i = 0; i < n; i++) {
+    const x = x1 + ((x2 - x1) * i) / (n - 1);
+    const yg = F.Y(ty(x));
+    body += arrow(F.X(x), yg - len, F.X(x), yg - 0.5, P.load, { w: 1, head: 4 });
+    tops.push([F.X(x), yg - len]);
+  }
+  body += pl(tops, P.load, { w: 1 });
+  const top = Math.min(...tops.map((t) => t[1]));
+  lab.block(F.X(x1) - 2, top - 2, F.X(x2) + 2, Math.max(...tops.map((t) => t[1])) + len);
+  // Resultierende G_q über der Mitte der Breite b_R
+  const xq = F.X(s.x);
+  const yq = F.Y(ty(s.x)) - len - 3;
+  body += arrow(xq, yq - 28, xq, yq, P.load, { w: 2, head: 7 });
+  lab.block(xq - 3, yq - 28, xq + 3, yq);
+  lab.put([{ x: xq + 6, y: yq - 18 }, { x: xq - 6, y: yq - 18, anchor: 'end' }, { x: xq, y: yq - 32, anchor: 'middle' }], `G_q = ${nf(s.G, dd)}`, { size, color: P.load, weight: 700 });
+  lab.put([{ x: F.X(x2) + 4, y: top + 4 }, { x: F.X(x1) - 4, y: top + 4, anchor: 'end' }, { x: F.X(x2), y: top - 6, anchor: 'end' }, { x: F.X(x1), y: top - 6 }],
+    `q = ${ang(s.q)}`, { size: size - 0.5, color: P.load, weight: 600 });
+  // unter dem Bild: b_R, x_q ab der linken Kante, a_q ab der Kippachse
+  const xa = wall.axis && fin(wall.axis.x) ? wall.axis.x : 0;
+  let y = Math.max(F.yb, F.yLow) + 16;
+  body += dimRow(lab, F.X(x1), F.X(x2), y, [[F.X(x1), F.yb + 2], [F.X(x2), F.yb + 2]], `b_R = ${nf(x2 - x1, m)}`, P.load, size);
+  y += 15;
+  body += dimRow(lab, F.X(0), xq, y, [[F.X(0), F.yb + 2], [xq, F.yb + 2]], `x_q = ${nf(s.x, m)}`, P.load, size);
+  const lever = fin(s.lever) ? s.lever : s.x - xa;
+  if (Math.abs(xa) > EPS) {
+    y += 15;
+    body += dimRow(lab, F.X(xa), xq, y, [[F.X(xa), F.yb + 4]], `a_q = ${nf(Math.abs(lever), m)}`, s.resisting ? P.passive : P.muted, size);
+  }
+  const yText = y + 22;
+  body += axisWithLabel(lab, F, xa, yText, L('Kippachse', 'overturning axis'), size - 0.5);
+  const use = s.resisting
+    ? L('ständig, zählt beim Kippen und Gleiten als haltendes Gewicht', 'permanent, counts as a holding weight for overturning and sliding')
+    : L('veränderlich, zählt beim Kippen und Gleiten nicht als haltendes Gewicht', 'variable, does not count as a holding weight for overturning and sliding');
+  const aria = `${L('Skizze der Auflast', 'Sketch of the surcharge')}: q = ${ang(s.q)} kN/m² ${L('auf der Breite', 'on the width')} b_R = ${nf(x2 - x1, m)} m ${L('über der Ferse', 'above the heel')}; `
+    + `G_q = ${nf(s.G, dd)} kN/m ${L('in der Mitte', 'in the middle')}, x_q = ${nf(s.x, m)} m${Math.abs(xa) > EPS ? `, a_q = ${nf(Math.abs(lever), m)} m` : ''}; ${use}.`;
+  return svgRoot(W, Math.max(yText + 6, lab.bottom + 3), body + lab.svg, aria);
+}
+
+// ---------------------------------------------------------------- 5b Momente um die Kippachse: jeder Teil der Tabelle
+
+function momentsSketch(d) {
+  const wall = d.wall;
+  const rows = (Array.isArray(wall.moments.rows) ? wall.moments.rows : []).filter((r) => r && fin(r.F) && fin(r.lever) && Math.abs(r.F) > EPS);
+  if (!rows.length) return '';
+  const shape = wallShape(wall, d.model);
+  const dd = fin(d.decimals) ? d.decimals : 2;
+  const m = Math.max(2, dd);
+  const W = 330;
+  const size = 9;
+  // Farbe wie die Tabelle: ↓ haltend grün, ↑ kippend rot, Kohäsion violett, nicht angesetzt grau
+  const tone = (r) => (r.use === 'stab' || r.use === 'passive' ? P.passive : r.use === 'drive' ? P.active : r.use === 'cohesion' ? P.cohesion : P.muted);
+  const pressureRows = rows.filter((r) => r.kind === 'pressure' && wall.pressures && wall.pressures[r.pressure]);
+  const list = pressureRows.map((r) => wall.pressures[r.pressure]).filter((p) => p && fin(p.F) && Math.abs(p.F) > EPS && fin(p.lever));
+  const rowOf = new Map(pressureRows.map((r) => [wall.pressures[r.pressure], r]));
+  const anyLeft = list.some(pressureFromLeft);
+  // Pfeil der Auflast steht über dem Gelände: oben mehr Platz
+  const withQ = rows.some((r) => r.kind === 'surcharge');
+  const F = wallFrame(shape, W, { left: anyLeft ? 84 : 34, right: 88, top: withQ ? 38 : 22, bottom: 0 }, 160);
+  const lab = new Labels(W);
+  let body = wallBase(shape, F, { soilOp: 0.45 });
+  blockWall(lab, shape, F, 1);
+  body += planeLine(shape, F, lab, size);
+  const arrows = list.length ? pressureArrows(lab, F, wall, list, (p) => tone(rowOf.get(p) || {}), { size, m }) : { body: '', icons: '' };
+  body += arrows.body;
+  // Gewichte: Pfeil nach unten im Schwerpunkt, Hebel waagrecht ab der Kippachse
+  const xa = wall.axis && fin(wall.axis.x) ? wall.axis.x : 0;
+  const yb = F.yb;
+  const rowY = (i) => Math.max(yb, F.yLow) + 16 + i * 15;
+  const weights = [];
+  for (const r of rows) {
+    if (r.kind === 'concrete') {
+      const t = wall.bodies && wall.bodies.total;
+      if (t && fin(t.xs) && fin(t.ys)) weights.push({ r, x: t.xs, y: t.ys, name: `G_{${L('Mauer', 'wall')}}`, lever: `a_{${L('Mauer', 'wall')}}` });
+    } else if (r.kind === 'soil') {
+      const t = wall.earthLoads && wall.earthLoads.total;
+      if (t && fin(t.xs) && fin(t.ys)) weights.push({ r, x: t.xs, y: t.ys, name: `G_{${L('Erde', 'soil')}}`, lever: `a_{${L('Erde', 'soil')}}` });
+    } else if (r.kind === 'surcharge') {
+      const s = wall.surcharge;
+      if (s && fin(s.x)) weights.push({ r, x: s.x, y: null, name: 'G_q', lever: 'a_q' });
+    }
+  }
+  let marks = '';
+  const later = [];
+  weights.forEach((w, i) => {
+    const color = tone(w.r);
+    const x = F.X(w.x);
+    const dash = w.r.use === 'none' ? '3 2' : '';
+    let tip;
+    if (w.y === null) {
+      // Auflast: Pfeile auf dem Gelände über der Ferse
+      const yT = F.Y(shape.terrain.y0 + shape.terrain.slope * (w.x - shape.terrain.x0));
+      marks += arrow(x, yT - 26, x, yT - 1, color, { w: 1.6, head: 6, dash });
+      lab.block(x - 3, yT - 26, x + 3, yT);
+      tip = yT;
+      later.push({ cands: [{ x: x + 5, y: yT - 16 }, { x: x - 5, y: yT - 16, anchor: 'end' }, { x: x + 5, y: yT - 26 }, { x: x - 5, y: yT - 26, anchor: 'end' }], text: w.name, color });
+    } else {
+      const y = F.Y(w.y);
+      marks += centroidMark(x, y, color, 3.6) + arrow(x, y + 4, x, y + 30, color, { w: 1.6, head: 6, dash });
+      lab.block(x - 4.5, y - 4.5, x + 4.5, y + 30);
+      tip = y + 30;
+      later.push({ cands: [{ x: x + 6, y: y + 24 }, { x: x - 6, y: y + 24, anchor: 'end' }, { x: x + 6, y: y - 4 }, { x: x - 6, y: y - 4, anchor: 'end' }, { x: x + 6, y: y + 12 }, { x: x - 6, y: y + 12, anchor: 'end' }], text: w.name, color });
+    }
+    const yd = rowY(i);
+    body += dimH(F.X(xa), x, yd, { color, ext: [[x, tip + 2], [F.X(xa), yb + 4]] });
+    lab.block(Math.min(F.X(xa), x) - 3, yd - 2, Math.max(F.X(xa), x) + 3, yd + 2);
+    later.push({ dim: [F.X(xa), x, yd], text: `${w.lever} = ${nf(Math.abs(w.r.lever), m)}`, color });
+  });
+  later.filter((l) => l.cands).forEach((l) => lab.put(l.cands, l.text, { size, color: l.color, weight: 600 }));
+  later.filter((l) => l.dim).forEach((l) => dimHLabel(lab, l.dim[0], l.dim[1], l.dim[2], l.text, { color: l.color, size: size - 0.5 }));
+  const yText = rowY(Math.max(weights.length, 1)) + 6;
+  body += axisWithLabel(lab, F, xa, yText, L('Kippachse', 'overturning axis'), size - 0.5);
+  // Legende der Farben wie in der Tabelle
+  const yLeg = yText + 14;
+  const legend = [[P.passive, L('↓ haltend', '↓ holding')], [P.active, L('↑ kippend', '↑ overturning')]];
+  if (rows.some((r) => r.use === 'none')) legend.push([P.muted, L('nicht angesetzt', 'not counted')]);
+  let lx = 4;
+  legend.forEach(([color, text]) => {
+    const placed = lab.put([{ x: lx, y: yLeg }], text, { size: size - 0.5, color, weight: 600 });
+    if (placed) lx += placed.w + 12;
+  });
+
+  const effect = (r) => (r.use === 'stab' || r.use === 'passive' ? L('haltend', 'holding') : r.use === 'drive' ? L('kippend', 'overturning')
+    : r.use === 'cohesion' ? L('Kohäsion', 'cohesion') : L('nicht angesetzt', 'not counted'));
+  const nameOf = (r) => {
+    if (r.kind === 'concrete') return `G_${L('Mauer', 'wall')}`;
+    if (r.kind === 'soil') return `G_${L('Erde', 'soil')}`;
+    if (r.kind === 'surcharge') return 'G_q';
+    const p = wall.pressures && wall.pressures[r.pressure];
+    return p ? pressureName(p).replace(/[{}]/g, '') : 'E';
+  };
+  const parts = rows.map((r) => `${nameOf(r)} = ${nf(Math.abs(r.F), dd)} kN/m, ${L('Hebel', 'lever arm')} ${nf(Math.abs(r.lever), m)} m, ${effect(r)}`);
+  const aria = `${L('Skizze der Momente um die Kippachse', 'Sketch of the moments about the overturning axis')} (x = ${nf(xa, m)} m): `
+    + `${L('jeder Teil der Tabelle als Pfeil, Gewichte mit waagrechtem Hebel, Drücke auf Höhe ihres Hebels über der Sohle', 'each part of the table as an arrow, weights with a horizontal lever arm, pressures at the height of their lever arm above the base')}; ${parts.join('; ')}.`;
+  return svgRoot(W, Math.max(yLeg + 5, lab.bottom + 3), body + marks + arrows.icons + lab.svg, aria);
 }
 
 // ---------------------------------------------------------------- Spundwand
@@ -1859,6 +2334,11 @@ const DRAW = {
   layer: (data) => { const d = layerData(data); return d ? layerSketch(d) : ''; },
   total: (data) => { const d = totalData(data); return d ? totalSketch(d) : ''; },
   dimensions: (data) => (wallData(data) ? dimensionsSketch(data) : ''),
+  bodies: (data) => (wallData(data) && data.wall.bodies ? bodiesSketch(data) : ''),
+  weight: (data) => (wallData(data) && data.wall.bodies ? weightSketch(data) : ''),
+  soilLoad: (data) => (wallData(data) && data.wall.earthLoads ? soilLoadSketch(data) : ''),
+  surcharge: (data) => (wallData(data) && data.wall.surcharge ? surchargeSketch(data) : ''),
+  moments: (data) => (wallData(data) && data.wall.moments ? momentsSketch(data) : ''),
   pressures: (data) => (wallData(data) ? pressuresSketch(data) : ''),
   tipping: (data) => (wallData(data) && data.wall.bodies && data.wall.axis ? tippingSketch(data) : ''),
   sliding: (data) => (wallData(data) && data.wall.sliding ? slidingSketch(data) : ''),
@@ -1905,11 +2385,11 @@ export function sketchOptions(value) {
   return { style: 'simple' };
 }
 
-const openSketches = new Set(); // Schlüssel der aufgeklappten Skizzen (nicht im Modell)
-export const isSketchOpen = (key) => openSketches.has(key);
+const closedSketches = new Set(); // Schlüssel der zugeklappten Skizzen (nicht im Modell); alle anderen sind offen
+export const isSketchOpen = (key) => !closedSketches.has(String(key));
 export function setSketchOpen(key, open) {
-  if (open) openSketches.add(String(key));
-  else openSketches.delete(String(key));
+  if (open) closedSketches.delete(String(key));
+  else closedSketches.add(String(key));
 }
 
 const BTN_ICON = '<svg class="sol-sk-ico" viewBox="0 0 16 12" width="16" height="12" aria-hidden="true" focusable="false"><rect x="1" y="1.5" width="3" height="9" rx="0.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M4 2.5 L14.5 2.5 M4 10.5 L14.5 10.5 M7 5 L12 8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
@@ -1921,6 +2401,7 @@ function sketchKey(kind, data) {
   const part = data && data.part;
   if ((kind === 'coef' || kind === 'layer') && part) return `${kind}:${data.kind}:${part.nr}${kind === 'layer' ? `.${num(part.piece)}` : ''}`;
   if (kind === 'total') return `total:${data && data.kind}`;
+  if (kind === 'bodies') return `bodies:${data && data.which === 'wall' ? 'wall' : 'footing'}`;
   if (kind === 'embedment') return `embedment:${data && data.which === 'governing' ? 'governing' : 'length'}`;
   return kind;
 }
@@ -1936,7 +2417,7 @@ export function withSketch(stepHtml, sketch, kind, data) {
   const svg = drawSketch(kind, data, { style: options.style, uid: `${nr}${kind}` });
   if (!svg) return stepHtml;
   const key = sketchKey(kind, data);
-  const open = openSketches.has(key);
+  const open = isSketchOpen(key);
   const head = stepHtml.slice(0, close);
   const title = plainText(head.replace(/<span class="sol-num">[^<]*<\/span>/, '').replace(/<span class="sol-hint">[\s\S]*$/, ''));
   const name = L('Skizze', 'Sketch');
@@ -1988,6 +2469,6 @@ export function bindSketches(root) {
   }
   root.querySelectorAll('.sol-sk-btn').forEach((button) => {
     const figure = figureOf(button);
-    if (figure) showSketch(button, figure, openSketches.has(figure.dataset.skKey || figure.id));
+    if (figure) showSketch(button, figure, isSketchOpen(figure.dataset.skKey || figure.id));
   });
 }

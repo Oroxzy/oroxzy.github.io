@@ -2,8 +2,9 @@
 // Geprüft: Einstellung (sketchOptions), jedes Beispiel und jeder Randfall in beiden Sprachen und allen drei Stilen:
 // die erwarteten Skizzen sind da, jede als <svg role="img"> mit Beschreibung samt Zahlen, ohne NaN/undefined, mit
 // eindeutigen IDs (auch der Muster), Beschriftungen ohne Überdeckung und im Bild; je Skizze ein Knopf mit
-// aria-expanded/aria-controls; zugeklappt [hidden] (so auch im Druck); aufgeklappt bleibt aufgeklappt, wenn der
-// Lösungsweg neu entsteht (andere Eingabe, Stufe, Sprache, Stil); unbrauchbare Daten geben kein Bild und keinen Absturz.
+// aria-expanded/aria-controls; anfangs aufgeklappt, zugeklappt [hidden] (so auch im Druck); zugeklappt bleibt zugeklappt,
+// wenn der Lösungsweg neu entsteht (andere Eingabe, Stufe, Sprache, Stil); unbrauchbare Daten geben kein Bild und keinen
+// Absturz. Stützmauer: Nummern der Teilflächen und Erdkörper wie in der Tabelle, jeder Teil der Momententabelle im Bild.
 // Beiwerte α, β, δ der Spundwand sind frei erfundene Zahlen (keine Tabellenwerte aus einer Unterlage).
 import { setLanguage, lang } from './i18n.js';
 import { EXAMPLES } from './examples.js';
@@ -16,7 +17,7 @@ import { SKETCH_KINDS, sketchOptions, withSketch, drawSketch, setSketchOpen, isS
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const BAD = /NaN|undefined|\[object|Infinity/;
-const STYLES = ['simple', 'hatch', 'accent'];
+const STYLES = ['simple', 'hatch', 'book', 'sepia', 'accent'];
 // Deutsche Wörter in den Beschriftungen und Beschreibungen einer englischen Skizze
 const GERMAN = /\b(Skizze|Mauer|Erde|Kippachse|Kern|Sohle|oben|unten|netto|Schicht|Anker|Wand|Gelände|Spannung|gleitet|Erdwiderstand|Erddruck|Ferse|Sporn|Einbindetiefe|Hebel|Länge|massgebend|eingegeben)\b|[äöüÄÖÜß]/;
 
@@ -76,7 +77,8 @@ const exampleModel = (id) => prepare((EXAMPLES.find((e) => e.id === id) || EXAMP
 const layer = (id, side, h, phi, c = 0, gamma = 20) => ({ id, side, h, gamma, phi, c, ME: 30 });
 
 const EARTH = ['coef', 'layer', 'total'];
-const WALL = [...EARTH, 'dimensions', 'pressures', 'tipping', 'sliding', 'base'];
+const WALL_ONLY = ['dimensions', 'bodies', 'weight', 'soilLoad', 'pressures', 'moments', 'tipping', 'sliding', 'base'];
+const WALL = [...EARTH, ...WALL_ONLY];
 // Randfälle: Ausgangsbeispiel, Änderung, erwartete Skizzen
 export const EDGE_CASES = [
   { id: 'viele-schichten', from: 'start', expect: EARTH, patch: (m) => {
@@ -108,7 +110,7 @@ export const EDGE_CASES = [
   } },
   { id: 'mauer-ohne-sporn', from: 'stuetzmauer', expect: WALL, patch: (m) => { m.wall.bL = 0; m.wall.hFL = m.wall.hFM; } },
   { id: 'mauer-ohne-ferse', from: 'stuetzmauer', expect: WALL, patch: (m) => { m.wall.bR = 0; m.wall.hFR = m.wall.hFM; } },
-  { id: 'mauer-ohne-erdwiderstand', from: 'stuetzmauer', expect: [...EARTH, 'dimensions', 'pressures', 'tipping', 'sliding', 'base'], patch: (m) => {
+  { id: 'mauer-ohne-erdwiderstand', from: 'stuetzmauer', expect: [...EARTH, ...WALL_ONLY], patch: (m) => {
     m.layers = m.layers.filter((l) => l.side === 'active');
   } },
   { id: 'mauer-gws-keil', from: 'stuetzmauer', expect: WALL, patch: (m) => {
@@ -186,7 +188,8 @@ export function testGroups() {
   const before = lang();
   const groups = [];
   const opened = [];
-  const open = (key) => { setSketchOpen(key, true); opened.push(key); };
+  const closed = [];
+  const shut = (key) => { setSketchOpen(key, false); closed.push(key); };
   try {
     setLanguage('de', { store: false });
     // Einstellung
@@ -198,7 +201,7 @@ export function testGroups() {
         check(sketchOptions({ style: 'gibtsnicht' }).style === 'simple', 'unbekannter Stil: einfach'),
         check(sketchOptions(false) === null && sketchOptions(null) === null, 'false: keine Skizzen'),
         check(!/sol-sk/.test(solve(exampleModel('stuetzmauer'), { sketch: false }).html), 'mit false: kein Knopf und kein Bild'),
-        check(SKETCH_KINDS.length === 12, 'zwölf Arten von Skizzen'),
+        check(SKETCH_KINDS.length === 17, 'siebzehn Arten von Skizzen'),
         // die Prüfung der Beschriftungen selbst: findet Überdeckung und Überstand
         check(/überdeckt/.test(labelTrouble('<svg viewBox="0 0 200 100"><text x="10" y="20" font-size="10">E_ah = 12.5</text><text x="30" y="24" font-size="10">z = 3.1</text></svg>')), 'Prüfung findet überdeckte Beschriftungen'),
         check(/ragt/.test(labelTrouble('<svg viewBox="0 0 200 100"><text x="190" y="20" font-size="10">E_ah = 12.5</text></svg>')), 'Prüfung findet Beschriftungen ausserhalb'),
@@ -248,6 +251,13 @@ export function testGroups() {
         ['base', 'wall', wallRes.wall, ['soilPressure', 'e']],
         ['sliding', 'wall', wallRes.wall, ['sliding', 'N']],
         ['dimensions', 'wall', wallRes.wall, ['geometry', 'D']],
+        ['weight', 'wall', wallRes.wall, ['bodies', 'total', 'xs']],
+        ['weight', 'wall', wallRes.wall, ['bodies', 'footing', 'ys']],
+        ['soilLoad', 'wall', wallRes.wall, ['earthLoads', 'total', 'G']],
+        ['soilLoad', 'wall', wallRes.wall, ['earthLoads', 'faces', 0, 'xs']],
+        ['surcharge', 'wall', wallRes.wall, ['surcharge', 'x']],
+        ['moments', 'wall', wallRes.wall, ['moments', 'rows', 0, 'lever']],
+        ['moments', 'wall', wallRes.wall, ['pressures', 0, 'F']],
         ['anchor', 'sheet', sheetRes.sheetPile, ['A']],
         ['embedment', 'sheet', sheetRes.sheetPile, ['Treq']],
         ['heave', 'sheet', sheetRes.sheetPile, ['hydraulic', 'treq']],
@@ -277,7 +287,7 @@ export function testGroups() {
           const { html } = solve(model, { style });
           const figs = solutionChecks(checks, tag, html, { language, style });
           checks.push(check(figs.length > 0, `${tag}: mindestens eine Skizze (${figs.length})`));
-          checks.push(check(figs.every((f) => f.hidden), `${tag}: anfangs alle zugeklappt`));
+          checks.push(check(figs.every((f) => !f.hidden), `${tag}: anfangs alle aufgeklappt`));
         }
       }
       groups.push({ title: `Lösungsskizze: alle Beispiele (${language.toUpperCase()})`, checks });
@@ -363,39 +373,78 @@ export function testGroups() {
       groups.push({ title: 'Lösungsskizze: Zahlen aus den Ergebnissen', checks });
     }
 
-    // Aufgeklappt bleibt aufgeklappt
+    // Anfangs aufgeklappt; zugeklappt bleibt zugeklappt
     {
       const checks = [];
       const model = exampleModel('stuetzmauer');
       const first = figures(solve(model).html);
-      const keys = ['tipping', 'layer:active:1.0', 'total:passive'].map((k) => first.find((f) => f.key === k)).filter(Boolean).map((f) => f.key);
-      checks.push(check(keys.length === 3, `Schlüssel gefunden (${keys.join(', ')})`));
-      keys.forEach(open);
-      const shown = (html) => figures(html).filter((f) => !f.hidden).map((f) => f.key).sort().join(',');
+      checks.push(check(first.length > 0 && first.every((f) => !f.hidden), 'anfangs alle aufgeklappt'));
+      const keys = ['tipping', 'layer:active:1.0', 'total:passive', 'bodies:footing', 'moments'].map((k) => first.find((f) => f.key === k)).filter(Boolean).map((f) => f.key);
+      checks.push(check(keys.length === 5, `Schlüssel gefunden (${keys.join(', ')})`));
+      keys.forEach(shut);
+      const hiddenKeys = (html) => figures(html).filter((f) => f.hidden).map((f) => f.key).sort().join(',');
       const want = [...keys].sort().join(',');
-      checks.push(check(keys.every(isSketchOpen), 'Zustand gemerkt'));
-      checks.push(check(shown(solve(model).html) === want, 'nach dem Neuaufbau offen, die anderen zu'));
+      checks.push(check(keys.every((k) => !isSketchOpen(k)), 'Zustand gemerkt'));
+      checks.push(check(hiddenKeys(solve(model).html) === want, 'nach dem Neuaufbau zu, die anderen offen'));
       const changed = clone(model);
       changed.q = 25;
       changed.wall.bR = 300;
-      checks.push(check(shown(solve(changed).html) === want, 'nach einer Änderung der Eingabe offen'));
-      checks.push(check(shown(solve(model, { mode: 'overview', decimals: 3 }).html) === want, 'in der Übersicht und mit anderen Stellen offen'));
-      checks.push(check(shown(solve(model, { style: 'accent' }).html) === want, 'nach dem Wechsel des Stils offen'));
+      checks.push(check(hiddenKeys(solve(changed).html) === want, 'nach einer Änderung der Eingabe zu'));
+      checks.push(check(hiddenKeys(solve(model, { mode: 'overview', decimals: 3 }).html) === want, 'in der Übersicht und mit anderen Stellen zu'));
+      checks.push(check(hiddenKeys(solve(model, { style: 'accent' }).html) === want, 'nach dem Wechsel des Stils zu'));
       setLanguage('en', { store: false });
-      checks.push(check(shown(solve(model).html) === want, 'auf Englisch offen'));
+      checks.push(check(hiddenKeys(solve(model).html) === want, 'auf Englisch zu'));
       setLanguage('de', { store: false });
       const html = solve(model).html;
       const btns = buttons(html);
-      checks.push(check(figures(html).every((f) => btns.find((b) => b.id === f.id).open === keys.includes(f.key)), 'aria-expanded="true" genau an den offenen'));
+      checks.push(check(figures(html).every((f) => btns.find((b) => b.id === f.id).open === !keys.includes(f.key)), 'aria-expanded="false" genau an den zugeklappten'));
       // Druck: zugeklappte tragen hidden (css/solution-sketch.css blendet den Knopf aus)
-      checks.push(check(figures(html).filter((f) => f.hidden).length === figures(html).length - keys.length, 'gedruckt nur die offenen (die anderen hidden)'));
+      checks.push(check(figures(html).filter((f) => !f.hidden).length === figures(html).length - keys.length, 'gedruckt nur die offenen (die anderen hidden)'));
       checks.push(check(JSON.stringify(model).indexOf('sketch') < 0 && JSON.stringify(model) === JSON.stringify(exampleModel('stuetzmauer')), 'Zustand nicht im Modell'));
-      setSketchOpen(keys[0], false);
-      checks.push(check(!shown(solve(model).html).split(',').includes(keys[0]), 'zugeklappt bleibt zu'));
-      groups.push({ title: 'Lösungsskizze: offen nach dem Neuaufbau', checks });
+      setSketchOpen(keys[0], true);
+      checks.push(check(!hiddenKeys(solve(model).html).split(',').includes(keys[0]), 'wieder aufgeklappt bleibt offen'));
+      groups.push({ title: 'Lösungsskizze: anfangs offen, zugeklappt bleibt zu', checks });
+    }
+
+    // Stützmauer: Nummern wie in der Tabelle, jeder Teil der Momententabelle im Bild
+    {
+      const checks = [];
+      const model = exampleModel('stuetzmauer');
+      const res = solve(model);
+      const steps = res.html.split('<section class="sol-step').slice(1);
+      const stepOf = (key) => steps.find((t) => t.includes(`data-sk-key="${key}"`)) || '';
+      const badges = (svg) => (svg.match(/class="sol-sk-no"/g) || []).length;
+      const rowsNo = (t) => (t.match(/class="sol-part-no"/g) || []).length;
+      for (const key of ['bodies:footing', 'bodies:wall']) {
+        const t = stepOf(key);
+        const fig = figures(t)[0];
+        const which = key.split(':')[1];
+        const body = res.wall.bodies[which];
+        const n = rowsNo(t);
+        checks.push(check(fig && (n === 0 || badges(fig.svg) === n), `${key}: ${badges(fig ? fig.svg : '')} Nummern im Bild, ${n} in der Tabelle`));
+        checks.push(check(fig && ariaOf(fig.svg).includes(body.xs.toFixed(2)) && ariaOf(fig.svg).includes(body.ys.toFixed(2)), `${key}: Schwerpunkt ${body.xs.toFixed(2)} / ${body.ys.toFixed(2)} in der Beschreibung`));
+      }
+      const footing = stepOf('bodies:footing');
+      checks.push(check(rowsNo(footing) >= 3, `Fundament: Tabelle mit Nummern (${rowsNo(footing)} Teilflächen)`));
+      const soil = stepOf('soilLoad');
+      const soilFig = figures(soil)[0];
+      checks.push(check(soilFig && rowsNo(soil) === res.wall.earthLoads.faces.length && badges(soilFig.svg) === rowsNo(soil), `Erdlast: ${rowsNo(soil)} Erdkörper in Tabelle und Bild`));
+      const mom = figures(stepOf('moments'))[0];
+      const levers = res.wall.moments.rows.filter((r) => Math.abs(r.F) > 1e-9).map((r) => Math.abs(r.lever).toFixed(2));
+      checks.push(check(mom && levers.every((t) => ariaOf(mom.svg).includes(t)), `Momente: Hebel ${levers.join(', ')} in der Beschreibung`));
+      const names = ['G_{Mauer}', 'G_{Erde}', 'G_q', 'E_{ah1}', 'E_{ph1}'];
+      checks.push(check(mom && ['Mauer', 'Erde', 'ah1', 'ph1'].every((t) => svgText(mom.svg).includes(t)), `Momente: Namen der Teile im Bild (${names.join(', ')})`));
+      const sur = figures(stepOf('surcharge'))[0];
+      checks.push(check(sur && ariaOf(sur.svg).includes(res.wall.surcharge.G.toFixed(2)) && /veränderlich|ständig/.test(ariaOf(sur.svg)), 'Auflast: G_q und Kategorie in der Beschreibung'));
+      const wt = figures(stepOf('weight'))[0];
+      checks.push(check(wt && ariaOf(wt.svg).includes(res.wall.bodies.total.G.toFixed(2)) && ariaOf(wt.svg).includes(res.wall.bodies.total.xs.toFixed(2)), 'Eigengewicht: G und x in der Beschreibung'));
+      const noQ = clone(model);
+      noQ.q = 0;
+      checks.push(check(!figures(solve(noQ).html).some((f) => f.kind === 'surcharge'), 'ohne Auflast keine Skizze der Auflast'));
+      groups.push({ title: 'Lösungsskizze: Stützmauer, Teile wie in den Tabellen', checks });
     }
   } finally {
-    opened.forEach((key) => setSketchOpen(key, false));
+    closed.forEach((key) => setSketchOpen(key, true));
     setLanguage(before, { store: false });
   }
   return groups;

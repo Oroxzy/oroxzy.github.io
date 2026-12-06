@@ -13,6 +13,7 @@ const MODULES = [
   './tests-solution.js', // Lösungsweg Erddruck/Ruhedruck (Gliederung, Rundung, DE/EN)
   './tests-solution-sw.js', // Lösungsweg Spundwand und Stützmauer
   './tests-sketch.js', // Skizzen im Lösungsweg (Knopf „Skizze“, Randfälle, Stile, offen nach Neuaufbau)
+  './tests-wall-editor.js', // Editor der Stützmauer: Schalter, Raster, Rasten, Grenzen, Griffe, Kippachse, Verlauf
   './tests-ui.js', // Oberflächenlogik ohne DOM (Link, Datei, Eigene Lösung …)
 ];
 

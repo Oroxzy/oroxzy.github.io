@@ -10,7 +10,7 @@
 //   renderSolution(model, ep, extra, { mode, decimals, lang })  mode = 'overview' | 'exam' | 'explain'
 import {
   MODES, STEELS, LIMITS, clone, nextId, activeLayers, passiveLayers, layerNumber, wallSuggestion, emptyModel,
-  sanitizeModel, inputIssues, modelKey, blocksStructure, SKETCH_STYLES,
+  sanitizeModel, inputIssues, modelKey, blocksStructure, SKETCH_STYLES, WALL_CM_FIELDS,
 } from './model.js';
 import { EXAMPLES } from './examples.js';
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
@@ -26,6 +26,10 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
+import {
+  createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
+  wallDimSymbolHtml, wallAxisName, wallVisibleKeys,
+} from './wall-editor.js';
 
 export const STORAGE_KEY = 'grundbauer-web-model-v1';
 export const RECENT_KEY = 'grundbauer-web-recent';
@@ -121,8 +125,8 @@ export const UI_TEXTS = {
   wallInput: ['Stützmauer', 'Retaining wall'],
   wallSuggest: ['Vorschlagswerte', 'Suggested values'],
   wallSuggestTip: ['Übliche Abmessungen aus der Wandhöhe H vorschlagen (auf 5 cm gerundet)', 'Suggest usual dimensions from the wall height H (rounded to 5 cm)'],
-  wallHelp: ['Masse in cm. Sporn links (Luftseite), Ferse rechts (Erdseite).', 'Dimensions in cm. Toe on the left (open side), heel on the right (retained side).'],
-  wallSketchAria: ['Skizze der Masse der Stützmauer', 'Sketch of the retaining wall dimensions'],
+  wallHelp: ['Masse in cm. Sporn links (Luftseite), Ferse rechts (Erdseite). In der Zeichnung an den Griffen ziehen oder eine Masszahl anklicken.', 'Dimensions in cm. Toe on the left (open side), heel on the right (retained side). In the drawing, drag the handles or click a dimension.'],
+  wallChecks: ['Nachweise', 'Checks'],
   wallFactors: ['Teilsicherheitsbeiwerte', 'Partial safety factors'],
   display: ['Darstellung', 'Display'],
   decimals: ['Dezimalstellen', 'Decimal places'],
@@ -139,12 +143,16 @@ export const UI_TEXTS = {
   exportSvg: ['SVG – Vektor, beliebig gross', 'SVG – vector, any size'],
   // Menü „Stil“ der Skizze (model.view.style) und Zoom der Skizze (nur am Bildschirm, nicht im Modell)
   style: ['Stil', 'Style'],
-  styleTip: ['Zeichenstil der Skizze: einfach, schraffiert wie im Lehrbuch oder in Tusche (gilt auch für Druck und Bild)', 'Drawing style of the sketch: simple, hatched as in a textbook or in ink (also used for printing and images)'],
+  styleTip: ['Zeichenstil der Skizze: einfach, schraffiert, Lehrbuch, Sepia oder Tusche (gilt auch für Druck und Bild)', 'Drawing style of the sketch: simple, hatched, textbook, sepia or ink (also used for printing and images)'],
   styleGroup: ['Stil der Skizze', 'Sketch style'],
   styleSimple: ['Einfach', 'Simple'],
   styleSimpleHint: ['Farbflächen', 'colour fills'],
   styleHatch: ['Schraffur', 'Hatched'],
   styleHatchHint: ['farbig, Bodensignaturen wie im Lehrbuch', 'in colour, soil symbols as in a textbook'],
+  styleBook: ['Lehrbuch', 'Textbook'],
+  styleBookHint: ['schwarzweiss, Serifenschrift', 'black and white, serif type'],
+  styleSepia: ['Sepia', 'Sepia'],
+  styleSepiaHint: ['getöntes Papier, braune Tinte', 'tinted paper, brown ink'],
   styleAccent: ['Tusche', 'Ink'],
   styleAccentHint: ['Schnitt schwarzweiss, Druckflächen farbig', 'section in black and white, pressure areas in colour'],
   zoomGroup: ['Zoom der Skizze', 'Sketch zoom'],
@@ -611,6 +619,27 @@ export class HistoryStack {
     this.lastKey = null;
     return this.current;
   }
+}
+
+// Eine Geste (Ziehen an einem Griff) = ein Schritt: begin hält den Stand davor fest (noch offene Eingabe als eigenen
+// Schritt), solange open gilt, legt die Seite keine Schritte an, end legt genau einen an (keinen, wenn nichts blieb).
+export function gestureStep(stack) {
+  let open = false;
+  return {
+    get open() { return open; },
+    begin(snapshot, key = null) {
+      stack.record(snapshot, key);
+      stack.boundary();
+      open = true;
+    },
+    end(snapshot) {
+      open = false;
+      stack.boundary();
+      const made = stack.record(snapshot);
+      stack.boundary();
+      return made;
+    },
+  };
 }
 
 // Schnappschuss: ungültige Zahlen (beim Tippen NaN) bleiben ungültig statt zu null zu werden. Gilt auch für den
@@ -1402,6 +1431,7 @@ const state = {
 
 const mods = { earth: null, sheet: null, wall: null, erdinator: null, figure: null, solution: null };
 const undoStack = new HistoryStack();
+const wallGesture = gestureStep(undoStack);
 let historyKey = null;
 let printing = false;
 const PRINT_WIDTH = 700;
@@ -1745,27 +1775,97 @@ function renderCoefNotice() {
   setHtml($('coefNotice'), html);
 }
 
-const WALL_GEOMETRY = [
-  ['hW', 'h<sub>W</sub>', () => L('Wandhöhe', 'Wall height')],
-  ['bWtop', 'b<sub>Wo</sub>', () => L('Wandbreite oben', 'Wall width at the top')],
-  ['bW', 'b<sub>W</sub>', () => L('Wandbreite unten', 'Wall width at the base')],
-  ['bL', 'b<sub>L</sub>', () => L('Fundament links (Sporn)', 'Footing left (toe)')],
-  ['bR', 'b<sub>R</sub>', () => L('Fundament rechts (Ferse)', 'Footing right (heel)')],
-  ['hFL', 'h<sub>FL</sub>', () => L('Fundamenthöhe links', 'Footing depth left')],
-  ['hFM', 'h<sub>FM</sub>', () => L('Fundamenthöhe unter der Wand', 'Footing depth below the wall')],
-  ['hFR', 'h<sub>FR</sub>', () => L('Fundamenthöhe rechts', 'Footing depth right')],
-  ['crown', 'ü', () => L('Kronenüberstand über dem Gelände', 'Crest projection above ground level')],
-];
+// Schalter „Wand gleich dick“ und „Fundament eben“: Oberflächenzustand, nicht im Modell (Datei, Link, .erdinator und
+// „unverändert“ kennen nur die neun Masse). Beim Laden einer Aufgabe an, wenn die Werte gleich sind; danach bleiben
+// sie an, solange die Werte gleich bleiben (Rückgängig oder Vorschlagswerte mit ungleichen Werten schalten sie aus).
+const wallLink = { uniform: false, flat: false };
+let wallEditor = null;
+let wallBad = []; // Masse mit Eingabefehler (showIssues), rot in der Zeichnung
+
+function syncWallLinks(reset = false) {
+  const wall = state.model && state.model.wall;
+  Object.assign(wallLink, reset ? wallLinks(wall) : keepWallLinks(wall, wallLink));
+}
+
+// Zeichnung der Mauer mit Raster, Massketten und Griffen (wall-editor.js)
+function drawWallEditor() {
+  const host = $('wallEditor');
+  if (!host || !state.model || state.model.mode !== 'wall') return;
+  if (!wallEditor) {
+    wallEditor = createWallEditor(host, {
+      change: wallEditorChange,
+      dragStart: () => {
+        // noch nicht gerechnete Eingabe zuerst als eigenen Schritt festhalten; der Zug wird danach ein Schritt
+        cancelAnimationFrame(pending);
+        wallGesture.begin(modelSnapshot(), historyKey);
+        historyKey = null;
+      },
+      dragEnd: () => {
+        update();
+        wallGesture.end(modelSnapshot());
+        updateHistoryButtons();
+      },
+      axis: (key) => {
+        if (state.model.wall.axis === key) return;
+        state.model.wall.axis = key;
+        const select = document.querySelector('#wallOptionTable [data-path="wall.axis"]');
+        if (select) select.value = key;
+        changed();
+      },
+      hover: (key) => {
+        document.querySelectorAll('#wallTable tr.gb-hot').forEach((row) => row.classList.remove('gb-hot'));
+        const row = key ? document.querySelector(`#wallTable tr[data-row="wall.${key}"]`) : null;
+        if (row) row.classList.add('gb-hot');
+      },
+    });
+  }
+  wallEditor.render({ model: state.model, links: wallLink, bad: wallBad });
+}
+
+// Änderung aus der Zeichnung: Ziehen (live, gedrosselt gerechnet), Pfeiltasten (wie Tippen im Feld: ein Schritt je
+// Folge), Feld in der Zeichnung (eigener Schritt)
+function wallEditorChange(key, value, { live = false, source = '' } = {}) {
+  for (const k of applyWallValue(state.model.wall, key, value, wallLink)) {
+    const input = document.querySelector(`#wallTable [data-path="wall.${k}"]`);
+    if (input) input.value = Number.isFinite(value) ? plain(value) : '';
+  }
+  if (live || source === 'key') {
+    if (!live) historyKey = `wall.${key}:`;
+    drawWallEditor();
+    scheduleUpdate();
+    return;
+  }
+  changed();
+}
+
+function setWallLink(name, on) {
+  if (!(name in wallLink)) return;
+  wallLink[name] = !!on;
+  const changedModel = on && equalizeWall(state.model.wall, name);
+  renderWallInputs();
+  if (changedModel) changed();
+  const again = document.querySelector(`#wallTable input[data-wall-link="${name}"]`);
+  if (again) again.focus();
+}
 
 function renderWallInputs() {
   const m = state.model;
   const card = $('wallInputCard');
   card.hidden = m.mode !== 'wall';
   if (card.hidden) return;
-  $('wallTable').innerHTML = `<tbody>${WALL_GEOMETRY.map(([key, sym, text]) => formRow(sym, text(), numInput(`wall.${key}`, 'cm', text()), { path: `wall.${key}` })).join('')}</tbody>`;
+  syncWallLinks();
+  $('wallTable').innerHTML = wallFieldGroups(wallLink).map((group) => `<tbody data-group="${group.id}">`
+    + `<tr class="gb-wall-group"><th colspan="3" scope="rowgroup"><span class="gb-wall-group-row"><span>${esc(group.title)}</span>`
+    + `<label class="check"><input type="checkbox" data-wall-link="${group.link}"${wallLink[group.link] ? ' checked' : ''}> <span>${esc(group.linkText)}</span></label></span></th></tr>`
+    + group.keys.map((key) => {
+      const text = wallDimName(key, wallLink);
+      return formRow(wallDimSymbolHtml(key, wallLink), text, numInput(`wall.${key}`, 'cm', text), { path: `wall.${key}` });
+    }).join('')
+    + '</tbody>').join('');
+  drawWallEditor();
   const rows = [];
-  let desc = L('Kippachse (Punkte in der Skizze, von links)', 'Axis of overturning (dots in the sketch, from the left)');
-  rows.push(formRow('', desc, selectInput('wall.axis', desc, [['toeL', L('Sporn aussen (Kipp L)', 'toe, outer edge')], ['wallL', L('Wand links', 'wall, left face')], ['wallR', L('Wand rechts', 'wall, right face')], ['heelR', L('Ferse aussen (Kipp R)', 'heel, outer edge')]]), { path: 'wall.axis' }));
+  let desc = L('Kippachse (Punkte auf der Sohle)', 'Axis of overturning (dots on the base)');
+  rows.push(formRow('', desc, selectInput('wall.axis', desc, ['toeL', 'wallL', 'wallR', 'heelR'].map((key) => [key, wallAxisName(key)])), { path: 'wall.axis' }));
   // Ebene des Erddrucks (retaining-wall.js wallPressurePlane). Kein Haken „Geländekeil“ mehr: Mit der Ebene durch das
   // Fersenende zählt der Boden bis zur Ebene mit dem wirklichen Gelände, mit dem Wandrücken nur bis OK Gelände an der
   // Wand (wall.terrainWedge bleibt nur für die Rundreise mit der Desktop-Datei im Modell)
@@ -1854,6 +1954,8 @@ function applyField(target) {
     layer[path.slice(6)] = value;
   } else {
     setPath(model, path, value);
+    // „Wand gleich dick“ / „Fundament eben“: das eine Feld setzt die ausgeblendeten Masse mit
+    if (path.startsWith('wall.')) applyWallValue(model.wall, path.slice(5), value, wallLink);
   }
   if (MODE_FIELDS.includes(path) && !state.touched.includes(path)) state.touched.push(path);
   // Beiwerte gelten für die Situation, in der sie eingegeben wurden
@@ -1887,6 +1989,7 @@ function update() {
   drawFigure();
   renderResults();
   showIssues();
+  drawWallEditor();
   setHtml($('modeNotice'), modeNoticeHtml(model, state.modeInfo));
   renderCoefNotice();
   const wallT = $('wallT');
@@ -1897,7 +2000,8 @@ function update() {
   scheduleSolution();
   updateSelfCheck();
   storeModel();
-  recordHistory();
+  // Ziehen in der Zeichnung der Stützmauer: der ganze Zug wird ein Schritt (wallGesture), nicht jeder Zwischenstand
+  if (!wallGesture.open) recordHistory();
   // „Zuletzt“ zeigt die gerade offene Aufgabe nicht: neu aufbauen, wenn sich der Inhalt geändert hat
   const openKey = contentKey(model);
   if (openKey !== recentOpenKey) {
@@ -1983,6 +2087,13 @@ function figureWidth() {
 
 // Zeichenstil der Skizze (view.style von drawFigure) aus dem Menü „Stil“: gilt für Bildschirm, Druck und Bild-Export
 export const figureStyle = (model = state.model) => styleOf(model);
+
+// Schrift der Skizze im gespeicherten Bild: die Schrift des Stils (figure.js FIGURE_STYLE_DEFS[style].font, Serifen bei
+// „Lehrbuch“ und „Sepia“), sonst eine serifenlose, die auch Word kennt. defs: zum Prüfen ohne geladenes Modul
+export function imageFont(style, defs = mods.figure && mods.figure.FIGURE_STYLE_DEFS) {
+  const font = defs && SKETCH_STYLES.includes(style) && defs[style] ? defs[style].font : '';
+  return typeof font === 'string' && font ? font : "'Segoe UI', Arial, Helvetica, sans-serif";
+}
 
 let shownFigureWidth = 0;
 function drawFigure() {
@@ -2223,8 +2334,9 @@ async function saveImage(format) {
       svg.style.width = `${width}px`;
       svg.style.maxWidth = 'none';
       svg.style.maxHeight = 'none';
-      // Schrift fürs Bild: Word und andere Programme kennen system-ui nicht (wird über die berechneten Stile übernommen)
-      svg.style.fontFamily = "'Segoe UI', Arial, Helvetica, sans-serif";
+      // Schrift fürs Bild: Word und andere Programme kennen system-ui nicht (wird über die berechneten Stile übernommen);
+      // „Lehrbuch“ und „Sepia“ behalten ihre Serifenschrift (Times New Roman, figure.js STYLES.font)
+      svg.style.fontFamily = imageFont(figureStyle());
       return [svg];
     }, title, fileBaseName(state.model.title), { restore });
     toast(format === 'svg' ? L('Bild als SVG gespeichert.', 'Image saved as SVG.') : L('Bild als PNG gespeichert.', 'Image saved as PNG.'));
@@ -2310,7 +2422,12 @@ function fieldElement(field, id) {
 export const issueDomId = (issue, index) => `gb-issue-${index}-${String(issue.field).replace(/[^A-Za-z0-9_-]/g, '-')}${issue.id ?? ''}`;
 
 function showIssues() {
-  const issues = issueEntries(state.model, state.last || {});
+  const all = issueEntries(state.model, state.last || {});
+  wallBad = all.filter((issue) => issue.level === 'error' && String(issue.field).startsWith('wall.')).map((issue) => String(issue.field).slice(5));
+  // „Wand gleich dick“ / „Fundament eben“: die ausgeblendeten Masse tragen denselben Wert wie das sichtbare Feld –
+  // dessen Meldung genügt (sonst stünde sie dreimal in der Liste, zweimal ohne Feld dazu)
+  const hiddenWall = state.model.mode === 'wall' ? WALL_CM_FIELDS.filter((key) => !wallVisibleKeys(wallLink).includes(key)).map((key) => `wall.${key}`) : [];
+  const issues = all.filter((issue) => !hiddenWall.includes(issue.field));
   document.querySelectorAll('.inputs [data-path].warn, .inputs [data-path].invalid').forEach((field) => field.classList.remove('warn', 'invalid'));
   document.querySelectorAll('.inputs tr.has-error, .inputs tr.has-warn').forEach((row) => row.classList.remove('has-error', 'has-warn'));
   // Listen zuerst: das Feld verweist mit aria-describedby auf seine Meldung(en), ein Bildschirmleser liest sie beim Feld
@@ -2462,7 +2579,7 @@ function handleAction(action, button) {
     Object.assign(model.wall, wallSuggestion(model.H));
     renderWallInputs();
     changed();
-    flash([...document.querySelectorAll('#wallTable input')]);
+    flash([...document.querySelectorAll('#wallTable input[type="text"]')]);
     toast(L(`Vorschlagswerte für H = ${pl(model.H)} m gesetzt – ↶ macht es rückgängig.`, `Suggested values for H = ${pl(model.H)} m applied – ↶ undoes this.`), 4000);
   } else if (action === 'mode-defaults') {
     const result = applyModeDefaults(model);
@@ -2583,6 +2700,7 @@ function loadModel(model, { exampleId = '', remember = true, text = '', textMs =
   state.modeRestore = null;
   resetSteps();
   window.history.replaceState(null, '', location.pathname + location.search);
+  syncWallLinks(true);
   renderInputs();
   changed();
   if (text) toast(text, textMs);
@@ -2956,6 +3074,7 @@ function init() {
   state.touched = initial.touched;
   state.modeRestore = initial.modeRestore;
   localizeExampleTitle();
+  syncWallLinks(true);
 
   // Sprache: Die Wahl gilt schon (i18n.js, shared chooseLang); DE | EN wechselt ohne Neuladen und baut alles neu
   onLanguageChange(() => applyLocalization());
@@ -3007,6 +3126,10 @@ function init() {
   });
   inputs.addEventListener('change', (event) => {
     const target = event.target;
+    if (target.matches('input[data-wall-link]')) {
+      setWallLink(target.dataset.wallLink, target.checked);
+      return;
+    }
     if (!target.matches('select[data-path], input[type="checkbox"][data-path]')) return;
     if (!applyField(target)) return;
     const path = target.dataset.path;
@@ -3014,6 +3137,15 @@ function init() {
     if (path === 'sheetPile.anchored' || path === 'sheetPile.soil') rerender(renderSheetInputs);
     changed();
   });
+  // Stützmauer: Fokus oder Zeigen auf ein Feld hebt das Mass in der Zeichnung hervor
+  const wallHot = (event) => {
+    if (!wallEditor) return;
+    const leaving = event.type === 'focusout' || event.type === 'pointerleave';
+    const from = leaving ? document.activeElement : event.target;
+    const row = from && from.closest ? from.closest('#wallTable tr[data-row^="wall."]') : null;
+    wallEditor.setHot(row ? row.dataset.row.slice(5) : '');
+  };
+  for (const type of ['focusin', 'focusout', 'pointerover', 'pointerleave']) $('wallTable').addEventListener(type, wallHot);
   inputs.addEventListener('click', (event) => {
     const issue = event.target.closest('button[data-goto]');
     if (issue) {

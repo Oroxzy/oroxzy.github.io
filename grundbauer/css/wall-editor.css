@@ -1,0 +1,86 @@
+/* Editor der Stützmauer (js/wall-editor.js): Mauer im Massstab auf einem Raster, Massketten, Griffe, Kippachse.
+   Die Eingabekarten erscheinen nicht im Ausdruck (shared/app.css blendet .inputs aus). */
+.gb-wall-editor { position: relative; border: 1px solid var(--line); border-radius: 8px; background: var(--card); overflow: hidden; }
+.gb-we { display: block; width: 100%; height: auto; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.gb-we.is-dragging-x, .gb-we.is-dragging-x * { cursor: ew-resize !important; }
+.gb-we.is-dragging-y, .gb-we.is-dragging-y * { cursor: ns-resize !important; }
+
+/* Raster: fein alle 10 cm, kräftig jeden Meter (bei grossen Mauern gröber) */
+.gb-we-grid path { fill: none; stroke: var(--muted); shape-rendering: crispEdges; }
+.gb-we-grid-fine { stroke-width: 0.5; stroke-opacity: 0.16; }
+.gb-we-grid-coarse { stroke-width: 0.8; stroke-opacity: 0.42; }
+.gb-we-note { fill: var(--muted); font-size: 10px; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; }
+
+/* Erde, Gelände, Beton */
+.gb-we-soil { fill: var(--gb-layer-1); opacity: 0.5; }
+.gb-we-ground { fill: none; stroke: var(--gb-layer-line); stroke-width: 1.6; stroke-linecap: round; }
+.gb-we-body polygon { fill: #d5d9de; stroke: #475569; stroke-width: 1.4; stroke-linejoin: round; }
+.gb-we-body.is-bad polygon { stroke: var(--red); stroke-dasharray: 5 3; }
+
+/* Massketten und Masszahlen (anklickbar) */
+.gb-we-dim { cursor: text; }
+.gb-we-dim path { fill: none; stroke: var(--muted); stroke-width: 0.9; }
+.gb-we-dim text { fill: var(--text); font-size: 11px; paint-order: stroke; stroke: var(--card); stroke-width: 3px; stroke-linejoin: round; font-variant-numeric: tabular-nums; }
+.gb-we-dim .gb-we-sym { font-style: italic; }
+.gb-we-dim .gb-we-sub { font-size: 7.5px; font-style: italic; }
+.gb-we-dim .gb-we-num { font-weight: 700; }
+.gb-we-hit { fill: transparent; stroke: none; pointer-events: all; }
+.gb-we-coarse { display: none; }
+.gb-we-dim:hover rect.gb-we-hit:not(.gb-we-coarse) { fill: var(--accent-soft); }
+.gb-we-dim.is-hot path { stroke: var(--accent); stroke-width: 1.8; }
+.gb-we-dim.is-hot text { fill: var(--accent); }
+.gb-we-dim.is-bad path { stroke: var(--red); stroke-width: 1.6; }
+.gb-we-dim.is-bad text { fill: var(--red); }
+
+/* Kippachse: vier Punkte auf der Sohle, der gewählte gefüllt */
+.gb-we-axis { cursor: pointer; outline: none; }
+.gb-we-axis .gb-we-dot { fill: var(--card); stroke: var(--accent); stroke-width: 1.6; }
+.gb-we-axis.is-on .gb-we-dot { fill: var(--accent); }
+.gb-we-axis:hover .gb-we-dot { stroke-width: 2.6; }
+.gb-we-ring { fill: none; stroke: var(--accent); stroke-width: 2; opacity: 0; pointer-events: none; }
+.gb-we-axis.is-on .gb-we-ring { opacity: 0.35; stroke-width: 1.2; }
+.gb-we-axis:focus-visible .gb-we-ring { opacity: 1; stroke-width: 2; }
+
+/* Griffe */
+.gb-we-handle { outline: none; touch-action: pan-x pan-y; }
+.gb-we-handle.gb-we-x { cursor: ew-resize; }
+.gb-we-handle.gb-we-y { cursor: ns-resize; }
+.gb-we-knob { fill: var(--card); stroke: var(--accent); stroke-width: 1.6; }
+.gb-we-handle:hover .gb-we-knob, .gb-we-handle.is-hot .gb-we-knob, .gb-we-handle.is-active .gb-we-knob { fill: var(--accent); }
+.gb-we-handle:focus-visible .gb-we-ring, .gb-we-handle.is-active .gb-we-ring { opacity: 1; }
+.gb-we-handle.is-bad .gb-we-knob { stroke: var(--red); }
+.gb-we-handle.is-bad:hover .gb-we-knob, .gb-we-handle.is-bad.is-hot .gb-we-knob { fill: var(--red); }
+
+/* Feld in der Zeichnung (Klick auf eine Masszahl) */
+.inputs input[type="text"].gb-we-input { position: absolute; width: 68px; min-height: 0; height: 28px; padding: 2px 6px; text-align: right; font-size: 13px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18); border-color: var(--accent); z-index: 2; }
+
+/* Felder: zwei Gruppen mit Schalter, Zeile zum Mass in der Zeichnung hervorgehoben */
+.gb-wall-table tbody + tbody .gb-wall-group th { padding-top: 10px; }
+.gb-wall-group th { padding: 4px 3px 2px; text-align: left; font-size: 13px; }
+.gb-wall-group-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 10px; }
+.gb-wall-group-row label.check { font-weight: 400; font-size: 12.5px; color: var(--muted); }
+.gb-wall-group-row label.check input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: none; }
+.gb-wall-table tr.gb-hot td { background: var(--accent-soft); }
+.gb-wall-table tr.gb-hot td.gb-sym { color: var(--accent); }
+.gb-wall-table tr.gb-hot.has-error td.gb-sym { color: var(--red); }
+@container gbin (max-width: 330px) {
+  .gb-wall-table tr.gb-wall-group { display: block; }
+}
+
+/* Finger und Stift ohne Maus: Trefferflächen 44 px (die Felder bleiben am Handy die Haupteingabe) */
+@media (pointer: coarse) {
+  .gb-we-hit:not(.gb-we-coarse) { display: none; }
+  .gb-we-coarse { display: inline; }
+  .gb-wall-group-row label.check { min-height: var(--ctl-h-touch); }
+}
+
+@media screen {
+  html[data-theme="dark"] .gb-we-body polygon { fill: #3a4350; stroke: #9aa7b8; }
+  html[data-theme="dark"] .gb-we-body.is-bad polygon { stroke: var(--red); }
+  html[data-theme="dark"] .inputs input[type="text"].gb-we-input { box-shadow: 0 2px 10px rgba(0, 0, 0, 0.55); }
+}
+
+/* Falls die Karte doch einmal gedruckt wird: nur die Mauer mit den Massen */
+@media print {
+  .gb-we-grid, .gb-we-handles, .gb-we-note, .gb-we-input { display: none !important; }
+}

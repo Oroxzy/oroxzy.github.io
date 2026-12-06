@@ -49,6 +49,8 @@ function safetyDigits(value, ok, base) {
 const th = (html, num = false) => `<th${num ? ' class="num"' : ''}>${html}</th>`;
 const td = (html, cls = '') => `<td${cls ? ` class="${cls}"` : ''}>${html}</td>`;
 const row = (cells, cls = '') => `<tr${cls ? ` class="${cls}"` : ''}>${cells.join('')}</tr>`;
+// Nummer einer Teilfläche bzw. eines Erdkörpers – dieselbe Nummer steht in der Skizze des Schritts
+const partNo = (n) => `<span class="sol-part-no">${n}</span>`;
 const tableHtml = (head, rows) => `<div class="gb-table-wrap"><table class="sol-table"><thead>${row(head)}</thead><tbody>${rows.join('')}</tbody></table></div>`;
 
 // ---------- Symbole in der aktuellen Sprache ----------
@@ -86,14 +88,16 @@ function footingParts(g) {
   };
   const tri = (b, h) => (b * h) / 2;
   if (g.bL > EPS) {
-    add({ shape: 'rect', name: ['Sporn', 'toe'], xL: 0, b: g.bL, h: g.hFL, A: g.bL * g.hFL, x: g.bL / 2, y: g.hFL / 2 });
-    add({ shape: 'tri', name: ['Sporn', 'toe'], b: g.bL, h: g.hFM - g.hFL, A: tri(g.bL, g.hFM - g.hFL), x: (2 * g.bL) / 3, y: g.hFL + (g.hFM - g.hFL) / 3 });
+    add({ shape: 'rect', name: ['Sporn', 'toe'], xL: 0, y0: 0, b: g.bL, h: g.hFL, A: g.bL * g.hFL, x: g.bL / 2, y: g.hFL / 2 });
+    add({ shape: 'tri', name: ['Sporn', 'toe'], b: g.bL, h: g.hFM - g.hFL, A: tri(g.bL, g.hFM - g.hFL), x: (2 * g.bL) / 3, y: g.hFL + (g.hFM - g.hFL) / 3,
+      pts: [[0, g.hFL], [g.bL, g.hFL], [g.bL, g.hFM]] });
   }
-  add({ shape: 'rect', name: ['unter der Wand', 'below the wall'], xL: g.bL, b: g.bW, h: g.hFM, A: g.bW * g.hFM, x: g.bL + g.bW / 2, y: g.hFM / 2 });
+  add({ shape: 'rect', name: ['unter der Wand', 'below the wall'], xL: g.bL, y0: 0, b: g.bW, h: g.hFM, A: g.bW * g.hFM, x: g.bL + g.bW / 2, y: g.hFM / 2 });
   if (g.bR > EPS) {
     const x0 = g.bL + g.bW;
-    add({ shape: 'rect', name: ['Ferse', 'heel'], xL: x0, b: g.bR, h: g.hFR, A: g.bR * g.hFR, x: x0 + g.bR / 2, y: g.hFR / 2 });
-    add({ shape: 'tri', name: ['Ferse', 'heel'], b: g.bR, h: g.hFM - g.hFR, A: tri(g.bR, g.hFM - g.hFR), x: x0 + g.bR / 3, y: g.hFR + (g.hFM - g.hFR) / 3 });
+    add({ shape: 'rect', name: ['Ferse', 'heel'], xL: x0, y0: 0, b: g.bR, h: g.hFR, A: g.bR * g.hFR, x: x0 + g.bR / 2, y: g.hFR / 2 });
+    add({ shape: 'tri', name: ['Ferse', 'heel'], b: g.bR, h: g.hFM - g.hFR, A: tri(g.bR, g.hFM - g.hFR), x: x0 + g.bR / 3, y: g.hFR + (g.hFM - g.hFR) / 3,
+      pts: [[x0, g.hFR], [x0 + g.bR, g.hFR], [x0, g.hFM]] });
   }
   // Nebeneinander liegende Rechtecke gleicher Höhe zusammenfassen (z. B. ebene Fundamentoberseite)
   const merged = [];
@@ -108,7 +112,12 @@ function footingParts(g) {
       merged.push({ ...part });
     }
   }
-  return merged;
+  return withCorners(merged);
+}
+
+// Eckpunkte der Rechtecke (Dreiecke tragen sie schon): für die Skizze des Schritts (solution-sketch.js 'bodies')
+function withCorners(parts) {
+  return parts.map((p) => (p.shape === 'rect' ? { ...p, pts: [[p.xL, p.y0], [p.xL + p.b, p.y0], [p.xL + p.b, p.y0 + p.h], [p.xL, p.y0 + p.h]] } : p));
 }
 
 function wallParts(g) {
@@ -125,17 +134,18 @@ function wallParts(g) {
   const lo = Math.max(xb1, xt1);
   const hi = Math.min(xb2, xt2);
   if (hi - lo > EPS) {
-    add({ shape: 'rect', name: ['Rechteck', 'rectangle'], b: hi - lo, h, A: (hi - lo) * h, x: (lo + hi) / 2, y: y0 + h / 2 });
-    if (xt1 > xb1 + EPS) add({ shape: 'tri', name: ['Dreieck vorne', 'front triangle'], b: xt1 - xb1, h, A: ((xt1 - xb1) * h) / 2, x: (xb1 + 2 * xt1) / 3, y: y0 + h / 3 });
-    else if (xt1 < xb1 - EPS) add({ shape: 'tri', name: ['Dreieck vorne', 'front triangle'], b: xb1 - xt1, h, A: ((xb1 - xt1) * h) / 2, x: (xt1 + 2 * xb1) / 3, y: y0 + (2 * h) / 3 });
-    if (xt2 < xb2 - EPS) add({ shape: 'tri', name: ['Dreieck hinten', 'back triangle'], b: xb2 - xt2, h, A: ((xb2 - xt2) * h) / 2, x: (2 * xt2 + xb2) / 3, y: y0 + h / 3 });
-    else if (xt2 > xb2 + EPS) add({ shape: 'tri', name: ['Dreieck hinten', 'back triangle'], b: xt2 - xb2, h, A: ((xt2 - xb2) * h) / 2, x: (2 * xb2 + xt2) / 3, y: y0 + (2 * h) / 3 });
+    const y1 = y0 + h;
+    add({ shape: 'rect', name: ['Rechteck', 'rectangle'], xL: lo, y0, b: hi - lo, h, A: (hi - lo) * h, x: (lo + hi) / 2, y: y0 + h / 2 });
+    if (xt1 > xb1 + EPS) add({ shape: 'tri', name: ['Dreieck vorne', 'front triangle'], b: xt1 - xb1, h, A: ((xt1 - xb1) * h) / 2, x: (xb1 + 2 * xt1) / 3, y: y0 + h / 3, pts: [[xb1, y0], [xt1, y0], [xt1, y1]] });
+    else if (xt1 < xb1 - EPS) add({ shape: 'tri', name: ['Dreieck vorne', 'front triangle'], b: xb1 - xt1, h, A: ((xb1 - xt1) * h) / 2, x: (xt1 + 2 * xb1) / 3, y: y0 + (2 * h) / 3, pts: [[xt1, y1], [xb1, y1], [xb1, y0]] });
+    if (xt2 < xb2 - EPS) add({ shape: 'tri', name: ['Dreieck hinten', 'back triangle'], b: xb2 - xt2, h, A: ((xb2 - xt2) * h) / 2, x: (2 * xt2 + xb2) / 3, y: y0 + h / 3, pts: [[xt2, y0], [xb2, y0], [xt2, y1]] });
+    else if (xt2 > xb2 + EPS) add({ shape: 'tri', name: ['Dreieck hinten', 'back triangle'], b: xt2 - xb2, h, A: ((xt2 - xb2) * h) / 2, x: (2 * xb2 + xt2) / 3, y: y0 + (2 * h) / 3, pts: [[xb2, y1], [xt2, y1], [xb2, y0]] });
   } else {
     // stark geneigte Wand ohne gemeinsamen senkrechten Streifen: Trapez = zwei Dreiecke
-    add({ shape: 'tri', name: ['Dreieck unten', 'lower triangle'], b: g.bW, h, A: (g.bW * h) / 2, x: (xb1 + xb2 + xt1) / 3, y: y0 + h / 3 });
-    add({ shape: 'tri', name: ['Dreieck oben', 'upper triangle'], b: g.bWtop, h, A: (g.bWtop * h) / 2, x: (xb2 + xt2 + xt1) / 3, y: y0 + (2 * h) / 3 });
+    add({ shape: 'tri', name: ['Dreieck unten', 'lower triangle'], b: g.bW, h, A: (g.bW * h) / 2, x: (xb1 + xb2 + xt1) / 3, y: y0 + h / 3, pts: [[xb1, y0], [xb2, y0], [xt1, y0 + h]] });
+    add({ shape: 'tri', name: ['Dreieck oben', 'upper triangle'], b: g.bWtop, h, A: (g.bWtop * h) / 2, x: (xb2 + xt2 + xt1) / 3, y: y0 + (2 * h) / 3, pts: [[xb2, y0], [xt2, y0 + h], [xt1, y0 + h]] });
   }
-  return parts;
+  return withCorners(parts);
 }
 
 // Teilflächen passen zum Körper aus dem Rechenmodul?
@@ -243,14 +253,14 @@ function bodyStep(ctx, wall, which) {
       html += eq(resultTex('y_W', `h_{FM} + \\dfrac{${hTex.replace(/[()]/g, '')}}{2} = ${hF} + \\dfrac{${hT}}{2}`, body.ys, m, 'm', Number(hF) + Number(hT) / 2).replace(/\\underline\{\\underline\{(.*)\}\}$/, '$1'));
     }
   } else if (partsMatch(parts, body)) {
-    const rows = parts.map((p) => {
+    const rows = parts.map((p, i) => {
       const dims = p.shape === 'rect'
         ? `${htmlNum(p.b, m)} × ${htmlNum(p.h, m)}`
         : `½ × ${htmlNum(p.b, m)} × ${htmlNum(p.h, m)}`;
       const shape = p.shape === 'rect' ? L('Rechteck', 'rectangle') : L('Dreieck', 'triangle');
       const name = L(...p.name);
       const label = name === shape || name.startsWith(shape) ? name : `${name}, ${shape}`;
-      return row([td(`${escapeHtml(label)} ${dims}`), td(htmlNum(p.A, m), 'num'), td(htmlNum(p.x, m), 'num'), td(htmlNum(p.y, m), 'num'), td(htmlNum(p.A * p.x, m), 'num'), td(htmlNum(p.A * p.y, m), 'num')]);
+      return row([td(`${partNo(i + 1)}${escapeHtml(label)} ${dims}`), td(htmlNum(p.A, m), 'num'), td(htmlNum(p.x, m), 'num'), td(htmlNum(p.y, m), 'num'), td(htmlNum(p.A * p.x, m), 'num'), td(htmlNum(p.A * p.y, m), 'num')]);
     });
     const Ax = parts.reduce((s, p) => s + p.A * p.x, 0);
     const Ay = parts.reduce((s, p) => s + p.A * p.y, 0);
@@ -279,6 +289,7 @@ function bodyStep(ctx, wall, which) {
   }
   const title = isFooting ? L('Fundament: Fläche und Schwerpunkt', 'Footing: area and centroid') : L('Wand: Fläche und Schwerpunkt', 'Wall stem: area and centroid');
   addStep(ctx, title, html);
+  sketchLast(ctx, 'bodies', { wall, model: ctx.model, decimals: ctx.d, which, parts: partsMatch(parts, body) ? parts : null });
 }
 
 function weightStep(ctx, wall, sym) {
@@ -314,6 +325,7 @@ function weightStep(ctx, wall, sym) {
     ]);
   }
   addStep(ctx, L('Eigengewicht der Stützmauer', 'Self-weight of the retaining wall'), body);
+  sketchLast(ctx, 'weight', { wall, model: ctx.model, decimals: d });
 }
 
 function faceLabel(face) {
@@ -348,8 +360,8 @@ function soilStep(ctx, wall, sym) {
     addStep(ctx, L('Erdlast über Ferse und Sporn', 'Soil load on heel and toe'), body);
     return;
   }
-  const rows = loads.faces.map((f) => row([
-    td(escapeHtml(faceLabel(f))), td(plainNum(f.gamma), 'num'), td(htmlNum(f.A, m), 'num'), td(htmlNum(f.G, d), 'num'),
+  const rows = loads.faces.map((f, i) => row([
+    td(`${partNo(i + 1)}${escapeHtml(faceLabel(f))}`), td(plainNum(f.gamma), 'num'), td(htmlNum(f.A, m), 'num'), td(htmlNum(f.G, d), 'num'),
     td(htmlNum(f.xs, m), 'num'), td(htmlNum(f.G * f.xs, d), 'num'),
   ]));
   const Gx = loads.faces.reduce((s, f) => s + f.G * f.xs, 0);
@@ -375,6 +387,7 @@ function soilStep(ctx, wall, sym) {
     ]);
   }
   addStep(ctx, L('Erdlast über Ferse und Sporn', 'Soil load on heel and toe'), body);
+  sketchLast(ctx, 'soilLoad', { wall, model: ctx.model, decimals: d });
 }
 
 function surchargeStep(ctx, wall) {
@@ -409,6 +422,7 @@ function surchargeStep(ctx, wall) {
     ]);
   }
   addStep(ctx, L('Auflast auf der Ferse', 'Surcharge on the heel'), body);
+  sketchLast(ctx, 'surcharge', { wall, model: ctx.model, decimals: d });
 }
 
 // Symbole der Druckanteile wie in den Erddruck-Schritten (solution.js): E_ah1 (aktiv, Schicht 1), E_ah1.1 (Teilschicht
@@ -637,6 +651,7 @@ function momentStep(ctx, wall, sym) {
     ]);
   }
   addStep(ctx, L('Momente um die Kippachse', 'Moments about the overturning axis'), body);
+  sketchLast(ctx, 'moments', { wall, model: ctx.model, decimals: d });
 }
 
 function tippingStep(ctx, wall, sym) {

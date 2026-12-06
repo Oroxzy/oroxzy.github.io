@@ -60,9 +60,10 @@
 //     influenceDepth: null,   Einflusstiefe [m] für die Setzung (null = keine Setzung)
 //     Js: null,               Setzungsbeiwert J_s (null = keine Setzung)
 //   },
-//   view: { decimals: 2, pressure: 'normal' | 'overlay' | 'cohesion', style: 'simple' | 'hatch' | 'accent' },
-//          style: Zeichenstil der Skizze (Menü „Stil“: Einfach, Schraffur, Tusche). Ältere Stände kennen nur den Haken
-//          hatch: true; sanitizeModel liest ihn als 'hatch'. Der Zoom der Skizze gehört nicht ins Modell.
+//   view: { decimals: 2, pressure: 'normal' | 'overlay' | 'cohesion', style: 'simple' | 'hatch' | 'book' | 'sepia' | 'accent' },
+//          style: Zeichenstil der Skizze (Menü „Stil“: Einfach, Schraffur, Lehrbuch, Sepia, Tusche). Ältere Stände
+//          kennen nur den Haken hatch: true; sanitizeModel liest ihn als 'hatch'. Der Zoom der Skizze gehört nicht ins
+//          Modell.
 // }
 // IDs der Schichten sind ganze Zahlen ≥ 0 und bleiben beim Löschen anderer Schichten gleich.
 
@@ -73,7 +74,7 @@ export const WALL_AXES = ['toeL', 'wallL', 'wallR', 'heelR'];
 export const WALL_PRESSURE_PLANES = ['heel', 'back'];
 export const PRESSURE_VIEWS = ['normal', 'overlay', 'cohesion'];
 // Zeichenstile der Skizze in der Reihenfolge des Menüs (gleich wie FIGURE_STYLES in figure.js)
-export const SKETCH_STYLES = ['simple', 'hatch', 'accent'];
+export const SKETCH_STYLES = ['simple', 'hatch', 'book', 'sepia', 'accent'];
 export const SOIL_KINDS = ['fine', 'coarse', 'custom'];
 export const STEELS = ['S240', 'S270', 'S355'];
 export const GAMMA_W = 10; // kN/m³ wie Desktop und Skript

@@ -195,15 +195,8 @@
   .gb-layers td.tools { width: 140px; }
 }
 
-/* Stützmauer: Erklärskizze der Masse neben der Tabelle */
+/* Stützmauer: Zeichnung mit Raster und Griffen über den Feldern (css/wall-editor.css) */
 .gb-wall-geo { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
-.gb-wall-sketch { width: 100%; max-width: 300px; height: auto; margin: 0 auto; display: block; }
-.gb-ws-soil { fill: var(--gb-layer-1); opacity: 0.55; }
-.gb-ws-ground { fill: none; stroke: var(--gb-layer-line); stroke-width: 1.4; }
-.gb-ws-body { fill: #d5d9de; stroke: #475569; stroke-width: 1.4; stroke-linejoin: round; }
-.gb-ws-dim path { fill: none; stroke: var(--muted); stroke-width: 0.9; }
-.gb-ws-text text { fill: var(--text); font-size: 10.5px; font-style: italic; }
-.gb-ws-axis circle { fill: var(--card); stroke: var(--accent); stroke-width: 1.6; }
 /* K3: alle drei Tabellen der Karte mit derselben Symbolspalte – sonst standen „Kippachse“, „Geländeneigung β“ und die
    Teilsicherheitsbeiwerte 6 px weiter rechts als die Masse darüber */
 #wallInputCard .gb-form td.gb-sym { width: 40px; }
@@ -425,7 +418,6 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
   }
   html[data-theme="dark"] .gb-mode-notice > p.is-warn { background: #33290f; border-color: #6b5420; color: #fcd34d; }
   html[data-theme="dark"] .gb-verdict.is-bad { background: #3a1c1c; border-color: #7f2d2d; }
-  html[data-theme="dark"] .gb-ws-body { fill: #3a4350; stroke: #9aa7b8; }
   html[data-theme="dark"] .gb-fig .gb-fig-wall { fill: #9aa7b8; stroke: #cbd5e1; }
   html[data-theme="dark"] .gb-fig text.gb-fig-in { fill: #f6efd9; }
   html[data-theme="dark"] .wide-split::before { background: #475569; }

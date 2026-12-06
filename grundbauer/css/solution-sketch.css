@@ -1,7 +1,7 @@
 /* Skizzen im Lösungsweg (js/solution-sketch.js): Knopf „Skizze“ in der Schrittüberschrift, Bild darunter.
    Breit: Bild rechts neben der Rechnung (umflossen). Schmal (Handy, schmale Spalte): über die ganze Breite unter der
-   Überschrift. Zugeklappt trägt das Bild [hidden] – am Bildschirm wie im Druck; gedruckt wird also nur, was
-   aufgeklappt ist, ohne Knopf. Farben der Zeichnung stehen als Attribut (wie die grosse Skizze), dunkel über
+   Überschrift. Anfangs aufgeklappt; zugeklappt trägt das Bild [hidden] – am Bildschirm wie im Druck; gedruckt wird
+   also nur, was aufgeklappt ist, ohne Knopf. Farben der Zeichnung stehen als Attribut (wie die grosse Skizze), dunkel über
    css/figure.css (.gb-sketch, .gb-textbook); gedruckt bleibt alles hell. */
 
 #solution .sol-sk {
@@ -52,4 +52,21 @@
 @media print {
   #solution .sol-sk-btn { display: none !important; }
   #solution .sol-sk { break-inside: avoid; border-color: #cbd5e1; background: #fff; }
+}
+
+/* Nummer einer Teilfläche bzw. eines Erdkörpers in der Tabelle – dieselbe Nummer steht im Kreis in der Skizze */
+#solution .sol-part-no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.45em;
+  height: 1.45em;
+  margin-right: 6px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 0.78em;
+  font-weight: 600;
+  line-height: 1;
+  vertical-align: 0.1em;
+  font-variant-numeric: tabular-nums;
 }

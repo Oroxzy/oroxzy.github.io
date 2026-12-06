@@ -1,7 +1,8 @@
 // Tests der Skizze (figure.js): alle Beispiele in jeder Breite, Druckansicht und Sprache, Inhalt je Modus,
 // „Eigene Lösung prüfen“ (cover) ohne Ergebnisse, Lage der Flächen und Koten, Netto-Verlauf, Extremfälle.
 // Die Beiwerte der Spundwand in diesen Tests sind frei erfundene runde Zahlen, keine Tabellenwerte.
-import { drawFigure, netSegments, levelText, COLORS, FIGURE_STYLES, soilKind } from './figure.js';
+import { drawFigure, netSegments, levelText, COLORS, FIGURE_STYLES, FIGURE_STYLE_DEFS, soilKind } from './figure.js';
+import { renderSolution } from './solution.js';
 import { EXAMPLES } from './examples.js';
 import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
@@ -437,7 +438,7 @@ export function testGroups() {
     checks.push(check(bad.length === 0, `Schraffur: ${drawn} Bilder gültig, Muster eindeutig und aufgelöst, Texte und Rahmen wie einfach${bad.length ? ` – ${bad.slice(0, 4).join(', ')}` : ''}`));
     const koh = solve(byId('kohaesion-gws').model);
     const simple = draw(koh);
-    checks.push(check(FIGURE_STYLES.join() === 'simple,hatch,accent' && FIGURE_STYLES.join() === SKETCH_STYLES.join() && simple.svg === draw(koh, { style: 'simple' }).svg && simple.svg === draw(koh, { style: 'gibtsnicht' }).svg
+    checks.push(check(FIGURE_STYLES.join() === 'simple,hatch,book,sepia,accent' && FIGURE_STYLES.join() === SKETCH_STYLES.join() && simple.svg === draw(koh, { style: 'simple' }).svg && simple.svg === draw(koh, { style: 'gibtsnicht' }).svg
       && !simple.svg.includes('gbp-') && !simple.svg.includes('gb-textbook') && simple.svg.includes('id="gbHatch"'), 'Ohne Stil, mit „simple“ und mit unbekanntem Stil: die einfache Skizze'));
     const hatch = draw(koh, { style: 'hatch', width: 900 }).svg;
     checks.push(check(hatch.includes('gbp-a-sand0') && hatch.includes('gbp-a-silt0') && hatch.includes('gbp-a-wasser') && hatch.includes('gbp-a-beton') && hatch.includes('gbp-a-h0-active') && hatch.includes('gbp-a-h0-water') && hatch.includes('gbp-a-coh')
@@ -536,11 +537,123 @@ export function testGroups() {
     groups.push({ title: 'Skizze: Stil „Tusche“', checks });
   }
 
+  // ---------------------------------------------------------------- Stile „Lehrbuch“ und „Sepia“ (view.style = 'book' | 'sepia')
+  {
+    const checks = [];
+    const patternIds = (svg) => [...svg.matchAll(/<pattern id="([^"]+)"/g)].map((m) => m[1]);
+    const patternRefs = (svg) => [...svg.matchAll(/url\(#([^)]+)\)/g)].map((m) => m[1]);
+    const SERIF_ROOT = /^<svg [^>]*font-family="'Times New Roman', Times, [^"]*serif"/;
+    // Ohne Browser schätzt figure.js die Textbreiten unabhängig von der Schrift: Texte und Rahmen wie in der einfachen
+    // Skizze. Im Browser misst es die Serifenschrift, Beschriftungen setzen sich dort um wenige Pixel anders; gleich
+    // bleiben dann Lehrbuch und Sepia untereinander (dieselbe Schrift).
+    const estimated = typeof document === 'undefined';
+    let drawn = 0;
+    const bad = [];
+    for (const { ex, solved } of solvedAll) {
+      for (const width of WIDTHS) {
+        for (const pressure of VIEWS) {
+          for (const print of [false, true]) {
+            const plain = draw(solved, { width, pressure, print });
+            const book = draw(solved, { width, pressure, print, style: 'book' });
+            const sepia = draw(solved, { width, pressure, print, style: 'sepia' });
+            const ref = estimated ? plain : book;
+            for (const [style, key, out] of [['book', 'b', book], ['sepia', 'c', sepia]]) {
+              const ids = patternIds(out.svg);
+              drawn++;
+              const ok = !out.frame.failed && !BAD.test(out.svg) && out.svg.includes(`gb-textbook gb-style-${style}`) && ids.length > 0 && new Set(ids).size === ids.length
+                && patternRefs(out.svg).every((r) => ids.includes(r)) && ids.every((id) => id.startsWith(print ? `gbp-${key}p-` : `gbp-${key}-`))
+                && textOf(out.svg) === textOf(ref.svg) && out.frame.height === ref.frame.height && out.frame.scale === ref.frame.scale && out.frame.axisX === ref.frame.axisX && out.frame.stacked === ref.frame.stacked
+                // Boden ohne Schichtfarben, Druckflächen und Wasser ohne Tönung, Serifenschrift
+                && !out.svg.includes('--gb-layer-') && !out.svg.includes('gb-soil-tint') && !out.svg.includes('gb-tint') && !out.svg.includes('gb-wet-tint') && SERIF_ROOT.test(out.svg)
+                // Sepia: Papier als Hintergrund der ganzen Skizze, vor allem anderen gezeichnet
+                && (style === 'sepia'
+                  ? out.svg.includes(`</defs><rect class="gb-paper-bg" width="${out.frame.width}" height="${out.frame.height}" fill="#f6eedb"/><g class="gb-soil">`)
+                  : !out.svg.includes('gb-paper-bg'));
+              if (!ok) bad.push(`${style}/${ex.id}/${width}/${pressure}${print ? '/Druck' : ''}`);
+            }
+          }
+        }
+      }
+    }
+    checks.push(check(bad.length === 0, `Lehrbuch und Sepia: ${drawn} Bilder gültig, Muster eindeutig und aufgelöst, Texte und Rahmen wie einfach, keine Flächenfarben, Serifenschrift${bad.length ? ` – ${bad.slice(0, 4).join(', ')}` : ''}`));
+    const koh = solve(byId('kohaesion-gws').model);
+    const book = draw(koh, { style: 'book', width: 900 }).svg;
+    const sepia = draw(koh, { style: 'sepia', width: 900 }).svg;
+    const has = (svg, key) => ['sand0', 'silt0', 'wasser', 'beton', 'h0-active', 'h0-water', 'coh'].every((part) => svg.includes(`gbp-${key}-${part}`))
+      && svg.includes('gb-comb') && count(svg, 'gb-soil-edge') >= 1 && count(svg, 'gb-soil-paper') >= 2 && svg.includes('font-style="italic"');
+    checks.push(check(has(book, 'b') && has(sepia, 'c'),
+      'Lehrbuch und Sepia: Boden auf Papier mit Signaturen Sand und Silt, Wasserbereich, Beton, Druckflächen, Kohäsion, Erdkamm, kursive Formelzeichen'));
+    // Lehrbuch: Tinte auf weissem Papier, Farbe nur gedämpft für die Druckfiguren, Wasser blau wie in der einfachen Skizze
+    const B = FIGURE_STYLE_DEFS.book.colors;
+    checks.push(check(/<pattern id="gbp-b-sand0"[^>]*><circle[^>]* fill="#1f2933"/.test(book) && /class="gb-terrain" [^>]*stroke="#1f2933"/.test(book) && /<g class="gb-load"><g class="gb-load-arrow"><line[^>]* stroke="#1f2933"/.test(book)
+      && /class="gb-soil-paper" points="[^"]+" fill="#ffffff"/.test(book) && new RegExp(`<pattern id="gbp-b-h0-active"[^>]*><line[^>]* stroke="${B.active}"`).test(book)
+      && new RegExp(`<pattern id="gbp-b-h0-water"[^>]*><line[^>]* stroke="${COLORS.water}"`).test(book) && new RegExp(`<pattern id="gbp-b-coh"[^>]*><line[^>]* stroke="${B.cohesion}"`).test(book)
+      && [COLORS.active, COLORS.passive, COLORS.cohesion, COLORS.result, COLORS.load, COLORS.layerLine].every((color) => !book.includes(color))
+      && [B.active, B.passive, B.cohesion, B.result].every((color) => !Object.values(COLORS).includes(color))
+      && !/<pattern[^>]*>(?:(?!<\/pattern>).)*(?:var\(|currentColor)/.test(book),
+    'Lehrbuch: Signaturen, Gelände und Auflast in Tinte auf weissem Papier, Druckfiguren in gedämpften eigenen Farben, Wasser blau; Farben als Attribut'));
+    // Sepia: dunkelbraune Tinte auf Elfenbein, keine Farbe der einfachen Skizze bleibt stehen
+    const C = FIGURE_STYLE_DEFS.sepia.colors;
+    checks.push(check(/<pattern id="gbp-c-sand0"[^>]*><circle[^>]* fill="#3b2a1a"/.test(sepia) && /class="gb-terrain" [^>]*stroke="#3b2a1a"/.test(sepia) && /class="gb-soil-paper" points="[^"]+" fill="#f6eedb"/.test(sepia)
+      && /class="gb-t gb-level-text"[^>]* fill="#3b2a1a"/.test(sepia) && new RegExp(`<pattern id="gbp-c-h0-water"[^>]*><line[^>]* stroke="${C.water}"`).test(sepia)
+      && [COLORS.ink, COLORS.paper, COLORS.active, COLORS.passive, COLORS.water, COLORS.cohesion, COLORS.result, COLORS.load, COLORS.layerLine, COLORS.guide].every((color) => !sepia.includes(color))
+      && !/<pattern[^>]*>(?:(?!<\/pattern>).)*(?:var\(|currentColor)/.test(sepia),
+    'Sepia: Tinte dunkelbraun, Papier elfenbein, Wasser gedämpft blau; keine Farbe der einfachen Skizze'));
+    const wallB = draw(solve(byId('stuetzmauer').model), { style: 'book', width: 1000 }).svg;
+    const wallC = draw(solve(byId('stuetzmauer').model), { style: 'sepia', width: 1000 }).svg;
+    const pileB = draw(solve(byId('spundwand-anker').model), { style: 'book', width: 1000 }).svg;
+    const pileC = draw(solve(byId('spundwand-anker').model), { style: 'sepia', width: 1000 }).svg;
+    checks.push(check(count(wallB, 'gb-concrete-hatch') === 2 && /class="gb-concrete" points="[^"]+" fill="#ffffff" stroke="#1f2933"/.test(wallB) && wallB.includes('gbp-b-h90-result')
+      && count(wallC, 'gb-concrete-hatch') === 2 && /class="gb-concrete" points="[^"]+" fill="#f6eedb" stroke="#3b2a1a"/.test(wallC) && wallC.includes('gbp-c-h90-result')
+      && /class="gb-pile" points="[^"]+" fill="#1f2933"/.test(pileB) && /class="gb-pile" points="[^"]+" fill="#3b2a1a"/.test(pileC)
+      && [pileB, pileC].every((svg) => !svg.includes('gb-concrete-hatch') && svg.includes('gb-anchor')) && pileB.includes('gbp-b-gsand0') && pileC.includes('gbp-c-gsand0'),
+    'Lehrbuch und Sepia: Mauer und Fundament auf Papier schraffiert, Sohldruck senkrecht schraffiert, Spundwand als Linie mit Anker'));
+    const coverB = draw(koh, { style: 'book', cover: true }).svg;
+    const coverC = draw(koh, { style: 'sepia', cover: true }).svg;
+    checks.push(check(!coverB.includes('gb-res') && coverB.includes('gbp-b-sand0') && !coverB.includes('gbp-b-h0-active') && !coverC.includes('gb-res') && coverC.includes('gbp-c-sand0') && coverC.includes('gb-paper-bg'),
+      'Lehrbuch und Sepia verdeckt: Signaturen ja, Druckflächen nein (Sepia mit Papier)'));
+    // vier Stile auf derselben Seite: verschiedene Muster-IDs
+    const idsOf = (style) => patternIds(draw(koh, { style }).svg);
+    const all = ['hatch', 'book', 'sepia', 'accent'].map(idsOf);
+    checks.push(check(all.every((ids, i) => ids.length > 0 && all.every((other, j) => i === j || ids.every((id) => !other.includes(id)))), 'Schraffur, Lehrbuch, Sepia und Tusche teilen keine Muster-ID'));
+    // geneigtes Gelände und Wand, Grundwasser, schmal und gestapelt
+    const lean = clone(byId('kohaesion-gws').model);
+    Object.assign(lean, { alpha: -10, beta: 20 });
+    const leanB = draw(solve(lean), { style: 'book', width: 844 });
+    const narrowC = draw(solve(byId('spundwand-anker').model), { style: 'sepia', width: 322 });
+    checks.push(check(!leanB.frame.failed && /β = 20°/.test(textOf(leanB.svg)) && leanB.svg.includes('gb-comb') && leanB.svg.includes('gbp-b-wasser')
+      && narrowC.frame.stacked && narrowC.svg.includes('gb-stacked') && narrowC.svg.includes('gbp-c-gsand0') && narrowC.svg.includes(`height="${narrowC.frame.height}" fill="#f6eedb"`),
+    'Lehrbuch geneigt mit Erdkamm und Grundwasser; Sepia schmal (322 px) gestapelt, Papier über die ganze Höhe'));
+    // Beschriftungen mit Saum auf einem deckenden Schild in Papierfarbe (wie Tusche): Die Signaturen in Tinte laufen
+    // nicht durch die Schrift
+    const halos = (svg) => count(svg, ' gb-halo"');
+    const plated = (svg, paper) => (svg.match(new RegExp(`class="gb-plate"[^>]*fill="${paper}" fill-opacity="1"/><text class="gb-t[^"]* gb-halo"`, 'g')) || []).length;
+    const wallPrint = draw(solve(byId('stuetzmauer').model), { style: 'sepia', width: 1000, print: true }).svg;
+    checks.push(check([book, wallB, pileB, leanB.svg].every((svg) => halos(svg) > 2 && plated(svg, '#ffffff') === halos(svg) && !svg.includes('paint-order'))
+      && [sepia, wallC, pileC, narrowC.svg, wallPrint].every((svg) => halos(svg) > 2 && plated(svg, '#f6eedb') === halos(svg) && !svg.includes('paint-order')),
+    'Lehrbuch und Sepia: Beschriftungen auf einem deckenden Schild in Papierfarbe (Bildschirm und Druck)'));
+    // Skizzen im Lösungsweg: dieselbe Schrift, Sepia auf Papier
+    const solved = solve(byId('stuetzmauer').model);
+    const sketches = (style) => {
+      const made = renderSolution(solved.model, solved.ep, solved.extra, { mode: 'exam', decimals: 2, sketch: { style } });
+      return [...String(typeof made === 'string' ? made : made.html).matchAll(/<svg class="gb-sketch sol-sk-svg[^"]*"[\s\S]*?<\/svg>/g)].map((m) => m[0]);
+    };
+    const solB = sketches('book');
+    const solC = sketches('sepia');
+    const solA = sketches('accent');
+    checks.push(check(solB.length > 2 && solB.length === solC.length && solB.every((svg) => SERIF_ROOT.test(svg) && svg.includes('gb-style-book') && !svg.includes('gb-paper-bg'))
+      && solC.every((svg) => SERIF_ROOT.test(svg) && svg.includes('gb-style-sepia') && /^<svg [^>]*viewBox="0 0 (\d+) (\d+)"[^>]*>(?:<defs>[\s\S]*?<\/defs>)?<rect class="gb-paper-bg" width="\1" height="\2" fill="#f6eedb"\/>/.test(svg))
+      && solA.every((svg) => !SERIF_ROOT.test(svg) && !svg.includes('gb-paper-bg')),
+    'Skizzen im Lösungsweg: Lehrbuch und Sepia in Serifenschrift, Sepia auf Papier über das ganze Bild; Tusche unverändert'));
+    groups.push({ title: 'Skizze: Stile „Lehrbuch“ und „Sepia“', checks });
+  }
+
   // ---------------------------------------------------------------- Prüfrunde 3: Darstellungsfehler
   {
     const checks = [];
-    for (const style of ['simple', 'hatch', 'accent']) {
-      const name = style === 'hatch' ? 'Schraffur' : style === 'accent' ? 'Tusche' : 'einfach';
+    for (const style of FIGURE_STYLES) {
+      const name = { simple: 'einfach', hatch: 'Schraffur', book: 'Lehrbuch', sepia: 'Sepia', accent: 'Tusche' }[style];
+      const plateStyle = !!(FIGURE_STYLE_DEFS[style] && FIGURE_STYLE_DEFS[style].plate);
       // schmal: Druckflächen unter dem Schnitt, nichts ragt hinaus
       const anchorNarrow = draw(solve(byId('spundwand-anker').model), { width: 322, style });
       const passiveNarrow = draw(solve(byId('passiv').model), { width: 322, style });
@@ -575,8 +688,8 @@ export function testGroups() {
       // Druck: Schild statt Saum
       const printed = draw(solve(byId('stuetzmauer').model), { width: 700, style, print: true }).svg;
       const screen = draw(solve(byId('stuetzmauer').model), { width: 700, style }).svg;
-      // (Tusche: Schild auch am Bildschirm, STYLES.accent.plate; sonst am Bildschirm Saum)
-      const screenOk = style === 'accent' ? !screen.includes('paint-order') && /class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(screen) : screen.includes('paint-order');
+      // (Lehrbuch, Sepia und Tusche: Schild auch am Bildschirm, STYLES.<Stil>.plate; sonst am Bildschirm Saum)
+      const screenOk = plateStyle ?!screen.includes('paint-order') && /class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(screen) : screen.includes('paint-order');
       checks.push(check(!printed.includes('paint-order') && count(printed, 'gb-plate') > 4 && screenOk && /class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(printed), `${name}, Druck: Beschriftungen auf einem Schild in Papierfarbe statt mit Saum`));
       // Schichtbeschriftung auch bei geneigter Wand und geneigtem Gelände; auf einem Schild
       const lean = clone(byId('kohaesion-gws').model);

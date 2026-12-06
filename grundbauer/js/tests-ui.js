@@ -10,13 +10,14 @@ import {
   clampSplit, splitAt, stepSplit, splitColumns, stickyTop, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT,
   STORAGE_KEY, RECENT_KEY, NAME_KEY, OLD_THEME_KEY, WIDE_KEY, SPLIT_KEY, MODE_FIELDS, EXPORT_WIDTH, THEME_COLORS, themeColorFor, savedText,
   openErrorText, linkPayload, FORMAT_VERSION, MAX_FILE_BYTES, recentLabels, cleanModeRestore, parseSnapshot, intactExample,
-  sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, verdictShown,
+  sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText,
 } from './app.js';
 import { message, fieldPathText } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
 import { EXAMPLES } from './examples.js';
 import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey, SKETCH_STYLES } from './model.js';
+import { FIGURE_STYLE_DEFS } from './figure.js';
 import { setLanguage, lang, LANGUAGE_KEY, OLD_LANGUAGE_KEY, adoptOldLanguage } from './i18n.js';
 import { LANG_KEY, pickLang, lang as sharedLang, t as sharedT } from '../shared/i18n.js';
 import { THEME_KEY, pickTheme } from '../shared/ui-prefs.js';
@@ -116,7 +117,7 @@ async function textGroup() {
   const checks = [];
   const table = uiTextTable();
   const keys = Object.keys(table);
-  const same = new Set(['Name', 'System', 'Link', 'normal']);
+  const same = new Set(['Name', 'System', 'Link', 'normal', 'Sepia']);
   const bad = keys.filter((key) => {
     const [de, en] = table[key];
     return !String(de || '').trim() || !String(en || '').trim() || (de === en && !same.has(de));
@@ -292,13 +293,15 @@ async function exampleGroup() {
   const legacy = clone(a);
   delete legacy.view.style;
   legacy.view.hatch = true;
-  checks.push(check(styled.every((m) => contentKey(m) === contentKey(a)) && styled[2].view.style === 'accent' && contentKey(legacy) === contentKey(a),
+  const styledAs = (style) => styled[SKETCH_STYLES.indexOf(style)];
+  checks.push(check(styled.every((m) => contentKey(m) === contentKey(a)) && styled.map((m) => m.view.style).join() === 'simple,hatch,book,sepia,accent' && contentKey(legacy) === contentKey(a),
     '„Unverändertes Beispiel“ und „Zuletzt“ hängen nicht am Stil der Skizze (auch nicht am alten Haken hatch)'));
   const keptAll = SKETCH_STYLES.map((style, i) => keepStyle(exampleModel(EXAMPLES[1]), styled[i]));
   checks.push(check(keptAll.every((m, i) => m.view.style === SKETCH_STYLES[i] && figureStyle(m) === SKETCH_STYLES[i] && intactExample(m, EXAMPLES[1].id))
-    && keepStyle(exampleModel(EXAMPLES[1]), null).view.style === 'simple' && keepStyle(exampleModel(EXAMPLES[1]), { view: { style: 'book' } }).view.style === 'simple'
-    && keepStyle(emptyModel(), styled[2]).view.style === 'accent',
-    'Beispielwechsel, „Neu“ und „Zuletzt“ übernehmen den Stil (Einfach, Schraffur, Tusche); das Beispiel gilt weiter als unverändert'));
+    && keepStyle(exampleModel(EXAMPLES[1]), null).view.style === 'simple' && keepStyle(exampleModel(EXAMPLES[1]), { view: { style: 'aquarell' } }).view.style === 'simple'
+    && keepStyle(emptyModel(), styledAs('accent')).view.style === 'accent' && keepStyle(emptyModel(), styledAs('book')).view.style === 'book'
+    && keepStyle(emptyModel(), styledAs('sepia')).view.style === 'sepia',
+    'Beispielwechsel, „Neu“ und „Zuletzt“ übernehmen den Stil (Einfach, Schraffur, Lehrbuch, Sepia, Tusche); das Beispiel gilt weiter als unverändert'));
   const freshSheet = newModel({ mode: 'sheetPile', view: { style: 'accent' } });
   const freshWall = newModel({ mode: 'wall', view: { style: 'simple' } });
   checks.push(check(freshSheet.mode === 'sheetPile' && freshSheet.q === 10 && freshSheet.view.style === 'accent' && freshSheet.layers.length === 0
@@ -839,10 +842,11 @@ async function sketchViewGroup() {
   checks.push(check(read({ decimals: 2, pressure: 'normal', hatch: true }).style === 'hatch' && read({ hatch: false }).style === 'simple' && read({}).style === 'simple'
     && read(undefined).style === 'simple' && emptyModel().view.style === 'simple' && defaultModel().view.style === 'simple',
   'Stil: alter Haken hatch: true → „Schraffur“, ohne Angabe „Einfach“'));
-  checks.push(check(SKETCH_STYLES.every((style) => read({ style }).style === style) && read({ style: 'accent', hatch: true }).style === 'accent' && read({ style: 'simple', hatch: true }).style === 'simple',
-    'Stil: einfach, Schraffur und Tusche bleiben; ein neuer Wert style geht dem alten Haken vor'));
+  checks.push(check(SKETCH_STYLES.join() === 'simple,hatch,book,sepia,accent' && SKETCH_STYLES.every((style) => read({ style }).style === style)
+    && read({ style: 'accent', hatch: true }).style === 'accent' && read({ style: 'book', hatch: true }).style === 'book' && read({ style: 'simple', hatch: true }).style === 'simple',
+  'Stil: Einfach, Schraffur, Lehrbuch, Sepia und Tusche bleiben; ein neuer Wert style geht dem alten Haken vor'));
   const report = [];
-  const odd = read({ style: 'sepia' }, report);
+  const odd = read({ style: 'aquarell' }, report);
   const report2 = [];
   checks.push(check(odd.style === 'simple' && read({ style: 7, hatch: true }, report2).style === 'simple' && report.includes('view.style') && report2.includes('view.style') && fieldPathText('view.style') === 'Stil der Skizze',
     'Stil: unbekannter Wert → „Einfach“, beim Öffnen gemeldet als „Stil der Skizze“'));
@@ -856,6 +860,19 @@ async function sketchViewGroup() {
   const ink = withView({ decimals: 2, pressure: 'normal', style: 'accent' });
   checks.push(check(decodeLink(encodeLink(ink)).model.view.style === 'accent' && parseModelFile(modelFileText(ink)).model.view.style === 'accent' && FORMAT_VERSION === 1,
     'Link und Datei behalten den Stil „Tusche“ (Format-Version bleibt 1)'));
+  const kept = ['book', 'sepia'].every((style) => {
+    const model = withView({ decimals: 2, pressure: 'normal', style });
+    const link = decodeLink(encodeLink(model));
+    const file = parseModelFile(modelFileText(model));
+    return link.model.view.style === style && !link.warnings.length && file.model.view.style === style && !file.warnings.length;
+  });
+  checks.push(check(kept, 'Link und Datei behalten die Stile „Lehrbuch“ und „Sepia“, ohne Hinweis'));
+  // Bild speichern: Lehrbuch und Sepia behalten ihre Serifenschrift (Times New Roman kennt auch Word), sonst serifenlos
+  const sans = "'Segoe UI', Arial, Helvetica, sans-serif";
+  checks.push(check(['book', 'sepia'].every((style) => imageFont(style, FIGURE_STYLE_DEFS).startsWith("'Times New Roman'") && /serif$/.test(imageFont(style, FIGURE_STYLE_DEFS)))
+    && ['simple', 'hatch', 'accent', 'aquarell', undefined].every((style) => imageFont(style, FIGURE_STYLE_DEFS) === sans) && imageFont('book', null) === sans
+    && imageFont('constructor', FIGURE_STYLE_DEFS) === sans,
+  'Bild speichern: Lehrbuch und Sepia in Times New Roman, die anderen Stile serifenlos'));
   // Zoom: Grenzen, Stufen, Mausrad
   checks.push(check(ZOOM_MIN === 1 && ZOOM_MAX === 4 && ZOOM_STEPS[0] === ZOOM_MIN && ZOOM_STEPS[ZOOM_STEPS.length - 1] === ZOOM_MAX && ZOOM_STEPS.every((s, i) => i === 0 || s > ZOOM_STEPS[i - 1]),
     'Zoom: 100 % bis 400 %, Stufen aufsteigend'));
@@ -886,7 +903,15 @@ async function sketchViewGroup() {
     const radios = [...card.matchAll(/<input type="radio" name="figureStyle" value="([^"]+)"/g)].map((m) => m[1]);
     checks.push(check(radios.join() === SKETCH_STYLES.join() && card.indexOf('id="styleMenu"') > 0 && card.indexOf('id="styleMenu"') < card.indexOf('id="exportMenu"')
       && /<details class="view-menu[^"]*" id="styleMenu">/.test(card) && card.includes('role="radiogroup"') && (card.match(/ checked>/g) || []).length === 1,
-    'index.html: Menü „Stil“ (Einfach, Schraffur, Tusche) als Radiogruppe direkt vor „Bild speichern“'));
+    'index.html: Menü „Stil“ (Einfach, Schraffur, Lehrbuch, Sepia, Tusche) als Radiogruppe direkt vor „Bild speichern“'));
+    // jeder Stil mit kurzem Namen und Untertitel in beiden Sprachen (Schlüssel style<Name> und style<Name>Hint)
+    const named = SKETCH_STYLES.every((style) => {
+      const key = `style${style[0].toUpperCase()}${style.slice(1)}`;
+      const label = card.match(new RegExp(`value="${style}"[^>]*> <span class="gb-style-name"><span data-l10n="([^"]+)">([^<]+)</span> <small data-l10n="([^"]+)">([^<]+)</small>`));
+      return label && label[1] === key && label[3] === `${key}Hint` && UI_TEXTS[key] && UI_TEXTS[`${key}Hint`] && UI_TEXTS[key][0] === label[2] && UI_TEXTS[`${key}Hint`][0] === label[4];
+    });
+    checks.push(check(named && UI_TEXTS.styleBook.join() === 'Lehrbuch,Textbook' && UI_TEXTS.styleSepia.join() === 'Sepia,Sepia',
+      'index.html: jeder Stil mit Namen und Untertitel, Deutsch wie in UI_TEXTS (Lehrbuch, Sepia)'));
     checks.push(check(!html.includes('hatchCheck') && !html.includes('view.hatch') && !/data-l10n="hatch"/.test(html), 'index.html: Haken „Schraffur“ in der Karte „Darstellung“ entfernt'));
     const zoomIds = ['figZoomOut', 'figZoomIn', 'figZoomFit'];
     checks.push(check(zoomIds.every((id) => new RegExp(`<button type="button" id="${id}"[^>]* aria-label="[^"]+" data-l10n-aria="[^"]+"`).test(card)) && card.includes('id="figZoomValue"')

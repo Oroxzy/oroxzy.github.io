@@ -23,17 +23,22 @@
 // Zeichenstil (view.style): 'simple' = die einfache Skizze mit Farbflächen (Vorgabe), 'hatch' = „Schraffur“ wie im
 // Lehrbuch: Bodensignaturen über den aufgehellten Schichtfarben, Erdkamm an Gelände und Sohle, Beton mit 45°-Schraffur,
 // Spundwand als kräftige Linie, Wasserbereich mit feinen Strichen, Druckflächen mit kräftigem Umriss und Schraffur
-// senkrecht zur Wand, Formelzeichen kursiv. 'accent' = „Tusche“: dieselben Signaturen, aber der Schnitt schwarzweiss
-// (Boden auf Papier, kräftigere Signaturen und Linien, Auflast in Tinte, Beton hellgrau schraffiert); nur die
-// Druckfiguren tragen ihre vollen Farben. Der Stil ändert nur, wie Flächen und Linien gezeichnet werden: Lage,
-// Grösse, Zahlen und Koten bleiben gleich.
+// senkrecht zur Wand, Formelzeichen kursiv. 'book' = „Lehrbuch“: dieselben Signaturen in Tinte auf weissem Papier,
+// keine Flächenfarben, Serifenschrift; Farbe nur gedämpft für Erddruck, Erdwiderstand, Kohäsion und Bemessungswerte,
+// Wasser blau. 'sepia' = „Sepia“: wie „Lehrbuch“, aber auf Elfenbein-Papier (Hintergrund der ganzen Skizze) in
+// dunkelbrauner Tinte. 'accent' = „Tusche“: dieselben Signaturen, aber der Schnitt schwarzweiss (Boden auf Papier,
+// kräftigere Signaturen und Linien, Auflast in Tinte, Beton hellgrau schraffiert); nur die Druckfiguren tragen ihre
+// vollen Farben. Der Stil ändert nur, wie Flächen und Linien gezeichnet werden: Lage, Grösse, Zahlen und Koten bleiben
+// gleich (in „Lehrbuch“ und „Sepia“ misst der Browser die Serifenschrift, Beschriftungen können sich darum um wenige
+// Pixel anders setzen).
 // Bodensignatur aus φ und c (die App kennt keine Bodenart; angelehnt an DIN 4023, siehe soilKind):
 //   c = 0:  φ < 32.5° Sand (Punkte) · 32.5° ≤ φ < 35° kiesiger Sand (Punkte mit Kreisen) · φ ≥ 35° Kies (Kreise)
 //   c > 0:  φ < 20° Ton (waagrechte Striche) · 20° ≤ φ < 30° Silt (kurze Schrägstriche) · φ ≥ 30° sandiger Silt
 //           (Schrägstriche mit Punkten)
 //   Gleiche Bodenart wie die Schicht darüber: weiter gesetzt und gespiegelt, damit die Schichten unterscheidbar bleiben.
-// Muster stehen in <defs> mit Farben als Attribut (Bild ohne CSS); ihre IDs („gbp-a…-<Inhalt>“, Tusche „gbp-d…“)
-// tragen Stil, Druck-Kennung und view.uid und sind je Inhalt eindeutig, auch bei mehreren Skizzen auf einer Seite.
+// Muster stehen in <defs> mit Farben als Attribut (Bild ohne CSS); ihre IDs („gbp-a…-<Inhalt>“, Lehrbuch „gbp-b…“,
+// Sepia „gbp-c…“, Tusche „gbp-d…“) tragen Stil, Druck-Kennung und view.uid und sind je Inhalt eindeutig, auch bei
+// mehreren Skizzen auf einer Seite.
 // view.cover („Eigene Lösung prüfen“ offen): nur die Angaben, keine Druckflächen, Kräfte, Hebel oder Bemessungswerte.
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
@@ -61,18 +66,33 @@ export const COLORS = {
 // Ersatzwerte der Schichtfarben, wenn die Variablen fehlen (Bild ohne CSS); gleich wie css/grundbauer.css
 const LAYER_HEX = ['#ecd9a0', '#cfa55c', '#ad7a42', '#c2bba2', '#9a9463', '#d09a78', '#85705b', '#dccbb6'];
 const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
-// Stile „Schraffur“ und „Tusche“: abweichende Farben (Attribute, hell) und Kennwerte. Die dunklen Gegenstücke stehen in
-// css/figure.css.
+// Serifenschrift von „Lehrbuch“ und „Sepia“: Times New Roman hat Tabellenziffern (Georgia nicht, Mediävalziffern);
+// sonst die Serifenschrift des Geräts. Gilt auch fürs gespeicherte Bild (Word kennt Times New Roman).
+const SERIF = "'Times New Roman', Times, 'Liberation Serif', 'Nimbus Roman', serif";
+// Stile „Schraffur“, „Lehrbuch“, „Sepia“ und „Tusche“ in der Reihenfolge des Menüs: abweichende Farben (Attribute,
+// hell) und Kennwerte. Die dunklen Gegenstücke stehen in css/figure.css.
 //   key Kennung in den Muster-IDs, paper Boden auf Papier statt aufgehellter Schichtfarbe (soilOp Deckkraft der
 //   Schichtfarbe), sig Farbe der Signaturen, sigOp/sigW Deckkraft und Strichstärke, dot Punktradius, tint Tönung der
 //   Druckflächen unter der Schraffur, line Umriss der Druckflächen, gap/hatchW Abstand und Stärke der Linien,
 //   waterTint Tönung des Wasserbereichs im Boden, plate Schild in Papierfarbe (Deckkraft) hinter den Beschriftungen mit Saum
-//   und den Schichtbeschriftungen auch am Bildschirm: Auf dem weissen Boden der Tusche verdeckt der Saum die dunklen
-//   Signaturen nicht, sie liefen sonst durch die Schrift
+//   und den Schichtbeschriftungen auch am Bildschirm: Auf dem Papiergrund von Lehrbuch, Sepia und Tusche verdeckt der
+//   Saum die dunklen Signaturen nicht, sie liefen sonst durch die Schrift. font Schrift (sonst FONT), bg Papier
+//   (colors.paper) als Hintergrund der ganzen Skizze
 const STYLES = {
   hatch: {
     key: 'a', soilOp: 0.5, sig: '#5c4708', sigOp: 0.62, sigW: 0.9, dot: 0.8, tint: 0.07, line: 1.5, gap: 5, hatchW: 0.8, waterTint: 0.1,
     colors: { concrete: '#e4e7eb', rest: '#f1f2f4', pile: '#1f2933' },
+  },
+  // Lehrbuch: Tinte auf weissem Papier, Beton weiss schraffiert; Druckfiguren nur schraffiert in gedämpften Farben
+  // (Erddruck ziegelrot, Erdwiderstand dunkelgrün, Kohäsion violettgrau, Bemessungswerte dunkelpetrol), Wasser blau
+  book: {
+    key: 'b', paper: true, plate: 1, font: SERIF, sig: '#1f2933', sigOp: 0.72, sigW: 0.9, dot: 0.8, tint: 0, line: 1.5, gap: 5, hatchW: 0.8, waterTint: 0,
+    colors: { active: '#9a3a34', passive: '#2f6f4a', cohesion: '#5d4b8c', load: '#1f2933', result: '#285e63', concrete: '#ffffff', concreteLine: '#1f2933', pile: '#1f2933', rest: '#ffffff', layerLine: '#1f2933', layerInk: '#1f2933' },
+  },
+  // Sepia: wie Lehrbuch auf Elfenbein-Papier in dunkelbrauner Tinte, Druckfiguren und Wasser gedämpft
+  sepia: {
+    key: 'c', paper: true, plate: 1, font: SERIF, bg: true, sig: '#3b2a1a', sigOp: 0.72, sigW: 0.9, dot: 0.8, tint: 0, line: 1.5, gap: 5, hatchW: 0.8, waterTint: 0,
+    colors: { ink: '#3b2a1a', muted: '#7a6650', paper: '#f6eedb', guide: '#cdbf9f', active: '#8f3b2e', passive: '#4d6b3a', water: '#3f6f94', cohesion: '#6b4f7a', load: '#3b2a1a', result: '#2f5d58', concrete: '#f6eedb', concreteLine: '#3b2a1a', pile: '#3b2a1a', rest: '#f6eedb', layerLine: '#3b2a1a', layerInk: '#3b2a1a' },
   },
   // Tusche: Schnitt in Tinte (#1f2933 wie COLORS.ink), Druckfiguren in den Farben der einfachen Skizze
   accent: {
@@ -81,10 +101,11 @@ const STYLES = {
   },
 };
 export const FIGURE_STYLES = ['simple', ...Object.keys(STYLES)];
-// Kennwerte der Stile für die Skizzen im Lösungsweg (js/solution-sketch.js), nur lesen
+// Kennwerte der Stile für die Skizzen im Lösungsweg (js/solution-sketch.js) und die Schrift des Bilds (app.js), nur lesen
 export const FIGURE_STYLE_DEFS = STYLES;
-// Zustand des laufenden Zeichnens (drawFigure setzt und räumt auf): Palette, kursive Formelzeichen
+// Zustand des laufenden Zeichnens (drawFigure setzt und räumt auf): Palette, Schrift, kursive Formelzeichen
 let PAL = COLORS;
+let FONT_NOW = FONT; // Schrift der Skizze, mit ihr werden die Textbreiten gemessen
 let ITALIC = false;
 let PLATE = false; // Bild für den Ausdruck: Schild in Papierfarbe statt Saum (der Druck entfernt den Saum der Schrift)
 let PLATE_OP = 0.92; // Deckkraft dieses Schilds
@@ -139,7 +160,7 @@ function textWidth(content, size, weight) {
       }
     }
     if (measureContext) {
-      measureContext.font = `${weight || 400} ${size}px ${FONT}`;
+      measureContext.font = `${weight || 400} ${size}px ${FONT_NOW}`;
       return measureContext.measureText(text).width;
     }
   }
@@ -1543,8 +1564,10 @@ function build(rawModel, ep, extraIn, viewIn) {
   if (narrow) classes.push('gb-narrow');
   if (stacked) classes.push('gb-stacked');
   if (tb) classes.push('gb-textbook', `gb-style-${view.style}`);
-  const svg = `<svg class="${classes.join(' ')}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="${FONT}">`
-    + `${defs}<g class="gb-soil">${under.join('')}</g><g class="gb-parts">${mid.join('')}</g>`
+  // Sepia: Papier als Hintergrund der ganzen Skizze (auch im Druck und im Bild)
+  const paperBg = tb && S.bg ? `<rect class="gb-paper-bg" width="${width}" height="${height}" fill="${COLORS.paper}"/>` : '';
+  const svg = `<svg class="${classes.join(' ')}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="${FONT_NOW}">`
+    + `${defs}${paperBg}<g class="gb-soil">${under.join('')}</g><g class="gb-parts">${mid.join('')}</g>`
     + `${res.length ? `<g class="gb-results">${res.join('')}</g>` : ''}<g class="gb-labels">${over.join('')}</g></svg>`;
   return {
     svg,
@@ -1571,6 +1594,7 @@ export function drawFigure(model, ep, extra, view) {
   const S = view && typeof view === 'object' ? STYLES[view.style] || null : null;
   try {
     PAL = S ? { ...COLORS, ...S.colors } : COLORS;
+    FONT_NOW = (S && S.font) || FONT;
     ITALIC = !!S;
     PLATE = !!(view && view.print) || !!(S && S.plate);
     PLATE_OP = S && S.plate ? S.plate : 0.92;
@@ -1583,6 +1607,7 @@ export function drawFigure(model, ep, extra, view) {
     return out;
   } finally {
     PAL = COLORS;
+    FONT_NOW = FONT;
     ITALIC = false;
     PLATE = false;
     PLATE_OP = 0.92;
