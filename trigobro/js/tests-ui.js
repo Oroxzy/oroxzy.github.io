@@ -12,14 +12,15 @@ import {
 } from './app.js';
 import {
   renderOutput, keysForText, scrollKeysForText, themeClassForText, resultSourceForLabel, resultOfFormula, orderedSolutionSteps, givenInputs,
-  failureAdvice, solverCaseExplanation, APPROX_NOTE, displayFractions,
+  failureAdvice, solverCaseExplanation, displayFractions,
 } from './solution.js';
+import { ROUNDING_NOTE, roundingNoteHtml } from '../shared/steps.js';
 import { explainKind } from './explain.js';
 import { convertAngle, isPlainNumber } from './converter.js';
 import { EXAMPLES } from './examples.js';
 import { fromRadians } from './angle.js';
 import { setLanguage, currentLanguage, isUsingSystemLanguage, auto } from './i18n.js';
-import { additionalFormulaSteps, classificationFormulaSteps, failureFormulaSteps, texNumericValue } from './trig-core.js';
+import { additionalFormulaSteps, classificationFormulaSteps, failureFormulaSteps, texNumericValue, traceApproxRelations } from './trig-core.js';
 import { renderTriangleSvg } from './figure.js';
 import { versionFrom, isNewVersion } from '../shared/sw-update.js';
 import { selfCheckTargets, evaluateEntries, summaryText, readEntry, judgeValue } from './self-check.js';
@@ -1203,7 +1204,7 @@ async function reviewRound2Checks() {
   const sss = typedWindow([['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5']]);
   const sssHtml = cardsHtml(sss);
   const kinds = classificationFormulaSteps(sss.currentSolution, 3);
-  check(!sssHtml.includes('\\approx') && !sssHtml.includes(APPROX_NOTE[0]) && sssHtml.includes('\\right)=\\underline{\\underline{36.87^{\\circ}}}')
+  check(!sssHtml.includes('\\approx') && !sssHtml.includes('sol-round-note') && sssHtml.includes('\\right)=\\underline{\\underline{36.87^{\\circ}}}')
     && sssHtml.includes('=\\underline{\\underline{\\text{6.283}}}') && !sssHtml.includes('markiert ein gerundetes Ergebnis'),
   'X-4: 3/4/5: α = arccos(…) = 36.87°, Uᵢ = 2π · 1 = 6.283 – kein „≈“ und kein Hinweis');
   check(kinds[1].symbolicFormula.includes('c^2=a^2+b^2') && kinds[1].substitutedFormula.includes('=\\text{25}\\quad =\\quad a^2')
@@ -1214,11 +1215,52 @@ async function reviewRound2Checks() {
     'TB2-16: spitzwinklig: „grösster Winkel < 90°“, Zahlenzeile mit „<“');
   check(sssHtml.includes('\\mathrel{\\Rightarrow \\text{rechtwinklig}}') && !sssHtml.replace(/\\mathrel\{\\Rightarrow \\text\{[^{}]*\}\}/g, '').includes('\\Rightarrow'),
     'TB2-16: „⇒ rechtwinklig“ bricht nicht um (\\mathrel um Pfeil und Wort)');
-  const sasHtml = cardsHtml(typedWindow([['InputSideA', '7'], ['InputSideB', '5'], ['InputAngleGamma', '60']]));
-  const approxAt = sasHtml.indexOf(APPROX_NOTE[0]);
-  check(sasHtml.includes('s=\\dfrac{\\text{18.245}}{2}\\approx') && approxAt >= 0 && approxAt < sasHtml.indexOf('data-section="given"')
-    && sasHtml.includes('class="sol-note sol-given tb-approx-note"'),
-  'X-4: a = 7, b = 5, γ = 60°: s = 18.245 / 2 ≈ 9.122 (genau 9.1225) – Hinweis „≈: …“ oben im Lösungsweg');
+  const sasWindow = typedWindow([['InputSideA', '7'], ['InputSideB', '5'], ['InputAngleGamma', '60']]);
+  const sasHtml = cardsHtml(sasWindow);
+  const sasSolution = renderOutput(sasWindow.output, { ...sasWindow.outputCtx, explain: false }).solution;
+  check(sasHtml.includes('s=\\dfrac{\\text{18.245}}{2}\\approx') && sasSolution.startsWith(roundingNoteHtml()) && sasSolution.indexOf('data-section="given"') > 0
+    && roundingNoteHtml() === `<p class="sol-round-note">${ROUNDING_NOTE}</p>` && (sasHtml.match(/class="sol-round-note"/g) || []).length === 1 && !sasHtml.includes('tb-approx-note'),
+  'X-4: a = 7, b = 5, γ = 60°: s = 18.245 / 2 ≈ 9.122 (genau 9.1225) – gemeinsamer Hinweis „≈: …“ (shared/steps.js) einmal, zuoberst im Lösungsweg');
+  // Restpunkte: „=“/„≈“ mit relation() aus shared/steps.js, der Hinweis über approxMark/roundingNote wie in den anderen Apps
+  const sssPlain = renderOutput(sss.output, { ...sss.outputCtx, explain: false }).solution;
+  const sssExplained = renderOutput(sss.output, { ...sss.outputCtx, explain: true }).solution;
+  const sasExplained = renderOutput(sasWindow.output, { ...sasWindow.outputCtx, explain: true }).solution;
+  check(!sssPlain.includes('sol-round-note') && !sssExplained.includes('sol-round-note') && sasExplained.startsWith(roundingNoteHtml()),
+    'Restpunkte: ohne „≈“ kein Hinweis (3/4/5, auch in „Erklärt“), mit „≈“ der gemeinsame Hinweis (7/5/60°, auch in „Erklärt“)');
+  // Ein „≈“ aus den Schritten, die schon beim Rechnen entstehen: Der Hinweis kommt auch beim erneuten Anzeigen ohne neue
+  // Rechnung (Stufe gewechselt), weil solution.js die Zahlen dieses „≈“ beim Anzeigen noch einmal an relation() gibt
+  const traced = new MainWindow(new NullView());
+  traced.checkCoreTriangleOnlyChanged(true);
+  traced.setDecimals(1);
+  for (const [name, value] of [['InputSideA', '2'], ['InputSideB', '17'], ['InputAngleGamma', '40']]) traced.textChanged(name, value);
+  traced.calculate();
+  const tracedBeta = traced.currentSolution.traceSteps.find((s) => s.substitutedFormula.includes('\\approx'));
+  const tracedViews = [false, true, false].map((explain) => renderOutput(traced.output, { ...traced.outputCtx, explain }).solution);
+  check(tracedBeta && tracedBeta.substitutedFormula.endsWith('\\right)\\approx 135.2^{\\circ}') && traceApproxRelations(tracedBeta.substitutedFormula).length === 1
+    && tracedViews.every((html) => html.startsWith(roundingNoteHtml())),
+  `Restpunkte: a = 2, b = 17, γ = 40° (eine Stelle, nur Seiten und Winkel): β = arccos(…) ≈ 135.2° steht schon beim Rechnen fest – Hinweis bei jedem Anzeigen (${tracedBeta ? tracedBeta.substitutedFormula : 'kein ≈'})`);
+  // Halbe Einheiten: genau 2 · 10.0125 = 20.025 ergibt gerundet 20.03, also „≈ 20.02“ (vorher „=“ wegen Gleitkomma)
+  const half = cardsHtml(typedWindow([['InputSideA', '20'], ['InputSideB', '1'], ['InputAngleGamma', '90']], { decimals: 2 }));
+  check(half.includes('d_u=2\\cdot \\text{10.0125}\\approx \\underline{\\underline{\\text{20.02}}}'), 'Restpunkte: dᵤ = 2 · 10.0125 ≈ 20.02 (genau 20.025)');
+  // Tausendertrennzeichen und Nullen am Ende: „12'000“ steht bei zwei Stellen für 12 000.00
+  const big = typedWindow([['InputSideA', '3000'], ['InputSideB', '4000'], ['InputSideC', '5000']], { decimals: 2 });
+  const bigHtml = cardsHtml(big).replace(/&#39;/g, "'");
+  check(bigHtml.includes("U=\\text{3'000}+\\text{4'000}+\\text{5'000}=\\underline{\\underline{\\text{12'000}}}")
+    && bigHtml.includes("\\sin(36.8699^{\\circ})\\approx \\underline{\\underline{\\text{6'000'000}}}"),
+  'Restpunkte: 3000/4000/5000: U = 3\'000 + 4\'000 + 5\'000 = 12\'000, F = ½ · 4\'000 · 5\'000 · sin(36.8699°) ≈ 6\'000\'000 (genau 6\'000\'000.33)');
+  // TB2-16 mit relation(): „=“ zwischen c² und a² + b², wenn die gezeigten Werte gleich sind; sonst „≈“ und der Hinweis
+  const nearRight = (decimals) => typedWindow([['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5.000001']], { decimals });
+  const near4 = classificationFormulaSteps(nearRight(4).currentSolution, 4)[1].substitutedFormula;
+  const near6Window = nearRight(6);
+  const near6 = classificationFormulaSteps(near6Window.currentSolution, 6)[1].substitutedFormula;
+  const near6Solution = renderOutput(near6Window.output, { ...near6Window.outputCtx, explain: false }).solution;
+  check(near4.includes('=\\text{25}\\quad =\\quad a^2') && near6.includes('=\\text{25.00001}\\quad \\approx \\quad a^2') && near6Solution.startsWith(roundingNoteHtml()),
+    `TB2-16/Restpunkte: 3/4/5.000001: „25 = 25“ mit vier Stellen, „25.00001 ≈ 25“ mit sechs (mit Hinweis) – nie „25 ≈ 25“ (${near4} | ${near6})`);
+  // „E ≈ 0“ der Numerik ist kein Rundungszeichen (relation() setzt es nicht): kein Hinweis, wenn sonst nichts gerundet ist
+  const numeric = typedWindow([['InputSideC', '19'], ['InputInradius', '7'], ['InputCircumradius', '22']], { decimals: 0 });
+  const numericSolution = renderOutput(numeric.output, { ...numeric.outputCtx, explain: false }).solution;
+  check(numericSolution.includes('E&amp;\\approx 0') && numericSolution.replace(/E&amp;\\approx 0/g, '').indexOf('\\approx') < 0 && !numericSolution.includes('sol-round-note'),
+    'Restpunkte: c = 19, r = 7, R = 22 (numerisch): „E ≈ 0“ löst den Hinweis zu gerundeten Zahlen nicht aus');
   // TB2-13: Brüche in den Formelzeilen in voller Grösse, ein Bruch im Bruch bleibt klein
   check(displayFractions('a=\\frac{\\frac{1}{2}}{b}+\\sqrt{\\frac{c}{d}}') === 'a=\\dfrac{\\frac{1}{2}}{b}+\\sqrt{\\dfrac{c}{d}}'
     && displayFractions('\\left(\\frac{x}{y}\\right)\\cdot\\tfrac{1}{2}') === '\\left(\\dfrac{x}{y}\\right)\\cdot\\tfrac{1}{2}'
@@ -1226,9 +1268,13 @@ async function reviewRound2Checks() {
   'TB2-13: \\dfrac statt \\frac in den Formelzeilen (verschachtelt innen \\frac)');
   setLanguage('en');
   const sssEn = cardsHtml(typedWindow([['InputSideA', '3'], ['InputSideB', '4'], ['InputSideC', '5']]));
-  const sasEn = cardsHtml(typedWindow([['InputSideA', '7'], ['InputSideB', '5'], ['InputAngleGamma', '60']]));
+  const sasEnWindow = typedWindow([['InputSideA', '7'], ['InputSideB', '5'], ['InputAngleGamma', '60']]);
+  const sasEn = renderOutput(sasEnWindow.output, { ...sasEnWindow.outputCtx, explain: false }).solution;
+  const noteEn = roundingNoteHtml();
   setLanguage('de');
-  check(sssEn.includes('\\text{largest angle}=90^{\\circ}') && sasEn.includes(APPROX_NOTE[1]), 'X-4/TB2-16 englisch: „largest angle = 90°“, Hinweis zu „≈“');
+  check(sssEn.includes('\\text{largest angle}=90^{\\circ}') && !sssEn.includes('sol-round-note') && sasEn.startsWith(noteEn)
+    && noteEn === `<p class="sol-round-note">${sharedEnglish[ROUNDING_NOTE]}</p>` && !sasEn.includes(ROUNDING_NOTE),
+  `X-4/TB2-16 englisch: „largest angle = 90°“, gemeinsamer Hinweis zu „≈“ auf Englisch (${noteEn})`);
 
   // X-3, X-11, X-15, X-16, X-23, X-24: Wortlaute wie in den anderen Apps
   const texts = uiTextTable();

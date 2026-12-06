@@ -18,12 +18,15 @@
 // Texte: Meldungen und Titel aus Desktop und Rechenkern bleiben deutsch und laufen beim Anzeigen durch auto(),
 // Formeln durch formula(); Texte, die es nur im Web gibt, stehen mit text(de, en) hier.
 import { escapeHtml } from '../shared/format.js';
-import { tex, step, note, underlined } from '../shared/steps.js';
+import {
+  tex, step, note, underlined, relation, approxMark, roundingNote,
+} from '../shared/steps.js';
 import { auto, formula, t, text } from './i18n.js';
 // step() schlägt Titel mit shared/i18n.js nach: dessen Sprache folgt der von TrigoBro (js/shared-lang.js)
 import './shared-lang.js';
 import {
   additionalFormulaSteps, classificationFormulaSteps, derivedValueFormulaSteps, failureFormulaSteps, resultFormulaSteps,
+  traceApproxRelations,
 } from './trig-core.js';
 import {
   formatMeasure, formatExact, formatMeasureForUnit, formatExactForUnit, fromRadians, shortSymbol,
@@ -736,12 +739,6 @@ export function displayFractions(source) {
 export const stepTex = (source) => tex(displayFractions(keepConclusion(formula(source))));
 const texHtml = stepTex;
 
-// Prüfrunde 2 (X-4): Hinweis zu „≈“ wie in den Statik-Apps, nur wenn im Lösungsweg ein „≈“ vorkommt. stepHtml zählt
-// die Zeilen mit „≈“; renderSolutionOutput und renderFailureOutput setzen den Zähler zurück und den Hinweis oben hin.
-export const APPROX_NOTE = ['≈: Mit den gezeigten, gerundeten Zahlen geht die Rechnung nicht genau auf.', '≈: with the rounded numbers shown, the calculation does not come out exactly.'];
-let approxCount = 0;
-const approxNoteHtml = () => (approxCount ? `<p class="sol-note sol-given tb-approx-note">${html(text(...APPROX_NOTE))}</p>` : '');
-
 // Nur Web (Prüfrunde 2, X-8 und TB2-8): Titel als Stichwort, der Rest als graue Hinweiszeile – „Seite c“ und darunter
 // „über Sinussatz“ statt „Seite c über Sinussatz berechnet.“; einheitlich ohne Schlusspunkt. Nur die Anzeige:
 // Schlüssel, „Warum?“-Boxen und Tests arbeiten weiter mit dem deutschen Titel des Rechenkerns.
@@ -768,8 +765,13 @@ export function stepHtml(number, item, x = null, seenWhy = null) {
   // Zusatzwerte: der gemeinsame Satz steht einmal über der Gruppe (stepsHtml)
   if (trimmed(item.detail) && !item.derived) body += note(multiline(auto(item.detail)));
   if (symbolic) body += `<div class="sol-eq sol-symbolic">${texHtml(symbolic)}</div>`;
+  // Prüfrunde 2 (Restpunkte): Die „≈“ der Formeln hat relation() (shared/steps.js) im Rechenkern gesetzt, meist schon
+  // beim Rechnen. Hier, beim Aufbau des Lösungswegs, bekommt relation() dieselben Zahlen noch einmal: So zählt jedes
+  // gezeigte „≈“ für den gemeinsamen Hinweis (roundingNote in renderOutput), ein „≈“ in einer „Warum?“-Box nicht.
+  for (const source of [symbolic, substituted]) {
+    for (const [calc, shown] of traceApproxRelations(source)) relation(calc, shown);
+  }
   if (substituted) {
-    if (substituted.includes('\\approx')) approxCount++;
     const result = resultOfFormula(substituted);
     // Prüfrunde 2 (TB2-8): Steht das Ergebnis am Ende der Einsetzzeile, ist es dort doppelt unterstrichen; „Prüfung“
     // und der Druck zeigen dann die grüne Ergebniszeile nicht noch einmal (tb-res-dup, css/trigobro.css)
@@ -909,8 +911,9 @@ function solvedNoteHtml(solution, ctx) {
 
 // Hinweis zur Rundung über dem Ablauf (nur Web): Die Schritte rechnen mit den ungerundeten Zwischenwerten, angezeigt
 // sind gerundete – sonst wirkt z. B. „F = 6 · 7.6 / 2 = 22.801“ falsch. Im Prüfungsmodus (und in dessen Druck)
-// ausgeblendet (css/trigobro.css). Prüfrunde 2 (X-4): „≈“ erklärt der gemeinsame Hinweis oben (APPROX_NOTE).
-function roundingNoteHtml() {
+// ausgeblendet (css/trigobro.css). Prüfrunde 2 (X-4): „≈“ erklärt der gemeinsame Hinweis oben (shared/steps.js,
+// roundingNote).
+function unroundedNoteHtml() {
   return `<p class="tb-round-note">${html(text(
     'Gerechnet wird mit ungerundeten Werten. Eingaben stehen so da, wie sie eingegeben wurden, Zwischenwerte mit zwei Stellen mehr als das Ergebnis.',
     'The calculation uses unrounded values. Inputs are shown as entered, intermediate values with two more digits than the result.',
@@ -962,7 +965,7 @@ function renderSolutionOutput(output, ctx) {
   // Lösungsweg
   const steps = orderedSolutionSteps(solution, output.parseLog, ctx);
   let body = partHtml(t('section.given'), 'given', givenGridHtml(ctx));
-  body += partHtml(t('section.calculation'), 'calculation', roundingNoteHtml() + stepsHtml(steps, 1, explainContext(ctx, 'calculation', solution)));
+  body += partHtml(t('section.calculation'), 'calculation', unroundedNoteHtml() + stepsHtml(steps, 1, explainContext(ctx, 'calculation', solution)));
   const classification = classificationStepsHtml(solution, ctx);
   if (classification) body += partHtml(text('Dreiecksart', 'Triangle type'), 'classification', classification);
   if (!ctx.coreOnly) {
@@ -1034,10 +1037,11 @@ export function renderOutput(output, ctx) {
   const context = ctx || {};
   const render = { solution: output && output.solution ? renderSolutionOutput : null, failure: renderFailureOutput, preview: renderPreviewOutput }[kind];
   if (!render) return { summary: '', result: '', solution: EMPTY_SOLUTION(), showResult: false };
-  // Prüfrunde 2 (X-4): Hinweis zu „≈“ oben im Lösungsweg, nur wenn eine Zeile „≈“ enthält (stepHtml zählt)
-  approxCount = 0;
+  // Prüfrunde 2 (X-4, Restpunkte): gemeinsamer Hinweis zu „≈“ (shared/steps.js) wie in den anderen Apps zuoberst im
+  // Lösungsweg, unter dessen Kopf – nur wenn beim Aufbau ein „≈“ aus relation() entstand (stepHtml zählt mit)
+  const mark = approxMark();
   const cards = render(output, context);
-  if (approxCount) cards.solution = approxNoteHtml() + cards.solution;
+  cards.solution = roundingNote(mark) + cards.solution;
   return cards;
 }
 

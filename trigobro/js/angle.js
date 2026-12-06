@@ -214,11 +214,19 @@ export function formatMeasure(wert, dezimalstellen) {
   const absWert = Math.abs(wert);
   if (absWert < 1e-9 || absWert >= 1e21) return exponentText(wert, Math.min(15, Math.max(1, places)));
   if (absWert >= 1e15) return formatNumber(Number(wert.toPrecision(15)), 0);
+  return formatNumber(wert, measurePlaces(wert, places));
+}
+
+// Nachkommastellen, auf die formatMeasure im Bereich 1e-9 … 1e15 rundet (ausserhalb: `dezimalstellen`). Der Text
+// zeigt sie nicht immer: Nullen am Ende fallen weg („25“ steht bei drei Stellen für 25.000).
+export function measurePlaces(wert, dezimalstellen) {
+  const places = Math.max(0, Math.trunc(Number(dezimalstellen) || 0));
+  const absWert = Math.abs(wert);
+  if (!Number.isFinite(wert) || wert === 0 || absWert < 1e-9 || absWert >= 1e15) return places;
   const magnitude = Math.floor(Math.log10(absWert));
   let shown = places;
   if (magnitude < 0) shown = Math.max(shown, -magnitude - 1 + Math.max(places, 1));
-  shown = Math.min(shown, Math.max(0, 14 - magnitude));
-  return formatNumber(wert, shown);
+  return Math.min(shown, Math.max(0, 14 - magnitude));
 }
 
 // Nur Web: eingegebener Wert, wie er getippt wurde (höchstens `gueltigeZiffern` gültige Ziffern, ohne Rauschen aus

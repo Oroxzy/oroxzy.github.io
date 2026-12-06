@@ -281,7 +281,7 @@ html[data-sol-mode="exam"] .sol-body .tb-res-dup { display: none !important; }
   html[data-theme="dark"] .wide-split:hover .wide-split-grip, html[data-theme="dark"] .wide-split.dragging .wide-split-grip { border-color: #60a5fa; color: #93c5fd; }
 }
 html.split-dragging, html.split-dragging * { cursor: col-resize !important; user-select: none !important; }
-@container app (max-width: 980px) { .sol-col > .card { scroll-margin-top: 58px; } }
+@container app (max-width: 980px) { .sol-col > .card { scroll-margin-top: var(--jump-margin); } }
 @media print { #wideButton, .wide-split { display: none !important; } }
 
 /* ---------- Dark Mode (Ausdruck bleibt hell) ---------- */

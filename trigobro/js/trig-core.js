@@ -17,7 +17,8 @@ import {
   piValue, valueIsFinite, relativeTolerance as trigoRelativeTolerance, triangleArea as trigoTriangleArea,
   circleArea, circleCircumference, cstr, cstrInt, EOL, xTrim, textEquals, textContains, textNthField,
 } from './trig-math.js';
-import { formatNumber, formatMeasure, formatExact } from './angle.js';
+import { formatNumber, formatMeasure, formatExact, measurePlaces } from './angle.js';
+import { relation } from '../shared/steps.js';
 
 // ---------------------------------------------------------------------------------------------
 // TriangleCalculationStep / TriangleSolution
@@ -76,8 +77,8 @@ export class TriangleSolution {
 
 let activeDecimalPlaces = 4;
 // Nur Web (Prüfrunde 05.12.): eingegebene Längen/Flächen und Winkel (Bogenmass) des laufenden Aufrufs; der
-// Lösungsweg zeigt sie so, wie sie eingegeben wurden (resolveTraceText). traceApproximate: „≈“ nach gerundeten
-// Ergebnissen (im Ergebnisraster aus).
+// Lösungsweg zeigt sie so, wie sie eingegeben wurden (resolveTraceText). traceApproximate: „≈“ vor einem Ergebnis,
+// das die gezeigten Zahlen nicht genau ergeben (traceShownRelation; im Ergebnisraster aus).
 let activeExactValues = [];
 let activeExactAngles = [];
 let traceApproximate = true;
@@ -2593,7 +2594,7 @@ function relativeTolerance(reference) {
 // - eingegebene Werte so, wie sie eingegeben wurden,
 // - das Ergebnis (nach „=“ am Ende der Formel bzw. vor „,“, „\quad“, „\\“, „&“) mit den eingestellten
 //   Dezimalstellen und „\approx“ statt „=“, wenn die gezeigten Zahlen es nicht ergeben (Prüfrunde 2, X-4:
-//   traceShownRelationIsEqual; vorher „≈“ bei jedem gerundeten Ergebnis),
+//   traceShownRelation mit relation() aus shared/steps.js; vorher „≈“ bei jedem gerundeten Ergebnis),
 // - Zwischenwerte mit zwei Stellen mehr.
 // Beträge unter 1 behalten genug gültige Ziffern (formatMeasure: 0.00361 statt 0.004).
 const TRACE_MARK = /\u0002([NSA])([^\u0003]*)\u0003/g;
@@ -2623,23 +2624,53 @@ function traceResultFollows(rest) {
   return /^\s*(?:$|,|\\quad|\\\\|&|\\end\{|\\Rightarrow)/.test(rest);
 }
 
-function traceRoundedDiffers(text, value) {
-  const shown = Number(String(text).replace(/'/g, ''));
-  if (!Number.isFinite(shown) || !Number.isFinite(value)) return false;
-  return abs(shown - value) > 0.000000000001 * max(abs(value), 1e-300);
+// Nur Web (Prüfrunde 2, X-4/TB2-16; Restpunkte): Rundungsregel aller Apps mit relation() aus shared/steps.js. „=“
+// steht vor dem Ergebnis, wenn die Rechnung mit den gezeigten Zahlen das gezeigte Ergebnis gibt (auf dessen Stellen
+// gerundet), sonst „≈“. Dass das Ergebnis selbst gerundet ist, zählt nicht („α = arccos(0.8) = 36.87°“, wie
+// „706.25 / 6.50 = 108.65 kN“). prefix: aufgelöster Text bis und mit dem „=“ vor dem Ergebnis. Ohne Zahlen davor
+// („c = 5.000“) oder mit Bezeichnungen, die sich nicht ausrechnen lassen („2r = 3“, „γ₀“), steht „=“. Lässt sich der
+// Ausdruck lesen, aber nicht ausrechnen (arccos von 1.0000003 aus gerundeten Zahlen), geht die Rechnung mit den
+// gezeigten Zahlen nicht auf: „≈“. Jedes „≈“ merkt sich resolveTraceText für den Hinweis (traceApproxRelations).
+function traceShownRelation(prefix, formatted, value) {
+  const expression = traceLastExpression(prefix);
+  if (!/[0-9]|\\pi/.test(expression)) return '=';
+  const calc = texEvaluate(expression);
+  const inputs = calc === null ? null : traceRelationInputs(calc, formatted, value);
+  if (!inputs) return '=';
+  const rel = relation(inputs[0], inputs[1]);
+  if (rel !== '=') traceApproxFound.push(inputs);
+  return rel;
 }
 
-// Nur Web (Prüfrunde 2, X-4/TB2-16): Rundungsregel der Statik-Apps. „=“ steht vor dem Ergebnis, wenn die Rechnung
-// mit den gezeigten Zahlen – auf die eingestellten Stellen gerundet – das gezeigte Ergebnis gibt; sonst „≈“. Dass
-// das Ergebnis selbst gerundet ist, zählt nicht („α = arccos(0.8) = 36.87°“, wie „706.25 / 6.50 = 108.65 kN“).
-// prefix: aufgelöster Text bis und mit dem „=“ vor dem Ergebnis. Lässt sich der letzte Ausdruck nicht lesen, gilt
-// die alte Regel (≈, wenn das Ergebnis gerundet ist).
-function traceShownRelationIsEqual(prefix, formatted, value) {
-  const expression = traceLastExpression(prefix);
-  if (!/[0-9]|\\pi/.test(expression)) return true;
-  const calc = texNumericValue(expression);
-  if (calc === null) return !traceRoundedDiffers(formatted, value);
-  return formatMeasure(calc, activeDecimalPlaces) === formatted;
+// Zahlen für relation(): die Rechnung mit den gezeigten Zahlen und das gezeigte Ergebnis als Text ohne
+// Tausendertrennzeichen, mit so vielen Nachkommastellen, wie gerundet wurde (formatMeasure lässt Nullen am Ende weg:
+// „25“ steht bei drei Stellen für 25.000). Exponentschreibweise (1.235e-12) und Beträge ab 1e15 (15 gültige Ziffern)
+// vergleicht relation() an der Mantisse. null, wenn das Ergebnis keine Zahl ist.
+function traceRelationInputs(calc, formatted, value) {
+  const m = /^(-?)(\d+)(?:\.(\d+))?(?:e([-+]?\d+))?$/.exec(String(formatted).replace(/'/g, ''));
+  if (!m) return null;
+  const fraction = m[3] || '';
+  const decimals = (digits, places) => {
+    const count = max(digits.length, places);
+    return count > 0 ? '.' + digits.padEnd(count, '0') : '';
+  };
+  // calc / 10^exponent in zwei Schritten (10^±308 allein liefe über)
+  const scaled = (exponent) => {
+    const half = Math.trunc(exponent / 2);
+    return calc / Math.pow(10, half) / Math.pow(10, exponent - half);
+  };
+  if (m[4] !== undefined) return [scaled(Number(m[4])), m[1] + m[2] + decimals(fraction, Math.min(15, Math.max(1, activeDecimalPlaces)) - 1)];
+  if (abs(value) >= 1e15) return [scaled(m[2].length - 1), m[1] + m[2][0] + decimals(m[2].slice(1, 15), 14)];
+  return [calc, m[1] + m[2] + decimals(fraction, measurePlaces(value, activeDecimalPlaces))];
+}
+
+// Nur Web (Restpunkte): „=“ oder „≈“ zwischen zwei gezeigten Ergebnissen einer Zeile (Winkelart: c² und a² + b²) mit
+// relation(): „=“, wenn right auf die Stellen des gezeigten left gerundet dasselbe ergibt. left ist so formatiert wie in
+// resolveTraceText. Liefert { rel, inputs }; ein „≈“ meldet der Aufrufer nach dem Auflösen mit addTraceApprox an.
+function traceShownComparison(left, right) {
+  const shown = traceValueIsExact('S', left) ? formatExact(left, 15) : formatMeasure(left, activeDecimalPlaces);
+  const inputs = traceRelationInputs(right, shown, left);
+  return inputs ? { rel: relation(inputs[0], inputs[1]), inputs } : { rel: '=', inputs: null };
 }
 
 // letzter Ausdruck vor dem „=“ am Ende: nach dem letzten „=“, „\approx“, „,“, „\quad“, „&“ … ausserhalb von Klammern
@@ -2675,8 +2706,15 @@ const TEX_FUNCTIONS = {
 
 // Zahlenwert eines eingesetzten TeX-Ausdrucks wie „\frac{1}{2}\cdot \text{4}\cdot \text{5}\cdot\sin(36.8699^{\circ})“.
 // Winkel stehen im Lösungsweg in Grad (^{\circ}); sin/cos/tan rechnen darum in Grad, arcsin/arccos/arctan geben Grad.
-// null, wenn der Ausdruck etwas anderes enthält (Text, Symbole, mehrzeilige Formeln).
+// null, wenn der Ausdruck etwas anderes enthält (Text, Symbole, mehrzeilige Formeln) oder keinen Zahlenwert hat.
 export function texNumericValue(source) {
+  const value = texEvaluate(source);
+  return value !== null && Number.isFinite(value) ? value : null;
+}
+
+// Wie texNumericValue, aber NaN bzw. ±Infinity, wenn sich der Ausdruck lesen, aber nicht ausrechnen lässt
+// (arccos von 1.0000003 aus gerundeten Zahlen, Überlauf bei 1e155²); null nur, wenn er sich nicht lesen lässt
+function texEvaluate(source) {
   const s = String(source);
   let i = 0;
   const fail = () => { throw new Error('tex'); };
@@ -2802,7 +2840,7 @@ export function texNumericValue(source) {
   try {
     const v = sum();
     skip();
-    return i >= s.length && Number.isFinite(v) ? v : null;
+    return i >= s.length ? v : null;
   } catch {
     return null;
   }
@@ -2813,6 +2851,7 @@ export function resolveTraceText(text) {
   if (!source.includes('\u0002')) return source;
   let output = '';
   let last = 0;
+  traceApproxFound = [];
   TRACE_MARK.lastIndex = 0;
   let match;
   while ((match = TRACE_MARK.exec(source)) !== null) {
@@ -2826,7 +2865,7 @@ export function resolveTraceText(text) {
       formatted = formatExact(shownValue, kind === 'A' ? 12 : 15);
     } else if (/=\s*$/.test(before) && traceResultFollows(rest)) {
       formatted = formatMeasure(shownValue, activeDecimalPlaces);
-      if (traceApproximate && kind !== 'N' && !traceShownRelationIsEqual(output + before, formatted, shownValue)) before = before.replace(/=\s*$/, '\\approx ');
+      if (traceApproximate && kind !== 'N' && traceShownRelation(output + before, formatted, shownValue) !== '=') before = before.replace(/=\s*$/, '\\approx ');
     } else {
       formatted = formatMeasure(shownValue, activeDecimalPlaces + (kind === 'N' ? 0 : 2));
     }
@@ -2835,7 +2874,35 @@ export function resolveTraceText(text) {
     output = output + before + formatted;
     last = TRACE_MARK.lastIndex;
   }
-  return output + source.slice(last);
+  const resolved = output + source.slice(last);
+  if (traceApproxFound.length) rememberTraceApprox(resolved, traceApproxFound);
+  return resolved;
+}
+
+// Nur Web (Prüfrunde 2, Restpunkte): Die Schritte des Lösungswegs entstehen hier – die meisten schon beim Rechnen –,
+// der gemeinsame Hinweis zu „≈“ (shared/steps.js: approxMark/roundingNote) erst beim Anzeigen. Darum merkt sich
+// resolveTraceText zu jedem aufgelösten Text die Zahlen der „≈“, die relation() gesetzt hat; js/solution.js gibt sie
+// beim Anzeigen des Schritts noch einmal an relation() (gleiche Zahlen, gleiches „≈“), so zählt der Hinweis sie mit.
+// Ein „≈“, das nicht aus relation() kommt (E ≈ 0 der Numerik, c² ≈ a² + b² der Winkelart), zählt nicht.
+const TRACE_APPROX_LIMIT = 2000;
+const traceApproxLog = new Map();
+let traceApproxFound = [];
+
+function rememberTraceApprox(text, relations) {
+  const key = String(text).trim();
+  traceApproxLog.delete(key);
+  traceApproxLog.set(key, relations.slice());
+  if (traceApproxLog.size > TRACE_APPROX_LIMIT) traceApproxLog.delete(traceApproxLog.keys().next().value);
+}
+
+// [[Rechnung, gezeigtes Ergebnis], …] der „≈“ aus relation() in einem aufgelösten Text (leer, wenn keins)
+export function traceApproxRelations(text) {
+  return traceApproxLog.get(String(text ?? '').trim()) || [];
+}
+
+// Ein „≈“ aus relation(), das nicht resolveTraceText gesetzt hat (traceShownComparison), zum aufgelösten Text dazu
+function addTraceApprox(text, inputs) {
+  rememberTraceApprox(text, [...traceApproxRelations(text), inputs]);
 }
 
 // Eingaben des laufenden Aufrufs merken (für resolveTraceText) und an die Lösungen hängen, damit die
@@ -3129,14 +3196,18 @@ export function classificationFormulaSteps(solution, decimalPlaces) {
     isObtuseKind = (!isRightKind) && (longestSquare > otherSquareSum);
   }
 
-  // Nur Web (Prüfrunde 2, TB2-16): Die Regel heisst „c² = a² + b²“; in der Zahlenzeile steht „=“, wenn beide Seiten
-  // genau gleich sind (3/4/5: „25 = 25“), sonst „≈“ (rechtwinklig nur innerhalb der Toleranz). Die Regelzeile für
+  // Nur Web (Prüfrunde 2, TB2-16): Die Regel heisst „c² = a² + b²“; in der Zahlenzeile steht zwischen c² und a² + b²
+  // „=“ oder „≈“ nach relation() wie bei jedem Ergebnis (Restpunkte; traceShownComparison): „=“, wenn a² + b² das
+  // gezeigte c² ergibt (3/4/5: „25 = 25“), sonst „≈“ (rechtwinklig nur innerhalb der Toleranz, z. B. „25.00001 ≈ 25“
+  // bei sechs Stellen) – nie „25 ≈ 25“. Die Regelzeile für
   // den Winkel ist allgemein („grösster Winkel = 90°“), damit sie nicht wörtlich der Zahlenzeile darunter gleicht.
   let shownRelation;
+  let comparison = null;
   if (isRightKind) {
     angleKind = 'rechtwinklig';
     relation = '=';
-    shownRelation = abs(longestSquare - otherSquareSum) <= 0.000000000001 * max(longestSquare, otherSquareSum) ? '=' : '\\approx ';
+    comparison = traceShownComparison(longestSquare, otherSquareSum);
+    shownRelation = comparison.rel === '=' ? '=' : '\\approx ';
     angleFormula = '\\text{grösster Winkel}=90^{\\circ}';
   } else if (isObtuseKind) {
     angleKind = 'stumpfwinklig';
@@ -3152,6 +3223,7 @@ export function classificationFormulaSteps(solution, decimalPlaces) {
   angleFormula += ' \\Rightarrow \\text{' + angleKind + '}';
 
   addFormulaStep(steps, 'Winkelart über längste Seite', longestSymbol + '=\\max(a,b,c),\\quad ' + longestSymbol + '^2' + relation + other1Symbol + '^2+' + other2Symbol + '^2 \\Rightarrow \\text{' + angleKind + '}', longestSymbol + '^2=' + traceSideTex(longestValue) + '^2=' + traceSideTex(longestSquare) + '\\quad ' + shownRelation + '\\quad ' + other1Symbol + '^2+' + other2Symbol + '^2=' + traceSideTex(other1Value) + '^2+' + traceSideTex(other2Value) + '^2=' + traceSideTex(otherSquareSum) + '\\Rightarrow \\text{' + angleKind + '}');
+  if (comparison && comparison.rel !== '=') addTraceApprox(steps[steps.length - 1].substitutedFormula, comparison.inputs);
   addFormulaStep(steps, 'Grösster Gegenwinkel', angleFormula, longestAngleSymbol + '=' + traceAngleTex(longestAngleValue) + '\\Rightarrow \\text{' + angleKind + '}');
   return steps;
 }

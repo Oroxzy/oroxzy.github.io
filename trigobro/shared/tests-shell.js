@@ -1,7 +1,8 @@
 // Tests der gemeinsamen Bedienung, gleich in allen Apps und ohne Browser prüfbar: Sprache aus Adresse, Speicher und
 // alten Schlüsseln (shared/i18n.js), Farbschema unter einem Schlüssel für alle Apps (shared/ui-prefs.js), Höhe der
-// klebenden Kopfzeile (shared/header.js), neue Version melden (shared/sw-update.js).
-import { pickLang, langReloadUrl, LANG_KEY, LEGACY_LANG_KEYS } from './i18n.js';
+// klebenden Kopfzeile (shared/header.js), neue Version melden (shared/sw-update.js), Verlauf für ↶/↷ über den
+// Sprachwechsel (shared/i18n.js stashHistory, takeHistory).
+import { pickLang, langReloadUrl, LANG_KEY, LEGACY_LANG_KEYS, stashHistory, takeHistory, useLang } from './i18n.js';
 import { pickTheme, THEME_KEY, LEGACY_THEME_KEYS } from './ui-prefs.js';
 import { headerLayout, STUCK_MARGIN } from './header.js';
 import { versionFrom, isNewVersion, SW_HOSTS } from './sw-update.js';
@@ -27,6 +28,103 @@ export function langPickChecks() {
   same('Adresse fürs Umschalten ohne Speicher', langReloadUrl('https://oroxzy.github.io/staticulator/?lang=de#m=alt', 'en', '#m=neu'), '/staticulator/?lang=en#m=neu');
   same('Andere Parameter bleiben, ohne neues System bleibt der Anker', langReloadUrl('http://localhost:8851/?x=1#m=abc', 'de'), '/?x=1&lang=de#m=abc');
   same('Anker auch ohne #', langReloadUrl('http://localhost:8851/', 'en', 'm=abc'), '/?lang=en#m=abc');
+  return checks;
+}
+
+// Sitzungsspeicher zum Testen: wie sessionStorage, mit Platz für quota Zeichen je Eintrag (sonst Fehler wie ein
+// voller Speicher); auch für die Tests der Apps mit ihren Beispielen (js/tests-english.js)
+export function memoryStorage(quota = Infinity) {
+  const items = new Map();
+  return {
+    items,
+    getItem: (key) => (items.has(key) ? items.get(key) : null),
+    setItem: (key, value) => {
+      if (String(value).length > quota) throw new Error('QuotaExceededError');
+      items.set(key, String(value));
+    },
+    removeItem: (key) => { items.delete(key); },
+  };
+}
+
+// Verlauf über den Sprachwechsel (Neuladen): ablegen, wiederholen, nur zum selben Stand, Platz begrenzt, Titel der
+// Beispiele in der neuen Sprache
+export function historyCarryChecks() {
+  const checks = [];
+  const same = (text, got, want) => checks.push({ ok: show(got) === show(want), text: `${text}: ${show(got)}${show(got) === show(want) ? '' : ` statt ${show(want)}`}` });
+  const snap = (x, title = 'Mein Träger', exampleId = '') => JSON.stringify({ model: { title, loads: [{ x }] }, exampleId });
+  const titleOf = (snapshot) => JSON.parse(snapshot).model.title;
+  const KEY = 'test-history-tab';
+  const [a, b, c, d] = [1, 2, 3, 4].map((x) => snap(x));
+
+  // ablegen und wieder holen: dieselben Schritte, danach ist der Eintrag weg
+  let storage = memoryStorage();
+  same('Abgelegt', stashHistory(KEY, { undo: [a, b], redo: [d], current: c }, { storage }), true);
+  same('Wiederhergestellt (↶ a, b; ↷ d)', takeHistory(KEY, c, { storage }), { undo: [a, b], redo: [d] });
+  same('Eintrag nach dem Holen gelöscht', storage.getItem(KEY), null);
+  same('Zweites Holen: nichts', takeHistory(KEY, c, { storage }), null);
+
+  // anderer Stand nach dem Neuladen (z. B. ein anderer Tab hat gespeichert): nicht übernehmen, trotzdem löschen
+  stashHistory(KEY, { undo: [a, b], redo: [], current: c }, { storage });
+  same('Anderes System: nicht übernommen', takeHistory(KEY, d, { storage }), null);
+  same('… und der Eintrag ist trotzdem weg', storage.getItem(KEY), null);
+  // Vergleich der App (z. B. nach sanitizeModel): gleich trotz anderer Schreibweise
+  stashHistory(KEY, { undo: [a], redo: [], current: c }, { storage });
+  same('Vergleich der App entscheidet', takeHistory(KEY, `${c} `, { storage, same: (x, y) => x.trim() === y.trim() }), { undo: [a], redo: [] });
+  stashHistory(KEY, { undo: [a], redo: [], current: c }, { storage });
+  same('Vergleich wirft: nicht übernommen', takeHistory(KEY, c, { storage, same: () => { throw new Error('kaputt'); } }), null);
+
+  // leerer Verlauf: nichts ablegen (und einen alten Eintrag entfernen)
+  storage.setItem(KEY, 'alt');
+  same('Leerer Verlauf: nichts abgelegt', stashHistory(KEY, { undo: [], redo: [], current: c }, { storage }), false);
+  same('… alter Eintrag entfernt', storage.getItem(KEY), null);
+  storage.setItem(KEY, '{"v":1,"current":');
+  same('Kaputter Eintrag: nichts', takeHistory(KEY, c, { storage }), null);
+  storage.setItem(KEY, JSON.stringify({ v: 2, current: c, undo: [a], redo: [] }));
+  same('Unbekannte Fassung: nichts', takeHistory(KEY, c, { storage }), null);
+
+  // Grenze der Schritte wie HISTORY_LIMIT der App: die nächsten bleiben
+  stashHistory(KEY, { undo: [a, b, d], redo: [a, b, d], current: c }, { storage });
+  same('Höchstens limit Schritte je Richtung (die nächsten)', takeHistory(KEY, c, { storage, limit: 2 }), { undo: [b, d], redo: [b, d] });
+
+  // Platz: zu gross → die entferntesten Schritte fallen weg, abwechselnd aus der längeren Richtung
+  const many = Array.from({ length: 10 }, (_, i) => snap(100 + i));
+  const one = JSON.stringify(many[0]).length + 1;
+  const base = JSON.stringify({ v: 1, current: c, undo: [], redo: [] }).length;
+  stashHistory(KEY, { undo: many.slice(0, 6), redo: many.slice(6), current: c }, { storage, maxChars: base + 5 * one });
+  same('Zu gross: die 5 nächsten Schritte bleiben (2 ↶, 3 ↷)', takeHistory(KEY, c, { storage }), { undo: many.slice(4, 6), redo: many.slice(7) });
+  same('Nur der Stand passt nicht hinein: nichts abgelegt', stashHistory(KEY, { undo: [a], redo: [], current: c }, { storage, maxChars: 10 }), false);
+  // voller Speicher: kein Fehler, nichts abgelegt
+  storage = memoryStorage(50);
+  same('Voller Speicher: kein Fehler, nichts abgelegt', [stashHistory(KEY, { undo: many, redo: [], current: c }, { storage }), storage.getItem(KEY)], [false, null]);
+  // kein Speicher (gesperrt) bzw. Speicher wirft
+  same('Ohne Speicher: ablegen geht nicht', stashHistory(KEY, { undo: [a], redo: [], current: c }, { storage: null }), false);
+  same('Ohne Speicher: nichts zu holen', takeHistory(KEY, c, { storage: null }), null);
+  const broken = { getItem() { throw new Error('gesperrt'); }, setItem() { throw new Error('gesperrt'); }, removeItem() { throw new Error('gesperrt'); } };
+  same('Speicher wirft: ablegen ohne Fehler', stashHistory(KEY, { undo: [a], redo: [], current: c }, { storage: broken }), false);
+  same('Speicher wirft: holen ohne Fehler', takeHistory(KEY, c, { storage: broken }), null);
+
+  // Titel eines Beispiels: reist als deutscher Schlüssel und kommt in der neuen Sprache zurück; ein eigener Titel und
+  // ein Titel ohne Beispiel bleiben, wie sie sind
+  storage = memoryStorage();
+  const exampleTitle = (id) => (id === 'ex1' ? 'Einfeldträger mit Einzellast' : null);
+  const dict = { 'Einfeldträger mit Einzellast': 'Simple beam with point load' };
+  try {
+    useLang('de');
+    const deExample = snap(1, 'Einfeldträger mit Einzellast', 'ex1');
+    const deOwn = snap(2, 'Eigener Titel', 'ex1');
+    const deFree = snap(3, 'Einfeldträger mit Einzellast', '');
+    stashHistory(KEY, { undo: [deExample, deOwn], redo: [deFree], current: deExample }, { storage, exampleTitle });
+    useLang('en', dict);
+    const enExample = snap(1, 'Simple beam with point load', 'ex1');
+    const toEn = takeHistory(KEY, enExample, { storage, exampleTitle });
+    same('DE → EN: Titel des Beispiels übersetzt, eigener und ohne Beispiel bleiben', toEn && [...toEn.undo, ...toEn.redo].map(titleOf), ['Simple beam with point load', 'Eigener Titel', 'Einfeldträger mit Einzellast']);
+    stashHistory(KEY, { undo: [enExample], redo: [], current: snap(5, 'Simple beam with point load ', 'ex1') }, { storage, exampleTitle });
+    useLang('de');
+    const toDe = takeHistory(KEY, snap(5, 'Einfeldträger mit Einzellast', 'ex1'), { storage, exampleTitle });
+    same('EN → DE: zurück auf Deutsch (auch mit Leerzeichen am Ende)', toDe && toDe.undo.map(titleOf), ['Einfeldträger mit Einzellast']);
+  } finally {
+    useLang('de');
+  }
   return checks;
 }
 
@@ -74,6 +172,7 @@ export function versionChecks() {
 export function shellGroups() {
   return [
     { title: 'Sprache: Adresse, Speicher, alte Schlüssel, Umschalten ohne Speicher', source: 'shared/i18n.js (pickLang, langReloadUrl)', checks: langPickChecks() },
+    { title: 'Sprachwechsel: Verlauf für ↶/↷ bleibt', source: 'shared/i18n.js (stashHistory, takeHistory)', checks: historyCarryChecks() },
     { title: 'Farbschema: ein Schlüssel für alle Apps', source: 'shared/ui-prefs.js (pickTheme)', checks: themePickChecks() },
     { title: 'Kopfzeile: was beim Blättern klebt', source: 'shared/header.js (headerLayout)', checks: headerChecks() },
     { title: 'Offline-Speicher: neue Version melden', source: 'shared/sw-update.js, sw.js', checks: versionChecks() },

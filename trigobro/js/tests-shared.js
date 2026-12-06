@@ -9,7 +9,7 @@ import { useLang, lang as sharedLang, t as sharedT, tr as sharedTr, LANG_KEY as 
 import { shellGroups } from '../shared/tests-shell.js';
 import sharedEnglish from '../shared/i18n-en.js';
 import { MODES } from '../shared/ui-prefs.js';
-import { step, srcText, listText } from '../shared/steps.js';
+import { step, srcText, listText, ROUNDING_NOTE } from '../shared/steps.js';
 import { syncSharedLanguage } from './shared-lang.js';
 import { setLanguage, currentLanguage, isUsingSystemLanguage, STORAGE_KEY } from './i18n.js';
 import { MainWindow, NullView } from './app.js';
@@ -275,13 +275,25 @@ function noDoubleTranslationChecks() {
   const withShared = outputs('en');
   const withoutShared = outputs('de');
   syncSharedLanguage();
+  // Der Hinweis zu „≈“ (shared/steps.js, roundingNote) ist ein Text der gemeinsamen Module, kein eigener von TrigoBro:
+  // Ihn übersetzt das gemeinsame Wörterbuch (unten geprüft); der Vergleich lässt ihn weg
+  const roundNote = /<p class="sol-round-note">([^<]*)<\/p>/;
+  const own = (html) => html.replace(roundNote, '');
+  const notes = [];
   withShared.forEach(([id, html], i) => {
     parts++;
-    if (html !== withoutShared[i][1]) differing.push(id);
+    if (own(html) !== own(withoutShared[i][1])) differing.push(id);
+    const note = roundNote.exec(html);
+    if (note) notes.push(note[1]);
   });
   checks.push({
     ok: parts > 20 && !differing.length && sharedLang() === 'en',
     text: `Englisch: TrigoBros schon übersetzte Titel und Texte bleiben in den gemeinsamen Modulen, wie sie sind (${parts} Ausgaben gleich mit und ohne gemeinsames Wörterbuch)${differing.length ? ` – anders: ${differing.join(', ')}` : ''}`,
+  });
+  const english = sharedEnglish[ROUNDING_NOTE];
+  checks.push({
+    ok: notes.length > 0 && notes.every((note) => note === english),
+    text: `Englisch: Hinweis zu „≈“ aus dem gemeinsamen Wörterbuch („${english}“, ${notes.length} Ausgaben)`,
   });
   const title = step(1, 'Area', 'Heron', '');
   checks.push({ ok: title.includes('>Area<') && title.includes('Heron'), text: 'Englisch: step() lässt einen englischen Titel stehen' });

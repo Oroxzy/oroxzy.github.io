@@ -20,6 +20,9 @@
   --ctl-h-m: 32px;
   --ctl-h-s: 28px;
   --ctl-h-touch: 44px;
+  /* Sprungleiste (Handy, Tablet): Abschnitte landen beim Springen so weit unter dem oberen Rand, dass die klebende
+     Leiste (6 + --ctl-h-touch + 6 px und 1 px Linie) sie nicht verdeckt, mit 9 px Luft */
+  --jump-margin: calc(var(--ctl-h-touch) + 22px);
   /* Radien: Bedienelemente, Karten */
   --r-ctl: 8px;
   --r-card: 12px;
@@ -1483,12 +1486,13 @@ html[data-sol-mode="exam"] .sol-note.sol-given { color: var(--text); }
   svg.diagram:not(.dg-scaled) .dg-sub { font-size: 14px; }
 }
 
-/* Handy und Tablet (Prüfrunde C10): Sprungleiste zu den Abschnitten, klebt oben; die leere Titelkarte fällt weg */
+/* Handy und Tablet (Prüfrunde C10): Sprungleiste zu den Abschnitten, klebt oben; die leere Titelkarte fällt weg.
+   Knöpfe so hoch wie alle Tippziele (--ctl-h-touch), Abstand beim Springen --jump-margin */
 .jump-bar { display: none; }
 @container app (max-width: 980px) {
   .jump-bar { display: flex; gap: 4px; position: sticky; top: 0; z-index: 6; overflow-x: auto; padding: 6px 12px; background: var(--card); border-bottom: 1px solid var(--line); box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06); scrollbar-width: none; }
-  .jump-bar button { flex: 0 0 auto; min-height: 36px; padding: 4px 9px; font-size: 13px; }
-  .inputs, .results > .card { scroll-margin-top: 58px; }
+  .jump-bar button { flex: 0 0 auto; min-height: var(--ctl-h-touch); padding: 4px 9px; font-size: 13px; }
+  .inputs, .results > .card { scroll-margin-top: var(--jump-margin); }
   .result-head:has(#summary:empty):has(#messages:empty) { display: none; }
 }
 @media print { .jump-bar { display: none !important; } }
