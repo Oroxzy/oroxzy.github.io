@@ -47,7 +47,7 @@
    der Nenner nicht am unteren Rand der Zeile (overflow-y: hidden) anstösst */
 #solution :is(.sol-eq, .sol-res):has(.mfrac) { padding: 5px 0; }
 /* Sprungleiste (Handy, Tablet): die Karten stehen in den Rahmen, nicht direkt in .results (vgl. shared/app.css) */
-@container app (max-width: 980px) { :is(.wide-figures, .wide-results) > .card { scroll-margin-top: 58px; } }
+@container app (max-width: 980px) { :is(.wide-figures, .wide-results) > .card { scroll-margin-top: var(--jump-margin); } }
 
 /* Griff zwischen Skizze und Ergebnissen, gleich wie in Eisenlister (Werte von dort): durchgehende Trennlinie und
    runder Griff mit sechs Punkten (SVG in index.html), der beim Blättern oben im Bild bleibt; Hover, Fokus und

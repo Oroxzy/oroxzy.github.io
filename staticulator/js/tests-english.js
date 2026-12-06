@@ -4,7 +4,7 @@
 // selbst (index.html, js/app.js) prüft tools/i18n-check.mjs: jeder umhüllte Text hat einen Eintrag.
 import shared from '../shared/i18n-en.js';
 import app from './i18n-en.js';
-import { t } from '../shared/i18n.js';
+import { t, useLang, stashHistory, takeHistory } from '../shared/i18n.js';
 import { englishDesignChecks, englishTextChecks, i18nCoreChecks } from '../shared/tests-i18n.js';
 import { beamCaseRender, columnCaseRender, tensionCaseRender } from './tests-bemessung.js';
 import { EXAMPLES } from './examples.js';
@@ -13,7 +13,7 @@ import { renderSolution, renderMessages } from './solution.js';
 import { renderFigure } from './figure.js';
 import { renderDesignHtml, defaultDesign } from './design-ui.js';
 import { PROFILES } from '../data/profiles.js';
-import { shellGroups } from '../shared/tests-shell.js';
+import { shellGroups, memoryStorage } from '../shared/tests-shell.js';
 import { exampleGroupChecks } from './tests-ui.js';
 
 const DICTS = [shared, app];
@@ -39,6 +39,48 @@ function exampleOutputs(example) {
   return parts.join(' ');
 }
 
+// Verlauf für ↶/↷ über den Sprachwechsel mit den Beispielen dieser App, Stände wie js/app.js modelSnapshot: dieselben
+// Schritte nach DE → EN und zurück, Titel der Beispiele in der Sprache der Seite, ein eigener Titel bleibt; ein anderes
+// System nach dem Neuladen übernimmt den Verlauf nicht
+function historyCarryAppChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const show = (list) => (list ? list.map((snapshot) => JSON.parse(snapshot).model.title).join(' | ') : 'nichts');
+  const storage = memoryStorage();
+  const KEY = 'staticulator-web-history-tab';
+  const exampleTitle = (id) => {
+    const example = EXAMPLES.find((e) => e.id === id);
+    return example ? example.title : null;
+  };
+  // Stand wie modelSnapshot: System ohne Bemessung, Titel des Beispiels in der aktuellen Sprache
+  const snapshot = (example, title = t(example.title), exampleId = example.id) => {
+    const { design, ...system } = { ...JSON.parse(JSON.stringify(example.model)), title };
+    return JSON.stringify({ model: system, exampleId });
+  };
+  const [first, second, third] = EXAMPLES;
+  try {
+    useLang('de');
+    const de = [snapshot(first), snapshot(second), snapshot(third)];
+    const own = snapshot(second, 'Mein Träger', '');
+    add(stashHistory(KEY, { undo: [de[0], de[1]], redo: [own], current: de[2] }, { storage, exampleTitle }), 'DE: Verlauf (2 ↶, 1 ↷) abgelegt');
+    useLang('en', ...DICTS);
+    const en = [snapshot(first), snapshot(second), snapshot(third)];
+    const toEn = takeHistory(KEY, en[2], { storage, exampleTitle, limit: 100 });
+    add(toEn && JSON.stringify(toEn) === JSON.stringify({ undo: [en[0], en[1]], redo: [own] }) && en[0] !== de[0],
+      `DE → EN: dieselben Schritte, Titel englisch (${show(toEn && toEn.undo)}), eigener Titel bleibt (${show(toEn && toEn.redo)})`);
+    add(storage.getItem(KEY) === null, 'Eintrag nach dem Holen gelöscht');
+    add(stashHistory(KEY, { ...toEn, current: en[2] }, { storage, exampleTitle }), 'EN: Verlauf wieder abgelegt');
+    useLang('de');
+    const toDe = takeHistory(KEY, de[2], { storage, exampleTitle, limit: 100 });
+    add(toDe && JSON.stringify(toDe) === JSON.stringify({ undo: [de[0], de[1]], redo: [own] }), `EN → DE: wieder wie vorher (${show(toDe && toDe.undo)})`);
+    stashHistory(KEY, { undo: [de[0]], redo: [], current: de[1] }, { storage, exampleTitle });
+    add(takeHistory(KEY, de[2], { storage, exampleTitle }) === null && storage.getItem(KEY) === null, 'Anderes System nach dem Neuladen: Verlauf nicht übernommen, Eintrag gelöscht');
+  } finally {
+    useLang('de');
+  }
+  return checks;
+}
+
 export function englishGroups() {
   return [
     { title: 'Sprache: Startwert, Deutsch unverändert, Platzhalter', source: 'shared/i18n.js', checks: i18nCoreChecks() },
@@ -55,6 +97,7 @@ export function englishGroups() {
     // gemeinsame Bedienung (Prüfrunde 2): hier eingehängt, damit tests.html und tools/run-web-tests.mjs sie ohne
     // Änderung an js/tests.js mitnehmen
     ...shellGroups(),
+    { title: 'Sprachwechsel: Verlauf für ↶/↷ mit den Beispielen dieser App', source: 'js/app.js (stashHistoryForReload, takeCarriedHistory), shared/i18n.js', checks: historyCarryAppChecks() },
     { title: 'Beispielauswahl: Übungen, Lernaufgaben, Prüfungen, Trapez- und Dreieckslasten', source: 'js/examples.js (EXAMPLE_GROUPS)', checks: exampleGroupChecks() },
   ];
 }
