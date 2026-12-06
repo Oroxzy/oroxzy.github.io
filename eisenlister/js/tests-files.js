@@ -1,5 +1,5 @@
 // Tests Dateien: .eisenliste, .eisenprofil, Import .bprolist
-import { parseFile, serializeModel, parseBprolist, sanitizeProfile, serializeProfile, createProfile, fileBaseName } from './files.js';
+import { parseFile, serializeModel, parseBprolist, sanitizeProfile, serializeProfile, createProfile, fileBaseName, sanitizeMeta, KETTE_MAX } from './files.js';
 import { createModel, createPosition } from './model.js';
 import { sumLegsMm } from './rebar-core.js';
 
@@ -75,5 +75,9 @@ export function testGroups() {
   err = '';
   try { parseBprolist('irgendwas'); } catch (e) { err = e.message; }
   checks.push({ ok: err.includes('BenderPro'), text: 'fremde Textdatei wird abgelehnt' });
+  // Abstammung (meta.kette): nur kurze Kennungen, höchstens KETTE_MAX; Meta nur mit Kette bleibt
+  const km = sanitizeMeta({ kette: ['abcd1234', 'BAD!', 7, 'x', ...Array.from({ length: 60 }, (_, i) => `h${String(i).padStart(4, '0')}`)] });
+  const only = sanitizeMeta({ kette: ['abcd1234'] });
+  checks.push({ ok: km.kette[0] === 'abcd1234' && km.kette.length === KETTE_MAX && !km.kette.includes('BAD!') && only && only.kette.length === 1 && only.gespeichert === '' && sanitizeMeta({ kette: 'abc' }) === null, text: 'Kette in der Datei: bereinigt und gekürzt, ohne Kette kein Feld' });
   return [{ title: 'Dateien', checks }];
 }

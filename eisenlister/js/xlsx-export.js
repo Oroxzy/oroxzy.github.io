@@ -47,7 +47,7 @@ function commonData(model, profile) {
   header.REV_TEXT = lastRev ? lastRev.text : '';
   header.REV_DATUM = lastRev ? lastRev.datum : '';
   header.REV_AENDERUNG = lastRev ? revisionSummary(lastRev) : '';
-  header.REVISIONEN = rs.perRev.map((r) => [r.index, r.datum, r.text, `(${revisionSummary(r)})`].filter(Boolean).join(' ')).join('; ');
+  header.REVISIONEN = rs.perRev.map((r) => { const sum = revisionSummary(r); return [r.index, r.datum, r.text, sum ? `(${sum})` : ''].filter(Boolean).join(' '); }).join('; ');
   const revisions = rs.perRev.map((r) => ({ REV_INDEX: r.index, REV_DATUM: r.datum, REV_TEXT: r.text, REV_GEZ: r.gez, REV_AENDERUNG: revisionSummary(r) }));
   const dk = summarizeAccessories(l.zubehoer).map((z) => ({
     DK_KURZ: z.isDk ? 'DK' : (z.art === 'Stützbügel' ? 'StB' : ''),

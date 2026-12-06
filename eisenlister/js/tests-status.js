@@ -41,6 +41,87 @@ export async function testGroups() {
   c.push({ ok: r1418.von === at(2026, 12, 14) && r1418.bis === at(2026, 12, 18) && r1418b.von === at(2026, 12, 14) && r1418b.bis === at(2026, 12, 18) && !terminVorbei(r1418b, at(2026, 12, 16)) && terminText(r1418b, at(2026, 12, 16)) === 'läuft bis 18.12.' && terminText(r1418b, at(2026, 12, 19)) === 'überfällig seit 18.12.', text: 'Termin: Bereiche «14.–18.12.» und «14.12.–18.12.» – überfällig erst nach dem letzten Tag' });
   const juni = terminBezug('10.06.2026');
   c.push({ ok: juni === at(2026, 6, 10) && terminBezug('5.12.26') === at(2026, 12, 5) && terminBezug('2026-12-05') === at(2026, 12, 5) && terminBezug('') === null && day('15.6.', at(2026, 12, 15)) === '15.6.2027' && (() => { const t = parseTermin('15.6.', at(2026, 12, 15), juni); return t.jahr === 2026 && terminVorbei(t, at(2026, 12, 15)); })() && parseTermin('KW 25', now, terminBezug('05.12.2026')).jahr === 2027, text: 'Termin ohne Jahr mit Listendatum als Bezug: die Deutung bleibt, wie sie beim Eintragen war' });
+  // Prüfrunde 5: erster bis letzter Tag («14.12.2026–18.12.2026»), bei KW mit den Wochen («KW 50–51/2026»)
+  const fmt = (t) => `${new Date(t).getDate()}.${new Date(t).getMonth() + 1}.${new Date(t).getFullYear()}`;
+  const span = (s, n = now, datum = '') => {
+    const t = parseTermin(s, n, terminBezug(datum));
+    if (!t) return null;
+    return t.kind === 'kw' ? `KW ${t.kw}${t.kw2 ? `–${t.kw2}` : ''}/${t.jahr}: ${fmt(t.von)}–${fmt(t.bis)}` : `${fmt(t.von)}–${fmt(t.bis)}`;
+  };
+  const allSpans = (cases) => cases.every(([s, want, n, datum]) => span(s, n, datum) === want);
+  c.push({
+    ok: allSpans([
+      ['KW 22/26', 'KW 22/2026: 25.5.2026–29.5.2026', at(2026, 6, 8), '04.05.2026'],
+      ['KW 24/26', 'KW 24/2026: 8.6.2026–12.6.2026', at(2026, 6, 22), '20.04.2026'],
+      ['KW 23/27', 'KW 23/2027: 7.6.2027–11.6.2027', at(2027, 6, 21), '03.05.2027'],
+      ['KW 25/26', 'KW 25–26/2026: 15.6.2026–26.6.2026', at(2026, 6, 22), '01.06.2026'],
+      ['KW 22-26', 'KW 22–26/2026: 25.5.2026–26.6.2026', at(2026, 6, 8), '04.05.2026'],
+      ['KW 50/26', 'KW 50/2026: 7.12.2026–11.12.2026'],
+      ['KW 2/27', 'KW 2/2027: 11.1.2027–15.1.2027'],
+      ['KW 52/53', 'KW 52–53/2026: 21.12.2026–1.1.2027'],
+      ['KW 53/27', null],
+    ]) && terminText(parseTermin('KW 22/26', at(2026, 6, 8), terminBezug('04.05.2026')), at(2026, 6, 8)) === 'überfällig (KW 22)',
+    text: 'Termin: «KW 22/26» ist Woche 22 im Jahr 2026; nur die direkt folgende Woche («KW 25/26») und «KW 22-26» sind ein Bereich',
+  });
+  c.push({
+    ok: allSpans([
+      ['11.1.–15.1.2027', '11.1.2027–15.1.2027', now, '01.03.2026'],
+      ['13.12.–17.12.2027', '13.12.2027–17.12.2027', now, '05.12.2026'],
+      ['30.12.–2.1.2027', '30.12.2026–2.1.2027'],
+      ['30.–2.1.', '30.12.2026–2.1.2027', now, '05.12.2026'],
+      ['28.-3.1.', '28.12.2026–3.1.2027', at(2026, 12, 20), '18.12.2026'],
+      ['1.-3.1.', '1.1.2027–3.1.2027'],
+      ['31.12.–2.1.', '31.12.2026–2.1.2027'],
+      ['14.12.–18.12.26', '14.12.2026–18.12.2026'],
+      ['11.–15.1.2027', '11.1.2027–15.1.2027', now, '01.03.2026'],
+    ]),
+    text: 'Termin: Jahr nur am Ende gilt für den ganzen Bereich («11.1.–15.1.2027»); «30.–2.1.» beginnt im Vormonat',
+  });
+  c.push({
+    ok: allSpans([
+      ['14.12. bis 18.12.', '14.12.2026–18.12.2026'],
+      ['14.12./15.12.', '14.12.2026–15.12.2026'],
+      ['14.12. und 15.12.', '14.12.2026–15.12.2026'],
+      ['14. bis 18.12.', '14.12.2026–18.12.2026'],
+      ['14./15.12.', '14.12.2026–15.12.2026'],
+      ['14. und 15.12.', '14.12.2026–15.12.2026'],
+      ['14.+15.12.', '14.12.2026–15.12.2026'],
+      ['KW 50 bis 51', 'KW 50–51/2026: 7.12.2026–18.12.2026'],
+      ['KW 50+51', 'KW 50–51/2026: 7.12.2026–18.12.2026'],
+      ['KW 50 und 51', 'KW 50–51/2026: 7.12.2026–18.12.2026'],
+      ['KW 3/4', 'KW 3–4/2027: 18.1.2027–29.1.2027', at(2027, 1, 26), '11.01.2027'],
+      ['KW 8/9', 'KW 8–9/2027: 22.2.2027–5.3.2027'],
+      ['KW 1/2', 'KW 1–2/2027: 4.1.2027–15.1.2027'],
+      ['KW 52/1', 'KW 52–1/2026: 21.12.2026–8.1.2027'],
+      ['KW 3/04', 'KW 3–4/2027: 18.1.2027–29.1.2027'],
+    ]) && day('Mo 7.12. / Di 8.12.') === '7.12.2026' && terminText(parseTermin('KW 3/4', at(2027, 1, 26)), at(2027, 1, 26)) === 'diese Woche (KW 3–4)',
+    text: 'Termin: Bereiche auch mit «bis», «und», «/» und «+»; zweite Woche einstellig («KW 3/4») und über den Jahreswechsel («KW 52/1»)',
+  });
+  c.push({
+    ok: allSpans([
+      ['Etappe 2. 14.12.', '14.12.2026–14.12.2026'],
+      ['Etappe 2. 3.5.', '3.5.2027–3.5.2027'],
+      ['Achse 1.-4. 14.12.', '14.12.2026–14.12.2026'],
+      ['ø 10. 14.12.', '14.12.2026–14.12.2026'],
+      ['14.12. 0700', '14.12.2026–14.12.2026'],
+      ['14.12. 1400', '14.12.2026–14.12.2026'],
+      ['14.12. 2030', '14.12.2026–14.12.2026'],
+      ['12.12. 2027', '12.12.2027–12.12.2027'],
+      ['14.12. 10 Uhr', '14.12.2026–14.12.2026'],
+      ['Etappe 2, 14.12.', '14.12.2026–14.12.2026'],
+      ['18.12', null],
+    ]),
+    text: 'Termin: ein ungültiger Treffer verdeckt das Datum dahinter nicht; vierstellige Uhrzeit («14.12. 0700», «14.12. 2030») ist kein Jahr',
+  });
+  c.push({
+    ok: allSpans([
+      ['KW 53', null, at(2027, 3, 1), '01.03.2027'],
+      ['KW 53', null, at(2027, 7, 1)],
+      ['KW 53', 'KW 53/2026: 28.12.2026–1.1.2027', now, '05.12.2026'],
+      ['KW 53', 'KW 53/2026: 28.12.2026–1.1.2027', at(2027, 1, 10)],
+    ]),
+    text: 'Termin: «KW 53» in einem Jahr ohne Woche 53 ergibt kein Datum (nicht die KW 53 des Vorjahrs)',
+  });
   groups.push({ title: 'Liefertermin erkennen', checks: c });
 
   // ---------- Modell und Fingerabdruck ----------
@@ -156,6 +237,42 @@ export async function testGroups() {
   const pinned = buildRows({ library: lib, now, ansicht: { [done.projekt.id]: { angeheftet: true } } });
   const quiet = buildRows({ library: lib, now, ansicht: { [done.projekt.id]: { still: true } } });
   o.push({ ok: name(sugg) === 'Alt und fertig' && !archiveSuggestions(pinned, now).length && !archiveSuggestions(quiet, now).length && !archiveSuggestions(rows, now - 10 * DAY).length, text: 'Archiv vorschlagen: ganz abgegeben und über ein halbes Jahr unverändert; nicht angeheftet, nicht «nicht mehr fragen»' });
+  // Prüfrunde 5: Termine, die über 60 Tage vorbei sind, gelten als veraltet; alte Projekte kommen in den Archiv-Vorschlag
+  const old = (objekt, lists, geaendert) => {
+    const om = createModel();
+    om.projekt.objekt = objekt;
+    om.projekt.listen = lists.map((l) => createListe(l));
+    return indexEntry(makeRecord({ model: sanitizeModel(om), geaendert }));
+  };
+  const n5 = at(2026, 12, 5, 12);
+  const oldLib = [
+    old('Altprojekt 2023', [{ listeNr: '1', datum: '01.11.2023', liefertermin: '20.11.' }], at(2023, 11, 25)),
+    old('Altprojekt 2024 KW', [{ listeNr: '1', datum: '03.06.2024', liefertermin: 'KW 24' }], at(2024, 6, 20)),
+    old('Laufend', [{ listeNr: '1', datum: '01.12.2026', liefertermin: '10.12.' }], n5 - DAY),
+    old('Vor 60 Tagen', [{ listeNr: '1', datum: '01.10.2026', liefertermin: '6.10.2026' }], n5 - 30 * DAY),
+    old('Vor 61 Tagen', [{ listeNr: '1', datum: '01.10.2026', liefertermin: '5.10.2026' }, { listeNr: '2', datum: '01.10.2026', liefertermin: '' }], n5 - 30 * DAY),
+    old('Alt und neu', [{ listeNr: '1', datum: '01.09.2026', liefertermin: '1.9.' }, { listeNr: '2', datum: '01.12.2026', liefertermin: '20.12.' }], n5 - 3 * DAY),
+  ];
+  const oldRows = buildRows({ library: oldLib, now: n5 });
+  const byName = (x) => oldRows.find((r) => r.objekt === x);
+  const aun = listStats(byName('Alt und neu').listen, n5);
+  o.push({
+    ok: !byName('Altprojekt 2023').termin && !byName('Altprojekt 2024 KW').termin && !byName('Vor 61 Tagen').termin && byName('Vor 61 Tagen').terminListe === -1
+      && byName('Vor 60 Tagen').termin && byName('Laufend').termin && aun.terminListe === 1 && aun.termin.von === at(2026, 12, 20),
+    text: 'Projekt: ein offener Termin, der über 60 Tage vorbei ist, ist veraltet und zählt nicht als nächster Termin',
+  });
+  o.push({
+    ok: chipCounts(oldRows, { now: n5 }).termin === 2 && name(filterRows(oldRows, 'termin', { now: n5 })) === 'Laufend|Vor 60 Tagen'
+      && name(sortRows(oldRows, 'termin').slice(0, 3)) === 'Vor 60 Tagen|Laufend|Alt und neu',
+    text: '«Termin bald» und Ordnung nach Termin: veraltete Termine zählen nicht und kommen ans Ende wie «ohne Termin»',
+  });
+  const idle = archiveSuggestions(oldRows, n5);
+  const idleQuiet = buildRows({ library: oldLib, now: n5, ansicht: { [oldLib[0].id]: { still: true }, [oldLib[1].id]: { angeheftet: true } } });
+  o.push({
+    ok: name(idle) === 'Altprojekt 2023|Altprojekt 2024 KW' && !archiveSuggestions(idleQuiet, n5).length
+      && archiveSuggestions(oldRows, at(2024, 6, 20) + 365 * DAY).every((r) => r.objekt !== 'Altprojekt 2024 KW'),
+    text: 'Archiv vorschlagen: auch Projekte, die über ein Jahr unverändert sind, gleich welcher Status (nicht angeheftet, nicht «nicht mehr fragen»)',
+  });
   await setAnsichtMany(['s1', 's2'], { still: true });
   await setAnsicht('s1', { archiviert: true });
   const an = await getAnsicht();

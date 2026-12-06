@@ -45,7 +45,8 @@ function diff(from, to, key) {
 
 // Fingerabdruck des Inhalts (Positionen, Matten, Zubehör, Stahlsorte), wie ihn die Biegerei sieht: bei der Abgabe
 // festgehalten (liste.abgabeStand), daran erkennt die App «seither geändert». Umsortieren zählt nicht (nach id
-// geordnet). Die Sorte zählt erst, wenn sie nicht B500B ist – so bleiben Abgaben von vor dieser Regel gültig.
+// geordnet). Die Sorte zählt erst, wenn sie nicht B500B ist – so bleiben Abgaben von vor dieser Regel mit B500B
+// gültig; solche mit anderer Sorte gelten danach als «seither geändert» (kurzer Übergang, in Kauf genommen).
 export function contentStamp(liste) {
   const l = liste || {};
   const byId = (a, key) => (Array.isArray(a) ? a : []).map((x) => [String(x.id), key(x)]).sort((x, y) => (x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
@@ -105,7 +106,8 @@ export function revisionState(liste) {
 // Positionsnummern kurz: «3, 5, 12» bzw. bei vielen «3, 5, 7, … (24 Pos.)»
 const numbers = (list, max) => (list.length <= max ? list.join(', ') : `${list.slice(0, max).join(', ')}, … (${list.length} Pos.)`);
 
-// automatische Zusammenfassung einer Revision für Tabelle, Druck und Excel
+// automatische Zusammenfassung einer Revision für Tabelle, Druck und Excel. Ohne geänderte Position, aber mit Text
+// (z. B. «Stahlsorte B500B → B500A»): leer – der Text sagt es
 export function revisionSummary(r, maxArg = 12) {
   const max = Number.isInteger(maxArg) && maxArg > 0 ? maxArg : 12; // auch als map(revisionSummary) sicher
   const parts = [];
@@ -113,7 +115,7 @@ export function revisionSummary(r, maxArg = 12) {
   if (r.added.length) parts.push(`neu Pos. ${numbers(r.added, max)}`);
   if (r.removed.length) parts.push(`entfällt Pos. ${numbers(r.removed, max)}`);
   if (r.acc) parts.push('Distanzkörbe/Zubehör geändert');
-  return parts.length ? parts.join(' · ') : 'keine Änderung an Positionen';
+  return parts.length ? parts.join(' · ') : r.text ? '' : 'keine Änderung an Positionen';
 }
 
 // neue Revision: jetziger Stand als Grundlage (tiefe Kopie), rev. der Liste wird der neue Index

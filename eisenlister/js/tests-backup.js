@@ -172,5 +172,77 @@ export async function testGroups() {
     ok: tEmpty.map((s) => s.action).join(',') === 'neu,papierkorb' && tHere[1].action === 'gleich' && tInBin[1].action === 'gleich' && importSummary(tEmpty) === '1 importiert · 1 in den Papierkorb',
     text: `Wiederherstellen: Papierkorb der Sicherung kommt wieder in den Papierkorb, nur wenn es das Projekt hier nirgends gibt («${importSummary(tEmpty)}»)`,
   });
+
+  // ---------- Prüfrunde 5 ----------
+  // Nr. 2: mit Windows-Bordmitteln neu gepackt (Rückstrich im Pfad, Ordner der Sicherung mitgepackt)
+  const bsMap = await readZip(await writeZip(tEntries.map(([n, data, ms]) => [`Eisenlister-Sicherung 2026-12-05\\${n.replace(/\//g, '\\')}`, data, ms])));
+  const bsFiles = [...bsMap].filter(([n]) => n.endsWith('.eisenliste')).map(([n, bytes]) => ({ name: n.split('/').pop(), text: text(bytes), zip: true, trash: inTrashDir(n) }));
+  const bsInfo = [...bsMap].find(([n]) => n.split('/').pop() === BACKUP_INFO);
+  const bsPlan = await planImport(bsFiles, async () => undefined, { trashLookup: async () => undefined });
+  checks.push({
+    ok: bsPlan.map((s) => s.action).join(',') === 'neu,papierkorb' && bsFiles[1].name === 'Weggeworfen.eisenliste' && Boolean(bsInfo) && backupTrashDates(text(bsInfo[1]))[gone.projekt.id] === goneAm,
+    text: 'Wiederherstellen: neu gepackte Sicherung mit «\\» im Pfad – Papierkorb und Übersicht werden erkannt',
+  });
+
+  // Nr. 3 und 7a: dasselbe Projekt lebend und im Papierkorb, der Papierkorb steht in der ZIP vorne (und ist neuer)
+  const both = project('Lebend und im Papierkorb');
+  const bothBin = sanitizeModel({ ...both, projekt: { ...both.projekt, objekt: 'Stand im Papierkorb' } });
+  const bothPlan = await planImport([
+    { name: 'Stand im Papierkorb.eisenliste', text: serializeModel(bothBin, at('2026-12-03T00:00:00.000Z')), zip: true, trash: true },
+    { name: 'Lebend und im Papierkorb.eisenliste', text: serializeModel(both, at('2026-12-02T00:00:00.000Z')), zip: true },
+  ], async () => undefined, { trashLookup: async () => undefined });
+  checks.push({
+    ok: bothPlan.map((s) => s.action).join(',') === 'gleich,neu' && bothPlan[0].papierkorbDa === true && !bothPlan[1].papierkorbDa && bothPlan[1].name === 'Lebend und im Papierkorb.eisenliste'
+      && tHere[1].papierkorbDa === true && tInBin[1].papierkorbDa === true && importSummary(bothPlan) === '1 importiert · 1 aus dem Papierkorb der Sicherung nicht übernommen (gibt es hier)',
+    text: `Wiederherstellen: lebende Projekte zuerst – ein Papierkorb-Eintrag ist nie der Vergleichsstand; eigener Text, wenn er nicht übernommen wird («${importSummary(bothPlan)}»)`,
+  });
+
+  // Nr. 5: langes Objekt – copyModel kürzt vor dem Zusatz; die Kopie gilt trotzdem als derselbe Inhalt
+  const long = project('L'.repeat(195));
+  const longCopy = copyModel(long, 'aus Import');
+  checks.push({
+    ok: longCopy.projekt.objekt.endsWith(' (aus Import)') && contentKey(longCopy) === contentKey(long) && contentKey(project('L'.repeat(186) + 'a')) !== contentKey(project('L'.repeat(186) + 'b')),
+    text: 'Import: Datei ohne Datum mit langem Objekt wird nur einmal kopiert (Kopie und Datei gleich bis zur Länge der Kopie)',
+  });
+
+  // Nr. 4: als Datei gespeichert, aber mit einer Position im Editor, die noch nicht übernommen ist
+  const dr = project('Mit Entwurf');
+  const drWith = makeRecord({ model: dr, geaendert: Date.parse('2026-12-01T00:00:00.000Z'), saved: JSON.stringify(dr), draft: createPosition({ pos: 2, stk: 5 }), draftBase: '' });
+  const drWithout = makeRecord({ ...drWith, draft: null, draftBase: null });
+  const drFile = [{ name: 'Mit Entwurf.eisenliste', text: serializeModel(sanitizeModel({ ...dr, projekt: { ...dr.projekt, objekt: 'Mit Entwurf, neuer' } }), at('2026-12-03T00:00:00.000Z')) }];
+  const drPlan = await planImport(drFile, async () => drWith);
+  const drPlain = await planImport(drFile, async () => drWithout);
+  checks.push({
+    ok: drPlan[0].action === 'ersetzen' && drPlan[0].keepCopy === true && drPlain[0].action === 'ersetzen' && drPlain[0].keepCopy === false,
+    text: 'Import: ein gespeicherter Satz mit offener Position im Editor gilt als ungesichert – der Browser-Stand bleibt als Kopie',
+  });
+
+  // Nr. 1: Team-Ordner – das Projekt liegt dort in einer Datei, im Browser gibt es keinen Satz
+  const fo = project('Im Team-Ordner');
+  fo.projekt.listen[0].positionen.push(createPosition({ pos: 1, stk: 3 }));
+  const foNewer = sanitizeModel(JSON.parse(JSON.stringify(fo)));
+  foNewer.projekt.listen[0].positionen[0].stk = 48;
+  const foT = Date.parse('2026-12-03T00:00:00.000Z');
+  let asked = 0;
+  const inFolder = (model) => async (id) => {
+    asked++;
+    return id === model.projekt.id ? { json: JSON.stringify(sanitizeModel(model)), t: foT } : null;
+  };
+  const foFile = (iso, extra = {}) => [{ name: 'Im Team-Ordner.eisenliste', text: serializeModel(fo, iso ? at(iso) : null), zip: true, ...extra }];
+  const none = async () => undefined;
+  const fo1 = await planImport(foFile('2026-12-01T00:00:00.000Z'), none, { folderLookup: inFolder(fo) });
+  const fo2 = await planImport(foFile('2026-12-01T00:00:00.000Z'), none, { folderLookup: inFolder(foNewer) });
+  const fo3 = await planImport(foFile('2026-12-03T00:00:00.000Z'), none, { folderLookup: inFolder(foNewer) });
+  const fo4 = await planImport(foFile(''), none, { folderLookup: inFolder(foNewer) });
+  const fo5 = await planImport(foFile('2026-12-04T00:00:00.000Z'), none, { folderLookup: inFolder(foNewer) });
+  const fo6 = await planImport(foFile('2026-12-04T00:00:00.000Z', { trash: true }), none, { trashLookup: none, folderLookup: inFolder(foNewer) });
+  const fo7 = await planImport(foFile('2026-12-04T00:00:00.000Z'), none, { folderLookup: inFolder(project('Anderes')) });
+  const asked1 = asked;
+  const fo8 = await planImport(foFile('2026-12-04T00:00:00.000Z'), async () => makeRecord({ model: foNewer, geaendert: foT }), { folderLookup: inFolder(foNewer) });
+  const foActs = [fo1, fo2, fo3, fo4, fo5, fo6, fo7, fo8].map((s) => s[0].action).join(',');
+  checks.push({
+    ok: foActs === 'gleich,ordner,ordner,ordner,neu,gleich,neu,ersetzen' && fo6[0].papierkorbDa === true && asked === asked1 && importSummary(fo2) === '1 im Team-Ordner neuer oder gleich (übersprungen)',
+    text: `Wiederherstellen mit Team-Ordner: gleicher Inhalt, Ordnerdatei neuer, gleich alt oder Sicherung ohne Datum → übersprungen; nur ein neuerer Stand kommt (${foActs}; «${importSummary(fo2)}»)`,
+  });
   return [{ title: 'Sicherung und Import', checks }];
 }

@@ -5,7 +5,7 @@
 // was im Browser neuer ist, bleibt; nichts wird ungefragt überschrieben, was nur hier liegt.
 import { serializeModel, serializeProfile, fileBaseName, parseFile, EXT_LIST, EXT_PROFILE } from './files.js';
 import { sanitizeModel } from './model.js';
-import { projectTitle } from './library.js';
+import { projectTitle, draftPending } from './library.js';
 
 export const BACKUP_INFO = 'eisenlister-sicherung.json';
 export const BACKUP_FORMAT = 'eisenlister-sicherung';
@@ -13,10 +13,13 @@ export const TRASH_DIR = 'Papierkorb';
 
 // Inhalt ohne id und ohne den Zusatz «(aus Import)» am Objekt: daran erkennt der Import, dass eine Datei ohne Datum
 // schon als Kopie da ist (sonst entstünde bei jedem Import derselben Datei eine Kopie mehr). Ohne Objekt heisst die
-// Kopie nach dem Titel (copyModel), darum dann der Titel
+// Kopie nach dem Titel (copyModel), darum dann der Titel. copyModel kürzt ein langes Objekt vor dem Zusatz: darum
+// zählt das Objekt nur bis zu dieser Länge
+const IMPORT_TAG = ' (aus Import)';
 export function contentKey(model) {
   const p = model.projekt;
-  return JSON.stringify({ ...model, projekt: { ...p, id: '', objekt: String(p.objekt || projectTitle(model)).replace(/ \(aus Import\)$/, '') } });
+  const objekt = String(p.objekt || projectTitle(model)).replace(/ \(aus Import\)$/, '').slice(0, 200 - IMPORT_TAG.length);
+  return JSON.stringify({ ...model, projekt: { ...p, id: '', objekt } });
 }
 
 // Dateiname der Sicherung: «Eisenlister-Sicherung 2026-12-05.zip»
@@ -116,22 +119,32 @@ export const importKind = (name) => {
 //   ersetzen  die Datei ist neuer als der Stand im Browser; keepCopy: der Browser-Stand liegt in keiner Datei und
 //             bleibt als Kopie
 //   aelter    der Browser-Stand ist neuer (überspringen, melden)
+//   ordner    kein Satz im Browser, aber im Team-Ordner liegt eine Datei, die gleich alt oder neuer ist (oder die
+//             Datei hier hat kein Datum): überspringen, melden
 //   kopie     anderer Inhalt, aber kein Datum in der Datei: als Kopie (nichts geht verloren); liegt dieselbe Kopie
 //             schon da (contentKnown), gleich mit kopieDa
-//   papierkorb aus dem Papierkorb der Sicherung (f.trash): wieder in den Papierkorb, wenn es die id hier nicht gibt
+//   papierkorb aus dem Papierkorb der Sicherung (f.trash): wieder in den Papierkorb, wenn es die id hier nirgends gibt
+//             (sonst gleich mit papierkorbDa: nicht übernommen, auch wenn der Stand ein anderer ist)
 //   profil    ein Profil (.eisenprofil): nicht hier, sondern unter «Profil» laden
 //   fehler    nicht lesbar
 // Beim Ausführen kommen dazu: offen (in einem Tab offen, nicht ersetzt) und abgebrochen.
 // .bprolist (BenderPro) wird immer neu angelegt und bekommt pruefen = true («bitte prüfen»: Haken, Rollen).
-// contentKnown(key): gibt es ein Projekt mit diesem Inhalt (contentKey)? trashLookup(id): Eintrag im Papierkorb
-export async function planImport(files, lookup, { contentKnown = null, trashLookup = null } = {}) {
+// contentKnown(key): gibt es ein Projekt mit diesem Inhalt (contentKey)? trashLookup(id): Eintrag im Papierkorb.
+// folderLookup(id): Projekt in einer Datei im Team-Ordner → { json (bereinigtes Modell), t (ms) } oder null
+export async function planImport(files, lookup, { contentKnown = null, trashLookup = null, folderLookup = null } = {}) {
   const planned = new Map(); // id → { json, t } aus diesem Import
   const copies = new Set(); // Inhalt der Kopien aus diesem Import
-  const steps = [];
-  for (const f of files) {
-    // zip: aus einer Sicherung – der Stand steht in keiner verknüpften Datei
-    const step = { name: f.name, action: 'fehler', model: null, meta: null, notes: [], error: '', handle: f.handle || null, keepCopy: false, pruefen: false, zip: Boolean(f.zip), trash: Boolean(f.trash) };
-    steps.push(step);
+  const inFolder = async (id) => {
+    try { return folderLookup ? await folderLookup(id) : null; } catch { return null; }
+  };
+  // zip: aus einer Sicherung – der Stand steht in keiner verknüpften Datei
+  const steps = files.map((f) => ({ name: f.name, action: 'fehler', model: null, meta: null, notes: [], error: '', handle: f.handle || null, keepCopy: false, pruefen: false, zip: Boolean(f.zip), trash: Boolean(f.trash) }));
+  // erst alle lebenden Projekte, danach der Papierkorb: ein Papierkorb-Eintrag ist nie der Vergleichsstand für ein
+  // lebendes Projekt (steps[i] gehört weiter zu files[i])
+  const order = [...files.keys()].sort((i, j) => steps[i].trash - steps[j].trash);
+  for (const i of order) {
+    const f = files[i];
+    const step = steps[i];
     let result;
     try {
       result = parseFile(f.text, f.name);
@@ -164,16 +177,34 @@ export async function planImport(files, lookup, { contentKnown = null, trashLook
         let recJson;
         try { recJson = JSON.stringify(sanitizeModel(rec.model)); } catch { recJson = ''; }
         // gesichert: Satz und gespeicherter Stand roh gleich (nach dem Bereinigen hätte der Satz neue Felder, der alte
-        // gespeicherte Text nicht)
-        known = { json: recJson, t: rec.geaendert || 0, saved: typeof rec.saved === 'string' && rec.saved === JSON.stringify(rec.model) };
+        // gespeicherte Text nicht) und keine Position im Editor, die noch nicht übernommen ist
+        known = { json: recJson, t: rec.geaendert || 0, saved: typeof rec.saved === 'string' && rec.saved === JSON.stringify(rec.model) && !draftPending(rec) };
       }
     }
     if (step.trash) {
-      // aus dem Papierkorb der Sicherung: nur, wenn es das Projekt hier noch nirgends gibt
-      const there = known || (trashLookup && (await trashLookup(id)));
-      step.action = there ? 'gleich' : 'papierkorb';
-      if (!there) planned.set(id, { json, t, saved: false });
+      // aus dem Papierkorb der Sicherung: nur, wenn es das Projekt hier noch nirgends gibt (Browser, Papierkorb, Ordner)
+      const there = known || (trashLookup && (await trashLookup(id))) || (await inFolder(id));
+      if (there) {
+        step.action = 'gleich';
+        step.papierkorbDa = true;
+      } else {
+        step.action = 'papierkorb';
+        planned.set(id, { json, t, saved: false });
+      }
       continue;
+    }
+    if (!known) {
+      // kein Satz im Browser, aber eine Datei im Team-Ordner: nur ein neuerer Stand kommt dazu (er hiesse dort sonst
+      // «Änderungen im Browser»)
+      const there = await inFolder(id);
+      if (there && there.json === json) {
+        step.action = 'gleich';
+        continue;
+      }
+      if (there && (!t || (there.t || 0) >= t)) {
+        step.action = 'ordner';
+        continue;
+      }
     }
     if (!known) step.action = 'neu';
     else if (known.json === json) step.action = 'gleich';
@@ -204,8 +235,11 @@ export function importSummary(steps) {
   const ersetzt = n('ersetzen');
   if (neu) parts.push(`${neu} importiert`);
   if (ersetzt) parts.push(`${ersetzt} aktualisiert`);
-  if (n('gleich')) parts.push(`${n('gleich')} schon vorhanden`);
+  const binHere = steps.filter((s) => s.action === 'gleich' && s.papierkorbDa).length;
+  if (n('gleich') > binHere) parts.push(`${n('gleich') - binHere} schon vorhanden`);
+  if (binHere) parts.push(`${binHere} aus dem Papierkorb der Sicherung nicht übernommen (gibt es hier)`);
   if (n('aelter')) parts.push(`${n('aelter')} im Browser neuer`);
+  if (n('ordner')) parts.push(`${n('ordner')} im Team-Ordner neuer oder gleich (übersprungen)`);
   if (n('kopie')) parts.push(`${n('kopie')} als Kopie`);
   if (n('papierkorb')) parts.push(`${n('papierkorb')} in den Papierkorb`);
   if (n('offen')) parts.push(`${n('offen')} gerade offen, nicht ersetzt`);

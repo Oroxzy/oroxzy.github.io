@@ -55,7 +55,7 @@ function revTable(l, n = REV_ON_COVER) {
   const rows = all.slice(-Math.max(1, n));
   if (!rows.length) return '';
   const older = all.length - rows.length;
-  return `<table class="pp-revs"><thead><tr><th>rev.</th><th>Datum</th><th>Änderung${older ? ` <span>(${older} ältere Revisionen nicht aufgeführt)</span>` : ''}</th><th>gez.</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="c">${revMarkSvg(r.index, { size: 4.6, unit: 'mm', color: '#000' })}</td><td>${esc(r.datum)}</td><td>${r.text ? `${esc(r.text)}<br>` : ''}<span class="pp-rev-sum">${esc(revisionSummary(r))}</span></td><td>${esc(r.gez)}</td></tr>`).join('')}</tbody></table>`;
+  return `<table class="pp-revs"><thead><tr><th>rev.</th><th>Datum</th><th>Änderung${older ? ` <span>(${older} ältere Revisionen nicht aufgeführt)</span>` : ''}</th><th>gez.</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="c">${revMarkSvg(r.index, { size: 4.6, unit: 'mm', color: '#000' })}</td><td>${esc(r.datum)}</td><td>${r.text ? esc(r.text) : ''}${r.text && revisionSummary(r) ? '<br>' : ''}<span class="pp-rev-sum">${esc(revisionSummary(r))}</span></td><td>${esc(r.gez)}</td></tr>`).join('')}</tbody></table>`;
 }
 
 function coverFixedMm(model, s, profile, nRev = REV_ON_COVER) {

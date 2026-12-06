@@ -41,6 +41,18 @@ export function testGroups() {
   checks.push({ ok: ids(search(rows9, '101.1')) === garage.objekt && ids(search(rows9, '1011')) === garage.objekt, text: 'Suche: «101.1» findet «50127-101.1», nicht Liste «101» mit Bauteil «1. OG»' });
   checks.push({ ok: search(rows9, 'ost').length === 0 && search(rows9, 'ug').length === 0, text: 'Suche: «ost» und «ug» verbinden keine Wörter («Büro Stadthaus», «Neubau Garage»)' });
   checks.push({ ok: ids(search(rows9, '3og')) === garage.objekt && ids(search(rows9, '3.og')) === garage.objekt, text: 'Suche: «3og» findet «3. OG» (Leerzeichen nach dem Punkt zählt nicht)' });
+  // Prüfrunde 5: Komma, Strich und Doppelpunkt mit Leerzeichen trennen Wörter; nur «3. OG» wird eins
+  const rowsW = buildRows({ library: [
+    entry(project('Neubau, Erlenweg 5', { adresse: 'Hauptstrasse 5, 8000 Zürich' })),
+    entry(project('Umbau - Erker Süd')),
+    entry(project('Halle Meier', { unternehmer: 'Bauer AG' })),
+    entry(project('MFH Seeblick', {}, [{ listeNr: '12', bauteil: 'UG: Stützen' }, { listeNr: '7', bauteil: 'Wand 1. UG' }])),
+  ] });
+  checks.push({
+    ok: ids(search(rowsW, 'bauer')) === 'Halle Meier' && search(rowsW, '58000').length === 0 && search(rowsW, 'ugst').length === 0
+      && ids(search(rowsW, '1ug')) === 'MFH Seeblick' && search(rowsW, '1ug')[0].treffer.length === 1 && ids(search(rowsW, 'erlenweg 5')) === 'Neubau, Erlenweg 5',
+    text: 'Suche: «bauer» findet nicht «Neubau, Erlenweg», «58000» nicht «5, 8000 Zürich»; «1ug» findet «1. UG»',
+  });
   const nfd = buildRows({ library: [entry(project('Mu\u0308ller Halle'.normalize('NFD')))] });
   checks.push({ ok: search(nfd, 'mueller').length === 1 && search(nfd, 'müller').length === 1, text: 'Suche: zerlegte Umlaute (macOS-Dateinamen) werden mit «ue» gefunden' });
 
@@ -126,8 +138,9 @@ export function testGroups() {
   const groups = groupRows(sortRows(grows), now);
   const gt = groups.map((x) => `${x.titel}:${x.rows.map((r) => r.key).join(',')}`).join(' / ');
   checks.push({
-    ok: gt === 'Angeheftet:pin0,pin1,pin2,pin3,pin4 / Diese Woche:pin5,heute,montag / Diesen Monat:dez2 / Früher in 2026:nov30,aug / 2025:alt / Ohne Datum:null',
-    text: `Abschnitte: Angeheftet (höchstens ${PINNED_MAX}), Diese Woche ab Montag, Diesen Monat, Früher in 2026, 2025, ohne Datum am Schluss`,
+    ok: gt === 'Angeheftet:pin0,pin1,pin2,pin3,pin4,pin5 / Diese Woche:heute,montag / Diesen Monat:dez2 / Früher in 2026:nov30,aug / 2025:alt / Ohne Datum:null'
+      && groups.slice(1).every((x) => x.rows.every((r) => !r.angeheftet)),
+    text: `Abschnitte: alle Angehefteten unter «Angeheftet» (auch mehr als ${PINNED_MAX}, keines ohne Marke weiter unten), Diese Woche ab Montag, Diesen Monat, Früher in 2026, 2025, ohne Datum am Schluss`,
   });
   // Woche über den Monatswechsel: Montag 30.11. gehört zu «Diese Woche», nicht zu «Früher»
   const g2 = groupRows([g('mo', at(2026, 11, 30, 8)), g('okt', at(2026, 10, 1))], at(2026, 12, 2, 9));

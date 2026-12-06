@@ -2,7 +2,7 @@
 // archivieren, in den Papierkorb, Sicherung als .zip, mehrere Dateien importieren oder hineinziehen.
 // Die Seite liegt über dem Editor (body.start-mode); das offene Projekt bleibt darunter geladen.
 // Was den Zustand der App braucht (Öffnen, Sperren, Bibliothek im Speicher), kommt über deps aus app.js.
-import { buildRows, search, filterRows, chipCounts, sortRows, groupRows, dateText, weightText, archiveSuggestions, defaultDir, ARCHIVE_AFTER_DAYS, PINNED_MAX } from './overview.js';
+import { buildRows, search, filterRows, chipCounts, sortRows, groupRows, dateText, weightText, archiveSuggestions, defaultDir, ARCHIVE_AFTER_DAYS, ARCHIVE_IDLE_DAYS, PINNED_MAX } from './overview.js';
 import { parseTermin, terminBezug, terminText, terminLang, terminVorbei, datumKurz } from './termin.js';
 import { getAnsicht, setAnsicht, setAnsichtMany, mergeAnsicht, listTrash, restoreProject, deleteFromTrash, purgeTrash, duplicateModel, makeRecord, copyModel, addToTrash, draftPending, pKey, tKey, TRASH_DAYS } from './library.js';
 import { kvGet, kvSet, kvList } from './storage.js';
@@ -21,6 +21,7 @@ const CHIP_NAMES = { aktiv: 'Aktiv', termin: 'Termin bald', browser: 'Nur im Bro
 const WHY = {
   fehler: (s) => `nicht lesbar${s.error ? ` (${s.error})` : ''}`,
   aelter: () => 'im Browser liegt ein neuerer Stand – übersprungen',
+  ordner: () => 'im Team-Ordner liegt ein gleich alter oder neuerer Stand – übersprungen',
   kopie: () => 'anderer Stand ohne Datum – als Kopie angelegt',
   offen: () => 'gerade offen (hier oder in einem anderen Tab) – nicht ersetzt',
   profil: () => 'ein Profil – nicht übernommen (Knopf «Profil übernehmen» unten)',
@@ -124,7 +125,7 @@ export function createStartUi(d) {
       ui.visible = [];
       body.innerHTML = `<div class="st-empty"><p><b>Noch keine Projekte.</b> Neue beginnen, eigene Dateien öffnen oder das Beispiel ansehen.</p>`
         + '<p class="st-empty-actions"><button type="button" class="primary" data-act="new">Neues Projekt</button><button type="button" data-act="open">Dateien öffnen …</button><button type="button" data-act="example">Beispiel ansehen</button></p>'
-        + '<p class="muted">Tipp: Dateien (.eisenliste, Sicherung .zip) oder einen Ordner hierher ziehen.</p></div>';
+        + `<p class="muted">Tipp: Dateien (.eisenliste, Sicherung .zip)${d.canFolders() ? ' oder einen Ordner' : ''} hierher ziehen.</p></div>`;
       return;
     }
     if (!list.length) {
@@ -142,7 +143,7 @@ export function createStartUi(d) {
       return many ? `<th scope="col" class="${cls}"${aria}><button type="button" class="st-sort" data-sort="${key}">${label}${arrow}</button></th>` : `<th scope="col" class="${cls}">${label}</th>`;
     };
     const cols = withTermin ? 7 : 6;
-    let html = `<table class="start-table"><thead><tr>${sortTh('objekt', 'Objekt', 'st-c-main')}<th scope="col" class="num st-c-n">Listen</th>${withTermin ? sortTh('termin', 'Termin', 'st-c-termin') : ''}${sortTh('kg', 'Gewicht', 'num st-c-kg')}${sortTh('geaendert', 'Geändert', 'st-c-time')}<th scope="col" class="st-c-ort">Ort</th><th scope="col" class="st-c-act"><span class="visually-hidden">Aktionen</span></th></tr></thead>`;
+    let html = `<table class="start-table" aria-label="Projekte"><thead><tr>${sortTh('objekt', 'Objekt', 'st-c-main')}<th scope="col" class="num st-c-n">Listen</th>${withTermin ? sortTh('termin', 'Termin', 'st-c-termin') : ''}${sortTh('kg', 'Gewicht', 'num st-c-kg')}${sortTh('geaendert', 'Geändert', 'st-c-time')}<th scope="col" class="st-c-ort">Ort</th><th scope="col" class="st-c-act"><span class="visually-hidden">Aktionen</span></th></tr></thead>`;
     ui.visible = [];
     let left = ui.shown;
     for (const g of groups) {
@@ -238,7 +239,14 @@ export function createStartUi(d) {
     if (!rows.length) return;
     const names = rows.slice(0, 8).map(rowTitle).join(', ') + (rows.length > 8 ? ' …' : '');
     const months = Math.round(ARCHIVE_AFTER_DAYS / 30.5);
-    el.innerHTML = `<span title="${esc(names)}">${rows.length === 1 ? `«${esc(rowTitle(rows[0]))}» ist` : `${rows.length} Projekte sind`} ganz abgegeben und seit über ${months} Monaten unverändert – archivieren? Archivierte Projekte findet die Suche weiterhin.</span> <button type="button" data-act="suggest-archive">Archivieren</button> <button type="button" class="linkish" data-act="suggest-quiet">Nicht mehr fragen</button>`;
+    const years = Math.round(ARCHIVE_IDLE_DAYS / 365);
+    const idle = years === 1 ? 'einem Jahr' : `${years} Jahren`;
+    // ganz abgegeben und lange unverändert – oder (gleich welcher Status) sehr lange unverändert
+    const issued = rows.filter((r) => r.nListen > 0 && r.nAb === r.nListen).length;
+    const why = issued === rows.length ? `ganz abgegeben und seit über ${months} Monaten unverändert`
+      : issued ? `ganz abgegeben und seit über ${months} Monaten bzw. seit über ${idle} unverändert`
+        : `seit über ${idle} unverändert`;
+    el.innerHTML = `<span title="${esc(names)}">${rows.length === 1 ? `«${esc(rowTitle(rows[0]))}» ist` : `${rows.length} Projekte sind`} ${why} – archivieren? Archivierte Projekte findet die Suche weiterhin.</span> <button type="button" data-act="suggest-archive">Archivieren</button> <button type="button" class="linkish" data-act="suggest-quiet">Nicht mehr fragen</button>`;
   }
 
   async function archiveSuggested(quiet) {
@@ -260,12 +268,13 @@ export function createStartUi(d) {
     b.hidden = !t;
     if (t) $('startContinueTitle').textContent = `«${t.titel}»`;
   }
+  // Weiter mit: immer der Stand im Browser (wie beim Neuladen) – über die Ordner-Zeile bräuchte es die Erlaubnis für
+  // den Ordner, die Esc nicht holen kann; die Datei-Verknüpfung stellt das Öffnen selbst her
   function continueWork() {
     const cur = d.current();
     const c = !cur.hasContent && d.candidate ? d.candidate() : null;
     if (!c) { leave(); return; }
-    const r = ui.rows.find((x) => x.id === c.id && !x.zweit) || { key: `lib:${c.id}`, id: c.id, objekt: c.titel };
-    openRow(r);
+    openRow({ key: `lib:${c.id}`, id: c.id, objekt: c.titel });
   }
 
   // Projekte, deren Stand in keiner Datei und in keiner Sicherung liegt: nicht als Datei gesichert (nur im Browser oder
@@ -288,7 +297,9 @@ export function createStartUi(d) {
     const due = !ui.sicherung || Date.now() - ui.sicherung.am > REMIND_DAYS * DAY;
     el.hidden = !(n && due);
     if (el.hidden) return;
-    el.innerHTML = `<span>⚠ ${n === 1 ? '1 Projekt liegt' : `${n} Projekte liegen`} nur in diesem Browser, in keiner Datei und keiner Sicherung. Der Browser-Speicher ist keine sichere Ablage${ui.sicherung ? ` – letzte Sicherung ${dateText(ui.sicherung.am)}` : ''}.</span> <button type="button" data-act="backup">Sicherung herunterladen (.zip)</button>`;
+    // nur bei neuem Text schreiben (role="status": sonst übertönte es bei jedem Buchstaben die Trefferzahl)
+    const html = `<span>⚠ ${n === 1 ? '1 Projekt liegt' : `${n} Projekte liegen`} nur in diesem Browser, in keiner Datei und keiner Sicherung. Der Browser-Speicher ist keine sichere Ablage${ui.sicherung ? ` – letzte Sicherung ${dateText(ui.sicherung.am)}` : ''}.</span> <button type="button" data-act="backup">Sicherung herunterladen (.zip)</button>`;
+    if (ui.warnHtml !== html || !el.firstChild) { ui.warnHtml = html; el.innerHTML = html; }
   }
 
   // sort: Auswahl «Ordnen» (nur am Handy sichtbar, wo der Tabellenkopf mit den Sortierknöpfen fehlt)
@@ -318,12 +329,12 @@ export function createStartUi(d) {
     let html = `<div class="st-trash-head"><button type="button" data-act="back">← Projekte</button><h3>Papierkorb</h3></div><p class="muted st-trash-note">Was als Datei gespeichert ist, wird nach ${TRASH_DAYS} Tagen gelöscht. Was nur in diesem Browser lag, bleibt hier, bis du es endgültig löschst.</p>`;
     if (!items.length) html += '<p class="st-none">Der Papierkorb ist leer.</p>';
     else {
-      html += '<table class="start-table st-trash"><thead><tr><th scope="col" class="st-c-main">Objekt</th><th scope="col" class="num st-c-kg">Gewicht</th><th scope="col" class="st-c-time">Gelöscht</th><th scope="col" class="st-c-ort">Ort</th><th scope="col" class="st-c-act"><span class="visually-hidden">Aktionen</span></th></tr></thead><tbody>';
+      html += '<table class="start-table st-trash" aria-label="Papierkorb"><thead><tr><th scope="col" class="st-c-main">Objekt</th><th scope="col" class="num st-c-kg">Gewicht</th><th scope="col" class="st-c-time">Gelöscht</th><th scope="col" class="st-c-ort">Ort</th><th scope="col" class="st-c-act"><span class="visually-hidden">Aktionen</span></th></tr></thead><tbody>';
       for (const t of items) {
         const only = !t.gesichert && t.quelle === 'browser';
         html += `<tr data-trash="${esc(t.id)}"><td class="st-c-main"><span class="st-title">${esc(t.objekt || t.titel)}</span></td><td class="num st-c-kg">${weightText(t.kg)}</td><td class="st-c-time"><span title="${esc(fullTime(t.am))}">${dateText(t.am)}</span></td>`
           + `<td class="st-c-ort">${only ? '<span class="st-only">⚠ nur im Browser</span>' : t.gesichert ? 'Datei' : 'Datei <small class="st-local">Änderungen im Browser</small>'}</td>`
-          + `<td class="st-c-act st-trash-act"><button type="button" data-restore="${esc(t.id)}">Wiederherstellen</button><button type="button" class="st-del" data-purge="${esc(t.id)}">Endgültig löschen</button></td></tr>`;
+          + `<td class="st-c-act st-trash-act"><button type="button" data-restore="${esc(t.id)}" aria-label="${esc(t.objekt || t.titel)} wiederherstellen">Wiederherstellen</button><button type="button" class="st-del" data-purge="${esc(t.id)}" aria-label="${esc(t.objekt || t.titel)} endgültig löschen">Endgültig löschen</button></td></tr>`;
       }
       html += '</tbody></table>';
     }
@@ -341,7 +352,8 @@ export function createStartUi(d) {
     if (!tr) return;
     tr.classList.add('sel');
     if (scroll) tr.scrollIntoView({ block: 'nearest' });
-    if (scroll) say(`«${rowTitle(r)}» gewählt – Enter öffnet${r.key.startsWith('lib:') ? ', Entf legt in den Papierkorb' : ''}.`);
+    // Entf wirkt nur ausserhalb des Suchfelds
+    if (scroll) say(`«${rowTitle(r)}» gewählt – Enter öffnet${r.key.startsWith('lib:') && document.activeElement !== $('startSearch') ? ', Entf legt in den Papierkorb' : ''}.`);
   }
 
   function pick(i) {
@@ -351,15 +363,26 @@ export function createStartUi(d) {
 
   // ---------- Öffnen und Aktionen ----------
   // listIndex: gleich diese Liste zeigen (aufgeklappte Listen, Suchtreffer)
+  // Solange ein Öffnen läuft (langsame Datei im Team-Ordner, Rückfragen), kein zweites – sonst wechselte das Projekt
+  // später unter der Hand, und Getipptes landete im falschen
   async function openRow(r, { listIndex = null } = {}) {
     if (!r || r.fehler) return;
+    if (ui.opening) { d.toast(`«${ui.opening}» wird noch geöffnet …`, 2500); return; }
     closeMenu();
     if (r.offen) {
       if (listIndex !== null) await d.openList(listIndex);
       leave();
       return;
     }
-    await d.openRow(r, { listIndex });
+    ui.opening = rowTitle(r);
+    const slow = setTimeout(() => { if (ui.opening && !ui.busy) progress(`«${ui.opening}» wird geöffnet …`); }, 400);
+    try {
+      await d.openRow(r, { listIndex });
+    } finally {
+      clearTimeout(slow);
+      ui.opening = null;
+      if (!ui.busy) progress('');
+    }
     // ein archiviertes Projekt kommt beim Öffnen von selbst zurück
     if (r.archiviert && r.id && d.current().id === r.id) {
       ui.ansicht = await setAnsicht(r.id, { archiviert: false });
@@ -402,7 +425,7 @@ export function createStartUi(d) {
     el.setAttribute('role', 'menu');
     el.innerHTML = items.map(([a, label]) => `<button type="button" role="menuitem" data-row-act="${a}"${a === 'trash' ? ' class="st-del"' : ''}>${esc(label)}</button>`).join('')
       + (lib ? '' : '<p class="st-menu-note">Dateien im Team-Ordner löscht Eisenlister nicht (Papierkorb nur für Projekte im Browser).</p>')
-      + (r.konflikt && r.ort === 'ordner' ? `<p class="st-menu-note">Vermutlich eine Konfliktkopie von «${esc(r.konflikt)}»: «Ins Original zusammenführen» nimmt ihre Listen dort auf, danach kann sie im Ordner gelöscht werden. Anheften und Archiv gelten nur beim Original.</p>`
+      + (r.konflikt && r.ort === 'ordner' ? `<p class="st-menu-note">Vermutlich eine Konfliktkopie von «${esc(r.konflikt)}»: «Ins Original zusammenführen» nimmt ihre Listen dort auf, danach kann sie im Ordner gelöscht werden.${r.zweit ? ' Anheften und Archiv gelten nur beim Original.' : ''}</p>`
         : r.zweit ? '<p class="st-menu-note">Gleiche interne Kennung wie ein anderes Projekt: Anheften und Archiv gelten nur dort.</p>' : '');
     btn.parentNode.appendChild(el);
     btn.setAttribute('aria-expanded', 'true');
@@ -466,7 +489,12 @@ export function createStartUi(d) {
   async function restore(id) {
     const nid = await restoreProject(id);
     ui.trash = await listTrash();
-    if (!nid) { render(); d.toast('Das Projekt liegt nicht mehr im Papierkorb (in einem anderen Tab gelöscht?).', 6000); return; }
+    if (!nid) {
+      render();
+      // steht es noch im Papierkorb, liess sich nichts schreiben (Speicher voll oder gesperrt)
+      d.toast(ui.trash.some((t) => t.id === id) ? 'Nicht wiederhergestellt – der Browser hat nichts gespeichert (Speicher voll oder gesperrt).' : 'Das Projekt liegt nicht mehr im Papierkorb (in einem anderen Tab gelöscht?).', 7000);
+      return;
+    }
     await d.libraryChanged([nid]);
     render();
     d.toast(nid === id ? 'Wiederhergestellt.' : 'Wiederhergestellt – als Kopie, weil es das Projekt inzwischen wieder gibt.', 5000);
@@ -494,16 +522,17 @@ export function createStartUi(d) {
     try {
       await d.flush();
       const recs = (await kvList('p:')).map((x) => x.value).filter((v) => v && v.model);
-      if (!recs.length) { d.toast('Im Browser liegen keine Projekte.', 4000); return; }
       const clean = [];
       for (const r of recs) {
         try { clean.push({ ...r, model: sanitizeModel(r.model) }); } catch { /* kaputter Satz: überspringen */ }
       }
-      // der Papierkorb kommt mit (Unterordner «Papierkorb/»): dort liegt oft gerade, was nur in diesem Browser war
+      // der Papierkorb kommt mit (Unterordner «Papierkorb/»): dort liegt oft gerade, was nur in diesem Browser war –
+      // auch, wenn sonst nichts mehr da ist
       const trash = [];
       for (const { value } of await kvList('t:')) {
         try { if (value && value.rec && value.rec.model) trash.push({ rec: { ...value.rec, model: sanitizeModel(value.rec.model) }, am: value.am || 0 }); } catch { /* kaputt: überspringen */ }
       }
+      if (!clean.length && !trash.length) { d.toast('Im Browser liegen keine Projekte, auch nicht im Papierkorb.', 5000); return; }
       const entries = backupEntries(clean, { profile: d.profile(), ansicht: ui.ansicht, von: d.userName(), trash });
       const zip = await writeZip(entries);
       d.download(backupName(), new Blob([zip], { type: 'application/zip' }), 'application/zip');
@@ -513,9 +542,10 @@ export function createStartUi(d) {
       await kvSet('sicherung', ui.sicherung);
       d.broadcast({ type: 'sicherung' });
       render();
-      // eine Position, die im Editor noch nicht übernommen ist, steht in keiner Datei
-      const drafts = clean.filter(draftPending).length;
-      d.toast(`Sicherung mit ${clean.length === 1 ? '1 Projekt' : `${clean.length} Projekten`}${trash.length ? ` und dem Papierkorb (${trash.length})` : ''} erstellt – bitte im Download-Ordner nachsehen.${drafts ? ` Nicht dabei: ${drafts === 1 ? 'eine Position' : `Positionen in ${drafts} Projekten`}, die im Editor noch nicht übernommen ${drafts === 1 ? 'ist' : 'sind'}.` : ''} Zurückholen: hier «Dateien öffnen …» und die .zip wählen (oder hierher ziehen) – Neueres im Browser bleibt dabei erhalten.`, 12000);
+      // eine Position oder Matte, die im Editor noch nicht übernommen ist, steht in keiner Datei (auch im Papierkorb)
+      const drafts = [...clean, ...trash.map((t) => t.rec)].filter(draftPending).length;
+      const what = clean.length ? `${clean.length === 1 ? '1 Projekt' : `${clean.length} Projekten`}${trash.length ? ` und dem Papierkorb (${trash.length})` : ''}` : `dem Papierkorb (${trash.length})`;
+      d.toast(`Sicherung mit ${what} erstellt – bitte im Download-Ordner nachsehen.${drafts ? ` Nicht dabei: ${drafts === 1 ? 'eine Position' : `Positionen in ${drafts} Projekten`}, die im Editor noch nicht übernommen ${drafts === 1 ? 'ist' : 'sind'}.` : ''} Zurückholen: hier «Dateien öffnen …» und die .zip wählen (oder hierher ziehen) – Neueres im Browser bleibt dabei erhalten.`, 12000);
     } catch (error) {
       console.warn(error);
       d.toast('Die Sicherung liess sich nicht erstellen (Browser zu alt oder zu wenig Speicher). Einzelne Projekte lassen sich weiterhin als Datei speichern.', 10000);
@@ -532,11 +562,19 @@ export function createStartUi(d) {
 
   // items: [{ file, handle }] aus dem Dateidialog oder vom Hineinziehen
   async function importItems(items) {
-    if (ui.busy || !items || !items.length) return;
+    if (!items || !items.length) return;
+    if (ui.busy) { d.toast('Ein Import läuft noch – bitte warten oder abbrechen.', 5000); return; }
     const files = [];
     const marks = {};
     const trashDates = {};
     const skipped = [];
+    let skippedN = 0; // übersprungene Dateien (eine Berichtszeile kann mehrere zählen)
+    let backupAt = 0; // Datum der Sicherung (eisenlister-sicherung.json)
+    const noteInfo = (info) => {
+      Object.assign(marks, backupMarks(info));
+      Object.assign(trashDates, backupTrashDates(info));
+      try { backupAt = Math.max(backupAt, Date.parse(JSON.parse(info).erstellt) || 0); } catch { /* ohne Datum */ }
+    };
     let zips = 0;
     ui.busy = { cancel: false };
     try {
@@ -551,32 +589,43 @@ export function createStartUi(d) {
             map = await readZip(new Uint8Array(await file.arrayBuffer()), { errors: broken });
           } catch (error) {
             skipped.push(`${file.name}: ${(error && error.message) || 'keine ZIP-Datei'}`);
+            skippedN++;
             continue;
           }
-          for (const b of broken) skipped.push(`${b.name.split('/').pop()} (in ${file.name}): ${b.error}`);
+          for (const b of broken) {
+            // abgeschnittene ZIP: Hinweis (die vollständigen Einträge sind gerettet), keine übersprungene Datei
+            if (b.unvollstaendig) { skipped.push(`${file.name}: ${b.error}`); continue; }
+            skipped.push(`${b.name.split('/').pop()} (in ${file.name}): ${b.error}`);
+            skippedN++;
+          }
           let other = 0;
           let inner = 0;
           for (const [name, bytes] of map) {
             const base = name.split('/').pop();
             // Beigaben von macOS («__MACOSX/», «._Name») sind keine Projekte
             if (name.startsWith('__MACOSX/') || base.startsWith('._') || base === '.DS_Store') continue;
-            if (base === BACKUP_INFO) { const info = zipText(bytes); Object.assign(marks, backupMarks(info)); Object.assign(trashDates, backupTrashDates(info)); }
+            if (base === BACKUP_INFO) noteInfo(zipText(bytes));
             else if (importKind(base) === 'datei') files.push({ name: base, text: zipText(bytes), zip: true, trash: inTrashDir(name) });
             else if (importKind(base) === 'zip') inner++;
             else other++;
           }
-          if (other || inner) skipped.push(`${file.name}: ${other + inner === 1 ? '1 andere Datei' : `${other + inner} andere Dateien`} übergangen${inner ? ` (davon ${inner} ZIP – bitte zuerst entpacken)` : ''}`);
+          if (other || inner) {
+            skipped.push(`${file.name}: ${other + inner === 1 ? '1 andere Datei' : `${other + inner} andere Dateien`} übergangen${inner ? ` (davon ${inner} ZIP – bitte zuerst entpacken)` : ''}`);
+            skippedN += other + inner;
+          }
         } else if (kind === 'datei' && file.name === BACKUP_INFO) {
           // entpackte Sicherung: Archiv- und Anheft-Marken
-          try { const info = await file.text(); Object.assign(marks, backupMarks(info)); Object.assign(trashDates, backupTrashDates(info)); } catch { /* unlesbar: ohne Marken */ }
+          try { noteInfo(await file.text()); } catch { /* unlesbar: ohne Marken */ }
         } else if (kind === 'datei') {
           try {
             files.push({ name: file.name, text: await file.text(), handle: handle && handle.kind === 'file' ? handle : null, lastModified: file.lastModified || 0 });
           } catch (error) {
             skipped.push(`${file.name}: ${error.message || 'nicht lesbar'}`);
+            skippedN++;
           }
         } else {
           skipped.push(`${file.name}: keine Eisenliste`);
+          skippedN++;
         }
       }
       // eine einzelne Datei: öffnen wie bisher (mit allen Rückfragen)
@@ -588,7 +637,7 @@ export function createStartUi(d) {
       }
       if (!files.length) {
         progress('');
-        await report([], skipped);
+        await report([], skipped, { skippedN });
         return;
       }
       // Inhalt aller Projekte hier (ohne id): eine Datei ohne Datum, die schon als Kopie da ist, nicht nochmals kopieren
@@ -602,9 +651,20 @@ export function createStartUi(d) {
         }
         return contents.has(key);
       };
-      const steps = await planImport(files, (id) => kvGet(pKey(id)), { contentKnown, trashLookup: (id) => kvGet(tKey(id)) });
+      // folderLookup: ein Projekt, das hier nur im Team-Ordner liegt, kommt nur mit einem neueren Stand dazu
+      const steps = await planImport(files, (id) => kvGet(pKey(id)), { contentKnown, trashLookup: (id) => kvGet(tKey(id)), folderLookup: d.folderLookup || null });
       files.forEach((f, i) => { steps[i].lastModified = f.lastModified || 0; });
       const done = await applyImport(steps, trashDates);
+      // aus einer Sicherung übernommen: diese Stände liegen in einer Sicherung (sonst meldete das Band sie sofort als
+      // «in keiner Datei und keiner Sicherung»)
+      if (backupAt && done.fromZip.size) {
+        const cur = await kvGet('sicherung');
+        const ids = { ...(cur && cur.ids && typeof cur.ids === 'object' ? cur.ids : {}) };
+        for (const [id, t] of done.fromZip) ids[id] = Math.max(ids[id] || 0, t);
+        ui.sicherung = { ...(cur && cur.am ? cur : {}), am: Math.max((cur && cur.am) || 0, backupAt), ids };
+        await kvSet('sicherung', ui.sicherung);
+        d.broadcast({ type: 'sicherung' });
+      }
       // Marken aus der Sicherung für die neu dazugekommenen Projekte
       const newMarks = Object.fromEntries(Object.entries(marks).filter(([id]) => done.added.has(id)));
       if (Object.keys(newMarks).length) {
@@ -618,7 +678,7 @@ export function createStartUi(d) {
       render();
       // ein Profil (z. B. aus der Sicherung) nicht still übernehmen: im Bericht anbieten
       const prof = steps.findIndex((st) => st.action === 'profil');
-      const choice = await report(steps, skipped, { profile: prof >= 0 });
+      const choice = await report(steps, skipped, { profile: prof >= 0, skippedN });
       if (choice === 'profile') await d.openFile(new File([files[prof].text], files[prof].name, { type: 'application/json' }), null);
     } finally {
       ui.busy = null;
@@ -629,6 +689,7 @@ export function createStartUi(d) {
   async function applyImport(steps, trashDates = {}) {
     const ids = [];
     const added = new Set();
+    const fromZip = new Map(); // id → geaendert der Stände, die aus einer Sicherung übernommen wurden
     let trashed = 0;
     const n = steps.length;
     for (let i = 0; i < n; i++) {
@@ -642,7 +703,7 @@ export function createStartUi(d) {
           const t = (s.meta && Date.parse(s.meta.gespeichert)) || Date.now();
           const rec = makeRecord({ model: s.model, geaendert: t, quelle: 'browser' });
           if (await addToTrash(rec, trashDates[s.model.projekt.id] || Date.now())) trashed++;
-          else s.action = 'gleich';
+          else { s.action = 'gleich'; s.papierkorbDa = true; }
         } else if (['neu', 'ersetzen', 'kopie'].includes(s.action)) {
           const json = JSON.stringify(s.model);
           const t = (s.meta && Date.parse(s.meta.gespeichert)) || s.lastModified || Date.now();
@@ -659,6 +720,7 @@ export function createStartUi(d) {
           else if (r === 'ok') {
             ids.push(model.projekt.id);
             if (s.action === 'neu') added.add(model.projekt.id);
+            if (s.zip && !asCopy) fromZip.set(model.projekt.id, t);
           }
         }
       } catch (error) {
@@ -675,18 +737,19 @@ export function createStartUi(d) {
       ui.trash = await listTrash();
       d.broadcast({ type: 'papierkorb' });
     }
-    return { ids, added };
+    return { ids, added, fromZip };
   }
 
   // Bericht nach dem Import; profile = Knopf «Profil übernehmen» (Ergebnis 'profile'), sonst 'ok'
-  function report(steps, skipped, { profile = false } = {}) {
-    const summary = [steps.length ? importSummary(steps) : '', skipped.length ? `${skipped.length} übersprungen` : ''].filter(Boolean).join(' · ') || 'nichts importiert';
+  function report(steps, skipped, { profile = false, skippedN = skipped.length } = {}) {
+    const summary = [steps.length ? importSummary(steps) : '', skippedN ? `${skippedN === 1 ? '1 Datei' : `${skippedN} Dateien`} übersprungen` : ''].filter(Boolean).join(' · ') || 'nichts importiert';
     const lines = [];
     for (const s of steps) {
       if (WHY[s.action]) lines.push(`${s.name}: ${WHY[s.action](s)}`);
       else if (s.pruefen) lines.push(`${s.name}: BenderPro-Liste – bitte prüfen (Haken, Biegerollen)`);
       if (s.kopieDa) lines.push(`${s.name}: ohne Datum und schon als Kopie «… (aus Import)» da – übersprungen`);
       if (s.action === 'papierkorb') lines.push(`${s.name}: lag beim Sichern im Papierkorb – wieder dort`);
+      if (s.papierkorbDa) lines.push(`${s.name}: lag beim Sichern im Papierkorb; das Projekt gibt es hier schon – nicht übernommen`);
       if (s.keepCopy && s.action === 'ersetzen') lines.push(`${s.name}: neuerer Stand übernommen; der bisherige aus dem Browser bleibt als Kopie «Browser-Stand»`);
     }
     lines.push(...skipped);
@@ -721,12 +784,13 @@ export function createStartUi(d) {
     const entries = [...(dt.items || [])].filter((it) => it.kind === 'file');
     // Verweise sofort anfordern (nach dem ersten await gibt der Browser die Liste nicht mehr her)
     const handles = entries.map((it) => (typeof it.getAsFileSystemHandle === 'function' ? it.getAsFileSystemHandle().catch(() => null) : Promise.resolve(null)));
+    // Ordner auch ohne getAsFileSystemHandle erkennen (Firefox, Safari): dann sagen, dass es dort nicht geht
+    const dirEntry = entries.some((it) => { try { const e = typeof it.webkitGetAsEntry === 'function' ? it.webkitGetAsEntry() : null; return Boolean(e && e.isDirectory); } catch { return false; } });
     const files = entries.length ? entries.map((it) => it.getAsFile()) : [...(dt.files || [])];
     const hs = await Promise.all(handles);
-    if (!ui.open) await show();
     const dir = hs.find((h) => h && h.kind === 'directory');
-    if (dir) {
-      if (!d.canFolders()) { d.toast('Ordner verbinden geht nur in Chrome oder Edge am Computer.', 6000); return; }
+    if (dir || (dirEntry && !d.canFolders())) {
+      if (!dir || !d.canFolders()) { d.toast('Ordner verbinden geht nur in Chrome oder Edge am Computer. Einzelne Dateien lassen sich hierher ziehen.', 7000); return; }
       const choice = await d.askChoice({
         title: 'Als Team-Ordner verbinden?',
         text: `«${dir.name}» verbinden: Seine Eisenlisten stehen dann hier in der Übersicht, und wer speichert, nimmt die Änderungen der anderen mit.`,
@@ -736,7 +800,12 @@ export function createStartUi(d) {
       return;
     }
     const items = files.map((file, i) => ({ file, handle: hs[i] || null })).filter((x) => x.file);
-    if (items.length) await importItems(items);
+    if (!items.length) return;
+    // die Übersicht erst zeigen, wenn wirklich importiert wird (mehrere Dateien, ZIP); eine einzelne Liste öffnet mit
+    // ihren Rückfragen über dem Projekt (Abbrechen lässt es offen)
+    const single = items.length === 1 && importKind(items[0].file.name) !== 'zip';
+    if (!single && !ui.open) await show();
+    await importItems(items);
   }
 
   // ---------- Zeigen, Verlassen ----------
@@ -946,6 +1015,8 @@ export function createStartUi(d) {
       return;
     }
     if (event.key === 'Escape') {
+      // Kopfmenü «⋯» (schmal) offen: Esc schliesst nur das Menü
+      if (event.defaultPrevented || (d.moreMenuOpen && d.moreMenuOpen())) return;
       if (ui.menu) { const key = ui.menu.key; closeMenu(); const b = $('startBody').querySelector(`[data-menu="${CSS.escape(key)}"]`); if (b) b.focus(); return; }
       if (ui.busy) { ui.busy.cancel = true; return; }
       if (inSearch && $('startSearch').value) { $('startSearch').value = ''; ui.query = ''; ui.sel = -1; ui.selKey = null; render(); return; }
@@ -969,6 +1040,12 @@ export function createStartUi(d) {
       event.preventDefault();
       const step = event.key === 'ArrowDown' ? 1 : -1;
       pick(Math.max(0, Math.min(ui.visible.length - 1, ui.sel < 0 ? 0 : ui.sel + step)));
+      // ausserhalb des Suchfelds folgt der Fokus der Wahl: Enter und Entf treffen dieselbe Zeile wie die Marke
+      if (!inSearch) {
+        const r = ui.visible[ui.sel];
+        const link = r && $('startBody').querySelector(`tr[data-key="${CSS.escape(r.key)}"] a.st-title`);
+        if (link) link.focus({ preventScroll: true });
+      }
       markSel();
       return;
     }
@@ -976,7 +1053,8 @@ export function createStartUi(d) {
     // gewählte Zeile (nicht, wenn der Fokus nach einem Neuaufbau irgendwo liegt)
     if (event.key === 'Enter' && (inSearch || !typing) && !mod) {
       if (!inSearch && a && a.closest && a.closest('button, a, select, summary')) return;
-      const r = inSearch ? ui.visible[ui.sel] || ui.visible[0] : ui.selKey ? ui.visible[ui.sel] : null;
+      // leeres Suchfeld ohne Marke: nichts (nicht still das oberste Projekt)
+      const r = inSearch ? ui.visible[ui.sel] || (ui.query.trim() ? ui.visible[0] : null) : ui.selKey ? ui.visible[ui.sel] : null;
       if (!r) return;
       event.preventDefault();
       openRow(r);
@@ -1008,14 +1086,21 @@ export function createStartUi(d) {
     reloadSicherung: async () => { const s = await kvGet('sicherung'); ui.sicherung = s && s.am ? s : null; if (ui.open) render(); },
     importItems,
     // Drucken (Strg+P) bei offener Übersicht: die Projekttabelle ohne Knöpfe (nicht die Liste des verdeckten Projekts)
+    // Papierkorb: dessen Tabelle; Suche, Filter und «n von m» stehen im Titel
     printHtml: () => {
-      const table = ui.view === 'list' ? $('startBody').querySelector('table.start-table') : null;
-      if (!table) return '';
+      const trash = ui.view === 'trash';
+      const table = $('startBody').querySelector('table.start-table');
+      const q = ui.query.trim();
+      const info = trash ? [`${ui.trash.length === 1 ? '1 Projekt' : `${ui.trash.length} Projekte`}`]
+        : [q ? `Suche «${q}»` : '', ui.chip !== 'aktiv' ? `Filter «${CHIP_NAMES[ui.chip]}»` : '', `${ui.visible.length} von ${ui.rows.length} Projekten`];
+      const head = `<h2>${trash ? 'Papierkorb' : 'Projekte'} – Stand ${esc(new Date().toLocaleDateString('de-CH'))}</h2><p class="pp-start-info">${esc(info.filter(Boolean).join(' · '))}</p>`;
+      if (!table) return `<div class="pp-start-wrap">${head}<p>${trash ? 'Der Papierkorb ist leer.' : 'Keine Projekte in dieser Auswahl.'}</p></div>`;
       const t = table.cloneNode(true);
       t.querySelectorAll('.st-act, .st-expand, .st-menu, .st-c-act, .visually-hidden').forEach((el) => el.remove());
-      t.querySelectorAll('button, a').forEach((b) => b.replaceWith(document.createTextNode(b.textContent)));
+      // Knöpfe und Links durch ihren Inhalt ersetzen (die Spalten der aufgeklappten Listen bleiben eigene Elemente)
+      t.querySelectorAll('button, a').forEach((b) => b.replaceWith(...b.childNodes));
       t.className = 'pp-start';
-      return `<div class="pp-start-wrap"><h2>Projekte – Stand ${esc(new Date().toLocaleDateString('de-CH'))}</h2>${t.outerHTML}</div>`;
+      return `<div class="pp-start-wrap">${head}${t.outerHTML}</div>`;
     },
   };
 }

@@ -2,6 +2,7 @@
 //   p:<id>  Satz { v, model, listIndex, draft, draftBase, editingId, mat, saved, basis, geaendert, geoeffnet, quelle, rev }
 //           saved  = Modell-JSON beim letzten Speichern als Datei (gleich JSON des Modells = «gesichert»)
 //           basis  = Modell-JSON beim Öffnen aus einer Datei bzw. beim letzten Speichern dorthin (Zusammenführen, Stufe 2)
+//           anker  = Fingerabdruck des Dateistands, von dem die Basis stammt (Abstammung, meta.kette in der Datei)
 //           rev    = Zähler; jedes Sichern erhöht ihn (saveProject prüft ihn, damit kein Tab still den anderen überschreibt)
 //   i:<id>  Indexeintrag, aus dem Satz abgeleitet (indexEntry) – jederzeit neu rechenbar
 //   d:<id>  Datei-Verweis { handle, name, expectId, modified, at, folder }
@@ -11,8 +12,12 @@
 // Leere Projekte kommen nicht hinein (sonst füllte jedes «Neu» die Bibliothek mit «Ohne Namen»).
 import { sanitizeModel, sanitizePosition, newProjectId, createListe } from './model.js';
 import { summarize } from './rebar-core.js';
-import { summarizeMatten } from './matten.js';
-import { kvGet, kvList, kvSetMany, kvUpdate } from './storage.js';
+import { summarizeMatten, sanitizeMatte } from './matten.js';
+import { kvGet, kvList, kvSetMany, kvUpdate, storageOk } from './storage.js';
+
+// geschrieben? Ohne Datenbank (nur Arbeitsspeicher dieses Tabs) gilt das Schreiben dort als gelungen – die App warnt
+// dann ohnehin, dass nichts dauerhaft ist
+const wrote = async (entries) => (await kvSetMany(entries, { strict: true })) || !(await storageOk());
 import { changedSinceIssue, textHash } from './revision.js';
 
 export const RECORD_VERSION = 2;
@@ -100,9 +105,24 @@ export const draftKey = (d) => {
   return JSON.stringify([d.pos || null, p.stk, p.ds, p.rolle, p.form.schenkel, p.bemerkung]);
 };
 
-// hat der Satz eine Position im Editor, die noch nicht übernommen ist? (wie draftDirty in app.js)
+// Vergleichsform einer Matte im Editor (wie key in matten-ui.js)
+const matKey = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '', d.biegung || null]);
+
+// hat der Satz eine Position oder Matte im Editor, die noch nicht übernommen ist? (wie draftDirty und matUi.dirty in
+// app.js)
 export function draftPending(rec) {
-  if (!rec || !rec.draft || !rec.model) return false;
+  if (!rec || !rec.model) return false;
+  const l = rec.model.projekt && rec.model.projekt.listen && rec.model.projekt.listen[rec.listIndex || 0];
+  const mat = rec.mat;
+  if (mat && mat.draft && typeof mat.draft === 'object' && l && l.art === 'matten') {
+    try {
+      if (mat.editingId) {
+        const m = (l.matten || []).find((x) => x.id === mat.editingId);
+        if (!m || matKey(sanitizeMatte(mat.draft)) !== matKey(m)) return true;
+      } else if (typeof mat.base === 'string' && matKey(mat.draft) !== mat.base) return true;
+    } catch { /* unlesbar: zählt nicht */ }
+  }
+  if (!rec.draft) return false;
   try {
     if (rec.editingId) {
       const l = rec.model.projekt.listen[rec.listIndex || 0];
@@ -127,6 +147,7 @@ export function makeRecord(src) {
     mat: src.mat || null,
     saved: typeof src.saved === 'string' ? src.saved : null,
     basis: typeof src.basis === 'string' ? src.basis : null,
+    anker: typeof src.anker === 'string' ? src.anker : null,
     geaendert: src.geaendert || 0,
     geoeffnet: src.geoeffnet || 0,
     quelle: src.quelle || 'browser',
@@ -137,7 +158,9 @@ export function makeRecord(src) {
 export function copyModel(model, suffix) {
   const m = sanitizeModel(JSON.parse(JSON.stringify(model)));
   m.projekt.id = newProjectId();
-  m.projekt.objekt = `${m.projekt.objekt || projectTitle(m)} (${suffix})`.slice(0, 200);
+  // zuerst kürzen, dann den Zusatz anhängen: sonst fehlte er bei langen Namen (und der Import erkennt die Kopie nicht)
+  const add = ` (${suffix})`;
+  m.projekt.objekt = `${String(m.projekt.objekt || projectTitle(m)).slice(0, Math.max(0, 200 - add.length))}${add}`;
   return m;
 }
 
@@ -162,16 +185,16 @@ export function duplicateModel(model, { vorlage = false } = {}) {
 
 // ---------- Papierkorb ----------
 // Projekt in den Papierkorb: Satz, Indexeintrag und Datei-Verweis wandern in einer Transaktion nach t:<id>.
-// Ergebnis true, wenn es das Projekt gab
+// Ergebnis true, wenn es das Projekt gab und das Verschieben geschrieben ist
 export async function trashProject(id, now = Date.now()) {
   const [rec, index, datei] = await Promise.all([kvGet(pKey(id)), kvGet(iKey(id)), kvGet(dKey(id))]);
   if (!rec || !rec.model) return false;
-  await kvSetMany([[tKey(id), { rec, index: index || null, datei: datei || null, am: now }], [pKey(id), undefined], [iKey(id), undefined], [dKey(id), undefined]], { strict: true });
-  return true;
+  return wrote([[tKey(id), { rec, index: index || null, datei: datei || null, am: now }], [pKey(id), undefined], [iKey(id), undefined], [dKey(id), undefined]]);
 }
 
 // zurückholen; liegt unter der id inzwischen ein anderes Projekt (wieder importiert), kommt es als Kopie zurück.
-// Ergebnis: id des wiederhergestellten Projekts (oder null)
+// Ergebnis: id des wiederhergestellten Projekts (oder null, auch wenn sich nichts schreiben liess). Jeder Satz in p:
+// hat rev ≥ 1 (rev 0 hiesse «gibt es noch nicht» – ein Tab, der das glaubt, schriebe sonst ohne Konflikt darüber)
 export async function restoreProject(id) {
   const t = await kvGet(tKey(id));
   if (!t || !t.rec || !t.rec.model) return null;
@@ -179,15 +202,15 @@ export async function restoreProject(id) {
     const model = copyModel(t.rec.model, 'aus dem Papierkorb');
     const rec = makeRecord({ ...t.rec, model, saved: null, basis: null, quelle: 'browser' });
     const nid = model.projekt.id;
-    await kvSetMany([[pKey(nid), { ...rec, rev: 1 }], [iKey(nid), { ...indexEntry(rec), rev: 1 }], [tKey(id), undefined]], { strict: true });
-    return nid;
+    const ok = await wrote([[pKey(nid), { ...rec, rev: 1 }], [iKey(nid), { ...indexEntry(rec), rev: 1 }], [tKey(id), undefined]]);
+    return ok ? nid : null;
   }
-  const rec = t.rec;
-  const index = t.index && t.index.iv === INDEX_VERSION ? t.index : rebuiltEntry(rec);
+  const rev = Math.max(1, t.rec.rev || 0);
+  const rec = { ...t.rec, rev };
+  const index = { ...(t.index && t.index.iv === INDEX_VERSION ? t.index : rebuiltEntry(rec)), rev };
   const writes = [[pKey(id), rec], [iKey(id), index], [tKey(id), undefined]];
   if (t.datei) writes.push([dKey(id), t.datei]);
-  await kvSetMany(writes, { strict: true });
-  return id;
+  return (await wrote(writes)) ? id : null;
 }
 
 // Inhalt des Papierkorbs, zuletzt gelöschte zuerst: [{ id, titel, objekt, am, gesichert, quelle, kg, nListen }]
@@ -209,8 +232,7 @@ export async function addToTrash(rec, am = Date.now()) {
   if (!id) return false;
   const [p, t] = await Promise.all([kvGet(pKey(id)), kvGet(tKey(id))]);
   if (p || t) return false;
-  await kvSetMany([[tKey(id), { rec, index: indexEntry(rec), datei: null, am }]], { strict: true });
-  return true;
+  return wrote([[tKey(id), { rec, index: indexEntry(rec), datei: null, am }]]);
 }
 
 // endgültig löschen
@@ -301,14 +323,19 @@ export async function migrate(now = Date.now()) {
   if (Array.isArray(zuletzt)) {
     for (const e of zuletzt) {
       if (!e || !e.model || !((e.at || 0) > since)) continue;
-      sources.push({ model: e.model, listIndex: e.listIndex, saved: e.savedClean ? 'clean' : null, at: e.at || 0 });
+      // Zeit in der Zukunft (Uhr zurückgestellt): als jetzt
+      sources.push({ model: e.model, listIndex: e.listIndex, saved: e.savedClean ? 'clean' : null, at: Math.min(e.at || 0, now) });
     }
   }
   let arbeitSig = null;
   if (arbeit && arbeit.model) {
     const timed = typeof arbeit.at === 'number' && arbeit.at > 0;
     arbeitSig = textHash(JSON.stringify([arbeit.model, arbeit.listIndex || 0, arbeit.draft || null]));
-    if (timed ? arbeit.at > since : arbeitSig !== markArbeit) sources.push({ ...arbeit, at: timed ? arbeit.at : now, arbeit: true });
+    // ohne Zeit und ohne Fingerabdruck, aber schon einmal übernommen (erste Fassung dieser Übernahme kannte den
+    // Fingerabdruck nicht): dieses «arbeit» ist damals mitgekommen – nur den Fingerabdruck merken, nicht als neusten
+    // Stand nochmals bringen
+    const seen = !timed && markArbeit === undefined && since >= 0;
+    if (!seen && (timed ? arbeit.at > since : arbeitSig !== markArbeit)) sources.push({ ...arbeit, at: timed ? Math.min(arbeit.at, now) : now, arbeit: true });
   }
   const result = { neu: 0, ersetzt: 0, kopien: 0, offen: null };
   let newest = since;
@@ -329,6 +356,18 @@ export async function migrate(now = Date.now()) {
     if (!prev || s.at > prev.s.at || (s.at === prev.s.at && s.arbeit)) byId.set(id, { s, model });
   }
   const writes = [];
+  // Inhalt aller Sätze (ohne id und Zusatz «(älterer Tab)»): eine gleiche Kopie gibt es schon – nicht nochmals anlegen
+  let contents = null;
+  const plain = (m) => JSON.stringify({ ...m, projekt: { ...m.projekt, id: '', objekt: String(m.projekt.objekt || '').replace(/ \(älterer Tab\)$/, '') } });
+  const copyExists = async (m) => {
+    if (!contents) {
+      contents = new Set();
+      for (const { value } of await kvList('p:')) {
+        try { if (value && value.model) contents.add(plain(sanitizeModel(value.model))); } catch { /* kaputt */ }
+      }
+    }
+    return contents.has(plain(m));
+  };
   for (const [id, { s, model }] of byId) {
     const json = JSON.stringify(model);
     let saved = null;
@@ -365,6 +404,7 @@ export async function migrate(now = Date.now()) {
       writes.push([pKey(id), { ...rec, rev }], [iKey(id), { ...indexEntry(rec), rev }]);
       result.ersetzt++;
     } else {
+      if (await copyExists(model)) continue;
       const copy = copyModel(model, 'älterer Tab');
       const crec = { ...makeRecord({ ...rec, model: copy, saved: null }), ausAltemTab: true };
       writes.push([pKey(copy.projekt.id), { ...crec, rev: 1 }], [iKey(copy.projekt.id), { ...indexEntry(crec), rev: 1 }]);

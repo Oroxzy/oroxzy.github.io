@@ -234,6 +234,25 @@ export async function testGroups() {
     ok: added && !addedTwice && !notAdded && binList.length === 1 && binList[0].id === binId && (await kvGet(tKey(binId))).am === 5000 && !(await kvGet(tKey(liveRec.model.projekt.id))),
     text: 'Papierkorb aus der Sicherung: kommt wieder hinein, mit Löschdatum; nicht doppelt und nicht, wenn das Projekt da ist',
   });
+  // Prüfrunde 5: wiederhergestellt hat jeder Satz rev ≥ 1; Kopie mit langem Namen trägt den Zusatz; Matte im Editor
+  await clearMemory();
+  const r0 = makeRecord({ model: named('Ohne rev') });
+  await kvSetMany([[pKey(r0.model.projekt.id), r0]]);
+  await trashProject(r0.model.projekt.id);
+  const rid = await restoreProject(r0.model.projekt.id);
+  const restored = await kvGet(pKey(rid));
+  const long = copyModel(named('X'.repeat(250)), 'aus Import');
+  checks.push({ ok: rid === r0.model.projekt.id && restored.rev >= 1 && (await kvGet(iKey(rid))).rev >= 1 && long.projekt.objekt.endsWith(' (aus Import)') && long.projekt.objekt.length <= 200, text: 'Aus dem Papierkorb: Satz mit rev ≥ 1; Kopie eines langen Namens behält den Zusatz' });
+  const mm = createModel();
+  mm.projekt.listen[0].art = 'matten';
+  const matModel = sanitizeModel(mm);
+  const matRec = (mat) => ({ model: matModel, listIndex: 0, mat });
+  // Vergleichsschlüssel wie im Matten-Editor (matten-ui.js)
+  const matKeyT = (d) => JSON.stringify([d.pos || null, d.stk, d.art, d.katalog, d.typ, d.L, d.B, d.formatL, d.formatB, d.kgFormat, d.laengs, d.quer, d.bemerkung || '', d.biegung || null]);
+  checks.push({
+    ok: draftPending(matRec({ draft: { typ: 'K' }, editingId: null, base: matKeyT({ typ: 'Q' }) })) && !draftPending(matRec({ draft: { typ: 'Q' }, editingId: null, base: matKeyT({ typ: 'Q' }) })) && draftPending(matRec({ draft: { typ: 'Q' }, editingId: 'gibt-es-nicht' })),
+    text: 'Entwurf im Editor: auch eine angefangene oder geänderte Matte zählt (Sicherung, Import)',
+  });
   await clearMemory();
   return [{ title: 'Bibliothek im Browser', checks }];
 }

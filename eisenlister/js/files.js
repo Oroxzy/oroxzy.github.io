@@ -13,8 +13,11 @@ export const PROFILE_FORMAT = 'eisenlister-profil';
 
 const stripBom = (text) => String(text).replace(/^﻿/, '').trim();
 
-// meta (optional) steht neben dem Projekt, nicht darin: { gespeichert: ISO-Zeit, von: Name/Kürzel } – wer die Datei
-// zuletzt gespeichert hat (Team-Ordner). Ältere Fassungen lesen es nicht und lassen es beim Speichern weg.
+// meta (optional) steht neben dem Projekt, nicht darin: { gespeichert: ISO-Zeit, von: Name/Kürzel, kette } – wer die
+// Datei zuletzt gespeichert hat (Team-Ordner). kette: Fingerabdrücke der Stände, auf denen die Datei aufbaut (der
+// eigene zuerst) – daran erkennt das Zusammenführen, ob sie vom Stand abstammt, den ein Tab zuletzt kannte.
+// Ältere Fassungen lesen es nicht und lassen es beim Speichern weg.
+export const KETTE_MAX = 40;
 export function serializeModel(model, meta = null) {
   const m = sanitizeMeta(meta);
   return JSON.stringify(m ? { ...sanitizeModel(model), meta: m } : sanitizeModel(model), null, 1);
@@ -24,7 +27,8 @@ export function sanitizeMeta(raw) {
   if (!raw || typeof raw !== 'object') return null;
   const at = typeof raw.gespeichert === 'string' && raw.gespeichert.length <= 40 && Number.isFinite(Date.parse(raw.gespeichert)) ? raw.gespeichert : '';
   const von = typeof raw.von === 'string' ? raw.von.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 60) : '';
-  return at || von ? { gespeichert: at, von } : null;
+  const kette = Array.isArray(raw.kette) ? raw.kette.filter((h) => typeof h === 'string' && /^[0-9a-z]{4,20}$/.test(h)).slice(0, KETTE_MAX) : [];
+  return at || von || kette.length ? { gespeichert: at, von, ...(kette.length ? { kette } : {}) } : null;
 }
 
 // ---------- Profil ----------

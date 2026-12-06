@@ -5,15 +5,17 @@
 //         lokalGeaendert, konflikt, zweit, lock, fehler, archiviert, angeheftet, still, offen, treffer,
 //         nAb, termin, terminListe, nachAbgabe }
 //   nAb        Anzahl abgegebener Listen; termin = nächster erkannter Liefertermin einer noch nicht abgegebenen Liste
-//              (termin.js, mit terminListe = ihr Index); nachAbgabe = eine abgegebene Liste wurde seither geändert
+//              (termin.js, mit terminListe = ihr Index; veraltete zählen nicht); nachAbgabe = eine abgegebene Liste
+//              wurde seither geändert
 //   key   'lib:<id>' oder 'dir:<Ordner-Schlüssel>:<Pfad>' (wie bisher unter «Zuletzt»)
 //   ort   'ordner' (Datei im Team-Ordner), 'datei' (als Datei gespeichert oder aus einer Datei geöffnet),
 //         'browser' (nur in diesem Browser – geht mit dem Browser-Speicher verloren)
 
-import { parseTermin, terminBezug, terminBald } from './termin.js';
+import { parseTermin, terminBezug, terminBald, terminVeraltet } from './termin.js';
 
-export const PINNED_MAX = 5;
+export const PINNED_MAX = 5; // gilt beim Anheften (start.js); gezeigt werden alle angehefteten
 export const ARCHIVE_AFTER_DAYS = 183; // Archiv vorschlagen: ganz abgegeben und so lange unverändert
+export const ARCHIVE_IDLE_DAYS = 365; // … oder gleich welcher Status so lange unverändert
 const DAY = 24 * 60 * 60 * 1000;
 
 // ---------- Suche ----------
@@ -21,9 +23,9 @@ const stripAccents = (s) => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
 const umlautsLong = (s) => s.replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss');
 const SEP = /[-./_,:;]+/g;
 
-// ohne Trennzeichen, aber je Wort: «50127-101.1» = «501271011», «3. OG» = «3og» (Leerzeichen neben einem
-// Trennzeichen fällt weg); «101 1. OG» bleibt «101 1og», «Büro Stadthaus» bleibt zwei Wörter
-const compactOf = (s) => s.replace(/[ \t ]*([-./_,:;])[ \t ]*/g, '$1').split(/\s+/).map((w) => w.replace(SEP, '')).filter(Boolean).join(' ');
+// ohne Trennzeichen, aber je Wort: «50127-101.1» = «501271011», «3. OG» = «3og» (Leerzeichen fällt nur nach
+// «Ziffer + Punkt» weg); «101 1. OG» bleibt «101 1og», «Neubau, Erlenweg» und «Büro Stadthaus» bleiben zwei Wörter
+const compactOf = (s) => s.replace(/(\d\.)[ \t ]+(?=\S)/g, '$1').split(/\s+/).map((w) => w.replace(SEP, '')).filter(Boolean).join(' ');
 
 // Text in drei vergleichbare Formen: «ae» für ä, «a» für ä, ohne Trennzeichen (Nummern «50127-101.1» = «501271011»).
 // Felder mit Zeilenumbruch verbinden: ein Wort reicht nie über zwei Felder
@@ -94,7 +96,8 @@ function baseRow(e) {
   };
 }
 
-// Stand der Listen: abgegeben, nächster offener Termin, nach der Abgabe geändert
+// Stand der Listen: abgegeben, nächster offener Termin (über 60 Tage vorbei = veraltet, zählt nicht), nach der
+// Abgabe geändert
 export function listStats(listen, now = Date.now()) {
   let nAb = 0;
   let next = null;
@@ -106,7 +109,7 @@ export function listStats(listen, now = Date.now()) {
       return;
     }
     const t = parseTermin(l.termin, now, terminBezug(l.datum));
-    if (t && (!next || t.von < next.t.von)) next = { t, i };
+    if (t && !terminVeraltet(t, now) && (!next || t.von < next.t.von)) next = { t, i };
   });
   return { nAb, termin: next ? next.t : null, terminListe: next ? next.i : -1, nachAbgabe };
 }
@@ -197,8 +200,9 @@ export function buildRows({ library = [], folders = [], ansicht = {}, current = 
 // ---------- Filter ----------
 export const CHIPS = ['aktiv', 'termin', 'browser', 'archiv'];
 
-// «Termin bald»: eine noch nicht abgegebene Liste ist in den nächsten 7 Tagen fällig oder schon überfällig
-const soon = (r, now) => !r.archiviert && terminBald(r.termin, now);
+// «Termin bald»: eine noch nicht abgegebene Liste ist in den nächsten 7 Tagen fällig oder schon überfällig (aber
+// nicht veraltet)
+const soon = (r, now) => !r.archiviert && terminBald(r.termin, now) && !terminVeraltet(r.termin, now);
 
 // Zähler je Filter; mit Suche zählt «Aktiv» das Archiv mit (Treffer dort sollen nicht verschwinden)
 export function chipCounts(rows, { suche = false, now = Date.now() } = {}) {
@@ -239,11 +243,11 @@ export function sortRows(rows, key = 'geaendert', dir = null) {
 }
 
 // ---------- Archiv vorschlagen ----------
-// Projekte, die ganz abgegeben und seit einem halben Jahr unverändert sind (nicht angeheftet, nicht schon archiviert,
-// nicht «nicht mehr fragen»)
-export function archiveSuggestions(rows, now = Date.now(), days = ARCHIVE_AFTER_DAYS) {
+// Projekte, die ganz abgegeben und seit einem halben Jahr unverändert sind, oder gleich welcher Status seit über einem
+// Jahr (alte Projekte von vor dem Status); nicht angeheftet, nicht schon archiviert, nicht «nicht mehr fragen»
+export function archiveSuggestions(rows, now = Date.now(), days = ARCHIVE_AFTER_DAYS, idleDays = ARCHIVE_IDLE_DAYS) {
   return rows.filter((r) => r.id && !r.fehler && !r.konflikt && !r.zweit && !r.archiviert && !r.angeheftet && !r.still && !r.offen
-    && r.nListen > 0 && r.nAb === r.nListen && r.geaendert && now - r.geaendert > days * DAY);
+    && r.geaendert && (now - r.geaendert > idleDays * DAY || (r.nListen > 0 && r.nAb === r.nListen && now - r.geaendert > days * DAY)));
 }
 
 // ---------- Zeitabschnitte ----------
@@ -259,10 +263,11 @@ const startOfWeek = (t) => {
   return d.getTime();
 };
 
-// Zeilen (nach Geändert geordnet) in Abschnitte: «Angeheftet» (höchstens 5), «Diese Woche», «Diesen Monat»,
-// «Früher in 2026», «2025» … Ergebnis [{ titel, rows }] ohne leere Abschnitte
+// Zeilen (nach Geändert geordnet) in Abschnitte: «Angeheftet» (alle, auch über PINNED_MAX – etwa nach Wiederherstellen
+// oder aus einer Sicherung), «Diese Woche», «Diesen Monat», «Früher in 2026», «2025» … Ergebnis [{ titel, rows }]
+// ohne leere Abschnitte
 export function groupRows(rows, now = Date.now()) {
-  const pinned = rows.filter((r) => r.angeheftet).slice(0, PINNED_MAX);
+  const pinned = rows.filter((r) => r.angeheftet);
   const pinnedKeys = new Set(pinned.map((r) => r.key));
   const n = new Date(now);
   const week = startOfWeek(now);
