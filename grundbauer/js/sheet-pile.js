@@ -27,6 +27,8 @@ const ANGLE_FIELDS = ['alpha', 'beta', 'alphaP', 'betaP'];
 export const FMIN = { fine: 1.78, coarse: 1.56 }; // hydraulischer Grundbruch: feinkörnig (siltig) / grobkörnig (kiesig)
 export const ANCHOR_RATIO = 0.2; // einfach verankert: Anker auf 0.2·H unter OK Gelände
 export const SIGMA_DEFAULT = { S240: 160, S270: 180, S355: 240 }; // N/mm²
+export const SHEET_Q_STANDARD = 10; // kN/m²: Auflast, für die die Beiwerte aus Kap. 8 gelten (dann H′ = H)
+export const CASE_NEAR = 0.1; // m: GWS so nah an einer Fallgrenze → Hinweis spCaseNearBoundary
 
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const isEmpty = (value) => value === null || value === undefined || value === '';
@@ -43,6 +45,27 @@ export function sheetPileCase(H, T, gws) {
   if (gws >= H) return 2;
   if (gws >= H / 2) return 3;
   return 4;
+}
+
+// GWS knapp an einer Fallgrenze (höchstens CASE_NEAR): { gws, boundary: 'H/2' | 'H' | 'H+T', depth, case, caseOther }
+// oder null. Grenzen wie sheetPileCase: GWS < H/2 → 4, H/2 ≤ GWS < H → 3, H ≤ GWS ≤ H + T → 2, GWS > H + T → 1.
+export function sheetPileCaseNear(H, T, gws) {
+  if (!(finite(H) && H > 0) || !finite(gws) || gws < 0) return null;
+  const toe = H + (finite(T) ? T : 0);
+  const bounds = [
+    { boundary: 'H/2', depth: H / 2, above: 4, below: 3 },
+    { boundary: 'H', depth: H, above: 3, below: 2 },
+    { boundary: 'H+T', depth: toe, above: 2, below: 1 },
+  ];
+  let best = null;
+  for (const b of bounds) {
+    const dist = Math.abs(gws - b.depth);
+    if (dist <= CASE_NEAR + 1e-9 && (!best || dist < best.dist)) best = { ...b, dist };
+  }
+  if (!best) return null;
+  const kase = sheetPileCase(H, T, gws);
+  if (kase !== best.above && kase !== best.below) return null;
+  return { gws, boundary: best.boundary, depth: best.depth, case: kase, caseOther: kase === best.above ? best.below : best.above };
 }
 
 // ---------- Bodenprofil bis zum Spundwandfuss ----------
@@ -322,7 +345,7 @@ function emptyResult(model) {
     profile: null, soil: null, phi: null, gamma: null,
     case: null, situation: null, need: Boolean(sp.anchored) ? ['alpha', 'beta', 'delta'] : ['alpha', 'beta'],
     coef: { alpha: null, beta: null, delta: null, deltaInput: null, deltaPerMille: false, missing: [], invalid: [], ready: false, forKey: '', stale: false },
-    Hfict: null, surcharge: false, L: null, Treq: null, Lexisting: null, reserve: null, M: null, A: null,
+    Hfict: null, qStandard: false, surcharge: false, L: null, Treq: null, Lexisting: null, reserve: null, M: null, A: null,
     anchorDepth: Boolean(sp.anchored) && finite(model.H) ? ANCHOR_RATIO * model.H : null,
     W: null, profiles: [],
     hydraulic: null,
@@ -383,6 +406,8 @@ export function computeSheetPile(model, ep = null) { // eslint-disable-line no-u
     r.gamma = soil.gamma;
   }
   r.case = sheetPileCase(H, T, gws);
+  const nearCase = sheetPileCaseNear(H, T, gws);
+  if (nearCase) warn('spCaseNearBoundary', nearCase);
   const situation = coefSituation(model);
   r.situation = situation;
   r.need = situation.need;
@@ -407,8 +432,12 @@ export function computeSheetPile(model, ep = null) { // eslint-disable-line no-u
   const kap8ok = soil.ok && !angles.length && gammaGok;
   if (kap8ok) {
     const gamma = soil.gamma;
-    r.Hfict = Math.max(0, H - 0.5 + q / gamma);
+    // Die Beiwerte aus Kap. 8 gelten für die Auflast 10 kN/m²: dann H′ = H. Sonst rechnet die App die Auflast in eine
+    // fiktive Höhe um, H′ = H − 0.5 + q/γ (Web; die Desktop-App rechnet immer mit dieser Formel, WEB-PLAN.md §7).
+    r.qStandard = Math.abs(q - SHEET_Q_STANDARD) < 1e-9;
+    r.Hfict = r.qStandard ? H : Math.max(0, H - 0.5 + q / gamma);
     r.surcharge = Math.abs(r.Hfict - H) > 1e-9;
+    if (!r.qStandard) warn('spQNotStandard', { q, Hfict: r.Hfict, field: 'q' });
     if (finite(r.coef.alpha)) {
       r.L = gammaG * r.coef.alpha * r.Hfict;
       r.Treq = Math.max(0, r.L - H);

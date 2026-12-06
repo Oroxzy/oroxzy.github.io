@@ -38,10 +38,12 @@ function referenceGroups() {
   const groups = [];
 
   {
-    // Prüfung 2025 (:51-100) = Startbeispiel der Desktop-App
+    // Prüfung 2025 (:51-100) = Startbeispiel der Desktop-App. Die Desktop-App setzt β nur in der obersten Schicht an:
+    // Haken „Geländeneigung auch in tieferen Schichten“ aus (betaAllLayers = false) prüft dieses Verhalten weiter.
     const checks = [];
     const m = defaultModel();
     m.minPressure = false;
+    m.betaAllLayers = false;
     const ep = run(m);
     const [p1, p2] = ep.active.parts;
     const pa = ep.polygon.active;
@@ -52,11 +54,17 @@ function referenceGroups() {
     checks.push(check(near(p2.rect, 57.73, 0.01) && near(p2.tri, 10.04, 0.01) && near(p2.Ec, 20.04, 0.01), `E_ah2 Rechteck/Dreieck/E_c 57.73 / 10.04 / 20.04 (${f(p2.rect, 3)} / ${f(p2.tri, 3)} / ${f(p2.Ec, 3)})`));
     checks.push(check(p1.beta === 10 && p2.beta === 0 && p2.net && !p2.net.tension && p2.net.t0 === null && p2.governs === 'net', 'β nur Schicht 1; Schicht 2 netto ohne Zug, kein Druckbeginn'));
     checks.push(check(near(ep.active.E, 173.67, 0.01), `E_ah,korr ohne Mindesterddruck = 173.67 (${f(ep.active.E, 3)})`));
-    checks.push(check(near(ep.active.phiMean, 27.14, 0.01) && near(pa.delta, 18.1, 0.01), `φ_mittel 27.14, δ 18.1 (${f(ep.active.phiMean, 3)}, ${f(pa.delta, 3)})`));
-    checks.push(check(near(pa.E, 182.7, 0.01) && near(Math.abs(pa.Ev), 56.75, 0.01) && !pa.withWater, `E_a 182.70, |E_av| 56.75 (${f(pa.E, 3)}, ${f(Math.abs(pa.Ev), 3)})`));
+    // φ_m bleibt als Angabe; zerlegt wird je Teilschicht mit δ_i = 2/3·φ_i (Web, Entscheid: E_av = Σ E_ah,i·tan(δ_i − α);
+    // die Desktop-App zerlegt Σ E_ah mit 2/3·φ_m – ihre Werte für δ, E_a und E_av gelten hier deshalb nicht mehr)
+    const EvLayer = p1.E * Math.tan(rad((2 / 3) * 25)) + p2.E * Math.tan(rad((2 / 3) * 32.5));
+    checks.push(check(near(ep.active.phiMean, 27.14, 0.01) && pa.layered && pa.items.length === 2 && near(pa.items[1].delta, (2 / 3) * 32.5, 1e-12),
+      `φ_mittel 27.14 als Angabe, δ je Schicht (${f(ep.active.phiMean, 3)}, ${pa.items.map((x) => f(x.delta, 3)).join(' / ')})`));
+    checks.push(check(near(pa.Ev, EvLayer, 1e-9) && near(pa.E, Math.hypot(ep.active.E, EvLayer), 1e-9) && near(pa.theta, (Math.atan2(EvLayer, ep.active.E) * 180) / Math.PI, 1e-9) && !pa.withWater,
+      `E_av = Σ E_ah,i·tan(δ_i) = ${f(EvLayer, 3)}, E_a = √(E_ah² + E_av²) = ${f(pa.E, 3)}`));
     // Mit Mindesterddruck (Desktop: immer an): in Schicht 2 ist K(φ = 40°) massgebend
     const m2 = defaultModel();
     m2.minPressure = true;
+    m2.betaAllLayers = false;
     const ep2 = run(m2);
     const q2 = ep2.active.parts[1];
     const kmin = roundK(coulombKah({ alpha: 0, beta: 0, phi: 40, deltaRatio: 2 / 3 }));
@@ -366,7 +374,7 @@ function reference(model, T) {
       let Kmin = null;
       if (kind === 'atRest') K = roundK(1 - Math.sin(rad(L.phi)));
       else if (kind === 'active') {
-        const beta = e.nr === 1 ? model.beta : 0;
+        const beta = e.nr === 1 || model.betaAllLayers !== false ? model.beta : 0;
         K = roundK(refKah(model.alpha, beta, L.phi, ratio));
         if (L.c > 0 && model.minPressure) Kmin = roundK(refKah(model.alpha, beta, 40, ratio));
       } else K = roundK(refKph(model.alphaP, model.betaP, L.phi));
@@ -444,6 +452,9 @@ function randomModel(rnd, index) {
   for (let i = 0; i < nP; i++) layers.push(layer(nA + i, 'passive', between(0.3, 3, 0.1), between(16, 22, 0.5), between(20, 40, 0.1), rnd() < 0.6 ? 0 : between(1, 20, 0.5)));
   m.layers = layers;
   m.beta = rnd() < 0.4 ? 0 : Math.min(between(-20, 20, 0.5), layers[0].phi);
+  // β auch in tieferen Schichten (Standard) oder nur oben; mit allen Schichten höchstens das kleinste aktive φ
+  m.betaAllLayers = rnd() < 0.6;
+  if (m.betaAllLayers) m.beta = Math.min(m.beta, ...layers.filter((l) => l.side === 'active').map((l) => l.phi));
   const Tcalc = mode === 'wall' ? T : m.T;
   const botA = mode === 'atRest' ? H : H + Tcalc;
   if (!m.continueLast) {
@@ -526,22 +537,27 @@ function randomGroups() {
     } else if (ep.water) bad.push('Wasser ohne GWS im Bereich');
     // Kräfteparallelogramme und E_ph / E_ah
     const waterE = ep.water ? ep.water.E : 0;
-    const polyCheck = (poly, s, delta, alpha, wE, name) => {
+    // Zerlegung je Teilschicht: E_v = Σ E_h,i · tan(r·φ_i − α), E = √(E_h² + E_v²) (E_h mit Wasser)
+    const polyCheck = (poly, s, r, alpha, wE, name) => {
       if (!s || !(s.Egross > 0 || s.E > 0 || wE > 0)) {
         if (poly) bad.push(`${name}: Parallelogramm ohne Kraft`);
         return;
       }
       if (!poly) { bad.push(`${name}: Parallelogramm fehlt`); return; }
-      const theta = delta - alpha;
-      const Ev = (s.E) / Math.cos(rad(theta)) * Math.sin(rad(theta));
-      const E = wE > 1e-9 ? Math.hypot(s.E + wE, Ev) : (s.E) / Math.cos(rad(theta));
-      if (!near(poly.Eh, s.E + wE, 1e-9 * (1 + poly.Eh)) || !near(poly.theta, theta, 1e-12) || !near(poly.Ev, Ev, 1e-9 * (1 + Math.abs(Ev))) || !near(poly.E, E, 1e-9 * (1 + E))) bad.push(`${name}: Parallelogramm`);
+      const loaded = s.parts.filter((p) => p.E > 1e-9);
+      const Ev = loaded.reduce((sum, p) => sum + p.E * Math.tan(rad(r * p.phi - alpha)), 0);
+      const E = Math.hypot(s.E + wE, Ev);
+      const thetas = loaded.map((p) => r * p.phi - alpha);
+      const same = thetas.every((t) => Math.abs(t - thetas[0]) <= 1e-9);
+      const theta = !thetas.length ? r * s.phiMean - alpha : same ? thetas[0] : (Math.atan2(Ev, s.E) * 180) / Math.PI;
+      if (!near(poly.Eh, s.E + wE, 1e-9 * (1 + poly.Eh)) || !near(poly.theta, theta, 1e-9) || !near(poly.Ev, Ev, 1e-9 * (1 + Math.abs(Ev))) || !near(poly.E, E, 1e-9 * (1 + E))
+        || poly.layered !== !same) bad.push(`${name}: Parallelogramm`);
     };
     const ratio = model.delta === '2/3' ? 2 / 3 : model.delta === '1/3' ? 1 / 3 : 0;
     if (ep.mode === 'atRest') polyCheck(ep.polygon.atRest, ep.atRest, 0, model.alpha, waterE, 'Ruhedruck');
     else {
-      polyCheck(ep.polygon.active, ep.active, ratio * ep.active.phiMean, model.alpha, waterE, 'aktiv');
-      if (ep.passive) polyCheck(ep.polygon.passive, ep.passive, -ep.passive.phiMean / 3, model.alphaP, 0, 'passiv');
+      polyCheck(ep.polygon.active, ep.active, ratio, model.alpha, waterE, 'aktiv');
+      if (ep.passive) polyCheck(ep.polygon.passive, ep.passive, -1 / 3, model.alphaP, 0, 'passiv');
       const pa = ep.polygon.active;
       const pp = ep.polygon.passive;
       if (pa && pp && pa.Eh > 0 && pp.Eh > 0) {
@@ -577,9 +593,17 @@ function edgeGroups() {
     checks.push(check(gm.water && gm.water.E === 0 && gm.water.parts.length === 0 && gm.active.parts.some((p) => p.piece === 1) && gm.active.parts.some((p) => p.piece === 2 && near(p.top, 6)), 'GWS zwischen Sohle und Wandfuss: Teilung bei 6 m, Netto-Wasser 0'));
     const gs = run(two(5, { T: 2 }));
     checks.push(check(gs.water && gs.water.E === 0 && gs.water.hw === 0, 'GWS an der Sohle: Netto-Wasser 0'));
-    const wet = run(makeModel({ H: 7, q: 10, beta: 10, gws: 3, delta: '2/3' }, [layer(0, 'active', 5, 21, 25), layer(1, 'active', 2, 20, 32.5)]));
+    const wet = run(makeModel({ H: 7, q: 10, beta: 10, gws: 3, delta: '2/3', betaAllLayers: false }, [layer(0, 'active', 5, 21, 25), layer(1, 'active', 2, 20, 32.5)]));
     const [w1, w2, w3] = wet.active.parts;
-    checks.push(check(w1.piece === 1 && w2.piece === 2 && w1.nr === 1 && w2.nr === 1 && w2.beta === 10 && w2.K === w1.K && w3.beta === 0, 'β gilt für die ganze oberste Schicht, auch für ihren Teil unter dem GWS'));
+    checks.push(check(w1.piece === 1 && w2.piece === 2 && w1.nr === 1 && w2.nr === 1 && w2.beta === 10 && w2.K === w1.K && w3.beta === 0, 'Haken aus: β gilt für die ganze oberste Schicht, auch für ihren Teil unter dem GWS, darunter β = 0'));
+    const wetAll = run(makeModel({ H: 7, q: 10, beta: 10, gws: 3, delta: '2/3' }, [layer(0, 'active', 5, 21, 25), layer(1, 'active', 2, 20, 32.5)]));
+    const a3 = wetAll.active.parts[2];
+    checks.push(check(wetAll.ok && wetAll.active.parts.every((p) => p.beta === 10) && a3.K === roundK(coulombKah({ alpha: 0, beta: 10, phi: 32.5, deltaRatio: 2 / 3 })) && a3.K > w3.K,
+      `Standard (Haken an): β = 10° auch in Schicht 2, K_ah2 = ${f(a3.K, 3)} > ${f(w3.K, 3)}`));
+    const steep = run(makeModel({ H: 6, beta: 28, delta: '2/3' }, [layer(0, 'active', 3, 19, 32), layer(1, 'active', 3, 20, 26)]));
+    const steepTop = run(makeModel({ H: 6, beta: 28, delta: '2/3', betaAllLayers: false }, [layer(0, 'active', 3, 19, 32), layer(1, 'active', 3, 20, 26)]));
+    checks.push(check(!steep.ok && steep.errors.some((e) => e.code === 'epKUndefined' && e.params.layer === 2 && e.params.beta === 28) && steepTop.ok,
+      'β > φ einer tieferen Schicht: Fehler nur mit „β auch in tieferen Schichten“'));
     groups.push({ title: 'Erddruck: Grundwasser', checks });
   }
   {

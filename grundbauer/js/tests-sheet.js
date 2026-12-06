@@ -5,7 +5,7 @@
 // A = γ_G·δ·γ·H'². Den Abgleich mit den Referenzfällen der Desktop-App (tools/reference_case_checks.js :574-661)
 // macht tools/spundwand-abgleich.mjs mit den Tabellen aus data/ – ausserhalb von web/, also nie veröffentlicht.
 import {
-  sheetPileCase, soilProfile, kap8Soil, coefSituation, coefSituationKey, readCoefficients, suggestProfiles,
+  sheetPileCase, sheetPileCaseNear, soilProfile, kap8Soil, coefSituation, coefSituationKey, readCoefficients, suggestProfiles,
   hydraulicFailure, computeSheetPile, solveSheetPileDepth, FMIN,
 } from './sheet-pile.js';
 import { PROFILES, PROFILE_SERIES, PROFILE_UNIT, profileKey, findProfile } from './profiles.js';
@@ -61,6 +61,18 @@ function caseGroup() {
     const got = sheetPileCase(H, T, gws);
     checks.push(check(got === expected, `Fall H = ${H}, T = ${T}, GWS = ${gws} → ${expected} (${got})`));
   }
+  // GWS knapp an einer Fallgrenze: Hinweis mit gewähltem Fall und dem Fall jenseits der Grenze (eigene Werte)
+  const near1 = sheetPileCaseNear(5.8, 3, 2.86);
+  checks.push(check(near1 && near1.boundary === 'H/2' && near1.case === 4 && near1.caseOther === 3 && near(near1.depth, 2.9), `GWS 2.86 bei H/2 = 2.9: Fall 4, sonst 3 (${JSON.stringify(near1)})`));
+  const near2 = sheetPileCaseNear(5.8, 3, 5.8);
+  checks.push(check(near2 && near2.boundary === 'H' && near2.case === 2 && near2.caseOther === 3, 'GWS genau auf H: Fall 2, sonst 3'));
+  const near3 = sheetPileCaseNear(5.8, 3, 8.85);
+  checks.push(check(near3 && near3.boundary === 'H+T' && near3.case === 1 && near3.caseOther === 2, 'GWS 5 cm unter dem Fuss: Fall 1, sonst 2'));
+  checks.push(check(sheetPileCaseNear(5.8, 3, 2.7) === null && sheetPileCaseNear(5.8, 3, null) === null && sheetPileCaseNear(0, 3, 1) === null, 'Weiter weg, ohne GWS oder ohne H: kein Hinweis'));
+  const nearRun = run(withCoef(sheetModel({ H: 5.8, gws: 2.86, T: 3 }), 1.83, 0.37));
+  const nearItem = nearRun.warnings.find((w) => w.code === 'spCaseNearBoundary');
+  checks.push(check(nearRun.case === 4 && nearItem && /Fall 4/.test(message(nearItem)) && /Fall 3/.test(message(nearItem)) && /4 cm über der Fallgrenze H\/2 = 2\.9 m/.test(message(nearItem)),
+    `Rechnung meldet den knappen Fall: ${nearItem ? message(nearItem) : '–'}`));
   return { title: 'Spundwand: Grundwasserfall 1–4', checks };
 }
 
@@ -92,6 +104,18 @@ function cantileverGroup() {
   checks.push(check(near(r.Hfict, 4.1, 1e-12), `H' mit q = 20 kN/m²: 4.1 m (${f(r.Hfict)})`));
   r = run(withCoef(sheetModel({ H: 0.3, q: 0 }), 2.08, 0.72));
   checks.push(check(r.Hfict === 0 && r.L === 0 && r.Treq === 0, "H' nie negativ (H = 0.3 m, q = 0 → 0)"));
+  // q = 10 kN/m²: Die Beiwerte gelten für diese Auflast, H′ = H auch bei γ ≠ 20 (eigene Werte: γ = 17.5, H = 4.2)
+  const g175 = [layer(0, 'active', 20, 17.5, 30)];
+  r = run(withCoef(sheetModel({ H: 4.2, q: 10 }, { gammaG: 1 }, g175), 1.83, 0.37));
+  checks.push(check(r.qStandard && near(r.Hfict, 4.2, 1e-12) && !r.surcharge && !hasCode(r.warnings, 'spQNotStandard') && near(r.L, 1.83 * 4.2),
+    `q = 10, γ = 17.5: H' = H = 4.2 m, kein Hinweis (${f(r.Hfict)})`));
+  r = run(withCoef(sheetModel({ H: 4.2, q: 25 }, { gammaG: 1 }, g175), 1.83, 0.37));
+  checks.push(check(!r.qStandard && near(r.Hfict, 4.2 - 0.5 + 25 / 17.5, 1e-12) && hasCode(r.warnings, 'spQNotStandard')
+    && r.warnings.find((w) => w.code === 'spQNotStandard').params.field === 'q',
+  `q = 25, γ = 17.5: H' = H − 0.5 + q/γ = ${f(4.2 - 0.5 + 25 / 17.5)} m, Hinweis am Feld q (${f(r.Hfict)})`));
+  r = run(withCoef(sheetModel({ H: 4.2, q: 0 }, { gammaG: 1 }, g175), 1.83, 0.37));
+  checks.push(check(near(r.Hfict, 3.7, 1e-12) && hasCode(r.warnings, 'spQNotStandard') && /Ohne Auflast/.test(message(r.warnings.find((w) => w.code === 'spQNotStandard'))),
+    `q = 0, γ = 17.5: H' = H − 0.5 = 3.7 m, sichtbarer Hinweis „Ohne Auflast“ (${f(r.Hfict)})`));
   return { title: 'Spundwand Kap. 8: unverankert (Referenzfälle)', checks };
 }
 
@@ -383,6 +407,22 @@ function fileGroup() {
   checks.push(check(r.ok && hasCode(r.warnings, 'spFileBaseInclinationIgnored'), 'Sohlneigung ausserhalb Stützmauer: Hinweis'));
   r = read(desktopFileText({ web_spundwand_alpha: 'abc', web_titel: 'T' }));
   checks.push(check(r.ok && r.model.sheetPile.coefAlpha === null && r.model.title === 'T' && hasCode(r.warnings, 'spFileWebFieldIgnored'), 'Unbrauchbares web_-Feld: übergangen mit Hinweis'));
+  // Wahlen nur des Webs (β in tieferen Schichten, Sohlkohäsion, Ebene des Erddrucks): in web_-Feldern hin und zurück;
+  // eine Desktop-Datei ohne diese Felder öffnet mit den Standards
+  {
+    const wallModel = sanitizeModel({ ...sampleModels().wall, betaAllLayers: false, wall: { ...sampleModels().wall.wall, slidingCohesion: true, pressureOn: 'back' } });
+    const pw = erdinatorProject(wallModel);
+    const rw = read(writeErdinatorFile(wallModel));
+    checks.push(check(pw.web_beta_alle_schichten === false && pw.web_stuetzmauer_kohaesion_gleiten === true && pw.web_stuetzmauer_erddruck_auf === 'back'
+      && rw.ok && rw.model.betaAllLayers === false && rw.model.wall.slidingCohesion === true && rw.model.wall.pressureOn === 'back',
+    'Stützmauer: β-Haken, Sohlkohäsion und „Erddruck auf“ in web_-Feldern hin und zurück'));
+    const plain = read(desktopFileText());
+    checks.push(check(plain.ok && plain.model.betaAllLayers === true && plain.model.wall.slidingCohesion === false && plain.model.wall.pressureOn === 'heel',
+      'Desktop-Datei ohne web_-Felder: β in allen Schichten, ohne Sohlkohäsion, Ebene durch das Fersenende'));
+    const odd = read(desktopFileText({ web_stuetzmauer_erddruck_auf: 'mitte' }));
+    checks.push(check(odd.ok && odd.model.wall.pressureOn === 'heel' && odd.warnings.some((w) => w.code === 'spFileWebFieldIgnored' && w.params.name === 'web_stuetzmauer_erddruck_auf'),
+      'Unbekannter Wert für „Erddruck auf“: Standard mit Hinweis'));
+  }
   return { title: 'Desktop-Datei .erdinator: schreiben und lesen', checks };
 }
 
@@ -469,6 +509,7 @@ function messageGroup() {
     spFileMissingField: { name: 'wandhoehe' }, spFileLayersTruncated: { count: 32, max: 30 }, spFileBaseInclinationIgnored: { value: -3 },
     spFileDesktopDefaults: { names: ['beta', 'delta'] }, spExportRejected: { reason: 'spFileRange', name: 'schicht_0_gamma' },
     spExportDesktopIgnores: { names: ['coef', 'sigma'] },
+    spCaseNearBoundary: { gws: 2.86, boundary: 'H/2', depth: 2.9, case: 4, caseOther: 3 }, spQNotStandard: { q: 0, Hfict: 3.7, field: 'q' },
   };
   const texts = {};
   for (const [code, fn] of Object.entries(MESSAGES)) {

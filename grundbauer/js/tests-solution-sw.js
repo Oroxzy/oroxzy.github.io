@@ -9,7 +9,7 @@ import { EXAMPLES } from './examples.js';
 import { sanitizeModel, clone } from './model.js';
 import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
-import { computeWall, wallEmbedment } from './retaining-wall.js';
+import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { sheetSolution } from './solution-sheet.js';
 import { wallSolution } from './solution-wall.js';
 import { fixed } from '../shared/format.js';
@@ -50,11 +50,12 @@ function titles(html) {
   const out = [];
   const re = /<h3><span class="sol-num">(\d+)<\/span>([\s\S]*?)<\/h3>/g;
   let m;
-  while ((m = re.exec(html))) out.push({ n: Number(m[1]), title: m[2].replace(/<span class="sol-hint">[\s\S]*?<\/span>/, '') });
+  // ohne Knopf „Skizze“ (js/solution-sketch.js, dessen Bild-ID hängt an der Schrittnummer; geprüft in tests-sketch.js)
+  while ((m = re.exec(html))) out.push({ n: Number(m[1]), title: m[2].replace(/<button type="button" class="sol-sk-btn"[\s\S]*?<\/button>/, '').replace(/<span class="sol-hint">[\s\S]*?<\/span>/, '') });
   return out;
 }
 
-// Tags verschachtelt und geschlossen, kein loses „<“ oder „&“
+// Tags verschachtelt und geschlossen, kein loses „<“ oder „&“ (Attributnamen mit Ziffern wie x1 in den Skizzen)
 const VOID = new Set(['br', 'hr', 'img', 'input', 'wbr']);
 function htmlProblems(html) {
   const problems = [];
@@ -65,7 +66,7 @@ function htmlProblems(html) {
       continue;
     }
     if (html[i] !== '<') continue;
-    const m = html.slice(i).match(/^<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[a-zA-Z:-]+(?:="[^"<>]*")?)*)\s*(\/?)>/);
+    const m = html.slice(i).match(/^<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s+[a-zA-Z:][a-zA-Z0-9:-]*(?:="[^"<>]*")?)*)\s*(\/?)>/);
     if (!m) {
       problems.push(`loses < bei ${i}: ${html.slice(i, i + 20)}`);
       continue;
@@ -341,6 +342,11 @@ function sheetGroups() {
   cases.push(['T = 0', t0, { values: sheetValues(t0.sheet), sheet: t0.sheet }]);
   const withU = sheetRun(sheetModel('spundwand-frei', {}, { u: 0.5 }));
   cases.push(['Kopfüberstand u = 0.5 m', withU, { values: sheetValues(withU.sheet), sheet: withU.sheet }]);
+  // Auflast ≠ 10 kN/m²: fiktive Höhe H′ = H − 0.5 + q/γ (γ = 19)
+  const q0 = sheetRun(sheetModel('spundwand-frei', { q: 0 }));
+  cases.push(['q = 0 (H′ = H − 0.5)', q0, { values: sheetValues(q0.sheet), sheet: q0.sheet }]);
+  const q15 = sheetRun(sheetModel('spundwand-frei', { q: 15 }));
+  cases.push(['q = 15 (H′ = H − 0.5 + q/γ)', q15, { values: sheetValues(q15.sheet), sheet: q15.sheet }]);
   // andere Dezimalstellen
   const d0 = sheetRun(sheetModel('spundwand-anker'), { decimals: 0 });
   cases.push(['0 Dezimalstellen', d0, { values: sheetValues(d0.sheet, 0), sheet: d0.sheet }]);
@@ -381,6 +387,12 @@ function sheetGroups() {
     content.push(check(!lay.sheet.soil && ly.includes('Kap. 8 ist hier nicht anwendbar') && results(ly, 'F').length === 1, 'Spundwand geschichtet: Kap. 8 nicht anwendbar, Grundbruch gerechnet'));
     const inff = inf.render('overview', 1).html;
     content.push(check(inf.sheet.hydraulic.treqInfinite && inff.includes('\\infty'), 'Spundwand γ′ = 0: erforderliche Tiefe ∞'));
+    const fr = free.render('overview', 1).html;
+    content.push(check(free.sheet.qStandard && texLines(fr, 'sol-res').some((t) => t.startsWith("H' = H = ")) && !fr.includes('\\dfrac{10}{19}'),
+      'Spundwand q = 10 kN/m², γ = 19: H′ = H ohne Umrechnung'));
+    const q15h = q15.render('overview', 1).html;
+    content.push(check(!q15.sheet.qStandard && texLines(q15h, 'sol-res').some((t) => t.startsWith("H' = H - 0.5 + \\dfrac{p}{\\gamma} = 3.50 - 0.5 + \\dfrac{15}{19}")),
+      'Spundwand q = 15 kN/m²: H′ = H − 0.5 + p/γ mit γ = 19'));
     const uu = withU.render('overview', 1).html;
     content.push(check(texLines(uu, 'sol-res').some((t) => t.startsWith('L_{\\text{Profil}} = u + H + T_{\\text{massg}}')), 'Spundwand: Profillänge mit Kopfüberstand u'));
     const best = free.sheet.profiles;
@@ -426,7 +438,7 @@ function wallModel(wallPatch = {}, patch = {}, layerPatch = null) {
 }
 
 function wallRun(model, { options = {}, decimals = 2, ep: epOverride } = {}) {
-  const ep = epOverride !== undefined ? epOverride : computeEarthPressure(model, { T: wallEmbedment(model) });
+  const ep = epOverride !== undefined ? epOverride : computeEarthPressure(model, wallEarthPressureOptions(model));
   const wall = computeWall(model, ep, options);
   return { ep, wall, render: (mode, start) => wallSolution(model, ep, wall, { mode, decimals, start }) };
 }
@@ -524,8 +536,14 @@ function wallGroups() {
   add('klaffende Fuge über b/2', wallRun(wallModel({ bR: 60, bL: 40 })));
   add('Resultierende ausserhalb', wallRun(wallModel({ bR: 20, bL: 20, bW: 60, bWtop: 40 })));
   add('Mindesterddruck massgebend', wallRun(wallModel({}, {}, (layers) => { layers[0].c = 25; })));
-  add('Kohäsion ohne Mindesterddruck', wallRun(wallModel({}, {}, (layers) => { layers[0].c = 5; layers[1].c = 10; }), { options: { minPressure: false } }));
+  // Sohlkohäsion nur mit dem Haken „Kohäsion in der Sohle beim Gleiten ansetzen“ (Standard aus)
+  add('Kohäsion ohne Mindesterddruck', wallRun(wallModel({ slidingCohesion: true }, {}, (layers) => { layers[0].c = 5; layers[1].c = 10; }), { options: { minPressure: false } }));
+  add('Kohäsion, Sohle nur Reibung', wallRun(wallModel({}, {}, (layers) => { layers[0].c = 5; layers[1].c = 10; }), { options: { minPressure: false } }));
   add('Grundwasser', wallRun(wallModel({}, { gws: 2 })));
+  // Wahl „Erddruck auf: Wandrücken“ (wall.pressureOn = 'back'), auch mit geneigter Wand
+  add('Wandrücken', wallRun(wallModel({ pressureOn: 'back' }, { beta: 12 })));
+  add('Wandrücken, Wandneigung α = 10°', wallRun(wallModel({ pressureOn: 'back' }, { beta: 12, alpha: 10 })));
+  add('Ebene, Gelände 12°', wallRun(wallModel({}, { beta: 12 })));
   add('ständige Auflast (Kategorie G)', wallRun(wallModel({}, { qCategory: 'G' })));
   add('ohne Auflast', wallRun(wallModel({}, { q: 0 })));
   add('Kippachse Ferse aussen', wallRun(wallModel({ axis: 'heelR' })));
@@ -569,12 +587,51 @@ function wallGroups() {
   }
   content.push(check(wallOf('Kohäsion ohne Mindesterddruck').moments.sums.cohesionRaw > 0 && html('Kohäsion ohne Mindesterddruck').includes('E<sub>c1</sub>'), 'Stützmauer Kohäsion: Anteil E_c und ΣM_c'));
   content.push(check(wallOf('Kohäsion ohne Mindesterddruck').sliding.Rcohesion > 0 && texLines(html('Kohäsion ohne Mindesterddruck'), 'sol-res').some((t) => t.startsWith('R_d =') && t.includes('\\dfrac{c}{\\gamma_c} \\cdot b')), 'Stützmauer: Sohlkohäsion c/γ_c·b im Gleitwiderstand'));
+  {
+    const plain = wallOf('Kohäsion, Sohle nur Reibung');
+    const text = html('Kohäsion, Sohle nur Reibung');
+    content.push(check(!plain.sliding.cohesionUsed && plain.sliding.Rcohesion === 0 && plain.sliding.sole.c > 0
+      && !texLines(text, 'sol-res').some((t) => t.startsWith('R_d =') && t.includes('\\gamma_c'))
+      && text.includes('Die Kohäsion in der Sohle ist nicht angesetzt'), 'Stützmauer: ohne Haken R_d nur aus Reibung, mit Hinweis'));
+  }
+  {
+    // Ebene durch das Fersenende: Lage, Höhe und Beginn von z im Text; Anteil der Auflast als E_aq mit eigenem Faktor
+    const ex = wallOf('Beispiel');
+    const text = html('Beispiel');
+    const eqs = texLines(text, 'sol-res').concat(texLines(text, 'sol-eq'));
+    content.push(check(ex.pressurePlane && ex.pressurePlane.heel && text.includes('lotrechte Ebene durch das Fersenende')
+      && text.includes(`x = ${fixed(ex.pressurePlane.x, 2)} m`), 'Stützmauer: Erddruck auf der Ebene durch das Fersenende im Text'));
+    const q = ex.pressures.filter((p) => p.type === 'surcharge');
+    content.push(check(q.length > 0 && text.includes('E<sub>aq1</sub>') && ex.moments.sums.surchargeRaw > 0
+      && eqs.some((t) => t.startsWith('\\Sigma M_{\\text{q}} = '))
+      && eqs.some((t) => t.startsWith('M_{\\text{dst},d} = ') && t.includes('1.5 \\cdot'))
+      && eqs.some((t) => t.startsWith('H_d = \\gamma_E \\cdot H_{\\text{E}} + \\gamma_Q \\cdot E_{\\text{aq}}')), 'Stützmauer: Auflast-Anteil E_aq mit γ_Q beim Kippen und Gleiten'));
+  }
+  {
+    // Wahl „Wandrücken“: Lösungsweg nennt den Weg und verweist auf die Ebene durch das Fersenende (Kap. 10)
+    const back = wallOf('Wandrücken');
+    const heel = wallOf('Ebene, Gelände 12°');
+    const text = html('Wandrücken');
+    content.push(check(back.ok && back.pressurePlane.route === 'back' && !back.pressurePlane.heel && text.includes('Gewählt: Erddruck auf den Wandrücken')
+      && text.includes(`D = ${fixed(back.geometry.D, 2)} m`) && /sol-given">Gewählt: Erddruck auf den Wandrücken[^<]*Das Skript \(Kap\. 10\) setzt ihn auf die lotrechte Ebene durch das Fersenende an/.test(html('Wandrücken', 'exam'))
+      && text.includes('der Erdkeil über OK Gelände an der Wand zählt darum nicht als Gewicht') && !text.includes('lotrechte Ebene durch das Fersenende (x ='),
+    'Stützmauer, Wahl „Wandrücken“: gewählter Weg und Hinweis auf die Ebene durch das Fersenende im Text'));
+    content.push(check(heel.ok && back.earthLoads.active.G < heel.earthLoads.active.G && back.sliding.EAct < heel.sliding.EAct && back.tipping.S > heel.tipping.S,
+      'Stützmauer, Gelände 12°: Wandrücken mit weniger Erde und weniger Erddruck als die Ebene durch das Fersenende'));
+    content.push(check(html('Wandrücken, Wandneigung α = 10°').includes('(Wandneigung α = 10°)'), 'Stützmauer, Wahl „Wandrücken“ mit geneigter Wand: α im Text'));
+    setLanguage('en', { store: false });
+    content.push(check(html('Wandrücken').includes('Chosen: earth pressure on the back of the wall') && html('Wandrücken').includes('vertical plane through the heel end'),
+      'Stützmauer, Wahl „Wandrücken“: englischer Text'));
+    setLanguage('de', { store: false });
+  }
   content.push(check(html('Grundwasser').includes('E<sub>w1</sub>') && html('Grundwasser').includes('γ′'), 'Stützmauer Grundwasser: Wasserdruck und γ′'));
-  // Prüfrunde 3, M1: die treibenden Horizontalkräfte heissen H_dst (mit Wasser, vor Kohäsion), nicht noch einmal E_ah
+  // Prüfrunde 3, M1: die treibenden Horizontalkräfte heissen H_dst (mit Wasser, vor Kohäsion), nicht noch einmal E_ah.
+  // Seit dem eigenen Faktor für Wasser (× 1.20 beim Gleiten) und Auflast steht in H_d der Bodenanteil H_E = H_dst − E_aq − E_w.
   {
     const water = cases.find((c) => c[0] === 'Grundwasser')[1].render('exam', 1).html;
     const eqs = texLines(water, 'sol-eq').concat(texLines(water, 'sol-res'));
-    content.push(check(eqs.some((t) => t.startsWith('H_{\\text{dst}} = ')) && !eqs.some((t) => t.startsWith('E_{\\text{ah}} = ')) && eqs.some((t) => t.startsWith('H_d = \\gamma_E \\cdot H_{\\text{dst}}'))
+    content.push(check(eqs.some((t) => t.startsWith('H_{\\text{dst}} = ')) && !eqs.some((t) => t.startsWith('E_{\\text{ah}} = '))
+      && eqs.some((t) => t.startsWith('H_d = \\gamma_E \\cdot H_{\\text{E}}') && t.includes('\\gamma_W \\cdot E_{\\text{w}}') && t.includes('1.2'))
       && water.includes('H<sub>dst</sub>: alle treibenden Anteile, mit dem Wasserdruck'), 'Stützmauer Gleiten: H_dst statt E_ah, mit Hinweis auf den Wasserdruck'));
     // Prüfrunde 3, K9: lange Summen ohne eigenes \allowbreak (KaTeX bricht nach den Rechenzeichen selbst um)
     content.push(check(!water.includes('\\allowbreak {}') && eqs.some((t) => (t.match(/ \+ /g) || []).length >= 4), 'Stützmauer: lange Summen ohne \\allowbreak, gleiche Abstände'));

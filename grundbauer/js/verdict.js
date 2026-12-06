@@ -1,0 +1,37 @@
+// Nachweise zeigen: Zahl und Grenzwert so runden, dass die gezeigten Zahlen das Urteil tragen. 1.3497 gegen 1.35
+// hiesse auf zwei Stellen „1.35 < 1.35 ✗“ – dann zeigt die App eine Stelle mehr, bis die Zahlen zum Urteil passen
+// („1.3497 < 1.35“), höchstens 6 Stellen. Gilt für Kopf, Karte, Lösungsweg und Meldungen (Sicherheiten F_K, F_G,
+// E_ph/E_ah, F ≥ F_min, e ≤ b/6, b′ ≥ b/2).
+import { fixed } from '../shared/format.js';
+
+export const VERDICT_MAX_DIGITS = 6;
+
+// Stellen, mit denen ein fester Grenzwert genau dasteht (1.35 → 2, 1.785 → 3), mindestens min
+export function exactDigits(limit, min = 2) {
+  if (!Number.isFinite(limit)) return min;
+  for (let d = min; d < VERDICT_MAX_DIGITS; d++) if (Math.abs(Number(fixed(limit, d)) - limit) < 1e-9) return d;
+  return VERDICT_MAX_DIGITS;
+}
+
+// Stellen für value gegen limit. ok: Urteil der Rechnung (mit den ungerundeten Werten). kind 'ge': Nachweis
+// value ≥ limit, 'le': value ≤ limit. limitDigits: Stellen des Grenzwerts; 'exact' = so viele, wie er braucht (feste
+// Grenzwerte wie 1.35, mindestens 2); null = wie value (berechnete Grenzen wie b/6).
+export function verdictDigits(value, limit, ok, digits = 2, kind = 'ge', limitDigits = null) {
+  const base = Number.isInteger(digits) && digits >= 0 ? digits : 2;
+  if (!Number.isFinite(value) || !Number.isFinite(limit)) return base;
+  const fixedLimit = limitDigits === 'exact' ? exactDigits(limit) : limitDigits;
+  for (let d = base; d <= VERDICT_MAX_DIGITS; d++) {
+    const v = Number(fixed(value, d));
+    const l = Number(fixed(limit, fixedLimit === null ? d : fixedLimit));
+    const holds = kind === 'le' ? v <= l : v >= l;
+    if (holds === Boolean(ok)) return d;
+  }
+  return VERDICT_MAX_DIGITS;
+}
+
+// { value, limit, digits }: Texte der Zahl und des Grenzwerts (fixed, Minus als „-“)
+export function verdictTexts(value, limit, ok, digits = 2, kind = 'ge', limitDigits = null) {
+  const d = verdictDigits(value, limit, ok, digits, kind, limitDigits);
+  const fixedLimit = limitDigits === 'exact' ? exactDigits(limit) : limitDigits;
+  return { value: fixed(value, d), limit: fixed(limit, fixedLimit === null ? d : fixedLimit), digits: d };
+}

@@ -15,6 +15,9 @@
 //   gws: null,         Grundwasserspiegel [m unter OK Gelände der aktiven Seite]; null = kein Grundwasser
 //   alpha: 0,          Wandneigung α [°] (Vorzeichen wie Skript Kap. 6 / Desktop-Eingabe)
 //   beta: 0,           Geländeneigung β [°] der aktiven Seite
+//   betaAllLayers: true, β gilt in allen aktiven Schichten (wie das Skript, Kap. 10); false = nur in der obersten
+//                      Schicht, darunter β = 0 (Verhalten der Desktop-App und von Web vor 2026-12). Fehlt das Feld
+//                      (ältere Datei, älterer Link), gilt der Standard true.
 //   delta: '2/3',      Wandreibung aktiv δ/φ: '0' | '1/3' | '2/3'  (passiv immer δ_p = −φ/3 wie Desktop)
 //   T: 0,              Einbindetiefe [m] unter der Sohle; 0 = keine passive Seite. Bei der Stützmauer gilt nicht dieses
 //                      Feld: T folgt aus der Geometrie (retaining-wall.js wallEmbedment, Unterkante Fundament − H).
@@ -46,12 +49,20 @@
 //                             Wandhöhe, Wandbreite oben/unten, Fundament links (Sporn, passive Seite) / rechts
 //                             (Ferse, Erdseite), Fundamenthöhe links / Mitte / rechts, Kronenüberstand
 //     axis: 'toeL',           Kippachse 'toeL' (Kipp L) | 'wallL' (Wand L) | 'wallR' (Wand R) | 'heelR' (Kipp R)
-//     terrainWedge: false,    Geländekeil-Gewichte (β) mitrechnen
+//     terrainWedge: false,    Geländekeil-Gewichte (β) mitrechnen – nur noch für die Rundreise mit der Desktop-Datei:
+//                             Web rechnet den Erddruck auf der lotrechten Ebene durch das Fersenende und zählt die
+//                             Erde bis zu dieser Ebene immer als Gewicht (retaining-wall.js, WEB-PLAN.md §7)
+//     slidingCohesion: false, Kohäsion in der Sohle beim Gleiten ansetzen (c/γ_c · b); aus: nur Reibung
+//     pressureOn: 'heel',     Erddruck auf 'heel' (lotrechte Ebene durch das Fersenende, Skript Kap. 10, Erde bis zur
+//                             Ebene als Gewicht) | 'back' (Wandrücken bis OK Gelände an der Wand, ohne Erdkeil über
+//                             der Ferse – wie Desktop-App und Fachabschluss)
 //     gammaStab: 0.9, gammaPhi: 1.2, gammaE: 1.35, gammaC: 1.5,
 //     influenceDepth: null,   Einflusstiefe [m] für die Setzung (null = keine Setzung)
 //     Js: null,               Setzungsbeiwert J_s (null = keine Setzung)
 //   },
-//   view: { decimals: 2, pressure: 'normal' | 'overlay' | 'cohesion', hatch: false },   hatch: Skizze mit Schraffur
+//   view: { decimals: 2, pressure: 'normal' | 'overlay' | 'cohesion', style: 'simple' | 'hatch' | 'accent' },
+//          style: Zeichenstil der Skizze (Menü „Stil“: Einfach, Schraffur, Tusche). Ältere Stände kennen nur den Haken
+//          hatch: true; sanitizeModel liest ihn als 'hatch'. Der Zoom der Skizze gehört nicht ins Modell.
 // }
 // IDs der Schichten sind ganze Zahlen ≥ 0 und bleiben beim Löschen anderer Schichten gleich.
 
@@ -59,7 +70,10 @@ export const MODES = ['earth', 'atRest', 'sheetPile', 'wall'];
 export const DELTA_RATIOS = ['0', '1/3', '2/3'];
 export const Q_CATEGORIES = ['G', 'GE', 'Q1', 'Q2'];
 export const WALL_AXES = ['toeL', 'wallL', 'wallR', 'heelR'];
+export const WALL_PRESSURE_PLANES = ['heel', 'back'];
 export const PRESSURE_VIEWS = ['normal', 'overlay', 'cohesion'];
+// Zeichenstile der Skizze in der Reihenfolge des Menüs (gleich wie FIGURE_STYLES in figure.js)
+export const SKETCH_STYLES = ['simple', 'hatch', 'accent'];
 export const SOIL_KINDS = ['fine', 'coarse', 'custom'];
 export const STEELS = ['S240', 'S270', 'S355'];
 export const GAMMA_W = 10; // kN/m³ wie Desktop und Skript
@@ -109,7 +123,7 @@ export function wallSuggestion(hWallM) {
 export function defaultWall(hWallM = 4) {
   return {
     ...wallSuggestion(hWallM),
-    axis: 'toeL', terrainWedge: false,
+    axis: 'toeL', terrainWedge: false, slidingCohesion: false, pressureOn: 'heel',
     gammaStab: 0.9, gammaPhi: 1.2, gammaE: 1.35, gammaC: 1.5,
     influenceDepth: null, Js: null,
   };
@@ -128,13 +142,13 @@ export function emptyModel() {
   return {
     v: 1, title: '', mode: 'earth',
     H: 5, q: 0, qCategory: 'Q1', gws: null,
-    alpha: 0, beta: 0, delta: '2/3',
+    alpha: 0, beta: 0, betaAllLayers: true, delta: '2/3',
     T: 0, alphaP: 0, betaP: 0, pSole: 0,
     continueLast: true, passiveFromActive: false, minPressure: true, ratioRequired: 1.35,
     layers: [],
     sheetPile: defaultSheetPile(),
     wall: defaultWall(5),
-    view: { decimals: 2, pressure: 'normal', hatch: false },
+    view: { decimals: 2, pressure: 'normal', style: 'simple' },
   };
 }
 
@@ -208,6 +222,7 @@ export function sanitizeModel(raw, report = null) {
   m.gws = read(raw.gws, null, 'gws', true);
   m.alpha = read(raw.alpha, 0, 'alpha');
   m.beta = read(raw.beta, 0, 'beta');
+  m.betaAllLayers = flag(raw.betaAllLayers, true, 'betaAllLayers');
   if (raw.delta !== undefined && !DELTA_RATIOS.includes(String(raw.delta))) bad('delta');
   m.delta = pick(String(raw.delta ?? ''), DELTA_RATIOS, '2/3');
   m.T = read(raw.T, 0, 'T');
@@ -266,6 +281,8 @@ export function sanitizeModel(raw, report = null) {
   for (const key of ['hW', 'bWtop', 'bW', 'bL', 'bR', 'hFL', 'hFM', 'hFR', 'crown']) m.wall[key] = read(w[key], wBase[key], `wall.${key}`);
   m.wall.axis = choose(w.axis, WALL_AXES, 'toeL', 'wall.axis');
   m.wall.terrainWedge = flag(w.terrainWedge, false, 'wall.terrainWedge');
+  m.wall.slidingCohesion = flag(w.slidingCohesion, false, 'wall.slidingCohesion');
+  m.wall.pressureOn = choose(w.pressureOn, WALL_PRESSURE_PLANES, 'heel', 'wall.pressureOn');
   for (const key of ['gammaStab', 'gammaPhi', 'gammaE', 'gammaC']) m.wall[key] = read(w[key], wBase[key], `wall.${key}`);
   m.wall.influenceDepth = read(w.influenceDepth, null, 'wall.influenceDepth', true);
   m.wall.Js = read(w.Js, null, 'wall.Js', true);
@@ -275,7 +292,8 @@ export function sanitizeModel(raw, report = null) {
   m.view = {
     decimals: Number.isFinite(decimals) ? Math.min(4, Math.max(0, Math.round(decimals))) : 2,
     pressure: choose(view.pressure, PRESSURE_VIEWS, 'normal', 'view.pressure'),
-    hatch: bool(view.hatch, false),
+    // Stil; ältere Stände (Datei, Link, Zwischenspeicher) haben nur den Haken hatch. Unbekannte Stile: einfache Skizze.
+    style: view.style !== undefined ? choose(view.style, SKETCH_STYLES, 'simple', 'view.style') : view.hatch === true ? 'hatch' : 'simple',
   };
   return m;
 }
@@ -325,7 +343,8 @@ export function inputIssues(model) {
     }
     for (const key of WALL_FACTOR_FIELDS) range(w[key], LIMITS.factor, `wall.${key}`, '');
     if (!blank(w.influenceDepth)) range(w.influenceDepth, LIMITS.influenceDepth, 'wall.influenceDepth', 'm');
-    if (!blank(w.Js)) range(w.Js, LIMITS.Js, 'wall.Js', '');
+    // J_s in ‰ eingegeben (über der Grenze, durch 1000 plausibel): meldet die Stützmauer (wallJsPermille)
+    if (!blank(w.Js) && !jsPermille(w.Js)) range(w.Js, LIMITS.Js, 'wall.Js', '');
   }
   const sp = model.sheetPile && typeof model.sheetPile === 'object' ? model.sheetPile : null;
   if (model.mode === 'sheetPile' && sp) {
@@ -341,9 +360,17 @@ export function inputIssues(model) {
   return issues;
 }
 
+// J_s ist dimensionslos; Tabellen geben ihn oft in ‰. Ein Wert über der Grenze, der durch 1000 passt, ist dann
+// vermutlich ‰: kein Eingabefehler, der die Mauer anhält, sondern ein Hinweis mit Vorschlag (retaining-wall.js).
+export const jsPermille = (value) => Number.isFinite(value) && value > LIMITS.Js[1] && !outside(value / 1000, LIMITS.Js);
+
 // Eingabefehler, die das Rechnen und Zeichnen der Stützmauer bzw. Spundwand anhalten (Masse, Beiwerte: sehr grosse
-// Werte legten sonst die Skizze lahm)
-export const blocksStructure = (issue) => /^(wall|sheetPile)\./.test(String(issue && issue.field));
+// Werte legten sonst die Skizze lahm). Einflusstiefe und J_s betreffen nur die Setzung: Die Mauer rechnet weiter.
+const SETTLEMENT_FIELDS = ['wall.influenceDepth', 'wall.Js'];
+export const blocksStructure = (issue) => {
+  const field = String(issue && issue.field);
+  return /^(wall|sheetPile)\./.test(field) && !SETTLEMENT_FIELDS.includes(field);
+};
 
 // Schlüssel zum Vergleichen zweier Stände (Rückgängig, „Zuletzt“)
 export const modelKey = (model) => JSON.stringify(model);

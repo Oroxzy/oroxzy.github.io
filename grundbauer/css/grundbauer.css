@@ -235,7 +235,34 @@
 /* Höchstens 62 % der Fensterhöhe, damit die ganze Skizze im Bild ist – aber nie unter 420 px: Am Handy quer
    (812 × 375) war sie sonst nur 233 px hoch und die Beschriftung 4–5 px klein (Prüfrunde 3, H2) */
 .gb-figure-box svg { max-height: max(62vh, 420px); }
-.gb-figure-tools { display: flex; align-items: center; gap: 6px; }
+/* position: relative – auf schmalen Bildschirmen (shared/app.css: .view-menu static, Tafel left/right 0) richten sich die Tafeln
+   von „Stil“ und „Bild speichern“ an dieser Leiste aus; ohne sprang „Bild speichern“ am Handy an den Seitenanfang */
+.gb-figure-tools { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
+/* Menü „Stil“ (app.js, model.view.style): Radioknöpfe mit kurzer Beschreibung, der gewählte Stil fett */
+.gb-style-menu .view-menu-panel { min-width: 290px; gap: 4px; }
+.gb-style-menu .view-menu-panel label.check { display: flex; align-items: flex-start; gap: 8px; padding: 3px 2px; color: var(--text); font-size: 13px; cursor: pointer; }
+.gb-style-menu .view-menu-panel input { margin: 2px 0 0; accent-color: var(--accent); }
+.gb-style-name small { display: block; color: var(--muted); font-size: 11.5px; }
+.gb-style-menu label.check:has(input:checked) .gb-style-name > span { font-weight: 600; }
+@container app (max-width: 640px) { .gb-style-menu .view-menu-panel { min-width: 0; } }
+/* Zoom der Skizze (app.js initFigureZoom): − 100 % + Einpassen */
+.gb-zoom { display: inline-flex; align-items: center; }
+.gb-zoom button { min-width: 32px; padding: 3px 8px; line-height: 1.2; }
+.gb-zoom .gb-zoom-fit { margin-left: 6px; }
+.gb-zoom button[aria-disabled="true"], .gb-zoom button[aria-disabled="true"]:hover { cursor: default; opacity: 0.45; border-color: var(--line); background: var(--card); }
+.gb-zoom-value { min-width: 46px; padding: 0 3px; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; text-align: center; }
+/* Handy: Zoom in einer eigenen Zeile, „Stil“ und „Bild speichern“ zusammen darunter */
+@container app (max-width: 460px) { .gb-zoom { flex-basis: 100%; justify-content: flex-end; } }
+/* Vergrössert: #figure wird zum Rahmen mit Bildlauf (Höhe der eingepassten Skizze), mit der Maus verschiebbar; Touch
+   rollt den Rahmen selbst */
+.gb-figure-box.gb-zoomed { overflow: auto; cursor: grab; touch-action: pan-x pan-y; border-radius: 4px; }
+.gb-figure-box.gb-zoomed.gb-panning { cursor: grabbing; }
+.gb-figure-box.gb-zoomed svg { margin: 0 auto; }
+@media print {
+  .gb-zoom { display: none !important; }
+  .gb-figure-box.gb-zoomed { overflow: visible; height: auto !important; }
+  .gb-figure-box.gb-zoomed svg { width: 100% !important; height: auto !important; }
+}
 /* Bedienhinweise: keine Maus-Zeilen auf Touch-Geräten (Prüfrunde 2, Abschnitt 3) */
 @media (hover: none) and (pointer: coarse) { .help-list .gb-help-mouse { display: none; } }
 /* Platzhalter, bis js/figure.js da ist */

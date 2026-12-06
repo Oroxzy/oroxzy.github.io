@@ -13,7 +13,7 @@
 // kennt, stehen unter dem Präfix web_ (die Desktop-App übergeht unbekannte Felder).
 // Genaue Feldliste: docs/web/schema-spundwand.md.
 
-import { LIMITS, PRESSURE_VIEWS, WALL_AXES, sanitizeModel } from './model.js';
+import { LIMITS, PRESSURE_VIEWS, WALL_AXES, WALL_PRESSURE_PLANES, sanitizeModel } from './model.js';
 
 export const ERDINATOR_EXTENSION = '.erdinator';
 export const ERDINATOR_HEADER = ['ERDINATOR-PROJEKT', 'Format-Version: 1', 'Payload: JSON'];
@@ -419,6 +419,14 @@ function modelFromProject(p, count) {
   const axis = integer(p, 'stuetzwand_kippachse_modus', 0);
   wall.axis = WALL_AXES[axis] || 'toeL';
   wall.terrainWedge = bool(p, 'stuetzwand_gelaendedreieck', false);
+  // nur Web: Sohlkohäsion beim Gleiten, Ebene des Erddrucks (ohne Feld: Standard wie sanitizeModel)
+  wall.slidingCohesion = webBool('web_stuetzmauer_kohaesion_gleiten', false);
+  const webPlane = webText('web_stuetzmauer_erddruck_auf', 'heel');
+  if (WALL_PRESSURE_PLANES.includes(webPlane)) wall.pressureOn = webPlane;
+  else {
+    warn('spFileWebFieldIgnored', { name: 'web_stuetzmauer_erddruck_auf' });
+    wall.pressureOn = 'heel';
+  }
   wall.gammaStab = num('gamma_stabil', 0.9);
   wall.gammaPhi = num('gamma_phi', 1.2);
   wall.gammaE = num('gamma_erddruck', 1.35);
@@ -455,6 +463,7 @@ function modelFromProject(p, count) {
     continueLast: bool(p, 'schichten_unterste_fortsetzen', true),
     passiveFromActive: bool(p, 'passivprofil_aus_aktivprofil', false),
     minPressure: webBool('web_mindesterddruck', true),
+    betaAllLayers: webBool('web_beta_alle_schichten', true),
     ratioRequired: webNum('web_verhaeltnis_erforderlich', 1.35),
     layers,
     sheetPile: {
@@ -593,6 +602,9 @@ export function erdinatorProject(model) {
   p.web_grundbruch_fmin = fmt(sp.Fmin);
   p.web_mindesterddruck = Boolean(m.minPressure);
   p.web_verhaeltnis_erforderlich = fmt(m.ratioRequired);
+  p.web_beta_alle_schichten = Boolean(m.betaAllLayers);
+  p.web_stuetzmauer_kohaesion_gleiten = Boolean(w.slidingCohesion);
+  p.web_stuetzmauer_erddruck_auf = w.pressureOn;
   return p;
 }
 

@@ -6,17 +6,18 @@
 //
 // Schnittstellen zu den Modulen der Phase 2:
 //   drawFigure(model, ep, extra, view)  extra = { sheetPile, wall } (Ergebnisse oder null),
-//       view = { width, decimals, pressure, print, cover, lang, colorOf(layerId) → 1…8 (CSS --gb-layer-N) }
+//       view = { width, decimals, pressure, print, cover, lang, style, colorOf(layerId) → 1…8 (CSS --gb-layer-N) }
 //   renderSolution(model, ep, extra, { mode, decimals, lang })  mode = 'overview' | 'exam' | 'explain'
 import {
   MODES, STEELS, LIMITS, clone, nextId, activeLayers, passiveLayers, layerNumber, wallSuggestion, emptyModel,
-  sanitizeModel, inputIssues, modelKey, blocksStructure,
+  sanitizeModel, inputIssues, modelKey, blocksStructure, SKETCH_STYLES,
 } from './model.js';
 import { EXAMPLES } from './examples.js';
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
 import './shared-lang.js';
 import { initLangSwitch } from '../shared/i18n.js';
 import { message } from './messages.js';
+import { verdictTexts } from './verdict.js';
 import { parseNumber, plain, escapeHtml, fixed } from '../shared/format.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
@@ -127,8 +128,6 @@ export const UI_TEXTS = {
   decimals: ['Dezimalstellen', 'Decimal places'],
   pressure: ['Druckanzeige', 'Pressure display'],
   pressureTip: ['Darstellung der Druckflächen in der Skizze', 'How the pressure areas are drawn in the sketch'],
-  hatch: ['Schraffur', 'Hatching'],
-  hatchTip: ['Boden, Beton und Druckflächen schraffiert wie im Lehrbuch', 'Soil, concrete and pressure areas hatched as in a textbook'],
   pressureNormal: ['normal', 'normal'],
   pressureOverlay: ['überlagert (aktiv − passiv)', 'superimposed (active − passive)'],
   pressureCohesion: ['Kohäsion integriert', 'cohesion included'],
@@ -138,12 +137,33 @@ export const UI_TEXTS = {
   exportTip: ['Skizze als Bild speichern (für Berichte und Abgaben)', 'Save the sketch as an image (for reports and assignments)'],
   exportPng: ['PNG – Bild für Word und Abgabe', 'PNG – image for Word and assignments'],
   exportSvg: ['SVG – Vektor, beliebig gross', 'SVG – vector, any size'],
+  // Menü „Stil“ der Skizze (model.view.style) und Zoom der Skizze (nur am Bildschirm, nicht im Modell)
+  style: ['Stil', 'Style'],
+  styleTip: ['Zeichenstil der Skizze: einfach, schraffiert wie im Lehrbuch oder in Tusche (gilt auch für Druck und Bild)', 'Drawing style of the sketch: simple, hatched as in a textbook or in ink (also used for printing and images)'],
+  styleGroup: ['Stil der Skizze', 'Sketch style'],
+  styleSimple: ['Einfach', 'Simple'],
+  styleSimpleHint: ['Farbflächen', 'colour fills'],
+  styleHatch: ['Schraffur', 'Hatched'],
+  styleHatchHint: ['farbig, Bodensignaturen wie im Lehrbuch', 'in colour, soil symbols as in a textbook'],
+  styleAccent: ['Tusche', 'Ink'],
+  styleAccentHint: ['Schnitt schwarzweiss, Druckflächen farbig', 'section in black and white, pressure areas in colour'],
+  zoomGroup: ['Zoom der Skizze', 'Sketch zoom'],
+  zoomOut: ['Skizze verkleinern', 'Zoom out of the sketch'],
+  zoomOutTip: ['Verkleinern (Strg + Mausrad)', 'Zoom out (Ctrl + mouse wheel)'],
+  zoomIn: ['Skizze vergrössern', 'Zoom into the sketch'],
+  zoomInTip: ['Vergrössern (Strg + Mausrad), danach mit der Maus ziehen', 'Zoom in (Ctrl + mouse wheel), then drag with the mouse'],
+  zoomFit: ['Einpassen', 'Fit'],
+  zoomFitTip: ['Skizze wieder auf die Breite der Karte einpassen (100 %)', 'Fit the sketch to the width of the card again (100 %)'],
+  zoomFitAria: ['Skizze einpassen, 100 %', 'Fit sketch, 100 %'],
   // Bedienhinweise (X-21): drei Gruppen Maus · Tastatur · Handy, gemeinsame Zeilen gleich wie in den anderen Apps
   helpSummary: ['Bedienung: Tasten, Datei, Breitbild', 'How to use: keys, file, wide view'],
   helpMouse: ['Maus', 'Mouse'],
   helpMouseDrop: ['Gespeicherte Datei (.json oder .erdinator) auf die Seite ziehen: öffnet sie', 'Drag a saved file (.json or .erdinator) onto the page: opens it'],
   helpMouseSplit: ['Breitbild: Grenze zwischen Skizze und Ergebnissen ziehen, Doppelklick setzt sie zurück', 'Wide view: drag the border between sketch and results, double-click resets it'],
   helpMouseStep: ['Titel eines Schritts im Lösungsweg anklicken: klappt ihn auf oder zu', 'Click the title of a step in the worked solution: expands or collapses it'],
+  helpMouseZoom: ['Skizze: Strg + Mausrad zoomt, vergrössert mit gedrückter Maustaste verschieben', 'Sketch: Ctrl + mouse wheel zooms, drag with the mouse button held down when zoomed in'],
+  helpKeysZoom: ['Skizze vergrössert: Pfeiltasten verschieben, + und − zoomen, 0 passt ein', 'Sketch zoomed in: arrow keys pan, + and − zoom, 0 fits'],
+  helpTouchZoom: ['Skizze vergrössert: mit dem Finger verschieben', 'Sketch zoomed in: pan with your finger'],
   helpKeys: ['Tastatur', 'Keyboard'],
   helpKeysUndo: ['Strg+Z / Strg+Y: rückgängig / wiederholen', 'Ctrl+Z / Ctrl+Y: undo / redo'],
   helpKeysSave: ['Strg+S: als .json speichern', 'Ctrl+S: save as .json'],
@@ -696,14 +716,34 @@ export function exampleModel(example) {
   return model;
 }
 
-// Schlüssel für „Zuletzt“ und für „unverändertes Beispiel“: ohne Titel (der wechselt mit der Sprache) und ohne den
-// Haken „Schraffur“ (reine Darstellung; ein Beispiel mit Schraffur ist noch dasselbe Beispiel)
-export const contentKey = (model) => modelKey({ ...model, title: '', view: model && model.view ? { ...model.view, hatch: false } : model && model.view });
+// Zeichenstil der Skizze (model.view.style): gültiger Wert oder 'simple'
+const styleOf = (model) => {
+  const style = model && model.view ? model.view.style : undefined;
+  return SKETCH_STYLES.includes(style) ? style : 'simple';
+};
 
-// Der Haken „Schraffur“ ist eine Einstellung der Darstellung: Beispiel, „Neu“ und „Zuletzt“ übernehmen ihn vom
-// offenen Stand. Datei und Link bringen ihren eigenen Wert mit.
-export function keepHatch(model, from) {
-  if (model && model.view) model.view.hatch = !!(from && from.view && from.view.hatch);
+// Schlüssel für „Zuletzt“ und für „unverändertes Beispiel“: ohne Titel (der wechselt mit der Sprache) und ohne den
+// Stil der Skizze (reine Darstellung; ein Beispiel in Tusche ist noch dasselbe Beispiel). Der alte Haken hatch zählt
+// ebenso wenig.
+export const contentKey = (model) => {
+  if (!model || !model.view) return modelKey({ ...model, title: '' });
+  const { style, hatch, ...view } = model.view;
+  return modelKey({ ...model, title: '', view });
+};
+
+// Der Stil der Skizze ist eine Einstellung der Darstellung: Beispiel, „Neu“ und „Zuletzt“ übernehmen ihn vom offenen
+// Stand. Datei und Link bringen ihren eigenen Wert mit.
+export function keepStyle(model, from) {
+  if (model && model.view) model.view.style = styleOf(from);
+  return model;
+}
+
+// „Neu“: leeres Modell im Modus des offenen Stands, Stil der Skizze übernommen. Spundwand: q = 10 kN/m², denn für
+// diese Auflast gelten die Beiwerte aus Kap. 8 (H′ = H).
+export function newModel(from) {
+  const model = keepStyle(emptyModel(), from);
+  model.mode = from && MODES.includes(from.mode) ? from.mode : model.mode;
+  if (model.mode === 'sheetPile') model.q = 10;
   return model;
 }
 
@@ -730,9 +770,17 @@ export function compute(model, modules = {}) {
       return null;
     }
   };
-  // Stützmauer: T folgt aus der Geometrie (UK Fundament − H), nicht aus der Eingabe
-  const wallT = model.mode === 'wall' && modules.wall && typeof modules.wall.wallEmbedment === 'function' ? run('wall', () => modules.wall.wallEmbedment(model)) : null;
-  if (modules.earth) out.ep = run('earth', () => (Number.isFinite(wallT) ? modules.earth.computeEarthPressure(model, { T: wallT }) : modules.earth.computeEarthPressure(model)));
+  // Stützmauer: T folgt aus der Geometrie (UK Fundament − H), nicht aus der Eingabe; mit Ferse wirkt der Erddruck auf
+  // die lotrechte Ebene durch das Fersenende (wallEarthPressureOptions: T und Ebene)
+  const wallMod = model.mode === 'wall' && modules.wall ? modules.wall : null;
+  let wallOptions = null;
+  if (wallMod && typeof wallMod.wallEarthPressureOptions === 'function') wallOptions = run('wall', () => wallMod.wallEarthPressureOptions(model));
+  else if (wallMod && typeof wallMod.wallEmbedment === 'function') {
+    const wallT = run('wall', () => wallMod.wallEmbedment(model));
+    if (Number.isFinite(wallT)) wallOptions = { T: wallT };
+  }
+  if (wallOptions && !Number.isFinite(wallOptions.T)) wallOptions = null;
+  if (modules.earth) out.ep = run('earth', () => (wallOptions ? modules.earth.computeEarthPressure(model, wallOptions) : modules.earth.computeEarthPressure(model)));
   if (out.blocked || noActive) return out;
   if (out.ep && model.mode === 'sheetPile' && modules.sheet) out.sheet = run('sheet', () => modules.sheet.computeSheetPile(model, out.ep));
   if (out.ep && model.mode === 'wall' && modules.wall) out.wall = run('wall', () => modules.wall.computeWall(model, out.ep));
@@ -872,7 +920,8 @@ export function statusOf(model, result, available = {}) {
   if (ep.passive) parts.push(`E<sub>ph</sub> = ${fx(ep.passive.E, d)} kN/m`);
   if (waterActs(ep)) parts.push(`W = ${fx(ep.water.E, d)} kN/m`);
   if (ep.ratio) {
-    parts.push(`E<sub>ph</sub>/E<sub>ah</sub> = ${fx(ep.ratio.value, 2)} ${ep.ratio.ok ? '≥' : '<'} ${fx(ep.ratio.required, 2)}`);
+    const shown = verdictShown(ep.ratio.value, ep.ratio.required, ep.ratio.ok);
+    parts.push(`E<sub>ph</sub>/E<sub>ah</sub> = ${shown.value} ${ep.ratio.ok ? '≥' : '<'} ${shown.limit}`);
     if (!ep.ratio.ok) return { level: 'bad', html: parts.join(' · ') };
   }
   return { level, html: parts.join(' · ') };
@@ -963,7 +1012,10 @@ function polygonTable(polygon, d) {
     const [name, hSoil, eSym, vSym] = names[key];
     // mit Wasser ist die waagrechte Kraft nicht Σ E_ah der Tabelle oben: eigenes Zeichen wie im Lösungsweg
     const hSym = p.withWater && Number.isFinite(p.Ehw) ? hSoil.replace('</sub>', `,${esc(L('ges', 'tot'))}</sub>`) : hSoil;
-    rows.push(`<tr><th scope="row">${esc(name)}</th><td>${hSym} = ${fx(p.Eh, d)}</td><td>${fx(p.phiMean, 2)}°</td><td>${fx(p.delta, 2)}°</td><td>${fx(p.theta, 2)}°</td><td>${eSym} = ${fx(p.E, d)}</td><td>${vSym} = ${fx(p.Ev, d)}</td></tr>`);
+    // Schichten mit verschiedenen δ_i: kein gemeinsames φ_m/δ, zerlegt je Schicht; θ ist die Neigung der Resultierenden
+    const perLayer = esc(L('je Schicht', 'per layer'));
+    rows.push(`<tr><th scope="row">${esc(name)}</th><td>${hSym} = ${fx(p.Eh, d)}</td><td>${p.layered ? '–' : `${fx(p.phiMean, 2)}°`}</td><td>${p.layered ? perLayer : `${fx(p.delta, 2)}°`}</td><td>${fx(p.theta, 2)}°</td><td>${eSym} = ${fx(p.E, d)}</td><td>${vSym} = ${fx(p.Ev, d)}</td></tr>`);
+    if (p.layered) notes.push(L(`${name}: Die Schichten haben verschiedene δ_i = δ/φ · φ_i; zerlegt wird je Schicht, vertikal = Σ E_h,i · tan(δ_i − α). θ ist die Neigung der Resultierenden.`, `${name}: the layers have different δ_i = δ/φ · φ_i; each layer is resolved on its own, vertical = Σ E_h,i · tan(δ_i − α). θ is the inclination of the resultant.`));
     // Eh = Boden + Wasser, Ehw = nur der Boden (earth-pressure.js, Poly)
     if (p.withWater && Number.isFinite(p.Ehw)) notes.push(L(`${name}: horizontal mit Wasser ${fx(p.Eh, d)} kN/m (Boden ${fx(p.Ehw, d)} + Wasser ${fx(p.Ewater, d)}); zerlegt wird nur der Bodenanteil.`, `${name}: horizontal with water ${fx(p.Eh, d)} kN/m (soil ${fx(p.Ehw, d)} + water ${fx(p.Ewater, d)}); only the soil part is resolved.`));
   }
@@ -975,7 +1027,8 @@ function polygonTable(polygon, d) {
 export function ratioHtml(ratio) {
   if (!ratio || !Number.isFinite(ratio.value)) return '';
   const good = !!ratio.ok;
-  return `<p class="gb-verdict ${good ? 'is-ok' : 'is-bad'}">E<sub>ph</sub> / E<sub>ah</sub> = ${fx(ratio.Eph, 2)} / ${fx(ratio.Eah, 2)} = ${fx(ratio.value, 2)} ${good ? '≥' : '&lt;'} ${fx(ratio.required, 2)} ${good ? '✓' : '✗'} `
+  const shown = verdictShown(ratio.value, ratio.required, good);
+  return `<p class="gb-verdict ${good ? 'is-ok' : 'is-bad'}">E<sub>ph</sub> / E<sub>ah</sub> = ${fx(ratio.Eph, 2)} / ${fx(ratio.Eah, 2)} = ${shown.value} ${good ? '≥' : '&lt;'} ${shown.limit} ${good ? '✓' : '✗'} `
     + `<span>${esc(good ? L('– Einbindung genügt', '– embedment is sufficient') : L('– Einbindung genügt nicht', '– embedment is not sufficient'))}</span></p>`;
 }
 
@@ -1050,7 +1103,8 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
       if (has(hyd.hw)) hRows.push(kvRow(`${esc(L('Wasserspiegeldifferenz', 'Head difference'))} h<sub>w</sub>`, fx(hyd.hw, d), 'm'));
       if (has(hyd.Gp)) hRows.push(kvRow(`${esc(L('Gewicht unter Auftrieb', 'Buoyant weight'))} G′`, fx(hyd.Gp, d), 'kN/m²'));
       if (has(hyd.treq)) hRows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} t<sub>${esc(L('erf', 'req'))}</sub>`, fx(hyd.treq, d), 'm'));
-      const verdict = has(hyd.F) ? `<p class="gb-verdict ${hyd.ok ? 'is-ok' : 'is-bad'}">F = ${fx(hyd.F, 2)} ${hyd.ok ? '≥' : '&lt;'} F<sub>min</sub> = ${fx(hyd.Fmin, 2)} ${hyd.ok ? '✓' : '✗'}</p>` : '';
+      const hydShown = verdictShown(hyd.F, hyd.Fmin, hyd.ok);
+      const verdict = has(hyd.F) ? `<p class="gb-verdict ${hyd.ok ? 'is-ok' : 'is-bad'}">F = ${hydShown.value} ${hyd.ok ? '≥' : '&lt;'} F<sub>min</sub> = ${hydShown.limit} ${hyd.ok ? '✓' : '✗'}</p>` : '';
       parts.push(`<section><h3>${esc(L('Hydraulischer Grundbruch', 'Hydraulic heave'))}</h3><table class="gb-kv"><tbody>${hRows.join('')}</tbody></table>${verdict}</section>`);
     }
   }
@@ -1074,15 +1128,27 @@ const wallRowName = (row) => {
   if (row.kind === 'soil') return L('Erde über dem Fundament', 'Soil above the footing');
   if (row.kind === 'surcharge') return L('Auflast über der Ferse', 'Surcharge above the heel');
   const side = row.side === 'passive' ? L('passiv', 'passive') : row.side === 'water' ? L('Wasser', 'water') : L('aktiv', 'active');
-  const type = row.type === 'cohesion' ? L(', Kohäsion', ', cohesion') : row.type === 'rect' ? L(', Rechteck', ', rectangle') : row.type === 'tri' ? L(', Dreieck', ', triangle') : '';
+  const type = row.type === 'cohesion' ? L(', Kohäsion', ', cohesion') : row.type === 'rect' ? L(', Rechteck', ', rectangle') : row.type === 'tri' ? L(', Dreieck', ', triangle')
+    : row.type === 'surcharge' ? L(', Rechteck aus der Auflast', ', rectangle from the surcharge') : '';
   const nr = Number.isFinite(row.nr) ? ` ${L('Schicht', 'layer')} ${row.nr}${row.piece ? `.${row.piece}` : ''}` : '';
   return `${L('Druck', 'Pressure')} ${side}${nr}${type}`;
 };
-const wallUseName = (use) => ({
-  stab: L('haltend', 'stabilising'), drive: L('treibend', 'destabilising'), passive: L('haltend (passiv)', 'stabilising (passive)'),
-  cohesion: L('mindert treibend', 'reduces destabilising'), none: '–',
-}[use] || '–');
-const safety = (value) => (value === Infinity ? '∞' : fx(value, 2));
+const wallUseName = (use, group) => {
+  if (use === 'drive' && group === 'surcharge') return L('treibend (Auflast)', 'destabilising (surcharge)');
+  if (use === 'drive' && group === 'water') return L('treibend (Wasser)', 'destabilising (water)');
+  return {
+    stab: L('haltend', 'stabilising'), drive: L('treibend', 'destabilising'), passive: L('haltend (passiv)', 'stabilising (passive)'),
+    cohesion: L('mindert treibend', 'reduces destabilising'), none: '–',
+  }[use] || '–';
+};
+// Nachweis „Zahl ≥ Grenzwert“: Zahl mit so vielen Stellen, dass sie zum Urteil passt (verdict.js, keine
+// „1.35 < 1.35“); Minus als „−“. kind 'le' für e ≤ b/6, limitDigits null für berechnete Grenzen.
+export function verdictShown(value, limit, ok, { digits = 2, kind = 'ge', limitDigits = 'exact' } = {}) {
+  if (value === Infinity) return { value: '∞', limit: fx(limit, 2) };
+  if (!Number.isFinite(value) || !Number.isFinite(limit)) return { value: fx(value, digits), limit: fx(limit, 2) };
+  const t = verdictTexts(value, limit, ok, digits, kind, limitDigits);
+  return { value: t.value.replace('-', '−'), limit: t.limit.replace('-', '−') };
+}
 
 export function wallHtml(wall, { decimals = 2, available = true } = {}) {
   if (!available) return `<p class="gb-empty">${esc(L('Die Nachweise der Stützmauer erscheinen, sobald ihr Rechenkern bereitsteht. Der Erddruck ist oben schon gerechnet.', 'The retaining wall checks appear as soon as their calculation core is available. The earth pressure above is already calculated.'))}</p>`;
@@ -1115,12 +1181,18 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (has(tip.passiveRaw) && tip.passiveRaw > 0) rows.push(kvRow(`${esc(L('Zusätzlich haltend: passiver Erddruck', 'Also stabilising: passive earth pressure'))} ΣM<sub>p</sub>`, fx(tip.passiveRaw, d), 'kNm/m'));
     const driveRaw = has(tip.driveRaw) ? tip.driveRaw : tip.driveNetRaw;
     if (has(driveRaw)) rows.push(kvRow(`${esc(L('Treibende Momente', 'Destabilising moments'))} ΣM<sub>dst</sub>`, fx(driveRaw, d), 'kNm/m'));
+    // Anteile mit eigenem Faktor: Erddruck aus der Auflast (γ_Q bzw. γ_G) und Wasser (γ_W)
+    if (has(tip.surchargeRaw) && tip.surchargeRaw > 0) rows.push(kvRow(`${esc(L(`davon aus der Auflast (× ${fx(tip.gammaQ, 2)})`, `of which from the surcharge (× ${fx(tip.gammaQ, 2)})`))} ΣM<sub>q</sub>`, fx(tip.surchargeRaw, d), 'kNm/m'));
+    if (has(tip.waterRaw) && tip.waterRaw > 0) rows.push(kvRow(`${esc(L(`davon Wasser (× ${fx(tip.gammaW, 2)})`, `of which water (× ${fx(tip.gammaW, 2)})`))} ΣM<sub>w</sub>`, fx(tip.waterRaw, d), 'kNm/m'));
     if (has(tip.cohesionRaw) && tip.cohesionRaw > 0) rows.push(kvRow(`${esc(L('Kohäsion (vom Kippmoment abgezogen)', 'Cohesion (deducted from the overturning moment)'))} ΣM<sub>c</sub>`, fx(tip.cohesionRaw, d), 'kNm/m'));
     if (has(tip.MstabDesign)) rows.push(kvRow(`M<sub>stb,d</sub>`, fx(tip.MstabDesign, d), 'kNm/m'));
     if (has(tip.MdriveDesign)) rows.push(kvRow(`M<sub>dst,d</sub>`, fx(tip.MdriveDesign, d), 'kNm/m'));
     const text = tip.noDrive
       ? esc(L('Kein treibendes Moment – Kippen ist nicht massgebend', 'No destabilising moment – overturning does not govern'))
-      : `F<sub>K</sub> = ${safety(tip.S)} ${tip.ok ? '≥' : '&lt;'} ${fx(tip.required, 2)}`;
+      : (() => {
+        const shown = verdictShown(tip.S, tip.required, tip.ok);
+        return `F<sub>K</sub> = ${shown.value} ${tip.ok ? '≥' : '&lt;'} ${shown.limit}`;
+      })();
     parts.push(section(L('Kippen', 'Overturning'), rows, verdict(tip.ok, text)));
   }
 
@@ -1132,27 +1204,37 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (has(sl.Rfriction)) rows.push(kvRow(`${esc(L('Reibungswiderstand', 'Friction resistance'))} R<sub>φ</sub>`, fx(sl.Rfriction, d), 'kN/m'));
     if (has(sl.Rcohesion) && sl.Rcohesion > 0) rows.push(kvRow(`${esc(L('Kohäsionswiderstand', 'Cohesion resistance'))} R<sub>c</sub>`, fx(sl.Rcohesion, d), 'kN/m'));
     if (has(sl.EAct)) rows.push(kvRow(`${esc(L('Treibende Horizontalkräfte', 'Destabilising horizontal forces'))} H<sub>dst</sub>`, fx(sl.EAct, d), 'kN/m'));
+    if (has(sl.ESurcharge) && sl.ESurcharge > 0) rows.push(kvRow(`${esc(L(`davon aus der Auflast (× ${fx(sl.gammaQ, 2)})`, `of which from the surcharge (× ${fx(sl.gammaQ, 2)})`))} E<sub>aq</sub>`, fx(sl.ESurcharge, d), 'kN/m'));
+    if (has(sl.EWater) && sl.EWater > 0) rows.push(kvRow(`${esc(L(`davon Wasser (× ${fx(sl.gammaW, 2)})`, `of which water (× ${fx(sl.gammaW, 2)})`))} E<sub>w</sub>`, fx(sl.EWater, d), 'kN/m'));
     if (has(sl.ECoh) && sl.ECoh > 0) rows.push(kvRow(`${esc(L('Kohäsion (abgezogen)', 'Cohesion (deducted)'))} E<sub>c</sub>`, fx(sl.ECoh, d), 'kN/m'));
     if (has(sl.EPass) && sl.EPass > 0) rows.push(kvRow(`${esc(L('Passiver Erddruck', 'Passive earth pressure'))} E<sub>ph</sub>`, fx(sl.EPass, d), 'kN/m'));
     if (has(sl.numerator)) rows.push(kvRow(`${esc(L('Widerstand', 'Resistance'))} R<sub>d</sub>`, fx(sl.numerator, d), 'kN/m'));
     if (has(sl.denominator)) rows.push(kvRow(`${esc(L('Einwirkung', 'Action'))} H<sub>d</sub>`, fx(sl.denominator, d), 'kN/m'));
     const withWater = list(wall.pressures).some((p) => p && p.side === 'water' && !p.resisting);
-    const slNote = withWater || sl.ECoh > 0
+    let slNote = withWater || sl.ECoh > 0
       ? `<p class="gb-muted">${escSub(withWater
         ? L('H_dst: alle treibenden Anteile, mit dem Wasserdruck und vor dem Abzug der Kohäsion.', 'H_dst: all destabilising components, including water pressure and before deducting cohesion.')
         : L('H_dst: alle treibenden Anteile vor dem Abzug der Kohäsion.', 'H_dst: all destabilising components before deducting cohesion.'))}</p>`
       : '';
+    if (sl.cohesionUsed === false && sl.sole && sl.sole.c > 0) {
+      slNote += `<p class="gb-muted">${esc(L('Kohäsion in der Sohle nicht angesetzt: Widerstand nur aus der Reibung.', 'Cohesion in the base not used: resistance from friction only.'))}</p>`;
+    }
     const text = sl.trivial
       ? esc(L('Keine treibende Kraft – Gleiten ist nicht massgebend', 'No destabilising force – sliding does not govern'))
-      : `F<sub>G</sub> = ${safety(sl.F)} ${sl.ok ? '≥' : '&lt;'} ${fx(sl.required, 2)}`;
+      : (() => {
+        const shown = verdictShown(sl.F, sl.required, sl.ok);
+        return `F<sub>G</sub> = ${shown.value} ${sl.ok ? '≥' : '&lt;'} ${shown.limit}`;
+      })();
     parts.push(section(L('Gleiten', 'Sliding'), rows, verdict(sl.ok, text) + slNote));
   }
 
   const sp = wall.soilPressure;
   if (sp && has(sp.N)) {
     const rows = [kvRow(`${esc(L('Vertikalkraft', 'Vertical force'))} N`, fx(sp.N, d), 'kN/m')];
-    if (has(sp.e)) rows.push(kvRow(`${esc(L('Ausmitte', 'Eccentricity'))} e`, fx(sp.e, d), 'm'));
-    if (has(sp.kern)) rows.push(kvRow(`${esc(L('Kernweite', 'Core width'))} b/6`, fx(sp.kern, d), 'm'));
+    // e und b/6 mit so vielen Stellen, dass sie zum Urteil „im Kern“ passen (keine „0.67“ neben „0.67“ mit e > b/6)
+    const core = has(sp.e) && has(sp.kern) && sp.valid ? verdictShown(sp.e, sp.kern, sp.inCore, { digits: d, kind: 'le', limitDigits: null }) : null;
+    if (has(sp.e)) rows.push(kvRow(`${esc(L('Ausmitte', 'Eccentricity'))} e`, core ? core.value : fx(sp.e, d), 'm'));
+    if (has(sp.kern)) rows.push(kvRow(`${esc(L('Kernweite', 'Core width'))} b/6`, core ? core.limit : fx(sp.kern, d), 'm'));
     if (has(sp.sigmaMax)) rows.push(kvRow(`σ<sub>max</sub>${sp.maxAt ? ` <small>(${esc(sp.maxAt === 'left' ? L('links, am Sporn', 'left, at the toe') : L('rechts, an der Ferse', 'right, at the heel'))})</small>` : ''}`, fx(sp.sigmaMax, d), 'kN/m²'));
     if (has(sp.sigmaMin)) rows.push(kvRow('σ<sub>min</sub>', fx(sp.sigmaMin, d), 'kN/m²'));
     if (sp.gaping && has(sp.bContact)) rows.push(kvRow(`${esc(L('Gedrückte Breite', 'Width in compression'))} 3a`, fx(sp.bContact, d), 'm'));
@@ -1177,7 +1259,7 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
   if (rows && rows.length) {
     const axis = wall.axis && has(wall.axis.x) ? ` (x = ${fx(wall.axis.x, d)} m)` : '';
     const head = `<tr><th scope="col">${esc(L('Anteil', 'Component'))}</th><th scope="col">F <small>kN/m</small></th><th scope="col">${esc(L('Hebel', 'Lever'))} <small>m</small></th><th scope="col">M <small>kNm/m</small></th><th scope="col">${esc(L('Wirkung', 'Effect'))}</th></tr>`;
-    const body = rows.map((row) => `<tr><th scope="row">${esc(wallRowName(row))}</th><td>${fx(row.F, d)}</td><td>${fx(row.lever, d)}</td><td>${fx(row.M, d)}</td><td>${esc(wallUseName(row.use))}</td></tr>`).join('');
+    const body = rows.map((row) => `<tr><th scope="row">${esc(wallRowName(row))}</th><td>${fx(row.F, d)}</td><td>${fx(row.lever, d)}</td><td>${fx(row.M, d)}</td><td>${esc(wallUseName(row.use, row.group))}</td></tr>`).join('');
     parts.push(`<details class="gb-more gb-details"><summary>${esc(L(`Momente um die Kippachse${axis}`, `Moments about the axis of overturning${axis}`))}</summary><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
       + `<p class="gb-muted">${esc(L('Positiv = haltend (dreht gegen das Kippen), negativ = treibend.', 'Positive = stabilising (acts against overturning), negative = destabilising.'))}</p></details>`);
   }
@@ -1497,14 +1579,20 @@ function renderGeneral() {
     const cat = selectInput('qCategory', catDesc, [['G', 'G'], ['GE', 'G,E'], ['Q1', 'Q,1'], ['Q2', 'Q,2']]);
     rows.push(formRow('q', `${desc} · ${L('Kategorie: G und G,E (ständig) wirken auch als haltendes Gewicht', 'category: G and G,E (permanent) also act as stabilising weight')}`,
       `<div class="gb-pair">${numInput('q', 'kN/m²', desc, { kind: 'numzero' })}${cat}</div>`, { path: 'q' }));
+  } else if (m.mode === 'sheetPile') {
+    const hint = L('Kap. 8: Die Beiwerte gelten für q = 10 kN/m² (dann H′ = H); sonst rechnet die App mit H′ = H − 0.5 + q/γ',
+      'chapter 8: the coefficients apply to q = 10 kN/m² (then H′ = H); otherwise the app uses H′ = H − 0.5 + q/γ');
+    rows.push(formRow('q', `${desc} · ${hint}`, numInput('q', 'kN/m²', desc, { kind: 'numzero' }), { path: 'q' }));
   } else {
     rows.push(formRow('q', desc, numInput('q', 'kN/m²', desc, { kind: 'numzero' }), { path: 'q' }));
   }
   desc = L('Grundwasserspiegel: Tiefe unter Oberkante Gelände', 'Groundwater level: depth below ground level');
   rows.push(formRow(esc(L('GWS', 'GWL')), desc, numInput('gws', 'm', desc, { kind: 'numnull', placeholder: L('keines', 'none') }), { path: 'gws' }));
   if (m.mode !== 'atRest') {
-    desc = L('Wandneigung', 'Wall inclination');
-    rows.push(formRow('α', desc, numInput('alpha', '°', desc, { kind: 'numzero', signed: true }), { path: 'alpha' }));
+    desc = L('Wandneigung gegen die Lotrechte: α > 0, wenn der Wandkopf zur Erdseite hin liegt (überhängend)', 'Wall inclination from the vertical: α > 0 when the wall top leans towards the retained soil (overhanging)');
+    const alphaTip = L('Vorzeichen wie im Skript (Kap. 6): α > 0 – Wandkopf zur Erdseite geneigt, die Wand hängt über den Boden, K_ah wird kleiner. α < 0 – Wand von der Erde weg geneigt, K_ah wird grösser. α = 0 – lotrechte Wand.',
+      'Sign as in the course notes (chapter 6): α > 0 – wall top inclined towards the soil, the wall overhangs the soil, K_ah becomes smaller. α < 0 – wall inclined away from the soil, K_ah becomes larger. α = 0 – vertical wall.');
+    rows.push(formRow('α', desc, numInput('alpha', '°', desc, { kind: 'numzero', signed: true }), { path: 'alpha', tip: alphaTip }));
     desc = L('Geländeneigung der Erdseite', 'Ground slope on the retained side');
     rows.push(formRow('β', desc, numInput('beta', '°', desc, { kind: 'numzero', signed: true }), { path: 'beta' }));
     desc = L('Wandreibung aktiv als Anteil von φ', 'Active wall friction as a fraction of φ');
@@ -1590,6 +1678,11 @@ function renderLayers() {
     options.push(checkInput('passiveFromActive', L('Passivprofil aus Aktivprofil', 'Passive profile from active profile'), L('Ohne eigene passive Schichten gilt unter der Sohle das Profil der aktiven Seite', 'Without own passive layers the profile of the active side applies below excavation level')));
     options.push(checkInput('minPressure', L('Mindesterddruck (φ = 40°) bei Kohäsion', 'Minimum earth pressure (φ = 40°) with cohesion'), L('Bei Schichten mit Kohäsion zählt mindestens der Erddruck mit φ = 40° ohne Kohäsion', 'For layers with cohesion at least the earth pressure with φ = 40° without cohesion counts')));
   }
+  if (m.mode === 'earth' || m.mode === 'wall') {
+    options.push(checkInput('betaAllLayers', L('Geländeneigung β auch in tieferen Schichten', 'Ground slope β in deeper layers too'),
+      L('An: β geht in K_ah aller aktiven Schichten ein (wie im Skript, Kap. 10). Aus: nur in der obersten Schicht, darunter β = 0 (wie die Desktop-App).',
+        'On: β enters K_ah of all active layers (as in the course notes, chapter 10). Off: only in the top layer, below it β = 0 (like the desktop app).')));
+  }
   $('layerOptions').innerHTML = options.join('');
 }
 
@@ -1673,11 +1766,25 @@ function renderWallInputs() {
   const rows = [];
   let desc = L('Kippachse (Punkte in der Skizze, von links)', 'Axis of overturning (dots in the sketch, from the left)');
   rows.push(formRow('', desc, selectInput('wall.axis', desc, [['toeL', L('Sporn aussen (Kipp L)', 'toe, outer edge')], ['wallL', L('Wand links', 'wall, left face')], ['wallR', L('Wand rechts', 'wall, right face')], ['heelR', L('Ferse aussen (Kipp R)', 'heel, outer edge')]]), { path: 'wall.axis' }));
-  rows.push(formRow('', L('Geländeneigung β', 'Ground slope β'), checkInput('wall.terrainWedge', L('Geländekeil mitrechnen', 'Include the ground wedge'), L('Gewicht des Erdkeils über der Ferse bei geneigtem Gelände mitrechnen', 'Include the weight of the soil wedge above the heel for sloping ground')), { path: 'wall.terrainWedge' }));
+  // Ebene des Erddrucks (retaining-wall.js wallPressurePlane). Kein Haken „Geländekeil“ mehr: Mit der Ebene durch das
+  // Fersenende zählt der Boden bis zur Ebene mit dem wirklichen Gelände, mit dem Wandrücken nur bis OK Gelände an der
+  // Wand (wall.terrainWedge bleibt nur für die Rundreise mit der Desktop-Datei im Modell)
+  desc = L('Erddruck auf', 'Earth pressure on');
+  rows.push(formRow('', desc, selectInput('wall.pressureOn', desc, [
+    ['heel', L('Ebene durch das Fersenende (Kap. 10)', 'plane through the heel end (chapter 10)')],
+    ['back', L('Wandrücken (wie Fachabschluss)', 'back of the wall (as in the final exam)')],
+  ]), {
+    path: 'wall.pressureOn',
+    tip: L('Ebene durch das Fersenende: Erddruck auf die lotrechte Ebene durch das Fersenende bis zum Gelände, die Erde bis dorthin zählt als Gewicht. Wandrücken: Erddruck auf den Wandrücken von OK Gelände an der Wand bis zur Sohle, ohne den Erdkeil über der Ferse.',
+      'Plane through the heel end: earth pressure on the vertical plane through the heel end up to the ground surface, the soil up to it counts as weight. Back of the wall: earth pressure on the back of the wall from ground level at the wall down to the base, without the soil wedge above the heel.'),
+  }));
+  rows.push(formRow('', L('Gleiten', 'Sliding'), checkInput('wall.slidingCohesion', L('Kohäsion in der Sohle beim Gleiten ansetzen', 'Use cohesion in the base for sliding'),
+    L('An: Gleitwiderstand R_d mit dem Anteil c/γ_c·b. Aus: Widerstand nur aus der Reibung.', 'On: sliding resistance R_d with the share c/γ_c·b. Off: resistance from friction only.')), { path: 'wall.slidingCohesion' }));
   desc = L('Setzung: Einflusstiefe (leer = keine Setzung)', 'Settlement: depth of influence (empty = no settlement)');
   rows.push(formRow(`t<sub>s</sub>`, desc, numInput('wall.influenceDepth', 'm', desc, { kind: 'numnull', placeholder: '–' }), { path: 'wall.influenceDepth' }));
-  desc = L('Setzung: Setzungsbeiwert aus deiner Unterlage', 'Settlement: settlement coefficient from your course notes');
-  rows.push(formRow('J<sub>s</sub>', desc, numInput('wall.Js', '', desc, { kind: 'numnull', placeholder: '–' }), { path: 'wall.Js' }));
+  desc = L('Setzung: Setzungsbeiwert aus deiner Unterlage, dimensionslos (Tabellenwerte in ‰ durch 1000 teilen: 500 ‰ = 0.5)',
+    'Settlement: settlement coefficient from your course notes, dimensionless (divide table values in ‰ by 1000: 500 ‰ = 0.5)');
+  rows.push(formRow('J<sub>s</sub>', desc, numInput('wall.Js', '–', desc, { kind: 'numnull', placeholder: '–' }), { path: 'wall.Js' }));
   $('wallOptionTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
   const factors = [
     ['gammaStab', `γ<sub>${esc(L('stabil', 'stab'))}</sub>`, L('Haltende Einwirkungen', 'Stabilising actions')],
@@ -1707,8 +1814,14 @@ function renderInputs() {
   renderWallInputs();
   $('decimalsSelect').value = String(state.model.view.decimals);
   $('pressureSelect').value = state.model.view.pressure;
-  $('hatchCheck').checked = !!state.model.view.hatch;
+  renderStyleMenu();
   $('exampleSelect').value = state.exampleId || '';
+}
+
+// Menü „Stil“ in der Kopfzeile der Skizze: gewählter Stil markiert (Radioknöpfe)
+function renderStyleMenu() {
+  const style = figureStyle();
+  $('styleMenu').querySelectorAll('input[name="figureStyle"]').forEach((input) => { input.checked = input.value === style; });
 }
 
 // Tabelle neu aufbauen und den Fokus auf demselben Feld lassen
@@ -1864,17 +1977,20 @@ function figureWidth() {
   if (printing) return PRINT_WIDTH;
   if (exportWidth) return exportWidth;
   const box = $('figure');
-  return Math.max(280, Math.round(box.clientWidth || 700));
+  // vergrössert: Breite des Rahmens samt Rollbalken – der Rollbalken soll keine schmalere Skizze auslösen
+  return Math.max(280, Math.round((box.classList.contains('gb-zoomed') ? box.offsetWidth : box.clientWidth) || 700));
 }
 
-// Zeichenstil der Skizze (view.style von drawFigure) aus dem Haken „Schraffur“: gilt für Bildschirm, Druck und Bild-Export
-export const figureStyle = (model = state.model) => (model && model.view && model.view.hatch ? 'hatch' : 'simple');
+// Zeichenstil der Skizze (view.style von drawFigure) aus dem Menü „Stil“: gilt für Bildschirm, Druck und Bild-Export
+export const figureStyle = (model = state.model) => styleOf(model);
 
 let shownFigureWidth = 0;
 function drawFigure() {
   const model = state.model;
   const last = state.last || {};
   const box = $('figure');
+  // vergrösserte Skizze: Mitte des Ausschnitts merken, sie bleibt nach dem Neuzeichnen stehen
+  if (box.classList.contains('gb-zoomed')) rememberZoomCenter();
   shownFigureWidth = figureWidth();
   let svg = '';
   // ungültige Masse (z. B. b_R = 1e9 cm): nicht zeichnen, nur die vorläufige Skizze
@@ -1891,9 +2007,192 @@ function drawFigure() {
   const fallback = !svg;
   if (fallback) svg = fallbackFigure(model, { T: model.mode === 'wall' ? wallEmbedment() : null });
   setHtml(box, svg);
+  layoutFigureZoom();
   $('figureNote').textContent = !fallback ? '' : last.blocked
     ? L('Vorläufige Skizze: Die ganze Skizze erscheint, sobald die rot markierten Felder gültig sind.', 'Preliminary sketch: the full sketch appears as soon as the fields marked red are valid.')
     : L('Vorläufige Skizze: Schichten, Wand, Grundwasser und Auflast. Druckflächen und Masse folgen.', 'Preliminary sketch: layers, wall, groundwater and surcharge. Pressure areas and dimensions will follow.');
+}
+
+// ---------- Zoom der Skizze
+// Nur am Bildschirm: nicht im Modell (Datei, Link, „unverändertes Beispiel“), nicht im Druck und nicht im Bild. Das SVG
+// behält seine viewBox und wird als Ganzes samt Schrift grösser (Breite × Zoom); #figure wird dabei zum Rahmen mit
+// Bildlauf in der Höhe der eingepassten Skizze. 100 % = auf die Kartenbreite eingepasst wie ohne Zoom. Der Zoom bleibt
+// beim Neuzeichnen (Eingabe, Beispiel, Sprache, Breite) stehen, ebenso die Mitte des Ausschnitts.
+export const ZOOM_MIN = 1;
+export const ZOOM_MAX = 4;
+export const ZOOM_STEPS = [1, 1.25, 1.5, 2, 2.5, 3, 4]; // Stufen der Knöpfe − und +
+export const clampZoom = (z) => (Number.isFinite(z) ? Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, z)) : ZOOM_MIN);
+
+// nächste Stufe der Knöpfe (dir > 0: grösser); zwischen zwei Stufen (Mausrad) geht es zur nächsten
+export function stepZoom(z, dir) {
+  const now = clampZoom(z);
+  if (dir > 0) return ZOOM_STEPS.find((step) => step > now + 1e-6) ?? ZOOM_MAX;
+  return [...ZOOM_STEPS].reverse().find((step) => step < now - 1e-6) ?? ZOOM_MIN;
+}
+
+// Strg + Mausrad (auch Zwei-Finger-Zoom am Touchpad) stufenlos: eine Raste (100 px) ≈ × 1.22; deltaMode 1 = Zeilen,
+// 2 = Seiten
+export function wheelZoom(z, deltaY, deltaMode = 0) {
+  const px = (Number.isFinite(deltaY) ? deltaY : 0) * (deltaMode === 1 ? 16 : deltaMode === 2 ? 400 : 1);
+  return clampZoom(clampZoom(z) * Math.exp(-Math.max(-240, Math.min(240, px)) * 0.002));
+}
+
+export const zoomText = (z) => `${Math.round(clampZoom(z) * 100)} %`;
+
+let figureZoom = ZOOM_MIN;
+let zoomCenter = null; // { u, v }: Mitte des Ausschnitts relativ zum Bild (0 … 1)
+// Drucklayout: beim Drucken (beforeprint) oder solange die Druck-CSS gilt; dort ist der Rahmen aufgehoben (Bildlauf 0)
+const printLayout = () => printing || (typeof window.matchMedia === 'function' && window.matchMedia('print').matches);
+const zoomActive = () => figureZoom > ZOOM_MIN + 1e-6 && !exportWidth && !printLayout();
+
+// Lage des gezeichneten Bildes im Rahmen #figure (CSS-Pixel ohne die Schriftgrösse der Seite, die als CSS zoom wirkt):
+// Grösse w × h und linke obere Ecke im Inhalt des Rahmens (mit Bildlauf). Die viewBox liegt mittig im SVG-Element.
+function zoomGeometry(box, svg) {
+  const outer = box.getBoundingClientRect();
+  const f = box.offsetWidth ? outer.width / box.offsetWidth : 1;
+  const rect = svg.getBoundingClientRect();
+  const rw = rect.width / f;
+  const rh = rect.height / f;
+  const vb = svg.viewBox && svg.viewBox.baseVal;
+  const vw = vb && vb.width > 0 ? vb.width : rw;
+  const vh = vb && vb.height > 0 ? vb.height : rh;
+  const fit = Math.min(rw / vw, rh / vh);
+  const w = vw * fit;
+  const h = vh * fit;
+  return {
+    f, w, h, rh,
+    left: (rect.left - outer.left) / f - box.clientLeft + box.scrollLeft + (rw - w) / 2,
+    top: (rect.top - outer.top) / f - box.clientTop + box.scrollTop + (rh - h) / 2,
+  };
+}
+
+// Punkt (x, y) im sichtbaren Rahmen → Bildpunkt relativ zum Bild (0 … 1)
+function zoomPoint(box, svg, x, y) {
+  const g = zoomGeometry(box, svg);
+  return { u: g.w > 0 ? (box.scrollLeft + x - g.left) / g.w : 0.5, v: g.h > 0 ? (box.scrollTop + y - g.top) / g.h : 0.5, x, y };
+}
+
+function rememberZoomCenter() {
+  const box = $('figure');
+  const svg = box.querySelector('svg');
+  if (!svg || !box.classList.contains('gb-zoomed') || printLayout()) return;
+  const point = zoomPoint(box, svg, box.clientWidth / 2, box.clientHeight / 2);
+  zoomCenter = { u: point.u, v: point.v };
+}
+
+// Skizze im Rahmen anordnen. keep: { u, v, x, y } – dieser Bildpunkt steht danach an der Stelle (x, y) des Rahmens;
+// ohne keep bleibt die gemerkte Mitte in der Mitte. Bei 100 %, im Druck und beim Bild: die Skizze wie ohne Zoom.
+function layoutFigureZoom(keep = null) {
+  const box = $('figure');
+  const svg = box.querySelector('svg');
+  // eingepasste Grösse messen: ohne Rahmen und ohne eigene Grössenangaben des SVG
+  if (box.classList.contains('gb-zoomed')) {
+    box.classList.remove('gb-zoomed', 'gb-panning');
+    box.style.removeProperty('height');
+    if (box.getAttribute('tabindex') === '0') box.setAttribute('tabindex', '-1');
+    if (svg) for (const prop of ['width', 'height', 'max-width', 'max-height']) svg.style.removeProperty(prop);
+  }
+  renderZoomUi();
+  if (!svg || !zoomActive()) return;
+  const fit = zoomGeometry(box, svg);
+  if (!(fit.w > 0) || !(fit.h > 0) || !(fit.rh > 0)) return;
+  box.classList.add('gb-zoomed');
+  box.setAttribute('tabindex', '0');
+  box.style.height = `${fit.rh}px`;
+  svg.style.width = `${fit.w * figureZoom}px`;
+  svg.style.height = `${fit.h * figureZoom}px`;
+  svg.style.maxWidth = 'none';
+  svg.style.maxHeight = 'none';
+  const at = keep || { ...(zoomCenter || { u: 0.5, v: 0.5 }), x: box.clientWidth / 2, y: box.clientHeight / 2 };
+  const g = zoomGeometry(box, svg);
+  box.scrollLeft = g.left + at.u * g.w - at.x;
+  box.scrollTop = g.top + at.v * g.h - at.y;
+  rememberZoomCenter();
+}
+
+// Zoom wechseln; anchor { x, y } im Rahmen (Mauszeiger) bleibt stehen, sonst die Mitte des Ausschnitts
+function setFigureZoom(next, anchor = null) {
+  const z = clampZoom(next);
+  if (Math.abs(z - figureZoom) < 1e-6) return;
+  const box = $('figure');
+  const svg = box.querySelector('svg');
+  const keep = svg ? zoomPoint(box, svg, anchor ? anchor.x : box.clientWidth / 2, anchor ? anchor.y : box.clientHeight / 2) : null;
+  figureZoom = z;
+  if (z <= ZOOM_MIN) zoomCenter = null;
+  layoutFigureZoom(keep);
+}
+
+function renderZoomUi() {
+  const value = $('figZoomValue');
+  if (!value) return;
+  value.textContent = zoomText(figureZoom);
+  // aria-disabled statt disabled: Der Knopf behält den Fokus, wenn die Grenze erreicht ist
+  $('figZoomOut').setAttribute('aria-disabled', String(figureZoom <= ZOOM_MIN + 1e-6));
+  $('figZoomIn').setAttribute('aria-disabled', String(figureZoom >= ZOOM_MAX - 1e-6));
+  $('figZoomFit').setAttribute('aria-disabled', String(figureZoom <= ZOOM_MIN + 1e-6));
+}
+
+// Knöpfe, Strg + Mausrad, Ziehen mit der Maus und Tasten im Rahmen. Touch bleibt beim Browser (Bildlauf im Rahmen).
+function initFigureZoom() {
+  const box = $('figure');
+  const local = (event) => {
+    const outer = box.getBoundingClientRect();
+    const f = box.offsetWidth ? outer.width / box.offsetWidth : 1;
+    return { x: (event.clientX - outer.left) / f - box.clientLeft, y: (event.clientY - outer.top) / f - box.clientTop, f };
+  };
+  const button = (id, fn) => $(id).addEventListener('click', (event) => {
+    if (event.currentTarget.getAttribute('aria-disabled') === 'true') return;
+    fn();
+  });
+  button('figZoomOut', () => setFigureZoom(stepZoom(figureZoom, -1)));
+  button('figZoomIn', () => setFigureZoom(stepZoom(figureZoom, 1)));
+  button('figZoomFit', () => setFigureZoom(ZOOM_MIN));
+  box.addEventListener('wheel', (event) => {
+    if (!event.ctrlKey || printing || !box.querySelector('svg')) return;
+    event.preventDefault(); // nicht die ganze Seite zoomen
+    setFigureZoom(wheelZoom(figureZoom, event.deltaY, event.deltaMode), local(event));
+  }, { passive: false });
+  let pan = null;
+  box.addEventListener('pointerdown', (event) => {
+    if (!box.classList.contains('gb-zoomed') || event.pointerType !== 'mouse' || event.button !== 0) return;
+    const at = local(event);
+    if (at.x > box.clientWidth || at.y > box.clientHeight) return; // Rollbalken
+    event.preventDefault(); // keine Textauswahl
+    box.focus({ preventScroll: true });
+    try { box.setPointerCapture(event.pointerId); } catch { /* Zeiger schon weg */ }
+    pan = { id: event.pointerId, x: event.clientX, y: event.clientY, left: box.scrollLeft, top: box.scrollTop, f: at.f };
+    box.classList.add('gb-panning');
+  });
+  box.addEventListener('pointermove', (event) => {
+    if (!pan || event.pointerId !== pan.id) return;
+    box.scrollLeft = pan.left - (event.clientX - pan.x) / pan.f;
+    box.scrollTop = pan.top - (event.clientY - pan.y) / pan.f;
+  });
+  const endPan = () => {
+    if (!pan) return;
+    pan = null;
+    box.classList.remove('gb-panning');
+  };
+  for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) box.addEventListener(type, endPan);
+  // Tasten im Rahmen: + und − zoomen, 0 passt ein; die Pfeiltasten rollen den Rahmen (Browser)
+  box.addEventListener('keydown', (event) => {
+    if (event.target !== box || event.ctrlKey || event.metaKey || event.altKey) return;
+    const next = event.key === '+' || event.key === '=' ? stepZoom(figureZoom, 1)
+      : event.key === '-' || event.key === '−' ? stepZoom(figureZoom, -1) : event.key === '0' ? ZOOM_MIN : null;
+    if (next === null) return;
+    event.preventDefault();
+    setFigureZoom(next);
+  });
+  // Ausschnitt merken (rememberZoomCenter: nicht im Drucklayout)
+  box.addEventListener('scroll', () => { if (box.classList.contains('gb-zoomed')) rememberZoomCenter(); }, { passive: true });
+  // Fensterhöhe ändert die eingepasste Höhe (62vh), ohne dass die Skizze neu gezeichnet wird
+  window.addEventListener('resize', () => { if (zoomActive()) layoutFigureZoom(); });
+  // nach dem Drucklayout (auch ohne beforeprint/afterprint) die Vergrösserung mit dem gemerkten Ausschnitt wiederherstellen
+  const printQuery = typeof window.matchMedia === 'function' ? window.matchMedia('print') : null;
+  if (printQuery && typeof printQuery.addEventListener === 'function') {
+    printQuery.addEventListener('change', () => { if (!printQuery.matches && zoomActive()) layoutFigureZoom(); });
+  }
+  renderZoomUi();
 }
 
 // Skizze als Bild (PNG oder SVG, shared/export-image.js wie in den anderen Apps): immer hell und in der festen Breite.
@@ -1981,7 +2280,7 @@ function renderSolution() {
   const mode = document.documentElement.dataset.solMode || 'overview';
   let html = '';
   try {
-    const made = mods.solution.renderSolution(state.model, last.ep, { sheetPile: last.sheet, wall: last.wall }, { mode, decimals: state.model.view.decimals, lang: lang() });
+    const made = mods.solution.renderSolution(state.model, last.ep, { sheetPile: last.sheet, wall: last.wall }, { mode, decimals: state.model.view.decimals, lang: lang(), sketch: { style: figureStyle(state.model) } });
     html = typeof made === 'string' ? made : String((made && made.html) || '');
   } catch (error) {
     console.error('Grundbauer: Lösungsweg fehlgeschlagen', error);
@@ -1991,6 +2290,8 @@ function renderSolution() {
   setHtml(box, html);
   box.querySelectorAll('details > summary').forEach((s) => { if (open.includes(s.textContent)) s.parentElement.open = true; });
   enhanceSteps(box, { explain: mode === 'explain' });
+  // Knöpfe „Skizze“ in den Schrittüberschriften (js/solution-sketch.js); offene Skizzen bleiben beim Neuaufbau offen
+  if (typeof mods.solution.bindSketches === 'function') mods.solution.bindSketches(box);
   box.querySelectorAll('section.sol-step > h3[role="button"]').forEach((head) => {
     head.title = L('Rechnung auf- oder zuklappen', 'Expand or collapse the calculation');
   });
@@ -2294,13 +2595,13 @@ function loadModel(model, { exampleId = '', remember = true, text = '', textMs =
 
 function loadExample(id) {
   const example = exampleById(id);
-  if (example) loadModel(keepHatch(exampleModel(example), state.model), { exampleId: id, reveal: true });
+  if (example) loadModel(keepStyle(exampleModel(example), state.model), { exampleId: id, reveal: true });
 }
 
 function restoreRecent(index) {
   const entry = readRecent()[index];
   if (!entry) return;
-  loadModel(keepHatch(sanitizeModel(entry.model), state.model), { touched: MODE_FIELDS, text: L(`„${entry.title || 'ohne Titel'}“ wieder geladen.`, `“${entry.title || 'untitled'}” loaded again.`) });
+  loadModel(keepStyle(sanitizeModel(entry.model), state.model), { touched: MODE_FIELDS, text: L(`„${entry.title || 'ohne Titel'}“ wieder geladen.`, `“${entry.title || 'untitled'}” loaded again.`) });
 }
 
 // Meldung nach dem Öffnen eines Links (beim Laden der Seite und in der offenen Seite gleich)
@@ -2763,9 +3064,9 @@ function init() {
     }
   });
 
-  // Menüs „Speichern“ und „Bild speichern“: schliessen bei Klick daneben und mit Esc
+  // Menüs „Speichern“, „Stil“ und „Bild speichern“: schliessen bei Klick daneben und mit Esc
   const saveMenu = $('saveMenu');
-  for (const menu of [saveMenu, $('exportMenu')]) {
+  for (const menu of [saveMenu, $('styleMenu'), $('exportMenu')]) {
     document.addEventListener('pointerdown', (event) => {
       if (menu.open && !menu.contains(event.target)) menu.open = false;
     });
@@ -2791,15 +3092,40 @@ function init() {
     $('exportMenu').open = false;
     saveImage(button.dataset.export);
   });
+  // Menü „Stil“: Radioknöpfe. Die Wahl gilt sofort (auch mit den Pfeiltasten, das Menü bleibt dann offen); ein Klick
+  // mit der Maus oder Enter schliesst es.
+  const styleMenu = $('styleMenu');
+  const closeStyleMenu = () => {
+    styleMenu.open = false;
+    styleMenu.querySelector('summary').focus({ preventScroll: true });
+  };
+  let styleByPointer = false;
+  styleMenu.addEventListener('pointerdown', () => { styleByPointer = true; });
+  styleMenu.addEventListener('keydown', (event) => {
+    styleByPointer = false;
+    if (event.key !== 'Enter' || !event.target.matches('input[name="figureStyle"]')) return;
+    event.preventDefault();
+    closeStyleMenu();
+  });
+  styleMenu.addEventListener('change', (event) => {
+    const input = event.target;
+    if (!input.matches('input[name="figureStyle"]') || !input.checked || input.value === figureStyle()) return;
+    state.model.view.style = SKETCH_STYLES.includes(input.value) ? input.value : 'simple';
+    historyKey = 'view.style:';
+    changed();
+  });
+  styleMenu.addEventListener('click', (event) => {
+    // nach dem Klick auf die Beschriftung folgt der Klick auf den Radioknopf: erst danach schliessen
+    if (styleByPointer && event.target.closest('.view-menu-panel label')) setTimeout(closeStyleMenu, 0);
+  });
+  initFigureZoom();
 
   // Kopfzeile
   $('exampleSelect').addEventListener('change', (event) => {
     if (event.target.value) loadExample(event.target.value);
   });
   $('newButton').addEventListener('click', () => {
-    const model = keepHatch(emptyModel(), state.model);
-    model.mode = state.model.mode;
-    loadModel(model, { reveal: false });
+    loadModel(newModel(state.model), { reveal: false });
     toast(L('Neu angefangen. ↶ holt den bisherigen Stand zurück. Nächster Schritt: Wandhöhe und Bodenschichten eingeben.', 'Started anew. ↶ brings back the previous state. Next step: enter the wall height and the soil layers.'), 5000);
     const first = document.querySelector('.inputs [data-path="H"]');
     if (first && document.body.clientWidth > 980) first.focus();

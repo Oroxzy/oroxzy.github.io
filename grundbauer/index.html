@@ -14,8 +14,8 @@
 <meta property="og:title" content="Grundbauer – Erddruck, Spundwand und Stützmauer mit Lösungsweg">
 <meta property="og:description" content="Erddruck, Ruhedruck, Spundwand und Stützmauer mit Lösungsweg Schritt für Schritt – direkt im Browser.">
 <meta property="og:url" content="https://oroxzy.github.io/grundbauer/">
-<!-- ?v=2: neues Bild seit 06.12.2026 (Ausschnitt der Skizze); Netzwerke halten Vorschaubilder sonst tagelang unter der alten Adresse -->
-<meta property="og:image" content="https://oroxzy.github.io/grundbauer/og-image.png?v=2">
+<!-- ?v=3: Bild mit den Werten nach dem Bauschul-Abgleich (06.12.2026); Netzwerke halten Vorschaubilder sonst tagelang unter der alten Adresse -->
+<meta property="og:image" content="https://oroxzy.github.io/grundbauer/og-image.png?v=3">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:locale" content="de_CH">
@@ -80,81 +80,86 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202612061246">
-<link rel="stylesheet" href="css/grundbauer.css?v=202612061246">
-<link rel="stylesheet" href="css/figure.css?v=202612061246">
-<link rel="stylesheet" href="css/solution.css?v=202612061246">
+<link rel="stylesheet" href="shared/app.css?v=202612062001">
+<link rel="stylesheet" href="css/grundbauer.css?v=202612062001">
+<link rel="stylesheet" href="css/figure.css?v=202612062001">
+<link rel="stylesheet" href="css/solution.css?v=202612062001">
+<link rel="stylesheet" href="css/solution-sketch.css?v=202612062001">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202612061246",
-    "./js/earth-pressure.js": "./js/earth-pressure.js?v=202612061246",
-    "./js/erdinator-file.js": "./js/erdinator-file.js?v=202612061246",
-    "./js/examples.js": "./js/examples.js?v=202612061246",
-    "./js/figure.js": "./js/figure.js?v=202612061246",
-    "./js/i18n.js": "./js/i18n.js?v=202612061246",
-    "./js/messages-earth.js": "./js/messages-earth.js?v=202612061246",
-    "./js/messages-sheet.js": "./js/messages-sheet.js?v=202612061246",
-    "./js/messages-wall.js": "./js/messages-wall.js?v=202612061246",
-    "./js/messages.js": "./js/messages.js?v=202612061246",
-    "./js/model.js": "./js/model.js?v=202612061246",
-    "./js/profiles.js": "./js/profiles.js?v=202612061246",
-    "./js/retaining-wall.js": "./js/retaining-wall.js?v=202612061246",
-    "./js/self-check.js": "./js/self-check.js?v=202612061246",
-    "./js/shared-lang.js": "./js/shared-lang.js?v=202612061246",
-    "./js/sheet-pile.js": "./js/sheet-pile.js?v=202612061246",
-    "./js/solution-sheet.js": "./js/solution-sheet.js?v=202612061246",
-    "./js/solution-wall.js": "./js/solution-wall.js?v=202612061246",
-    "./js/solution.js": "./js/solution.js?v=202612061246",
-    "./shared/dimension.js": "./shared/dimension.js?v=202612061246",
-    "./shared/export-image.js": "./shared/export-image.js?v=202612061246",
-    "./shared/flash.js": "./shared/flash.js?v=202612061246",
-    "./shared/format.js": "./shared/format.js?v=202612061246",
-    "./shared/header.js": "./shared/header.js?v=202612061246",
-    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612061246",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612061246",
-    "./shared/sources.js": "./shared/sources.js?v=202612061246",
-    "./shared/step-list.js": "./shared/step-list.js?v=202612061246",
-    "./shared/steps.js": "./shared/steps.js?v=202612061246",
-    "./shared/sw-update.js": "./shared/sw-update.js?v=202612061246",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612061246"
+    "./js/app.js": "./js/app.js?v=202612062001",
+    "./js/earth-pressure.js": "./js/earth-pressure.js?v=202612062001",
+    "./js/erdinator-file.js": "./js/erdinator-file.js?v=202612062001",
+    "./js/examples.js": "./js/examples.js?v=202612062001",
+    "./js/figure.js": "./js/figure.js?v=202612062001",
+    "./js/i18n.js": "./js/i18n.js?v=202612062001",
+    "./js/messages-earth.js": "./js/messages-earth.js?v=202612062001",
+    "./js/messages-sheet.js": "./js/messages-sheet.js?v=202612062001",
+    "./js/messages-wall.js": "./js/messages-wall.js?v=202612062001",
+    "./js/messages.js": "./js/messages.js?v=202612062001",
+    "./js/model.js": "./js/model.js?v=202612062001",
+    "./js/profiles.js": "./js/profiles.js?v=202612062001",
+    "./js/retaining-wall.js": "./js/retaining-wall.js?v=202612062001",
+    "./js/self-check.js": "./js/self-check.js?v=202612062001",
+    "./js/shared-lang.js": "./js/shared-lang.js?v=202612062001",
+    "./js/sheet-pile.js": "./js/sheet-pile.js?v=202612062001",
+    "./js/solution-sheet.js": "./js/solution-sheet.js?v=202612062001",
+    "./js/solution-sketch.js": "./js/solution-sketch.js?v=202612062001",
+    "./js/solution-wall.js": "./js/solution-wall.js?v=202612062001",
+    "./js/solution.js": "./js/solution.js?v=202612062001",
+    "./js/verdict.js": "./js/verdict.js?v=202612062001",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612062001",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612062001",
+    "./shared/flash.js": "./shared/flash.js?v=202612062001",
+    "./shared/format.js": "./shared/format.js?v=202612062001",
+    "./shared/header.js": "./shared/header.js?v=202612062001",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612062001",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612062001",
+    "./shared/sources.js": "./shared/sources.js?v=202612062001",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612062001",
+    "./shared/steps.js": "./shared/steps.js?v=202612062001",
+    "./shared/sw-update.js": "./shared/sw-update.js?v=202612062001",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612062001"
   }
 }
 </script>
-<link rel="modulepreload" href="./js/earth-pressure.js?v=202612061246">
-<link rel="modulepreload" href="./js/erdinator-file.js?v=202612061246">
-<link rel="modulepreload" href="./js/examples.js?v=202612061246">
-<link rel="modulepreload" href="./js/figure.js?v=202612061246">
-<link rel="modulepreload" href="./js/i18n.js?v=202612061246">
-<link rel="modulepreload" href="./js/messages-earth.js?v=202612061246">
-<link rel="modulepreload" href="./js/messages-sheet.js?v=202612061246">
-<link rel="modulepreload" href="./js/messages-wall.js?v=202612061246">
-<link rel="modulepreload" href="./js/messages.js?v=202612061246">
-<link rel="modulepreload" href="./js/model.js?v=202612061246">
-<link rel="modulepreload" href="./js/profiles.js?v=202612061246">
-<link rel="modulepreload" href="./js/retaining-wall.js?v=202612061246">
-<link rel="modulepreload" href="./js/self-check.js?v=202612061246">
-<link rel="modulepreload" href="./js/shared-lang.js?v=202612061246">
-<link rel="modulepreload" href="./js/sheet-pile.js?v=202612061246">
-<link rel="modulepreload" href="./js/solution-sheet.js?v=202612061246">
-<link rel="modulepreload" href="./js/solution-wall.js?v=202612061246">
-<link rel="modulepreload" href="./js/solution.js?v=202612061246">
-<link rel="modulepreload" href="./shared/dimension.js?v=202612061246">
-<link rel="modulepreload" href="./shared/export-image.js?v=202612061246">
-<link rel="modulepreload" href="./shared/flash.js?v=202612061246">
-<link rel="modulepreload" href="./shared/format.js?v=202612061246">
-<link rel="modulepreload" href="./shared/header.js?v=202612061246">
-<link rel="modulepreload" href="./shared/i18n-en.js?v=202612061246">
-<link rel="modulepreload" href="./shared/i18n.js?v=202612061246">
-<link rel="modulepreload" href="./shared/sources.js?v=202612061246">
-<link rel="modulepreload" href="./shared/step-list.js?v=202612061246">
-<link rel="modulepreload" href="./shared/steps.js?v=202612061246">
-<link rel="modulepreload" href="./shared/sw-update.js?v=202612061246">
-<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612061246">
+<link rel="modulepreload" href="./js/earth-pressure.js?v=202612062001">
+<link rel="modulepreload" href="./js/erdinator-file.js?v=202612062001">
+<link rel="modulepreload" href="./js/examples.js?v=202612062001">
+<link rel="modulepreload" href="./js/figure.js?v=202612062001">
+<link rel="modulepreload" href="./js/i18n.js?v=202612062001">
+<link rel="modulepreload" href="./js/messages-earth.js?v=202612062001">
+<link rel="modulepreload" href="./js/messages-sheet.js?v=202612062001">
+<link rel="modulepreload" href="./js/messages-wall.js?v=202612062001">
+<link rel="modulepreload" href="./js/messages.js?v=202612062001">
+<link rel="modulepreload" href="./js/model.js?v=202612062001">
+<link rel="modulepreload" href="./js/profiles.js?v=202612062001">
+<link rel="modulepreload" href="./js/retaining-wall.js?v=202612062001">
+<link rel="modulepreload" href="./js/self-check.js?v=202612062001">
+<link rel="modulepreload" href="./js/shared-lang.js?v=202612062001">
+<link rel="modulepreload" href="./js/sheet-pile.js?v=202612062001">
+<link rel="modulepreload" href="./js/solution-sheet.js?v=202612062001">
+<link rel="modulepreload" href="./js/solution-sketch.js?v=202612062001">
+<link rel="modulepreload" href="./js/solution-wall.js?v=202612062001">
+<link rel="modulepreload" href="./js/solution.js?v=202612062001">
+<link rel="modulepreload" href="./js/verdict.js?v=202612062001">
+<link rel="modulepreload" href="./shared/dimension.js?v=202612062001">
+<link rel="modulepreload" href="./shared/export-image.js?v=202612062001">
+<link rel="modulepreload" href="./shared/flash.js?v=202612062001">
+<link rel="modulepreload" href="./shared/format.js?v=202612062001">
+<link rel="modulepreload" href="./shared/header.js?v=202612062001">
+<link rel="modulepreload" href="./shared/i18n-en.js?v=202612062001">
+<link rel="modulepreload" href="./shared/i18n.js?v=202612062001">
+<link rel="modulepreload" href="./shared/sources.js?v=202612062001">
+<link rel="modulepreload" href="./shared/step-list.js?v=202612062001">
+<link rel="modulepreload" href="./shared/steps.js?v=202612062001">
+<link rel="modulepreload" href="./shared/sw-update.js?v=202612062001">
+<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612062001">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612061246"></script>
+<script type="module" src="js/app.js?v=202612062001"></script>
 </head>
 <body>
 <!-- Sprunglinks wie in den anderen Apps (erste Elemente der Seite, nur mit Tab sichtbar, shared/app.css .skip-link) -->
@@ -329,7 +334,6 @@
         <label title="Darstellung der Druckflächen in der Skizze" data-l10n-title="pressureTip"><span data-l10n="pressure">Druckanzeige</span> <select id="pressureSelect" data-path="view.pressure" data-kind="sel">
           <option value="normal" data-l10n="pressureNormal">normal</option><option value="overlay" data-l10n="pressureOverlay">überlagert (aktiv − passiv)</option><option value="cohesion" data-l10n="pressureCohesion">Kohäsion integriert</option>
         </select></label>
-        <label class="check" title="Boden, Beton und Druckflächen schraffiert wie im Lehrbuch" data-l10n-title="hatchTip"><input type="checkbox" id="hatchCheck" data-path="view.hatch" data-kind="check"> <span data-l10n="hatch">Schraffur</span></label>
       </div>
     </section>
   </aside>
@@ -343,8 +347,24 @@
 
     <section class="card" id="figureCard">
       <div class="card-head"><h2 data-l10n="figureTitle">Skizze</h2>
-        <!-- Bild speichern wie in den anderen Apps (shared/export-image.js, app.js saveImage): Bild immer hell -->
+        <!-- Zoom der Skizze (app.js initFigureZoom, nur am Bildschirm und nicht im Modell), Stil der Skizze
+             (model.view.style, gilt auch für Druck und Bild) und Bild speichern wie in den anderen Apps
+             (shared/export-image.js, app.js saveImage): Bild immer hell -->
         <div class="card-tools gb-figure-tools">
+          <div class="gb-zoom" role="group" aria-label="Zoom der Skizze" data-l10n-aria="zoomGroup">
+            <button type="button" id="figZoomOut" aria-label="Skizze verkleinern" data-l10n-aria="zoomOut" title="Verkleinern (Strg + Mausrad)" data-l10n-title="zoomOutTip" aria-disabled="true"><span aria-hidden="true">−</span></button>
+            <output id="figZoomValue" class="gb-zoom-value" aria-live="polite">100&nbsp;%</output>
+            <button type="button" id="figZoomIn" aria-label="Skizze vergrössern" data-l10n-aria="zoomIn" title="Vergrössern (Strg + Mausrad), danach mit der Maus ziehen" data-l10n-title="zoomInTip"><span aria-hidden="true">+</span></button>
+            <button type="button" id="figZoomFit" class="gb-zoom-fit" aria-label="Skizze einpassen, 100 %" data-l10n-aria="zoomFitAria" title="Skizze wieder auf die Breite der Karte einpassen (100 %)" data-l10n-title="zoomFitTip" aria-disabled="true"><span data-l10n="zoomFit">Einpassen</span></button>
+          </div>
+          <details class="view-menu gb-style-menu" id="styleMenu">
+            <summary title="Zeichenstil der Skizze: einfach, schraffiert wie im Lehrbuch oder in Tusche (gilt auch für Druck und Bild)" data-l10n-title="styleTip"><span data-l10n="style">Stil</span></summary>
+            <div class="view-menu-panel" role="radiogroup" aria-label="Stil der Skizze" data-l10n-aria="styleGroup">
+              <label class="check"><input type="radio" name="figureStyle" value="simple" checked> <span class="gb-style-name"><span data-l10n="styleSimple">Einfach</span> <small data-l10n="styleSimpleHint">Farbflächen</small></span></label>
+              <label class="check"><input type="radio" name="figureStyle" value="hatch"> <span class="gb-style-name"><span data-l10n="styleHatch">Schraffur</span> <small data-l10n="styleHatchHint">farbig, Bodensignaturen wie im Lehrbuch</small></span></label>
+              <label class="check"><input type="radio" name="figureStyle" value="accent"> <span class="gb-style-name"><span data-l10n="styleAccent">Tusche</span> <small data-l10n="styleAccentHint">Schnitt schwarzweiss, Druckflächen farbig</small></span></label>
+            </div>
+          </details>
           <details class="view-menu" id="exportMenu">
             <summary title="Skizze als Bild speichern (für Berichte und Abgaben)" data-l10n-title="exportTip"><span data-l10n="exportImage">Bild speichern</span></summary>
             <div class="view-menu-panel">
@@ -369,14 +389,17 @@
           <dd class="gb-help-mouse" data-l10n="helpMouseDrop">Gespeicherte Datei (.json oder .erdinator) auf die Seite ziehen: öffnet sie</dd>
           <dd class="gb-help-mouse" data-l10n="helpMouseSplit">Breitbild: Grenze zwischen Skizze und Ergebnissen ziehen, Doppelklick setzt sie zurück</dd>
           <dd class="gb-help-mouse" data-l10n="helpMouseStep">Titel eines Schritts im Lösungsweg anklicken: klappt ihn auf oder zu</dd>
+          <dd class="gb-help-mouse" data-l10n="helpMouseZoom">Skizze: Strg + Mausrad zoomt, vergrössert mit gedrückter Maustaste verschieben</dd>
           <dt data-l10n="helpKeys">Tastatur</dt>
           <dd data-l10n="helpKeysUndo">Strg+Z / Strg+Y: rückgängig / wiederholen</dd>
           <dd data-l10n="helpKeysSave">Strg+S: als .json speichern</dd>
           <dd data-l10n="helpKeysEnter">Enter: weiter zum nächsten Feld</dd>
           <dd data-l10n="helpKeysMode">Pfeiltasten: Berechnung und Stufe des Lösungswegs wählen, Grenze im Breitbild verschieben</dd>
+          <dd data-l10n="helpKeysZoom">Skizze vergrössert: Pfeiltasten verschieben, + und − zoomen, 0 passt ein</dd>
           <dt data-l10n="helpTouch">Handy</dt>
           <dd data-l10n="helpTouchJump">Leiste oben: springt zu Eingabe, Skizze, Ergebnissen und Lösung</dd>
           <dd data-l10n="helpTouchMenu">☰ Menü: Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema</dd>
+          <dd data-l10n="helpTouchZoom">Skizze vergrössert: mit dem Finger verschieben</dd>
         </dl>
       </details>
     </section>

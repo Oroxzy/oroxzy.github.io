@@ -23,15 +23,17 @@
 // Zeichenstil (view.style): 'simple' = die einfache Skizze mit Farbflächen (Vorgabe), 'hatch' = „Schraffur“ wie im
 // Lehrbuch: Bodensignaturen über den aufgehellten Schichtfarben, Erdkamm an Gelände und Sohle, Beton mit 45°-Schraffur,
 // Spundwand als kräftige Linie, Wasserbereich mit feinen Strichen, Druckflächen mit kräftigem Umriss und Schraffur
-// senkrecht zur Wand, Formelzeichen kursiv. Der Stil ändert nur, wie Flächen und Linien gezeichnet werden: Lage,
+// senkrecht zur Wand, Formelzeichen kursiv. 'accent' = „Tusche“: dieselben Signaturen, aber der Schnitt schwarzweiss
+// (Boden auf Papier, kräftigere Signaturen und Linien, Auflast in Tinte, Beton hellgrau schraffiert); nur die
+// Druckfiguren tragen ihre vollen Farben. Der Stil ändert nur, wie Flächen und Linien gezeichnet werden: Lage,
 // Grösse, Zahlen und Koten bleiben gleich.
 // Bodensignatur aus φ und c (die App kennt keine Bodenart; angelehnt an DIN 4023, siehe soilKind):
 //   c = 0:  φ < 32.5° Sand (Punkte) · 32.5° ≤ φ < 35° kiesiger Sand (Punkte mit Kreisen) · φ ≥ 35° Kies (Kreise)
 //   c > 0:  φ < 20° Ton (waagrechte Striche) · 20° ≤ φ < 30° Silt (kurze Schrägstriche) · φ ≥ 30° sandiger Silt
 //           (Schrägstriche mit Punkten)
 //   Gleiche Bodenart wie die Schicht darüber: weiter gesetzt und gespiegelt, damit die Schichten unterscheidbar bleiben.
-// Muster stehen in <defs> mit Farben als Attribut (Bild ohne CSS); ihre IDs („gbp-a…-<Inhalt>“) tragen die
-// Druck-Kennung und view.uid und sind je Inhalt eindeutig, auch bei mehreren Skizzen auf einer Seite.
+// Muster stehen in <defs> mit Farben als Attribut (Bild ohne CSS); ihre IDs („gbp-a…-<Inhalt>“, Tusche „gbp-d…“)
+// tragen Stil, Druck-Kennung und view.uid und sind je Inhalt eindeutig, auch bei mehreren Skizzen auf einer Seite.
 // view.cover („Eigene Lösung prüfen“ offen): nur die Angaben, keine Druckflächen, Kräfte, Hebel oder Bemessungswerte.
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
@@ -59,20 +61,33 @@ export const COLORS = {
 // Ersatzwerte der Schichtfarben, wenn die Variablen fehlen (Bild ohne CSS); gleich wie css/grundbauer.css
 const LAYER_HEX = ['#ecd9a0', '#cfa55c', '#ad7a42', '#c2bba2', '#9a9463', '#d09a78', '#85705b', '#dccbb6'];
 const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
-// Stil „Schraffur“: abweichende Farben (Attribute, hell) und Kennwerte. Die dunklen Gegenstücke stehen in css/figure.css.
-//   sig Farbe der Signaturen, sigOp/sigW Deckkraft und Strichstärke, dot Punktradius, soilOp Deckkraft der Schichtfarbe,
-//   tint Tönung der Druckflächen unter der Schraffur, line Umriss der Druckflächen, gap/hatchW Abstand und Stärke der Linien
+// Stile „Schraffur“ und „Tusche“: abweichende Farben (Attribute, hell) und Kennwerte. Die dunklen Gegenstücke stehen in
+// css/figure.css.
+//   key Kennung in den Muster-IDs, paper Boden auf Papier statt aufgehellter Schichtfarbe (soilOp Deckkraft der
+//   Schichtfarbe), sig Farbe der Signaturen, sigOp/sigW Deckkraft und Strichstärke, dot Punktradius, tint Tönung der
+//   Druckflächen unter der Schraffur, line Umriss der Druckflächen, gap/hatchW Abstand und Stärke der Linien,
+//   waterTint Tönung des Wasserbereichs im Boden, plate Schild in Papierfarbe (Deckkraft) hinter den Beschriftungen mit Saum
+//   und den Schichtbeschriftungen auch am Bildschirm: Auf dem weissen Boden der Tusche verdeckt der Saum die dunklen
+//   Signaturen nicht, sie liefen sonst durch die Schrift
 const STYLES = {
   hatch: {
     key: 'a', soilOp: 0.5, sig: '#5c4708', sigOp: 0.62, sigW: 0.9, dot: 0.8, tint: 0.07, line: 1.5, gap: 5, hatchW: 0.8, waterTint: 0.1,
     colors: { concrete: '#e4e7eb', rest: '#f1f2f4', pile: '#1f2933' },
   },
+  // Tusche: Schnitt in Tinte (#1f2933 wie COLORS.ink), Druckfiguren in den Farben der einfachen Skizze
+  accent: {
+    key: 'd', paper: true, plate: 1, sig: '#1f2933', sigOp: 0.85, sigW: 1.15, dot: 1, tint: 0.13, line: 1.8, gap: 6, hatchW: 0.9, waterTint: 0.08,
+    colors: { load: '#1f2933', concrete: '#e2e5ea', concreteLine: '#1f2933', pile: '#1f2933', rest: '#ffffff', layerLine: '#1f2933', layerInk: '#1f2933' },
+  },
 };
 export const FIGURE_STYLES = ['simple', ...Object.keys(STYLES)];
+// Kennwerte der Stile für die Skizzen im Lösungsweg (js/solution-sketch.js), nur lesen
+export const FIGURE_STYLE_DEFS = STYLES;
 // Zustand des laufenden Zeichnens (drawFigure setzt und räumt auf): Palette, kursive Formelzeichen
 let PAL = COLORS;
 let ITALIC = false;
 let PLATE = false; // Bild für den Ausdruck: Schild in Papierfarbe statt Saum (der Druck entfernt den Saum der Schrift)
+let PLATE_OP = 0.92; // Deckkraft dieses Schilds
 const italic = (text) => (ITALIC ? `<tspan font-style="italic">${text}</tspan>` : text);
 // Formelzeichen vor „ =“ kursiv (Text ist schon maskiert): „1: γ = 19 · φ = 30°“, „q = 10 kN/m²“
 const ital = (text) => (ITALIC ? String(text).replace(/(^|[\s·(])([A-Za-zαβγδφσ])(?= =)/g, (m, lead, ch) => lead + italic(ch)) : text);
@@ -154,7 +169,7 @@ function textSvg(x, y, content, { size = 11.5, anchor = 'start', color = PAL.ink
   let back = '';
   if (plate) {
     const plain = String(content).replace(/<[^>]+>/g, '').replace(/&[a-z]+;/g, 'x').replace(/\u200b/g, '');
-    back = plateSvg(textBox(x, y, textWidth(plain, size, weight), size, anchor, 2), 0.92);
+    back = plateSvg(textBox(x, y, textWidth(plain, size, weight), size, anchor, 2), PLATE_OP);
   }
   const turn = rot ? ` transform="rotate(${rot} ${r1(x)} ${r1(y)})"` : '';
   return `${back}<text class="gb-t${cls ? ` ${cls}` : ''}${halo ? ' gb-halo' : ''}" x="${r1(x)}" y="${r1(y)}" font-size="${size}" text-anchor="${anchor}" fill="${color}"${weight ? ` font-weight="${weight}"` : ''}${saum}${turn}>${content}</text>`;
@@ -381,7 +396,7 @@ function build(rawModel, ep, extraIn, viewIn) {
   const fs = narrow ? 10 : 11.5; // Beschriftung
   const fsS = narrow ? 9.5 : 10.5; // Nebentexte
   const fx = (v) => fixed(v, decimals).replace('-', '−');
-  const S = STYLES[view.style] || null; // Schraffur-Stil oder null (einfache Skizze)
+  const S = STYLES[view.style] || null; // Stil „Schraffur“ bzw. „Tusche“ oder null (einfache Skizze)
   const tb = !!S;
   const COLORS = PAL; // Palette des Stils (drawFigure)
   // Muster: je Inhalt eine ID, Farben als Attribut
@@ -649,8 +664,12 @@ function build(rawModel, ep, extraIn, viewIn) {
     if (points.length < 3) return;
     if (tb) {
       if (layer) {
-        const st = layerStyle(layer.id);
-        under.push(polySvg('gb-soil-tint', points, { fill: st.fill, opacity: S.soilOp, style: st.style }));
+        if (S.paper) {
+          under.push(polySvg('gb-soil-paper', points, { fill: COLORS.paper }));
+        } else {
+          const st = layerStyle(layer.id);
+          under.push(polySvg('gb-soil-tint', points, { fill: st.fill, opacity: S.soilOp, style: st.style }));
+        }
         const sig = sigOf.get(layer.id) || { kind: soilKind(layer), variant: 0 };
         under.push(polySvg('gb-soil-sig', points, { fill: soilPattern(sig.kind, sig.variant) }));
       } else {
@@ -986,6 +1005,25 @@ function build(rawModel, ep, extraIn, viewIn) {
       region(loads.regions.active, 'gb-earth-load');
       region(loads.regions.passive, 'gb-earth-load');
     }
+    // Ebene des Erddrucks: lotrecht durch das Fersenende, von der Sohle bis zum Gelände (retaining-wall.js
+    // wallPressurePlane); der Boden links davon zählt als Gewicht
+    const plane = wallRes && wallRes.pressurePlane;
+    if (plane && plane.heel && fin(plane.x) && fin(plane.topY) && plane.topY > 0) {
+      const px = X(plane.x);
+      const yTop = Y(plane.topY);
+      mid.push(lineSvg('gb-pressure-plane', px, yBase, px, yTop, COLORS.active, { width: 1.3, dash: '7 3' }));
+      placer.add(px - 2, yTop, px + 2, yBase);
+      if (!narrow) {
+        const label = L('Ebene', 'plane');
+        const w = textWidth(label, fsS);
+        const cand = [0.06, 0.2, 0.35, 0.5, 0.65].flatMap((f) => {
+          const yy = yTop + fsS + 2 + f * (yBase - yTop);
+          return [{ x: px + 6, y: yy, anchor: 'start' }, { x: px - 6, y: yy, anchor: 'end' }];
+        }).map((c) => ({ ...c, box: textBox(c.x, c.y, w, fsS, c.anchor) }));
+        const spot = placer.take(cand);
+        if (spot) over.push(textSvg(spot.x, spot.y, esc(label), { size: fsS, color: COLORS.active, cls: 'gb-plane-text', anchor: spot.anchor, halo: true }));
+      }
+    }
     // Gewichte (Ergebnis): Mauer (Beton) und Erde über Ferse und Sporn als Resultierende – Namen wie im Lösungsweg
     if (!cover && !narrow) {
       const weight = (item, base, sub) => {
@@ -1125,7 +1163,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       const spot = placer.take(cands);
       if (!spot) return;
       // Schild in Papierfarbe: trägt die Schrift auf dunklen Schichten und über der Signatur (Kontrast)
-      over.push(plateSvg({ x0: spot.box.x0 - 2, y0: spot.box.y0 - 1.5, x1: spot.box.x1 + 2, y1: spot.box.y1 + 0.5 }, tb ? 0.86 : 0.5));
+      over.push(plateSvg({ x0: spot.box.x0 - 2, y0: spot.box.y0 - 1.5, x1: spot.box.x1 + 2, y1: spot.box.y1 + 0.5 }, tb ? S.plate || 0.86 : 0.5));
       spot.lines.forEach((t, i) => {
         over.push(textSvg(spot.x, spot.y0 + (i + 1) * (spot.size + 2.5) - 3, ital(esc(t)), { size: spot.size, color: COLORS.layerInk, cls: 'gb-in', anchor: spot.anchor }));
       });
@@ -1534,7 +1572,8 @@ export function drawFigure(model, ep, extra, view) {
   try {
     PAL = S ? { ...COLORS, ...S.colors } : COLORS;
     ITALIC = !!S;
-    PLATE = !!(view && view.print);
+    PLATE = !!(view && view.print) || !!(S && S.plate);
+    PLATE_OP = S && S.plate ? S.plate : 0.92;
     const out = build(model, ep, extra, view);
     if (/NaN|undefined|Infinity/.test(out.svg)) return emergency(view);
     return out;
@@ -1546,5 +1585,6 @@ export function drawFigure(model, ep, extra, view) {
     PAL = COLORS;
     ITALIC = false;
     PLATE = false;
+    PLATE_OP = 0.92;
   }
 }

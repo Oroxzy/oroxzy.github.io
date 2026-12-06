@@ -4,13 +4,15 @@
 // AuflastKategorien.xojo_code. Läuft ohne DOM. Schema des Ergebnisses: docs/web/schema-stuetzmauer.md.
 //
 // Der Erddruck kommt fertig aus computeEarthPressure (earth-pressure.js, Schema EP in docs/web/ARCHITEKTUR.md); die
-// Oberfläche ruft dafür computeEarthPressure(model, { T: wallEmbedment(model) }) auf.
+// Oberfläche ruft dafür computeEarthPressure(model, wallEarthPressureOptions(model)) auf: T aus der Geometrie und die
+// Ebene des Erddrucks (wallPressurePlane): mit Ferse die lotrechte Ebene durch das Fersenende (Standard) oder, nach
+// Wahl wall.pressureOn = 'back', der Wandrücken.
 //
 // Intern wird wie in der Desktop-App in cm gerechnet, im Zeichnungssystem des Desktop-Canvas mit Massstab 1:
 // x nach rechts (zur Erdseite), y nach UNTEN, Ursprung links unten am Fundament (Sporn-Ecke an der Sohle).
 // Nach aussen gibt das Modul Meter mit y nach OBEN aus (siehe toM / schema-stuetzmauer.md).
 
-import { activeLayers } from './model.js';
+import { activeLayers, jsPermille, LIMITS } from './model.js';
 
 // ---------- Feste Werte der Desktop-App ----------
 export const WALL_GAMMA_CONCRETE = 25; // Beton [kN/m³] (StuetzwandBerechnung :1071-1074)
@@ -22,6 +24,11 @@ export const WALL_NO_DRIVE = Infinity; // Desktop zeigt 999 bzw. ∞, wenn nicht
 export const WALL_AXIS_MIN_CM = 0.0001; // Kippachse nur auf einer vorhandenen Kante (LaengeVorhanden :162)
 export const WALL_FAVOURABLE_CATEGORIES = ['G', 'GE']; // ständige Auflast wirkt auch haltend (AuflastKategorien)
 export const WALL_AXES_ORDER = ['toeL', 'wallL', 'wallR', 'heelR']; // Fallback-Reihenfolge (:101-108)
+// Partialfaktoren nach der Tabelle der Partialfaktoren (SIA 260) – Abweichung vom Desktop, der alles mit γ_E rechnet:
+export const WALL_GAMMA_WATER_TIPPING = 1.05; // Wasserdruck beim Kippen (γ_sup)
+export const WALL_GAMMA_WATER_SLIDING = 1.2; // Wasserdruck beim Gleiten (γ_sup)
+export const WALL_GAMMA_Q = 1.5; // Erddruck aus einer veränderlichen Auflast (Kategorie Q1, Q2)
+export const WALL_GAMMA_G_SURCHARGE = 1.35; // Erddruck aus einer ständigen Auflast (Kategorie G, GE)
 
 const POLY_TOL = 1.0e-6; // NormalisierePolygon (:733)
 const AREA_MIN_M2 = 1.0e-9; // Fläche gilt als leer (:765)
@@ -53,6 +60,45 @@ export function wallEmbedment(model) {
   const base = wallBaseDepth(model);
   if (base === null || !(model.H > 0)) return 0;
   return Math.round(Math.max(0, base - model.H) * 1e9) / 1e9;
+}
+
+// ---------- Ebene des Erddrucks (Abweichung vom Desktop) ----------
+
+// Der Erddruck wirkt auf die lotrechte Ebene durch das Fersenende (Skript Kap. 10, Bild zum Kippnachweis); die Erde
+// zwischen Wandrücken und Ebene zählt als Gewicht. Bis dorthin steigt das Gelände von der Wand um
+// Δh = (x_Ferse − x_Gelände an der Wand) · tan β (fällt bei β < 0). Die Ebene ist lotrecht (α = 0) und reicht von der
+// Sohle bis zum Gelände: Höhe D + Δh. Ohne Ferse (b_R = 0) oder wenn die Wand bis über das Fersenende geneigt ist,
+// bleibt der Wandrücken mit seiner Neigung α die Ebene (wie bisher).
+// Wahl wall.pressureOn = 'back' (Wandrücken, wie die Desktop-App): Erddruck auf den Wandrücken mit α, von OK Gelände
+// an der Wand bis zur Sohle (Höhe D); die Erde über der Ferse zählt dann nur bis OK Gelände an der Wand, ohne den
+// Erdkeil darüber (computeEarthLoads).
+// → { route, heel, heelPossible, x, run, beta, raise, top, alpha, height } in m (route 'heel' | 'back' wie gewählt,
+//   heel: Ebene durch das Fersenende in Kraft, heelPossible: mit Ferse wäre sie möglich; x ab der Spornspitze, top
+//   als Tiefe unter OK Gelände an der Wand, height ab der Sohle) oder null, wenn die Masse dafür fehlen
+export function wallPressurePlane(model) {
+  const w = model && model.wall;
+  if (!w || typeof w !== 'object') return null;
+  const keys = ['bL', 'bW', 'bWtop', 'bR', 'hW', 'hFM'];
+  if (!keys.every((key) => finite(w[key])) || !finite(model.alpha) || Math.abs(Math.cos(model.alpha * RAD)) <= 1e-9) return null;
+  const D = wallBaseDepth(model);
+  if (D === null) return null;
+  const g = buildGeometry(w, model.alpha);
+  const beta = finite(model.beta) ? model.beta : 0;
+  const run = (g.xR - g.terrainR.x) / 100;
+  const route = w.pressureOn === 'back' ? 'back' : 'heel';
+  const heelPossible = w.bR > WALL_AXIS_MIN_CM && run > 1e-6;
+  const heel = heelPossible && route === 'heel';
+  const raise = heel ? Math.round(run * Math.tan(beta * RAD) * 1e9) / 1e9 : 0;
+  return {
+    route, heel, heelPossible, x: clean((heel ? g.xR : g.terrainR.x) / 100), run: heel ? run : 0, beta: heel ? beta : 0,
+    raise: clean(raise), top: clean(-raise), alpha: heel ? 0 : model.alpha, height: D + raise,
+  };
+}
+
+// Optionen für computeEarthPressure (earth-pressure.js) in der Betriebsart Stützmauer: T aus der Geometrie und die Ebene
+export function wallEarthPressureOptions(model) {
+  const plane = wallPressurePlane(model);
+  return plane ? { T: wallEmbedment(model), plane } : { T: wallEmbedment(model) };
 }
 
 // ---------- Kippachse (:77-158) ----------
@@ -380,21 +426,46 @@ const partLayer = (part) => ({
   gamma: finite(part.gammaEff) ? part.gammaEff : part.gamma, wet: Boolean(part.wet),
 });
 
+// Erde über der Ferse aus den Teilschichten des Erddrucks (Tiefen ab OK Gelände an der Wand): je Teilschicht ein
+// waagrechter Streifen, die oberste nach oben offen, zugeschnitten auf den Erdkörper unter dem Gelände. So stimmen die
+// Gewichte mit der Ebene des Erddrucks überein, auch wenn sie über (β > 0) oder unter (β < 0) OK Gelände an der Wand beginnt.
+function activeFaces(parts, clip, xL, xR, yTerrain) {
+  const faces = [];
+  const yClipTop = Math.min(...clip.map((p) => p.y));
+  parts.forEach((part, index) => {
+    const layer = partLayer(part);
+    if (!(part.h > 0 && layer.gamma > 0)) return;
+    const yTop = index === 0 ? Math.min(yTerrain + part.top * 100, yClipTop) - 1 : yTerrain + part.top * 100;
+    const yBottom = yTerrain + part.bottom * 100;
+    const clipped = normalize(clipPolygon([P(xL, yTop), P(xR, yTop), P(xR, yBottom), P(xL, yBottom)], clip));
+    if (!clipped.length) return;
+    const c = centroid(clipped);
+    const G = c.A * layer.gamma;
+    if (G > 0) faces.push({ side: 'active', index: index + 1, layer, poly: clipped, A: c.A, xs: c.xs, ys: c.ys, G });
+  });
+  return faces;
+}
+
+// Abweichung vom Desktop: Die Erde über Ferse und Sporn folgt dem Gelände (β hinter, β_p vor der Mauer); der
+// Haken „Geländekeil“ der Desktop-Datei (wall.terrainWedge) bleibt nur für die Rundreise erhalten. Hinter der Mauer
+// endet der Erdkörper an der Ebene des Erddrucks (Fersenende), siehe wallPressurePlane. Mit der Wahl „Wandrücken“
+// (wall.pressureOn = 'back') zählt die Erde über der Ferse nur bis OK Gelände an der Wand, ohne den Erdkeil darüber
+// (wie die Desktop-App ohne Geländekeil).
 function computeEarthLoads(g, model, ep) {
-  const wedge = Boolean(model.wall.terrainWedge);
-  const betaActive = wedge ? model.beta || 0 : 0;
-  // Abweichung vom Desktop: vor der Wand gilt die passive Geländeneigung β_p (fällt bei β_p < 0 von der Wand weg);
-  // der Desktop nimmt dort das aktive β gespiegelt (FuegePassiveFussErdlastenHinzu :569 mit betaGrad).
-  const betaPassive = wedge ? -(model.betaP || 0) : 0;
+  const back = model.wall.pressureOn === 'back';
+  const betaActive = back ? 0 : model.beta || 0;
+  // Vor der Wand gilt die passive Geländeneigung β_p (fällt bei β_p < 0 von der Wand weg); der Desktop nimmt dort das
+  // aktive β gespiegelt (FuegePassiveFussErdlastenHinzu :569 mit betaGrad).
+  const betaPassive = -(model.betaP || 0);
   const yTerrain = g.terrainR.y;
-  const activeParts = (ep && ep.active && ep.active.parts) || [];
+  const activeParts = ((ep && ep.active && ep.active.parts) || []).filter((part) => part.h > 0);
   const passiveParts = ((ep && ep.passive && ep.passive.parts) || []).filter((part) => part.h > 0);
 
   const clipA = activeClip(g, betaActive);
   let faces = [];
   if (clipA.length >= 3) {
     const xLeft = Math.min(g.lowR.x, g.terrainR.x); // ErdlastXSchichtLinksCm
-    faces = faces.concat(soilFaces('active', activeParts.map(partLayer), clipA, xLeft, g.xR, yTerrain, betaActive));
+    faces = faces.concat(activeFaces(activeParts, clipA, xLeft, g.xR, yTerrain));
   }
   let clipP = [];
   let ySurfaceP = null;
@@ -412,7 +483,7 @@ function computeEarthLoads(g, model, ep) {
     return { G, xs: list.reduce((s, f) => s + f.xs * f.G, 0) / G, ys: list.reduce((s, f) => s + f.ys * f.G, 0) / G };
   };
   return {
-    faces, clipA, clipP, ySurfaceP, wedge, betaActive, betaPassive,
+    faces, clipA, clipP, ySurfaceP, wedge: !back, betaActive, betaPassive,
     total: sum(faces), active: sum(faces.filter((f) => f.side === 'active')), passive: sum(faces.filter((f) => f.side === 'passive')),
   };
 }
@@ -430,9 +501,15 @@ function pressureStart(eTop, eBottom, sigmaC, h) {
 
 // Liste der horizontalen Druckanteile mit Hebel zur Sohle. Alle Kippachsen liegen in der Sohle (y = 0), der Hebel ist
 // deshalb für jede Achse gleich: Höhe des Angriffspunkts über der Sohle = D − z (HebelarmZurKippachse :335).
-function pressureContributions(ep, D, options, errors, warnings) {
+// z zählt ab OK Gelände an der Wand, auch auf der Ebene durch das Fersenende (dort beginnt die oberste Schicht bei
+// z = −Δh). Abweichung vom Desktop: Aus dem Rechteck jeder aktiven Teilschicht wird der Anteil der Auflast K·q·h als
+// eigener Anteil (type 'surcharge') gezeigt; er bekommt im Nachweis den Faktor der Auflast statt γ_E.
+// at.q: Auflast auf dem Gelände; at.x(lever): Lage der Ebene (x in m) auf der Höhe lever über der Sohle.
+function pressureContributions(ep, D, options, errors, warnings, at = {}) {
   const list = [];
   let broken = false;
+  const q = finite(at.q) && at.q > 0 ? at.q : 0;
+  const xAt = typeof at.x === 'function' ? at.x : () => null;
   const add = (item) => {
     if (!finite(item.F) || !finite(item.z)) {
       broken = true;
@@ -442,10 +519,17 @@ function pressureContributions(ep, D, options, errors, warnings) {
     item.lever = D - item.z;
     item.y = item.lever;
     item.M = (item.resisting ? 1 : -1) * item.F * item.lever; // ErzeugeDruckbeitrag :212
+    item.x = item.side === 'passive' ? 0 : xAt(item.lever);
     list.push(item);
   };
   const base = (part, side) => ({ side, layerId: part.layerId ?? null, nr: part.nr ?? 0, piece: part.piece ?? 0, top: part.top, bottom: part.bottom, h: part.h });
   const useMin = options.minPressure !== false;
+  // Rechteck ab dem Druckbeginn: Anteil der Auflast K·q·h (oben im Rechteck) und Rest aus dem Bodengewicht
+  const rectangle = (common, K, eStart, hPressure, zMid) => {
+    const Fq = q > 0 && K > 0 ? Math.min(K * q, Math.max(0, eStart)) * hPressure : 0;
+    if (Fq > FORCE_MIN) add({ ...common, type: 'surcharge', resisting: false, F: Fq, z: zMid, eQ: K * q });
+    add({ ...common, type: 'rect', resisting: false, F: Math.max(0, eStart * hPressure - Fq), z: zMid });
+  };
 
   for (const part of (ep.active && ep.active.parts) || []) {
     const h = part.h;
@@ -454,8 +538,9 @@ function pressureContributions(ep, D, options, errors, warnings) {
       // Mindesterddruck massgebend: Rechteck + Dreieck aus den Mindest-Ordinaten, ohne Kohäsionsabzug (Abweichung)
       const eT = part.min.top;
       const eB = part.min.bottom;
-      add({ ...base(part, 'active'), type: 'rect', source: 'min', resisting: false, F: eT * h, z: part.top + h / 2, eStart: eT, eEnd: eB, tStart: 0, hPressure: h });
-      add({ ...base(part, 'active'), type: 'tri', source: 'min', resisting: false, F: 0.5 * (eB - eT) * h, z: part.top + (2 * h) / 3, eStart: eT, eEnd: eB, tStart: 0, hPressure: h });
+      const common = { ...base(part, 'active'), source: 'min', eStart: eT, eEnd: eB, tStart: 0, hPressure: h };
+      rectangle(common, part.Kmin, eT, h, part.top + h / 2);
+      add({ ...common, type: 'tri', resisting: false, F: 0.5 * (eB - eT) * h, z: part.top + (2 * h) / 3 });
       warnings.push({ code: 'wallMinPressureGoverns', params: { layer: part.nr } });
       continue;
     }
@@ -475,12 +560,12 @@ function pressureContributions(ep, D, options, errors, warnings) {
       const eStart = part.eTop + slope * tStart;
       const eEnd = part.eBottom;
       const common = { ...base(part, 'active'), source: 'net', eStart, eEnd, tStart, hPressure, sigmaC };
-      add({ ...common, type: 'rect', resisting: false, F: Math.max(0, eStart * hPressure), z: part.top + tStart + hPressure / 2 });
+      rectangle(common, part.K, eStart, hPressure, part.top + tStart + hPressure / 2);
       add({ ...common, type: 'tri', resisting: false, F: Math.max(0, 0.5 * (eEnd - eStart) * hPressure), z: part.top + tStart + (hPressure * 2) / 3 });
       add({ ...common, type: 'cohesion', resisting: true, F: sigmaC * hPressure, z: part.top + tStart + hPressure / 2 });
     } else {
       const common = { ...base(part, 'active'), source: 'gross', eStart: part.eTop, eEnd: part.eBottom, tStart: 0, hPressure: h };
-      add({ ...common, type: 'rect', resisting: false, F: part.rect, z: part.top + h / 2 });
+      rectangle(common, part.K, part.eTop, h, part.top + h / 2);
       add({ ...common, type: 'tri', resisting: false, F: part.tri, z: part.top + (h * 2) / 3 });
     }
   }
@@ -554,24 +639,49 @@ function soleLayerIndex(profile, depth) {
 
 // ---------- Nachweise (Kippsicherheitswerte :1711, Gleitsicherheitswerte :1686) ----------
 
-export function wallTippingValues({ stabRaw, passiveRaw, driveRaw, cohesionRaw = 0, gammaStab = 0.9, gammaPassive = WALL_GAMMA_PASSIVE, gammaE = 1.35 }) {
-  const MstabDesign = stabRaw * gammaStab + passiveRaw * gammaPassive;
-  const driveNetRaw = Math.max(0, driveRaw - Math.max(0, cohesionRaw));
-  const MdriveDesign = driveNetRaw * gammaE;
-  const noDrive = MdriveDesign <= 0;
-  const S = noDrive ? WALL_NO_DRIVE : MstabDesign / MdriveDesign;
-  return { MstabDesign, driveNetRaw, MdriveDesign, noDrive, S, numerator: MstabDesign, denominator: MdriveDesign };
+// Treibende Anteile: Erddruck aus dem Boden (× γ_E), aus der Auflast (× γ_Q bzw. γ_G) und Wasser (× γ_W). Die
+// Kohäsion mindert zuerst den Bodenanteil, ein Rest den Anteil der Auflast (beide stammen aus derselben Druckfigur);
+// das Wasser mindert sie nie. Mit surcharge = water = 0 gilt wie bisher γ_E · max(0, treibend − Kohäsion).
+function drivingParts(total, surcharge, water, cohesion) {
+  const s = Math.max(0, surcharge || 0);
+  const w = Math.max(0, water || 0);
+  const c = Math.max(0, cohesion || 0);
+  const earth = Math.max(0, total - s - w);
+  return { earth, surcharge: s, water: w, earthNet: Math.max(0, earth - c), surchargeNet: Math.max(0, s - Math.max(0, c - earth)) };
 }
 
-export function wallSlidingValues({ N, EAct, EPass, phi, cDotL, ECoh = 0, friction = WALL_FRICTION_FACTOR, gammaE = 1.35, gammaEInf = WALL_GAMMA_E_INF, gammaPhi = 1.2 }) {
+export function wallTippingValues({
+  stabRaw, passiveRaw, driveRaw, cohesionRaw = 0, surchargeRaw = 0, waterRaw = 0,
+  gammaStab = 0.9, gammaPassive = WALL_GAMMA_PASSIVE, gammaE = 1.35, gammaQ = WALL_GAMMA_Q, gammaW = WALL_GAMMA_WATER_TIPPING,
+}) {
+  const MstabDesign = stabRaw * gammaStab + passiveRaw * gammaPassive;
+  const d = drivingParts(driveRaw, surchargeRaw, waterRaw, cohesionRaw);
+  const driveNetRaw = d.earthNet + d.surchargeNet + d.water;
+  const MdriveDesign = d.earthNet * gammaE + d.surchargeNet * gammaQ + d.water * gammaW;
+  const noDrive = MdriveDesign <= 0;
+  const S = noDrive ? WALL_NO_DRIVE : MstabDesign / MdriveDesign;
+  return {
+    MstabDesign, earthRaw: d.earth, earthNetRaw: d.earthNet, surchargeNetRaw: d.surchargeNet, waterNetRaw: d.water,
+    driveNetRaw, MdriveDesign, noDrive, S, numerator: MstabDesign, denominator: MdriveDesign,
+  };
+}
+
+export function wallSlidingValues({
+  N, EAct, EPass, phi, cDotL, ECoh = 0, ESurcharge = 0, EWater = 0, friction = WALL_FRICTION_FACTOR,
+  gammaE = 1.35, gammaEInf = WALL_GAMMA_E_INF, gammaPhi = 1.2, gammaQ = WALL_GAMMA_Q, gammaW = WALL_GAMMA_WATER_SLIDING,
+}) {
   const tanPhi = Math.tan(phi * RAD);
   const Rfriction = friction * N * (tanPhi / gammaPhi);
   const Rcohesion = cDotL > 0 ? cDotL : 0;
   const numerator = Rfriction + Rcohesion;
-  const EActNet = Math.max(0, EAct - Math.max(0, ECoh));
-  const denominator = gammaE * EActNet - gammaEInf * EPass;
+  const d = drivingParts(EAct, ESurcharge, EWater, ECoh);
+  const EActNet = d.earthNet + d.surchargeNet + d.water;
+  const denominator = gammaE * d.earthNet + gammaQ * d.surchargeNet + gammaW * d.water - gammaEInf * EPass;
   const trivial = denominator <= 0;
-  return { tanPhi, Rfriction, Rcohesion, numerator, EActNet, denominator, trivial, F: trivial ? WALL_NO_DRIVE : numerator / denominator };
+  return {
+    tanPhi, Rfriction, Rcohesion, numerator, EEarth: d.earth, EEarthNet: d.earthNet, ESurchargeNet: d.surchargeNet, EWaterNet: d.water,
+    EActNet, denominator, trivial, F: trivial ? WALL_NO_DRIVE : numerator / denominator,
+  };
 }
 
 // Setzung (SetzeSetzungsResultat :1202): s = p·B·J_s / (1000·M_E,m), M_E,m harmonisch über die Einflusstiefe.
@@ -642,11 +752,14 @@ export function computeWall(model, ep, options = {}) {
   const b = g.xR / 100;
   const D = wallBaseDepth(model);
   const T = wallEmbedment(model);
+  const plane = wallPressurePlane(model);
 
   result.input = {
     H: model.H, q: model.q, qCategory: model.qCategory, gws: model.gws, alpha: model.alpha, beta: model.beta, betaP: model.betaP,
     wall: { ...w }, D, T, minPressure: options.minPressure !== false,
   };
+  // Ebene des Erddrucks: lotrecht durch das Fersenende (y ab der Sohle, top = Oberkante der Ebene)
+  result.pressurePlane = plane ? { ...plane, base: 0, topY: D + plane.raise, matches: true } : null;
 
   // Kippachse
   const axisKey = wallAxisWithFallback(w, w.axis);
@@ -693,13 +806,22 @@ export function computeWall(model, ep, options = {}) {
     errors.push({ code: 'wallEarthPressureInvalid', params: {} });
     return finish(result);
   }
+  // Erddruck auf der richtigen Ebene? (computeEarthPressure(model, wallEarthPressureOptions(model)); sonst nur ein
+  // Hinweis, gerechnet wird mit dem gelieferten Erddruck)
+  if (plane) {
+    const given = ep.plane && finite(ep.plane.top) ? { top: ep.plane.top, alpha: finite(ep.plane.alpha) ? ep.plane.alpha : model.alpha } : { top: 0, alpha: model.alpha };
+    if (Math.abs(given.top - plane.top) > T_TOLERANCE || Math.abs(given.alpha - plane.alpha) > 1e-6) {
+      result.pressurePlane.matches = false;
+      warnings.push({ code: 'wallPlaneMismatch', params: { value: -given.top, expected: plane.raise } });
+    }
+  }
 
   // Erdlasten über Ferse und Sporn
   const loads = computeEarthLoads(g, model, ep);
   const soilTotal = loads.total;
   const soilOut = (sum) => (sum ? { G: sum.G, xs: sum.xs / 100, ys: sum.ys / 100, lever: (sum.xs - xAxisCm) / 100, M: sum.G * ((sum.xs - xAxisCm) / 100) } : null);
   result.earthLoads = {
-    terrainWedge: loads.wedge, betaActive: loads.betaActive, betaPassive: loads.betaPassive,
+    terrainWedge: loads.wedge, betaActive: loads.betaActive, betaPassive: loads.betaPassive, heelPlane: Boolean(plane && plane.heel),
     regions: { active: polyM(loads.clipA), passive: polyM(loads.clipP) },
     passiveSurface: loads.ySurfaceP === null ? null : -loads.ySurfaceP / 100,
     faces: loads.faces.map((f) => ({
@@ -720,13 +842,20 @@ export function computeWall(model, ep, options = {}) {
   const category = model.qCategory;
   const favourable = WALL_FAVOURABLE_CATEGORIES.includes(model.qCategory);
   const resistingQ = favourable && Mq > 0;
+  // Faktor auf den Erddruck aus der Auflast: veränderlich γ_Q, ständig γ_G (Abweichung vom Desktop: dort γ_E)
+  const gammaQ = favourable ? WALL_GAMMA_G_SURCHARGE : WALL_GAMMA_Q;
   result.surcharge = {
     q, category, favourable, width: bR, G: Gq, x: xq, lever: leverQ, M: Mq,
-    resisting: resistingQ, driving: Mq < 0, Gresisting: resistingQ ? Gq : 0, Mresisting: resistingQ ? Mq : 0,
+    resisting: resistingQ, driving: Mq < 0, Gresisting: resistingQ ? Gq : 0, Mresisting: resistingQ ? Mq : 0, gammaQ,
   };
 
-  // Druckanteile
-  const pressures = pressureContributions(ep, D, options, errors, warnings);
+  // Druckanteile; Lage x der Ebene: Fersenende bzw. Wandrücken (unter OK Fundament die Rückseite des Fundaments)
+  const xAt = (lever) => {
+    if (plane && plane.heel) return g.xR / 100;
+    const yCm = -lever * 100;
+    return lever * 100 >= w.hFM - 1e-9 ? wallEdgeXAtY(g, yCm, true) / 100 : g.xR / 100;
+  };
+  const pressures = pressureContributions(ep, D, options, errors, warnings, { q: ep.q, x: xAt });
   result.pressures = pressures;
 
   // Momententabelle (StuetzwandNachweisAusgabe :280-392): Stützwand, Erdschichten, Auflast, Druckanteile
@@ -739,10 +868,17 @@ export function computeWall(model, ep, options = {}) {
   }
   pressures.forEach((item, index) => {
     const use = isActiveCohesion(item) && item.M > 0 ? 'cohesion' : item.M > 0 ? 'passive' : item.M < 0 ? 'drive' : 'none';
-    rows.push({ kind: 'pressure', pressure: index, side: item.side, type: item.type, nr: item.nr, piece: item.piece, F: item.F, lever: item.lever, M: item.M, use, down: item.M >= 0 });
+    // group: Faktor im Nachweis – Erddruck aus dem Boden (γ_E), aus der Auflast (γ_Q/γ_G), Wasser (γ_W)
+    const group = item.type === 'surcharge' ? 'surcharge' : item.side === 'water' ? 'water' : 'earth';
+    rows.push({ kind: 'pressure', pressure: index, side: item.side, type: item.type, nr: item.nr, piece: item.piece, F: item.F, lever: item.lever, M: item.M, use, group, down: item.M >= 0 });
   });
-  const sumUse = (key) => rows.filter((row) => row.use === key).reduce((s, row) => s + Math.abs(row.M), 0);
-  const sums = { stabRaw: sumUse('stab'), driveRaw: sumUse('drive'), passiveRaw: sumUse('passive'), cohesionRaw: sumUse('cohesion') };
+  const sumUse = (key, group = null) => rows.filter((row) => row.use === key && (!group || row.group === group)).reduce((s, row) => s + Math.abs(row.M), 0);
+  // driveRaw: alle treibenden Momente; surchargeRaw und waterRaw sind darin enthalten
+  const sums = {
+    stabRaw: sumUse('stab'), driveRaw: sumUse('drive'), passiveRaw: sumUse('passive'), cohesionRaw: sumUse('cohesion'),
+    surchargeRaw: sumUse('drive', 'surcharge'), waterRaw: sumUse('drive', 'water'),
+  };
+  sums.earthRaw = sumUse('drive', 'earth');
   result.moments = { rows, sums };
 
   if (errors.length) return finish(result);
@@ -761,25 +897,33 @@ export function computeWall(model, ep, options = {}) {
   }
 
   // Kippen
-  const tipping = wallTippingValues({ ...sums, gammaStab: w.gammaStab, gammaE: w.gammaE });
+  const gammaWTip = WALL_GAMMA_WATER_TIPPING;
+  const tipping = wallTippingValues({ ...sums, gammaStab: w.gammaStab, gammaE: w.gammaE, gammaQ, gammaW: gammaWTip });
   result.tipping = {
-    gammaStab: w.gammaStab, gammaPassive: WALL_GAMMA_PASSIVE, gammaE: w.gammaE, ...sums, ...tipping,
+    gammaStab: w.gammaStab, gammaPassive: WALL_GAMMA_PASSIVE, gammaE: w.gammaE, gammaQ, gammaW: gammaWTip, ...sums, ...tipping,
     required: WALL_REQUIRED, ok: tipping.noDrive || tipping.S >= WALL_REQUIRED,
   };
 
   // Gleiten
   const Nweights = weights.reduce((s, row) => s + Math.abs(row.F), 0);
   const N = Nweights + (resistingQ ? Gq : 0);
-  const EAct = pressures.filter((item) => !item.resisting).reduce((s, item) => s + Math.abs(item.F), 0);
-  const EPass = pressures.filter((item) => item.resisting && !isActiveCohesion(item)).reduce((s, item) => s + Math.abs(item.F), 0);
-  const ECoh = pressures.filter(isActiveCohesion).reduce((s, item) => s + Math.abs(item.F), 0);
+  const forceOf = (list) => list.reduce((s, item) => s + Math.abs(item.F), 0);
+  const driving = pressures.filter((item) => !item.resisting);
+  const EAct = forceOf(driving);
+  const ESurcharge = forceOf(driving.filter((item) => item.type === 'surcharge'));
+  const EWater = forceOf(driving.filter((item) => item.side === 'water'));
+  const EPass = forceOf(pressures.filter((item) => item.resisting && !isActiveCohesion(item)));
+  const ECoh = forceOf(pressures.filter(isActiveCohesion));
   const L = b;
-  const cDotL = (Math.max(0, sole.c) / w.gammaC) * L;
-  const sliding = wallSlidingValues({ N, EAct, EPass, ECoh, phi: sole.phi, cDotL, gammaE: w.gammaE, gammaPhi: w.gammaPhi });
+  // Kohäsion in der Sohle nur mit dem Haken (Standard aus: Widerstand nur aus Reibung wie im Skript)
+  const cohesionUsed = Boolean(w.slidingCohesion);
+  const cDotL = cohesionUsed ? (Math.max(0, sole.c) / w.gammaC) * L : 0;
+  const gammaWSlide = WALL_GAMMA_WATER_SLIDING;
+  const sliding = wallSlidingValues({ N, EAct, EPass, ECoh, ESurcharge, EWater, phi: sole.phi, cDotL, gammaE: w.gammaE, gammaPhi: w.gammaPhi, gammaQ, gammaW: gammaWSlide });
   result.sliding = {
     sole: { layerId: sole.layerId, nr: sole.nr, phi: sole.phi, c: Math.max(0, sole.c), depth: D },
-    friction: WALL_FRICTION_FACTOR, gammaPhi: w.gammaPhi, gammaC: w.gammaC, gammaE: w.gammaE, gammaEInf: WALL_GAMMA_E_INF,
-    Nweights, Nsurcharge: resistingQ ? Gq : 0, N, L, cDotL, EAct, ECoh, EPass, ...sliding,
+    friction: WALL_FRICTION_FACTOR, gammaPhi: w.gammaPhi, gammaC: w.gammaC, gammaE: w.gammaE, gammaEInf: WALL_GAMMA_E_INF, gammaQ, gammaW: gammaWSlide,
+    cohesionUsed, Nweights, Nsurcharge: resistingQ ? Gq : 0, N, L, cDotL, EAct, ESurcharge, EWater, ECoh, EPass, ...sliding,
     required: WALL_REQUIRED, ok: sliding.trivial || sliding.F >= WALL_REQUIRED,
   };
 
@@ -827,7 +971,10 @@ export function computeWall(model, ep, options = {}) {
   if (given(t) || given(js)) {
     if (!given(t) || !given(js)) {
       warnings.push({ code: 'wallSettlementInputMissing', params: {} });
-    } else if (!(finite(t) && t > 0) || !(finite(js) && js > 0)) {
+    } else if (jsPermille(js)) {
+      // J_s vermutlich in ‰ eingegeben: Hinweis mit Vorschlag statt still gesperrter Mauer (model.jsPermille)
+      warnings.push({ code: 'wallJsPermille', params: { value: js, suggestion: js / 1000, field: 'wall.Js' } });
+    } else if (!(finite(t) && t > 0 && t <= LIMITS.influenceDepth[1]) || !(finite(js) && js > 0 && js <= LIMITS.Js[1])) {
       warnings.push({ code: 'wallSettlementValueInvalid', params: { field: !(finite(t) && t > 0) ? 'influenceDepth' : 'Js' } });
     } else if (sp.valid) {
       const width = sp.gaping ? sp.bContact : b;

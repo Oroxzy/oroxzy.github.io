@@ -6,6 +6,7 @@ import { emptyModel, defaultModel, defaultWall } from './model.js';
 import {
   computeWall, wallEmbedment, wallBaseDepth, wallAxisWithFallback, wallTippingValues, wallSlidingValues,
   wallSettlementFromProfile, WALL_GAMMA_CONCRETE, WALL_GAMMA_PASSIVE, WALL_FRICTION_FACTOR, WALL_GAMMA_E_INF,
+  wallPressurePlane, wallEarthPressureOptions, WALL_GAMMA_Q, WALL_GAMMA_G_SURCHARGE, WALL_GAMMA_WATER_TIPPING, WALL_GAMMA_WATER_SLIDING,
 } from './retaining-wall.js';
 import { MESSAGES } from './messages-wall.js';
 import { MESSAGES as ALL_MESSAGES } from './messages.js';
@@ -25,14 +26,18 @@ function positiveArea(top, bottom, h) {
 
 // EP-Fixture: Schichten mit vorgegebenem K (aktiv) bzw. K (passiv), Teilung am GWS (γ' = γ − 10),
 // aktive Kohäsion netto (positive Fläche), optional Mindesterddruck mit Kmin, Netto-Wasser wie Desktop.
-function makeEP({ H, T = 0, q = 0, gws = null, active = [], passive = [], pSole = 0, continueLast = true }) {
+// plane: Ebene durch das Fersenende wie computeEarthPressure(model, wallEarthPressureOptions(model)) – die oberste
+// aktive Schicht beginnt bei z = plane.top (über OK Gelände an der Wand, wenn das Gelände ansteigt).
+function makeEP({ H, T = 0, q = 0, gws = null, active = [], passive = [], pSole = 0, continueLast = true, plane = null }) {
   const bottom = H + T;
-  const side = (kind, layers, start, end, sv0, idOffset) => {
+  const side = (kind, layers, start, end, sv0, idOffset, firstTop = start) => {
     const parts = [];
-    let top = start;
+    let top = firstTop;
+    let boundary = start;
     let sv = sv0;
     layers.forEach((layer, index) => {
-      let low = top + layer.h;
+      boundary += layer.h;
+      let low = boundary;
       const last = index === layers.length - 1;
       if (last && continueLast) low = Math.max(low, end);
       low = Math.min(low, end);
@@ -75,7 +80,7 @@ function makeEP({ H, T = 0, q = 0, gws = null, active = [], passive = [], pSole 
           E = net.E;
         }
         parts.push({
-          layerId: idOffset + index, nr: index + 1, piece, top: t, bottom: b, h, continued: b > top + layer.h + 1e-12,
+          layerId: idOffset + index, nr: index + 1, piece, top: t, bottom: b, h, continued: b > boundary + 1e-12,
           gamma: layer.gamma, gammaEff, wet, phi: layer.phi ?? 30, c, K, Kexact: K, Kmin: layer.Kmin ?? null, sv,
           eTop, eBottom, rect, tri, Egross, sigmaC, Ec, net, min, governs, E, zRel: null, z: null, pTop: eTop, pBottom: eBottom,
         });
@@ -93,10 +98,11 @@ function makeEP({ H, T = 0, q = 0, gws = null, active = [], passive = [], pSole 
     if (T > 0) parts.push({ top: H, bottom: H + T, eTop: GAMMA_W * hw, eBottom: GAMMA_W * hw, E: GAMMA_W * hw * T, zRel: T / 2, z: H + T / 2 });
     water = { gws, hw, parts, E: parts.reduce((s, p) => s + p.E, 0), z: null };
   }
+  const activeTop = plane ? plane.top : 0;
   return {
-    ok: true, errors: [], warnings: [], issues: [], mode: 'wall', H, T, gws,
-    bottomActive: bottom, bottomPassive: bottom,
-    active: side('active', active, 0, bottom, q, 0),
+    ok: true, errors: [], warnings: [], issues: [], mode: 'wall', H, T, gws, q,
+    bottomActive: bottom, bottomPassive: bottom, activeTop, plane,
+    active: side('active', active, 0, bottom, q, 0, activeTop),
     passive: T > 0 && passive.length ? side('passive', passive, H, bottom, pSole, active.length) : null,
     atRest: null, water, polygon: { active: null, passive: null, atRest: null }, ratio: null,
   };
@@ -111,7 +117,7 @@ function wallCase({ H = 7, q = 0, qCategory = 'Q1', gws = null, alpha = 0, beta 
     ...passive.map((layer, i) => ({ id: layers.length + i, side: 'passive', h: layer.h, gamma: layer.gamma, phi: layer.phi ?? 30, c: layer.c ?? 0, ME: null })),
   ];
   model.wall = { ...defaultWall(H), crown: 0, ...wall };
-  const ep = makeEP({ H, T: wallEmbedment(model), q, gws, active: layers, passive, continueLast });
+  const ep = makeEP({ H, T: wallEmbedment(model), q, gws, active: layers, passive, continueLast, plane: wallPressurePlane(model) });
   return { model, ep };
 }
 
@@ -267,16 +273,32 @@ export async function testGroups() {
     checks.push(check(water.length === 1 && near(water[0].F, 0.5 * 10 * hw * hw) && !water[0].resisting && near(water[0].z, 2.5 + (2 * hw) / 3) && water[0].M < 0, 'Wasser aktiv: treibend, Angriff im unteren Drittel'));
     const actE = wr.pressures.filter((p) => !p.resisting).reduce((s, p) => s + p.F, 0);
     checks.push(check(near(wr.sliding.EAct, actE) && actE > wc.ep.active.E && near(actE - wc.ep.active.E, water[0].F), 'Wasser zählt beim Gleiten zum treibenden E'));
-    const driveM = wr.moments.rows.filter((row) => row.use === 'drive').reduce((s, row) => s + Math.abs(row.M), 0);
-    checks.push(check(near(wr.tipping.MdriveDesign, 1.35 * driveM) && wr.moments.rows.some((row) => row.type === 'water' && row.use === 'drive'), 'Wasser zählt beim Kippen zum treibenden Moment'));
+    // Abweichung vom Desktop (Partialfaktoren-Tabelle): Wasser beim Kippen mit 1.05, beim Gleiten mit 1.20 statt γ_E
+    const rowsOf = (r, group) => r.moments.rows.filter((row) => row.use === 'drive' && row.group === group).reduce((s, row) => s + Math.abs(row.M), 0);
+    const earthM = rowsOf(wr, 'earth');
+    const waterM = rowsOf(wr, 'water');
+    checks.push(check(WALL_GAMMA_WATER_TIPPING === 1.05 && WALL_GAMMA_WATER_SLIDING === 1.2 && waterM > 0 && near(wr.tipping.MdriveDesign, 1.35 * earthM + 1.05 * waterM) && wr.moments.rows.some((row) => row.type === 'water' && row.use === 'drive'),
+      'Wasser zählt beim Kippen zum treibenden Moment, mit 1.05 statt γ_E'));
+    checks.push(check(near(wr.sliding.EWater, water[0].F) && near(wr.sliding.denominator, 1.35 * (wr.sliding.EAct - wr.sliding.EWater) + 1.2 * wr.sliding.EWater),
+      'Wasser beim Gleiten mit 1.20 statt γ_E'));
+    const tipW = wallTippingValues({ stabRaw: 500, passiveRaw: 30, driveRaw: 380, waterRaw: 180, gammaStab: 0.9, gammaE: 1.35 });
+    const slW = wallSlidingValues({ N: 300, EAct: 140, EWater: 60, EPass: 10, phi: 30, cDotL: 0, gammaE: 1.35, gammaPhi: 1.2 });
+    checks.push(check(near(tipW.MdriveDesign, 1.35 * 200 + 1.05 * 180, 1e-9) && near(slW.denominator, 1.35 * 80 + 1.2 * 60 - 0.7 * 10, 1e-9),
+      'Faktoren je Anteil: Kippen 1.35·200 + 1.05·180, Gleiten 1.35·80 + 1.20·60 − 0.7·10'));
 
-    // :363-380 Geländekeil
+    // :363-380 Geländekeil – Abweichung vom Desktop: Der Erddruck wirkt auf die lotrechte Ebene durch das Fersenende, die
+    // Erde bis dorthin zählt immer mit dem Geländekeil; der Haken wall.terrainWedge ändert nichts mehr (nur Rundreise)
     const wedgeWall = { bL: 50, bW: 50, bWtop: 50, bR: 400, hFL: 50, hFM: 50, hFR: 50, hW: 500, crown: 0 };
     const flat = run(wallCase({ H: 5.5, beta: 10, layers: SAND.map((l) => ({ ...l, gamma: 20 })), wall: { ...wedgeWall, terrainWedge: false } }));
     const wedge = run(wallCase({ H: 5.5, beta: 10, layers: SAND.map((l) => ({ ...l, gamma: 20 })), wall: { ...wedgeWall, terrainWedge: true } }));
-    checks.push(check(near(flat.earthLoads.active.G, 400, 1e-9), 'Referenz Geländekeil: ohne Haken 4 m · 5 m · 20 = 400 kN/m'));
-    checks.push(check(near(wedge.earthLoads.active.G - flat.earthLoads.active.G, 28.212, 0.001), 'Referenz Geländekeil: mit Haken nur das Dreieck ½·4·tan 10°·4·20 = 28.212'));
-    checks.push(check(near(flat.earthLoads.active.xs, 3.0, 1e-9) && near(wedge.earthLoads.active.xs, (400 * 3 + 28.212 * (1 + (2 * 4) / 3)) / 428.212, 1e-4), 'Erdkörper-Schwerpunkt: Rechteck + Keildreieck'));
+    checks.push(check(near(flat.earthLoads.active.G, 428.212, 0.001) && near(wedge.earthLoads.active.G, flat.earthLoads.active.G, 1e-9),
+      'Erde bis zur Ebene durch das Fersenende: 4·5·20 = 400 + Keil ½·4·(4·tan 10°)·20 = 28.212, mit und ohne Haken „Geländekeil“'));
+    checks.push(check(near(flat.earthLoads.active.xs, (400 * 3 + 28.212 * (1 + (2 * 4) / 3)) / 428.212, 1e-4), 'Erdkörper-Schwerpunkt: Rechteck + Keildreieck'));
+    const pl = flat.pressurePlane;
+    checks.push(check(pl && pl.heel && near(pl.x, 5) && near(pl.raise, 4 * Math.tan(Math.PI / 18), 1e-9) && near(pl.topY, 5.5 + pl.raise, 1e-9) && pl.alpha === 0 && pl.matches,
+      'Ebene durch das Fersenende: x = b, Δh = b_R·tan β, Oberkante D + Δh, lotrecht'));
+    checks.push(check(flat.pressures.filter((p) => p.side === 'active').every((p) => near(p.x, 5)) && flat.pressures.length === 1 && near(flat.pressures[0].lever, (5.5 + pl.raise) / 3, 1e-9),
+      'Druckanteile auf der Ebene: x = b, Dreieck über die Höhe D + Δh, Hebel (D + Δh)/3'));
 
     // :382-411 Auflast als Widerstand
     const sur = { H: 5, q: 10, layers: SAND, wall: { bL: 45, bW: 50, bWtop: 50, bR: 390, hFL: 50, hFM: 50, hFR: 50, hW: 450, crown: 0, axis: 'toeL' } };
@@ -287,6 +309,15 @@ export async function testGroups() {
     checks.push(check(ge.surcharge.resisting && !off.surcharge.resisting && off.surcharge.Gresisting === 0 && run(wallCase({ ...sur, qCategory: 'Q2' })).surcharge.resisting === false, 'G und G,E wirken haltend, Q1 und Q2 nicht'));
     checks.push(check(near(on.sliding.N - off.sliding.N, 39) && near(on.tipping.stabRaw - off.tipping.stabRaw, 113.1), 'Auflast-Schalter ändert nur N und das haltende Moment'));
     checks.push(check(near(on.sliding.EAct, off.sliding.EAct) && near(on.tipping.driveRaw, off.tipping.driveRaw), 'Auflast wirkt im Erddruck immer (EP unverändert)'));
+    // Abweichung vom Desktop: Erddruck aus der Auflast mit γ_Q = 1.5 (veränderlich) bzw. γ_G = 1.35 (ständig) statt γ_E
+    const qPart = (r) => r.pressures.filter((p) => p.type === 'surcharge');
+    const Kq = SAND[0].K * 10;
+    checks.push(check(qPart(off).length === 1 && near(qPart(off)[0].F, Kq * off.geometry.D) && near(off.sliding.ESurcharge, qPart(off)[0].F) && near(off.tipping.surchargeRaw, Math.abs(qPart(off)[0].M)),
+      'Anteil der Auflast K·q·h als eigener Druckanteil'));
+    checks.push(check(WALL_GAMMA_Q === 1.5 && WALL_GAMMA_G_SURCHARGE === 1.35 && off.tipping.gammaQ === 1.5 && on.tipping.gammaQ === 1.35 && ge.sliding.gammaQ === 1.35
+      && near(off.tipping.MdriveDesign, 1.35 * off.tipping.earthRaw + 1.5 * off.tipping.surchargeRaw)
+      && near(off.sliding.denominator, 1.35 * (off.sliding.EAct - off.sliding.ESurcharge) + 1.5 * off.sliding.ESurcharge - 0.7 * off.sliding.EPass),
+    'Auflast-Anteil im Nachweis: Q1/Q2 × 1.5, G/G,E × 1.35 (Kippen und Gleiten)'));
     checks.push(check(near(on.soilPressure.N, off.soilPressure.N) && near(off.soilPressure.Mv.surcharge, 39 * 2.9), 'Sohldruck mit voller Auflast, unabhängig von der Kategorie'));
 
     // :413-445 Setzung
@@ -322,13 +353,21 @@ export async function testGroups() {
     const r = run(c);
     const l2 = r.pressures.filter((p) => p.side === 'active' && p.nr === 2);
     const by = (type) => l2.find((p) => p.type === type);
-    checks.push(check(r.ok && c.ep.T === 0 && l2.length === 3, 'Desktop-Startbeispiel der Stützmauer (T = 0): Schicht 2 in Rechteck, Dreieck, Kohäsion geteilt'));
-    checks.push(check(near(by('rect').F, 57.73, 0.02) && near(by('tri').F, 10.04, 0.02) && near(by('cohesion').F, 20.04, 0.02), 'Referenz Kohäsion: E_Rechteck 57.73, E_Dreieck 10.04, E_c 20.04 kN/m'));
-    checks.push(check(near(by('rect').F + by('tri').F - by('cohesion').F, 47.73, 0.02) && by('cohesion').resisting && by('cohesion').tStart === 0, 'netto 47.73 kN/m; Kohäsion haltend gebucht, Druck ab Oberkante'));
+    // Web: Das Rechteck trägt den Anteil der Auflast K·q·h als eigenen Anteil (Faktor der Auflast im Nachweis)
+    checks.push(check(r.ok && c.ep.T === 0 && l2.length === 4, 'Desktop-Startbeispiel der Stützmauer (T = 0): Schicht 2 in Auflast-Anteil, Rechteck, Dreieck, Kohäsion geteilt'));
+    checks.push(check(near(by('rect').F + by('surcharge').F, 57.73, 0.02) && near(by('surcharge').F, 0.251 * 10 * 2, 1e-9) && near(by('tri').F, 10.04, 0.02) && near(by('cohesion').F, 20.04, 0.02),
+      'Referenz Kohäsion: E_Rechteck 57.73 (davon Auflast 0.251·10·2), E_Dreieck 10.04, E_c 20.04 kN/m'));
+    checks.push(check(near(by('rect').F + by('surcharge').F + by('tri').F - by('cohesion').F, 47.73, 0.02) && by('cohesion').resisting && by('cohesion').tStart === 0, 'netto 47.73 kN/m; Kohäsion haltend gebucht, Druck ab Oberkante'));
     const actGross = r.pressures.filter((p) => p.side === 'active' && p.type !== 'cohesion').reduce((s, p) => s + p.F, 0);
     checks.push(check(near(actGross - r.sliding.ECoh, 173.67, 0.02) && near(r.sliding.EActNet, 173.67, 0.02), 'Prüfung 2025: E_ah,korr = 173.67 kN/m'));
     checks.push(check(near(wallSlidingValues({ N: 1, EAct: 57.73 + 10.04, ECoh: 20.04, EPass: 0, phi: 30, cDotL: 0 }).denominator, 64.44, 0.02), 'Referenz: Kohäsion vor γ_E abgezogen, 1.35·47.73 = 64.44'));
-    checks.push(check(near(r.tipping.MdriveDesign, 1.35 * (r.tipping.driveRaw - r.tipping.cohesionRaw)) && r.tipping.cohesionRaw > 0 && r.moments.rows.some((row) => row.use === 'cohesion'), 'Kippen: Kohäsionsmoment vom aktiven Moment abgezogen, haltende Seite ohne Kohäsion'));
+    checks.push(check(near(r.tipping.MdriveDesign, 1.35 * (r.tipping.earthRaw - r.tipping.cohesionRaw) + 1.5 * r.tipping.surchargeRaw) && r.tipping.cohesionRaw > 0 && r.tipping.surchargeRaw > 0
+      && near(r.tipping.earthRaw + r.tipping.surchargeRaw, r.tipping.driveRaw) && r.moments.rows.some((row) => row.use === 'cohesion'),
+    'Kippen: Kohäsionsmoment vom Erddruck aus dem Boden abgezogen (× γ_E), Auflast-Anteil × 1.5, haltende Seite ohne Kohäsion'));
+    // Kohäsion grösser als der Bodenanteil: der Rest mindert den Auflast-Anteil, nie das Wasser
+    const big = wallTippingValues({ stabRaw: 100, passiveRaw: 0, driveRaw: 60 + 40 + 30, surchargeRaw: 40, waterRaw: 30, cohesionRaw: 75 });
+    checks.push(check(near(big.earthNetRaw, 0) && near(big.surchargeNetRaw, 25) && near(big.MdriveDesign, 1.5 * 25 + 1.05 * 30),
+      'Kohäsion 75 > Bodenanteil 60: Rest 15 mindert die Auflast (40 → 25), das Wasser bleibt'));
     checks.push(check(near(r.tipping.MstabDesign, 0.9 * r.tipping.stabRaw + 0.7 * r.tipping.passiveRaw), 'Kippen haltend nur Eigenlast (·γ_stabil) und Passiv (·0.7)'));
     checks.push(check(near(by('rect').lever, 7 - (5 + 1)) && near(by('tri').lever, 7 - (5 + 4 / 3)), 'Hebel = D − z: Rechteck bei h/2, Dreieck bei 2h/3'));
 
@@ -348,9 +387,12 @@ export async function testGroups() {
     const mPart = mc.ep.active.parts.find((p) => p.nr === 2);
     const mr = run(mc);
     const mRows = mr.pressures.filter((p) => p.side === 'active' && p.nr === 2);
-    checks.push(check(mPart.governs === 'min' && mRows.length === 2 && mRows.every((p) => p.source === 'min') && near(mRows[0].F + mRows[1].F, mPart.min.E) && hasCode(mr.warnings, 'wallMinPressureGoverns'), 'Mindesterddruck massgebend: Kippen/Gleiten mit E_min, ohne Kohäsion, mit Hinweis'));
+    const mSum = mRows.reduce((s, p) => s + p.F, 0);
+    const mQ = mRows.find((p) => p.type === 'surcharge');
+    checks.push(check(mPart.governs === 'min' && mRows.length === 3 && mRows.every((p) => p.source === 'min') && near(mSum, mPart.min.E) && mQ && near(mQ.F, 0.2 * 10 * 2) && hasCode(mr.warnings, 'wallMinPressureGoverns'),
+      'Mindesterddruck massgebend: Kippen/Gleiten mit E_min (Auflast-Anteil K_min·q·h), ohne Kohäsion, mit Hinweis'));
     const dr = run(mc, { minPressure: false });
-    checks.push(check(dr.pressures.filter((p) => p.side === 'active' && p.nr === 2).length === 3 && near(dr.sliding.EActNet, 173.67, 0.02) && !hasCode(dr.warnings, 'wallMinPressureGoverns'), 'Option minPressure: false rechnet wie der Desktop (Kohäsions-Split)'));
+    checks.push(check(dr.pressures.filter((p) => p.side === 'active' && p.nr === 2).length === 4 && near(dr.sliding.EActNet, 173.67, 0.02) && !hasCode(dr.warnings, 'wallMinPressureGoverns'), 'Option minPressure: false rechnet wie der Desktop (Kohäsions-Split)'));
 
     // Passive Kohäsion haltend
     const pc = wallCase({ H: 4, layers: SAND, passive: [{ h: 2, gamma: 20, phi: 30, c: 5, K: 3 }], wall: { ...RECT, hW: 400, hFM: 50, hFL: 50, hFR: 50 } });
@@ -365,10 +407,15 @@ export async function testGroups() {
   {
     const checks = [];
     const two = [{ h: 1, gamma: 20, phi: 25, c: 5, K: 0.4 }, { h: 2, gamma: 20, phi: 35, c: 12, K: 0.27 }];
-    const sole = (hW, hFM, continueLast = true) => run(wallCase({ H: (hW + hFM) / 100, layers: two, continueLast, wall: { ...RECT, hW, hFM, hFL: hFM, hFR: hFM } }));
+    const sole = (hW, hFM, continueLast = true, extra = {}) => run(wallCase({ H: (hW + hFM) / 100, layers: two, continueLast, wall: { ...RECT, hW, hFM, hFL: hFM, hFR: hFM, ...extra } }));
     let r = sole(100, 50);
     checks.push(check(r.ok && r.sliding.sole.phi === 35 && r.sliding.sole.c === 12 && r.sliding.sole.nr === 2, 'Referenz Sohlschicht: UK 1.5 m in Schicht 2 → φ 35°, c 12'));
-    checks.push(check(near(r.sliding.cDotL, (12 / 1.5) * 3.5) && near(r.sliding.tanPhi, Math.tan((35 * Math.PI) / 180)), 'c_d·L = c/γ_c · b, tan φ der Sohlschicht'));
+    // Abweichung vom Desktop: c in der Sohle nur mit dem Haken wall.slidingCohesion (Standard aus: nur Reibung)
+    checks.push(check(!r.sliding.cohesionUsed && r.sliding.cDotL === 0 && r.sliding.Rcohesion === 0 && near(r.sliding.numerator, r.sliding.Rfriction) && near(r.sliding.tanPhi, Math.tan((35 * Math.PI) / 180)),
+      'Standard: Gleitwiderstand nur aus Reibung (c der Sohle nicht angesetzt), tan φ der Sohlschicht'));
+    const rc = sole(100, 50, true, { slidingCohesion: true });
+    checks.push(check(rc.sliding.cohesionUsed && near(rc.sliding.cDotL, (12 / 1.5) * 3.5) && near(rc.sliding.numerator - r.sliding.numerator, 28) && rc.sliding.F > r.sliding.F,
+      'mit Haken „Kohäsion beim Gleiten“: zusätzlich c/γ_c · b = 12/1.5 · 3.5 = 28'));
     r = sole(60, 40);
     checks.push(check(r.ok && r.sliding.sole.phi === 35, 'UK genau auf der inneren Grenze (1.0 m) → untere Schicht'));
     r = sole(250, 50, false);
@@ -456,9 +503,14 @@ export async function testGroups() {
     } else {
       const model = defaultModel();
       model.mode = 'wall';
-      const ep = mod.computeEarthPressure(model, { T: wallEmbedment(model) });
+      const ep = mod.computeEarthPressure(model, wallEarthPressureOptions(model));
       const r = collect(computeWall(model, ep));
       checks.push(check(ep && near(ep.T, wallEmbedment(model), 1e-9), 'computeEarthPressure übernimmt T = wallEmbedment(model)'));
+      const plane = wallPressurePlane(model);
+      checks.push(check(plane.heel && near(ep.activeTop, -plane.raise, 1e-12) && near(ep.active.parts[0].top, -plane.raise, 1e-12) && ep.alpha === 0 && r.pressurePlane.matches && !hasCode(r.warnings, 'wallPlaneMismatch'),
+        'Erddruck auf der Ebene durch das Fersenende: oberste Schicht ab z = −Δh, α = 0'));
+      const old = collect(computeWall(model, mod.computeEarthPressure(model, { T: wallEmbedment(model) })));
+      checks.push(check(hasCode(old.warnings, 'wallPlaneMismatch') && old.pressurePlane.matches === false, 'Erddruck am Wandrücken statt auf der Ebene: Hinweis wallPlaneMismatch'));
       checks.push(check(r.ok && Number.isFinite(r.tipping.S) && Number.isFinite(r.sliding.F) && r.soilPressure.valid, `Startbeispiel mit echtem Erddruck: S_K = ${r.tipping ? r.tipping.S.toFixed(2) : '–'}, F_G = ${r.sliding ? r.sliding.F.toFixed(2) : '–'}`));
       const noMin = ep.active.parts.every((p) => p.governs !== 'min');
       if (noMin) {
@@ -468,11 +520,139 @@ export async function testGroups() {
       checks.push(check(r.pressures.every((p) => Number.isFinite(p.F) && Number.isFinite(p.M)), 'alle Druckanteile endlich'));
       const wm = defaultModel();
       Object.assign(wm, { mode: 'wall', gws: 4 });
-      const wep = mod.computeEarthPressure(wm, { T: wallEmbedment(wm) });
+      const wep = mod.computeEarthPressure(wm, wallEarthPressureOptions(wm));
       const wr = collect(computeWall(wm, wep));
       checks.push(check(wr.ok && wr.pressures.some((p) => p.type === 'water'), 'mit GWS: Wasser als treibender Anteil'));
     }
     groups.push({ title: 'Stützmauer mit echtem Erddruck-Modul', checks });
+  }
+
+  // ---------- Ebene durch das Fersenende gegen eine Handrechnung (eigene Werte) ----------
+  {
+    const checks = [];
+    let mod = null;
+    try {
+      mod = await import('./earth-pressure.js');
+    } catch {
+      mod = null;
+    }
+    if (!mod || typeof mod.computeEarthPressure !== 'function') {
+      checks.push(check(true, 'earth-pressure.js noch nicht vorhanden – übersprungen'));
+    } else {
+      const RAD = Math.PI / 180;
+      const r3 = (x) => Math.round(x * 1000) / 1000;
+      // Coulomb, lotrechte Ebene (α = 0), horizontaler Beiwert K_a·cos δ
+      const kah = (phi, beta, ratio) => {
+        const p = phi * RAD;
+        const b = beta * RAD;
+        const d = ratio * phi * RAD;
+        const root = Math.sqrt((Math.sin(p + d) * Math.sin(p - b)) / (Math.cos(d) * Math.cos(b)));
+        return Math.cos(p) ** 2 / (1 + root) ** 2;
+      };
+      const make = ({ beta, q, qCategory = 'Q1', layers, wall }) => {
+        const m = emptyModel();
+        Object.assign(m, { mode: 'wall', H: (wall.hW + wall.hFM) / 100, q, qCategory, beta, alpha: 0, delta: '2/3', continueLast: true, minPressure: false });
+        m.layers = layers.map((l, i) => ({ id: i + 1, side: 'active', h: l.h, gamma: l.gamma, phi: l.phi, c: 0, ME: null }));
+        m.wall = { ...defaultWall(m.H), crown: 0, axis: 'toeL', ...wall };
+        const e = mod.computeEarthPressure(m, wallEarthPressureOptions(m));
+        return { m, e, r: collect(computeWall(m, e)) };
+      };
+      // Fall 1: eine Schicht, Gelände 12° ansteigend, keine Auflast
+      const geo = { bL: 70, bW: 45, bWtop: 45, bR: 160, hFL: 55, hFM: 55, hFR: 55, hW: 310 };
+      const one = make({ beta: 12, q: 0, layers: [{ h: 10, gamma: 19.5, phi: 31 }], wall: geo });
+      const D = 3.65;
+      const dh = 1.6 * Math.tan(12 * RAD);
+      const Hp = D + dh;
+      const K = r3(kah(31, 12, 2 / 3));
+      const E = 0.5 * K * 19.5 * Hp * Hp;
+      const M = (E * Hp) / 3;
+      const weights = [
+        [2.75 * 0.55 * 25, 2.75 / 2], [0.45 * 3.1 * 25, 0.7 + 0.225],
+        [1.6 * 3.1 * 19.5, 1.15 + 0.8], [0.5 * 1.6 * dh * 19.5, 1.15 + (2 * 1.6) / 3],
+      ];
+      const N = weights.reduce((s, w) => s + w[0], 0);
+      const Mst = weights.reduce((s, w) => s + w[0] * w[1], 0);
+      const FK = (0.9 * Mst) / (1.35 * M);
+      const FG = (0.8 * N * Math.tan(31 * RAD)) / 1.2 / (1.35 * E);
+      checks.push(check(one.r.ok && near(one.e.active.parts[0].K, K, 1e-12) && near(one.r.sliding.EAct, E, 1e-6) && near(one.r.tipping.driveRaw, M, 1e-6),
+        `Erddruck auf der Ebene: Höhe D + b_R·tan β = ${Hp.toFixed(4)} m, E = ½·K·γ·h² = ${E.toFixed(3)} kN/m`));
+      checks.push(check(near(one.r.sliding.N, N, 1e-6) && near(one.r.tipping.stabRaw, Mst, 1e-6), 'Gewichte: Beton, Erde über der Ferse und Geländekeil bis zur Ebene'));
+      checks.push(check(near(one.r.tipping.S, FK, 1e-6) && near(one.r.sliding.F, FG, 1e-6), `Handrechnung F_K = ${FK.toFixed(3)}, F_G = ${FG.toFixed(3)}`));
+      const xR = (Mst - M) / N;
+      checks.push(check(near(one.r.soilPressure.xR, xR, 1e-6) && near(one.r.soilPressure.e, Math.abs(2.75 / 2 - xR), 1e-6), 'Sohldruck mit dem Erddruck auf der Ebene: x_R = (ΣG·x − E·h)/N'));
+
+      // Fall 2: zwei Schichten, β in beiden, veränderliche Auflast 8 kN/m² (× 1.5)
+      const two = make({ beta: 9, q: 8, layers: [{ h: 1.3, gamma: 18.5, phi: 28 }, { h: 10, gamma: 21.5, phi: 34 }], wall: geo });
+      const dh2 = 1.6 * Math.tan(9 * RAD);
+      const h1 = 1.3 + dh2;
+      const h2 = D - 1.3;
+      const K1 = r3(kah(28, 9, 2 / 3));
+      const K2 = r3(kah(34, 9, 2 / 3));
+      const s1 = 18.5 * h1;
+      const top2 = D - 1.3; // Hebel der Schichtgrenze über der Sohle
+      const parts = [
+        { F: K1 * 8 * h1, lever: top2 + h1 / 2, q: true }, { F: 0.5 * K1 * s1 * h1, lever: top2 + h1 / 3 },
+        { F: K2 * 8 * h2, lever: h2 / 2, q: true }, { F: K2 * s1 * h2, lever: h2 / 2 }, { F: 0.5 * K2 * 21.5 * h2 * h2, lever: h2 / 3 },
+      ];
+      const Mq = parts.filter((p) => p.q).reduce((s, p) => s + p.F * p.lever, 0);
+      const Me = parts.filter((p) => !p.q).reduce((s, p) => s + p.F * p.lever, 0);
+      const Eq = parts.filter((p) => p.q).reduce((s, p) => s + p.F, 0);
+      const Ee = parts.filter((p) => !p.q).reduce((s, p) => s + p.F, 0);
+      checks.push(check(two.r.ok && near(two.r.tipping.surchargeRaw, Mq, 1e-6) && near(two.r.tipping.earthRaw, Me, 1e-6) && near(two.r.sliding.ESurcharge, Eq, 1e-6) && near(two.r.sliding.EAct, Eq + Ee, 1e-6),
+        'zwei Schichten auf der Ebene: Schicht 1 um Δh dicker, Auflast-Anteile K·q·h getrennt'));
+      checks.push(check(near(two.r.tipping.MdriveDesign, 1.35 * Me + 1.5 * Mq, 1e-6) && near(two.r.sliding.denominator, 1.35 * Ee + 1.5 * Eq, 1e-6),
+        'Nachweis: Boden × 1.35, Auflast × 1.5'));
+      // Ohne Ferse bleibt der Wandrücken die Ebene (mit α), ohne Geländeanstieg
+      const noHeel = make({ beta: 12, q: 0, layers: [{ h: 10, gamma: 19.5, phi: 31 }], wall: { ...geo, bR: 0, bL: 230 } });
+      checks.push(check(noHeel.r.ok && !noHeel.r.pressurePlane.heel && noHeel.r.pressurePlane.raise === 0 && noHeel.e.activeTop === 0, 'ohne Ferse (b_R = 0): Erddruck am Wandrücken'));
+      // Fallendes Gelände: Ebene niedriger, Erde über der Ferse nur bis zum Gelände
+      const down = make({ beta: -8, q: 0, layers: [{ h: 10, gamma: 19.5, phi: 31 }], wall: geo });
+      const dd = 1.6 * Math.tan(-8 * RAD);
+      checks.push(check(down.r.ok && near(down.r.pressurePlane.raise, dd, 1e-6) && near(down.e.active.parts[0].top, -dd, 1e-6)
+        && near(down.r.earthLoads.active.G, (1.6 * 3.1 + 0.5 * 1.6 * dd) * 19.5, 1e-6),
+      'fallendes Gelände (β < 0): Ebene um 1.6·tan 8° niedriger, Erde über der Ferse ohne den fehlenden Keil'));
+
+      // Wahl „Wandrücken“ (wall.pressureOn = 'back'): Erddruck am Wandrücken bis D, Erde über der Ferse ohne Keil
+      const back = make({ beta: 12, q: 0, layers: [{ h: 10, gamma: 19.5, phi: 31 }], wall: { ...geo, pressureOn: 'back' } });
+      const Eb = 0.5 * K * 19.5 * D * D;
+      const Mb = (Eb * D) / 3;
+      const wb = weights.slice(0, 3);
+      const Nb = wb.reduce((s, w) => s + w[0], 0);
+      const Mstb = wb.reduce((s, w) => s + w[0] * w[1], 0);
+      const pb = back.r.pressurePlane;
+      checks.push(check(back.r.ok && pb.route === 'back' && !pb.heel && pb.heelPossible && pb.raise === 0 && pb.alpha === 0 && back.e.activeTop === 0
+        && back.r.pressurePlane.matches && !hasCode(back.r.warnings, 'wallPlaneMismatch'),
+      'Wandrücken: Ebene = Wandrücken, oberste Schicht ab z = 0, Erddruck passt zur Wahl'));
+      checks.push(check(near(back.r.sliding.EAct, Eb, 1e-6) && near(back.r.tipping.driveRaw, Mb, 1e-6),
+        `Wandrücken: E = ½·K·γ·D² = ${Eb.toFixed(3)} kN/m mit D = ${D} m, Hebel D/3`));
+      checks.push(check(!back.r.earthLoads.terrainWedge && back.r.earthLoads.betaActive === 0 && near(back.r.sliding.N, Nb, 1e-6) && near(back.r.tipping.stabRaw, Mstb, 1e-6),
+        'Wandrücken: Gewichte ohne den Erdkeil über OK Gelände an der Wand'));
+      const FKb = (0.9 * Mstb) / (1.35 * Mb);
+      const FGb = (0.8 * Nb * Math.tan(31 * RAD)) / 1.2 / (1.35 * Eb);
+      checks.push(check(near(back.r.tipping.S, FKb, 1e-6) && near(back.r.sliding.F, FGb, 1e-6), `Wandrücken, Handrechnung F_K = ${FKb.toFixed(3)}, F_G = ${FGb.toFixed(3)}`));
+      checks.push(check(back.r.pressures.filter((p) => p.side === 'active' && p.lever >= 0.55 - 1e-9).every((p) => near(p.x, 1.15, 1e-9)),
+        'Wandrücken: Erddruck greift über dem Fundament am Wandrücken an (x = b_L + b_W)'));
+      // Wahl „Wandrücken“ ohne Ferse ist dasselbe wie die Ebene ohne Ferse
+      const noHeelBack = make({ beta: 12, q: 0, layers: [{ h: 10, gamma: 19.5, phi: 31 }], wall: { ...geo, bR: 0, bL: 230, pressureOn: 'back' } });
+      checks.push(check(noHeelBack.r.ok && !noHeelBack.r.pressurePlane.heelPossible && near(noHeelBack.r.tipping.S, noHeel.r.tipping.S, 1e-12) && near(noHeelBack.r.sliding.F, noHeel.r.sliding.F, 1e-12),
+        'ohne Ferse: Wandrücken und Ebene durch das Fersenende rechnen gleich'));
+      // Die übrigen Regeln gelten auch am Wandrücken: Auflast × 1.5, β in beiden Schichten, Kohäsion nur mit Haken
+      const twoBack = make({ beta: 9, q: 8, layers: [{ h: 1.3, gamma: 18.5, phi: 28 }, { h: 10, gamma: 21.5, phi: 34 }], wall: { ...geo, pressureOn: 'back' } });
+      const hb2 = D - 1.3;
+      const sb1 = 18.5 * 1.3;
+      const partsBack = [
+        { F: K1 * 8 * 1.3, lever: hb2 + 1.3 / 2, q: true }, { F: 0.5 * K1 * sb1 * 1.3, lever: hb2 + 1.3 / 3 },
+        { F: K2 * 8 * hb2, lever: hb2 / 2, q: true }, { F: K2 * sb1 * hb2, lever: hb2 / 2 }, { F: 0.5 * K2 * 21.5 * hb2 * hb2, lever: hb2 / 3 },
+      ];
+      const Mqb = partsBack.filter((p) => p.q).reduce((s, p) => s + p.F * p.lever, 0);
+      const Meb = partsBack.filter((p) => !p.q).reduce((s, p) => s + p.F * p.lever, 0);
+      const Eqb = partsBack.filter((p) => p.q).reduce((s, p) => s + p.F, 0);
+      const Eeb = partsBack.filter((p) => !p.q).reduce((s, p) => s + p.F, 0);
+      checks.push(check(twoBack.r.ok && near(twoBack.e.active.parts[1].K, K2, 1e-12) && near(twoBack.r.tipping.MdriveDesign, 1.35 * Meb + 1.5 * Mqb, 1e-6)
+        && near(twoBack.r.sliding.denominator, 1.35 * Eeb + 1.5 * Eqb, 1e-6),
+      'Wandrücken, zwei Schichten: β auch in Schicht 2, Boden × 1.35, Auflast × 1.5'));
+    }
+    groups.push({ title: 'Stützmauer: Erddruck auf der Ebene durch das Fersenende (Handrechnung)', checks });
   }
 
   // ---------- Meldungen ----------

@@ -19,6 +19,22 @@ export function testGroups() {
     checks.push(check(bad.mode === 'earth' && bad.H === 7.5 && bad.delta === '2/3' && bad.view.decimals === 4, 'sanitizeModel: Modus, Komma, δ, Dezimalen'));
     checks.push(check(bad.layers.length === 2 && bad.layers[0].id !== bad.layers[1].id && bad.layers[0].gamma === null, 'sanitizeModel: doppelte IDs getrennt, ungültige Zahl → null'));
     checks.push(check(sanitizeModel(null).layers.length === 0 && sanitizeModel('x').mode === 'earth', 'sanitizeModel: Unsinn → leeres Modell'));
+    // neue Felder: fehlen sie (ältere Datei, älterer Link), gilt der Standard
+    const old = JSON.parse(JSON.stringify(m));
+    delete old.betaAllLayers;
+    delete old.wall.slidingCohesion;
+    delete old.wall.pressureOn;
+    const oldClean = sanitizeModel(old);
+    checks.push(check(m.betaAllLayers === true && m.wall.slidingCohesion === false && oldClean.betaAllLayers === true && oldClean.wall.slidingCohesion === false
+      && m.wall.pressureOn === 'heel' && oldClean.wall.pressureOn === 'heel',
+    'Neue Felder: β in allen Schichten an, Kohäsion beim Gleiten aus, Erddruck auf die Ebene durch das Fersenende – auch für ältere Stände ohne die Felder'));
+    const report = [];
+    const odd = sanitizeModel({ ...old, betaAllLayers: 'ja', wall: { ...old.wall, slidingCohesion: 1, pressureOn: 'mitte' } }, report);
+    const kept = sanitizeModel({ ...old, betaAllLayers: false, wall: { ...old.wall, slidingCohesion: true, pressureOn: 'back' } });
+    checks.push(check(odd.betaAllLayers === true && odd.wall.slidingCohesion === false && odd.wall.pressureOn === 'heel'
+      && kept.betaAllLayers === false && kept.wall.slidingCohesion === true && kept.wall.pressureOn === 'back'
+      && report.includes('betaAllLayers') && report.includes('wall.slidingCohesion') && report.includes('wall.pressureOn'),
+    'sanitizeModel: ungültige Haken und Wahl → Standard (gemeldet), gültige bleiben'));
     const issues = inputIssues(bad);
     checks.push(check(issues.some((i) => i.code === 'valueNotNumber' && i.field === 'layer.gamma'), 'inputIssues meldet fehlendes γ als „keine Zahl“'));
     checks.push(check(inputIssues(emptyModel()).some((i) => i.code === 'noActiveLayer'), 'inputIssues meldet fehlende aktive Schicht'));

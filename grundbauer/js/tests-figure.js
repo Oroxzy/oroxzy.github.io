@@ -5,8 +5,8 @@ import { drawFigure, netSegments, levelText, COLORS, FIGURE_STYLES, soilKind } f
 import { EXAMPLES } from './examples.js';
 import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
-import { computeWall, wallEmbedment } from './retaining-wall.js';
-import { sanitizeModel, emptyModel, clone, activeLayers, passiveLayers } from './model.js';
+import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
+import { sanitizeModel, emptyModel, clone, activeLayers, passiveLayers, SKETCH_STYLES } from './model.js';
 import { setLanguage, lang } from './i18n.js';
 import { fixed } from '../shared/format.js';
 
@@ -27,7 +27,7 @@ const colorOfFor = (model) => (id) => {
 // Rechnet ein Modell wie die Oberfläche: Erddruck (Stützmauer mit abgeleiteter Einbindetiefe), Spundwand, Stützmauer
 function solve(raw) {
   const model = sanitizeModel(clone(raw));
-  const ep = model.mode === 'wall' ? computeEarthPressure(model, { T: wallEmbedment(model) }) : computeEarthPressure(model);
+  const ep = model.mode === 'wall' ? computeEarthPressure(model, wallEarthPressureOptions(model)) : computeEarthPressure(model);
   const extra = {
     sheetPile: model.mode === 'sheetPile' ? computeSheetPile(model, ep) : undefined,
     wall: model.mode === 'wall' ? computeWall(model, ep) : undefined,
@@ -141,6 +141,27 @@ export function testGroups() {
       checks.push(check(count(wall.svg, 'class="gb-earth-load"') === 2 && wt.includes('0.40') && wt.includes('0.80') && wt.includes('3.20') && wt.includes('4.40'), 'Stützmauer: Erdlasten über Ferse und Sporn, Masskette b_L, b_W, b_R und b'));
       const spr = wallSolved.extra.wall.soilPressure;
       checks.push(check(wall.svg.includes('gb-base-pressure') && wt.includes(`σ = ${fixed(spr.sigmaMax, 2)}`) && wt.includes(`= ${fixed(wallSolved.extra.wall.bodies.total.G, 2)}`), 'Stützmauer: Sohldruck und Gewichte als Ergebnis'));
+      // Ebene des Erddrucks: lotrecht bei x = Fersenende, von der Sohle bis zum Gelände (mit β über OK Gelände an der Wand)
+      {
+        const sloped = solve({ ...byId('stuetzmauer').model, beta: 12 });
+        const out = draw(sloped, { width: 1000 });
+        const pl = sloped.extra.wall.pressurePlane;
+        const m = out.svg.match(/<line class="gb-pressure-plane" x1="([-\d.]+)" y1="([-\d.]+)" x2="([-\d.]+)" y2="([-\d.]+)"/);
+        const ok = m && pl && pl.heel && Number(m[1]) === Number(m[3]) && Math.abs(Number(m[2]) - out.frame.toY(sloped.extra.wall.geometry.D)) < 0.6
+          && Math.abs(Number(m[4]) - out.frame.toY(sloped.extra.wall.geometry.D - pl.topY)) < 0.6 && textOf(out.svg).includes('Ebene');
+        checks.push(check(ok, 'Stützmauer: Ebene durch das Fersenende von der Sohle bis zum Gelände'));
+        const noHeel = byId('stuetzmauer').model;
+        const nh = draw(solve({ ...noHeel, wall: { ...noHeel.wall, bR: 0, hFR: noHeel.wall.hFM } }), { width: 1000 });
+        checks.push(check(!nh.svg.includes('gb-pressure-plane'), 'Stützmauer ohne Ferse: keine Ebene'));
+        // Wahl „Wandrücken“: keine Ebene; die Erdlast über der Ferse endet waagrecht auf OK Gelände an der Wand
+        const backSolved = solve({ ...byId('stuetzmauer').model, beta: 12, wall: { ...byId('stuetzmauer').model.wall, pressureOn: 'back' } });
+        const bk = draw(backSolved, { width: 1000 });
+        const region = backSolved.extra.wall.earthLoads.regions.active;
+        const topY = Math.max(...region.map((p) => p.y));
+        checks.push(check(!bk.svg.includes('gb-pressure-plane') && backSolved.extra.wall.pressurePlane.route === 'back'
+          && Math.abs(topY - backSolved.extra.wall.geometry.D) < 1e-9 && region.filter((p) => Math.abs(p.y - topY) < 1e-9).length >= 2,
+        'Stützmauer, Wahl „Wandrücken“: keine Ebene, Erdlast über der Ferse nur bis OK Gelände an der Wand'));
+      }
     }
     groups.push({ title: 'Skizze: Inhalt (Schichten, Koten, Lasten, Flächen, Bauteile)', checks });
   }
@@ -198,8 +219,10 @@ export function testGroups() {
     const lastA = koh.ep.active.parts[koh.ep.active.parts.length - 1];
     const lastW = koh.ep.water.parts[koh.ep.water.parts.length - 1];
     checks.push(check(textOf(overlay).includes(fixed(lastA.pBottom + lastW.eBottom, 2)), `überlagert: unterster Randwert = Erddruck + Wasser = ${fixed(lastA.pBottom + lastW.eBottom, 2)}`));
-    const start = draw(solve(byId('start').model), { pressure: 'normal' }).svg;
-    checks.push(check(start.includes('gb-min-line') && textOf(draw(solve(byId('start').model), { pressure: 'cohesion', width: 1200 }).svg).includes('Mindesterddruck'),
+    // Startbeispiel mit β nur in der obersten Schicht: dort ist in Schicht 2 der Mindesterddruck massgebend
+    const startTop = { ...byId('start').model, betaAllLayers: false };
+    const start = draw(solve(startTop), { pressure: 'normal' }).svg;
+    checks.push(check(start.includes('gb-min-line') && textOf(draw(solve(startTop), { pressure: 'cohesion', width: 1200 }).svg).includes('Mindesterddruck'),
       'Mindesterddruck: normal als gestrichelte Linie, integriert als Fläche mit Namen'));
 
     // Netto-Verlauf rechnerisch
@@ -414,7 +437,7 @@ export function testGroups() {
     checks.push(check(bad.length === 0, `Schraffur: ${drawn} Bilder gültig, Muster eindeutig und aufgelöst, Texte und Rahmen wie einfach${bad.length ? ` – ${bad.slice(0, 4).join(', ')}` : ''}`));
     const koh = solve(byId('kohaesion-gws').model);
     const simple = draw(koh);
-    checks.push(check(FIGURE_STYLES.join() === 'simple,hatch' && simple.svg === draw(koh, { style: 'simple' }).svg && simple.svg === draw(koh, { style: 'gibtsnicht' }).svg
+    checks.push(check(FIGURE_STYLES.join() === 'simple,hatch,accent' && FIGURE_STYLES.join() === SKETCH_STYLES.join() && simple.svg === draw(koh, { style: 'simple' }).svg && simple.svg === draw(koh, { style: 'gibtsnicht' }).svg
       && !simple.svg.includes('gbp-') && !simple.svg.includes('gb-textbook') && simple.svg.includes('id="gbHatch"'), 'Ohne Stil, mit „simple“ und mit unbekanntem Stil: die einfache Skizze'));
     const hatch = draw(koh, { style: 'hatch', width: 900 }).svg;
     checks.push(check(hatch.includes('gbp-a-sand0') && hatch.includes('gbp-a-silt0') && hatch.includes('gbp-a-wasser') && hatch.includes('gbp-a-beton') && hatch.includes('gbp-a-h0-active') && hatch.includes('gbp-a-h0-water') && hatch.includes('gbp-a-coh')
@@ -439,11 +462,85 @@ export function testGroups() {
     groups.push({ title: 'Skizze: Stil „Schraffur“', checks });
   }
 
+  // ---------------------------------------------------------------- Stil „Tusche“ (view.style = 'accent')
+  {
+    const checks = [];
+    const patternIds = (svg) => [...svg.matchAll(/<pattern id="([^"]+)"/g)].map((m) => m[1]);
+    const patternRefs = (svg) => [...svg.matchAll(/url\(#([^)]+)\)/g)].map((m) => m[1]);
+    let drawn = 0;
+    const bad = [];
+    for (const { ex, solved } of solvedAll) {
+      for (const width of WIDTHS) {
+        for (const pressure of VIEWS) {
+          for (const print of [false, true]) {
+            const plain = draw(solved, { width, pressure, print });
+            const out = draw(solved, { width, pressure, print, style: 'accent' });
+            const ids = patternIds(out.svg);
+            drawn++;
+            const ok = !out.frame.failed && !BAD.test(out.svg) && out.svg.includes('gb-textbook gb-style-accent') && ids.length > 0 && new Set(ids).size === ids.length
+              && patternRefs(out.svg).every((ref) => ids.includes(ref)) && ids.every((id) => id.startsWith(print ? 'gbp-dp-' : 'gbp-d-'))
+              // gleiche Rechnung, gleiche Lage: Texte und Rahmen wie in der einfachen Skizze
+              && textOf(out.svg) === textOf(plain.svg) && out.frame.height === plain.frame.height && out.frame.scale === plain.frame.scale && out.frame.axisX === plain.frame.axisX && out.frame.stacked === plain.frame.stacked
+              // Schnitt ohne Schichtfarben
+              && !out.svg.includes('--gb-layer-') && !out.svg.includes('gb-soil-tint');
+            if (!ok) bad.push(`${ex.id}/${width}/${pressure}${print ? '/Druck' : ''}`);
+          }
+        }
+      }
+    }
+    checks.push(check(bad.length === 0, `Tusche: ${drawn} Bilder gültig, Muster eindeutig und aufgelöst, Texte und Rahmen wie einfach, keine Schichtfarben${bad.length ? ` – ${bad.slice(0, 4).join(', ')}` : ''}`));
+    const koh = solve(byId('kohaesion-gws').model);
+    const ink = draw(koh, { style: 'accent', width: 900 }).svg;
+    checks.push(check(ink.includes('gbp-d-sand0') && ink.includes('gbp-d-silt0') && ink.includes('gbp-d-wasser') && ink.includes('gbp-d-beton') && ink.includes('gbp-d-h0-active') && ink.includes('gbp-d-h0-water') && ink.includes('gbp-d-coh')
+      && ink.includes('gb-comb') && count(ink, 'gb-soil-edge') >= 1 && count(ink, 'gb-soil-paper') >= 2 && ink.includes('font-style="italic"'),
+    'Tusche: Boden auf Papier mit Signaturen Sand und Silt, Wasserbereich, Beton, Druckflächen, Kohäsion, Erdkamm, kursive Formelzeichen'));
+    // Schnitt in Tinte, Druckfiguren in den vollen Farben der einfachen Skizze; Farben als Attribut (Bild ohne CSS)
+    checks.push(check(/<pattern id="gbp-d-sand0"[^>]*><circle[^>]* fill="#1f2933"/.test(ink) && /class="gb-terrain" [^>]*stroke="#1f2933"/.test(ink) && /<g class="gb-load"><g class="gb-load-arrow"><line[^>]* stroke="#1f2933"/.test(ink)
+      && !ink.includes(COLORS.layerLine) && !ink.includes(COLORS.load) && /class="gb-soil-paper" points="[^"]+" fill="#ffffff"/.test(ink),
+    'Tusche: Signaturen, Gelände, Schichtgrenzen und Auflast in Tinte, Boden ohne Farbe'));
+    checks.push(check(new RegExp(`<pattern id="gbp-d-h0-active"[^>]*><line[^>]* stroke="${COLORS.active}"`).test(ink) && new RegExp(`<pattern id="gbp-d-h0-water"[^>]*><line[^>]* stroke="${COLORS.water}"`).test(ink)
+      && new RegExp(`<pattern id="gbp-d-coh"[^>]*><line[^>]* stroke="${COLORS.cohesion}"`).test(ink) && /class="gb-res gb-area gb-tint gb-area-active" points="[^"]+" fill="#d0312d" fill-opacity="0.13"/.test(ink)
+      && !/<pattern[^>]*>(?:(?!<\/pattern>).)*(?:var\(|currentColor)/.test(ink),
+    'Tusche: Druckflächen getönt und schraffiert in den vollen Farben (Erddruck, Wasser, Kohäsion), Muster mit Farben als Attribut'));
+    const wall = draw(solve(byId('stuetzmauer').model), { style: 'accent', width: 1000 }).svg;
+    const pile = draw(solve(byId('spundwand-anker').model), { style: 'accent', width: 1000 }).svg;
+    checks.push(check(count(wall, 'gb-concrete-hatch') === 2 && /class="gb-concrete" points="[^"]+" fill="#e2e5ea" stroke="#1f2933"/.test(wall) && wall.includes('gbp-d-h90-result')
+      && /class="gb-pile" points="[^"]+" fill="#1f2933"/.test(pile) && !pile.includes('gb-concrete-hatch') && pile.includes('gbp-d-gsand0') && pile.includes('gb-anchor'),
+    'Tusche: Mauer und Fundament hellgrau schraffiert, Sohldruck senkrecht schraffiert, Spundwand als Linie mit Anker'));
+    const cover = draw(koh, { style: 'accent', cover: true }).svg;
+    checks.push(check(!cover.includes('gb-res') && cover.includes('gbp-d-sand0') && !cover.includes('gbp-d-h0-active'), 'Tusche verdeckt: Signaturen ja, Druckflächen nein'));
+    // Schraffur und Tusche auf derselben Seite: verschiedene Muster-IDs
+    const hatchIds = patternIds(draw(koh, { style: 'hatch' }).svg);
+    checks.push(check(patternIds(ink).every((id) => !hatchIds.includes(id)), 'Schraffur und Tusche teilen keine Muster-ID'));
+    // geneigtes Gelände und Wand, Kohäsion, Grundwasser, schmal und gestapelt
+    const lean = clone(byId('kohaesion-gws').model);
+    Object.assign(lean, { alpha: -10, beta: 20 });
+    const leanOut = draw(solve(lean), { style: 'accent', width: 844 });
+    const narrow = draw(solve(byId('spundwand-anker').model), { style: 'accent', width: 322 });
+    checks.push(check(!leanOut.frame.failed && /β = 20°/.test(textOf(leanOut.svg)) && leanOut.svg.includes('gb-comb') && leanOut.svg.includes('gbp-d-wasser')
+      && narrow.frame.stacked && narrow.svg.includes('gb-stacked') && narrow.svg.includes('gbp-d-gsand0'),
+    'Tusche: geneigtes Gelände mit Erdkamm, Grundwasser, schmal (322 px) mit Druckflächen unter dem Schnitt'));
+    // Beschriftungen im Boden (Gewichte, Kippachse, Schichten, GWS): Schild in Papierfarbe, voll deckend, auch am
+    // Bildschirm – die dunklen Signaturen laufen nicht durch die Schrift. Schraffur behält Saum und Schild 0.86.
+    const halos = (svg) => count(svg, ' gb-halo"');
+    const plated = (svg) => (svg.match(/class="gb-plate"[^>]*fill-opacity="1"\/><text class="gb-t[^"]* gb-halo"/g) || []).length;
+    const opacities = (svg) => [...svg.matchAll(/class="gb-plate"[^>]*fill-opacity="([^"]+)"/g)].map((m) => m[1]);
+    const layerPlates = (svg) => (svg.match(/class="gb-plate"[^>]*fill-opacity="1"\/><text class="gb-t gb-in"/g) || []).length;
+    const wallPrint = draw(solve(byId('stuetzmauer').model), { style: 'accent', width: 1000, print: true }).svg;
+    const inked = [wall, pile, ink, wallPrint, leanOut.svg, narrow.svg];
+    const hatchWall = draw(solve(byId('stuetzmauer').model), { style: 'hatch', width: 1000 }).svg;
+    checks.push(check(inked.every((svg) => halos(svg) > 2 && plated(svg) === halos(svg) && !svg.includes('paint-order') && opacities(svg).every((o) => o === '1') && layerPlates(svg) >= 1)
+      && /class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(wall) && /class="gb-plate"[^>]*\/><text class="gb-t gb-res-text[^"]*"[^>]*><tspan font-style="italic">G</.test(wall)
+      && hatchWall.includes('paint-order') && hatchWall.includes('fill-opacity="0.86"/><text class="gb-t gb-in"') && !/class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(hatchWall),
+    'Tusche: Beschriftungen im Boden auf einem deckenden Schild in Papierfarbe (Bildschirm und Druck); Schraffur unverändert mit Saum'));
+    groups.push({ title: 'Skizze: Stil „Tusche“', checks });
+  }
+
   // ---------------------------------------------------------------- Prüfrunde 3: Darstellungsfehler
   {
     const checks = [];
-    for (const style of ['simple', 'hatch']) {
-      const name = style === 'hatch' ? 'Schraffur' : 'einfach';
+    for (const style of ['simple', 'hatch', 'accent']) {
+      const name = style === 'hatch' ? 'Schraffur' : style === 'accent' ? 'Tusche' : 'einfach';
       // schmal: Druckflächen unter dem Schnitt, nichts ragt hinaus
       const anchorNarrow = draw(solve(byId('spundwand-anker').model), { width: 322, style });
       const passiveNarrow = draw(solve(byId('passiv').model), { width: 322, style });
@@ -478,7 +575,9 @@ export function testGroups() {
       // Druck: Schild statt Saum
       const printed = draw(solve(byId('stuetzmauer').model), { width: 700, style, print: true }).svg;
       const screen = draw(solve(byId('stuetzmauer').model), { width: 700, style }).svg;
-      checks.push(check(!printed.includes('paint-order') && count(printed, 'gb-plate') > 4 && screen.includes('paint-order') && /class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(printed), `${name}, Druck: Beschriftungen auf einem Schild in Papierfarbe statt mit Saum`));
+      // (Tusche: Schild auch am Bildschirm, STYLES.accent.plate; sonst am Bildschirm Saum)
+      const screenOk = style === 'accent' ? !screen.includes('paint-order') && /class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(screen) : screen.includes('paint-order');
+      checks.push(check(!printed.includes('paint-order') && count(printed, 'gb-plate') > 4 && screenOk && /class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(printed), `${name}, Druck: Beschriftungen auf einem Schild in Papierfarbe statt mit Saum`));
       // Schichtbeschriftung auch bei geneigter Wand und geneigtem Gelände; auf einem Schild
       const lean = clone(byId('kohaesion-gws').model);
       Object.assign(lean, { alpha: -20, beta: -25, gws: null });

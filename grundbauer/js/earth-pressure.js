@@ -331,6 +331,10 @@ const fieldBlocks = (issue, model, ctx) => {
 };
 
 // options.T überschreibt model.T (die Stützmauer setzt T aus ihrer Geometrie).
+// options.plane (nur Stützmauer, retaining-wall.js wallEarthPressureOptions): Erddruck auf der lotrechten Ebene durch das
+// Fersenende. { top, alpha, ... }: top = Tiefe der Oberkante der Ebene unter OK Gelände an der Wand (negativ, wenn das
+// Gelände ansteigt), alpha = Neigung der Ebene (0). Die Tiefen bleiben auf OK Gelände an der Wand bezogen: Die oberste
+// Schicht beginnt bei z = top (bzw. wird oben gekürzt), GWS, H und T bleiben, wie sie sind. ep.plane gibt das Objekt zurück.
 export function computeEarthPressure(model, options = {}) {
   const errors = [];
   const warnings = [];
@@ -348,11 +352,13 @@ export function computeEarthPressure(model, options = {}) {
   const bottomActive = atRest ? H : H + T;
   const bottomPassive = H + T;
   const passiveUsed = !atRest && T > EPS;
+  const planeIn = !atRest && options.plane && typeof options.plane === 'object' && Number.isFinite(options.plane.top) ? options.plane : null;
+  const activeTop = planeIn ? Math.min(planeIn.top, bottomActive) : 0;
 
   const ep = {
     ok: false, errors, warnings, issues,
     mode, H, T, gws, q, pSole, deltaRatio,
-    bottomActive, bottomPassive,
+    bottomActive, bottomPassive, activeTop, alpha: null, plane: planeIn ? { ...planeIn } : null,
     active: null, passive: null, atRest: null,
     water: null,
     polygon: { active: null, passive: null, atRest: null },
@@ -368,6 +374,11 @@ export function computeEarthPressure(model, options = {}) {
 
   // Aktives Profil (Fortsetzung, GWS-Teilung)
   const act = stackProfile(activeLayers(model), 0, bottomActive, model.continueLast !== false);
+  // Ebene durch das Fersenende: Bei ansteigendem Gelände reicht die oberste Schicht bis zur Oberkante der Ebene hinauf
+  if (activeTop < 0 && act.items.length) {
+    act.items[0].top = activeTop;
+    act.items[0].h -= activeTop;
+  }
   if (model.continueLast === false && act.covered < bottomActive - EPS) {
     errors.push({ code: 'epActiveProfileShort', params: { depth: bottomActive, value: act.covered } });
     return ep;
@@ -404,8 +415,12 @@ export function computeEarthPressure(model, options = {}) {
   }
 
   // Beiwerte je Bodenschicht (einmal je Schicht, Fehler einmal je Schicht)
-  const alpha = Number(model.alpha) || 0;
+  const alpha = planeIn && Number.isFinite(planeIn.alpha) ? planeIn.alpha : Number(model.alpha) || 0;
+  ep.alpha = alpha;
   const beta = Number(model.beta) || 0;
+  // β in allen aktiven Schichten (Standard, wie das Skript Kap. 10) oder nur in der obersten (model.betaAllLayers aus)
+  const betaAll = model.betaAllLayers !== false;
+  const betaOf = (piece) => (betaAll || piece.nr === 1 ? beta : 0);
   const alphaP = Number(model.alphaP) || 0;
   const betaP = Number(model.betaP) || 0;
   const coefCache = new Map();
@@ -417,7 +432,7 @@ export function computeEarthPressure(model, options = {}) {
     if (kind === 'atRest') {
       coef = { K: jakyK0(phi), Kexact: 1 - Math.sin(rad(phi)), alpha: null, beta: null, deltaRatio: null, delta: null, Kmin: null };
     } else if (kind === 'active') {
-      const b = piece.nr === 1 ? beta : 0; // β für die ganze oberste aktive Bodenschicht
+      const b = betaOf(piece); // β für alle bzw. nur die ganze oberste aktive Bodenschicht
       const Kexact = coulombKah({ alpha, beta: b, phi, deltaRatio });
       coef = { K: roundK(Kexact), Kexact, alpha, beta: b, deltaRatio, delta: deltaRatio * phi, Kmin: null };
       if ((Number(piece.layer.c) || 0) > 0 && model.minPressure) {
@@ -438,7 +453,7 @@ export function computeEarthPressure(model, options = {}) {
       coef = null;
       const params = kind === 'passive'
         ? { side: 'passive', layer: piece.nr, phi, alpha: alphaP, beta: betaP }
-        : { side: 'active', layer: piece.nr, phi, alpha, beta: piece.nr === 1 ? beta : 0 };
+        : { side: 'active', layer: piece.nr, phi, alpha, beta: betaOf(piece) };
       errors.push({ code: 'epKUndefined', params });
     }
     coefCache.set(key, coef);
@@ -451,14 +466,15 @@ export function computeEarthPressure(model, options = {}) {
     const parts = [];
     let sv = q;
     for (const piece of activePieces) {
-      const h = overlap(piece.top, piece.bottom, 0, bottomActive);
+      // Fenster ab der Oberkante (0, mit der Ebene durch das Fersenende activeTop); Boden über der Ebene belastet sie nicht
+      const h = overlap(piece.top, piece.bottom, activeTop, bottomActive);
       if (h > EPS) {
         const coef = coefFor(kind, piece);
-        if (coef) parts.push(makePart(kind, piece, 0, bottomActive, sv, coef, model));
+        if (coef) parts.push(makePart(kind, piece, activeTop, bottomActive, sv, coef, model));
+        sv += piece.gammaEff * h;
       }
-      sv += piece.gammaEff * (piece.bottom - piece.top);
     }
-    const side = finishSide(kind, parts, 0, bottomActive);
+    const side = finishSide(kind, parts, activeTop, bottomActive);
     if (atRest) ep.atRest = side;
     else ep.active = side;
   }
@@ -493,37 +509,47 @@ export function computeEarthPressure(model, options = {}) {
     ep.water = { gws, hw, gammaW: GAMMA_W, parts, E, z: E > 1e-12 ? moment / E : null };
   }
 
-  // Kräfteparallelogramme
+  // Kräfteparallelogramme: Zerlegung je Teilschicht, E_v = Σ E_h,i · tan(δ_i − α) mit δ_i = δ/φ · φ_i der Schicht
+  // (Web; die Desktop-App zerlegt Σ E_h mit einem höhengewichteten φ_m). Wasser wirkt waagrecht und wird nicht zerlegt.
   const waterE = ep.water ? ep.water.E : 0;
-  const polygon = (sideName, side, ratio, deltaDeg, alphaDeg, withWaterE) => {
+  const polygon = (sideName, side, ratio, alphaDeg, withWaterE) => {
     if (!side || !(side.Egross > 0 || side.E > 0 || withWaterE > 0)) return null;
-    const theta = deltaDeg - alphaDeg;
     const Eh = side.E + withWaterE;
     const withWater = Math.abs(withWaterE) > 1e-9;
-    const Ehw = Eh - withWaterE;
-    const split = decompose(withWater ? Ehw : Eh, theta);
-    if (!split.ok) {
+    const Ehw = side.E;
+    const items = [];
+    let Ev = 0;
+    for (const part of side.parts) {
+      if (!(part.E > EPS)) continue;
+      const delta = ratio * part.phi;
+      const theta = delta - alphaDeg;
+      const split = decompose(part.E, theta);
+      if (!split.ok) {
+        errors.push({ code: 'epPolygonSingular', params: { side: sideName, value: theta } });
+        return null;
+      }
+      items.push({ nr: part.nr, piece: part.piece, layerId: part.layerId, Eh: part.E, phi: part.phi, delta, theta, Ev: split.Ev });
+      Ev += split.Ev;
+    }
+    const uniform = items.every((item) => Math.abs(item.theta - (items[0] ? items[0].theta : 0)) <= 1e-9);
+    let theta = ratio * side.phiMean - alphaDeg; // ohne Bodenkraft (nur Wasser): Richtung aus φ_m
+    if (items.length && uniform) theta = items[0].theta;
+    else if (items.length) theta = (Math.atan2(Ev, Ehw) * 180) / Math.PI; // wirksame Neigung des Bodenanteils
+    if (!items.length && !decompose(1, theta).ok) {
       errors.push({ code: 'epPolygonSingular', params: { side: sideName, value: theta } });
       return null;
     }
-    const Ev = split.Ev;
-    const E = withWater ? Math.sqrt(Eh * Eh + Ev * Ev) : split.E;
+    const delta = theta + alphaDeg;
+    const Ereib = Math.sqrt(Ehw * Ehw + Ev * Ev);
+    const E = Math.sqrt(Eh * Eh + Ev * Ev);
     return {
-      Eh, phiMean: side.phiMean, deltaRatio: ratio, delta: deltaDeg, alpha: alphaDeg, theta,
-      Ev, E, withWater, Ehw, Ewater: withWaterE, Ereib: split.E,
+      Eh, phiMean: side.phiMean, deltaRatio: ratio, delta, alpha: alphaDeg, theta,
+      Ev, E, withWater, Ehw, Ewater: withWaterE, Ereib, items, layered: !uniform,
     };
   };
-  if (ep.active) {
-    const phiM = ep.active.phiMean;
-    ep.polygon.active = polygon('active', ep.active, deltaRatio, deltaRatio * phiM, alpha, waterE);
-  }
-  if (ep.passive) {
-    const phiM = ep.passive.phiMean;
-    ep.polygon.passive = polygon('passive', ep.passive, -PASSIVE_RATIO, -PASSIVE_RATIO * phiM, alphaP, 0);
-  }
-  if (ep.atRest) {
-    ep.polygon.atRest = polygon('atRest', ep.atRest, 0, 0, alpha, waterE);
-  }
+  if (ep.active) ep.polygon.active = polygon('active', ep.active, deltaRatio, alpha, waterE);
+  if (ep.passive) ep.polygon.passive = polygon('passive', ep.passive, -PASSIVE_RATIO, alphaP, 0);
+  if (ep.atRest) ep.polygon.atRest = polygon('atRest', ep.atRest, 0, alpha, waterE);
 
   // E_ph / E_ah (aktiv inklusive Netto-Wasser wie Desktop)
   const pa = ep.polygon.active;

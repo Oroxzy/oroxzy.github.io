@@ -81,6 +81,9 @@ export const MESSAGES = {
   wallEmbedmentMismatch: (p) => L(
     `Der Erddruck wurde mit T = ${fmt(p.value)} m gerechnet, die Stützmauer verlangt T = ${fmt(p.expected)} m (UK Fundament − H).`,
     `The earth pressure was calculated with T = ${fmt(p.value)} m, the retaining wall needs T = ${fmt(p.expected)} m (footing underside − H).`),
+  wallPlaneMismatch: (p) => L(
+    `Der Erddruck wurde nicht auf der Ebene durch das Fersenende gerechnet (Oberkante ${fmt(p.value)} m statt ${fmt(p.expected)} m über OK Gelände an der Wand).`,
+    `The earth pressure was not calculated on the plane through the heel end (top ${fmt(p.value)} m instead of ${fmt(p.expected)} m above ground level at the wall).`),
   wallBaseAboveSole: (p) => L(
     `Die Fundamentunterkante (${fmt(p.depth)} m) liegt höher als die Sohle H = ${fmt(p.H)} m. Erddruck unter der Fundamentunterkante wirkt mit umgekehrtem Hebel.`,
     `The footing underside (${fmt(p.depth)} m) is higher than the base level H = ${fmt(p.H)} m. Earth pressure below the footing underside acts with a reversed lever arm.`),
@@ -91,6 +94,9 @@ export const MESSAGES = {
     'Für die Setzung braucht es Einflusstiefe und Setzungsbeiwert J_s.',
     'The settlement needs both the influence depth and the settlement coefficient J_s.'),
   wallSettlementValueInvalid: (p) => L(`${field(p.field)} muss grösser als 0 sein; die Setzung wird nicht gerechnet.`, `${field(p.field)} must be greater than 0; the settlement is not calculated.`),
+  wallJsPermille: (p) => L(
+    `J_s ist dimensionslos – meintest du ${fmt(p.suggestion)}? Werte aus einer Tabelle in ‰ durch 1000 teilen (${fmt(p.value)} ‰ = ${fmt(p.suggestion)}). Die Setzung wird erst mit dem dimensionslosen Wert gerechnet.`,
+    `J_s is dimensionless – did you mean ${fmt(p.suggestion)}? Divide table values given in ‰ by 1000 (${fmt(p.value)} ‰ = ${fmt(p.suggestion)}). The settlement is only calculated with the dimensionless value.`),
   wallSettlementNoME: (p) => L(
     `Für die Setzung fehlt M_E in Schicht${layer(p)}.`,
     `M_E is missing in layer${layer(p)} for the settlement.`),

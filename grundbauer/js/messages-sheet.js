@@ -3,6 +3,7 @@
 // Die Texte vertragen fehlende Parameter (dann „–“), damit nie „undefined“ oder „NaN“ erscheint.
 import { L } from './i18n.js';
 import { fixed } from '../shared/format.js';
+import { verdictDigits } from './verdict.js';
 
 // Zahl für den Text: höchstens d Nachkommastellen, Minus als „−“, ∞ für unendlich, „–“ wenn keine Zahl (Eingaben)
 const n = (value, d = 2) => {
@@ -20,6 +21,9 @@ const r = (value, o = {}) => {
 // Sicherheit wie in der Karte: immer 2 Stellen („1.00“, nicht „1“)
 const f2 = (value) => r(value, { decimals: 2 });
 const s = (value) => (value === null || value === undefined || value === '' ? '–' : String(value));
+// F unter F_min: so viele Stellen, dass die Zahl sichtbar kleiner ist (keine „F = 1.78 < F_min = 1.78“)
+const fBelow = (F, Fmin) => (typeof F === 'number' && Number.isFinite(F) && typeof Fmin === 'number' && Number.isFinite(Fmin)
+  ? fixed(F, verdictDigits(F, Fmin, false, 2, 'ge', 2)).replace('-', '−') : f2(F));
 
 const GREEK = { alpha: 'α', beta: 'β', delta: 'δ' };
 const coefList = (names, fallback = ['alpha', 'beta']) => {
@@ -52,6 +56,14 @@ export function situationText(key) {
   const phi = parts[2].replace(/^phi\s*/, '');
   return `${anchored ? L('einfach verankert', 'single anchored') : L('unverankert', 'cantilever')}, ${L('Fall', 'case')} ${kase}, φ = ${phi === '?' ? '?' : `${phi}°`}`;
 }
+
+// Regel des Grundwasserfalls (sheet-pile.js sheetPileCase)
+const caseRule = (kase) => ({
+  1: () => L('GWS > H + T oder kein GWS', 'GWL > H + T or no GWL'),
+  2: () => L('H ≤ GWS ≤ H + T', 'H ≤ GWL ≤ H + T'),
+  3: () => L('H/2 ≤ GWS < H', 'H/2 ≤ GWL < H'),
+  4: () => L('GWS < H/2', 'GWL < H/2'),
+}[kase] || (() => '–'))();
 
 const anchoredText = (anchored) => (anchored ? L('einfach verankerte', 'single-anchored') : L('unverankerte', 'cantilever'));
 
@@ -138,6 +150,25 @@ export const MESSAGES = {
   spCaseChangesAtTgov: (p, o) => L(
     `Mit der massgebenden Einbindetiefe ${r(p.depth, o)} m gilt Fall ${s(p.caseNew)} statt Fall ${s(p.case)}: Einbindetiefe übernehmen und die Beiwerte für Fall ${s(p.caseNew)} eingeben.`,
     `With the governing embedment depth of ${r(p.depth, o)} m, case ${s(p.caseNew)} applies instead of case ${s(p.case)}: adopt the embedment depth and enter the coefficients for case ${s(p.caseNew)}.`),
+  spCaseNearBoundary: (p) => {
+    const dist = typeof p.gws === 'number' && typeof p.depth === 'number' ? Math.abs(p.gws - p.depth) : NaN;
+    const cm = Number.isFinite(dist) ? Math.round(dist * 100) : NaN;
+    const above = typeof p.gws === 'number' && typeof p.depth === 'number' && p.gws < p.depth;
+    const name = p.boundary === 'H+T' ? 'H + T' : s(p.boundary);
+    let where = L('nahe an', 'close to');
+    if (Number.isFinite(dist) && dist < 1e-9) where = L('genau auf', 'exactly at');
+    else if (Number.isFinite(cm)) where = `${cm < 1 ? L('weniger als 1', 'less than 1') : cm} cm ${above ? L('über', 'above') : L('unter', 'below')}`;
+    return L(
+      `GWS ${n(p.gws, 3)} m liegt ${where} der Fallgrenze ${name} = ${n(p.depth, 3)} m: Die App wählt Fall ${s(p.case)} (${caseRule(p.case)}). Läge der Wasserspiegel auf der anderen Seite der Grenze, gälte Fall ${s(p.caseOther)} mit anderen Beiwerten – die Lage des GWS prüfen.`,
+      `GWL ${n(p.gws, 3)} m lies ${where} the case boundary ${name} = ${n(p.depth, 3)} m: the app chooses case ${s(p.case)} (${caseRule(p.case)}). If the water level were on the other side of the boundary, case ${s(p.caseOther)} would apply with different coefficients – check the groundwater level.`);
+  },
+  spQNotStandard: (p, o) => (p.q === 0
+    ? L(
+      `Ohne Auflast (q = 0): Die Beiwerte aus Kap. 8 gelten für eine Auflast von 10 kN/m². Die App rechnet darum mit der fiktiven Höhe H′ = H − 0.5 m = ${r(p.Hfict, o)} m. Ist eine Auflast vorgesehen, q = 10 kN/m² eingeben (dann H′ = H).`,
+      `No surcharge (q = 0): the coefficients from chapter 8 apply to a surcharge of 10 kN/m². The app therefore uses the fictitious height H′ = H − 0.5 m = ${r(p.Hfict, o)} m. If a surcharge is intended, enter q = 10 kN/m² (then H′ = H).`)
+    : L(
+      `Auflast q = ${n(p.q, 2)} kN/m² statt 10 kN/m²: Die Beiwerte aus Kap. 8 gelten für 10 kN/m². Die App rechnet mit der fiktiven Höhe H′ = H − 0.5 + q/γ = ${r(p.Hfict, o)} m.`,
+      `Surcharge q = ${n(p.q, 2)} kN/m² instead of 10 kN/m²: the coefficients from chapter 8 apply to 10 kN/m². The app uses the fictitious height H′ = H − 0.5 + q/γ = ${r(p.Hfict, o)} m.`)),
   spTBelowGov: (p, o) => L(
     `Die eingegebene Einbindetiefe T = ${n(p.T, 3)} m ist kleiner als die massgebende Einbindetiefe ${r(p.Tgov, o)} m.`,
     `The entered embedment depth T = ${n(p.T, 3)} m is smaller than the governing embedment depth of ${r(p.Tgov, o)} m.`),
@@ -154,8 +185,8 @@ export const MESSAGES = {
   // ---------- Hydraulischer Grundbruch ----------
   spHydFminInvalid: () => L('Der eigene Wert F_min muss grösser als 0 sein.', 'The custom value F_min must be greater than 0.'),
   spHydInsufficient: (p, o) => L(
-    `Hydraulischer Grundbruch: F = ${f2(p.F)} < F_min = ${f2(p.Fmin)} mit T = ${n(p.T, 3)} m – die Einbindetiefe muss mindestens ${r(p.treq, o)} m sein.`,
-    `Hydraulic heave: F = ${f2(p.F)} < F_min = ${f2(p.Fmin)} with T = ${n(p.T, 3)} m – the embedment depth must be at least ${r(p.treq, o)} m.`),
+    `Hydraulischer Grundbruch: F = ${fBelow(p.F, p.Fmin)} < F_min = ${f2(p.Fmin)} mit T = ${n(p.T, 3)} m – die Einbindetiefe muss mindestens ${r(p.treq, o)} m sein.`,
+    `Hydraulic heave: F = ${fBelow(p.F, p.Fmin)} < F_min = ${f2(p.Fmin)} with T = ${n(p.T, 3)} m – the embedment depth must be at least ${r(p.treq, o)} m.`),
   spHydTreqInfinite: () => L(
     'Unter der Sohle fehlt Boden mit γ′ > 0: Keine Einbindetiefe sichert gegen hydraulischen Grundbruch.',
     'There is no soil with γ′ > 0 below the base: no embedment depth secures against hydraulic heave.'),

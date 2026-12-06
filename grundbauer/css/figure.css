@@ -74,11 +74,18 @@
   .gb-sketch .gb-area:not(.gb-area-cohesion) { fill-opacity: 0.16; }
 }
 
-/* ---------------------------------------------------------------- Stil „Schraffur“ (view.style = 'hatch', js/figure.js STYLES)
-   Wurzel: .gb-textbook.gb-style-hatch. Hell stehen alle Farben als Attribut (auch in den Mustern in <defs>);
-   hier nur das dunkle Thema und der Druck. Die einfache Skizze ist davon nicht betroffen. */
+/* ---------------------------------------------------------------- Stile „Schraffur“ und „Tusche“ (view.style = 'hatch' |
+   'accent', js/figure.js STYLES). Wurzel: .gb-textbook.gb-style-hatch bzw. .gb-textbook.gb-style-accent. Hell stehen alle
+   Farben als Attribut (auch in den Mustern in <defs>); hier nur das dunkle Thema und der Druck. Die einfache Skizze ist
+   davon nicht betroffen. */
 @media screen {
   html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) { --gbf-sig: var(--gbf-layer-line); --gbf-pile: #dfe5ec; }
+  /* Tusche: Schnitt in heller Tinte auf der Karte (Boden ohne Farbe), die Druckfiguren behalten ihre kräftigen Farben;
+     die Signaturen eine Spur leiser als die Linien, sonst flimmert der Boden auf dem dunklen Grund */
+  html[data-theme="dark"] .gb-sketch.gb-style-accent:not(.print) {
+    --gbf-sig: #bfc7d2; --gbf-layer-line: var(--gbf-ink); --gbf-layer-ink: var(--gbf-ink); --gbf-load: var(--gbf-ink);
+    --gbf-concrete: #2c3541; --gbf-concrete-line: var(--gbf-ink); --gbf-pile: var(--gbf-ink); --gbf-rest: var(--gbf-paper);
+  }
   html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-sig-f { fill: var(--gbf-sig); }
   html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-sig-s { stroke: var(--gbf-sig); }
   html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-hatch-concrete { stroke: var(--gbf-concrete-line); stroke-opacity: 0.7; }

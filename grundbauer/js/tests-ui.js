@@ -10,12 +10,13 @@ import {
   clampSplit, splitAt, stepSplit, splitColumns, stickyTop, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT,
   STORAGE_KEY, RECENT_KEY, NAME_KEY, OLD_THEME_KEY, WIDE_KEY, SPLIT_KEY, MODE_FIELDS, EXPORT_WIDTH, THEME_COLORS, themeColorFor, savedText,
   openErrorText, linkPayload, FORMAT_VERSION, MAX_FILE_BYTES, recentLabels, cleanModeRestore, parseSnapshot, intactExample,
-  sheetProfileGaps, issueDomId, keepHatch, figureStyle,
+  sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, verdictShown,
+  ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText,
 } from './app.js';
-import { message } from './messages.js';
+import { message, fieldPathText } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
 import { EXAMPLES } from './examples.js';
-import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey } from './model.js';
+import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey, SKETCH_STYLES } from './model.js';
 import { setLanguage, lang, LANGUAGE_KEY, OLD_LANGUAGE_KEY, adoptOldLanguage } from './i18n.js';
 import { LANG_KEY, pickLang, lang as sharedLang, t as sharedT } from '../shared/i18n.js';
 import { THEME_KEY, pickTheme } from '../shared/ui-prefs.js';
@@ -283,12 +284,28 @@ async function exampleGroup() {
   const b = clone(a);
   b.title = 'anders';
   checks.push(check(contentKey(a) === contentKey(b) && contentKey(a) !== contentKey(exampleModel(EXAMPLES[1])), '„Unverändertes Beispiel“ hängt nicht am Titel'));
-  const hatched = clone(a);
-  hatched.view.hatch = true;
-  checks.push(check(contentKey(hatched) === contentKey(a) && hatched.view.hatch === true, '„Unverändertes Beispiel“ hängt nicht am Haken „Schraffur“'));
-  const kept = keepHatch(exampleModel(EXAMPLES[1]), hatched);
-  const plain = keepHatch(exampleModel(EXAMPLES[1]), a);
-  checks.push(check(kept.view.hatch === true && plain.view.hatch === false && figureStyle(kept) === 'hatch' && figureStyle(plain) === 'simple', 'Beispielwechsel übernimmt den Haken „Schraffur“'));
+  const styled = SKETCH_STYLES.map((style) => {
+    const copy = clone(a);
+    copy.view.style = style;
+    return copy;
+  });
+  const legacy = clone(a);
+  delete legacy.view.style;
+  legacy.view.hatch = true;
+  checks.push(check(styled.every((m) => contentKey(m) === contentKey(a)) && styled[2].view.style === 'accent' && contentKey(legacy) === contentKey(a),
+    '„Unverändertes Beispiel“ und „Zuletzt“ hängen nicht am Stil der Skizze (auch nicht am alten Haken hatch)'));
+  const keptAll = SKETCH_STYLES.map((style, i) => keepStyle(exampleModel(EXAMPLES[1]), styled[i]));
+  checks.push(check(keptAll.every((m, i) => m.view.style === SKETCH_STYLES[i] && figureStyle(m) === SKETCH_STYLES[i] && intactExample(m, EXAMPLES[1].id))
+    && keepStyle(exampleModel(EXAMPLES[1]), null).view.style === 'simple' && keepStyle(exampleModel(EXAMPLES[1]), { view: { style: 'book' } }).view.style === 'simple'
+    && keepStyle(emptyModel(), styled[2]).view.style === 'accent',
+    'Beispielwechsel, „Neu“ und „Zuletzt“ übernehmen den Stil (Einfach, Schraffur, Tusche); das Beispiel gilt weiter als unverändert'));
+  const freshSheet = newModel({ mode: 'sheetPile', view: { style: 'accent' } });
+  const freshWall = newModel({ mode: 'wall', view: { style: 'simple' } });
+  checks.push(check(freshSheet.mode === 'sheetPile' && freshSheet.q === 10 && freshSheet.view.style === 'accent' && freshSheet.layers.length === 0
+    && freshWall.mode === 'wall' && freshWall.q === 0 && newModel(null).mode === 'earth' && newModel({ mode: 'x' }).q === 0,
+  '„Neu“: Modus und Stil bleiben, Spundwand beginnt mit q = 10 kN/m² (Beiwerte Kap. 8), sonst q = 0'));
+  checks.push(check(figureStyle({ view: { style: 'gibtsnicht' } }) === 'simple' && figureStyle({ view: { hatch: true } }) === 'simple' && figureStyle(null) === 'simple',
+    'Unbekannter oder fehlender Stil zeichnet die einfache Skizze'));
   const figures = EXAMPLES.map((e) => fallbackFigure(sanitizeModel(clone(e.model))));
   checks.push(check(figures.every((svg) => svg.startsWith('<svg') && svg.endsWith('</svg>') && !/NaN|undefined|Infinity/.test(svg)), 'Vorläufige Skizze für alle Beispiele ohne NaN/undefined'));
   const broken = defaultModel();
@@ -523,6 +540,14 @@ function resultGroup() {
     'Kippen: passiver Erddruck „zusätzlich haltend“ (nicht „davon“), ΣM_dst und ΣM_c wie im Lösungsweg'));
   checks.push(check(tipSlide.includes('H dst 103.74') && tipSlide.includes('E c 1.13') && tipSlide.includes('E ph 5.00') && tipSlide.includes('H d 100.00') && !/E ah\s*−/.test(tipSlide) && tipSlide.includes('mit dem Wasserdruck'),
     'Gleiten: H_dst, E_c, E_ph und H_d wie im Lösungsweg, mit Hinweis auf den Wasserdruck'));
+  // Anteile mit eigenem Faktor (Auflast, Wasser) und Gleiten ohne Sohlkohäsion
+  const parts = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.3, required: 1, stabRaw: 200, driveRaw: 90, surchargeRaw: 12.5, waterRaw: 7.25, gammaQ: 1.5, gammaW: 1.05 },
+    sliding: { ok: true, F: 1.1, required: 1, N: 150, EAct: 60, ESurcharge: 6.4, EWater: 4.2, gammaQ: 1.5, gammaW: 1.2, numerator: 70, denominator: 64, cohesionUsed: false, sole: { phi: 30, c: 8 } },
+    moments: { rows: [{ kind: 'pressure', side: 'active', type: 'surcharge', nr: 1, piece: 0, F: 6.4, lever: -2, M: -12.5, use: 'drive', group: 'surcharge' }] } }, { decimals: 2 }));
+  checks.push(check(parts.includes('davon aus der Auflast (× 1.50) ΣM q 12.50') && parts.includes('davon Wasser (× 1.05) ΣM w 7.25')
+    && parts.includes('davon aus der Auflast (× 1.50) E aq 6.40') && parts.includes('davon Wasser (× 1.20) E w 4.20')
+    && parts.includes('Kohäsion in der Sohle nicht angesetzt') && parts.includes('Rechteck aus der Auflast') && parts.includes('treibend (Auflast)'),
+  'Stützmauer-Karte: Anteile aus Auflast und Wasser mit Faktor, Sohlkohäsion nicht angesetzt'));
   return { title: 'Oberfläche: Ergebnisse', checks };
 }
 
@@ -614,6 +639,28 @@ function statusGroup() {
   const d0 = resultMessages(gap, { decimals: 0 }).errors[0] || '';
   const d2 = resultMessages(gap, { decimals: 2 }).errors[0] || '';
   checks.push(check(d0.includes('32 m') && d2.includes('32.04 m') && d2.includes('1.00') && d2.includes('1.78'), `Meldungen folgen der Stellenwahl (${d2})`));
+  // Gerundete Zahl und Grenzwert widersprechen sich nie (keine „1.35 < 1.35 ✗“): eine Stelle mehr, bis es passt
+  const tight = statusOf(m, { ep: { ...ep, ratio: { ...ep.ratio, value: 1.3497, ok: false } }, crashed: [] }, all);
+  checks.push(check(tight.level === 'bad' && tight.html.includes('1.3497 < 1.35') && !tight.html.includes('1.35 < 1.35'), `Kopf E_ph/E_ah knapp unter der Grenze: ${plainText(tight.html)}`));
+  const tightCard = ratioHtml({ Eph: 82.9, Eah: 61.42, value: 1.3497, required: 1.35, ok: false });
+  checks.push(check(tightCard.includes('1.3497 &lt; 1.35') && ratioHtml({ Eph: 83, Eah: 61.42, value: 1.3513, required: 1.35, ok: true }).includes('1.35 ≥ 1.35'), 'Karte E_ph/E_ah: 1.3497 < 1.35, aber 1.3513 → 1.35 ≥ 1.35'));
+  const tightWall = wallHtml({ ok: true, tipping: { ok: false, S: 1.4996, required: 1.5, stabRaw: 300, driveNetRaw: 120 }, sliding: { ok: true, F: 1.50004, required: 1.5, N: 200 },
+    soilPressure: { N: 210, e: 0.33338, kern: 0.33333, sigmaMax: 96.5, sigmaMin: 0, valid: true, inCore: false, gaping: true, bContact: 1.84, maxAt: 'left' }, settlement: null, moments: { rows: [] } });
+  checks.push(check(tightWall.includes('1.4996 &lt; 1.50') && tightWall.includes('1.50 ≥ 1.50') && /0\.3334[\s\S]*0\.3333/.test(plainText(tightWall)) && !/Ausmitte e 0\.33 /.test(plainText(tightWall)),
+    'Karte Stützmauer: F_K 1.4996 < 1.50, F_G 1.50 ≥ 1.50, e und b/6 mit so vielen Stellen, dass e > b/6 sichtbar ist'));
+  checks.push(check(verdictShown(1.3497, 1.35, false).value === '1.3497' && verdictShown(1.3497, 1.35, true).value === '1.35' && verdictShown(0.6667, 0.66667, true, { kind: 'le', limitDigits: null }).value === '0.67'
+    && verdictShown(1.77999, 1.785, false).limit === '1.785' && verdictShown(Infinity, 1.5, true).value === '∞',
+  'verdictShown: Stellen nach Urteil, fester Grenzwert genau (1.785), ∞ bleibt ∞'));
+  // J_s in ‰ eingegeben: kein gesperrter Mauer-Rechengang, sondern ein Hinweis mit Vorschlag am Feld
+  const permille = clone(wm);
+  Object.assign(permille.wall, { influenceDepth: 4, Js: 846 });
+  const permilleRun = compute(permille, { earth: { computeEarthPressure: () => ep }, wall: { computeWall: () => ({ ok: true, errors: [], warnings: [{ code: 'wallJsPermille', params: { value: 846, suggestion: 0.846, field: 'wall.Js' } }] }), wallEmbedment: () => 1 } });
+  const permilleIssue = issueEntries(permille, permilleRun).find((i) => i.field === 'wall.Js');
+  checks.push(check(!permilleRun.blocked && permilleRun.wall && !inputIssues(permille).length && permilleIssue && permilleIssue.level === 'warn' && permilleIssue.card === 'wall'
+    && permilleIssue.text.startsWith('J_s ist dimensionslos – meintest du 0.846?'), `J_s = 846: Mauer gerechnet, Hinweis am Feld (${permilleIssue && permilleIssue.text})`));
+  const absurd = clone(wm);
+  Object.assign(absurd.wall, { influenceDepth: 4, Js: 1e9 });
+  checks.push(check(inputIssues(absurd).some((i) => i.field === 'wall.Js' && i.code === 'valueRange') && !compute(absurd, mocks).blocked, 'J_s = 1e9: Feldfehler, aber die Mauer rechnet weiter (nur die Setzung fehlt)'));
   return { title: 'Oberfläche: Zustand und Meldungen', checks };
 }
 
@@ -782,9 +829,76 @@ async function familyGroup() {
   return { title: 'Oberfläche: gemeinsamer Stand der App-Familie', checks };
 }
 
+// Stil der Skizze (model.view.style, Menü „Stil“) und Zoom der Skizze (nur Bildschirm, nicht im Modell)
+async function sketchViewGroup() {
+  const checks = [];
+  const base = sanitizeModel(clone(EXAMPLES[0].model));
+  const withView = (view) => ({ ...base, view });
+  // Alte Stände mit dem Haken hatch öffnen als „Schraffur“; unbekannte Stile als „Einfach“
+  const read = (view, report = null) => sanitizeModel(withView(view), report).view;
+  checks.push(check(read({ decimals: 2, pressure: 'normal', hatch: true }).style === 'hatch' && read({ hatch: false }).style === 'simple' && read({}).style === 'simple'
+    && read(undefined).style === 'simple' && emptyModel().view.style === 'simple' && defaultModel().view.style === 'simple',
+  'Stil: alter Haken hatch: true → „Schraffur“, ohne Angabe „Einfach“'));
+  checks.push(check(SKETCH_STYLES.every((style) => read({ style }).style === style) && read({ style: 'accent', hatch: true }).style === 'accent' && read({ style: 'simple', hatch: true }).style === 'simple',
+    'Stil: einfach, Schraffur und Tusche bleiben; ein neuer Wert style geht dem alten Haken vor'));
+  const report = [];
+  const odd = read({ style: 'sepia' }, report);
+  const report2 = [];
+  checks.push(check(odd.style === 'simple' && read({ style: 7, hatch: true }, report2).style === 'simple' && report.includes('view.style') && report2.includes('view.style') && fieldPathText('view.style') === 'Stil der Skizze',
+    'Stil: unbekannter Wert → „Einfach“, beim Öffnen gemeldet als „Stil der Skizze“'));
+  checks.push(check(Object.keys(read({ hatch: true, style: 'hatch' })).join() === 'decimals,pressure,style' && Object.keys(emptyModel().view).join() === 'decimals,pressure,style',
+    'Modell: view = { decimals, pressure, style } ohne den alten Haken hatch'));
+  // Link und Datei: alter Stand mit hatch, neuer mit style; Format-Version bleibt 1
+  const oldLink = decodeLink(b64(JSON.stringify({ v: 1, model: withView({ decimals: 2, pressure: 'normal', hatch: true }) })));
+  const oldFile = parseModelFile(JSON.stringify({ app: 'Grundbauer', v: 1, model: withView({ decimals: 1, pressure: 'overlay', hatch: true }) }));
+  checks.push(check(oldLink.model.view.style === 'hatch' && !oldLink.warnings.length && oldFile.model.view.style === 'hatch' && oldFile.model.view.pressure === 'overlay' && !oldFile.warnings.length,
+    'Link und Datei aus der Zeit vor dem Menü „Stil“ (hatch: true) öffnen mit Schraffur, ohne Hinweis'));
+  const ink = withView({ decimals: 2, pressure: 'normal', style: 'accent' });
+  checks.push(check(decodeLink(encodeLink(ink)).model.view.style === 'accent' && parseModelFile(modelFileText(ink)).model.view.style === 'accent' && FORMAT_VERSION === 1,
+    'Link und Datei behalten den Stil „Tusche“ (Format-Version bleibt 1)'));
+  // Zoom: Grenzen, Stufen, Mausrad
+  checks.push(check(ZOOM_MIN === 1 && ZOOM_MAX === 4 && ZOOM_STEPS[0] === ZOOM_MIN && ZOOM_STEPS[ZOOM_STEPS.length - 1] === ZOOM_MAX && ZOOM_STEPS.every((s, i) => i === 0 || s > ZOOM_STEPS[i - 1]),
+    'Zoom: 100 % bis 400 %, Stufen aufsteigend'));
+  checks.push(check(clampZoom(0.5) === 1 && clampZoom(9) === 4 && clampZoom(NaN) === 1 && clampZoom(undefined) === 1 && clampZoom(2.2) === 2.2, 'Zoom: Werte ausserhalb bleiben in 100 … 400 %'));
+  let up = ZOOM_MIN;
+  const path = [];
+  for (let i = 0; i < 10; i++) { up = stepZoom(up, 1); path.push(up); }
+  let down = ZOOM_MAX;
+  for (let i = 0; i < 10; i++) down = stepZoom(down, -1);
+  checks.push(check(path.slice(0, 6).join() === '1.25,1.5,2,2.5,3,4' && path.slice(5).every((z) => z === ZOOM_MAX) && down === ZOOM_MIN && stepZoom(ZOOM_MIN, -1) === ZOOM_MIN
+    && stepZoom(1.3, 1) === 1.5 && stepZoom(1.3, -1) === 1.25 && stepZoom(99, 1) === ZOOM_MAX && stepZoom(-5, -1) === ZOOM_MIN,
+  'Zoom: + und − gehen von Stufe zu Stufe und bleiben an den Grenzen stehen'));
+  const notch = wheelZoom(1, -100);
+  checks.push(check(wheelZoom(1, 100) === 1 && notch > 1.15 && notch < 1.3 && Math.abs(wheelZoom(notch, 100) - 1) < 1e-9 && wheelZoom(3.9, -5000) === 4 && wheelZoom(1.2, 5000) === 1
+    && wheelZoom(2, -3, 1) > 2 && wheelZoom(2, NaN) === 2 && wheelZoom(2, -1, 2) <= 4,
+  'Zoom mit Strg + Mausrad: stufenlos, eine Raste etwa × 1.2, hin und zurück gleich, Grenzen 100 % und 400 %'));
+  checks.push(check(zoomText(1) === '100 %' && zoomText(2.5) === '250 %' && zoomText(1.226) === '123 %' && zoomText(10) === '400 %', 'Zoom: Anzeige in Prozent („250 %“)'));
+  // Der Zoom gehört nicht ins Modell: Datei und Link tragen ihn nicht, auch wenn ein Stand ihn enthält
+  const zoomed = sanitizeModel({ ...base, zoom: 3, view: { ...base.view, zoom: 2.5, style: 'hatch' } });
+  const file = modelFileText(zoomed);
+  const link = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encodeLink(zoomed).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
+  checks.push(check(!/zoom/i.test(file) && !/zoom/i.test(JSON.stringify(link)) && zoomed.zoom === undefined && zoomed.view.zoom === undefined && zoomed.view.style === 'hatch',
+    'Zoom nicht in Datei und Link (sanitizeModel lässt ihn weg)'));
+  // index.html: Menü „Stil“ neben „Bild speichern“, Haken „Schraffur“ weg, Zoom-Leiste mit Beschriftungen
+  const html = await readIndexHtml();
+  if (html) {
+    const card = html.slice(html.indexOf('id="figureCard"'), html.indexOf('id="figure" class'));
+    const radios = [...card.matchAll(/<input type="radio" name="figureStyle" value="([^"]+)"/g)].map((m) => m[1]);
+    checks.push(check(radios.join() === SKETCH_STYLES.join() && card.indexOf('id="styleMenu"') > 0 && card.indexOf('id="styleMenu"') < card.indexOf('id="exportMenu"')
+      && /<details class="view-menu[^"]*" id="styleMenu">/.test(card) && card.includes('role="radiogroup"') && (card.match(/ checked>/g) || []).length === 1,
+    'index.html: Menü „Stil“ (Einfach, Schraffur, Tusche) als Radiogruppe direkt vor „Bild speichern“'));
+    checks.push(check(!html.includes('hatchCheck') && !html.includes('view.hatch') && !/data-l10n="hatch"/.test(html), 'index.html: Haken „Schraffur“ in der Karte „Darstellung“ entfernt'));
+    const zoomIds = ['figZoomOut', 'figZoomIn', 'figZoomFit'];
+    checks.push(check(zoomIds.every((id) => new RegExp(`<button type="button" id="${id}"[^>]* aria-label="[^"]+" data-l10n-aria="[^"]+"`).test(card)) && card.includes('id="figZoomValue"')
+      && /class="gb-zoom" role="group" aria-label="[^"]+" data-l10n-aria="zoomGroup"/.test(card),
+    'index.html: Zoom-Leiste − / Prozent / + / Einpassen mit aria-label in beiden Sprachen'));
+  }
+  return { title: 'Oberfläche: Stil und Zoom der Skizze', checks };
+}
+
 export async function testGroups() {
   return [
     await textGroup(), linkGroup(), await fileGroup(), await exampleGroup(), modeGroup(), sheetSituationGroup(), historyGroup(),
-    resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(), await familyGroup(),
+    resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(), await familyGroup(), await sketchViewGroup(),
   ];
 }

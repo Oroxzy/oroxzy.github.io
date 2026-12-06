@@ -1,0 +1,55 @@
+/* Skizzen im Lösungsweg (js/solution-sketch.js): Knopf „Skizze“ in der Schrittüberschrift, Bild darunter.
+   Breit: Bild rechts neben der Rechnung (umflossen). Schmal (Handy, schmale Spalte): über die ganze Breite unter der
+   Überschrift. Zugeklappt trägt das Bild [hidden] – am Bildschirm wie im Druck; gedruckt wird also nur, was
+   aufgeklappt ist, ohne Knopf. Farben der Zeichnung stehen als Attribut (wie die grosse Skizze), dunkel über
+   css/figure.css (.gb-sketch, .gb-textbook); gedruckt bleibt alles hell. */
+
+#solution .sol-sk {
+  float: right;
+  clear: right;
+  max-width: min(100%, 460px);
+  margin: 2px 0 10px 18px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--card, #fff);
+}
+#solution .sol-sk[hidden] { display: none; }
+#solution .sol-sk > svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+/* Die Rechnung darunter beginnt erst nach dem Bild, wenn sie kürzer ist */
+#solution .sol-body:has(> .sol-sk:not([hidden]))::after { content: ""; display: block; clear: both; }
+
+/* Knopf in der Überschrift: neben dem Knopf zum Auf- und Zuklappen (shared/step-list.js lässt Knöpfe draussen) */
+#solution .sol-step > h3:has(> .sol-sk-btn) { display: flex; align-items: flex-start; gap: 8px; }
+#solution .sol-step > h3:has(> .sol-sk-btn) > .sol-toggle { flex: 1 1 auto; min-width: 0; width: auto; }
+#solution .sol-sk-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin: -3px 0 -3px auto;
+  padding: 2px 9px 2px 7px;
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+#solution .sol-sk-btn .sol-sk-ico { flex: none; }
+#solution .sol-sk-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+
+/* Schmale Spalte und Handy: über die ganze Breite, die Zeichnung wächst mit (Schrift bleibt lesbar) */
+@container steps (max-width: 640px) {
+  #solution .sol-sk { float: none; max-width: none; margin: 2px 0 12px; }
+  #solution .sol-sk > svg { width: 100%; max-width: 520px; margin: 0 auto; }
+}
+/* Fingerbedienung: grösseres Ziel */
+@media (pointer: coarse) {
+  #solution .sol-sk-btn { min-height: 32px; margin-block: -6px; padding-inline: 11px 12px; }
+}
+
+@media print {
+  #solution .sol-sk-btn { display: none !important; }
+  #solution .sol-sk { break-inside: avoid; border-color: #cbd5e1; background: #fff; }
+}

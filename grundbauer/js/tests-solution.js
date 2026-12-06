@@ -8,7 +8,7 @@
 import { renderSolution, foreignSolution, coulombParts, SOLUTION_MODES, sigDecimals, stepText, compareTexts, roundingNote } from './solution.js';
 import { computeEarthPressure, coulombKah, coulombKph, roundK } from './earth-pressure.js';
 import { computeSheetPile } from './sheet-pile.js';
-import { computeWall, wallEmbedment } from './retaining-wall.js';
+import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { wallSolution } from './solution-wall.js';
 import { sheetSolution } from './solution-sheet.js';
 import { EXAMPLES } from './examples.js';
@@ -145,7 +145,7 @@ const outlineProblems = (html) => outlineErrors(stepOutline(html)).filter((e) =>
 // ---------- Beispiele rechnen
 
 function compute(model) {
-  const ep = model.mode === 'wall' ? computeEarthPressure(model, { T: wallEmbedment(model) }) : computeEarthPressure(model);
+  const ep = model.mode === 'wall' ? computeEarthPressure(model, wallEarthPressureOptions(model)) : computeEarthPressure(model);
   let sheetPile = null;
   let wall = null;
   try { if (model.mode === 'sheetPile') sheetPile = computeSheetPile(model, ep); } catch { sheetPile = null; }
@@ -348,7 +348,10 @@ function coefficientGroup() {
   checks.push(check(!/Tabelle|table/i.test(plainText(exam)), 'Beiwerte ohne Tabelle: Formel mit eingesetzten Zahlen'));
   checks.push(check(allCodes(exam).some((t) => t.startsWith('K_{\\text{ah},1} = \\dfrac{\\cos^{2}(25^{\\circ} - 0^{\\circ})}')), 'K_ah,1: Coulomb-Formel mit eingesetzten Winkeln'));
   checks.push(check(allCodes(exam).some((t) => t.includes('\\sin(25^{\\circ} - 10^{\\circ})')), 'K_ah,1: Geländeneigung β = 10° eingesetzt'));
-  checks.push(check(/β gilt nur für die oberste Schicht/.test(exam), 'Schicht 2: Hinweis, dass β nur oben gilt'));
+  checks.push(check(/β gilt auch für diese tiefere Schicht/.test(exam) && model.betaAllLayers !== false, 'Schicht 2 (Standard): Hinweis, dass β auch dort gilt'));
+  const topOnly = defaultModel();
+  topOnly.betaAllLayers = false;
+  checks.push(check(/β gilt nur für die oberste Schicht/.test(render(topOnly, compute(topOnly), 'exam', 'de')), 'Schicht 2 (Haken aus): Hinweis, dass β nur oben gilt'));
 
   // senkrechte Wand, waagrechtes Gelände, δ = 0: tan²(45° − φ/2)
   const flat = emptyModel();
@@ -401,6 +404,11 @@ function specialGroup() {
       && hasResult(html, 'E_{\\text{ah1}}', fixed(t0Part.E, 2), 'f')
       && allRes(html).some((t) => t.startsWith('z_{\\text{ah1}} = z_{\\text{oben}} + t_{0} + \\dfrac{2}{3}'));
     checks.push(check(Number.isFinite(t0Part.net.t0) && ok, `Druckbeginn (${mode}): t0 = ${t0Text} m, h_Druck, Dreieck und Lage`));
+    // Vergleich mit der Formel ½·K·γ·h² − 2·c·h·√K, die die Zugzone mit abzieht
+    const starValue = 0.5 * t0Part.K * 19 * 36 - 2 * 12 * 6 * Math.sqrt(t0Part.K);
+    const starOk = codes.some((t) => t.startsWith('E_{\\text{ah1}}^{*} = \\dfrac{1}{2} \\cdot K_{\\text{ah},1} \\cdot \\gamma \\cdot h^{2} - 2 \\cdot c \\cdot h \\cdot \\sqrt{K_{\\text{ah},1}}'))
+      && /ergäbe E\* = −?[\d.]+ kN\/m/.test(html) && /nur die Druckfläche unter t<sub>0<\/sub>/.test(html) && starValue < t0Part.E;
+    checks.push(check(starOk, `Zugzone (${mode}): Zeile mit E* = ½·K·γ·h² − 2·c·h·√K = ${fixed(starValue, 2)} kN/m und Begründung`));
     checks.push(check(!relationErrors(html).errors.length, `Druckbeginn (${mode}): „=“/„≈“ stimmt`));
   }
   const t0Explain = render(t0Model, t0Run, 'explain', 'de');
@@ -457,8 +465,9 @@ function specialGroup() {
   checks.push(check(/Keine eigenen passiven Schichten/.test(faHtml) && hasResult(faHtml, 'K_{\\text{ph},1}', fixed(faRun.ep.passive.parts[0].K, 3)) && hasResult(faHtml, 'E_{\\text{ph}}', fixed(faRun.ep.passive.E, 2), 'f'), 'passive Seite aus dem aktiven Profil: Hinweis, K_ph und E_ph'));
   checks.push(check(allCodes(faHtml).some((t) => t.startsWith('\\sigma_{\\text{v,oben}} = p_{\\text{Sohle}} = ')), 'passive Seite beginnt mit p_Sohle'));
 
-  // Mindesterddruck massgebend (Startbeispiel)
+  // Mindesterddruck massgebend (Startbeispiel mit β nur in der obersten Schicht wie die Desktop-App)
   const start = defaultModel();
+  start.betaAllLayers = false;
   const startRun = compute(start);
   const part2 = startRun.ep.active.parts.find((p) => p.nr === 2);
   for (const mode of SOLUTION_MODES) {
@@ -472,13 +481,21 @@ function specialGroup() {
   checks.push(check(!/E_\{\\text\{ah2,Rechteck\}\}/.test(decode(startOv)) && /E_\{\\text\{ah2,Rechteck\}\}/.test(decode(render(start, startRun, 'exam', 'de'))), 'Übersicht ohne, Prüfung mit Rechteck + Dreieck'));
 
   // Referenzwerte ohne Mindesterddruck (frei gewähltes Startbeispiel, nachgerechnet)
+  // (β nur oben wie die Desktop-App; die Zerlegung je Schicht ersetzt φ_m – Entscheid E_av = Σ E_ah,i·tan(δ_i − α))
   const noMin = defaultModel();
   noMin.minPressure = false;
+  noMin.betaAllLayers = false;
   const noMinRun = compute(noMin);
   const noMinHtml = render(noMin, noMinRun, 'exam', 'de');
+  const noMinPoly = noMinRun.ep.polygon.active;
   checks.push(check(hasResult(noMinHtml, 'E_{\\text{ah}}', '173.67', 'f'), 'ohne Mindesterddruck: E_ah = 173.67 kN/m'));
-  checks.push(check(allCodes(noMinHtml).some((t) => t.startsWith('\\varphi_{m} = ') && t.endsWith('= 27.14^{\\circ}')), 'ohne Mindesterddruck: φ_m = 27.14°'));
-  checks.push(check(hasResult(noMinHtml, 'E_{\\text{a}}', '182.70', 'f') && hasResult(noMinHtml, 'E_{\\text{av}}', '56.75', 'f'), 'ohne Mindesterddruck: E_a = 182.70 kN/m, E_av = 56.75 kN/m'));
+  checks.push(check(noMinPoly.layered && !allCodes(noMinHtml).some((t) => t.startsWith('\\varphi_{m} = '))
+    && allCodes(noMinHtml).some((t) => t.startsWith('E_{\\text{av1}} = E_{\\text{ah1}} \\cdot \\tan(\\delta_{1} - \\alpha) = '))
+    && allCodes(noMinHtml).some((t) => t.startsWith('\\delta_{2} = \\dfrac{2}{3} \\cdot 32.5^{\\circ}')),
+  'ohne Mindesterddruck: Zerlegung je Schicht mit δ_1, δ_2 statt φ_m'));
+  checks.push(check(hasResult(noMinHtml, 'E_{\\text{a}}', fixed(noMinPoly.E, 2), 'f') && hasResult(noMinHtml, 'E_{\\text{av}}', fixed(noMinPoly.Ev, 2), 'f')
+    && allRes(noMinHtml).some((t) => t.startsWith('E_{\\text{av}} = E_{\\text{av1}} + E_{\\text{av2}} = ')) && allRes(noMinHtml).some((t) => t.startsWith('E_{\\text{a}} = \\sqrt{E_{\\text{ah}}^{2} + E_{\\text{av}}^{2}}')),
+  `ohne Mindesterddruck: E_av = Σ, E_a = √(E_ah² + E_av²) = ${fixed(noMinPoly.E, 2)} kN/m`));
   checks.push(check(!/Mindesterddruck/.test(noMinHtml), 'ohne Mindesterddruck: kein Mindesterddruck-Block'));
 
   // Prüfrunde 3, K5: φ = 0.1° – die Zwischenwerte der Coulomb-Formel zeigen genug gültige Ziffern, „=“ stimmt

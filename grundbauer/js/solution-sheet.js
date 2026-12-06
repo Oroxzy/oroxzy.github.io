@@ -16,8 +16,10 @@ import { L } from './i18n.js';
 import { STEELS } from './model.js';
 import { message } from './messages.js';
 import { situationText } from './messages-sheet.js';
+import { verdictDigits } from './verdict.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
 import { step, eq, res, note, given, why, underlined, unit, relation, checkMark, subReq, subLim } from '../shared/steps.js';
+import { sketchOptions, sketchLast } from './solution-sketch.js';
 
 const MODES = ['overview', 'exam', 'explain'];
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
@@ -39,7 +41,8 @@ export function solutionContext(opts = {}) {
   const decimals = Number.isInteger(opts.decimals) ? Math.min(4, Math.max(0, opts.decimals)) : 2;
   const mode = MODES.includes(opts.mode) ? opts.mode : 'overview';
   const start = Number.isInteger(opts.start) && opts.start > 0 ? opts.start : 1;
-  return { d: decimals, mid: Math.max(2, decimals), mode, explain: mode === 'explain', start, n: start - 1, blocks: [] };
+  // sketch: Skizzen im Lösungsweg (js/solution-sketch.js), null = keine
+  return { d: decimals, mid: Math.max(2, decimals), mode, explain: mode === 'explain', start, n: start - 1, blocks: [], sketch: sketchOptions(opts.sketch) };
 }
 
 export function addStep(ctx, title, body, hint = '') {
@@ -153,9 +156,19 @@ function heightStep(ctx, sheet) {
   const qText = plainNum(q);
   const gText = plainNum(sheet.gamma);
   const raw = Number(Htext) - 0.5 + Number(qText) / Number(gText);
+  if (sheet.qStandard) {
+    // Die Beiwerte aus Kap. 8 gelten für p = 10 kN/m²: keine Umrechnung
+    const body = note(tx(
+      `Die Beiwerte aus Kap. 8 gelten für eine Auflast p = 10 kN/m². Mit p = ${qText} kN/m² ist die fiktive Höhe gleich der Wandhöhe.`,
+      `The coefficients from chapter 8 apply to a surcharge p = 10 kN/m². With p = ${qText} kN/m² the fictitious height equals the wall height.`,
+    )) + res(resultTex(`H' = H`, '', sheet.Hfict, d, 'm'));
+    addStep(ctx, L('Fiktive Höhe', 'Fictitious height'), body);
+    sketchLast(ctx, 'sheetHeight', { sheet, model: ctx.model, decimals: d });
+    return;
+  }
   let body = note(tx(
-    'Kap. 8 rechnet mit der fiktiven Höhe H′: Die Auflast p zählt wie eine zusätzliche Bodenschicht der Höhe p/γ.',
-    'Chapter 8 works with the fictitious height H′: the surcharge p counts like an additional soil layer of height p/γ.',
+    'Die Beiwerte aus Kap. 8 gelten für eine Auflast von 10 kN/m². Für eine andere Auflast rechnet die App mit der fiktiven Höhe H′: Die Auflast p zählt wie eine zusätzliche Bodenschicht der Höhe p/γ.',
+    'The coefficients from chapter 8 apply to a surcharge of 10 kN/m². For a different surcharge the app works with the fictitious height H′: the surcharge p counts like an additional soil layer of height p/γ.',
   ));
   const formula = `H' = H - 0.5 + \\dfrac{p}{\\gamma}`;
   const numbers = `${Htext} - 0.5 + \\dfrac{${qText}}{${gText}}`;
@@ -168,6 +181,7 @@ function heightStep(ctx, sheet) {
     ]);
   }
   addStep(ctx, L('Fiktive Höhe', 'Fictitious height'), body);
+  sketchLast(ctx, 'sheetHeight', { sheet, model: ctx.model, decimals: d });
 }
 
 const GREEK = { alpha: '\\alpha', beta: '\\beta', delta: '\\delta' };
@@ -253,6 +267,7 @@ function lengthStep(ctx, sheet) {
     ]);
   }
   addStep(ctx, L('Länge und Einbindetiefe', 'Length and embedment depth'), body);
+  sketchLast(ctx, 'embedment', { sheet, model: ctx.model, decimals: d, which: 'length' });
 }
 
 function momentStep(ctx, sheet) {
@@ -299,6 +314,7 @@ function anchorStep(ctx, sheet) {
     ]);
   }
   addStep(ctx, L('Ankerkraft', 'Anchor force'), body);
+  sketchLast(ctx, 'anchor', { sheet, model: ctx.model, decimals: d });
 }
 
 function modulusStep(ctx, sheet) {
@@ -455,7 +471,7 @@ function hydraulicSteps(ctx, sheet) {
     body += res(resultTex(`G' = \\sum (\\gamma_i - \\gamma_w) \\cdot \\Delta z_i`, terms.join(' + '), hyd.Gp, d, 'kN/m^2', calc));
   }
   const Gp = fixed(hyd.Gp, d);
-  const Fshown = fixed(hyd.F, ctx.mid);
+  const Fshown = fixed(hyd.F, verdictDigits(hyd.F, hyd.Fmin, hyd.ok, ctx.mid, 'ge', 'exact'));
   const Fcalc = Number(Gp) / (Number(gw) * Number(hw));
   body += res(`F = \\dfrac{G'}{\\gamma_w \\cdot h_w} = \\dfrac{${Gp}}{${gw} \\cdot ${hw}} ${relation(Fcalc, Fshown)} ${underlined(Fshown)} ${hyd.ok ? '\\ge' : '<'} F_{\\min} = ${Fmin}${checkMark(hyd.ok)}`);
   body += note(hyd.ok
@@ -468,6 +484,7 @@ function hydraulicSteps(ctx, sheet) {
     ]);
   }
   addStep(ctx, title, body);
+  sketchLast(ctx, 'heave', { sheet, model: ctx.model, decimals: d });
 
   // erforderliche Tiefe
   const erf = subReq();
@@ -560,12 +577,14 @@ function governingStep(ctx, sheet) {
     ]);
   }
   addStep(ctx, L('Massgebende Einbindetiefe und Profillänge', 'Governing embedment depth and section length'), body);
+  sketchLast(ctx, 'embedment', { sheet, model: ctx.model, decimals: d, which: 'governing' });
 }
 
 // ---------- Einstieg ----------
 
 export function sheetSolution(model, ep, sheet, opts = {}) {
   const ctx = solutionContext(opts);
+  ctx.model = model; // Schichtfarben der Skizzen
   const title = L('Spundwand', 'Sheet pile wall');
   try {
     if (!sheet || typeof sheet !== 'object' || !Array.isArray(sheet.errors)) {
