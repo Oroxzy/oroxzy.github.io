@@ -20,7 +20,7 @@ import { exportImage } from '../shared/export-image.js';
 import { flash, flashFigure, changedItems, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { shearDerivation, momentDerivation, shearAreas, deflectionDerivation } from './cursor-derive.js';
-import { initI18n, initLangSwitch, t, t_, tr, locale } from '../shared/i18n.js';
+import { initI18n, initLangSwitch, stashHistory, takeHistory, t, t_, tr, locale } from '../shared/i18n.js';
 import { initWide, outsideWide, wideFigureColumn } from './wide.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 
@@ -673,6 +673,8 @@ function recordHistory() {
   historyKey = null;
   if (undoHistory.current === null) {
     undoHistory.current = now;
+    // erster Stand nach dem Start: nach einem Sprachwechsel kommt der Verlauf von vorher zurück
+    takeCarriedHistory(now);
     updateHistoryButtons();
     return;
   }
@@ -692,6 +694,45 @@ function recordHistory() {
   undoHistory.redo = [];
   undoHistory.current = now;
   updateHistoryButtons();
+}
+
+// Sprachwechsel lädt die Seite neu (shared/i18n.js): Verlauf vorher im Sitzungsspeicher des Tabs ablegen und beim
+// ersten Stand nach dem Start zurückholen, damit ↶/↷ dieselben Schritte haben (gleiche Grenze HISTORY_LIMIT). Nur
+// wenn das System dann dasselbe ist; die Bündelung nach Herkunft (lastKey) beginnt neu. importDepth bleibt null:
+// Hinweis „Aus Foto übernommen“ und Originalfoto gibt es nach dem Neuladen nicht mehr, ↶ hat nichts auszublenden.
+const HISTORY_STASH_KEY = 'beamsmith-web-history-tab';
+const exampleTitleKey = (id) => {
+  const example = id ? exampleById(id) : null;
+  return example ? example.title : null;
+};
+
+function stashHistoryForReload() {
+  flushRender();
+  stashHistory(HISTORY_STASH_KEY, undoHistory, { exampleTitle: exampleTitleKey });
+}
+
+// Derselbe Stand? Beide so, wie ↶ sie setzen würde (sanitizeModel ordnet die Felder und bereinigt die Werte); einen
+// leeren oder deutschen Titel eines Beispiels ersetzt init() durch den Titel in der Sprache der Seite
+function canonicalSnapshot(snapshot) {
+  const data = JSON.parse(snapshot);
+  const { design, ...system } = sanitizeModel({ ...data.model, design: state.model.design });
+  const example = data.exampleId ? exampleById(data.exampleId) : null;
+  if (example && (!system.title || system.title === example.title)) system.title = t(example.title);
+  return JSON.stringify({ model: system, exampleId: example ? data.exampleId : '' });
+}
+
+function takeCarriedHistory(now) {
+  const carried = takeHistory(HISTORY_STASH_KEY, now, {
+    exampleTitle: exampleTitleKey,
+    same: (a, b) => canonicalSnapshot(a) === canonicalSnapshot(b),
+    limit: HISTORY_LIMIT,
+  });
+  if (!carried) return;
+  undoHistory.undo = carried.undo;
+  undoHistory.redo = carried.redo;
+  undoHistory.lastChange = 0;
+  undoHistory.lastKey = null;
+  importDepth = null;
 }
 
 function updateHistoryButtons() {
@@ -1069,6 +1110,14 @@ function scrollFigureBy(dy) {
 
 let pending = 0;
 let pendingFull = false;
+// Ausstehende Neuberechnung sofort (vor dem Neuladen beim Sprachwechsel): Speicher und Verlauf haben dann den
+// letzten Stand
+function flushRender() {
+  if (!pendingFull) return;
+  cancelAnimationFrame(pending);
+  pendingFull = false;
+  update();
+}
 function queueRender(full) {
   if (full) pendingFull = true;
   cancelAnimationFrame(pending);
@@ -3935,7 +3984,8 @@ function init() {
   // Schriftgrösse (A− 100 % A+): Skizze und Diagramme neu zeichnen, weil sich die Breite ändert
   initZoom($('zoomControl'), () => scheduleUpdate());
   // Sprache: Seite neu laden; speichert der Browser nichts, reist das System in der Adresse mit (BS2-2)
-  initLangSwitch($('langControl'), { link: () => `#m=${encodeModel(state.model)}` });
+  // ↶/↷: der Verlauf reist im Sitzungsspeicher mit (stashHistoryForReload)
+  initLangSwitch($('langControl'), { link: () => `#m=${encodeModel(state.model)}`, beforeReload: stashHistoryForReload });
   initJumpBar();
   // Menü „Ansicht“: ragt es rechts hinaus (mittlere Fensterbreite, Schrift-Zoom), nach links aufklappen
   document.querySelectorAll('.view-menu').forEach((menu) => menu.addEventListener('toggle', () => {

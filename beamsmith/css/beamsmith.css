@@ -58,7 +58,7 @@
   html.wide .sol-summary .chip { min-width: 0; flex: 1 1 150px; }
 }
 /* Sprungleiste (Handy, Tablet): Skizze und Flächen stehen im Rahmen .figure-col, nicht direkt in .results */
-@container app (max-width: 980px) { .figure-col > .card { scroll-margin-top: 58px; } }
+@container app (max-width: 980px) { .figure-col > .card { scroll-margin-top: var(--jump-margin); } }
 
 /* Griff zwischen Skizze und Ergebnissen, gleich wie in Eisenlister und den anderen Apps: durchgehende Trennlinie und
    runder Griff mit sechs Punkten (SVG in index.html), der beim Blättern oben im Bild bleibt; Hover, Fokus und Ziehen in
