@@ -25,7 +25,8 @@
 // TrigoBro oder Fachwerker (LEGACY_LANG_KEYS), sonst die erste von de/en in den Browsersprachen, sonst Deutsch.
 // Ein kleines Skript im <head> von index.html wählt gleich und verbirgt die Seite bei Englisch, bis die Texte
 // übersetzt sind (html.i18n-wait). Umschalten lädt die Seite neu (oder ohne Neuladen, siehe initLangSwitch): Das
-// System bleibt, weil die Apps es ohnehin im Browser speichern – ohne Speicher reist es in der Adresse mit.
+// System bleibt, weil die Apps es ohnehin im Browser speichern – ohne Speicher reist es in der Adresse mit. Den
+// Verlauf für ↶/↷ legen die Apps vorher im Sitzungsspeicher des Tabs ab (stashHistory, takeHistory).
 
 export const LANG_KEY = 'baustatik-web-lang';
 export const LANGS = ['de', 'en'];
@@ -260,6 +261,8 @@ export function translatePage() {
 //                                               die App es im Browser speichert
 //   initLangSwitch(el, { link: () => '#m=…' })  dazu: Speichert der Browser nichts, geht es mit ?lang=en und dem
 //                                               System in der Adresse neu los, damit die Arbeit nicht verloren geht
+//   initLangSwitch(el, { beforeReload: () => … })  dazu: kurz vor dem Neuladen, z. B. den Verlauf für ↶/↷ ablegen
+//                                               (stashHistory); ein Fehler darin hält den Wechsel nicht auf
 //   initLangSwitch(el, { onChange: (code) => … })  ohne Neuladen (TrigoBro, Fachwerker): die App setzt die Texte
 //                                               selbst neu; setLangButtons(el, code) zeigt die Wahl
 
@@ -281,7 +284,7 @@ export function langReloadUrl(href, code, hash = '') {
   return url.pathname + url.search + url.hash;
 }
 
-export function initLangSwitch(container, { onChange = null, link = null } = {}) {
+export function initLangSwitch(container, { onChange = null, link = null, beforeReload = null } = {}) {
   if (!container) return;
   container.classList.add('lang-switch');
   container.setAttribute('role', 'group');
@@ -297,7 +300,106 @@ export function initLangSwitch(container, { onChange = null, link = null } = {})
       onChange(code, saved);
       return;
     }
+    if (beforeReload) {
+      try {
+        beforeReload(code);
+      } catch {
+        // z. B. Verlauf nicht abgelegt: umgeschaltet wird trotzdem
+      }
+    }
     if (saved) location.reload();
     else location.assign(langReloadUrl(location.href, code, link ? link() : ''));
   });
+}
+
+// ---------- Rückgängig über den Sprachwechsel ----------
+// BeamSmith und StatiCulator laden beim Umschalten die Seite neu. Damit ↶/↷ danach dieselben Schritte haben, legt
+// die App ihren Verlauf vorher im Sitzungsspeicher des Tabs ab (beforeReload → stashHistory) und holt ihn beim Start
+// zurück (takeHistory). Übernommen wird er nur, wenn das System nach dem Neuladen dem abgelegten Stand entspricht
+// (same); sonst gehört er zu etwas anderem, z. B. hat ein anderer Tab inzwischen gespeichert. Der Eintrag wird beim
+// Holen in jedem Fall gelöscht. Höchstens maxChars Zeichen (HISTORY_STASH_CHARS): Ist der Verlauf grösser, fallen
+// die vom aktuellen Stand am weitesten entfernten Schritte weg. Ohne Platz oder ohne Speicher geht der Verlauf
+// verloren, sonst ändert sich nichts.
+// Ein Stand ist der Text der App (JSON mit model.title und exampleId, js/app.js modelSnapshot). Steht darin der Titel
+// eines Beispiels unverändert (exampleTitle(id) liefert den deutschen Titel, null für kein Beispiel), reist er als
+// deutscher Schlüssel mit und kommt in der neuen Sprache zurück – wie der Titel des Systems selbst beim Start.
+export const HISTORY_STASH_CHARS = 1000000;
+
+function sessionStore() {
+  try {
+    return typeof sessionStorage === 'undefined' ? null : sessionStorage;
+  } catch {
+    // gesperrter Speicher
+    return null;
+  }
+}
+
+const isText = (value) => typeof value === 'string';
+
+// Titel eines Beispiels im Stand: toKey = true von der Sprache der Seite zum deutschen Schlüssel, sonst zurück
+function exampleTitleIn(snapshot, exampleTitle, toKey) {
+  if (!exampleTitle) return snapshot;
+  try {
+    const data = JSON.parse(snapshot);
+    const key = data && data.model && data.exampleId ? exampleTitle(data.exampleId) : null;
+    if (!isText(key) || !isText(data.model.title)) return snapshot;
+    const from = toKey ? t(key) : key;
+    const to = toKey ? key : t(key);
+    if (from === to || data.model.title.trim() !== from) return snapshot;
+    data.model.title = to;
+    return JSON.stringify(data);
+  } catch {
+    return snapshot;
+  }
+}
+
+// Verlauf { undo, redo, current } (älteste Schritte vorn) unter key ablegen; true, wenn er im Speicher steht
+export function stashHistory(key, { undo = [], redo = [], current = null } = {}, { storage = sessionStore(), maxChars = HISTORY_STASH_CHARS, exampleTitle = null } = {}) {
+  if (!storage) return false;
+  try {
+    storage.removeItem(key);
+    if (!isText(current) || !(undo.length || redo.length)) return false;
+    const neutral = (snapshot) => exampleTitleIn(snapshot, exampleTitle, true);
+    const back = undo.filter(isText).map(neutral);
+    const ahead = redo.filter(isText).map(neutral);
+    const data = { v: 1, current: neutral(current), undo: back, redo: ahead };
+    // Grösse wie im Speicher (JSON mit Escapes), je Stand mit Komma
+    const size = (snapshot) => JSON.stringify(snapshot).length + 1;
+    let total = JSON.stringify({ ...data, undo: [], redo: [] }).length + [...back, ...ahead].reduce((sum, snapshot) => sum + size(snapshot), 0);
+    // zu gross: vorn weg, was am weitesten weg liegt (ältester ↶-Schritt bzw. letzter ↷-Schritt)
+    while (total > maxChars && (back.length || ahead.length)) total -= size((back.length >= ahead.length ? back : ahead).shift());
+    if (total > maxChars || !(back.length || ahead.length)) return false;
+    storage.setItem(key, JSON.stringify(data));
+    return true;
+  } catch {
+    // voller oder gesperrter Speicher: ohne Verlauf weiter
+    try { storage.removeItem(key); } catch { /* egal */ }
+    return false;
+  }
+}
+
+// Abgelegten Verlauf holen und löschen: { undo, redo } (je höchstens limit Schritte, die nächsten bleiben) oder null,
+// wenn nichts da ist oder er nicht zu current passt (same(abgelegter Stand, current))
+export function takeHistory(key, current, { storage = sessionStore(), same = (a, b) => a === b, exampleTitle = null, limit = Infinity } = {}) {
+  if (!storage) return null;
+  let raw = null;
+  try {
+    raw = storage.getItem(key);
+    if (raw !== null) storage.removeItem(key);
+  } catch {
+    return null;
+  }
+  try {
+    const data = JSON.parse(raw || 'null');
+    if (!data || data.v !== 1 || !isText(data.current) || !Array.isArray(data.undo) || !Array.isArray(data.redo)) return null;
+    const local = (snapshot) => exampleTitleIn(snapshot, exampleTitle, false);
+    if (!same(local(data.current), current)) return null;
+    const keep = (list) => {
+      const texts = list.filter(isText);
+      return texts.slice(Math.max(0, texts.length - limit)).map(local);
+    };
+    return { undo: keep(data.undo), redo: keep(data.redo) };
+  } catch {
+    return null;
+  }
 }

@@ -20,7 +20,8 @@
 // Verweise wie in der Skizze: data-ref="A:<Stab-ID>", "L:<Last-ID>", "R:<Lager-Index>", "P:<Knoten-ID>".
 import { L } from './i18n.js';
 import { COLORS, barColor, barColorDark, BAR_MODE_LOAD } from './colors.js';
-import { label as fmt, escapeHtml } from '../shared/format.js';
+import { label as fmt, grouped, escapeHtml } from '../shared/format.js';
+import { groupText } from './model.js';
 
 export const PX_PER_CM = 96 / 2.54;
 // Unter dieser Breite (px) gilt die Zeichnung als schmal (Handy)
@@ -82,12 +83,13 @@ function painter(opts) {
   };
   // Wert für die Beschriftung: Stabkraft mit Vorzeichen (Zug +, Druck −), Lasten als Betrag; nach Stabfarben dazu
   // Zug/Druck im Text, „abgelesen“ ganze kN
-  // FW2-12: dieselbe Schreibweise wie die Skizze, mit Einheit: „U₁ = +16.00 kN“, „D₁ = −25.61 kN“
+  // FW2-12: dieselbe Schreibweise wie die Skizze, mit Einheit: „U₁ = +16.00 kN“, „D₁ = −25.61 kN“; ab 1 000 mit
+  // Tausendertrennung wie in den Tabellen: „D₁ = −1 250.00 kN“
   const value = (it, { unit = true, signed = false } = {}) => {
     const kind = kindOf(it);
     const v = signed && it.kind === 'bar' && kind !== 'zero' ? it.N : it.F;
     const plus = signed && it.kind === 'bar' && kind === 'tension' ? '+' : '';
-    return `${plus}${fmt(v, decimals)}${unit ? ' kN' : ''}`;
+    return `${plus}${grouped(v, decimals)}${unit ? ' kN' : ''}`;
   };
   const relation = readOff ? '≙' : '=';
   const stateWord = (it) => {
@@ -112,7 +114,8 @@ export function niceScale(v) {
   }
   return Number((10 * Math.pow(10, e)).toPrecision(12));
 }
-const plainNumber = (v) => String(Number(v.toPrecision(12)));
+// Zahl des Massstabs ohne angehängte Nullen, ab 1 000 mit Tausendertrennung wie in den Tabellen („1 cm ≙ 1 000 kN“)
+const plainNumber = (v) => groupText(String(Number(v.toPrecision(12))));
 
 // ---------------------------------------------------------------- Bausteine
 
@@ -190,10 +193,12 @@ function rich(content, size, names = null) {
 const LBL = { size: 11.5, weight: 600 };
 const LBL_PLACE = 12;
 
+// (Schätzung je Zeichen; das schmale Leerzeichen der Tausendertrennung U+202F ist im Browser etwa 0.14 em breit und
+// zählt wie „i“ mit 0.3)
 function textWidth(content, size) {
   const plain = String(content).replace(/_/g, '');
   let w = 0;
-  for (const ch of plain) w += /[0-9.,−\-+ ]/.test(ch) ? 0.56 : /[ilI'′|]/.test(ch) ? 0.3 : /[mwMW≙]/.test(ch) ? 0.85 : 0.6;
+  for (const ch of plain) w += /[0-9.,−\-+ ]/.test(ch) ? 0.56 : /[ilI'′|\u202f]/.test(ch) ? 0.3 : /[mwMW≙]/.test(ch) ? 0.85 : 0.6;
   return w * size;
 }
 

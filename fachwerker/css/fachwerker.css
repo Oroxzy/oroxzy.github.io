@@ -250,10 +250,9 @@ table.fw-grid td.fw-node select { min-width: 52px; }
   html.sc-cover #figure :is(.fw-tri, .fw-zero-mark, [data-ref^="R:"]) { visibility: hidden; }
 }
 
-/* Tippflächen ab 40 px (--ctl-h-touch) auf Tablet und Handy: Menüs „Ansicht“ und „Bild speichern“, Sprungleiste */
+/* Tippflächen (--ctl-h-touch) auf Tablet und Handy: Menüs „Ansicht“ und „Bild speichern“ (die Sprungleiste regelt shared/app.css) */
 @container app (max-width: 980px) {
   .view-menu > summary { min-height: var(--ctl-h-touch); }
-  .jump-bar button { min-height: var(--ctl-h-touch); }
 }
 
 /* Einrasten und Raster: breit in der Werkzeugleiste, am Handy im Menü „Ansicht“ */
@@ -457,7 +456,7 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 @container app (width < 1400px) { #wideButton { display: none; } }
 /* Immer mit Beschriftung «▥ Breitbild» wie in den anderen Apps (die Breitenstufen der Kopfzeile in shared/app.css
    halten die Knopfzeile auch damit einzeilig, nachgemessen 981–1920 px, Deutsch und Englisch, mit und ohne „Zuletzt“) */
-@container app (max-width: 980px) { .fw-sketch-col > .card, .fw-result-col > .card { scroll-margin-top: 58px; } }
+@container app (max-width: 980px) { .fw-sketch-col > .card, .fw-result-col > .card { scroll-margin-top: var(--jump-margin); } }
 @media screen {
   @container app (min-width: 1400px) {
     html.wide .layout { grid-template-columns: minmax(340px, 430px) minmax(0, 1fr); }

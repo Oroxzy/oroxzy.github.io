@@ -14,6 +14,7 @@
 // frame.toModel(px, py) zurück. Bildschirm → SVG über Rechteck und viewBox des <svg> (gilt auch mit Schrift-Zoom).
 import { nodeMap, nextId, normAngle, LIMITS, SIDES, SAME_POINT, nodeLabel, barLabel, loadLabel, supportLetters, loadComponents } from './model.js';
 import { L } from './i18n.js';
+import { grouped } from '../shared/format.js';
 
 export const TOOLS = ['select', 'node', 'bar', 'support', 'load', 'cut'];
 export const SNAP_PX = 9; // Fangweite in Bildschirmpixeln
@@ -362,7 +363,8 @@ export function fallbackFigure(model, result, view = {}) {
     const dash = zero ? ' stroke-dasharray="6 4"' : '';
     const label = [];
     if (view.showNames !== false) label.push(barLabel(model, bar.id));
-    if (ok && view.showValues !== false) label.push(zero ? '0' : `${N > 0 ? '+' : '−'}${Math.abs(N).toFixed(decimals)}`);
+    // ab 1 000 mit Tausendertrennung wie in den Tabellen
+    if (ok && view.showValues !== false) label.push(zero ? '0' : `${N > 0 ? '+' : '−'}${grouped(Math.abs(N), decimals)}`);
     const mx = (ax + bx) / 2;
     const my = (ay + by) / 2;
     parts.push(`<g data-ref="A:${bar.id}" data-ends="P:${bar.a},P:${bar.b}"><line x1="${r2(ax)}" y1="${r2(ay)}" x2="${r2(bx)}" y2="${r2(by)}" stroke="transparent" stroke-width="12"/>`
@@ -395,7 +397,7 @@ export function fallbackFigure(model, result, view = {}) {
     const tailY = tipY - uy * 46;
     const head = `M${r2(tipX)} ${r2(tipY)} L${r2(tipX - ux * 10 - uy * 5)} ${r2(tipY - uy * 10 + ux * 5)} L${r2(tipX - ux * 10 + uy * 5)} ${r2(tipY - uy * 10 - ux * 5)}z`;
     parts.push(`<g data-ref="L:${load.id}"><line x1="${r2(tailX)}" y1="${r2(tailY)}" x2="${r2(tipX - ux * 8)}" y2="${r2(tipY - uy * 8)}" stroke="#b8329e" stroke-width="2.4"/><path d="${head}" fill="#b8329e"/>`
-      + `<text x="${r2(tailX - ux * 6)}" y="${r2(tailY - uy * 6 + 4)}" text-anchor="middle" font-size="11.5" fill="#b8329e" stroke="#ffffff" stroke-width="3" paint-order="stroke">${esc(loadLabel(model, load.id))} = ${esc(Number(load.F).toFixed(Math.min(decimals, 2)))}</text></g>`);
+      + `<text x="${r2(tailX - ux * 6)}" y="${r2(tailY - uy * 6 + 4)}" text-anchor="middle" font-size="11.5" fill="#b8329e" stroke="#ffffff" stroke-width="3" paint-order="stroke">${esc(loadLabel(model, load.id))} = ${esc(grouped(Number(load.F), Math.min(decimals, 2)))}</text></g>`);
   });
   // Knoten
   model.nodes.forEach((n) => {

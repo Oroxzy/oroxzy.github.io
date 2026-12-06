@@ -21,13 +21,15 @@
 import { L } from './i18n.js';
 import './shared-lang.js';
 import { t } from '../shared/i18n.js';
-import { fixed, escapeHtml, length } from '../shared/format.js';
+import { fixed, grouped, escapeHtml, length } from '../shared/format.js';
 import {
-  tex, step, eq, res, note, given, relation, approxMark, approxRewind, roundingNote, underlined, unit, checkMark, why,
-  ROUNDING_NOTE, sumTitle, checkTitle, AXIS_HINT, SENSE_HINT, NO_HORIZONTAL, senseHtml, turn, momentTerm as momentTex, signedSum,
-  equationTex, reactionTex, pivotSwitch as pivotButtons,
+  tex as sharedTex, step, eq as sharedEq, res as sharedRes, note, given, relation, approxMark, approxRewind, roundingNote, underlined, unit,
+  checkMark, why, ROUNDING_NOTE, sumTitle, checkTitle, AXIS_HINT, SENSE_HINT, NO_HORIZONTAL, senseHtml, turn, momentTerm as momentTex,
+  signedSum, equationTex, reactionTex, pivotSwitch as pivotButtons,
 } from '../shared/steps.js';
-import { nodeLabel, barLabel, loadLabel, supportLetters, texLabel, reactsX, reactsZ, loadComponents, nodeMap, indexMap } from './model.js';
+import {
+  nodeLabel, barLabel, loadLabel, supportLetters, texLabel, reactsX, reactsZ, loadComponents, nodeMap, indexMap, groupText, groupTex,
+} from './model.js';
 import { COLORS, forceKind, barColor, barColorIndex, BAR_MODE_LOAD } from './colors.js';
 import { messageText } from './messages.js';
 import { planSolution, nodeStep, determinacy as countDeterminacy } from './truss-plan.js';
@@ -45,6 +47,13 @@ const ARROW = { up: '\\uparrow', down: '\\downarrow', right: '\\rightarrow', lef
 const ARROW_TEXT = { up: '↑', down: '↓', right: '→', left: '←' };
 // „= 0“ ohne Umbruch vor der Null: KaTeX bricht nur nach Relationen und Operatoren um, {=} ist keine
 const EQ0 = '\\;{=}\\;0';
+
+// Zahlen ab 1 000 mit Tausendertrennung wie in den Tabellen (Restpunkt Prüfrunde 2): Jede Formelzeile geht durch
+// groupTex (model.js, „\,“ zwischen den Dreiergruppen wie BeamSmith Web), erst wenn sie fertig ist – relation()
+// vergleicht davor die reine Zahl („1234.56“), es entsteht also kein zusätzliches „≈“. Text und Skizzen: grouped/groupText.
+const tex = (source, display) => sharedTex(groupTex(source), display);
+const eq = (source) => sharedEq(groupTex(source));
+const res = (source) => sharedRes(groupTex(source));
 
 // „≈“ (Prüfrunde 2, X-4): Kommt im Lösungsweg bzw. Ritterschnitt eins vor, steht oben der gemeinsame Hinweis
 // (shared/steps.js: relation() zählt jedes „≈“, roundingNote(mark) zeigt den Hinweis, wenn seit approxMark() eines
@@ -137,7 +146,8 @@ function loadHtml(ctx, loadId, comp) {
 // Betrag einer Last(komponente) als Text: Eingabewerte ohne Informationsverlust, Komponenten schräger Lasten gerundet
 const loadValueText = (ctx, loadId, value) => (loadInfo(ctx, loadId).inclined ? fixed(Math.abs(value), ctx.mid) : length(Math.abs(value), ctx.mid));
 
-const hnum = (v, digits) => fixed(v, digits).replace('-', '−');
+// Zahl als Text (Tabellen, Freischnittskizze, Hinweise): echtes Minus, ab 1 000 mit Tausendertrennung
+const hnum = (v, digits) => grouped(v, digits);
 
 // Dezimalen für sig gültige Ziffern, mindestens min, höchstens 8
 export function sigDigits(v, min, sig = 3) {
@@ -320,7 +330,7 @@ function termInfo(ctx, key, pivot, t) {
     : `${L('Hebelarm', 'lever arm')} ${leverText} m ${L('bis', 'to')} ${pivot.name} · ${senseWords(t.sense)}`;
   const what = t.wanted
     ? `<b>${t.name}</b> ${L('gesucht', 'unknown')}, ${t.comp === 'x' ? L('nach rechts', 'to the right') : L('nach oben', 'upwards')} ${L('angenommen', 'assumed')}`
-    : `<b>${t.name}</b> = ${t.forceText} kN ${dirWord(t.dir)}`;
+    : `<b>${t.name}</b> = ${groupText(t.forceText)} kN ${dirWord(t.dir)}`;
   return {
     key, ref: t.ref, pivotRef: `S:${pivot.support}`, px: P.x, pz: P.z, x: N.x, z: N.z, comp: t.comp,
     lever: t.lever, leverText, sense: t.sense, tip: `${what} · ${arm}`,
@@ -465,7 +475,7 @@ export function supportChips(model, result, { decimals = 2, roman = false } = {}
       const v = reactionRef(ctx, i, comp);
       if (!Number.isFinite(v)) return;
       const zero = isZero(v, d);
-      pieces.push(`<span class="fw-chip-val">${supHtml(ctx, i, comp)} = ${fixed(zero ? 0 : Math.abs(v), d)}&nbsp;kN${zero ? '' : `&nbsp;${v > 0 ? pos : neg}`}</span>`);
+      pieces.push(`<span class="fw-chip-val">${supHtml(ctx, i, comp)} = ${grouped(zero ? 0 : Math.abs(v), d)}&nbsp;kN${zero ? '' : `&nbsp;${v > 0 ? pos : neg}`}</span>`);
     };
     if (reactsX(s)) piece('x', '→', '←');
     if (reactsZ(s)) piece('z', '↑', '↓');
@@ -645,11 +655,12 @@ function svgName(name, rest = '') {
   if (/^\d+$/.test(t)) return `S${sub(t)}`;
   return `${escapeHtml(t)}${tail}`;
 }
-// Breite einer Beschriftung in px (12 px Schrift, Index kleiner) für den Ausschnitt
+// Breite einer Beschriftung in px (12 px Schrift, Index kleiner) für den Ausschnitt; das schmale Leerzeichen der
+// Tausendertrennung (U+202F) zählt wie ein Punkt
 const svgTextWidth = (content) => {
   const plain = content.replace(/<tspan[^>]*font-size="9"[^>]*>([^<]*)<\/tspan>/g, (m, s) => '\u0001'.repeat(s.length)).replace(/<[^>]+>/g, '').replace(/&[a-z#0-9]+;/g, '_');
   let w = 0;
-  for (const c of plain) w += c === '\u0001' ? 5 : /[ .,:]/.test(c) ? 3.4 : 6.9;
+  for (const c of plain) w += c === '\u0001' ? 5 : /[ .,:\u202f]/.test(c) ? 3.4 : 6.9;
   return w;
 };
 
@@ -1118,8 +1129,8 @@ function summaryStep(ctx, number, extra = '') {
     let cells;
     if (!Number.isFinite(N)) cells = '<td class="num">–</td><td class="num">–</td>';
     else if (isZero(N, d)) cells = `<td class="num c" colspan="2">0 (${escapeHtml(L('Nullstab', 'zero-force bar'))})</td>`;
-    else if (N < 0) cells = `<td class="num fw-sol-c" style="--fw-col:${COLORS.compressionInk}">${fixed(-N, d)}</td><td class="num"></td>`;
-    else cells = `<td class="num"></td><td class="num fw-sol-t" style="--fw-col:${COLORS.tensionInk}">${fixed(N, d)}</td>`;
+    else if (N < 0) cells = `<td class="num fw-sol-c" style="--fw-col:${COLORS.compressionInk}">${grouped(-N, d)}</td><td class="num"></td>`;
+    else cells = `<td class="num"></td><td class="num fw-sol-t" style="--fw-col:${COLORS.tensionInk}">${grouped(N, d)}</td>`;
     return `<tr data-ref="A:${id}"><td>${barHtml(ctx, id)}</td>${cells}</tr>`;
   });
   const table = `<table class="sol-table fw-sol-summary" style="margin-top:0"><thead><tr><th scope="col">${escapeHtml(L('Stab', 'Bar'))}</th><th scope="col" class="num">${escapeHtml(L('Druck', 'Compression'))} [kN]</th><th scope="col" class="num">${escapeHtml(L('Zug', 'Tension'))} [kN]</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;

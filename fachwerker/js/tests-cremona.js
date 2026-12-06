@@ -546,6 +546,51 @@ function layoutGroup() {
   return { title: 'Cremonaplan: Überschriften, Grund unter Texten, dichte Pläne (Prüfrunde 05.12.)', checks };
 }
 
+// ---------------------------------------------------------------- Tausendertrennung (Restpunkt Prüfrunde 2)
+// Werte ab 1 000 wie in den Ergebnistabellen mit schmalem Leerzeichen (U+202F): Beschriftung, abgelesen, Massstab
+function groupingGroup() {
+  const checks = [];
+  const T = '\u202f';
+  const LONG = /(^|[^\d.A-Za-z])\d{4,}/;
+  // Texte einzeln (Indizes als eigene Wörter), damit benachbarte Zahlen nicht zu einer langen verschmelzen
+  const spaced = (svg) => svg.replace(/<style>[\s\S]*?<\/style>/g, '').replace(/<[^>]+>/g, ' ').replace(/&amp;/g, '&');
+  const numbers = (text) => (text.match(/[−+]?\d{1,3}(?:\u202f\d{3})+(?:\.\d+)?/g) || []).join(' ');
+  const model = clone(EXAMPLES.find((e) => e.id === 'trapez').model);
+  model.loads.forEach((l) => { l.F *= 100; });
+  const r = solveTruss(model);
+  const plan = cremonaPlan(model, r);
+  const nodeA = forcePolygon(model, r, 1);
+  const seen = {};
+  for (const lang of ['de', 'en']) {
+    setLanguage(lang, { store: false });
+    const svgs = [drawForcePolygon(nodeA, { width: 640, withNode: true }).svg, drawForcePolygon(nodeA, { readOff: true }).svg, drawCremona(plan, { width: 800 }).svg];
+    const [fa, read, pc] = svgs.map(plainText);
+    const want = [
+      [fa, `D1 = −2${T}561.25 kN`], [fa, `U1 = +1${T}600.00 kN`], [fa, `Az = 2${T}000.00 kN`], [fa, `1${T}500 kN`],
+      [read, `D1 ≙ −2${T}561 kN`], [read, `Az ≙ 2${T}000 kN`],
+      [pc, `U2 = +2${T}800.00 kN`], [pc, 'D3 = −640.31 kN'], [pc, `1${T}000 kN`],
+    ];
+    const missing = want.filter(([text, part]) => !text.includes(part)).map(([, part]) => part);
+    const long = svgs.map(spaced).find((t) => LONG.test(t));
+    seen[lang] = svgs.map((svg) => numbers(plainText(svg))).join(' | ');
+    checks.push({ ok: !missing.length && !long, text: `Trapez ×100 (${lang}): Krafteck, abgelesen und Cremonaplan getrennt (D1 = −2 561.25 kN, D1 ≙ −2 561 kN, Massstab 1 500 kN)${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}${long ? ` – ohne Trennung: ${long.match(LONG)[0]}` : ''}` });
+  }
+  setLanguage('de', { store: false });
+  checks.push({ ok: seen.de === seen.en && seen.de.length > 0, text: 'Trapez ×100: dieselben getrennten Zahlen in DE und EN' });
+  // längere Beschriftungen: nicht mehr Überdeckungen als mit den Lasten im Original
+  const crowd = (m) => {
+    const s = solveTruss(m);
+    const polygons = m.nodes.map((n) => forcePolygon(m, s, n.id)).filter((d) => d.ok);
+    const p = cremonaPlan(m, s);
+    return [343, 800].reduce((sum, width) => sum + polygons.reduce((t, d) => t + drawForcePolygon(d, { withNode: true, width }).crowded, 0), 0)
+      + (p.ok ? [343, 800, 1400].reduce((sum, width) => sum + drawCremona(p, { width }).crowded, 0) : 0);
+  };
+  const before = crowd(EXAMPLES.find((e) => e.id === 'trapez').model);
+  const after = crowd(model);
+  checks.push({ ok: after === 0 && before === 0, text: `Trapez ×100: Krafteck je Knoten (343/800 px) und Cremonaplan (343/800/1400 px) ohne Überdeckung (${after}, Original ${before})` });
+  return { title: 'Krafteck und Cremonaplan: Tausendertrennung (Restpunkt Prüfrunde 2)', checks };
+}
+
 export function testGroups() {
-  return [polygonGroup(), stepGroup(), cremonaGroup(), failureGroup(), figureGroup(), layoutGroup()];
+  return [polygonGroup(), stepGroup(), cremonaGroup(), failureGroup(), figureGroup(), layoutGroup(), groupingGroup()];
 }

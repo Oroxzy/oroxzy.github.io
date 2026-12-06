@@ -29,7 +29,7 @@ import { planSolution } from './truss-plan.js';
 import { renderSolution, supportChips, APPROX_NOTE } from './solution.js';
 import { lang as sharedLang, t as sharedT, tr as sharedTr, pickLang, LANG_KEY } from '../shared/i18n.js';
 import { step, roundingNoteHtml, pivotSwitch } from '../shared/steps.js';
-import { parseNumber, numberIssue, grouped } from '../shared/format.js';
+import { parseNumber, numberIssue, grouped, THIN } from '../shared/format.js';
 
 const near = (a, b, tol = 1e-9) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
 const example = (id) => clone(EXAMPLES.find((e) => e.id === id).model);
@@ -340,6 +340,11 @@ function figureGroup() {
   const empty = fallbackFigure(emptyModel(), solveTruss(emptyModel()), { width: 600 });
   const [ex, ez] = empty.frame.toModel(...empty.frame.toScreen(1, 1));
   checks.push({ ok: empty.frame.scale > 0 && near(ex, 1) && near(ez, 1), text: 'leeres Fachwerk: Zeichenfläche mit Abbildung (Knoten setzen möglich)' });
+  // Restpunkt Prüfrunde 2: Stabkräfte und Lasten ab 1 000 mit Tausendertrennung wie in den Tabellen
+  const big = clone(model);
+  big.loads.forEach((l) => { l.F *= 100; });
+  const bigTexts = [...fallbackFigure(big, solveTruss(big), { width: 800, decimals: 2 }).svg.matchAll(/<text[^>]*>(.*?)<\/text>/g)].map((m) => m[1].replace(/<[^>]+>/g, ''));
+  checks.push({ ok: bigTexts.includes(`D1 −2${THIN}561.25`) && bigTexts.includes(`F1 = 1${THIN}000.00`) && bigTexts.includes('D3 −640.31') && !bigTexts.some((t) => /\d{4}/.test(t)), text: 'Ersatz-Skizze mit hundertfachen Lasten: „D1 −2 561.25“, „F1 = 1 000.00“ getrennt' });
   return { title: 'Oberfläche: Ersatz-Skizze', checks };
 }
 
@@ -422,6 +427,12 @@ function resultGroup() {
   const cut = ritterCut(model, result, [6, 8, 2]);
   const ritter = ritterHtml(model, result, cut, { decimals: 2 });
   checks.push({ ok: cut.ok && (ritter.match(/class="sol-step"/g) || []).length === 3 && ritter.includes('\\Sigma M_{(3)}') && ritter.includes('\\Sigma V = 0') && ritter.includes('-24.00') && ritter.includes('28.00') && /Knoten \w+, \w+, \w+ \(/.test(ritter), text: 'Ritterschnitt Trapez (O1, D3, U2): ΣM um Knoten 3, ΣV bei parallelen Gurten, −24 / 28 kN' });
+  // Restpunkt Prüfrunde 2: auch der Ersatz-Ritterschnitt trennt ab 1 000 mit „\,“ (wie solution.js)
+  const bigModel = clone(model);
+  bigModel.loads.forEach((l) => { l.F *= 100; });
+  const bigResult = solveTruss(bigModel);
+  const bigRitter = ritterHtml(bigModel, bigResult, ritterCut(bigModel, bigResult, [6, 8, 2]), { decimals: 2 });
+  checks.push({ ok: bigRitter.includes('O_{1} = \\underline{\\underline{-2\\,400.00\\,\\text{kN}}}') && bigRitter.includes('2\\,000.00\\,\\text{kN}\\cdot 4.00') && !/\d{4}\.\d\d/.test(bigRitter), text: 'Ritterschnitt mit hundertfachen Lasten: Tausendertrennung im TeX (O1 = −2 400.00 kN)' });
   const empty = resultTexts(emptyModel(), solveTruss(emptyModel()));
   checks.push({ ok: !empty.errors.length && empty.hints.length === 1 && empty.status.hint && /Knoten setzen/.test(empty.status.text), text: 'leeres Fachwerk: neutraler Hinweis „Nächster Schritt“, kein roter Fehler' });
   const noSupport = example('trapez');

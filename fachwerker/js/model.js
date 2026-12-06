@@ -15,6 +15,7 @@
 // }
 // IDs sind ganze Zahlen ≥ 0 und bleiben beim Löschen anderer Elemente gleich (Verweise, Desktop-Datei).
 // Angezeigt wird die Position in der Liste + 1 (keine Lücken nach dem Löschen).
+import { THIN } from '../shared/format.js';
 
 export const LIMITS = { nodes: 200, bars: 500, supports: 200, loads: 400, name: 24, title: 120, coord: 1e5, force: 1e9 };
 export const SUPPORT_KINDS = ['fest', 'los'];
@@ -173,6 +174,80 @@ export function texLabel(text) {
   m = t.match(/^([A-Za-z]+)_\{?([A-Za-z0-9,]+)\}?$/);
   if (m) return `${m[1].length > 1 ? `\\mathrm{${m[1]}}` : m[1]}_{${m[2]}}`;
   return `\\mathrm{${esc(t)}}`;
+}
+
+// ---------------------------------------------------------------- Tausendertrennung
+
+// Tausendertrennung wie in den Tabellen (shared/format.js grouped: schmales geschütztes Leerzeichen U+202F ab 1 000) für
+// eine schon formatierte Zahl: „1234.50“ → „1 234.50“, „−12500“ → „−12 500“. Dezimalen, kleinere Zahlen und Text ohne
+// Zahl am Anfang bleiben, wie sie sind.
+const GROUPS = /\B(?=(\d{3})+(?!\d))/g;
+export const groupText = (text) => String(text).replace(/^([-−+]?)(\d{4,})/, (m, sign, int) => `${sign}${int.replace(GROUPS, THIN)}`);
+
+// Dieselbe Trennung in TeX wie in BeamSmith Web (EI, Querschnittswerte): „\,“ zwischen den Dreiergruppen, „1234.56“ →
+// „1\,234.56“. Für ganze Formelzeilen: Getrennt wird jede Zahl ab 1 000, nicht aber Indizes (_{1234}, ^{…}), die
+// Argumente von \text, \mathrm, \htmlData und \color (Markierungen wie term=…, Farben wie #15803d), Ziffern direkt hinter
+// einem Buchstaben (x2) und Dezimalen. Zweimal angewendet ändert sich nichts. relation() (shared/steps.js) bekommt
+// vorher die reine Zahl; erst die fertige Zeile wird so geschrieben.
+const TEX_VERBATIM = new Set(['text', 'mathrm', 'htmlData', 'color', 'textcolor', 'operatorname', 'begin', 'end']);
+export function groupTex(source) {
+  const s = String(source);
+  // Ende der Klammergruppe ab s[from] === '{' (maskierte Klammern \{ \} zählen nicht)
+  const groupEnd = (from) => {
+    let depth = 0;
+    for (let k = from; k < s.length; k++) {
+      if (s[k] === '\\') k++;
+      else if (s[k] === '{') depth++;
+      else if (s[k] === '}' && --depth === 0) return k + 1;
+    }
+    return s.length;
+  };
+  let out = '';
+  let prev = ''; // zuletzt übernommenes Zeichen ausserhalb von Befehlen ('' nach einem Befehl)
+  let i = 0;
+  while (i < s.length) {
+    const c = s[i];
+    if (c === '\\') {
+      const word = /^\\([a-zA-Z]+|[\s\S])/.exec(s.slice(i, i + 40)) || ['\\', ''];
+      out += word[0];
+      i += word[0].length;
+      prev = '';
+      if (TEX_VERBATIM.has(word[1])) {
+        while (s[i] === ' ') out += s[i++];
+        if (s[i] === '{') {
+          const end = groupEnd(i);
+          out += s.slice(i, end);
+          i = end;
+        }
+      }
+      continue;
+    }
+    if (c === '_' || c === '^') {
+      out += c;
+      i++;
+      while (s[i] === ' ') out += s[i++];
+      if (s[i] === '{') {
+        const end = groupEnd(i);
+        out += s.slice(i, end);
+        i = end;
+      } else if (i < s.length && s[i] !== '\\') {
+        out += s[i++];
+      }
+      prev = '';
+      continue;
+    }
+    if (c >= '0' && c <= '9') {
+      const run = /^\d+/.exec(s.slice(i))[0];
+      out += run.length >= 4 && !/[A-Za-z.]/.test(prev) ? run.replace(GROUPS, '\\,') : run;
+      i += run.length;
+      prev = run[run.length - 1];
+      continue;
+    }
+    out += c;
+    prev = c;
+    i++;
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------- Eingabe prüfen

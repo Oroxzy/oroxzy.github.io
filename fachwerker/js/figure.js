@@ -18,7 +18,7 @@
 import { L } from './i18n.js';
 import { nodeLabel, barLabel, loadLabel, supportLetters, normAngle } from './model.js';
 import { COLORS as FORCE_COLORS, barColor as ownBarColor, barColorDark as ownBarColorDark, BAR_MODE_LOAD } from './colors.js';
-import { label, fixed, length as lengthText, escapeHtml } from '../shared/format.js';
+import { label, fixed, grouped, length as lengthText, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
 
 // Helle Zeichenfarben (Attribute). Kraftfarben aus js/colors.js; die dunklen Gegenstücke stehen in css/figure.css.
@@ -82,11 +82,11 @@ export function barState(N, decimals = 2) {
   return N > 0 ? 'tension' : 'compression';
 }
 
-// Stabkraft mit Vorzeichen: „+12.50“, „−6.40“, „0“
+// Stabkraft mit Vorzeichen: „+12.50“, „−6.40“, „0“; ab 1 000 mit Tausendertrennung wie in den Tabellen: „−1 250.00“
 export function forceText(N, decimals = 2) {
   if (!fin(N)) return '–';
   if (isDisplayZero(N, decimals)) return '0';
-  return `${N > 0 ? '+' : ''}${label(N, decimals)}`;
+  return `${N > 0 ? '+' : ''}${grouped(N, decimals)}`;
 }
 
 // Masszahl wie im Kurs immer mit 2 Dezimalen (4.00, 2.50, 1.46), in einer Kette also einheitlich
@@ -118,6 +118,7 @@ function textWidth(content, size, weight) {
   let w = 0;
   for (const ch of text) {
     if (/[0-9]/.test(ch)) w += 0.56;
+    else if (ch === '\u202f') w += 0.14; // schmales Leerzeichen der Tausendertrennung (im Browser ≈ 0.14 em)
     else if (/[.,:;' ]/.test(ch)) w += 0.28;
     else if (/[+=−\-–]/.test(ch)) w += 0.58;
     else if (/[A-Z]/.test(ch)) w += 0.66;
@@ -622,7 +623,7 @@ function planDecorations(model, nodes, solved, result, v) {
         tip = start;
       }
       const name = `${plan.support.letter}_${c.key}`;
-      const text = ` = ${label(Math.abs(c.value), v.decimals)}${unit}`;
+      const text = ` = ${grouped(Math.abs(c.value), v.decimals)}${unit}`;
       const entry = { key: c.key, normal: c.key === normalKey, wall: !vertical, withNormal: hasNormal, name, text, tail, tip, start, far, body, tOut, g, index };
       plan.reactions.push(entry);
       plan.pts.push(tail, tip);
@@ -662,7 +663,7 @@ function planDecorations(model, nodes, solved, result, v) {
     entry.name = name;
     // schmal oder dicht: nur der Name, der Wert steht in der Lastentabelle (sonst verdecken die Texte die Stäbe
     // und schieben das Fachwerk vom Rand weg)
-    entry.text = v.k.compact || v.dense ? '' : ` = ${label(load.F, v.decimals)}${unit}`;
+    entry.text = v.k.compact || v.dense ? '' : ` = ${grouped(load.F, v.decimals)}${unit}`;
     const w = richWidth(name, entry.text, v.k.label, 500) + 6;
     const lh = v.k.label * 1.4;
     const p = beside(far, u, w, lh);
@@ -1469,6 +1470,9 @@ export function drawFigure(model, result, view = {}) {
       if (!namesOnly && more && (name || force)) variants.push({ name, tail: variants[0].tail, more: '', size });
       const last = variants[variants.length - 1];
       variants.push({ name: last.name, tail: last.tail, more: last.more, size: Math.min(size, 9.5 * v.k.scale) });
+      // zuletzt ohne „ = “ wie am Handy („O₁ −2 561.25“): grosse Kräfte mit Tausendertrennung sind länger und fänden
+      // sonst in dichten Fachwerken öfter nur einen Platz auf einer anderen Beschriftung
+      if (name && force && last.tail === ` = ${force}`) variants.push({ name, tail: ` ${force}`, more: '', size: Math.min(size, 9.5 * v.k.scale) });
       for (const vr of variants) {
         vr.w = richWidth(vr.name, vr.tail + vr.more, vr.size, 600) + (vr.size < 11 ? 7 : 10);
         vr.h = vr.size + (vr.size < 11 ? 4 : 6);

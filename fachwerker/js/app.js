@@ -12,7 +12,7 @@
 // geladen. Fehlt eines, läuft die Seite mit einem Platzhalter weiter (Skizze: schlichte Ersatz-Skizze aus editor.js).
 import {
   emptyModel, clone, sanitizeModel, nodeMap, nodeLabel, barLabel, loadLabel, supportLetters, barGeometry, normAngle, nextId,
-  modelKey, reactsX, reactsZ, LIMITS, SIDES, inputIssues, texLabel,
+  modelKey, reactsX, reactsZ, LIMITS, SIDES, inputIssues, texLabel, groupTex,
 } from './model.js';
 import { barColor, barColorDark, barColorRules } from './colors.js';
 import { step, eq, res, underlined, unit } from '../shared/steps.js';
@@ -692,7 +692,8 @@ export function ritterHtml(model, result, cut, { decimals = 2, roman = false } =
     }
     const kind = isZeroShown(value, d) ? L('Nullstab', 'zero-force bar') : value > 0 ? L('Zug', 'tension') : L('Druck', 'compression');
     const shown = isZeroShown(value, d) ? fixed(0, d) : fixed(value, d);
-    out.push(step(k + 1, escapeHtml(head), '', eq(body) + res(`${S} = ${underlined(`${shown}${unit('kN')}`)}\\quad\\text{(${kind})}`)));
+    // Zahlen ab 1 000 mit Tausendertrennung „\,“ wie im Lösungsweg (model.js groupTex)
+    out.push(step(k + 1, escapeHtml(head), '', eq(groupTex(body)) + res(groupTex(`${S} = ${underlined(`${shown}${unit('kN')}`)}\\quad\\text{(${kind})}`))));
   });
   return out.join('');
 }

@@ -54,6 +54,38 @@ function groupsWithRef(svg, prefix) {
   return [...svg.matchAll(new RegExp(`<g class="([^"]*)" data-ref="(${prefix}:\\d+)"[^>]*>(.*?)</g>`, 'g'))].map((m) => ({ cls: m[1], ref: m[2], body: m[3] }));
 }
 
+// gedrehte Kästen der gesetzten Beschriftungen (frame.labels) und ihre Überdeckung (Trennachsen)
+const poly = (b) => {
+  const c = Math.cos(b.ang);
+  const s = Math.sin(b.ang);
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [b.cx + (c * i * b.w) / 2 - (s * j * b.h) / 2, b.cy + (s * i * b.w) / 2 + (c * j * b.h) / 2]);
+};
+const depth = (P, Q) => {
+  let min = Infinity;
+  for (const R of [P, Q]) {
+    for (let i = 0; i < 4; i++) {
+      const [x1, y1] = R[i];
+      const [x2, y2] = R[(i + 1) % 4];
+      const l = Math.hypot(y1 - y2, x2 - x1);
+      const n = [(y1 - y2) / l, (x2 - x1) / l];
+      const a = P.map(([x, y]) => x * n[0] + y * n[1]);
+      const b = Q.map(([x, y]) => x * n[0] + y * n[1]);
+      const d = Math.min(Math.max(...a), Math.max(...b)) - Math.max(Math.min(...a), Math.min(...b));
+      if (d <= 0) return 0;
+      min = Math.min(min, d);
+    }
+  }
+  return min;
+};
+const overlaps = (frame, filter = () => true) => {
+  const list = frame.labels.map((b) => ({ ...b, P: poly(b) }));
+  const out = [];
+  for (let i = 0; i < list.length; i++) {
+    for (let j = i + 1; j < list.length; j++) if (filter(list[i].tag, list[j].tag) && depth(list[i].P, list[j].P) > 1.5) out.push(`${list[i].tag}×${list[j].tag}`);
+  }
+  return out;
+};
+
 export function testGroups() {
   const groups = [];
 
@@ -400,37 +432,6 @@ export function testGroups() {
   // ---------------------------------------------------------------- Handy und leeres Blatt
   {
     const checks = [];
-    // gedrehte Kästen der gesetzten Beschriftungen (frame.labels) und ihre Überdeckung (Trennachsen)
-    const poly = (b) => {
-      const c = Math.cos(b.ang);
-      const s = Math.sin(b.ang);
-      return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => [b.cx + (c * i * b.w) / 2 - (s * j * b.h) / 2, b.cy + (s * i * b.w) / 2 + (c * j * b.h) / 2]);
-    };
-    const depth = (P, Q) => {
-      let min = Infinity;
-      for (const R of [P, Q]) {
-        for (let i = 0; i < 4; i++) {
-          const [x1, y1] = R[i];
-          const [x2, y2] = R[(i + 1) % 4];
-          const l = Math.hypot(y1 - y2, x2 - x1);
-          const n = [(y1 - y2) / l, (x2 - x1) / l];
-          const a = P.map(([x, y]) => x * n[0] + y * n[1]);
-          const b = Q.map(([x, y]) => x * n[0] + y * n[1]);
-          const d = Math.min(Math.max(...a), Math.max(...b)) - Math.max(Math.min(...a), Math.min(...b));
-          if (d <= 0) return 0;
-          min = Math.min(min, d);
-        }
-      }
-      return min;
-    };
-    const overlaps = (frame, filter = () => true) => {
-      const list = frame.labels.map((b) => ({ ...b, P: poly(b) }));
-      const out = [];
-      for (let i = 0; i < list.length; i++) {
-        for (let j = i + 1; j < list.length; j++) if (filter(list[i].tag, list[j].tag) && depth(list[i].P, list[j].P) > 1.5) out.push(`${list[i].tag}×${list[j].tag}`);
-      }
-      return out;
-    };
     const visible = EXAMPLES.filter((e) => !e.hidden);
     const named = { labels: { nodes: true, bars: true } };
     for (const width of [800, 1400]) {
@@ -736,6 +737,53 @@ export function testGroups() {
     setLanguage('de', { store: false });
     checks.push({ ok: enNote.includes('Bar names and forces: see table'), text: 'Hinweis auf Englisch: „Bar names and forces: see table“' });
     groups.push({ title: 'Skizze: Handy und dichte Fachwerke (Prüfrunde 05.12.)', checks });
+  }
+
+  // ---------------------------------------------------------------- Tausendertrennung (Restpunkt Prüfrunde 2)
+  // Stabkräfte, Lagerkräfte und Lasten ab 1 000 wie in den Ergebnistabellen mit schmalem Leerzeichen (U+202F)
+  {
+    const checks = [];
+    const T = '\u202f';
+    const named = { labels: { nodes: true, bars: true } };
+    const textsOf = (svg, cls) => [...svg.matchAll(new RegExp(`<g class="lbl ${cls}[^"]*"[^>]*>(.*?)</g>`, 'g'))].map((m) => m[1].replace(/<[^>]+>/g, ''));
+    const LONG = /(^|[^\d.A-Za-z])\d{4,}/;
+    const pairs = [[forceText(-2561.25), `−2${T}561.25`], [forceText(1000), `+1${T}000.00`], [forceText(999.994), '+999.99'], [forceText(-1234.5, 0), `−1${T}235`], [forceText(12.5), '+12.50']];
+    checks.push({ ok: pairs.every(([got, want]) => got === want), text: `Stabwert ab 1 000 getrennt, darunter wie bisher: ${pairs.map(([got]) => got).join(', ')}` });
+    const big = (ex, factor) => {
+      const m = clone(ex.model);
+      m.loads.forEach((l) => { l.F *= factor; });
+      return m;
+    };
+    const tz = big(byId('trapez'), 100);
+    const seen = {};
+    for (const language of ['de', 'en']) {
+      setLanguage(language, { store: false });
+      const { svg } = drawFigure(tz, solveTruss(tz), { width: 800, decimals: 2, ...named });
+      const values = textsOf(svg, 'fw-value');
+      const reactions = textsOf(svg, 'fw-reaction');
+      const loads = textsOf(svg, 'fw-load-label');
+      const all = [...values, ...reactions, ...loads];
+      const ok = values.includes(`D1 = −2${T}561.25`) && values.includes(`U2 = +2${T}800.00`) && values.includes('D3 = −640.31')
+        && reactions.includes(`Az = 2${T}000.00 kN`) && loads.includes(`F1 = 1${T}000.00 kN`) && loads.includes('F5 = 500.00 kN')
+        && !all.some((t) => LONG.test(t));
+      seen[language] = all.join(' | ');
+      checks.push({ ok, text: `Trapez ×100, 800 px (${language}): Stäbe, Lager und Lasten getrennt (${[values[2], reactions[0], loads[0]].join('; ')})` });
+    }
+    setLanguage('de', { store: false });
+    checks.push({ ok: seen.de === seen.en, text: 'Trapez ×100: dieselben Zahlen in DE und EN' });
+    // längere Schilder: keine Beschriftung überdeckt eine andere (Schätzung der Textbreite ohne Browser)
+    for (const factor of [100, 1000]) {
+      const hits = [];
+      for (const ex of EXAMPLES.filter((e) => !e.hidden)) {
+        const m = big(ex, factor);
+        for (const width of [343, 440, 800, 1400]) hits.push(...overlaps(drawFigure(m, solveTruss(m), { width, ...named }).frame).map((h) => `${ex.id}@${width}: ${h}`));
+      }
+      checks.push({ ok: !hits.length, text: `alle Beispiele mit ${factor}-fachen Lasten in 343/440/800/1400 px: keine Beschriftung überdeckt eine andere${hits.length ? ` – ${hits.slice(0, 3).join(', ')}` : ''}` });
+    }
+    // knappe Form ohne „ = “ nur als letzter Ausweg: bei normalen Lasten in 800 und 1400 px überall „Name = Wert“
+    const terse = EXAMPLES.filter((e) => !e.hidden && solveTruss(e.model).ok).flatMap((ex) => [800, 1400].flatMap((width) => textsOf(drawFigure(ex.model, solveTruss(ex.model), { width, ...named }).svg, 'fw-value').filter((t) => /\d/.test(t) && !t.includes(' = ')).map((t) => `${ex.id}@${width}: ${t}`)));
+    checks.push({ ok: !terse.length, text: `normale Lasten, 800/1400 px: Stabschilder mit „ = “${terse.length ? ` – ohne: ${terse.slice(0, 3).join(', ')}` : ''}` });
+    groups.push({ title: 'Skizze: Tausendertrennung (Restpunkt Prüfrunde 2)', checks });
   }
 
   return groups;

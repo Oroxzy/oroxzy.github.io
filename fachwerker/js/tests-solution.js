@@ -11,8 +11,8 @@ import { ritterCut, ritterForBar } from './ritter.js';
 import { renderSolution, renderRitter, primeFirst, sigText, angleText, lenText } from './solution.js';
 import { stepOutline, outlineErrors } from '../shared/steps.js';
 import { setLanguage } from './i18n.js';
-import { fixed } from '../shared/format.js';
-import { barLabel, texLabel, supportLetters, reactsX, reactsZ } from './model.js';
+import { fixed, grouped } from '../shared/format.js';
+import { barLabel, texLabel, supportLetters, reactsX, reactsZ, groupTex, groupText } from './model.js';
 
 const DEG = Math.PI / 180;
 const decode = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
@@ -27,7 +27,10 @@ function flatten(html) {
     .replace(/<div class="sol-(eq|res)([^"]*)"><code>([^<]*)<\/code> <span class="fw-sol-word">([^<]*)<\/span><\/div>/g, (m, k, c, code, word) => `<div class="sol-${k}${c}"><code>${code}\\ \\ \\text{${word}}</code></div>`);
 }
 
-// Schritte mit ihren Formelzeilen: [{ html, eqs: [tex], ress: [tex], codes: [tex] }]
+// Tausendertrennung im TeX („1\,234.56“, groupTex in model.js) für das Nachrechnen wieder weglassen: „1234.56“
+const ungroup = (tex) => String(tex).replace(/(\d)\\,(?=\d{3}(?!\d))/g, '$1');
+
+// Schritte mit ihren Formelzeilen (Zahlen ohne Tausendertrennung): [{ html, eqs: [tex], ress: [tex], codes: [tex] }]
 function sections(source) {
   const out = [];
   const html = flatten(source);
@@ -35,9 +38,9 @@ function sections(source) {
   let m;
   while ((m = re.exec(html))) {
     const body = m[1];
-    const eqs = [...body.matchAll(/<div class="sol-eq"><code>([\s\S]*?)<\/code><\/div>/g)].map((x) => decode(x[1]));
-    const ress = [...body.matchAll(/<div class="sol-res"><code>([\s\S]*?)<\/code><\/div>/g)].map((x) => decode(x[1]));
-    const codes = [...body.matchAll(/<code>([\s\S]*?)<\/code>/g)].map((x) => decode(x[1]));
+    const eqs = [...body.matchAll(/<div class="sol-eq"><code>([\s\S]*?)<\/code><\/div>/g)].map((x) => ungroup(decode(x[1])));
+    const ress = [...body.matchAll(/<div class="sol-res"><code>([\s\S]*?)<\/code><\/div>/g)].map((x) => ungroup(decode(x[1])));
+    const codes = [...body.matchAll(/<code>([\s\S]*?)<\/code>/g)].map((x) => ungroup(decode(x[1])));
     out.push({ html: body, eqs, ress, codes });
   }
   return out;
@@ -124,10 +127,10 @@ function solutionErrors(model, result, html, d, lang) {
     const inLine = allRes.some((t) => t.startsWith(`${T} = `) && t.includes(want) && t.includes(`\\text{(${kind(N)})`));
     const inZero = zero && allRes.some((t) => t.includes(`${T} = `) && t.includes(`\\underline{\\underline{${fixed(0, d)}\\,\\text{kN}}}`));
     if (!inLine && !inZero) errors.push(`${barLabel(model, bar.id)} = ${fixed(N, d)} fehlt im Lösungsweg`);
-    // Tabelle der Zusammenfassung
+    // Tabelle der Zusammenfassung (ab 1 000 mit Tausendertrennung wie die Ergebnistabellen)
     const row = html.match(new RegExp(`<tr data-ref="A:${bar.id}">([\\s\\S]*?)</tr>`));
     const cell = row ? row[1] : '';
-    const okRow = zero ? /colspan="2">0 \(/.test(cell) : N < 0 ? cell.includes(`>${fixed(-N, d)}</td><td class="num"></td>`) : cell.includes(`<td class="num"></td><td class="num fw-sol-t" style="--fw-col:${COLORS.tensionInk}">${fixed(N, d)}</td>`);
+    const okRow = zero ? /colspan="2">0 \(/.test(cell) : N < 0 ? cell.includes(`>${grouped(-N, d)}</td><td class="num"></td>`) : cell.includes(`<td class="num"></td><td class="num fw-sol-t" style="--fw-col:${COLORS.tensionInk}">${grouped(N, d)}</td>`);
     if (!okRow) errors.push(`Tabelle: ${barLabel(model, bar.id)} falsch (${cell.replace(/<[^>]+>/g, ' ')})`);
   });
   const letters = supportLetters(model);
@@ -744,6 +747,102 @@ export function testGroups() {
     }
     setLanguage('de', { store: false });
     groups.push({ title: 'Lösungsweg: Genauigkeit der Zwischenwerte und Texte (Prüfrunde 05.12.)', checks });
+  }
+
+  // ---------------------------------------------------------------- Tausendertrennung (Restpunkt Prüfrunde 2)
+  // Kräfte ab 1 000 getrennt wie in den Ergebnistabellen: im TeX mit „\,“ (wie BeamSmith Web), im Text mit U+202F.
+  // „=“/„≈“ entscheidet relation() mit der reinen Zahl – die Trennung darf kein zusätzliches „≈“ bringen.
+  {
+    const checks = [];
+    const T = '\u202f';
+    const unit = [
+      [groupText('1234.56'), `1${T}234.56`],
+      [groupText('-2561.25'), `-2${T}561.25`],
+      [groupText('−12500'), `−12${T}500`],
+      [groupText('999.99'), '999.99'],
+      [groupText('0.12345'), '0.12345'],
+      [groupTex('N = 1234.56 - 12345678'), 'N = 1\\,234.56 - 12\\,345\\,678'],
+      [groupTex('S_{1234} = x2000 + 0.12345 + 999'), 'S_{1234} = x2000 + 0.12345 + 999'],
+      [groupTex('\\htmlData{term=m:1000}{2000\\,\\text{kN 1000}} {\\color{#151000}\\checkmark}'), '\\htmlData{term=m:1000}{2\\,000\\,\\text{kN 1000}} {\\color{#151000}\\checkmark}'],
+      [groupTex('\\dfrac{6000.00}{6.00}\\cdot1234'), '\\dfrac{6\\,000.00}{6.00}\\cdot1\\,234'],
+      [groupTex(groupTex('A_{z} = 2000.00')), 'A_{z} = 2\\,000.00'],
+      [ungroup(groupTex('-12345678.123')), '-12345678.123'],
+    ];
+    unit.forEach(([got, want], i) => checks.push({ ok: got === want, text: `groupText/groupTex ${i + 1}: „${got}“${got === want ? '' : ` statt „${want}“`}` }));
+
+    // Zahl ab 1 000 ohne Trennung: im TeX ohne Indizes und Markierungen, im Text ausserhalb der Formeln, in den
+    // Hinweisen der Hebelarm-Vorschau (data-terms)
+    const LONG = /(^|[^\d.A-Za-z])\d{4,}/;
+    const texBare = (t) => t.replace(/\\(htmlData|color|textcolor)\{[^{}]*\}/g, '').replace(/[_^]\{[^{}]*\}/g, '').replace(/[_^]\d/g, '');
+    const longIn = (html) => {
+      const out = [];
+      const tex = [...flatten(html).matchAll(/<code>([\s\S]*?)<\/code>/g)].map((m) => texBare(decode(m[1]))).find((t) => LONG.test(t));
+      if (tex) out.push(`TeX ohne Trennung: ${tex.slice(0, 90)}`);
+      const text = plainText(html.replace(/<code>[\s\S]*?<\/code>/g, ' '));
+      if (LONG.test(text)) out.push(`Text ohne Trennung: „${text.match(new RegExp(`.{0,30}${LONG.source}.{0,10}`))[0]}“`);
+      const tips = [...html.matchAll(/data-terms="([^"]*)"/g)].flatMap((m) => JSON.parse(decode(m[1]))).map((t) => t.tip.replace(/<[^>]+>/g, ''));
+      const bad = tips.find((t) => LONG.test(t));
+      if (bad) out.push(`Hinweis ohne Trennung: ${bad}`);
+      return { errors: out, tips };
+    };
+    const groupsOf = (html) => [...decode(html).matchAll(/\d{1,3}(?:(?:\\,|\u202f)\d{3})+(?:\.\d+)?/g)].map((m) => m[0]).sort().join(' ');
+
+    // gleichschenkliges Dreieck 45°, 2000 kN in der Spitze: Lager je 1000 kN, Stäbe −1414.21 kN – überall „=“
+    const tri = {
+      v: 1, title: '',
+      nodes: [{ id: 0, x: 0, z: 0, name: '' }, { id: 1, x: 6, z: 0, name: '' }, { id: 2, x: 3, z: 3, name: '' }],
+      bars: [{ id: 0, a: 0, b: 1, name: '' }, { id: 1, a: 0, b: 2, name: '' }, { id: 2, a: 1, b: 2, name: '' }],
+      supports: [{ node: 0, kind: 'fest', side: 'unten' }, { node: 1, kind: 'los', side: 'unten' }],
+      loads: [{ id: 0, node: 2, F: 2000, angle: 270, name: '' }],
+    };
+    const rTri = solveTruss(tri);
+    const planTri = planSolution(tri, rTri, {});
+    for (const method of ['joints', 'ritter']) {
+      for (const d of [0, 1, 2, 3]) {
+        const seen = {};
+        for (const lang of ['de', 'en']) {
+          setLanguage(lang, { store: false });
+          const html = renderSolution(tri, rTri, planTri, { decimals: d, method });
+          const tex = decode(flatten(html));
+          const errors = [...shapeErrors(html), ...solutionErrors(tri, rTri, html, d, lang), ...relationErrors(html, d).errors, ...longIn(html).errors];
+          if (/\\approx/.test(tex)) errors.push('„≈“');
+          if (html.includes('sol-round-note')) errors.push('Rundungshinweis');
+          for (const w of [2000, 1000, 1414.2135623731].map((v) => groupTex(fixed(v, d)))) if (!tex.includes(w)) errors.push(`${w} fehlt`);
+          if (!html.includes(`${grouped(1000, d)}`)) errors.push(`${grouped(1000, d)} fehlt in den Lagerkräften`);
+          seen[lang] = groupsOf(html);
+          checks.push({ ok: !errors.length, text: `Dreieck 2000 kN (${lang}, ${method}, ${d} Dez.): ${errors.length ? errors.slice(0, 4).join(' | ') : 'getrennt, kein „≈“'}` });
+        }
+        checks.push({ ok: seen.de === seen.en && seen.de.length > 0, text: `Dreieck 2000 kN (${method}, ${d} Dez.): dieselben getrennten Zahlen in DE und EN${seen.de === seen.en ? '' : ` – DE ${seen.de} | EN ${seen.en}`}` });
+      }
+    }
+
+    // Trapez mit hundertfachen Lasten: alle Verfahren, mit und ohne „Erklärt“, Ritterschnitt 1–1
+    const trapez = EXAMPLES.find((e) => e.id === 'trapez');
+    const big = clone(trapez.model);
+    big.loads.forEach((l) => { l.F *= 100; });
+    const rBig = solveTruss(big);
+    const planBig = planSolution(big, rBig, {});
+    for (const lang of ['de', 'en']) {
+      setLanguage(lang, { store: false });
+      for (const method of ['joints', 'cramer', 'ritter']) {
+        for (const explain of [false, true]) {
+          const html = renderSolution(big, rBig, planBig, { decimals: 2, method, explain });
+          const long = longIn(html);
+          const errors = [...shapeErrors(html), ...solutionErrors(big, rBig, html, 2, lang), ...relationErrors(html, 2).errors, ...long.errors];
+          if (!long.tips.some((t) => t.includes(`${T}000.00 kN`))) errors.push('kein getrennter Wert in der Hebelarm-Vorschau');
+          const top = rBig.N.reduce((k, v, i) => (Math.abs(v) > Math.abs(rBig.N[k]) ? i : k), 0);
+          if (!decode(html).includes(`${groupTex(fixed(rBig.N[top], 2))}\\,\\text{kN}`)) errors.push(`${barLabel(big, big.bars[top].id)} = ${groupTex(fixed(rBig.N[top], 2))} fehlt`);
+          checks.push({ ok: !errors.length, text: `Trapez ×100 (${lang}, ${method}${explain ? ', erklärt' : ''}): ${errors.length ? errors.slice(0, 4).join(' | ') : 'alle Zahlen ab 1 000 getrennt, Werte und „=“/„≈“ stimmen'}` });
+        }
+      }
+      const cutHtml = renderRitter(big, rBig, ritterCut(big, rBig, [6, 8, 2]), { decimals: 2, explain: true });
+      const dec = decode(flatten(cutHtml));
+      const errors = [...shapeErrors(cutHtml), ...relationErrors(cutHtml, 2).errors, ...longIn(cutHtml).errors];
+      if (!dec.includes('O_{1} = \\dfrac{-6\\,000.00}{2.50} = \\underline{\\underline{-2\\,400.00\\,\\text{kN}}}')) errors.push('O1 = −6 000.00/2.50 = −2 400.00');
+      checks.push({ ok: !errors.length, text: `Ritterschnitt 1–1 am Trapez ×100 (${lang}): ${errors.length ? errors.slice(0, 4).join(' | ') : 'getrennt, Werte und „=“/„≈“ stimmen'}` });
+    }
+    setLanguage('de', { store: false });
+    groups.push({ title: 'Lösungsweg: Tausendertrennung (Restpunkt Prüfrunde 2)', checks });
   }
   setLanguage('de', { store: false });
   return groups;
