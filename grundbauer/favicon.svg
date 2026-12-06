@@ -1,9 +1,12 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="1.5 1.6 29 23">
   <!-- Grundbauer: Geländeschnitt mit Wand – Erdseite rechts in Schichten, Baugrube links, Erddruckdreieck auf der Luftseite; flach wie die Logos von Fachwerker, StatiCulator, BeamSmith und TrigoBro -->
+  <!-- Auf dunklem Grund (dunkler Browser-Reiter, dunkle Kopfzeile) werden Wand und Linien hell, sonst verschwinden sie.
+       Als <img> folgt das Bild dem color-scheme der Seite, als Favicon dem Farbschema des Browsers. -->
+  <style>@media (prefers-color-scheme: dark) { .w1 { stop-color: #f8fafc } .w2 { stop-color: #cbd5e1 } .ln { stroke: #e2e8f0 } }</style>
   <defs>
     <linearGradient id="wall" gradientUnits="userSpaceOnUse" x1="0" y1="4" x2="0" y2="22">
-      <stop offset="0" stop-color="#7a6010"/>
-      <stop offset="1" stop-color="#3f320c"/>
+      <stop class="w1" offset="0" stop-color="#7a6010"/>
+      <stop class="w2" offset="1" stop-color="#3f320c"/>
     </linearGradient>
   </defs>
   <!-- Bodenschichten der Erdseite -->
@@ -14,7 +17,7 @@
   <!-- Erddruck: Dreieck auf der Luftseite -->
   <path d="M13.5 6.6V17H6.4z" fill="#ff6a61"/>
   <!-- Gelände und Baugrubensohle -->
-  <path d="M15.5 6H30M2 17H13.5" fill="none" stroke="#3f320c" stroke-width="0.9" stroke-linecap="round"/>
+  <path class="ln" d="M15.5 6H30M2 17H13.5" fill="none" stroke="#3f320c" stroke-width="0.9" stroke-linecap="round"/>
   <!-- Wand -->
   <rect x="13.5" y="3.4" width="2" height="18.4" rx="0.5" fill="url(#wall)"/>
 </svg>
