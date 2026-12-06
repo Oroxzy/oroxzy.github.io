@@ -13,10 +13,9 @@ const sideEn = (p) => (p.side === 'passive' ? 'passive' : p.side === 'atRest' ? 
 
 export const MESSAGES = {
   // Fehler
-  epInputInvalid: (p) => L(
-    `Der Erddruck wird nicht gerechnet: ${num(p.count)} Eingabe(n) ausserhalb der zulässigen Werte.`,
-    `Earth pressure is not calculated: ${num(p.count)} input(s) outside the permitted values.`,
-  ),
+  epInputInvalid: (p) => (Number(p.count) === 1
+    ? L('Der Erddruck wird nicht gerechnet: Eine Eingabe ist ungültig.', 'Earth pressure is not calculated: one input is invalid.')
+    : L(`Der Erddruck wird nicht gerechnet: ${num(p.count)} Eingaben sind ungültig.`, `Earth pressure is not calculated: ${num(p.count)} inputs are invalid.`)),
   epActiveProfileShort: (p) => L(
     `„Unterste Schicht fortsetzen“ ist aus: Die aktiven Schichten reichen nur bis ${num(p.value)} m, gerechnet wird bis ${num(p.depth)} m.`,
     `“Continue lowest layer” is off: the active layers only reach ${num(p.value)} m, the calculation needs ${num(p.depth)} m.`,

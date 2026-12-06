@@ -70,7 +70,8 @@ export function sumTex(values, digits) {
   return { tex: tex || '0', calc };
 }
 
-const htmlList = (items) => items.map((item) => escapeHtml(message(item))).join('<br>');
+// Meldungen runden wie Kopf und Karte (decimals = Stellen der Anzeige)
+const htmlList = (items, decimals = 2) => items.map((item) => escapeHtml(message(item, { decimals }))).join('<br>');
 
 // Hinweis-Schritt statt einer Ausnahme (fehlendes oder unvollständiges Ergebnis)
 function hintStep(ctx, title, html) {
@@ -98,7 +99,7 @@ function soilStep(ctx, sheet) {
     ));
   } else {
     const soilErrors = sheet.errors.filter((e) => ['spCohesion', 'spLayered', 'spProfileGap', 'spAnglesNotZero', 'spValueInvalid'].includes(e.code));
-    body += given(`${escapeHtml(L('Kap. 8 ist hier nicht anwendbar:', 'Chapter 8 does not apply here:'))}<br>${htmlList(soilErrors.length ? soilErrors : sheet.errors)}`);
+    body += given(`${escapeHtml(L('Kap. 8 ist hier nicht anwendbar:', 'Chapter 8 does not apply here:'))}<br>${htmlList(soilErrors.length ? soilErrors : sheet.errors, ctx.d)}`);
   }
   if (ctx.explain) {
     body += why(tx('Warum ein einheitlicher Boden?', 'Why one uniform soil?'), [
@@ -205,7 +206,7 @@ function coefficientStep(ctx, sheet) {
     )));
   }
   const invalid = sheet.errors.filter((e) => e.code === 'spCoefInvalid');
-  if (invalid.length) body += given(htmlList(invalid));
+  if (invalid.length) body += given(htmlList(invalid, ctx.d));
   if (coef.stale && coef.forKey && sheet.situation && coef.forKey !== sheet.situation.key) {
     body += given(escapeHtml(L(
       `Achtung: Die Beiwerte wurden für ${situationText(coef.forKey)} eingegeben, gerechnet wird jetzt für ${situation}. Bitte in der Tabelle nachsehen.`,
@@ -318,11 +319,11 @@ function modulusStep(ctx, sheet) {
     body += res(resultTex(`W_{\\text{${erf}},\\,${steel}}`, `\\dfrac{${M} \\cdot 1000}{${s}}`, W, d, 'cm^3/m', (Number(M) * 1000) / Number(s)));
   }
   const bad = sheet.errors.filter((e) => e.code === 'spSigmaInvalid');
-  if (bad.length) body += given(htmlList(bad));
+  if (bad.length) body += given(htmlList(bad, ctx.d));
   if (ctx.explain) {
     body += why(tx('Warum je Stahlsorte?', 'Why per steel grade?'), [
       tx('Ein festerer Stahl darf höher beansprucht werden (grösseres σ_zul); darum genügt ihm ein kleineres Widerstandsmoment.',
-        'A stronger steel may be stressed more (larger σ_allow); that is why a smaller section modulus is enough for it.'),
+        'A stronger steel may be stressed more (larger σ_lim); that is why a smaller section modulus is enough for it.'),
     ]);
   }
   addStep(ctx, L('Erforderliches Widerstandsmoment', 'Required section modulus'), body);
@@ -418,7 +419,7 @@ function hydraulicSteps(ctx, sheet) {
     return;
   }
   if (!hyd.valid) {
-    addStep(ctx, title, given(htmlList(hyd.errors)));
+    addStep(ctx, title, given(htmlList(hyd.errors, ctx.d)));
     return;
   }
 
@@ -551,7 +552,7 @@ function governingStep(ctx, sheet) {
       : tx(`Eingegeben ist T = ${T} m < ${Tg} m: Die Wand muss tiefer einbinden.`, `Entered T = ${T} m < ${Tg} m: the wall has to be embedded deeper.`));
   }
   const change = sheet.warnings.filter((w) => w.code === 'spCaseChangesAtTgov');
-  if (change.length) body += given(htmlList(change));
+  if (change.length) body += given(htmlList(change, ctx.d));
   if (ctx.explain) {
     body += why(tx('Warum die grössere Tiefe?', 'Why the larger depth?'), [
       tx('Die Wand muss beides können: im Boden stehen bleiben (Kap. 8) und den Grundbruch verhindern. Die tiefere Einbindung erfüllt den anderen Nachweis mit.',
@@ -573,7 +574,7 @@ export function sheetSolution(model, ep, sheet, opts = {}) {
     }
     if (!sheet.hydraulic) {
       // Grundeingaben fehlerhaft: computeSheetPile bricht vor dem Bemessen ab
-      const list = sheet.errors.length ? htmlList(sheet.errors) : escapeHtml(L('Die Eingaben reichen noch nicht für die Bemessung.', 'The input is not yet enough for the design.'));
+      const list = sheet.errors.length ? htmlList(sheet.errors, ctx.d) : escapeHtml(L('Die Eingaben reichen noch nicht für die Bemessung.', 'The input is not yet enough for the design.'));
       hintStep(ctx, title, `${escapeHtml(L('Noch nicht berechenbar:', 'Not yet calculable:'))}<br>${list}`);
       return finish(ctx);
     }
@@ -600,7 +601,7 @@ export function sheetSolution(model, ep, sheet, opts = {}) {
       governingStep(ctx, sheet);
     } else {
       const open = sheet.errors.filter((e) => ['spGovUndetermined', 'spTargetInvalid'].includes(e.code));
-      if (open.length) hintStep(ctx, L('Massgebende Einbindetiefe', 'Governing embedment depth'), htmlList(open));
+      if (open.length) hintStep(ctx, L('Massgebende Einbindetiefe', 'Governing embedment depth'), htmlList(open, ctx.d));
     }
     return finish(ctx);
   } catch (error) {

@@ -2,13 +2,23 @@
 // Spundwand Kap. 8, hydraulischer Grundbruch, Profilwahl und Desktop-Datei .erdinator. Alle Codes beginnen mit "sp".
 // Die Texte vertragen fehlende Parameter (dann „–“), damit nie „undefined“ oder „NaN“ erscheint.
 import { L } from './i18n.js';
+import { fixed } from '../shared/format.js';
 
-// Zahl für den Text: höchstens d Nachkommastellen, Minus als „−“, ∞ für unendlich, „–“ wenn keine Zahl
+// Zahl für den Text: höchstens d Nachkommastellen, Minus als „−“, ∞ für unendlich, „–“ wenn keine Zahl (Eingaben)
 const n = (value, d = 2) => {
   if (value === Infinity) return '∞';
   if (typeof value !== 'number' || !Number.isFinite(value)) return '–';
   return String(Number(value.toFixed(d))).replace('-', '−');
 };
+// Ergebnis (Tiefe, Länge) wie im Ergebniskopf und in der Karte: Nachkommastellen der Darstellung (o.decimals, sonst 2)
+const r = (value, o = {}) => {
+  if (value === Infinity) return '∞';
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '–';
+  const d = o && Number.isInteger(o.decimals) ? Math.min(4, Math.max(0, o.decimals)) : 2;
+  return fixed(value, d).replace('-', '−');
+};
+// Sicherheit wie in der Karte: immer 2 Stellen („1.00“, nicht „1“)
+const f2 = (value) => r(value, { decimals: 2 });
 const s = (value) => (value === null || value === undefined || value === '' ? '–' : String(value));
 
 const GREEK = { alpha: 'α', beta: 'β', delta: 'δ' };
@@ -50,7 +60,7 @@ const fileField = (p) => s(p.name);
 
 const WEB_ONLY = {
   coef: () => L('Beiwerte α, β, δ (Desktop: eigene Tabelle)', 'coefficients α, β, δ (desktop: own table)'),
-  sigma: () => L('zulässige Spannungen σ_zul', 'allowable stresses σ_allow'),
+  sigma: () => L('zulässige Spannungen σ_zul', 'allowable stresses σ_lim'),
   Fmin: () => L('eigener Wert F_min', 'custom F_min'),
   minPressure: () => L('Mindesterddruck aus', 'minimum earth pressure off'),
   ratioRequired: () => L('erforderliches E_ph/E_ah', 'required E_ph/E_ah'),
@@ -85,9 +95,9 @@ export const MESSAGES = {
   spSigmaInvalid: (p) => L(`Die zulässige Spannung für ${s(p.steel)} muss grösser als 0 sein.`, `The allowable stress for ${s(p.steel)} must be greater than 0.`),
 
   // ---------- Boden ----------
-  spProfileGap: (p) => L(
-    `Die Bodenschichten reichen nicht bis zum Spundwandfuss (Tiefe ${n(p.depth)} m). Unterste Schicht verlängern oder „unterste Schicht fortsetzen“ einschalten.`,
-    `The soil layers do not reach the toe of the sheet pile (depth ${n(p.depth)} m). Extend the lowest layer or switch on “continue lowest layer”.`),
+  spProfileGap: (p, o) => L(
+    `Die Bodenschichten reichen nicht bis zum Spundwandfuss (Tiefe ${r(p.depth, o)} m). Unterste Schicht verlängern oder „unterste Schicht fortsetzen“ einschalten.`,
+    `The soil layers do not reach the toe of the sheet pile (depth ${r(p.depth, o)} m). Extend the lowest layer or switch on “continue lowest layer”.`),
   spCohesion: (p) => L(
     `Die Bemessung nach Kap. 8 kennt keine Kohäsion: ${layerText(p)} hat c > 0. Mit α und β lässt sich nur kohäsionsloser Boden bemessen; der Erddruck bleibt schichtweise zu rechnen.`,
     `The chapter-8 design has no cohesion term: ${layerText(p)} has c > 0. α and β only apply to cohesionless soil; the earth pressure must still be calculated layer by layer.`),
@@ -122,15 +132,15 @@ export const MESSAGES = {
   spGovUndetermined: () => L(
     'Die massgebende Einbindetiefe ist nicht bestimmbar, weil der nötige Nachweis gegen hydraulischen Grundbruch nicht gerechnet werden kann.',
     'The governing embedment depth cannot be determined because the required check against hydraulic heave cannot be calculated.'),
-  spTargetInvalid: (p) => L(
-    `Die massgebende Einbindetiefe reicht bis ${n(p.depth)} m unter Gelände; bis dorthin erfüllt das Bodenprofil die Bedingungen von Kap. 8 nicht (${REASONS[p.reason] ? REASONS[p.reason]() : '–'}). Keine Länge bestimmbar.`,
-    `The governing embedment depth reaches ${n(p.depth)} m below ground; down to there the soil profile does not satisfy the chapter-8 conditions (${REASONS[p.reason] ? REASONS[p.reason]() : '–'}). No length can be determined.`),
-  spCaseChangesAtTgov: (p) => L(
-    `Mit der massgebenden Einbindetiefe ${n(p.depth)} m gilt Fall ${s(p.caseNew)} statt Fall ${s(p.case)}: Einbindetiefe übernehmen und die Beiwerte für Fall ${s(p.caseNew)} eingeben.`,
-    `With the governing embedment depth of ${n(p.depth)} m, case ${s(p.caseNew)} applies instead of case ${s(p.case)}: adopt the embedment depth and enter the coefficients for case ${s(p.caseNew)}.`),
-  spTBelowGov: (p) => L(
-    `Die eingegebene Einbindetiefe T = ${n(p.T)} m ist kleiner als die massgebende Einbindetiefe ${n(p.Tgov)} m.`,
-    `The entered embedment depth T = ${n(p.T)} m is smaller than the governing embedment depth of ${n(p.Tgov)} m.`),
+  spTargetInvalid: (p, o) => L(
+    `Die massgebende Einbindetiefe reicht bis ${r(p.depth, o)} m unter Gelände; bis dorthin erfüllt das Bodenprofil die Bedingungen von Kap. 8 nicht (${REASONS[p.reason] ? REASONS[p.reason]() : '–'}). Keine Länge bestimmbar.`,
+    `The governing embedment depth reaches ${r(p.depth, o)} m below ground; down to there the soil profile does not satisfy the chapter-8 conditions (${REASONS[p.reason] ? REASONS[p.reason]() : '–'}). No length can be determined.`),
+  spCaseChangesAtTgov: (p, o) => L(
+    `Mit der massgebenden Einbindetiefe ${r(p.depth, o)} m gilt Fall ${s(p.caseNew)} statt Fall ${s(p.case)}: Einbindetiefe übernehmen und die Beiwerte für Fall ${s(p.caseNew)} eingeben.`,
+    `With the governing embedment depth of ${r(p.depth, o)} m, case ${s(p.caseNew)} applies instead of case ${s(p.case)}: adopt the embedment depth and enter the coefficients for case ${s(p.caseNew)}.`),
+  spTBelowGov: (p, o) => L(
+    `Die eingegebene Einbindetiefe T = ${n(p.T, 3)} m ist kleiner als die massgebende Einbindetiefe ${r(p.Tgov, o)} m.`,
+    `The entered embedment depth T = ${n(p.T, 3)} m is smaller than the governing embedment depth of ${r(p.Tgov, o)} m.`),
   spDepthConvergence: () => L(
     'Die Einbindetiefe wurde nicht automatisch übernommen, weil sie sich nicht eindeutig einpendelt. Bitte Eingaben und Beiwerte prüfen.',
     'The embedment depth was not adopted automatically because it does not settle to a unique value. Please check the inputs and coefficients.'),
@@ -143,9 +153,9 @@ export const MESSAGES = {
 
   // ---------- Hydraulischer Grundbruch ----------
   spHydFminInvalid: () => L('Der eigene Wert F_min muss grösser als 0 sein.', 'The custom value F_min must be greater than 0.'),
-  spHydInsufficient: (p) => L(
-    `Hydraulischer Grundbruch: F = ${n(p.F)} < F_min = ${n(p.Fmin)} mit T = ${n(p.T)} m – die Einbindetiefe muss mindestens ${n(p.treq)} m sein.`,
-    `Hydraulic heave: F = ${n(p.F)} < F_min = ${n(p.Fmin)} with T = ${n(p.T)} m – the embedment depth must be at least ${n(p.treq)} m.`),
+  spHydInsufficient: (p, o) => L(
+    `Hydraulischer Grundbruch: F = ${f2(p.F)} < F_min = ${f2(p.Fmin)} mit T = ${n(p.T, 3)} m – die Einbindetiefe muss mindestens ${r(p.treq, o)} m sein.`,
+    `Hydraulic heave: F = ${f2(p.F)} < F_min = ${f2(p.Fmin)} with T = ${n(p.T, 3)} m – the embedment depth must be at least ${r(p.treq, o)} m.`),
   spHydTreqInfinite: () => L(
     'Unter der Sohle fehlt Boden mit γ′ > 0: Keine Einbindetiefe sichert gegen hydraulischen Grundbruch.',
     'There is no soil with γ′ > 0 below the base: no embedment depth secures against hydraulic heave.'),

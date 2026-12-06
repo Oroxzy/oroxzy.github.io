@@ -1,14 +1,14 @@
 /* Grundbauer Web – eigene Stile. Grundlage ist shared/app.css (Byte für Byte wie StatiCulator Web, nie dort ändern);
-   hier nur, was Grundbauer zusätzlich braucht: Akzent Ocker, Moduswahl, Eingabetabellen (Formularzeilen, Bodenschichten
-   mit Farbkennung), Skizze der Mauermasse, Ergebnistabellen, Breitbild.
-   Ocker ist dunkler und gelber als das Rostrot von Eisenlister und das Orange von TrigoBro; Blau bleibt dem Wasser,
-   Grün und Rot den Nachweisen (erfüllt / nicht erfüllt). */
+   hier nur, was Grundbauer zusätzlich braucht: Moduswahl, Eingabetabellen (Formularzeilen, Bodenschichten mit
+   Farbkennung), Skizze der Mauermasse, Ergebnistabellen, Breitbild.
+   Akzent Blau wie die ganze App-Familie (Prüfrunde 3): Bedienelemente, Fokus, Links, „← Alle Tools“ und der Namensteil
+   „bauer“ kommen aus shared/app.css (--accent, --brand). Ocker bleibt nur im Logo und in den Bodenfarben
+   (--gb-layer-*). Das Wasser ist ein eigenes, helleres Blau; Grün und Rot gehören den Nachweisen. */
 
 :root {
-  --accent: #7a6010;
-  --accent-soft: #f6efd9;
   --gb-water: #1d6fb8;
-  --gb-ok: #15803d;
+  /* erfüllt: etwas dunkler als --green, damit „✓“ auf dem grünlichen Grund 4.5 : 1 erreicht (Prüfrunde 3, M5) */
+  --gb-ok: #136c34;
   --gb-warn: #b45309;
   /* Farbkennung der Bodenschichten (Nummer der Schicht in ihrer Seite, ab 9 wieder von vorn); auch für die Skizze */
   --gb-layer-1: #ecd9a0;
@@ -20,78 +20,59 @@
   --gb-layer-7: #85705b;
   --gb-layer-8: #dccbb6;
   --gb-layer-line: #5c4708;
-  --flash: #c79a1c; --flash-dim: rgba(199, 154, 28, 0.3); --flash-glow: rgba(199, 154, 28, 0.45);
+  /* Aufblitzen nach Änderungen in der Akzentfarbe wie Fachwerker (shared/app.css: Neongrün) */
+  --flash: #3b82f6; --flash-dim: rgba(59, 130, 246, 0.3); --flash-glow: rgba(59, 130, 246, 0.45);
 }
 
 /* ---------- Kopfzeile ---------- */
-.brand h1 span { color: var(--accent); }
-.recent-picker[hidden] { display: none; }
-.gb-menu-button { display: none; }
-.lang-picker { display: inline-flex; align-items: center; }
-.lang-picker select { padding: 5px 6px; }
-.gb-share-short { display: none; }
-.topbar .gb-save-menu > summary { box-sizing: border-box; padding: 6px 11px; border-radius: 8px; background: var(--card); }
+/* Aufbau, Menü am Handy, Höhen und Breitenstufen: shared/header.js und shared/app.css („Kopfzeile“), gleich in allen
+   Apps (Muster Fachwerker). Hier nur, was Grundbauer dazu hat: „Speichern“ als kleines Menü (.json / .erdinator) und
+   „▥ Breitbild“ (Abschnitt Breitbild). */
+/* „Speichern“ sieht aus wie die übrigen Knöpfe: Die Regeln der Kopfzeile in shared/app.css gelten für <button>, der
+   <summary> bekommt hier dieselbe Höhe und bei mittlerer Breite dieselben engeren Ränder (wie fw-save-menu) */
+.topbar .gb-save-menu > summary { box-sizing: border-box; padding: 6px 11px; border-radius: var(--r-ctl); background: var(--card); }
 .topbar .gb-save-menu > summary:hover { border-color: #b8c2cc; }
 .topbar .gb-save-menu .view-menu-panel { min-width: 260px; }
 .topbar .gb-save-menu .view-menu-panel button { height: auto; }
-.topbar .gb-save-menu .view-menu-panel button[hidden] { display: none; }
-@container app (max-width: 640px) {
-  .gb-menu-button { display: inline-flex; align-items: center; gap: 5px; }
-  .topbar .actions:not(.gb-menu-open) .gb-menu-item { display: none; }
-  .topbar .actions.gb-menu-open .gb-menu-button { border-color: var(--accent); color: var(--accent); }
-  .topbar { gap: 6px 12px; padding-top: 8px; padding-bottom: 8px; }
-  .topbar .actions { position: relative; }
-  .topbar .gb-save-menu > summary { min-height: 40px; }
-  .brand .logo { width: 36px; height: 29px; }
-  .brand h1 { font-size: 17px; }
-  .brand p { font-size: 12px; }
-  .brand .gb-credit-sep { display: none; }
-  .brand .credit { display: block; }
-  .topbar .example-picker > span { flex: 0 0 56px; }
-}
-@container app (min-width: 641px) and (max-width: 980px) {
-  .topbar .example-picker { flex: 1 1 calc(50% - 6px); }
-}
 @container app (min-width: 981px) {
-  .recent-picker select { max-width: 120px; }
-  .example-picker select#exampleSelect { max-width: 250px; }
-  .topbar .actions :is(button, select) { height: 34px; }
-  .topbar .actions .gb-save-menu > summary { height: 34px; }
-  .topbar .actions .zoom-buttons button { padding-top: 0; padding-bottom: 0; }
-}
-/* 981–1200 px: Kopfzeile enger (Beschriftungen nur für Screenreader, Farbschema als Zeichen, „Drucken“ ohne „/ PDF“) */
-@container app (min-width: 981px) and (max-width: 1200px) {
-  .topbar .actions { gap: 4px; }
-  .topbar .example-picker > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .topbar .example-picker select#exampleSelect { max-width: 190px; }
-  .topbar .recent-picker select { max-width: 116px; }
-  .topbar :is(.gb-theme-word, .gb-print-pdf) { display: none; }
-  .topbar .theme-button { min-width: 0; }
-  .layout { grid-template-columns: minmax(340px, 380px) minmax(0, 1fr); gap: 14px; padding-left: 14px; padding-right: 14px; }
+  .topbar .actions .gb-save-menu > summary { height: var(--ctl-h); }
 }
 @container app (min-width: 981px) and (max-width: 1100px) {
-  .topbar .actions:has(> #recentPicker:not([hidden])) select#exampleSelect { max-width: 140px; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) :is(#newButton, #shareButton, #openButton, #printButton, #themeButton, .gb-save-menu > summary) { padding-left: 8px; padding-right: 8px; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) .gb-share-long { display: none; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) .gb-share-short { display: inline; }
+  .topbar .actions .gb-save-menu > summary { padding-left: 8px; padding-right: 8px; }
 }
-@container app (min-width: 1201px) and (max-width: 1399px) {
-  .topbar .actions:has(> #recentPicker:not([hidden])) .example-picker > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) select#exampleSelect { max-width: 220px; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) :is(.gb-theme-word, .gb-print-pdf) { display: none; }
-  .topbar .actions:has(> #recentPicker:not([hidden])) .theme-button { min-width: 0; }
+@container app (min-width: 1101px) and (max-width: 1279px) {
+  .topbar .actions:has(#recentPicker:not([hidden])) .gb-save-menu > summary { padding-left: 8px; padding-right: 8px; }
 }
-@container app (min-width: 1400px) and (max-width: 1499px) { .example-picker select#exampleSelect { max-width: 190px; } }
+@container app (max-width: 980px) {
+  .topbar .gb-save-menu > summary { min-height: var(--ctl-h-touch); }
+  /* H1: Die Kopfzeile ist hier nicht klebend, bildet aber (backdrop-filter) einen eigenen Stapel. Ohne diese Regel liegt
+     die klebende Sprungleiste (z-index 6) über dem Menü „Speichern“ und verdeckt die Zeile „.json“. Die Kopfzeile
+     rollt mit, darum stört der höhere Stapel beim Blättern nicht. */
+  .topbar { position: relative; z-index: 7; }
+}
+@container app (max-width: 640px) {
+  .topbar .actions { position: relative; }
+}
 
 /* ---------- Moduswahl ---------- */
 .gb-mode { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); width: 100%; margin: 4px 0 8px; }
 .gb-mode button { padding: 7px 4px; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.d-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: -4px; }
-.d-seg button.on:focus-visible { outline-color: #ffffff; }
+/* Fokus der Umschalter (Ring nach innen, auf dem gewählten weiss): shared/app.css. K8: Hover wie bei den übrigen
+   Knöpfen, auch für „Übersicht · Prüfung · Erklärt“ */
+.d-seg button:not(.on):hover { background: var(--soft); color: var(--accent); }
 @container app (max-width: 420px) {
   .gb-mode { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .gb-mode button:nth-child(3) { border-left: none; }
   .gb-mode button:nth-child(n + 3) { border-top: 1px solid var(--line); }
+}
+/* M8: Mit dem gemeinsamen Raster ist die Eingabespalte bei 1024 px breit genug (Knopf 101 px, „Earth pressure“ 84 px).
+   Knapp wird es nur noch, wenn die Karte schmaler als ein Viertel davon plus Rand ist (Fenster 421–430 px, grössere
+   Schrift): Englisch dann 2 × 2 wie am Handy statt „Earth press…“ */
+#taskCard { container: gbtask / inline-size; }
+@container gbtask (max-width: 380px) {
+  .gb-mode:lang(en) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gb-mode:lang(en) button:nth-child(3) { border-left: none; }
+  .gb-mode:lang(en) button:nth-child(n + 3) { border-top: 1px solid var(--line); }
 }
 /* Hinweis zum Modus: was gilt, was gesetzt wurde, was abweicht (nie still überschreiben) */
 .gb-mode-notice { display: flex; flex-direction: column; gap: 6px; margin: 0 0 8px; font-size: 12.5px; line-height: 1.4; }
@@ -121,6 +102,59 @@
 .gb-form tr.has-warn td.gb-sym { color: var(--gb-warn); }
 .gb-form label.check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
 .inputs input[type="checkbox"] { accent-color: var(--accent); }
+/* K3: Häkchen in den Formularzeilen so gross wie in „Bodenschichten“, Text daneben ohne Umbruch, solange Platz ist */
+.gb-form td.gb-val label.check { white-space: nowrap; }
+.gb-form td.gb-val label.check input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: none; }
+/* K2: Auswahllisten zeigen ihren Text ganz („Sporn aussen (Kipp L)“, „fine-grained (1.78)“): so breit wie nötig, höchstens
+   die Karte; die Zeile gibt dafür der Beschreibung weniger Platz */
+.gb-form td.gb-val:has(> select) { width: auto; min-width: 138px; }
+.gb-form td.gb-val > select { width: auto; min-width: 100%; max-width: min(240px, 100%); }
+/* M4: Platzhalter („Titel (optional)“, „keines“, „0“, „–“) mit dem Kontrast der grauen Hinweise statt Browser-Grau */
+.inputs input::placeholder, .self-check input::placeholder { color: var(--muted); opacity: 1; }
+/* H3, M2: Schmale Eingabespalte (320 px, oder Schrift 150 % am Handy): Beschreibung über dem Feld statt daneben, Symbol
+   links über beide Zeilen. Sonst schneidet die Karte Felder, Einheiten und Auswahllisten ab, und die Seite rollt quer. */
+.inputs { container: gbin / inline-size; }
+@container gbin (max-width: 330px) {
+  .gb-form, .gb-form > tbody { display: block; }
+  .gb-form tr { display: grid; grid-template-columns: 40px minmax(0, 1fr); column-gap: 4px; padding: 3px 0; }
+  .gb-form tr + tr { border-top: 1px solid var(--soft); }
+  .gb-form tr + tr td { border-top: none; }
+  .gb-form td { padding: 1px 0; }
+  .gb-form td.gb-sym { grid-row: 1 / span 2; width: auto; padding-top: 2px; }
+  .gb-form td.gb-desc { grid-column: 2; }
+  .gb-form td.gb-val, .gb-form td.gb-val:has(> select) { grid-column: 2; width: auto; min-width: 0; }
+  .gb-form td.gb-val > select { width: 100%; max-width: 100%; }
+  .gb-form td.gb-val label.cell span { min-width: 40px; }
+  .gb-form td.gb-val label.check { white-space: normal; }
+  .gb-form td.gb-val:has(> .gb-pair) { width: auto; }
+  .gb-form td.gb-val .gb-pair > label.cell { flex: 0 1 124px; }
+  #wallInputCard .gb-form td.gb-sym { width: auto; }
+  /* Bodenschichten: Felder etwas schmaler, damit die Zeile samt ✕ in die Karte passt (320 px, Stützmauer mit M_E) */
+  .inputs .gb-layers td.gb-nr { width: 28px; }
+  .inputs .gb-layers input[type="text"] { min-width: 34px; padding-inline: 3px; }
+  .inputs .gb-layers tr.gb-side .gb-side-row { flex-wrap: wrap; }
+}
+/* H3: Noch schmaler (Schrift 125–150 % am Handy) passen fünf Felder und ✕ nicht mehr nebeneinander. Die Felder teilen
+   sich die Zeile gleichmässig (bündig unter den Spaltenköpfen), ✕ steht rechts darunter. Ohne das rollte die Tabelle
+   in der Karte seitlich, und M_E und ✕ waren nicht zu sehen. */
+@container gbin (max-width: 280px) {
+  .inputs .gb-layers, .inputs .gb-layers > thead, .inputs .gb-layers > tbody { display: block; }
+  .inputs .gb-layers tr { display: flex; flex-wrap: wrap; align-items: center; }
+  .inputs .gb-layers :is(th, td) { flex: 1 1 0; width: auto; min-width: 0; }
+  .inputs .gb-layers :is(th, td):first-child { flex: 0 0 28px; }
+  .inputs .gb-layers th:last-child { display: none; }
+  .inputs .gb-layers tr[data-layer] > td.tools { flex: 1 0 100%; text-align: right; }
+  .inputs .gb-layers tr.gb-side > td, .inputs .gb-layers td.empty { flex: 1 0 100%; }
+  .inputs .gb-layers input[type="text"] { min-width: 0; font-size: 13px; }
+  .inputs .gb-layers th { padding-inline: 1px; }
+  .inputs .gb-layers th small { font-size: 10px; }
+}
+/* Versteckte Spaltenköpfe („Schicht“, „Aktionen“) bleiben in der Tabelle, wenn sie in der Karte rollt (shared/app.css,
+   sehr schmal) – sonst stand der letzte rechts ausserhalb und machte die Seite breiter */
+.inputs table.grid { position: relative; }
+/* H3: „Druckanzeige“ und „Dezimalstellen“ bleiben in der Karte (die lange Auswahl machte die ganze Seite breiter) */
+#viewCard .gb-options > label { max-width: 100%; }
+#viewCard select { max-width: 100%; min-width: 0; }
 .gb-options { gap: 8px 16px; margin-top: 10px; }
 .gb-options label.check { color: var(--text); cursor: pointer; }
 .gb-options label[hidden] { display: none; }
@@ -150,15 +184,15 @@
   .gb-layers td.tools button.gb-move { display: none; }
   .gb-form td.gb-val { width: 124px; }
 }
+/* Tablet und Handy: Tippziele --ctl-h-touch (44 px) wie in shared/app.css */
 @container app (max-width: 980px) {
-  .gb-layers td.tools button.icon { min-width: 40px; }
+  .gb-layers td.tools button.icon { min-width: var(--ctl-h-touch); min-height: var(--ctl-h-touch); }
   .gb-more > summary { padding-block: 11px; margin-block: -6px; }
   .self-check > summary { display: list-item; padding-top: 11px; padding-bottom: 11px; }
-  .view-menu > summary { min-height: 40px; }
-  .jump-bar button { min-height: 40px; }
+  .view-menu > summary { min-height: var(--ctl-h-touch); }
 }
 @container app (min-width: 641px) and (max-width: 980px) {
-  .gb-layers td.tools { width: 126px; }
+  .gb-layers td.tools { width: 140px; }
 }
 
 /* Stützmauer: Erklärskizze der Masse neben der Tabelle */
@@ -170,7 +204,9 @@
 .gb-ws-dim path { fill: none; stroke: var(--muted); stroke-width: 0.9; }
 .gb-ws-text text { fill: var(--text); font-size: 10.5px; font-style: italic; }
 .gb-ws-axis circle { fill: var(--card); stroke: var(--accent); stroke-width: 1.6; }
-.gb-wall-table td.gb-sym { width: 40px; }
+/* K3: alle drei Tabellen der Karte mit derselben Symbolspalte – sonst standen „Kippachse“, „Geländeneigung β“ und die
+   Teilsicherheitsbeiwerte 6 px weiter rechts als die Masse darüber */
+#wallInputCard .gb-form td.gb-sym { width: 40px; }
 
 /* ---------- Ergebniskopf ---------- */
 .result-head .task-title > * { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -183,6 +219,10 @@
 /* Stand bzw. Hinweis ganz zeigen: umbrechen statt mit „…“ abschneiden (der Hinweis „Beiwerte … eingeben“ ist die
    wichtigste Zeile, solange noch nichts gerechnet ist) */
 .result-head .task-title > .gb-status { white-space: normal; overflow: visible; }
+/* K5: Tablet und Handy – ein langer Titel darf zwei Zeilen haben (den Tooltip mit dem ganzen Titel gibt es dort nicht) */
+@container app (max-width: 980px) {
+  .result-head .task-title > strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
+}
 .gb-figure-notes { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .gb-figure-notes:has(#summary:empty):has(#messages:empty) { display: none; }
 .gb-figure-notes #summary { display: flex; flex-direction: column; gap: 6px; }
@@ -191,8 +231,14 @@
 .gb-note { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; }
 .gb-note:empty { display: none; }
 
-/* ---------- Skizze (Platzhalter, bis js/figure.js da ist) ---------- */
-.gb-figure-box svg { max-height: 62vh; }
+/* ---------- Skizze ---------- */
+/* Höchstens 62 % der Fensterhöhe, damit die ganze Skizze im Bild ist – aber nie unter 420 px: Am Handy quer
+   (812 × 375) war sie sonst nur 233 px hoch und die Beschriftung 4–5 px klein (Prüfrunde 3, H2) */
+.gb-figure-box svg { max-height: max(62vh, 420px); }
+.gb-figure-tools { display: flex; align-items: center; gap: 6px; }
+/* Bedienhinweise: keine Maus-Zeilen auf Touch-Geräten (Prüfrunde 2, Abschnitt 3) */
+@media (hover: none) and (pointer: coarse) { .help-list .gb-help-mouse { display: none; } }
+/* Platzhalter, bis js/figure.js da ist */
 .gb-fig .gb-fig-layer { stroke: var(--gb-layer-line); stroke-width: 0.8; stroke-opacity: 0.45; }
 .gb-fig .gb-fig-rest { fill: var(--soft); stroke: var(--line); stroke-width: 0.8; }
 .gb-fig .gb-fig-wall { fill: #55606e; stroke: #333c48; stroke-width: 1; }
@@ -222,9 +268,13 @@
 .gb-table sub { font-size: 0.75em; }
 .gb-table .gb-swatch { width: 11px; height: 11px; vertical-align: -1px; }
 .gb-tag { display: inline-block; margin-left: 6px; padding: 0 6px; border-radius: 999px; background: var(--soft); color: var(--muted); font-size: 11px; font-weight: 500; }
-.gb-tag.is-water { background: color-mix(in srgb, var(--gb-water) 14%, transparent); color: var(--gb-water); }
+/* M5: Schrift etwas dunkler (hell) bzw. heller (dunkel) als das Wasserblau, damit sie auf der Tönung 4.5 : 1 erreicht */
+.gb-tag.is-water { background: color-mix(in srgb, var(--gb-water) 14%, transparent); color: color-mix(in srgb, var(--gb-water) 78%, var(--text)); }
 .gb-tag.is-accent { background: var(--accent-soft); color: var(--accent); }
-.gb-kv { border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+/* K4: alle Listen gleich breit, Zahlen und Einheiten in festen Spalten (fluchten von Liste zu Liste) */
+.gb-kv { border-collapse: collapse; width: min(100%, 470px); table-layout: fixed; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.gb-kv td { width: 6.5em; }
+.gb-kv td + td { width: 4.6em; }
 .gb-kv th { padding: 4px 14px 4px 0; text-align: left; font-weight: 400; color: var(--muted); }
 .gb-kv td { padding: 4px 0; text-align: right; font-weight: 600; white-space: nowrap; }
 .gb-kv td + td { padding-left: 6px; text-align: left; font-weight: 400; color: var(--muted); }
@@ -257,7 +307,6 @@
 @media screen {
   html.sc-cover :is(#epBody, #sheetBody, #wallBody) { filter: blur(7px); pointer-events: none; user-select: none; }
 }
-.toast { width: max-content; max-width: calc(100vw - 32px); }
 
 /* ---------- Breitbild (Knopf «▥ Breitbild», app.js initWide) ---------- */
 /* Ab 1400 px drei Spalten: Eingabe | Skizze | Ergebnisse und Lösungsweg. Die Skizze bleibt beim Blättern stehen.
@@ -300,7 +349,7 @@
 .wide-split:hover::before, .wide-split.dragging::before, .wide-split:focus-visible::before { background: var(--accent); width: 3px; margin-left: -1.5px; }
 .wide-split:hover .wide-split-grip, .wide-split.dragging .wide-split-grip, .wide-split:focus-visible .wide-split-grip {
   border-color: var(--accent); color: var(--accent); transform: scale(1.08);
-  box-shadow: 0 4px 14px rgba(122, 96, 16, 0.28), 0 0 0 3px var(--bg, transparent); }
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28), 0 0 0 3px var(--bg, transparent); }
 .wide-split.dragging .wide-split-grip { background: var(--accent); color: #fff; }
 html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important; user-select: none !important; }
 @media (prefers-reduced-motion: reduce) { .wide-split-grip, .wide-split::before { transition: none; } }
@@ -314,6 +363,17 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
   .gb-kv { font-size: 11px; }
   :is(#epCard, #sheetCard, #wallCard, #solutionCard) > .card-head { break-after: avoid; }
   .gb-table tr, .gb-table thead, .gb-verdict { break-inside: avoid; }
+  /* M5: Zwischentitel nie allein am Seitenende – weder in den Ergebniskarten noch im Lösungsweg. Der Schritt ist am
+     Bildschirm ein Raster; im Ausdruck (eine Spalte, Ergebnis in der Rechnung) als Block, damit der Browser
+     „break-after: avoid“ am Titel beachtet */
+  .gb-result h3 { break-after: avoid; }
+  #solution .sol-step:not(.sol-flat) { display: block; }
+  #solution .sol-step > h3 { break-after: avoid; }
+  /* K10: kurze Tabellen (Kräfteparallelogramm, Schichten, Momente) nicht über den Seitenwechsel teilen; der Rahmen zum
+     Rollen am Bildschirm hätte im Druck keinen Sinn */
+  .gb-table-wrap { overflow: visible; break-inside: avoid; }
+  /* M4: „Einbindetiefe … übernehmen“ ist ein Knopf, kein Ergebnis */
+  .gb-verdict > button, .gb-verdict > br:has(+ button) { display: none !important; }
   .gb-figure-box svg { max-height: none; }
   #solution.gb-stale { opacity: 1; }
   .gb-verdict.is-bad { background: none; }
@@ -322,8 +382,6 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
 /* ---------- Dunkel (Ausdruck bleibt hell) ---------- */
 @media screen {
   html[data-theme="dark"] {
-    --accent: #e3bd55;
-    --accent-soft: #332a10;
     --gb-water: #6cb6f5;
     --gb-ok: #4ade80;
     --gb-warn: #fbbf24;
@@ -336,9 +394,8 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
     --gb-layer-7: #56483c;
     --gb-layer-8: #86786c;
     --gb-layer-line: #d8c58a;
-    --flash: #e3bd55; --flash-dim: rgba(227, 189, 85, 0.3); --flash-glow: rgba(227, 189, 85, 0.5);
+    --flash: #60a5fa; --flash-dim: rgba(96, 165, 250, 0.3); --flash-glow: rgba(96, 165, 250, 0.5);
   }
-  html[data-theme="dark"] .d-seg button.on, html[data-theme="dark"] .self-check-actions .primary { background: #8a6d14; border-color: #8a6d14; color: #ffffff; }
   html[data-theme="dark"] .gb-mode-notice > p.is-warn { background: #33290f; border-color: #6b5420; color: #fcd34d; }
   html[data-theme="dark"] .gb-verdict.is-bad { background: #3a1c1c; border-color: #7f2d2d; }
   html[data-theme="dark"] .gb-ws-body { fill: #3a4350; stroke: #9aa7b8; }
@@ -346,8 +403,8 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
   html[data-theme="dark"] .gb-fig text.gb-fig-in { fill: #f6efd9; }
   html[data-theme="dark"] .wide-split::before { background: #475569; }
   html[data-theme="dark"] .wide-split-grip { border-color: #64748b; color: #cbd5e1; background: #1e2633; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.5), 0 0 0 3px var(--bg, transparent); }
-  html[data-theme="dark"] .wide-split:hover::before, html[data-theme="dark"] .wide-split.dragging::before { background: #e3bd55; }
-  html[data-theme="dark"] .wide-split:hover .wide-split-grip, html[data-theme="dark"] .wide-split.dragging .wide-split-grip { border-color: #e3bd55; color: #f0d68a; }
+  html[data-theme="dark"] .wide-split:hover::before, html[data-theme="dark"] .wide-split.dragging::before { background: #60a5fa; }
+  html[data-theme="dark"] .wide-split:hover .wide-split-grip, html[data-theme="dark"] .wide-split.dragging .wide-split-grip { border-color: #60a5fa; color: #93c5fd; }
   html[data-theme="dark"] .gb-layers td.tools button.gb-move:hover { background: var(--accent-soft); }
 }
 
@@ -358,4 +415,8 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
 .gb-verdict.is-warn { background: #fff7e6; border: 1px solid #f5d48f; color: #7c3d06; }
 /* nur am Bildschirm: Der Ausdruck bleibt hell (data-theme setzt index.html immer, eine Abfrage des Systems braucht es nicht) */
 @media screen { html[data-theme="dark"] .gb-verdict.is-warn { background: #33290f; border-color: #6b5420; color: #fcd34d; } }
-@media print { .gb-details > summary { list-style: none; } }
+/* M4 (Druck): Die Momententabelle druckt offen (app.js öffnet sie vor dem Druck; hier dasselbe für Browser, die
+   ::details-content kennen) */
+/* M5 (Druck): Titel „Momente um die Kippachse“ nicht allein am Seitenende – die kurze Tabelle bleibt mit ihm zusammen */
+@media print { .gb-details { break-inside: avoid; } .gb-details > summary { list-style: none; break-after: avoid; color: var(--text); } }
+@media print { .gb-details::details-content { content-visibility: visible; } }

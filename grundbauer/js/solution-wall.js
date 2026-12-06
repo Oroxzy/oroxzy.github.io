@@ -26,15 +26,12 @@ const EPS = 1e-9;
 const shown = (value, digits) => Number(fixed(value, digits));
 const htmlNum = (value, digits) => fixed(value, digits).replace('-', '−');
 const digitsOf = (text) => (String(text).split('.')[1] || '').length;
-const msgList = (items) => items.map((item) => escapeHtml(message(item))).join('<br>');
+// Meldungen runden wie Kopf und Karte (decimals = Stellen der Anzeige)
+const msgList = (items, decimals = 2) => items.map((item) => escapeHtml(message(item, { decimals }))).join('<br>');
 
-// Summe gezeigter Zahlen; lange Summen dürfen zwischen den Gliedern umbrechen
-function sumLine(values, digits) {
-  const s = sumTex(values, digits);
-  // „{}“ vor dem Rechenzeichen: Das Stück nach dem Umbruch beginnt sonst mit einem Vorzeichen („+0.02“ statt „+ 0.02“)
-  if (values.length > 4) s.tex = s.tex.replace(/ ([+-]) /g, ' \\allowbreak {} $1 ');
-  return s;
-}
+// Summe gezeigter Zahlen. Lange Summen bricht KaTeX selbst nach den Rechenzeichen um; ein eigenes \allowbreak teilte
+// die Formel in Stücke (shared/steps.js texPieces), deren Abstände ungleich ausfielen („0.36  +0.02“, Prüfrunde 3, K9).
+const sumLine = (values, digits) => sumTex(values, digits);
 
 // Masse: so viele Stellen, wie die Eingaben brauchen (mindestens min)
 const inputDigits = (values, min) => Math.max(min, ...values.map((value) => digitsOf(length(value, min))));
@@ -190,7 +187,7 @@ function dimensionStep(ctx, wall) {
   body += given(`${escapeHtml(L('Kippachse:', 'Overturning axis:'))} ${escapeHtml(axisName(axis.key))}.`);
   body += eq(axis.key === 'toeL' ? `x_K = ${xK}${unit('m')}` : `x_K = ${AXIS_TEX[axis.key]} = ${xK}${unit('m')}`);
   const warn = wall.warnings.filter((w) => ['wallAxisFallback', 'wallEmbedmentMismatch', 'wallBaseAboveSole'].includes(w.code));
-  if (warn.length) body += given(msgList(warn));
+  if (warn.length) body += given(msgList(warn, ctx.d));
   if (ctx.explain) {
     body += why(tx('Warum eine Kippachse?', 'Why an overturning axis?'), [
       tx('Kippt die Mauer, dreht sie sich um eine Kante in der Sohle. Jede Kraft wirkt dann mit ihrem Abstand zu dieser Kante (Hebel). Üblich ist die vordere Kante des Sporns; die anderen Kanten zeigen, wie stark das Ergebnis von der Wahl abhängt.',
@@ -625,11 +622,14 @@ function slidingStep(ctx, wall, sym) {
     const sl = sumLine(list.map((p) => Math.abs(p.F)), d);
     return eq(`${lhs} = ${sl.tex} ${relation(sl.calc, fixed(value, d))} ${fixed(value, d)}${unit('kN/m')}`);
   };
-  body += sumOf('E_{\\text{ah}}', driving, s.EAct);
+  // eigenes Zeichen: die Summe enthält den Wasserdruck und ist nicht Σ E_ah der Erddruck-Tabelle (Prüfrunde 3, M1)
+  body += sumOf('H_{\\text{dst}}', driving, s.EAct);
   if (s.ECoh > 0) body += sumOf('E_{\\text{c}}', cohesion, s.ECoh);
   if (s.EPass > 0) body += sumOf('E_{\\text{ph}}', passive, s.EPass);
   if (wall.pressures.some((p) => p.side === 'water' && !p.resisting)) {
-    body += note(tx('E_ah enthält den Wasserdruck.', 'E_ah includes the water pressure.'));
+    body += note(tx('H_dst: alle treibenden Anteile, mit dem Wasserdruck und vor dem Abzug der Kohäsion.', 'H_dst: all destabilising components, including the water pressure and before deducting cohesion.'));
+  } else if (s.ECoh > 0) {
+    body += note(tx('H_dst: alle treibenden Anteile vor dem Abzug der Kohäsion.', 'H_dst: all destabilising components before deducting cohesion.'));
   }
   // Widerstand
   const N = fixed(s.N, d);
@@ -648,7 +648,7 @@ function slidingStep(ctx, wall, sym) {
   const ea = fixed(s.EAct, d);
   const ec = fixed(s.ECoh, d);
   const ep = fixed(s.EPass, d);
-  let symH = s.ECoh > 0 ? '\\gamma_E \\cdot (E_{\\text{ah}} - E_{\\text{c}})' : '\\gamma_E \\cdot E_{\\text{ah}}';
+  let symH = s.ECoh > 0 ? '\\gamma_E \\cdot (H_{\\text{dst}} - E_{\\text{c}})' : '\\gamma_E \\cdot H_{\\text{dst}}';
   let hMid = s.ECoh > 0
     ? (s.EAct - s.ECoh < 0 ? `${factorText(s.gammaE)} \\cdot \\max(0,\\ ${ea} - ${ec})` : `${factorText(s.gammaE)} \\cdot (${ea} - ${ec})`)
     : `${factorText(s.gammaE)} \\cdot ${ea}`;
@@ -711,7 +711,7 @@ function soilPressureStep(ctx, wall, sym) {
   const nSum = sumTex(vals, d);
   body += res(vals.length > 1 ? resultTex('N', `${terms.join(' + ')} = ${nSum.tex}`, sp.N, d, 'kN/m', nSum.calc) : resultTex('N', terms[0], sp.N, d, 'kN/m', sp.N));
   if (!sp.valid && !finite(sp.M)) {
-    body += given(msgList(wall.warnings.filter((w) => w.code === 'wallResultantOutsideBase')) || tx('Der Sohldruck lässt sich nicht berechnen.', 'The base pressure cannot be calculated.'));
+    body += given(msgList(wall.warnings.filter((w) => w.code === 'wallResultantOutsideBase'), ctx.d) || tx('Der Sohldruck lässt sich nicht berechnen.', 'The base pressure cannot be calculated.'));
     addStep(ctx, L('Sohldruck', 'Base pressure'), body);
     return;
   }
@@ -760,7 +760,7 @@ function soilPressureStep(ctx, wall, sym) {
       ? tx('Die gedrückte Breite ist mindestens halb so breit wie die Sohle.', 'The compressed width is at least half the base width.')
       : tx('Die Fuge klafft über mehr als die halbe Sohle.', 'The joint gapes over more than half the base.'));
   } else {
-    body += given(msgList(wall.warnings.filter((w) => w.code === 'wallResultantOutsideBase')) || tx('Der Sohldruck lässt sich nicht berechnen.', 'The base pressure cannot be calculated.'));
+    body += given(msgList(wall.warnings.filter((w) => w.code === 'wallResultantOutsideBase'), ctx.d) || tx('Der Sohldruck lässt sich nicht berechnen.', 'The base pressure cannot be calculated.'));
   }
   if (sp.valid) {
     body += note(sp.maxAt === 'left'
@@ -783,7 +783,7 @@ function settlementStep(ctx, wall, sym) {
   const warn = wall.warnings.filter((w) => ['wallSettlementInputMissing', 'wallSettlementValueInvalid', 'wallSettlementNoME', 'wallSettlementProfileShort'].includes(w.code));
   if (!set) {
     if (!warn.length) return;
-    addStep(ctx, L('Setzung', 'Settlement'), given(msgList(warn)));
+    addStep(ctx, L('Setzung', 'Settlement'), given(msgList(warn, ctx.d)));
     return;
   }
   let body = given(`${escapeHtml(L('Einflusstiefe', 'Influence depth'))} t<sub>s</sub> = ${length(set.influenceDepth, d)} m; J<sub>s</sub> = ${plainNum(set.Js)} ${tx('(aus deiner Unterlage, eingegeben)', '(from your course notes, entered)')}.`);
@@ -831,7 +831,7 @@ export function wallSolution(model, ep, wall, opts = {}) {
     if (!Array.isArray(wall.warnings)) wall = { ...wall, warnings: [] };
     if (!Array.isArray(wall.pressures)) wall = { ...wall, pressures: [] };
     if (!wall.geometry || !wall.bodies || !wall.axis) {
-      hint(L('Stützmauer', 'Retaining wall'), `${tx('Die Stützmauer lässt sich so nicht berechnen:', 'The retaining wall cannot be calculated like this:')}${errors.length ? `<br>${msgList(errors)}` : ''}`);
+      hint(L('Stützmauer', 'Retaining wall'), `${tx('Die Stützmauer lässt sich so nicht berechnen:', 'The retaining wall cannot be calculated like this:')}${errors.length ? `<br>${msgList(errors, ctx.d)}` : ''}`);
       return finish(ctx);
     }
     const sym = symbols();
@@ -850,7 +850,7 @@ export function wallSolution(model, ep, wall, opts = {}) {
     if (wall.soilPressure && wall.tipping) soilPressureStep(ctx, wall, sym);
     if (wall.tipping) settlementStep(ctx, wall, sym);
     if (errors.length) {
-      hint(L('Nicht berechnet', 'Not calculated'), `${tx('Die Nachweise fehlen:', 'The checks are missing:')}<br>${msgList(errors)}`);
+      hint(L('Nicht berechnet', 'Not calculated'), `${tx('Die Nachweise fehlen:', 'The checks are missing:')}<br>${msgList(errors, ctx.d)}`);
     }
   } catch (error) {
     hint(L('Stützmauer', 'Retaining wall'), tx('Der Lösungsweg liess sich nicht vollständig aufbauen.', 'The worked solution could not be built completely.'));

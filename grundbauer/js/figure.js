@@ -20,6 +20,18 @@
 //
 // Die hellen Farben stehen als Attribut am Element (Bild-Export und Druck ohne CSS); css/figure.css bildet sie im
 // dunklen Thema ab. Schichtfarben kommen aus den Variablen --gb-layer-N (gleich wie in den Tabellen).
+// Zeichenstil (view.style): 'simple' = die einfache Skizze mit Farbflächen (Vorgabe), 'hatch' = „Schraffur“ wie im
+// Lehrbuch: Bodensignaturen über den aufgehellten Schichtfarben, Erdkamm an Gelände und Sohle, Beton mit 45°-Schraffur,
+// Spundwand als kräftige Linie, Wasserbereich mit feinen Strichen, Druckflächen mit kräftigem Umriss und Schraffur
+// senkrecht zur Wand, Formelzeichen kursiv. Der Stil ändert nur, wie Flächen und Linien gezeichnet werden: Lage,
+// Grösse, Zahlen und Koten bleiben gleich.
+// Bodensignatur aus φ und c (die App kennt keine Bodenart; angelehnt an DIN 4023, siehe soilKind):
+//   c = 0:  φ < 32.5° Sand (Punkte) · 32.5° ≤ φ < 35° kiesiger Sand (Punkte mit Kreisen) · φ ≥ 35° Kies (Kreise)
+//   c > 0:  φ < 20° Ton (waagrechte Striche) · 20° ≤ φ < 30° Silt (kurze Schrägstriche) · φ ≥ 30° sandiger Silt
+//           (Schrägstriche mit Punkten)
+//   Gleiche Bodenart wie die Schicht darüber: weiter gesetzt und gespiegelt, damit die Schichten unterscheidbar bleiben.
+// Muster stehen in <defs> mit Farben als Attribut (Bild ohne CSS); ihre IDs („gbp-a…-<Inhalt>“) tragen die
+// Druck-Kennung und view.uid und sind je Inhalt eindeutig, auch bei mehreren Skizzen auf einer Seite.
 // view.cover („Eigene Lösung prüfen“ offen): nur die Angaben, keine Druckflächen, Kräfte, Hebel oder Bemessungswerte.
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
@@ -47,6 +59,32 @@ export const COLORS = {
 // Ersatzwerte der Schichtfarben, wenn die Variablen fehlen (Bild ohne CSS); gleich wie css/grundbauer.css
 const LAYER_HEX = ['#ecd9a0', '#cfa55c', '#ad7a42', '#c2bba2', '#9a9463', '#d09a78', '#85705b', '#dccbb6'];
 const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
+// Stil „Schraffur“: abweichende Farben (Attribute, hell) und Kennwerte. Die dunklen Gegenstücke stehen in css/figure.css.
+//   sig Farbe der Signaturen, sigOp/sigW Deckkraft und Strichstärke, dot Punktradius, soilOp Deckkraft der Schichtfarbe,
+//   tint Tönung der Druckflächen unter der Schraffur, line Umriss der Druckflächen, gap/hatchW Abstand und Stärke der Linien
+const STYLES = {
+  hatch: {
+    key: 'a', soilOp: 0.5, sig: '#5c4708', sigOp: 0.62, sigW: 0.9, dot: 0.8, tint: 0.07, line: 1.5, gap: 5, hatchW: 0.8, waterTint: 0.1,
+    colors: { concrete: '#e4e7eb', rest: '#f1f2f4', pile: '#1f2933' },
+  },
+};
+export const FIGURE_STYLES = ['simple', ...Object.keys(STYLES)];
+// Zustand des laufenden Zeichnens (drawFigure setzt und räumt auf): Palette, kursive Formelzeichen
+let PAL = COLORS;
+let ITALIC = false;
+let PLATE = false; // Bild für den Ausdruck: Schild in Papierfarbe statt Saum (der Druck entfernt den Saum der Schrift)
+const italic = (text) => (ITALIC ? `<tspan font-style="italic">${text}</tspan>` : text);
+// Formelzeichen vor „ =“ kursiv (Text ist schon maskiert): „1: γ = 19 · φ = 30°“, „q = 10 kN/m²“
+const ital = (text) => (ITALIC ? String(text).replace(/(^|[\s·(])([A-Za-zαβγδφσ])(?= =)/g, (m, lead, ch) => lead + italic(ch)) : text);
+
+// Bodensignatur aus den Kennwerten, angelehnt an DIN 4023 (Kies Kreise, Sand Punkte, Schluff/Silt Schrägstriche, Ton
+// waagrechte Striche). Kohäsionslos (c = 0): φ ≥ 35° Kies, φ ≥ 32.5° kiesiger Sand, sonst Sand.
+// Bindig (c > 0): φ < 20° Ton, φ < 30° Silt, sonst sandiger Silt.
+export function soilKind(layer) {
+  const phi = fin(layer && layer.phi) ? layer.phi : 30;
+  if (layer && fin(layer.c) && layer.c > 0) return phi < 20 ? 'clay' : phi < 30 ? 'silt' : 'sandsilt';
+  return phi >= 35 ? 'gravel' : phi >= 32.5 ? 'gsand' : 'sand';
+}
 const DEG = Math.PI / 180;
 const EPS = 1e-9;
 
@@ -103,17 +141,28 @@ function textWidth(content, size, weight) {
 
 // Formelzeichen mit Index: E mit ah, danach normaler Text. plain liefert die Fassung für die Breitenschätzung.
 function sym(base, sub, tail = '') {
-  if (!sub) return { svg: esc(base + tail), plain: base + tail };
+  if (!sub) return { svg: italic(esc(base)) + esc(tail), plain: base + tail };
   return {
-    svg: `${esc(base)}<tspan dy="2.6" font-size="78%">${esc(sub)}</tspan><tspan dy="-2.6">${esc(tail) || '​'}</tspan>`,
+    svg: `${italic(esc(base))}<tspan dy="2.6" font-size="78%">${esc(sub)}</tspan><tspan dy="-2.6">${esc(tail) || '​'}</tspan>`,
     plain: base + sub + tail,
   };
 }
 
-function textSvg(x, y, content, { size = 11.5, anchor = 'start', color = COLORS.ink, cls = '', weight = 0, halo = false, rot = 0 } = {}) {
-  const saum = halo ? ` stroke="${COLORS.paper}" stroke-width="3" paint-order="stroke" stroke-linejoin="round"` : '';
+function textSvg(x, y, content, { size = 11.5, anchor = 'start', color = PAL.ink, cls = '', weight = 0, halo = false, rot = 0 } = {}) {
+  const plate = halo && PLATE && !rot;
+  const saum = halo && !plate ? ` stroke="${PAL.paper}" stroke-width="3" paint-order="stroke" stroke-linejoin="round"` : '';
+  let back = '';
+  if (plate) {
+    const plain = String(content).replace(/<[^>]+>/g, '').replace(/&[a-z]+;/g, 'x').replace(/\u200b/g, '');
+    back = plateSvg(textBox(x, y, textWidth(plain, size, weight), size, anchor, 2), 0.92);
+  }
   const turn = rot ? ` transform="rotate(${rot} ${r1(x)} ${r1(y)})"` : '';
-  return `<text class="gb-t${cls ? ` ${cls}` : ''}${halo ? ' gb-halo' : ''}" x="${r1(x)}" y="${r1(y)}" font-size="${size}" text-anchor="${anchor}" fill="${color}"${weight ? ` font-weight="${weight}"` : ''}${saum}${turn}>${content}</text>`;
+  return `${back}<text class="gb-t${cls ? ` ${cls}` : ''}${halo ? ' gb-halo' : ''}" x="${r1(x)}" y="${r1(y)}" font-size="${size}" text-anchor="${anchor}" fill="${color}"${weight ? ` font-weight="${weight}"` : ''}${saum}${turn}>${content}</text>`;
+}
+
+// Schild in Papierfarbe hinter einer Beschriftung
+function plateSvg(box, opacity) {
+  return `<rect class="gb-plate" x="${r1(box.x0)}" y="${r1(box.y0)}" width="${r1(box.x1 - box.x0)}" height="${r1(box.y1 - box.y0)}" rx="2.5" fill="${PAL.paper}" fill-opacity="${opacity}"/>`;
 }
 
 function lineSvg(cls, x1, y1, x2, y2, color, { width = 1, dash = '', cap = '' } = {}) {
@@ -173,6 +222,15 @@ function createPlacer(width, height) {
       boxes.push({ x0: Math.min(x0, x1), y0: Math.min(y0, y1), x1: Math.max(x0, x1), y1: Math.max(y0, y1) });
     },
     free,
+    inside,
+    // überdeckte Fläche mit schon belegten Rechtecken (0 = frei)
+    cost(box) {
+      let sum = inside(box) ? 0 : 1e6;
+      for (const other of boxes) {
+        if (hit(box, other)) sum += (Math.min(box.x1, other.x1) - Math.max(box.x0, other.x0)) * (Math.min(box.y1, other.y1) - Math.max(box.y0, other.y0));
+      }
+      return sum;
+    },
     // candidates: [{ box, … }]; liefert den ersten freien (und belegt ihn) oder null
     take(candidates) {
       for (const cand of candidates) {
@@ -184,6 +242,26 @@ function createPlacer(width, height) {
       return null;
     },
   };
+}
+
+// Schneidet die Strecke (x1, y1)–(x2, y2) das Rechteck? (Liang–Barsky)
+function segmentHitsBox(seg, box) {
+  const [x1, y1, x2, y2] = seg;
+  let t0 = 0;
+  let t1 = 1;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  for (const [p, q] of [[-dx, x1 - box.x0], [dx, box.x1 - x1], [-dy, y1 - box.y0], [dy, box.y1 - y1]]) {
+    if (Math.abs(p) < 1e-9) {
+      if (q < 0) return false;
+    } else {
+      const r = q / p;
+      if (p < 0) t0 = Math.max(t0, r);
+      else t1 = Math.min(t1, r);
+      if (t0 > t1) return false;
+    }
+  }
+  return true;
 }
 
 // Rechteck einer Textzeile: x nach Anker, y = Grundlinie
@@ -303,6 +381,91 @@ function build(rawModel, ep, extraIn, viewIn) {
   const fs = narrow ? 10 : 11.5; // Beschriftung
   const fsS = narrow ? 9.5 : 10.5; // Nebentexte
   const fx = (v) => fixed(v, decimals).replace('-', '−');
+  const S = STYLES[view.style] || null; // Schraffur-Stil oder null (einfache Skizze)
+  const tb = !!S;
+  const COLORS = PAL; // Palette des Stils (drawFigure)
+  // Muster: je Inhalt eine ID, Farben als Attribut
+  const pats = new Map();
+  const patId = (key) => `gbp-${S.key}${view.print ? 'p' : ''}${typeof view.uid === 'string' || typeof view.uid === 'number' ? String(view.uid).replace(/[^A-Za-z0-9_-]/g, '') : ''}-${key}`;
+  const pattern = (key, w, h, body, transform = '') => {
+    const id = patId(key);
+    if (!pats.has(id)) pats.set(id, `<pattern id="${id}" width="${r1(w)}" height="${r1(h)}" patternUnits="userSpaceOnUse"${transform ? ` patternTransform="${transform}"` : ''}>${body}</pattern>`);
+    return `url(#${id})`;
+  };
+  // Schraffur aus parallelen Linien: waagrecht (0), senkrecht (90) oder schräg (45)
+  const lineHatch = (key, color, gap, sw, angle = 0, cls = 'gb-hatch') => pattern(key, gap, gap,
+    `<line class="${cls}" x1="-1" y1="${r1(gap / 2)}" x2="${r1(gap + 1)}" y2="${r1(gap / 2)}" stroke="${color}" stroke-width="${sw}"/>`, angle ? `rotate(${angle})` : '');
+  // Bodensignatur einer Schicht; variant 1 (gleiche Bodenart wie die Nachbarschicht): weiter gesetzt, Striche gespiegelt
+  const soilPattern = (kind, variant) => {
+    const f = variant ? 1.4 : 1;
+    const op = S.sigOp;
+    const dot = (t, x, y) => `<circle class="gb-sig-f" cx="${r1(x * t)}" cy="${r1(y * t)}" r="${S.dot}" fill="${S.sig}" fill-opacity="${op}"/>`;
+    const ring = (t, x, y, r) => `<circle class="gb-sig-s" cx="${r1(x * t)}" cy="${r1(y * t)}" r="${r}" fill="none" stroke="${S.sig}" stroke-width="${S.sigW}" stroke-opacity="${op}"/>`;
+    const dash = (x1, y1, x2, y2) => `<line class="gb-sig-s" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${S.sig}" stroke-width="${S.sigW}" stroke-opacity="${op}" stroke-linecap="round"/>`;
+    const key = `${kind}${variant}`;
+    if (kind === 'gravel') {
+      const t = 28 * f;
+      return pattern(key, t, t, [[0.2, 0.24, 2.6], [0.68, 0.16, 2], [0.44, 0.56, 2.9], [0.84, 0.62, 2.1], [0.16, 0.8, 2.2], [0.62, 0.88, 1.8]].map((p) => ring(t, ...p)).join('')
+        + [[0.42, 0.2], [0.12, 0.5], [0.66, 0.4], [0.38, 0.86], [0.88, 0.9]].map((p) => dot(t, ...p)).join(''));
+    }
+    if (kind === 'gsand') {
+      const t = 30 * f;
+      return pattern(key, t, t, [[0.3, 0.3, 2.1], [0.76, 0.74, 1.8]].map((p) => ring(t, ...p)).join('')
+        + [[0.1, 0.12], [0.62, 0.1], [0.86, 0.36], [0.5, 0.48], [0.1, 0.62], [0.34, 0.8], [0.6, 0.92], [0.9, 0.9]].map((p) => dot(t, ...p)).join(''));
+    }
+    if (kind === 'silt' || kind === 'sandsilt') {
+      // kurze Schrägstriche im Verband: Kachel in gedrehten Koordinaten (u längs des Strichs, v quer dazu)
+      const u = 20 * f;
+      const v = 13 * f;
+      return pattern(key, u, v, dash(1.5, v * 0.25, u * 0.5 - 2, v * 0.25) + dash(u * 0.5 + 1.5, v * 0.75, u - 2, v * 0.75)
+        + (kind === 'sandsilt' ? dot(1, u * 0.75, v * 0.25) + dot(1, u * 0.25, v * 0.75) : ''), `rotate(${variant ? 45 : -45})`);
+    }
+    if (kind === 'clay') {
+      const w = 28 * f;
+      const h = 13 * f;
+      return pattern(key, w, h, dash(2, h * 0.25, 13 * f, h * 0.25) + dash(16 * f, h * 0.75, w - 2, h * 0.75));
+    }
+    const t = 24 * f;
+    return pattern(key, t, t, [[0.12, 0.18], [0.58, 0.08], [0.85, 0.36], [0.36, 0.44], [0.08, 0.7], [0.62, 0.66], [0.9, 0.88], [0.34, 0.9]].map((p) => dot(t, ...p)).join(''));
+  };
+  // Druckfläche: einfach als Farbfläche, im Schraffur-Stil kräftiger Umriss mit Schraffur senkrecht zur Wand
+  const areaSvg = (cls, points, color, role, opacity = 0.2, angle = 0) => {
+    if (role !== 'result') points.forEach((p, i) => { const n = points[(i + 1) % points.length]; areaEdges.push([p[0], p[1], n[0], n[1]]); });
+    if (!tb) return polySvg(`gb-res gb-area ${cls}`, points, { fill: color, opacity, stroke: color, width: role === 'result' ? 1.1 : 1.2 });
+    return (role === 'result' ? polySvg(`gb-res gb-area-paper ${cls}`, points, { fill: COLORS.paper }) : '')
+      + (S.tint ? polySvg(`gb-res gb-area gb-tint ${cls}`, points, { fill: color, opacity: S.tint }) : '')
+      + polySvg(`gb-res gb-hatched ${cls}`, points, { fill: lineHatch(`h${angle}-${role}`, color, S.gap, S.hatchW, angle), stroke: color, width: S.line });
+  };
+  // Kohäsionsstreifen: violette Schrägschraffur (im Schraffur-Stil auf Papier, damit sich die Schraffuren nicht kreuzen)
+  const cohesionSvg = (x, yt, w, h) => {
+    areaEdges.push([x, yt, x + w, yt], [x + w, yt, x + w, yt + h], [x + w, yt + h, x, yt + h], [x, yt + h, x, yt]);
+    return cohesionBox(x, yt, w, h);
+  };
+  const cohesionBox = (x, yt, w, h) => (tb
+    ? `<rect class="gb-res gb-coh-paper" x="${r1(x)}" y="${r1(yt)}" width="${r1(w)}" height="${r1(h)}" fill="${COLORS.paper}"/>`
+      + `<rect class="gb-res gb-area gb-area-cohesion" x="${r1(x)}" y="${r1(yt)}" width="${r1(w)}" height="${r1(h)}" fill="${lineHatch('coh', COLORS.cohesion, 6, 1.2, 45)}" stroke="${COLORS.cohesion}" stroke-width="1"/>`
+    : `<rect class="gb-res gb-area gb-area-cohesion" x="${r1(x)}" y="${r1(yt)}" width="${r1(w)}" height="${r1(h)}" fill="url(#gbHatch)" stroke="${COLORS.cohesion}" stroke-width="0.9"/>`);
+  // Beton: Fläche, im Schraffur-Stil mit 45°-Schraffur (Stahlbeton im Schnitt)
+  const concreteSvg = (points) => (tb
+    ? polySvg('gb-concrete', points, { fill: COLORS.concrete, stroke: COLORS.concreteLine, width: S.line })
+      + polySvg('gb-concrete-hatch', points, { fill: lineHatch('beton', COLORS.concreteLine, 6.5, 0.7, 45, 'gb-hatch-concrete') })
+    : polySvg('gb-concrete', points, { fill: COLORS.concrete, stroke: COLORS.concreteLine, width: 1.2 }));
+  // „Erdkamm“: kurze Schrägstriche in Dreiergruppen unter der Gelände- bzw. Sohlenlinie
+  const combSvg = (x0, y0, x1, y1) => {
+    const len = Math.hypot(x1 - x0, y1 - y0);
+    if (!(len > 16)) return '';
+    const ux = (x1 - x0) / len;
+    const uy = (y1 - y0) / len;
+    let d = '';
+    for (let g = 9; g + 10 < len; g += narrow ? 24 : 28) {
+      for (const o of [0, 4.5, 9]) {
+        const px = x0 + ux * (g + o);
+        const py = y0 + uy * (g + o);
+        d += `M${r1(px)},${r1(py + 0.6)}l-5.5,5.5`;
+      }
+    }
+    return `<path class="gb-terrain gb-comb" d="${d}" fill="none" stroke="${COLORS.layerLine}" stroke-width="${S.sigW}" stroke-linecap="round"/>`;
+  };
 
   const mode = ['earth', 'atRest', 'sheetPile', 'wall'].includes(model.mode) ? model.mode : 'earth';
   const layers = (Array.isArray(model.layers) ? model.layers : []).filter((l) => l && fin(l.h) && l.h > 0);
@@ -344,7 +507,8 @@ function build(rawModel, ep, extraIn, viewIn) {
 
   // ------------------------------------------------------------ Massstab und Breiten
   const heightTarget = view.print ? 430 : clamp(width * 0.58, 250, 500);
-  let scale = Math.min(heightTarget / zCalc, 130);
+  // höchstens 130 px/m; eine sehr niedrige Wand (H = 0.5 m) bekommt trotzdem genug Höhe für Fläche, Kraft und Hebelarm
+  let scale = Math.min(heightTarget / zCalc, Math.max(130, (showPressure ? 150 : 90) / zCalc));
   const padL = narrow ? 4 : 8;
   const padR = narrow ? 6 : 10;
   const chains = sheetGov ? 2 : narrow ? 0 : T > 0 || u > 0 ? 2 : 1;
@@ -386,7 +550,10 @@ function build(rawModel, ep, extraIn, viewIn) {
   };
   const lanes = assignLanes(scale, 2);
   const kotW = lanes * laneW + 4;
-  const pasW = narrow && !(zFoot - H > 1e-6) && !(pSole > 0) ? 22 : clamp(width * 0.1, 40, 110); // Luft bzw. passiver Boden links der Wand
+  // Luft bzw. passiver Boden links der Wand; mit eigenen passiven Schichten breiter (Platz für die Beschriftung, auch bei α_p)
+  const pasOwn = pasLayers.length > 0 && !narrow && mode !== 'wall';
+  const pasW = narrow && !(zFoot - H > 1e-6) && !(pSole > 0) ? 22
+    : pasOwn ? clamp(width * 0.15, 96, 165) + Math.min(70, Math.abs(Math.tan(alphaP * DEG)) * T * scale) : clamp(width * 0.1, 40, 110);
   const xLeftSoil = padL + dimW + kotW;
   const gapD = narrow ? 8 : 18; // Schnitt – Druckflächen
   const minDiagram = showPressure ? (narrow ? 150 : clamp(width * 0.32, 220, 420)) : 0;
@@ -412,7 +579,9 @@ function build(rawModel, ep, extraIn, viewIn) {
     xB0 = xO + tW + (tanA > 0 ? tanA * zFoot * scale : -tanA * u * scale);
     const rightMost = xB0 + (tanA < 0 ? -tanA * zFoot * scale : tanA * u * scale);
     const rest = width - padR - rightMost;
-    xSecR = showPressure ? rightMost + clamp((rest - gapD) * 0.36, narrow ? 64 : 110, Math.max(narrow ? 64 : 110, Math.min(240, rest - gapD - minDiagram))) : width - padR;
+    // schmal: Neben dem Schnitt blieben von den Flächen nur Striche → darunter stellen wie bei der Stützmauer
+    stacked = showPressure && narrow && (!!passive || mode === 'sheetPile');
+    xSecR = stacked ? Math.min(width - padR, rightMost + 190) : showPressure ? rightMost + clamp((rest - gapD) * 0.36, narrow ? 64 : 110, Math.max(narrow ? 64 : 110, Math.min(240, rest - gapD - minDiagram))) : width - padR;
     if (!(lean >= 0)) xO = xLeftSoil + pasW;
   }
   assignLanes(scale, lanes); // der Massstab kann kleiner geworden sein: Spuren neu verteilen, Überzählige entfallen
@@ -432,10 +601,23 @@ function build(rawModel, ep, extraIn, viewIn) {
   const sectionBottom = yShow + (geo ? (sp ? 44 : 14) + 26 + fsS + 4 + (narrow ? 0 : 24) : 0);
   const dOff = stacked ? sectionBottom + fs + 22 - top : 0; // Versatz der Druckflächen nach unten
   const yD = (z) => y(z) + dOff;
-  const height = Math.round((stacked ? yD(zFoot) + 16 : sectionBottom) + footRoom);
+  // Druckflächen unter dem Schnitt: Höhe bis zur tiefsten Ordinate (nicht bis zur erforderlichen Einbindetiefe)
+  const zDiagram = Math.max(zFoot, ...[active, passive, water].filter(Boolean).flatMap((side) => side.parts.map((p) => p.bottom)));
+  const height = Math.round((stacked ? yD(zDiagram) + 16 : sectionBottom) + footRoom);
   const yTopClip = 2;
 
   const placer = createPlacer(width, height);
+  // Fusszeile (Einheiten): belegt ihren Platz, damit keine Beschriftung darauf fällt
+  let footText;
+  {
+    const note = showPressure
+      ? L('γ in kN/m³ · c und Drücke in kN/m² · Koten und Masse in m', 'γ in kN/m³ · c and pressures in kN/m² · levels and dimensions in m')
+      : L('γ in kN/m³ · c in kN/m² · Koten und Masse in m', 'γ in kN/m³ · c in kN/m² · levels and dimensions in m');
+    const short = L('γ in kN/m³ · c in kN/m² · Masse in m', 'γ in kN/m³ · c in kN/m² · lengths in m');
+    footText = !narrow && textWidth(note, fsS) * 1.12 < width - padL - padR ? note : short;
+    placer.add(width - padR - textWidth(footText, fsS) - 14, height - 6 - fsS - 4, width, height);
+  }
+  const areaEdges = []; // Umrisse der Druckflächen: Beschriftungen sollen sie nicht kreuzen
   const under = []; // Boden
   const mid = []; // Bauteile, Linien
   const over = []; // Beschriftung
@@ -448,8 +630,42 @@ function build(rawModel, ep, extraIn, viewIn) {
     const n = clamp(Math.round(num(colorOf(id), 1)), 1, 8);
     return { fill: LAYER_HEX[n - 1], style: `fill:var(--gb-layer-${n}, ${LAYER_HEX[n - 1]})` };
   };
-  const soil = (points, layer) => {
+  // Signatur je Schicht: gleiche Bodenart wie die Schicht darüber → andere Variante
+  const sigOf = new Map();
+  if (tb) {
+    for (const list of [actLayers, pasLayers]) {
+      let prev = null;
+      for (const layer of list) {
+        const kind = soilKind(layer);
+        const variant = prev && prev.kind === kind ? 1 - prev.variant : 0;
+        prev = { kind, variant };
+        sigOf.set(layer.id, prev);
+      }
+    }
+  }
+  const soilPolys = []; // Schraffur-Stil: Flächen für den Wasserbereich
+  const soilEdges = []; // Schraffur-Stil: Schichtgrenzen als Linien
+  const soil = (points, layer, side = 'a', zEdge = null) => {
     if (points.length < 3) return;
+    if (tb) {
+      if (layer) {
+        const st = layerStyle(layer.id);
+        under.push(polySvg('gb-soil-tint', points, { fill: st.fill, opacity: S.soilOp, style: st.style }));
+        const sig = sigOf.get(layer.id) || { kind: soilKind(layer), variant: 0 };
+        under.push(polySvg('gb-soil-sig', points, { fill: soilPattern(sig.kind, sig.variant) }));
+      } else {
+        under.push(polySvg('gb-soil-rest', points, { fill: COLORS.rest }));
+      }
+      soilPolys.push({ points, side });
+      if (fin(zEdge)) {
+        const ye = y(zEdge);
+        points.forEach((p, i) => {
+          const n = points[(i + 1) % points.length];
+          if (Math.abs(p[1] - ye) < 0.3 && Math.abs(n[1] - ye) < 0.3 && Math.abs(p[0] - n[0]) > 1) soilEdges.push(lineSvg('gb-soil-edge', p[0], ye, n[0], ye, COLORS.layerLine, { width: 0.8 }));
+        });
+      }
+      return;
+    }
     if (layer) {
       const st = layerStyle(layer.id);
       under.push(polySvg('gb-layer', points, { fill: st.fill, stroke: COLORS.layerLine, width: 0.7, style: `${st.style};stroke-opacity:0.4` }));
@@ -484,11 +700,10 @@ function build(rawModel, ep, extraIn, viewIn) {
     }
     return out;
   };
-  const zTerrainMin = tanB < 0 ? -tanB * secW / scale : 0; // tiefster Geländepunkt im Schnitt
   actBands.forEach((band, index) => {
-    for (const poly of activeRegion(index === 0 ? Math.min(band.z0, -1e6) : band.z0, band.z1, index === 0)) soil(poly, band.layer);
+    for (const poly of activeRegion(index === 0 ? Math.min(band.z0, -1e6) : band.z0, band.z1, index === 0)) soil(poly, band.layer, 'a', band.z1 < zShow - 1e-6 ? band.z1 : null);
   });
-  if (actEnd < zShow - 1e-6) for (const poly of activeRegion(actBands.length ? actEnd : -1e6, zShow, !actBands.length)) soil(poly, null);
+  if (actEnd < zShow - 1e-6) for (const poly of activeRegion(actBands.length ? actEnd : -1e6, zShow, !actBands.length)) soil(poly, null, 'a');
 
   // ------------------------------------------------------------ Boden passiv (links der Wand, unter der Sohle)
   const tanBP = Math.tan(betaP * DEG);
@@ -550,20 +765,39 @@ function build(rawModel, ep, extraIn, viewIn) {
       return out;
     };
     pasBands.forEach((band, index) => {
-      for (const poly of region(index === 0 ? H - 50 : band.z0, band.z1, index === 0)) soil(poly, band.layer);
+      for (const poly of region(index === 0 ? H - 50 : band.z0, band.z1, index === 0)) soil(poly, band.layer, 'p', band.z1 < zShow - 1e-6 ? band.z1 : null);
     });
     const pasEnd = pasBands.length ? pasBands[pasBands.length - 1].z1 : H;
-    if (pasEnd < zShow - 1e-6) for (const poly of region(pasBands.length ? pasEnd : H - 50, zShow, !pasBands.length)) soil(poly, null);
+    if (pasEnd < zShow - 1e-6) for (const poly of region(pasBands.length ? pasEnd : H - 50, zShow, !pasBands.length)) soil(poly, null, 'p');
   }
 
   // ------------------------------------------------------------ Grundwasser (Linie unter den Bauteilen, Symbol später)
   const gwsVisible = gws !== null && y(gws) > 6 && gws < zShow - 1e-6;
+  if (tb) {
+    if (gwsVisible) {
+      // Wasserbereich: feine waagrechte Striche (und eine leichte Tönung) im Boden unter dem Spiegel
+      const fill = pattern('wasser', 64, 18, `<path class="gb-hatch-water" d="M4,4.5h13M38,13.5h10" fill="none" stroke="${COLORS.water}" stroke-width="0.8" stroke-opacity="0.55" stroke-linecap="round"/>`);
+      for (const item of soilPolys) {
+        if (item.side === 'p' && !(T > 0)) continue;
+        const zl = item.side === 'p' ? Math.max(gws, H) : gws;
+        const wet = clipHalf(item.points, 0, 1, -y(zl));
+        if (wet.length < 3) continue;
+        if (S.waterTint) under.push(polySvg('gb-wet gb-wet-tint', wet, { fill: COLORS.water, opacity: S.waterTint }));
+        under.push(polySvg('gb-wet', wet, { fill }));
+      }
+    }
+    under.push(...soilEdges);
+  }
   if (gwsVisible) {
     const yg = y(gws);
-    mid.push(lineSvg('gb-water-line', Math.max(xBack(gws), geo && gws > footTopZ ? xO + geo.b * scale : -1e9) + 3, yg, xSecR, yg, COLORS.water, { width: 1.5, dash: '7 4' }));
+    const waterLine = (x1, x2, yy) => {
+      mid.push(lineSvg('gb-water-case', x1, yy, x2, yy, COLORS.paper, { width: 3.6 }).replace('/>', ' stroke-opacity="0.6"/>'));
+      mid.push(lineSvg('gb-water-line', x1, yy, x2, yy, COLORS.water, { width: 1.5, dash: '7 4' }));
+    };
+    waterLine(Math.max(xBack(gws), geo && gws > footTopZ ? xO + geo.b * scale : -1e9) + 3, xSecR, yg);
     if (hasLeftGround && T > 0 && Math.max(gws, H) < zShow - 1e-6) {
       const zl = Math.max(gws, H);
-      if (zl > H + 1e-6) mid.push(lineSvg('gb-water-line', xLeftSoil, y(zl), leftEdgeAt(zl) - 3, y(zl), COLORS.water, { width: 1.5, dash: '7 4' }));
+      if (zl > H + 1e-6) waterLine(xLeftSoil, leftEdgeAt(zl) - 3, y(zl));
     }
   }
 
@@ -573,8 +807,8 @@ function build(rawModel, ep, extraIn, viewIn) {
     const P = (p) => [xO + p.x * scale, y(geo.D - p.y)];
     const footing = geo.footing.map(P);
     const stem = geo.wall.map(P);
-    mid.push(polySvg('gb-concrete', footing, { fill: COLORS.concrete, stroke: COLORS.concreteLine, width: 1.2 }));
-    mid.push(polySvg('gb-concrete', stem, { fill: COLORS.concrete, stroke: COLORS.concreteLine, width: 1.2 }));
+    mid.push(concreteSvg(footing));
+    mid.push(concreteSvg(stem));
     for (const poly of [footing, stem]) {
       placer.add(Math.min(...poly.map((p) => p[0])), Math.min(...poly.map((p) => p[1])), Math.max(...poly.map((p) => p[0])), Math.max(...poly.map((p) => p[1])));
     }
@@ -585,7 +819,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       [leftEdgeAt(zFoot), yFoot], [leftEdgeAt(Math.min(H, zFoot)), y(Math.min(H, zFoot))], [xBack(-u) - tW, yTopW],
     ];
     const pile = mode === 'sheetPile';
-    mid.push(polySvg(pile ? 'gb-pile' : 'gb-concrete', wallPoly, { fill: pile ? COLORS.pile : COLORS.concrete, stroke: pile ? COLORS.ink : COLORS.concreteLine, width: pile ? 0.8 : 1.2 }));
+    mid.push(pile ? polySvg('gb-pile', wallPoly, { fill: COLORS.pile, stroke: COLORS.ink, width: 0.8 }) : concreteSvg(wallPoly));
     placer.add(Math.min(...wallPoly.map((p) => p[0])), yTopW, Math.max(...wallPoly.map((p) => p[0])), yFoot);
     // Anker der Spundwand auf 0.2·H
     if (sheetIn && sheetIn.anchored) {
@@ -611,13 +845,18 @@ function build(rawModel, ep, extraIn, viewIn) {
     const xEnd = tanB > 0 && y(0) - tanB * secW < yTopClip ? xB0 + (y(0) - yTopClip) / tanB : xSecR;
     pts.push([xEnd, yTerrain(xEnd)]);
     mid.push(lineSvg('gb-terrain', pts[0][0], pts[0][1], pts[1][0], pts[1][1], COLORS.layerLine, { width: 2, cap: 'round' }));
+    if (tb) mid.push(combSvg(pts[0][0], pts[0][1], pts[1][0], pts[1][1]));
     if (hasLeftGround) {
+      if (tb) mid.push(combSvg(xLeftSoil, ySole(xLeftSoil), xFrontSole - 2, ySole(xFrontSole - 2)));
       mid.push(lineSvg('gb-terrain gb-sole', xLeftSoil, ySole(xLeftSoil), xFrontSole - 2, ySole(xFrontSole - 2), COLORS.layerLine, { width: 2, cap: 'round' }));
     } else {
       mid.push(lineSvg('gb-floor', xLeftSoil, y(H), xFrontSole - 2, y(H), COLORS.muted, { width: 1.2 }));
       const label = L('Raumseite', 'room side');
-      over.push(textSvg(xLeftSoil + 2, y(H) - 6, esc(label), { size: fsS, color: COLORS.muted, cls: 'gb-muted' }));
-      placer.add(xLeftSoil, y(H) - 6 - fsS, xLeftSoil + textWidth(label, fsS) + 4, y(H));
+      // nur wenn das Wort vor der Wand Platz hat (schmale Skizze: sonst liefe es in Wand und Boden)
+      if (xLeftSoil + 2 + textWidth(label, fsS) < xFrontSole - 3) {
+        over.push(textSvg(xLeftSoil + 2, y(H) - 6, esc(label), { size: fsS, color: COLORS.muted, cls: 'gb-muted' }));
+        placer.add(xLeftSoil, y(H) - 6 - fsS, xLeftSoil + textWidth(label, fsS) + 4, y(H));
+      }
     }
   }
 
@@ -639,7 +878,7 @@ function build(rawModel, ep, extraIn, viewIn) {
     mid.push(`<g class="gb-load">${parts.join('')}</g>`);
     const label = `q = ${plainText(q)} kN/m²`;
     const ty = Math.min(ya, yb) - 5;
-    over.push(textSvg(x0, Math.max(fs, ty), esc(label), { size: fs, color: COLORS.load, cls: 'gb-load-text', weight: 600 }));
+    over.push(textSvg(x0, Math.max(fs, ty), ital(esc(label)), { size: fs, color: COLORS.load, cls: 'gb-load-text', weight: 600 }));
     placer.add(x0, Math.max(fs, ty) - fs, x0 + textWidth(label, fs, 600) + 4, Math.max(ya, yb) + lenA + 3);
   }
   if (pSole > 0 && hasLeftGround) {
@@ -656,7 +895,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       mid.push(`<g class="gb-load gb-load-sole">${parts.join('')}</g>`);
       const label = `p = ${plainText(pSole)}${narrow ? '' : ' kN/m²'}`;
       const ty = Math.min(ySole(x0), ySole(x1)) - 26;
-      over.push(textSvg(x1, ty, esc(label), { size: fsS, color: COLORS.load, cls: 'gb-load-text', weight: 600, anchor: 'end', halo: true }));
+      over.push(textSvg(x1, ty, ital(esc(label)), { size: fsS, color: COLORS.load, cls: 'gb-load-text', weight: 600, anchor: 'end', halo: true }));
       placer.add(x0 - 2, ty - fsS, x1 + 2, Math.max(ySole(x0), ySole(x1)));
     }
   }
@@ -670,9 +909,10 @@ function build(rawModel, ep, extraIn, viewIn) {
     mid.push(lineSvg('gb-angle', xB0 + 2, y(0), xB0 + rad + 10, y(0), COLORS.muted, { width: 0.9, dash: '3 3' }));
     mid.push(`<path class="gb-angle" d="M${r1(xB0 + rad)},${r1(y(0))}A${rad},${rad} 0 0 ${beta > 0 ? 0 : 1} ${r1(ex)},${r1(ey)}" fill="none" stroke="${COLORS.muted}" stroke-width="0.9"/>`);
     const label = `β = ${plainText(beta)}°`;
-    const lx = xB0 + rad + 14;
+    // schmal: nicht über den Schnitt hinaus in die Druckflächen
+    const lx = Math.max(xB0 + 4, Math.min(xB0 + rad + 14, xSecR - 3 - textWidth(label, fsS)));
     const ly = y(0) + (beta > 0 ? -2 : fsS + 1) - (rad * Math.sin(beta * DEG)) / 2 + (beta > 0 ? 4 : -4);
-    over.push(textSvg(lx, ly, esc(label), { size: fsS, color: COLORS.ink, cls: 'gb-angle-text', halo: true }));
+    over.push(textSvg(lx, ly, ital(esc(label)), { size: fsS, color: COLORS.ink, cls: 'gb-angle-text', halo: true }));
     placer.add(lx - 2, ly - fsS, lx + textWidth(label, fsS) + 2, ly + 3);
   }
   if (Math.abs(alpha) > 0.01) {
@@ -684,17 +924,19 @@ function build(rawModel, ep, extraIn, viewIn) {
     const label = `α = ${plainText(alpha)}°`;
     const lx = Math.max(xB0, ex) + 5;
     const ly = y(0) + rad + 14;
-    over.push(textSvg(lx, ly, esc(label), { size: fsS, color: COLORS.ink, cls: 'gb-angle-text', halo: true }));
+    over.push(textSvg(lx, ly, ital(esc(label)), { size: fsS, color: COLORS.ink, cls: 'gb-angle-text', halo: true }));
     placer.add(lx - 2, ly - fsS, lx + textWidth(label, fsS) + 2, ly + 3);
   }
 
   // ------------------------------------------------------------ Grundwasser: Symbol und Kote
   if (gwsVisible) {
     const yg = y(gws);
-    const xg = Math.max(xBack(gws), geo && gws > footTopZ ? xO + geo.b * scale : -1e9) + (narrow ? 14 : 22);
-    over.push(`<g class="gb-water-mark"><path d="M${r1(xg - 5)},${r1(yg - 8)}h10l-5,8z" fill="${COLORS.water}"/>`
-      + `<path d="M${r1(xg - 5)},${r1(yg + 3.5)}h10M${r1(xg - 3)},${r1(yg + 6.5)}h6" fill="none" stroke="${COLORS.water}" stroke-width="1.1"/></g>`);
     const label = `${L('GWS', 'GWL')} ${levelText(gws)}`;
+    let xg = Math.max(xBack(gws), geo && gws > footTopZ ? xO + geo.b * scale : -1e9) + (narrow ? 14 : 22);
+    // Stützmauer: Symbol an den rechten Rand des Schnitts, dort stört es Gewichte und Erdlast-Keil nicht
+    if (geo) xg = Math.max(xg, xSecR - 8 - textWidth(label, fsS, 600) - 9);
+    over.push(`<g class="gb-water-mark"><path d="M${r1(xg - 5)},${r1(yg - 8)}h10l-5,8z" fill="${tb ? COLORS.paper : COLORS.water}"${tb ? ` stroke="${COLORS.water}" stroke-width="1.2" stroke-linejoin="round"` : ''}/>`
+      + `<path d="M${r1(xg - 5)},${r1(yg + 3.5)}h10M${r1(xg - 3)},${r1(yg + 6.5)}h6" fill="none" stroke="${COLORS.water}" stroke-width="1.1"/></g>`);
     over.push(textSvg(xg + 9, yg - 4, esc(label), { size: fsS, color: COLORS.water, cls: 'gb-water-text', weight: 600, halo: true }));
     placer.add(xg - 7, yg - fsS - 5, xg + 11 + textWidth(label, fsS, 600), yg + 8);
   } else if (gws !== null) {
@@ -702,8 +944,9 @@ function build(rawModel, ep, extraIn, viewIn) {
     const long = below
       ? L(`GWS ${levelText(gws)} (unter der Skizze)`, `GWL ${levelText(gws)} (below the sketch)`)
       : L(`GWS ${levelText(gws)} (über der Skizze)`, `GWL ${levelText(gws)} (above the sketch)`);
-    const ty = gws >= zShow - 1e-6 ? yShow - 5 : y(0) + fsS + 4;
-    const tx = xB0 + 8;
+    const ty = below ? yShow - 6 : y(0) + fsS + 4;
+    // rechts der Erdseite auf dieser Höhe (geneigte Wand), nicht auf Sohle oder Raumseite
+    const tx = (geo ? xB0 : Math.max(xB0, xBack(below ? zFoot : 0))) + 8;
     // schmal: Kurzform mit Pfeil nach unten bzw. oben
     const label = textWidth(long, fsS) < secW - 12 ? long : `${L('GWS', 'GWL')} ${levelText(gws)} ${below ? '↓' : '↑'}`;
     over.push(textSvg(tx, ty, esc(label), { size: fsS, color: COLORS.water, cls: 'gb-water-text', halo: true }));
@@ -758,8 +1001,22 @@ function build(rawModel, ep, extraIn, viewIn) {
           { x: px + 6, y: py + 16, anchor: 'start' }, { x: px - 6, y: py + 16, anchor: 'end' },
           { x: px + 6, y: py - 6, anchor: 'start' }, { x: px, y: py + 38, anchor: 'middle' },
         ].map((c) => ({ ...c, box: textBox(c.x, c.y, w, fsS, c.anchor) }));
-        const spot = placer.take(cand);
-        if (spot) res.push(textSvg(spot.x, spot.y, label.svg, { size: fsS, color: COLORS.result, cls: 'gb-res-text', weight: 600, anchor: spot.anchor, halo: true }));
+        // weiter weg mit Führungslinie: Pfeil und Text bleiben zusammen
+        for (const dx of [30, 52, 78, 110]) {
+          for (const dy of [4, -16, 24, -36, 44]) {
+            for (const dir of [1, -1]) cand.push({ x: px + dir * dx, y: py + dy, anchor: dir > 0 ? 'start' : 'end', lead: true, box: textBox(px + dir * dx, py + dy, w, fsS, dir > 0 ? 'start' : 'end') });
+          }
+        }
+        let spot = placer.take(cand);
+        if (!spot) {
+          spot = cand.reduce((best, c) => (placer.cost(c.box) < placer.cost(best.box) ? c : best), cand[0]);
+          placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+        }
+        if (spot.lead) {
+          const ex = spot.anchor === 'start' ? spot.box.x0 : spot.box.x1;
+          res.push(lineSvg('gb-res gb-leader', px + (spot.anchor === 'start' ? 3 : -3), py, ex, spot.y - fsS * 0.3, COLORS.result, { width: 0.8 }));
+        }
+        res.push(textSvg(spot.x, spot.y, label.svg, { size: fsS, color: COLORS.result, cls: 'gb-res-text', weight: 600, anchor: spot.anchor, halo: true }));
       };
       weight(loads && (loads.total || loads.active), 'G', L('Erde', 'soil'));
       weight(wallRes && wallRes.bodies && wallRes.bodies.total, 'G', L('Mauer', 'wall'));
@@ -775,7 +1032,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       const xb = leftMax ? X(bc) : X(geo.b);
       const hL = ((leftMax ? sp.sigmaMax : sp.sigmaMin) / sp.sigmaMax) * hMax;
       const hR = ((leftMax ? sp.sigmaMin : sp.sigmaMax) / sp.sigmaMax) * hMax;
-      res.push(polySvg('gb-res gb-base-pressure', [[xa, y0], [xb, y0], [xb, y0 + hR], [xa, y0 + hL]], { fill: COLORS.result, opacity: 0.18, stroke: COLORS.result, width: 1.1 }));
+      res.push(tb ? areaSvg('gb-base-pressure', [[xa, y0], [xb, y0], [xb, y0 + hR], [xa, y0 + hL]], COLORS.result, 'result', 0.18, 90) : polySvg('gb-res gb-base-pressure', [[xa, y0], [xb, y0], [xb, y0 + hR], [xa, y0 + hL]], { fill: COLORS.result, opacity: 0.18, stroke: COLORS.result, width: 1.1 }));
       const lText = sym('σ', '', ` = ${fx(leftMax ? sp.sigmaMax : sp.sigmaMin)}`);
       const rText = sym('σ', '', ` = ${fx(leftMax ? sp.sigmaMin : sp.sigmaMax)}`);
       const ty = y0 + hMax + fsS + 2;
@@ -829,42 +1086,54 @@ function build(rawModel, ep, extraIn, viewIn) {
 
   // ------------------------------------------------------------ Schichtbeschriftung (γ, φ, c)
   {
-    const label = (band, xList, anchorSide, zLo, zHi, maxW) => {
-      const yA = Math.max(y(zLo), yTopClip + 4);
-      const yB = Math.min(y(zHi), yShow);
-      const room = yB - yA;
-      if (room < fsS + 3) return;
+    // side 'a' (rechts der Wand) oder 'p' (links unter der Sohle); first: oberste Schicht der Seite (reicht bis ans Gelände)
+    const label = (band, side, first) => {
+      const act = side === 'a';
+      const zTop = act ? band.z0 : Math.max(band.z0, H);
+      const zBot = Math.min(band.z1, zShow);
+      const yB = Math.min(y(band.z1), yShow);
+      const surface = (x) => (act ? yTerrain(x) : ySole(x));
+      // seitliche Grenzen der Schicht: Erdseite bzw. Luftseite der Wand über die ganze Schichthöhe
+      const xMin = act ? (geo ? xB0 + 3 : Math.max(xBack(Math.max(zTop, 0)), xBack(Math.min(zBot, zFoot))) + 4) : xLeftSoil + 4;
+      const xMax = act ? xSecR - 6 : Math.min(leftEdgeAt(Math.min(zTop, zFoot)), leftEdgeAt(Math.min(zBot, zFoot))) - 5;
+      if (xMax - xMin < 20) return;
       const l = band.layer;
       const partsText = [`γ = ${plainText(l.gamma)}`, `φ = ${plainText(l.phi)}°`];
       if (fin(l.c) && l.c > 0) partsText.push(`c = ${plainText(l.c)}`);
       const one = `${band.nr}: ${partsText.join(' · ')}`;
+      const anchors = act
+        ? [{ x: xMax - 1, anchor: 'end' }, ...(geo ? [{ x: xO + geo.b * scale - 9, anchor: 'end' }] : []), { x: xMin + 4, anchor: 'start' }, { x: (xMin + xMax) / 2, anchor: 'middle' }]
+        : [{ x: xMin + 1, anchor: 'start' }, { x: xMax, anchor: 'end' }];
       const cands = [];
-      const lineH = fsS + 2.5;
-      const pushAt = (x, lines, size, yMid) => {
+      const pushAt = (at, lines, size, frac) => {
         const w = Math.max(...lines.map((t) => textWidth(t, size)));
-        if (w > maxW || (anchorSide === 'end' && x - w < xB0 + 3)) return;
+        const xl = at.anchor === 'end' ? at.x - w : at.anchor === 'middle' ? at.x - w / 2 : at.x;
+        if (xl < xMin - 0.5 || xl + w > xMax + 0.5) return;
+        // obere Grenze an dieser Stelle: geneigtes Gelände bzw. geneigte Sohle bei der obersten Schicht
+        const yA = Math.max(first ? Math.max(surface(xl), surface(xl + w)) + 5 : y(zTop), yTopClip + 4);
+        const room = yB - yA;
         const hBlock = lines.length * (size + 2.5);
         if (hBlock > room + 2) return;
-        const y0 = clamp(yMid - hBlock / 2, yA + 1, yB - hBlock - 1);
-        cands.push({ lines, size, x, y0, box: { x0: (anchorSide === 'end' ? x - w : x) - 2, y0, x1: (anchorSide === 'end' ? x : x + w) + 2, y1: y0 + hBlock } });
+        const y0 = clamp(yA + (room - hBlock) * frac, yA + 1, yB - hBlock - 1);
+        cands.push({ lines, size, x: at.x, anchor: at.anchor, y0, box: { x0: xl - 2, y0, x1: xl + w + 2, y1: y0 + hBlock } });
       };
-      const push = (lines, size, yMid) => xList.forEach((x) => pushAt(x, lines, size, yMid));
-      const yMid = (yA + yB) / 2;
+      const push = (lines, size, fracs) => fracs.forEach((frac) => anchors.forEach((at) => pushAt(at, lines, size, frac)));
       const stackedLines = [`${band.nr}: ${partsText[0]}`, ...partsText.slice(1)];
-      for (const yy of [yMid, yA + room * 0.28, yA + room * 0.72, yA + lineH * 0.7, yB - lineH * 0.7]) push([one], fs, yy);
-      for (const yy of [yMid, yA + room * 0.3, yA + room * 0.7]) push(stackedLines, fsS, yy);
-      for (const yy of [yMid, yA + room * 0.3, yA + room * 0.7]) push([`${band.nr}: ${partsText[1]}`], fsS, yy);
+      push([one], fs, [0.5, 0.25, 0.75, 0.04, 0.96]);
+      push(stackedLines, fsS, [0.5, 0.25, 0.75, 0.04, 0.96]);
+      push([`${band.nr}: ${partsText[1]}`], fsS, [0.5, 0.25, 0.75]);
       const spot = placer.take(cands);
       if (!spot) return;
+      // Schild in Papierfarbe: trägt die Schrift auf dunklen Schichten und über der Signatur (Kontrast)
+      over.push(plateSvg({ x0: spot.box.x0 - 2, y0: spot.box.y0 - 1.5, x1: spot.box.x1 + 2, y1: spot.box.y1 + 0.5 }, tb ? 0.86 : 0.5));
       spot.lines.forEach((t, i) => {
-        over.push(textSvg(spot.x, spot.y0 + (i + 1) * (spot.size + 2.5) - 3, esc(t), { size: spot.size, color: COLORS.layerInk, cls: 'gb-in', anchor: anchorSide }));
+        over.push(textSvg(spot.x, spot.y0 + (i + 1) * (spot.size + 2.5) - 3, ital(esc(t)), { size: spot.size, color: COLORS.layerInk, cls: 'gb-in', anchor: spot.anchor }));
       });
     };
-    const xLabels = geo ? [xSecR - 7, xO + geo.b * scale - 9] : [xSecR - 7];
-    actBands.forEach((band, index) => label(band, xLabels, 'end', index === 0 ? Math.max(band.z0, zTerrainMin) : band.z0, band.z1, secW - 14));
-    pasBands.forEach((band) => {
+    actBands.forEach((band, index) => label(band, 'a', index === 0));
+    pasBands.forEach((band, index) => {
       if (!pasLayers.length) return; // gleiche Schichten wie rechts: dort beschriftet
-      label(band, [xLeftSoil + 5], 'start', Math.max(band.z0, H), band.z1, leftEdgeAt(Math.min(band.z1, zFoot)) - xLeftSoil - 9);
+      label(band, 'p', index === 0);
     });
   }
 
@@ -904,7 +1173,7 @@ function build(rawModel, ep, extraIn, viewIn) {
         out.push(textSvg(x - DIM_STYLE.textGap, ym, label.svg, { size: fsS, color: color || DIM_STYLE.text, cls: color ? 'gb-res-text' : 'dim-text', anchor: 'middle', rot: -90, weight: color ? 600 : 0 }));
       }
     };
-    const plainLabel = (text) => ({ svg: esc(text), plain: text });
+    const plainLabel = (text) => ({ svg: ital(esc(text)), plain: text });
     const zs = [0, H];
     const labels = [[plainLabel(`H = ${fixed(H, 2)}`), plainLabel(fixed(H, 2))]];
     if (zFoot - H > 1e-6) {
@@ -915,7 +1184,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       zs.unshift(-u);
       labels.unshift([plainLabel(`u = ${fixed(u, 2)}`), plainLabel(fixed(u, 2))]);
     }
-    if (chains > 0) vChain(sheetGov && narrow ? xD1 + 24 : xD1, zs, sheetGov && narrow ? [] : labels);
+    if (chains > 0) vChain(xD1, zs, sheetGov && narrow ? [] : labels);
     if (sheetGov) {
       // Bemessungswerte der Spundwand: Länge und erforderliche Einbindetiefe
       const full = sym('L', '', ` = ${fx(sheetGov.L)} m · `);
@@ -990,14 +1259,14 @@ function build(rawModel, ep, extraIn, viewIn) {
           continue;
         }
         const color = pos ? COLORS.active : COLORS.passive;
-        res.push(polySvg(`gb-res gb-area ${pos ? 'gb-area-active' : 'gb-area-passive'} gb-area-net`, [[axisX, yD(s.z0)], [axisX + s.v0 * kk, yD(s.z0)], [axisX + s.v1 * kk, yD(s.z1)], [axisX, yD(s.z1)]], { fill: color, opacity: 0.2, stroke: color, width: 1.2 }));
+        res.push(areaSvg(`${pos ? 'gb-area-active' : 'gb-area-passive'} gb-area-net`, [[axisX, yD(s.z0)], [axisX + s.v0 * kk, yD(s.z0)], [axisX + s.v1 * kk, yD(s.z1)], [axisX, yD(s.z1)]], color, pos ? 'active' : 'passive'));
         const side = pos ? 1 : -1;
         if (!prev || Math.abs(prev.v1 - s.v0) > 0.5 * Math.pow(10, -decimals) || Math.abs(prev.z1 - s.z0) > 1e-6) ordinate(axisX + s.v0 * kk, yD(s.z0), s.v0, side, color, 'top');
         ordinate(axisX + s.v1 * kk, yD(s.z1), s.v1, side, color, 'bottom');
         prev = s;
       }
-      const name = passive ? { svg: `${sym('e', 'ah').svg}${water ? ' + w' : ''} − ${sym('e', 'ph').svg}`, plain: `eah${water ? ' + w' : ''} − eph` }
-        : { svg: `${sym('e', mode === 'atRest' ? '0' : 'ah').svg}${water ? ' + w' : ''}`, plain: `eah${water ? ' + w' : ''}` };
+      const name = passive ? { svg: `${sym('e', 'ah').svg}${water ? ` + ${italic('w')}` : ''} − ${sym('e', 'ph').svg}`, plain: `eah${water ? ` + ${italic('w')}` : ''} − eph` }
+        : { svg: `${sym('e', mode === 'atRest' ? '0' : 'ah').svg}${water ? ` + ${italic('w')}` : ''}`, plain: `eah${water ? ` + ${italic('w')}` : ''}` };
       header(axisX, name, maxNeg > 0 && leftW > 60 ? 'middle' : 'start', COLORS.ink);
       if (active && fin(active.E) && fin(active.z) && active.E > 0) arrows.push({ side: 1, z: active.z, base: 'E', sub: mode === 'atRest' ? '0' : 'ah', E: active.E, color: COLORS.active, x: axisX, reach: rightW });
       if (passive && fin(passive.E) && fin(passive.z) && passive.E > 0) arrows.push({ side: -1, z: passive.z, base: 'E', sub: 'ph', E: passive.E, color: COLORS.passive, x: axisX, reach: leftW });
@@ -1015,7 +1284,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       if (hasPassive && active && kP < kA * 0.98) {
         // eigener Massstab der passiven Seite: sonst bliebe vom Erddruck nur ein Strich
         const word = L('verkleinert', 'reduced scale');
-        labels.push({ x: axisX - 3, y: yD(zBotD) + fsS + 2, text: `eph ${word}`, svg: `${sym('e', 'ph').svg} ${esc(word)}`, anchor: 'end', color: COLORS.passive });
+        labels.push({ x: axisX - 3, y: yD(zBotD) + fsS + 2, text: `eph ${word}`, svg: `${sym('e', 'ph').svg} ${esc(word)}`, anchor: 'end', color: COLORS.passive, keep: true });
       }
 
       if (active) {
@@ -1034,7 +1303,7 @@ function build(rawModel, ep, extraIn, viewIn) {
             if (a > EPS || b > EPS) {
               const zc = a < 0 ? p.top + ((p.bottom - p.top) * -a) / (b - a) : p.top; // Druckbeginn
               const a0 = Math.max(0, a);
-              res.push(polySvg('gb-res gb-area gb-area-active', [[axisX, yD(zc)], [axisX + a0 * kA, yD(zc)], [axisX + Math.max(0, b) * kA, yb], [axisX, yb]], { fill: col, opacity: 0.2, stroke: col, width: 1.2 }));
+              res.push(areaSvg('gb-area-active', [[axisX, yD(zc)], [axisX + a0 * kA, yD(zc)], [axisX + Math.max(0, b) * kA, yb], [axisX, yb]], col, 'active'));
               if (prevBottom === null || Math.abs(prevBottom - a0) > 0.5 * Math.pow(10, -decimals)) ordinate(axisX + a0 * kA, yD(zc), a0, 1, col, 'top');
               ordinate(axisX + Math.max(0, b) * kA, yb, b, 1, col, 'bottom');
               prevBottom = Math.max(0, b);
@@ -1043,9 +1312,9 @@ function build(rawModel, ep, extraIn, viewIn) {
               prevBottom = null;
             }
           } else {
-            res.push(polySvg('gb-res gb-area gb-area-active', [[axisX, yt], [axisX + p.eTop * kA, yt], [axisX + p.eBottom * kA, yb], [axisX, yb]], { fill: col, opacity: hasC ? 0.12 : 0.2, stroke: col, width: 1.2 }));
+            res.push(areaSvg('gb-area-active', [[axisX, yt], [axisX + p.eTop * kA, yt], [axisX + p.eBottom * kA, yb], [axisX, yb]], col, 'active', hasC ? 0.12 : 0.2));
             if (hasC) {
-              res.push(`<rect class="gb-res gb-area gb-area-cohesion" x="${r1(axisX)}" y="${r1(yt)}" width="${r1(sigmaC * kA)}" height="${r1(yb - yt)}" fill="url(#gbHatch)" stroke="${COLORS.cohesion}" stroke-width="0.9"/>`);
+              res.push(cohesionSvg(axisX, yt, sigmaC * kA, yb - yt));
               cohesionRun(axisX, sigmaC * kA, 1, yt, yb, sigmaC);
               if (p.governs === 'min' && p.min && fin(p.min.top) && fin(p.min.bottom)) {
                 res.push(lineSvg('gb-res gb-min-line', axisX + p.min.top * kA, yt, axisX + p.min.bottom * kA, yb, col, { width: 1.3, dash: '5 3' }));
@@ -1071,11 +1340,11 @@ function build(rawModel, ep, extraIn, viewIn) {
           const a = sigmaC + p.eTop;
           const b = sigmaC + p.eBottom;
           if (!integrated && sigmaC > EPS) {
-            res.push(polySvg('gb-res gb-area gb-area-passive', [[axisX - sigmaC * kP, yt], [axisX - a * kP, yt], [axisX - b * kP, yb], [axisX - sigmaC * kP, yb]], { fill: col, opacity: 0.2, stroke: col, width: 1.2 }));
-            res.push(`<rect class="gb-res gb-area gb-area-cohesion" x="${r1(axisX - sigmaC * kP)}" y="${r1(yt)}" width="${r1(sigmaC * kP)}" height="${r1(yb - yt)}" fill="url(#gbHatch)" stroke="${COLORS.cohesion}" stroke-width="0.9"/>`);
+            res.push(areaSvg('gb-area-passive', [[axisX - sigmaC * kP, yt], [axisX - a * kP, yt], [axisX - b * kP, yb], [axisX - sigmaC * kP, yb]], col, 'passive'));
+            res.push(cohesionSvg(axisX - sigmaC * kP, yt, sigmaC * kP, yb - yt));
             cohesionRun(axisX - sigmaC * kP, sigmaC * kP, -1, yt, yb, sigmaC);
           } else {
-            res.push(polySvg('gb-res gb-area gb-area-passive', [[axisX, yt], [axisX - a * kP, yt], [axisX - b * kP, yb], [axisX, yb]], { fill: col, opacity: 0.2, stroke: col, width: 1.2 }));
+            res.push(areaSvg('gb-area-passive', [[axisX, yt], [axisX - a * kP, yt], [axisX - b * kP, yb], [axisX, yb]], col, 'passive'));
           }
           if (prevBottom === null || Math.abs(prevBottom - a) > 0.5 * Math.pow(10, -decimals)) ordinate(axisX - a * kP, yt, a, -1, col, 'top');
           ordinate(axisX - b * kP, yb, b, -1, col, 'bottom');
@@ -1093,13 +1362,13 @@ function build(rawModel, ep, extraIn, viewIn) {
           const yb = yD(p.bottom);
           guides.add(p.top);
           guides.add(p.bottom);
-          res.push(polySvg('gb-res gb-area gb-area-water', [[waterX, yt], [waterX + p.eTop * kA, yt], [waterX + p.eBottom * kA, yb], [waterX, yb]], { fill: col, opacity: 0.2, stroke: col, width: 1.2 }));
+          res.push(areaSvg('gb-area-water', [[waterX, yt], [waterX + p.eTop * kA, yt], [waterX + p.eBottom * kA, yb], [waterX, yb]], col, 'water'));
           if (prevBottom === null || Math.abs(prevBottom - p.eTop) > 0.5 * Math.pow(10, -decimals)) ordinate(waterX + p.eTop * kA, yt, p.eTop, 1, col, 'top');
           ordinate(waterX + p.eBottom * kA, yb, p.eBottom, 1, col, 'bottom');
           prevBottom = p.eBottom;
         }
         res.push(lineSvg('gb-res gb-axis-line', waterX, yD(water.parts[0].top), waterX, yD(water.parts[water.parts.length - 1].bottom), COLORS.ink, { width: 1.2 }));
-        labels.push({ x: waterX + 3, y: yD(water.parts[0].top) - 5, text: 'w', svg: 'w', anchor: 'start', color: col, weight: 600, keep: true });
+        labels.push({ x: waterX + 3, y: yD(water.parts[0].top) - 5, text: 'w', svg: italic('w'), anchor: 'start', color: col, weight: 600, keep: true });
         if (fin(water.E) && fin(water.z) && water.E > 0) arrows.push({ side: 1, z: water.z, base: 'W', sub: '', E: water.E, color: col, x: waterX, reach: maxW * kA });
       }
       if (!active && !passive && water && waterX === null) waterX = axisX;
@@ -1140,7 +1409,7 @@ function build(rawModel, ep, extraIn, viewIn) {
       const len = clamp(a.reach + 14, 34, a.side > 0 ? zoneR - a.x - 4 : a.x - zoneL - 2);
       if (!(len > 12)) continue;
       const tail = a.x + a.side * len;
-      res.push(arrowSvg('gb-res gb-resultant', tail, yy, a.x + a.side * 1.5, yy, a.color, { width: 2.2, head: 9 }));
+      res.push(arrowSvg('gb-res gb-resultant', tail, yy, a.x + a.side * 1.5, yy, a.color, tb ? { width: 2.6, head: 10 } : { width: 2.2, head: 9 }));
       placer.add(Math.min(tail, a.x), yy - 3, Math.max(tail, a.x), yy + 3);
       a.tail = tail;
       a.y = yy;
@@ -1155,6 +1424,15 @@ function build(rawModel, ep, extraIn, viewIn) {
         alts: [{ x: run.x + run.w / 2, y: ym, anchor: 'middle' }, { x: outer + run.side * 4, y: run.yt + fsS + 3, anchor: run.side > 0 ? 'start' : 'end' }, { x: outer + run.side * 4, y: run.yb - 4, anchor: run.side > 0 ? 'start' : 'end' }],
       });
     }
+    // Kreuzt ein Rechteck einen Umriss der Druckflächen?
+    const crossings = (box) => areaEdges.reduce((n, seg) => n + (segmentHitsBox(seg, { x0: box.x0 + 1.5, y0: box.y0 + 1.5, x1: box.x1 - 1.5, y1: box.y1 - 1.5 }) ? 1 : 0), 0);
+    // Flächennamen („e_ph“, „w“) stehen fest: zuerst belegen, damit Kräfte und Randwerte ihnen ausweichen
+    for (const item of labels) {
+      if (!item.keep) continue;
+      const box = textBox(item.x, item.y, textWidth(item.text, fsS, item.weight || 0), fsS, item.anchor, 1);
+      placer.add(box.x0, box.y0, box.x1, box.y1);
+      item.fixed = true;
+    }
     // Plätze der Randwerte: Die Kraftbeschriftung meidet sie, solange es einen anderen freien Platz gibt
     const softBoxes = labels.filter((item) => item.soft).map((item) => textBox(item.x, item.y, textWidth(item.text, fsS), fsS, item.anchor, 1));
     for (const a of arrows) {
@@ -1168,15 +1446,30 @@ function build(rawModel, ep, extraIn, viewIn) {
       const xEdge = a.side > 0 ? Math.min(zoneR, Math.max(a.tail, a.x + w + 6)) : Math.max(zoneL, Math.min(a.tail, a.x - w - 6));
       const lines = narrow ? 1 : 2;
       const hBlock = lines * (fsS + 2) + 1;
-      const block = (yTop) => ({ yTop, box: { x0: (anchorSide === 'end' ? xEdge - w : xEdge) - 2, y0: yTop, x1: (anchorSide === 'end' ? xEdge : xEdge + w) + 2, y1: yTop + hBlock } });
+      const away = a.side > 0 ? 'start' : 'end'; // Anker eines Textes, der von der Achse weg läuft
+      const block = (x, anchor, yTop, rank) => ({ x, anchor, yTop, rank, box: { x0: (anchor === 'end' ? x - w : x) - 2, y0: yTop, x1: (anchor === 'end' ? x : x + w) + 2, y1: yTop + hBlock } });
+      // Plätze: am Pfeilende über oder unter dem Pfeil, hinter dem Pfeilende ausserhalb der Fläche, an der Achse in der Fläche
       const cands = [];
-      for (const d of [5, 20, 36, 54, 74, 96]) cands.push(block(a.y - d - hBlock), block(a.y + d));
+      let rank = 0;
+      for (const d of [5, 20, 36, 54, 74, 96]) cands.push(block(xEdge, anchorSide, a.y - d - hBlock, rank++), block(xEdge, anchorSide, a.y + d, rank++));
+      cands.push(block(a.tail + a.side * 5, away, a.y - hBlock / 2, 0.5));
+      for (const d of [5, 20, 36]) cands.push(block(a.x + a.side * 7, away, a.y - d - hBlock, rank++), block(a.x + a.side * 7, away, a.y + d, rank++));
       const hitBox = (p, q) => p.x0 < q.x1 && p.x1 > q.x0 && p.y0 < q.y1 && p.y1 > q.y0;
-      const calm = cands.find((c) => placer.free(c.box) && !softBoxes.some((soft) => hitBox(c.box, soft)));
-      const spot = calm || cands.find((c) => placer.free(c.box)) || cands[0];
+      // Wertung: belegte Plätze zuerst meiden, dann Randwerte, dann Umrisse der Flächen; sonst der nächste Platz
+      let spot = null;
+      let best = Infinity;
+      for (const c of cands) {
+        if (c.box.x0 < zoneL - 3 || c.box.x1 > zoneR + 3) continue;
+        const value = placer.cost(c.box) * 100 + (softBoxes.some((soft) => hitBox(c.box, soft)) ? 60 : 0) + crossings(c.box) * 30 + c.rank * 5;
+        if (value < best) {
+          best = value;
+          spot = c;
+        }
+      }
+      if (!spot) spot = cands[0];
       placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
-      res.push(textSvg(xEdge, spot.yTop + fsS, first.svg, { size: fsS, color: a.color, cls: 'gb-res-text gb-force', weight: 700, anchor: anchorSide, halo: true }));
-      if (lines > 1) res.push(textSvg(xEdge, spot.yTop + 2 * fsS + 2, esc(second), { size: fsS, color: a.color, cls: 'gb-res-text gb-lever', anchor: anchorSide, halo: true }));
+      res.push(textSvg(spot.x, spot.yTop + fsS, first.svg, { size: fsS, color: a.color, cls: 'gb-res-text gb-force', weight: 700, anchor: spot.anchor, halo: true }));
+      if (lines > 1) res.push(textSvg(spot.x, spot.yTop + 2 * fsS + 2, ital(esc(second)), { size: fsS, color: a.color, cls: 'gb-res-text gb-lever', anchor: spot.anchor, halo: true }));
     }
 
     // Randwerte und Flächennamen: erster freier Platz, sonst entfällt die Zahl (sie steht in der Tabelle)
@@ -1192,7 +1485,8 @@ function build(rawModel, ep, extraIn, viewIn) {
       const cands = [{ x: item.x, y: item.y, anchor: item.anchor }];
       for (const alt of item.alts || []) cands.push(alt);
       const boxed = cands.map((c) => ({ ...c, box: textBox(c.x, c.y, w, fsS, c.anchor, 1) }));
-      const spot = placer.take(boxed) || (item.keep ? boxed[0] : null);
+      // σ_c: nur ein Platz, der keinen Umriss kreuzt (sonst entfällt die Zahl, sie steht in der Tabelle)
+      const spot = item.fixed ? boxed[0] : placer.take(item.alts ? boxed.filter((c) => crossings(c.box) === 0) : boxed);
       if (!spot) continue;
       res.push(textSvg(spot.x, spot.y, content, { size: fsS, color: item.color, cls: 'gb-res-text gb-ordinate', anchor: spot.anchor, weight, halo: true }));
     }
@@ -1200,20 +1494,17 @@ function build(rawModel, ep, extraIn, viewIn) {
 
   // ------------------------------------------------------------ Fusszeile: Einheiten
   {
-    const note = showPressure
-      ? L('γ in kN/m³ · c und Drücke in kN/m² · Koten und Masse in m', 'γ in kN/m³ · c and pressures in kN/m² · levels and dimensions in m')
-      : L('γ in kN/m³ · c in kN/m² · Koten und Masse in m', 'γ in kN/m³ · c in kN/m² · levels and dimensions in m');
-    const short = L('γ in kN/m³ · c in kN/m² · Masse in m', 'γ in kN/m³ · c in kN/m² · lengths in m');
-    const text = !narrow && textWidth(note, fsS) * 1.12 < width - padL - padR ? note : short;
+    const text = footText;
     over.push(textSvg(width - padR, height - 6, esc(text), { size: fsS, color: COLORS.muted, cls: 'gb-muted gb-foot', anchor: 'end' }));
   }
 
-  const defs = `<defs><pattern id="gbHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="gb-hatch" x1="0" y1="0" x2="0" y2="6" stroke="${COLORS.cohesion}" stroke-width="1.3"/></pattern></defs>`;
+  const defs = tb ? `<defs>${[...pats.values()].join('')}</defs>` : `<defs><pattern id="gbHatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line class="gb-hatch" x1="0" y1="0" x2="0" y2="6" stroke="${COLORS.cohesion}" stroke-width="1.3"/></pattern></defs>`;
   const classes = ['figure', 'gb-sketch', `gb-mode-${mode}`, `gb-view-${pressure}`];
   if (view.print) classes.push('print');
   if (cover) classes.push('gb-cover');
   if (narrow) classes.push('gb-narrow');
   if (stacked) classes.push('gb-stacked');
+  if (tb) classes.push('gb-textbook', `gb-style-${view.style}`);
   const svg = `<svg class="${classes.join(' ')}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="${FONT}">`
     + `${defs}<g class="gb-soil">${under.join('')}</g><g class="gb-parts">${mid.join('')}</g>`
     + `${res.length ? `<g class="gb-results">${res.join('')}</g>` : ''}<g class="gb-labels">${over.join('')}</g></svg>`;
@@ -1239,7 +1530,11 @@ function emergency(view) {
 }
 
 export function drawFigure(model, ep, extra, view) {
+  const S = view && typeof view === 'object' ? STYLES[view.style] || null : null;
   try {
+    PAL = S ? { ...COLORS, ...S.colors } : COLORS;
+    ITALIC = !!S;
+    PLATE = !!(view && view.print);
     const out = build(model, ep, extra, view);
     if (/NaN|undefined|Infinity/.test(out.svg)) return emergency(view);
     return out;
@@ -1247,5 +1542,9 @@ export function drawFigure(model, ep, extra, view) {
     const out = emergency(view);
     out.frame.error = error;
     return out;
+  } finally {
+    PAL = COLORS;
+    ITALIC = false;
+    PLATE = false;
   }
 }

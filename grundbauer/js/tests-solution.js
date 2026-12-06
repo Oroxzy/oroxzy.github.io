@@ -5,7 +5,7 @@
 // „… = Rechnung (=|≈) Wert“ rechnet mit den gezeigten Zahlen richtig; Gliederung (stepOutline); englische Texte ohne
 // deutsche Wörter; Sonderfälle (Druckbeginn t0, GWS, passive Seite aus dem aktiven Profil, Mindesterddruck
 // massgebend, leeres Modell). Alle Zahlen sind frei gewählte Bodenkennwerte, keine Werte aus Kursunterlagen.
-import { renderSolution, foreignSolution, coulombParts, SOLUTION_MODES } from './solution.js';
+import { renderSolution, foreignSolution, coulombParts, SOLUTION_MODES, sigDecimals, stepText, compareTexts, roundingNote } from './solution.js';
 import { computeEarthPressure, coulombKah, coulombKph, roundK } from './earth-pressure.js';
 import { computeSheetPile } from './sheet-pile.js';
 import { computeWall, wallEmbedment } from './retaining-wall.js';
@@ -480,6 +480,40 @@ function specialGroup() {
   checks.push(check(allCodes(noMinHtml).some((t) => t.startsWith('\\varphi_{m} = ') && t.endsWith('= 27.14^{\\circ}')), 'ohne Mindesterddruck: φ_m = 27.14°'));
   checks.push(check(hasResult(noMinHtml, 'E_{\\text{a}}', '182.70', 'f') && hasResult(noMinHtml, 'E_{\\text{av}}', '56.75', 'f'), 'ohne Mindesterddruck: E_a = 182.70 kN/m, E_av = 56.75 kN/m'));
   checks.push(check(!/Mindesterddruck/.test(noMinHtml), 'ohne Mindesterddruck: kein Mindesterddruck-Block'));
+
+  // Prüfrunde 3, K5: φ = 0.1° – die Zwischenwerte der Coulomb-Formel zeigen genug gültige Ziffern, „=“ stimmt
+  const flat = emptyModel();
+  Object.assign(flat, { H: 5, q: 10, delta: '2/3', beta: 0, alpha: 0 });
+  flat.layers = [layer(0, 'active', 5, 18, 0.1)];
+  const flatHtml = render(flat, compute(flat), 'exam', 'de');
+  const kLine = allCodes(flatHtml).find((t) => t.startsWith('K_{\\text{ah},1} = \\dfrac{1.0000}')) || '';
+  checks.push(check(/\\sqrt\{0\.00000508?\d*\}/.test(kLine) && !kLine.includes('\\approx') && !relationErrors(flatHtml).errors.length, `φ = 0.1°: w mit gültigen Ziffern, „=“ statt „≈“ (${kLine.slice(0, 90)})`));
+  checks.push(check(sigDecimals(0.000005077, 4) === 9 && sigDecimals(0.75, 4) === 4 && sigDecimals(0, 4) === 0 && sigDecimals(123.4, 3) === 0, 'Gültige Ziffern: Nachkommastellen'));
+
+  // Prüfrunde 3, M7: 0 Stellen – Zwischenwerte mit drei gültigen Ziffern, Vergleich passt zum Zeichen, Hinweis
+  checks.push(check(stepText(0.346 * 2, 0) === '0.692' && stepText(13.6, 0) === '13.6' && stepText(2, 0) === '2' && stepText(0.5, 0) === '0.5' && stepText(1234.5, 0) === '1235'
+    && stepText(0.0129, 1) === '0.013' && stepText(4.35, 2) === '4.35' && stepText(-2.26, 0) === '-2.26' && stepText(0.1004, 0) === '0.100','Zwischenwerte bei wenigen Stellen: drei gültige Ziffern, ohne angehängte Nullen'));
+  checks.push(check(compareTexts(0.4, 0.3, true, 0).join() === '0.4,0.3' && compareTexts(0.4004, 0.4001, true, 0).join() === '0.4004,0.4001' && compareTexts(3, 3, false, 0).join() === '3,3',
+    'Vergleich mit so vielen Stellen, dass die Zahlen zum Zeichen passen (nicht „0 > 0“)'));
+  const small = emptyModel();
+  Object.assign(small, { H: 0.5, q: 10, gws: 0.2, delta: '2/3', minPressure: true });
+  small.layers = [layer(0, 'active', 0.3, 18, 30, 2), layer(1, 'active', 2, 19, 32, 1)];
+  const smallRun = compute(small);
+  const d0 = render(small, smallRun, 'exam', 'de', 0);
+  const d0Codes = allCodes(d0);
+  const compare = d0Codes.filter((t) => /E_\{\\text\{ah[\d.]+,min\}\} = [\d.]+\\,\\text\{kN\/m\} (>|\\le)/.test(t));
+  const fits = compare.every((t) => {
+    const m = /= ([\d.]+)\\,\\text\{kN\/m\} (>|\\le) .* = ([\d.]+)\\,\\text\{kN\/m\}$/.exec(t);
+    return m && (m[2] === '>' ? Number(m[1]) > Number(m[3]) : Number(m[1]) <= Number(m[3]));
+  });
+  checks.push(check(compare.length >= 1 && fits, `0 Stellen: Mindesterddruck-Vergleich mit passenden Zahlen (${compare.length} Zeilen)`));
+  checks.push(check(!d0Codes.some((t) => /= 0\.346 \\cdot 2 = 1\\,/.test(t)) && d0Codes.some((t) => /e_\{\\text\{ah1\.1,unten\}\} = .* = 3\.79\\,/.test(t)), '0 Stellen: Ordinaten mit drei gültigen Ziffern (3.79 statt 4)'));
+  checks.push(check(d0Codes.some((t) => /E_\{\\text\{ah1\.1\}\} = E_\{\\text\{ah1\.1,min\}\} = 0\.422\\,\\text\{kN\/m\} \\approx \\underline/.test(t)),'0 Stellen: gerundeter Endwert mit „≈“ hinter dem Zwischenwert'));
+  checks.push(check(d0.includes('sol-rounding') && !render(small, smallRun, 'exam', 'de', 2).includes('sol-rounding') && !relationErrors(d0).errors.length, '0 Stellen: Hinweis zur Rundung; „=“/„≈“ stimmt'));
+  setLanguage('en', { store: false });
+  const noteEn = roundingNote(0) + roundingNote(1);
+  setLanguage('de', { store: false });
+  checks.push(check(noteEn.includes('three significant digits') && !GERMAN.test(plainText(noteEn)), 'Hinweis zur Rundung englisch'));
   return { title: 'Lösungsweg Erddruck: Sonderfälle', checks };
 }
 

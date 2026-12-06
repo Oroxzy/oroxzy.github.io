@@ -1,6 +1,9 @@
 // Sammelt alle Testgruppen von Grundbauer Web (Browser: tests.html, Node: tools/run-web-tests.mjs).
 // Jedes Modul tests-*.js exportiert testGroups(): [{ title, checks: [{ ok, text }] }] (auch async erlaubt).
 // Ein Modul, das es noch nicht gibt, wird übersprungen und als Hinweis gemeldet.
+// shared-lang.js zuerst: Die gemeinsamen Module (shared/) folgen dann setLanguage() der Tests wie auf der Seite.
+import './shared-lang.js';
+
 const MODULES = [
   './tests-model.js', // Datenmodell, Eingabeprüfung, sanitizeModel, Meldungen zweisprachig
   './tests-earth.js', // Erddruck: Beiwerte (Coulomb), Teilschichten, Kohäsion, Wasser, Kräfteparallelogramm

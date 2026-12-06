@@ -2,33 +2,17 @@
 // Jeder Text steht an seiner Stelle zweisprachig: L('Knoten', 'Node'). Oberflächentexte in index.html tragen
 // data-l10n="schlüssel" (Text), data-l10n-title, data-l10n-aria, data-l10n-placeholder; die Tabelle dazu
 // (UI_TEXTS in app.js) gibt je Schlüssel [de, en]. Ohne Browser (Node-Tests) gilt Deutsch, setLanguage() schaltet um.
-import { useLang } from '../shared/i18n.js';
+//
+// Welche Sprache gilt, entscheidet beim Laden dasselbe wie in allen Apps (shared/i18n.js chooseLang): ?lang=de|en in
+// der Adresse, sonst die gemeinsame Wahl baustatik-web-lang, sonst einmalig der alte Schlüssel grundbauer-web-language
+// (dann der von TrigoBro oder Fachwerker), sonst die erste von de/en in den Browsersprachen, sonst Deutsch.
+// Gewechselt wird mit den Knöpfen DE | EN (shared initLangSwitch) ohne Neuladen: Die Arbeit samt Rückgängig bleibt.
+// Die gemeinsamen Module (shared/) folgen über js/shared-lang.js (wie Fachwerker).
+import { LANG_KEY, LANGS, chooseLang } from '../shared/i18n.js';
 
-export const LANGUAGE_KEY = 'grundbauer-web-language';
-
-// Texte der gemeinsamen Bausteine (web/shared/, gleich wie StatiCulator) auf Englisch. shared/i18n.js übersetzt mit
-// diesem Wörterbuch, sobald hier Englisch gilt (syncShared); die Texte zu den Bautabellen braucht Grundbauer nicht.
-const SHARED_EN = {
-  ' und ': ' and ',
-  '✓ Nachweis erfüllt': '✓ Check satisfied',
-  '✕ Nachweis nicht erfüllt': '✕ Check not satisfied',
-  Nachweis: 'Check',
-  'Ausnutzung ${0} %': 'Utilisation ${0} %',
-  'Rechnung auf- oder zuklappen': 'Expand or collapse the calculation',
-  'Keine Zeichnung zum Speichern.': 'No drawing to save.',
-  'Das Bild liess sich nicht erzeugen.': 'The image could not be created.',
-  Schriftgrösse: 'Font size',
-  'Schrift kleiner': 'Smaller text',
-  'Schrift grösser': 'Larger text',
-  'Schriftgrösse zurück auf 100 %': 'Reset font size to 100 %',
-  'Schriftgrösse ${0} %, zurück auf 100 %': 'Font size ${0} %, reset to 100 %',
-  'Darstellung des Lösungswegs': 'Display of the worked solution',
-};
-const syncShared = () => useLang(current, SHARED_EN);
-
-const listeners = new Set();
-let choice = ''; // '' = Sprache des Browsers
-let current = 'de';
+export const LANGUAGE_KEY = LANG_KEY;
+// früherer eigener Schlüssel (de, en oder fehlt = Browser); wird einmal unter LANGUAGE_KEY übernommen
+export const OLD_LANGUAGE_KEY = 'grundbauer-web-language';
 
 function storage() {
   try {
@@ -38,27 +22,32 @@ function storage() {
   }
 }
 
-function systemLanguage() {
-  const nav = typeof navigator !== 'undefined' ? navigator.language || '' : '';
-  if (!nav) return 'de';
-  return /^de\b/i.test(nav) ? 'de' : 'en';
+// Alte Wahl von Grundbauer übernehmen, wenn der gemeinsame Schlüssel noch nichts Gültiges hat. get/set lesen und
+// schreiben den Speicher; liefert die übernommene Sprache oder '' (rein, für die Tests)
+export function adoptOldLanguage(get, set) {
+  if (LANGS.includes(get(LANGUAGE_KEY))) return '';
+  const old = get(OLD_LANGUAGE_KEY);
+  if (!LANGS.includes(old)) return '';
+  set(LANGUAGE_KEY, old);
+  return old;
 }
 
-function resolve() {
-  return choice === 'de' || choice === 'en' ? choice : systemLanguage();
+function startLanguage() {
+  const s = storage();
+  if (s) {
+    try {
+      adoptOldLanguage((key) => s.getItem(key), (key, value) => s.setItem(key, value));
+    } catch {
+      // ohne Speicher: wie der Browser
+    }
+  }
+  return chooseLang();
 }
 
-// Beim Laden: gespeicherte Wahl übernehmen
-(function init() {
-  const store = storage();
-  const saved = store ? store.getItem(LANGUAGE_KEY) : null;
-  choice = saved === 'de' || saved === 'en' ? saved : '';
-  current = typeof navigator === 'undefined' && !choice ? 'de' : resolve();
-  syncShared();
-})();
+const listeners = new Set();
+let current = typeof document === 'undefined' ? 'de' : startLanguage();
 
 export const lang = () => current;
-export const languageChoice = () => choice;
 export const isEnglish = () => current === 'en';
 
 // Text in der aktuellen Sprache
@@ -66,21 +55,19 @@ export function L(de, en) {
   return current === 'en' && en !== undefined ? en : de;
 }
 
-// code: 'de' | 'en' | '' (System). Ruft die Zuhörer auf, wenn sich die Sprache ändert.
+// code: 'de' | 'en'. Ruft die Zuhörer auf, wenn sich die Sprache ändert (zuerst js/shared-lang.js, dann die Seite).
+// store: false, wenn die Wahl schon gespeichert ist (Knöpfe DE | EN) oder nur für einen Test gilt
 export function setLanguage(code, { store = true } = {}) {
-  choice = code === 'de' || code === 'en' ? code : '';
   const before = current;
-  current = typeof navigator === 'undefined' && !choice ? 'de' : resolve();
+  current = code === 'en' ? 'en' : 'de';
   const s = store ? storage() : null;
   if (s) {
     try {
-      if (choice) s.setItem(LANGUAGE_KEY, choice);
-      else s.removeItem(LANGUAGE_KEY);
+      s.setItem(LANGUAGE_KEY, current);
     } catch {
       // ohne Speicher: nur für diese Sitzung
     }
   }
-  syncShared();
   if (typeof document !== 'undefined') document.documentElement.setAttribute('lang', current);
   if (before !== current) for (const fn of listeners) fn(current);
   return current;

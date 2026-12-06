@@ -10,27 +10,38 @@
 //   renderSolution(model, ep, extra, { mode, decimals, lang })  mode = 'overview' | 'exam' | 'explain'
 import {
   MODES, STEELS, LIMITS, clone, nextId, activeLayers, passiveLayers, layerNumber, wallSuggestion, emptyModel,
-  sanitizeModel, inputIssues, modelKey,
+  sanitizeModel, inputIssues, modelKey, blocksStructure,
 } from './model.js';
 import { EXAMPLES } from './examples.js';
-import { L, lang, languageChoice, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
+import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
+import './shared-lang.js';
+import { initLangSwitch } from '../shared/i18n.js';
 import { message } from './messages.js';
 import { parseNumber, plain, escapeHtml, fixed } from '../shared/format.js';
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
-import { initZoom, initModeSwitch, initJumpBar } from '../shared/ui-prefs.js';
-import { flash } from '../shared/flash.js';
+import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
+import { initHeader } from '../shared/header.js';
+import { initServiceWorker } from '../shared/sw-update.js';
+import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
+import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
 
 export const STORAGE_KEY = 'grundbauer-web-model-v1';
 export const RECENT_KEY = 'grundbauer-web-recent';
 export const NAME_KEY = 'grundbauer-web-name';
-export const THEME_KEY = 'grundbauer-web-theme';
+// Farbschema: gemeinsamer Schlüssel baustatik-web-theme (shared/ui-prefs.js); der alte eigene wird einmal übernommen
+export const OLD_THEME_KEY = 'grundbauer-web-theme';
 export const WIDE_KEY = 'grundbauer-web-wide';
 export const SPLIT_KEY = 'grundbauer-web-wide-split';
 export const RECENT_MAX = 6;
 export const APP_NAME = 'Grundbauer';
+export const FORMAT_VERSION = 1; // Version von Datei (.json) und Link; neuere lehnt die App ab
+export const MAX_FILE_BYTES = 2097152; // wie .erdinator (erdinator-file.js MAX_BYTES)
 export const LAYER_COLORS = 8; // CSS --gb-layer-1 … --gb-layer-8
 const TEXT_INPUT_TYPES = ['text', 'search', 'number', 'email', 'url', 'tel', 'password'];
+// Feld der Aufgabe (Titel oder Eingabe mit data-path in den Eingabekarten): Rückgängig gehört dem Verlauf der App
+const isTaskField = (element) => !!element && typeof element.matches === 'function'
+  && (element.id === 'titleInput' || element.matches('.inputs [data-path]'));
 
 // ---------------------------------------------------------------- Texte der Oberfläche (data-l10n in index.html)
 
@@ -43,9 +54,12 @@ export const UI_TEXTS = {
   recent: ['Zuletzt', 'Recent'],
   recentTip: ['Zuletzt bearbeitete Aufgaben (im Browser gespeichert)', 'Recently edited tasks (stored in the browser)'],
   menu: ['Menü', 'Menu'],
-  menuTip: ['Neu, Link, Speichern, Öffnen, Drucken, Sprache, Farbschema', 'New, link, save, open, print, language, colour scheme'],
+  menuTip: ['Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', 'Recent, new, link, save, open, print, font size, language and colour scheme'],
+  navLabel: ['Datei und Ansicht', 'File and view'],
+  skipFigure: ['Zur Skizze', 'Skip to sketch'],
+  skipResult: ['Zum Ergebnis', 'Skip to result'],
   new: ['Neu', 'New'],
-  newTip: ['Leere Aufgabe beginnen', 'Start an empty task'],
+  newTip: ['Neu: leere Aufgabe beginnen – ↶ holt den bisherigen Stand zurück', 'New: start an empty task – ↶ brings back the previous state'],
   undo: ['Rückgängig', 'Undo'],
   undoTip: ['Rückgängig (Strg+Z)', 'Undo (Ctrl+Z)'],
   redo: ['Wiederholen', 'Redo'],
@@ -54,23 +68,21 @@ export const UI_TEXTS = {
   shareShort: ['Link', 'Link'],
   shareTip: ['Link mit der ganzen Aufgabe in die Zwischenablage kopieren', 'Copy a link containing the whole task to the clipboard'],
   save: ['Speichern', 'Save'],
-  saveTip: ['Aufgabe als Datei speichern: .json (mit allen Angaben) oder .erdinator (für die Desktop-App Erdinator)', 'Save the task as a file: .json (with all details) or .erdinator (for the Erdinator desktop app)'],
+  saveTip: ['Als Datei speichern (.json mit allen Angaben, oder .erdinator für die Desktop-App Erdinator)', 'Save as a file (.json with all details, or .erdinator for the Erdinator desktop app)'],
   saveJson: ['.json – mit allen Angaben von Grundbauer', '.json – with all Grundbauer details'],
   saveErdinator: ['.erdinator – für die Desktop-App Erdinator', '.erdinator – for the Erdinator desktop app'],
   open: ['Öffnen', 'Open'],
-  openTip: ['Gespeicherte Aufgabe öffnen (.json oder .erdinator)', 'Open a saved task (.json or .erdinator)'],
+  openTip: ['Gespeicherte Datei öffnen (.json oder .erdinator)', 'Open a saved file (.json or .erdinator)'],
   print: ['Drucken', 'Print'],
+  printTip: ['Drucken oder als PDF speichern', 'Print or save as PDF'],
   wide: ['Breitbild', 'Wide view'],
   wideTip: ['Breitbild: Ergebnisse und Lösungsweg rechts neben der Skizze – Eingabe, Skizze und Ergebnisse nebeneinander (für breite Bildschirme)', 'Wide view: results and worked solution to the right of the sketch – input, sketch and results side by side (for wide screens)'],
-  wideTipOff: ['Breitbild ausschalten: Skizze und Ergebnisse wieder untereinander', 'Turn off wide view: sketch and results stacked again'],
-  wideOn: ['Breitbild ein: Skizze und Ergebnisse nebeneinander.', 'Wide view on: sketch and results side by side.'],
-  wideOff: ['Breitbild aus.', 'Wide view off.'],
+  wideTipOff: ['Breitbild aus: alles wieder untereinander', 'Wide view off: everything stacked again'],
+  wideOn: ['Breitbild: Eingabe, Skizze und Ergebnisse nebeneinander.', 'Wide view: input, sketch and results side by side.'],
+  wideOff: ['Breitbild aus: alles wieder untereinander.', 'Wide view off: everything stacked again.'],
   wideSplit: ['Grenze zwischen Skizze und Ergebnissen verschieben', 'Move the boundary between sketch and results'],
-  wideSplitTip: ['Ziehen: Skizze breiter oder schmaler · Pfeiltasten ← → · Doppelklick oder Pos1: zurücksetzen', 'Drag: sketch wider or narrower · arrow keys ← → · double-click or Home: reset'],
-  wideSplitReset: ['Aufteilung zurückgesetzt.', 'Split reset.'],
-  language: ['Sprache', 'Language'],
-  languageTip: ['Sprache der Oberfläche und des Lösungswegs', 'Language of the interface and the worked solution'],
-  langSystem: ['System', 'System'],
+  wideSplitTip: ['Grenze verschieben – Pfeiltasten; Pos1 oder Doppelklick: zurücksetzen', 'Move the divider – arrow keys; Home or double-click: reset'],
+  wideSplitReset: ['Skizze und Ergebnisse wieder in der Standardbreite.', 'Sketch and results back to the default width.'],
   themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
   jumpTo: ['Springen zu', 'Jump to'],
   jumpInputs: ['Eingabe', 'Input'],
@@ -115,11 +127,31 @@ export const UI_TEXTS = {
   decimals: ['Dezimalstellen', 'Decimal places'],
   pressure: ['Druckanzeige', 'Pressure display'],
   pressureTip: ['Darstellung der Druckflächen in der Skizze', 'How the pressure areas are drawn in the sketch'],
+  hatch: ['Schraffur', 'Hatching'],
+  hatchTip: ['Boden, Beton und Druckflächen schraffiert wie im Lehrbuch', 'Soil, concrete and pressure areas hatched as in a textbook'],
   pressureNormal: ['normal', 'normal'],
   pressureOverlay: ['überlagert (aktiv − passiv)', 'superimposed (active − passive)'],
   pressureCohesion: ['Kohäsion integriert', 'cohesion included'],
   figureTitle: ['Skizze', 'Sketch'],
   figureAria: ['Skizze: Geländeschnitt mit Bodenschichten, Wand und Grundwasserspiegel', 'Sketch: ground section with soil layers, wall and groundwater level'],
+  exportImage: ['Bild speichern', 'Save image'],
+  exportTip: ['Skizze als Bild speichern (für Berichte und Abgaben)', 'Save the sketch as an image (for reports and assignments)'],
+  exportPng: ['PNG – Bild für Word und Abgabe', 'PNG – image for Word and assignments'],
+  exportSvg: ['SVG – Vektor, beliebig gross', 'SVG – vector, any size'],
+  // Bedienhinweise (X-21): drei Gruppen Maus · Tastatur · Handy, gemeinsame Zeilen gleich wie in den anderen Apps
+  helpSummary: ['Bedienung: Tasten, Datei, Breitbild', 'How to use: keys, file, wide view'],
+  helpMouse: ['Maus', 'Mouse'],
+  helpMouseDrop: ['Gespeicherte Datei (.json oder .erdinator) auf die Seite ziehen: öffnet sie', 'Drag a saved file (.json or .erdinator) onto the page: opens it'],
+  helpMouseSplit: ['Breitbild: Grenze zwischen Skizze und Ergebnissen ziehen, Doppelklick setzt sie zurück', 'Wide view: drag the border between sketch and results, double-click resets it'],
+  helpMouseStep: ['Titel eines Schritts im Lösungsweg anklicken: klappt ihn auf oder zu', 'Click the title of a step in the worked solution: expands or collapses it'],
+  helpKeys: ['Tastatur', 'Keyboard'],
+  helpKeysUndo: ['Strg+Z / Strg+Y: rückgängig / wiederholen', 'Ctrl+Z / Ctrl+Y: undo / redo'],
+  helpKeysSave: ['Strg+S: als .json speichern', 'Ctrl+S: save as .json'],
+  helpKeysEnter: ['Enter: weiter zum nächsten Feld', 'Enter: on to the next field'],
+  helpKeysMode: ['Pfeiltasten: Berechnung und Stufe des Lösungswegs wählen, Grenze im Breitbild verschieben', 'Arrow keys: choose the calculation and the level of the worked solution, move the border in wide view'],
+  helpTouch: ['Handy', 'Phone'],
+  helpTouchJump: ['Leiste oben: springt zu Eingabe, Skizze, Ergebnissen und Lösung', 'Bar at the top: jumps to input, sketch, results and solution'],
+  helpTouchMenu: ['☰ Menü: Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', '☰ Menu: new, link, save, open, print, font size, language and colour scheme'],
   epTitle: ['Erddruck', 'Earth pressure'],
   sheetTitle: ['Spundwand und hydraulischer Grundbruch', 'Sheet pile wall and hydraulic heave'],
   wallTitle: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement'],
@@ -129,8 +161,9 @@ export const UI_TEXTS = {
   selfCheckRun: ['Prüfen', 'Check'],
   selfCheckShow: ['Lösung zeigen', 'Show solution'],
   selfCheckClear: ['Leeren', 'Clear'],
-  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit Beiwerten aus der eigenen Unterlage, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung. Wichte des Wassers 10 kN/m³. Ohne Gewähr – Ergebnisse bitte selbst prüfen.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with coefficients from your own course notes, retaining wall with overturning, sliding, bearing pressure and settlement. Unit weight of water 10 kN/m³. No warranty – please check the results yourself.'],
-  footerTests: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
+  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit Beiwerten aus der eigenen Unterlage, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with coefficients from your own course notes, retaining wall with overturning, sliding, bearing pressure and settlement. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
+  footerTests: ['Selbsttest', 'Self-test'],
+  footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
   footerKatex: ['Formeln mit', 'Formulas with'],
   footerLicense: ['(MIT-Lizenz)', '(MIT licence)'],
   footerStats: ['Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies', 'Anonymous visitor statistics with Cloudflare Web Analytics, without cookies'],
@@ -224,13 +257,28 @@ export function modeDeviations(model) {
 }
 
 // Wechsel in einen anderen Modus. touched: Pfade, die der Nutzer selbst gesetzt hat (bleiben unverändert).
-// Liefert ein neues Modell, die gesetzten Vorgaben (applied) und die stehen gelassenen Abweichungen (kept).
-export function switchMode(model, mode, touched = []) {
+// restore: { mode, applied } vom Wechsel in den bisherigen Modus. Verlangt der neue Modus diese Vorgaben nicht mehr,
+// kommen die Werte von vorher zurück, sofern der Nutzer sie seither nicht geändert hat (Erddruck → Spundwand →
+// Erddruck lässt δ/φ wieder auf dem Wert des Erddrucks).
+// Liefert ein neues Modell, die gesetzten Vorgaben (applied), die zurückgeholten Werte (restored: [{ path, from, to }])
+// und die stehen gelassenen Abweichungen (kept).
+export function switchMode(model, mode, touched = [], restore = null) {
   const next = clone(model);
+  const previousMode = next.mode;
   next.mode = MODES.includes(mode) ? mode : 'earth';
   const own = new Set(touched);
   const applied = [];
   const kept = [];
+  const restored = [];
+  const back = cleanModeRestore(restore);
+  if (back && back.mode === previousMode && back.mode !== next.mode) {
+    const wanted = new Set(modeAssumptions(next.mode).map((item) => item.path));
+    for (const item of back.applied) {
+      if (wanted.has(item.path) || own.has(item.path) || getPath(next, item.path) !== item.to) continue;
+      setPath(next, item.path, item.from);
+      restored.push({ path: item.path, from: item.to, to: item.from });
+    }
+  }
   for (const item of modeAssumptions(next.mode)) {
     const from = getPath(next, item.path);
     if (from === item.value) continue;
@@ -241,7 +289,7 @@ export function switchMode(model, mode, touched = []) {
       applied.push({ path: item.path, from, to: item.value });
     }
   }
-  return { model: next, applied, kept };
+  return { model: next, applied, kept, restored };
 }
 
 // alle Vorgaben des aktuellen Modus setzen (Knopf „Vorgaben übernehmen“)
@@ -271,6 +319,11 @@ export function modeNoticeHtml(model, info = null) {
   if (applied.length) {
     const list = applied.map((item) => `${fieldText(item.path, item.to)} (${L('vorher', 'was')} ${fieldText(item.path, item.from).split(' = ')[1]})`).join(', ');
     parts.push(`<p>${esc(L(`Vorgaben für „${modeName(model.mode)}“ gesetzt: ${list}. ↶ macht es rückgängig.`, `Defaults for “${modeName(model.mode)}” applied: ${list}. ↶ undoes this.`))}</p>`);
+  }
+  const restored = info && Array.isArray(info.restored) ? info.restored.filter((item) => getPath(model, item.path) === item.to) : [];
+  if (restored.length && MODES.includes(info.from)) {
+    const list = restored.map((item) => `${fieldText(item.path, item.to)} (${L(`in „${modeName(info.from)}“`, `in “${modeName(info.from)}”`)} ${fieldText(item.path, item.from).split(' = ')[1]})`).join(', ');
+    parts.push(`<p>${esc(L(`Vorgaben von „${modeName(info.from)}“ zurückgenommen: ${list}. ↶ macht es rückgängig.`, `Defaults of “${modeName(info.from)}” reverted: ${list}. ↶ undoes this.`))}</p>`);
   }
   const off = modeDeviations(model);
   if (off.length) {
@@ -346,21 +399,69 @@ function fromBase64Url(text) {
 
 // Link-Inhalt: { v: 1, model }
 export function encodeLink(model) {
-  return toBase64Url(JSON.stringify({ v: 1, model }));
+  return toBase64Url(JSON.stringify({ v: FORMAT_VERSION, model }));
 }
 
-// wirft, wenn der Text kein Modell enthält
+// Nur das Base64url-Alphabet zählt: alles ab dem ersten fremden Zeichen (angehängtes „&utm=…“, Satzzeichen aus einer
+// Nachricht, Leerzeichen) fällt weg, statt den ganzen Link unlesbar zu machen
+export function linkPayload(text) {
+  return (/^[A-Za-z0-9_-]*/.exec(String(text ?? '')) || [''])[0];
+}
+
+// wirft Error('notModel' | 'newerVersion'), wenn der Text keine Grundbauer-Aufgabe enthält.
+// Liefert { model, warnings: [{ code, params }] } wie parseModelFile.
 export function decodeLink(text) {
-  const data = JSON.parse(fromBase64Url(text));
-  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('notModel');
-  const raw = data.model && typeof data.model === 'object' ? data.model : data;
-  if (!looksLikeModel(raw)) throw new Error('notModel');
-  return { model: sanitizeModel(raw) };
+  let data;
+  try {
+    data = JSON.parse(fromBase64Url(linkPayload(text)));
+  } catch {
+    throw new Error('notModel');
+  }
+  return readModelData(data);
 }
 
-// sanitizeModel macht aus allem ein Modell; ein Link oder eine Datei muss wenigstens danach aussehen
-function looksLikeModel(raw) {
-  return !!raw && typeof raw === 'object' && !Array.isArray(raw) && (Array.isArray(raw.layers) || 'H' in raw || 'mode' in raw);
+const isPlainObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
+const newerThanUs = (v) => v !== undefined && v !== null && Number.isFinite(Number(v)) && Number(v) > FORMAT_VERSION;
+
+// Datei oder Link: sanitizeModel macht aus allem ein Modell, deshalb erst prüfen, ob es eine Grundbauer-Aufgabe ist –
+// eigenes Kennzeichen (app: 'Grundbauer' mit model) oder ein Modell mit gültigem mode und einer Liste layers.
+// Was sanitizeModel ersetzen oder weglassen musste, steht danach als Hinweis in warnings.
+function readModelData(data) {
+  // Datei einer anderen App (z. B. { app: 'StatiCulator', … }): nicht als Aufgabe lesen
+  if (!isPlainObject(data) || (data.app !== undefined && data.app !== APP_NAME)) throw new Error('notModel');
+  const own = data.app === APP_NAME && isPlainObject(data.model);
+  const raw = isPlainObject(data.model) ? data.model : data;
+  if (!own && !(MODES.includes(raw.mode) && Array.isArray(raw.layers))) throw new Error('notModel');
+  if (newerThanUs(data.v) || newerThanUs(raw.v)) throw new Error('newerVersion');
+  const report = [];
+  const model = sanitizeModel(raw, report);
+  const warnings = [];
+  if (Array.isArray(raw.layers) && raw.layers.length > LIMITS.layers) {
+    warnings.push({ code: 'fileLayersTruncated', params: { count: raw.layers.length, max: LIMITS.layers } });
+  }
+  if (report.length) warnings.push({ code: 'fileValuesReplaced', params: { fields: report } });
+  return { model, warnings };
+}
+
+// Meldung, wenn eine Datei oder ein Link nicht geöffnet werden kann (source: 'file' | 'link')
+export function openErrorText(code, source = 'file', detail = '') {
+  const link = source === 'link';
+  if (code === 'erdinator' && detail) return L(`Die Datei .erdinator lässt sich nicht öffnen: ${detail}`, `The .erdinator file cannot be opened: ${detail}`);
+  if (code === 'newerVersion') {
+    return link
+      ? L('Der Link stammt aus einer neueren Version von Grundbauer und lässt sich hier nicht öffnen.', 'The link comes from a newer version of Grundbauer and cannot be opened here.')
+      : L('Die Datei stammt aus einer neueren Version von Grundbauer und lässt sich hier nicht öffnen.', 'The file comes from a newer version of Grundbauer and cannot be opened here.');
+  }
+  if (code === 'tooLarge') {
+    return L(`Die Datei ist grösser als ${MAX_FILE_BYTES / 1048576} MB und damit keine Grundbauer-Aufgabe.`, `The file is larger than ${MAX_FILE_BYTES / 1048576} MB, so it is not a Grundbauer task.`);
+  }
+  if (code === 'readError') return L('Die Datei liess sich nicht lesen.', 'The file could not be read.');
+  if (code === 'noErdinator') return L('Dateien der Desktop-App (.erdinator) lassen sich noch nicht öffnen.', 'Files of the desktop app (.erdinator) cannot be opened yet.');
+  if (link) return L('Der Link enthält keine Grundbauer-Aufgabe.', 'The link does not contain a Grundbauer task.');
+  if (code === 'notJson') {
+    return L('Die Datei ist keine Grundbauer-Aufgabe – erwartet wird eine .json- oder .erdinator-Datei.', 'The file is not a Grundbauer task – expected a .json or .erdinator file.');
+  }
+  return L('Die Datei ist keine Grundbauer-Aufgabe.', 'The file is not a Grundbauer task.');
 }
 
 // ---------------------------------------------------------------- Dateien
@@ -373,14 +474,17 @@ export function fileKind(name) {
 }
 
 export function modelFileText(model) {
-  return JSON.stringify({ app: APP_NAME, v: 1, model }, null, 1);
+  return JSON.stringify({ app: APP_NAME, v: FORMAT_VERSION, model }, null, 1);
 }
 
 // Text einer Datei lesen: .json von Grundbauer Web oder .erdinator der Desktop-App (erkannt am Inhalt; gelesen von
 // js/erdinator-file.js, hier als erdinator übergeben). Liefert { model, kind, warnings: [{ code, params }] };
-// wirft Error('notJson' | 'notModel' | 'noErdinator' | 'erdinator' mit detail = { code, params } des Lesefehlers).
+// wirft Error('tooLarge' | 'notJson' | 'notModel' | 'newerVersion' | 'noErdinator' | 'erdinator' mit
+// detail = { code, params } des Lesefehlers).
 export function parseModelFile(text, { erdinator = null } = {}) {
   const source = String(text).replace(/^\uFEFF/, '');
+  // Zeichen ≤ Bytes: was schon als Text zu lang ist, ist es als Datei erst recht (openFile prüft vorher file.size)
+  if (source.length > MAX_FILE_BYTES) throw new Error('tooLarge');
   const desktop = /^\s*ERDINATOR-PROJEKT/.test(source);
   let data = null;
   if (!desktop) {
@@ -400,14 +504,17 @@ export function parseModelFile(text, { erdinator = null } = {}) {
     }
     return { model: sanitizeModel(read.model), kind: 'erdinator', warnings: Array.isArray(read.warnings) ? read.warnings : [] };
   }
-  const raw = data && typeof data === 'object' && data.model ? data.model : data;
-  if (!looksLikeModel(raw)) throw new Error('notModel');
-  return { model: sanitizeModel(raw), kind: 'json', warnings: [] };
+  const { model, warnings } = readModelData(data);
+  return { model, kind: 'json', warnings };
 }
 
-
+// Name der gespeicherten Datei aus dem Titel: Buchstaben und Ziffern aller Sprachen bleiben, keine führenden Punkte
+// (versteckte Datei) und keine unter Windows reservierten Namen (CON, PRN, AUX, NUL, COM1–9, LPT1–9)
 export function fileBaseName(title) {
-  const base = String(title || '').trim().replace(/[^\wäöüÄÖÜéèàç.-]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
+  let base = String(title || '').normalize('NFC').trim().replace(/[^\p{L}\p{M}\p{N}._-]+/gu, '_');
+  base = base.replace(/^[._-]+|[._-]+$/g, '');
+  base = Array.from(base).slice(0, 60).join('').replace(/[._-]+$/g, '');
+  if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(base)) base = `_${base}`;
   return base || 'grundbauer';
 }
 
@@ -439,6 +546,12 @@ export class HistoryStack {
   boundary() {
     this.lastChange = -Infinity;
     this.lastKey = null;
+  }
+
+  // Stand ersetzen, ohne einen Schritt anzulegen und ohne „Wiederholen“ zu leeren (Titel eines Beispiels nach dem
+  // Sprachwechsel: die Sprache ist kein Schritt im Verlauf)
+  replace(snapshot) {
+    this.current = snapshot;
   }
 
   // neuer Stand; key: Herkunft (Feld) zum Zusammenfassen. Liefert true, wenn ein Schritt entstand oder wuchs.
@@ -480,20 +593,40 @@ export class HistoryStack {
   }
 }
 
-// Schnappschuss: ungültige Zahlen (beim Tippen NaN) bleiben ungültig statt zu null zu werden
+// Schnappschuss: ungültige Zahlen (beim Tippen NaN) bleiben ungültig statt zu null zu werden. Gilt auch für den
+// Zwischenspeicher und „Zuletzt“: eine falsche Eingabe kommt nach dem Neuladen wieder rot zurück, statt still durch
+// einen Standardwert ersetzt zu werden.
 const NAN_MARK = '\u0000NaN';
 export function snapshotText(data) {
   return JSON.stringify(data, (key, value) => (typeof value === 'number' && Number.isNaN(value) ? NAN_MARK : value));
 }
 
+export function parseSnapshot(text) {
+  return JSON.parse(text, (key, value) => (value === NAN_MARK ? NaN : value));
+}
+
 export function reviveSnapshot(text) {
-  const data = JSON.parse(text, (key, value) => (value === NAN_MARK ? NaN : value));
-  return { model: data.model, exampleId: typeof data.exampleId === 'string' ? data.exampleId : '', touched: Array.isArray(data.touched) ? data.touched : [] };
+  const data = parseSnapshot(text);
+  return {
+    model: data.model,
+    exampleId: typeof data.exampleId === 'string' ? data.exampleId : '',
+    touched: Array.isArray(data.touched) ? data.touched : [],
+    modeRestore: cleanModeRestore(data.modeRestore),
+  };
+}
+
+// Vorgaben, die der letzte Moduswechsel gesetzt hat: { mode, applied: [{ path, from, to }] } oder null
+export function cleanModeRestore(value) {
+  if (!value || typeof value !== 'object' || !MODES.includes(value.mode) || !Array.isArray(value.applied)) return null;
+  const applied = value.applied.filter((item) => item && MODE_FIELDS.includes(item.path) && 'from' in item && 'to' in item)
+    .map((item) => ({ path: item.path, from: item.from, to: item.to }));
+  return applied.length ? { mode: value.mode, applied } : null;
 }
 
 // ---------------------------------------------------------------- Zuletzt, Beispiele
 
 export function agoText(time, now = Date.now()) {
+  if (!Number.isFinite(time) || !Number.isFinite(now)) return '';
   const minutes = Math.round((now - time) / 60000);
   if (minutes < 1) return L('gerade eben', 'just now');
   if (minutes < 60) return L(`vor ${minutes} min`, `${minutes} min ago`);
@@ -501,6 +634,42 @@ export function agoText(time, now = Date.now()) {
   if (hours < 24) return L(`vor ${hours} h`, `${hours} h ago`);
   const days = Math.round(hours / 24);
   return days === 1 ? L('gestern', 'yesterday') : L(`vor ${days} Tagen`, `${days} days ago`);
+}
+
+const clockText = (time) => (Number.isFinite(time)
+  ? new Date(time).toLocaleString(lang() === 'en' ? 'en-GB' : 'de-CH', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  : '');
+
+// Beschriftung der Einträge in „Zuletzt“: Titel (ohne Titel Modus und Schichten), bei gleichem Titel dazu der Modus,
+// dann die Schichten; zuletzt die Zeit („vor 5 min“, bei Gleichstand Datum und Uhrzeit, sonst eine Nummer)
+export function recentLabels(entries, now = Date.now()) {
+  const rows = entries.map((entry) => {
+    const model = sanitizeModel(entry && entry.model);
+    const title = String((entry && entry.title) || '').trim();
+    const mode = modeName(model.mode);
+    const counts = countsText(model);
+    return { parts: title ? [title] : [mode, counts], extra: title ? [mode, counts] : [], at: Number(entry && entry.at) };
+  });
+  const text = (row) => row.parts.filter(Boolean).join(' · ');
+  const clash = (row, list, f) => list.filter((other) => f(other) === f(row)).length > 1;
+  for (let round = 0; round < 2; round += 1) {
+    const before = rows.map(text);
+    rows.forEach((row, i) => {
+      if (row.extra.length && rows.some((other, j) => j !== i && before[j] === before[i])) row.parts.push(row.extra.shift());
+    });
+  }
+  rows.forEach((row) => row.parts.push(agoText(row.at, now)));
+  const once = rows.map(text);
+  rows.forEach((row, i) => {
+    if (once.filter((t) => t === once[i]).length > 1) row.parts[row.parts.length - 1] = clockText(row.at);
+  });
+  const seen = new Map();
+  return rows.map((row) => {
+    const label = text(row);
+    const n = (seen.get(label) || 0) + 1;
+    seen.set(label, n);
+    return clash(row, rows, text) && n > 1 ? `${label} (${n})` : label;
+  });
 }
 
 export function exampleMenu(examples) {
@@ -527,14 +696,31 @@ export function exampleModel(example) {
   return model;
 }
 
-// Schlüssel für „Zuletzt“ und für „unverändertes Beispiel“: ohne Titel (der wechselt mit der Sprache)
-export const contentKey = (model) => modelKey({ ...model, title: '' });
+// Schlüssel für „Zuletzt“ und für „unverändertes Beispiel“: ohne Titel (der wechselt mit der Sprache) und ohne den
+// Haken „Schraffur“ (reine Darstellung; ein Beispiel mit Schraffur ist noch dasselbe Beispiel)
+export const contentKey = (model) => modelKey({ ...model, title: '', view: model && model.view ? { ...model.view, hatch: false } : model && model.view });
+
+// Der Haken „Schraffur“ ist eine Einstellung der Darstellung: Beispiel, „Neu“ und „Zuletzt“ übernehmen ihn vom
+// offenen Stand. Datei und Link bringen ihren eigenen Wert mit.
+export function keepHatch(model, from) {
+  if (model && model.view) model.view.hatch = !!(from && from.view && from.view.hatch);
+  return model;
+}
 
 // ---------------------------------------------------------------- Rechnen
 
 // Rechnet mit den geladenen Modulen. Liefert { ep, sheet, wall, crashed: [Bereich …] }; fehlende Module → null.
+// blocked: ein Mass der Stützmauer oder eine Angabe der Spundwand ist ungültig (model.blocksStructure) – dann rechnet
+// die App das Bauwerk nicht und zeichnet nur die vorläufige Skizze (1e9 cm in b_R legte sonst den Browser lahm).
+// noLayers: keine aktive Schicht und sonst alles gültig (leere Aufgabe, „Neu“) – nur der Hinweis dazu, keine
+// Folgefehler aus Erddruck, Spundwand und Stützmauer. Ohne aktive Schicht rechnet die App das Bauwerk nie.
 export function compute(model, modules = {}) {
-  const out = { ep: null, sheet: null, wall: null, crashed: [] };
+  const out = { ep: null, sheet: null, wall: null, crashed: [], blocked: false, noLayers: false };
+  const issues = inputIssues(model);
+  const noActive = issues.some((issue) => issue.code === 'noActiveLayer');
+  out.blocked = issues.some(blocksStructure);
+  out.noLayers = noActive && issues.every((issue) => issue.code === 'noActiveLayer');
+  if (out.blocked && model.mode === 'wall') return out;
   const run = (area, fn) => {
     try {
       return fn();
@@ -547,6 +733,7 @@ export function compute(model, modules = {}) {
   // Stützmauer: T folgt aus der Geometrie (UK Fundament − H), nicht aus der Eingabe
   const wallT = model.mode === 'wall' && modules.wall && typeof modules.wall.wallEmbedment === 'function' ? run('wall', () => modules.wall.wallEmbedment(model)) : null;
   if (modules.earth) out.ep = run('earth', () => (Number.isFinite(wallT) ? modules.earth.computeEarthPressure(model, { T: wallT }) : modules.earth.computeEarthPressure(model)));
+  if (out.blocked || noActive) return out;
   if (out.ep && model.mode === 'sheetPile' && modules.sheet) out.sheet = run('sheet', () => modules.sheet.computeSheetPile(model, out.ep));
   if (out.ep && model.mode === 'wall' && modules.wall) out.wall = run('wall', () => modules.wall.computeWall(model, out.ep));
   return out;
@@ -554,17 +741,20 @@ export function compute(model, modules = {}) {
 
 const list = (value) => (Array.isArray(value) ? value : []);
 
-// Fehler und Warnungen der Ergebnisse als Texte: { errors: [text], warnings: [text] } (ohne Doppelte)
-export function resultMessages(result) {
+// Fehler und Warnungen der Ergebnisse als Texte: { errors: [text], warnings: [text] } (ohne Doppelte).
+// decimals: Stellen wie in Kopf und Karte (Meldungen mit Ergebniswerten runden gleich)
+export function resultMessages(result, { decimals = 2 } = {}) {
   const errors = [];
   const warnings = [];
+  if (!result) return { errors, warnings };
   const add = (target, item) => {
-    const text = message(item);
+    const text = message(item, { decimals });
     if (text && !target.includes(text)) target.push(text);
   };
   for (const part of [result.ep, result.sheet, result.wall]) {
     if (!part) continue;
-    list(part.errors).forEach((item) => add(errors, item));
+    // ohne aktive Schicht steht nur der Hinweis dazu da, kein roter Kasten „Eine Eingabe ist ungültig“
+    if (!(result.noLayers && part === result.ep)) list(part.errors).forEach((item) => add(errors, item));
     list(part.warnings).forEach((item) => add(warnings, item));
   }
   for (const area of list(result.crashed)) {
@@ -600,8 +790,9 @@ export function sheetField(item) {
 export function issueEntries(model, result = {}) {
   const entries = [];
   const seen = new Set();
+  const decimals = model.view && Number.isInteger(model.view.decimals) ? model.view.decimals : 2;
   const push = (level, item, field, id) => {
-    const text = message(item);
+    const text = message(item, { decimals });
     const key = `${field}|${id ?? ''}|${text}`;
     if (!field || seen.has(key)) return;
     seen.add(key);
@@ -636,7 +827,7 @@ export function statusOf(model, result, available = {}) {
   if (issues.length && issues.every((issue) => issue.code === 'noActiveLayer')) return hint(L('Zuerst eine Bodenschicht auf der aktiven Seite eingeben.', 'First enter a soil layer on the active side.'));
   if (issues.length) return bad(L(`${issues.length} ${issues.length === 1 ? 'Eingabe' : 'Eingaben'} prüfen – siehe die rot markierten Felder.`, `Check ${issues.length} ${issues.length === 1 ? 'input' : 'inputs'} – see the fields marked red.`));
   if (!available.earth) return hint(L('Der Rechenkern für den Erddruck fehlt noch – die Eingaben sind schon gespeichert.', 'The earth pressure core is not available yet – your input is already saved.'));
-  const { errors, warnings } = resultMessages(result);
+  const { errors, warnings } = resultMessages(result, { decimals: model.view.decimals });
   const ep = result.ep;
   if (!ep || !ep.ok) return bad(errors[0] || L('Der Erddruck liess sich nicht berechnen.', 'The earth pressure could not be calculated.'));
   const d = model.view.decimals;
@@ -655,7 +846,12 @@ export function statusOf(model, result, available = {}) {
     if (Number.isFinite(sheet.Tgov)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} ${fx(sheet.Tgov, d)} m`);
     if (Number.isFinite(sheet.M)) parts.push(`M<sub>max</sub> = ${fx(sheet.M, d)} kNm/m`);
     const hydBad = sheet.hydraulic && sheet.hydraulic.needed && sheet.hydraulic.ok === false;
-    return { level: hydBad ? 'bad' : level, html: parts.join(' · ') || esc(L('Spundwand berechnet.', 'Sheet pile wall calculated.')) };
+    // Profile: reicht für keine Stahlsorte eines, ist die Bemessung nicht erfüllt; fehlt es nur für einzelne, ein Hinweis
+    const lacking = sheetProfileGaps(sheet);
+    if (lacking.all) parts.push(esc(L('kein Profil reicht', 'no section is enough')));
+    else if (lacking.steels.length) parts.push(esc(L(`kein Profil für ${lacking.steels.join(', ')}`, `no section for ${lacking.steels.join(', ')}`)));
+    const shownLevel = hydBad || lacking.all ? 'bad' : lacking.steels.length && level === 'ok' ? 'warn' : level;
+    return { level: shownLevel, html: parts.join(' · ') || esc(L('Spundwand berechnet.', 'Sheet pile wall calculated.')) };
   }
   if (model.mode === 'wall') {
     if (!available.wall) return hint(L('Der Rechenkern für die Stützmauer fehlt noch; der Erddruck ist gerechnet.', 'The retaining wall core is not available yet; the earth pressure has been calculated.'));
@@ -669,17 +865,31 @@ export function statusOf(model, result, available = {}) {
   }
   if (model.mode === 'atRest') {
     const E = ep.atRest && ep.atRest.E;
-    return { level, html: `E<sub>0</sub> = ${fx(E, d)} kN/m${ep.water ? ` · W = ${fx(ep.water.E, d)} kN/m` : ''}` };
+    return { level, html: `E<sub>0</sub> = ${fx(E, d)} kN/m${waterActs(ep) ? ` · W = ${fx(ep.water.E, d)} kN/m` : ''}` };
   }
   const parts = [];
   if (ep.active) parts.push(`E<sub>ah</sub> = ${fx(ep.active.E, d)} kN/m`);
   if (ep.passive) parts.push(`E<sub>ph</sub> = ${fx(ep.passive.E, d)} kN/m`);
-  if (ep.water) parts.push(`W = ${fx(ep.water.E, d)} kN/m`);
+  if (waterActs(ep)) parts.push(`W = ${fx(ep.water.E, d)} kN/m`);
   if (ep.ratio) {
     parts.push(`E<sub>ph</sub>/E<sub>ah</sub> = ${fx(ep.ratio.value, 2)} ${ep.ratio.ok ? '≥' : '<'} ${fx(ep.ratio.required, 2)}`);
     if (!ep.ratio.ok) return { level: 'bad', html: parts.join(' · ') };
   }
   return { level, html: parts.join(' · ') };
+}
+
+// Wasserdruck im Kopf nur, wenn er wirkt (GWS auf oder unter der Sohle: W = 0, nicht „W = 0.00 kN/m“)
+const waterActs = (ep) => !!(ep && ep.water && Number.isFinite(ep.water.E) && Math.abs(ep.water.E) > 1e-9);
+
+// Stahlsorten mit W_erf, für die kein Profil der Tabelle reicht (sheet-pile.js suggestProfiles: je Serie und Stahlsorte
+// ein Eintrag, name null, wenn keines reicht): { steels: ['S240', …], all }
+export function sheetProfileGaps(sheet) {
+  const W = (sheet && sheet.W) || {};
+  const profiles = list(sheet && sheet.profiles);
+  const needed = STEELS.filter((steel) => Number.isFinite(W[steel]) && profiles.some((p) => p && p.steel === steel));
+  if (!needed.length) return { steels: [], all: false };
+  const steels = needed.filter((steel) => !profiles.some((p) => p.steel === steel && p.name));
+  return { steels, all: steels.length === needed.length };
 }
 
 // Nachweise der Stützmauer, soweit das Ergebnis sie als { ok } führt (Schema: docs/web/schema-stuetzmauer.md)
@@ -715,6 +925,9 @@ function sideTable(kind, side, d, colorOf) {
     if (part.governs === 'min') tags.push(tag(L('Mindesterddruck', 'minimum pressure'), 'is-accent'));
     if (part.governs === 'net') tags.push(tag(L('mit Kohäsion', 'with cohesion'), 'is-accent'));
     if (part.net && Number.isFinite(part.net.t0)) tags.push(tag(`t₀ = ${fx(part.net.t0, d)} m`));
+    // Kohäsion hebt den Druck in der ganzen Schicht auf: kein Angriffspunkt (z „–“ statt 0)
+    const noForce = !!part.net && part.governs !== 'min' && Number.isFinite(part.E) && Math.abs(part.E) <= 1e-9;
+    if (noForce) tags.push(tag(L('ganze Schicht in der Zugzone', 'whole layer in the tension zone')));
     const useMin = part.governs === 'min' && Number.isFinite(part.Kmin);
     const top = Number.isFinite(part.pTop) ? part.pTop : part.eTop;
     const bottom = Number.isFinite(part.pBottom) ? part.pBottom : part.eBottom;
@@ -722,12 +935,13 @@ function sideTable(kind, side, d, colorOf) {
       + `<td>${fx(part.top, 2)} – ${fx(part.bottom, 2)}</td>`
       + `<td>${fx(useMin ? part.Kmin : part.K, 3)}</td>`
       + `<td>${fx(top, d)}</td><td>${fx(bottom, d)}</td>`
-      + `<td>${fx(part.E, d)}</td><td>${fx(part.z, d)}</td></tr>`;
+      + `<td>${fx(part.E, d)}</td><td>${noForce ? '–' : fx(part.z, d)}</td></tr>`;
   }).join('');
+  const sideZ = Number.isFinite(side.E) && Math.abs(side.E) <= 1e-9 ? '–' : fx(side.z, d);
   const head = `<tr><th scope="col">${esc(L('Schicht', 'Layer'))}</th><th scope="col">${esc(L('Tiefe', 'Depth'))}<small>m</small></th><th scope="col">${K_SYMBOL[kind]}<small>–</small></th>`
     + `<th scope="col">e ${esc(L('oben', 'top'))}<small>kN/m²</small></th><th scope="col">e ${esc(L('unten', 'bottom'))}<small>kN/m²</small></th>`
     + `<th scope="col">E<small>kN/m</small></th><th scope="col" title="${esc(L('Angriffspunkt: Tiefe ab Oberkante Gelände der aktiven Seite', 'Point of action: depth below ground level on the active side'))}">z<small>m</small></th></tr>`;
-  const foot = `<tr><th scope="row" colspan="5">Σ ${kind === 'passive' ? 'E<sub>ph</sub>' : kind === 'atRest' ? 'E<sub>0</sub>' : 'E<sub>ah</sub>'}</th><td>${fx(side.E, d)}</td><td>${fx(side.z, d)}</td></tr>`;
+  const foot = `<tr><th scope="row" colspan="5">Σ ${kind === 'passive' ? 'E<sub>ph</sub>' : kind === 'atRest' ? 'E<sub>0</sub>' : 'E<sub>ah</sub>'}</th><td>${fx(side.E, d)}</td><td>${sideZ}</td></tr>`;
   return `<section><h3>${sideTitle(kind)}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div></section>`;
 }
 
@@ -746,7 +960,9 @@ function polygonTable(polygon, d) {
   for (const key of ['active', 'passive', 'atRest']) {
     const p = polygon && polygon[key];
     if (!p) continue;
-    const [name, hSym, eSym, vSym] = names[key];
+    const [name, hSoil, eSym, vSym] = names[key];
+    // mit Wasser ist die waagrechte Kraft nicht Σ E_ah der Tabelle oben: eigenes Zeichen wie im Lösungsweg
+    const hSym = p.withWater && Number.isFinite(p.Ehw) ? hSoil.replace('</sub>', `,${esc(L('ges', 'tot'))}</sub>`) : hSoil;
     rows.push(`<tr><th scope="row">${esc(name)}</th><td>${hSym} = ${fx(p.Eh, d)}</td><td>${fx(p.phiMean, 2)}°</td><td>${fx(p.delta, 2)}°</td><td>${fx(p.theta, 2)}°</td><td>${eSym} = ${fx(p.E, d)}</td><td>${vSym} = ${fx(p.Ev, d)}</td></tr>`);
     // Eh = Boden + Wasser, Ehw = nur der Boden (earth-pressure.js, Poly)
     if (p.withWater && Number.isFinite(p.Ehw)) notes.push(L(`${name}: horizontal mit Wasser ${fx(p.Eh, d)} kN/m (Boden ${fx(p.Ehw, d)} + Wasser ${fx(p.Ewater, d)}); zerlegt wird nur der Bodenanteil.`, `${name}: horizontal with water ${fx(p.Eh, d)} kN/m (soil ${fx(p.Ehw, d)} + water ${fx(p.Ewater, d)}); only the soil part is resolved.`));
@@ -814,11 +1030,15 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
       const p = profiles.find((item) => item.series === name && item.steel === steel);
       return p && p.name ? `${esc(String(p.name))} <small>(${fx(p.W, 0)})</small>` : '–';
     };
+    const gaps = sheetProfileGaps(sheet);
     const head = `<tr><th scope="col">${esc(L('Stahlsorte', 'Steel grade'))}</th>${STEELS.map((steel) => `<th scope="col">${steel}</th>`).join('')}</tr>`;
-    const body = `<tr><th scope="row">W<sub>${esc(L('erf', 'req'))}</sub> <small>cm³/m</small></th>${STEELS.map((steel) => `<td>${fx(W[steel], 0)}</td>`).join('')}</tr>`
+    const body = `<tr><th scope="row">W<sub>${esc(L('erf', 'req'))}</sub> <small>cm³/m</small></th>${STEELS.map((steel) => `<td>${fx(W[steel], d)}</td>`).join('')}</tr>`
       + series.map((name) => `<tr><th scope="row">${esc(String(name))}</th>${STEELS.map((steel) => `<td>${cell(name, steel)}</td>`).join('')}</tr>`).join('');
     parts.push(`<section><h3>${esc(L('Widerstandsmoment und Profilvorschlag', 'Section modulus and suggested sections'))}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
-      + `${series.length ? `<p class="gb-muted">${escSub(L('Je Serie das kleinste Profil mit W ≥ W_erf (in Klammern W in cm³/m).', 'Per series the smallest section with W ≥ W_req (W in cm³/m in brackets).'))}</p>` : ''}</section>`);
+      + `${series.length ? `<p class="gb-muted">${escSub(L('Je Serie das kleinste Profil mit W ≥ W_erf (in Klammern W in cm³/m).', 'Per series the smallest section with W ≥ W_req (W in cm³/m in brackets).'))}</p>` : ''}`
+      + `${gaps.steels.length ? `<p class="gb-verdict is-bad">${escSub(gaps.all
+        ? L('Kein Profil reicht: W_erf ist grösser als das grösste Profil der Tabelle.', 'No section is enough: W_req exceeds the largest section in the table.')
+        : L(`Kein Profil reicht für ${gaps.steels.join(', ')}.`, `No section is enough for ${gaps.steels.join(', ')}.`))} ✗</p>` : ''}</section>`);
   }
 
   const hyd = sheet.hydraulic;
@@ -889,9 +1109,13 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
   const tip = wall.tipping;
   if (tip && typeof tip.ok === 'boolean') {
     const rows = [];
+    // Summen wie im Lösungsweg (Momente um die Kippachse): stb haltende Gewichte, p passiver Erddruck (zusätzlich
+    // haltend, nicht in ΣM_stb enthalten), dst kippende Anteile, c Kohäsion (vom Kippmoment abgezogen)
     if (has(tip.stabRaw)) rows.push(kvRow(`${esc(L('Haltende Momente', 'Stabilising moments'))} ΣM<sub>stb</sub>`, fx(tip.stabRaw, d), 'kNm/m'));
-    if (has(tip.passiveRaw) && tip.passiveRaw > 0) rows.push(kvRow(`${esc(L('davon passiver Erddruck (zusätzlich)', 'passive earth pressure (in addition)'))}`, fx(tip.passiveRaw, d), 'kNm/m'));
-    if (has(tip.driveNetRaw)) rows.push(kvRow(`${esc(L('Treibende Momente', 'Destabilising moments'))} ΣM<sub>dst</sub>`, fx(tip.driveNetRaw, d), 'kNm/m'));
+    if (has(tip.passiveRaw) && tip.passiveRaw > 0) rows.push(kvRow(`${esc(L('Zusätzlich haltend: passiver Erddruck', 'Also stabilising: passive earth pressure'))} ΣM<sub>p</sub>`, fx(tip.passiveRaw, d), 'kNm/m'));
+    const driveRaw = has(tip.driveRaw) ? tip.driveRaw : tip.driveNetRaw;
+    if (has(driveRaw)) rows.push(kvRow(`${esc(L('Treibende Momente', 'Destabilising moments'))} ΣM<sub>dst</sub>`, fx(driveRaw, d), 'kNm/m'));
+    if (has(tip.cohesionRaw) && tip.cohesionRaw > 0) rows.push(kvRow(`${esc(L('Kohäsion (vom Kippmoment abgezogen)', 'Cohesion (deducted from the overturning moment)'))} ΣM<sub>c</sub>`, fx(tip.cohesionRaw, d), 'kNm/m'));
     if (has(tip.MstabDesign)) rows.push(kvRow(`M<sub>stb,d</sub>`, fx(tip.MstabDesign, d), 'kNm/m'));
     if (has(tip.MdriveDesign)) rows.push(kvRow(`M<sub>dst,d</sub>`, fx(tip.MdriveDesign, d), 'kNm/m'));
     const text = tip.noDrive
@@ -907,12 +1131,21 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (sl.sole && has(sl.sole.phi)) rows.push(kvRow(`${esc(L('Boden in der Sohle', 'Soil at the base'))} φ`, fx(sl.sole.phi, 1), '°'));
     if (has(sl.Rfriction)) rows.push(kvRow(`${esc(L('Reibungswiderstand', 'Friction resistance'))} R<sub>φ</sub>`, fx(sl.Rfriction, d), 'kN/m'));
     if (has(sl.Rcohesion) && sl.Rcohesion > 0) rows.push(kvRow(`${esc(L('Kohäsionswiderstand', 'Cohesion resistance'))} R<sub>c</sub>`, fx(sl.Rcohesion, d), 'kN/m'));
-    if (has(sl.EActNet)) rows.push(kvRow(`${esc(L('Treibender Erddruck abzüglich Kohäsion', 'Destabilising earth pressure less cohesion'))} E<sub>ah</sub> − E<sub>c</sub>`, fx(sl.EActNet, d), 'kN/m'));
-    if (has(sl.EPass) && sl.EPass > 0) rows.push(kvRow(`${esc(L('Passiver Erddruck', 'Passive earth pressure'))} E<sub>p</sub>`, fx(sl.EPass, d), 'kN/m'));
+    if (has(sl.EAct)) rows.push(kvRow(`${esc(L('Treibende Horizontalkräfte', 'Destabilising horizontal forces'))} H<sub>dst</sub>`, fx(sl.EAct, d), 'kN/m'));
+    if (has(sl.ECoh) && sl.ECoh > 0) rows.push(kvRow(`${esc(L('Kohäsion (abgezogen)', 'Cohesion (deducted)'))} E<sub>c</sub>`, fx(sl.ECoh, d), 'kN/m'));
+    if (has(sl.EPass) && sl.EPass > 0) rows.push(kvRow(`${esc(L('Passiver Erddruck', 'Passive earth pressure'))} E<sub>ph</sub>`, fx(sl.EPass, d), 'kN/m'));
+    if (has(sl.numerator)) rows.push(kvRow(`${esc(L('Widerstand', 'Resistance'))} R<sub>d</sub>`, fx(sl.numerator, d), 'kN/m'));
+    if (has(sl.denominator)) rows.push(kvRow(`${esc(L('Einwirkung', 'Action'))} H<sub>d</sub>`, fx(sl.denominator, d), 'kN/m'));
+    const withWater = list(wall.pressures).some((p) => p && p.side === 'water' && !p.resisting);
+    const slNote = withWater || sl.ECoh > 0
+      ? `<p class="gb-muted">${escSub(withWater
+        ? L('H_dst: alle treibenden Anteile, mit dem Wasserdruck und vor dem Abzug der Kohäsion.', 'H_dst: all destabilising components, including water pressure and before deducting cohesion.')
+        : L('H_dst: alle treibenden Anteile vor dem Abzug der Kohäsion.', 'H_dst: all destabilising components before deducting cohesion.'))}</p>`
+      : '';
     const text = sl.trivial
       ? esc(L('Keine treibende Kraft – Gleiten ist nicht massgebend', 'No destabilising force – sliding does not govern'))
       : `F<sub>G</sub> = ${safety(sl.F)} ${sl.ok ? '≥' : '&lt;'} ${fx(sl.required, 2)}`;
-    parts.push(section(L('Gleiten', 'Sliding'), rows, verdict(sl.ok, text)));
+    parts.push(section(L('Gleiten', 'Sliding'), rows, verdict(sl.ok, text) + slNote));
   }
 
   const sp = wall.soilPressure;
@@ -1080,7 +1313,8 @@ const state = {
   model: null,
   exampleId: '',
   touched: [], // vom Nutzer selbst gesetzte Felder aus MODE_FIELDS (bleiben beim Moduswechsel stehen)
-  modeInfo: null, // { applied } vom letzten Moduswechsel
+  modeInfo: null, // { applied, restored, from } vom letzten Moduswechsel (für den Hinweis)
+  modeRestore: null, // { mode, applied } vom Wechsel in den aktuellen Modus (zum Zurücknehmen beim Verlassen)
   last: null, // { ep, sheet, wall, crashed }
 };
 
@@ -1096,13 +1330,7 @@ function setHtml(element, html) {
   element.innerHTML = html;
 }
 
-function toast(text, duration = 2600) {
-  const element = $('toast');
-  element.textContent = text;
-  element.hidden = false;
-  clearTimeout(toast.timer);
-  toast.timer = setTimeout(() => { element.hidden = true; }, duration);
-}
+// Kurze Meldung unten in der Mitte: toast(text, ms) aus shared/flash.js, gleich in allen Apps
 
 // ---------- Module der anderen Beteiligten (fehlen sie, läuft die Seite mit Platzhaltern)
 
@@ -1131,40 +1359,101 @@ async function loadModules() {
 
 // ---------- Laden und Speichern
 
+// Zwei Tabs (wie Fachwerker FW2-2): Jeder Tab hält seinen Stand zusätzlich in sessionStorage und nimmt ihn beim
+// Neuladen zuerst. localStorage trägt den Stand des zuletzt schreibenden Tabs (für einen neuen Tab). Hat seit dem
+// letzten eigenen Schreiben ein anderer Tab dort etwas abgelegt, kommt es unter „Zuletzt“, bevor dieser Tab es
+// überschreibt – kein Tab überschreibt still die Arbeit eines anderen.
+const TAB_ID = Math.random().toString(36).slice(2, 10);
+let lastWritten = null;
+const toastedTabs = new Set();
+const otherTabText = () => L('In einem anderen Tab geändert. Dieser Tab behält seinen Stand; der andere liegt unter „Zuletzt“.',
+  'Changed in another tab. This tab keeps its state; the other one is under “Recent”.');
+
 function storeModel() {
+  const raw = snapshotText({ model: state.model, exampleId: state.exampleId, touched: state.touched, modeRestore: state.modeRestore, tab: TAB_ID });
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ model: state.model, exampleId: state.exampleId, touched: state.touched }));
+    sessionStorage.setItem(STORAGE_KEY, raw);
+  } catch {
+    // ohne Speicher je Tab weiter
+  }
+  try {
+    const current = localStorage.getItem(STORAGE_KEY);
+    if (current && current !== lastWritten && current !== raw) rememberForeign(current);
+    localStorage.setItem(STORAGE_KEY, raw);
+    lastWritten = raw;
   } catch {
     // privater Modus oder voller Speicher: ohne Zwischenspeicher weiter
   }
+}
+
+// Stand eines anderen Tabs unter „Zuletzt“ legen (je Tab ein Eintrag, der jüngste); true, wenn etwas dazukam
+function rememberForeign(raw, { notify = false } = {}) {
+  let other = null;
+  try {
+    other = parseSnapshot(raw);
+  } catch {
+    return false;
+  }
+  if (!other || typeof other !== 'object' || other.tab === TAB_ID || !other.model || typeof other.model !== 'object') return false;
+  const model = sanitizeModel(other.model);
+  if (contentKey(model) === contentKey(state.model)) return false;
+  const tab = typeof other.tab === 'string' ? other.tab : '';
+  const added = rememberModel(model, typeof other.exampleId === 'string' ? other.exampleId : '', { tab });
+  if (added && notify && !toastedTabs.has(tab || '?')) {
+    toastedTabs.add(tab || '?');
+    toast(otherTabText(), 6000);
+  }
+  return added;
 }
 
 const cleanTouched = (value) => (Array.isArray(value) ? value.filter((path) => MODE_FIELDS.includes(path)) : []);
 
 function initialModel() {
   let stored = null;
+  let shared = null;
   try {
-    stored = JSON.parse(localStorage.getItem(STORAGE_KEY) || 'null');
+    lastWritten = localStorage.getItem(STORAGE_KEY);
+    shared = parseSnapshot(lastWritten || 'null');
+  } catch {
+    shared = null;
+  }
+  // derselbe Tab neu geladen: sein eigener Stand, auch wenn ein anderer Tab inzwischen gespeichert hat
+  try {
+    stored = parseSnapshot(sessionStorage.getItem(STORAGE_KEY) || 'null');
   } catch {
     stored = null;
   }
+  if (stored && stored.model && typeof stored.model === 'object' && shared && shared.model && typeof shared.model === 'object') {
+    try {
+      const own = sanitizeModel(stored.model);
+      const other = sanitizeModel(shared.model);
+      if (contentKey(own) !== contentKey(other)
+        && rememberModel(other, typeof shared.exampleId === 'string' ? shared.exampleId : '', { tab: typeof shared.tab === 'string' ? shared.tab : '' })) {
+        setTimeout(() => toast(otherTabText(), 6000), 0);
+      }
+    } catch {
+      // unlesbarer Stand: nichts zu merken
+    }
+  }
+  if (!stored || !stored.model) stored = shared;
   const hash = location.hash.replace(/^#/, '');
   if (hash.startsWith('m=')) {
     // Den Link nach dem Einlesen aus der Adresse nehmen, sonst lädt F5 später wieder den alten Stand
     window.history.replaceState(null, '', location.pathname + location.search);
     try {
       const linked = decodeLink(hash.slice(2));
+      let remembered = false;
       try {
         const previous = stored && stored.model ? sanitizeModel(stored.model) : null;
-        if (previous && contentKey(previous) !== contentKey(linked.model) && rememberModel(previous, typeof stored.exampleId === 'string' ? stored.exampleId : '')) {
-          setTimeout(() => toast(L('Link geöffnet. Deine bisherige Aufgabe liegt unter „Zuletzt“.', 'Link opened. Your previous task is under “Recent”.'), 5000), 0);
-        }
+        remembered = !!previous && contentKey(previous) !== contentKey(linked.model) && rememberModel(previous, typeof stored.exampleId === 'string' ? stored.exampleId : '');
       } catch {
         // gespeicherter Stand unlesbar: nichts zu merken
       }
-      return { model: linked.model, exampleId: '', touched: [...MODE_FIELDS] };
-    } catch {
-      setTimeout(() => toast(L('Der Link enthält keine gültige Aufgabe.', 'The link does not contain a valid task.')), 0);
+      const notes = linked.warnings.map((item) => message(item)).filter(Boolean);
+      setTimeout(() => toast(linkOpenedText(remembered, notes), notes.length ? 9000 : 5000), 0);
+      return { model: linked.model, exampleId: '', touched: [...MODE_FIELDS], modeRestore: null };
+    } catch (error) {
+      setTimeout(() => toast(openErrorText(error && error.message, 'link'), 5000), 0);
     }
   }
   if (stored && stored.model && typeof stored.model === 'object') {
@@ -1172,10 +1461,11 @@ function initialModel() {
       model: sanitizeModel(stored.model),
       exampleId: typeof stored.exampleId === 'string' && exampleById(stored.exampleId) ? stored.exampleId : '',
       touched: cleanTouched(stored.touched),
+      modeRestore: cleanModeRestore(stored.modeRestore),
     };
   }
   const first = EXAMPLES[0];
-  return { model: exampleModel(first), exampleId: first.id, touched: [] };
+  return { model: exampleModel(first), exampleId: first.id, touched: [], modeRestore: null };
 }
 
 // ---------- Eingabetabellen
@@ -1417,6 +1707,7 @@ function renderInputs() {
   renderWallInputs();
   $('decimalsSelect').value = String(state.model.view.decimals);
   $('pressureSelect').value = state.model.view.pressure;
+  $('hatchCheck').checked = !!state.model.view.hatch;
   $('exampleSelect').value = state.exampleId || '';
 }
 
@@ -1494,7 +1785,14 @@ function update() {
   updateSelfCheck();
   storeModel();
   recordHistory();
+  // „Zuletzt“ zeigt die gerade offene Aufgabe nicht: neu aufbauen, wenn sich der Inhalt geändert hat
+  const openKey = contentKey(model);
+  if (openKey !== recentOpenKey) {
+    recentOpenKey = openKey;
+    renderRecent();
+  }
 }
+let recentOpenKey = null;
 
 // Einbindetiefe der Stützmauer aus dem Ergebnis (Geometrie der Mauer bzw. der damit gerechnete Erddruck)
 function wallEmbedment() {
@@ -1505,9 +1803,42 @@ function wallEmbedment() {
   return NaN;
 }
 
+// Beispiel, solange der Inhalt unverändert ist (Titel und Darstellung zählen nicht); sonst eine eigene Aufgabe
+const taskKey = (model) => modelKey({ ...model, title: '', view: null });
+const exampleKeys = new Map();
+export function intactExample(model, exampleId) {
+  const example = exampleById(exampleId);
+  if (!example || !model) return null;
+  if (!exampleKeys.has(example.id)) exampleKeys.set(example.id, taskKey(sanitizeModel(clone(example.model))));
+  return exampleKeys.get(example.id) === taskKey(model) ? example : null;
+}
+
+// Ergebniszeile für Bildschirmleser: eigene, versteckte Live-Region (role="status"), entprellt – beim Tippen wird
+// nicht jeder Zwischenstand vorgelesen, sondern der Stand nach einer kurzen Pause
+export const RESULT_LIVE_DELAY = 1200;
+let resultLiveTimer = 0;
+function announceResult(text) {
+  let live = $('resultLive');
+  if (!live) {
+    live = document.createElement('p');
+    live.id = 'resultLive';
+    live.className = 'visually-hidden';
+    live.setAttribute('role', 'status');
+    live.setAttribute('aria-live', 'polite');
+    live.setAttribute('aria-atomic', 'true');
+    $('taskTitle').after(live);
+  }
+  clearTimeout(resultLiveTimer);
+  resultLiveTimer = setTimeout(() => {
+    if (live.textContent !== text) live.textContent = text;
+  }, RESULT_LIVE_DELAY);
+}
+
+const plainText = (html) => String(html).replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+
 function renderResultHead() {
   const model = state.model;
-  const example = exampleById(state.exampleId);
+  const example = intactExample(model, state.exampleId);
   const title = (model.title || '').trim();
   const sub = [modeName(model.mode), example ? L('Beispiel', 'Example') : '', countsText(model)].filter(Boolean).join(' · ');
   let st = statusOf(model, state.last, available());
@@ -1515,16 +1846,29 @@ function renderResultHead() {
   const mark = st.level === 'ok' ? '✓ ' : st.level === 'warn' ? '! ' : st.level === 'hint' ? '→ ' : '✕ ';
   setHtml($('taskTitle'), `<strong title="${esc(title)}">${esc(title || L('Eigene Aufgabe', 'Your task'))}</strong><span>${esc(sub)}</span>`
     + `<span class="gb-status is-${st.level}">${mark}${st.html}</span>`);
-  const { errors, warnings } = resultMessages(state.last);
+  const lead = st.level === 'bad' ? L('Fehler: ', 'Error: ') : st.level === 'warn' ? L('Mit Hinweisen: ', 'With notes: ') : '';
+  announceResult(`${lead}${plainText(st.html)}`);
+  const exampleValue = example ? example.id : '';
+  if ($('exampleSelect').value !== exampleValue) $('exampleSelect').value = exampleValue;
+  const { errors, warnings } = resultMessages(state.last, { decimals: model.view.decimals });
   setHtml($('summary'), errors.map((text) => `<div class="sol-error">${esc(text)}</div>`).join(''));
   setHtml($('messages'), warnings.length ? `<ul class="messages">${warnings.map((text) => `<li class="warn">${esc(text)}</li>`).join('')}</ul>` : '');
 }
 
+// „Bild speichern“: immer in der festen Breite von shared/export-image.js (EXPORT_WIDTH, 860 wie in allen Apps), auch
+// am Handy und im Breitbild
+export { EXPORT_WIDTH };
+let exportWidth = 0;
+
 function figureWidth() {
   if (printing) return PRINT_WIDTH;
+  if (exportWidth) return exportWidth;
   const box = $('figure');
   return Math.max(280, Math.round(box.clientWidth || 700));
 }
+
+// Zeichenstil der Skizze (view.style von drawFigure) aus dem Haken „Schraffur“: gilt für Bildschirm, Druck und Bild-Export
+export const figureStyle = (model = state.model) => (model && model.view && model.view.hatch ? 'hatch' : 'simple');
 
 let shownFigureWidth = 0;
 function drawFigure() {
@@ -1533,10 +1877,11 @@ function drawFigure() {
   const box = $('figure');
   shownFigureWidth = figureWidth();
   let svg = '';
-  if (mods.figure) {
+  // ungültige Masse (z. B. b_R = 1e9 cm): nicht zeichnen, nur die vorläufige Skizze
+  if (mods.figure && !last.blocked) {
     try {
       const drawn = mods.figure.drawFigure(model, last.ep, { sheetPile: last.sheet, wall: last.wall }, {
-        width: shownFigureWidth, decimals: model.view.decimals, pressure: model.view.pressure, print: printing, cover: isCovered(), lang: lang(), colorOf,
+        width: shownFigureWidth, decimals: model.view.decimals, pressure: model.view.pressure, print: printing, cover: isCovered(), lang: lang(), colorOf, style: figureStyle(model),
       });
       svg = drawn && typeof drawn.svg === 'string' ? drawn.svg : '';
     } catch (error) {
@@ -1546,7 +1891,49 @@ function drawFigure() {
   const fallback = !svg;
   if (fallback) svg = fallbackFigure(model, { T: model.mode === 'wall' ? wallEmbedment() : null });
   setHtml(box, svg);
-  $('figureNote').textContent = fallback ? L('Vorläufige Skizze: Schichten, Wand, Grundwasser und Auflast. Druckflächen und Masse folgen.', 'Preliminary sketch: layers, wall, groundwater and surcharge. Pressure areas and dimensions will follow.') : '';
+  $('figureNote').textContent = !fallback ? '' : last.blocked
+    ? L('Vorläufige Skizze: Die ganze Skizze erscheint, sobald die rot markierten Felder gültig sind.', 'Preliminary sketch: the full sketch appears as soon as the fields marked red are valid.')
+    : L('Vorläufige Skizze: Schichten, Wand, Grundwasser und Auflast. Druckflächen und Masse folgen.', 'Preliminary sketch: layers, wall, groundwater and surcharge. Pressure areas and dimensions will follow.');
+}
+
+// Skizze als Bild (PNG oder SVG, shared/export-image.js wie in den anderen Apps): immer hell und in der festen Breite.
+// shared/export-image.js übernimmt die berechneten Stile; darum gilt beim Zeichnen und Kopieren data-theme="light",
+// danach wieder das gewählte Farbschema.
+async function saveImage(format) {
+  const root = document.documentElement;
+  const theme = root.getAttribute('data-theme');
+  let restored = false;
+  // nach dem Kopieren (exportImage ruft es gleich auf) wieder die gewöhnliche Ansicht
+  const restore = () => {
+    if (restored) return;
+    restored = true;
+    exportWidth = 0;
+    if (theme) root.setAttribute('data-theme', theme);
+    $('figure').__html = null;
+    drawFigure();
+  };
+  const title = (state.model.title || '').trim() || `${L('Eigene Aufgabe', 'Your task')} (${modeName(state.model.mode)})`;
+  try {
+    root.setAttribute('data-theme', 'light');
+    await exportImage(format, (width) => {
+      exportWidth = width;
+      $('figure').__html = null;
+      drawFigure();
+      const svg = $('figure').querySelector('svg');
+      if (!svg) return [];
+      svg.style.width = `${width}px`;
+      svg.style.maxWidth = 'none';
+      svg.style.maxHeight = 'none';
+      // Schrift fürs Bild: Word und andere Programme kennen system-ui nicht (wird über die berechneten Stile übernommen)
+      svg.style.fontFamily = "'Segoe UI', Arial, Helvetica, sans-serif";
+      return [svg];
+    }, title, fileBaseName(state.model.title), { restore });
+    toast(format === 'svg' ? L('Bild als SVG gespeichert.', 'Image saved as SVG.') : L('Bild als PNG gespeichert.', 'Image saved as PNG.'));
+  } catch (error) {
+    // Meldungen von shared/export-image.js kommen schon übersetzt
+    restore();
+    toast(error && error.message ? error.message : L('Das Bild liess sich nicht erzeugen.', 'The image could not be created.'), 4000);
+  }
 }
 
 function renderResults() {
@@ -1618,25 +2005,41 @@ function fieldElement(field, id) {
   return document.querySelector(`.inputs [data-path="${field}"]`);
 }
 
+// Kennung der Meldung in der Liste der Karte (für aria-describedby am Feld)
+export const issueDomId = (issue, index) => `gb-issue-${index}-${String(issue.field).replace(/[^A-Za-z0-9_-]/g, '-')}${issue.id ?? ''}`;
+
 function showIssues() {
   const issues = issueEntries(state.model, state.last || {});
   document.querySelectorAll('.inputs [data-path].warn, .inputs [data-path].invalid').forEach((field) => field.classList.remove('warn', 'invalid'));
   document.querySelectorAll('.inputs tr.has-error, .inputs tr.has-warn').forEach((row) => row.classList.remove('has-error', 'has-warn'));
-  for (const issue of issues) {
-    const field = fieldElement(issue.field, issue.id);
-    if (!field) continue;
-    field.classList.add(issue.level === 'error' ? 'invalid' : 'warn');
-    field.setAttribute('aria-invalid', issue.level === 'error' ? 'true' : 'false');
-    const row = field.closest('tr');
-    if (row) row.classList.add(issue.level === 'error' ? 'has-error' : 'has-warn');
-  }
-  document.querySelectorAll('.inputs [aria-invalid="true"]:not(.invalid)').forEach((field) => field.removeAttribute('aria-invalid'));
-  document.querySelectorAll('.inputs tr.has-error.has-warn').forEach((row) => row.classList.remove('has-warn'));
+  // Listen zuerst: das Feld verweist mit aria-describedby auf seine Meldung(en), ein Bildschirmleser liest sie beim Feld
   for (const [card, listId] of Object.entries(ISSUE_LISTS)) {
-    const items = issues.filter((issue) => issue.card === card)
-      .map((issue) => `<li class="${issue.level}"><button type="button" data-goto="${esc(`${issue.field}|${issue.id ?? ''}`)}">${esc(issue.text)}</button></li>`);
+    const items = issues.map((issue, index) => ({ issue, index })).filter(({ issue }) => issue.card === card)
+      .map(({ issue, index }) => `<li class="${issue.level}" id="${issueDomId(issue, index)}"><button type="button" data-goto="${esc(`${issue.field}|${issue.id ?? ''}`)}">${esc(issue.text)}</button></li>`);
     setHtml($(listId), items.join(''));
   }
+  const described = new Map();
+  issues.forEach((issue, index) => {
+    const field = fieldElement(issue.field, issue.id);
+    if (!field) return;
+    field.classList.add(issue.level === 'error' ? 'invalid' : 'warn');
+    field.setAttribute('aria-invalid', issue.level === 'error' || field.classList.contains('invalid') ? 'true' : 'false');
+    const row = field.closest('tr');
+    if (row) row.classList.add(issue.level === 'error' ? 'has-error' : 'has-warn');
+    if (issue.card && document.getElementById(issueDomId(issue, index))) described.set(field, [...(described.get(field) || []), issueDomId(issue, index)]);
+  });
+  document.querySelectorAll('.inputs [data-gb-described]').forEach((field) => {
+    if (described.has(field)) return;
+    field.removeAttribute('aria-describedby');
+    field.removeAttribute('data-gb-described');
+  });
+  described.forEach((ids, field) => {
+    field.setAttribute('aria-describedby', ids.join(' '));
+    field.setAttribute('data-gb-described', '');
+  });
+  document.querySelectorAll('.inputs [aria-invalid]:not(.invalid):not(.warn)').forEach((field) => field.removeAttribute('aria-invalid'));
+  document.querySelectorAll('.inputs [aria-invalid="true"]:not(.invalid)').forEach((field) => field.removeAttribute('aria-invalid'));
+  document.querySelectorAll('.inputs tr.has-error.has-warn').forEach((row) => row.classList.remove('has-warn'));
 }
 
 function gotoIssue(target) {
@@ -1652,7 +2055,7 @@ function gotoIssue(target) {
 // ---------- Rückgängig / Wiederholen
 
 function modelSnapshot() {
-  return snapshotText({ model: state.model, exampleId: state.exampleId, touched: state.touched });
+  return snapshotText({ model: state.model, exampleId: state.exampleId, touched: state.touched, modeRestore: state.modeRestore });
 }
 
 function recordHistory() {
@@ -1668,17 +2071,30 @@ function updateHistoryButtons() {
 }
 
 function stepHistory(back) {
+  // noch nicht gerechnete Eingabe (Tippen, Bild noch nicht gezeichnet) zuerst als Stand festhalten
+  cancelAnimationFrame(pending);
+  recordHistory();
   const snapshot = back ? undoStack.undo() : undoStack.redo();
   if (!snapshot) return;
+  const button = document.activeElement;
   const restored = reviveSnapshot(snapshot);
   state.model = restored.model;
   state.exampleId = restored.exampleId && exampleById(restored.exampleId) ? restored.exampleId : '';
   state.touched = cleanTouched(restored.touched);
+  state.modeRestore = restored.modeRestore;
   state.modeInfo = null;
+  // Titel eines Beispiels in der Sprache von jetzt (die Sprache ist kein Schritt im Verlauf)
+  localizeExampleTitle();
+  undoStack.replace(modelSnapshot());
   resetSteps();
-  renderInputs();
+  rerender(renderInputs);
   update();
   updateHistoryButtons();
+  // Der Knopf ist jetzt gesperrt (letzter Schritt): Fokus auf den Gegenknopf statt auf die Seite (body)
+  if (button && button.disabled && (button.id === 'undoButton' || button.id === 'redoButton')) {
+    const other = $(button.id === 'undoButton' ? 'redoButton' : 'undoButton');
+    if (!other.disabled) other.focus();
+  }
   toast(back ? L('Rückgängig gemacht', 'Undone') : L('Wiederholt', 'Redone'));
 }
 
@@ -1752,6 +2168,7 @@ function handleAction(action, button) {
     state.model = result.model;
     state.touched = state.touched.filter((path) => !result.applied.some((item) => item.path === path));
     state.modeInfo = { applied: result.applied };
+    state.modeRestore = cleanModeRestore({ mode: state.model.mode, applied: result.applied });
     renderInputs();
     changed();
     flash(result.applied.map((item) => fieldElement(item.path)));
@@ -1790,9 +2207,11 @@ function adoptSheetDepth() {
 
 function setMode(mode) {
   if (!MODES.includes(mode) || mode === state.model.mode) return;
-  const result = switchMode(state.model, mode, state.touched);
+  const from = state.model.mode;
+  const result = switchMode(state.model, mode, state.touched, state.modeRestore);
   state.model = result.model;
-  state.modeInfo = { applied: result.applied };
+  state.modeInfo = { applied: result.applied, restored: result.restored, from };
+  state.modeRestore = cleanModeRestore({ mode, applied: result.applied });
   resetSteps();
   renderInputs();
   changed();
@@ -1802,23 +2221,24 @@ function setMode(mode) {
 
 function readRecent() {
   try {
-    const items = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    const items = parseSnapshot(localStorage.getItem(RECENT_KEY) || '[]');
     return Array.isArray(items) ? items.filter((entry) => entry && entry.model && typeof entry.key === 'string') : [];
   } catch {
     return [];
   }
 }
 
-// Aufgabe in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (ohne Schichten oder unverändertes Beispiel)
-function rememberModel(model, exampleId) {
+// Aufgabe in „Zuletzt“ merken; false, wenn es nichts Eigenes ist (ohne Schichten oder unverändertes Beispiel).
+// tab: Herkunft, wenn sie aus einem anderen Tab stammt (je Tab nur der jüngste Stand)
+function rememberModel(model, exampleId, { tab = '' } = {}) {
   if (!model || !Array.isArray(model.layers) || !model.layers.length) return false;
   const key = contentKey(model);
   const example = exampleById(exampleId);
   if (example && contentKey(sanitizeModel(clone(example.model))) === key) return false;
-  const items = readRecent().filter((entry) => entry.key !== key);
-  items.unshift({ key, title: model.title || '', at: Date.now(), model });
+  const items = readRecent().filter((entry) => entry.key !== key && !(tab && entry.tab === tab));
+  items.unshift({ key, title: model.title || '', at: Date.now(), model, ...(tab ? { tab } : {}) });
   try {
-    localStorage.setItem(RECENT_KEY, JSON.stringify(items.slice(0, RECENT_MAX)));
+    localStorage.setItem(RECENT_KEY, snapshotText(items.slice(0, RECENT_MAX)));
   } catch {
     // voller Speicher: ohne Liste weiter
   }
@@ -1826,51 +2246,90 @@ function rememberModel(model, exampleId) {
   return true;
 }
 
+// Einträge in „Zuletzt“ ohne den gerade offenen (derselbe Inhalt wie die Aufgabe in den Eingaben)
+function shownRecent() {
+  const open = state.model ? contentKey(state.model) : '';
+  return readRecent().map((entry, index) => ({ entry, index })).filter(({ entry }) => entry.key !== open);
+}
+
+let recentShownKey = null;
 function renderRecent() {
-  const items = readRecent();
-  $('recentPicker').hidden = !items.length;
-  $('recentSelect').innerHTML = `<option value="">${esc(L('zurückholen …', 'restore …'))}</option>`
-    + items.map((entry, i) => {
-      const model = sanitizeModel(entry.model);
-      return `<option value="${i}">${esc(entry.title || `${modeName(model.mode)} · ${countsText(model)}`)} · ${esc(agoText(entry.at))}</option>`;
-    }).join('');
+  const items = shownRecent();
+  const labels = recentLabels(items.map(({ entry }) => entry));
+  const key = `${lang()}|${items.map(({ index }) => index).join(',')}|${labels.join('\n')}`;
+  if (key !== recentShownKey) {
+    recentShownKey = key;
+    $('recentPicker').hidden = !items.length;
+    $('recentSelect').innerHTML = `<option value="">${esc(L('Verlauf …', 'History …'))}</option>`
+      + items.map(({ index }, i) => `<option value="${index}">${esc(labels[i])}</option>`).join('');
+  }
   $('recentSelect').value = '';
 }
 
 // ---------- andere Aufgabe laden (Beispiel, Neu, Öffnen, Link, Zuletzt)
 
-function loadModel(model, { exampleId = '', remember = true, text = '', touched = [], reveal = false } = {}) {
+// Liefert true, wenn die bisherige Aufgabe unter „Zuletzt“ gemerkt wurde
+function loadModel(model, { exampleId = '', remember = true, text = '', textMs = 4000, touched = [], reveal = false } = {}) {
+  let remembered = false;
   if (remember) {
     clearSelfCheck();
-    rememberModel(state.model, state.exampleId);
+    remembered = contentKey(state.model) !== contentKey(model) && rememberModel(state.model, state.exampleId);
   }
   state.model = model;
   state.exampleId = exampleId;
   state.touched = cleanTouched(touched);
   state.modeInfo = null;
+  state.modeRestore = null;
   resetSteps();
   window.history.replaceState(null, '', location.pathname + location.search);
   renderInputs();
   changed();
-  if (text) toast(text, 4000);
+  if (text) toast(text, textMs);
   if (reveal && document.body.clientWidth <= 980) {
     const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     requestAnimationFrame(() => $('figureCard').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' }));
   }
+  return remembered;
 }
 
 function loadExample(id) {
   const example = exampleById(id);
-  if (example) loadModel(exampleModel(example), { exampleId: id, reveal: true });
+  if (example) loadModel(keepHatch(exampleModel(example), state.model), { exampleId: id, reveal: true });
 }
 
 function restoreRecent(index) {
   const entry = readRecent()[index];
   if (!entry) return;
-  loadModel(sanitizeModel(entry.model), { touched: MODE_FIELDS, text: L(`„${entry.title || 'ohne Titel'}“ wieder geladen.`, `“${entry.title || 'untitled'}” loaded again.`) });
+  loadModel(keepHatch(sanitizeModel(entry.model), state.model), { touched: MODE_FIELDS, text: L(`„${entry.title || 'ohne Titel'}“ wieder geladen.`, `“${entry.title || 'untitled'}” loaded again.`) });
 }
 
+// Meldung nach dem Öffnen eines Links (beim Laden der Seite und in der offenen Seite gleich)
+function linkOpenedText(remembered, notes = []) {
+  return [remembered ? L('Link geöffnet. Deine bisherige Aufgabe liegt unter „Zuletzt“.', 'Link opened. Your previous task is under “Recent”.') : L('Link geöffnet.', 'Link opened.'), ...notes].join(' ');
+}
+
+function openLink(payload) {
+  let linked;
+  try {
+    linked = decodeLink(payload);
+  } catch (error) {
+    window.history.replaceState(null, '', location.pathname + location.search);
+    toast(openErrorText(error && error.message, 'link'), 5000);
+    return;
+  }
+  const notes = linked.warnings.map((item) => message(item)).filter(Boolean);
+  const remembered = loadModel(linked.model, { touched: MODE_FIELDS });
+  toast(linkOpenedText(remembered, notes), notes.length ? 9000 : 5000);
+}
+
+// Eingabefehler, die Speichern und „Link kopieren“ verhindern (die fehlende aktive Schicht ist nur ein Hinweis)
+const blockingIssues = (model) => inputIssues(model).some((issue) => issue.code !== 'noActiveLayer');
+
 async function copyShareLink() {
+  if (blockingIssues(state.model)) {
+    toast(L('Zuerst die rot markierten Felder korrigieren.', 'Correct the fields marked red first.'), 4000);
+    return;
+  }
   // Der Link geht nur in die Zwischenablage, nicht in die Adresszeile (sonst lädt F5 später diesen Stand)
   const url = `${location.origin}${location.pathname}#m=${encodeLink(sanitizeModel(state.model))}`;
   try {
@@ -1891,10 +2350,15 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
+// Rückmeldung nach dem Speichern wie in den anderen Apps (X-11): „Als „Name.json“ gespeichert.“
+export function savedText(fileName) {
+  return L(`Als „${fileName}“ gespeichert.`, `Saved as “${fileName}”.`);
+}
+
 // kind: 'json' (Web-Format mit allen Angaben) oder 'erdinator' (Desktop-App, über js/erdinator-file.js)
 function saveFile(kind = 'json') {
   const model = state.model;
-  if (inputIssues(model).some((issue) => issue.code !== 'noActiveLayer')) {
+  if (blockingIssues(model)) {
     toast(L('Zuerst die rot markierten Felder korrigieren.', 'Correct the fields marked red first.'), 4000);
     return;
   }
@@ -1904,22 +2368,29 @@ function saveFile(kind = 'json') {
       return;
     }
     try {
-      download(new Blob([mods.erdinator.writeErdinatorFile(model)], { type: 'application/json' }), `${fileBaseName(model.title)}.erdinator`);
+      const name = `${fileBaseName(model.title)}.erdinator`;
+      download(new Blob([mods.erdinator.writeErdinatorFile(model)], { type: 'application/json' }), name);
       const notes = typeof mods.erdinator.erdinatorExportWarnings === 'function' ? mods.erdinator.erdinatorExportWarnings(model).map((item) => message(item)).filter(Boolean) : [];
-      toast([L('Als .erdinator gespeichert.', 'Saved as .erdinator.'), ...notes, L('Alle Angaben von Grundbauer behält „Speichern ▸ .json“.', 'All Grundbauer details are kept by “Save ▸ .json”.')].join(' '), notes.length ? 9000 : 5000);
+      toast([savedText(name), ...notes, L('Alle Angaben von Grundbauer behält „Speichern ▸ .json“.', 'All Grundbauer details are kept by “Save ▸ .json”.')].join(' '), notes.length ? 9000 : 5000);
     } catch (error) {
       console.error('Grundbauer: .erdinator fehlgeschlagen', error);
       toast(L('Die Datei .erdinator liess sich nicht erstellen – bitte als .json speichern.', 'The .erdinator file could not be created – please save as .json.'), 5000);
     }
     return;
   }
-  download(new Blob([modelFileText(model)], { type: 'application/json' }), `${fileBaseName(model.title)}.json`);
-  toast(L('Als .json gespeichert.', 'Saved as .json.'), 3000);
+  const name = `${fileBaseName(model.title)}.json`;
+  download(new Blob([modelFileText(model)], { type: 'application/json' }), name);
+  toast(savedText(name), 3000);
 }
 
 function openFile(file) {
   if (!file) return;
+  if (file.size > MAX_FILE_BYTES) {
+    toast(openErrorText('tooLarge'), 5000);
+    return;
+  }
   const reader = new FileReader();
+  reader.onerror = () => toast(openErrorText('readError'), 5000);
   reader.onload = () => {
     let read;
     try {
@@ -1927,43 +2398,42 @@ function openFile(file) {
     } catch (error) {
       const code = error && error.message;
       const detail = code === 'erdinator' && error.detail ? message(error.detail) : '';
-      toast(detail ? L(`Die Datei .erdinator lässt sich nicht öffnen: ${detail}`, `The .erdinator file cannot be opened: ${detail}`) : code === 'notJson'
-        ? L('Die Datei ist keine gespeicherte Aufgabe – erwartet wird eine .json- oder .erdinator-Datei.', 'The file is not a saved task – expected a .json or .erdinator file.')
-        : code === 'noErdinator'
-          ? L('Dateien der Desktop-App (.erdinator) lassen sich noch nicht öffnen.', 'Files of the desktop app (.erdinator) cannot be opened yet.')
-          : L('Die Datei enthält keine gültige Aufgabe.', 'The file does not contain a valid task.'), 5000);
+      toast(openErrorText(code, 'file', detail), 5000);
       return;
     }
     const model = read.model;
     if (!model.title) model.title = file.name.replace(/\.(erdinator|json)$/i, '').slice(0, LIMITS.title);
     const notes = read.warnings.map((item) => message(item)).filter(Boolean);
     const base = read.kind === 'erdinator' ? L('Aufgabe geöffnet (.erdinator).', 'Task opened (.erdinator).') : L('Aufgabe geöffnet.', 'Task opened.');
-    loadModel(model, { touched: MODE_FIELDS, text: [base, ...notes].join(' ') });
+    loadModel(model, { touched: MODE_FIELDS, text: [base, ...notes].join(' '), textMs: notes.length ? 9000 : 4000 });
   };
   reader.readAsText(file);
 }
 
 // ---------- Farbschema
+// Auto · Hell · Dunkel über shared/ui-prefs.js initTheme: gemeinsamer Schlüssel baustatik-web-theme für alle Apps,
+// der alte eigene (OLD_THEME_KEY) wird einmal übernommen. Die Skizze wird danach neu gezeichnet. Die Farbe der
+// Browserleiste (theme-color in index.html) folgt der Wahl: Auto nach dem System (media), Hell oder Dunkel fest.
 
-const THEME_ORDER = ['auto', 'light', 'dark'];
-let themeMemory = 'auto';
+export const THEME_COLORS = { light: '#2563eb', dark: '#1e3a8a' };
 
-function themeChoice() {
-  try {
-    const stored = localStorage.getItem(THEME_KEY);
-    return THEME_ORDER.includes(stored) ? stored : themeMemory;
-  } catch {
-    return themeMemory;
-  }
+// Farbe einer <meta name="theme-color"> (media: ihr media-Attribut) für die Wahl auto | light | dark (rein, tests-ui.js)
+export function themeColorFor(choice, media = '') {
+  const scheme = choice === 'light' || choice === 'dark' ? choice : /dark/.test(media) ? 'dark' : 'light';
+  return THEME_COLORS[scheme];
 }
 
-function applyTheme(choice) {
-  themeMemory = choice;
-  const dark = choice === 'dark' || (choice === 'auto' && !!window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
-  document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  const [icon, word] = choice === 'light' ? ['☀', L('Hell', 'Light')] : choice === 'dark' ? ['☾', L('Dunkel', 'Dark')] : ['◐', 'Auto'];
-  $('themeButton').innerHTML = `<span aria-hidden="true">${icon}</span><span class="gb-theme-word"> ${esc(word)}</span>`;
-  $('themeButton').setAttribute('aria-label', `${L('Farbschema', 'Colour scheme')}: ${word}`);
+function initThemeButton() {
+  initTheme($('themeButton'), {
+    own: OLD_THEME_KEY,
+    onChange: (dark, choice) => {
+      document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => meta.setAttribute('content', themeColorFor(choice, meta.getAttribute('media') || '')));
+      if (mods.figure && state.last) {
+        $('figure').__html = null;
+        drawFigure();
+      }
+    },
+  });
 }
 
 // ---------- Breitbild
@@ -2140,34 +2610,8 @@ function initWide() {
 }
 
 // ---------- Sprache
-
-// Knöpfe aus shared/ui-prefs.js (dort deutsch, Byte für Byte mit StatiCulator geteilt): hier übersetzen
-function localizeSharedControls() {
-  const modes = {
-    overview: [L('Übersicht', 'Overview'), L('Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf', 'Title and result per step; click to expand the calculation')],
-    exam: [L('Prüfung', 'Exam'), L('Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt', 'Everything open, without explanations: only what you write down in an exam')],
-    explain: [L('Erklärt', 'Explained'), L('Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt', 'Everything open, with hints and “Why?” for each step')],
-  };
-  const solMode = $('solMode');
-  solMode.setAttribute('aria-label', L('Darstellung des Lösungswegs', 'Display of the worked solution'));
-  solMode.querySelectorAll('button[data-mode]').forEach((button) => {
-    const entry = modes[button.dataset.mode];
-    if (!entry) return;
-    button.textContent = entry[0];
-    button.title = entry[1];
-  });
-  const zoom = $('zoomControl');
-  zoom.setAttribute('aria-label', L('Schriftgrösse', 'Font size'));
-  const down = zoom.querySelector('[data-zoom="-1"]');
-  const up = zoom.querySelector('[data-zoom="1"]');
-  const reset = zoom.querySelector('[data-zoom="0"]');
-  if (down) { down.title = L('Schrift kleiner', 'Smaller text'); down.setAttribute('aria-label', down.title); }
-  if (up) { up.title = L('Schrift grösser', 'Larger text'); up.setAttribute('aria-label', up.title); }
-  if (reset) {
-    reset.title = L('Schriftgrösse zurück auf 100 %', 'Reset text size to 100 %');
-    reset.setAttribute('aria-label', `${L('Schriftgrösse', 'Font size')} ${reset.textContent}, ${L('zurück auf 100 %', 'reset to 100 %')}`);
-  }
-}
+// DE | EN (shared/i18n.js initLangSwitch) ohne Neuladen. Die gemeinsamen Bausteine (Kopfzeile, Schriftgrösse, Stufen,
+// Farbschema, Toast) übersetzen sich selbst über js/shared-lang.js; relabelPrefs() schreibt ihre Knöpfe neu.
 
 function renderExampleSelect() {
   const select = $('exampleSelect');
@@ -2186,18 +2630,18 @@ function applyLocalization() {
   document.title = T('pageTitle');
   document.documentElement.setAttribute('lang', lang());
   applyTexts(document, UI_TEXTS);
-  localizeSharedControls();
+  relabelPrefs();
   renderExampleSelect();
   renderRecent();
-  applyTheme(themeChoice());
   applyWide(wideOn());
   updateSplitAria();
-  $('languageSelect').value = languageChoice();
   localizeExampleTitle();
   renderInputs();
   $('figure').__html = null;
-  // die Sprache ist kein Schritt für „Rückgängig“
+  // Die Sprache ist kein Schritt im Verlauf: der übersetzte Titel eines Beispiels ersetzt den Stand, ohne einen Schritt
+  // anzulegen und ohne „Wiederholen“ zu leeren
   historyKey = null;
+  undoStack.replace(modelSnapshot());
   if (state.last) update();
   updateSelfCheck(true);
 }
@@ -2209,28 +2653,31 @@ function init() {
   state.model = initial.model;
   state.exampleId = initial.exampleId;
   state.touched = initial.touched;
+  state.modeRestore = initial.modeRestore;
   localizeExampleTitle();
 
+  // Sprache: Die Wahl gilt schon (i18n.js, shared chooseLang); DE | EN wechselt ohne Neuladen und baut alles neu
   onLanguageChange(() => applyLocalization());
 
+  // Kopfzeile wie in allen Apps (☰ Menü am Handy, ein- oder zweizeilig, --topbar-h), vor initZoom
+  initHeader();
+  // Stufen des Lösungswegs: echte Radiogruppe (Pfeiltasten, Pos1/Ende, ein Tab-Stopp) aus shared/ui-prefs.js
   initModeSwitch($('solMode'), () => {
     resetSteps();
     if (state.last) renderSolution();
   });
-  // ui-prefs.js beschriftet die Zoom-Knöpfe nach dem Aufruf neu (deutsch): danach übersetzen
-  initZoom($('zoomControl'), () => {
-    setTimeout(localizeSharedControls, 0);
-    wideChanged();
-  });
+  initZoom($('zoomControl'), () => wideChanged());
   initJumpBar();
+  // DE | EN: shared speichert die Wahl (baustatik-web-lang), Grundbauer setzt die Texte selbst neu – die Arbeit samt
+  // Rückgängig bleibt
+  initLangSwitch($('langControl'), { onChange: (code) => setLanguage(code, { store: false }) });
+  initThemeButton();
 
   applyTexts(document, UI_TEXTS);
   document.title = T('pageTitle');
-  localizeSharedControls();
+  relabelPrefs();
   renderExampleSelect();
-  applyTheme(themeChoice());
   initWide();
-  $('languageSelect').value = languageChoice();
   renderInputs();
   update();
   if (!window.katex) window.addEventListener('load', () => { if (state.last) renderSolution(); }, { once: true });
@@ -2285,12 +2732,13 @@ function init() {
     const button = event.target.closest('button[data-action]');
     if (button) handleAction(button.dataset.action, button);
   });
-  // Moduswahl mit den Pfeiltasten (Radiogruppe)
+  // Moduswahl mit den Pfeiltasten (Radiogruppe), Pos1/Ende: erste/letzte Berechnung
   $('modeSwitch').addEventListener('keydown', (event) => {
     const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
-    if (!step) return;
+    const edge = event.key === 'Home' ? MODES[0] : event.key === 'End' ? MODES[MODES.length - 1] : '';
+    if (!step && !edge) return;
     event.preventDefault();
-    const next = MODES[(MODES.indexOf(state.model.mode) + step + MODES.length) % MODES.length];
+    const next = edge || MODES[(MODES.indexOf(state.model.mode) + step + MODES.length) % MODES.length];
     setMode(next);
     const button = $('modeSwitch').querySelector(`button[data-mode="${next}"]`);
     if (button) button.focus();
@@ -2315,25 +2763,33 @@ function init() {
     }
   });
 
-  // Menü „Speichern“: schliessen bei Klick daneben und mit Esc
+  // Menüs „Speichern“ und „Bild speichern“: schliessen bei Klick daneben und mit Esc
   const saveMenu = $('saveMenu');
-  document.addEventListener('pointerdown', (event) => {
-    if (saveMenu.open && !saveMenu.contains(event.target)) saveMenu.open = false;
-  });
-  saveMenu.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || !saveMenu.open) return;
-    saveMenu.open = false;
-    saveMenu.querySelector('summary').focus();
-    event.stopPropagation();
-  });
-  saveMenu.addEventListener('focusout', (event) => {
-    if (saveMenu.open && event.relatedTarget && !saveMenu.contains(event.relatedTarget)) saveMenu.open = false;
-  });
-  saveMenu.addEventListener('toggle', () => {
-    const panel = saveMenu.querySelector('.view-menu-panel');
-    if (!saveMenu.open || !panel) return;
-    panel.classList.remove('to-left');
-    if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
+  for (const menu of [saveMenu, $('exportMenu')]) {
+    document.addEventListener('pointerdown', (event) => {
+      if (menu.open && !menu.contains(event.target)) menu.open = false;
+    });
+    menu.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || !menu.open) return;
+      menu.open = false;
+      menu.querySelector('summary').focus();
+      event.stopPropagation();
+    });
+    menu.addEventListener('focusout', (event) => {
+      if (menu.open && event.relatedTarget && !menu.contains(event.relatedTarget)) menu.open = false;
+    });
+    menu.addEventListener('toggle', () => {
+      const panel = menu.querySelector('.view-menu-panel');
+      if (!menu.open || !panel) return;
+      panel.classList.remove('to-left');
+      if (panel.getBoundingClientRect().right > document.documentElement.clientWidth - 8) panel.classList.add('to-left');
+    });
+  }
+  $('exportMenu').addEventListener('click', (event) => {
+    const button = event.target.closest('[data-export]');
+    if (!button) return;
+    $('exportMenu').open = false;
+    saveImage(button.dataset.export);
   });
 
   // Kopfzeile
@@ -2341,25 +2797,12 @@ function init() {
     if (event.target.value) loadExample(event.target.value);
   });
   $('newButton').addEventListener('click', () => {
-    const model = emptyModel();
+    const model = keepHatch(emptyModel(), state.model);
     model.mode = state.model.mode;
     loadModel(model, { reveal: false });
-    toast(L('Neue Aufgabe: Wandhöhe und Bodenschichten eingeben.', 'New task: enter the wall height and the soil layers.'), 4000);
+    toast(L('Neu angefangen. ↶ holt den bisherigen Stand zurück. Nächster Schritt: Wandhöhe und Bodenschichten eingeben.', 'Started anew. ↶ brings back the previous state. Next step: enter the wall height and the soil layers.'), 5000);
     const first = document.querySelector('.inputs [data-path="H"]');
     if (first && document.body.clientWidth > 980) first.focus();
-  });
-  // Handy: Datei-Knöpfe, Sprache und Farbschema hinter „☰ Menü“ (CSS .gb-menu-item)
-  const actions = document.querySelector('.topbar .actions');
-  $('menuButton').addEventListener('click', () => {
-    const open = !actions.classList.contains('gb-menu-open');
-    actions.classList.toggle('gb-menu-open', open);
-    $('menuButton').setAttribute('aria-expanded', String(open));
-  });
-  actions.addEventListener('click', (event) => {
-    if (event.target.closest('#newButton, #shareButton, [data-save], #openButton, #printButton')) {
-      actions.classList.remove('gb-menu-open');
-      $('menuButton').setAttribute('aria-expanded', 'false');
-    }
   });
   $('undoButton').addEventListener('click', () => stepHistory(true));
   $('redoButton').addEventListener('click', () => stepHistory(false));
@@ -2377,37 +2820,27 @@ function init() {
   });
   $('printButton').addEventListener('click', () => window.print());
   renderRecent();
+  // relative Zeiten („vor 5 min“) beim Hinzeigen bzw. Fokus auffrischen
+  $('recentSelect').addEventListener('focus', renderRecent);
+  $('recentSelect').addEventListener('pointerenter', renderRecent);
   $('recentSelect').addEventListener('change', (event) => {
     if (event.target.value !== '') restoreRecent(Number(event.target.value));
     renderRecent();
   });
-  $('languageSelect').addEventListener('change', (event) => {
-    setLanguage(event.target.value);
-    $('languageSelect').value = languageChoice();
+  // anderer Tab: dessen Stand unter „Zuletzt“ legen, einmal je Tab Bescheid geben; „Zuletzt“ aktuell halten
+  window.addEventListener('storage', (event) => {
+    if (event.storageArea !== localStorage) return;
+    if (event.key === STORAGE_KEY && event.newValue) {
+      rememberForeign(event.newValue, { notify: true });
+      lastWritten = event.newValue;
+    } else if (event.key === RECENT_KEY && document.activeElement !== $('recentSelect')) renderRecent();
   });
-  window.addEventListener('languagechange', () => {
-    if (!languageChoice()) setLanguage('', { store: false });
+  // Der Selbsttest ist nicht im Offline-Speicher – offline gleich sagen, statt eine leere Seite zu öffnen
+  $('testsLink').addEventListener('click', (event) => {
+    if (navigator.onLine !== false) return;
+    event.preventDefault();
+    toast(L('Der Selbsttest braucht eine Internetverbindung – Grundbauer selbst läuft auch offline.', 'The self-test needs an internet connection – Grundbauer itself also works offline.'), 5000);
   });
-
-  // Farbschema: Auto (folgt dem System), Hell, Dunkel
-  $('themeButton').addEventListener('click', () => {
-    const next = THEME_ORDER[(THEME_ORDER.indexOf(themeChoice()) + 1) % THEME_ORDER.length];
-    try {
-      localStorage.setItem(THEME_KEY, next);
-    } catch {
-      // ohne Speicher gilt die Wahl nur bis zum Neuladen
-    }
-    applyTheme(next);
-    if (mods.figure) {
-      $('figure').__html = null;
-      drawFigure();
-    }
-  });
-  if (window.matchMedia) {
-    window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
-      if (themeChoice() === 'auto') applyTheme('auto');
-    });
-  }
 
   // .json oder .erdinator auf die Seite ziehen öffnet sie
   document.addEventListener('dragover', (event) => {
@@ -2420,7 +2853,16 @@ function init() {
     openFile(file);
   });
 
-  // Tastatur: Strg+S speichert, Strg+Z / Strg+Y nur ausserhalb von Eingabefeldern (dort gilt das Rückgängig des Feldes)
+  // Tastatur: Strg+S speichert. Strg+Z / Strg+Y (Strg+Umschalt+Z) gehen ausserhalb von Textfeldern und in den Feldern
+  // der Aufgabe (Titel, Zahlen) durch den Verlauf der App – wie ↶/↷, damit Feld und App nicht gegeneinander arbeiten.
+  // Textfelder ausserhalb der Aufgabe (Name, „Eigene Lösung prüfen“) behalten das Rückgängig des Browsers.
+  const ownsHistory = (target) => {
+    const field = target && target.closest ? target.closest('input, select, textarea, [contenteditable]') : null;
+    if (!field) return true;
+    if (isTaskField(field)) return true;
+    return !(field.tagName === 'TEXTAREA' || field.isContentEditable
+      || (field.tagName === 'INPUT' && TEXT_INPUT_TYPES.includes(String(field.type || 'text').toLowerCase())));
+  };
   document.addEventListener('keydown', (event) => {
     const key = String(event.key || '').toLowerCase();
     if ((event.ctrlKey || event.metaKey) && !event.altKey && key === 's') {
@@ -2428,13 +2870,16 @@ function init() {
       saveFile('json');
       return;
     }
-    const field = event.target && event.target.closest ? event.target.closest('input, select, textarea, [contenteditable]') : null;
-    const typing = !!field && (field.tagName === 'TEXTAREA' || field.isContentEditable
-      || (field.tagName === 'INPUT' && TEXT_INPUT_TYPES.includes(String(field.type || 'text').toLowerCase())));
-    if ((event.ctrlKey || event.metaKey) && !event.altKey && !typing && (key === 'z' || key === 'y')) {
-      stepHistory(key === 'z' && !event.shiftKey);
+    if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y') && ownsHistory(event.target)) {
       event.preventDefault();
+      stepHistory(key === 'z' && !event.shiftKey);
     }
+  });
+  // Rückgängig aus dem Kontextmenü oder dem Menü „Bearbeiten“ in einem Feld der Aufgabe: ebenfalls der Verlauf der App
+  document.addEventListener('beforeinput', (event) => {
+    if ((event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo') || !isTaskField(event.target)) return;
+    event.preventDefault();
+    stepHistory(event.inputType === 'historyUndo');
   });
 
   // Neue Kartenbreite (Fenster, Breitbild, Griff): Skizze neu zeichnen
@@ -2443,12 +2888,16 @@ function init() {
   // Name für die Kopfzeile im Ausdruck (bleibt im Browser gespeichert)
   try { $('nameInput').value = localStorage.getItem(NAME_KEY) || ''; } catch { /* ohne Speicher */ }
 
-  // Druck: Skizze in der Breite der Seite, Lösungsweg fertig gebaut; danach wie vorher
+  // Druck: Skizze in der Breite der Seite, Lösungsweg fertig gebaut, zugeklappte Tabellen der Ergebniskarten offen
+  // (sonst druckt nur ihre Überschrift); danach wie vorher
+  let openedForPrint = [];
   window.addEventListener('beforeprint', () => {
     printing = true;
     if (solutionDirty) renderSolution();
     $('figure').__html = null;
     drawFigure();
+    openedForPrint = [...document.querySelectorAll('.results details.gb-details:not([open])')];
+    openedForPrint.forEach((details) => { details.open = true; });
     const name = $('nameInput').value.trim();
     $('printTitle').textContent = (state.model.title || '').trim() || `${L('Eigene Aufgabe', 'Your task')} (${modeName(state.model.mode)})`;
     $('printName').textContent = name;
@@ -2457,6 +2906,8 @@ function init() {
   });
   window.addEventListener('afterprint', () => {
     printing = false;
+    openedForPrint.forEach((details) => { if (details.isConnected) details.open = false; });
+    openedForPrint = [];
     $('figure').__html = null;
     drawFigure();
   });
@@ -2464,13 +2915,7 @@ function init() {
   // Link in derselben Seite geöffnet
   window.addEventListener('hashchange', () => {
     const hash = location.hash.replace(/^#/, '');
-    if (!hash.startsWith('m=')) return;
-    try {
-      loadModel(decodeLink(hash.slice(2)).model, { touched: MODE_FIELDS });
-    } catch {
-      window.history.replaceState(null, '', location.pathname + location.search);
-      toast(L('Der Link enthält keine gültige Aufgabe.', 'The link does not contain a valid task.'));
-    }
+    if (hash.startsWith('m=')) openLink(hash.slice(2));
   });
 
   initSelfCheck({
@@ -2488,6 +2933,21 @@ function init() {
     },
   });
   updateSelfCheck(true);
+  // Englisch: Das Skript im <head> hat die Seite verborgen, bis die Texte stehen (html.i18n-wait)
+  document.documentElement.classList.remove('i18n-wait');
+  // Offline-Speicher und „Neue Version da“ (nur auf der Website, shared/sw-update.js)
+  initServiceWorker();
+  // Sprunglinks „Zur Skizze“ und „Zum Ergebnis“ wie in den anderen Apps: ohne #-Eintrag in der Adresse; das Ziel
+  // bekommt den Fokus (Lösungsweg: seine Überschrift), Tab geht von dort weiter
+  document.querySelectorAll('.skip-link[data-skip]').forEach((link) => link.addEventListener('click', (event) => {
+    event.preventDefault();
+    const target = $(link.dataset.skip);
+    if (!target) return;
+    const focusTarget = target.id === 'figure' ? target : target.querySelector('h2') || target;
+    if (!focusTarget.hasAttribute('tabindex')) focusTarget.setAttribute('tabindex', '-1');
+    target.scrollIntoView({ block: target.id === 'figure' ? 'center' : 'start' });
+    focusTarget.focus({ preventScroll: true });
+  }));
 }
 
 // Nur auf der Seite der App starten (tests.html lädt dieses Modul für js/tests-ui.js, ohne die Oberfläche)

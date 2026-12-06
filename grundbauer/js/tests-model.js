@@ -20,7 +20,7 @@ export function testGroups() {
     checks.push(check(bad.layers.length === 2 && bad.layers[0].id !== bad.layers[1].id && bad.layers[0].gamma === null, 'sanitizeModel: doppelte IDs getrennt, ungültige Zahl → null'));
     checks.push(check(sanitizeModel(null).layers.length === 0 && sanitizeModel('x').mode === 'earth', 'sanitizeModel: Unsinn → leeres Modell'));
     const issues = inputIssues(bad);
-    checks.push(check(issues.some((i) => i.code === 'valueRange' && i.field === 'layer.gamma'), 'inputIssues meldet fehlendes γ'));
+    checks.push(check(issues.some((i) => i.code === 'valueNotNumber' && i.field === 'layer.gamma'), 'inputIssues meldet fehlendes γ als „keine Zahl“'));
     checks.push(check(inputIssues(emptyModel()).some((i) => i.code === 'noActiveLayer'), 'inputIssues meldet fehlende aktive Schicht'));
     const s = wallSuggestion(4);
     checks.push(check(s.hW === 400 && s.bW === 80 && s.bWtop === 60 && s.bL === 40 && s.bR === 320 && s.hFM === 100, 'Vorschlagswerte Stützmauer wie Desktop (H 4 m)'));

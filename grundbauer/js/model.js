@@ -51,7 +51,7 @@
 //     influenceDepth: null,   Einflusstiefe [m] für die Setzung (null = keine Setzung)
 //     Js: null,               Setzungsbeiwert J_s (null = keine Setzung)
 //   },
-//   view: { decimals: 2, pressure: 'normal' | 'overlay' | 'cohesion' },
+//   view: { decimals: 2, pressure: 'normal' | 'overlay' | 'cohesion', hatch: false },   hatch: Skizze mit Schraffur
 // }
 // IDs der Schichten sind ganze Zahlen ≥ 0 und bleiben beim Löschen anderer Schichten gleich.
 
@@ -65,11 +65,16 @@ export const STEELS = ['S240', 'S270', 'S355'];
 export const GAMMA_W = 10; // kN/m³ wie Desktop und Skript
 
 // Grenzen der Eingabe (wie Desktop: γ 10–30, φ 0–90 (Rechnung braucht φ > 0), c 0–200)
+// Stützmauer: Masse 0 … 100 m (in cm), Teilsicherheitsbeiwerte 0.1 … 10, Setzung Einflusstiefe 0.01 … 200 m und J_s
+// 0.001 … 100. Spundwand: Kopfüberstand 0 … 100 m, Beiwerte α, β, δ 0.0001 … 1000 (δ auch als Tausenderwert 111),
+// zulässige Spannung 1 … 1000 N/mm², eigenes F_min 0.1 … 10. Ohne Obergrenze legten 1e9 cm die Skizze lahm.
 export const LIMITS = {
   layers: 30, title: 120,
   H: [0.01, 100], depth: [0, 200], q: [0, 10000], angle: [-45, 45],
   h: [0.01, 100], gamma: [10, 30], phi: [0.1, 60], c: [0, 200], ME: [0.01, 100000],
   cm: [0, 10000], factor: [0.1, 10], decimals: [0, 4],
+  influenceDepth: [0.01, 200], Js: [0.001, 100],
+  u: [0, 100], coef: [0.0001, 1000], sigma: [1, 1000], Fmin: [0.1, 10],
 };
 
 export const deltaRatioValue = (key) => (key === '2/3' ? 2 / 3 : key === '1/3' ? 1 / 3 : 0);
@@ -129,7 +134,7 @@ export function emptyModel() {
     layers: [],
     sheetPile: defaultSheetPile(),
     wall: defaultWall(5),
-    view: { decimals: 2, pressure: 'normal' },
+    view: { decimals: 2, pressure: 'normal', hatch: false },
   };
 }
 
@@ -154,80 +159,123 @@ const num = (value, fallback = null) => {
 };
 const pick = (value, list, fallback) => (list.includes(value) ? value : fallback);
 const bool = (value, fallback) => (typeof value === 'boolean' ? value : fallback);
+const isObject = (value) => !!value && typeof value === 'object' && !Array.isArray(value);
 
 // Liefert immer ein vollständiges Modell; unbrauchbare Werte fallen auf Standardwerte zurück.
-// Werte ausserhalb der Grenzen bleiben stehen (inputIssues meldet sie), damit Tippfehler sichtbar bleiben.
-export function sanitizeModel(raw) {
+// Werte ausserhalb der Grenzen bleiben stehen (inputIssues meldet sie), damit Tippfehler sichtbar bleiben. Eine
+// ungültige Zahl NaN (Zwischenspeicher und Verlauf halten getippten Unsinn so fest) bleibt NaN und damit ein
+// Eingabefehler – sie wird nicht still zum Standardwert.
+// report (Liste oder null): Pfade der Angaben, die vorhanden, aber unbrauchbar waren und ersetzt oder weggelassen
+// wurden ('H', 'wall.bR', 'layers.2.phi', 'layers.3' für eine weggelassene Schicht), für die Meldung beim Öffnen.
+export function sanitizeModel(raw, report = null) {
   const base = emptyModel();
   if (!raw || typeof raw !== 'object') return base;
+  const bad = (path) => { if (Array.isArray(report)) report.push(path); };
+  // Zahl lesen; nullable: null bzw. leer heisst „keine Angabe“ und ist gültig
+  const read = (value, fallback, path, nullable = false) => {
+    if (value === undefined) return fallback;
+    if (typeof value === 'number' && Number.isNaN(value)) return NaN;
+    if (value === null || value === '') {
+      if (!nullable) bad(path);
+      return fallback;
+    }
+    const n = num(value, NaN); // Vorgabe NaN, weil ein übergebenes undefined den Standardwert null auslösen würde
+    if (Number.isNaN(n)) {
+      bad(path);
+      return fallback;
+    }
+    return n;
+  };
+  const choose = (value, list, fallback, path) => {
+    if (value !== undefined && !list.includes(value)) bad(path);
+    return pick(value, list, fallback);
+  };
+  const flag = (value, fallback, path) => {
+    if (value !== undefined && typeof value !== 'boolean') bad(path);
+    return bool(value, fallback);
+  };
+  const part = (value, path) => {
+    if (value !== undefined && value !== null && !isObject(value)) bad(path);
+    return isObject(value) ? value : {};
+  };
   const m = base;
+  if (raw.title !== undefined && typeof raw.title !== 'string') bad('title');
   m.title = typeof raw.title === 'string' ? raw.title.slice(0, LIMITS.title) : '';
-  m.mode = pick(raw.mode, MODES, 'earth');
-  m.H = num(raw.H, base.H);
-  m.q = num(raw.q, 0);
-  m.qCategory = pick(raw.qCategory, Q_CATEGORIES, 'Q1');
-  m.gws = num(raw.gws, null);
-  m.alpha = num(raw.alpha, 0);
-  m.beta = num(raw.beta, 0);
+  m.mode = choose(raw.mode, MODES, 'earth', 'mode');
+  m.H = read(raw.H, base.H, 'H');
+  m.q = read(raw.q, 0, 'q');
+  m.qCategory = choose(raw.qCategory, Q_CATEGORIES, 'Q1', 'qCategory');
+  m.gws = read(raw.gws, null, 'gws', true);
+  m.alpha = read(raw.alpha, 0, 'alpha');
+  m.beta = read(raw.beta, 0, 'beta');
+  if (raw.delta !== undefined && !DELTA_RATIOS.includes(String(raw.delta))) bad('delta');
   m.delta = pick(String(raw.delta ?? ''), DELTA_RATIOS, '2/3');
-  m.T = num(raw.T, 0);
-  m.alphaP = num(raw.alphaP, 0);
-  m.betaP = num(raw.betaP, 0);
-  m.pSole = num(raw.pSole, 0);
-  m.continueLast = bool(raw.continueLast, true);
-  m.passiveFromActive = bool(raw.passiveFromActive, false);
-  m.minPressure = bool(raw.minPressure, true);
-  m.ratioRequired = num(raw.ratioRequired, 1.35);
+  m.T = read(raw.T, 0, 'T');
+  m.alphaP = read(raw.alphaP, 0, 'alphaP');
+  m.betaP = read(raw.betaP, 0, 'betaP');
+  m.pSole = read(raw.pSole, 0, 'pSole');
+  m.continueLast = flag(raw.continueLast, true, 'continueLast');
+  m.passiveFromActive = flag(raw.passiveFromActive, false, 'passiveFromActive');
+  m.minPressure = flag(raw.minPressure, true, 'minPressure');
+  m.ratioRequired = read(raw.ratioRequired, 1.35, 'ratioRequired');
 
+  if (raw.layers !== undefined && !Array.isArray(raw.layers)) bad('layers');
   const layers = Array.isArray(raw.layers) ? raw.layers.slice(0, LIMITS.layers) : [];
   const used = new Set();
   m.layers = [];
-  for (const item of layers) {
-    if (!item || typeof item !== 'object') continue;
+  layers.forEach((item, index) => {
+    if (!isObject(item)) {
+      bad(`layers.${index}`);
+      return;
+    }
     let id = Number.isInteger(item.id) && item.id >= 0 && !used.has(item.id) ? item.id : null;
     if (id === null) id = Math.max(-1, ...used) + 1;
     used.add(id);
+    const at = `layers.${index}`;
+    if (item.side !== undefined && item.side !== 'active' && item.side !== 'passive') bad(`${at}.side`);
     m.layers.push({
       id,
       side: item.side === 'passive' ? 'passive' : 'active',
-      h: num(item.h, null),
-      gamma: num(item.gamma, null),
-      phi: num(item.phi, null),
-      c: num(item.c, 0),
-      ME: num(item.ME, null),
+      h: read(item.h, null, `${at}.h`),
+      gamma: read(item.gamma, null, `${at}.gamma`),
+      phi: read(item.phi, null, `${at}.phi`),
+      c: read(item.c, 0, `${at}.c`, true) ?? 0,
+      ME: read(item.ME, null, `${at}.ME`, true),
     });
-  }
+  });
 
-  const sp = raw.sheetPile && typeof raw.sheetPile === 'object' ? raw.sheetPile : {};
+  const sp = part(raw.sheetPile, 'sheetPile');
   const spBase = defaultSheetPile();
-  const sigma = sp.sigma && typeof sp.sigma === 'object' ? sp.sigma : {};
+  const sigma = part(sp.sigma, 'sheetPile.sigma');
   m.sheetPile = {
-    anchored: bool(sp.anchored, false),
-    u: num(sp.u, 0),
-    gammaG: num(sp.gammaG, 1.0),
-    coefAlpha: num(sp.coefAlpha, null),
-    coefBeta: num(sp.coefBeta, null),
-    coefDelta: num(sp.coefDelta, null),
+    anchored: flag(sp.anchored, false, 'sheetPile.anchored'),
+    u: read(sp.u, 0, 'sheetPile.u', true) ?? 0,
+    gammaG: read(sp.gammaG, 1.0, 'sheetPile.gammaG'),
+    coefAlpha: read(sp.coefAlpha, null, 'sheetPile.coefAlpha', true),
+    coefBeta: read(sp.coefBeta, null, 'sheetPile.coefBeta', true),
+    coefDelta: read(sp.coefDelta, null, 'sheetPile.coefDelta', true),
     coefFor: typeof sp.coefFor === 'string' ? sp.coefFor.slice(0, 80) : '',
-    sigma: Object.fromEntries(STEELS.map((steel) => [steel, num(sigma[steel], spBase.sigma[steel])])),
-    soil: pick(sp.soil, SOIL_KINDS, 'fine'),
-    Fmin: num(sp.Fmin, null),
+    sigma: Object.fromEntries(STEELS.map((steel) => [steel, read(sigma[steel], spBase.sigma[steel], `sheetPile.sigma.${steel}`)])),
+    soil: choose(sp.soil, SOIL_KINDS, 'fine', 'sheetPile.soil'),
+    Fmin: read(sp.Fmin, null, 'sheetPile.Fmin', true),
   };
 
-  const w = raw.wall && typeof raw.wall === 'object' ? raw.wall : {};
-  const wBase = defaultWall(Math.max(0.5, m.H || 5));
+  const w = part(raw.wall, 'wall');
+  const wBase = defaultWall(Math.max(0.5, Number.isFinite(m.H) && m.H > 0 ? m.H : 5));
   m.wall = { ...wBase };
-  for (const key of ['hW', 'bWtop', 'bW', 'bL', 'bR', 'hFL', 'hFM', 'hFR', 'crown']) m.wall[key] = num(w[key], wBase[key]);
-  m.wall.axis = pick(w.axis, WALL_AXES, 'toeL');
-  m.wall.terrainWedge = bool(w.terrainWedge, false);
-  for (const key of ['gammaStab', 'gammaPhi', 'gammaE', 'gammaC']) m.wall[key] = num(w[key], wBase[key]);
-  m.wall.influenceDepth = num(w.influenceDepth, null);
-  m.wall.Js = num(w.Js, null);
+  for (const key of ['hW', 'bWtop', 'bW', 'bL', 'bR', 'hFL', 'hFM', 'hFR', 'crown']) m.wall[key] = read(w[key], wBase[key], `wall.${key}`);
+  m.wall.axis = choose(w.axis, WALL_AXES, 'toeL', 'wall.axis');
+  m.wall.terrainWedge = flag(w.terrainWedge, false, 'wall.terrainWedge');
+  for (const key of ['gammaStab', 'gammaPhi', 'gammaE', 'gammaC']) m.wall[key] = read(w[key], wBase[key], `wall.${key}`);
+  m.wall.influenceDepth = read(w.influenceDepth, null, 'wall.influenceDepth', true);
+  m.wall.Js = read(w.Js, null, 'wall.Js', true);
 
-  const view = raw.view && typeof raw.view === 'object' ? raw.view : {};
+  const view = part(raw.view, 'view');
+  const decimals = read(view.decimals, 2, 'view.decimals');
   m.view = {
-    decimals: Math.min(4, Math.max(0, Math.round(num(view.decimals, 2)))),
-    pressure: pick(view.pressure, PRESSURE_VIEWS, 'normal'),
+    decimals: Number.isFinite(decimals) ? Math.min(4, Math.max(0, Math.round(decimals))) : 2,
+    pressure: choose(view.pressure, PRESSURE_VIEWS, 'normal', 'view.pressure'),
+    hatch: bool(view.hatch, false),
   };
   return m;
 }
@@ -237,30 +285,65 @@ export function sanitizeModel(raw) {
 // field: Name des Feldes im Modell ('H', 'gws', 'layer.phi', 'wall.bW' …), id: Schicht-ID bei Schichtfeldern.
 
 const outside = (value, [lo, hi]) => !Number.isFinite(value) || value < lo || value > hi;
+const blank = (value) => value === null || value === undefined;
 
+// Masse der Stützmauer (cm) und Teilsicherheitsbeiwerte: geprüft nur im Modus Stützmauer, die Felder der Spundwand nur
+// im Modus Spundwand (in den anderen Modi sind die Felder ausgeblendet und gehen nicht in die Rechnung ein)
+export const WALL_CM_FIELDS = ['hW', 'bWtop', 'bW', 'bL', 'bR', 'hFL', 'hFM', 'hFR', 'crown'];
+export const WALL_FACTOR_FIELDS = ['gammaStab', 'gammaPhi', 'gammaE', 'gammaC'];
+
+// Code der Meldung: „keine Zahl“ (leer, Text, NaN) oder „ausserhalb“
 export function inputIssues(model) {
   const issues = [];
   const add = (code, field, params = {}, id) => issues.push(id === undefined ? { code, field, params } : { code, field, id, params });
-  if (outside(model.H, LIMITS.H)) add('valueRange', 'H', { min: LIMITS.H[0], max: LIMITS.H[1], unit: 'm' });
-  if (outside(model.q, LIMITS.q)) add('valueRange', 'q', { min: LIMITS.q[0], max: LIMITS.q[1], unit: 'kN/m²' });
-  if (model.gws !== null && outside(model.gws, LIMITS.depth)) add('valueRange', 'gws', { min: LIMITS.depth[0], max: LIMITS.depth[1], unit: 'm' });
-  for (const key of ['alpha', 'beta', 'alphaP', 'betaP']) {
-    if (outside(model[key], LIMITS.angle)) add('valueRange', key, { min: LIMITS.angle[0], max: LIMITS.angle[1], unit: '°' });
-  }
-  if (outside(model.T, LIMITS.depth)) add('valueRange', 'T', { min: LIMITS.depth[0], max: LIMITS.depth[1], unit: 'm' });
-  if (outside(model.pSole, LIMITS.q)) add('valueRange', 'pSole', { min: LIMITS.q[0], max: LIMITS.q[1], unit: 'kN/m²' });
+  const range = (value, limits, field, unit, id) => {
+    if (!outside(value, limits)) return;
+    add(Number.isFinite(value) ? 'valueRange' : 'valueNotNumber', field, { min: limits[0], max: limits[1], unit }, id);
+  };
+  range(model.H, LIMITS.H, 'H', 'm');
+  range(model.q, LIMITS.q, 'q', 'kN/m²');
+  if (model.gws !== null) range(model.gws, LIMITS.depth, 'gws', 'm');
+  for (const key of ['alpha', 'beta', 'alphaP', 'betaP']) range(model[key], LIMITS.angle, key, '°');
+  range(model.T, LIMITS.depth, 'T', 'm');
+  range(model.pSole, LIMITS.q, 'pSole', 'kN/m²');
 
   const active = activeLayers(model);
   if (!active.length) add('noActiveLayer', 'layers');
   for (const layer of model.layers) {
-    if (outside(layer.h, LIMITS.h)) add('valueRange', 'layer.h', { min: LIMITS.h[0], max: LIMITS.h[1], unit: 'm' }, layer.id);
-    if (outside(layer.gamma, LIMITS.gamma)) add('valueRange', 'layer.gamma', { min: LIMITS.gamma[0], max: LIMITS.gamma[1], unit: 'kN/m³' }, layer.id);
-    if (outside(layer.phi, LIMITS.phi)) add('valueRange', 'layer.phi', { min: LIMITS.phi[0], max: LIMITS.phi[1], unit: '°' }, layer.id);
-    if (outside(layer.c, LIMITS.c)) add('valueRange', 'layer.c', { min: LIMITS.c[0], max: LIMITS.c[1], unit: 'kN/m²' }, layer.id);
-    if (layer.ME !== null && outside(layer.ME, LIMITS.ME)) add('valueRange', 'layer.ME', { min: LIMITS.ME[0], max: LIMITS.ME[1], unit: 'MN/m²' }, layer.id);
+    range(layer.h, LIMITS.h, 'layer.h', 'm', layer.id);
+    range(layer.gamma, LIMITS.gamma, 'layer.gamma', 'kN/m³', layer.id);
+    range(layer.phi, LIMITS.phi, 'layer.phi', '°', layer.id);
+    range(layer.c, LIMITS.c, 'layer.c', 'kN/m²', layer.id);
+    if (layer.ME !== null) range(layer.ME, LIMITS.ME, 'layer.ME', 'MN/m²', layer.id);
+  }
+
+  const w = model.wall && typeof model.wall === 'object' ? model.wall : null;
+  if (model.mode === 'wall' && w) {
+    for (const key of WALL_CM_FIELDS) {
+      if (key === 'crown' && blank(w.crown)) continue;
+      range(w[key], LIMITS.cm, `wall.${key}`, 'cm');
+    }
+    for (const key of WALL_FACTOR_FIELDS) range(w[key], LIMITS.factor, `wall.${key}`, '');
+    if (!blank(w.influenceDepth)) range(w.influenceDepth, LIMITS.influenceDepth, 'wall.influenceDepth', 'm');
+    if (!blank(w.Js)) range(w.Js, LIMITS.Js, 'wall.Js', '');
+  }
+  const sp = model.sheetPile && typeof model.sheetPile === 'object' ? model.sheetPile : null;
+  if (model.mode === 'sheetPile' && sp) {
+    if (!blank(sp.u)) range(sp.u, LIMITS.u, 'sheetPile.u', 'm');
+    for (const [key, field] of [['coefAlpha', 'sheetPile.coefAlpha'], ['coefBeta', 'sheetPile.coefBeta'], ['coefDelta', 'sheetPile.coefDelta']]) {
+      if (key === 'coefDelta' && !sp.anchored) continue;
+      if (!blank(sp[key])) range(sp[key], LIMITS.coef, field, '');
+    }
+    const sigma = sp.sigma && typeof sp.sigma === 'object' ? sp.sigma : {};
+    for (const steel of STEELS) range(sigma[steel], LIMITS.sigma, `sheetPile.sigma.${steel}`, 'N/mm²');
+    if (sp.soil === 'custom' && !blank(sp.Fmin)) range(sp.Fmin, LIMITS.Fmin, 'sheetPile.Fmin', '');
   }
   return issues;
 }
+
+// Eingabefehler, die das Rechnen und Zeichnen der Stützmauer bzw. Spundwand anhalten (Masse, Beiwerte: sehr grosse
+// Werte legten sonst die Skizze lahm)
+export const blocksStructure = (issue) => /^(wall|sheetPile)\./.test(String(issue && issue.field));
 
 // Schlüssel zum Vergleichen zweier Stände (Rückgängig, „Zuletzt“)
 export const modelKey = (model) => JSON.stringify(model);

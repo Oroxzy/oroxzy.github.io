@@ -40,6 +40,11 @@
   #solution .sol-step:not(.is-open) > .sol-key > .sol-res:has(.underline) > .tex-part.tex-joined { margin-right: 0; }
 }
 
+/* M1 (Prüfrunde 3): Bricht eine Formel mit Brüchen um (320/375 px), berührte der Nenner der einen Zeile den Zähler der
+   nächsten. KaTeX setzt die Zeile aus .base-Stücken zusammen; etwas Luft über und unter jedem Stück trennt die Zeilen
+   (in einer Zeile ohne Umbruch ändert es nichts Sichtbares) */
+#solution :is(.sol-eq, .sol-res) .katex-html > .base { margin-block: 0.22em; }
+
 /* Stützmauer, Momententabelle (js/solution-wall.js): ↓ haltend grün, ↑ kippend rot. Die Farbe kommt nur dazu – Pfeil
    und Text in der Spalte „Wirkung“ sagen dasselbe. Die Variablen wechseln im dunklen Thema; gedruckt bleibt es hell. */
 #solution .sol-table tr.gb-m-hold > td:is(.c, :last-child) { color: var(--gb-ok); }

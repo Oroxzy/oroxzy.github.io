@@ -570,6 +570,15 @@ function wallGroups() {
   content.push(check(wallOf('Kohäsion ohne Mindesterddruck').moments.sums.cohesionRaw > 0 && html('Kohäsion ohne Mindesterddruck').includes('E<sub>c1</sub>'), 'Stützmauer Kohäsion: Anteil E_c und ΣM_c'));
   content.push(check(wallOf('Kohäsion ohne Mindesterddruck').sliding.Rcohesion > 0 && texLines(html('Kohäsion ohne Mindesterddruck'), 'sol-res').some((t) => t.startsWith('R_d =') && t.includes('\\dfrac{c}{\\gamma_c} \\cdot b')), 'Stützmauer: Sohlkohäsion c/γ_c·b im Gleitwiderstand'));
   content.push(check(html('Grundwasser').includes('E<sub>w1</sub>') && html('Grundwasser').includes('γ′'), 'Stützmauer Grundwasser: Wasserdruck und γ′'));
+  // Prüfrunde 3, M1: die treibenden Horizontalkräfte heissen H_dst (mit Wasser, vor Kohäsion), nicht noch einmal E_ah
+  {
+    const water = cases.find((c) => c[0] === 'Grundwasser')[1].render('exam', 1).html;
+    const eqs = texLines(water, 'sol-eq').concat(texLines(water, 'sol-res'));
+    content.push(check(eqs.some((t) => t.startsWith('H_{\\text{dst}} = ')) && !eqs.some((t) => t.startsWith('E_{\\text{ah}} = ')) && eqs.some((t) => t.startsWith('H_d = \\gamma_E \\cdot H_{\\text{dst}}'))
+      && water.includes('H<sub>dst</sub>: alle treibenden Anteile, mit dem Wasserdruck'), 'Stützmauer Gleiten: H_dst statt E_ah, mit Hinweis auf den Wasserdruck'));
+    // Prüfrunde 3, K9: lange Summen ohne eigenes \allowbreak (KaTeX bricht nach den Rechenzeichen selbst um)
+    content.push(check(!water.includes('\\allowbreak {}') && eqs.some((t) => (t.match(/ \+ /g) || []).length >= 4), 'Stützmauer: lange Summen ohne \\allowbreak, gleiche Abstände'));
+  }
   content.push(check(wallOf('ständige Auflast (Kategorie G)').surcharge.resisting && texLines(html('ständige Auflast (Kategorie G)'), 'sol-res').some((t) => t.startsWith('N = G_{\\text{Mauer}} + G_{\\text{Erde}} + G_q')), 'Stützmauer Kategorie G: Auflast hält und gibt Reibung'));
   content.push(check(!html('ohne Auflast').includes('Auflast auf der Ferse'), 'Stützmauer ohne Auflast: kein Auflast-Schritt'));
   content.push(check(!wallOf('Kippachse Ferse aussen').tipping.ok && html('Kippachse Ferse aussen').includes('Kippen ist nicht erfüllt') && results(html('Kippachse Ferse aussen'), 'a_{\\text{Mauer}}').length === 1, 'Stützmauer Kippachse Ferse: Hebel a = x − x_K, Kippen nicht erfüllt'));

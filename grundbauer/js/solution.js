@@ -48,13 +48,48 @@ function trimmed(value, digits) {
   const text = fixed(value, digits);
   return text.includes('.') ? text.replace(/\.?0+$/, '') : text;
 }
-const vt = (ctx, v) => fixed(v, ctx.d); // Ergebnis: kN/m², kN/m, Tiefe
+// Nachkommastellen für `sig` gültige Ziffern (0.000005076 braucht 9 für 4 Ziffern)
+export function sigDecimals(value, sig) {
+  if (!finite(value) || Math.abs(value) < 1e-12) return 0;
+  return Math.min(12, Math.max(0, sig - 1 - Math.floor(Math.log10(Math.abs(value)))));
+}
+const vt = (ctx, v) => fixed(v, ctx.d); // Endwert: kN/m², kN/m, Tiefe – wie Kopf und Karte
+// Zwischenwert (σ_v, Ordinaten, Teilkräfte, t₀): bei weniger als 2 Stellen mit mindestens 3 gültigen Ziffern
+// (höchstens 3 Nachkommastellen; Nullen über `decimals` hinaus fallen weg). Sonst stünde bei 0 Stellen
+// „0.346 · 2 = 1“ und „z = 0.2 + 0.3/3 · (0 + 2·1)/(0 + 1) = 0 m“ (Prüfrunde 3, M7).
+export function stepText(value, decimals) {
+  if (!finite(value) || decimals >= 2) return fixed(value, decimals);
+  const need = Math.min(3, sigDecimals(value, 3));
+  if (need <= decimals) return fixed(value, decimals);
+  const text = fixed(value, need);
+  // Nullen am Ende nur bei glatten Werten weglassen (0.5, 2); bei 0.1004 bleibt „0.100“
+  const cut = Math.abs(value - Number(text)) < 1e-9 * Math.max(1, Math.abs(value)) ? text.replace(/0+$/, '') : text;
+  const dot = cut.indexOf('.');
+  const shownDigits = dot < 0 ? 0 : cut.length - dot - 1;
+  return shownDigits <= decimals ? fixed(value, decimals) : cut;
+}
+const st = (ctx, v) => stepText(v, ctx.d);
 const lt = (ctx, v) => length(v, ctx.d); // Höhe aus der Eingabe (3.425 bleibt 3.425)
 const kt = (v) => fixed(v, 3); // Beiwert K
 const at = (ctx, v) => trimmed(v, ctx.mid); // Winkel
 const it = (v) => trimmed(v, 3); // Eingabe (γ, φ, c, q)
-const ct = (v) => fixed(v, 4); // Zwischenwert der Coulomb-Formel
+// Zwischenwert der Coulomb-Formel: mindestens 4 Stellen und 4 gültige Ziffern (φ = 0.1°: w = 0.000005076 statt
+// 0.0000, sonst gingen die gezeigten Zahlen nicht auf; Prüfrunde 3, K5)
+const ct = (v) => fixed(v, Math.max(4, sigDecimals(v, 4)));
 const nn = (text) => Number(text);
+
+// Vergleich zweier Werte mit so vielen Stellen, dass die gezeigten Zahlen zum Zeichen passen (nicht „0 > 0“).
+// greater: das Zeichen ist „>“ (sonst „≤“). Beginnt mit der Form der Zwischenwerte.
+export function compareTexts(a, b, greater, decimals) {
+  const fits = (ta, tb) => (greater ? nn(ta) > nn(tb) : nn(ta) <= nn(tb));
+  const ta = stepText(a, decimals);
+  const tb = stepText(b, decimals);
+  if (fits(ta, tb)) return [ta, tb];
+  for (let dd = Math.max(decimals, 1); dd <= 4; dd++) {
+    if (fits(fixed(a, dd), fixed(b, dd))) return [fixed(a, dd), fixed(b, dd)];
+  }
+  return [fixed(a, 4), fixed(b, 4)];
+}
 
 const isNeg = (t) => String(t).startsWith('-');
 // Operand in einer Summe oder einem Produkt: negative Zahlen in Klammern
@@ -349,14 +384,14 @@ function trapezForce(ctx, { tag, sym, top, bottom, topSym, bottomSym, h, rect, t
   const UF = U.f();
   let html = '';
   if (ctx.full) {
-    const R = vt(ctx, rect);
-    const D = vt(ctx, tri);
+    const R = st(ctx, rect);
+    const D = st(ctx, tri);
     html += eq(chain(ESym(tag, W.rect), [`${topSym} \\cdot h`, `${op(top)} \\cdot ${h}`], nn(top) * nn(h), R, UF));
     html += eq(chain(ESym(tag, W.tri), [`\\dfrac{${bottomSym} - ${topSym}}{2} \\cdot h`, `\\dfrac{${bottom} - ${op(top)}}{2} \\cdot ${h}`], ((nn(bottom) - nn(top)) / 2) * nn(h), D, UF));
-    const line = chain(sym, [`${ESym(tag, W.rect)} + ${ESym(tag, W.tri)}`, `${R} + ${op(D)}`], nn(R) + nn(D), vt(ctx, E), UF, final);
+    const line = chain(sym, [`${ESym(tag, W.rect)} + ${ESym(tag, W.tri)}`, `${R} + ${op(D)}`], nn(R) + nn(D), (final ? vt : st)(ctx, E), UF, final);
     html += final ? res(line) : eq(line);
   } else {
-    const line = chain(sym, [`\\dfrac{${topSym} + ${bottomSym}}{2} \\cdot h`, `\\dfrac{${top} + ${op(bottom)}}{2} \\cdot ${h}`], ((nn(top) + nn(bottom)) / 2) * nn(h), vt(ctx, E), UF, final);
+    const line = chain(sym, [`\\dfrac{${topSym} + ${bottomSym}}{2} \\cdot h`, `\\dfrac{${top} + ${op(bottom)}}{2} \\cdot ${h}`], ((nn(top) + nn(bottom)) / 2) * nn(h), (final ? vt : st)(ctx, E), UF, final);
     html += final ? res(line) : eq(line);
   }
   return html;
@@ -422,8 +457,8 @@ function partStep(ctx, kind, part, prev) {
   if (ctx.full) body += sub(L('Spannung und Druck', 'Stress and pressure'));
   const svTopSym = `\\sigma_{\\text{v,${W.top}}}`;
   const svBottomSym = `\\sigma_{\\text{v,${W.bottom}}}`;
-  const svTop = vt(ctx, part.sv);
-  const svBottom = vt(ctx, part.sv + part.gammaEff * part.h);
+  const svTop = st(ctx, part.sv);
+  const svBottom = st(ctx, part.sv + part.gammaEff * part.h);
   if (ctx.full) {
     const start = kind === 'passive' ? ep.pSole : ep.q;
     if (!prev && finite(start) && Math.abs(part.sv - start) < 1e-6) {
@@ -435,8 +470,8 @@ function partStep(ctx, kind, part, prev) {
     }
     body += eq(chain(svBottomSym, [`${svTopSym} + ${gammaSym} \\cdot h`, `${op(svTop)} + ${gEff} \\cdot ${h}`], nn(svTop) + nn(gEff) * nn(h), svBottom, UP));
   }
-  const eT = vt(ctx, part.eTop);
-  const eB = vt(ctx, part.eBottom);
+  const eT = st(ctx, part.eTop);
+  const eB = st(ctx, part.eBottom);
   const eTopSym = eSym(tag, W.top);
   const eBottomSym = eSym(tag, W.bottom);
   body += eq(chain(eTopSym, [`${Ks} \\cdot ${svTopSym}`, `${K} \\cdot ${op(svTop)}`], nn(K) * nn(svTop), eT, UP));
@@ -446,13 +481,13 @@ function partStep(ctx, kind, part, prev) {
   if (kind !== 'atRest' && c > 0 && part.net) {
     // Kohäsion: e_c = 2·c·√K, aktiv abgezogen, passiv addiert
     if (ctx.full) body += sub(L('Kohäsion', 'Cohesion'));
-    const ec = vt(ctx, part.sigmaC);
+    const ec = st(ctx, part.sigmaC);
     const cT = it(c);
     body += eq(chain('e_{\\text{c}}', ['2 \\cdot c \\cdot \\sqrt{K}', `2 \\cdot ${cT} \\cdot \\sqrt{${K}}`], 2 * nn(cT) * Math.sqrt(nn(K)), ec, UP));
     const sign = kind === 'passive' ? '+' : '-';
     const apply = (a, b) => (kind === 'passive' ? a + b : a - b);
-    const nT = vt(ctx, part.net.top);
-    const nB = vt(ctx, part.net.bottom);
+    const nT = st(ctx, part.net.top);
+    const nB = st(ctx, part.net.bottom);
     const nTopSym = eNetSym(W, tag, W.top);
     const nBottomSym = eNetSym(W, tag, W.bottom);
     body += eq(chain(nTopSym, [`${eTopSym} ${sign} e_{\\text{c}}`, `${eT} ${sign} ${ec}`], apply(nn(eT), nn(ec)), nT, UP));
@@ -465,11 +500,11 @@ function partStep(ctx, kind, part, prev) {
     if (kind === 'active' && net.top < 0 && finite(net.t0)) {
       // Druckbeginn t0 (nur 0 < t0 < h): darüber hält die Kohäsion den Boden, darunter ein Dreieck über h_Druck
       if (ctx.full) body += sub(L('Druckbeginn', 'Start of pressure'));
-      const t0 = vt(ctx, net.t0);
-      const hp = vt(ctx, part.h - net.t0);
+      const t0 = st(ctx, net.t0);
+      const hp = st(ctx, part.h - net.t0);
       body += eq(chain('t_{0}', [`\\dfrac{e_{\\text{c}} - ${eTopSym}}{${gammaSym} \\cdot ${Ks}}`, `\\dfrac{${ec} - ${op(eT)}}{${gEff} \\cdot ${K}}`], (nn(ec) - nn(eT)) / (nn(gEff) * nn(K)), t0, U.m()));
       body += eq(chain(`h_{\\text{${W.p}}}`, ['h - t_{0}', `${h} - ${t0}`], nn(h) - nn(t0), hp, U.m()));
-      const line = chain(netSym, [`\\dfrac{1}{2} \\cdot ${nBottomSym} \\cdot h_{\\text{${W.p}}}`, `\\dfrac{1}{2} \\cdot ${op(nB)} \\cdot ${hp}`], 0.5 * nn(nB) * nn(hp), vt(ctx, net.E), UF, netFinal);
+      const line = chain(netSym, [`\\dfrac{1}{2} \\cdot ${nBottomSym} \\cdot h_{\\text{${W.p}}}`, `\\dfrac{1}{2} \\cdot ${op(nB)} \\cdot ${hp}`], 0.5 * nn(nB) * nn(hp), (netFinal ? vt : st)(ctx, net.E), UF, netFinal);
       body += netFinal ? res(line) : eq(line);
       netZ = res(chain(zSym(tag), [`z_{\\text{${W.top}}} + t_{0} + \\dfrac{2}{3} \\cdot h_{\\text{${W.p}}}`, `${depthTop} + ${t0} + \\dfrac{2}{3} \\cdot ${hp}`], nn(depthTop) + nn(t0) + (2 / 3) * nn(hp), vt(ctx, part.z), U.m(), true));
       whyParts.push(L('Bis zur Tiefe t<sub>0</sub> hält die Kohäsion den Boden allein. Erst darunter drückt er auf die Wand: Die Druckfläche ist ein Dreieck über h<sub>Druck</sub> = h − t<sub>0</sub>.',
@@ -496,19 +531,25 @@ function partStep(ctx, kind, part, prev) {
       const Km = kt(part.Kmin);
       const Kms = kMinSym(nr);
       const mtag = `${tag},min`;
-      const mT = vt(ctx, min.top);
-      const mB = vt(ctx, min.bottom);
+      const mT = st(ctx, min.top);
+      const mB = st(ctx, min.bottom);
+      // Vergleich: so viele Stellen, dass die gezeigten Zahlen zum Zeichen passen (nicht „0 > 0“)
+      const [minText, netText] = compareTexts(min.E, net.E, gov, ctx.d);
       const mTopSym = eSym(mtag, W.top);
       const mBottomSym = eSym(mtag, W.bottom);
       body += sub(L(`Mindesterddruck (φ = ${MIN_PHI}°)`, `Minimum earth pressure (φ = ${MIN_PHI}°)`));
       body += eq(chain(mTopSym, [`${Kms} \\cdot ${svTopSym}`, `${Km} \\cdot ${op(svTop)}`], nn(Km) * nn(svTop), mT, UP));
       body += eq(chain(mBottomSym, [`${Kms} \\cdot ${svBottomSym}`, `${Km} \\cdot ${op(svBottom)}`], nn(Km) * nn(svBottom), mB, UP));
-      body += eq(chain(ESym(tag, 'min'), [`\\dfrac{${mTopSym} + ${mBottomSym}}{2} \\cdot h`, `\\dfrac{${mT} + ${op(mB)}}{2} \\cdot ${h}`], ((nn(mT) + nn(mB)) / 2) * nn(h), vt(ctx, min.E), UF));
-      body += eq(`${ESym(tag, 'min')} = ${vt(ctx, min.E)}${UF} ${gov ? '>' : '\\le'} ${ENetSym(W, tag)} = ${vt(ctx, net.E)}${UF}`);
+      body += eq(chain(ESym(tag, 'min'), [`\\dfrac{${mTopSym} + ${mBottomSym}}{2} \\cdot h`, `\\dfrac{${mT} + ${op(mB)}}{2} \\cdot ${h}`], ((nn(mT) + nn(mB)) / 2) * nn(h), minText, UF));
+      body += eq(`${ESym(tag, 'min')} = ${minText}${UF} ${gov ? '>' : '\\le'} ${ENetSym(W, tag)} = ${netText}${UF}`);
       body += given(gov
         ? L('Der Mindesterddruck ist grösser und damit massgebend.', 'The minimum earth pressure is larger and therefore governs.')
         : L('Der Erddruck mit Kohäsion ist grösser und damit massgebend.', 'The earth pressure with cohesion is larger and therefore governs.'));
-      body += res(`${ESym(tag)} = ${gov ? ESym(tag, 'min') : ENetSym(W, tag)} = ${underlined(`${vt(ctx, part.E)}${UF}`)}`);
+      // Endwert mit den Stellen der Anzeige; weicht er vom Zwischenwert oben ab (wenige Stellen), steht die Rundung da
+      const govText = gov ? minText : netText;
+      const finalText = vt(ctx, part.E);
+      const via = govText !== finalText ? ` = ${govText}${UF} \\approx` : ' =';
+      body += res(`${ESym(tag)} = ${gov ? ESym(tag, 'min') : ENetSym(W, tag)}${via} ${underlined(`${finalText}${UF}`)}`);
       if (gov && part.E > EPS) body += trapezDepth(ctx, { tag, depthTop, top: mT, bottom: mB, topSym: mTopSym, bottomSym: mBottomSym, h, z: part.z });
       else if (part.E > EPS) body += netZ;
       whyParts.push(L(`Kohäsion kann sich mit der Zeit ändern (Austrocknen, Aufweichen). Darum wird mindestens der Erddruck eines Bodens mit φ = ${MIN_PHI}° ohne Kohäsion angesetzt. Massgebend ist die grössere Kraft.`,
@@ -610,7 +651,7 @@ function waterStep(ctx, water) {
   const gws = lt(ctx, water.gws);
   const H = lt(ctx, ep.H);
   const hw = lt(ctx, water.hw);
-  const w = vt(ctx, 10 * water.hw);
+  const w = st(ctx, 10 * water.hw);
   const gw = `z_{\\text{${W.gws}}}`;
   let body = note(L('Hinter der Wand steht Grundwasser. Sein Druck kommt zum Erddruck dazu; gerechnet wird der Netto-Wasserdruck.', 'There is groundwater behind the wall. Its pressure adds to the earth pressure; the net water pressure is used.'));
   body += given(`${L('GWS', 'GWL')} = ${gws} m, H = ${H} m, γ<sub>w</sub> = 10 kN/m³`);
@@ -621,8 +662,8 @@ function waterStep(ctx, water) {
   parts.forEach((part, i) => {
     const k = i + 1;
     const final = parts.length === 1;
-    const Wt = vt(ctx, part.E);
-    const zt = vt(ctx, part.z);
+    const Wt = (final ? vt : st)(ctx, part.E);
+    const zt = (final ? vt : st)(ctx, part.z);
     if (i === 0) {
       // Dreieck vom GWS bis zur Sohle
       const line = chain(final ? 'W' : `W_{${k}}`, ['\\dfrac{w \\cdot h_{w}}{2}', `\\dfrac{${w} \\cdot ${hw}}{2}`], (nn(w) * nn(hw)) / 2, Wt, UF, final);
@@ -815,6 +856,13 @@ function earthSteps(ctx) {
 }
 
 // renderSolution(model, ep, extra, { mode, decimals, lang }) → HTML-String (siehe Kopf)
+export function roundingNote(d) {
+  const text = d === 1
+    ? L('Ergebnisse mit 1 Nachkommastelle wie in den Tabellen; Zwischenwerte des Erddrucks (Spannungen, Ordinaten, Teilkräfte) mit drei gültigen Ziffern, damit sich die Rechnung nachvollziehen lässt.', 'Results with 1 decimal place as in the tables; intermediate earth pressure values (stresses, ordinates, partial forces) with three significant digits so that the calculation can be followed.')
+    : L('Ergebnisse ohne Nachkommastellen wie in den Tabellen; Zwischenwerte des Erddrucks (Spannungen, Ordinaten, Teilkräfte) mit drei gültigen Ziffern, damit sich die Rechnung nachvollziehen lässt.', 'Results without decimal places as in the tables; intermediate earth pressure values (stresses, ordinates, partial forces) with three significant digits so that the calculation can be followed.');
+  return `<p class="gb-muted sol-rounding">${text}</p>`;
+}
+
 export function renderSolution(model, ep, extra = {}, opts = {}) {
   if (!model || !ep || typeof ep !== 'object') return '';
   const options = opts && typeof opts === 'object' ? opts : {};
@@ -825,6 +873,8 @@ export function renderSolution(model, ep, extra = {}, opts = {}) {
     return foreignSolution(() => sheetSolution(model, ep, more.sheetPile, { mode: ctx.mode, decimals: ctx.d, start: 1 }), 'sheet').html;
   }
   const blocks = earthSteps(ctx);
+  // Wenige Stellen: Endwerte wie in Kopf und Tabellen, Zwischenwerte mit drei gültigen Ziffern (Prüfrunde 3, M7)
+  if (ctx.d < 2 && blocks.length) blocks.unshift(roundingNote(ctx.d));
   if (ctx.area === 'wall') {
     const wall = foreignSolution(() => wallSolution(model, ep, more.wall, { mode: ctx.mode, decimals: ctx.d, start: ctx.n + 1 }), 'wall');
     ctx.n += wall.steps;

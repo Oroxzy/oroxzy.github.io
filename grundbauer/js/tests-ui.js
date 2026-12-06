@@ -8,12 +8,17 @@ import {
   sheetCaseLocal, sheetCaseText, situationKey, situationLabel, compute, resultMessages, issueEntries, cardOfField, statusOf, sheetField,
   earthHtml, sheetHtml, wallHtml, ratioHtml, fallbackFigure, countsText, layerColorIndex, LAYER_COLORS, fx,
   clampSplit, splitAt, stepSplit, splitColumns, stickyTop, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT,
-  STORAGE_KEY, RECENT_KEY, NAME_KEY, THEME_KEY, WIDE_KEY, SPLIT_KEY, MODE_FIELDS,
+  STORAGE_KEY, RECENT_KEY, NAME_KEY, OLD_THEME_KEY, WIDE_KEY, SPLIT_KEY, MODE_FIELDS, EXPORT_WIDTH, THEME_COLORS, themeColorFor, savedText,
+  openErrorText, linkPayload, FORMAT_VERSION, MAX_FILE_BYTES, recentLabels, cleanModeRestore, parseSnapshot, intactExample,
+  sheetProfileGaps, issueDomId, keepHatch, figureStyle,
 } from './app.js';
+import { message } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
 import { EXAMPLES } from './examples.js';
 import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey } from './model.js';
-import { setLanguage, lang, LANGUAGE_KEY } from './i18n.js';
+import { setLanguage, lang, LANGUAGE_KEY, OLD_LANGUAGE_KEY, adoptOldLanguage } from './i18n.js';
+import { LANG_KEY, pickLang, lang as sharedLang, t as sharedT } from '../shared/i18n.js';
+import { THEME_KEY, pickTheme } from '../shared/ui-prefs.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const near = (a, b, tol = 1e-9) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
@@ -82,19 +87,21 @@ function mockSheet() {
   };
 }
 
-// index.html lesen (Node: Datei, Browser: fetch) – für die Prüfung der data-l10n-Schlüssel
-async function readIndexHtml() {
+// Datei der App lesen (Node: Datei, Browser: fetch) – index.html für die data-l10n-Schlüssel, sw.js, tests.html
+async function readWebFile(name) {
   try {
     if (typeof process !== 'undefined' && process.versions && process.versions.node) {
       const { readFileSync } = await import('node:fs');
-      return readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+      return readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
     }
-    const response = await fetch(new URL('../index.html', import.meta.url));
+    const response = await fetch(new URL(`../${name}`, import.meta.url));
     return response.ok ? await response.text() : '';
   } catch {
     return '';
   }
 }
+
+const readIndexHtml = () => readWebFile('index.html');
 
 async function tryImport(path) {
   try {
@@ -125,11 +132,16 @@ async function textGroup() {
     checks.push(check(used.size > 60 && !missing.length, `index.html: alle ${used.size} data-l10n-Schlüssel stehen in UI_TEXTS${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`));
     const unused = keys.filter((key) => !used.has(key) && !['pageTitle', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplitReset', 'epTitle'].includes(key));
     checks.push(check(!unused.length, `UI_TEXTS: kein Text ohne Platz in index.html${unused.length ? ` – ${unused.join(', ')}` : ''}`));
-    checks.push(check(html.includes('"grundbauer-web-theme"') || html.includes("'grundbauer-web-theme'"), 'index.html setzt das Farbschema aus grundbauer-web-theme vor dem ersten Zeichnen'));
-    checks.push(check(/location\.hostname === 'oroxzy\.github\.io'/.test(html) && html.includes("register('sw.js')"), 'Service Worker und Statistik nur auf oroxzy.github.io'));
+    const head = html.slice(0, html.indexOf('</head>'));
+    const at = (text) => head.indexOf(text);
+    checks.push(check(at("'baustatik-web-theme'") >= 0 && at("'grundbauer-web-theme'") > at("'baustatik-web-theme'"), 'index.html setzt das Farbschema vor dem ersten Zeichnen: baustatik-web-theme, sonst einmalig grundbauer-web-theme'));
+    checks.push(check(at("'baustatik-web-lang'") >= 0 && at("'grundbauer-web-language'") > at("'baustatik-web-lang'") && head.includes('[?&]lang=(de|en)') && head.includes('i18n-wait'), 'index.html wählt die Sprache vor dem ersten Zeichnen: ?lang=, baustatik-web-lang, sonst einmalig grundbauer-web-language; Englisch wartet auf die Texte'));
+    checks.push(check(/location\.hostname === 'oroxzy\.github\.io'/.test(html) && !html.includes("register('sw.js')"), 'Statistik nur auf oroxzy.github.io; den Service Worker meldet shared/sw-update.js an, nicht index.html'));
+    checks.push(check(html.includes('<link rel="canonical" href="https://oroxzy.github.io/grundbauer/">'), 'index.html nennt die kanonische Adresse'));
   }
-  const storageKeys = [STORAGE_KEY, RECENT_KEY, NAME_KEY, THEME_KEY, WIDE_KEY, SPLIT_KEY, LANGUAGE_KEY];
-  checks.push(check(storageKeys.every((key) => key.startsWith('grundbauer-web-')) && new Set(storageKeys).size === storageKeys.length, 'Speicherschlüssel beginnen mit grundbauer-web- und sind verschieden'));
+  const storageKeys = [STORAGE_KEY, RECENT_KEY, NAME_KEY, WIDE_KEY, SPLIT_KEY, OLD_THEME_KEY, OLD_LANGUAGE_KEY];
+  checks.push(check(storageKeys.every((key) => key.startsWith('grundbauer-web-')) && new Set(storageKeys).size === storageKeys.length, 'Eigene Speicherschlüssel beginnen mit grundbauer-web- und sind verschieden'));
+  checks.push(check(LANGUAGE_KEY === 'baustatik-web-lang' && LANGUAGE_KEY === LANG_KEY && THEME_KEY === 'baustatik-web-theme', 'Sprache und Farbschema unter den gemeinsamen Schlüsseln aller Apps (baustatik-web-lang, baustatik-web-theme)'));
   return { title: 'Oberfläche: Texte Deutsch und Englisch', checks };
 }
 
@@ -152,8 +164,36 @@ function linkGroup() {
   checks.push(check(decodeLink(b64(JSON.stringify(m))).model.H === 7, 'Link mit dem blossen Modell (ohne Hülle) wird gelesen'));
   checks.push(check(throws(() => decodeLink('%%%')) && throws(() => decodeLink(b64('kein json'))), 'Unsinn im Link: Fehler statt Absturz der Seite'));
   checks.push(check(throws(() => decodeLink(b64('[1,2,3]'))) === 'notModel' && throws(() => decodeLink(b64('{"x":1}'))) === 'notModel' && throws(() => decodeLink(b64('null'))) === 'notModel', 'Link ohne Modell (Liste, fremdes Objekt, null) wird abgelehnt'));
-  const dirty = decodeLink(b64(JSON.stringify({ v: 1, model: { mode: 'hack', H: '<script>', q: -5, layers: [{ h: 'x', side: 7 }, 3, null], view: { decimals: 99 }, wall: 'nein', sheetPile: [] } }))).model;
+  const dirtyRead = decodeLink(b64(JSON.stringify({ v: 1, model: { mode: 'earth', H: '<script>', q: -5, layers: [{ h: 'x', side: 7 }, 3, null], view: { decimals: 99 }, wall: 'nein', sheetPile: [] } })));
+  const dirty = dirtyRead.model;
   checks.push(check(dirty.mode === 'earth' && dirty.H === 5 && dirty.layers.length === 1 && dirty.layers[0].side === 'active' && dirty.view.decimals === 4 && typeof dirty.wall.hW === 'number' && dirty.sheetPile.soil === 'fine', 'Link mit Unsinn in den Feldern: sanitizeModel liefert ein vollständiges Modell'));
+  const replaced = dirtyRead.warnings.find((w) => w.code === 'fileValuesReplaced');
+  checks.push(check(!!replaced && ['H', 'layers.0.h', 'layers.0.side', 'layers.1', 'wall', 'sheetPile'].every((f) => replaced.params.fields.includes(f)) && !replaced.params.fields.includes('q'),
+    'Link: ersetzte oder weggelassene Angaben werden gemeldet (H, Schicht, wall …), Werte ausserhalb der Grenzen nicht (die zeigt das Feld)'));
+  checks.push(check(message(replaced).includes('Schicht 1: h') && message(replaced).startsWith('Unbrauchbare Angaben'), `Meldung nennt die Felder lesbar: ${message(replaced)}`));
+  // Befund 2: fremdes JSON ist keine Aufgabe
+  const foreign = [{ mode: 'dark', theme: 1 }, { H: 'abc' }, { layers: [1, 2, 3] }, { mode: 'hack', layers: [] }, { mode: 'x' },
+    { app: 'StatiCulator', v: 1, model: { mode: 'earth', H: 3, layers: [] } }];
+  checks.push(check(foreign.every((data) => throws(() => decodeLink(b64(JSON.stringify(data)))) === 'notModel' && throws(() => parseModelFile(JSON.stringify(data))) === 'notModel'),
+    'Fremdes JSON (falscher oder fehlender Modus, keine Liste layers, andere App) wird in Link und Datei abgelehnt'));
+  checks.push(check(decodeLink(b64(JSON.stringify({ app: 'Grundbauer', v: 1, model: { H: 4 } }))).model.H === 4 && decodeLink(b64(JSON.stringify({ mode: 'wall', layers: [] }))).model.mode === 'wall',
+    'Eigenes Kennzeichen oder gültiger Modus mit Liste layers genügt'));
+  checks.push(check(openErrorText('notModel').includes('keine Grundbauer-Aufgabe') && openErrorText('notModel', 'link').includes('keine Grundbauer-Aufgabe') && openErrorText('notJson').includes('keine Grundbauer-Aufgabe'),
+    'Meldung: „keine Grundbauer-Aufgabe“ (Datei und Link)'));
+  // Befund 3: neuere Version
+  checks.push(check(throws(() => decodeLink(b64(JSON.stringify({ v: 2, model: m })))) === 'newerVersion' && throws(() => parseModelFile(JSON.stringify({ app: 'Grundbauer', v: 2, model: m }))) === 'newerVersion'
+    && throws(() => parseModelFile(JSON.stringify({ app: 'Grundbauer', v: 1, model: { ...m, v: 3 } }))) === 'newerVersion' && FORMAT_VERSION === 1,
+    'Link oder Datei aus einer neueren Version (v > 1) wird abgelehnt'));
+  checks.push(check(openErrorText('newerVersion').includes('neueren Version von Grundbauer') && openErrorText('newerVersion', 'link').startsWith('Der Link stammt aus einer neueren Version von Grundbauer'),
+    'Meldung: „stammt aus einer neueren Version von Grundbauer“'));
+  // Befund 10: alles ab dem ersten fremden Zeichen fällt weg
+  checks.push(check(linkPayload(`${code}&utm_source=x`) === code && linkPayload(`${code}.`) === code && linkPayload(`${code} `) === code && linkPayload(`${code}%20`) === code && linkPayload(null) === '',
+    'Link: Anhang ab dem ersten Zeichen ausserhalb von base64url fällt weg'));
+  checks.push(check(decodeLink(`${code}&fbclid=abc`).model.title === m.title && decodeLink(`${code})`).model.gws === 2.5, 'Link mit Anhang (Satzzeichen, Tracking) wird trotzdem gelesen'));
+  setLanguage('en', { store: false });
+  const enTexts = ['notModel', 'notJson', 'newerVersion', 'tooLarge', 'readError'].map((c) => openErrorText(c)).concat(openErrorText('notModel', 'link'), openErrorText('newerVersion', 'link'));
+  setLanguage('de', { store: false });
+  checks.push(check(enTexts[0].includes('not a Grundbauer task') && enTexts[2].includes('newer version of Grundbauer') && !germanIn(enTexts.join(' ')).length, 'Meldungen zu Datei und Link auch englisch'));
   checks.push(check(inputIssues(dirty).some((issue) => issue.field === 'q') && inputIssues(dirty).some((issue) => issue.field === 'layer.h'), 'Werte ausserhalb der Grenzen bleiben sichtbar (Eingabeprüfung meldet sie)'));
   return { title: 'Oberfläche: Link', checks };
 }
@@ -195,6 +235,23 @@ async function fileGroup() {
   }
   checks.push(check(fileKind('a.JSON') === 'json' && fileKind('Übung.erdinator') === 'erdinator' && fileKind('x.txt') === '', 'Dateiart aus der Endung'));
   checks.push(check(fileBaseName('  Übung 3: Stützmauer/Süd ') === 'Übung_3_Stützmauer_Süd' && fileBaseName('') === 'grundbauer', 'Dateiname aus dem Titel'));
+  // Befund 9: Buchstaben aller Sprachen, keine führenden Punkte, keine reservierten Windows-Namen
+  checks.push(check(fileBaseName('Ελληνικά τοίχος') === 'Ελληνικά_τοίχος' && fileBaseName('擁壁 3') === '擁壁_3' && fileBaseName('Łódź Ørsted') === 'Łódź_Ørsted',
+    'Dateiname: Buchstaben und Ziffern aller Sprachen bleiben'));
+  checks.push(check(fileBaseName('.htaccess') === 'htaccess' && fileBaseName('...') === 'grundbauer' && fileBaseName('-x-') === 'x', 'Dateiname: keine führenden Punkte (versteckte Datei)'));
+  checks.push(check(fileBaseName('CON') === '_CON' && fileBaseName('nul') === '_nul' && fileBaseName('com1.txt') === '_com1.txt' && fileBaseName('LPT9') === '_LPT9' && fileBaseName('Console') === 'Console',
+    'Dateiname: unter Windows reservierte Namen werden umgangen'));
+  checks.push(check(Array.from(fileBaseName('ä'.repeat(80))).length === 60 && fileBaseName('😀 Mauer') === 'Mauer', 'Dateiname: höchstens 60 Zeichen, Bildzeichen fallen weg'));
+  // Befund 8: Grösse, abgeschnittene Schichten, ersetzte Werte
+  checks.push(check(MAX_FILE_BYTES === 2097152 && throws(() => parseModelFile(' '.repeat(MAX_FILE_BYTES + 1))) === 'tooLarge' && openErrorText('tooLarge').includes('2 MB'), 'Datei über 2 MB: abgelehnt wie .erdinator'));
+  const many = { ...models[0], layers: Array.from({ length: 33 }, (_, i) => ({ id: i, side: 'active', h: 1, gamma: 20, phi: 30, c: 0, ME: null })) };
+  const cut = parseModelFile(JSON.stringify({ app: 'Grundbauer', v: 1, model: many }));
+  const cutNote = cut.warnings.find((w) => w.code === 'fileLayersTruncated');
+  checks.push(check(cut.model.layers.length === 30 && !!cutNote && message(cutNote).includes('33 Bodenschichten') && message(cutNote).includes('ersten 30'), `Mehr als 30 Schichten: Hinweis beim Kürzen (${cutNote ? message(cutNote) : '–'})`));
+  checks.push(check(parseModelFile(modelFileText(models[0])).warnings.length === 0, 'Eigene Datei ohne Hinweise'));
+  const odd = parseModelFile(JSON.stringify({ app: 'Grundbauer', v: 1, model: { ...models[0], H: 'viel', delta: '5/7', wall: { ...models[0].wall, bR: 'x' } } }));
+  const oddFields = (odd.warnings.find((w) => w.code === 'fileValuesReplaced') || { params: { fields: [] } }).params.fields;
+  checks.push(check(oddFields.includes('H') && oddFields.includes('delta') && oddFields.includes('wall.bR'), `Unbrauchbare Werte werden gemeldet statt still ersetzt (${oddFields.join(', ')})`));
   return { title: 'Oberfläche: Datei', checks };
 }
 
@@ -226,6 +283,12 @@ async function exampleGroup() {
   const b = clone(a);
   b.title = 'anders';
   checks.push(check(contentKey(a) === contentKey(b) && contentKey(a) !== contentKey(exampleModel(EXAMPLES[1])), '„Unverändertes Beispiel“ hängt nicht am Titel'));
+  const hatched = clone(a);
+  hatched.view.hatch = true;
+  checks.push(check(contentKey(hatched) === contentKey(a) && hatched.view.hatch === true, '„Unverändertes Beispiel“ hängt nicht am Haken „Schraffur“'));
+  const kept = keepHatch(exampleModel(EXAMPLES[1]), hatched);
+  const plain = keepHatch(exampleModel(EXAMPLES[1]), a);
+  checks.push(check(kept.view.hatch === true && plain.view.hatch === false && figureStyle(kept) === 'hatch' && figureStyle(plain) === 'simple', 'Beispielwechsel übernimmt den Haken „Schraffur“'));
   const figures = EXAMPLES.map((e) => fallbackFigure(sanitizeModel(clone(e.model))));
   checks.push(check(figures.every((svg) => svg.startsWith('<svg') && svg.endsWith('</svg>') && !/NaN|undefined|Infinity/.test(svg)), 'Vorläufige Skizze für alle Beispiele ohne NaN/undefined'));
   const broken = defaultModel();
@@ -295,6 +358,32 @@ function modeGroup() {
   checks.push(check(MODES.every((mode) => modeDescription(mode).length > 30 && modeName(mode)), 'Jeder Modus hat Name und Beschreibung'));
   checks.push(check(fieldText('delta', '1/3') === 'δ/φ = 1/3' && fieldText('alpha', -10) === 'α = −10°', 'Feldtexte mit echtem Minus'));
   checks.push(check(MODE_FIELDS.every((path) => modeAssumptions('sheetPile').some((a) => a.path === path)), 'Alle Vorgabefelder sind bekannt'));
+  // Befund 7: hin und zurück – die Vorgaben der Spundwand werden beim Verlassen zurückgenommen
+  const restore = { mode: 'sheetPile', applied: fresh.applied };
+  const home = switchMode(fresh.model, 'earth', [], restore);
+  checks.push(check(home.model.delta === '2/3' && home.model.beta === 10 && home.restored.length === 2 && home.restored.some((r) => r.path === 'delta' && r.from === '1/3' && r.to === '2/3'),
+    'Erddruck → Spundwand → Erddruck: δ/φ und β kommen auf die Werte von vorher zurück'));
+  const touchedBack = clone(fresh.model);
+  touchedBack.beta = 5;
+  const partly = switchMode(touchedBack, 'earth', ['beta'], restore);
+  checks.push(check(partly.model.beta === 5 && partly.model.delta === '2/3' && partly.restored.length === 1, 'Seither selbst geänderte Werte bleiben, die übrigen kommen zurück'));
+  checks.push(check(switchMode(fresh.model, 'wall', [], { mode: 'wall', applied: fresh.applied }).restored.length === 0 && switchMode(fresh.model, 'earth', [], null).restored.length === 0,
+    'Ohne passende Angabe vom letzten Wechsel wird nichts zurückgestellt'));
+  const homeNotice = plainText(modeNoticeHtml(home.model, { applied: [], restored: home.restored, from: 'sheetPile' }));
+  checks.push(check(homeNotice.includes('zurückgenommen') && homeNotice.includes('δ/φ = 2/3') && homeNotice.includes('„Spundwand“ 1/3'), `Hinweis nennt die zurückgenommenen Vorgaben: ${homeNotice}`));
+  checks.push(check(cleanModeRestore({ mode: 'sheetPile', applied: [{ path: 'delta', from: '2/3', to: '1/3' }, { path: 'H', from: 1, to: 2 }] }).applied.length === 1 && cleanModeRestore({ mode: 'x', applied: [] }) === null && cleanModeRestore(null) === null,
+    'Angabe zum Zurücknehmen wird geprüft (nur Vorgabefelder, gültiger Modus)'));
+  // „Beispiel“ nur, solange der Inhalt unverändert ist
+  const ex = EXAMPLES[1];
+  const exModel = exampleModel(ex);
+  const exChanged = clone(exModel);
+  exChanged.layers[0].phi += 1;
+  const exView = clone(exModel);
+  exView.view.decimals = 3;
+  exView.title = 'eigener Titel';
+  checks.push(check(intactExample(exModel, ex.id) === ex && intactExample(exChanged, ex.id) === null && intactExample(exView, ex.id) === ex && intactExample(exModel, '') === null,
+    '„Beispiel“ nur bei unverändertem Inhalt (Titel und Darstellung zählen nicht)'));
+  checks.push(check(intactExample(switchMode(exModel, exModel.mode === 'earth' ? 'wall' : 'earth', []).model, ex.id) === null, 'Nach einem Moduswechsel ist es kein Beispiel mehr'));
   return { title: 'Oberfläche: Moduswechsel', checks };
 }
 
@@ -348,6 +437,34 @@ function historyGroup() {
   const o = {};
   setPath(o, 'a.b.c', 5);
   checks.push(check(getPath(o, 'a.b.c') === 5 && getPath(o, 'x.y') === undefined && getPath(defaultModel(), 'sheetPile.sigma.S355') === 240, 'Feldpfade lesen und setzen'));
+  // Befund 5: ersetzen statt Schritt (Sprachwechsel)
+  const lang5 = new HistoryStack();
+  lang5.record('de-1', null, 0);
+  lang5.record('de-2', 'H:', 10000);
+  lang5.undo();
+  lang5.replace('en-1');
+  checks.push(check(lang5.current === 'en-1' && lang5.canRedo && lang5.redoList[0] === 'de-2' && !lang5.canUndo, 'Sprachwechsel ersetzt den Stand: kein Schritt, „Wiederholen“ bleibt'));
+  lang5.record('en-1', null, 20000);
+  checks.push(check(lang5.canRedo, 'Derselbe Stand danach legt keinen Schritt an'));
+  // Befund 6: Zwischenspeicher und „Zuletzt“ behalten ungültige Eingaben
+  const stored = parseSnapshot(snapshotText({ model: m, exampleId: '', touched: [] }));
+  const back = sanitizeModel(stored.model);
+  checks.push(check(Number.isNaN(back.H) && Number.isNaN(back.layers[0].phi) && inputIssues(back).some((i) => i.field === 'H' && i.code === 'valueNotNumber'),
+    'Zwischenspeicher: ungültige Eingabe kommt nach dem Neuladen rot zurück statt als Standardwert'));
+  const list = parseSnapshot(snapshotText([{ key: 'k', title: '', at: 1, model: m }]));
+  checks.push(check(Number.isNaN(sanitizeModel(list[0].model).H), '„Zuletzt“ behält ungültige Eingaben ebenso'));
+  // Befund 16: kein „vor NaN Tagen“, gleiche Titel unterscheidbar
+  checks.push(check(agoText(undefined, now) === '' && agoText(NaN, now) === '' && agoText('x', now) === '' && !/NaN/.test(agoText(now - 1, NaN)), '„Zuletzt“: ohne gültige Zeit keine Zeitangabe (kein „vor NaN Tagen“)'));
+  const ex0 = sanitizeModel(clone(EXAMPLES[0].model));
+  const wallM = sanitizeModel(clone(EXAMPLES.find((e) => e.model.mode === 'wall').model));
+  const labels = recentLabels([
+    { title: 'Übung', at: now - 60000, model: ex0 }, { title: 'Übung', at: now - 120000, model: wallM }, { title: 'Andere', at: now - 60000, model: ex0 },
+  ], now);
+  checks.push(check(labels[0] !== labels[1] && labels[0].includes('Erddruck') && labels[1].includes('Stützmauer') && labels[2] === 'Andere · vor 1 min', `Gleiche Titel: Modus dazu (${labels.join(' | ')})`));
+  const same = recentLabels([{ title: 'A', at: now - 60000, model: ex0 }, { title: 'A', at: now - 3600000, model: { ...ex0, H: 6 } }, { title: 'A', at: NaN, model: { ...ex0, H: 7 } }, { title: 'A', at: NaN, model: { ...ex0, H: 8 } }], now);
+  checks.push(check(new Set(same).size === same.length && !same.some((t) => /NaN|undefined/.test(t)), `Gleicher Titel und Modus: Zeit bzw. Nummer unterscheidet (${same.join(' | ')})`));
+  const untitled = recentLabels([{ title: '', at: now, model: ex0 }], now);
+  checks.push(check(untitled[0].startsWith('Erddruck · ') && untitled[0].endsWith('gerade eben'), `Ohne Titel: Modus und Schichten (${untitled[0]})`));
   return { title: 'Oberfläche: Rückgängig, Zuletzt', checks };
 }
 
@@ -383,6 +500,29 @@ function resultGroup() {
   const wall = wallHtml({ ok: true, tipping: { ok: true, S: 1.85, required: 1, stabRaw: 300, driveNetRaw: 120 }, sliding: { ok: false, F: 0.82, required: 1, N: 200 }, soilPressure: { N: 210, e: 0.31, kern: 0.5, sigmaMax: 96.5, sigmaMin: 12, valid: true, inCore: true, maxAt: 'left' }, settlement: null, moments: { rows: [{ kind: 'concrete', F: 80, lever: 1.2, M: 96, use: 'stab' }, { kind: 'pressure', side: 'active', type: 'tri', nr: 1, piece: 0, F: 40, lever: -1.5, M: -60, use: 'drive' }] } });
   checks.push(check(wall.includes('is-ok') && wall.includes('is-bad') && plainText(wall).includes('= 1.85 ≥ 1.00') && plainText(wall).includes('= 0.82 ') && plainText(wall).includes('96.50') && plainText(wall).includes('treibend'), 'Stützmauer: Kippen und Gleiten mit ✓/✗, Sohldruck und Momententabelle'));
   checks.push(check(wallHtml(null, { available: false }).includes('gb-empty'), 'Stützmauer ohne Rechenkern: Platzhalter'));
+  // M1: Kräfteparallelogramm mit Wasser – eigenes Zeichen statt E_ah
+  checks.push(check(html.includes('E<sub>ah,ges</sub> = 61.42') && html.includes('E<sub>ph</sub> = 123.46'), 'Kräfteparallelogramm: mit Wasser E_ah,ges (wie im Lösungsweg), ohne Wasser E_ph'));
+  // K4: ganze Schicht in der Zugzone
+  const zone = mockEp();
+  zone.active.parts = [part({ governs: 'net', c: 80, net: { top: -104.43, bottom: -80.15, E: 0, tension: true }, E: 0, z: 0, pTop: -104.43, pBottom: -80.15 })];
+  zone.active.E = 0;
+  zone.active.z = 0;
+  const zoneText = plainText(earthHtml(zone, { decimals: 2 }));
+  checks.push(check(zoneText.includes('ganze Schicht in der Zugzone') && /0\.00\s*–/.test(zoneText) && !zoneText.includes('0.00 0.00'), 'Ganze Schicht in der Zugzone: Kennzeichen und z „–“ statt 0.00'));
+  // K7: W_erf mit den Stellen der Anzeige; kein Profil reicht
+  checks.push(check(sheetText.includes('1059.00') && plainText(sheetHtml(mockSheet(), { decimals: 0 })).includes('1059'), 'W_erf mit den eingestellten Stellen (wie im Lösungsweg)'));
+  const none = { ...mockSheet(), W: { S240: 427872.92, S270: 380000, S355: 290000 }, profiles: ['S240', 'S270', 'S355'].map((steel) => ({ series: 'Serie A', steel, name: null, W: null })) };
+  const noneHtml = sheetHtml(none, { decimals: 2 });
+  checks.push(check(noneHtml.includes('is-bad') && plainText(noneHtml).includes('Kein Profil reicht') && plainText(noneHtml).includes('427872.92'), 'Kein Profil reicht: deutlich in der Karte, W_erf gleich gerundet wie im Lösungsweg'));
+  checks.push(check(sheetProfileGaps(none).all && sheetProfileGaps(mockSheet()).steels.length === 0 && sheetProfileGaps({ ...none, profiles: none.profiles.map((q) => (q.steel === 'S355' ? { ...q, name: 'X', W: 300000 } : q)) }).steels.join() === 'S240,S270',
+    'Stahlsorten ohne passendes Profil'));
+  // M8 und M1: Kippen und Gleiten wie im Lösungsweg
+  const tipSlide = plainText(wallHtml({ ok: true, tipping: { ok: true, S: 1.4, required: 1, stabRaw: 0, passiveRaw: 13.24, driveRaw: 20, cohesionRaw: 2, driveNetRaw: 18 },
+    sliding: { ok: true, F: 1.2, required: 1, N: 200, EAct: 103.74, ECoh: 1.13, EActNet: 102.61, EPass: 5, numerator: 120, denominator: 100 }, pressures: [{ side: 'water', resisting: false, F: 20 }] }, { decimals: 2 }));
+  checks.push(check(!tipSlide.includes('davon') && tipSlide.includes('Zusätzlich haltend: passiver Erddruck ΣM p 13.24') && tipSlide.includes('ΣM dst 20.00') && tipSlide.includes('ΣM c 2.00'),
+    'Kippen: passiver Erddruck „zusätzlich haltend“ (nicht „davon“), ΣM_dst und ΣM_c wie im Lösungsweg'));
+  checks.push(check(tipSlide.includes('H dst 103.74') && tipSlide.includes('E c 1.13') && tipSlide.includes('E ph 5.00') && tipSlide.includes('H d 100.00') && !/E ah\s*−/.test(tipSlide) && tipSlide.includes('mit dem Wasserdruck'),
+    'Gleiten: H_dst, E_c, E_ph und H_d wie im Lösungsweg, mit Hinweis auf den Wasserdruck'));
   return { title: 'Oberfläche: Ergebnisse', checks };
 }
 
@@ -440,6 +580,40 @@ function statusGroup() {
   checks.push(check(issueEntries(emptyModel()).length === 1 && issueEntries(emptyModel())[0].level === 'warn', 'Fehlende Schicht ist ein Hinweis, kein roter Fehler'));
   checks.push(check(cardOfField('wall.bW') === 'wall' && cardOfField('sheetPile.coefAlpha') === 'sheet' && cardOfField('pSole') === 'passive' && cardOfField('layers') === 'layer' && cardOfField('view.decimals') === '', 'Felder gehören zur richtigen Karte'));
   checks.push(check(countsText(m) === '2 Schichten · 1 passiv · H = 5 m' && layerColorIndex(m, 2) === 3 && layerColorIndex(m, 99) === 1 && LAYER_COLORS === 8, 'Zählung und Farbkennung der Schichten'));
+  // R4: W nur, wenn Wasserdruck wirkt
+  const dry = statusOf(m, { ep: { ...ep, water: { E: 0, parts: [] } }, crashed: [] }, all);
+  checks.push(check(!dry.html.includes('W =') && ok.html.includes('W = 41.25'), 'Kopf: „W = 0.00 kN/m“ fällt weg, wenn kein Wasserdruck wirkt'));
+  checks.push(check(!statusOf({ ...m, mode: 'atRest' }, { ep: { ok: true, atRest: { E: 3 }, water: { E: 0 } }, crashed: [] }, all).html.includes('W ='), 'Ruhedruck ebenso'));
+  // K7: kein Profil reicht im Kopf
+  const noneSheet = { ...mockSheet(), hydraulic: { needed: false }, profiles: ['S240', 'S270', 'S355'].map((steel) => ({ series: 'Serie A', steel, name: null, W: null })) };
+  const spNone = statusOf(sm, { ep, sheet: noneSheet, crashed: [] }, all);
+  checks.push(check(spNone.level === 'bad' && spNone.html.includes('kein Profil reicht'), 'Kopf: „kein Profil reicht“ rot'));
+  // Befund 1: ungültige Masse sperren Rechnung und Skizze
+  const order1 = [];
+  const mocks = { earth: { computeEarthPressure: () => { order1.push('e'); return ep; } }, sheet: { computeSheetPile: () => { order1.push('s'); return mockSheet(); } }, wall: { computeWall: () => { order1.push('w'); return {}; }, wallEmbedment: () => { order1.push('t'); return 1; } } };
+  const huge = clone(wm);
+  huge.wall.bR = 1e9;
+  const hugeRun = compute(huge, mocks);
+  checks.push(check(hugeRun.blocked && !order1.length && hugeRun.wall === null && inputIssues(huge).some((i) => i.field === 'wall.bR' && i.code === 'valueRange'), 'Stützmauer mit b_R = 1e9 cm: Feldfehler, nichts gerechnet (gesperrt)'));
+  const hugeSp = clone(sm);
+  hugeSp.sheetPile.u = 1e9;
+  const spRun = compute(hugeSp, mocks);
+  checks.push(check(spRun.blocked && spRun.sheet === null && order1.join('') === 'e', 'Spundwand mit u = 1e9: Erddruck ja, Spundwand nicht'));
+  // Befund 13: leere Aufgabe – nur der Hinweis, kein roter Kasten
+  const emptyRun = compute(emptyModel(), mocks);
+  const emptyMsg = resultMessages({ ...emptyRun, ep: { ok: false, errors: [{ code: 'epInputInvalid', params: { count: 1 } }], warnings: [] } });
+  checks.push(check(emptyRun.noLayers && emptyMsg.errors.length === 0, 'Leere Aufgabe: kein roter Kasten „Eine Eingabe ist ungültig“, nur der Hinweis'));
+  const emptyWall = { ...emptyModel(), mode: 'wall' };
+  order1.length = 0;
+  checks.push(check(compute(emptyWall, mocks).wall === null && !order1.includes('w'), 'Ohne aktive Schicht wird das Bauwerk nicht gerechnet (keine Folgefehler)'));
+  const textIssue = issueEntries({ ...clone(m), H: NaN }).find((i) => i.field === 'H');
+  checks.push(check(textIssue && textIssue.text.startsWith('Keine Zahl') && issueEntries({ ...clone(m), H: 500 }).find((i) => i.field === 'H').text.startsWith('Wert ausserhalb'), 'Text statt Zahl: „Keine Zahl“ statt „ausserhalb“'));
+  checks.push(check(issueDomId({ field: 'layer.phi', id: 3 }, 2) === 'gb-issue-2-layer-phi3' && issueDomId({ field: 'sheetPile.sigma.S240' }, 0) === 'gb-issue-0-sheetPile-sigma-S240', 'Kennung der Meldung für aria-describedby'));
+  // K1: Meldungen runden wie Kopf und Karte
+  const gap = { ep: { ok: true, errors: [], warnings: [] }, sheet: { ok: false, errors: [{ code: 'spHydInsufficient', params: { F: 1, Fmin: 1.78, T: 4, treq: 32.0449 } }], warnings: [] }, crashed: [] };
+  const d0 = resultMessages(gap, { decimals: 0 }).errors[0] || '';
+  const d2 = resultMessages(gap, { decimals: 2 }).errors[0] || '';
+  checks.push(check(d0.includes('32 m') && d2.includes('32.04 m') && d2.includes('1.00') && d2.includes('1.78'), `Meldungen folgen der Stellenwahl (${d2})`));
   return { title: 'Oberfläche: Zustand und Meldungen', checks };
 }
 
@@ -558,9 +732,59 @@ function englishGroup() {
   return { title: 'Oberfläche: Englisch ohne deutsche Reste', checks };
 }
 
+// Gemeinsamer Stand der App-Familie (Prüfrunde 3): Sprache, Farbschema, Kopfzeile, Bildexport, Offline-Speicher
+async function familyGroup() {
+  const checks = [];
+  // Sprache: alter Schlüssel von Grundbauer wird einmal übernommen, ?lang= gilt vor allem
+  const store = (values) => {
+    const data = { ...values };
+    return { get: (key) => (key in data ? data[key] : null), set: (key, value) => { data[key] = value; }, data };
+  };
+  const a = store({ [OLD_LANGUAGE_KEY]: 'en' });
+  const b = store({ [OLD_LANGUAGE_KEY]: 'en', [LANGUAGE_KEY]: 'de' });
+  const c = store({ [OLD_LANGUAGE_KEY]: '' });
+  checks.push(check(adoptOldLanguage(a.get, a.set) === 'en' && a.data[LANGUAGE_KEY] === 'en'
+    && adoptOldLanguage(b.get, b.set) === '' && b.data[LANGUAGE_KEY] === 'de'
+    && adoptOldLanguage(c.get, c.set) === '' && !(LANGUAGE_KEY in c.data), 'Sprache: grundbauer-web-language wird einmal nach baustatik-web-lang übernommen, eine gemeinsame Wahl bleibt'));
+  checks.push(check(pickLang({ asked: 'en', get: () => 'de', browser: 'de' }).code === 'en' && pickLang({ asked: null, get: (key) => (key === LANG_KEY ? 'en' : null), browser: 'de' }).code === 'en', 'Sprache: ?lang=en gilt vor der gespeicherten Wahl, sonst gilt baustatik-web-lang'));
+  // Die gemeinsamen Module folgen der Sprache von Grundbauer (js/shared-lang.js)
+  const before = lang();
+  setLanguage('en', { store: false });
+  const sharedEn = sharedLang() === 'en' && sharedT('Neue Version da') === 'New version available' && sharedT('Schrift grösser') === 'Larger text';
+  setLanguage('de', { store: false });
+  const sharedDe = sharedLang() === 'de' && sharedT('Neue Version da') === 'Neue Version da';
+  setLanguage(before, { store: false });
+  checks.push(check(sharedEn && sharedDe, 'Sprache: shared/ übersetzt mit dem gemeinsamen Wörterbuch und folgt jedem Wechsel (js/shared-lang.js)'));
+  // Farbschema: gemeinsamer Schlüssel, der alte eigene wird zuerst übernommen
+  const themes = { [OLD_THEME_KEY]: 'dark', 'fachwerker-theme': 'light' };
+  const picked = pickTheme((key) => themes[key] || null, OLD_THEME_KEY);
+  checks.push(check(picked.theme === 'dark' && picked.migrate && pickTheme((key) => (key === THEME_KEY ? 'light' : 'dark'), OLD_THEME_KEY).theme === 'light', 'Farbschema: baustatik-web-theme, sonst einmalig grundbauer-web-theme (vor den Schlüsseln der anderen Apps)'));
+  checks.push(check(themeColorFor('auto', '(prefers-color-scheme: dark)') === THEME_COLORS.dark && themeColorFor('auto', '(prefers-color-scheme: light)') === THEME_COLORS.light
+    && themeColorFor('dark', '(prefers-color-scheme: light)') === THEME_COLORS.dark && themeColorFor('light', '(prefers-color-scheme: dark)') === THEME_COLORS.light && THEME_COLORS.light === '#2563eb', 'Browserleiste (theme-color): blau, Auto nach System, Hell und Dunkel fest'));
+  checks.push(check(EXPORT_WIDTH === 860, 'Bild speichern: feste Breite 860 wie in allen Apps (shared/export-image.js)'));
+  checks.push(check(savedText('Übung.json') === 'Als „Übung.json“ gespeichert.', 'Speichern: Toast „Als „Name.json“ gespeichert.“ wie in den anderen Apps'));
+  const html = await readIndexHtml();
+  if (html) {
+    checks.push(check(html.includes('data-header') && html.includes('class="hdr-menu-button"') && html.includes('id="langControl"') && !html.includes('languageSelect'), 'Kopfzeile über shared/header.js, Sprache als DE | EN statt Auswahlliste'));
+    checks.push(check((html.match(/<meta name="theme-color"[^>]*>/g) || []).length === 2 && html.includes('content="#2563eb" media="(prefers-color-scheme: light)"'), 'index.html: theme-color hell und dunkel (media), blau'));
+    checks.push(check(html.includes('id="exportMenu"') && html.includes('data-export="png"') && html.includes('data-export="svg"'), 'Skizze: Menü „Bild speichern“ mit PNG und SVG'));
+    const modules = ['./shared/header.js', './shared/sw-update.js', './shared/i18n-en.js', './js/shared-lang.js'];
+    checks.push(check(modules.every((path) => html.includes(`"${path}": "${path}?v=`) && html.includes(`<link rel="modulepreload" href="${path}?v=`)), 'Import-Map und modulepreload kennen die neuen Module'));
+  }
+  const sw = await readWebFile('sw.js');
+  if (sw) {
+    checks.push(check(sw.includes('function offlinePage') && sw.includes('url.pathname === SCOPE') && sw.includes("type !== 'version'") && sw.includes('olderCaches'), 'sw.js: offline nur die App selbst, sonst eine Offline-Seite; Version für „Neue Version da“; alter Speicher bleibt für offene Tabs'));
+    const listed = ['./shared/header.js', './shared/sw-update.js', './shared/i18n-en.js', './js/shared-lang.js'].every((path) => sw.includes(`"${path}?v=`));
+    checks.push(check(listed && !/"\.\/js\/tests/.test(sw), 'sw.js: alle Module im Offline-Speicher, die Tests nicht'));
+  }
+  const tests = await readWebFile('tests.html');
+  if (tests) checks.push(check(tests.includes("await import('./js/tests.js')") && tests.includes('Internetverbindung'), 'tests.html: Selbsttest offline mit klarem Satz statt endlos „Läuft …“'));
+  return { title: 'Oberfläche: gemeinsamer Stand der App-Familie', checks };
+}
+
 export async function testGroups() {
   return [
     await textGroup(), linkGroup(), await fileGroup(), await exampleGroup(), modeGroup(), sheetSituationGroup(), historyGroup(),
-    resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(),
+    resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(), await familyGroup(),
   ];
 }

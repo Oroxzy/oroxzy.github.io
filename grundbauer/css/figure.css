@@ -56,7 +56,8 @@
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-concrete { fill: var(--gbf-concrete); stroke: var(--gbf-concrete-line); }
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-pile { fill: var(--gbf-pile); stroke: var(--gbf-concrete-line); }
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-plain { fill: var(--gbf-rest); stroke: var(--gbf-guide); }
-  html[data-theme="dark"] .gb-sketch:not(.print) .gb-layer { stroke: var(--gbf-layer-line); }
+  /* Schichten im Dunkeln etwas zurückgenommen: Die Höfe der Beschriftungen (Kartenfarbe) wirken sonst als Flecken */
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-layer { stroke: var(--gbf-layer-line); fill-opacity: 0.72; }
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-terrain { stroke: var(--gbf-layer-line); }
   html[data-theme="dark"] .gb-sketch:not(.print) text.gb-in { fill: var(--gbf-layer-ink); }
   /* Druckflächen auf dunklem Grund etwas kräftiger */
@@ -71,4 +72,23 @@
 
 @media print {
   .gb-sketch .gb-area:not(.gb-area-cohesion) { fill-opacity: 0.16; }
+}
+
+/* ---------------------------------------------------------------- Stil „Schraffur“ (view.style = 'hatch', js/figure.js STYLES)
+   Wurzel: .gb-textbook.gb-style-hatch. Hell stehen alle Farben als Attribut (auch in den Mustern in <defs>);
+   hier nur das dunkle Thema und der Druck. Die einfache Skizze ist davon nicht betroffen. */
+@media screen {
+  html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) { --gbf-sig: var(--gbf-layer-line); --gbf-pile: #dfe5ec; }
+  html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-sig-f { fill: var(--gbf-sig); }
+  html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-sig-s { stroke: var(--gbf-sig); }
+  html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-hatch-concrete { stroke: var(--gbf-concrete-line); stroke-opacity: 0.7; }
+  html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-soil-rest { fill: var(--gbf-rest); }
+  html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-soil-edge { stroke: var(--gbf-layer-line); }
+  html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-soil-tint { fill-opacity: 0.6; }
+  html[data-theme="dark"] .gb-sketch.gb-textbook:not(.print) .gb-area.gb-tint { fill-opacity: 0.14; }
+}
+
+@media print {
+  /* die Tönung unter der Schraffur bleibt im Druck zurückhaltend */
+  .gb-sketch.gb-textbook .gb-area.gb-tint { fill-opacity: 0.08; }
 }

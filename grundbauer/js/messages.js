@@ -9,18 +9,57 @@ import { MESSAGES as WALL } from './messages-wall.js';
 
 const fmt = (value) => String(value).replace('-', '−');
 
-// Eingabeprüfung (model.inputIssues)
+// Pfade aus sanitizeModel(raw, report) lesbar: 'layers.2.phi' → „Schicht 3: φ“, 'wall.bR' → „b_R“
+const FIELD_NAMES = {
+  title: () => L('Titel', 'title'), mode: () => L('Modus', 'mode'), qCategory: () => L('Kategorie der Auflast', 'surcharge category'),
+  gws: () => L('GWS', 'GWL'), delta: () => 'δ/φ', alpha: () => 'α', beta: () => 'β', alphaP: () => 'α_p', betaP: () => 'β_p',
+  pSole: () => L('p_Sohle', 'p_exc'), ratioRequired: () => 'E_ph/E_ah', continueLast: () => L('Unterste Schicht fortsetzen', 'continue lowest layer'),
+  passiveFromActive: () => L('Passivprofil aus Aktivprofil', 'passive profile from active profile'), minPressure: () => L('Mindesterddruck', 'minimum pressure'),
+  layers: () => L('Schichten', 'layers'), gamma: () => 'γ', phi: () => 'φ', ME: () => 'M_E', side: () => L('Seite', 'side'),
+  sheetPile: () => L('Spundwand', 'sheet pile'), u: () => 'u', gammaG: () => 'γ_G', coefAlpha: () => L('Beiwert α', 'coefficient α'),
+  coefBeta: () => L('Beiwert β', 'coefficient β'), coefDelta: () => L('Beiwert δ', 'coefficient δ'), sigma: () => 'σ', soil: () => L('Bodenart', 'soil type'),
+  Fmin: () => 'F_min', wall: () => L('Stützmauer', 'retaining wall'), hW: () => 'h_W', bWtop: () => 'b_Wo', bW: () => 'b_W', bL: () => 'b_L', bR: () => 'b_R',
+  hFL: () => 'h_FL', hFM: () => 'h_FM', hFR: () => 'h_FR', crown: () => 'ü', axis: () => L('Kippachse', 'overturning axis'),
+  terrainWedge: () => L('Geländekeil', 'ground wedge'), gammaStab: () => L('γ_stabil', 'γ_stab'), gammaPhi: () => 'γ_φ', gammaE: () => 'γ_E', gammaC: () => 'γ_c',
+  influenceDepth: () => 't_s', Js: () => 'J_s', view: () => L('Darstellung', 'display'), decimals: () => L('Dezimalstellen', 'decimal places'),
+  pressure: () => L('Druckanzeige', 'pressure display'),
+};
+export function fieldPathText(path) {
+  const parts = String(path).split('.');
+  if (parts[0] === 'layers' && /^\d+$/.test(parts[1] || '')) {
+    const nr = `${L('Schicht', 'layer')} ${Number(parts[1]) + 1}`;
+    return parts[2] ? `${nr}: ${FIELD_NAMES[parts[2]] ? FIELD_NAMES[parts[2]]() : parts[2]}` : nr;
+  }
+  if (parts[0] === 'sheetPile' && parts[1] === 'sigma' && parts[2]) return `σ ${parts[2]}`;
+  const last = parts[parts.length - 1];
+  return FIELD_NAMES[last] ? FIELD_NAMES[last]() : last;
+}
+
+const countWord = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+// Eingabeprüfung (model.inputIssues) und Öffnen von Datei oder Link
 export const MODEL_MESSAGES = {
   valueRange: (p) => L(`Wert ausserhalb ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim(), `Value outside ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim()),
+  valueNotNumber: (p) => L(`Keine Zahl – erlaubt ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim(), `Not a number – allowed ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim()),
   noActiveLayer: () => L('Noch keine Bodenschicht auf der aktiven Seite.', 'No soil layer on the active side yet.'),
+  fileValuesReplaced: (p) => {
+    const list = (Array.isArray(p.fields) ? p.fields : []).map(fieldPathText);
+    const shown = [...new Set(list)];
+    const text = shown.slice(0, 8).join(', ') + (shown.length > 8 ? ' …' : '');
+    return L(`Unbrauchbare Angaben durch Standardwerte ersetzt oder weggelassen: ${text}.`, `Unusable entries replaced by default values or left out: ${text}.`);
+  },
+  fileLayersTruncated: (p) => L(
+    `Die Aufgabe hat ${countWord(p.count, 'Bodenschicht', 'Bodenschichten')}; übernommen werden die ersten ${p.max}.`,
+    `The task has ${countWord(p.count, 'soil layer', 'soil layers')}; the first ${p.max} are used.`),
 };
 
 export const AREAS = { model: MODEL_MESSAGES, earth: EARTH, sheet: SHEET, wall: WALL };
 export const MESSAGES = Object.assign({}, MODEL_MESSAGES, EARTH, SHEET, WALL);
 
-// Text zu { code, params }; unbekannte Codes bleiben sichtbar statt zu verschwinden
-export function message(item) {
+// Text zu { code, params }; unbekannte Codes bleiben sichtbar statt zu verschwinden.
+// opts.decimals: Nachkommastellen der Ergebnisse wie in Kopf und Karte (Meldungen mit Ergebniswerten folgen ihr)
+export function message(item, opts = {}) {
   if (!item) return '';
   const fn = MESSAGES[item.code];
-  return fn ? fn(item.params || {}) : item.code;
+  return fn ? fn(item.params || {}, opts && typeof opts === 'object' ? opts : {}) : item.code;
 }

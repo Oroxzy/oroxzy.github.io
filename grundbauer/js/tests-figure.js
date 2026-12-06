@@ -1,7 +1,7 @@
 // Tests der Skizze (figure.js): alle Beispiele in jeder Breite, Druckansicht und Sprache, Inhalt je Modus,
 // „Eigene Lösung prüfen“ (cover) ohne Ergebnisse, Lage der Flächen und Koten, Netto-Verlauf, Extremfälle.
 // Die Beiwerte der Spundwand in diesen Tests sind frei erfundene runde Zahlen, keine Tabellenwerte.
-import { drawFigure, netSegments, levelText, COLORS } from './figure.js';
+import { drawFigure, netSegments, levelText, COLORS, FIGURE_STYLES, soilKind } from './figure.js';
 import { EXAMPLES } from './examples.js';
 import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
@@ -385,6 +385,109 @@ export function testGroups() {
     checks.push(check(near.frame.lanes === 2 && !sameLane && xs.length === 4, 'Koten auf fast gleicher Höhe staffeln in eine zweite Spur, die Höhe bleibt exakt'));
     checks.push(check(levelText(0) === '±0.00' && levelText(5) === '−5.00' && levelText(-0.5) === '+0.50' && levelText(NaN) === '–', 'Kotentext: ±0.00, −5.00, +0.50'));
     groups.push({ title: 'Skizze: Farben, Abbildung, Koten', checks });
+  }
+
+  // ---------------------------------------------------------------- Stil „Schraffur“ (view.style = 'hatch')
+  {
+    const checks = [];
+    const patternIds = (svg) => [...svg.matchAll(/<pattern id="([^"]+)"/g)].map((m) => m[1]);
+    const patternRefs = (svg) => [...svg.matchAll(/url\(#([^)]+)\)/g)].map((m) => m[1]);
+    let drawn = 0;
+    const bad = [];
+    for (const { ex, solved } of solvedAll) {
+      for (const width of WIDTHS) {
+        for (const pressure of VIEWS) {
+          for (const print of [false, true]) {
+            const plain = draw(solved, { width, pressure, print });
+            const out = draw(solved, { width, pressure, print, style: 'hatch' });
+            const ids = patternIds(out.svg);
+            drawn++;
+            const ok = !out.frame.failed && !BAD.test(out.svg) && out.svg.includes('gb-textbook gb-style-hatch') && ids.length > 0 && new Set(ids).size === ids.length
+              && patternRefs(out.svg).every((ref) => ids.includes(ref)) && ids.every((id) => id.startsWith(print ? 'gbp-ap-' : 'gbp-a-'))
+              // gleiche Rechnung, gleiche Lage: Texte und Rahmen wie in der einfachen Skizze
+              && textOf(out.svg) === textOf(plain.svg) && out.frame.height === plain.frame.height && out.frame.scale === plain.frame.scale && out.frame.axisX === plain.frame.axisX && out.frame.stacked === plain.frame.stacked;
+            if (!ok) bad.push(`${ex.id}/${width}/${pressure}${print ? '/Druck' : ''}`);
+          }
+        }
+      }
+    }
+    checks.push(check(bad.length === 0, `Schraffur: ${drawn} Bilder gültig, Muster eindeutig und aufgelöst, Texte und Rahmen wie einfach${bad.length ? ` – ${bad.slice(0, 4).join(', ')}` : ''}`));
+    const koh = solve(byId('kohaesion-gws').model);
+    const simple = draw(koh);
+    checks.push(check(FIGURE_STYLES.join() === 'simple,hatch' && simple.svg === draw(koh, { style: 'simple' }).svg && simple.svg === draw(koh, { style: 'gibtsnicht' }).svg
+      && !simple.svg.includes('gbp-') && !simple.svg.includes('gb-textbook') && simple.svg.includes('id="gbHatch"'), 'Ohne Stil, mit „simple“ und mit unbekanntem Stil: die einfache Skizze'));
+    const hatch = draw(koh, { style: 'hatch', width: 900 }).svg;
+    checks.push(check(hatch.includes('gbp-a-sand0') && hatch.includes('gbp-a-silt0') && hatch.includes('gbp-a-wasser') && hatch.includes('gbp-a-beton') && hatch.includes('gbp-a-h0-active') && hatch.includes('gbp-a-h0-water') && hatch.includes('gbp-a-coh')
+      && hatch.includes('gb-comb') && count(hatch, 'gb-soil-edge') >= 1 && hatch.includes('font-style="italic"'), 'Schraffur: Signaturen Sand und Silt, Wasserbereich, Beton, Druckflächen, Kohäsion, Erdkamm, kursive Formelzeichen'));
+    checks.push(check(!/<pattern[^>]*>(?:(?!<\/pattern>).)*(?:var\(|currentColor)/.test(hatch) && /<pattern id="gbp-a-sand0"[^>]*><circle[^>]* fill="#5c4708"/.test(hatch), 'Schraffur: Farben der Muster als Attribut (Bild ohne CSS)'));
+    const kind = (phi, c) => soilKind({ phi, c });
+    checks.push(check(kind(30, 0) === 'sand' && kind(32.5, 0) === 'gsand' && kind(35, 0) === 'gravel' && kind(15, 5) === 'clay' && kind(25, 8) === 'silt' && kind(30, 2) === 'sandsilt' && kind(undefined, undefined) === 'sand',
+      'Bodensignatur aus φ und c: Sand, kiesiger Sand, Kies, Ton, Silt, sandiger Silt'));
+    const twin = clone(byId('kohaesion-gws').model);
+    twin.layers[1].phi = 30;
+    twin.layers[1].c = 0;
+    const twinSvg = draw(solve(twin), { style: 'hatch' }).svg;
+    checks.push(check(twinSvg.includes('gbp-a-sand0') && twinSvg.includes('gbp-a-sand1'), 'Zwei gleiche Bodenarten übereinander: zweite Variante der Signatur'));
+    const uid = draw(koh, { style: 'hatch', uid: 'x7', print: true }).svg;
+    checks.push(check(patternIds(uid).every((id) => id.startsWith('gbp-apx7-')) && patternRefs(uid).every((ref) => patternIds(uid).includes(ref)), 'Muster-IDs tragen Druck-Kennung und view.uid'));
+    const wall = draw(solve(byId('stuetzmauer').model), { style: 'hatch', width: 1000 }).svg;
+    const pile = draw(solve(byId('spundwand-anker').model), { style: 'hatch', width: 1000 }).svg;
+    checks.push(check(count(wall, 'gb-concrete-hatch') === 2 && wall.includes('gbp-a-h90-result') && pile.includes('class="gb-pile"') && !pile.includes('gb-concrete-hatch') && pile.includes('gbp-a-gsand0'),
+      'Schraffur: Mauer und Fundament schraffiert, Sohldruck senkrecht schraffiert, Spundwand als Linie'));
+    const cover = draw(koh, { style: 'hatch', cover: true }).svg;
+    checks.push(check(!cover.includes('gb-res') && cover.includes('gbp-a-sand0') && !cover.includes('gbp-a-h0-active'), 'Schraffur verdeckt: Signaturen ja, Druckflächen nein'));
+    groups.push({ title: 'Skizze: Stil „Schraffur“', checks });
+  }
+
+  // ---------------------------------------------------------------- Prüfrunde 3: Darstellungsfehler
+  {
+    const checks = [];
+    for (const style of ['simple', 'hatch']) {
+      const name = style === 'hatch' ? 'Schraffur' : 'einfach';
+      // schmal: Druckflächen unter dem Schnitt, nichts ragt hinaus
+      const anchorNarrow = draw(solve(byId('spundwand-anker').model), { width: 322, style });
+      const passiveNarrow = draw(solve(byId('passiv').model), { width: 322, style });
+      const plainNarrow = draw(solve(byId('kohaesion-gws').model), { width: 322, style });
+      const areasBelow = (out) => polygonPoints(out.svg, 'gb-area-active').every((poly) => poly.every((p) => p[1] > out.frame.toY(solve(byId('passiv').model).model.H) && p[0] >= 0 && p[0] <= 322));
+      const areaWidth = (out) => { const xs = polygonPoints(out.svg, 'gb-area-active').flat().map((p) => p[0]); return Math.max(...xs) - Math.min(...xs); };
+      checks.push(check(anchorNarrow.frame.stacked && passiveNarrow.frame.stacked && !plainNarrow.frame.stacked && anchorNarrow.svg.includes('gb-stacked') && areasBelow(passiveNarrow)
+        && areaWidth(anchorNarrow) > 40 && areaWidth(passiveNarrow) > 60, `${name}, 322 px: Spundwand und Erddruck mit passiver Seite stellen die Druckflächen unter den Schnitt`));
+      checks.push(check(!draw(solve(byId('spundwand-anker').model), { width: 700, style }).frame.stacked && !draw(solve(byId('passiv').model), { width: 1000, style }).frame.stacked, `${name}, breit: Druckflächen bleiben neben dem Schnitt`));
+      // niedrige Wand: genug Höhe, Fusszeile frei
+      const low = clone(byId('kohaesion-gws').model);
+      Object.assign(low, { H: 0.5, q: 0, gws: 0 });
+      low.layers[0].h = 0.2;
+      low.layers[1].h = 0.3;
+      const lowOut = draw(solve(low), { width: 844, style });
+      const foot = lowOut.svg.match(/class="gb-t gb-muted gb-foot" x="[-\d.]+" y="([-\d.]+)"/);
+      const ys = [...lowOut.svg.matchAll(/class="gb-t gb-res-text gb-(?:force|lever)[^"]*" x="[-\d.]+" y="([-\d.]+)"/g)].map((m) => Number(m[1]));
+      checks.push(check(lowOut.frame.scale > 250 && foot && ys.length >= 2 && ys.every((yy) => yy < Number(foot[1]) - 10), `${name}, H = 0.5 m: grösserer Massstab, Kraft und Hebelarm stehen über der Fusszeile`));
+      // Stützmauer: Pfeil und Beschriftung der Gewichte bleiben zusammen
+      const thin = clone(byId('stuetzmauer').model);
+      thin.wall.bR = 0;
+      let together = true;
+      for (const model of [byId('stuetzmauer').model, thin]) {
+        for (const width of [600, 700, 1000, 1920]) {
+          for (const print of [false, true]) {
+            const out = draw(solve(model), { width, style, print }).svg;
+            if (count(out, 'gb-res gb-weight') !== count(out, '>G</tspan><tspan dy="2.6"') + count(out, '>G<tspan dy="2.6"')) together = false;
+          }
+        }
+      }
+      checks.push(check(together, `${name}, Stützmauer: jede Gewichtskraft trägt ihre Beschriftung (notfalls mit Führungslinie)`));
+      // Druck: Schild statt Saum
+      const printed = draw(solve(byId('stuetzmauer').model), { width: 700, style, print: true }).svg;
+      const screen = draw(solve(byId('stuetzmauer').model), { width: 700, style }).svg;
+      checks.push(check(!printed.includes('paint-order') && count(printed, 'gb-plate') > 4 && screen.includes('paint-order') && /class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(printed), `${name}, Druck: Beschriftungen auf einem Schild in Papierfarbe statt mit Saum`));
+      // Schichtbeschriftung auch bei geneigter Wand und geneigtem Gelände; auf einem Schild
+      const lean = clone(byId('kohaesion-gws').model);
+      Object.assign(lean, { alpha: -20, beta: -25, gws: null });
+      const leanText = textOf(draw(solve(lean), { width: 844, style }).svg);
+      checks.push(check(/1: γ = 19/.test(leanText) && /2: γ = 20/.test(leanText) && count(screen, 'gb-plate') >= 2, `${name}: Schichtbeschriftung bei α = −20°, β = −25°, jeweils auf einem Schild`));
+      // Grundwasserlinie mit Saum
+      checks.push(check(count(draw(solve(byId('kohaesion-gws').model), { style }).svg, 'gb-water-case') === count(draw(solve(byId('kohaesion-gws').model), { style }).svg, 'class="gb-water-line"'), `${name}: Grundwasserlinie mit hellem Saum`));
+    }
+    groups.push({ title: 'Skizze: Prüfrunde 3 (schmal, Druck, Beschriftung)', checks });
   }
 
   return groups;

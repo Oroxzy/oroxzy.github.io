@@ -6,6 +6,7 @@
 <title>Grundbauer – Erddruck, Spundwand und Stützmauer mit Lösungsweg</title>
 <meta name="description" content="Grundbau im Browser: Erddruck aktiv und passiv, Ruhedruck, Spundwand mit hydraulischem Grundbruch und Stützmauer (Kippen, Gleiten, Sohldruck, Setzung) – mit Lösungsweg Schritt für Schritt.">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="canonical" href="https://oroxzy.github.io/grundbauer/">
 <meta name="author" content="Jeremy Meile">
 <!-- Link-Vorschau (WhatsApp, Teams, Mail, soziale Netzwerke) -->
 <meta property="og:type" content="website">
@@ -20,13 +21,20 @@
 <meta name="twitter:card" content="summary_large_image">
 <!-- als App installierbar und offline nutzbar (manifest.webmanifest, sw.js) -->
 <link rel="manifest" href="manifest.webmanifest">
-<meta name="theme-color" content="#7a6010">
+<!-- Farbe der Browserleiste: blau wie die App-Familie; js/app.js folgt dem gewählten Farbschema (Auto · Hell · Dunkel) -->
+<meta name="theme-color" content="#2563eb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1e3a8a" media="(prefers-color-scheme: dark)">
 <link rel="apple-touch-icon" href="icons/icon-180.png">
 <script>
-  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel
+  // Farbschema vor dem ersten Zeichnen setzen (kein Aufblitzen): auto, hell oder dunkel – gemeinsamer Schlüssel aller
+  // Apps, sonst einmalig der alte eigene oder der einer anderen App (wie shared/ui-prefs.js readTheme)
   (function () {
     try {
-      var choice = localStorage.getItem('grundbauer-web-theme') || 'auto';
+      var themes = /^(auto|light|dark)$/;
+      var choice = localStorage.getItem('baustatik-web-theme');
+      var old = ['grundbauer-web-theme', 'staticulator-theme', 'beamsmith-theme', 'trigobro-theme', 'fachwerker-theme'];
+      for (var k = 0; !themes.test(choice) && k < old.length; k++) choice = localStorage.getItem(old[k]);
+      if (!themes.test(choice)) choice = 'auto';
       var dark = choice === 'dark' || (choice === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     } catch (e) { /* ohne Speicher: hell */ }
@@ -37,11 +45,27 @@
       var mode = localStorage.getItem('baustatik-web-solution-mode');
       document.documentElement.setAttribute('data-sol-mode', mode === 'exam' || mode === 'explain' ? mode : 'overview');
     } catch (e) { /* ohne Speicher: 100 %, Übersicht */ }
-    // Sprache (js/i18n.js): gespeicherte Wahl, sonst die des Browsers
+    // Sprache (shared/i18n.js chooseLang, js/i18n.js): ?lang=, gespeichert (baustatik-web-lang, auch einmalig der alte
+    // Schlüssel von Grundbauer, TrigoBro oder Fachwerker), sonst Browser; Englisch: Seite verborgen, bis die Texte stehen
     try {
-      var lang = localStorage.getItem('grundbauer-web-language');
-      if (lang !== 'de' && lang !== 'en') lang = /^de\b/i.test(navigator.language || '') ? 'de' : 'en';
-      document.documentElement.setAttribute('lang', lang);
+      var lang = (location.search.match(/[?&]lang=(de|en)(?:&|$)/) || [])[1];
+      if (!lang) lang = localStorage.getItem('baustatik-web-lang');
+      if (lang !== 'de' && lang !== 'en') lang = localStorage.getItem('grundbauer-web-language');
+      if (lang !== 'de' && lang !== 'en') lang = localStorage.getItem('trigobro-web-language');
+      if (lang !== 'de' && lang !== 'en') lang = localStorage.getItem('fachwerker-web-language');
+      if (lang !== 'de' && lang !== 'en') {
+        lang = 'de';
+        var list = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language || ''];
+        for (var i = 0; i < list.length; i++) {
+          var code = String(list[i]).slice(0, 2).toLowerCase();
+          if (code === 'de' || code === 'en') { lang = code; break; }
+        }
+      }
+      if (lang === 'en') {
+        document.documentElement.lang = 'en';
+        document.documentElement.classList.add('i18n-wait');
+        setTimeout(function () { document.documentElement.classList.remove('i18n-wait'); }, 4000);
+      }
     } catch (e) { /* ohne Speicher: Deutsch */ }
     // Breitbild und Grenze zwischen Skizze und Ergebnissen (js/app.js initWide): vor dem ersten Zeichnen, kein Springen
     try {
@@ -55,108 +79,122 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202612051930">
-<link rel="stylesheet" href="css/grundbauer.css?v=202612051930">
-<link rel="stylesheet" href="css/figure.css?v=202612051930">
-<link rel="stylesheet" href="css/solution.css?v=202612051930">
+<link rel="stylesheet" href="shared/app.css?v=202612061207">
+<link rel="stylesheet" href="css/grundbauer.css?v=202612061207">
+<link rel="stylesheet" href="css/figure.css?v=202612061207">
+<link rel="stylesheet" href="css/solution.css?v=202612061207">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202612051930",
-    "./js/earth-pressure.js": "./js/earth-pressure.js?v=202612051930",
-    "./js/erdinator-file.js": "./js/erdinator-file.js?v=202612051930",
-    "./js/examples.js": "./js/examples.js?v=202612051930",
-    "./js/figure.js": "./js/figure.js?v=202612051930",
-    "./js/i18n.js": "./js/i18n.js?v=202612051930",
-    "./js/messages-earth.js": "./js/messages-earth.js?v=202612051930",
-    "./js/messages-sheet.js": "./js/messages-sheet.js?v=202612051930",
-    "./js/messages-wall.js": "./js/messages-wall.js?v=202612051930",
-    "./js/messages.js": "./js/messages.js?v=202612051930",
-    "./js/model.js": "./js/model.js?v=202612051930",
-    "./js/profiles.js": "./js/profiles.js?v=202612051930",
-    "./js/retaining-wall.js": "./js/retaining-wall.js?v=202612051930",
-    "./js/self-check.js": "./js/self-check.js?v=202612051930",
-    "./js/sheet-pile.js": "./js/sheet-pile.js?v=202612051930",
-    "./js/solution-sheet.js": "./js/solution-sheet.js?v=202612051930",
-    "./js/solution-wall.js": "./js/solution-wall.js?v=202612051930",
-    "./js/solution.js": "./js/solution.js?v=202612051930",
-    "./shared/dimension.js": "./shared/dimension.js?v=202612051930",
-    "./shared/export-image.js": "./shared/export-image.js?v=202612051930",
-    "./shared/flash.js": "./shared/flash.js?v=202612051930",
-    "./shared/format.js": "./shared/format.js?v=202612051930",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612051930",
-    "./shared/sources.js": "./shared/sources.js?v=202612051930",
-    "./shared/step-list.js": "./shared/step-list.js?v=202612051930",
-    "./shared/steps.js": "./shared/steps.js?v=202612051930",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612051930"
+    "./js/app.js": "./js/app.js?v=202612061207",
+    "./js/earth-pressure.js": "./js/earth-pressure.js?v=202612061207",
+    "./js/erdinator-file.js": "./js/erdinator-file.js?v=202612061207",
+    "./js/examples.js": "./js/examples.js?v=202612061207",
+    "./js/figure.js": "./js/figure.js?v=202612061207",
+    "./js/i18n.js": "./js/i18n.js?v=202612061207",
+    "./js/messages-earth.js": "./js/messages-earth.js?v=202612061207",
+    "./js/messages-sheet.js": "./js/messages-sheet.js?v=202612061207",
+    "./js/messages-wall.js": "./js/messages-wall.js?v=202612061207",
+    "./js/messages.js": "./js/messages.js?v=202612061207",
+    "./js/model.js": "./js/model.js?v=202612061207",
+    "./js/profiles.js": "./js/profiles.js?v=202612061207",
+    "./js/retaining-wall.js": "./js/retaining-wall.js?v=202612061207",
+    "./js/self-check.js": "./js/self-check.js?v=202612061207",
+    "./js/shared-lang.js": "./js/shared-lang.js?v=202612061207",
+    "./js/sheet-pile.js": "./js/sheet-pile.js?v=202612061207",
+    "./js/solution-sheet.js": "./js/solution-sheet.js?v=202612061207",
+    "./js/solution-wall.js": "./js/solution-wall.js?v=202612061207",
+    "./js/solution.js": "./js/solution.js?v=202612061207",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612061207",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612061207",
+    "./shared/flash.js": "./shared/flash.js?v=202612061207",
+    "./shared/format.js": "./shared/format.js?v=202612061207",
+    "./shared/header.js": "./shared/header.js?v=202612061207",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612061207",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612061207",
+    "./shared/sources.js": "./shared/sources.js?v=202612061207",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612061207",
+    "./shared/steps.js": "./shared/steps.js?v=202612061207",
+    "./shared/sw-update.js": "./shared/sw-update.js?v=202612061207",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612061207"
   }
 }
 </script>
-<link rel="modulepreload" href="./js/earth-pressure.js?v=202612051930">
-<link rel="modulepreload" href="./js/erdinator-file.js?v=202612051930">
-<link rel="modulepreload" href="./js/examples.js?v=202612051930">
-<link rel="modulepreload" href="./js/figure.js?v=202612051930">
-<link rel="modulepreload" href="./js/i18n.js?v=202612051930">
-<link rel="modulepreload" href="./js/messages-earth.js?v=202612051930">
-<link rel="modulepreload" href="./js/messages-sheet.js?v=202612051930">
-<link rel="modulepreload" href="./js/messages-wall.js?v=202612051930">
-<link rel="modulepreload" href="./js/messages.js?v=202612051930">
-<link rel="modulepreload" href="./js/model.js?v=202612051930">
-<link rel="modulepreload" href="./js/profiles.js?v=202612051930">
-<link rel="modulepreload" href="./js/retaining-wall.js?v=202612051930">
-<link rel="modulepreload" href="./js/self-check.js?v=202612051930">
-<link rel="modulepreload" href="./js/sheet-pile.js?v=202612051930">
-<link rel="modulepreload" href="./js/solution-sheet.js?v=202612051930">
-<link rel="modulepreload" href="./js/solution-wall.js?v=202612051930">
-<link rel="modulepreload" href="./js/solution.js?v=202612051930">
-<link rel="modulepreload" href="./shared/dimension.js?v=202612051930">
-<link rel="modulepreload" href="./shared/export-image.js?v=202612051930">
-<link rel="modulepreload" href="./shared/flash.js?v=202612051930">
-<link rel="modulepreload" href="./shared/format.js?v=202612051930">
-<link rel="modulepreload" href="./shared/i18n.js?v=202612051930">
-<link rel="modulepreload" href="./shared/sources.js?v=202612051930">
-<link rel="modulepreload" href="./shared/step-list.js?v=202612051930">
-<link rel="modulepreload" href="./shared/steps.js?v=202612051930">
-<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612051930">
+<link rel="modulepreload" href="./js/earth-pressure.js?v=202612061207">
+<link rel="modulepreload" href="./js/erdinator-file.js?v=202612061207">
+<link rel="modulepreload" href="./js/examples.js?v=202612061207">
+<link rel="modulepreload" href="./js/figure.js?v=202612061207">
+<link rel="modulepreload" href="./js/i18n.js?v=202612061207">
+<link rel="modulepreload" href="./js/messages-earth.js?v=202612061207">
+<link rel="modulepreload" href="./js/messages-sheet.js?v=202612061207">
+<link rel="modulepreload" href="./js/messages-wall.js?v=202612061207">
+<link rel="modulepreload" href="./js/messages.js?v=202612061207">
+<link rel="modulepreload" href="./js/model.js?v=202612061207">
+<link rel="modulepreload" href="./js/profiles.js?v=202612061207">
+<link rel="modulepreload" href="./js/retaining-wall.js?v=202612061207">
+<link rel="modulepreload" href="./js/self-check.js?v=202612061207">
+<link rel="modulepreload" href="./js/shared-lang.js?v=202612061207">
+<link rel="modulepreload" href="./js/sheet-pile.js?v=202612061207">
+<link rel="modulepreload" href="./js/solution-sheet.js?v=202612061207">
+<link rel="modulepreload" href="./js/solution-wall.js?v=202612061207">
+<link rel="modulepreload" href="./js/solution.js?v=202612061207">
+<link rel="modulepreload" href="./shared/dimension.js?v=202612061207">
+<link rel="modulepreload" href="./shared/export-image.js?v=202612061207">
+<link rel="modulepreload" href="./shared/flash.js?v=202612061207">
+<link rel="modulepreload" href="./shared/format.js?v=202612061207">
+<link rel="modulepreload" href="./shared/header.js?v=202612061207">
+<link rel="modulepreload" href="./shared/i18n-en.js?v=202612061207">
+<link rel="modulepreload" href="./shared/i18n.js?v=202612061207">
+<link rel="modulepreload" href="./shared/sources.js?v=202612061207">
+<link rel="modulepreload" href="./shared/step-list.js?v=202612061207">
+<link rel="modulepreload" href="./shared/steps.js?v=202612061207">
+<link rel="modulepreload" href="./shared/sw-update.js?v=202612061207">
+<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612061207">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612051930"></script>
+<script type="module" src="js/app.js?v=202612061207"></script>
 </head>
 <body>
-<header class="topbar">
+<!-- Sprunglinks wie in den anderen Apps (erste Elemente der Seite, nur mit Tab sichtbar, shared/app.css .skip-link) -->
+<a class="skip-link" href="#figure" data-skip="figure" data-l10n="skipFigure">Zur Skizze</a>
+<a class="skip-link" href="#solutionCard" data-skip="solutionCard" data-l10n="skipResult">Zum Ergebnis</a>
+<!-- Kopfzeile wie in allen Apps (shared/header.js, CSS „Kopfzeile“ in shared/app.css): am Handy „☰ Menü“ für die
+     Knöpfe mit .hdr-menu-item, mittlere Breite mit kurzen Beschriftungen, breit eine Zeile -->
+<header class="topbar" data-header>
   <div class="brand">
     <img class="logo" src="favicon.svg" alt="" width="45" height="36">
     <div>
-      <h1>Grund<span>bauer</span></h1>
-      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools" data-l10n="homeLink" data-l10n-title="homeLinkTip">← Alle Tools</a> · </span><span data-l10n="subtitle">Erddruck, Spundwand, Stützmauer</span><span class="gb-credit-sep"> · </span><span class="credit">© 2026 Jeremy Meile</span></p>
+      <h1 translate="no">Grund<span>bauer</span></h1>
+      <p><span class="home-wrap"><a class="home-link" href="../" title="Zur Übersicht aller Tools" data-l10n="homeLink" data-l10n-title="homeLinkTip">← Alle Tools</a> · </span><span data-l10n="subtitle">Erddruck, Spundwand, Stützmauer</span><span class="credit-sep"> · </span><span class="credit" translate="no">© 2026 Jeremy Meile</span></p>
     </div>
   </div>
-  <nav class="actions">
+  <nav class="actions" aria-label="Datei und Ansicht" data-l10n-aria="navLabel">
+    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="recentPicker newButton shareButton saveMenu openButton printButton zoomControl langControl themeButton" title="Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema" data-l10n-title="menuTip"><span aria-hidden="true">☰</span> <span data-l10n="menu">Menü</span></button>
     <label class="example-picker"><span data-l10n="example">Beispiel</span><select id="exampleSelect"></select></label>
     <label class="example-picker recent-picker" id="recentPicker" hidden title="Zuletzt bearbeitete Aufgaben (im Browser gespeichert)" data-l10n-title="recentTip"><span data-l10n="recent">Zuletzt</span><select id="recentSelect"></select></label>
-    <button type="button" id="menuButton" class="gb-menu-button" aria-expanded="false" aria-controls="newButton shareButton saveMenu openButton printButton languageSelect themeButton" title="Neu, Link, Speichern, Öffnen, Drucken, Sprache, Farbschema" data-l10n-title="menuTip"><span aria-hidden="true">☰</span> <span data-l10n="menu">Menü</span></button>
-    <button type="button" id="newButton" class="gb-menu-item" data-l10n="new" title="Leere Aufgabe beginnen" data-l10n-title="newTip">Neu</button>
+    <button type="button" id="newButton" class="hdr-menu-item" data-l10n="new" title="Neu: leere Aufgabe beginnen – ↶ holt den bisherigen Stand zurück" data-l10n-title="newTip">Neu</button>
     <span class="history-buttons"><button type="button" id="undoButton" title="Rückgängig (Strg+Z)" aria-label="Rückgängig" data-l10n-title="undoTip" data-l10n-aria="undo" disabled>↶</button><button type="button" id="redoButton" title="Wiederholen (Strg+Y)" aria-label="Wiederholen" data-l10n-title="redoTip" data-l10n-aria="redo" disabled>↷</button></span>
-    <button type="button" id="shareButton" class="gb-menu-item" title="Link mit der ganzen Aufgabe in die Zwischenablage kopieren" data-l10n-title="shareTip"><span class="gb-share-long" data-l10n="share">Link kopieren</span><span class="gb-share-short" data-l10n="shareShort">Link</span></button>
-    <!-- Speichern: kleines Menü (.json oder .erdinator für die Desktop-App) -->
-    <details class="view-menu gb-save-menu gb-menu-item" id="saveMenu">
-      <summary id="saveButton" title="Aufgabe als Datei speichern: .json (mit allen Angaben) oder .erdinator (für die Desktop-App Erdinator)" data-l10n-title="saveTip"><span data-l10n="save">Speichern</span></summary>
+    <button type="button" id="shareButton" class="hdr-menu-item" title="Link mit der ganzen Aufgabe in die Zwischenablage kopieren" data-l10n-title="shareTip"><span class="hdr-long" data-l10n="share">Link kopieren</span><span class="hdr-short" data-l10n="shareShort">Link</span></button>
+    <!-- Speichern: kleines Menü (.json oder .erdinator für die Desktop-App), auch am Handy erreichbar -->
+    <details class="view-menu gb-save-menu hdr-menu-item" id="saveMenu">
+      <summary id="saveButton" title="Als Datei speichern (.json mit allen Angaben, oder .erdinator für die Desktop-App Erdinator)" data-l10n-title="saveTip"><span data-l10n="save">Speichern</span></summary>
       <div class="view-menu-panel">
         <button type="button" data-save="json" data-l10n="saveJson">.json – mit allen Angaben von Grundbauer</button>
         <button type="button" data-save="erdinator" id="saveErdinator" data-l10n="saveErdinator" hidden>.erdinator – für die Desktop-App Erdinator</button>
       </div>
     </details>
-    <button type="button" id="openButton" class="gb-menu-item" data-l10n="open" title="Gespeicherte Aufgabe öffnen (.json oder .erdinator)" data-l10n-title="openTip">Öffnen</button>
+    <button type="button" id="openButton" class="hdr-menu-item" data-l10n="open" title="Gespeicherte Datei öffnen (.json oder .erdinator)" data-l10n-title="openTip">Öffnen</button>
     <input type="file" id="fileInput" accept=".json,.erdinator,application/json" hidden>
-    <button type="button" id="printButton" class="gb-menu-item"><span data-l10n="print">Drucken</span><span class="gb-print-pdf"> / PDF</span></button>
-    <!-- Breitbild (app.js initWide): nur ab 1400 px Breite sichtbar; Titel je nach Zustand setzt applyWide -->
+    <button type="button" id="printButton" class="hdr-menu-item" title="Drucken oder als PDF speichern" data-l10n-title="printTip"><span data-l10n="print">Drucken</span><span class="hdr-wide"> / PDF</span></button>
+    <!-- Breitbild (app.js initWide): nur ab 1400 px Breite sichtbar, immer mit Beschriftung wie in den anderen Apps;
+         Titel je nach Zustand setzt applyWide -->
     <button type="button" id="wideButton" class="gb-wide-button" aria-pressed="false" aria-label="Breitbild" data-l10n-aria="wide" title="Breitbild"><span class="gb-wide-icon" aria-hidden="true">▥</span><span class="gb-wide-label" data-l10n="wide">Breitbild</span></button>
-    <span id="zoomControl"></span>
-    <label class="lang-picker gb-menu-item" title="Sprache der Oberfläche und des Lösungswegs" data-l10n-title="languageTip"><span class="visually-hidden" data-l10n="language">Sprache</span><select id="languageSelect" aria-label="Sprache" data-l10n-aria="language">
-      <option value="" data-l10n="langSystem">System</option><option value="de">Deutsch</option><option value="en">English</option>
-    </select></label>
-    <button type="button" id="themeButton" class="theme-button gb-menu-item" title="Farbschema: automatisch, hell oder dunkel" data-l10n-title="themeTip" aria-label="Farbschema: Auto"><span aria-hidden="true">◐</span><span class="gb-theme-word"> Auto</span></button>
+    <span class="pref-group">
+      <span id="zoomControl"></span>
+      <span id="langControl" class="hdr-menu-item"></span>
+      <button type="button" id="themeButton" class="theme-button hdr-menu-item" title="Farbschema: automatisch, hell oder dunkel" data-l10n-title="themeTip"><span aria-hidden="true">◐</span><span class="theme-word"> Auto</span></button>
+    </span>
   </nav>
 </header>
 <!-- Handy und Tablet: Sprungleiste zu den Abschnitten (shared/ui-prefs.js initJumpBar, CSS .jump-bar) -->
@@ -290,6 +328,7 @@
         <label title="Darstellung der Druckflächen in der Skizze" data-l10n-title="pressureTip"><span data-l10n="pressure">Druckanzeige</span> <select id="pressureSelect" data-path="view.pressure" data-kind="sel">
           <option value="normal" data-l10n="pressureNormal">normal</option><option value="overlay" data-l10n="pressureOverlay">überlagert (aktiv − passiv)</option><option value="cohesion" data-l10n="pressureCohesion">Kohäsion integriert</option>
         </select></label>
+        <label class="check" title="Boden, Beton und Druckflächen schraffiert wie im Lehrbuch" data-l10n-title="hatchTip"><input type="checkbox" id="hatchCheck" data-path="view.hatch" data-kind="check"> <span data-l10n="hatch">Schraffur</span></label>
       </div>
     </section>
   </aside>
@@ -302,7 +341,18 @@
     </section>
 
     <section class="card" id="figureCard">
-      <div class="card-head"><h2 data-l10n="figureTitle">Skizze</h2></div>
+      <div class="card-head"><h2 data-l10n="figureTitle">Skizze</h2>
+        <!-- Bild speichern wie in den anderen Apps (shared/export-image.js, app.js saveImage): Bild immer hell -->
+        <div class="card-tools gb-figure-tools">
+          <details class="view-menu" id="exportMenu">
+            <summary title="Skizze als Bild speichern (für Berichte und Abgaben)" data-l10n-title="exportTip"><span data-l10n="exportImage">Bild speichern</span></summary>
+            <div class="view-menu-panel">
+              <button type="button" data-export="png" data-l10n="exportPng">PNG – Bild für Word und Abgabe</button>
+              <button type="button" data-export="svg" data-l10n="exportSvg">SVG – Vektor, beliebig gross</button>
+            </div>
+          </details>
+        </div>
+      </div>
       <div id="figure" class="figure-box gb-figure-box" role="img" aria-label="Skizze: Geländeschnitt mit Bodenschichten, Wand und Grundwasserspiegel" data-l10n-aria="figureAria"></div>
       <p class="gb-note" id="figureNote"></p>
       <!-- Meldungen unter der Skizze -->
@@ -310,6 +360,24 @@
         <div id="summary" aria-live="polite"></div>
         <div id="messages" aria-live="polite"></div>
       </div>
+      <!-- Bedienhinweise als kurze Liste in drei Gruppen wie in den anderen Apps (X-21), nur was in Grundbauer gilt;
+           gemeinsame Zeilen gleich formuliert. Die Maus-Gruppe fehlt auf Touch-Geräten (grundbauer.css) -->
+      <details class="drag-help"><summary data-l10n="helpSummary">Bedienung: Tasten, Datei, Breitbild</summary>
+        <dl class="help-list">
+          <dt class="gb-help-mouse" data-l10n="helpMouse">Maus</dt>
+          <dd class="gb-help-mouse" data-l10n="helpMouseDrop">Gespeicherte Datei (.json oder .erdinator) auf die Seite ziehen: öffnet sie</dd>
+          <dd class="gb-help-mouse" data-l10n="helpMouseSplit">Breitbild: Grenze zwischen Skizze und Ergebnissen ziehen, Doppelklick setzt sie zurück</dd>
+          <dd class="gb-help-mouse" data-l10n="helpMouseStep">Titel eines Schritts im Lösungsweg anklicken: klappt ihn auf oder zu</dd>
+          <dt data-l10n="helpKeys">Tastatur</dt>
+          <dd data-l10n="helpKeysUndo">Strg+Z / Strg+Y: rückgängig / wiederholen</dd>
+          <dd data-l10n="helpKeysSave">Strg+S: als .json speichern</dd>
+          <dd data-l10n="helpKeysEnter">Enter: weiter zum nächsten Feld</dd>
+          <dd data-l10n="helpKeysMode">Pfeiltasten: Berechnung und Stufe des Lösungswegs wählen, Grenze im Breitbild verschieben</dd>
+          <dt data-l10n="helpTouch">Handy</dt>
+          <dd data-l10n="helpTouchJump">Leiste oben: springt zu Eingabe, Skizze, Ergebnissen und Lösung</dd>
+          <dd data-l10n="helpTouchMenu">☰ Menü: Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema</dd>
+        </dl>
+      </details>
     </section>
     </div>
 
@@ -359,15 +427,14 @@
 
 <footer class="footer">
   <p class="footer-credit">© 2026 Jeremy Meile · Grundbauer</p>
-  <p data-l10n="footerText">Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit Beiwerten aus der eigenen Unterlage, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung. Wichte des Wassers 10 kN/m³. Ohne Gewähr – Ergebnisse bitte selbst prüfen.</p>
-  <p><a href="tests.html" data-l10n="footerTests">Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
+  <p data-l10n="footerText">Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit Beiwerten aus der eigenen Unterlage, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.</p>
+  <p><a href="tests.html" id="testsLink" data-l10n="footerTests" data-l10n-title="footerTestsTip" title="Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet">Selbsttest</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
 </footer>
 <div id="toast" class="toast" role="status" hidden></div>
-<!-- Nur auf der Website (lokal stört es beim Entwickeln): Offline-Speicher (sw.js) und
-     Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies) -->
+<!-- Nur auf der Website: Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies); den Offline-Speicher
+     (sw.js) meldet js/app.js über shared/sw-update.js an, ebenfalls nur auf der Website -->
 <script>
   if (location.hostname === 'oroxzy.github.io') {
-    if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
     const beacon = document.createElement('script');
     beacon.type = 'module';
     beacon.src = 'https://static.cloudflareinsights.com/beacon.min.js';
