@@ -42,6 +42,7 @@ import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
 import { COLORS, FIGURE_STYLE_DEFS, soilKind } from './figure.js';
+import { KAP8 } from './kap8-table.js';
 
 export const SKETCH_KINDS = ['coef', 'layer', 'total', 'dimensions', 'bodies', 'weight', 'soilLoad', 'surcharge', 'moments', 'tipping', 'sliding', 'base', 'settlement', 'sheetHeight', 'anchor', 'heave', 'embedment',
   // Prüfung 06.12.2026: Wasserdruck, Krafteck, Nachweis Erdwiderstand; Spundwand System, Grundwasserfälle, Tabellenschema, Moment, Profil, t_erf
@@ -3598,13 +3599,32 @@ function sheetCaseSketch(d) {
     body += ln(x0 - 4, Y(z), W - 4, Y(z), P.muted, { w: 0.6, dash: '2 3' });
     lab.put([{ x: x0 - 6, y: Y(z) + 3, anchor: 'end' }], text, { size: 8.5, color: P.muted });
   });
+  // Wasser steht nie in der Luft: Unter dem Spiegel ist der Boden bis ganz unten nass. Jeder Fall zeigt einen Spiegel
+  // in seinem Bereich (der gültige Fall den echten), die Baugrube ist bis zur Aushubsohle H trocken gehalten. Die
+  // Klammer am rechten Rand zeigt den Bereich, in dem der Spiegel für den Fall liegen kann.
+  const levelOf = (k) => {
+    if (k === kase) return fin(sh.gws) && sh.gws >= 0 ? sh.gws : null;
+    const [z1, z2] = ranges[k];
+    return (z1 + z2) / 2;
+  };
   for (let k = 1; k <= 4; k++) {
     const xa = x0 + (k - 1) * (pw + gap);
     const xw = xa + pw * 0.44;
     const on = k === kase;
     let panel = soilFill(rectPts(xw, Y(0), xa + pw, Y(zBot)), soil, { op: 0.6 }) + soilFill(rectPts(xa, Y(H), xw, Y(zBot)), soil, { op: 0.6 });
     const [z1, z2] = ranges[k];
-    if (z2 - z1 > EPS) panel += pg(rectPts(xw + 2, Y(z1), xa + pw, Y(z2)), { fill: P.water, op: on ? 0.4 : 0.28 });
+    const zw = levelOf(k);
+    if (zw !== null && zw < zBot - EPS) {
+      const op = on ? 0.4 : 0.28;
+      const zl = Math.max(zw, H);
+      panel += pg(rectPts(xw + 1.3, Y(zw), xa + pw, Y(zBot)), { fill: P.water, op })
+        + pg(rectPts(xa, Y(zl), xw - 1.3, Y(zBot)), { fill: P.water, op });
+      if (!on) panel += ln(xw + 1.3, Y(zw), xa + pw, Y(zw), P.water, { w: 1 });
+    }
+    const xr = xa + pw - 2.2;
+    const yr2 = Y(Math.min(z2, zBot));
+    panel += ln(xr, Y(z1) + 0.6, xr, yr2 - (z2 < zBot ? 0.6 : 0), P.water, { w: 1.6 }) + ln(xr - 3, Y(z1) + 0.6, xr, Y(z1) + 0.6, P.water, { w: 1.2 })
+      + (z2 < zBot ? ln(xr - 3, yr2 - 0.6, xr, yr2 - 0.6, P.water, { w: 1.2 }) : '');
     panel += ln(xw, Y(0), xa + pw, Y(0), P.layerLine, { w: 1 }) + ln(xa, Y(H), xw, Y(H), P.layerLine, { w: 1 });
     panel += pg(rectPts(xw - 1.3, Y(0) - 3, xw + 1.3, Y(D)), { fill: P.pile, stroke: P.ink, w: 0.5 });
     if (on) {
@@ -3622,18 +3642,83 @@ function sheetCaseSketch(d) {
   }
   const gText = fin(sh.gws) ? `z_{${L('GWS', 'GWL')}} = ${nf(sh.gws, m)}` : L('kein Grundwasser', 'no groundwater');
   labIn(lab, 'gws', () => lab.put([{ x: W - 4, y: Y(zBot) + 14, anchor: 'end' }], `${gText} · H = ${nf(H, m)} · T = ${nf(T, m)}`, { size: 9, color: P.water, weight: 600 }));
-  const aria = `${L('Skizze der vier Grundwasserfälle', 'Sketch of the four groundwater cases')}: ${L('je Fall der Bereich, in dem der Wasserspiegel liegt (Grenzen H/2, H und H + T); es gilt Fall', 'for each case the range in which the water level lies (boundaries H/2, H and H + T); case')} ${kase}${L('', ' applies')}`
+  const aria = `${L('Skizze der vier Grundwasserfälle', 'Sketch of the four groundwater cases')}: ${L('je Fall der Bereich, in dem der Wasserspiegel liegt (Grenzen H/2, H und H + T), darunter Wasser bis unten, die Baugrube bis zur Sohle trocken; es gilt Fall', 'for each case the range in which the water level lies (boundaries H/2, H and H + T), water below it all the way down, the excavation kept dry down to its base; case')} ${kase}${L('', ' applies')}`
     + ` (${fin(sh.gws) ? `${L('Grundwasserspiegel', 'groundwater level')} ${nf(sh.gws, m)} m, ` : ''}H = ${nf(H, m)} m, T = ${nf(T, m)} m).`;
   return svgRoot(W, Math.max(Y(zBot) + 20, lab.bottom + 4), body + lab.svg, aria);
 }
 
-// Schema der Tabelle in der Unterlage: Zeile φ, Spalte Fall – die Zellen bleiben leer (keine Werte aus der Unterlage),
-// markiert ist die Zelle, aus der die eingegebenen Beiwerte stammen
+// Ausschnitt der Tabelle Kap. 8 (coef.source 'table'): drei Zeilen φ um die gültige, Spalten Fall 1–4, je Zelle α und
+// β (verankert auch δ in ‰); markiert ist die Zelle, aus der die Beiwerte stammen, der Pfeil führt zu den Werten
+function sheetTableValuesSketch(d) {
+  const sh = d.sheet;
+  const kase = sh.case;
+  const coef = sh.coef || {};
+  const t = coef.table;
+  const K = KAP8;
+  if (!t || !(t.row >= 0) || !(kase >= 1 && kase <= 4)) return '';
+  const anchored = Boolean(t.anchored);
+  const tab = anchored ? K.anchored : K.cantilever;
+  const W = 266;
+  const x0 = 62;
+  const cw = (W - x0 - 4) / 4;
+  const y0 = 38;
+  const line = 9.5;
+  const rh = anchored ? 3 * line + 6 : 2 * line + 6;
+  const first = Math.max(0, Math.min(t.row - 1, K.phi.length - 3));
+  const rows = [first, first + 1, first + 2].filter((i) => i < K.phi.length);
+  const lab = new Labels(W);
+  let body = '';
+  const title = anchored ? L('Tabelle Kap. 8 „einfach verankert“ mit δ', 'chapter-8 table “single-anchored” with δ') : L('Tabelle Kap. 8 „unverankert“', 'chapter-8 table “cantilever”');
+  lab.put([{ x: 6, y: 14 }], title, { size: 9.5, color: P.ink, weight: 600 });
+  for (let k = 1; k <= 4; k++) {
+    const x = x0 + (k - 1) * cw;
+    lab.put([{ x: x + cw / 2, y: y0 - 6, anchor: 'middle' }], `${L('Fall', 'Case')} ${k}`, { size: 9, color: k === kase ? HL() : P.muted, weight: k === kase ? 700 : 0 });
+  }
+  const valueText = (name, i, k) => {
+    if (name === 'delta') return `δ ${K.deltaPerMille[i][k - 1]} ‰`;
+    return `${name === 'alpha' ? 'α' : 'β'} ${tab[name][i][k - 1]}`;
+  };
+  const names = anchored ? ['alpha', 'beta', 'delta'] : ['alpha', 'beta'];
+  let cell = '';
+  rows.forEach((i, r) => {
+    const y = y0 + r * rh;
+    const on = i === t.row;
+    lab.put([{ x: x0 - 6, y: y + rh / 2 + 3, anchor: 'end' }], `φ = ${ang(K.phi[i])}°`, { size: 9, color: on ? HL() : P.muted, weight: on ? 700 : 0 });
+    for (let k = 1; k <= 4; k++) {
+      const x = x0 + (k - 1) * cw;
+      const mark = on && k === kase;
+      body += pg(rectPts(x, y, x + cw, y + rh), { stroke: P.guide, w: 0.8 });
+      const texts = names.map((name, j) => txt(x + cw / 2, y + 3 + line * (j + 0.5) + 3, valueText(name, i, k), { size: mark ? 8.5 : 8, color: mark ? HL() : P.muted, anchor: 'middle', weight: mark ? 700 : 0, halo: false })).join('');
+      if (mark) cell += pg(rectPts(x, y, x + cw, y + rh), { fill: HL(), op: 0.12, stroke: HL(), w: 1.8 }) + texts;
+      else body += texts;
+      lab.block(x + 2, y + 2, x + cw - 2, y + rh - 2);
+    }
+  });
+  const r = rows.indexOf(t.row);
+  const xc = x0 + (kase - 1) * cw;
+  const yBottom = y0 + rows.length * rh;
+  const yVal = yBottom + 24;
+  // Pfeil erst unter der Tabelle: durch die Zelle darunter liefe er über deren Zahlen
+  cell += arrow(xc + cw / 2, yBottom + 2, xc + cw / 2, yVal - 13, HL(), { w: 1.3, head: 5 });
+  body += skg('cell', cell);
+  lab.block(xc + cw / 2 - 2, yBottom, xc + cw / 2 + 2, yVal - 12);
+  const values = [`α = ${minus(String(t.alpha))}`, `β = ${minus(String(t.beta))}`];
+  if (anchored) values.push(`δ = ${t.deltaPerMille} ‰ = ${minus(String(t.delta))}`);
+  const vText = values.join(' · ');
+  labIn(lab, 'cell', () => lab.put([{ x: Math.min(W - 6, Math.max(xc + cw / 2, 100)), y: yVal, anchor: 'middle' }, { x: W - 6, y: yVal, anchor: 'end' }, { x: 6, y: yVal }], vText, { size: 10, color: HL(), weight: 700 }));
+  lab.put([{ x: 6, y: yVal + 15 }], L('Ausschnitt · Tabelle φ = 25–40°, Auflast 10 kN/m²', 'excerpt · table φ = 25–40°, surcharge 10 kN/m²'), { size: 8.5, color: P.muted });
+  const aria = `${L('Ausschnitt der Tabelle Kap. 8', 'Excerpt of the chapter-8 table')} (${anchored ? L('einfach verankert', 'single-anchored') : L('unverankert', 'cantilever')}): ${L('Zeilen', 'rows')} φ = ${rows.map((i) => ang(K.phi[i])).join(', ')}°, ${L('Spalten Fall 1 bis 4; markiert Zeile', 'columns case 1 to 4; marked row')} φ = ${ang(K.phi[t.row])}°, ${L('Fall', 'case')} ${kase}: ${values.join(', ')}.`;
+  return svgRoot(W, lab.bottom + 5, body + lab.svg, aria);
+}
+
+// Schema der Tabelle Kap. 8, wenn φ keine Tabellenzeile ist (Beiwerte selbst eingegeben): Zeile φ, Spalte Fall, die
+// Zellen bleiben leer; markiert ist die Zelle, für die die eingegebenen Beiwerte gelten
 function sheetTableSketch(d) {
   const sh = d.sheet;
   const kase = sh.case;
   if (!(kase >= 1 && kase <= 4) || !fin(sh.phi)) return '';
   const coef = sh.coef || {};
+  if (coef.source === 'table') return sheetTableValuesSketch(d);
   const need = Array.isArray(sh.need) ? sh.need : ['alpha', 'beta'];
   const GREEK = { alpha: 'α', beta: 'β', delta: 'δ' };
   const W = 266;
@@ -3682,8 +3767,8 @@ function sheetTableSketch(d) {
   const values = need.filter((n) => fin(coef[n])).map((n) => `${GREEK[n]} = ${minus(String(Math.round(coef[n] * 1e6) / 1e6))}`);
   const vText = values.length ? values.join(' · ') : L('noch nicht eingegeben', 'not entered yet');
   labIn(lab, 'cell', () => lab.put([{ x: Math.min(W - 6, Math.max(xc + cw / 2, 90)), y: yVal, anchor: 'middle' }, { x: W - 6, y: yVal, anchor: 'end' }, { x: 6, y: yVal }], vText, { size: 10, color: HL(), weight: 700 }));
-  lab.put([{ x: 6, y: yVal + 15 }], L('Werte aus deiner Unterlage – die App kennt die Tabelle nicht', 'values from your course table – the app does not know the table'), { size: 8.5, color: P.muted });
-  const aria = `${L('Schema der Tabelle in deiner Unterlage', 'Layout of the table in your course material')} (${sh.anchored ? L('einfach verankert', 'single-anchored') : L('unverankert', 'cantilever')}): ${L('Zeile', 'row')} φ = ${ang(sh.phi)}°, ${L('Spalte Fall', 'column case')} ${kase}; `
+  lab.put([{ x: 6, y: yVal + 15 }], L('φ ist keine Tabellenzeile – Werte selbst eingegeben', 'φ is not a table row – values entered yourself'), { size: 8.5, color: P.muted });
+  const aria = `${L('Schema der Tabelle Kap. 8', 'Layout of the chapter-8 table')} (${sh.anchored ? L('einfach verankert', 'single-anchored') : L('unverankert', 'cantilever')}): ${L('Zeile', 'row')} φ = ${ang(sh.phi)}°, ${L('Spalte Fall', 'column case')} ${kase}; `
     + `${L('die Zellen sind leer, markiert ist die Zelle für', 'the cells are empty, marked is the cell for')} ${names}${values.length ? `: ${values.join(', ')}` : ''}.`;
   return svgRoot(W, lab.bottom + 5, body + lab.svg, aria);
 }

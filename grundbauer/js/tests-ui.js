@@ -16,7 +16,7 @@ import {
 import { message, fieldPathText } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
 import { EXAMPLES } from './examples.js';
-import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey, SKETCH_STYLES } from './model.js';
+import { MODES, defaultModel, emptyModel, sanitizeModel, inputIssues, clone, modelKey, SKETCH_STYLES, DEFAULT_SKETCH_STYLE } from './model.js';
 import { FIGURE_STYLE_DEFS } from './figure.js';
 import { setLanguage, lang, LANGUAGE_KEY, OLD_LANGUAGE_KEY, adoptOldLanguage } from './i18n.js';
 import { LANG_KEY, pickLang, lang as sharedLang, t as sharedT } from '../shared/i18n.js';
@@ -298,7 +298,7 @@ async function exampleGroup() {
     '„Unverändertes Beispiel“ und „Zuletzt“ hängen nicht am Stil der Skizze (auch nicht am alten Haken hatch)'));
   const keptAll = SKETCH_STYLES.map((style, i) => keepStyle(exampleModel(EXAMPLES[1]), styled[i]));
   checks.push(check(keptAll.every((m, i) => m.view.style === SKETCH_STYLES[i] && figureStyle(m) === SKETCH_STYLES[i] && intactExample(m, EXAMPLES[1].id))
-    && keepStyle(exampleModel(EXAMPLES[1]), null).view.style === 'simple' && keepStyle(exampleModel(EXAMPLES[1]), { view: { style: 'aquarell' } }).view.style === 'simple'
+    && keepStyle(exampleModel(EXAMPLES[1]), null).view.style === 'hatch' && keepStyle(exampleModel(EXAMPLES[1]), { view: { style: 'aquarell' } }).view.style === 'hatch'
     && keepStyle(emptyModel(), styledAs('accent')).view.style === 'accent' && keepStyle(emptyModel(), styledAs('book')).view.style === 'book'
     && keepStyle(emptyModel(), styledAs('sepia')).view.style === 'sepia',
     'Beispielwechsel, „Neu“ und „Zuletzt“ übernehmen den Stil (Einfach, Schraffur, Lehrbuch, Sepia, Tusche); das Beispiel gilt weiter als unverändert'));
@@ -307,8 +307,8 @@ async function exampleGroup() {
   checks.push(check(freshSheet.mode === 'sheetPile' && freshSheet.q === 10 && freshSheet.view.style === 'accent' && freshSheet.layers.length === 0
     && freshWall.mode === 'wall' && freshWall.q === 0 && newModel(null).mode === 'earth' && newModel({ mode: 'x' }).q === 0,
   '„Neu“: Modus und Stil bleiben, Spundwand beginnt mit q = 10 kN/m² (Beiwerte Kap. 8), sonst q = 0'));
-  checks.push(check(figureStyle({ view: { style: 'gibtsnicht' } }) === 'simple' && figureStyle({ view: { hatch: true } }) === 'simple' && figureStyle(null) === 'simple',
-    'Unbekannter oder fehlender Stil zeichnet die einfache Skizze'));
+  checks.push(check(figureStyle({ view: { style: 'gibtsnicht' } }) === 'hatch' && figureStyle({ view: { hatch: true } }) === 'hatch' && figureStyle(null) === 'hatch',
+    'Unbekannter oder fehlender Stil zeichnet die Skizze im Standard-Stil „Schraffur“'));
   const figures = EXAMPLES.map((e) => fallbackFigure(sanitizeModel(clone(e.model))));
   checks.push(check(figures.every((svg) => svg.startsWith('<svg') && svg.endsWith('</svg>') && !/NaN|undefined|Infinity/.test(svg)), 'Vorläufige Skizze für alle Beispiele ohne NaN/undefined'));
   const broken = defaultModel();
@@ -840,19 +840,19 @@ async function sketchViewGroup() {
   const checks = [];
   const base = sanitizeModel(clone(EXAMPLES[0].model));
   const withView = (view) => ({ ...base, view });
-  // Alte Stände mit dem Haken hatch öffnen als „Schraffur“; unbekannte Stile als „Einfach“
+  // Alte Stände mit dem Haken hatch öffnen wie gewählt; ohne Angabe und bei unbekannten Stilen der Standard „Schraffur“
   const read = (view, report = null) => sanitizeModel(withView(view), report).view;
-  checks.push(check(read({ decimals: 2, pressure: 'normal', hatch: true }).style === 'hatch' && read({ hatch: false }).style === 'simple' && read({}).style === 'simple'
-    && read(undefined).style === 'simple' && emptyModel().view.style === 'simple' && defaultModel().view.style === 'simple',
-  'Stil: alter Haken hatch: true → „Schraffur“, ohne Angabe „Einfach“'));
+  checks.push(check(DEFAULT_SKETCH_STYLE === 'hatch' && read({ decimals: 2, pressure: 'normal', hatch: true }).style === 'hatch' && read({ hatch: false }).style === 'simple' && read({}).style === 'hatch'
+    && read(undefined).style === 'hatch' && emptyModel().view.style === 'hatch' && defaultModel().view.style === 'hatch',
+  'Stil: Standard „Schraffur“ (Start, ohne Angabe); alter Haken hatch: true → „Schraffur“, abgewählt → „Einfach“'));
   checks.push(check(SKETCH_STYLES.join() === 'simple,hatch,book,sepia,accent' && SKETCH_STYLES.every((style) => read({ style }).style === style)
     && read({ style: 'accent', hatch: true }).style === 'accent' && read({ style: 'book', hatch: true }).style === 'book' && read({ style: 'simple', hatch: true }).style === 'simple',
   'Stil: Einfach, Schraffur, Lehrbuch, Sepia und Tusche bleiben; ein neuer Wert style geht dem alten Haken vor'));
   const report = [];
   const odd = read({ style: 'aquarell' }, report);
   const report2 = [];
-  checks.push(check(odd.style === 'simple' && read({ style: 7, hatch: true }, report2).style === 'simple' && report.includes('view.style') && report2.includes('view.style') && fieldPathText('view.style') === 'Stil der Skizze',
-    'Stil: unbekannter Wert → „Einfach“, beim Öffnen gemeldet als „Stil der Skizze“'));
+  checks.push(check(odd.style === 'hatch' && read({ style: 7, hatch: false }, report2).style === 'hatch' && report.includes('view.style') && report2.includes('view.style') && fieldPathText('view.style') === 'Stil der Skizze',
+    'Stil: unbekannter Wert → Standard „Schraffur“, beim Öffnen gemeldet als „Stil der Skizze“'));
   checks.push(check(Object.keys(read({ hatch: true, style: 'hatch' })).join() === 'decimals,pressure,style' && Object.keys(emptyModel().view).join() === 'decimals,pressure,style',
     'Modell: view = { decimals, pressure, style } ohne den alten Haken hatch'));
   // Link und Datei: alter Stand mit hatch, neuer mit style; Format-Version bleibt 1
@@ -924,9 +924,81 @@ async function sketchViewGroup() {
   return { title: 'Oberfläche: Stil und Zoom der Skizze', checks };
 }
 
+// Offline-Speicher (sw.js) in einem nachgebildeten Browser mit dem Speicher der vorigen Version: Dateien ohne
+// Versionsnummer (Selbsttest) kommen nach einem Update aus dem Netz, nicht aus dem alten Speicher – der Live-Selbsttest
+// vom 07.12.2026 zeigte sonst die Testzahl der vorigen Version. Alte Tabs bekommen unter alter Adresse weiter ihre Datei.
+async function serviceWorkerGroup() {
+  const title = 'Offline-Speicher: Dateien nach einem Update';
+  const source = await readWebFile('sw.js');
+  const version = (source.match(/const VERSION = '(\d+)'/) || [])[1];
+  if (!version) return { title, checks: [check(false, 'sw.js mit Versionsnummer lesbar')] };
+  const base = 'https://app.test/grundbauer/';
+  const href = (request) => (typeof request === 'string' ? new URL(request, base).href : request.url);
+  const store = new Map(); // Speichername → Map(Adresse → Antwort), in der Reihenfolge des Anlegens wie im Browser
+  const open = (name) => {
+    if (!store.has(name)) store.set(name, new Map());
+    const entries = store.get(name);
+    return { match: async (request) => entries.get(href(request)), put: async (request, response) => { entries.set(href(request), response); }, addAll: async () => {} };
+  };
+  const caches = {
+    open: async (name) => open(name),
+    keys: async () => [...store.keys()],
+    delete: async (name) => store.delete(name),
+    match: async (request) => {
+      for (const name of store.keys()) {
+        const hit = await open(name).match(request);
+        if (hit) return hit;
+      }
+      return undefined;
+    },
+  };
+  const answer = (body, ok = true) => ({ body, ok, type: 'basic', clone() { return this; } });
+  const net = new Map();
+  let online = true;
+  const fetch = async (request) => {
+    if (!online) throw new TypeError('offline');
+    return net.has(request.url) ? answer(net.get(request.url)) : answer('', false);
+  };
+  const handlers = {};
+  const self = {
+    registration: { scope: base }, location: { origin: 'https://app.test' }, skipWaiting: () => {},
+    clients: { claim: async () => {}, matchAll: async () => [] }, addEventListener: (type, fn) => { handlers[type] = fn; },
+  };
+  try {
+    new Function('self', 'caches', 'fetch', 'Response', source)(self, caches, fetch, class {});
+  } catch (error) {
+    return { title, checks: [check(false, `sw.js lässt sich nachgebildet starten: ${error.message}`)] };
+  }
+  const get = async (path) => {
+    let result = null;
+    handlers.fetch({ request: { method: 'GET', url: new URL(path, base).href, mode: 'cors' }, respondWith: (promise) => { result = promise; }, waitUntil: () => {} });
+    const body = result ? await result.then((response) => (response ? response.body : 'leer'), () => 'Fehler') : 'durchgelassen';
+    await new Promise((resolve) => setTimeout(resolve, 0)); // cache.put läuft nach der Antwort
+    return body;
+  };
+  const old = 'grundbauer-202601010000';
+  const now = `grundbauer-${version}`;
+  await open(old).put('js/tests.js', answer('Tests alt'));
+  await open(old).put('js/app.js?v=202601010000', answer('App alt'));
+  await open(old).put('icons/alt.png', answer('Symbol alt'));
+  await open(now).put(`js/app.js?v=${version}`, answer('App neu'));
+  net.set(href('js/tests.js'), 'Tests neu');
+  net.set(href(`js/app.js?v=${version}`), 'App aus dem Netz');
+  const checks = [];
+  checks.push(check(await get('js/tests.js') === 'Tests neu' && (await open(now).match('js/tests.js'))?.body === 'Tests neu',
+    'Testdatei ohne Versionsnummer: nach einem Update aus dem Netz (nicht aus dem Speicher der vorigen Version), dann gemerkt'));
+  checks.push(check(await get(`js/app.js?v=${version}`) === 'App neu' && await get('js/app.js?v=202601010000') === 'App alt',
+    'Modul mit Versionsnummer aus dem Speicher; ein alter Tab bekommt unter alter Adresse die alte Datei'));
+  online = false;
+  checks.push(check(await get('icons/alt.png') === 'Symbol alt' && await get('js/tests-neu.js') === 'Fehler' && await get('js/tests.js') === 'Tests neu',
+    'Offline: Datei ohne Nummer notfalls aus einem älteren Speicher, sonst Fehler; schon Gemerktes aus dem Speicher dieser Version'));
+  return { title, checks };
+}
+
 export async function testGroups() {
   return [
     await textGroup(), linkGroup(), await fileGroup(), await exampleGroup(), modeGroup(), sheetSituationGroup(), historyGroup(),
     resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(), await familyGroup(), await sketchViewGroup(),
+    await serviceWorkerGroup(),
   ];
 }

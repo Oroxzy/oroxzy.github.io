@@ -121,8 +121,12 @@ export const MESSAGES = {
 
   // ---------- Beiwerte ----------
   spCoefMissing: (p) => L(
-    `Für die ${anchoredText(p.anchored)} Spundwand, Fall ${s(p.case)}, φ = ${n(p.phi, 3)}° die Beiwerte ${coefList(p.names)} aus der Tabelle (Kap. 8) eingeben. Bis dahin rechnet nur der hydraulische Grundbruch.`,
-    `For the ${anchoredText(p.anchored)} sheet pile, case ${s(p.case)}, φ = ${n(p.phi, 3)}°, enter the coefficients ${coefList(p.names)} from the table (chapter 8). Until then only hydraulic heave is calculated.`),
+    `Für die ${anchoredText(p.anchored)} Spundwand, Fall ${s(p.case)}, φ = ${n(p.phi, 3)}° die Beiwerte ${coefList(p.names)} selbst eingeben. Bis dahin rechnet nur der hydraulische Grundbruch.`,
+    `For the ${anchoredText(p.anchored)} sheet pile, case ${s(p.case)}, φ = ${n(p.phi, 3)}°, enter the coefficients ${coefList(p.names)} yourself. Until then only hydraulic heave is calculated.`),
+  // φ liegt zwischen den Zeilen der Tabelle Kap. 8 (Desktop: keine Bemessung, Web: Beiwerte selbst eingeben)
+  spCoefNotInTable: (p) => L(
+    `φ = ${n(p.phi, 3)}° ist keine Zeile der Tabelle Kap. 8 (φ = ${(p.rows || []).map((v) => n(v, 3)).join(', ')}°), und Zwischenwerte sieht die Unterlage nicht vor. Nimm φ aus der Tabelle oder gib die Beiwerte selbst ein.`,
+    `φ = ${n(p.phi, 3)}° is not a row of the chapter-8 table (φ = ${(p.rows || []).map((v) => n(v, 3)).join(', ')}°), and the course material gives no in-between values. Use a φ from the table or enter the coefficients yourself.`),
   spCoefNeed: (p) => L(
     `Gebraucht: ${coefList(p.names)} für ${anchoredText(p.anchored)} Spundwand, Fall ${s(p.case)}, φ = ${n(p.phi, 3)}°.`,
     `Needed: ${coefList(p.names)} for ${anchoredText(p.anchored)} sheet pile, case ${s(p.case)}, φ = ${n(p.phi, 3)}°.`),

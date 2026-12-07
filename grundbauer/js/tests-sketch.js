@@ -11,6 +11,7 @@ import { EXAMPLES } from './examples.js';
 import { sanitizeModel, clone } from './model.js';
 import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile } from './sheet-pile.js';
+import { KAP8 } from './kap8-table.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { renderSolution } from './solution.js';
 import { SKETCH_KINDS, sketchOptions, withSketch, drawSketch, setSketchOpen, isSketchOpen } from './solution-sketch.js';
@@ -693,9 +694,24 @@ export function testGroups() {
       const sheet = solve(exampleModel('spundwand-anker'));
       const sf = figures(sheet.html);
       const table = sf.find((f) => f.kind === 'sheetTable');
-      // Tabellenschema: leere Zellen, nur die eingegebenen (erfundenen) Beiwerte – keine weiteren Zahlen mit Komma
-      const numbers = table ? (svgText(table.svg).match(/\d+\.\d+/g) || []) : ['?'];
-      checks.push(check(table && numbers.every((n) => ['1.37', '0.183', '0.29', '32.5'].includes(n)) && /Case 3|Fall 3/.test(svgText(table.svg)), `Tabellenschema: nur die eingegebenen Beiwerte und φ im Bild (${numbers.join(', ')})`));
+      // Tabellenausschnitt (φ = 32.5° ist eine Zeile): drei Zeilen φ um die gültige, Zahlen nur aus der Tabelle Kap. 8,
+      // markiert Fall 3 mit α, β und δ; die eingegebenen (erfundenen) Beiwerte erscheinen nicht
+      const i = KAP8.phi.indexOf(32.5);
+      const rowsShown = [i - 1, i, i + 1];
+      const allowed = new Set([...rowsShown.flatMap((r) => [KAP8.phi[r], ...KAP8.anchored.alpha[r], ...KAP8.anchored.beta[r]]), KAP8.deltaPerMille[i][2] / 1000].map(String));
+      const tt = table ? svgText(table.svg) : '';
+      const numbers = tt.match(/\d+\.\d+/g) || ['?'];
+      checks.push(check(table && numbers.every((n) => allowed.has(n)) && rowsShown.every((r) => tt.includes(`φ = ${KAP8.phi[r]}°`)) && /Case 3|Fall 3/.test(tt)
+        && tt.includes(`α = ${KAP8.anchored.alpha[i][2]}`) && tt.includes(`β = ${KAP8.anchored.beta[i][2]}`) && tt.includes(`δ = ${KAP8.deltaPerMille[i][2]} ‰`) && !tt.includes('1.37'),
+      `Tabellenausschnitt: Zeilen um φ = 32.5°, nur Werte aus der Tabelle Kap. 8 (${numbers.join(', ')})`));
+      // φ zwischen den Zeilen: Schema mit leeren Zellen, nur die eingegebenen Beiwerte und φ
+      const offModel = exampleModel('spundwand-anker');
+      offModel.layers.forEach((layer) => { layer.phi = 33; });
+      const off = figures(solve(offModel).html).find((f) => f.kind === 'sheetTable');
+      const offText = off ? svgText(off.svg) : '';
+      const offNumbers = offText.match(/\d+\.\d+/g) || [];
+      checks.push(check(off && offNumbers.every((n) => ['1.37', '0.183', '0.29'].includes(n)) && /Fall 3|Case 3/.test(offText) && offText.includes('φ = 33°'),
+        `Tabellenschema bei φ zwischen den Zeilen: leere Zellen, nur die eingegebenen Beiwerte (${offNumbers.join(', ')})`));
       const mom = sf.find((f) => f.kind === 'sheetMoment');
       checks.push(check(mom && /qualitativ/.test(svgText(mom.svg)) && /qualitativ/.test(ariaOf(mom.svg)) && ariaOf(mom.svg).includes(sheet.sheetPile.M.toFixed(2)), 'Momentenskizze: Vermerk „qualitativ“ im Bild und in der Beschreibung'));
       const hs = sf.find((f) => f.kind === 'sheetHeight');

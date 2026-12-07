@@ -1,13 +1,14 @@
 // Tests für die Spundwand Kap. 8 (sheet-pile.js), die Profile (profiles.js), die Desktop-Datei (erdinator-file.js) und
 // die Meldungen des Bereichs „sheet“ (messages-sheet.js).
-// Keine Werte aus Kursunterlagen: Die Beiwerte α, β, δ sind hier frei gewählte Nutzereingaben (keine Zahlen aus den
-// Kap.-8-Tabellen, auch nicht als Testwerte); die Sollwerte folgen aus den Formeln L = γ_G·α·H', M = γ_G·β·γ·H'³/6,
-// A = γ_G·δ·γ·H'². Den Abgleich mit den Referenzfällen der Desktop-App (tools/reference_case_checks.js :574-661)
-// macht tools/spundwand-abgleich.mjs mit den Tabellen aus data/ – ausserhalb von web/, also nie veröffentlicht.
+// Die meisten Tests rechnen mit frei gewählten, eingegebenen Beiwerten α, β, δ bei einem φ zwischen den Zeilen der
+// Tabelle Kap. 8 (dann gilt die Eingabe); die Sollwerte folgen aus L = γ_G·α·H', M = γ_G·β·γ·H'³/6, A = γ_G·δ·γ·H'².
+// Das Nachschlagen in der Tabelle (js/kap8-table.js, seit 07.12.2026 im Web) prüft tableGroup mit den Werten aus dem
+// Modul selbst. Den Abgleich mit den Referenzfällen der Desktop-App macht tools/spundwand-abgleich.mjs.
 import {
   sheetPileCase, sheetPileCaseNear, soilProfile, kap8Soil, coefSituation, coefSituationKey, readCoefficients, suggestProfiles,
-  hydraulicFailure, computeSheetPile, solveSheetPileDepth, FMIN,
+  hydraulicFailure, computeSheetPile, solveSheetPileDepth, FMIN, tableCoefficients,
 } from './sheet-pile.js';
+import { KAP8 } from './kap8-table.js';
 import { PROFILES, PROFILE_SERIES, PROFILE_UNIT, profileKey, findProfile } from './profiles.js';
 import {
   parseErdinatorFile, writeErdinatorFile, erdinatorProject, erdinatorExportWarnings, isErdinatorFile,
@@ -34,8 +35,10 @@ const remember = (result) => {
 
 const layer = (id, side, h, gamma, phi, c = 0) => ({ id, side, h, gamma, phi, c, ME: null });
 
-// Spundwand-Modell: homogener Sand γ = 20, φ = 30 (Referenzfälle Kap. 8: H = 3.6 m, q = 10 kN/m² → H' = 3.6 m)
-function sheetModel(changes = {}, sheet = {}, layers = [layer(0, 'active', 20, 20, 30)]) {
+// Spundwand-Modell: homogener Sand γ = 20, φ = 31 (Referenzfälle Kap. 8: H = 3.6 m, q = 10 kN/m² → H' = 3.6 m). φ liegt
+// bewusst zwischen den Tabellenzeilen: So rechnen diese Tests mit den eingegebenen (erfundenen) Beiwerten; das
+// Nachschlagen in der Tabelle prüft tableGroup.
+function sheetModel(changes = {}, sheet = {}, layers = [layer(0, 'active', 20, 20, 31)]) {
   const model = emptyModel();
   Object.assign(model, { mode: 'sheetPile', H: 3.6, q: 10, gws: null, T: 4, delta: '1/3', alpha: 0, beta: 0 }, changes);
   model.layers = layers;
@@ -80,7 +83,7 @@ function cantileverGroup() {
   const checks = [];
   // Fall 1, γ_G = 1 (Kap. 8 Standard)
   let r = run(withCoef(sheetModel({}, { gammaG: 1 }), 2.08, 0.72));
-  checks.push(check(r.ok && r.case === 1 && near(r.Hfict, 3.6, 1e-12) && r.phi === 30 && r.gamma === 20, `Fall 1: gültig, H' = 3.6, φ = 30, γ = 20 (${r.ok}, ${r.case}, ${f(r.Hfict)})`));
+  checks.push(check(r.ok && r.case === 1 && near(r.Hfict, 3.6, 1e-12) && r.phi === 31 && r.gamma === 20, `Fall 1: gültig, H' = 3.6, φ = 31, γ = 20 (${r.ok}, ${r.case}, ${f(r.Hfict)})`));
   checks.push(check(near(r.L, 7.488) && near(r.M, 111.9744), `Fall 1, γ_G = 1: L = 7.488 m, M = 111.9744 kNm/m (${f(r.L)}, ${f(r.M, 5)})`));
   checks.push(check(near(r.Treq, 3.888) && near(r.Tgov, 3.888) && r.TgovBy === 'sheetPile' && near(r.length, 7.488), `Fall 1: T_erf = L − H = 3.888 m, massgebend, Länge u + H + T = 7.488 m (${f(r.Treq)}, ${f(r.length)})`));
   checks.push(check(r.A === null && r.anchorDepth === null && r.need.join() === 'alpha,beta', 'Unverankert: keine Ankerkraft, gebraucht nur α und β'));
@@ -105,7 +108,7 @@ function cantileverGroup() {
   r = run(withCoef(sheetModel({ H: 0.3, q: 0 }), 2.08, 0.72));
   checks.push(check(r.Hfict === 0 && r.L === 0 && r.Treq === 0, "H' nie negativ (H = 0.3 m, q = 0 → 0)"));
   // q = 10 kN/m²: Die Beiwerte gelten für diese Auflast, H′ = H auch bei γ ≠ 20 (eigene Werte: γ = 17.5, H = 4.2)
-  const g175 = [layer(0, 'active', 20, 17.5, 30)];
+  const g175 = [layer(0, 'active', 20, 17.5, 31)];
   r = run(withCoef(sheetModel({ H: 4.2, q: 10 }, { gammaG: 1 }, g175), 1.83, 0.37));
   checks.push(check(r.qStandard && near(r.Hfict, 4.2, 1e-12) && !r.surcharge && !hasCode(r.warnings, 'spQNotStandard') && near(r.L, 1.83 * 4.2),
     `q = 10, γ = 17.5: H' = H = 4.2 m, kein Hinweis (${f(r.Hfict)})`));
@@ -139,15 +142,15 @@ function anchoredGroup() {
 function hydraulicGroup() {
   const checks = [];
   // Beispiel Kap. 8: h_w = 2 m, t = 2.5 m, γ_r = 21
-  const pdf = sheetModel({ H: 5, gws: 3, T: 2.5 }, {}, [layer(0, 'active', 20, 21, 30)]);
+  const pdf = sheetModel({ H: 5, gws: 3, T: 2.5 }, {}, [layer(0, 'active', 20, 21, 31)]);
   let h = hyd(pdf);
   checks.push(check(h.needed && near(h.hw, 2, 1e-12) && near(h.Gp, 27.5) && near(h.F, 1.375) && !h.ok, `F = G'/(γ_w·h_w) = 1.375 < 1.78 (${f(h.F)})`));
   checks.push(check(near(h.treq, 3.2364) && h.Fmin === FMIN.fine && hasCode(h.warnings, 'spHydInsufficient'), `t_erf = 1.78·10·2/11 = 3.2364 m (${f(h.treq)})`));
   checks.push(check(near(h.length, 5 + 3.2364), 'Länge aus Hydraulik u + H + t_erf'));
-  h = hyd(sheetModel({ H: 5, gws: 3, T: 2.5 }, { soil: 'coarse' }, [layer(0, 'active', 20, 21, 30)]));
+  h = hyd(sheetModel({ H: 5, gws: 3, T: 2.5 }, { soil: 'coarse' }, [layer(0, 'active', 20, 21, 31)]));
   checks.push(check(h.Fmin === 1.56 && near(h.treq, 1.56 * 20 / 11), 'Grobkörnig: F_min = 1.56'));
   // geschichtet (Referenz :865-991)
-  const layered = [layer(0, 'active', 4, 20, 30), layer(1, 'active', 2, 18, 30), layer(2, 'active', 5, 24, 30)];
+  const layered = [layer(0, 'active', 4, 20, 31), layer(1, 'active', 2, 18, 31), layer(2, 'active', 5, 24, 31)];
   h = hyd(sheetModel({ H: 5, gws: 3, T: 3 }, { soil: 'custom', Fmin: 1.5 }, layered));
   checks.push(check(near(h.hSum, 3) && near(h.Gp, 36) && near(h.F, 1.8) && h.ok, `Geschichtet: G' nur über H … H + T = 36, F = 1.8 (${f(h.Gp)}, ${f(h.F)})`));
   checks.push(check(near(h.treq, 1 + 22 / 14) && h.steps.length === 2 && h.steps[1].reached, `t_erf schichtweise mit F_min = 1.5: 1 + 22/14 = ${f(1 + 22 / 14)} m (${f(h.treq)})`));
@@ -155,9 +158,9 @@ function hydraulicGroup() {
   checks.push(check(h.valid && near(h.treq, 3.75) && h.steps.some((s) => s.continued), `Unterste Schicht gilt weiter (continueLast): t_erf = 3.75 m (${f(h.treq)})`));
   h = hyd(sheetModel({ H: 5, gws: 3, T: 3, continueLast: false }, { soil: 'custom', Fmin: 1.5 }, layered.slice(0, 2)));
   checks.push(check(!h.valid && hasCode(h.errors, 'spProfileGap'), 'Ohne „unterste Schicht fortsetzen“: Schichten reichen nicht bis H + T → Fehler'));
-  h = hyd(sheetModel({ H: 5, gws: 3, T: 0 }, {}, [layer(0, 'active', 5, 20, 30)]));
+  h = hyd(sheetModel({ H: 5, gws: 3, T: 0 }, {}, [layer(0, 'active', 5, 20, 31)]));
   checks.push(check(near(h.treq, 3.56) && h.F === 0 && !h.ok, `Start mit T = 0: t_erf = 1.78·20/10 = 3.56 m (${f(h.treq)})`));
-  h = hyd(sheetModel({ H: 5, gws: 3, T: 3 }, {}, [layer(0, 'active', 5, 10, 30)]));
+  h = hyd(sheetModel({ H: 5, gws: 3, T: 3 }, {}, [layer(0, 'active', 5, 10, 31)]));
   checks.push(check(h.treqInfinite && h.treq === Infinity && h.length === Infinity && hasCode(h.warnings, 'spHydTreqInfinite') && hasCode(h.warnings, 'spHydWeightNonPositive'), 'γ = 10 → γ\' = 0: t_erf unendlich mit Hinweis'));
   h = hyd(sheetModel({ H: 5, gws: null }));
   checks.push(check(!h.needed && h.reason === 'noGroundwater' && h.ok, 'Kein Grundwasser: kein Nachweis nötig'));
@@ -166,53 +169,53 @@ function hydraulicGroup() {
   h = hyd(sheetModel({ H: 5, gws: 3, T: 3 }, { soil: 'custom', Fmin: null }));
   checks.push(check(h.needed && !h.valid && hasCode(h.errors, 'spHydFminInvalid'), 'Eigener F_min fehlt: Fehler'));
   // explizite passive Schichten
-  const passive = sheetModel({ H: 5, gws: 3, T: 3 }, {}, [layer(0, 'active', 8, 20, 30), layer(1, 'passive', 1, 21, 30)]);
+  const passive = sheetModel({ H: 5, gws: 3, T: 3 }, {}, [layer(0, 'active', 8, 20, 31), layer(1, 'passive', 1, 21, 31)]);
   h = hyd(passive);
   checks.push(check(h.valid && h.layers.length === 1 && h.layers[0].side === 'passive' && near(h.Gp, 33), `Mit eigenen passiven Schichten zählen diese unter der Sohle (G' = 11·3 = 33, ${f(h.Gp)})`));
   // massgebend: Hydraulik nötig, aber nicht rechenbar → keine Länge (fail-closed)
   let r = run(withCoef(sheetModel({ gws: 2.5 }, { soil: 'custom', Fmin: null }), 3.1, 1.8));
   checks.push(check(!r.ok && r.Tgov === null && r.length === null && hasCode(r.errors, 'spGovUndetermined') && near(r.L, 3.1 * 3.6), 'Hydraulik nötig, aber ungültig: T_gov und Länge bleiben leer (nicht still Kap. 8)'));
   // Hydraulik massgebend
-  r = run(withCoef(sheetModel({ H: 5, q: 10, gws: 0, T: 2 }, {}, [layer(0, 'active', 30, 20, 30)]), 1.2, 0.5));
+  r = run(withCoef(sheetModel({ H: 5, q: 10, gws: 0, T: 2 }, {}, [layer(0, 'active', 30, 20, 31)]), 1.2, 0.5));
   checks.push(check(r.ok && r.TgovBy === 'hydraulic' && near(r.Tgov, 1.78 * 50 / 10) && near(r.length, 5 + 8.9), `Hydraulik massgebend: T_gov = max(T_Kap8, t_hyd) = 8.9 m (${f(r.Tgov)})`));
   return { title: 'Hydraulischer Grundbruch', checks };
 }
 
 function soilGroup() {
   const checks = [];
-  let r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 20, 20, 30, 5)]), 2.08, 0.72));
+  let r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 20, 20, 31, 5)]), 2.08, 0.72));
   checks.push(check(!r.ok && hasCode(r.errors, 'spCohesion') && r.L === null, 'Kohäsion c > 0: Kap. 8 lehnt ab'));
-  r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 3, 20, 30), layer(1, 'active', 10, 20, 32.5)]), 2.08, 0.72));
+  r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 3, 20, 31), layer(1, 'active', 10, 20, 33.5)]), 2.08, 0.72));
   checks.push(check(!r.ok && hasCode(r.errors, 'spLayered'), 'Verschiedene φ bis zum Fuss: abgelehnt'));
-  r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 3, 20, 30), layer(1, 'active', 10, 21, 30)]), 2.08, 0.72));
+  r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 3, 20, 31), layer(1, 'active', 10, 21, 31)]), 2.08, 0.72));
   checks.push(check(!r.ok && hasCode(r.errors, 'spLayered'), 'Verschiedene Wichten bis zum Fuss: abgelehnt'));
-  r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 3, 20, 30), layer(1, 'active', 10, 20, 30)]), 2.08, 0.72));
-  checks.push(check(r.ok && r.phi === 30, 'Gleiche Schichten untereinander: zulässig'));
-  r = run(withCoef(sheetModel({ T: 4 }, {}, [layer(0, 'active', 7.6, 20, 30), layer(1, 'active', 10, 20, 35)]), 2.08, 0.72));
+  r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 3, 20, 31), layer(1, 'active', 10, 20, 31)]), 2.08, 0.72));
+  checks.push(check(r.ok && r.phi === 31, 'Gleiche Schichten untereinander: zulässig'));
+  r = run(withCoef(sheetModel({ T: 4 }, {}, [layer(0, 'active', 7.6, 20, 31), layer(1, 'active', 10, 20, 36)]), 2.08, 0.72));
   checks.push(check(r.ok && near(r.Tgov, 3.888), 'Andere Schicht erst unter H + T: zulässig'));
   // Zieltiefe (Referenz :931-940): bis H + T einheitlich, bis H + T_gov nicht mehr
-  r = run(withCoef(sheetModel({ T: 1 }, {}, [layer(0, 'active', 5, 20, 30), layer(1, 'active', 7, 20, 35)]), 2.08, 0.72));
+  r = run(withCoef(sheetModel({ T: 1 }, {}, [layer(0, 'active', 5, 20, 31), layer(1, 'active', 7, 20, 36)]), 2.08, 0.72));
   checks.push(check(!r.ok && hasCode(r.errors, 'spTargetInvalid') && r.Tgov === null && r.length === null && near(r.L, 7.488), 'Tiefere Zieltiefe reicht in andere Schicht: spTargetInvalid, keine Länge'));
   const target = r.errors.find((item) => item.code === 'spTargetInvalid');
   checks.push(check(target && target.params.reason === 'spLayered' && target.params.layer === 2 && near(target.params.depth, 7.488), 'Zieltiefe: Grund und Schicht in der Meldung'));
-  r = run(withCoef(sheetModel({ T: 1, continueLast: false }, {}, [layer(0, 'active', 4, 20, 30)]), 2.08, 0.72));
+  r = run(withCoef(sheetModel({ T: 1, continueLast: false }, {}, [layer(0, 'active', 4, 20, 31)]), 2.08, 0.72));
   checks.push(check(!r.ok && hasCode(r.errors, 'spProfileGap'), 'Schichten enden über dem Fuss (ohne Fortsetzen): Fehler'));
   r = run(withCoef(sheetModel({ alpha: 5 }), 2.08, 0.72));
   checks.push(check(!r.ok && hasCode(r.errors, 'spAnglesNotZero') && r.L === null, 'Wandneigung ≠ 0: Kap. 8 nicht anwendbar'));
   r = run(withCoef(sheetModel({}, {}, []), 2.08, 0.72));
   checks.push(check(!r.ok && hasCode(r.errors, 'spNoLayers'), 'Ohne aktive Schicht: Fehler'));
-  r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 20, null, 30)]), 2.08, 0.72));
+  r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 20, null, 31)]), 2.08, 0.72));
   checks.push(check(!r.ok && hasCode(r.errors, 'spLayerInvalid'), 'Schicht ohne Wichte: Fehler'));
   r = run(withCoef(sheetModel({}, { gammaG: 0 }), 2.08, 0.72));
   checks.push(check(!r.ok && r.errors.some((e) => e.code === 'spValueInvalid' && e.params.name === 'gammaG'), 'γ_G = 0: Fehler'));
   r = run(withCoef(sheetModel({}, { sigma: { S240: 0, S270: 180, S355: 240 } }), 2.08, 0.72));
   checks.push(check(!r.ok && hasCode(r.errors, 'spSigmaInvalid') && r.W.S240 === null && near(r.W.S355, 111.9744 * 1000 / 240), 'σ = 0: Fehler, nur diese Stahlsorte ohne W'));
   // Bodenprofil mit eigenen passiven Schichten (Desktop SpundwandBodenprofil)
-  const model = sheetModel({ H: 4, T: 3 }, {}, [layer(0, 'active', 6, 20, 30), layer(1, 'passive', 2, 20, 30)]);
+  const model = sheetModel({ H: 4, T: 3 }, {}, [layer(0, 'active', 6, 20, 31), layer(1, 'passive', 2, 20, 31)]);
   const profile = soilProfile(model, 7);
   checks.push(check(profile.ok && profile.layers.length === 2 && profile.layers[0].bottom === 4 && profile.layers[1].top === 4 && profile.layers[1].bottom === 7 && profile.layers[1].continued, 'Eigene passive Schichten: aktive enden an der Sohle, unterste passive reicht bis zum Fuss'));
   checks.push(check(model.layers[1].h === 2, 'Das Fortsetzen ändert die Eingabe nicht'));
-  model.layers[1].phi = 35;
+  model.layers[1].phi = 36;
   const soil = kap8Soil(model, 7);
   checks.push(check(!soil.ok && soil.error.code === 'spLayered' && soil.error.params.side === 'passive', 'Passive Schicht mit anderem φ: abgelehnt'));
   model.passiveFromActive = true;
@@ -223,26 +226,26 @@ function soilGroup() {
 function coefGroup() {
   const checks = [];
   let m = sheetModel({ gws: 2.5 });
-  checks.push(check(coefSituationKey(m) === 'unverankert|Fall 3|phi 30', `Situationsschlüssel ${coefSituationKey(m)}`));
-  m = sheetModel({ gws: 1 }, { anchored: true }, [layer(0, 'active', 20, 20, 32.5)]);
-  checks.push(check(coefSituationKey(m) === 'verankert|Fall 4|phi 32.5', `Situationsschlüssel ${coefSituationKey(m)}`));
-  m = sheetModel({}, {}, [layer(0, 'active', 20, 20, 30, 5)]);
+  checks.push(check(coefSituationKey(m) === 'unverankert|Fall 3|phi 31', `Situationsschlüssel ${coefSituationKey(m)}`));
+  m = sheetModel({ gws: 1 }, { anchored: true }, [layer(0, 'active', 20, 20, 33.5)]);
+  checks.push(check(coefSituationKey(m) === 'verankert|Fall 4|phi 33.5', `Situationsschlüssel ${coefSituationKey(m)}`));
+  m = sheetModel({}, {}, [layer(0, 'active', 20, 20, 31, 5)]);
   const situation = coefSituation(m);
   checks.push(check(situation.phi === null && situation.key === 'unverankert|Fall 1|phi ?', 'Ohne Kap.-8-Boden: φ unbekannt im Schlüssel'));
   // ohne Beiwerte
   let r = run(sheetModel({ gws: 2.5 }));
   checks.push(check(r.ok && r.L === null && r.M === null && r.W === null && r.profiles.length === 0 && r.Tgov === null, 'Ohne Beiwerte: kein Fehler, keine Bemessung'));
   const missing = r.warnings.find((w) => w.code === 'spCoefMissing');
-  checks.push(check(missing && missing.params.case === 3 && missing.params.phi === 30 && missing.params.names.join() === 'alpha,beta' && r.need.join() === 'alpha,beta', 'Hinweis spCoefMissing nennt Fall, φ und die gebrauchten Beiwerte'));
+  checks.push(check(missing && missing.params.case === 3 && missing.params.phi === 31 && missing.params.names.join() === 'alpha,beta' && r.need.join() === 'alpha,beta', 'Hinweis spCoefMissing nennt Fall, φ und die gebrauchten Beiwerte'));
   checks.push(check(r.hydraulic && r.hydraulic.needed && Number.isFinite(r.hydraulic.F), 'Hydraulischer Grundbruch läuft trotzdem'));
   // Bestätigung der Situation
   m = sheetModel({ gws: 2.5 }, { coefAlpha: 3.1, coefBeta: 1.8, coefFor: '' });
   r = run(m);
   checks.push(check(r.ok && r.coef.stale && hasCode(r.warnings, 'spCoefUnconfirmed') && near(r.L, 3.1 * 3.6), 'Beiwerte ohne Situation: rechnet, Hinweis spCoefUnconfirmed'));
-  m.sheetPile.coefFor = 'unverankert|Fall 1|phi 30';
+  m.sheetPile.coefFor = 'unverankert|Fall 1|phi 31';
   r = run(m);
   const stale = r.warnings.find((w) => w.code === 'spCoefStale');
-  checks.push(check(r.coef.stale && stale && stale.params.given === 'unverankert|Fall 1|phi 30' && stale.params.expected === 'unverankert|Fall 3|phi 30', 'Situation geändert (Fall 1 → 3): Hinweis spCoefStale'));
+  checks.push(check(r.coef.stale && stale && stale.params.given === 'unverankert|Fall 1|phi 31' && stale.params.expected === 'unverankert|Fall 3|phi 31', 'Situation geändert (Fall 1 → 3): Hinweis spCoefStale'));
   m.sheetPile.coefFor = coefSituationKey(m);
   r = run(m);
   checks.push(check(!r.coef.stale && !hasCode(r.warnings, 'spCoefStale') && !hasCode(r.warnings, 'spCoefUnconfirmed') && r.coef.ready, 'Passende Situation: keine Warnung'));
@@ -295,7 +298,7 @@ function solveGroup() {
   checks.push(check(!s.ok && s.reason === 'caseChanged' && s.T === 1 && s.case === 1 && s.caseNew === 2, 'Übernahme bricht ab, wenn der Fall wechselt (Beiwerte passen nicht mehr)'));
   s = solveSheetPileDepth(sheetModel({ T: 1 }));
   checks.push(check(!s.ok && s.reason === 'undetermined' && s.T === 1, 'Ohne Beiwerte: keine Übernahme'));
-  s = solveSheetPileDepth(withCoef(sheetModel({ T: 1 }, {}, [layer(0, 'active', 20, 20, 30, 3)]), 2.08, 0.72));
+  s = solveSheetPileDepth(withCoef(sheetModel({ T: 1 }, {}, [layer(0, 'active', 20, 20, 31, 3)]), 2.08, 0.72));
   checks.push(check(!s.ok && s.reason === 'invalid', 'Ungültige Bemessung: keine Übernahme'));
   return { title: 'Spundwand: Einbindetiefe übernehmen', checks };
 }
@@ -307,9 +310,9 @@ function sampleModels() {
     const m = emptyModel();
     m.title = 'Übung Ö – Baugrube «Nord»';
     m.layers = [
-      { id: 0, side: 'active', h: 3, gamma: 19, phi: 30, c: 0, ME: 12.5 },
-      { id: 1, side: 'active', h: 4.5, gamma: 21, phi: 32.5, c: 5, ME: null },
-      { id: 2, side: 'passive', h: 2, gamma: 20, phi: 35, c: 0, ME: null },
+      { id: 0, side: 'active', h: 3, gamma: 19, phi: 31, c: 0, ME: 12.5 },
+      { id: 1, side: 'active', h: 4.5, gamma: 21, phi: 33.5, c: 5, ME: null },
+      { id: 2, side: 'passive', h: 2, gamma: 20, phi: 36, c: 0, ME: null },
     ];
     m.view = { decimals: 3, pressure: 'overlay' };
     m.minPressure = false;
@@ -560,8 +563,49 @@ function messageGroup() {
   return { title: 'Meldungen Spundwand und Datei (DE/EN)', checks };
 }
 
+// Beiwerte aus der Tabelle Kap. 8: genaue Zeilen φ, Spalte Grundwasserfall, keine Interpolation; eingegebene Werte
+// gelten nur, wenn φ keine Tabellenzeile ist
+function tableGroup() {
+  const checks = [];
+  let all = true;
+  KAP8.phi.forEach((phi, i) => {
+    for (let k = 1; k <= 4; k++) {
+      const free = tableCoefficients({ anchored: false, case: k, phi });
+      const anch = tableCoefficients({ anchored: true, case: k, phi });
+      all = all && free.found && free.row === i && free.alpha === KAP8.cantilever.alpha[i][k - 1] && free.beta === KAP8.cantilever.beta[i][k - 1] && free.delta === null
+        && anch.found && anch.alpha === KAP8.anchored.alpha[i][k - 1] && anch.beta === KAP8.anchored.beta[i][k - 1]
+        && anch.deltaPerMille === KAP8.deltaPerMille[i][k - 1] && near(anch.delta, KAP8.deltaPerMille[i][k - 1] / 1000, 1e-12);
+    }
+  });
+  checks.push(check(all && KAP8.phi.length === 7 && KAP8.phi[0] === 25 && KAP8.phi[6] === 40, 'Jede Zeile φ und jeder Fall: α, β (verankert auch δ in ‰ → /1000) aus der richtigen Tabelle'));
+  checks.push(check(!tableCoefficients({ anchored: false, case: 3, phi: 31 }).found && !tableCoefficients({ anchored: false, case: 0, phi: 30 }).found
+    && !tableCoefficients({ anchored: true, case: 2, phi: null }).found && !tableCoefficients({ case: 1, phi: 42.5 }).found && tableCoefficients({ case: 1, phi: 30 + 1e-9 }).found,
+  'Keine Interpolation: φ zwischen den Zeilen, ausserhalb, ohne Fall oder ohne φ → nicht gefunden'));
+  const i30 = KAP8.phi.indexOf(30);
+  const a = KAP8.cantilever.alpha[i30][0];
+  const b = KAP8.cantilever.beta[i30][0];
+  let r = run(sheetModel({}, {}, [layer(0, 'active', 20, 20, 30)]));
+  checks.push(check(r.coef.source === 'table' && r.coef.ready && r.coef.alpha === a && r.coef.beta === b && near(r.L, a * 3.6, 1e-9) && near(r.M, b * 20 * 3.6 ** 3 / 6, 1e-9)
+    && !hasCode(r.warnings, 'spCoefMissing') && !hasCode(r.warnings, 'spCoefNotInTable') && !hasCode(r.warnings, 'spCoefUnconfirmed'),
+  'φ = 30°, Fall 1: Beiwerte ohne Eingabe aus der Tabelle, L = α·H′, M = β·γ·H′³/6'));
+  r = run(withCoef(sheetModel({}, {}, [layer(0, 'active', 20, 20, 30)]), 9.9, 9.9));
+  checks.push(check(r.coef.source === 'table' && r.coef.alpha === a && r.coef.beta === b && !r.coef.stale, 'Eingegebene Beiwerte gelten nicht, wenn die Tabelle die Situation kennt'));
+  const i325 = KAP8.phi.indexOf(32.5);
+  r = run(sheetModel({ gws: 1 }, { anchored: true }, [layer(0, 'active', 20, 20, 32.5)]));
+  checks.push(check(r.coef.source === 'table' && r.case === 4 && r.coef.alpha === KAP8.anchored.alpha[i325][3] && r.coef.delta === KAP8.deltaPerMille[i325][3] / 1000
+    && r.coef.deltaPerMille && r.coef.deltaInput === KAP8.deltaPerMille[i325][3] && near(r.A, r.coef.delta * 20 * r.Hfict ** 2, 1e-9),
+  'Verankert, Fall 4: δ aus der Tabelle der Abstützkraft-Beiwerte (‰ → /1000), A = δ·γ·H′²'));
+  r = run(sheetModel({}, {}, [layer(0, 'active', 20, 20, 31)]));
+  const off = (r.warnings || []).find((w) => w.code === 'spCoefNotInTable');
+  checks.push(check(r.coef.source === 'input' && off && off.params.phi === 31 && off.params.rows.join() === KAP8.phi.join() && hasCode(r.warnings, 'spCoefMissing') && !Number.isFinite(r.L),
+    'φ = 31° (keine Tabellenzeile): Hinweis spCoefNotInTable, Beiwerte selbst eingeben'));
+  r = run(sheetModel({}, {}, [layer(0, 'active', 20, 20, 30, 5)]));
+  checks.push(check(r.coef.source === 'input' && !hasCode(r.warnings, 'spCoefNotInTable'), 'Boden nicht nach Kap. 8 (Kohäsion): keine Tabelle, kein Tabellenhinweis'));
+  return { title: 'Spundwand: Beiwerte aus der Tabelle Kap. 8', checks };
+}
+
 export function testGroups() {
-  const groups = [caseGroup(), cantileverGroup(), anchoredGroup(), hydraulicGroup(), soilGroup(), coefGroup(), profileGroup(), solveGroup(), fileGroup(), fileRejectGroup()];
+  const groups = [caseGroup(), cantileverGroup(), anchoredGroup(), hydraulicGroup(), soilGroup(), coefGroup(), tableGroup(), profileGroup(), solveGroup(), fileGroup(), fileRejectGroup()];
   groups.push(messageGroup());
   return groups;
 }

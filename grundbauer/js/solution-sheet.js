@@ -7,7 +7,7 @@
 //   mode   'overview' | 'exam' | 'explain' – Prüfung blendet note() per CSS aus, Erklärt hängt why()-Boxen an
 //   start  erste Schrittnummer; steps = Anzahl der verwendeten Nummern (der Aufrufer zählt danach weiter)
 //
-// Ablauf: Boden (Kap. 8) · Grundwasserfall · fiktive Höhe H′ · Beiwerte α, β (δ) aus der eigenen Unterlage · Länge
+// Ablauf: Boden (Kap. 8) · Grundwasserfall · fiktive Höhe H′ · Beiwerte α, β (δ) aus der Tabelle Kap. 8 · Länge
 // und Einbindetiefe · Biegemoment · Ankerkraft · W_erf · Profilvorschlag · hydraulischer Grundbruch · erforderliche
 // Tiefe (Hydraulik) · massgebende Einbindetiefe und Profillänge. Fehlt etwas (Beiwerte, gültiger Boden), entfallen
 // die Schritte, die es brauchen; der Grundbruch läuft immer. Zahlen: Eingaben ohne Informationsverlust, Ergebnisse
@@ -345,11 +345,14 @@ function coefficientStep(ctx, sheet) {
   const coef = sheet.coef || {};
   const need = Array.isArray(sheet.need) ? sheet.need : ['alpha', 'beta'];
   const situation = sheet.situation && sheet.situation.key ? situationText(sheet.situation.key) : '–';
+  const fromTable = coef.source === 'table';
   let body = note(tx(
-    'Die Beiwerte stehen in den Tabellen deiner Unterlage (Kap. 8). α gehört zur Länge, β zum Biegemoment, δ zur Ankerkraft.',
-    'The coefficients are in your course tables (chapter 8). α belongs to the length, β to the bending moment, δ to the anchor force.',
+    'Die Beiwerte stehen in den Tabellen Kap. 8: Zeile φ, Spalte Grundwasserfall. α gehört zur Länge, β zum Biegemoment, δ zur Ankerkraft.',
+    'The coefficients are in the chapter-8 tables: row φ, column groundwater case. α belongs to the length, β to the bending moment, δ to the anchor force.',
   ));
-  body += given(escapeHtml(L(`Aus deiner Unterlage (Kap. 8) für ${situation}, eingegeben:`, `From your course table (chapter 8) for ${situation}, entered:`)));
+  body += given(escapeHtml(fromTable
+    ? L(`Aus der Tabelle Kap. 8 für ${situation}:`, `From the chapter-8 table for ${situation}:`)
+    : L(`φ ist keine Zeile der Tabelle Kap. 8 – für ${situation} selbst eingegeben:`, `φ is not a row of the chapter-8 table – entered yourself for ${situation}:`)));
   const parts = [];
   for (const name of need) {
     const value = coef[name];
@@ -360,14 +363,14 @@ function coefficientStep(ctx, sheet) {
       parts.push(`${GREEK[name]} = ${plainNum(value)}`);
     }
   }
-  // eingegebene Werte als Ergebnis des Schritts (Übersicht: neben dem Titel), in Textfarbe – es sind Eingaben
+  // abgelesene oder eingegebene Werte als Ergebnis des Schritts (Übersicht: neben dem Titel), in Textfarbe
   if (parts.length) body += sk('cell', `<div class="sol-res gb-res-given">${tex(parts.join(',\\qquad '))}</div>`);
   const missing = Array.isArray(coef.missing) ? coef.missing : [];
   if (missing.length) {
     body += tagLine(L(`${nameList(missing)} ${missing.length > 1 ? 'fehlen' : 'fehlt'}`, `${nameList(missing)} missing`), '', true);
     body += given(escapeHtml(L(
-      `Noch nicht eingegeben: ${nameList(missing)}. Lies ${missing.length > 1 ? 'sie' : 'den Wert'} in deiner Unterlage ab und trage ${missing.length > 1 ? 'sie' : 'ihn'} bei der Spundwand ein; bis dahin entfallen die Schritte, die ${missing.length > 1 ? 'sie brauchen' : 'ihn brauchen'}.`,
-      `Not entered yet: ${nameList(missing)}. Read ${missing.length > 1 ? 'them' : 'the value'} from your course table and enter ${missing.length > 1 ? 'them' : 'it'} for the sheet pile wall; until then the steps that need ${missing.length > 1 ? 'them' : 'it'} are left out.`,
+      `Noch nicht eingegeben: ${nameList(missing)}. Trage ${missing.length > 1 ? 'sie' : 'ihn'} bei der Spundwand ein oder nimm ein φ aus der Tabelle; bis dahin entfallen die Schritte, die ${missing.length > 1 ? 'sie brauchen' : 'ihn brauchen'}.`,
+      `Not entered yet: ${nameList(missing)}. Enter ${missing.length > 1 ? 'them' : 'it'} for the sheet pile wall or use a φ from the table; until then the steps that need ${missing.length > 1 ? 'them' : 'it'} are left out.`,
     )));
   }
   const invalid = sheet.errors.filter((e) => e.code === 'spCoefInvalid');
@@ -379,12 +382,14 @@ function coefficientStep(ctx, sheet) {
     )));
   }
   if (ctx.explain) {
-    body += why(tx('Warum stehen die Beiwerte nicht in der App?', 'Why are the coefficients not in the app?'), [
-      tx('Die Tabellen gehören zu deiner Unterlage. Du liest die Werte für die Verankerung, den Grundwasserfall und φ dort ab; die App rechnet mit dem, was du eingibst.',
-        'The tables belong to your course material. You read the values for the anchorage, the groundwater case and φ there; the app calculates with what you enter.'),
+    body += why(tx('Wie liest man die Tabelle?', 'How do you read the table?'), [
+      tx('Es gibt eine Tabelle für unverankerte und eine für einfach verankerte Wände, dazu die Tabelle der Abstützkraft-Beiwerte δ (in ‰). Die Zeile ist der Reibungswinkel φ, die Spalte der Grundwasserfall aus Schritt 2.',
+        'There is one table for cantilever and one for single-anchored walls, plus the table of the support force coefficients δ (in ‰). The row is the friction angle φ, the column the groundwater case from step 2.'),
+      tx('Die Werte gelten für einen einheitlichen Boden ohne Kohäsion und die Auflast 10 kN/m². Zwischen den Zeilen sieht die Unterlage keine Interpolation vor – darum nimmt die App nur genaue Zeilen; für ein anderes φ gibst du die Beiwerte selbst ein.',
+        'The values apply to uniform soil without cohesion and a surcharge of 10 kN/m². The course material gives no interpolation between rows – so the app only takes exact rows; for another φ you enter the coefficients yourself.'),
     ]);
   }
-  addStep(ctx, L('Beiwerte aus deiner Unterlage', 'Coefficients from your course table'), body);
+  addStep(ctx, fromTable ? L('Beiwerte aus der Tabelle Kap. 8', 'Coefficients from the chapter-8 table') : L('Beiwerte selbst eingegeben', 'Coefficients entered yourself'), body);
   sketchLast(ctx, 'sheetTable', skData(ctx, sheet));
 }
 

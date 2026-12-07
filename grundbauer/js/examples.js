@@ -1,6 +1,6 @@
 // Beispiele von Grundbauer Web. Läuft ohne DOM (Node-Tests).
 // Alle Zahlen sind frei gewählte, übliche Bodenkennwerte – keine Werte aus Kursunterlagen. Bei den Spundwänden bleiben
-// die Beiwerte α, β, δ leer: Sie stehen in der Tabelle der eigenen Unterlage und werden dort abgelesen.
+// die Beiwerte α, β, δ leer: φ liegt auf einer Zeile der Tabelle Kap. 8 (js/kap8-table.js), die App liest sie dort ab.
 // Jedes Beispiel: { id, title, titleEn, group, groupTitle, groupTitleEn, model } – model geht durch sanitizeModel.
 import { defaultModel, emptyModel, defaultWall, wallSuggestion } from './model.js';
 

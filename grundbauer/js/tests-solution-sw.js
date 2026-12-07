@@ -9,6 +9,7 @@ import { EXAMPLES } from './examples.js';
 import { sanitizeModel, clone } from './model.js';
 import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
+import { KAP8 } from './kap8-table.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { sheetSolution, unhold, mergeByWeight, sheetRoundingNote } from './solution-sheet.js';
 import { wallSolution } from './solution-wall.js';
@@ -274,11 +275,18 @@ function caseChecks(name, render, { values = null, expectWhy = true, minSteps = 
 
 // ---------- Spundwand ----------
 
-function sheetModel(id, patch = {}, sheetPatch = {}) {
+// Spundwand-Beispiel mit den erfundenen Beiwerten COEF. Die Beispiele haben φ auf einer Zeile der Tabelle Kap. 8; dann
+// gälte die Tabelle. Darum rückt φ hier um 0.5° zwischen die Zeilen (Eingabe gilt) – ausser mit { table: true }.
+const offTable = (model) => {
+  for (const layer of model.layers) if (KAP8.phi.some((phi) => Math.abs(phi - layer.phi) < 1e-9)) layer.phi += 0.5;
+  return model;
+};
+function sheetModel(id, patch = {}, sheetPatch = {}, { table = false } = {}) {
   const ex = EXAMPLES.find((e) => e.id === id);
   const model = sanitizeModel(clone(ex.model));
   Object.assign(model.sheetPile, COEF, sheetPatch);
   Object.assign(model, patch);
+  if (!table) offTable(model);
   if (!('coefFor' in sheetPatch)) model.sheetPile.coefFor = coefSituationKey(model);
   return model;
 }
@@ -383,12 +391,25 @@ function sheetGroups() {
   {
     const html = anchor.render('exam', 1).html;
     content.push(check(anchor.sheet.TgovBy === 'hydraulic' && html.includes('Massgebend ist der hydraulische Grundbruch'), 'Spundwand verankert: Grundbruch als massgebend genannt'));
-    content.push(check(html.includes('aus deiner Unterlage (Kap. 8)') || html.includes('Aus deiner Unterlage (Kap. 8)'), 'Spundwand: Beiwerte heissen „aus deiner Unterlage (Kap. 8)“'));
-    content.push(check(html.includes('einfach verankert, Fall 3, φ = 32.5°'), 'Spundwand: Situation der Beiwerte (verankert, Fall, φ) genannt'));
+    content.push(check(html.includes('φ ist keine Zeile der Tabelle Kap. 8 – für') && html.includes('Beiwerte selbst eingegeben'), 'Spundwand, φ zwischen den Tabellenzeilen: Beiwerte heissen „selbst eingegeben“'));
+    content.push(check(html.includes('einfach verankert, Fall 3, φ = 33°'), 'Spundwand: Situation der Beiwerte (verankert, Fall, φ) genannt'));
     content.push(check(html.includes('\\delta = \\dfrac{137}{1000} = 0.137'), 'Spundwand: δ als Tausenderwert umgerechnet'));
     setLanguage('en', { store: false });
     const en = anchor.render('exam', 1).html;
-    content.push(check(en.includes('from your course table (chapter 8)') || en.includes('From your course table (chapter 8)'), 'Spundwand EN: „from your course table (chapter 8)“'));
+    content.push(check(en.includes('entered yourself for') && en.includes('Coefficients entered yourself'), 'Spundwand EN: „entered yourself“'));
+    setLanguage('de', { store: false });
+  }
+  {
+    // Beispiel mit φ auf einer Tabellenzeile: Beiwerte aus der Tabelle Kap. 8, die eingegebenen gelten nicht
+    const tab = sheetRun(sheetModel('spundwand-anker', {}, {}, { table: true }));
+    const t = tab.sheet.coef.table || {};
+    const html = tab.render('exam', 1).html;
+    content.push(check(tab.sheet.coef.source === 'table' && tab.sheet.coef.alpha === t.alpha && html.includes('Aus der Tabelle Kap. 8 für einfach verankert, Fall 3, φ = 32.5°:')
+      && html.includes('Beiwerte aus der Tabelle Kap. 8') && html.includes(`\\delta = \\dfrac{${t.deltaPerMille}}{1000} = ${t.delta}`) && !html.includes('\\alpha = 1.37'),
+    'Spundwand, φ auf einer Tabellenzeile: Beiwerte aus der Tabelle Kap. 8 (Zeile φ, Spalte Fall), δ aus ‰'));
+    setLanguage('en', { store: false });
+    const en = tab.render('exam', 1).html;
+    content.push(check(en.includes('From the chapter-8 table for') && en.includes('Coefficients from the chapter-8 table'), 'Spundwand EN: „from the chapter-8 table“'));
     setLanguage('de', { store: false });
   }
   {
@@ -397,7 +418,7 @@ function sheetGroups() {
     const dec = deltaDec.render('overview', 1).html;
     content.push(check(result(dec, 'A') === result(anchor.render('overview', 1).html, 'A'), 'Spundwand: δ = 0.137 und δ = 137 ergeben dieselbe Ankerkraft'));
     const st = stale.render('overview', 1).html;
-    content.push(check(stale.sheet.coef.stale && st.includes('Achtung: Die Beiwerte wurden für einfach verankert, Fall 4, φ = 25° eingegeben, gerechnet wird jetzt für unverankert, Fall 1, φ = 30°.'), 'Spundwand: Hinweis bei Beiwerten für eine andere Situation'));
+    content.push(check(stale.sheet.coef.stale && st.includes('Achtung: Die Beiwerte wurden für einfach verankert, Fall 4, φ = 25° eingegeben, gerechnet wird jetzt für unverankert, Fall 1, φ = 30.5°.'), 'Spundwand: Hinweis bei Beiwerten für eine andere Situation'));
     const ly = lay.render('overview', 1).html;
     content.push(check(!lay.sheet.soil && ly.includes('Kap. 8 ist hier nicht anwendbar') && results(ly, 'F').length === 1, 'Spundwand geschichtet: Kap. 8 nicht anwendbar, Grundbruch gerechnet'));
     const inff = inf.render('overview', 1).html;

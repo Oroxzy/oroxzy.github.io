@@ -82,6 +82,8 @@ export const WALL_PRESSURE_PLANES = ['heel', 'back'];
 export const PRESSURE_VIEWS = ['normal', 'overlay', 'cohesion'];
 // Zeichenstile der Skizze in der Reihenfolge des Menüs (gleich wie FIGURE_STYLES in figure.js)
 export const SKETCH_STYLES = ['simple', 'hatch', 'book', 'sepia', 'accent'];
+// Stil, mit dem die App beginnt und der ohne Angabe gilt (Wunsch des Nutzers vom 07.12.2026: Schraffur)
+export const DEFAULT_SKETCH_STYLE = 'hatch';
 export const SOIL_KINDS = ['fine', 'coarse', 'custom'];
 export const STEELS = ['S240', 'S270', 'S355'];
 export const GAMMA_W = 10; // kN/m³ wie Desktop und Skript
@@ -160,7 +162,7 @@ export function emptyModel() {
     layers: [],
     sheetPile: defaultSheetPile(),
     wall: defaultWall(5),
-    view: { decimals: 2, pressure: 'normal', style: 'simple' },
+    view: { decimals: 2, pressure: 'normal', style: DEFAULT_SKETCH_STYLE },
   };
 }
 
@@ -305,8 +307,10 @@ export function sanitizeModel(raw, report = null) {
   m.view = {
     decimals: Number.isFinite(decimals) ? Math.min(4, Math.max(0, Math.round(decimals))) : 2,
     pressure: choose(view.pressure, PRESSURE_VIEWS, 'normal', 'view.pressure'),
-    // Stil; ältere Stände (Datei, Link, Zwischenspeicher) haben nur den Haken hatch. Unbekannte Stile: einfache Skizze.
-    style: view.style !== undefined ? choose(view.style, SKETCH_STYLES, 'simple', 'view.style') : view.hatch === true ? 'hatch' : 'simple',
+    // Stil; ältere Stände (Datei, Link, Zwischenspeicher) haben nur den Haken hatch: ein gesetzter Haken bleibt
+    // Schraffur, ein abgewählter bleibt die einfache Skizze. Ohne Angabe und bei unbekannten Stilen der Standard.
+    style: view.style !== undefined ? choose(view.style, SKETCH_STYLES, DEFAULT_SKETCH_STYLE, 'view.style')
+      : view.hatch === true ? 'hatch' : view.hatch === false ? 'simple' : DEFAULT_SKETCH_STYLE,
   };
   return m;
 }

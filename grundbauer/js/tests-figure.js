@@ -130,7 +130,7 @@ export function testGroups() {
       checks.push(check(textOf(rest).includes('Raumseite') && !rest.includes('gb-sole') && /e<tspan[^>]*>0<\/tspan>/.test(rest), 'Ruhedruck: Raumseite ohne Boden, Fläche heisst e0'));
       const free = draw(solve(byId('spundwand-frei').model)).svg;
       const anch = draw(solve(byId('spundwand-anker').model)).svg;
-      checks.push(check(free.includes('gb-pile') && !free.includes('gb-anchor') && anch.includes('gb-anchor-head') && textOf(anch).includes('Anker'), 'Spundwand: Bohle, Anker nur wenn verankert'));
+      checks.push(check(free.includes('gb-pile') && !free.includes('gb-anchor') && anch.includes('gb-anchor-head') && textOf(anch).includes('A = ') && textOf(anch).includes(' kN/m'), 'Spundwand: Bohle, Anker nur wenn verankert (mit der Ankerkraft aus den Tabellenbeiwerten)'));
       const ankerY = Number(anch.match(/class="gb-anchor gb-anchor-head" x="[-\d.]+" y="([-\d.]+)"/)[1]) + 8;
       const frame = draw(solve(byId('spundwand-anker').model)).frame;
       checks.push(check(Math.abs(ankerY - frame.toY(0.2 * 6)) < 0.2, 'Spundwand: Anker auf 0.2·H'));
@@ -316,9 +316,11 @@ export function testGroups() {
     const en = withLanguage('en', collect);
     const found = [...new Set([...en.matchAll(new RegExp(GERMAN.source, 'g'))].map((m) => m[0]))];
     checks.push(check(found.length === 0, `Englisch ohne deutsche Wörter${found.length ? `: ${found.join(', ')}` : ''}`));
-    checks.push(check(['GWS', 'Kippachse', 'Anker', 'Raumseite', 'Koten', 'verkleinert'].every((word) => de.includes(word)), 'Deutsch: GWS, Kippachse, Anker, Raumseite, Koten'));
-    checks.push(check(['GWL', 'axis of overturning', 'anchor', 'room side', 'levels', 'reduced scale'].every((word) => en.includes(word)), 'Englisch: GWL, axis of overturning, anchor, room side, levels'));
+    // „Anker“ steht nur ohne Ankerkraft da (abgedeckt); offen heisst es A = … kN/m, seit die Beiwerte aus der Tabelle kommen
     const cover = withLanguage('en', () => solvedAll.map(({ solved }) => textOf(draw(solved, { cover: true }).svg)).join(' | '));
+    const coverDe = withLanguage('de', () => solvedAll.map(({ solved }) => textOf(draw(solved, { cover: true }).svg)).join(' | '));
+    checks.push(check(['GWS', 'Kippachse', 'Raumseite', 'Koten', 'verkleinert'].every((word) => de.includes(word)) && coverDe.includes('Anker'), 'Deutsch: GWS, Kippachse, Anker, Raumseite, Koten'));
+    checks.push(check(['GWL', 'axis of overturning', 'room side', 'levels', 'reduced scale'].every((word) => en.includes(word)) && cover.includes('anchor'), 'Englisch: GWL, axis of overturning, anchor, room side, levels'));
     checks.push(check(!GERMAN.test(cover), 'Englisch abgedeckt ohne deutsche Wörter'));
     const out = withLanguage('en', () => drawFigure(null, null, null, null));
     checks.push(check(lang() === 'de' || lang() === 'en', 'Sprache nach dem Test wiederhergestellt'));

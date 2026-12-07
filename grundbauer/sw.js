@@ -1,7 +1,8 @@
 // Offline-Speicher (Service Worker) für Grundbauer Web: Beim ersten Besuch werden alle Dateien der App
 // gespeichert, danach funktioniert sie auch ohne Internet (ausser der Besucherstatistik).
 // Die Seite selbst kommt zuerst aus dem Netz (damit Updates sofort da sind), sonst aus dem Speicher;
-// alle anderen Dateien tragen eine Versionsnummer (?v=…) und kommen direkt aus dem Speicher.
+// die Module tragen eine Versionsnummer (?v=…) und kommen direkt aus dem Speicher, Dateien ohne Nummer aus dem
+// Speicher dieser Version oder aus dem Netz.
 // Liste und Version setzt tools/stamp-web-version.mjs bei jedem Veröffentlichen. Angemeldet wird er nur auf der
 // Website (js/app.js über shared/sw-update.js).
 //
@@ -13,51 +14,52 @@
 // eine kurze Offline-Seite statt der App.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612070635';
+const VERSION = '202612070716';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612070635",
-  "./css/figure.css?v=202612070635",
-  "./css/grundbauer.css?v=202612070635",
-  "./css/solution-sketch.css?v=202612070635",
-  "./css/solution.css?v=202612070635",
-  "./css/wall-editor.css?v=202612070635",
-  "./js/app.js?v=202612070635",
-  "./js/earth-pressure.js?v=202612070635",
-  "./js/erdinator-file.js?v=202612070635",
-  "./js/examples.js?v=202612070635",
-  "./js/figure.js?v=202612070635",
-  "./js/i18n.js?v=202612070635",
-  "./js/messages-earth.js?v=202612070635",
-  "./js/messages-sheet.js?v=202612070635",
-  "./js/messages-wall.js?v=202612070635",
-  "./js/messages.js?v=202612070635",
-  "./js/model.js?v=202612070635",
-  "./js/profiles.js?v=202612070635",
-  "./js/retaining-wall.js?v=202612070635",
-  "./js/self-check.js?v=202612070635",
-  "./js/shared-lang.js?v=202612070635",
-  "./js/sheet-pile.js?v=202612070635",
-  "./js/solution-parts.js?v=202612070635",
-  "./js/solution-sheet.js?v=202612070635",
-  "./js/solution-sketch.js?v=202612070635",
-  "./js/solution-ui.js?v=202612070635",
-  "./js/solution-wall.js?v=202612070635",
-  "./js/solution.js?v=202612070635",
-  "./js/verdict.js?v=202612070635",
-  "./js/wall-editor.js?v=202612070635",
-  "./shared/dimension.js?v=202612070635",
-  "./shared/export-image.js?v=202612070635",
-  "./shared/flash.js?v=202612070635",
-  "./shared/format.js?v=202612070635",
-  "./shared/header.js?v=202612070635",
-  "./shared/i18n-en.js?v=202612070635",
-  "./shared/i18n.js?v=202612070635",
-  "./shared/sources.js?v=202612070635",
-  "./shared/step-list.js?v=202612070635",
-  "./shared/steps.js?v=202612070635",
-  "./shared/sw-update.js?v=202612070635",
-  "./shared/ui-prefs.js?v=202612070635",
+  "./shared/app.css?v=202612070716",
+  "./css/figure.css?v=202612070716",
+  "./css/grundbauer.css?v=202612070716",
+  "./css/solution-sketch.css?v=202612070716",
+  "./css/solution.css?v=202612070716",
+  "./css/wall-editor.css?v=202612070716",
+  "./js/app.js?v=202612070716",
+  "./js/earth-pressure.js?v=202612070716",
+  "./js/erdinator-file.js?v=202612070716",
+  "./js/examples.js?v=202612070716",
+  "./js/figure.js?v=202612070716",
+  "./js/i18n.js?v=202612070716",
+  "./js/kap8-table.js?v=202612070716",
+  "./js/messages-earth.js?v=202612070716",
+  "./js/messages-sheet.js?v=202612070716",
+  "./js/messages-wall.js?v=202612070716",
+  "./js/messages.js?v=202612070716",
+  "./js/model.js?v=202612070716",
+  "./js/profiles.js?v=202612070716",
+  "./js/retaining-wall.js?v=202612070716",
+  "./js/self-check.js?v=202612070716",
+  "./js/shared-lang.js?v=202612070716",
+  "./js/sheet-pile.js?v=202612070716",
+  "./js/solution-parts.js?v=202612070716",
+  "./js/solution-sheet.js?v=202612070716",
+  "./js/solution-sketch.js?v=202612070716",
+  "./js/solution-ui.js?v=202612070716",
+  "./js/solution-wall.js?v=202612070716",
+  "./js/solution.js?v=202612070716",
+  "./js/verdict.js?v=202612070716",
+  "./js/wall-editor.js?v=202612070716",
+  "./shared/dimension.js?v=202612070716",
+  "./shared/export-image.js?v=202612070716",
+  "./shared/flash.js?v=202612070716",
+  "./shared/format.js?v=202612070716",
+  "./shared/header.js?v=202612070716",
+  "./shared/i18n-en.js?v=202612070716",
+  "./shared/i18n.js?v=202612070716",
+  "./shared/sources.js?v=202612070716",
+  "./shared/step-list.js?v=202612070716",
+  "./shared/steps.js?v=202612070716",
+  "./shared/sw-update.js?v=202612070716",
+  "./shared/ui-prefs.js?v=202612070716",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -111,9 +113,13 @@ self.addEventListener('message', (event) => {
 });
 
 // zuerst im Speicher dieser Version, dann in einem älteren (alte Tabs mit ihren alten Adressen)
-const fromCache = (request, options) => caches.open(CACHE)
-  .then((cache) => cache.match(request, options))
-  .then((hit) => hit || caches.match(request, options));
+const fromCurrent = (request, options) => caches.open(CACHE).then((cache) => cache.match(request, options));
+const fromCache = (request, options) => fromCurrent(request, options).then((hit) => hit || caches.match(request, options));
+// Adressen mit Versionsnummer (?v=…) gehören zu genau einer Version: unter der alten Adresse darf ein alter Tab die
+// alte Datei bekommen. Adressen ohne Nummer (Selbsttest, Schriften, Symbole) sind für jede Version dieselben: Fehlen
+// sie im Speicher dieser Version, kommen sie aus dem Netz und nur offline aus einem älteren Speicher – sonst bekam
+// tests.html nach einem Update die Testdateien der vorigen Version (Live-Selbsttest vom 07.12.2026).
+const versioned = (url) => url.searchParams.has('v');
 
 // kurze Seite, wenn offline etwas anderes als die App aufgerufen wird; in beiden Sprachen (die Wahl liegt im
 // Speicher der Seite, den der Service Worker nicht lesen kann). Aufbau wie in StatiCulator und Fachwerker.
@@ -155,11 +161,17 @@ self.addEventListener('fetch', (event) => {
     return;
   }
   // Dateien: aus dem Speicher, sonst aus dem Netz (und dann merken)
-  event.respondWith(fromCache(request).then((hit) => hit || fetch(request).then((response) => {
+  const network = () => fetch(request).then((response) => {
     if (response.ok && response.type === 'basic') {
       const copy = response.clone();
       caches.open(CACHE).then((cache) => cache.put(request, copy));
     }
     return response;
-  })));
+  });
+  if (versioned(url)) {
+    event.respondWith(fromCache(request).then((hit) => hit || network()));
+    return;
+  }
+  event.respondWith(fromCurrent(request).then((hit) => hit || network()
+    .catch((error) => caches.match(request).then((old) => old || Promise.reject(error)))));
 });

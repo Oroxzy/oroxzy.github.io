@@ -10,7 +10,7 @@
 //   renderSolution(model, ep, extra, { mode, decimals, lang })  mode = 'overview' | 'exam' | 'explain'
 import {
   MODES, STEELS, LIMITS, clone, nextId, activeLayers, passiveLayers, layerNumber, wallSuggestion, emptyModel,
-  sanitizeModel, inputIssues, modelKey, blocksStructure, SKETCH_STYLES, WALL_CM_FIELDS,
+  sanitizeModel, inputIssues, modelKey, blocksStructure, SKETCH_STYLES, DEFAULT_SKETCH_STYLE, WALL_CM_FIELDS,
 } from './model.js';
 import { EXAMPLES } from './examples.js';
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
@@ -336,7 +336,7 @@ export function applyModeDefaults(model) {
 
 export function modeDescription(mode) {
   if (mode === 'atRest') return L('Ruhedruck mit K₀ = 1 − sin φ bis zur Tiefe H: ohne passive Seite und ohne Kohäsion. Wandneigung, Geländeneigung und Wandreibung wirken hier nicht.', 'Earth pressure at rest with K₀ = 1 − sin φ down to depth H: no passive side and no cohesion. Wall inclination, ground slope and wall friction have no effect here.');
-  if (mode === 'sheetPile') return L('Spundwand in gleichmässigem Boden ohne Kohäsion: Länge, Moment und Profil mit den Beiwerten aus deiner Tabelle, dazu der hydraulische Grundbruch. Vorgaben: δ/φ = 1/3, α = β = 0.', 'Sheet pile wall in uniform soil without cohesion: length, moment and section from the coefficients in your table, plus hydraulic heave. Assumptions: δ/φ = 1/3, α = β = 0.');
+  if (mode === 'sheetPile') return L('Spundwand in gleichmässigem Boden ohne Kohäsion: Länge, Moment und Profil mit den Beiwerten aus der Tabelle Kap. 8, dazu der hydraulische Grundbruch. Vorgaben: δ/φ = 1/3, α = β = 0.', 'Sheet pile wall in uniform soil without cohesion: length, moment and section with the coefficients from the chapter-8 table, plus hydraulic heave. Assumptions: δ/φ = 1/3, α = β = 0.');
   if (mode === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck und Setzung. Die Einbindetiefe ergibt sich aus der Geometrie der Mauer.', 'Retaining wall: overturning, sliding, bearing pressure and settlement. The embedment depth follows from the wall geometry.');
   return L('Aktiver Erddruck bis zur Sohle; mit einer Einbindetiefe T > 0 zusätzlich der Erdwiderstand (passiv) und das Verhältnis E_ph / E_ah.', 'Active earth pressure down to excavation level; with an embedment depth T > 0 also the passive resistance and the ratio E_ph / E_ah.');
 }
@@ -746,10 +746,10 @@ export function exampleModel(example) {
   return model;
 }
 
-// Zeichenstil der Skizze (model.view.style): gültiger Wert oder 'simple'
+// Zeichenstil der Skizze (model.view.style): gültiger Wert oder der Standard (Schraffur)
 const styleOf = (model) => {
   const style = model && model.view ? model.view.style : undefined;
-  return SKETCH_STYLES.includes(style) ? style : 'simple';
+  return SKETCH_STYLES.includes(style) ? style : DEFAULT_SKETCH_STYLE;
 };
 
 // Schlüssel für „Zuletzt“ und für „unverändertes Beispiel“: ohne Titel (der wechselt mit der Sprache) und ohne den
@@ -916,7 +916,7 @@ export function statusOf(model, result, available = {}) {
     if (!sheet || !sheet.ok) return bad(errors[0] || L('Die Spundwand liess sich nicht berechnen.', 'The sheet pile wall could not be calculated.'));
     const hydFails = sheet.hydraulic && sheet.hydraulic.needed && sheet.hydraulic.ok === false;
     if (sheet.coef && sheet.coef.ready === false && !Number.isFinite(sheet.L) && !Number.isFinite(sheet.M)) {
-      const text = L('Beiwerte aus deiner Tabelle (Kap. 8) eingeben – dann rechnet die App Länge, Moment und Profil.', 'Enter the coefficients from your table (chapter 8) – then the app calculates length, moment and section.');
+      const text = L('φ ist keine Zeile der Tabelle Kap. 8: Beiwerte selbst eingeben – dann rechnet die App Länge, Moment und Profil.', 'φ is not a row of the chapter-8 table: enter the coefficients yourself – then the app calculates length, moment and section.');
       return hydFails ? bad(`${L('Hydraulischer Grundbruch nicht erfüllt.', 'Hydraulic heave check not satisfied.')} ${text}`) : hint(text);
     }
     const parts = [];
@@ -1754,16 +1754,8 @@ function renderSheetInputs() {
   rows.push(formRow('γ<sub>G</sub>', desc, selectInput('sheetPile.gammaG', desc, [['1', '1.00'], ['1.35', '1.35']], { kind: 'selnum' }), { path: 'sheetPile.gammaG' }));
   $('sheetTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
 
-  const coefs = [];
-  desc = L('Beiwert α für die Länge', 'Coefficient α for the length');
-  coefs.push(formRow('α', desc, numInput('sheetPile.coefAlpha', '', desc, { kind: 'numnull', placeholder: L('aus Tabelle', 'from table') }), { path: 'sheetPile.coefAlpha' }));
-  desc = L('Beiwert β für das Moment', 'Coefficient β for the moment');
-  coefs.push(formRow('β', desc, numInput('sheetPile.coefBeta', '', desc, { kind: 'numnull', placeholder: L('aus Tabelle', 'from table') }), { path: 'sheetPile.coefBeta' }));
-  if (m.sheetPile.anchored) {
-    desc = L('Beiwert δ für die Ankerkraft (0.111 oder 111 ‰)', 'Coefficient δ for the anchor force (0.111 or 111 ‰)');
-    coefs.push(formRow('δ', desc, numInput('sheetPile.coefDelta', '', desc, { kind: 'numnull', placeholder: L('aus Tabelle', 'from table') }), { path: 'sheetPile.coefDelta' }));
-  }
-  $('coefTable').innerHTML = `<tbody>${coefs.join('')}</tbody>`;
+  coefTableSig = '';
+  renderCoefTable();
 
   desc = L('Bodenart für die Mindestsicherheit', 'Soil type for the minimum safety factor');
   const hyd = [formRow(`F<sub>min</sub>`, desc, selectInput('sheetPile.soil', desc, [['fine', L('feinkörnig (1.78)', 'fine-grained (1.78)')], ['coarse', L('grobkörnig (1.56)', 'coarse-grained (1.56)')], ['custom', L('eigener Wert', 'own value')]]), { path: 'sheetPile.soil' })];
@@ -1780,20 +1772,62 @@ function renderSheetInputs() {
   renderCoefNotice();
 }
 
-// „aus deiner Tabelle Kap. 8 für: unverankert, Fall 3, φ = 30°“ und der Hinweis, wenn die Beiwerte für eine andere
-// Situation eingegeben wurden
+// Beiwerte aus der Tabelle Kap. 8 für das Modell ({ found: true, alpha, beta, delta, deltaPerMille, … }) oder null, wenn
+// φ keine Tabellenzeile ist (dann gibt man sie selbst ein) oder der Rechenkern noch fehlt
+function sheetTableCoef(model) {
+  const sheet = mods.sheet;
+  if (!sheet || typeof sheet.tableCoefficients !== 'function' || typeof sheet.coefSituation !== 'function') return null;
+  try {
+    const table = sheet.tableCoefficients(sheet.coefSituation(model));
+    return table && table.found ? table : null;
+  } catch {
+    return null;
+  }
+}
+
+// Beiwerte: aus der Tabelle nur angezeigt, sonst Eingabefelder. Neu gezeichnet nur, wenn sich die Art oder die Werte
+// ändern – sonst verlöre ein Feld beim Tippen den Fokus.
+let coefTableSig = '';
+function renderCoefTable() {
+  const m = state.model;
+  if (m.mode !== 'sheetPile') return;
+  const table = sheetTableCoef(m);
+  const anchored = Boolean(m.sheetPile.anchored);
+  const sig = table ? `table|${anchored}|${table.alpha}|${table.beta}|${table.deltaPerMille}` : `input|${anchored}`;
+  if (sig === coefTableSig) return;
+  coefTableSig = sig;
+  const coefs = [];
+  const shown = (text) => `<output class="gb-coef-value">${text}</output>`;
+  let desc = L('Beiwert α für die Länge', 'Coefficient α for the length');
+  coefs.push(formRow('α', desc, table ? shown(plain(table.alpha)) : numInput('sheetPile.coefAlpha', '', desc, { kind: 'numnull', placeholder: L('eingeben', 'enter') }), { path: 'sheetPile.coefAlpha' }));
+  desc = L('Beiwert β für das Moment', 'Coefficient β for the moment');
+  coefs.push(formRow('β', desc, table ? shown(plain(table.beta)) : numInput('sheetPile.coefBeta', '', desc, { kind: 'numnull', placeholder: L('eingeben', 'enter') }), { path: 'sheetPile.coefBeta' }));
+  if (anchored) {
+    desc = table ? L('Beiwert δ für die Ankerkraft', 'Coefficient δ for the anchor force') : L('Beiwert δ für die Ankerkraft (0.111 oder 111 ‰)', 'Coefficient δ for the anchor force (0.111 or 111 ‰)');
+    coefs.push(formRow('δ', desc, table ? shown(`${plain(table.deltaPerMille)} ‰ = ${plain(table.delta)}`) : numInput('sheetPile.coefDelta', '', desc, { kind: 'numnull', placeholder: L('eingeben', 'enter') }), { path: 'sheetPile.coefDelta' }));
+  }
+  $('coefTable').innerHTML = `<tbody>${coefs.join('')}</tbody>`;
+}
+
+// „aus der Tabelle Kap. 8 für: unverankert, Fall 3, φ = 30°“; liegt φ zwischen den Zeilen, der Hinweis zum Eingeben
+// und der Hinweis, wenn die Beiwerte für eine andere Situation eingegeben wurden
 function renderCoefNotice() {
   const m = state.model;
   if (m.mode !== 'sheetPile') return;
+  renderCoefTable();
   const key = situationKey(m, mods.sheet);
   const c = mods.sheet && typeof mods.sheet.sheetPileCase === 'function'
     ? mods.sheet.sheetPileCase(m.H, Number.isFinite(m.T) ? m.T : 0, m.gws)
     : sheetCaseLocal(m.H, Number.isFinite(m.T) ? m.T : 0, m.gws);
-  setHtml($('coefFor'), `${esc(L('Aus deiner Tabelle Kap. 8 für:', 'From your table (chapter 8) for:'))} <strong>${esc(situationLabel(key))}</strong><br>${esc(sheetCaseText(c))}. ${esc(L('Die Tabelle selbst ist nicht in der App.', 'The table itself is not part of the app.'))}`);
+  const table = sheetTableCoef(m);
+  const head = table
+    ? L('Aus der Tabelle Kap. 8 für:', 'From the chapter-8 table for:')
+    : L('φ ist keine Zeile der Tabelle Kap. 8 (25 bis 40° in Schritten von 2.5°) – Beiwerte selbst eingeben für:', 'φ is not a row of the chapter-8 table (25 to 40° in steps of 2.5°) – enter the coefficients yourself for:');
+  setHtml($('coefFor'), `${esc(head)} <strong>${esc(situationLabel(key))}</strong><br>${esc(sheetCaseText(c))}.`);
   const sp = m.sheetPile;
   const any = [sp.coefAlpha, sp.coefBeta, sp.coefDelta].some((value) => value !== null);
   let html = '';
-  if (any && sp.coefFor && sp.coefFor !== key) {
+  if (!table && any && sp.coefFor && sp.coefFor !== key) {
     html = `<p class="is-warn">${esc(L(`Die Beiwerte wurden für „${situationLabel(sp.coefFor)}“ eingegeben. Jetzt gilt „${situationLabel(key)}“ – bitte in der Tabelle nachsehen und anpassen.`, `The coefficients were entered for “${situationLabel(sp.coefFor)}”. Now “${situationLabel(key)}” applies – please look them up in the table and adjust.`))}`
       + `<br><button type="button" class="small" data-action="coef-confirm">${esc(L('Beiwerte gelten auch hier', 'Coefficients apply here too'))}</button></p>`;
   }
@@ -3315,7 +3349,7 @@ function init() {
   styleMenu.addEventListener('change', (event) => {
     const input = event.target;
     if (!input.matches('input[name="figureStyle"]') || !input.checked || input.value === figureStyle()) return;
-    state.model.view.style = SKETCH_STYLES.includes(input.value) ? input.value : 'simple';
+    state.model.view.style = SKETCH_STYLES.includes(input.value) ? input.value : DEFAULT_SKETCH_STYLE;
     historyKey = 'view.style:';
     changed();
   });

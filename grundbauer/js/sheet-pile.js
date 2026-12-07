@@ -6,8 +6,9 @@
 // ErdinatorEingabeSchichten.SpundwandBodenprofil (Bodenprofil bis zum Spundwandfuss).
 //
 // Unterschiede zur Desktop-App (bewusst):
-// - Die Beiwerte α, β (Länge, Moment) und δ (Ankerkraft) aus Kap. 8 gibt der Nutzer ein (Tabelle nicht im Web).
-//   φ muss darum nicht auf einer Tabellenzeile liegen. δ als Tausenderwert (111) oder Zahl (0.111): Werte > 1 sind
+// - Die Beiwerte α, β (Länge, Moment) und δ (Ankerkraft) kommen wie im Desktop aus der Tabelle Kap. 8
+//   (js/kap8-table.js, seit 07.12.2026 im Web), nur für genaue Tabellenzeilen φ. Liegt φ zwischen zwei Zeilen, gibt
+//   der Nutzer sie selbst ein (Desktop: keine Bemessung). δ als Tausenderwert (111) oder Zahl (0.111): Werte > 1 sind
 //   Tausenderwerte wie im Desktop-Lader.
 // - σ_zul je Stahlsorte ist eine Eingabe (Standard 160 / 180 / 240 N/mm²).
 // - F_min des hydraulischen Grundbruchs auch als eigener Wert.
@@ -20,6 +21,7 @@
 
 import { GAMMA_W, STEELS, activeLayers, passiveLayers } from './model.js';
 import { PROFILES, PROFILE_UNIT } from './profiles.js';
+import { KAP8 } from './kap8-table.js';
 
 const EPS = 1e-9;
 const ANGLE_FIELDS = ['alpha', 'beta', 'alphaP', 'betaP'];
@@ -163,6 +165,27 @@ export function coefSituation(model) {
 // Text-Schlüssel der Situation, z. B. 'unverankert|Fall 3|phi 30'. Die Oberfläche speichert ihn in
 // model.sheetPile.coefFor, sobald der Nutzer Beiwerte eingibt oder bestätigt.
 export const coefSituationKey = (model) => coefSituation(model).key;
+
+// Beiwerte aus der Tabelle Kap. 8 für die Situation { anchored, case, phi }: nur genaue Zeilen φ (keine Interpolation,
+// wie Unterlage und Desktop). Liefert { found, phi, row, case, anchored, alpha, beta, delta, deltaPerMille, rows };
+// found = false, wenn Fall oder φ fehlen oder φ keine Tabellenzeile ist.
+export const KAP8_PHI = KAP8.phi;
+export function tableCoefficients(situation) {
+  const s = situation || {};
+  const kase = s.case;
+  const phi = s.phi;
+  const out = { found: false, phi: finite(phi) ? phi : null, row: -1, case: kase, anchored: Boolean(s.anchored), alpha: null, beta: null, delta: null, deltaPerMille: null, rows: KAP8.phi };
+  if (!(kase >= 1 && kase <= 4) || !finite(phi)) return out;
+  const row = KAP8.phi.findIndex((value) => Math.abs(value - phi) < 1e-6);
+  if (row < 0) return out;
+  const table = out.anchored ? KAP8.anchored : KAP8.cantilever;
+  Object.assign(out, { found: true, row, alpha: table.alpha[row][kase - 1], beta: table.beta[row][kase - 1] });
+  if (out.anchored) {
+    out.deltaPerMille = KAP8.deltaPerMille[row][kase - 1];
+    out.delta = out.deltaPerMille / 1000;
+  }
+  return out;
+}
 
 // Eingegebene Beiwerte lesen; δ > 1 gilt als Tausenderwert (111 → 0.111).
 export function readCoefficients(sheetPile, need) {
@@ -344,7 +367,7 @@ function emptyResult(model) {
     u: sp.u, gammaG: sp.gammaG, sigma: { ...SIGMA_DEFAULT, ...(sp.sigma || {}) },
     profile: null, soil: null, phi: null, gamma: null,
     case: null, situation: null, need: Boolean(sp.anchored) ? ['alpha', 'beta', 'delta'] : ['alpha', 'beta'],
-    coef: { alpha: null, beta: null, delta: null, deltaInput: null, deltaPerMille: false, missing: [], invalid: [], ready: false, forKey: '', stale: false },
+    coef: { alpha: null, beta: null, delta: null, deltaInput: null, deltaPerMille: false, missing: [], invalid: [], ready: false, forKey: '', stale: false, source: null, table: null },
     Hfict: null, qStandard: false, surcharge: false, L: null, Treq: null, Lexisting: null, reserve: null, M: null, A: null,
     anchorDepth: Boolean(sp.anchored) && finite(model.H) ? ANCHOR_RATIO * model.H : null,
     W: null, profiles: [],
@@ -412,19 +435,29 @@ export function computeSheetPile(model, ep = null) { // eslint-disable-line no-u
   r.situation = situation;
   r.need = situation.need;
 
-  // Beiwerte
-  const { coef, missing, invalid } = readCoefficients(sp, situation.need);
-  Object.assign(r.coef, coef, { missing, invalid, ready: !missing.length && !invalid.length, forKey: typeof sp.coefFor === 'string' ? sp.coefFor : '' });
-  for (const name of invalid) err('spCoefInvalid', { name });
-  const situationParams = { anchored: situation.anchored, case: situation.case, phi: situation.phi, names: situation.need };
-  if (missing.length) warn('spCoefMissing', { ...situationParams, missing });
-  if (missing.length < situation.need.length && soil.ok) {
-    if (!r.coef.forKey) {
-      r.coef.stale = true;
-      warn('spCoefUnconfirmed', { expected: situation.key });
-    } else if (r.coef.forKey !== situation.key) {
-      r.coef.stale = true;
-      warn('spCoefStale', { expected: situation.key, given: r.coef.forKey });
+  // Beiwerte: aus der Tabelle Kap. 8, wenn φ eine Tabellenzeile ist; sonst eingegeben (eingegebene Werte gelten dann
+  // nicht, wenn die Tabelle die Situation kennt)
+  const table = soil.ok ? tableCoefficients(situation) : { found: false };
+  if (table.found) {
+    Object.assign(r.coef, {
+      alpha: table.alpha, beta: table.beta, delta: table.delta, deltaInput: table.deltaPerMille, deltaPerMille: table.anchored,
+      missing: [], invalid: [], ready: true, forKey: situation.key, stale: false, source: 'table', table,
+    });
+  } else {
+    const { coef, missing, invalid } = readCoefficients(sp, situation.need);
+    Object.assign(r.coef, coef, { missing, invalid, ready: !missing.length && !invalid.length, forKey: typeof sp.coefFor === 'string' ? sp.coefFor : '', source: 'input', table: null });
+    for (const name of invalid) err('spCoefInvalid', { name });
+    const situationParams = { anchored: situation.anchored, case: situation.case, phi: situation.phi, names: situation.need };
+    if (soil.ok && finite(situation.phi) && situation.case >= 1) warn('spCoefNotInTable', { phi: situation.phi, rows: KAP8.phi });
+    if (missing.length) warn('spCoefMissing', { ...situationParams, missing });
+    if (missing.length < situation.need.length && soil.ok) {
+      if (!r.coef.forKey) {
+        r.coef.stale = true;
+        warn('spCoefUnconfirmed', { expected: situation.key });
+      } else if (r.coef.forKey !== situation.key) {
+        r.coef.stale = true;
+        warn('spCoefStale', { expected: situation.key, given: r.coef.forKey });
+      }
     }
   }
 
