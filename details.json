@@ -195,7 +195,7 @@
       "Fundament: Streifen- oder Rechteckfundament mit Sohlpressung (auch ausmittig), Grundbruch nach der erweiterten Tragfähigkeitsformel mit Form-, Tiefen- und Neigungsbeiwerten – drainiert oder undrainiert, mit Grundwasser und Auflast – samt Höchstlast, dazu Setzung über Einflusswerte im geschichteten Boden",
       "Skizze im Massstab mit Schichten, Wand, Grundwasser und Druckflächen – normal, überlagert (aktiv − passiv) oder mit integrierter Kohäsion; bei der Böschung mit Gleitkreis, Lamellen und Gleitfuge, beim Fundament mit Bruchkörper, Sohldruck und Draufsicht",
       "Drei Stufen im Lösungsweg: Übersicht, Prüfung und Erklärt; „Eigene Lösung prüfen“ verdeckt die Ergebnisse",
-      "15 Beispiele von der Kellerwand über die verankerte Spundwand und die Böschung mit Hangwasser bis zum Fundament auf weichem Ton",
+      "21 Beispiele von der Kellerwand über die verankerte Spundwand und die Böschung mit Hangwasser bis zum Fundament auf weichem Ton",
       "Aufgaben als Datei speichern und wieder öffnen (.json oder .erdinator), Link teilen, zuletzt bearbeitete Aufgaben, Rückgängig",
       "Deutsch und Englisch, Dark Mode, Druck und PDF"
     ],
@@ -224,7 +224,7 @@
     "notes": "Grundbauer ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
     "languages": ["de", "en"],
     "en": {
-      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle –, and calculates bearing pressure, bearing capacity by the extended bearing capacity formula with the maximum load, and settlement for strip and rectangular footings. The sketch shows layers, wall and pressure areas, the slip circle or the failure zone below the footing to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 15 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle –, and calculates bearing pressure, bearing capacity by the extended bearing capacity formula with the maximum load, and settlement for strip and rectangular footings. The sketch shows layers, wall and pressure areas, the slip circle or the failure zone below the footing to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 21 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
       "card": {
         "line": "For earth pressure, sheet piles, retaining walls, slopes and footings with worked solutions",
         "system": [
@@ -246,7 +246,7 @@
         "Footing: strip or rectangular footing with bearing pressure (also eccentric), bearing capacity by the extended bearing capacity formula with shape, depth and inclination factors – drained or undrained, with groundwater and surcharge – including the maximum load, plus settlement from influence values in layered soil",
         "Sketch to scale with layers, wall, groundwater and pressure areas – normal, superimposed (active − passive) or with cohesion integrated; for slopes with slip circle, slices and slip plane, for footings with failure zone, bearing pressure and plan view",
         "Three levels of the worked solution: overview, exam and explained; “check your own solution” hides the results",
-        "15 examples from a basement wall, an anchored sheet pile wall and a slope with slope water to a footing on soft clay",
+        "21 examples from a basement wall, an anchored sheet pile wall and a slope with slope water to a footing on soft clay",
         "Save tasks as a file and open them again (.json or .erdinator), share link, recently edited tasks, undo",
         "German and English, dark mode, print and PDF"
       ],
