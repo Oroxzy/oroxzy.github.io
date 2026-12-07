@@ -175,16 +175,16 @@
   },
   "Grundbauer": {
     "card": {
-      "line": "Für Erddruck, Spundwand, Stützmauer und Böschung mit Lösungsweg",
+      "line": "Für Erddruck, Spundwand, Stützmauer, Böschung und Fundament mit Lösungsweg",
       "system": [
         "Erddruck nach Coulomb und Ruhedruck",
-        "Spundwand mit Grundbruch",
-        "Stützmauer und Gleitkreis nach Bishop"
+        "Spundwand, Stützmauer und Böschung",
+        "Fundament: Grundbruch und Setzung"
       ]
     },
-    "tagline": "Erddruck, Spundwand, Stützmauer und Böschung im Browser rechnen und den Lösungsweg Schritt für Schritt verstehen.",
+    "tagline": "Erddruck, Spundwand, Stützmauer, Böschung und Fundament im Browser rechnen und den Lösungsweg Schritt für Schritt verstehen.",
     "features": [
-      "Fünf Berechnungen: Erddruck aktiv und passiv, Ruhedruck, Spundwand, Stützmauer und Böschung",
+      "Sechs Berechnungen: Erddruck aktiv und passiv, Ruhedruck, Spundwand, Stützmauer, Böschung und Fundament",
       "Erddruckbeiwerte K_ah und K_ph nach Coulomb für mehrere Schichten, mit Wandneigung α, Geländeneigung β und Wandreibung δ",
       "Kohäsion, Grundwasser mit Wasserdruck, Auflast q und Einbindetiefe mit Erdwiderstand vor der Wand",
       "Ruhedruck mit K₀ = 1 − sin φ, zum Beispiel für Kellerwände",
@@ -192,9 +192,10 @@
       "Nachweis gegen hydraulischen Grundbruch für fein- und grobkörnige Böden",
       "Winkelstützmauer mit Vorschlagswerten aus der Wandhöhe: Kippen um eine wählbare Kippachse, Gleiten, Sohldruck mit Kernweite und Setzung",
       "Böschung: unendlich lange Böschung, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop mit Suche des massgebenden Kreises – mit Schichten, Grundwasser oder Hangwasser und Auflast",
-      "Skizze im Massstab mit Schichten, Wand, Grundwasser und Druckflächen – normal, überlagert (aktiv − passiv) oder mit integrierter Kohäsion; bei der Böschung mit Gleitkreis, Lamellen und Gleitfuge",
+      "Fundament: Streifen- oder Rechteckfundament mit Sohlpressung (auch ausmittig), Grundbruch nach der erweiterten Tragfähigkeitsformel mit Form-, Tiefen- und Neigungsbeiwerten – drainiert oder undrainiert, mit Grundwasser und Auflast – samt Höchstlast, dazu Setzung über Einflusswerte im geschichteten Boden",
+      "Skizze im Massstab mit Schichten, Wand, Grundwasser und Druckflächen – normal, überlagert (aktiv − passiv) oder mit integrierter Kohäsion; bei der Böschung mit Gleitkreis, Lamellen und Gleitfuge, beim Fundament mit Bruchkörper, Sohldruck und Draufsicht",
       "Drei Stufen im Lösungsweg: Übersicht, Prüfung und Erklärt; „Eigene Lösung prüfen“ verdeckt die Ergebnisse",
-      "12 Beispiele von der Kellerwand über die verankerte Spundwand bis zur Böschung mit Hangwasser",
+      "15 Beispiele von der Kellerwand über die verankerte Spundwand und die Böschung mit Hangwasser bis zum Fundament auf weichem Ton",
       "Aufgaben als Datei speichern und wieder öffnen (.json oder .erdinator), Link teilen, zuletzt bearbeitete Aufgaben, Rückgängig",
       "Deutsch und Englisch, Dark Mode, Druck und PDF"
     ],
@@ -203,36 +204,38 @@
       "Wandhöhe H, Einbindetiefe T, Grundwasserspiegel, Auflast q, Neigungen α und β, Wandreibung δ",
       "Spundwand: Verankerung, Bodenart und Stahlsorte; α, β, δ nur, wenn φ zwischen zwei Tabellenzeilen liegt",
       "Stützmauer: Abmessungen in cm, Kippachse, Partialfaktoren und Steifemodul M_E für die Setzung",
-      "Böschung: Höhe, Neigung als Winkel oder 1 : n, Wasser waagrecht oder hangparallel, Auflast mit Abstand und Breite, erforderliche Sicherheit"
+      "Böschung: Höhe, Neigung als Winkel oder 1 : n, Wasser waagrecht oder hangparallel, Auflast mit Abstand und Breite, erforderliche Sicherheit",
+      "Fundament: Form, Breite b, Länge l, Einbindetiefe t, ständige und veränderliche Last mit Ausmitte und Lastneigung δ_R, Neigung von Sohle und Gelände, Partialfaktoren; für die Setzung M_E je Schicht und die Grenztiefe z_s"
     ],
     "outputs": [
       "Erddruckbeiwerte, Spannungen und Erddruckkräfte je Schicht mit Lage der Resultierenden, Wasserdruck",
       "Spundwand: Länge, Moment, Ankerkraft, Profilvorschlag und Sicherheit gegen hydraulischen Grundbruch",
       "Stützmauer: Sicherheit gegen Kippen und Gleiten, Sohldruck σ_max und σ_min, Setzung",
       "Böschung: Sicherheit nach drei Verfahren, massgebender Gleitkreis mit Lamellentabelle und Iteration",
+      "Fundament: Sohlpressung und reduzierte Fläche, Tragfähigkeitsbeiwerte mit allen Faktoren, Grundbruchwiderstand mit Nachweis und Höchstlast, Setzung mit Tabelle je Schicht",
       "Lösungsweg Schritt für Schritt mit allen Zwischenwerten"
     ],
     "useCases": [
       "Eigene Lösungen von Grundbau-Aufgaben kontrollieren",
-      "Erddruck, Spundwand, Stützmauer und Böschung Schritt für Schritt nachvollziehen",
+      "Erddruck, Spundwand, Stützmauer, Böschung und Fundament Schritt für Schritt nachvollziehen",
       "Für die Prüfung üben mit verdeckter Lösung",
       "Varianten schnell durchrechnen, etwa eine andere Einbindetiefe oder Fundamentbreite"
     ],
     "notes": "Grundbauer ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
     "languages": ["de", "en"],
     "en": {
-      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, and checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle. The sketch shows layers, wall and pressure areas or the slip circle to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 12 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle –, and calculates bearing pressure, bearing capacity by the extended bearing capacity formula with the maximum load, and settlement for strip and rectangular footings. The sketch shows layers, wall and pressure areas, the slip circle or the failure zone below the footing to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 15 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
       "card": {
-        "line": "For earth pressure, sheet piles, retaining walls and slopes with worked solutions",
+        "line": "For earth pressure, sheet piles, retaining walls, slopes and footings with worked solutions",
         "system": [
           "Coulomb earth pressure and at rest",
-          "Sheet pile wall with heave check",
-          "Retaining wall and Bishop slip circle"
+          "Sheet piles, retaining walls and slopes",
+          "Footing: bearing capacity, settlement"
         ]
       },
-      "tagline": "Calculate earth pressure, sheet pile walls, retaining walls and slopes in the browser and follow the solution step by step.",
+      "tagline": "Calculate earth pressure, sheet pile walls, retaining walls, slopes and footings in the browser and follow the solution step by step.",
       "features": [
-        "Five calculations: active and passive earth pressure, earth pressure at rest, sheet pile wall, retaining wall and slope",
+        "Six calculations: active and passive earth pressure, earth pressure at rest, sheet pile wall, retaining wall, slope and footing",
         "Earth pressure coefficients K_ah and K_ph after Coulomb for several layers, with wall inclination α, ground slope β and wall friction δ",
         "Cohesion, groundwater with water pressure, surcharge q and embedment with passive resistance in front of the wall",
         "Earth pressure at rest with K₀ = 1 − sin φ, for example for basement walls",
@@ -240,9 +243,10 @@
         "Check against hydraulic heave for fine- and coarse-grained soils",
         "Cantilever retaining wall with suggested dimensions from the wall height: overturning about a selectable axis, sliding, bearing pressure with core width and settlement",
         "Slope: infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle – with layers, groundwater or slope water and surcharge",
-        "Sketch to scale with layers, wall, groundwater and pressure areas – normal, superimposed (active − passive) or with cohesion integrated; for slopes with slip circle, slices and slip plane",
+        "Footing: strip or rectangular footing with bearing pressure (also eccentric), bearing capacity by the extended bearing capacity formula with shape, depth and inclination factors – drained or undrained, with groundwater and surcharge – including the maximum load, plus settlement from influence values in layered soil",
+        "Sketch to scale with layers, wall, groundwater and pressure areas – normal, superimposed (active − passive) or with cohesion integrated; for slopes with slip circle, slices and slip plane, for footings with failure zone, bearing pressure and plan view",
         "Three levels of the worked solution: overview, exam and explained; “check your own solution” hides the results",
-        "12 examples from a basement wall and an anchored sheet pile wall to a slope with slope water",
+        "15 examples from a basement wall, an anchored sheet pile wall and a slope with slope water to a footing on soft clay",
         "Save tasks as a file and open them again (.json or .erdinator), share link, recently edited tasks, undo",
         "German and English, dark mode, print and PDF"
       ],
@@ -251,18 +255,20 @@
         "Wall height H, embedment T, groundwater level, surcharge q, inclinations α and β, wall friction δ",
         "Sheet pile wall: anchorage, soil type and steel grade; α, β, δ only when φ lies between two table rows",
         "Retaining wall: dimensions in cm, overturning axis, partial factors and constrained modulus M_E for settlement",
-        "Slope: height, inclination as angle or 1 : n, horizontal or slope-parallel water, surcharge with distance and width, required factor of safety"
+        "Slope: height, inclination as angle or 1 : n, horizontal or slope-parallel water, surcharge with distance and width, required factor of safety",
+        "Footing: shape, width b, length l, embedment t, permanent and variable load with eccentricity and load inclination δ_R, inclination of base and ground, partial factors; for settlement M_E per layer and the limit depth z_s"
       ],
       "outputs": [
         "Earth pressure coefficients, stresses and earth pressure forces per layer with the position of the resultant, water pressure",
         "Sheet pile wall: length, moment, anchor force, profile suggestion and safety against hydraulic heave",
         "Retaining wall: safety against overturning and sliding, bearing pressure σ_max and σ_min, settlement",
         "Slope: factor of safety by three methods, critical slip circle with table of slices and iteration",
+        "Footing: bearing pressure and reduced area, bearing capacity factors with all correction factors, bearing resistance with check and maximum load, settlement with a table per layer",
         "Worked solution step by step with all intermediate values"
       ],
       "useCases": [
         "Check your own solutions to geotechnical exercises",
-        "Follow earth pressure, sheet pile walls, retaining walls and slopes step by step",
+        "Follow earth pressure, sheet pile walls, retaining walls, slopes and footings step by step",
         "Practise for exams with the solution hidden",
         "Quickly try variants, such as a different embedment or footing width"
       ],
