@@ -2074,8 +2074,9 @@ function handleAction(action, button) {
 function fitDesign(design, model, hint) {
   const d = clone(design);
   if (!d || !d.beam || !d.column) return design;
-  // ein von Hand gewähltes Profil gehört zur alten Aufgabe: im neuen System wieder automatisch wählen
+  // ein von Hand gewähltes Profil (Flachstahl: die Höhe) gehört zur alten Aufgabe: im neuen System wieder automatisch
   d.beam.profile = '';
+  d.beam.flatH = null;
   d.column.profile = '';
   if (hint) {
     if (hint.tab === 'beam' || hint.tab === 'column') d.tab = hint.tab;

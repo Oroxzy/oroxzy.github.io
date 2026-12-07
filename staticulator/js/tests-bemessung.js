@@ -2,12 +2,12 @@
 // nachgerechnet, Musterlösungen aus dem Unterricht. Ohne Werte aus gekauften Tabellenwerken (der Vergleich mit
 // SZS C4/C5 und den Holzbautabellen läuft privat im BeamSmith-Repo, tools/abgleich-tabellen.mjs).
 import { solve, internalForces } from './statik.js';
-import { deflection, steelColumn, steelAxis, timberColumn, steelBeam, timberBeam, maxSpan, kcTableRow, steelTension, timberTension, STEEL_GRADES, TIMBER } from './bemessung.js';
+import { deflection, steelColumn, steelAxis, timberColumn, steelBeam, timberBeam, maxSpan, kcTableRow, steelTension, timberTension, STEEL_GRADES, TIMBER, flatProfiles } from './bemessung.js';
 import { PROFILES } from '../data/profiles.js';
 import { profileRecord } from '../shared/steel-sections.js';
 import { steelSectionSvg, timberSectionSvg } from '../shared/section-svg.js';
 import { termsBox } from '../shared/design-terms.js';
-import { renderDesignHtml, defaultDesign } from './design-ui.js';
+import { renderDesignHtml, defaultDesign, sanitizeDesign } from './design-ui.js';
 import { stepOutline, outlineErrors } from '../shared/steps.js';
 import { beamOutlineChecks, timberBeamTableChecks } from '../shared/tests-beam.js';
 import { columnOutlineChecks, tensionOutlineChecks } from '../shared/tests-column.js';
@@ -153,6 +153,52 @@ function beamDesignTests() {
   return { title: 'Träger', source: 'Biegung und Schub', checks };
 }
 
+// Flachstahl und Blech als Träger (Profilreihe FL, Vollquerschnitt b × h, gleich wie BeamSmith Web)
+function flatTests() {
+  const checks = [];
+  const flat = (b, h) => flatProfiles(b, h).find((p) => p.h === h);
+  // Platte 1: Flachstahl 50 × 10 flach liegend: W_pl = 50 · 10² / 4 = 1250 mm³ = 1.25 cm³, A_v = A = 5 cm²
+  // (EN 1993-1-1 6.2.6(3)h); S235: M_Rd = 1.25 · 23.5 / 1.05 = 27.98 kNcm, V_Rd = 5 · 23.5 / (√3 · 1.05) = 64.6 kN
+  const p1 = flat(50, 10);
+  const r1 = steelBeam({ profile: p1, grade: 'S235', Md: 0.2, Vd: 2 });
+  checks.push({ ok: p1.n === 'FL 50/10' && near(r1.W, 1.25, 1e-12) && near(r1.mRd, (1.25 * 23.5) / 1.05 / 100, 1e-12) && near(r1.av, 5, 1e-12) && near(r1.vRd, (5 * 23.5) / (Math.sqrt(3) * 1.05), 1e-12) && r1.cls === 1 && r1.ok,
+    text: `FL 50/10 S235: W_pl = ${r1.W.toFixed(3)} cm³, M_Rd = ${r1.mRd.toFixed(4)} kNm (soll 0.2798), A_v = A = ${r1.av.toFixed(2)} cm², V_Rd = ${r1.vRd.toFixed(1)} kN, Klasse ${r1.cls}` });
+  // jede Stahlsorte: f_y 235, 275, 355, 420, 440 (S450, t ≤ 40 mm), 460
+  const grades = Object.keys(STEEL_GRADES);
+  const byGrade = grades.map((g) => [g, steelBeam({ profile: p1, grade: g, Md: 0.2, Vd: 0 })]);
+  checks.push({ ok: grades.join(',') === 'S235,S275,S355,S420,S450,S460' && STEEL_GRADES.S450 === 440 && byGrade.every(([g, r]) => near(r.mRd, (1.25 * STEEL_GRADES[g]) / 10 / 1.05 / 100, 1e-12)),
+    text: `FL 50/10 in jeder Güte: ${byGrade.map(([g, r]) => `${g} ${r.mRd.toFixed(3)}`).join(', ')} kNm` });
+  // Platte 2: Blech 250 × 4: W_pl = 250 · 4² / 4 = 1000 mm³ = 1 cm³; S355: M_Rd = 35.5 / 1.05 = 33.81 kNcm
+  const r2 = steelBeam({ profile: flat(250, 4), grade: 'S355', Md: 0.3, Vd: 0 });
+  checks.push({ ok: near(r2.W, 1, 1e-12) && near(r2.mRd, 35.5 / 1.05 / 100, 1e-12) && r2.ok && !steelBeam({ profile: flat(250, 4), grade: 'S355', Md: 0.35, Vd: 0 }).ok,
+    text: `Blech 250/4 S355: W_pl = ${r2.W.toFixed(3)} cm³, M_Rd = ${r2.mRd.toFixed(4)} kNm (soll 0.3381); M_d = 0.35 kNm reicht nicht` });
+  // Dicke über 40 mm: f_y abgemindert (S355 bei t = 50 mm: 335 N/mm²), über 80 mm nicht geregelt (nie erfüllt)
+  const thick = steelBeam({ profile: flat(100, 50), grade: 'S355', Md: 1, Vd: 0 });
+  const tooThick = steelBeam({ profile: flat(100, 100), grade: 'S355', Md: 1, Vd: 0 });
+  checks.push({ ok: thick.fy === 335 && thick.fyReduced && near(thick.mRd, ((100 * 50 * 50) / 4 / 1000) * 33.5 / 1.05 / 100, 1e-12) && tooThick.tooThick && !tooThick.ok,
+    text: `FL 100/50 S355: f_y = ${thick.fy} N/mm² (t > 40 mm), FL 100/100: t > 80 mm nicht nachgewiesen` });
+  checks.push({ ok: Math.max(...flatProfiles(200).map((p) => p.h)) === 80 && Math.max(...flatProfiles(50).map((p) => p.h)) === 500 && flatProfiles(50, 37).some((p) => p.h === 37),
+    text: 'Höhen: b = 200 mm bis h = 80 mm (Dicke ≤ 80 mm), b = 50 mm bis 500 mm, h = 37 mm von Hand dabei' });
+  // Bemessung: Breite b, Höhe automatisch bzw. von Hand; ohne b ein Hinweis; zu grosse Last „Kein Flachstahl reicht“
+  const tables = { profiles: PROFILES };
+  const design = (beam) => { const d = defaultDesign(); Object.assign(d.beam, { source: 'manual', family: 'FL', grade: 'S235', flatB: 50, flatH: null, M: 0.2, V: 2 }, beam); return renderDesignHtml(d, null, { tables }); };
+  const auto = design({});
+  const byHand = design({ flatH: 10, grade: 'S450' });
+  const none = design({ M: 1000 });
+  const noB = design({ flatB: null });
+  const edge = design({ flatB: 10, flatH: 50, M: 0.5 });
+  checks.push({ ok: auto.top.includes('FL 50/10') && auto.top.includes('Höhe automatisch') && !outlineErrors(stepOutline(auto.steps), true).length && auto.steps.includes('Vollquerschnitt'),
+    text: 'FL, b = 50 mm, M_d = 0.2 kNm: kleinste passende Höhe FL 50/10 „Höhe automatisch“, Lösungsweg mit Vollquerschnitt ohne Formfehler' });
+  checks.push({ ok: byHand.top.includes('FL 50/10 · S450') && !byHand.top.includes('Höhe automatisch') && byHand.top.includes('data-flat') && byHand.top.includes('Höhen bei b = 50 mm'),
+    text: 'FL 50/10 S450 von Hand (Feld „Höhe h“): gewählt, Liste „Höhen bei b = 50 mm“ (Zeile setzt die Höhe)' });
+  checks.push({ ok: none.top.includes('Kein Flachstahl reicht') && none.top.includes('Keine Höhe bis 500 mm reicht bei b = 50 mm') && noB.top.includes('Bitte die Breite b eingeben.') && edge.top.includes('hochkant (h/b = 5.0)'),
+    text: 'M_d = 1000 kNm: „Kein Flachstahl reicht“ (bis h = 500 mm); ohne b ein Hinweis; FL 10/50 hochkant: Hinweis Kippen' });
+  const kept = sanitizeDesign({ beam: { family: 'FL', grade: 'S450', flatB: 250, flatH: 4 }, column: { family: 'FL', grade: 'S420' } });
+  checks.push({ ok: kept.beam.family === 'FL' && kept.beam.grade === 'S450' && kept.beam.flatB === 250 && kept.beam.flatH === 4 && kept.column.family === 'HEB' && kept.column.grade === 'S420',
+    text: 'Gespeichert: Träger FL S450 b/h = 250/4 bleibt; Stütze ohne Flachstahl (HEB), S420 bleibt' });
+  return { title: 'Flachstahl und Blech', source: 'EN 1993-1-1 6.2.5, 6.2.6(3)h, Tab. 3.1; gleich wie BeamSmith Web (shared/steel-sections.js flatRecord)', checks };
+}
+
 // Zugstab (Hänger): N_t,Rd = A · f_y / γ_M1 (Stahl), f_t,0,d · η_w · A (Holz)
 function tensionTests() {
   const checks = [];
@@ -168,7 +214,7 @@ function tensionTests() {
 }
 
 export function runDesignTests() {
-  return [deflectionTests(), columnTests(), beamDesignTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests()];
+  return [deflectionTests(), columnTests(), beamDesignTests(), flatTests(), tensionTests(), sketchTests(), ...courseTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests()];
 }
 
 // Trägernachweis: dieselben Schritte und Nachweiszeilen wie BeamSmith Web für dieselben Fälle (Erwartung in

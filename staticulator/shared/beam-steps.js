@@ -24,6 +24,13 @@ const rel = (calc, shown) => relation(calc, shown);
 // dasselbe in HTML-Text (Angaben, Hinweise)
 const relText = (calc, shown) => (relation(calc, shown) === '=' ? '=' : '≈');
 const num = (text) => Number(text);
+// mindestens sig gültige Stellen (aber nie weniger als digits Dezimalen): kleine Werte wie beim Flachstahl
+// (I = 0.417 cm⁴, M_Rd = 0.280 kNm) bleiben lesbar
+export function sigFixed(value, digits, sig = 3) {
+  if (!Number.isFinite(value) || Math.abs(value) < 1e-12) return f(value, digits);
+  const need = sig - 1 - Math.floor(Math.log10(Math.abs(value)));
+  return f(value, Math.min(6, Math.max(digits, need)));
+}
 // Schnittgrössen in der Bemessung mit mindestens zwei Dezimalen (mit einer gehen die Zeilen danach selten auf)
 export const designDigits = (decimals) => Math.max(2, Number.isFinite(decimals) ? decimals : 2);
 // Nötige Auflagerlänge: aufgerundet auf ganze mm (ein Mindestmass darf nicht abgerundet werden)
@@ -214,8 +221,10 @@ export function spanStep(number, qd, mRd, vRd, step) {
   if (!(qd > 0)) return '';
   const s = maxSpan(mRd, vRd, qd);
   let body = '';
-  const vText = f(vRd, 1);
-  const mText = f(mRd, 1);
+  // unter 1 kN bzw. 1 kNm (Flachstahl) mit drei gültigen Stellen
+  const small = (v) => (Math.abs(v) < 1 ? sigFixed(v, 1) : f(v, 1));
+  const vText = small(vRd);
+  const mText = small(mRd);
   const qText = f(qd, 2);
   const lV = f(s.lV, 2);
   const lM = f(s.lM, 2);
@@ -238,14 +247,41 @@ function wBarLine(I, p, wBar) {
   return eq(`\\bar{W}_y = \\dfrac{I_y}{(h - t_f)/2} = \\dfrac{${iText}}{(${hText} - ${tfText})/2} ${rel(calc, result)} ${result}${unit('cm^3')}`);
 }
 
+// Flachstahl, Blech: Querschnittswerte aus b und h (mm) mit Formel, dann in cm. Um y ist h die Höhe in Lastrichtung,
+// um z (BeamSmith: Achse z) tauschen b und h die Rollen. fv: Zahlen mit drei gültigen Stellen (steelBeamSteps)
+function flatValues(p, axis, chosen, count, fv) {
+  const z = axis === 'z';
+  const [across, along] = z ? [p.h, p.b] : [p.b, p.h];
+  const [nAcross, nAlong] = z ? ['h', 'b'] : ['b', 'h'];
+  const aText = mm(across);
+  const lText = mm(along);
+  const iMm = (num(aText) * num(lText) ** 3) / 12;
+  const iMmText = f(iMm, 0);
+  const iText = fv(z ? p.Iz : p.Iy, 0);
+  const den = chosen.plastic ? 4 : 6;
+  const wMm = (num(aText) * num(lText) ** 2) / den;
+  const wMmText = f(wMm, 0);
+  const wText = fv(chosen.wOne, 1);
+  const kind = chosen.plastic ? 'pl' : 'el';
+  return given(tr`Flachstahl / Blech, Vollquerschnitt b × h = ${mm(p.b)} × ${mm(p.h)} mm, Eigengewicht ${fv(p.g, 1)} kg/m${count > 1 ? t(' (je Profil)') : ''}`)
+    + eq(`I_${axis} = \\dfrac{${nAcross} \\cdot ${nAlong}^3}{12} = \\dfrac{${aText} \\cdot ${lText}^3}{12} ${rel(iMm, iMmText)} ${iMmText}\\,\\text{mm}^4 ${rel(num(iMmText) / 1e4, iText)} ${iText}${unit('cm^4')}`)
+    + eq(`W_{${kind},${axis}} = \\dfrac{${nAcross} \\cdot ${nAlong}^2}{${den}} = \\dfrac{${aText} \\cdot ${lText}^2}{${den}} ${rel(wMm, wMmText)} ${wMmText}\\,\\text{mm}^3 ${rel(num(wMmText) / 1000, wText)} ${wText}${unit('cm^3')}`)
+    + given(t('Vollquerschnitt: Er beult nicht örtlich, Querschnittsklasse 1.'));
+}
+
 // input: actions, decimals, profile (Profilwerte wie beam-check.js), name (Titel „Gewählt: …“, sonst profile.n),
 // grade (für die Nachschlage-Marke C5), fy, chosen (steelBeam mit sls: serviceabilityChecks oder null), hint
 // (Untertitel „Gewählt“), limit, qSpan, gradeNote (Hinweis zur Güte, BeamSmith: Profil ohne eigene Güte),
 // sketch (eigene Querschnittsskizze, BeamSmith: Rundrohr, Katalogumriss), perMetre (Werte je Meter Wand),
 // perMetreFrom ({ b mm, I cm⁴, W cm³, g kg/m } des Einzelprofils, das für die Spundwand je Meter umgerechnet ist)
 export function steelBeamSteps(input, hooks) {
-  const { actions, decimals, profile: p, chosen, grade, fy, hint, limit, qSpan = 0 } = input;
+  const { actions, decimals, profile: p, chosen, grade, hint, limit, qSpan = 0 } = input;
   const { step, proof } = hooks;
+  // f_y wie gerechnet (Flachstahl über 40 mm Dicke abgemindert, beam-check.js)
+  const fy = chosen.fy || input.fy;
+  // Flachstahl, Blech: Vollquerschnitt mit Formeln statt Profilwerten, kleine Werte mit drei gültigen Stellen
+  const flat = sectionKind(p) === 'RECT';
+  const fv = (value, digits) => (flat ? sigFixed(value, digits) : f(value, digits));
   const axis = chosen.axis === 'z' ? 'z' : 'y';
   const count = chosen.count > 1 ? chosen.count : 1;
   const tot = count > 1 ? ',tot' : '';
@@ -270,9 +306,11 @@ export function steelBeamSteps(input, hooks) {
   // M_d in kNcm aus dem Wert, der in Schritt 1 steht (6.60 kNm → 660.0 kNcm, nicht 659.6)
   const mdKncm = f(num(f(actions.Md, designDigits(decimals))) * 100, 1);
   const fyText = f(fy / 10, 1);
-  const wErfText = f(wErf, 1);
+  const wErfText = fv(wErf, 1);
   html += step(n++, t_('Erforderliches Widerstandsmoment'), '',
     given(`f<sub>y</sub> = ${fy} N/mm² = ${fyText} kN/cm², γ<sub>M1</sub> = ${GAMMA_M1} (SIA 263)`)
+    + (chosen.fyReduced ? note(tr`Dicke t = ${f(chosen.thickness, 0)} mm &gt; 40 mm: f<sub>y</sub> von ${grade} abgemindert von ${chosen.fyNominal} auf ${fy} N/mm² (EN 1993-1-1 Tab. 3.1, SIA 263 Tab. 1).`) : '')
+    + (chosen.tooThick ? note(`<b class="d-warn">${tr`Dicke t = ${f(chosen.thickness, 0)} mm &gt; 80 mm: Für f<sub>y</sub> nennt EN 1993-1-1 Tab. 3.1 keinen Wert (Liefervereinbarung) – nicht nachgewiesen.`}</b>`) : '')
     + res(`${wErfName} = \\dfrac{M_d \\cdot \\gamma_{M1}}{f_y} = \\dfrac{${mdKncm}\\,\\text{kNcm${m}} \\cdot ${GAMMA_M1}}{${fyText}\\,\\text{kN/cm}^2} ${rel((num(mdKncm) * GAMMA_M1) / num(fyText), wErfText)} ${uu(wErfText, `cm^3${m}`)}`)
     + note(resistanceNote(chosen))
     + (input.gradeNote ? note(input.gradeNote) : ''));
@@ -281,13 +319,13 @@ export function steelBeamSteps(input, hooks) {
   const wEl = axis === 'z' ? p.Wz : p.Wy;
   const wPl = axis === 'z' ? p.Wplz : p.Wply;
   const values = [
-    `I<sub>${axis}</sub> = ${f(I, 0)} cm⁴${m}`,
-    `W<sub>el,${axis}</sub> = ${f(wEl, 1)} cm³${m}`,
-    wPl > 0 ? `W<sub>pl,${axis}</sub> = ${f(wPl, 1)} cm³${m}` : '',
+    `I<sub>${axis}</sub> = ${fv(I, 0)} cm⁴${m}`,
+    `W<sub>el,${axis}</sub> = ${fv(wEl, 1)} cm³${m}`,
+    wPl > 0 ? `W<sub>pl,${axis}</sub> = ${fv(wPl, 1)} cm³${m}` : '',
   ].filter(Boolean).join(', ');
   const per = perM ? t(' (je Meter Wand)') : count > 1 ? t(' (je Profil)') : '';
-  const wOneText = f(chosen.wOne, 2);
-  const wText = f(chosen.W, 1);
+  const wOneText = fv(chosen.wOne, 2);
+  const wText = fv(chosen.W, 1);
   const wLine = count > 1
     ? `${W} = ${count} \\cdot ${wOneText} ${rel(count * num(wOneText), wText)} ${wText}${unit('cm^3')} ${enough ? '\\ge' : '<'} ${wErfText}${unit('cm^3')}${checkMark(enough)}`
     : `${W} = ${wText}${unit(`cm^3${m}`)} ${enough ? '\\ge' : '<'} ${wErfText}${unit(`cm^3${m}`)}${checkMark(enough)}`;
@@ -308,11 +346,13 @@ export function steelBeamSteps(input, hooks) {
     wallLine = given(tr`Einzelprofil, je Meter Wand umgerechnet mit der Breite b = ${f(wall.b, 0)} mm: I = ${i1} cm⁴ / ${width} m ${iRel} ${i2} cm⁴/m, W<sub>el</sub> = ${w1} cm³ / ${width} m ${wRel} ${w2} cm³/m, ${g1} kg/m / ${width} m ${gRel} ${g2} kg/m²`);
   }
   const dims = `${sectionKind(p) === 'CHS' ? `D = ${mm(p.h)} mm, t = ${mm(p.t)} mm` : `h = ${f(p.h, 0)} mm, b = ${f(p.b, 0)} mm`}${bar ? `, t<sub>f</sub> = ${mm(p.tf)} mm` : ''}, ${values}, ${f(p.g, 1)} ${perM ? 'kg/m²' : 'kg/m'}`;
-  const mRdKncm = f((num(wText) * num(fyText)) / GAMMA_M1, 0);
-  const mRdText = f(chosen.mRd, 1);
+  const mRdKncm = fv((num(wText) * num(fyText)) / GAMMA_M1, 0);
+  const mRdText = fv(chosen.mRd, 1);
   html += step(n++, t_`Gewählt: ${escapeHtml(name)}`, hint,
-    withSketch(sketch, axis === 'z' ? tr`${escapeHtml(p.n)} · Biegung um z (die schwache Achse). Masse in mm.` : tr`${escapeHtml(p.n)} · Biegung um y (die starke Achse). Masse in mm.`,
-      givenSrc(tr`Profilwerte ${escapeHtml(p.n)}${per}: ${dims}`, ref)
+    withSketch(sketch, flat
+      ? tr`${escapeHtml(p.n)} · Vollquerschnitt b × h, h in Lastrichtung. Masse in mm.`
+      : axis === 'z' ? tr`${escapeHtml(p.n)} · Biegung um z (die schwache Achse). Masse in mm.` : tr`${escapeHtml(p.n)} · Biegung um y (die starke Achse). Masse in mm.`,
+      (flat ? flatValues(p, axis, chosen, count, fv) : givenSrc(tr`Profilwerte ${escapeHtml(p.n)}${per}: ${dims}`, ref))
       + wallLine
       + (cls ? given(chosen.class4 ? `<b class="d-warn">${cls}</b>` : cls) : '')
       + (bar ? wBarLine(I, p, chosen.wBar) : '')
@@ -326,8 +366,8 @@ export function steelBeamSteps(input, hooks) {
     const EI = (count > 1 ? count : 1) * 2.1 * I;
     // kN/cm² · cm⁴ = kNcm² = 10⁻⁴ kNm²
     const eText = f(E_STEEL / 10, 0);
-    const iText = f(I, 0);
-    const eiText = f(EI, 0);
+    const iText = fv(I, 0);
+    const eiText = fv(EI, 0);
     const eiCalc = (num(eText) * count * num(iText)) / 1e4;
     const EItext = count > 1
       ? `E \\cdot I_{${axis},tot} = ${eText}\\,\\text{kN/cm}^2 \\cdot ${count} \\cdot ${iText}\\,\\text{cm}^4 ${rel(eiCalc, eiText)} ${eiText}${unit('kNm^2')}`
@@ -348,7 +388,8 @@ export function steelBeamSteps(input, hooks) {
 
 // Querkraft: Schubfläche aus den Profilmassen (SIA 263 / EN 1993-1-1 6.2.6), A_v,erf und V_Rd
 function shearStep(number, input, p, chosen, axis, count, ref, step, rdRef = null) {
-  const { actions, decimals, fy } = input;
+  const { actions, decimals } = input;
+  const fy = chosen.fy || input.fy;
   const av = chosen.av;
   const avErf = (actions.Vd * GAMMA_M1 * Math.sqrt(3) * 10) / fy;
   const kind = sectionKind(p);
@@ -373,6 +414,10 @@ function shearStep(number, input, p, chosen, axis, count, ref, step, rdRef = nul
       ? `${one} = \\dfrac{A \\cdot b}{b + h} = \\dfrac{${aText} \\cdot ${bText}}{${bText} + ${hText}} ${rel(calc, avOneText)} ${cm2}`
       : `${one} = \\dfrac{A \\cdot h}{b + h} = \\dfrac{${aText} \\cdot ${hText}}{${bText} + ${hText}} ${rel(calc, avOneText)} ${cm2}`;
     how = tr`Hohlprofil: Die beiden Wände in Richtung der Querkraft tragen, A<sub>v</sub> = A · ${axis === 'z' ? 'b' : 'h'} / (b + h) (SIA 263 / EN 1993-1-1 6.2.6).`;
+  } else if (kind === 'RECT') {
+    const [bText, hText] = [mm(p.b), mm(p.h)];
+    line = `${one} = A = b \\cdot h = ${bText} \\cdot ${hText} ${viaMm2(num(bText) * num(hText))}`;
+    how = t('Flachstahl, Blech (Vollquerschnitt): Der ganze Querschnitt trägt die Querkraft, A<sub>v</sub> = A (EN 1993-1-1 6.2.6(3)h).');
   } else if (axis === 'z') {
     line = `${one} = 2 \\cdot b \\cdot t_f = 2 \\cdot ${mm(p.b)} \\cdot ${mm(p.tf)} ${viaMm2(2 * num(mm(p.b)) * num(mm(p.tf)))}`;
     how = t('Biegung um z: Die Querkraft wirkt parallel zu den Flanschen. Auf der sicheren Seite zählen nur die beiden Flansche, A<sub>v,y</sub> = 2 · b · t<sub>f</sub>.');
@@ -385,7 +430,7 @@ function shearStep(number, input, p, chosen, axis, count, ref, step, rdRef = nul
       ? tr`A<sub>v</sub> nach SIA 263 / EN 1993-1-1 6.2.6 aus den Profilmassen: der Steg mit den Ausrundungen (t<sub>w</sub> + ${r2}).`
       : tr`A<sub>v</sub> nach SIA 263 / EN 1993-1-1 6.2.6 aus den Profilmassen: der Steg mit der Ausrundung (t<sub>w</sub> + ${r2}).`;
   }
-  let area = kind === 'CHS' ? eq(line) : eqSrc(line, ref);
+  let area = kind === 'CHS' || kind === 'RECT' ? eq(line) : eqSrc(line, ref);
   const avText = f(av, 2);
   if (count > 1) area += eq(`${avName} = ${count} \\cdot ${avOneText} ${rel(count * num(avOneText), avText)} ${avText}${unit('cm^2')}`);
   const vdText = f(actions.Vd, designDigits(decimals));
@@ -393,7 +438,9 @@ function shearStep(number, input, p, chosen, axis, count, ref, step, rdRef = nul
   const avErfText = f(avErf, 2);
   const vRdText = f(chosen.vRd, 1);
   const rolled = kind === 'I' || kind === 'U';
-  const caption = axis === 'z'
+  const caption = kind === 'RECT'
+    ? t('<b class="d-sec-hl-text">Gelb</b>: Schubfläche A<sub>v</sub> = A – der ganze Querschnitt trägt die Querkraft.')
+    : axis === 'z'
     ? rolled
       ? tr`${escapeHtml(p.n)} · Biegung um z: die Flansche tragen die Querkraft. Masse in mm.`
       : tr`${escapeHtml(p.n)} · Biegung um z: die waagrechten Wände tragen die Querkraft. Masse in mm.`
@@ -401,7 +448,7 @@ function shearStep(number, input, p, chosen, axis, count, ref, step, rdRef = nul
       ? t('<b class="d-sec-hl-text">Gelb</b>: Schubfläche A<sub>v</sub> – vor allem der Steg trägt die Querkraft.')
       : kind === 'CHS' ? tr`${escapeHtml(p.n)} · die ganze Rohrwand trägt mit. Masse in mm.`
         : t('<b class="d-sec-hl-text">Gelb</b>: Schubfläche A<sub>v</sub> – die beiden senkrechten Wände tragen die Querkraft.');
-  const sketch = input.sketch || steelSectionSvg(p, axis === 'z' ? {} : { highlight: 'shear' });
+  const sketch = input.sketch || steelSectionSvg(p, axis === 'z' && kind !== 'RECT' ? {} : { highlight: 'shear' });
   return step(number, t_('Querkraft'), '', withSketch(sketch, caption,
     area
     + eq(`A_{v,${subReq()}} = \\dfrac{V_d \\cdot \\gamma_{M1} \\cdot \\sqrt{3}}{f_y} = \\dfrac{${vdText} \\cdot ${GAMMA_M1} \\cdot \\sqrt{3}}{${fyText}} ${rel((num(vdText) * GAMMA_M1 * Math.sqrt(3)) / num(fyText), avErfText)} ${avErfText}${unit('cm^2')}\\ ${av >= avErf - 1e-9 ? '\\le' : '>'}\\ ${avName} = ${avText}${unit('cm^2')}`)

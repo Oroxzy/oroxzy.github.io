@@ -7,7 +7,7 @@
 import {
   STEEL_GRADES, STEEL_FAMILIES, EULER_CASES, GAMMA_M1, TIMBER, TIMBER_EXPOSURE,
   steelColumn, familyProfiles, timberColumn, steelBeam, timberBeam, deflection,
-  timberBearing, maxSpan, steelTension, timberTension,
+  timberBearing, maxSpan, steelTension, timberTension, flatProfiles,
 } from './bemessung.js';
 import {
   tex, step as baseStep, eq, res, note, given, eqSrc, givenSrc, resSrc, src, why, unit, underlined, checkMark,
@@ -37,7 +37,7 @@ import { timberCharacteristic, GAMMA_M_TIMBER } from '../shared/timber-values.js
 // Formular und Listen gemeinsam mit BeamSmith Web (gleiche Wörter, Bausteine und Spalten)
 import {
   inputField, selectField, checkField, segmentedField, materialRow, gradeOptions, exposureOptions, beamSourceRow, limitField,
-  spanRow, lengthRows, kcTableField, candidateBox, cantileverNote, rowEntry, rowKeys, countText, beamListParts, columnListParts, tensionListParts, lengthHead, WORDS,
+  spanRow, lengthRows, kcTableField, flatFields, candidateBox, cantileverNote, rowEntry, rowKeys, countText, beamListParts, columnListParts, tensionListParts, lengthHead, WORDS,
 } from '../shared/design-form.js';
 // Sprache: Texte werden hier übersetzt, wo sie entstehen; Schritt-Titel und -Untertitel, Nachweis-Labels und Texte,
 // an denen Logik hängt (Bezeichnung der Stütze, „Höhe automatisch“ …), bleiben deutsch und sind nur markiert (t_) –
@@ -78,6 +78,8 @@ export function defaultDesign() {
     beam: {
       material: 'steel', source: 'system', M: null, V: null, gamma: 1,
       family: 'IPE', grade: 'S235', plastic: true, profile: '',
+      // Flachstahl, Blech (Profilreihe FL): Breite b, Höhe h in Lastrichtung (leer = automatisch)
+      flatB: 100, flatH: null,
       timber: 'GL24h', exposure: 'dry', b: 160, h: null, step: 'auto', lA: null,
       limit: 400, sls: false, qSpan: null,
     },
@@ -99,6 +101,8 @@ export function sanitizeDesign(raw) {
   if (!raw || typeof raw !== 'object') return d;
   const grades = Object.keys(STEEL_GRADES);
   const families = STEEL_FAMILIES.map((f) => f.id);
+  // Flachstahl nur beim Träger
+  const columnFamilies = STEEL_FAMILIES.filter((f) => !f.beamOnly).map((f) => f.id);
   const timbers = Object.keys(TIMBER);
   const exposures = TIMBER_EXPOSURE.map((e) => e.id);
   const eulers = EULER_CASES.map((e) => e.id);
@@ -115,6 +119,8 @@ export function sanitizeDesign(raw) {
     grade: pick(b.grade, grades, 'S235'),
     plastic: b.plastic !== false,
     profile: text(b.profile),
+    flatB: num(b.flatB, 1, 2000, 100),
+    flatH: num(b.flatH, 1, 2000, null),
     timber: pick(b.timber, timbers, 'GL24h'),
     exposure: pick(b.exposure, exposures, 'dry'),
     b: num(b.b, 20, 2000, 160),
@@ -144,7 +150,7 @@ export function sanitizeDesign(raw) {
     Lz: num(c.Lz, 0.01, 200, null),
     eulerZ: pick(c.eulerZ, eulers, 2),
     betaZ: num(c.betaZ, 0.1, 10, null),
-    family: pick(c.family, families, 'HEB'),
+    family: pick(c.family, columnFamilies, 'HEB'),
     grade: pick(c.grade, grades, 'S235'),
     profile: text(c.profile),
     timber: pick(c.timber, timbers, 'GL24h'),
@@ -178,8 +184,9 @@ const toNum = (text) => Number(text);
 const steelGrades = () => gradeOptions(Object.keys(STEEL_GRADES), (g) => STEEL_GRADES[g]);
 // Holzklasse „C24 (Vollholz)“: text deutsch (bemessung.js, nur markiert), angezeigt mit t()
 const timberOptions = () => Object.entries(TIMBER).map(([id, m]) => [id, t(m.text)]);
-// Profilreihe „RRW (warmgefertigt)“: text deutsch (bemessung.js, nur markiert); IPE, HEB … bleiben
-const familyOptions = () => STEEL_FAMILIES.map((x) => [x.id, t(x.text)]);
+// Profilreihe „RRW (warmgefertigt)“: text deutsch (bemessung.js, nur markiert); IPE, HEB … bleiben. Flachstahl und
+// Blech nur beim Träger (beam = true)
+const familyOptions = (beam = false) => STEEL_FAMILIES.filter((x) => beam || !x.beamOnly).map((x) => [x.id, t(x.text)]);
 
 function profileOptions(family) {
   const list = data ? familyProfiles(data.profiles, family) : [];
@@ -202,8 +209,14 @@ function beamForm(d) {
   rows.push(materialRow('beam.material', b.material));
   rows.push(beamSourceRow(b));
   if (b.material === 'steel') {
-    rows.push(`<div class="d-row">${selectField('beam.family', t(WORDS.family), familyOptions(), b.family)}${selectField('beam.grade', t(WORDS.grade), steelGrades(), b.grade)}${selectField('beam.plastic', t('Widerstand'), [['true', t('plastisch (Wpl)')], ['false', t('elastisch (Wel)')]], String(b.plastic))}</div>`);
-    rows.push(`<div class="d-row">${selectField('beam.profile', t('Profil'), profileOptions(b.family), b.profile)}${limitField(b)}${checkField('beam.sls', t('Profil auch nach Durchbiegung wählen'), b.sls, t('Die Durchbiegung zählt dann auch für die automatische Wahl'))}</div>`);
+    rows.push(`<div class="d-row">${selectField('beam.family', t(WORDS.family), familyOptions(true), b.family)}${selectField('beam.grade', t(WORDS.grade), steelGrades(), b.grade)}${selectField('beam.plastic', t('Widerstand'), [['true', t('plastisch (Wpl)')], ['false', t('elastisch (Wel)')]], String(b.plastic))}</div>`);
+    if (b.family === 'FL') {
+      // Flachstahl, Blech: Masse statt Profil (shared/design-form.js), die Höhe wahlweise automatisch
+      rows.push(`<div class="d-row">${flatFields(b)}</div>`);
+      rows.push(`<div class="d-row">${limitField(b)}${checkField('beam.sls', t('Höhe auch nach Durchbiegung wählen'), b.sls, t('Die Durchbiegung zählt dann auch für die automatische Wahl'))}</div>`);
+    } else {
+      rows.push(`<div class="d-row">${selectField('beam.profile', t('Profil'), profileOptions(b.family), b.profile)}${limitField(b)}${checkField('beam.sls', t('Profil auch nach Durchbiegung wählen'), b.sls, t('Die Durchbiegung zählt dann auch für die automatische Wahl'))}</div>`);
+    }
   } else {
     rows.push(`<div class="d-row">${selectField('beam.timber', t(WORDS.timberGrade), timberOptions(), b.timber)}${selectField('beam.exposure', t(WORDS.exposure), exposureOptions(), b.exposure)}</div>`);
     rows.push(`<div class="d-row">${inputField('beam.b', t('Breite b'), b.b, { unit: 'mm' })}${inputField('beam.h', t('Höhe h'), b.h, { unit: 'mm', placeholder: t('automatisch') })}${selectField('beam.step', t('Höhe aufrunden'), stepOptions(), b.step)}${inputField('beam.lA', t('Auflagerlänge l<sub>A</sub>'), b.lA, { unit: 'mm', placeholder: t('berechnen') })}</div>`);
@@ -501,7 +514,10 @@ function steelBeamResult(d, last, decimals) {
   if (actions.error) return `<p class="d-empty">${actions.error}</p>`;
   exp.actions = actions;
   const options = { grade: b.grade, Md: actions.Md, Vd: actions.Vd, plastic: b.plastic, family: b.family };
-  const list = familyProfiles(data.profiles, b.family);
+  // Flachstahl, Blech: Profile b × h für die Breite b (Höhe von Hand oder die kleinste passende)
+  const flat = b.family === 'FL';
+  if (flat && !(b.flatB > 0)) return `<p class="d-empty">${t('Bitte die Breite b eingeben.')}</p>`;
+  const list = flat ? flatProfiles(b.flatB, b.flatH) : familyProfiles(data.profiles, b.family);
   const evaluate = (profile) => {
     const r = steelBeam({ ...options, profile });
     r.sls = serviceability(actions, 2.1 * profile.Iy, b.limit);
@@ -509,13 +525,22 @@ function steelBeamResult(d, last, decimals) {
     return r;
   };
   const results = list.map(evaluate);
-  let chosen = b.profile ? results.find((r) => r.profile.n === b.profile) : null;
+  const byHand = flat ? (b.flatH > 0 ? results.find((r) => Math.abs(r.profile.h - b.flatH) < 1e-9) : null) : b.profile ? results.find((r) => r.profile.n === b.profile) : null;
+  let chosen = byHand;
   const auto = !chosen;
   if (!chosen) chosen = results.find((r) => (b.sls ? r.all : r.ok)) || null;
   const fy = STEEL_GRADES[b.grade];
   const W = b.plastic ? 'W_{pl,y}' : 'W_{el,y}';
   const wErf = (actions.Md * GAMMA_M1 * 1000) / fy;
   let html = '';
+  if (!chosen && flat) {
+    // keine Höhe bis 500 mm reicht (bzw. hält die Durchbiegung ein)
+    const onlySls = b.sls && results.some((r) => r.ok);
+    const detail = onlySls
+      ? tr`Für Biegung und Querkraft gäbe es passende Höhen, aber keine hält bei b = ${f(b.flatB, 0)} mm die Durchbiegung (l/${b.limit}) ein. Eine höhere Stahlsorte hilft nicht (gleicher E-Modul): Breite b vergrössern oder die Grenze prüfen.`
+      : tr`Keine Höhe bis ${f(list[list.length - 1].h, 0)} mm reicht bei b = ${f(b.flatB, 0)} mm – Breite b vergrössern oder höhere Stahlsorte wählen.`;
+    return { top: head(t('Kein Flachstahl reicht'), 2, false, detail), steps: actionsStep(actions, decimals) };
+  }
   if (!chosen) {
     // Reicht ein Profil für Biegung und Schub, aber keines für die Durchbiegung, hilft eine höhere Stahlsorte nicht (gleiches E)
     const onlySls = b.sls && results.some((r) => r.ok);
@@ -543,16 +568,23 @@ function steelBeamResult(d, last, decimals) {
   // (gleich wie BeamSmith Web, shared/beam-steps.js). Namen deutsch (governingText übersetzt), nur markiert
   const slsOnly = !chosen.all && fails.length === 1 && !!chosen.sls && !chosen.sls.good;
   const strength = [[t_('Biegung'), chosen.etaM], [t_('Querkraft'), chosen.etaV], [t_('Querschnittsklasse'), chosen.classEta]];
-  const top = head(`${escapeHtml(p.n)} · ${b.grade}${auto ? ` <span class="d-auto">${t('automatisch gewählt')}</span>` : ''}`,
+  if (chosen.tooThick) fails.push(t('Dicke über 80 mm (f<sub>y</sub> nicht geregelt)'));
+  // Flachstahl hochkant (h > b): seitliches Ausweichen (Kippen) ist hier nicht untersucht
+  const cautions = flat && p.h > p.b + 1e-9 ? `<br><span class="d-caution">${tr`hochkant (h/b = ${f(p.h / p.b, 1)}): Kippen ist hier nicht untersucht – seitlich halten oder Breite erhöhen`}</span>` : '';
+  const mRdText = chosen.mRd < 1 ? f(chosen.mRd, 3) : f(chosen.mRd, 1);
+  const top = head(`${escapeHtml(p.n)} · ${b.grade}${auto ? ` <span class="d-auto">${flat ? t('Höhe automatisch') : t('automatisch gewählt')}</span>` : ''}`,
     slsOnly ? Math.max(chosen.etaM, chosen.etaV || 0, chosen.classEta || 0) : eta, chosen.all || slsOnly,
-    `M<sub>Rd</sub> = ${f(chosen.mRd, 1)} kNm · V<sub>Rd</sub> = ${chosen.vRd ? f(chosen.vRd, 0) : '–'} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${slsOnly ? deflectionChoice(better ? better.profile.n : '') : failText(fails)}`,
+    `M<sub>Rd</sub> = ${mRdText} kNm · V<sub>Rd</sub> = ${chosen.vRd ? f(chosen.vRd, 0) : '–'} kN${wGov ? ` · ${deflectionText(wGov)}` : ''}${cautions}${slsOnly ? deflectionChoice(better ? better.profile.n : '') : failText(fails)}`,
     { warn: slsOnly ? deflectionOnlyText(chosen.sls) : '', govern: governing(slsOnly ? strength : [...strength.slice(0, 2), [t_('Durchbiegung'), chosen.sls ? chosen.sls.eta : null], strength[2]]) });
+  // Untertitel „Gewählt“ (übersetzt erst steps.step())
+  const autoHint = flat
+    ? (b.sls ? t_('kleinste Höhe, die auch die Durchbiegung einhält') : t_('kleinste Höhe, die reicht'))
+    : (b.sls ? t_('leichtestes Profil, das auch die Durchbiegung einhält') : t_('leichtestes Profil, das reicht'));
   html += steelBeamSteps({
     actions, decimals, profile: p, chosen, grade: b.grade, fy, plastic: b.plastic, limit: b.limit, qSpan: b.qSpan,
-    // Untertitel „Gewählt“ (übersetzt erst steps.step())
-    hint: auto ? (b.sls ? t_('leichtestes Profil, das auch die Durchbiegung einhält') : t_('leichtestes Profil, das reicht')) : t_('von Hand gewählt'),
+    hint: auto ? autoHint : t_('von Hand gewählt'),
   }, beamHooks());
-  return { top: resultTop(top, candidateTable(results, chosen, 'beam'), steelSectionSvg(p), `${escapeHtml(p.n)} · h = ${f(p.h, 0)}, b = ${f(p.b, 0)} mm`), steps: html };
+  return { top: resultTop(top, candidateTable(flat ? flatWindow(results, chosen) : results, chosen, 'beam', flat ? { flat: true } : {}), steelSectionSvg(p), `${escapeHtml(p.n)} · h = ${f(p.h, 0)}, b = ${f(p.b, 0)} mm`), steps: html };
 }
 
 // Ergebnis oben: links Kopf und Profilreihe, rechts gross die Querschnittsskizze (schmal: darunter)
@@ -584,13 +616,14 @@ function candidateTable(results, chosen, kind, extra = {}) {
   const fits = extra.fits || ((r) => (kind === 'beam' ? r.all : r.ok));
   const etaOf = extra.eta || ((r) => r.eta);
   const count = results.filter(fits).length;
-  const base = (r) => ({ key: r.profile.n, label: r.profile.n, chosen: r === chosen, good: fits(r), g: r.profile.g });
+  // Flachstahl: Zeile = Höhe h (ein Klick setzt das Feld „Höhe h“)
+  const base = (r) => ({ key: extra.flat ? r.profile.h : r.profile.n, label: r.profile.n, chosen: r === chosen, good: fits(r), g: r.profile.g });
   let parts;
   if (kind === 'beam') {
     parts = beamListParts(results.map((r) => ({
       ...base(r), eta: Math.max(r.etaM, r.etaV || 0, r.sls ? r.sls.eta : 0, r.classEta || 0),
       W: r.W, mRd: r.mRd, etaM: r.etaM, etaV: r.etaV, sls: r.sls,
-    })), { axis: 'y', deflection: results.some((r) => r.sls) });
+    })), { axis: 'y', deflection: results.some((r) => r.sls), attr: extra.flat ? 'data-flat' : undefined, nameHead: extra.flat ? 'b/h [mm]' : undefined });
   } else if (kind === 'tension') {
     parts = tensionListParts(results.map((r) => ({ ...base(r), eta: etaOf(r), A: r.profile.A, nRd: r.nRd })));
   } else {
@@ -600,7 +633,18 @@ function candidateTable(results, chosen, kind, extra = {}) {
     })));
   }
   const note = kind === 'beam' ? cantileverNote(results.map((r) => r.sls)) : '';
-  return candidateBox({ head: parts.head, body: parts.body, count: countText(count, results.length), onlyFit, note });
+  const title = extra.flat && results.length ? tr`Höhen bei b = ${f(results[0].profile.b, 0)} mm (Zeile anklicken = diese Höhe nehmen)` : undefined;
+  return candidateBox({ title, head: parts.head, body: parts.body, count: countText(count, results.length), onlyFit, note });
+}
+
+// Flachstahl: von den Höhen nur die um die kleinste passende und die gewählte (vier darunter, fünf darüber, wie die
+// Höhenliste beim Holz)
+function flatWindow(results, chosen) {
+  const first = results.findIndex((r) => r.all);
+  const at = results.indexOf(chosen);
+  const marks = [first, at].filter((i) => i >= 0);
+  if (!marks.length) return results;
+  return results.slice(Math.max(0, Math.min(...marks) - 4), Math.max(...marks) + 6);
 }
 
 // Holz hat keine Profilreihe: stattdessen eine Liste der Masse in den Rundungsschritten der automatischen
@@ -1387,7 +1431,7 @@ function readValue(element) {
 const FIELD_RANGES = {
   M: [-1e6, 1e6], V: [-1e6, 1e6], gamma: [0.1, 10], gk: [0, 1e4], qk: [0, 1e4], area: [1e-9, 1e6], N: [1e-9, 1e6],
   L: [0.01, 200], Lz: [0.01, 200], beta: [0.1, 10], betaZ: [0.1, 10],
-  b: [20, 2000], h: [20, 4000], d: [20, 2000], lA: [10, 2000], qSpan: [1e-3, 1e5],
+  b: [20, 2000], h: [20, 4000], d: [20, 2000], lA: [10, 2000], qSpan: [1e-3, 1e5], flatB: [1, 2000], flatH: [1, 2000],
 };
 
 export function initDesign(context) {
@@ -1413,7 +1457,7 @@ export function initDesign(context) {
   // Tastatur: Profilzeile mit Enter/Leertaste wählen (der Fokus bleibt auf der gewählten Zeile), mit Pfeil auf/ab
   // wechseln (nur eine Zeile im Tab-Lauf, SC2-18); Tabs mit Pfeil links/rechts wechseln
   card.addEventListener('keydown', (event) => {
-    const rowSelector = 'tr[data-profile], tr[data-pick]';
+    const rowSelector = 'tr[data-profile], tr[data-pick], tr[data-flat]';
     const row = event.target.closest(rowSelector);
     if (row && (event.key === 'Enter' || event.key === ' ')) {
       event.preventDefault();
@@ -1463,6 +1507,7 @@ export function initDesign(context) {
       const d = ctx.getDesign();
       d.beam.sls = true;
       d.beam.profile = '';
+      d.beam.flatH = null;
       renderDesignForm();
       updateDesign();
       ctx.onChange();
@@ -1491,6 +1536,15 @@ export function initDesign(context) {
       } else {
         setPath(pickRow.dataset.pick, value);
       }
+      renderDesignForm();
+      updateDesign();
+      ctx.onChange();
+      return;
+    }
+    // Flachstahl: Zeile der Höhenliste setzt die Höhe h
+    const flatRow = event.target.closest('tr[data-flat]');
+    if (flatRow) {
+      setPath('beam.flatH', Number(flatRow.dataset.flat));
       renderDesignForm();
       updateDesign();
       ctx.onChange();

@@ -101,6 +101,15 @@ export function steelSectionSvg(p, options = {}) {
       highlight = `<rect class="sec-hl" x="${r1(left)}" y="${r1(top + tf * 0.5)}" width="${r1(tw + r * 0.6)}" height="${r1(bottom - top - tf)}"/>`
         + `<text class="sec-hl-text" x="${r1(left + tw + 6)}" y="${r1(CY + 16)}">A<tspan dy="3" font-size="9">v</tspan></text>`;
     }
+  } else if (p.f === 'FL') {
+    // Flachstahl, Blech: Vollquerschnitt b × h (sehr dünne Bleche mindestens 1.2 px hoch bzw. breit)
+    const w = Math.max(1.2, right - left);
+    const hgt = Math.max(1.2, bottom - top);
+    shape = `<rect class="sec-steel" x="${r1(CX - w / 2)}" y="${r1(CY - hgt / 2)}" width="${r1(w)}" height="${r1(hgt)}"/>`;
+    if (options.highlight === 'shear') {
+      highlight = `<rect class="sec-hl" x="${r1(CX - w / 2)}" y="${r1(CY - hgt / 2)}" width="${r1(w)}" height="${r1(hgt)}"/>`
+        + `<text class="sec-hl-text" x="${r1(right + 6)}" y="${r1(CY + 16)}">A<tspan dy="3" font-size="9">v</tspan></text>`;
+    }
   } else {
     // Hohlprofil (RRW warmgefertigt: kleine Ecken, RRK kaltgefertigt: grössere Ecken)
     const t = Math.max(1.2, (p.t || 4) * s);

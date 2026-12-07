@@ -10,7 +10,7 @@ import { escapeHtml, fixed, plain } from './format.js';
 import { percentText } from './steps.js';
 import { EULER_TEXT, EULER_BETA } from './column-check.js';
 import { TIMBER_EXPOSURE, DEFLECTION_LIMITS } from './beam-check.js';
-import { deflectionCell } from './beam-steps.js';
+import { deflectionCell, sigFixed } from './beam-steps.js';
 import { t, t_, tr } from './i18n.js';
 
 // Sprache: Die Bausteine übersetzen ihre eigenen Texte. Was die Apps hineingeben (labelText, options, title …), kommt
@@ -83,6 +83,14 @@ export function beamSourceRow(b) {
       ? `${inputField('beam.M', 'M<sub>d</sub>', b.M, { unit: 'kNm' })}${inputField('beam.V', 'V<sub>d</sub>', b.V, { unit: 'kN' })}<span class="d-hint">${t('Bemessungswerte; ohne System keine Durchbiegung und kein Querdruck')}</span>`
       : `${inputField('beam.gamma', t('Lastbeiwert γ<sub>F</sub>'), b.gamma, { placeholder: '1.0' })}<span class="d-hint">${t('1.0 = Lasten oben sind Bemessungswerte (q<sub>d</sub>, F<sub>d</sub>)')}</span>`)
     + '</div>';
+}
+
+// Träger aus Flachstahl oder Blech (Profilreihe FL): Breite b und Höhe h in Lastrichtung, h leer = die kleinste
+// passende Höhe aus shared/steel-sections.js FLAT_HEIGHTS (die Liste darunter zeigt die Höhen daneben)
+export function flatFields(b) {
+  return inputField('beam.flatB', t('Breite b'), b.flatB, { unit: 'mm' })
+    + inputField('beam.flatH', t('Höhe h'), b.flatH, { unit: 'mm', placeholder: t('automatisch') })
+    + `<span class="d-hint">${t('h in Lastrichtung: flach liegend die Dicke, hochkant die Breite des Flachstahls')}</span>`;
 }
 
 export const limitField = (b) => selectField('beam.limit', t('Durchbiegung'), DEFLECTION_LIMITS.map(([v, text]) => [v, t(text)]), b.limit);
@@ -180,6 +188,9 @@ export function cantileverNote(slsList) {
   return slsList.some((sls) => sls && deflectionCell(sls).endsWith(' K')) ? `<p class="d-cand-note">${t('K = Durchbiegung am Kragarm')}</p>` : '';
 }
 
+// Werte unter 1 (Flachstahl: W = 0.833 cm³, M_Rd = 0.280 kNm) mit drei gültigen Stellen, sonst digits Dezimalen
+const small = (value, digits) => (Math.abs(value) < 1 ? sigFixed(value, digits) : fixed(value, digits));
+
 const pct = (eta, show = true) => (Number.isFinite(eta) && show ? `${percentText(eta)} %` : '–');
 
 // Tabelle aus Spalten. columns: [{ head, title, cls ('num' | 'c'), opt (am Handy weg), cell(row), cellCls(row),
@@ -235,7 +246,7 @@ const extraColumns = ({ family = false, grade = false, familyHead = t(WORDS.fami
   family ? { head: familyHead, opt: true, cell: (r) => escapeHtml(r.family || '') } : null,
   grade ? { head: gradeHead, opt: true, cell: (r) => (r.gradeTitle ? `<span title="${escapeHtml(r.gradeTitle)}">${escapeHtml(r.grade || '')}</span>` : escapeHtml(r.grade || '')) } : null,
 ].filter(Boolean);
-const weightColumn = (perArea = false) => ({ head: perArea ? 'kg/m²' : 'kg/m', title: perArea ? t('je Meter Wand') : '', cls: 'num', opt: true, cell: (r) => fixed(r.g, 1) });
+const weightColumn = (perArea = false) => ({ head: perArea ? 'kg/m²' : 'kg/m', title: perArea ? t('je Meter Wand') : '', cls: 'num', opt: true, cell: (r) => small(r.g, 1) });
 
 // Träger: Profil · ✓ · η · (Profilreihe) · (Güte) · kg/m · W · M_Rd · η_M · η_V · (w)
 // rows: { key, label, chosen, good, eta, etaTitle, family, grade, g, W, mRd, etaM, etaV (null: –), sls }
@@ -249,8 +260,8 @@ export function beamListParts(rows, opts = {}) {
     etaColumn(show),
     ...extraColumns(opts),
     weightColumn(opts.wall),
-    { head: `W${opts.axis ? `<sub>${opts.axis}</sub>` : ''} [cm³${unit}]`, title: opts.wTitle || '', cls: 'num', cell: (r) => fixed(r.W, 1) },
-    { head: `M<sub>Rd</sub> [kNm${unit}]`, cls: 'num', cell: (r) => fixed(r.mRd, 1) },
+    { head: `W${opts.axis ? `<sub>${opts.axis}</sub>` : ''} [cm³${unit}]`, title: opts.wTitle || '', cls: 'num', cell: (r) => small(r.W, 1) },
+    { head: `M<sub>Rd</sub> [kNm${unit}]`, cls: 'num', cell: (r) => small(r.mRd, 1) },
     { head: 'η<sub>M</sub>', cls: 'num', opt: true, cell: (r) => pct(r.etaM, show) },
     { head: 'η<sub>V</sub>', title: t('Querkraft (Holz: Schub)'), cls: 'num', opt: true, cell: (r) => (r.etaV === null || r.etaV === undefined ? '–' : pct(r.etaV, show)) },
     opts.deflection ? { head: 'w [mm]', title: t('massgebende Durchbiegung, K = am Kragarm'), cls: 'num', cell: (r) => deflectionCell(r.sls) } : null,

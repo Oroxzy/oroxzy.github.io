@@ -15,6 +15,7 @@ import {
   steelTension as sharedSteelTension, timberTension as sharedTimberTension,
 } from '../shared/column-check.js';
 import { timberAppValues } from '../shared/timber-values.js';
+import { STEEL_GRADES as SHARED_GRADES, flatRecord, FLAT_HEIGHTS } from '../shared/steel-sections.js';
 // Sprache: Texte der Tabellen hier (Modulebene) bleiben deutsch und sind nur markiert; angezeigt werden sie mit t()
 // (design-ui.js)
 import { t_ } from '../shared/i18n.js';
@@ -22,7 +23,8 @@ import { t_ } from '../shared/i18n.js';
 export const E_STEEL = 210000; // N/mm²
 export const GAMMA_M1 = 1.05;
 
-export const STEEL_GRADES = { S235: 235, S275: 275, S355: 355, S460: 460 };
+// Stahlsorten wie BeamSmith Web (shared/steel-sections.js): S235, S275, S355, S420, S450 (f_y = 440), S460
+export const STEEL_GRADES = SHARED_GRADES;
 
 export const CURVE_ALPHA = SHARED_ALPHA;
 
@@ -45,7 +47,19 @@ export const STEEL_FAMILIES = [
   { id: 'UPN', text: 'UPN' },
   { id: 'RRW', text: t_('RRW (warmgefertigt)') },
   { id: 'RRK', text: t_('RRK (kaltgefertigt)') },
+  // nur für Träger: Vollquerschnitt b × h mit freien Massen (flatProfiles)
+  { id: 'FL', text: t_('Flachstahl / Blech (b × h frei)'), beamOnly: true },
 ];
+
+// Flachstahl, Blech: Profile b × h in den Einheiten der Profiltabelle (cm) für die Höhen der automatischen Wahl
+// (shared/steel-sections.js FLAT_HEIGHTS) und die eingegebene Höhe, leichteste zuerst. Erzeugnisdicken über 80 mm
+// (beide Masse über 80 mm) fallen weg: Für sie nennt EN 1993-1-1 Tab. 3.1 kein f_y.
+export function flatProfiles(b, h = null) {
+  if (!(b > 0)) return [];
+  const heights = FLAT_HEIGHTS.filter((x) => Math.min(b, x) <= 80);
+  if (h > 0 && !heights.some((x) => Math.abs(x - h) < 1e-9)) heights.push(h);
+  return heights.sort((x, y) => x - y).map((x) => flatRecord(b, x, 'cm'));
+}
 
 // Stütze: Rechnung in shared/column-check.js (gleich in BeamSmith Web); hier nur die Stahlsorte → f_y und die Namen,
 // mit denen die App und ihre Tests rechnen. Geometrie, Knickspannungskurve nach SIA 263 Figur 7, Begründung der Kurve,

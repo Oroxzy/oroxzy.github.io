@@ -14,13 +14,30 @@
 //                 Rd-Tabellen): Walz-I A_v = A − 2 b t_f + (t_w + 2 r) t_f, Walz-U A_v = A − 2 b t_f + (t_w + r) t_f,
 //                 Rechteck-Hohlprofil A_v = A h / (b + h), Rundrohr A_v = 2 A / π. Dazu die Stegfläche A_w = (h − t_f) t_w.
 //   Klassen       Grenzwerte c/t nach EN 1993-1-1 Tab. 5.2 (Werte wie SIA 263 Tab. 5), ε = √(235 / f_y);
-//                 Rundrohr d/t ≤ 50 ε², 70 ε², 90 ε².
+//                 Rundrohr d/t ≤ 50 ε², 70 ε², 90 ε². Flachstahl und Blech (Vollquerschnitt) beulen nicht: Klasse 1.
+//   Flachstahl    Vollquerschnitt b × h mit freien Massen (Familie FL, Flachstahl EN 10058, Blech EN 10029):
+//                 A = b h, I_y = b h³ / 12, W_el,y = b h² / 6, W_pl,y = b h² / 4 (um z b und h vertauscht);
+//                 Schubfläche A_v = A (EN 1993-1-1, 6.2.6(3)h: Bleche und Vollquerschnitte).
+//   Stahlsorten   f_y nach EN 1993-1-1 Tab. 3.1 (gleich SIA 263 Tab. 1): Nennwert bis zur Erzeugnisdicke t = 40 mm,
+//                 darüber bis 80 mm abgemindert (yieldAtThickness); über 80 mm nennt die Tabelle keinen Wert.
 //
 // Koordinaten: y waagrecht, z senkrecht (Steg in z-Richtung). I_y = ∫ z² dA (starke Achse), I_z = ∫ y² dA.
 import { t_ } from './i18n.js';
 
 export const STEEL = { E: 210000, G: 81000, density: 7850 }; // N/mm², N/mm², kg/m³
-export const STEEL_GRADES = { S235: 235, S355: 355, S460: 460 };
+// Stahlsorten mit f_y für t ≤ 40 mm und für 40 mm < t ≤ 80 mm (EN 1993-1-1 Tab. 3.1; S450 hat f_y = 440 N/mm²)
+export const STEEL_GRADES = { S235: 235, S275: 275, S355: 355, S420: 420, S450: 440, S460: 460 };
+export const STEEL_GRADES_40_80 = { S235: 215, S275: 255, S355: 335, S420: 390, S450: 410, S460: 430 };
+
+// Streckgrenze bei der Erzeugnisdicke t in mm; grade 'S235' … oder f_y in N/mm² (dann ohne Abminderung). null über
+// 80 mm (dort gilt der Wert der Liefervereinbarung) und bei unbekannter Sorte.
+export function yieldAtThickness(grade, t = 0) {
+  if (typeof grade === 'number') return grade > 0 ? grade : null;
+  const fy = STEEL_GRADES[grade];
+  if (!fy) return null;
+  if (!(t > 40 + 1e-9)) return fy;
+  return t <= 80 + 1e-9 ? STEEL_GRADES_40_80[grade] : null;
+}
 
 // Familien: Art des Querschnitts und Herkunft der Abmessungen
 export const FAMILIES = {
@@ -34,7 +51,51 @@ export const FAMILIES = {
   RRW: { kind: 'RHS', text: 'Rechteck-Hohlprofil warmgefertigt (EN 10210-2)' },
   RRK: { kind: 'RHS', text: 'Rechteck-Hohlprofil kaltgefertigt (EN 10219-2)' },
   ROR: { kind: 'CHS', text: 'Rundrohr (Hirnböck Stabau 2022, Bezeichnung D × t, D nach EN 10220)' },
+  FL: { kind: 'RECT', text: 'Flachstahl / Blech, Vollquerschnitt b × h (Masse frei)' },
 };
+
+// ---------- Flachstahl und Blech ----------
+
+// Höhen h in mm für die automatische Wahl (Lastrichtung): bis 40 mm die gängigen Dicken von Flachstahl und Blech,
+// darüber in 10- bzw. 20-mm-Schritten (hochkant ist h die Breite des Flachstahls)
+export const FLAT_HEIGHTS = [
+  2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 35, 40, 50, 60, 70, 80, 90, 100,
+  120, 140, 160, 180, 200, 220, 240, 260, 280, 300, 350, 400, 450, 500,
+];
+
+// Name eines Flachstahls: „FL 50/10“ = Breite b 50 mm, Höhe h 10 mm (h in Lastrichtung; flach liegend die Dicke)
+export const flatName = (b, h) => `FL ${trimMm(b)}/${trimMm(h)}`;
+const trimMm = (v) => String(Number(Number(v).toFixed(2)));
+
+export function parseFlatName(name) {
+  const m = /^FL (\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/.exec(canonicalName(name));
+  if (!m) return null;
+  const b = Number(m[1]);
+  const h = Number(m[2]);
+  return b > 0 && h > 0 ? { family: 'FL', b, h } : null;
+}
+
+// Erzeugnisdicke für f_y: die kleinere Abmessung
+export const flatThickness = (b, h) => Math.min(b, h);
+
+// Querschnittswerte eines Flachstahls b × h (mm) wie profileRecord: unit 'mm' (BeamSmith Web) oder 'cm'
+// (StatiCulator Web); Masse h, b, t in mm. Genau, ohne Rundung (geschlossene Formeln).
+export function flatRecord(b, h, unit = 'mm') {
+  if (!(b > 0 && h > 0)) return null;
+  const k = unit === 'cm' ? { A: 1e-2, I: 1e-4, W: 1e-3, i: 1e-1 } : { A: 1, I: 1, W: 1, i: 1 };
+  const A = b * h;
+  const Iy = (b * h ** 3) / 12;
+  const Iz = (h * b ** 3) / 12;
+  return {
+    n: flatName(b, h), f: 'FL', h, b, t: flatThickness(b, h),
+    g: (A * STEEL.density) / 1e6,
+    A: A * k.A, Iy: Iy * k.I, Iz: Iz * k.I,
+    Wy: ((b * h * h) / 6) * k.W, Wz: ((h * b * b) / 6) * k.W,
+    Wply: ((b * h * h) / 4) * k.W, Wplz: ((h * b * b) / 4) * k.W,
+    iy: (h / Math.sqrt(12)) * k.i, iz: (b / Math.sqrt(12)) * k.i,
+    Avz: A * k.A, Avy: A * k.A,
+  };
+}
 
 // Abmessungen der Walzprofile in mm: [h, b, t_w, t_f, r] (UPN: r ist der Radius r₂ an der Flanschkante,
 // der Ausrundungsradius am Steg ist r₁ = t_f). Quelle: ArcelorMittal Sections and Merchant Bars (EN 10365,
@@ -97,7 +158,7 @@ const ROLLED = {
 // Profilname vereinheitlichen: gross, „IPE A“ → IPEA, „UNP“ → UPN, „750 x 134“ → 750X134, „×“ → X
 export function canonicalName(name) {
   let text = String(name || '').trim().toUpperCase().replace(/ /g, ' ').replace(/×/g, 'X').replace(/\s*X\s*/g, 'X').replace(/\s+/g, ' ');
-  text = text.replace(/^IPE A\b/, 'IPEA').replace(/^UNP\b/, 'UPN').replace(/^(IPEA|IPE|HEA|HEB|HEM|UPE|UPN|RRW|RRK|ROR)(\d)/, '$1 $2');
+  text = text.replace(/^IPE A\b/, 'IPEA').replace(/^UNP\b/, 'UPN').replace(/^(IPEA|IPE|HEA|HEB|HEM|UPE|UPN|RRW|RRK|ROR|FL)(\d)/, '$1 $2');
   return text;
 }
 
@@ -203,6 +264,14 @@ export function profileGeometry(input, options = {}) {
   const name = p.n ? canonicalName(p.n) : family;
   const ok = (value) => typeof value === 'number' && value > 0;
   const first = (...values) => values.find(ok);
+  if (kind === 'RECT') {
+    // Flachstahl: Masse aus dem Objekt (frei eingegeben), sonst aus dem Namen „FL b/h“
+    const fromName = parseFlatName(name) || {};
+    const b = first(p.b, fromName.b);
+    const h = first(p.h, fromName.h);
+    if (!(b > 0 && h > 0)) return null;
+    return { name: p.n ? name : flatName(b, h), family, kind, h, b, t: flatThickness(b, h) };
+  }
   if (kind === 'CHS') {
     const fromName = parseRoundName(name) || {};
     const D = options.own ? first(p.D, p.h, fromName.D) : first(fromName.D, p.D, p.h);
@@ -304,6 +373,11 @@ export function sectionOutline(geom, segments = 96) {
       { y: 0, z: -z }, { y: b, z: -z }, { y: b, z: -z + tTip, r: r2 }, { y: tw, z: -z + tRoot, r },
       { y: tw, z: z - tRoot, r }, { y: b, z: z - tTip, r: r2 }, { y: b, z }, { y: 0, z },
     ], segments) }];
+  }
+  if (geom.kind === 'RECT') {
+    const y = geom.b / 2;
+    const z = geom.h / 2;
+    return [{ hole: false, points: [[-y, -z], [y, -z], [y, z], [-y, z]] }];
   }
   if (geom.kind === 'CHS') {
     const n = 4 * segments;
@@ -449,6 +523,13 @@ function roundTubeValues(geom) {
 
 function computeSectionValues(geom, options) {
   if (geom.kind === 'CHS') return roundTubeValues(geom);
+  if (geom.kind === 'RECT') {
+    const r = flatRecord(geom.b, geom.h, 'mm');
+    return {
+      name: geom.name, family: geom.family, kind: geom.kind, geom, A: r.A, g: r.g, Iy: r.Iy, Iz: r.Iz, Wy: r.Wy, Wz: r.Wz,
+      Wply: r.Wply, Wplz: r.Wplz, iy: r.iy, iz: r.iz, Avz: r.Avz, Avy: r.Avy,
+    };
+  }
   const contours = sectionOutline(geom, options.segments || 96);
   const s = outlineIntegrals(contours);
   const yc = s.Qz / s.A;
@@ -561,6 +642,7 @@ const LIMITS = {
 // name bleibt deutsch (Kennung: crossSectionClass gibt ihn als governing zurück, der Lösungsweg sucht das Teil daran);
 // nur markiert, Anzeige mit t()
 export function plateParts(geom) {
+  if (geom.kind === 'RECT') return []; // Vollquerschnitt: keine dünnen Teile, die beulen
   if (geom.kind === 'CHS') return [{ name: t_('Rohrwand'), type: 'tube', along: 'ring', c: geom.D, t: geom.t, count: 1 }];
   if (geom.kind === 'I') {
     return [
@@ -588,6 +670,8 @@ export function crossSectionClass(input, grade, load = 'N') {
   const fy = typeof grade === 'number' ? grade : STEEL_GRADES[grade];
   const eps = epsilon(fy);
   if (load === 'Mz' && geom.kind === 'U') return null;
+  // Flachstahl, Blech: Vollquerschnitt, kein örtliches Beulen → Klasse 1
+  if (geom.kind === 'RECT') return { cls: 1, eps, fy, load, parts: [], governing: null, solid: true };
   const parts = plateParts(geom).map((part) => {
     // Beanspruchung des Teils: Druck, Biegung (Nulllinie im Teil) oder spannungslos (Steg bei M_z)
     let stress = 'compression';
