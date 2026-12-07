@@ -2,7 +2,7 @@
 // gespeichert, danach funktioniert sie auch ohne Internet (ausser der Besucherstatistik).
 // Die Seite selbst kommt zuerst aus dem Netz (damit Updates sofort da sind), sonst aus dem Speicher;
 // die Module tragen eine Versionsnummer (?v=…) und kommen direkt aus dem Speicher, Dateien ohne Nummer aus dem
-// Speicher dieser Version oder aus dem Netz.
+// Speicher dieser Version oder aus dem Netz; Skripte ohne Nummer (nur der Selbsttest lädt solche) immer aus dem Netz.
 // Liste und Version setzt tools/stamp-web-version.mjs bei jedem Veröffentlichen. Angemeldet wird er nur auf der
 // Website (js/app.js über shared/sw-update.js).
 //
@@ -14,60 +14,60 @@
 // eine kurze Offline-Seite statt der App.
 
 // precache:start (tools/stamp-web-version.mjs)
-const VERSION = '202612071805';
+const VERSION = '202612071822';
 const FILES = [
   "./",
-  "./shared/app.css?v=202612071805",
-  "./css/figure.css?v=202612071805",
-  "./css/grundbauer.css?v=202612071805",
-  "./css/solution-sketch.css?v=202612071805",
-  "./css/solution.css?v=202612071805",
-  "./css/wall-editor.css?v=202612071805",
-  "./js/app.js?v=202612071805",
-  "./js/earth-pressure.js?v=202612071805",
-  "./js/erdinator-file.js?v=202612071805",
-  "./js/examples.js?v=202612071805",
-  "./js/figure.js?v=202612071805",
-  "./js/footing-figure.js?v=202612071805",
-  "./js/footing.js?v=202612071805",
-  "./js/i18n.js?v=202612071805",
-  "./js/kap8-table.js?v=202612071805",
-  "./js/messages-earth.js?v=202612071805",
-  "./js/messages-footing.js?v=202612071805",
-  "./js/messages-sheet.js?v=202612071805",
-  "./js/messages-slope.js?v=202612071805",
-  "./js/messages-wall.js?v=202612071805",
-  "./js/messages.js?v=202612071805",
-  "./js/model.js?v=202612071805",
-  "./js/profiles.js?v=202612071805",
-  "./js/retaining-wall.js?v=202612071805",
-  "./js/self-check.js?v=202612071805",
-  "./js/shared-lang.js?v=202612071805",
-  "./js/sheet-pile.js?v=202612071805",
-  "./js/slope-figure.js?v=202612071805",
-  "./js/slope.js?v=202612071805",
-  "./js/solution-footing.js?v=202612071805",
-  "./js/solution-parts.js?v=202612071805",
-  "./js/solution-sheet.js?v=202612071805",
-  "./js/solution-sketch.js?v=202612071805",
-  "./js/solution-slope.js?v=202612071805",
-  "./js/solution-ui.js?v=202612071805",
-  "./js/solution-wall.js?v=202612071805",
-  "./js/solution.js?v=202612071805",
-  "./js/verdict.js?v=202612071805",
-  "./js/wall-editor.js?v=202612071805",
-  "./shared/dimension.js?v=202612071805",
-  "./shared/export-image.js?v=202612071805",
-  "./shared/flash.js?v=202612071805",
-  "./shared/format.js?v=202612071805",
-  "./shared/header.js?v=202612071805",
-  "./shared/i18n-en.js?v=202612071805",
-  "./shared/i18n.js?v=202612071805",
-  "./shared/sources.js?v=202612071805",
-  "./shared/step-list.js?v=202612071805",
-  "./shared/steps.js?v=202612071805",
-  "./shared/sw-update.js?v=202612071805",
-  "./shared/ui-prefs.js?v=202612071805",
+  "./shared/app.css?v=202612071822",
+  "./css/figure.css?v=202612071822",
+  "./css/grundbauer.css?v=202612071822",
+  "./css/solution-sketch.css?v=202612071822",
+  "./css/solution.css?v=202612071822",
+  "./css/wall-editor.css?v=202612071822",
+  "./js/app.js?v=202612071822",
+  "./js/earth-pressure.js?v=202612071822",
+  "./js/erdinator-file.js?v=202612071822",
+  "./js/examples.js?v=202612071822",
+  "./js/figure.js?v=202612071822",
+  "./js/footing-figure.js?v=202612071822",
+  "./js/footing.js?v=202612071822",
+  "./js/i18n.js?v=202612071822",
+  "./js/kap8-table.js?v=202612071822",
+  "./js/messages-earth.js?v=202612071822",
+  "./js/messages-footing.js?v=202612071822",
+  "./js/messages-sheet.js?v=202612071822",
+  "./js/messages-slope.js?v=202612071822",
+  "./js/messages-wall.js?v=202612071822",
+  "./js/messages.js?v=202612071822",
+  "./js/model.js?v=202612071822",
+  "./js/profiles.js?v=202612071822",
+  "./js/retaining-wall.js?v=202612071822",
+  "./js/self-check.js?v=202612071822",
+  "./js/shared-lang.js?v=202612071822",
+  "./js/sheet-pile.js?v=202612071822",
+  "./js/slope-figure.js?v=202612071822",
+  "./js/slope.js?v=202612071822",
+  "./js/solution-footing.js?v=202612071822",
+  "./js/solution-parts.js?v=202612071822",
+  "./js/solution-sheet.js?v=202612071822",
+  "./js/solution-sketch.js?v=202612071822",
+  "./js/solution-slope.js?v=202612071822",
+  "./js/solution-ui.js?v=202612071822",
+  "./js/solution-wall.js?v=202612071822",
+  "./js/solution.js?v=202612071822",
+  "./js/verdict.js?v=202612071822",
+  "./js/wall-editor.js?v=202612071822",
+  "./shared/dimension.js?v=202612071822",
+  "./shared/export-image.js?v=202612071822",
+  "./shared/flash.js?v=202612071822",
+  "./shared/format.js?v=202612071822",
+  "./shared/header.js?v=202612071822",
+  "./shared/i18n-en.js?v=202612071822",
+  "./shared/i18n.js?v=202612071822",
+  "./shared/sources.js?v=202612071822",
+  "./shared/step-list.js?v=202612071822",
+  "./shared/steps.js?v=202612071822",
+  "./shared/sw-update.js?v=202612071822",
+  "./shared/ui-prefs.js?v=202612071822",
   "./vendor/katex/katex.min.css",
   "./vendor/katex/katex.min.js",
   "./vendor/katex/fonts/KaTeX_AMS-Regular.woff2",
@@ -178,6 +178,14 @@ self.addEventListener('fetch', (event) => {
   });
   if (versioned(url)) {
     event.respondWith(fromCache(request).then((hit) => hit || network()));
+    return;
+  }
+  // Skripte ohne Versionsnummer lädt nur der Selbsttest (die App holt jedes Modul mit ?v= über die Import-Map): immer
+  // frisch aus dem Netz, nie gemerkt. Gemerkt lieferte sie nach einem Update der noch aktive Service Worker der
+  // vorigen Version aus seinem eigenen Speicher – der Selbsttest zeigte beim ersten Laden die alten Tests (zweiter
+  // Live-Selbsttest vom 07.12.2026). Offline gibt es den Selbsttest ohnehin nicht (offlinePage).
+  if (url.pathname.endsWith('.js')) {
+    event.respondWith(fetch(request, { cache: 'no-cache' }));
     return;
   }
   event.respondWith(fromCurrent(request).then((hit) => hit || network()

@@ -4373,7 +4373,8 @@ function sketchKey(kind, data) {
   const part = data && data.part;
   if ((kind === 'coef' || kind === 'layer') && part) return `${kind}:${data.kind}:${part.nr}${kind === 'layer' ? `.${num(part.piece)}` : ''}`;
   if (kind === 'total') return `total:${data && data.kind}`;
-  if (kind === 'bodies') return `bodies:${data && data.which === 'wall' ? 'wall' : 'footing'}`;
+  // Schubnocke mit eigenem Schlüssel: Sie teilte ihn mit dem Fundament (zugeklappt das eine → beim Neuaufbau beide)
+  if (kind === 'bodies') return `bodies:${data && (data.which === 'wall' || data.which === 'key') ? data.which : 'footing'}`;
   if (kind === 'embedment') return `embedment:${data && data.which === 'governing' ? 'governing' : 'length'}`;
   if (kind === 'polygon') return `polygon:${data && data.kind}`;
   return kind;

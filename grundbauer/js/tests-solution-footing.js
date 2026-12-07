@@ -397,7 +397,7 @@ export async function testGroups() {
 
   // Beispiele aus examples.js
   const examples = EXAMPLES.filter((ex) => ex.group === 'footing');
-  const checks = [check(examples.length === 3, `${examples.length} Fundamentbeispiele in examples.js`)];
+  const checks = [check(examples.length >= 3, `${examples.length} Fundamentbeispiele in examples.js`)];
   for (const ex of examples) {
     const model = sanitizeModel(clone(ex.model));
     const ft = computeFooting(model);

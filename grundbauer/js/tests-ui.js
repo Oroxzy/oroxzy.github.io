@@ -964,9 +964,9 @@ async function sketchViewGroup() {
   return { title: 'Oberfläche: Stil und Zoom der Skizze', checks };
 }
 
-// Offline-Speicher (sw.js) in einem nachgebildeten Browser mit dem Speicher der vorigen Version: Dateien ohne
-// Versionsnummer (Selbsttest) kommen nach einem Update aus dem Netz, nicht aus dem alten Speicher – der Live-Selbsttest
-// vom 07.12.2026 zeigte sonst die Testzahl der vorigen Version. Alte Tabs bekommen unter alter Adresse weiter ihre Datei.
+// Offline-Speicher (sw.js) in einem nachgebildeten Browser mit dem Speicher der vorigen Version: Skripte ohne
+// Versionsnummer (Selbsttest) kommen immer aus dem Netz, nie aus einem Speicher – der Live-Selbsttest vom 07.12.2026
+// zeigte sonst (zweimal) die Testzahl der vorigen Version. Alte Tabs bekommen unter alter Adresse weiter ihre Datei.
 async function serviceWorkerGroup() {
   const title = 'Offline-Speicher: Dateien nach einem Update';
   const source = await readWebFile('sw.js');
@@ -1025,13 +1025,18 @@ async function serviceWorkerGroup() {
   net.set(href('js/tests.js'), 'Tests neu');
   net.set(href(`js/app.js?v=${version}`), 'App aus dem Netz');
   const checks = [];
-  checks.push(check(await get('js/tests.js') === 'Tests neu' && (await open(now).match('js/tests.js'))?.body === 'Tests neu',
-    'Testdatei ohne Versionsnummer: nach einem Update aus dem Netz (nicht aus dem Speicher der vorigen Version), dann gemerkt'));
+  checks.push(check(await get('js/tests.js') === 'Tests neu' && !(await open(now).match('js/tests.js')),
+    'Testdatei ohne Versionsnummer: nach einem Update aus dem Netz (nicht aus dem Speicher der vorigen Version), nicht gemerkt'));
+  // Ein älterer Service Worker hatte Testdateien in seinem eigenen Speicher gemerkt und lieferte sie nach dem nächsten
+  // Update noch einmal aus (zweiter Live-Selbsttest vom 07.12.2026): auch dann gilt das Netz
+  await open(now).put('js/tests-figure.js', answer('Figur-Tests alt'));
+  net.set(href('js/tests-figure.js'), 'Figur-Tests neu');
+  checks.push(check(await get('js/tests-figure.js') === 'Figur-Tests neu', 'Testdatei ohne Versionsnummer: immer aus dem Netz, auch wenn der Speicher dieser Version eine alte hat'));
   checks.push(check(await get(`js/app.js?v=${version}`) === 'App neu' && await get('js/app.js?v=202601010000') === 'App alt',
     'Modul mit Versionsnummer aus dem Speicher; ein alter Tab bekommt unter alter Adresse die alte Datei'));
   online = false;
-  checks.push(check(await get('icons/alt.png') === 'Symbol alt' && await get('js/tests-neu.js') === 'Fehler' && await get('js/tests.js') === 'Tests neu',
-    'Offline: Datei ohne Nummer notfalls aus einem älteren Speicher, sonst Fehler; schon Gemerktes aus dem Speicher dieser Version'));
+  checks.push(check(await get('icons/alt.png') === 'Symbol alt' && await get('js/tests-neu.js') === 'Fehler' && await get('js/tests.js') === 'Fehler',
+    'Offline: Datei ohne Nummer notfalls aus einem älteren Speicher; Skripte des Selbsttests nicht (der braucht das Netz)'));
   return { title, checks };
 }
 

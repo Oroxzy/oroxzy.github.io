@@ -61,6 +61,25 @@ export const EXAMPLES = [
     ]),
   },
   {
+    id: 'wandneigung-gelaende', ...EARTH,
+    title: 'Geneigte Wand, geneigtes Gelände und Auflast',
+    titleEn: 'Inclined wall, sloping ground and surcharge',
+    model: make({ H: 5, q: 10, alpha: 10, beta: 15, delta: '2/3' }, [
+      layer(0, 'active', 2, 18, 32.5, 0),
+      layer(1, 'active', 3, 20, 30, 0),
+    ]),
+  },
+  // Obere Schicht: der Abzug aus der Kohäsion ist grösser als der Erddruck – massgebend ist dort der Mindesterddruck
+  {
+    id: 'kohaesion-mindesterddruck', ...EARTH,
+    title: 'Zwei bindige Schichten, Mindesterddruck',
+    titleEn: 'Two cohesive layers, minimum earth pressure',
+    model: make({ H: 5, q: 0, delta: '2/3' }, [
+      layer(0, 'active', 1.5, 19, 25, 12),
+      layer(1, 'active', 3.5, 20, 27.5, 5),
+    ]),
+  },
+  {
     id: 'spundwand-frei', ...SHEET,
     title: 'Spundwand unverankert, ohne Grundwasser',
     titleEn: 'Cantilever sheet pile wall, no groundwater',
@@ -104,7 +123,27 @@ export const EXAMPLES = [
       layer(2, 'passive', 1, 20, 32.5, 0),
     ], { wall: { ...wallSuggestion(4), axis: 'toeL' } }),
   },
-  // Böschungen (Kap. 9): frei gewählte Werte. Neigung als Verhältnis 1 : n gerundet auf 0.001°.
+  {
+    id: 'stuetzmauer-sohle-nocke', ...WALL,
+    title: 'Stützmauer mit geneigter Sohle, Schubnocke und schräger Krone',
+    titleEn: 'Retaining wall with inclined base, shear key and sloped crown',
+    model: make({ mode: 'wall', H: 5, q: 10, qCategory: 'Q1', delta: '2/3' }, [
+      layer(0, 'active', 5, 19, 32.5, 0, 35),
+      layer(1, 'active', 4, 20, 30, 0, 50),
+      layer(2, 'passive', 1.5, 20, 30, 0),
+    ], { wall: { ...wallSuggestion(5), axis: 'toeL', crownDrop: 10, soleAngle: 5, keyX: 50, keyB: 60, keyT: 40 } }),
+  },
+  {
+    id: 'stuetzmauer-boeschung', ...WALL,
+    title: 'Stützmauer unter einer Böschung (β = 20°)',
+    titleEn: 'Retaining wall below a slope (β = 20°)',
+    model: make({ mode: 'wall', H: 3.5, q: 0, beta: 20, delta: '2/3' }, [
+      layer(0, 'active', 3.5, 19, 32.5, 0, 30),
+      layer(1, 'active', 3, 20, 32.5, 0, 45),
+      layer(2, 'passive', 1, 19, 32.5, 0),
+    ], { wall: { ...wallSuggestion(3.5), axis: 'toeL' } }),
+  },
+  // Böschungen: frei gewählte Werte. Neigung als Verhältnis 1 : n gerundet auf 0.001°.
   {
     id: 'boeschung-lehm', ...SLOPE,
     title: 'Einschnitt in Lehm, 1 : 1.5',
@@ -159,5 +198,26 @@ export const EXAMPLES = [
       layer(0, 'active', 1, 18, 28, 0, 15),
       layer(1, 'active', 12, 18.5, 0, 40, 6),
     ], { footing: { shape: 'rect', b: 1.8, l: 1.8, t: 1, VG: 350, VQ: 100, zs: 5, netPressure: true } }),
+  },
+  // Die weiche Schicht liegt unter dem Bruchkörper: Sie zählt nur für die Setzung (ΔJ_s je Schicht)
+  {
+    id: 'fundament-setzung-schichten', ...FOOTING,
+    title: 'Quadratisches Fundament, Setzung in vier Schichten',
+    titleEn: 'Square footing, settlement in four layers',
+    model: make({ mode: 'footing', H: 5, q: 0 }, [
+      layer(0, 'active', 1, 18, 30, 0, 15),
+      layer(1, 'active', 5, 19.5, 32.5, 0, 40),
+      layer(2, 'active', 4, 20, 27.5, 5, 12),
+      layer(3, 'active', 10, 21, 35, 0, 80),
+    ], { footing: { shape: 'rect', b: 2.5, l: 2.5, t: 1, VG: 1400, VQ: 400, zs: 9 } }),
+  },
+  {
+    id: 'fundament-baugrube', ...FOOTING,
+    title: 'Fundament in der Baugrube: Aushubentlastung, Grundwasser unter der Sohle',
+    titleEn: 'Footing in an excavation: excavation relief, groundwater below the base',
+    model: make({ mode: 'footing', H: 5, q: 0, gws: 3.5 }, [
+      layer(0, 'active', 2, 19, 30, 0, 20),
+      layer(1, 'active', 12, 20, 32.5, 0, 45),
+    ], { footing: { shape: 'rect', b: 2.4, l: 3.2, t: 2, VG: 3000, VQ: 1000, zs: 8, netPressure: true } }),
   },
 ];
