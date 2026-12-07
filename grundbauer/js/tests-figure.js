@@ -144,17 +144,27 @@ export function testGroups() {
       checks.push(check(count(wall.svg, 'class="gb-concrete"') === 2 && wall.svg.includes('class="gb-axis"') && wt.includes('Kippachse'), 'Stützmauer: Wand und Fundament, Kippachse markiert'));
       checks.push(check(count(wall.svg, 'class="gb-earth-load"') === 2 && wt.includes('0.40') && wt.includes('0.80') && wt.includes('3.20') && wt.includes('4.40'), 'Stützmauer: Erdlasten über Ferse und Sporn, Masskette b_L, b_W, b_R und b'));
       {
-        // Boden vor der Mauer über dem Sporn reicht bis zur geneigten Wandvorderseite (früher leerer Keil zur Spornspitze)
-        const raw = clone(byId('stuetzmauer').model);
-        raw.H = 6;
-        Object.assign(raw.wall, { hW: 675, bWtop: 120, bW: 345, bL: 190, bR: 570, hFL: 150, hFM: 150, hFR: 120, crown: 45 });
-        const svg = draw(solve(raw), { width: 1000 }).svg;
-        const stem = polygonPoints(svg, 'gb-concrete')[1] || [];
-        const yFoot = Math.max(...stem.map((p) => p[1]));
-        const foot = stem.filter((p) => Math.abs(p[1] - yFoot) < 0.01).sort((a, b) => a[0] - b[0])[0];
-        const reaches = foot && polygonPoints(svg, 'gb-layer').some((poly) => poly.some((p) => Math.hypot(p[0] - foot[0], p[1] - foot[1]) < 0.6)
-          && poly.some((p) => p[1] < foot[1] - 5));
-        checks.push(check(reaches, 'Stützmauer: Boden über dem Sporn reicht bis zum Fuss der geneigten Wandvorderseite'));
+        // Boden vor der Mauer über dem Sporn reicht bis zur geneigten Wandvorderseite (früher leerer Keil zur Spornspitze).
+        // Zweiter Fall (Meldung 07.12.2026): h_W + h_FM = 6.00 m, OK Fundament D − h_FM = 4.9 – zurück gerechnet
+        // 1.0999999999999996 < 1.1, die Kantensuche fand die Wand nicht; dazu geneigte Sohle, Nocke, schräge Krone
+        const cases = [
+          { name: 'Anzug', H: 6, alpha: 0, wall: { hW: 675, bWtop: 120, bW: 345, bL: 190, bR: 570, hFL: 150, hFM: 150, hFR: 120, crown: 45 } },
+          { name: 'Wand geneigt, Sohle 5°, h_FM = 110', H: 3.5, alpha: 15, wall: { hW: 490, bWtop: 45, bW: 70, bL: 35, bR: 280, hFL: 70, hFM: 110, hFR: 60, crown: 30, crownDrop: 10, soleAngle: 5, keyX: 35, keyB: 70, keyT: 40 } },
+        ];
+        for (const c of cases) {
+          const raw = clone(byId('stuetzmauer').model);
+          raw.H = c.H;
+          raw.alpha = c.alpha;
+          Object.assign(raw.wall, c.wall);
+          const svg = draw(solve(raw), { width: 1000 }).svg;
+          // Wand = der Betonkörper, der am höchsten reicht (vor ihm stehen Nocke und Fundament)
+          const stem = polygonPoints(svg, 'gb-concrete').sort((a, b) => Math.min(...a.map((p) => p[1])) - Math.min(...b.map((p) => p[1])))[0] || [];
+          const yFoot = Math.max(...stem.map((p) => p[1]));
+          const foot = stem.filter((p) => Math.abs(p[1] - yFoot) < 0.01).sort((a, b) => a[0] - b[0])[0];
+          const reaches = foot && polygonPoints(svg, 'gb-layer').some((poly) => poly.some((p) => Math.hypot(p[0] - foot[0], p[1] - foot[1]) < 0.6)
+            && poly.some((p) => p[1] < foot[1] - 5));
+          checks.push(check(reaches, `Stützmauer (${c.name}): Boden über dem Sporn reicht bis zum Fuss der geneigten Wandvorderseite`));
+        }
       }
       const spr = wallSolved.extra.wall.soilPressure;
       checks.push(check(wall.svg.includes('gb-base-pressure') && wt.includes(`σ = ${fixed(spr.sigmaMax, 2)}`) && wt.includes(`= ${fixed(wallSolved.extra.wall.bodies.total.G, 2)}`), 'Stützmauer: Sohldruck und Gewichte als Ergebnis'));

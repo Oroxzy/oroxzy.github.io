@@ -19,7 +19,7 @@ import {
 import {
   stepKey, stepKeys, togglesNeeded, changedResults, verdictOf, partBarModel, showsPartBar, skIds, skMatch, linkTargets,
   zoomSize, cloneIds, beforeRender, afterRender, forgetSteps, buildPartBar, initSketchLink, initSketchZoom,
-  visibleShare, peekSide, PEEK_SHARE, formulaBelow, formulaMore, fitFormulas, calmDetails, liftOrder, LIFT_FADE,
+  visibleShare, peekSide, PEEK_SHARE, peekSize, PEEK_GUTTER, formulaBelow, formulaMore, fitFormulas, calmDetails, liftOrder, LIFT_FADE,
 } from './solution-ui.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
@@ -159,6 +159,15 @@ function pureGroups() {
       check(visibleShare(5, 5, 0, 800) === 0 && visibleShare(700, 1100, 0, 800) === 0.25, 'ohne Höhe 0; unten angeschnitten'),
       check(PEEK_SHARE > 0.4 && PEEK_SHARE < 0.8 && visibleShare(-150, 50, 0, 800) < PEEK_SHARE, 'Kopie, wenn weniger als gut die Hälfte des Bildes zu sehen ist'),
       check(peekSide(700, 62, 800) === 'top' && peekSide(200, 62, 800) === 'bottom', 'Kopie auf der anderen Seite als die Zeile (Zeile unten → Kopie oben)'),
+      // Grösse der Kopie (Meldung 07.12.2026: am breiten Bildschirm winzig, rechts daneben 800 px frei)
+      check(same(peekSize({ vbW: 420, vbH: 318, srcW: 650, gutter: 807, viewW: 1897, viewH: 896 }), { width: 650, height: 492, side: true }),
+        'rechts neben dem Lösungsweg frei: Kopie dort, so gross wie das Bild im Schritt'),
+      check(same(peekSize({ vbW: 420, vbH: 318, srcW: 650, gutter: 425, viewW: 1900, viewH: 896 }), { width: 379, height: 287, side: true }),
+        'schmaler freier Rand: so breit, wie er zulässt (mit Abstand zum Lösungsweg und zum Fensterrand)'),
+      check(same(peekSize({ vbW: 420, vbH: 318, srcW: 650, gutter: 100, viewW: 1200, viewH: 800 }), { width: 460, height: 348, side: false }),
+        'kein freier Rand: in der Ecke, höchstens 40 % der Breite (480 px) und knapp die halbe Höhe'),
+      check(peekSize({ vbW: 420, vbH: 318, srcW: 300, gutter: 900, viewW: 1900, viewH: 900 }).width === 300 && PEEK_GUTTER === 300
+        && peekSize({ vbW: 0, vbH: 318, srcW: 300, gutter: 900, viewW: 1900, viewH: 900 }) === null, 'nie grösser als das Bild im Schritt; ohne viewBox keine Grösse'),
       check(formulaBelow({ overflow: true, beside: true }) && !formulaBelow({ overflow: true, beside: false }) && !formulaBelow({ overflow: false, beside: true }),
         'breite Formel: nur unter das Bild, wenn sie neben ihm nicht passt (Fable-Prüfung 06.12.2026)'),
       check(formulaBelow({ lone: true, beside: true }) && !formulaBelow({ lone: true, beside: false }) && !formulaBelow({ overflow: false, lone: false, beside: true }),
@@ -495,6 +504,8 @@ async function domGroups() {
       pattern: !!copy.querySelector('#p-gbTestPat'),
       veil: copy.querySelectorAll(':scope > rect.sk-veil').length, lift: copy.querySelectorAll(':scope > g.sk-lift').length,
       lifted: copy.querySelectorAll(':scope > g.sk-lift > *').length, last: copy.lastElementChild.getAttribute('class'),
+      sheet: window.matchMedia('(hover: none), (max-width: 640px)').matches, sized: !!copy.style.width && copy.style.maxHeight === 'none',
+      width: copy.getBoundingClientRect().width, srcWidth: svg.getBoundingClientRect().width,
     } : {};
     rows[1].dispatchEvent(pointer('pointerover'));
     const copyOn = copy ? [...copy.querySelectorAll('g[data-sk]')].map((x) => x.classList.contains('is-on')) : [];
@@ -515,6 +526,8 @@ async function domGroups() {
       checks: [
         check(peekFacts.shown && peekFacts.aria === 'true' && peekFacts.head === 'Kippen', 'Zeile hervorgehoben, Bild ausserhalb: Kopie mit dem Titel des Schritts (nur Anzeige, aria-hidden)'),
         check(peekFacts.focus && same(peekFacts.on, [true, false, true]) && peekFacts.pattern, 'dieselbe Hervorhebung in der Kopie (Teil und Zusatzmass), ids mit Präfix p-'),
+        check(peekFacts.sheet ? !peekFacts.sized : peekFacts.sized && peekFacts.width > 0 && peekFacts.width <= peekFacts.srcWidth + 0.5,
+          'Grösse vom Skript gesetzt, höchstens so gross wie das Bild im Schritt (am Handy das Blatt aus dem CSS)'),
         check(sameCopy && same(copyOn, [false, true, false]), 'nächste Zeile: dieselbe Kopie, Hervorhebung nachgeführt (kein Flackern)'),
         check(peekFacts.veil === 1 && peekFacts.lift === 1 && peekFacts.lifted === 2 && peekFacts.last === 'sk-lift' && same(copyLift, { veil: 1, lift: 1, lifted: 1 }),
           'die Kopie trägt denselben Schleier und dieselben Teile darüber – je einmal, auch nach der nächsten Zeile'),
@@ -565,13 +578,18 @@ async function domGroups() {
         plain: !big.classList.contains('sk-focus') && !big.querySelector('.is-on, .sk-veil, .sk-lift') && big.querySelectorAll('g[data-sk]').length === 3,
       } : {};
       let bigLift = {};
+      let closed = Promise.resolve();
+      let closeSeen = false;
       if (dialog) {
         big.querySelector('g[data-sk="G_Erde"] rect').dispatchEvent(pointer('pointerover'));
         bigLift = { focus: big.classList.contains('sk-focus'), veil: big.querySelectorAll(':scope > rect.sk-veil').length, lifted: big.querySelectorAll(':scope > g.sk-lift > *').length };
+        // „close“ kommt als eigenes Ereignis, in Chrome erst mit dem nächsten Bild – im Hintergrund-Tab oder
+        // verdeckten Fenster (etwa ein Bild je Sekunde) nach bis zu ~1 s. Darauf warten, höchstens 2 s
+        closed = new Promise((resolve) => { dialog.addEventListener('close', () => { closeSeen = true; resolve(); }, { once: true }); setTimeout(resolve, 2000); });
         dialog.close();
       }
       sk.dispatchEvent(pointer('pointerleave'));
-      await new Promise((resolve) => { setTimeout(resolve, 60); }); // „close“ kommt als eigenes Ereignis
+      await closed;
       groups.push({
         title: 'Lösungsskizze im Browser: gross zeigen',
         checks: [
@@ -579,7 +597,7 @@ async function domGroups() {
           check(facts.bigger && facts.pattern && facts.unique, 'Kopie der Skizze, nie kleiner als gezeichnet, ids bleiben eindeutig'),
           check(litBefore && facts.plain, 'die grosse Ansicht beginnt ohne Hervorhebung (kein mitkopierter Schleier, keine Kopien)'),
           check(bigLift.focus && bigLift.veil === 1 && bigLift.lifted === 1, 'Zeiger über einem Teil im grossen Bild: Schleier und Kopie auch dort'),
-          check(facts.close && !document.querySelector('dialog.gb-sk-zoom'), 'Knopf „Schliessen“ mit Namen; nach dem Schliessen ist der Dialog weg'),
+          check(facts.close && !document.querySelector('dialog.gb-sk-zoom'), `Knopf „Schliessen“ mit Namen; nach dem Schliessen ist der Dialog weg${closeSeen ? '' : ' (kein „close“ in 2 s: Seite ohne Bildaufbau, etwa verdecktes Fenster?)'}`),
         ],
       });
     }

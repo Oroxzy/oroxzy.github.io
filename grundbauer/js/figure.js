@@ -823,6 +823,8 @@ function build(rawModel, ep, extraIn, viewIn) {
   let leftEdgeAt; // linke Bauteilkante in der Tiefe z
   let faceEdgeAt = null; // nur die Wandvorderseite (Boden über dem Sporn reicht bis zu ihr, nicht bis zur Fundamentkante)
   if (geo) {
+    // Kante mit Toleranz treffen: z kommt als D − h zurück (6.0 − 4.9 = 1.0999999999999996 statt 1.1) – ohne sie fand
+    // die Suche genau auf OK Fundament keine Wandkante, fiel auf x = 0 (Spornspitze) und liess einen weissen Keil
     const edgeOf = (polys) => (z) => {
       const ym = geo.D - z;
       let best = Infinity;
@@ -830,7 +832,7 @@ function build(rawModel, ep, extraIn, viewIn) {
         for (let i = 0; i < poly.length; i++) {
           const a = poly[i];
           const b = poly[(i + 1) % poly.length];
-          if ((a.y - ym) * (b.y - ym) > 0) continue;
+          if (Math.min(a.y, b.y) > ym + 1e-7 || Math.max(a.y, b.y) < ym - 1e-7) continue;
           const x = Math.abs(b.y - a.y) < 1e-9 ? Math.min(a.x, b.x) : a.x + ((b.x - a.x) * (ym - a.y)) / (b.y - a.y);
           if (x < best) best = x;
         }

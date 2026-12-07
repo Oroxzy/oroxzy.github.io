@@ -202,7 +202,9 @@ dialog.gb-sk-zoom::backdrop { background: rgba(15, 23, 42, 0.6); }
 
 /* ---------- Skizze schwebend (js/solution-ui.js, 8) ----------
    Kopie der Skizze, solange eine Zeile darunter hervorgehoben ist und das Bild selbst nicht im Fenster steht. Am
-   Bildschirm mit Maus in der Ecke (oben oder unten, weg von der Zeile; der Zeiger geht hindurch), am Handy als Blatt. */
+   Bildschirm mit Maus in der Ecke (oben oder unten, weg von der Zeile; der Zeiger geht hindurch), am Handy als Blatt.
+   Die Grösse setzt js/solution-ui.js (peekSize): rechts neben dem Lösungsweg so gross wie das Bild im Schritt, sonst
+   bis 40 % der Breite; die Breite unten gilt nur, bis das Skript sie setzt. */
 .gb-sk-peek {
   position: fixed;
   right: 14px;

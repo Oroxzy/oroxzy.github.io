@@ -533,6 +533,23 @@ export function visibleShare(top, bottom, viewTop, viewBottom) {
 export const peekSide = (rowMid, viewTop, viewBottom) => (rowMid > (viewTop + viewBottom) / 2 ? 'top' : 'bottom');
 // so viel der Skizze muss sichtbar sein, damit keine Kopie nötig ist
 export const PEEK_SHARE = 0.6;
+// Grösse der Kopie (Bildpunkte im Fenster), höchstens so gross wie das Bild im Schritt (srcW). Ist rechts neben dem
+// Lösungsweg mindestens PEEK_GUTTER frei, steht sie dort – deckt nichts ab – und darf so hoch werden wie das freie
+// Fenster; sonst in der Ecke über dem Inhalt: höchstens 40 % der Breite (480 px) und knapp die halbe Höhe (Fable-
+// Prüfung O6). Vorher fest min(360 px, 32 vw) breit: hochformatige Skizzen blieben winzig (Meldung 07.12.2026)
+export const PEEK_GUTTER = 300;
+const PEEK_MARGIN = 14; // Abstand zum Fensterrand und zum Lösungsweg (css: right/bottom 14px)
+const PEEK_PAD_X = 18; // Rand und Innenabstand links und rechts
+const PEEK_PAD_Y = 36; // Titelzeile, Rand und Innenabstand oben und unten
+export function peekSize({ vbW, vbH, srcW, gutter, viewW, viewH }) {
+  if (!(vbW > 0) || !(vbH > 0)) return null;
+  const side = gutter >= PEEK_GUTTER;
+  const maxW = side ? gutter - 2 * PEEK_MARGIN - PEEK_PAD_X : Math.min(480, 0.4 * viewW) - PEEK_PAD_X;
+  const maxH = side ? viewH - 2 * PEEK_MARGIN - PEEK_PAD_Y : 0.48 * viewH - PEEK_PAD_Y;
+  const k = Math.max(0, Math.min(maxW / vbW, maxH / vbH, srcW > 0 ? srcW / vbW : Infinity));
+  return { width: Math.round(vbW * k), height: Math.round(vbH * k), side };
+}
+const PEEK_SHEET = '(hover: none), (max-width: 640px)'; // am Handy ein Blatt über die ganze Breite (CSS)
 
 const peek = { box: null, src: null, svg: null, row: null, timer: 0, queued: false };
 
@@ -591,7 +608,29 @@ function placePeek() {
   const side = peekSide((q.top + q.bottom) / 2, top, bottom);
   box.classList.toggle('is-top', side === 'top');
   box.style.setProperty('--peek-top', `${Math.round(top / zoomFactor())}px`);
+  sizePeek(bottom - top);
   return true;
+}
+
+// Grösse setzen (peekSize); am Handy gilt das Blatt aus dem CSS
+function sizePeek(viewH) {
+  const { src, row, box, svg } = peek;
+  const set = (size) => {
+    const z = zoomFactor(); // Masse im Fenster → CSS-Pixel der gezoomten Seite
+    box.style.width = size ? `${(size.width + PEEK_PAD_X) / z}px` : '';
+    box.style.maxHeight = size ? 'none' : '';
+    svg.style.width = size ? `${size.width / z}px` : '';
+    svg.style.height = size ? `${size.height / z}px` : '';
+    svg.style.maxHeight = size ? 'none' : '';
+  };
+  if (window.matchMedia && window.matchMedia(PEEK_SHEET).matches) return set(null);
+  const vb = svg.viewBox && svg.viewBox.baseVal;
+  const vbW = (vb && vb.width) || Number(svg.getAttribute('width'));
+  const vbH = (vb && vb.height) || Number(svg.getAttribute('height'));
+  const viewW = document.documentElement.clientWidth || window.innerWidth; // ohne Bildlaufleiste, wie die Rechtecke
+  const body = row.closest('.sol-body') || src.closest('.sol-body');
+  const right = body ? body.getBoundingClientRect().right : viewW;
+  return set(peekSize({ vbW, vbH, srcW: src.getBoundingClientRect().width, gutter: viewW - right, viewW, viewH }));
 }
 
 function showPeek(src, row) {
