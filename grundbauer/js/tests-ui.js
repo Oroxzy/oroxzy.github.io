@@ -832,6 +832,14 @@ async function familyGroup() {
   }
   const tests = await readWebFile('tests.html');
   if (tests) checks.push(check(tests.includes("await import('./js/tests.js')") && tests.includes('Internetverbindung'), 'tests.html: Selbsttest offline mit klarem Satz statt endlos „Läuft …“'));
+  // Schrift-Zoom ist CSS zoom auf <html> und rechnet vh mit: Bei 90 % endete die Eingabespalte ein Zehntel über dem
+  // Fensterrand. Grundbauer teilt vh durch --gb-zoom (shared/app.css bleibt gleich wie in StatiCulator)
+  const [css, figCss, appJs] = await Promise.all(['css/grundbauer.css', 'css/figure.css', 'js/app.js'].map(readWebFile));
+  if (css && figCss && appJs) {
+    checks.push(check(css.includes('.inputs { max-height: calc(100vh / var(--gb-zoom, 1) - var(--topbar-h, 62px) - 24px); }')
+      && figCss.includes('max-height: calc(100vh / var(--gb-zoom, 1) - 150px)') && appJs.includes("setProperty('--gb-zoom', String(z))"),
+    'Schrift-Zoom: Eingabespalte und stehende Skizze reichen auch bei 90 % und 125 % bis an den Fensterrand (vh durch --gb-zoom)'));
+  }
   return { title: 'Oberfläche: gemeinsamer Stand der App-Familie', checks };
 }
 

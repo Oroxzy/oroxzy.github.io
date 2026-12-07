@@ -3190,7 +3190,12 @@ function init() {
     renderSolutionHint();
     if (state.last) renderSolution();
   });
-  initZoom($('zoomControl'), () => wideChanged());
+  // Schrift-Zoom ist CSS zoom auf <html> und rechnet auch vh mit (bei 90 % endete die Eingabespalte ein Zehntel über
+  // dem Fensterrand, bei 125 % ragte sie darunter hinaus): --gb-zoom gleicht das in css/grundbauer.css aus
+  initZoom($('zoomControl'), (z) => {
+    document.documentElement.style.setProperty('--gb-zoom', String(z));
+    wideChanged();
+  });
   initJumpBar();
   // DE | EN: shared speichert die Wahl (baustatik-web-lang), Grundbauer setzt die Texte selbst neu – die Arbeit samt
   // Rückgängig bleibt

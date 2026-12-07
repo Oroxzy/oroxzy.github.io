@@ -330,6 +330,14 @@
   html.sc-cover :is(#epBody, #sheetBody, #wallBody) { filter: blur(7px); pointer-events: none; user-select: none; }
 }
 
+/* ---------- Schrift-Zoom und Fensterhöhe ----------
+   Der Schrift-Zoom (shared/ui-prefs.js) ist CSS zoom auf <html> und rechnet auch vh mit: Bei 90 % endete die klebende
+   Eingabespalte ein Zehntel über dem Fensterrand, bei 125 % ragte sie darunter hinaus. --gb-zoom (app.js, initZoom)
+   rechnet die Fensterhöhe zurück. Sonst gleich wie shared/app.css; schmal (≤ 980 px) rollt die Spalte dort mit. */
+@container app (min-width: 981px) {
+  .inputs { max-height: calc(100vh / var(--gb-zoom, 1) - var(--topbar-h, 62px) - 24px); }
+}
+
 /* ---------- Breitbild (Knopf «▥ Breitbild», app.js initWide) ---------- */
 /* Ab 1400 px drei Spalten: Eingabe | Skizze | Ergebnisse und Lösungsweg. Die Skizze bleibt beim Blättern stehen.
    Ohne Breitbild, schmaler und im Ausdruck sind die beiden Spalten display: contents. */

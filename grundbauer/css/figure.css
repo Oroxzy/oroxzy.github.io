@@ -8,8 +8,9 @@
 .gb-sketch { pointer-events: none; }
 /* Stützmauer auf schmalem Bildschirm: Druckflächen stehen unter dem Schnitt, das Bild darf höher als 62vh werden */
 .gb-figure-box svg.gb-sketch.gb-stacked { max-height: none; }
-/* Breite Ansicht: Die Skizze bleibt beim Rollen stehen und muss deshalb ganz ins Fenster passen */
-@media screen { @container app (min-width: 1400px) { html.wide #figureCard svg.gb-sketch.gb-stacked { max-height: calc(100vh - 150px); } } }
+/* Breite Ansicht: Die Skizze bleibt beim Rollen stehen und muss deshalb ganz ins Fenster passen (vh durch den
+   Schrift-Zoom geteilt, --gb-zoom wie bei der Eingabespalte in css/grundbauer.css) */
+@media screen { @container app (min-width: 1400px) { html.wide #figureCard svg.gb-sketch.gb-stacked { max-height: calc(100vh / var(--gb-zoom, 1) - 150px); } } }
 
 @media screen {
   html[data-theme="dark"] .gb-sketch:not(.print) {
