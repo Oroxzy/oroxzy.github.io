@@ -13,11 +13,12 @@ import {
   buildLibrary, beamCandidates, columnCandidates, beamFilterOptions, columnFilterOptions, beamFilterContext,
   columnFilterContext, BEAM_PRESETS, EULER_CASES, EXPOSURES, effectiveArea, inertia, selfWeight, elasticModulus,
   timberDims, isPerMetreWall, isUsuallyVertical, cmSection, tensionCandidates, isTimberGrade, isSteelGrade, yieldStrength,
+  flatProfiles, flatKey, isFlat, FLAT_FAMILY, FLAT_CATEGORY,
 } from './bemessung.js';
 // Formular und Listen gemeinsam mit StatiCulator Web (gleiche Wörter, Bausteine und Spalten)
 import {
   inputField, selectField, checkField, segmentedField, materialRow, gradeOptions, beamSourceRow, limitField, spanRow,
-  lengthRows, kcTableField, candidateBox, cantileverNote, rowKeys, countText, beamListParts, columnListParts, tensionListParts, lengthHead, WORDS,
+  lengthRows, kcTableField, flatFields, candidateBox, cantileverNote, rowKeys, countText, beamListParts, columnListParts, tensionListParts, lengthHead, WORDS,
 } from '../shared/design-form.js';
 import { solve, internalForces } from './statik.js';
 import { deflectionSpans } from './beam-line.js';
@@ -94,6 +95,8 @@ export function defaultDesign() {
       material: 'steel', source: 'system', M: null, V: null,
       preset: 'beam', category: '', family: 'IPE', grade: 'S235', search: '',
       axis: 'y', double: false, selfWeight: false, onlyFit: true, profile: '',
+      // Flachstahl, Blech (Familie FL): Breite b, Höhe h in Lastrichtung (leer = automatisch), wie StatiCulator Web
+      flatB: 100, flatH: null,
       gamma: 1, plastic: true, limit: 400, sls: false, exposure: 'dry', lA: null, qSpan: null,
     },
     // Stütze (Stützenfinder): N_d aus einem Auflager (γ_F · B_z) oder von Hand (N · γ_F, gammaN), Länge, Eulerfall
@@ -138,6 +141,8 @@ export function sanitizeDesign(raw) {
     selfWeight: b.selfWeight === true,
     onlyFit: b.onlyFit !== false,
     profile: text(b.profile, 80),
+    flatB: num(b.flatB, 1, 2000, 100),
+    flatH: num(b.flatH, 1, 2000, null),
     // früherer Nachweis „M_R/M_d“ der Desktop-App (mode): gilt nicht mehr, der Lastbeiwert beginnt wie in StatiCulator bei 1.0
     gamma: num(b.gamma, 0.1, 10, 1),
     plastic: b.plastic !== false,
@@ -207,7 +212,7 @@ function validFilters(group) {
   const d = ctx.getDesign();
   const f = d[group];
   if (!data) return;
-  const options = (g) => (group === 'beam' ? beamFilterOptions(data.library, filterOf(g)) : columnFilterOptions(data.library, filterOf(g)));
+  const options = (g) => (group === 'beam' ? beamFilterOptions(beamLibrary(g), filterOf(g)) : columnFilterOptions(data.library, filterOf(g)));
   let o = options(f);
   if (f.category && !o.categories.includes(f.category)) { f.category = ''; o = options(f); }
   if (f.family && !o.families.includes(f.family)) { f.family = ''; o = options(f); }
@@ -221,6 +226,21 @@ const withAll = (list) => [['', t('Alle')], ...list];
 // „Vollholz Rechteck“ und „Brettschichtholz Rechteck“ markiert bemessung.js).
 const LIBRARY_NAMES = [t_('Holz'), t_('I/H-Profil'), t_('U-Profil'), t_('Rohr'), t_('Larssen'), t_('Spundwand-Z-Profil'), t_('Kanaldiele'), t_('Leichtprofil')];
 
+// Bibliothek des Trägers: die Profiltabelle und dazu Flachstahl/Blech für die Breite b (shared/steel-sections.js
+// flatRecord; in der Liste nur, wenn Kategorie oder Familie ihn wählt). Zwischengespeichert je b und h.
+let flatCache = { id: '', library: null };
+function beamLibrary(b) {
+  const id = `${b.flatB}|${b.flatH}`;
+  if (flatCache.library && flatCache.id === id && flatCache.base === data.library) return flatCache.library;
+  const flats = flatProfiles(b.flatB > 0 ? b.flatB : 100, b.flatH, data.library.length);
+  flatCache = { id, base: data.library, library: [...data.library, ...flats] };
+  return flatCache.library;
+}
+// Flachstahl gewählt (Familie FL oder Kategorie Flachstahl/Blech): Masse b und h statt Profil
+const flatMode = (b) => b.material !== 'timber' && (b.family === FLAT_FAMILY || b.category === FLAT_CATEGORY);
+// Profilreihen in der Auswahl: FL mit Erklärung (Text wie in StatiCulator Web), die übrigen mit ihrem Namen
+const familyText = (v) => (v === FLAT_FAMILY ? t('Flachstahl / Blech (b × h frei)') : t(v));
+
 // Filter der Liste mit dem Werkstoff (Holz: alle Holzquerschnitte, die Verwendung zählt dort nicht)
 const filterOf = (f) => ({ preset: f.material === 'timber' ? 'beam' : f.preset, category: f.category, family: f.family, grade: f.grade, search: f.search, material: f.material });
 
@@ -229,8 +249,8 @@ function filterRow(group, f, options) {
   const timber = f.material === 'timber';
   const grades = gradeOptions(options.grades, (g) => (isSteelGrade(g) ? yieldStrength(g) : null));
   return (timber ? '' : selectField(`${group}.category`, t('Kategorie'), withAll(options.categories.map((v) => [v, t(v)])), f.category))
-    + selectField(`${group}.family`, timber ? t('Holzart') : t(WORDS.family), withAll(options.families.map((v) => [v, t(v)])), f.family)
-    + selectField(`${group}.grade`, timber ? t(WORDS.timberGrade) : t(WORDS.grade), withAll(grades), f.grade, timber ? {} : { title: t('Profile ohne eigene Güte (UPE, UPN, RRW, RRK) rechnen mit der gewählten Stahlsorte, bei „Alle“ mit S355 (Anzeige S355*)') })
+    + selectField(`${group}.family`, timber ? t('Holzart') : t(WORDS.family), withAll(options.families.map((v) => [v, familyText(v)])), f.family)
+    + selectField(`${group}.grade`, timber ? t(WORDS.timberGrade) : t(WORDS.grade), withAll(grades), f.grade, timber ? {} : { title: t('Profile ohne eigene Güte (UPE, UPN, RRW, RRK, Flachstahl) rechnen mit der gewählten Stahlsorte, bei „Alle“ mit S355 (Anzeige S355*)') })
     + inputField(`${group}.search`, t('Suche'), f.search, { text: true, placeholder: t('Profilname'), wide: true });
 }
 
@@ -238,13 +258,15 @@ function beamForm(d) {
   const b = d.beam;
   const timber = b.material === 'timber';
   const filter = filterOf(b);
-  const options = data ? beamFilterOptions(data.library, filter) : { categories: [b.category].filter(Boolean), families: [b.family].filter(Boolean), grades: [b.grade].filter(Boolean) };
+  const options = data ? beamFilterOptions(beamLibrary(b), filter) : { categories: [b.category].filter(Boolean), families: [b.family].filter(Boolean), grades: [b.grade].filter(Boolean) };
   const context = beamFilterContext(filter);
   const rows = [];
   // wie StatiCulator Web: Werkstoff, Schnittgrössen, Querschnitt, Durchbiegung, grösste Spannweite
   rows.push(materialRow('beam.material', b.material, timber ? '' : selectField('beam.preset', t('Verwendung'), BEAM_PRESETS.map((p) => [p.id, t(p.text)]), b.preset)));
   rows.push(beamSourceRow(b));
   rows.push(`<div class="d-row">${filterRow('beam', b, options)}</div>`);
+  // Flachstahl, Blech: Breite b und Höhe h (leer = die kleinste passende Höhe), wie StatiCulator Web
+  if (flatMode(b)) rows.push(`<div class="d-row">${flatFields(b)}</div>`);
   // Umschalter mit der Beschriftung darüber wie die übrigen Felder (shared/design-form.js segmentedField, BS2-11)
   rows.push(`<div class="d-row">${segmentedField('beam.axis', t('Achse'), [['y', t('y (stark)'), t('Biegung um die starke Achse y')], ['z', t('z (schwach)'), t('Biegung um die schwache Achse z (Holz: Balken liegt flach)')]], b.axis)}`
     + (timber ? '' : selectField('beam.plastic', t('Widerstand'), [['true', t('plastisch (Wpl)')], ['false', t('elastisch (Wel)')]], String(b.plastic)))
@@ -254,7 +276,7 @@ function beamForm(d) {
   if (context.mayIncludeTimber) {
     rows.push(`<div class="d-row">${selectField('beam.exposure', t(WORDS.exposure), TIMBER_EXPOSURE.map((e) => [e.id, t(e.text)]), b.exposure)}${inputField('beam.lA', t('Auflagerlänge l<sub>A</sub>'), b.lA, { unit: 'mm', placeholder: t('berechnen') })}</div>`);
   }
-  rows.push(`<div class="d-row">${limitField(b)}${checkField('beam.sls', t('Profil auch nach Durchbiegung wählen'), b.sls, t('Die Durchbiegung zählt dann auch für die Ausnutzung in der Liste und für die automatische Wahl'))}</div>`);
+  rows.push(`<div class="d-row">${limitField(b)}${checkField('beam.sls', flatMode(b) ? t('Höhe auch nach Durchbiegung wählen') : t('Profil auch nach Durchbiegung wählen'), b.sls, t('Die Durchbiegung zählt dann auch für die Ausnutzung in der Liste und für die automatische Wahl'))}</div>`);
   rows.push(spanRow(b));
   return rows.join('');
 }
@@ -669,6 +691,16 @@ function noProfileReason(list, b, actions, etaW) {
   return `${what} ${advice}`;
 }
 
+// Kein Flachstahl reicht (wie StatiCulator Web): Reichen Höhen für Biegung und Querkraft, aber keine für die
+// Durchbiegung, hilft eine höhere Stahlsorte nicht (gleicher E-Modul)
+function noFlatReason(list, b) {
+  const strength = (x) => !x.tooThick && x.parts.every(([name, eta]) => name === 'Durchbiegung' || name === 'Querdruck' || eta <= 1 + 1e-9);
+  const highest = Math.max(...list.all.map((x) => x.profile.h));
+  return b.sls && list.all.some(strength)
+    ? tr`Für Biegung und Querkraft gäbe es passende Höhen, aber keine hält bei b = ${fixed(b.flatB, 0)} mm die Durchbiegung (l/${b.limit}) ein. Eine höhere Stahlsorte hilft nicht (gleicher E-Modul): Breite b vergrössern oder die Grenze prüfen.`
+    : tr`Keine Höhe bis ${fixed(highest, 0)} mm reicht bei b = ${fixed(b.flatB, 0)} mm – Breite b vergrössern oder höhere Stahlsorte wählen.`;
+}
+
 // Schnittgrössen von Hand wie in StatiCulator Web: Bemessungswerte M_d und V_d, ohne Biegelinie (keine Durchbiegung)
 // und ohne Auflagerkräfte (kein Querdruck); das Eigengewicht eines Profils kommt nicht dazu
 function manualActions(b) {
@@ -700,15 +732,20 @@ function beamResult(d, last) {
     : () => baseActions;
   const exposure = TIMBER_EXPOSURE.find((e) => e.id === b.exposure) || TIMBER_EXPOSURE[0];
   const filter = filterOf(b);
+  // Flachstahl, Blech: Liste der Höhen für die Breite b (Höhe von Hand oder die kleinste passende, wie StatiCulator Web)
+  const flat = flatMode(b);
+  if (flat && !(b.flatB > 0)) return `<p class="d-empty">${t('Bitte die Breite b eingeben.')}</p>`;
   const list = beamCandidates({
-    library: data.library, filter, actionsFor, double: b.double, onlyFit: b.onlyFit,
+    library: beamLibrary(b), filter, actionsFor, double: b.double, onlyFit: b.onlyFit,
     axis: b.axis, plastic: b.plastic, limit: b.limit, sls: b.sls, etaW: exposure.factor, lA: b.lA,
   });
   const rows = list.rows.slice();
-  let chosen = b.profile ? rows.find((r) => r.profile.key === b.profile) : null;
-  if (b.profile && !chosen) {
+  // von Hand: die Zeile der Liste bzw. beim Flachstahl die Höhe h im Formular
+  const wanted = flat && b.flatH > 0 ? flatKey(b.flatB, b.flatH) : b.profile;
+  let chosen = wanted ? rows.find((r) => r.profile.key === wanted) : null;
+  if (wanted && !chosen) {
     // von Hand gewählt, aber (z. B. nach einer Änderung im System) nicht mehr passend: unten anzeigen
-    chosen = list.all.find((r) => r.profile.key === b.profile) || null;
+    chosen = list.all.find((r) => r.profile.key === wanted) || null;
     if (chosen) rows.push(chosen);
   }
   const manual = !!chosen;
@@ -740,6 +777,7 @@ function beamResult(d, last) {
   }));
   const gradesShown = new Set(listRows.map((r) => r.grade));
   const { head: headRow, body } = beamListParts(listRows, {
+    nameHead: flat ? 'b/h [mm]' : undefined,
     axis, wall: allWall, deflection: !!b.limit, hasDemand: list.hasDemand, family: new Set(listRows.map((x) => x.family)).size > 1, grade: gradesShown.size > 1,
     familyHead: b.material === 'timber' ? t('Holzart') : t(WORDS.family), gradeHead: b.material === 'timber' ? t(WORDS.timberGrade) : t(WORDS.grade),
     wTitle: `${b.plastic ? t('Stahl: plastisch, Holz: b · h² / 6') : t('Stahl: elastisch, Holz: b · h² / 6')}${allWall ? `, ${t('je Meter Wand')}` : ''}`,
@@ -754,14 +792,15 @@ function beamResult(d, last) {
       : `<br>${t('Spundwand und Larssen: Werte je Meter Wand (kg/m², cm²/m, cm⁴/m, cm³/m, kNm/m), die übrigen Profile je Profil.')}`;
   // „K“ in der Spalte w heisst Kragarm: unter der Liste erklärt, sobald eins vorkommt (SC2-24, wie StatiCulator)
   const kNote = b.limit ? cantileverNote(listRows.map((r) => r.sls)) : '';
-  const table = candidateBox({ head: headRow, body, count: countText(fitCount, list.all.length, list.limited ? rows.length : null), onlyFit: b.onlyFit, tools: `<span class="d-hint">${demandLabel}${wallHint}</span>`, note: kNote });
+  const flatTitle = flat ? tr`Höhen bei b = ${fixed(b.flatB, 0)} mm (Zeile anklicken = diese Höhe nehmen)` : undefined;
+  const table = candidateBox({ title: flatTitle, head: headRow, body, count: countText(fitCount, list.all.length, list.limited ? rows.length : null), onlyFit: b.onlyFit, tools: `<span class="d-hint">${demandLabel}${wallHint}</span>`, note: kNote });
 
   if (!chosen) {
     const empty = !list.matched;
     const noLoad = !list.hasDemand && !empty;
-    const reason = !empty && !noLoad ? noProfileReason(list, b, baseActions, exposure.factor) : '';
+    const reason = empty || noLoad ? '' : flat ? noFlatReason(list, b) : noProfileReason(list, b, baseActions, exposure.factor);
     const topHtml = designHead({
-      title: empty ? t('Kein Profil in der Liste') : noLoad ? t('Kein Nachweis') : t('Kein Profil reicht'),
+      title: empty ? t('Kein Profil in der Liste') : noLoad ? t('Kein Nachweis') : flat ? t('Kein Flachstahl reicht') : t('Kein Profil reicht'),
       eta: 2,
       bar: !empty && !noLoad,
       state: noLoad ? 'warn' : 'bad',
@@ -812,9 +851,12 @@ function beamResult(d, last) {
   let steps;
   let sketch;
   let caption;
-  const badge = manual ? '' : ` <span class="d-auto">${t('automatisch gewählt')}</span>`;
+  const badge = manual ? '' : ` <span class="d-auto">${flat ? t('Höhe automatisch') : t('automatisch gewählt')}</span>`;
   // Untertitel „Gewählt“ wie in StatiCulator Web (übersetzt erst steps.step())
-  const hint = manual ? t_('von Hand gewählt') : b.sls ? t_('leichtestes Profil, das auch die Durchbiegung einhält') : t_('leichtestes Profil, das reicht');
+  const autoHint = flat
+    ? (b.sls ? t_('kleinste Höhe, die auch die Durchbiegung einhält') : t_('kleinste Höhe, die reicht'))
+    : (b.sls ? t_('leichtestes Profil, das auch die Durchbiegung einhält') : t_('leichtestes Profil, das reicht'));
+  const hint = manual ? t_('von Hand gewählt') : autoHint;
   // reicht ein anderes Profil der Liste auch für die Durchbiegung: das leichteste davon nennen
   const better = () => {
     const ok = list.all.filter((x) => x.all);
@@ -832,12 +874,19 @@ function beamResult(d, last) {
     if (r.r.etaM > 1 + 1e-9) fails.push(t('Biegung'));
     if (r.r.etaV > 1 + 1e-9) fails.push(t('Querkraft'));
     if (r.r.class4) fails.push(t('Querschnittsklasse 4 (W<sub>eff</sub> nötig, hier nicht nachgewiesen)'));
+    if (r.tooThick) fails.push(t('Dicke über 80 mm (f<sub>y</sub> nicht geregelt)'));
     deflectionFail();
+    // Flachstahl hochkant (höher als breit in Lastrichtung): seitliches Ausweichen (Kippen) ist hier nicht untersucht
+    if (isFlat(p)) {
+      const depth = axis === 'z' ? p.b : p.h;
+      const width = axis === 'z' ? p.h : p.b;
+      if (depth > width + 1e-9) cautions.push(tr`hochkant (h/b = ${fixed(depth / width, 1)}): Kippen ist hier nicht untersucht – seitlich halten oder Breite erhöhen`);
+    }
     // „S355*“: Profil ohne eigene Güte – der Stern bekommt seine Erklärung als Tooltip
     const gradeShown = String(r.gradeText).includes('*') ? `<span title="${tr`${escapeHtml(p.name)} hat keine eigene Güte: gerechnet mit ${escapeHtml(r.grade)}`}">${escapeHtml(r.gradeText)}</span>` : escapeHtml(r.gradeText);
     title = `${escapeHtml(nameText)} · ${gradeShown}${badge}`;
     const wall = isPerMetreWall(p) ? '/m' : '';
-    detail = `M<sub>Rd</sub> = ${fixed(r.mRd, 1)} kNm${wall} · V<sub>Rd</sub> = ${r.vRd ? `${fixed(r.vRd, 0)} kN${wall}` : t('– (nicht nachgewiesen)')}${wGov ? ` · ${deflectionText(wGov)}` : ''}`;
+    detail = `M<sub>Rd</sub> = ${fixed(r.mRd, r.mRd < 1 ? 3 : 1)} kNm${wall} · V<sub>Rd</sub> = ${r.vRd ? `${fixed(r.vRd, 0)} kN${wall}` : t('– (nicht nachgewiesen)')}${wGov ? ` · ${deflectionText(wGov)}` : ''}`;
     // Hinweise zur Spundwand unter der Zeile mit den Werten (nach g_k und „Profil übernehmen“)
     lines += (isPerMetreWall(p) ? `<br><span class="d-hint">${t(WALL_STRIP)}</span>` : '')
       + (b.selfWeight && isUsuallyVertical(p) ? `<br><span class="d-warn">${t(VERTICAL_SELF_WEIGHT)}</span>` : '');
@@ -1315,7 +1364,7 @@ function readValue(element) {
 const FIELD_RANGES = {
   'column.gamma': [1e-9, 10], 'column.N': [1e-9, 1e7], 'column.L': [1e-9, 200],
   'column.gammaN': [0.1, 10], 'column.beta': [0.1, 10], 'column.betaZ': [0.1, 10], 'column.Lz': [0.01, 200],
-  'beam.gamma': [0.1, 10], 'beam.lA': [10, 2000], 'beam.qSpan': [1e-3, 1e5], 'beam.M': [-1e6, 1e6], 'beam.V': [-1e6, 1e6],
+  'beam.gamma': [0.1, 10], 'beam.lA': [10, 2000], 'beam.flatB': [1, 2000], 'beam.flatH': [1, 2000], 'beam.qSpan': [1e-3, 1e5], 'beam.M': [-1e6, 1e6], 'beam.V': [-1e6, 1e6],
 };
 const REQUIRED = ['column.L'];
 
@@ -1397,6 +1446,7 @@ export function initDesign(context) {
       const d = ctx.getDesign();
       d.beam.sls = true;
       d.beam.profile = '';
+      d.beam.flatH = null;
       renderDesignForm();
       changed();
       return;
@@ -1419,6 +1469,15 @@ export function initDesign(context) {
     const row = event.target.closest('tr[data-profile]');
     if (row) {
       const d = ctx.getDesign();
+      // Flachstahl: die Zeile setzt die Höhe h im Formular (wie StatiCulator Web)
+      const p = d.tab === 'beam' && data ? beamLibrary(d.beam).find((x) => x.key === row.dataset.profile) : null;
+      if (p && isFlat(p)) {
+        d.beam.flatH = p.h;
+        d.beam.profile = '';
+        renderDesignForm();
+        changed();
+        return;
+      }
       d[d.tab].profile = row.dataset.profile;
       changed();
     }

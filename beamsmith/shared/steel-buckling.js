@@ -14,7 +14,8 @@
 //                    (h − t_f)/b = 1.09 bzw. 1.15 → b/c nach SIA 263, h/b = 1.22 bzw. 1.28 → a/b nach EN.
 //                    Die Apps rechnen nach SIA 263 (Standard), C4 ebenso.
 //   Streckgrenze     SIA 263 Tab. 1 / EN 1993-1-1 Tab. 3.1: Nennwert bis t = 40 mm, darüber bis 80 mm abgemindert
-//                    (S235 215, S355 335, S460 430 N/mm²). Massgebend ist die grösste Blechdicke (t_f bzw. t).
+//                    (S235 215, S275 255, S355 335, S420 390, S450 410, S460 430 N/mm², steel-sections.js
+//                    yieldAtThickness). Massgebend ist die grösste Blechdicke (t_f bzw. t).
 //                    Keines der Profile IPE … HEM, UPE, UPN, RRW, RRK ist dicker als 40 mm (HEM: t_f = 40 mm),
 //                    die Abminderung greift also nie; C4 rechnet ebenfalls mit 235/355/460 (Hohlprofile 355/460).
 //   Klasse 4         wirksame Fläche nach EN 1993-1-5, 4.4 (SIA 263 4.5.4): b_eff = ρ b̄ je gedrücktes Blech,
@@ -30,7 +31,7 @@
 //                      method 'reduziert'      σ = χ_K · f_y (Methode der reduzierten Spannung, EN 1993-1-5 4.4(4)):
 //                                              liegt bis 5 % über C4.
 
-import { STEEL, STEEL_GRADES, profileGeometry, sectionValues, crossSectionClass, plateParts } from './steel-sections.js';
+import { STEEL, profileGeometry, sectionValues, crossSectionClass, plateParts, yieldAtThickness } from './steel-sections.js';
 import { t } from './i18n.js';
 
 export const GAMMA_M1 = 1.05;
@@ -39,18 +40,13 @@ export const ALPHA = { a0: 0.13, a: 0.21, b: 0.34, c: 0.49, d: 0.76 };
 const STRESS_EXPONENT = { EN: 0, C4: 0.5, reduziert: 1 };
 
 // Streckgrenze nach Erzeugnisdicke t (mm); null über 80 mm (dort Werte nach Liefervereinbarung)
-const FY_40_80 = { S235: 215, S355: 335, S460: 430 };
 export function yieldStrength(grade, t = 0) {
-  const fy = STEEL_GRADES[grade];
-  if (!fy) return null;
-  if (!(t > 40)) return fy;
-  if (t <= 80) return FY_40_80[grade];
-  return null;
+  return typeof grade === 'string' ? yieldAtThickness(grade, t) : null;
 }
 
 // Massgebende Blechdicke für f_y
 export function governingThickness(geom) {
-  return geom.kind === 'RHS' || geom.kind === 'CHS' ? geom.t : Math.max(geom.tf, geom.tw);
+  return geom.kind === 'RHS' || geom.kind === 'CHS' || geom.kind === 'RECT' ? geom.t : Math.max(geom.tf, geom.tw);
 }
 
 // Knickspannungskurve; rule 'SIA263' (Standard) oder 'EN' (EN 1993-1-1 Tab. 6.2 mit S460-Regel)

@@ -15,7 +15,7 @@ import {
   steelColumn as sharedSteelColumn, timberColumn as sharedTimberColumn, columnCurve, TIMBER_COLUMN,
   steelTension as sharedSteelTension, timberTension as sharedTimberTension, slenderLast,
 } from '../shared/column-check.js';
-import { profileGeometry } from '../shared/steel-sections.js';
+import { profileGeometry, STEEL_GRADES as SHARED_GRADES, flatRecord, FLAT_HEIGHTS } from '../shared/steel-sections.js';
 import { ALPHA } from '../shared/steel-buckling.js';
 import { timberAppValues, timberCharacteristic } from '../shared/timber-values.js';
 // Namen, an denen Logik hängt (Holzarten, Verwendung, Bedingungen der Ausnutzung), bleiben deutsch und sind nur
@@ -33,7 +33,10 @@ export const EPS = 1e-6; // BeamAnalysisResult.Epsilon
 
 const normal = (grade) => String(grade || '').trim().toUpperCase().replace(/ /g, '');
 
-export const STEEL_GRADES = { S235: 235, S275: 275, S355: 355, S420: 420, S460: 460 };
+// Stahlsorten mit f_y für t ≤ 40 mm (EN 1993-1-1 Tab. 3.1, gemeinsam mit StatiCulator: shared/steel-sections.js)
+export const STEEL_GRADES = SHARED_GRADES;
+// Auswahl der Stahlsorte in den Filtern (auch für Profile ohne eigene Güte)
+export const STEEL_GRADE_LIST = Object.keys(STEEL_GRADES);
 
 // Holz: Festigkeitsklassen wie SteelProfile und SteelProfileLibrary.TimberMaterialProperties, die Werte aus
 // shared/timber-values.js (EN 338:2016 / EN 14080:2013 durch γ_M, auf 0.1 N/mm² wie im Skript 2.4):
@@ -48,7 +51,7 @@ export const TIMBER_CLASSES = Object.fromEntries(TIMBER_IDS.map((id) => {
 const TIMBER_BY_KEY = Object.fromEntries(Object.entries(TIMBER_CLASSES).map(([id, t]) => [normal(id), t]));
 export const timberClass = (grade) => TIMBER_BY_KEY[normal(grade)] || null;
 
-export const isSteelGrade = (grade) => /^S(235|275|355|420|460)/.test(normal(grade));
+export const isSteelGrade = (grade) => /^S(235|275|355|420|450|460)/.test(normal(grade));
 export const isTimberGrade = (grade) => normal(grade).startsWith('GL') || ['C16', 'C24', 'C30', 'D30'].includes(normal(grade));
 
 // YieldStrengthNMM2 (SteelProfile): Stahlgüte nach dem Anfang des Namens, Holzklassen mit f_m,k
@@ -94,6 +97,31 @@ export function timberProfiles() {
   return list;
 }
 
+// Flachstahl und Blech (Familie FL): Vollquerschnitt b × h mit freien Massen (gemeinsam mit StatiCulator Web,
+// shared/steel-sections.js flatRecord), ohne eigene Güte (gerechnet mit der gewählten Stahlsorte). Für die Breite b
+// die Höhen FLAT_HEIGHTS bis zur Dicke 80 mm (darüber nennt EN 1993-1-1 Tab. 3.1 kein f_y) und eine Höhe von Hand.
+// In der Liste nur, wenn Kategorie oder Familie sie wählt (matchesFilter); order hinter der Bibliothek.
+export const FLAT_CATEGORY = t_('Flachstahl/Blech');
+export const FLAT_FAMILY = 'FL';
+export const isFlat = (p) => !!p && !p.timber && String(p.family).trim().toUpperCase() === FLAT_FAMILY;
+export const flatKey = (b, h) => (b > 0 && h > 0 ? `${flatRecord(b, h).n}|` : '');
+export function flatProfiles(b, h = null, start = 0) {
+  if (!(b > 0)) return [];
+  const heights = FLAT_HEIGHTS.filter((x) => Math.min(b, x) <= 80);
+  if (h > 0 && !heights.some((x) => Math.abs(x - h) < 1e-9)) heights.push(h);
+  return heights.sort((x, y) => x - y).map((x, i) => {
+    const r = flatRecord(b, x, 'mm');
+    const p = {
+      name: r.n, family: FLAT_FAMILY, category: FLAT_CATEGORY, grade: '', timber: false, flat: true,
+      g: r.g, A: r.A, Iy: r.Iy, Iz: r.Iz, I: 0, Wy: r.Wy, Wz: r.Wz, W: 0, Wply: r.Wply, Wplz: r.Wplz, Wpl: 0,
+      MRdyEl: 0, MRdyPl: 0, MRdzEl: 0, MRdzPl: 0,
+      h: r.h, b: r.b, tw: 0, tf: 0, t: r.t, r: 0, Avz: r.Avz, Avy: r.Avy, iy: r.iy, iz: r.iz,
+      E: 0, fmk: 0, doc: '', table: '', pages: '', massBasis: '', outline: null,
+    };
+    return { ...p, order: start + i, key: `${p.name}|`, f: p.family, n: p.name };
+  });
+}
+
 // Profiltabelle (data/profiles.js) → Bibliothek in der Reihenfolge des Profil-Caches der Desktop-App:
 // ein Eintrag je Profil und Güte, danach die Holzquerschnitte. key = „Name|Güte“.
 export function buildLibrary(PROFILES, SOURCES = []) {
@@ -110,10 +138,15 @@ export function buildLibrary(PROFILES, SOURCES = []) {
       E: 0, fmk: 0, doc: source.doc || '', table: source.table || '', pages: raw.p || '',
       massBasis: raw.mb || '', outline: raw.gp ? { path: raw.gp, viewBox: raw.gv } : null,
     };
-    // Profile mit eigener Güte (IPE, HEA, HEB, HEM: S235, S355, S460 aus dem Profil-Cache) auch in S275 wie in
-    // StatiCulator Web; gerechnet wird ohnehin mit f_y der Güte, eine C4/C5-Seite gibt es für S275 nicht
+    // Profile mit eigener Güte (IPE, HEA, HEB, HEM: S235, S355, S460 aus dem Profil-Cache) auch in S275, S420 und
+    // S450, damit jede Stahlsorte wählbar ist (wie in StatiCulator Web); gerechnet wird ohnehin mit f_y der Güte,
+    // eine C4/C5-Seite gibt es für diese Sorten nicht
     const grades = raw.s && raw.s.length ? [...raw.s] : [''];
     if (grades.includes('S235') && !grades.includes('S275')) grades.splice(grades.indexOf('S235') + 1, 0, 'S275');
+    if (grades.includes('S355')) {
+      const extra = ['S420', 'S450'].filter((g) => !grades.includes(g));
+      grades.splice(grades.indexOf('S355') + 1, 0, ...extra);
+    }
     for (const grade of grades) list.push({ ...base, grade });
   }
   list.push(...timberProfiles());
@@ -208,7 +241,7 @@ export function presetAllows(p, preset) {
     return category === 'rohr' || category.includes('hohl') || ['ROR', 'RRK', 'RRW'].includes(family) || family.includes('CHS') || family.includes('RHS');
   }
   if (p.timber) return true;
-  return category === 'i/h-profil' || category === 'u-profil';
+  return category === 'i/h-profil' || category === 'u-profil' || isFlat(p);
 }
 
 // ColumnCategoryAllowed des Stützenfinders
@@ -231,6 +264,8 @@ export const materialAllows = (p, material) => !material || (material === 'timbe
 // dazu der Werkstoff
 export function matchesFilter(p, { search = '', category = '', family = '', grade = '', material = '' } = {}) {
   if (!materialAllows(p, material)) return false;
+  // Flachstahl nur, wenn die Kategorie oder die Familie ihn wählt (sonst wäre er mit „Alle“ oft das leichteste Profil)
+  if (p.flat && category !== p.category && family !== p.family) return false;
   if (category && p.category !== category) return false;
   if (family && p.family !== family) return false;
   if (grade) {
@@ -251,7 +286,7 @@ export function beamFilterOptions(library, { preset, category, family, material 
   const categories = unique(allowed.map((p) => p.category)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   const families = unique(allowed.filter((p) => !category || p.category === category).map((p) => p.family));
   const grades = unique(allowed.filter((p) => (!category || p.category === category) && (!family || p.family === family) && p.grade).map((p) => p.grade));
-  if (!beamFilterContext({ preset, category, family, grade: '', material }).onlyTimber) for (const g of ['S235', 'S275', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
+  if (!beamFilterContext({ preset, category, family, grade: '', material }).onlyTimber) for (const g of STEEL_GRADE_LIST) if (!grades.includes(g)) grades.push(g);
   return { categories, families, grades };
 }
 
@@ -261,7 +296,7 @@ export function columnFilterOptions(library, { category, family, material = '' }
   const categories = unique(allowed.map((p) => p.category)).sort((a, b) => a.toLowerCase().localeCompare(b.toLowerCase()));
   const families = unique(allowed.filter((p) => !category || p.category === category).map((p) => p.family)).sort();
   const grades = unique(allowed.filter((p) => (!category || p.category === category) && (!family || p.family === family) && p.grade).map((p) => p.grade)).sort();
-  if (String(category).trim().toLowerCase() !== 'holz' && material !== 'timber') for (const g of ['S235', 'S275', 'S355', 'S460']) if (!grades.includes(g)) grades.push(g);
+  if (String(category).trim().toLowerCase() !== 'holz' && material !== 'timber') for (const g of STEEL_GRADE_LIST) if (!grades.includes(g)) grades.push(g);
   return { categories, families, grades };
 }
 
@@ -378,6 +413,7 @@ export function cmSection(p) {
     A: effectiveArea(p) / 100, Iy: inertia(p, 'y') / 1e4, Iz: inertia(p, 'z') / 1e4,
     Wy: elasticSectionModulus(p, 'y') / 1000, Wz: elasticSectionModulus(p, 'z') / 1000,
     Wply: (p.Wply || p.Wpl || 0) / 1000, Wplz: (p.Wplz || 0) / 1000, Avz: (p.Avz || 0) / 100,
+    ...(isFlat(p) ? { Avy: (p.Avy || 0) / 100 } : {}),
     iy: (p.iy || 0) / 10, iz: (p.iz || 0) / 10,
     perMetre: isPerMetreWall(p),
   };
@@ -437,7 +473,8 @@ export function beamCheck({ profile: p, actions, axis = 'y', count = 1, gradeFil
     const section = cmSection(p);
     const fy = yieldStrength(grade);
     const r = steelBeam({ profile: section, grade, fy, Md: actions.Md, Vd: actions.Vd, plastic, axis, count: n });
-    Object.assign(out, { section, fy, r, W: r.W, mRd: r.mRd, vRd: r.vRd });
+    // Flachstahl dicker als 40 mm: f_y abgemindert (r.fy), über 80 mm nicht geregelt (r.tooThick)
+    Object.assign(out, { section, fy: r.fy || fy, r, W: r.W, mRd: r.mRd, vRd: r.vRd, tooThick: !!r.tooThick });
     // Querschnittsklasse 4 (Beulen, W_eff fehlt): c/t über der Grenze von Klasse 3 zählt als nicht erfüllte Bedingung
     parts = [[t_('Biegung'), r.etaM], [t_('Querkraft'), r.etaV], [t_('Querschnittsklasse'), r.class4 ? r.classEta : null]];
   }
@@ -452,8 +489,8 @@ export function beamCheck({ profile: p, actions, axis = 'y', count = 1, gradeFil
   out.eta = listed.reduce((m, [, eta]) => Math.max(m, eta), 0);
   out.valid = Number.isFinite(out.mRd) && out.mRd > 0;
   out.hasDemand = actions.Md > EPS || actions.Vd > EPS;
-  out.ok = out.valid && out.eta <= 1 + 1e-9;
-  out.all = out.valid && out.etaAll <= 1 + 1e-9;
+  out.ok = out.valid && out.eta <= 1 + 1e-9 && !out.tooThick;
+  out.all = out.valid && out.etaAll <= 1 + 1e-9 && !out.tooThick;
   return out;
 }
 

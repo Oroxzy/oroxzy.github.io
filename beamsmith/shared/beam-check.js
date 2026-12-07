@@ -3,7 +3,8 @@
 //   Stahl:  M_d = γ_F · |M|_max, V_d = γ_F · |V|_max, M_Rd = W · f_y / γ_M1, W_erf = M_d · γ_M1 / f_y,
 //           V_Rd = A_v · f_y / (√3 · γ_M1). W_pl nur bei Querschnittsklasse 1 oder 2 (Biegung um die jeweilige Achse,
 //           Klassen aus steel-sections.js), Klasse 3 elastisch (Doppel-T um y mit W̄_y in Flanschmitte wie SIA 263 /
-//           C5, sonst W_el), Klasse 4 nicht nachgewiesen (W_eff fehlt).
+//           C5, sonst W_el), Klasse 4 nicht nachgewiesen (W_eff fehlt). Flachstahl und Blech (FL, Vollquerschnitt
+//           b × h): Klasse 1, A_v = A, f_y nach der Dicke t = min(b, h) (über 40 mm abgemindert, EN 1993-1-1 Tab. 3.1).
 //   Holz:   σ_m,d = M_d / W ≤ f_m,d · η_w, τ_d = 1.5 · V_d / (b · h) ≤ f_v,d · η_w,
 //           Querdruck σ_c,90,d = R_d / (b · l_A) ≤ f_c,90,d · η_w (ohne l_A: nötige Auflagerlänge)
 //   Durchbiegung mit den Lasten des Systems (ohne γ_F): je Feld w ≤ l / Grenze, je Kragarm w ≤ 2 · c / Grenze
@@ -11,7 +12,7 @@
 // Einheiten wie die Profiltabelle von StatiCulator Web: Masse h, b, t_w, t_f, r, t in mm, A und A_v in cm², I in cm⁴,
 // W in cm³, g in kg/m; Schnittgrössen kN und kNm; Festigkeiten N/mm². BeamSmith Web (Profile in mm) rechnet seine
 // Profile vorher um.
-import { profileGeometry, crossSectionClass } from './steel-sections.js';
+import { profileGeometry, crossSectionClass, yieldAtThickness, STEEL_GRADES } from './steel-sections.js';
 import { timberAppValues } from './timber-values.js';
 import { t_ } from './i18n.js';
 
@@ -54,15 +55,17 @@ export const I_FAMILIES = ['IPE', 'HEA', 'HEB', 'HEM'];
 export const U_FAMILIES = ['UPE', 'UPN'];
 export const HOLLOW_FAMILIES = ['RRW', 'RRK'];
 export const ROUND_FAMILIES = ['ROR'];
+export const FLAT_FAMILIES = ['FL'];
 
-// Art des Querschnitts für Schubfläche und Lösungsweg: 'I', 'U', 'RHS', 'CHS' oder null (Katalogprofil ohne Geometrie:
-// Spundwand, Kanaldiele, Leichtprofil)
+// Art des Querschnitts für Schubfläche und Lösungsweg: 'I', 'U', 'RHS', 'CHS', 'RECT' (Flachstahl, Blech) oder null
+// (Katalogprofil ohne Geometrie: Spundwand, Kanaldiele, Leichtprofil)
 export function sectionKind(profile) {
   const f = String(profile.f || '').toUpperCase();
   if (I_FAMILIES.includes(f)) return 'I';
   if (U_FAMILIES.includes(f)) return 'U';
   if (HOLLOW_FAMILIES.includes(f)) return 'RHS';
   if (ROUND_FAMILIES.includes(f)) return 'CHS';
+  if (FLAT_FAMILIES.includes(f)) return 'RECT';
   return null;
 }
 
@@ -73,11 +76,13 @@ export function sectionKind(profile) {
 //   axis 'z' (Querkraft parallel zu den Flanschen): Walz-I und -U auf der sicheren Seite nur die beiden Flansche
 //            2 · b · t_f (EN 1993-1-1 gibt für Walzprofile in dieser Richtung keine eigene Formel; die Ausrundungen und
 //            der Steg tragen kaum mit), Rechteck-Hohlprofil A · b / (b + h), Rundrohr 2 · A / π
+//   Flachstahl, Blech (Vollquerschnitt): in beiden Richtungen A_v = A (EN 1993-1-1, 6.2.6(3)h)
 // Katalogprofile ohne Geometrie (Spundwand …): null – die Querkraft wird dann nicht nachgewiesen.
 export function steelShearArea(profile, axis = 'y') {
   const p = profile;
   const kind = sectionKind(p);
   if (kind === 'CHS') return p.Avz || (2 * p.A) / Math.PI;
+  if (kind === 'RECT') return (axis === 'z' ? p.Avy : p.Avz) || p.A;
   if (axis === 'z') {
     if (p.Avy) return p.Avy;
     if (kind === 'RHS') return (p.A * p.b) / (p.h + p.b);
@@ -133,8 +138,19 @@ export function flangeCentreModulus(profile) {
 // ohne Geometrie, 'unknown' = Klasse nicht bestimmt, 'noWpl' = kein W_pl). Klasse 4: class4 und ok = false.
 // Klasse 3 bei Doppel-T-Profilen und Biegung um y (plastisch gewählt): wie SIA 263 und SZS C5 mit der Spannung in der
 // Flanschmitte, W̄_y = I_y / ((h − t_f)/2) statt W_el,y = I_y / (h/2) (wBar); sonst und um z W_el.
-export function steelBeam({ profile, grade = '', fy, Md, Vd, plastic = true, axis = 'y', count = 1 }) {
+// Flachstahl (RECT): f_y nach der Dicke t = min(b, h) (über 40 mm abgemindert: fyNominal, fyReduced, thickness);
+// über 80 mm (tooThick) ohne Tabellenwert – nicht nachgewiesen (ok = false), gerechnet mit dem Wert für 80 mm.
+export function steelBeam({ profile, grade = '', fy: fyIn, Md, Vd, plastic = true, axis = 'y', count = 1 }) {
   const n = count > 1 ? count : 1;
+  const flat = sectionKind(profile) === 'RECT';
+  const thickness = flat ? Math.min(profile.h, profile.b) : null;
+  let fy = fyIn;
+  let tooThick = false;
+  if (flat && STEEL_GRADES[grade] && thickness > 40 + 1e-9) {
+    const reduced = yieldAtThickness(grade, thickness);
+    tooThick = reduced === null;
+    fy = Math.min(fyIn, reduced === null ? yieldAtThickness(grade, 80) : reduced);
+  }
   const classInfo = bendingClass(profile, fy, axis);
   const cls = classInfo ? classInfo.cls : null;
   const wPl = axis === 'z' ? profile.Wplz : profile.Wply;
@@ -153,11 +169,12 @@ export function steelBeam({ profile, grade = '', fy, Md, Vd, plastic = true, axi
   const class4 = cls === 4;
   const part = classPart(classInfo);
   return {
-    profile, grade, fy, plastic: plasticUsed, plasticRequested: !!plastic, elastic, wBar, cls, classInfo, classPart: part, class4,
+    profile, grade, fy, fyNominal: fyIn, fyReduced: fy < fyIn - 1e-9, thickness, tooThick,
+    plastic: plasticUsed, plasticRequested: !!plastic, elastic, wBar, cls, classInfo, classPart: part, class4,
     classEta: class4 && part ? part.ratio / part.limit : null,
     axis, count: n, W, wOne: one, wErf, mRd, Md, etaM: Math.abs(Md) / mRd,
     av, avOne, vRd, Vd, etaV: vRd ? Math.abs(Vd) / vRd : null,
-    ok: !class4 && Math.abs(Md) <= mRd + 1e-9 && (!vRd || Math.abs(Vd) <= vRd + 1e-9),
+    ok: !class4 && !tooThick && Math.abs(Md) <= mRd + 1e-9 && (!vRd || Math.abs(Vd) <= vRd + 1e-9),
   };
 }
 

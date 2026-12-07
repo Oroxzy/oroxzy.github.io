@@ -80,6 +80,7 @@ export default {
   // js/design-ui.js
   "Alle": "All",
   "I/H-Profil": "I/H section",
+  "Flachstahl/Blech": "Flat bar/plate",
   "Rohr": "Tube",
   "Larssen": "Larssen",
   "Spundwand-Z-Profil": "Z sheet pile",
@@ -87,7 +88,7 @@ export default {
   "Leichtprofil": "Lightweight section",
   "Kategorie": "Category",
   "Holzart": "Timber type",
-  "Profile ohne eigene Güte (UPE, UPN, RRW, RRK) rechnen mit der gewählten Stahlsorte, bei „Alle“ mit S355 (Anzeige S355*)": "Sections without a grade of their own (UPE, UPN, RRW, RRK) use the selected steel grade, with “All” S355 (shown as S355*)",
+  "Profile ohne eigene Güte (UPE, UPN, RRW, RRK, Flachstahl) rechnen mit der gewählten Stahlsorte, bei „Alle“ mit S355 (Anzeige S355*)": "Sections without a grade of their own (UPE, UPN, RRW, RRK, flat bar) use the selected steel grade, with “All” S355 (shown as S355*)",
   "Suche": "Search",
   "Profilname": "Section name",
   "Verwendung": "Use",

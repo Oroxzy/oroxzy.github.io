@@ -7,7 +7,7 @@ import {
   buildLibrary, beamCheck, beamCandidates, beamGrade, columnCheck, columnCandidates, bucklingCurve, compareForFitting, perMetreVariant,
   naturalCompare, matchesFilter, presetAllows, beamFilterContext, beamFilterOptions, columnFilterOptions, columnCategoryAllowed,
   timberProfiles, selfWeight, yieldStrength, steelReduction, timberReduction, CURVE_ALPHA, TIMBER_CLASSES,
-  BEAM_PRESETS, isPerMetreWall, effectiveArea,
+  BEAM_PRESETS, isPerMetreWall, effectiveArea, flatProfiles, FLAT_CATEGORY, STEEL_GRADES, isSteelGrade,
 } from './bemessung.js';
 import { profileRecord, familyOf, crossSectionClass } from '../shared/steel-sections.js';
 import { bucklingResistance, bucklingCurve as sharedCurve } from '../shared/steel-buckling.js';
@@ -103,8 +103,10 @@ function dataTests() {
   const solid = timber.filter((p) => p.family === 'Vollholz Rechteck');
   const glulam = timber.filter((p) => p.family === 'Brettschichtholz Rechteck');
   checks.push({ ok: solid.length === 4 * 82 && glulam.length === 7 * 8 * 28 && solid.every((p) => p.h >= p.b), text: `Holzquerschnitte: ${solid.length} Vollholz (h ≥ b), ${glulam.length} Brettschichtholz` });
-  // je Güte ein Eintrag; Profile mit S235 zusätzlich in S275 (wie StatiCulator Web)
-  checks.push({ ok: lib().length === PROFILES.reduce((n, p) => n + (p.s ? p.s.length + (p.s.includes('S235') && !p.s.includes('S275') ? 1 : 0) : 1), 0) + timber.length && lib().some((p) => p.key === 'IPE 200|S275'), text: `Bibliothek: ${lib().length} Profile (je Güte ein Eintrag, I/H auch in S275, dazu Holz)` });
+  // je Güte ein Eintrag; Profile mit S235 zusätzlich in S275, mit S355 zusätzlich in S420 und S450 (jede Stahlsorte
+  // wählbar, wie StatiCulator Web)
+  const extra = (g) => (g.includes('S235') && !g.includes('S275') ? 1 : 0) + (g.includes('S355') ? ['S420', 'S450'].filter((x) => !g.includes(x)).length : 0);
+  checks.push({ ok: lib().length === PROFILES.reduce((n, p) => n + (p.s ? p.s.length + extra(p.s) : 1), 0) + timber.length && ['S275', 'S420', 'S450'].every((g) => lib().some((p) => p.key === `IPE 200|${g}`)), text: `Bibliothek: ${lib().length} Profile (je Güte ein Eintrag, I/H auch in S275, S420 und S450, dazu Holz)` });
   return { title: 'Profiltabellen', source: 'tools/profiles-to-web.mjs: Auswahl aus data/profiles.db, Werte aus shared/steel-sections.js bzw. den Herstellerkatalogen', checks };
 }
 
@@ -519,6 +521,61 @@ function sortTests() {
   return { title: 'Sortierung der Profillisten', source: 'wie StatiCulator Web (leichtestes passendes Profil), ProfileLibraryWindow.NaturalTextComparison', checks };
 }
 
+// ---------- Flachstahl und Blech (Vollquerschnitt b × h, gleich wie StatiCulator Web) ----------
+
+function flatTests() {
+  const checks = [];
+  const hand = (Md, Vd = 0) => ({ M: Md, V: Vd, Md, Vd, gamma: 1, manual: true, reactions: [], clamps: [], spans: null });
+  const flat = (b, h) => flatProfiles(b, h).find((p) => p.h === h);
+  // Platte 1: Flachstahl 50 × 10 flach liegend (h = 10 in Lastrichtung): W_pl = b·h²/4 = 50 · 10² / 4 = 1250 mm³,
+  // A_v = A = 500 mm² (EN 1993-1-1 6.2.6(3)h); S235: M_Rd = 1.25 · 23.5 / 1.05 = 27.98 kNcm, V_Rd = 5 · 23.5 / (√3 · 1.05) = 64.6 kN
+  const p1 = flat(50, 10);
+  const r1 = beamCheck({ profile: p1, actions: hand(0.2, 2), gradeFilter: 'S235' });
+  checks.push({ ok: p1.name === 'FL 50/10' && near(r1.r.W, 1.25) && near(r1.mRd, (1.25 * 23.5) / 1.05 / 100) && near(r1.r.av, 5) && near(r1.vRd, (5 * 23.5) / (Math.sqrt(3) * 1.05)) && r1.r.cls === 1 && r1.ok,
+    text: `FL 50/10 S235: W_pl = ${f(r1.r.W, 3)} cm³, M_Rd = ${f(r1.mRd, 4)} kNm (soll 0.2798), A_v = A = ${f(r1.r.av, 2)} cm², V_Rd = ${f(r1.vRd, 1)} kN, Klasse ${r1.r.cls}` });
+  // jede Stahlsorte wählbar: f_y 235, 275, 355, 420, 440 (S450, t ≤ 40 mm), 460
+  const byGrade = Object.keys(STEEL_GRADES).map((g) => [g, beamCheck({ profile: p1, actions: hand(0.2), gradeFilter: g })]);
+  checks.push({ ok: byGrade.length === 6 && byGrade.every(([g, r]) => r.grade === g && near(r.mRd, (1.25 * STEEL_GRADES[g]) / 10 / 1.05 / 100)) && STEEL_GRADES.S450 === 440 && isSteelGrade('S450') && isSteelGrade('S420') && yieldStrength('S275') === 275,
+    text: `FL 50/10 in jeder Güte: ${byGrade.map(([g, r]) => `${g} ${f(r.mRd, 3)}`).join(', ')} kNm` });
+  // Platte 2: Blech 250 × 4 (Auflager an den 250er-Seiten, Spannweite 140 mm): W_pl = 250 · 4² / 4 = 1000 mm³;
+  // S355: M_Rd = 1 · 35.5 / 1.05 = 33.81 kNcm
+  const p2 = flat(250, 4);
+  const r2 = beamCheck({ profile: p2, actions: hand(0.3), gradeFilter: 'S355' });
+  checks.push({ ok: near(r2.r.W, 1) && near(r2.mRd, 35.5 / 1.05 / 100) && r2.ok && !beamCheck({ profile: p2, actions: hand(0.35), gradeFilter: 'S355' }).ok,
+    text: `Blech 250/4 S355: W_pl = ${f(r2.r.W, 3)} cm³, M_Rd = ${f(r2.mRd, 4)} kNm (soll 0.3381); M_d = 0.35 kNm reicht nicht` });
+  // Dicke über 40 mm: f_y abgemindert (S355 bei t = 50 mm: 335 N/mm²), über 80 mm nicht geregelt (nie erfüllt)
+  const thick = beamCheck({ profile: flat(100, 50), actions: hand(1), gradeFilter: 'S355' });
+  const tooThick = beamCheck({ profile: flat(100, 100), actions: hand(1), gradeFilter: 'S355' });
+  checks.push({ ok: thick.fy === 335 && thick.r.fyReduced && near(thick.mRd, ((100 * 50 * 50) / 4 / 1000) * 33.5 / 1.05 / 100) && tooThick.tooThick && !tooThick.ok && !tooThick.all,
+    text: `FL 100/50 S355: f_y = ${thick.fy} N/mm² (t > 40 mm), FL 100/100: t > 80 mm nicht nachgewiesen` });
+  // Höhen der Liste: bis zur Dicke 80 mm, dazu die Höhe von Hand
+  const wide = flatProfiles(200);
+  const narrow = flatProfiles(50, 37);
+  checks.push({ ok: Math.max(...wide.map((p) => p.h)) === 80 && Math.max(...narrow.map((p) => p.h)) === 500 && narrow.some((p) => p.h === 37) && narrow.every((p) => p.category === FLAT_CATEGORY && p.grade === '' && p.key === `${p.name}|`),
+    text: `Höhen: b = 200 mm bis h = 80 mm, b = 50 mm bis 500 mm, h = 37 mm von Hand dabei` });
+  // nur in der Liste, wenn Kategorie oder Familie Flachstahl wählt; Güten wie die übrigen Profile ohne eigene Güte
+  const library = [...lib(), ...narrow];
+  const all = beamCandidates({ library, filter: { preset: 'beam', category: '', family: '', grade: 'S235' }, actionsFor: () => hand(0.2), onlyFit: false });
+  const fl = beamCandidates({ library, filter: { preset: 'beam', category: '', family: 'FL', grade: 'S235' }, actionsFor: () => hand(0.2), onlyFit: true });
+  const fo = beamFilterOptions(library, { preset: 'beam', category: FLAT_CATEGORY, family: '' });
+  checks.push({ ok: !all.all.some((x) => x.profile.flat) && fl.rows.length > 0 && fl.rows.every((x) => x.profile.flat) && fl.lightest.profile.name === 'FL 50/10' && fo.families.join(',') === 'FL' && fo.grades.join(',') === 'S235,S275,S355,S420,S450,S460' && !presetAllows(narrow[0], 'hollow'),
+    text: `Liste: Flachstahl nur mit Familie FL oder Kategorie, M_d = 0.2 kNm S235: leichtester ${fl.lightest && fl.lightest.profile.name} (FL 50/8: W_pl = 0.8 cm³, M_Rd = 0.179 kNm zu klein)` });
+  // Bemessung: Breite b, Höhe automatisch bzw. von Hand; ohne b ein Hinweis; zu grosse Last „Kein Flachstahl reicht“
+  const design = (beam) => { const d = defaultDesign(); Object.assign(d.beam, { source: 'manual', family: 'FL', grade: 'S235', flatB: 50, flatH: null, M: 0.2, V: 2 }, beam); return renderDesignHtml(d, null, { tables: { library: lib() }, model: span6 }); };
+  const auto = design({});
+  const byHand = design({ flatH: 10 });
+  const none = design({ M: 1000 });
+  const noB = design({ flatB: null });
+  const edge = design({ flatB: 10, flatH: 50, M: 0.5 });
+  checks.push({ ok: auto.top.includes('Höhe automatisch') && /FL 50\/\d+/.test(auto.top) && !outlineErrors(stepOutline(auto.steps), true).length && auto.steps.includes('Vollquerschnitt'),
+    text: 'FL, b = 50 mm, Höhe leer: kleinste passende Höhe „Höhe automatisch“, Lösungsweg mit Vollquerschnitt ohne Formfehler' });
+  checks.push({ ok: byHand.top.includes('FL 50/10') && !byHand.top.includes('Höhe automatisch') && /d-head good/.test(byHand.top) && byHand.top.includes('b/h [mm]') && byHand.top.includes('Höhen bei b = 50 mm'),
+    text: 'FL 50/10 von Hand (Feld „Höhe h“): gewählt, Liste „Höhen bei b = 50 mm“ mit Spalte b/h' });
+  checks.push({ ok: none.top.includes('Kein Flachstahl reicht') && none.top.includes('Keine Höhe bis 500 mm reicht bei b = 50 mm') && noB.top.includes('Bitte die Breite b eingeben.') && edge.top.includes('hochkant (h/b = 5.0)'),
+    text: 'M_d = 1000 kNm: „Kein Flachstahl reicht“ (bis h = 500 mm); ohne b ein Hinweis; FL 10/50 hochkant: Hinweis Kippen' });
+  return { title: 'Flachstahl und Blech', source: 'EN 1993-1-1 6.2.5, 6.2.6(3)h, Tab. 3.1; gleich wie StatiCulator Web (shared/steel-sections.js flatRecord)', checks };
+}
+
 function filterTests() {
   const checks = [];
   const hea = find('HEA 200', 'S235');
@@ -532,7 +589,7 @@ function filterTests() {
   checks.push({ ok: ctxAll.mayIncludeTimber && !ctxAll.onlyTimber && !ctxSteel.mayIncludeTimber && ctxWood.onlyTimber, text: 'Holz in der Liste: bei „Alle“ möglich, mit Stahlgüte nie, Kategorie Holz nur Holz' });
   const bo = beamFilterOptions(lib(), { preset: 'beam', category: '', family: 'IPE' });
   const co = columnFilterOptions(lib(), { category: 'Holz', family: '' });
-  checks.push({ ok: bo.categories.join(',') === 'Holz,I/H-Profil,U-Profil' && bo.grades.join(',') === 'S235,S275,S355,S460' && co.grades.includes('GL24h') && !co.grades.includes('S235'), text: `Auswahllisten: Kategorien ${bo.categories.join(', ')}; Klassen Holz ohne Stahlgüten` });
+  checks.push({ ok: bo.categories.join(',') === 'Holz,I/H-Profil,U-Profil' && bo.grades.join(',') === 'S235,S275,S355,S420,S450,S460' && co.grades.includes('GL24h') && !co.grades.includes('S235'), text: `Auswahllisten: Kategorien ${bo.categories.join(', ')}; Güten ${bo.grades.join(', ')}; Klassen Holz ohne Stahlgüten` });
   const g = (name, grade, filter) => beamGrade(find(name, grade), filter);
   checks.push({ ok: g('HEB 200', 'S460', 'S235').grade === 'S460' && g('RRW 100x10', '', '').gradeText === 'S355*' && g('RRW 100x10', '', 'S235').grade === 'S235' && g('120 x 240', 'C24', '').gradeText === 'C24', text: 'Güte im Trägernachweis: die des Profils, ohne eigene die gewählte, bei „Alle“ S355 (Anzeige S355*); Holz mit seiner Klasse' });
   return { title: 'Filter und Auswahllisten', source: 'SteelProfileLibrary.LoadProfiles, ProfileLibraryWindow, ColumnFinderWindow', checks };
@@ -846,5 +903,5 @@ function supportColumnTests() {
 }
 
 export function runDesignTests() {
-  return [ownBucklingTests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), deflectionTests(), columnSteelTests(), columnTimberTests(), sortTests(), filterTests(), sheetWallTests(), sketchTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests(), supportColumnTests()];
+  return [ownBucklingTests(), dataTests(), beamSteelTests(), beamTimberTests(), selfWeightTests(), deflectionTests(), columnSteelTests(), columnTimberTests(), flatTests(), sortTests(), filterTests(), sheetWallTests(), sketchTests(), solutionFormTests(), sameOutlineTests(), sameColumnTests(), sameTensionTests(), supportColumnTests()];
 }
