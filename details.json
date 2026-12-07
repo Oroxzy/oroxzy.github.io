@@ -175,92 +175,98 @@
   },
   "Grundbauer": {
     "card": {
-      "line": "Für Erddruck, Spundwand und Stützmauer mit Lösungsweg",
+      "line": "Für Erddruck, Spundwand, Stützmauer und Böschung mit Lösungsweg",
       "system": [
         "Erddruck nach Coulomb und Ruhedruck",
         "Spundwand mit Grundbruch",
-        "Kippen, Gleiten, Sohldruck, Setzung"
+        "Stützmauer und Gleitkreis nach Bishop"
       ]
     },
-    "tagline": "Erddruck, Spundwand und Stützmauer im Browser rechnen und den Lösungsweg Schritt für Schritt verstehen.",
+    "tagline": "Erddruck, Spundwand, Stützmauer und Böschung im Browser rechnen und den Lösungsweg Schritt für Schritt verstehen.",
     "features": [
-      "Vier Berechnungen: Erddruck aktiv und passiv, Ruhedruck, Spundwand und Stützmauer",
+      "Fünf Berechnungen: Erddruck aktiv und passiv, Ruhedruck, Spundwand, Stützmauer und Böschung",
       "Erddruckbeiwerte K_ah und K_ph nach Coulomb für mehrere Schichten, mit Wandneigung α, Geländeneigung β und Wandreibung δ",
       "Kohäsion, Grundwasser mit Wasserdruck, Auflast q und Einbindetiefe mit Erdwiderstand vor der Wand",
       "Ruhedruck mit K₀ = 1 − sin φ, zum Beispiel für Kellerwände",
-      "Spundwand unverankert oder einfach verankert: Länge, Moment, Ankerkraft, erforderliches Widerstandsmoment und Profilvorschlag je Stahlsorte",
+      "Spundwand unverankert oder einfach verankert: Länge, Moment, Ankerkraft, erforderliches Widerstandsmoment und Profilvorschlag je Stahlsorte; die Beiwerte α, β, δ liest Grundbauer selbst aus der Tabelle ab",
       "Nachweis gegen hydraulischen Grundbruch für fein- und grobkörnige Böden",
       "Winkelstützmauer mit Vorschlagswerten aus der Wandhöhe: Kippen um eine wählbare Kippachse, Gleiten, Sohldruck mit Kernweite und Setzung",
-      "Skizze im Massstab mit Schichten, Wand, Grundwasser und Druckflächen – normal, überlagert (aktiv − passiv) oder mit integrierter Kohäsion",
+      "Böschung: unendlich lange Böschung, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop mit Suche des massgebenden Kreises – mit Schichten, Grundwasser oder Hangwasser und Auflast",
+      "Skizze im Massstab mit Schichten, Wand, Grundwasser und Druckflächen – normal, überlagert (aktiv − passiv) oder mit integrierter Kohäsion; bei der Böschung mit Gleitkreis, Lamellen und Gleitfuge",
       "Drei Stufen im Lösungsweg: Übersicht, Prüfung und Erklärt; „Eigene Lösung prüfen“ verdeckt die Ergebnisse",
-      "7 Beispiele von der Kellerwand bis zur verankerten Spundwand mit Grundwasser",
+      "12 Beispiele von der Kellerwand über die verankerte Spundwand bis zur Böschung mit Hangwasser",
       "Aufgaben als Datei speichern und wieder öffnen (.json oder .erdinator), Link teilen, zuletzt bearbeitete Aufgaben, Rückgängig",
       "Deutsch und Englisch, Dark Mode, Druck und PDF"
     ],
     "inputs": [
       "Schichten mit Dicke, Wichte γ, Reibungswinkel φ und Kohäsion c, aktiv und passiv",
       "Wandhöhe H, Einbindetiefe T, Grundwasserspiegel, Auflast q, Neigungen α und β, Wandreibung δ",
-      "Spundwand: Verankerung, Bodenart, Stahlsorte und die Beiwerte α, β, δ aus der eigenen Tabelle",
-      "Stützmauer: Abmessungen in cm, Kippachse, Partialfaktoren und Steifemodul M_E für die Setzung"
+      "Spundwand: Verankerung, Bodenart und Stahlsorte; α, β, δ nur, wenn φ zwischen zwei Tabellenzeilen liegt",
+      "Stützmauer: Abmessungen in cm, Kippachse, Partialfaktoren und Steifemodul M_E für die Setzung",
+      "Böschung: Höhe, Neigung als Winkel oder 1 : n, Wasser waagrecht oder hangparallel, Auflast mit Abstand und Breite, erforderliche Sicherheit"
     ],
     "outputs": [
       "Erddruckbeiwerte, Spannungen und Erddruckkräfte je Schicht mit Lage der Resultierenden, Wasserdruck",
       "Spundwand: Länge, Moment, Ankerkraft, Profilvorschlag und Sicherheit gegen hydraulischen Grundbruch",
       "Stützmauer: Sicherheit gegen Kippen und Gleiten, Sohldruck σ_max und σ_min, Setzung",
+      "Böschung: Sicherheit nach drei Verfahren, massgebender Gleitkreis mit Lamellentabelle und Iteration",
       "Lösungsweg Schritt für Schritt mit allen Zwischenwerten"
     ],
     "useCases": [
       "Eigene Lösungen von Grundbau-Aufgaben kontrollieren",
-      "Erddruck, Spundwand und Stützmauer Schritt für Schritt nachvollziehen",
+      "Erddruck, Spundwand, Stützmauer und Böschung Schritt für Schritt nachvollziehen",
       "Für die Prüfung üben mit verdeckter Lösung",
       "Varianten schnell durchrechnen, etwa eine andere Einbindetiefe oder Fundamentbreite"
     ],
-    "notes": "Grundbauer ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Die Beiwerte α, β und δ für die Spundwand liest du in deiner eigenen Tabelle ab und gibst sie ein. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
+    "notes": "Grundbauer ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
     "languages": ["de", "en"],
     "en": {
-      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, and checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement. The sketch shows layers, wall and pressure areas to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 7 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, and checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle. The sketch shows layers, wall and pressure areas or the slip circle to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 12 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
       "card": {
-        "line": "For earth pressure, sheet piles and retaining walls with worked solutions",
+        "line": "For earth pressure, sheet piles, retaining walls and slopes with worked solutions",
         "system": [
           "Coulomb earth pressure and at rest",
           "Sheet pile wall with heave check",
-          "Overturning, sliding, bearing, settlement"
+          "Retaining wall and Bishop slip circle"
         ]
       },
-      "tagline": "Calculate earth pressure, sheet pile walls and retaining walls in the browser and follow the solution step by step.",
+      "tagline": "Calculate earth pressure, sheet pile walls, retaining walls and slopes in the browser and follow the solution step by step.",
       "features": [
-        "Four calculations: active and passive earth pressure, earth pressure at rest, sheet pile wall and retaining wall",
+        "Five calculations: active and passive earth pressure, earth pressure at rest, sheet pile wall, retaining wall and slope",
         "Earth pressure coefficients K_ah and K_ph after Coulomb for several layers, with wall inclination α, ground slope β and wall friction δ",
         "Cohesion, groundwater with water pressure, surcharge q and embedment with passive resistance in front of the wall",
         "Earth pressure at rest with K₀ = 1 − sin φ, for example for basement walls",
-        "Sheet pile wall cantilevered or with a single anchor: length, moment, anchor force, required section modulus and profile suggestion for each steel grade",
+        "Sheet pile wall cantilevered or with a single anchor: length, moment, anchor force, required section modulus and profile suggestion for each steel grade; Grundbauer reads the coefficients α, β, δ from the table itself",
         "Check against hydraulic heave for fine- and coarse-grained soils",
         "Cantilever retaining wall with suggested dimensions from the wall height: overturning about a selectable axis, sliding, bearing pressure with core width and settlement",
-        "Sketch to scale with layers, wall, groundwater and pressure areas – normal, superimposed (active − passive) or with cohesion integrated",
+        "Slope: infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle – with layers, groundwater or slope water and surcharge",
+        "Sketch to scale with layers, wall, groundwater and pressure areas – normal, superimposed (active − passive) or with cohesion integrated; for slopes with slip circle, slices and slip plane",
         "Three levels of the worked solution: overview, exam and explained; “check your own solution” hides the results",
-        "7 examples from a basement wall to an anchored sheet pile wall with groundwater",
+        "12 examples from a basement wall and an anchored sheet pile wall to a slope with slope water",
         "Save tasks as a file and open them again (.json or .erdinator), share link, recently edited tasks, undo",
         "German and English, dark mode, print and PDF"
       ],
       "inputs": [
         "Layers with thickness, unit weight γ, friction angle φ and cohesion c, active and passive",
         "Wall height H, embedment T, groundwater level, surcharge q, inclinations α and β, wall friction δ",
-        "Sheet pile wall: anchorage, soil type, steel grade and the coefficients α, β, δ from your own table",
-        "Retaining wall: dimensions in cm, overturning axis, partial factors and constrained modulus M_E for settlement"
+        "Sheet pile wall: anchorage, soil type and steel grade; α, β, δ only when φ lies between two table rows",
+        "Retaining wall: dimensions in cm, overturning axis, partial factors and constrained modulus M_E for settlement",
+        "Slope: height, inclination as angle or 1 : n, horizontal or slope-parallel water, surcharge with distance and width, required factor of safety"
       ],
       "outputs": [
         "Earth pressure coefficients, stresses and earth pressure forces per layer with the position of the resultant, water pressure",
         "Sheet pile wall: length, moment, anchor force, profile suggestion and safety against hydraulic heave",
         "Retaining wall: safety against overturning and sliding, bearing pressure σ_max and σ_min, settlement",
+        "Slope: factor of safety by three methods, critical slip circle with table of slices and iteration",
         "Worked solution step by step with all intermediate values"
       ],
       "useCases": [
         "Check your own solutions to geotechnical exercises",
-        "Follow earth pressure, sheet pile walls and retaining walls step by step",
+        "Follow earth pressure, sheet pile walls, retaining walls and slopes step by step",
         "Practise for exams with the solution hidden",
         "Quickly try variants, such as a different embedment or footing width"
       ],
-      "notes": "Grundbauer is a learning aid and does not replace a professional review. You read the coefficients α, β and δ for the sheet pile wall from your own table and enter them. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline."
+      "notes": "Grundbauer is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline."
     }
   },
   "TrigoBro": {
