@@ -1,0 +1,1248 @@
+// Skizze der Böschung (Modus „Böschung“) als SVG-String – ohne DOM, in Node testbar.
+//
+// drawSlopeFigure(model, sl, view) → { svg, frame }
+//   model  Datenmodell (model.js, mode 'slope'); gelesen wird nur model.slope.qWidth (Auflast ohne Breite)
+//   sl     Ergebnis von computeSlope (js/slope.js, Schema docs/web/schema-boeschung.md). Gelände, Schichten, Wasser und
+//          Auflast kommen immer aus sl.geometry – auch wenn sl.ok false ist (dann ohne Gleitkreis). Ohne geometry gibt
+//          die Funktion { svg: '' } zurück; app.js zeigt dann die vorläufige Skizze (fallbackSlopeFigure).
+//   view   { width, decimals, print, cover, lang, colorOf(layerId) → 1…8, style, uid } wie bei figure.js
+//   frame  { width, height, scale (px/m), toX(x), toY(y), window { x0, x1, y0, y1 } [m], toe, crest [px],
+//            center { x, y, inside, hint } [px] | null, results, legend { x0, y0, x1, y1, below } | null }
+//
+// Lage wie in der vorläufigen Skizze: Krone rechts, Fuss links, die Böschung fällt nach links. Aufbau von links nach
+// rechts: Masskette H | Vorland, Böschung, Krone | Masskette des Wasserspiegels (nur mit Wasser; z_GWS = Tiefe unter der
+// Krone bzw. d = Flurabstand, benannt wie im Formular und im Lösungsweg).
+// Inhalt: Schichten mit Farbe bzw. Bodensignatur (Stile wie figure.js), Wasserlinie mit Wasserzeichen ▽, Auflast q mit
+// Pfeilen von a bis a + b (ohne Breite bis zum Rand), Masse H, Neigungsdreieck 1 : n, Winkel β am Fuss, a und b der
+// Auflast; als Ergebnis der massgebende Gleitkreis (Bogen, Lamellen, Mittelpunkt M, Radius R, getönte Gleitmasse,
+// Bewegungspfeil), die ebene Gleitfuge des Starrkörperverfahrens gestrichelt mit θ und eine Legende der Sicherheiten.
+//
+// Ausschnitt: Er umfasst Böschung, Gleitbogen, Gleitfuge und Auflast. Der Mittelpunkt M kommt in den Ausschnitt, wenn
+// der Radius höchstens rund das Doppelte der Sehne Austritt–Eintritt ist und das Bild dadurch höchstens gut doppelt so
+// hoch und der Massstab nicht viel kleiner wird. Sonst (flache Kreise mit weit entferntem Mittelpunkt, typisch bei
+// c = 0) endet der Radius am Bildrand mit einem Pfeil „M“: R steht an der Linie, damit ist M eindeutig bestimmt, und
+// Böschung und Bogen bleiben gross genug zum Lesen.
+//
+// Beschriftungen nehmen den freien Platz mit den geringsten Kosten: nie über anderer Schrift oder einer wichtigen Linie
+// (Bogen, Gelände, Wasserlinie, Gleitfuge, Auflast, Masslinien), möglichst nicht über weniger wichtigen (Lamellen,
+// Hilfslinien). Steht eine Beschriftung im Boden oder auf einer Linie, bekommt sie ein Schild in Papierfarbe; im Druck
+// und in Lehrbuch, Sepia und Tusche immer. Findet R, θ, β, 1 : n, q oder der Name des Wassers keinen freien Platz,
+// steht der Wert in der Legende; Schichtangaben ohne Platz stehen mit einem Farbkästchen unter dem Schnitt, ebenso die
+// Legende selbst, wenn oben und unten in der Skizze kein ruhiger Platz frei ist (das Bild wird dann höher).
+//
+// Die Helfer für Text, Linien und Platzwahl kommen aus figure.js. Eigene Fassungen gibt es nur für das, was dort vom
+// Zustand des laufenden drawFigure abhängt (Palette, Schild, kursive Formelzeichen) oder im Inneren von build steckt
+// (Bodensignaturen, Erdkamm): Kacheln und Masse der Signaturen sind gleich wie in figure.js. Muster-IDs „gbsl-…“
+// tragen Stil, Druck-Kennung und view.uid.
+import { L } from './i18n.js';
+import { fixed, escapeHtml } from '../shared/format.js';
+import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
+import {
+  COLORS, FIGURE_STYLE_DEFS, LAYER_HEX, FONT, soilKind, plainText, textWidth, textBox, segmentHitsBox, createPlacer,
+  lineSvg, polySvg, arrowSvg,
+} from './figure.js';
+
+const DEG = Math.PI / 180;
+const FOOT_PX = 12.5; // Schriftgrösse von .gb-muted am Bildschirm (Fusszeile, css/grundbauer.css)
+const fin = (v) => typeof v === 'number' && Number.isFinite(v);
+const num = (v, fallback = 0) => (fin(v) ? v : fallback);
+const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
+const r1 = (v) => Math.round(v * 10) / 10;
+const esc = escapeHtml;
+const isPt = (p) => !!p && typeof p === 'object' && fin(p.x) && fin(p.y);
+const ptsText = (pts) => pts.map((p) => `${r1(p[0])},${r1(p[1])}`).join(' ');
+const uniqSorted = (list) => list.filter(fin).sort((a, b) => a - b).filter((v, i, all) => i === 0 || v - all[i - 1] > 1e-9);
+const segsOf = (pts) => pts.slice(1).map((p, i) => [pts[i][0], pts[i][1], p[0], p[1]]);
+
+// ---------------------------------------------------------------- Ergebnis lesen (alles prüfen, nichts voraussetzen)
+
+function readGeo(g) {
+  if (!g || typeof g !== 'object') return null;
+  if (!(fin(g.H) && g.H > 0) || !(fin(g.beta) && g.beta > 0 && g.beta < 90) || !(fin(g.L) && g.L > 0)) return null;
+  if (!isPt(g.toe) || !isPt(g.crest)) return null;
+  const ground = (Array.isArray(g.ground) ? g.ground : []).filter(isPt).map((p) => ({ x: p.x, y: p.y }));
+  if (ground.length < 2 || ground.some((p, i) => i > 0 && p.x < ground[i - 1].x - 1e-9)) return null;
+  const layers = (Array.isArray(g.layers) ? g.layers : [])
+    .filter((l) => l && typeof l === 'object' && fin(l.yTop) && (l.yBottom === null || l.yBottom === undefined || fin(l.yBottom)))
+    .map((l, i) => ({ id: l.id, nr: fin(l.nr) ? l.nr : i + 1, yTop: l.yTop, yBottom: fin(l.yBottom) ? l.yBottom : null, gamma: l.gamma, phi: l.phi, c: l.c }));
+  let water = null;
+  if (g.water && typeof g.water === 'object' && Array.isArray(g.water.line)) {
+    const line = g.water.line.filter(isPt).map((p) => ({ x: p.x, y: p.y }));
+    if (line.length >= 2 && !line.some((p, i) => i > 0 && p.x < line[i - 1].x - 1e-9)) {
+      water = { kind: g.water.kind === 'parallel' ? 'parallel' : 'level', depth: fin(g.water.depth) ? g.water.depth : null, line };
+    }
+  }
+  const ld = g.load;
+  const load = ld && typeof ld === 'object' && fin(ld.q) && ld.q > 0 && fin(ld.x1) && fin(ld.x2) && ld.x2 > ld.x1 ? { q: ld.q, x1: ld.x1, x2: ld.x2 } : null;
+  return {
+    H: g.H, beta: g.beta, L: g.L, n: fin(g.n) && g.n > 0 ? g.n : g.L / g.H,
+    toe: { x: g.toe.x, y: g.toe.y }, crest: { x: g.crest.x, y: g.crest.y },
+    xMax: fin(g.xMax) ? g.xMax : null, ground, layers, water, load,
+  };
+}
+
+function readCircle(c) {
+  if (!c || typeof c !== 'object' || !isPt(c.center) || !(fin(c.R) && c.R > 0) || !isPt(c.entry) || !isPt(c.exit)) return null;
+  const arc = (Array.isArray(c.arc) ? c.arc : []).filter(isPt).map((p) => ({ x: p.x, y: p.y })).sort((a, b) => a.x - b.x);
+  if (arc.length < 2 || !(arc[arc.length - 1].x - arc[0].x > 1e-6)) return null;
+  const cuts = [];
+  for (const slice of Array.isArray(c.slices) ? c.slices : []) {
+    if (slice && fin(slice.xL)) cuts.push(slice.xL);
+    if (slice && fin(slice.xR)) cuts.push(slice.xR);
+  }
+  return {
+    F: fin(c.F) ? c.F : null, R: c.R, arc, cuts,
+    center: { x: c.center.x, y: c.center.y }, entry: { x: c.entry.x, y: c.entry.y }, exit: { x: c.exit.x, y: c.exit.y },
+  };
+}
+
+function readWedge(w, geo) {
+  if (!w || typeof w !== 'object' || !fin(w.theta) || !isPt(w.exit)) return null;
+  if (!(w.theta > 0 && w.theta < 90) || !(w.exit.x > geo.toe.x + 1e-6)) return null;
+  return { theta: w.theta, F: fin(w.F) ? w.F : null, exit: { x: w.exit.x, y: w.exit.y } };
+}
+
+function readInf(inf) {
+  const g = inf && typeof inf === 'object' ? inf.governing : null;
+  return g && fin(g.F) ? { F: g.F, nr: g.nr, case: g.case } : null;
+}
+
+// ---------------------------------------------------------------- Geometrie in Metern
+
+// Höhe eines Polygonzugs (von links nach rechts) bei x; ausserhalb waagrecht fortgesetzt, an Lotrechten der höhere Wert
+function polyY(points, x) {
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (x <= first.x) return first.y;
+  if (x >= last.x) return last.y;
+  let best = -Infinity;
+  for (let i = 0; i + 1 < points.length; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    if (x < a.x - 1e-12 || x > b.x + 1e-12) continue;
+    const y = b.x - a.x < 1e-12 ? Math.max(a.y, b.y) : a.y + ((x - a.x) * (b.y - a.y)) / (b.x - a.x);
+    if (y > best) best = y;
+  }
+  return fin(best) ? best : last.y;
+}
+
+// Stützstellen um die Schnittpunkte der Funktionen ergänzen: Danach sind Minimum und Maximum je zweier von ihnen
+// zwischen zwei Stellen linear (alle sind stückweise linear mit Knicken nur an den Stützstellen)
+function refine(xs, fns) {
+  const out = [...xs];
+  for (let i = 0; i + 1 < xs.length; i++) {
+    const a = xs[i];
+    const b = xs[i + 1];
+    for (let j = 0; j < fns.length; j++) {
+      for (let k = j + 1; k < fns.length; k++) {
+        const da = fns[j](a) - fns[k](a);
+        const db = fns[j](b) - fns[k](b);
+        if ((da > 1e-12 && db < -1e-12) || (da < -1e-12 && db > 1e-12)) out.push(a + ((b - a) * da) / (da - db));
+      }
+    }
+  }
+  return uniqSorted(out);
+}
+
+const area = (poly) => Math.abs(poly.reduce((sum, p, i) => {
+  const q = poly[(i + 1) % poly.length];
+  return sum + p[0] * q[1] - q[0] * p[1];
+}, 0)) / 2;
+
+// Flächen zwischen top(x) (oben) und bottom(x) (unten) über den Stützstellen xs, je zusammenhängendem Stück ein Vieleck
+function bandPolys(xs, top, bottom) {
+  const fine = [];
+  for (let i = 0; i < xs.length; i++) {
+    fine.push(xs[i]);
+    if (i + 1 < xs.length) {
+      const a = xs[i];
+      const b = xs[i + 1];
+      const da = top(a) - bottom(a);
+      const db = top(b) - bottom(b);
+      if ((da > 1e-12 && db < -1e-12) || (da < -1e-12 && db > 1e-12)) fine.push(a + ((b - a) * da) / (da - db));
+    }
+  }
+  const polys = [];
+  let run = [];
+  const flush = () => {
+    if (run.length >= 2) {
+      const poly = [...run.map((x) => [x, top(x)]), ...run.slice().reverse().map((x) => [x, bottom(x)])];
+      if (area(poly) > 1e-9) polys.push(poly);
+    }
+    run = [];
+  };
+  for (const x of fine) {
+    if (top(x) - bottom(x) > -1e-9) run.push(x);
+    else flush();
+  }
+  flush();
+  return polys;
+}
+
+// Anteil t (0…1) der Strecke a → b, bis zu dem sie im Rechteck bleibt (a liegt darin)
+function clipT(a, b, rect) {
+  let t = 1;
+  const dx = b[0] - a[0];
+  const dy = b[1] - a[1];
+  if (dx < 0) t = Math.min(t, (rect.x0 - a[0]) / dx);
+  if (dx > 0) t = Math.min(t, (rect.x1 - a[0]) / dx);
+  if (dy < 0) t = Math.min(t, (rect.y0 - a[1]) / dy);
+  if (dy > 0) t = Math.min(t, (rect.y1 - a[1]) / dy);
+  return clamp(t, 0, 1);
+}
+
+// Zahl ohne überflüssige Nullen auf höchstens zwei Stellen (Neigung 1 : 1.5, 1 : 1.73, 1 : 2)
+const short2 = (v) => String(Math.round(v * 100) / 100).replace('-', '−');
+
+// ---------------------------------------------------------------- Zeichnen
+
+function build(model, sl, geo, view, width) {
+  const decimals = clamp(Math.round(num(view.decimals, 2)), 0, 4);
+  const cover = !!view.cover;
+  const print = !!view.print;
+  const colorOf = typeof view.colorOf === 'function' ? view.colorOf : () => 1;
+  const narrow = width < 520;
+  const fs = narrow ? 10 : 11.5; // Beschriftung
+  const fsS = narrow ? 9.5 : 10.5; // Nebentexte
+  const S = typeof view.style === 'string' && Object.prototype.hasOwnProperty.call(FIGURE_STYLE_DEFS, view.style) ? FIGURE_STYLE_DEFS[view.style] : null;
+  const tb = !!S; // Stile mit Signatur (Schraffur, Lehrbuch, Sepia, Tusche)
+  const P = S ? { ...COLORS, ...S.colors } : COLORS;
+  const font = (S && S.font) || FONT;
+  const PLATE = print || !!(S && S.plate); // Schild statt Saum (Druck, Papierstile)
+  const PLATE_OP = S && S.plate ? S.plate : 0.92;
+  const fx = (value, d = decimals) => fixed(value, d).replace('-', '−');
+  const italic = (t) => (tb ? `<tspan font-style="italic">${t}</tspan>` : t);
+  // Formelzeichen vor „ =“ kursiv (Text ist schon maskiert): „1: γ = 19 · φ = 30°“, „H = 6.00“
+  const ital = (t) => (tb ? String(t).replace(/(^|[\s·(])([A-Za-zαβγδφθσ])(?= =)/g, (m, lead, ch) => lead + italic(ch)) : t);
+  // Formelzeichen mit Index (F mit „Bishop“), plain für die Breitenschätzung
+  const sym = (base, sub, tail = '') => ({
+    svg: sub
+      ? `${italic(esc(base))}<tspan dy="2.6" font-size="78%">${esc(sub)}</tspan><tspan dy="-2.6">${esc(tail) || '​'}</tspan>`
+      : italic(esc(base)) + esc(tail),
+    plain: base + sub + tail,
+  });
+
+  // ------------------------------------------------------------ Ergebnisse (ohne bei „Eigene Lösung prüfen“)
+  const circle = cover ? null : readCircle(sl && sl.circle);
+  const wedgeRaw = cover ? null : readWedge(sl && sl.wedge, geo);
+  const wedge = wedgeRaw && wedgeRaw.theta < geo.beta ? wedgeRaw : null;
+  const inf = cover ? null : readInf(sl && sl.infinite);
+  const governs = circle && sl && sl.governs === 'circle' ? 'circle' : null;
+
+  const { H, toe, crest } = geo;
+  const gY = (x) => polyY(geo.ground, x);
+  const water = geo.water;
+  const wY = water ? (x) => polyY(water.line, x) : null;
+  const load = geo.load;
+  const qWidth = model && model.slope && typeof model.slope === 'object' ? model.slope.qWidth : null;
+  // Auflast ohne Breite: x2 = Bildgrenze der Rechnung → Pfeile bis zum Rand, ohne Mass b
+  const loadOpen = !!load && (geo.xMax !== null ? load.x2 >= geo.xMax - 1e-6 : !(fin(qWidth) && qWidth > 0));
+  const arcY = circle ? (x) => circle.center.y - Math.sqrt(Math.max(0, circle.R * circle.R - (x - circle.center.x) ** 2)) : null;
+
+  // ------------------------------------------------------------ Ausschnitt in Metern
+  let cx0 = Math.min(toe.x, crest.x);
+  let cx1 = Math.max(toe.x, crest.x);
+  let cy0 = Math.min(0, toe.y);
+  if (circle) {
+    for (const p of circle.arc) {
+      cx0 = Math.min(cx0, p.x);
+      cx1 = Math.max(cx1, p.x);
+      cy0 = Math.min(cy0, p.y);
+    }
+  }
+  if (wedge) cx1 = Math.max(cx1, wedge.exit.x);
+  cx0 = Math.min(cx0, toe.x - 0.25 * H); // etwas Vorland
+  cx1 = Math.max(cx1, crest.x + 0.5 * H); // etwas Krone
+  if (load) {
+    // eine Auflast weit hinten bekommt nicht das ganze Bild
+    const reach = cx1 + Math.max(2 * H, cx1 - cx0);
+    if (load.x1 < reach) cx1 = Math.max(cx1, Math.min(reach, loadOpen ? load.x1 + 0.4 * H : load.x2));
+  }
+  if (water) {
+    // Wasserspiegel knapp unter dem Fuss: noch zeigen
+    const yLow = Math.min(wY(cx0), wY(toe.x), wY(crest.x), wY(cx1));
+    if (yLow < cy0 && yLow >= cy0 - 0.6 * H) cy0 = yLow;
+  }
+  const spanX = cx1 - cx0;
+  let wx0 = cx0 - Math.max(0.08 * spanX, 0.15 * H);
+  let wx1 = cx1 + Math.max(0.1 * spanX, 0.25 * H);
+  let wy0 = cy0 - Math.max(0.06 * H, 0.025 * spanX);
+
+  // Masse der Auflast: a ab der Böschungskante, b nur mit Breite
+  let ab = [];
+  if (load) {
+    if (load.x1 - crest.x > 1e-6) ab.push({ name: 'a', x0: crest.x, x1: load.x1 });
+    if (!loadOpen) ab.push({ name: 'b', x0: load.x1, x1: load.x2 });
+  }
+  const waterDim = !!water && fin(water.depth) && water.depth > 1e-6 && wY(cx1) >= cy0 - 1e-9 && gY(cx1) - wY(cx1) > 1e-6;
+
+  // ------------------------------------------------------------ Massstab und Ränder in px
+  const padX = narrow ? 5 : 8;
+  const colL = narrow ? 26 : 32; // Masskette H
+  const colR = waterDim ? (narrow ? 24 : 30) : 6; // Masskette Wasserspiegel
+  const left = padX + colL;
+  const right = width - padX - colR;
+  const topPad = 8;
+  const footRoom = fsS + 14;
+  const lenA = 20; // Lastpfeile
+  const loadRoom = load ? 3 + lenA + 5 + fs + 4 + (ab.length ? 10 + fsS + 8 : 0) : 0;
+  let topRoom = Math.max(loadRoom, 18);
+  const heightTarget = print ? 430 : clamp(width * 0.58, 230, 520);
+  const heightMax = print ? 600 : clamp(width * 0.82, 300, 700);
+  const fit = () => Math.min((right - left) / (wx1 - wx0), (heightTarget - topPad - topRoom - footRoom) / (H - wy0), 160);
+  let s = fit();
+
+  // Platz für die Schichtbeschriftung im ruhigen Boden rechts von Gleitkörper und Gleitfuge
+  const layerParts = (l) => {
+    const parts = [`γ = ${plainText(l.gamma)}`, `φ = ${plainText(l.phi)}°`];
+    if (fin(l.c) && l.c > 0) parts.push(`c = ${plainText(l.c)}`);
+    return parts;
+  };
+  const stackW = Math.max(0, ...geo.layers.map((l) => {
+    const parts = layerParts(l);
+    return Math.max(...[`${l.nr}: ${parts[0]}`, ...parts.slice(1)].map((t) => textWidth(t, fsS)));
+  }));
+  const busyRight = Math.max(crest.x, circle ? circle.arc[circle.arc.length - 1].x : -Infinity, wedge ? wedge.exit.x : -Infinity);
+  if (geo.layers.length && (circle || wedge)) {
+    for (let k = 0; k < 3; k++) {
+      const need = stackW + 18;
+      if ((wx1 - busyRight) * s >= need) break;
+      const keep = wx1;
+      wx1 = busyRight + need / s;
+      const next = fit();
+      if (next < 0.8 * s) {
+        wx1 = keep;
+        break;
+      }
+      s = next;
+    }
+  }
+  // Boden unter dem tiefsten Bogenpunkt und unter dem Fuss
+  wy0 = Math.min(wy0, cy0 - 20 / s, toe.y - 22 / s);
+  s = Math.min(s, fit());
+
+  // Mittelpunkt M im Ausschnitt? (siehe Kopf)
+  let mIn = false;
+  if (circle) {
+    const m = circle.center;
+    const box = (sc) => ({ x0: Math.min(wx0, m.x - 28 / sc), x1: Math.max(wx1, m.x + 28 / sc), yTop: Math.max(H + topRoom / sc, m.y + 26 / sc) });
+    let sM = s;
+    for (let k = 0; k < 4; k++) {
+      const b = box(sM);
+      sM = Math.min(s, (right - left) / (b.x1 - b.x0), (heightMax - topPad - footRoom) / (b.yTop - wy0));
+    }
+    const b = box(sM);
+    const chord = Math.hypot(circle.entry.x - circle.exit.x, circle.entry.y - circle.exit.y);
+    const growY = (b.yTop - wy0) / (H + topRoom / s - wy0);
+    const growX = (b.x1 - b.x0) / (wx1 - wx0);
+    if (circle.R <= 2.2 * Math.max(chord, 1e-9) && growY <= 2.4 && growX <= 1.7 && sM >= 0.6 * s) {
+      mIn = true;
+      s = sM;
+      wx0 = b.x0;
+      wx1 = b.x1;
+      topRoom = Math.max(topRoom, (m.y - H) * s + 26);
+    } else {
+      topRoom = Math.max(topRoom, 30); // Platz für den Pfeil „M“ am oberen Rand
+    }
+  }
+  // übrige Breite: Ausschnitt nach beiden Seiten erweitern (mehr Krone als Vorland)
+  {
+    const extra = (right - left - (wx1 - wx0) * s) / s;
+    if (extra > 1e-9) {
+      wx0 -= extra * 0.35;
+      wx1 += extra * 0.65;
+    }
+  }
+  ab = ab.filter((p) => p.x0 >= wx0 - 1e-9 && p.x1 <= wx1 + 1e-9);
+
+  const yTopPx = topPad + topRoom;
+  const X = (x) => left + (x - wx0) * s;
+  const Y = (y) => yTopPx + (H - y) * s;
+  const Wx = (px) => wx0 + (px - left) / s;
+  const yBot = Y(wy0);
+  const heightCore = Math.round(yBot + footRoom);
+  const P2 = (p) => [X(p[0]), Y(p[1])];
+
+  // ------------------------------------------------------------ Belegung für die Beschriftungen
+  const placer = createPlacer(width, heightCore);
+  const hard = []; // Linien, die keine Schrift kreuzen soll (Bogen, Gelände, Wasser, Gleitfuge, Last, Masslinien)
+  const soft = []; // Linien, die Schrift nur mit Schild kreuzen darf (Lamellen, Radius, Hilfslinien, Schichtgrenzen)
+  // Linien, die ein Rechteck kreuzen oder knapp (1 px) berühren
+  const hitCount = (list, box) => {
+    const b = { x0: box.x0 - 1, y0: box.y0 - 1, x1: box.x1 + 1, y1: box.y1 + 1 };
+    let n = 0;
+    for (const seg of list) if (segmentHitsBox(seg, b)) n++;
+    return n;
+  };
+  // freie Plätze (nichts Belegtes, keine wichtige Linie) immer vor allen anderen
+  const costOf = (c, softW) => {
+    const taken = placer.cost(c.box);
+    const crossed = hitCount(hard, c.box);
+    return (taken > 0 || crossed > 0 ? 1e6 : 0) + taken * 1000 + crossed * 4000 + hitCount(soft, c.box) * softW + (c.rank || 0);
+  };
+  const pick = (cands, softW = 6) => {
+    let best = null;
+    let bestCost = Infinity;
+    for (const c of cands) {
+      if (!c || !c.box) continue;
+      const k = costOf(c, softW);
+      if (k < bestCost - 1e-9) {
+        best = c;
+        bestCost = k;
+      }
+    }
+    return best ? { ...best, cost: bestCost } : null;
+  };
+  // Liegt ein Rechteck (px) teilweise im Boden?
+  const boxInSoil = (box) => {
+    const xa = Wx(box.x0);
+    const xb = Wx(box.x1);
+    let gMax = Math.max(gY(xa), gY(xb));
+    for (const p of geo.ground) if (p.x > xa && p.x < xb) gMax = Math.max(gMax, p.y);
+    return box.y1 > Y(gMax) + 0.5;
+  };
+
+  // ------------------------------------------------------------ Text
+  const textSvg = (x, y, content, { size = fsS, anchor = 'start', color = P.ink, cls = '', weight = 0, halo = false, rot = 0 } = {}) => {
+    const saum = halo ? ` stroke="${P.paper}" stroke-width="3" paint-order="stroke" stroke-linejoin="round"` : '';
+    const turn = rot ? ` transform="rotate(${rot} ${r1(x)} ${r1(y)})"` : '';
+    return `<text class="gb-t${cls ? ` ${cls}` : ''}${halo ? ' gb-halo' : ''}" x="${r1(x)}" y="${r1(y)}" font-size="${size}" text-anchor="${anchor}" fill="${color}"${weight ? ` font-weight="${weight}"` : ''}${saum}${turn}>${content}</text>`;
+  };
+  const plateSvg = (box, op) => `<rect class="gb-plate" x="${r1(box.x0)}" y="${r1(box.y0)}" width="${r1(box.x1 - box.x0)}" height="${r1(box.y1 - box.y0)}" rx="2.5" fill="${P.paper}" fill-opacity="${op}"/>`;
+  const labels = [];
+  // Beschriftung an einen gewählten Platz setzen: im Boden oder auf einer Linie mit Schild, sonst mit Saum
+  // Ohne Platz (jeder Kandidat überdeckt Belegtes, kreuzt eine wichtige Linie oder ragt aus dem Bild) entfällt die
+  // Beschriftung (false); die Aufrufer setzen sie dann in die Legende.
+  const put = (spot, content, { size = fsS, color = P.ink, cls = '', weight = 0 } = {}) => {
+    if (!spot || !spot.box || placer.cost(spot.box) > 0 || hitCount(hard, spot.box) > 0) return false;
+    const box = spot.box;
+    const crossing = hitCount(soft, box) + hitCount(hard, box) > 0;
+    const soilHere = boxInSoil(box);
+    placer.add(box.x0, box.y0, box.x1, box.y1);
+    const plated = soilHere || crossing || PLATE;
+    if (plated) labels.push(plateSvg(box, PLATE ? Math.max(PLATE_OP, soilHere || crossing ? 0.96 : 0) : tb ? 1 : 0.9));
+    labels.push(textSvg(spot.x, spot.y, content, { size, anchor: spot.anchor || 'start', color, cls, weight, halo: !plated }));
+    return true;
+  };
+  const cand = (x, y, plain, size, anchor, rank = 0, weight = 0, extra = {}) => ({ x, y, anchor, rank, box: textBox(x, y, textWidth(plain, size, weight), size, anchor, 1.5), ...extra });
+
+  // Fusszeile: Einheiten (zuerst belegen, damit nichts darauf fällt)
+  const footLong = L('γ in kN/m³ · c und q in kN/m² · Masse in m', 'γ in kN/m³ · c and q in kN/m² · lengths in m');
+  const footShort = L('γ kN/m³ · c, q kN/m² · Masse m', 'γ kN/m³ · c, q kN/m² · lengths m');
+  const footText = textWidth(footLong, Math.max(fsS, FOOT_PX)) * 1.04 < width - 2 * padX ? footLong : footShort;
+  // Die Fusszeile trägt wie in figure.js die Klasse gb-muted, die am Bildschirm 12.5 px setzt (css/grundbauer.css):
+  // der Platz rechnet mit dieser Breite
+  const footW = textWidth(footText, Math.max(fsS, FOOT_PX));
+  placer.add(width - padX - footW - 4, heightCore - 6 - fsS - 2, width, heightCore);
+
+  // ------------------------------------------------------------ Muster (Stile mit Signatur)
+  const pats = new Map();
+  const uid = typeof view.uid === 'string' || typeof view.uid === 'number' ? String(view.uid).replace(/[^A-Za-z0-9_-]/g, '') : '';
+  const pattern = (key, w, h, body, transform = '') => {
+    const id = `gbsl-${S ? S.key : 's'}${print ? 'p' : ''}${uid}-${key}`;
+    if (!pats.has(id)) pats.set(id, `<pattern id="${id}" width="${r1(w)}" height="${r1(h)}" patternUnits="userSpaceOnUse"${transform ? ` patternTransform="${transform}"` : ''}>${body}</pattern>`);
+    return `url(#${id})`;
+  };
+  // Bodensignatur wie figure.js (Kies Kreise, Sand Punkte, Silt Schrägstriche, Ton waagrechte Striche); variant 1:
+  // gleiche Bodenart wie die Schicht darüber, weiter gesetzt und gespiegelt
+  const soilPattern = (kind, variant) => {
+    const f = variant ? 1.4 : 1;
+    const op = S.sigOp;
+    const dot = (t, x, y) => `<circle class="gb-sig-f" cx="${r1(x * t)}" cy="${r1(y * t)}" r="${S.dot}" fill="${S.sig}" fill-opacity="${op}"/>`;
+    const ring = (t, x, y, r) => `<circle class="gb-sig-s" cx="${r1(x * t)}" cy="${r1(y * t)}" r="${r}" fill="none" stroke="${S.sig}" stroke-width="${S.sigW}" stroke-opacity="${op}"/>`;
+    const dash = (x1, y1, x2, y2) => `<line class="gb-sig-s" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${S.sig}" stroke-width="${S.sigW}" stroke-opacity="${op}" stroke-linecap="round"/>`;
+    const key = `${kind}${variant}`;
+    if (kind === 'gravel') {
+      const t = 28 * f;
+      return pattern(key, t, t, [[0.2, 0.24, 2.6], [0.68, 0.16, 2], [0.44, 0.56, 2.9], [0.84, 0.62, 2.1], [0.16, 0.8, 2.2], [0.62, 0.88, 1.8]].map((p) => ring(t, ...p)).join('')
+        + [[0.42, 0.2], [0.12, 0.5], [0.66, 0.4], [0.38, 0.86], [0.88, 0.9]].map((p) => dot(t, ...p)).join(''));
+    }
+    if (kind === 'gsand') {
+      const t = 30 * f;
+      return pattern(key, t, t, [[0.3, 0.3, 2.1], [0.76, 0.74, 1.8]].map((p) => ring(t, ...p)).join('')
+        + [[0.1, 0.12], [0.62, 0.1], [0.86, 0.36], [0.5, 0.48], [0.1, 0.62], [0.34, 0.8], [0.6, 0.92], [0.9, 0.9]].map((p) => dot(t, ...p)).join(''));
+    }
+    if (kind === 'silt' || kind === 'sandsilt') {
+      const u = 20 * f;
+      const v = 13 * f;
+      return pattern(key, u, v, dash(1.5, v * 0.25, u * 0.5 - 2, v * 0.25) + dash(u * 0.5 + 1.5, v * 0.75, u - 2, v * 0.75)
+        + (kind === 'sandsilt' ? dot(1, u * 0.75, v * 0.25) + dot(1, u * 0.25, v * 0.75) : ''), `rotate(${variant ? 45 : -45})`);
+    }
+    if (kind === 'clay') {
+      const w = 28 * f;
+      const h = 13 * f;
+      return pattern(key, w, h, dash(2, h * 0.25, 13 * f, h * 0.25) + dash(16 * f, h * 0.75, w - 2, h * 0.75));
+    }
+    const t = 24 * f;
+    return pattern(key, t, t, [[0.12, 0.18], [0.58, 0.08], [0.85, 0.36], [0.36, 0.44], [0.08, 0.7], [0.62, 0.66], [0.9, 0.88], [0.34, 0.9]].map((p) => dot(t, ...p)).join(''));
+  };
+
+  // ------------------------------------------------------------ Boden
+  const levelYs = [];
+  for (const l of geo.layers) {
+    levelYs.push(l.yTop);
+    if (l.yBottom !== null) levelYs.push(l.yBottom);
+  }
+  const base = uniqSorted([wx0, wx1, ...geo.ground.map((p) => p.x), ...(water ? water.line.map((p) => p.x) : [])].filter((x) => x >= wx0 && x <= wx1));
+  const xs = refine(base, [gY, ...(wY ? [wY] : []), ...uniqSorted([...levelYs, wy0]).map((v) => () => v)]);
+
+  const under = [];
+  const layerStyle = (id) => {
+    const n = clamp(Math.round(num(colorOf(id), 1)), 1, 8);
+    return { fill: LAYER_HEX[n - 1], style: `fill:var(--gb-layer-${n}, ${LAYER_HEX[n - 1]})` };
+  };
+  const sigOf = new Map();
+  {
+    let prev = null;
+    for (const l of geo.layers) {
+      const kind = soilKind(l);
+      const variant = prev && prev.kind === kind ? 1 - prev.variant : 0;
+      prev = { kind, variant };
+      sigOf.set(l, prev);
+    }
+  }
+  // Füllung einer Fläche mit Farbe bzw. Signatur der Schicht (auch für das Kästchen der Schichtangaben unter dem Schnitt)
+  const soilFill = (poly, layer) => {
+    if (!layer) return [polySvg(tb ? 'gb-soil-rest' : 'gb-sl-rest', poly, { fill: P.rest })];
+    if (tb) {
+      const out = [];
+      if (S.paper) out.push(polySvg('gb-soil-paper', poly, { fill: P.paper }));
+      else {
+        const st = layerStyle(layer.id);
+        out.push(polySvg('gb-soil-tint', poly, { fill: st.fill, opacity: S.soilOp, style: st.style }));
+      }
+      const sig = sigOf.get(layer) || { kind: soilKind(layer), variant: 0 };
+      out.push(polySvg('gb-soil-sig', poly, { fill: soilPattern(sig.kind, sig.variant) }));
+      return out;
+    }
+    const st = layerStyle(layer.id);
+    return [polySvg('gb-sl-layer', poly, { fill: st.fill, style: st.style })];
+  };
+  const fillSoil = (poly, layer) => under.push(...soilFill(poly, layer));
+  const bands = []; // { layer, yT, yB } in m, für die Beschriftung
+  for (const layer of geo.layers) {
+    const yT = layer.yTop;
+    const yB = layer.yBottom === null ? wy0 : Math.max(layer.yBottom, wy0);
+    if (!(yT > yB)) continue;
+    const polys = bandPolys(xs, (x) => Math.min(gY(x), yT), () => yB);
+    for (const poly of polys) fillSoil(poly.map(P2), layer);
+    if (polys.length) bands.push({ layer, yT, yB, polys });
+  }
+  {
+    // Boden ohne Angabe: ohne Schichten, über der obersten oder unter einer untersten Schicht mit Unterkante
+    const rest = [];
+    if (!geo.layers.length) rest.push(...bandPolys(xs, gY, () => wy0));
+    else {
+      const topY = geo.layers[0].yTop;
+      rest.push(...bandPolys(xs, gY, (x) => Math.min(gY(x), Math.max(topY, wy0))));
+      const last = geo.layers[geo.layers.length - 1];
+      if (last.yBottom !== null && last.yBottom > wy0) rest.push(...bandPolys(xs, (x) => Math.min(gY(x), last.yBottom), () => wy0));
+    }
+    for (const poly of rest) fillSoil(poly.map(P2), null);
+  }
+  // Wasserbereich: feine Striche (und leichte Tönung) im Boden unter dem Spiegel
+  if (tb && water) {
+    const fill = pattern('wasser', 64, 18, `<path class="gb-hatch-water" d="M4,4.5h13M38,13.5h10" fill="none" stroke="${P.water}" stroke-width="0.8" stroke-opacity="0.55" stroke-linecap="round"/>`);
+    for (const poly of bandPolys(xs, (x) => Math.min(gY(x), wY(x)), () => wy0)) {
+      const px = poly.map(P2);
+      if (S.waterTint) under.push(polySvg('gb-wet gb-wet-tint', px, { fill: P.water, opacity: S.waterTint }));
+      under.push(polySvg('gb-wet', px, { fill }));
+    }
+  }
+  // Schichtgrenzen
+  for (const l of geo.layers) {
+    if (l.yBottom === null || l.yBottom <= wy0) continue;
+    for (const poly of bandPolys(xs, gY, () => l.yBottom)) {
+      const xa = Math.min(...poly.map((p) => p[0]));
+      const xb = Math.max(...poly.map((p) => p[0]));
+      if ((xb - xa) * s < 1) continue;
+      under.push(lineSvg('gb-soil-edge gb-sl-edge', X(xa), Y(l.yBottom), X(xb), Y(l.yBottom), P.layerLine, { width: tb ? 0.8 : 0.7 }).replace('/>', ` stroke-opacity="${tb ? 0.8 : 0.45}"/>`));
+      soft.push([X(xa), Y(l.yBottom), X(xb), Y(l.yBottom)]);
+    }
+  }
+
+  // ------------------------------------------------------------ Gleitmasse, Lamellen (unter den Linien)
+  const body = [];
+  let arcPx = null;
+  if (circle) {
+    arcPx = circle.arc.map((p) => [X(p.x), Y(p.y)]);
+    const xa = circle.arc[0].x;
+    const xb = circle.arc[circle.arc.length - 1].x;
+    const back = geo.ground.filter((p) => p.x > xa + 1e-9 && p.x < xb - 1e-9).sort((p, q) => q.x - p.x).map((p) => [X(p.x), Y(p.y)]);
+    body.push(polySvg('gb-sl-mass', [...arcPx, ...back], { fill: P.active, opacity: tb ? (S.paper ? 0.08 : 0.12) : 0.14 }));
+    const cuts = uniqSorted(circle.cuts.length ? circle.cuts : Array.from({ length: 31 }, (_, i) => xa + ((xb - xa) * i) / 30))
+      .filter((x) => x > xa + 1e-6 && x < xb - 1e-6);
+    let d = '';
+    let lastPx = -Infinity;
+    for (const x of cuts) {
+      const px = X(x);
+      if (px - lastPx < 2.2) continue; // dichter als gut 2 px: nur jede zweite Grenze
+      const yt = Y(gY(x));
+      const yb = Y(arcY(x));
+      if (yb - yt < 1.5) continue;
+      lastPx = px;
+      d += `M${r1(px)},${r1(yt)}V${r1(yb)}`;
+      soft.push([px, yt, px, yb]);
+    }
+    if (d) body.push(`<path class="gb-sl-slices" d="${d}" fill="none" stroke="${P.active}" stroke-width="0.7" stroke-opacity="0.6"/>`);
+  }
+
+  // ------------------------------------------------------------ Linien: Gelände, Wasser, Gleitfuge, Bogen
+  const mid = [];
+  const groundPts = [[wx0, gY(wx0)], ...geo.ground.filter((p) => p.x > wx0 && p.x < wx1).map((p) => [p.x, p.y]), [wx1, gY(wx1)]].map(P2);
+  const toePx = [X(toe.x), Y(toe.y)];
+  const rB = narrow ? 28 : 38; // Winkelbogen β am Fuss
+  const rT = rB + (narrow ? 18 : 24); // Winkelbogen θ
+  mid.push(`<polyline class="gb-terrain" points="${ptsText(groundPts)}" fill="none" stroke="${P.layerLine}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
+  hard.push(...segsOf(groundPts));
+  if (tb) {
+    // Erdkamm: kurze Schrägstriche in Dreiergruppen unter der Geländelinie (wie figure.js); an der Böschung erst
+    // hinter den Winkelbögen am Fuss
+    const step = narrow ? 24 : 28;
+    let d = '';
+    for (const [x0, y0, x1, y1] of segsOf(groundPts)) {
+      const len = Math.hypot(x1 - x0, y1 - y0);
+      if (!(len > 16)) continue;
+      const ux = (x1 - x0) / len;
+      const uy = (y1 - y0) / len;
+      const nx = -uy;
+      const ny = ux;
+      const tx = r1(5.5 * (nx - ux));
+      const ty = r1(5.5 * (ny - uy));
+      const fromToe = Math.hypot(x0 - toePx[0], y0 - toePx[1]) < 1 && Math.abs(uy) > 1e-6;
+      for (let g = fromToe ? rT + 14 : 9; g + 10 < len; g += step) {
+        for (const o of [0, 4.5, 9]) d += `M${r1(x0 + ux * (g + o) + nx * 0.6)},${r1(y0 + uy * (g + o) + ny * 0.6)}l${tx},${ty}`;
+      }
+    }
+    if (d) mid.push(`<path class="gb-terrain gb-comb" d="${d}" fill="none" stroke="${P.layerLine}" stroke-width="${S.sigW}" stroke-linecap="round"/>`);
+  }
+  // Wasserlinie: nur wo sie unter dem Gelände und über dem unteren Bildrand liegt (am Gelände gekappte Teile entfallen)
+  const waterRuns = [];
+  if (water) {
+    const tol = 0.6 / s;
+    let run = null;
+    for (let i = 0; i + 1 < xs.length; i++) {
+      const a = xs[i];
+      const b = xs[i + 1];
+      const m = (a + b) / 2;
+      if (gY(m) - wY(m) > tol && wY(m) - wy0 > tol) {
+        if (!run) run = [[a, wY(a)]];
+        run.push([b, wY(b)]);
+      } else if (run) {
+        waterRuns.push(run.map(P2));
+        run = null;
+      }
+    }
+    if (run) waterRuns.push(run.map(P2));
+    for (const pts of waterRuns) {
+      mid.push(`<polyline class="gb-water-case" points="${ptsText(pts)}" fill="none" stroke="${P.paper}" stroke-width="3.6" stroke-opacity="0.6"/>`);
+      mid.push(`<polyline class="gb-water-line" points="${ptsText(pts)}" fill="none" stroke="${P.water}" stroke-width="1.5" stroke-dasharray="7 4"/>`);
+    }
+  }
+  const waterSegs = waterRuns.flatMap(segsOf);
+  hard.push(...waterSegs);
+  // Gleitfuge des Starrkörpers
+  let wedgePx = null;
+  if (wedge) {
+    wedgePx = [toePx[0], toePx[1], X(wedge.exit.x), Y(wedge.exit.y)];
+    mid.push(lineSvg('gb-sl-wedge', ...wedgePx, P.result, { width: 1.5, dash: '8 4' }));
+    hard.push(wedgePx);
+  }
+  // massgebender Gleitkreis
+  if (circle) {
+    mid.push(`<polyline class="gb-sl-arc" points="${ptsText(arcPx)}" fill="none" stroke="${P.active}" stroke-width="${tb ? S.line + 0.6 : 2.2}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    hard.push(...segsOf(arcPx));
+  }
+
+  // ------------------------------------------------------------ Mittelpunkt, Radius, Bewegungspfeil
+  const marks = [];
+  let centerInfo = null;
+  let radiusSeg = null;
+  if (circle) {
+    const mPx = [X(circle.center.x), Y(circle.center.y)];
+    const exPx = [X(circle.exit.x), Y(circle.exit.y)];
+    if (mIn) {
+      radiusSeg = [...mPx, ...exPx];
+      mid.push(lineSvg('gb-sl-radius', ...radiusSeg, P.active, { width: 0.9 }));
+      marks.push(`<g class="gb-sl-center"><path d="M${r1(mPx[0] - 5)},${r1(mPx[1])}h10M${r1(mPx[0])},${r1(mPx[1] - 5)}v10" fill="none" stroke="${P.active}" stroke-width="1.5"/>`
+        + `<circle cx="${r1(mPx[0])}" cy="${r1(mPx[1])}" r="1.7" fill="${P.active}"/></g>`);
+      placer.add(mPx[0] - 6, mPx[1] - 6, mPx[0] + 6, mPx[1] + 6);
+      centerInfo = { x: mPx[0], y: mPx[1], inside: true, hint: null };
+    } else {
+      // Mittelpunkt weit weg: Radius bis an den Bildrand, Pfeil in Richtung M
+      const rect = { x0: left + 4, x1: right - 4, y0: 6, y1: yBot - 4 };
+      const t = clipT(exPx, mPx, rect);
+      const cPx = [exPx[0] + (mPx[0] - exPx[0]) * t, exPx[1] + (mPx[1] - exPx[1]) * t];
+      radiusSeg = [...exPx, ...cPx];
+      marks.push(`<g class="gb-sl-center-hint">${arrowSvg('gb-sl-radius', ...radiusSeg, P.active, { width: 0.9, head: 8 })}</g>`);
+      placer.add(cPx[0] - 5, cPx[1] - 5, cPx[0] + 5, cPx[1] + 5);
+      centerInfo = { x: mPx[0], y: mPx[1], inside: false, hint: { x: cPx[0], y: cPx[1] } };
+    }
+    soft.push(radiusSeg);
+
+    // Bewegungspfeil: ein Stück des Bogens auf der Seite der Krone, Richtung Austritt (nach links unten); im
+    // Gleitkörper, wenn er dort dick genug ist, sonst knapp unter dem Bogen
+    const { x: xc, y: yc } = circle.center;
+    const R = circle.R;
+    const angOf = (p) => Math.atan2(p.x - xc, yc - p.y); // 0 = lotrecht unter M, positiv rechts
+    const aEx = angOf(circle.exit);
+    const aEn = angOf(circle.entry);
+    const span = aEn - aEx;
+    if (span > 1e-3) {
+      const da = Math.min(clamp(R * s * span * 0.3, 26, 62) / (R * s), span * 0.5);
+      const a1 = aEx + span * Math.min(0.9, 0.62 + (da / span) / 2);
+      const a0 = a1 - da;
+      const am = (a0 + a1) / 2;
+      const xm = xc + R * Math.sin(am);
+      const thick = (gY(xm) - (yc - R * Math.cos(am))) * s;
+      const off = 9;
+      const r = thick > 2 * off + 8 ? R - off / s : R + off / s;
+      const pts = [];
+      for (let i = 0; i <= 12; i++) {
+        const a = a1 - (da * i) / 12;
+        pts.push([X(xc + r * Math.sin(a)), Y(yc - r * Math.cos(a))]);
+      }
+      const [x2, y2] = pts[pts.length - 1];
+      const [xp, yp] = pts[pts.length - 3];
+      const len = Math.hypot(x2 - xp, y2 - yp) || 1;
+      const ux = (x2 - xp) / len;
+      const uy = (y2 - yp) / len;
+      const h = 7;
+      const bx = x2 - ux * h;
+      const by = y2 - uy * h;
+      marks.push(`<g class="gb-sl-move"><polyline points="${ptsText([...pts.slice(0, -1), [bx, by]])}" fill="none" stroke="${P.active}" stroke-width="1.6" stroke-linecap="round"/>`
+        + `<path d="M${r1(x2)},${r1(y2)}L${r1(bx - uy * h * 0.42)},${r1(by + ux * h * 0.42)}L${r1(bx + uy * h * 0.42)},${r1(by - ux * h * 0.42)}Z" fill="${P.active}"/></g>`);
+      hard.push(...segsOf(pts));
+      placer.add(Math.min(...pts.map((p) => p[0])) - 3, Math.min(...pts.map((p) => p[1])) - 3, Math.max(...pts.map((p) => p[0])) + 3, Math.max(...pts.map((p) => p[1])) + 3);
+    }
+  }
+
+  // ------------------------------------------------------------ Auflast
+  let loadInfo = null;
+  const notes = [];
+  if (load) {
+    const pa = X(Math.max(load.x1, wx0));
+    const pb = loadOpen ? right - 3 : X(Math.min(load.x2, wx1));
+    if (pb - pa > 3) {
+      const count = Math.max(1, Math.round((pb - pa) / (narrow ? 22 : 28)));
+      const parts = [];
+      const tops = [];
+      for (let i = 0; i <= count; i++) {
+        const x = pa + ((pb - pa) * i) / count;
+        const yg = Y(gY(Wx(x))) - 3;
+        parts.push(arrowSvg('gb-load-arrow', x, yg - lenA, x, yg, P.load, { width: 1.3, head: 6 }));
+        hard.push([x, yg - lenA, x, yg]);
+        tops.push(yg - lenA);
+      }
+      parts.push(lineSvg('gb-load-line', pa, tops[0], pb, tops[tops.length - 1], P.load, { width: 1.3 }));
+      hard.push([pa, tops[0], pb, tops[tops.length - 1]]);
+      mid.push(`<g class="gb-load">${parts.join('')}</g>`);
+      placer.add(pa - 2, Math.min(...tops) - 1, pb + 2, Math.max(...tops) + lenA + 3);
+      loadInfo = { pa, pb, yTop: Math.min(...tops) };
+    } else {
+      notes.push(L(`Auflast q = ${plainText(load.q)} kN/m² ausserhalb des Ausschnitts`, `surcharge q = ${plainText(load.q)} kN/m² outside the view`));
+    }
+  }
+
+  // ------------------------------------------------------------ Masse: H links, Wasserspiegel rechts, a und b oben
+  const dims = [];
+  const vLabel = (x, ya, yb, options, color = DIM_STYLE.text) => {
+    // gedreht längs der Masslinie (links davon). options: Fassungen von lang (mit Namen) nach kurz, je Text oder
+    // { svg, plain }. Jede Fassung der Reihe nach: auf der Masslinie, sonst in ihrer Verlängerung unter dem unteren
+    // bzw. über dem oberen Ende – so behält auch ein kurzes Mass seinen Namen, solange daneben Platz ist.
+    const opts = options.map((o) => (typeof o === 'string' ? { svg: ital(esc(o)), plain: o } : o));
+    const len = Math.abs(yb - ya);
+    const lo = Math.max(ya, yb);
+    const hi = Math.min(ya, yb);
+    let chosen = null;
+    let ym = (ya + yb) / 2;
+    for (const o of opts) {
+      const w = textWidth(o.plain, fsS);
+      if (w + 8 <= len) ym = (ya + yb) / 2;
+      else if (lo + 6 + w + 2 < heightCore - footRoom + 6) ym = lo + 6 + w / 2;
+      else if (hi - 6 - w > 2) ym = hi - 6 - w / 2;
+      else continue;
+      chosen = o;
+      break;
+    }
+    if (!chosen) chosen = opts[opts.length - 1];
+    const w = textWidth(chosen.plain, fsS);
+    const tx = x - DIM_STYLE.textGap;
+    placer.add(tx - fsS * 0.82 - 1.5, ym - w / 2 - 1.5, tx + fsS * 0.24 + 1.5, ym + w / 2 + 1.5);
+    dims.push(textSvg(tx, ym, chosen.svg, { size: fsS, anchor: 'middle', color, cls: 'dim-text', rot: -90 }));
+  };
+  {
+    const xd = padX + colL - 11;
+    const y0 = Y(toe.y);
+    const yH = Y(crest.y);
+    dims.push(dimLine(xd, yH - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver));
+    dims.push(extLine(xd - DIM_STYLE.extOver, y0, left - 1, y0));
+    dims.push(extLine(xd - DIM_STYLE.extOver, yH, X(crest.x) - DIM_STYLE.gap, yH));
+    dims.push(dimSlash(xd, yH, true), dimSlash(xd, y0, true));
+    hard.push([xd, yH - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver]);
+    soft.push([xd - DIM_STYLE.extOver, yH, X(crest.x) - DIM_STYLE.gap, yH]);
+    placer.add(xd - 2, yH - DIM_STYLE.lineOver, xd + 2, y0 + DIM_STYLE.lineOver);
+    vLabel(xd, yH, y0, [`H = ${fixed(H, 2)}`, fixed(H, 2)]);
+  }
+  if (waterDim) {
+    const xd = right + colR - 9;
+    const xe = X(wx1);
+    const ya = Y(gY(wx1));
+    const yb = Y(wY(wx1));
+    if (yb < yBot - 2) {
+      dims.push(dimLine(xd, ya - DIM_STYLE.lineOver, xd, yb + DIM_STYLE.lineOver));
+      dims.push(extLine(xe + 1, ya, xd + DIM_STYLE.extOver, ya), extLine(xe + 1, yb, xd + DIM_STYLE.extOver, yb));
+      dims.push(dimSlash(xd, ya, true), dimSlash(xd, yb, true));
+      hard.push([xd, ya - DIM_STYLE.lineOver, xd, yb + DIM_STYLE.lineOver]);
+      placer.add(xd - 2, ya - DIM_STYLE.lineOver, xd + 2, yb + DIM_STYLE.lineOver);
+      // Name wie im Formular und im Lösungsweg: z_GWS (Tiefe des GWS unter der Krone) bzw. d (Flurabstand)
+      const value = fixed(water.depth, 2);
+      const named = water.kind === 'parallel' ? { svg: ital(esc(`d = ${value}`)), plain: `d = ${value}` } : sym('z', L('GWS', 'GWL'), ` = ${value}`);
+      vLabel(xd, ya, yb, [named, value]);
+    }
+  }
+  if (ab.length && loadInfo) {
+    const yC = loadInfo.yTop - 5 - fs - 9; // Masslinie über der Beschriftung q
+    const xsC = uniqSorted(ab.flatMap((p) => [p.x0, p.x1]));
+    const first = X(xsC[0]);
+    const last = X(xsC[xsC.length - 1]);
+    dims.push(dimLine(first - DIM_STYLE.lineOver, yC, last + DIM_STYLE.lineOver, yC));
+    hard.push([first - DIM_STYLE.lineOver, yC, last + DIM_STYLE.lineOver, yC]);
+    for (const x of xsC) {
+      const px = X(x);
+      const from = x >= load.x1 - 1e-9 && x <= load.x2 + 1e-9 ? loadInfo.yTop - 2 : Y(gY(x)) - DIM_STYLE.gap;
+      dims.push(extLine(px, from, px, yC - DIM_STYLE.extOver));
+      soft.push([px, from, px, yC - DIM_STYLE.extOver]);
+      dims.push(dimSlash(px, yC, false));
+    }
+    placer.add(first - DIM_STYLE.lineOver, yC - 5, last + DIM_STYLE.lineOver, yC + 5);
+    for (const part of ab) {
+      const pa = X(part.x0);
+      const pb = X(part.x1);
+      const full = `${part.name} = ${fixed(part.x1 - part.x0, 2)}`;
+      const shortText = fixed(part.x1 - part.x0, 2);
+      const yy = yC - DIM_STYLE.textGap;
+      // mit Namen zwischen den Massstrichen; sonst mit Namen neben der Kette (a links, b rechts), wenn dort frei ist
+      // und der Text im Bild bleibt; erst dann die blosse Zahl
+      const fits = (t) => textWidth(t, fsS) + 6 <= pb - pa;
+      const centred = (t, rank = 0) => ({ text: t, ...cand((pa + pb) / 2, yy, t, fsS, 'middle', rank) });
+      const beside = { text: full, ...cand(part.name === 'a' ? pa - DIM_STYLE.lineOver - 3 : pb + DIM_STYLE.lineOver + 3, yC + fsS * 0.35, full, fsS, part.name === 'a' ? 'end' : 'start') };
+      const besideFree = beside.box.x0 >= padX && beside.box.x1 <= width - padX && placer.cost(beside.box) === 0 && hitCount(hard, beside.box) === 0;
+      let spot;
+      if (fits(full)) spot = centred(full);
+      else if (besideFree) spot = beside;
+      else if (fits(shortText)) spot = centred(shortText);
+      else spot = pick([beside, centred(shortText, 50)]);
+      placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+      dims.push(textSvg(spot.x, spot.y, ital(esc(spot.text)), { size: fsS, anchor: spot.anchor, color: DIM_STYLE.text, cls: 'dim-text' }));
+    }
+  }
+
+  // ------------------------------------------------------------ Beschriftung der Auflast
+  if (loadInfo) {
+    const label = `q = ${plainText(load.q)} kN/m²`;
+    const w = textWidth(label, fs, 600);
+    const yy = loadInfo.yTop - 5;
+    const spot = pick([
+      cand(loadInfo.pa + 4, yy, label, fs, 'start', 0, 600),
+      cand((loadInfo.pa + loadInfo.pb) / 2, yy, label, fs, 'middle', 4, 600),
+      cand(loadInfo.pb - 4, yy, label, fs, 'end', 8, 600),
+      cand(loadInfo.pa - 6, yy, label, fs, 'end', 20, 600),
+      cand(loadInfo.pa - 6, loadInfo.yTop + lenA * 0.6, label, fs, 'end', 30, 600),
+      ...(loadInfo.pb + 6 + w < width - padX ? [cand(loadInfo.pb + 6, loadInfo.yTop + lenA * 0.6, label, fs, 'start', 30, 600)] : []),
+    ]);
+    if (!put(spot, ital(esc(label)), { size: fs, color: P.load, cls: 'gb-load-text', weight: 600 })) inKey.q = label;
+  }
+
+  // ------------------------------------------------------------ M und R
+  if (circle) {
+    const c = centerInfo.inside ? [centerInfo.x, centerInfo.y] : [centerInfo.hint.x, centerInfo.hint.y];
+    const g = 8;
+    const spot = pick([
+      cand(c[0] + g, c[1] - 4, 'M', fs, 'start', 0, 700),
+      cand(c[0] - g, c[1] - 4, 'M', fs, 'end', 2, 700),
+      cand(c[0] + g, c[1] + fs, 'M', fs, 'start', 4, 700),
+      cand(c[0] - g, c[1] + fs, 'M', fs, 'end', 6, 700),
+      cand(c[0], c[1] - g, 'M', fs, 'middle', 8, 700),
+      cand(c[0], c[1] + fs + g, 'M', fs, 'middle', 10, 700),
+    ], 60);
+    put(spot, italic('M'), { size: fs, color: P.active, cls: 'gb-sl-m', weight: 700 });
+
+    const label = `R = ${fx(circle.R)}`;
+    const [ax, ay, bx, by] = radiusSeg;
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    const nx = -(by - ay) / len;
+    const ny = (bx - ax) / len;
+    const cands = [];
+    let rank = 0;
+    for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+      for (const side of [1, -1]) {
+        const px = ax + (bx - ax) * t + nx * 6 * side;
+        const py = ay + (by - ay) * t + ny * 6 * side;
+        const anchor = nx * side > 0.3 ? 'start' : nx * side < -0.3 ? 'end' : 'middle';
+        const yy = py + (ny * side > 0.3 ? fsS : ny * side < -0.3 ? -2 : fsS * 0.35);
+        cands.push(cand(px, yy, label, fsS, anchor, rank++, 600));
+      }
+    }
+    if (!put(pick(cands, 60), ital(esc(label)), { size: fsS, color: P.active, cls: 'gb-sl-r', weight: 600 })) inKey.R = label;
+  }
+
+  // Platz unter dem Schnitt für das, was in der Skizze keinen ruhigen Platz findet (Legende, Schichtangaben):
+  // Blöcke von links nach rechts, bei Bedarf in weiteren Reihen
+  const belowFlow = { x: left, y: yBot + 8, rowH: 0, bottom: 0, used: false };
+  const reserveBelow = (w, h) => {
+    if (belowFlow.x > left && belowFlow.x + w > right) {
+      belowFlow.y += belowFlow.rowH + 6;
+      belowFlow.x = left;
+      belowFlow.rowH = 0;
+    }
+    const box = { x0: belowFlow.x, y0: belowFlow.y, x1: belowFlow.x + w, y1: belowFlow.y + h };
+    belowFlow.x += w + 14;
+    belowFlow.rowH = Math.max(belowFlow.rowH, h);
+    belowFlow.bottom = Math.max(belowFlow.bottom, box.y1);
+    belowFlow.used = true;
+    return box;
+  };
+
+  // ------------------------------------------------------------ Legende der Sicherheiten
+  // Gezeichnet erst nach allen Beschriftungen im Schnitt (drawLegend unten): Was dort keinen Platz ohne Überdeckung
+  // findet (R, θ, β, 1 : n, q, Name des Wassers), steht dann in der Legende.
+  let legendInfo = null;
+  let legendSvg = '';
+  let extraHeight = 0;
+  const inKey = {}; // { R, theta, beta, n, q, water }: Texte für die Legende
+  const drawLegend = () => {
+    const lines = [];
+    const gov = !narrow ? L(' · massgebend', ' · governing') : '';
+    if (circle && fin(circle.F)) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle'), ` = ${fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '' });
+    if (inKey.R) lines.push({ key: 'radius', label: { svg: ital(esc(inKey.R)), plain: inKey.R }, color: P.active, weight: 400, gov: '' });
+    if (wedge && fin(wedge.F)) lines.push({ key: 'wedge', label: sym('F', L('Keil', 'wedge'), ` = ${fx(wedge.F)}`), color: P.result, weight: 400, gov: inKey.theta ? ` · ${inKey.theta}` : '', govColor: P.result });
+    if (inf) lines.push({ key: 'inf', label: sym('F', '∞', ` = ${fx(inf.F)}`), color: P.ink, weight: 400, gov: '' });
+    for (const [k, color] of [['beta', P.ink], ['n', P.ink], ['q', P.load], ['water', P.water]]) {
+      if (inKey[k]) lines.push({ key: k, label: { svg: ital(esc(inKey[k])), plain: inKey[k] }, color, weight: k === 'water' || k === 'q' ? 600 : 400, gov: '' });
+    }
+    if (lines.length) {
+      const pad = 6;
+      const keyW = 16;
+      const lineH = fsS + 6;
+      const textW = Math.max(...lines.map((l) => textWidth(l.label.plain, fsS, l.weight) + (l.gov ? textWidth(l.gov, fsS) : 0)));
+      const w = Math.ceil(pad + keyW + 6 + textW + pad);
+      const h = Math.ceil(pad + lines.length * lineH);
+      const at = (x0, y0, rank) => ({ x0, y0, rank, box: { x0, y0, x1: x0 + w, y1: y0 + h } });
+      const cands = [];
+      // oben links und rechts, dann die Luft links über dem Vorland, dann im Boden unten
+      for (let k = 0; k <= 4; k++) {
+        const y0 = topPad - 2 + k * 18;
+        if (y0 + h > Y(toe.y) - 4) break;
+        cands.push(at(left + 4, y0, k * 6), at(right - w - 4, y0, 3 + k * 6));
+      }
+      for (let x = left + 4 + 40; x + w < right - 4; x += 40) cands.push(at(x, topPad - 2, 40 + x / 20));
+      cands.push(at(left + 4, Y(toe.y) - h - 8, 30), at(left + 4, Y(crest.y) + 6, 34));
+      cands.push(at(right - w - 4, yBot - h - 6, 60), at(left + 4, yBot - h - 6, 64));
+      const spot = pick(cands, 400);
+      let box;
+      let below = false;
+      if (spot && spot.cost < 300) box = spot.box;
+      else {
+        // kein ruhiger Platz in der Skizze: Legende unter den Schnitt
+        below = true;
+        box = reserveBelow(w, h);
+      }
+      if (!below) placer.add(box.x0, box.y0, box.x1, box.y1);
+      const parts = [`<rect class="gb-sl-legend-box" x="${r1(box.x0)}" y="${r1(box.y0)}" width="${w}" height="${h}" rx="3" fill="${P.paper}" fill-opacity="${tb || PLATE ? 1 : 0.94}" stroke="${P.guide}" stroke-width="1"/>`];
+      lines.forEach((l, i) => {
+        const yy = box.y0 + pad + i * lineH + fsS * 0.82;
+        const ky = yy - fsS * 0.32;
+        const kx = box.x0 + pad;
+        if (l.key === 'arc') parts.push(`<path class="gb-sl-key" d="M${r1(kx)},${r1(ky - 3)}Q${r1(kx + keyW / 2)},${r1(ky + 4)} ${r1(kx + keyW)},${r1(ky - 3)}" fill="none" stroke="${P.active}" stroke-width="2"/>`);
+        if (l.key === 'wedge') parts.push(lineSvg('gb-sl-key', kx, ky + 2, kx + keyW, ky - 3, P.result, { width: 1.5, dash: '5 3' }));
+        if (l.key === 'radius') parts.push(lineSvg('gb-sl-key', kx + 2, ky + 3, kx + keyW - 2, ky - 4, P.active, { width: 0.9 }));
+        if (l.key === 'water') {
+          const xm = kx + keyW / 2;
+          parts.push(`<path class="gb-sl-key" d="M${r1(xm - 5)},${r1(ky - 5)}h10l-5,8z" fill="${tb ? P.paper : P.water}"${tb ? ` stroke="${P.water}" stroke-width="1.2" stroke-linejoin="round"` : ''}/>`
+            + `<path class="gb-sl-key" d="M${r1(kx)},${r1(ky + 5)}h${keyW}" fill="none" stroke="${P.water}" stroke-width="1.3" stroke-dasharray="5 3"/>`);
+        }
+        const content = l.label.svg + (l.gov ? `<tspan font-weight="400" fill="${l.govColor || P.muted}">${ital(esc(l.gov))}</tspan>` : '');
+        parts.push(textSvg(kx + keyW + 6, yy, content, { size: fsS, color: l.color, cls: 'gb-sl-legend-text', weight: l.weight }));
+      });
+      legendSvg = `<g class="gb-sl-legend">${parts.join('')}</g>`;
+      legendInfo = { ...box, below };
+    }
+  };
+
+  // ------------------------------------------------------------ Neigung 1 : n (Dreieck in der Luft über der Böschung)
+  {
+    const sx = (crest.x - toe.x) * s;
+    const sy = (crest.y - toe.y) * s;
+    let kk = clamp(0.2 * sy, 12, 26);
+    if (geo.n * kk > 0.42 * sx) kk = Math.max(6, (0.42 * sx) / geo.n);
+    const nText = short2(geo.n);
+    const cands = [];
+    let rank = 0;
+    for (const f of [0.6, 0.72, 0.48, 0.82, 0.36, 0.26]) {
+      if (f * sy + kk > sy - 2) continue;
+      const A = [toePx[0] + f * sx, toePx[1] - f * sy];
+      const B = [A[0], A[1] - kk];
+      const C = [A[0] + geo.n * kk, B[1]];
+      const one = cand(A[0] - 4, (A[1] + B[1]) / 2 + fsS * 0.35, '1', fsS, 'end');
+      const nn = cand((B[0] + C[0]) / 2, B[1] - 4, nText, fsS, 'middle');
+      const legs = [[...A, ...B], [...B, ...C]];
+      const frame = { x0: Math.min(one.box.x0, nn.box.x0, A[0]), y0: Math.min(nn.box.y0, B[1]), x1: Math.max(C[0], nn.box.x1), y1: A[1] };
+      // Wertung: Schrift und Schenkel frei von Belegtem und von Linien (auch Radius und Hilfslinie von H)
+      let cost = placer.cost(one.box) + placer.cost(nn.box) + placer.cost({ x0: B[0] - 1, y0: B[1] - 1, x1: C[0] + 1, y1: A[1] - 2 });
+      cost = cost * 1000 + (hitCount(hard, one.box) + hitCount(hard, nn.box)) * 4000 + (hitCount(soft, one.box) + hitCount(soft, nn.box)) * 300;
+      for (const leg of legs) {
+        for (const seg of [...hard, ...soft]) if (segCross(leg, seg)) cost += 300;
+      }
+      cands.push({ A, B, C, one, nn, legs, frame, cost: cost + rank++ * 4 });
+    }
+    const free = (c) => placer.cost(c.box) === 0 && hitCount(hard, c.box) === 0;
+    const best = cands.filter((c) => free(c.one) && free(c.nn)).reduce((a, b) => (!a || b.cost < a.cost ? b : a), null);
+    if (best) {
+      put(best.one, '1', { size: fsS, color: P.ink, cls: 'gb-sl-ratio-text' });
+      put(best.nn, esc(nText), { size: fsS, color: P.ink, cls: 'gb-sl-ratio-text' });
+      mid.push(`<path class="gb-sl-ratio" d="M${r1(best.A[0])},${r1(best.A[1])}V${r1(best.B[1])}H${r1(best.C[0])}" fill="none" stroke="${P.ink}" stroke-width="1"/>`);
+      hard.push(...best.legs);
+    } else inKey.n = `${L('Neigung', 'slope')} 1 : ${nText}`;
+  }
+
+  // ------------------------------------------------------------ Winkel β und θ am Fuss
+  {
+    const beta = geo.beta;
+    const hasTheta = !!wedge;
+    const reach = (hasTheta ? rT : rB) + 10;
+    mid.push(lineSvg('gb-angle', toePx[0] + 2, toePx[1], toePx[0] + reach, toePx[1], P.muted, { width: 0.9, dash: '3 3' }));
+    soft.push([toePx[0] + 2, toePx[1], toePx[0] + reach, toePx[1]]);
+    const arcPath = (r, deg, color, cls) => {
+      const ex = toePx[0] + r * Math.cos(deg * DEG);
+      const ey = toePx[1] - r * Math.sin(deg * DEG);
+      for (let i = 0; i < 6; i++) {
+        const a = (deg * i) / 6;
+        const b = (deg * (i + 1)) / 6;
+        soft.push([toePx[0] + r * Math.cos(a * DEG), toePx[1] - r * Math.sin(a * DEG), toePx[0] + r * Math.cos(b * DEG), toePx[1] - r * Math.sin(b * DEG)]);
+      }
+      return `<path class="${cls}" d="M${r1(toePx[0] + r)},${r1(toePx[1])}A${r},${r} 0 0 0 ${r1(ex)},${r1(ey)}" fill="none" stroke="${color}" stroke-width="0.9"/>`;
+    };
+    mid.push(arcPath(rB, beta, P.muted, 'gb-angle'));
+    if (hasTheta) mid.push(arcPath(rT, wedge.theta, P.result, 'gb-angle gb-sl-theta-arc'));
+
+    const lb = `β = ${plainText(beta)}°`;
+    const ex = toePx[0] + rB * Math.cos(beta * DEG);
+    const ey = toePx[1] - rB * Math.sin(beta * DEG);
+    const bc = [
+      cand(ex - 6, ey + 3, lb, fsS, 'end', 0), cand(ex - 6, ey - 5, lb, fsS, 'end', 2), cand(ex - 6, ey + 11, lb, fsS, 'end', 4),
+      cand(toePx[0] - 6, toePx[1] - 6, lb, fsS, 'end', 10), cand(toePx[0] - 6, toePx[1] - 9 - fsS, lb, fsS, 'end', 12),
+      cand(ex - 6, ey - 13, lb, fsS, 'end', 14),
+    ];
+    const mida = hasTheta ? (wedge.theta + beta) / 2 : beta / 2;
+    for (const r of [rB + 8, rT + 10, rT + 26, rT + 44]) {
+      const px = toePx[0] + r * Math.cos(mida * DEG);
+      const py = toePx[1] - r * Math.sin(mida * DEG);
+      bc.push(cand(px, py + fsS * 0.35, lb, fsS, 'start', 20 + r * 0.1));
+    }
+    if (!put(pick(bc, 40), ital(esc(lb)), { size: fsS, color: P.ink, cls: 'gb-angle-text' })) inKey.beta = lb;
+
+    if (hasTheta) {
+      const lt = `θ = ${fx(wedge.theta)}°`;
+      const tc = [];
+      let rank = 0;
+      for (const r of [rT + 5, rT + 16, rT + 30, rT + 48, rT + 70]) {
+        for (const f of [0.45, 0.3, 0.6]) {
+          const a = wedge.theta * f;
+          tc.push(cand(toePx[0] + r * Math.cos(a * DEG), toePx[1] - r * Math.sin(a * DEG) + fsS * 0.35, lt, fsS, 'start', rank++ * 2));
+        }
+      }
+      // entlang der Gleitfuge (steigt nach rechts): links darüber bzw. rechts darunter, dort läuft sie von der Schrift weg
+      const [ax, ay, bx2, by2] = wedgePx;
+      for (const t of [0.8, 0.9, 0.7, 0.6, 0.5, 0.4]) {
+        const px = ax + (bx2 - ax) * t;
+        const py = ay + (by2 - ay) * t;
+        tc.push(cand(px - 4, py - 5, lt, fsS, 'end', 30 + t), cand(px + 5, py + fsS + 3, lt, fsS, 'start', 32 + t));
+      }
+      if (!put(pick(tc, 40), ital(esc(lt)), { size: fsS, color: P.result, cls: 'gb-angle-text gb-sl-theta' })) inKey.theta = lt;
+    }
+  }
+
+  // ------------------------------------------------------------ Wasser: Zeichen ▽ und Name
+  if (water) {
+    const name = water.kind === 'parallel' ? L('Hangwasser', 'slope water') : L('GWS', 'GWL');
+    if (waterSegs.length) {
+      const cands = [];
+      let rank = 0;
+      // Stellen entlang der sichtbaren Wasserlinie, von rechts (ruhiger Boden unter der Krone) nach links
+      for (const pts of waterRuns) {
+        const x0 = pts[0][0];
+        const x1 = pts[pts.length - 1][0];
+        for (let xg = x1 - 12; xg >= x0 + 10; xg -= 12) {
+          const yg = Y(wY(Wx(xg)));
+          const mark = { x0: xg - 7, y0: yg - 9, x1: xg + 7, y1: yg + 1 };
+          for (const right2 of [true, false]) {
+            const t = right2 ? cand(xg + 9, yg - 6, name, fsS, 'start', 0, 600) : cand(xg - 9, yg - 6, name, fsS, 'end', 0, 600);
+            const both = { x0: Math.min(mark.x0, t.box.x0), y0: Math.min(mark.y0, t.box.y0), x1: Math.max(mark.x1, t.box.x1), y1: mark.y1 };
+            cands.push({ ...t, xg, yg, mark, both, rank: rank++ * 0.5 + (right2 ? 0 : 3) });
+          }
+        }
+      }
+      // das Zeichen sitzt auf der Wasserlinie: für das Zeichen zählen nur die übrigen harten Linien
+      const dry = hard.filter((seg) => !waterSegs.includes(seg));
+      const markBox = (c) => ({ x0: c.mark.x0, y0: c.mark.y0, x1: c.mark.x1, y1: c.yg + 8 });
+      const markFree = (c) => placer.cost(markBox(c)) === 0 && hitCount(dry, c.mark) === 0;
+      const textFree = (c) => placer.cost(c.box) === 0 && hitCount(hard, c.box) === 0;
+      const score = (c) => (markFree(c) ? 0 : 2e6) + (textFree(c) ? 0 : 1e6) + (hitCount(soft, c.box) + hitCount(soft, c.mark)) * 20 + c.rank;
+      const best = cands.reduce((a, c) => (!a || score(c) < score(a) ? c : a), null);
+      if (best && markFree(best)) {
+        const { xg, yg } = best;
+        marks.push(`<g class="gb-water-mark"><path d="M${r1(xg - 5)},${r1(yg - 8)}h10l-5,8z" fill="${tb ? P.paper : P.water}"${tb ? ` stroke="${P.water}" stroke-width="1.2" stroke-linejoin="round"` : ''}/>`
+          + `<path d="M${r1(xg - 5)},${r1(yg + 3.5)}h10M${r1(xg - 3)},${r1(yg + 6.5)}h6" fill="none" stroke="${P.water}" stroke-width="1.1"/></g>`);
+        const mb = markBox(best);
+        placer.add(mb.x0, mb.y0, mb.x1, mb.y1);
+        if (!textFree(best) || !put(best, esc(name), { size: fsS, color: P.water, cls: 'gb-water-text', weight: 600 })) inKey.water = name;
+      } else inKey.water = name;
+    } else if (water.kind === 'level' && fin(water.depth) && H - water.depth < wy0) {
+      notes.push(L(`GWS ${fixed(water.depth, 2)} m unter der Krone (unter dem Ausschnitt)`, `GWL ${fixed(water.depth, 2)} m below the crest (below the view)`));
+    } else {
+      notes.push(L('Wasser bis OK Gelände', 'water up to ground level'));
+    }
+  }
+
+  // ------------------------------------------------------------ Schichtbeschriftung (γ, φ, c)
+  // in der Schicht, wo sie weder andere Schrift noch eine harte Linie berührt; sonst unter dem Schnitt mit Farbkästchen
+  const layersBelow = [];
+  for (const band of bands) {
+    const l = band.layer;
+    const parts = layerParts(l);
+    const forms = [
+      { lines: [`${l.nr}: ${parts.join(' · ')}`], size: fs, rank: 0 },
+      { lines: [`${l.nr}: ${parts[0]}`, ...parts.slice(1)], size: fsS, rank: 12 },
+    ];
+    const yLow = Y(band.yB) - 3;
+    const cands = [];
+    const xMinB = Math.max(left + 3, Math.min(...band.polys.flatMap((p) => p.map((q) => X(q[0]))))) + 3;
+    const xMaxB = Math.min(right - 3, Math.max(...band.polys.flatMap((p) => p.map((q) => X(q[0]))))) - 3;
+    for (const form of forms) {
+      const w = Math.max(...form.lines.map((t) => textWidth(t, form.size)));
+      const hBlock = form.lines.length * (form.size + 2.5);
+      for (let xr = xMaxB, k = 0; xr - w >= xMinB - 0.5; xr -= 26, k++) {
+        const xl = xr - w;
+        // obere Grenze an dieser Stelle: Gelände bzw. Oberkante der Schicht
+        let gMin = Math.min(gY(Wx(xl)), gY(Wx(xr)));
+        for (const p of geo.ground) if (X(p.x) > xl && X(p.x) < xr) gMin = Math.min(gMin, p.y);
+        const yA = Y(Math.min(gMin, band.yT)) + 4;
+        const room = yLow - yA;
+        if (hBlock > room) continue;
+        const clean = Wx(xl) > busyRight ? 0 : 50;
+        [0.5, 0.3, 0.7, 0.12, 0.88].forEach((frac, fi) => {
+          const y0 = yA + (room - hBlock) * frac;
+          cands.push({ form, x: xr, y0, box: { x0: xl - 2, y0, x1: xr + 2, y1: y0 + hBlock }, rank: form.rank + clean + k * 1.5 + fi * 2 });
+        });
+      }
+    }
+    const spot = pick(cands, 25);
+    if (!spot || placer.cost(spot.box) > 0 || hitCount(hard, spot.box) > 0) {
+      layersBelow.push({ layer: l, parts });
+      continue;
+    }
+    placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+    const crossing = hitCount(soft, spot.box) + hitCount(hard, spot.box) > 0;
+    labels.push(plateSvg({ x0: spot.box.x0 - 2, y0: spot.box.y0 - 1.5, x1: spot.box.x1 + 2, y1: spot.box.y1 + 0.5 }, crossing || PLATE ? Math.max(PLATE_OP, 0.94) : tb ? S.plate || 0.86 : 0.6));
+    spot.form.lines.forEach((t, i) => {
+      labels.push(textSvg(spot.x, spot.y0 + (i + 1) * (spot.form.size + 2.5) - 3, ital(esc(t)), { size: spot.form.size, color: P.layerInk, cls: 'gb-in', anchor: 'end' }));
+    });
+  }
+  drawLegend();
+  if (layersBelow.length) {
+    // ein Block: je Schicht ein Kästchen in ihrer Farbe bzw. Signatur und die Kennwerte (zu breit: eine Zeile je Wert)
+    const sw = 14;
+    const lineH = fsS + 5;
+    const rows = [];
+    for (const { layer, parts } of layersBelow) {
+      const one = `${layer.nr}: ${parts.join(' · ')}`;
+      const fit = sw + 6 + textWidth(one, fsS) <= right - left;
+      (fit ? [one] : [`${layer.nr}: ${parts[0]}`, ...parts.slice(1)]).forEach((t, i) => rows.push({ layer: i ? null : layer, t }));
+    }
+    const w = Math.ceil(sw + 6 + Math.max(...rows.map((r) => textWidth(r.t, fsS))));
+    const box = reserveBelow(w, rows.length * lineH);
+    const parts = [];
+    rows.forEach((r, i) => {
+      const yy = box.y0 + i * lineH + fsS * 0.82 + 1;
+      if (r.layer) {
+        const ys = yy - fsS * 0.78;
+        const rect = [[box.x0, ys], [box.x0 + sw, ys], [box.x0 + sw, ys + 9], [box.x0, ys + 9]];
+        parts.push(...soilFill(rect, r.layer));
+        parts.push(`<rect class="gb-sl-swatch" x="${r1(box.x0)}" y="${r1(ys)}" width="${sw}" height="9" fill="none" stroke="${P.layerLine}" stroke-width="0.7"/>`);
+      }
+      parts.push(textSvg(box.x0 + sw + 6, yy, ital(esc(r.t)), { size: fsS, color: P.ink, cls: 'gb-sl-layer-text' }));
+    });
+    labels.push(`<g class="gb-sl-layers-below">${parts.join('')}</g>`);
+  }
+
+  // ------------------------------------------------------------ Hinweise und Fusszeile
+  notes.forEach((text, i) => {
+    const yy = yBot - 6 - i * (fsS + 5);
+    const spot = cand(left + 4, yy, text, fsS, 'start');
+    if (placer.cost(spot.box) === 0) put(spot, esc(text), { size: fsS, color: P.muted, cls: 'gb-sl-note' });
+    else {
+      // unten links belegt: Hinweis unter den Schnitt
+      const box = reserveBelow(Math.ceil(textWidth(text, fsS)), fsS + 3);
+      labels.push(textSvg(box.x0, box.y0 + fsS * 0.82 + 1, esc(text), { size: fsS, color: P.muted, cls: 'gb-sl-note' }));
+    }
+  });
+  if (belowFlow.used) {
+    // Fusszeile neben der letzten Reihe, wenn beide Platz haben, sonst darunter
+    const besideFoot = belowFlow.x - 14 + 16 + footW < width - padX;
+    extraHeight = Math.max(0, belowFlow.bottom + 6 + (besideFoot ? 0 : footRoom) - heightCore);
+  }
+  const height = Math.round(heightCore + extraHeight);
+  labels.push(textSvg(width - padX, height - 6, esc(footText), { size: fsS, color: P.muted, cls: 'gb-muted gb-foot', anchor: 'end' }));
+
+  // ------------------------------------------------------------ zusammensetzen
+  const classes = ['figure', 'gb-sketch', 'gb-slope', 'gb-mode-slope'];
+  if (print) classes.push('print');
+  if (cover) classes.push('gb-cover');
+  if (narrow) classes.push('gb-narrow');
+  if (tb) classes.push('gb-textbook', `gb-style-${view.style}`);
+  const paperBg = tb && S.bg ? `<rect class="gb-paper-bg" width="${width}" height="${height}" fill="${P.paper}"/>` : '';
+  const defs = pats.size ? `<defs>${[...pats.values()].join('')}</defs>` : '';
+  const svg = `<svg class="${classes.join(' ')}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" font-family="${font}">`
+    + `${defs}${paperBg}<g class="gb-soil">${under.join('')}</g>${body.length ? `<g class="gb-sl-body">${body.join('')}</g>` : ''}`
+    + `<g class="gb-parts">${mid.join('')}${marks.join('')}</g><g class="gb-dims">${dims.join('')}</g>`
+    + `<g class="gb-labels">${labels.join('')}${legendSvg}</g></svg>`;
+  return {
+    svg,
+    frame: {
+      width, height, scale: s, toX: X, toY: Y,
+      window: { x0: wx0, x1: wx1, y0: wy0, y1: H + (yTopPx - 0) / s },
+      toe: { x: toePx[0], y: toePx[1] }, crest: { x: X(crest.x), y: Y(crest.y) },
+      center: centerInfo, results: !!(circle || wedge), legend: legendInfo,
+    },
+  };
+}
+
+// Schneiden sich zwei Strecken (echt, nicht nur berührend)?
+function segCross(a, b) {
+  const d = (p, q, r) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const p1 = [a[0], a[1]];
+  const p2 = [a[2], a[3]];
+  const q1 = [b[0], b[1]];
+  const q2 = [b[2], b[3]];
+  const d1 = d(q1, q2, p1);
+  const d2 = d(q1, q2, p2);
+  const d3 = d(p1, p2, q1);
+  const d4 = d(p1, p2, q2);
+  return ((d1 > 1e-9 && d2 < -1e-9) || (d1 < -1e-9 && d2 > 1e-9)) && ((d3 > 1e-9 && d4 < -1e-9) || (d3 < -1e-9 && d4 > 1e-9));
+}
+
+export function drawSlopeFigure(model, sl, view) {
+  const v = view && typeof view === 'object' ? view : {};
+  const width = Math.round(clamp(num(v.width, 700), 240, 2400));
+  const geo = readGeo(sl && typeof sl === 'object' ? sl.geometry : null);
+  if (!geo) return { svg: '', frame: { width, height: 0, empty: true } };
+  try {
+    const out = build(model && typeof model === 'object' ? model : {}, sl, geo, v, width);
+    // ein ungültiger Wert im Bild: lieber die vorläufige Skizze der Oberfläche als ein kaputtes Bild
+    if (/NaN|undefined|Infinity/.test(out.svg)) return { svg: '', frame: { ...out.frame, failed: true } };
+    return out;
+  } catch (error) {
+    return { svg: '', frame: { width, height: 0, failed: true, error } };
+  }
+}

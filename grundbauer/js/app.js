@@ -52,10 +52,10 @@ const isTaskField = (element) => !!element && typeof element.matches === 'functi
 // ---------------------------------------------------------------- Texte der Oberfläche (data-l10n in index.html)
 
 export const UI_TEXTS = {
-  pageTitle: ['Grundbauer – Erddruck, Spundwand und Stützmauer mit Lösungsweg', 'Grundbauer – earth pressure, sheet pile and retaining walls with worked solutions'],
+  pageTitle: ['Grundbauer – Erddruck, Spundwand, Stützmauer und Böschung mit Lösungsweg', 'Grundbauer – earth pressure, sheet pile, retaining walls and slopes with worked solutions'],
   homeLink: ['← Alle Tools', '← All tools'],
   homeLinkTip: ['Zur Übersicht aller Tools', 'To the overview of all tools'],
-  subtitle: ['Erddruck, Spundwand, Stützmauer', 'Earth pressure, sheet pile, retaining wall'],
+  subtitle: ['Erddruck, Spundwand, Stützmauer, Böschung', 'Earth pressure, sheet pile, retaining wall, slope'],
   example: ['Beispiel', 'Example'],
   recent: ['Zuletzt', 'Recent'],
   recentTip: ['Zuletzt bearbeitete Aufgaben (im Browser gespeichert)', 'Recently edited tasks (stored in the browser)'],
@@ -96,6 +96,7 @@ export const UI_TEXTS = {
   jumpEarth: ['Erddruck', 'Earth pressure'],
   jumpSheet: ['Spundwand', 'Sheet pile'],
   jumpWall: ['Stützmauer', 'Retaining wall'],
+  jumpSlope: ['Böschung', 'Slope'],
   jumpSolution: ['Lösung', 'Solution'],
   printTask: ['Aufgabe', 'Task'],
   printName: ['Name', 'Name'],
@@ -111,6 +112,8 @@ export const UI_TEXTS = {
   modeSheetTip: ['Spundwand unverankert oder einfach verankert, mit hydraulischem Grundbruch', 'Sheet pile wall, cantilever or with one anchor, with hydraulic heave'],
   modeWall: ['Stützmauer', 'Retaining wall'],
   modeWallTip: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement'],
+  modeSlope: ['Böschung', 'Slope'],
+  modeSlopeTip: ['Böschung: unendliche Böschung, Starrkörper und Gleitkreis nach Bishop', 'Slope: infinite slope, rigid body and slip circle by Bishop'],
   titlePlaceholder: ['Titel (optional)', 'Title (optional)'],
   titleAria: ['Titel der Aufgabe', 'Title of the task'],
   namePlaceholder: ['Dein Name (steht im Ausdruck)', 'Your name (shown on the printout)'],
@@ -184,13 +187,15 @@ export const UI_TEXTS = {
   epTitle: ['Erddruck', 'Earth pressure'],
   sheetTitle: ['Spundwand und hydraulischer Grundbruch', 'Sheet pile wall and hydraulic heave'],
   wallTitle: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement'],
+  slopeTitle: ['Böschung: Standsicherheit', 'Slope: stability'],
   solutionTitle: ['Lösungsweg', 'Worked solution'],
   selfCheck: ['Eigene Lösung prüfen', 'Check your own solution'],
   selfCheckHelp: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst). Kräfte je Meter Wand in kN/m.', 'Enter the values from your hand calculation (leave empty what you do not want to check). Forces per metre of wall in kN/m.'],
+  selfCheckHelpSlope: ['Werte aus deiner Handrechnung eintragen (leer lassen, was du nicht prüfen willst): Sicherheiten F und die Neigung θ der Gleitfuge in Grad.', 'Enter the values from your hand calculation (leave empty what you do not want to check): factors of safety F and the inclination θ of the slip plane in degrees.'],
   selfCheckRun: ['Prüfen', 'Check'],
   selfCheckShow: ['Lösung zeigen', 'Show solution'],
   selfCheckClear: ['Leeren', 'Clear'],
-  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit den Beiwerten der Tabelle Kap. 8, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with the coefficients of the chapter-8 table, retaining wall with overturning, sliding, bearing pressure and settlement. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
+  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit den Beiwerten der Tabelle Kap. 8, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung, Böschung mit unendlicher Böschung, Starrkörper und Gleitkreis nach Bishop. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with the coefficients of the chapter-8 table, retaining wall with overturning, sliding, bearing pressure and settlement, slope with infinite slope, rigid body and slip circle by Bishop. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
   footerTests: ['Selbsttest', 'Self-test'],
   footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
   footerKatex: ['Formeln mit', 'Formulas with'],
@@ -248,6 +253,7 @@ export function modeName(mode) {
   if (mode === 'atRest') return L('Ruhedruck', 'Earth pressure at rest');
   if (mode === 'sheetPile') return L('Spundwand', 'Sheet pile wall');
   if (mode === 'wall') return L('Stützmauer', 'Retaining wall');
+  if (mode === 'slope') return L('Böschung', 'Slope');
   return L('Erddruck', 'Earth pressure');
 }
 
@@ -260,7 +266,7 @@ export function layerColorIndex(model, id) {
 
 export function countsText(model) {
   const a = activeLayers(model).length;
-  const p = model.mode === 'atRest' ? 0 : passiveLayers(model).length;
+  const p = model.mode === 'atRest' || model.mode === 'slope' ? 0 : passiveLayers(model).length;
   const parts = [L(`${a} ${a === 1 ? 'Schicht' : 'Schichten'}`, `${a} ${a === 1 ? 'layer' : 'layers'}`)];
   if (p) parts.push(L(`${p} passiv`, `${p} passive`));
   if (Number.isFinite(model.H)) parts.push(`H = ${pl(model.H)} m`);
@@ -346,6 +352,7 @@ export function modeDescription(mode) {
   if (mode === 'atRest') return L('Ruhedruck mit K₀ = 1 − sin φ bis zur Tiefe H: ohne passive Seite und ohne Kohäsion. Wandneigung, Geländeneigung und Wandreibung wirken hier nicht.', 'Earth pressure at rest with K₀ = 1 − sin φ down to depth H: no passive side and no cohesion. Wall inclination, ground slope and wall friction have no effect here.');
   if (mode === 'sheetPile') return L('Spundwand in gleichmässigem Boden ohne Kohäsion: Länge, Moment und Profil mit den Beiwerten aus der Tabelle Kap. 8, dazu der hydraulische Grundbruch. Vorgaben: δ/φ = 1/3, α = β = 0.', 'Sheet pile wall in uniform soil without cohesion: length, moment and section with the coefficients from the chapter-8 table, plus hydraulic heave. Assumptions: δ/φ = 1/3, α = β = 0.');
   if (mode === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck und Setzung. Die Einbindetiefe ergibt sich aus der Geometrie der Mauer.', 'Retaining wall: overturning, sliding, bearing pressure and settlement. The embedment depth follows from the wall geometry.');
+  if (mode === 'slope') return L('Standsicherheit einer Böschung: unendlich lange Böschung als Überschlag, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop (massgebend). Waagrechte Schichten ab der Krone.', 'Stability of a slope: infinite slope as a quick estimate, rigid body on a planar slip surface and slip circle by Bishop (governing). Horizontal layers from the crest.');
   return L('Aktiver Erddruck bis zur Sohle; mit einer Einbindetiefe T > 0 zusätzlich der Erdwiderstand (passiv) und das Verhältnis E_ph / E_ah.', 'Active earth pressure down to excavation level; with an embedment depth T > 0 also the passive resistance and the ratio E_ph / E_ah.');
 }
 
@@ -807,12 +814,24 @@ const issuesOf = (model, sheet = mods.sheet) => inputIssues(model, { coefFromTab
 // noLayers: keine aktive Schicht und sonst alles gültig (leere Aufgabe, „Neu“) – nur der Hinweis dazu, keine
 // Folgefehler aus Erddruck, Spundwand und Stützmauer. Ohne aktive Schicht rechnet die App das Bauwerk nie.
 export function compute(model, modules = {}) {
-  const out = { ep: null, sheet: null, wall: null, crashed: [], blocked: false, noLayers: false };
+  const out = { ep: null, sheet: null, wall: null, slope: null, crashed: [], blocked: false, noLayers: false };
   const issues = issuesOf(model, modules.sheet);
   const noActive = issues.some((issue) => issue.code === 'noActiveLayer');
   out.blocked = issues.some(blocksStructure);
   out.noLayers = noActive && issues.every((issue) => issue.code === 'noActiveLayer');
   if (out.blocked && model.mode === 'wall') return out;
+  // Böschung: kein Erddruck; ungültige Eingaben halten die Rechnung an (vorläufige Skizze), wie bei der Stützmauer
+  if (model.mode === 'slope') {
+    out.blocked = issues.length > 0 && !out.noLayers;
+    if (issues.length || !modules.slope) return out;
+    try {
+      out.slope = modules.slope.computeSlope(model);
+    } catch (error) {
+      out.crashed.push('slope');
+      if (typeof console !== 'undefined') console.error('Grundbauer: Rechnung „slope“ fehlgeschlagen', error);
+    }
+    return out;
+  }
   const run = (area, fn) => {
     try {
       return fn();
@@ -851,7 +870,7 @@ export function resultMessages(result, { decimals = 2 } = {}) {
     const text = message(item, { decimals });
     if (text && !target.includes(text)) target.push(text);
   };
-  for (const part of [result.ep, result.sheet, result.wall]) {
+  for (const part of [result.ep, result.sheet, result.wall, result.slope]) {
     if (!part) continue;
     // ohne aktive Schicht steht nur der Hinweis dazu da, kein roter Kasten „Eine Eingabe ist ungültig“
     if (!(result.noLayers && part === result.ep)) list(part.errors).forEach((item) => add(errors, item));
@@ -869,6 +888,7 @@ const CARD_OF_FIELD = [
   [/^(layers|layer\.)/, 'layer'],
   [/^sheetPile\./, 'sheet'],
   [/^wall\./, 'wall'],
+  [/^slope\./, 'general'],
 ];
 export const cardOfField = (field) => (CARD_OF_FIELD.find(([pattern]) => pattern.test(String(field))) || [null, ''])[1];
 
@@ -905,7 +925,7 @@ export function issueEntries(model, result = {}) {
     entries.push({ level, card: cardOfField(field), field, id: id ?? null, text: shown });
   };
   for (const issue of issuesOf(model)) push(issue.code === 'noActiveLayer' ? 'warn' : 'error', issue, issue.field, issue.id);
-  for (const part of [result.ep, result.sheet, result.wall]) {
+  for (const part of [result.ep, result.sheet, result.wall, result.slope]) {
     if (!part) continue;
     for (const [level, items] of [['error', list(part.errors)], ['warn', list(part.warnings)]]) {
       for (const item of items) {
@@ -926,6 +946,7 @@ export function statusOf(model, result, available = {}) {
   const issues = issuesOf(model);
   if (issues.length && issues.every((issue) => issue.code === 'noActiveLayer')) return hint(L('Zuerst eine Bodenschicht auf der aktiven Seite eingeben.', 'First enter a soil layer on the active side.'));
   if (issues.length) return bad(L(`${issues.length} ${issues.length === 1 ? 'Eingabe' : 'Eingaben'} prüfen – siehe die rot markierten Felder.`, `Check ${issues.length} ${issues.length === 1 ? 'input' : 'inputs'} – see the fields marked red.`));
+  if (model.mode === 'slope') return slopeStatus(model, result, available);
   if (!available.earth) return hint(L('Der Rechenkern für den Erddruck fehlt noch – die Eingaben sind schon gespeichert.', 'The earth pressure core is not available yet – your input is already saved.'));
   const { errors, warnings } = resultMessages(result, { decimals: model.view.decimals });
   const ep = result.ep;
@@ -979,6 +1000,24 @@ export function statusOf(model, result, available = {}) {
     if (!ep.ratio.ok) return { level: 'bad', html: parts.join(' · ') };
   }
   return { level, html: parts.join(' · ') };
+}
+
+// Meldungen der Böschung, die nur das Verfahren erläutern (keine Warnung zum Ergebnis): Überschlag ohne Kohäsion,
+// flache Kreise ohne Kohäsion. Sie stehen unter der Skizze, färben die Kopfzeile aber nicht.
+export const SLOPE_NOTES = ['slInfiniteNoCohesion', 'slShallowC0'];
+
+// Kopfzeile im Modus Böschung: massgebend ist der Gleitkreis nach Bishop (F_min gegen F_erf)
+function slopeStatus(model, result, available = {}) {
+  if (!available.slope) return { level: 'hint', html: esc(L('Der Rechenkern für die Böschung fehlt noch – die Eingaben sind schon gespeichert.', 'The slope core is not available yet – your input is already saved.')) };
+  const { errors, warnings } = resultMessages(result, { decimals: model.view.decimals });
+  const sl = result && result.slope;
+  if (!sl || !sl.ok || !sl.verdict || !Number.isFinite(sl.F)) return { level: 'bad', html: esc(errors[0] || L('Die Böschung liess sich nicht berechnen.', 'The slope could not be calculated.')) };
+  const shown = verdictShown(sl.F, sl.Freq, sl.verdict.ok);
+  // „<“ maskiert: Die Zeile wird als HTML gesetzt, und die Ansage für Bildschirmleser streicht alles zwischen < und >
+  const html = `F<sub>min</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} = F<sub>${esc(L('erf', 'req'))}</sub> · ${esc(L('Gleitkreis nach Bishop', 'slip circle by Bishop'))}`;
+  // Erläuterungen zum Verfahren (stehen bei fast jeder Böschung da) machen die Kopfzeile nicht gelb – nur echte Warnungen
+  const warns = list(sl.warnings).some((item) => item && !SLOPE_NOTES.includes(item.code));
+  return { level: sl.verdict.ok ? (warns ? 'warn' : 'ok') : 'bad', html };
 }
 
 // Wasserdruck im Kopf nur, wenn er wirkt (GWS auf oder unter der Sohle: W = 0, nicht „W = 0.00 kN/m“)
@@ -1212,6 +1251,59 @@ export function verdictShown(value, limit, ok, { digits = 2, kind = 'ge', limitD
   return { value: t.value.replace('-', '−'), limit: t.limit.replace('-', '−') };
 }
 
+// Ergebniskarte der Böschung (Schema: docs/web/schema-boeschung.md): drei Verfahren, massgebend der Gleitkreis
+export function slopeHtml(sl, { decimals = 2, available = true } = {}) {
+  if (!available) return `<p class="gb-empty">${esc(L('Die Standsicherheit erscheint, sobald der Rechenkern der Böschung bereitsteht.', 'The stability result appears as soon as the slope calculation core is available.'))}</p>`;
+  if (!sl) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst die Eingaben vervollständigen.', 'No result yet – complete the input first.'))}</p>`;
+  const d = decimals;
+  const has = (value) => Number.isFinite(value);
+  const parts = [];
+  const section = (title, rows, extra = '') => `<section><h3>${esc(title)}</h3>${rows.length ? `<table class="gb-kv"><tbody>${rows.join('')}</tbody></table>` : ''}${extra}</section>`;
+  const g = sl.geometry;
+  if (g && has(g.H) && has(g.beta)) {
+    const rows = [kvRow(`${esc(L('Böschungshöhe', 'Slope height'))} H`, fx(g.H, d), 'm'),
+      kvRow(`${esc(L('Neigung', 'Inclination'))} β`, pl(g.beta), '°')];
+    if (has(g.n)) rows.push(kvRow(`${esc(L('Verhältnis Höhe : Länge', 'Ratio height : length'))}`, `1 : ${fx(g.n, 2)}`, ''));
+    if (has(g.L)) rows.push(kvRow(`${esc(L('Länge der Böschung (waagrecht)', 'Length of the slope (horizontal)'))} L`, fx(g.L, d), 'm'));
+    parts.push(section(L('Böschung', 'Slope'), rows));
+  }
+  const inf = sl.infinite && sl.infinite.governing;
+  if (inf && has(inf.F)) {
+    // Fälle heissen wie im Lösungsweg; „ohne Kohäsion“, wenn die Schicht eine hat (darum oft F < 1 trotz standfester Böschung)
+    const caseText = inf.case === 'wet' ? L('Strömung parallel zum Hang', 'seepage parallel to the slope') : inf.case === 'm' ? L('Hangwasser mit Flurabstand', 'slope water below the surface') : L('trocken', 'dry');
+    const infRow = list(sl.infinite.rows).find((row) => row && row.nr === inf.nr);
+    const noC = infRow && infRow.c > 0 ? `, ${L('ohne Kohäsion', 'without cohesion')}` : '';
+    const rows = [kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>∞</sub> (${esc(L('Schicht', 'layer'))} ${inf.nr}, ${esc(caseText)}${esc(noC)})`, fx(inf.F, d), '')];
+    parts.push(section(L('Unendlich lange Böschung (Überschlag)', 'Infinite slope (estimate)'), rows));
+  }
+  const w = sl.wedge;
+  if (w && has(w.F)) {
+    const rows = [kvRow(`${esc(L('Neigung der Gleitfuge', 'Inclination of the slip plane'))} θ`, fx(w.theta, 2), '°'),
+      kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>${esc(L('Keil', 'wedge'))}</sub> = R / T`, fx(w.F, d), '')];
+    parts.push(section(L('Starrkörper, ebene Gleitfuge durch den Fuss', 'Rigid body, planar slip surface through the toe'), rows,
+      w.atLimit ? `<p class="gb-muted">${esc(L('Das Minimum liegt am Rand: Die Gleitfuge fällt mit der Böschung zusammen (ohne Kohäsion wie die unendliche Böschung).', 'The minimum lies at the limit: the slip plane coincides with the slope face (without cohesion like the infinite slope).'))}</p>` : ''));
+  }
+  const c = sl.circle;
+  if (c && has(c.F)) {
+    const rows = [];
+    if (c.center && has(c.center.x)) rows.push(kvRow(`${esc(L('Mittelpunkt', 'Centre'))} M (x | y)`, `${fx(c.center.x, d)} | ${fx(c.center.y, d)}`, 'm'));
+    if (has(c.R)) rows.push(kvRow(`${esc(L('Radius', 'Radius'))} R`, fx(c.R, d), 'm'));
+    if (Array.isArray(c.slices)) rows.push(kvRow(esc(L('Lamellen', 'Slices')), String(c.slices.length), ''));
+    if (c.search && has(c.search.tested)) rows.push(kvRow(esc(L('Untersuchte Kreise', 'Circles examined')), String(c.search.tested), ''));
+    const withLoad = !!(g && g.load && g.load.q > 0);
+    if (c.sums && has(c.sums.drive)) rows.push(kvRow(`${esc(L('Treibend', 'Driving'))} Σ ${withLoad ? '(W + P)' : 'W'}·sin α`, fx(c.sums.drive, d), 'kN/m'));
+    if (c.sums && has(c.sums.resist)) rows.push(kvRow(`${esc(L('Haltend', 'Resisting'))} Σ ${esc(L('Widerstand', 'resistance'))} / m<sub>α</sub>`, fx(c.sums.resist, d), 'kN/m'));
+    rows.push(kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>${esc(L('Kreis', 'circle'))}</sub>`, fx(c.F, d), ''));
+    let verdict = '';
+    if (sl.verdict && has(sl.verdict.F) && has(sl.verdict.Freq)) {
+      const shown = verdictShown(sl.verdict.F, sl.verdict.Freq, sl.verdict.ok);
+      verdict = `<p class="gb-verdict ${sl.verdict.ok ? 'is-ok' : 'is-bad'}">F<sub>min</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} = F<sub>${esc(L('erf', 'req'))}</sub> ${sl.verdict.ok ? '✓' : '✗'}</p>`;
+    }
+    parts.push(section(L('Gleitkreis nach Bishop (massgebend)', 'Slip circle by Bishop (governing)'), rows, verdict));
+  }
+  return parts.join('') || `<p class="gb-empty">${esc(L('Kein Ergebnis – siehe die Meldungen unter der Skizze.', 'No result – see the messages below the sketch.'))}</p>`;
+}
+
 export function wallHtml(wall, { decimals = 2, available = true } = {}) {
   if (!available) return `<p class="gb-empty">${esc(L('Die Nachweise der Stützmauer erscheinen, sobald ihr Rechenkern bereitsteht. Der Erddruck ist oben schon gerechnet.', 'The retaining wall checks appear as soon as their calculation core is available. The earth pressure above is already calculated.'))}</p>`;
   if (!wall) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst muss der Erddruck berechenbar sein.', 'No result yet – the earth pressure must be calculable first.'))}</p>`;
@@ -1350,6 +1442,7 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
 // Erdseite rechts, Luftseite links (wie Desktop). Ohne Druckflächen – die zeichnet js/figure.js. style: Stil der Skizze
 // (Klasse gb-fig-<Stil>, css/grundbauer.css): Auflast in der Farbe der Hauptskizze, Lehrbuch/Sepia/Tusche in Tinte auf Papier
 export function fallbackFigure(model, { T: givenT = null, style = null } = {}) {
+  if (model.mode === 'slope') return fallbackSlopeFigure(model, { style });
   const num = (value, fallback = 0) => (Number.isFinite(value) ? value : fallback);
   const H = Math.max(0.1, num(model.H, 1));
   const T = model.mode === 'atRest' ? 0 : Math.max(0, num(Number.isFinite(givenT) ? givenT : model.T, 0));
@@ -1441,6 +1534,65 @@ const SPLIT_GRIP = 20; // Breite der Griffspalte (CSS .results im Breitbild)
 const SPLIT_GAP = 6; // Abstand links und rechts davon
 const limitSplit = (r) => Math.min(SPLIT_MAX, Math.max(SPLIT_MIN, r));
 
+// Vorläufige Skizze der Böschung (ohne js/slope-figure.js oder bei ungültigen Feldern): Gelände, Schichten, Wasser,
+// Auflast und Höhe – ohne Gleitkreis. Krone rechts, Fuss links wie in der richtigen Skizze.
+export function fallbackSlopeFigure(model, { style = null } = {}) {
+  const num = (value, fallback) => (Number.isFinite(value) ? value : fallback);
+  const s0 = model.slope && typeof model.slope === 'object' ? model.slope : {};
+  const H = Math.min(100, Math.max(0.1, num(model.H, 5)));
+  const beta = Math.min(85, Math.max(5, num(s0.angle, 33.7)));
+  const L0 = H / Math.tan((beta * Math.PI) / 180);
+  const xMin = -L0 - 1.2 * H;
+  const xMax = 1.6 * H;
+  const yMin = -0.7 * H;
+  const s = Math.min(660 / (xMax - xMin), 300 / (H - yMin));
+  const X = (x) => (30 + (x - xMin) * s).toFixed(1);
+  const Y = (y) => (40 + (H - y) * s).toFixed(1);
+  const width = Math.round(60 + (xMax - xMin) * s);
+  const height = Math.round(80 + (H - yMin) * s);
+  const out = [];
+  const ground = `M${X(xMin)} ${Y(0)}L${X(-L0)} ${Y(0)}L${X(0)} ${Y(H)}L${X(xMax)} ${Y(H)}L${X(xMax)} ${Y(yMin)}L${X(xMin)} ${Y(yMin)}z`;
+  out.push(`<defs><clipPath id="gb-fb-slope"><path d="${ground}"/></clipPath></defs>`);
+  out.push(`<path class="gb-fig-rest" d="${ground}"/>`);
+  const act = activeLayers(model).filter((layer) => Number.isFinite(layer.h) && layer.h > 0);
+  let z = 0;
+  const bands = [];
+  act.forEach((layer, index) => {
+    const z1 = index === act.length - 1 ? H - yMin : z + layer.h;
+    bands.push(`<rect class="gb-fig-layer" x="${X(xMin)}" y="${Y(H - z)}" width="${((xMax - xMin) * s).toFixed(1)}" height="${((Math.min(z1, H - yMin) - z) * s).toFixed(1)}" style="fill: var(--gb-layer-${layerColorIndex(model, layer.id)})"/>`);
+    z += layer.h;
+  });
+  if (bands.length) out.push(`<g clip-path="url(#gb-fb-slope)">${bands.join('')}</g>`);
+  out.push(`<path class="gb-fig-ground" d="M${X(xMin)} ${Y(0)}L${X(-L0)} ${Y(0)}L${X(0)} ${Y(H)}L${X(xMax)} ${Y(H)}"/>`);
+  const gws = model.gws;
+  if (gws !== null && Number.isFinite(gws) && gws >= 0) {
+    const line = s0.water === 'parallel'
+      ? `M${X(xMin)} ${Y(-gws)}L${X(-L0)} ${Y(-gws)}L${X(0)} ${Y(H - gws)}L${X(xMax)} ${Y(H - gws)}`
+      : `M${X(gws >= H ? xMin : Math.min(0, -L0 + ((H - gws) / H) * L0))} ${Y(H - gws)}L${X(xMax)} ${Y(H - gws)}`;
+    out.push(`<path class="gb-fig-water" d="${line}"/>`);
+  }
+  if (num(model.q, 0) > 0) {
+    const x1 = Math.max(0, num(s0.qDist, 0));
+    const x2 = Number.isFinite(s0.qWidth) && s0.qWidth > 0 ? Math.min(xMax, x1 + s0.qWidth) : xMax;
+    if (x2 > x1) {
+      const yq = Number(Y(H)) - 26;
+      out.push(`<path class="gb-fig-load" d="M${X(x1)} ${yq}H${X(x2)}"/>`);
+      for (let i = 0; i <= 4; i++) {
+        const x = Number(X(x1 + ((x2 - x1) * i) / 4));
+        out.push(`<path class="gb-fig-load" d="M${x} ${yq}v18"/><path class="gb-fig-load-head" d="M${x - 4} ${yq + 16}h8l-4 8z"/>`);
+      }
+      out.push(`<text class="gb-fig-load-text" x="${X(x1)}" y="${yq - 6}">q = ${pl(model.q)} kN/m²</text>`);
+    }
+  }
+  const xd = Number(X(-L0)) - 26;
+  out.push(`<path class="gb-fig-dim" d="M${xd} ${Y(0)}V${Y(H)}M${xd - 5} ${Y(0)}h10M${xd - 5} ${Y(H)}h10"/>`);
+  out.push(`<text x="${xd - 9}" y="${((Number(Y(0)) + Number(Y(H))) / 2 + 4).toFixed(1)}" text-anchor="end">H = ${pl(H)} m</text>`);
+  // β links neben der Böschungsfläche auf 0,7·H: dort ist Luft, nicht Boden, und die H-Masslinie (Mitte) bleibt frei
+  out.push(`<text class="gb-fig-muted" x="${(Number(X(-0.3 * L0)) - 10).toFixed(1)}" y="${(Number(Y(0.7 * H)) - 4).toFixed(1)}" text-anchor="end">β = ${pl(beta)}°</text>`);
+  const styleClass = SKETCH_STYLES.includes(style) ? ` gb-fig-${style}` : '';
+  return `<svg class="figure gb-fig${styleClass}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">${out.join('')}</svg>`;
+}
+
 export function clampSplit(value) {
   const r = value === null || value === undefined || value === '' ? NaN : Number(value);
   return Number.isFinite(r) && r > 0 ? limitSplit(r) : null;
@@ -1479,7 +1631,7 @@ const state = {
   last: null, // { ep, sheet, wall, crashed }
 };
 
-const mods = { earth: null, sheet: null, wall: null, erdinator: null, figure: null, solution: null };
+const mods = { earth: null, sheet: null, wall: null, erdinator: null, figure: null, solution: null, slope: null, slopeFigure: null, slopeSolution: null };
 const undoStack = new HistoryStack();
 const wallGesture = gestureStep(undoStack);
 let historyKey = null;
@@ -1507,9 +1659,10 @@ async function tryImport(path) {
 }
 
 async function loadModules() {
-  const [earth, sheet, wall, erdinator, figure, solution] = await Promise.all([
+  const [earth, sheet, wall, erdinator, figure, solution, slope, slopeFigure, slopeSolution] = await Promise.all([
     tryImport('./earth-pressure.js'), tryImport('./sheet-pile.js'), tryImport('./retaining-wall.js'),
     tryImport('./erdinator-file.js'), tryImport('./figure.js'), tryImport('./solution.js'),
+    tryImport('./slope.js'), tryImport('./slope-figure.js'), tryImport('./solution-slope.js'),
   ]);
   mods.earth = earth && typeof earth.computeEarthPressure === 'function' ? earth : null;
   mods.sheet = sheet && typeof sheet.computeSheetPile === 'function' ? sheet : null;
@@ -1517,6 +1670,9 @@ async function loadModules() {
   mods.erdinator = erdinator && typeof erdinator.parseErdinatorFile === 'function' ? erdinator : null;
   mods.figure = figure && typeof figure.drawFigure === 'function' ? figure : null;
   mods.solution = solution && typeof solution.renderSolution === 'function' ? solution : null;
+  mods.slope = slope && typeof slope.computeSlope === 'function' ? slope : null;
+  mods.slopeFigure = slopeFigure && typeof slopeFigure.drawSlopeFigure === 'function' ? slopeFigure : null;
+  mods.slopeSolution = slopeSolution && typeof slopeSolution.slopeSolution === 'function' ? slopeSolution : null;
 }
 
 // ---------- Laden und Speichern
@@ -1648,8 +1804,77 @@ function selectInput(path, desc, options, { kind = 'sel' } = {}) {
 
 const checkInput = (path, text, tip = '') => `<label class="check"${tip ? ` title="${esc(tip)}"` : ''}><input type="checkbox" data-path="${path}" data-kind="check"${getPath(state.model, path) ? ' checked' : ''}> <span>${esc(text)}</span></label>`;
 
+// Böschung: Neigung als Winkel β und als Verhältnis 1 : n (n = 1 / tan β); beide Felder schreiben slope.angle
+export const slopeRatioOf = (angle) => (Number.isFinite(angle) && angle > 0 && angle < 90 ? 1 / Math.tan((angle * Math.PI) / 180) : NaN);
+export const slopeAngleOf = (n) => (Number.isFinite(n) && n > 0 ? Math.round((Math.atan(1 / n) * 180 / Math.PI) * 1000) / 1000 : NaN);
+const ratioShown = (angle) => {
+  const n = slopeRatioOf(angle);
+  return Number.isFinite(n) ? plain(Math.round(n * 100) / 100) : '';
+};
+
+// Formularzeile, deren Feld auch den Platz der Beschreibung nimmt (Auswahl mit langen Texten)
+export const slopeWideRow = (sym, control, path = '') => `<tr data-row="${path}"><td class="gb-sym">${sym}</td><td class="gb-val gb-val-wide" colspan="2">${control}</td></tr>`;
+
+// Text des Winkelfelds zum Modell: ohne gültigen Winkel leer (nicht der Wert von vorhin, wenn 1 : n ungültig wird)
+export const slopeAngleText = (angle) => (Number.isFinite(angle) ? plain(angle) : '');
+
+function renderSlopeGeneral() {
+  const m = state.model;
+  const sl = m.slope;
+  const rows = [];
+  let desc = L('Böschungshöhe: Krone über dem Fuss', 'Slope height: crest above the toe');
+  rows.push(formRow('H', desc, numInput('H', 'm', desc), { path: 'H' }));
+  desc = L('Neigung gegen die Waagrechte', 'Inclination from the horizontal');
+  const ratioDesc = L('Neigung als Verhältnis Höhe : Länge = 1 : n', 'Inclination as ratio height : length = 1 : n');
+  const ratio = `<label class="cell gb-ratio"><span class="gb-ratio-pre">1 :</span><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="slope.angle" data-kind="ratio" id="slopeRatio" value="${esc(ratioShown(sl.angle))}" aria-label="${esc(ratioDesc)}"></label>`;
+  rows.push(formRow('β', `${desc} · ${L('oder als 1 : n', 'or as 1 : n')}`, `<div class="gb-pair">${numInput('slope.angle', '°', desc)}${ratio}</div>`, { path: 'slope.angle' }));
+  desc = L('Auflast auf der Krone', 'Surcharge on the crest');
+  rows.push(formRow('q', desc, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
+  {
+    desc = L('Abstand der Auflast von der Böschungskante', 'Distance of the surcharge from the top edge of the slope');
+    rows.push(formRow('a', desc, numInput('slope.qDist', 'm', desc, { kind: 'numzero', placeholder: '0' }), { path: 'slope.qDist' }));
+    desc = L('Breite der Auflast', 'Width of the surcharge');
+    rows.push(formRow('b', `${desc} · ${L('leer = unbegrenzt', 'empty = unlimited')}`, numInput('slope.qWidth', 'm', desc, { kind: 'numnull', placeholder: L('unbegrenzt', 'unlimited') }), { path: 'slope.qWidth' }));
+  }
+  // Auswahl über Beschreibung und Feld hinweg: Ihr längster Text („Hangwasser parallel zum Gelände“) machte sonst die
+  // Feldspalte so breit, dass die Beschreibungen vierzeilig wurden und die Karte am Handy quer rollte
+  desc = L('Wasser im Hang', 'Water in the slope');
+  rows.push(slopeWideRow(esc(L('Wasser', 'Water')), selectInput('slope.water', desc, [['level', L('waagrechter GWS', 'horizontal GWL')], ['parallel', L('Hangwasser parallel zum Gelände', 'slope water parallel to the ground')]]), 'slope.water'));
+  if (sl.water === 'parallel') {
+    desc = L('Flurabstand: Tiefe des Wasserspiegels unter dem Gelände (0 = bis OK Gelände)', 'Depth of the water table below the ground surface (0 = up to ground level)');
+    rows.push(formRow('d', desc, numInput('gws', 'm', desc, { kind: 'numnull', placeholder: L('kein Wasser', 'no water') }), { path: 'gws' }));
+  } else {
+    desc = L('Grundwasserspiegel: Tiefe unter der Krone', 'Groundwater level: depth below the crest');
+    rows.push(formRow(esc(L('GWS', 'GWL')), desc, numInput('gws', 'm', desc, { kind: 'numnull', placeholder: L('keines', 'none') }), { path: 'gws' }));
+  }
+  desc = L('Erforderliche Sicherheit (Vorgabe der Norm bzw. des Projekts)', 'Required factor of safety (as set by the code or the project)');
+  rows.push(formRow(`F<sub>${esc(L('erf', 'req'))}</sub>`, desc, numInput('slope.Freq', '', desc), { path: 'slope.Freq' }));
+  $('generalTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+}
+
+// Verhältnis 1 : n und Winkel β zeigen dasselbe: das Feld, in dem man nicht gerade tippt, folgt dem anderen
+function syncSlopeFields() {
+  if (state.model.mode !== 'slope') return;
+  const angle = state.model.slope.angle;
+  const ratio = $('slopeRatio');
+  const deg = document.querySelector('#generalTable input[data-path="slope.angle"][data-kind="num"]');
+  if (ratio && document.activeElement !== ratio) ratio.value = ratioShown(angle);
+  if (deg && document.activeElement !== deg) deg.value = slopeAngleText(angle);
+}
+
 function renderGeneral() {
   const m = state.model;
+  const slopeHelp = $('slopeHelp');
+  if (slopeHelp) {
+    slopeHelp.hidden = m.mode !== 'slope';
+    slopeHelp.textContent = L('Krone rechts, Fuss links. Schichten liegen waagrecht und zählen ab der Krone nach unten.', 'Crest on the right, toe on the left. Layers are horizontal and count downwards from the crest.');
+  }
+  const generalHelp = $('generalHelp');
+  if (generalHelp) generalHelp.hidden = m.mode === 'slope';
+  if (m.mode === 'slope') {
+    renderSlopeGeneral();
+    return;
+  }
   const rows = [];
   let desc = L('Wandhöhe: Tiefe der Sohle unter Oberkante Gelände', 'Wall height: depth of excavation level below ground level');
   rows.push(formRow('H', desc, numInput('H', 'm', desc), { path: 'H' }));
@@ -1684,7 +1909,7 @@ function renderGeneral() {
 function renderPassive() {
   const m = state.model;
   const card = $('passiveCard');
-  card.hidden = m.mode === 'atRest';
+  card.hidden = m.mode === 'atRest' || m.mode === 'slope';
   if (card.hidden) return;
   const rows = [];
   let desc = L('Einbindetiefe unter der Sohle', 'Embedment depth below excavation level');
@@ -1709,6 +1934,7 @@ function layerColumns() {
   const mode = state.model.mode;
   const cols = [['h', 'h', 'm'], ['gamma', 'γ', 'kN/m³'], ['phi', 'φ', '°']];
   if (mode !== 'atRest') cols.push(['c', 'c', 'kN/m²']);
+  // Böschung: h, γ, φ, c (M_E zählt nicht)
   if (mode === 'wall') cols.push(['ME', 'M<sub>E</sub>', 'MN/m²']);
   return cols;
 }
@@ -1726,14 +1952,14 @@ function renderLayers() {
   const section = (side, title, layers, emptyText) => {
     const rows = layers.map((layer, index) => {
       const nr = index + 1;
-      const sideText = side === 'passive' ? L('passiv', 'passive') : L('aktiv', 'active');
+      const sideText = state.model.mode === 'slope' ? '' : side === 'passive' ? L('passiv', 'passive') : L('aktiv', 'active');
       const cells = cols.map(([field, , unit]) => {
         const kind = field === 'c' ? 'numzero' : field === 'ME' ? 'numnull' : 'num';
         const value = layer[field];
         const shown = Number.isFinite(value) && !(field === 'c' && value === 0) ? plain(value) : '';
-        return `<td><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="layer.${field}" data-id="${layer.id}" data-kind="${kind}" value="${esc(shown)}" placeholder="${field === 'c' ? '0' : field === 'ME' ? '–' : ''}" aria-label="${esc(`${LAYER_FIELD_NAME[field]()} (${unit}), ${L('Schicht', 'layer')} ${nr} ${sideText}`)}"></td>`;
+        return `<td><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="layer.${field}" data-id="${layer.id}" data-kind="${kind}" value="${esc(shown)}" placeholder="${field === 'c' ? '0' : field === 'ME' ? '–' : ''}" aria-label="${esc(`${LAYER_FIELD_NAME[field]()} (${unit}), ${`${L('Schicht', 'layer')} ${nr} ${sideText}`.trim()}`)}"></td>`;
       }).join('');
-      const label = `${L('Schicht', 'Layer')} ${nr} ${sideText}`;
+      const label = `${L('Schicht', 'Layer')} ${nr} ${sideText}`.trim();
       return `<tr data-layer="${layer.id}"><td class="gb-nr">${swatch(layerColorIndex(m, layer.id))}${nr}</td>${cells}<td class="tools">`
         + `<button type="button" class="icon gb-move" data-action="layer-up" data-id="${layer.id}"${index === 0 ? ' disabled' : ''} title="${esc(L('nach oben', 'Move up'))}" aria-label="${esc(`${label}: ${L('nach oben', 'move up')}`)}">↑</button>`
         + `<button type="button" class="icon gb-move" data-action="layer-down" data-id="${layer.id}"${index === layers.length - 1 ? ' disabled' : ''} title="${esc(L('nach unten', 'Move down'))}" aria-label="${esc(`${label}: ${L('nach unten', 'move down')}`)}">↓</button>`
@@ -1742,12 +1968,18 @@ function renderLayers() {
     return `<tr class="gb-side"><td colspan="${span}"><div class="gb-side-row"><strong>${esc(title)}</strong><button type="button" class="small" data-action="layer-add" data-side="${side}">${esc(L('+ Schicht', '+ Layer'))}</button></div></td></tr>`
       + (rows || `<tr><td class="empty" colspan="${span}">${esc(emptyText)}</td></tr>`);
   };
-  let body = section('active', L('Aktive Seite (Erdseite, ab Oberkante Gelände)', 'Active side (retained side, from ground level)'), activeLayers(m), L('Noch keine Schicht – „+ Schicht“.', 'No layer yet – “+ Layer”.'));
-  if (m.mode !== 'atRest') {
+  const slope = m.mode === 'slope';
+  let body = section('active', slope ? L('Ab der Krone nach unten (die unterste reicht unbegrenzt weiter)', 'From the crest downwards (the lowest continues without limit)') : L('Aktive Seite (Erdseite, ab Oberkante Gelände)', 'Active side (retained side, from ground level)'), activeLayers(m), L('Noch keine Schicht – „+ Schicht“.', 'No layer yet – “+ Layer”.'));
+  if (m.mode !== 'atRest' && !slope) {
     body += section('passive', L('Passive Seite (ab der Sohle)', 'Passive side (from excavation level)'), passiveLayers(m),
       L('Keine eigenen Schichten – siehe „Passivprofil aus Aktivprofil“.', 'No own layers – see “Passive profile from active profile”.'));
   }
   $('layerTable').innerHTML = `<thead>${head}</thead><tbody>${body}</tbody>`;
+  if (slope) {
+    $('layerHelp').innerHTML = escSub(L('Waagrechte Schichten von der Krone nach unten, γ ist die Gesamtwichte (auch unter Wasser – den Porenwasserdruck rechnet die App getrennt).', 'Horizontal layers from the crest downwards, γ is the total unit weight (also below water – the app treats the pore water pressure separately).'));
+    $('layerOptions').innerHTML = '';
+    return;
+  }
   $('layerHelp').innerHTML = escSub(m.mode === 'wall'
     ? L('Von oben nach unten. Unter dem Grundwasserspiegel rechnet die App mit γ′ = γ − 10. M_E wird nur für die Setzung gebraucht.', 'From top to bottom. Below the groundwater level the app uses γ′ = γ − 10. M_E is only needed for the settlement.')
     : m.mode === 'sheetPile'
@@ -2060,6 +2292,7 @@ function applyField(target) {
   if (kind === 'check') value = target.checked;
   else if (kind === 'sel') value = target.value;
   else if (kind === 'selnum') value = Number(target.value);
+  else if (kind === 'ratio') value = slopeAngleOf(parseNumber(target.value) ?? NaN);
   else {
     const n = parseNumber(target.value);
     value = n === null ? (kind === 'numnull' ? null : kind === 'numzero' ? 0 : NaN) : n;
@@ -2090,19 +2323,29 @@ function scheduleUpdate() {
 }
 
 const colorOf = (id) => layerColorIndex(state.model, id);
-const available = () => ({ earth: !!mods.earth, sheet: !!mods.sheet, wall: !!mods.wall });
+const available = () => ({ earth: !!mods.earth, sheet: !!mods.sheet, wall: !!mods.wall, slope: !!mods.slope });
 
 function update() {
   cancelAnimationFrame(pending);
   const model = state.model;
   state.last = compute(model, mods);
   // Karten je Modus
-  for (const [id, show] of [['sheetCard', model.mode === 'sheetPile'], ['wallCard', model.mode === 'wall']]) {
+  for (const [id, show] of [['epCard', model.mode !== 'slope'], ['sheetCard', model.mode === 'sheetPile'], ['wallCard', model.mode === 'wall'], ['slopeCard', model.mode === 'slope']]) {
     $(id).hidden = !show;
     const jump = document.querySelector(`.jump-bar [data-jump="#${id}"]`);
     if (jump) jump.hidden = !show;
   }
+  // Hilfe zu „Eigene Lösung prüfen“: bei der Böschung keine Kräfte, sondern F und θ
+  const checkHelp = document.querySelector('[data-l10n="selfCheckHelp"], [data-l10n="selfCheckHelpSlope"]');
+  if (checkHelp) {
+    const key = model.mode === 'slope' ? 'selfCheckHelpSlope' : 'selfCheckHelp';
+    if (checkHelp.dataset.l10n !== key) {
+      checkHelp.dataset.l10n = key;
+      checkHelp.textContent = L(...UI_TEXTS[key]);
+    }
+  }
   renderResultHead();
+  syncSlopeFields();
   drawFigure();
   renderResults();
   showIssues();
@@ -2222,7 +2465,17 @@ function drawFigure() {
   shownFigureWidth = figureWidth();
   let svg = '';
   // ungültige Masse (z. B. b_R = 1e9 cm): nicht zeichnen, nur die vorläufige Skizze
-  if (mods.figure && !last.blocked) {
+  const view = { width: shownFigureWidth, decimals: model.view.decimals, print: printing, cover: isCovered(), lang: lang(), colorOf, style: figureStyle(model) };
+  if (model.mode === 'slope') {
+    if (mods.slopeFigure && !last.blocked) {
+      try {
+        const drawn = mods.slopeFigure.drawSlopeFigure(model, last.slope, view);
+        svg = drawn && typeof drawn.svg === 'string' ? drawn.svg : '';
+      } catch (error) {
+        console.error('Grundbauer: Skizze der Böschung fehlgeschlagen', error);
+      }
+    }
+  } else if (mods.figure && !last.blocked) {
     try {
       const drawn = mods.figure.drawFigure(model, last.ep, { sheetPile: last.sheet, wall: last.wall }, {
         width: shownFigureWidth, decimals: model.view.decimals, pressure: model.view.pressure, print: printing, cover: isCovered(), lang: lang(), colorOf, style: figureStyle(model),
@@ -2237,7 +2490,9 @@ function drawFigure() {
   setHtml(box, svg);
   $('figureNote').textContent = !fallback ? '' : last.blocked
     ? L('Vorläufige Skizze: Die ganze Skizze erscheint, sobald die rot markierten Felder gültig sind.', 'Preliminary sketch: the full sketch appears as soon as the fields marked red are valid.')
-    : L('Vorläufige Skizze: Schichten, Wand, Grundwasser und Auflast. Druckflächen und Masse folgen.', 'Preliminary sketch: layers, wall, groundwater and surcharge. Pressure areas and dimensions will follow.');
+    : model.mode === 'slope'
+      ? L('Vorläufige Skizze: Böschung, Schichten, Wasser und Auflast. Gleitfläche und Masse folgen.', 'Preliminary sketch: slope, layers, water and surcharge. Slip surface and dimensions will follow.')
+      : L('Vorläufige Skizze: Schichten, Wand, Grundwasser und Auflast. Druckflächen und Masse folgen.', 'Preliminary sketch: layers, wall, groundwater and surcharge. Pressure areas and dimensions will follow.');
   layoutFigureZoom();
 }
 
@@ -2496,6 +2751,7 @@ function renderResults() {
   setHtml($('epBody'), earthHtml(last.ep, { decimals: d, colorOf, available: avail.earth }));
   if (model.mode === 'sheetPile') setHtml($('sheetBody'), sheetHtml(last.sheet, { decimals: d, available: avail.sheet, T: model.T }));
   if (model.mode === 'wall') setHtml($('wallBody'), wallHtml(last.wall, { decimals: d, available: avail.wall }));
+  if (model.mode === 'slope') setHtml($('slopeBody'), slopeHtml(last.slope, { decimals: d, available: avail.slope }));
 }
 
 // ---------- Lösungsweg (kurz entprellt: beim Tippen folgen Tabellen sofort, der Lösungsweg nach einer Pause)
@@ -2548,6 +2804,10 @@ function renderSolution() {
     finish();
     return;
   }
+  if (state.model.mode === 'slope') {
+    renderSlopeSolution(box, last, finish);
+    return;
+  }
   if (!last.ep || !last.ep.ok) {
     solutionSignature = '';
     setHtml(box, `<p class="sol-blocked">${esc(L('Der Lösungsweg erscheint, sobald die Eingaben vollständig sind.', 'The worked solution appears as soon as the input is complete.'))}</p>`);
@@ -2563,12 +2823,41 @@ function renderSolution() {
     console.error('Grundbauer: Lösungsweg fehlgeschlagen', error);
     html = `<div class="sol-error">${esc(L('Der Lösungsweg liess sich nicht erstellen.', 'The worked solution could not be created.'))}</div>`;
   }
+  showSolutionHtml(box, html, mode, finish);
+}
+
+// Lösungsweg der Böschung (js/solution-slope.js): kein Erddruck, eigener Ablauf
+function renderSlopeSolution(box, last, finish) {
+  const sl = last.slope;
+  if (!mods.slopeSolution || !sl || !sl.ok) {
+    solutionSignature = '';
+    const text = !mods.slopeSolution
+      ? L('Der Lösungsweg der Böschung folgt. Die Ergebnisse stehen schon in der Tabelle oben.', 'The worked solution for the slope will follow. The results are already shown in the table above.')
+      : L('Der Lösungsweg erscheint, sobald die Eingaben vollständig sind.', 'The worked solution appears as soon as the input is complete.');
+    setHtml(box, `<p class="sol-blocked">${esc(text)}</p>`);
+    finish();
+    return;
+  }
+  const mode = document.documentElement.dataset.solMode || 'overview';
+  let html = '';
+  try {
+    const made = mods.slopeSolution.slopeSolution(state.model, sl, { mode, decimals: state.model.view.decimals, start: 1, lang: lang(), sketch: { style: figureStyle(state.model) } });
+    html = typeof made === 'string' ? made : String((made && made.html) || '');
+  } catch (error) {
+    console.error('Grundbauer: Lösungsweg der Böschung fehlgeschlagen', error);
+    html = `<div class="sol-error">${esc(L('Der Lösungsweg liess sich nicht erstellen.', 'The worked solution could not be created.'))}</div>`;
+  }
+  showSolutionHtml(box, html, mode, finish);
+}
+
+// fertiges HTML des Lösungswegs einsetzen: offene Schritte behalten, Schritte und Skizzen-Knöpfe beleben
+function showSolutionHtml(box, html, mode, finish) {
   const open = [...box.querySelectorAll('details[open] > summary')].map((s) => s.textContent);
   setHtml(box, html);
   box.querySelectorAll('details > summary').forEach((s) => { if (open.includes(s.textContent)) s.parentElement.open = true; });
   enhanceSteps(box, { explain: mode === 'explain' });
   // Knöpfe „Skizze“ in den Schrittüberschriften (js/solution-sketch.js); offene Skizzen bleiben beim Neuaufbau offen
-  if (typeof mods.solution.bindSketches === 'function') mods.solution.bindSketches(box);
+  if (mods.solution && typeof mods.solution.bindSketches === 'function') mods.solution.bindSketches(box);
   box.querySelectorAll('section.sol-step > h3[role="button"]').forEach((head) => {
     head.title = L('Rechnung auf- oder zuklappen', 'Expand or collapse the calculation');
   });
@@ -2957,6 +3246,11 @@ function saveFile(kind = 'json') {
     return;
   }
   if (kind === 'erdinator') {
+    // Die Desktop-App kennt keine Böschung als eigene Aufgabe (dort ist die Gesamtstabilität ein Zusatz zur Wand)
+    if (model.mode === 'slope') {
+      toast(L('Die Desktop-App Erdinator kennt keine Böschung als eigene Aufgabe – bitte als .json speichern.', 'The Erdinator desktop app has no slope task – please save as .json.'), 5000);
+      return;
+    }
     if (!mods.erdinator || typeof mods.erdinator.writeErdinatorFile !== 'function') {
       toast(L('Das Desktop-Format steht noch nicht bereit – bitte als .json speichern.', 'The desktop format is not available yet – please save as .json.'), 4000);
       return;
@@ -3316,6 +3610,7 @@ function init() {
     const path = target.dataset.path;
     // Felder, die von dieser Wahl abhängen
     if (path === 'sheetPile.anchored' || path === 'sheetPile.soil') rerender(renderSheetInputs);
+    if (path === 'slope.water') rerender(renderGeneral);
     changed();
   });
   // Stützmauer: Fokus oder Zeigen auf ein Feld hebt das Mass in der Zeichnung hervor
@@ -3563,7 +3858,7 @@ function init() {
   initSelfCheck({
     getModel: () => state.model,
     getResult: () => state.last && state.last.ep,
-    getExtra: () => ({ sheetPile: state.last && state.last.sheet, wall: state.last && state.last.wall }),
+    getExtra: () => ({ sheetPile: state.last && state.last.sheet, wall: state.last && state.last.wall, slope: state.last && state.last.slope }),
     getDecimals: () => state.model.view.decimals,
     // Verdecken ein/aus: Ergebniskopf und Skizze neu (ohne bzw. mit Ergebnis)
     onCover: () => {

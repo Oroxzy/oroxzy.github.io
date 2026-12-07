@@ -1,14 +1,18 @@
-// Datenmodell von Grundbauer Web (Erddruck, Ruhedruck, Spundwand, Stützmauer). Läuft ohne DOM (Node-Tests).
+// Datenmodell von Grundbauer Web (Erddruck, Ruhedruck, Spundwand, Stützmauer, Böschung). Läuft ohne DOM (Node-Tests).
 // Einheiten: Längen m (Stützmauer-Geometrie cm wie in der Desktop-App), Wichten kN/m³, Drücke kN/m², Winkel Grad,
 // Kohäsion kN/m², Steifemodul M_E MN/m², Spannungen N/mm².
 //
 // model = {
 //   v: 1, title: '',
-//   mode: 'earth' | 'atRest' | 'sheetPile' | 'wall'
+//   mode: 'earth' | 'atRest' | 'sheetPile' | 'wall' | 'slope'
 //         earth     Erddruck aktiv (+ passiv bei T > 0), Wasser, Kräfteparallelogramm, E_ph/E_ah
 //         atRest    Ruhedruck (K0 = 1 − sin φ), nur bis H, ohne Kohäsion und ohne passive Seite
 //         sheetPile Spundwand nach Kap. 8 + hydraulischer Grundbruch (Erddruck läuft mit, für Skizze und Lösungsweg)
 //         wall      Stützmauer: Kippen, Gleiten, Sohldruck, Setzung (Erddruck läuft mit)
+//         slope     Böschung (Kap. 9): unendliche Böschung, Starrkörper, Gleitkreis nach Bishop (js/slope.js). H ist dann
+//                   die Böschungshöhe, q die Auflast auf der Krone, gws je nach slope.water die Tiefe des waagrechten
+//                   GWS unter der Krone oder der Flurabstand; nur die aktiven Schichten zählen (ab der Krone, die
+//                   unterste unbegrenzt). Schema: docs/web/schema-boeschung.md
 //   H: 7,              Wandhöhe [m] = Tiefe der Sohle (Baugrubensohle, Gelände der passiven Seite) unter OK Gelände
 //   q: 10,             Auflast auf dem Gelände der aktiven Seite [kN/m²]
 //   qCategory: 'Q1',   'G' | 'GE' | 'Q1' | 'Q2' – nur Stützmauer: G und GE (ständig) wirken auch als haltendes Gewicht
@@ -67,6 +71,14 @@
 //     influenceDepth: null,   Einflusstiefe [m] für die Setzung (null = keine Setzung)
 //     Js: null,               Setzungsbeiwert J_s (null = keine Setzung)
 //   },
+//   slope: {                  Böschung (nur Modus slope)
+//     angle: 33.7,            Böschungsneigung β [°] gegen die Waagrechte, 5 … 85
+//     qDist: 0,               Abstand der Auflast von der Böschungskante [m]
+//     qWidth: null,           Breite der Auflast [m]; null = unbegrenzt
+//     water: 'level',         'level' = waagrechter GWS (gws = Tiefe unter der Krone) | 'parallel' = Hangwasser
+//                             parallel zum Gelände (gws = Flurabstand, 0 = Wasser bis OK Gelände)
+//     Freq: 1.3,              erforderliche Sicherheit F_erf (Vorgabe der Norm bzw. des Projekts)
+//   },
 //   view: { decimals: 2, pressure: 'normal' | 'overlay' | 'cohesion', style: 'simple' | 'hatch' | 'book' | 'sepia' | 'accent' },
 //          style: Zeichenstil der Skizze (Menü „Stil“: Einfach, Schraffur, Lehrbuch, Sepia, Tusche). Ältere Stände
 //          kennen nur den Haken hatch: true; sanitizeModel liest ihn als 'hatch'. Der Zoom der Skizze gehört nicht ins
@@ -74,7 +86,8 @@
 // }
 // IDs der Schichten sind ganze Zahlen ≥ 0 und bleiben beim Löschen anderer Schichten gleich.
 
-export const MODES = ['earth', 'atRest', 'sheetPile', 'wall'];
+export const MODES = ['earth', 'atRest', 'sheetPile', 'wall', 'slope'];
+export const SLOPE_WATER = ['level', 'parallel'];
 export const DELTA_RATIOS = ['0', '1/3', '2/3'];
 export const Q_CATEGORIES = ['G', 'GE', 'Q1', 'Q2'];
 export const WALL_AXES = ['toeL', 'wallL', 'wallR', 'heelR'];
@@ -102,6 +115,8 @@ export const LIMITS = {
   crownDrop: [-1000, 1000], soleAngle: [0, 20],
   influenceDepth: [0.01, 200], Js: [0.001, 100],
   u: [0, 100], coef: [0.0001, 1000], sigma: [1, 1000], Fmin: [0.1, 10],
+  // Böschung: Neigung 5 … 85° (flacher ist keine Böschung, steiler eine Wand), F_erf 0.5 … 5, Auflast bis 1 km
+  slopeAngle: [5, 85], Freq: [0.5, 5], qDist: [0, 1000], qWidth: [0.01, 1000],
 };
 
 export const deltaRatioValue = (key) => (key === '2/3' ? 2 / 3 : key === '1/3' ? 1 / 3 : 0);
@@ -152,6 +167,10 @@ export function defaultSheetPile() {
   };
 }
 
+export function defaultSlope() {
+  return { angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3 };
+}
+
 export function emptyModel() {
   return {
     v: 1, title: '', mode: 'earth',
@@ -162,6 +181,7 @@ export function emptyModel() {
     layers: [],
     sheetPile: defaultSheetPile(),
     wall: defaultWall(5),
+    slope: defaultSlope(),
     view: { decimals: 2, pressure: 'normal', style: DEFAULT_SKETCH_STYLE },
   };
 }
@@ -302,6 +322,17 @@ export function sanitizeModel(raw, report = null) {
   m.wall.influenceDepth = read(w.influenceDepth, null, 'wall.influenceDepth', true);
   m.wall.Js = read(w.Js, null, 'wall.Js', true);
 
+  // Böschung; fehlt in Ständen vor dem Modus Böschung: dann die Standardwerte
+  const sl = part(raw.slope, 'slope');
+  const slBase = defaultSlope();
+  m.slope = {
+    angle: read(sl.angle, slBase.angle, 'slope.angle'),
+    qDist: read(sl.qDist, 0, 'slope.qDist', true) ?? 0,
+    qWidth: read(sl.qWidth, null, 'slope.qWidth', true),
+    water: choose(sl.water, SLOPE_WATER, 'level', 'slope.water'),
+    Freq: read(sl.Freq, slBase.Freq, 'slope.Freq'),
+  };
+
   const view = part(raw.view, 'view');
   const decimals = read(view.decimals, 2, 'view.decimals');
   m.view = {
@@ -344,6 +375,23 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
   range(model.H, LIMITS.H, 'H', 'm');
   range(model.q, LIMITS.q, 'q', 'kN/m²');
   if (model.gws !== null) range(model.gws, LIMITS.depth, 'gws', 'm');
+  // Böschung: nur Höhe, Auflast, Wasser, aktive Schichten und die eigenen Felder – Wand, passive Seite und Bauteile
+  // sind ausgeblendet und zählen nicht (ein alter ungültiger Wert darin darf nichts melden)
+  if (model.mode === 'slope') {
+    const s = model.slope && typeof model.slope === 'object' ? model.slope : {};
+    if (!activeLayers(model).length) add('noActiveLayer', 'layers');
+    for (const layer of activeLayers(model)) {
+      range(layer.h, LIMITS.h, 'layer.h', 'm', layer.id);
+      range(layer.gamma, LIMITS.gamma, 'layer.gamma', 'kN/m³', layer.id);
+      range(layer.phi, LIMITS.phi, 'layer.phi', '°', layer.id);
+      range(layer.c, LIMITS.c, 'layer.c', 'kN/m²', layer.id);
+    }
+    range(s.angle, LIMITS.slopeAngle, 'slope.angle', '°');
+    if (!blank(s.qDist)) range(s.qDist, LIMITS.qDist, 'slope.qDist', 'm');
+    if (!blank(s.qWidth)) range(s.qWidth, LIMITS.qWidth, 'slope.qWidth', 'm');
+    range(s.Freq, LIMITS.Freq, 'slope.Freq', '');
+    return issues;
+  }
   for (const key of ['alpha', 'beta', 'alphaP', 'betaP']) range(model[key], LIMITS.angle, key, '°');
   range(model.T, LIMITS.depth, 'T', 'm');
   range(model.pSole, LIMITS.q, 'pSole', 'kN/m²');

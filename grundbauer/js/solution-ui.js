@@ -198,7 +198,7 @@ export function partBarModel(items) {
 }
 
 // Leiste zeigen? Nur Spundwand und Stützmauer, und nur mit mindestens zwei Abschnitten
-export const showsPartBar = (mode, parts) => (mode === 'wall' || mode === 'sheetPile') && Array.isArray(parts) && parts.length >= 2;
+export const showsPartBar = (mode, parts) => (mode === 'wall' || mode === 'sheetPile' || mode === 'slope') && Array.isArray(parts) && parts.length >= 2;
 
 function partBarHtml(parts) {
   return parts.map((part) => {

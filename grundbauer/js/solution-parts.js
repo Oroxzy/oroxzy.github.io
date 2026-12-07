@@ -11,6 +11,9 @@
 //   moments  Momente                           proofs   Nachweise (Kippen, Gleiten, Sohldruck, Setzung)
 //   sheet    Spundwand: System und Beiwerte    design   Spundwand: Bemessung (M, W, Profil)
 //   heave    Hydraulischer Grundbruch          length   Einbindetiefe und Wandlänge
+//   slopeGeo     Böschung und Boden            slopeInf    Unendlich lange Böschung
+//   slopeWedge   Starrkörper (ebene Gleitfuge)  slopeCircle Gleitkreis nach Bishop
+//   slopeProof   Nachweis (Böschung, js/solution-slope.js)
 
 import { L } from './i18n.js';
 import { escapeHtml } from '../shared/format.js';
@@ -29,6 +32,11 @@ const TITLES = {
   design: ['Bemessung', 'Design'],
   heave: ['Hydraulischer Grundbruch', 'Hydraulic heave'],
   length: ['Einbindetiefe und Wandlänge', 'Embedment and wall length'],
+  slopeGeo: ['Böschung und Boden', 'Slope and soil'],
+  slopeInf: ['Unendlich lange Böschung', 'Infinite slope'],
+  slopeWedge: ['Starrkörper', 'Rigid body'],
+  slopeCircle: ['Gleitkreis nach Bishop', 'Slip circle by Bishop'],
+  slopeProof: ['Nachweis', 'Check'],
 };
 
 export const PART_KEYS = Object.keys(TITLES);

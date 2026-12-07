@@ -97,6 +97,16 @@
 .gb-form td.gb-val .gb-readonly { display: block; padding: 5px 8px; border: 1px dashed var(--line); border-radius: 8px; text-align: right; color: var(--muted); font-variant-numeric: tabular-nums; }
 .gb-form td.gb-val .gb-pair { display: flex; gap: 4px; align-items: center; }
 .gb-form td.gb-val .gb-pair select { width: 62px; flex: none; padding-left: 4px; padding-right: 2px; }
+/* Böschung: Neigung als Winkel und als Verhältnis 1 : n nebeneinander (das „1 :“ steht vor dem Feld) */
+.gb-form td.gb-val .gb-pair:has(> .gb-ratio) > label.cell { flex: 1 1 0; min-width: 0; }
+.gb-form td.gb-val label.cell.gb-ratio span.gb-ratio-pre { min-width: 0; }
+/* Zwei Felder brauchen mehr als die 138 px (Handy 124 px) eines Felds: sonst steht „26.565“ abgeschnitten da. Die
+   Einheit „°“ nimmt nur ihren eigenen Platz. Schmale Spalte (Beschreibung über dem Feld): wieder die ganze Breite. */
+.gb-form td.gb-val:has(> .gb-pair > .gb-ratio) { width: 160px; }
+.gb-form td.gb-val .gb-pair:has(> .gb-ratio) > label.cell span { min-width: 0; }
+@container gbin (max-width: 330px) { .gb-form td.gb-val:has(> .gb-pair > .gb-ratio) { width: auto; } }
+/* … und die Zeile „Wasser“: Das Wort ist breiter als die 40 px der Symbolspalte */
+@container gbin (max-width: 330px) { .gb-form tr:has(> td.gb-val-wide) { grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; } }
 .gb-form tr + tr td { border-top: 1px solid var(--soft); }
 .gb-form tr.has-error td.gb-sym { color: var(--red); }
 .gb-form tr.has-warn td.gb-sym { color: var(--gb-warn); }
@@ -109,6 +119,11 @@
    die Karte; die Zeile gibt dafür der Beschreibung weniger Platz */
 .gb-form td.gb-val:has(> select) { width: auto; min-width: 138px; }
 .gb-form td.gb-val > select { width: auto; min-width: 100%; max-width: min(240px, 100%); }
+/* Böschung „Wasser“: Auswahl über Beschreibung und Feld hinweg (td colspan=2). width 0 + min-width 100 %: Der längste
+   Text bestimmt die Spaltenbreite nicht mehr – sonst würden die Beschreibungen daneben vierzeilig, und die Karte
+   rollte bei 375 px quer. */
+.gb-form td.gb-val.gb-val-wide { width: auto; min-width: 0; padding-left: 8px; }
+.gb-form td.gb-val.gb-val-wide > select { width: 0; min-width: 100%; max-width: 100%; }
 /* M4: Platzhalter („Titel (optional)“, „keines“, „0“, „–“) mit dem Kontrast der grauen Hinweise statt Browser-Grau */
 .inputs input::placeholder, .self-check input::placeholder { color: var(--muted); opacity: 1; }
 /* H3, M2: Schmale Eingabespalte (320 px, oder Schrift 150 % am Handy): Beschreibung über dem Feld statt daneben, Symbol

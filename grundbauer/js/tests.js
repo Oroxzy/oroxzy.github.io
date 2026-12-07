@@ -9,9 +9,12 @@ const MODULES = [
   './tests-earth.js', // Erddruck: Beiwerte (Coulomb), Teilschichten, Kohäsion, Wasser, Kräfteparallelogramm
   './tests-sheet.js', // Spundwand Kap. 8, hydraulischer Grundbruch, Profilwahl, .erdinator-Datei
   './tests-wall.js', // Stützmauer: Geometrie, Kippen, Gleiten, Sohldruck, Setzung
+  './tests-slope.js', // Böschung: unendliche Böschung, Starrkörper, Bishop mit Suche (Referenzfälle, Brute-Force)
   './tests-figure.js', // Skizze (SVG)
+  './tests-slope-figure.js', // Skizze der Böschung (SVG): Stile, Breiten, Ausschnitt, Rahmen, Schrift ohne Überdeckung
   './tests-solution.js', // Lösungsweg Erddruck/Ruhedruck (Gliederung, Rundung, DE/EN)
   './tests-solution-sw.js', // Lösungsweg Spundwand und Stützmauer
+  './tests-solution-slope.js', // Lösungsweg Böschung (Stufen, DE/EN, Lamellentabelle, Urteil, F = Σ resist/Σ drive)
   './tests-sketch.js', // Skizzen im Lösungsweg (Knopf „Skizze“, Randfälle, Stile, offen nach Neuaufbau)
   './tests-solution-ui.js', // Bedienung des Lösungswegs: offene Schritte, Urteile, Leiste, Rechnung ↔ Skizze, grosses Bild, Einheitenzeile
   './tests-wall-editor.js', // Editor der Stützmauer: Schalter, Raster, Rasten, Grenzen, Griffe, Kippachse, Verlauf

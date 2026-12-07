@@ -6,6 +6,7 @@ import { L } from './i18n.js';
 import { MESSAGES as EARTH } from './messages-earth.js';
 import { MESSAGES as SHEET } from './messages-sheet.js';
 import { MESSAGES as WALL } from './messages-wall.js';
+import { MESSAGES as SLOPE } from './messages-slope.js';
 
 const fmt = (value) => String(value).replace('-', '−');
 
@@ -55,8 +56,8 @@ export const MODEL_MESSAGES = {
     `The task has ${countWord(p.count, 'soil layer', 'soil layers')}; the first ${p.max} are used.`),
 };
 
-export const AREAS = { model: MODEL_MESSAGES, earth: EARTH, sheet: SHEET, wall: WALL };
-export const MESSAGES = Object.assign({}, MODEL_MESSAGES, EARTH, SHEET, WALL);
+export const AREAS = { model: MODEL_MESSAGES, earth: EARTH, sheet: SHEET, wall: WALL, slope: SLOPE };
+export const MESSAGES = Object.assign({}, MODEL_MESSAGES, EARTH, SHEET, WALL, SLOPE);
 
 // Text zu { code, params }; unbekannte Codes bleiben sichtbar statt zu verschwinden.
 // opts.decimals: Nachkommastellen der Ergebnisse wie in Kopf und Karte (Meldungen mit Ergebniswerten folgen ihr)

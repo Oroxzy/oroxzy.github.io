@@ -159,3 +159,16 @@
   /* die Tönung unter der Schraffur bleibt im Druck zurückhaltend */
   .gb-sketch.gb-textbook .gb-area.gb-tint { fill-opacity: 0.08; }
 }
+
+/* ---------------------------------------------------------------- Böschung (js/slope-figure.js), Wurzel .gb-slope.
+   Eigene Klassen für Boden und Schichtgrenzen, weil die Flächen ohne Umriss gezeichnet werden (Gelände und Gleitkreis
+   sind eigene Linien); Farben hell als Attribut wie oben, hier nur das dunkle Thema. */
+@media screen {
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-layer { fill-opacity: 0.72; }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-rest { fill: var(--gbf-rest); }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-edge,
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-swatch { stroke: var(--gbf-layer-line); }
+  /* Gleitkörper auf dunklem Grund eine Spur kräftiger, die Lamellen leiser */
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-mass { fill-opacity: 0.18; }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-slices { stroke-opacity: 0.45; }
+}

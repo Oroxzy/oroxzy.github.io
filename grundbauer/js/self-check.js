@@ -25,11 +25,24 @@ export function judgeValue(entered, value, decimals = 2) {
 // OK Gelände der aktiven Seite. label ist HTML (Indizes), group ordnet die Felder für die Überschriften.
 // extra = { sheetPile, wall }: Ergebnisse von computeSheetPile bzw. computeWall (wie drawFigure/renderSolution)
 export function selfCheckTargets(model, ep, extra = {}) {
-  if (!model || !ep || !ep.ok) return [];
   const list = [];
   const add = (key, group, label, unit, value) => {
     if (Number.isFinite(value)) list.push({ key, group, label, unit, value });
   };
+  // Böschung (kein Erddruck): F der drei Verfahren aus computeSlope (docs/web/schema-boeschung.md)
+  if (model && model.mode === 'slope') {
+    const sl = extra && extra.slope;
+    if (!sl || !sl.ok) return list;
+    const inf = sl.infinite && sl.infinite.governing;
+    if (inf) add('slInf', 'slope', 'F<sub>∞</sub> =', '', inf.F);
+    if (sl.wedge) {
+      add('slTheta', 'slope', 'θ =', '°', sl.wedge.theta);
+      add('slWedge', 'slope', `F<sub>${L('Keil', 'wedge')}</sub> =`, '', sl.wedge.F);
+    }
+    if (sl.circle) add('slBishop', 'slope', `F<sub>${L('Kreis', 'circle')}</sub> =`, '', sl.circle.F);
+    return list;
+  }
+  if (!model || !ep || !ep.ok) return [];
   // Spundwand nach Kap. 8: Der geschichtete Erddruck spielt dort keine Rolle, darum nur ihre eigenen Werte
   if (model.mode === 'sheetPile') {
     const sp = extra && extra.sheetPile;
@@ -129,6 +142,7 @@ export function groupTitle(group) {
   if (group === 'hydraulic') return L('Hydraulischer Grundbruch', 'Hydraulic heave');
   if (group === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement');
   if (group === 'check') return L('Nachweis', 'Check');
+  if (group === 'slope') return L('Böschung: Sicherheit F der drei Verfahren', 'Slope: factor of safety F of the three methods');
   return L('Erddruck (z ab Oberkante Gelände)', 'Earth pressure (z from ground level)');
 }
 

@@ -13,12 +13,14 @@ function make(changes, layers, extra = {}) {
   model.wall = defaultWall(model.H);
   if (extra.sheetPile) Object.assign(model.sheetPile, extra.sheetPile);
   if (extra.wall) Object.assign(model.wall, extra.wall);
+  if (extra.slope) Object.assign(model.slope, extra.slope);
   return model;
 }
 
 const EARTH = { group: 'earth', groupTitle: 'Erddruck', groupTitleEn: 'Earth pressure' };
 const SHEET = { group: 'sheet', groupTitle: 'Spundwand', groupTitleEn: 'Sheet pile wall' };
 const WALL = { group: 'wall', groupTitle: 'Stützmauer', groupTitleEn: 'Retaining wall' };
+const SLOPE = { group: 'slope', groupTitle: 'Böschung', groupTitleEn: 'Slope' };
 
 export const EXAMPLES = [
   {
@@ -99,5 +101,33 @@ export const EXAMPLES = [
       layer(1, 'active', 3, 20, 32.5, 0, 40),
       layer(2, 'passive', 1, 20, 32.5, 0),
     ], { wall: { ...wallSuggestion(4), axis: 'toeL' } }),
+  },
+  // Böschungen (Kap. 9): frei gewählte Werte. Neigung als Verhältnis 1 : n gerundet auf 0.001°.
+  {
+    id: 'boeschung-lehm', ...SLOPE,
+    title: 'Einschnitt in Lehm, 1 : 1.5',
+    titleEn: 'Cutting in loam, 1 : 1.5',
+    model: make({ mode: 'slope', H: 6, q: 0 }, [
+      layer(0, 'active', 6, 20, 27.5, 8),
+    ], { slope: { angle: 33.69, Freq: 1.3 } }),
+  },
+  {
+    id: 'boeschung-gws-auflast', ...SLOPE,
+    title: 'Zwei Schichten, Grundwasser und Auflast',
+    titleEn: 'Two layers, groundwater and surcharge',
+    // GWS auf Höhe des Fusses; der massgebende Kreis reicht unter den Fuss in den tonigen Boden und trägt die Auflast
+    model: make({ mode: 'slope', H: 8, q: 20, gws: 8 }, [
+      layer(0, 'active', 3, 19, 30, 4),
+      layer(1, 'active', 5, 20, 20, 10),
+    ], { slope: { angle: 26.565, qDist: 1, qWidth: 4, water: 'level', Freq: 1.5 } }),
+  },
+  {
+    id: 'boeschung-hangwasser', ...SLOPE,
+    title: 'Hang mit Hangwasser, 1 : 2',
+    titleEn: 'Natural slope with seepage water, 1 : 2',
+    model: make({ mode: 'slope', H: 5, q: 0, gws: 1 }, [
+      layer(0, 'active', 2.5, 20, 32, 2),
+      layer(1, 'active', 10, 21, 30, 15),
+    ], { slope: { angle: 26.565, water: 'parallel', Freq: 1.3 } }),
   },
 ];

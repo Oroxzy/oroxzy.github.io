@@ -64,8 +64,8 @@ export const COLORS = {
   layerInk: '#2b2206', // Schrift auf den Schichten
 };
 // Ersatzwerte der Schichtfarben, wenn die Variablen fehlen (Bild ohne CSS); gleich wie css/grundbauer.css
-const LAYER_HEX = ['#ecd9a0', '#cfa55c', '#ad7a42', '#c2bba2', '#9a9463', '#d09a78', '#85705b', '#dccbb6'];
-const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
+export const LAYER_HEX = ['#ecd9a0', '#cfa55c', '#ad7a42', '#c2bba2', '#9a9463', '#d09a78', '#85705b', '#dccbb6'];
+export const FONT = "system-ui, -apple-system, 'Segoe UI', sans-serif";
 // Serifenschrift von „Lehrbuch“ und „Sepia“: Times New Roman hat Tabellenziffern (Georgia nicht, Mediävalziffern);
 // sonst die Serifenschrift des Geräts. Gilt auch fürs gespeicherte Bild (Word kennt Times New Roman).
 const SERIF = "'Times New Roman', Times, 'Liberation Serif', 'Nimbus Roman', serif";
@@ -135,7 +135,7 @@ const esc = escapeHtml;
 // ---------------------------------------------------------------- Zahlen und Text
 
 // Eingabewert ohne überflüssige Nullen (γ = 21, φ = 32.5)
-function plainText(value) {
+export function plainText(value) {
   if (!fin(value)) return '–';
   return String(Math.round(value * 1000) / 1000).replace('-', '−');
 }
@@ -150,7 +150,7 @@ export function levelText(z) {
 
 // Textbreite: im Browser gemessen, sonst je Zeichen geschätzt
 let measureContext = null;
-function textWidth(content, size, weight) {
+export function textWidth(content, size, weight) {
   const text = String(content);
   if (!text) return 0;
   if (typeof document !== 'undefined' && typeof document.createElement === 'function') {
@@ -205,19 +205,19 @@ function plateSvg(box, opacity) {
   return `<rect class="gb-plate" x="${r1(box.x0)}" y="${r1(box.y0)}" width="${r1(box.x1 - box.x0)}" height="${r1(box.y1 - box.y0)}" rx="2.5" fill="${PAL.paper}" fill-opacity="${opacity}"/>`;
 }
 
-function lineSvg(cls, x1, y1, x2, y2, color, { width = 1, dash = '', cap = '' } = {}) {
+export function lineSvg(cls, x1, y1, x2, y2, color, { width = 1, dash = '', cap = '' } = {}) {
   return `<line class="${cls}" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${color}" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash}"` : ''}${cap ? ` stroke-linecap="${cap}"` : ''}/>`;
 }
 
 const pointsText = (points) => points.map((p) => `${r1(p[0])},${r1(p[1])}`).join(' ');
 
-function polySvg(cls, points, { fill = 'none', stroke = 'none', width = 1, opacity = null, dash = '', style = '' } = {}) {
+export function polySvg(cls, points, { fill = 'none', stroke = 'none', width = 1, opacity = null, dash = '', style = '' } = {}) {
   if (points.length < 3) return '';
   return `<polygon class="${cls}" points="${pointsText(points)}" fill="${fill}"${opacity !== null ? ` fill-opacity="${opacity}"` : ''} stroke="${stroke}"${stroke !== 'none' ? ` stroke-width="${width}" stroke-linejoin="round"` : ''}${dash ? ` stroke-dasharray="${dash}"` : ''}${style ? ` style="${style}"` : ''}/>`;
 }
 
 // Pfeil von (x1, y1) nach (x2, y2), Spitze am Ende
-function arrowSvg(cls, x1, y1, x2, y2, color, { width = 1.6, head = 7 } = {}) {
+export function arrowSvg(cls, x1, y1, x2, y2, color, { width = 1.6, head = 7 } = {}) {
   const dx = x2 - x1;
   const dy = y2 - y1;
   const len = Math.hypot(dx, dy);
@@ -252,7 +252,7 @@ function clipHalf(points, a, b, c) {
 }
 
 // Belegte Rechtecke: Beschriftungen nehmen den ersten freien Platz aus ihrer Kandidatenliste (Ausweichen nur lokal)
-function createPlacer(width, height) {
+export function createPlacer(width, height) {
   const boxes = [];
   const hit = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
   const inside = (box) => box.x0 >= 0 && box.y0 >= 0 && box.x1 <= width && box.y1 <= height;
@@ -289,7 +289,7 @@ function createPlacer(width, height) {
 }
 
 // Schneidet die Strecke (x1, y1)–(x2, y2) das Rechteck? (Liang–Barsky)
-function segmentHitsBox(seg, box) {
+export function segmentHitsBox(seg, box) {
   const [x1, y1, x2, y2] = seg;
   let t0 = 0;
   let t1 = 1;
@@ -309,7 +309,7 @@ function segmentHitsBox(seg, box) {
 }
 
 // Rechteck einer Textzeile: x nach Anker, y = Grundlinie
-function textBox(x, y, w, size, anchor = 'start', pad = 1.5) {
+export function textBox(x, y, w, size, anchor = 'start', pad = 1.5) {
   const x0 = anchor === 'end' ? x - w : anchor === 'middle' ? x - w / 2 : x;
   return { x0: x0 - pad, y0: y - size * 0.82 - pad, x1: x0 + w + pad, y1: y + size * 0.24 + pad };
 }

@@ -12,6 +12,7 @@ import {
   openErrorText, linkPayload, FORMAT_VERSION, MAX_FILE_BYTES, recentLabels, cleanModeRestore, parseSnapshot, intactExample,
   sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
+  slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES,
 } from './app.js';
 import { message, fieldPathText } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
@@ -132,7 +133,7 @@ async function textGroup() {
     const used = new Set([...html.matchAll(/data-l10n(?:-title|-aria|-placeholder)?="([^"]+)"/g)].map((m) => m[1]));
     const missing = [...used].filter((key) => !table[key]);
     checks.push(check(used.size > 60 && !missing.length, `index.html: alle ${used.size} data-l10n-Schlüssel stehen in UI_TEXTS${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`));
-    const unused = keys.filter((key) => !used.has(key) && !['pageTitle', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplitReset', 'epTitle'].includes(key));
+    const unused = keys.filter((key) => !used.has(key) && !['pageTitle', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplitReset', 'epTitle', 'selfCheckHelpSlope'].includes(key));
     checks.push(check(!unused.length, `UI_TEXTS: kein Text ohne Platz in index.html${unused.length ? ` – ${unused.join(', ')}` : ''}`));
     const head = html.slice(0, html.indexOf('</head>'));
     const at = (text) => head.indexOf(text);
@@ -222,11 +223,13 @@ async function fileGroup() {
   checks.push(check(throws(() => parseModelFile(desktop, { erdinator: { parseErdinatorFile: () => ({ ok: false, model: null, warnings: [] }) } })) === 'erdinator', 'Desktop-Datei, die sich nicht lesen lässt: Fehler erdinator'));
   const real = await tryImport('./erdinator-file.js');
   if (real && typeof real.writeErdinatorFile === 'function') {
-    const kept = models.every((model) => {
+    // Böschungen speichert die App nicht als .erdinator (die Desktop-App kennt die Aufgabe nicht)
+    const desktopModels = models.filter((model) => model.mode !== 'slope');
+    const kept = desktopModels.every((model) => {
       const back = parseModelFile(real.writeErdinatorFile(model), { erdinator: real });
       return back.kind === 'erdinator' && back.model.mode === model.mode && back.model.H === model.H && back.model.layers.length === model.layers.length;
     });
-    checks.push(check(kept, `Datei .erdinator (mit Kopfzeilen): alle ${models.length} Beispiele speichern und wieder öffnen – Modus, H und Schichten bleiben`));
+    checks.push(check(kept, `Datei .erdinator (mit Kopfzeilen): alle ${desktopModels.length} Beispiele speichern und wieder öffnen – Modus, H und Schichten bleiben`));
     let detail = null;
     try {
       parseModelFile('ERDINATOR-PROJEKT\nFormat-Version: 1\nPayload: JSON\n\n{ kaputt', { erdinator: real });
@@ -275,7 +278,7 @@ async function exampleGroup() {
   checks.push(check(EXAMPLES.some((e) => e.model.gws !== null && e.model.layers.some((l) => l.c > 0)), 'Beispiel mit Kohäsion und Grundwasser'));
   checks.push(check(EXAMPLES.some((e) => e.model.mode === 'earth' && e.model.T > 0 && e.model.layers.some((l) => l.side === 'passive')), 'Beispiel mit passiver Seite'));
   const menu = exampleMenu(EXAMPLES);
-  checks.push(check(menu.length === 3 && menu.reduce((sum, g) => sum + g.items.length, 0) === EXAMPLES.length, 'Beispielmenü in drei Gruppen (Erddruck, Spundwand, Stützmauer)'));
+  checks.push(check(menu.length === 4 && menu.reduce((sum, g) => sum + g.items.length, 0) === EXAMPLES.length, 'Beispielmenü in vier Gruppen (Erddruck, Spundwand, Stützmauer, Böschung)'));
   setLanguage('en', { store: false });
   const en = exampleModel(EXAMPLES[1]).title;
   setLanguage('de', { store: false });
@@ -335,12 +338,14 @@ async function exampleGroup() {
     if (!modules.sheet || typeof modules.sheet.computeSheetPile !== 'function') modules.sheet = null;
     if (!modules.wall || typeof modules.wall.computeWall !== 'function') modules.wall = null;
     const failed = [];
-    for (const e of EXAMPLES) {
+    // Böschungen rechnen ohne Erddruck (eigene Prüfung in tests-slope.js)
+    const earthExamples = EXAMPLES.filter((e) => e.model.mode !== 'slope');
+    for (const e of earthExamples) {
       const result = compute(sanitizeModel(clone(e.model)), modules);
       if (!result.ep || !result.ep.ok || result.crashed.length) failed.push(`${e.id}${result.ep ? `: ${resultMessages(result).errors.join(' | ')}` : ''}`);
     }
     checks.push(check(!failed.length, `Erddruck: alle Beispiele rechnen ohne Fehler (ep.ok)${failed.length ? ` – ${failed.join('; ')}` : ''}`));
-    const html = EXAMPLES.map((e) => earthHtml(compute(sanitizeModel(clone(e.model)), modules).ep, { decimals: 2 }));
+    const html = earthExamples.map((e) => earthHtml(compute(sanitizeModel(clone(e.model)), modules).ep, { decimals: 2 }));
     checks.push(check(html.every((text) => text.includes('<table') && !/NaN|undefined/.test(text)), 'Erddruck-Tabelle für alle Beispiele ohne NaN/undefined'));
     if (modules.wall) {
       const wallExample = EXAMPLES.find((e) => e.model.mode === 'wall');
@@ -1028,10 +1033,133 @@ async function serviceWorkerGroup() {
   return { title, checks };
 }
 
+// Modus Böschung in der Oberfläche: Neigung als Winkel oder 1 : n, Beispiele, Eingabeprüfung, Rechnung über compute(),
+// Kopfzeile, Ergebniskarte und vorläufige Skizze (Rechenkern: eigene Tests in tests-slope.js)
+async function slopeUiGroup() {
+  const checks = [];
+  checks.push(check(MODES.includes('slope') && modeName('slope') && modeDescription('slope'), 'Modus „Böschung“ ist bekannt, mit Namen und Beschreibung'));
+  checks.push(check(near(slopeRatioOf(slopeAngleOf(1.5)), 1.5, 1e-4) && slopeAngleOf(2) === 26.565 && slopeAngleOf(1) === 45
+    && Number.isNaN(slopeAngleOf(0)) && Number.isNaN(slopeAngleOf(-1)) && Number.isNaN(slopeRatioOf(90)) && Number.isNaN(slopeRatioOf(NaN)),
+  'Neigung: Winkel ↔ 1 : n (auf 0.001° gerundet), ungültige Werte ergeben NaN'));
+
+  const slopes = EXAMPLES.filter((e) => e.model.mode === 'slope');
+  checks.push(check(slopes.length >= 3, `Beispiele der Böschung vorhanden (${slopes.length})`));
+  const models = slopes.map((e) => sanitizeModel(clone(e.model)));
+  const clean = models.filter((model) => inputIssues(model).length).map((model, i) => slopes[i].id);
+  checks.push(check(!clean.length, `Böschungsbeispiele ohne Eingabefehler${clean.length ? ` – ${clean.join(', ')}` : ''}`));
+  checks.push(check(models.every((model) => modelKey(decodeLink(encodeLink(model)).model) === modelKey(model)) && models.every((model) => model.slope && Number.isFinite(model.slope.angle)),
+    'Böschung: Link hin und zurück behält slope (Winkel, Auflast, Wasser, F_erf)'));
+  {
+    const bad = clone(models[0]);
+    bad.slope.angle = 0;
+    bad.slope.Freq = 0;
+    const paths = inputIssues(bad).map((issue) => issue.field || issue.path || '');
+    checks.push(check(paths.includes('slope.angle') && paths.includes('slope.Freq') && cardOfField('slope.angle') === 'general',
+      `Böschung: Winkel 0° und F_erf = 0 sind Eingabefehler auf der Karte „Allgemein“ (${paths.join(', ')})`));
+    const blocked = compute(bad, {});
+    checks.push(check(blocked.blocked && !blocked.slope && !blocked.ep && !blocked.crashed.length, 'Böschung mit Eingabefehler: Rechnung angehalten, kein Erddruck, kein Absturz'));
+  }
+  {
+    const none = compute(models[0], {});
+    const st = statusOf(models[0], none, { earth: true, sheet: true, wall: true, slope: false });
+    checks.push(check(!none.slope && !none.ep && !none.crashed.length && st.level === 'hint', 'Böschung ohne Rechenkern: kein Erddruck, Kopfzeile mit Hinweis'));
+  }
+  const figures = SKETCH_STYLES.flatMap((style) => models.map((model) => fallbackSlopeFigure(model, { style })));
+  const broken = clone(models[1]);
+  broken.H = NaN;
+  broken.slope.angle = NaN;
+  broken.gws = -3;
+  figures.push(fallbackSlopeFigure(broken), fallbackSlopeFigure(emptyModel()));
+  checks.push(check(figures.every((svg) => svg.startsWith('<svg') && !/NaN|undefined|Infinity/.test(svg)), 'Böschung: vorläufige Skizze für alle Stile und auch bei ungültigen Werten ohne NaN'));
+  checks.push(check(/text-anchor="end">β = /.test(fallbackSlopeFigure(models[0])) && /H = 6 m/.test(fallbackSlopeFigure(models[0])),
+    'Böschung: vorläufige Skizze mit H und β (β in der Luft neben der Böschung)'));
+
+  const slope = await tryImport('./slope.js');
+  if (!slope || typeof slope.computeSlope !== 'function') {
+    checks.push(check(true, 'Rechenkern der Böschung (slope.js) fehlt noch – Rechnung über compute() übersprungen'));
+    return { title: 'Oberfläche: Böschung', checks };
+  }
+  const failed = [];
+  for (const [i, model] of models.entries()) {
+    const result = compute(model, { slope });
+    const sl = result.slope;
+    const st = statusOf(model, result, { earth: true, sheet: true, wall: true, slope: true });
+    const html = slopeHtml(sl, { decimals: 2 });
+    const problems = [];
+    if (!sl || !sl.ok || result.crashed.length) problems.push(`sl.ok: ${resultMessages(result).errors.join(' | ')}`);
+    if (sl && sl.ok && !(Number.isFinite(sl.F) && sl.F > 0)) problems.push('F');
+    if (!/F<sub>min<\/sub> = /.test(st.html) || !['ok', 'warn', 'bad'].includes(st.level)) problems.push(`Kopfzeile ${st.level}`);
+    if (sl && sl.ok && (st.level === 'bad') === sl.verdict.ok) problems.push('Urteil');
+    if (!html || /NaN|undefined/.test(html)) problems.push('Ergebniskarte');
+    if (problems.length) failed.push(`${slopes[i].id}: ${problems.join(', ')}`);
+  }
+  checks.push(check(!failed.length, `Böschung: alle Beispiele rechnen über compute(), Kopfzeile und Ergebniskarte ohne NaN${failed.length ? ` – ${failed.join('; ')}` : ''}`));
+
+  // Prüfung der Oberfläche 07.12.2026
+  const all = { earth: true, sheet: true, wall: true, slope: true };
+  const byId = (id) => models[slopes.findIndex((e) => e.id === id)];
+  const keepLang = lang();
+  setLanguage('de', { store: false });
+  try {
+    {
+      // Kopfzeile bei nicht erfülltem Nachweis: „<“ maskiert, sonst streicht die Ansage für Bildschirmleser „< 1.50 = F<sub>“
+      const model = byId('boeschung-gws-auflast');
+      const st = model ? statusOf(model, compute(model, { slope }), all) : { html: '', level: '' };
+      const spoken = st.html.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<');
+      checks.push(check(st.level === 'bad' && st.html.includes(' &lt; ') && !/ < /.test(st.html) && /Fmin = 1\.40 < 1\.50 = Ferf/.test(spoken),
+        `Böschung: Kopfzeile ✗ mit maskiertem „<“, als Text vollständig („${spoken}“)`));
+    }
+    {
+      // Erläuterungen (Überschlag ohne Kohäsion, flache Kreise) färben die Kopfzeile nicht gelb, echte Warnungen schon
+      const model = byId('boeschung-lehm');
+      const result = model ? compute(model, { slope }) : {};
+      const codes = ((result.slope && result.slope.warnings) || []).map((w) => w.code);
+      const st = model ? statusOf(model, result, all) : { level: '' };
+      checks.push(check(codes.length > 0 && codes.every((code) => SLOPE_NOTES.includes(code)) && st.level === 'ok' && resultMessages(result).warnings.length === codes.length,
+        `Böschung: nur Erläuterungen (${codes.join(', ')}) → Kopfzeile grün, die Hinweise stehen weiter unter der Skizze`));
+      const wet = clone(model);
+      wet.gws = 2;
+      wet.slope.water = 'level';
+      wet.slope.Freq = 0.5;
+      const wetResult = compute(wet, { slope });
+      const wetCodes = ((wetResult.slope && wetResult.slope.warnings) || []).map((w) => w.code);
+      const wetSt = statusOf(wet, wetResult, all);
+      checks.push(check(wetCodes.includes('slWaterAboveToe') && wetResult.slope.verdict.ok && wetSt.level === 'warn', `Böschung: echte Warnung (slWaterAboveToe) → Kopfzeile gelb (${wetSt.level})`));
+    }
+    {
+      // Ergebniskarte: Zahlen und Begriffe wie im Lösungsweg
+      const model = byId('boeschung-gws-auflast');
+      const sl = compute(model, { slope }).slope;
+      const html = slopeHtml(sl, { decimals: 2 });
+      const text = plainText(html);
+      const theta = fx(sl.wedge.theta, 2);
+      checks.push(check(text.includes('β 26.565 °') && text.includes(`θ ${theta} °`), `Böschung, Karte: β wie eingegeben (26.565°) und θ mit zwei Stellen (${theta}°) wie im Lösungsweg`));
+      checks.push(check(/F<sub>∞<\/sub> \([^)]*ohne Kohäsion\)/.test(html), 'Böschung, Karte: Überschlag als F∞ mit Schicht, Fall und „ohne Kohäsion“ bei c > 0'));
+      checks.push(check(html.includes('Σ (W + P)·sin α'), 'Böschung, Karte: Antrieb mit Auflast als Σ (W + P)·sin α'));
+      const dry = slopeHtml(compute(byId('boeschung-lehm'), { slope }).slope, { decimals: 2 });
+      checks.push(check(dry.includes('Σ W·sin α') && !dry.includes('(W + P)'), 'Böschung, Karte: ohne Auflast Σ W·sin α (kein P)'));
+      const hang = compute(byId('boeschung-hangwasser'), { slope }).slope;
+      const hangHtml = slopeHtml(hang, { decimals: 2 });
+      const wetCase = hang.infinite.governing.case === 'wet';
+      checks.push(check(!hangHtml.includes('Wasser bis OK Gelände') && (!wetCase || hangHtml.includes('Strömung parallel zum Hang')), 'Böschung, Karte: Fall mit Wasser heisst wie im Lösungsweg „Strömung parallel zum Hang“'));
+    }
+  } finally {
+    setLanguage(keepLang, { store: false });
+  }
+  checks.push(check(slopeAngleText(26.565) === '26.565' && slopeAngleText(NaN) === '' && slopeAngleText(undefined) === '',
+    'Böschung: Winkelfeld ohne gültigen Winkel leer (kein alter Wert, wenn 1 : n ungültig wird)'));
+  {
+    const row = slopeWideRow('Wasser', '<select></select>', 'slope.water');
+    checks.push(check(/^<tr data-row="slope\.water"><td class="gb-sym">Wasser<\/td><td class="gb-val gb-val-wide" colspan="2"><select><\/select><\/td><\/tr>$/.test(row),
+      'Böschung: Zeile „Wasser“ – Auswahl über Beschreibung und Feld (keine überbreite Feldspalte, kein Querrollen am Handy)'));
+  }
+  return { title: 'Oberfläche: Böschung', checks };
+}
+
 export async function testGroups() {
   return [
     await textGroup(), linkGroup(), await fileGroup(), await exampleGroup(), modeGroup(), sheetSituationGroup(), historyGroup(),
     resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(), await familyGroup(), await sketchViewGroup(),
-    await serviceWorkerGroup(),
+    await serviceWorkerGroup(), await slopeUiGroup(),
   ];
 }
