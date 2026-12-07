@@ -3,7 +3,8 @@
 // Muster: Fachwerker Web js/self-check.js (judgeValue unverändert). Die Logik (Ziele, Bewertung, Zusammenfassung)
 // läuft ohne DOM (js/tests-ui.js); initSelfCheck/updateSelfCheck/clearSelfCheck verbinden sie mit der Seite.
 // Ziele: E_ah, E_ph, Ruhedruck E_0 und Wasserdruck W (je mit Angriffstiefe), E_ph/E_ah; bei der Spundwand H′, L, T,
-// M_max, A, W_erf und der hydraulische Grundbruch; bei der Stützmauer Kippen, Gleiten, Sohldruck und Setzung.
+// M_max, A, W_erf und der hydraulische Grundbruch; bei der Stützmauer Kippen, Gleiten, Sohldruck und Setzung; bei der
+// Böschung F der drei Verfahren und θ; beim Fundament σ_f, R_N,d, E_d,max und die Setzung s.
 import { parseNumber, fixed, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 
@@ -40,6 +41,18 @@ export function selfCheckTargets(model, ep, extra = {}) {
       add('slWedge', 'slope', `F<sub>${L('Keil', 'wedge')}</sub> =`, '', sl.wedge.F);
     }
     if (sl.circle) add('slBishop', 'slope', `F<sub>${L('Kreis', 'circle')}</sub> =`, '', sl.circle.F);
+    return list;
+  }
+  // Fundament (kein Erddruck): σ_f, R_N,d, Höchstlast E_d,max und Setzung s aus computeFooting
+  // (docs/web/schema-fundament.md); Kräfte beim Streifen je Meter
+  if (model && model.mode === 'footing') {
+    const ft = extra && extra.footing;
+    if (!ft || !ft.ok) return list;
+    const force = ft.strip ? 'kN/m' : 'kN';
+    add('ftSigma', 'footing', 'σ<sub>f</sub> =', 'kN/m²', ft.sigmaF);
+    add('ftR', 'footing', 'R<sub>N,d</sub> =', force, ft.R);
+    if (ft.maxLoad) add('ftEmax', 'footing', 'E<sub>d,max</sub> =', force, ft.maxLoad.Ed);
+    if (ft.settlement) add('ftS', 'footing', 's =', 'cm', ft.settlement.sCm);
     return list;
   }
   if (!model || !ep || !ep.ok) return [];
@@ -143,6 +156,7 @@ export function groupTitle(group) {
   if (group === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement');
   if (group === 'check') return L('Nachweis', 'Check');
   if (group === 'slope') return L('Böschung: Sicherheit F der drei Verfahren', 'Slope: factor of safety F of the three methods');
+  if (group === 'footing') return L('Fundament: Grundbruch und Setzung', 'Footing: bearing failure and settlement');
   return L('Erddruck (z ab Oberkante Gelände)', 'Earth pressure (z from ground level)');
 }
 

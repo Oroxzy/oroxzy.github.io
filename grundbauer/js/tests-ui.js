@@ -13,7 +13,9 @@ import {
   sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
   slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES,
+  footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES,
 } from './app.js';
+import { showsPartBar } from './solution-ui.js';
 import { message, fieldPathText } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
 import { EXAMPLES } from './examples.js';
@@ -133,7 +135,7 @@ async function textGroup() {
     const used = new Set([...html.matchAll(/data-l10n(?:-title|-aria|-placeholder)?="([^"]+)"/g)].map((m) => m[1]));
     const missing = [...used].filter((key) => !table[key]);
     checks.push(check(used.size > 60 && !missing.length, `index.html: alle ${used.size} data-l10n-Schlüssel stehen in UI_TEXTS${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`));
-    const unused = keys.filter((key) => !used.has(key) && !['pageTitle', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplitReset', 'epTitle', 'selfCheckHelpSlope'].includes(key));
+    const unused = keys.filter((key) => !used.has(key) && !['pageTitle', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplitReset', 'epTitle', 'selfCheckHelpSlope', 'selfCheckHelpFooting'].includes(key));
     checks.push(check(!unused.length, `UI_TEXTS: kein Text ohne Platz in index.html${unused.length ? ` – ${unused.join(', ')}` : ''}`));
     const head = html.slice(0, html.indexOf('</head>'));
     const at = (text) => head.indexOf(text);
@@ -223,8 +225,8 @@ async function fileGroup() {
   checks.push(check(throws(() => parseModelFile(desktop, { erdinator: { parseErdinatorFile: () => ({ ok: false, model: null, warnings: [] }) } })) === 'erdinator', 'Desktop-Datei, die sich nicht lesen lässt: Fehler erdinator'));
   const real = await tryImport('./erdinator-file.js');
   if (real && typeof real.writeErdinatorFile === 'function') {
-    // Böschungen speichert die App nicht als .erdinator (die Desktop-App kennt die Aufgabe nicht)
-    const desktopModels = models.filter((model) => model.mode !== 'slope');
+    // Böschungen und Fundamente speichert die App nicht als .erdinator (die Desktop-App kennt die Aufgaben nicht)
+    const desktopModels = models.filter((model) => !['slope', 'footing'].includes(model.mode));
     const kept = desktopModels.every((model) => {
       const back = parseModelFile(real.writeErdinatorFile(model), { erdinator: real });
       return back.kind === 'erdinator' && back.model.mode === model.mode && back.model.H === model.H && back.model.layers.length === model.layers.length;
@@ -278,7 +280,7 @@ async function exampleGroup() {
   checks.push(check(EXAMPLES.some((e) => e.model.gws !== null && e.model.layers.some((l) => l.c > 0)), 'Beispiel mit Kohäsion und Grundwasser'));
   checks.push(check(EXAMPLES.some((e) => e.model.mode === 'earth' && e.model.T > 0 && e.model.layers.some((l) => l.side === 'passive')), 'Beispiel mit passiver Seite'));
   const menu = exampleMenu(EXAMPLES);
-  checks.push(check(menu.length === 4 && menu.reduce((sum, g) => sum + g.items.length, 0) === EXAMPLES.length, 'Beispielmenü in vier Gruppen (Erddruck, Spundwand, Stützmauer, Böschung)'));
+  checks.push(check(menu.length === 5 && menu.reduce((sum, g) => sum + g.items.length, 0) === EXAMPLES.length, 'Beispielmenü in fünf Gruppen (Erddruck, Spundwand, Stützmauer, Böschung, Fundament)'));
   setLanguage('en', { store: false });
   const en = exampleModel(EXAMPLES[1]).title;
   setLanguage('de', { store: false });
@@ -338,8 +340,8 @@ async function exampleGroup() {
     if (!modules.sheet || typeof modules.sheet.computeSheetPile !== 'function') modules.sheet = null;
     if (!modules.wall || typeof modules.wall.computeWall !== 'function') modules.wall = null;
     const failed = [];
-    // Böschungen rechnen ohne Erddruck (eigene Prüfung in tests-slope.js)
-    const earthExamples = EXAMPLES.filter((e) => e.model.mode !== 'slope');
+    // Böschungen und Fundamente rechnen ohne Erddruck (eigene Prüfung in tests-slope.js, tests-footing.js)
+    const earthExamples = EXAMPLES.filter((e) => !['slope', 'footing'].includes(e.model.mode));
     for (const e of earthExamples) {
       const result = compute(sanitizeModel(clone(e.model)), modules);
       if (!result.ep || !result.ep.ok || result.crashed.length) failed.push(`${e.id}${result.ep ? `: ${resultMessages(result).errors.join(' | ')}` : ''}`);
@@ -1156,10 +1158,246 @@ async function slopeUiGroup() {
   return { title: 'Oberfläche: Böschung', checks };
 }
 
+// Modus Fundament in der Oberfläche: Modus, Seite (Knopf, Karte, Module), Beispiele, Link und Datei, Eingabeprüfung,
+// Rechnung über compute(), Kopfzeile, Ergebniskarte, vorläufige Skizze, Eigene Lösung prüfen, Englisch
+// (Rechenkern, Skizze und Lösungsweg: eigene Tests in tests-footing*.js)
+async function footingUiGroup() {
+  const checks = [];
+  const title = 'Oberfläche: Fundament';
+  const keepLang = lang();
+  setLanguage('de', { store: false });
+  try {
+    checks.push(check(MODES.includes('footing') && modeName('footing') === 'Fundament' && /Grundbruch/.test(modeDescription('footing'))
+      && ['modeFooting', 'modeFootingTip', 'jumpFooting', 'footingTitle', 'selfCheckHelpFooting'].every((key) => UI_TEXTS[key])
+      && UI_TEXTS.pageTitle[0].includes('Fundament') && UI_TEXTS.subtitle[1].includes('footing'),
+    'Modus „Fundament“ ist bekannt: Name, Beschreibung, Knopf, Sprungleiste, Karte, Titel und Untertitel (DE/EN)'));
+    const html = await readIndexHtml();
+    if (html) {
+      const files = ['footing.js', 'footing-figure.js', 'messages-footing.js', 'solution-footing.js'];
+      checks.push(check(html.includes('data-mode="footing" data-l10n="modeFooting"') && html.includes('data-jump="#footingCard"') && html.includes('id="footingCard" hidden')
+        && html.includes('id="footingBody"') && html.includes('id="footingFactorTable"') && html.includes('id="footingHelp"') && html.includes('<title>Grundbauer – Erddruck, Spundwand, Stützmauer, Böschung und Fundament'),
+      'index.html: Knopf „Fundament“, Sprungziel, Ergebniskarte, Beiwerte und Hilfe; Titel nennt das Fundament'));
+      checks.push(check(files.every((name) => html.includes('"./js/' + name + '": "./js/' + name + '?v=') && html.includes('<link rel="modulepreload" href="./js/' + name + '?v=')),
+        'index.html: Import-Map und modulepreload kennen footing.js, footing-figure.js, messages-footing.js, solution-footing.js'));
+      const sw = await readWebFile('sw.js');
+      if (sw) checks.push(check(files.every((name) => sw.includes('"./js/' + name + '?v=')), 'sw.js: die Module des Fundaments liegen im Offline-Speicher'));
+    }
+
+    const feet = EXAMPLES.filter((e) => e.model.mode === 'footing');
+    checks.push(check(feet.length >= 3, 'Beispiele des Fundaments vorhanden (' + feet.length + ')'));
+    const models = feet.map((e) => sanitizeModel(clone(e.model)));
+    const dirty = models.filter((model) => inputIssues(model).length).map((model, i) => feet[i].id);
+    checks.push(check(!dirty.length, 'Fundamentbeispiele ohne Eingabefehler' + (dirty.length ? ' – ' + dirty.join(', ') : '')));
+    const same = (a, b) => JSON.stringify(a.footing) === JSON.stringify(b.footing) && a.mode === 'footing' && b.mode === 'footing';
+    checks.push(check(models.every((model) => { const back = decodeLink(encodeLink(model)).model; return modelKey(back) === modelKey(model) && same(back, model); }),
+      'Fundament: Link hin und zurück behält model.footing (Form, Masse, Lasten, Beiwerte, z_s, Aushubentlastung)'));
+    checks.push(check(models.every((model) => { const read = parseModelFile(modelFileText(model)); return read.kind === 'json' && same(read.model, model); }),
+      'Fundament: Datei .json hin und zurück behält model.footing'));
+    {
+      const strip = models.find((m) => m.footing.shape === 'strip');
+      const rect = models.find((m) => m.footing.shape === 'rect');
+      const counts = [countsText(strip), countsText(rect)];
+      checks.push(check(/b = 1\.2 m$/.test(counts[0]) && /b × l = [\d.]+ × [\d.]+ m$/.test(counts[1]) && counts.every((t) => !t.includes('H =') && !t.includes('passiv')),
+        'Fundament: Zeile unter dem Titel nennt b bzw. b × l statt H, ohne passive Seite (' + counts.join(' | ') + ')'));
+      const fresh = newModel(rect);
+      checks.push(check(fresh.mode === 'footing' && fresh.footing && fresh.footing.shape === 'rect', '„Neu“ im Modus Fundament bleibt im Modus, mit den Standardwerten des Fundaments'));
+    }
+    {
+      const bad = clone(models[1]);
+      bad.footing.b = 0;
+      bad.footing.zs = 0;
+      bad.footing.gammaR = 0;
+      bad.layers[0].phi = 0; // φ = 0 ist erlaubt (undrainiert)
+      const fields = inputIssues(bad).map((issue) => issue.field);
+      checks.push(check(fields.includes('footing.b') && fields.includes('footing.zs') && fields.includes('footing.gammaR') && !fields.includes('layer.phi')
+        && ['footing.b', 'footing.zs', 'footing.gammaR', 'footing.VG', 'footing.shape'].every((field) => cardOfField(field) === 'general'),
+      'Fundament: b = 0, z_s = 0 und γ_R = 0 sind Eingabefehler auf „Allgemein“, φ = 0 nicht (' + fields.join(', ') + ')'));
+      const entries = issueEntries(bad, {}).filter((entry) => String(entry.field).startsWith('footing.'));
+      checks.push(check(entries.length === 3 && entries.every((entry) => entry.card === 'general' && entry.level === 'error' && entry.text), 'Fundament: die Fehler stehen am Feld und in der Liste der Karte „Allgemein“'));
+      const blocked = compute(bad, { footing: { computeFooting: () => { throw new Error('darf nicht rechnen'); } } });
+      checks.push(check(blocked.blocked && !blocked.footing && !blocked.ep && !blocked.crashed.length && statusOf(bad, blocked, { footing: true }).level === 'bad',
+        'Fundament mit Eingabefehler: Rechnung angehalten, kein Erddruck, kein Absturz, Kopfzeile rot'));
+      const strip = clone(models[0]);
+      strip.footing.l = NaN;
+      strip.footing.el = -5;
+      checks.push(check(!inputIssues(strip).length, 'Streifen: l und e_l sind ausgeblendet und sperren nichts'));
+      const empty = emptyModel();
+      empty.mode = 'footing';
+      const none = compute(empty, {});
+      checks.push(check(none.noLayers && !none.blocked && statusOf(empty, none, { footing: true }).level === 'hint', 'Fundament ohne Schicht: nur der Hinweis „Bodenschicht eingeben“'));
+      const noCore = compute(models[0], {});
+      checks.push(check(!noCore.footing && !noCore.ep && statusOf(models[0], noCore, {}).level === 'hint' && /Rechenkern/.test(footingHtml(null, { available: false })),
+        'Fundament ohne Rechenkern: kein Erddruck, Kopfzeile und Karte mit Hinweis'));
+    }
+    {
+      const broken = clone(models[1]);
+      broken.footing.b = NaN;
+      broken.footing.t = -1;
+      broken.footing.eb = 1e9;
+      broken.gws = -3;
+      broken.q = NaN;
+      const figures = SKETCH_STYLES.flatMap((style) => models.map((model) => fallbackFootingFigure(model, { style })));
+      figures.push(fallbackFootingFigure(broken), fallbackFootingFigure({ ...emptyModel(), mode: 'footing' }), fallbackFootingFigure({ ...emptyModel(), mode: 'footing', footing: null }));
+      checks.push(check(figures.every((svg) => svg.startsWith('<svg') && !/NaN|undefined|Infinity/.test(svg)) && fallbackFigure(models[0]) === fallbackFootingFigure(models[0]),
+        'Fundament: vorläufige Skizze für alle Stile und auch bei ungültigen Werten ohne NaN (fallbackFigure leitet weiter)'));
+      const sketch = fallbackFootingFigure(models[0]);
+      checks.push(check(sketch.includes('b = 1.2 m') && sketch.includes('t = 0.8 m') && sketch.includes('gb-fig-wall'), 'Fundament: vorläufige Skizze mit Fundament, b und t'));
+      // ungültige Masse stehen ohne erfundene Zahl da; die Last heisst wie in der fertigen Skizze V_k (Summe, Einheit)
+      const brokenText = plainText(fallbackFootingFigure(broken));
+      const unloaded = clone(models[0]);
+      Object.assign(unloaded.footing, { VG: 0, VQ: 0 });
+      checks.push(check(!/[bt] = /.test(brokenText) && / b /.test(brokenText) && / t /.test(brokenText), 'Fundament: vorläufige Skizze nennt ungültiges b und t ohne Zahl (kein Standardwert als Mass)'));
+      checks.push(check(/V\s*k[\s​]*= 360 kN\/m/.test(plainText(sketch)) && /V\s*k[\s​]*= 1250 kN \(\s*e\s*b[\s​]*= 0\.15 m\)/.test(plainText(fallbackFootingFigure(models[1])))
+        && !/gb-fig-load-text">V/.test(fallbackFootingFigure(unloaded)), 'Fundament: vorläufige Skizze mit V_k (Summe und Einheit), e_b; ohne Last kein Lastpfeil'));
+    }
+    checks.push(check(showsPartBar('footing', [{}, {}]) && !showsPartBar('footing', [{}]), 'Lösungsweg des Fundaments: Leiste der Abschnitte ab zwei Abschnitten'));
+
+    const footing = await tryImport('./footing.js');
+    if (!footing || typeof footing.computeFooting !== 'function') {
+      checks.push(check(true, 'Rechenkern des Fundaments (footing.js) fehlt noch – Rechnung über compute() übersprungen'));
+      return { title, checks };
+    }
+    const all = { earth: true, sheet: true, wall: true, slope: true, footing: true };
+    const failed = [];
+    for (const [i, model] of models.entries()) {
+      const result = compute(model, { footing });
+      const ft = result.footing;
+      const st = statusOf(model, result, all);
+      const card = footingHtml(ft, { decimals: 2 });
+      const problems = [];
+      if (!ft || !ft.ok || result.crashed.length || result.ep) problems.push('ft.ok: ' + resultMessages(result).errors.join(' | '));
+      if (ft && ft.ok) {
+        const unit = ft.strip ? 'kN/m' : 'kN';
+        if (!st.html.startsWith('E<sub>N,d</sub> = ' + fx(ft.verdict.E, 2) + ' ' + unit + ' ≤ R<sub>N,d</sub> = ' + fx(ft.R, 2) + ' ' + unit)) problems.push('Kopfzeile: ' + st.html);
+        if (ft.settlement && !st.html.includes('s = ' + fx(ft.settlement.sCm, 2) + ' cm')) problems.push('Setzung im Kopf');
+        if ((st.level === 'bad') === ft.verdict.ok) problems.push('Urteil');
+        for (const value of [ft.sigmaF, ft.R, ft.maxLoad.Ed, ft.maxLoad.Ek, ft.terms.c, ft.terms.q, ft.terms.g, ft.pressure.sigma]) if (!card.includes(fx(value, 2))) problems.push('Karte ohne ' + fx(value, 2));
+        if (ft.settlement && !card.includes('<strong>' + fx(ft.settlement.sCm, 2) + '</strong>')) problems.push('Karte ohne s');
+        if (!/class="gb-verdict is-ok">E<sub>N,d<\/sub>/.test(card)) problems.push('Nachweis in der Karte');
+      }
+      if (!card || /NaN|undefined|Infinity/.test(card)) problems.push('Ergebniskarte');
+      if (problems.length) failed.push(feet[i].id + ': ' + problems.join(', '));
+    }
+    checks.push(check(!failed.length, 'Fundament: alle Beispiele rechnen über compute() (ohne Erddruck); Kopfzeile mit E_N,d ≤ R_N,d und s, Karte mit σ_f (drei Glieder), R_N,d, Höchstlast, Sohldruck und s' + (failed.length ? ' – ' + failed.join('; ') : '')));
+    {
+      // Dezimalstellen der Ansicht gelten auch hier
+      const ft = compute(models[0], { footing }).footing;
+      const m3 = clone(models[0]);
+      m3.view.decimals = 3;
+      checks.push(check(footingHtml(ft, { decimals: 3 }).includes(fx(ft.sigmaF, 3)) && statusOf(m3, { footing: ft, crashed: [] }, all).html.includes(fx(ft.verdict.E, 3)), 'Fundament: Karte und Kopfzeile mit den Dezimalstellen der Ansicht'));
+    }
+    {
+      // Nachweis nicht erfüllt: „>“ maskiert, Kopfzeile rot
+      const heavy = clone(models[0]);
+      heavy.footing.VG = 5000;
+      const result = compute(heavy, { footing });
+      const st = statusOf(heavy, result, all);
+      checks.push(check(result.footing.ok && !result.footing.verdict.ok && st.level === 'bad' && st.html.includes(' &gt; ') && !/ > /.test(st.html)
+        && footingHtml(result.footing).includes('gb-verdict is-bad') && footingVerdictHtml(result.footing).includes('&gt;'),
+      'Fundament: E_N,d > R_N,d → Kopfzeile rot mit maskiertem „>“, Karte ✗'));
+    }
+    {
+      // ohne Last: Höchstlast statt Nachweis
+      const free = clone(models[0]);
+      free.footing.VG = 0;
+      free.footing.VQ = 0;
+      const result = compute(free, { footing });
+      const st = statusOf(free, result, all);
+      const card = footingHtml(result.footing);
+      checks.push(check(result.footing.ok && !result.footing.verdict && /E<sub>d,max<\/sub> = /.test(st.html) && st.level !== 'bad' && card.includes('Ohne Last') && !card.includes('gb-verdict'),
+        'Fundament ohne Last: Kopfzeile und Karte nennen die Höchstlast, kein Nachweis'));
+    }
+    {
+      // zweiachsige Ausmitte: im inneren Kern σ_max/σ_min der Ecken, ausserhalb keine grösste Eckpressung
+      const rect = clone(models[1]);
+      Object.assign(rect.footing, { shape: 'rect', b: 2, l: 3, eb: 0.1, el: 0.1, zs: null });
+      const inner = footingHtml(compute(rect, { footing }).footing);
+      Object.assign(rect.footing, { eb: 0.3, el: 0.45 });
+      const outerFt = compute(rect, { footing }).footing;
+      const outer = footingHtml(outerFt);
+      checks.push(check(inner.includes('σ<sub>max</sub>') && outerFt.ok && outerFt.pressure.biaxial && !outerFt.pressure.biaxial.inCore
+        && !outer.includes('σ<sub>max</sub>') && !outer.includes('σ<sub>1</sub>') && outer.includes('nicht gerechnet'),
+      'Fundament: zweiachsige Ausmitte – im inneren Kern Eckpressungen, ausserhalb kein σ_max und keine Randwerte je Richtung'));
+      const one = clone(models[1]);
+      const oneFt = compute(one, { footing }).footing;
+      checks.push(check(footingHtml(oneFt).includes(fx(oneFt.pressure.dirs[0].sigma1, 2)) && footingHtml(oneFt).includes('b′ = b − 2·e<sub>b</sub>'), 'Fundament: einachsige Ausmitte mit Randpressungen σ₁ | σ₂ und reduzierter Breite b′'));
+    }
+    {
+      // z_s leer: keine Setzung, die Karte sagt warum
+      const plain = clone(models[0]);
+      plain.footing.zs = null;
+      const result = compute(plain, { footing });
+      checks.push(check(result.footing.ok && !result.footing.settlement && !statusOf(plain, result, all).html.includes('s = ') && footingHtml(result.footing).includes('Nicht gerechnet'),
+        'Fundament: z_s leer → keine Setzung (Kopfzeile ohne s, Karte mit Hinweis)'));
+    }
+    {
+      // Erläuterung (Setzung für die mittige Last) färbt die Kopfzeile nicht
+      const ecc = models[1];
+      const result = compute(ecc, { footing });
+      const codes = result.footing.warnings.map((w) => w.code);
+      checks.push(check(codes.length > 0 && codes.every((code) => FOOTING_NOTES.includes(code)) && statusOf(ecc, result, all).level === 'ok' && resultMessages(result).warnings.length === codes.length,
+        'Fundament: nur Erläuterungen (' + codes.join(', ') + ') → Kopfzeile grün, der Hinweis steht unter der Skizze'));
+    }
+    {
+      // kein Widerstand an der Sohle (φ = c = 0): Fehler des Rechenkerns in Kopfzeile, Karte ohne NaN
+      const weak = clone(models[0]);
+      for (const layer of weak.layers) { layer.phi = 0; layer.c = 0; }
+      const result = compute(weak, { footing });
+      const st = statusOf(weak, result, all);
+      checks.push(check(result.footing && !result.footing.ok && st.level === 'bad' && st.html.length > 10 && !/NaN|undefined/.test(footingHtml(result.footing)),
+        'Fundament: φ = c = 0 an der Sohle → Fehler in der Kopfzeile, Karte ohne NaN'));
+    }
+    {
+      // Eigene Lösung prüfen: σ_f, R_N,d, E_d,max und s
+      const ft = compute(models[0], { footing }).footing;
+      const targets = selfCheckTargets(models[0], null, { footing: ft });
+      const keys = targets.map((t) => t.key);
+      const byKey = (key) => targets.find((t) => t.key === key) || {};
+      checks.push(check(['ftSigma', 'ftR', 'ftEmax', 'ftS'].every((key) => keys.includes(key)) && byKey('ftR').unit === 'kN/m' && byKey('ftS').unit === 'cm'
+        && near(byKey('ftSigma').value, ft.sigmaF) && near(byKey('ftS').value, ft.settlement.sCm) && targets.every((t) => t.group === 'footing') && /Fundament/.test(groupTitle('footing'))
+        && !selfCheckTargets(models[0], null, {}).length && selfCheckTargets(models[1], null, { footing: compute(models[1], { footing }).footing }).find((t) => t.key === 'ftR').unit === 'kN',
+      'Eigene Lösung prüfen: σ_f, R_N,d, E_d,max und s (Streifen kN/m, Rechteck kN), ohne Ergebnis keine Felder'));
+    }
+    const solution = await tryImport('./solution-footing.js');
+    if (solution && typeof solution.footingSolution === 'function') {
+      const bad = [];
+      for (const [i, model] of models.entries()) {
+        const ft = compute(model, { footing }).footing;
+        for (const mode of ['overview', 'exam', 'explain']) {
+          const made = solution.footingSolution(model, ft, { mode, decimals: 2, start: 1, lang: 'de', sketch: { style: 'hatch' } });
+          const out = String((made && made.html) || '');
+          if (!out || /NaN|undefined/.test(out) || (out.match(/class="sol-part gb-part"/g) || []).length < 2) bad.push(feet[i].id + '/' + mode);
+        }
+      }
+      checks.push(check(!bad.length, 'Lösungsweg des Fundaments für alle Beispiele und Stufen, mit Abschnitten für die Leiste' + (bad.length ? ' – ' + bad.join(', ') : '')));
+    }
+    {
+      // Englisch: Karte, Kopfzeile, vorläufige Skizze, Beschreibung und Prüffelder ohne deutsche Wörter
+      setLanguage('en', { store: false });
+      const outputs = [];
+      for (const model of models) {
+        const result = compute(model, { footing });
+        outputs.push(plainText(footingHtml(result.footing)), plainText(statusOf(model, result, all).html), plainText(fallbackFootingFigure(model)), countsText(model));
+        outputs.push(plainText(selfCheckTargets(model, null, { footing: result.footing }).map((t) => t.label).join(' ')));
+      }
+      const free = clone(models[1]);
+      Object.assign(free.footing, { VG: 0, VQ: 0, eb: 0.3, el: 0.45, zs: null });
+      outputs.push(plainText(footingHtml(compute(free, { footing }).footing)), plainText(footingHtml(null) + footingHtml(null, { available: false })));
+      outputs.push(modeName('footing'), modeDescription('footing'), groupTitle('footing'), plainText(statusOf(models[0], compute(models[0], {}), {}).html));
+      const found = germanIn(outputs.join(' '));
+      setLanguage('de', { store: false });
+      checks.push(check(!found.length, 'Fundament auf Englisch ohne deutsche Wörter (Karte, Kopfzeile, Skizze, Prüffelder)' + (found.length ? ' – ' + found.join(', ') : '')));
+    }
+  } finally {
+    setLanguage(keepLang, { store: false });
+  }
+  return { title, checks };
+}
+
 export async function testGroups() {
   return [
     await textGroup(), linkGroup(), await fileGroup(), await exampleGroup(), modeGroup(), sheetSituationGroup(), historyGroup(),
     resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(), await familyGroup(), await sketchViewGroup(),
-    await serviceWorkerGroup(), await slopeUiGroup(),
+    await serviceWorkerGroup(), await slopeUiGroup(), await footingUiGroup(),
   ];
 }

@@ -4,7 +4,7 @@
 //
 // model = {
 //   v: 1, title: '',
-//   mode: 'earth' | 'atRest' | 'sheetPile' | 'wall' | 'slope'
+//   mode: 'earth' | 'atRest' | 'sheetPile' | 'wall' | 'slope' | 'footing'
 //         earth     Erddruck aktiv (+ passiv bei T > 0), Wasser, Kräfteparallelogramm, E_ph/E_ah
 //         atRest    Ruhedruck (K0 = 1 − sin φ), nur bis H, ohne Kohäsion und ohne passive Seite
 //         sheetPile Spundwand nach Kap. 8 + hydraulischer Grundbruch (Erddruck läuft mit, für Skizze und Lösungsweg)
@@ -13,6 +13,10 @@
 //                   die Böschungshöhe, q die Auflast auf der Krone, gws je nach slope.water die Tiefe des waagrechten
 //                   GWS unter der Krone oder der Flurabstand; nur die aktiven Schichten zählen (ab der Krone, die
 //                   unterste unbegrenzt). Schema: docs/web/schema-boeschung.md
+//         footing   Fundament: Sohldruck, Tragfähigkeit (erweiterte Formel), Setzung (js/footing.js). q ist
+//                   die Auflast neben dem Fundament, gws die Tiefe des GWS unter OK Gelände; nur die aktiven
+//                   Schichten zählen (ab OK Gelände, die unterste unbegrenzt), φ darf 0 sein (dann c > 0).
+//                   Schema: docs/web/schema-fundament.md
 //   H: 7,              Wandhöhe [m] = Tiefe der Sohle (Baugrubensohle, Gelände der passiven Seite) unter OK Gelände
 //   q: 10,             Auflast auf dem Gelände der aktiven Seite [kN/m²]
 //   qCategory: 'Q1',   'G' | 'GE' | 'Q1' | 'Q2' – nur Stützmauer: G und GE (ständig) wirken auch als haltendes Gewicht
@@ -79,6 +83,16 @@
 //                             parallel zum Gelände (gws = Flurabstand, 0 = Wasser bis OK Gelände)
 //     Freq: 1.3,              erforderliche Sicherheit F_erf (Vorgabe der Norm bzw. des Projekts)
 //   },
+//   footing: {                Fundament (nur Modus footing)
+//     shape: 'rect',          'strip' (Streifen, Lasten je m) | 'rect' (Einzelfundament b × l)
+//     b: 2, l: 3, t: 1,       Breite (kürzere Seite), Länge, Einbindetiefe [m]
+//     VG: 1000, VQ: 0,        ständige / veränderliche Last [kN bzw. kN/m], mit Eigengewicht
+//     eb: 0, el: 0,           Ausmitte in Richtung b bzw. l [m]
+//     deltaR: 0, alpha: 0, beta: 0,   Lastneigung δ_R, Sohlneigung α, Geländeneigung β [°]
+//     gammaG: 1.35, gammaQ: 1.5, gammaPhi: 1.2, gammaC: 1.5, gammaGamma: 1.0, gammaR: 1.0,
+//     zs: null,               Einflusstiefe unter der Sohle für die Setzung [m]; null = keine Setzung
+//     netPressure: false,     Setzung aus p − γ·t (Aushubentlastung)
+//   },
 //   view: { decimals: 2, pressure: 'normal' | 'overlay' | 'cohesion', style: 'simple' | 'hatch' | 'book' | 'sepia' | 'accent' },
 //          style: Zeichenstil der Skizze (Menü „Stil“: Einfach, Schraffur, Lehrbuch, Sepia, Tusche). Ältere Stände
 //          kennen nur den Haken hatch: true; sanitizeModel liest ihn als 'hatch'. Der Zoom der Skizze gehört nicht ins
@@ -86,8 +100,9 @@
 // }
 // IDs der Schichten sind ganze Zahlen ≥ 0 und bleiben beim Löschen anderer Schichten gleich.
 
-export const MODES = ['earth', 'atRest', 'sheetPile', 'wall', 'slope'];
+export const MODES = ['earth', 'atRest', 'sheetPile', 'wall', 'slope', 'footing'];
 export const SLOPE_WATER = ['level', 'parallel'];
+export const FOOTING_SHAPES = ['strip', 'rect'];
 export const DELTA_RATIOS = ['0', '1/3', '2/3'];
 export const Q_CATEGORIES = ['G', 'GE', 'Q1', 'Q2'];
 export const WALL_AXES = ['toeL', 'wallL', 'wallR', 'heelR'];
@@ -117,6 +132,10 @@ export const LIMITS = {
   u: [0, 100], coef: [0.0001, 1000], sigma: [1, 1000], Fmin: [0.1, 10],
   // Böschung: Neigung 5 … 85° (flacher ist keine Böschung, steiler eine Wand), F_erf 0.5 … 5, Auflast bis 1 km
   slopeAngle: [5, 85], Freq: [0.5, 5], qDist: [0, 1000], qWidth: [0.01, 1000],
+  // Fundament (gleich wie FOOTING_LIMITS in footing.js): φ darf 0 sein (undrainiert), Neigungen 0 … 30° wie die
+  // Gültigkeit der Neigungsfaktoren, Lastneigung bis 45°
+  footB: [0.1, 100], footL: [0.1, 1000], footT: [0, 50], footV: [0, 1e6], footE: [0, 50], deltaR: [0, 45],
+  footAngle: [0, 30], zs: [0.01, 200], phiFooting: [0, 60],
 };
 
 export const deltaRatioValue = (key) => (key === '2/3' ? 2 / 3 : key === '1/3' ? 1 / 3 : 0);
@@ -171,6 +190,21 @@ export function defaultSlope() {
   return { angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3 };
 }
 
+export function defaultFooting() {
+  return {
+    shape: 'rect', b: 2, l: 3, t: 1, VG: 1000, VQ: 0, eb: 0, el: 0, deltaR: 0, alpha: 0, beta: 0,
+    gammaG: 1.35, gammaQ: 1.5, gammaPhi: 1.2, gammaC: 1.5, gammaGamma: 1.0, gammaR: 1.0,
+    zs: null, netPressure: false,
+  };
+}
+
+// Felder des Fundaments → [Grenze in LIMITS, Einheit]; die Beiwerte nutzen LIMITS.factor
+export const FOOTING_FIELDS = {
+  b: ['footB', 'm'], l: ['footL', 'm'], t: ['footT', 'm'], VG: ['footV', ''], VQ: ['footV', ''],
+  eb: ['footE', 'm'], el: ['footE', 'm'], deltaR: ['deltaR', '°'], alpha: ['footAngle', '°'], beta: ['footAngle', '°'],
+};
+export const FOOTING_FACTOR_FIELDS = ['gammaG', 'gammaQ', 'gammaPhi', 'gammaC', 'gammaGamma', 'gammaR'];
+
 export function emptyModel() {
   return {
     v: 1, title: '', mode: 'earth',
@@ -182,6 +216,7 @@ export function emptyModel() {
     sheetPile: defaultSheetPile(),
     wall: defaultWall(5),
     slope: defaultSlope(),
+    footing: defaultFooting(),
     view: { decimals: 2, pressure: 'normal', style: DEFAULT_SKETCH_STYLE },
   };
 }
@@ -333,6 +368,14 @@ export function sanitizeModel(raw, report = null) {
     Freq: read(sl.Freq, slBase.Freq, 'slope.Freq'),
   };
 
+  // Fundament; fehlt in Ständen vor dem Modus Fundament: dann die Standardwerte
+  const ft = part(raw.footing, 'footing');
+  const ftBase = defaultFooting();
+  m.footing = { ...ftBase, shape: choose(ft.shape, FOOTING_SHAPES, ftBase.shape, 'footing.shape') };
+  for (const key of [...Object.keys(FOOTING_FIELDS), ...FOOTING_FACTOR_FIELDS]) m.footing[key] = read(ft[key], ftBase[key], `footing.${key}`);
+  m.footing.zs = read(ft.zs, null, 'footing.zs', true);
+  m.footing.netPressure = flag(ft.netPressure, false, 'footing.netPressure');
+
   const view = part(raw.view, 'view');
   const decimals = read(view.decimals, 2, 'view.decimals');
   m.view = {
@@ -372,7 +415,8 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
     if (!outside(value, limits)) return;
     add(Number.isFinite(value) ? 'valueRange' : 'valueNotNumber', field, { min: limits[0], max: limits[1], unit }, id);
   };
-  range(model.H, LIMITS.H, 'H', 'm');
+  // H zählt im Modus Fundament nicht (das Feld ist dort ausgeblendet; ein alter Wert darf nichts sperren)
+  if (model.mode !== 'footing') range(model.H, LIMITS.H, 'H', 'm');
   range(model.q, LIMITS.q, 'q', 'kN/m²');
   if (model.gws !== null) range(model.gws, LIMITS.depth, 'gws', 'm');
   // Böschung: nur Höhe, Auflast, Wasser, aktive Schichten und die eigenen Felder – Wand, passive Seite und Bauteile
@@ -390,6 +434,28 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
     if (!blank(s.qDist)) range(s.qDist, LIMITS.qDist, 'slope.qDist', 'm');
     if (!blank(s.qWidth)) range(s.qWidth, LIMITS.qWidth, 'slope.qWidth', 'm');
     range(s.Freq, LIMITS.Freq, 'slope.Freq', '');
+    return issues;
+  }
+  // Fundament: Auflast, GWS, aktive Schichten (φ ab 0, M_E) und die eigenen Felder
+  if (model.mode === 'footing') {
+    const f = model.footing && typeof model.footing === 'object' ? model.footing : {};
+    if (!activeLayers(model).length) add('noActiveLayer', 'layers');
+    for (const layer of activeLayers(model)) {
+      range(layer.h, LIMITS.h, 'layer.h', 'm', layer.id);
+      range(layer.gamma, LIMITS.gamma, 'layer.gamma', 'kN/m³', layer.id);
+      range(layer.phi, LIMITS.phiFooting, 'layer.phi', '°', layer.id);
+      range(layer.c, LIMITS.c, 'layer.c', 'kN/m²', layer.id);
+      if (layer.ME !== null) range(layer.ME, LIMITS.ME, 'layer.ME', 'MN/m²', layer.id);
+    }
+    const strip = f.shape === 'strip';
+    const vUnit = strip ? 'kN/m' : 'kN';
+    for (const [key, [limit, unit]] of Object.entries(FOOTING_FIELDS)) {
+      if (strip && (key === 'l' || key === 'el')) continue;
+      if (blank(f[key])) continue; // von Hand gebautes Modell ohne das Feld: Standardwert
+      range(f[key], LIMITS[limit], `footing.${key}`, unit || vUnit);
+    }
+    for (const key of FOOTING_FACTOR_FIELDS) if (!blank(f[key])) range(f[key], LIMITS.factor, `footing.${key}`, '');
+    if (!blank(f.zs)) range(f.zs, LIMITS.zs, 'footing.zs', 'm');
     return issues;
   }
   for (const key of ['alpha', 'beta', 'alphaP', 'betaP']) range(model[key], LIMITS.angle, key, '°');

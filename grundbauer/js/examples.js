@@ -14,6 +14,7 @@ function make(changes, layers, extra = {}) {
   if (extra.sheetPile) Object.assign(model.sheetPile, extra.sheetPile);
   if (extra.wall) Object.assign(model.wall, extra.wall);
   if (extra.slope) Object.assign(model.slope, extra.slope);
+  if (extra.footing) Object.assign(model.footing, extra.footing);
   return model;
 }
 
@@ -21,6 +22,7 @@ const EARTH = { group: 'earth', groupTitle: 'Erddruck', groupTitleEn: 'Earth pre
 const SHEET = { group: 'sheet', groupTitle: 'Spundwand', groupTitleEn: 'Sheet pile wall' };
 const WALL = { group: 'wall', groupTitle: 'Stützmauer', groupTitleEn: 'Retaining wall' };
 const SLOPE = { group: 'slope', groupTitle: 'Böschung', groupTitleEn: 'Slope' };
+const FOOTING = { group: 'footing', groupTitle: 'Fundament', groupTitleEn: 'Footing' };
 
 export const EXAMPLES = [
   {
@@ -129,5 +131,33 @@ export const EXAMPLES = [
       layer(0, 'active', 2.5, 20, 32, 2),
       layer(1, 'active', 10, 21, 30, 15),
     ], { slope: { angle: 26.565, water: 'parallel', Freq: 1.3 } }),
+  },
+  // Fundamente: frei gewählte Werte
+  {
+    id: 'fundament-streifen-kies', ...FOOTING,
+    title: 'Streifenfundament auf Kies, mittig',
+    titleEn: 'Strip footing on gravel, centric',
+    model: make({ mode: 'footing', H: 5, q: 0 }, [
+      layer(0, 'active', 0.8, 18, 30, 0, 25),
+      layer(1, 'active', 8, 20, 35, 0, 60),
+    ], { footing: { shape: 'strip', b: 1.2, t: 0.8, VG: 280, VQ: 80, zs: 4 } }),
+  },
+  {
+    id: 'fundament-einzel-ausmitte', ...FOOTING,
+    title: 'Einzelfundament mit Ausmitte, Lastneigung und Grundwasser',
+    titleEn: 'Pad footing with eccentricity, inclined load and groundwater',
+    model: make({ mode: 'footing', H: 5, q: 10, gws: 2 }, [
+      layer(0, 'active', 1, 18.5, 28, 2, 20),
+      layer(1, 'active', 10, 19.5, 26, 8, 18),
+    ], { footing: { shape: 'rect', b: 2.2, l: 2.8, t: 1.2, VG: 900, VQ: 350, eb: 0.15, deltaR: 5, zs: 6 } }),
+  },
+  {
+    id: 'fundament-ton-undrainiert', ...FOOTING,
+    title: 'Einzelfundament auf weichem Ton, undrainiert',
+    titleEn: 'Pad footing on soft clay, undrained',
+    model: make({ mode: 'footing', H: 5, q: 0 }, [
+      layer(0, 'active', 1, 18, 28, 0, 15),
+      layer(1, 'active', 12, 18.5, 0, 40, 6),
+    ], { footing: { shape: 'rect', b: 1.8, l: 1.8, t: 1, VG: 350, VQ: 100, zs: 5, netPressure: true } }),
   },
 ];

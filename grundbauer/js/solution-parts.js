@@ -14,6 +14,10 @@
 //   slopeGeo     Böschung und Boden            slopeInf    Unendlich lange Böschung
 //   slopeWedge   Starrkörper (ebene Gleitfuge)  slopeCircle Gleitkreis nach Bishop
 //   slopeProof   Nachweis (Böschung, js/solution-slope.js)
+//   footGeo      Fundament und Boden (Lasten, Bemessungswerte)      footPressure Sohldruck (Kern, reduzierte Fläche)
+//   footN        Tragfähigkeitsbeiwerte N_q, N_c, N_γ                footFactors  Korrekturfaktoren s, d, i, g, b
+//   footSigma    Bruchspannung σ_f (σ′_t, γ₂, drei Glieder)          footProof    Tragfähigkeit (R_N,d, Höchstlast, Nachweis)
+//   footSettle   Setzung (J_s am Punkt K; Fundament, js/solution-footing.js)
 
 import { L } from './i18n.js';
 import { escapeHtml } from '../shared/format.js';
@@ -37,6 +41,13 @@ const TITLES = {
   slopeWedge: ['Starrkörper', 'Rigid body'],
   slopeCircle: ['Gleitkreis nach Bishop', 'Slip circle by Bishop'],
   slopeProof: ['Nachweis', 'Check'],
+  footGeo: ['Fundament und Boden', 'Footing and soil'],
+  footPressure: ['Sohldruck', 'Base pressure'],
+  footN: ['Tragfähigkeitsbeiwerte', 'Bearing capacity factors'],
+  footFactors: ['Korrekturfaktoren', 'Correction factors'],
+  footSigma: ['Bruchspannung', 'Ultimate bearing pressure'],
+  footProof: ['Tragfähigkeit', 'Bearing capacity'],
+  footSettle: ['Setzung', 'Settlement'],
 };
 
 export const PART_KEYS = Object.keys(TITLES);

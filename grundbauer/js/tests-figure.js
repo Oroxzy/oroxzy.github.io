@@ -67,8 +67,8 @@ function withLanguage(code, fn) {
 
 export function testGroups() {
   const groups = [];
-  // Böschungen zeichnet js/slope-figure.js (eigene Tests), hier nur die Beispiele mit Erddruck
-  const solvedAll = EXAMPLES.filter((ex) => ex.model.mode !== 'slope').map((ex) => ({ ex, solved: solve(ex.model) }));
+  // Böschungen und Fundamente zeichnen eigene Module (eigene Tests), hier nur die Beispiele mit Erddruck
+  const solvedAll = EXAMPLES.filter((ex) => !['slope', 'footing'].includes(ex.model.mode)).map((ex) => ({ ex, solved: solve(ex.model) }));
 
   // ---------------------------------------------------------------- alle Beispiele, Breiten, Ansichten
   {

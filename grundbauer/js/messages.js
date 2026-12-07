@@ -7,6 +7,7 @@ import { MESSAGES as EARTH } from './messages-earth.js';
 import { MESSAGES as SHEET } from './messages-sheet.js';
 import { MESSAGES as WALL } from './messages-wall.js';
 import { MESSAGES as SLOPE } from './messages-slope.js';
+import { MESSAGES as FOOTING } from './messages-footing.js';
 
 const fmt = (value) => String(value).replace('-', '−');
 
@@ -26,6 +27,9 @@ const FIELD_NAMES = {
   betaAllLayers: () => L('β auch in tieferen Schichten', 'β in deeper layers too'), gammaStab: () => L('γ_stabil', 'γ_stab'), gammaPhi: () => 'γ_φ', gammaE: () => 'γ_E', gammaC: () => 'γ_c',
   influenceDepth: () => 't_s', Js: () => 'J_s', view: () => L('Darstellung', 'display'), decimals: () => L('Dezimalstellen', 'decimal places'),
   pressure: () => L('Druckanzeige', 'pressure display'), style: () => L('Stil der Skizze', 'sketch style'),
+  footing: () => L('Fundament', 'footing'), shape: () => L('Fundamentform', 'footing shape'), b: () => 'b', l: () => 'l', t: () => 't',
+  VG: () => 'V_G,k', VQ: () => 'V_Q,k', eb: () => 'e_b', el: () => 'e_l', deltaR: () => 'δ_R', gammaQ: () => 'γ_Q',
+  gammaGamma: () => 'γ_γ', gammaR: () => 'γ_R', zs: () => 'z_s', netPressure: () => L('Aushubentlastung', 'excavation unloading'),
 };
 export function fieldPathText(path) {
   const parts = String(path).split('.');
@@ -56,8 +60,8 @@ export const MODEL_MESSAGES = {
     `The task has ${countWord(p.count, 'soil layer', 'soil layers')}; the first ${p.max} are used.`),
 };
 
-export const AREAS = { model: MODEL_MESSAGES, earth: EARTH, sheet: SHEET, wall: WALL, slope: SLOPE };
-export const MESSAGES = Object.assign({}, MODEL_MESSAGES, EARTH, SHEET, WALL, SLOPE);
+export const AREAS = { model: MODEL_MESSAGES, earth: EARTH, sheet: SHEET, wall: WALL, slope: SLOPE, footing: FOOTING };
+export const MESSAGES = Object.assign({}, MODEL_MESSAGES, EARTH, SHEET, WALL, SLOPE, FOOTING);
 
 // Text zu { code, params }; unbekannte Codes bleiben sichtbar statt zu verschwinden.
 // opts.decimals: Nachkommastellen der Ergebnisse wie in Kopf und Karte (Meldungen mit Ergebniswerten folgen ihr)

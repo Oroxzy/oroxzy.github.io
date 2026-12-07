@@ -124,6 +124,8 @@
    rollte bei 375 px quer. */
 .gb-form td.gb-val.gb-val-wide { width: auto; min-width: 0; padding-left: 8px; }
 .gb-form td.gb-val.gb-val-wide > select { width: 0; min-width: 100%; max-width: 100%; }
+/* Fundament „Aushubentlastung“: Häkchen mit langem Text über Beschreibung und Feld – darf umbrechen (375 px) */
+.gb-form td.gb-val.gb-val-wide label.check { white-space: normal; }
 /* M4: Platzhalter („Titel (optional)“, „keines“, „0“, „–“) mit dem Kontrast der grauen Hinweise statt Browser-Grau */
 .inputs input::placeholder, .self-check input::placeholder { color: var(--muted); opacity: 1; }
 /* H3, M2: Schmale Eingabespalte (320 px, oder Schrift 150 % am Handy): Beschreibung über dem Feld statt daneben, Symbol
@@ -354,7 +356,7 @@
   .gb-solution-tools .d-seg button { flex: 1 1 0; padding-left: 6px; padding-right: 6px; }
 }
 @media screen {
-  html.sc-cover :is(#epBody, #sheetBody, #wallBody) { filter: blur(7px); pointer-events: none; user-select: none; }
+  html.sc-cover :is(#epBody, #sheetBody, #wallBody, #slopeBody, #footingBody) { filter: blur(7px); pointer-events: none; user-select: none; }
 }
 
 /* ---------- Schrift-Zoom und Fensterhöhe ----------
@@ -418,7 +420,7 @@ html.gb-split-dragging, html.gb-split-dragging * { cursor: col-resize !important
   .gb-table { font-size: 11px; }
   .gb-table th, .gb-table td { padding: 3px 7px; }
   .gb-kv { font-size: 11px; }
-  :is(#epCard, #sheetCard, #wallCard, #solutionCard) > .card-head { break-after: avoid; }
+  :is(#epCard, #sheetCard, #wallCard, #slopeCard, #footingCard, #solutionCard) > .card-head { break-after: avoid; }
   .gb-table tr, .gb-table thead, .gb-verdict { break-inside: avoid; }
   /* M5: Zwischentitel nie allein am Seitenende – weder in den Ergebniskarten noch im Lösungsweg. Der Schritt ist am
      Bildschirm ein Raster; im Ausdruck (eine Spalte, Ergebnis in der Rechnung) als Block, damit der Browser

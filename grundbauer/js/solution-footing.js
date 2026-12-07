@@ -1,0 +1,1182 @@
+// Lösungsweg Fundament (Tragfähigkeit und Setzung), Schema docs/web/schema-fundament.md, Abschnitt „Lösungsweg“.
+// Streifen- oder Einzelfundament auf waagrecht geschichtetem Boden, in sieben Abschnitten:
+//   footGeo       Fundament und Lasten (b, l, t, V_G,k, V_Q,k, E_N,d) · Boden und Bemessungswerte (φ_d, c_d, γ)
+//   footPressure  Sohlpressung (σ = V_k/(b·l), Kern, Randpressungen bzw. klaffende Fuge; nur mit Last) ·
+//                 reduzierte Fläche b′ × l′ (immer: die Formel braucht sie)
+//   footN         Tragfähigkeitsbeiwerte N_q, N_c, N_γ aus φ_d
+//   footFactors   Form und Tiefe (s, d) · Neigungen (i, g, b) mit der Zusammenstellung je Glied c, q, γ
+//   footSigma     Überlagerung σ′_t und Wichte γ₂ · die drei Glieder und σ_f
+//   footProof     Widerstand R_N,d und Höchstlast E_d,max, E_k,max · Nachweis E_N,d ≤ R_N,d (nur mit Last)
+//   footSettle    Setzungsbeiwert J_s am Punkt K · Pressung und Setzung (nur mit z_s und Last)
+// Bausteine aus shared/steps.js, Hilfen aus solution-sheet.js, Abschnittstitel aus solution-parts.js. Läuft ohne DOM
+// (Node-Tests: tests-solution-footing.js).
+//
+// footingSolution(model, ft, { mode, decimals, start, lang, sketch }) → { html, steps }
+//   ft     Ergebnis von computeFooting (footing.js); alle Ergebnisse kommen von dort, hier wird nur gezeigt und mit den
+//          gezeigten Zahlen nachgerechnet (relation() setzt „=“ oder „≈“). Die Eingaben, die ft nicht mitführt
+//          (Beiwerte γ_G … γ_R, α, β, GWS, Schichten, z_s), liest footingInput(model) wie der Rechenkern.
+//   mode   'overview' | 'exam' | 'explain' – Prüfung blendet note() und .sol-details per CSS aus, Erklärt hängt
+//          why()-Boxen an
+//   start  erste Schrittnummer; steps = Anzahl der verwendeten Nummern
+//   lang   Sprache des Aufrufs: Die Texte entstehen mit L() in der geltenden Sprache; app.js setzt sie selbst
+//   sketch Stil der Skizzen (wird angenommen; Skizzen im Lösungsweg hat das Fundament noch keine)
+//
+// Schritte ohne Inhalt entfallen: ohne Last keine Sohlpressung, kein Nachweis und keine Setzung (Widerstand und
+// Höchstlast bleiben), ohne z_s keine Setzung. Streifen: Lasten und Widerstand je Meter (kN/m). Die Hinweise des
+// Rechenkerns (ft.warnings) stehen in dem Schritt, zu dem sie gehören; unbekannte am Schluss.
+//
+// Zahlen: Eingaben ohne Informationsverlust (γ, φ, c, q, V, Winkel wie eingegeben; b, l, t, e, z mit length),
+// gerechnete Längen (b′, l′, A′, a) wie die Eingaben ohne Informationsverlust, Kern und Vergleiche mit
+// max(3, decimals), Kräfte, Spannungen und Setzungen in cm mit decimals (bei 0/1 Stellen drei gültige Ziffern),
+// φ_d mit 2 Stellen, Neigungsmass m und u mit max(4, decimals), N mit max(2, decimals), Korrekturfaktoren, arctan, J_s und γ_F mit max(3, decimals), im Nachweis
+// so viele, dass Zahl und Urteil zusammenpassen (verdict.js).
+import { L } from './i18n.js';
+import { message } from './messages.js';
+import { verdictTexts } from './verdict.js';
+import { GAMMA_W } from './model.js';
+import { footingInput } from './footing.js';
+import { fixed, escapeHtml, length } from '../shared/format.js';
+import { eq, res, note, given, why, underlined, unit, relation, checkMark, ratioText, percentText } from '../shared/steps.js';
+import { tx, hold, plainNum, factorText, stepText, solutionContext, addStep, finish } from './solution-sheet.js';
+
+// Abschnitte des Lösungswegs (Schlüssel in solution-parts.js)
+export const FOOTING_PARTS = ['footGeo', 'footPressure', 'footN', 'footFactors', 'footSigma', 'footProof', 'footSettle'];
+
+const finite = (value) => typeof value === 'number' && Number.isFinite(value);
+const EPS = 1e-9;
+const RAD = Math.PI / 180;
+const tanD = (value) => Math.tan(Number(value) * RAD);
+const sinD = (value) => Math.sin(Number(value) * RAD);
+const num = (text) => Number(String(text).replace('−', '-'));
+const isOne = (value) => Math.abs(value - 1) < 1e-12;
+// Zahl in HTML (Tabellen, Fliesstext): Minus als „−“
+const htmlNum = (text) => String(text).replace(/^-/, '−');
+// Formelzeichen im Fliesstext mit tiefgestelltem Index (wie tx() in solution-sheet.js), für fertige Texte
+const subscripts = (html) => html.replace(/([A-Za-zΑ-Ωα-ω′]+)_([A-Za-z0-9α-ω]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
+const msgList = (items, decimals) => items.map((item) => subscripts(escapeHtml(message(item, { decimals })))).join('<br>');
+const sub = (html) => `<p class="sol-sub">${html}</p>`;
+// Zeile mit Urteil (Leiste und Ergebnisspalte, js/solution-ui.js)
+const verdictRow = (html, ok) => `<div data-verdict="${ok ? 'ok' : 'bad'}">${html}</div>`;
+
+// ---------- Tabellen ----------
+const th = (html, numeric = true) => `<th${numeric ? ' class="num"' : ''}>${html}</th>`;
+const td = (html, numeric = true) => `<td${numeric ? ' class="num"' : ''}>${html}</td>`;
+const tableHtml = (cls, head, rows, foot = '') => `<div class="gb-table-wrap"><table class="sol-table ${cls}"><thead><tr>${head.join('')}</tr></thead><tbody>${rows.join('')}</tbody>${foot ? `<tfoot>${foot}</tfoot>` : ''}</table></div>`;
+// Einheitenzeile unter einer Tabelle (HTML aus tx(): maskiert, Indizes tiefgestellt)
+const unitsLine = (html) => `<p class="gb-muted gb-table-units">${html}</p>`;
+
+// ---------- Zahlen und Zeichen ----------
+
+function formats(ctx) {
+  const d = ctx.d;
+  const m = ctx.mid;
+  const m3 = Math.max(3, d);
+  return {
+    input: (v) => length(v, d), // b, l, t, e, z (Eingaben)
+    len: (v) => length(v, d), // gerechnete Längen b′, l′, A′, a (ohne Informationsverlust bis 3 Stellen)
+    len3: (v) => fixed(v, m3), // Kern, Vergleiche der Ausmitte
+    force: (v) => (d >= 2 ? fixed(v, d) : stepText(v, d)), // Lasten [kN, kN/m], Spannungen [kN/m²], Wichten, s [cm]
+    coef: (v) => fixed(v, m), // N_q, N_c, N_γ
+    fac: (v) => fixed(v, m3), // Korrekturfaktoren, arctan, J_s, γ_F, Produkte Π
+    angle: (v) => fixed(v, 2), // φ_d
+    incl: (v) => fixed(v, Math.max(4, d)), // Neigungsmass m, u
+    meter: (v) => fixed(v, Math.max(4, d + 2)), // Setzung in m
+  };
+}
+
+// Ergebniszeile „lhs = Formel = Zahlen (=|≈) Wert“; ohne final als Zwischenwert (nicht unterstrichen).
+// u: Einheit ('kN/m^2' …) oder '°'
+function line(lhs, formula, numbers, shown, u, calc, final = true) {
+  const suffix = u === '°' ? '^\\circ' : u ? unit(u) : '';
+  const value = `${shown}${suffix}`;
+  const parts = [lhs];
+  if (formula) parts.push(formula);
+  if (numbers) parts.push(hold(numbers));
+  const rel = numbers || formula ? relation(calc, shown) : '=';
+  return `${parts.join(' = ')} ${rel} ${final ? underlined(value) : value}`;
+}
+
+// Summe gezeigter Zahlen „a + b - c“ → { tex, calc }
+function sumOf(texts) {
+  let out = '';
+  let calc = 0;
+  texts.forEach((text, i) => {
+    const negative = String(text).startsWith('-') && Number(text) !== 0;
+    const abs = negative ? String(text).slice(1) : String(text);
+    calc += negative ? -Number(abs) : Number(abs);
+    if (i === 0) out = negative ? `-${abs}` : abs;
+    else out += negative ? ` - ${abs}` : ` + ${abs}`;
+  });
+  return { tex: out || '0', calc };
+}
+
+// Anzahl Nachkommastellen eines gezeigten Werts
+const decimalsOf = (text) => (String(text).split('.')[1] || '').length;
+
+// Hinweise des Rechenkerns an ihrer Stelle (jeder nur einmal)
+function warnHtml(ctx, codes) {
+  const list = ctx.warnings.filter((w) => w && codes.includes(w.code) && !ctx.placed.has(w));
+  list.forEach((w) => ctx.placed.add(w));
+  return list.length ? given(msgList(list, ctx.d)) : '';
+}
+
+const hintStep = (ctx, title, html) => addStep(ctx, title, given(html));
+
+// Aufzählung der Faktoren, die 1 sind: [[de, en], …] → eine Zeile
+function onesLine(ones) {
+  if (!ones.length) return '';
+  return given(tx(`Gleich 1: ${ones.map((o) => o[0]).join('; ')}.`, `Equal to 1: ${ones.map((o) => o[1]).join('; ')}.`));
+}
+
+// Zeichen des Grundwasserspiegels in Formeln
+const zGws = () => `z_{\\text{${L('GWS', 'GWL')}}}`;
+
+// ---------- Fundament und Boden ----------
+
+function footingStep(ctx, ft, inp) {
+  const f = ctx.f;
+  const dm = ft.dims;
+  const ld = ft.loads;
+  const fU = ctx.fU;
+  const b = f.input(dm.b);
+  const t = f.input(dm.t);
+  let body = note(ft.strip
+    ? tx('Streifenfundament: Lasten und Widerstand gelten je Meter Fundamentlänge (kN/m).', 'Strip footing: loads and resistance are given per metre of footing length (kN/m).')
+    : tx('Einzelfundament mit der Grundfläche b × l; b ist die kürzere Seite.', 'Pad footing with the base area b × l; b is the shorter side.'));
+  body += given(ft.strip
+    ? tx(`Streifenfundament, Breite b = ${b} m, Einbindetiefe t = ${t} m (Sohle unter OK Gelände).`, `Strip footing, width b = ${b} m, embedment depth t = ${t} m (base below ground level).`)
+    : tx(`Einzelfundament b × l = ${b} m × ${f.input(dm.l)} m, Einbindetiefe t = ${t} m (Sohle unter OK Gelände).`, `Pad footing b × l = ${b} m × ${f.input(dm.l)} m, embedment depth t = ${t} m (base below ground level).`));
+  body += warnHtml(ctx, ['ftSidesSwapped']);
+  const VG = plainNum(ld.VG);
+  const VQ = plainNum(ld.VQ);
+  body += given(tx(
+    `Lasten (charakteristisch, lotrecht): ständig V_G,k = ${VG} ${fU} (mit dem Eigengewicht von Fundament und Überschüttung), veränderlich V_Q,k = ${VQ} ${fU}.`,
+    `Loads (characteristic, vertical): permanent V_G,k = ${VG} ${fU} (including the self-weight of footing and backfill), variable V_Q,k = ${VQ} ${fU}.`,
+  ));
+  const de = [];
+  const en = [];
+  if (dm.eb > 0) {
+    de.push(`Ausmitte e_b = ${f.input(dm.eb)} m in Richtung b`);
+    en.push(`eccentricity e_b = ${f.input(dm.eb)} m in direction b`);
+  }
+  if (!ft.strip && dm.el > 0) {
+    de.push(`Ausmitte e_l = ${f.input(dm.el)} m in Richtung l`);
+    en.push(`eccentricity e_l = ${f.input(dm.el)} m in direction l`);
+  }
+  if (ld.deltaR > 0) {
+    de.push(`Lastneigung δ_R = ${plainNum(ld.deltaR)}° gegen die Lotrechte (in Richtung b)`);
+    en.push(`load inclination δ_R = ${plainNum(ld.deltaR)}° from the vertical (in direction b)`);
+  }
+  if (inp.alpha > 0) {
+    de.push(`Sohlneigung α = ${plainNum(inp.alpha)}°`);
+    en.push(`base inclination α = ${plainNum(inp.alpha)}°`);
+  }
+  if (inp.beta > 0) {
+    de.push(`Geländeneigung β = ${plainNum(inp.beta)}° neben dem Fundament`);
+    en.push(`ground inclination β = ${plainNum(inp.beta)}° next to the footing`);
+  }
+  const cap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+  if (de.length) body += given(tx(`${cap(de.join('; '))}.`, `${cap(en.join('; '))}.`));
+  else body += note(tx('Die Last steht mittig und lotrecht, Sohle und Gelände sind waagrecht.', 'The load is centric and vertical, base and ground are horizontal.'));
+  const gG = factorText(inp.gammaG);
+  const gQ = factorText(inp.gammaQ);
+  body += given(tx(`Lastbeiwerte γ_G = ${gG}, γ_Q = ${gQ}.`, `Load factors γ_G = ${gG}, γ_Q = ${gQ}.`));
+  if (ld.Vk > 0) {
+    const Vk = plainNum(ld.Vk);
+    if (ld.VG > 0 && ld.VQ > 0) body += eq(line('V_k', 'V_{G,k} + V_{Q,k}', `${VG} + ${VQ}`, Vk, fU, num(VG) + num(VQ), false));
+    else body += eq(`V_k = ${ld.VG > 0 ? 'V_{G,k}' : 'V_{Q,k}'} = ${Vk}${unit(fU)}`);
+    const terms = [];
+    const nums = [];
+    let calc = 0;
+    if (ld.VG > 0) {
+      terms.push('\\gamma_G \\cdot V_{G,k}');
+      nums.push(`${gG} \\cdot ${VG}`);
+      calc += num(gG) * num(VG);
+    }
+    if (ld.VQ > 0) {
+      terms.push('\\gamma_Q \\cdot V_{Q,k}');
+      nums.push(`${gQ} \\cdot ${VQ}`);
+      calc += num(gQ) * num(VQ);
+    }
+    const Vd = f.force(ld.Vd);
+    body += res(line('E_{N,d} = V_d', terms.join(' + '), nums.join(' + '), Vd, fU, calc));
+    if (ld.deltaR > 0) {
+      const dR = plainNum(ld.deltaR);
+      body += eq(line('H_d', 'V_d \\cdot \\tan\\delta_R', `${Vd} \\cdot \\tan ${dR}^\\circ`, f.force(ld.Hd), fU, num(Vd) * tanD(dR), false));
+    }
+    body += note(tx(
+      'Sohldruck und Setzung rechnen mit den charakteristischen Lasten (V_k), der Nachweis der Tragfähigkeit mit dem Bemessungswert E_N,d.',
+      'Base pressure and settlement use the characteristic loads (V_k), the bearing capacity check uses the design value E_N,d.',
+    ));
+  } else {
+    body += given(tx(
+      'Keine Last eingegeben: Gerechnet werden der Widerstand und die Höchstlast, aber kein Nachweis und keine Setzung.',
+      'No load entered: the resistance and the maximum load are calculated, but no check and no settlement.',
+    ));
+  }
+  if (ctx.explain) {
+    body += why(tx('Warum zwei Lastniveaus?', 'Why two load levels?'), [
+      tx('Sohldruck und Setzung beschreiben das Fundament im Gebrauch: Dafür zählen die Lasten, wie sie wirklich auftreten (charakteristisch). Der Nachweis der Tragfähigkeit fragt nach dem Bruch: Dort werden die Lasten mit γ_G und γ_Q vergrössert und die Festigkeit des Bodens verkleinert.',
+        'Base pressure and settlement describe the footing in service: they use the loads as they actually occur (characteristic). The bearing capacity check is about failure: there the loads are increased by γ_G and γ_Q and the strength of the soil is reduced.'),
+    ]);
+  }
+  addStep(ctx, L('Fundament und Lasten', 'Footing and loads'), body);
+}
+
+function soilStep(ctx, ft, inp) {
+  const f = ctx.f;
+  const so = ft.soil;
+  const settle = inp.zs !== null;
+  let body = note(tx(
+    'Die Schichten liegen waagrecht und zählen ab OK Gelände nach unten; die unterste reicht unbegrenzt weiter.',
+    'The layers are horizontal and count downward from ground level; the lowest one continues without limit.',
+  ));
+  const rows = inp.layers.map((layer) => {
+    const base = layer.nr === so.nr;
+    const depth = `${htmlNum(f.input(layer.top))} – ${finite(layer.bottom) ? htmlNum(f.input(layer.bottom)) : '∞'}`;
+    const cells = [td(base ? `<strong>${layer.nr}</strong>` : String(layer.nr), false), td(depth), td(plainNum(layer.gamma)), td(plainNum(layer.phi)), td(plainNum(layer.c))];
+    if (settle) cells.push(td(finite(layer.ME) && layer.ME > 0 ? plainNum(layer.ME) : '–'));
+    return `<tr${base ? ' class="gb-sol-base"' : ''}>${cells.join('')}</tr>`;
+  });
+  const head = [th(escapeHtml(L('Schicht', 'Layer')), false), th(escapeHtml(L('Tiefe', 'Depth'))), th('γ'), th('φ<sub>k</sub>'), th('c<sub>k</sub>')];
+  if (settle) head.push(th('M<sub>E</sub>'));
+  body += tableHtml('gb-sol-foot-layers', head, rows);
+  body += unitsLine(tx(
+    `Tiefe unter OK Gelände in m, γ in kN/m³ (Gesamtwichte), φ in °, c in kN/m²${settle ? ', M_E in MN/m²' : ''}`,
+    `Depth below ground level in m, γ in kN/m³ (total unit weight), φ in °, c in kN/m²${settle ? ', M_E in MN/m²' : ''}`,
+  ));
+  const gw = plainNum(GAMMA_W);
+  body += given(inp.gws !== null
+    ? tx(`Grundwasserspiegel z_GWS = ${f.input(inp.gws)} m unter OK Gelände (γ_w = ${gw} kN/m³).`, `Groundwater level z_GWL = ${f.input(inp.gws)} m below ground level (γ_w = ${gw} kN/m³).`)
+    : tx('Kein Grundwasser.', 'No groundwater.'));
+  if (inp.q > 0) {
+    body += given(tx(`Auflast neben dem Fundament q = ${plainNum(inp.q)} kN/m² (zählt in σ′_t).`, `Surcharge next to the footing q = ${plainNum(inp.q)} kN/m² (counts in σ′_t).`));
+  }
+  const boundary = inp.layers.some((layer) => layer.nr > 1 && Math.abs(layer.top - inp.t) < 1e-9);
+  const t = f.input(ft.dims.t);
+  body += given(tx(
+    `An der Sohle (Tiefe t = ${t} m) liegt Schicht ${so.nr}${boundary ? ' (an der Schichtgrenze zählt die untere)' : ''}: γ = ${plainNum(so.gamma)} kN/m³, φ_k = ${plainNum(so.phiK)}°, c_k = ${plainNum(so.cK)} kN/m².`,
+    `At the base (depth t = ${t} m) lies layer ${so.nr}${boundary ? ' (at the layer boundary the lower one counts)' : ''}: γ = ${plainNum(so.gamma)} kN/m³, φ_k = ${plainNum(so.phiK)}°, c_k = ${plainNum(so.cK)} kN/m².`,
+  ));
+  const gPhi = factorText(inp.gammaPhi);
+  const gC = factorText(inp.gammaC);
+  const gGam = factorText(inp.gammaGamma);
+  body += given(tx(`Widerstandsbeiwerte γ_φ = ${gPhi}, γ_c = ${gC}, γ_γ = ${gGam}.`, `Resistance factors γ_φ = ${gPhi}, γ_c = ${gC}, γ_γ = ${gGam}.`));
+  if (so.phiK > 0) {
+    const phiK = plainNum(so.phiK);
+    body += res(line('\\varphi_d', '\\arctan\\dfrac{\\tan\\varphi_k}{\\gamma_\\varphi}', `\\arctan\\dfrac{\\tan ${phiK}^\\circ}{${gPhi}}`, f.angle(so.phiD), '°', Math.atan(tanD(phiK) / num(gPhi)) / RAD));
+  } else {
+    body += given(tx('φ_k = 0 (undrainiert, c_u als c): φ_d = 0.', 'φ_k = 0 (undrained, c_u as c): φ_d = 0.'));
+    body += res(`\\varphi_d = ${underlined('0^\\circ')}`);
+  }
+  if (so.cK > 0) {
+    body += res(line('c_d', '\\dfrac{c_k}{\\gamma_c}', `\\dfrac{${plainNum(so.cK)}}{${gC}}`, f.force(so.cD), 'kN/m^2', num(plainNum(so.cK)) / num(gC)));
+  } else {
+    body += res(`c_d = c_k = ${underlined(`0${unit('kN/m^2')}`)}`);
+  }
+  if (isOne(inp.gammaGamma)) {
+    body += note(tx(`γ_γ = ${gGam}: Die Wichten bleiben, wie sie sind (γ_d = γ).`, `γ_γ = ${gGam}: the unit weights stay as they are (γ_d = γ).`));
+  } else {
+    body += eq(line('\\gamma_d', '\\dfrac{\\gamma}{\\gamma_\\gamma}', `\\dfrac{${plainNum(so.gamma)}}{${gGam}}`, f.force(so.gammaD), 'kN/m^3', so.gamma / num(gGam), false));
+    body += note(tx('Alle Wichten (auch über der Sohle) werden durch γ_γ geteilt.', 'All unit weights (also above the base) are divided by γ_γ.'));
+  }
+  if (ctx.explain) {
+    body += why(tx('Wie wirken die Widerstandsbeiwerte?', 'How do the resistance factors work?'), [
+      tx('γ_φ teilt tan φ, nicht den Winkel selbst: φ_d = arctan(tan φ_k / γ_φ). γ_c teilt die Kohäsion. So steckt ein Teil der Sicherheit in der Festigkeit des Bodens; die Beiwerte N und die Korrekturfaktoren werden mit φ_d gerechnet.',
+        'γ_φ divides tan φ, not the angle itself: φ_d = arctan(tan φ_k / γ_φ). γ_c divides the cohesion. In this way part of the safety lies in the strength of the soil; the factors N and the correction factors are calculated with φ_d.'),
+    ]);
+  }
+  addStep(ctx, L('Boden und Bemessungswerte', 'Soil and design values'), body);
+}
+
+// ---------- Sohldruck ----------
+
+// Kern, Randpressungen bzw. klaffende Fuge in einer Richtung (einachsig mit allen Zeilen, zweiachsig nur der Kern)
+function directionHtml(ctx, ft, item, sigma, biaxial) {
+  const f = ctx.f;
+  const dir = item.dir === 'l' ? 'l' : 'b';
+  const other = dir === 'b' ? 'l' : 'b';
+  const e = f.input(item.e);
+  const side = f.input(item.side);
+  const Vk = plainNum(ft.loads.Vk);
+  let out = biaxial ? sub(tx(`Richtung ${dir}: e_${dir} = ${e} m`, `Direction ${dir}: e_${dir} = ${e} m`)) : '';
+  const kern = f.len3(item.kern);
+  out += eq(line(`\\dfrac{${dir}}{6}`, '', `\\dfrac{${side}}{6}`, kern, 'm', num(side) / 6, false));
+  const core = verdictTexts(item.e, item.kern, item.inCore, ctx.m3, 'le');
+  if (item.inCore) {
+    out += res(`e_${dir} = ${underlined(core.value)} \\le \\dfrac{${dir}}{6} = ${core.limit}${unit('m')}${checkMark(true)}`);
+    if (biaxial) return out;
+    out += note(tx('Die Resultierende liegt im Kern: Die ganze Sohle ist gedrückt, der Sohldruck ist trapezförmig. σ₁ wirkt am Rand auf der Seite der Ausmitte, σ₂ am anderen Rand.',
+      'The resultant lies within the core: the whole base is in compression, the base pressure is trapezoidal. σ₁ acts at the edge on the side of the eccentricity, σ₂ at the other edge.'));
+    const r = (6 * num(e)) / num(side);
+    const frac = `\\dfrac{6 \\cdot ${e}}{${side}}`;
+    out += res(line('\\sigma_1', `\\sigma \\cdot \\left(1 + \\dfrac{6 e_${dir}}{${dir}}\\right)`, `${sigma} \\cdot \\left(1 + ${frac}\\right)`, f.force(item.sigma1), 'kN/m^2', num(sigma) * (1 + r)));
+    out += res(line('\\sigma_2', `\\sigma \\cdot \\left(1 - \\dfrac{6 e_${dir}}{${dir}}\\right)`, `${sigma} \\cdot \\left(1 - ${frac}\\right)`, f.force(item.sigma2), 'kN/m^2', Math.max(0, num(sigma) * (1 - r))));
+    return out;
+  }
+  out += res(`e_${dir} = ${underlined(core.value)} > \\dfrac{${dir}}{6} = ${core.limit}${unit('m')}`);
+  if (biaxial) return out;
+  out += note(tx(
+    'Die Resultierende liegt ausserhalb des Kerns: Die Fuge klafft. Der Boden nimmt keinen Zug auf; gedrückt bleibt ein Dreieck. a ist der Abstand der Resultierenden vom gedrückten Rand; sie sitzt im Schwerpunkt des Dreiecks, darum ist die gedrückte Breite 3a.',
+    'The resultant lies outside the core: the joint gapes. The soil takes no tension; only a triangle stays in compression. a is the distance of the resultant from the compressed edge; it sits at the centroid of the triangle, hence the compressed width is 3a.',
+  ));
+  const half = f.len(item.side / 2);
+  const a = f.len(item.a);
+  out += eq(line('a', `\\dfrac{${dir}}{2} - e_${dir}`, `${half} - ${e}`, a, 'm', num(half) - num(e), false));
+  const contact = `${dir}_{\\text{${L('Druck', 'contact')}}}`;
+  const c = f.len(item.contact);
+  out += eq(line(contact, '3a', `3 \\cdot ${a}`, c, 'm', 3 * num(a), false));
+  const sigma1 = f.force(item.sigma1);
+  if (ft.strip) {
+    out += res(line('\\sigma_1', '\\dfrac{2 V_k}{3a}', `\\dfrac{2 \\cdot ${Vk}}{3 \\cdot ${a}}`, sigma1, 'kN/m^2', (2 * num(Vk)) / (3 * num(a))));
+  } else {
+    const cross = f.input(dir === 'b' ? ft.dims.l : ft.dims.b);
+    out += res(line('\\sigma_1', `\\dfrac{2 V_k}{3a \\cdot ${other}}`, `\\dfrac{2 \\cdot ${Vk}}{3 \\cdot ${a} \\cdot ${cross}}`, sigma1, 'kN/m^2', (2 * num(Vk)) / (3 * num(a) * num(cross))));
+  }
+  out += res(`\\sigma_2 = ${underlined(`0${unit('kN/m^2')}`)}`);
+  const ok = Boolean(ft.pressure.halfOk);
+  const third = verdictTexts(item.e, item.side / 3, ok, ctx.m3, 'le');
+  out += res(`e_${dir} = ${underlined(third.value)} ${ok ? '\\le' : '>'} \\dfrac{${dir}}{3} = ${third.limit}${unit('m')}${checkMark(ok)}`);
+  out += note(tx(
+    'Regel: Die Fuge darf höchstens bis zur Mitte der Sohle klaffen – die gedrückte Breite 3a ist mindestens die halbe Seite, gleichbedeutend mit e ≤ Seite/3.',
+    'Rule: the joint may gape at most up to the middle of the base – the compressed width 3a is at least half the side, equivalent to e ≤ side/3.',
+  ));
+  return out;
+}
+
+// Zweiachsige Ausmitte: Kern der Rechteckfläche (Raute) bzw. klaffende Ecke
+function biaxialHtml(ctx, ft, sigma) {
+  const f = ctx.f;
+  const dm = ft.dims;
+  const p = ft.pressure;
+  const bx = p.biaxial;
+  const eb = f.input(dm.eb);
+  const el = f.input(dm.el);
+  const b = f.input(dm.b);
+  const l = f.input(dm.l);
+  let out = sub(tx('Beide Ausmitten zusammen', 'Both eccentricities together'));
+  const u = (6 * dm.eb) / dm.b + (6 * dm.el) / dm.l;
+  const uS = f.fac(u);
+  const formula = '\\dfrac{6 e_b}{b} + \\dfrac{6 e_l}{l}';
+  const numbers = `\\dfrac{6 \\cdot ${eb}}{${b}} + \\dfrac{6 \\cdot ${el}}{${l}}`;
+  const calc = (6 * num(eb)) / num(b) + (6 * num(el)) / num(l);
+  if (bx.inCore) {
+    out += res(`${line(formula, '', numbers, uS, '', calc)} \\le 1${checkMark(true)}`);
+    out += note(tx(
+      'Die Resultierende liegt im Kern der Rechteckfläche (einer Raute mit den Spitzen auf b/6 und l/6): Die ganze Sohle ist gedrückt. Die grösste und die kleinste Pressung wirken in zwei gegenüberliegenden Ecken.',
+      'The resultant lies within the core of the rectangle (a rhombus with its corners at b/6 and l/6): the whole base is in compression. The largest and the smallest pressure act at two opposite corners.',
+    ));
+    const corners = bx.corners || {};
+    out += res(line('\\sigma_{\\max}', `\\sigma \\cdot \\left(1 + ${formula}\\right)`, `${sigma} \\cdot (1 + ${uS})`, f.force(corners.max), 'kN/m^2', num(sigma) * (1 + num(uS))));
+    out += res(line('\\sigma_{\\min}', `\\sigma \\cdot \\left(1 - ${formula}\\right)`, `${sigma} \\cdot (1 - ${uS})`, f.force(corners.min), 'kN/m^2', Math.max(0, num(sigma) * (1 - num(uS)))));
+    return out;
+  }
+  out += res(`${line(formula, '', numbers, uS, '', calc)} > 1`);
+  out += note(tx(
+    'Die Resultierende liegt ausserhalb des Kerns: Eine Ecke der Sohle hebt ab (klaffende Fuge). Die grösste Eckpressung ist dann nicht gerechnet; Randpressungen je Richtung wären kein Maximum. Die Fuge darf höchstens bis zum Schwerpunkt der Sohle reichen.',
+    'The resultant lies outside the core: one corner of the base lifts off (gaping joint). The largest corner pressure is then not calculated; edge pressures for each direction would not be a maximum. The joint may reach at most to the centroid of the base.',
+  ));
+  const ok = Boolean(p.halfOk);
+  const ratio = (dm.eb / dm.b) ** 2 + (dm.el / dm.l) ** 2;
+  const shown = verdictTexts(ratio, 1 / 9, ok, ctx.m3, 'le');
+  const rcalc = (num(eb) / num(b)) ** 2 + (num(el) / num(l)) ** 2;
+  out += res(`\\left(\\dfrac{e_b}{b}\\right)^2 + \\left(\\dfrac{e_l}{l}\\right)^2 = ${hold(`\\left(\\dfrac{${eb}}{${b}}\\right)^2 + \\left(\\dfrac{${el}}{${l}}\\right)^2`)} ${relation(rcalc, shown.value)} ${underlined(shown.value)} ${ok ? '\\le' : '>'} \\dfrac{1}{9} = ${shown.limit}${checkMark(ok)}`);
+  return out;
+}
+
+function pressureStep(ctx, ft) {
+  const p = ft.pressure;
+  const f = ctx.f;
+  const dm = ft.dims;
+  const Vk = plainNum(ft.loads.Vk);
+  const b = f.input(dm.b);
+  const dirs = Array.isArray(p.dirs) ? p.dirs : [];
+  const centric = !dirs.length;
+  const sigma = f.force(p.sigma);
+  let body = note(tx(
+    'Der Sohldruck zeigt, wie die Last auf den Boden drückt. Er wird mit den charakteristischen Lasten gerechnet (ohne Lastbeiwerte).',
+    'The base pressure shows how the load presses on the soil. It is calculated with the characteristic loads (without load factors).',
+  ));
+  const sigmaLine = ft.strip
+    ? line('\\sigma', '\\dfrac{V_k}{b}', `\\dfrac{${Vk}}{${b}}`, sigma, 'kN/m^2', num(Vk) / num(b), centric)
+    : line('\\sigma', '\\dfrac{V_k}{b \\cdot l}', `\\dfrac{${Vk}}{${b} \\cdot ${f.input(dm.l)}}`, sigma, 'kN/m^2', num(Vk) / (num(b) * num(f.input(dm.l))), centric);
+  body += centric ? res(sigmaLine) : eq(sigmaLine);
+  if (centric) {
+    body += note(tx('Die Last steht mittig: Der Sohldruck ist über die ganze Sohle gleich gross.', 'The load is centric: the base pressure is the same over the whole base.'));
+  } else {
+    const biaxial = dirs.length > 1 && Boolean(p.biaxial);
+    for (const item of dirs) body += directionHtml(ctx, ft, item, sigma, biaxial);
+    if (biaxial) body += biaxialHtml(ctx, ft, sigma);
+  }
+  body += warnHtml(ctx, ['ftGapOverHalf']);
+  if (ctx.explain) {
+    body += why(tx('Kern und klaffende Fuge', 'Core and gaping joint'), [
+      tx('Liegt die Resultierende im mittleren Drittel der Sohle (e ≤ b/6), ist die ganze Sohle gedrückt und der Sohldruck trapezförmig. Liegt sie weiter aussen, entstünde am anderen Rand Zug; der Boden nimmt keinen Zug auf, die Fuge klafft und der Druck verteilt sich als Dreieck über 3a.',
+        'If the resultant lies in the middle third of the base (e ≤ b/6), the whole base is in compression and the base pressure is trapezoidal. If it lies further out, tension would occur at the other edge; the soil takes no tension, the joint gapes and the pressure spreads as a triangle over 3a.'),
+    ]);
+  }
+  addStep(ctx, L('Sohlpressung', 'Contact pressure'), body);
+}
+
+function areaStep(ctx, ft) {
+  const f = ctx.f;
+  const dm = ft.dims;
+  const eccentric = dm.eb > 0 || (!ft.strip && dm.el > 0);
+  let body = note(eccentric
+    ? tx('Die Tragfähigkeitsformel gilt für eine mittige Last. Bei Ausmitte rechnet man mit der reduzierten Fläche, in deren Schwerpunkt die Last steht: Jede Seite wird um die doppelte Ausmitte kürzer.',
+      'The bearing capacity formula applies to a centric load. With eccentricity the reduced area is used, at whose centroid the load acts: each side becomes shorter by twice the eccentricity.')
+    : tx('Die Last steht mittig: Die ganze Sohle trägt, die reduzierte Fläche ist die ganze Fläche.', 'The load is centric: the whole base carries, the reduced area is the whole area.'));
+  body += given(tx('Reduzierte Breite b′ und Länge l′ (auch b̄ und l̄ geschrieben).', 'Reduced width b′ and length l′ (also written b̄ and l̄).'));
+  const b = f.input(dm.b);
+  const bE = f.len(dm.bEff);
+  if (dm.eb > 0) {
+    const eb = f.input(dm.eb);
+    body += res(line("b'", 'b - 2 e_b', `${b} - 2 \\cdot ${eb}`, bE, 'm', num(b) - 2 * num(eb)));
+  } else {
+    body += res(`b' = b = ${underlined(`${bE}${unit('m')}`)}`);
+  }
+  let lE = '1';
+  if (ft.strip) {
+    body += given(tx('Streifen: je Meter Länge, l′ = l = 1 m.', 'Strip: per metre of length, l′ = l = 1 m.'));
+  } else if (dm.el > 0) {
+    lE = f.len(dm.lEff);
+    const l = f.input(dm.l);
+    const el = f.input(dm.el);
+    body += res(line("l'", 'l - 2 e_l', `${l} - 2 \\cdot ${el}`, lE, 'm', num(l) - 2 * num(el)));
+  } else {
+    lE = f.len(dm.lEff);
+    body += res(`l' = l = ${underlined(`${lE}${unit('m')}`)}`);
+  }
+  const A = f.len(dm.AEff);
+  body += res(ft.strip
+    ? line("A'", "b' \\cdot 1\\,\\text{m}", '', A, 'm^2', num(bE))
+    : line("A'", "b' \\cdot l'", `${bE} \\cdot ${lE}`, A, 'm^2', num(bE) * num(lE)));
+  if (ft.pressure && eccentric) {
+    const Vk = plainNum(ft.loads.Vk);
+    body += eq(line("\\sigma'", "\\dfrac{V_k}{A'}", `\\dfrac{${Vk}}{${A}}`, f.force(ft.pressure.sigmaEff), 'kN/m^2', num(Vk) / num(A), false));
+    body += note(tx('σ′ ist die mittlere Pressung auf der reduzierten Fläche.', 'σ′ is the mean pressure on the reduced area.'));
+  }
+  if (dm.effSwapped) {
+    body += warnHtml(ctx, ['ftEffSwapped']);
+    body += res(`b' = ${underlined(`${f.len(dm.bForm)}${unit('m')}`)},\\qquad l' = ${underlined(`${f.len(dm.lForm)}${unit('m')}`)}`);
+    body += note(tx('Ab hier ist b′ die kürzere Seite der reduzierten Fläche.', 'From here on b′ is the shorter side of the reduced area.'));
+  }
+  if (ctx.explain) {
+    body += why(tx('Warum eine reduzierte Fläche?', 'Why a reduced area?'), [
+      tx('Die Tragfähigkeitsformel kennt nur eine mittige Last. Man ersetzt die Sohle darum durch die grösste Fläche, deren Schwerpunkt im Angriffspunkt der Last liegt – je Richtung um 2e kleiner. Fläche und Widerstand werden so kleiner; das liegt auf der sicheren Seite.',
+        'The bearing capacity formula only knows a centric load. The base is therefore replaced by the largest area whose centroid lies at the point where the load acts – smaller by 2e in each direction. Area and resistance become smaller; this is on the safe side.'),
+    ]);
+  }
+  addStep(ctx, L('Reduzierte Fläche', 'Reduced area'), body);
+}
+
+// ---------- Tragfähigkeitsbeiwerte ----------
+
+function nStep(ctx, ft) {
+  const f = ctx.f;
+  const N = ft.N;
+  const phiD = ft.soil.phiD;
+  let body = note(tx('Die Tragfähigkeitsbeiwerte hängen nur vom Reibungswinkel ab. Eingesetzt wird der Bemessungswert φ_d.', 'The bearing capacity factors only depend on the friction angle. The design value φ_d is used.'));
+  if (phiD > EPS) {
+    const phi = f.angle(phiD);
+    const p = num(phi);
+    const Nq = f.coef(N.Nq);
+    body += res(line('N_q', 'e^{\\pi \\cdot \\tan\\varphi_d} \\cdot \\tan^2\\left(45^\\circ + \\dfrac{\\varphi_d}{2}\\right)',
+      `e^{\\pi \\cdot \\tan ${phi}^\\circ} \\cdot \\tan^2\\left(45^\\circ + \\dfrac{${phi}^\\circ}{2}\\right)`, Nq, '', Math.exp(Math.PI * tanD(p)) * tanD(45 + p / 2) ** 2));
+    body += res(line('N_c', '(N_q - 1) \\cdot \\cot\\varphi_d', `(${Nq} - 1) \\cdot \\cot ${phi}^\\circ`, f.coef(N.Nc), '', (num(Nq) - 1) / tanD(p)));
+    body += res(line('N_\\gamma', '1.8 \\cdot (N_q - 1) \\cdot \\tan\\varphi_d', `1.8 \\cdot (${Nq} - 1) \\cdot \\tan ${phi}^\\circ`, f.coef(N.Ng), '', 1.8 * (num(Nq) - 1) * tanD(p)));
+  } else {
+    body += given(tx('φ_d = 0 (undrainiert): Reibung trägt nichts, es zählt nur die Kohäsion.', 'φ_d = 0 (undrained): friction carries nothing, only the cohesion counts.'));
+    body += res(line('N_c', '\\pi + 2', '', f.coef(N.Nc), '', Math.PI + 2));
+    body += res(`N_q = ${underlined('1')},\\qquad N_\\gamma = ${underlined('0')}`);
+  }
+  if (ctx.explain) {
+    body += why(tx('Woher kommen N_q, N_c und N_γ?', 'Where do N_q, N_c and N_γ come from?'), [
+      tx('N_q und N_c folgen aus dem Bruchkörper nach Prandtl: ein Keil unter der Sohle, eine logarithmische Spirale und ein Keil daneben, der bis zur Oberfläche reicht. Für N_γ gibt es keine geschlossene Lösung; hier gilt die Näherung von Brinch Hansen.',
+        'N_q and N_c follow from the failure mechanism by Prandtl: a wedge below the base, a logarithmic spiral and a wedge beside it reaching up to the surface. There is no closed solution for N_γ; the approximation by Brinch Hansen is used here.'),
+      tx('Alle drei wachsen sehr stark mit φ: Wenige Grad mehr Reibung geben ein Vielfaches an Tragfähigkeit. Darum zählt der Bemessungswert φ_d so viel.',
+        'All three grow very strongly with φ: a few degrees more friction give several times the bearing capacity. That is why the design value φ_d matters so much.'),
+    ]);
+  }
+  addStep(ctx, L('Beiwerte aus dem Reibungswinkel', 'Factors from the friction angle'), body);
+}
+
+// ---------- Korrekturfaktoren ----------
+
+function shapeDepthStep(ctx, ft) {
+  const f = ctx.f;
+  const F = ft.factors;
+  const dm = ft.dims;
+  const phiD = ft.soil.phiD;
+  const ones = [];
+  let body = note(tx(
+    'Korrekturfaktoren passen die Grundformel (Streifen, Sohle an der Oberfläche, lotrechte Last, waagrechtes Gelände) an den wirklichen Fall an – je einer für das Kohäsions-, das Tiefen- und das Breitenglied (Index c, q, γ). Gerechnet wird mit φ_d und der reduzierten Fläche.',
+    'Correction factors adapt the basic formula (strip, base at the surface, vertical load, level ground) to the actual case – one each for the cohesion, the depth and the width term (index c, q, γ). They are calculated with φ_d and the reduced area.',
+  ));
+  if (ft.strip) {
+    ones.push(['s_c, s_q, s_γ (Streifen)', 's_c, s_q, s_γ (strip)']);
+  } else {
+    body += sub(tx('Form', 'Shape'));
+    const bS = f.len(dm.bForm);
+    const lS = f.len(dm.lForm);
+    const Nq = f.coef(ft.N.Nq);
+    const Nc = f.coef(ft.N.Nc);
+    body += res(line('s_c = s_q', "1 + \\dfrac{b'}{l'} \\cdot \\dfrac{N_q}{N_c}", `1 + \\dfrac{${bS}}{${lS}} \\cdot \\dfrac{${Nq}}{${Nc}}`, f.fac(F.s.c), '', 1 + (num(bS) / num(lS)) * (num(Nq) / num(Nc))));
+    body += res(line('s_\\gamma', "1 - 0.4 \\cdot \\dfrac{b'}{l'}", `1 - 0.4 \\cdot \\dfrac{${bS}}{${lS}}`, f.fac(F.s.g), '', 1 - (0.4 * num(bS)) / num(lS)));
+  }
+  body += sub(tx('Tiefe', 'Depth'));
+  if (dm.t > EPS) {
+    const k = f.fac(F.d.k);
+    const t = f.input(dm.t);
+    const b = f.input(dm.b);
+    body += eq(line('\\arctan\\dfrac{t}{b}', '', `\\arctan\\dfrac{${t}}{${b}}`, k, 'rad', Math.atan(num(t) / num(b)), false));
+    body += note(tx('arctan(t/b) im Bogenmass, mit der ganzen Breite b – auch wenn t kleiner als b ist.', 'arctan(t/b) in radians, with the full width b – also when t is smaller than b.'));
+    body += res(line('d_c', '1 + 0.4 \\cdot \\arctan\\dfrac{t}{b}', `1 + 0.4 \\cdot ${k}`, f.fac(F.d.c), '', 1 + 0.4 * num(k)));
+    if (phiD > EPS) {
+      const phi = f.angle(phiD);
+      // Beiwert vor arctan(t/b) zuerst für sich: die Zahlenzeile von d_q bleibt so auch auf dem Telefon einzeilig
+      const kq = 2 * tanD(phi) * (1 - sinD(phi)) ** 2;
+      const kqS = f.fac(kq);
+      body += eq(line('2 \\tan\\varphi_d \\cdot (1 - \\sin\\varphi_d)^2', '', `2 \\tan ${phi}^\\circ \\cdot (1 - \\sin ${phi}^\\circ)^2`, kqS, '', kq, false));
+      body += res(line('d_q', '1 + 2 \\tan\\varphi_d \\cdot (1 - \\sin\\varphi_d)^2 \\cdot \\arctan\\dfrac{t}{b}', `1 + ${kqS} \\cdot ${k}`, f.fac(F.d.q), '', 1 + num(kqS) * num(k)));
+    } else {
+      ones.push(['d_q (φ_d = 0)', 'd_q (φ_d = 0)']);
+    }
+    ones.push(['d_γ', 'd_γ']);
+  } else {
+    body += given(tx('t = 0: Die Sohle liegt an der Oberfläche.', 't = 0: the base lies at the surface.'));
+    ones.push(['d_c, d_q, d_γ (t = 0)', 'd_c, d_q, d_γ (t = 0)']);
+  }
+  body += onesLine(ones);
+  if (ctx.explain) {
+    body += why(tx('Warum Form- und Tiefenfaktoren?', 'Why shape and depth factors?'), [
+      tx('Die Grundformel gilt für einen unendlich langen Streifen an der Oberfläche. Unter einem Rechteck kann der Boden auch zu den Stirnseiten ausweichen: Das Kohäsions- und das Tiefenglied wachsen (s_c, s_q > 1), das Breitenglied nimmt ab (s_γ < 1).',
+        'The basic formula applies to an infinitely long strip at the surface. Below a rectangle the soil can also escape towards the ends: the cohesion and depth terms grow (s_c, s_q > 1), the width term decreases (s_γ < 1).'),
+      tx('Liegt die Sohle tiefer, muss der Bruchkörper zusätzlich den Boden über der Sohle abscheren. σ′_t erfasst dessen Gewicht, nicht aber seine Festigkeit – das tun die Tiefenfaktoren d_c und d_q.',
+        'If the base lies deeper, the failure mechanism must also shear through the soil above the base. σ′_t captures its weight, but not its strength – the depth factors d_c and d_q do that.'),
+    ]);
+  }
+  addStep(ctx, L('Form und Tiefe', 'Shape and depth'), body);
+}
+
+function inclinationStep(ctx, ft, inp) {
+  const f = ctx.f;
+  const F = ft.factors;
+  const ld = ft.loads;
+  const phiD = ft.soil.phiD;
+  const phi = f.angle(phiD);
+  const ones = [];
+  let body = note(tx('Eine schräge Last, ein geneigtes Gelände und eine geneigte Sohle mindern die Tragfähigkeit.', 'An inclined load, sloping ground and an inclined base reduce the bearing capacity.'));
+  // Lastneigung (Brinch Hansen): m = H_d/(V_d + A′·c_d·cot φ_d), ohne Kohäsion m = tan δ_R; φ_d = 0: u = H_d/(A′·c_d)
+  if (ld.deltaR > 0) {
+    body += sub(tx('Lastneigung', 'Load inclination'));
+    const dR = plainNum(ld.deltaR);
+    const needsH = ld.adhesion > 0 || !(phiD > EPS);
+    let V = '';
+    let H = '';
+    if (needsH) {
+      if (ld.Vk > 0) {
+        V = f.force(ld.Vd);
+        H = f.force(ld.Hd);
+      } else {
+        // ohne Last gelten die Faktoren bei der Höchstlast (Rechenkern: loads.at)
+        V = f.force(ld.at);
+        H = f.force(ld.at * tanD(ld.deltaR));
+        body += given(tx(`Ohne Last gelten die Faktoren bei der Höchstlast V_d = E_d,max = ${V} ${ctx.fU} (siehe Widerstand und Höchstlast).`, `Without load the factors apply at the maximum load V_d = E_d,max = ${V} ${ctx.fU} (see resistance and maximum load).`));
+        body += eq(line('H_d', 'V_d \\cdot \\tan\\delta_R', `${V} \\cdot \\tan ${dR}^\\circ`, H, ctx.fU, num(V) * tanD(dR), false));
+      }
+    }
+    const A = f.len(ft.dims.AEff);
+    const cD = f.force(ft.soil.cD);
+    if (phiD > EPS) {
+      let mS = f.incl(F.i.m);
+      if (ld.adhesion > 0) {
+        body += given(tx(
+          'Mit Kohäsion zählt nach Brinch Hansen auch die Haftung in der Sohle (Adhäsion A′ · c_d · cot φ_d); ohne Kohäsion wäre m = tan δ_R. Die i-Faktoren hängen so vom Betrag der Last ab und gelten für V_d.',
+          'With cohesion, Brinch Hansen also counts the adhesion in the base (A′ · c_d · cot φ_d); without cohesion m = tan δ_R. The i factors thus depend on the magnitude of the load and apply to V_d.',
+        ));
+        const adh = f.force(ld.adhesion);
+        body += eq(line("A' \\cdot c_d \\cdot \\cot\\varphi_d", '', `${A} \\cdot ${cD} \\cdot \\cot ${phi}^\\circ`, adh, ctx.fU, (num(A) * num(cD)) / tanD(phi), false));
+        body += res(line('m', "\\dfrac{H_d}{V_d + A' \\cdot c_d \\cdot \\cot\\varphi_d}", `\\dfrac{${H}}{${V} + ${adh}}`, mS, '', num(H) / (num(V) + num(adh))));
+      } else {
+        body += res(line('m', '\\dfrac{H_d}{V_d} = \\tan\\delta_R', `\\tan ${dR}^\\circ`, mS, '', tanD(dR)));
+        body += note(tx('Ohne Kohäsion ist das Neigungsmass m einfach das Verhältnis H/V = tan δ_R.', 'Without cohesion the inclination measure m is simply the ratio H/V = tan δ_R.'));
+      }
+      mS = num(mS);
+      const iq = f.fac(F.i.q);
+      body += res(line('i_q', '(1 - 0.5 \\cdot m)^5', `(1 - 0.5 \\cdot ${f.incl(F.i.m)})^5`, iq, '', (1 - 0.5 * mS) ** 5));
+      if (inp.alpha > 0) {
+        const a = plainNum(inp.alpha);
+        body += res(line('i_\\gamma', '\\left(1 - \\left(0.7 - \\dfrac{\\alpha}{450^\\circ}\\right) \\cdot m\\right)^5',
+          `\\left(1 - \\left(0.7 - \\dfrac{${a}^\\circ}{450^\\circ}\\right) \\cdot ${f.incl(F.i.m)}\\right)^5`, f.fac(F.i.g), '', (1 - (0.7 - num(a) / 450) * mS) ** 5));
+      } else {
+        body += res(line('i_\\gamma', '(1 - 0.7 \\cdot m)^5', `(1 - 0.7 \\cdot ${f.incl(F.i.m)})^5`, f.fac(F.i.g), '', (1 - 0.7 * mS) ** 5));
+        body += note(tx('Bei geneigter Sohle stünde statt 0.7 der Wert 0.7 − α/450°.', 'With an inclined base, 0.7 − α/450° would replace 0.7.'));
+      }
+      const Nq = f.coef(ft.N.Nq);
+      const formula = 'i_q - \\dfrac{1 - i_q}{N_q - 1}';
+      const numbers = `${iq} - \\dfrac{1 - ${iq}}{${Nq} - 1}`;
+      const calc = num(iq) - (1 - num(iq)) / (num(Nq) - 1);
+      if (!F.icClipped) {
+        body += res(line('i_c', formula, numbers, f.fac(F.i.c), '', calc));
+      } else {
+        const raw = finite(F.icRaw) ? F.icRaw : calc;
+        body += eq(`${line('i_c', formula, numbers, f.fac(raw), '', calc, false)} < 0`);
+        body += res(`i_c = ${underlined('0')}`);
+        body += warnHtml(ctx, ['ftIcClipped']);
+      }
+    } else {
+      // undrainiert: i_q = i_γ = 1, i_c = 0.5 + 0.5·√(1 − u)
+      body += given(tx('φ_d = 0 (undrainiert): Für i_c zählt das Verhältnis u der waagrechten Last zur Haftung A′ · c_d in der Sohle.', 'φ_d = 0 (undrained): for i_c the ratio u of the horizontal load to the adhesion A′ · c_d in the base counts.'));
+      const uS = f.incl(F.u);
+      body += eq(line('u', "\\dfrac{H_d}{A' \\cdot c_d}", `\\dfrac{${H}}{${A} \\cdot ${cD}}`, uS, '', num(H) / (num(A) * num(cD)), false));
+      if (!F.slides) {
+        body += res(line('i_c', '0.5 + 0.5 \\cdot \\sqrt{1 - u}', `0.5 + 0.5 \\cdot \\sqrt{1 - ${uS}}`, f.fac(F.i.c), '', 0.5 + 0.5 * Math.sqrt(Math.max(0, 1 - num(uS)))));
+      } else {
+        body += eq(`u = ${uS} > 1`);
+        body += res(`i_c = ${underlined('0')}`);
+        body += warnHtml(ctx, ['ftUndrainedSliding']);
+      }
+      ones.push(['i_q, i_γ (φ_d = 0)', 'i_q, i_γ (φ_d = 0)']);
+    }
+  } else {
+    ones.push(['i_c, i_q, i_γ (δ_R = 0)', 'i_c, i_q, i_γ (δ_R = 0)']);
+  }
+  // Geländeneigung
+  if (inp.beta > 0) {
+    body += sub(tx('Geländeneigung', 'Ground inclination'));
+    const be = plainNum(inp.beta);
+    body += res(line('g_c', '1 - \\dfrac{\\beta}{147^\\circ}', `1 - \\dfrac{${be}^\\circ}{147^\\circ}`, f.fac(F.g.c), '', 1 - num(be) / 147));
+    body += res(line('g_q = g_\\gamma', '(1 - 0.5 \\cdot \\tan\\beta)^5', `(1 - 0.5 \\cdot \\tan ${be}^\\circ)^5`, f.fac(F.g.q), '', (1 - 0.5 * tanD(be)) ** 5));
+    body += warnHtml(ctx, ['ftSlopeSteep', 'ftSlopeCheck']);
+  } else {
+    ones.push(['g_c, g_q, g_γ (β = 0)', 'g_c, g_q, g_γ (β = 0)']);
+  }
+  // Sohlneigung (die Faktoren heissen auch b′_c, b′_q, b′_γ – einmal genannt)
+  if (inp.alpha > 0) {
+    body += sub(tx('Sohlneigung', 'Base inclination'));
+    const a = plainNum(inp.alpha);
+    const aRad = f.fac(inp.alpha * RAD);
+    body += given(tx(
+      `α = ${a}° = ${aRad} im Bogenmass; Sohlneigungsfaktoren b_c, b_q, b_γ (auch b′_c, b′_q, b′_γ geschrieben).`,
+      `α = ${a}° = ${aRad} in radians; base inclination factors b_c, b_q, b_γ (also written b′_c, b′_q, b′_γ).`,
+    ));
+    body += res(line('b_c', '1 - \\dfrac{\\alpha}{147^\\circ}', `1 - \\dfrac{${a}^\\circ}{147^\\circ}`, f.fac(F.b.c), '', 1 - num(a) / 147));
+    if (phiD > EPS) {
+      body += res(line('b_q', 'e^{-2 \\cdot \\alpha \\cdot \\tan\\varphi_d}', `e^{-2 \\cdot ${aRad} \\cdot \\tan ${phi}^\\circ}`, f.fac(F.b.q), '', Math.exp(-2 * num(aRad) * tanD(phi))));
+      body += res(line('b_\\gamma', 'e^{-2.7 \\cdot \\alpha \\cdot \\tan\\varphi_d}', `e^{-2.7 \\cdot ${aRad} \\cdot \\tan ${phi}^\\circ}`, f.fac(F.b.g), '', Math.exp(-2.7 * num(aRad) * tanD(phi))));
+    } else {
+      ones.push(['b_q, b_γ (φ_d = 0)', 'b_q, b_γ (φ_d = 0)']);
+    }
+  } else {
+    ones.push(['b_c, b_q, b_γ (α = 0; Sohlneigungsfaktoren, auch b′_c, b′_q, b′_γ geschrieben)', 'b_c, b_q, b_γ (α = 0; base inclination factors, also written b′_c, b′_q, b′_γ)']);
+  }
+  body += onesLine(ones);
+  body += sub(tx('Zusammenstellung', 'Summary'));
+  body += factorTable(ctx, ft);
+  if (ctx.explain) {
+    body += why(tx('Warum mindern Neigungen?', 'Why do inclinations reduce the capacity?'), [
+      tx('Eine waagrechte Komponente der Last schiebt den Bruchkörper zur Seite: Er wird flacher und kleiner, der Boden weicht leichter aus. Ein geneigtes Gelände nimmt dem Bruchkörper auf der tieferen Seite Gewicht weg; eine geneigte Sohle verkürzt seinen Weg.',
+        'A horizontal component of the load pushes the failure mechanism sideways: it becomes flatter and smaller, the soil escapes more easily. Sloping ground removes weight from the mechanism on the lower side; an inclined base shortens its path.'),
+    ]);
+  }
+  addStep(ctx, L('Neigungen', 'Inclinations'), body);
+}
+
+// Zusammenstellung der Faktoren: Zeilen s, d, i, g, b, Spalten c, q, γ, Fuss Π = s · d · i · g · b
+function factorTable(ctx, ft) {
+  const f = ctx.f;
+  const F = ft.factors;
+  const P = ft.terms.prod;
+  const val = (v) => (isOne(v) ? '1' : htmlNum(f.fac(v)));
+  const names = [
+    ['s', L('Form', 'shape')], ['d', L('Tiefe', 'depth')], ['i', L('Lastneigung', 'load inclination')],
+    ['g', L('Gelände', 'ground')], ['b', L('Sohle', 'base')],
+  ];
+  const rows = names.map(([key, what]) => `<tr>${td(`${key} <span class="gb-muted">${escapeHtml(what)}</span>`, false)}${td(val(F[key].c))}${td(val(F[key].q))}${td(val(F[key].g))}</tr>`);
+  const foot = `<tr class="sum">${td('Π', false)}${td(htmlNum(f.fac(P.c)))}${td(htmlNum(f.fac(P.q)))}${td(htmlNum(f.fac(P.g)))}</tr>`;
+  return tableHtml('gb-sol-foot-factors', [th('', false), th('c'), th('q'), th('γ')], rows, foot)
+    + unitsLine(tx('Π = s · d · i · g · b: Produkt je Glied der Formel (Spalte).', 'Π = s · d · i · g · b: product for each term of the formula (column).'));
+}
+
+// ---------- Bruchspannung ----------
+
+// γ₂ als Text (wie im Glied N_γ)
+const gamma2Text = (ctx, ft) => ctx.f.force(ft.soil.gamma2);
+
+function overburdenStep(ctx, ft, inp) {
+  const f = ctx.f;
+  const so = ft.soil;
+  const dm = ft.dims;
+  const gG = inp.gammaGamma;
+  const gGt = factorText(gG);
+  const gw = plainNum(GAMMA_W);
+  let body = note(tx(
+    'σ′_t ist die wirksame Spannung im Boden neben dem Fundament auf der Höhe der Sohle (mit der Auflast q). Sie drückt auf den seitlichen Teil des Bruchkörpers. Unter dem Grundwasserspiegel zählt die Wichte unter Auftrieb γ − γ_w.',
+    'σ′_t is the effective stress in the soil next to the footing at the level of the base (with the surcharge q). It presses on the lateral part of the failure mechanism. Below the groundwater level the buoyant unit weight γ − γ_w counts.',
+  ));
+  const parts = Array.isArray(so.overburden) ? so.overburden : [];
+  const terms = [];
+  let calc = 0;
+  for (const part of parts) {
+    const h = f.input(part.h);
+    let g = part.wet ? `(${plainNum(part.gamma)} - ${gw})` : plainNum(part.gamma);
+    let gv = part.wet ? part.gamma - GAMMA_W : part.gamma;
+    if (!isOne(gG)) {
+      g = `\\dfrac{${g}}{${gGt}}`;
+      gv /= num(gGt);
+    }
+    terms.push(`${g} \\cdot ${h}`);
+    calc += gv * num(h);
+  }
+  const hasQ = so.q > 0;
+  if (hasQ) {
+    terms.push(plainNum(so.q));
+    calc += num(plainNum(so.q));
+  }
+  if (!parts.length) body += given(tx('t = 0: Über der Sohle liegt kein Boden.', 't = 0: there is no soil above the base.'));
+  const sT = f.force(so.sigmaT);
+  if (terms.length) {
+    let formula = 'q';
+    if (parts.length) formula = `\\sum \\gamma_i \\cdot h_i${hasQ ? ' + q' : ''}`;
+    body += res(line("\\sigma'_t", formula, terms.join(' + '), sT, 'kN/m^2', calc));
+    if (parts.length > 1 || parts.some((p) => p.wet)) {
+      const de = parts.map((p) => `Schicht ${p.nr}${p.wet ? ' unter dem GWS' : ''}: h = ${f.input(p.h)} m`).join('; ');
+      const en = parts.map((p) => `layer ${p.nr}${p.wet ? ' below the GWL' : ''}: h = ${f.input(p.h)} m`).join('; ');
+      body += note(tx(`Teile über der Sohle: ${de}.`, `Parts above the base: ${en}.`));
+    }
+  } else {
+    body += res(`\\sigma'_t = ${underlined(`0${unit('kN/m^2')}`)}`);
+  }
+  body += warnHtml(ctx, ['ftWaterAboveBase']);
+  // Wichte im Bruchkörper
+  body += sub(tx('Wichte im Bruchkörper γ₂', 'Unit weight in the failure zone γ₂'));
+  const g2 = gamma2Text(ctx, ft);
+  const bF = f.len(dm.bForm);
+  if (so.water === 'below') {
+    body += given(tx('Der GWS liegt auf oder über der Sohle: Im Bruchkörper zählt die Wichte unter Auftrieb.', 'The GWL lies at or above the base: the buoyant unit weight counts in the failure zone.'));
+    body += res(isOne(gG)
+      ? line("\\gamma_2 = \\gamma'", '\\gamma - \\gamma_w', `${plainNum(so.gamma)} - ${gw}`, g2, 'kN/m^3', so.gamma - GAMMA_W)
+      : line('\\gamma_2', '\\dfrac{\\gamma - \\gamma_w}{\\gamma_\\gamma}', `\\dfrac{${plainNum(so.gamma)} - ${gw}}{${gGt}}`, g2, 'kN/m^3', (so.gamma - GAMMA_W) / num(gGt)));
+  } else if (so.water === 'within') {
+    const zw = f.input(inp.gws);
+    const t = f.input(dm.t);
+    const deep = f.len(dm.t + dm.bForm);
+    body += given(tx(
+      `Der GWS (z_GWS = ${zw} m) liegt zwischen der Sohle und der Tiefe t + b′ = ${deep} m: γ₂ wird zwischen γ′ (GWS an der Sohle) und γ (GWS ab t + b′) geradlinig eingeschaltet.`,
+      `The GWL (z_GWL = ${zw} m) lies between the base and the depth t + b′ = ${deep} m: γ₂ is interpolated linearly between γ′ (GWL at the base) and γ (GWL from t + b′).`,
+    ));
+    if (isOne(gG)) {
+      const gp = plainNum(so.gamma - GAMMA_W);
+      body += res(line('\\gamma_2', `\\gamma' + \\dfrac{${zGws()} - t}{b'} \\cdot \\gamma_w`, `${gp} + \\dfrac{${zw} - ${t}}{${bF}} \\cdot ${gw}`, g2, 'kN/m^3', num(gp) + ((num(zw) - num(t)) / num(bF)) * GAMMA_W));
+    } else {
+      const gpd = f.force((so.gamma - GAMMA_W) / gG);
+      const gdd = f.force(so.gammaD);
+      body += res(line('\\gamma_2', `\\gamma'_d + \\dfrac{${zGws()} - t}{b'} \\cdot (\\gamma_d - \\gamma'_d)`, `${gpd} + \\dfrac{${zw} - ${t}}{${bF}} \\cdot (${gdd} - ${gpd})`, g2, 'kN/m^3', num(gpd) + ((num(zw) - num(t)) / num(bF)) * (num(gdd) - num(gpd))));
+    }
+  } else {
+    body += given(inp.gws === null
+      ? tx('Kein Grundwasser: γ₂ = γ_d.', 'No groundwater: γ₂ = γ_d.')
+      : tx(`Der GWS liegt tiefer als t + b′ = ${f.len(dm.t + dm.bForm)} m: γ₂ = γ_d.`, `The GWL lies deeper than t + b′ = ${f.len(dm.t + dm.bForm)} m: γ₂ = γ_d.`));
+    body += res(`\\gamma_2 = \\gamma_d = ${underlined(`${g2}${unit('kN/m^3')}`)}`);
+  }
+  body += note(tx('γ₂ ist die Wichte des Bodens im Bruchkörper unter der Sohle; er reicht etwa so tief, wie b′ breit ist.', 'γ₂ is the unit weight of the soil in the failure zone below the base; it reaches about as deep as b′ is wide.'));
+  if (ctx.explain) {
+    body += why(tx('Warum zählt der Boden neben dem Fundament?', 'Why does the soil next to the footing count?'), [
+      tx('Beim Grundbruch wird der Boden neben dem Fundament angehoben. Sein Gewicht hält dagegen – je tiefer die Sohle, desto mehr. Es zählt die wirksame Spannung: Unter dem Grundwasser drückt der Boden nur mit γ − γ_w.',
+        'In a bearing capacity failure the soil next to the footing is lifted. Its weight resists – the deeper the base, the more. The effective stress counts: below the groundwater the soil only presses with γ − γ_w.'),
+    ]);
+  }
+  addStep(ctx, L('Überlagerung und Wichte', 'Overburden and unit weight'), body);
+}
+
+function termsStep(ctx, ft) {
+  const f = ctx.f;
+  const so = ft.soil;
+  const N = ft.N;
+  const T = ft.terms;
+  const P = T.prod;
+  let body = note(tx(
+    'Die Bruchspannung σ_f ist die mittlere Spannung unter der reduzierten Fläche, bei der der Boden seitlich ausweicht (Grundbruch). Sie setzt sich aus drei Gliedern zusammen: Kohäsion, Überlagerung und Eigengewicht des Bruchkörpers.',
+    'The ultimate bearing pressure σ_f is the mean stress below the reduced area at which the soil escapes sideways (bearing capacity failure). It consists of three terms: cohesion, overburden and self-weight of the failure mechanism.',
+  ));
+  body += eq("\\sigma_f = c_d \\cdot N_c \\cdot \\Pi_c + \\sigma'_t \\cdot N_q \\cdot \\Pi_q + \\tfrac{1}{2} \\cdot b' \\cdot \\gamma_2 \\cdot N_\\gamma \\cdot \\Pi_\\gamma");
+  body += given(tx('Π = s · d · i · g · b je Glied aus der Zusammenstellung der Korrekturfaktoren.', 'Π = s · d · i · g · b for each term from the summary of the correction factors.'));
+  const Nc = f.coef(N.Nc);
+  const Nq = f.coef(N.Nq);
+  const Ng = f.coef(N.Ng);
+  const shown = [];
+  const names = [];
+  // Kohäsionsglied
+  if (!(so.cD > 0)) {
+    body += eq('\\sigma_{f,c} = 0');
+    body += note(tx('c_d = 0: kein Kohäsionsglied.', 'c_d = 0: no cohesion term.'));
+  } else if (!(P.c > 0)) {
+    body += eq('\\sigma_{f,c} = c_d \\cdot N_c \\cdot \\Pi_c = 0');
+    body += note(tx('i_c = 0: Das Kohäsionsglied entfällt.', 'i_c = 0: the cohesion term drops out.'));
+  } else {
+    const cD = f.force(so.cD);
+    const Pc = f.fac(P.c);
+    const tc = f.force(T.c);
+    body += eq(line('\\sigma_{f,c}', 'c_d \\cdot N_c \\cdot \\Pi_c', `${cD} \\cdot ${Nc} \\cdot ${Pc}`, tc, 'kN/m^2', num(cD) * num(Nc) * num(Pc), false));
+    shown.push(tc);
+    names.push('\\sigma_{f,c}');
+  }
+  // Tiefenglied
+  if (!(so.sigmaT > 0)) {
+    body += eq('\\sigma_{f,q} = 0');
+    body += note(tx("σ′_t = 0: kein Tiefenglied.", "σ′_t = 0: no depth term."));
+  } else {
+    const sT = f.force(so.sigmaT);
+    const Pq = f.fac(P.q);
+    const tq = f.force(T.q);
+    body += eq(line('\\sigma_{f,q}', "\\sigma'_t \\cdot N_q \\cdot \\Pi_q", `${sT} \\cdot ${Nq} \\cdot ${Pq}`, tq, 'kN/m^2', num(sT) * num(Nq) * num(Pq), false));
+    shown.push(tq);
+    names.push('\\sigma_{f,q}');
+  }
+  // Breitenglied
+  if (!(N.Ng > 0) || !(P.g > 0)) {
+    body += eq('\\sigma_{f,\\gamma} = 0');
+    body += note(N.Ng > 0
+      ? tx('Π_γ = 0: kein Breitenglied.', 'Π_γ = 0: no width term.')
+      : tx('φ_d = 0: N_γ = 0, das Breitenglied entfällt.', 'φ_d = 0: N_γ = 0, the width term drops out.'));
+  } else {
+    const bF = f.len(ft.dims.bForm);
+    const g2 = gamma2Text(ctx, ft);
+    const Pg = f.fac(P.g);
+    const tg = f.force(T.g);
+    body += eq(line('\\sigma_{f,\\gamma}', "\\tfrac{1}{2} \\cdot b' \\cdot \\gamma_2 \\cdot N_\\gamma \\cdot \\Pi_\\gamma", `0.5 \\cdot ${bF} \\cdot ${g2} \\cdot ${Ng} \\cdot ${Pg}`, tg, 'kN/m^2', 0.5 * num(bF) * num(g2) * num(Ng) * num(Pg), false));
+    shown.push(tg);
+    names.push('\\sigma_{f,\\gamma}');
+  }
+  const sigmaF = f.force(ft.sigmaF);
+  if (shown.length > 1) {
+    const sum = sumOf(shown);
+    body += res(line('\\sigma_f', names.join(' + '), sum.tex, sigmaF, 'kN/m^2', sum.calc));
+  } else if (shown.length === 1) {
+    body += res(`\\sigma_f = ${names[0]} = ${underlined(`${sigmaF}${unit('kN/m^2')}`)}`);
+  } else {
+    body += res(`\\sigma_f = ${underlined(`${sigmaF}${unit('kN/m^2')}`)}`);
+  }
+  if (so.zone && finite(so.zone.depth)) {
+    body += note(tx(`Der Bruchkörper reicht bis rund ${fixed(so.zone.depth, ctx.mid)} m unter die Sohle.`, `The failure mechanism reaches about ${fixed(so.zone.depth, ctx.mid)} m below the base.`));
+  }
+  body += warnHtml(ctx, ['ftLayerInZone']);
+  if (ctx.explain) {
+    body += why(tx('Was bedeuten die drei Glieder?', 'What do the three terms mean?'), [
+      tx('Kohäsionsglied: die Scherfestigkeit aus der Kohäsion entlang der Bruchfläche. Tiefenglied: das Gewicht des Bodens neben dem Fundament (σ′_t), das der Bruchkörper anheben muss. Breitenglied: das Eigengewicht des Bodens im Bruchkörper – es wächst mit der Breite b′.',
+        'Cohesion term: the shear strength from cohesion along the failure surface. Depth term: the weight of the soil next to the footing (σ′_t) that the mechanism has to lift. Width term: the self-weight of the soil in the failure mechanism – it grows with the width b′.'),
+    ]);
+  }
+  addStep(ctx, L('Summe der drei Glieder', 'Sum of the three terms'), body);
+}
+
+// ---------- Tragfähigkeit ----------
+
+function resistanceStep(ctx, ft, inp) {
+  const f = ctx.f;
+  const dm = ft.dims;
+  const fU = ctx.fU;
+  const gR = factorText(inp.gammaR);
+  const bF = f.len(dm.bForm);
+  const lF = f.len(dm.lForm);
+  const sf = f.force(ft.sigmaF);
+  const R = f.force(ft.R);
+  let body = note(tx('Der Widerstand ist die Bruchspannung auf der reduzierten Fläche, geteilt durch den Widerstandsbeiwert γ_R.', 'The resistance is the ultimate bearing pressure on the reduced area, divided by the resistance factor γ_R.'));
+  body += given(tx(`Widerstandsbeiwert γ_R = ${gR}.`, `Resistance factor γ_R = ${gR}.`));
+  body += res(ft.strip
+    ? line('R_{N,d}', "\\dfrac{b' \\cdot \\sigma_f}{\\gamma_R}", `\\dfrac{${bF} \\cdot ${sf}}{${gR}}`, R, fU, (num(bF) * num(sf)) / num(gR))
+    : line('R_{N,d}', "\\dfrac{b' \\cdot l' \\cdot \\sigma_f}{\\gamma_R}", `\\dfrac{${bF} \\cdot ${lF} \\cdot ${sf}}{${gR}}`, R, fU, (num(bF) * num(lF) * num(sf)) / num(gR)));
+  if (ft.strip) body += note(tx('Streifen: je Meter Länge (l′ = 1 m), R_N,d in kN/m.', 'Strip: per metre of length (l′ = 1 m), R_N,d in kN/m.'));
+  const ld = ft.loads;
+  const iterated = Boolean(ft.maxLoad && ft.maxLoad.iterated);
+  if (iterated && ld.Vk > 0) {
+    body += note(tx(`R_N,d gilt für die Bemessungslast V_d = ${f.force(ld.Vd)} ${fU}: Die Lastneigungsfaktoren hängen vom Betrag der Last ab.`, `R_N,d applies to the design load V_d = ${f.force(ld.Vd)} ${fU}: the load inclination factors depend on the magnitude of the load.`));
+  }
+  body += sub(tx('Höchstlast', 'Maximum load'));
+  const Ed = f.force(ft.maxLoad.Ed);
+  if (iterated) {
+    body += given(tx(
+      'Mit Kohäsion und Lastneigung hängt der Widerstand von der Last ab: Mit der Last wächst H_d, die i-Faktoren und R_N,d werden kleiner. Die Höchstlast ist darum die Bemessungslast, die ihren eigenen Widerstand gerade erreicht – E_d = R_N,d(E_d), gefunden durch Halbieren.',
+      'With cohesion and load inclination the resistance depends on the load: with the load H_d grows, the i factors and R_N,d decrease. The maximum load is therefore the design load that just reaches its own resistance – E_d = R_N,d(E_d), found by bisection.',
+    ));
+    body += res(`E_{d,\\max} = R_{N,d}(E_{d,\\max}) = ${underlined(`${Ed}${unit(fU)}`)}`);
+  } else {
+    body += res(`E_{d,\\max} = R_{N,d} = ${underlined(`${Ed}${unit(fU)}`)}`);
+  }
+  let gF;
+  if (ld.Vk > 0) {
+    gF = f.fac(ld.gammaF);
+    body += eq(line('\\gamma_F', '\\dfrac{V_d}{V_k}', `\\dfrac{${f.force(ld.Vd)}}{${plainNum(ld.Vk)}}`, gF, '', num(f.force(ld.Vd)) / num(plainNum(ld.Vk)), false));
+    body += note(tx('γ_F ist der mittlere Lastbeiwert der eingegebenen Lasten.', 'γ_F is the mean load factor of the entered loads.'));
+  } else {
+    gF = factorText(ld.gammaF);
+    body += given(tx(`Ohne Last: γ_F = γ_G = ${gF}.`, `Without load: γ_F = γ_G = ${gF}.`));
+  }
+  body += res(line('E_{k,\\max}', '\\dfrac{E_{d,\\max}}{\\gamma_F}', `\\dfrac{${Ed}}{${gF}}`, f.force(ft.maxLoad.Ek), fU, num(Ed) / num(gF)));
+  body += note(iterated
+    ? tx('E_k,max ist die grösste charakteristische Last mit derselben Aufteilung V_Q/V_G, Ausmitte und Neigung δ_R.', 'E_k,max is the largest characteristic load with the same split V_Q/V_G, eccentricity and inclination δ_R.')
+    : tx('E_k,max ist die grösste charakteristische Last mit derselben Aufteilung V_Q/V_G, Ausmitte und Neigung δ_R. Die Korrekturfaktoren hängen hier nicht vom Betrag der Last ab, darum ist E_d,max = R_N,d.',
+      'E_k,max is the largest characteristic load with the same split V_Q/V_G, eccentricity and inclination δ_R. Here the correction factors do not depend on the magnitude of the load, hence E_d,max = R_N,d.'));
+  if (ctx.explain) {
+    body += why(tx('Wozu die Höchstlast?', 'What is the maximum load for?'), [
+      tx('Sie zeigt, wie viel das Fundament mit diesen Abmessungen tragen könnte: E_d,max auf dem Niveau der Bemessungswerte, E_k,max als charakteristische Last – zum Vergleich mit einer Stützenlast.',
+        'It shows how much the footing could carry with these dimensions: E_d,max at the level of design values, E_k,max as a characteristic load – for comparison with a column load.'),
+    ]);
+  }
+  addStep(ctx, L('Widerstand und Höchstlast', 'Resistance and maximum load'), body);
+}
+
+function proofStep(ctx, ft) {
+  const f = ctx.f;
+  const v = ft.verdict;
+  const fU = ctx.fU;
+  const ok = Boolean(v.ok);
+  // Stellen wie die gezeigten Kräfte, so viele mehr, dass Zahl und Urteil zusammenpassen
+  const base = ctx.d >= 2 ? ctx.d : Math.max(ctx.d, decimalsOf(f.force(v.E)), decimalsOf(f.force(v.R)));
+  const t = verdictTexts(v.E, v.R, ok, base, 'le', null);
+  let body = note(tx('Nachweis der Tragfähigkeit (Grundbruch): Der Bemessungswert der Last darf den Widerstand nicht übersteigen.', 'Bearing capacity check (bearing failure): the design value of the load must not exceed the resistance.'));
+  body += verdictRow(res(`E_{N,d} = ${underlined(`${t.value}${unit(fU)}`)} ${ok ? '\\le' : '>'} \\mathord{R_{N,d} = ${t.limit}${unit(fU)}${checkMark(ok)}}`), ok);
+  if (finite(v.eta) && num(t.limit) > 0) {
+    const eta = ratioText(v.eta);
+    body += eq(line('\\eta', '\\dfrac{E_{N,d}}{R_{N,d}}', `\\dfrac{${t.value}}{${t.limit}}`, eta, '', num(t.value) / num(t.limit), false));
+    body += note(tx(`Ausnutzung ${percentText(v.eta)} %.`, `Utilisation ${percentText(v.eta)} %.`));
+  }
+  if (ok) {
+    body += note(tx('Die Tragfähigkeit ist nachgewiesen.', 'The bearing capacity is verified.'));
+  } else {
+    body += warnHtml(ctx, ['ftBelowRequired']);
+    body += given(tx('Abhilfe: Fundament breiter oder länger, tiefer gründen, Last kleiner oder mittiger.', 'Remedies: wider or longer footing, deeper foundation, smaller or more centric load.'));
+  }
+  if (ctx.explain) {
+    body += why(tx('Was heisst η?', 'What does η mean?'), [
+      tx('η = E_N,d / R_N,d ist die Ausnutzung des Widerstands. η ≤ 1 heisst: Der Nachweis ist erfüllt – die Sicherheit steckt schon in den Last- und Widerstandsbeiwerten.',
+        'η = E_N,d / R_N,d is the utilisation of the resistance. η ≤ 1 means: the check is satisfied – the safety is already contained in the load and resistance factors.'),
+    ]);
+  }
+  addStep(ctx, L('Nachweis', 'Check'), body);
+}
+
+// ---------- Setzung ----------
+
+// Formel des Spannungseinflusses unter einer Ecke (zugeklappt, in „Prüfung“ ausgeblendet)
+function cornerDetails(strip) {
+  const summary = escapeHtml(L('Spannungseinfluss unter einer Ecke (Steinbrenner)', 'Stress influence below a corner (Steinbrenner)'));
+  const formula = strip
+    ? eq('I_E = \\dfrac{1}{2\\pi} \\left[\\arctan\\dfrac{y}{z} + \\dfrac{y \\cdot z}{y^2 + z^2}\\right]')
+    : eq('I_E = \\dfrac{1}{2\\pi} \\left[\\arctan\\dfrac{x y}{z R} + \\dfrac{x y z}{R} \\cdot Q\\right]')
+      + eq('Q = \\dfrac{1}{x^2 + z^2} + \\dfrac{1}{y^2 + z^2}') + eq('R = \\sqrt{x^2 + y^2 + z^2}');
+  const text = strip
+    ? tx('Streifen (x → ∞): y ist der Abstand von K zum Rand. Für K zählen die beiden Ränder, je doppelt (zwei Ecken).', 'Strip (x → ∞): y is the distance from K to the edge. For K both edges count, each twice (two corners).')
+    : tx('x × y: Rechteck mit einer Ecke im Punkt K, z: Tiefe unter der Sohle. K teilt die Sohle in vier Rechtecke; I ist die Summe ihrer Eckwerte.', 'x × y: rectangle with one corner at point K, z: depth below the base. K divides the base into four rectangles; I is the sum of their corner values.');
+  return `<details class="sol-details"><summary>${summary}</summary>${formula}${note(text)}</details>`;
+}
+
+function settlementSteps(ctx, ft, inp) {
+  const f = ctx.f;
+  const st = ft.settlement;
+  if (!st) {
+    const html = warnHtml(ctx, ['ftSettlementNoME']);
+    addStep(ctx, L('Setzung nicht berechnet', 'Settlement not calculated'), html || given(tx('Die Setzung liess sich nicht rechnen.', 'The settlement could not be calculated.')));
+    return;
+  }
+  const rows = Array.isArray(st.rows) ? st.rows : [];
+  const strip = ft.strip;
+  const b = f.input(st.b);
+  const k = plainNum(st.kPoint);
+  // 1 Setzungsbeiwert
+  let body = note(tx(
+    'Die Setzung wird am kennzeichnenden Punkt K gerechnet: Dort setzt sich eine gleichmässig verteilte (schlaffe) Last etwa gleich stark wie ein starres Fundament.',
+    'The settlement is calculated at the characteristic point K: there a uniformly distributed (flexible) load settles about as much as a rigid footing.',
+  ));
+  if (strip) {
+    body += eq(line('y_K', `${k} \\cdot b`, `${k} \\cdot ${b}`, f.len3(st.kPoint * st.b), 'm', num(k) * num(b), false));
+    body += given(tx(`K liegt ${k} · b vom Rand entfernt.`, `K lies ${k} · b from the edge.`));
+  } else {
+    const l = f.input(st.a);
+    body += eq(line('x_K', `${k} \\cdot l`, `${k} \\cdot ${l}`, f.len3(st.kPoint * st.a), 'm', num(k) * num(l), false));
+    body += eq(line('y_K', `${k} \\cdot b`, `${k} \\cdot ${b}`, f.len3(st.kPoint * st.b), 'm', num(k) * num(b), false));
+    body += given(tx(`K liegt auf der Diagonale, ${k} · l und ${k} · b von den Rändern einer Ecke entfernt.`, `K lies on the diagonal, ${k} · l and ${k} · b from the edges at one corner.`));
+  }
+  body += given(tx(`Einflusstiefe z_s = ${f.input(st.zs)} m unter der Sohle (bis zur unnachgiebigen Schicht bzw. Grenztiefe).`, `Influence depth z_s = ${f.input(st.zs)} m below the base (down to the unyielding layer or limiting depth).`));
+  body += eq('J_s(z) = \\dfrac{1}{b} \\int_0^{z} I(\\zeta)\\,d\\zeta');
+  body += note(tx(
+    'I(ζ) ist der Spannungseinfluss im Punkt K in der Tiefe ζ unter der Sohle: der Anteil der Pressung, der dort noch ankommt. J_s wird numerisch integriert.',
+    'I(ζ) is the stress influence at point K at depth ζ below the base: the share of the pressure that still arrives there. J_s is integrated numerically.',
+  ));
+  body += cornerDetails(strip);
+  const Js = f.fac(st.Js);
+  if (rows.length > 1) {
+    const dJ = [];
+    const trs = rows.map((r) => {
+      const d = f.fac(r.dJs);
+      dJ.push(d);
+      return `<tr>${td(String(r.nr), false)}${td(`${htmlNum(f.input(r.zTop))} – ${htmlNum(f.input(r.zBot))}`)}${td(htmlNum(f.fac(r.JsTop)))}${td(htmlNum(f.fac(r.JsBot)))}${td(htmlNum(d))}</tr>`;
+    });
+    const foot = `<tr class="sum">${td('Σ', false)}${td('')}${td('')}${td('')}${td(htmlNum(Js))}</tr>`;
+    body += tableHtml('gb-sol-foot-js', [th(escapeHtml(L('Schicht', 'Layer')), false), th('z'), th('J<sub>s</sub>(z<sub>o</sub>)'), th('J<sub>s</sub>(z<sub>u</sub>)'), th('ΔJ<sub>s</sub>')], trs, foot);
+    body += unitsLine(tx('z: Tiefe unter der Sohle von z_o bis z_u in m; ΔJ_s = J_s(z_u) − J_s(z_o)', 'z: depth below the base from z_o (top) to z_u (bottom) in m; ΔJ_s = J_s(z_u) − J_s(z_o)'));
+    const sum = sumOf(dJ);
+    body += res(line('J_s', '\\sum \\Delta J_{s,i}', sum.tex, Js, '', sum.calc));
+  } else {
+    const zs = rows.length ? f.input(rows[0].zBot) : f.input(st.zs);
+    body += res(`J_s = J_s(${zs}\\,\\text{m}) = ${underlined(Js)}`);
+  }
+  if (ctx.explain) {
+    body += why(tx('Was ist J_s?', 'What is J_s?'), [
+      tx('Der Druck unter dem Fundament breitet sich in die Tiefe aus und nimmt dabei ab. J_s fasst das in einer Zahl zusammen: Er hängt von der Form (l/b), von der Tiefe z/b und von der Lage des Punkts ab. Mal p · b / M_E gibt er die Setzung bis zur Tiefe z.',
+        'The pressure below the footing spreads with depth and decreases. J_s sums this up in one number: it depends on the shape (l/b), on the depth z/b and on the position of the point. Multiplied by p · b / M_E it gives the settlement down to depth z.'),
+    ]);
+  }
+  addStep(ctx, L('Setzungsbeiwert', 'Settlement factor'), body);
+
+  // 2 Pressung und Setzung
+  let body2 = note(tx('Für die Setzung zählt die charakteristische Last, mittig auf der ganzen Fläche.', 'For the settlement the characteristic load counts, centric on the whole area.'));
+  const Vk = plainNum(ft.loads.Vk);
+  const p = f.force(st.p);
+  const pLine = strip
+    ? line('p', '\\dfrac{V_k}{b}', `\\dfrac{${Vk}}{${b}}`, p, 'kN/m^2', num(Vk) / num(b), !st.net)
+    : line('p', '\\dfrac{V_k}{b \\cdot l}', `\\dfrac{${Vk}}{${b} \\cdot ${f.input(st.a)}}`, p, 'kN/m^2', num(Vk) / (num(b) * num(f.input(st.a))), !st.net);
+  body2 += st.net ? eq(pLine) : res(pLine);
+  let pSym = 'p';
+  let pShown = p;
+  if (st.net) {
+    pSym = 'p_0';
+    const parts = Array.isArray(ft.soil.overburden) ? ft.soil.overburden : [];
+    const removed = f.force(st.sigmaRemoved);
+    // wirksam: unter dem GWS γ′ = γ − γ_w (passend zu V ohne Auftrieb), ohne q und ohne Beiwert
+    const gw = plainNum(GAMMA_W);
+    const terms = parts.map((part) => `${part.wet ? `(${plainNum(part.gamma)} - ${gw})` : plainNum(part.gamma)} \\cdot ${f.input(part.h)}`);
+    const calc = parts.reduce((s, part) => s + (part.wet ? part.gamma - GAMMA_W : part.gamma) * num(f.input(part.h)), 0);
+    if (terms.length) body2 += eq(line("\\sum \\gamma'_i \\cdot h_i", '', terms.join(' + '), removed, 'kN/m^2', calc, false));
+    else body2 += eq(`\\sum \\gamma'_i \\cdot h_i = 0`);
+    pShown = f.force(st.p0);
+    body2 += res(line('p_0', "p - \\sum \\gamma'_i \\cdot h_i", `${p} - ${removed}`, pShown, 'kN/m^2', num(p) - num(removed)));
+    body2 += note(tx(
+      'Aushubentlastung: Der Boden über der Sohle ist ausgehoben; es zählt nur die Mehrbelastung. Abgezogen wird die wirksame Spannung des Bodens über der Sohle – über dem GWS mit γ, darunter mit γ′ = γ − γ_w, ohne Auflast q und ohne Beiwert.',
+      'Unloading by the excavation: the soil above the base has been removed; only the additional load counts. The effective stress of the soil above the base is subtracted – with γ above the GWL, with γ′ = γ − γ_w below it, without surcharge q and without factor.',
+    ));
+  }
+  body2 += warnHtml(ctx, ['ftSettlementEccentric', 'ftNetZero']);
+  if (!(st.p0 > 0)) {
+    body2 += res(`s = ${underlined(`0${unit('cm')}`)}`);
+    addStep(ctx, L('Pressung und Setzung', 'Pressure and settlement'), body2);
+    return;
+  }
+  body2 += eq(`s = \\dfrac{${pSym} \\cdot b}{1000} \\cdot \\sum \\dfrac{\\Delta J_{s,i}}{M_{E,i}}`);
+  body2 += note(tx('Die 1000 rechnet M_E von MN/m² in kN/m² um; s kommt in m heraus.', 'The 1000 converts M_E from MN/m² to kN/m²; s results in m.'));
+  const sCm = f.force(st.sCm);
+  if (rows.length > 1) {
+    const shown = [];
+    const trs = rows.map((r) => {
+      const s = f.force(r.s * 100);
+      shown.push(s);
+      return `<tr>${td(String(r.nr), false)}${td(htmlNum(f.fac(r.dJs)))}${td(plainNum(r.ME))}${td(htmlNum(s))}</tr>`;
+    });
+    const foot = `<tr class="sum">${td('Σ', false)}${td(htmlNum(f.fac(st.Js)))}${td('')}${td(htmlNum(sCm))}</tr>`;
+    body2 += tableHtml('gb-sol-foot-settle', [th(escapeHtml(L('Schicht', 'Layer')), false), th('ΔJ<sub>s</sub>'), th('M<sub>E</sub>'), th('s<sub>i</sub>')], trs, foot);
+    body2 += unitsLine(tx('M_E in MN/m², s_i in cm', 'M_E in MN/m², s_i in cm'));
+    const r0 = rows[0];
+    const d0 = f.fac(r0.dJs);
+    const s0 = f.meter(r0.s);
+    body2 += eq(`${line(`s_{${r0.nr}}`, '', `\\dfrac{${pShown} \\cdot ${b} \\cdot ${d0}}{1000 \\cdot ${plainNum(r0.ME)}}`, s0, 'm', (num(pShown) * num(b) * num(d0)) / (1000 * r0.ME), false)} = ${shown[0]}${unit('cm')}`);
+    const sum = sumOf(shown);
+    body2 += res(line('s', '\\sum s_i', sum.tex, sCm, 'cm', sum.calc));
+    if (finite(st.MEeq)) {
+      body2 += eq(line('M_{E,m}', '\\dfrac{J_s}{\\sum \\Delta J_{s,i} / M_{E,i}}', '', f.force(st.MEeq), 'MN/m^2', st.MEeq, false));
+      body2 += note(tx('M_E,m ist der gleichwertige Steifemodul: Mit ihm gilt s = p · b · J_s / M_E,m.', 'M_E,m is the equivalent constrained modulus: with it, s = p · b · J_s / M_E,m.'));
+    }
+  } else {
+    const ME = rows.length ? plainNum(rows[0].ME) : '';
+    const Js = f.fac(st.Js);
+    const sM = f.meter(st.s);
+    const calc = (num(pShown) * num(b) * num(Js)) / (1000 * num(ME));
+    body2 += res(`${line('s', `\\dfrac{${pSym} \\cdot b \\cdot J_s}{1000 \\cdot M_E}`, `\\dfrac{${pShown} \\cdot ${b} \\cdot ${Js}}{1000 \\cdot ${ME}}`, sM, 'm', calc, false)} = ${underlined(`${sCm}${unit('cm')}`)}`);
+  }
+  if (ctx.explain) {
+    body2 += why(tx('Warum ΔJ_s je Schicht?', 'Why ΔJ_s for each layer?'), [
+      tx('Jede Schicht wird nur in ihrem Tiefenbereich zusammengedrückt; ihr Anteil am Spannungseinfluss ist J_s(z_u) − J_s(z_o). Geteilt durch ihren Steifemodul und über alle Schichten zusammengezählt gibt das die ganze Setzung. Eine weiche Schicht zählt darum stärker, als ihre Dicke allein vermuten lässt.',
+        'Each layer is only compressed within its depth range; its share of the stress influence is J_s(z_u) − J_s(z_o). Divided by its constrained modulus and added over all layers this gives the total settlement. A soft layer therefore counts more than its thickness alone suggests.'),
+    ]);
+  }
+  addStep(ctx, L('Pressung und Setzung', 'Pressure and settlement'), body2);
+}
+
+// Hinweis oben bei 0/1 Stellen (wie die übrigen Lösungswege)
+function roundingLine(d) {
+  const text = d === 1
+    ? L('Ergebnisse mit 1 Nachkommastelle wie in der Karte; Lasten und Spannungen mit drei gültigen Ziffern, Faktoren mit drei Nachkommastellen, damit sich die Rechnung nachvollziehen lässt.', 'Results with 1 decimal place as in the card; loads and stresses with three significant digits, factors with three decimal places so that the calculation can be followed.')
+    : L('Ergebnisse ohne Nachkommastellen wie in der Karte; Lasten und Spannungen mit drei gültigen Ziffern, Faktoren mit drei Nachkommastellen, damit sich die Rechnung nachvollziehen lässt.', 'Results without decimal places as in the card; loads and stresses with three significant digits, factors with three decimal places so that the calculation can be followed.');
+  return `<p class="gb-muted sol-rounding">${escapeHtml(text)}</p>`;
+}
+
+// ---------- Einstieg ----------
+
+export function footingSolution(model, ft, opts = {}) {
+  const ctx = solutionContext(opts && typeof opts === 'object' ? opts : {});
+  ctx.model = model;
+  ctx.f = formats(ctx);
+  ctx.m3 = Math.max(3, ctx.d);
+  ctx.warnings = [];
+  ctx.placed = new Set();
+  const title = L('Fundament', 'Footing');
+  try {
+    if (!ft || typeof ft !== 'object' || !ft.dims) {
+      const errors = ft && Array.isArray(ft.errors) ? ft.errors : [];
+      const text = errors.length
+        ? `${escapeHtml(L('Noch nicht berechenbar:', 'Not yet calculable:'))}<br>${msgList(errors, ctx.d)}`
+        : escapeHtml(L('Noch kein Ergebnis des Fundaments – zuerst die Eingaben vervollständigen.', 'No footing result yet – complete the input first.'));
+      hintStep(ctx, title, text);
+      return finish(ctx);
+    }
+    if (!ft.ok || !ft.soil || !ft.loads || !ft.N || !ft.factors || !ft.terms) {
+      const errors = Array.isArray(ft.errors) ? ft.errors : [];
+      const list = errors.length ? msgList(errors, ctx.d) : escapeHtml(L('Die Tragfähigkeit liess sich nicht rechnen.', 'The bearing capacity could not be calculated.'));
+      hintStep(ctx, title, `${escapeHtml(L('Noch nicht berechenbar:', 'Not yet calculable:'))}<br>${list}`);
+      return finish(ctx);
+    }
+    const inp = footingInput(model).input;
+    if (!inp) {
+      hintStep(ctx, title, escapeHtml(L('Die Eingaben des Fundaments sind unvollständig.', 'The footing input is incomplete.')));
+      return finish(ctx);
+    }
+    ctx.warnings = Array.isArray(ft.warnings) ? ft.warnings : [];
+    ctx.fU = ft.strip ? 'kN/m' : 'kN';
+    if (ctx.d < 2) ctx.blocks.push(roundingLine(ctx.d));
+
+    ctx.part = 'footGeo';
+    footingStep(ctx, ft, inp);
+    soilStep(ctx, ft, inp);
+    ctx.part = 'footPressure';
+    if (ft.pressure) pressureStep(ctx, ft);
+    areaStep(ctx, ft);
+    ctx.part = 'footN';
+    nStep(ctx, ft);
+    ctx.part = 'footFactors';
+    shapeDepthStep(ctx, ft);
+    inclinationStep(ctx, ft, inp);
+    ctx.part = 'footSigma';
+    overburdenStep(ctx, ft, inp);
+    termsStep(ctx, ft);
+    ctx.part = 'footProof';
+    resistanceStep(ctx, ft, inp);
+    if (ft.verdict) proofStep(ctx, ft);
+    if (inp.zs !== null && ft.loads.Vk > 0) {
+      ctx.part = 'footSettle';
+      settlementSteps(ctx, ft, inp);
+    }
+    // Hinweise, die keinen Platz gefunden haben (neue Codes), nicht verschlucken
+    const rest = ctx.warnings.filter((w) => w && !ctx.placed.has(w));
+    if (rest.length) {
+      ctx.part = null;
+      hintStep(ctx, L('Weitere Hinweise', 'Further notes'), msgList(rest, ctx.d));
+    }
+    return finish(ctx);
+  } catch (error) {
+    // Nie den ganzen Lösungsweg verlieren: was schon steht, bleibt; dazu ein Hinweis
+    if (typeof console !== 'undefined' && opts && opts.debug) console.error(error);
+    ctx.part = null;
+    hintStep(ctx, title, escapeHtml(L('Dieser Teil des Lösungswegs liess sich nicht erstellen.', 'This part of the worked solution could not be created.')));
+    return finish(ctx);
+  }
+}

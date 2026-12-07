@@ -424,7 +424,7 @@ export function testGroups() {
     for (const language of ['de', 'en']) {
       setLanguage(language, { store: false });
       const checks = [];
-      for (const example of EXAMPLES.filter((e) => e.model.mode !== 'slope')) {
+      for (const example of EXAMPLES.filter((e) => !['slope', 'footing'].includes(e.model.mode))) {
         for (const style of STYLES) {
           const model = exampleModel(example.id);
           const tag = `${example.id} ${style}`;
@@ -735,7 +735,7 @@ export function testGroups() {
         }
         return false;
       };
-      const models = [...EXAMPLES.filter((e) => e.model.mode !== 'wall' && e.model.mode !== 'slope').map((e) => [e.id, exampleModel(e.id)]), ...EDGE_CASES.filter((e) => !e.id.startsWith('mauer')).map((e) => [e.id, edgeModel(e)])];
+      const models = [...EXAMPLES.filter((e) => !['wall', 'slope', 'footing'].includes(e.model.mode)).map((e) => [e.id, exampleModel(e.id)]), ...EDGE_CASES.filter((e) => !e.id.startsWith('mauer')).map((e) => [e.id, edgeModel(e)])];
       let linked = 0;
       for (const [id, model] of models) {
         for (const mode of ['overview', 'explain']) {

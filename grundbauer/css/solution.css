@@ -190,6 +190,13 @@ html[data-theme="dark"] #solution .gb-mark.is-bad { color: #f87171; }
 #solution .sol-table.gb-sol-scan { width: auto; }
 #solution .gb-sol-slices-box > .gb-table-wrap { margin-top: 4px; }
 
+/* Fundament (js/solution-footing.js): Schichten, Faktoren, J_s und Setzung je Schicht – Zahlen ohne Umbruch, die Zeile
+   der Schicht an der Sohle leicht hinterlegt */
+#solution .sol-table:is(.gb-sol-foot-layers, .gb-sol-foot-factors, .gb-sol-foot-js, .gb-sol-foot-settle) td:not(:first-child) { white-space: nowrap; }
+#solution .sol-table:is(.gb-sol-foot-factors, .gb-sol-foot-js, .gb-sol-foot-settle) { width: auto; }
+#solution .sol-table tr.gb-sol-base > :is(th, td) { background: color-mix(in srgb, var(--accent, #2563eb) 8%, transparent); }
+#solution .sol-table tr.gb-sol-base > :is(th, td):first-child { font-weight: 600; }
+
 /* ---------- Geänderte Ergebnisse leuchten kurz auf (shared/flash.js): ruhig, ohne Hüpfer – es sind oft viele ---------- */
 #solution :is(.sol-res, .sol-eq).flash { animation: flash-box 1.6s linear; }
 @media (prefers-reduced-motion: reduce) { #solution :is(.sol-res, .sol-eq).flash { animation: flash-box-calm 1.6s linear; } }

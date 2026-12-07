@@ -172,3 +172,11 @@
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-mass { fill-opacity: 0.18; }
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-slices { stroke-opacity: 0.45; }
 }
+
+/* ---------------------------------------------------------------- Fundament (js/footing-figure.js), Wurzel .gb-footing.
+   Boden mit den Klassen der Böschung (oben), Farben hell als Attribut; hier nur das dunkle Thema: Bruchkörper wie der
+   Gleitkörper eine Spur kräftiger, die reduzierte Fläche der Draufsicht leiser (auf dunklem Beton sonst grell). */
+@media screen {
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-ft-mech-body { fill-opacity: 0.16; }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-ft-plan-eff { fill-opacity: 0.12; }
+}
