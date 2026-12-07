@@ -59,6 +59,11 @@
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-plain { fill: var(--gbf-rest); stroke: var(--gbf-guide); }
   /* Schichten im Dunkeln etwas zurückgenommen: Die Höfe der Beschriftungen (Kartenfarbe) wirken sonst als Flecken */
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-layer { stroke: var(--gbf-layer-line); fill-opacity: 0.72; }
+  /* am Wandfuss geteilte Flächen: Umriss ohne die Nähte als eigene Linien (js/figure.js openOutline) */
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-layer.gb-layer-open,
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-plain.gb-plain-open { stroke: none; }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-layer-edge { stroke: var(--gbf-layer-line); }
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-plain-edge { stroke: var(--gbf-guide); }
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-terrain { stroke: var(--gbf-layer-line); }
   html[data-theme="dark"] .gb-sketch:not(.print) text.gb-in { fill: var(--gbf-layer-ink); }
   /* Druckflächen auf dunklem Grund etwas kräftiger */

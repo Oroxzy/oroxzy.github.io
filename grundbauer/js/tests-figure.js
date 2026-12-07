@@ -120,8 +120,10 @@ export function testGroups() {
         `${ex.id}: Randwert ${fixed(last.eBottom, 2)}, Resultierende ${fixed(side.E, 2)} und Lage z = ${fixed(side.z, 2)}`));
       checks.push(check(ep.passive ? polygonPoints(svg, 'gb-area-passive').length === ep.passive.parts.length && text.includes(`= ${fixed(ep.passive.E, 2)} kN/m`) : !svg.includes('gb-area-passive'),
         `${ex.id}: Erdwiderstand ${ep.passive ? 'als Fläche links der Achse mit Resultierender' : 'fehlt'}`));
-      checks.push(check(ep.water ? polygonPoints(svg, 'gb-area-water').length === ep.water.parts.length && text.includes(`W = ${fixed(ep.water.E, 2)}`) : !svg.includes('gb-area-water'),
-        `${ex.id}: Wasserdruck ${ep.water ? 'auf eigener Achse' : 'fehlt'}`));
+      // Wasser nur unter der Sohle (Fall 2 der Spundwand): Wasserdruck ohne Teilflächen, nichts zu zeichnen
+      const water = ep.water && ep.water.parts.length ? ep.water : null;
+      checks.push(check(water ? polygonPoints(svg, 'gb-area-water').length === water.parts.length && text.includes(`W = ${fixed(water.E, 2)}`) : !svg.includes('gb-area-water'),
+        `${ex.id}: Wasserdruck ${water ? 'auf eigener Achse' : 'fehlt'}`));
       checks.push(check(svg.includes(`gb-mode-${model.mode}`) && frame.wallX < frame.sectionRight && frame.axisX > frame.sectionRight, `${ex.id}: Modus ${model.mode}, Achse rechts vom Schnitt`));
     }
     // Modus-Besonderheiten
@@ -284,7 +286,7 @@ export function testGroups() {
         const side = ep.active || ep.atRest;
         const numbers = [side.E, side.z, side.parts[0].eBottom, ep.passive && ep.passive.E, ep.water && ep.water.E,
           extra.wall && extra.wall.soilPressure && extra.wall.soilPressure.sigmaMax, extra.wall && extra.wall.bodies && extra.wall.bodies.total.G]
-          .filter((v) => Number.isFinite(v)).map((v) => fixed(v, 2));
+          .filter((v) => Number.isFinite(v) && Math.abs(v) > 0.005).map((v) => fixed(v, 2)); // 0.00 steckt in der Kote ±0.00
         const leaked = numbers.filter((n) => text.includes(n) && !text.includes(`${n} m`) && ![levelText(model.H).slice(1), fixed(model.H, 2), fixed(model.T, 2)].includes(n));
         checks.push(check(!svg.includes('gb-res') && !svg.includes('gb-area') && !svg.includes('gb-results') && frame.results === false && leaked.length === 0 && svg.includes('gb-cover'),
           `${ex.id} ${pressure}: abgedeckt ohne Druckflächen, Kräfte und Hebel${leaked.length ? ` (sichtbar: ${leaked.join(', ')})` : ''}`));
@@ -608,13 +610,15 @@ export function testGroups() {
     // Beschriftungen im Boden (Gewichte, Kippachse, Schichten, GWS): Schild in Papierfarbe, voll deckend, auch am
     // Bildschirm – die dunklen Signaturen laufen nicht durch die Schrift. Schraffur behält Saum und Schild 0.86.
     const halos = (svg) => count(svg, ' gb-halo"');
+    // Hebelzeile „z = …“ der Kraftbeschriftung: steht mit der Kraftzeile auf einem gemeinsamen Schild (kein eigenes)
+    const levers = (svg) => count(svg, ' gb-lever gb-halo"');
     const plated = (svg) => (svg.match(/class="gb-plate"[^>]*fill-opacity="1"\/><text class="gb-t[^"]* gb-halo"/g) || []).length;
     const opacities = (svg) => [...svg.matchAll(/class="gb-plate"[^>]*fill-opacity="([^"]+)"/g)].map((m) => m[1]);
     const layerPlates = (svg) => (svg.match(/class="gb-plate"[^>]*fill-opacity="1"\/><text class="gb-t gb-in"/g) || []).length;
     const wallPrint = draw(solve(byId('stuetzmauer').model), { style: 'accent', width: 1000, print: true }).svg;
     const inked = [wall, pile, ink, wallPrint, leanOut.svg, narrow.svg];
     const hatchWall = draw(solve(byId('stuetzmauer').model), { style: 'hatch', width: 1000 }).svg;
-    checks.push(check(inked.every((svg) => halos(svg) > 2 && plated(svg) === halos(svg) && !svg.includes('paint-order') && opacities(svg).every((o) => o === '1') && layerPlates(svg) >= 1)
+    checks.push(check(inked.every((svg) => halos(svg) > 2 && plated(svg) === halos(svg) - levers(svg) && !svg.includes('paint-order') && opacities(svg).every((o) => o === '1') && layerPlates(svg) >= 1)
       && /class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(wall) && /class="gb-plate"[^>]*\/><text class="gb-t gb-res-text[^"]*"[^>]*><tspan font-style="italic">G</.test(wall)
       && hatchWall.includes('paint-order') && hatchWall.includes('fill-opacity="0.86"/><text class="gb-t gb-in"') && !/class="gb-plate"[^>]*\/><text class="gb-t gb-axis-text/.test(hatchWall),
     'Tusche: Beschriftungen im Boden auf einem deckenden Schild in Papierfarbe (Bildschirm und Druck); Schraffur unverändert mit Saum'));
@@ -711,10 +715,12 @@ export function testGroups() {
     // Beschriftungen mit Saum auf einem deckenden Schild in Papierfarbe (wie Tusche): Die Signaturen in Tinte laufen
     // nicht durch die Schrift
     const halos = (svg) => count(svg, ' gb-halo"');
+    // Hebelzeile „z = …“ der Kraftbeschriftung: steht mit der Kraftzeile auf einem gemeinsamen Schild (kein eigenes)
+    const levers = (svg) => count(svg, ' gb-lever gb-halo"');
     const plated = (svg, paper) => (svg.match(new RegExp(`class="gb-plate"[^>]*fill="${paper}" fill-opacity="1"/><text class="gb-t[^"]* gb-halo"`, 'g')) || []).length;
     const wallPrint = draw(solve(byId('stuetzmauer').model), { style: 'sepia', width: 1000, print: true }).svg;
-    checks.push(check([book, wallB, pileB, leanB.svg].every((svg) => halos(svg) > 2 && plated(svg, '#ffffff') === halos(svg) && !svg.includes('paint-order'))
-      && [sepia, wallC, pileC, narrowC.svg, wallPrint].every((svg) => halos(svg) > 2 && plated(svg, '#f6eedb') === halos(svg) && !svg.includes('paint-order')),
+    checks.push(check([book, wallB, pileB, leanB.svg].every((svg) => halos(svg) > 2 && plated(svg, '#ffffff') === halos(svg) - levers(svg) && !svg.includes('paint-order'))
+      && [sepia, wallC, pileC, narrowC.svg, wallPrint].every((svg) => halos(svg) > 2 && plated(svg, '#f6eedb') === halos(svg) - levers(svg) && !svg.includes('paint-order')),
     'Lehrbuch und Sepia: Beschriftungen auf einem deckenden Schild in Papierfarbe (Bildschirm und Druck)'));
     // Skizzen im Lösungsweg: dieselbe Schrift, Sepia auf Papier
     const solved = solve(byId('stuetzmauer').model);
@@ -840,6 +846,292 @@ export function testGroups() {
     checks.push(check(allOk, `Alle Formen in jedem Stil (${SKETCH_STYLES.length}), jeder Breite und beiden Sprachen: gezeichnet, ohne ungültige Werte`));
     checks.push(check(draw(plain).svg === svg0 && !/NaN/.test(draw(withWall({ keyX: 0, keyB: 440, keyT: 30 })).svg), 'Ohne neue Form bleibt die Skizze wie bisher; Nocke über die ganze Sohle wird gezeichnet'));
     groups.push({ title: 'Skizze: Stützmauer mit schräger Krone, geneigter Sohle und Schubnocke', checks });
+  }
+
+  // ---------------------------------------------------------------- Sichtprüfung der Hauptskizze im Modus Spundwand
+  // (Bericht vom 07.12.2026; Modelle: die App-Beispiele bzw. frei gewählte Werte)
+  {
+    const checks = [];
+    const anchored = byId('spundwand-anker').model; // H 6, T 4, q 10, GWS 4, γ 20, φ 32.5°, verankert
+    const variant = (change, layersOf = null) => {
+      const model = clone(anchored);
+      Object.assign(model, change);
+      if (change.sheetPile) model.sheetPile = { ...anchored.sheetPile, ...change.sheetPile };
+      if (layersOf) model.layers = layersOf;
+      return solve(model);
+    };
+    const attr = (tag, name) => {
+      const m = new RegExp(`\\b${name}="([^"]*)"`).exec(tag);
+      return m ? m[1] : null;
+    };
+    const numAttr = (tag, name) => Number(attr(tag, name));
+    const rectsOf = (svg, cls) => [...svg.matchAll(new RegExp(`<rect class="${cls}"[^>]*>`, 'g'))].map((m) => {
+      const x = numAttr(m[0], 'x');
+      const y = numAttr(m[0], 'y');
+      return { x0: x, y0: y, x1: x + numAttr(m[0], 'width'), y1: y + numAttr(m[0], 'height'), at: m.index, end: m.index + m[0].length };
+    });
+    // Texte einer Klasse: Lage, Inhalt und ein Kasten aus der geschätzten Breite (je Zeichen wie figure.js ohne Browser)
+    const estWidth = (text, size, bold) => {
+      let w = 0;
+      for (const ch of text) w += /[0-9]/.test(ch) ? 0.56 : /[.,:;'°· ]/.test(ch) ? 0.3 : /[+=−\-–±]/.test(ch) ? 0.6 : /[A-ZÄÖÜ]/.test(ch) ? 0.66 : 0.54;
+      return w * size * (bold ? 1.05 : 1);
+    };
+    const textsOf = (svg, cls) => [...svg.matchAll(new RegExp(`<text class="[^"]*\\b${cls}\\b[^"]*"[^>]*>(.*?)</text>`, 'g'))].map((m) => {
+      const x = numAttr(m[0], 'x');
+      const y = numAttr(m[0], 'y');
+      const size = numAttr(m[0], 'font-size');
+      const text = m[1].replace(/<[^>]+>/g, '').replace(/​/g, '');
+      const w = estWidth(text, size, Number(attr(m[0], 'font-weight')) >= 600);
+      const anchor = attr(m[0], 'text-anchor');
+      const x0 = anchor === 'end' ? x - w : anchor === 'middle' ? x - w / 2 : x;
+      return { x, y, size, text, at: m.index, end: m.index + m[0].length, box: { x0, y0: y - size * 0.82, x1: x0 + w, y1: y + size * 0.24 } };
+    });
+    const linesOf = (svg, cls) => [...svg.matchAll(new RegExp(`<line class="${cls}"[^>]*>`, 'g'))].map((m) => [numAttr(m[0], 'x1'), numAttr(m[0], 'y1'), numAttr(m[0], 'x2'), numAttr(m[0], 'y2')]);
+    const overlap = (a, b) => a.x0 < b.x1 && a.x1 > b.x0 && a.y0 < b.y1 && a.y1 > b.y0;
+    // Strecke gegen Kasten: dicht abgetastet (genügt für die Prüfung)
+    const segmentIn = (seg, box) => {
+      for (let i = 0; i <= 200; i++) {
+        const px = seg[0] + ((seg[2] - seg[0]) * i) / 200;
+        const py = seg[1] + ((seg[3] - seg[1]) * i) / 200;
+        if (px > box.x0 && px < box.x1 && py > box.y0 && py < box.y1) return true;
+      }
+      return false;
+    };
+    const STYLES_ALL = ['simple', 'hatch', 'book', 'sepia', 'accent'];
+
+    // Kraftbeschriftung: ein Schild hinter beiden Zeilen (Kraft und Hebel), kein Schild zwischen den Zeilen; kein
+    // Schild liegt quer über einer Bezugsachse. Gilt in jedem Stil mit Schraffur und im Druck.
+    const forceLabels = (svg) => {
+      const plates = rectsOf(svg, 'gb-plate');
+      const levers = textsOf(svg, 'gb-lever');
+      return textsOf(svg, 'gb-force').map((force) => {
+        const plate = plates.find((p) => p.end === force.at) || null;
+        const lever = levers.find((l) => l.at === force.end) || null;
+        return { force, plate, lever };
+      });
+    };
+    const axisLines = (svg) => linesOf(svg, 'gb-res gb-axis-line');
+    const shieldOk = (svg, twoLines) => {
+      const list = forceLabels(svg);
+      return list.length >= 2 && list.every(({ force, plate, lever }) => plate && (!twoLines || lever)
+        && plate.y0 <= force.y - force.size * 0.8 && plate.y1 >= (lever ? lever.y : force.y) + force.size * 0.24 + 1
+        && plate.x0 <= force.x + 1 && plate.x1 >= force.x - 1 && plate.x1 - plate.x0 > force.size * 3); // ohne geschätzte Textbreite: im Browser wird gemessen
+    };
+    const offAxis = (svg) => {
+      const axes = axisLines(svg);
+      return axes.length >= 2 && forceLabels(svg).every(({ plate }) => plate && axes.every((l) => !(l[0] > plate.x0 && l[0] < plate.x1 && Math.max(l[1], l[3]) > plate.y0 && Math.min(l[1], l[3]) < plate.y1)));
+    };
+    const example = solve(anchored);
+    for (const width of [724, 321]) {
+      const svg = draw(example, { style: 'hatch', width }).svg;
+      checks.push(check(shieldOk(svg, width > 520), `Schraffur ${width} px: Kraft und Hebel stehen auf einem Schild in Papierfarbe (keine Schraffurlinie in den Lücken der Schrift)`));
+      checks.push(check(offAxis(svg), `Schraffur ${width} px: keine Kraftbeschriftung liegt quer über einer Bezugsachse (auch nicht die der Wasserfigur)`));
+    }
+    // Stil „Schraffur“: Randwert bzw. e_c auf einer schraffierten Fläche bekommt ein Schild, Zahlen neben der Fläche nicht
+    {
+      const svg = draw(solve(byId('kohaesion-gws').model), { style: 'hatch', width: 724 }).svg;
+      const plates = rectsOf(svg, 'gb-plate');
+      const ords = textsOf(svg, 'gb-ordinate');
+      const plated = ords.filter((t) => plates.some((p) => p.end === t.at));
+      checks.push(check(plated.some((t) => /^ec = /.test(t.text)) && plated.length < ords.length && svg.includes('paint-order'),
+        `Schraffur: e_c im Streifen auf einem Schild (${plated.length} von ${ords.length} Zahlen), die übrigen mit Saum`));
+    }
+    checks.push(check(['book', 'sepia', 'accent'].every((style) => shieldOk(draw(example, { style, width: 724 }).svg, true)),
+      'Lehrbuch, Sepia, Tusche: ein gemeinsames Schild für «E… = …» und «z = …» – das Schild der zweiten Zeile schneidet den Index der ersten nicht mehr ab'));
+    checks.push(check(['book', 'sepia', 'accent'].every((style) => offAxis(draw(example, { style, width: 724 }).svg)),
+      'Lehrbuch, Sepia, Tusche: keine Kraftbeschriftung liegt quer über einer Bezugsachse'));
+    checks.push(check(STYLES_ALL.every((style) => shieldOk(draw(example, { style, width: 724, print: true }).svg, true)),
+      'Druck aller Stile: ein gemeinsames Schild für «E… = …» und «z = …»'));
+    checks.push(check(STYLES_ALL.every((style) => {
+      const svg = draw(example, { style, width: 724 }).svg;
+      const levers = textsOf(svg, 'gb-lever');
+      const plates = rectsOf(svg, 'gb-plate');
+      return levers.length >= 2 && levers.every((l) => !plates.some((p) => p.end === l.at));
+    }), 'Hebelzeile ohne eigenes Schild (alle Stile)'));
+    checks.push(check(forceLabels(draw(example, { style: 'simple', width: 724 }).svg).length >= 2 && forceLabels(draw(example, { style: 'simple', width: 724 }).svg).every(({ plate }) => !plate),
+      'einfache Skizze am Bildschirm: Kraftbeschriftung weiter mit Saum, ohne Schild'));
+
+    // GWS-Zeichen und Kote: nicht auf dem Anker (Zugglied, Verpresskörper), nicht auf der Beschriftung A
+    const waterMark = (svg) => {
+      const m = /<g class="gb-water-mark"><path d="M([-\d.]+),([-\d.]+)h10/.exec(svg);
+      const label = textsOf(svg, 'gb-water-text')[0];
+      if (!m || !label) return null;
+      const xg = Number(m[1]) + 5;
+      const yg = Number(m[2]) + 8;
+      return { xg, yg, mark: { x0: xg - 6, y0: yg - 8.5, x1: xg + 6, y1: yg + 7 }, label: label.box, text: label.text };
+    };
+    const anchorSegment = (svg) => linesOf(svg, 'gb-anchor')[0];
+    const anchorLabel = (svg) => [...textsOf(svg, 'gb-res-text'), ...textsOf(svg, 'gb-anchor-text')].find((t) => /^A = /.test(t.text) || t.text === 'Anker');
+    const bad = [];
+    for (const gws of [2, 1.2, 1, 0.6, 3]) {
+      const solved = variant({ gws });
+      for (const style of STYLES_ALL) {
+        for (const width of [724, 1000, 321]) {
+          const svg = draw(solved, { style, width }).svg;
+          const mark = waterMark(svg);
+          const seg = anchorSegment(svg);
+          const label = anchorLabel(svg);
+          const ok = mark && seg && label && !segmentIn(seg, mark.mark) && !segmentIn(seg, mark.label) && !overlap(mark.label, label.box) && !overlap(mark.mark, label.box)
+            && !segmentIn(seg, label.box) && !(mark.yg > label.box.y0 + 1 && mark.yg < label.box.y1 - 1 && mark.xg < label.box.x1);
+          if (!ok) bad.push(`GWS ${gws} ${style} ${width}`);
+        }
+      }
+    }
+    checks.push(check(bad.length === 0, `verankert, GWS −0.60 bis −3.00: GWS-Zeichen und Kote frei von Zugglied, Verpresskörper und der Beschriftung A; A nicht auf Anker oder Wasserlinie${bad.length ? ` (${bad.slice(0, 4).join('; ')})` : ''}`));
+    {
+      const svg = draw(variant({ gws: 2 }), { style: 'hatch', width: 724 }).svg;
+      checks.push(check(textOf(svg).includes('GWS −2.00') && textOf(svg).includes('A = ') && svg.includes('gb-anchor-body'), 'verankert, GWS −2.00: Kote, Ankerkraft und Verpresskörper gezeichnet'));
+    }
+
+    // GWS am Gelände: Kote nicht in den Pfeilen der Auflast und nicht auf der Geländelinie
+    const badTop = [];
+    for (const gws of [0, 0.5]) {
+      const solved = variant({ gws, sheetPile: { anchored: false } });
+      for (const style of ['simple', 'hatch']) {
+        for (const width of [724, 321]) {
+          const out = draw(solved, { style, width });
+          const mark = waterMark(out.svg);
+          const arrows = [...out.svg.matchAll(/<g class="gb-load-arrow"><line x1="([-\d.]+)" y1="([-\d.]+)" x2="[-\d.]+" y2="([-\d.]+)"/g)].map((m) => ({ x: Number(m[1]), y0: Number(m[2]), y1: Number(m[3]) + 6 }));
+          const terrain = out.frame.top;
+          const ok = mark && arrows.length >= 3
+            && arrows.every((a) => !(a.x > mark.label.x0 && a.x < mark.label.x1 && a.y1 > mark.label.y0 && a.y0 < mark.label.y1))
+            && !(terrain > mark.label.y0 && terrain < mark.label.y1)
+            && arrows.every((a) => !(a.y1 > mark.mark.y0 && Math.abs(a.x - mark.xg) < 8));
+          if (!ok) badTop.push(`GWS ${gws} ${style} ${width}`);
+        }
+      }
+    }
+    checks.push(check(badTop.length === 0, `GWS ±0.00 und −0.50 mit Auflast: Kote nicht in den Lastpfeilen und nicht auf der Geländelinie, Dreieck zwischen den Pfeilen${badTop.length ? ` (${badTop.join('; ')})` : ''}`));
+
+    // Schichtschild nicht auf dem Anker (zwei Schichten gleicher Kennwerte, Grenze bei −3.00)
+    {
+      const two = variant({}, [{ ...anchored.layers[0], h: 3 }, { ...anchored.layers[0], id: 1, h: 10 }]);
+      const badLayer = [];
+      for (const style of STYLES_ALL) {
+        for (const width of [724, 1000, 321]) {
+          const svg = draw(two, { style, width }).svg;
+          const seg = anchorSegment(svg);
+          const plates = rectsOf(svg, 'gb-plate').filter((p) => svg.startsWith('<text class="gb-t gb-in"', p.end));
+          if (!(seg && plates.length >= 2 && plates.every((p) => !segmentIn(seg, p)))) badLayer.push(`${style} ${width}`);
+        }
+      }
+      checks.push(check(badLayer.length === 0, `zwei Schichten, verankert: kein Schichtschild auf Zugglied oder Verpresskörper${badLayer.length ? ` (${badLayer.join('; ')})` : ''}`));
+    }
+
+    // T = 0: Boden der Baugrubenseite unter der Sohle bis zur massgebenden Tiefe, keine graue Leerfläche
+    {
+      const zero = variant({ T: 0 });
+      const tGov = zero.extra.sheetPile.Tgov;
+      const okSoil = ['simple', 'hatch'].every((style) => {
+        const out = draw(zero, { style, width: 724 });
+        const polys = polygonPoints(out.svg, style === 'simple' ? 'gb-layer' : 'gb-soil-sig');
+        const left = polys.filter((poly) => Math.min(...poly.map((p) => p[0])) < out.frame.wallX - 20);
+        const yNeed = out.frame.toY(zero.model.H + tGov);
+        return left.some((poly) => Math.max(...poly.map((p) => p[1])) >= yNeed - 0.5 && Math.min(...poly.map((p) => p[1])) <= out.frame.toY(zero.model.H) + 0.5)
+          && !out.svg.includes('gb-soil-rest') && !out.svg.includes('gb-plain');
+      });
+      const wet = draw(zero, { style: 'hatch', width: 724 });
+      const wetLeft = polygonPoints(wet.svg, 'gb-wet').some((poly) => Math.max(...poly.map((p) => p[0])) < wet.frame.wallX + 1);
+      checks.push(check(Number.isFinite(tGov) && tGov > 1 && okSoil && wetLeft, `T = 0 (T_massg = ${fixed(tGov, 2)} m): links der Wand Boden von der Sohle bis zur massgebenden Tiefe, unter der Sohle nass wie bei T > 0`));
+    }
+
+    // Einfache Skizze: keine Nahtlinie auf Höhe Wandfuss und keine senkrechte Naht darunter
+    {
+      const out = draw(example, { style: 'simple', width: 724 });
+      const yFoot = out.frame.toY(10);
+      // Kanten mit Umriss: die offenen Umrisse (gb-layer-edge) und die Flächen, die ihren Umriss selbst tragen
+      const pathEdges = (svg) => [...svg.matchAll(/<path class="gb-layer-edge" d="([^"]+)"/g)].flatMap((m) => [...m[1].matchAll(/M([-\d.]+),([-\d.]+)L([-\d.]+),([-\d.]+)/g)].map((e) => e.slice(1).map(Number)));
+      const polyEdges = (svg) => [...svg.matchAll(/<polygon class="gb-layer" points="([^"]+)"/g)].flatMap((m) => {
+        const pts = m[1].split(' ').map((pair) => pair.split(',').map(Number));
+        return pts.map((p, i) => [...p, ...pts[(i + 1) % pts.length]]);
+      });
+      const edges = [...pathEdges(out.svg), ...polyEdges(out.svg)];
+      const atFoot = edges.filter((e) => Math.abs(e[1] - yFoot) < 0.6 && Math.abs(e[3] - yFoot) < 0.6);
+      const below = edges.filter((e) => Math.abs(e[0] - e[2]) < 0.6 && Math.min(e[1], e[3]) > yFoot - 0.6 && e[0] < out.frame.wallX + 1 && e[0] > out.frame.wallX - 30);
+      checks.push(check(out.svg.includes('gb-layer-open') && edges.length >= 4 && atFoot.length === 0 && below.length === 0,
+        `einfache Skizze: Umriss des Bodens ohne Naht am Wandfuss (${edges.length} Kanten, ${atFoot.length} auf Höhe Fuss, ${below.length} darunter)`));
+      // eigene passive Schichten: Die Senkrechte unter dem Fuss ist dort eine echte Grenze und bleibt
+      const own = clone(anchored);
+      own.layers = [...own.layers, { ...own.layers[0], id: 1, side: 'passive', h: 8, gamma: 21, phi: 35 }];
+      const ownOut = draw(solve(own), { style: 'simple', width: 724 });
+      const ownEdges = [...pathEdges(ownOut.svg), ...polyEdges(ownOut.svg)];
+      const yFootOwn = ownOut.frame.toY(10);
+      checks.push(check(ownEdges.some((e) => Math.abs(e[0] - e[2]) < 0.6 && Math.min(e[1], e[3]) > yFootOwn - 0.6 && e[0] < ownOut.frame.wallX + 1), 'einfache Skizze mit eigener passiver Schicht: Grenze unter dem Wandfuss bleibt gezeichnet'));
+    }
+
+    // Kraftbeschriftung weit vom Pfeil: Hinweislinie vom Pfeil zum Schild, sie kreuzt keine andere Beschriftung
+    {
+      const far = variant({ gws: 0, sheetPile: { anchored: false } });
+      const svg = draw(far, { style: 'hatch', width: 724 }).svg;
+      const leaders = linesOf(svg, 'gb-res gb-leader gb-force-leader');
+      const labels = forceLabels(svg);
+      const others = [...textsOf(svg, 'gb-ordinate'), ...textsOf(svg, 'gb-head')];
+      checks.push(check(leaders.length >= 1 && leaders.every((l) => Math.abs(l[0] - l[2]) < 0.1 && Math.abs(l[1] - l[3]) > 16
+        && labels.some(({ plate }) => plate && l[0] > plate.x0 && l[0] < plate.x1 && (Math.abs(l[3] - plate.y0) < 1.5 || Math.abs(l[3] - plate.y1) < 1.5))
+        && others.every((t) => !segmentIn(l, t.box))),
+      `kleine Druckfigur (GWS ±0.00): ${leaders.length} Hinweislinie(n) vom Pfeil zur Beschriftung`));
+      checks.push(check(linesOf(draw(example, { style: 'hatch', width: 724 }).svg, 'gb-res gb-leader gb-force-leader').length === 0, 'Beschriftung am Pfeil: keine Hinweislinie'));
+    }
+
+    // Spundwand mit α ≠ 0 bzw. α_p ≠ 0 (Eingabefehler): Bohle lotrecht mit gleicher Dicke, kein Keil
+    {
+      const free = byId('spundwand-frei').model;
+      const widths = [{ alpha: 5 }, { alpha: -8 }, { alphaP: 8 }, { alpha: 5, alphaP: -6 }].map((change) => {
+        const model = clone(free);
+        Object.assign(model, change);
+        const solved = solve(model);
+        const out = draw(solved, { style: 'hatch', width: 724 });
+        const pile = polygonPoints(out.svg, 'gb-pile')[0] || [];
+        const xs = [...new Set(pile.map((p) => p[0]))];
+        const errors = (solved.extra.sheetPile.errors || []).map((e) => e.code);
+        return { n: xs.length, w: Math.max(...xs) - Math.min(...xs), errors, text: textOf(out.svg) };
+      });
+      checks.push(check(widths.every((item) => item.n === 2 && Math.abs(item.w - 6) < 0.11 && item.errors.includes('spAnglesNotZero') && !/α/.test(item.text)),
+        `Spundwand mit α bzw. α_p ≠ 0: Bohle lotrecht, oben und unten gleich breit (${widths.map((item) => fixed(item.w, 1)).join(', ')} px), die Bemessung meldet den Winkel`));
+      // andere Modi zeichnen die geneigte Wand weiter
+      const earth = clone(byId('kohaesion-gws').model);
+      earth.alpha = 5;
+      const tilt = polygonPoints(draw(solve(earth), { width: 724 }).svg, 'gb-concrete')[0] || [];
+      checks.push(check(new Set(tilt.map((p) => p[0])).size > 2 && /α = 5°/.test(textOf(draw(solve(earth), { width: 724 }).svg)), 'Modus Erddruck: geneigte Wand und α bleiben gezeichnet'));
+    }
+
+    // Handy: jede Masskette trägt ihre Zahl (die graue ohne Zahlen entfällt), die Fusszeile nennt die Krafteinheit
+    {
+      const out = draw(example, { style: 'hatch', width: 321 });
+      const text = textOf(out.svg);
+      const wide = draw(example, { style: 'hatch', width: 724 });
+      checks.push(check(count(out.svg, 'class="dim-line"') === 0 && count(out.svg, 'class="dim-line-color"') === 1 && /LProfil = 10\.86 m/.test(text)
+        && count(wide.svg, 'class="dim-line"') === 1 && /H = 6\.00/.test(textOf(wide.svg)) && /T = 4\.00/.test(textOf(wide.svg)),
+      'Handy (321 px): nur die grüne Kette mit L_Profil · T_massg, keine graue Kette ohne Zahlen; breit beide Ketten mit Zahlen'));
+      checks.push(check(/Eah = 251\.16(?! kN)/.test(text) && text.includes('Kräfte in kN/m') && !textOf(wide.svg).includes('Kräfte in kN/m') && /Eah = 251\.16 kN\/m/.test(textOf(wide.svg)),
+        'Handy: Kräfte ohne Einheit an den Pfeilen, die Fusszeile nennt «Kräfte in kN/m»; breit steht die Einheit an der Kraft'));
+      const en = withLanguage('en', () => textOf(draw(example, { style: 'hatch', width: 321 }).svg));
+      checks.push(check(en.includes('forces in kN/m') && !GERMAN.test(en), 'Handy englisch: «forces in kN/m»'));
+      const footFits = [240, 280, 321].every((width) => {
+        const o = draw(example, { style: 'hatch', width });
+        const foot = textsOf(o.svg, 'gb-foot')[0];
+        return foot && foot.box.x0 >= 0;
+      });
+      checks.push(check(footFits, 'Fusszeile passt auch bei 240 px ins Bild'));
+    }
+
+    // Kleinigkeiten: e_ph ohne Fläche wird nicht beschriftet; sehr kurze Wand trägt L_Profil an der grünen Kette;
+    // β steht nicht auf dem Erdkamm
+    {
+      const slope = clone(anchored);
+      slope.beta = 10;
+      const out = draw(solve(slope), { style: 'hatch', width: 724 });
+      const label = textsOf(out.svg, 'gb-angle-text')[0];
+      const comb = /<path class="gb-terrain gb-comb" d="M([-\d.]+),/.exec(out.svg);
+      checks.push(check(label && comb && Number(comb[1]) > label.box.x1 - label.size, `geneigtes Gelände: Erdkamm beginnt hinter «${label ? label.text : '–'}»`));
+      const low = clone(byId('spundwand-frei').model);
+      Object.assign(low, { H: 0.3, T: 4 });
+      const lowSolved = solve(low);
+      const lowOut = draw(lowSolved, { style: 'hatch', width: 724 });
+      const hasGov = Number.isFinite(lowSolved.extra.sheetPile.Tgov) && lowOut.svg.includes('gb-sheet-result');
+      checks.push(check(!hasGov || /LProfil = /.test(textOf(lowOut.svg)), `sehr niedrige Wand (H = 0.30 m): L_Profil steht an der grünen Kette${hasGov ? '' : ' (hier ohne Bemessungswert)'}`));
+    }
+    groups.push({ title: 'Skizze: Spundwand – Sichtprüfung der Hauptskizze (Schilder, GWS-Zeichen, Anker, T = 0, lotrechte Bohle, Handy)', checks });
   }
 
   return groups;

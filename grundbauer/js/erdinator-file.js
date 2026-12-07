@@ -14,6 +14,7 @@
 // Genaue Feldliste: docs/web/schema-spundwand.md.
 
 import { LIMITS, PRESSURE_VIEWS, WALL_AXES, WALL_PRESSURE_PLANES, WALL_SHAPE_LIMITS, sanitizeModel } from './model.js';
+import { coefSituation, tableCoefficients } from './sheet-pile.js';
 
 export const ERDINATOR_EXTENSION = '.erdinator';
 export const ERDINATOR_HEADER = ['ERDINATOR-PROJEKT', 'Format-Version: 1', 'Payload: JSON'];
@@ -662,7 +663,11 @@ export function erdinatorExportWarnings(model) {
   const sp = m.sheetPile;
   const ignored = [];
   if (m.mode === 'sheetPile') {
-    if ([sp.coefAlpha, sp.coefBeta, sp.coefDelta].some((value) => value !== null)) ignored.push('coef');
+    // eingegebene Beiwerte zählen nur, wenn φ keine Tabellenzeile ist (sonst gelten auch im Web die Tabellenwerte);
+    // dann bemisst die Desktop-App gar nicht
+    let fromTable = false;
+    try { fromTable = tableCoefficients(coefSituation(m)).found; } catch { fromTable = false; }
+    if (!fromTable && [sp.coefAlpha, sp.coefBeta, ...(sp.anchored ? [sp.coefDelta] : [])].some((value) => value !== null)) ignored.push('coef');
     if (sp.sigma.S240 !== 160 || sp.sigma.S270 !== 180 || sp.sigma.S355 !== 240) ignored.push('sigma');
     if (sp.soil === 'custom') ignored.push('Fmin');
   }

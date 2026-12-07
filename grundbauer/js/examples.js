@@ -72,6 +72,24 @@ export const EXAMPLES = [
       layer(0, 'active', 10, 20, 32.5, 0),
     ], { sheetPile: { anchored: true } }),
   },
+  // Fall 2 (GWS zwischen Sohle und Fuss): kein Grundbruch-Nachweis nötig, T schon so tief wie verlangt
+  {
+    id: 'spundwand-fall2', ...SHEET,
+    title: 'Spundwand unverankert, Grundwasser unter der Sohle (Fall 2)',
+    titleEn: 'Cantilever sheet pile wall, groundwater below the base (case 2)',
+    model: make({ mode: 'sheetPile', H: 3.5, q: 10, gws: 4.5, T: 5.25, delta: '1/3' }, [
+      layer(0, 'active', 10, 20, 30, 0),
+    ], { sheetPile: { anchored: false } }),
+  },
+  // Fall 4 (GWS über H/2), grobkörniger Boden: Mit T = 5 m reicht der Grundbruch nicht, „übernehmen“ führt auf T_massg
+  {
+    id: 'spundwand-fall4', ...SHEET,
+    title: 'Spundwand verankert, hoher Grundwasserspiegel (Fall 4)',
+    titleEn: 'Anchored sheet pile wall, high groundwater level (case 4)',
+    model: make({ mode: 'sheetPile', H: 5, q: 10, gws: 1.5, T: 5, delta: '1/3' }, [
+      layer(0, 'active', 15, 20, 27.5, 0),
+    ], { sheetPile: { anchored: true, soil: 'coarse' } }),
+  },
   {
     id: 'stuetzmauer', ...WALL,
     title: 'Winkelstützmauer mit Vorschlagswerten',

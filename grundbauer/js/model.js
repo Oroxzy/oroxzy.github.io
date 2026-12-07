@@ -36,7 +36,7 @@
 //     anchored: false,        einfach verankert (Anker auf 0.2 H) statt unverankert
 //     u: 0,                   Kopfüberstand über OK Gelände [m]
 //     gammaG: 1.0,            Partialfaktor (Kap. 8: 1.0, wahlweise 1.35)
-//     coefAlpha: null,        Beiwert α (Länge) aus der Tabelle Kap. 8 – gibt der Nutzer ein (Tabelle nicht im Web)
+//     coefAlpha: null,        Beiwert α (Länge), nur wenn φ keine Zeile der Tabelle Kap. 8 ist (sonst gilt die Tabelle)
 //     coefBeta: null,         Beiwert β (Moment)
 //     coefDelta: null,        Beiwert δ (Ankerkraft, nur verankert); Eingabe 111 oder 0.111 (> 1 heisst Promille)
 //     coefFor: '',            Situation, für die die Beiwerte eingegeben wurden (sheet-pile.js coefSituationKey)
@@ -331,8 +331,10 @@ export const WALL_SHAPE_FIELDS = ['crownDrop', 'soleAngle', 'keyX', 'keyB', 'key
 // Feld → [Grenze in LIMITS, Einheit]
 export const WALL_SHAPE_LIMITS = { crownDrop: ['crownDrop', 'cm'], soleAngle: ['soleAngle', '°'], keyX: ['cm', 'cm'], keyB: ['cm', 'cm'], keyT: ['cm', 'cm'] };
 
-// Code der Meldung: „keine Zahl“ (leer, Text, NaN) oder „ausserhalb“
-export function inputIssues(model) {
+// Code der Meldung: „keine Zahl“ (leer, Text, NaN) oder „ausserhalb“.
+// coefFromTable: Die Spundwand liest α, β, δ aus der Tabelle Kap. 8 (app.js, sheet-pile.js tableCoefficients) – dann
+// sind die Felder ausgeblendet, und ein alter ungültiger Wert darin darf nichts sperren.
+export function inputIssues(model, { coefFromTable = false } = {}) {
   const issues = [];
   const add = (code, field, params = {}, id) => issues.push(id === undefined ? { code, field, params } : { code, field, id, params });
   const range = (value, limits, field, unit, id) => {
@@ -376,7 +378,7 @@ export function inputIssues(model) {
   if (model.mode === 'sheetPile' && sp) {
     if (!blank(sp.u)) range(sp.u, LIMITS.u, 'sheetPile.u', 'm');
     for (const [key, field] of [['coefAlpha', 'sheetPile.coefAlpha'], ['coefBeta', 'sheetPile.coefBeta'], ['coefDelta', 'sheetPile.coefDelta']]) {
-      if (key === 'coefDelta' && !sp.anchored) continue;
+      if (coefFromTable || (key === 'coefDelta' && !sp.anchored)) continue;
       if (!blank(sp[key])) range(sp[key], LIMITS.coef, field, '');
     }
     const sigma = sp.sigma && typeof sp.sigma === 'object' ? sp.sigma : {};

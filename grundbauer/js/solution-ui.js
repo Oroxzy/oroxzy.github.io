@@ -16,9 +16,13 @@
 //   Titel gibt es keine Leiste.
 // 6 Skizze gross zeigen (<dialog>): Tipp auf das Bild oder Knopf in seiner Ecke; Esc, ✕ oder ein Tipp schliesst.
 // 7 Rechnung ↔ Skizze: Zeiger über / Fokus auf / Antippen eines [data-sk="id"] in der Rechnung hebt in der Skizze
-//   desselben Schritts die Gruppen <g data-sk="id"> hervor (Klasse sk-focus an der SVG, is-on an den Gruppen, die
-//   übrigen blass, <g class="sk-detail"> nur dann sichtbar); umgekehrt hinterlegt ein Teil der Skizze seine Zeilen
-//   (sk-row-on). Mehrere Ids mit Leerzeichen. Aussehen: css/solution-sketch.css.
+//   desselben Schritts die Gruppen <g data-sk="id"> hervor (Klasse sk-focus an der SVG, is-on an den Gruppen,
+//   <g class="sk-detail"> nur dann sichtbar); umgekehrt hinterlegt ein Teil der Skizze seine Zeilen (sk-row-on).
+//   Mehrere Ids mit Leerzeichen. Voll deckend ist nur, worum es gerade geht (Wunsch des Nutzers, 07.12.2026): Über
+//   der ganzen Zeichnung – auch über Bauteil, Boden und Schraffur ohne data-sk – liegt ein Schleier in Papierfarbe
+//   (<rect class="sk-veil">), darüber stehen die hervorgehobenen Gruppen als Kopie (<g class="sk-lift">), zuerst
+//   die Teile, zuoberst ihre Zusatzangaben (liftFocus). Schleier und Kopien entstehen erst hier, nie im gezeichneten
+//   SVG: Druck, Datei und die Tests der Zeichnung sehen nichts davon. Aussehen: css/solution-sketch.css.
 // 8 Skizze schwebend: Steht die Skizze des Schritts beim Darüberfahren grösstenteils ausserhalb des Fensters (lange
 //   Tabellen unter dem Bild), erscheint eine Kopie mit derselben Hervorhebung in der Ecke – oben oder unten, weg von
 //   der Zeile; am Handy als Blatt über die ganze Breite (Antippen daneben schliesst). Nur Anzeige (aria-hidden).
@@ -324,6 +328,22 @@ export function linkTargets(ids, groups, rows) {
   return { on, rows: rows.map((r, i) => (skMatch(ids, r) ? i : -1)).filter((i) => i >= 0) };
 }
 
+// Zusatzangaben (Hebel, Ordinaten, Koordinaten) sind je Teil für sich gesetzt: Jede ist frei von ihrem Teil, aber
+// nicht von den Zusatzangaben anderer Teile. Eine Summenzeile über mehrere Druckanteile hebt alle Anteile hervor,
+// ihre Hebel und Ordinaten zusammen lägen aber übereinander (07.12.2026) – dort bleiben nur die Teile. Zusammen
+// erscheinen Zusatzangaben nur, wenn die Skizze sie gemeinsam gesetzt hat (gleiches data-sk-set: Teilschwerpunkte
+// beim Eigengewicht, Teilkräfte beim Erddruck gesamt).
+// on: Indizes der hervorgehobenen Gruppen; detail: je Gruppe false (Teil), true (Zusatzangabe) oder der Name ihres
+// Satzes → Indizes, die wirklich hervorgehoben werden
+export function calmDetails(on, detail) {
+  const extra = on.filter((i) => detail[i]);
+  if (extra.length <= 1) return on;
+  const set = detail[extra[0]];
+  if (typeof set === 'string' && set && extra.every((i) => detail[i] === set)) return on;
+  return on.filter((i) => !detail[i]);
+}
+const detailOf = (g) => (g.classList.contains('sk-detail') ? g.getAttribute('data-sk-set') || true : false);
+
 let lastPointer = 'mouse';
 if (hasDom) document.addEventListener('pointerdown', (event) => { lastPointer = event.pointerType || 'mouse'; }, true);
 const byFinger = () => lastPointer === 'touch' || lastPointer === 'pen';
@@ -337,12 +357,96 @@ function linkElement(target, root) {
 }
 const inSketch = (el) => !!el.closest('svg');
 
+// Reihenfolge der Kopien über dem Schleier: zuerst die hervorgehobenen Teile (wie gezeichnet), zuoberst ihre
+// Zusatzangaben – eine Zusatzbeschriftung liegt so nie unter einem Teil, der im Bild nach ihr kommt.
+// list: [{ on, detail }] in der Reihenfolge des Bilds → Indizes
+export function liftOrder(list) {
+  const on = list.map((g, i) => (g && g.on ? i : -1)).filter((i) => i >= 0);
+  return [...on.filter((i) => !list[i].detail), ...on.filter((i) => list[i].detail)];
+}
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+export const LIFT_FADE = 180; // ms, wie die Blende des Schleiers in css/solution-sketch.css
+const calm = () => !!(hasDom && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+// Steht eine Gruppe nicht direkt in der SVG, sondern in einem Hintergrund-Element (verschoben, gedreht oder blass),
+// bekommt ihre Kopie dessen Lage als transform – aber nicht dessen Blässe: Sie steht am selben Ort, voll deckend.
+function placedLike(group, copy, svg) {
+  const parent = group.parentNode;
+  if (parent === svg || !parent || typeof parent.getCTM !== 'function') return copy;
+  const to = parent.getCTM();
+  const from = svg.getCTM();
+  if (!to || !from) return copy;
+  const m = from.inverse().multiply(to);
+  if ([m.a - 1, m.b, m.c, m.d - 1, m.e, m.f].every((v) => Math.abs(v) < 1e-6)) return copy;
+  const wrap = document.createElementNS(SVG_NS, 'g');
+  wrap.setAttribute('transform', `matrix(${[m.a, m.b, m.c, m.d, m.e, m.f].map((v) => Math.round(v * 1e4) / 1e4).join(' ')})`);
+  wrap.append(copy);
+  return wrap;
+}
+
+// Schleier und Kopien einer Skizze nach ihrem Zustand (.sk-focus an der SVG, .is-on an den Gruppen); beliebig oft
+// aufrufbar. Aufbau, zuoberst in der SVG:
+//   <rect class="sk-veil">                   Papierfarbe, deckt die ganze Zeichnung (Deckkraft: CSS)
+//   <g class="sk-lift" aria-hidden="true">   Kopien der hervorgehobenen Gruppen (liftOrder)
+// Die Kopien sind echte Knoten, kein <use>: In dessen Schattenbaum greifen die Farbregeln des dunklen Farbschemas
+// nicht (Vorfahren-Selektoren, css/figure.css) – Schrift und Saum blieben dort hell. Sie tragen weder data-sk noch
+// id (die Verknüpfung, der Zeiger und der Saum der Schrift meinen immer das Original darunter).
+// Ohne Hervorhebung bleibt der Schleier unsichtbar im Bild (er blendet aus); die Kopien der Teile gehen erst nach
+// der Blende – darunter stehen dieselben Teile, es flackert also nichts.
+export function liftFocus(svg) {
+  if (!hasDom || !svg || !svg.classList) return;
+  const old = [...svg.querySelectorAll(':scope > g.sk-lift')];
+  let veil = svg.querySelector(':scope > rect.sk-veil');
+  if (!svg.classList.contains('sk-focus')) {
+    if (!old.length) return;
+    if (calm() || !veil) {
+      old.forEach((el) => el.remove());
+      return;
+    }
+    old.forEach((el) => el.querySelectorAll('.sk-detail').forEach((d) => d.remove()));
+    setTimeout(() => old.forEach((el) => el.remove()), LIFT_FADE);
+    return;
+  }
+  old.forEach((el) => el.remove());
+  if (!veil) {
+    const box = svg.viewBox && svg.viewBox.baseVal;
+    const paper = svg.querySelector(':scope > .gb-paper-bg');
+    veil = document.createElementNS(SVG_NS, 'rect');
+    veil.setAttribute('class', 'sk-veil');
+    veil.setAttribute('x', (box && box.x) || 0);
+    veil.setAttribute('y', (box && box.y) || 0);
+    veil.setAttribute('width', (box && box.width) || Number(svg.getAttribute('width')) || 300);
+    veil.setAttribute('height', (box && box.height) || Number(svg.getAttribute('height')) || 200);
+    // Papierfarbe des Stils (Sepia: getöntes Papier); dunkel färbt css/figure.css das Attribut um wie alles Papier
+    veil.setAttribute('fill', (paper && paper.getAttribute('fill')) || '#ffffff');
+    veil.setAttribute('aria-hidden', 'true');
+  }
+  const lift = document.createElementNS(SVG_NS, 'g');
+  lift.setAttribute('class', 'sk-lift');
+  lift.setAttribute('aria-hidden', 'true');
+  const groups = [...svg.querySelectorAll('[data-sk]')];
+  for (const i of liftOrder(groups.map((g) => ({ on: g.classList.contains('is-on'), detail: g.classList.contains('sk-detail') })))) {
+    // steckt die Gruppe in einer, die selbst hervorgehoben ist, kommt sie mit deren Kopie – nicht ein zweites Mal
+    if (groups[i].parentNode.closest && groups[i].parentNode.closest('.is-on[data-sk]')) continue;
+    const copy = groups[i].cloneNode(true);
+    copy.removeAttribute('data-sk');
+    copy.removeAttribute('data-sk-set');
+    copy.removeAttribute('id');
+    copy.querySelectorAll('[id]').forEach((el) => el.removeAttribute('id'));
+    lift.append(placedLike(groups[i], copy, svg));
+  }
+  svg.append(veil, lift); // zuoberst: Schleier, darüber die Kopien
+}
+
 function clearLink(state) {
   if (!state.scope) return;
   hidePeek();
-  state.scope.querySelectorAll('.sk-focus').forEach((el) => el.classList.remove('sk-focus'));
+  const pictures = [...state.scope.querySelectorAll('svg.sk-focus')];
+  pictures.forEach((el) => el.classList.remove('sk-focus'));
   state.scope.querySelectorAll('.is-on[data-sk]').forEach((el) => el.classList.remove('is-on'));
   state.scope.querySelectorAll('.sk-row-on').forEach((el) => el.classList.remove('sk-row-on'));
+  pictures.forEach(liftFocus);
   state.scope = null;
 }
 
@@ -356,9 +460,14 @@ function showLink(state, root) {
   const hit = linkTargets(want.ids, groups.map((g) => skIds(g.dataset.sk)), rows.map((r) => skIds(r.dataset.sk)));
   if (!hit) return;
   state.scope = want.scope;
-  hit.on.forEach((i) => {
+  const pictures = new Set();
+  calmDetails(hit.on, groups.map(detailOf)).forEach((i) => {
     groups[i].classList.add('is-on');
-    groups[i].closest('svg').classList.add('sk-focus');
+    pictures.add(groups[i].closest('svg'));
+  });
+  pictures.forEach((svg) => {
+    svg.classList.add('sk-focus');
+    liftFocus(svg);
   });
   hit.rows.forEach((i) => rows[i].classList.add('sk-row-on'));
   if (root.tagName !== 'DIALOG' && !inSketch(want.el)) showPeek(groups[hit.on[0]].closest('svg'), want.el);
@@ -468,6 +577,7 @@ function syncPeek() {
   const from = src.querySelectorAll('[data-sk]');
   const to = svg.querySelectorAll('[data-sk]');
   to.forEach((el, i) => el.classList.toggle('is-on', !!from[i] && from[i].classList.contains('is-on')));
+  liftFocus(svg);
 }
 
 function placePeek() {
@@ -575,6 +685,11 @@ function openZoom(figure, { byKey = false } = {}) {
   big.setAttribute('width', size.width);
   big.setAttribute('height', size.height);
   big.classList.remove('sol-sk-svg');
+  // Die grosse Ansicht beginnt ohne Hervorhebung: Die Kopie nähme sonst den Zustand unter dem Zeiger mit (samt
+  // Schleier) und behielte ihn, bis im Dialog etwas anderes hervorgehoben wird
+  big.classList.remove('sk-focus');
+  big.querySelectorAll('.is-on[data-sk]').forEach((el) => el.classList.remove('is-on'));
+  big.querySelectorAll(':scope > .sk-veil, :scope > .sk-lift').forEach((el) => el.remove());
   document.body.append(dialog);
   initSketchLink(dialog);
   dialog.addEventListener('click', (event) => {

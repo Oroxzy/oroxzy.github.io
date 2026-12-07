@@ -39,13 +39,14 @@ const isEmpty = (value) => value === null || value === undefined || value === ''
 
 // Desktop ErddruckBerechnung.SpundwandFalltyp: 1 kein GWS oder GWS unter dem Spundwandfuss (> H + T);
 // 2 H ≤ GWS ≤ H + T; 3 H/2 ≤ GWS < H; 4 GWS < H/2. 0 bei ungültiger Wandhöhe.
+// Grenzen mit Toleranz EPS: 3.3 + 2.4 ergibt 5.699…, GWS 5.7 liegt dann trotzdem auf dem Fuss (Fall 2, nicht 1).
 export function sheetPileCase(H, T, gws) {
   if (!(finite(H) && H > 0)) return 0;
   if (!finite(gws) || gws < 0) return 1;
   const toe = H + (finite(T) ? T : 0);
-  if (gws > toe) return 1;
-  if (gws >= H) return 2;
-  if (gws >= H / 2) return 3;
+  if (gws > toe + EPS) return 1;
+  if (gws >= H - EPS) return 2;
+  if (gws >= H / 2 - EPS) return 3;
   return 4;
 }
 
@@ -59,14 +60,16 @@ export function sheetPileCaseNear(H, T, gws) {
     { boundary: 'H', depth: H, above: 3, below: 2 },
     { boundary: 'H+T', depth: toe, above: 2, below: 1 },
   ];
+  // nur Grenzen des gewählten Falls: Bei T = 0 fallen H und H + T zusammen, GWS knapp unter dem Fuss ist dann Fall 1
+  // und gehört an die Grenze H + T (sonst bliebe der Hinweis aus)
+  const kase = sheetPileCase(H, T, gws);
   let best = null;
   for (const b of bounds) {
+    if (kase !== b.above && kase !== b.below) continue;
     const dist = Math.abs(gws - b.depth);
     if (dist <= CASE_NEAR + 1e-9 && (!best || dist < best.dist)) best = { ...b, dist };
   }
   if (!best) return null;
-  const kase = sheetPileCase(H, T, gws);
-  if (kase !== best.above && kase !== best.below) return null;
   return { gws, boundary: best.boundary, depth: best.depth, case: kase, caseOther: kase === best.above ? best.below : best.above };
 }
 
@@ -372,13 +375,50 @@ function emptyResult(model) {
     anchorDepth: Boolean(sp.anchored) && finite(model.H) ? ANCHOR_RATIO * model.H : null,
     W: null, profiles: [],
     hydraulic: null,
-    Tgov: null, TgovBy: null, length: null, caseAtTgov: null, Tdelta: null,
+    Tgov: null, TgovBy: null, length: null, caseAtTgov: null, Tdelta: null, Tadopt: null,
   };
+}
+
+// Anwendungsbereich der Tabelle Kap. 8: unverankerte Wände nur für kleine Höhen (etwa 3 … 5 m), Beiwerte für γ etwa
+// 19 … 21 kN/m³. Ausserhalb rechnet die App weiter und gibt einen Hinweis.
+export const CANTILEVER_MAX_H = 5;
+export const KAP8_GAMMA = [19, 21];
+
+// Eingegebene Beiwerte (φ ohne Tabellenzeile) plausibel? Liegt φ zwischen zwei Zeilen, soll jeder Wert zwischen den
+// Tabellenwerten der beiden Nachbarzeilen liegen (keine Interpolation, nur eine Prüfung); ausserhalb der Tabelle
+// zwischen dem kleinsten und grössten Wert der Spalte. α < 1 hiesse L < H′. Liefert [{ name, value, lo, hi, phiLo,
+// phiHi, perMille }] für jeden auffälligen Wert.
+export function coefPlausibility(situation, coef) {
+  const out = [];
+  if (!situation || !coef || !(situation.case >= 1 && situation.case <= 4) || !finite(situation.phi)) return out;
+  const k = situation.case - 1;
+  const rows = KAP8.phi;
+  const kind = situation.anchored ? KAP8.anchored : KAP8.cantilever;
+  const column = (name) => (name === 'delta' ? KAP8.deltaPerMille.map((row) => row[k] / 1000) : kind[name].map((row) => row[k]));
+  let iLo = -1;
+  let iHi = -1;
+  for (let i = 0; i < rows.length - 1; i++) {
+    if (situation.phi > rows[i] && situation.phi < rows[i + 1]) { iLo = i; iHi = i + 1; }
+  }
+  for (const name of situation.need || []) {
+    const value = coef[name];
+    if (!finite(value)) continue;
+    const col = column(name);
+    const pair = iLo >= 0 ? [col[iLo], col[iHi]] : col;
+    const lo = Math.min(...pair);
+    const hi = Math.max(...pair);
+    const tol = 0.005 * hi;
+    if (value < lo - tol || value > hi + tol || (name === 'alpha' && value < 1)) {
+      out.push({ name, value, lo, hi, phiLo: iLo >= 0 ? rows[iLo] : rows[0], phiHi: iLo >= 0 ? rows[iHi] : rows[rows.length - 1], between: iLo >= 0, perMille: name === 'delta' });
+    }
+  }
+  return out;
 }
 
 // Bemessung mit der eingegebenen Einbindetiefe model.T. ep (Ergebnis von computeEarthPressure) ist optional und wird
 // für die Bemessung nicht gebraucht (Kap. 8 rechnet mit H', α, β, δ, nicht mit dem schichtweisen Erddruck).
-export function computeSheetPile(model, ep = null) { // eslint-disable-line no-unused-vars
+// opts.nested: Aufruf aus solveSheetPileDepth (dann keine eigene Übernahme-Rechnung beim Fallwechsel).
+export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disable-line no-unused-vars
   const r = emptyResult(model);
   const sp = model.sheetPile || {};
   const err = (code, params = {}) => r.errors.push({ code, params });
@@ -448,8 +488,12 @@ export function computeSheetPile(model, ep = null) { // eslint-disable-line no-u
     Object.assign(r.coef, coef, { missing, invalid, ready: !missing.length && !invalid.length, forKey: typeof sp.coefFor === 'string' ? sp.coefFor : '', source: 'input', table: null });
     for (const name of invalid) err('spCoefInvalid', { name });
     const situationParams = { anchored: situation.anchored, case: situation.case, phi: situation.phi, names: situation.need };
+    // Erfüllt der Boden Kap. 8 nicht (Schichten, Kohäsion), nützen eingegebene Beiwerte nichts: kein Aufruf zum Eingeben
     if (soil.ok && finite(situation.phi) && situation.case >= 1) warn('spCoefNotInTable', { phi: situation.phi, rows: KAP8.phi });
-    if (missing.length) warn('spCoefMissing', { ...situationParams, missing });
+    if (missing.length && soil.ok) warn('spCoefMissing', { ...situationParams, missing });
+    if (soil.ok && !invalid.length) {
+      for (const item of coefPlausibility(situation, r.coef)) warn('spCoefImplausible', item);
+    }
     if (missing.length < situation.need.length && soil.ok) {
       if (!r.coef.forKey) {
         r.coef.stale = true;
@@ -470,7 +514,7 @@ export function computeSheetPile(model, ep = null) { // eslint-disable-line no-u
     r.qStandard = Math.abs(q - SHEET_Q_STANDARD) < 1e-9;
     r.Hfict = r.qStandard ? H : Math.max(0, H - 0.5 + q / gamma);
     r.surcharge = Math.abs(r.Hfict - H) > 1e-9;
-    if (!r.qStandard) warn('spQNotStandard', { q, Hfict: r.Hfict, field: 'q' });
+    if (!r.qStandard) warn('spQNotStandard', { q, Hfict: r.Hfict, H, field: 'q' });
     if (finite(r.coef.alpha)) {
       r.L = gammaG * r.coef.alpha * r.Hfict;
       r.Treq = Math.max(0, r.L - H);
@@ -491,6 +535,9 @@ export function computeSheetPile(model, ep = null) { // eslint-disable-line no-u
       r.profiles = suggestProfiles(r.W);
     }
     if (r.anchored && finite(r.coef.delta)) r.A = gammaG * r.coef.delta * gamma * r.Hfict ** 2;
+    // Anwendungsbereich (Hinweise, keine Fehler): unverankert nur für kleine Höhen; Beiwerte für γ etwa 19 … 21 kN/m³
+    if (!r.anchored && H > CANTILEVER_MAX_H + 1e-9) warn('spCantileverHigh', { H, max: CANTILEVER_MAX_H });
+    if (gamma < KAP8_GAMMA[0] - 1e-9 || gamma > KAP8_GAMMA[1] + 1e-9) warn('spGammaOutside', { gamma, min: KAP8_GAMMA[0], max: KAP8_GAMMA[1] });
   }
 
   // massgebende Einbindetiefe (Desktop SpundwandAusgabe:614-648, SpundwandWorkflow fail-closed)
@@ -515,7 +562,17 @@ export function computeSheetPile(model, ep = null) { // eslint-disable-line no-u
       if (r.Tgov !== null) {
         r.caseAtTgov = sheetPileCase(H, r.Tgov, gws);
         r.Tdelta = T - r.Tgov;
-        if (r.caseAtTgov !== r.case) warn('spCaseChangesAtTgov', { case: r.case, caseNew: r.caseAtTgov, depth: r.Tgov });
+        if (r.caseAtTgov !== r.case) {
+          // Mit T_gov gilt ein anderer Grundwasserfall, T_gov passt also nicht zu seinem eigenen Fall. Mit der Tabelle
+          // rechnet die Übernahme wie die Desktop-App mit dem neuen Fall weiter: Die stimmige Tiefe steht in der Meldung
+          // und auf dem Knopf (r.Tadopt). Mit eingegebenen Beiwerten muss der Nutzer die für den neuen Fall eingeben.
+          const fromTable = r.coef.source === 'table';
+          if (fromTable && !opts.nested) {
+            const adopt = solveSheetPileDepth(model);
+            if (adopt.ok && adopt.changed && finite(adopt.T)) r.Tadopt = adopt.T;
+          }
+          warn('spCaseChangesAtTgov', { case: r.case, caseNew: r.caseAtTgov, depth: r.Tgov, table: fromTable, adopt: finite(r.Tadopt) ? r.Tadopt : null });
+        }
         if (T < r.Tgov - 1e-6) warn('spTBelowGov', { T, Tgov: r.Tgov });
       }
     }
@@ -531,8 +588,9 @@ const ceilTo = (value, step) => Math.round(Math.ceil(value / step - 1e-9) * step
 // Rechnet wie die Desktop-App mit der massgebenden Einbindetiefe weiter, bis sie sich nicht mehr ändert (T_gov auf
 // step aufgerundet, Desktop: auf die Dezimalstellen gerundet). Bricht nach maxSteps Übernahmen oder bei einem Kreis
 // ab und lässt dann T wie eingegeben (reason 'convergence'); ergibt eine übernommene Tiefe keine gültige Bemessung,
-// ebenso (reason 'validation'). Wechselt mit der neuen Tiefe der Grundwasserfall, passen die eingegebenen Beiwerte
-// nicht mehr (die Desktop-App liest sie neu aus ihrer Tabelle): T bleibt, reason 'caseChanged'.
+// ebenso (reason 'validation'). Wechselt mit der neuen Tiefe der Grundwasserfall, liest die Rechnung die Beiwerte für
+// den neuen Fall aus der Tabelle Kap. 8 (wie die Desktop-App) und rechnet weiter; mit eingegebenen Beiwerten passen
+// sie nicht mehr: T bleibt, reason 'caseChanged'.
 // Liefert { ok, T, changed, reason, case, caseNew, steps: [{ T, Tgov, case }], result }.
 export function solveSheetPileDepth(model, { step = 0.01, maxSteps = 3 } = {}) {
   const start = model.T;
@@ -543,18 +601,18 @@ export function solveSheetPileDepth(model, { step = 0.01, maxSteps = 3 } = {}) {
   const stop = (reason, result, extra = {}) => ({ ok: false, T: start, changed: false, reason, case: startCase, caseNew: null, steps, result, ...extra });
   let T = start;
   for (let i = 0; ; i += 1) {
-    const result = computeSheetPile({ ...model, T });
+    const result = computeSheetPile({ ...model, T }, null, { nested: true });
     steps.push({ T, Tgov: result.Tgov, case: result.case });
-    if (i > 0 && result.case !== startCase) return stop('caseChanged', computeSheetPile(model), { caseNew: result.case });
+    if (i > 0 && result.case !== startCase && result.coef.source !== 'table') return stop('caseChanged', computeSheetPile(model, null, { nested: true }), { caseNew: result.case });
     if (!result.ok || !finite(result.Tgov)) {
       if (i === 0) return stop(result.ok ? 'undetermined' : 'invalid', result);
-      return stop('validation', computeSheetPile(model));
+      return stop('validation', computeSheetPile(model, null, { nested: true }));
     }
     const next = ceilTo(result.Tgov, step);
     if (Math.abs(next - T) <= 1e-9) {
       return { ok: true, T, changed: Math.abs(T - start) > 1e-9, reason: 'converged', case: startCase, caseNew: result.case, steps, result };
     }
-    if (i >= maxSteps || visited.has(keyOf(next))) return stop('convergence', computeSheetPile(model));
+    if (i >= maxSteps || visited.has(keyOf(next))) return stop('convergence', computeSheetPile(model, null, { nested: true }));
     visited.add(keyOf(next));
     T = next;
   }

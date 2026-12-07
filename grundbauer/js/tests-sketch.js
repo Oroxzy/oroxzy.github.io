@@ -15,6 +15,7 @@ import { KAP8 } from './kap8-table.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { renderSolution } from './solution.js';
 import { SKETCH_KINDS, sketchOptions, withSketch, drawSketch, setSketchOpen, isSketchOpen } from './solution-sketch.js';
+import { calmDetails } from './solution-ui.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const BAD = /NaN|undefined|\[object|Infinity/;
@@ -53,11 +54,10 @@ function withoutDetails(svg) {
 }
 const skIds = (text) => [...new Set([...String(text).matchAll(/\sdata-sk="([^"]+)"/g)].flatMap((m) => decode(m[1]).split(' ')))];
 
-function labelTrouble(full) {
-  const svg = withoutDetails(full);
-  const W = Number((svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/) || [])[1]);
+// Kästchen der (nicht gedrehten) Schrift eines Stücks SVG; k: geschätzte Zeichenbreite je Schriftgrösse
+function textBoxes(svg, k = 0.48) {
   const boxes = [];
-  for (const m of svg.matchAll(/<text([^>]*)>([\s\S]*?)<\/text>/g)) {
+  for (const m of String(svg).matchAll(/<text([^>]*)>([\s\S]*?)<\/text>/g)) {
     if (/transform=/.test(m[1])) continue;
     const x = Number(attr(m[1], 'x'));
     const y = Number(attr(m[1], 'y'));
@@ -66,11 +66,79 @@ function labelTrouble(full) {
     let w = 0;
     for (const p of m[2].matchAll(/<tspan([^>]*)>([^<]*)<\/tspan>|([^<]+)/g)) {
       const fs = p[1] && attr(p[1], 'font-size') ? Number(attr(p[1], 'font-size')) : size;
-      w += decode(p[2] ?? p[3]).length * fs * 0.48;
+      w += decode(p[2] ?? p[3]).length * fs * k;
     }
     const x1 = anchor === 'middle' ? x - w / 2 : anchor === 'end' ? x - w : x;
     boxes.push({ x1, x2: x1 + w, y1: y - size * 0.68, y2: y + size * 0.18, text: decode(m[2].replace(/<[^>]+>/g, '')) });
   }
+  return boxes;
+}
+const boxesHit = (a, b) => a.x1 + 0.5 < b.x2 && b.x1 + 0.5 < a.x2 && a.y1 + 0.5 < b.y2 && b.y1 + 0.5 < a.y2;
+
+// Verknüpfte Teile einer Skizze: [{ ids, detail, svg }] (nicht geschachtelt, siehe Prüfung „nicht geschachtelt“)
+function skGroups(svg) {
+  const out = [];
+  let depth = 0;
+  let open = null;
+  for (const t of String(svg).matchAll(/<g\b([^>]*)>|<\/g>/g)) {
+    if (t[0] === '</g>') {
+      if (open && depth === open.depth) {
+        out.push({ ids: open.ids, detail: open.detail, svg: svg.slice(open.at, t.index) });
+        open = null;
+      }
+      depth -= 1;
+      continue;
+    }
+    depth += 1;
+    const ids = attr(t[1], 'data-sk');
+    if (!open && ids) open = { ids: decode(ids).split(' '), detail: /class="sk-detail"/.test(t[1]) ? attr(t[1], 'data-sk-set') || true : false, depth, at: t.index + t[0].length };
+  }
+  return out;
+}
+
+// Zusatzangaben (<g class="sk-detail">) erscheinen nur zusammen mit dem, was die Zeile der Rechnung hervorhebt – voll
+// deckend über dem Schleier. Für jede Zeile eines Schritts (ihre Ids): Die Schrift der eingeblendeten Zusatzangaben
+// überdeckt keine Schrift und keine Nummer (Kreis) der zugleich hervorgehobenen Teile und bleibt im Bild
+// (Fehler 07.12.2026: „x = 0.267, y = 0.933“ lag auf dem Kreis „2“). step: HTML eines Schritts mit Skizze.
+function detailTrouble(step) {
+  const fig = figures(step)[0];
+  if (!fig) return '';
+  const size = fig.svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/) || [];
+  const W = Number(size[1]);
+  const H = Number(size[2]);
+  const groups = skGroups(fig.svg);
+  if (!groups.some((g) => g.detail)) return '';
+  const rows = [...new Set([...step.replace(fig.svg, '').matchAll(/<(?!figure)[a-z0-9]+\b[^>]*\sdata-sk="([^"]+)"/g)].map((m) => decode(m[1])))];
+  for (const row of rows) {
+    const ids = row.split(' ');
+    const hit = groups.map((g, i) => (g.ids.some((id) => ids.includes(id)) ? i : -1)).filter((i) => i >= 0);
+    const on = calmDetails(hit, groups.map((g) => g.detail)).map((i) => groups[i]);
+    const marks = on.flatMap((g) => [
+      ...textBoxes(g.svg).map((b) => ({ ...b, g })),
+      ...[...g.svg.matchAll(/<circle class="sol-sk-no"([^>]*)\/>/g)].map((m) => {
+        const [cx, cy, r] = ['cx', 'cy', 'r'].map((k) => Number(attr(m[1], k)));
+        return { x1: cx - r, x2: cx + r, y1: cy - r, y2: cy + r, text: 'Nummer im Kreis', g, circle: true };
+      }),
+    ]);
+    // im Bild: mit schmal geschätzter Schrift (im Browser misst die Skizze die echte Schrift – Serifen laufen enger als
+    // die Schätzung 0.48, eine Beschriftung am Rand gälte sonst als draussen)
+    const outside = on.filter((g) => g.detail).flatMap((g) => textBoxes(g.svg, 0.4)).find((a) => a.x1 < -1 || a.x2 > W + 1 || a.y1 < -1 || a.y2 > H + 1);
+    if (outside) return `Zeile ${row}: „${outside.text}“ ragt aus dem Bild`;
+    for (const a of marks) {
+      if (!a.g.detail) continue;
+      const b = marks.find((o) => o !== a && boxesHit(a, o));
+      if (b) return `Zeile ${row}: „${a.text}“ überdeckt „${b.text}“`;
+    }
+  }
+  return '';
+}
+const stepsOf = (html) => String(html).split('<section class="sol-step').slice(1);
+const detailsTrouble = (html) => stepsOf(html).map(detailTrouble).find(Boolean) || '';
+
+function labelTrouble(full) {
+  const svg = withoutDetails(full);
+  const W = Number((svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/) || [])[1]);
+  const boxes = textBoxes(svg);
   const out = boxes.find((b) => b.x1 < -1 || b.x2 > W + 1);
   if (out) return `ragt aus dem Bild: „${out.text}“`;
   for (let i = 0; i < boxes.length; i++) {
@@ -205,6 +273,8 @@ function solutionChecks(checks, tag, html, { expect = null, language = 'de', sty
   checks.push(check(!bad, `${tag}: keine NaN/undefined${bad ? ` (${bad.kind})` : ''}`));
   const trouble = figs.map((f) => ({ f, t: labelTrouble(f.svg) })).find((x) => x.t);
   checks.push(check(!trouble, `${tag}: Beschriftungen lesbar${trouble ? ` (${trouble.f.kind}: ${trouble.t})` : ''}`));
+  const covered = detailsTrouble(html);
+  checks.push(check(!covered, `${tag}: Zusatzangaben beim Hervorheben frei (überdecken nichts Hervorgehobenes, im Bild)${covered ? ` – ${covered}` : ''}`));
   const textbook = style === 'simple' ? figs.every((f) => !/gb-textbook/.test(f.svg)) : figs.every((f) => f.svg.includes(`gb-textbook gb-style-${style}`));
   checks.push(check(textbook, `${tag}: Stil ${style} an der Wurzel`));
   if (language === 'en') {
@@ -631,6 +701,8 @@ export function testGroups() {
               const tr = style === 'simple' ? labelTrouble(fg.svg) : '';
               if (tr) bad.push(name + '/' + fg.kind + ': ' + tr);
             }
+            const covered = detailsTrouble(solve(mk(change), { mode: 'explain', style }).html);
+            if (covered) bad.push(name + '/' + style + ': Zusatzangabe – ' + covered);
           }
           setLanguage('en', { store: false });
           for (const fg of figures(solve(mk(change), { mode: 'explain' }).html)) {
@@ -698,11 +770,12 @@ export function testGroups() {
       // markiert Fall 3 mit α, β und δ; die eingegebenen (erfundenen) Beiwerte erscheinen nicht
       const i = KAP8.phi.indexOf(32.5);
       const rowsShown = [i - 1, i, i + 1];
-      const allowed = new Set([...rowsShown.flatMap((r) => [KAP8.phi[r], ...KAP8.anchored.alpha[r], ...KAP8.anchored.beta[r]]), KAP8.deltaPerMille[i][2] / 1000].map(String));
+      // mit Endnullen: α 2 Stellen, β 3 Stellen, δ als ganze ‰-Zahl und mit 3 Stellen (Entscheid 07.12.2026)
+      const allowed = new Set([...rowsShown.flatMap((r) => [String(KAP8.phi[r]), ...KAP8.anchored.alpha[r].map((v) => v.toFixed(2)), ...KAP8.anchored.beta[r].map((v) => v.toFixed(3))]), (KAP8.deltaPerMille[i][2] / 1000).toFixed(3)]);
       const tt = table ? svgText(table.svg) : '';
       const numbers = tt.match(/\d+\.\d+/g) || ['?'];
       checks.push(check(table && numbers.every((n) => allowed.has(n)) && rowsShown.every((r) => tt.includes(`φ = ${KAP8.phi[r]}°`)) && /Case 3|Fall 3/.test(tt)
-        && tt.includes(`α = ${KAP8.anchored.alpha[i][2]}`) && tt.includes(`β = ${KAP8.anchored.beta[i][2]}`) && tt.includes(`δ = ${KAP8.deltaPerMille[i][2]} ‰`) && !tt.includes('1.37'),
+        && tt.includes(`α = ${KAP8.anchored.alpha[i][2].toFixed(2)}, β = ${KAP8.anchored.beta[i][2].toFixed(3)}, δ = ${KAP8.deltaPerMille[i][2]} ‰ = ${(KAP8.deltaPerMille[i][2] / 1000).toFixed(3)}`) && !tt.includes('1.37'),
       `Tabellenausschnitt: Zeilen um φ = 32.5°, nur Werte aus der Tabelle Kap. 8 (${numbers.join(', ')})`));
       // φ zwischen den Zeilen: Schema mit leeren Zellen, nur die eingegebenen Beiwerte und φ
       const offModel = exampleModel('spundwand-anker');
@@ -710,7 +783,7 @@ export function testGroups() {
       const off = figures(solve(offModel).html).find((f) => f.kind === 'sheetTable');
       const offText = off ? svgText(off.svg) : '';
       const offNumbers = offText.match(/\d+\.\d+/g) || [];
-      checks.push(check(off && offNumbers.every((n) => ['1.37', '0.183', '0.29'].includes(n)) && /Fall 3|Case 3/.test(offText) && offText.includes('φ = 33°'),
+      checks.push(check(off && offNumbers.every((n) => ['1.37', '0.183', '0.290'].includes(n)) && offText.includes('290 ‰ = 0.290') && /Fall 3|Case 3/.test(offText) && offText.includes('φ = 33°'),
         `Tabellenschema bei φ zwischen den Zeilen: leere Zellen, nur die eingegebenen Beiwerte (${offNumbers.join(', ')})`));
       const mom = sf.find((f) => f.kind === 'sheetMoment');
       checks.push(check(mom && /qualitativ/.test(svgText(mom.svg)) && /qualitativ/.test(ariaOf(mom.svg)) && ariaOf(mom.svg).includes(sheet.sheetPile.M.toFixed(2)), 'Momentenskizze: Vermerk „qualitativ“ im Bild und in der Beschreibung'));
@@ -719,7 +792,7 @@ export function testGroups() {
       const q25 = exampleModel('spundwand-frei');
       q25.q = 25;
       const hq = figures(solve(q25).html).find((f) => f.kind === 'sheetHeight');
-      checks.push(check(hq && /p = 25 kN\/m²/.test(svgText(hq.svg)) && /p\/γ = 1\.32 m/.test(svgText(hq.svg)), 'Fiktive Höhe, q = 25: p und p/γ = 1.32 m im Bild'));
+      checks.push(check(hq && /p = 25 kN\/m²/.test(svgText(hq.svg)) && /p\/γ = 1\.316 m/.test(svgText(hq.svg)), 'Fiktive Höhe, q = 25: p und p/γ = 1.316 m im Bild (Stellen wie im Rechenweg)'));
       const emb = sf.filter((f) => f.kind === 'embedment');
       checks.push(check(emb.length === 2 && /Lerf = /.test(svgText(emb[0].svg)) && /LProfil = /.test(svgText(emb[1].svg)) && /Tmassg = /.test(svgText(emb[1].svg)), 'Einbindetiefe: L_erf, T_massg und L_Profil wie im Lösungsweg'));
       const hv = sf.find((f) => f.kind === 'heave');
@@ -846,6 +919,147 @@ export function testGroups() {
         checks.push(check(ok, `${id}: Schichtskizze mit Kohäsion – Ordinaten von brutto/min nur beim Hervorheben, „netto“ und E sichtbar (${nets.length} Skizzen)`));
       }
       groups.push({ title: 'Lösungsskizze: Ergebnis des Schritts steht im Bild', checks });
+    }
+
+    // Spundwand-Skizzen (Prüfung 07.12.2026): Boden endet am Bildrand, Wandkopf im Bild, keine Schrift auf dem
+    // Bodenrand oder auf waagrechten Linien, beide Marken der Einbindetiefe, keine toten Verknüpfungen, Wertezeilen
+    // mit Komma und Endnullen. Alle Werte frei gewählt oder aus den Beispielen der App.
+    {
+      const checks = [];
+      const SECTIONS = ['sheetSystem', 'sheetHeight', 'embedment', 'sheetMoment', 'anchor', 'heave', 'heaveDepth'];
+      const sheetModel = (from, patch) => { const m = clone(exampleModel(from)); patch(m); return prepare(m); };
+      const oneSoil = (m, h, phi = 30, gamma = 19) => { m.layers = [layer(0, 'active', h, phi, 0, gamma)]; };
+      const bare = (svg) => String(svg).replace(/<defs>[\s\S]*?<\/defs>/g, '');
+      const viewOf = (svg) => (svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/) || [0, 0, 0]).slice(1).map(Number);
+      const shapes = (svg, cls = null) => [...bare(svg).matchAll(/<(?:polygon|polyline)([^>]*)>/g)].filter((x) => !cls || cls.test(attr(x[1], 'class') || ''))
+        .map((x) => (attr(x[1], 'points') || '').trim().split(/\s+/).map((p) => p.split(',').map(Number)));
+      const lines = (svg) => [...bare(svg).matchAll(/<line([^>]*)>/g)].map((x) => ({ x1: Number(attr(x[1], 'x1')), y1: Number(attr(x[1], 'y1')), x2: Number(attr(x[1], 'x2')), y2: Number(attr(x[1], 'y2')) }));
+      // alles Gezeichnete (Flächen, Linienzüge, Linien, ungedrehte Schrift) liegt im Bild
+      const outside = (svg) => {
+        const [W, H] = viewOf(svg);
+        const pts = [...shapes(svg).flat(), ...lines(svg).flatMap((l) => [[l.x1, l.y1], [l.x2, l.y2]]), ...textBoxes(withoutDetails(svg)).flatMap((b) => [[b.x1, b.y1], [b.x2, b.y2]])];
+        return pts.filter(([x, y]) => !(x >= -0.5 && x <= W + 0.5 && y >= -0.5 && y <= H + 0.5)).length;
+      };
+      const soilBottom = (svg) => Math.max(...shapes(svg, /gb-(soil|layer)/).flat().map((p) => p[1]));
+      // Schrift, durch die der untere Bodenrand läuft
+      const onSoilEdge = (svg) => {
+        const yB = soilBottom(svg);
+        return textBoxes(withoutDetails(svg)).filter((b) => b.y1 < yB - 0.5 && b.y2 > yB + 0.5).map((b) => b.text);
+      };
+      // Schrift, durch die eine waagrechte Linie läuft (Sohle, Gelände, Wasserspiegel, Hilfslinie)
+      const onLine = (svg) => {
+        const hs = lines(withoutDetails(svg)).filter((l) => Math.abs(l.y1 - l.y2) < 0.05);
+        return textBoxes(withoutDetails(svg)).filter((b) => hs.some((l) => l.y1 > b.y1 + 1.5 && l.y1 < b.y2 - 1 && Math.min(b.x2, Math.max(l.x1, l.x2)) - Math.max(b.x1, Math.min(l.x1, l.x2)) > 3)).map((b) => b.text);
+      };
+      const overlaps = (svg) => {
+        const bs = textBoxes(withoutDetails(svg));
+        return bs.flatMap((a, i) => bs.slice(i + 1).filter((b) => boxesHit(a, b)).map((b) => `${a.text}/${b.text}`));
+      };
+      const sheetFigs = (model, style = 'simple') => figures(solve(model, { style }).html).filter((f) => SECTIONS.includes(f.kind));
+
+      // A1: Boden hart am unteren Bildrand gekappt, nichts ausserhalb, keine Schrift auf dem Bodenrand
+      const frames = [
+        ['H 3.6, T 4, Schicht 20', sheetModel('spundwand-frei', (m) => { m.H = 3.6; m.T = 4; oneSoil(m, 20); })],
+        ['H 0.5, T 0.3, Schicht 6.5', sheetModel('spundwand-frei', (m) => { m.H = 0.5; m.T = 0.3; oneSoil(m, 6.5); })],
+        ['Beispiel verankert, T = 0', sheetModel('spundwand-anker', (m) => { m.T = 0; })],
+        ['verankert, u = 3, GWS 1', sheetModel('spundwand-anker', (m) => { m.sheetPile.u = 3; m.gws = 1; })],
+        ['zwei Schichten', sheetModel('spundwand-anker', (m) => { m.layers = [layer(0, 'active', 3, 30, 0, 19), layer(1, 'active', 12, 35, 0, 20)]; })],
+      ];
+      for (const [name, model] of frames) {
+        for (const style of ['simple', 'hatch', 'book']) {
+          const figs = sheetFigs(model, style);
+          const bad = figs.filter((f) => outside(f.svg) || soilBottom(f.svg) > viewOf(f.svg)[1] + 0.5).map((f) => f.kind);
+          checks.push(check(figs.length >= 3 && !bad.length, `${name} (${style}): Boden und alle Teile im Bild (${figs.length} Skizzen${bad.length ? `; ausserhalb: ${bad.join(', ')}` : ''})`));
+          const edge = figs.flatMap((f) => onSoilEdge(f.svg).map((t) => `${f.kind}: ${t}`));
+          checks.push(check(!edge.length, `${name} (${style}): keine Schrift auf dem unteren Bodenrand${edge.length ? ` – ${edge.slice(0, 3).join('; ')}` : ''}`));
+        }
+      }
+
+      // A2: Wandkopf mit Überstand u im Bild (Grundbruch, erforderliche Einbindung, fiktive Höhe)
+      for (const u of [0.5, 1.5, 3]) {
+        const figs = sheetFigs(sheetModel('spundwand-anker', (m) => { m.sheetPile.u = u; m.gws = 1; }), 'hatch').filter((f) => ['heave', 'heaveDepth', 'sheetHeight'].includes(f.kind));
+        const tops = figs.map((f) => Math.min(...shapes(f.svg, /gb-pile/).flat().map((p) => p[1])));
+        checks.push(check(figs.length === 3 && tops.every((y) => y >= 0) && figs.every((f) => !outside(f.svg)), `u = ${u}: Wandkopf im Bild (oben bei y = ${tops.map((y) => y.toFixed(1)).join(', ')})`));
+      }
+
+      // B3: M_max steht nicht auf der Sohle; B8: t_erf und T nicht auf Sohle, Wasserspiegel oder Hilfslinien
+      for (const [name, model] of [['Beispiel verankert', exampleModel('spundwand-anker')], ['Beispiel frei', exampleModel('spundwand-frei')], ['H 3.6, T 4', frames[0][1]], ['T = 0', frames[2][1]]]) {
+        const figs = sheetFigs(model, 'hatch').filter((f) => ['sheetMoment', 'heaveDepth', 'sheetHeight'].includes(f.kind));
+        const hit = figs.flatMap((f) => onLine(f.svg).map((t) => `${f.kind}: ${t}`));
+        checks.push(check(figs.length >= 2 && !hit.length, `${name}: keine Schrift auf waagrechten Linien (Moment, t_erf, fiktive Höhe)${hit.length ? ` – ${hit.slice(0, 3).join('; ')}` : ''}`));
+      }
+
+      // B5/B5a: p/γ mit den Stellen des Rechenwegs; die Lücke 0.50 − p/γ lesbar (kleine Auflasten)
+      const g21 = sheetModel('spundwand-frei', (m) => { m.q = 30; m.layers.forEach((l) => { l.gamma = 21; }); });
+      const s21 = solve(g21);
+      const h21 = figures(s21.html).find((f) => f.kind === 'sheetHeight');
+      checks.push(check(h21 && svgText(h21.svg).includes('p/γ = 1.429 m') && s21.html.includes('1.429'), 'γ = 21, q = 30: p/γ = 1.429 m im Bild wie im Rechenweg'));
+      for (const q of [5, 9, 12]) {
+        const hq = figures(solve(sheetModel('spundwand-frei', (m) => { m.q = q; }), { style: 'hatch' }).html).find((f) => f.kind === 'sheetHeight');
+        const t = hq ? svgText(hq.svg) : '';
+        const lap = hq ? overlaps(hq.svg) : ['?'];
+        const hit = hq ? onLine(hq.svg) : ['?'];
+        checks.push(check(hq && /p\/γ = [\d.]+ m/.test(t) && /H′ = /.test(t) && !lap.length && !hit.length && !outside(hq.svg),
+          `q = ${q}: fiktive Höhe mit p/γ, H′ und Rest lesbar (${t})${lap.length ? ` – überdeckt: ${lap.join('; ')}` : ''}${hit.length ? ` – auf Linie: ${hit.join('; ')}` : ''}`));
+      }
+      // B5b: H′ auf 0 begrenzt – kein Mass «Rest bis zur Sohle», die Zeile der Rechnung zeigt auf H′
+      const low = sheetModel('spundwand-frei', (m) => { m.H = 0.3; m.T = 1; m.q = 0; oneSoil(m, 6); });
+      const lowFig = figures(solve(low).html).find((f) => f.kind === 'sheetHeight');
+      checks.push(check(lowFig && skIds(lowFig.svg).includes('cut') && skIds(lowFig.svg).includes('Hf') && !/Abzug/.test(svgText(lowFig.svg)), 'H = 0.3: H′ = 0, kein Mass für den Abzug, Verknüpfung der Zeile bleibt'));
+
+      // B6/B7: Fallskizze – Randbeschriftungen überdecken sich nicht (T = 0, kleines und grosses T), Wertezeile mit Komma
+      for (const T of [0, 0.2, 18]) {
+        const cs = figures(solve(sheetModel('spundwand-anker', (m) => { m.T = T; oneSoil(m, 30, 32.5, 20); })).html).find((f) => f.kind === 'sheetCase');
+        const t = cs ? svgText(cs.svg) : '';
+        const lap = cs ? overlaps(cs.svg) : ['?'];
+        checks.push(check(cs && !lap.length && !outside(cs.svg) && /zGWS = [\d.]+, H = [\d.]+, T = [\d.]+/.test(t) && !/\d · [A-Za-z]/.test(t.replace(/0\.2 · H/, '')),
+          `Fallskizze, T = ${T}: Randbeschriftungen frei, Wertezeile mit Komma${lap.length ? ` – überdeckt: ${lap.join('; ')}` : ''}`));
+      }
+      const noW = sheetModel('spundwand-anker', (m) => { m.gws = null; });
+      const noWCase = figures(solve(noW).html).find((f) => f.kind === 'sheetCase');
+      checks.push(check(!noWCase || /H = [\d.]+, T = [\d.]+/.test(svgText(noWCase.svg)), 'Fallskizze ohne Grundwasser: Wertezeile mit Komma'));
+
+      // B9: Einbindetiefe – beide Marken (T_erf aus Kap. 8, t_erf aus dem Grundbruch) beschriftet, auch dicht beieinander
+      for (const [name, model] of [['Beispiel verankert', exampleModel('spundwand-anker')], ['GWS 1', sheetModel('spundwand-anker', (m) => { m.gws = 1; })], ['T = 0', frames[2][1]], ['u = 3, GWS 1', frames[3][1]]]) {
+        const gov = figures(solve(model, { style: 'hatch' }).html).filter((f) => f.kind === 'embedment').pop();
+        const t = gov ? svgText(gov.svg) : '';
+        const lap = gov ? overlaps(gov.svg) : ['?'];
+        checks.push(check(gov && /Terf = [\d.]+/.test(t) && /terf = [\d.]+/.test(t) && /Tmassg = [\d.]+/.test(t) && !lap.length, `${name}: T_erf, t_erf und T_massg beschriftet, ohne Überdeckung${lap.length ? ` (${lap.join('; ')})` : ''}`));
+      }
+
+      // B10: Tabellenschema – die Unterzeile sagt, ob die Beiwerte eingegeben sind
+      const offPhi = sheetModel('spundwand-anker', (m) => { m.layers.forEach((l) => { l.phi = 31; }); });
+      const filled = figures(solve(offPhi).html).find((f) => f.kind === 'sheetTable');
+      const empty = clone(offPhi);
+      Object.assign(empty.sheetPile, { coefAlpha: null, coefBeta: null, coefDelta: null });
+      const emptyRes = solve(empty);
+      const blank = figures(emptyRes.html).find((f) => f.kind === 'sheetTable');
+      checks.push(check(filled && svgText(filled.svg).includes('α = 1.37, β = 0.183, δ = 290 ‰ = 0.290') && /selbst eingegeben/.test(svgText(filled.svg)), 'Tabellenschema mit Beiwerten: Werte mit Komma und Endnullen, Unterzeile „selbst eingegeben“'));
+      checks.push(check(blank && !/\d\.\d/.test(svgText(blank.svg)) && /noch nicht eingegeben/.test(svgText(blank.svg)) && /fehlen noch/.test(svgText(blank.svg)), 'Tabellenschema ohne Beiwerte: keine Zahl, Unterzeile sagt, dass die Beiwerte fehlen'));
+
+      // B13: keine toten Verknüpfungen – jede Zeile hat ihren Teil im Bild und jeder Teil seine Zeile
+      for (const [name, res] of [['T = 0', solve(frames[2][1])], ['ohne Grundwasser', solve(noW)], ['φ = 31 ohne Beiwerte', emptyRes], ['H = 0.3', solve(low)], ['u = 3, GWS 1', solve(frames[3][1])]]) {
+        const trouble = [];
+        for (const st of res.html.split('<section class="sol-step').slice(1)) {
+          const fig = st.match(/<figure class="sol-sk"[^>]*>([\s\S]*?)<\/figure>/);
+          if (!fig) continue;
+          const kind = (fig[0].match(/data-sk="(\w+)"/) || [])[1];
+          const rows = skIds(st.replace(fig[0], ''));
+          const inSvg = skIds(fig[1]);
+          const dead = rows.filter((r) => !inSvg.includes(r));
+          const lone = inSvg.filter((r) => !rows.includes(r));
+          if (dead.length) trouble.push(`${kind}: Zeile ${dead.join(',')} ohne Teil`);
+          if (lone.length) trouble.push(`${kind}: Teil ${lone.join(',')} ohne Zeile`);
+        }
+        checks.push(check(!trouble.length, `${name}: Zeilen und Teile der Skizzen gehören paarweise zusammen${trouble.length ? ` – ${trouble.slice(0, 4).join('; ')}` : ''}`));
+      }
+
+      // Trennzeichen: Wertezeilen mit Komma (Malpunkte nur in Formeln wie „0.2 · H“ und „γ_w · h_w“)
+      const sys = figures(solve(exampleModel('spundwand-anker')).html).find((f) => f.kind === 'sheetSystem');
+      checks.push(check(sys && /φ = 32\.5°, γ = 20, c = 0/.test(svgText(sys.svg)), 'Systemskizze: Bodenzeile „φ = …°, γ = …, c = …“ mit Komma'));
+      const tot = figures(solve(exampleModel('start'), { mode: 'explain' }).html).filter((f) => f.kind === 'total');
+      checks.push(check(tot.length && tot.every((f) => !/\d · z = /.test(svgText(f.svg))), 'Summenskizze: Zusatzangabe „E, z = …“ mit Komma'));
+      groups.push({ title: 'Lösungsskizze: Spundwand – Rahmen, Beschriftung, Verknüpfung, Wertezeilen', checks });
     }
   } finally {
     closed.forEach((key) => setSketchOpen(key, true));

@@ -190,7 +190,7 @@ export const UI_TEXTS = {
   selfCheckRun: ['Prüfen', 'Check'],
   selfCheckShow: ['Lösung zeigen', 'Show solution'],
   selfCheckClear: ['Leeren', 'Clear'],
-  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit Beiwerten aus der eigenen Unterlage, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with coefficients from your own course notes, retaining wall with overturning, sliding, bearing pressure and settlement. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
+  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit den Beiwerten der Tabelle Kap. 8, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with the coefficients of the chapter-8 table, retaining wall with overturning, sliding, bearing pressure and settlement. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
   footerTests: ['Selbsttest', 'Self-test'],
   footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
   footerKatex: ['Formeln mit', 'Formulas with'],
@@ -216,6 +216,14 @@ export const escSub = (text) => esc(text).replace(/([A-Za-z\u0370-\u03FF])_([A-Z
 export const fx = (value, decimals = 2) => (Number.isFinite(value) ? fixed(value, decimals).replace('-', '−') : '–');
 // Zahl wie eingegeben (ohne überflüssige Nullen), echtes Minus
 const pl = (value) => (Number.isFinite(value) ? plain(value).replace('-', '−') : '–');
+// mindestens n Nachkommastellen (Beiwerte wie in der Tabelle Kap. 8: „2.10“, nicht „2.1“), längere Eingaben ungerundet
+export const atLeast = (value, n) => {
+  if (!Number.isFinite(value)) return '–';
+  const text = plain(value);
+  return ((text.split('.')[1] || '').length >= n ? text : fixed(value, n)).replace('-', '−');
+};
+// δ: aus der Tabelle als ganze ‰ und als Zahl („111 ‰ = 0.111“), eingegeben als Zahl mit mindestens 3 Stellen
+const deltaText = (delta, perMille) => (perMille && Number.isFinite(delta) ? `${atLeast(Math.round(delta * 1e6) / 1e3, 0)} ‰ = ${atLeast(delta, 3)}` : atLeast(delta, 3));
 
 export function getPath(object, path) {
   let value = object;
@@ -367,9 +375,10 @@ export function modeNoticeHtml(model, info = null) {
 
 // Grundwasserfall 1…4 wie Desktop (SpundwandFalltyp); gilt, solange js/sheet-pile.js nicht geladen ist
 export function sheetCaseLocal(H, T, gws) {
-  if (gws === null || gws === undefined || !Number.isFinite(gws) || gws > H + T) return 1;
-  if (gws >= H) return 2;
-  if (gws >= H / 2) return 3;
+  const eps = 1e-9; // wie sheet-pile.js: GWS 5.7 bei H + T = 3.3 + 2.4 (= 5.699…) liegt auf dem Fuss
+  if (gws === null || gws === undefined || !Number.isFinite(gws) || gws > H + T + eps) return 1;
+  if (gws >= H - eps) return 2;
+  if (gws >= H / 2 - eps) return 3;
   return 4;
 }
 
@@ -394,7 +403,7 @@ export function situationLabel(key) {
   return String(key || '').split('|').map((part) => {
     const text = part.trim();
     if (/^unverankert$/i.test(text)) return L('unverankert', 'cantilever (no anchor)');
-    if (/^verankert$/i.test(text)) return L('einfach verankert', 'one anchor');
+    if (/^verankert$/i.test(text)) return L('einfach verankert', 'single-anchored');
     const fall = text.match(/^(?:Fall|case)\s*(\d+)$/i);
     if (fall) return L(`Fall ${fall[1]}`, `case ${fall[1]}`);
     const phi = text.match(/^phi\s*(.+)$/i);
@@ -779,6 +788,19 @@ export function newModel(from) {
 
 // ---------------------------------------------------------------- Rechnen
 
+// Spundwand: Liest die App α, β, δ aus der Tabelle Kap. 8, sind die Felder ausgeblendet (renderCoefTable) und zählen
+// nicht als Eingabe – ein alter ungültiger Wert darin sperrte sonst still alles (Prüfung 07.12.2026)
+function coefFromTable(model, sheet = mods.sheet) {
+  if (!model || model.mode !== 'sheetPile' || !sheet || typeof sheet.tableCoefficients !== 'function' || typeof sheet.coefSituation !== 'function') return false;
+  try {
+    const table = sheet.tableCoefficients(sheet.coefSituation(model));
+    return Boolean(table && table.found);
+  } catch {
+    return false;
+  }
+}
+const issuesOf = (model, sheet = mods.sheet) => inputIssues(model, { coefFromTable: coefFromTable(model, sheet) });
+
 // Rechnet mit den geladenen Modulen. Liefert { ep, sheet, wall, crashed: [Bereich …] }; fehlende Module → null.
 // blocked: ein Mass der Stützmauer oder eine Angabe der Spundwand ist ungültig (model.blocksStructure) – dann rechnet
 // die App das Bauwerk nicht und zeichnet nur die vorläufige Skizze (1e9 cm in b_R legte sonst den Browser lahm).
@@ -786,7 +808,7 @@ export function newModel(from) {
 // Folgefehler aus Erddruck, Spundwand und Stützmauer. Ohne aktive Schicht rechnet die App das Bauwerk nie.
 export function compute(model, modules = {}) {
   const out = { ep: null, sheet: null, wall: null, crashed: [], blocked: false, noLayers: false };
-  const issues = inputIssues(model);
+  const issues = issuesOf(model, modules.sheet);
   const noActive = issues.some((issue) => issue.code === 'noActiveLayer');
   out.blocked = issues.some(blocksStructure);
   out.noLayers = noActive && issues.every((issue) => issue.code === 'noActiveLayer');
@@ -882,7 +904,7 @@ export function issueEntries(model, result = {}) {
     }
     entries.push({ level, card: cardOfField(field), field, id: id ?? null, text: shown });
   };
-  for (const issue of inputIssues(model)) push(issue.code === 'noActiveLayer' ? 'warn' : 'error', issue, issue.field, issue.id);
+  for (const issue of issuesOf(model)) push(issue.code === 'noActiveLayer' ? 'warn' : 'error', issue, issue.field, issue.id);
   for (const part of [result.ep, result.sheet, result.wall]) {
     if (!part) continue;
     for (const [level, items] of [['error', list(part.errors)], ['warn', list(part.warnings)]]) {
@@ -901,7 +923,7 @@ export function issueEntries(model, result = {}) {
 export function statusOf(model, result, available = {}) {
   const hint = (text) => ({ level: 'hint', html: esc(text) });
   const bad = (text) => ({ level: 'bad', html: esc(text) });
-  const issues = inputIssues(model);
+  const issues = issuesOf(model);
   if (issues.length && issues.every((issue) => issue.code === 'noActiveLayer')) return hint(L('Zuerst eine Bodenschicht auf der aktiven Seite eingeben.', 'First enter a soil layer on the active side.'));
   if (issues.length) return bad(L(`${issues.length} ${issues.length === 1 ? 'Eingabe' : 'Eingaben'} prüfen – siehe die rot markierten Felder.`, `Check ${issues.length} ${issues.length === 1 ? 'input' : 'inputs'} – see the fields marked red.`));
   if (!available.earth) return hint(L('Der Rechenkern für den Erddruck fehlt noch – die Eingaben sind schon gespeichert.', 'The earth pressure core is not available yet – your input is already saved.'));
@@ -1104,9 +1126,9 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
   if (has(sheet.gamma)) rows.push(kvRow('γ', fx(sheet.gamma, 1), 'kN/m³'));
   if (has(sheet.Hfict)) rows.push(kvRow(`${esc(L('Fiktive Höhe', 'Fictitious height'))} H′`, fx(sheet.Hfict, d), 'm'));
   const coef = sheet.coef || {};
-  if (has(coef.alpha)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} α`, pl(coef.alpha), ''));
-  if (has(coef.beta)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} β`, pl(coef.beta), ''));
-  if (has(coef.delta)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} δ`, pl(coef.delta), ''));
+  if (has(coef.alpha)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} α`, atLeast(coef.alpha, 2), ''));
+  if (has(coef.beta)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} β`, atLeast(coef.beta, 3), ''));
+  if (has(coef.delta)) rows.push(kvRow(`${esc(L('Beiwert', 'Coefficient'))} δ`, deltaText(coef.delta, coef.source === 'table' || coef.deltaPerMille), ''));
   if (has(sheet.L)) rows.push(kvRow(`${esc(L('Erforderliche Länge', 'Required length'))} L<sub>${esc(L('erf', 'req'))}</sub>`, fx(sheet.L, d), 'm'));
   if (has(sheet.Treq)) rows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} T<sub>${esc(L('erf', 'req'))}</sub>`, fx(sheet.Treq, d), 'm'));
   if (has(sheet.M)) rows.push(kvRow(`${esc(L('Grösstes Moment', 'Maximum moment'))} M<sub>max</sub>`, fx(sheet.M, d), 'kNm/m'));
@@ -1129,7 +1151,7 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
       + `${series.length ? `<p class="gb-muted">${escSub(L('Je Profilreihe das kleinste Profil mit W ≥ W_erf (in Klammern W in cm³/m).', 'Per series the smallest section with W ≥ W_req (W in cm³/m in brackets).'))}</p>` : ''}`
       + `${gaps.steels.length ? `<p class="gb-verdict is-bad">${escSub(gaps.all
         ? L('Kein Profil reicht: W_erf ist grösser als das grösste Profil der Tabelle.', 'No section is enough: W_req exceeds the largest section in the table.')
-        : L(`Kein Profil reicht für ${gaps.steels.join(', ')}.`, `No section is enough for ${gaps.steels.join(', ')}.`))} ✗</p>` : ''}</section>`);
+        : L(`Kein Profil reicht für ${gaps.steels.join(', ')}.`, `No section is enough for ${gaps.steels.join(', ')}.`))} ✗${sheet.anchored ? '' : ` ${esc(L('Wand verankern oder abstützen.', 'Anchor or prop the wall.'))}`}</p>` : ''}</section>`);
   }
 
   const hyd = sheet.hydraulic;
@@ -1141,6 +1163,7 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
       if (has(hyd.hw)) hRows.push(kvRow(`${esc(L('Wasserspiegeldifferenz', 'Head difference'))} h<sub>w</sub>`, fx(hyd.hw, d), 'm'));
       if (has(hyd.Gp)) hRows.push(kvRow(`${esc(L('Gewicht unter Auftrieb', 'Buoyant weight'))} G′`, fx(hyd.Gp, d), 'kN/m²'));
       if (has(hyd.treq)) hRows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} t<sub>${esc(L('erf', 'req'))}</sub>`, fx(hyd.treq, d), 'm'));
+      if (has(hyd.treq) && has(hyd.length)) hRows.push(kvRow(`${esc(L('Länge allein aus dem Grundbruch', 'Length from heave alone'))} L<sub>hyd</sub> = ${has(sheet.u) && sheet.u > 0 ? 'u + ' : ''}H + t<sub>${esc(L('erf', 'req'))}</sub>`, fx(hyd.length, d), 'm'));
       const hydShown = verdictShown(hyd.F, hyd.Fmin, hyd.ok);
       const verdict = has(hyd.F) ? `<p class="gb-verdict ${hyd.ok ? 'is-ok' : 'is-bad'}">F = ${hydShown.value} ${hyd.ok ? '≥' : '&lt;'} F<sub>min</sub> = ${hydShown.limit} ${hyd.ok ? '✓' : '✗'}</p>` : '';
       parts.push(`<section><h3>${esc(L('Hydraulischer Grundbruch', 'Hydraulic heave'))}</h3><table class="gb-kv"><tbody>${hRows.join('')}</tbody></table>${verdict}</section>`);
@@ -1150,7 +1173,8 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
     const bits = [];
     if (has(sheet.Tgov)) bits.push(`${esc(L('Massgebende Einbindetiefe', 'Governing embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fx(sheet.Tgov, d)} m`);
     if (has(sheet.length)) bits.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fx(sheet.length, d)} m`);
-    const Tnew = has(sheet.Tgov) ? Math.ceil(sheet.Tgov * 100 - 1e-6) / 100 : NaN;
+    // Wechselt mit T_gov der Grundwasserfall, bietet der Knopf die stimmige Tiefe an (sheet-pile.js Tadopt)
+    const Tnew = has(sheet.Tadopt) ? sheet.Tadopt : has(sheet.Tgov) ? Math.ceil(sheet.Tgov * 100 - 1e-6) / 100 : NaN;
     const offer = has(Tnew) && has(T) && Math.abs(T - Tnew) > 0.005
       ? `<br><button type="button" class="small" data-action="sheet-adopt">${esc(L(`Einbindetiefe T = ${fx(Tnew, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(Tnew, 2)} m`))}</button>`
       : '';
@@ -1323,8 +1347,9 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
 // ---------------------------------------------------------------- vorläufige Skizze (bis js/figure.js da ist)
 
 // Geländeschnitt als SVG-Text: Schichten in ihrer Farbkennung, Wand, Sohle, Grundwasserspiegel, Auflast, H und T.
-// Erdseite rechts, Luftseite links (wie Desktop). Ohne Druckflächen – die zeichnet js/figure.js.
-export function fallbackFigure(model, { T: givenT = null } = {}) {
+// Erdseite rechts, Luftseite links (wie Desktop). Ohne Druckflächen – die zeichnet js/figure.js. style: Stil der Skizze
+// (Klasse gb-fig-<Stil>, css/grundbauer.css): Auflast in der Farbe der Hauptskizze, Lehrbuch/Sepia/Tusche in Tinte auf Papier
+export function fallbackFigure(model, { T: givenT = null, style = null } = {}) {
   const num = (value, fallback = 0) => (Number.isFinite(value) ? value : fallback);
   const H = Math.max(0.1, num(model.H, 1));
   const T = model.mode === 'atRest' ? 0 : Math.max(0, num(Number.isFinite(givenT) ? givenT : model.T, 0));
@@ -1385,7 +1410,7 @@ export function fallbackFigure(model, { T: givenT = null } = {}) {
       out.push(`<path class="gb-fig-load" d="M${x} ${yq.toFixed(1)}v18"/><path class="gb-fig-load-head" d="M${x - 4} ${(yq + 16).toFixed(1)}h8l-4 8z"/>`);
     }
     out.push(`<path class="gb-fig-load" d="M${xw + ww + 40} ${yq.toFixed(1)}H${xw + ww + 280}"/>`);
-    out.push(`<text x="${xw + ww + 290}" y="${(yq + 4).toFixed(1)}">q = ${pl(model.q)} kN/m²</text>`);
+    out.push(`<text class="gb-fig-load-text" x="${xw + ww + 290}" y="${(yq + 4).toFixed(1)}">q = ${pl(model.q)} kN/m²</text>`);
   }
   // Grundwasserspiegel
   if (model.gws !== null && Number.isFinite(model.gws) && model.gws >= 0 && model.gws <= depth) {
@@ -1402,8 +1427,8 @@ export function fallbackFigure(model, { T: givenT = null } = {}) {
   dim(0, H, `H = ${pl(H)} m`);
   if (T > 0) dim(H, H + T, `T = ${pl(T)} m`);
   out.push(`<text class="gb-fig-muted" x="${left}" y="${(y(H) - 8).toFixed(1)}">${esc(model.mode === 'atRest' ? L('Raumseite', 'room side') : L('Sohle', 'excavation level'))}</text>`);
-  out.push(`<text class="gb-fig-muted" x="${right}" y="${height - 8}" text-anchor="end">${esc(L('Erdseite (aktiv)', 'retained side (active)'))}</text>`);
-  return `<svg class="figure gb-fig" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 ${height}" width="720" height="${height}">${out.join('')}</svg>`;
+  const styleClass = SKETCH_STYLES.includes(style) ? ` gb-fig-${style}` : '';
+  return `<svg class="figure gb-fig${styleClass}" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 ${height}" width="720" height="${height}">${out.join('')}</svg>`;
 }
 
 // ---------------------------------------------------------------- Breitbild (rein, tests-ui.js)
@@ -1785,6 +1810,19 @@ function sheetTableCoef(model) {
   }
 }
 
+// Erfüllt der Boden Kap. 8 nicht (Schichten mit anderem φ oder γ, Kohäsion, Schichten zu kurz), gibt es keine
+// Beiwerte – auch eingegebene würden nicht verwendet: dann keine Eingabefelder
+function sheetSoilFits(model) {
+  const sheet = mods.sheet;
+  // ohne gültige Wandhöhe meldet das Feld H den Fehler, nicht der Boden
+  if (!sheet || typeof sheet.coefSituation !== 'function' || !(Number.isFinite(model.H) && model.H > 0)) return true;
+  try {
+    return sheet.coefSituation(model).phi !== null;
+  } catch {
+    return true;
+  }
+}
+
 // Beiwerte: aus der Tabelle nur angezeigt, sonst Eingabefelder. Neu gezeichnet nur, wenn sich die Art oder die Werte
 // ändern – sonst verlöre ein Feld beim Tippen den Fokus.
 let coefTableSig = '';
@@ -1793,18 +1831,23 @@ function renderCoefTable() {
   if (m.mode !== 'sheetPile') return;
   const table = sheetTableCoef(m);
   const anchored = Boolean(m.sheetPile.anchored);
-  const sig = table ? `table|${anchored}|${table.alpha}|${table.beta}|${table.deltaPerMille}` : `input|${anchored}`;
+  const fits = sheetSoilFits(m);
+  const sig = !fits ? 'none' : table ? `table|${anchored}|${table.alpha}|${table.beta}|${table.deltaPerMille}` : `input|${anchored}`;
   if (sig === coefTableSig) return;
   coefTableSig = sig;
+  if (!fits) {
+    $('coefTable').innerHTML = '';
+    return;
+  }
   const coefs = [];
   const shown = (text) => `<output class="gb-coef-value">${text}</output>`;
   let desc = L('Beiwert α für die Länge', 'Coefficient α for the length');
-  coefs.push(formRow('α', desc, table ? shown(plain(table.alpha)) : numInput('sheetPile.coefAlpha', '', desc, { kind: 'numnull', placeholder: L('eingeben', 'enter') }), { path: 'sheetPile.coefAlpha' }));
+  coefs.push(formRow('α', desc, table ? shown(atLeast(table.alpha, 2)) : numInput('sheetPile.coefAlpha', '', desc, { kind: 'numnull', placeholder: L('eingeben', 'enter') }), { path: 'sheetPile.coefAlpha' }));
   desc = L('Beiwert β für das Moment', 'Coefficient β for the moment');
-  coefs.push(formRow('β', desc, table ? shown(plain(table.beta)) : numInput('sheetPile.coefBeta', '', desc, { kind: 'numnull', placeholder: L('eingeben', 'enter') }), { path: 'sheetPile.coefBeta' }));
+  coefs.push(formRow('β', desc, table ? shown(atLeast(table.beta, 3)) : numInput('sheetPile.coefBeta', '', desc, { kind: 'numnull', placeholder: L('eingeben', 'enter') }), { path: 'sheetPile.coefBeta' }));
   if (anchored) {
     desc = table ? L('Beiwert δ für die Ankerkraft', 'Coefficient δ for the anchor force') : L('Beiwert δ für die Ankerkraft (0.111 oder 111 ‰)', 'Coefficient δ for the anchor force (0.111 or 111 ‰)');
-    coefs.push(formRow('δ', desc, table ? shown(`${plain(table.deltaPerMille)} ‰ = ${plain(table.delta)}`) : numInput('sheetPile.coefDelta', '', desc, { kind: 'numnull', placeholder: L('eingeben', 'enter') }), { path: 'sheetPile.coefDelta' }));
+    coefs.push(formRow('δ', desc, table ? shown(deltaText(table.delta, true)) : numInput('sheetPile.coefDelta', '', desc, { kind: 'numnull', placeholder: L('eingeben', 'enter') }), { path: 'sheetPile.coefDelta' }));
   }
   $('coefTable').innerHTML = `<tbody>${coefs.join('')}</tbody>`;
 }
@@ -1820,12 +1863,18 @@ function renderCoefNotice() {
     ? mods.sheet.sheetPileCase(m.H, Number.isFinite(m.T) ? m.T : 0, m.gws)
     : sheetCaseLocal(m.H, Number.isFinite(m.T) ? m.T : 0, m.gws);
   const table = sheetTableCoef(m);
+  if (!sheetSoilFits(m)) {
+    setHtml($('coefFor'), esc(L('Keine Beiwerte: Die Tabelle Kap. 8 setzt bis zum Spundwandfuss einen einheitlichen Boden ohne Kohäsion voraus (ein φ, ein γ) – siehe Meldung. Der hydraulische Grundbruch rechnet trotzdem.',
+      'No coefficients: the chapter-8 table assumes uniform soil without cohesion (one φ, one γ) down to the toe – see the message. Hydraulic heave is still calculated.')));
+    setHtml($('coefNotice'), '');
+    return;
+  }
   const head = table
     ? L('Aus der Tabelle Kap. 8 für:', 'From the chapter-8 table for:')
     : L('φ ist keine Zeile der Tabelle Kap. 8 (25 bis 40° in Schritten von 2.5°) – Beiwerte selbst eingeben für:', 'φ is not a row of the chapter-8 table (25 to 40° in steps of 2.5°) – enter the coefficients yourself for:');
   setHtml($('coefFor'), `${esc(head)} <strong>${esc(situationLabel(key))}</strong><br>${esc(sheetCaseText(c))}.`);
   const sp = m.sheetPile;
-  const any = [sp.coefAlpha, sp.coefBeta, sp.coefDelta].some((value) => value !== null);
+  const any = [sp.coefAlpha, sp.coefBeta, ...(sp.anchored ? [sp.coefDelta] : [])].some((value) => value !== null);
   let html = '';
   if (!table && any && sp.coefFor && sp.coefFor !== key) {
     html = `<p class="is-warn">${esc(L(`Die Beiwerte wurden für „${situationLabel(sp.coefFor)}“ eingegeben. Jetzt gilt „${situationLabel(key)}“ – bitte in der Tabelle nachsehen und anpassen.`, `The coefficients were entered for “${situationLabel(sp.coefFor)}”. Now “${situationLabel(key)}” applies – please look them up in the table and adjust.`))}`
@@ -2184,18 +2233,20 @@ function drawFigure() {
     }
   }
   const fallback = !svg;
-  if (fallback) svg = fallbackFigure(model, { T: model.mode === 'wall' ? wallEmbedment() : null });
+  if (fallback) svg = fallbackFigure(model, { T: model.mode === 'wall' ? wallEmbedment() : null, style: figureStyle(model) });
   setHtml(box, svg);
-  layoutFigureZoom();
   $('figureNote').textContent = !fallback ? '' : last.blocked
     ? L('Vorläufige Skizze: Die ganze Skizze erscheint, sobald die rot markierten Felder gültig sind.', 'Preliminary sketch: the full sketch appears as soon as the fields marked red are valid.')
     : L('Vorläufige Skizze: Schichten, Wand, Grundwasser und Auflast. Druckflächen und Masse folgen.', 'Preliminary sketch: layers, wall, groundwater and surcharge. Pressure areas and dimensions will follow.');
+  layoutFigureZoom();
 }
 
 // ---------- Zoom der Skizze
 // Nur am Bildschirm: nicht im Modell (Datei, Link, „unverändertes Beispiel“), nicht im Druck und nicht im Bild. Das SVG
 // behält seine viewBox und wird als Ganzes samt Schrift grösser (Breite × Zoom); #figure wird dabei zum Rahmen mit
-// Bildlauf in der Höhe der eingepassten Skizze. 100 % = auf die Kartenbreite eingepasst wie ohne Zoom. Der Zoom bleibt
+// Bildlauf. Der Rahmen ist mindestens so hoch wie die eingepasste Skizze und wächst nach unten, solange die ganze Karte
+// noch ins Fenster passt (zoomFrameHeight) – sonst stünde unter der Karte leerer Platz und im Rahmen ein Bildlauf in
+// der Höhe. 100 % = auf die Kartenbreite eingepasst wie ohne Zoom. Der Zoom bleibt
 // beim Neuzeichnen (Eingabe, Beispiel, Sprache, Breite) stehen, ebenso die Mitte des Ausschnitts.
 export const ZOOM_MIN = 1;
 export const ZOOM_MAX = 4;
@@ -2217,6 +2268,16 @@ export function wheelZoom(z, deltaY, deltaMode = 0) {
 }
 
 export const zoomText = (z) => `${Math.round(clampZoom(z) * 100)} %`;
+
+// Höhe des Rahmens (CSS-Pixel): fit = eingepasste Höhe, need = vergrösserte Skizze samt Rand und Bildlaufleiste,
+// card = Höhe der Karte mit eingepasster Skizze, viewport = Fensterhöhe, topbar = Kopfleiste. Wie beim Stehenbleiben
+// im Breitbild (stickyTop) je 12 px Abstand oben und unten. Nie kleiner als eingepasst, nie höher als nötig.
+export function zoomFrameHeight({ fit, need, card, viewport, topbar }) {
+  const ok = (v) => Number.isFinite(v) && v > 0;
+  if (!ok(fit)) return fit;
+  const room = ok(viewport) && Number.isFinite(card) ? Math.max(0, viewport - (topbar + 12) - 12 - card) : 0;
+  return Math.max(fit, Math.min(need > 0 ? need : fit, fit + room)); // need = Infinity: so hoch wie Platz da ist
+}
 
 let figureZoom = ZOOM_MIN;
 let zoomCenter = null; // { u, v }: Mitte des Ausschnitts relativ zum Bild (0 … 1)
@@ -2275,13 +2336,24 @@ function layoutFigureZoom(keep = null) {
   if (!svg || !zoomActive()) return;
   const fit = zoomGeometry(box, svg);
   if (!(fit.w > 0) || !(fit.h > 0) || !(fit.rh > 0)) return;
+  // Kartenhöhe mit eingepasster Skizze (Rahmen so hoch wie das Bild), Fenster in denselben CSS-Pixeln (Schrift-Zoom)
+  const card = box.closest('.card');
+  const cardHeight = card ? card.offsetHeight - box.offsetHeight + fit.rh : NaN;
+  const topbar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 62;
+  const viewport = window.innerHeight / (fit.f || 1);
+  const most = zoomFrameHeight({ fit: fit.rh, need: Infinity, card: cardHeight, viewport, topbar });
   box.classList.add('gb-zoomed');
   box.setAttribute('tabindex', '0');
-  box.style.height = `${fit.rh}px`;
+  box.style.height = `${most}px`;
   svg.style.width = `${fit.w * figureZoom}px`;
   svg.style.height = `${fit.h * figureZoom}px`;
   svg.style.maxWidth = 'none';
   svg.style.maxHeight = 'none';
+  // nur so hoch wie die vergrösserte Skizze samt Innenabstand, Rand und Bildlaufleiste unten
+  const style = getComputedStyle(box);
+  const need = fit.h * figureZoom + (parseFloat(style.paddingTop) || 0) + (parseFloat(style.paddingBottom) || 0) + (box.offsetHeight - box.clientHeight);
+  const height = zoomFrameHeight({ fit: fit.rh, need, card: cardHeight, viewport, topbar });
+  if (Math.abs(height - most) > 0.5) box.style.height = `${height}px`;
   const at = keep || { ...(zoomCenter || { u: 0.5, v: 0.5 }), x: box.clientWidth / 2, y: box.clientHeight / 2 };
   const g = zoomGeometry(box, svg);
   box.scrollLeft = g.left + at.u * g.w - at.x;
@@ -2698,8 +2770,8 @@ function handleAction(action, button) {
 }
 
 // Massgebende Einbindetiefe der Spundwand übernehmen (sheet-pile.js solveSheetPileDepth: rechnet mit der neuen Tiefe
-// weiter, bis sie sich nicht mehr ändert; wechselt dabei der Grundwasserfall, bleibt T stehen und die Meldung sagt,
-// für welchen Fall die Beiwerte fehlen)
+// weiter, bis sie sich nicht mehr ändert; wechselt dabei der Grundwasserfall, liest sie die Beiwerte des neuen Falls aus
+// der Tabelle – nur mit eingegebenen Beiwerten bleibt T stehen und die Meldung sagt, für welchen Fall sie fehlen)
 const DEPTH_REASON = { caseChanged: 'spDepthCaseChanged', convergence: 'spDepthConvergence', validation: 'spDepthValidation' };
 function adoptSheetDepth() {
   if (!mods.sheet || typeof mods.sheet.solveSheetPileDepth !== 'function') return;
@@ -2845,7 +2917,7 @@ function openLink(payload) {
 }
 
 // Eingabefehler, die Speichern und „Link kopieren“ verhindern (die fehlende aktive Schicht ist nur ein Hinweis)
-const blockingIssues = (model) => inputIssues(model).some((issue) => issue.code !== 'noActiveLayer');
+const blockingIssues = (model) => issuesOf(model).some((issue) => issue.code !== 'noActiveLayer');
 
 async function copyShareLink() {
   if (blockingIssues(state.model)) {

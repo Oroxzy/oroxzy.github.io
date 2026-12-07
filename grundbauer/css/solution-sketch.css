@@ -73,6 +73,16 @@
    Beschriftungen ab („φ = 25°“, „T = 4.00“, „δ = 0.29“ am Handy; Fable-Prüfung 06.12.2026) */
 #solution .sol-sk:not(:has(> .sol-sk-units)) { padding-bottom: 24px; }
 #solution .sol-sk:not(:has(> .sol-sk-units)) > .sol-sk-zoom { width: 22px; height: 22px; background: none; }
+/* Profilvorschlag: Die Legende unter den Balken endet weit vor der Ecke, der Knopf steht in ihrer Zeile – keine leere
+   Zeile unter dem Bild (Prüfung 07.12.2026, B16) */
+#solution .sol-sk[data-sk="sheetProfile"]:not(:has(> .sol-sk-units)) { padding-bottom: 4px; }
+/* Sepia: Knopf auf dem Papier des Blatts, nicht als weisses Kästchen (B15; Papierfarben wie css/figure.css) */
+#solution .sol-sk:has(> svg.gb-style-sepia) > .sol-sk-zoom { background: color-mix(in srgb, #f6eedb 82%, transparent); }
+@media screen {
+  html[data-theme="dark"] #solution .sol-sk:has(> svg.gb-style-sepia) > .sol-sk-zoom { background: color-mix(in srgb, #2a2118 82%, transparent); }
+  /* Bodenband ohne Umriss (js/solution-sketch.js soilFill, edge false): dunkel so deckend wie .gb-layer in css/figure.css */
+  html[data-theme="dark"] .gb-sketch:not(.print) .gb-layer-fill { fill-opacity: 0.72; }
+}
 
 /* Knopf in der Überschrift: neben dem Knopf zum Auf- und Zuklappen (shared/step-list.js lässt Knöpfe draussen) */
 #solution .sol-step > h3:has(> .sol-sk-btn) { display: flex; align-items: flex-start; gap: 8px; }
@@ -128,21 +138,37 @@
 
 /* ---------- Rechnung ↔ Skizze (js/solution-ui.js) ----------
    In der Rechnung trägt eine Zeile data-sk="id" (mehrere mit Leerzeichen), in der Skizze die Gruppe <g data-sk="id">.
-   Zeiger, Fokus oder Tipp: die SVG bekommt .sk-focus, die passenden Gruppen .is-on; die übrigen [data-sk] werden
-   blass, der Hintergrund (ohne data-sk) bleibt. <g class="sk-detail" data-sk="id"> (Hebel, Masse, Ordinaten) ist nur
-   sichtbar, solange es hervorgehoben ist. Die Zeile selbst ist leicht hinterlegt (.sk-row-on). Im Druck nichts davon. */
-/* css/figure.css nimmt der Skizze die Zeigerereignisse; die verknüpften Teile bekommen sie zurück (auch ungefüllte) */
+   Zeiger, Fokus oder Tipp: die SVG bekommt .sk-focus, die passenden Gruppen .is-on. Voll deckend ist dann nur, worum
+   es gerade geht (Wunsch des Nutzers, 07.12.2026): js/solution-ui.js legt einen Schleier in Papierfarbe über die
+   ganze Zeichnung (<rect class="sk-veil">, auch über Bauteil, Boden, Schraffur und Wasser ohne data-sk) und stellt
+   die hervorgehobenen Gruppen als Kopie darüber (<g class="sk-lift">). Der Rest bleibt schwach und in seinen Farben
+   erkennbar (Orientierung); --sk-veil ist die Deckkraft des Schleiers. <g class="sk-detail" data-sk="id"> (Hebel,
+   Masse, Ordinaten) ist nur sichtbar, solange es hervorgehoben ist. Die Zeile selbst ist leicht hinterlegt
+   (.sk-row-on). Im Druck nichts davon. */
+/* css/figure.css nimmt der Skizze die Zeigerereignisse; die verknüpften Teile bekommen sie zurück (auch ungefüllte).
+   Schleier und Kopien fangen nie den Zeiger: Er meint immer den Teil darunter. */
 #solution .sol-sk > svg [data-sk], dialog.gb-sk-zoom svg [data-sk] { pointer-events: all; }
-:is(#solution .sol-sk > svg, dialog.gb-sk-zoom svg, .gb-sk-peek > svg) [data-sk] { transition: opacity 0.14s; }
+:is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg > :is(.sk-veil, .sk-lift) { pointer-events: none; }
+:is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg > .sk-veil { opacity: 0; transition: opacity 0.18s ease-out; } /* 0.18 s: LIFT_FADE */
 :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg .sk-detail { display: none; }
+:is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg { --sk-veil: 0.8; }
+/* Tusche: schwarze Flächen und Signaturen brauchen mehr Schleier, um zurückzutreten */
+:is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.gb-style-accent { --sk-veil: 0.86; }
+/* dunkel: weniger Kontrast im Bild, darum etwas weniger Schleier – der Zusammenhang bliebe sonst nicht erkennbar */
+html[data-theme="dark"] :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg { --sk-veil: 0.76; }
+html[data-theme="dark"] :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.gb-style-accent { --sk-veil: 0.82; }
 @media screen {
-  :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.sk-focus [data-sk]:not(.is-on) { opacity: 0.18; }
+  :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.sk-focus > .sk-veil { opacity: var(--sk-veil); }
+  /* beim ersten Mal entsteht der Schleier erst mit der Hervorhebung: auch dann einblenden */
+  @starting-style { :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.sk-focus > .sk-veil { opacity: 0; } }
   :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.sk-focus .sk-detail.is-on { display: inline; }
+  /* Teilfläche, um die es geht (Teilflächen von Fundament und Wand, Erdkörper): kräftiger gefüllt, Umriss durchgezogen */
+  :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.sk-focus .is-on > .sk-area { fill-opacity: 0.2; stroke-opacity: 1; stroke-width: 1.5; stroke-dasharray: none; }
   #solution .sk-row-on:not(tr) { border-radius: 4px; background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: -4px 0 0 color-mix(in srgb, var(--accent) 10%, transparent), 4px 0 0 color-mix(in srgb, var(--accent) 10%, transparent); }
   #solution tr.sk-row-on > :is(td, th) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(#solution .sol-sk > svg, dialog.gb-sk-zoom svg, .gb-sk-peek > svg) [data-sk] { transition: none; }
+  :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg > .sk-veil { transition: none; }
 }
 
 /* ---------- Skizze gross (js/solution-ui.js openZoom) ---------- */
@@ -219,7 +245,7 @@ dialog.gb-sk-zoom::backdrop { background: rgba(15, 23, 42, 0.6); }
   /* gedruckt höchstens so breit wie am Bildschirm neben den Formeln; Tabellenschritte mittig */
   #solution .sol-sk { width: max(var(--sk-w), min(calc(var(--sk-w) * 1.2), 46%)); }
   #solution .sol-body:has(> .gb-table-wrap, > .sol-table) > .sol-sk { width: min(100%, calc(var(--sk-w) * 1.5)); }
-  #solution .sol-sk > svg [data-sk] { opacity: 1 !important; }
+  #solution .sol-sk > svg > :is(.sk-veil, .sk-lift) { display: none !important; }
   #solution .sol-sk > svg .sk-detail { display: none !important; }
 }
 

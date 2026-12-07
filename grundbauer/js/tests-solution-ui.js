@@ -19,10 +19,63 @@ import {
 import {
   stepKey, stepKeys, togglesNeeded, changedResults, verdictOf, partBarModel, showsPartBar, skIds, skMatch, linkTargets,
   zoomSize, cloneIds, beforeRender, afterRender, forgetSteps, buildPartBar, initSketchLink, initSketchZoom,
-  visibleShare, peekSide, PEEK_SHARE, formulaBelow, formulaMore, fitFormulas,
+  visibleShare, peekSide, PEEK_SHARE, formulaBelow, formulaMore, fitFormulas, calmDetails, liftOrder, LIFT_FADE,
 } from './solution-ui.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
+
+// Datei der App lesen (Node: Datei, Browser: fetch) – die Regeln der Hervorhebung in css/solution-sketch.css
+async function readWebFile(name) {
+  try {
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const { readFileSync } = await import('node:fs');
+      return readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+    }
+    const response = await fetch(new URL(`../${name}`, import.meta.url));
+    return response.ok ? await response.text() : '';
+  } catch {
+    return '';
+  }
+}
+
+// Inhalt der @media-Blöcke einer CSS-Datei, deren Kopf zum Muster passt (geschweifte Klammern gezählt)
+export function mediaBlocks(css, head) {
+  const out = [];
+  const re = /@media([^{]*)\{/g;
+  let m;
+  while ((m = re.exec(css))) {
+    let depth = 1;
+    let i = re.lastIndex;
+    for (; i < css.length && depth; i++) depth += css[i] === '{' ? 1 : css[i] === '}' ? -1 : 0;
+    if (head.test(m[1])) out.push(css.slice(re.lastIndex, i - 1));
+  }
+  return out.join('\n');
+}
+
+// Hervorheben in der Skizze: Was die CSS dazu leisten muss (der Selbsttest lädt die Stilblätter der App nicht)
+async function focusCssGroup() {
+  const css = (await readWebFile('css/solution-sketch.css')).replace(/\/\*[\s\S]*?\*\//g, '');
+  const screen = mediaBlocks(css, /^\s*screen\s*$/);
+  const print = mediaBlocks(css, /^\s*print\s*$/);
+  const calm = mediaBlocks(css, /prefers-reduced-motion:\s*reduce/);
+  const outside = css.replace(/@media[^{]*\{(?:[^{}]|\{[^{}]*\}|\{(?:[^{}]|\{[^{}]*\})*\})*\}/g, '');
+  const veils = [...css.matchAll(/--sk-veil:\s*([\d.]+)/g)].map((m) => Number(m[1]));
+  return {
+    title: 'Lösungsweg-Bedienung: Hervorheben in der Skizze (CSS)',
+    checks: [
+      check(css.length > 500, 'css/solution-sketch.css gelesen'),
+      check(/svg > \.sk-veil \{[^}]*opacity:\s*0;[^}]*transition:\s*opacity/.test(outside), 'Schleier ohne Hervorhebung unsichtbar, blendet weich'),
+      check(/svg > :is\(\.sk-veil, \.sk-lift\) \{\s*pointer-events:\s*none/.test(outside), 'Schleier und Kopien fangen den Zeiger nicht ab (darunter liegt das Original mit data-sk)'),
+      check(/svg\.sk-focus > \.sk-veil \{\s*opacity:\s*var\(--sk-veil\)/.test(screen) && !/sk-focus > \.sk-veil/.test(outside), 'Schleier nur am Bildschirm (@media screen)'),
+      check(veils.length >= 4 && veils.every((v) => v >= 0.7 && v <= 0.9), 'der Rest bleibt schwach erkennbar: Schleier deckt 70 bis 90 % (alle Stile, hell und dunkel)'),
+      check(/svg \.sk-detail \{\s*display:\s*none/.test(outside) && /svg\.sk-focus \.sk-detail\.is-on \{\s*display:\s*inline/.test(screen), 'Zusatzangaben nur, solange ihr Teil hervorgehoben ist'),
+      check(/:is\(\.sk-veil, \.sk-lift\) \{\s*display:\s*none\s*!important/.test(print) && /\.sk-detail \{\s*display:\s*none\s*!important/.test(print), 'Druck: weder Schleier noch Kopien noch Zusatzangaben'),
+      check(/\.sk-veil \{\s*transition:\s*none/.test(calm), 'weniger Bewegung: Schleier ohne Blende'),
+      check(!/\[data-sk\]:not\(\.is-on\)[^{]*\{[^}]*opacity/.test(css), 'keine alte Regel mehr, die nur die verknüpften Teile abblendet (der Hintergrund blieb voll deckend, 07.12.2026)'),
+      check(LIFT_FADE === 180 && /transition:\s*opacity\s+0\.18s/.test(outside), 'Blende in CSS und LIFT_FADE gleich lang (die Kopien gehen erst danach)'),
+    ],
+  };
+}
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
 function wallSolution(style = 'simple') {
@@ -91,6 +144,12 @@ function pureGroups() {
       check(same(linkTargets(['G_Mauer'], groupsIds, rowIds), { on: [0, 2], rows: [0, 2] }), 'Zeile G_Mauer: beide Gruppen der Skizze (auch die Zusatzmasse) und die Summenzeile'),
       check(same(linkTargets(['G_Mauer', 'G_Erde'], groupsIds, rowIds), { on: [0, 1, 2], rows: [0, 1, 2] }), 'Summenzeile hebt beide Teile hervor'),
       check(linkTargets(['E_ph1_D'], groupsIds, rowIds) === null && linkTargets([], groupsIds, rowIds) === null, 'ohne Treffer in der Skizze geschieht nichts'),
+      check(same(calmDetails([0, 2], [false, false, true]), [0, 2]) && same(calmDetails([0, 1], [false, false, true]), [0, 1]), 'ein Teil mit seiner Zusatzangabe: beide hervorgehoben'),
+      check(same(calmDetails([0, 1, 2, 3], [false, true, false, true]), [0, 2]), 'Summenzeile über mehrere Teile: ihre einzeln gesetzten Zusatzangaben lägen übereinander – nur die Teile'),
+      check(same(calmDetails([0, 1, 2, 3], [false, 'S', false, 'S']), [0, 1, 2, 3]) && same(calmDetails([0, 1, 2, 3], [false, 'S', false, 'E']), [0, 2])
+        && same(calmDetails([1, 3], ['', 'S', '', true]), []), 'gemeinsam gesetzte Zusatzangaben (gleiches data-sk-set) erscheinen zusammen, gemischte nicht'),
+      check(same(liftOrder([{ on: true, detail: true }, { on: false }, { on: true }, { on: true, detail: true }, { on: true }]), [2, 4, 0, 3]) && same(liftOrder([{ on: false }, null]), []),
+        'Kopien über dem Schleier: zuerst die Teile wie gezeichnet, zuoberst die Zusatzangaben; nur Hervorgehobenes'),
       check(same(zoomSize(330, 300, 1400, 900), { k: (900 - 110) / 300, width: Math.round(330 * (790 / 300)), height: 790 }), 'grosses Bild: so gross, wie das Fenster zulässt'),
       check(zoomSize(250, 160, 3000, 2000).k === 3.4, 'höchstens 3.4-fach'),
       check(zoomSize(330, 300, 375, 800, { padX: 14, padY: 96 }).k > 1 && zoomSize(330, 300, 300, 800).k === 1, 'Handy: etwas grösser; nie kleiner als gezeichnet (dann rollt das Bild)'),
@@ -333,8 +392,98 @@ async function domGroups() {
       ],
     });
 
-    // ---- Skizze schwebend: Bild ausserhalb des Fensters → Kopie mit derselben Hervorhebung
     const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+    // ---- Schleier und Kopien: nur das Hervorgehobene bleibt voll deckend (auch der Hintergrund ohne data-sk tritt zurück)
+    const lf = document.createElement('div');
+    host.append(lf);
+    lf.innerHTML = '<section class="sol-step"><div class="sol-body"><figure class="sol-sk" data-sk="areas"><svg class="gb-sketch" viewBox="0 0 320 200" width="320" height="200">'
+      + '<rect class="gb-paper-bg" width="320" height="200" fill="#f6efe0"/><rect class="gbBody" x="5" y="5" width="300" height="150"/>'
+      + '<g data-sk="A" id="gbLiftA"><rect id="gbLiftR" x="10" y="10" width="20" height="20"/></g><g class="sk-detail" data-sk="A" data-sk-set="S"><text x="40" y="20">a</text></g>'
+      + '<g data-sk="B"><rect x="60" y="10" width="20" height="20"/></g><g class="sk-detail" data-sk="B" data-sk-set="S"><text x="90" y="20">b</text></g>'
+      + '<g class="sk-detail" data-sk="C"><text x="130" y="20">c</text></g><g data-sk="C"><rect x="100" y="10" width="20" height="20"/></g>'
+      + '<g class="sk-detail" data-sk="D"><text x="130" y="80">d</text></g>'
+      + '<g transform="translate(50 60)" opacity="0.4"><g data-sk="D"><rect class="gbNested" width="20" height="20"/></g></g>'
+      + '<g data-sk="E"><rect x="200" y="10" width="40" height="40"/><g data-sk="F"><rect x="210" y="20" width="10" height="10"/></g></g></svg></figure>'
+      + '<table><tbody><tr data-sk="A"><td>A</td></tr><tr data-sk="A B"><td>A B</td></tr><tr data-sk="C D"><td>C D</td></tr><tr data-sk="C"><td>C</td></tr><tr data-sk="E F"><td>E F</td></tr></tbody></table></div></section>';
+    initSketchLink(lf);
+    const pic = lf.querySelector('svg');
+    const lfRows = [...lf.querySelectorAll('tr')];
+    const linked = () => pic.querySelectorAll('[data-sk]').length;
+    const linkedBefore = linked();
+    const untouched = pic.children.length;
+    const kids = () => [...pic.querySelectorAll(':scope > g.sk-lift > *')];
+    const kindOf = (el) => (el.classList.contains('sk-detail') ? `detail:${el.textContent}` : el.getAttribute('transform') ? 'wrap' : 'part');
+    const liftFacts = () => {
+      const veils = pic.querySelectorAll('rect.sk-veil');
+      const lifts = pic.querySelectorAll('g.sk-lift');
+      const veil = veils[0];
+      const lift = lifts[0];
+      return {
+        veils: veils.length, lifts: lifts.length, kinds: kids().map(kindOf),
+        top: !!veil && !!lift && pic.lastElementChild === lift && lift.previousElementSibling === veil,
+        clean: !!lift && !lift.querySelector('[data-sk], [data-sk-set], [id]') && lift.getAttribute('aria-hidden') === 'true',
+        linked: linked(),
+      };
+    };
+    lfRows[0].dispatchEvent(pointer('pointerover'));
+    const one = liftFacts();
+    const veilEl = pic.querySelector('rect.sk-veil');
+    const veilBox = veilEl ? ['x', 'y', 'width', 'height', 'fill', 'aria-hidden'].map((a) => veilEl.getAttribute(a)) : [];
+    const onCopy = kids().map((el) => el.classList.contains('is-on'));
+    lfRows[1].dispatchEvent(pointer('pointerover'));
+    const two = liftFacts();
+    const sameVeil = pic.querySelector('rect.sk-veil') === veilEl;
+    lfRows[2].dispatchEvent(pointer('pointerover'));
+    const mixed = liftFacts();
+    const wrap = kids().find((el) => kindOf(el) === 'wrap');
+    const boxOf = (el) => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].map((v) => Math.round(v * 10) / 10); };
+    const nested = wrap ? {
+      transform: wrap.getAttribute('transform'), opacity: wrap.getAttribute('opacity'),
+      same: same(boxOf(wrap.querySelector('rect')), boxOf(pic.querySelector('[data-sk="D"] rect'))),
+    } : {};
+    lfRows[3].dispatchEvent(pointer('pointerover'));
+    const order = liftFacts();
+    lfRows[4].dispatchEvent(pointer('pointerover'));
+    const inner = liftFacts();
+    const innerRects = kids().map((el) => el.querySelectorAll('rect').length);
+    pic.querySelector('[data-sk="B"] rect').dispatchEvent(pointer('pointerover'));
+    const byPart = liftFacts();
+    lfRows[0].dispatchEvent(pointer('pointerover'));
+    lf.dispatchEvent(pointer('pointerleave'));
+    const calmNow = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const leaving = { focus: pic.classList.contains('sk-focus'), kinds: kids().map(kindOf), veils: pic.querySelectorAll('rect.sk-veil').length };
+    await wait(LIFT_FADE + 80);
+    const gone = { lifts: pic.querySelectorAll('g.sk-lift').length, veils: pic.querySelectorAll('rect.sk-veil').length, linked: linked(), extra: pic.children.length - untouched };
+    lfRows[0].dispatchEvent(pointer('pointerover'));
+    lf.dispatchEvent(pointer('pointerleave'));
+    lfRows[1].dispatchEvent(pointer('pointerover')); // gleich wieder hinein: die alte Kopie darf die neue nicht mitnehmen
+    await wait(LIFT_FADE + 80);
+    const back = liftFacts();
+    lf.dispatchEvent(pointer('pointerleave'));
+    await wait(LIFT_FADE + 80);
+    lf.remove();
+    groups.push({
+      title: 'Lösungsskizze im Browser: Schleier und Kopien (nur das Hervorgehobene voll deckend)',
+      checks: [
+        check(one.veils === 1 && one.lifts === 1 && one.top, 'Hervorheben: ein Schleier über der ganzen Zeichnung, darüber die Kopien – beide zuoberst in der SVG'),
+        check(same(veilBox, ['0', '0', '320', '200', '#f6efe0', 'true']), 'Schleier deckt die ganze viewBox in der Papierfarbe des Stils (auch Bauteil und Boden ohne data-sk treten zurück)'),
+        check(same(one.kinds, ['part', 'detail:a']) && same(onCopy, [true, true]), 'Zeile A: Kopie des Teils und seiner Zusatzangabe (mit is-on, sonst bliebe die Zusatzangabe verborgen)'),
+        check(one.clean && one.linked === linkedBefore, 'Kopien ohne data-sk, data-sk-set und id (nur Anzeige, aria-hidden): Die Verknüpfung zählt jedes Teil einmal'),
+        check(same(two.kinds, ['part', 'part', 'detail:a', 'detail:b']) && two.veils === 1 && two.lifts === 1 && sameVeil, 'mehrere Teile: alle hell, Zusatzangaben desselben Satzes zuoberst; derselbe Schleier bleibt'),
+        check(same(mixed.kinds, ['part', 'wrap']), 'Summenzeile über einzeln gesetzte Zusatzangaben: nur die Teile'),
+        check(nested.transform === 'matrix(1 0 0 1 50 60)' && nested.opacity === null && nested.same, 'verschachtelte Gruppe: Kopie am selben Ort (Lage des Elterns als transform), ohne dessen Blässe'),
+        check(same(order.kinds, ['part', 'detail:c']), 'Zusatzangabe vor ihrem Teil gezeichnet: in der Kopie trotzdem zuoberst'),
+        check(same(inner.kinds, ['part']) && same(innerRects, [2]), 'Gruppe in einer hervorgehobenen Gruppe: kommt mit deren Kopie, nicht doppelt'),
+        check(same(byPart.kinds, ['part', 'detail:b']), 'umgekehrt: Zeiger über einem Teil der Skizze hebt es samt Zusatzangabe heraus'),
+        check(!leaving.focus && leaving.veils === 1 && (calmNow ? leaving.kinds.length === 0 : same(leaving.kinds, ['part'])),
+          'Zeiger weg: Zusatzangabe sofort fort, die Kopie des Teils bleibt für die Blende (darunter steht dasselbe Teil – kein Flackern)'),
+        check(gone.lifts === 0 && gone.veils === 1 && gone.extra === 1 && gone.linked === linkedBefore, 'nach der Blende: keine Kopien mehr, nur der unsichtbare Schleier bleibt'),
+        check(back.lifts === 1 && back.veils === 1 && same(back.kinds, ['part', 'part', 'detail:a', 'detail:b']), 'hinaus und gleich wieder hinein: die neue Hervorhebung bleibt stehen'),
+      ],
+    });
+
+    // ---- Skizze schwebend: Bild ausserhalb des Fensters → Kopie mit derselben Hervorhebung
     const peekBox = () => document.querySelector('.gb-sk-peek');
     const peekShown = () => !!peekBox() && !peekBox().hidden;
     host.style.top = `${-(svg.getBoundingClientRect().bottom + window.scrollY + 400)}px`; // Bild über dem Fenster
@@ -342,11 +491,14 @@ async function domGroups() {
     const copy = peekBox() && peekBox().querySelector('svg');
     const peekFacts = copy ? {
       shown: peekShown(), aria: peekBox().getAttribute('aria-hidden'), head: peekBox().querySelector('.gb-sk-peek-head').textContent,
-      focus: copy.classList.contains('sk-focus'), on: [...copy.querySelectorAll('g')].map((x) => x.classList.contains('is-on')),
+      focus: copy.classList.contains('sk-focus'), on: [...copy.querySelectorAll('g[data-sk]')].map((x) => x.classList.contains('is-on')),
       pattern: !!copy.querySelector('#p-gbTestPat'),
+      veil: copy.querySelectorAll(':scope > rect.sk-veil').length, lift: copy.querySelectorAll(':scope > g.sk-lift').length,
+      lifted: copy.querySelectorAll(':scope > g.sk-lift > *').length, last: copy.lastElementChild.getAttribute('class'),
     } : {};
     rows[1].dispatchEvent(pointer('pointerover'));
-    const copyOn = copy ? [...copy.querySelectorAll('g')].map((x) => x.classList.contains('is-on')) : [];
+    const copyOn = copy ? [...copy.querySelectorAll('g[data-sk]')].map((x) => x.classList.contains('is-on')) : [];
+    const copyLift = copy ? { veil: copy.querySelectorAll('.sk-veil').length, lift: copy.querySelectorAll('.sk-lift').length, lifted: copy.querySelectorAll('.sk-lift > *').length } : {};
     const sameCopy = !!copy && peekBox().querySelector('svg') === copy;
     sk.dispatchEvent(pointer('pointerleave'));
     const stillThere = peekShown();
@@ -364,6 +516,8 @@ async function domGroups() {
         check(peekFacts.shown && peekFacts.aria === 'true' && peekFacts.head === 'Kippen', 'Zeile hervorgehoben, Bild ausserhalb: Kopie mit dem Titel des Schritts (nur Anzeige, aria-hidden)'),
         check(peekFacts.focus && same(peekFacts.on, [true, false, true]) && peekFacts.pattern, 'dieselbe Hervorhebung in der Kopie (Teil und Zusatzmass), ids mit Präfix p-'),
         check(sameCopy && same(copyOn, [false, true, false]), 'nächste Zeile: dieselbe Kopie, Hervorhebung nachgeführt (kein Flackern)'),
+        check(peekFacts.veil === 1 && peekFacts.lift === 1 && peekFacts.lifted === 2 && peekFacts.last === 'sk-lift' && same(copyLift, { veil: 1, lift: 1, lifted: 1 }),
+          'die Kopie trägt denselben Schleier und dieselben Teile darüber – je einmal, auch nach der nächsten Zeile'),
         check(stillThere && goneAfter, 'Zeiger weg: die Kopie geht nach einem kurzen Moment'),
         check(!inView, 'Bild im Fenster: keine Kopie'),
       ],
@@ -399,6 +553,8 @@ async function domGroups() {
     // ---- grosses Bild
     if (typeof HTMLDialogElement !== 'undefined' && typeof HTMLDialogElement.prototype.showModal === 'function') {
       initSketchZoom(sk);
+      rows[0].dispatchEvent(pointer('pointerover')); // Zeile hervorgehoben, dann gross zeigen
+      const litBefore = !!svg.querySelector(':scope > g.sk-lift > *');
       figure.querySelector('.sol-sk-zoom').click();
       const dialog = document.querySelector('dialog.gb-sk-zoom');
       const big = dialog && dialog.querySelector('svg');
@@ -406,14 +562,23 @@ async function domGroups() {
       const facts = dialog ? {
         open: dialog.open, title: dialog.querySelector('#gbSkZoomTitle').textContent, bigger: Number(big.getAttribute('width')) >= 320,
         pattern: !!dialog.querySelector('#z-gbTestPat'), unique: new Set(ids).size === ids.length, close: !!dialog.querySelector('button.gb-sk-zoom-close[aria-label]'),
+        plain: !big.classList.contains('sk-focus') && !big.querySelector('.is-on, .sk-veil, .sk-lift') && big.querySelectorAll('g[data-sk]').length === 3,
       } : {};
-      if (dialog) dialog.close();
+      let bigLift = {};
+      if (dialog) {
+        big.querySelector('g[data-sk="G_Erde"] rect').dispatchEvent(pointer('pointerover'));
+        bigLift = { focus: big.classList.contains('sk-focus'), veil: big.querySelectorAll(':scope > rect.sk-veil').length, lifted: big.querySelectorAll(':scope > g.sk-lift > *').length };
+        dialog.close();
+      }
+      sk.dispatchEvent(pointer('pointerleave'));
       await new Promise((resolve) => { setTimeout(resolve, 60); }); // „close“ kommt als eigenes Ereignis
       groups.push({
         title: 'Lösungsskizze im Browser: gross zeigen',
         checks: [
           check(facts.open && facts.title === 'Kippen', 'Knopf in der Ecke öffnet den Dialog mit dem Titel des Schritts'),
           check(facts.bigger && facts.pattern && facts.unique, 'Kopie der Skizze, nie kleiner als gezeichnet, ids bleiben eindeutig'),
+          check(litBefore && facts.plain, 'die grosse Ansicht beginnt ohne Hervorhebung (kein mitkopierter Schleier, keine Kopien)'),
+          check(bigLift.focus && bigLift.veil === 1 && bigLift.lifted === 1, 'Zeiger über einem Teil im grossen Bild: Schleier und Kopie auch dort'),
           check(facts.close && !document.querySelector('dialog.gb-sk-zoom'), 'Knopf „Schliessen“ mit Namen; nach dem Schliessen ist der Dialog weg'),
         ],
       });
@@ -429,6 +594,7 @@ async function domGroups() {
 
 export async function testGroups() {
   const groups = pureGroups();
+  groups.push(await focusCssGroup());
   if (typeof document !== 'undefined' && typeof document.createElement === 'function' && typeof window !== 'undefined') groups.push(...await domGroups());
   return groups;
 }

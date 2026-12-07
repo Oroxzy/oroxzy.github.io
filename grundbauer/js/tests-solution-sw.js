@@ -11,9 +11,9 @@ import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
 import { KAP8 } from './kap8-table.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
-import { sheetSolution, unhold, mergeByWeight, sheetRoundingNote } from './solution-sheet.js';
+import { sheetSolution, unhold, mergeByWeight, sheetRoundingNote, coefNum } from './solution-sheet.js';
 import { wallSolution } from './solution-wall.js';
-import { sheetHtml, statusOf } from './app.js';
+import { sheetHtml, statusOf, atLeast } from './app.js';
 import { fixed } from '../shared/format.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
@@ -598,6 +598,28 @@ function sheetGroups() {
     audit.push(check(card.includes('L<sub>erf</sub>') && card.includes('T<sub>erf</sub>') && card.includes('t<sub>erf</sub>') && card.includes(`T<sub>massg</sub> = ${fixed(anchor.sheet.Tgov, 2)} m`) && card.includes(`L<sub>Profil</sub> = ${fixed(anchor.sheet.length, 2)} m`) && !/Wandlänge/.test(card),
       'Ergebniskarte: L_erf, T_erf, t_erf, T_massg, L_Profil'));
     audit.push(check(head.includes(`L<sub>Profil</sub> = ${fixed(anchor.sheet.length, 2)} m`) && head.includes(`T<sub>massg</sub> = ${fixed(anchor.sheet.Tgov, 2)} m`), 'Kopfzeile: L_Profil und T_massg'));
+  }
+  {
+    // Prüfung 07.12.2026: Beiwerte mit Endnullen wie in der Tabelle (α 2, β und δ 3 Stellen, längere Eingaben
+    // ungerundet), Länge allein aus dem Grundbruch L_hyd in Karte und Schritt, „Tabelle Kap. 8“ statt „deiner Tabelle“
+    audit.push(check(coefNum('alpha', 2.1) === '2.10' && coefNum('alpha', 2) === '2.00' && coefNum('beta', 0.5) === '0.500' && coefNum('delta', 0.17) === '0.170'
+      && coefNum('alpha', 1.375) === '1.375' && atLeast(2.1, 2) === '2.10' && atLeast(0.1375, 3) === '0.1375' && atLeast(-1.5, 2) === '−1.50',
+    'Beiwerte mit Endnullen: 2.10, 0.500, 0.170; längere Eingaben bleiben'));
+    const tab = sheetRun(sheetModel('spundwand-anker', {}, {}, { table: true }));
+    const k = tab.sheet.coef;
+    const html = tab.render('exam', 1).html;
+    const lines = texLines(html).join('\n');
+    const hyd = tab.sheet.hydraulic;
+    const card = sheetHtml(tab.sheet, { decimals: 2, T: tab.sheet.T });
+    // die abgelesenen Werte stehen in einer Zeile sol-res gb-res-given (nicht in texLines)
+    const plainHtml = unescape(html);
+    audit.push(check(k.source === 'table' && plainHtml.includes(`\\alpha = ${k.alpha.toFixed(2)}`) && plainHtml.includes(`\\beta = ${k.beta.toFixed(3)}`)
+      && card.includes(k.alpha.toFixed(2)) && card.includes(k.beta.toFixed(3)),
+    'Tabellenwerte im Lösungsweg und in der Karte mit Endnullen'));
+    audit.push(check(hyd.needed && Number.isFinite(hyd.length) && Number.isFinite(tab.sheet.Treq) && lines.includes('L_{\\text{hyd}} = H + t_{\\text{erf}}')
+      && lines.includes(fixed(hyd.length, 2)) && card.includes('L<sub>hyd</sub>') && card.includes(fixed(hyd.length, 2)),
+    `Länge allein aus dem Grundbruch L_hyd = ${fixed(hyd.length, 2)} m in Schritt und Karte`));
+    audit.push(check(!/deiner Tabelle|your table/.test(tab.render('explain', 1).html), 'Kein „deiner Tabelle“ mehr (Tabelle Kap. 8 im Web)'));
   }
   groups.push({ title: 'Lösungsweg Spundwand: Befunde der Prüfung vom 06.12.2026', checks: audit });
 

@@ -6,7 +6,7 @@
 // Modul selbst. Den Abgleich mit den Referenzfällen der Desktop-App macht tools/spundwand-abgleich.mjs.
 import {
   sheetPileCase, sheetPileCaseNear, soilProfile, kap8Soil, coefSituation, coefSituationKey, readCoefficients, suggestProfiles,
-  hydraulicFailure, computeSheetPile, solveSheetPileDepth, FMIN, tableCoefficients,
+  hydraulicFailure, computeSheetPile, solveSheetPileDepth, FMIN, tableCoefficients, coefPlausibility, CANTILEVER_MAX_H,
 } from './sheet-pile.js';
 import { KAP8 } from './kap8-table.js';
 import { PROFILES, PROFILE_SERIES, PROFILE_UNIT, profileKey, findProfile } from './profiles.js';
@@ -14,7 +14,7 @@ import {
   parseErdinatorFile, writeErdinatorFile, erdinatorProject, erdinatorExportWarnings, isErdinatorFile,
   parseDesktopNumber, desktopNumberText, ERDINATOR_HEADER,
 } from './erdinator-file.js';
-import { emptyModel, sanitizeModel, defaultModel } from './model.js';
+import { emptyModel, sanitizeModel, defaultModel, inputIssues } from './model.js';
 import { MESSAGES } from './messages-sheet.js';
 import { message } from './messages.js';
 import { setLanguage } from './i18n.js';
@@ -76,6 +76,19 @@ function caseGroup() {
   const nearItem = nearRun.warnings.find((w) => w.code === 'spCaseNearBoundary');
   checks.push(check(nearRun.case === 4 && nearItem && /Fall 4/.test(message(nearItem)) && /Fall 3/.test(message(nearItem)) && /4 cm über der Fallgrenze H\/2 = 2\.9 m/.test(message(nearItem)),
     `Rechnung meldet den knappen Fall: ${nearItem ? message(nearItem) : '–'}`));
+  // Gleitkomma an der Fallgrenze: 3.3 + 2.4 ergibt 5.699999…; ein GWS genau auf dem Fuss bleibt Fall 2 wie bei 4 + 3 = 7
+  checks.push(check(sheetPileCase(3.3, 2.4, 5.7) === 2 && sheetPileCase(4.6, 2.3, 6.9) === 2 && sheetPileCase(3.3, 2.4, 5.7 + 1e-6) === 1,
+    'GWS genau auf H + T trotz Rundung der Summe: Fall 2 (knapp darunter Fall 1)'));
+  const r69 = run(withCoef(sheetModel({ H: 4.6, T: 2.3, gws: 6.9 }), 2.5, 0.8));
+  checks.push(check(r69.case === 2 && near(r69.L, 2.5 * 4.6, 1e-9), `Rechnung mit GWS 6.9 auf dem Fuss: Fall 2 (${r69.case})`));
+  // genau auf der Grenze: die Regel entscheidet, kein „prüfen“
+  const onLine = MESSAGES.spCaseNearBoundary({ gws: 5.8, boundary: 'H', depth: 5.8, case: 2, caseOther: 3 });
+  const nearLine = MESSAGES.spCaseNearBoundary({ gws: 5.83, boundary: 'H', depth: 5.8, case: 3, caseOther: 2 });
+  checks.push(check(/genau auf der Fallgrenze H/.test(onLine) && /gilt Fall 2/.test(onLine) && !/prüfen/.test(onLine) && /prüfen/.test(nearLine) && /3 cm unter/.test(nearLine),
+    `GWS genau auf der Grenze: Regel nennen, nicht „prüfen“ (${onLine})`));
+  const onRun = run(withCoef(sheetModel({ H: 5.8, gws: 5.8, T: 3 }), 2.5, 0.8));
+  const onItem = onRun.warnings.find((w) => w.code === 'spCaseNearBoundary');
+  checks.push(check(onRun.case === 2 && onItem && /genau auf der Fallgrenze/.test(message(onItem)), 'Rechnung mit GWS genau auf H: Fall 2 und Hinweis ohne „prüfen“'));
   return { title: 'Spundwand: Grundwasserfall 1–4', checks };
 }
 
@@ -537,6 +550,8 @@ function messageGroup() {
     spFileDesktopDefaults: { names: ['beta', 'delta'] }, spExportRejected: { reason: 'spFileRange', name: 'schicht_0_gamma' },
     spExportDesktopIgnores: { names: ['coef', 'sigma'] },
     spCaseNearBoundary: { gws: 2.86, boundary: 'H/2', depth: 2.9, case: 4, caseOther: 3 }, spQNotStandard: { q: 0, Hfict: 3.7, field: 'q' },
+    spCoefImplausible: { name: 'alpha', value: 2.4, lo: 1.83, hi: 2.06, phiLo: 30, phiHi: 32.5, between: true, perMille: false },
+    spCantileverHigh: { H: 6.5, max: 5 }, spGammaOutside: { gamma: 17, min: 19, max: 21 },
   };
   const texts = {};
   for (const [code, fn] of Object.entries(MESSAGES)) {
@@ -554,8 +569,14 @@ function messageGroup() {
   }
   const missing = [...seenCodes].filter((code) => !MESSAGES[code]);
   checks.push(check(missing.length === 0, `Jeder Code aus den Tests hat einen Text${missing.length ? ` (fehlt: ${missing.join(', ')})` : ''}`));
-  checks.push(check(texts.spCoefStale.de.includes('einfach verankert, Fall 3, φ = 30°') && texts.spCoefStale.en.includes('single anchored, case 3, φ = 30°') && texts.spCoefStale.de.includes('unverankert, Fall 1'), 'Situation im Klartext (DE/EN)'));
-  checks.push(check(texts.spCoefMissing.de.includes('α, β und δ') && texts.spCoefMissing.en.includes('α, β and δ'), 'Beiwerte als Liste'));
+  checks.push(check(texts.spCoefStale.de.includes('einfach verankert, Fall 3, φ = 30°') && texts.spCoefStale.en.includes('single-anchored, case 3, φ = 30°') && texts.spCoefStale.de.includes('unverankert, Fall 1'), 'Situation im Klartext (DE/EN)'));
+  // nur die fehlenden Beiwerte, und was ohne sie fehlt
+  const allMissing = MESSAGES.spCoefMissing({ anchored: true, case: 3, phi: 30, names: ['alpha', 'beta', 'delta'], missing: ['alpha', 'beta', 'delta'] });
+  const betaMissing = MESSAGES.spCoefMissing({ anchored: false, case: 1, phi: 31, names: ['alpha', 'beta'], missing: ['beta'] });
+  checks.push(check(allMissing.includes('die Beiwerte α, β und δ') && allMissing.includes('nur der hydraulische Grundbruch')
+    && texts.spCoefMissing.de.includes('den Beiwert δ selbst eingeben') && texts.spCoefMissing.de.includes('fehlt die Ankerkraft') && !texts.spCoefMissing.de.includes('α')
+    && texts.spCoefMissing.en.includes('the coefficient δ yourself') && betaMissing.includes('den Beiwert β') && betaMissing.includes('fehlen Moment und Profil'),
+  `Fehlende Beiwerte als Liste, nur die fehlenden (${texts.spCoefMissing.de})`));
   checks.push(check(texts.spExportRejected.de.includes('schicht_0_gamma') && texts.spExportRejected.de.includes('ausserhalb'), 'Ablehnung beim Speichern nennt Feld und Grund'));
   checks.push(check(MESSAGES.spFileBaseInclinationIgnored({ value: -3 }).includes('−3'), 'Minus als „−“'));
   checks.push(check(MESSAGES.spHydInsufficient({ F: 1, Fmin: 1.78, T: 1, treq: Infinity }).includes('∞'), 'Unendlich als ∞'));
@@ -601,11 +622,88 @@ function tableGroup() {
     'φ = 31° (keine Tabellenzeile): Hinweis spCoefNotInTable, Beiwerte selbst eingeben'));
   r = run(sheetModel({}, {}, [layer(0, 'active', 20, 20, 30, 5)]));
   checks.push(check(r.coef.source === 'input' && !hasCode(r.warnings, 'spCoefNotInTable'), 'Boden nicht nach Kap. 8 (Kohäsion): keine Tabelle, kein Tabellenhinweis'));
+  // Fallwechsel bei der massgebenden Einbindetiefe: Mit der Tabelle rechnet die App den neuen Fall gleich weiter; Hinweis
+  // und Knopf nennen dieselbe Tiefe, die Übernahme kommt dort an (H 4, GWS 6, φ 30: Fall 1 → Fall 2)
+  const aF1 = KAP8.cantilever.alpha[i30][0];
+  const aF2 = KAP8.cantilever.alpha[i30][1];
+  const caseModel = (T) => sheetModel({ H: 4, T, gws: 6 }, {}, [layer(0, 'active', 20, 20, 30)]);
+  r = run(caseModel(1));
+  const change = (r.warnings || []).find((w) => w.code === 'spCaseChangesAtTgov');
+  checks.push(check(r.case === 1 && near(r.Tgov, aF1 * 4 - 4, 1e-9) && r.caseAtTgov === 2 && near(r.Tadopt, aF2 * 4 - 4, 1e-9)
+    && change && change.params.table === true && near(change.params.adopt, r.Tadopt, 1e-12),
+  `Tabelle, Fallwechsel 1 → 2: T_gov ${f(r.Tgov, 2)} m, übernommen wird ${f(r.Tadopt, 2)} m (Fall 2)`));
+  checks.push(check(change && /Fall 2 aus der Tabelle Kap\. 8 ergibt sich T = 6\.00 m/.test(message(change)) && !/eingeben/.test(message(change)),
+    `Hinweis nennt die Tiefe für Fall 2 und verlangt keine Eingabe (${change ? message(change) : '–'})`));
+  const sol = solveSheetPileDepth(caseModel(1));
+  checks.push(check(sol.ok && sol.reason === 'converged' && sol.changed && near(sol.T, r.Tadopt, 1e-9) && sol.result && sol.result.case === 2
+    && !hasCode(sol.result.warnings, 'spCaseChangesAtTgov') && !hasCode(sol.result.warnings, 'spTBelowGov'),
+  `Übernahme mit der Tabelle läuft über den Fallwechsel bis ${f(sol.T, 2)} m`));
+  r = run(caseModel(6));
+  checks.push(check(r.case === 2 && near(r.Tgov, 6, 1e-9) && r.caseAtTgov === 2 && r.Tadopt === null, 'Mit T = 6 m: Fall 2, kein Fallwechsel, nichts mehr zu übernehmen'));
+  // Eingegebene Beiwerte, die bei Tabellenwerten gar nicht sichtbar sind, sperren die Rechnung nicht
+  const hidden = sheetModel({}, { coefAlpha: 0 }, [layer(0, 'active', 20, 20, 30)]);
+  checks.push(check(inputIssues(hidden).some((i) => i.field === 'sheetPile.coefAlpha') && !inputIssues(hidden, { coefFromTable: true }).some((i) => i.field.startsWith('sheetPile.coef')),
+    'Ungültiges α in der Eingabe: nur ein Fehler, wenn die Tabelle die Situation nicht kennt'));
   return { title: 'Spundwand: Beiwerte aus der Tabelle Kap. 8', checks };
 }
 
+// Hinweise zum Anwendungsbereich und zu eingegebenen Beiwerten (07.12.2026, Prüfung der Spundwand): nur Hinweise, die
+// Rechnung läuft weiter. Werte frei gewählt.
+function hintGroup() {
+  const checks = [];
+  const i30 = KAP8.phi.indexOf(30);
+  const i325 = KAP8.phi.indexOf(32.5);
+  // Fallgrenze bei T = 0: GWS 1 cm unter der Sohle = unter dem Fuss → Fall 1 mit Hinweis (Grenze H + T, sonst Fall 2)
+  const t0 = sheetPileCaseNear(6, 0, 6.01);
+  checks.push(check(sheetPileCase(6, 0, 6.01) === 1 && t0 && t0.boundary === 'H+T' && t0.case === 1 && t0.caseOther === 2, `T = 0, GWS 1 cm unter der Sohle: Hinweis Fall 1, sonst 2 (${JSON.stringify(t0)})`));
+  const t0b = sheetPileCaseNear(6, 0, 5.95);
+  checks.push(check(t0b && t0b.boundary === 'H' && t0b.case === 3 && t0b.caseOther === 2, 'T = 0, GWS 5 cm über der Sohle: Grenze H, Fall 3, sonst 2'));
+  // Geschichteter Boden: kein Aufruf, Beiwerte einzugeben (sie würden nie verwendet), kein „φ = –°“
+  let r = run(sheetModel({ H: 5, T: 3, gws: 4 }, {}, [layer(0, 'active', 4, 20, 30), layer(1, 'active', 10, 20, 32.5)]));
+  checks.push(check(hasCode(r.errors, 'spLayered') && !hasCode(r.warnings, 'spCoefMissing') && !hasCode(r.warnings, 'spCoefNotInTable')
+    && !(r.warnings || []).some((w) => /φ = –/.test(message(w))), 'Geschichteter Boden: kein Hinweis „Beiwerte selbst eingeben“'));
+  // Plausibilität eingegebener Beiwerte (φ 31 zwischen 30 und 32.5)
+  const sit = { anchored: false, case: 1, phi: 31, need: ['alpha', 'beta'] };
+  const aLo = Math.min(KAP8.cantilever.alpha[i30][0], KAP8.cantilever.alpha[i325][0]);
+  const aHi = Math.max(KAP8.cantilever.alpha[i30][0], KAP8.cantilever.alpha[i325][0]);
+  const bMid = (KAP8.cantilever.beta[i30][0] + KAP8.cantilever.beta[i325][0]) / 2;
+  checks.push(check(coefPlausibility(sit, { alpha: (aLo + aHi) / 2, beta: bMid }).length === 0, 'Werte zwischen den Nachbarzeilen: kein Hinweis'));
+  const far = coefPlausibility(sit, { alpha: aHi * 1.5, beta: bMid });
+  checks.push(check(far.length === 1 && far[0].name === 'alpha' && far[0].between && far[0].phiLo === 30 && far[0].phiHi === 32.5 && near(far[0].lo, aLo, 1e-12) && near(far[0].hi, aHi, 1e-12),
+    'α ausserhalb der Nachbarzeilen 30° / 32.5°: Hinweis mit beiden Tabellenwerten'));
+  r = run(withCoef(sheetModel({ T: 1 }), aHi * 1.5, bMid));
+  const imp = (r.warnings || []).find((w) => w.code === 'spCoefImplausible');
+  checks.push(check(imp && Number.isFinite(r.L) && /liegt nicht zwischen den Tabellenwerten für φ = 30° und φ = 32\.5°/.test(message(imp)), `Rechnung meldet den auffälligen Wert und rechnet weiter (${imp ? message(imp) : '–'})`));
+  const bMidA = (KAP8.anchored.beta[i30][0] + KAP8.anchored.beta[i325][0]) / 2;
+  const small = coefPlausibility({ anchored: true, case: 1, phi: 31, need: ['alpha', 'beta', 'delta'] }, { alpha: 0.8, beta: bMidA, delta: 0.0015 });
+  checks.push(check(small.map((x) => x.name).join() === 'alpha,delta' && /α < 1/.test(MESSAGES.spCoefImplausible(small[0])) && /δ = 1.5 ‰/.test(MESSAGES.spCoefImplausible(small[1])),
+    'α < 1 (Wand kürzer als die Baugrube) und δ = 1.5 ‰ werden gemeldet'));
+  const outside = coefPlausibility({ anchored: false, case: 2, phi: 42, need: ['alpha', 'beta'] }, { alpha: 1.5, beta: 0.3 });
+  checks.push(check(outside.every((x) => !x.between) && outside.length <= 2, 'φ ausserhalb der Tabelle: Prüfung gegen die ganze Spalte'));
+  // φ ausserhalb der Tabelle: eigener Text statt „zwischen den Zeilen“
+  const out42 = MESSAGES.spCoefNotInTable({ phi: 42, rows: KAP8.phi });
+  const in31 = MESSAGES.spCoefNotInTable({ phi: 31, rows: KAP8.phi });
+  checks.push(check(/ausserhalb der Tabelle Kap\. 8 \(φ = 25 bis 40°\)/.test(out42) && /dichten/.test(out42) && /keine Zeile/.test(in31), `φ 42°: ausserhalb der Tabelle (${out42})`));
+  // unverankert höher als etwa 5 m: Hinweis; verankert oder niedriger nicht
+  r = run(sheetModel({ H: 6, T: 3 }, {}, [layer(0, 'active', 20, 20, 30)]));
+  checks.push(check(hasCode(r.warnings, 'spCantileverHigh') && Number.isFinite(r.L) && CANTILEVER_MAX_H === 5, 'Unverankert H = 6 m: Hinweis Verankerung prüfen, Rechnung läuft'));
+  checks.push(check(!hasCode(run(sheetModel({ H: 5, T: 3 }, {}, [layer(0, 'active', 20, 20, 30)])).warnings, 'spCantileverHigh')
+    && !hasCode(run(sheetModel({ H: 6, T: 3 }, { anchored: true }, [layer(0, 'active', 20, 20, 30)])).warnings, 'spCantileverHigh'), 'H = 5 m oder verankert: kein Hinweis'));
+  // γ ausserhalb 19 … 21
+  r = run(sheetModel({}, {}, [layer(0, 'active', 20, 17, 30)]));
+  const g = (r.warnings || []).find((w) => w.code === 'spGammaOutside');
+  checks.push(check(g && g.params.gamma === 17 && /19 bis 21 kN\/m³/.test(message(g)) && !hasCode(run(sheetModel({}, {}, [layer(0, 'active', 20, 21, 30)])).warnings, 'spGammaOutside'),
+    'γ = 17: Hinweis Tabelle für γ 19 bis 21; γ = 21 ohne Hinweis'));
+  // q < 10: H′ < H, Länge und Moment kleiner
+  r = run(sheetModel({ q: 5 }, {}, [layer(0, 'active', 20, 20, 30)]));
+  const qItem = (r.warnings || []).find((w) => w.code === 'spQNotStandard');
+  checks.push(check(qItem && r.Hfict < 3.6 && /kleiner als H/.test(message(qItem)) && !/kleiner als H/.test(message((run(sheetModel({ q: 20 }, {}, [layer(0, 'active', 20, 20, 30)])).warnings || []).find((w) => w.code === 'spQNotStandard'))),
+    'q = 5: Hinweis nennt H′ < H; q = 20 nicht'));
+  return { title: 'Spundwand: Hinweise zum Anwendungsbereich und zu eingegebenen Beiwerten', checks };
+}
+
 export function testGroups() {
-  const groups = [caseGroup(), cantileverGroup(), anchoredGroup(), hydraulicGroup(), soilGroup(), coefGroup(), tableGroup(), profileGroup(), solveGroup(), fileGroup(), fileRejectGroup()];
+  const groups = [caseGroup(), cantileverGroup(), anchoredGroup(), hydraulicGroup(), soilGroup(), coefGroup(), tableGroup(), hintGroup(), profileGroup(), solveGroup(), fileGroup(), fileRejectGroup()];
   groups.push(messageGroup());
   return groups;
 }

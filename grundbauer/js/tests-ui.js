@@ -11,7 +11,7 @@ import {
   STORAGE_KEY, RECENT_KEY, NAME_KEY, OLD_THEME_KEY, WIDE_KEY, SPLIT_KEY, MODE_FIELDS, EXPORT_WIDTH, THEME_COLORS, themeColorFor, savedText,
   openErrorText, linkPayload, FORMAT_VERSION, MAX_FILE_BYTES, recentLabels, cleanModeRestore, parseSnapshot, intactExample,
   sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
-  ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText,
+  ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
 } from './app.js';
 import { message, fieldPathText } from './messages.js';
 import { judgeValue, selfCheckTargets, evaluateEntries, summaryText, groupTitle } from './self-check.js';
@@ -316,6 +316,17 @@ async function exampleGroup() {
   broken.layers[0].h = NaN;
   broken.gws = 3;
   checks.push(check(!/NaN|undefined|Infinity/.test(fallbackFigure(broken)) && !/NaN/.test(fallbackFigure(emptyModel())), 'Vorläufige Skizze hält ungültige und fehlende Eingaben aus'));
+  {
+    // B11 der Spundwand-Prüfung 07.12.2026: vorläufige Skizze im gewählten Stil, ohne Wörter, die die Hauptskizze nicht kennt
+    const sheet = sanitizeModel(clone(EXAMPLES.find((e) => e.model.mode === 'sheetPile').model));
+    const head = (svg) => svg.slice(0, svg.indexOf('>'));
+    const styled = SKETCH_STYLES.every((style) => head(fallbackFigure(sheet, { style })).includes(`gb-fig gb-fig-${style}"`));
+    checks.push(check(styled && !/gb-fig-[a-z]+"/.test(head(fallbackFigure(sheet, { style: 'gibtsnicht' }))) && !/gb-fig-[a-z]+"/.test(head(fallbackFigure(sheet))),
+      'Vorläufige Skizze trägt den Stil der Hauptskizze als Klasse (unbekannter Stil: keine)'));
+    const text = plainText(fallbackFigure(sheet, { style: 'book' }));
+    checks.push(check(!/Erdseite|retained side/.test(text) && /class="gb-fig-load-text"[^>]*>q = 10 kN\/m²/.test(fallbackFigure(sheet)),
+      'Vorläufige Skizze: Auflast als eigene Klasse (Farbe der Hauptskizze), kein „Erdseite (aktiv)“'));
+  }
 
   // mit Rechenkern: jedes Beispiel ergibt einen Erddruck
   const earth = await tryImport('./earth-pressure.js');
@@ -901,6 +912,20 @@ async function sketchViewGroup() {
     && wheelZoom(2, -3, 1) > 2 && wheelZoom(2, NaN) === 2 && wheelZoom(2, -1, 2) <= 4,
   'Zoom mit Strg + Mausrad: stufenlos, eine Raste etwa × 1.2, hin und zurück gleich, Grenzen 100 % und 400 %'));
   checks.push(check(zoomText(1) === '100 %' && zoomText(2.5) === '250 %' && zoomText(1.226) === '123 %' && zoomText(10) === '400 %', 'Zoom: Anzeige in Prozent („250 %“)'));
+  // Rahmen der vergrösserten Skizze: wächst in den freien Platz unter der Karte (Fenster 1000, Kopfleiste 62 → Karte
+  // höchstens 1000 − 74 − 12 = 914 hoch), nie kleiner als eingepasst, nie höher als die vergrösserte Skizze
+  const frame = (need, card) => zoomFrameHeight({ fit: 400, need, card, viewport: 1000, topbar: 62 });
+  checks.push(check(frame(500, 600) === 500 && frame(900, 600) === 714 && frame(Infinity, 600) === 714 && frame(900, 950) === 400 && frame(300, 600) === 400
+    && frame(NaN, 600) === 400 && zoomFrameHeight({ fit: 400, need: 900, card: NaN, viewport: 1000, topbar: 62 }) === 400,
+  'Zoom: Rahmen wächst nach unten, solange die Karte ins Fenster passt (sonst Höhe der eingepassten Skizze)'));
+  const appText = await readWebFile('js/app.js');
+  const drawStart = appText.indexOf('function drawFigure()');
+  const drawEnd = appText.indexOf('\n}', drawStart);
+  const drawBody = appText.slice(drawStart, drawEnd);
+  checks.push(check(appText.includes('zoomFrameHeight({ fit: fit.rh, need, card: cardHeight, viewport, topbar })') && drawStart > 0
+    && drawBody.indexOf("$('figureNote').textContent") > 0 && drawBody.indexOf("$('figureNote').textContent") < drawBody.lastIndexOf('layoutFigureZoom();'),
+  'app.js: Rahmenhöhe aus zoomFrameHeight, der Hinweis unter der Skizze steht vor dem Einpassen fest'));
+  checks.push(check(/fallbackFigure\(model, \{[^}]*style: figureStyle\(model\)/.test(drawBody), 'drawFigure gibt der vorläufigen Skizze den gewählten Stil'));
   // Der Zoom gehört nicht ins Modell: Datei und Link tragen ihn nicht, auch wenn ein Stand ihn enthält
   const zoomed = sanitizeModel({ ...base, zoom: 3, view: { ...base.view, zoom: 2.5, style: 'hatch' } });
   const file = modelFileText(zoomed);

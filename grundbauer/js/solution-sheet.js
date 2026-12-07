@@ -63,6 +63,14 @@ export const plainNum = (value) => {
   const r = Math.round(value * 1e6) / 1e6;
   return String(Object.is(r, -0) ? 0 : r);
 };
+// Beiwerte wie in der Tabelle Kap. 8 mit Endnullen: α mit 2, β und δ mit 3 Stellen („2.10“, „0.170“); eingegebene Werte
+// mit mehr Stellen bleiben ungerundet
+export const COEF_DIGITS = { alpha: 2, beta: 3, delta: 3 };
+export const coefNum = (name, value) => {
+  const text = plainNum(value);
+  const n = COEF_DIGITS[name] || 0;
+  return (text.split('.')[1] || '').length >= n ? text : (Math.round(value * 1e6) / 1e6).toFixed(n);
+};
 // Teilsicherheitsbeiwert: 1.0 statt 1, sonst wie eingegeben (1.35)
 export const factorText = (value) => (Number.isInteger(value) ? value.toFixed(1) : plainNum(value));
 
@@ -259,8 +267,8 @@ function caseStep(ctx, sheet) {
   const gws = finite(sheet.gws) ? length(sheet.gws, d) : null;
   const z = zGws();
   let body = note(tx(
-    'Der Fall hängt davon ab, wo der Grundwasserspiegel gegenüber Sohle und Wandfuss liegt. Er bestimmt, welche Spalte deiner Tabelle gilt.',
-    'The case depends on where the groundwater level lies relative to the excavation base and the wall toe. It decides which column of your table applies.',
+    'Der Fall hängt davon ab, wo der Grundwasserspiegel gegenüber Sohle und Wandfuss liegt. Er bestimmt, welche Spalte der Tabelle Kap. 8 gilt.',
+    'The case depends on where the groundwater level lies relative to the excavation base and the wall toe. It decides which column of the chapter-8 table applies.',
   ));
   if (gws === null) body += given(tx('Kein Grundwasser eingegeben.', 'No groundwater entered.'));
   else body += given(tx(`Grundwasserspiegel ${zGwsText()} = ${gws} m unter OK Gelände.`, `Groundwater level ${zGwsText()} = ${gws} m below ground level.`));
@@ -358,9 +366,9 @@ function coefficientStep(ctx, sheet) {
     const value = coef[name];
     if (!finite(value)) continue;
     if (name === 'delta' && coef.deltaPerMille && finite(coef.deltaInput)) {
-      parts.push(`\\delta = \\dfrac{${plainNum(coef.deltaInput)}}{1000} = ${plainNum(value)}`);
+      parts.push(`\\delta = \\dfrac{${plainNum(coef.deltaInput)}}{1000} = ${coefNum('delta', value)}`);
     } else {
-      parts.push(`${GREEK[name]} = ${plainNum(value)}`);
+      parts.push(`${GREEK[name]} = ${coefNum(name, value)}`);
     }
   }
   // abgelesene oder eingegebene Werte als Ergebnis des Schritts (Übersicht: neben dem Titel), in Textfarbe
@@ -396,7 +404,7 @@ function coefficientStep(ctx, sheet) {
 function lengthStep(ctx, sheet) {
   const d = ctx.d;
   const gG = factorText(sheet.gammaG);
-  const a = plainNum(sheet.coef.alpha);
+  const a = coefNum('alpha', sheet.coef.alpha);
   const Hf = mv(ctx, sheet.Hfict);
   const Ltext = mv(ctx, sheet.L);
   const Htext = length(sheet.H, d);
@@ -434,13 +442,16 @@ function lengthStep(ctx, sheet) {
 
 function momentStep(ctx, sheet) {
   const gG = factorText(sheet.gammaG);
-  const b = plainNum(sheet.coef.beta);
+  const b = coefNum('beta', sheet.coef.beta);
   const g = plainNum(sheet.gamma);
   const Hf = mv(ctx, sheet.Hfict);
-  let body = note(tx(
-    'β liefert das grösste Biegemoment je Meter Wand (Bemessungswert mit γ_G). Es bestimmt das Profil, nicht die Einbindetiefe.',
-    'β gives the maximum bending moment per metre of wall (design value with γ_G). It decides the section, not the embedment depth.',
-  ));
+  // mit γ_G = 1 ist M_max der Wert auf Gebrauchsniveau (so nennt ihn die Unterlage), sonst ein Bemessungswert
+  const serviceLevel = Math.abs(sheet.gammaG - 1) < 1e-9;
+  let body = note(serviceLevel
+    ? tx('β liefert das grösste Biegemoment je Meter Wand, hier auf Gebrauchsniveau (γ_G = 1). Es bestimmt das Profil, nicht die Einbindetiefe.',
+      'β gives the maximum bending moment per metre of wall, here at service level (γ_G = 1). It decides the section, not the embedment depth.')
+    : tx('β liefert das grösste Biegemoment je Meter Wand (Bemessungswert mit γ_G). Es bestimmt das Profil, nicht die Einbindetiefe.',
+      'β gives the maximum bending moment per metre of wall (design value with γ_G). It decides the section, not the embedment depth.'));
   const calc = (Number(gG) * Number(b) * Number(g) * Number(Hf) ** 3) / 6;
   body += sk('M', res(finalTex(ctx, 'M_{\\max} = \\dfrac{\\gamma_G \\cdot \\beta \\cdot \\gamma \\cdot H\'^3}{6}', `\\dfrac{${gG} \\cdot ${b} \\cdot ${g} \\cdot ${Hf}^3}{6}`, sheet.M, 'kNm/m', calc)));
   if (ctx.explain) {
@@ -458,7 +469,7 @@ function momentStep(ctx, sheet) {
 function anchorStep(ctx, sheet) {
   const d = ctx.d;
   const gG = factorText(sheet.gammaG);
-  const dl = plainNum(sheet.coef.delta);
+  const dl = coefNum('delta', sheet.coef.delta);
   const g = plainNum(sheet.gamma);
   const Hf = mv(ctx, sheet.Hfict);
   let body = note(tx(
@@ -767,6 +778,21 @@ function hydraulicSteps(ctx, sheet) {
       tx('In der Schicht unter der Sohle wächst das Gewicht unter Auftrieb gleichmässig mit der Tiefe: G′ = γ′ · t. Nach t aufgelöst ergibt sich die nötige Tiefe.',
         'In the layer below the base the buoyant weight grows evenly with depth: G′ = γ′ · t. Solving for t gives the required depth.'),
     ]);
+  }
+  // Länge allein aus dem Grundbruch (Kap. 7 fragt danach). Fehlt Kap. 8, steht sie im Schritt „Massgebende
+  // Einbindetiefe“ – dort nicht doppelt
+  if (finite(hyd.treq) && finite(hyd.length) && finite(sheet.Treq)) {
+    const H = length(sheet.H, d);
+    const t = mv(ctx, hyd.treq);
+    const u = finite(sheet.u) ? sheet.u : 0;
+    const hy = L('hyd', 'hyd');
+    body2 += u > 0
+      ? eq(`L_{\\text{${hy}}} = u + H + t_{\\text{${erf}}} = ${hold(`${length(u, d)} + ${H} + ${t}`)} ${relation(Number(length(u, d)) + Number(H) + Number(t), fixed(hyd.length, d))} ${fixed(hyd.length, d)}${unit('m')}`)
+      : eq(`L_{\\text{${hy}}} = H + t_{\\text{${erf}}} = ${hold(`${H} + ${t}`)} ${relation(Number(H) + Number(t), fixed(hyd.length, d))} ${fixed(hyd.length, d)}${unit('m')}`);
+    if (ctx.explain) {
+      body2 += given(tx('L_hyd ist die Wandlänge, die der hydraulische Grundbruch allein verlangt. Massgebend ist die grössere Einbindetiefe aus Grundbruch und Kap. 8 (nächster Schritt).',
+        'L_hyd is the wall length that hydraulic heave alone requires. The larger embedment depth from heave and chapter 8 governs (next step).'));
+    }
   }
   addStep(ctx, L('Erforderliche Einbindetiefe (Grundbruch)', 'Required embedment depth (heave)'), body2);
   sketchLast(ctx, 'heaveDepth', skData(ctx, sheet, { pieces }));
