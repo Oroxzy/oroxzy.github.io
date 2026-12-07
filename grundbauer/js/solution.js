@@ -19,8 +19,9 @@
 //             Wasserdruck (netto), Kräfteparallelogramme und E_ph / E_ah
 //   atRest    wie earth mit K0 = 1 − sin φ, ohne Kohäsion und ohne passive Seite
 //   sheetPile nur sheetSolution(…) aus solution-sheet.js
-//   wall      die Erddruck-Schritte (ohne E_ph / E_ah, wie die Ergebniskarte), danach wallSolution(…) aus
-//             solution-wall.js; die Nummern laufen durch
+//   wall      wallSolution(…) aus solution-wall.js: Schritt 1 „Abmessungen und Kippachse“, dann die Erddruck-Schritte
+//             von hier (ohne Kräfteparallelogramme und ohne E_ph / E_ah, mit Abschnittstiteln), dann Gewichte,
+//             Momente und Nachweise; die Nummern laufen durch
 // Meldungen aus ep.errors / ep.warnings zeigt die Oberfläche; hier steht nur, was zum Rechenweg gehört.
 //
 // Zahlen: Ergebnisse (kN/m², kN/m, Tiefen) mit `decimals` Stellen, Höhen und Eingaben ohne Informationsverlust,
@@ -29,8 +30,10 @@
 // nach: geht der gezeigte Wert damit nicht genau auf, steht „≈“.
 import { L } from './i18n.js';
 import { fixed, length } from '../shared/format.js';
-import { step, eq, res, note, given, why, underlined, unit, relation, checkMark } from '../shared/steps.js';
-import { sheetSolution } from './solution-sheet.js';
+import { step, eq, res, note, given, why, underlined, unit, relation, checkMark, tex } from '../shared/steps.js';
+import { sheetSolution, sk, hold, sigDecimals, stepText, midText } from './solution-sheet.js';
+export { sigDecimals, stepText, midText }; // Zahlenformen der Zwischenwerte: solution-sheet.js (auch für die Spundwand)
+import { partHead } from './solution-parts.js';
 import { wallSolution } from './solution-wall.js';
 import { verdictTexts } from './verdict.js';
 import { sketchOptions, withSketch } from './solution-sketch.js';
@@ -52,27 +55,9 @@ function trimmed(value, digits) {
   const text = fixed(value, digits);
   return text.includes('.') ? text.replace(/\.?0+$/, '') : text;
 }
-// Nachkommastellen für `sig` gültige Ziffern (0.000005076 braucht 9 für 4 Ziffern)
-export function sigDecimals(value, sig) {
-  if (!finite(value) || Math.abs(value) < 1e-12) return 0;
-  return Math.min(12, Math.max(0, sig - 1 - Math.floor(Math.log10(Math.abs(value)))));
-}
 const vt = (ctx, v) => fixed(v, ctx.d); // Endwert: kN/m², kN/m, Tiefe – wie Kopf und Karte
-// Zwischenwert (σ_v, Ordinaten, Teilkräfte, t₀): bei weniger als 2 Stellen mit mindestens 3 gültigen Ziffern
-// (höchstens 3 Nachkommastellen; Nullen über `decimals` hinaus fallen weg). Sonst stünde bei 0 Stellen
-// „0.346 · 2 = 1“ und „z = 0.2 + 0.3/3 · (0 + 2·1)/(0 + 1) = 0 m“ (Prüfrunde 3, M7).
-export function stepText(value, decimals) {
-  if (!finite(value) || decimals >= 2) return fixed(value, decimals);
-  const need = Math.min(3, sigDecimals(value, 3));
-  if (need <= decimals) return fixed(value, decimals);
-  const text = fixed(value, need);
-  // Nullen am Ende nur bei glatten Werten weglassen (0.5, 2); bei 0.1004 bleibt „0.100“
-  const cut = Math.abs(value - Number(text)) < 1e-9 * Math.max(1, Math.abs(value)) ? text.replace(/0+$/, '') : text;
-  const dot = cut.indexOf('.');
-  const shownDigits = dot < 0 ? 0 : cut.length - dot - 1;
-  return shownDigits <= decimals ? fixed(value, decimals) : cut;
-}
-const st = (ctx, v) => stepText(v, ctx.d);
+const st = (ctx, v) => midText(v, ctx.d);
+const sketchFmt = (ctx) => (v) => stepText(v, ctx.d); // Zahlen in den Skizzen: Stellen der Anzeige
 const lt = (ctx, v) => length(v, ctx.d); // Höhe aus der Eingabe (3.425 bleibt 3.425)
 const kt = (v) => fixed(v, 3); // Beiwert K
 const at = (ctx, v) => trimmed(v, ctx.mid); // Winkel
@@ -110,10 +95,12 @@ const U = {
 
 // „lhs = Schritt = Schritt … (=|≈) Wert“. calc: letzte Rechnung mit den gezeigten Zahlen; final: Wert doppelt
 // unterstrichen. Ohne Schritte: „lhs = Wert“.
+// Jede kurze Stufe ist ein untrennbares Stück (hold(), solution-sheet.js): am Handy bricht die Zeile vor „=“ um,
+// nicht mitten im Produkt („10.00 + 19 ·“ | „3.00 = 67.00“).
 function chain(lhs, steps, calc, value, u = '', final = false) {
   const shown = final ? underlined(`${value}${u}`) : `${value}${u}`;
   if (!steps.length) return `${lhs} = ${shown}`;
-  return `${lhs} = ${steps.join(' = ')} ${relation(calc, value)} ${shown}`;
+  return `${lhs} = ${steps.map(hold).join(' = ')} ${relation(calc, value)} ${shown}`;
 }
 
 // Wörter in Formeln (Indizes)
@@ -124,7 +111,7 @@ function words() {
     net: L('netto', 'net'),
     rect: L('Rechteck', 'rect'),
     tri: L('Dreieck', 'tri'),
-    p: L('Druck', 'p'),
+    p: L('Druck', 'press'),
     tot: L('ges', 'tot'),
     soil: L('Boden', 'soil'),
     sole: L('Sohle', 'base'),
@@ -156,8 +143,10 @@ const sub = (html) => `<p class="sol-sub">${html}</p>`;
 const SIDE_SUB = { active: 'ah', passive: 'ph', atRest: '0' };
 const partLabel = (part) => (part.piece ? `${part.nr}.${part.piece}` : `${part.nr}`);
 const tagOf = (kind, part) => (kind === 'atRest' ? `0,${partLabel(part)}` : `${SIDE_SUB[kind]}${partLabel(part)}`);
-const kSym = (kind, nr) => (kind === 'atRest' ? `K_{0,${nr}}` : `K_{\\text{${SIDE_SUB[kind]}},${nr}}`);
-const kMinSym = (nr) => `K_{\\text{ah,min},${nr}}`;
+// Schichtnummer ohne Komma (K_ah1 wie E_ah1 und e_ah1,oben); beim Ruhedruck immer mit Komma (K_0,1, E_0,1 – „01“
+// wäre nicht lesbar)
+const kSym = (kind, nr) => (kind === 'atRest' ? `K_{0,${nr}}` : `K_{\\text{${SIDE_SUB[kind]}${nr}}}`);
+const kMinSym = (nr) => `K_{\\text{ah${nr},min}}`;
 const eSym = (tag, pos) => `e_{\\text{${tag},${pos}}}`;
 const eNetSym = (W, tag, pos) => `e^{\\text{${W.net}}}_{\\text{${tag},${pos}}}`;
 const ESym = (tag, extra = '') => `E_{\\text{${tag}${extra ? `,${extra}` : ''}}}`;
@@ -179,8 +168,17 @@ function makeContext(model, ep, opts) {
     n: 0, // letzte vergebene Schrittnummer
     area: MODES_OF_EP.includes(ep.mode) ? ep.mode : model.mode,
     sketch: sketchOptions(opts.sketch), // Skizzen im Lösungsweg (js/solution-sketch.js), null = keine
+    told: new Map(), // Erklärungen: Schlüssel → Nummer des Schritts, in dem sie zum ersten Mal ganz stehen
   };
 }
+// Erklärungen stehen nur beim ersten Vorkommen ganz (Entscheid 06.12.2026). first(ctx, key) → 0 beim ersten Mal
+// (und merkt sich den kommenden Schritt), sonst die Nummer des Schritts mit der vollen Erklärung.
+function first(ctx, key) {
+  if (ctx.told.has(key)) return ctx.told.get(key);
+  ctx.told.set(key, ctx.n + 1);
+  return 0;
+}
+const asStep = (nr) => L(`wie in Schritt ${nr}`, `as in step ${nr}`);
 const MODES_OF_EP = ['earth', 'atRest', 'sheetPile', 'wall'];
 
 const blocked = (text) => `<p class="sol-blocked">${text}</p>`;
@@ -204,13 +202,15 @@ export function coulombParts({ passive = false, phi, alpha = 0, beta = 0, ratio 
   return Number.isFinite(K) ? { Z, c2, w, K, aF, delta } : null;
 }
 
-const KAH_FORMULA = '\\dfrac{\\cos^{2}(\\varphi - \\alpha)}{\\cos^{2}\\alpha \\cdot \\left(1 + \\sqrt{\\dfrac{\\sin(\\varphi + \\delta) \\cdot \\sin(\\varphi - \\beta)}{\\cos(\\delta + \\alpha) \\cdot \\cos(\\alpha - \\beta)}}\\right)^{2}}';
-const KPH_FORMULA = '\\dfrac{\\cos^{2}(\\varphi + \\alpha)}{\\cos^{2}\\alpha \\cdot \\left(1 - \\sqrt{\\dfrac{\\sin(\\varphi + \\delta_{p}^{*}) \\cdot \\sin(\\varphi + \\beta)}{\\cos(\\delta_{p}^{*} - \\alpha) \\cdot \\cos(\\beta - \\alpha)}}\\right)^{2}}';
+// Die Formel zählt die Wandneigung andersherum als die Eingabe. Damit α überall dasselbe bedeutet (Entscheid
+// 06.12.2026), steht in der Formel ein eigenes Zeichen α′ = −α (a: '\\alpha' bei α = 0, sonst "\\alpha'").
+const kahFormula = (a) => `\\dfrac{\\cos^{2}(\\varphi - ${a})}{\\cos^{2}${a} \\cdot \\left(1 + \\sqrt{\\dfrac{\\sin(\\varphi + \\delta) \\cdot \\sin(\\varphi - \\beta)}{\\cos(\\delta + ${a}) \\cdot \\cos(${a} - \\beta)}}\\right)^{2}}`;
+const kphFormula = (a, b) => `\\dfrac{\\cos^{2}(\\varphi + ${a})}{\\cos^{2}${a} \\cdot \\left(1 - \\sqrt{\\dfrac{\\sin(\\varphi + \\delta_{p}^{*}) \\cdot \\sin(\\varphi + ${b})}{\\cos(\\delta_{p}^{*} - ${a}) \\cdot \\cos(${b} - ${a})}}\\right)^{2}}`;
 
-// Formel mit eingesetzten Winkeln; α mit umgekehrtem Vorzeichen ist markiert (css/solution.css [data-flip])
+// Formel mit eingesetzten Winkeln (aF = α′ = −α)
 function coulombSubstituted(ctx, passive, phi, aF, beta, delta) {
   const P = dop(it(phi));
-  const A = Math.abs(aF) > EPS ? `\\htmlData{flip=1}{${dop(at(ctx, aF))}}` : dop('0');
+  const A = Math.abs(aF) > EPS ? dop(at(ctx, aF)) : dop('0');
   const B = dop(it(beta));
   const D = dop(at(ctx, delta));
   if (passive) {
@@ -229,15 +229,17 @@ function coulombResult(sym, parts, passive, K) {
   return chain(sym, [`\\dfrac{${Z}}{${c2} \\cdot \\left(1 ${sign} \\sqrt{${w}}\\right)^{2}}`], calc, kt(K), '', true);
 }
 
-// Hinweis zum Vorzeichen von α in der Formel
-function flipGiven(alpha, symbol) {
+// α′ = −α als eigene Zeile (nur bei geneigter Wand). symbol: HTML des Zeichens der Eingabe, texSym: TeX dazu
+function flipGiven(ctx, alpha, symbol, texSym) {
   if (Math.abs(alpha) <= EPS) return '';
-  const a = htmlNum(trimmed(alpha, 3));
-  const f = htmlNum(trimmed(-alpha, 3));
+  const a = trimmed(alpha, 3);
   return given(L(
-    `Die Formel zählt die Wandneigung andersherum: eingesetzt wird ${symbol} = −(${a}°) = ${f}° (gelb markiert).`,
-    `The formula counts the wall inclination the other way round: ${symbol} = −(${a}°) = ${f}° is used (marked in yellow).`,
-  ));
+    `Die Formel zählt die Wandneigung andersherum als die Eingabe. Darum steht in ihr ${symbol}′ = −${symbol}; ${symbol} selbst bleibt der Winkel der Eingabe.`,
+    `The formula counts the wall inclination the other way round than the input. It therefore uses ${symbol}′ = −${symbol}; ${symbol} itself remains the angle of the input.`,
+  )) + eq(alpha < 0
+    ? `${texSym}' = -${texSym} = -${dop(a)} = ${dg(at(ctx, -alpha))}`
+    // positiv: „−α = −10°“ genügt, „= −10° = −10°“ wiederholte nur denselben Wert
+    : `${texSym}' = -${texSym} = ${dg(at(ctx, -alpha))}`);
 }
 
 // δ = δ/φ · φ (aktiv) als Zeile
@@ -255,7 +257,11 @@ function activeCoefBody(ctx, part, side) {
   const beta = finite(part.beta) ? part.beta : 0;
   const ratio = finite(part.deltaRatio) ? part.deltaRatio : 0;
   const Ks = kSym('active', nr);
-  let body = note(L('Der Beiwert K<sub>ah</sub> rechnet den senkrechten Bodendruck in den waagrechten Erddruck um.', 'The coefficient K<sub>ah</sub> converts the vertical soil pressure into the horizontal earth pressure.'));
+  const simple = Math.abs(alpha) <= EPS && Math.abs(beta) <= EPS && Math.abs(ratio) <= EPS;
+  const told = first(ctx, `coef:active:${simple ? 'tan' : 'coulomb'}`);
+  let body = told
+    ? note(L(`Gleiche Formel ${asStep(told)}, mit den Winkeln dieser Schicht.`, `Same formula ${asStep(told)}, with the angles of this layer.`))
+    : note(L('Der Beiwert K<sub>ah</sub> rechnet den senkrechten Bodendruck in den waagrechten Erddruck um.', 'The coefficient K<sub>ah</sub> converts the vertical soil pressure into the horizontal earth pressure.'));
   // Stützmauer mit Ferse: Erddruck auf der lotrechten Ebene durch das Fersenende (retaining-wall.js wallPressurePlane)
   const plane = ctx.area === 'wall' && ctx.ep && ctx.ep.plane && ctx.ep.plane.heel ? ctx.ep.plane : null;
   if (plane && side.parts[0] && part.layerId === side.parts[0].layerId) {
@@ -279,70 +285,85 @@ function activeCoefBody(ctx, part, side) {
       ? L('Die Geländeneigung β gilt nur für die oberste Schicht (Haken „Geländeneigung auch in tieferen Schichten“ aus); darunter wird mit β = 0° gerechnet.', 'The ground slope β applies to the top layer only (option “ground slope in deeper layers too” off); below it β = 0° is used.')
       : L('Die Geländeneigung β gilt auch für diese tiefere Schicht.', 'The ground slope β also applies to this deeper layer.'));
   }
-  const simple = Math.abs(alpha) <= EPS && Math.abs(beta) <= EPS && Math.abs(ratio) <= EPS;
+  const tilted = Math.abs(alpha) > EPS;
   if (simple) {
     // senkrechte Wand, waagrechtes Gelände, ohne Wandreibung: tan²(45° − φ/2)
     const P = it(phi);
     const inner = it(45 - nn(P) / 2);
     body += eq('K_{\\text{ah}} = \\tan^{2}\\left(45^{\\circ} - \\dfrac{\\varphi}{2}\\right)');
     body += res(chain(Ks, [`\\tan^{2}\\left(45^{\\circ} - \\dfrac{${dg(P)}}{2}\\right)`, `\\tan^{2}(${dg(inner)})`], tand(nn(inner)) ** 2, kt(part.K), '', true));
-    if (ctx.full) body += note(L('Senkrechte Wand, waagrechtes Gelände und keine Wandreibung: Die allgemeine Formel nach Coulomb wird zu tan²(45° − φ/2).', 'Vertical wall, level ground and no wall friction: the general Coulomb formula becomes tan²(45° − φ/2).'));
+    if (ctx.full && !told) body += note(L('Senkrechte Wand, waagrechtes Gelände und keine Wandreibung: Die allgemeine Formel nach Coulomb wird zu tan²(45° − φ/2).', 'Vertical wall, level ground and no wall friction: the general Coulomb formula becomes tan²(45° − φ/2).'));
   } else {
     const parts = coulombParts({ phi, alpha, beta, ratio });
     if (ctx.full) body += deltaLine(ctx, ratio, phi);
-    body += eq(`K_{\\text{ah}} = ${KAH_FORMULA}`);
+    body += flipGiven(ctx, alpha, 'α', '\\alpha');
+    body += eq(`K_{\\text{ah}} = ${kahFormula(tilted ? "\\alpha'" : '\\alpha')}`);
     if (ctx.full && parts) {
-      body += flipGiven(alpha, 'α');
       body += eq(`${Ks} = ${coulombSubstituted(ctx, false, phi, parts.aF, beta, parts.delta)}`);
       body += res(coulombResult(Ks, parts, false, part.K));
     } else {
       body += res(`${Ks} = ${underlined(kt(part.K))}`);
     }
   }
-  // Mindesterddruck: gleiche Formel mit φ = 40° (nur bindige Schichten, wenn eingeschaltet)
+  // Mindesterddruck: gleiche Formel mit dem Ersatzreibungswinkel φ_min = 40° (nur bindige Schichten, wenn
+  // eingeschaltet). Eigene Zeichen φ_min und δ_min: φ und δ behalten im Schritt ihren Wert.
   const withMin = side.parts.find((p) => p.layerId === part.layerId && finite(p.Kmin));
   if (withMin) {
     const Km = kMinSym(nr);
     if (ctx.full) {
       body += sub(L('Beiwert für den Mindesterddruck', 'Coefficient for the minimum earth pressure'));
-      body += note(L(`Gleiche Formel mit dem Ersatzreibungswinkel φ = ${MIN_PHI}°.`, `Same formula with the substitute friction angle φ = ${MIN_PHI}°.`));
+      body += given(L(`Gleiche Formel mit dem Ersatzreibungswinkel φ<sub>min</sub> = ${MIN_PHI}° statt φ = ${htmlNum(it(phi))}°${Math.abs(ratio) > EPS ? '; damit auch δ<sub>min</sub> statt δ' : ''}.`,
+        `Same formula with the substitute friction angle φ<sub>min</sub> = ${MIN_PHI}° instead of φ = ${htmlNum(it(phi))}°${Math.abs(ratio) > EPS ? '; hence δ<sub>min</sub> instead of δ' : ''}.`));
       const parts = coulombParts({ phi: MIN_PHI, alpha, beta, ratio });
-      body += deltaLine(ctx, ratio, MIN_PHI);
-      if (parts) {
+      if (!simple) body += deltaLine(ctx, ratio, MIN_PHI, '\\delta_{\\min}', '\\varphi_{\\min}');
+      if (simple) {
+        const inner = it(45 - MIN_PHI / 2);
+        body += res(chain(Km, [`\\tan^{2}\\left(45^{\\circ} - \\dfrac{\\varphi_{\\min}}{2}\\right)`, `\\tan^{2}(${dg(inner)})`], tand(nn(inner)) ** 2, kt(withMin.Kmin), '', true));
+      } else if (parts) {
         body += eq(`${Km} = ${coulombSubstituted(ctx, false, MIN_PHI, parts.aF, beta, parts.delta)}`);
         body += res(coulombResult(Km, parts, false, withMin.Kmin));
       } else {
         body += res(`${Km} = ${underlined(kt(withMin.Kmin))}`);
       }
     } else {
-      body += given(L(`Mindesterddruck: gleiche Formel mit φ = ${MIN_PHI}°`, `Minimum earth pressure: same formula with φ = ${MIN_PHI}°`));
+      body += given(L(`Mindesterddruck: gleiche Formel mit φ<sub>min</sub> = ${MIN_PHI}°`, `Minimum earth pressure: same formula with φ<sub>min</sub> = ${MIN_PHI}°`));
       body += res(`${Km} = ${underlined(kt(withMin.Kmin))}`);
     }
   }
   if (ctx.explain) {
-    body += why(L('Warum diese Formel?', 'Why this formula?'), [
-      L('Der Beiwert K<sub>ah</sub> sagt, welcher Teil des senkrechten Bodendrucks waagrecht auf die Wand wirkt. Er hängt nur von Winkeln ab: Reibungswinkel φ, Wandreibung δ, Wandneigung α und Geländeneigung β.',
-        'The coefficient K<sub>ah</sub> tells which part of the vertical soil pressure acts horizontally on the wall. It depends only on angles: friction angle φ, wall friction δ, wall inclination α and ground slope β.'),
-      L('Die Formel nach Coulomb beschreibt einen Erdkeil, der hinter der Wand abrutscht. Je fester der Boden (grösseres φ), desto kleiner K<sub>ah</sub>; steigt das Gelände an (β > 0), wird K<sub>ah</sub> grösser.',
-        'The Coulomb formula describes a soil wedge sliding down behind the wall. The stronger the soil (larger φ), the smaller K<sub>ah</sub>; rising ground (β > 0) makes K<sub>ah</sub> larger.'),
-      withMin ? L('Für bindige Schichten braucht es zusätzlich den Beiwert mit φ = 40°: Er liefert den Mindesterddruck, der trotz Kohäsion mindestens angesetzt wird.',
-        'Cohesive layers also need the coefficient for φ = 40°: it gives the minimum earth pressure that is applied in spite of cohesion.') : '',
-      L('Gerechnet wird mit K auf drei Nachkommastellen.', 'The calculation uses K with three decimals.'),
-    ]);
+    const minNew = withMin && !first(ctx, 'coef:min');
+    const minText = L(`Für bindige Schichten braucht es zusätzlich den Beiwert mit φ<sub>min</sub> = ${MIN_PHI}°: Er liefert den Mindesterddruck, der trotz Kohäsion mindestens angesetzt wird.`,
+      `Cohesive layers also need the coefficient for φ<sub>min</sub> = ${MIN_PHI}°: it gives the minimum earth pressure that is applied in spite of cohesion.`);
+    if (!told) {
+      body += why(L('Warum diese Formel?', 'Why this formula?'), [
+        L('Der Beiwert K<sub>ah</sub> sagt, welcher Teil des senkrechten Bodendrucks waagrecht auf die Wand wirkt. Er hängt nur von Winkeln ab: Reibungswinkel φ, Wandreibung δ, Wandneigung α und Geländeneigung β.',
+          'The coefficient K<sub>ah</sub> tells which part of the vertical soil pressure acts horizontally on the wall. It depends only on angles: friction angle φ, wall friction δ, wall inclination α and ground slope β.'),
+        L('Die Formel nach Coulomb beschreibt einen Erdkeil, der hinter der Wand abrutscht. Je fester der Boden (grösseres φ), desto kleiner K<sub>ah</sub>; steigt das Gelände an (β > 0), wird K<sub>ah</sub> grösser.',
+          'The Coulomb formula describes a soil wedge sliding down behind the wall. The stronger the soil (larger φ), the smaller K<sub>ah</sub>; rising ground (β > 0) makes K<sub>ah</sub> larger.'),
+        minNew ? minText : '',
+        L('Gerechnet wird mit K auf drei Nachkommastellen.', 'The calculation uses K with three decimals.'),
+      ]);
+    } else if (minNew) {
+      body += why(L(`Warum zusätzlich φ<sub>min</sub> = ${MIN_PHI}°?`, `Why φ<sub>min</sub> = ${MIN_PHI}° as well?`), [minText]);
+    }
   }
   return body;
 }
 
-function passiveCoefBody(ctx, part, side, first) {
+function passiveCoefBody(ctx, part, side, isFirst) {
   const phi = part.phi;
   const alpha = finite(part.alpha) ? part.alpha : 0;
   const beta = finite(part.beta) ? part.beta : 0;
   const Ks = kSym('passive', part.nr);
-  let body = note(L('Vor der Wand wird der Boden zusammengeschoben und leistet Widerstand. Der Beiwert K<sub>ph</sub> rechnet den senkrechten Bodendruck in diesen waagrechten Erdwiderstand um.', 'In front of the wall the soil is pushed together and resists. The coefficient K<sub>ph</sub> converts the vertical soil pressure into this horizontal passive resistance.'));
-  if (first && side.source === 'active') {
+  const told = first(ctx, 'coef:passive');
+  const tilted = Math.abs(alpha) > EPS;
+  let body = told
+    ? note(L(`Gleiche Formel ${asStep(told)}, mit den Winkeln dieser Schicht.`, `Same formula ${asStep(told)}, with the angles of this layer.`))
+    : note(L('Vor der Wand wird der Boden zusammengeschoben und leistet Widerstand. Der Beiwert K<sub>ph</sub> rechnet den senkrechten Bodendruck in diesen waagrechten Erdwiderstand um.', 'In front of the wall the soil is pushed together and resists. The coefficient K<sub>ph</sub> converts the vertical soil pressure into this horizontal passive resistance.'));
+  if (isFirst &&side.source === 'active') {
     body += given(L('Keine eigenen passiven Schichten: Unter der Sohle gilt das Profil der aktiven Seite.', 'No separate passive layers: below excavation level the profile of the active side applies.'));
   }
-  if (first && ctx.area === 'wall' && finite(ctx.ep.T)) {
+  if (isFirst &&ctx.area === 'wall' && finite(ctx.ep.T)) {
     body += given(L(`Einbindetiefe aus der Geometrie der Stützmauer: T = ${lt(ctx, ctx.ep.T)} m.`, `Embedment depth from the geometry of the retaining wall: T = ${lt(ctx, ctx.ep.T)} m.`));
   }
   body += given(`φ = ${htmlNum(it(phi))}°, α<sub>p</sub> = ${htmlNum(it(alpha))}°, β<sub>p</sub> = ${htmlNum(it(beta))}°, δ<sub>p</sub>/φ = −1/3`);
@@ -352,20 +373,20 @@ function passiveCoefBody(ctx, part, side, first) {
     body += eq(chain('\\delta_{p}', ['-\\dfrac{\\varphi}{3}', `-\\dfrac{${dg(P)}}{3}`], -nn(P) / 3, at(ctx, -phi / 3), '^{\\circ}'));
     body += eq(`\\delta_{p}^{*} = \\left|\\delta_{p}\\right| = ${dg(at(ctx, phi / 3))}`);
   }
-  body += eq(`K_{\\text{ph}} = ${KPH_FORMULA}`);
+  body += flipGiven(ctx, alpha, 'α<sub>p</sub>', '\\alpha_{p}');
+  body += eq(`K_{\\text{ph}} = ${kphFormula(tilted ? "\\alpha_{p}'" : '\\alpha_{p}', '\\beta_{p}')}`);
   if (ctx.full && parts) {
-    body += flipGiven(alpha, 'α<sub>p</sub>');
     body += eq(`${Ks} = ${coulombSubstituted(ctx, true, phi, parts.aF, beta, parts.delta)}`);
     body += res(coulombResult(Ks, parts, true, part.K));
   } else {
     body += res(`${Ks} = ${underlined(kt(part.K))}`);
   }
-  if (ctx.explain) {
+  if (ctx.explain && !told) {
     body += why(L('Warum ist K<sub>ph</sub> so gross?', 'Why is K<sub>ph</sub> so large?'), [
       L('Beim Erdwiderstand drückt die Wand gegen den Boden. Der Boden muss dafür einen grossen Erdkeil nach oben schieben – deshalb ist K<sub>ph</sub> viel grösser als 1.',
         'For passive resistance the wall pushes against the soil. The soil has to push a large wedge upwards – this is why K<sub>ph</sub> is much larger than 1.'),
       L('Die Wandreibung wirkt hier in die andere Richtung: δ<sub>p</sub> = −φ/3. In die Formel kommt ihr Betrag δ<sub>p</sub>*; α und β sind die Neigungen der passiven Seite.',
-        'Wall friction acts in the other direction here: δ<sub>p</sub> = −φ/3. The formula uses its magnitude δ<sub>p</sub>*; α and β are the inclinations of the passive side.'),
+        'Wall friction acts in the other direction here: δ<sub>p</sub> = −φ/3. The formula uses its magnitude δ<sub>p</sub>*; α<sub>p</sub> and β<sub>p</sub> are the inclinations of the passive side.'),
     ]);
   }
   return body;
@@ -373,11 +394,14 @@ function passiveCoefBody(ctx, part, side, first) {
 
 function atRestCoefBody(ctx, part) {
   const P = it(part.phi);
-  let body = note(L('Beim Ruhedruck bewegt sich die Wand nicht. Der Beiwert K<sub>0</sub> hängt nur vom Reibungswinkel φ ab.', 'For earth pressure at rest the wall does not move. The coefficient K<sub>0</sub> depends only on the friction angle φ.'));
+  const told = first(ctx, 'coef:atRest');
+  let body = told
+    ? note(L(`Gleiche Formel ${asStep(told)}, mit dem Reibungswinkel dieser Schicht.`, `Same formula ${asStep(told)}, with the friction angle of this layer.`))
+    : note(L('Beim Ruhedruck bewegt sich die Wand nicht. Der Beiwert K<sub>0</sub> hängt nur vom Reibungswinkel φ ab.', 'For earth pressure at rest the wall does not move. The coefficient K<sub>0</sub> depends only on the friction angle φ.'));
   body += given(`φ = ${htmlNum(P)}°`);
   body += eq('K_{0} = 1 - \\sin\\varphi');
   body += res(chain(kSym('atRest', part.nr), [`1 - \\sin(${dg(P)})`], 1 - sind(nn(P)), kt(part.K), '', true));
-  if (ctx.explain) {
+  if (ctx.explain && !told) {
     body += why(L('Wann gilt der Ruhedruck?', 'When does earth pressure at rest apply?'), [
       L('Bei einer steifen Wand, die sich nicht verschiebt (z. B. eine Kellerwand), bleibt der Boden in Ruhe. Der Druck ist dann grösser als der aktive Erddruck.',
         'With a stiff wall that does not move (e.g. a basement wall) the soil stays at rest. The pressure is then larger than the active earth pressure.'),
@@ -388,15 +412,19 @@ function atRestCoefBody(ctx, part) {
   return body;
 }
 
-function coefStep(ctx, kind, part, side, first) {
+function coefStep(ctx, kind, part, side, isFirst) {
   const nr = part.nr;
   let html;
+  // Rumpf vor der Nummer bauen: first() merkt sich „kommender Schritt“ (ctx.n + 1)
   if (kind === 'active') {
-    html = step(++ctx.n, L(`Erddruckbeiwert K<sub>ah</sub>, Schicht ${nr}`, `Earth pressure coefficient K<sub>ah</sub>, layer ${nr}`), L('nach Coulomb', 'Coulomb'), activeCoefBody(ctx, part, side));
+    const body = activeCoefBody(ctx, part, side);
+    html = step(++ctx.n, L(`Erddruckbeiwert K<sub>ah</sub>, Schicht ${nr}`, `Earth pressure coefficient K<sub>ah</sub>, layer ${nr}`), L('nach Coulomb', 'Coulomb'), body);
   } else if (kind === 'passive') {
-    html = step(++ctx.n, L(`Erdwiderstandsbeiwert K<sub>ph</sub>, Schicht ${nr}`, `Passive earth pressure coefficient K<sub>ph</sub>, layer ${nr}`), L('nach Coulomb', 'Coulomb'), passiveCoefBody(ctx, part, side, first));
+    const body = passiveCoefBody(ctx, part, side, isFirst);
+    html = step(++ctx.n, L(`Erdwiderstandsbeiwert K<sub>ph</sub>, Schicht ${nr}`, `Passive earth pressure coefficient K<sub>ph</sub>, layer ${nr}`), L('nach Coulomb', 'Coulomb'), body);
   } else {
-    html = step(++ctx.n, L(`Ruhedruckbeiwert K<sub>0</sub>, Schicht ${nr}`, `Coefficient of earth pressure at rest K<sub>0</sub>, layer ${nr}`), L('nach Jaky', 'Jaky'), atRestCoefBody(ctx, part));
+    const body = atRestCoefBody(ctx, part);
+    html = step(++ctx.n, L(`Ruhedruckbeiwert K<sub>0</sub>, Schicht ${nr}`, `Coefficient of earth pressure at rest K<sub>0</sub>, layer ${nr}`), L('nach Jaky', 'Jaky'), body);
   }
   return withSketch(html, ctx.sketch, 'coef', { kind, part, model: ctx.model });
 }
@@ -409,16 +437,21 @@ function trapezForce(ctx, { tag, sym, top, bottom, topSym, bottomSym, h, rect, t
   const W = words();
   const UF = U.f();
   let html = '';
+  if (nn(top) === 0 && nn(bottom) > 0) {
+    // reines Dreieck (Ordinate oben = 0): direkt ½ · e_unten · h, ohne Rechteck mit 0
+    const line = chain(sym, [`\\dfrac{1}{2} \\cdot ${bottomSym} \\cdot h`, `\\dfrac{1}{2} \\cdot ${bottom} \\cdot ${h}`], 0.5 * nn(bottom) * nn(h), (final ? vt : st)(ctx, E), UF, final);
+    return sk('E D', final ? res(line) : eq(line));
+  }
   if (ctx.full) {
     const R = st(ctx, rect);
     const D = st(ctx, tri);
-    html += eq(chain(ESym(tag, W.rect), [`${topSym} \\cdot h`, `${op(top)} \\cdot ${h}`], nn(top) * nn(h), R, UF));
-    html += eq(chain(ESym(tag, W.tri), [`\\dfrac{${bottomSym} - ${topSym}}{2} \\cdot h`, `\\dfrac{${bottom} - ${op(top)}}{2} \\cdot ${h}`], ((nn(bottom) - nn(top)) / 2) * nn(h), D, UF));
+    html += sk('R', eq(chain(ESym(tag, W.rect), [`${topSym} \\cdot h`, `${op(top)} \\cdot ${h}`], nn(top) * nn(h), R, UF)));
+    html += sk('D', eq(chain(ESym(tag, W.tri), [`\\dfrac{${bottomSym} - ${topSym}}{2} \\cdot h`, `\\dfrac{${bottom} - ${op(top)}}{2} \\cdot ${h}`], ((nn(bottom) - nn(top)) / 2) * nn(h), D, UF)));
     const line = chain(sym, [`${ESym(tag, W.rect)} + ${ESym(tag, W.tri)}`, `${R} + ${op(D)}`], nn(R) + nn(D), (final ? vt : st)(ctx, E), UF, final);
-    html += final ? res(line) : eq(line);
+    html += sk('E', final ? res(line) : eq(line));
   } else {
     const line = chain(sym, [`\\dfrac{${topSym} + ${bottomSym}}{2} \\cdot h`, `\\dfrac{${top} + ${op(bottom)}}{2} \\cdot ${h}`], ((nn(top) + nn(bottom)) / 2) * nn(h), (final ? vt : st)(ctx, E), UF, final);
-    html += final ? res(line) : eq(line);
+    html += sk('E', final ? res(line) : eq(line));
   }
   return html;
 }
@@ -427,12 +460,16 @@ function trapezForce(ctx, { tag, sym, top, bottom, topSym, bottomSym, h, rect, t
 function trapezDepth(ctx, { tag, depthTop, top, bottom, topSym, bottomSym, h, z }) {
   const W = words();
   const denom = nn(top) + nn(bottom);
-  if (!(Math.abs(denom) > 0)) return res(`${zSym(tag)} = ${underlined(`${vt(ctx, z)}${U.m()}`)}`);
+  if (!(Math.abs(denom) > 0)) return sk('z', res(`${zSym(tag)} = ${underlined(`${vt(ctx, z)}${U.m()}`)}`));
+  if (nn(top) === 0) {
+    // Dreieck: Schwerpunkt im unteren Drittelspunkt
+    return sk('z', res(chain(zSym(tag), [`z_{\\text{${W.top}}} + \\dfrac{2}{3} \\cdot h`, `${depthTop} + \\dfrac{2}{3} \\cdot ${h}`], nn(depthTop) + (2 / 3) * nn(h), vt(ctx, z), U.m(), true)));
+  }
   const calc = nn(depthTop) + (nn(h) / 3) * ((nn(top) + 2 * nn(bottom)) / denom);
-  return res(chain(zSym(tag), [
+  return sk('z', res(chain(zSym(tag), [
     `z_{\\text{${W.top}}} + \\dfrac{h}{3} \\cdot \\dfrac{${topSym} + 2 \\cdot ${bottomSym}}{${topSym} + ${bottomSym}}`,
     `${depthTop} + \\dfrac{${h}}{3} \\cdot \\dfrac{${top} + 2 \\cdot ${op(bottom)}}{${top} + ${op(bottom)}}`,
-  ], calc, vt(ctx, z), U.m(), true));
+  ], calc, vt(ctx, z), U.m(), true)));
 }
 
 function partTitle(kind, part) {
@@ -466,7 +503,10 @@ function partStep(ctx, kind, part, prev, side) {
   const UF = U.f();
 
   let body = '';
-  if (kind === 'passive') {
+  const told = first(ctx, `part:${kind}`);
+  if (told) {
+    body += note(L(`Gleicher Weg ${asStep(told)}: σ<sub>v</sub> oben und unten, Druck e, Kraft und ihre Tiefe.`, `Same procedure ${asStep(told)}: σ<sub>v</sub> at the top and bottom, pressure e, force and its depth.`));
+  } else if (kind === 'passive') {
     body += note(L('Senkrechte Spannung σ<sub>v</sub> oben und unten in der Schicht, daraus mit K<sub>ph</sub> der Erdwiderstand e und seine Kraft.', 'Vertical stress σ<sub>v</sub> at the top and bottom of the layer, then the passive pressure e with K<sub>ph</sub> and its force.'));
     if (!prev) body += note(L('Die passive Seite beginnt an der Sohle (z = H); oben wirkt nur die Auflast an der Sohle.', 'The passive side starts at excavation level (z = H); at the top only the surcharge at that level acts.'));
   } else if (kind === 'atRest') {
@@ -485,39 +525,44 @@ function partStep(ctx, kind, part, prev, side) {
   const svBottomSym = `\\sigma_{\\text{v,${W.bottom}}}`;
   const svTop = st(ctx, part.sv);
   const svBottom = st(ctx, part.sv + part.gammaEff * part.h);
-  if (ctx.full) {
+  // σ_v steht auch in der Übersicht (Entscheid 06.12.2026): sonst begänne sie mit e = K · σ_v ohne Herkunft von σ_v
+  {
     const start = kind === 'passive' ? ep.pSole : ep.q;
+    let topLine;
     if (!prev && finite(start) && Math.abs(part.sv - start) < 1e-6) {
-      body += eq(`${svTopSym} = ${kind === 'passive' ? `p_{\\text{${W.sole}}}` : 'q'} = ${svTop}${UP}`);
+      topLine = eq(`${svTopSym} = ${kind === 'passive' ? `p_{\\text{${W.sole}}}` : 'q'} = ${svTop}${UP}`);
     } else if (prev) {
-      body += eq(`${svTopSym} = ${svTop}${UP}\\quad \\text{(${L(`wie unten in Schicht ${partLabel(prev)}`, `as at the bottom of layer ${partLabel(prev)}`)})}`);
+      // \allowbreak: bei wenig Platz bricht der Zusatz um, nicht schon das „=“ (Fable-Prüfung O5)
+      topLine = eq(`${svTopSym} = ${svTop}${UP}\\allowbreak \\text{(${L(`wie unten in Schicht ${partLabel(prev)}`, `as at the bottom of layer ${partLabel(prev)}`)})}`);
     } else {
-      body += eq(`${svTopSym} = ${svTop}${UP}`);
+      topLine = eq(`${svTopSym} = ${svTop}${UP}`);
     }
-    body += eq(chain(svBottomSym, [`${svTopSym} + ${gammaSym} \\cdot h`, `${op(svTop)} + ${gEff} \\cdot ${h}`], nn(svTop) + nn(gEff) * nn(h), svBottom, UP));
+    body += sk('sv', topLine + eq(chain(svBottomSym, [`${svTopSym} + ${gammaSym} \\cdot h`, `${op(svTop)} + ${gEff} \\cdot ${h}`], nn(svTop) + nn(gEff) * nn(h), svBottom, UP)));
   }
   const eT = st(ctx, part.eTop);
   const eB = st(ctx, part.eBottom);
   const eTopSym = eSym(tag, W.top);
   const eBottomSym = eSym(tag, W.bottom);
-  body += eq(chain(eTopSym, [`${Ks} \\cdot ${svTopSym}`, `${K} \\cdot ${op(svTop)}`], nn(K) * nn(svTop), eT, UP));
-  body += eq(chain(eBottomSym, [`${Ks} \\cdot ${svBottomSym}`, `${K} \\cdot ${op(svBottom)}`], nn(K) * nn(svBottom), eB, UP));
+  body += sk('e', eq(chain(eTopSym, [`${Ks} \\cdot ${svTopSym}`, `${K} \\cdot ${op(svTop)}`], nn(K) * nn(svTop), eT, UP))
+    + eq(chain(eBottomSym, [`${Ks} \\cdot ${svBottomSym}`, `${K} \\cdot ${op(svBottom)}`], nn(K) * nn(svBottom), eB, UP)));
 
+  // „Warum“: jeder Absatz mit Schlüssel; ganz steht er nur beim ersten Vorkommen (siehe unten)
   const whyParts = [];
+  const hPress = `h_{\\text{${W.p}}}`;
   if (kind !== 'atRest' && c > 0 && part.net) {
     // Kohäsion: e_c = 2·c·√K, aktiv abgezogen, passiv addiert
     if (ctx.full) body += sub(L('Kohäsion', 'Cohesion'));
     const ec = st(ctx, part.sigmaC);
     const cT = it(c);
-    body += eq(chain('e_{\\text{c}}', ['2 \\cdot c \\cdot \\sqrt{K}', `2 \\cdot ${cT} \\cdot \\sqrt{${K}}`], 2 * nn(cT) * Math.sqrt(nn(K)), ec, UP));
+    body += sk('ec', eq(chain('e_{\\text{c}}', [`2 \\cdot c \\cdot \\sqrt{${Ks}}`, `2 \\cdot ${cT} \\cdot \\sqrt{${K}}`], 2 * nn(cT) * Math.sqrt(nn(K)), ec, UP)));
     const sign = kind === 'passive' ? '+' : '-';
     const apply = (a, b) => (kind === 'passive' ? a + b : a - b);
     const nT = st(ctx, part.net.top);
     const nB = st(ctx, part.net.bottom);
     const nTopSym = eNetSym(W, tag, W.top);
     const nBottomSym = eNetSym(W, tag, W.bottom);
-    body += eq(chain(nTopSym, [`${eTopSym} ${sign} e_{\\text{c}}`, `${eT} ${sign} ${ec}`], apply(nn(eT), nn(ec)), nT, UP));
-    body += eq(chain(nBottomSym, [`${eBottomSym} ${sign} e_{\\text{c}}`, `${eB} ${sign} ${ec}`], apply(nn(eB), nn(ec)), nB, UP));
+    body += sk('net', eq(chain(nTopSym, [`${eTopSym} ${sign} e_{\\text{c}}`, `${eT} ${sign} ${ec}`], apply(nn(eT), nn(ec)), nT, UP))
+      + eq(chain(nBottomSym, [`${eBottomSym} ${sign} e_{\\text{c}}`, `${eB} ${sign} ${ec}`], apply(nn(eB), nn(ec)), nB, UP)));
     const hasMin = kind === 'active' && part.min;
     const netFinal = !hasMin; // ohne Mindesterddruck ist die Netto-Kraft das Ergebnis der Schicht
     const netSym = netFinal ? ESym(tag) : ENetSym(W, tag);
@@ -528,21 +573,26 @@ function partStep(ctx, kind, part, prev, side) {
       if (ctx.full) body += sub(L('Druckbeginn', 'Start of pressure'));
       const t0 = st(ctx, net.t0);
       const hp = st(ctx, part.h - net.t0);
-      body += eq(chain('t_{0}', [`\\dfrac{e_{\\text{c}} - ${eTopSym}}{${gammaSym} \\cdot ${Ks}}`, `\\dfrac{${ec} - ${op(eT)}}{${gEff} \\cdot ${K}}`], (nn(ec) - nn(eT)) / (nn(gEff) * nn(K)), t0, U.m()));
-      body += eq(chain(`h_{\\text{${W.p}}}`, ['h - t_{0}', `${h} - ${t0}`], nn(h) - nn(t0), hp, U.m()));
-      const line = chain(netSym, [`\\dfrac{1}{2} \\cdot ${nBottomSym} \\cdot h_{\\text{${W.p}}}`, `\\dfrac{1}{2} \\cdot ${op(nB)} \\cdot ${hp}`], 0.5 * nn(nB) * nn(hp), (netFinal ? vt : st)(ctx, net.E), UF, netFinal);
-      body += netFinal ? res(line) : eq(line);
-      // Vergleich: die geschlossene Formel ½·K·γ·h² − 2·c·h·√K zieht die Zugzone mit ab (ganze Netto-Fläche)
-      const star = `${ESym(tag)}^{*}`;
-      const starValue = ((net.top + net.bottom) / 2) * part.h;
-      const starSteps = [`\\dfrac{${nTopSym} + ${nBottomSym}}{2} \\cdot h`, `\\dfrac{${nT} + ${op(nB)}}{2} \\cdot ${h}`];
-      if (Math.abs(part.eTop) <= EPS) starSteps.unshift(`\\dfrac{1}{2} \\cdot ${Ks} \\cdot ${gammaSym} \\cdot h^{2} - 2 \\cdot c \\cdot h \\cdot \\sqrt{${Ks}}`);
-      body += eq(chain(star, starSteps, ((nn(nT) + nn(nB)) / 2) * nn(h), st(ctx, starValue), UF));
-      body += given(L(`Die Formel ½·K·γ·h² − 2·c·h·√K (mit Auflast: die ganze Netto-Fläche) zieht auch die Zugzone über t<sub>0</sub> ab und ergäbe E* = ${htmlNum(st(ctx, starValue))} kN/m. Boden kann aber nicht an der Wand ziehen: Die App setzt nur die Druckfläche unter t<sub>0</sub> an (grösser, auf der sicheren Seite).`,
-        `The formula ½·K·γ·h² − 2·c·h·√K (with surcharge: the whole net area) also subtracts the tension zone above t<sub>0</sub> and would give E* = ${htmlNum(st(ctx, starValue))} kN/m. But soil cannot pull on the wall: the app only applies the pressure area below t<sub>0</sub> (larger, on the safe side).`));
-      netZ = res(chain(zSym(tag), [`z_{\\text{${W.top}}} + t_{0} + \\dfrac{2}{3} \\cdot h_{\\text{${W.p}}}`, `${depthTop} + ${t0} + \\dfrac{2}{3} \\cdot ${hp}`], nn(depthTop) + nn(t0) + (2 / 3) * nn(hp), vt(ctx, part.z), U.m(), true));
-      whyParts.push(L('Bis zur Tiefe t<sub>0</sub> hält die Kohäsion den Boden allein. Erst darunter drückt er auf die Wand: Die Druckfläche ist ein Dreieck über h<sub>Druck</sub> = h − t<sub>0</sub>.',
-        'Down to the depth t<sub>0</sub> cohesion holds the soil on its own. Only below it does the soil press on the wall: the pressure area is a triangle over h<sub>p</sub> = h − t<sub>0</sub>.'));
+      body += sk('t0', eq(chain('t_{0}', [`\\dfrac{e_{\\text{c}} - ${eTopSym}}{${gammaSym} \\cdot ${Ks}}`, `\\dfrac{${ec} - ${op(eT)}}{${gEff} \\cdot ${K}}`], (nn(ec) - nn(eT)) / (nn(gEff) * nn(K)), t0, U.m()))
+        + eq(chain(hPress, ['h - t_{0}', `${h} - ${t0}`], nn(h) - nn(t0), hp, U.m())));
+      const line = chain(netSym, [`\\dfrac{1}{2} \\cdot ${nBottomSym} \\cdot ${hPress}`, `\\dfrac{1}{2} \\cdot ${op(nB)} \\cdot ${hp}`], 0.5 * nn(nB) * nn(hp), (netFinal ? vt : st)(ctx, net.E), UF, netFinal);
+      body += sk('E', netFinal ? res(line) : eq(line));
+      // Vergleich mit der geschlossenen Formel ½·K·γ·h² − 2·c·h·√K (zieht die Zugzone mit ab): nur in „Erklärt“,
+      // im „Warum“-Kasten (Entscheid 06.12.2026 – in der Prüfung schreibt man sie nicht hin)
+      let starWhy = null;
+      if (ctx.explain) {
+        const star = `${ESym(tag)}^{*}`;
+        const starValue = ((net.top + net.bottom) / 2) * part.h;
+        const starSteps = [`\\dfrac{${nTopSym} + ${nBottomSym}}{2} \\cdot h`, `\\dfrac{${nT} + ${op(nB)}}{2} \\cdot ${h}`];
+        if (Math.abs(part.eTop) <= EPS) starSteps.unshift(`\\dfrac{1}{2} \\cdot ${Ks} \\cdot ${gammaSym} \\cdot h^{2} - 2 \\cdot c \\cdot h \\cdot \\sqrt{${Ks}}`);
+        const formula = tex(chain(star, starSteps, ((nn(nT) + nn(nB)) / 2) * nn(h), st(ctx, starValue), UF));
+        starWhy = [`part:star:${tag}`, L(`Zum Vergleich: Die geschlossene Formel ½·K·γ·h² − 2·c·h·√K (mit Auflast: die ganze Netto-Fläche) zieht auch die Zugzone über t<sub>0</sub> ab: <span class="gb-why-eq">${formula}</span> Boden kann aber nicht an der Wand ziehen: Die App setzt nur die Druckfläche unter t<sub>0</sub> an (grösser, auf der sicheren Seite).`,
+          `For comparison: the closed formula ½·K·γ·h² − 2·c·h·√K (with surcharge: the whole net area) also subtracts the tension zone above t<sub>0</sub>: <span class="gb-why-eq">${formula}</span> But soil cannot pull on the wall: the app only applies the pressure area below t<sub>0</sub> (larger, on the safe side).`)];
+      }
+      netZ =sk('z', res(chain(zSym(tag), [`z_{\\text{${W.top}}} + t_{0} + \\dfrac{2}{3} \\cdot ${hPress}`, `${depthTop} + ${t0} + \\dfrac{2}{3} \\cdot ${hp}`], nn(depthTop) + nn(t0) + (2 / 3) * nn(hp), vt(ctx, part.z), U.m(), true)));
+      whyParts.push(['part:t0', L('Bis zur Tiefe t<sub>0</sub> hält die Kohäsion den Boden allein. Erst darunter drückt er auf die Wand: Die Druckfläche ist ein Dreieck über h<sub>Druck</sub> = h − t<sub>0</sub>.',
+        'Down to the depth t<sub>0</sub> cohesion holds the soil on its own. Only below it does the soil press on the wall: the pressure area is a triangle over h<sub>press</sub> = h − t<sub>0</sub>.')]);
+      if (starWhy) whyParts.push(starWhy);
     } else if (net.E > EPS) {
       if (ctx.full) body += sub(L('Kraft', 'Force'));
       body += trapezForce(ctx, { tag, sym: netSym, top: nT, bottom: nB, topSym: nTopSym, bottomSym: nBottomSym, h, rect: part.net.top * part.h, tri: 0.5 * (part.net.bottom - part.net.top) * part.h, E: net.E, final: netFinal });
@@ -552,11 +602,11 @@ function partStep(ctx, kind, part, prev, side) {
       const line = `${netSym} = ${netFinal ? underlined(`${vt(ctx, 0)}${UF}`) : `${vt(ctx, 0)}${UF}`}`;
       body += netFinal ? res(line) : eq(line);
     }
-    whyParts.unshift(kind === 'passive'
+    whyParts.unshift([`part:coh:${kind}`, kind === 'passive'
       ? L('Kohäsion hält die Bodenkörner zusammen. Auf der passiven Seite macht sie den Boden widerstandsfähiger: Der Erdwiderstand wächst überall um 2·c·√K<sub>ph</sub>.',
         'Cohesion holds the soil grains together. On the passive side it makes the soil more resistant: the passive pressure grows everywhere by 2·c·√K<sub>ph</sub>.')
       : L('Kohäsion hält die Bodenkörner zusammen; der Boden stützt sich zum Teil selbst. Das vermindert den Erddruck überall in der Schicht um 2·c·√K<sub>ah</sub>. Wird der Druck dadurch negativ, entstünde Zug – Boden zieht aber nicht an der Wand: Gezählt wird nur die positive Druckfläche.',
-        'Cohesion holds the soil grains together; the soil partly supports itself. This reduces the earth pressure everywhere in the layer by 2·c·√K<sub>ah</sub>. Where the pressure would become negative there would be tension – but soil does not pull on the wall: only the positive pressure area counts.'));
+        'Cohesion holds the soil grains together; the soil partly supports itself. This reduces the earth pressure everywhere in the layer by 2·c·√K<sub>ah</sub>. Where the pressure would become negative there would be tension – but soil does not pull on the wall: only the positive pressure area counts.')]);
 
     if (hasMin && (ctx.full || part.governs === 'min')) {
       // Mindesterddruck: Ordinaten mit K(φ = 40°) ohne Kohäsion; massgebend die grössere Kraft
@@ -571,10 +621,12 @@ function partStep(ctx, kind, part, prev, side) {
       const [minText, netText] = compareTexts(min.E, net.E, gov, ctx.d);
       const mTopSym = eSym(mtag, W.top);
       const mBottomSym = eSym(mtag, W.bottom);
-      body += sub(L(`Mindesterddruck (φ = ${MIN_PHI}°)`, `Minimum earth pressure (φ = ${MIN_PHI}°)`));
-      body += eq(chain(mTopSym, [`${Kms} \\cdot ${svTopSym}`, `${Km} \\cdot ${op(svTop)}`], nn(Km) * nn(svTop), mT, UP));
-      body += eq(chain(mBottomSym, [`${Kms} \\cdot ${svBottomSym}`, `${Km} \\cdot ${op(svBottom)}`], nn(Km) * nn(svBottom), mB, UP));
-      body += eq(chain(ESym(tag, 'min'), [`\\dfrac{${mTopSym} + ${mBottomSym}}{2} \\cdot h`, `\\dfrac{${mT} + ${op(mB)}}{2} \\cdot ${h}`], ((nn(mT) + nn(mB)) / 2) * nn(h), minText, UF));
+      body += sub(L(`Mindesterddruck (φ<sub>min</sub> = ${MIN_PHI}°)`, `Minimum earth pressure (φ<sub>min</sub> = ${MIN_PHI}°)`));
+      body += sk('min', eq(chain(mTopSym, [`${Kms} \\cdot ${svTopSym}`, `${Km} \\cdot ${op(svTop)}`], nn(Km) * nn(svTop), mT, UP))
+        + eq(chain(mBottomSym, [`${Kms} \\cdot ${svBottomSym}`, `${Km} \\cdot ${op(svBottom)}`], nn(Km) * nn(svBottom), mB, UP))
+        + eq(chain(ESym(tag, 'min'), [`\\dfrac{${mTopSym} + ${mBottomSym}}{2} \\cdot h`, `\\dfrac{${mT} + ${op(mB)}}{2} \\cdot ${h}`], ((nn(mT) + nn(mB)) / 2) * nn(h), minText, UF)));
+      // Vergleich in einer Zeile: grössere Kraft massgebend
+      body += sub(L('Vergleich', 'Comparison'));
       body += eq(`${ESym(tag, 'min')} = ${minText}${UF} ${gov ? '>' : '\\le'} ${ENetSym(W, tag)} = ${netText}${UF}`);
       body += given(gov
         ? L('Der Mindesterddruck ist grösser und damit massgebend.', 'The minimum earth pressure is larger and therefore governs.')
@@ -583,11 +635,11 @@ function partStep(ctx, kind, part, prev, side) {
       const govText = gov ? minText : netText;
       const finalText = vt(ctx, part.E);
       const via = govText !== finalText ? ` = ${govText}${UF} \\approx` : ' =';
-      body += res(`${ESym(tag)} = ${gov ? ESym(tag, 'min') : ENetSym(W, tag)}${via} ${underlined(`${finalText}${UF}`)}`);
+      body += sk(gov ? 'min' : 'E', res(`${ESym(tag)} = ${gov ? ESym(tag, 'min') : ENetSym(W, tag)}${via} ${underlined(`${finalText}${UF}`)}`));
       if (gov && part.E > EPS) body += trapezDepth(ctx, { tag, depthTop, top: mT, bottom: mB, topSym: mTopSym, bottomSym: mBottomSym, h, z: part.z });
       else if (part.E > EPS) body += netZ;
-      whyParts.push(L(`Kohäsion kann sich mit der Zeit ändern (Austrocknen, Aufweichen). Darum wird mindestens der Erddruck eines Bodens mit φ = ${MIN_PHI}° ohne Kohäsion angesetzt. Massgebend ist die grössere Kraft.`,
-        `Cohesion can change over time (drying out, softening). Therefore at least the earth pressure of a soil with φ = ${MIN_PHI}° without cohesion is applied. The larger force governs.`));
+      whyParts.push(['part:min', L(`Kohäsion kann sich mit der Zeit ändern (Austrocknen, Aufweichen). Darum wird mindestens der Erddruck eines Bodens mit φ<sub>min</sub> = ${MIN_PHI}° ohne Kohäsion angesetzt. Massgebend ist die grössere Kraft.`,
+        `Cohesion can change over time (drying out, softening). Therefore at least the earth pressure of a soil with φ<sub>min</sub> = ${MIN_PHI}° without cohesion is applied. The larger force governs.`)]);
     } else if (hasMin) {
       // Übersicht, Mindesterddruck nicht massgebend: nur das Ergebnis
       body += res(`${ESym(tag)} = ${ENetSym(W, tag)} = ${underlined(`${vt(ctx, part.E)}${UF}`)}`);
@@ -603,20 +655,28 @@ function partStep(ctx, kind, part, prev, side) {
   }
 
   if (ctx.explain) {
-    const paragraphs = [
-      L('σ<sub>v</sub> ist das Gewicht von Auflast und Boden über der betrachteten Tiefe. Mit dem Beiwert wird daraus der waagrechte Druck e = K·σ<sub>v</sub>.',
-        'σ<sub>v</sub> is the weight of surcharge and soil above the depth considered. The coefficient turns it into the horizontal pressure e = K·σ<sub>v</sub>.'),
-      L('In der Schicht wächst σ<sub>v</sub> gleichmässig mit der Tiefe: Die Druckfläche ist ein Trapez, also ein Rechteck (Druck oben) und ein Dreieck (Zuwachs). Ihre Fläche ist die Kraft pro Meter Wand; sie greift im Schwerpunkt der Fläche an.',
-        'Within the layer σ<sub>v</sub> grows evenly with depth: the pressure area is a trapezoid, i.e. a rectangle (pressure at the top) and a triangle (increase). Its area is the force per metre of wall; it acts at the centroid of the area.'),
-    ];
+    // Grundlagen nur beim ersten Vorkommen; danach nur, was in diesem Schritt neu ist (Grundwasser, Kohäsion,
+    // Druckbeginn, Mindesterddruck)
+    const extra = [];
     if (part.wet) {
-      paragraphs.push(L('Unter dem Grundwasserspiegel trägt das Wasser einen Teil des Bodengewichts (Auftrieb). Für den Erddruck zählt nur γ′ = γ − 10 kN/m³; den Wasserdruck rechnet ein eigener Schritt.',
-        'Below the groundwater level the water carries part of the soil weight (buoyancy). For the earth pressure only γ′ = γ − 10 kN/m³ counts; the water pressure follows in a separate step.'));
+      extra.push(['part:wet', L('Unter dem Grundwasserspiegel trägt das Wasser einen Teil des Bodengewichts (Auftrieb). Für den Erddruck zählt nur γ′ = γ − 10 kN/m³; den Wasserdruck rechnet ein eigener Schritt.',
+        'Below the groundwater level the water carries part of the soil weight (buoyancy). For the earth pressure only γ′ = γ − 10 kN/m³ counts; the water pressure follows in a separate step.')]);
     }
-    body += why(L('Wie entsteht die Druckfläche?', 'How does the pressure area arise?'), [...paragraphs, ...whyParts]);
+    const fresh = [...extra, ...whyParts].filter(([key]) => !first(ctx, key)).map(([, text]) => text);
+    if (!told) {
+      body += why(L('Wie entsteht die Druckfläche?', 'How does the pressure area arise?'), [
+        L('σ<sub>v</sub> ist das Gewicht von Auflast und Boden über der betrachteten Tiefe. Mit dem Beiwert wird daraus der waagrechte Druck e = K·σ<sub>v</sub>.',
+          'σ<sub>v</sub> is the weight of surcharge and soil above the depth considered. The coefficient turns it into the horizontal pressure e = K·σ<sub>v</sub>.'),
+        L('In der Schicht wächst σ<sub>v</sub> gleichmässig mit der Tiefe: Die Druckfläche ist ein Trapez, also ein Rechteck (Druck oben) und ein Dreieck (Zuwachs); ohne Druck oben bleibt das Dreieck. Ihre Fläche ist die Kraft pro Meter Wand; sie greift im Schwerpunkt der Fläche an.',
+          'Within the layer σ<sub>v</sub> grows evenly with depth: the pressure area is a trapezoid, i.e. a rectangle (pressure at the top) and a triangle (increase); without pressure at the top only the triangle remains. Its area is the force per metre of wall; it acts at the centroid of the area.'),
+        ...fresh,
+      ]);
+    } else if (fresh.length) {
+      body += why(L('Was ist in dieser Schicht neu?', 'What is new in this layer?'), fresh);
+    }
   }
   const html = step(++ctx.n, partTitle(kind, part), partHint(ctx, part), body);
-  return withSketch(html, ctx.sketch, 'layer', { kind, side, part, model: ctx.model, ep, fmt: (v) => st(ctx, v) });
+  return withSketch(html, ctx.sketch, 'layer', { kind, side, part, model: ctx.model, ep, fmt: sketchFmt(ctx), decimals: ctx.d });
 }
 
 // ---------------------------------------------------------------- Summe und Lage einer Seite
@@ -627,28 +687,30 @@ function totalStep(ctx, kind, side) {
   const Z = TOTAL_Z[kind];
   const parts = side.parts;
   const Etext = vt(ctx, side.E);
+  const told = first(ctx, 'total');
   let body = note(L('Die Kräfte der Schichten zusammenzählen und die Tiefe der Gesamtkraft bestimmen.', 'Add up the forces of the layers and find the depth of the total force.'));
+  const allIds = parts.filter((p) => p.E > EPS).map((p) => `E${partLabel(p).replace('.', '_')}`).join(' ');
   if (parts.length === 1) {
-    body += res(`${S} = ${ESym(tagOf(kind, parts[0]))} = ${underlined(`${Etext}${UF}`)}`);
+    body += sk(`${allIds} E`.trim(), res(`${S} = ${ESym(tagOf(kind, parts[0]))} = ${underlined(`${Etext}${UF}`)}`));
   } else {
     const shown = parts.map((p) => vt(ctx, p.E));
     const steps = [];
     if (ctx.full) steps.push(parts.map((p) => ESym(tagOf(kind, p))).join(' + '));
     steps.push(shown.map((t, i) => (i ? op(t) : t)).join(' + '));
-    body += res(chain(S, steps, shown.reduce((sum, t) => sum + nn(t), 0), Etext, UF, true));
+    body += sk(`${allIds} E`.trim(), res(chain(S, steps, shown.reduce((sum, t) => sum + nn(t), 0), Etext, UF, true)));
   }
   const used = parts.filter((p) => p.E > EPS && finite(p.z));
   if (side.E > EPS && finite(side.z) && used.length) {
     if (used.length === 1) {
-      body += res(`${Z} = ${zSym(tagOf(kind, used[0]))} = ${underlined(`${vt(ctx, side.z)}${U.m()}`)}`);
+      body += sk('E z', res(`${Z} = ${zSym(tagOf(kind, used[0]))} = ${underlined(`${vt(ctx, side.z)}${U.m()}`)}`));
     } else {
       if (ctx.full) body += eq(`${S} \\cdot ${Z} = \\sum E_{i} \\cdot z_{i}`);
       const terms = used.map((p) => ({ E: vt(ctx, p.E), z: vt(ctx, p.z) }));
       const calc = terms.reduce((sum, t) => sum + nn(t.E) * nn(t.z), 0) / nn(Etext);
-      body += res(chain(Z, [`\\dfrac{${terms.map((t) => `${t.E} \\cdot ${t.z}`).join(' + ')}}{${Etext}}`], calc, vt(ctx, side.z), U.m(), true));
+      body += sk(`${allIds} E z`.trim(), res(chain(Z, [`\\dfrac{${terms.map((t) => `${t.E} \\cdot ${t.z}`).join(' + ')}}{${Etext}}`], calc, vt(ctx, side.z), U.m(), true)));
     }
   }
-  if (ctx.explain) {
+  if (ctx.explain && !told) {
     body += why(L('Warum die Summe der Momente?', 'Why the sum of moments?'), [
       L('Die Kräfte der Schichten wirken alle waagrecht und lassen sich einfach addieren.', 'The forces of the layers all act horizontally and can simply be added.'),
       L('Die Tiefe der Gesamtkraft folgt aus dem Momentensatz: Gesamtkraft mal ihre Tiefe ist gleich der Summe der Teilkräfte mal ihrer Tiefe (alle Tiefen ab OK Gelände).',
@@ -659,7 +721,7 @@ function totalStep(ctx, kind, side) {
     : kind === 'atRest' ? L('Ruhedruck gesamt', 'Total earth pressure at rest')
       : L('Erddruck gesamt', 'Total active earth pressure');
   const html = step(++ctx.n, title, L('Summe und Lage der Resultierenden', 'sum and position of the resultant'), body);
-  return withSketch(html, ctx.sketch, 'total', { kind, side, model: ctx.model, fmt: (v) => st(ctx, v), decimals: ctx.d });
+  return withSketch(html, ctx.sketch, 'total', { kind, side, model: ctx.model, fmt: sketchFmt(ctx), decimals: ctx.d });
 }
 
 function sideSteps(ctx, kind, side) {
@@ -689,195 +751,242 @@ function waterStep(ctx, water) {
   const hw = lt(ctx, water.hw);
   const w = st(ctx, 10 * water.hw);
   const gw = `z_{\\text{${W.gws}}}`;
-  let body = note(L('Hinter der Wand steht Grundwasser. Sein Druck kommt zum Erddruck dazu; gerechnet wird der Netto-Wasserdruck.', 'There is groundwater behind the wall. Its pressure adds to the earth pressure; the net water pressure is used.'));
-  body += given(`${L('GWS', 'GWL')} = ${gws} m, H = ${H} m, γ<sub>w</sub> = 10 kN/m³`);
-  body += eq(chain('h_{w}', [`H - ${gw}`, `${H} - ${op(gws)}`], nn(H) - nn(gws), hw, U.m()));
-  body += eq(chain('w', ['\\gamma_{w} \\cdot h_{w}', `10 \\cdot ${op(hw)}`], 10 * nn(hw), w, U.p()));
   const parts = water.parts || [];
+  const embedded = parts.length > 1; // Rechteck in der Einbindung: netto
+  const Ttext = embedded ? lt(ctx, parts[1].bottom - parts[1].top) : '';
+  let body = note(embedded
+    ? L('Hinter der Wand steht Grundwasser. Sein Druck kommt zum Erddruck dazu; unter der Sohle drückt das Wasser von beiden Seiten, dort zählt nur der Unterschied (netto).', 'There is groundwater behind the wall. Its pressure adds to the earth pressure; below excavation level the water presses from both sides and only the difference counts (net).')
+    : L('Hinter der Wand steht Grundwasser. Sein Druck kommt zum Erddruck dazu.', 'There is groundwater behind the wall. Its pressure adds to the earth pressure.'));
+  body += given(`z<sub>${W.gws}</sub> = ${gws} m, H = ${H} m${embedded ? `, T = ${Ttext} m` : ''}, γ<sub>w</sub> = 10 kN/m³`);
+  body += sk('hw', eq(chain('h_{w}', [`H - ${gw}`, `${H} - ${op(gws)}`], nn(H) - nn(gws), hw, U.m())));
+  body += sk('w', eq(chain('w', ['\\gamma_{w} \\cdot h_{w}', `10 \\cdot ${op(hw)}`], 10 * nn(hw), w, U.p())));
   const items = [];
   parts.forEach((part, i) => {
     const k = i + 1;
     const final = parts.length === 1;
     const Wt = (final ? vt : st)(ctx, part.E);
     const zt = (final ? vt : st)(ctx, part.z);
+    const id = final ? 'W' : `W${k}`;
     if (i === 0) {
       // Dreieck vom GWS bis zur Sohle
       const line = chain(final ? 'W' : `W_{${k}}`, ['\\dfrac{w \\cdot h_{w}}{2}', `\\dfrac{${w} \\cdot ${hw}}{2}`], (nn(w) * nn(hw)) / 2, Wt, UF, final);
-      body += final ? res(line) : eq(line);
       const zl = chain(final ? 'z_{w}' : `z_{w${k}}`, [`${gw} + \\dfrac{2}{3} \\cdot h_{w}`, `${gws} + \\dfrac{2}{3} \\cdot ${hw}`], nn(gws) + (2 / 3) * nn(hw), zt, U.m(), final);
-      body += final ? res(zl) : eq(zl);
+      body += sk(id, (final ? res(line) : eq(line)) + (final ? res(zl) : eq(zl)));
     } else {
       // Rechteck in der Einbindung: Netto-Druck bleibt w
-      const T = lt(ctx, part.bottom - part.top);
-      const line = chain(`W_{${k}}`, ['w \\cdot T', `${w} \\cdot ${T}`], nn(w) * nn(T), Wt, UF);
-      body += eq(line);
-      body += eq(chain(`z_{w${k}}`, ['H + \\dfrac{T}{2}', `${H} + \\dfrac{${T}}{2}`], nn(H) + nn(T) / 2, zt, U.m()));
+      const line = chain(`W_{${k}}`, ['w \\cdot T', `${w} \\cdot ${Ttext}`], nn(w) * nn(Ttext), Wt, UF);
+      body += sk(id, eq(line) + eq(chain(`z_{w${k}}`, ['H + \\dfrac{T}{2}', `${H} + \\dfrac{${Ttext}}{2}`], nn(H) + nn(Ttext) / 2, zt, U.m())));
     }
     items.push({ W: Wt, z: zt, k });
   });
   if (parts.length > 1) {
     const Wtot = vt(ctx, water.E);
-    body += res(chain('W', [items.map((t) => `W_{${t.k}}`).join(' + '), items.map((t) => t.W).join(' + ')], items.reduce((s, t) => s + nn(t.W), 0), Wtot, UF, true));
+    const ids = items.map((t) => `W${t.k}`).join(' ');
+    body += sk(`${ids} W`, res(chain('W', [items.map((t) => `W_{${t.k}}`).join(' + '), items.map((t) => t.W).join(' + ')], items.reduce((s, t) => s + nn(t.W), 0), Wtot, UF, true)));
     if (finite(water.z) && water.E > EPS) {
       const calc = items.reduce((s, t) => s + nn(t.W) * nn(t.z), 0) / nn(Wtot);
-      body += res(chain('z_{w}', [`\\dfrac{${items.map((t) => `${t.W} \\cdot ${t.z}`).join(' + ')}}{${Wtot}}`], calc, vt(ctx, water.z), U.m(), true));
+      body += sk(`${ids} W`, res(chain('z_{w}', [`\\dfrac{${items.map((t) => `${t.W} \\cdot ${t.z}`).join(' + ')}}{${Wtot}}`], calc, vt(ctx, water.z), U.m(), true)));
     }
   }
   if (ctx.explain) {
-    body += why(L('Warum netto?', 'Why net?'), [
+    body += why(embedded ? L('Warum netto?', 'Why net?') : L('Wie wirkt der Wasserdruck?', 'How does the water pressure act?'), [
       L('In der Baugrube steht das Wasser höchstens bis zur Sohle, hinter der Wand bis zum GWS. Bis zur Sohle wächst der Wasserdruck deshalb dreieckförmig auf w = γ<sub>w</sub>·h<sub>w</sub>.',
         'In the excavation the water stands at most up to excavation level, behind the wall up to the GWL. Down to excavation level the water pressure therefore grows like a triangle up to w = γ<sub>w</sub>·h<sub>w</sub>.'),
-      parts.length > 1 ? L('Unter der Sohle drückt das Wasser von beiden Seiten. Es bleibt nur der Unterschied der Wasserspiegel: Der Netto-Druck ist dort konstant w.',
+      embedded ? L('Unter der Sohle drückt das Wasser von beiden Seiten. Es bleibt nur der Unterschied der Wasserspiegel: Der Netto-Druck ist dort konstant w.',
         'Below excavation level the water presses from both sides. Only the difference of the water levels remains: the net pressure is constant w there.') : '',
       L('Wasser hat keine Reibung an der Wand: Der Wasserdruck wirkt waagrecht.', 'Water has no friction on the wall: the water pressure acts horizontally.'),
     ]);
   }
-  return step(++ctx.n, L('Wasserdruck', 'Water pressure'), L('netto, γ<sub>w</sub> = 10 kN/m³', 'net, γ<sub>w</sub> = 10 kN/m³'), body);
+  const html = step(++ctx.n, L('Wasserdruck', 'Water pressure'), embedded ? L('netto, γ<sub>w</sub> = 10 kN/m³', 'net, γ<sub>w</sub> = 10 kN/m³') : 'γ<sub>w</sub> = 10 kN/m³', body);
+  return withSketch(html, ctx.sketch, 'water', { ep, model: ctx.model, decimals: ctx.d, fmt: sketchFmt(ctx) });
 }
 
 // ---------------------------------------------------------------- Kräfteparallelogramm
 
-function polygonStep(ctx, kind, poly, side) {
+const polygonTitle = (kind) => (kind === 'passive' ? L('Kräfteparallelogramm Erdwiderstand', 'Force parallelogram, passive')
+  : kind === 'atRest' ? L('Kräfteparallelogramm Ruhedruck', 'Force parallelogram, at rest')
+    : L('Kräfteparallelogramm Erddruck', 'Force parallelogram, active'));
+
+// Zeichen je Seite. Mit Wasserdruck gibt es zwei Winkel (Prüfung 06.12.2026, A1): θ_Boden ist die Neigung des
+// Bodenanteils (δ − α), θ_ges die flachere Neigung der Resultierenden samt waagrechtem Wasserdruck.
+function polygonNames(kind, withWater) {
   const W = words();
-  const UF = U.f();
-  const names = {
-    active: { h: 'E_{\\text{ah}}', R: 'E_{\\text{a}}', V: 'E_{\\text{av}}', tot: `E_{\\text{ah,${W.tot}}}`, soil: `E_{\\text{a,${W.soil}}}`, delta: '\\delta', theta: '\\theta', alpha: '\\alpha' },
-    passive: { h: 'E_{\\text{ph}}', R: 'E_{\\text{p}}', V: 'E_{\\text{pv}}', tot: '', soil: '', delta: '\\delta_{p}', theta: '\\theta_{p}', alpha: '\\alpha_{p}' },
-    atRest: { h: 'E_{\\text{0h}}', R: 'E_{0}', V: 'E_{\\text{0v}}', tot: `E_{\\text{0h,${W.tot}}}`, soil: `E_{\\text{0,${W.soil}}}`, delta: '\\delta', theta: '\\theta', alpha: '\\alpha' },
+  const n = {
+    active: { h: 'E_{\\text{ah}}', R: 'E_{\\text{a}}', V: 'E_{\\text{av}}', tot: `E_{\\text{ah,${W.tot}}}`, soil: `E_{\\text{a,${W.soil}}}`, delta: '\\delta', theta: '\\theta', alpha: '\\alpha', html: { R: 'E<sub>a</sub>', V: 'E<sub>av</sub>', h: 'E<sub>ah</sub>' } },
+    passive: { h: 'E_{\\text{ph}}', R: 'E_{\\text{p}}', V: 'E_{\\text{pv}}', tot: '', soil: '', delta: '\\delta_{p}', theta: '\\theta_{p}', alpha: '\\alpha_{p}', html: { R: 'E<sub>p</sub>', V: 'E<sub>pv</sub>', h: 'E<sub>ph</sub>' } },
+    atRest: { h: 'E_{\\text{0h}}', R: 'E_{0}', V: 'E_{\\text{0v}}', tot: `E_{\\text{0h,${W.tot}}}`, soil: `E_{\\text{0,${W.soil}}}`, delta: '\\delta', theta: '\\theta', alpha: '\\alpha', html: { R: 'E<sub>0</sub>', V: 'E<sub>0v</sub>', h: 'E<sub>0h</sub>' } },
   }[kind];
-  let body = note(kind === 'passive'
-    ? L('Die Wandreibung neigt auch die Kraft des Erdwiderstands. Aus der waagrechten Kraft werden die schräge Resultierende und ihr senkrechter Anteil.', 'Wall friction also inclines the passive force. The horizontal force gives the inclined resultant and its vertical component.')
-    : kind === 'atRest'
-      ? L('Ohne Wandreibung (δ = 0) neigt nur eine geneigte Wand die Kraft. Aus der waagrechten Kraft werden die Resultierende und ihr senkrechter Anteil.', 'Without wall friction (δ = 0) only an inclined wall inclines the force. The horizontal force gives the resultant and its vertical component.')
-      : L('Die Wandreibung neigt die Erddruckkraft. Aus der waagrechten Kraft werden die schräge Resultierende und ihr senkrechter Anteil.', 'Wall friction inclines the earth pressure force. The horizontal force gives the inclined resultant and its vertical component.'));
+  if (withWater) {
+    n.theta = `\\theta_{\\text{${W.soil}}}`;
+    n.thetaAll = `\\theta_{\\text{${W.tot}}}`;
+    n.thetaHtml = `θ<sub>${W.soil}</sub>`;
+    n.thetaAllHtml = `θ<sub>${W.tot}</sub>`;
+  }
+  return n;
+}
+
+// Mit Wasserdruck: Neigung der Resultierenden θ_ges = arctan(E_v / E_h,ges) und der Satz dazu (bleibt in „Prüfung“)
+function totalAngle(ctx, names, poly, Ev, Eh) {
+  if (!(nn(Eh) > 0)) return '';
+  const calc = (Math.atan2(nn(Ev), nn(Eh)) * 180) / Math.PI; // mit den gezeigten Zahlen
+  const value = (Math.atan2(poly.Ev, poly.Eh) * 180) / Math.PI;
+  return sk('E thetaAll', eq(chain(names.thetaAll, [`\\arctan\\dfrac{${names.V}}{${names.tot}}`, `\\arctan\\dfrac{${Ev}}{${Eh}}`], calc, at(ctx, value), '^{\\circ}')))
+    + given(L(`${names.thetaHtml} ist die Neigung des Bodenanteils. Der Wasserdruck wirkt waagrecht und wird nicht zerlegt; darum ist die Resultierende ${names.html.R} flacher geneigt (${names.thetaAllHtml}).`,
+      `${names.thetaHtml} is the inclination of the soil part. The water pressure acts horizontally and is not resolved; the resultant ${names.html.R} is therefore inclined less (${names.thetaAllHtml}).`));
+}
+
+const upwardGiven = (names) => given(L(`${names.html.V} ist negativ: Der senkrechte Anteil wirkt auf die Wand nach oben (${names.html.R} ist nach oben geneigt).`,
+  `${names.html.V} is negative: the vertical component acts upwards on the wall (${names.html.R} is inclined upwards).`));
+
+function polygonStep(ctx, kind, poly, side) {
+  const UF = U.f();
+  const withWater = !!poly.withWater;
+  const names = polygonNames(kind, withWater);
   const ratio = finite(poly.deltaRatio) ? poly.deltaRatio : 0;
   const alpha = finite(poly.alpha) ? poly.alpha : 0;
-  const parts = (side && side.parts ? side.parts : []).filter((p) => p.h > 0);
-  if (poly.layered && Array.isArray(poly.items) && poly.items.length) return layeredPolygonStep(ctx, kind, poly, names, body);
-  // nur Schichten mit Erddruck zählen: haben die übrigen ein anderes φ, gilt das φ der tragenden Schichten
-  const phiOwn = Array.isArray(poly.items) && poly.items.length && parts.some((p) => Math.abs(p.phi - poly.items[0].phi) > EPS) ? poly.items[0].phi : null;
+  const sketchData = { kind, poly, side, water: withWater ? ctx.ep.water : null, model: ctx.model, decimals: ctx.d, fmt: sketchFmt(ctx) };
+  const totLine = (link = true) => (link ? (html) => sk('Eh W', html) : (html) => html)(eq(chain(names.tot, [`${names.h} + W`, `${vt(ctx, poly.Ehw)} + ${op(vt(ctx, poly.Ewater))}`], nn(vt(ctx, poly.Ehw)) + nn(vt(ctx, poly.Ewater)), vt(ctx, poly.Eh), UF)));
 
-  // mittlerer Reibungswinkel (nur nötig, wenn δ ≠ 0)
+  // Ohne Wandreibung und bei senkrechter Wand gibt es nichts zu zerlegen: eine Zeile, kein „Warum“ (Entscheid 06.12.2026)
+  if (Math.abs(ratio) <= EPS && Math.abs(alpha) <= EPS && Math.abs(poly.Ev) <= EPS) {
+    let body = given(kind === 'atRest'
+      ? L('Beim Ruhedruck gibt es keine Wandreibung (δ = 0°); bei senkrechter Wand (α = 0°) wirkt die Kraft waagrecht.', 'At rest there is no wall friction (δ = 0°); with a vertical wall (α = 0°) the force acts horizontally.')
+      : L('Ohne Wandreibung (δ = 0°) und bei senkrechter Wand (α = 0°) wirkt die Kraft waagrecht.', 'Without wall friction (δ = 0°) and with a vertical wall (α = 0°) the force acts horizontally.'));
+    // dieser Schritt hat keine Skizze: Zeilen ohne Verknüpfung (data-sk ohne Ziel sähe verknüpft aus)
+    if (withWater) body += totLine(false);
+    body += (res(`${names.R} = ${withWater ? names.tot : names.h} = ${underlined(`${vt(ctx, poly.E)}${UF}`)},\\qquad ${names.V} = ${underlined(`${vt(ctx, 0)}${UF}`)}`));
+    return step(++ctx.n, polygonTitle(kind), L('waagrecht, nichts zu zerlegen', 'horizontal, nothing to resolve'), body);
+  }
+
+  let body = note(kind === 'passive'
+    ? L('Die Wandreibung neigt auch die Kraft des Erdwiderstands. Aus der waagrechten Kraft werden die schräge Resultierende und ihr senkrechter Anteil.', 'Wall friction also inclines the passive force. The horizontal force gives the inclined resultant and its vertical component.')
+    : Math.abs(ratio) <= EPS
+      ? L('Ohne Wandreibung (δ = 0°) neigt nur die geneigte Wand die Kraft. Aus der waagrechten Kraft werden die Resultierende und ihr senkrechter Anteil.', 'Without wall friction (δ = 0°) only the inclined wall inclines the force. The horizontal force gives the resultant and its vertical component.')
+      : L('Die Wandreibung neigt die Erddruckkraft. Aus der waagrechten Kraft werden die schräge Resultierende und ihr senkrechter Anteil.', 'Wall friction inclines the earth pressure force. The horizontal force gives the inclined resultant and its vertical component.'));
+  const parts = (side && side.parts ? side.parts : []).filter((p) => p.h > 0);
+  if (poly.layered && Array.isArray(poly.items) && poly.items.length) return layeredPolygonStep(ctx, kind, poly, names, body, sketchData);
+
+  // Wandreibung: alle Schichten mit Erddruck haben hier dasselbe φ (sonst: layeredPolygonStep), kein φ_m nötig
   let deltaText;
-  if (Math.abs(ratio) > EPS && phiOwn !== null) {
-    const P = at(ctx, phiOwn);
-    body += note(L('Nur Schichten mit Erddruck zählen für die Neigung; sie haben alle denselben Reibungswinkel.', 'Only layers with earth pressure count for the inclination; they all have the same friction angle.'));
+  if (Math.abs(ratio) > EPS) {
+    const item = Array.isArray(poly.items) && poly.items.length ? poly.items[0] : null;
+    const phi = item ? item.phi : poly.phiMean;
+    const P = at(ctx, phi);
+    const layers = new Set(parts.map((p) => p.nr)).size;
+    if (item && parts.some((p) => Math.abs(p.phi - phi) > EPS)) {
+      body += given(L(`Nur Schichten mit Erddruck zählen für die Neigung; sie haben alle φ = ${htmlNum(P)}°.`, `Only layers with earth pressure count for the inclination; they all have φ = ${htmlNum(P)}°.`));
+    } else if (layers > 1) {
+      body += given(L(`φ = ${htmlNum(P)}° in allen Schichten: eine gemeinsame Richtung.`, `φ = ${htmlNum(P)}° in all layers: one common direction.`));
+    }
     deltaText = at(ctx, poly.delta);
     if (kind === 'passive') body += eq(chain(names.delta, ['-\\dfrac{\\varphi}{3}', `-\\dfrac{${dg(P)}}{3}`], -nn(P) / 3, deltaText, '^{\\circ}'));
     else body += eq(chain(names.delta, [`${ratioTex(ratio)} \\cdot \\varphi`, `${ratioTex(ratio)} \\cdot ${dg(P)}`], ratio * nn(P), deltaText, '^{\\circ}'));
-  } else if (Math.abs(ratio) > EPS) {
-    const phiM = at(ctx, poly.phiMean);
-    if (ctx.full && parts.length > 1) {
-      const num = parts.map((p) => `${it(p.phi)} \\cdot ${lt(ctx, p.h)}`).join(' + ');
-      const den = parts.map((p) => lt(ctx, p.h)).join(' + ');
-      const calc = parts.reduce((s, p) => s + nn(it(p.phi)) * nn(lt(ctx, p.h)), 0) / parts.reduce((s, p) => s + nn(lt(ctx, p.h)), 0);
-      body += eq(chain('\\varphi_{m}', ['\\dfrac{\\sum \\varphi_{i} \\cdot h_{i}}{\\sum h_{i}}', `\\dfrac{${num}}{${den}}`], calc, phiM, '^{\\circ}'));
-    } else {
-      body += eq(`\\varphi_{m} = ${dg(phiM)}`);
-    }
-    deltaText = at(ctx, poly.delta);
-    if (kind === 'passive') {
-      body += eq(chain(names.delta, ['-\\dfrac{\\varphi_{m}}{3}', `-\\dfrac{${dg(phiM)}}{3}`], -nn(phiM) / 3, deltaText, '^{\\circ}'));
-    } else {
-      body += eq(chain(names.delta, [`${ratioTex(ratio)} \\cdot \\varphi_{m}`, `${ratioTex(ratio)} \\cdot ${dg(phiM)}`], ratio * nn(phiM), deltaText, '^{\\circ}'));
-    }
   } else {
     deltaText = '0';
     body += eq(`${names.delta} = ${dg('0')}`);
   }
   const aText = trimmed(alpha, 3);
   const thetaText = at(ctx, poly.theta);
-  body += eq(chain(names.theta, [`${names.delta} - ${names.alpha}`, `${dg(deltaText)} - ${dop(aText)}`], nn(deltaText) - nn(aText), thetaText, '^{\\circ}'));
+  body += sk('theta', eq(chain(names.theta, [`${names.delta} - ${names.alpha}`, `${dg(deltaText)} - ${dop(aText)}`], nn(deltaText) - nn(aText), thetaText, '^{\\circ}')));
 
-  const withWater = !!poly.withWater;
-  if (withWater) {
-    body += eq(chain(names.tot, [`${names.h} + W`, `${vt(ctx, poly.Ehw)} + ${op(vt(ctx, poly.Ewater))}`], nn(vt(ctx, poly.Ehw)) + nn(vt(ctx, poly.Ewater)), vt(ctx, poly.Eh), UF));
-  }
+  if (withWater) body += totLine();
   const thetaZero = Math.abs(poly.theta) <= EPS;
   if (thetaZero) {
-    body += res(`${names.R} = ${withWater ? names.tot : names.h} = ${underlined(`${vt(ctx, poly.E)}${UF}`)}`);
-    body += res(`${names.V} = ${underlined(`${vt(ctx, 0)}${UF}`)}`);
+    body += sk('E Eh', res(`${names.R} = ${withWater ? names.tot : names.h} = ${underlined(`${vt(ctx, poly.E)}${UF}`)}`));
+    body += sk('Ev', res(`${names.V} = ${underlined(`${vt(ctx, 0)}${UF}`)}`));
   } else if (!withWater) {
     const Eh = vt(ctx, poly.Eh);
     const E = vt(ctx, poly.E);
-    body += res(chain(names.R, [`\\dfrac{${names.h}}{\\cos ${names.theta}}`, `\\dfrac{${Eh}}{\\cos(${dg(thetaText)})}`], nn(Eh) / cosd(nn(thetaText)), E, UF, true));
-    body += res(chain(names.V, [`${names.R} \\cdot \\sin ${names.theta}`, `${E} \\cdot \\sin(${dg(thetaText)})`], nn(E) * sind(nn(thetaText)), vt(ctx, poly.Ev), UF, true));
+    body += sk('E', res(chain(names.R, [`\\dfrac{${names.h}}{\\cos ${names.theta}}`, `\\dfrac{${Eh}}{\\cos(${dg(thetaText)})}`], nn(Eh) / cosd(nn(thetaText)), E, UF, true)));
+    body += sk('Ev', res(chain(names.V, [`${names.R} \\cdot \\sin ${names.theta}`, `${E} \\cdot \\sin(${dg(thetaText)})`], nn(E) * sind(nn(thetaText)), vt(ctx, poly.Ev), UF, true)));
+    if (poly.Ev < -EPS) body += upwardGiven(names);
   } else {
-    // mit Wasser: nur der Bodenanteil wird mit θ zerlegt, das Wasser wirkt waagrecht
+    // mit Wasser: nur der Bodenanteil wird mit θ_Boden zerlegt, das Wasser wirkt waagrecht
     const Ehw = vt(ctx, poly.Ehw);
-    const Er = vt(ctx, finite(poly.Ereib) ? poly.Ereib : poly.Ehw / cosd(poly.theta));
+    const Er = st(ctx, finite(poly.Ereib) ? poly.Ereib : poly.Ehw / cosd(poly.theta));
     const Ev = vt(ctx, poly.Ev);
     const Eh = vt(ctx, poly.Eh);
-    body += eq(chain(names.soil, [`\\dfrac{${names.h}}{\\cos ${names.theta}}`, `\\dfrac{${Ehw}}{\\cos(${dg(thetaText)})}`], nn(Ehw) / cosd(nn(thetaText)), Er, UF));
-    body += res(chain(names.V, [`${names.soil} \\cdot \\sin ${names.theta}`, `${Er} \\cdot \\sin(${dg(thetaText)})`], nn(Er) * sind(nn(thetaText)), Ev, UF, true));
-    body += res(chain(names.R, [`\\sqrt{${names.tot}^{2} + ${names.V}^{2}}`, `\\sqrt{${op(Eh)}^{2} + ${op(Ev)}^{2}}`], Math.sqrt(nn(Eh) ** 2 + nn(Ev) ** 2), vt(ctx, poly.E), UF, true));
-    body += note(L('Der Wasserdruck wirkt waagrecht und wird nicht zerlegt; der senkrechte Anteil kommt nur aus dem Boden.', 'The water pressure acts horizontally and is not resolved; the vertical component comes from the soil only.'));
+    body += sk('Es', eq(chain(names.soil, [`\\dfrac{${names.h}}{\\cos ${names.theta}}`, `\\dfrac{${Ehw}}{\\cos(${dg(thetaText)})}`], nn(Ehw) / cosd(nn(thetaText)), Er, UF)));
+    body += sk('Ev', res(chain(names.V, [`${names.soil} \\cdot \\sin ${names.theta}`, `${Er} \\cdot \\sin(${dg(thetaText)})`], nn(Er) * sind(nn(thetaText)), Ev, UF, true)));
+    body += sk('E', res(chain(names.R, [`\\sqrt{${names.tot}^{2} + ${names.V}^{2}}`, `\\sqrt{${op(Eh)}^{2} + ${op(Ev)}^{2}}`], Math.sqrt(nn(Eh) ** 2 + nn(Ev) ** 2), vt(ctx, poly.E), UF, true)));
+    body += totalAngle(ctx, names, poly, Ev, Eh);
   }
   if (ctx.explain) {
     body += why(L('Warum ist die Kraft geneigt?', 'Why is the force inclined?'), [
       kind === 'passive'
-        ? L('Beim Erdwiderstand wird der Boden vor der Wand nach oben geschoben; die Wandreibung wirkt deshalb nach unten, δ<sub>p</sub> ist negativ.', 'For passive resistance the soil in front of the wall is pushed upwards; wall friction therefore acts downwards, δ<sub>p</sub> is negative.')
+        ? L('Beim Erdwiderstand wird der Boden vor der Wand nach oben geschoben; die Wandreibung wirkt deshalb in die andere Richtung, δ<sub>p</sub> ist negativ.', 'For passive resistance the soil in front of the wall is pushed upwards; wall friction therefore acts in the other direction, δ<sub>p</sub> is negative.')
         : kind === 'atRest'
           ? L('Beim Ruhedruck bewegt sich nichts: Es gibt keine Wandreibung, δ = 0. Nur eine geneigte Wand (α) neigt die Kraft.', 'At rest nothing moves: there is no wall friction, δ = 0. Only an inclined wall (α) inclines the force.')
-          : L('Der Erdkeil rutscht hinter der Wand nach unten und reibt dabei an der Wand. Darum ist die Erddruckkraft um den Wandreibungswinkel δ geneigt.', 'The soil wedge slides down behind the wall and rubs against it. This is why the earth pressure force is inclined by the wall friction angle δ.'),
-      Math.abs(ratio) > EPS ? L('Damit es eine gemeinsame Richtung gibt, wird φ<sub>m</sub> gebildet: die Reibungswinkel der Schichten, gewichtet mit ihrer Höhe.', 'To get one common direction, φ<sub>m</sub> is formed: the friction angles of the layers, weighted by their heights.') : '',
+          : Math.abs(ratio) <= EPS
+            ? L('Ohne Wandreibung steht die Kraft senkrecht auf der Wand. Ist die Wand geneigt (α), ist es auch die Kraft.', 'Without wall friction the force is perpendicular to the wall. If the wall is inclined (α), so is the force.')
+            : L('Der Erdkeil rutscht hinter der Wand nach unten und reibt dabei an der Wand. Darum ist die Erddruckkraft um den Wandreibungswinkel δ geneigt.', 'The soil wedge slides down behind the wall and rubs against it. This is why the earth pressure force is inclined by the wall friction angle δ.'),
       L('Mit der Wandneigung α ist der Winkel gegen die Waagrechte θ = δ − α. Die Resultierende ist E = E<sub>h</sub> / cos θ, ihr senkrechter Anteil E<sub>v</sub> = E · sin θ.', 'With the wall inclination α the angle to the horizontal is θ = δ − α. The resultant is E = E<sub>h</sub> / cos θ, its vertical component E<sub>v</sub> = E · sin θ.'),
     ]);
   }
-  return step(++ctx.n, polygonTitle(kind), L('Neigung und Zerlegung der Resultierenden', 'inclination and resolution of the resultant'), body);
+  const html = step(++ctx.n, polygonTitle(kind), L('Neigung und Zerlegung der Resultierenden', 'inclination and resolution of the resultant'), body);
+  return withSketch(html, ctx.sketch, 'polygon', sketchData);
 }
-
-const polygonTitle = (kind) => (kind === 'passive' ? L('Kräfteparallelogramm Erdwiderstand', 'Force parallelogram, passive')
-  : kind === 'atRest' ? L('Kräfteparallelogramm Ruhedruck', 'Force parallelogram, at rest')
-    : L('Kräfteparallelogramm Erddruck', 'Force parallelogram, active'));
 
 // Schichten mit verschiedenen Wandreibungswinkeln: jede Teilkraft mit ihrem eigenen δ_i zerlegen,
 // E_v = Σ E_h,i · tan(δ_i − α) (earth-pressure.js, Poly.items), dann E = √(E_h² + E_v²)
-function layeredPolygonStep(ctx, kind, poly, names, intro) {
+function layeredPolygonStep(ctx, kind, poly, names, intro, sketchData) {
   const UF = U.f();
   const ratio = poly.deltaRatio;
   const aText = trimmed(finite(poly.alpha) ? poly.alpha : 0, 3);
   const vTag = { active: 'av', passive: 'pv', atRest: '0v' }[kind];
-  const dSym = (item) => (kind === 'passive' ? `\\delta_{p,${partLabel(item)}}` : `\\delta_{${partLabel(item)}}`);
+  // δ gehört zur Bodenschicht (Nummer), nicht zur Teilschicht: einmal je Schicht, auch wenn das GWS sie teilt
+  const dSym = (item) => (kind === 'passive' ? `\\delta_{p,${item.nr}}` : `\\delta_{${item.nr}}`);
   let body = intro;
   body += note(L('Die Schichten haben verschiedene Reibungswinkel und damit verschiedene Wandreibungswinkel δ<sub>i</sub>. Jede Teilkraft wird mit ihrem eigenen Winkel zerlegt.',
     'The layers have different friction angles and therefore different wall friction angles δ<sub>i</sub>. Each partial force is resolved with its own angle.'));
+  const shownDelta = new Set();
+  for (const item of poly.items) {
+    if (shownDelta.has(item.nr)) continue;
+    shownDelta.add(item.nr);
+    const P = it(item.phi);
+    const pieces = poly.items.filter((o) => o.nr === item.nr);
+    const forParts = pieces.length > 1 ? `\\allowbreak \\text{(${L('für', 'for')} ${pieces.map((o) => partLabel(o)).join(L(' und ', ' and '))})}` : '';
+    body += eq(`${chain(dSym(item), [`${kind === 'passive' ? '-\\dfrac{1}{3}' : ratioTex(ratio)} \\cdot ${dg(P)}`], (kind === 'passive' ? -1 / 3 : ratio) * nn(P), at(ctx, item.delta), '^{\\circ}')}${forParts}`);
+  }
   const terms = [];
   for (const item of poly.items) {
     const label = partLabel(item);
     const dText = at(ctx, item.delta);
-    const P = it(item.phi);
-    body += eq(chain(dSym(item), [`${kind === 'passive' ? '-\\dfrac{1}{3}' : ratioTex(ratio)} \\cdot ${dg(P)}`], (kind === 'passive' ? -1 / 3 : ratio) * nn(P), dText, '^{\\circ}'));
     const Eh = vt(ctx, item.Eh);
-    const Ev = vt(ctx, item.Ev);
+    const Ev = st(ctx, item.Ev); // Zwischenwert
     const hSym = ESym(tagOf(kind, item));
     const vSym = `E_{\\text{${vTag}${label}}}`;
-    body += eq(chain(vSym, [`${hSym} \\cdot \\tan(${dSym(item)} - ${names.alpha})`, `${Eh} \\cdot \\tan(${dg(dText)} - ${dop(aText)})`], nn(Eh) * tand(nn(dText) - nn(aText)), Ev, UF));
+    body += sk('Ev', eq(chain(vSym, [`${hSym} \\cdot \\tan(${dSym(item)} - ${names.alpha})`, `${Eh} \\cdot \\tan(${dg(dText)} - ${dop(aText)})`], nn(Eh) * tand(nn(dText) - nn(aText)), Ev, UF)));
     terms.push({ vSym, Ev });
   }
   const Evt = vt(ctx, poly.Ev);
-  body += res(chain(names.V, [terms.map((t) => t.vSym).join(' + '), terms.map((t, i) => (i ? op(t.Ev) : t.Ev)).join(' + ')], terms.reduce((s, t) => s + nn(t.Ev), 0), Evt, UF, true));
+  body += sk('Ev', res(chain(names.V, [terms.map((t) => t.vSym).join(' + '), terms.map((t, i) => (i ? op(t.Ev) : t.Ev)).join(' + ')], terms.reduce((s, t) => s + nn(t.Ev), 0), Evt, UF, true)));
+  if (poly.Ev < -EPS) body += upwardGiven(names);
   const withWater = !!poly.withWater;
   const Eh = vt(ctx, poly.Eh);
   if (withWater) {
-    body += eq(chain(names.tot, [`${names.h} + W`, `${vt(ctx, poly.Ehw)} + ${op(vt(ctx, poly.Ewater))}`], nn(vt(ctx, poly.Ehw)) + nn(vt(ctx, poly.Ewater)), Eh, UF));
+    body += sk('Eh W', eq(chain(names.tot, [`${names.h} + W`, `${vt(ctx, poly.Ehw)} + ${op(vt(ctx, poly.Ewater))}`], nn(vt(ctx, poly.Ehw)) + nn(vt(ctx, poly.Ewater)), Eh, UF)));
   }
   const hName = withWater ? names.tot : names.h;
-  body += res(chain(names.R, [`\\sqrt{${hName}^{2} + ${names.V}^{2}}`, `\\sqrt{${op(Eh)}^{2} + ${op(Evt)}^{2}}`], Math.sqrt(nn(Eh) ** 2 + nn(Evt) ** 2), vt(ctx, poly.E), UF, true));
+  body += sk('E', res(chain(names.R, [`\\sqrt{${hName}^{2} + ${names.V}^{2}}`, `\\sqrt{${op(Eh)}^{2} + ${op(Evt)}^{2}}`], Math.sqrt(nn(Eh) ** 2 + nn(Evt) ** 2), vt(ctx, poly.E), UF, true)));
   const Ehw = vt(ctx, poly.Ehw);
   if (nn(Ehw) > 0) {
-    body += eq(chain(names.theta, [`\\arctan\\dfrac{${names.V}}{${names.h}}`, `\\arctan\\dfrac{${Evt}}{${Ehw}}`], (Math.atan(nn(Evt) / nn(Ehw)) * 180) / Math.PI, at(ctx, poly.theta), '^{\\circ}'));
+    body += sk('theta', eq(chain(names.theta, [`\\arctan\\dfrac{${names.V}}{${names.h}}`, `\\arctan\\dfrac{${Evt}}{${Ehw}}`], (Math.atan(nn(Evt) / nn(Ehw)) * 180) / Math.PI, at(ctx, poly.theta), '^{\\circ}')));
   }
-  if (withWater) body += note(L('Der Wasserdruck wirkt waagrecht und wird nicht zerlegt; der senkrechte Anteil kommt nur aus dem Boden.', 'The water pressure acts horizontally and is not resolved; the vertical component comes from the soil only.'));
+  if (withWater) body += totalAngle(ctx, names, poly, Evt, Eh);
   if (ctx.explain) {
     body += why(L('Warum je Schicht?', 'Why layer by layer?'), [
       L('Die Wandreibung hängt vom Reibungswinkel der Schicht ab: δ<sub>i</sub> = δ/φ · φ<sub>i</sub>. Jede Teilkraft E<sub>h,i</sub> ist deshalb um ihren eigenen Winkel θ<sub>i</sub> = δ<sub>i</sub> − α geneigt.',
         'The wall friction depends on the friction angle of the layer: δ<sub>i</sub> = δ/φ · φ<sub>i</sub>. Each partial force E<sub>h,i</sub> is therefore inclined by its own angle θ<sub>i</sub> = δ<sub>i</sub> − α.'),
-      L('Die senkrechten Anteile E<sub>h,i</sub> · tan θ<sub>i</sub> werden addiert; die Resultierende folgt aus der waagrechten und der senkrechten Summe. θ ist ihre Neigung gegen die Waagrechte.',
-        'The vertical components E<sub>h,i</sub> · tan θ<sub>i</sub> are added; the resultant follows from the horizontal and the vertical sum. θ is its inclination to the horizontal.'),
+      withWater
+        ? L(`Die senkrechten Anteile E<sub>h,i</sub> · tan θ<sub>i</sub> werden addiert. ${names.thetaHtml} ist die Neigung des Bodenanteils allein; mit dem waagrechten Wasserdruck ist die Resultierende flacher (${names.thetaAllHtml}).`,
+          `The vertical components E<sub>h,i</sub> · tan θ<sub>i</sub> are added. ${names.thetaHtml} is the inclination of the soil part alone; with the horizontal water pressure the resultant is flatter (${names.thetaAllHtml}).`)
+        : L('Die senkrechten Anteile E<sub>h,i</sub> · tan θ<sub>i</sub> werden addiert; die Resultierende folgt aus der waagrechten und der senkrechten Summe. θ ist ihre Neigung gegen die Waagrechte.',
+          'The vertical components E<sub>h,i</sub> · tan θ<sub>i</sub> are added; the resultant follows from the horizontal and the vertical sum. θ is its inclination to the horizontal.'),
     ]);
   }
-  return step(++ctx.n, polygonTitle(kind), L('Neigung und Zerlegung je Schicht', 'inclination and resolution layer by layer'), body);
+  const html = step(++ctx.n, polygonTitle(kind), L('Neigung und Zerlegung je Schicht', 'inclination and resolution layer by layer'), body);
+  return withSketch(html, ctx.sketch, 'polygon', sketchData);
 }
 
 // ---------------------------------------------------------------- E_ph / E_ah
@@ -885,7 +994,9 @@ function layeredPolygonStep(ctx, kind, poly, names, intro) {
 function ratioStep(ctx, ratio) {
   const W = words();
   const poly = ctx.ep.polygon && ctx.ep.polygon.active;
-  const den = poly && poly.withWater ? `E_{\\text{ah,${W.tot}}}` : 'E_{\\text{ah}}';
+  const water = !!(poly && poly.withWater);
+  const den = water ? `E_{\\text{ah,${W.tot}}}` : 'E_{\\text{ah}}';
+  const denHtml = water ? `E<sub>ah,${W.tot}</sub>` : 'E<sub>ah</sub>';
   const Eph = vt(ctx, ratio.Eph);
   const Eah = vt(ctx, ratio.Eah);
   // so viele Stellen, dass Zahl und Urteil zusammenpassen (keine „1.35 < 1.35“)
@@ -894,18 +1005,21 @@ function ratioStep(ctx, ratio) {
   const req = shown.limit;
   const ok = !!ratio.ok;
   let body = note(L('Der Erdwiderstand vor der Wand muss den aktiven Erddruck mit Reserve übertreffen.', 'The passive resistance in front of the wall must exceed the active earth pressure with a reserve.'));
-  body += res(`\\dfrac{E_{\\text{ph}}}{${den}} = \\dfrac{${Eph}}{${Eah}} ${relation(nn(Eph) / nn(Eah), value)} {${underlined(value)} ${ok ? '\\ge' : '<'} ${req}${checkMark(ok)}}`);
+  if (water) {
+    body += given(L(`Auf der aktiven Seite zählt der Wasserdruck mit: ${denHtml} = E<sub>ah</sub> + W = ${htmlNum(Eah)} kN/m.`, `On the active side the water pressure is included: ${denHtml} = E<sub>ah</sub> + W = ${htmlNum(Eah)} kN/m.`));
+  }
+  body += sk('Eph Eah', res(`\\dfrac{E_{\\text{ph}}}{${den}} = \\dfrac{${Eph}}{${Eah}} ${relation(nn(Eph) / nn(Eah), value)} {${underlined(value)} ${ok ? '\\ge' : '<'} ${req}${checkMark(ok)}}`), Boolean(ok));
   body += note(ok
     ? L('Der Erdwiderstand reicht: Das verlangte Verhältnis ist eingehalten.', 'The passive resistance is sufficient: the required ratio is met.')
     : L('Der Erdwiderstand reicht nicht: Das verlangte Verhältnis ist nicht eingehalten.', 'The passive resistance is not sufficient: the required ratio is not met.'));
   if (ctx.explain) {
     body += why(L('Warum eine Reserve?', 'Why a reserve?'), [
-      L(`Der Erdwiderstand ist erst bei einer grossen Verschiebung der Wand voll geweckt. Damit die Wand ruhig steht, muss er den aktiven Erddruck deutlich übertreffen: verlangt ist E<sub>ph</sub> / E<sub>ah</sub> ≥ ${req}.`,
-        `The passive resistance is fully mobilised only after a large displacement of the wall. For the wall to stay put it must clearly exceed the active earth pressure: required is E<sub>ph</sub> / E<sub>ah</sub> ≥ ${req}.`),
-      poly && poly.withWater ? L('Auf der aktiven Seite zählt der Wasserdruck mit.', 'On the active side the water pressure is included.') : '',
+      L(`Der Erdwiderstand ist erst bei einer grossen Verschiebung der Wand voll geweckt. Damit die Wand ruhig steht, muss er den aktiven Erddruck deutlich übertreffen: verlangt ist E<sub>ph</sub> / ${denHtml} ≥ ${req}.`,
+        `The passive resistance is fully mobilised only after a large displacement of the wall. For the wall to stay put it must clearly exceed the active earth pressure: required is E<sub>ph</sub> / ${denHtml} ≥ ${req}.`),
     ]);
   }
-  return step(++ctx.n, L('Nachweis Erdwiderstand', 'Check of passive earth resistance'), `E<sub>ph</sub> / E<sub>ah</sub> ≥ ${req}`, body);
+  const html = step(++ctx.n, L('Nachweis Erdwiderstand', 'Check of passive earth resistance'), `E<sub>ph</sub> / ${denHtml} ≥ ${req}`, body);
+  return withSketch(html, ctx.sketch, 'ratio', { ep: ctx.ep, model: ctx.model, decimals: ctx.d, shown: { value, req } });
 }
 
 // ---------------------------------------------------------------- Lösungswege der anderen Bereiche
@@ -942,13 +1056,25 @@ function earthSteps(ctx) {
   const mainKind = ep.atRest ? 'atRest' : 'active';
   const main = ep[mainKind];
   const list = (side) => (side && Array.isArray(side.parts) ? side.parts : []);
-  if (list(main).length) blocks.push(...sideSteps(ctx, mainKind, main));
-  if (list(ep.passive).length) blocks.push(...sideSteps(ctx, 'passive', ep.passive));
-  if (ep.water && list(ep.water).length) blocks.push(waterStep(ctx, ep.water));
+  // Abschnitte: [Schlüssel, Titel oder '', Schritte]. Zwischentitel (solution-parts.js) bei Erddruck/Ruhedruck nur,
+  // wenn sie wirklich gliedern (mindestens zwei Abschnitte); im Modus Stützmauer (ctx.wallParts) vor jeder Gruppe –
+  // solution-wall.js ordnet die Erddruck-Schritte nach „Abmessungen“ ein.
+  const sections = [];
+  if (list(main).length) sections.push(['earth', mainKind === 'atRest' ? L('Ruhedruck', 'Earth pressure at rest') : '', sideSteps(ctx, mainKind, main)]);
+  if (list(ep.passive).length) sections.push(['passive', '', sideSteps(ctx, 'passive', ep.passive)]);
+  if (ep.water && list(ep.water).length) sections.push(['water', '', [waterStep(ctx, ep.water)]]);
   const polygon = ep.polygon || {};
-  if (polygon[mainKind] && main) blocks.push(polygonStep(ctx, mainKind, polygon[mainKind], main));
-  if (polygon.passive && ep.passive) blocks.push(polygonStep(ctx, 'passive', polygon.passive, ep.passive));
-  if (ep.ratio && finite(ep.ratio.value) && ctx.area !== 'wall') blocks.push(ratioStep(ctx, ep.ratio));
+  const forces = [];
+  // Stützmauer (ctx.noPolygon): ohne Kräfteparallelogramme – die Nachweise brauchen nur die waagrechten Anteile
+  if (!ctx.noPolygon && polygon[mainKind] && main) forces.push(polygonStep(ctx, mainKind, polygon[mainKind], main));
+  if (!ctx.noPolygon && polygon.passive && ep.passive) forces.push(polygonStep(ctx, 'passive', polygon.passive, ep.passive));
+  if (forces.length) sections.push(['polygon', L('Resultierende und Zerlegung', 'Resultants and components'), forces]);
+  if (ep.ratio && finite(ep.ratio.value) && ctx.area !== 'wall') sections.push(['check', '', [ratioStep(ctx, ep.ratio)]]);
+  const titled = ctx.wallParts ? true : ctx.area !== 'wall' && sections.length > 1;
+  for (const [key, title, steps] of sections) {
+    if (titled) blocks.push(partHead(key, title || undefined));
+    blocks.push(...steps);
+  }
   return blocks;
 }
 
@@ -972,14 +1098,26 @@ export function renderSolution(model, ep, extra = {}, opts = {}) {
   if (ctx.area === 'sheetPile') {
     return foreignSolution(() => sheetSolution(model, ep, more.sheetPile, { mode: ctx.mode, decimals: ctx.d, start: 1, sketch: ctx.sketch }), 'sheet').html;
   }
+  if (ctx.area === 'wall') {
+    // Stützmauer: Schritt 1 „Abmessungen und Kippachse“, dann die Erddruck-Schritte (ohne Kräfteparallelogramme, mit
+    // Abschnittstiteln), dann Gewichte, Momente und Nachweise – wallSolution fügt die Erddruck-Schritte nach Schritt 1 ein
+    ctx.noPolygon = true;
+    ctx.wallParts = true;
+    let earthCount = 0;
+    const earth = (start) => {
+      ctx.n = start - 1;
+      const list = earthSteps(ctx);
+      earthCount = ctx.n - (start - 1);
+      return { html: list.join(''), steps: earthCount };
+    };
+    const wall = foreignSolution(() => wallSolution(model, ep, more.wall, { mode: ctx.mode, decimals: ctx.d, start: 1, sketch: ctx.sketch, earth }), 'wall');
+    ctx.n = wall.steps;
+    // Wenige Stellen: Endwerte wie in Kopf und Tabellen, Zwischenwerte mit drei gültigen Ziffern (Prüfrunde 3, M7)
+    return (ctx.d < 2 && earthCount ? roundingNote(ctx.d) : '') + wall.html;
+  }
   const blocks = earthSteps(ctx);
   // Wenige Stellen: Endwerte wie in Kopf und Tabellen, Zwischenwerte mit drei gültigen Ziffern (Prüfrunde 3, M7)
   if (ctx.d < 2 && blocks.length) blocks.unshift(roundingNote(ctx.d));
-  if (ctx.area === 'wall') {
-    const wall = foreignSolution(() => wallSolution(model, ep, more.wall, { mode: ctx.mode, decimals: ctx.d, start: ctx.n + 1, sketch: ctx.sketch }), 'wall');
-    ctx.n += wall.steps;
-    blocks.push(wall.html);
-  }
   if (!blocks.length) return blocked(L('Kein Erddruck: Die Schichten ergeben keine Kraft.', 'No earth pressure: the layers give no force.'));
   return blocks.join('');
 }

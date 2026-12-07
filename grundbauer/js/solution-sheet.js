@@ -18,8 +18,9 @@ import { message } from './messages.js';
 import { situationText } from './messages-sheet.js';
 import { verdictDigits } from './verdict.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
-import { step, eq, res, note, given, why, underlined, unit, relation, checkMark, subReq, subLim } from '../shared/steps.js';
+import { step, eq, res, tex, note, given, why, underlined, unit, relation, checkMark, subReq } from '../shared/steps.js';
 import { sketchOptions, sketchLast } from './solution-sketch.js';
+import { partHead } from './solution-parts.js';
 
 const MODES = ['overview', 'exam', 'explain'];
 const finite = (value) => typeof value === 'number' && Number.isFinite(value);
@@ -28,6 +29,35 @@ const finite = (value) => typeof value === 'number' && Number.isFinite(value);
 const subscripts = (html) => html.replace(/([A-Za-zΑ-Ωα-ω′]+)_([A-Za-z0-9α-ω]+(?:,[A-Za-z0-9]+)*)/g, '$1<sub>$2</sub>');
 export const tx = (de, en) => subscripts(escapeHtml(L(de, en)));
 
+// Verknüpfung Rechnung ↔ Skizze (Entscheid 9, 06.12.2026): Zeilen, die zu einem Teil der Skizze gehören, stehen in
+// <div data-sk="id …">; die Skizze desselben Schritts trägt dieselben Ids an <g data-sk="…">. Das Verhalten
+// (Hervorheben beim Darüberfahren) baut app.js/CSS; ohne das ändert der Rahmen nichts an der Darstellung.
+// verdict (true/false): Zeile mit Urteil eines Nachweises – data-verdict="ok|fail" für die Leiste der Skizze
+export const sk = (ids, html, verdict = null) => (html ? `<div class="gb-sk-row" data-sk="${ids}"${verdict === null ? '' : ` data-verdict="${verdict ? 'ok' : 'fail'}"`}>${html}</div>` : '');
+
+// Kurzes Stück einer Formel untrennbar machen: KaTeX bricht sonst nach jedem „+“ und „·“ um. \mathord{…} ist für
+// KaTeX ein einziges Zeichen; die Zeile bricht dann nur vor „=“ (shared/steps.js breakBeforeRelations). Lange Stücke
+// (Summen über viele Schichten) bleiben umbrechbar, sonst liefen sie am Handy aus der Spalte.
+const visibleLength = (t) => String(t).replace(/\\(?:dfrac|text|left|right|sqrt|underline|mathord)/g, '').replace(/\\cdot/g, '·').replace(/\\[a-zA-Z]+/g, 'x').replace(/[{}^_\\\s]/g, '').length;
+export const hold = (t) => (/[+\-]|\\cdot/.test(t) && !/\\allowbreak|\\qquad/.test(t) && visibleLength(t) <= 34 ? `\\mathord{${t}}` : t);
+// für Tests: Formel ohne die \mathord-Klammern von hold()
+export function unhold(source) {
+  let s = String(source);
+  for (;;) {
+    const at = s.indexOf('\\mathord{');
+    if (at < 0) return s;
+    let depth = 0;
+    let end = -1;
+    for (let i = at + 8; i < s.length; i++) {
+      if (s[i] === '\\') { i++; continue; }
+      if (s[i] === '{') depth++;
+      else if (s[i] === '}') { depth--; if (depth === 0) { end = i; break; } }
+    }
+    if (end < 0) return s;
+    s = s.slice(0, at) + s.slice(at + 9, end) + s.slice(end + 1);
+  }
+}
+
 // Eingabewert ohne überflüssige Nullen (γ = 19, φ = 32.5, α = 1.37)
 export const plainNum = (value) => {
   const r = Math.round(value * 1e6) / 1e6;
@@ -35,6 +65,34 @@ export const plainNum = (value) => {
 };
 // Teilsicherheitsbeiwert: 1.0 statt 1, sonst wie eingegeben (1.35)
 export const factorText = (value) => (Number.isInteger(value) ? value.toFixed(1) : plainNum(value));
+
+// Nachkommastellen für `sig` gültige Ziffern (0.000005076 braucht 9 für 4 Ziffern)
+export function sigDecimals(value, sig) {
+  if (!finite(value) || Math.abs(value) < 1e-12) return 0;
+  return Math.min(12, Math.max(0, sig - 1 - Math.floor(Math.log10(Math.abs(value)))));
+}
+// Zwischenwert (σ_v, Ordinaten, Teilkräfte, t₀): bei weniger als 2 Stellen mit mindestens 3 gültigen Ziffern
+// (höchstens 3 Nachkommastellen; Nullen über `decimals` hinaus fallen weg). Sonst stünde bei 0 Stellen
+// „0.346 · 2 = 1“ und „z = 0.2 + 0.3/3 · (0 + 2·1)/(0 + 1) = 0 m“ (Prüfrunde 3, M7).
+export function stepText(value, decimals) {
+  if (!finite(value) || decimals >= 2) return fixed(value, decimals);
+  const need = Math.min(3, sigDecimals(value, 3));
+  if (need <= decimals) return fixed(value, decimals);
+  const text = fixed(value, need);
+  // Nullen am Ende nur bei glatten Werten weglassen (0.5, 2); bei 0.1004 bleibt „0.100“
+  const cut = Math.abs(value - Number(text)) < 1e-9 * Math.max(1, Math.abs(value)) ? text.replace(/0+$/, '') : text;
+  const dot = cut.indexOf('.');
+  const shownDigits = dot < 0 ? 0 : cut.length - dot - 1;
+  return shownDigits <= decimals ? fixed(value, decimals) : cut;
+}
+// Zwischenwert im Rechenweg: ab 2 Stellen eine Stelle mehr als die Ergebnisse (Entscheid 06.12.2026: so gehen die
+// meisten Zeilen mit den gezeigten Zahlen genau auf); glatte Werte ohne die zusätzliche Null (67.00 statt 67.000).
+// Bei 0/1 Stellen wie stepText (drei gültige Ziffern).
+export function midText(value, decimals) {
+  if (!finite(value) || decimals < 2) return stepText(value, decimals);
+  const more = fixed(value, Math.min(decimals + 1, 5));
+  return more.endsWith('0') ? fixed(value, decimals) : more;
+}
 
 // Kontext: Stufe, Dezimalstellen, Schrittzähler
 export function solutionContext(opts = {}) {
@@ -45,7 +103,15 @@ export function solutionContext(opts = {}) {
   return { d: decimals, mid: Math.max(2, decimals), mode, explain: mode === 'explain', start, n: start - 1, blocks: [], sketch: sketchOptions(opts.sketch) };
 }
 
+// Abschnittstitel (solution-parts.js) vormerken: er erscheint vor dem nächsten Schritt – ein Abschnitt ohne Schritt
+// bekommt so keinen Titel
+const part = (ctx, key) => { ctx.part = key; };
+
 export function addStep(ctx, title, body, hint = '') {
+  if (ctx.part) {
+    ctx.blocks.push(partHead(ctx.part));
+    ctx.part = null;
+  }
   ctx.n += 1;
   ctx.blocks.push(step(ctx.n, title, hint, body));
 }
@@ -57,6 +123,30 @@ export function resultTex(lhs, middle, value, digits, u, calc) {
   const shown = fixed(value, digits);
   const rel = relation(calc, shown);
   return `${lhs} = ${middle ? `${middle} ${rel} ` : ''}${underlined(`${shown}${u ? unit(u) : ''}`)}`;
+}
+
+// Zwischenwert zum Weiterrechnen (H′, L_erf, M_max, G′): wie die Ergebnisse, bei 0/1 Stellen aber mit drei gültigen
+// Ziffern – sonst stünde „H′ = 4 m“ (H = 3.5 m) und „0.183 · 19 · 4³/6 ≈ 25“ (Prüfung 06.12.2026, A4)
+const mv = (ctx, value) => stepText(value, ctx.d);
+
+// Ergebniszeile der Spundwand: Rechnung als untrennbares Stück (hold); weicht der Zwischenwert vom Ergebnis mit den
+// gewählten Stellen ab (0/1 Stellen), steht beides da: „… = 3.5 m ≈ 4 m“. Weitergerechnet wird mit mv().
+function finalTex(ctx, lhs, middle, value, u, calc) {
+  const shown = fixed(value, ctx.d);
+  const mid = mv(ctx, value);
+  const un = u ? unit(u) : '';
+  if (mid === shown) return `${lhs} = ${middle ? `${hold(middle)} ${relation(calc, shown)} ` : ''}${underlined(`${shown}${un}`)}`;
+  return `${lhs} = ${middle ? `${hold(middle)} ${relation(calc, mid)} ` : ''}${mid}${un} \\approx ${underlined(`${shown}${un}`)}`;
+}
+
+// Zwei Zahlen für einen Vergleich „a ≥ b“ bzw. „a < b“: so viele Stellen, dass die gezeigten Zahlen zum Urteil passen
+function compareShown(a, b, ok, d) {
+  for (let dd = d; dd <= 4; dd++) {
+    const ta = length(a, dd);
+    const tb = fixed(b, dd);
+    if ((Number(ta) >= Number(tb)) === Boolean(ok)) return [ta, tb];
+  }
+  return [fixed(a, 4), fixed(b, 4)];
 }
 
 // Summe gezeigter Zahlen „a + b - c“ → { tex, calc } (Werte mit digits Stellen; leere Liste: „0“)
@@ -81,6 +171,13 @@ function hintStep(ctx, title, html) {
   addStep(ctx, title, given(html));
 }
 
+// Zeichen: Grundwasserspiegel als Tiefe unter OK Gelände (in Formeln ein Zeichen mit Index, kein kursives „GWS“)
+const zGws = () => `z_{\\text{${L('GWS', 'GWL')}}}`;
+const zGwsText = () => L('z_GWS', 'z_GWL');
+// zulässige Spannung: englisch „allow“ (das „lim“ aus shared/steps.js ist dafür unüblich)
+const subAllow = () => L('zul', 'allow');
+const skData = (ctx, sheet, more = {}) => ({ sheet, model: ctx.model, decimals: ctx.d, fmt: (v) => stepText(v, ctx.d), ...more });
+
 // ---------- einzelne Schritte ----------
 
 function soilStep(ctx, sheet) {
@@ -90,20 +187,38 @@ function soilStep(ctx, sheet) {
     'Kap. 8 gilt für eine senkrechte Wand, waagrechtes Gelände und bis zum Wandfuss einen einheitlichen Boden ohne Kohäsion.',
     'Chapter 8 applies to a vertical wall, level ground and one uniform cohesionless soil down to the wall toe.',
   ));
-  body += given(tx(
+  body += sk('H T', given(tx(
     `Wandhöhe H = ${length(sheet.H, d)} m, Einbindetiefe T = ${length(sheet.T, d)} m, Wandfuss H + T = ${length(toe, d)} m unter OK Gelände; ${sheet.anchored ? 'einfach verankert (Anker auf 0.2·H)' : 'unverankert'}.`,
-    `Wall height H = ${length(sheet.H, d)} m, embedment depth T = ${length(sheet.T, d)} m, wall toe H + T = ${length(toe, d)} m below ground level; ${sheet.anchored ? 'single anchored (anchor at 0.2·H)' : 'cantilever (no anchor)'}.`,
-  ));
+    `Wall height H = ${length(sheet.H, d)} m, embedment depth T = ${length(sheet.T, d)} m, wall toe H + T = ${length(toe, d)} m below ground level; ${sheet.anchored ? 'single-anchored (anchor at 0.2·H)' : 'cantilever (no anchor)'}.`,
+  )));
+  if (finite(sheet.gammaG) && sheet.gammaG > 0) {
+    body += given(tx(`Teilsicherheitsbeiwert γ_G = ${factorText(sheet.gammaG)} (Eingabe).`, `Partial factor γ_G = ${factorText(sheet.gammaG)} (input).`));
+  }
+  // geneigte Wand oder geneigtes Gelände: Kap. 8 gilt nicht, auch wenn der Boden passt
+  const tilt = sheet.errors.filter((e) => e.code === 'spAnglesNotZero');
   if (sheet.soil) {
-    body += eq(`\\varphi = ${plainNum(sheet.phi)}^\\circ,\\qquad \\gamma = ${plainNum(sheet.gamma)}${unit('kN/m^3')},\\qquad c = 0`);
-    body += note(tx(
+    body += sk('soil', eq(`\\varphi = ${plainNum(sheet.phi)}^\\circ,\\qquad \\gamma = ${plainNum(sheet.gamma)}${unit('kN/m^3')},\\qquad c = 0`));
+    body += note(tilt.length ? tx(
+      `Bis H + T = ${length(toe, d)} m haben alle Schichten dasselbe φ und dasselbe γ und keine Kohäsion: Der Boden passt.`,
+      `Down to H + T = ${length(toe, d)} m all layers have the same φ and γ and no cohesion: the soil fits.`,
+    ) : tx(
       `Bis H + T = ${length(toe, d)} m haben alle Schichten dasselbe φ und dasselbe γ und keine Kohäsion: Kap. 8 ist anwendbar.`,
       `Down to H + T = ${length(toe, d)} m all layers have the same φ and γ and no cohesion: chapter 8 applies.`,
     ));
+    if (tilt.length) body += sk('tilt', given(escapeHtml(L('Kap. 8 ist hier trotzdem nicht anwendbar:', 'Chapter 8 still does not apply here:'))) + given(htmlList(tilt, ctx.d)));
   } else {
     const soilErrors = sheet.errors.filter((e) => ['spCohesion', 'spLayered', 'spProfileGap', 'spAnglesNotZero', 'spValueInvalid'].includes(e.code));
-    body += given(`${escapeHtml(L('Kap. 8 ist hier nicht anwendbar:', 'Chapter 8 does not apply here:'))}<br>${htmlList(soilErrors.length ? soilErrors : sheet.errors, ctx.d)}`);
+    // eigener Absatz für die Gründe (kein „…anwendbar:Die Bemessung…“)
+    body += sk('soil', given(escapeHtml(L('Kap. 8 ist hier nicht anwendbar:', 'Chapter 8 does not apply here:'))) + given(htmlList(soilErrors.length ? soilErrors : sheet.errors, ctx.d)));
   }
+  // Ergebnis des Schritts (in der Übersicht neben dem Titel, Fable-Prüfung O7): Kap. 8 anwendbar oder nicht, kurz warum
+  body += sk('soil', applicableLine(sheet, tilt));
+  // Wasserdruck nur nennen, wenn Grundwasser über dem Wandfuss steht (sonst zeigt die Figur keinen)
+  const wet = finite(sheet.gws) && sheet.gws < toe;
+  body += note(tx(
+    `Die Erddruckfigur oben (E_ah, E_ph${wet ? ', Wasserdruck' : ''}) dient der Anschauung. Kap. 8 rechnet nicht mit diesen Kräften, sondern mit den Beiwerten α, β und δ.`,
+    `The earth pressure figure above (E_ah, E_ph${wet ? ', water pressure' : ''}) is for illustration. Chapter 8 does not use these forces but the coefficients α, β and δ.`,
+  ));
   if (ctx.explain) {
     body += why(tx('Warum ein einheitlicher Boden?', 'Why one uniform soil?'), [
       tx('Die Tabellen in Kap. 8 sind für einen Boden mit einem φ und einem γ aufgestellt. Für geschichteten oder bindigen Boden passt keine Tabellenzeile; dann wird der Erddruck schichtweise gerechnet.',
@@ -111,6 +226,21 @@ function soilStep(ctx, sheet) {
     ]);
   }
   addStep(ctx, L('Boden und Voraussetzungen (Kap. 8)', 'Soil and conditions (chapter 8)'), body);
+  ctx.soilNr = ctx.n; // auf diesen Schritt verweist der Schluss, wenn Kap. 8 nicht passt
+  sketchLast(ctx, 'sheetSystem', skData(ctx, sheet));
+}
+
+// Ergebniszeile in Textschrift: Marke (grün, mit bad rot) und grauer Zusatz
+const tagLine = (tag, what = '', bad = false, extra = '') => `<div class="sol-res gb-res-text${extra}"><b class="gb-case-tag${bad ? ' is-bad' : ''}">${escapeHtml(tag)}</b>${what ? ` <span class="gb-case-what">${escapeHtml(what)}</span>` : ''}</div>`;
+
+function applicableLine(sheet, tilt) {
+  if (sheet.soil && !tilt.length) return tagLine(L('Kap. 8 anwendbar', 'Chapter 8 applies'), L('einheitlicher Boden ohne Kohäsion', 'one uniform soil without cohesion'));
+  const codes = new Set(sheet.errors.map((e) => e.code));
+  const reasons = [];
+  if (codes.has('spCohesion')) reasons.push(L('Boden mit Kohäsion', 'soil with cohesion'));
+  if (codes.has('spLayered') || codes.has('spProfileGap')) reasons.push(L('Boden nicht einheitlich', 'soil not uniform'));
+  if (tilt.length) reasons.push(L('Wand oder Gelände geneigt', 'wall or ground inclined'));
+  return tagLine(L('Kap. 8 nicht anwendbar', 'Chapter 8 does not apply'), reasons.join(', '), true);
 }
 
 const CASE_TEXT = {
@@ -127,26 +257,35 @@ function caseStep(ctx, sheet) {
   const toe = length(sheet.H + sheet.T, d);
   const half = length(sheet.H / 2, d);
   const gws = finite(sheet.gws) ? length(sheet.gws, d) : null;
+  const z = zGws();
   let body = note(tx(
-    'Der Fall hängt davon ab, wo der Grundwasserspiegel (GWS) gegenüber Sohle und Wandfuss liegt. Er bestimmt, welche Spalte deiner Tabelle gilt.',
-    'The case depends on where the groundwater level (GWL) lies relative to the excavation base and the wall toe. It decides which column of your table applies.',
+    'Der Fall hängt davon ab, wo der Grundwasserspiegel gegenüber Sohle und Wandfuss liegt. Er bestimmt, welche Spalte deiner Tabelle gilt.',
+    'The case depends on where the groundwater level lies relative to the excavation base and the wall toe. It decides which column of your table applies.',
   ));
-  if (kase === 1 && gws === null) body += given(tx('Kein Grundwasser eingegeben.', 'No groundwater entered.'));
-  else if (kase === 1) body += eq(`${L('GWS', 'GWL')} = ${gws} > H + T = ${toe}${unit('m')}`);
-  else if (kase === 2) body += eq(`H = ${H} \\le ${L('GWS', 'GWL')} = ${gws} \\le H + T = ${toe}${unit('m')}`);
-  else if (kase === 3) body += eq(`\\dfrac{H}{2} = ${half} \\le ${L('GWS', 'GWL')} = ${gws} < H = ${H}${unit('m')}`);
-  else if (kase === 4) body += eq(`${L('GWS', 'GWL')} = ${gws} < \\dfrac{H}{2} = ${half}${unit('m')}`);
-  body += res(`\\text{${L('Fall', 'case')}}\\ ${kase}`);
-  if (CASE_TEXT[kase]) body += note(`${escapeHtml(L('Fall', 'Case'))} ${kase}: ${escapeHtml(CASE_TEXT[kase]())}.`);
+  if (gws === null) body += given(tx('Kein Grundwasser eingegeben.', 'No groundwater entered.'));
+  else body += given(tx(`Grundwasserspiegel ${zGwsText()} = ${gws} m unter OK Gelände.`, `Groundwater level ${zGwsText()} = ${gws} m below ground level.`));
+  let line = '';
+  if (kase === 1 && gws !== null) line = `${z} = ${gws} > H + T = ${toe}${unit('m')}`;
+  else if (kase === 2) line = `H = ${H} \\le ${z} = ${gws} \\le H + T = ${toe}${unit('m')}`;
+  else if (kase === 3) line = `\\dfrac{H}{2} = ${half} \\le ${z} = ${gws} < H = ${H}${unit('m')}`;
+  else if (kase === 4) line = `${z} = ${gws} < \\dfrac{H}{2} = ${half}${unit('m')}`;
+  if (line) body += sk('gws', eq(line));
+  // Ergebnis in der Textschrift (keine Formel): Marke „Fall 3“ und was er bedeutet
+  const caseText = CASE_TEXT[kase] ? ` <span class="gb-case-what">${escapeHtml(CASE_TEXT[kase]())}</span>` : '';
+  body += sk('case', `<div class="sol-res gb-res-text"><b class="gb-case-tag">${escapeHtml(L('Fall', 'Case'))} ${kase}</b>${caseText}</div>`);
+  // GWS auf oder nahe einer Fallgrenze: die Warnung der Rechnung gehört auch in den Lösungsweg
+  const near = sheet.warnings.filter((w) => w.code === 'spCaseNearBoundary');
+  if (near.length) body += given(htmlList(near, ctx.d));
   if (ctx.explain) {
     body += why(tx('Warum ein Grundwasserfall?', 'Why a groundwater case?'), [
       tx('Unter dem Grundwasser ist der Boden leichter (Auftrieb), dafür drückt das Wasser auf die Wand. Darum gibt es für jede Lage des Wasserspiegels eigene Beiwerte.',
         'Below the groundwater the soil is lighter (buoyancy), but the water pushes on the wall. That is why each position of the water level has its own coefficients.'),
-      tx('Fall 1: kein Wasser bis zum Wandfuss · Fall 2: H ≤ GWS ≤ H + T · Fall 3: H/2 ≤ GWS < H · Fall 4: GWS < H/2.',
-        'Case 1: no water down to the toe · case 2: H ≤ GWL ≤ H + T · case 3: H/2 ≤ GWL < H · case 4: GWL < H/2.'),
+      tx(`Fall 1: kein Wasser bis zum Wandfuss · Fall 2: H ≤ ${zGwsText()} ≤ H + T · Fall 3: H/2 ≤ ${zGwsText()} < H · Fall 4: ${zGwsText()} < H/2.`,
+        `Case 1: no water down to the toe · case 2: H ≤ ${zGwsText()} ≤ H + T · case 3: H/2 ≤ ${zGwsText()} < H · case 4: ${zGwsText()} < H/2.`),
     ]);
   }
   addStep(ctx, L('Grundwasserfall', 'Groundwater case'), body);
+  sketchLast(ctx, 'sheetCase', skData(ctx, sheet));
 }
 
 function heightStep(ctx, sheet) {
@@ -155,33 +294,43 @@ function heightStep(ctx, sheet) {
   const Htext = length(sheet.H, d);
   const qText = plainNum(q);
   const gText = plainNum(sheet.gamma);
-  const raw = Number(Htext) - 0.5 + Number(qText) / Number(gText);
+  // Kap. 8 schreibt die Auflast p; in der Eingabe und der grossen Skizze heisst sie q
+  let body = sk('p', given(tx(`Auflast wie in Kap. 8: p = q = ${qText} kN/m² (Terrainauflast).`, `Surcharge as in chapter 8: p = q = ${qText} kN/m² (surcharge on the ground).`)));
   if (sheet.qStandard) {
-    // Die Beiwerte aus Kap. 8 gelten für p = 10 kN/m²: keine Umrechnung
-    const body = note(tx(
-      `Die Beiwerte aus Kap. 8 gelten für eine Auflast p = 10 kN/m². Mit p = ${qText} kN/m² ist die fiktive Höhe gleich der Wandhöhe.`,
-      `The coefficients from chapter 8 apply to a surcharge p = 10 kN/m². With p = ${qText} kN/m² the fictitious height equals the wall height.`,
-    )) + res(resultTex(`H' = H`, '', sheet.Hfict, d, 'm'));
+    // Die Beiwerte aus Kap. 8 gelten für p = 10 kN/m²: keine Umrechnung (der Grund bleibt auch in „Prüfung“ stehen)
+    body += given(tx(
+      `Die Beiwerte aus Kap. 8 gelten für p = 10 kN/m²: keine Umrechnung, die fiktive Höhe ist die Wandhöhe.`,
+      `The coefficients from chapter 8 apply to p = 10 kN/m²: no conversion, the fictitious height equals the wall height.`,
+    ));
+    body += sk('Hf', res(finalTex(ctx, `H' = H`, '', sheet.Hfict, 'm')));
     addStep(ctx, L('Fiktive Höhe', 'Fictitious height'), body);
-    sketchLast(ctx, 'sheetHeight', { sheet, model: ctx.model, decimals: d });
+    sketchLast(ctx, 'sheetHeight', skData(ctx, sheet));
     return;
   }
-  let body = note(tx(
+  body += note(tx(
     'Die Beiwerte aus Kap. 8 gelten für eine Auflast von 10 kN/m². Für eine andere Auflast rechnet die App mit der fiktiven Höhe H′: Die Auflast p zählt wie eine zusätzliche Bodenschicht der Höhe p/γ.',
     'The coefficients from chapter 8 apply to a surcharge of 10 kN/m². For a different surcharge the app works with the fictitious height H′: the surcharge p counts like an additional soil layer of height p/γ.',
   ));
+  const pg = midText(q / sheet.gamma, Math.max(2, d));
+  body += sk('pg', eq(`\\dfrac{p}{\\gamma} = \\dfrac{${qText}}{${gText}} ${relation(Number(qText) / Number(gText), pg)} ${pg}${unit('m')}`));
+  const raw = Number(Htext) - 0.5 + Number(pg);
   const formula = `H' = H - 0.5 + \\dfrac{p}{\\gamma}`;
-  const numbers = `${Htext} - 0.5 + \\dfrac{${qText}}{${gText}}`;
-  if (raw < 0) body += res(resultTex(`H' = \\max\\left(0,\\ H - 0.5 + \\dfrac{p}{\\gamma}\\right)`, `\\max\\left(0,\\ ${numbers}\\right)`, sheet.Hfict, d, 'm', Math.max(0, raw)));
-  else body += res(resultTex(formula, numbers, sheet.Hfict, d, 'm', raw));
+  const numbers = `${Htext} - 0.5 + ${pg}`;
+  if (raw < 0) body += sk('Hf cut', res(finalTex(ctx, `H' = \\max\\left(0,\\ H - 0.5 + \\dfrac{p}{\\gamma}\\right)`, `\\max\\left(0,\\ ${numbers}\\right)`, sheet.Hfict, 'm', Math.max(0, raw))));
+  else body += sk('Hf cut', res(finalTex(ctx, formula, numbers, sheet.Hfict, 'm', raw)));
   if (ctx.explain) {
-    body += why(tx('Warum p/γ?', 'Why p/γ?'), [
-      tx(`Eine Auflast p = ${qText} kN/m² wiegt so viel wie eine Bodenschicht von p/γ Metern; darum zählt sie als zusätzliche Höhe. Der Abzug von 0.5 m gehört zur Formel aus Kap. 8.`,
-        `A surcharge p = ${qText} kN/m² weighs as much as a soil layer p/γ metres thick; that is why it counts as additional height. Subtracting 0.5 m is part of the formula from chapter 8.`),
+    body += why(tx('Warum − 0.5 m und + p/γ?', 'Why − 0.5 m and + p/γ?'), [
+      q > 0
+        ? tx(`Eine Auflast p = ${qText} kN/m² wiegt so viel wie eine Bodenschicht von p/γ Metern; darum zählt sie als zusätzliche Höhe.`,
+          `A surcharge p = ${qText} kN/m² weighs as much as a soil layer p/γ metres thick; that is why it counts as additional height.`)
+        : tx('Hier gibt es keine Auflast (p = 0): p/γ = 0, es bleibt nur der Abzug von 0.5 m.',
+          'There is no surcharge here (p = 0): p/γ = 0, only the 0.5 m deduction remains.'),
+      tx('Die Tabellen gelten schon für die übliche Terrainauflast von 10 kN/m². Bei γ ≈ 20 kN/m³ entspricht das etwa 0.5 m Boden. Darum werden 0.5 m abgezogen und die wirkliche Auflast als p/γ dazugezählt.',
+        'The tables already include the usual surcharge of 10 kN/m². With γ ≈ 20 kN/m³ this corresponds to about 0.5 m of soil. Therefore 0.5 m is subtracted and the actual surcharge is added as p/γ.'),
     ]);
   }
   addStep(ctx, L('Fiktive Höhe', 'Fictitious height'), body);
-  sketchLast(ctx, 'sheetHeight', { sheet, model: ctx.model, decimals: d });
+  sketchLast(ctx, 'sheetHeight', skData(ctx, sheet));
 }
 
 const GREEK = { alpha: '\\alpha', beta: '\\beta', delta: '\\delta' };
@@ -198,7 +347,7 @@ function coefficientStep(ctx, sheet) {
   const situation = sheet.situation && sheet.situation.key ? situationText(sheet.situation.key) : '–';
   let body = note(tx(
     'Die Beiwerte stehen in den Tabellen deiner Unterlage (Kap. 8). α gehört zur Länge, β zum Biegemoment, δ zur Ankerkraft.',
-    'The coefficients are in the tables of your course notes (chapter 8). α belongs to the length, β to the bending moment, δ to the anchor force.',
+    'The coefficients are in your course tables (chapter 8). α belongs to the length, β to the bending moment, δ to the anchor force.',
   ));
   body += given(escapeHtml(L(`Aus deiner Unterlage (Kap. 8) für ${situation}, eingegeben:`, `From your course table (chapter 8) for ${situation}, entered:`)));
   const parts = [];
@@ -211,9 +360,11 @@ function coefficientStep(ctx, sheet) {
       parts.push(`${GREEK[name]} = ${plainNum(value)}`);
     }
   }
-  if (parts.length) body += eq(parts.join(',\\qquad '));
+  // eingegebene Werte als Ergebnis des Schritts (Übersicht: neben dem Titel), in Textfarbe – es sind Eingaben
+  if (parts.length) body += sk('cell', `<div class="sol-res gb-res-given">${tex(parts.join(',\\qquad '))}</div>`);
   const missing = Array.isArray(coef.missing) ? coef.missing : [];
   if (missing.length) {
+    body += tagLine(L(`${nameList(missing)} ${missing.length > 1 ? 'fehlen' : 'fehlt'}`, `${nameList(missing)} missing`), '', true);
     body += given(escapeHtml(L(
       `Noch nicht eingegeben: ${nameList(missing)}. Lies ${missing.length > 1 ? 'sie' : 'den Wert'} in deiner Unterlage ab und trage ${missing.length > 1 ? 'sie' : 'ihn'} bei der Spundwand ein; bis dahin entfallen die Schritte, die ${missing.length > 1 ? 'sie brauchen' : 'ihn brauchen'}.`,
       `Not entered yet: ${nameList(missing)}. Read ${missing.length > 1 ? 'them' : 'the value'} from your course table and enter ${missing.length > 1 ? 'them' : 'it'} for the sheet pile wall; until then the steps that need ${missing.length > 1 ? 'them' : 'it'} are left out.`,
@@ -230,65 +381,73 @@ function coefficientStep(ctx, sheet) {
   if (ctx.explain) {
     body += why(tx('Warum stehen die Beiwerte nicht in der App?', 'Why are the coefficients not in the app?'), [
       tx('Die Tabellen gehören zu deiner Unterlage. Du liest die Werte für die Verankerung, den Grundwasserfall und φ dort ab; die App rechnet mit dem, was du eingibst.',
-        'The tables belong to your course notes. You read the values for the anchorage, the groundwater case and φ there; the app calculates with what you enter.'),
+        'The tables belong to your course material. You read the values for the anchorage, the groundwater case and φ there; the app calculates with what you enter.'),
     ]);
   }
   addStep(ctx, L('Beiwerte aus deiner Unterlage', 'Coefficients from your course table'), body);
+  sketchLast(ctx, 'sheetTable', skData(ctx, sheet));
 }
 
 function lengthStep(ctx, sheet) {
   const d = ctx.d;
   const gG = factorText(sheet.gammaG);
   const a = plainNum(sheet.coef.alpha);
-  const Hf = fixed(sheet.Hfict, d);
-  const Ltext = fixed(sheet.L, d);
+  const Hf = mv(ctx, sheet.Hfict);
+  const Ltext = mv(ctx, sheet.L);
   const Htext = length(sheet.H, d);
   const erf = subReq();
+  const Lsym = `L_{\\text{${erf}}}`;
+  const Tsym = `T_{\\text{${erf}}}`;
   let body = note(tx(
-    'Mit α folgt die nötige Länge der Wand ab OK Gelände bis zum Wandfuss. Ohne die freie Höhe H bleibt die Einbindetiefe unter der Sohle.',
-    'With α follows the required wall length from ground level down to the toe. Without the free height H the embedment depth below the excavation base remains.',
+    'α liefert die nötige Länge der Wand ab OK Gelände bis zum Wandfuss. Zieht man die freie Höhe H ab, bleibt die Einbindetiefe unter der Sohle.',
+    'α gives the required wall length from ground level down to the toe. Subtracting the retained height H leaves the embedment depth below the excavation base.',
   ));
-  body += res(resultTex(`L = \\gamma_G \\cdot \\alpha \\cdot H'`, `${gG} \\cdot ${a} \\cdot ${Hf}`, sheet.L, d, 'm', Number(gG) * Number(a) * Number(Hf)));
+  body += sk('L', res(finalTex(ctx, `${Lsym} = \\gamma_G \\cdot \\alpha \\cdot H'`, `${gG} \\cdot ${a} \\cdot ${Hf}`, sheet.L, 'm', Number(gG) * Number(a) * Number(Hf))));
   const tCalc = Number(Ltext) - Number(Htext);
-  if (tCalc >= 0) body += res(resultTex(`T_{\\text{${erf}}} = L - H`, `${Ltext} - ${Htext}`, sheet.Treq, d, 'm', tCalc));
-  else body += res(resultTex(`T_{\\text{${erf}}} = \\max(0,\\ L - H)`, `\\max(0,\\ ${Ltext} - ${Htext})`, sheet.Treq, d, 'm', Math.max(0, tCalc)));
-  const T = length(sheet.T, d);
+  if (tCalc >= 0) body += sk('T', res(finalTex(ctx, `${Tsym} = ${Lsym} - H`, `${Ltext} - ${Htext}`, sheet.Treq, 'm', tCalc)));
+  else body += sk('T', res(finalTex(ctx, `${Tsym} = \\max(0,\\ ${Lsym} - H)`, `\\max(0,\\ ${Ltext} - ${Htext})`, sheet.Treq, 'm', Math.max(0, tCalc))));
   if (finite(sheet.reserve)) {
-    body += note(sheet.reserve >= -1e-9
-      ? tx(`Eingegeben ist T = ${T} m; das reicht für die Spundwandbemessung (Reserve ${fixed(sheet.reserve, d)} m). Der hydraulische Grundbruch folgt weiter unten.`,
-        `The entered depth is T = ${T} m; this is enough for the sheet pile design (reserve ${fixed(sheet.reserve, d)} m). Hydraulic heave follows further below.`)
-      : tx(`Eingegeben ist T = ${T} m; für die Spundwandbemessung fehlen ${fixed(-sheet.reserve, d)} m.`,
-        `The entered depth is T = ${T} m; the sheet pile design needs ${fixed(-sheet.reserve, d)} m more.`));
+    // Vergleich mit der eingegebenen Tiefe als Zeile mit den gezeigten Zahlen (keine „Reserve“ aus ungerundeten Werten)
+    const ok = sheet.reserve >= -1e-9;
+    const [tIn, tReq] = compareShown(sheet.T, sheet.Treq, ok, d);
+    body += sk('Tin', eq(`T = ${tIn}${unit('m')} ${ok ? '\\ge' : '<'} ${hold(`${Tsym} = ${tReq}${unit('m')}${checkMark(ok)}`)}`), ok);
+    body += note(ok
+      ? tx('Die eingegebene Einbindetiefe reicht für die Bemessung nach Kap. 8. Der hydraulische Grundbruch folgt weiter unten.',
+        'The entered embedment depth is enough for the design to chapter 8. Hydraulic heave follows further below.')
+      : tx('Die eingegebene Einbindetiefe reicht für die Bemessung nach Kap. 8 nicht.',
+        'The entered embedment depth is not enough for the design to chapter 8.'));
   }
   if (ctx.explain) {
-    body += why(tx('Warum zuerst L und dann T?', 'Why first L and then T?'), [
-      tx('Die Tabelle liefert die ganze nötige Länge ab Gelände. Die Einbindetiefe ist nur der Teil unter der Sohle: T = L − H.',
-        'The table gives the whole required length from ground level. The embedment depth is only the part below the excavation base: T = L − H.'),
+    body += why(tx('Warum zuerst L_erf und dann T_erf?', 'Why first L_req and then T_req?'), [
+      tx('Die Tabelle liefert die ganze nötige Länge ab Gelände. Die Einbindetiefe ist nur der Teil unter der Sohle: T_erf = L_erf − H.',
+        'The table gives the whole required length from ground level. The embedment depth is only the part below the excavation base: T_req = L_req − H.'),
     ]);
   }
   addStep(ctx, L('Länge und Einbindetiefe', 'Length and embedment depth'), body);
-  sketchLast(ctx, 'embedment', { sheet, model: ctx.model, decimals: d, which: 'length' });
+  sketchLast(ctx, 'embedment', skData(ctx, sheet, { which: 'length' }));
 }
 
 function momentStep(ctx, sheet) {
-  const d = ctx.d;
   const gG = factorText(sheet.gammaG);
   const b = plainNum(sheet.coef.beta);
   const g = plainNum(sheet.gamma);
-  const Hf = fixed(sheet.Hfict, d);
+  const Hf = mv(ctx, sheet.Hfict);
   let body = note(tx(
-    'Mit β folgt das grösste Biegemoment je Meter Wand. Es bestimmt das Profil, nicht die Einbindetiefe.',
-    'With β follows the maximum bending moment per metre of wall. It decides the section, not the embedment depth.',
+    'β liefert das grösste Biegemoment je Meter Wand (Bemessungswert mit γ_G). Es bestimmt das Profil, nicht die Einbindetiefe.',
+    'β gives the maximum bending moment per metre of wall (design value with γ_G). It decides the section, not the embedment depth.',
   ));
   const calc = (Number(gG) * Number(b) * Number(g) * Number(Hf) ** 3) / 6;
-  body += res(resultTex('M_{\\max} = \\dfrac{\\gamma_G \\cdot \\beta \\cdot \\gamma \\cdot H\'^3}{6}', `\\dfrac{${gG} \\cdot ${b} \\cdot ${g} \\cdot ${Hf}^3}{6}`, sheet.M, d, 'kNm/m', calc));
+  body += sk('M', res(finalTex(ctx, 'M_{\\max} = \\dfrac{\\gamma_G \\cdot \\beta \\cdot \\gamma \\cdot H\'^3}{6}', `\\dfrac{${gG} \\cdot ${b} \\cdot ${g} \\cdot ${Hf}^3}{6}`, sheet.M, 'kNm/m', calc)));
   if (ctx.explain) {
     body += why(tx('Wozu das Moment?', 'What is the moment for?'), [
       tx('Die Wand biegt sich unter dem Erddruck. Das grösste Moment sagt, wie viel Widerstandsmoment das Profil mindestens haben muss.',
-        'The wall bends under the earth pressure. The largest moment tells how much section modulus the profile needs at least.'),
+        'The wall bends under the earth pressure. The largest moment tells how much section modulus the section needs at least.'),
+      tx('Kap. 8 liefert nur die Grösse von M_max, nicht den Ort und nicht den Verlauf: Die Skizze zeigt die Momentenfläche darum nur qualitativ.',
+        'Chapter 8 only gives the size of M_max, neither its position nor the distribution: that is why the sketch shows the moment diagram only qualitatively.'),
     ]);
   }
   addStep(ctx, L('Grösstes Biegemoment', 'Maximum bending moment'), body);
+  sketchLast(ctx, 'sheetMoment', skData(ctx, sheet));
 }
 
 function anchorStep(ctx, sheet) {
@@ -296,17 +455,18 @@ function anchorStep(ctx, sheet) {
   const gG = factorText(sheet.gammaG);
   const dl = plainNum(sheet.coef.delta);
   const g = plainNum(sheet.gamma);
-  const Hf = fixed(sheet.Hfict, d);
+  const Hf = mv(ctx, sheet.Hfict);
   let body = note(tx(
-    'Bei der einfach verankerten Wand nimmt der Anker einen Teil des Erddrucks auf. Mit δ folgt die Ankerkraft je Meter Wand.',
-    'For the single-anchored wall the anchor takes part of the earth pressure. With δ follows the anchor force per metre of wall.',
+    'Bei der einfach verankerten Wand nimmt der Anker einen Teil des Erddrucks auf. δ liefert die Ankerkraft je Meter Wand.',
+    'For the single-anchored wall the anchor takes part of the earth pressure. δ gives the anchor force per metre of wall.',
   ));
   if (finite(sheet.anchorDepth)) {
-    body += given(tx(`Ankerlage 0.2 · H = 0.2 · ${length(sheet.H, d)} = ${fixed(sheet.anchorDepth, ctx.mid)} m unter OK Gelände.`,
-      `Anchor level 0.2 · H = 0.2 · ${length(sheet.H, d)} = ${fixed(sheet.anchorDepth, ctx.mid)} m below ground level.`));
+    // z_A wie in der Skizze (stand sonst nur dort – Fable-Prüfung O3)
+    body += sk('a', given(tx(`Ankerlage z_A = 0.2 · H = 0.2 · ${length(sheet.H, d)} = ${fixed(sheet.anchorDepth, ctx.mid)} m unter OK Gelände.`,
+      `Anchor level z_A = 0.2 · H = 0.2 · ${length(sheet.H, d)} = ${fixed(sheet.anchorDepth, ctx.mid)} m below ground level.`)));
   }
   const calc = Number(gG) * Number(dl) * Number(g) * Number(Hf) ** 2;
-  body += res(resultTex('A = \\gamma_G \\cdot \\delta \\cdot \\gamma \\cdot H\'^2', `${gG} \\cdot ${dl} \\cdot ${g} \\cdot ${Hf}^2`, sheet.A, d, 'kN/m', calc));
+  body += sk('A', res(finalTex(ctx, 'A = \\gamma_G \\cdot \\delta \\cdot \\gamma \\cdot H\'^2', `${gG} \\cdot ${dl} \\cdot ${g} \\cdot ${Hf}^2`, sheet.A, 'kN/m', calc)));
   if (ctx.explain) {
     body += why(tx('Wozu die Ankerkraft?', 'What is the anchor force for?'), [
       tx('Mit A werden Anker und Gurtung bemessen. Die Anker sitzen in dieser Rechnung auf 0.2 · H unter OK Gelände.',
@@ -314,32 +474,35 @@ function anchorStep(ctx, sheet) {
     ]);
   }
   addStep(ctx, L('Ankerkraft', 'Anchor force'), body);
-  sketchLast(ctx, 'anchor', { sheet, model: ctx.model, decimals: d });
+  sketchLast(ctx, 'anchor', skData(ctx, sheet));
 }
 
 function modulusStep(ctx, sheet) {
-  const d = ctx.d;
-  const M = fixed(sheet.M, d);
+  const M = mv(ctx, sheet.M);
   const erf = subReq();
-  const zul = subLim();
+  const zul = subAllow();
   let body = note(tx(
     'Aus dem Moment und der zulässigen Spannung des Stahls folgt das nötige Widerstandsmoment je Meter Wand (M in kNm/m, σ in N/mm², W in cm³/m).',
     'From the moment and the allowable stress of the steel follows the required section modulus per metre of wall (M in kNm/m, σ in N/mm², W in cm³/m).',
   ));
+  const steels = STEELS.filter((steel) => finite(sheet.W[steel]) && finite(sheet.sigma && sheet.sigma[steel]));
+  if (steels.length) {
+    body += given(tx(
+      `Zulässige Spannung σ_${zul} (Eingabe): ${steels.map((steel) => `${steel} = ${plainNum(sheet.sigma[steel])}`).join(', ')} N/mm².`,
+      `Allowable stress σ_${zul} (input): ${steels.map((steel) => `${steel} = ${plainNum(sheet.sigma[steel])}`).join(', ')} N/mm².`,
+    ));
+  }
   body += eq(`W_{\\text{${erf}}} = \\dfrac{M_{\\max} \\cdot 1000}{\\sigma_{\\text{${zul}}}}`);
-  for (const steel of STEELS) {
-    const W = sheet.W[steel];
-    const sigma = sheet.sigma && sheet.sigma[steel];
-    if (!finite(W) || !finite(sigma)) continue;
-    const s = plainNum(sigma);
-    body += res(resultTex(`W_{\\text{${erf}},\\,${steel}}`, `\\dfrac{${M} \\cdot 1000}{${s}}`, W, d, 'cm^3/m', (Number(M) * 1000) / Number(s)));
+  for (const steel of steels) {
+    const s = plainNum(sheet.sigma[steel]);
+    body += res(finalTex(ctx, `W_{\\text{${erf}},\\,\\text{${steel}}}`, `\\dfrac{${M} \\cdot 1000}{${s}}`, sheet.W[steel], 'cm^3/m', (Number(M) * 1000) / Number(s)));
   }
   const bad = sheet.errors.filter((e) => e.code === 'spSigmaInvalid');
   if (bad.length) body += given(htmlList(bad, ctx.d));
   if (ctx.explain) {
     body += why(tx('Warum je Stahlsorte?', 'Why per steel grade?'), [
-      tx('Ein festerer Stahl darf höher beansprucht werden (grösseres σ_zul); darum genügt ihm ein kleineres Widerstandsmoment.',
-        'A stronger steel may be stressed more (larger σ_lim); that is why a smaller section modulus is enough for it.'),
+      tx(`Ein festerer Stahl darf höher beansprucht werden (grösseres σ_${zul}); darum genügt ihm ein kleineres Widerstandsmoment.`,
+        `A stronger steel may be stressed more (larger σ_${zul}); that is why a smaller section modulus is enough for it.`),
     ]);
   }
   addStep(ctx, L('Erforderliches Widerstandsmoment', 'Required section modulus'), body);
@@ -359,45 +522,64 @@ export function bestProfiles(profiles) {
   return out;
 }
 
-const texText = (text) => String(text).replace(/[\\{}$&#^_%~]/g, '');
+const MARK = (ok) => `<span class="gb-mark ${ok ? 'is-ok' : 'is-bad'}">${ok ? '✓' : '✗'}</span>`;
 
 function profileStep(ctx, sheet) {
   const d = ctx.d;
   const erf = subReq();
+  const zul = subAllow();
   const best = bestProfiles(sheet.profiles);
+  const steels = STEELS.filter((steel) => finite(sheet.W[steel]));
   let body = note(tx(
-    'Gesucht ist je Stahlsorte das Profil mit dem kleinsten Widerstandsmoment, das noch reicht: W ≥ W_erf (W je Meter Wand aus den Herstellerkatalogen).',
-    'For each steel grade the section with the smallest section modulus that is still enough is chosen: W ≥ W_req (W per metre of wall from the manufacturers’ catalogues).',
+    'Gesucht ist je Stahlsorte das Profil mit dem kleinsten Widerstandsmoment, das noch reicht: W ≥ W_erf (W je Meter Wand aus den Herstellerkatalogen). Der Nachweis dazu ist die vorhandene Spannung σ gegen die zulässige.',
+    'For each steel grade the section with the smallest section modulus that is still enough is chosen: W ≥ W_req (W per metre of wall from the manufacturers’ catalogues). The check is the existing stress σ against the allowable stress.',
   ));
-  for (const steel of STEELS) {
-    const Wreq = sheet.W[steel];
-    if (!finite(Wreq)) continue;
+  body += eq(`\\sigma = \\dfrac{M_{\\max} \\cdot 1000}{W} \\le \\sigma_{\\text{${zul}}}`);
+  // Tabelle: Stahl · Profil · Reihe · W_erf · W · σ · σ_zul · Urteil (die Zeile gehört zum Balken der Skizze)
+  const head = `<tr><th>${escapeHtml(L('Stahl', 'Steel'))}</th><th>${escapeHtml(L('Profil', 'Section'))}</th><th>${escapeHtml(L('Reihe', 'Series'))}</th>`
+    + `<th class="num">W<sub>${erf}</sub></th><th class="num">W</th><th class="num">σ</th><th class="num">σ<sub>${zul}</sub></th><th class="c"></th></tr>`;
+  const rows = steels.map((steel) => {
     const p = best[steel];
-    if (p) {
-      body += res(`\\text{${steel}: ${texText(p.name)}}\\quad W = ${plainNum(p.W)}${unit('cm^3/m')} \\ge W_{\\text{${erf}}} = ${fixed(Wreq, d)}${unit('cm^3/m')}${checkMark(true)}`);
-    } else {
-      body += res(`\\text{${steel}:}\\ W_{\\text{${erf}}} = ${fixed(Wreq, d)}${unit('cm^3/m')}\\quad \\text{${L('kein Profil reicht', 'no section is enough')}}${checkMark(false)}`);
+    const Wreq = fixed(sheet.W[steel], d);
+    const sigmaLim = finite(sheet.sigma && sheet.sigma[steel]) ? plainNum(sheet.sigma[steel]) : '–';
+    if (!p) {
+      return `<tr data-sk="${steel}"><td>${steel}</td><td colspan="2">${escapeHtml(L('kein Profil reicht', 'no section is enough'))}</td><td class="num">${Wreq}</td><td class="num">–</td><td class="num">–</td><td class="num">${sigmaLim}</td><td class="c">${MARK(false)}</td></tr>`;
     }
+    const sigma = finite(sheet.M) && p.W > 0 ? (sheet.M * 1000) / p.W : NaN;
+    return `<tr data-sk="${steel}"><td>${steel}</td><td><strong>${escapeHtml(p.name)}</strong></td><td>${escapeHtml(p.series)}</td><td class="num">${Wreq}</td><td class="num">${escapeHtml(plainNum(p.W))}</td>`
+      + `<td class="num">${finite(sigma) ? fixed(sigma, d) : '–'}</td><td class="num">${sigmaLim}</td><td class="c">${MARK(true)}</td></tr>`;
+  }).join('');
+  body += `<table class="sol-table gb-sol-profile"><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+  body += `<p class="gb-muted gb-table-units">${escapeHtml(L('W in cm³/m, σ in N/mm²', 'W in cm³/m, σ in N/mm²'))}</p>`;
+  // Ergebnis des Schritts (Übersicht: neben dem Titel statt der allgemeinen Formel, Fable-Prüfung O7): gewähltes Profil
+  // je Stahlsorte; erfüllt, sobald eine Sorte ein Profil hat (die anderen sind dann nur Varianten)
+  if (steels.length) {
+    const picks = steels.map((steel) => {
+      const p = best[steel];
+      const name = p ? `<b>${escapeHtml(p.name)}</b>` : escapeHtml(L('kein Profil reicht', 'no section is enough'));
+      return `<span class="gb-pick${p ? '' : ' is-none'}" data-sk="${steel}"><span class="gb-case-what">${steel}</span> ${name}</span>`;
+    }).join('');
+    const ok = steels.some((steel) => best[steel]);
+    body += `<div class="sol-res gb-res-text gb-res-picks" data-verdict="${ok ? 'ok' : 'bad'}">${picks}</div>`;
   }
-  const named = STEELS.map((steel) => best[steel]).filter(Boolean);
-  if (named.length) {
-    body += note(escapeHtml(L(
-      `Profilreihe: ${[...new Set(named.map((p) => `${p.name} – ${p.series}`))].join(', ')}.`,
-      `Series: ${[...new Set(named.map((p) => `${p.name} – ${p.series}`))].join(', ')}.`,
-    )));
+  if (steels.some((steel) => !best[steel])) {
+    body += given(tx(
+      'Wo kein Profil reicht: höhere Stahlsorte wählen, die Wand verankern oder abstützen (kleineres Moment) oder ein stärkeres Profil aus einem eigenen Katalog nehmen.',
+      'Where no section is enough: choose a higher steel grade, anchor or prop the wall (smaller moment) or take a stronger section from your own catalogue.',
+    ));
   }
-  // Übersicht aller Reihen (Auswahlhilfe, kein weiterer Nachweis)
+  // Übersicht aller Reihen (Auswahlhilfe, kein weiterer Nachweis); entfällt, wenn keine Reihe ein Profil hat
   const series = [...new Set(sheet.profiles.map((p) => p.series))];
-  if (series.length) {
+  if (series.length && sheet.profiles.some((p) => p.name)) {
     const cell = (name, steel) => {
       const p = sheet.profiles.find((item) => item.series === name && item.steel === steel);
       if (!p || !p.name) return '–';
       const text = `${escapeHtml(p.name)} (${escapeHtml(plainNum(p.W))})`;
       return best[steel] === p ? `<strong>${text}</strong>` : text;
     };
-    const head = `<tr><th>${escapeHtml(L('Profilreihe', 'Series'))}</th>${STEELS.map((steel) => `<th class="num">${steel}</th>`).join('')}</tr>`;
-    const rows = series.map((name) => `<tr><td>${escapeHtml(name)}</td>${STEELS.map((steel) => `<td class="num">${cell(name, steel)}</td>`).join('')}</tr>`).join('');
-    body += `<details class="sol-details"><summary>${escapeHtml(L('Kleinstes passendes Profil je Reihe (W in cm³/m)', 'Smallest suitable section per series (W in cm³/m)'))}</summary><table class="sol-table"><thead>${head}</thead><tbody>${rows}</tbody></table></details>`;
+    const head2 = `<tr><th>${escapeHtml(L('Profilreihe', 'Series'))}</th>${STEELS.map((steel) => `<th class="num">${steel}</th>`).join('')}</tr>`;
+    const rows2 = series.map((name) => `<tr><td>${escapeHtml(name)}</td>${STEELS.map((steel) => `<td class="num">${cell(name, steel)}</td>`).join('')}</tr>`).join('');
+    body += `<details class="sol-details"><summary>${escapeHtml(L('Kleinstes passendes Profil je Reihe (W in cm³/m)', 'Smallest suitable section per series (W in cm³/m)'))}</summary><table class="sol-table"><thead>${head2}</thead><tbody>${rows2}</tbody></table></details>`;
   }
   if (ctx.explain) {
     body += why(tx('Wie wird gewählt?', 'How is the section chosen?'), [
@@ -406,6 +588,7 @@ function profileStep(ctx, sheet) {
     ]);
   }
   addStep(ctx, L('Profilvorschlag', 'Suggested section'), body);
+  sketchLast(ctx, 'sheetProfile', skData(ctx, sheet, { best }));
 }
 
 const FMIN_TEXT = {
@@ -414,22 +597,42 @@ const FMIN_TEXT = {
   custom: () => L('eigener Wert', 'custom value'),
 };
 
+// Aufeinanderfolgende Stücke mit demselben γ′ zusammenfassen (ein Boden, in zwei Schichten eingegeben oder nach unten
+// fortgesetzt, ist für die Rechnung ein Stück): [{ top, bottom, h, gammaEff, G, nr }]
+export function mergeByWeight(items) {
+  const out = [];
+  for (const item of items || []) {
+    const last = out[out.length - 1];
+    if (last && Math.abs(last.gammaEff - item.gammaEff) < 1e-9 && Math.abs(last.bottom - item.top) < 1e-6) {
+      last.bottom = item.bottom;
+      last.h += item.h;
+      last.G += item.G;
+      last.reached = last.reached || item.reached;
+      last.continued = last.continued || item.continued;
+    } else {
+      out.push({ top: item.top, bottom: item.bottom, h: item.h, gammaEff: item.gammaEff, G: item.G, nr: item.nr, reached: !!item.reached, continued: !!item.continued });
+    }
+  }
+  return out;
+}
+
 function hydraulicSteps(ctx, sheet) {
   const d = ctx.d;
   const hyd = sheet.hydraulic;
   const title = L('Hydraulischer Grundbruch', 'Hydraulic heave');
   if (!hyd) return;
+  const z = zGws();
   if (!hyd.needed && hyd.valid !== false) {
     let body = note(tx(
       'Der hydraulische Grundbruch droht nur, wenn das Grundwasser über der Sohle steht und unter der Wand nach oben strömt.',
       'Hydraulic heave can only occur when the groundwater stands above the excavation base and flows upward below the wall.',
     ));
     if (hyd.reason === 'belowSole') {
-      body += eq(`${L('GWS', 'GWL')} = ${length(hyd.gws, d)} \\ge H = ${length(hyd.H, d)}${unit('m')}`);
-      body += res(`h_w = 0${unit('m')}`);
-      body += given(tx('Der Grundwasserspiegel liegt auf oder unter der Sohle: Der Nachweis entfällt.', 'The groundwater level is at or below the excavation base: the check is not needed.'));
+      body += eq(`${z} = ${length(hyd.gws, d)} \\ge H = ${length(hyd.H, d)}${unit('m')}`);
+      body += eq(`h_w = 0${unit('m')}`);
+      body += tagLine(L('Nachweis entfällt', 'Check not needed'), L('Grundwasserspiegel auf oder unter der Sohle', 'groundwater level at or below the excavation base'));
     } else {
-      body += given(tx('Kein Grundwasser: Der Nachweis entfällt.', 'No groundwater: the check is not needed.'));
+      body += tagLine(L('Nachweis entfällt', 'Check not needed'), L('kein Grundwasser', 'no groundwater'));
     }
     addStep(ctx, title, body);
     return;
@@ -443,48 +646,60 @@ function hydraulicSteps(ctx, sheet) {
   const gw = plainNum(hyd.gammaW);
   const Fmin = plainNum(hyd.Fmin);
   const hw = fixed(hyd.hw, ctx.mid);
+  const UP = 'kN/m^2';
   let body = note(tx(
     'Steht das Grundwasser über der Sohle, strömt es unter der Wand durch und drückt den Boden vor der Wand nach oben. Das Gewicht des Bodens unter Auftrieb in der Einbindung muss dagegenhalten.',
     'If the groundwater stands above the excavation base, it flows below the wall and pushes the soil in front of the wall upward. The buoyant weight of the soil in the embedded part has to resist.',
   ));
   body += given(tx(
-    `${(FMIN_TEXT[hyd.soil] || FMIN_TEXT.fine)()}: F_min = ${Fmin}; γ_w = ${gw} kN/m³, γ′ = γ − γ_w.`,
-    `${(FMIN_TEXT[hyd.soil] || FMIN_TEXT.fine)()}: F_min = ${Fmin}; γ_w = ${gw} kN/m³, γ′ = γ − γ_w.`,
+    `${(FMIN_TEXT[hyd.soil] || FMIN_TEXT.fine)()}: F_min = ${Fmin}; γ_w = ${gw} kN/m³, γ′ = γ − γ_w; ${zGwsText()} = ${length(hyd.gws, d)} m.`,
+    `${(FMIN_TEXT[hyd.soil] || FMIN_TEXT.fine)()}: F_min = ${Fmin}; γ_w = ${gw} kN/m³, γ′ = γ − γ_w; ${zGwsText()} = ${length(hyd.gws, d)} m.`,
   ));
-  body += res(resultTex(`h_w = H - ${L('GWS', 'GWL')}`, `${length(hyd.H, d)} - ${length(hyd.gws, d)}`, hyd.hw, ctx.mid, 'm', Number(length(hyd.H, d)) - Number(length(hyd.gws, d))));
-  const layers = hyd.layers || [];
+  body += sk('hw', res(resultTex(`h_w = H - ${z}`, hold(`${length(hyd.H, d)} - ${length(hyd.gws, d)}`), hyd.hw, ctx.mid, 'm', Number(length(hyd.H, d)) - Number(length(hyd.gws, d)))));
+  const layers = mergeByWeight((hyd.layers || []).map((l) => ({ ...l, gammaEff: l.gamma - hyd.gammaW, G: (l.gamma - hyd.gammaW) * l.h })));
+  let layered = false;
   if (!layers.length) {
-    body += res(`G' = 0${unit('kN/m^2')}`);
+    body += sk('G', res(`G' = 0${unit(UP)}`));
     body += note(tx('Die Wand bindet nicht ein (T = 0): Es gibt kein Bodengewicht, das dagegenhält.', 'The wall is not embedded (T = 0): there is no soil weight that resists.'));
   } else if (layers.length === 1) {
     const l = layers[0];
-    const h = fixed(l.h, ctx.mid);
-    const calc = (Number(plainNum(l.gamma)) - Number(gw)) * Number(h);
-    body += res(resultTex(`G' = (\\gamma - \\gamma_w) \\cdot T`, `(${plainNum(l.gamma)} - ${gw}) \\cdot ${h}`, hyd.Gp, d, 'kN/m^2', calc));
+    const h = length(l.h, d);
+    const gamma = plainNum(l.gammaEff + hyd.gammaW);
+    const calc = (Number(gamma) - Number(gw)) * Number(h);
+    body += sk('G', res(finalTex(ctx, `G' = (\\gamma - \\gamma_w) \\cdot T`, `(${gamma} - ${gw}) \\cdot ${h}`, hyd.Gp, UP, calc)));
   } else {
+    // mehrere Böden in der Einbindung: Tabelle, damit jeder Summand seine Schicht hat
+    layered = true;
     let calc = 0;
-    const terms = layers.map((l) => {
-      const h = fixed(l.h, ctx.mid);
-      calc += (Number(plainNum(l.gamma)) - Number(gw)) * Number(h);
-      return `(${plainNum(l.gamma)} - ${gw}) \\cdot ${h}`;
-    });
-    body += res(resultTex(`G' = \\sum (\\gamma_i - \\gamma_w) \\cdot \\Delta z_i`, terms.join(' + '), hyd.Gp, d, 'kN/m^2', calc));
+    const terms = [];
+    const rows = layers.map((l, i) => {
+      const h = length(l.h, d);
+      const ge = plainNum(l.gammaEff);
+      const G = mv(ctx, Number(ge) * Number(h));
+      calc += Number(G);
+      terms.push(G);
+      return `<tr data-sk="g${i + 1}"><td>${i + 1}</td><td class="num">${length(l.top - hyd.H, d)} – ${length(l.bottom - hyd.H, d)}</td><td class="num">${ge}</td><td class="num">${h}</td><td class="num">${G}</td></tr>`;
+    }).join('');
+    const head = `<tr><th>${escapeHtml(L('Stück', 'Part'))}</th><th class="num">${escapeHtml(L('Tiefe unter Sohle [m]', 'Depth below base [m]'))}</th><th class="num">γ′ [kN/m³]</th><th class="num">Δz [m]</th><th class="num">γ′ · Δz [kN/m²]</th></tr>`;
+    body += `<table class="sol-table gb-sol-heave"><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+    body += sk('G', res(finalTex(ctx, `G' = \\sum \\gamma'_i \\cdot \\Delta z_i`, terms.join(' + '), hyd.Gp, UP, calc)));
   }
-  const Gp = fixed(hyd.Gp, d);
+  const Gp = mv(ctx, hyd.Gp);
   const Fshown = fixed(hyd.F, verdictDigits(hyd.F, hyd.Fmin, hyd.ok, ctx.mid, 'ge', 'exact'));
   const Fcalc = Number(Gp) / (Number(gw) * Number(hw));
-  body += res(`F = \\dfrac{G'}{\\gamma_w \\cdot h_w} = \\dfrac{${Gp}}{${gw} \\cdot ${hw}} ${relation(Fcalc, Fshown)} ${underlined(Fshown)} ${hyd.ok ? '\\ge' : '<'} F_{\\min} = ${Fmin}${checkMark(hyd.ok)}`);
+  // „≥ F_min = 1.78 ✓“ bleibt ein Stück (am Handy brach die Zeile sonst zwischen Zeichen und Grenzwert um)
+  body += sk('G W', res(`F = \\dfrac{G'}{\\gamma_w \\cdot h_w} = \\dfrac{${Gp}}{${gw} \\cdot ${hw}} ${relation(Fcalc, Fshown)} ${underlined(Fshown)} ${hyd.ok ? '\\ge' : '<'} \\mathord{F_{\\min} = ${Fmin}${checkMark(hyd.ok)}}`), Boolean(hyd.ok));
   body += note(hyd.ok
     ? tx('Das Bodengewicht in der vorhandenen Einbindung reicht.', 'The soil weight in the existing embedment is enough.')
     : tx('Das Bodengewicht in der vorhandenen Einbindung reicht nicht; die Wand muss tiefer einbinden.', 'The soil weight in the existing embedment is not enough; the wall has to be embedded deeper.'));
   if (ctx.explain) {
     body += why(tx('Was ist hydraulischer Grundbruch?', 'What is hydraulic heave?'), [
       tx('Das Wasser fliesst vom höheren Spiegel hinter der Wand unter dem Wandfuss durch zur Baugrube. Dabei drückt es den Boden vor der Wand nach oben. Hält das Gewicht unter Auftrieb G′ nicht genug dagegen, bricht die Sohle auf.',
-        'The water flows from the higher level behind the wall below the toe into the excavation. On its way it pushes the soil in front of the wall upward. If the buoyant weight G′ does not resist enough, the base breaks up.'),
+        'The water flows from the higher level behind the wall below the toe into the excavation. On its way it pushes the soil in front of the wall upward. If the buoyant weight G′ does not resist enough, the base heaves and fails.'),
     ]);
   }
   addStep(ctx, title, body);
-  sketchLast(ctx, 'heave', { sheet, model: ctx.model, decimals: d });
+  sketchLast(ctx, 'heave', skData(ctx, sheet, { layers, layered }));
 
   // erforderliche Tiefe
   const erf = subReq();
@@ -493,37 +708,63 @@ function hydraulicSteps(ctx, sheet) {
     'Gesucht ist die Tiefe unter der Sohle, bei der das Gewicht unter Auftrieb gerade F_min-mal so gross ist wie der Wasserdruck γ_w · h_w.',
     'We look for the depth below the base at which the buoyant weight is just F_min times the water pressure γ_w · h_w.',
   ));
-  body2 += res(resultTex(`G'_{\\text{${erf}}} = F_{${min}} \\cdot \\gamma_w \\cdot h_w`, `${Fmin} \\cdot ${gw} \\cdot ${hw}`, hyd.Greq, d, 'kN/m^2', Number(Fmin) * Number(gw) * Number(hw)));
-  const Greq = fixed(hyd.Greq, d);
+  body2 += sk('Greq', res(finalTex(ctx, `G'_{\\text{${erf}}} = F_{${min}} \\cdot \\gamma_w \\cdot h_w`, `${Fmin} \\cdot ${gw} \\cdot ${hw}`, hyd.Greq, UP, Number(Fmin) * Number(gw) * Number(hw))));
+  const Greq = mv(ctx, hyd.Greq);
+  const pieces = mergeByWeight(hyd.steps || []);
+  let summed = false;
   if (hyd.treqInfinite) {
-    body2 += res(`t_{\\text{${erf}}} \\to \\infty`);
+    body2 += sk('t', res(`t_{\\text{${erf}}} \\to \\infty`));
     body2 += given(tx('Unter der Sohle ist der Boden unter Auftrieb nicht schwerer als Wasser (γ′ ≤ 0): Keine Tiefe reicht.', 'Below the base the buoyant soil is not heavier than water (γ′ ≤ 0): no depth is enough.'));
   } else {
-    const steps = hyd.steps || [];
-    const last = steps[steps.length - 1];
-    if (steps.length === 1 && last && last.gammaEff > 0 && Math.abs(last.top - hyd.H) < 1e-9) {
+    const last = pieces[pieces.length - 1];
+    if (pieces.length === 1 && last && last.gammaEff > 0 && Math.abs(last.top - hyd.H) < 1e-9) {
+      // ein Boden unter der Sohle (auch in mehreren Schichten eingegeben oder nach unten fortgesetzt): einfache Formel
       const ge = plainNum(last.gammaEff);
-      body2 += res(resultTex(`t_{\\text{${erf}}} = \\dfrac{G'_{\\text{${erf}}}}{\\gamma'}`, `\\dfrac{${Greq}}{${ge}}`, hyd.treq, d, 'm', Number(Greq) / Number(ge)));
+      body2 += sk('t', res(finalTex(ctx, `t_{\\text{${erf}}} = \\dfrac{G'_{\\text{${erf}}}}{\\gamma'}`, `\\dfrac{${Greq}}{${ge}}`, hyd.treq, 'm', Number(Greq) / Number(ge))));
     } else if (last) {
-      const full = fixed(last.top - hyd.H, ctx.mid);
-      const before = fixed(last.Gsum - last.G, d);
+      summed = true;
+      const full = length(last.top - hyd.H, d);
+      const beforeValue = pieces.slice(0, -1).reduce((sum, p) => sum + p.G, 0);
+      const before = mv(ctx, beforeValue);
       const ge = plainNum(last.gammaEff);
       const calc = Number(full) + (Number(Greq) - Number(before)) / Number(ge);
-      body2 += eq(`t_{\\text{${erf}}} = \\sum \\Delta z_{\\text{${L('voll', 'full')}}} + \\dfrac{G'_{\\text{${erf}}} - \\sum G'_{\\text{${L('voll', 'full')}}}}{\\gamma'_n}`);
-      body2 += res(resultTex(`t_{\\text{${erf}}}`, `${full} + \\dfrac{${Greq} - ${before}}{${ge}}`, hyd.treq, d, 'm', calc));
+      const voll = L('voll', 'full');
+      // Tabelle der Stücke von der Sohle nach unten; das letzte wird nur so weit gebraucht, bis G′_erf erreicht ist
+      let run = 0;
+      const rows = pieces.map((p, i) => {
+        run += p.G;
+        const isLast = i === pieces.length - 1;
+        return `<tr data-sk="g${i + 1}"${isLast ? ' class="sum"' : ''}><td>${i + 1}</td><td class="num">${length(p.top - hyd.H, d)} – ${isLast ? fixed(p.bottom - hyd.H, d) : length(p.bottom - hyd.H, d)}</td><td class="num">${plainNum(p.gammaEff)}</td>`
+          + `<td class="num">${isLast ? fixed(p.h, d) : length(p.h, d)}</td><td class="num">${mv(ctx, p.G)}</td><td class="num">${mv(ctx, run)}</td></tr>`;
+      }).join('');
+      const head = `<tr><th>${escapeHtml(L('Stück', 'Part'))}</th><th class="num">${escapeHtml(L('Tiefe unter Sohle [m]', 'Depth below base [m]'))}</th><th class="num">γ′ [kN/m³]</th><th class="num">Δz [m]</th><th class="num">γ′ · Δz [kN/m²]</th><th class="num">Σ [kN/m²]</th></tr>`;
+      body2 += `<table class="sol-table gb-sol-heave"><thead>${head}</thead><tbody>${rows}</tbody></table>`;
+      body2 += eq(`t_{\\text{${erf}}} = \\sum \\Delta z_{\\text{${voll}}} + \\dfrac{G'_{\\text{${erf}}} - \\sum G'_{\\text{${voll}}}}{\\gamma'_n}`);
+      body2 += sk('t', res(finalTex(ctx, `t_{\\text{${erf}}}`, `${full} + \\dfrac{${Greq} - ${before}}{${ge}}`, hyd.treq, 'm', calc)));
       body2 += note(tx(
-        `Die Schichten bis ${fixed(last.top - hyd.H, ctx.mid)} m unter der Sohle reichen noch nicht (Σ G′ = ${before} kN/m²); der Rest kommt aus der Schicht darunter${last.continued ? ', die nach unten weiter gilt' : ''}.`,
-        `The layers down to ${fixed(last.top - hyd.H, ctx.mid)} m below the base are not enough yet (Σ G′ = ${before} kN/m²); the rest comes from the layer below${last.continued ? ', which continues downward' : ''}.`,
+        `Die Stücke bis ${full} m unter der Sohle reichen noch nicht (Σ G′ = ${before} kN/m²); der Rest kommt aus dem Boden darunter${last.continued ? ', der nach unten weiter gilt' : ''}.`,
+        `The parts down to ${full} m below the base are not enough yet (Σ G′ = ${before} kN/m²); the rest comes from the soil below${last.continued ? ', which continues downward' : ''}.`,
       ));
     }
   }
-  if (ctx.explain) {
-    body2 += why(tx('Warum schichtweise?', 'Why layer by layer?'), [
-      tx('Jede Schicht trägt mit ihrem Gewicht unter Auftrieb γ′ · Δz bei. Man zählt von der Sohle nach unten zusammen, bis G′_erf erreicht ist.',
-        'Each layer contributes its buoyant weight γ′ · Δz. One adds up from the base downward until G′_req is reached.'),
+  if (finite(hyd.treq) && finite(hyd.T)) {
+    const ok = hyd.T >= hyd.treq - 1e-9;
+    const [tIn, tReq] = compareShown(hyd.T, hyd.treq, ok, d);
+    body2 += sk('Tin', eq(`T = ${tIn}${unit('m')} ${ok ? '\\ge' : '<'} ${hold(`t_{\\text{${erf}}} = ${tReq}${unit('m')}${checkMark(ok)}`)}`), ok);
+  }
+  if (ctx.explain && summed) {
+    body2 += why(tx('Warum stückweise?', 'Why part by part?'), [
+      tx('Jeder Boden trägt mit seinem Gewicht unter Auftrieb γ′ · Δz bei. Man zählt von der Sohle nach unten zusammen, bis G′_erf erreicht ist.',
+        'Each soil contributes its buoyant weight γ′ · Δz. One adds up from the base downward until G′_req is reached.'),
+    ]);
+  } else if (ctx.explain) {
+    body2 += why(tx('Warum G′_erf / γ′?', 'Why G′_req / γ′?'), [
+      tx('In der Schicht unter der Sohle wächst das Gewicht unter Auftrieb gleichmässig mit der Tiefe: G′ = γ′ · t. Nach t aufgelöst ergibt sich die nötige Tiefe.',
+        'In the layer below the base the buoyant weight grows evenly with depth: G′ = γ′ · t. Solving for t gives the required depth.'),
     ]);
   }
   addStep(ctx, L('Erforderliche Einbindetiefe (Grundbruch)', 'Required embedment depth (heave)'), body2);
+  sketchLast(ctx, 'heaveDepth', skData(ctx, sheet, { pieces }));
 }
 
 function governingStep(ctx, sheet) {
@@ -532,41 +773,49 @@ function governingStep(ctx, sheet) {
   const gov = L('massg', 'gov');
   const hyd = sheet.hydraulic;
   const hydUsed = hyd && hyd.needed && hyd.valid && (finite(hyd.treq) || hyd.treqInfinite);
-  const Ttext = fixed(sheet.Treq, d);
-  let body = note(tx(
-    'Beide Einbindetiefen müssen eingehalten sein: massgebend ist die grössere. Die Profillänge ist der Kopfüberstand u plus die freie Höhe H plus diese Tiefe.',
-    'Both embedment depths must be met: the larger one governs. The section length is the head projection u plus the free height H plus this depth.',
-  ));
+  const Ttext = mv(ctx, sheet.Treq);
+  const title = L('Massgebende Einbindetiefe und Profillänge', 'Governing embedment depth and section length');
+  const stickUp = finite(sheet.u) && sheet.u > 0;
+  let body = note(stickUp
+    ? tx('Beide Einbindetiefen müssen eingehalten sein: massgebend ist die grössere. Die Profillänge ist der Kopfüberstand u plus die freie Höhe H plus diese Tiefe.',
+      'Both embedment depths must be met: the larger one governs. The section length is the stick-up u above ground plus the retained height H plus this depth.')
+    : tx('Beide Einbindetiefen müssen eingehalten sein: massgebend ist die grössere. Die Profillänge ist die freie Höhe H plus diese Tiefe.',
+      'Both embedment depths must be met: the larger one governs. The section length is the retained height H plus this depth.'));
   if (sheet.Tgov === Infinity) {
     body += res(`T_{\\text{${gov}}} = \\max(T_{\\text{${erf}}},\\ t_{\\text{${erf}}}) = \\max(${Ttext},\\ \\infty) = ${underlined('\\infty')}`);
-    body += res(`L_{\\text{${L('Profil', 'section')}}} = ${underlined('\\infty')}`);
-    addStep(ctx, L('Massgebende Einbindetiefe und Profillänge', 'Governing embedment depth and section length'), body);
+    // keine Zeile „L_Profil = ∞“: mit diesem Boden gibt es keine Länge
+    body += given(tx(
+      'Mit diesem Boden lässt sich der hydraulische Grundbruch nicht nachweisen (γ′ ≤ 0): Es gibt keine ausreichende Einbindetiefe und damit keine Profillänge.',
+      'With this soil hydraulic heave cannot be verified (γ′ ≤ 0): there is no sufficient embedment depth and therefore no section length.',
+    ));
+    addStep(ctx, title, body);
     return;
   }
   if (hydUsed) {
-    const t = fixed(hyd.treq, d);
-    body += res(resultTex(`T_{\\text{${gov}}} = \\max(T_{\\text{${erf}}},\\ t_{\\text{${erf}}})`, `\\max(${Ttext},\\ ${t})`, sheet.Tgov, d, 'm', Math.max(Number(Ttext), Number(t))));
+    const t = mv(ctx, hyd.treq);
+    body += sk('Tg', res(finalTex(ctx, `T_{\\text{${gov}}} = \\max(T_{\\text{${erf}}},\\ t_{\\text{${erf}}})`, `\\max(${Ttext},\\ ${t})`, sheet.Tgov, 'm', Math.max(Number(Ttext), Number(t)))));
   } else {
-    body += res(resultTex(`T_{\\text{${gov}}} = T_{\\text{${erf}}}`, '', sheet.Tgov, d, 'm', NaN));
+    body += sk('Tg', res(finalTex(ctx, `T_{\\text{${gov}}} = T_{\\text{${erf}}}`, '', sheet.Tgov, 'm', NaN)));
   }
-  const Tg = fixed(sheet.Tgov, d);
+  const Tg = mv(ctx, sheet.Tgov);
   const H = length(sheet.H, d);
   const u = finite(sheet.u) ? sheet.u : 0;
   const sec = L('Profil', 'section');
   if (u > 0) {
     const ut = length(u, d);
-    body += res(resultTex(`L_{\\text{${sec}}} = u + H + T_{\\text{${gov}}}`, `${ut} + ${H} + ${Tg}`, sheet.length, d, 'm', Number(ut) + Number(H) + Number(Tg)));
+    body += sk('Lp', res(finalTex(ctx, `L_{\\text{${sec}}} = u + H + T_{\\text{${gov}}}`, `${ut} + ${H} + ${Tg}`, sheet.length, 'm', Number(ut) + Number(H) + Number(Tg))));
   } else {
-    body += res(resultTex(`L_{\\text{${sec}}} = H + T_{\\text{${gov}}}`, `${H} + ${Tg}`, sheet.length, d, 'm', Number(H) + Number(Tg)));
+    body += sk('Lp', res(finalTex(ctx, `L_{\\text{${sec}}} = H + T_{\\text{${gov}}}`, `${H} + ${Tg}`, sheet.length, 'm', Number(H) + Number(Tg))));
   }
   body += note(sheet.TgovBy === 'hydraulic'
     ? tx('Massgebend ist der hydraulische Grundbruch.', 'Hydraulic heave governs.')
     : tx('Massgebend ist die Spundwandbemessung nach Kap. 8.', 'The sheet pile design to chapter 8 governs.'));
-  const T = length(sheet.T, d);
   if (finite(sheet.Tdelta)) {
-    body += given(sheet.Tdelta >= -1e-6
-      ? tx(`Eingegeben ist T = ${T} m ≥ ${Tg} m: Die Einbindetiefe reicht.`, `Entered T = ${T} m ≥ ${Tg} m: the embedment depth is enough.`)
-      : tx(`Eingegeben ist T = ${T} m < ${Tg} m: Die Wand muss tiefer einbinden.`, `Entered T = ${T} m < ${Tg} m: the wall has to be embedded deeper.`));
+    const ok = sheet.Tdelta >= -1e-6;
+    const [tIn, tGov] = compareShown(sheet.T, sheet.Tgov, ok, d);
+    body += sk('Tin', given(ok
+      ? tx(`Eingegeben ist T = ${tIn} m ≥ T_${gov} = ${tGov} m: Die Einbindetiefe reicht.`, `Entered T = ${tIn} m ≥ T_${gov} = ${tGov} m: the embedment depth is enough.`)
+      : tx(`Eingegeben ist T = ${tIn} m < T_${gov} = ${tGov} m: Die Wand muss tiefer einbinden.`, `Entered T = ${tIn} m < T_${gov} = ${tGov} m: the wall has to be embedded deeper.`)));
   }
   const change = sheet.warnings.filter((w) => w.code === 'spCaseChangesAtTgov');
   if (change.length) body += given(htmlList(change, ctx.d));
@@ -576,8 +825,52 @@ function governingStep(ctx, sheet) {
         'The wall must do both: stay in place in the soil (chapter 8) and prevent heave. The deeper embedment also satisfies the other check.'),
     ]);
   }
-  addStep(ctx, L('Massgebende Einbindetiefe und Profillänge', 'Governing embedment depth and section length'), body);
-  sketchLast(ctx, 'embedment', { sheet, model: ctx.model, decimals: d, which: 'governing' });
+  addStep(ctx, title, body);
+  sketchLast(ctx, 'embedment', skData(ctx, sheet, { which: 'governing' }));
+}
+
+// Schluss ohne Bemessung nach Kap. 8 (Boden passt nicht oder Beiwerte fehlen): sagen, was offen ist, und – falls der
+// Grundbruch gerechnet ist – die Länge, die er allein verlangt
+function openStep(ctx, sheet, kap8) {
+  const d = ctx.d;
+  const hyd = sheet.hydraulic;
+  const erf = subReq();
+  const open = sheet.errors.filter((e) => ['spGovUndetermined', 'spTargetInvalid'].includes(e.code));
+  const missing = sheet.coef && Array.isArray(sheet.coef.missing) ? sheet.coef.missing : [];
+  let reason;
+  const soilNr = ctx.soilNr || ctx.start;
+  if (!sheet.soil) reason = tx(`Die Bemessung nach Kap. 8 fehlt: Der Boden erfüllt die Voraussetzungen nicht (Schritt ${soilNr}).`, `The design to chapter 8 is missing: the soil does not meet the conditions (step ${soilNr}).`);
+  else if (sheet.errors.some((e) => e.code === 'spAnglesNotZero')) reason = tx(`Die Bemessung nach Kap. 8 fehlt: Wand oder Gelände sind geneigt, Kap. 8 verlangt eine senkrechte Wand und waagrechtes Gelände (Schritt ${soilNr}).`, `The design to chapter 8 is missing: the wall or the ground is inclined; chapter 8 requires a vertical wall and level ground (step ${soilNr}).`);
+  else if (kap8 && missing.includes('alpha')) reason = tx('Die Bemessung nach Kap. 8 fehlt: Der Beiwert α ist noch nicht eingegeben.', 'The design to chapter 8 is missing: the coefficient α has not been entered yet.');
+  else reason = tx('Die Bemessung nach Kap. 8 ist nicht vollständig.', 'The design to chapter 8 is not complete.');
+  let body = open.length ? given(htmlList(open, ctx.d)) : '';
+  body += given(reason);
+  if (hyd && hyd.needed && hyd.valid && finite(hyd.treq) && finite(hyd.length)) {
+    const H = length(sheet.H, d);
+    const t = mv(ctx, hyd.treq);
+    const u = finite(sheet.u) ? sheet.u : 0;
+    const hy = L('hyd', 'hyd');
+    if (u > 0) body += eq(`L_{\\text{${hy}}} = u + H + t_{\\text{${erf}}} = ${hold(`${length(u, d)} + ${H} + ${t}`)} ${relation(Number(length(u, d)) + Number(H) + Number(t), fixed(hyd.length, d))} ${fixed(hyd.length, d)}${unit('m')}`);
+    else body += eq(`L_{\\text{${hy}}} = H + t_{\\text{${erf}}} = ${hold(`${H} + ${t}`)} ${relation(Number(H) + Number(t), fixed(hyd.length, d))} ${fixed(hyd.length, d)}${unit('m')}`);
+    body += given(tx(
+      'L_hyd ist die Länge, die der hydraulische Grundbruch allein verlangt. Die massgebende Einbindetiefe T_massg und die Profillänge L_Profil stehen erst fest, wenn auch T_erf aus Kap. 8 bekannt ist.',
+      'L_hyd is the length that hydraulic heave alone requires. The governing embedment depth T_gov and the section length L_section are only known once T_req from chapter 8 is known as well.',
+    ));
+  } else {
+    body += given(tx(
+      'Die massgebende Einbindetiefe T_massg und die Profillänge L_Profil stehen erst fest, wenn T_erf aus Kap. 8 bekannt ist.',
+      'The governing embedment depth T_gov and the section length L_section are only known once T_req from chapter 8 is known.',
+    ));
+  }
+  addStep(ctx, L('Massgebende Einbindetiefe', 'Governing embedment depth'), body);
+}
+
+// Hinweis oben bei 0/1 Stellen (wie beim Erddruck): Ergebnisse gerundet, weitergerechnet wird genauer
+export function sheetRoundingNote(d) {
+  const text = d === 1
+    ? L('Ergebnisse mit 1 Nachkommastelle wie in Kopf und Karte; weitergerechnet wird mit drei gültigen Ziffern (H′, L_erf, M_max, G′), damit sich die Rechnung nachvollziehen lässt.', 'Results with 1 decimal place as in the header and the card; the calculation continues with three significant digits (H′, L_req, M_max, G′) so that it can be followed.')
+    : L('Ergebnisse ohne Nachkommastellen wie in Kopf und Karte; weitergerechnet wird mit drei gültigen Ziffern (H′, L_erf, M_max, G′), damit sich die Rechnung nachvollziehen lässt.', 'Results without decimal places as in the header and the card; the calculation continues with three significant digits (H′, L_req, M_max, G′) so that it can be followed.');
+  return `<p class="gb-muted sol-rounding">${subscripts(escapeHtml(text))}</p>`;
 }
 
 // ---------- Einstieg ----------
@@ -600,31 +893,42 @@ export function sheetSolution(model, ep, sheet, opts = {}) {
     if (!Array.isArray(sheet.warnings)) sheet = { ...sheet, warnings: [] };
     if (!Array.isArray(sheet.profiles)) sheet = { ...sheet, profiles: [] };
     if (!sheet.coef || typeof sheet.coef !== 'object') sheet = { ...sheet, coef: { missing: [] } };
+    if (ctx.d < 2) ctx.blocks.push(sheetRoundingNote(ctx.d));
 
+    part(ctx, 'sheet');
     soilStep(ctx, sheet);
-    if (sheet.case >= 1 && sheet.case <= 4) caseStep(ctx, sheet);
     const kap8 = sheet.soil && finite(sheet.Hfict);
+    // Der Grundwasserfall wählt die Spalte der Tabelle: ohne Kap. 8 (Boden passt nicht) entfällt der Schritt
+    if (sheet.soil && sheet.case >= 1 && sheet.case <= 4) caseStep(ctx, sheet);
     if (kap8) {
       heightStep(ctx, sheet);
-      coefficientStep(ctx, sheet);
-      if (finite(sheet.L) && finite(sheet.Treq)) lengthStep(ctx, sheet);
-      if (finite(sheet.M)) momentStep(ctx, sheet);
-      if (sheet.anchored && finite(sheet.A)) anchorStep(ctx, sheet);
-      if (sheet.W && STEELS.some((steel) => finite(sheet.W[steel]))) {
-        modulusStep(ctx, sheet);
-        profileStep(ctx, sheet);
+      if (sheet.Hfict <= 1e-9) {
+        // H′ = 0: keine Kette aus Nullen („0.00³/6“, „W = 40 ≥ 0.00“)
+        hintStep(ctx, L('Bemessung nach Kap. 8', 'Design to chapter 8'), tx(
+          'H′ = 0: Auflast und Wandhöhe ergeben keine fiktive Höhe. Nach Kap. 8 ist keine Bemessung nötig: L_erf = 0, T_erf = 0, M_max = 0.',
+          'H′ = 0: surcharge and wall height give no fictitious height. No design to chapter 8 is needed: L_req = 0, T_req = 0, M_max = 0.',
+        ));
+      } else {
+        coefficientStep(ctx, sheet);
+        part(ctx, 'design');
+        if (finite(sheet.L) && finite(sheet.Treq)) lengthStep(ctx, sheet);
+        if (finite(sheet.M)) momentStep(ctx, sheet);
+        if (sheet.anchored && finite(sheet.A)) anchorStep(ctx, sheet);
+        if (sheet.W && STEELS.some((steel) => finite(sheet.W[steel]))) {
+          modulusStep(ctx, sheet);
+          profileStep(ctx, sheet);
+        }
       }
     }
+    part(ctx, 'heave');
     hydraulicSteps(ctx, sheet);
-    if (finite(sheet.Tgov) || sheet.Tgov === Infinity) {
-      governingStep(ctx, sheet);
-    } else {
-      const open = sheet.errors.filter((e) => ['spGovUndetermined', 'spTargetInvalid'].includes(e.code));
-      if (open.length) hintStep(ctx, L('Massgebende Einbindetiefe', 'Governing embedment depth'), htmlList(open, ctx.d));
-    }
+    part(ctx, 'length');
+    if (finite(sheet.Tgov) || sheet.Tgov === Infinity) governingStep(ctx, sheet);
+    else openStep(ctx, sheet, kap8);
     return finish(ctx);
   } catch (error) {
     // Nie den ganzen Lösungsweg verlieren: was schon steht, bleibt; dazu ein Hinweis
+    ctx.part = null;
     hintStep(ctx, title, escapeHtml(L('Dieser Teil des Lösungswegs liess sich nicht erstellen.', 'This part of the worked solution could not be created.')));
     return finish(ctx);
   }

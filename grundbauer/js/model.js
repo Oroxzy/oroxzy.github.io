@@ -56,6 +56,13 @@
 //     pressureOn: 'heel',     Erddruck auf 'heel' (lotrechte Ebene durch das Fersenende, Skript Kap. 10, Erde bis zur
 //                             Ebene als Gewicht) | 'back' (Wandrücken bis OK Gelände an der Wand, ohne Erdkeil über
 //                             der Ferse – wie Desktop-App und Fachabschluss)
+//     crownDrop: 0,           schräge Mauerkrone [cm]: die vordere obere Ecke (Luftseite) liegt um diesen Betrag tiefer
+//                             als die hintere (Erdseite); negativ = vorn höher. Der Kronenüberstand gilt an der Erdseite.
+//     soleAngle: 0,           geneigte Sohle α_s [°], 0 … 20: die Sohle dreht um die untere Spornecke, die Ferse liegt
+//                             um b · tan α_s tiefer (Gleiten in der schiefen Fuge, Sohldruck auf b′ = b / cos α_s)
+//     keyX: 0, keyB: 0, keyT: 0,  Schubnocke unter der Sohle [cm]: Abstand der Vorderseite von der Spornspitze, Breite,
+//                             Tiefe unter der Sohle; keyT = 0 heisst keine Nocke
+//                             Die fünf Felder fehlen in älteren Dateien und Links: dann gilt 0 (die bisherige Form).
 //     gammaStab: 0.9, gammaPhi: 1.2, gammaE: 1.35, gammaC: 1.5,
 //     influenceDepth: null,   Einflusstiefe [m] für die Setzung (null = keine Setzung)
 //     Js: null,               Setzungsbeiwert J_s (null = keine Setzung)
@@ -88,6 +95,9 @@ export const LIMITS = {
   H: [0.01, 100], depth: [0, 200], q: [0, 10000], angle: [-45, 45],
   h: [0.01, 100], gamma: [10, 30], phi: [0.1, 60], c: [0, 200], ME: [0.01, 100000],
   cm: [0, 10000], factor: [0.1, 10], decimals: [0, 4],
+  // Schräge Krone ±10 m; geneigte Sohle 0 … 20°: negative Werte (Ferse höher) mindern den Gleitwiderstand und sind
+  // nicht vorgesehen, über 20° (tan = 0.36) wird die Fuge steiler, als es Aushub und Reibung üblich zulassen
+  crownDrop: [-1000, 1000], soleAngle: [0, 20],
   influenceDepth: [0.01, 200], Js: [0.001, 100],
   u: [0, 100], coef: [0.0001, 1000], sigma: [1, 1000], Fmin: [0.1, 10],
 };
@@ -125,6 +135,7 @@ export function defaultWall(hWallM = 4) {
   return {
     ...wallSuggestion(hWallM),
     axis: 'toeL', terrainWedge: false, slidingCohesion: false, pressureOn: 'heel',
+    crownDrop: 0, soleAngle: 0, keyX: 0, keyB: 0, keyT: 0,
     gammaStab: 0.9, gammaPhi: 1.2, gammaE: 1.35, gammaC: 1.5,
     influenceDepth: null, Js: null,
   };
@@ -280,6 +291,7 @@ export function sanitizeModel(raw, report = null) {
   const wBase = defaultWall(Math.max(0.5, Number.isFinite(m.H) && m.H > 0 ? m.H : 5));
   m.wall = { ...wBase };
   for (const key of ['hW', 'bWtop', 'bW', 'bL', 'bR', 'hFL', 'hFM', 'hFR', 'crown']) m.wall[key] = read(w[key], wBase[key], `wall.${key}`);
+  for (const key of WALL_SHAPE_FIELDS) m.wall[key] = read(w[key], 0, `wall.${key}`);
   m.wall.axis = choose(w.axis, WALL_AXES, 'toeL', 'wall.axis');
   m.wall.terrainWedge = flag(w.terrainWedge, false, 'wall.terrainWedge');
   m.wall.slidingCohesion = flag(w.slidingCohesion, false, 'wall.slidingCohesion');
@@ -310,6 +322,10 @@ const blank = (value) => value === null || value === undefined;
 // im Modus Spundwand (in den anderen Modi sind die Felder ausgeblendet und gehen nicht in die Rechnung ein)
 export const WALL_CM_FIELDS = ['hW', 'bWtop', 'bW', 'bL', 'bR', 'hFL', 'hFM', 'hFR', 'crown'];
 export const WALL_FACTOR_FIELDS = ['gammaStab', 'gammaPhi', 'gammaE', 'gammaC'];
+// Neue Formen (schräge Krone, geneigte Sohle, Schubnocke): Standard 0 = die bisherige Form
+export const WALL_SHAPE_FIELDS = ['crownDrop', 'soleAngle', 'keyX', 'keyB', 'keyT'];
+// Feld → [Grenze in LIMITS, Einheit]
+export const WALL_SHAPE_LIMITS = { crownDrop: ['crownDrop', 'cm'], soleAngle: ['soleAngle', '°'], keyX: ['cm', 'cm'], keyB: ['cm', 'cm'], keyT: ['cm', 'cm'] };
 
 // Code der Meldung: „keine Zahl“ (leer, Text, NaN) oder „ausserhalb“
 export function inputIssues(model) {
@@ -341,6 +357,11 @@ export function inputIssues(model) {
     for (const key of WALL_CM_FIELDS) {
       if (key === 'crown' && blank(w.crown)) continue;
       range(w[key], LIMITS.cm, `wall.${key}`, 'cm');
+    }
+    for (const key of WALL_SHAPE_FIELDS) {
+      if (blank(w[key])) continue; // von Hand gebautes Modell ohne die neuen Felder: gilt als 0
+      const [limit, unit] = WALL_SHAPE_LIMITS[key];
+      range(w[key], LIMITS[limit], `wall.${key}`, unit);
     }
     for (const key of WALL_FACTOR_FIELDS) range(w[key], LIMITS.factor, `wall.${key}`, '');
     if (!blank(w.influenceDepth)) range(w.influenceDepth, LIMITS.influenceDepth, 'wall.influenceDepth', 'm');

@@ -335,6 +335,10 @@ const fieldBlocks = (issue, model, ctx) => {
 // Fersenende. { top, alpha, ... }: top = Tiefe der Oberkante der Ebene unter OK Gelände an der Wand (negativ, wenn das
 // Gelände ansteigt), alpha = Neigung der Ebene (0). Die Tiefen bleiben auf OK Gelände an der Wand bezogen: Die oberste
 // Schicht beginnt bei z = top (bzw. wird oben gekürzt), GWS, H und T bleiben, wie sie sind. ep.plane gibt das Objekt zurück.
+// options.activeBottom / options.passiveBottom (nur Stützmauer mit geneigter Sohle bzw. Schubnocke): Unterkante der
+// aktiven bzw. passiven Druckfigur als Tiefe unter OK Gelände [m] statt H + T – aktiv bis zur Fersenunterkante, passiv
+// bis zur Spornunterkante bzw. Nockenunterkante. ep.T bleibt die Einbindetiefe an der Spornspitze; ep.bottomActive und
+// ep.bottomPassive nennen die verwendeten Tiefen. Der Netto-Wasserdruck reicht bis zur aktiven Unterkante.
 export function computeEarthPressure(model, options = {}) {
   const errors = [];
   const warnings = [];
@@ -349,9 +353,14 @@ export function computeEarthPressure(model, options = {}) {
   const q = Number.isFinite(model.q) ? model.q : 0;
   const pSole = Number.isFinite(model.pSole) ? Math.max(0, model.pSole) : 0;
   const deltaRatio = ratioNumber(model.delta);
-  const bottomActive = atRest ? H : H + T;
-  const bottomPassive = H + T;
-  const passiveUsed = !atRest && T > EPS;
+  const depthOption = (value) => (!atRest && value !== undefined && value !== null && Number.isFinite(Number(value)) ? Math.max(H, Number(value)) : null);
+  const activeLow = depthOption(options.activeBottom);
+  const passiveLow = depthOption(options.passiveBottom);
+  const bottomActive = atRest ? H : activeLow !== null ? activeLow : H + T;
+  const bottomPassive = passiveLow !== null ? passiveLow : H + T;
+  const passiveUsed = !atRest && (passiveLow !== null ? passiveLow - H > EPS : T > EPS);
+  // Höhe des Netto-Wasserdrucks unter der Sohle (ohne die Optionen: T)
+  const waterBelow = activeLow !== null ? activeLow - H : T;
   const planeIn = !atRest && options.plane && typeof options.plane === 'object' && Number.isFinite(options.plane.top) ? options.plane : null;
   const activeTop = planeIn ? Math.min(planeIn.top, bottomActive) : 0;
 
@@ -401,7 +410,10 @@ export function computeEarthPressure(model, options = {}) {
       if (model.passiveFromActive && mode !== 'sheetPile') warnings.push({ code: 'epPassiveFromActiveIgnored', params: {} });
     } else if (mode === 'sheetPile' || model.passiveFromActive) {
       passiveSource = 'active';
-      passivePieces = activePieces.map((piece) => ({ ...piece }));
+      // Schubnocke der Stützmauer: die passive Figur reicht tiefer als die aktive – das Profil bis dorthin stapeln
+      passivePieces = bottomPassive > bottomActive + EPS
+        ? splitAtGws(stackProfile(activeLayers(model), 0, bottomPassive, model.continueLast !== false).items, gws)
+        : activePieces.map((piece) => ({ ...piece }));
     } else {
       passivePieces = [];
       warnings.push({ code: 'epNoPassiveLayers', params: {} });
@@ -502,7 +514,7 @@ export function computeEarthPressure(model, options = {}) {
     if (hw > EPS) {
       const e = GAMMA_W * hw;
       parts.push({ top: gws, bottom: H, eTop: 0, eBottom: e, E: 0.5 * e * hw, zRel: (2 * hw) / 3, z: gws + (2 * hw) / 3 });
-      if (!atRest && T > EPS) parts.push({ top: H, bottom: H + T, eTop: e, eBottom: e, E: e * T, zRel: T / 2, z: H + T / 2 });
+      if (!atRest && waterBelow > EPS) parts.push({ top: H, bottom: H + waterBelow, eTop: e, eBottom: e, E: e * waterBelow, zRel: waterBelow / 2, z: H + waterBelow / 2 });
     }
     const E = parts.reduce((sum, part) => sum + part.E, 0);
     const moment = parts.reduce((sum, part) => sum + part.E * part.z, 0);

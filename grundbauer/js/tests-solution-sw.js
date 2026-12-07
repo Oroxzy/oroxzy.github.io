@@ -10,8 +10,9 @@ import { sanitizeModel, clone } from './model.js';
 import { computeEarthPressure } from './earth-pressure.js';
 import { computeSheetPile, coefSituationKey } from './sheet-pile.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
-import { sheetSolution } from './solution-sheet.js';
+import { sheetSolution, unhold, mergeByWeight, sheetRoundingNote } from './solution-sheet.js';
 import { wallSolution } from './solution-wall.js';
+import { sheetHtml, statusOf } from './app.js';
 import { fixed } from '../shared/format.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
@@ -23,7 +24,8 @@ const COEF = { coefAlpha: 1.37, coefBeta: 0.183, coefDelta: 137 };
 
 // ---------- HTML lesen ----------
 
-const unescape = (text) => text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+// ohne die \mathord-Klammern von hold() (untrennbare Stücke): die Tests lesen und rechnen die Formel selbst
+const unescape = (text) => unhold(text.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'));
 
 // TeX aller Formelzeilen (Node: tex() gibt <code>…</code>)
 function texLines(html, cls = null) {
@@ -45,6 +47,19 @@ function results(html, lhs) {
   return out;
 }
 const result = (html, lhs) => results(html, lhs)[0];
+// Gezeigter Wert der Zeilen „lhs = …“, ob Ergebnis (unterstrichen) oder Zwischenwert (Formelzeile): die letzte Zahl
+// mit Einheit bzw. die unterstrichene
+function shownValues(html, lhs) {
+  const out = [];
+  for (const tex of texLines(html)) {
+    if (!tex.startsWith(`${lhs} =`)) continue;
+    const u = tex.match(/\\underline\{\\underline\{(-?[\d.]+|\\infty)/);
+    const all = [...tex.matchAll(/(-?\d[\d.]*)\\,\\text\{/g)];
+    if (u) out.push(u[1]);
+    else if (all.length) out.push(all[all.length - 1][1]);
+  }
+  return out;
+}
 
 function titles(html) {
   const out = [];
@@ -281,11 +296,11 @@ function sheetValues(sheet, d = 2) {
       if (typeof value === 'number' && Number.isFinite(value)) list.push([label, result(html, lhs), fixed(value, digits)]);
     };
     add("H'", "H'", sheet.Hfict);
-    add('L', 'L', sheet.L);
+    add('L_erf', 'L_{\\text{erf}}', sheet.L);
     add('T_erf', 'T_{\\text{erf}}', sheet.Treq);
     add('M_max', 'M_{\\max}', sheet.M);
     if (sheet.anchored) add('A', 'A', sheet.A);
-    if (sheet.W) for (const steel of ['S240', 'S270', 'S355']) add(`W_erf ${steel}`, `W_{\\text{erf},\\,${steel}}`, sheet.W[steel]);
+    if (sheet.W) for (const steel of ['S240', 'S270', 'S355']) add(`W_erf ${steel}`, `W_{\\text{erf},\\,\\text{${steel}}}`, sheet.W[steel]);
     const hyd = sheet.hydraulic;
     if (hyd && hyd.needed && hyd.valid) {
       add('h_w', 'h_w', hyd.hw, Math.max(2, d));
@@ -363,7 +378,7 @@ function sheetGroups() {
   for (const [name, run, opts] of cases) {
     if (!opts.case) continue;
     const html = run.render('overview', 1).html;
-    content.push(check(html.includes(`\\text{Fall}\\ ${opts.case}`) && opts.sheet.case === opts.case, `Spundwand ${name}: Grundwasserfall ${opts.case} gezeigt`));
+    content.push(check(html.includes(`<b class="gb-case-tag">Fall ${opts.case}</b>`) && !html.includes('\\text{Fall}') && opts.sheet.case === opts.case, `Spundwand ${name}: Grundwasserfall ${opts.case} gezeigt`));
   }
   {
     const html = anchor.render('exam', 1).html;
@@ -378,7 +393,7 @@ function sheetGroups() {
   }
   {
     const html = missing.render('overview', 1).html;
-    content.push(check(!results(html, 'L').length && !results(html, 'M_{\\max}').length && html.includes('Hydraulischer Grundbruch'), 'Spundwand ohne Beiwerte: keine Länge, kein Moment, Grundbruch trotzdem'));
+    content.push(check(!results(html, 'L_{\\text{erf}}').length && !results(html, 'M_{\\max}').length && html.includes('Hydraulischer Grundbruch'), 'Spundwand ohne Beiwerte: keine Länge, kein Moment, Grundbruch trotzdem'));
     const dec = deltaDec.render('overview', 1).html;
     content.push(check(result(dec, 'A') === result(anchor.render('overview', 1).html, 'A'), 'Spundwand: δ = 0.137 und δ = 137 ergeben dieselbe Ankerkraft'));
     const st = stale.render('overview', 1).html;
@@ -391,10 +406,22 @@ function sheetGroups() {
     content.push(check(free.sheet.qStandard && texLines(fr, 'sol-res').some((t) => t.startsWith("H' = H = ")) && !fr.includes('\\dfrac{10}{19}'),
       'Spundwand q = 10 kN/m², γ = 19: H′ = H ohne Umrechnung'));
     const q15h = q15.render('overview', 1).html;
-    content.push(check(!q15.sheet.qStandard && texLines(q15h, 'sol-res').some((t) => t.startsWith("H' = H - 0.5 + \\dfrac{p}{\\gamma} = 3.50 - 0.5 + \\dfrac{15}{19}")),
-      'Spundwand q = 15 kN/m²: H′ = H − 0.5 + p/γ mit γ = 19'));
+    content.push(check(!q15.sheet.qStandard && texLines(q15h, 'sol-eq').some((t) => t.startsWith('\\dfrac{p}{\\gamma} = \\dfrac{15}{19} = 0.789'))
+      && texLines(q15h, 'sol-res').some((t) => t.startsWith("H' = H - 0.5 + \\dfrac{p}{\\gamma} = 3.50 - 0.5 + 0.789")),
+      'Spundwand q = 15 kN/m²: p/γ = 15/19 = 0.789 m, H′ = H − 0.5 + p/γ'));
     const uu = withU.render('overview', 1).html;
     content.push(check(texLines(uu, 'sol-res').some((t) => t.startsWith('L_{\\text{Profil}} = u + H + T_{\\text{massg}}')), 'Spundwand: Profillänge mit Kopfüberstand u'));
+    // Fable-Prüfung 06.12.2026: Kopfüberstand nur erwähnen, wenn es ihn gibt; ohne Auflast kein „p = 0 kN/m² wiegt so viel wie …“
+    const fe = free.render('explain', 1).html;
+    content.push(check(/Kopfüberstand u plus/.test(uu) && !/Kopfüberstand/.test(fe) && /Die Profillänge ist die freie Höhe H plus diese Tiefe/.test(fe),
+      'Spundwand: Text zur Profillänge nennt u nur mit Kopfüberstand'));
+    const noQh = sheetRun(sheetModel('spundwand-frei', { q: 0 })).render('explain', 1).html;
+    content.push(check(!/wiegt so viel wie/.test(noQh) && /keine Auflast \(p = 0\)/.test(noQh) && /wiegt so viel wie/.test(q15.render('explain', 1).html),
+      'Spundwand ohne Auflast: „Warum“ ohne „Eine Auflast p = 0 kN/m² wiegt so viel wie …“'));
+    const wetH = sheetRun(sheetModel('spundwand-anker')).render('explain', 1).html;
+    const dryH = sheetRun(sheetModel('spundwand-anker', { gws: null })).render('explain', 1).html;
+    content.push(check(/\(E<sub>ah<\/sub>, E<sub>ph<\/sub>, Wasserdruck\)/.test(wetH) && /\(E<sub>ah<\/sub>, E<sub>ph<\/sub>\) dient der Anschauung/.test(dryH),
+      'Spundwand Schritt 1: „Wasserdruck“ in der Erddruckfigur nur mit Grundwasser'));
     const best = free.sheet.profiles;
     const names = Array.isArray(best) ? best.map((p) => (p && p.profile ? p.profile.name : p && p.name)).filter(Boolean) : [];
     const html2 = free.render('overview', 1).html;
@@ -423,6 +450,160 @@ function sheetGroups() {
     content.push(check(ok, `Spundwand ${name}: kein Absturz, Hinweis-Schritt ab start${error ? ` – ${error}` : ''}`));
   }
   groups.push({ title: 'Lösungsweg Spundwand: Inhalt', checks: content });
+
+  // Befunde der Lösungsweg-Prüfung vom 06.12.2026 (Spundwand A1–A7, B1–B18, Entscheide)
+  const audit = [];
+  setLanguage('de', { store: false });
+  const givenText = (html) => [...html.matchAll(/<p class="sol-note sol-given">([\s\S]*?)<\/p>/g)].map((x) => x[1].replace(/<[^>]+>/g, '')).join(' | ');
+  const stepHtml = (html, title) => html.split('<section class="sol-step">').find((s) => s.includes(`</span>${title}`)) || '';
+  const partKeys = (html) => [...html.matchAll(/<h3 class="sol-part[^>]* data-part="([^"]+)"/g)].map((x) => x[1]).join(',');
+  const skRows = (html) => [...html.matchAll(/ data-sk="([^"]+)"/g)].flatMap((x) => x[1].split(' '));
+  {
+    const exam = anchor.render('exam', 1).html;
+    const lines = texLines(exam);
+    // A1: ein Satz Zeichen
+    audit.push(check(lines.some((t) => t.startsWith("L_{\\text{erf}} = \\gamma_G \\cdot \\alpha \\cdot H'")) && lines.some((t) => t.startsWith('T_{\\text{erf}} = L_{\\text{erf}} - H'))
+      && !lines.some((t) => /^L = /.test(t)) && lines.some((t) => t.startsWith('T_{\\text{massg}} = \\max(T_{\\text{erf}},\\ t_{\\text{erf}})')) && lines.some((t) => t.startsWith('L_{\\text{Profil}} = H + T_{\\text{massg}}')),
+    'Zeichen: L_erf, T_erf, t_erf, T_massg, L_Profil (kein nacktes L)'));
+    // A2/B8: p = q, Grund für H′ = H bleibt in „Prüfung“
+    audit.push(check(/p = q = 10 kN\/m² \(Terrainauflast\)/.test(givenText(exam)) && /gelten für p = 10 kN\/m²: keine Umrechnung/.test(givenText(exam)), 'Fiktive Höhe: „p = q = 10 kN/m² (Terrainauflast)“ und der Grund für H′ = H als given'));
+    // B1: GWS nicht als kursive Buchstabenfolge
+    audit.push(check(!lines.some((t) => /(^|[^{])GWS/.test(t)) && lines.some((t) => t.includes('z_{\\text{GWS}} = 4.00')) && lines.some((t) => t.startsWith('h_w = H - z_{\\text{GWS}}')), 'Formeln: z_GWS als Zeichen mit Index, kein kursives „GWS“'));
+    // B2: γ_G und σ_zul eingeführt
+    audit.push(check(/Teilsicherheitsbeiwert γG = 1\.0 \(Eingabe\)/.test(givenText(exam)) && /Zulässige Spannung σzul \(Eingabe\): S240 = \d+, S270 = \d+, S355 = \d+ N\/mm²/.test(givenText(exam)), 'γ_G und σ_zul stehen als Gegeben da'));
+    // B3/Entscheid: Profiltabelle mit σ = M·1000/W gegen σ_zul
+    const prof = stepHtml(exam, 'Profilvorschlag');
+    const rows = [...prof.matchAll(/<tr data-sk="(S\d+)"><td>S\d+<\/td><td><strong>([^<]+)<\/strong><\/td><td>[^<]+<\/td><td class="num">([\d.]+)<\/td><td class="num">([\d.]+)<\/td><td class="num">([\d.]+)<\/td><td class="num">([\d.]+)<\/td>/g)];
+    const sigmaOk = rows.length === 3 && rows.every((r) => fixed((anchor.sheet.M * 1000) / Number(r[4]), 2) === r[5] && Number(r[5]) <= Number(r[6]) && Number(r[4]) >= Number(r[3]) && fixed(anchor.sheet.W[r[1]], 2) === r[3]);
+    audit.push(check(sigmaOk && lines.some((t) => t.startsWith('\\sigma = \\dfrac{M_{\\max} \\cdot 1000}{W} \\le \\sigma_{\\text{zul}}')) && !/Profilreihe: /.test(prof) && /class="sol-table gb-sol-profile"/.test(prof),
+      'Profilvorschlag: Tabelle Stahl · Profil · Reihe · W_erf · W · σ · σ_zul, σ = M·1000/W ≤ σ_zul'));
+    // B16: Vergleich mit dem Grenzwert als untrennbares Stück
+    audit.push(check(/\\mathord\{F_\{\\min\} = 1\.78/.test(exam), 'Grundbruch: „≥ F_min = 1.78 ✓“ als untrennbares Stück'));
+    // Abschnittstitel und Zeilen für die Skizze
+    audit.push(check(partKeys(exam) === 'sheet,design,heave,length', `Abschnittstitel: ${partKeys(exam)}`));
+    audit.push(check(['H', 'T', 'soil', 'gws', 'case', 'p', 'Hf', 'cell', 'L', 'Tin', 'M', 'a', 'A', 'S240', 'hw', 'G', 'W', 'Greq', 't', 'Tg', 'Lp'].every((id) => skRows(exam).includes(id)), 'Zeilen mit data-sk in allen Spundwand-Schritten'));
+    // Entscheid: Erddruckfigur zur Anschauung (Schritt 1), Erklärung zu − 0.5 m in eigenen Worten
+    audit.push(check(/Die Erddruckfigur oben \(E<sub>ah<\/sub>, E<sub>ph<\/sub>, Wasserdruck\) dient der Anschauung/.test(stepHtml(exam, 'Boden und Voraussetzungen')), 'Schritt 1: Die Erddruckfigur ist zur Anschauung'));
+    const q15x = q15.render('explain', 1).html;
+    audit.push(check(/übliche Terrainauflast von 10 kN\/m²\. Bei γ ≈ 20 kN\/m³ entspricht das etwa 0\.5 m Boden/.test(q15x) && !/gehört zur Formel aus Kap\. 8/.test(q15x), 'Fiktive Höhe: Abzug 0.5 m erklärt'));
+  }
+  {
+    // A4: wenige Stellen – weitergerechnet wird mit drei gültigen Ziffern, Hinweis oben
+    const run0 = sheetRun(sheetModel('spundwand-frei'), { decimals: 0 });
+    const html0 = run0.render('exam', 1).html;
+    const l0 = texLines(html0);
+    audit.push(check(l0.some((t) => t.startsWith("H' = H = 3.5\\,\\text{m} \\approx \\underline{\\underline{4")) && l0.some((t) => t.includes('\\cdot 3.5^3}{6}')) && !l0.some((t) => t.includes('\\cdot 4^3')),
+      '0 Stellen: H′ = H = 3.5 m ≈ 4 m, das Moment rechnet mit 3.5 (nicht mit 4)'));
+    audit.push(check(html0.startsWith(sheetRoundingNote(0)) && !free.render('exam', 1).html.includes('sol-rounding') && /drei gültigen Ziffern/.test(sheetRoundingNote(1)), '0/1 Stellen: Rundungshinweis über dem Lösungsweg'));
+    // A6: keine „Reserve“ aus ungerundeten Zahlen
+    const fr = free.render('exam', 1).html;
+    audit.push(check(!/Reserve/.test(fr) && texLines(fr, 'sol-eq').some((t) => t.startsWith(`T = 3.00\\,\\text{m} \\ge T_{\\text{erf}} = ${fixed(free.sheet.Treq, 2)}\\,\\text{m}`)), 'Länge: Vergleich T ≥ T_erf mit den gezeigten Zahlen statt „Reserve“'));
+  }
+  {
+    // A5: ein Boden unter der Sohle → einfache Formel, auch wenn die Schicht nach unten fortgesetzt wird
+    const short = sheetRun(sheetModel('spundwand-anker', { T: 2, gws: 3 }));
+    const html = short.render('explain', 1).html;
+    const hyd = short.sheet.hydraulic;
+    audit.push(check(hyd.steps.length >= 1 && hyd.treq > 2 && texLines(html).some((t) => t.startsWith("t_{\\text{erf}} = \\dfrac{G'_{\\text{erf}}}{\\gamma'} = "))
+      && !/Warum stückweise\?/.test(html) && !/reichen noch nicht/.test(html), 'erforderliche Tiefe im einheitlichen Boden: t_erf = G′_erf / γ′ (nicht „schichtweise“)'));
+    const merged = mergeByWeight([{ top: 6, bottom: 8, h: 2, gammaEff: 10, G: 20, nr: 1 }, { top: 8, bottom: 9.5, h: 1.5, gammaEff: 10, G: 15, nr: 1, reached: true, continued: true }, { top: 9.5, bottom: 10, h: 0.5, gammaEff: 8, G: 4, nr: 2 }]);
+    audit.push(check(merged.length === 2 && merged[0].bottom === 9.5 && merged[0].h === 3.5 && merged[0].G === 35 && merged[0].continued && merged[1].gammaEff === 8, 'mergeByWeight: gleiche γ′ nacheinander werden ein Stück'));
+    // B7: GWS auf der Fallgrenze
+    audit.push(check(short.sheet.warnings.some((w) => w.code === 'spCaseNearBoundary') && /Fallgrenze/.test(givenText(stepHtml(html, 'Grundwasserfall'))), 'Grundwasserfall: Hinweis bei GWS auf der Fallgrenze'));
+  }
+  {
+    // geneigtes Gelände (β, β_p ≠ 0): der Boden passt, Kap. 8 gilt trotzdem nicht – Text, Skizze, Schluss sagen es
+    const tiltRun = sheetRun(sheetModel('spundwand-anker', { beta: -10, betaP: -10 }));
+    const tiltHtml = tiltRun.render('explain', 1).html;
+    const tiltSoil = stepHtml(tiltHtml, 'Boden und Voraussetzungen (Kap. 8)');
+    audit.push(check(tiltRun.sheet.soil && !/Kap\. 8 ist anwendbar/.test(tiltSoil) && /Der Boden passt/.test(tiltSoil) && /Kap\. 8 ist hier trotzdem nicht anwendbar/.test(tiltSoil),
+      'geneigtes Gelände: „Der Boden passt“, aber „Kap. 8 ist hier trotzdem nicht anwendbar“ (nicht „Kap. 8 ist anwendbar“)'));
+    audit.push(check(/<g data-sk="tilt"/.test(tiltSoil) && /β = −10°/.test(tiltSoil) && /data-sk="tilt"><p class="sol-note sol-given">/.test(tiltSoil),
+      'geneigtes Gelände: System-Skizze zeigt die Neigung rot (β = −10°), Zeile und Bild verknüpft (data-sk="tilt")'));
+    audit.push(check(!/Kap\. 8 ist nicht vollständig/.test(tiltHtml) || /Wand oder Gelände sind geneigt/.test(tiltHtml), 'geneigtes Gelände: Schluss nennt die Neigung als Grund'));
+    // A7/B12/B14/B15: geschichteter Boden – kein Grundwasserfall, Tabelle der Stücke, Schluss mit L_hyd
+    const html = lay.render('explain', 1).html;
+    const names = titles(html).map((t) => t.title);
+    audit.push(check(!names.includes('Grundwasserfall') && names[names.length - 1] === 'Massgebende Einbindetiefe' && partKeys(html) === 'sheet,heave,length', `geschichtet: kein Schritt „Grundwasserfall“, Schluss-Schritt (${names.join(' · ')})`));
+    const last = stepHtml(html, 'Massgebende Einbindetiefe');
+    audit.push(check(texLines(last).some((t) => t.startsWith('L_{\\text{hyd}} = H + t_{\\text{erf}} = ') && t.includes(fixed(lay.sheet.hydraulic.length, 2))) && /Der Boden erfüllt die Voraussetzungen nicht \(Schritt 1\)/.test(last), `geschichtet: Schluss mit L_hyd = H + t_erf und dem Grund (Verweis auf Schritt 1: ${(last.match(/Voraussetzungen nicht[^<]{0,20}/) || [''])[0]})`));
+    audit.push(check(!html.includes('${'), 'kein Platzhalter „${…}“ im Text'));
+    audit.push(check(/<p class="sol-note sol-given">Kap\. 8 ist hier nicht anwendbar:<\/p><p class="sol-note sol-given">/.test(html), 'nicht anwendbar: Gründe als eigener Absatz'));
+    const two = sheetModel('spundwand-anker', { T: 2, gws: 3 });
+    two.layers = [
+      { id: 0, side: 'active', h: 7, gamma: 18, phi: 30, c: 0, ME: null },
+      { id: 1, side: 'active', h: 8, gamma: 21, phi: 30, c: 0, ME: null },
+    ];
+    const twoRun = sheetRun(sanitizeModel(two));
+    const th = twoRun.render('explain', 1).html;
+    const heave = stepHtml(th, 'Hydraulischer Grundbruch');
+    const depth = stepHtml(th, 'Erforderliche Einbindetiefe (Grundbruch)');
+    audit.push(check(/<tr data-sk="g1"><td>1<\/td><td class="num">0\.00 – 1\.00<\/td><td class="num">8<\/td><td class="num">1\.00<\/td><td class="num">8\.00<\/td><\/tr><tr data-sk="g2">/.test(heave)
+      && texLines(heave).some((t) => t.startsWith("G' = \\sum \\gamma'_i \\cdot \\Delta z_i = 8.00 + 11.00 = ")), 'Grundbruch über zwei Böden: Tabelle der Stücke, Summe mit denselben Zahlen'));
+    audit.push(check(/class="sol-table gb-sol-heave"/.test(depth) && /Warum stückweise\?/.test(depth) && texLines(depth).some((t) => t.startsWith('t_{\\text{erf}} = 1.00 + \\dfrac{53.40 - 8.00}{11}')), 'erforderliche Tiefe über zwei Böden: Tabelle und Σ-Formel'));
+  }
+  {
+    // B13: γ′ ≤ 0 – Satz statt „L_Profil = ∞“
+    const html = inf.render('exam', 1).html;
+    audit.push(check(!texLines(html).some((t) => t.startsWith('L_{\\text{Profil}}')) && /lässt sich der hydraulische Grundbruch nicht nachweisen/.test(givenText(html)), 'T_massg = ∞: Satz, keine Zeile L_Profil = ∞'));
+    // B11: H′ = 0 – Hinweis statt einer Kette aus Nullen
+    const zero = sheetRun(sheetModel('spundwand-frei', { H: 0.4, T: 1, q: 0 }));
+    const zh = zero.render('exam', 1).html;
+    audit.push(check(zero.sheet.Hfict === 0 && /H′ = 0: Auflast und Wandhöhe ergeben keine fiktive Höhe/.test(givenText(zh)) && !/0\.00\^3/.test(zh) && !titles(zh).some((t) => t.title === 'Profilvorschlag'), 'H′ = 0: Hinweis-Schritt, keine Bemessung aus Nullen'));
+    // B4: kein Profil reicht
+    const big = sheetRun(sheetModel('spundwand-anker', { H: 14, T: 10 }, { coefBeta: 0.9 }));
+    const bh = stepHtml(big.render('exam', 1).html, 'Profilvorschlag');
+    const none = ['S240', 'S270', 'S355'].every((steel) => !big.sheet.profiles.some((p) => p.steel === steel && p.name));
+    audit.push(check(none && /kein Profil reicht/.test(bh) && /höhere Stahlsorte wählen, die Wand verankern oder abstützen/.test(givenText(bh)) && !/sol-details/.test(bh), 'kein Profil reicht: Hinweis, was zu tun ist; keine leere Reihen-Tabelle'));
+    // B10: T überall mit denselben Stellen
+    const longT = sheetRun(sheetModel('spundwand-anker', { T: 3.333 }));
+    audit.push(check(texLines(longT.render('exam', 1).html).some((t) => t.startsWith("G' = (\\gamma - \\gamma_w) \\cdot T = (20 - 10) \\cdot 3.333")), 'T = 3.333 m: auch im Grundbruch mit drei Stellen'));
+    // ohne Beiwerte: Schluss-Schritt sagt, was fehlt
+    const mh = missing.render('exam', 1).html;
+    audit.push(check(/Der Beiwert α ist noch nicht eingegeben/.test(givenText(mh)) && titles(mh).some((t) => t.title === 'Massgebende Einbindetiefe'), 'ohne Beiwerte: Schluss-Schritt nennt den Grund'));
+  }
+  {
+    setLanguage('en', { store: false });
+    const en = anchor.render('explain', 1).html;
+    audit.push(check(en.includes('<b class="gb-case-tag">Case 3</b>') &&en.includes('\\sigma_{\\text{allow}}') && !en.includes('\\sigma_{\\text{lim}}') && /(stick-up u above ground plus )?the retained height H plus this depth/.test(en) && /α gives the required wall length/.test(en)
+      && /the base heaves and fails/.test(en) && /p = q = 10 kN\/m² \(surcharge on the ground\)/.test(en) && en.includes('z_{\\text{GWL}}'), 'englisch: Case 3, σ_allow, z_GWL, stick-up, „α gives …“'));
+    setLanguage('de', { store: false });
+  }
+  {
+    // A1: Ergebniskarte und Kopfzeile mit denselben Zeichen wie der Lösungsweg
+    const m = sheetModel('spundwand-anker');
+    const card = sheetHtml(anchor.sheet, { decimals: 2, T: m.T });
+    const head = statusOf(m, { ep: anchor.ep, sheet: anchor.sheet, crashed: [] }, { earth: true, sheet: true, wall: true }).html;
+    audit.push(check(card.includes('L<sub>erf</sub>') && card.includes('T<sub>erf</sub>') && card.includes('t<sub>erf</sub>') && card.includes(`T<sub>massg</sub> = ${fixed(anchor.sheet.Tgov, 2)} m`) && card.includes(`L<sub>Profil</sub> = ${fixed(anchor.sheet.length, 2)} m`) && !/Wandlänge/.test(card),
+      'Ergebniskarte: L_erf, T_erf, t_erf, T_massg, L_Profil'));
+    audit.push(check(head.includes(`L<sub>Profil</sub> = ${fixed(anchor.sheet.length, 2)} m`) && head.includes(`T<sub>massg</sub> = ${fixed(anchor.sheet.Tgov, 2)} m`), 'Kopfzeile: L_Profil und T_massg'));
+  }
+  groups.push({ title: 'Lösungsweg Spundwand: Befunde der Prüfung vom 06.12.2026', checks: audit });
+
+  // Fable-Prüfung O7: In der Übersicht hat jeder Schritt ein Ergebnis neben dem Titel (eine .sol-res-Zeile) – auch
+  // Boden, Beiwerte, Profilvorschlag und ein entfallender Grundbruch; der Profilvorschlag trägt ein Urteil
+  const overview = [];
+  {
+    const sections = (html) => html.split('<section class="sol-step">').slice(1);
+    const full = anchor.render('overview', 1).html;
+    overview.push(check(sections(full).length >= 10 && sections(full).every((s) => s.includes('class="sol-res')), 'verankert: jeder Schritt hat eine Ergebniszeile'));
+    overview.push(check(full.includes('<b class="gb-case-tag">Kap. 8 anwendbar</b>') && full.includes('<div class="sol-res gb-res-given"><code>\\alpha = 1.37,\\qquad \\beta = 0.183'), 'Boden: „Kap. 8 anwendbar“; Beiwerte als Ergebnis in Textfarbe'));
+    const best = ['S240', 'S270', 'S355'].map((steel) => anchor.sheet.profiles.filter((p) => p.steel === steel && p.name)).filter((list) => list.length);
+    const picks = full.match(/<div class="sol-res gb-res-text gb-res-picks" data-verdict="(ok|bad)">([\s\S]*?)<\/div>/);
+    overview.push(check(picks && picks[1] === 'ok' && (picks[2].match(/class="gb-pick"/g) || []).length === best.length && !full.includes('W_{\\text{erf},\\,S'), 'Profilvorschlag: gewähltes Profil je Stahlsorte mit Urteil; Stahlsorte im Index aufrecht'));
+    const dry = sheetRun(sheetModel('spundwand-frei', { gws: null })).render('overview', 1).html;
+    overview.push(check(sections(dry).every((s) => s.includes('class="sol-res')) && dry.includes('<b class="gb-case-tag">Nachweis entfällt</b> <span class="gb-case-what">kein Grundwasser</span>'), 'ohne Grundwasser: „Nachweis entfällt“ als Ergebnis'));
+    const ly = lay.render('overview', 1).html;
+    overview.push(check(ly.includes('<b class="gb-case-tag is-bad">Kap. 8 nicht anwendbar</b> <span class="gb-case-what">Boden nicht einheitlich</span>'), 'geschichtet: rote Marke „Kap. 8 nicht anwendbar“ mit Grund'));
+    const mh = missing.render('overview', 1).html;
+    const oa = onlyAlpha.render('overview', 1).html;
+    overview.push(check(mh.includes('<b class="gb-case-tag is-bad">α, β und δ fehlen</b>') && oa.includes('<b class="gb-case-tag is-bad">β fehlt</b>'), 'fehlende Beiwerte: rote Marke „… fehlt/fehlen“'));
+    setLanguage('en', { store: false });
+    const en = anchor.render('overview', 1).html;
+    overview.push(check(en.includes('Chapter 8 applies') && /class="gb-pick"/.test(en) && !/Kap\. 8|entfällt|fehlt/.test(en), 'englisch: „Chapter 8 applies“, Profile, keine deutschen Marken'));
+    setLanguage('de', { store: false });
+  }
+  groups.push({ title: 'Lösungsweg Spundwand: Ergebnis jedes Schritts in der Übersicht (Fable O7)', checks: overview });
   return groups;
 }
 
@@ -449,31 +630,46 @@ function wallValues(wall, d = 2) {
   return (html) => {
     const list = [];
     const add = (label, lhs, value, digits = d, index = 0) => {
-      if (typeof value === 'number' && Number.isFinite(value)) list.push([label, results(html, lhs)[index], fixed(value, digits)]);
+      if (typeof value === 'number' && Number.isFinite(value)) list.push([label, shownValues(html, lhs)[index], fixed(value, digits)]);
     };
     const g = wall.geometry;
     add('b', 'b', g.b, m);
     add('D', 'D', g.D, m);
     add('T', 'T', g.T, m);
+    // neue Formen: geneigte Sohle (Δh_s, D_R, b′), Schubnocke (T_N, A_N, x_N)
+    const inclined = g.drop > 0;
+    if (inclined) {
+      add('Δh_s', '\\Delta h_s', g.drop, m3);
+      add('D_R', 'D_R', g.D + g.drop, m3);
+      add("b'", "b'", g.bSlope, m3);
+    }
+    if (g.key) {
+      if (Number.isFinite(g.H)) add('T_N', 'T_N', g.T + g.key.low, m3);
+      add('A_N', 'A_N', wall.bodies.key.A, m);
+      add('x_N', 'x_N', wall.bodies.key.xs, m3);
+      add('y_N', 'y_N', wall.bodies.key.ys, m3);
+    }
+    add('y_F', 'y_F', wall.bodies.footing.ys, m3);
+    add('y_W', 'y_W', wall.bodies.wall.ys, m3);
     add('A_F', 'A_F', wall.bodies.footing.A, m);
-    add('x_F', 'x_F', wall.bodies.footing.xs, m);
+    add('x_F', 'x_F', wall.bodies.footing.xs, m3);
     add('A_W', 'A_W', wall.bodies.wall.A, m);
-    add('x_W', 'x_W', wall.bodies.wall.xs, m);
+    add('x_W', 'x_W', wall.bodies.wall.xs, m3);
     add('A', 'A', wall.bodies.total.A, m);
-    add('x_Mauer', 'x_{\\text{Mauer}}', wall.bodies.total.xs, m);
+    add('x_Mauer', 'x_{\\text{Mauer}}', wall.bodies.total.xs, m3);
     add('G_Mauer', 'G_{\\text{Mauer}}', wall.bodies.total.G, d);
     if (wall.earthLoads && wall.earthLoads.total) {
       add('G_Erde', 'G_{\\text{Erde}}', wall.earthLoads.total.G, d);
-      add('x_Erde', 'x_{\\text{Erde}}', wall.earthLoads.total.xs, m);
+      add('x_Erde', 'x_{\\text{Erde}}', wall.earthLoads.total.xs, m3);
     }
     if (wall.surcharge && wall.surcharge.G > 0) {
       add('G_q', 'G_q', wall.surcharge.G, d);
-      add('x_q', 'x_q', wall.surcharge.x, m);
+      add('x_q', 'x_q', wall.surcharge.x, m3);
     }
     if (wall.moments) {
       add('ΣM_stb', '\\Sigma M_{\\text{stb}}', wall.moments.sums.stabRaw, d);
       add('ΣM_dst', '\\Sigma M_{\\text{dst}}', wall.moments.sums.driveRaw, d);
-      if (wall.moments.sums.passiveRaw > 0) add('ΣM_p', '\\Sigma M_{\\text{p}}', wall.moments.sums.passiveRaw, d);
+      if (wall.moments.sums.passiveRaw > 0 || (wall.moments.signed && wall.moments.rows.some((r) => r.use === 'passive'))) add('ΣM_p', '\\Sigma M_{\\text{p}}', wall.moments.sums.passiveRaw, d);
       if (wall.moments.sums.cohesionRaw > 0) add('ΣM_c', '\\Sigma M_{\\text{c}}', wall.moments.sums.cohesionRaw, d);
     }
     const t = wall.tipping;
@@ -485,19 +681,33 @@ function wallValues(wall, d = 2) {
     }
     const s = wall.sliding;
     if (s) {
-      add('N (Gleiten)', 'N', s.N, d, 0);
+      if (s.inclined) {
+        add('V (Gleiten)', 'V', s.N, d, 0);
+        add('H_d', 'H_d', s.Hd, d);
+        add("N'_d", "N'_d", s.Nnormal, d);
+        add('T_d', 'T_d', s.Td, d);
+      } else {
+        add('N (Gleiten)', 'N', s.N, d, 0);
+        add('H_d', 'H_d', s.denominator, d);
+      }
       add('R_d', 'R_d', s.numerator, d);
-      add('H_d', 'H_d', s.denominator, d);
       if (s.trivial) list.push(['F_G', result(html, 'F_G'), '\\infty']);
       else list.push(['F_G', result(html, 'F_G'), fixed(s.F, Math.max(m, (result(html, 'F_G') || '').split('.')[1]?.length || 0))]);
     }
     const sp = wall.soilPressure;
     if (sp && t) {
-      add('N (Sohldruck)', 'N', sp.N, d, 1);
+      if (sp.inclined) {
+        add('V (Sohldruck)', 'V', sp.V, d, s ? 1 : 0);
+        if (Number.isFinite(sp.M)) {
+          add('H', 'H', sp.H, d);
+          add("N'", "N'", sp.N, d);
+          add("b' (Sohldruck)", "b'", sp.b, m3, 1);
+        }
+      } else add('N (Sohldruck)', 'N', sp.N, d, 1);
       if (Number.isFinite(sp.M)) {
         add('M_V', 'M_V', sp.Mv.total, d);
         add('M_H', 'M_H', sp.Mh, d);
-        add('x_R', 'x_R', sp.xR, m3);
+        add(sp.inclined ? "x'_R" : 'x_R', sp.inclined ? "x'_R" : 'x_R', sp.xR, m3);
         add('e', 'e', sp.e, m3);
       }
       if (sp.valid) {
@@ -518,6 +728,109 @@ function wallValues(wall, d = 2) {
     }
     return list;
   };
+}
+
+// Neue Mauerformen (schräge Krone, geneigte Sohle, Schubnocke): jeder Schritt rechnet sie vor – kein Platzhalter mehr
+function newShapeGroup(cases) {
+  const checks = [];
+  setLanguage('de', { store: false });
+  const runOf = (name) => cases.find((c) => c[0] === name)[1];
+  const html = (name, mode = 'overview') => runOf(name).render(mode, 1).html;
+  const eqsOf = (text) => texLines(text);
+  const names = cases.map((c) => c[0]).filter((n) => /schräge Krone|geneigte Sohle|Schubnocke|neuen Formen/.test(n));
+  checks.push(check(names.length >= 12 && names.every((n) => runOf(n).wall.geometry.special && !/noch nicht Schritt für Schritt|Besondere Mauerform|Ergebnisse der Nachweise/.test(html(n, 'explain'))),
+    `neue Formen: kein Platzhalter mehr, alle Schritte (${names.length} Fälle)`));
+  checks.push(check(names.every((n) => runOf(n).render('overview', 1).steps >= 8), 'neue Formen: mindestens acht Schritte je Fall'));
+  {
+    // schräge Krone: Dreieck „Krone“ in der Tabelle der Wand, Summe = Rechenkern (wallValues prüft A_W, x_W, y_W)
+    const text = html('schräge Krone');
+    const wall = runOf('schräge Krone').wall;
+    const row = (text.match(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*Krone, Dreieck[\s\S]*?<\/tr>/) || [''])[0];
+    const dh = Math.abs(wall.geometry.crownDrop);
+    checks.push(check(row.includes(`· ${fixed(dh, 2)}`) && text.includes('Δh<sub>K</sub> = 0.15 m') && text.includes('data-sk="crown"') && text.includes('Schräge Krone: Ein waagrechter Schnitt'),
+      'schräge Krone: Δh_K in Schritt 1, Teilfläche „Krone, Dreieck“ mit der Höhe Δh_K'));
+    const up = html('schräge Krone, luftseitig höher');
+    checks.push(check(up.includes('höher als die erdseitige') && /Krone, Dreieck/.test(up) && !up.includes('aus den Eckpunkten'), 'schräge Krone (luftseitig höher): Text und Teilfläche'));
+    checks.push(check(!html('Beispiel').includes('Krone, Dreieck') && !html('Beispiel').includes('Sohlkeil'), 'gewöhnliche Form: keine Teilflächen der neuen Formen'));
+  }
+  {
+    // geneigte Sohle: Δh_s, D_R, b′; Sohlkeil; Gleiten in der schiefen Fuge; Sohldruck auf b′
+    const run = runOf('geneigte Sohle');
+    const text = html('geneigte Sohle');
+    const eqs = eqsOf(text);
+    const s = run.wall.sliding;
+    checks.push(check(eqs.some((t) => t.startsWith('\\Delta h_s = b \\cdot \\tan \\alpha_s')) && eqs.some((t) => t.startsWith('D_R = D + \\Delta h_s')) && eqs.some((t) => t.startsWith("b' = \\dfrac{b}{\\cos \\alpha_s}"))
+      && text.includes('α<sub>s</sub> = 8°') && ['drop', 'D_R'].every((id) => text.includes(`data-sk="${id}"`)), 'geneigte Sohle: Δh_s, D_R und b′ in Schritt 1 hergeleitet'));
+    const wedge = (text.match(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*Sohlkeil, Dreieck[\s\S]*?<\/tr>/) || [''])[0];
+    checks.push(check(wedge.includes('−') && text.includes('Der Sohlkeil liegt unter y = 0'), 'geneigte Sohle: Sohlkeil als Dreieck mit negativem y_i'));
+    checks.push(check(s.inclined && !s.trivial && eqs.some((t) => t.startsWith('V = G_{\\text{Mauer}}')) && eqs.some((t) => t.startsWith("N'_d = V \\cdot \\cos \\alpha_s + H_d \\cdot \\sin \\alpha_s"))
+      && eqs.some((t) => t.startsWith('T_d = H_d \\cdot \\cos \\alpha_s - V \\cdot \\sin \\alpha_s')) && eqs.some((t) => t.startsWith("R_d = 0.8 \\cdot N'_d"))
+      && eqs.some((t) => t.startsWith('F_G = \\dfrac{R_d}{T_d}')) && !eqs.some((t) => t.startsWith('N = ')) && ['V', 'T_d', 'N', 'H_d', 'R_d'].every((id) => new RegExp(`data-sk="[^"]*\\b${id}\\b`).test(text)),
+    'geneigte Sohle: Gleiten mit V, H_d → N′_d, T_d und F_G = R_d / T_d'));
+    const order = ['H_d =', "N'_d =", 'T_d =', 'R_d ='].map((p) => eqs.findIndex((t) => t.startsWith(p)));
+    checks.push(check(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), 'geneigte Sohle: Reihenfolge H_d → N′_d → T_d → R_d'));
+    checks.push(check(eqs.some((t) => t.startsWith("N' = V \\cdot \\cos \\alpha_s + H \\cdot \\sin \\alpha_s")) && eqs.some((t) => t.startsWith("x'_R = \\dfrac{M_V + M_H}{N'}"))
+      && eqs.some((t) => t.startsWith("\\sigma_m = \\dfrac{N'}{b'}")) && eqs.some((t) => t.startsWith('H = H_{\\text{dst}}')) && !eqs.some((t) => t.startsWith('x_R = ')),
+    'geneigte Sohle: Sohldruck mit N′ auf b′, x′_R entlang der Sohle'));
+    const bad = runOf('geneigte Sohle, Gleiten nicht erfüllt');
+    checks.push(check(!bad.wall.sliding.ok && html('geneigte Sohle, Gleiten nicht erfüllt').includes('Der Widerstand in der geneigten Sohle reicht nicht') && bad.wall.soilPressure.gaping
+      && eqsOf(html('geneigte Sohle, Gleiten nicht erfüllt')).some((t) => t.startsWith("a = \\dfrac{b'}{2} - e")), 'geneigte Sohle: Gleiten nicht erfüllt, klaffende Fuge mit b′'));
+    const all = runOf('alle neuen Formen');
+    const allText = html('alle neuen Formen');
+    checks.push(check(all.wall.sliding.trivial && all.wall.sliding.Td <= 0 && allText.includes('T<sub>d</sub> ≤ 0') && eqsOf(allText).some((t) => t.startsWith('F_G = ') && t.includes('\\infty')),
+      'geneigte Sohle: T_d ≤ 0 → F_G = ∞ mit Begründung'));
+    const coh = eqsOf(html('geneigte Sohle, Sohlkohäsion'));
+    checks.push(check(runOf('geneigte Sohle, Sohlkohäsion').wall.sliding.Rcohesion > 0 && coh.some((t) => t.startsWith('R_d =') && t.includes("\\dfrac{c}{\\gamma_c} \\cdot b'")), 'geneigte Sohle: Sohlkohäsion auf der schiefen Länge b′'));
+    const axis = html('geneigte Sohle, Kippachse Wand rechts');
+    const aw = runOf('geneigte Sohle, Kippachse Wand rechts').wall;
+    checks.push(check(aw.axis.y < 0 && eqsOf(axis).some((t) => t.startsWith('y_K = -x_K \\cdot \\tan \\alpha_s')) && axis.includes('h = D − z − y<sub>K</sub>') && axis.includes(`y<sub>K</sub> = ${fixed(aw.axis.y, 3).replace('-', '−')} m`),
+      'geneigte Sohle, Kippachse nicht am Sporn: y_K hergeleitet, Hebel h = D − z − y_K'));
+    const set = html('geneigte Sohle, Setzung');
+    checks.push(check(runOf('geneigte Sohle, Setzung').wall.settlement && set.includes('ab der mittleren Tiefe der Sohle') && eqsOf(set).some((t) => t.includes("B = b'")), 'geneigte Sohle: Setzung mit B = b′ ab der mittleren Sohltiefe'));
+  }
+  {
+    // Schubnocke: eigener Schritt, T_N, Gewicht der Nocke in A und im Schwerpunkt
+    const text = html('Schubnocke');
+    const eqs = eqsOf(text);
+    const list = titles(text).map((t) => t.title.replace(/Skizze$/, ''));
+    checks.push(check(list.includes('Schubnocke: Fläche und Schwerpunkt') && list.indexOf('Schubnocke: Fläche und Schwerpunkt') === list.findIndex((t) => t.startsWith('Wand')) + 1
+      && eqs.some((t) => t.startsWith('A_N = b_N \\cdot t_N')) && eqs.some((t) => t.startsWith('x_N = a_N + \\dfrac{b_N}{2}')) && eqs.some((t) => t.startsWith('y_N = -\\dfrac{t_N}{2}')),
+    'Schubnocke: eigener Schritt nach der Wand mit A_N, x_N, y_N'));
+    checks.push(check(eqs.some((t) => t.startsWith('A = A_F + A_W + A_N')) && eqs.some((t) => t.includes('A_N \\cdot x_N')) && eqs.some((t) => t.startsWith('T_N = T + t_N')) && text.includes('Der Erdwiderstand E<sub>ph</sub> reicht bis zur Unterkante der Nocke')
+      && ['T_N', 'S_N'].every((id) => new RegExp(`data-sk="[^"]*\\b${id}\\b`).test(text)), 'Schubnocke: T_N, Eigengewicht mit A_N, Hinweis beim Gleiten'));
+    checks.push(check(!titles(html('Beispiel')).some((t) => /Schubnocke/.test(t.title)) && eqsOf(html('Beispiel')).some((t) => t.startsWith('A = A_F + A_W =')), 'gewöhnliche Form: kein Nocken-Schritt, A = A_F + A_W'));
+    const incl = eqsOf(allTextOf());
+    function allTextOf() { return html('alle neuen Formen'); }
+    checks.push(check(incl.some((t) => t.startsWith('T_N = T + a_N \\cdot \\tan \\alpha_s + t_N')) && incl.some((t) => t.startsWith('y_N = -x_N \\cdot \\tan \\alpha_s - \\dfrac{t_N}{2}')), 'Schubnocke unter geneigter Sohle: T_N und y_N mit tan α_s'));
+  }
+  {
+    // Momente: Anteile unter der Kippachse mit negativem Hebel, in ihrer Summe mit Minus
+    for (const name of ['alle neuen Formen', 'alle neuen Formen, Grundwasser', 'Schubnocke vorn, H = 5']) {
+      const wall = runOf(name).wall;
+      const text = html(name);
+      const contrary = wall.moments.rows.filter((r) => r.kind === 'pressure' && ((r.use === 'drive' && r.M > 0) || (r.use === 'passive' && r.M < 0)));
+      const rows = [...text.matchAll(/<tr[^>]* data-sk="([^"]+)">[\s\S]*?<\/tr>/g)].filter((r) => /unter der Kippachse/.test(r[0]));
+      const cellsOk = rows.every((r) => /<td class="num">−\d+\.\d{3}<\/td>/.test(r[0]));
+      const turnOk = rows.length === contrary.length && rows.every((r, i) => r[0].includes(contrary[i].M >= 0 ? '↻' : '↺'));
+      const dst = eqsOf(text).find((t) => t.startsWith('\\Sigma M_{\\text{dst}} = ')) || '';
+      const driveContrary = contrary.some((r) => r.use === 'drive');
+      checks.push(check(wall.moments.signed && contrary.length > 0 && cellsOk && turnOk && (!driveContrary || dst.includes(' - ')) && text.includes('Anteile unter der Kippachse stehen in ihrer Summe mit Minus'),
+        `${name}: ${contrary.length} Anteil(e) unter der Kippachse mit negativem Hebel, Drehsinn und Minus in der Summe`));
+    }
+    const all = html('alle neuen Formen');
+    checks.push(check(runOf('alle neuen Formen').wall.tipping.passiveRaw === 0 && eqsOf(all).some((t) => t.startsWith('\\Sigma M_{\\text{p}} = \\max(0,')) && all.includes('Beim Kippen hält er nicht'),
+      'Erdwiderstand unter der Kippachse: ΣM_p = max(0, …) = 0 mit Erklärung'));
+    checks.push(check(!html('Beispiel').includes('unter der Kippachse') && html('Beispiel').includes('h = D − z mit D ='), 'gewöhnliche Form: Momententabelle und Hebeltext unverändert'));
+  }
+  {
+    // Englisch: neue Begriffe übersetzt, keine deutschen Reste
+    setLanguage('en', { store: false });
+    const en = html('alle neuen Formen', 'explain').replace(/<figure[\s\S]*?<\/figure>/g, '').replace(/ data-sk="[^"]*"/g, '').replace(/<[^>]+>/g, ' ').replace(/from German “\w+”/g, '');
+    setLanguage('de', { store: false });
+    checks.push(check(['base wedge', 'crest', 'Shear key: area and centroid', 'inclined joint', 'below the axis', 'Inclined base'].every((w) => en.includes(w))
+      && !/[äöüÄÖÜ]|Sohle|Gleiten|Kippen|Mauer|Nocke|Krone|Ferse|Sporn/.test(en), 'neue Formen EN: Begriffe übersetzt, keine deutschen Reste'));
+  }
+  return { title: 'Lösungsweg Stützmauer: schräge Krone, geneigte Sohle, Schubnocke', checks };
 }
 
 function wallGroups() {
@@ -554,6 +867,22 @@ function wallGroups() {
   add('Fundament über der Sohle', wallRun(wallModel({}, { H: 6 })));
   add('0 Dezimalstellen', wallRun(wallModel({ influenceDepth: 3, Js: 0.8 }), { decimals: 0 }), { d: 0 });
   add('3 Dezimalstellen', wallRun(wallModel({ bR: 100, bL: 40 }), { decimals: 3 }), { d: 3 });
+  // neue Mauerformen: schräge Krone, geneigte Sohle, Schubnocke – einzeln, zusammen, mit α, Grundwasser, Kippachse hinten
+  const ALL = { crownDrop: 20, soleAngle: 8, keyX: 40, keyB: 80, keyT: 50 };
+  add('schräge Krone', wallRun(wallModel({ crownDrop: 15 })));
+  add('schräge Krone, luftseitig höher', wallRun(wallModel({ crownDrop: -25, hFL: 100, hFR: 100, bWtop: 80 })));
+  add('geneigte Sohle', wallRun(wallModel({ soleAngle: 8 })));
+  add('geneigte Sohle, Gleiten nicht erfüllt', wallRun(wallModel({ soleAngle: 5, bR: 100, bL: 40 }, { H: 5 })));
+  add('geneigte Sohle, Kippachse Wand rechts', wallRun(wallModel({ soleAngle: 10, axis: 'wallR' })));
+  add('geneigte Sohle, Setzung', wallRun(wallModel({ soleAngle: 8, influenceDepth: 3, Js: 0.8 })));
+  add('geneigte Sohle, Sohlkohäsion', wallRun(wallModel({ soleAngle: 6, slidingCohesion: true }, {}, (layers) => { layers[0].c = 5; layers[1].c = 10; }), { options: { minPressure: false } }));
+  add('Schubnocke', wallRun(wallModel({ keyX: 40, keyB: 80, keyT: 50 })));
+  add('Schubnocke vorn, H = 5', wallRun(wallModel({ keyX: 0, keyB: 60, keyT: 40 }, { H: 5 })));
+  add('alle neuen Formen', wallRun(wallModel(ALL)));
+  add('alle neuen Formen, Wandneigung α = 10°', wallRun(wallModel(ALL, { alpha: 10 })));
+  add('alle neuen Formen, Grundwasser', wallRun(wallModel(ALL, { gws: 2 })));
+  add('alle neuen Formen, Kippachse Ferse', wallRun(wallModel({ ...ALL, axis: 'heelR' })));
+  add('alle neuen Formen, 3 Dezimalstellen', wallRun(wallModel({ ...ALL, influenceDepth: 3, Js: 0.8 }), { decimals: 3 }), { d: 3 });
   add('ohne Erddruck', wallRun(wallModel(), { ep: null }), { values: false });
   add('Eingabefehler', wallRun(wallModel({ bW: 0 })), { values: false, why: false });
 
@@ -573,10 +902,58 @@ function wallGroups() {
   content.push(check(wallOf('Rechteckfall').geometry.rectangles && texLines(html('Rechteckfall'), 'sol-res').some((t) => t.startsWith('A_F = b \\cdot h_{FM}')) && !html('Rechteckfall').includes('Teilfläche (Masse in m)'), 'Stützmauer Rechteckfall: direkte Formeln ohne Tabelle'));
   content.push(check(html('stark geneigte Wand (zwei Dreiecke)').includes('Dreieck unten') && !html('stark geneigte Wand (zwei Dreiecke)').includes('aus den Eckpunkten'), 'Stützmauer stark geneigt: Trapez als zwei Dreiecke'));
   content.push(check(html('Kronenüberstand').includes('(h_W + \\text{ü})'), 'Stützmauer: Kronenüberstand in der Wandhöhe'));
+  {
+    // Englisch: kein deutsches „ü“, kein doppeltes „triangle“ (A4)
+    setLanguage('en', { store: false });
+    const crown = html('Kronenüberstand', 'explain');
+    const steep = html('stark geneigte Wand (zwei Dreiecke)');
+    content.push(check(crown.includes('h_c') && !/\\text\{ü\}|[äöüÄÖÜ]/.test(crown.replace(/<figure[\s\S]*?<\/figure>/g, '')), 'Stützmauer EN: Kronenüberstand h_c, keine Umlaute'));
+    content.push(check(!/triangle,? triangle|rectangle,? rectangle/i.test(steep.replace(/<[^>]+>/g, ' ')), 'Stützmauer EN: Form nicht doppelt („triangle, triangle“)'));
+    setLanguage('de', { store: false });
+  }
   const moments = html('Beispiel');
   const ex = wallOf('Beispiel');
-  const arrows = (moments.match(/<td class="c">[↓↑]<\/td>/g) || []).length;
-  content.push(check(arrows === ex.moments.rows.length && moments.includes('↑') && moments.includes('↓'), 'Stützmauer: Momententabelle mit ↓/↑ je Zeile'));
+  // Drehpfeile: ↻ = im Uhrzeigersinn = haltend (M ≥ 0 im Rechenkern), ↺ = kippend; je Zeile einer, die Zeile trägt data-sk
+  const turnRows = [...moments.matchAll(/<tr[^>]* data-sk="([^"]+)">[\s\S]*?<\/tr>/g)].filter((r) => /[↻↺]/.test(r[0]));
+  const used = ex.moments.rows.filter((r) => r.use !== 'none');
+  const turnOk = turnRows.length === used.length && used.length < ex.moments.rows.length && turnRows.every((r, i) => r[0].includes(used[i].M >= 0 ? '↻' : '↺') && !r[0].includes(used[i].M >= 0 ? '↺' : '↻'));
+  content.push(check(turnOk && !/[↓↑]/.test(moments), `Stützmauer: Momententabelle mit ↻/↺ je Zeile nach dem Vorzeichen von M (${turnRows.length} Zeilen)`));
+  {
+    // Kippachse hinten: die Gewichte drehen ↺ (kippend), der Erddruck ↻
+    const heelHtml = html('Kippachse Ferse aussen');
+    const heelRows = wallOf('Kippachse Ferse aussen').moments.rows;
+    const rowOf = (id) => (heelHtml.match(new RegExp(`<tr[^>]* data-sk="${id}">[\\s\\S]*?</tr>`)) || [''])[0];
+    content.push(check(heelRows[0].M < 0 && rowOf('G_Mauer').includes('↺') && rowOf('G_Mauer').includes('kippend') && rowOf('E_ah1_D').includes('↺') && rowOf('E_ph1_D').includes('↻'),
+      'Stützmauer Kippachse Ferse: Gewichte ↺ kippend, Erddruck ↺, Erdwiderstand ↻'));
+  }
+  {
+    // A5: F · Hebel = M geht mit den gezeigten Zahlen auf oder trägt „≈“; Hebel und Lage dreistellig
+    const cells = turnRows.map((r) => [...r[0].matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g)].map((c) => c[1].replace(/<[^>]+>/g, ' ').replace(/&nbsp;/g, ' ')));
+    const three = cells.every((c) => /\d\.\d{3}\b/.test(c[2]) && /^\s*\d+\.\d{3}/.test(c[3]));
+    content.push(check(cells.length > 0 && three, 'Stützmauer: Lage und Hebel in der Momententabelle mit drei Stellen'));
+    const titles2 = titles(moments).map((t) => t.title.replace(/Skizze$/, ''));
+    const at = (word) => titles2.findIndex((t) => t.startsWith(word));
+    content.push(check(at('Abmessungen') === 0 && at('Fundament') > 0 && at('Erddruck-Anteile und Momente') > at('Erdlast') && at('Kippen') === at('Erddruck-Anteile und Momente') + 1
+      && titles2.filter((t) => /Momente|Erddruck-Anteile/.test(t)).length === 1, `Stützmauer: Reihenfolge Abmessungen → Gewichte → ein Schritt Erddruck-Anteile und Momente → Nachweise (${titles2.join(' | ')})`));
+    content.push(check(['wall', 'loads', 'moments', 'proofs'].every((k) => moments.includes(`data-part="${k}"`)), 'Stützmauer: Abschnittstitel Mauer, Gewichte, Momente, Nachweise'));
+    // Kontrollsumme und Brückenzeilen: jede Kraft der Tabelle ist aus den Erddruck-Schritten hergeleitet
+    content.push(check(/E<sub>aq1<\/sub>/.test(moments) && texLines(moments).some((t) => /^E_\{\\text\{aq1\}\} = /.test(t)) && texLines(moments).some((t) => t.includes('\\checkmark') && /E_\{\\text\{ah\}\}/.test(t)),
+      'Stützmauer: Brückenzeilen je Anteil und Kontrollsumme ΣE = E_ah ✓'));
+    // nur Endwerte unterstrichen: Zwischenwerte der Nachweise stehen als Formelzeilen
+    const resLhs = texLines(moments, 'sol-res').map((t) => t.split(' =')[0]);
+    content.push(check(!['N', 'R_d', 'H_d', 'M_V', 'M_H', 'x_R', '\\sigma_m', 'M_{\\text{stb},d}', 'M_{\\text{dst},d}'].some((l) => resLhs.includes(l)) && resLhs.includes('F_K') && resLhs.includes('F_G') && resLhs.includes('\\sigma_{\\max}'),
+      'Stützmauer: unterstrichen sind nur Endwerte (F_K, F_G, σ_max …), Zwischenwerte als Formelzeilen'));
+    content.push(check(moments.includes('data-verdict="ok"') && html('Kippachse Ferse aussen').includes('data-verdict="bad"'), 'Stützmauer: Urteilszeilen mit data-verdict (ok/bad)'));
+  }
+  {
+    // Grundwasser: sagen, was vernachlässigt ist; Erdlast-Tabelle nummeriert Teilschichten wie die Erddruck-Schritte (A1)
+    const gw = html('Grundwasser', 'explain');
+    const faces = wallOf('Grundwasser').earthLoads.faces;
+    content.push(check(/kein Auftrieb der Mauer angesetzt/.test(gw) && /Wasserdruck auf die Sohle \(Auftrieb der Mauer\) ist nicht angesetzt/.test(gw), 'Stützmauer Grundwasser: Beton ohne Auftrieb und kein Sohlwasserdruck im Text genannt'));
+    const pieces = faces.filter((f) => f.piece > 0).map((f) => `Schicht ${f.nr}.${f.piece}`);
+    content.push(check(pieces.length >= 2 && pieces.every((p) => gw.includes(p)) && !gw.includes(`Schicht ${faces.find((f) => f.piece > 0).nr}.${Math.max(...faces.map((f) => f.piece)) + 1}`),
+      `Stützmauer Grundwasser: Erdlast-Tabelle mit den Nummern der Teilschichten (${pieces.join(', ')})`));
+  }
   const gap = wallOf('klaffende Fuge');
   content.push(check(gap.soilPressure.gaping && gap.soilPressure.valid && html('klaffende Fuge').includes('b_{\\text{Druck}} = 3a'), 'Stützmauer klaffende Fuge: b_Druck = 3a'));
   content.push(check(html('klaffende Fuge über b/2').includes('Die Fuge klafft über mehr als die halbe Sohle'), 'Stützmauer: Fuge klafft über mehr als b/2'));
@@ -586,12 +963,12 @@ function wallGroups() {
       && /sol-given">In Schicht 1 ist der Mindesterddruck massgebend/.test(html('Mindesterddruck massgebend', mode)), `Stützmauer Mindesterddruck: im Text genannt (${mode}, auch in der Prüfung sichtbar)`));
   }
   content.push(check(wallOf('Kohäsion ohne Mindesterddruck').moments.sums.cohesionRaw > 0 && html('Kohäsion ohne Mindesterddruck').includes('E<sub>c1</sub>'), 'Stützmauer Kohäsion: Anteil E_c und ΣM_c'));
-  content.push(check(wallOf('Kohäsion ohne Mindesterddruck').sliding.Rcohesion > 0 && texLines(html('Kohäsion ohne Mindesterddruck'), 'sol-res').some((t) => t.startsWith('R_d =') && t.includes('\\dfrac{c}{\\gamma_c} \\cdot b')), 'Stützmauer: Sohlkohäsion c/γ_c·b im Gleitwiderstand'));
+  content.push(check(wallOf('Kohäsion ohne Mindesterddruck').sliding.Rcohesion > 0 && texLines(html('Kohäsion ohne Mindesterddruck')).some((t) => t.startsWith('R_d =') && t.includes('\\dfrac{c}{\\gamma_c} \\cdot b')), 'Stützmauer: Sohlkohäsion c/γ_c·b im Gleitwiderstand'));
   {
     const plain = wallOf('Kohäsion, Sohle nur Reibung');
     const text = html('Kohäsion, Sohle nur Reibung');
     content.push(check(!plain.sliding.cohesionUsed && plain.sliding.Rcohesion === 0 && plain.sliding.sole.c > 0
-      && !texLines(text, 'sol-res').some((t) => t.startsWith('R_d =') && t.includes('\\gamma_c'))
+      && !texLines(text).some((t) => t.startsWith('R_d =') && t.includes('\\gamma_c'))
       && text.includes('Die Kohäsion in der Sohle ist nicht angesetzt'), 'Stützmauer: ohne Haken R_d nur aus Reibung, mit Hinweis'));
   }
   {
@@ -632,13 +1009,13 @@ function wallGroups() {
     const eqs = texLines(water, 'sol-eq').concat(texLines(water, 'sol-res'));
     content.push(check(eqs.some((t) => t.startsWith('H_{\\text{dst}} = ')) && !eqs.some((t) => t.startsWith('E_{\\text{ah}} = '))
       && eqs.some((t) => t.startsWith('H_d = \\gamma_E \\cdot H_{\\text{E}}') && t.includes('\\gamma_W \\cdot E_{\\text{w}}') && t.includes('1.2'))
-      && water.includes('H<sub>dst</sub>: alle treibenden Anteile, mit dem Wasserdruck'), 'Stützmauer Gleiten: H_dst statt E_ah, mit Hinweis auf den Wasserdruck'));
+      && water.includes('H<sub>dst</sub>: alle treibenden Anteile aus der Momententabelle, mit dem Wasserdruck'), 'Stützmauer Gleiten: H_dst statt E_ah, mit Hinweis auf den Wasserdruck'));
     // Prüfrunde 3, K9: lange Summen ohne eigenes \allowbreak (KaTeX bricht nach den Rechenzeichen selbst um)
     content.push(check(!water.includes('\\allowbreak {}') && eqs.some((t) => (t.match(/ \+ /g) || []).length >= 4), 'Stützmauer: lange Summen ohne \\allowbreak, gleiche Abstände'));
   }
-  content.push(check(wallOf('ständige Auflast (Kategorie G)').surcharge.resisting && texLines(html('ständige Auflast (Kategorie G)'), 'sol-res').some((t) => t.startsWith('N = G_{\\text{Mauer}} + G_{\\text{Erde}} + G_q')), 'Stützmauer Kategorie G: Auflast hält und gibt Reibung'));
+  content.push(check(wallOf('ständige Auflast (Kategorie G)').surcharge.resisting && texLines(html('ständige Auflast (Kategorie G)')).some((t) => t.startsWith('N = G_{\\text{Mauer}} + G_{\\text{Erde}} + G_q')), 'Stützmauer Kategorie G: Auflast hält und gibt Reibung'));
   content.push(check(!html('ohne Auflast').includes('Auflast auf der Ferse'), 'Stützmauer ohne Auflast: kein Auflast-Schritt'));
-  content.push(check(!wallOf('Kippachse Ferse aussen').tipping.ok && html('Kippachse Ferse aussen').includes('Kippen ist nicht erfüllt') && results(html('Kippachse Ferse aussen'), 'a_{\\text{Mauer}}').length === 1, 'Stützmauer Kippachse Ferse: Hebel a = x − x_K, Kippen nicht erfüllt'));
+  content.push(check(!wallOf('Kippachse Ferse aussen').tipping.ok && html('Kippachse Ferse aussen').includes('Kippen ist nicht erfüllt') && shownValues(html('Kippachse Ferse aussen'), 'a_{\\text{Mauer}}').length === 1 && shownValues(html('Kippachse Ferse aussen'), 'a_{\\text{Mauer}}')[0].startsWith('-'), 'Stützmauer Kippachse Ferse: Hebel a = x − x_K, Kippen nicht erfüllt'));
   content.push(check(html('Setzung').includes('Setzung') && results(html('Setzung'), 's').length === 1, 'Stützmauer: Setzung gerechnet'));
   content.push(check(texLines(html('Setzung mit klaffender Fuge'), 'sol-eq').some((t) => t.includes('B = b_{\\text{Druck}}')), 'Stützmauer: Setzung mit Druckbreite bei klaffender Fuge'));
   content.push(check(html('Setzung: J_s fehlt').includes('Für die Setzung braucht es Einflusstiefe und Setzungsbeiwert J_s.'), 'Stützmauer: fehlendes J_s gemeldet'));
@@ -652,7 +1029,7 @@ function wallGroups() {
   {
     setLanguage('en', { store: false });
     const en = cases.find((c) => c[0] === 'Beispiel')[1].render('exam', 1).html;
-    content.push(check(en.includes('G_{\\text{wall}}') && en.includes('\\gamma_{\\text{stab}}') && !en.includes('Mauer'), 'Stützmauer EN: englische Symbole (G_wall, γ_stab)'));
+    content.push(check(en.includes('G_{\\text{wall}}') && en.includes('\\gamma_{\\text{stab}}') && !en.replace(/ data-sk="[^"]*"/g, '').includes('Mauer'), 'Stützmauer EN: englische Symbole (G_wall, γ_stab; die Ids der Verknüpfung sind sprachneutral)'));
     setLanguage('de', { store: false });
   }
   const empties = [
@@ -674,6 +1051,7 @@ function wallGroups() {
     content.push(check(ok, `Stützmauer ${name}: kein Absturz, Hinweis-Schritt ab start${error ? ` – ${error}` : ''}`));
   }
   groups.push({ title: 'Lösungsweg Stützmauer: Inhalt', checks: content });
+  groups.push(newShapeGroup(cases));
   return groups;
 }
 

@@ -19,7 +19,7 @@ const FIELD_NAMES = {
   sheetPile: () => L('Spundwand', 'sheet pile'), u: () => 'u', gammaG: () => 'γ_G', coefAlpha: () => L('Beiwert α', 'coefficient α'),
   coefBeta: () => L('Beiwert β', 'coefficient β'), coefDelta: () => L('Beiwert δ', 'coefficient δ'), sigma: () => 'σ', soil: () => L('Bodenart', 'soil type'),
   Fmin: () => 'F_min', wall: () => L('Stützmauer', 'retaining wall'), hW: () => 'h_W', bWtop: () => 'b_Wo', bW: () => 'b_W', bL: () => 'b_L', bR: () => 'b_R',
-  hFL: () => 'h_FL', hFM: () => 'h_FM', hFR: () => 'h_FR', crown: () => 'ü', axis: () => L('Kippachse', 'overturning axis'),
+  hFL: () => 'h_FL', hFM: () => 'h_FM', hFR: () => 'h_FR', crown: () => L('ü', 'h_c'), axis: () => L('Kippachse', 'overturning axis'),
   terrainWedge: () => L('Geländekeil', 'ground wedge'), slidingCohesion: () => L('Kohäsion beim Gleiten', 'cohesion for sliding'),
   pressureOn: () => L('Erddruck auf', 'earth pressure on'),
   betaAllLayers: () => L('β auch in tieferen Schichten', 'β in deeper layers too'), gammaStab: () => L('γ_stabil', 'γ_stab'), gammaPhi: () => 'γ_φ', gammaE: () => 'γ_E', gammaC: () => 'γ_c',

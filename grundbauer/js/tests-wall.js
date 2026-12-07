@@ -655,10 +655,176 @@ export async function testGroups() {
     groups.push({ title: 'Stützmauer: Erddruck auf der Ebene durch das Fersenende (Handrechnung)', checks });
   }
 
+  // ---------- Neue Formen: schräge Krone, geneigte Sohle, Schubnocke (Handrechnung mit dem echten Erddruck) ----------
+  {
+    const checks = [];
+    let mod = null;
+    try {
+      mod = await import('./earth-pressure.js');
+    } catch {
+      mod = null;
+    }
+    if (!mod || typeof mod.computeEarthPressure !== 'function') {
+      checks.push(check(true, 'earth-pressure.js noch nicht vorhanden – übersprungen'));
+    } else {
+      const RAD = Math.PI / 180;
+      // Fundament 250 × 50 cm, Wand 40 × 300 cm, Sporn 60, Ferse 150; D = H = 3.50 m (T = 0)
+      const G1 = { bL: 60, bW: 40, bWtop: 40, bR: 150, hFL: 50, hFM: 50, hFR: 50, hW: 300 };
+      const make = (wall = {}, top = {}) => {
+        const m = emptyModel();
+        Object.assign(m, { mode: 'wall', H: 3.5, q: 0, beta: 0, alpha: 0, delta: '2/3', continueLast: true, minPressure: false, ...top });
+        m.layers = [{ id: 1, side: 'active', h: 12, gamma: 20, phi: 30, c: 0, ME: 40 }];
+        m.wall = { ...defaultWall(m.H), crown: 0, axis: 'toeL', ...G1, ...wall };
+        const o = wallEarthPressureOptions(m);
+        const e = mod.computeEarthPressure(m, o);
+        return { m, o, e, r: collect(computeWall(m, e)) };
+      };
+      const tan30 = Math.tan(30 * RAD);
+      const base = make();
+      const K = base.e.active.parts[0].K;
+
+      // --- Standard = heutige Form: Felder 0 bzw. fehlend ändern nichts
+      const bare = make();
+      for (const key of ['crownDrop', 'soleAngle', 'keyX', 'keyB', 'keyT']) delete bare.m.wall[key];
+      const bareR = computeWall(bare.m, mod.computeEarthPressure(bare.m, wallEarthPressureOptions(bare.m)));
+      const same = (a, b) => JSON.stringify([a.tipping, a.sliding, a.soilPressure, a.bodies, a.pressures]) === JSON.stringify([b.tipping, b.sliding, b.soilPressure, b.bodies, b.pressures]);
+      checks.push(check(base.r.ok && bareR.ok && same(base.r, bareR) && base.o.activeBottom === undefined && base.o.passiveBottom === undefined,
+        'Standard (alle neuen Felder 0) = Modell ohne die Felder: Ergebnis bis aufs letzte Bit gleich, keine neuen Erddruck-Optionen'));
+      const E0 = 0.5 * K * 20 * 3.5 * 3.5;
+      const V0 = 25 * (2.5 * 0.5 + 0.4 * 3) + 1.5 * 3 * 20;
+      const Mst0 = 25 * (1.25 * 1.25 + 1.2 * 0.8) + 90 * 1.75;
+      checks.push(check(near(base.r.sliding.F, (0.8 * V0 * tan30) / 1.2 / (1.35 * E0), 1e-9) && near(base.r.tipping.S, (0.9 * Mst0) / (1.35 * E0 * 3.5 / 3), 1e-9)
+        && base.r.sliding.inclined === false && base.r.sliding.Nnormal === base.r.sliding.N && base.r.sliding.Td === base.r.sliding.denominator
+        && base.r.soilPressure.b === 2.5 && base.r.soilPressure.N === V0 && base.r.geometry.bSlope === 2.5 && base.r.geometry.special === false,
+      `Sohle 0°: F_G = 0.8·N·tan φ/γ_φ / (γ_E·E) = ${base.r.sliding.F.toFixed(3)} wie bisher, N′ = N, T_d = H_d, b′ = b`));
+      const zeroKey = make({ keyX: 60, keyB: 40, keyT: 0 });
+      checks.push(check(zeroKey.r.ok && same(zeroKey.r, base.r) && zeroKey.r.geometry.key === null && zeroKey.r.bodies.key === null && zeroKey.o.passiveBottom === undefined,
+        'Nocke mit Tiefe 0 = keine Nocke: Ergebnis exakt wie bisher'));
+
+      // --- Geneigte Sohle 10° (Handrechnung)
+      const s10 = make({ soleAngle: 10 });
+      const t = Math.tan(10 * RAD);
+      const c = Math.cos(10 * RAD);
+      const s = Math.sin(10 * RAD);
+      const drop = 2.5 * t;
+      const h = 3.5 + drop; // Erddruck aktiv bis zur Fersenunterkante
+      const E = 0.5 * K * 20 * h * h;
+      const yE = 3.5 - (2 * h) / 3; // Hebel ab der unteren Spornecke
+      const AF = 2.5 * 0.5 + 0.5 * 2.5 * drop; // Rechteck + Keil unter der Sohlenlinie
+      const Gc = 25 * (AF + 1.2);
+      const V = Gc + 90;
+      const Mst = 25 * (1.25 * 1.25 + 1.25 * drop * (5 / 3) + 1.2 * 0.8) + 90 * 1.75;
+      const g10 = s10.r.geometry;
+      checks.push(check(s10.r.ok && near(g10.drop, drop, 1e-9) && near(g10.bSlope, 2.5 / c, 1e-9) && near(g10.footing[5].y, -drop, 1e-9) && g10.footing[0].x === 0 && g10.footing[0].y === 0
+        && near(g10.y.heelBase, -drop, 1e-9) && g10.special && !g10.rectangles && g10.D === 3.5,
+      `Geneigte Sohle 10°: Spornspitze bleibt Ursprung, Ferse ${drop.toFixed(3)} m tiefer, b′ = b/cos α_s = ${(2.5 / c).toFixed(3)} m`));
+      checks.push(check(near(s10.o.activeBottom, h, 1e-9) && s10.o.passiveBottom === undefined && near(s10.e.bottomActive, h, 1e-9) && s10.e.T === 0 && near(s10.r.pressurePlane.height, h, 1e-9)
+        && near(s10.r.sliding.EAct, E, 1e-6), `Erddruck aktiv bis zur Fersenunterkante: h = D + b·tan α_s = ${h.toFixed(3)} m, E = ${E.toFixed(2)} kN/m`));
+      checks.push(check(near(s10.r.bodies.footing.A, AF, 1e-9) && near(s10.r.bodies.total.G, Gc, 1e-6) && near(s10.r.tipping.stabRaw, Mst, 1e-6) && near(s10.r.sliding.N, V, 1e-6),
+        'Gewicht: Fundament mit dem Betonkeil unter der Sohlenlinie (Schwerpunkt des Keils auf 2/3·b)'));
+      const FK = (0.9 * Mst) / (1.35 * E * yE);
+      checks.push(check(near(s10.r.tipping.driveRaw, E * yE, 1e-6) && near(s10.r.tipping.S, FK, 1e-6) && s10.r.axis.y === 0,
+        `Kippen um die untere Spornecke: Hebel von E = D − ⅔·h = ${yE.toFixed(3)} m, F_K = ${FK.toFixed(3)}`));
+      const Hd = 1.35 * E;
+      const Nn = V * c + Hd * s;
+      const Td = Hd * c - V * s;
+      const FG = (0.8 * Nn * tan30) / 1.2 / Td;
+      const sl = s10.r.sliding;
+      checks.push(check(sl.inclined && near(sl.Hd, Hd, 1e-6) && near(sl.Nnormal, Nn, 1e-6) && near(sl.Td, Td, 1e-6) && near(sl.denominator, Td, 1e-6) && near(sl.F, FG, 1e-6) && near(sl.L, 2.5 / c, 1e-9),
+        `Gleiten in der schiefen Fuge: N′ = V·cos + H_d·sin = ${Nn.toFixed(2)}, T_d = H_d·cos − V·sin = ${Td.toFixed(2)}, F_G = ${FG.toFixed(3)}`));
+      const NnK = V * c + E * s;
+      const bS = 2.5 / c;
+      const xR = (Mst - E * yE) / NnK;
+      const e = Math.abs(bS / 2 - xR);
+      const sp10 = s10.r.soilPressure;
+      checks.push(check(sp10.inclined && near(sp10.b, bS, 1e-9) && near(sp10.bHorizontal, 2.5, 1e-12) && near(sp10.V, V, 1e-6) && near(sp10.H, E, 1e-6) && near(sp10.N, NnK, 1e-6)
+        && near(sp10.xR, xR, 1e-6) && near(sp10.e, e, 1e-6) && near(sp10.kern, bS / 6, 1e-9) && near(sp10.sigmaMean, NnK / bS, 1e-6)
+        && (e <= bS / 6 ? near(sp10.sigmaMax, (NnK / bS) * (1 + (6 * e) / bS), 1e-6) : near(sp10.sigmaMax, (2 * NnK) / (3 * (bS / 2 - e)), 1e-6)),
+      `Sohldruck auf b′: N′ = V·cos + H·sin = ${NnK.toFixed(2)} kN/m, x_R = ${xR.toFixed(3)} m entlang der Sohle, e = ${e.toFixed(3)} m`));
+      // kleine Neigung: plausibel und stetig
+      const s0 = base.r.sliding.F;
+      const s1 = make({ soleAngle: 0.01 }).r;
+      const s5 = make({ soleAngle: 5 }).r;
+      checks.push(check(near(s1.sliding.F, s0, 2e-3 * s0) && s1.sliding.F > s0 && s5.sliding.F > s1.sliding.F && s10.r.sliding.F > s5.sliding.F,
+        `kleine Neigung plausibel: F_G wächst stetig (0° ${s0.toFixed(3)} → 0.01° ${s1.sliding.F.toFixed(3)} → 5° ${s5.sliding.F.toFixed(3)} → 10° ${s10.r.sliding.F.toFixed(3)})`));
+      checks.push(check(near(s1.soilPressure.sigmaMax, base.r.soilPressure.sigmaMax, 2e-3 * base.r.soilPressure.sigmaMax) && near(s1.tipping.S, base.r.tipping.S, 2e-3 * base.r.tipping.S),
+        'kleine Neigung plausibel: Kippen und Sohldruck gehen stetig in die ebene Sohle über'));
+      // Kippachse an der Ferse: die Achse liegt auf der Sohle, Hebel ab der Achshöhe
+      const heel = make({ soleAngle: 10, axis: 'heelR' });
+      checks.push(check(heel.r.ok && near(heel.r.axis.y, -drop, 1e-9) && heel.r.pressures.every((p) => near(p.lever, p.y + drop, 1e-9)) && near(heel.r.soilPressure.xR, xR, 1e-6),
+        'Kippachse an der Ferse: Achse um b·tan α_s tiefer, Hebel der waagrechten Kräfte ab der Achshöhe; der Sohldruck bleibt gleich'));
+      // Setzung und Sohlschicht in der mittleren Tiefe der Sohle
+      const set = make({ soleAngle: 10, influenceDepth: 2, Js: 0.5 });
+      checks.push(check(set.r.settlement && near(set.r.settlement.base, 3.5 + drop / 2, 1e-9) && near(set.r.settlement.B, set.r.soilPressure.gaping ? set.r.soilPressure.bContact : bS, 1e-9) && near(set.r.sliding.sole.depth, 3.5 + drop / 2, 1e-9),
+        'Setzung und Sohlschicht: mittlere Tiefe der geneigten Sohle, Breite b′'));
+      // Wasser: Netto-Wasserdruck reicht bis zur Fersenunterkante
+      const wet = make({ soleAngle: 10 }, { gws: 3 });
+      const wp = wet.e.water.parts;
+      checks.push(check(wet.r.ok && wp.length === 2 && near(wp[1].bottom, h, 1e-8) && near(wp[1].E, 5 * drop, 1e-7), 'Grundwasser: Netto-Wasserdruck unter H bis zur Fersenunterkante'));
+
+      // --- Schubnocke 40 × 50 cm unter der Wand (Handrechnung); passives Profil aus dem aktiven
+      const key = make({ keyX: 60, keyB: 40, keyT: 50 }, { passiveFromActive: true });
+      const Kp = key.e.passive && key.e.passive.parts[0].K;
+      const Ep = 0.5 * Kp * 20 * 0.5 * 0.5; // von der Sohle (H = D) bis zur Nockenunterkante
+      const Vk = V0 + 25 * 0.4 * 0.5;
+      const Mstk = Mst0 + 25 * 0.4 * 0.5 * 0.8;
+      const kg = key.r.geometry.key;
+      checks.push(check(key.r.ok && kg && near(kg.x, 0.6, 1e-12) && near(kg.b, 0.4, 1e-12) && near(kg.t, 0.5, 1e-12) && near(key.r.geometry.y.keyBase, -0.5, 1e-12)
+        && near(key.r.bodies.key.G, 5, 1e-9) && near(key.r.bodies.key.xs, 0.8, 1e-9) && near(key.r.bodies.key.ys, -0.25, 1e-9) && near(key.r.bodies.total.G, Vk - 90, 1e-9),
+      'Schubnocke: Rechteck unter der Sohle, Gewicht 0.4·0.5·25 = 5 kN/m zählt zur Mauer'));
+      checks.push(check(near(key.o.passiveBottom, 4, 1e-9) && key.o.activeBottom === undefined && near(key.e.bottomPassive, 4, 1e-9) && near(key.e.bottomActive, 3.5, 1e-9)
+        && near(key.r.sliding.EPass, Ep, 1e-6) && near(key.r.sliding.key.depth, 4, 1e-9),
+      `Erdwiderstand bis zur Nockenunterkante: E_p = ½·K_p·γ·t² = ${Ep.toFixed(2)} kN/m, aktiv unverändert bis zur Sohle`));
+      const FGk = (0.8 * Vk * tan30) / 1.2 / (1.35 * E0 - 0.7 * Ep);
+      checks.push(check(near(key.r.sliding.N, Vk, 1e-6) && near(key.r.sliding.F, FGk, 1e-6) && key.r.sliding.F > base.r.sliding.F,
+        `Gleiten mit Nocke: Reibung N·tan φ in der Sohle wie bisher, H_d = γ_E·E − 0.7·E_p, F_G = ${FGk.toFixed(3)} (ohne Nocke ${base.r.sliding.F.toFixed(3)})`));
+      const FKk = (0.9 * Mstk) / (1.35 * E0 * 3.5 / 3);
+      checks.push(check(key.r.moments.signed && key.r.tipping.passiveRaw === 0 && near(key.r.tipping.S, FKk, 1e-6),
+        'Kippen mit Nocke: der Erdwiderstand unter der Kippachse hält nicht (Hebel negativ, nicht angesetzt)'));
+      const xRk = (Mstk - E0 * 3.5 / 3 - Ep / 3) / Vk;
+      checks.push(check(near(key.r.soilPressure.b, 2.5, 1e-12) && near(key.r.soilPressure.N, Vk, 1e-6) && near(key.r.soilPressure.xR, xRk, 1e-6),
+        'Sohldruck mit Nocke: in der Sohle ohne die Nocke (b unverändert), Momente um die Spornecke mit dem Erdwiderstand'));
+      // Nocke und geneigte Sohle zusammen: Unterseite parallel zur Sohle, Unterkante vorn = x·tan α_s + t
+      const both = make({ soleAngle: 10, keyX: 60, keyB: 40, keyT: 50 }, { passiveFromActive: true });
+      checks.push(check(both.r.ok && near(both.r.geometry.key.low, 0.6 * t + 0.5, 1e-9) && near(both.o.passiveBottom, 3.5 + 0.6 * t + 0.5, 1e-9) && near(both.o.activeBottom, h, 1e-9)
+        && near(both.r.bodies.key.A, 0.2, 1e-9) && near(both.r.geometry.y.low, -(1.0 * t + 0.5), 1e-9),
+      'Nocke unter geneigter Sohle: Parallelogramm 0.4 × 0.5 m, Erdwiderstand bis zur vorderen Unterkante'));
+
+      // --- Schräge Mauerkrone
+      const cd = make({ crownDrop: 20 });
+      const Aw = 1.2 - 0.04;
+      const xw = (1.12 * 0.8 + 0.04 * ((0.6 + 1 + 1) / 3)) / Aw;
+      const yw = (1.12 * (0.5 + 1.4) + 0.04 * ((3.3 + 3.3 + 3.5) / 3)) / Aw;
+      checks.push(check(cd.r.ok && near(cd.r.bodies.wall.A, Aw, 1e-9) && near(cd.r.bodies.wall.xs, xw, 1e-9) && near(cd.r.bodies.wall.ys, yw, 1e-9)
+        && near(cd.r.geometry.wallTop.left.y, 3.3, 1e-9) && near(cd.r.geometry.wallTop.right.y, 3.5, 1e-9) && near(cd.r.geometry.y.wallTopFront, 3.3, 1e-9) && !cd.r.geometry.rectangles,
+      `Schräge Krone, vorn 20 cm tiefer: A_W = 1.20 − ½·0.40·0.20 = ${Aw.toFixed(2)} m², Schwerpunkt aus Rechteck + Dreieck`));
+      const cu = make({ crownDrop: -20 });
+      checks.push(check(cu.r.ok && near(cu.r.bodies.wall.A, 1.24, 1e-9) && near(cu.r.geometry.wallTop.left.y, 3.7, 1e-9) && cu.r.bodies.wall.xs < 0.8 && near(cu.r.sliding.EAct, base.r.sliding.EAct, 1e-12),
+        'Schräge Krone, vorn 20 cm höher: A_W = 1.24 m², Schwerpunkt wandert zur Luftseite; der Erddruck bleibt'));
+      const cdCrown = make({ crownDrop: 20, crown: 30 });
+      checks.push(check(cdCrown.r.ok && near(cdCrown.r.geometry.wallTop.right.y, 3.8, 1e-9) && near(cdCrown.r.geometry.terrainAtWall.right.y, 3.5, 1e-9) && near(cdCrown.r.geometry.terrainAtWall.left.y, 3.5, 1e-9),
+        'Schräge Krone mit Überstand: ü gilt an der Erdseite, das Gelände bleibt auf h_W'));
+
+      // --- Prüfungen
+      const bad = (wall, code, field) => {
+        const r = make(wall).r;
+        return !r.ok && r.errors.some((item) => item.code === code && item.field === field) && r.tipping === null;
+      };
+      checks.push(check(bad({ soleAngle: -2 }, 'wallSoleAngleInvalid', 'wall.soleAngle') && bad({ soleAngle: 25 }, 'wallSoleAngleInvalid', 'wall.soleAngle') && make({ soleAngle: 20 }).r.ok,
+        'Sohlenneigung: 0 … 20° gültig, negativ und darüber ein Fehler am Feld'));
+      checks.push(check(bad({ crownDrop: 300 }, 'wallCrownDropTooLarge', 'wall.crownDrop') && bad({ crownDrop: NaN }, 'wallShapeValueInvalid', 'wall.crownDrop') && make({ crownDrop: 299 }).r.ok,
+        'Schräge Krone: Gefälle kleiner als die Wandhöhe'));
+      checks.push(check(bad({ keyT: 50, keyB: 0 }, 'wallKeyWidthZero', 'wall.keyB') && bad({ keyT: 50, keyB: 40, keyX: 220 }, 'wallKeyOutsideBase', 'wall.keyX')
+        && bad({ keyT: -5 }, 'wallValueNegative', 'wall.keyT') && make({ keyT: 50, keyB: 40, keyX: 210 }).r.ok,
+      'Schubnocke: Breite > 0, ganz unter der Sohle, keine negativen Masse'));
+    }
+    groups.push({ title: 'Stützmauer: schräge Krone, geneigte Sohle, Schubnocke (Handrechnung)', checks });
+  }
+
   // ---------- Meldungen ----------
   {
     const checks = [];
-    const samples = [{}, { field: 'bW', layer: 2, depth: 3.5, H: 3, value: 1.2, expected: 1.5, from: 'toeL', to: 'wallL', side: 'active' }];
+    const samples =[{}, { field: 'bW', layer: 2, depth: 3.5, H: 3, value: 1.2, expected: 1.5, from: 'toeL', to: 'wallL', side: 'active' }];
     for (const [code, fn] of Object.entries(MESSAGES)) {
       let ok = code.startsWith('wall');
       for (const params of samples) {

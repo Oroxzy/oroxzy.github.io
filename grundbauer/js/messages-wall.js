@@ -18,6 +18,11 @@ const FIELDS = {
   hFR: ['Fundamenthöhe rechts', 'Right footing height'],
   hW: ['Wandhöhe', 'Wall height'],
   crown: ['Kronenüberstand', 'Top overhang'],
+  crownDrop: ['Gefälle der Mauerkrone', 'Fall of the wall crest'],
+  soleAngle: ['Sohlenneigung α_s', 'Base inclination α_s'],
+  keyX: ['Lage der Schubnocke', 'Position of the shear key'],
+  keyB: ['Breite der Schubnocke', 'Width of the shear key'],
+  keyT: ['Tiefe der Schubnocke', 'Depth of the shear key'],
   gammaStab: ['γ_stabil', 'γ_stab'],
   gammaPhi: ['γ_φ', 'γ_φ'],
   gammaE: ['γ_Erddruck', 'γ_earth pressure'],
@@ -52,6 +57,18 @@ export const MESSAGES = {
   wallFootLeftTooHigh: () => L('Fundamenthöhe links darf nicht grösser als die Fundamenthöhe Mitte sein.', 'Left footing height must not be greater than middle footing height.'),
   wallFootRightTooHigh: () => L('Fundamenthöhe rechts darf nicht grösser als die Fundamenthöhe Mitte sein.', 'Right footing height must not be greater than middle footing height.'),
   wallFootWidthZero: () => L('Die gesamte Fundamentbreite muss grösser als 0 cm sein.', 'The total footing width must be greater than 0 cm.'),
+  // Neue Formen: schräge Krone, geneigte Sohle, Schubnocke
+  wallShapeValueInvalid: (p) => L(`${field(p.field)} muss eine Zahl sein.`, `${field(p.field)} must be a number.`),
+  wallSoleAngleInvalid: (p) => L(
+    `Die Sohlenneigung α_s muss zwischen ${fmt(p.min)}° und ${fmt(p.max)}° liegen (Ferse tiefer als die Spornspitze).`,
+    `The base inclination α_s must be between ${fmt(p.min)}° and ${fmt(p.max)}° (heel lower than the toe).`),
+  wallCrownDropTooLarge: () => L(
+    'Das Gefälle der Mauerkrone muss kleiner sein als Wandhöhe plus Kronenüberstand – sonst hat die Wand vorn keine Höhe mehr.',
+    'The fall of the wall crest must be smaller than the wall height plus the top overhang – otherwise the wall has no height left at the front.'),
+  wallKeyWidthZero: () => L('Die Schubnocke braucht eine Breite grösser als 0 cm.', 'The shear key needs a width greater than 0 cm.'),
+  wallKeyOutsideBase: () => L(
+    'Die Schubnocke ragt über das Fundament hinaus: Lage plus Breite darf höchstens die Fundamentbreite sein.',
+    'The shear key extends beyond the footing: position plus width must not exceed the footing width.'),
   wallAlphaInvalid: () => L('Mit dieser Wandneigung α lässt sich die Wand nicht zeichnen.', 'The wall cannot be drawn with this wall inclination α.'),
   wallSurchargeInvalid: () => L('Auflast muss eine Zahl grösser/gleich 0 kN/m² sein.', 'Surcharge must be a number greater than or equal to 0 kN/m².'),
   wallFactorInvalid: (p) => L(`${field(p.field)} muss grösser als 0 sein.`, `${field(p.field)} must be greater than 0.`),

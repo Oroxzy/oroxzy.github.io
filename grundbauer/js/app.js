@@ -19,7 +19,8 @@ import { initLangSwitch } from '../shared/i18n.js';
 import { message } from './messages.js';
 import { verdictTexts } from './verdict.js';
 import { parseNumber, plain, escapeHtml, fixed } from '../shared/format.js';
-import { enhanceSteps, resetSteps } from '../shared/step-list.js';
+import { enhanceSteps } from '../shared/step-list.js';
+import { beforeRender, afterRender, forgetSteps } from './solution-ui.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, relabelPrefs } from '../shared/ui-prefs.js';
 import { initHeader } from '../shared/header.js';
 import { initServiceWorker } from '../shared/sw-update.js';
@@ -28,7 +29,7 @@ import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
 import {
   createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
-  wallDimSymbolHtml, wallAxisName, wallVisibleKeys,
+  wallDimSymbolHtml, wallAxisName, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
 } from './wall-editor.js';
 
 export const STORAGE_KEY = 'grundbauer-web-model-v1';
@@ -919,8 +920,8 @@ export function statusOf(model, result, available = {}) {
       return hydFails ? bad(`${L('Hydraulischer Grundbruch nicht erfüllt.', 'Hydraulic heave check not satisfied.')} ${text}`) : hint(text);
     }
     const parts = [];
-    if (Number.isFinite(sheet.length)) parts.push(`${esc(L('Wandlänge', 'Wall length'))} ${fx(sheet.length, d)} m`);
-    if (Number.isFinite(sheet.Tgov)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} ${fx(sheet.Tgov, d)} m`);
+    if (Number.isFinite(sheet.length)) parts.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fx(sheet.length, d)} m`);
+    if (Number.isFinite(sheet.Tgov)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fx(sheet.Tgov, d)} m`);
     if (Number.isFinite(sheet.M)) parts.push(`M<sub>max</sub> = ${fx(sheet.M, d)} kNm/m`);
     const hydBad = sheet.hydraulic && sheet.hydraulic.needed && sheet.hydraulic.ok === false;
     // Profile: reicht für keine Stahlsorte eines, ist die Bemessung nicht erfüllt; fehlt es nur für einzelne, ein Hinweis
@@ -950,7 +951,9 @@ export function statusOf(model, result, available = {}) {
   if (waterActs(ep)) parts.push(`W = ${fx(ep.water.E, d)} kN/m`);
   if (ep.ratio) {
     const shown = verdictShown(ep.ratio.value, ep.ratio.required, ep.ratio.ok);
-    parts.push(`E<sub>ph</sub>/E<sub>ah</sub> = ${shown.value} ${ep.ratio.ok ? '≥' : '<'} ${shown.limit}`);
+    // mit Wasserdruck ist der Nenner E_ah,ges (Erddruck plus Wasser) – wie im Lösungsweg und in der Erddruckkarte
+    const ges = ep.polygon && ep.polygon.active && ep.polygon.active.withWater ? `,${esc(L('ges', 'tot'))}` : '';
+    parts.push(`E<sub>ph</sub>/E<sub>ah${ges}</sub> = ${shown.value} ${ep.ratio.ok ? '≥' : '<'} ${shown.limit}`);
     if (!ep.ratio.ok) return { level: 'bad', html: parts.join(' · ') };
   }
   return { level, html: parts.join(' · ') };
@@ -1009,7 +1012,7 @@ function sideTable(kind, side, d, colorOf) {
     const useMin = part.governs === 'min' && Number.isFinite(part.Kmin);
     const top = Number.isFinite(part.pTop) ? part.pTop : part.eTop;
     const bottom = Number.isFinite(part.pBottom) ? part.pBottom : part.eBottom;
-    return `<tr><th scope="row">${swatch(colorOf ? colorOf(part.layerId) : 0)}${esc(String(part.nr ?? ''))}${tags.join('')}</th>`
+    return `<tr><th scope="row">${swatch(colorOf ? colorOf(part.layerId) : 0)}${esc(part.piece ? `${part.nr}.${part.piece}` : String(part.nr ?? ''))}${tags.join('')}</th>`
       + `<td>${fx(part.top, 2)} – ${fx(part.bottom, 2)}</td>`
       + `<td>${fx(useMin ? part.Kmin : part.K, 3)}</td>`
       + `<td>${fx(top, d)}</td><td>${fx(bottom, d)}</td>`
@@ -1020,7 +1023,10 @@ function sideTable(kind, side, d, colorOf) {
     + `<th scope="col">e ${esc(L('oben', 'top'))}<small>kN/m²</small></th><th scope="col">e ${esc(L('unten', 'bottom'))}<small>kN/m²</small></th>`
     + `<th scope="col">E<small>kN/m</small></th><th scope="col" title="${esc(L('Angriffspunkt: Tiefe ab Oberkante Gelände der aktiven Seite', 'Point of action: depth below ground level on the active side'))}">z<small>m</small></th></tr>`;
   const foot = `<tr><th scope="row" colspan="5">Σ ${kind === 'passive' ? 'E<sub>ph</sub>' : kind === 'atRest' ? 'E<sub>0</sub>' : 'E<sub>ah</sub>'}</th><td>${fx(side.E, d)}</td><td>${sideZ}</td></tr>`;
-  return `<section><h3>${sideTitle(kind)}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div></section>`;
+  // Bindige Schichten: e oben / e unten sind die massgebenden Ordinaten (im Lösungsweg e^netto bzw. e_min)
+  const governed = list(side.parts).some((part) => part.governs === 'net' || part.governs === 'min');
+  const note = governed ? `<p class="gb-muted">${esc(L('e oben / e unten: massgebende Ordinaten – mit Kohäsion die Netto-Werte (e − e_c bzw. e + e_c), beim Mindesterddruck die Werte mit φ_min = 40°.', 'e top / e bottom: governing ordinates – with cohesion the net values (e − e_c or e + e_c), for the minimum earth pressure the values with φ_min = 40°.'))}</p>` : '';
+  return `<section><h3>${sideTitle(kind)}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows}</tbody><tfoot>${foot}</tfoot></table></div>${note}</section>`;
 }
 
 function waterTable(water, d) {
@@ -1043,21 +1049,24 @@ function polygonTable(polygon, d) {
     const hSym = p.withWater && Number.isFinite(p.Ehw) ? hSoil.replace('</sub>', `,${esc(L('ges', 'tot'))}</sub>`) : hSoil;
     // Schichten mit verschiedenen δ_i: kein gemeinsames φ_m/δ, zerlegt je Schicht; θ ist die Neigung der Resultierenden
     const perLayer = esc(L('je Schicht', 'per layer'));
-    rows.push(`<tr><th scope="row">${esc(name)}</th><td>${hSym} = ${fx(p.Eh, d)}</td><td>${p.layered ? '–' : `${fx(p.phiMean, 2)}°`}</td><td>${p.layered ? perLayer : `${fx(p.delta, 2)}°`}</td><td>${fx(p.theta, 2)}°</td><td>${eSym} = ${fx(p.E, d)}</td><td>${vSym} = ${fx(p.Ev, d)}</td></tr>`);
-    if (p.layered) notes.push(L(`${name}: Die Schichten haben verschiedene δ_i = δ/φ · φ_i; zerlegt wird je Schicht, vertikal = Σ E_h,i · tan(δ_i − α). θ ist die Neigung der Resultierenden.`, `${name}: the layers have different δ_i = δ/φ · φ_i; each layer is resolved on its own, vertical = Σ E_h,i · tan(δ_i − α). θ is the inclination of the resultant.`));
+    // mit Wasserdruck: θ gilt für den Bodenanteil, die Resultierende samt waagrechtem Wasserdruck ist flacher (θ_ges)
+    const water = !!(p.withWater && Number.isFinite(p.Ehw) && p.Eh > 0);
+    const thetaAll = water ? (Math.atan2(p.Ev, p.Eh) * 180) / Math.PI : p.theta;
+    rows.push(`<tr><th scope="row">${esc(name)}</th><td>${hSym} = ${fx(p.Eh, d)}</td><td>${p.layered ? '–' : `${fx(p.phiMean, 2)}°`}</td><td>${p.layered ? perLayer : `${fx(p.delta, 2)}°`}</td><td>${water ? `θ<sub>${esc(L('Boden', 'soil'))}</sub> = ` : ''}${fx(p.theta, 2)}°${water ? `<br><small>θ<sub>${esc(L('ges', 'tot'))}</sub> = ${fx(thetaAll, 2)}°</small>` : ''}</td><td>${eSym} = ${fx(p.E, d)}</td><td>${vSym} = ${fx(p.Ev, d)}</td></tr>`);
+    if (p.layered) notes.push(esc(L(`${name}: Die Schichten haben verschiedene δ_i = δ/φ · φ_i; zerlegt wird je Schicht, vertikal = Σ E_h,i · tan(δ_i − α). θ ist die Neigung ${water ? 'des Bodenanteils' : 'der Resultierenden'}.`, `${name}: the layers have different δ_i = δ/φ · φ_i; each layer is resolved on its own, vertical = Σ E_h,i · tan(δ_i − α). θ is the inclination of the ${water ? 'soil part' : 'resultant'}.`)));
     // Eh = Boden + Wasser, Ehw = nur der Boden (earth-pressure.js, Poly)
-    if (p.withWater && Number.isFinite(p.Ehw)) notes.push(L(`${name}: horizontal mit Wasser ${fx(p.Eh, d)} kN/m (Boden ${fx(p.Ehw, d)} + Wasser ${fx(p.Ewater, d)}); zerlegt wird nur der Bodenanteil.`, `${name}: horizontal with water ${fx(p.Eh, d)} kN/m (soil ${fx(p.Ehw, d)} + water ${fx(p.Ewater, d)}); only the soil part is resolved.`));
+    if (p.withWater && Number.isFinite(p.Ehw)) notes.push(escSub(L(`${name}: horizontal mit Wasser ${fx(p.Eh, d)} kN/m (Boden ${fx(p.Ehw, d)} + Wasser ${fx(p.Ewater, d)}); zerlegt wird nur der Bodenanteil. θ_Boden = ${fx(p.theta, 2)}° ist seine Neigung; die Resultierende mit Wasserdruck ist um θ_ges = ${fx(thetaAll, 2)}° geneigt.`, `${name}: horizontal with water ${fx(p.Eh, d)} kN/m (soil ${fx(p.Ehw, d)} + water ${fx(p.Ewater, d)}); only the soil part is resolved. θ_soil = ${fx(p.theta, 2)}° is its inclination; the resultant including water pressure is inclined by θ_tot = ${fx(thetaAll, 2)}°.`)));
   }
   if (!rows.length) return '';
-  const head = `<tr><th scope="col">${esc(L('Seite', 'Side'))}</th><th scope="col">${esc(L('horizontal', 'horizontal'))}<small>kN/m</small></th><th scope="col">φ<sub>m</sub></th><th scope="col">δ</th><th scope="col" title="${esc(L('Neigung der Resultierenden gegen die Horizontale', 'Inclination of the resultant to the horizontal'))}">θ</th><th scope="col">${esc(L('Resultierende', 'Resultant'))}<small>kN/m</small></th><th scope="col">${esc(L('vertikal', 'vertical'))}<small>kN/m</small></th></tr>`;
-  return `<section><h3>${esc(L('Kräfteparallelogramm', 'Parallelogram of forces'))}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows.join('')}</tbody></table></div>${notes.map((text) => `<p class="gb-muted">${esc(text)}</p>`).join('')}</section>`;
+  const head = `<tr><th scope="col">${esc(L('Seite', 'Side'))}</th><th scope="col">${esc(L('horizontal', 'horizontal'))}<small>kN/m</small></th><th scope="col">φ<sub>m</sub></th><th scope="col">δ</th><th scope="col" title="${esc(L('Neigung gegen die Horizontale: ohne Wasserdruck die der Resultierenden, mit Wasserdruck die des Bodenanteils (θ_ges: Resultierende samt Wasserdruck)', 'Inclination to the horizontal: without water pressure that of the resultant, with water pressure that of the soil part (θ_tot: resultant including water pressure)'))}">θ</th><th scope="col">${esc(L('Resultierende', 'Resultant'))}<small>kN/m</small></th><th scope="col">${esc(L('vertikal', 'vertical'))}<small>kN/m</small></th></tr>`;
+  return `<section><h3>${esc(L('Kräfteparallelogramm', 'Parallelogram of forces'))}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${rows.join('')}</tbody></table></div>${notes.map((html) => `<p class="gb-muted">${html}</p>`).join('')}</section>`;
 }
 
-export function ratioHtml(ratio) {
+export function ratioHtml(ratio, withWater = false) {
   if (!ratio || !Number.isFinite(ratio.value)) return '';
   const good = !!ratio.ok;
   const shown = verdictShown(ratio.value, ratio.required, good);
-  return `<p class="gb-verdict ${good ? 'is-ok' : 'is-bad'}">E<sub>ph</sub> / E<sub>ah</sub> = ${fx(ratio.Eph, 2)} / ${fx(ratio.Eah, 2)} = ${shown.value} ${good ? '≥' : '&lt;'} ${shown.limit} ${good ? '✓' : '✗'} `
+  return `<p class="gb-verdict ${good ? 'is-ok' : 'is-bad'}">E<sub>ph</sub> / E<sub>ah${withWater ? `,${esc(L('ges', 'tot'))}` : ''}</sub> = ${fx(ratio.Eph, 2)} / ${fx(ratio.Eah, 2)} = ${shown.value} ${good ? '≥' : '&lt;'} ${shown.limit} ${good ? '✓' : '✗'} `
     + `<span>${esc(good ? L('– Einbindung genügt', '– embedment is sufficient') : L('– Einbindung genügt nicht', '– embedment is not sufficient'))}</span></p>`;
 }
 
@@ -1073,7 +1082,7 @@ export function earthHtml(ep, { decimals = 2, colorOf = null, available = true }
   if (ep.water && list(ep.water.parts).length) parts.push(waterTable(ep.water, decimals));
   parts.push(polygonTable(ep.polygon, decimals));
   // E_ph/E_ah gehört zur Wand mit Einbindung; die Spundwand weist Kap. 8 nach, die Stützmauer Kippen/Gleiten
-  if (ep.mode !== 'wall' && ep.mode !== 'sheetPile') parts.push(ratioHtml(ep.ratio));
+  if (ep.mode !== 'wall' && ep.mode !== 'sheetPile') parts.push(ratioHtml(ep.ratio, !!(ep.polygon && ep.polygon.active && ep.polygon.active.withWater)));
   const html = parts.filter(Boolean).join('');
   return html || `<p class="gb-empty">${esc(L('Kein Erddruck: Die Schichten ergeben keine Kraft.', 'No earth pressure: the layers give no force.'))}</p>`;
 }
@@ -1117,7 +1126,7 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
     const body = `<tr><th scope="row">W<sub>${esc(L('erf', 'req'))}</sub> <small>cm³/m</small></th>${STEELS.map((steel) => `<td>${fx(W[steel], d)}</td>`).join('')}</tr>`
       + series.map((name) => `<tr><th scope="row">${esc(String(name))}</th>${STEELS.map((steel) => `<td>${cell(name, steel)}</td>`).join('')}</tr>`).join('');
     parts.push(`<section><h3>${esc(L('Widerstandsmoment und Profilvorschlag', 'Section modulus and suggested sections'))}</h3><div class="gb-table-wrap"><table class="gb-table"><thead>${head}</thead><tbody>${body}</tbody></table></div>`
-      + `${series.length ? `<p class="gb-muted">${escSub(L('Je Serie das kleinste Profil mit W ≥ W_erf (in Klammern W in cm³/m).', 'Per series the smallest section with W ≥ W_req (W in cm³/m in brackets).'))}</p>` : ''}`
+      + `${series.length ? `<p class="gb-muted">${escSub(L('Je Profilreihe das kleinste Profil mit W ≥ W_erf (in Klammern W in cm³/m).', 'Per series the smallest section with W ≥ W_req (W in cm³/m in brackets).'))}</p>` : ''}`
       + `${gaps.steels.length ? `<p class="gb-verdict is-bad">${escSub(gaps.all
         ? L('Kein Profil reicht: W_erf ist grösser als das grösste Profil der Tabelle.', 'No section is enough: W_req exceeds the largest section in the table.')
         : L(`Kein Profil reicht für ${gaps.steels.join(', ')}.`, `No section is enough for ${gaps.steels.join(', ')}.`))} ✗</p>` : ''}</section>`);
@@ -1139,8 +1148,8 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
   }
   if (has(sheet.Tgov) || has(sheet.length)) {
     const bits = [];
-    if (has(sheet.Tgov)) bits.push(`${esc(L('Massgebende Einbindetiefe', 'Governing embedment'))} T = ${fx(sheet.Tgov, d)} m`);
-    if (has(sheet.length)) bits.push(`${esc(L('Wandlänge', 'Wall length'))} = ${fx(sheet.length, d)} m`);
+    if (has(sheet.Tgov)) bits.push(`${esc(L('Massgebende Einbindetiefe', 'Governing embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fx(sheet.Tgov, d)} m`);
+    if (has(sheet.length)) bits.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fx(sheet.length, d)} m`);
     const Tnew = has(sheet.Tgov) ? Math.ceil(sheet.Tgov * 100 - 1e-6) / 100 : NaN;
     const offer = has(Tnew) && has(T) && Math.abs(T - Tnew) > 0.005
       ? `<br><button type="button" class="small" data-action="sheet-adopt">${esc(L(`Einbindetiefe T = ${fx(Tnew, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(Tnew, 2)} m`))}</button>`
@@ -1229,6 +1238,12 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
   if (sl && typeof sl.ok === 'boolean') {
     const rows = [];
     if (has(sl.N)) rows.push(kvRow(`${esc(L('Normalkraft in der Sohle', 'Normal force in the base'))} N`, fx(sl.N, d), 'kN/m'));
+    // geneigte Sohle: Nachweis in der schiefen Fuge (N′ = V·cos α_s + H_d·sin α_s, T_d = H_d·cos α_s − V·sin α_s)
+    if (sl.inclined) {
+      rows[rows.length - 1] = kvRow(`${esc(L('Vertikalkraft', 'Vertical force'))} V`, fx(sl.N, d), 'kN/m');
+      rows.push(kvRow(`${esc(L('Sohlneigung', 'Base inclination'))} α<sub>s</sub>`, fx(sl.soleAngle, 1), '°'));
+      if (has(sl.Nnormal)) rows.push(kvRow(`${esc(L('Normalkraft in der schiefen Fuge', 'Normal force in the inclined joint'))} N′ = V·cos α<sub>s</sub> + H<sub>d</sub>·sin α<sub>s</sub>`, fx(sl.Nnormal, d), 'kN/m'));
+    }
     if (sl.sole && has(sl.sole.phi)) rows.push(kvRow(`${esc(L('Boden in der Sohle', 'Soil at the base'))} φ`, fx(sl.sole.phi, 1), '°'));
     if (has(sl.Rfriction)) rows.push(kvRow(`${esc(L('Reibungswiderstand', 'Friction resistance'))} R<sub>φ</sub>`, fx(sl.Rfriction, d), 'kN/m'));
     if (has(sl.Rcohesion) && sl.Rcohesion > 0) rows.push(kvRow(`${esc(L('Kohäsionswiderstand', 'Cohesion resistance'))} R<sub>c</sub>`, fx(sl.Rcohesion, d), 'kN/m'));
@@ -1238,7 +1253,13 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     if (has(sl.ECoh) && sl.ECoh > 0) rows.push(kvRow(`${esc(L('Kohäsion (abgezogen)', 'Cohesion (deducted)'))} E<sub>c</sub>`, fx(sl.ECoh, d), 'kN/m'));
     if (has(sl.EPass) && sl.EPass > 0) rows.push(kvRow(`${esc(L('Passiver Erddruck', 'Passive earth pressure'))} E<sub>ph</sub>`, fx(sl.EPass, d), 'kN/m'));
     if (has(sl.numerator)) rows.push(kvRow(`${esc(L('Widerstand', 'Resistance'))} R<sub>d</sub>`, fx(sl.numerator, d), 'kN/m'));
-    if (has(sl.denominator)) rows.push(kvRow(`${esc(L('Einwirkung', 'Action'))} H<sub>d</sub>`, fx(sl.denominator, d), 'kN/m'));
+    if (sl.inclined && has(sl.Hd)) rows.push(kvRow(`${esc(L('Horizontalkraft', 'Horizontal force'))} H<sub>d</sub>`, fx(sl.Hd, d), 'kN/m'));
+    if (has(sl.denominator)) {
+      rows.push(sl.inclined
+        ? kvRow(`${esc(L('Schub in der schiefen Fuge', 'Shear in the inclined joint'))} T<sub>d</sub> = H<sub>d</sub>·cos α<sub>s</sub> − V·sin α<sub>s</sub>`, fx(sl.denominator, d), 'kN/m')
+        : kvRow(`${esc(L('Einwirkung', 'Action'))} H<sub>d</sub>`, fx(sl.denominator, d), 'kN/m'));
+    }
+    if (sl.key && has(sl.key.depth)) rows.push(kvRow(esc(L('Schubnocke: Erdwiderstand bis zur Tiefe', 'Shear key: passive resistance down to depth')), fx(sl.key.depth, d), 'm'));
     const withWater = list(wall.pressures).some((p) => p && p.side === 'water' && !p.resisting);
     let slNote = withWater || sl.ECoh > 0
       ? `<p class="gb-muted">${escSub(withWater
@@ -1259,11 +1280,15 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
 
   const sp = wall.soilPressure;
   if (sp && has(sp.N)) {
-    const rows = [kvRow(`${esc(L('Vertikalkraft', 'Vertical force'))} N`, fx(sp.N, d), 'kN/m')];
+    const bSym = sp.inclined ? 'b′' : 'b';
+    const rows = sp.inclined
+      ? [kvRow(`${esc(L('Länge der geneigten Sohle', 'Length of the inclined base'))} b′ = b / cos α<sub>s</sub>`, fx(sp.b, d), 'm'),
+        kvRow(`${esc(L('Normalkraft auf die Sohle', 'Normal force on the base'))} N′`, fx(sp.N, d), 'kN/m')]
+      : [kvRow(`${esc(L('Vertikalkraft', 'Vertical force'))} N`, fx(sp.N, d), 'kN/m')];
     // e und b/6 mit so vielen Stellen, dass sie zum Urteil „im Kern“ passen (keine „0.67“ neben „0.67“ mit e > b/6)
     const core = has(sp.e) && has(sp.kern) && sp.valid ? verdictShown(sp.e, sp.kern, sp.inCore, { digits: d, kind: 'le', limitDigits: null }) : null;
     if (has(sp.e)) rows.push(kvRow(`${esc(L('Ausmitte', 'Eccentricity'))} e`, core ? core.value : fx(sp.e, d), 'm'));
-    if (has(sp.kern)) rows.push(kvRow(`${esc(L('Kernweite', 'Core width'))} b/6`, core ? core.limit : fx(sp.kern, d), 'm'));
+    if (has(sp.kern)) rows.push(kvRow(`${esc(L('Kernweite', 'Core width'))} ${bSym}/6`, core ? core.limit : fx(sp.kern, d), 'm'));
     if (has(sp.sigmaMax)) rows.push(kvRow(`σ<sub>max</sub>${sp.maxAt ? ` <small>(${esc(sp.maxAt === 'left' ? L('links, am Sporn', 'left, at the toe') : L('rechts, an der Ferse', 'right, at the heel'))})</small>` : ''}`, fx(sp.sigmaMax, d), 'kN/m²'));
     if (has(sp.sigmaMin)) rows.push(kvRow('σ<sub>min</sub>', fx(sp.sigmaMin, d), 'kN/m²'));
     if (sp.gaping && has(sp.bContact)) rows.push(kvRow(`${esc(L('Gedrückte Breite', 'Width in compression'))} 3a`, fx(sp.bContact, d), 'm'));
@@ -1778,7 +1803,8 @@ function renderCoefNotice() {
 // Schalter „Wand gleich dick“ und „Fundament eben“: Oberflächenzustand, nicht im Modell (Datei, Link, .erdinator und
 // „unverändert“ kennen nur die neun Masse). Beim Laden einer Aufgabe an, wenn die Werte gleich sind; danach bleiben
 // sie an, solange die Werte gleich bleiben (Rückgängig oder Vorschlagswerte mit ungleichen Werten schalten sie aus).
-const wallLink = { uniform: false, flat: false };
+// Dazu die drei Formen „Krone schräg“, „Sohle geneigt“ und „Schubnocke“: an, wenn ihr Mass nicht 0 ist.
+const wallLink = { uniform: false, flat: false, crownSlope: false, soleSlope: false, key: false };
 let wallEditor = null;
 let wallBad = []; // Masse mit Eingabefehler (showIssues), rot in der Zeichnung
 
@@ -1813,8 +1839,9 @@ function drawWallEditor() {
         changed();
       },
       hover: (key) => {
-        document.querySelectorAll('#wallTable tr.gb-hot').forEach((row) => row.classList.remove('gb-hot'));
-        const row = key ? document.querySelector(`#wallTable tr[data-row="wall.${key}"]`) : null;
+        document.querySelectorAll('.inputs tr.gb-hot').forEach((row) => row.classList.remove('gb-hot'));
+        // die Wandneigung α hat ihr Feld bei den allgemeinen Angaben
+        const row = key ? document.querySelector(`.inputs tr[data-row="${wallPath(key)}"]`) : null;
         if (row) row.classList.add('gb-hot');
       },
     });
@@ -1825,12 +1852,16 @@ function drawWallEditor() {
 // Änderung aus der Zeichnung: Ziehen (live, gedrosselt gerechnet), Pfeiltasten (wie Tippen im Feld: ein Schritt je
 // Folge), Feld in der Zeichnung (eigener Schritt)
 function wallEditorChange(key, value, { live = false, source = '' } = {}) {
+  if (key === 'alpha') {
+    state.model.alpha = value;
+    if (!state.touched.includes('alpha')) state.touched.push('alpha');
+  }
   for (const k of applyWallValue(state.model.wall, key, value, wallLink)) {
-    const input = document.querySelector(`#wallTable [data-path="wall.${k}"]`);
+    const input = document.querySelector(`.inputs [data-path="${wallPath(k)}"]`);
     if (input) input.value = Number.isFinite(value) ? plain(value) : '';
   }
   if (live || source === 'key') {
-    if (!live) historyKey = `wall.${key}:`;
+    if (!live) historyKey = `${wallPath(key)}:`;
     drawWallEditor();
     scheduleUpdate();
     return;
@@ -1841,7 +1872,8 @@ function wallEditorChange(key, value, { live = false, source = '' } = {}) {
 function setWallLink(name, on) {
   if (!(name in wallLink)) return;
   wallLink[name] = !!on;
-  const changedModel = on && equalizeWall(state.model.wall, name);
+  // Form ein: übliche Startwerte; aus: Masse 0 (die bisherige Form)
+  const changedModel = WALL_SHAPES[name] ? setWallShape(state.model.wall, name, !!on) : on && equalizeWall(state.model.wall, name);
   renderWallInputs();
   if (changedModel) changed();
   const again = document.querySelector(`#wallTable input[data-wall-link="${name}"]`);
@@ -1856,10 +1888,12 @@ function renderWallInputs() {
   syncWallLinks();
   $('wallTable').innerHTML = wallFieldGroups(wallLink).map((group) => `<tbody data-group="${group.id}">`
     + `<tr class="gb-wall-group"><th colspan="3" scope="rowgroup"><span class="gb-wall-group-row"><span>${esc(group.title)}</span>`
-    + `<label class="check"><input type="checkbox" data-wall-link="${group.link}"${wallLink[group.link] ? ' checked' : ''}> <span>${esc(group.linkText)}</span></label></span></th></tr>`
+    + `<span class="gb-wall-switches">${group.switches.map((item) => `<label class="check"${item.tip ? ` title="${esc(item.tip)}"` : ''}><input type="checkbox" data-wall-link="${item.name}"${wallLink[item.name] ? ' checked' : ''}> <span>${esc(item.text)}</span></label>`).join('')}</span></span></th></tr>`
+    // α hat sein Feld bei den allgemeinen Angaben; in der Zeichnung hat es einen Griff (wallHandleKeys)
     + group.keys.map((key) => {
       const text = wallDimName(key, wallLink);
-      return formRow(wallDimSymbolHtml(key, wallLink), text, numInput(`wall.${key}`, 'cm', text), { path: `wall.${key}` });
+      const signed = key === 'crownDrop';
+      return formRow(wallDimSymbolHtml(key, wallLink), text, numInput(wallPath(key), wallUnit(key), text, signed ? { signed: true } : {}), { path: wallPath(key) });
     }).join('')
     + '</tbody>').join('');
   drawWallEditor();
@@ -2375,18 +2409,43 @@ function scheduleSolution() {
   solutionTimer = setTimeout(renderSolution, SOLUTION_DELAY);
 }
 
+// Was die Stufe zeigt, als graue Zeile unter dem Umschalter (am Handy gibt es den Tooltip der Knöpfe nicht)
+const SOL_MODE_HINTS = {
+  overview: ['Je Schritt Titel und Ergebnis – antippen für die Rechnung.', 'Title and result per step – tap for the calculation.'],
+  exam: ['Alles offen, ohne Erklärungen: nur was man in der Prüfung hinschreibt.', 'Everything open, without explanations: only what you write down in the exam.'],
+  explain: ['Alles offen, mit Hinweisen und „Warum?“ zu jedem Schritt.', 'Everything open, with notes and “Why?” for each step.'],
+};
+function renderSolutionHint() {
+  const hint = $('solModeHint');
+  const texts = SOL_MODE_HINTS[document.documentElement.dataset.solMode || 'overview'] || SOL_MODE_HINTS.overview;
+  if (hint) hint.textContent = L(texts[0], texts[1]);
+}
+
+// Woran sich „nur die Eingabe hat geändert“ erkennen lässt: gleiche Aufgabe, Sprache, Stufe und Stellen wie beim
+// letzten Aufbau – nur dann leuchten geänderte Ergebnisse auf (js/solution-ui.js)
+let solutionSignature = '';
+
 function renderSolution() {
   clearTimeout(solutionTimer);
   solutionDirty = false;
   const box = $('solution');
   box.classList.remove('gb-stale');
   const last = state.last || {};
+  renderSolutionHint();
+  // Offene Schritte, Bildlauf und Ergebnisse merken; nach dem Aufbau stellt afterRender sie wieder her, setzt die
+  // Urteile ✓/✗ und baut die Leiste der Abschnitte (js/solution-ui.js)
+  const before = beforeRender(box);
+  const finish = (withFlash = false) => afterRender(box, before, { nav: $('solParts'), mode: state.model.mode, flash: withFlash });
   if (!mods.solution) {
+    solutionSignature = '';
     setHtml(box, `<p class="sol-blocked">${esc(L('Der Lösungsweg mit allen Zwischenschritten folgt. Die Ergebnisse stehen schon in den Tabellen oben.', 'The worked solution with all intermediate steps will follow. The results are already shown in the tables above.'))}</p>`);
+    finish();
     return;
   }
   if (!last.ep || !last.ep.ok) {
+    solutionSignature = '';
     setHtml(box, `<p class="sol-blocked">${esc(L('Der Lösungsweg erscheint, sobald die Eingaben vollständig sind.', 'The worked solution appears as soon as the input is complete.'))}</p>`);
+    finish();
     return;
   }
   const mode = document.documentElement.dataset.solMode || 'overview';
@@ -2407,6 +2466,9 @@ function renderSolution() {
   box.querySelectorAll('section.sol-step > h3[role="button"]').forEach((head) => {
     head.title = L('Rechnung auf- oder zuklappen', 'Expand or collapse the calculation');
   });
+  const signature = [state.model.mode, lang(), mode, state.model.view.decimals].join('|');
+  finish(signature === solutionSignature);
+  solutionSignature = signature;
 }
 
 // ---------- Eingabefehler am Feld und je Karte
@@ -2423,7 +2485,7 @@ export const issueDomId = (issue, index) => `gb-issue-${index}-${String(issue.fi
 
 function showIssues() {
   const all = issueEntries(state.model, state.last || {});
-  wallBad = all.filter((issue) => issue.level === 'error' && String(issue.field).startsWith('wall.')).map((issue) => String(issue.field).slice(5));
+  wallBad = all.filter((issue) => issue.level === 'error' && wallKeyOfPath(issue.field)).map((issue) => wallKeyOfPath(issue.field));
   // „Wand gleich dick“ / „Fundament eben“: die ausgeblendeten Masse tragen denselben Wert wie das sichtbare Feld –
   // dessen Meldung genügt (sonst stünde sie dreimal in der Liste, zweimal ohne Feld dazu)
   const hiddenWall = state.model.mode === 'wall' ? WALL_CM_FIELDS.filter((key) => !wallVisibleKeys(wallLink).includes(key)).map((key) => `wall.${key}`) : [];
@@ -2496,6 +2558,7 @@ function stepHistory(back) {
   if (!snapshot) return;
   const button = document.activeElement;
   const restored = reviveSnapshot(snapshot);
+  const modeBefore = state.model.mode;
   state.model = restored.model;
   state.exampleId = restored.exampleId && exampleById(restored.exampleId) ? restored.exampleId : '';
   state.touched = cleanTouched(restored.touched);
@@ -2504,7 +2567,9 @@ function stepHistory(back) {
   // Titel eines Beispiels in der Sprache von jetzt (die Sprache ist kein Schritt im Verlauf)
   localizeExampleTitle();
   undoStack.replace(modelSnapshot());
-  resetSteps();
+  // Offene Schritte bleiben (Rückgängig nach einer Fehleingabe: der Schritt, den man liest, klappte sonst zu) – ausser
+  // der Schritt im Verlauf wechselt die Aufgabe
+  if (restored.model.mode !== modeBefore) forgetSteps();
   rerender(renderInputs);
   update();
   updateHistoryButtons();
@@ -2630,7 +2695,7 @@ function setMode(mode) {
   state.model = result.model;
   state.modeInfo = { applied: result.applied, restored: result.restored, from };
   state.modeRestore = cleanModeRestore({ mode, applied: result.applied });
-  resetSteps();
+  forgetSteps();
   renderInputs();
   changed();
 }
@@ -2687,18 +2752,20 @@ function renderRecent() {
 // ---------- andere Aufgabe laden (Beispiel, Neu, Öffnen, Link, Zuletzt)
 
 // Liefert true, wenn die bisherige Aufgabe unter „Zuletzt“ gemerkt wurde
-function loadModel(model, { exampleId = '', remember = true, text = '', textMs = 4000, touched = [], reveal = false } = {}) {
+// keepSteps: offene Schritte des Lösungswegs behalten (Link in derselben Seite mit derselben Aufgabe)
+function loadModel(model, { exampleId = '', remember = true, text = '', textMs = 4000, touched = [], reveal = false, keepSteps = false } = {}) {
   let remembered = false;
   if (remember) {
     clearSelfCheck();
     remembered = contentKey(state.model) !== contentKey(model) && rememberModel(state.model, state.exampleId);
   }
+  const sameMode = !!state.model && state.model.mode === model.mode;
   state.model = model;
   state.exampleId = exampleId;
   state.touched = cleanTouched(touched);
   state.modeInfo = null;
   state.modeRestore = null;
-  resetSteps();
+  if (!(keepSteps && sameMode)) forgetSteps();
   window.history.replaceState(null, '', location.pathname + location.search);
   syncWallLinks(true);
   renderInputs();
@@ -2737,7 +2804,9 @@ function openLink(payload) {
     return;
   }
   const notes = linked.warnings.map((item) => message(item)).filter(Boolean);
-  const remembered = loadModel(linked.model, { touched: MODE_FIELDS });
+  // Link in der offenen Seite (hashchange): Wer Stil oder Eingabe über einen neuen Link ändert, behält seine offenen
+  // Schritte, solange die Aufgabe (Erddruck, Spundwand …) dieselbe bleibt
+  const remembered = loadModel(linked.model, { touched: MODE_FIELDS, keepSteps: true });
   toast(linkOpenedText(remembered, notes), notes.length ? 9000 : 5000);
 }
 
@@ -3083,7 +3152,8 @@ function init() {
   initHeader();
   // Stufen des Lösungswegs: echte Radiogruppe (Pfeiltasten, Pos1/Ende, ein Tab-Stopp) aus shared/ui-prefs.js
   initModeSwitch($('solMode'), () => {
-    resetSteps();
+    forgetSteps();
+    renderSolutionHint();
     if (state.last) renderSolution();
   });
   initZoom($('zoomControl'), () => wideChanged());
@@ -3142,10 +3212,13 @@ function init() {
     if (!wallEditor) return;
     const leaving = event.type === 'focusout' || event.type === 'pointerleave';
     const from = leaving ? document.activeElement : event.target;
-    const row = from && from.closest ? from.closest('#wallTable tr[data-row^="wall."]') : null;
-    wallEditor.setHot(row ? row.dataset.row.slice(5) : '');
+    const row = from && from.closest ? from.closest('#wallTable tr[data-row^="wall."], #generalTable tr[data-row="alpha"]') : null;
+    wallEditor.setHot(row ? wallKeyOfPath(row.dataset.row) : '');
   };
-  for (const type of ['focusin', 'focusout', 'pointerover', 'pointerleave']) $('wallTable').addEventListener(type, wallHot);
+  for (const type of ['focusin', 'focusout', 'pointerover', 'pointerleave']) {
+    $('wallTable').addEventListener(type, wallHot);
+    $('generalTable').addEventListener(type, wallHot);
+  }
   inputs.addEventListener('click', (event) => {
     const issue = event.target.closest('button[data-goto]');
     if (issue) {

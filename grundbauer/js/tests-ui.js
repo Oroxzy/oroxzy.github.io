@@ -561,6 +561,9 @@ function statusGroup() {
   const ep = mockEp();
   const ok = statusOf(m, { ep, sheet: null, wall: null, crashed: [] }, all);
   checks.push(check(ok.level === 'ok' && ok.html.includes('E<sub>ah</sub> = 61.42 kN/m') && ok.html.includes('2.01 ≥ 1.35'), 'Ergebniskopf grün mit E_ah, E_ph und Verhältnis'));
+  // mit Wasserdruck rechnet das Verhältnis mit E_ah,ges – der Kopf schreibt es so wie Lösungsweg und Erddruckkarte (Fable-Prüfung 06.12.2026)
+  const dryHead = statusOf(m, { ep: { ...ep, polygon: { ...ep.polygon, active: { ...ep.polygon.active, withWater: false } } }, crashed: [] }, all);
+  checks.push(check(ok.html.includes('E<sub>ph</sub>/E<sub>ah,ges</sub> = 2.01') && dryHead.html.includes('E<sub>ph</sub>/E<sub>ah</sub> = 2.01'), 'Ergebniskopf mit Wasser: „E_ph/E_ah,ges“, ohne Wasser „E_ph/E_ah“'));
   const low = statusOf(m, { ep: { ...ep, ratio: { ...ep.ratio, value: 1.1, ok: false } }, crashed: [] }, all);
   checks.push(check(low.level === 'bad' && low.html.includes('1.10 &lt; 1.35') === false && low.html.includes('1.10 < 1.35'), 'Verhältnis nicht erfüllt: rot'));
   const warned = statusOf(m, { ep: { ...ep, warnings: [{ code: 'irgendwas', params: {} }] }, crashed: [] }, all);

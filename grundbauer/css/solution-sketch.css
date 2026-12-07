@@ -1,23 +1,78 @@
-/* Skizzen im Lösungsweg (js/solution-sketch.js): Knopf „Skizze“ in der Schrittüberschrift, Bild darunter.
-   Breit: Bild rechts neben der Rechnung (umflossen). Schmal (Handy, schmale Spalte): über die ganze Breite unter der
-   Überschrift. Anfangs aufgeklappt; zugeklappt trägt das Bild [hidden] – am Bildschirm wie im Druck; gedruckt wird
-   also nur, was aufgeklappt ist, ohne Knopf. Farben der Zeichnung stehen als Attribut (wie die grosse Skizze), dunkel über
-   css/figure.css (.gb-sketch, .gb-textbook); gedruckt bleibt alles hell. */
+/* Skizzen im Lösungsweg (js/solution-sketch.js, js/solution-ui.js): Knopf „Skizze“ in der Schrittüberschrift, Bild
+   darunter. Anfangs aufgeklappt; zugeklappt trägt das Bild [hidden] – am Bildschirm wie im Druck; gedruckt wird also
+   nur, was aufgeklappt ist, ohne Knopf. Farben der Zeichnung stehen als Attribut (wie die grosse Skizze), dunkel über
+   css/figure.css (.gb-sketch, .gb-textbook); gedruckt bleibt alles hell.
 
+   Grösse (Entscheid 06.12.2026: „die Skizzen sind immer sehr mini“). --sk-w ist die gezeichnete Breite (viewBox,
+   setzt bindSketches); gezeigt wird nie kleiner als gezeichnet, die Schrift wächst mit dem Bild:
+     neben den Formeln (breit)          --sk-side  × --sk-w, höchstens --sk-side-max und 56 % der Spalte
+     Schritt mit Tabelle (breit)        mittig über der Tabelle, --sk-table × --sk-w, höchstens --sk-table-max
+     schmale Spalte und Handy           ganze Breite; ist die Spalte schmaler als gezeichnet, rollt das Bild seitlich
+   Tabellen, „Warum“-Kästen und aufklappbare Listen beginnen unter dem Bild in voller Breite (ein Kasten mit
+   Hintergrund weicht einem umflossenen Bild nicht aus, nur sein Text). */
+
+#solution {
+  --sk-side: 1.45;
+  --sk-side-max: 440px;
+  --sk-table: 2.1;
+  --sk-table-max: 640px;
+}
 #solution .sol-sk {
+  --sk-w: 300px;
+  position: relative;
+  box-sizing: content-box;
   float: right;
   clear: right;
-  max-width: min(100%, 460px);
+  width: max(var(--sk-w), min(calc(var(--sk-w) * var(--sk-side)), var(--sk-side-max), 56cqi));
+  max-width: calc(100% - 10px);
   margin: 2px 0 10px 18px;
   padding: 4px;
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--card, #fff);
+  cursor: zoom-in;
 }
 #solution .sol-sk[hidden] { display: none; }
-#solution .sol-sk > svg { display: block; max-width: 100%; height: auto; overflow: visible; }
+#solution .sol-sk > svg { display: block; width: 100%; min-width: var(--sk-w); height: auto; overflow: visible; }
 /* Die Rechnung darunter beginnt erst nach dem Bild, wenn sie kürzer ist */
 #solution .sol-body:has(> .sol-sk:not([hidden]))::after { content: ""; display: block; clear: both; }
+/* Kästen und Tabellen: unter dem Bild, volle Breite */
+#solution .sol-body > :is(.why, .gb-table-wrap, .sol-table, .sol-details, .gb-verdict, .d-terms) { clear: both; }
+
+/* Schritt mit Tabelle: Bild mittig über der Tabelle und grösser (neben dem Bild wurde die Tabelle zerquetscht:
+   „E_aq1 Rechteck aus der Auflast“ auf vier Zeilen) */
+#solution .sol-body:has(> .gb-table-wrap, > .sol-table) > .sol-sk {
+  float: none;
+  width: max(var(--sk-w), min(calc(var(--sk-w) * var(--sk-table)), var(--sk-table-max)));
+  margin: 4px auto 12px;
+}
+
+/* Einheitenzeile unter dem Bild */
+#solution .sol-sk > .sol-sk-units, .gb-sk-zoom-foot { color: var(--muted); font-size: 11.5px; line-height: 1.35; }
+#solution .sol-sk > .sol-sk-units { margin: 3px 34px 1px 4px; text-align: left; }
+
+/* Knopf „gross zeigen“ in der Ecke (Tastatur und Bildschirmleser; sonst genügt ein Tipp auf das Bild) */
+#solution .sol-sk-zoom {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--card, #fff) 82%, transparent);
+  color: var(--muted);
+  cursor: zoom-in;
+}
+#solution .sol-sk:hover > .sol-sk-zoom, #solution .sol-sk-zoom:focus-visible { border-color: var(--line); color: var(--accent); }
+/* Ohne Einheitenzeile bekommt der Knopf eine eigene Zeile unter der Zeichnung: In der Ecke deckte er sonst
+   Beschriftungen ab („φ = 25°“, „T = 4.00“, „δ = 0.29“ am Handy; Fable-Prüfung 06.12.2026) */
+#solution .sol-sk:not(:has(> .sol-sk-units)) { padding-bottom: 24px; }
+#solution .sol-sk:not(:has(> .sol-sk-units)) > .sol-sk-zoom { width: 22px; height: 22px; background: none; }
 
 /* Knopf in der Überschrift: neben dem Knopf zum Auf- und Zuklappen (shared/step-list.js lässt Knöpfe draussen) */
 #solution .sol-step > h3:has(> .sol-sk-btn) { display: flex; align-items: flex-start; gap: 8px; }
@@ -37,21 +92,135 @@
   white-space: nowrap;
 }
 #solution .sol-sk-btn .sol-sk-ico { flex: none; }
+/* blau nur, wenn man das Bild sieht (aria-expanded: Schritt und Skizze offen, js/solution-sketch.js) */
 #solution .sol-sk-btn[aria-expanded="true"] { border-color: var(--accent); color: var(--accent); }
+/* Schritt zugeklappt (Übersicht): nur das graue Symbol – ein Tipp klappt Schritt und Skizze auf. 21 blaue Knöpfe zogen
+   sonst mehr Blick auf sich als die Ergebnisse, und lange Titel brachen wegen des Knopfs um. */
+@media screen {
+  #solution .sol-step.sol-acc:not(.is-open) > h3:has(> .sol-sk-btn) { align-items: center; }
+  #solution .sol-step.sol-acc:not(.is-open) .sol-sk-btn { padding-inline: 6px; border-color: transparent; background: none; }
+  #solution .sol-step.sol-acc:not(.is-open) .sol-sk-btn:hover { color: var(--accent); }
+  #solution .sol-step.sol-acc:not(.is-open) .sol-sk-btn > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
 
-/* Schmale Spalte und Handy: über die ganze Breite, die Zeichnung wächst mit (Schrift bleibt lesbar) */
+/* Schmale Spalte und Handy: über die ganze Breite, die Zeichnung wächst mit (Schrift bleibt lesbar), aber nie kleiner
+   als gezeichnet – dann rollt sie im Rahmen seitlich */
 @container steps (max-width: 640px) {
-  #solution .sol-sk { float: none; max-width: none; margin: 2px 0 12px; }
-  #solution .sol-sk > svg { width: 100%; max-width: 520px; margin: 0 auto; }
+  #solution .sol-sk, #solution .sol-body:has(> .gb-table-wrap, > .sol-table) > .sol-sk {
+    float: none;
+    width: auto;
+    max-width: calc(var(--sk-w) * var(--sk-table));
+    /* Fehlt Breite (Handy: Spalte 305 px, Bild 330 px), nimmt das Bild den Einzug der Rechnung (bis 24 px links) und
+       den Kartenrand (bis 10 px rechts) dazu, statt zu schrumpfen; reicht auch das nicht, rollt es im Rahmen */
+    --sk-need: calc(var(--sk-w) + 6px - 100%);
+    margin: 2px calc(-1 * clamp(0px, var(--sk-need) - 24px, 10px)) 12px calc(-1 * clamp(0px, var(--sk-need), 24px));
+    padding: 2px;
+    overflow-x: auto;
+  }
 }
 /* Fingerbedienung: grösseres Ziel */
 @media (pointer: coarse) {
   #solution .sol-sk-btn { min-height: 32px; margin-block: -6px; padding-inline: 11px 12px; }
+  #solution .sol-step.sol-acc:not(.is-open) .sol-sk-btn { min-width: 40px; justify-content: center; padding-inline: 8px; }
+  #solution .sol-sk-zoom, #solution .sol-sk:not(:has(> .sol-sk-units)) > .sol-sk-zoom { width: 32px; height: 32px; }
+  #solution .sol-sk:not(:has(> .sol-sk-units)) { padding-bottom: 34px; }
+}
+
+/* ---------- Rechnung ↔ Skizze (js/solution-ui.js) ----------
+   In der Rechnung trägt eine Zeile data-sk="id" (mehrere mit Leerzeichen), in der Skizze die Gruppe <g data-sk="id">.
+   Zeiger, Fokus oder Tipp: die SVG bekommt .sk-focus, die passenden Gruppen .is-on; die übrigen [data-sk] werden
+   blass, der Hintergrund (ohne data-sk) bleibt. <g class="sk-detail" data-sk="id"> (Hebel, Masse, Ordinaten) ist nur
+   sichtbar, solange es hervorgehoben ist. Die Zeile selbst ist leicht hinterlegt (.sk-row-on). Im Druck nichts davon. */
+/* css/figure.css nimmt der Skizze die Zeigerereignisse; die verknüpften Teile bekommen sie zurück (auch ungefüllte) */
+#solution .sol-sk > svg [data-sk], dialog.gb-sk-zoom svg [data-sk] { pointer-events: all; }
+:is(#solution .sol-sk > svg, dialog.gb-sk-zoom svg, .gb-sk-peek > svg) [data-sk] { transition: opacity 0.14s; }
+:is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg .sk-detail { display: none; }
+@media screen {
+  :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.sk-focus [data-sk]:not(.is-on) { opacity: 0.18; }
+  :is(#solution, dialog.gb-sk-zoom, .gb-sk-peek) svg.sk-focus .sk-detail.is-on { display: inline; }
+  #solution .sk-row-on:not(tr) { border-radius: 4px; background: color-mix(in srgb, var(--accent) 10%, transparent); box-shadow: -4px 0 0 color-mix(in srgb, var(--accent) 10%, transparent), 4px 0 0 color-mix(in srgb, var(--accent) 10%, transparent); }
+  #solution tr.sk-row-on > :is(td, th) { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(#solution .sol-sk > svg, dialog.gb-sk-zoom svg, .gb-sk-peek > svg) [data-sk] { transition: none; }
+}
+
+/* ---------- Skizze gross (js/solution-ui.js openZoom) ---------- */
+dialog.gb-sk-zoom {
+  box-sizing: border-box;
+  max-width: calc(100vw - 12px);
+  max-height: calc(100vh - 12px);
+  max-height: calc(100dvh - 12px);
+  padding: 10px 12px 8px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--card, #fff);
+  color: var(--text);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+  cursor: zoom-out;
+}
+dialog.gb-sk-zoom[open] { display: flex; flex-direction: column; }
+dialog.gb-sk-zoom::backdrop { background: rgba(15, 23, 42, 0.6); }
+.gb-sk-zoom-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 6px; font-size: 14px; }
+.gb-sk-zoom-head > strong { min-width: 0; overflow-wrap: anywhere; }
+.gb-sk-zoom-head > strong { flex: 1 1 auto; }
+.gb-sk-zoom-close, .gb-sk-zoom-more { flex: none; min-width: 34px; min-height: 34px; padding: 2px 8px; }
+.gb-sk-zoom-more[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.gb-sk-zoom-pic { min-height: 0; overflow: auto; border-radius: 6px; }
+.gb-sk-zoom-pic > svg { display: block; max-width: none; margin: 0 auto; overflow: visible; }
+.gb-sk-zoom-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 14px; margin: 6px 2px 0; }
+@media (max-width: 560px) {
+  dialog.gb-sk-zoom { max-width: 100vw; padding: 6px 6px 6px; border-radius: 10px; }
+}
+
+/* ---------- Skizze schwebend (js/solution-ui.js, 8) ----------
+   Kopie der Skizze, solange eine Zeile darunter hervorgehoben ist und das Bild selbst nicht im Fenster steht. Am
+   Bildschirm mit Maus in der Ecke (oben oder unten, weg von der Zeile; der Zeiger geht hindurch), am Handy als Blatt. */
+.gb-sk-peek {
+  position: fixed;
+  right: 14px;
+  bottom: 14px;
+  z-index: 20;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(360px, 32vw); /* kleiner: deckte Formelenden und den nächsten Schritt ab (Fable-Prüfung O6) */
+  max-height: 42vh;
+  padding: 6px 8px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card, #fff);
+  color: var(--text);
+  box-shadow: 0 10px 34px rgba(15, 23, 42, 0.28);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 0.14s, transform 0.14s;
+}
+.gb-sk-peek[hidden] { display: none; }
+.gb-sk-peek.is-top { top: calc(var(--peek-top, 0px) + 10px); bottom: auto; transform: translateY(-6px); }
+.gb-sk-peek.is-shown { opacity: 1; transform: none; }
+.gb-sk-peek-head { flex: none; margin: 0 2px 4px; overflow: hidden; color: var(--muted); font-size: 12px; white-space: nowrap; text-overflow: ellipsis; }
+.gb-sk-peek > svg { display: block; flex: 1 1 auto; width: 100%; height: auto; min-height: 0; max-height: calc(42vh - 36px); overflow: visible; }
+@media (hover: none), (max-width: 640px) {
+  .gb-sk-peek { left: 0; right: 0; bottom: 0; width: auto; max-height: 46vh; border-width: 1px 0 0; border-radius: 12px 12px 0 0; pointer-events: auto; }
+  .gb-sk-peek.is-top { top: var(--peek-top, 0px); border-width: 0 0 1px; border-radius: 0 0 12px 12px; }
+  .gb-sk-peek > svg { max-height: calc(46vh - 34px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gb-sk-peek, .gb-sk-peek.is-top { transition: none; transform: none; }
 }
 
 @media print {
-  #solution .sol-sk-btn { display: none !important; }
-  #solution .sol-sk { break-inside: avoid; border-color: #cbd5e1; background: #fff; }
+  #solution .sol-sk-btn, #solution .sol-sk-zoom, dialog.gb-sk-zoom, .gb-sk-peek { display: none !important; }
+  #solution .sol-sk:not(:has(> .sol-sk-units)) { padding-bottom: 4px; }
+  #solution .sol-sk { break-inside: avoid; border-color: #cbd5e1; background: #fff; cursor: auto; }
+  /* gedruckt höchstens so breit wie am Bildschirm neben den Formeln; Tabellenschritte mittig */
+  #solution .sol-sk { width: max(var(--sk-w), min(calc(var(--sk-w) * 1.2), 46%)); }
+  #solution .sol-body:has(> .gb-table-wrap, > .sol-table) > .sol-sk { width: min(100%, calc(var(--sk-w) * 1.5)); }
+  #solution .sol-sk > svg [data-sk] { opacity: 1 !important; }
+  #solution .sol-sk > svg .sk-detail { display: none !important; }
 }
 
 /* Nummer einer Teilfläche bzw. eines Erdkörpers in der Tabelle – dieselbe Nummer steht im Kreis in der Skizze */
@@ -70,3 +239,12 @@
   vertical-align: 0.1em;
   font-variant-numeric: tabular-nums;
 }
+
+/* Formel zu breit für den Platz neben dem Bild: unter das Bild, volle Breite (js/solution-ui.js, fitFormulas) */
+#solution .sol-body > .sol-below-sk { clear: right; }
+/* Auch dort zu breit (Handy): Verlauf am rechten Rand als Rollhinweis, solange rechts noch etwas kommt */
+#solution :is(.sol-eq, .sol-res).sol-more {
+  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 30px);
+  mask-image: linear-gradient(to left, transparent 0, #000 30px);
+}
+@media print { #solution :is(.sol-eq, .sol-res).sol-more { -webkit-mask-image: none; mask-image: none; } }

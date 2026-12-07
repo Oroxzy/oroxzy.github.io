@@ -405,6 +405,31 @@ function fileGroup() {
   checks.push(check(r.ok && r.model.layers.length === 30 && r.warnings.some((w) => w.code === 'spFileLayersTruncated' && w.params.count === 32 && w.params.max === 30), 'Mehr als 30 Schichten: gekürzt mit Hinweis'));
   r = read(desktopFileText({ stuetzwand_sohlenneigung: 5 }));
   checks.push(check(r.ok && hasCode(r.warnings, 'spFileBaseInclinationIgnored'), 'Sohlneigung ausserhalb Stützmauer: Hinweis'));
+  // Stützmauer mit geneigter Sohle: 0 … 20° übernimmt das Web (mit Hinweis), negative und steilere Werte nicht
+  const inclinedWall = (angle, more = {}) => read(desktopFileText({ stuetzmauer: true, stuetzwand_b_wand: 50, stuetzwand_b_wand_oben: 30, stuetzwand_h_wand: 300, stuetzwand_h_fundament_mitte: 60, stuetzwand_sohlenneigung: angle, ...more }));
+  r = inclinedWall(5);
+  checks.push(check(r.ok && r.model.mode === 'wall' && r.model.wall.soleAngle === 5 && r.warnings.some((w) => w.code === 'spFileWallSoleTaken' && w.params.value === 5) && !hasCode(r.warnings, 'spFileBaseInclinationRange'),
+    'Stützmauer mit Sohlneigung 5°: übernommen (wall.soleAngle), mit Hinweis'));
+  const neg = inclinedWall(-3);
+  const steep = inclinedWall('25,5');
+  checks.push(check(neg.ok && neg.model.wall.soleAngle === 0 && neg.warnings.some((w) => w.code === 'spFileBaseInclinationRange' && w.params.value === -3 && w.params.max === 20)
+    && steep.ok && steep.model.wall.soleAngle === 0 && hasCode(steep.warnings, 'spFileBaseInclinationRange') && inclinedWall(0).model.wall.soleAngle === 0 && !inclinedWall(0).warnings.some((w) => /Inclination|Sole/.test(w.code)),
+  'Sohlneigung negativ oder über 20°: Sohle waagrecht, mit Hinweis; 0 ohne Hinweis'));
+  {
+    const shaped = inclinedWall(8, { web_stuetzmauer_krone_gefaelle: '-12', web_stuetzmauer_nocke_abstand: 10, web_stuetzmauer_nocke_breite: 40, web_stuetzmauer_nocke_tiefe: 35 });
+    const w = shaped.ok ? shaped.model.wall : {};
+    const back = shaped.ok ? read(writeErdinatorFile(shaped.model)) : { ok: false };
+    const hints = shaped.ok ? erdinatorExportWarnings(shaped.model) : [];
+    checks.push(check(shaped.ok && w.crownDrop === -12 && w.keyX === 10 && w.keyB === 40 && w.keyT === 35 && back.ok && ['soleAngle', 'crownDrop', 'keyX', 'keyB', 'keyT'].every((key) => back.model.wall[key] === w[key]),
+      'Schräge Krone und Schubnocke in web_-Feldern, Sohlneigung im Feld der Desktop-App: hin und zurück gleich'));
+    const ignores = hints.find((h) => h.code === 'spExportDesktopIgnores');
+    checks.push(check(hints.some((h) => h.code === 'spExportRejected' && h.params.reason === 'spFileWallInclined') && ignores && ignores.params.names.includes('crownDrop') && ignores.params.names.includes('shearKey'),
+      'Speichern als .erdinator: Hinweis, dass die Desktop-App die geneigte Sohle ablehnt und Krone und Nocke nicht kennt'));
+    const bad = inclinedWall(0, { web_stuetzmauer_nocke_tiefe: 'x', web_stuetzmauer_krone_gefaelle: 99999 });
+    checks.push(check(bad.ok && bad.model.wall.keyT === 0 && bad.model.wall.crownDrop === 0 && bad.warnings.filter((w) => w.code === 'spFileWebFieldIgnored').length === 2
+      && !erdinatorExportWarnings(inclinedWall(0).model).some((h) => h.code === 'spExportRejected' || (h.code === 'spExportDesktopIgnores' && h.params.names.some((name) => ['crownDrop', 'shearKey'].includes(name)))),
+    'Unbrauchbare Formfelder fallen mit Hinweis auf 0; ohne neue Form kein zusätzlicher Hinweis beim Speichern'));
+  }
   r = read(desktopFileText({ web_spundwand_alpha: 'abc', web_titel: 'T' }));
   checks.push(check(r.ok && r.model.sheetPile.coefAlpha === null && r.model.title === 'T' && hasCode(r.warnings, 'spFileWebFieldIgnored'), 'Unbrauchbares web_-Feld: übergangen mit Hinweis'));
   // Wahlen nur des Webs (β in tieferen Schichten, Sohlkohäsion, Ebene des Erddrucks): in web_-Feldern hin und zurück;
@@ -454,7 +479,6 @@ function fileRejectGroup() {
     ['Wahrheitswert als Text', desktopFileText({ spundwand: 'true' }), 'spFileBadValue', 'spundwand'],
     ['zwei Rechenmodi', desktopFileText({ ruhedruck: true, spundwand: true }), 'spFileModeConflict'],
     ['Stützmauer ohne Geometrie', desktopFileText({ stuetzmauer: true }), 'spFileWallGeometry'],
-    ['Stützmauer mit geneigter Sohle', desktopFileText({ stuetzmauer: true, stuetzwand_b_wand: 50, stuetzwand_b_wand_oben: 30, stuetzwand_h_wand: 300, stuetzwand_h_fundament_mitte: 60, stuetzwand_sohlenneigung: 5 }), 'spFileWallInclined'],
     ['φ = 0', desktopFileText({ schicht_0_phi: '0' }), 'spFileRange', 'schicht_0_phi'],
     ['φ = 90', desktopFileText({ schicht_0_phi: '90' }), 'spFileRange', 'schicht_0_phi'],
     ['γ = 9', desktopFileText({ schicht_1_gamma: '9' }), 'spFileRange', 'schicht_1_gamma'],
@@ -506,7 +530,7 @@ function messageGroup() {
     spTargetInvalid: { depth: 7.488, reason: 'spLayered', layer: 2, side: 'active' }, spCaseChangesAtTgov: { case: 1, caseNew: 2, depth: 3.888 },
     spTBelowGov: { T: 1, Tgov: 3.888 }, spDepthCaseChanged: { case: 1, caseNew: 2 },
     spHydInsufficient: { F: 1.375, Fmin: 1.78, T: 2.5, treq: 3.2364 }, spHydFminInvalid: { value: null },
-    spFileMissingField: { name: 'wandhoehe' }, spFileLayersTruncated: { count: 32, max: 30 }, spFileBaseInclinationIgnored: { value: -3 },
+    spFileMissingField: { name: 'wandhoehe' }, spFileLayersTruncated: { count: 32, max: 30 }, spFileBaseInclinationIgnored: { value: -3 }, spFileWallSoleTaken: { value: 5 }, spFileBaseInclinationRange: { value: -3, min: 0, max: 20 },
     spFileDesktopDefaults: { names: ['beta', 'delta'] }, spExportRejected: { reason: 'spFileRange', name: 'schicht_0_gamma' },
     spExportDesktopIgnores: { names: ['coef', 'sigma'] },
     spCaseNearBoundary: { gws: 2.86, boundary: 'H/2', depth: 2.9, case: 4, caseOther: 3 }, spQNotStandard: { q: 0, Hfict: 3.7, field: 'q' },

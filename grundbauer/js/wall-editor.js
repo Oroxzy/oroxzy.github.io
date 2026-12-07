@@ -1,17 +1,22 @@
-// Editor der Stützmauer in der Eingabekarte: die Mauer im Massstab auf einem Raster, Massketten mit Masszahlen (cm),
-// Ziehgriffe an den Punkten, die ein Mass bestimmen, und die vier Punkte der Kippachse auf der Sohle.
+// Editor der Stützmauer in der Eingabekarte: die Mauer im Massstab auf einem Raster, Massketten mit Masszahlen (cm
+// bzw. °), Ziehgriffe an den Punkten, die ein Mass bestimmen, und die vier Punkte der Kippachse auf der Sohle.
 //
 // Der obere Teil läuft ohne DOM (Node-Tests in tests-wall-editor.js): Geometrie, Raster, Rasten, Grenzen, die
-// Schalter „Wand gleich dick“ / „Fundament eben“ und die Zeichnung als SVG-Text. Der untere Teil (createWallEditor)
-// hängt die Zeichnung in die Seite: Ziehen mit Maus, Stift und Finger, Pfeiltasten, Feld in der Zeichnung.
+// Schalter und die Zeichnung als SVG-Text. Der untere Teil (createWallEditor) hängt die Zeichnung in die Seite: Ziehen
+// mit Maus, Stift und Finger, Pfeiltasten, Feld in der Zeichnung.
 //
 // Koordinaten wie im Rechenkern (retaining-wall.js buildGeometry), hier in cm mit y nach OBEN: x ab der Spornspitze
-// nach rechts (zur Erdseite), y ab der Sohle. Der Rechenkern gibt seine Geometrie erst mit einem gültigen Modell
-// heraus; der Editor muss auch halbfertige Eingaben zeichnen und rechnet die wenigen Punkte deshalb selbst
-// (tests-wall-editor.js vergleicht sie mit computeWall).
+// nach rechts (zur Erdseite), y ab der Sohle an der Spornspitze. Der Rechenkern gibt seine Geometrie erst mit einem
+// gültigen Modell heraus; der Editor muss auch halbfertige Eingaben zeichnen und rechnet die wenigen Punkte deshalb
+// selbst (tests-wall-editor.js vergleicht sie mit computeWall).
 //
-// Die Schalter sind Oberflächenzustand ({ uniform, flat }) und stehen nicht im Modell: Datei, Link und .erdinator
-// kennen weiterhin nur die neun Masse.
+// Masse: die neun Masse der Mauer (WALL_DIMENSIONS, cm), die Wandneigung α (model.alpha, °, Griff immer da) und die
+// Masse der drei zuschaltbaren Formen – schräge Krone (crownDrop, cm), geneigte Sohle (soleAngle, °), Schubnocke (keyX,
+// keyB, keyT, cm).
+//
+// Die Schalter sind Oberflächenzustand ({ uniform, flat, crownSlope, soleSlope, key }) und stehen nicht im Modell:
+// Datei, Link und .erdinator kennen nur die Masse. „Wand gleich dick“ / „Fundament eben“ fassen Masse zusammen; die
+// drei Formen zeigen ihre Felder und Griffe erst, wenn sie eingeschaltet sind (aus = Mass 0).
 import { LIMITS, WALL_AXES } from './model.js';
 import { L } from './i18n.js';
 import { parseNumber, plain, escapeHtml } from '../shared/format.js';
@@ -24,22 +29,46 @@ const px = (value) => (Math.round(value * 10) / 10).toString();
 
 // ---------------------------------------------------------------- Masse, Gruppen, Schalter
 
-// Reihenfolge wie in den Feldern: Wand, dann Fundament
+// Die neun Masse der Mauer in der Reihenfolge der Felder: Wand, dann Fundament
 export const WALL_DIMENSIONS = ['hW', 'bW', 'bWtop', 'crown', 'bL', 'bR', 'hFL', 'hFM', 'hFR'];
+// Weitere Masse: Wandneigung (immer) und die drei zuschaltbaren Formen
+export const WALL_EXTRAS = ['alpha', 'crownDrop', 'soleAngle', 'keyX', 'keyB', 'keyT'];
+export const WALL_ANGLES = ['alpha', 'soleAngle'];
+// Schalter der Formen → ihre Masse
+export const WALL_SHAPES = { crownSlope: ['crownDrop'], soleSlope: ['soleAngle'], key: ['keyX', 'keyB', 'keyT'] };
 // Masse, die grösser als 0 sein müssen (retaining-wall.js DIMENSIONS)
 export const WALL_POSITIVE = ['hW', 'bW', 'hFM'];
+// … und die Nocke, solange sie eingeschaltet ist (Tiefe 0 hiesse „keine Nocke“)
+const POSITIVE = [...WALL_POSITIVE, 'keyB', 'keyT'];
 export const WALL_SNAP = 5; // cm beim Ziehen und mit den Pfeiltasten
 export const WALL_SNAP_FINE = 1; // cm mit der Umschalttaste
 export const WALL_PAGE = 50; // cm mit Bild auf / Bild ab
+export const WALL_ANGLE_SNAP = 1; // ° beim Ziehen und mit den Pfeiltasten
+export const WALL_ANGLE_FINE = 0.5; // ° mit der Umschalttaste
+export const WALL_ANGLE_PAGE = 5; // ° mit Bild auf / Bild ab
+
+export const wallUnit = (key) => (WALL_ANGLES.includes(key) ? '°' : 'cm');
+// Pfad im Modell: die Wandneigung steht nicht in model.wall
+export const wallPath = (key) => (key === 'alpha' ? 'alpha' : `wall.${key}`);
+export const wallKeyOfPath = (path) => (path === 'alpha' ? 'alpha' : String(path).startsWith('wall.') ? String(path).slice(5) : '');
+export const wallValue = (model, key) => (key === 'alpha' ? (model ? model.alpha : undefined) : model && model.wall ? model.wall[key] : undefined);
+const stepsOf = (key) => (WALL_ANGLES.includes(key)
+  ? { snap: WALL_ANGLE_SNAP, fine: WALL_ANGLE_FINE, page: WALL_ANGLE_PAGE }
+  : { snap: WALL_SNAP, fine: WALL_SNAP_FINE, page: WALL_PAGE });
+// Wert mit Einheit: „400 cm“, „5°“
+export const wallValueText = (key, value) => (finite(value) ? `${plain(value)}${WALL_ANGLES.includes(key) ? '°' : ' cm'}` : L('keine Zahl', 'not a number'));
 
 const SYMBOLS = {
   hW: ['h', 'W'], bW: ['b', 'W'], bWtop: ['b', 'Wo'], crown: ['ü', ''], bL: ['b', 'L'], bR: ['b', 'R'],
   hFL: ['h', 'FL'], hFM: ['h', 'FM'], hFR: ['h', 'FR'],
+  alpha: ['α', ''], crownDrop: ['Δh', 'K'], soleAngle: ['α', 's'], keyX: ['a', 'N'], keyB: ['b', 'N'], keyT: ['t', 'N'],
 };
 
 // Formelzeichen als [Zeichen, Index]; mit „Fundament eben“ heisst die eine Höhe h_F
 export function wallDimSymbol(key, links = {}) {
   if (key === 'hFM' && links.flat) return ['h', 'F'];
+  // Kronenüberstand: deutsch „ü“, englisch h_c wie im Lösungsweg
+  if (key === 'crown') return L(['ü', ''], ['h', 'c']);
   return SYMBOLS[key] || [key, ''];
 }
 
@@ -59,6 +88,12 @@ export function wallDimName(key, links = {}) {
     case 'hFL': return L('Fundamenthöhe links', 'Footing depth left');
     case 'hFM': return links.flat ? L('Fundamenthöhe', 'Footing depth') : L('Fundamenthöhe unter der Wand', 'Footing depth below the wall');
     case 'hFR': return L('Fundamenthöhe rechts', 'Footing depth right');
+    case 'alpha': return L('Wandneigung (α > 0: Wandkopf zur Erdseite)', 'Wall inclination (α > 0: wall top towards the retained soil)');
+    case 'crownDrop': return L('Gefälle der Mauerkrone (vorn tiefer; negativ: vorn höher)', 'Fall of the wall crest (front lower; negative: front higher)');
+    case 'soleAngle': return L('Sohlenneigung (Ferse tiefer als die Spornspitze)', 'Base inclination (heel lower than the toe)');
+    case 'keyX': return L('Schubnocke: Abstand von der Spornspitze', 'Shear key: distance from the toe');
+    case 'keyB': return L('Schubnocke: Breite', 'Shear key: width');
+    case 'keyT': return L('Schubnocke: Tiefe unter der Sohle', 'Shear key: depth below the base');
     default: return key;
   }
 }
@@ -75,22 +110,32 @@ export function wallAxisName(key) {
 
 // gleich, auch wenn beide gerade keine Zahl sind (leeres Feld beim Tippen)
 const same = (a, b) => Object.is(a, b) || (a === 0 && b === 0);
+// Form vorhanden: Mass nicht 0 (oder gerade keine Zahl – beim Tippen bleibt der Schalter an)
+const present = (value) => (typeof value === 'number' && Number.isNaN(value)) || (finite(value) && value !== 0);
+const shapeOn = (w, name) => (name === 'key' ? present(w.keyT) : WALL_SHAPES[name].some((key) => present(w[key])));
 
-// Schalter aus den Werten: an, wenn die Werte gleich sind (beim Laden und Öffnen)
+// Schalter aus den Werten (beim Laden und Öffnen): „gleich dick“ / „eben“ an, wenn die Werte gleich sind; die Formen
+// an, wenn ihr Mass nicht 0 ist
 export function wallLinks(wall) {
   const w = wall || {};
   return {
     uniform: finite(w.bW) && same(w.bW, w.bWtop),
     flat: finite(w.hFM) && same(w.hFL, w.hFM) && same(w.hFR, w.hFM),
+    crownSlope: shapeOn(w, 'crownSlope'), soleSlope: shapeOn(w, 'soleSlope'), key: shapeOn(w, 'key'),
   };
 }
 
-// Schalter nach einer Änderung am Modell (Rückgängig, Vorschlagswerte): bleibt nur an, solange die Werte gleich sind
+// Schalter nach einer Änderung am Modell (Rückgängig, Vorschlagswerte): „gleich dick“ / „eben“ bleiben nur an, solange
+// die Werte gleich sind. Eine Form bleibt an (auch wenn ihr Mass gerade auf 0 gezogen wurde) und geht an, wenn ihr
+// Mass nicht 0 ist.
 export function keepWallLinks(wall, links = {}) {
   const w = wall || {};
   return {
     uniform: !!links.uniform && same(w.bW, w.bWtop),
     flat: !!links.flat && same(w.hFL, w.hFM) && same(w.hFR, w.hFM),
+    crownSlope: !!links.crownSlope || shapeOn(w, 'crownSlope'),
+    soleSlope: !!links.soleSlope || shapeOn(w, 'soleSlope'),
+    key: !!links.key || shapeOn(w, 'key'),
   };
 }
 
@@ -101,9 +146,11 @@ export function wallLinkedKeys(key, links = {}) {
   return [key];
 }
 
-// Wert setzen (samt den verknüpften Massen). Liefert die gesetzten Schlüssel.
+// Wert setzen (samt den verknüpften Massen). Liefert die gesetzten Schlüssel. Die Wandneigung (key 'alpha') steht
+// nicht in wall: sie wird nur gemeldet, der Aufrufer setzt model.alpha.
 export function applyWallValue(wall, key, value, links = {}) {
   const keys = wallLinkedKeys(key, links);
+  if (key === 'alpha') return keys;
   for (const k of keys) wall[k] = value;
   return keys;
 }
@@ -119,37 +166,94 @@ export function equalizeWall(wall, name) {
   return JSON.stringify(wall) !== before;
 }
 
-// Felder der Karte in zwei Gruppen; mit beiden Schaltern 5 statt 9 Felder
+const round5 = (value) => Math.round(value / WALL_SNAP) * WALL_SNAP;
+
+// Form ein- oder ausschalten. Ein: übliche Startwerte (nur wenn die Form noch fehlt) – Krone 10 cm Gefälle, Sohle 5°,
+// Nocke 40 cm tief unter der Wand. Aus: Masse 0 (die bisherige Form). Liefert true, wenn sich das Modell änderte.
+export function setWallShape(wall, name, on) {
+  if (!WALL_SHAPES[name]) return false;
+  const before = JSON.stringify(wall);
+  const num = (value) => (finite(value) && value > 0 ? value : 0);
+  if (!on) {
+    for (const key of WALL_SHAPES[name]) wall[key] = 0;
+  } else if (!shapeOn(wall, name)) {
+    if (name === 'crownSlope') wall.crownDrop = Math.min(10, Math.max(0, round5((num(wall.hW) + num(wall.crown)) / 4)));
+    if (name === 'soleSlope') wall.soleAngle = 5;
+    if (name === 'key') {
+      const b = num(wall.bL) + num(wall.bW) + num(wall.bR);
+      const width = clamp(round5(num(wall.bW)) || 40, 5, Math.max(5, b));
+      wall.keyB = width;
+      wall.keyX = clamp(round5(num(wall.bL)), 0, Math.max(0, b - width));
+      wall.keyT = 40;
+    }
+  }
+  return JSON.stringify(wall) !== before;
+}
+
+// Felder der Karte in zwei Gruppen; mit „gleich dick“ und „eben“ 6 statt 9 Masse. Die Felder einer
+// Form stehen nur da, wenn sie eingeschaltet ist. switches: alle Schalter der Gruppe ([{ name, text, tip }]); link und
+// linkText nennen den ersten (wie bisher).
 export function wallFieldGroups(links = {}) {
+  const wallKeys = links.uniform ? ['hW', 'bW', 'crown'] : ['hW', 'bW', 'bWtop', 'crown'];
+  const footKeys = links.flat ? ['bL', 'bR', 'hFM'] : ['bL', 'bR', 'hFL', 'hFM', 'hFR'];
+  const uniformText = L('Wand gleich dick', 'Wall of uniform thickness');
+  const flatText = L('Fundament eben', 'Flat footing');
   return [
     {
-      id: 'wall', title: L('Wand', 'Wall'), link: 'uniform', linkText: L('Wand gleich dick', 'Wall of uniform thickness'),
-      keys: links.uniform ? ['hW', 'bW', 'crown'] : ['hW', 'bW', 'bWtop', 'crown'],
+      id: 'wall', title: L('Wand', 'Wall'), link: 'uniform', linkText: uniformText,
+      switches: [
+        { name: 'uniform', text: uniformText, tip: '' },
+        { name: 'crownSlope', text: L('Krone schräg', 'Sloping crest'), tip: L('Die Oberkante der Wand fällt zur Luftseite (oder steigt, mit negativem Wert).', 'The top of the wall falls towards the air side (or rises, with a negative value).') },
+      ],
+      keys: links.crownSlope ? [...wallKeys, 'crownDrop'] : wallKeys,
     },
     {
-      id: 'footing', title: L('Fundament', 'Footing'), link: 'flat', linkText: L('Fundament eben', 'Flat footing'),
-      keys: links.flat ? ['bL', 'bR', 'hFM'] : ['bL', 'bR', 'hFL', 'hFM', 'hFR'],
+      id: 'footing', title: L('Fundament', 'Footing'), link: 'flat', linkText: flatText,
+      switches: [
+        { name: 'flat', text: flatText, tip: '' },
+        { name: 'soleSlope', text: L('Sohle geneigt', 'Inclined base'), tip: L('Die Fundamentunterkante fällt zur Ferse; Gleiten wird in der schiefen Fuge gerechnet.', 'The underside of the footing falls towards the heel; sliding is checked in the inclined joint.') },
+        { name: 'key', text: L('Schubnocke', 'Shear key'), tip: L('Zahn unter der Sohle: Der Erdwiderstand vor der Mauer reicht bis zu seiner Unterkante.', 'Tooth below the base: the passive resistance in front of the wall reaches down to its underside.') },
+      ],
+      keys: [...footKeys, ...(links.soleSlope ? ['soleAngle'] : []), ...(links.key ? ['keyX', 'keyB', 'keyT'] : [])],
     },
   ];
 }
 
 export const wallVisibleKeys = (links = {}) => wallFieldGroups(links).flatMap((group) => group.keys);
+// Masse der Zeichnung (Masszahl und Griff): die Felder der Karte und immer die Wandneigung α – ihr Feld steht bei den
+// allgemeinen Angaben (model.alpha), in der Zeichnung folgt sie auf die Masse der Wand
+export function wallHandleKeys(links = {}) {
+  const [wall, footing] = wallFieldGroups(links);
+  return [...wall.keys, 'alpha', ...footing.keys];
+}
 
 // ---------------------------------------------------------------- Grenzen, Rasten
 
-// Bereich eines Masses beim Ziehen und mit den Pfeiltasten: LIMITS.cm und was die Form verlangt (b_Wo ≤ b_W,
-// h_FL und h_FR ≤ h_FM, Wandhöhe, Wandbreite und Fundamenthöhe unter der Wand > 0). Die Felder nehmen weiterhin jede
-// Zahl an und melden sie rot.
+// Bereich eines Masses beim Ziehen und mit den Pfeiltasten: LIMITS und was die Form verlangt (b_Wo ≤ b_W, h_FL und
+// h_FR ≤ h_FM, Wandhöhe, Wandbreite und Fundamenthöhe unter der Wand > 0; α wie das Feld; Gefälle der Krone kleiner
+// als die Wandhöhe; Sohle 0 … 20°; Nocke ganz unter dem Fundament). Die Felder nehmen weiterhin jede Zahl an und
+// melden sie rot.
 export function wallRange(wall, key, links = {}) {
-  const [lo, hi] = LIMITS.cm;
   const w = wall || {};
   const or = (value, fallback) => (finite(value) ? value : fallback);
-  let min = WALL_POSITIVE.includes(key) ? 1 : lo;
+  if (key === 'alpha') return [LIMITS.angle[0], LIMITS.angle[1]];
+  if (key === 'soleAngle') return [LIMITS.soleAngle[0], LIMITS.soleAngle[1]];
+  if (key === 'crownDrop') {
+    const hTotal = Math.max(0, or(w.hW, 0)) + Math.max(0, or(w.crown, 0));
+    const top = Math.max(0, hTotal - WALL_SNAP);
+    return [Math.max(LIMITS.crownDrop[0], -hTotal), Math.min(LIMITS.crownDrop[1], top)];
+  }
+  const [lo, hi] = LIMITS.cm;
+  let min = POSITIVE.includes(key) ? 1 : lo;
   let max = hi;
   if (key === 'bW' && !links.uniform) min = Math.max(min, or(w.bWtop, lo));
   if (key === 'bWtop') max = or(w.bW, hi);
   if (key === 'hFM' && !links.flat) min = Math.max(min, or(w.hFL, lo), or(w.hFR, lo));
   if (key === 'hFL' || key === 'hFR') max = or(w.hFM, hi);
+  if (key === 'keyX' || key === 'keyB') {
+    const b = Math.max(0, or(w.bL, 0)) + Math.max(0, or(w.bW, 0)) + Math.max(0, or(w.bR, 0));
+    max = Math.max(min, b - Math.max(0, or(key === 'keyX' ? w.keyB : w.keyX, 0)));
+  }
   min = clamp(min, lo, hi);
   max = clamp(max, lo, hi);
   return min <= max ? [min, max] : [lo, hi];
@@ -157,25 +261,29 @@ export function wallRange(wall, key, links = {}) {
 
 const tidy = (value) => Math.round(value * 1e6) / 1e6;
 
-// Rohwert (cm) aufs Raster: 5 cm, fine = 1 cm; dann in den Bereich. Ein Mass, das > 0 sein muss, endet beim kleinsten
-// Rasterwert statt bei 1 cm.
+// Rohwert aufs Raster: 5 cm bzw. 1°, fine = 1 cm bzw. 0.5°; dann in den Bereich. Ein Mass, das > 0 sein muss, endet
+// beim kleinsten Rasterwert statt bei 1 cm.
 export function snapWallValue(wall, key, raw, { fine = false, links = {} } = {}) {
-  const step = fine ? WALL_SNAP_FINE : WALL_SNAP;
+  const steps = stepsOf(key);
+  const step = fine ? steps.fine : steps.snap;
   const [min, max] = wallRange(wall, key, links);
   let value = clamp(tidy(Math.round((finite(raw) ? raw : 0) / step) * step), min, max);
-  if (WALL_POSITIVE.includes(key) && value < step) value = clamp(step, min, max);
+  if (POSITIVE.includes(key) && value < step) value = clamp(step, min, max);
   return value;
 }
 
-// Pfeiltaste: nächster Rasterwert in der Richtung dir (+1 / −1); nie gegen die Richtung
-export function stepWallValue(wall, key, dir, { fine = false, page = false, links = {} } = {}) {
-  const step = page ? WALL_PAGE : fine ? WALL_SNAP_FINE : WALL_SNAP;
-  const current = finite(wall && wall[key]) ? wall[key] : 0;
+// Pfeiltaste: nächster Rasterwert in der Richtung dir (+1 / −1); nie gegen die Richtung. current: heutiger Wert
+// (Standard wall[key]; für die Wandneigung model.alpha).
+export function stepWallValue(wall, key, dir, { fine = false, page = false, links = {}, current: given } = {}) {
+  const steps = stepsOf(key);
+  const step = page ? steps.page : fine ? steps.fine : steps.snap;
+  const now = given !== undefined ? given : wall && wall[key];
+  const current = finite(now) ? now : 0;
   const raw = dir > 0 ? Math.floor(tidy(current / step)) * step + step : Math.ceil(tidy(current / step)) * step - step;
   const [min, max] = wallRange(wall, key, links);
   let value = clamp(tidy(raw), min, max);
-  const least = fine ? WALL_SNAP_FINE : WALL_SNAP;
-  if (WALL_POSITIVE.includes(key) && value < least) value = clamp(least, min, max);
+  const least = fine ? steps.fine : steps.snap;
+  if (POSITIVE.includes(key) && value < least) value = clamp(least, min, max);
   if ((dir > 0 && value < current) || (dir < 0 && value > current)) return current;
   return value;
 }
@@ -203,16 +311,36 @@ export function wallShape(wall, alphaDeg = 0) {
   const xMR = bL + bW;
   const xR = bL + bW + bR;
   const hTotal = hW + crown;
+  // neue Formen: schräge Krone, geneigte Sohle (dreht um die Spornspitze), Schubnocke (Unterseite parallel zur Sohle)
+  const crownDrop = finite(w.crownDrop) ? clamp(w.crownDrop, -Math.max(hTotal, 0), Math.max(hTotal, 0)) : 0;
+  const soleAngle = finite(w.soleAngle) ? clamp(w.soleAngle, 0, 45) : 0;
+  const tanS = soleAngle > 0 ? Math.tan(soleAngle * RAD) : 0;
+  const drop = xR * tanS;
+  const soleY = (x) => (tanS > 0 ? -x * tanS : 0);
+  let key = null;
+  if (v(w.keyT) > 0 && v(w.keyB) > 0) {
+    const x1 = v(w.keyX);
+    const x2 = x1 + v(w.keyB);
+    const t = v(w.keyT);
+    key = { x1, x2, t, points: [P(x1, soleY(x1)), P(x2, soleY(x2)), P(x2, soleY(x2) - t), P(x1, soleY(x1) - t)] };
+  }
   const lowL = P(xML, hFM);
   const lowR = P(xMR, hFM);
   const topR = P(lowR.x + Math.tan(alpha) * hTotal, hFM + hTotal);
-  const topL = P(topR.x - bWtop, topR.y);
+  const topL = P(topR.x - bWtop, topR.y - crownDrop);
   const t = hTotal > 0 ? crown / hTotal : 0;
   const terrainR = P(topR.x + t * (lowR.x - topR.x), topR.y + t * (lowR.y - topR.y));
-  const terrainL = P(topL.x + t * (lowL.x - topL.x), topL.y + t * (lowL.y - topL.y));
+  let terrainL = P(topL.x + t * (lowL.x - topL.x), topL.y + t * (lowL.y - topL.y));
+  if (crownDrop !== 0) {
+    const span = topL.y - lowL.y;
+    const tF = span > 1e-9 ? clamp((topL.y - terrainR.y) / span, 0, 1) : 0;
+    terrainL = P(topL.x + tF * (lowL.x - topL.x), topL.y + tF * (lowL.y - topL.y));
+  }
+  const yMin = Math.min(0, -drop, ...(key ? key.points.map((p) => p.y) : [0]));
   return {
     bL, bW, bR, bWtop, hFL, hFM, hFR, hW, crown, xML, xMR, xR, hTotal,
-    footing: [P(0, 0), P(0, hFL), P(xML, hFM), P(xMR, hFM), P(xR, hFR), P(xR, 0)],
+    crownDrop, soleAngle, tanS, drop, soleY, key, yMin, yMax: Math.max(topR.y, topL.y),
+    footing: [P(0, 0), P(0, hFL), P(xML, hFM), P(xMR, hFM), P(xR, hFR), P(xR, -drop)],
     wall: [lowL, lowR, topR, topL],
     lowL, lowR, topL, topR, terrainL, terrainR,
     axisX: { toeL: 0, wallL: xML, wallR: xMR, heelR: xR },
@@ -247,23 +375,28 @@ export const gridText = (grid) => L(`Raster ${lengthText(grid.fine)} · ${length
 // ---------------------------------------------------------------- Ansicht
 
 const MARGIN = { left: 58, right: 62, top: 30, bottom: 46 };
+const KEY_ROW = 28; // zweite Masskette unter dem Fundament (Schubnocke)
 export const WALL_EDITOR_WIDTH = 340; // ohne Seite (Tests) und bis die Karte gemessen ist
 
 export const editorHeight = (width) => Math.round(clamp(width * 0.8, 230, 360));
 
 // Massstab und Lage so, dass die Mauer samt Massketten in die Fläche passt. Der Punkt Wand links an der Sohle
-// (x = b_L) liegt bei ox, die Sohle bei oy: beim Ziehen bleibt diese Ansicht stehen (view wird wieder hineingegeben),
-// der Sporn wächst dann nach links und die Ferse nach rechts.
+// (x = b_L) liegt bei ox, die Höhe der Spornspitze (y = 0) bei oy: beim Ziehen bleibt diese Ansicht stehen (view wird
+// wieder hineingegeben), der Sporn wächst dann nach links und die Ferse nach rechts. Geneigte Sohle und Schubnocke
+// reichen unter y = 0; die Massketten stehen unter dem tiefsten Punkt.
 export function fitWallView(shape, width, height) {
   const xMin = Math.min(0, shape.topL.x, shape.topR.x);
   const xMax = Math.max(shape.xR, shape.topR.x, shape.topL.x);
+  const yMin = finite(shape.yMin) ? shape.yMin : 0;
+  const yMax = finite(shape.yMax) ? shape.yMax : shape.topR.y;
   const spanX = Math.max(10, xMax - xMin);
-  const spanY = Math.max(10, shape.topR.y);
+  const spanY = Math.max(10, yMax - yMin);
+  const bottom = MARGIN.bottom + (shape.key ? KEY_ROW : 0);
   const availW = Math.max(40, width - MARGIN.left - MARGIN.right);
-  const availH = Math.max(40, height - MARGIN.top - MARGIN.bottom);
+  const availH = Math.max(40, height - MARGIN.top - bottom);
   const s = Math.min(availW / spanX, availH / spanY);
   const ox = MARGIN.left + (availW - spanX * s) / 2 + (shape.xML - xMin) * s;
-  const oy = height - MARGIN.bottom;
+  const oy = height - bottom + yMin * s;
   return { s, ox, oy };
 }
 
@@ -292,14 +425,46 @@ function spread(items, lo, hi, gap = 4) {
   }
 }
 
+export const HANDLE_GAP = 22; // px: Mindestabstand zweier Griffe (Mitte zu Mitte), Ring r = 9
+const AXIS_GAP = 16; // px: Abstand eines Griffs zu einem Punkt der Kippachse
+
+// Griffe ohne Überdeckung setzen: Jeder Griff hat einen Ankerpunkt (die Kante, die er bewegt) und eine Liste von
+// Versätzen; genommen wird der erste Platz, der von allen schon gesetzten Griffen HANDLE_GAP und von den Punkten der
+// Kippachse AXIS_GAP entfernt ist und in der Zeichnung liegt – sonst der mit dem grössten Abstand.
+function placeHandles(wanted, dots, width, height) {
+  const placed = [];
+  const inside = (c) => c.x >= 10 && c.x <= width - 10 && c.y >= 10 && c.y <= height - 10;
+  const room = (c) => {
+    let least = Infinity;
+    for (const other of placed) least = Math.min(least, Math.hypot(c.x - other.x, c.y - other.y) - HANDLE_GAP);
+    for (const dot of dots) least = Math.min(least, Math.hypot(c.x - dot.x, c.y - dot.y) - AXIS_GAP);
+    return least;
+  };
+  for (const item of wanted) {
+    const cands = item.offsets.map(([dx, dy]) => ({ x: item.ax + dx, y: item.ay + dy }));
+    let best = cands.find((c) => inside(c) && room(c) >= 0);
+    if (!best) {
+      // kein freier Platz: der mit dem grössten Abstand; ein Mass ausserhalb der Zeichnung (halbfertige Eingabe)
+      // bekommt seinen Griff am Rand
+      const pool = cands.filter(inside);
+      const edge = cands.map((c) => ({ x: clamp(c.x, 10, Math.max(10, width - 10)), y: clamp(c.y, 10, Math.max(10, height - 10)) }));
+      best = (pool.length ? pool : edge).reduce((a, b) => (room(b) > room(a) ? b : a));
+    }
+    placed.push({ ...item, x: best.x, y: best.y });
+  }
+  return placed;
+}
+
 // Zeichnet die Mauer. Liefert { html, width, height, view, grid, shape, handles, dims, axes }:
 //   html     Inhalt des <svg> (ohne das Element selbst)
-//   handles  [{ key, x, y, axis: 'x' | 'y', sign, value, min, max }]  Griffe in px; Wert = Start + sign · Weg / s
+//   handles  [{ key, x, y, ax, ay, axis: 'x' | 'y', sign, len, value, min, max }]  Griffe in px (ax, ay: Ankerpunkt);
+//            Wert = Start + sign · Weg / s, bei Winkeln (len > 0, cm) über den Tangens: tan = tan(Start) + sign · Weg / (s · len)
 //   dims     [{ key, x, y, anchor }]  Lage der Masszahlen (für das Feld in der Zeichnung)
-// options: width, links { uniform, flat }, bad [Schlüssel mit Eingabefehler], hot (hervorgehobenes Mass),
-//          view (stehende Ansicht beim Ziehen), active (Mass, das gerade gezogen wird)
+// options: width, links { uniform, flat, crownSlope, soleSlope, key }, bad [Schlüssel mit Eingabefehler], hot
+//          (hervorgehobenes Mass), view (stehende Ansicht beim Ziehen), active (Mass, das gerade gezogen wird)
 export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, bad = [], hot = '', view = null, active = '' } = {}) {
   const wall = (model && model.wall) || {};
+  const valueOf = (key) => wallValue(model, key);
   const W = Math.max(200, Math.round(width));
   const H = editorHeight(W);
   const shape = wallShape(wall, model ? model.alpha : 0);
@@ -308,7 +473,7 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
   const sx = (x) => ox + (x - shape.xML) * s;
   const sy = (y) => oy - y * s;
   const grid = gridSteps(s);
-  const visible = wallVisibleKeys(links);
+  const visible = wallHandleKeys(links);
   const isBad = (key) => wallLinkedKeys(key, links).some((k) => bad.includes(k));
   const out = [];
 
@@ -325,7 +490,8 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
   each(ya, yb, (y, kind) => lines[kind].push(`M0 ${px(sy(y))}H${W}`));
   out.push(`<g class="gb-we-grid" aria-hidden="true"><path class="gb-we-grid-fine" d="${lines.fine.join('')}"/><path class="gb-we-grid-coarse" d="${lines.coarse.join('')}"/></g>`);
 
-  // --- Erde hinter der Mauer (Gelände mit β angedeutet), Gelände vor der Mauer
+  // --- Erde hinter der Mauer (Gelände mit β angedeutet), Gelände vor der Mauer; unter y = 0 (geneigte Sohle, Nocke)
+  //     ein Band Boden bis zum tiefsten Punkt
   const beta = model && finite(model.beta) ? clamp(model.beta, -45, 45) * RAD : 0;
   const yT = shape.hFM + shape.hW;
   const midLow = (shape.lowL.x + shape.lowR.x) / 2;
@@ -334,6 +500,10 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
   const yEnd = yT + Math.tan(beta) * Math.max(0, xEnd - shape.terrainR.x);
   const pts = (list) => list.map((p) => `${px(sx(p.x))} ${px(sy(p.y))}`).join(' ');
   out.push(`<polygon class="gb-we-soil" points="${pts([P(midLow, 0), P(midLow, shape.hFM), P(midTerrain, yT), shape.terrainR, P(xEnd, yEnd), P(xEnd, 0)])}"/>`);
+  if (shape.yMin < 0) {
+    const yLow = shape.yMin - 9 / s;
+    out.push(`<polygon class="gb-we-soil gb-we-soil-low" points="${pts([P(xa - 10, 0), P(xEnd, 0), P(xEnd, yLow), P(xa - 10, yLow)])}"/>`);
+  }
   out.push(`<path class="gb-we-ground" d="M${pts([shape.terrainR])}L${pts([P(xEnd, yEnd)])}"/>`);
   const yP = model && finite(model.H) ? yT - model.H * 100 : NaN;
   if (finite(yP) && yP >= 0 && yP <= shape.topL.y) {
@@ -348,39 +518,76 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
   }
 
   // --- Beton
-  const structural = WALL_DIMENSIONS.some((key) => bad.includes(key));
-  out.push(`<g class="gb-we-body${structural ? ' is-bad' : ''}"><polygon points="${pts(shape.footing)}"/><polygon points="${pts(shape.wall)}"/></g>`);
+  const structural = [...WALL_DIMENSIONS, ...WALL_EXTRAS].some((key) => bad.includes(key));
+  out.push(`<g class="gb-we-body${structural ? ' is-bad' : ''}"><polygon points="${pts(shape.footing)}"/>${shape.key ? `<polygon class="gb-we-key" points="${pts(shape.key.points)}"/>` : ''}<polygon points="${pts(shape.wall)}"/></g>`);
 
   // --- Massketten
-  const shown = (key) => (finite(wall[key]) ? plain(wall[key]) : '?');
+  const shown = (key) => (finite(valueOf(key)) ? `${plain(valueOf(key))}${WALL_ANGLES.includes(key) ? '°' : ''}` : '?');
   const dims = [];
-  const dim = (key, line, at) => dims.push({ key, line, ...at, text: shown(key), size: labelWidth(key, shown(key), links) });
+  const dim = (key, line, at) => {
+    dims.push({ key, line, ...at, text: shown(key), size: labelWidth(key, shown(key), links) });
+    return dims[dims.length - 1];
+  };
   const hLine = (x1, x2, y) => `M${px(x1)} ${px(y)}H${px(x2)}M${px(x1)} ${px(y - 4)}v8M${px(x2)} ${px(y - 4)}v8`;
   const vLine = (x, y1, y2) => `M${px(x)} ${px(y1)}V${px(y2)}M${px(x - 4)} ${px(y1)}h8M${px(x - 4)} ${px(y2)}h8`;
-  const yChain = oy + 20;
+  const spreadX = (list, lo = 3, hi = W - 3) => {
+    const pos = list.map((item) => ({ item, pos: item.x, size: item.size }));
+    spread(pos, lo, hi);
+    for (const entry of pos) entry.item.x = entry.pos;
+  };
+  // unten: b_L | b_W | b_R unter dem tiefsten Punkt, mit Schubnocke darunter a_N | b_N und t_N
+  const yLowPx = sy(shape.yMin);
+  const yChain = yLowPx + 20;
   const bottom = [];
   for (const [key, x1, x2] of [['bL', 0, shape.xML], ['bW', shape.xML, shape.xMR], ['bR', shape.xMR, shape.xR]]) {
-    dim(key, hLine(sx(x1), sx(x2), yChain), { x: (sx(x1) + sx(x2)) / 2, y: yChain + 17, anchor: 'middle' });
-    bottom.push(dims[dims.length - 1]);
+    bottom.push(dim(key, hLine(sx(x1), sx(x2), yChain), { x: (sx(x1) + sx(x2)) / 2, y: yChain + 17, anchor: 'middle' }));
   }
-  const posX = bottom.map((item) => ({ item, pos: item.x, size: item.size }));
-  spread(posX, 3, W - 3);
-  for (const entry of posX) entry.item.x = entry.pos;
-  const yTop = sy(shape.topR.y);
+  spreadX(bottom);
+  const keyOn = visible.includes('keyX');
+  const k = shape.key || { x1: 0, x2: 0, t: 0, points: [P(0, 0), P(0, 0), P(0, 0), P(0, 0)] };
+  if (keyOn) {
+    const y2 = yChain + KEY_ROW;
+    const row = [
+      dim('keyX', hLine(sx(0), sx(k.x1), y2), { x: (sx(0) + sx(k.x1)) / 2, y: y2 + 17, anchor: 'middle' }),
+      dim('keyB', hLine(sx(k.x1), sx(k.x2), y2), { x: (sx(k.x1) + sx(k.x2)) / 2, y: y2 + 17, anchor: 'middle' }),
+    ];
+    const xT = sx(k.x2) + 6;
+    row.push(dim('keyT', vLine(xT, sy(k.points[1].y), sy(k.points[2].y)), { x: xT + 30, y: y2 + 17, anchor: 'middle' }));
+    spreadX(row);
+  }
+  // oben: Wandbreite oben, Wandneigung und Gefälle der Krone in einer Zeile über der Mauer
+  const yTopR = sy(shape.topR.y);
+  const yTopL = sy(shape.topL.y);
+  const yTop = Math.min(yTopR, yTopL);
+  const topRow = [];
+  if (visible.includes('crownDrop')) {
+    const xD = sx(shape.topL.x) - 9;
+    topRow.push(dim('crownDrop', `${vLine(xD, yTopL, yTopR)}${Math.abs(yTopL - yTopR) > 0.5 ? `M${px(xD + 4)} ${px(yTopR)}H${px(sx(shape.topR.x))}` : ''}`,
+      { x: sx(shape.topL.x) - 26, y: yTop - 20, anchor: 'middle' }));
+  }
   if (visible.includes('bWtop')) {
-    dim('bWtop', hLine(sx(shape.topL.x), sx(shape.topR.x), yTop - 13), { x: (sx(shape.topL.x) + sx(shape.topR.x)) / 2, y: yTop - 20, anchor: 'middle' });
+    topRow.push(dim('bWtop', hLine(sx(shape.topL.x), sx(shape.topR.x), yTop - 13), { x: (sx(shape.topL.x) + sx(shape.topR.x)) / 2, y: yTop - 20, anchor: 'middle' }));
   }
-  // rechts: Wandhöhe (OK Fundament bis Gelände) und Fundamenthöhe rechts
+  // Lot durch den Wandfuss hinten: zeigt, wogegen α gemessen wird
+  const leans = Math.abs(sx(shape.topR.x) - sx(shape.lowR.x)) > 0.5;
+  topRow.push(dim('alpha', leans ? `M${px(sx(shape.lowR.x))} ${px(sy(shape.lowR.y))}V${px(yTopR)}H${px(sx(shape.topR.x))}` : '',
+    { x: sx(Math.max(shape.topR.x, shape.lowR.x)) + 26, y: yTop - 20, anchor: 'middle' }));
+  spreadX(topRow);
+  // rechts: Wandhöhe (OK Fundament bis Gelände), Kronenüberstand darüber (an der Erdseite), Fundamenthöhe rechts, α_s
   const xRight = sx(Math.max(shape.xR, shape.topR.x, shape.terrainR.x)) + 16;
   const right = [];
-  dim('hW', vLine(xRight, sy(shape.hFM), sy(yT)), { x: xRight + 7, y: (sy(shape.hFM) + sy(yT)) / 2 + 4, anchor: 'start' });
-  right.push(dims[dims.length - 1]);
+  right.push(dim('hW', vLine(xRight, sy(shape.hFM), sy(yT)), { x: xRight + 7, y: (sy(shape.hFM) + sy(yT)) / 2 + 4, anchor: 'start' }));
+  right.push(dim('crown', `${vLine(xRight, sy(yT), yTopR)}${shape.crown > 0 ? `M${px(xRight - 4)} ${px(yTopR)}H${px(sx(shape.topR.x))}` : ''}`,
+    { x: xRight + 7, y: (sy(yT) + yTopR) / 2 + (shape.crown > 0 ? 4 : -3), anchor: 'start' }));
   if (visible.includes('hFR')) {
-    dim('hFR', vLine(xRight, sy(0), sy(shape.hFR)), { x: xRight + 7, y: (sy(0) + sy(shape.hFR)) / 2 + 4, anchor: 'start' });
-    right.push(dims[dims.length - 1]);
+    right.push(dim('hFR', vLine(xRight, sy(0), sy(shape.hFR)), { x: xRight + 7, y: (sy(0) + sy(shape.hFR)) / 2 + 4, anchor: 'start' }));
+  }
+  if (visible.includes('soleAngle')) {
+    // Waagrechte durch die Spornspitze: zeigt, wogegen α_s gemessen wird
+    right.push(dim('soleAngle', shape.drop > 0 ? `M${px(sx(0))} ${px(sy(0))}H${px(sx(shape.xR))}` : '', { x: xRight + 7, y: sy(-shape.drop / 2) + 12, anchor: 'start' }));
   }
   const posY = right.map((item) => ({ item, pos: item.y, size: LABEL_FONT + 2 }));
-  spread(posY, 12, oy + 8, 1);
+  spread(posY, 12, Math.max(oy, yLowPx) + 8, 1);
   for (const entry of posY) entry.item.y = entry.pos;
   // links: Fundamenthöhe links, mit „Fundament eben“ die eine Fundamenthöhe
   const xLeft = sx(Math.min(0, shape.topL.x)) - 16;
@@ -392,21 +599,19 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
     const tight = shape.bR * s < 64 && shape.bL > shape.bR;
     dim('hFM', vLine(xIn, sy(0), sy(shape.hFM)), { x: tight ? xIn - 7 : xIn + 7, y: (sy(0) + sy(shape.hFM)) / 2 + 4, anchor: tight ? 'end' : 'start' });
   }
-  // Kronenüberstand: auf der Luftseite neben der Wandkrone, vom Gelände an der Wand bis zur Krone
-  const xCrown = Math.min(sx(shape.topL.x), sx(shape.terrainL.x)) - 20;
-  dim('crown', `${vLine(xCrown, sy(yT), yTop)}${shape.crown > 0 ? `M${px(xCrown + 4)} ${px(sy(yT))}H${px(sx(shape.terrainL.x))}` : ''}`,
-    { x: xCrown - 7, y: (sy(yT) + yTop) / 2 + 4, anchor: 'end' });
 
+  const order = (key) => visible.indexOf(key);
+  dims.sort((a, b) => order(a.key) - order(b.key));
   for (const d of dims) {
     const [base, sub] = wallDimSymbol(d.key, links);
     const cls = `gb-we-dim${isBad(d.key) ? ' is-bad' : ''}${d.key === hot || d.key === active ? ' is-hot' : ''}`;
     const left = d.anchor === 'middle' ? d.x - d.size / 2 : d.anchor === 'end' ? d.x - d.size : d.x;
-    const name = `${wallDimName(d.key, links)}: ${d.text} cm`;
+    const name = `${wallDimName(d.key, links)}: ${wallValueText(d.key, valueOf(d.key))}`;
     const label = sub
       ? `<tspan class="gb-we-sym">${esc(base)}</tspan><tspan class="gb-we-sub" dy="2.5">${esc(sub)}</tspan><tspan class="gb-we-num" dy="-2.5" dx="4">${esc(d.text)}</tspan>`
       : `<tspan class="gb-we-sym">${esc(base)}</tspan><tspan class="gb-we-num" dx="4">${esc(d.text)}</tspan>`;
     out.push(`<g class="${cls}" data-key="${d.key}" data-edit="${d.key}"><title>${esc(`${name} – ${L('anklicken zum Ändern', 'click to change')}`)}</title>`
-      + `<path d="${d.line}"/>`
+      + (d.line ? `<path d="${d.line}"/>` : '')
       + `<rect class="gb-we-hit" x="${px(left - 3)}" y="${px(d.y - 13)}" width="${px(d.size + 6)}" height="18" rx="3"/>`
       + `<rect class="gb-we-hit gb-we-coarse" x="${px(left - 6)}" y="${px(d.y - 26)}" width="${px(d.size + 12)}" height="44" rx="3"/>`
       + `<text x="${px(d.x)}" y="${px(d.y)}" text-anchor="${d.anchor}">${label}</text></g>`);
@@ -418,49 +623,77 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
   for (const key of WALL_AXES) {
     if (key !== chosen && !wallAxisValid(wall, key)) continue;
     const x = sx(shape.axisX[key]);
+    const y = sy(shape.soleY(shape.axisX[key]));
     const twin = axes.findIndex((item) => Math.abs(item.x - x) < 0.5);
     if (twin >= 0) {
-      if (key === chosen) axes[twin] = { key, x };
+      if (key === chosen) axes[twin] = { key, x, y };
       continue;
     }
-    axes.push({ key, x });
+    axes.push({ key, x, y });
   }
-  out.push(`<g class="gb-we-axes" role="radiogroup" aria-label="${esc(L('Kippachse', 'Axis of overturning'))}">${axes.map(({ key, x }) => {
+  out.push(`<g class="gb-we-axes" role="radiogroup" aria-label="${esc(L('Kippachse', 'Axis of overturning'))}">${axes.map(({ key, x, y }) => {
     const on = key === chosen;
     const name = `${L('Kippachse', 'Axis of overturning')}: ${wallAxisName(key)}`;
     return `<g class="gb-we-axis${on ? ' is-on' : ''}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-axis="${key}" aria-label="${esc(name)}"><title>${esc(name)}</title>`
-      + `<circle class="gb-we-hit" cx="${px(x)}" cy="${px(oy)}" r="10"/><circle class="gb-we-hit gb-we-coarse" cx="${px(x)}" cy="${px(oy)}" r="22"/>`
-      + `<circle class="gb-we-ring" cx="${px(x)}" cy="${px(oy)}" r="9"/><circle class="gb-we-dot" cx="${px(x)}" cy="${px(oy)}" r="${on ? 5 : 4}"/></g>`;
+      + `<circle class="gb-we-hit" cx="${px(x)}" cy="${px(y)}" r="10"/><circle class="gb-we-hit gb-we-coarse" cx="${px(x)}" cy="${px(y)}" r="22"/>`
+      + `<circle class="gb-we-ring" cx="${px(x)}" cy="${px(y)}" r="9"/><circle class="gb-we-dot" cx="${px(x)}" cy="${px(y)}" r="${on ? 5 : 4}"/></g>`;
   }).join('')}</g>`);
 
-  // --- Griffe
-  const handles = [];
-  const handle = (key, x, y, axis, sign) => {
+  // --- Griffe: Ankerpunkt und mögliche Versätze (der erste freie Platz gilt, siehe placeHandles)
+  const wanted = [];
+  const want = (key, ax, ay, axis, sign, offsets, len = 0) => {
     if (!visible.includes(key)) return;
     const [min, max] = wallRange(wall, key, links);
-    handles.push({ key, x, y, axis, sign, value: finite(wall[key]) ? wall[key] : 0, min, max });
+    wanted.push({ key, ax, ay, axis, sign, len, offsets, value: finite(valueOf(key)) ? valueOf(key) : 0, min, max });
   };
   const onBack = (t) => P(shape.lowR.x + t * (shape.topR.x - shape.lowR.x), shape.lowR.y + t * (shape.topR.y - shape.lowR.y));
+  const onFront = (t) => P(shape.topL.x + t * (shape.lowL.x - shape.topL.x), shape.topL.y + t * (shape.lowL.y - shape.topL.y));
   const wallPx = shape.hTotal * s;
-  const back = onBack(links.uniform ? 0.5 : wallPx > 0 ? Math.min(0.5, 16 / wallPx) : 0);
-  handle('hW', (sx(shape.topL.x) + sx(shape.topR.x)) / 2, yTop, 'y', 1);
-  handle('bW', sx(back.x), sy(back.y), 'x', 1);
-  handle('bWtop', sx(shape.topL.x), yTop, 'x', -1);
-  handle('crown', xCrown, yTop, 'y', 1);
-  handle('bL', sx(0), oy - Math.max((shape.hFL * s) / 2, 11), 'x', -1);
-  handle('bR', sx(shape.xR), oy - Math.max((shape.hFR * s) / 2, 11), 'x', 1);
-  handle('hFL', sx(0) + Math.min(8, (shape.bL * s) / 2), sy(shape.hFL), 'y', 1);
-  handle('hFM', sx(midLow), sy(shape.hFM), 'y', 1);
-  handle('hFR', sx(shape.xR) - Math.min(8, (shape.bR * s) / 2), sy(shape.hFR), 'y', 1);
-  const hint = L('Ziehen rastet auf 5 cm, mit der Umschalttaste auf 1 cm. Pfeiltasten: ±5 cm, mit Umschalt ±1 cm. Enter: Zahl eingeben.',
+  const backT = links.uniform ? 0.5 : wallPx > 0 ? Math.min(0.5, 16 / wallPx) : 0;
+  const back = onBack(backT);
+  // Versatz entlang einer Wandkante um d px (nach oben bzw. unten)
+  const along = (from, to, d) => {
+    const len = Math.hypot((to.x - from.x) * s, (to.y - from.y) * s);
+    if (!(len > 0)) return [0, d];
+    return [((to.x - from.x) * s * d) / len, (-(to.y - from.y) * s * d) / len];
+  };
+  const frontPx = Math.hypot((shape.topL.x - shape.lowL.x) * s, (shape.topL.y - shape.lowL.y) * s);
+  const down = (d) => along(shape.topL, shape.lowL, Math.min(d, Math.max(0, frontPx - 6)));
+  const up = (d) => along(shape.lowR, shape.topR, Math.min(d, Math.max(0, wallPx * (1 - backT) - 30)));
+  const yToe = oy - Math.max((shape.hFL * s) / 2, 11);
+  const yHeel = (sy(-shape.drop) + sy(shape.hFR)) / 2;
+  const yHeelMid = shape.drop > 0 ? yHeel : oy - Math.max((shape.hFR * s) / 2, 11);
+  want('hW', (sx(shape.topL.x) + sx(shape.topR.x)) / 2, (yTopL + yTopR) / 2, 'y', 1, [[0, 0]]);
+  want('bL', sx(0), yToe, 'x', -1, [[0, 0], [-13, 0], [-13, -8], [-18, 0]]);
+  want('bR', sx(shape.xR), yHeelMid, 'x', 1, [[0, 0], [13, 0], [13, -8], [18, 0]]);
+  want('hFM', sx(midLow), sy(shape.hFM), 'y', 1, [[0, 0]]);
+  want('hFL', sx(0) + Math.min(8, (shape.bL * s) / 2), sy(shape.hFL), 'y', 1, [[0, 0], [10, 0], [0, -12], [10, -12], [-8, -12], [-14, -8], [-14, -16], [-22, -12], [-30, -12]]);
+  want('hFR', sx(shape.xR) - Math.min(8, (shape.bR * s) / 2), sy(shape.hFR), 'y', 1, [[0, 0], [-10, 0], [0, -12], [-10, -12], [8, -12], [14, -8], [14, -16], [22, -12], [30, -12]]);
+  want('bW', sx(back.x), sy(back.y), 'x', 1, [[0, 0], up(10), up(20), up(34), [13, 0]]);
+  want('crown', xRight, yTopR, 'y', 1, [[0, 0], [0, -12], [12, 0]]);
+  want('bWtop', sx(shape.topL.x), yTopL, 'x', -1, [[0, 0], down(24), down(36), down(50), [-13, 0]]);
+  want('alpha', sx(shape.topR.x), yTopR, 'x', 1, [[22, 0], [22, 14], [26, -10], [34, 0], [22, 26]], shape.hTotal);
+  want('crownDrop', sx(shape.topL.x), yTopL, 'y', -1, [[-22, 0], [-22, 14], [-22, -14], [-34, 0]]);
+  want('soleAngle', sx(shape.xR), sy(-shape.drop), 'y', -1, [[8, 22], [22, 22], [0, 24], [-14, 22], [30, 10]], shape.xR);
+  const yKey = (sy(k.points[0].y) + sy(k.points[3].y) + sy(k.points[1].y) + sy(k.points[2].y)) / 4;
+  want('keyX', sx(k.x1), yKey, 'x', 1, [[-15, 2], [-22, 2], [-15, 12], [-28, 2]]);
+  want('keyB', sx(k.x2), yKey, 'x', 1, [[15, 2], [22, 2], [15, 12], [28, 2]]);
+  want('keyT', (sx(k.x1) + sx(k.x2)) / 2, (sy(k.points[2].y) + sy(k.points[3].y)) / 2, 'y', -1, [[0, 14], [0, 22], [-12, 16], [12, 16]]);
+  const handles = placeHandles(wanted, axes, W, H).sort((a, b) => order(a.key) - order(b.key));
+  const cmHint = L('Ziehen rastet auf 5 cm, mit der Umschalttaste auf 1 cm. Pfeiltasten: ±5 cm, mit Umschalt ±1 cm. Enter: Zahl eingeben.',
     'Dragging snaps to 5 cm, with Shift to 1 cm. Arrow keys: ±5 cm, with Shift ±1 cm. Enter: type a number.');
+  const angleHint = L('Ziehen rastet auf 1°, mit der Umschalttaste auf 0.5°. Pfeiltasten: ±1°, mit Umschalt ±0.5°. Enter: Zahl eingeben.',
+    'Dragging snaps to 1°, with Shift to 0.5°. Arrow keys: ±1°, with Shift ±0.5°. Enter: type a number.');
   out.push(`<g class="gb-we-handles">${handles.map((h) => {
     const [base, sub] = wallDimSymbol(h.key, links);
     const name = `${wallDimName(h.key, links)} ${base}${sub ? `_${sub}` : ''}`;
-    const text = finite(wall[h.key]) ? `${plain(wall[h.key])} cm` : L('keine Zahl', 'not a number');
+    const text = wallValueText(h.key, valueOf(h.key));
     const cls = `gb-we-handle gb-we-${h.axis}${isBad(h.key) ? ' is-bad' : ''}${h.key === hot || h.key === active ? ' is-hot' : ''}${h.key === active ? ' is-active' : ''}`;
+    // Führungslinie vom Ankerpunkt zum versetzten Griff
+    const lead = Math.hypot(h.x - h.ax, h.y - h.ay) > 6 ? `<path class="gb-we-lead" d="M${px(h.ax)} ${px(h.ay)}L${px(h.x)} ${px(h.y)}"/>` : '';
     return `<g class="${cls}" role="slider" tabindex="0" data-key="${h.key}" data-handle="${h.key}" aria-label="${esc(name)}" aria-orientation="${h.axis === 'x' ? 'horizontal' : 'vertical'}"`
-      + ` aria-valuemin="${h.min}" aria-valuemax="${h.max}" aria-valuenow="${clamp(h.value, h.min, h.max)}" aria-valuetext="${esc(text)}"><title>${esc(`${name}: ${text}. ${hint}`)}</title>`
+      + ` aria-valuemin="${h.min}" aria-valuemax="${h.max}" aria-valuenow="${clamp(h.value, h.min, h.max)}" aria-valuetext="${esc(text)}"><title>${esc(`${name}: ${text}. ${WALL_ANGLES.includes(h.key) ? angleHint : cmHint}`)}</title>`
+      + lead
       + `<circle class="gb-we-hit" cx="${px(h.x)}" cy="${px(h.y)}" r="12"/><circle class="gb-we-hit gb-we-coarse" cx="${px(h.x)}" cy="${px(h.y)}" r="22"/>`
       + `<circle class="gb-we-ring" cx="${px(h.x)}" cy="${px(h.y)}" r="9"/>`
       + `<rect class="gb-we-knob" x="${px(h.x - 4.5)}" y="${px(h.y - 4.5)}" width="9" height="9" rx="2"/></g>`;
@@ -474,10 +707,13 @@ export const wallEditorAria = (grid) => L(
   `Stützmauer im Massstab mit Raster (${lengthText(grid.fine)}, kräftige Linien alle ${lengthText(grid.coarse)}). Griffe ziehen oder Masszahl anklicken.`,
   `Retaining wall to scale on a grid (${lengthText(grid.fine)}, bold lines every ${lengthText(grid.coarse)}). Drag the handles or click a dimension.`);
 
-// Wert eines Griffs aus dem Weg des Zeigers (px, y nach unten) seit dem Start
+// Wert eines Griffs aus dem Weg des Zeigers (px, y nach unten) seit dem Start. Winkel (handle.len > 0): der Griff
+// sitzt am Ende eines Hebels der Länge len [cm] – tan(Winkel) = tan(Start) + Weg / len.
 export function dragWallValue(wall, handle, dxPx, dyPx, scale, { fine = false, links = {}, start = handle.value } = {}) {
   const way = handle.axis === 'x' ? dxPx : -dyPx;
-  return snapWallValue(wall, handle.key, start + (handle.sign * way) / scale, { fine, links });
+  const delta = (handle.sign * way) / scale;
+  const raw = handle.len > 0 ? Math.atan(Math.tan(start * RAD) + delta / handle.len) / RAD : start + delta;
+  return snapWallValue(wall, handle.key, raw, { fine, links });
 }
 
 // Richtung einer Pfeiltaste für einen Griff: +1 / −1 / 0. Entlang der Achse des Griffs bewegt die Taste den Griff
@@ -689,9 +925,9 @@ export function createWallEditor(host, callbacks = {}) {
     const dir = keyDirection(handle, event.key);
     if (!dir) return;
     event.preventDefault();
-    const wall = current.model.wall;
-    const value = stepWallValue(wall, handle.key, dir, { fine: event.shiftKey, page: event.key.startsWith('Page'), links: current.links });
-    if (value !== wall[handle.key]) call('change', handle.key, value, { live: false, source: 'key' });
+    const now = wallValue(current.model, handle.key);
+    const value = stepWallValue(current.model.wall, handle.key, dir, { fine: event.shiftKey, page: event.key.startsWith('Page'), links: current.links, current: now });
+    if (value !== now) call('change', handle.key, value, { live: false, source: 'key' });
   });
 
   // ---------- Feld in der Zeichnung
@@ -718,9 +954,11 @@ export function createWallEditor(host, callbacks = {}) {
     input.inputMode = 'decimal';
     input.autocomplete = 'off';
     input.spellcheck = false;
-    const value = current.model.wall[key];
+    const value = wallValue(current.model, key);
     input.value = finite(value) ? plain(value) : '';
-    input.setAttribute('aria-label', `${wallDimName(key, current.links)} (cm) – ${L('Enter übernimmt, Escape bricht ab', 'Enter applies, Escape cancels')}`);
+    // Winkel dürfen negativ sein (α): Tastatur mit Minuszeichen
+    if (WALL_ANGLES.includes(key) || key === 'crownDrop') input.inputMode = 'text';
+    input.setAttribute('aria-label', `${wallDimName(key, current.links)} (${wallUnit(key)}) – ${L('Enter übernimmt, Escape bricht ab', 'Enter applies, Escape cancels')}`);
     edit = { key, input };
     host.appendChild(input);
     placeEdit();
@@ -753,7 +991,7 @@ export function createWallEditor(host, callbacks = {}) {
     }
     edit = null;
     input.remove();
-    if (apply && finite(value) && value !== current.model.wall[key]) call('change', key, value, { live: false, source: 'edit' });
+    if (apply && finite(value) && value !== wallValue(current.model, key)) call('change', key, value, { live: false, source: 'edit' });
     if (focus) {
       const back = svg.querySelector(`[data-handle="${key}"]`);
       if (back) back.focus({ preventScroll: true });

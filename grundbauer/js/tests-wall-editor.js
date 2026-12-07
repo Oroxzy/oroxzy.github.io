@@ -5,7 +5,8 @@ import {
   WALL_DIMENSIONS, WALL_SNAP, WALL_SNAP_FINE, wallLinks, keepWallLinks, wallLinkedKeys, applyWallValue, equalizeWall,
   wallFieldGroups, wallVisibleKeys, wallRange, snapWallValue, stepWallValue, wallShape, wallAxisValid, gridSteps, gridText,
   fitWallView, editorHeight, drawWallEditor, dragWallValue, keyDirection, wallDimName, wallDimSymbol, wallDimSymbolHtml,
-  wallEditorAria, GRID_MIN_PX, TOUCH_HOLD_MS,
+  wallEditorAria, GRID_MIN_PX, TOUCH_HOLD_MS, wallHandleKeys, wallValue, wallValueText, wallUnit, wallPath, wallKeyOfPath, setWallShape,
+  HANDLE_GAP, WALL_SHAPES, WALL_ANGLE_SNAP, WALL_ANGLE_FINE, WALL_ANGLE_PAGE,
 } from './wall-editor.js';
 import { HistoryStack, gestureStep, encodeLink, decodeLink, modelFileText, parseModelFile, uiTextTable } from './app.js';
 import { LIMITS, WALL_AXES, WALL_CM_FIELDS, emptyModel, defaultWall, wallSuggestion, sanitizeModel, modelKey, clone } from './model.js';
@@ -139,7 +140,11 @@ function gridGroup() {
   const de = gridText(gridSteps(0.5));
   setLanguage('en', { store: false });
   const en = gridText(gridSteps(0.05));
+  const crownEn = wallDimSymbolHtml('crown', {});
+  setLanguage('de', { store: false });
+  const crownDe = wallDimSymbolHtml('crown', {});
   setLanguage(before, { store: false });
+  checks.push(check(crownDe === 'ü' && crownEn === 'h<sub>c</sub>', `Kronenüberstand: deutsch „ü“, englisch h_c wie im Lösungsweg (${crownDe}, ${crownEn})`));
   checks.push(check(de === 'Raster 10 cm · 1 m' && en === 'Grid 1 m · 5 m', `Rasterangabe in der Zeichnung: „${de}“, „${en}“`));
   const small = drawWallEditor(wallModel({ hW: 20, bW: 5, bWtop: 5, bL: 0, bR: 0, hFL: 5, hFM: 5, hFR: 5, crown: 0 }), { links: { uniform: true, flat: true } });
   const big = drawWallEditor(wallModel({ hW: 9000, bW: 800, bWtop: 500, bL: 1000, bR: 6000, hFL: 900, hFM: 1000, hFR: 800, crown: 200 }));
@@ -221,8 +226,9 @@ function drawingGroup() {
   const model = wallModel(wallSuggestion(4));
   const full = drawWallEditor(model);
   const sliders = elements(full.html, 'role="slider"');
-  checks.push(check(sliders.length === 9 && sliders.map((s) => s['data-handle']).join() === WALL_DIMENSIONS.join() && sliders.every((s) => s.tabindex === '0'),
-    'Neun Griffe als Schieber (role="slider"), per Tab erreichbar, in der Reihenfolge der Felder'));
+  checks.push(check(sliders.length === 10 && sliders.map((s) => s['data-handle']).join() === wallHandleKeys({}).join() && wallHandleKeys({}).join() === 'hW,bW,bWtop,crown,alpha,bL,bR,hFL,hFM,hFR'
+    && sliders.every((s) => s.tabindex === '0'),
+  'Zehn Griffe als Schieber (role="slider"): die neun Masse und die Wandneigung α, per Tab erreichbar, in der Reihenfolge der Felder'));
   const hW = sliders.find((s) => s['data-handle'] === 'hW');
   checks.push(check(hW['aria-valuenow'] === '400' && hW['aria-valuemin'] === '1' && hW['aria-valuemax'] === String(LIMITS.cm[1]) && hW['aria-valuetext'] === '400 cm'
     && hW['aria-label'] === 'Wandhöhe h_W' && hW['aria-orientation'] === 'vertical' && sliders.find((s) => s['data-handle'] === 'bL')['aria-orientation'] === 'horizontal',
@@ -231,18 +237,20 @@ function drawingGroup() {
   checks.push(check(top['aria-valuemax'] === '80' && sliders.find((s) => s['data-handle'] === 'hFL')['aria-valuemax'] === '100' && sliders.find((s) => s['data-handle'] === 'hFM')['aria-valuemin'] === '90',
     'aria-valuemin/-max folgen der Form (b_Wo bis b_W, h_FL bis h_FM)'));
   const edits = attrs(full.html, 'data-edit');
-  checks.push(check([...edits].sort().join() === [...WALL_DIMENSIONS].sort().join() && full.dims.every((d) => d.text === String(model.wall[d.key])) && />400</.test(full.html) && />320</.test(full.html),
-    'Massketten für alle neun Masse mit Masszahlen in cm, jede anklickbar (Feld in der Zeichnung)'));
+  checks.push(check([...edits].sort().join() === [...WALL_DIMENSIONS, 'alpha'].sort().join() && full.dims.every((d) => d.text === (d.key === 'alpha' ? '0°' : String(model.wall[d.key])))
+    && />400</.test(full.html) && />320</.test(full.html),
+  'Massketten für alle neun Masse mit Masszahlen in cm und α in Grad, jede anklickbar (Feld in der Zeichnung)'));
   const few = drawWallEditor(wallModel(RECT), { links: { uniform: true, flat: true } });
   const fewHandles = attrs(few.html, 'data-handle');
-  checks.push(check(fewHandles.join() === 'hW,bW,crown,bL,bR,hFM' && attrs(few.html, 'data-edit').sort().join() === ['bL', 'bR', 'bW', 'crown', 'hFM', 'hW'].join()
+  checks.push(check(fewHandles.join() === 'hW,bW,crown,alpha,bL,bR,hFM' && attrs(few.html, 'data-edit').sort().join() === ['alpha', 'bL', 'bR', 'bW', 'crown', 'hFM', 'hW'].join()
     && wallDimSymbol('hFM', { flat: true }).join('') === 'hF' && wallDimName('hFM', { flat: true }) === 'Fundamenthöhe' && wallDimName('bW', { uniform: true }) === 'Wandbreite'
     && wallDimSymbolHtml('hFM', {}) === 'h<sub>FM</sub>',
   '„Gleich dick“ und „eben“: ein Griff für die Wandbreite, einer für die Fundamenthöhe (h_F), keine Griffe für ausgeblendete Masse'));
   for (const links of [{}, { uniform: true }, { flat: true }, { uniform: true, flat: true }]) {
     const drawing = drawWallEditor(wallModel(RECT), { links });
-    const keys = wallVisibleKeys(links).slice().sort().join();
-    const ok = attrs(drawing.html, 'data-handle').sort().join() === keys && attrs(drawing.html, 'data-edit').sort().join() === keys && drawing.dims.map((d) => d.key).sort().join() === keys;
+    const keys = wallHandleKeys(links).slice().sort().join();
+    const ok = attrs(drawing.html, 'data-handle').sort().join() === keys && attrs(drawing.html, 'data-edit').sort().join() === keys && drawing.dims.map((d) => d.key).sort().join() === keys
+      && wallHandleKeys(links).filter((key) => key !== 'alpha').join() === wallVisibleKeys(links).join();
     checks.push(check(ok, `Felder ↔ Zeichnung: dieselben Masse (${wallVisibleKeys(links).length}) als Feld, Masszahl und Griff – Schalter ${JSON.stringify(links)}`));
   }
   const hot = drawWallEditor(model, { hot: 'bR' });
@@ -250,8 +258,9 @@ function drawingGroup() {
   checks.push(check(hotOnes.length === 2 && hotOnes.every((el) => / is-hot/.test(el.class)) && (hot.html.match(/ is-hot/g) || []).length === 2 && !/ is-hot/.test(full.html),
     'Fokus oder Zeigen auf ein Feld hebt Masskette und Griff dieses Masses hervor (und nur diese)'));
   const flatHot = drawWallEditor(wallModel(RECT), { links: { flat: true }, hot: 'hFM' });
-  checks.push(check(elements(flatHot.html, 'data-key="hFM"').every((el) => / is-hot/.test(el.class)) && attrs(flatHot.html, 'data-key').every((key) => wallVisibleKeys({ flat: true }).includes(key)),
-    'Jedes Mass der Zeichnung (data-key) hat sein Feld (data-row="wall.…")'));
+  checks.push(check(elements(flatHot.html, 'data-key="hFM"').every((el) => / is-hot/.test(el.class)) && attrs(flatHot.html, 'data-key').every((key) => wallHandleKeys({ flat: true }).includes(key))
+    && wallPath('alpha') === 'alpha' && wallPath('hFM') === 'wall.hFM' && wallKeyOfPath('wall.keyT') === 'keyT' && wallKeyOfPath('alpha') === 'alpha' && wallKeyOfPath('beta') === '',
+  'Jedes Mass der Zeichnung (data-key) hat sein Feld (data-row="wall.…", α bei den allgemeinen Angaben)'));
   // Kippachse
   const axes = elements(full.html, 'role="radio"');
   checks.push(check(axes.length === 4 && axes.map((a) => a['data-axis']).join() === WALL_AXES.join() && axes.filter((a) => a['aria-checked'] === 'true').map((a) => a['data-axis']).join() === 'toeL'
@@ -260,7 +269,7 @@ function drawingGroup() {
   const heel = drawWallEditor(wallModel({ ...wallSuggestion(4), axis: 'heelR' }));
   const heelAxes = elements(heel.html, 'role="radio"');
   checks.push(check(heelAxes.find((a) => a['aria-checked'] === 'true')['data-axis'] === 'heelR' && / is-on/.test(heelAxes.find((a) => a['data-axis'] === 'heelR').class)
-    && near(heel.axes.find((a) => a.key === 'heelR').x, heel.handles.find((h) => h.key === 'bR').x, 0.01) && near(heel.axes[0].x, heel.handles.find((h) => h.key === 'bL').x, 0.01),
+    && near(heel.axes.find((a) => a.key === 'heelR').x, heel.handles.find((h) => h.key === 'bR').ax, 0.01) && near(heel.axes[0].x, heel.handles.find((h) => h.key === 'bL').ax, 0.01),
   'Gewählte Kippachse synchron mit dem Modell (wall.axis), Punkte an Spornspitze, Wandkanten und Fersenende'));
   const noToe = drawWallEditor(wallModel({ ...RECT, bL: 0, axis: 'wallL' }));
   const noToeStale = drawWallEditor(wallModel({ ...RECT, bL: 0, axis: 'toeL' }));
@@ -286,7 +295,7 @@ function drawingGroup() {
     const d = drawWallEditor(m, { width: 375 });
     const labels = d.dims.filter((item) => ['bL', 'bW', 'bR'].includes(item.key)).sort((a, b) => a.x - b.x);
     const apart = labels.every((item, i) => i === 0 || item.x - labels[i - 1].x >= (item.size + labels[i - 1].size) / 2);
-    checks.push(check(!/NaN|Infinity|undefined/.test(d.html) && d.handles.length === 9 && apart && d.width === 375, `Randfall „${name}“: gezeichnet, Masszahlen unten überdecken sich nicht`));
+    checks.push(check(!/NaN|Infinity|undefined/.test(d.html) && d.handles.length === 10 && apart && d.width === 375, `Randfall „${name}“: gezeichnet, Masszahlen unten überdecken sich nicht`));
   }
   setLanguage('en', { store: false });
   const en = drawWallEditor(model);
@@ -299,6 +308,139 @@ function drawingGroup() {
   checks.push(check(TOUCH_HOLD_MS >= 200 && TOUCH_HOLD_MS <= 500 && /class="gb-we-hit gb-we-coarse"[^>]* r="22"/.test(full.html),
     'Handy: Griffe mit 44 px Trefferfläche (Kreis r = 22), Ziehen erst nach kurzem Halten'));
   return { title: 'Stützmauer-Editor: Zeichnung, Griffe, Kippachse', checks };
+}
+
+// Neue Formen: Wandneigung am Griff, schräge Krone, geneigte Sohle, Schubnocke
+function shapesGroup() {
+  const checks = [];
+  const before = lang();
+  setLanguage('de', { store: false });
+  const base = wallSuggestion(4);
+  // Schalter
+  const none = wallLinks(base);
+  checks.push(check(!none.crownSlope && !none.soleSlope && !none.key && wallLinks({ ...base, crownDrop: -5 }).crownSlope && wallLinks({ ...base, soleAngle: 3 }).soleSlope
+    && wallLinks({ ...base, keyX: 0, keyB: 40, keyT: 30 }).key && !wallLinks({ ...base, keyB: 40, keyT: 0 }).key,
+  'Schalter der Formen aus den Werten: an, wenn das Mass nicht 0 ist (Nocke: Tiefe > 0)'));
+  const groups = wallFieldGroups({ crownSlope: true, soleSlope: true, key: true });
+  checks.push(check(groups[0].switches.map((s) => s.name).join() === 'uniform,crownSlope' && groups[1].switches.map((s) => s.name).join() === 'flat,soleSlope,key'
+    && groups[0].keys.join() === 'hW,bW,bWtop,crown,crownDrop' && groups[1].keys.join() === 'bL,bR,hFL,hFM,hFR,soleAngle,keyX,keyB,keyT'
+    && wallFieldGroups({})[0].switches.length === 2 && Object.keys(WALL_SHAPES).join() === 'crownSlope,soleSlope,key',
+  'Felder: je Form ein Schalter; ihre Felder stehen nur da, wenn sie eingeschaltet ist'));
+  const w = { ...base };
+  const on = [setWallShape(w, 'crownSlope', true), setWallShape(w, 'soleSlope', true), setWallShape(w, 'key', true)];
+  checks.push(check(on.every(Boolean) && w.crownDrop === 10 && w.soleAngle === 5 && w.keyX === 40 && w.keyB === 80 && w.keyT === 40 && !setWallShape(w, 'key', true),
+    'Einschalten setzt übliche Startwerte (Krone 10 cm, Sohle 5°, Nocke unter der Wand, 40 cm tief); ein zweites Mal ändert nichts'));
+  const off = [setWallShape(w, 'crownSlope', false), setWallShape(w, 'soleSlope', false), setWallShape(w, 'key', false)];
+  checks.push(check(off.every(Boolean) && Object.keys(base).every((key) => w[key] === base[key]) && [w.crownDrop, w.soleAngle, w.keyX, w.keyB, w.keyT].every((value) => value === 0) && !setWallShape(w, 'uniform', true),
+    'Ausschalten setzt die Masse auf 0: wieder die bisherige Form'));
+  const kept = keepWallLinks({ ...base, soleAngle: 0 }, { soleSlope: true });
+  checks.push(check(kept.soleSlope && keepWallLinks({ ...base, soleAngle: 4 }, {}).soleSlope && !keepWallLinks(base, {}).key && keepWallLinks({ ...base, keyT: NaN }, {}).key,
+    'Ein Schalter bleibt an, wenn sein Mass auf 0 gezogen wird; Rückgängig mit Form schaltet ihn ein'));
+  // Bereiche, Rasten, Schritte
+  const shaped = { ...base, crownDrop: 10, soleAngle: 5, keyX: 40, keyB: 80, keyT: 40 };
+  checks.push(check(wallRange(shaped, 'alpha').join() === LIMITS.angle.join() && wallRange(shaped, 'soleAngle').join() === LIMITS.soleAngle.join() && wallUnit('alpha') === '°' && wallUnit('soleAngle') === '°'
+    && wallUnit('crownDrop') === 'cm' && wallValueText('alpha', -3.5) === '-3.5°' && wallValueText('keyT', 40) === '40 cm',
+  `Winkel: α wie das Feld (${LIMITS.angle.join(' … ')}°), Sohle ${LIMITS.soleAngle.join(' … ')}°`));
+  checks.push(check(WALL_ANGLE_SNAP === 1 && WALL_ANGLE_FINE === 0.5 && WALL_ANGLE_PAGE === 5 && snapWallValue(shaped, 'soleAngle', 7.4) === 7 && snapWallValue(shaped, 'soleAngle', 7.3, { fine: true }) === 7.5
+    && snapWallValue(shaped, 'soleAngle', -4) === 0 && snapWallValue(shaped, 'soleAngle', 99) === LIMITS.soleAngle[1] && snapWallValue(shaped, 'alpha', -3.4) === -3,
+  'Winkel rasten auf 1°, mit Umschalt auf 0.5°; die Sohle bleibt in 0 … 20°'));
+  checks.push(check(stepWallValue(shaped, 'alpha', 1, { current: 0 }) === 1 && stepWallValue(shaped, 'alpha', -1, { current: 0 }) === -1 && stepWallValue(shaped, 'alpha', 1, { current: 2.5, fine: true }) === 3
+    && stepWallValue(shaped, 'alpha', 1, { current: 0, page: true }) === 5 && stepWallValue(shaped, 'soleAngle', 1) === 6 && stepWallValue({ ...shaped, soleAngle: 0 }, 'soleAngle', -1) === 0
+    && stepWallValue(shaped, 'keyT', 1) === 45 && stepWallValue(shaped, 'crownDrop', -1, { fine: true }) === 9,
+  'Pfeiltasten: Winkel ±1° (Umschalt ±0.5°, Bild ±5°), Längen ±5 cm'));
+  const b = base.bL + base.bW + base.bR;
+  checks.push(check(wallRange(shaped, 'keyX').join() === `0,${b - 80}` && wallRange(shaped, 'keyB')[1] === b - 40 && wallRange(shaped, 'keyB')[0] === 1 && wallRange(shaped, 'keyT')[0] === 1
+    && snapWallValue(shaped, 'keyX', 1e6) === b - 80 && snapWallValue(shaped, 'keyB', 0) === 5 && wallRange(shaped, 'crownDrop')[1] < base.hW + base.crown && wallRange(shaped, 'crownDrop')[0] < 0,
+  'Nocke bleibt unter der Sohle (Abstand + Breite ≤ b), Breite und Tiefe > 0; Krone: Gefälle kleiner als die Wandhöhe, auch negativ'));
+  // Zeichnung
+  const model = wallModel(shaped, { alpha: 5 });
+  const links = wallLinks(shaped);
+  const d = drawWallEditor(model, { links });
+  const sliders = elements(d.html, 'role="slider"');
+  const by = (key) => sliders.find((s) => s['data-handle'] === key);
+  checks.push(check(sliders.length === 15 && sliders.map((s) => s['data-handle']).join() === wallHandleKeys(links).join() && attrs(d.html, 'data-edit').sort().join() === wallHandleKeys(links).slice().sort().join(),
+    'Alle Formen an: 15 Griffe und 15 anklickbare Masszahlen, in der Reihenfolge der Felder'));
+  checks.push(check(by('alpha')['aria-valuenow'] === '5' && by('alpha')['aria-valuetext'] === '5°' && by('alpha')['aria-valuemin'] === String(LIMITS.angle[0]) && by('alpha')['aria-orientation'] === 'horizontal'
+    && by('soleAngle')['aria-valuemax'] === '20' && by('soleAngle')['aria-valuemin'] === '0' && by('soleAngle')['aria-valuetext'] === '5°' && by('keyT')['aria-orientation'] === 'vertical'
+    && by('crownDrop')['aria-orientation'] === 'vertical' && by('keyX')['aria-orientation'] === 'horizontal' && /Wandneigung/.test(by('alpha')['aria-label']) && /Schubnocke/.test(by('keyB')['aria-label']),
+  'Griffe der Formen als Schieber mit Namen, Wert, Grenzen, Einheit (°/cm) und Richtung'));
+  checks.push(check(d.dims.find((x) => x.key === 'alpha').text === '5°' && d.dims.find((x) => x.key === 'soleAngle').text === '5°' && d.dims.find((x) => x.key === 'keyT').text === '40'
+    && /class="gb-we-key"/.test(d.html) && !/class="gb-we-key"/.test(drawWallEditor(wallModel(base)).html) && !/NaN|Infinity|undefined/.test(d.html),
+  'Masszahlen der Winkel mit °; die Nocke ist gezeichnet (und nur, wenn es sie gibt)'));
+  const h = (key, drawing = d) => drawing.handles.find((item) => item.key === key);
+  const s = d.view.s;
+  // α: Griff an der oberen Wandecke, waagrecht ziehen; nach rechts (zur Erdseite) = α grösser
+  const aRight = dragWallValue(model.wall, h('alpha'), 30, 0, s, { start: 5 });
+  const aLeft = dragWallValue(model.wall, h('alpha'), -30, 0, s, { start: 5 });
+  checks.push(check(aRight > 5 && aLeft < 5 && Number.isInteger(aRight) && Number.isInteger(aLeft) && dragWallValue(model.wall, h('alpha'), 1e6, 0, s, { start: 5 }) === LIMITS.angle[1]
+    && near(aRight, Math.round(Math.atan(Math.tan(5 * Math.PI / 180) + 30 / s / h('alpha').len) * 180 / Math.PI), 1e-9) && keyDirection(h('alpha'), 'ArrowRight') === 1 && keyDirection(h('alpha'), 'ArrowLeft') === -1,
+  `Wandneigung am Griff: waagrecht ziehen, zur Erdseite wächst α (30 px → ${aRight}°), in ganzen Grad, Grenzen wie das Feld`));
+  const sDown = dragWallValue(model.wall, h('soleAngle'), 0, 20, s, { start: 5 });
+  const sUp = dragWallValue(model.wall, h('soleAngle'), 0, -1e6, s, { start: 5 });
+  checks.push(check(sDown > 5 && sUp === 0 && dragWallValue(model.wall, h('soleAngle'), 0, 1e6, s, { start: 5 }) === 20 && keyDirection(h('soleAngle'), 'ArrowDown') === 1 && keyDirection(h('soleAngle'), 'ArrowUp') === -1,
+    `Geneigte Sohle: Griff am Fersenende nach unten ziehen macht die Sohle steiler (20 px → ${sDown}°), nach oben bis 0°`));
+  checks.push(check(dragWallValue(model.wall, h('keyT'), 0, 10, s) === snapWallValue(model.wall, 'keyT', 40 + 10 / s) && dragWallValue(model.wall, h('keyX'), 12, 0, s) === snapWallValue(model.wall, 'keyX', 40 + 12 / s)
+    && dragWallValue(model.wall, h('keyB'), 12, 0, s) === snapWallValue(model.wall, 'keyB', 80 + 12 / s) && dragWallValue(model.wall, h('crownDrop'), 0, 10, s) === snapWallValue(model.wall, 'crownDrop', 10 + 10 / s)
+    && keyDirection(h('keyT'), 'ArrowDown') === 1 && keyDirection(h('crownDrop'), 'ArrowDown') === 1,
+  'Nocke (Lage, Breite, Tiefe) und vordere Kronenecke folgen dem Zeiger: nach unten = tiefer bzw. mehr Gefälle'));
+  // Griffe überdecken sich nicht – auch am Handy (375 px breit: Karte rund 340 px) und mit allen Formen
+  const cases = [
+    ['Vorschlagswerte', wallModel(base), {}],
+    ['Vorschlagswerte mit Kronenüberstand', wallModel({ ...base, crown: 30 }), {}],
+    ['Rechteckwand, gleich dick und eben', wallModel(RECT), { uniform: true, flat: true }],
+    ['alle Formen', model, links],
+    ['alle Formen, schiefe Wand, Überstand', wallModel({ ...shaped, crown: 30, crownDrop: -15 }, { alpha: -8 }), links],
+    ['Beispiel Winkelstützmauer', clone(EXAMPLES.find((item) => item.id === 'stuetzmauer').model), null],
+  ];
+  for (const width of [300, 340, 520]) {
+    let worst = Infinity;
+    let where = '';
+    let inside = true;
+    let clear = true;
+    for (const [name, m, l] of cases) {
+      const drawing = drawWallEditor(m, { width, links: l || wallLinks(m.wall) });
+      const hs = drawing.handles;
+      for (let i = 0; i < hs.length; i++) {
+        inside = inside && hs[i].x >= 9 && hs[i].x <= drawing.width - 9 && hs[i].y >= 9 && hs[i].y <= drawing.height - 9;
+        for (const dot of drawing.axes) clear = clear && Math.hypot(hs[i].x - dot.x, hs[i].y - dot.y) >= 12;
+        for (let j = i + 1; j < hs.length; j++) {
+          const dist = Math.hypot(hs[i].x - hs[j].x, hs[i].y - hs[j].y);
+          if (dist < worst) {
+            worst = dist;
+            where = `${name}: ${hs[i].key}/${hs[j].key}`;
+          }
+        }
+      }
+    }
+    checks.push(check(worst >= 20 && inside && clear && HANDLE_GAP >= 20,
+      `Zeichnung ${width} px breit: Griffe liegen mindestens 20 px auseinander (Ring r = 9), in der Zeichnung und nicht auf einem Punkt der Kippachse – kleinster Abstand ${worst.toFixed(1)} px (${where})`));
+  }
+  // Randfälle
+  const edge = [
+    ['Nocke am Fersenende', wallModel({ ...shaped, keyX: 400, keyB: 40 })], ['Nocke über die ganze Sohle', wallModel({ ...shaped, keyX: 0, keyB: 440 })],
+    ['Sohle 20°', wallModel({ ...shaped, soleAngle: 20 })], ['Krone steigt', wallModel({ ...shaped, crownDrop: -40 })], ['Werte keine Zahl', wallModel({ ...shaped, soleAngle: NaN, keyT: NaN, crownDrop: NaN }, { alpha: NaN })],
+    ['Nocke ausserhalb', wallModel({ ...shaped, keyX: 900 })],
+  ];
+  for (const [name, m] of edge) {
+    const drawing = drawWallEditor(m, { width: 340, links });
+    const bounds = drawing.handles.every((item) => item.x > -1 && item.x < drawing.width + 1 && item.y > -1 && item.y < drawing.height + 1);
+    checks.push(check(drawing.handles.length === 15 && bounds && !/NaN|Infinity|undefined/.test(drawing.html), `Randfall „${name}“: gezeichnet, alle Griffe in der Zeichnung`));
+  }
+  checks.push(check(wallValue(model, 'alpha') === 5 && wallValue(model, 'keyT') === 40 && applyWallValue(model.wall, 'alpha', 9, links).join() === 'alpha' && model.wall.alpha === undefined && model.alpha === 5,
+    'Die Wandneigung steht im Modell bei den allgemeinen Angaben (model.alpha), nicht in wall'));
+  // Geometrie wie im Rechenkern
+  const shape = wallShape(shaped, 5);
+  checks.push(check(near(shape.drop, 440 * Math.tan(5 * Math.PI / 180), 1e-9) && shape.key && shape.key.points.length === 4 && near(shape.topR.y - shape.topL.y, 10, 1e-9) && shape.yMin < -shape.drop + 1e-9,
+    'Form: Fersenunterkante um b·tan α_s tiefer, Nocke als Viereck unter der Sohle, vordere Kronenecke um das Gefälle tiefer'));
+  setLanguage('en', { store: false });
+  const en = drawWallEditor(model, { links });
+  const enText = [...attrs(en.html, 'aria-label'), ...attrs(en.html, 'aria-valuetext'), ...wallFieldGroups(links).flatMap((g) => g.switches.flatMap((item) => [item.text, item.tip])),
+    ...wallHandleKeys(links).map((key) => wallDimName(key, links)), wallValueText('alpha', NaN), ...[...en.html.matchAll(/<title>([^<]*)<\/title>/g)].map((m) => m[1])].join(' | ');
+  setLanguage(before, { store: false });
+  const german = enText.replace(/(^|[ >])ü(?=[ :|]|$)/g, '$1').match(/[äöüÄÖÜß]|\b(?:Wand|Fundament|Kippachse|Raster|Ziehen|Sporn|Ferse|Sohle|Nocke|Krone|Schubnocke|und|der|mit|oder)\b/g);
+  checks.push(check(!german && /Shear key/.test(enText) && /Inclined base/.test(enText) && /Sloping crest/.test(enText) && /Wall inclination/.test(enText),
+    `Englisch: Namen, Schieber und Schalter der Formen ohne deutsche Reste${german ? ` – ${[...new Set(german)].join(', ')}` : ''}`));
+  return { title: 'Stützmauer-Editor: Wandneigung, schräge Krone, geneigte Sohle, Schubnocke', checks };
 }
 
 function historyGroup() {
@@ -372,5 +514,5 @@ async function pageGroup() {
 }
 
 export async function testGroups() {
-  return [linkGroup(), await geometryGroup(), gridGroup(), snapGroup(), keyboardGroup(), drawingGroup(), historyGroup(), await pageGroup()];
+  return [linkGroup(), await geometryGroup(), gridGroup(), snapGroup(), keyboardGroup(), drawingGroup(), shapesGroup(), historyGroup(), await pageGroup()];
 }

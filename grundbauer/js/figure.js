@@ -486,18 +486,26 @@ function build(rawModel, ep, extraIn, viewIn) {
     ? polySvg('gb-concrete', points, { fill: COLORS.concrete, stroke: COLORS.concreteLine, width: S.line })
       + polySvg('gb-concrete-hatch', points, { fill: lineHatch('beton', COLORS.concreteLine, 6.5, 0.7, 45, 'gb-hatch-concrete') })
     : polySvg('gb-concrete', points, { fill: COLORS.concrete, stroke: COLORS.concreteLine, width: 1.2 }));
-  // „Erdkamm“: kurze Schrägstriche in Dreiergruppen unter der Gelände- bzw. Sohlenlinie
-  const combSvg = (x0, y0, x1, y1) => {
+  // „Erdkamm“: kurze Schrägstriche in Dreiergruppen unter der Gelände- bzw. Sohlenlinie. Die Striche stehen 45° gegen
+  // die Linie und drehen mit ihr (Böschung β, β_p, geneigte Sohle) – waagrecht wie bisher l-5.5,5.5
+  // skip: so viel vom Anfang frei lassen (Winkelbogen β an der Wand)
+  const combSvg = (x0, y0, x1, y1, skip = 0) => combPath(x0, y0, x1, y1, { start: Math.max(9, skip), step: narrow ? 24 : 28, gap: 4.5, tick: 5.5 });
+  const combPath = (x0, y0, x1, y1, { start, step, gap, tick }) => {
+    if (x1 < x0) [x0, y0, x1, y1] = [x1, y1, x0, y0];
     const len = Math.hypot(x1 - x0, y1 - y0);
     if (!(len > 16)) return '';
     const ux = (x1 - x0) / len;
     const uy = (y1 - y0) / len;
+    const nx = -uy; // Normale ins Erdreich (unter der Linie)
+    const ny = ux;
+    const tx = r1(tick * (nx - ux));
+    const ty = r1(tick * (ny - uy));
     let d = '';
-    for (let g = 9; g + 10 < len; g += narrow ? 24 : 28) {
-      for (const o of [0, 4.5, 9]) {
-        const px = x0 + ux * (g + o);
-        const py = y0 + uy * (g + o);
-        d += `M${r1(px)},${r1(py + 0.6)}l-5.5,5.5`;
+    for (let g = start; g + 10 < len; g += step) {
+      for (const o of [0, gap, 2 * gap]) {
+        const px = x0 + ux * (g + o) + nx * 0.6;
+        const py = y0 + uy * (g + o) + ny * 0.6;
+        d += `M${r1(px)},${r1(py)}l${tx},${ty}`;
       }
     }
     return `<path class="gb-terrain gb-comb" d="${d}" fill="none" stroke="${COLORS.layerLine}" stroke-width="${S.sigW}" stroke-linecap="round"/>`;
@@ -539,7 +547,9 @@ function build(rawModel, ep, extraIn, viewIn) {
   if (sheet && !cover && fin(sheet.Tgov) && sheet.Tgov >= 0 && fin(sheet.length) && H + sheet.Tgov <= 3 * (H + T) + 3) {
     sheetGov = { T: sheet.Tgov, L: sheet.length, by: sheet.TgovBy };
   }
-  const zCalc = Math.max(zFoot, sheetGov ? H + sheetGov.T : 0);
+  // Stützmauer mit geneigter Sohle oder Schubnocke: der tiefste Punkt liegt unter der Spornspitze (geo.y.low < 0)
+  const zLow = geo ? geo.D + Math.max(0, -num(geo.y && geo.y.low, 0)) : 0;
+  const zCalc = Math.max(zFoot, zLow, sheetGov ? H + sheetGov.T : 0);
 
   // ------------------------------------------------------------ Massstab und Breiten
   const heightTarget = view.print ? 430 : clamp(width * 0.58, 250, 500);
@@ -635,10 +645,13 @@ function build(rawModel, ep, extraIn, viewIn) {
   const footRoom = 16 + fsS + 8; // Fusszeile
   const sp = wallRes && wallRes.soilPressure && wallRes.soilPressure.valid && !cover ? wallRes.soilPressure : null;
   const sectionBottom = yShow + (geo ? (sp ? 44 : 14) + 26 + fsS + 4 + (narrow ? 0 : 24) : 0);
-  const dOff = stacked ? sectionBottom + fs + 22 - top : 0; // Versatz der Druckflächen nach unten
+  // Druckflächen unter dem Schnitt: von der höchsten Ordinate (Stützmauer mit steigendem Gelände: Ebene durch das
+  // Fersenende beginnt über ±0.00) bis zur tiefsten (nicht bis zur erforderlichen Einbindetiefe)
+  const diagramParts = [active, passive, water].filter(Boolean).flatMap((side) => side.parts);
+  const zDiagramTop = Math.min(0, ...diagramParts.map((p) => p.top));
+  const zDiagram = Math.max(zFoot, ...diagramParts.map((p) => p.bottom));
+  const dOff = stacked ? sectionBottom + fs + 22 - top - zDiagramTop * scale : 0; // Versatz der Druckflächen nach unten
   const yD = (z) => y(z) + dOff;
-  // Druckflächen unter dem Schnitt: Höhe bis zur tiefsten Ordinate (nicht bis zur erforderlichen Einbindetiefe)
-  const zDiagram = Math.max(zFoot, ...[active, passive, water].filter(Boolean).flatMap((side) => side.parts.map((p) => p.bottom)));
   const height = Math.round((stacked ? yD(zDiagram) + 16 : sectionBottom) + footRoom);
   const yTopClip = 2;
 
@@ -750,9 +763,9 @@ function build(rawModel, ep, extraIn, viewIn) {
   const tanAP = Math.tan(alphaP * DEG);
   // Luftseite der Wand: auf Sohlenhöhe und darunter
   let leftEdgeAt; // linke Bauteilkante in der Tiefe z
+  let faceEdgeAt = null; // nur die Wandvorderseite (Boden über dem Sporn reicht bis zu ihr, nicht bis zur Fundamentkante)
   if (geo) {
-    const polys = [geo.footing, geo.wall];
-    leftEdgeAt = (z) => {
+    const edgeOf = (polys) => (z) => {
       const ym = geo.D - z;
       let best = Infinity;
       for (const poly of polys) {
@@ -766,6 +779,8 @@ function build(rawModel, ep, extraIn, viewIn) {
       }
       return xO + (fin(best) ? best : 0) * scale;
     };
+    leftEdgeAt = edgeOf([geo.footing, geo.wall]);
+    faceEdgeAt = edgeOf([geo.wall]);
   } else {
     const xFrontH = xBack(Math.min(H, zFoot)) - tW;
     leftEdgeAt = (z) => (z <= H ? xBack(z) - tW : xFrontH + tanAP * (z - H) * scale);
@@ -786,8 +801,11 @@ function build(rawModel, ep, extraIn, viewIn) {
         poly = clipHalf(poly, -tanBP, 1, -(y(H) - tanBP * xFrontSole)); // unter der Sohlenlinie
         if (clipFace) {
           const zs = Math.max(za, H); // über der Sohle liegt kein passiver Boden: Kante ab der Sohle messen
-          const xa = leftEdgeAt(zs);
-          const xb = leftEdgeAt(zb);
+          // Mauer: bis OK Fundament ist die Wandvorderseite die Kante – leftEdgeAt(zb) läge dort schon auf der
+          // Spornspitze, die Schräge zu ihr liess über dem Sporn einen leeren Keil (Anzug der Wand)
+          const edge = faceEdgeAt || leftEdgeAt;
+          const xa = edge(zs);
+          const xb = edge(zb);
           const slope = (xb - xa) / Math.max(1e-6, y(zb) - y(zs)); // linke Wandkante zwischen Sohle und zb
           poly = clipHalf(poly, -1, slope, xa - slope * y(zs));
         }
@@ -847,9 +865,12 @@ function build(rawModel, ep, extraIn, viewIn) {
     const P = (p) => [xO + p.x * scale, y(geo.D - p.y)];
     const footing = geo.footing.map(P);
     const stem = geo.wall.map(P);
+    // Schubnocke: Zahn unter der Sohle (vor dem Fundament gezeichnet, die Fuge zur Sohle bleibt sichtbar)
+    const keyPts = geo.key && Array.isArray(geo.key.points) && geo.key.points.length >= 3 && geo.key.points.every((p) => p && fin(p.x) && fin(p.y)) ? geo.key.points.map(P) : null;
+    if (keyPts) mid.push(concreteSvg(keyPts));
     mid.push(concreteSvg(footing));
     mid.push(concreteSvg(stem));
-    for (const poly of [footing, stem]) {
+    for (const poly of keyPts ? [footing, stem, keyPts] : [footing, stem]) {
       placer.add(Math.min(...poly.map((p) => p[0])), Math.min(...poly.map((p) => p[1])), Math.max(...poly.map((p) => p[0])), Math.max(...poly.map((p) => p[1])));
     }
   } else {
@@ -885,7 +906,7 @@ function build(rawModel, ep, extraIn, viewIn) {
     const xEnd = tanB > 0 && y(0) - tanB * secW < yTopClip ? xB0 + (y(0) - yTopClip) / tanB : xSecR;
     pts.push([xEnd, yTerrain(xEnd)]);
     mid.push(lineSvg('gb-terrain', pts[0][0], pts[0][1], pts[1][0], pts[1][1], COLORS.layerLine, { width: 2, cap: 'round' }));
-    if (tb) mid.push(combSvg(pts[0][0], pts[0][1], pts[1][0], pts[1][1]));
+    if (tb) mid.push(combSvg(pts[0][0], pts[0][1], pts[1][0], pts[1][1], Math.abs(beta) > 0.01 ? (narrow ? 30 : 42) + 6 : 0));
     if (hasLeftGround) {
       if (tb) mid.push(combSvg(xLeftSoil, ySole(xLeftSoil), xFrontSole - 2, ySole(xFrontSole - 2)));
       mid.push(lineSvg('gb-terrain gb-sole', xLeftSoil, ySole(xLeftSoil), xFrontSole - 2, ySole(xFrontSole - 2), COLORS.layerLine, { width: 2, cap: 'round' }));
@@ -951,7 +972,11 @@ function build(rawModel, ep, extraIn, viewIn) {
     const label = `β = ${plainText(beta)}°`;
     // schmal: nicht über den Schnitt hinaus in die Druckflächen
     const lx = Math.max(xB0 + 4, Math.min(xB0 + rad + 14, xSecR - 3 - textWidth(label, fsS)));
-    const ly = y(0) + (beta > 0 ? -2 : fsS + 1) - (rad * Math.sin(beta * DEG)) / 2 + (beta > 0 ? 4 : -4);
+    // β > 0: im Boden zwischen der Waagrechten und dem Gelände. β < 0: der Winkel liegt über dem Gelände, dort stehen die
+    // Pfeile der Auflast – die Beschriftung kommt unter die Geländelinie in den Boden
+    const ly = beta > 0
+      ? y(0) - 2 - (rad * Math.sin(beta * DEG)) / 2 + 4
+      : yTerrain(lx + textWidth(label, fsS)) + fsS + 4;
     over.push(textSvg(lx, ly, ital(esc(label)), { size: fsS, color: COLORS.ink, cls: 'gb-angle-text', halo: true }));
     placer.add(lx - 2, ly - fsS, lx + textWidth(label, fsS) + 2, ly + 3);
   }
@@ -966,6 +991,43 @@ function build(rawModel, ep, extraIn, viewIn) {
     const ly = y(0) + rad + 14;
     over.push(textSvg(lx, ly, ital(esc(label)), { size: fsS, color: COLORS.ink, cls: 'gb-angle-text', halo: true }));
     placer.add(lx - 2, ly - fsS, lx + textWidth(label, fsS) + 2, ly + 3);
+  }
+  // Passivseite gespiegelt: β_p an der Sohle (Waagrechte nach links), α_p an der Wandvorderseite unter der Sohle.
+  // Die Beschriftungen kommen erst nach den Schichtschildern (pAngles) – auf der schmalen Passivseite hat die Schicht Vorrang
+  const pAngles = [];
+  const pAngleCand = (lx, ly, tw) => ({ lx, ly, box: { x0: lx - tw - 2, y0: ly - fsS, x1: lx + 2, y1: ly + 3 } });
+  if (hasLeftGround && Math.abs(betaP) > 0.01) {
+    const rad = narrow ? 26 : 38;
+    const ex = xFrontSole - rad * Math.cos(betaP * DEG);
+    const ey = y(H) - rad * Math.sin(betaP * DEG);
+    const arcs = [lineSvg('gb-angle', xFrontSole - 2, y(H), xFrontSole - rad - 10, y(H), COLORS.muted, { width: 0.9, dash: '3 3' }),
+      `<path class="gb-angle" d="M${r1(xFrontSole - rad)},${r1(y(H))}A${rad},${rad} 0 0 ${betaP > 0 ? 1 : 0} ${r1(ex)},${r1(ey)}" fill="none" stroke="${COLORS.muted}" stroke-width="0.9"/>`];
+    const label = sym('β', 'p', ` = ${plainText(betaP)}°`);
+    const tw = textWidth(label.plain, fsS);
+    // rechtsbündig links vom Bogen, nicht über den linken Rand des Bodens hinaus
+    const lx = Math.max(xLeftSoil + 3 + tw, xFrontSole - rad - 12);
+    const lxFar = xLeftSoil + 3 + tw;
+    const above = (x) => Math.min(ySole(x - tw), ySole(x)) - 5; // über der Sohllinie (Luft)
+    const below = (x) => Math.max(ySole(x - tw), ySole(x)) + fsS + 4; // unter der Sohllinie (Boden)
+    // β_p > 0: im Boden zwischen der Waagrechten und der Sohle. β_p < 0: der Winkel liegt über der Sohle – dort in der Luft,
+    // sonst (Sohlauflast) unter die Sohllinie
+    const cands = betaP > 0
+      ? [pAngleCand(lx, y(H) - 2 - (rad * Math.sin(betaP * DEG)) / 2 + 4, tw), pAngleCand(lx, above(lx), tw), pAngleCand(lxFar, above(lxFar), tw)]
+      : [...[0, 12, 24, 36].map((d) => Math.max(lxFar, lx - d)).map((x) => pAngleCand(x, y(H) - 5, tw)), pAngleCand(lx, below(lx), tw), pAngleCand(lxFar, below(lxFar), tw)];
+    pAngles.push({ label, cands, arcs });
+  }
+  if (hasLeftGround && Math.abs(alphaP) > 0.01 && zShow > H + 0.05) {
+    const rad = narrow ? 30 : 42;
+    const ex = xFrontSole + rad * Math.sin(alphaP * DEG);
+    const ey = y(H) + rad * Math.cos(alphaP * DEG);
+    const arcs = [lineSvg('gb-angle', xFrontSole, y(H) + 2, xFrontSole, y(H) + rad + 10, COLORS.muted, { width: 0.9, dash: '3 3' }),
+      `<path class="gb-angle" d="M${r1(xFrontSole)},${r1(y(H) + rad)}A${rad},${rad} 0 0 ${alphaP > 0 ? 0 : 1} ${r1(ex)},${r1(ey)}" fill="none" stroke="${COLORS.muted}" stroke-width="0.9"/>`];
+    const label = sym('α', 'p', ` = ${plainText(alphaP)}°`);
+    const tw = textWidth(label.plain, fsS);
+    const lx = Math.max(xLeftSoil + 3 + tw, Math.min(xFrontSole, ex) - 5);
+    const ly = y(H) + rad + 14;
+    // im Boden bleiben: nicht auf die Unterkante der Zeichnung
+    pAngles.push({ label, arcs, cands: [0, 1, 2, -1, 3].map((k) => pAngleCand(lx, ly + k * (fsS + 3), tw)).filter((c) => c.box.y1 <= yShow - 2) });
   }
 
   // ------------------------------------------------------------ Grundwasser: Symbol und Kote
@@ -1012,6 +1074,8 @@ function build(rawModel, ep, extraIn, viewIn) {
     const X = (xm) => xO + xm * scale;
     const Y = (ym) => y(geo.D - ym);
     const yBase = y(geo.D);
+    // tiefster Punkt der Mauer (Fersenunterkante der geneigten Sohle, Nocke): Sohldruck und Masskette stehen darunter
+    const yLowest = y(zLow);
     const loads = wallRes && wallRes.earthLoads;
     const region = (points, cls) => {
       if (!Array.isArray(points) || points.length < 3 || !points.every((p) => p && fin(p.x) && fin(p.y))) return;
@@ -1032,8 +1096,10 @@ function build(rawModel, ep, extraIn, viewIn) {
     if (plane && plane.heel && fin(plane.x) && fin(plane.topY) && plane.topY > 0) {
       const px = X(plane.x);
       const yTop = Y(plane.topY);
-      mid.push(lineSvg('gb-pressure-plane', px, yBase, px, yTop, COLORS.active, { width: 1.3, dash: '7 3' }));
-      placer.add(px - 2, yTop, px + 2, yBase);
+      // geneigte Sohle: die Ebene reicht bis zur Fersenunterkante
+      const yPlane = Y(-Math.max(0, num(plane.drop, 0)));
+      mid.push(lineSvg('gb-pressure-plane', px, yPlane, px, yTop, COLORS.active, { width: 1.3, dash: '7 3' }));
+      placer.add(px - 2, yTop, px + 2, yPlane);
       if (!narrow) {
         const label = L('Ebene', 'plane');
         const w = textWidth(label, fsS);
@@ -1081,12 +1147,14 @@ function build(rawModel, ep, extraIn, viewIn) {
       weight(wallRes && wallRes.bodies && wallRes.bodies.total, 'G', L('Mauer', 'wall'));
     }
     // Sohldruck (Ergebnis)
-    let yBelow = yBase + 8;
+    let yBelow = yLowest + 8;
     if (sp && fin(sp.sigmaMax) && fin(sp.sigmaMin) && sp.sigmaMax > 0) {
       const hMax = 22;
-      const y0 = yBase + 7;
+      const y0 = yLowest + 7;
       const leftMax = sp.maxAt !== 'right';
-      const bc = fin(sp.bContact) && sp.bContact > 0 ? Math.min(sp.bContact, geo.b) : geo.b;
+      // geneigte Sohle: b′ und die gedrückte Breite sind entlang der Sohle gemessen, gezeichnet wird ihr Grundriss
+      const flatK = sp.inclined && fin(sp.b) && sp.b > 0 ? geo.b / sp.b : 1;
+      const bc = fin(sp.bContact) && sp.bContact > 0 ? Math.min(sp.bContact * flatK, geo.b) : geo.b;
       const xa = leftMax ? X(0) : X(geo.b - bc);
       const xb = leftMax ? X(bc) : X(geo.b);
       const hL = ((leftMax ? sp.sigmaMax : sp.sigmaMin) / sp.sigmaMax) * hMax;
@@ -1106,13 +1174,15 @@ function build(rawModel, ep, extraIn, viewIn) {
     const axis = wallRes && wallRes.axis;
     if (axis && fin(axis.x)) {
       const px = X(axis.x);
-      mid.push(`<g class="gb-axis"><circle cx="${r1(px)}" cy="${r1(yBase)}" r="4.6" fill="${COLORS.paper}" stroke="${COLORS.active}" stroke-width="1.8"/><circle cx="${r1(px)}" cy="${r1(yBase)}" r="1.6" fill="${COLORS.active}"/></g>`);
+      // auf der Sohle: bei geneigter Sohle liegt die Achse hinter der Spornspitze tiefer (axis.y < 0)
+      const yAxis = Y(Math.min(0, num(axis.y, 0)));
+      mid.push(`<g class="gb-axis"><circle cx="${r1(px)}" cy="${r1(yAxis)}" r="4.6" fill="${COLORS.paper}" stroke="${COLORS.active}" stroke-width="1.8"/><circle cx="${r1(px)}" cy="${r1(yAxis)}" r="1.6" fill="${COLORS.active}"/></g>`);
       const label = narrow ? 'K' : L('Kippachse', 'axis of overturning');
       const w = textWidth(label, fsS, 600);
       const leftSide = axis.x < geo.b / 2;
       const cand = [
-        { x: px - 8, y: yBase + 4, anchor: 'end' }, { x: px + 8, y: yBase + 4, anchor: 'start' },
-        { x: leftSide ? px - 8 : px + 8, y: yBase + fsS + 6, anchor: leftSide ? 'end' : 'start' },
+        { x: px - 8, y: yAxis + 4, anchor: 'end' }, { x: px + 8, y: yAxis + 4, anchor: 'start' },
+        { x: leftSide ? px - 8 : px + 8, y: yAxis + fsS + 6, anchor: leftSide ? 'end' : 'start' },
         { x: leftSide ? px - 5 : px + 5, y: yBelow + fsS, anchor: leftSide ? 'start' : 'end' },
       ].map((c) => ({ ...c, box: textBox(c.x, c.y, w, fsS, c.anchor) }));
       // nicht in den Koten-Korridor links und nicht über den rechten Rand hinaus
@@ -1195,6 +1265,17 @@ function build(rawModel, ep, extraIn, viewIn) {
       label(band, 'p', index === 0);
     });
   }
+  // Neigungen der Passivseite: nach den Schichtschildern, im freien Platz (sonst breit dort, wo am wenigsten verdeckt ist)
+  for (const item of pAngles) {
+    let spot = placer.take(item.cands);
+    if (!spot && narrow) continue; // Handy: kein freier Platz – Winkel weglassen (steht in der Eingabe), statt Kippachse oder Koten zu verdecken
+    if (!spot) {
+      spot = item.cands.reduce((best, c) => (placer.cost(c.box) < placer.cost(best.box) ? c : best));
+      placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+    }
+    mid.push(...item.arcs);
+    over.push(textSvg(spot.lx, spot.ly, item.label.svg, { size: fsS, color: COLORS.ink, cls: 'gb-angle-text gb-angle-p', anchor: 'end', halo: true }));
+  }
 
   // ------------------------------------------------------------ Koten im Korridor links der Wand
   {
@@ -1245,11 +1326,12 @@ function build(rawModel, ep, extraIn, viewIn) {
     }
     if (chains > 0) vChain(xD1, zs, sheetGov && narrow ? [] : labels);
     if (sheetGov) {
-      // Bemessungswerte der Spundwand: Länge und erforderliche Einbindetiefe
-      const full = sym('L', '', ` = ${fx(sheetGov.L)} m · `);
-      const tReq = sym('T', L('erf', 'req'), ` = ${fx(sheetGov.T)} m`);
+      // Bemessungswerte der Spundwand mit den Zeichen des Lösungswegs: Profillänge L_Profil = u + H + T_massg und
+      // massgebende Einbindetiefe T_massg (nicht „L“ und „T_erf“ – die heissen im Lösungsweg anders; Prüfung 06.12.2026, A1)
+      const full = sym('L', L('Profil', 'section'), ` = ${fx(sheetGov.L)} m · `);
+      const tReq = sym('T', L('massg', 'gov'), ` = ${fx(sheetGov.T)} m`);
       const both = { svg: full.svg + tReq.svg, plain: full.plain + tReq.plain };
-      const short = sym('L', '', ` = ${fx(sheetGov.L)} m`);
+      const short = sym('L', L('Profil', 'section'), ` = ${fx(sheetGov.L)} m`);
       const g0 = out.length;
       vChain(xD1 - 24, [-u, H + sheetGov.T], [[both, short]], COLORS.result);
       const group = out.splice(g0).join('');
@@ -1475,7 +1557,7 @@ function build(rawModel, ep, extraIn, viewIn) {
     }
     // Kohäsionsstreifen beschriften: neben dem Streifen in der Fläche, sonst im Streifen, sonst ausserhalb der Achse
     for (const run of runs) {
-      const cl = sym('σ', 'c', ` = ${fx(run.sigmaC)}`);
+      const cl = sym('e', 'c', ` = ${fx(run.sigmaC)}`); // e_c wie im Lösungsweg (Ordinate, nicht Spannung im Boden)
       const ym = (run.yt + run.yb) / 2 + fsS * 0.35;
       const outer = run.side > 0 ? run.x + run.w : run.x; // Rand des Streifens zur Fläche hin
       labels.push({
@@ -1548,6 +1630,21 @@ function build(rawModel, ep, extraIn, viewIn) {
       const spot = item.fixed ? boxed[0] : placer.take(item.alts ? boxed.filter((c) => crossings(c.box) === 0) : boxed);
       if (!spot) continue;
       res.push(textSvg(spot.x, spot.y, content, { size: fsS, color: item.color, cls: 'gb-res-text gb-ordinate', anchor: spot.anchor, weight, halo: true }));
+    }
+    // Erddruckbeiwert nicht definiert (z. B. Gelände steiler als φ): die Schicht hat keine Fläche – ein roter Hinweis
+    // an ihrer Stelle statt einer stillen Lücke (die Meldung selbst steht bei den Ergebnissen)
+    const noK = (ep && Array.isArray(ep.errors) ? ep.errors : []).filter((e) => e && e.code === 'epKUndefined' && e.params);
+    for (const e of noK) {
+      const pas = e.params.side === 'passive';
+      const band = (pas ? pasBands : actBands).find((b) => b.nr === e.params.layer);
+      if (!band) continue;
+      const label = sym('K', pas ? 'ph' : 'ah', ` ${L('nicht definiert', 'not defined')}`);
+      const ax = fin(axisX) ? axisX : zoneL + labL;
+      const yy = (yD(band.z0) + yD(band.z1)) / 2 + fsS / 2;
+      const tw = textWidth(label.plain, fsS, 600);
+      const x = pas ? Math.max(zoneL + tw, ax - 6) : Math.min(zoneR - tw, ax + 6);
+      res.push(textSvg(x, yy, label.svg, { size: fsS, color: COLORS.active, cls: 'gb-res-text gb-k-missing', anchor: pas ? 'end' : 'start', weight: 600, halo: true }));
+      placer.add(pas ? x - tw - 2 : x - 2, yy - fsS, pas ? x + 2 : x + tw + 2, yy + 3);
     }
   }
 

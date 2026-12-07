@@ -13,7 +13,7 @@
 // kennt, stehen unter dem Präfix web_ (die Desktop-App übergeht unbekannte Felder).
 // Genaue Feldliste: docs/web/schema-spundwand.md.
 
-import { LIMITS, PRESSURE_VIEWS, WALL_AXES, WALL_PRESSURE_PLANES, sanitizeModel } from './model.js';
+import { LIMITS, PRESSURE_VIEWS, WALL_AXES, WALL_PRESSURE_PLANES, WALL_SHAPE_LIMITS, sanitizeModel } from './model.js';
 
 export const ERDINATOR_EXTENSION = '.erdinator';
 export const ERDINATOR_HEADER = ['ERDINATOR-PROJEKT', 'Format-Version: 1', 'Payload: JSON'];
@@ -45,6 +45,11 @@ const BOOL_FIELDS = [
   'passivprofil_aus_aktivprofil',
 ];
 // Stützmauer: Feld der Desktop-Datei → Feld in model.wall (cm)
+// Formen, die nur das Web kennt: schräge Mauerkrone und Schubnocke [cm]
+const WEB_WALL_SHAPE_FIELDS = [
+  ['web_stuetzmauer_krone_gefaelle', 'crownDrop'], ['web_stuetzmauer_nocke_abstand', 'keyX'],
+  ['web_stuetzmauer_nocke_breite', 'keyB'], ['web_stuetzmauer_nocke_tiefe', 'keyT'],
+];
 const WALL_FIELDS = [
   ['stuetzwand_b_fundament_links', 'bL'], ['stuetzwand_b_fundament_rechts', 'bR'], ['stuetzwand_b_wand', 'bW'],
   ['stuetzwand_b_wand_oben', 'bWtop'], ['stuetzwand_h_wand', 'hW'], ['stuetzwand_h_fundament_links', 'hFL'],
@@ -198,7 +203,10 @@ function checkWallFriction(p) {
   fail('spFileBadValue', { name: 'wandreibung' });
 }
 
-function checkWallGeometry(p) {
+// strict: Prüfung wie die Desktop-App (sie gibt Mauern mit geneigter Sohle nicht für Nachweise frei). Beim Lesen im
+// Web (strict = false) ist die Sohlenneigung kein Fehler: 0 … 20° übernimmt das Modell (wall.soleAngle), alles andere
+// fällt mit Hinweis auf 0 (projectToModel).
+function checkWallGeometry(p, strict = true) {
   if (!bool(p, 'stuetzmauer', false)) return;
   const keys = WALL_FIELDS.map(([key]) => key);
   if (!keys.some((key) => has(p, key))) fail('spFileWallGeometry');
@@ -217,11 +225,11 @@ function checkWallGeometry(p) {
   const incline = g('stuetzwand_sohlenneigung', 999);
   if (bL < 0 || bR < 0 || bW <= 0 || bWtop < 0 || hW <= 0 || hFL < 0 || hFM <= 0 || hFR < 0 || crown < 0) fail('spFileWallGeometry');
   if (bWtop > bW || hFL > hFM || hFR > hFM || bL + bW + bR <= 0) fail('spFileWallGeometry');
-  if (Math.abs(incline) > 1e-6) fail('spFileWallInclined');
+  if (strict && Math.abs(incline) > 1e-6) fail('spFileWallInclined');
 }
 
 // Wirft FileError, wenn die Desktop-App das Projekt ablehnen würde.
-function validateProject(p) {
+function validateProject(p, strict = true) {
   if (!p || typeof p !== 'object' || Array.isArray(p)) fail('spFileNotProject');
   const names = Object.keys(p);
   if (names.length <= 0 || names.length > MAX_KEYS) fail('spFileStructure');
@@ -254,7 +262,7 @@ function validateProject(p) {
   checkInteger(p, 'dezimalstellen', 0, 14);
   checkInteger(p, 'stuetzwand_kippachse_modus', 0, 3);
   for (const [key] of WALL_FIELDS) checkDouble(p, key, -1e6, 1e6);
-  checkWallGeometry(p);
+  checkWallGeometry(p, strict);
 
   for (let row = 0; row < count; row += 1) {
     const prefix = `schicht_${row}_`;
@@ -352,7 +360,7 @@ export function parseErdinatorFile(input) {
     } catch {
       fail('spFileJson');
     }
-    const count = validateProject(p);
+    const count = validateProject(p, false);
     return { ok: true, ...modelFromProject(p, count) };
   } catch (error) {
     if (error instanceof FileError) return { ok: false, model: null, warnings: [], error: { code: error.code, params: error.params } };
@@ -420,6 +428,24 @@ function modelFromProject(p, count) {
   wall.axis = WALL_AXES[axis] || 'toeL';
   wall.terrainWedge = bool(p, 'stuetzwand_gelaendedreieck', false);
   // nur Web: Sohlkohäsion beim Gleiten, Ebene des Erddrucks (ohne Feld: Standard wie sanitizeModel)
+  // Sohlenneigung der Desktop-Datei (positiv: Ferse tiefer, wie im Web). Das Web rechnet 0 … 20°; negative oder
+  // steilere Werte übernimmt es nicht (Hinweis). Die Desktop-App selbst gibt solche Mauern nicht für Nachweise frei.
+  if (mode === 'wall' && has(p, 'stuetzwand_sohlenneigung')) {
+    const incline = doubleValue(p.stuetzwand_sohlenneigung);
+    if (incline !== null && Math.abs(incline) > 1e-6) {
+      if (incline >= LIMITS.soleAngle[0] && incline <= LIMITS.soleAngle[1]) {
+        wall.soleAngle = incline;
+        warn('spFileWallSoleTaken', { value: incline });
+      } else warn('spFileBaseInclinationRange', { value: incline, min: LIMITS.soleAngle[0], max: LIMITS.soleAngle[1] });
+    }
+  }
+  // nur Web: schräge Krone und Schubnocke
+  for (const [name, field] of WEB_WALL_SHAPE_FIELDS) {
+    const value = webNum(name, 0);
+    const [lo, hi] = LIMITS[WALL_SHAPE_LIMITS[field][0]];
+    if (value === null || value < lo || value > hi) warn('spFileWebFieldIgnored', { name });
+    else if (value !== 0) wall[field] = value;
+  }
   wall.slidingCohesion = webBool('web_stuetzmauer_kohaesion_gleiten', false);
   const webPlane = webText('web_stuetzmauer_erddruck_auf', 'heel');
   if (WALL_PRESSURE_PLANES.includes(webPlane)) wall.pressureOn = webPlane;
@@ -566,6 +592,8 @@ export function erdinatorProject(model) {
     passivprofil_aus_aktivprofil: Boolean(m.passiveFromActive),
   };
   for (const [key, field] of WALL_FIELDS) p[key] = field ? wallNumber(w[field]) : 0;
+  // geneigte Sohle: ehrlich in das Feld der Desktop-App (sie lehnt die Datei dann ab – erdinatorExportWarnings sagt es)
+  p.stuetzwand_sohlenneigung = wallNumber(w.soleAngle);
   p.stuetzwand_kippachse_modus = Math.max(0, WALL_AXES.indexOf(w.axis));
 
   // Schichten wie in der Liste der Desktop-App: erst die aktiven, dann die passiven; nr zählt je Seite
@@ -605,6 +633,7 @@ export function erdinatorProject(model) {
   p.web_beta_alle_schichten = Boolean(m.betaAllLayers);
   p.web_stuetzmauer_kohaesion_gleiten = Boolean(w.slidingCohesion);
   p.web_stuetzmauer_erddruck_auf = w.pressureOn;
+  for (const [name, field] of WEB_WALL_SHAPE_FIELDS) p[name] = wallNumber(w[field]);
   return p;
 }
 
@@ -639,6 +668,10 @@ export function erdinatorExportWarnings(model) {
   }
   if (!m.minPressure) ignored.push('minPressure');
   if (m.ratioRequired !== 1.35) ignored.push('ratioRequired');
+  if (m.mode === 'wall') {
+    if (m.wall.crownDrop !== 0) ignored.push('crownDrop');
+    if (m.wall.keyT > 0) ignored.push('shearKey');
+  }
   if (ignored.length) out.push({ code: 'spExportDesktopIgnores', params: { names: ignored } });
   return out;
 }

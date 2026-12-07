@@ -5,13 +5,14 @@
 // „… = Rechnung (=|≈) Wert“ rechnet mit den gezeigten Zahlen richtig; Gliederung (stepOutline); englische Texte ohne
 // deutsche Wörter; Sonderfälle (Druckbeginn t0, GWS, passive Seite aus dem aktiven Profil, Mindesterddruck
 // massgebend, leeres Modell). Alle Zahlen sind frei gewählte Bodenkennwerte, keine Werte aus Kursunterlagen.
-import { renderSolution, foreignSolution, coulombParts, SOLUTION_MODES, sigDecimals, stepText, compareTexts, roundingNote } from './solution.js';
+import { renderSolution, foreignSolution, coulombParts, SOLUTION_MODES, sigDecimals, stepText, midText, compareTexts, roundingNote } from './solution.js';
 import { computeEarthPressure, coulombKah, coulombKph, roundK } from './earth-pressure.js';
 import { computeSheetPile } from './sheet-pile.js';
 import { computeWall, wallEarthPressureOptions } from './retaining-wall.js';
 import { wallSolution } from './solution-wall.js';
-import { sheetSolution } from './solution-sheet.js';
+import { sheetSolution, unhold, hold } from './solution-sheet.js';
 import { EXAMPLES } from './examples.js';
+import { earthHtml, ratioHtml } from './app.js';
 import { emptyModel, defaultModel } from './model.js';
 import { setLanguage, lang } from './i18n.js';
 import { fixed } from '../shared/format.js';
@@ -19,13 +20,15 @@ import { stepOutline, outlineErrors } from '../shared/steps.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const DEG = Math.PI / 180;
-const decode = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+const decodeHtml = (s) => String(s).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
+// Formeln ohne die \mathord-Klammern von hold() (untrennbare Stücke): die Tests lesen die Formel selbst
+const decode = (s) => unhold(decodeHtml(s));
 const clone = (m) => JSON.parse(JSON.stringify(m));
 const layer = (id, side, h, gamma, phi, c = 0) => ({ id, side, h, gamma, phi, c, ME: null });
 const stripWhy = (html) => String(html).replace(/<details class="why">[\s\S]*?<\/details>/g, '');
 const plainText = (html) => decode(String(html).replace(/<\/?(sub|sup|b|i)>/g, '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ');
 
-const BAD = /NaN|undefined|\[object|[-−]0\.0+(?![0-9])|Infinity/;
+const BAD = /NaN|undefined|\$\{|\[object|[-−]0\.0+(?![0-9])|Infinity/;
 // Deutsche Wörter (und Umlaute), die in einem englischen Lösungsweg nichts zu suchen haben – auch in den Indizes
 // der Formeln (\text{oben}, \text{GWS}, \text{ges})
 const GERMAN = /\b(der|die|das|und|nicht|mit|ohne|ist|wird|sind|kein|keine|nach|wie|aus|bei|über|unter|Schicht|Teilschicht|Erddruck|Erdwiderstand|Ruhedruck|Beiwert|Kohäsion|Druckbeginn|Mindesterddruck|Kräfteparallelogramm|Wandreibung|Wandneigung|Geländeneigung|Wasserdruck|Kraft|Druck|Spannung|oben|unten|netto|Rechteck|Dreieck|Boden|Sohle|GWS|ges|gesamt|Nachweis|Warum|Summe|Lage)\b|[äöüÄÖÜß]/;
@@ -176,8 +179,10 @@ function ownHtml(model, run, html, mode, language, decimals = 2) {
   } finally {
     setLanguage('de', { store: false });
   }
+  // Stützmauer: Schritt 1 „Abmessungen“ kommt zuerst, dann die Erddruck-Schritte, dann der Rest der Mauer
   const secs = [...String(html).matchAll(/<section class="sol-step[\s\S]*?<\/section>/g)].map((x) => x[0]);
-  return secs.slice(0, secs.length - foreign).join('');
+  const first = foreign > 0 ? 1 : 0;
+  return secs.slice(first, first + secs.length - foreign).join('');
 }
 
 // Ergebnisse aus ep im Lösungsweg?
@@ -186,7 +191,7 @@ function resultErrors(model, ep, html, d) {
   const mainKind = ep.atRest ? 'atRest' : 'active';
   const main = ep[mainKind];
   const sub = { active: 'ah', passive: 'ph', atRest: '0h' };
-  const ksub = { active: (nr) => `K_{\\text{ah},${nr}}`, passive: (nr) => `K_{\\text{ph},${nr}}`, atRest: (nr) => `K_{0,${nr}}` };
+  const ksub = { active: (nr) => `K_{\\text{ah${nr}}}`, passive: (nr) => `K_{\\text{ph${nr}}}`, atRest: (nr) => `K_{0,${nr}}` };
   const sides = [[mainKind, main], ['passive', ep.passive]].filter(([, s]) => s && s.parts && s.parts.length);
   for (const [kind, side] of sides) {
     const S = `E_{\\text{${sub[kind]}}}`;
@@ -197,14 +202,15 @@ function resultErrors(model, ep, html, d) {
       if (seen.has(part.layerId)) continue;
       seen.add(part.layerId);
       if (!hasResult(html, ksub[kind](part.nr), fixed(part.K, 3))) errors.push(`${kind} K Schicht ${part.nr} = ${fixed(part.K, 3)} fehlt`);
-      if (kind === 'active' && Number.isFinite(part.Kmin) && !hasResult(html, `K_{\\text{ah,min},${part.nr}}`, fixed(part.Kmin, 3))) errors.push(`K_min Schicht ${part.nr} fehlt`);
+      if (kind === 'active' && Number.isFinite(part.Kmin) && !hasResult(html, `K_{\\text{ah${part.nr},min}}`, fixed(part.Kmin, 3))) errors.push(`K_min Schicht ${part.nr} fehlt`);
     }
   }
   if (ep.water && ep.water.parts && ep.water.parts.length && !hasResult(html, 'W', fixed(ep.water.E, d), 'f')) errors.push(`W = ${fixed(ep.water.E, d)} fehlt`);
   const poly = ep.polygon || {};
   const R = { active: 'E_{\\text{a}}', atRest: 'E_{0}', passive: 'E_{\\text{p}}' };
   for (const kind of [mainKind, 'passive']) {
-    if (poly[kind] && ep[kind] && !hasResult(html, R[kind], fixed(poly[kind].E, d), 'f')) errors.push(`${R[kind]} = ${fixed(poly[kind].E, d)} fehlt`);
+    // Stützmauer: ohne Kräfteparallelogramme (dort zählt nur der waagrechte Anteil auf der Ebene)
+    if (model.mode !== 'wall' && poly[kind] && ep[kind] && !hasResult(html, R[kind], fixed(poly[kind].E, d), 'f')) errors.push(`${R[kind]} = ${fixed(poly[kind].E, d)} fehlt`);
   }
   if (ep.ratio && Number.isFinite(ep.ratio.value) && model.mode !== 'wall') {
     const want = `\\underline{\\underline{${fixed(ep.ratio.value, Math.max(2, d))}}}`;
@@ -346,7 +352,7 @@ function coefficientGroup() {
   const run = compute(model);
   const exam = render(model, run, 'exam', 'de');
   checks.push(check(!/Tabelle|table/i.test(plainText(exam)), 'Beiwerte ohne Tabelle: Formel mit eingesetzten Zahlen'));
-  checks.push(check(allCodes(exam).some((t) => t.startsWith('K_{\\text{ah},1} = \\dfrac{\\cos^{2}(25^{\\circ} - 0^{\\circ})}')), 'K_ah,1: Coulomb-Formel mit eingesetzten Winkeln'));
+  checks.push(check(allCodes(exam).some((t) => t.startsWith('K_{\\text{ah1}} = \\dfrac{\\cos^{2}(25^{\\circ} - 0^{\\circ})}')), 'K_ah,1: Coulomb-Formel mit eingesetzten Winkeln'));
   checks.push(check(allCodes(exam).some((t) => t.includes('\\sin(25^{\\circ} - 10^{\\circ})')), 'K_ah,1: Geländeneigung β = 10° eingesetzt'));
   checks.push(check(/β gilt auch für diese tiefere Schicht/.test(exam) && model.betaAllLayers !== false, 'Schicht 2 (Standard): Hinweis, dass β auch dort gilt'));
   const topOnly = defaultModel();
@@ -359,7 +365,7 @@ function coefficientGroup() {
   flat.layers = [layer(0, 'active', 4, 18, 30)];
   const flatRun = compute(flat);
   const flatHtml = render(flat, flatRun, 'exam', 'de');
-  checks.push(check(allRes(flatHtml).some((t) => t.startsWith('K_{\\text{ah},1} = \\tan^{2}\\left(45^{\\circ} - \\dfrac{30^{\\circ}}{2}\\right) = \\tan^{2}(30^{\\circ}) = \\underline{\\underline{0.333}}')), 'δ = α = β = 0: K_ah = tan²(45° − φ/2) = 0.333'));
+  checks.push(check(allRes(flatHtml).some((t) => t.startsWith('K_{\\text{ah1}} = \\tan^{2}\\left(45^{\\circ} - \\dfrac{30^{\\circ}}{2}\\right) = \\tan^{2}(30^{\\circ}) = \\underline{\\underline{0.333}}')), 'δ = α = β = 0: K_ah = tan²(45° − φ/2) = 0.333'));
   checks.push(check(!relationErrors(flatHtml).errors.length, 'tan²-Zeile: „=“/„≈“ stimmt'));
 
   // geneigte Wand: α mit umgekehrtem Vorzeichen, markiert
@@ -368,13 +374,18 @@ function coefficientGroup() {
   inclined.layers = [layer(0, 'active', 6, 19, 30)];
   const incRun = compute(inclined);
   const incHtml = render(inclined, incRun, 'exam', 'de');
-  checks.push(check(/\\htmlData\{flip=1\}\{\\left\(-10\^\{\\circ\}\\right\)\}/.test(decode(incHtml)), 'α = 10°: in der Formel −10°, gelb markiert (\\htmlData{flip=1})'));
-  checks.push(check(/eingesetzt wird α = −\(10°\) = −10°/.test(incHtml), 'α = 10°: Hinweis auf das umgekehrte Vorzeichen'));
-  checks.push(check(/eingesetzt wird α<sub>p<\/sub> = −\(−10°\) = 10°/.test(incHtml), 'α_p = −10°: Hinweis auf das umgekehrte Vorzeichen'));
+  // Entscheid 06.12.2026: eigenes Zeichen α′ = −α; α bleibt der Winkel der Eingabe (keine Zeile „α = −α“ mehr)
+  const incCodes = allCodes(incHtml);
+  // positives α: „α′ = −α = −10°“ ohne die Wiederholung „= −10° = −10°“ (Fable-Prüfung 06.12.2026)
+  checks.push(check(incCodes.includes("\\alpha' = -\\alpha = -10^{\\circ}") && !incCodes.some((t) => t.includes('= -10^{\\circ} = -10^{\\circ}')) && incCodes.some((t) => t.startsWith("K_{\\text{ah}} = \\dfrac{\\cos^{2}(\\varphi - \\alpha')}")), 'α = 10°: Zeile α′ = −α = −10° (ohne Wiederholung), Formel mit α′'));
+  checks.push(check(incCodes.some((t) => t.startsWith('K_{\\text{ah1}} = \\dfrac{\\cos^{2}(30^{\\circ} - \\left(-10^{\\circ}\\right))}')) && /α′ = −α; α selbst bleibt der Winkel der Eingabe/.test(incHtml) && !/eingesetzt wird α = /.test(incHtml), 'α = 10°: eingesetzt −10°, Hinweis ohne „α = −α“'));
+  checks.push(check(incCodes.includes("\\alpha_{p}' = -\\alpha_{p} = -\\left(-10^{\\circ}\\right) = 10^{\\circ}") && incCodes.some((t) => t.startsWith("K_{\\text{ph}} = \\dfrac{\\cos^{2}(\\varphi + \\alpha_{p}')}") && t.includes('\\sin(\\varphi + \\beta_{p})')), 'α_p = −10°: Zeile α_p′ = −α_p = 10°, Formel mit α_p′ und β_p'));
+  const incPoly = sections(incHtml).find((x) => x.title === 'Kräfteparallelogramm Erddruck');
+  checks.push(check(incPoly && incPoly.codes.some((t) => t.startsWith('\\theta = \\delta - \\alpha = 10^{\\circ} - 10^{\\circ}')), 'Kräfteparallelogramm: α wie in der Eingabe (θ = δ − α mit α = 10°)'));
   const incRel = relationErrors(incHtml);
   checks.push(check(!incRel.errors.length && !resultErrors(inclined, incRun.ep, incHtml, 2).length, `geneigte Wand: Ergebnisse und „=“/„≈“ stimmen${incRel.errors.length ? ` (${first(incRel.errors, 2)})` : ''}`));
   const noFlip = render(model, run, 'exam', 'de');
-  checks.push(check(!/htmlData/.test(noFlip), 'α = 0: keine Markierung'));
+  checks.push(check(!/htmlData/.test(noFlip) && !allCodes(noFlip).some((t) => t.includes("\\alpha'")), 'α = 0: Formel mit α, kein α′'));
 
   // Ruhedruck: K0 = 1 − sin φ
   const rest = EXAMPLES.find((e) => e.id === 'ruhedruck');
@@ -382,7 +393,10 @@ function coefficientGroup() {
   const restHtml = render(clone(rest.model), restRun, 'exam', 'de');
   checks.push(check(hasResult(restHtml, 'K_{0,1}', '0.500') && allRes(restHtml).some((t) => t.startsWith('K_{0,1} = 1 - \\sin(30^{\\circ}) = ')), 'Ruhedruck: K_0,1 = 1 − sin(30°) = 0.500'));
   checks.push(check(!/Coulomb|K_\{\\text\{ph\}/.test(decode(restHtml)), 'Ruhedruck: keine Coulomb-Formel, keine passive Seite'));
-  checks.push(check(hasResult(restHtml, 'E_{\\text{0v}}', '0.00', 'f'), 'Ruhedruck: δ = 0, E_0v = 0'));
+  // Entscheid 06.12.2026: ohne Neigung eine Zeile, kein „Warum“
+  const restPoly = sections(render(clone(rest.model), restRun, 'explain', 'de')).find((x) => x.title === 'Kräfteparallelogramm Ruhedruck');
+  checks.push(check(restPoly && restPoly.ress.length === 1 && /^E_\{0\} = E_\{\\text\{0h\}\} = \\underline.*,\\qquad E_\{\\text\{0v\}\} = \\underline\{\\underline\{0\.00/.test(restPoly.ress[0])
+    && !restPoly.eqs.length && !/class="why"/.test(restPoly.html) && /wirkt die Kraft waagrecht/.test(restPoly.html), 'Ruhedruck ohne Neigung: eine Zeile E_0 = E_0h, E_0v = 0, kein „Warum“'));
   return { title: 'Lösungsweg Erddruck: Beiwerte (Coulomb, tan², Ruhedruck)', checks };
 }
 
@@ -398,7 +412,7 @@ function specialGroup() {
   for (const mode of SOLUTION_MODES) {
     const html = render(t0Model, t0Run, mode, 'de');
     const codes = allCodes(html);
-    const t0Text = fixed(t0Part.net.t0, 2);
+    const t0Text = midText(t0Part.net.t0, 2);
     const ok = codes.some((t) => t.startsWith('t_{0} = ') && t.endsWith(`${t0Text}\\,\\text{m}`))
       && codes.some((t) => t.startsWith('h_{\\text{Druck}} = h - t_{0}'))
       && hasResult(html, 'E_{\\text{ah1}}', fixed(t0Part.E, 2), 'f')
@@ -406,15 +420,18 @@ function specialGroup() {
     checks.push(check(Number.isFinite(t0Part.net.t0) && ok, `Druckbeginn (${mode}): t0 = ${t0Text} m, h_Druck, Dreieck und Lage`));
     // Vergleich mit der Formel ½·K·γ·h² − 2·c·h·√K, die die Zugzone mit abzieht
     const starValue = 0.5 * t0Part.K * 19 * 36 - 2 * 12 * 6 * Math.sqrt(t0Part.K);
-    const starOk = codes.some((t) => t.startsWith('E_{\\text{ah1}}^{*} = \\dfrac{1}{2} \\cdot K_{\\text{ah},1} \\cdot \\gamma \\cdot h^{2} - 2 \\cdot c \\cdot h \\cdot \\sqrt{K_{\\text{ah},1}}'))
-      && /ergäbe E\* = −?[\d.]+ kN\/m/.test(html) && /nur die Druckfläche unter t<sub>0<\/sub>/.test(html) && starValue < t0Part.E;
-    checks.push(check(starOk, `Zugzone (${mode}): Zeile mit E* = ½·K·γ·h² − 2·c·h·√K = ${fixed(starValue, 2)} kN/m und Begründung`));
+    // Entscheid 06.12.2026: der Vergleich E* steht nur in „Erklärt“ (im „Warum“-Kasten), nicht in Prüfung/Übersicht
+    const starLine = [...html.matchAll(/<code>([\s\S]*?)<\/code>/g)].map((x) => decode(x[1])).some((t) => t.startsWith('E_{\\text{ah1}}^{*} = \\dfrac{1}{2} \\cdot K_{\\text{ah1}} \\cdot \\gamma \\cdot h^{2} - 2 \\cdot c \\cdot h \\cdot \\sqrt{K_{\\text{ah1}}}') && t.includes(midText(starValue, 2)));
+    const starOk = mode === 'explain'
+      ? starLine && /<details class="why">[\s\S]*E_\{\\text\{ah1\}\}\^\{\*\}[\s\S]*nur die Druckfläche unter t<sub>0<\/sub>[\s\S]*<\/details>/.test(html) && starValue < t0Part.E
+      : !starLine && !/E\*|\^\{\*\}/.test(html);
+    checks.push(check(starOk, `Zugzone (${mode}): Vergleich E* = ${fixed(starValue, 2)} kN/m nur in „Erklärt“ (im „Warum“-Kasten)`));
     checks.push(check(!relationErrors(html).errors.length, `Druckbeginn (${mode}): „=“/„≈“ stimmt`));
   }
   const t0Explain = render(t0Model, t0Run, 'explain', 'de');
   checks.push(check(/Bis zur Tiefe t<sub>0<\/sub> hält die Kohäsion/.test(t0Explain), 'Druckbeginn: Erklärung in der „Warum?“-Box'));
   const t0En = render(t0Model, t0Run, 'exam', 'en');
-  checks.push(check(allCodes(t0En).some((t) => t.startsWith('h_{\\text{p}} = h - t_{0}')) && !GERMAN.test(plainText(t0En)), 'Druckbeginn englisch: h_p, keine deutschen Wörter'));
+  checks.push(check(allCodes(t0En).some((t) => t.startsWith('h_{\\text{press}} = h - t_{0}')) && !GERMAN.test(plainText(t0En)), 'Druckbeginn englisch: h_press (nicht h_p wie „passiv“), keine deutschen Wörter'));
 
   // Kohäsion hebt den Druck ganz auf
   const zero = emptyModel();
@@ -433,7 +450,7 @@ function specialGroup() {
   checks.push(check(gwsSecs.some((s) => s.title === 'Erddruck, Schicht 2.1' && /über GWS/.test(s.hint)) && gwsSecs.some((s) => s.title === 'Erddruck, Schicht 2.2' && /unter GWS/.test(s.hint)), 'GWS: Teilschichten 2.1 (über GWS) und 2.2 (unter GWS)'));
   checks.push(check(allCodes(gwsHtml).some((t) => t === "\\gamma' = \\gamma - \\gamma_{w} = 20 - 10 = 10\\,\\text{kN/m}^{3}\\text{}"), 'GWS: γ′ = γ − γ_w = 10 kN/m³'));
   checks.push(check(allCodes(gwsHtml).some((t) => t.startsWith("\\sigma_{\\text{v,unten}} = \\sigma_{\\text{v,oben}} + \\gamma' \\cdot h")), 'GWS: σ_v unter dem GWS mit γ′'));
-  checks.push(check(allCodes(gwsHtml).some((t) => t.startsWith('e_{\\text{c}} = 2 \\cdot c \\cdot \\sqrt{K} = 2 \\cdot 8 \\cdot \\sqrt{0.346}')), 'Kohäsion: e_c = 2·c·√K mit c = 8'));
+  checks.push(check(allCodes(gwsHtml).some((t) => t.startsWith('e_{\\text{c}} = 2 \\cdot c \\cdot \\sqrt{K_{\\text{ah2}}} = 2 \\cdot 8 \\cdot \\sqrt{0.346}')), 'Kohäsion: e_c = 2·c·√K_ah2 mit c = 8'));
   checks.push(check(allCodes(gwsHtml).some((t) => /^E_\{\\text\{ah2\.1,min\}\} = [\d.]+\\,\\text\{kN\/m\} \\le /.test(t)) && /Der Erddruck mit Kohäsion ist grösser/.test(gwsHtml), 'Mindesterddruck nicht massgebend: „≤“ und Hinweis'));
   const water = gwsRun.ep.water;
   checks.push(check(hasResult(gwsHtml, 'W', fixed(water.E, 2), 'f') && hasResult(gwsHtml, 'z_{w}', fixed(water.z, 2), 'm'), `Wasserdruck: W = ${fixed(water.E, 2)} kN/m, z_w = ${fixed(water.z, 2)} m`));
@@ -462,7 +479,7 @@ function specialGroup() {
   const faRun = compute(fa);
   const faHtml = render(fa, faRun, 'exam', 'de');
   checks.push(check(faRun.ep.passive && faRun.ep.passive.source === 'active', 'passiveFromActive: ep.passive.source = active'));
-  checks.push(check(/Keine eigenen passiven Schichten/.test(faHtml) && hasResult(faHtml, 'K_{\\text{ph},1}', fixed(faRun.ep.passive.parts[0].K, 3)) && hasResult(faHtml, 'E_{\\text{ph}}', fixed(faRun.ep.passive.E, 2), 'f'), 'passive Seite aus dem aktiven Profil: Hinweis, K_ph und E_ph'));
+  checks.push(check(/Keine eigenen passiven Schichten/.test(faHtml) && hasResult(faHtml, 'K_{\\text{ph1}}', fixed(faRun.ep.passive.parts[0].K, 3)) && hasResult(faHtml, 'E_{\\text{ph}}', fixed(faRun.ep.passive.E, 2), 'f'), 'passive Seite aus dem aktiven Profil: Hinweis, K_ph und E_ph'));
   checks.push(check(allCodes(faHtml).some((t) => t.startsWith('\\sigma_{\\text{v,oben}} = p_{\\text{Sohle}} = ')), 'passive Seite beginnt mit p_Sohle'));
 
   // Mindesterddruck massgebend (Startbeispiel mit β nur in der obersten Schicht wie die Desktop-App)
@@ -503,7 +520,7 @@ function specialGroup() {
   Object.assign(flat, { H: 5, q: 10, delta: '2/3', beta: 0, alpha: 0 });
   flat.layers = [layer(0, 'active', 5, 18, 0.1)];
   const flatHtml = render(flat, compute(flat), 'exam', 'de');
-  const kLine = allCodes(flatHtml).find((t) => t.startsWith('K_{\\text{ah},1} = \\dfrac{1.0000}')) || '';
+  const kLine = allCodes(flatHtml).find((t) => t.startsWith('K_{\\text{ah1}} = \\dfrac{1.0000}')) || '';
   checks.push(check(/\\sqrt\{0\.00000508?\d*\}/.test(kLine) && !kLine.includes('\\approx') && !relationErrors(flatHtml).errors.length, `φ = 0.1°: w mit gültigen Ziffern, „=“ statt „≈“ (${kLine.slice(0, 90)})`));
   checks.push(check(sigDecimals(0.000005077, 4) === 9 && sigDecimals(0.75, 4) === 4 && sigDecimals(0, 4) === 0 && sigDecimals(123.4, 3) === 0, 'Gültige Ziffern: Nachkommastellen'));
 
@@ -575,7 +592,9 @@ function robustGroup() {
   const wallRun = compute(clone(wall.model));
   const wallHtml = renderSolution(clone(wall.model), wallRun.ep, wallRun.extra, { mode: 'exam', decimals: 2 });
   const wallSecs = sections(wallHtml);
-  checks.push(check(wallSecs.length > 0 && wallSecs[0].title.startsWith('Erddruckbeiwert'), 'Stützmauer: beginnt mit den Erddruck-Schritten'));
+  checks.push(check(wallSecs.length > 1 && wallSecs[0].title.startsWith('Abmessungen') && wallSecs[1].title.startsWith('Erddruckbeiwert'), 'Stützmauer: beginnt mit den Abmessungen, dann die Erddruck-Schritte'));
+  checks.push(check(!/Kräfteparallelogramm|polygon of forces/i.test(wallHtml) && ['wall', 'earth', 'loads', 'moments', 'proofs'].every((k) => wallHtml.includes(`data-part="${k}"`)),
+    'Stützmauer: Abschnittstitel im ganzen Lösungsweg, keine Kräfteparallelogramme'));
   checks.push(check(!/Nachweis Erdwiderstand/.test(wallHtml), 'Stützmauer: kein Schritt E_ph / E_ah (gilt nur für Wände mit Einbindung)'));
   checks.push(check(/Einbindetiefe aus der Geometrie der Stützmauer/.test(wallHtml), 'Stützmauer: Einbindetiefe T aus der Geometrie'));
   checks.push(check(!outlineProblems(wallHtml).length, 'Stützmauer: Nummern laufen ohne Lücke weiter'));
@@ -611,6 +630,135 @@ function sourceGroup() {
   return { title: 'Lösungsweg Erddruck: ohne Quellen', checks };
 }
 
+// Befunde der Lösungsweg-Prüfung vom 06.12.2026 (Erddruck A1, A3, B1–B14, Entscheide C1–C8)
+function auditGroup() {
+  const checks = [];
+  const by = (id) => clone(EXAMPLES.find((e) => e.id === id).model);
+  const stepOf = (html, title) => sections(html).find((x) => x.title === title);
+  const givens = (html) => [...String(html).matchAll(/<p class="sol-note sol-given">([\s\S]*?)<\/p>/g)].map((x) => x[1]).join(' | ');
+  const partKeys = (html) => [...String(html).matchAll(/<h3 class="sol-part[^>]* data-part="([^"]+)"/g)].map((x) => x[1]).join(',');
+
+  // Zwischenwerte eine Stelle mehr, glatte Werte ohne Zusatznull
+  checks.push(check(midText(16.0425, 2) === '16.043' && midText(67, 2) === '67.00' && midText(2.79, 2) === '2.79' && midText(0.692, 0) === '0.692' && midText(1.23456, 3) === '1.2346',
+    'Zwischenwerte: eine Stelle mehr als die Ergebnisse (16.043), glatte Werte ohne Zusatznull (67.00)'));
+  const gws = by('kohaesion-gws');
+  const gwsRun = compute(gws);
+  const exam = render(gws, gwsRun, 'exam', 'de');
+  const explain = render(gws, gwsRun, 'explain', 'de');
+  const overview = render(gws, gwsRun, 'overview', 'de');
+  const approx = (html) => (decode(html).match(/\\approx/g) || []).length;
+  checks.push(check(allCodes(exam).some((t) => /^e_\{\\text\{ah1,unten\}\} = .* = 0\.279 \\cdot 57\.50 = 16\.043\\,/.test(t)) && approx(exam) <= 6, `Zwischenwerte mit einer Stelle mehr: e = 16.043, nur noch ${approx(exam)} „≈“ im ganzen Weg`));
+
+  // A1: mit Wasserdruck zwei Winkel – θ_Boden (Bodenanteil) und θ_ges (Resultierende samt Wasser)
+  const poly = gwsRun.ep.polygon.active;
+  const polyStep = stepOf(exam, 'Kräfteparallelogramm Erddruck');
+  const thetaAll = fixed((Math.atan2(poly.Ev, poly.Eh) * 180) / Math.PI, 2);
+  checks.push(check(poly.withWater && polyStep && polyStep.codes.some((t) => t.startsWith('\\theta_{\\text{Boden}} = ') && t.endsWith(`${fixed(poly.theta, 2)}^{\\circ}`))
+    && polyStep.codes.some((t) => t.startsWith('\\theta_{\\text{ges}} = \\arctan\\dfrac{E_{\\text{av}}}{E_{\\text{ah,ges}}} = ') && t.endsWith(`${thetaAll}^{\\circ}`))
+    && !polyStep.codes.some((t) => t.startsWith('\\theta = ')) && Number(thetaAll) < poly.theta,
+  `mit Wasser: θ_Boden = ${fixed(poly.theta, 2)}° und θ_ges = ${thetaAll}° (Neigung von E_a), kein nacktes θ`));
+  checks.push(check(/θ<sub>Boden<\/sub> ist die Neigung des Bodenanteils/.test(givens(polyStep ? polyStep.html : '')), 'mit Wasser: Satz zu den zwei Winkeln steht auch in „Prüfung“ (given)'));
+  const start = defaultModel();
+  const startExam = render(start, compute(start), 'exam', 'de');
+  checks.push(check(allCodes(startExam).some((t) => t.startsWith('\\theta = ')) && !/theta_\{\\text\{(ges|Boden)\}\}/.test(decode(startExam)), 'ohne Wasser: ein Winkel θ'));
+  const gwsEn = render(gws, gwsRun, 'exam', 'en');
+  checks.push(check(allCodes(gwsEn).some((t) => t.startsWith('\\theta_{\\text{soil}} = ')) && allCodes(gwsEn).some((t) => t.startsWith('\\theta_{\\text{tot}} = ')), 'englisch: θ_soil und θ_tot'));
+
+  // A3: Mindesterddruck mit eigenen Zeichen φ_min, δ_min; der Hinweis bleibt in „Prüfung“
+  const coef2 = stepOf(exam, 'Erddruckbeiwert Kah, Schicht 2');
+  checks.push(check(coef2 && coef2.codes.filter((t) => t.startsWith('\\delta = ')).length === 1 && coef2.codes.some((t) => t.startsWith('\\delta_{\\min} = \\dfrac{2}{3} \\cdot \\varphi_{\\min} = \\dfrac{2}{3} \\cdot 40^{\\circ}'))
+    && /φ<sub>min<\/sub> = 40° statt φ = 25°/.test(givens(coef2.html)), 'Mindesterddruck: δ_min = ⅔·φ_min, δ behält seinen Wert, Hinweis als given'));
+
+  // Erklärungen nur beim ersten Vorkommen ganz
+  const count = (html, text) => String(html).split(text).length - 1;
+  checks.push(check(count(explain, 'Wie entsteht die Druckfläche?') === 1 && count(explain, 'Warum diese Formel?') === 1 && count(explain, 'Was ist in dieser Schicht neu?') === 2
+    && /Gleiche Formel wie in Schritt 1/.test(explain) && count(explain, 'Gleicher Weg wie in Schritt 2') === 2, 'Erklärt: volle Erklärung einmal, danach „wie in Schritt n“ und nur das Neue'));
+  checks.push(check(count(explain, 'Unter dem Grundwasserspiegel trägt das Wasser') === 1 && count(explain, 'Kohäsion hält die Bodenkörner zusammen') === 1, 'Erklärt: Kohäsion und Grundwasser je einmal erklärt'));
+  const three = emptyModel();
+  Object.assign(three, { H: 6, q: 0, delta: '0' });
+  three.layers = [layer(0, 'active', 2, 18, 30), layer(1, 'active', 2, 19, 30), layer(2, 'active', 2, 20, 30)];
+  const threeExplain = render(three, compute(three), 'explain', 'de');
+  checks.push(check(count(threeExplain, '<details class="why">') === 3 && count(threeExplain, 'Gleiche Formel wie in Schritt 1') === 2, 'drei gleiche Schichten: „Warum“ nur bei Beiwert, erster Schicht und Summe'));
+
+  // Übersicht mit σ_v
+  checks.push(check(allCodes(overview).some((t) => t.startsWith('\\sigma_{\\text{v,unten}} = \\sigma_{\\text{v,oben}} + \\gamma \\cdot h')) && !/E_\{\\text\{ah1,Rechteck\}\}/.test(decode(overview)), 'Übersicht: σ_v hergeleitet (aber weiter ohne Rechteck/Dreieck)'));
+
+  // B2/B3: kein φ_m; δ einmal je Bodenschicht
+  checks.push(check(polyStep.codes.filter((t) => t.startsWith('\\delta_{2} = ')).length === 1 && polyStep.codes.some((t) => t.includes('\\text{(für 2.1 und 2.2)}')) && !polyStep.codes.some((t) => /\\delta_\{2\.[12]\}/.test(t)),
+    'Zerlegung je Schicht: δ_2 einmal (für 2.1 und 2.2)'));
+  const same = emptyModel();
+  Object.assign(same, { H: 5, q: 10, delta: '2/3' });
+  same.layers = [layer(0, 'active', 2, 18, 30), layer(1, 'active', 3, 20, 30)];
+  const sameHtml = render(same, compute(same), 'exam', 'de');
+  checks.push(check(!/varphi_\{m\}/.test(decode(sameHtml)) && /φ = 30° in allen Schichten/.test(sameHtml) && allCodes(sameHtml).some((t) => t.startsWith('\\delta = \\dfrac{2}{3} \\cdot \\varphi = \\dfrac{2}{3} \\cdot 30^{\\circ}')), 'gleiche φ: kein φ_m, „φ = 30° in allen Schichten“'));
+  checks.push(check(EXAMPLES.filter((e) => !['sheetPile', 'wall'].includes(e.model.mode)).every((e) => !/varphi_\{m\}/.test(decode(render(clone(e.model), compute(clone(e.model)), 'explain', 'de')))), 'kein φ_m in den Beispielen'));
+  // 0/1 Stellen: Zwischenwerte der Zerlegung mit drei gültigen Ziffern (nicht „24·tan(20°) = 9“)
+  const d0 = stepOf(render(gws, gwsRun, 'exam', 'de', 0), 'Kräfteparallelogramm Erddruck');
+  checks.push(check(d0 && d0.codes.some((t) => /^E_\{\\text\{av1\}\} = .* (=|\\approx) \d+\.\d+\\,/.test(t)), '0 Stellen: Teilkräfte E_av,i als Zwischenwerte mit Nachkommastellen'));
+
+  // B1/C7: ohne Wandreibung und Wandneigung eine Zeile
+  const flat = emptyModel();
+  Object.assign(flat, { H: 4, q: 0, delta: '0' });
+  flat.layers = [layer(0, 'active', 4, 18, 30)];
+  const flatExplain = render(flat, compute(flat), 'explain', 'de');
+  const flatPoly = stepOf(flatExplain, 'Kräfteparallelogramm Erddruck');
+  checks.push(check(flatPoly && flatPoly.ress.length === 1 && !flatPoly.eqs.length && !/class="why"/.test(flatPoly.html) && !/neigt die Erddruckkraft/.test(flatPoly.html) && /wirkt die Kraft waagrecht/.test(flatPoly.html),
+    'δ = 0 und α = 0: Kräfteparallelogramm als eine Zeile, ohne „Die Wandreibung neigt …“ und ohne „Warum“'));
+  // B4: reines Dreieck ohne Rechteck mit 0
+  const flatLayer = stepOf(flatExplain, 'Erddruck, Schicht 1');
+  checks.push(check(flatLayer && flatLayer.ress.some((t) => t.startsWith('E_{\\text{ah1}} = \\dfrac{1}{2} \\cdot e_{\\text{ah1,unten}} \\cdot h = '))
+    && flatLayer.ress.some((t) => t.startsWith('z_{\\text{ah1}} = z_{\\text{oben}} + \\dfrac{2}{3} \\cdot h = ')) && !flatLayer.codes.some((t) => /Rechteck/.test(t)) && !relationErrors(flatExplain).errors.length,
+  'ohne Auflast: Dreieck direkt (½·e_unten·h, z = z_oben + ⅔·h), kein Rechteck mit 0'));
+
+  // B5: Wasserdruck – z_GWS im Gegebenen, „netto“ nur mit Einbindung
+  const water = stepOf(exam, 'Wasserdruck');
+  checks.push(check(water && /z<sub>GWS<\/sub> = 3\.50 m/.test(water.html) && !/netto/.test(water.hint) && !/netto/i.test(plainText(water.html)), 'Wasserdruck ohne Einbindung: z_GWS gegeben, kein „netto“'));
+  const wet = emptyModel();
+  Object.assign(wet, { H: 5, q: 10, T: 2.5, gws: 3, delta: '2/3' });
+  wet.layers = [layer(0, 'active', 7.5, 20, 30), layer(1, 'passive', 2.5, 20, 32.5, 5)];
+  const wetRun = compute(wet);
+  const wetExam = render(wet, wetRun, 'exam', 'de');
+  const wetWater = stepOf(wetExam, 'Wasserdruck');
+  checks.push(check(wetWater && /netto/.test(wetWater.hint) && /T = 2\.50 m/.test(givens(wetWater.html)), 'Wasserdruck mit Einbindung: „netto“, T im Gegebenen'));
+  // B6: Nachweis mit Wasser – Nenner E_ah,ges im Titel, Satz auch in „Prüfung“
+  const ratio = stepOf(wetExam, 'Nachweis Erdwiderstand');
+  checks.push(check(ratio && /Eph \/ Eah,ges ≥/.test(ratio.hint) && /Auf der aktiven Seite zählt der Wasserdruck mit/.test(givens(ratio.html)), 'Nachweis mit Wasser: E_ph / E_ah,ges im Titel, Hinweis als given'));
+  // B7: Vorzeichen von E_pv erklärt
+  const passiv = by('passiv');
+  const passivExam = render(passiv, compute(passiv), 'exam', 'de');
+  checks.push(check(/E<sub>pv<\/sub> ist negativ: Der senkrechte Anteil wirkt auf die Wand nach oben/.test(givens(passivExam)), 'E_pv negativ: Richtung in Worten (given)'));
+
+  // Abschnittstitel: nur wo sie gliedern; im Modus Stützmauer setzt solution.js keine eigenen
+  checks.push(check(partKeys(passivExam) === 'earth,passive,polygon,check' && partKeys(exam) === 'earth,water,polygon', `Abschnittstitel: ${partKeys(passivExam)} bzw. ${partKeys(exam)}`));
+  const rest = by('ruhedruck');
+  const restHtml = render(rest, compute(rest), 'exam', 'de');
+  checks.push(check(/data-part="earth">Ruhedruck</.test(restHtml), 'Ruhedruck: erster Abschnitt heisst „Ruhedruck“'));
+  const wall = by('stuetzmauer');
+  const wallRun = compute(wall);
+  const wallHtml = render(wall, wallRun, 'exam', 'de');
+  checks.push(check(!/data-part="(polygon|check)"/.test(wallHtml) && !/data-part="earth">Erddruck<\/h3>\s*<section class="sol-step"><h3><span class="sol-num">1<\/span>Erddruckbeiwert/.test(wallHtml), 'Stützmauer: die Erddruck-Schritte setzen keine eigenen Abschnittstitel'));
+  setLanguage('en', { store: false });
+  const enParts = renderSolution(passiv, compute(passiv).ep, {}, { mode: 'exam' });
+  setLanguage('de', { store: false });
+  checks.push(check(/>Earth pressure<\/h3>/.test(enParts) && />Resultants and components<\/h3>/.test(enParts), 'Abschnittstitel englisch'));
+
+  // Verknüpfung Rechnung ↔ Skizze: Zeilen tragen data-sk
+  const rows = (html) => [...String(html).matchAll(/<div class="gb-sk-row" data-sk="([^"]+)">/g)].flatMap((x) => x[1].split(' '));
+  const l1 = stepOf(exam, 'Erddruck, Schicht 1');
+  checks.push(check(l1 && ['sv', 'e', 'R', 'D', 'E', 'z'].every((id) => rows(l1.html).includes(id)) && ['Eh', 'W', 'Ev', 'E', 'theta', 'thetaAll'].every((id) => rows(polyStep.html).includes(id)), 'Zeilen mit data-sk: Schicht (sv, e, R, D, E, z), Kräfteparallelogramm (Eh, W, Ev, E, theta, thetaAll)'));
+
+  // B15: kurze Stufen einer Kette sind untrennbar (\mathord), lange Summen bleiben umbrechbar
+  const long = Array.from({ length: 9 }, (x, i) => `${i + 1}0.00`).join(' + ');
+  checks.push(check(hold('10.00 + 19 \\cdot 2.50') === '\\mathord{10.00 + 19 \\cdot 2.50}' && hold(long) === long && hold('57.50') === '57.50' && unhold(`a = ${hold('\\dfrac{1}{2} \\cdot 3')} = 1.5`) === 'a = \\dfrac{1}{2} \\cdot 3 = 1.5'
+    && decodeHtml(exam).includes('\\mathord{10.00 + 19 \\cdot 2.50}'), 'Kette: kurze Stufe als untrennbares Stück, lange Summe umbrechbar'));
+
+  // Ergebniskarte: θ mit Wasser benannt, Nenner E_ah,ges, Fussnote zu den Netto-Ordinaten
+  const card = earthHtml(gwsRun.ep, { decimals: 2 });
+  checks.push(check(card.includes(`θ<sub>ges</sub> = ${thetaAll}°`) && /θ ist die Neigung des Bodenanteils/.test(card) && /massgebende Ordinaten/.test(card), 'Ergebniskarte: θ_ges neben θ, Fussnote zu e oben / e unten'));
+  checks.push(check(ratioHtml(wetRun.ep.ratio, true).includes('E<sub>ah,ges</sub>') && !ratioHtml(wetRun.ep.ratio).includes(',ges'), 'Ergebniskarte: E_ph / E_ah,ges mit Wasser'));
+  return { title: 'Lösungsweg Erddruck: Befunde der Prüfung vom 06.12.2026', checks };
+}
+
 export function testGroups() {
-  return [exampleGroup(), decimalsGroup(), coefficientGroup(), specialGroup(), robustGroup(), sourceGroup()];
+  return [exampleGroup(), decimalsGroup(), coefficientGroup(), specialGroup(), robustGroup(), sourceGroup(), auditGroup()];
 }

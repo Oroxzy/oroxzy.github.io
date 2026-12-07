@@ -76,6 +76,8 @@ const WEB_ONLY = {
   Fmin: () => L('eigener Wert F_min', 'custom F_min'),
   minPressure: () => L('Mindesterddruck aus', 'minimum earth pressure off'),
   ratioRequired: () => L('erforderliches E_ph/E_ah', 'required E_ph/E_ah'),
+  crownDrop: () => L('schräge Mauerkrone', 'sloping wall crest'),
+  shearKey: () => L('Schubnocke', 'shear key'),
 };
 const DEFAULT_FIELDS = {
   alpha: () => L('Wandneigung α', 'wall inclination α'),
@@ -212,6 +214,12 @@ export const MESSAGES = {
   spFileWallInclined: () => L('Stützmauern mit geneigter Sohle sind noch nicht für Nachweise freigegeben.', 'Retaining walls with an inclined base are not yet approved for checks.'),
   spFileLayersTruncated: (p) => L(`Die Datei hat ${s(p.count)} Bodenschichten; übernommen werden die ersten ${s(p.max)}.`, `The file has ${s(p.count)} soil layers; the first ${s(p.max)} are used.`),
   spFileBaseInclinationIgnored: (p) => L(`Die Sohlneigung der Stützmauer (${n(p.value)}°) wird nicht übernommen.`, `The base inclination of the retaining wall (${n(p.value)}°) is not used.`),
+  spFileWallSoleTaken: (p) => L(
+    `Sohlneigung der Stützmauer (${n(p.value)}°) übernommen: Das Web neigt die Unterkante des Fundaments um die Spornspitze und rechnet das Gleiten in der schiefen Fuge. Die Desktop-App gibt solche Mauern nicht für Nachweise frei.`,
+    `Base inclination of the retaining wall (${n(p.value)}°) taken over: the web app inclines the underside of the footing about the toe and checks sliding in the inclined joint. The desktop app does not approve such walls for checks.`),
+  spFileBaseInclinationRange: (p) => L(
+    `Die Sohlneigung der Stützmauer (${n(p.value)}°) liegt ausserhalb ${n(p.min)} … ${n(p.max)}° und wird nicht übernommen: Die Sohle ist waagrecht.`,
+    `The base inclination of the retaining wall (${n(p.value)}°) is outside ${n(p.min)} … ${n(p.max)}° and is not used: the base is horizontal.`),
   spFileDesktopDefaults: (p) => L(
     `Wie in der Desktop-App auf die Vorgabe des Rechenmodus gesetzt: ${nameList(p.names, DEFAULT_FIELDS)}.`,
     `Set to the defaults of the calculation mode as in the desktop app: ${nameList(p.names, DEFAULT_FIELDS)}.`),

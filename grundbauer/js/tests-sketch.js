@@ -32,7 +32,28 @@ const attr = (text, name) => (text.match(new RegExp(`\\s${name}="([^"]*)"`)) || 
 
 // Kästchen der Beschriftungen (Breite knapp geschätzt, also eher zu klein): dürfen sich nicht überdecken und nicht
 // aus dem Bild ragen. Gedrehte Schrift bleibt aussen vor.
-function labelTrouble(svg) {
+// Zusatzangaben der Verknüpfung Rechnung ↔ Skizze (<g class="sk-detail">, im Ruhezustand unsichtbar) herausnehmen
+function withoutDetails(svg) {
+  let out = '';
+  let rest = String(svg);
+  for (;;) {
+    const at = rest.indexOf('<g class="sk-detail"');
+    if (at < 0) return out + rest;
+    out += rest.slice(0, at);
+    let depth = 0;
+    let i = at;
+    for (;;) {
+      const open = rest.indexOf('<g', i + 1);
+      const close = rest.indexOf('</g>', i + 1);
+      if (close < 0) return out;
+      if (open >= 0 && open < close && /[\s>]/.test(rest[open + 2])) { depth += 1; i = open; } else if (depth === 0) { rest = rest.slice(close + 4); break; } else { depth -= 1; i = close; }
+    }
+  }
+}
+const skIds = (text) => [...new Set([...String(text).matchAll(/\sdata-sk="([^"]+)"/g)].flatMap((m) => decode(m[1]).split(' ')))];
+
+function labelTrouble(full) {
+  const svg = withoutDetails(full);
   const W = Number((svg.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/) || [])[1]);
   const boxes = [];
   for (const m of svg.matchAll(/<text([^>]*)>([\s\S]*?)<\/text>/g)) {
@@ -76,8 +97,9 @@ function solve(model, { style = 'simple', mode = 'exam', decimals = 2, sketch } 
 const exampleModel = (id) => prepare((EXAMPLES.find((e) => e.id === id) || EXAMPLES[0]).model);
 const layer = (id, side, h, phi, c = 0, gamma = 20) => ({ id, side, h, gamma, phi, c, ME: 30 });
 
+const NEW_SHAPES = { crownDrop: 20, soleAngle: 8, keyX: 40, keyB: 80, keyT: 50 };
 const EARTH = ['coef', 'layer', 'total'];
-const WALL_ONLY = ['dimensions', 'bodies', 'weight', 'soilLoad', 'pressures', 'moments', 'tipping', 'sliding', 'base'];
+const WALL_ONLY = ['dimensions', 'bodies', 'weight', 'soilLoad', 'moments', 'tipping', 'sliding', 'base'];
 const WALL = [...EARTH, ...WALL_ONLY];
 // Randfälle: Ausgangsbeispiel, Änderung, erwartete Skizzen
 export const EDGE_CASES = [
@@ -129,8 +151,15 @@ export const EDGE_CASES = [
     Object.assign(m.wall, { hW: 50, bWtop: 20, bW: 20, bL: 10, bR: 40, hFL: 30, hFM: 30, hFR: 30 });
     m.layers = [layer(0, 'active', 0.8, 30), layer(1, 'active', 1, 30), layer(2, 'passive', 0.3, 30)];
   } },
-  { id: 'spundwand-frei-gws', from: 'spundwand-frei', expect: ['sheetHeight', 'embedment', 'heave'], patch: (m) => { m.gws = 1; } },
-  { id: 'spundwand-anker-gross', from: 'spundwand-anker', expect: ['sheetHeight', 'embedment', 'anchor'], patch: (m) => {
+  { id: 'spundwand-frei-gws', from: 'spundwand-frei', expect: ['sheetSystem', 'sheetCase', 'sheetHeight', 'sheetTable', 'embedment', 'sheetMoment', 'sheetProfile', 'heave', 'heaveDepth'], patch: (m) => { m.gws = 1; } },
+  { id: 'spundwand-zwei-boeden', from: 'spundwand-anker', expect: ['sheetSystem', 'heave', 'heaveDepth'], patch: (m) => {
+    m.T = 2;
+    m.gws = 3;
+    m.layers = [layer(0, 'active', 7, 30, 0, 18), layer(1, 'active', 8, 30, 0, 21)];
+  } },
+  { id: 'wasser-einbindung', from: 'passiv', expect: [...EARTH, 'water', 'polygon', 'ratio'], patch: (m) => { m.gws = 1.5; } },
+  { id: 'krafteck-flach', from: 'start', expect: [...EARTH, 'polygon'], patch: (m) => { m.delta = '1/3'; m.gws = 0.2; m.layers = [layer(0, 'active', m.H, 22)]; } },
+  { id: 'spundwand-anker-gross', from: 'spundwand-anker', expect: ['sheetSystem', 'sheetCase', 'sheetHeight', 'sheetTable', 'embedment', 'sheetMoment', 'anchor', 'sheetProfile'], patch: (m) => {
     m.H = 15;
     m.T = 9;
     m.q = 40;
@@ -201,7 +230,8 @@ export function testGroups() {
         check(sketchOptions({ style: 'gibtsnicht' }).style === 'simple', 'unbekannter Stil: einfach'),
         check(sketchOptions(false) === null && sketchOptions(null) === null, 'false: keine Skizzen'),
         check(!/sol-sk/.test(solve(exampleModel('stuetzmauer'), { sketch: false }).html), 'mit false: kein Knopf und kein Bild'),
-        check(SKETCH_KINDS.length === 17, 'siebzehn Arten von Skizzen'),
+        check(SKETCH_KINDS.length >= 26 && ['water', 'polygon', 'ratio', 'sheetSystem', 'sheetCase', 'sheetTable', 'sheetMoment', 'sheetProfile', 'heaveDepth'].every((k) => SKETCH_KINDS.includes(k)) && new Set(SKETCH_KINDS).size === SKETCH_KINDS.length,
+          'Arten von Skizzen: die siebzehn alten und die neuen (Wasserdruck, Krafteck, Nachweis, Spundwand System/Fälle/Tabelle/Moment/Profil/t_erf)'),
         // die Prüfung der Beschriftungen selbst: findet Überdeckung und Überstand
         check(/überdeckt/.test(labelTrouble('<svg viewBox="0 0 200 100"><text x="10" y="20" font-size="10">E_ah = 12.5</text><text x="30" y="24" font-size="10">z = 3.1</text></svg>')), 'Prüfung findet überdeckte Beschriftungen'),
         check(/ragt/.test(labelTrouble('<svg viewBox="0 0 200 100"><text x="190" y="20" font-size="10">E_ah = 12.5</text></svg>')), 'Prüfung findet Beschriftungen ausserhalb'),
@@ -246,8 +276,10 @@ export function testGroups() {
       };
       const cases = [
         ['tipping', 'wall', wallRes.wall, ['bodies', 'total', 'xs']],
-        ['pressures', 'wall', wallRes.wall, ['pressures', 0, 'F']],
-        ['pressures', 'wall', wallRes.wall, ['pressures', 0, 'z']],
+        ['moments', 'wall', wallRes.wall, ['pressures', 0, 'z']],
+        ['moments', 'wall', wallRes.wall, ['pressures', 0, 'hPressure']],
+        ['tipping', 'wall', wallRes.wall, ['tipping', 'MstabDesign']],
+        ['settlement', 'wall', wallRes.wall, ['settlement', 'p']],
         ['base', 'wall', wallRes.wall, ['soilPressure', 'e']],
         ['sliding', 'wall', wallRes.wall, ['sliding', 'N']],
         ['dimensions', 'wall', wallRes.wall, ['geometry', 'D']],
@@ -262,6 +294,17 @@ export function testGroups() {
         ['embedment', 'sheet', sheetRes.sheetPile, ['Treq']],
         ['heave', 'sheet', sheetRes.sheetPile, ['hydraulic', 'treq']],
         ['sheetHeight', 'sheet', sheetRes.sheetPile, ['Hfict']],
+        ['sheetSystem', 'sheet', sheetRes.sheetPile, ['gws']],
+        ['sheetSystem', 'sheet', sheetRes.sheetPile, ['phi']],
+        ['sheetCase', 'sheet', sheetRes.sheetPile, ['gws']],
+        ['sheetCase', 'sheet', sheetRes.sheetPile, ['case']],
+        ['sheetTable', 'sheet', sheetRes.sheetPile, ['phi']],
+        ['sheetTable', 'sheet', sheetRes.sheetPile, ['coef', 'alpha']],
+        ['sheetMoment', 'sheet', sheetRes.sheetPile, ['M']],
+        ['sheetMoment', 'sheet', sheetRes.sheetPile, ['anchorDepth']],
+        ['sheetProfile', 'sheet', sheetRes.sheetPile, ['W', 'S240']],
+        ['heaveDepth', 'sheet', sheetRes.sheetPile, ['hydraulic', 'Greq']],
+        ['heaveDepth', 'sheet', sheetRes.sheetPile, ['hydraulic', 'treq']],
       ];
       for (const [kind, key, obj, path] of cases) {
         let svg = '';
@@ -273,6 +316,36 @@ export function testGroups() {
         }
         robust.push(check(!threw && !BAD.test(svg), `${kind} mit ${path.join('.')} = NaN: kein NaN, kein Absturz`));
       }
+    }
+    // Erddruck: Wasserdruck, Krafteck, Nachweis mit kaputten Zahlen
+    {
+      const wet = solve(exampleModel('kohaesion-gws'));
+      const pas = solve(exampleModel('passiv'));
+      const spoilEp = (ep, path) => {
+        const c = clone(ep);
+        let o = c;
+        for (const p of path.slice(0, -1)) o = o && o[p];
+        if (o) o[path[path.length - 1]] = NaN;
+        return c;
+      };
+      const tries = [
+        ['water', { ep: spoilEp(wet.ep, ['water', 'E']), decimals: 2 }],
+        ['water', { ep: spoilEp(wet.ep, ['water', 'parts', 0, 'eBottom']), decimals: 2 }],
+        ['water', { ep: spoilEp(wet.ep, ['water', 'hw']), decimals: 2 }],
+        ['polygon', { kind: 'active', poly: spoilEp(wet.ep, ['polygon', 'active', 'Ev']).polygon.active, decimals: 2 }],
+        ['polygon', { kind: 'active', poly: spoilEp(wet.ep, ['polygon', 'active', 'Ehw']).polygon.active, decimals: 2 }],
+        ['polygon', { kind: 'active', poly: spoilEp(wet.ep, ['polygon', 'active', 'theta']).polygon.active, decimals: 2 }],
+        ['ratio', { ep: spoilEp(pas.ep, ['ratio', 'Eph']), decimals: 2 }],
+        ['ratio', { ep: spoilEp(pas.ep, ['ratio', 'required']), decimals: 2 }],
+      ];
+      for (const [kind, data] of tries) {
+        let svg = '';
+        let threw = false;
+        try { svg = drawSketch(kind, data); } catch { threw = true; }
+        robust.push(check(!threw && !BAD.test(svg), `${kind} mit einer kaputten Zahl: kein NaN, kein Absturz`));
+      }
+      robust.push(check(drawSketch('water', { ep: wet.ep, decimals: 2 }).length > 500 && drawSketch('ratio', { ep: pas.ep, decimals: 2 }).length > 300 && drawSketch('polygon', { kind: 'active', poly: wet.ep.polygon.active, decimals: 2 }).length > 500,
+        'Wasserdruck, Krafteck und Nachweis zeichnen mit gültigen Daten'));
     }
     groups.push({ title: 'Lösungsskizze: unbrauchbare Daten', checks: robust });
 
@@ -318,8 +391,8 @@ export function testGroups() {
       checks.push(check(tot && ariaOf(tot.svg).includes(E) && ariaOf(tot.svg).includes(z), `Erddruck gesamt: E = ${E} und z = ${z} in der Beschreibung`));
       const wallRes = solve(exampleModel('stuetzmauer'));
       const wf = figures(wallRes.html);
-      const pr = wf.find((f) => f.kind === 'pressures');
-      const levers = wallRes.wall.pressures.filter((p) => Math.abs(p.F) > 1e-9).map((p) => Math.abs(p.lever).toFixed(2));
+      const pr = wf.find((f) => f.kind === 'moments');
+      const levers = wallRes.wall.pressures.filter((p) => Math.abs(p.F) > 1e-9).map((p) => Math.abs(p.lever).toFixed(3));
       checks.push(check(pr && levers.every((t) => ariaOf(pr.svg).includes(t)), `Erddruck-Anteile: Hebel ${levers.join(', ')} in der Beschreibung`));
       const dim = wf.find((f) => f.kind === 'dimensions');
       const b = wallRes.wall.geometry.b.toFixed(2);
@@ -331,8 +404,8 @@ export function testGroups() {
       // Angriffsebene aus dem Ergebnis: ein anderer Hebel ändert das Bild
       const moved = clone(wallRes.wall);
       moved.pressures = moved.pressures.map((p) => ({ ...p, z: p.z * 0.5, lever: wallRes.wall.geometry.D - p.z * 0.5 }));
-      const a = drawSketch('pressures', { wall: wallRes.wall, model: exampleModel('stuetzmauer'), decimals: 2 });
-      const c = drawSketch('pressures', { wall: moved, model: exampleModel('stuetzmauer'), decimals: 2 });
+      const a = drawSketch('moments', { wall: wallRes.wall, model: exampleModel('stuetzmauer'), decimals: 2 });
+      const c = drawSketch('moments', { wall: moved, model: exampleModel('stuetzmauer'), decimals: 2 });
       checks.push(check(a && c && a !== c, 'Erddruck-Anteile folgen der Lage aus dem Ergebnis'));
       // Ebene durch das Fersenende: gestrichelte Linie bei x = Fersenende in Erddruck-Anteilen, Kippen und Gleiten;
       // ohne Ferse keine Linie. Gleiten nennt R_d ohne Sohlkohäsion „nur Reibung“.
@@ -341,7 +414,7 @@ export function testGroups() {
         sloped.beta = 12;
         const res = solve(sloped);
         const plane = res.wall.pressurePlane;
-        const kinds = ['pressures', 'tipping', 'sliding'];
+        const kinds = ['moments', 'tipping', 'sliding'];
         const dashed = (svg) => (svg.match(/<line [^>]*stroke-dasharray="4 2.5"[^>]*\/>/g) || []).filter((l) => {
           const x1 = Number(attr(l, 'x1'));
           return x1 === Number(attr(l, 'x2')) && Number(attr(l, 'y1')) > Number(attr(l, 'y2'));
@@ -367,10 +440,287 @@ export function testGroups() {
         'Stützmauer, Wahl „Wandrücken“: keine Ebene in den drei Skizzen, Beschreibung nennt den Wandrücken'));
         const xs = backRes.wall.pressures.filter((p) => p.side === 'active' && p.lever >= backRes.wall.geometry.hFM).map((p) => p.x);
         checks.push(check(xs.length > 0 && xs.every((x) => Math.abs(x - backRes.wall.geometry.x.wallR) < 1e-9) && backRes.wall.earthLoads.betaActive === 0
-          && drawSketch('pressures', { wall: backRes.wall, model: backModel, decimals: 2 }) !== drawSketch('pressures', { wall: res.wall, model: sloped, decimals: 2 }),
+          && drawSketch('moments', { wall: backRes.wall, model: backModel, decimals: 2 }) !== drawSketch('moments', { wall: res.wall, model: sloped, decimals: 2 }),
         'Stützmauer, Wahl „Wandrücken“: Anteile am Wandrücken, Skizze anders als mit der Ebene'));
       }
       groups.push({ title: 'Lösungsskizze: Zahlen aus den Ergebnissen', checks });
+    }
+
+    // Stützmauer: Verknüpfung Rechnung ↔ Skizze (data-sk) und die neuen Bilder
+    {
+      const checks = [];
+      const variants = [
+        ['Beispiel', () => {}],
+        ['Grundwasser, Kohäsion, Gelände 10°', (m) => { m.gws = 3; m.beta = 10; m.layers[0].c = 5; m.wall.crown = 30; }],
+        ['klaffende Fuge mit Setzung', (m) => { m.wall.bR = 120; m.wall.bL = 20; m.wall.influenceDepth = 4; m.wall.Js = 0.8; }],
+        ['Setzung', (m) => { m.wall.influenceDepth = 3; m.wall.Js = 0.8; }],
+        ['Kippachse Ferse aussen', (m) => { m.wall.axis = 'heelR'; }],
+        ['Wandrücken', (m) => { m.beta = 12; m.wall.pressureOn = 'back'; }],
+        ['ohne Ferse', (m) => { m.wall.bR = 0; m.wall.bL = 200; }],
+        ['ständige Auflast', (m) => { m.qCategory = 'G'; }],
+        ['schräge Krone', (m) => { m.wall.crownDrop = 20; }],
+        ['geneigte Sohle', (m) => { Object.assign(m.wall, { soleAngle: 8, influenceDepth: 3, Js: 0.8 }); }],
+        ['Schubnocke', (m) => { Object.assign(m.wall, { keyX: 0, keyB: 60, keyT: 40 }); }],
+        ['alle neuen Formen', (m) => { Object.assign(m.wall, NEW_SHAPES); }],
+        ['alle neuen Formen, Wandneigung und Grundwasser', (m) => { Object.assign(m.wall, NEW_SHAPES); m.alpha = 10; m.gws = 2; }],
+        ['alle neuen Formen, Kippachse Ferse', (m) => { Object.assign(m.wall, NEW_SHAPES, { axis: 'heelR' }); }],
+      ];
+      const runs = {};
+      for (const [name, change] of variants) {
+        const model = exampleModel('stuetzmauer');
+        change(model);
+        const res = solve(prepare(model), { mode: 'explain' });
+        runs[name] = res;
+        const steps = res.html.split(/(?=<section class="sol-step)/).slice(1);
+        const missing = [];
+        const nested = [];
+        const noPartner = [];
+        let linked = 0;
+        for (const st of steps) {
+          const title = decode((st.match(/<span class="sol-num">\d+<\/span>([^<]*)/) || ['', ''])[1]);
+          const fig = figures(st)[0];
+          const calc = st.replace(/<figure[\s\S]*?<\/figure>/g, '');
+          const ids = skIds(calc);
+          if (!ids.length) continue;
+          linked += 1;
+          const inSvg = fig ? skIds(fig.svg) : [];
+          const lost = ids.filter((id) => !inSvg.includes(id));
+          if (lost.length) missing.push(title + ': ' + lost.join(' '));
+          // in der SVG nie ein [data-sk] in einem anderen
+          const nestedIn = (text, tag) => {
+            let hits = 0;
+            const open = [];
+            for (const t of text.matchAll(new RegExp('<' + tag + '(\\s[^>]*)?>|</' + tag + '>', 'g'))) {
+              if (t[0][1] === '/') { open.pop(); continue; }
+              const own = /\sdata-sk="/.test(t[1] || '');
+              if (own && open.some(Boolean)) hits += 1;
+              open.push(own);
+            }
+            return hits;
+          };
+          if (fig && nestedIn(fig.svg, 'g')) nested.push(title);
+          if (nestedIn(calc, 'div') || /<tr[^>]* data-sk=[^>]*>(?:(?!<\/tr>)[\s\S])*? data-sk=/.test(calc)) nested.push(title + ' (Rechnung)');
+          // jede Zeile einer Tabelle (ohne Summenzeile) hat einen Partner in der Skizze
+          for (const row of calc.matchAll(/<tr(\s[^>]*)?>\s*<td/g)) {
+            const attrs = row[1] || '';
+            if (/class="[^"]*\bsum\b/.test(attrs)) continue;
+            const id = (attrs.match(/\sdata-sk="([^"]+)"/) || [])[1];
+            if (!id || !id.split(' ').every((x) => inSvg.includes(x))) noPartner.push(title + ': ' + (id || 'Zeile ohne data-sk'));
+          }
+        }
+        checks.push(check(linked >= 9 && !missing.length, name + ': jede Id der Rechnung steht auch in der Skizze des Schritts (' + linked + ' Schritte)' + (missing.length ? ' – fehlt: ' + missing.slice(0, 3).join('; ') : '')));
+        checks.push(check(!noPartner.length, name + ': jede Tabellenzeile hat einen Partner in der Skizze' + (noPartner.length ? ' – ' + noPartner.slice(0, 3).join('; ') : '')));
+        checks.push(check(!nested.length, name + ': data-sk nicht ineinander geschachtelt' + (nested.length ? ' – ' + nested.join('; ') : '')));
+      }
+      const figOf = (name, kind) => figures(runs[name].html).find((f) => f.kind === kind);
+      // Zusatzangaben nur in <g class="sk-detail">: Hebel der Druckanteile dreistellig
+      const mom = figOf('Beispiel', 'moments');
+      const details = mom ? [...mom.svg.matchAll(/<g class="sk-detail" data-sk="(E_[^"]+)">/g)].map((m) => m[1]) : [];
+      const visible = mom ? withoutDetails(mom.svg) : '';
+      const pressureCount = runs.Beispiel.wall.pressures.filter((p) => Math.abs(p.F) > 1e-9).length;
+      checks.push(check(mom && details.length === pressureCount && !/h = \d/.test(svgText(visible)) && /h = \d+\.\d{3}/.test(svgText(mom.svg)),
+        'Momente: je Druckanteil eine Zusatzgruppe mit dem Hebel h (drei Stellen), im Ruhezustand nicht im Bild (' + details.length + ')'));
+      checks.push(check(mom && svgText(visible).includes('↻ haltend') && svgText(visible).includes('↺ kippend') && /aMauer = \d+\.\d{3}/.test(svgText(visible)),
+        'Momente: Legende ↻ haltend / ↺ kippend, Hebel der Gewichte dreistellig'));
+      // Drehpfeile um die Kippachse: zwei Bögen (einer je Drehsinn)
+      checks.push(check(mom && (mom.svg.match(/<path d="M[\d.,-]+A[\d.]+,[\d.]+ 0 0 1 /g) || []).length >= 1 && (mom.svg.match(/<path d="M[\d.,-]+A[\d.]+,[\d.]+ 0 0 0 /g) || []).length >= 1,
+        'Momente: Drehpfeile in beiden Richtungen um die Kippachse'));
+      // Kippen als Momentenwaage: Bemessungsmomente, Urteil; bei Achse hinten liegen die Gewichte auf der kippenden Seite
+      const tip = figOf('Beispiel', 'tipping');
+      const t = runs.Beispiel.wall.tipping;
+      checks.push(check(tip && svgText(tip.svg).includes('hält ↻') && svgText(tip.svg).includes('kippt ↺') && svgText(tip.svg).includes(t.MstabDesign.toFixed(2)) && svgText(tip.svg).includes(t.MdriveDesign.toFixed(2)) && svgText(tip.svg).includes('✓'),
+        'Kippen: Momentenwaage mit M_stb,d, M_dst,d und Urteil'));
+      const group = (svg, id) => {
+        const at = svg.indexOf('<g data-sk="' + id + '">');
+        return at < 0 ? '' : svg.slice(at, svg.indexOf('<g data-sk=', at + 5) < 0 ? undefined : svg.indexOf('<g data-sk=', at + 5));
+      };
+      const tipHeel = figOf('Kippachse Ferse aussen', 'tipping');
+      checks.push(check(tip && tipHeel && svgText(group(tip.svg, 'M_stb')).includes('GMauer') && !svgText(group(tip.svg, 'M_dst')).includes('GMauer')
+        && svgText(group(tipHeel.svg, 'M_dst')).includes('GMauer') && svgText(tipHeel.svg).includes('✗'), 'Kippen, Achse hinten: Gewichte auf der kippenden Seite, Urteil ✗'));
+      // Gleiten: Paar des Nachweises
+      const slide = figOf('Beispiel', 'sliding');
+      const s = runs.Beispiel.wall.sliding;
+      checks.push(check(slide && svgText(slide.svg).includes('Hd = ' + s.denominator.toFixed(2)) && svgText(slide.svg).includes('Rd = ' + s.numerator.toFixed(2)) && svgText(slide.svg).includes('Eph × 0.7') && svgText(slide.svg).includes('FG = Rd / Hd'),
+        'Gleiten: R_d gegen H_d, E_ph × 0.7, F_G = R_d / H_d'));
+      // Sohldruck: im Kern x_R, σ_m, b/6; klaffend a, b_Druck = 3a dreistellig, N beschriftet
+      const base = figOf('Beispiel', 'base');
+      const sp = runs.Beispiel.wall.soilPressure;
+      checks.push(check(base && svgText(withoutDetails(base.svg)).includes('xR = ' + sp.xR.toFixed(3)) && svgText(base.svg).includes('σm = N / b = ' + sp.sigmaMean.toFixed(2)) && svgText(base.svg).includes('b/2'),
+        'Sohldruck: x_R, b/2 und σ_m im Bild'));
+      const gapFig = figOf('klaffende Fuge mit Setzung', 'base');
+      const gp = runs['klaffende Fuge mit Setzung'].wall.soilPressure;
+      const gapText = gapFig ? svgText(withoutDetails(gapFig.svg)) : '';
+      checks.push(check(gp.gaping && gapText.includes('N = ' + gp.N.toFixed(2)) && gapText.includes('a = ' + gp.a.toFixed(3)) && gapText.includes('bDruck = 3a = ' + gp.bContact.toFixed(3)) && gapText.includes('Fuge klafft'),
+        'Sohldruck, klaffende Fuge: N, a und b_Druck = 3a (drei Stellen), „Fuge klafft“'));
+      // Setzung: neues Bild mit Einflusstiefe, Schichten und s
+      const setFig = figOf('Setzung', 'settlement');
+      const set = runs.Setzung.wall.settlement;
+      checks.push(check(setFig && svgText(setFig.svg).includes('ts = ' + set.influenceDepth.toFixed(2)) && svgText(setFig.svg).includes('s = ' + set.sCm.toFixed(2) + ' cm') && svgText(setFig.svg).includes('p = ' + set.p.toFixed(2))
+        && set.layers.every((l) => skIds(setFig.svg).includes('layer' + l.nr)), 'Setzung: Skizze mit Einflusstiefe, Sohldruck, Schichten und s'));
+      checks.push(check(!figOf('Beispiel', 'settlement'), 'Setzung: ohne Setzungsangaben kein Bild'));
+      // Abmessungen: Ebene ausgeschrieben, Δh bei geneigtem Gelände; Wandrücken ohne Ebene
+      const dimB = figOf('Grundwasser, Kohäsion, Gelände 10°', 'dimensions');
+      const raise = runs['Grundwasser, Kohäsion, Gelände 10°'].wall.pressurePlane.raise;
+      checks.push(check(dimB && svgText(dimB.svg).includes('Ebene durch das Fersenende') && svgText(dimB.svg).includes('Δh = ' + raise.toFixed(2)) && svgText(dimB.svg).includes('b′ = '),
+        'Abmessungen, Gelände geneigt: Ebene durch das Fersenende, Δh und b′'));
+      checks.push(check(dimB && /stroke-dasharray="6 2"/.test(dimB.svg), 'Abmessungen: Grundwasserspiegel als Linie'));
+      const dimBack = figOf('Wandrücken', 'dimensions');
+      checks.push(check(dimBack && svgText(dimBack.svg).includes('Wandrücken') && !svgText(dimBack.svg).includes('Ebene'), 'Abmessungen, Wahl „Wandrücken“: Wandrücken statt Ebene'));
+      // ohne Ferse: Boden hinter der Wand (beide aktiven Schichten bis unter die Sohle sichtbar)
+      const noHeel = ['dimensions', 'moments', 'tipping', 'sliding'].map((k) => figOf('ohne Ferse', k));
+      checks.push(check(noHeel.every((f) => f && /--gb-layer-1,/.test(f.svg) && /--gb-layer-2,/.test(f.svg)), 'ohne Ferse: Hinterfüllung in Abmessungen, Momente, Kippen und Gleiten gezeichnet'));
+      // Erdlast: Nummern der Teilschichten wie in den Erddruck-Schritten (1.1, 1.2), nie 1.3
+      const soilGw = figOf('Grundwasser, Kohäsion, Gelände 10°', 'soilLoad');
+      const pieces = runs['Grundwasser, Kohäsion, Gelände 10°'].wall.earthLoads.faces.filter((f) => f.piece > 0).map((f) => f.nr + '.' + f.piece);
+      checks.push(check(soilGw && pieces.length >= 2 && pieces.every((p) => ariaOf(soilGw.svg).includes('Schicht ' + p)) && !ariaOf(soilGw.svg).includes('Schicht 1.3'), 'Erdlast: Teilschichten ' + pieces.join(', ') + ' in der Beschreibung'));
+      // ---- neue Formen: schräge Krone, geneigte Sohle, Schubnocke ----
+      const textOf = (name, kind) => { const fg = figOf(name, kind); return fg ? svgText(fg.svg) : ''; };
+      // h_FL und h_FR stehen in der Skizze „Abmessungen“ (fielen früher still weg, wenn neben der Kante kein Platz war)
+      const dimNames = ['Beispiel', 'schräge Krone', 'geneigte Sohle', 'Schubnocke', 'alle neuen Formen', 'alle neuen Formen, Kippachse Ferse'];
+      const noH = dimNames.filter((n) => !(textOf(n, 'dimensions').includes('hFL = ') && textOf(n, 'dimensions').includes('hFR = ') && textOf(n, 'dimensions').includes('hFM = ')));
+      checks.push(check(!noH.length, 'Abmessungen: h_FL, h_FM und h_FR sind beschriftet' + (noH.length ? ' – fehlt bei: ' + noH.join(', ') : '')));
+      const gAll = runs['alle neuen Formen'].wall.geometry;
+      const dimAll = textOf('alle neuen Formen', 'dimensions');
+      checks.push(check(gAll.special && ['ΔhK = ', 'αs = 8°', 'Δhs = ' + gAll.drop.toFixed(2), 'DR = ', 'aN = ', 'bN = ', 'tN = ', 'TN = '].every((s) => dimAll.includes(s)),
+        'Abmessungen, alle neuen Formen: Δh_K, α_s, Δh_s, D_R, a_N, b_N, t_N und T_N im Bild'));
+      checks.push(check(['crown', 'drop', 'D_R', 'T_N', 'key'].every((id) => skIds(figOf('alle neuen Formen', 'dimensions').svg).includes(id)), 'Abmessungen, alle neuen Formen: Gruppen crown, drop, D_R, T_N, key für die Verknüpfung'));
+      checks.push(check(textOf('alle neuen Formen, Kippachse Ferse', 'dimensions').includes('Kippachse'), 'Abmessungen, Achse hinten: „Kippachse“ beschriftet'));
+      // Teilflächen: eigene Skizze für die Schubnocke, Nummern wie in der Tabelle
+      const bodyFigs = (name) => figures(runs[name].html).filter((fg) => fg.kind === 'bodies');
+      checks.push(check(bodyFigs('Beispiel').length === 2 && bodyFigs('Schubnocke').length === 3 && bodyFigs('alle neuen Formen').length === 3 && bodyFigs('schräge Krone').length === 2,
+        'Teilflächen: mit Schubnocke eine dritte Skizze (Fundament, Wand, Nocke)'));
+      const keyFig = bodyFigs('alle neuen Formen')[2];
+      const kb = runs['alle neuen Formen'].wall.bodies.key;
+      checks.push(check(keyFig && ariaOf(keyFig.svg).includes('A = ' + kb.A.toFixed(2)) && svgText(keyFig.svg).includes('xN = ' + kb.xs.toFixed(3)), 'Teilflächen, Schubnocke: A_N in der Beschreibung, x_N im Bild'));
+      // Eigengewicht: dritter Teilschwerpunkt S_N
+      checks.push(check(textOf('Schubnocke', 'weight').includes('SN') && !textOf('Beispiel', 'weight').includes('SN'), 'Eigengewicht: Teilschwerpunkt S_N nur mit Schubnocke'));
+      // Momente: Drehbögen an der Kippachse als Viertelbögen, wenn eine Druckfläche an der Achse liegt (sonst überdecken sie diese)
+      const arcs = (svg) => [...svg.matchAll(/<path d="M([\d.-]+),([\d.-]+)A([\d.]+),[\d.]+ 0 0 [01] ([\d.-]+),([\d.-]+)"/g)].map((m) => Math.hypot(m[4] - m[1], m[5] - m[2]) / (2 * m[3]));
+      const momEx = figOf('Beispiel', 'moments');
+      const momFree = figOf('ohne Ferse', 'moments');
+      checks.push(check(momEx && arcs(momEx.svg).length >= 2 && arcs(momEx.svg).every((q) => q < 0.72), 'Momente, Erdwiderstand an der Kippachse: Drehpfeile als Viertelbögen (decken die Fläche nicht zu)'));
+      // Kippen: die Resultierende des Erddrucks greift auf der Höhe y_K + Hebel an
+      const tipAll = figOf('alle neuen Formen', 'tipping');
+      checks.push(check(tipAll && svgText(tipAll.svg).includes('GMauer') && svgText(tipAll.svg).includes('GErde'), 'Kippen, alle neuen Formen: G_Mauer und G_Erde beschriftet (Schwerpunkt im Beton)'));
+      // Gleiten in der geneigten Fuge: V, H_d, N′_d, T_d, R_d und das Urteil R_d / T_d
+      const slAll = figOf('geneigte Sohle', 'sliding');
+      const sAll = runs['geneigte Sohle'].wall.sliding;
+      const slText = slAll ? svgText(slAll.svg) : '';
+      checks.push(check(sAll.inclined && ['V = ' + sAll.N.toFixed(2), 'Hd = ' + sAll.Hd.toFixed(2), 'N′d = ' + sAll.Nnormal.toFixed(2), 'Rd = ' + sAll.numerator.toFixed(2), 'αs = 8°'].every((s) => slText.includes(s))
+        && /Td = [−-]?\d/.test(slText) && ['V', 'H_d', 'N', 'T_d', 'R_d', 'F_G'].every((id) => skIds(slAll.svg).includes(id)),
+      'Gleiten, geneigte Sohle: V, H_d, N′_d, T_d, R_d und α_s im Bild, Gruppen für die Verknüpfung'));
+      checks.push(check(!svgText(figOf('Beispiel', 'sliding').svg).includes('N′d') && !svgText(figOf('Schubnocke', 'sliding').svg).includes('N′d'), 'Gleiten, waagrechte Sohle: keine Zerlegung N′_d / T_d'));
+      // Sohldruck und Setzung entlang der geneigten Sohle: N′, b′, x′_R; Lot als Hinweis auf die Drehung
+      const spI = runs['geneigte Sohle'].wall.soilPressure;
+      const baseI = figOf('geneigte Sohle', 'base');
+      const baseText = baseI ? svgText(withoutDetails(baseI.svg)) : '';
+      checks.push(check(spI.inclined && baseText.includes('N′ = ' + spI.N.toFixed(2)) && baseText.includes('b′ = ' + spI.b.toFixed(3)) && baseText.includes('x′R = ' + spI.xR.toFixed(3)) && baseText.includes('lotrecht')
+        && ariaOf(baseI.svg).includes('gedreht'), 'Sohldruck, geneigte Sohle: N′, b′, x′_R, Lot; Beschreibung nennt die Drehung'));
+      const setI = figOf('geneigte Sohle', 'settlement');
+      checks.push(check(setI && svgText(setI.svg).includes('B = b′ = ' + runs['geneigte Sohle'].wall.settlement.B.toFixed(3)) && svgText(setI.svg).includes('lotrecht'), 'Setzung, geneigte Sohle: B = b′, Lot'));
+      checks.push(check(!svgText(figOf('Beispiel', 'base').svg).includes('lotrecht') && !svgText(figOf('Beispiel', 'base').svg).includes('′'), 'Sohldruck, waagrechte Sohle: unverändert (N, b, x_R)'));
+      // alle Skizzen der neuen Formen: ohne NaN, Beschriftungen im Bild und ohne Überdeckung, in allen Stilen und auf Englisch ohne deutsche Wörter
+      {
+        const bad = [];
+        const mk = (change) => { const m = exampleModel('stuetzmauer'); change(m); return prepare(m); };
+        for (const [name, change] of variants.filter((v) => /Krone|Sohle|Schubnocke|neuen Formen/.test(v[0]))) {
+          for (const style of STYLES) {
+            for (const fg of figures(solve(mk(change), { mode: 'explain', style }).html)) {
+              if (BAD.test(fg.svg.replace(/∞/g, ''))) bad.push(name + '/' + style + '/' + fg.kind + ': NaN');
+              const tr = style === 'simple' ? labelTrouble(fg.svg) : '';
+              if (tr) bad.push(name + '/' + fg.kind + ': ' + tr);
+            }
+          }
+          setLanguage('en', { store: false });
+          for (const fg of figures(solve(mk(change), { mode: 'explain' }).html)) {
+            const words = svgText(fg.svg) + ' ' + ariaOf(fg.svg);
+            const hit = words.match(GERMAN);
+            if (hit) bad.push(name + '/' + fg.kind + ' (EN): „' + hit[0] + '“');
+          }
+          setLanguage('de', { store: false });
+        }
+        checks.push(check(!bad.length, 'neue Formen: alle Skizzen ohne NaN, Beschriftungen frei und im Bild, Englisch ohne deutsche Wörter' + (bad.length ? ' – ' + bad.slice(0, 6).join('; ') : '')));
+      }
+      void momFree;
+      groups.push({ title: 'Lösungsskizze: Stützmauer – Verknüpfung Rechnung ↔ Skizze und neue Bilder', checks });
+    }
+
+    // Verknüpfung Rechnung ↔ Skizze (Entscheid 9): jede Zeile mit data-sk findet ihren Teil in der Skizze desselben
+    // Schritts; in der SVG sind die Teile nicht geschachtelt; Zusatzangaben (sk-detail) stehen nicht in der Beschreibung
+    {
+      const checks = [];
+      const idsOf = (text) => [...text.matchAll(/ data-sk="([^"]+)"/g)].flatMap((x) => x[1].split(' '));
+      const nested = (svg) => {
+        let depth = 0;
+        const stack = [];
+        for (const t of svg.matchAll(/<g\b([^>]*)>|<\/g>/g)) {
+          if (t[0] === '</g>') { if (stack.pop()) depth--; continue; }
+          const marked = / data-sk=/.test(t[1]);
+          if (marked && depth > 0) return true;
+          stack.push(marked);
+          if (marked) depth++;
+        }
+        return false;
+      };
+      const models = [...EXAMPLES.filter((e) => e.model.mode !== 'wall').map((e) => [e.id, exampleModel(e.id)]), ...EDGE_CASES.filter((e) => !e.id.startsWith('mauer')).map((e) => [e.id, edgeModel(e)])];
+      let linked = 0;
+      for (const [id, model] of models) {
+        for (const mode of ['overview', 'explain']) {
+          const steps = solve(model, { mode }).html.split('<section class="sol-step').slice(1);
+          const trouble = [];
+          for (const st of steps) {
+            const fig = st.match(/<figure class="sol-sk"[^>]*>([\s\S]*?)<\/figure>/);
+            if (!fig) continue;
+            const rows = new Set(idsOf(st.replace(fig[0], '')));
+            const inSvg = new Set(idsOf(fig[1]));
+            const missing = [...rows].filter((r) => !inSvg.has(r));
+            if (missing.length) trouble.push(`${(fig[0].match(/data-sk="(\w+)"/) || [])[1]}: ${missing.join(',')} fehlt im Bild`);
+            if (nested(fig[1])) trouble.push('geschachtelte data-sk im Bild');
+            if (rows.size && inSvg.size) linked++;
+          }
+          checks.push(check(!trouble.length, `${id} (${mode}): jede Zeile mit data-sk hat ihren Teil in der Skizze${trouble.length ? ` – ${trouble.slice(0, 3).join('; ')}` : ''}`));
+        }
+      }
+      checks.push(check(linked > 40, `verknüpfte Schritte: ${linked}`));
+      const wet = solve(exampleModel('kohaesion-gws'));
+      const wf = figures(wet.html).find((f) => f.kind === 'water');
+      checks.push(check(wf && /<g class="sk-detail" data-sk="W">/.test(wf.svg) && ['hw', 'w', 'W'].every((k) => idsOf(wf.svg).includes(k)), 'Wasserdruck: Teile hw, w, W; z_w als Zusatzangabe (sk-detail)'));
+      const pf = figures(wet.html).find((f) => f.kind === 'polygon');
+      const poly = wet.ep.polygon.active;
+      const all = ((Math.atan2(poly.Ev, poly.Eh) * 180) / Math.PI).toFixed(2);
+      checks.push(check(pf && ['theta', 'thetaAll', 'W', 'Ev', 'E'].every((k) => idsOf(pf.svg).includes(k)) && svgText(pf.svg).includes(`${poly.theta.toFixed(2).replace(/\.?0+$/, '')}°`) && ariaOf(pf.svg).includes(`${all.replace(/\.?0+$/, '')}°`),
+        `Krafteck mit Wasser: beide Winkel im Bild (θ_Boden = ${poly.theta.toFixed(2)}°, θ_ges = ${all}°)`));
+      const sheet = solve(exampleModel('spundwand-anker'));
+      const sf = figures(sheet.html);
+      const table = sf.find((f) => f.kind === 'sheetTable');
+      // Tabellenschema: leere Zellen, nur die eingegebenen (erfundenen) Beiwerte – keine weiteren Zahlen mit Komma
+      const numbers = table ? (svgText(table.svg).match(/\d+\.\d+/g) || []) : ['?'];
+      checks.push(check(table && numbers.every((n) => ['1.37', '0.183', '0.29', '32.5'].includes(n)) && /Case 3|Fall 3/.test(svgText(table.svg)), `Tabellenschema: nur die eingegebenen Beiwerte und φ im Bild (${numbers.join(', ')})`));
+      const mom = sf.find((f) => f.kind === 'sheetMoment');
+      checks.push(check(mom && /qualitativ/.test(svgText(mom.svg)) && /qualitativ/.test(ariaOf(mom.svg)) && ariaOf(mom.svg).includes(sheet.sheetPile.M.toFixed(2)), 'Momentenskizze: Vermerk „qualitativ“ im Bild und in der Beschreibung'));
+      const hs = sf.find((f) => f.kind === 'sheetHeight');
+      checks.push(check(hs && /p = 10 kN\/m²/.test(svgText(hs.svg)), 'Fiktive Höhe: Auflast p im Bild beschriftet (nicht nur in der Beschreibung)'));
+      const q25 = exampleModel('spundwand-frei');
+      q25.q = 25;
+      const hq = figures(solve(q25).html).find((f) => f.kind === 'sheetHeight');
+      checks.push(check(hq && /p = 25 kN\/m²/.test(svgText(hq.svg)) && /p\/γ = 1\.32 m/.test(svgText(hq.svg)), 'Fiktive Höhe, q = 25: p und p/γ = 1.32 m im Bild'));
+      const emb = sf.filter((f) => f.kind === 'embedment');
+      checks.push(check(emb.length === 2 && /Lerf = /.test(svgText(emb[0].svg)) && /LProfil = /.test(svgText(emb[1].svg)) && /Tmassg = /.test(svgText(emb[1].svg)), 'Einbindetiefe: L_erf, T_massg und L_Profil wie im Lösungsweg'));
+      const hv = sf.find((f) => f.kind === 'heave');
+      checks.push(check(hv && /G′ = [\d.]+ kN\/m²/.test(svgText(hv.svg)) && /γw · hw = [\d.]+ kN\/m²/.test(svgText(hv.svg)), 'Grundbruch: G′ mit Einheit gegen γ_w · h_w'));
+      const prof = sf.find((f) => f.kind === 'sheetProfile');
+      checks.push(check(prof && (svgText(prof.svg).match(/(?<!\d)\d{1,2} %/g) || []).length === 3, 'Profilvorschlag: Ausnutzung je Stahlsorte als Balken mit Prozentzahl'));
+      // Urteil der Nachweise an der Zeile (für die Leiste der Skizze): data-verdict = ok | fail
+      const verdicts = (html) => [...html.matchAll(/data-sk="([^"]+)" data-verdict="(ok|fail)"/g)].map((x) => `${x[1]}:${x[2]}`);
+      const pasV = verdicts(solve(exampleModel('passiv')).html);
+      checks.push(check(pasV.length === 1 && /^Eph Eah:(ok|fail)$/.test(pasV[0]), `Nachweis Erdwiderstand: Urteil an der Zeile (${pasV.join(', ')})`));
+      const shV = verdicts(sheet.html);
+      checks.push(check(shV.some((v) => v === `G W:${sheet.sheetPile.hydraulic.ok ? 'ok' : 'fail'}`) && shV.some((v) => v.startsWith('Tin:')), `Spundwand: Urteil bei F ≥ F_min und bei T ≥ T_erf (${shV.join(', ')})`));
+      const shallow = exampleModel('spundwand-anker');
+      shallow.T = 0.5;
+      const lowV = verdicts(solve(shallow).html);
+      checks.push(check(lowV.includes('Tin:fail'), `Spundwand mit zu kleinem T: Urteil „fail“ (${lowV.join(', ')})`));
+      groups.push({ title: 'Lösungsskizze: Verknüpfung mit der Rechnung, neue Skizzen', checks });
     }
 
     // Anfangs aufgeklappt; zugeklappt bleibt zugeklappt
@@ -430,7 +780,7 @@ export function testGroups() {
       const soilFig = figures(soil)[0];
       checks.push(check(soilFig && rowsNo(soil) === res.wall.earthLoads.faces.length && badges(soilFig.svg) === rowsNo(soil), `Erdlast: ${rowsNo(soil)} Erdkörper in Tabelle und Bild`));
       const mom = figures(stepOf('moments'))[0];
-      const levers = res.wall.moments.rows.filter((r) => Math.abs(r.F) > 1e-9).map((r) => Math.abs(r.lever).toFixed(2));
+      const levers = res.wall.moments.rows.filter((r) => Math.abs(r.F) > 1e-9).map((r) => Math.abs(r.lever).toFixed(3));
       checks.push(check(mom && levers.every((t) => ariaOf(mom.svg).includes(t)), `Momente: Hebel ${levers.join(', ')} in der Beschreibung`));
       const names = ['G_{Mauer}', 'G_{Erde}', 'G_q', 'E_{ah1}', 'E_{ph1}'];
       checks.push(check(mom && ['Mauer', 'Erde', 'ah1', 'ph1'].every((t) => svgText(mom.svg).includes(t)), `Momente: Namen der Teile im Bild (${names.join(', ')})`));
@@ -442,6 +792,44 @@ export function testGroups() {
       noQ.q = 0;
       checks.push(check(!figures(solve(noQ).html).some((f) => f.kind === 'surcharge'), 'ohne Auflast keine Skizze der Auflast'));
       groups.push({ title: 'Lösungsskizze: Stützmauer, Teile wie in den Tabellen', checks });
+    }
+    // Das Ergebnis des Schritts steht im Bild, auch wenn es eng wird (Fable-Prüfung 06.12.2026: „E = …“ fehlte in dünnen
+    // Schichten, E_v bei kurzem Pfeil, E_v und E mit Wasser, E_ph neben θ)
+    {
+      const checks = [];
+      const runs = [['start'], ['kohaesion-gws'], ['passiv'], ['ruhedruck'], ['start', { alpha: 10, beta: 15, q: 20 }], ['passiv', { alpha: 10, beta: 15, alphaP: -10, betaP: -10 }]];
+      for (const [id, patch] of runs) {
+        const model = exampleModel(id);
+        Object.assign(model, patch || {});
+        const figs = figures(solve(model, { mode: 'explain' }).html);
+        const name = `${id}${patch ? ` ${JSON.stringify(patch)}` : ''}`;
+        const layers = figs.filter((f) => f.kind === 'layer' && f.svg.includes('<g data-sk="E">'));
+        const noE = layers.filter((f) => !/E(?:ah|ph|0,)[\d.]+ = \d/.test(svgText(withoutDetails(f.svg))));
+        checks.push(check(layers.length && !noE.length, `${name}: jede Schichtskizze mit Resultierender nennt „E_ah1 = …“ mit Zeiger wie in der Formel (${layers.length - noE.length}/${layers.length})`));
+        const polys = figs.filter((f) => f.kind === 'polygon');
+        const short = polys.filter((f) => {
+          const t = svgText(withoutDetails(f.svg));
+          return !(/E[ap0]h(,\S+)? = /.test(t) && /E[ap0]v = /.test(t) && /E[ap0] = [\d−-]/.test(t) && /θ/.test(t));
+        });
+        checks.push(check(!short.length, `${name}: jedes Krafteck nennt E_h, E_v, E und θ (${polys.length - short.length}/${polys.length})`));
+      }
+      // Ruhedruck: K₀ hängt nur von φ ab – keine Nullwinkel α, β im Bild
+      const rest = figures(solve(exampleModel('ruhedruck'), { mode: 'explain' }).html).filter((f) => f.kind === 'coef');
+      checks.push(check(rest.length && rest.every((f) => !/[αβ] = 0°/.test(svgText(f.svg)) && /K0 hängt nur von φ ab/.test(svgText(f.svg))),
+        'Ruhedruck: Beiwertskizze ohne „α = 0°, β = 0°“, dafür „K₀ hängt nur von φ ab“'));
+      // Kohäsion (Fable-Prüfung O2): nicht massgebende Linien (brutto, min) tragen ihre Ordinaten nur beim Hervorheben,
+      // „netto“ steht in der Fläche, die Ergebniszahlen bleiben sichtbar
+      for (const id of ['start', 'kohaesion-gws']) {
+        const nets = figures(solve(exampleModel(id), { mode: 'explain' }).html).filter((f) => f.kind === 'layer' && /<g data-sk="net">/.test(f.svg));
+        const ok = nets.length && nets.every((f) => {
+          const shown = svgText(withoutDetails(f.svg));
+          const ghostE = /<g class="sk-detail" data-sk="e">/.test(f.svg);
+          const ghostMin = !/<g data-sk="min">/.test(f.svg) || /<g class="sk-detail" data-sk="min">/.test(f.svg);
+          return ghostE && ghostMin && /netto/.test(shown) && /E(?:ah|ph|0,)[\d.]+ = \d/.test(shown) && (shown.match(/\d+\.\d\d/g) || []).length >= 4;
+        });
+        checks.push(check(ok, `${id}: Schichtskizze mit Kohäsion – Ordinaten von brutto/min nur beim Hervorheben, „netto“ und E sichtbar (${nets.length} Skizzen)`));
+      }
+      groups.push({ title: 'Lösungsskizze: Ergebnis des Schritts steht im Bild', checks });
     }
   } finally {
     closed.forEach((key) => setSketchOpen(key, true));

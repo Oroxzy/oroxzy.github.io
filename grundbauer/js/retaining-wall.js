@@ -1,5 +1,5 @@
 // Stützmauer (Winkelstützmauer): Geometrie, Schwerpunkte, Erdlasten, Kippen, Gleiten, Sohldruck, Setzung.
-// Port der Desktop-App: StuetzwandBerechnung.xojo_code (:1-2222, ohne Debug, ohne Optimierer, ohne Sohlenneigung),
+// Port der Desktop-App: StuetzwandBerechnung.xojo_code (:1-2222, ohne Debug, ohne Optimierer),
 // StuetzwandPolygon.xojo_code, StuetzwandEingabe.xojo_code (:110-224), StuetzwandNachweisWorkflow.xojo_code (:36-73),
 // AuflastKategorien.xojo_code. Läuft ohne DOM. Schema des Ergebnisses: docs/web/schema-stuetzmauer.md.
 //
@@ -11,6 +11,16 @@
 // Intern wird wie in der Desktop-App in cm gerechnet, im Zeichnungssystem des Desktop-Canvas mit Massstab 1:
 // x nach rechts (zur Erdseite), y nach UNTEN, Ursprung links unten am Fundament (Sporn-Ecke an der Sohle).
 // Nach aussen gibt das Modul Meter mit y nach OBEN aus (siehe toM / schema-stuetzmauer.md).
+//
+// Nur Web – neue Formen (Standard 0 = die bisherige Form, dann sind alle Ergebnisse unverändert):
+//   wall.crownDrop  schräge Mauerkrone: die vordere obere Ecke liegt um crownDrop [cm] tiefer als die hintere
+//   wall.soleAngle  geneigte Sohle α_s [°]: die Sohle dreht um die untere Spornecke (Ursprung), die Ferse liegt um
+//                   b·tan α_s tiefer. Erddruck aktiv bis zur Fersenunterkante, passiv bis zur Spornunterkante; Kippen um
+//                   die untere Spornecke (Hebel der waagrechten Kräfte ab der Achshöhe); Gleiten in der schiefen Fuge
+//                   (N′ = V·cos α_s + H·sin α_s, T = H·cos α_s − V·sin α_s); Sohldruck auf b′ = b / cos α_s
+//   wall.keyX/keyB/keyT  Schubnocke unter der Sohle (Vorderseite ab der Spornspitze, Breite, Tiefe; Unterseite parallel
+//                   zur Sohle): Gewicht zählt zur Mauer, Erdwiderstand reicht bis zur Nockenunterkante (vorn), Reibung
+//                   und Sohldruck in der Sohle wie ohne Nocke
 
 import { activeLayers, jsPermille, LIMITS } from './model.js';
 
@@ -89,16 +99,40 @@ export function wallPressurePlane(model) {
   const heelPossible = w.bR > WALL_AXIS_MIN_CM && run > 1e-6;
   const heel = heelPossible && route === 'heel';
   const raise = heel ? Math.round(run * Math.tan(beta * RAD) * 1e9) / 1e9 : 0;
+  // geneigte Sohle: die Ebene reicht bis zur Fersenunterkante, drop tiefer als die Spornspitze
+  const drop = g.drop > 0 ? Math.round(g.drop * 1e7) / 1e9 : 0;
   return {
     route, heel, heelPossible, x: clean((heel ? g.xR : g.terrainR.x) / 100), run: heel ? run : 0, beta: heel ? beta : 0,
-    raise: clean(raise), top: clean(-raise), alpha: heel ? 0 : model.alpha, height: D + raise,
+    raise: clean(raise), top: clean(-raise), alpha: heel ? 0 : model.alpha, height: D + raise + drop, drop,
+  };
+}
+
+// Tiefen unter der Spornspitze [m]: Fersenunterkante (drop) und Nockenunterkante vorn (key), je 0 ohne die Form
+export function wallLowPoints(model) {
+  const w = model && model.wall;
+  const none = { drop: 0, key: 0 };
+  if (!w || typeof w !== 'object') return none;
+  const keys = ['bL', 'bW', 'bR'];
+  if (!keys.every((key) => finite(w[key]))) return none;
+  const g = shapeExtras(w);
+  return {
+    drop: g.drop > 0 ? Math.round(g.drop * 1e7) / 1e9 : 0,
+    key: g.key ? Math.round(g.key.low * 1e7) / 1e9 : 0,
   };
 }
 
 // Optionen für computeEarthPressure (earth-pressure.js) in der Betriebsart Stützmauer: T aus der Geometrie und die Ebene
+// Geneigte Sohle: aktive Unterkante = Fersenunterkante; Schubnocke: passive Unterkante = Nockenunterkante (vorn).
 export function wallEarthPressureOptions(model) {
   const plane = wallPressurePlane(model);
-  return plane ? { T: wallEmbedment(model), plane } : { T: wallEmbedment(model) };
+  const options = plane ? { T: wallEmbedment(model), plane } : { T: wallEmbedment(model) };
+  const D = wallBaseDepth(model);
+  if (D !== null && finite(model.H)) {
+    const low = wallLowPoints(model);
+    if (low.drop > 0) options.activeBottom = Math.max(model.H, D + low.drop);
+    if (low.key > 0) options.passiveBottom = Math.max(model.H, D + low.key);
+  }
+  return options;
 }
 
 // ---------- Kippachse (:77-158) ----------
@@ -290,12 +324,35 @@ function validate(model, errors) {
     err('wallValueNegative', 'wall.crown', { field: 'crown' });
     parsed = false;
   }
+  // Neue Formen (nur Web); fehlende Felder gelten als 0
+  const given = (value) => value !== undefined && value !== null;
+  if (given(w.crownDrop) && !finite(w.crownDrop)) {
+    err('wallShapeValueInvalid', 'wall.crownDrop', { field: 'crownDrop' });
+    parsed = false;
+  }
+  if (given(w.soleAngle) && !(finite(w.soleAngle) && w.soleAngle >= 0 && w.soleAngle <= LIMITS.soleAngle[1])) {
+    err('wallSoleAngleInvalid', 'wall.soleAngle', { min: LIMITS.soleAngle[0], max: LIMITS.soleAngle[1] });
+    parsed = false;
+  }
+  for (const key of ['keyX', 'keyB', 'keyT']) {
+    if (given(w[key]) && !(finite(w[key]) && w[key] >= 0)) {
+      err('wallValueNegative', `wall.${key}`, { field: key });
+      parsed = false;
+    }
+  }
   if (parsed) {
     // ValidiereWandGeometrie (:203-224)
     if (w.bWtop > w.bW) err('wallTopWiderThanBottom', 'wall.bWtop');
     if (w.hFL > w.hFM) err('wallFootLeftTooHigh', 'wall.hFL');
     if (w.hFR > w.hFM) err('wallFootRightTooHigh', 'wall.hFR');
     if (w.bL + w.bW + w.bR <= 0) err('wallFootWidthZero', 'wall.bL');
+    // schräge Krone: die vordere Wandkante braucht eine Höhe
+    if (finite(w.crownDrop) && w.crownDrop >= w.hW + Math.max(0, w.crown || 0)) err('wallCrownDropTooLarge', 'wall.crownDrop');
+    // Schubnocke: mit Tiefe braucht sie eine Breite und liegt ganz unter der Sohle
+    if (w.keyT > 0) {
+      if (!(w.keyB > 0)) err('wallKeyWidthZero', 'wall.keyB');
+      else if ((w.keyX || 0) + w.keyB > w.bL + w.bW + w.bR + 1e-6) err('wallKeyOutsideBase', 'wall.keyX');
+    }
   }
   if (!finite(model.alpha) || Math.abs(Math.cos(model.alpha * RAD)) <= 1e-9) err('wallAlphaInvalid', 'alpha');
   if (!(finite(model.q) && model.q >= 0)) err('wallSurchargeInvalid', 'q'); // ValidiereAuflast (:227)
@@ -306,24 +363,50 @@ function validate(model, errors) {
 
 // ---------- Geometrie (BerechneGeometriePunkte :391-517, FundamentPolygon :1597, WandPolygon :1650) ----------
 
+// Geneigte Sohle und Schubnocke (cm, y nach unten): tanS, drop = Absenkung der Fersenunterkante, key = Nocke oder null
+// { x1, x2, t, low (Unterkante vorn unter der Spornspitze), poly }. Die Sohle liegt bei y = x · tanS.
+function shapeExtras(w) {
+  const xR = w.bL + w.bW + w.bR;
+  const soleAngle = finite(w.soleAngle) && w.soleAngle > 0 ? w.soleAngle : 0;
+  const tanS = soleAngle > 0 ? Math.tan(soleAngle * RAD) : 0;
+  const drop = xR * tanS;
+  let key = null;
+  if (finite(w.keyT) && w.keyT > 0 && finite(w.keyB) && w.keyB > 0) {
+    const x1 = finite(w.keyX) && w.keyX > 0 ? w.keyX : 0;
+    const x2 = x1 + w.keyB;
+    const low = x1 * tanS + w.keyT;
+    key = { x1, x2, t: w.keyT, low, poly: [P(x1, x1 * tanS), P(x2, x2 * tanS), P(x2, x2 * tanS + w.keyT), P(x1, low)] };
+  }
+  return { soleAngle, tanS, drop, key };
+}
+
 function buildGeometry(w, alphaDeg) {
   const alpha = alphaDeg * RAD;
   const crown = Math.max(0, w.crown || 0);
+  const crownDrop = finite(w.crownDrop) ? w.crownDrop : 0;
   const xML = w.bL;
   const xMR = w.bL + w.bW;
   const xR = w.bL + w.bW + w.bR;
   const hTotal = w.hW + crown; // WandGesamthoeheCm
-  const footing = [P(0, 0), P(0, -w.hFL), P(xML, -w.hFM), P(xMR, -w.hFM), P(xR, -w.hFR), P(xR, 0)];
+  const extras = shapeExtras(w);
+  const footing = [P(0, 0), P(0, -w.hFL), P(xML, -w.hFM), P(xMR, -w.hFM), P(xR, -w.hFR), P(xR, extras.drop)];
   const lowL = P(xML, -w.hFM);
   const lowR = P(xMR, -w.hFM);
   const length = hTotal / Math.cos(alpha); // WandHoehenVektor
   const topR = P(lowR.x + Math.sin(alpha) * length, lowR.y - Math.cos(alpha) * length);
-  const topL = P(topR.x - w.bWtop, topR.y);
+  // schräge Krone: die vordere obere Ecke liegt um crownDrop tiefer (y nach unten); der Überstand gilt an der Erdseite
+  const topL = P(topR.x - w.bWtop, topR.y + crownDrop);
   const t = hTotal > 0 ? crown / hTotal : 0; // SetzeGelaendeStartpunkt
   const terrainR = P(topR.x + t * (lowR.x - topR.x), topR.y + t * (lowR.y - topR.y));
-  const terrainL = P(topL.x + t * (lowL.x - topL.x), topL.y + t * (lowL.y - topL.y));
+  let terrainL = P(topL.x + t * (lowL.x - topL.x), topL.y + t * (lowL.y - topL.y));
+  if (crownDrop !== 0) {
+    // Wandvorderseite auf Geländehöhe; liegt die vordere Ecke tiefer als das Gelände, die Ecke selbst
+    const span = lowL.y - topL.y;
+    const tF = span > 1e-9 ? Math.max(0, Math.min(1, (terrainR.y - topL.y) / span)) : 0;
+    terrainL = P(topL.x + tF * (lowL.x - topL.x), topL.y + tF * (lowL.y - topL.y));
+  }
   const wall = topR.x >= topL.x ? [lowL, lowR, topR, topL] : [lowL, lowR, topL, topR];
-  return { w, alphaDeg, crown, xML, xMR, xR, hTotal, footing, wall, lowL, lowR, topL, topR, terrainL, terrainR };
+  return { w, alphaDeg, crown, crownDrop, xML, xMR, xR, hTotal, footing, wall, lowL, lowR, topL, topR, terrainL, terrainR, ...extras };
 }
 
 // Rechteckfall für den Lösungsweg (StuetzwandSchwerpunktAusgabe.IstZweiRechteckForm :144)
@@ -331,6 +414,7 @@ function isTwoRectangles(w, alphaDeg) {
   const tol = 0.0001;
   const b = w.bL + w.bW + w.bR;
   if (b <= tol || w.hFM <= tol || w.bW <= tol || w.hW + Math.max(0, w.crown || 0) <= tol) return false;
+  if (Math.abs(w.crownDrop || 0) > tol || Math.abs(w.soleAngle || 0) > tol) return false; // schräge Krone, geneigte Sohle
   return Math.abs(alphaDeg) <= tol && Math.abs(w.hFL - w.hFM) <= tol && Math.abs(w.hFR - w.hFM) <= tol && Math.abs(w.bW - w.bWtop) <= tol;
 }
 
@@ -499,8 +583,10 @@ function pressureStart(eTop, eBottom, sigmaC, h) {
   return Math.max(0, Math.min(h, h * ((sigmaC - eTop) / (eBottom - eTop))));
 }
 
-// Liste der horizontalen Druckanteile mit Hebel zur Sohle. Alle Kippachsen liegen in der Sohle (y = 0), der Hebel ist
-// deshalb für jede Achse gleich: Höhe des Angriffspunkts über der Sohle = D − z (HebelarmZurKippachse :335).
+// Liste der horizontalen Druckanteile mit Hebel zur Sohle. Alle Kippachsen liegen in der Sohle; ohne Sohlenneigung
+// (y = 0) ist der Hebel für jede Achse gleich: Höhe des Angriffspunkts über der Sohle = D − z (HebelarmZurKippachse
+// :335). Mit geneigter Sohle liegt die Achse bei x_K um at.axisDrop = x_K · tan α_s tiefer: Hebel = D − z + axisDrop
+// (ab der Achshöhe); y bleibt die Höhe über der Spornspitze. Anteile unter der Achse bekommen einen negativen Hebel.
 // z zählt ab OK Gelände an der Wand, auch auf der Ebene durch das Fersenende (dort beginnt die oberste Schicht bei
 // z = −Δh). Abweichung vom Desktop: Aus dem Rechteck jeder aktiven Teilschicht wird der Anteil der Auflast K·q·h als
 // eigener Anteil (type 'surcharge') gezeigt; er bekommt im Nachweis den Faktor der Auflast statt γ_E.
@@ -510,16 +596,17 @@ function pressureContributions(ep, D, options, errors, warnings, at = {}) {
   let broken = false;
   const q = finite(at.q) && at.q > 0 ? at.q : 0;
   const xAt = typeof at.x === 'function' ? at.x : () => null;
+  const axisDrop = finite(at.axisDrop) && at.axisDrop > 0 ? at.axisDrop : 0;
   const add = (item) => {
     if (!finite(item.F) || !finite(item.z)) {
       broken = true;
       return;
     }
     if (Math.abs(item.F) <= FORCE_MIN) return;
-    item.lever = D - item.z;
-    item.y = item.lever;
+    item.y = D - item.z;
+    item.lever = axisDrop > 0 ? item.y + axisDrop : item.y;
     item.M = (item.resisting ? 1 : -1) * item.F * item.lever; // ErzeugeDruckbeitrag :212
-    item.x = item.side === 'passive' ? 0 : xAt(item.lever);
+    item.x = item.side === 'passive' ? 0 : xAt(item.y);
     list.push(item);
   };
   const base = (part, side) => ({ side, layerId: part.layerId ?? null, nr: part.nr ?? 0, piece: part.piece ?? 0, top: part.top, bottom: part.bottom, h: part.h });
@@ -666,21 +753,33 @@ export function wallTippingValues({
   };
 }
 
+// soleAngle α_s > 0 (geneigte Sohle, Ferse tiefer): Die Kräfte werden normal und parallel zur Sohle zerlegt. V = N
+// (lotrecht), H_d = γ_E·E + γ_Q·E_q + γ_W·E_w − γ_E,inf·E_p (waagrecht, wie der Nenner ohne Neigung):
+//   N′ = V·cos α_s + H_d·sin α_s,  T_d = H_d·cos α_s − V·sin α_s,  R_d = 0.8·N′·tan φ/γ_φ (+ c/γ_c·b′),  F_G = R_d / T_d.
+// Ohne Neigung ist N′ = N und T_d = H_d (Ergebnis unverändert).
 export function wallSlidingValues({
   N, EAct, EPass, phi, cDotL, ECoh = 0, ESurcharge = 0, EWater = 0, friction = WALL_FRICTION_FACTOR,
   gammaE = 1.35, gammaEInf = WALL_GAMMA_E_INF, gammaPhi = 1.2, gammaQ = WALL_GAMMA_Q, gammaW = WALL_GAMMA_WATER_SLIDING,
+  soleAngle = 0,
 }) {
   const tanPhi = Math.tan(phi * RAD);
-  const Rfriction = friction * N * (tanPhi / gammaPhi);
   const Rcohesion = cDotL > 0 ? cDotL : 0;
-  const numerator = Rfriction + Rcohesion;
   const d = drivingParts(EAct, ESurcharge, EWater, ECoh);
   const EActNet = d.earthNet + d.surchargeNet + d.water;
-  const denominator = gammaE * d.earthNet + gammaQ * d.surchargeNet + gammaW * d.water - gammaEInf * EPass;
+  const Hd = gammaE * d.earthNet + gammaQ * d.surchargeNet + gammaW * d.water - gammaEInf * EPass;
+  const inclined = finite(soleAngle) && soleAngle > 0;
+  const cosS = inclined ? Math.cos(soleAngle * RAD) : 1;
+  const sinS = inclined ? Math.sin(soleAngle * RAD) : 0;
+  const Nnormal = inclined ? Math.max(0, N * cosS + Hd * sinS) : N;
+  const Td = inclined ? Hd * cosS - N * sinS : Hd;
+  const Rfriction = friction * Nnormal * (tanPhi / gammaPhi);
+  const numerator = Rfriction + Rcohesion;
+  const denominator = Td;
   const trivial = denominator <= 0;
   return {
     tanPhi, Rfriction, Rcohesion, numerator, EEarth: d.earth, EEarthNet: d.earthNet, ESurchargeNet: d.surchargeNet, EWaterNet: d.water,
     EActNet, denominator, trivial, F: trivial ? WALL_NO_DRIVE : numerator / denominator,
+    inclined, soleAngle: inclined ? soleAngle : 0, Hd, Nnormal, Td,
   };
 }
 
@@ -765,7 +864,9 @@ export function computeWall(model, ep, options = {}) {
   const axisKey = wallAxisWithFallback(w, w.axis);
   if (axisKey !== w.axis) warnings.push({ code: 'wallAxisFallback', params: { from: w.axis, to: axisKey } });
   const xAxisCm = axisXcm(w, axisKey);
-  result.axis = { key: axisKey, requested: w.axis, fallback: axisKey !== w.axis, x: xAxisCm / 100, y: 0 };
+  // geneigte Sohle: die Achse liegt auf der Sohle, um x_K · tan α_s tiefer als die Spornspitze
+  const axisDrop = g.tanS > 0 ? (xAxisCm * g.tanS) / 100 : 0;
+  result.axis = { key: axisKey, requested: w.axis, fallback: axisKey !== w.axis, x: xAxisCm / 100, y: clean(-axisDrop) };
 
   // Geometrie in m (y nach oben, Ursprung links unten an der Sohle)
   const ySole = finite(model.H) ? D - model.H : null; // Gelände der passiven Seite als y
@@ -780,17 +881,31 @@ export function computeWall(model, ep, options = {}) {
     wallTop: { left: toM(g.topL), right: toM(g.topR) },
     terrainAtWall: { left: toM(g.terrainL), right: toM(g.terrainR) },
     rectangles: isTwoRectangles(w, model.alpha),
+    // neue Formen: schräge Krone, geneigte Sohle (b′ = Länge der Sohle, drop = Absenkung der Ferse), Schubnocke
+    crownDrop: g.crownDrop / 100, soleAngle: g.soleAngle, drop: g.drop / 100,
+    bSlope: g.soleAngle > 0 ? b / Math.cos(g.soleAngle * RAD) : b,
+    sole: [toM(P(0, 0)), toM(P(g.xR, g.drop))],
+    key: g.key ? { x: g.key.x1 / 100, b: (g.key.x2 - g.key.x1) / 100, t: g.key.t / 100, low: g.key.low / 100, points: polyM(g.key.poly) } : null,
+    special: g.soleAngle > 0 || Boolean(g.key) || g.crownDrop !== 0,
   };
+  result.geometry.y.heelBase = clean(-g.drop / 100);
+  result.geometry.y.keyBase = g.key ? clean(-g.key.low / 100) : null;
+  result.geometry.y.wallTopFront = clean(-g.topL.y / 100);
+  result.geometry.y.low = clean(-Math.max(g.drop, g.key ? Math.max(g.key.low, g.key.x2 * g.tanS + g.key.t) : 0) / 100);
 
   // Betonkörper (SchwerpunktWerte :1336, StuetzwandLastbeitrag :1071)
   const cF = centroid(g.footing);
   const cW = centroid(g.wall);
-  const A = cF.A + cW.A;
-  const cT = { A, xs: A > 0 ? (cF.xs * cF.A + cW.xs * cW.A) / A : 0, ys: A > 0 ? (cF.ys * cF.A + cW.ys * cW.A) / A : 0 };
+  const cK = g.key ? centroid(g.key.poly) : null; // Schubnocke: zählt zur Mauer
+  const A = cK ? cF.A + cW.A + cK.A : cF.A + cW.A;
+  const cT = cK
+    ? { A, xs: A > 0 ? (cF.xs * cF.A + cW.xs * cW.A + cK.xs * cK.A) / A : 0, ys: A > 0 ? (cF.ys * cF.A + cW.ys * cW.A + cK.ys * cK.A) / A : 0 }
+    : { A, xs: A > 0 ? (cF.xs * cF.A + cW.xs * cW.A) / A : 0, ys: A > 0 ? (cF.ys * cF.A + cW.ys * cW.A) / A : 0 };
   result.bodies = {
     gamma: WALL_GAMMA_CONCRETE,
     footing: bodyOut('footing', g.footing, cF, xAxisCm),
     wall: bodyOut('wall', g.wall, cW, xAxisCm),
+    key: cK ? bodyOut('key', g.key.poly, cK, xAxisCm) : null,
     total: bodyOut('concrete', null, cT, xAxisCm),
   };
 
@@ -855,8 +970,11 @@ export function computeWall(model, ep, options = {}) {
     const yCm = -lever * 100;
     return lever * 100 >= w.hFM - 1e-9 ? wallEdgeXAtY(g, yCm, true) / 100 : g.xR / 100;
   };
-  const pressures = pressureContributions(ep, D, options, errors, warnings, { q: ep.q, x: xAt });
+  const pressures = pressureContributions(ep, D, options, errors, warnings, { q: ep.q, x: xAt, axisDrop });
   result.pressures = pressures;
+  // Geneigte Sohle, Schubnocke: Druckanteile unter der Kippachse haben einen negativen Hebel. Sie bleiben in ihrer
+  // Gruppe (treibend bzw. haltend) und zählen dort mit umgekehrtem Vorzeichen – dieselbe Einwirkung, derselbe Faktor.
+  const signed = g.drop > 0 || Boolean(g.key);
 
   // Momententabelle (StuetzwandNachweisAusgabe :280-392): Stützwand, Erdschichten, Auflast, Druckanteile
   const weights = [{ kind: 'concrete', A: result.bodies.total.A, F: result.bodies.total.G, lever: result.bodies.total.lever, M: result.bodies.total.M }];
@@ -867,27 +985,35 @@ export function computeWall(model, ep, options = {}) {
     rows.push({ kind: 'surcharge', F: Gq, lever: leverQ, M: Mq, resisting: resistingQ, use: resistingQ ? 'stab' : Mq < 0 ? 'drive' : 'none', down: Mq >= 0 });
   }
   pressures.forEach((item, index) => {
-    const use = isActiveCohesion(item) && item.M > 0 ? 'cohesion' : item.M > 0 ? 'passive' : item.M < 0 ? 'drive' : 'none';
+    let use = isActiveCohesion(item) && item.M > 0 ? 'cohesion' : item.M > 0 ? 'passive' : item.M < 0 ? 'drive' : 'none';
+    if (signed && item.M !== 0) use = isActiveCohesion(item) ? 'cohesion' : item.resisting ? 'passive' : 'drive';
     // group: Faktor im Nachweis – Erddruck aus dem Boden (γ_E), aus der Auflast (γ_Q/γ_G), Wasser (γ_W)
     const group = item.type === 'surcharge' ? 'surcharge' : item.side === 'water' ? 'water' : 'earth';
     rows.push({ kind: 'pressure', pressure: index, side: item.side, type: item.type, nr: item.nr, piece: item.piece, F: item.F, lever: item.lever, M: item.M, use, group, down: item.M >= 0 });
   });
-  const sumUse = (key, group = null) => rows.filter((row) => row.use === key && (!group || row.group === group)).reduce((s, row) => s + Math.abs(row.M), 0);
+  const sumUse = (key, group = null) => {
+    const list = rows.filter((row) => row.use === key && (!group || row.group === group));
+    if (!signed) return list.reduce((s, row) => s + Math.abs(row.M), 0);
+    return Math.max(0, list.reduce((s, row) => s + (key === 'drive' ? -row.M : row.M), 0));
+  };
   // driveRaw: alle treibenden Momente; surchargeRaw und waterRaw sind darin enthalten
   const sums = {
     stabRaw: sumUse('stab'), driveRaw: sumUse('drive'), passiveRaw: sumUse('passive'), cohesionRaw: sumUse('cohesion'),
     surchargeRaw: sumUse('drive', 'surcharge'), waterRaw: sumUse('drive', 'water'),
   };
   sums.earthRaw = sumUse('drive', 'earth');
-  result.moments = { rows, sums };
+  result.moments = { rows, sums, signed };
 
   if (errors.length) return finish(result);
 
   // Sohlschicht (SetzeSohlParameter :1269)
+  // geneigte Sohle: massgebend ist die Schicht in der mittleren Tiefe der Sohle
+  const dropM = g.drop / 100;
+  const Dsole = dropM > 0 ? D + dropM / 2 : D;
   const profile = activeProfile(model, Math.max(D, ep.bottomActive || 0));
-  const soleIndex = soleLayerIndex(profile, D);
+  const soleIndex = soleLayerIndex(profile, Dsole);
   if (soleIndex < 0) {
-    errors.push({ code: 'wallSoleOutsideLayers', params: { depth: D } });
+    errors.push({ code: 'wallSoleOutsideLayers', params: { depth: Dsole } });
     return finish(result);
   }
   const sole = profile[soleIndex];
@@ -914,14 +1040,15 @@ export function computeWall(model, ep, options = {}) {
   const EWater = forceOf(driving.filter((item) => item.side === 'water'));
   const EPass = forceOf(pressures.filter((item) => item.resisting && !isActiveCohesion(item)));
   const ECoh = forceOf(pressures.filter(isActiveCohesion));
-  const L = b;
+  const L = result.geometry.bSlope; // Länge der Sohle (geneigt: b′ = b / cos α_s)
   // Kohäsion in der Sohle nur mit dem Haken (Standard aus: Widerstand nur aus Reibung wie im Skript)
   const cohesionUsed = Boolean(w.slidingCohesion);
   const cDotL = cohesionUsed ? (Math.max(0, sole.c) / w.gammaC) * L : 0;
   const gammaWSlide = WALL_GAMMA_WATER_SLIDING;
-  const sliding = wallSlidingValues({ N, EAct, EPass, ECoh, ESurcharge, EWater, phi: sole.phi, cDotL, gammaE: w.gammaE, gammaPhi: w.gammaPhi, gammaQ, gammaW: gammaWSlide });
+  const sliding = wallSlidingValues({ N, EAct, EPass, ECoh, ESurcharge, EWater, phi: sole.phi, cDotL, gammaE: w.gammaE, gammaPhi: w.gammaPhi, gammaQ, gammaW: gammaWSlide, soleAngle: g.soleAngle });
   result.sliding = {
-    sole: { layerId: sole.layerId, nr: sole.nr, phi: sole.phi, c: Math.max(0, sole.c), depth: D },
+    sole: { layerId: sole.layerId, nr: sole.nr, phi: sole.phi, c: Math.max(0, sole.c), depth: Dsole },
+    key: g.key ? { depth: D + g.key.low / 100 } : null, // Erdwiderstand reicht bis zur Nockenunterkante
     friction: WALL_FRICTION_FACTOR, gammaPhi: w.gammaPhi, gammaC: w.gammaC, gammaE: w.gammaE, gammaEInf: WALL_GAMMA_E_INF, gammaQ, gammaW: gammaWSlide,
     cohesionUsed, Nweights, Nsurcharge: resistingQ ? Gq : 0, N, L, cDotL, EAct, ESurcharge, EWater, ECoh, EPass, ...sliding,
     required: WALL_REQUIRED, ok: sliding.trivial || sliding.F >= WALL_REQUIRED,
@@ -933,35 +1060,47 @@ export function computeWall(model, ep, options = {}) {
   const Nsoil = Gc + Math.max(0, Gs) + Math.max(0, Gq);
   const Mv = { concrete: Gc * (cT.xs / 100), soil: Gs > 0 ? Gs * (soilTotal.xs / 100) : 0, surcharge: Gq > 0 ? Gq * xq : 0 };
   Mv.total = Mv.concrete + Mv.soil + Mv.surcharge;
-  const MhResisting = pressures.filter((item) => item.M > 0).reduce((s, item) => s + item.M, 0);
-  const MhDriving = pressures.filter((item) => item.M < 0).reduce((s, item) => s + Math.abs(item.M), 0);
-  const sp = { b, N: Nsoil, kern: b / 6, Mv, MhResisting, MhDriving, Mh: MhResisting - MhDriving, valid: false, inCore: false, gaping: false };
+  // Momente der Druckanteile um die untere Spornecke (Höhe y über der Spornspitze; ohne Sohlenneigung = Hebel)
+  const momentToe = (item) => (item.resisting ? 1 : -1) * item.F * item.y;
+  const MhResisting = pressures.filter((item) => momentToe(item) > 0).reduce((s, item) => s + momentToe(item), 0);
+  const MhDriving = pressures.filter((item) => momentToe(item) < 0).reduce((s, item) => s + Math.abs(momentToe(item)), 0);
+  // Geneigte Sohle: Sohldruck auf der schiefen Länge b′ = b / cos α_s mit der Normalkraft N′ = V·cos α_s + H·sin α_s
+  // (H = Σ treibend − Σ haltend, charakteristisch). Das Moment um die untere Spornecke bleibt dasselbe; x_R und e
+  // zählen entlang der Sohle. sp.b und sp.N sind dann b′ und N′ (V, H und bHorizontal stehen daneben).
+  const inclinedSole = g.soleAngle > 0;
+  const Hk = pressures.reduce((s, item) => s + (item.resisting ? -1 : 1) * item.F, 0);
+  const bS = inclinedSole ? result.geometry.bSlope : b;
+  const Nn = inclinedSole ? Nsoil * Math.cos(g.soleAngle * RAD) + Hk * Math.sin(g.soleAngle * RAD) : Nsoil;
+  const sp = {
+    b: bS, N: Nn, kern: bS / 6, Mv, MhResisting, MhDriving, Mh: MhResisting - MhDriving, valid: false, inCore: false, gaping: false,
+    inclined: inclinedSole, soleAngle: g.soleAngle, bHorizontal: b, V: Nsoil, H: Hk,
+  };
   result.soilPressure = sp;
-  if (b > 0 && Nsoil > 0) {
+  if (bS > 0 && Nn > 0) {
     sp.M = Mv.total + sp.Mh;
-    sp.xR = sp.M / Nsoil;
-    sp.e = Math.abs(b / 2 - sp.xR);
-    sp.sigmaMean = Nsoil / b;
-    sp.a = b / 2 - sp.e;
+    sp.xR = sp.M / Nn;
+    sp.e = Math.abs(bS / 2 - sp.xR);
+    sp.sigmaMean = Nn / bS;
+    sp.a = bS / 2 - sp.e;
     if (sp.e <= sp.kern + 1e-9) {
       sp.inCore = true;
-      sp.bContact = b;
-      sp.sigmaMax = sp.sigmaMean * (1 + (6 * sp.e) / b);
-      sp.sigmaMin = Math.max(0, sp.sigmaMean * (1 - (6 * sp.e) / b));
+      sp.bContact = bS;
+      sp.sigmaMax = sp.sigmaMean * (1 + (6 * sp.e) / bS);
+      sp.sigmaMin = Math.max(0, sp.sigmaMean * (1 - (6 * sp.e) / bS));
       sp.valid = true;
     } else {
       sp.gaping = true;
       if (sp.a > 0) {
         sp.bContact = 3 * sp.a;
         sp.sigmaMin = 0;
-        sp.sigmaMax = (2 * Nsoil) / sp.bContact;
+        sp.sigmaMax = (2 * Nn) / sp.bContact;
         sp.valid = true;
       } else {
         warnings.push({ code: 'wallResultantOutsideBase', params: {} });
       }
     }
     // Lage der grössten Pressung: auf der Seite, zu der die Resultierende liegt
-    if (sp.valid) sp.maxAt = sp.xR <= b / 2 ? 'left' : 'right';
+    if (sp.valid) sp.maxAt = sp.xR <= bS / 2 ? 'left' : 'right';
   }
 
   // Setzung (SetzeSetzungsResultat :1202) – nur mit Einflusstiefe, J_s und M_E der betroffenen Schichten
@@ -977,9 +1116,10 @@ export function computeWall(model, ep, options = {}) {
     } else if (!(finite(t) && t > 0 && t <= LIMITS.influenceDepth[1]) || !(finite(js) && js > 0 && js <= LIMITS.Js[1])) {
       warnings.push({ code: 'wallSettlementValueInvalid', params: { field: !(finite(t) && t > 0) ? 'influenceDepth' : 'Js' } });
     } else if (sp.valid) {
-      const width = sp.gaping ? sp.bContact : b;
-      const pressure = sp.gaping ? Nsoil / sp.bContact : sp.sigmaMean;
-      const settlement = wallSettlementFromProfile({ profile: activeProfile(model, D + t), base: D, influenceDepth: t, Js: js, pressure, width });
+      // geneigte Sohle: Breite b′, Druck N′/b′, Einflusstiefe ab der mittleren Tiefe der Sohle
+      const width = sp.gaping ? sp.bContact : bS;
+      const pressure = sp.gaping ? Nn / sp.bContact : sp.sigmaMean;
+      const settlement = wallSettlementFromProfile({ profile: activeProfile(model, Dsole + t), base: Dsole, influenceDepth: t, Js: js, pressure, width });
       if (settlement.valid) result.settlement = settlement;
       else if (settlement.reason === 'ME') for (const nr of settlement.missing) warnings.push({ code: 'wallSettlementNoME', params: { layer: nr } });
       else if (settlement.reason === 'profile') warnings.push({ code: 'wallSettlementProfileShort', params: { depth: settlement.depth } });

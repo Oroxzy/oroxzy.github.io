@@ -140,6 +140,19 @@ export function testGroups() {
       const wt = textOf(wall.svg);
       checks.push(check(count(wall.svg, 'class="gb-concrete"') === 2 && wall.svg.includes('class="gb-axis"') && wt.includes('Kippachse'), 'Stützmauer: Wand und Fundament, Kippachse markiert'));
       checks.push(check(count(wall.svg, 'class="gb-earth-load"') === 2 && wt.includes('0.40') && wt.includes('0.80') && wt.includes('3.20') && wt.includes('4.40'), 'Stützmauer: Erdlasten über Ferse und Sporn, Masskette b_L, b_W, b_R und b'));
+      {
+        // Boden vor der Mauer über dem Sporn reicht bis zur geneigten Wandvorderseite (früher leerer Keil zur Spornspitze)
+        const raw = clone(byId('stuetzmauer').model);
+        raw.H = 6;
+        Object.assign(raw.wall, { hW: 675, bWtop: 120, bW: 345, bL: 190, bR: 570, hFL: 150, hFM: 150, hFR: 120, crown: 45 });
+        const svg = draw(solve(raw), { width: 1000 }).svg;
+        const stem = polygonPoints(svg, 'gb-concrete')[1] || [];
+        const yFoot = Math.max(...stem.map((p) => p[1]));
+        const foot = stem.filter((p) => Math.abs(p[1] - yFoot) < 0.01).sort((a, b) => a[0] - b[0])[0];
+        const reaches = foot && polygonPoints(svg, 'gb-layer').some((poly) => poly.some((p) => Math.hypot(p[0] - foot[0], p[1] - foot[1]) < 0.6)
+          && poly.some((p) => p[1] < foot[1] - 5));
+        checks.push(check(reaches, 'Stützmauer: Boden über dem Sporn reicht bis zum Fuss der geneigten Wandvorderseite'));
+      }
       const spr = wallSolved.extra.wall.soilPressure;
       checks.push(check(wall.svg.includes('gb-base-pressure') && wt.includes(`σ = ${fixed(spr.sigmaMax, 2)}`) && wt.includes(`= ${fixed(wallSolved.extra.wall.bodies.total.G, 2)}`), 'Stützmauer: Sohldruck und Gewichte als Ergebnis'));
       // Ebene des Erddrucks: lotrecht bei x = Fersenende, von der Sohle bis zum Gelände (mit β über OK Gelände an der Wand)
@@ -170,13 +183,24 @@ export function testGroups() {
   // ---------------------------------------------------------------- Lage: nichts überdeckt ein Bauteil
   {
     const checks = [];
-    for (const { ex, solved } of solvedAll) {
+    // dazu geneigte Fälle: Stützmauer mit steilem Gelände (Druckfigur beginnt über ±0.00), geneigter Sohle und Nocke;
+    // Erddruck mit Wand- und Geländeneigung
+    const tilted = (id, top, wall) => ({ ex: { id: `${id} ${JSON.stringify({ ...top, ...wall })}` }, solved: solve({ ...byId(id).model, ...top, ...(wall ? { wall: { ...byId(id).model.wall, ...wall } } : {}) }) });
+    const tiltedAll = [
+      tilted('stuetzmauer', { alpha: -12, beta: 30, betaP: -20 }, { soleAngle: 15, keyX: 100, keyB: 50, keyT: 60 }),
+      tilted('stuetzmauer', { alpha: 8, beta: 20 }, { crownDrop: -15 }),
+      tilted('passiv', { alpha: 10, beta: 15, alphaP: -20, betaP: -10 }),
+    ];
+    for (const { ex, solved } of [...solvedAll, ...tiltedAll]) {
       for (const width of WIDTHS) {
         for (const pressure of VIEWS) {
           const { svg, frame } = draw(solved, { width, pressure });
           const areas = polygonPoints(svg, 'gb-area');
           const concrete = [...polygonPoints(svg, 'gb-concrete'), ...polygonPoints(svg, 'gb-pile')];
-          const maxY = Math.max(...concrete.flat().map((p) => p[1]));
+          // gestapelt: auch Sohldruck und Masskette unter der Mauer gehören zum Schnitt (geneigte Sohle: unter dem tiefsten Punkt)
+          const below = frame.stacked ? [...polygonPoints(svg, 'gb-base-pressure').flat().map((p) => p[1]),
+            ...[...svg.matchAll(/<text class="gb-t gb-res-text" x="[-\d.]+" y="([-\d.]+)"/g)].map((m) => Number(m[1]))] : [];
+          const maxY = Math.max(...concrete.flat().map((p) => p[1]), ...below);
           const maxX = Math.max(...concrete.flat().map((p) => p[0]));
           const clear = areas.length > 0 && areas.every((poly) => poly.every((p) => (frame.stacked ? p[1] > maxY + 10 : p[0] > maxX + 4 && p[0] >= frame.sectionRight)));
           const inside = areas.every((poly) => poly.every((p) => p[0] >= 0 && p[0] <= frame.width && p[1] >= 0 && p[1] <= frame.height));
@@ -211,7 +235,7 @@ export function testGroups() {
     const integrated = draw(koh, { pressure: 'cohesion' }).svg;
     const overlay = draw(koh, { pressure: 'overlay' }).svg;
     const p2 = koh.ep.active.parts[1];
-    checks.push(check(count(normal, 'gb-area-cohesion') === 2 && count(textOf(normal), `σc = ${fixed(p2.sigmaC, 2)}`) === 1 && textOf(normal).includes(fixed(p2.eTop, 2)),
+    checks.push(check(count(normal, 'gb-area-cohesion') === 2 && count(textOf(normal), `ec = ${fixed(p2.sigmaC, 2)}`) === 1 && textOf(normal).includes(fixed(p2.eTop, 2)),
       'normal: Brutto-Fläche, Kohäsion als schraffierter Streifen (einmal beschriftet)'));
     checks.push(check(!integrated.includes('gb-area-cohesion') && textOf(integrated).includes(fixed(p2.pTop, 2)) && !textOf(integrated).includes(fixed(p2.eTop, 2)),
       `Kohäsion integriert: Netto-Randwert ${fixed(p2.pTop, 2)} statt brutto ${fixed(p2.eTop, 2)}`));
@@ -276,8 +300,8 @@ export function testGroups() {
     const open = draw(sheet, { width: 1000 });
     const shut = draw(sheet, { width: 1000, cover: true });
     const sp = sheet.extra.sheetPile;
-    checks.push(check(Number.isFinite(sp.length) && Number.isFinite(sp.A) && open.svg.includes('gb-sheet-result') && textOf(open.svg).includes(`L = ${fixed(sp.length, 2)} m`) && textOf(open.svg).includes(`A = ${fixed(sp.A, 2)} kN/m`),
-      `Spundwand mit Beiwerten: Länge L = ${fixed(sp.length, 2)} m als Masskette, Ankerkraft A = ${fixed(sp.A, 2)} kN/m`));
+    checks.push(check(Number.isFinite(sp.length) && Number.isFinite(sp.A) && open.svg.includes('gb-sheet-result') && textOf(open.svg).includes(`LProfil = ${fixed(sp.length, 2)} m`) && textOf(open.svg).includes(`Tmassg = ${fixed(sp.Tgov, 2)} m`) && textOf(open.svg).includes(`A = ${fixed(sp.A, 2)} kN/m`),
+      `Spundwand mit Beiwerten: Länge L_Profil = ${fixed(sp.length, 2)} m und T_massg als Masskette (Zeichen wie im Lösungsweg), Ankerkraft A = ${fixed(sp.A, 2)} kN/m`));
     checks.push(check(open.frame.toY(sp.H + sp.Tgov) < open.frame.height - 20 && open.svg.includes('gb-foot-required'), 'Spundwand: die Skizze reicht bis zur massgebenden Tiefe'));
     checks.push(check(!shut.svg.includes('gb-sheet-result') && !textOf(shut.svg).includes(fixed(sp.A, 2)) && textOf(shut.svg).includes('Anker') && !shut.svg.includes('gb-res'),
       'Spundwand abgedeckt: ohne Länge und Ankerkraft, Anker bleibt als Angabe'));
@@ -521,6 +545,64 @@ export function testGroups() {
     checks.push(check(!leanOut.frame.failed && /β = 20°/.test(textOf(leanOut.svg)) && leanOut.svg.includes('gb-comb') && leanOut.svg.includes('gbp-d-wasser')
       && narrow.frame.stacked && narrow.svg.includes('gb-stacked') && narrow.svg.includes('gbp-d-gsand0'),
     'Tusche: geneigtes Gelände mit Erdkamm, Grundwasser, schmal (322 px) mit Druckflächen unter dem Schnitt'));
+    // β < 0 mit Auflast: Beschriftung unter der Geländelinie (über dem Gelände stehen die Pfeile der Auflast)
+    for (const id of ['start', 'stuetzmauer', 'spundwand-anker']) {
+      const fall = clone(byId(id).model);
+      Object.assign(fall, { beta: -10, q: 10 });
+      const svgFall = draw(solve(fall), { width: 844 }).svg;
+      const line = svgFall.match(/<line class="gb-terrain" x1="([\d.-]+)" y1="([\d.-]+)" x2="([\d.-]+)" y2="([\d.-]+)"/);
+      const lab = svgFall.match(/<text class="gb-t gb-angle-text[^"]*" x="([\d.-]+)" y="([\d.-]+)" font-size="([\d.]+)"[^>]*>β = −10°/);
+      let below = false;
+      if (line && lab) {
+        const [x1, y1, x2, y2] = line.slice(1).map(Number);
+        const [lx, ly, fs] = lab.slice(1).map(Number);
+        const yAt = (x) => y1 + ((y2 - y1) * (x - x1)) / (x2 - x1);
+        below = ly - fs > yAt(lx + fs * 4);
+      }
+      checks.push(check(below, `${id}, β = −10° mit Auflast: Beschriftung „β = −10°“ unter der Geländelinie, nicht zwischen den Pfeilen`));
+    }
+    // Passivseite: β_p und α_p beschriftet wie β und α; die Schicht behält ihr Schild (auch auf der kleinen Passivseite der Stützmauer)
+    {
+      const pTilt = clone(byId('passiv').model);
+      Object.assign(pTilt, { alpha: 10, beta: 15, alphaP: -20, betaP: -10 });
+      const pSvg = draw(solve(pTilt), { width: 844 }).svg;
+      const pText = textOf(pSvg);
+      checks.push(check(count(pSvg, 'gb-angle-p') === 2 && /βp = −10°/.test(pText) && /αp = −20°/.test(pText),
+        'Passivseite geneigt: „β_p = −10°“ und „α_p = −20°“ in der Skizze'));
+      const wTilt = clone(byId('stuetzmauer').model);
+      Object.assign(wTilt, { alphaP: -10, betaP: -20 });
+      const wSvg = draw(solve(wTilt), { width: 844 }).svg;
+      const wText = textOf(wSvg);
+      checks.push(check(count(wSvg, 'gb-angle-p') === 1 && /βp = −20°/.test(wText) && /1: γ = 20/.test(wText),
+        'Stützmauer, β_p = −20°: Winkel beschriftet und Schicht 1 der Passivseite behält ihr Schild'));
+      const flatSvg = draw(solve(clone(byId('passiv').model)), { width: 844 }).svg;
+      checks.push(check(!flatSvg.includes('gb-angle-p'), 'Passivseite waagrecht und senkrecht: keine Winkelbeschriftung'));
+    }
+    // Gelände steiler als φ: K nicht definiert – roter Hinweis in der leeren Schicht statt einer stillen Lücke
+    const steep = clone(byId('start').model);
+    Object.assign(steep, { alpha: -10, beta: 30 });
+    const steepSolved = solve(steep);
+    const steepSvg = draw(steepSolved, { width: 844 }).svg;
+    const okSvg = draw(solve(clone(byId('start').model)), { width: 844 }).svg;
+    checks.push(check(steepSolved.ep.errors.some((e) => e.code === 'epKUndefined') && count(steepSvg, 'gb-k-missing') === 1 && />K<tspan[^>]*>ah<\/tspan><tspan[^>]*> nicht definiert/.test(steepSvg) && !okSvg.includes('gb-k-missing'),
+      'β = 30° > φ = 25°: in Schicht 1 „K_ah nicht definiert“ (rot) statt leer; ohne Fehler kein Hinweis'));
+    // Erdkamm dreht mit dem Gelände: Strich 45° gegen die Linie, ins Erdreich (Wunsch des Nutzers 06.12.2026)
+    const ticksOf = (svg) => [...svg.matchAll(/<path class="gb-terrain gb-comb" d="([^"]+)"/g)]
+      .map((m) => [...m[1].matchAll(/l(-?[\d.]+),(-?[\d.]+)/g)].map((t) => [Number(t[1]), Number(t[2])]));
+    const slope = clone(byId('start').model);
+    Object.assign(slope, { beta: 25 });
+    const slopeTicks = ticksOf(draw(solve(slope), { style: 'hatch', width: 844 }).svg);
+    const pas = clone(byId('passiv').model);
+    Object.assign(pas, { betaP: -20 });
+    const pasTicks = ticksOf(draw(solve(pas), { style: 'hatch', width: 844 }).svg);
+    const angle = ([x, y]) => Math.atan2(y, x) * 180 / Math.PI;
+    const near = (t, deg) => Math.abs(angle(t) - deg) < 1.2;
+    const flatStart = clone(byId('start').model);
+    Object.assign(flatStart, { beta: 0 });
+    const level = ticksOf(draw(solve(flatStart), { style: 'hatch', width: 844 }).svg);
+    checks.push(check(level.length && level.every((g) => g.every(([x, y]) => x === -5.5 && y === 5.5)), 'Erdkamm auf waagrechtem Gelände: Striche wie bisher (−5.5, 5.5)'));
+    checks.push(check(slopeTicks.length && slopeTicks[0].length && slopeTicks[0].every((t) => near(t, 135 - 25)), `Erdkamm auf Böschung β = 25°: Striche drehen mit (${slopeTicks[0] && slopeTicks[0].length ? Math.round(angle(slopeTicks[0][0])) : '–'}° statt 135°)`));
+    checks.push(check(pasTicks.some((g) => g.length && g.every((t) => near(t, 135 - 20))), 'Erdkamm auf der passiven Böschung (β_p = −20°, Gelände steigt zur Wand hin): Striche drehen mit'));
     // Beschriftungen im Boden (Gewichte, Kippachse, Schichten, GWS): Schild in Papierfarbe, voll deckend, auch am
     // Bildschirm – die dunklen Signaturen laufen nicht durch die Schrift. Schraffur behält Saum und Schild 0.86.
     const halos = (svg) => count(svg, ' gb-halo"');
@@ -700,6 +782,62 @@ export function testGroups() {
       checks.push(check(count(draw(solve(byId('kohaesion-gws').model), { style }).svg, 'gb-water-case') === count(draw(solve(byId('kohaesion-gws').model), { style }).svg, 'class="gb-water-line"'), `${name}: Grundwasserlinie mit hellem Saum`));
     }
     groups.push({ title: 'Skizze: Prüfrunde 3 (schmal, Druck, Beschriftung)', checks });
+  }
+
+  // ---------------------------------------------------------------- Stützmauer: schräge Krone, geneigte Sohle, Schubnocke
+  {
+    const checks = [];
+    const baseModel = byId('stuetzmauer').model;
+    const withWall = (wall, top = {}) => {
+      const m = clone(baseModel);
+      Object.assign(m, top);
+      Object.assign(m.wall, wall);
+      return solve(m);
+    };
+    const plain = withWall({});
+    const shaped = withWall({ crownDrop: 15, soleAngle: 8, keyX: 40, keyB: 80, keyT: 50 }, { alpha: 5 });
+    const svg0 = draw(plain).svg;
+    const svg1 = draw(shaped).svg;
+    const c0 = polygonPoints(svg0, 'gb-concrete');
+    const c1 = polygonPoints(svg1, 'gb-concrete');
+    const maxY = (polys) => Math.max(...polys.flat().map((p) => p[1]));
+    const height = (svg) => Number((svg.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/) || [])[1]);
+    checks.push(check(c0.length === 2 && c1.length === 3 && count(svg1, '<polygon class="gb-concrete"') === 3 && c1.some((poly) => poly.length === 4 && Math.min(...poly.map((p) => p[1])) > Math.min(...c1.flat().map((p) => p[1])) + 50),
+      'Schubnocke: eigenes Betonvieleck unter der Sohle (ohne Nocke zwei Vielecke wie bisher)'));
+    const geo = shaped.extra.wall.geometry;
+    checks.push(check(geo.special && geo.y.low < geo.y.heelBase - 1e-9 && geo.y.heelBase < 0 && maxY(c1) > maxY(c0) + 20 && height(svg1) > height(svg0) + 20 && !BAD.test(svg1),
+      'Geneigte Sohle und Nocke reichen unter die Spornspitze: die Skizze wird höher, nichts wird abgeschnitten'));
+    const base1 = polygonPoints(svg1, 'gb-base-pressure');
+    const dims1 = [...svg1.matchAll(/<text class="[^"]*dim-text"[^>]*>/g)].map((m) => Number((m[0].match(/ y="([\d.]+)"/) || [])[1]));
+    checks.push(check(base1.length >= 1 && Math.min(...base1.flat().map((p) => p[1])) > maxY(c1) && dims1.filter((yy) => yy > maxY(c1)).length >= 3,
+      'Sohldruck und Masskette stehen unter dem tiefsten Punkt der Mauer'));
+    // Wandkrone: vordere Ecke tiefer (Bild-y grösser) als die hintere
+    const stem = c1.reduce((best, poly) => (Math.min(...poly.map((p) => p[1])) < Math.min(...best.map((p) => p[1])) ? poly : best));
+    const tops = [...stem].sort((a, b) => a[1] - b[1]).slice(0, 2).sort((a, b) => a[0] - b[0]);
+    const scale = (Math.max(...c1.flat().map((p) => p[0])) - Math.min(...c1[1].map((p) => p[0]))) / geo.b;
+    checks.push(check(tops[0][1] > tops[1][1] + 2, `Schräge Krone: die luftseitige Ecke liegt tiefer (${fixed(tops[0][1] - tops[1][1], 1)} px, Massstab ${fixed(scale, 0)} px/m)`));
+    // Erddruck bis Fersenunterkante, Erdwiderstand bis Unterkante Nocke
+    const depths = wallEarthPressureOptions(shaped.model);
+    checks.push(check(Math.abs(depths.activeBottom - (geo.D - geo.y.heelBase)) < 1e-6 && Math.abs(depths.passiveBottom - (geo.D - geo.y.keyBase)) < 1e-6
+      && depths.activeBottom > geo.D && depths.passiveBottom > geo.D,
+    'Erddruck bis zur Fersenunterkante, Erdwiderstand bis zur Unterkante der Nocke (Kote am Verlauf)'));
+    const heel = withWall({ soleAngle: 10, axis: 'heelR' });
+    const svgH = draw(heel).svg;
+    const axisY = Number((svgH.match(/<g class="gb-axis"><circle cx="[\d.]+" cy="([\d.]+)"/) || [])[1]);
+    const axisY0 = Number((draw(withWall({ axis: 'heelR' })).svg.match(/<g class="gb-axis"><circle cx="[\d.]+" cy="([\d.]+)"/) || [])[1]);
+    checks.push(check(axisY > axisY0 + 10 && Math.abs(axisY - maxY(polygonPoints(svgH, 'gb-concrete'))) < 1.5, 'Kippachse am Fersenende liegt auf der geneigten Sohle (tiefer als die Spornspitze)'));
+    let allOk = true;
+    for (const style of SKETCH_STYLES) {
+      for (const width of WIDTHS) {
+        for (const code of ['de', 'en']) {
+          const svg = withLanguage(code, () => draw(shaped, { width, style }).svg);
+          allOk = allOk && !BAD.test(svg) && count(svg, '<polygon class="gb-concrete"') === 3 && (code === 'de' || !GERMAN.test(textOf(svg)));
+        }
+      }
+    }
+    checks.push(check(allOk, `Alle Formen in jedem Stil (${SKETCH_STYLES.length}), jeder Breite und beiden Sprachen: gezeichnet, ohne ungültige Werte`));
+    checks.push(check(draw(plain).svg === svg0 && !/NaN/.test(draw(withWall({ keyX: 0, keyB: 440, keyT: 30 })).svg), 'Ohne neue Form bleibt die Skizze wie bisher; Nocke über die ganze Sohle wird gezeichnet'));
+    groups.push({ title: 'Skizze: Stützmauer mit schräger Krone, geneigter Sohle und Schubnocke', checks });
   }
 
   return groups;
