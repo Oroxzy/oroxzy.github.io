@@ -13,7 +13,8 @@ import {
   sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
   slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES, resizeBerms, slopeOutline,
-  slopeMethodOptions, SLOPE_FIXED_FREQ,
+  slopeMethodOptions, SLOPE_FIXED_FREQ, ownCirclePrefill, ownCircleHint, slopeOwnRows, slopeOwnSection,
+  slopeFreeRows, slopeFreeSection, slopeGovernsName,
   footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES,
 } from './app.js';
 import { showsPartBar } from './solution-ui.js';
@@ -1230,6 +1231,253 @@ async function slopeUiGroup() {
       const german = /[äöüÄÖÜß]|Bemessung|Schicht|Auflast/.exec(plainText(en) + plainText(stEn.html) + enOpts.map((o) => o[1]).join(' '));
       checks.push(check(en.includes('Design values to SIA 267') && stEn.html.includes('design values SIA 267') && !german,
         `SIA 267 auf Englisch ohne deutsche Reste${german ? ` – „${german[0]}“` : ''}`));
+      setLanguage('de', { store: false });
+    }
+    {
+      // Eigener Gleitkreis (slope.ownCircle): Eingabe, Vorbelegung, Ergebniskarte, Kopfzeile, Meldung am Feld, Link
+      const base = byId('boeschung-gws-auflast');
+      const off = slopeOwnRows(base).join('');
+      checks.push(check(base.slope.ownCircle === null && /data-path="slope\.ownCircle" data-kind="owncircle">/.test(off) && !off.includes(' checked')
+        && off.includes('Eigenen Gleitkreis prüfen') && !off.includes('slope.ownCircle.x') && cardOfField('slope.ownCircle.x') === 'general',
+      'Eigener Kreis, Eingabe: Haken „Eigenen Gleitkreis prüfen“ auf der Karte „Allgemein“, aus ohne Felder'));
+      const model = clone(base);
+      model.slope.ownCircle = { x: -2.5, y: 9.75, R: 11 };
+      const on = slopeOwnRows(model).join('');
+      checks.push(check(on.includes('data-kind="owncircle" checked') && /id="slopeOwnHint">Fuss bei \(−[\d.]+ \| 0\), Kante bei \(0 \| [\d.]+\)/.test(on)
+        && /data-path="slope\.ownCircle\.x" data-kind="num" value="-2\.5"/.test(on) && /data-path="slope\.ownCircle\.y" data-kind="num" value="9\.75"/.test(on)
+        && /inputmode="decimal" autocomplete="off" spellcheck="false" data-path="slope\.ownCircle\.R" data-kind="num" value="11"/.test(on)
+        && !/inputmode="decimal" autocomplete="off" spellcheck="false" data-path="slope\.ownCircle\.x"/.test(on) && on.includes('x<sub>M</sub>') && on.includes('y<sub>M</sub>'),
+      'Eigener Kreis, Eingabe: eingeschaltet Hinweis zu Fuss und Kante, Felder x_M, y_M (mit Vorzeichen) und R'));
+      const bermed = clone(base);
+      bermed.H = 6;
+      bermed.slope.angle = 45;
+      bermed.slope.berms = [{ z: 3, b: 2, angle: null }];
+      checks.push(check(ownCircleHint(bermed) === 'Fuss bei (−8 | 0), Kante bei (0 | 6); x nach rechts, y nach oben, in m',
+        `Eigener Kreis, Hinweis mit Berme: „${ownCircleHint(bermed)}“`));
+      // Vorbelegung: gesuchter Kreis auf 0.01 m gerundet; ohne ihn ein gültiger Kreis durch Fuss und Kante
+      const baseSl = compute(base, { slope }).slope;
+      const pre = ownCirclePrefill(baseSl, base);
+      const c = baseSl.circle;
+      checks.push(check(pre.x === Math.round(c.center.x * 100) / 100 && pre.y === Math.round(c.center.y * 100) / 100 && pre.R === Math.round(c.R * 100) / 100,
+        `Eigener Kreis, Vorbelegung: gesuchter Kreis gerundet (${pre.x} | ${pre.y}), R = ${pre.R}`));
+      const fallback = [];
+      for (const [angle, berms] of [[12, []], [30, []], [45, []], [62, []], [80, []], [45, [{ z: 3, b: 2, angle: 35 }]]]) {
+        const m = clone(base);
+        m.H = 6;
+        m.slope.angle = angle;
+        m.slope.berms = berms;
+        const p = ownCirclePrefill(null, m);
+        m.slope.ownCircle = p;
+        const o = compute(m, { slope }).slope.ownCircle;
+        if (!o || !o.valid || ![p.x, p.y, p.R].every((v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6)) fallback.push(`${angle}°${berms.length ? ' mit Berme' : ''}: ${o && o.reason}`);
+      }
+      checks.push(check(!fallback.length, `Eigener Kreis, Vorbelegung ohne Ergebnis: gültiger Kreis durch Fuss und Kante für 12° … 80° und mit Berme${fallback.length ? ` – ${fallback.join('; ')}` : ''}`));
+      // Rechnung über compute(): Karte mit dem eigenen Kreis, Kopfzeile und Urteil unverändert
+      const result = compute(model, { slope });
+      const sl = result.slope;
+      const html = slopeHtml(sl, { decimals: 2 });
+      const text = plainText(html);
+      const st = statusOf(model, result, all);
+      const baseSt = statusOf(base, compute(base, { slope }), all);
+      checks.push(check(sl.ownCircle && sl.ownCircle.valid && html.includes('<h3>Eigener Gleitkreis (Kontrolle)</h3>') && text.includes('M e (x | y) −2.50 | 9.75 m')
+        && text.includes('R e 11.00 m') && text.includes('Eintritt (x | y)') && text.includes('Austritt (x | y)') && html.includes(`F<sub>eigen</sub></th><td>${fx(sl.ownCircle.F, 2)}`)
+        && html.includes('Vergleich mit dem gesuchten Kreis') && !/NaN|undefined/.test(html) && st.html === baseSt.html && st.level === baseSt.level,
+      `Eigener Kreis, Karte: M_e, R_e, Ein- und Austritt, F_eigen = ${fx(sl.ownCircle && sl.ownCircle.F, 2)}, Vergleich; Kopfzeile unverändert`));
+      checks.push(check(!slopeHtml(baseSl, { decimals: 2 }).includes('Eigener Gleitkreis') && !('ownCircle' in baseSl),
+        'Ohne eigenen Kreis: kein Abschnitt in der Karte, kein sl.ownCircle'));
+      // ungünstiger als die Suche (dünne weiche Deckschicht, schmaler Kreis): Hinweis, Kopfzeile bleibt grün
+      const soft = clone(base);
+      soft.H = 6;
+      soft.q = 0;
+      soft.gws = null;
+      soft.slope.angle = 34;
+      soft.slope.Freq = 1.3;
+      soft.layers = [
+        { id: 0, side: 'active', h: 0.7, gamma: 18, phi: 21, c: 0, ME: null },
+        { id: 1, side: 'active', h: 10, gamma: 20, phi: 37, c: 12, ME: null },
+      ];
+      const softSt = statusOf(soft, compute(soft, { slope }), all);
+      soft.slope.ownCircle = { x: -0.16, y: 7.24, R: 1.84 };
+      const softResult = compute(soft, { slope });
+      const softOwnSt = statusOf(soft, softResult, all);
+      const softHtml = slopeHtml(softResult.slope, { decimals: 2 });
+      checks.push(check(softResult.slope && softResult.slope.ownCircle && softResult.slope.ownCircle.compare && softResult.slope.ownCircle.compare.lower && softOwnSt.level === 'ok' && softOwnSt.html === softSt.html && SLOPE_NOTES.includes('slOwnCircleLower')
+        && softHtml.includes('&lt;') && plainText(softHtml).includes('Das Urteil bleibt beim gesuchten Kreis') && resultMessages(softResult).warnings.some((w) => w.includes('F_eigen')),
+      'Eigener Kreis ungünstiger: Hinweis in Karte und Meldungen, Kopfzeile bleibt grün mit F_min des gesuchten Kreises'));
+      // ungültiger Kreis: Meldung am Feld x_M, Karte mit dem Grund, Rechnung läuft weiter
+      const wrong = clone(base);
+      wrong.slope.ownCircle = { x: 3, y: 20, R: 4 };
+      const wrongResult = compute(wrong, { slope });
+      const entries = issueEntries(wrong, wrongResult).filter((e) => e.field === 'slope.ownCircle.x');
+      const wrongHtml = slopeHtml(wrongResult.slope, { decimals: 2 });
+      checks.push(check(wrongResult.slope.ok && wrongResult.slope.F === baseSl.F && entries.length === 1 && entries[0].level === 'warn' && entries[0].card === 'general'
+        && entries[0].text.includes('schneidet das Gelände nicht zweimal') && wrongHtml.includes('schneidet das Gelände nicht zweimal') && !wrongHtml.includes('Vergleich mit'),
+      `Eigener Kreis ungültig: Meldung am Feld x_M („${entries[0] && entries[0].text}“), Karte mit dem Grund, F_min unverändert`));
+      // Eingabefehler halten die Rechnung an (wie bei den übrigen Feldern)
+      const typo = clone(base);
+      typo.slope.ownCircle = { x: NaN, y: 9, R: 0 };
+      const typoIssues = inputIssues(typo).map((i) => i.field);
+      checks.push(check(typoIssues.includes('slope.ownCircle.x') && typoIssues.includes('slope.ownCircle.R') && compute(typo, { slope }).blocked
+        && fieldPathText('slope.ownCircle.x') === 'Eigener Kreis: x_M' && fieldPathText('slope.ownCircle.R') === 'Eigener Kreis: R' && fieldPathText('slope.ownCircle') === 'Eigener Kreis',
+      'Eigener Kreis: x keine Zahl, R = 0 – Eingabefehler an den Feldern („Eigener Kreis: x_M“), Rechnung angehalten'));
+      // Eigene Lösung prüfen: F_eigen als zusätzliches Ziel, nur mit gültigem eigenem Kreis
+      const keys = (s, m) => selfCheckTargets(m, null, { slope: s }).map((t) => t.key);
+      const own = selfCheckTargets(model, null, { slope: sl }).find((t) => t.key === 'slOwn');
+      checks.push(check(own && own.value === sl.ownCircle.F && own.label.includes('F<sub>eigen</sub>') && !keys(baseSl, base).includes('slOwn') && !keys(wrongResult.slope, wrong).includes('slOwn'),
+        'Eigene Lösung prüfen: Ziel F_eigen nur mit gültigem eigenem Kreis'));
+      // Link und Datei tragen den eigenen Kreis
+      const linkBack = decodeLink(encodeLink(model)).model;
+      const fileBack = parseModelFile(modelFileText(model)).model;
+      checks.push(check(JSON.stringify(linkBack.slope.ownCircle) === JSON.stringify(model.slope.ownCircle) && JSON.stringify(fileBack.slope.ownCircle) === JSON.stringify(model.slope.ownCircle)
+        && decodeLink(encodeLink(base)).model.slope.ownCircle === null,
+      'Link und Datei hin und zurück behalten den eigenen Kreis (aus bleibt aus)'));
+      // SIA 267: Index d; Englisch ohne deutsche Reste
+      const siaOwn = clone(model);
+      siaOwn.slope.method = 'sia267';
+      const siaHtml = slopeHtml(compute(siaOwn, { slope }).slope, { decimals: 2 });
+      checks.push(check(siaHtml.includes('F<sub>eigen,d</sub>') && siaHtml.includes('F<sub>d</sub>'), 'Eigener Kreis mit SIA 267: F_eigen,d gegen F_d'));
+      checks.push(check(slopeOwnSection({ valid: false, reason: 'cuts', input: { x: 1, y: 2, R: 3 } }).includes('schneidet das Gelände nicht zweimal'),
+        'Eigener Kreis, Abschnitt der Karte für sich: ungültig mit Grund'));
+      setLanguage('en', { store: false });
+      const enHtml = slopeHtml(sl, { decimals: 2 }) + slopeOwnRows(model).join('') + slopeHtml(softResult.slope, { decimals: 2 }) + slopeHtml(wrongResult.slope, { decimals: 2 });
+      const germanOwn = /[äöüÄÖÜß]|Eigen|eigen|Kreis|Fuss|Kante/.exec(plainText(enHtml.slice(enHtml.indexOf('Own slip circle'))));
+      checks.push(check(enHtml.includes('Own slip circle (check)') && enHtml.includes('F<sub>own</sub>') && enHtml.includes('Check own slip circle') && enHtml.includes('Toe at (')
+        && fieldPathText('slope.ownCircle.y') === 'Own circle: y_M' && !germanOwn,
+      `Eigener Kreis auf Englisch ohne deutsche Reste${germanOwn ? ` – „${germanOwn[0]}“` : ''}`));
+      setLanguage('de', { store: false });
+    }
+    {
+      // Freie Gleitfläche nach Spencer (slope.freeSurface, Entscheide 08.12.2026): Umschalter, Kopfzeile mit der
+      // massgebenden Methode, Abschnitt der Karte, eigener Kreis, Eigene Lösung prüfen, Link und Datei, Beispiel
+      const base = byId('boeschung-lehm');
+      const off = slopeFreeRows(base).join('');
+      checks.push(check(base.slope.freeSurface === false && /data-path="slope\.freeSurface" data-kind="check">/.test(off) && !off.includes(' checked')
+        && off.includes('Auch frei geformte Gleitflächen prüfen (Spencer)') && !off.includes('slopeFreeHint')
+        && cardOfField('slope.freeSurface') === 'general' && fieldPathText('slope.freeSurface') === 'Freie Gleitfläche (Spencer)',
+      'Freie Fläche, Eingabe: Haken „Auch frei geformte Gleitflächen prüfen (Spencer)“ auf der Karte „Allgemein“, aus ohne Hinweis'));
+      const onModel = clone(base);
+      onModel.slope.freeSurface = true;
+      const on = slopeFreeRows(onModel).join('');
+      checks.push(check(on.includes('data-kind="check" checked') && /id="slopeFreeHint">Nicht in Kap\. 9\. Spencer erfüllt Kräfte- und Momentengleichgewicht; massgebend ist das kleinere F von Gleitkreis und freier Fläche\./.test(on),
+        'Freie Fläche, Eingabe: eingeschaltet mit Hinweis „Nicht in Kap. 9. Spencer erfüllt Kräfte- und Momentengleichgewicht; …“'));
+      // Ohne Umschalter: Karte und Kopfzeile wie ohne das Feld (Zeichen für Zeichen), kein Abschnitt der freien Fläche
+      const baseResult = compute(base, { slope });
+      const noField = clone(base);
+      delete noField.slope.freeSurface;
+      const noFieldResult = compute(noField, { slope });
+      const baseHtml = slopeHtml(baseResult.slope, { decimals: 2 });
+      checks.push(check(!('free' in baseResult.slope) && baseHtml === slopeHtml(noFieldResult.slope, { decimals: 2 }) && !/Spencer|Janbu/.test(baseHtml)
+        && statusOf(base, baseResult, all).html === statusOf(noField, noFieldResult, all).html && statusOf(base, baseResult, all).html.endsWith('Gleitkreis nach Bishop')
+        && baseHtml.includes('<h3>Gleitkreis nach Bishop (massgebend)</h3>'),
+      'Freie Fläche aus: Karte und Kopfzeile Zeichen für Zeichen wie ohne das Feld, kein Abschnitt Spencer'));
+      // Beispiel „Böschung über einer weichen Schicht“: die freie Fläche ist massgebend
+      const soft = byId('boeschung-weiche-schicht');
+      const softExample = EXAMPLES.find((e) => e.id === 'boeschung-weiche-schicht');
+      const softResult = soft ? compute(soft, { slope }) : null;
+      const sl = softResult && softResult.slope;
+      const st = soft ? statusOf(soft, softResult, all) : { html: '', level: '' };
+      const html = sl ? slopeHtml(sl, { decimals: 2 }) : '';
+      const text = plainText(html);
+      const fr = sl && sl.free;
+      checks.push(check(soft && soft.slope.freeSurface === true && fr && fr.method === 'spencer' && sl.governs === 'free' && sl.F === fr.F && fr.F < 0.97 * sl.circle.F && sl.verdict.ok,
+        `Beispiel „weiche Schicht“: freie Gleitfläche massgebend (F_Spencer = ${fx(fr && fr.F, 3)} < F_Kreis = ${fx(sl && sl.circle && sl.circle.F, 3)}), Nachweis erfüllt`));
+      checks.push(check(st.level === 'ok' && st.html === `F<sub>min</sub> = ${fx(fr && fr.F, 2)} ≥ 1.30 = F<sub>erf</sub> · Freie Gleitfläche nach Spencer`,
+        `Spencer massgebend, Kopfzeile nennt die Methode („${plainText(st.html).trim()}“)`));
+      const freePart = html.slice(html.indexOf('<h3>Freie Gleitfläche nach Spencer'));
+      checks.push(check(html.includes('<h3>Gleitkreis nach Bishop</h3>') && !html.includes('Gleitkreis nach Bishop (massgebend)') && html.includes('<h3>Freie Gleitfläche nach Spencer (massgebend)</h3>')
+        && (html.match(/gb-verdict/g) || []).length === 1 && freePart.includes('gb-verdict is-ok')
+        && text.includes('Eintritt (x | y)') && text.includes('Austritt (x | y)') && text.includes(`Lamellen ${fr && fr.slices.length}`)
+        && freePart.includes(`Dicke des Gleitkörpers t</th><td>${fx(fr && fr.thickness, 2)}`)
+        && freePart.includes(`Neigung der Zwischenkräfte θ</th><td>${fx(fr && fr.theta, 2)}`)
+        && freePart.includes(`F<sub>Spencer</sub></th><td>${fx(fr && fr.F, 2)}`)
+        && !/F<sub>0<\/sub>|f<sub>0<\/sub>|b<sub>1<\/sub>|Janbu/.test(freePart)
+        && freePart.includes('Vergleich mit dem Gleitkreis') && freePart.includes(' &lt; ') && freePart.includes('Nicht in Kap. 9') && !/NaN|undefined/.test(html),
+      'Spencer, Karte: Kreis ohne „massgebend“, Abschnitt der freien Fläche mit Ein-/Austritt, Breite, Dicke, Lamellen, θ, F_Spencer, Vergleich und dem Urteil (ohne F0/f0)'));
+      // Freie Fläche eingeschaltet, Kreis massgebend bzw. keine Fläche gefunden (Abschnitt für sich)
+      const circleWins = slopeFreeSection({ governs: 'circle', circle: { F: 1.21 }, free: { ...fr, F: 1.27 }, verdict: { F: 1.21, Freq: 1.3, ok: false } }, { decimals: 2 });
+      checks.push(check(circleWins.includes('<h3>Freie Gleitfläche nach Spencer</h3>') && !circleWins.includes('gb-verdict') && circleWins.includes('Der Gleitkreis nach Bishop bleibt massgebend.')
+        && circleWins.includes('F<sub>Spencer</sub> = 1.27 &gt; 1.21 = F<sub>Kreis</sub>'),
+      'Spencer, Karte: Kreis massgebend – Abschnitt ohne Urteil, „Der Gleitkreis nach Bishop bleibt massgebend.“'));
+      const none = slopeFreeSection({ governs: 'circle', circle: { F: 1.4 }, free: null }, { decimals: 2 });
+      const noneResult = compute(onModel, { slope });
+      noneResult.slope.free = null;
+      noneResult.slope.governs = 'circle';
+      noneResult.slope.F = noneResult.slope.circle.F;
+      noneResult.slope.verdict = { ...noneResult.slope.verdict, F: noneResult.slope.circle.F };
+      noneResult.slope.warnings.push({ code: 'slFreeNone', params: {} });
+      const noneSt = statusOf(onModel, noneResult, all);
+      checks.push(check(none.includes('keine zulässige Gleitfläche gefunden') && !none.includes('gb-verdict') && SLOPE_NOTES.includes('slFreeNone')
+        && noneSt.level === 'ok' && noneSt.html.endsWith('Gleitkreis nach Bishop') && slopeHtml(noneResult.slope, { decimals: 2 }).includes('<h3>Gleitkreis nach Bishop (massgebend)</h3>'),
+      'Spencer ohne zulässige Fläche: Hinweis in der Karte, Kopfzeile grün mit dem Gleitkreis nach Bishop (Hinweis, keine Warnung)'));
+      // SIA 267: Index d und Methode in der Kopfzeile
+      const sia = clone(soft);
+      sia.slope.method = 'sia267';
+      const siaResult = compute(sia, { slope });
+      const siaHtml = slopeHtml(siaResult.slope, { decimals: 2 });
+      const siaSt = statusOf(sia, siaResult, all);
+      checks.push(check(siaResult.slope.governs === 'free' && siaHtml.includes('F<sub>Spencer,d</sub>') && siaHtml.includes('F<sub>Kreis,d</sub>')
+        && /F<sub>d<\/sub> = [\d.]+ (≥|&lt;) 1\.00 \(SIA 267\)/.test(siaHtml.slice(siaHtml.indexOf('Freie Gleitfläche nach Spencer')))
+        && siaSt.html.endsWith('Freie Gleitfläche nach Spencer, Bemessungswerte SIA 267'),
+      `Spencer mit SIA 267: F_Spencer,d, Urteil gegen 1.00, Kopfzeile „${plainText(siaSt.html).trim()}“`));
+      // Eigener Kreis: verglichen mit dem massgebenden F, Text nennt die freie Gleitfläche
+      const own = clone(soft);
+      own.slope.ownCircle = ownCirclePrefill(sl, own);
+      const ownSl = compute(own, { slope }).slope;
+      const ownHtml = slopeHtml(ownSl, { decimals: 2 });
+      checks.push(check(ownSl.ownCircle && ownSl.ownCircle.compare && ownSl.ownCircle.compare.governs === 'free' && ownHtml.includes('Vergleich mit der freien Gleitfläche nach Spencer')
+        && ownHtml.includes('Die freie Gleitfläche nach Spencer bleibt massgebend.') && ownHtml.includes('das Urteil gilt für die gesuchte Gleitfläche') && !ownHtml.includes('Der gesuchte Kreis bleibt massgebend'),
+      'Spencer und eigener Kreis: Vergleich mit der freien Gleitfläche, sie bleibt massgebend'));
+      // Eigene Lösung prüfen: F_Spencer nur mit Umschalter; Gruppentitel ohne feste Zahl der Verfahren
+      const keys = (s, m) => selfCheckTargets(m, null, { slope: s }).map((t) => t.key);
+      const target = selfCheckTargets(soft, null, { slope: sl }).find((t) => t.key === 'slFree');
+      checks.push(check(target && target.value === fr.F && target.label.includes('F<sub>Spencer</sub>') && !keys(baseResult.slope, base).includes('slFree')
+        && groupTitle('slope') === 'Böschung: Sicherheit F je Verfahren',
+      'Eigene Lösung prüfen: Ziel F_Spencer nur mit Umschalter, Gruppe „Böschung: Sicherheit F je Verfahren“'));
+      // Link und Datei tragen den Umschalter
+      checks.push(check(decodeLink(encodeLink(soft)).model.slope.freeSurface === true && parseModelFile(modelFileText(soft)).model.slope.freeSurface === true
+        && decodeLink(encodeLink(base)).model.slope.freeSurface === false,
+      'Link und Datei hin und zurück behalten den Umschalter der freien Gleitfläche (aus bleibt aus)'));
+      checks.push(check(slopeGovernsName({ governs: 'free' }) === 'Freie Gleitfläche nach Spencer' && slopeGovernsName({ governs: 'circle' }) === 'Gleitkreis nach Bishop' && slopeGovernsName(null) === 'Gleitkreis nach Bishop',
+        'Name der massgebenden Methode: Gleitkreis nach Bishop (auch ohne Angabe) bzw. Freie Gleitfläche nach Spencer'));
+      // Ton mit φ = 0.1° (kleinster Eingabewert; H 5 m, c 26, γ 18, β 30°): Die freie Fläche ist massgebend, der Rechenkern
+      // meldet slFreeCohesive (φ ≤ 5° überall; Kreis zuverlässiger, freie Fläche bleibt zur sicheren Seite massgebend).
+      // Hinweis in der Karte, Kopfzeile nicht gelb.
+      const clayOf = (phi) => {
+        const m = clone(base);
+        m.H = 5; m.q = 0; m.gws = null;
+        m.layers = [{ ...m.layers[0], h: 10, gamma: 18, phi, c: 26 }];
+        m.slope = { ...m.slope, angle: 30, berms: [], qDist: 0, freeSurface: true };
+        return sanitizeModel(m);
+      };
+      const claySl = slope.computeSlope(clayOf(0.1));
+      const cohesive = (claySl.warnings || []).find((w) => w.code === 'slFreeCohesive');
+      const clayHtml = slopeHtml(claySl, { decimals: 2 });
+      const clayNote = (clayHtml.match(/<p class="gb-muted" data-note="slFreeCohesive">([^]*?)<\/p>/) || [])[1] || '';
+      const clayModel = clayOf(0.1);
+      const clayResult = compute(clayModel, { slope });
+      const claySt = clayResult.slope ? statusOf(clayModel, clayResult, all) : { level: '', html: '' };
+      checks.push(check(claySl.governs === 'free' && cohesive && SLOPE_NOTES.includes('slFreeCohesive')
+        && clayHtml.slice(clayHtml.indexOf('<h3>Freie Gleitfläche nach Spencer (massgebend)')).includes('data-note="slFreeCohesive"')
+        && plainText(clayNote).includes('φ ≤ 5°') && (clayResult.slope.warnings || []).some((w) => w.code === 'slFreeCohesive') && plainText(clayNote).includes(fx(claySl.circle.F, 2))
+        && clayResult.slope && clayResult.slope.governs === 'free' && claySt.level === 'ok' && claySt.html.endsWith('Freie Gleitfläche nach Spencer'),
+      `Ton φ = 0.1°: freie Fläche massgebend (F_Spencer = ${fx(claySl.free && claySl.free.F, 3)} < F_Kreis = ${fx(claySl.circle && claySl.circle.F, 3)}), Hinweis slFreeCohesive im Abschnitt der freien Fläche, Kopfzeile grün (${claySt.level})`));
+      // Keine Reste von Janbu in der Oberfläche (Eingabe, Karte, Kopfzeile, Texte der Seite, Beispieltitel)
+      const surface = slopeFreeRows(onModel).join('') + html + st.html + siaHtml + siaSt.html + ownHtml + none + circleWins
+        + UI_TEXTS.modeSlopeTip.join(' ') + UI_TEXTS.footerText.join(' ') + modeDescription('slope') + exampleTitle(softExample);
+      checks.push(check(!/Janbu/.test(surface) && /Spencer/.test(UI_TEXTS.modeSlopeTip.join(' ')) && /Spencer/.test(UI_TEXTS.footerText.join(' ')) && /Spencer/.test(modeDescription('slope'))
+        && exampleTitle(softExample) === 'Böschung über einer weichen Schicht, 1 : 1.5 (freie Gleitfläche)',
+      `Oberfläche ohne „Janbu“: Eingabe, Karte, Kopfzeile, Tooltip, Fusszeile, Beschreibung und Beispieltitel nennen Spencer bzw. die freie Gleitfläche`));
+      // Englisch ohne deutsche Reste
+      setLanguage('en', { store: false });
+      const en = slopeHtml(sl, { decimals: 2 }) + slopeFreeRows(onModel).join('') + slopeFreeSection({ governs: 'circle', circle: { F: 1.4 }, free: null }, { decimals: 2 })
+        + slopeFreeSection({ governs: 'circle', circle: { F: 1.21 }, free: { ...fr, F: 1.27 } }, { decimals: 2 }) + slopeHtml(ownSl, { decimals: 2 });
+      const enSt = statusOf(soft, softResult, all);
+      const germanFree = /[äöüÄÖÜß]|Gleit|Kreis|Fläche|Schicht|Eigen|eigen|nach Spencer|Janbu/.exec(plainText(en.slice(en.indexOf('Free slip surface'))) + plainText(enSt.html));
+      checks.push(check(en.includes('Free slip surface by Spencer (governing)') && en.includes('Also check free slip surfaces (Spencer)') && en.includes('F<sub>Spencer</sub>')
+        && en.includes('Inclination of the interslice forces θ') && en.includes('Thickness of the sliding body t')
+        && en.includes('Comparison with the free slip surface by Spencer') && enSt.html.endsWith('free slip surface by Spencer') && fieldPathText('slope.freeSurface') === 'Free slip surface (Spencer)'
+        && exampleTitle(softExample) === 'Slope above a soft layer, 1 : 1.5 (free slip surface)' && !germanFree,
+      `Spencer auf Englisch ohne deutsche Reste${germanFree ? ` – „${germanFree[0]}“` : ''}`));
       setLanguage('de', { store: false });
     }
   } finally {

@@ -49,6 +49,33 @@ const LAYER_FIELDS = {
 // „Berme 2“ nur mit Nummer
 const bermNr = (p, word) => (Number.isFinite(p.berm) ? `${word} ${p.berm}` : word);
 
+// Eigener Gleitkreis: Grund, warum er keinen gültigen Gleitkörper bildet (slope.js OWN_CIRCLE_REASONS)
+const OWN_REASONS = {
+  input: ['Mittelpunkt und Radius müssen Zahlen sein, R grösser als 0', 'centre and radius must be numbers, R greater than 0'],
+  cuts: ['Der untere Kreisbogen schneidet das Gelände nicht zweimal – er liegt ganz über oder ganz unter dem Gelände',
+    'the lower arc of the circle does not cut the ground twice – it lies entirely above or below the ground'],
+  above: ['Der Kreisbogen verläuft zwischen Austritt und Eintritt nicht ganz unter dem Gelände',
+    'between exit and entry the arc does not run entirely below the ground'],
+  empty: ['Der Gleitkörper ist leer oder zu klein für zwei Lamellen', 'the sliding body is empty or too small for two slices'],
+  drive: ['Der Gleitkörper treibt nicht zum Fuss hin (Σ (W + P)·sin α ≤ 0) – meist liegt der Mittelpunkt zu weit rechts',
+    'the sliding body does not drive towards the toe (Σ (W + P)·sin α ≤ 0) – usually the centre lies too far to the right'],
+  mAlpha: ['Bei einer Lamelle wird m_α = cos α + sin α·tan φ / F nicht positiv – der Bogen steigt an einem Ende zu steil an',
+    'for one slice m_α = cos α + sin α·tan φ / F is not positive – the arc rises too steeply at one end'],
+  water: ['Der Wasserdruck übersteigt bei einer Lamelle ihr Gewicht samt Auflast (U > W + P)',
+    'for one slice the water pressure exceeds its weight including surcharge (U > W + P)'],
+  iteration: ['Die Iteration nach Bishop findet keinen Wert F', 'the Bishop iteration finds no value F'],
+  other: ['Der Kreis bildet keinen gültigen Gleitkörper', 'the circle does not form a valid sliding body'],
+};
+const ownReason = (reason) => OWN_REASONS[reason] || OWN_REASONS.other;
+// Zwei Sicherheiten so genau, dass sie sich im Text unterscheiden (höchstens 6 Stellen)
+const pairDigits = (a, b, opts) => {
+  let d = digitsOf(opts);
+  if (typeof a !== 'number' || typeof b !== 'number' || !Number.isFinite(a) || !Number.isFinite(b)) return d;
+  while (d < 6 && fixed(a, d) === fixed(b, d)) d++;
+  return d;
+};
+const fNum = (value, d) => (typeof value === 'number' && Number.isFinite(value) ? fixed(value, d).replace('-', '−') : '…');
+
 export const MESSAGES = {
   // Eingabe
   slNoLayer: () => L('Für die Böschung fehlt eine Bodenschicht.', 'The slope needs at least one soil layer.'),
@@ -117,4 +144,51 @@ export const MESSAGES = {
   slFdBelowOne: (p, opts) => L(
     `F_d = ${fBelow(p.F, 1, opts)} < 1.00: Der Nachweis mit Bemessungswerten nach SIA 267 ist nicht erfüllt.`,
     `F_d = ${fBelow(p.F, 1, opts)} < 1.00: the check with design values to SIA 267 is not satisfied.`),
+  // Eigener Gleitkreis (model.slope.ownCircle): ungültig bzw. ungünstiger als der gesuchte Kreis; das Urteil bleibt
+  // in beiden Fällen beim gesuchten Kreis
+  slOwnCircleInvalid: (p) => {
+    const [de, en] = ownReason(p.reason);
+    const at = `M (${fmt(p.x)} | ${fmt(p.y)}), R = ${fmt(p.R)} m`;
+    return L(
+      `Eigener Gleitkreis ${at}: ${de}. Er wird nicht gerechnet; Suche und Nachweis gelten unverändert.`,
+      `Own slip circle ${at}: ${en}. It is not computed; the search and the check remain unchanged.`);
+  },
+  slOwnCircleLower: (p, opts) => {
+    const d = pairDigits(p.F, p.Fmin, opts);
+    const own = p.design ? ['F_eigen,d', 'F_own,d'] : ['F_eigen', 'F_own'];
+    const min = p.design ? 'F_d' : 'F_min';
+    const reasons = [];
+    if (p.narrow) reasons.push([`der Gleitkörper ist schmaler als b_min = ${fmt(p.minWidth, 2)} m`, `the sliding body is narrower than b_min = ${fmt(p.minWidth, 2)} m`]);
+    if (p.deep) reasons.push(['der Kreis reicht unter die Suchtiefe', 'the circle reaches below the search depth']);
+    if (p.outside) reasons.push(['sein Mittelpunkt liegt ausserhalb des Suchbereichs', 'its centre lies outside the search range']);
+    const upper = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+    const why = reasons.length
+      ? [`${upper(reasons.map((r) => r[0]).join('; '))} – solche Kreise lässt die Suche aus.`, `${upper(reasons.map((r) => r[1]).join('; '))} – the search leaves such circles out.`]
+      : ['Er erfüllt die Regeln der Suche, wurde von ihr aber nicht gefunden – bitte als möglichen massgebenden Kreis prüfen.',
+        'It meets the rules of the search but was not found by it – please check it as a possibly critical circle.'];
+    // mit freier Fläche (p.governs): verglichen wird mit der massgebenden Fläche, die auch die freie Gleitfläche sein kann
+    if (p.governs === 'free') {
+      return L(
+        `Eigener Gleitkreis: ${own[0]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} der freien Gleitfläche nach Spencer. ${why[0]} Das Urteil bleibt bei der gesuchten Gleitfläche.`,
+        `Own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the free slip surface (Spencer). ${why[1]} The verdict stays with the searched slip surface.`);
+    }
+    return L(
+      `Eigener Gleitkreis: ${own[0]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} des gesuchten Kreises. ${why[0]} Das Urteil bleibt beim gesuchten Kreis.`,
+      `Own slip circle: ${own[1]} = ${fNum(p.F, d)} < ${min} = ${fNum(p.Fmin, d)} of the searched circle. ${why[1]} The verdict stays with the searched circle.`);
+  },
+  // Freie Gleitfläche (model.slope.freeSurface): keine zulässige Fläche gefunden – massgebend bleibt der Kreis
+  slFreeNone: () => L(
+    'Freie Gleitfläche nach Spencer: Es wurde keine zulässige Gleitfläche gefunden. Massgebend bleibt der Gleitkreis nach Bishop.',
+    'Free slip surface (Spencer): no admissible slip surface was found. The slip circle (Bishop) remains governing.'),
+  // Freie Fläche massgebend und ganz in Boden mit φ = 0 (Hinweis): Verfahren mit freier Gleitfläche geben dort bei tiefen,
+  // geknickten Körpern oft ein zu kleines F; massgebend bleibt sie trotzdem (zur sicheren Seite). Fcircle mit so vielen
+  // Stellen, dass es sich vom F der freien Fläche unterscheidet; mit SIA 267 F_d
+  slFreeCohesive: (p, opts) => {
+    const d = pairDigits(p.F, p.Fcircle, opts);
+    const f = p.design ? 'F_d' : 'F';
+    const phi = `${p.design ? 'φ_d' : 'φ'} ≤ ${fmt(typeof p.phiMax === 'number' ? p.phiMax : 5, 1)}°`;
+    return L(
+      `Die freie Gleitfläche liegt ganz in Boden mit ${phi} (fast nur Kohäsion). Für solchen Boden geben Verfahren mit freier Gleitfläche bei tiefen, geknickten Gleitkörpern oft eine zu kleine Sicherheit; der Gleitkreis nach Bishop (${f} = ${fNum(p.Fcircle, d)}) gilt hier als zuverlässiger. Massgebend bleibt zur sicheren Seite die freie Gleitfläche.`,
+      `The free slip surface lies entirely in soil with ${phi} (almost cohesion only). For such soil, methods with a free slip surface often give too low a factor of safety for deep, kinked sliding bodies; the slip circle (Bishop, ${f} = ${fNum(p.Fcircle, d)}) is considered more reliable here. To be on the safe side, the free slip surface remains governing.`);
+  },
 };

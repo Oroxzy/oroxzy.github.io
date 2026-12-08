@@ -7,7 +7,8 @@
 //          die Funktion { svg: '' } zurück; app.js zeigt dann die vorläufige Skizze (fallbackSlopeFigure).
 //   view   { width, decimals, print, cover, lang, colorOf(layerId) → 1…8, style, uid } wie bei figure.js
 //   frame  { width, height, scale (px/m), toX(x), toY(y), window { x0, x1, y0, y1 } [m], toe, crest [px],
-//            center { x, y, inside, hint } [px] | null, results, legend { x0, y0, x1, y1, below } | null }
+//            center { x, y, inside, hint } [px] | null, results, legend { x0, y0, x1, y1, below } | null,
+//            own { x, y, inside } [px] – nur mit gültigem eigenem Gleitkreis (sl.ownCircle) }
 //
 // Lage wie in der vorläufigen Skizze: Krone rechts, Fuss links, die Böschung fällt nach links. Aufbau von links nach
 // rechts: Masskette H | Vorland, Böschung, Krone | Masskette des Wasserspiegels (nur mit Wasser; z_GWS = Tiefe unter der
@@ -22,6 +23,20 @@
 // Breite b_k als Mass über der Berme und die Höhe z_k über dem Fuss als Bezugsmass vom Fuss aus in eigenen Spalten
 // zwischen H und dem Schnitt (aussen H, innen das niedrigste z: keine Hilfslinie kreuzt eine Masslinie). Die
 // Gleitfuge endet am Austritt, auf der Krone oder auf einer Berme. Ohne Bermen bleibt das Bild wie bisher.
+//
+// Eigener Gleitkreis (sl.ownCircle, nur wenn gültig und nicht bei „Eigene Lösung prüfen“): Bogen gestrichelt in Violett
+// (Farbe der Kohäsion, in allen Stilen deutlich anders als der massgebende Bogen), ohne Lamellen und Tönung; Mittelpunkt
+// M_e als Schrägkreuz und Radius R_e zum Austritt nur, wenn M_e ohnehin im Ausschnitt liegt (sonst M_e und R_e als Zeile
+// in der Legende); Legendenzeile F_eigen. Der Ausschnitt umfasst auch diesen Bogen. Ein ungültiger eigener Kreis steht als
+// Hinweis unten links. Ohne eigenen Kreis bleibt das Bild Zeichen für Zeichen wie bisher.
+//
+// Freie Gleitfläche nach Spencer (sl.free, nur mit dem Umschalter, nicht bei „Eigene Lösung prüfen“): Polygonzug
+// strichpunktiert in der Farbe der Auflast der Palette (Bernstein; in Lehrbuch, Sepia und Tusche Tinte, dort trennt
+// das Strichmuster sie von Gelände und Kreis). Die massgebende Fläche (sl.governs) bekommt Lamellen, Tönung und
+// Bewegungspfeil; ist es die freie Fläche, steht der Kreis nur als (etwas dünnere) Linie mit M und R da. Legendenzeile
+// F_Spencer (mit SIA 267 F_Spencer,d), „massgebend“ bei der massgebenden Fläche. θ und die Zwischenkräfte stehen nur
+// im Lösungsweg. Der Ausschnitt umfasst die Fläche. sl.free = null mit Kreis (keine zulässige Fläche): Hinweis unten
+// links. Ohne sl.free (Umschalter aus) bleibt das Bild Zeichen für Zeichen wie bisher.
 //
 // Ausschnitt: Er umfasst Böschung, Gleitbogen, Gleitfuge und Auflast. Der Mittelpunkt M kommt in den Ausschnitt, wenn
 // der Radius höchstens rund das Doppelte der Sehne Austritt–Eintritt ist und das Bild dadurch höchstens gut doppelt so
@@ -126,6 +141,19 @@ function readCircle(c) {
     F: fin(c.F) ? c.F : null, R: c.R, arc, cuts,
     center: { x: c.center.x, y: c.center.y }, entry: { x: c.entry.x, y: c.entry.y }, exit: { x: c.exit.x, y: c.exit.y },
   };
+}
+
+// Freie Gleitfläche nach Spencer: Knoten von links (Austritt) nach rechts (Eintritt) mit streng steigendem x
+function readFreeSurface(j) {
+  if (!j || typeof j !== 'object' || !Array.isArray(j.nodes)) return null;
+  const nodes = j.nodes.filter(isPt).map((p) => ({ x: p.x, y: p.y }));
+  if (nodes.length < 2 || nodes.length !== j.nodes.length || nodes.some((p, i) => i > 0 && !(p.x > nodes[i - 1].x + 1e-9))) return null;
+  const cuts = [];
+  for (const slice of Array.isArray(j.slices) ? j.slices : []) {
+    if (slice && fin(slice.xL)) cuts.push(slice.xL);
+    if (slice && fin(slice.xR)) cuts.push(slice.xR);
+  }
+  return { F: fin(j.F) ? j.F : null, nodes, cuts };
 }
 
 function readWedge(w, geo) {
@@ -260,6 +288,15 @@ function build(model, sl, geo, view, width) {
   const wedge = wedgeRaw && wedgeRaw.theta < geo.beta ? wedgeRaw : null;
   const inf = cover ? null : readInf(sl && sl.infinite);
   const governs = circle && sl && sl.governs === 'circle' ? 'circle' : null;
+  // freie Gleitfläche nach Spencer (siehe Kopf); freeGov: sie ist massgebend, dann bleibt der Kreis eine Linie
+  const freeSurf = cover ? null : readFreeSurface(sl && sl.free);
+  const freeGov = !!freeSurf && sl.governs === 'free';
+  const circleBody = !!circle && !freeGov;
+  const freeNone = !cover && !!circle && !!sl && Object.prototype.hasOwnProperty.call(sl, 'free') && sl.free === null;
+  // eigener Gleitkreis (siehe Kopf): gezeichnet nur, wenn gültig; ownBad: eingeschaltet, aber ungültig (Hinweis)
+  const ownRaw = !cover && sl && sl.ownCircle && typeof sl.ownCircle === 'object' ? sl.ownCircle : null;
+  const own = ownRaw && ownRaw.valid ? readCircle(ownRaw) : null;
+  const ownBad = !!ownRaw && !ownRaw.valid;
 
   const { H, toe, crest } = geo;
   // Böschungsteile von unten nach oben (ohne Bermen einer vom Fuss bis zur Kante) und Bermen
@@ -280,6 +317,20 @@ function build(model, sl, geo, view, width) {
   let cy0 = Math.min(0, toe.y);
   if (circle) {
     for (const p of circle.arc) {
+      cx0 = Math.min(cx0, p.x);
+      cx1 = Math.max(cx1, p.x);
+      cy0 = Math.min(cy0, p.y);
+    }
+  }
+  if (own) {
+    for (const p of own.arc) {
+      cx0 = Math.min(cx0, p.x);
+      cx1 = Math.max(cx1, p.x);
+      cy0 = Math.min(cy0, p.y);
+    }
+  }
+  if (freeSurf) {
+    for (const p of freeSurf.nodes) {
       cx0 = Math.min(cx0, p.x);
       cx1 = Math.max(cx1, p.x);
       cy0 = Math.min(cy0, p.y);
@@ -338,8 +389,9 @@ function build(model, sl, geo, view, width) {
     const parts = layerParts(l);
     return Math.max(...[`${l.nr}: ${parts[0]}`, ...parts.slice(1)].map((t) => textWidth(t, fsS)));
   }));
-  const busyRight = Math.max(crest.x, circle ? circle.arc[circle.arc.length - 1].x : -Infinity, wedge ? wedge.exit.x : -Infinity);
-  if (geo.layers.length && (circle || wedge)) {
+  const busyRight = Math.max(crest.x, circle ? circle.arc[circle.arc.length - 1].x : -Infinity, wedge ? wedge.exit.x : -Infinity,
+    own ? own.arc[own.arc.length - 1].x : -Infinity, freeSurf ? freeSurf.nodes[freeSurf.nodes.length - 1].x : -Infinity);
+  if (geo.layers.length && (circle || wedge || own || freeSurf)) {
     for (let k = 0; k < 3; k++) {
       const need = stackW + 18;
       if ((wx1 - busyRight) * s >= need) break;
@@ -600,8 +652,8 @@ function build(model, sl, geo, view, width) {
   // ------------------------------------------------------------ Gleitmasse, Lamellen (unter den Linien)
   const body = [];
   let arcPx = null;
-  if (circle) {
-    arcPx = circle.arc.map((p) => [X(p.x), Y(p.y)]);
+  if (circle) arcPx = circle.arc.map((p) => [X(p.x), Y(p.y)]);
+  if (circleBody) {
     const xa = circle.arc[0].x;
     const xb = circle.arc[circle.arc.length - 1].x;
     const back = geo.ground.filter((p) => p.x > xa + 1e-9 && p.x < xb - 1e-9).sort((p, q) => q.x - p.x).map((p) => [X(p.x), Y(p.y)]);
@@ -621,6 +673,30 @@ function build(model, sl, geo, view, width) {
       soft.push([px, yt, px, yb]);
     }
     if (d) body.push(`<path class="gb-sl-slices" d="${d}" fill="none" stroke="${P.active}" stroke-width="0.7" stroke-opacity="0.6"/>`);
+  }
+  // freie Gleitfläche: Polygonzug in px; massgebend mit Tönung und Lamellen wie der Kreis (in ihrer Farbe)
+  const freePx = freeSurf ? freeSurf.nodes.map((p) => [X(p.x), Y(p.y)]) : null;
+  const freeY = freeSurf ? (x) => polyY(freeSurf.nodes, x) : null;
+  if (freeGov) {
+    const xa = freeSurf.nodes[0].x;
+    const xb = freeSurf.nodes[freeSurf.nodes.length - 1].x;
+    const back = geo.ground.filter((p) => p.x > xa + 1e-9 && p.x < xb - 1e-9).sort((p, q) => q.x - p.x).map((p) => [X(p.x), Y(p.y)]);
+    body.push(polySvg('gb-sl-mass gb-sl-free-mass', [...freePx, ...back], { fill: P.load, opacity: tb ? (S.paper ? 0.08 : 0.12) : 0.14 }));
+    const cuts = uniqSorted(freeSurf.cuts.length ? freeSurf.cuts : Array.from({ length: 31 }, (_, i) => xa + ((xb - xa) * i) / 30))
+      .filter((x) => x > xa + 1e-6 && x < xb - 1e-6);
+    let d = '';
+    let lastPx = -Infinity;
+    for (const x of cuts) {
+      const px = X(x);
+      if (px - lastPx < 2.2) continue; // dichter als gut 2 px: nur jede zweite Grenze
+      const yt = Y(gY(x));
+      const yb = Y(freeY(x));
+      if (yb - yt < 1.5) continue;
+      lastPx = px;
+      d += `M${r1(px)},${r1(yt)}V${r1(yb)}`;
+      soft.push([px, yt, px, yb]);
+    }
+    if (d) body.push(`<path class="gb-sl-slices gb-sl-free-slices" d="${d}" fill="none" stroke="${P.load}" stroke-width="0.7" stroke-opacity="0.6"/>`);
   }
 
   // ------------------------------------------------------------ Linien: Gelände, Wasser, Gleitfuge, Bogen
@@ -686,10 +762,21 @@ function build(model, sl, geo, view, width) {
     mid.push(lineSvg('gb-sl-wedge', ...wedgePx, P.result, { width: 1.5, dash: '8 4' }));
     hard.push(wedgePx);
   }
-  // massgebender Gleitkreis
+  // massgebender Gleitkreis (ist die freie Fläche massgebend: etwas dünner, ohne Lamellen und Tönung)
   if (circle) {
-    mid.push(`<polyline class="gb-sl-arc" points="${ptsText(arcPx)}" fill="none" stroke="${P.active}" stroke-width="${tb ? S.line + 0.6 : 2.2}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    mid.push(`<polyline class="gb-sl-arc" points="${ptsText(arcPx)}" fill="none" stroke="${P.active}" stroke-width="${circleBody ? (tb ? S.line + 0.6 : 2.2) : (tb ? S.line + 0.2 : 1.7)}" stroke-linejoin="round" stroke-linecap="round"/>`);
     hard.push(...segsOf(arcPx));
+  }
+  // freie Gleitfläche nach Spencer: strichpunktiert (in jedem Stil von Gelände, Kreis und Wasserlinie zu unterscheiden)
+  if (freeSurf) {
+    mid.push(`<polyline class="gb-sl-free" points="${ptsText(freePx)}" fill="none" stroke="${P.load}" stroke-width="${freeGov ? (tb ? S.line + 0.6 : 2.2) : (tb ? S.line + 0.2 : 1.7)}" stroke-dasharray="10 3 2 3" stroke-linejoin="round" stroke-linecap="butt"/>`);
+    hard.push(...segsOf(freePx));
+  }
+  // eigener Gleitkreis: über dem massgebenden Bogen, gestrichelt (fällt er mit ihm zusammen, bleiben beide sichtbar)
+  if (own) {
+    const ownPx = own.arc.map((p) => [X(p.x), Y(p.y)]);
+    mid.push(`<polyline class="gb-sl-own-arc" points="${ptsText(ownPx)}" fill="none" stroke="${P.cohesion}" stroke-width="${tb ? S.line + 0.3 : 1.8}" stroke-dasharray="7 4" stroke-linejoin="round" stroke-linecap="round"/>`);
+    hard.push(...segsOf(ownPx));
   }
 
   // ------------------------------------------------------------ Mittelpunkt, Radius, Bewegungspfeil
@@ -726,7 +813,7 @@ function build(model, sl, geo, view, width) {
     const aEx = angOf(circle.exit);
     const aEn = angOf(circle.entry);
     const span = aEn - aEx;
-    if (span > 1e-3) {
+    if (circleBody && span > 1e-3) {
       const da = Math.min(clamp(R * s * span * 0.3, 26, 62) / (R * s), span * 0.5);
       const a1 = aEx + span * Math.min(0.9, 0.62 + (da / span) / 2);
       const a0 = a1 - da;
@@ -754,10 +841,69 @@ function build(model, sl, geo, view, width) {
       placer.add(Math.min(...pts.map((p) => p[0])) - 3, Math.min(...pts.map((p) => p[1])) - 3, Math.max(...pts.map((p) => p[0])) + 3, Math.max(...pts.map((p) => p[1])) + 3);
     }
   }
+  // Bewegungspfeil der massgebenden freien Fläche: gerade, parallel zum Abschnitt bei rund 70 % der Länge vom Austritt
+  // (Seite der Krone), Richtung Austritt; im Gleitkörper, wenn er dort dick genug ist, sonst knapp unter der Fläche
+  if (freeGov) {
+    const lens = segsOf(freePx).map(([x0, y0, x1, y1]) => Math.hypot(x1 - x0, y1 - y0));
+    const total = lens.reduce((a, b) => a + b, 0);
+    if (total > 20) {
+      let rest = total * 0.7;
+      let k = 0;
+      while (k < lens.length - 1 && rest > lens[k]) {
+        rest -= lens[k];
+        k++;
+      }
+      const [ax, ay] = freePx[k];
+      const [bx0, by0] = freePx[k + 1];
+      const segL = lens[k] || 1;
+      const ux = (bx0 - ax) / segL; // Richtung Eintritt
+      const uy = (by0 - ay) / segL;
+      const t = clamp(rest / segL, 0, 1);
+      const mx = ax + (bx0 - ax) * t;
+      const my = ay + (by0 - ay) * t;
+      const nx = uy; // Normale zum Gleitkörper hin (nach oben)
+      const ny = -ux;
+      const thick = (gY(Wx(mx)) - freeY(Wx(mx))) * s;
+      const off = 9;
+      const o = thick > 2 * off + 8 ? off : -off;
+      const half = Math.min(clamp(total * 0.3, 26, 62), total * 0.5) / 2;
+      const x1 = mx + nx * o + ux * half;
+      const y1 = my + ny * o + uy * half;
+      const x2 = mx + nx * o - ux * half;
+      const y2 = my + ny * o - uy * half;
+      const h = 7;
+      const bx = x2 + ux * h;
+      const by = y2 + uy * h;
+      const vx = -ux;
+      const vy = -uy;
+      marks.push(`<g class="gb-sl-move gb-sl-free-move"><polyline points="${ptsText([[x1, y1], [bx, by]])}" fill="none" stroke="${P.load}" stroke-width="1.6" stroke-linecap="round"/>`
+        + `<path d="M${r1(x2)},${r1(y2)}L${r1(bx - vy * h * 0.42)},${r1(by + vx * h * 0.42)}L${r1(bx + vy * h * 0.42)},${r1(by - vx * h * 0.42)}Z" fill="${P.load}"/></g>`);
+      hard.push([x1, y1, x2, y2]);
+      placer.add(Math.min(x1, x2) - 3, Math.min(y1, y2) - 3, Math.max(x1, x2) + 3, Math.max(y1, y2) + 3);
+    }
+  }
+
+  // Eigener Kreis: Mittelpunkt M_e (Schrägkreuz) und Radius zum Austritt nur, wenn M_e im Ausschnitt liegt
+  let ownInfo = null;
+  let ownRadius = null;
+  if (own) {
+    const mPx = [X(own.center.x), Y(own.center.y)];
+    const inside = mPx[0] >= left + 8 && mPx[0] <= right - 8 && mPx[1] >= 10 && mPx[1] <= yBot - 8;
+    if (inside) {
+      ownRadius = [...mPx, X(own.exit.x), Y(own.exit.y)];
+      mid.push(lineSvg('gb-sl-own-radius', ...ownRadius, P.cohesion, { width: 0.9, dash: '4 3' }));
+      marks.push(`<g class="gb-sl-own-center"><path d="M${r1(mPx[0] - 4)},${r1(mPx[1] - 4)}l8,8M${r1(mPx[0] - 4)},${r1(mPx[1] + 4)}l8,-8" fill="none" stroke="${P.cohesion}" stroke-width="1.6"/></g>`);
+      placer.add(mPx[0] - 6, mPx[1] - 6, mPx[0] + 6, mPx[1] + 6);
+      soft.push(ownRadius);
+    }
+    ownInfo = { x: mPx[0], y: mPx[1], inside };
+  }
 
   // ------------------------------------------------------------ Auflast
   let loadInfo = null;
   const notes = [];
+  if (ownBad) notes.push(L('Eigener Gleitkreis ungültig – siehe Meldungen', 'Own slip circle invalid – see messages'));
+  if (freeNone) notes.push(L('Keine freie Gleitfläche gefunden – siehe Meldungen', 'No free slip surface found – see messages'));
   // Texte für die Legende, die in der Skizze keinen Platz finden: { R, theta, beta: [], n: [], q, water }; schon hier
   // angelegt, denn q und R kommen vor der Legende an die Reihe
   const inKey = { beta: [], n: [] };
@@ -980,6 +1126,46 @@ function build(model, sl, geo, view, width) {
     }
     if (!put(pick(cands, 60), ital(esc(label)), { size: fsS, color: P.active, cls: 'gb-sl-r', weight: 600 })) inKey.R = label;
   }
+  // Eigener Kreis: M_e am Kreuz, R_e an der Radiuslinie; ohne Platz bzw. mit M_e ausserhalb in der Legende
+  if (own) {
+    const sub = L('e', 'own');
+    const rLabel = sym('R', sub, ` = ${fx(own.R)}`);
+    const mText = ` (${fx(own.center.x)} | ${fx(own.center.y)}) · `;
+    const both = { svg: sym('M', sub).svg + esc(mText) + rLabel.svg, plain: `M${sub}${mText}${rLabel.plain}` };
+    if (ownInfo.inside) {
+      const c = [ownInfo.x, ownInfo.y];
+      const g = 8;
+      const mPlain = `M${sub}`;
+      const spot = pick([
+        cand(c[0] + g, c[1] - 4, mPlain, fs, 'start', 0, 700),
+        cand(c[0] - g, c[1] - 4, mPlain, fs, 'end', 2, 700),
+        cand(c[0] + g, c[1] + fs, mPlain, fs, 'start', 4, 700),
+        cand(c[0] - g, c[1] + fs, mPlain, fs, 'end', 6, 700),
+        cand(c[0], c[1] - g, mPlain, fs, 'middle', 8, 700),
+        cand(c[0], c[1] + fs + g, mPlain, fs, 'middle', 10, 700),
+      ], 60);
+      const mShown = put(spot, sym('M', sub).svg, { size: fs, color: P.cohesion, cls: 'gb-sl-own-m', weight: 700 });
+      const [ax, ay, bx, by] = ownRadius;
+      const len = Math.hypot(bx - ax, by - ay) || 1;
+      const nx = -(by - ay) / len;
+      const ny = (bx - ax) / len;
+      const cands = [];
+      let rank = 0;
+      for (const t of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+        for (const side of [1, -1]) {
+          const px = ax + (bx - ax) * t + nx * 6 * side;
+          const py = ay + (by - ay) * t + ny * 6 * side;
+          const anchor = nx * side > 0.3 ? 'start' : nx * side < -0.3 ? 'end' : 'middle';
+          const yy = py + (ny * side > 0.3 ? fsS : ny * side < -0.3 ? -2 : fsS * 0.35);
+          cands.push(cand(px, yy, rLabel.plain, fsS, anchor, rank++, 600));
+        }
+      }
+      if (!put(pick(cands, 60), rLabel.svg, { size: fsS, color: P.cohesion, cls: 'gb-sl-own-r', weight: 600 })) inKey.own = rLabel;
+      if (!mShown) inKey.own = both;
+    } else {
+      inKey.own = both;
+    }
+  }
 
   // Platz unter dem Schnitt für das, was in der Skizze keinen ruhigen Platz findet (Legende, Schichtangaben):
   // Blöcke von links nach rechts, bei Bedarf in weiteren Reihen
@@ -1011,6 +1197,11 @@ function build(model, sl, geo, view, width) {
     const di = sl && sl.design ? ',d' : '';
     if (circle && fin(circle.F)) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle') + di, ` = ${fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '' });
     if (inKey.R) lines.push({ key: 'radius', label: { svg: ital(esc(inKey.R)), plain: inKey.R }, color: P.active, weight: 400, gov: '' });
+    // freie Gleitfläche nach Spencer (strichpunktiert); „massgebend“, wenn sie es ist
+    if (freeSurf && fin(freeSurf.F)) lines.push({ key: 'free', label: sym('F', `Spencer${di}`, ` = ${fx(freeSurf.F)}`), color: P.load, weight: freeGov ? 700 : 600, gov: freeGov ? gov : '' });
+    // eigener Gleitkreis: F_eigen (Bogen gestrichelt violett), dazu M_e und R_e, wenn sie im Bild keinen Platz haben
+    if (own && fin(own.F)) lines.push({ key: 'own', label: sym('F', L('eigen', 'own') + di, ` = ${fx(own.F)}`), color: P.cohesion, weight: 600, gov: '' });
+    if (own && inKey.own) lines.push({ key: 'ownR', label: inKey.own, color: P.cohesion, weight: 400, gov: '' });
     if (wedge && fin(wedge.F)) lines.push({ key: 'wedge', label: sym('F', L('Keil', 'wedge') + di, ` = ${fx(wedge.F)}`), color: P.result, weight: 400, gov: inKey.theta ? ` · ${inKey.theta}` : '', govColor: P.result });
     if (inf) lines.push({ key: 'inf', label: sym('F', `∞${di}`, ` = ${fx(inf.F)}`), color: P.ink, weight: 400, gov: '' });
     if (di && (circle || wedge || inf)) {
@@ -1060,6 +1251,9 @@ function build(model, sl, geo, view, width) {
         if (l.key === 'arc') parts.push(`<path class="gb-sl-key" d="M${r1(kx)},${r1(ky - 3)}Q${r1(kx + keyW / 2)},${r1(ky + 4)} ${r1(kx + keyW)},${r1(ky - 3)}" fill="none" stroke="${P.active}" stroke-width="2"/>`);
         if (l.key === 'wedge') parts.push(lineSvg('gb-sl-key', kx, ky + 2, kx + keyW, ky - 3, P.result, { width: 1.5, dash: '5 3' }));
         if (l.key === 'radius') parts.push(lineSvg('gb-sl-key', kx + 2, ky + 3, kx + keyW - 2, ky - 4, P.active, { width: 0.9 }));
+        if (l.key === 'free') parts.push(`<polyline class="gb-sl-key gb-sl-free-key" points="${ptsText([[kx, ky - 4], [kx + keyW * 0.4, ky + 3], [kx + keyW, ky + 1]])}" fill="none" stroke="${P.load}" stroke-width="2" stroke-dasharray="5 1.6 1.4 1.6" stroke-linejoin="round"/>`);
+        if (l.key === 'own') parts.push(`<path class="gb-sl-key gb-sl-own-key" d="M${r1(kx)},${r1(ky - 3)}Q${r1(kx + keyW / 2)},${r1(ky + 4)} ${r1(kx + keyW)},${r1(ky - 3)}" fill="none" stroke="${P.cohesion}" stroke-width="1.8" stroke-dasharray="4 2.5"/>`);
+        if (l.key === 'ownR') parts.push(lineSvg('gb-sl-key', kx + 2, ky + 3, kx + keyW - 2, ky - 4, P.cohesion, { width: 0.9, dash: '4 3' }));
         if (l.key === 'water') {
           const xm = kx + keyW / 2;
           parts.push(`<path class="gb-sl-key" d="M${r1(xm - 5)},${r1(ky - 5)}h10l-5,8z" fill="${tb ? P.paper : P.water}"${tb ? ` stroke="${P.water}" stroke-width="1.2" stroke-linejoin="round"` : ''}/>`
@@ -1346,7 +1540,11 @@ function build(model, sl, geo, view, width) {
       width, height, scale: s, toX: X, toY: Y,
       window: { x0: wx0, x1: wx1, y0: wy0, y1: H + (yTopPx - 0) / s },
       toe: { x: toePx[0], y: toePx[1] }, crest: { x: X(crest.x), y: Y(crest.y) },
-      center: centerInfo, results: !!(circle || wedge), legend: legendInfo,
+      center: centerInfo, results: !!(circle || wedge || freeSurf), legend: legendInfo,
+      // eigener Gleitkreis: Mittelpunkt in px, inside = mit Kreuz und Radius im Bild (nur mit gültigem eigenem Kreis)
+      ...(own ? { own: ownInfo } : {}),
+      // freie Gleitfläche nach Spencer (nur gezeichnet): governs = sie ist massgebend
+      ...(freeSurf ? { free: { governs: freeGov } } : {}),
     },
   };
 }

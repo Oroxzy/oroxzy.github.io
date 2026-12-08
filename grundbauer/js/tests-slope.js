@@ -5,10 +5,14 @@
 import {
   computeSlope, buildGeometry, analyseCircle, circleSafety, searchCircle, searchBox, groundY,
   infiniteSlope, planarWedge, slopeInput, SLOPE_DEFAULTS, BISHOP, SLICE_ARC, SEARCH_EXTEND, SLOPE_SIA267, designInfo,
+  OWN_CIRCLE, OWN_CIRCLE_REASONS, ownCircleInput,
+  FREE_SURFACE, SPENCER, FREE_SEARCH, FREE_COHESIVE_PHI, freeMinThickness, freeSurfaceInput, analysePolyline, searchFreeSurface,
 } from './slope.js';
 import { MESSAGES } from './messages-slope.js';
-import { MESSAGES as ALL_MESSAGES, message } from './messages.js';
+import { MESSAGES as ALL_MESSAGES, message, fieldPathText } from './messages.js';
 import { setLanguage } from './i18n.js';
+import { EXAMPLES } from './examples.js';
+import { sanitizeModel } from './model.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const near = (a, b, tol = 1e-9) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= tol;
@@ -549,6 +553,8 @@ function errorGroup() {
     slSearchEdge: { bottom: true, yMin: -24 },
     slBermInvalid: { berm: 1, name: 'b', value: 0 }, slBermAboveCrest: { berm: 1, z: 7, H: 6 }, slBermOrder: { berm: 2, z: 2, below: 3 },
     slBermAngleInvalid: { berm: 1, value: 90, min: 5, max: 85 },
+    slOwnCircleInvalid: { reason: 'drive', x: 4, y: 7, R: 3, field: 'slope.ownCircle.x' },
+    slOwnCircleLower: { F: 1.18, Fmin: 1.26, narrow: true, deep: false, outside: false, minWidth: 3, design: false },
   };
   const required = ['slNoLayer', 'slAngleInvalid', 'slNoCircle', 'slWaterAboveToe', 'slInfiniteNoCohesion', 'slShallowC0', 'slFBelowOne', 'slFBelowReq'];
   checks.push(check(required.every((code) => typeof MESSAGES[code] === 'function'), 'Meldungen des Schemas vorhanden'));
@@ -782,6 +788,631 @@ function siaGroup() {
   return { title: 'Böschung: Bemessungswerte nach SIA 267', checks };
 }
 
+// ---------- Eigener Gleitkreis (model.slope.ownCircle) ----------
+// Alle Kreise und Böden frei gewählt. Bishop von Hand: dieselbe gedämpfte Fixpunktiteration mit den Lamellen des
+// Kerns (W, P, U, α, φ, c), unabhängig vom Kern bis zur Maschinengenauigkeit gerechnet (der Kern hört bei 1e−6 auf).
+const withOwn = (model, oc) => ({ ...model, slope: { ...model.slope, ownCircle: oc } });
+function bishopByHand(slices) {
+  let F = 1.5;
+  for (let k = 0; k < 5000; k++) {
+    let r = 0;
+    let d = 0;
+    for (const s of slices) {
+      const tp = tan(s.phi);
+      const num = s.c * s.b + Math.max(0, s.W + s.P - s.U) * tp;
+      r += num / (s.cosA + (s.sinA * tp) / F);
+      d += (s.W + s.P) * s.sinA;
+    }
+    const next = r / d;
+    if (Math.abs(next - F) <= 1e-13 * Math.abs(F)) return next;
+    F = (F + next) / 2;
+  }
+  return F;
+}
+// SL ohne eigenen Kreis und ohne seine Meldungen (der Rest muss gleich bleiben)
+const withoutOwn = (sl) => {
+  const copy = { ...sl, warnings: sl.warnings.filter((w) => !/^slOwnCircle/.test(w.code)) };
+  delete copy.ownCircle;
+  return JSON.stringify(copy);
+};
+// dünne weiche Deckschicht ohne Kohäsion: schmale Kreise darin sind ungünstiger als jeder Kreis ab b_min
+const SOFT_TOP = () => slopeModel({ H: 6, layers: [layer(0, 0.7, 18, 21, 0), layer(1, 10, 20, 37, 12)], slope: { angle: 34 } });
+const SOFT_TOP_OWN = { x: -0.16, y: 7.24, R: 1.84 };
+// Sand ohne Kohäsion: ein sehr flacher Kreis mit fernem Mittelpunkt kommt der unendlichen Böschung näher als die Suche
+const SAND = () => slopeModel({ H: 6, layers: [layer(0, 10, 18, 32, 0)], slope: { angle: 33.69 } });
+const SAND_FAR = { x: -59.97, y: 86.21, R: 100.15 };
+
+function ownCircleGroup() {
+  const checks = [];
+  checks.push(check(OWN_CIRCLE.lower === 1e-4 && Object.isFrozen(OWN_CIRCLE) && Object.isFrozen(OWN_CIRCLE_REASONS)
+    && ['input', 'cuts', 'above', 'empty', 'drive', 'mAlpha', 'water', 'iteration', 'other'].every((r) => OWN_CIRCLE_REASONS.includes(r)),
+  'Konstanten: Toleranz des Vergleichs 1e−4, Gründe eines ungültigen Kreises'));
+
+  // ohne eigenen Kreis: kein Feld, Ergebnis gleich wie mit ownCircle: null bzw. ohne das Feld
+  const base = computeSlope(TYPICAL());
+  const noField = TYPICAL();
+  delete noField.slope.ownCircle;
+  checks.push(check(!('ownCircle' in base) && JSON.stringify(computeSlope(withOwn(TYPICAL(), null))) === JSON.stringify(base)
+    && JSON.stringify(computeSlope(noField)) === JSON.stringify(base) && ownCircleInput(TYPICAL()) === null && ownCircleInput({ slope: { ownCircle: [1, 2, 3] } }) === null,
+  'ohne eigenen Kreis (null oder ohne Feld): kein sl.ownCircle, Ergebnis Zeichen für Zeichen gleich'));
+
+  // eigener Kreis = gesuchter Kreis: gleiches F, Rest des Ergebnisses unverändert
+  const c = base.circle;
+  const same = computeSlope(withOwn(TYPICAL(), { x: c.center.x, y: c.center.y, R: c.R }));
+  const so = same.ownCircle;
+  checks.push(check(so && so.valid && so.F === c.F && so.compare && so.compare.F === c.F && Math.abs(so.compare.dF) < 1e-12 && !so.compare.lower
+    && so.slices.length === c.slices.length && JSON.stringify(so.arc) === JSON.stringify(c.arc) && so.search === null && so.reason === null,
+  `eigener Kreis = gesuchter Kreis: F_eigen = F = ${f4(so && so.F)}, gleiche Lamellen und gleicher Bogen`));
+  checks.push(check(withoutOwn(same) === JSON.stringify(base) && !same.warnings.some((w) => /^slOwn/.test(w.code)) && same.F === base.F && same.verdict.ok === base.verdict.ok,
+    'mit eigenem Kreis bleibt der Rest des Ergebnisses (Suche, F_min, Urteil, Meldungen) Zeichen für Zeichen gleich'));
+
+  // tiefer Kreis mit Wasser und Auflast: F wie analyseCircle und wie Bishop von Hand
+  const deep = computeSlope(withOwn(TYPICAL(), { x: -3, y: 8, R: 12 }));
+  const dc = deep.ownCircle;
+  const byCore = analyseCircle(deep.geometry, -3, 8, 12, { anyWidth: true });
+  checks.push(check(dc && dc.valid && byCore && dc.F === byCore.F && rel(dc.F, bishopByHand(dc.slices)) < 1e-5 && dc.sums.U > 0 && dc.sums.P > 0,
+    `M (−3 | 8), R = 12: F_eigen = ${f4(dc && dc.F)} = analyseCircle = Bishop von Hand (${f4(dc && bishopByHand(dc.slices))}); mit U und P`));
+  checks.push(...sliceChecks(dc, deep.geometry).map((x) => check(x.ok, `M (−3 | 8), R = 12: ${x.text}`)));
+  checks.push(check(near(dc.width, dc.entry.x - dc.exit.x, 1e-12) && dc.minWidth === deep.geometry.minWidth && !dc.compare.narrow && dc.compare.dF > 0 && !dc.compare.lower
+    && near(dc.entry.y, 6, 1e-9) && near(dc.exit.y, 0, 1e-9) && dc.exit.x < deep.geometry.toe.x,
+  `M (−3 | 8), R = 12: Eintritt auf der Krone, Austritt vor dem Fuss, Breite ${f4(dc.width)} m, F_eigen > F_min`));
+
+  // Kreis unter dem Fuss, schmaler als b_min: gültig (b_min gilt nicht), die Suche nähme ihn nicht
+  const toeC = { x: -8.27, y: 1.5, R: 1.65 };
+  const low = computeSlope(withOwn(TYPICAL(), toeC));
+  const lc = low.ownCircle;
+  checks.push(check(lc && lc.valid && lc.width < low.geometry.minWidth && lc.compare.narrow && Math.min(...lc.arc.map((p) => p.y)) < -0.1 && lc.exit.x < low.geometry.toe.x
+    && analyseCircle(low.geometry, toeC.x, toeC.y, toeC.R) === null && analyseCircle(low.geometry, toeC.x, toeC.y, toeC.R, { anyWidth: true }).F === lc.F,
+  `M (−8.27 | 1.5), R = 1.65: unter dem Fuss, Breite ${f4(lc && lc.width)} m < b_min = ${f4(low.geometry.minWidth)} m – gültig, F_eigen = ${f4(lc && lc.F)}; mit b_min ungültig`));
+  checks.push(check(lc && rel(lc.F, bishopByHand(lc.slices)) < 1e-5 && lc.sums.U > 0 && sliceChecks(lc, low.geometry).every((x) => x.ok),
+    'Kreis unter dem Fuss: Bishop von Hand, Lamellen nach den Formeln, Wasser unter dem Spiegel'));
+
+  // Hangwasser und Bermen: dieselben Regeln wie die Suche
+  const PARALLEL_OWN = computeSlope(withOwn(PARALLEL(), { x: -8, y: 12, R: 13 }));
+  const po = PARALLEL_OWN.ownCircle;
+  checks.push(check(po && po.valid && po.sums.U > 0 && po.F === analyseCircle(PARALLEL_OWN.geometry, -8, 12, 13, { anyWidth: true }).F && rel(po.F, bishopByHand(po.slices)) < 1e-5,
+    `Hangwasser, M (−8 | 12), R = 13: F_eigen = ${f4(po && po.F)} (U > 0, wie analyseCircle und von Hand)`));
+  const bermOwn = computeSlope(withOwn(BERMED(), { x: -3, y: 8, R: 5.3 }));
+  const bo = bermOwn.ownCircle;
+  const berm1 = bermOwn.geometry.berms[0];
+  checks.push(check(bo && bo.valid && near(bo.exit.y, berm1.y, 1e-9) && bo.exit.x > berm1.xL && bo.exit.x < berm1.xR && near(bo.entry.y, 6, 1e-9)
+    && bo.F === analyseCircle(bermOwn.geometry, -3, 8, 5.3, { anyWidth: true }).F && sliceChecks(bo, bermOwn.geometry).every((x) => x.ok),
+  `Berme, M (−3 | 8), R = 5.3: Austritt auf der Berme, Eintritt auf der Krone, F_eigen = ${f4(bo && bo.F)}`));
+
+  // SIA 267: Bemessungswerte auch für den eigenen Kreis; c = 0, q = 0 → F_eigen,d = F_eigen / 1.2 am selben Kreis
+  const plain = SIA_PLAIN[0][1]();
+  const pk = computeSlope(plain);
+  const pc = { x: pk.circle.center.x, y: pk.circle.center.y, R: pk.circle.R };
+  const ownK = computeSlope(withOwn(plain, pc)).ownCircle;
+  const sd = computeSlope(withOwn(sia(plain), pc));
+  checks.push(check(ownK.valid && sd.ownCircle.valid && rel(sd.ownCircle.F, ownK.F / 1.2) < 1e-6 && sd.ownCircle.F === analyseCircle(sd.geometry, pc.x, pc.y, pc.R, { anyWidth: true }).F
+    && sd.F === computeSlope(sia(plain)).F && sd.verdict.Freq === 1,
+  `SIA 267, c = 0, q = 0: F_eigen,d = ${f4(sd.ownCircle.F)} = F_eigen/1.2 = ${f4(ownK.F)}/1.2; Nachweis unverändert`));
+
+  // ungünstiger als die Suche: Hinweis, Urteil und F_min bleiben
+  const softBase = computeSlope(SOFT_TOP());
+  const soft = computeSlope(withOwn(SOFT_TOP(), SOFT_TOP_OWN));
+  const st = soft.ownCircle;
+  const lowerWarn = soft.warnings.find((w) => w.code === 'slOwnCircleLower');
+  checks.push(check(st && st.valid && st.compare.lower && st.compare.narrow && !st.compare.deep && !st.compare.outside && st.F < soft.F - 0.1
+    && soft.F === softBase.F && JSON.stringify(soft.verdict) === JSON.stringify(softBase.verdict) && withoutOwn(soft) === JSON.stringify(softBase)
+    && lowerWarn && lowerWarn.params.F === st.F && lowerWarn.params.Fmin === soft.F && lowerWarn.params.narrow === true && lowerWarn.params.design === false,
+  `weiche Deckschicht: F_eigen = ${f4(st && st.F)} < F_min = ${f4(soft.F)} (schmaler als b_min) – Hinweis slOwnCircleLower, Urteil und F_min unverändert`));
+  checks.push(check(st && rel(st.F, bishopByHand(st.slices)) < 1e-5 && st.slices.every((s) => s.id === 0),
+    'weiche Deckschicht: Bishop von Hand, alle Lamellen in der Deckschicht'));
+  const far = computeSlope(withOwn(SAND(), SAND_FAR));
+  const fo = far.ownCircle;
+  checks.push(check(fo && fo.valid && fo.compare.lower && fo.compare.deep && fo.compare.outside && !fo.compare.narrow && fo.F < far.F && fo.F > far.infinite.governing.F - 1e-3
+    && far.warnings.some((w) => w.code === 'slOwnCircleLower' && w.params.outside && w.params.deep),
+  `Sand, ferner Mittelpunkt: F_eigen = ${f4(fo && fo.F)} < F_min = ${f4(far.F)} (Mittelpunkt ausserhalb, unter der Suchtiefe), nahe F_∞ = ${f4(far.infinite.governing.F)}`));
+
+  // ungültige Kreise: Grund und Meldung am Feld, die übrige Rechnung läuft weiter
+  const bad = [
+    ['über dem Gelände', { x: -4, y: 20, R: 5 }, 'cuts'],
+    ['ganz im Boden', { x: -4, y: -20, R: 5 }, 'cuts'],
+    ['Mittelpunkt tief am Fuss', { x: -2, y: 3, R: 6 }, 'cuts'],
+    ['Mittelpunkt rechts auf der Krone', { x: 8, y: 7, R: 4 }, 'drive'],
+    ['x keine Zahl', { x: NaN, y: 5, R: 3 }, 'input'],
+    ['R = 0', { x: 1, y: 5, R: 0 }, 'input'],
+    ['R fehlt', { x: 1, y: 5, R: null }, 'input'],
+  ];
+  for (const [name, oc, reason] of bad) {
+    const s = computeSlope(withOwn(TYPICAL(), oc));
+    const o = s.ownCircle;
+    const w = s.warnings.find((x) => x.code === 'slOwnCircleInvalid');
+    checks.push(check(o && !o.valid && o.reason === reason && o.F === null && o.slices.length === 0 && o.arc.length === 0 && o.compare === null
+      && w && w.params.reason === reason && w.params.field === 'slope.ownCircle.x' && s.ok && withoutOwn(s) === JSON.stringify(base),
+    `ungültig (${name}): Grund „${o && o.reason}“, Meldung am Feld x_M, Suche und Urteil unverändert`));
+  }
+  // analyseCircle mit why: derselbe Grund; ohne anyWidth wie bisher
+  const why = {};
+  checks.push(check(analyseCircle(base.geometry, 8, 7, 4, { anyWidth: true, why }) === null && why.reason === 'drive'
+    && analyseCircle(base.geometry, -4, 20, 5, { anyWidth: true, why }) === null && why.reason === 'cuts',
+  'analyseCircle(…, { anyWidth, why }): Grund in why.reason'));
+
+  // Meldungen: jeder Grund in DE und EN, ungünstiger Kreis mit Gründen und Index d
+  for (const reason of [...OWN_CIRCLE_REASONS, 'unbekannt']) {
+    setLanguage('de', { store: false });
+    const de = message({ code: 'slOwnCircleInvalid', params: { reason, x: -3.5, y: 9, R: 11.25 } });
+    setLanguage('en', { store: false });
+    const en = message({ code: 'slOwnCircleInvalid', params: { reason, x: -3.5, y: 9, R: 11.25 } });
+    setLanguage('de', { store: false });
+    checks.push(check(de.includes('−3.5 | 9') && de.includes('R = 11.25 m') && de.includes('Suche und Nachweis gelten unverändert') && en.includes('Own slip circle') && de !== en
+      && !/undefined|NaN|\[object/.test(de + en), `slOwnCircleInvalid (${reason}): „${de}“`));
+  }
+  setLanguage('de', { store: false });
+  const msgLower = (p) => message({ code: 'slOwnCircleLower', params: { F: 1.2312, Fmin: 1.2348, minWidth: 2.5, design: false, ...p } }, { decimals: 2 });
+  const m1 = msgLower({ narrow: true });
+  const m2 = msgLower({ deep: true, outside: true });
+  const m3 = msgLower({});
+  const m4 = msgLower({ design: true, narrow: true });
+  checks.push(check(m1.includes('F_eigen = 1.231 < F_min = 1.235') && m1.includes('b_min = 2.5 m') && m1.includes('Das Urteil bleibt beim gesuchten Kreis'),
+    `slOwnCircleLower: Zahlen mit so vielen Stellen, dass sie sich unterscheiden („${m1}“)`));
+  checks.push(check(m2.includes('Der Kreis reicht unter die Suchtiefe; sein Mittelpunkt liegt ausserhalb des Suchbereichs') && m3.includes('nicht gefunden') && m4.includes('F_eigen,d') && m4.includes('F_d = '),
+    'slOwnCircleLower: Gründe (Suchtiefe, Suchbereich, nicht gefunden) und Index d mit SIA 267'));
+  return { title: 'Böschung: eigener Gleitkreis', checks };
+}
+
+// ---------- Freie Gleitfläche nach Spencer ----------
+const withFree = (model, on = true) => ({ ...model, slope: { ...model.slope, freeSurface: on } });
+// dünne weiche Schicht knapp unter dem Fuss (frei gewählt): eine Fläche darin ist deutlich ungünstiger als jeder Kreis
+const WEAK_LAYER = () => slopeModel({ H: 6, layers: [layer(0, 6.5, 19, 31, 6), layer(1, 0.5, 18.5, 13, 2), layer(2, 10, 20.5, 34, 15)], slope: { angle: 30 } });
+// φ der Schicht auf Höhe y (Oberkante gehört zur Schicht darüber, wie layerAt knapp über y)
+const phiAtY = (geo, y) => {
+  const l = geo.layers.find((k) => y + 1e-7 <= k.yTop + 1e-12 && (k.yBottom === null || y + 1e-7 > k.yBottom));
+  return l ? l.phi : 0;
+};
+// Q einer Lamelle aus F und θ nach der Formel des Auftrags (unabhängig vom Löser):
+// Q = [c·b/(F·cos α) + (V·cos α − u·b/cos α)·tan φ/F − V·sin α] / [cos(α − θ)·(1 + tan(α − θ)·tan φ/F)]
+function spencerQ(s, F, thetaDeg) {
+  const a = s.alpha * DEG;
+  const t = thetaDeg * DEG;
+  const tp = tan(s.phi);
+  const V = s.W + s.P;
+  const num = (s.c * s.b) / (F * Math.cos(a)) + ((V * Math.cos(a) - (s.u * s.b) / Math.cos(a)) * tp) / F - V * Math.sin(a);
+  return num / (Math.cos(a - t) * (1 + (Math.tan(a - t) * tp) / F));
+}
+// Prüfungen einer Fläche: Lamellen nach den Formeln, Gleichgewicht von Hand, Zwischenkräfte, Lage, Zulässigkeit
+function freeChecks(f, geo, name) {
+  const out = [];
+  if (!f) return [check(false, `${name}: keine freie Fläche`)];
+  const th = f.theta * DEG;
+  let ok = true;
+  let width = 0;
+  let sumQ = 0;
+  let sumM = 0;
+  for (const s of f.slices) {
+    const a = s.alpha * DEG;
+    const tp = tan(s.phi);
+    const V = s.W + s.P;
+    const l = s.b / s.cosA;
+    const Q = spencerQ(s, f.F, f.theta);
+    const scale = Math.max(1, V);
+    if (!near(s.l, l, 1e-12 * Math.max(1, l)) || !near(s.resist, s.c * l + (V * s.cosA - s.u * l) * tp, 1e-9 * scale) || !near(s.drive, V * s.sinA, 1e-9 * scale)
+      || !near(s.den, Math.cos(a - th) + (Math.sin(a - th) * tp) / f.F, 1e-12) || !near(s.Q, Q, 1e-8 * scale)
+      || !near(s.N, V * s.cosA - s.Q * Math.sin(a - th), 1e-8 * scale) || !near(s.S, V * s.sinA + s.Q * Math.cos(a - th), 1e-8 * scale)
+      || !near(s.S, (s.c * l + (s.N - s.u * l) * tp) / f.F, 1e-7 * scale)
+      || !near(s.tanA, s.sinA / s.cosA, 1e-12) || !near(s.alpha, Math.atan(s.tanA) / DEG, 1e-9) || !near(s.U, s.u * s.b, 1e-9) || !(s.h > 0)
+      || !near(s.xB, s.xM, 0) || !(s.den > 0)) ok = false;
+    width += s.b;
+    sumQ += Q;
+    sumM += Q * ((s.xB - f.point.x) * Math.sin(th) - (s.yB - f.point.y) * Math.cos(th));
+  }
+  const V = f.sums.V;
+  out.push(check(ok, `${name}: Lamellen – Q nach der Formel aus F und θ, N = V·cos α − Q·sin(α − θ), S = V·sin α + Q·cos(α − θ) = (c·l + (N − u·l)·tan φ)/F`));
+  // Gleichgewicht des ganzen Körpers von Hand mit N, S und V (ohne Q): Σ F_x, Σ F_y und Σ M um den Bezugspunkt
+  let Fx = 0;
+  let Fy = 0;
+  let M = 0;
+  for (const s of f.slices) {
+    const fx = -s.N * s.sinA + s.S * s.cosA;
+    const fy = s.N * s.cosA + s.S * s.sinA - (s.W + s.P);
+    Fx += fx;
+    Fy += fy;
+    M += (s.xB - f.point.x) * fy - (s.yB - f.point.y) * fx;
+  }
+  const big = V * Math.max(1, f.width);
+  out.push(check(Math.abs(sumQ) <= 1e-6 * V && Math.abs(sumM) <= 1e-6 * big && Math.abs(Fx) <= 1e-6 * V && Math.abs(Fy) <= 1e-6 * V && Math.abs(M) <= 1e-6 * big
+    && Math.abs(f.residuals.force) <= 1e-6 * V && Math.abs(f.residuals.moment) <= 1e-6 * big && near(f.residuals.force, sumQ, 1e-6 * V),
+  `${name}: Gleichgewicht von Hand – Σ Q = ${sumQ.toExponential(1)}, Σ M = ${sumM.toExponential(1)}; mit N, S, V: Σ F_x = ${Fx.toExponential(1)}, Σ F_y = ${Fy.toExponential(1)}, Σ M = ${M.toExponential(1)} (bei Σ V = ${f4(V)} kN/m)`));
+  // Zwischenkräfte: beginnen am Austritt mit 0, Z_k = Z_(k−1) + Q_k, enden am Eintritt bei 0
+  const z = f.interslice;
+  let zOk = z.length === f.slices.length + 1 && z[0].Z === 0 && z[0].E === 0 && z[0].X === 0 && near(z[0].x, f.exit.x, 0);
+  for (let k = 1; zOk && k < z.length; k++) {
+    const s = f.slices[k - 1];
+    if (!near(z[k].Z, z[k - 1].Z + s.Q, 1e-9 * Math.max(1, Math.abs(z[k].Z))) || !near(z[k].x, s.xR, 0)
+      || !near(z[k].E, z[k].Z * Math.cos(th), 1e-9 * Math.max(1, Math.abs(z[k].Z))) || !near(z[k].X, z[k].Z * Math.sin(th), 1e-9 * Math.max(1, Math.abs(z[k].Z)))) zOk = false;
+  }
+  const zMax = Math.max(...z.map((q) => Math.abs(q.Z)));
+  out.push(check(zOk && Math.abs(z[z.length - 1].Z) <= 1e-6 * V && zMax > 0 && near(z[z.length - 1].x, f.entry.x, 1e-9),
+    `${name}: Zwischenkräfte Z = 0 am Austritt, kumulativ, Z = ${z[z.length - 1].Z.toExponential(1)} am Eintritt (grösstes |Z| = ${f4(zMax)} kN/m), E = Z·cos θ, X = Z·sin θ`));
+  const last = f.iterations[f.iterations.length - 1];
+  out.push(check(f.method === 'spencer' && f.iterations.length >= 1 && last && near(last.theta, f.theta, 1e-9) && near(last.Ff, f.F, 1e-12) && rel(last.Fm, last.Ff) <= 1e-8
+    && Math.abs(f.theta) <= SPENCER.maxTheta && f.F > 0,
+  `${name}: Iteration (θ | F_f | F_m) endet bei θ = ${f.theta.toFixed(2)}° mit F_f = F_m = F = ${f4(f.F)} (${f.iterations.length} Schritte)`));
+  // Lage und Zulässigkeit
+  const ex = f.nodes[0];
+  const en = f.nodes[f.nodes.length - 1];
+  let shape = f.nodes.length >= 2 && near(ex.y, groundY(geo.ground, ex.x), 1e-6) && near(en.y, groundY(geo.ground, en.x), 1e-6) && near(f.entry.x, en.x, 0) && near(f.exit.x, ex.x, 0);
+  let rankine = true;
+  let prev = -Infinity;
+  for (let i = 1; i < f.nodes.length; i++) {
+    const a = f.nodes[i - 1];
+    const b = f.nodes[i];
+    const t = (b.y - a.y) / (b.x - a.x);
+    const alpha = Math.atan(t) / DEG;
+    const phi = phiAtY(geo, (a.y + b.y) / 2);
+    if (!(b.x > a.x) || t < prev - 1e-9 || Math.abs(alpha) > FREE_SURFACE.maxAlpha + 1e-9 || b.y < geo.yMin - 1e-9) shape = false;
+    if (alpha > 45 + phi / 2 + 1e-6 || alpha < -(45 - phi / 2) - 1e-6) rankine = false;
+    prev = t;
+  }
+  const inside = f.slices.every((x) => x.yG > x.yB && x.xL >= ex.x - 1e-12 && x.xR <= en.x + 1e-12)
+    && f.slices.every((x) => {
+      const l = geo.layers.find((k) => k.id === x.id);
+      return l && x.yB <= (l.yTop + 1e-7) && (l.yBottom === null || x.yB >= l.yBottom - 1e-7);
+    });
+  // Lücken zwischen den Lamellen nur dort, wo ein Splitter (b/cos α ≤ 1e−5 der Breite) wegfällt, wie bei Bishop
+  let gaps = true;
+  for (let k = 1; k < f.slices.length; k++) if (f.slices[k].xL - f.slices[k - 1].xR > 1e-5 * f.width + 1e-12) gaps = false;
+  out.push(check(shape && rankine && inside && gaps && Math.abs(width - f.width) <= 1e-4 * f.width && near(f.width, f.entry.x - f.exit.x, 1e-12) && f.width >= geo.minWidth - 1e-9,
+    `${name}: Enden auf dem Gelände, Neigung nimmt zum Eintritt nie ab, |α| ≤ 85° und innerhalb der Grenzwinkel nach Rankine, unter dem Gelände, Basis in ihrer Schicht, Lamellen lückenlos (bis auf Splitter), Breite ≥ b_min`));
+  // Zug von Hand: N′ = N − u·l je Basis, Σ negative / Σ positive N′, −E_min / E_max an den inneren Grenzen
+  let neg = 0;
+  let pos = 0;
+  let nOk = true;
+  for (const s of f.slices) {
+    if (!near(s.Neff, s.N - s.u * s.l, 1e-9 * Math.max(1, Math.abs(s.N)))) nOk = false;
+    if (s.Neff < 0) neg -= s.Neff;
+    else pos += s.Neff;
+  }
+  const innerE = f.interslice.slice(1, -1).map((q) => q.E);
+  const Emin = Math.min(...innerE);
+  const Emax = Math.max(...innerE);
+  const tz = f.tension;
+  const tN = pos > 0 ? neg / pos : 0;
+  const tE = Emin < 0 ? -Emin / Emax : 0;
+  out.push(check(nOk && tz && near(tz.negN, neg, 1e-9 * Math.max(1, pos)) && near(tz.posN, pos, 1e-9 * Math.max(1, pos)) && near(tz.N, tN, 1e-9) && near(tz.Emin, Emin, 0) && near(tz.Emax, Emax, 0)
+    && near(tz.E, tE, 1e-12) && tz.limitN === SPENCER.tensionN && tz.limitE === SPENCER.tensionE && tz.ok === (tz.N <= SPENCER.tensionN && tz.E <= SPENCER.tensionE),
+  `${name}: Zug – N′ = N − u·l, Σ N′<0 / Σ N′>0 = ${tz ? tz.N.toFixed(4) : "…"} (≤ ${SPENCER.tensionN}), −E_min / E_max = ${tz ? tz.E.toFixed(3) : "…"} (≤ ${SPENCER.tensionE}) → ${tz && tz.ok ? "zulässig" : "zu viel Zug"}`));
+  const t = thicknessByHand(geo, f.nodes);
+  out.push(check(near(f.thickness, t, 1e-9) && near(f.minThickness, geo.minWidth / 5, 1e-12) && f.thickness >= f.minThickness - 1e-9,
+    `${name}: Dicke t = ${f4(t)} m ≥ t_min = b_min / 5 = ${f4(f.minThickness)} m`));
+  return out;
+}
+// Dicke des Gleitkörpers von Hand: grösster lotrechter Abstand Gelände − Fläche an den Knoten und Geländeknicken
+function thicknessByHand(geo, nodes) {
+  const x0 = nodes[0].x;
+  const x1 = nodes[nodes.length - 1].x;
+  const yAt = (x) => {
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1];
+      const b = nodes[i];
+      if (x >= a.x && x <= b.x) return a.y + ((b.y - a.y) * (x - a.x)) / (b.x - a.x);
+    }
+    return NaN;
+  };
+  const xs = nodes.map((q) => q.x).concat(geo.ground.map((q) => q.x).filter((x) => x > x0 && x < x1));
+  return Math.max(...xs.map((x) => groundY(geo.ground, x) - yAt(x)));
+}
+// Bishop-Kreis der Suche als feines Polygon (48 gleiche Winkelteile)
+function circlePolygon(sl, options = {}) {
+  const c = sl.circle;
+  const t0 = Math.atan2(c.exit.x - c.center.x, c.center.y - c.exit.y);
+  const t1 = Math.atan2(c.entry.x - c.center.x, c.center.y - c.entry.y);
+  const nodes = [c.exit];
+  for (let k = 1; k < 48; k++) {
+    const t = t0 + ((t1 - t0) * k) / 48;
+    nodes.push({ x: c.center.x + c.R * Math.sin(t), y: c.center.y - c.R * Math.cos(t) });
+  }
+  nodes.push(c.entry);
+  return analysePolyline(sl.geometry, nodes, options);
+}
+
+function freeGroup() {
+  const checks = [];
+  checks.push(check(Object.isFrozen(FREE_SURFACE) && Object.isFrozen(SPENCER) && Object.isFrozen(FREE_SEARCH) && FREE_SURFACE.maxAlpha === 85
+    && SPENCER.tolerance === 1e-9 && SPENCER.searchTolerance === 1e-7 && SPENCER.maxTheta === 60 && SPENCER.minDen === 1e-9 && SPENCER.scan === 5 && SPENCER.maxIterations === 60
+    && SPENCER.tensionN === 0.05 && SPENCER.tensionE === 0.5 && FREE_COHESIVE_PHI === 5
+    && FREE_SEARCH.segments === 6 && FREE_SEARCH.refine === 12 && FREE_SEARCH.spencer === 2 && FREE_SEARCH.roughTol > FREE_SEARCH.spencerTol && FREE_SEARCH.spencerTol > FREE_SEARCH.tol,
+  'Konstanten: steilster Abschnitt 85°; Spencer Toleranz 1e−9 (Suche 1e−7), |θ| ≤ 60°, Nenner > 1e−9 (wie m_α bei Bishop), Abtasten in 5°; Zug N′ ≤ 5 %, E ≥ −50 %; Hinweis slFreeCohesive bis φ = 5°; Suche 6 → 12 Abschnitte, 2 Kandidaten aus der Grobsuche'));
+
+  // Umschalter aus: kein Feld, Ergebnis Zeichen für Zeichen gleich (auch ohne das Feld und mit Unsinn)
+  const base = computeSlope(TYPICAL());
+  const noField = TYPICAL();
+  delete noField.slope.freeSurface;
+  checks.push(check(!('free' in base) && base.governs === 'circle' && JSON.stringify(computeSlope(withFree(TYPICAL(), false))) === JSON.stringify(base) && JSON.stringify(computeSlope(noField)) === JSON.stringify(base)
+    && JSON.stringify(computeSlope(withFree(TYPICAL(), 'true'))) === JSON.stringify(base) && !freeSurfaceInput(withFree(TYPICAL(), 1)) && freeSurfaceInput(withFree(TYPICAL())) && !freeSurfaceInput(null)
+    && JSON.stringify(computeSlope({ ...TYPICAL(), slope: { ...TYPICAL().slope, janbu: true } })) === JSON.stringify(base),
+  'Umschalter aus (false, ohne Feld, kein Wahrheitswert, altes Feld janbu): kein sl.free, Ergebnis Zeichen für Zeichen gleich'));
+
+  // eingeschaltet: Kreis, Starrkörper und Überschlag bleiben; massgebend das kleinere F
+  const on = computeSlope(withFree(TYPICAL()));
+  const j = on.free;
+  checks.push(check(on.ok && j && JSON.stringify(on.circle) === JSON.stringify(base.circle) && JSON.stringify(on.wedge) === JSON.stringify(base.wedge) && JSON.stringify(on.infinite) === JSON.stringify(base.infinite)
+    && on.F === Math.min(j.F, on.circle.F) && on.governs === (j.F < on.circle.F ? 'free' : 'circle') && on.verdict.F === on.F && on.verdict.ok === (on.F >= on.Freq) && j.design === false,
+  `zwei Schichten, GWS, Auflast: F_Kreis = ${f4(on.circle.F)}, F_Spencer = ${f4(j && j.F)} (θ = ${j && j.theta.toFixed(2)}°) → massgebend ${on.governs}`));
+  checks.push(...freeChecks(j, on.geometry, 'zwei Schichten, GWS, Auflast'));
+  const KINDS = ['circle', 'grid', 'layer', 'rankine', 'wedge'];
+  checks.push(check(j.sums.U > 0 && j.sums.P > 0 && near(j.sums.V, j.sums.W + j.sums.P, 1e-9) && j.slices.some((x) => x.u > 0) && j.slices.some((x) => x.P > 0) && KINDS.includes(j.start)
+    && j.search.starts === j.search.kinds.length && j.search.kinds.every((k) => KINDS.includes(k)) && j.search.valid <= j.search.tested && j.search.spencerValid <= j.search.spencerTested
+    && j.search.candidates >= 1 && j.search.kinds.includes('layer') && j.search.kinds.includes('wedge') && j.search.kinds.includes('rankine'),
+  `Wasser und Auflast wirken (U = ${f4(j.sums.U)}, P = ${f4(j.sums.P)}); Startflächen ${j.search.kinds.join(', ')}, beste aus „${j.start}“; ${j.search.candidates} Kandidaten für Spencer`));
+  // deterministisch
+  checks.push(check(JSON.stringify(computeSlope(withFree(TYPICAL())).free) === JSON.stringify(j), 'deterministisch: zweimal gerechnet, dieselbe Fläche'));
+
+  // ebene Fläche durch den Fuss: Spencer = Starrkörper (homogen; θ = Neigung der Fläche)
+  const plane = slopeModel({ H: 7, q: 12, layers: [layer(0, 12, 19.5, 29, 7)], slope: { angle: 38, qDist: 1.5 } });
+  const ps = computeSlope(plane);
+  const pj = analysePolyline(ps.geometry, [ps.geometry.toe, ps.wedge.exit]);
+  checks.push(check(pj && rel(pj.F, ps.wedge.F) < 1e-6 && near(pj.theta, ps.wedge.theta, 1e-6) && near(pj.sums.P, ps.wedge.P, 1e-9),
+    `ebene Gleitfuge durch den Fuss: F_Spencer = ${f4(pj && pj.F)} = F_Keil = ${f4(ps.wedge.F)}, θ = ${pj && pj.theta.toFixed(4)}° = Neigung der Fuge (homogen mit Auflast)`));
+  checks.push(...freeChecks(pj, ps.geometry, 'ebene Gleitfuge'));
+
+  // Spencer am Bishop-Kreis (feines Polygon, ohne die Regeln der Suche) liegt nahe bei Bishop (≤ 2 %, bei φ = 0 ≤ 0.2 %)
+  const clay = (angle) => slopeModel({ H: 5, layers: [layer(0, 10, 18, 0, 26)], slope: { angle } });
+  for (const [name, model, tol] of [['zwei Schichten, GWS, Auflast', TYPICAL(), 0.02], ['steil mit Streifenlast', STEEP_LOAD(), 0.02], ['weiche Schicht darunter', WEAK_BELOW(), 0.02],
+    ['Hangwasser', PARALLEL(), 0.02], ['Ton φ = 0, β = 30°', clay(30), 0.002], ['Ton φ = 0, β = 45°', clay(45), 0.002]]) {
+    const sl = computeSlope(model);
+    const sc = circlePolygon(sl, { anyWidth: true });
+    checks.push(check(sc && Math.abs(sc.F / sl.circle.F - 1) <= tol && sc.theta > 0 && sc.tension.ok,
+      `${name}: Spencer am Bishop-Kreis (48 Abschnitte) F = ${f4(sc && sc.F)} (θ = ${sc && sc.theta.toFixed(2)}°), Bishop ${f4(sl.circle.F)} – Abweichung ${sc ? ((sc.F / sl.circle.F - 1) * 100).toFixed(2) : '…'} % (≤ ${tol * 100} %); Zug zulässig (N ${sc ? sc.tension.N.toFixed(3) : '…'}, E ${sc ? sc.tension.E.toFixed(3) : '…'})`));
+    if (name.startsWith('Ton')) checks.push(...freeChecks(sc, sl.geometry, `${name}, Kreis`).slice(0, 4));
+  }
+  // steiler Ton (Taylor, φ = 0, β = 60°): am Bishop-Kreis gibt es kein θ mit F_f = F_m (F_f bleibt über F_m)
+  const taylor = computeSlope(TAYLOR());
+  const whyT0 = {};
+  checks.push(check(circlePolygon(taylor, { anyWidth: true, why: whyT0 }) === null && whyT0.reason === 'iteration',
+    'Taylor (φ = 0, β = 60°): Spencer hat am Bishop-Kreis keine Lösung → null (Grund „iteration“)'));
+
+  // Zug (Duncan & Wright): Spencer hat oft mehrere Lösungen (θ, F); die mit θ < 0 hat viel Zug. Mit Prüfung (Suche,
+  // analysePolyline ohne anyWidth) gilt bei θ < 0 oder zu viel Zug die zulässige Lösung mit dem kleinsten Zug, ohne
+  // zulässige keine (Grund „tension“). Steile Böschung β = 45°, H = 5 m, c = 20, φ = 5° (Fuss bei x = −5, Krone bei 0)
+  const stiff = slopeModel({ H: 5, layers: [layer(0, 10, 18, 5, 20)], slope: { angle: 45 } });
+  const sgeo = computeSlope(stiff).geometry;
+  const poly = (pts) => pts.map(([x, y]) => ({ x, y: y === null ? groundY(sgeo.ground, x) : y }));
+  const tz = (r) => (r ? `F = ${f4(r.F)}, θ = ${r.theta.toFixed(2)}°, N ${r.tension.N.toFixed(3)}, E ${r.tension.E.toFixed(3)}` : "…");
+  for (const [pts, why] of [[[[-7, null], [-4, -2], [3, null]], "N′ > 5 %"], [[[-6, null], [-3, -2], [5, null]], "θ < 0"]]) {
+    const any = analysePolyline(sgeo, poly(pts), { anyWidth: true });
+    const chk = analysePolyline(sgeo, poly(pts));
+    checks.push(check(any && chk && any.theta < -10 && chk.theta > 10 && chk.F > 1.4 * any.F && chk.tension.ok && chk.tension.N < any.tension.N && chk.tension.E < any.tension.E
+      && (why === "θ < 0" ? any.tension.ok : any.tension.N > SPENCER.tensionN),
+    `Polygonzug ${JSON.stringify(pts)}: ohne Prüfung (anyWidth) ${tz(any)} – ${why}; mit Prüfung die andere Lösung ${tz(chk)}`));
+    if (chk) checks.push(...freeChecks(chk, sgeo, `Polygonzug ${JSON.stringify(pts)}`).slice(0, 4));
+  }
+  const whyZ = {};
+  const zAny = analysePolyline(sgeo, poly([[-5, null], [-4, 0], [3, null]]), { anyWidth: true });
+  checks.push(check(analysePolyline(sgeo, poly([[-5, null], [-4, 0], [3, null]]), { why: whyZ }) === null && whyZ.reason === "tension" && zAny && !zAny.tension.ok && zAny.tension.E > SPENCER.tensionE,
+    `Polygonzug [[−5, Gelände], [−4, 0], [3, Gelände]]: einzige Lösung ${tz(zAny)} mit zu viel Zug zwischen den Lamellen → null (Grund „tension“), mit anyWidth zugelassen`));
+  // Suche (Nachrechnung 08.12.2026): vorher F = 1.005 mit θ = −47.9° (N′ −271 kN/m, E −399 kN/m), jetzt zulässig
+  const stiffOn = computeSlope(withFree(stiff));
+  const stj = stiffOn.free;
+  checks.push(check(stj && stj.tension.ok && stj.theta > -10 && stj.F > 0.85 * stiffOn.circle.F && stiffOn.F === Math.min(stj.F, stiffOn.circle.F),
+    `β = 45°, c = 20, φ = 5°: F_Spencer = ${f4(stj && stj.F)} (θ = ${stj && stj.theta.toFixed(2)}°, N ${stj ? stj.tension.N.toFixed(3) : "…"}, E ${stj ? stj.tension.E.toFixed(3) : "…"}), F_Kreis = ${f4(stiffOn.circle.F)} – kein Zweig mit viel Zug mehr`));
+  checks.push(...freeChecks(stj, stiffOn.geometry, "β = 45°, c = 20, φ = 5°"));
+
+  // dünne weiche Schicht: die freie Fläche läuft darin und ist massgebend
+  const weakK = computeSlope(WEAK_LAYER());
+  const weak = computeSlope(withFree(WEAK_LAYER()));
+  const wj = weak.free;
+  const along = wj ? wj.slices.filter((x) => x.nr === 2 && Math.abs(x.alpha) < 1e-6 && near(x.yB, -1, 1e-9)) : [];
+  checks.push(check(wj && weak.governs === 'free' && weak.F === wj.F && wj.F < 0.92 * weak.circle.F && weakK.F === weak.circle.F && along.length >= 3
+    && along.reduce((sum, x) => sum + x.b, 0) > 3,
+  `weiche Schicht: F_Spencer = ${f4(wj && wj.F)} < F_Kreis = ${f4(weak.circle.F)} – massgebend die freie Fläche; ${along.length} Lamellen waagrecht auf der Unterkante der weichen Schicht (y = −1 m)`));
+  checks.push(...freeChecks(wj, weak.geometry, 'weiche Schicht'));
+  // Hinweis slFreeCohesive nur, wenn die freie Fläche massgebend ist und an allen Lamellenbasen φ ≤ 5° gilt
+  const cohesive = (sl) => sl.warnings.some((w) => w.code === 'slFreeCohesive');
+  const clayOnSand = slopeModel({ H: 5, layers: [layer(0, 3, 18, 0, 26), layer(1, 10, 20, 30, 5)], slope: { angle: 30 } });
+  const mixed = computeSlope(withFree(clayOnSand));
+  checks.push(check(!cohesive(weak) && !cohesive(computeSlope(withFree(SAND()))) && computeSlope(withFree(SAND())).governs === 'circle'
+    && mixed.free && (mixed.free.slices.some((x) => x.phi > FREE_COHESIVE_PHI) || mixed.governs === 'circle') && !cohesive(mixed) && !cohesive(computeSlope(clay(30))),
+  `kein Hinweis slFreeCohesive: weiche Schicht, Sand (Kreis massgebend), Ton auf Reibungsboden (Basis teils mit φ > 5°; massgebend ${mixed.governs}), Ton ohne Umschalter`));
+  // Warnungen mit dem massgebenden F: F_erf zwischen beiden Werten
+  const req = (model, Freq) => ({ ...model, slope: { ...model.slope, Freq } });
+  const wOff = computeSlope(req(WEAK_LAYER(), 1.35));
+  const wOn = computeSlope(withFree(req(WEAK_LAYER(), 1.35)));
+  const wWarn = wOn.warnings.find((w) => w.code === 'slFBelowReq');
+  checks.push(check(wOff.verdict.ok && !wOff.warnings.some((w) => w.code === 'slFBelowReq') && !wOn.verdict.ok && wWarn && wWarn.params.F === wOn.free.F && wOn.verdict.F === wOn.free.F,
+    `F_erf = 1.35: ohne freie Fläche erfüllt (F_Kreis = ${f4(wOff.F)}), mit nicht (F = ${f4(wOn.F)}) – slFBelowReq mit dem F der freien Fläche`));
+
+  // Zulässigkeit
+  const geo = weak.geometry;
+  const g = (x) => ({ x, y: groundY(geo.ground, x) });
+  const why = {};
+  const good = [g(-11), { x: -8, y: -0.8 }, { x: -3, y: -0.8 }, g(1.5)];
+  checks.push(check(analysePolyline(geo, good) && analysePolyline(geo, [g(-11), { x: -8, y: -0.8 }, { x: -6, y: -0.2 }, { x: -3, y: -0.8 }, g(1.5)], { why }) === null && why.reason === 'input'
+    && analysePolyline(geo, [g(-11), { x: -8, y: -0.8 }, { x: -3, y: -0.8 }, { x: 1.5, y: 5 }]) === null
+    && analysePolyline(geo, [g(-11), { x: -8, y: -0.8 }, { x: -3, y: -0.8 }, { x: -2.99, y: 0.2 }, g(-2.9)], { anyWidth: true }) === null
+    && analysePolyline(geo, [{ x: -8, y: -0.8 }, g(-11), g(1.5)]) === null,
+  'zulässig: Knick nach oben in den Gleitkörper, Ende nicht auf dem Gelände, Abschnitt steiler als 85°, x nicht steigend → null (Grund „input“)'));
+  const narrow = [g(-5.6), { x: -5.2, y: 2.3 }, g(-4.9)];
+  checks.push(check(analysePolyline(geo, narrow) === null && analysePolyline(geo, narrow, { anyWidth: true }) && narrow[2].x - narrow[0].x < geo.minWidth,
+    'schmaler als b_min: nur mit anyWidth gerechnet'));
+  checks.push(check(analysePolyline(geo, [g(-11), g(1.5)], { why }) === null && why.reason === 'above',
+    'Gerade vom Vorland zur Krone schneidet die Böschung am Fuss: ungültig (Grund „above“)'));
+  // ohne Startfläche (kein Kreis, kein Starrkörper, eine Schicht): die zusammengesetzten Flächen auf Höhe des Fusses genügen
+  checks.push(check(searchFreeSurface(null) === null && searchFreeSurface({}) === null, 'searchFreeSurface ohne Geometrie: null'));
+
+  // Grenzwinkel nach Rankine (fachlich zu bestätigende Annahme): α ≤ 45° + φ/2 zum Eintritt, α ≥ −(45° − φ/2) zum Austritt
+  // Ton φ = 0, H = 5 m: Schüssel von (−20 | 0) zur Krone (10 | 5), Boden waagrecht in y
+  const clayGeo = computeSlope(clay(30)).geometry;
+  const cg = (x) => ({ x, y: groundY(clayGeo.ground, x) });
+  const bowl = (y) => [cg(-20), { x: -10, y }, { x: 0, y }, cg(10)];
+  const whyR = {};
+  const steep = analysePolyline(clayGeo, bowl(-6), { why: whyR });
+  const steepAny = analysePolyline(clayGeo, bowl(-6), { anyWidth: true });
+  const flatBowl = analysePolyline(clayGeo, bowl(-4));
+  checks.push(check(steep === null && whyR.reason === 'input' && steepAny && flatBowl && Math.atan(11 / 10) / DEG > 45 && Math.atan(9 / 10) / DEG < 45,
+    `Grenzwinkel bei φ = 0: Eintritt mit ${(Math.atan(11 / 10) / DEG).toFixed(1)}° > 45° unzulässig (Grund „input“), nur mit anyWidth gerechnet (F = ${f4(steepAny && steepAny.F)}); mit ${(Math.atan(9 / 10) / DEG).toFixed(1)}° zulässig (F = ${f4(flatBowl && flatBowl.F)})`));
+  // φ = 30°: Eintritt bis 60°, Austritt bis −30°
+  const sandGeo = buildGeometry(SAND());
+  const sg = (x) => ({ x, y: groundY(sandGeo.ground, x) });
+  // Vorland (−12 | 0) → (−4 | −2) → (0 | −2) → Krone, 8 m Anstieg unter deg
+  const backAt = (deg) => [sg(-12), { x: -4, y: -2 }, { x: 0, y: -2 }, sg(8 / Math.tan(deg * DEG))];
+  const fan = [55, 63].map((deg) => analysePolyline(sandGeo, backAt(deg)));
+  checks.push(check(phiAtY(sandGeo, 2) === 32 && fan[0] && fan[1] === null && analysePolyline(sandGeo, backAt(63), { anyWidth: true }),
+    'Sand φ = 32°: Eintritt mit 55° zulässig, mit 63° nicht (Grenze 45° + 16° = 61°)'));
+
+  // Mindestdicke t_min = b_min / 5 (fachlich zu bestätigende Annahme): max(0.2 m, 10 % der Höhe des niedrigsten Teils)
+  const lowGeo = buildGeometry(slopeModel({ H: 1.5, layers: [layer(0, 10, 18, 30, 5)], slope: { angle: 30 } }));
+  checks.push(check(sandGeo.minWidth === 3 && freeMinThickness(sandGeo) === 0.6 && lowGeo.minWidth === 1 && freeMinThickness(lowGeo) === 0.2
+    && freeMinThickness(null) === 0 && freeMinThickness({}) === 0 && !('minThickness' in sandGeo),
+  't_min = b_min / 5: H = 6 m → 3/5 = 0.6 m, H = 1.5 m → 1/5 = 0.2 m (wie b_min = max(1, 0.5·h_min)); kein neues Feld in Geo'));
+  // Fläche parallel zur Böschung (1 : 1.5, Fuss (−9 | 0)), 0.3 m bzw. 0.7 m lotrecht darunter, 7.3 m breit (≥ b_min = 3 m);
+  // Enden flach genug für die Grenzwinkel (Austritt 11° bzw. 25°, Eintritt 57° bzw. 46° ≤ 61°)
+  const parallelTo = (depth) => [sg(-8.5), { x: -7, y: sg(-7).y - depth }, { x: -2, y: sg(-2).y - depth }, sg(-1.2)];
+  const whyT = {};
+  const thin = analysePolyline(sandGeo, parallelTo(0.3), { why: whyT });
+  const thinAny = analysePolyline(sandGeo, parallelTo(0.3), { anyWidth: true });
+  const thick = analysePolyline(sandGeo, parallelTo(0.7));
+  checks.push(check(thin === null && whyT.reason === 'input' && thinAny && near(thinAny.thickness, 0.3, 1e-9) && thinAny.minThickness === 0.6
+    && thick && near(thick.thickness, 0.7, 1e-9) && thick.minThickness === 0.6 && near(thick.width, 7.3, 1e-12),
+  `dünner als t_min: 0.3 m unter der Böschung unzulässig (Grund „input“), nur mit anyWidth gerechnet (t = ${f4(thinAny && thinAny.thickness)} m); 0.7 m zulässig`));
+  // gleiche Prüfung wie die Suche: keine zulässige Fläche dünner als t_min
+  const sandOn = computeSlope(withFree(SAND()));
+  const sj0 = sandOn.free;
+  const Finf = sandOn.infinite.governing.F;
+  checks.push(check(sj0 && sj0.thickness >= sj0.minThickness - 1e-9 && sj0.minThickness === 0.6 && sj0.F > Finf && sj0.F < 1.05 * Finf
+    && sj0.sums.W > 10 && sandOn.F === Math.min(sandOn.circle.F, sj0.F),
+  `Sand (c = 0): F_Spencer = ${f4(sj0 && sj0.F)} knapp über F_∞ = ${f4(Finf)} (unter +5 %), t = ${f4(sj0 && sj0.thickness)} m ≥ t_min = 0.6 m, ΣW = ${f4(sj0 && sj0.sums.W)} kN/m; massgebend ${sandOn.governs}`));
+  checks.push(...freeChecks(sj0, sandOn.geometry, 'Sand (c = 0)'));
+
+  // Ton φ = 0 (β = 30°, 45°, 60°), Stand 08.12.2026: β = 30° und 45° liefern tiefe Flächen mit fast waagrechten
+  // Zwischenkräften unter dem Kreis (Eigenheit des Grenzgleichgewichts bei φ = 0, offen); bei β = 60° hat Spencer für
+  // keine zulässige Fläche eine Lösung → keine freie Fläche, Meldung slFreeNone, massgebend der Kreis
+  for (const angle of [30, 45]) {
+    const cs = computeSlope(withFree(clay(angle)));
+    const cj = cs.free;
+    const hint = cs.warnings.filter((w) => w.code === 'slFreeCohesive');
+    checks.push(check(cj && cs.F === Math.min(cs.circle.F, cj.F) && cj.F > 0.75 * cs.circle.F && Math.abs(cj.theta) < 10 && cs.governs === 'free'
+      && hint.length === 1 && hint[0].params.F === cj.F && hint[0].params.Fcircle === cs.circle.F && hint[0].params.design === false && hint[0].params.phiMax === 5,
+    `Ton φ = 0, β = ${angle}°: F_Spencer = ${f4(cj && cj.F)} (θ = ${cj && cj.theta.toFixed(2)}°, t = ${f4(cj && cj.thickness)} m), F_Kreis = ${f4(cs.circle.F)} – ${cj ? ((cj.F / cs.circle.F - 1) * 100).toFixed(1) : '…'} % (massgebend ${cs.governs}); Hinweis slFreeCohesive mit F und F_Kreis`));
+    const csD = computeSlope(withFree(sia(clay(angle))));
+    const hintD = csD.warnings.find((w) => w.code === 'slFreeCohesive');
+    checks.push(check(csD.governs === 'free' && csD.free.slices.every((x) => x.phi === 0) && hintD && hintD.params.design === true && hintD.params.F === csD.free.F && hintD.params.Fcircle === csD.circle.F,
+      `Ton φ = 0, β = ${angle}°, SIA 267 (φ_d = 0): F_d = ${f4(csD.F)} der freien Fläche, Hinweis slFreeCohesive mit design`));
+    checks.push(...freeChecks(cj, cs.geometry, `Ton φ = 0, β = ${angle}°`));
+  }
+  const c60 = computeSlope(withFree(clay(60)));
+  checks.push(check(c60.ok && c60.free === null && c60.governs === 'circle' && c60.F === c60.circle.F && c60.warnings.some((w) => w.code === 'slFreeNone')
+    && !c60.warnings.some((w) => w.code === 'slFreeCohesive'),
+  `Ton φ = 0, β = 60°: keine freie Fläche mit Lösung nach Spencer → slFreeNone, massgebend der Kreis (F = ${f4(c60.F)}), kein Hinweis slFreeCohesive`));
+  // Grenze des Hinweises φ ≤ 5° (in der App ist φ = 0 nicht eingebbar): β = 30°, H = 5 m; mit SIA 267 zählt φ_d
+  for (const [c, phi, want] of [[26, 0.1, true], [20, 5, true], [15, 10, false]]) {
+    const m = slopeModel({ H: 5, layers: [layer(0, 10, 18, phi, c)], slope: { angle: 30 } });
+    const r = computeSlope(withFree(m));
+    const h = r.warnings.filter((w) => w.code === "slFreeCohesive");
+    const maxPhi = r.free ? Math.max(...r.free.slices.map((x) => x.phi)) : NaN;
+    checks.push(check(r.governs === "free" && h.length === (want ? 1 : 0) && (!want || (h[0].params.phiMax === FREE_COHESIVE_PHI && h[0].params.F === r.free.F && h[0].params.design === false)),
+      `β = 30°, c = ${c}, φ = ${phi}°: frei massgebend (F = ${f4(r.free && r.free.F)}, Kreis ${f4(r.circle.F)}), φ an den Basen bis ${maxPhi}° → ${want ? "Hinweis" : "kein Hinweis"} slFreeCohesive`));
+    if (phi === 5) {
+      const rd = computeSlope(withFree(sia(m)));
+      const hd = rd.warnings.find((w) => w.code === "slFreeCohesive");
+      const phiD = rd.free ? rd.free.slices[0].phi : NaN;
+      checks.push(check(rd.governs === "free" && hd && hd.params.design === true && near(phiD, Math.atan(Math.tan(5 * DEG) / 1.2) / DEG, 1e-9),
+        `β = 30°, c = 20, φ = 5°, SIA 267: φ_d = ${phiD.toFixed(2)}° ≤ 5° → Hinweis slFreeCohesive mit design`));
+    }
+  }
+
+  // Beispiele mit freier Fläche (Stand 08.12.2026, 4 Stellen)
+  const WANT = {
+    'boeschung-lehm': [1.5847, 1.2220], 'boeschung-gws-auflast': [1.3752, 1.0608], 'boeschung-hangwasser': [1.8770, 1.4957],
+    'boeschung-berme': [1.2972, 1.0129], 'boeschung-weiche-schicht': [1.4338, 1.1343],
+  };
+  const slopeExamples = EXAMPLES.filter((e) => e.group === 'slope');
+  for (const ex of slopeExamples) {
+    const want = WANT[ex.id];
+    const m = sanitizeModel(JSON.parse(JSON.stringify(ex.model)));
+    const k = computeSlope(withFree(m));
+    const d = computeSlope(withFree(sia(m)));
+    const same = want && k.free && d.free && Math.abs(k.free.F - want[0]) < 1e-4 && Math.abs(d.free.F - want[1]) < 1e-4
+      && k.free.thickness >= k.free.minThickness && d.free.thickness >= d.free.minThickness && k.F === Math.min(k.circle.F, k.free.F) && d.F === Math.min(d.circle.F, d.free.F)
+      && ![k, d].some((r) => r.warnings.some((w) => w.code === 'slFreeCohesive'));
+    checks.push(check(same, `Beispiel ${ex.id}: F_Spencer = ${f4(k.free && k.free.F)} (Kreis ${f4(k.circle.F)}), F_d = ${f4(d.free && d.free.F)} (Kreis ${f4(d.circle.F)}); Soll ${want ? want.join(' | ') : 'kein Sollwert'}; kein Hinweis slFreeCohesive`));
+  }
+  checks.push(check(slopeExamples.length === Object.keys(WANT).length, `${slopeExamples.length} Beispiele der Böschung, alle mit Sollwert`));
+  const sandD = computeSlope(withFree(sia(SAND())));
+  checks.push(check(sandD.free && sandD.free.thickness >= sandD.free.minThickness - 1e-9 && sandD.free.F > sandD.infinite.governing.F && sandD.free.F < 1.05 * sandD.infinite.governing.F,
+    `Sand (c = 0), SIA 267: F_Spencer,d = ${f4(sandD.free && sandD.free.F)} knapp über F_∞,d = ${f4(sandD.infinite.governing.F)}`));
+
+  // SIA 267: Bemessungswerte auch für Spencer; c = 0, q = 0 an derselben Fläche F_d = F/1.2 und gleiches θ
+  // (tan φ_d / F_d = tan φ / F: alle Q bleiben gleich)
+  const plain = SIA_PLAIN[0][1]();
+  const pk = computeSlope(withFree(plain));
+  const pd = computeSlope(withFree(sia(plain)));
+  const sameK = analysePolyline(pk.geometry, pk.free.nodes);
+  const sameD = analysePolyline(pd.geometry, pk.free.nodes);
+  checks.push(check(pd.free && pd.design && rel(sameD.F, sameK.F / 1.2) < 1e-6 && near(sameD.theta, sameK.theta, 1e-5)
+    && pd.free.F <= sameD.F + 1e-9 && pd.verdict.Freq === 1 && pd.free.slices.every((x) => near(x.phi, phiDesign(x.nr === 1 ? 34 : 31), 1e-9)),
+  `SIA 267, c = 0, q = 0: an derselben Fläche F_Spencer,d = ${f4(sameD.F)} = F_Spencer/1.2 = ${f4(sameK.F)}/1.2, θ gleich (${sameD.theta.toFixed(3)}°); Suche mit φ_d`));
+  const full = computeSlope(withFree(sia(SIA_FULL())));
+  checks.push(check(full.free && full.F === Math.min(full.circle.F, full.free.F) && full.free.slices.some((x) => x.P > 0) && full.free.design === true
+    && full.free.slices.every((x) => { const l = full.design.layers.find((k) => k.nr === x.nr); return near(x.phi, l.phiD, 1e-12) && near(x.c, l.cD, 1e-12); }),
+  `SIA 267 mit c, q und GWS: Lamellen mit φ_d und c_d, F_d = ${f4(full.F)} (${full.governs}); sl.free.design = true (Bemessungswerte)`));
+  checks.push(...freeChecks(full.free, full.geometry, 'SIA 267 mit c, q, GWS'));
+
+  // Bermen und Hangwasser
+  const berm = computeSlope(withFree(BERMED()));
+  checks.push(check(berm.free && berm.F === Math.min(berm.circle.F, berm.free.F), `Berme: F_Spencer = ${f4(berm.free && berm.free.F)}, F_Kreis = ${f4(berm.circle.F)}`));
+  checks.push(...freeChecks(berm.free, berm.geometry, 'Berme'));
+  const hang = computeSlope(withFree(PARALLEL()));
+  checks.push(check(hang.free && hang.free.sums.U > 0, `Hangwasser: F_Spencer = ${f4(hang.free && hang.free.F)} mit U = ${f4(hang.free && hang.free.sums.U)}`));
+  checks.push(...freeChecks(hang.free, hang.geometry, 'Hangwasser'));
+
+  // eine feinere Suche findet kein deutlich kleineres F
+  const heavy = searchFreeSurface(weak.geometry, { circle: weak.circle, wedge: weak.wedge, search: { segments: 8, refine: 16, refineBest: 3, roughTol: 5e-3, spencerTol: 1e-3, tol: 5e-4 } });
+  checks.push(check(heavy && heavy.F >= wj.F * (1 - 0.01), `feinere Suche (8/16 Abschnitte, feinere Toleranzen): F = ${f4(heavy && heavy.F)}, normal ${f4(wj.F)} (höchstens 1 % kleiner)`));
+
+  // eigener Kreis: verglichen wird mit dem massgebenden F (compare.governs, Meldung nennt die freie Fläche)
+  const oc = weak.circle;
+  const ownOn = computeSlope(withOwn(withFree(WEAK_LAYER()), { x: oc.center.x, y: oc.center.y, R: oc.R }));
+  const ownOff = computeSlope(withOwn(WEAK_LAYER(), { x: oc.center.x, y: oc.center.y, R: oc.R }));
+  checks.push(check(ownOn.ownCircle.compare.governs === 'free' && ownOn.ownCircle.compare.F === ownOn.free.F && !ownOn.ownCircle.compare.lower
+    && !('governs' in ownOff.ownCircle.compare) && ownOff.ownCircle.compare.F === oc.F,
+  'eigener Kreis mit freier Fläche: Vergleich mit dem massgebenden F (compare.governs = „free“); ohne Umschalter kein Feld governs'));
+  // weiche Deckschicht (c = 0): der schmale eigene Kreis darin (schmaler als b_min) bleibt ungünstiger als die freie
+  // Fläche; slOwnCircleLower nennt sie
+  const softOn = computeSlope(withOwn(withFree(SOFT_TOP()), SOFT_TOP_OWN));
+  const sj = softOn.free;
+  const softWarn = softOn.warnings.find((w) => w.code === 'slOwnCircleLower');
+  checks.push(check(sj && softOn.governs === 'free' && sj.F < softOn.circle.F && softOn.ownCircle.compare.F === sj.F && softOn.ownCircle.compare.lower && softOn.ownCircle.compare.narrow
+    && softWarn && softWarn.params.governs === 'free' && softWarn.params.Fmin === sj.F,
+  `weiche Deckschicht: F_Spencer = ${f4(sj && sj.F)} < F_Kreis = ${f4(softOn.circle.F)}; der schmale eigene Kreis (F_eigen = ${f4(softOn.ownCircle.F)}) bleibt ungünstiger – slOwnCircleLower mit governs „free“`));
+  setLanguage('de', { store: false });
+  const mj = message({ code: 'slOwnCircleLower', params: { F: 1.2312, Fmin: 1.2348, minWidth: 2.5, design: false, narrow: true, governs: 'free' } }, { decimals: 2 });
+  const mn = message({ code: 'slFreeNone', params: {} });
+  setLanguage('en', { store: false });
+  const mjEn = message({ code: 'slOwnCircleLower', params: { F: 1.2312, Fmin: 1.2348, minWidth: 2.5, design: false, narrow: true, governs: 'free' } }, { decimals: 2 });
+  const mnEn = message({ code: 'slFreeNone', params: {} });
+  const fieldEn = fieldPathText('slope.freeSurface');
+  const mcEn = message({ code: 'slFreeCohesive', params: { F: 1.32691, Fcircle: 1.59814, design: false, phiMax: 5 } }, { decimals: 2 });
+  setLanguage('de', { store: false });
+  const mc = message({ code: 'slFreeCohesive', params: { F: 1.32691, Fcircle: 1.59814, design: false, phiMax: 5 } }, { decimals: 2 });
+  const mcD = message({ code: 'slFreeCohesive', params: { F: 1.0, Fcircle: 1.004, design: true, phiMax: 5 } }, { decimals: 2 });
+  const mc0 = message({ code: 'slFreeCohesive', params: { F: 1.32691, Fcircle: 1.59814, design: false } }, { decimals: 2 });
+  checks.push(check(mc.startsWith('Die freie Gleitfläche liegt ganz in Boden mit φ ≤ 5° (fast nur Kohäsion).') && mc.includes('der Gleitkreis nach Bishop (F = 1.60) gilt hier als zuverlässiger')
+    && mc.endsWith('Massgebend bleibt zur sicheren Seite die freie Gleitfläche.') && mcD.includes('(F_d = 1.004)') && mcD.includes('mit φ_d ≤ 5° (fast nur Kohäsion)') && mc0 === mc
+    && mcEn.includes('(Bishop, F = 1.60)') && mcEn.includes('soil with φ ≤ 5° (almost cohesion only)') && MESSAGES.slFreeCohesive,
+  `Meldung slFreeCohesive („${mc}“), mit SIA 267 F_d und so vielen Stellen, dass sich F_Kreis vom F der Fläche unterscheidet`));
+  checks.push(check(mj.includes('der freien Gleitfläche nach Spencer') && mj.includes('F_eigen = 1.231 < F_min = 1.235') && mjEn.includes('free slip surface (Spencer)')
+    && mn.includes('Freie Gleitfläche nach Spencer') && mn.includes('Massgebend bleibt der Gleitkreis nach Bishop') && mnEn.includes('no admissible slip surface') && MESSAGES.slFreeNone
+    && !MESSAGES.slJanbuNone && fieldPathText('slope.freeSurface') === 'Freie Gleitfläche (Spencer)' && fieldEn === 'Free slip surface (Spencer)',
+  `Meldungen: slOwnCircleLower mit freier Fläche („${mj}“), slFreeNone, Feldname „Freie Gleitfläche (Spencer)“`));
+
+  // Laufzeit: Zuschlag für die freie Fläche (nach einem Aufwärmlauf, Median von drei Läufen)
+  computeSlope(withFree(TYPICAL()));
+  const extra = [];
+  for (let i = 0; i < 3; i++) {
+    const t0 = now();
+    computeSlope(TYPICAL());
+    const t1 = now();
+    computeSlope(withFree(TYPICAL()));
+    extra.push(now() - t1 - (t1 - t0));
+  }
+  extra.sort((x, y) => x - y);
+  checks.push(check(extra[1] < 250, `Laufzeit der Suche (zwei Schichten, Wasser, Auflast): +${extra[1].toFixed(0)} ms < 250 ms`));
+  return { title: 'Böschung: freie Gleitfläche nach Spencer', checks };
+}
+
 export function testGroups() {
-  return [referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup(), bermGroup(), siaGroup()];
+  return [referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup(), bermGroup(), siaGroup(), ownCircleGroup(), freeGroup()];
 }

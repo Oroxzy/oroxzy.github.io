@@ -87,6 +87,14 @@
 //     berms: [],              Bermen von unten nach oben, höchstens 3: { z: Höhe über dem Fuss [m] (0 < z < H,
 //                             aufsteigend), b: Breite [m], angle: Neigung der Böschung über der Berme [°] (null = wie
 //                             β) }. Fehlt in älteren Ständen: dann keine Berme.
+//     ownCircle: null,        eigener Gleitkreis zum Nachrechnen nach Bishop: null = aus | { x, y, R } [m] – Mittelpunkt
+//                             x ab der Böschungskante (nach rechts positiv), y ab dem Fuss (nach oben positiv), Radius R
+//                             (Koordinaten wie Rechenkern und Lösungsweg: Fuss (−L | 0), Kante (0 | H)). Zusätzliche
+//                             Prüfung neben der Suche, ohne Mindestbreite b_min; Urteil bleibt beim gesuchten Kreis.
+//                             Fehlt in älteren Ständen: aus.
+//     freeSurface: false,     Umschalter „Freie Gleitfläche (Spencer)“: true = zusätzlich frei geformte Gleitflächen
+//                             suchen und nach Spencer bewerten; massgebend ist dann das kleinere F von Kreis und Fläche.
+//                             Fehlt in älteren Ständen: false (nur Bishop wie Kap. 9).
 //   },
 //   footing: {                Fundament (nur Modus footing)
 //     shape: 'rect',          'strip' (Streifen, Lasten je m) | 'rect' (Einzelfundament b × l)
@@ -141,6 +149,8 @@ export const LIMITS = {
   slopeAngle: [5, 85], Freq: [0.5, 5], qDist: [0, 1000], qWidth: [0.01, 1000],
   // Bermen: höchstens 3, Höhe über dem Fuss und Breite wie Schichtdicken (0.01 … 100 m)
   berms: 3, bermZ: [0.01, 100], bermB: [0.01, 100],
+  // Eigener Gleitkreis: Mittelpunkt ±1 km wie die Auflast, Radius 0.01 m … 1 km
+  ownXY: [-1000, 1000], ownR: [0.01, 1000],
   // Fundament (gleich wie FOOTING_LIMITS in footing.js): φ darf 0 sein (undrainiert), Neigungen 0 … 30° wie die
   // Gültigkeit der Neigungsfaktoren, Lastneigung bis 45°
   footB: [0.1, 100], footL: [0.1, 1000], footT: [0, 50], footV: [0, 1e6], footE: [0, 50], deltaR: [0, 45],
@@ -196,7 +206,7 @@ export function defaultSheetPile() {
 }
 
 export function defaultSlope() {
-  return { angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, berms: [], method: 'char' };
+  return { angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, berms: [], method: 'char', ownCircle: null, freeSurface: false };
 }
 
 export function defaultFooting() {
@@ -378,7 +388,28 @@ export function sanitizeModel(raw, report = null) {
     berms: [],
     // Nachweis; fehlt in Ständen vor dem Umschalter: Kap. 9 (charakteristisch), unbekannte Werte ebenso (gemeldet)
     method: choose(sl.method, SLOPE_METHODS, 'char', 'slope.method'),
+    // Eigener Gleitkreis; fehlt in älteren Ständen: aus
+    ownCircle: null,
+    // Freie Gleitfläche (Spencer); fehlt in älteren Ständen: aus, kein Wahrheitswert → aus (gemeldet)
+    freeSurface: flag(sl.freeSurface, false, 'slope.freeSurface'),
   };
+  // Eigener Gleitkreis: null bzw. fehlend = aus; kein Objekt oder ein Objekt ohne x, y und R ist Unsinn → aus (gemeldet).
+  // Ein Objekt mit Angaben bleibt; unlesbare Zahlen werden null (gemeldet) und meldet dann inputIssues am Feld.
+  if (sl.ownCircle !== undefined && sl.ownCircle !== null) {
+    const oc = sl.ownCircle;
+    if (!isObject(oc) || (oc.x === undefined && oc.y === undefined && oc.R === undefined)) bad('slope.ownCircle');
+    else {
+      const value = (key) => {
+        const path = `slope.ownCircle.${key}`;
+        if (oc[key] === undefined) {
+          bad(path);
+          return null;
+        }
+        return read(oc[key], null, path);
+      };
+      m.slope.ownCircle = { x: value('x'), y: value('y'), R: value('R') };
+    }
+  }
   if (sl.berms !== undefined && !Array.isArray(sl.berms)) bad('slope.berms');
   (Array.isArray(sl.berms) ? sl.berms : []).forEach((item, index) => {
     const at = `slope.berms.${index}`;
@@ -473,6 +504,14 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
       range(berm.b, LIMITS.bermB, `${at}.b`, 'm');
       if (!blank(berm.angle)) range(berm.angle, LIMITS.slopeAngle, `${at}.angle`, '°');
     });
+    // Eigener Gleitkreis (nur wenn eingeschaltet): Mittelpunkt und Radius sind Zahlen, R > 0. Ob der Kreis einen
+    // Gleitkörper bildet, prüft der Rechenkern (Meldung slOwnCircleInvalid, die übrige Rechnung läuft weiter).
+    const oc = s.ownCircle;
+    if (oc && typeof oc === 'object') {
+      range(oc.x, LIMITS.ownXY, 'slope.ownCircle.x', 'm');
+      range(oc.y, LIMITS.ownXY, 'slope.ownCircle.y', 'm');
+      range(oc.R, LIMITS.ownR, 'slope.ownCircle.R', 'm');
+    }
     return issues;
   }
   // Fundament: Auflast, GWS, aktive Schichten (φ ab 0, M_E) und die eigenen Felder

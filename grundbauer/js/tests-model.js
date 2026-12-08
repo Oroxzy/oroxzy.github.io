@@ -61,11 +61,53 @@ export function testGroups() {
     checks.push(check(m.slope.method === 'char' && sanitizeModel(methodOld).slope.method === 'char' && methodOdd.slope.method === 'char' && methodReport.includes('slope.method')
       && methodSia.slope.method === 'sia267' && JSON.stringify(sanitizeModel(methodSia)) === JSON.stringify(methodSia),
     'Böschung: method Standard „char“ (auch ohne Feld), unbekannter Wert → „char“ (gemeldet), „sia267“ bleibt'));
+    // Freie Gleitfläche (Spencer): Standard aus (auch ohne Feld), nur true schaltet ein, Unsinn → aus (gemeldet); ein
+    // altes Feld janbu der nie veröffentlichten Zwischenversion wird nicht gelesen
+    const freeOld = JSON.parse(JSON.stringify(m));
+    delete freeOld.slope.freeSurface;
+    const freeReport = [];
+    const freeOdd = sanitizeModel({ ...m, slope: { ...m.slope, freeSurface: 'ja' } }, freeReport);
+    const freeOn = sanitizeModel({ ...m, slope: { ...m.slope, freeSurface: true } });
+    const fromJanbu = sanitizeModel({ ...freeOld, slope: { ...freeOld.slope, janbu: true } });
+    checks.push(check(m.slope.freeSurface === false && sanitizeModel(freeOld).slope.freeSurface === false && freeOdd.slope.freeSurface === false && freeReport.includes('slope.freeSurface')
+      && freeOn.slope.freeSurface === true && JSON.stringify(sanitizeModel(freeOn)) === JSON.stringify(freeOn) && !('janbu' in m.slope)
+      && fromJanbu.slope.freeSurface === false && !('janbu' in fromJanbu.slope)
+      && inputIssues({ ...freeOn, mode: 'slope' }).every((i) => !String(i.field).startsWith('slope.freeSurface')),
+    'Böschung: freeSurface Standard false (auch ohne Feld), kein Wahrheitswert → false (gemeldet), true bleibt; altes Feld janbu nicht gelesen; kein Eingabefehler'));
     // mit SIA 267 zählt F_erf nicht: kein Eingabefehler, auch wenn das Feld ungültig ist
     const freqBad = { ...m, mode: 'slope', slope: { ...m.slope, Freq: 0 } };
     const freqField = (model) => inputIssues(model).some((i) => String(i.field).startsWith('slope.Freq'));
     checks.push(check(freqField(freqBad) && !freqField({ ...freqBad, slope: { ...freqBad.slope, method: 'sia267' } }),
       'Böschung: F_erf = 0 ist ein Eingabefehler, mit SIA 267 nicht'));
+    // eigener Gleitkreis: Standard aus (auch ohne Feld), Unsinn → aus (gemeldet), Zahlen gelesen, Lücken gemeldet
+    const ownOld = JSON.parse(JSON.stringify(m));
+    delete ownOld.slope.ownCircle;
+    const ownWith = (oc, report) => sanitizeModel({ ...m, slope: { ...m.slope, ownCircle: oc } }, report);
+    const ownReport = [];
+    const ownText = ownWith('Kreis', ownReport);
+    const ownEmpty = ownWith({}, ownReport);
+    const ownArray = ownWith([1, 2, 3], ownReport);
+    const ownGood = ownWith({ x: '-2,75', y: 8.5, R: 9.25 });
+    const partReport = [];
+    const ownPart = ownWith({ x: -1.5, y: 'hoch', R: undefined }, partReport);
+    const ownNaN = ownWith({ x: NaN, y: 6.5, R: 7 });
+    checks.push(check(m.slope.ownCircle === null && sanitizeModel(ownOld).slope.ownCircle === null && ownWith(null).slope.ownCircle === null
+      && ownText.slope.ownCircle === null && ownEmpty.slope.ownCircle === null && ownArray.slope.ownCircle === null
+      && ownReport.filter((p) => p === 'slope.ownCircle').length === 3,
+    'eigener Kreis: Standard null (auch ohne Feld), Text, leeres Objekt und Liste → null (gemeldet)'));
+    checks.push(check(JSON.stringify(ownGood.slope.ownCircle) === JSON.stringify({ x: -2.75, y: 8.5, R: 9.25 }) && JSON.stringify(sanitizeModel(ownGood)) === JSON.stringify(ownGood)
+      && ownPart.slope.ownCircle.x === -1.5 && ownPart.slope.ownCircle.y === null && ownPart.slope.ownCircle.R === null
+      && partReport.includes('slope.ownCircle.y') && partReport.includes('slope.ownCircle.R') && Number.isNaN(ownNaN.slope.ownCircle.x),
+    'eigener Kreis: Komma gelesen, gültiger Kreis bleibt; unlesbare oder fehlende Zahl → null (gemeldet), getipptes NaN bleibt NaN'));
+    const ownIssues = (oc, mode = 'slope') => inputIssues({ ...m, mode, slope: { ...m.slope, ownCircle: oc } }).filter((i) => String(i.field).startsWith('slope.ownCircle'));
+    const okIssues = ownIssues({ x: -2.75, y: 8.5, R: 9.25 });
+    const badIssues = ownIssues({ x: null, y: 2000, R: 0 });
+    const negR = ownIssues({ x: 3, y: -4, R: -1.5 });
+    checks.push(check(okIssues.length === 0 && ownIssues(null).length === 0 && ownIssues({ x: null, y: null, R: null }, 'earth').length === 0
+      && badIssues.length === 3 && badIssues.some((i) => i.field === 'slope.ownCircle.x' && i.code === 'valueNotNumber')
+      && badIssues.some((i) => i.field === 'slope.ownCircle.y' && i.code === 'valueRange') && badIssues.some((i) => i.field === 'slope.ownCircle.R' && i.code === 'valueRange' && i.params.min === 0.01)
+      && negR.length === 1 && negR[0].field === 'slope.ownCircle.R',
+    'eigener Kreis: inputIssues nur im Modus Böschung und nur eingeschaltet – Zahlen nötig, R > 0, Bereiche (Felder slope.ownCircle.x|y|R)'));
     groups.push({ title: 'Datenmodell', checks });
   }
 

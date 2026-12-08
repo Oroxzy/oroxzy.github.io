@@ -114,7 +114,7 @@ export const UI_TEXTS = {
   modeWall: ['Stützmauer', 'Retaining wall'],
   modeWallTip: ['Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement'],
   modeSlope: ['Böschung', 'Slope'],
-  modeSlopeTip: ['Böschung: unendliche Böschung, Starrkörper und Gleitkreis nach Bishop', 'Slope: infinite slope, rigid body and slip circle by Bishop'],
+  modeSlopeTip: ['Böschung: unendliche Böschung, Starrkörper, Gleitkreis nach Bishop und wahlweise freie Gleitfläche nach Spencer', 'Slope: infinite slope, rigid body, slip circle by Bishop and optionally a free slip surface by Spencer'],
   modeFooting: ['Fundament', 'Footing'],
   modeFootingTip: ['Tragfähigkeit (Grundbruch) und Setzung eines Streifen- oder Einzelfundaments', 'Bearing capacity (bearing failure) and settlement of a strip or pad footing'],
   titlePlaceholder: ['Titel (optional)', 'Title (optional)'],
@@ -200,7 +200,7 @@ export const UI_TEXTS = {
   selfCheckRun: ['Prüfen', 'Check'],
   selfCheckShow: ['Lösung zeigen', 'Show solution'],
   selfCheckClear: ['Leeren', 'Clear'],
-  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit den Beiwerten der Tabelle Kap. 8, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung, Böschung mit unendlicher Böschung, Starrkörper und Gleitkreis nach Bishop, Fundament mit Grundbruch nach der erweiterten Tragfähigkeitsformel und Setzung über Einflusswerte. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with the coefficients of the chapter-8 table, retaining wall with overturning, sliding, bearing pressure and settlement, slope with infinite slope, rigid body and slip circle by Bishop, footing with bearing failure by the extended bearing capacity formula and settlement from influence values. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
+  footerText: ['Erddruck nach Coulomb mit Beiwerten aus der Formel, Ruhedruck mit K₀ = 1 − sin φ, Spundwand mit den Beiwerten der Tabelle Kap. 8, Stützmauer mit Kippen, Gleiten, Sohldruck und Setzung, Böschung mit unendlicher Böschung, Starrkörper, Gleitkreis nach Bishop und wahlweise freier Gleitfläche nach Spencer, Fundament mit Grundbruch nach der erweiterten Tragfähigkeitsformel und Setzung über Einflusswerte. Wichte des Wassers 10 kN/m³. Lernhilfe ohne Gewähr.', 'Earth pressure after Coulomb with coefficients from the formula, pressure at rest with K₀ = 1 − sin φ, sheet pile wall with the coefficients of the chapter-8 table, retaining wall with overturning, sliding, bearing pressure and settlement, slope with infinite slope, rigid body, slip circle by Bishop and optionally a free slip surface by Spencer, footing with bearing failure by the extended bearing capacity formula and settlement from influence values. Unit weight of water 10 kN/m³. Learning aid, no warranty.'],
   footerTests: ['Selbsttest', 'Self-test'],
   footerTestsTip: ['Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet', 'Self-test: core, examples and interface recalculated'],
   footerKatex: ['Formeln mit', 'Formulas with'],
@@ -363,7 +363,7 @@ export function modeDescription(mode) {
   if (mode === 'atRest') return L('Ruhedruck mit K₀ = 1 − sin φ bis zur Tiefe H: ohne passive Seite und ohne Kohäsion. Wandneigung, Geländeneigung und Wandreibung wirken hier nicht.', 'Earth pressure at rest with K₀ = 1 − sin φ down to depth H: no passive side and no cohesion. Wall inclination, ground slope and wall friction have no effect here.');
   if (mode === 'sheetPile') return L('Spundwand in gleichmässigem Boden ohne Kohäsion: Länge, Moment und Profil mit den Beiwerten aus der Tabelle Kap. 8, dazu der hydraulische Grundbruch. Vorgaben: δ/φ = 1/3, α = β = 0.', 'Sheet pile wall in uniform soil without cohesion: length, moment and section with the coefficients from the chapter-8 table, plus hydraulic heave. Assumptions: δ/φ = 1/3, α = β = 0.');
   if (mode === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck und Setzung. Die Einbindetiefe ergibt sich aus der Geometrie der Mauer.', 'Retaining wall: overturning, sliding, bearing pressure and settlement. The embedment depth follows from the wall geometry.');
-  if (mode === 'slope') return L('Standsicherheit einer Böschung: unendlich lange Böschung als Überschlag, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop (massgebend). Waagrechte Schichten ab der Krone.', 'Stability of a slope: infinite slope as a quick estimate, rigid body on a planar slip surface and slip circle by Bishop (governing). Horizontal layers from the crest.');
+  if (mode === 'slope') return L('Standsicherheit einer Böschung: unendlich lange Böschung als Überschlag, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop (massgebend), auf Wunsch zusätzlich frei geformte Gleitflächen nach Spencer. Waagrechte Schichten ab der Krone.', 'Stability of a slope: infinite slope as a quick estimate, rigid body on a planar slip surface and slip circle by Bishop (governing), optionally also freely shaped slip surfaces by Spencer. Horizontal layers from the crest.');
   if (mode === 'footing') return L('Streifen- oder Einzelfundament: Sohldruck, Grundbruch nach der erweiterten Tragfähigkeitsformel mit reduzierter Fläche (Nachweis E_d ≤ R_d, Höchstlast) und Setzung am kennzeichnenden Punkt. Waagrechte Schichten ab Oberkante Gelände.', 'Strip or pad footing: bearing pressure, bearing failure by the extended bearing capacity formula with the reduced area (check E_d ≤ R_d, maximum load) and settlement at the characteristic point. Horizontal layers from ground level.');
   return L('Aktiver Erddruck bis zur Sohle; mit einer Einbindetiefe T > 0 zusätzlich der Erdwiderstand (passiv) und das Verhältnis E_ph / E_ah.', 'Active earth pressure down to excavation level; with an embedment depth T > 0 also the passive resistance and the ratio E_ph / E_ah.');
 }
@@ -1033,9 +1033,20 @@ export function statusOf(model, result, available = {}) {
 
 // Meldungen der Böschung, die nur das Verfahren erläutern (keine Warnung zum Ergebnis): Überschlag ohne Kohäsion,
 // flache Kreise ohne Kohäsion. Sie stehen unter der Skizze, färben die Kopfzeile aber nicht.
-export const SLOPE_NOTES = ['slInfiniteNoCohesion', 'slShallowC0'];
+// Ebenso der Hinweis „eigener Kreis ungünstiger“: Das Urteil bleibt beim gesuchten Kreis. Und „keine freie Gleitfläche
+// nach Spencer gefunden“: Der Nachweis mit dem Gleitkreis nach Bishop (Kap. 9) ist vollständig und gilt; die freie Fläche ist eine
+// zusätzliche Prüfung, ihr Ausbleiben macht das Ergebnis nicht zweifelhaft (Hinweis unter der Skizze und in der Karte).
+// Ebenso „freie Fläche ganz in Boden mit φ = 0“ (slFreeCohesive): Sie bleibt zur sicheren Seite massgebend, der Hinweis
+// erklärt nur, dass der Gleitkreis dort zuverlässiger ist (unter der Skizze und im Abschnitt der freien Fläche).
+export const SLOPE_NOTES = ['slInfiniteNoCohesion', 'slShallowC0', 'slOwnCircleLower', 'slFreeNone', 'slFreeCohesive'];
 
-// Kopfzeile im Modus Böschung: massgebend ist der Gleitkreis nach Bishop (F_min gegen F_erf)
+// Name der massgebenden Methode der Böschung (sl.governs): Gleitkreis nach Bishop oder freie Gleitfläche nach Spencer
+export const slopeGovernsName = (sl) => (sl && sl.governs === 'free'
+  ? L('Freie Gleitfläche nach Spencer', 'free slip surface by Spencer')
+  : L('Gleitkreis nach Bishop', 'slip circle by Bishop'));
+
+// Kopfzeile im Modus Böschung: massgebend ist der Gleitkreis nach Bishop (F_min gegen F_erf), mit dem Umschalter
+// slope.freeSurface das kleinere F von Kreis und freier Gleitfläche (sl.governs nennt die Methode)
 function slopeStatus(model, result, available = {}) {
   if (!available.slope) return { level: 'hint', html: esc(L('Der Rechenkern für die Böschung fehlt noch – die Eingaben sind schon gespeichert.', 'The slope core is not available yet – your input is already saved.')) };
   const { errors, warnings } = resultMessages(result, { decimals: model.view.decimals });
@@ -1044,9 +1055,10 @@ function slopeStatus(model, result, available = {}) {
   const shown = verdictShown(sl.F, sl.Freq, sl.verdict.ok);
   // „<“ maskiert: Die Zeile wird als HTML gesetzt, und die Ansage für Bildschirmleser streicht alles zwischen < und >
   // Bemessungswerte nach SIA 267 (sl.design): F_d gegen die feste Grenze 1.00
+  const method = slopeGovernsName(sl);
   const html = sl.design
-    ? `F<sub>d</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} · ${esc(L('Gleitkreis nach Bishop, Bemessungswerte SIA 267', 'slip circle by Bishop, design values SIA 267'))}`
-    : `F<sub>min</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} = F<sub>${esc(L('erf', 'req'))}</sub> · ${esc(L('Gleitkreis nach Bishop', 'slip circle by Bishop'))}`;
+    ? `F<sub>d</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} · ${esc(`${method}${L(', Bemessungswerte SIA 267', ', design values SIA 267')}`)}`
+    : `F<sub>min</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} = F<sub>${esc(L('erf', 'req'))}</sub> · ${esc(method)}`;
   // Erläuterungen zum Verfahren (stehen bei fast jeder Böschung da) machen die Kopfzeile nicht gelb – nur echte Warnungen
   const warns = list(sl.warnings).some((item) => item && !SLOPE_NOTES.includes(item.code));
   return { level: sl.verdict.ok ? (warns ? 'warn' : 'ok') : 'bad', html };
@@ -1316,7 +1328,8 @@ export function verdictShown(value, limit, ok, { digits = 2, kind = 'ge', limitD
   return { value: t.value.replace('-', '−'), limit: t.limit.replace('-', '−') };
 }
 
-// Ergebniskarte der Böschung (Schema: docs/web/schema-boeschung.md): drei Verfahren, massgebend der Gleitkreis
+// Ergebniskarte der Böschung (Schema: docs/web/schema-boeschung.md): drei Verfahren, massgebend der Gleitkreis; mit dem
+// Umschalter slope.freeSurface dazu die freie Gleitfläche nach Spencer, massgebend die Fläche mit dem kleineren F (sl.governs)
 export function slopeHtml(sl, { decimals = 2, available = true } = {}) {
   if (!available) return `<p class="gb-empty">${esc(L('Die Standsicherheit erscheint, sobald der Rechenkern der Böschung bereitsteht.', 'The stability result appears as soon as the slope calculation core is available.'))}</p>`;
   if (!sl) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst die Eingaben vervollständigen.', 'No result yet – complete the input first.'))}</p>`;
@@ -1376,16 +1389,126 @@ export function slopeHtml(sl, { decimals = 2, available = true } = {}) {
     if (c.sums && has(c.sums.drive)) rows.push(kvRow(`${esc(L('Treibend', 'Driving'))} Σ ${withLoad ? '(W + P)' : 'W'}·sin α`, fx(c.sums.drive, d), 'kN/m'));
     if (c.sums && has(c.sums.resist)) rows.push(kvRow(`${esc(L('Haltend', 'Resisting'))} Σ ${esc(L('Widerstand', 'resistance'))} / m<sub>α</sub>`, fx(c.sums.resist, d), 'kN/m'));
     rows.push(kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>${esc(L('Kreis', 'circle'))}${di}</sub>`, fx(c.F, d), ''));
-    let verdict = '';
-    if (sl.verdict && has(sl.verdict.F) && has(sl.verdict.Freq)) {
-      const shown = verdictShown(sl.verdict.F, sl.verdict.Freq, sl.verdict.ok);
-      verdict = dsg
-        ? `<p class="gb-verdict ${sl.verdict.ok ? 'is-ok' : 'is-bad'}">F<sub>d</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} (SIA 267) ${sl.verdict.ok ? '✓' : '✗'}</p>`
-        : `<p class="gb-verdict ${sl.verdict.ok ? 'is-ok' : 'is-bad'}">F<sub>min</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} = F<sub>${esc(L('erf', 'req'))}</sub> ${sl.verdict.ok ? '✓' : '✗'}</p>`;
-    }
-    parts.push(section(L('Gleitkreis nach Bishop (massgebend)', 'Slip circle by Bishop (governing)'), rows, verdict));
+    // Mit dem Umschalter (freie Gleitfläche) steht das Urteil bei der massgebenden Fläche (sl.governs); ohne ihn wie bisher beim Kreis
+    const circleGoverns = sl.governs !== 'free';
+    parts.push(section(circleGoverns ? L('Gleitkreis nach Bishop (massgebend)', 'Slip circle by Bishop (governing)') : L('Gleitkreis nach Bishop', 'Slip circle by Bishop'), rows,
+      circleGoverns ? slopeVerdictHtml(sl, dsg) : ''));
   }
+  if ('free' in sl) parts.push(slopeFreeSection(sl, { decimals: d, design: !!dsg }, section));
+  if (sl.ownCircle) parts.push(slopeOwnSection(sl.ownCircle, { decimals: d, design: !!dsg, Fmin: has(sl.F) ? sl.F : c && has(c.F) ? c.F : null, governs: sl.ownCircle.compare && sl.ownCircle.compare.governs }, section));
   return parts.join('') || `<p class="gb-empty">${esc(L('Kein Ergebnis – siehe die Meldungen unter der Skizze.', 'No result – see the messages below the sketch.'))}</p>`;
+}
+
+// Urteil der Böschung als Leiste (sl.verdict): F_min gegen F_erf bzw. F_d gegen 1.00 (SIA 267)
+function slopeVerdictHtml(sl, dsg) {
+  if (!sl.verdict || !Number.isFinite(sl.verdict.F) || !Number.isFinite(sl.verdict.Freq)) return '';
+  const shown = verdictShown(sl.verdict.F, sl.verdict.Freq, sl.verdict.ok);
+  return dsg
+    ? `<p class="gb-verdict ${sl.verdict.ok ? 'is-ok' : 'is-bad'}">F<sub>d</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} (SIA 267) ${sl.verdict.ok ? '✓' : '✗'}</p>`
+    : `<p class="gb-verdict ${sl.verdict.ok ? 'is-ok' : 'is-bad'}">F<sub>min</sub> = ${shown.value} ${sl.verdict.ok ? '≥' : '&lt;'} ${shown.limit} = F<sub>${esc(L('erf', 'req'))}</sub> ${sl.verdict.ok ? '✓' : '✗'}</p>`;
+}
+
+// Abschnitt „Freie Gleitfläche nach Spencer“ der Ergebniskarte (nur mit dem Umschalter slope.freeSurface; sl.free,
+// Schema Free in docs/web/schema-boeschung.md): Ein- und Austritt, Breite, Dicke, Lamellen, Neigung θ der
+// Zwischenkräfte, F_Spencer, Vergleich mit dem Gleitkreis und – wenn die freie Fläche massgebend ist – das Urteil.
+// sl.free = null: keine zulässige Fläche gefunden (Text von slFreeNone), massgebend bleibt der Kreis.
+export function slopeFreeSection(sl, { decimals = 2, design = false } = {}, section = null) {
+  const d = decimals;
+  const has = (value) => Number.isFinite(value);
+  const box = section || ((title, rows, extra = '') => `<section><h3>${esc(title)}</h3>${rows.length ? `<table class="gb-kv"><tbody>${rows.join('')}</tbody></table>` : ''}${extra}</section>`);
+  const fr = sl && sl.free;
+  const di = design ? ',d' : '';
+  const governs = !!(fr && sl.governs === 'free');
+  const title = governs ? L('Freie Gleitfläche nach Spencer (massgebend)', 'Free slip surface by Spencer (governing)') : L('Freie Gleitfläche nach Spencer', 'Free slip surface by Spencer');
+  const about = esc(L(
+    'Nicht in Kap. 9. Spencer erfüllt Kräfte- und Momentengleichgewicht (Zwischenkräfte parallel unter dem Winkel θ); massgebend ist das kleinere F von Gleitkreis und freier Fläche.',
+    'Not in ch. 9. Spencer satisfies force and moment equilibrium (interslice forces parallel at the angle θ); the smaller F of slip circle and free surface governs.'));
+  if (!fr) return box(L('Freie Gleitfläche nach Spencer', 'Free slip surface by Spencer'), [], `<p class="gb-muted">${escSub(message({ code: 'slFreeNone', params: {} }))}</p><p class="gb-muted">${about}</p>`);
+  const point = (p) => (p && has(p.x) ? `${fx(p.x, d)} | ${fx(p.y, d)}` : '–');
+  const rows = [
+    kvRow(`${esc(L('Eintritt', 'Entry'))} (x | y)`, point(fr.entry), 'm'),
+    kvRow(`${esc(L('Austritt', 'Exit'))} (x | y)`, point(fr.exit), 'm'),
+  ];
+  if (has(fr.width)) rows.push(kvRow(`${esc(L('Breite des Gleitkörpers', 'Width of the sliding body'))} b`, fx(fr.width, d), 'm'));
+  if (has(fr.thickness)) rows.push(kvRow(`${esc(L('Dicke des Gleitkörpers', 'Thickness of the sliding body'))} t`, fx(fr.thickness, d), 'm'));
+  rows.push(kvRow(esc(L('Lamellen', 'Slices')), String(list(fr.slices).length), ''));
+  if (has(fr.theta)) rows.push(kvRow(`${esc(L('Neigung der Zwischenkräfte', 'Inclination of the interslice forces'))} θ`, fx(fr.theta, 2), '°'));
+  rows.push(kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>Spencer${di}</sub>`, fx(fr.F, d), ''));
+  const c = sl.circle;
+  if (c && has(c.F) && has(fr.F)) {
+    const n = apartDigits(fr.F, c.F, d);
+    const same = fixed(fr.F, n) === fixed(c.F, n);
+    const rel = same ? '≈' : fr.F < c.F ? '&lt;' : '&gt;';
+    rows.push(kvRow(esc(L('Vergleich mit dem Gleitkreis', 'Comparison with the slip circle')), `F<sub>Spencer${di}</sub> = ${fx(fr.F, n)} ${rel} ${fx(c.F, n)} = F<sub>${esc(L('Kreis', 'circle'))}${di}</sub>`, ''));
+  }
+  const notes = [];
+  if (!governs) notes.push(`<p class="gb-muted">${esc(L('Der Gleitkreis nach Bishop bleibt massgebend.', 'The slip circle by Bishop remains governing.'))}</p>`);
+  // massgebende freie Fläche ganz in Boden mit φ = 0: Hinweis des Rechenkerns (slFreeCohesive), der Kreis ist dort zuverlässiger
+  const cohesive = list(sl.warnings).find((w) => w && w.code === 'slFreeCohesive');
+  if (cohesive) notes.push(`<p class="gb-muted" data-note="slFreeCohesive">${escSub(message(cohesive, { decimals: d }))}</p>`);
+  notes.push(`<p class="gb-muted">${about}</p>`);
+  return box(title, rows, (governs ? slopeVerdictHtml(sl, design ? sl.design : null) : '') + notes.join(''));
+}
+
+// Stellen, mit denen sich zwei Sicherheiten in der Anzeige unterscheiden (mindestens d, höchstens 6)
+const apartDigits = (a, b, d) => {
+  let n = d;
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return n;
+  while (n < 6 && fixed(a, n) === fixed(b, n)) n++;
+  return n;
+};
+
+// Abschnitt „Eigener Gleitkreis“ der Ergebniskarte (sl.ownCircle, Schema OwnCircle in docs/web/schema-boeschung.md):
+// Mittelpunkt, Radius, Ein- und Austritt, Breite, Lamellen, F_eigen und der Vergleich mit dem gesuchten Kreis. Ein
+// ungültiger Kreis nennt nur die Eingabe und den Grund. Das Urteil steht beim gesuchten Kreis.
+// Mit dem Umschalter (governs aus oc.compare.governs) ist Fmin das massgebende F, bei 'free' das der freien
+// Gleitfläche; die Texte nennen dann sie statt des gesuchten Kreises.
+export function slopeOwnSection(oc, { decimals = 2, design = false, Fmin = null, governs = null } = {}, section = null) {
+  const d = decimals;
+  const has = (value) => Number.isFinite(value);
+  const box = section || ((title, rows, extra = '') => `<section><h3>${esc(title)}</h3>${rows.length ? `<table class="gb-kv"><tbody>${rows.join('')}</tbody></table>` : ''}${extra}</section>`);
+  const di = design ? ',d' : '';
+  const own = `F<sub>${esc(L('eigen', 'own'))}${di}</sub>`;
+  const min = design ? 'F<sub>d</sub>' : 'F<sub>min</sub>';
+  const title = L('Eigener Gleitkreis (Kontrolle)', 'Own slip circle (check)');
+  const input = oc.input || {};
+  const rows = [
+    kvRow(`${esc(L('Mittelpunkt', 'Centre'))} M<sub>${esc(L('e', 'own'))}</sub> (x | y)`, `${fx(input.x, d)} | ${fx(input.y, d)}`, 'm'),
+    kvRow(`${esc(L('Radius', 'Radius'))} R<sub>${esc(L('e', 'own'))}</sub>`, fx(input.R, d), 'm'),
+  ];
+  if (!oc.valid) {
+    const text = message({ code: 'slOwnCircleInvalid', params: { reason: oc.reason, x: input.x, y: input.y, R: input.R } });
+    return box(title, rows, `<p class="gb-verdict is-bad">${escSub(text)}</p>`);
+  }
+  const point = (p) => (p && has(p.x) ? `${fx(p.x, d)} | ${fx(p.y, d)}` : '–');
+  rows.push(kvRow(`${esc(L('Eintritt', 'Entry'))} (x | y)`, point(oc.entry), 'm'));
+  rows.push(kvRow(`${esc(L('Austritt', 'Exit'))} (x | y)`, point(oc.exit), 'm'));
+  if (has(oc.width)) rows.push(kvRow(`${esc(L('Breite des Gleitkörpers', 'Width of the sliding body'))} b`, fx(oc.width, d), 'm'));
+  rows.push(kvRow(esc(L('Lamellen', 'Slices')), String(list(oc.slices).length), ''));
+  rows.push(kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} ${own}`, fx(oc.F, d), ''));
+  const notes = [];
+  if (has(oc.F) && has(Fmin)) {
+    const lower = !!(oc.compare && oc.compare.lower);
+    // gleich bis auf die Toleranz des Vergleichs (OWN_CIRCLE.lower in slope.js): „≈“ mit den Stellen der Ergebnisse
+    const same = !lower && Math.abs(oc.F - Fmin) <= 1e-4;
+    const n = same ? d : apartDigits(oc.F, Fmin, d);
+    const rel = lower ? '&lt;' : same ? '≈' : '&gt;';
+    const freeGov = governs === 'free';
+    rows.push(kvRow(esc(freeGov ? L('Vergleich mit der freien Gleitfläche nach Spencer', 'Comparison with the free slip surface by Spencer') : L('Vergleich mit dem gesuchten Kreis', 'Comparison with the searched circle')),
+      `${own} = ${fx(oc.F, n)} ${rel} ${fx(Fmin, n)} = ${min}`, ''));
+    if (lower) {
+      const cmp = oc.compare;
+      notes.push(escSub(message({ code: 'slOwnCircleLower', params: { F: oc.F, Fmin, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth: oc.minWidth, design, governs } }, { decimals: d })));
+    } else {
+      notes.push(esc(freeGov ? L('Die freie Gleitfläche nach Spencer bleibt massgebend.', 'The free slip surface by Spencer remains governing.') : L('Der gesuchte Kreis bleibt massgebend.', 'The searched circle remains governing.')));
+    }
+  }
+  notes.push(esc(governs ? L(
+    'Gerechnet nach Bishop mit denselben Regeln wie die Suche, aber ohne die Mindestbreite b_min; das Urteil gilt für die gesuchte Gleitfläche.',
+    'Computed by Bishop with the same rules as the search, but without the minimum width b_min; the verdict applies to the searched slip surface.') : L(
+    'Gerechnet nach Bishop mit denselben Regeln wie die Suche, aber ohne die Mindestbreite b_min; das Urteil gilt für den gesuchten Kreis.',
+    'Computed by Bishop with the same rules as the search, but without the minimum width b_min; the verdict applies to the searched circle.')).replace('b_min', 'b<sub>min</sub>'));
+  return box(title, rows, notes.map((text) => `<p class="gb-muted">${text}</p>`).join(''));
 }
 
 // Bemessungswert für die Karte: genau mit zwei Stellen darstellbar wie eingegeben (13, 19.5), sonst mit max(2, d)
@@ -2191,8 +2314,9 @@ function initialModel() {
 const formRow = (sym, desc, control, { path = '', tip = '' } = {}) => `<tr data-row="${path}"${tip ? ` title="${esc(tip)}"` : ''}><td class="gb-sym">${sym}</td><td class="gb-desc">${esc(desc)}</td><td class="gb-val">${control}</td></tr>`;
 
 // kind: 'num' (Pflicht, leer = Fehler), 'numzero' (leer = 0), 'numnull' (leer = keine Angabe)
-function numInput(path, unit, desc, { kind = 'num', placeholder = '', signed = false, attrs = '' } = {}) {
-  const value = getPath(state.model, path);
+// model: Modell, aus dem der Wert kommt (Standard: das offene; für Tests ein eigenes)
+function numInput(path, unit, desc, { kind = 'num', placeholder = '', signed = false, attrs = '', model = state.model } = {}) {
+  const value = getPath(model, path);
   const shown = Number.isFinite(value) && !(kind === 'numzero' && value === 0 && placeholder) ? plain(value) : '';
   return `<label class="cell"><input type="text"${signed ? '' : ' inputmode="decimal"'} autocomplete="off" spellcheck="false" data-path="${path}" data-kind="${kind}" value="${esc(shown)}" placeholder="${esc(placeholder)}" aria-label="${esc(`${desc}${unit ? ` (${unit})` : ''}`)}"${attrs}><span>${esc(unit)}</span></label>`;
 }
@@ -2277,7 +2401,77 @@ function renderSlopeGeneral() {
     desc = L('Erforderliche Sicherheit (Vorgabe der Norm bzw. des Projekts)', 'Required factor of safety (as set by the code or the project)');
     rows.push(formRow(`F<sub>${esc(L('erf', 'req'))}</sub>`, desc, numInput('slope.Freq', '', desc), { path: 'slope.Freq' }));
   }
+  rows.push(...slopeFreeRows(m));
+  rows.push(...slopeOwnRows(m));
   $('generalTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
+}
+
+// ---------- Freie Gleitfläche nach Spencer (model.slope.freeSurface = true | false), Umschalter nach der Wahl des Nachweises
+// Zeilen der Karte „Allgemein“: Haken „Auch frei geformte Gleitflächen prüfen (Spencer)“, eingeschaltet dazu ein Hinweis
+export function slopeFreeRows(model) {
+  const s = model && model.slope && typeof model.slope === 'object' ? model.slope : {};
+  const on = s.freeSurface === true;
+  const tip = L('Zusätzlich zum Gleitkreis nach Bishop frei geformte Gleitflächen suchen und nach Spencer rechnen (z. B. entlang einer weichen Schicht). Massgebend ist das kleinere F.',
+    'In addition to the slip circle by Bishop, search freely shaped slip surfaces and compute them by Spencer (e.g. along a soft layer). The smaller F governs.');
+  const rows = [slopeWideRow('', `<label class="check" title="${esc(tip)}"><input type="checkbox" data-path="slope.freeSurface" data-kind="check"${on ? ' checked' : ''}> <span>${esc(L('Auch frei geformte Gleitflächen prüfen (Spencer)', 'Also check free slip surfaces (Spencer)'))}</span></label>`, 'slope.freeSurface')];
+  if (on) {
+    rows.push(slopeWideRow('', `<span class="gb-muted" id="slopeFreeHint">${esc(L(
+      'Nicht in Kap. 9. Spencer erfüllt Kräfte- und Momentengleichgewicht; massgebend ist das kleinere F von Gleitkreis und freier Fläche.',
+      'Not in ch. 9. Spencer satisfies force and moment equilibrium; the smaller F of slip circle and free surface governs.'))}</span>`));
+  }
+  return rows;
+}
+
+// ---------- Eigener Gleitkreis der Böschung (model.slope.ownCircle = null | { x, y, R })
+// Koordinaten wie Rechenkern und Lösungsweg: x ab der Böschungskante nach rechts, y ab dem Fuss nach oben; Fuss (−L | 0),
+// Kante (0 | H). L aus dem Umriss wie in der vorläufigen Skizze (mit Bermen, wenn sie gültig sind).
+function slopeToe(model) {
+  const s = model && model.slope && typeof model.slope === 'object' ? model.slope : {};
+  const H = Number.isFinite(model && model.H) && model.H > 0 ? Math.min(100, model.H) : 5;
+  const beta = Number.isFinite(s.angle) ? Math.min(85, Math.max(5, s.angle)) : 33.7;
+  const outline = slopeOutline(H, beta, s.berms);
+  return { H, L: -outline[0].x };
+}
+const round2 = (value) => Math.round(value * 100) / 100;
+
+// Kurzer Koordinatenhinweis über den Feldern: „Fuss bei (−8.75 | 0), Kante bei (0 | 6) …“
+export function ownCircleHint(model) {
+  const { H, L: len } = slopeToe(model);
+  const toe = `(${pl(-round2(len))} | 0)`;
+  const top = `(0 | ${pl(round2(H))})`;
+  return L(`Fuss bei ${toe}, Kante bei ${top}; x nach rechts, y nach oben, in m`, `Toe at ${toe}, top edge at ${top}; x to the right, y upwards, in m`);
+}
+
+// Vorbelegung beim Einschalten: der gesuchte Kreis (sl = Ergebnis der Böschung), auf 0.01 m gerundet; ohne ihn ein Kreis
+// durch Fuss und Kante – Mittelpunkt auf der Mittelsenkrechten der beiden, über dem Fuss oder (bei steilen Böschungen)
+// mindestens 1.25·H hoch, damit die Kante auf dem unteren Bogen liegt
+export function ownCirclePrefill(sl, model) {
+  const c = sl && sl.circle;
+  if (c && c.center && Number.isFinite(c.center.x) && Number.isFinite(c.center.y) && Number.isFinite(c.R) && c.R > 0) {
+    return { x: round2(c.center.x), y: round2(c.center.y), R: round2(c.R) };
+  }
+  const { H, L: len } = slopeToe(model);
+  const y = Math.max((len * len + H * H) / (2 * H), 1.25 * H);
+  const x = -len / 2 - ((y - H / 2) / len) * H;
+  return { x: round2(x), y: round2(y), R: round2(Math.hypot(x + len, y)) };
+}
+
+// Zeilen der Karte „Allgemein“: Haken „Eigenen Gleitkreis prüfen“, eingeschaltet dazu Hinweis und x_M, y_M, R
+export function slopeOwnRows(model) {
+  const s = model && model.slope && typeof model.slope === 'object' ? model.slope : {};
+  const oc = s.ownCircle && typeof s.ownCircle === 'object' ? s.ownCircle : null;
+  const tip = L('Mittelpunkt und Radius eingeben und die Sicherheit dieses Kreises nach Bishop nachrechnen, z. B. zum Vergleich mit einem anderen Programm. Massgebend bleibt der gesuchte Kreis.',
+    'Enter centre and radius and recalculate the factor of safety of this circle by Bishop, e.g. to compare with another program. The searched circle remains governing.');
+  const rows = [slopeWideRow('', `<label class="check" title="${esc(tip)}"><input type="checkbox" data-path="slope.ownCircle" data-kind="owncircle"${oc ? ' checked' : ''}> <span>${esc(L('Eigenen Gleitkreis prüfen', 'Check own slip circle'))}</span></label>`, 'slope.ownCircle')];
+  if (!oc) return rows;
+  rows.push(slopeWideRow('', `<span class="gb-muted" id="slopeOwnHint">${esc(ownCircleHint(model))}</span>`));
+  let desc = L('Eigener Kreis: Mittelpunkt, waagrecht ab der Böschungskante', 'Own circle: centre, horizontally from the top edge');
+  rows.push(formRow('x<sub>M</sub>', desc, numInput('slope.ownCircle.x', 'm', desc, { signed: true, model }), { path: 'slope.ownCircle.x' }));
+  desc = L('Eigener Kreis: Mittelpunkt, Höhe über dem Fuss', 'Own circle: centre, height above the toe');
+  rows.push(formRow('y<sub>M</sub>', desc, numInput('slope.ownCircle.y', 'm', desc, { signed: true, model }), { path: 'slope.ownCircle.y' }));
+  desc = L('Eigener Kreis: Radius', 'Own circle: radius');
+  rows.push(formRow('R', desc, numInput('slope.ownCircle.R', 'm', desc, { model }), { path: 'slope.ownCircle.R' }));
+  return rows;
 }
 
 // Wahl des Nachweises der Böschung (model.slope.method)
@@ -2303,6 +2497,9 @@ function syncSlopeFields() {
     if (r && document.activeElement !== r) r.value = ratioShown(berm.angle);
     if (a && document.activeElement !== a) a.value = slopeAngleText(berm.angle);
   });
+  // Eigener Gleitkreis: Lage von Fuss und Kante folgt H, β und den Bermen
+  const hint = $('slopeOwnHint');
+  if (hint && hint.textContent !== ownCircleHint(state.model)) hint.textContent = ownCircleHint(state.model);
 }
 
 // Neue Liste der Bermen für die gewählte Anzahl: bestehende bleiben, neue liegen auf H·n/(n+1) (über den
@@ -2843,6 +3040,7 @@ function applyField(target) {
     const n = parseNumber(target.value);
     value = n === null ? null : slopeAngleOf(n);
   } else if (kind === 'bermcount') value = resizeBerms(getPath(state.model, path), Number(target.value), state.model.H);
+  else if (kind === 'owncircle') value = target.checked ? ownCirclePrefill(state.last && state.last.slope, state.model) : null;
   else {
     const n = parseNumber(target.value);
     value = n === null ? (kind === 'numnull' ? null : kind === 'numzero' ? 0 : NaN) : n;
@@ -4209,7 +4407,7 @@ function init() {
     const path = target.dataset.path;
     // Felder, die von dieser Wahl abhängen
     if (path === 'sheetPile.anchored' || path === 'sheetPile.soil') rerender(renderSheetInputs);
-    if (path === 'slope.water' || path === 'slope.berms' || path === 'slope.method' || path === 'footing.shape') rerender(renderGeneral);
+    if (path === 'slope.water' || path === 'slope.berms' || path === 'slope.method' || path === 'slope.freeSurface' || path === 'slope.ownCircle' || path === 'footing.shape') rerender(renderGeneral);
     changed();
   });
   // Stützmauer: Fokus oder Zeigen auf ein Feld hebt das Mass in der Zeichnung hervor

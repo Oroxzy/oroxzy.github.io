@@ -88,6 +88,8 @@ const rectOf = (svg, cls) => {
 function hardLines(svg) {
   return {
     'Gleitkreis': polylines(svg, 'gb-sl-arc').flatMap(segsOf),
+    'eigener Kreis': polylines(svg, 'gb-sl-own-arc').flatMap(segsOf),
+    'freie Gleitfläche': polylines(svg, 'gb-sl-free').flatMap(segsOf),
     'Gelände': polylines(svg, 'gb-terrain').flatMap(segsOf),
     'Wasserlinie': polylines(svg, 'gb-water-line').flatMap(segsOf),
     'Gleitfuge': linesOf(svg, /<line class="gb-sl-wedge"([^>]*)>/g),
@@ -411,7 +413,10 @@ export async function testGroups() {
           const missing = want.filter((w) => !all.includes(w));
           checks.push(check(!missing.length, `${ex.id}, ${style}: Inhalt H, β, γ, R, F (Kreis massgebend, Keil, ∞), θ, q, a, Wasser${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`));
           checks.push(check(/class="gb-sl-ratio"/.test(out.svg) && /gb-sl-ratio-text[^>]*>1</.test(out.svg), `${ex.id}, ${style}: Neigungsdreieck 1 : ${fixed(geo.n, 2)}`));
-          checks.push(check(/class="gb-sl-slices"/.test(out.svg) && /class="gb-sl-mass"/.test(out.svg) && /class="gb-sl-move"/.test(out.svg), `${ex.id}, ${style}: Lamellen, getönte Gleitmasse und Bewegungspfeil`));
+          // an der massgebenden Fläche: Kreis bzw. (Beispiel mit Umschalter freie Gleitfläche) freie Gleitfläche
+          const bodyRe = sl.governs === 'free' ? [/class="gb-sl-slices gb-sl-free-slices"/, /class="gb-sl-mass gb-sl-free-mass"/, /class="gb-sl-move gb-sl-free-move"/]
+            : [/class="gb-sl-slices"/, /class="gb-sl-mass"/, /class="gb-sl-move"/];
+          checks.push(check(bodyRe.every((re) => re.test(out.svg)), `${ex.id}, ${style}: Lamellen, getönte Gleitmasse und Bewegungspfeil${sl.governs === 'free' ? ' (freie Gleitfläche massgebend)' : ''}`));
         }
         // drei Nachkommastellen
         const out3 = drawSlopeFigure(model, sl, { width: 700, decimals: 3, colorOf, style: 'hatch' });
@@ -753,6 +758,243 @@ export async function testGroups() {
       } else checks.push(check(true, 'breite Berme: Gleitfuge tritt nicht auf der Berme aus (übersprungen, von Hand geprüft)'));
     }
     groups.push({ title: 'Skizze der Böschung: Bermen (Gelände, Masse z, b, 1 : n und β je Teil, Gleitfuge)', checks });
+  }
+
+  // ------------------------------------------------------------ eigener Gleitkreis (sl.ownCircle)
+  {
+    const checks = [];
+    const examples = EXAMPLES.filter((e) => e.model && e.model.mode === 'slope');
+    if (!core || typeof core.computeSlope !== 'function') {
+      checks.push(check(true, 'Rechenkern js/slope.js fehlt: eigener Kreis übersprungen'));
+    } else {
+      const own = (model, oc) => sanitizeModel({ ...clone(model), slope: { ...clone(model.slope), ownCircle: oc } });
+      const ownArcs = (svg) => polylines(svg, 'gb-sl-own-arc');
+      for (const ex of examples) {
+        const base = sanitizeModel(clone(ex.model));
+        const slBase = core.computeSlope(base);
+        if (!slBase || !slBase.circle) {
+          checks.push(check(false, `${ex.id}: kein Gleitkreis`));
+          continue;
+        }
+        const g = slBase.geometry;
+        const c = slBase.circle;
+        // zwei frei gewählte Kreise: tiefer und grösser als der gesuchte, und der gesuchte selbst (gerundet)
+        const cases = [
+          ['tiefer Kreis', { x: Math.round((c.center.x + 0.4 * g.H) * 100) / 100, y: Math.round((c.center.y + 0.3 * g.H) * 100) / 100, R: Math.round((c.R + 0.6 * g.H) * 100) / 100 }],
+          ['wie der gesuchte', { x: Math.round(c.center.x * 100) / 100, y: Math.round(c.center.y * 100) / 100, R: Math.round(c.R * 100) / 100 }],
+        ];
+        for (const [name, oc] of cases) {
+          const model = own(base, oc);
+          const sl = core.computeSlope(model);
+          const o = sl.ownCircle;
+          if (!o || !o.valid) {
+            checks.push(check(false, `${ex.id}, ${name}: eigener Kreis ungültig (${o && o.reason})`));
+            continue;
+          }
+          const colorOf = colorOfFor(model);
+          let errs = [];
+          for (const style of STYLES) {
+            for (const width of WIDTHS) {
+              const out = drawSlopeFigure(model, sl, { width, decimals: 2, colorOf, style });
+              const e = inspect(out);
+              const arcs = ownArcs(out.svg);
+              if (arcs.length !== 1 || !arcs[0].every((p) => ptIn(p, out.frame.width, out.frame.height))) e.push('eigener Bogen fehlt oder ragt aus dem Bild');
+              if (!out.frame.own) e.push('frame.own fehlt');
+              errs = errs.concat(e.map((x) => `${style} ${width}: ${x}`));
+            }
+          }
+          for (const style of ['hatch', 'simple']) {
+            const out = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style, print: true });
+            errs = errs.concat(inspect(out).map((x) => `${style} Druck: ${x}`));
+          }
+          checks.push(check(!errs.length, `${ex.id}, ${name}: alle Stile, 322/700/1400 px und Druck vollständig, eigener Bogen im Bild, Schrift frei${errs.length ? ` – ${errs.slice(0, 4).join('; ')}` : ''}`));
+          const out = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch' });
+          const all = textsOf(out.svg).map((t) => t.text).join(' | ');
+          const centerOk = out.frame.own.inside
+            ? /class="gb-sl-own-center"/.test(out.svg) && /class="gb-sl-own-radius"/.test(out.svg) && (all.includes('Me') || all.includes(`Me (${fixed(o.center.x, 2).replace('-', '−')}`))
+            : !/gb-sl-own-center/.test(out.svg) && all.includes(`Me (${fixed(o.center.x, 2).replace('-', '−')} | ${fixed(o.center.y, 2).replace('-', '−')}) · Re = ${fixed(o.R, 2)}`);
+          checks.push(check(all.includes(`Feigen = ${fixed(o.F, 2)}`) && /stroke="#7c3aed"[^>]*stroke-dasharray="7 4"/.test(out.svg) && centerOk,
+            `${ex.id}, ${name}: Legende F_eigen = ${fixed(o.F, 2)}, Bogen violett gestrichelt, M_e ${out.frame.own.inside ? 'mit Radius im Bild' : 'und R_e in der Legende'}`));
+          // der Rest des Bildes hängt nur am eigenen Kreis: ohne ihn wie das Bild ohne eigenen Kreis
+          const rest = { ...sl };
+          delete rest.ownCircle;
+          rest.warnings = sl.warnings.filter((w) => !/^slOwnCircle/.test(w.code));
+          checks.push(check(drawSlopeFigure(base, rest, { width: 700, decimals: 2, colorOf, style: 'hatch' }).svg === drawSlopeFigure(base, slBase, { width: 700, decimals: 2, colorOf, style: 'hatch' }).svg
+            && !/gb-sl-own/.test(drawSlopeFigure(base, slBase, { width: 700, decimals: 2, colorOf, style: 'hatch' }).svg),
+          `${ex.id}, ${name}: ohne sl.ownCircle Zeichen für Zeichen das bisherige Bild`));
+          // cover: kein eigener Kreis; Englisch: F_own ohne deutsche Wörter
+          const cover = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch', cover: true }).svg;
+          checks.push(check(!/gb-sl-own/.test(cover) && !/eigen =/.test(cover) && !cover.includes('Feigen'), `${ex.id}, ${name}, cover: ohne eigenen Kreis`));
+          withLanguage('en', () => {
+            const en = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch' });
+            const t = textsOf(en.svg).map((x) => x.text).join(' | ');
+            const german = t.match(/[äöüÄÖÜß]|eigen|Eigen|Kreis\b/);
+            checks.push(check(t.includes(`Fown = ${fixed(o.F, 2)}`) && !german && !inspect(en).length, `${ex.id}, ${name}, Englisch: F_own${german ? ` – „${german[0]}“` : ''}`));
+          });
+        }
+      }
+      // ferner Mittelpunkt (Sand, c = 0): Bogen im Bild, M_e und R_e in der Legende; SIA 267: F_eigen,d
+      const sand = sanitizeModel({
+        v: 1, mode: 'slope', H: 6, q: 0, gws: null,
+        layers: [{ id: 0, side: 'active', h: 10, gamma: 18, phi: 32, c: 0, ME: null }],
+        slope: { angle: 33.69, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, ownCircle: { x: -59.97, y: 86.21, R: 100.15 } },
+      });
+      const slSand = core.computeSlope(sand);
+      if (slSand && slSand.ownCircle && slSand.ownCircle.valid) {
+        let errs = [];
+        for (const style of ['hatch', 'simple', 'book']) {
+          for (const width of WIDTHS) errs = errs.concat(inspect(drawSlopeFigure(sand, slSand, { width, decimals: 2, colorOf: colorOfFor(sand), style })).map((e) => `${style} ${width}: ${e}`));
+        }
+        const out = drawSlopeFigure(sand, slSand, { width: 700, decimals: 2, colorOf: colorOfFor(sand), style: 'hatch' });
+        const all = textsOf(out.svg).map((t) => t.text).join(' | ');
+        checks.push(check(!errs.length && !out.frame.own.inside && all.includes('Me (−59.97 | 86.21) · Re = 100.15') && !/gb-sl-own-center/.test(out.svg),
+          `ferner Mittelpunkt: M_e und R_e in der Legende, Bild vollständig${errs.length ? ` – ${errs.slice(0, 3).join('; ')}` : ''}`));
+        const siaSand = sanitizeModel({ ...clone(sand), slope: { ...clone(sand.slope), method: 'sia267' } });
+        const slSia = core.computeSlope(siaSand);
+        const allSia = textsOf(drawSlopeFigure(siaSand, slSia, { width: 700, decimals: 2, colorOf: colorOfFor(siaSand), style: 'hatch' }).svg).map((t) => t.text).join(' | ');
+        checks.push(check(slSia.ownCircle && slSia.ownCircle.valid && allSia.includes(`Feigen,d = ${fixed(slSia.ownCircle.F, 2)}`), 'SIA 267: Legende F_eigen,d'));
+      } else checks.push(check(false, 'ferner Mittelpunkt: eigener Kreis ungültig'));
+      // ungültiger eigener Kreis: kein Bogen, Hinweis unten
+      const first = sanitizeModel(clone(examples[0].model));
+      const bad = own(first, { x: 3, y: 40, R: 4 });
+      const slBad = core.computeSlope(bad);
+      let errs = [];
+      for (const width of WIDTHS) errs = errs.concat(inspect(drawSlopeFigure(bad, slBad, { width, decimals: 2, colorOf: colorOfFor(bad), style: 'hatch' })).map((e) => `${width}: ${e}`));
+      const outBad = drawSlopeFigure(bad, slBad, { width: 700, decimals: 2, colorOf: colorOfFor(bad), style: 'hatch' });
+      const notes = textsOf(outBad.svg).filter((t) => t.cls.includes('gb-sl-note')).map((t) => t.text);
+      checks.push(check(slBad.ownCircle && !slBad.ownCircle.valid && !/gb-sl-own/.test(outBad.svg) && !outBad.frame.own && notes.includes('Eigener Gleitkreis ungültig – siehe Meldungen') && !errs.length,
+        `ungültiger eigener Kreis: kein Bogen, Hinweis „Eigener Gleitkreis ungültig“${errs.length ? ` – ${errs.slice(0, 3).join('; ')}` : ''}`));
+    }
+    groups.push({ title: 'Skizze der Böschung: eigener Gleitkreis (Bogen, M_e, R_e, Legende, Ausschnitt)', checks });
+  }
+
+  // ------------------------------------------------------------ freie Gleitfläche nach Spencer (sl.free)
+  {
+    const checks = [];
+    const examples = EXAMPLES.filter((e) => e.model && e.model.mode === 'slope');
+    if (!core || typeof core.computeSlope !== 'function') {
+      checks.push(check(true, 'Rechenkern js/slope.js fehlt: freie Gleitfläche übersprungen'));
+    } else {
+      const withFree = (model, extra = {}) => sanitizeModel({ ...clone(model), slope: { ...clone(model.slope), freeSurface: true, ...extra } });
+      const freeLines = (svg) => polylines(svg, 'gb-sl-free');
+      const textOf = (svg) => textsOf(svg).map((t) => t.text).join(' | ');
+      // Prüfungen eines Bildes mit freier Fläche: die Linie genau einmal und ganz im Bild, sonst wie inspect
+      const inspectJ = (out, sl) => {
+        const e = inspect(out, { needArc: !!sl.circle });
+        const lines = freeLines(out.svg);
+        if (lines.length !== 1) e.push(`${lines.length} freie Flächen`);
+        else if (!lines[0].every((p) => ptIn(p, out.frame.width, out.frame.height))) e.push('freie Fläche ragt aus dem Bild');
+        else if (lines[0].length !== sl.free.nodes.length) e.push('Knoten der freien Fläche fehlen');
+        if (!out.frame.free || out.frame.free.governs !== (sl.governs === 'free')) e.push('frame.free falsch');
+        return e;
+      };
+      // Bild der massgebenden Fläche: Lamellen, Tönung und Bewegungspfeil nur bei ihr
+      const bodyOf = (svg) => ({
+        circle: /class="gb-sl-slices"/.test(svg) && /class="gb-sl-mass"/.test(svg) && /<g class="gb-sl-move">/.test(svg),
+        circleAny: /class="gb-sl-slices"|class="gb-sl-mass"|<g class="gb-sl-move">/.test(svg),
+        free: /class="gb-sl-slices gb-sl-free-slices"/.test(svg) && /class="gb-sl-mass gb-sl-free-mass"/.test(svg) && /<g class="gb-sl-move gb-sl-free-move">/.test(svg),
+        freeAny: /gb-sl-free-slices|gb-sl-free-mass|gb-sl-free-move/.test(svg),
+      });
+      for (const ex of examples) {
+        // Bezug ohne Umschalter (ein Beispiel kann ihn schon eingeschaltet haben)
+        const base = sanitizeModel({ ...clone(ex.model), slope: { ...clone(ex.model.slope), freeSurface: false } });
+        for (const method of ['char', 'sia267']) {
+          const baseM = method === 'char' ? base : sanitizeModel({ ...clone(base), slope: { ...clone(base.slope), method } });
+          const model = withFree(base, method === 'char' ? {} : { method });
+          const sl = core.computeSlope(model);
+          const tag = `${ex.id}${method === 'char' ? '' : ', SIA 267'}`;
+          if (!sl || !sl.circle || !sl.free) {
+            checks.push(check(false, `${tag}: keine freie Fläche (${sl && sl.free === null ? 'null' : 'fehlt'})`));
+            continue;
+          }
+          const colorOf = colorOfFor(model);
+          let errs = [];
+          for (const style of STYLES) {
+            for (const width of WIDTHS) {
+              errs = errs.concat(inspectJ(drawSlopeFigure(model, sl, { width, decimals: 2, colorOf, style }), sl).map((x) => `${style} ${width}: ${x}`));
+            }
+          }
+          for (const style of ['hatch', 'simple']) {
+            errs = errs.concat(inspectJ(drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style, print: true }), sl).map((x) => `${style} Druck: ${x}`));
+          }
+          checks.push(check(!errs.length, `${tag}: alle Stile, 322/700/1400 px und Druck vollständig, freie Fläche im Bild, Schrift frei${errs.length ? ` – ${errs.slice(0, 4).join('; ')}` : ''}`));
+
+          // Inhalt: Legende F_Spencer (mit SIA F_Spencer,d), Farbe und Strichmuster, Körper an der massgebenden Fläche
+          const di = method === 'char' ? '' : ',d';
+          const out = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch' });
+          const all = textOf(out.svg);
+          const gov = sl.governs === 'free';
+          const body = bodyOf(out.svg);
+          const line = (out.svg.match(/<polyline class="gb-sl-free"[^>]*>/) || [''])[0];
+          const legendJ = textsOf(out.svg).find((t) => t.cls.includes('gb-sl-legend-text') && t.text.startsWith(`FSpencer${di} = `));
+          const legendC = textsOf(out.svg).find((t) => t.cls.includes('gb-sl-legend-text') && t.text.startsWith(`FKreis${di} = `));
+          checks.push(check(legendJ && legendJ.text === `FSpencer${di} = ${fixed(sl.free.F, 2)}${gov ? ' · massgebend' : ''}`
+            && legendC && legendC.text === `FKreis${di} = ${fixed(sl.circle.F, 2)}${gov ? '' : ' · massgebend'}`
+            && /stroke="#b45309"/.test(line) && /stroke-dasharray="10 3 2 3"/.test(line) && /gb-sl-free-key/.test(out.svg),
+          `${tag}: Legende F_Spencer${di} = ${fixed(sl.free.F, 2)}${gov ? ' massgebend' : ''}, F_Kreis${di} = ${fixed(sl.circle.F, 2)}, Linie strichpunktiert in der Farbe der Auflast`));
+          checks.push(check(gov ? body.free && !body.circleAny : body.circle && !body.freeAny,
+            `${tag}: Lamellen, Tönung und Bewegungspfeil nur an der massgebenden Fläche (${gov ? 'frei' : 'Kreis'})`));
+          checks.push(check(all.includes(`R = ${fixed(sl.circle.R, 2)}`) && (/class="gb-sl-center"/.test(out.svg) || /class="gb-sl-center-hint"/.test(out.svg)),
+            `${tag}: Kreis mit M und R auch neben der freien Fläche`));
+
+          // Umschalter aus: Zeichen für Zeichen das bisherige Bild; das Bild ohne sl.free hängt nur an der Fläche
+          const slBase = core.computeSlope(baseM);
+          const before = drawSlopeFigure(baseM, slBase, { width: 700, decimals: 2, colorOf, style: 'hatch' }).svg;
+          const off = core.computeSlope(sanitizeModel({ ...clone(baseM), slope: { ...clone(baseM.slope), freeSurface: false } }));
+          const rest = { ...sl, governs: 'circle', F: sl.circle.F };
+          delete rest.free;
+          checks.push(check(drawSlopeFigure(baseM, off, { width: 700, decimals: 2, colorOf, style: 'hatch' }).svg === before && !/gb-sl-free|Spencer/.test(before)
+            && drawSlopeFigure(baseM, rest, { width: 700, decimals: 2, colorOf, style: 'hatch' }).svg === before,
+          `${tag}: Umschalter aus bzw. ohne sl.free Zeichen für Zeichen das bisherige Bild`));
+
+          // cover: ohne freie Fläche; Englisch: F_Spencer und „governing“ ohne deutsche Wörter
+          const cv = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch', cover: true });
+          checks.push(check(!/gb-sl-free|Spencer/.test(cv.svg) && !cv.frame.free && !inspect(cv, { needArc: false }).length, `${tag}, cover: ohne freie Fläche`));
+          withLanguage('en', () => {
+            const en = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch' });
+            const t = textOf(en.svg);
+            const german = t.match(/[äöüÄÖÜß]|massgebend|Kreis\b|Keil\b/);
+            checks.push(check(t.includes(`FSpencer${di} = ${fixed(sl.free.F, 2)}`) && (!gov || t.includes(`FSpencer${di} = ${fixed(sl.free.F, 2)} · governing`)) && !german && !inspectJ(en, sl).length,
+              `${tag}, Englisch: F_Spencer${german ? ` – „${german[0]}“` : ''}`));
+          });
+
+          // von Hand: der Kreis massgebend, die freie Fläche nur als Linie
+          if (method === 'char') {
+            const circleGov = { ...sl, governs: 'circle', F: sl.circle.F };
+            const oc = drawSlopeFigure(model, circleGov, { width: 700, decimals: 2, colorOf, style: 'hatch' });
+            const bc = bodyOf(oc.svg);
+            const lj = textsOf(oc.svg).find((t) => t.cls.includes('gb-sl-legend-text') && t.text.startsWith('FSpencer = '));
+            checks.push(check(bc.circle && !bc.freeAny && freeLines(oc.svg).length === 1 && lj && !lj.text.includes('massgebend') && !inspectJ(oc, circleGov).length,
+              `${tag}: Kreis massgebend (governs = 'circle') – freie Fläche nur als Linie, Kreis mit Lamellen, Tönung und Pfeil`));
+            // keine zulässige Fläche (sl.free = null): Hinweis unten, keine Linie
+            const none = { ...sl, free: null, governs: 'circle', F: sl.circle.F };
+            const on = drawSlopeFigure(model, none, { width: 700, decimals: 2, colorOf, style: 'hatch' });
+            const notes = textsOf(on.svg).filter((t) => t.cls.includes('gb-sl-note')).map((t) => t.text);
+            checks.push(check(!/gb-sl-free/.test(on.svg) && !on.frame.free && notes.includes('Keine freie Gleitfläche gefunden – siehe Meldungen') && !inspect(on).length,
+              `${tag}: sl.free = null – keine Linie, Hinweis „Keine freie Gleitfläche gefunden“`));
+          }
+        }
+      }
+      // dünne weiche Schicht (frei gewählt): die freie Fläche läuft darin und ist massgebend, der Ausschnitt reicht hinab
+      const weak = sanitizeModel({
+        v: 1, mode: 'slope', H: 6, q: 0, gws: null,
+        layers: [{ id: 0, side: 'active', h: 6.5, gamma: 19, phi: 31, c: 6, ME: null }, { id: 1, side: 'active', h: 0.5, gamma: 18.5, phi: 13, c: 2, ME: null },
+          { id: 2, side: 'active', h: 10, gamma: 20.5, phi: 34, c: 15, ME: null }],
+        slope: { angle: 30, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, freeSurface: true },
+      });
+      const slWeak = core.computeSlope(weak);
+      if (slWeak && slWeak.free && slWeak.governs === 'free') {
+        let errs = [];
+        for (const style of STYLES) {
+          for (const width of WIDTHS) errs = errs.concat(inspectJ(drawSlopeFigure(weak, slWeak, { width, decimals: 2, colorOf: colorOfFor(weak), style }), slWeak).map((e) => `${style} ${width}: ${e}`));
+        }
+        const out = drawSlopeFigure(weak, slWeak, { width: 700, decimals: 2, colorOf: colorOfFor(weak), style: 'hatch' });
+        const yLow = Math.min(...slWeak.free.nodes.map((p) => p.y));
+        checks.push(check(!errs.length && bodyOf(out.svg).free && out.frame.window.y0 <= yLow,
+          `dünne weiche Schicht: freie Fläche massgebend (F_Spencer = ${fixed(slWeak.free.F, 2)} < ${fixed(slWeak.circle.F, 2)} = F_Kreis), im Ausschnitt, alle Stile und Breiten${errs.length ? ` – ${errs.slice(0, 3).join('; ')}` : ''}`));
+      } else checks.push(check(false, `dünne weiche Schicht: freie Fläche nicht massgebend (${slWeak && slWeak.governs})`));
+    }
+    groups.push({ title: 'Skizze der Böschung: freie Gleitfläche nach Spencer (Linie, Körper an der massgebenden Fläche, Legende, Ausschnitt)', checks });
   }
   return groups;
 }

@@ -182,6 +182,18 @@ export const EXAMPLES = [
       layer(1, 'active', 10, 20, 28, 8),
     ], { slope: { angle: 45, qDist: 1, Freq: 1.2, berms: [{ z: 3, b: 2, angle: 38.66 }] } }),
   },
+  {
+    id: 'boeschung-weiche-schicht', ...SLOPE,
+    title: 'Böschung über einer weichen Schicht, 1 : 1.5 (freie Gleitfläche)',
+    titleEn: 'Slope above a soft layer, 1 : 1.5 (free slip surface)',
+    // Dünne weiche Schicht 0.5 … 1 m unter dem Fuss: Die Kreise schneiden sie nur kurz, die freie Gleitfläche nach
+    // Spencer läuft auf ihrer Unterkante und ist rund 7 % ungünstiger als der Gleitkreis nach Bishop (massgebend)
+    model: make({ mode: 'slope', H: 6, q: 0 }, [
+      layer(0, 'active', 6.5, 19.5, 32, 8),
+      layer(1, 'active', 0.5, 18.5, 16, 3),
+      layer(2, 'active', 10, 21, 34, 20),
+    ], { slope: { angle: 33.69, Freq: 1.3, freeSurface: true } }),
+  },
   // Fundamente: frei gewählte Werte
   {
     id: 'fundament-streifen-kies', ...FOOTING,

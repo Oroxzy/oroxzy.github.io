@@ -13,6 +13,7 @@
 //   heave    Hydraulischer Grundbruch          length   Einbindetiefe und Wandlänge
 //   slopeGeo     Böschung und Boden            slopeInf    Unendlich lange Böschung
 //   slopeWedge   Starrkörper (ebene Gleitfuge)  slopeCircle Gleitkreis nach Bishop
+//   slopeFree    Freie Gleitfläche nach Spencer (nur mit dem Umschalter slope.freeSurface)
 //   slopeProof   Nachweis (Böschung, js/solution-slope.js)
 //   footGeo      Fundament und Boden (Lasten, Bemessungswerte)      footPressure Sohldruck (Kern, reduzierte Fläche)
 //   footN        Tragfähigkeitsbeiwerte N_q, N_c, N_γ                footFactors  Korrekturfaktoren s, d, i, g, b
@@ -40,6 +41,7 @@ const TITLES = {
   slopeInf: ['Unendlich lange Böschung', 'Infinite slope'],
   slopeWedge: ['Starrkörper', 'Rigid body'],
   slopeCircle: ['Gleitkreis nach Bishop', 'Slip circle by Bishop'],
+  slopeFree: ['Freie Gleitfläche nach Spencer', 'Free slip surface by Spencer'],
   slopeProof: ['Nachweis', 'Check'],
   footGeo: ['Fundament und Boden', 'Footing and soil'],
   footPressure: ['Sohldruck', 'Base pressure'],

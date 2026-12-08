@@ -31,6 +31,7 @@ const FIELD_NAMES = {
   VG: () => 'V_G,k', VQ: () => 'V_Q,k', eb: () => 'e_b', el: () => 'e_l', deltaR: () => 'δ_R', gammaQ: () => 'γ_Q',
   gammaGamma: () => 'γ_γ', gammaR: () => 'γ_R', zs: () => 'z_s', netPressure: () => L('Aushubentlastung', 'excavation unloading'),
   method: () => L('Nachweis der Böschung', 'slope check'),
+  freeSurface: () => L('Freie Gleitfläche (Spencer)', 'Free slip surface (Spencer)'),
 };
 export function fieldPathText(path) {
   const parts = String(path).split('.');
@@ -45,6 +46,12 @@ export function fieldPathText(path) {
     const nr = `${L('Berme', 'berm')} ${Number(parts[2]) + 1}`;
     const names = { z: () => 'z', b: () => 'b', angle: () => 'β' };
     return parts[3] ? `${nr}: ${names[parts[3]] ? names[parts[3]]() : parts[3]}` : nr;
+  }
+  // Eigener Gleitkreis der Böschung: 'slope.ownCircle.x' → „Eigener Kreis: x_M“
+  if (parts[0] === 'slope' && parts[1] === 'ownCircle') {
+    const name = L('Eigener Kreis', 'Own circle');
+    const names = { x: 'x_M', y: 'y_M', R: 'R' };
+    return parts[2] ? `${name}: ${names[parts[2]] || parts[2]}` : name;
   }
   const last = parts[parts.length - 1];
   return FIELD_NAMES[last] ? FIELD_NAMES[last]() : last;

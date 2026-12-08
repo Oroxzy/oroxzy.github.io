@@ -4,7 +4,8 @@
 // läuft ohne DOM (js/tests-ui.js); initSelfCheck/updateSelfCheck/clearSelfCheck verbinden sie mit der Seite.
 // Ziele: E_ah, E_ph, Ruhedruck E_0 und Wasserdruck W (je mit Angriffstiefe), E_ph/E_ah; bei der Spundwand H′, L, T,
 // M_max, A, W_erf und der hydraulische Grundbruch; bei der Stützmauer Kippen, Gleiten, Sohldruck und Setzung; bei der
-// Böschung F der drei Verfahren und θ; beim Fundament σ_f, R_N,d, E_d,max und die Setzung s.
+// Böschung F je Verfahren (dazu die freie Gleitfläche und der eigene Kreis, wenn eingeschaltet) und θ; beim Fundament σ_f, R_N,d,
+// E_d,max und die Setzung s.
 import { parseNumber, fixed, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 
@@ -30,7 +31,7 @@ export function selfCheckTargets(model, ep, extra = {}) {
   const add = (key, group, label, unit, value) => {
     if (Number.isFinite(value)) list.push({ key, group, label, unit, value });
   };
-  // Böschung (kein Erddruck): F der drei Verfahren aus computeSlope (docs/web/schema-boeschung.md)
+  // Böschung (kein Erddruck): F je Verfahren aus computeSlope (docs/web/schema-boeschung.md)
   if (model && model.mode === 'slope') {
     const sl = extra && extra.slope;
     if (!sl || !sl.ok) return list;
@@ -43,6 +44,10 @@ export function selfCheckTargets(model, ep, extra = {}) {
       add('slWedge', 'slope', `F<sub>${L('Keil', 'wedge')}${di}</sub> =`, '', sl.wedge.F);
     }
     if (sl.circle) add('slBishop', 'slope', `F<sub>${L('Kreis', 'circle')}${di}</sub> =`, '', sl.circle.F);
+    // freie Gleitfläche nach Spencer (nur eingeschaltet und gefunden): F_Spencer als zusätzliches Ziel
+    if (sl.free) add('slFree', 'slope', `F<sub>Spencer${di}</sub> =`, '', sl.free.F);
+    // eigener Gleitkreis (nur eingeschaltet und gültig): F_eigen als zusätzliches Ziel
+    if (sl.ownCircle && sl.ownCircle.valid) add('slOwn', 'slope', `F<sub>${L('eigen', 'own')}${di}</sub> =`, '', sl.ownCircle.F);
     return list;
   }
   // Fundament (kein Erddruck): σ_f, R_N,d, Höchstlast E_d,max und Setzung s aus computeFooting
@@ -159,7 +164,7 @@ export function groupTitle(group) {
   if (group === 'hydraulic') return L('Hydraulischer Grundbruch', 'Hydraulic heave');
   if (group === 'wall') return L('Stützmauer: Kippen, Gleiten, Sohldruck, Setzung', 'Retaining wall: overturning, sliding, bearing pressure, settlement');
   if (group === 'check') return L('Nachweis', 'Check');
-  if (group === 'slope') return L('Böschung: Sicherheit F der drei Verfahren', 'Slope: factor of safety F of the three methods');
+  if (group === 'slope') return L('Böschung: Sicherheit F je Verfahren', 'Slope: factor of safety F per method');
   if (group === 'footing') return L('Fundament: Grundbruch und Setzung', 'Footing: bearing failure and settlement');
   return L('Erddruck (z ab Oberkante Gelände)', 'Earth pressure (z from ground level)');
 }

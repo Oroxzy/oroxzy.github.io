@@ -4,7 +4,15 @@
 //   slopeInf     unendlich lange Böschung (Überschlag): F trocken, mit Strömung parallel zum Hang, Fall m
 //   slopeWedge   Starrkörper mit ebener Gleitfuge durch den Fuss: Lasten und Kräfte · Widerstand und Sicherheit
 //   slopeCircle  Gleitkreis nach Bishop: massgebender Kreis · Lamellen (Formel, Tabelle, Beispiel) · Iteration und F
-//   slopeProof   Nachweis F_min ≥ F_erf
+//                · eigener Gleitkreis (nur mit sl.ownCircle: Eingabe, Ein- und Austritt, b_min gilt nicht, Tabelle,
+//                Iteration, F_eigen und Vergleich mit F_min; ohne eigenen Kreis fehlt der Schritt ganz)
+//   slopeFree    freie Gleitfläche nach Spencer (nur mit dem Umschalter, sl.free vorhanden): ungünstigste Fläche
+//                (Suche grob mit Janbu, fein mit Spencer; Regeln mit b_min, t_min, Grenzwinkeln nach Rankine und 85°;
+//                Ein- und Austritt, Breite, Dicke t, Knoten) · Lamellen nach Spencer (Q_i mit m_θ, Tabelle bei der
+//                Lösung F, θ, Beispiel) · Kräfte- und Momentengleichgewicht (Iteration θ | F_f | F_m nur Prüfung/
+//                Erklärt, θ und F_Spencer, Kontrolle ΣQ und ΣM, Zwischenkräfte Z, E, X, Vergleich mit dem Kreis,
+//                Hinweis slFreeCohesive); sl.free = null: ein Hinweisschritt (slFreeNone)
+//   slopeProof   Nachweis F_min ≥ F_erf (Urteil beim gesuchten Kreis; mit Spencer beim kleineren F von Kreis und Fläche)
 // Bausteine aus shared/steps.js, Hilfen aus solution-sheet.js, Abschnittstitel aus solution-parts.js. Läuft ohne DOM
 // (Node-Tests: tests-solution-slope.js).
 //
@@ -1027,8 +1035,7 @@ function slicesStep(ctx, sl) {
   const f = ctx.f;
   const S = ctx.S;
   const slices = c.slices;
-  const hasP = slices.some((s) => finite(s.P) && Math.abs(s.P) > EPS) || Boolean(sl.geometry.load && sl.geometry.load.q > 0);
-  const hasU = slices.some((s) => finite(s.U) && Math.abs(s.U) > EPS) || Boolean(sl.geometry.water);
+  const { hasP, hasU } = sliceLoads(sl, slices);
   const load = hasP ? '(W_i + P_i)' : 'W_i';
   const net = hasP || hasU ? `(W_i${hasP ? ' + P_i' : ''}${hasU ? ' - U_i' : ''})` : 'W_i';
   const Zi = `${S.Z}_i`;
@@ -1051,7 +1058,37 @@ function slicesStep(ctx, sl) {
     `${S.Z}_i: Widerstand der Lamelle aus Kohäsion und Reibung (ohne m_α), ${S.A}_i: ihr Antrieb. α ist die Neigung der Basis, positiv rechts vom Mittelpunkt (dort treibt die Lamelle), negativ links davon (dort hält sie). F steht auf beiden Seiten (in m_α).`,
     `${S.Z}_i: resistance of the slice from cohesion and friction (without m_α), ${S.A}_i: its driving force. α is the inclination of the base, positive right of the centre (there the slice drives), negative left of it (there it resists). F appears on both sides (in m_α).`,
   ));
-  // Tabelle
+  body += sliceTableHtml(ctx, c, hasP, hasU);
+  // eine Lamelle mit Zahlen: die mit dem grössten Antrieb
+  const ex = slices.reduce((best, s) => (finite(s.drive) && (!best || s.drive > best.drive) ? s : best), null);
+  if (ex) body += exampleSlice(ctx, c, ex, hasP, hasU);
+  const sums = c.sums || {};
+  body += res(`\\sum ${Zi} / ${ma} = ${underlined(`${f.force(sums.resist)}${unit('kN/m')}`)}`);
+  body += res(`\\sum ${Ai} = ${underlined(`${f.force(sums.drive)}${unit('kN/m')}`)}`);
+  if (ctx.explain) {
+    body += why(tx('Warum Lamellen?', 'Why slices?'), [
+      tx('Über dem Kreis ändern sich Höhe, Boden, Wasser und Neigung der Gleitfläche. In einer schmalen Lamelle ist das jeweils fast gleich: Man rechnet jede Lamelle für sich und zählt zusammen.',
+        'Height, soil, water and the inclination of the slip surface change along the circle. Within a narrow slice they are almost constant: each slice is calculated on its own and the results are added.'),
+      tx('Lamellen links vom Mittelpunkt haben ein negatives α: Ihr Gewicht wirkt gegen das Gleiten, ihr Antrieb ist negativ.',
+        'Slices left of the centre have a negative α: their weight acts against sliding, their driving force is negative.'),
+    ]);
+  }
+  addStep(ctx, L('Lamellen nach Bishop', 'Slices by Bishop'), body);
+}
+
+// Auflast P und Wasserdruck U in den Lamellen eines Kreises (Spalten der Tabelle, Glieder der Formeln)
+const sliceLoads = (sl, slices) => ({
+  hasP: slices.some((s) => finite(s.P) && Math.abs(s.P) > EPS) || Boolean(sl.geometry.load && sl.geometry.load.q > 0),
+  hasU: slices.some((s) => finite(s.U) && Math.abs(s.U) > EPS) || Boolean(sl.geometry.water),
+});
+
+// Lamellentabelle eines Kreises (massgebender oder eigener) mit Summenzeile und Einheiten; in der Übersicht zugeklappt.
+// rowAttr: Attribut der Zeilen mit der Nummer der Lamelle (data-slice beim massgebenden, data-own-slice beim eigenen)
+function sliceTableHtml(ctx, c, hasP, hasU, rowAttr = 'data-slice') {
+  const f = ctx.f;
+  const S = ctx.S;
+  const slices = c.slices;
+  let body = '';
   const head = [th('i', false), th('b'), th('h'), th('α'), th('W')];
   if (hasP) head.push(th('P'));
   if (hasU) head.push(th('U = u·b'));
@@ -1061,7 +1098,7 @@ function slicesStep(ctx, sl) {
     if (hasP) cells.push(td(f.force(s.P)));
     if (hasU) cells.push(td(f.force(s.U)));
     cells.push(td(f.soil(s.phi)), td(f.soil(s.c)), td(f.mAlpha(s.mAlpha)), td(htmlNum(f.force(s.num))), td(htmlNum(f.force(s.resist))), td(htmlNum(f.force(s.drive))));
-    return `<tr data-slice="${s.i}">${cells.join('')}</tr>`;
+    return `<tr ${rowAttr}="${s.i}">${cells.join('')}</tr>`;
   });
   const sums = c.sums || {};
   const numSum = slices.reduce((t, s) => t + (finite(s.num) ? s.num : 0), 0);
@@ -1082,20 +1119,7 @@ function slicesStep(ctx, sl) {
   } else {
     body += table + units;
   }
-  // eine Lamelle mit Zahlen: die mit dem grössten Antrieb
-  const ex = slices.reduce((best, s) => (finite(s.drive) && (!best || s.drive > best.drive) ? s : best), null);
-  if (ex) body += exampleSlice(ctx, c, ex, hasP, hasU);
-  body += res(`\\sum ${Zi} / ${ma} = ${underlined(`${f.force(sums.resist)}${unit('kN/m')}`)}`);
-  body += res(`\\sum ${Ai} = ${underlined(`${f.force(sums.drive)}${unit('kN/m')}`)}`);
-  if (ctx.explain) {
-    body += why(tx('Warum Lamellen?', 'Why slices?'), [
-      tx('Über dem Kreis ändern sich Höhe, Boden, Wasser und Neigung der Gleitfläche. In einer schmalen Lamelle ist das jeweils fast gleich: Man rechnet jede Lamelle für sich und zählt zusammen.',
-        'Height, soil, water and the inclination of the slip surface change along the circle. Within a narrow slice they are almost constant: each slice is calculated on its own and the results are added.'),
-      tx('Lamellen links vom Mittelpunkt haben ein negatives α: Ihr Gewicht wirkt gegen das Gleiten, ihr Antrieb ist negativ.',
-        'Slices left of the centre have a negative α: their weight acts against sliding, their driving force is negative.'),
-    ]);
-  }
-  addStep(ctx, L('Lamellen nach Bishop', 'Slices by Bishop'), body);
+  return body;
 }
 
 function exampleSlice(ctx, c, s, anyP, anyU) {
@@ -1132,22 +1156,18 @@ function exampleSlice(ctx, c, s, anyP, anyU) {
   return out;
 }
 
-function iterationStep(ctx, sl) {
-  const c = sl.circle;
+// Folge der Iteration eines Kreises; brief (eigener Kreis): ohne den Satz zu Start und Schluss
+function iterationHtml(ctx, c, brief = false) {
   const f = ctx.f;
-  const S = ctx.S;
   const its = Array.isArray(c.iterations) ? c.iterations.filter(finite) : [];
-  const ma = 'm_{\\alpha,i}';
-  let body = note(tx(
-    'F steht auf beiden Seiten der Gleichung. Man schätzt F, rechnet damit m_α und ein neues F, nimmt den Mittelwert aus altem und neuem Wert und wiederholt, bis sich F nicht mehr ändert.',
-    'F appears on both sides of the equation. One estimates F, uses it to calculate m_α and a new F, takes the mean of the old and the new value and repeats until F no longer changes.',
-  ));
-  body += eq(`F_{\\text{${L('neu', 'new')}}} = \\dfrac{\\sum ${S.Z}_i / ${ma}(F_k)}{\\sum ${S.A}_i},\\qquad F_{k+1} = \\dfrac{F_k + F_{\\text{${L('neu', 'new')}}}}{2}`);
+  let body = '';
   if (its.length) {
-    body += given(tx(
-      `Start mit F_0 = ${plainNum(its[0])}. Schluss, sobald F_neu und F_k um weniger als 10⁻⁶ (relativ) voneinander abweichen; dann gilt F = F_neu.`,
-      `Start with F_0 = ${plainNum(its[0])}. Stop as soon as F_new and F_k differ by less than 10⁻⁶ (relative); then F = F_new.`,
-    ));
+    if (!brief) {
+      body += given(tx(
+        `Start mit F_0 = ${plainNum(its[0])}. Schluss, sobald F_neu und F_k um weniger als 10⁻⁶ (relativ) voneinander abweichen; dann gilt F = F_neu.`,
+        `Start with F_0 = ${plainNum(its[0])}. Stop as soon as F_new and F_k differ by less than 10⁻⁶ (relative); then F = F_new.`,
+      ));
+    }
     const term = (k) => `F_{${k}} = ${f.iter(its[k])}`;
     let list;
     if (its.length <= 8) list = its.map((_, k) => term(k));
@@ -1159,10 +1179,24 @@ function iterationStep(ctx, sl) {
     // ohne Scherwiderstand (φ = 0 und c = 0) gibt es nichts zu iterieren
     body += given(tx('Ohne Scherwiderstand (φ = 0 und c = 0) ist F = 0; es gibt nichts zu iterieren (m_α mit F = 1).', 'Without shear resistance (φ = 0 and c = 0) F = 0; there is nothing to iterate (m_α with F = 1).'));
   }
+  return body;
+}
+
+function iterationStep(ctx, sl) {
+  const c = sl.circle;
+  const f = ctx.f;
+  const S = ctx.S;
+  const ma = 'm_{\\alpha,i}';
+  let body = note(tx(
+    'F steht auf beiden Seiten der Gleichung. Man schätzt F, rechnet damit m_α und ein neues F, nimmt den Mittelwert aus altem und neuem Wert und wiederholt, bis sich F nicht mehr ändert.',
+    'F appears on both sides of the equation. One estimates F, uses it to calculate m_α and a new F, takes the mean of the old and the new value and repeats until F no longer changes.',
+  ));
+  body += eq(`F_{\\text{${L('neu', 'new')}}} = \\dfrac{\\sum ${S.Z}_i / ${ma}(F_k)}{\\sum ${S.A}_i},\\qquad F_{k+1} = \\dfrac{F_k + F_{\\text{${L('neu', 'new')}}}}{2}`);
+  body += iterationHtml(ctx, c);
   const sums = c.sums || {};
   const a = f.force(sums.resist);
   const b = f.force(sums.drive);
-  const Fshown = fixed(c.F, ctx.Fdigits);
+  const Fshown = fixed(c.F, ctx.FdigitsCircle);
   body += res(line(`F_{\\text{${S.circle}}${S.fd}}`, `\\dfrac{\\sum ${S.Z}_i / ${ma}}{\\sum ${S.A}_i}`, `\\dfrac{${a}}{${b}}`, Fshown, '', Number(a) / Number(b)));
   body += note(tx('Mit diesem F ergeben beide Seiten der Gleichung denselben Wert: Die Tabelle oben ist damit gerechnet.', 'With this F both sides of the equation give the same value: the table above is calculated with it.'));
   if (ctx.explain) {
@@ -1172,6 +1206,471 @@ function iterationStep(ctx, sl) {
     ]);
   }
   addStep(ctx, L('Iteration und Sicherheit', 'Iteration and factor of safety'), body);
+}
+
+// ---------- Eigener Gleitkreis (sl.ownCircle) ----------
+
+// Stellen, mit denen sich zwei Sicherheiten in der Anzeige unterscheiden (mindestens m, höchstens 6)
+function apartDigits(a, b, m) {
+  let n = m;
+  while (n < 6 && fixed(a, n) === fixed(b, n)) n++;
+  return n;
+}
+
+// Eigener Kreis nach dem massgebenden, vor dem Nachweis: Eingabe M_e und R_e, Ein- und Austritt, Breite (b_min gilt hier
+// nicht), Lamellentabelle (Übersicht zugeklappt), Iteration (nur Prüfung und Erklärt), F_eigen und der Vergleich mit dem
+// gesuchten Kreis. Ein ungültiger Kreis zeigt nur die Eingabe und den Grund. Das Urteil bleibt beim gesuchten Kreis.
+function ownCircleStep(ctx, sl) {
+  const oc = sl.ownCircle;
+  const g = sl.geometry;
+  const f = ctx.f;
+  const S = ctx.S;
+  const title = L('Eigener Gleitkreis (Kontrolle)', 'Own slip circle (check)');
+  const e = L('e', 'own');
+  const Fown = `F_{\\text{${L('eigen', 'own')}}${S.fd}}`;
+  const input = oc.input && typeof oc.input === 'object' ? oc.input : {};
+  const num = (v) => (finite(v) ? f.len(v) : '\\text{–}');
+  let body = note(tx(
+    'Zur Kontrolle wird ein vorgegebener Kreis nach Bishop nachgerechnet, z. B. ein Kreis aus einem anderen Programm. Es gelten dieselben Regeln wie bei der Suche (Lamellen, Schichten, Wasser, Auflast), nur die Mindestbreite b_min nicht.',
+    'As a check, a given circle is recalculated by Bishop, e.g. a circle from another program. The same rules apply as in the search (slices, layers, water, surcharge), only the minimum width b_min does not.',
+  ));
+  body += givenRes(`M_{\\text{${e}}}\\,(x \\mid y) = (${num(input.x)} \\mid ${num(input.y)})${unit('m')},\\qquad R_{\\text{${e}}} = ${num(input.R)}${unit('m')}`);
+  if (!oc.valid || !Array.isArray(oc.slices) || !oc.slices.length || !oc.entry || !oc.exit || !finite(oc.F)) {
+    const text = message({ code: 'slOwnCircleInvalid', params: { reason: oc.reason, x: input.x, y: input.y, R: input.R } }, { decimals: ctx.d });
+    body += given(tx(text, text));
+    addStep(ctx, title, body);
+    return;
+  }
+  const pt = (p) => `(${htmlNum(f.len(p.x))} | ${htmlNum(f.len(p.y))})`;
+  // Ein eigener Kreis kann auch ganz auf der Krone oder ganz vor dem Fuss liegen
+  const where = (p, isEntry) => {
+    if (near(p.y, g.H) && p.x > -1e-6) return L('auf der Krone', 'on the crest');
+    if (g.toe && near(p.y, g.toe.y) && p.x < g.toe.x - 1e-6) return L('vor dem Fuss', 'in front of the toe');
+    return pointWhere(g, p, isEntry);
+  };
+  const width = finite(oc.width) ? oc.width : oc.entry.x - oc.exit.x;
+  body += given(tx(
+    `Eintritt (rechts, ${where(oc.entry, true)}) bei ${pt(oc.entry)} m, Austritt (links, ${where(oc.exit, false)}) bei ${pt(oc.exit)} m; Breite des Gleitkörpers ${f.len(width)} m.`,
+    `Entry (right, ${where(oc.entry, true)}) at ${pt(oc.entry)} m, exit (left, ${where(oc.exit, false)}) at ${pt(oc.exit)} m; width of the sliding body ${f.len(width)} m.`,
+  ));
+  const minWidth = finite(oc.minWidth) ? oc.minWidth : g.minWidth;
+  const bmin = finite(minWidth) ? ` = ${f.len(minWidth)} m` : '';
+  body += given(finite(minWidth) && width < minWidth - 1e-9
+    ? tx(`Der Gleitkörper ist schmaler als b_min${bmin}. Für den eigenen Kreis gilt b_min nicht: Die Mindestbreite begrenzt nur die Suche.`,
+      `The sliding body is narrower than b_min${bmin}. For the own circle b_min does not apply: the minimum width only limits the search.`)
+    : tx(`Für den eigenen Kreis gilt b_min${bmin} nicht: Die Mindestbreite begrenzt nur die Suche.`,
+      `For the own circle b_min${bmin} does not apply: the minimum width only limits the search.`));
+  const ma = 'm_{\\alpha,i}';
+  const { hasP, hasU } = sliceLoads(sl, oc.slices);
+  body += note(tx(
+    `${oc.slices.length} Lamellen, Formeln und Iteration wie beim massgebenden Kreis.`,
+    `${oc.slices.length} slices, formulas and iteration as for the governing circle.`,
+  ));
+  body += sliceTableHtml(ctx, oc, hasP, hasU, 'data-own-slice');
+  if (ctx.mode !== 'overview') body += iterationHtml(ctx, oc, true);
+  // mit dem Umschalter (compare.governs): verglichen wird mit dem massgebenden F, das auch die freie Fläche sein kann
+  const gov = oc.compare && oc.compare.governs ? oc.compare.governs : null;
+  const Fmin = gov && finite(oc.compare.F) ? oc.compare.F : sl.circle && finite(sl.circle.F) ? sl.circle.F : null;
+  const lower = Boolean(oc.compare && oc.compare.lower);
+  const same = Fmin !== null && !lower && Math.abs(oc.F - Fmin) <= 1e-4;
+  const n = Fmin === null || same ? ctx.mid : apartDigits(oc.F, Fmin, ctx.mid);
+  const sums = oc.sums || {};
+  const a = f.force(sums.resist);
+  const b = f.force(sums.drive);
+  body += res(line(Fown, `\\dfrac{\\sum ${S.Z}_i / ${ma}}{\\sum ${S.A}_i}`, `\\dfrac{${a}}{${b}}`, fixed(oc.F, n), '', Number(a) / Number(b)));
+  if (Fmin !== null) {
+    const Fm = ctx.design ? 'F_{d}' : 'F_{\\min}';
+    const rel = lower ? '<' : same ? '\\approx' : '>';
+    body += eq(`${Fown} = ${fixed(oc.F, n)} ${rel} ${fixed(Fmin, n)} = ${Fm}`);
+    if (lower) {
+      const cmp = oc.compare;
+      const params = { F: oc.F, Fmin, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth, design: Boolean(ctx.design) };
+      if (gov) params.governs = gov;
+      const text = message({ code: 'slOwnCircleLower', params }, { decimals: ctx.d });
+      body += given(tx(text, text));
+    } else if (gov === 'free') {
+      body += given(tx('Die freie Gleitfläche nach Spencer (nächster Abschnitt) bleibt massgebend; das Urteil gilt für sie.', 'The free slip surface by Spencer (next section) remains governing; the verdict applies to it.'));
+    } else {
+      body += given(tx('Der gesuchte Kreis bleibt massgebend; das Urteil gilt für ihn.', 'The searched circle remains governing; the verdict applies to it.'));
+    }
+  }
+  if (ctx.explain) {
+    body += why(tx('Wozu einen eigenen Kreis prüfen?', 'Why check an own circle?'), [
+      tx('So lässt sich ein Kreis aus einem anderen Programm oder aus einer Handrechnung mit denselben Annahmen nachrechnen. Weichen die Sicherheiten ab, liegt es oft an der Einteilung der Lamellen, an Wasser und Auflast oder am Verfahren.',
+        'This way a circle from another program or from a hand calculation can be recalculated with the same assumptions. If the factors of safety differ, the reason is often the division into slices, water and surcharge or the method.'),
+      tx('b_min hält die Suche von sehr kleinen Kreisen dicht unter der Oberfläche fern. Massgebend bleibt der gesuchte Kreis; ist ein eigener Kreis ungünstiger, lohnt sich ein genauerer Blick auf ihn.',
+        'b_min keeps the search away from very small circles just below the surface. The searched circle remains governing; if an own circle is less favourable, it deserves a closer look.'),
+    ]);
+  }
+  addStep(ctx, title, body);
+}
+
+// ---------- Freie Gleitfläche nach Spencer (sl.free) ----------
+
+// Umschalter an? Ohne Umschalter fehlt sl.free ganz (dann bleibt jeder Schritt wie bisher); null = keine Fläche
+const freeShown = (sl) => Boolean(sl) && sl.free !== undefined;
+const freeValid = (j) => Boolean(j && typeof j === 'object' && Array.isArray(j.slices) && j.slices.length && Array.isArray(j.nodes)
+  && j.nodes.length >= 2 && j.entry && j.exit && finite(j.F) && j.F > 0 && finite(j.theta));
+// negative Zahl in TeX in Klammern: (-9.00)
+const par = (text) => (String(text).startsWith('-') ? `(${text})` : String(text));
+// Restwert, der gerundet 0 ist, ohne Vorzeichen („0.00“ statt „-0.00“)
+const zeroFixed = (v, n) => {
+  const s = fixed(v, n);
+  return /^-0(\.0+)?$/.test(s) ? s.slice(1) : s;
+};
+
+// Lage eines Endes der Fläche (die Suche schiebt Ein- und Austritt entlang des Geländes: Toleranz 1 mm)
+function freeWhere(g, p) {
+  const tol = 1e-3;
+  const berm = bermsOf(g).find((b) => Math.abs(p.y - b.y) < tol && p.x >= b.xL - tol && p.x <= b.xR + tol) || null;
+  if (berm) return L(`auf der Berme ${berm.nr}`, `on berm ${berm.nr}`);
+  if (Math.abs(p.y - g.H) < tol && p.x > -tol) return L('auf der Krone', 'on the crest');
+  if (g.toe && Math.abs(p.x - g.toe.x) < tol && Math.abs(p.y - g.toe.y) < tol) return L('im Fuss', 'at the toe');
+  if (g.toe && Math.abs(p.y - g.toe.y) < tol && p.x < g.toe.x) return L('vor dem Fuss', 'in front of the toe');
+  return L('auf der Böschung', 'on the slope face');
+}
+
+// Tabelle in der Übersicht zugeklappt, sonst offen
+function boxed(ctx, cls, summary, html) {
+  if (ctx.mode !== 'overview') return html;
+  return `<details class="sol-details ${cls}"><summary>${escapeHtml(summary)}</summary>${html}</details>`;
+}
+
+// Knoten der Fläche mit der Neigung des Abschnitts zum nächsten Knoten; in der Übersicht zugeklappt
+function freeNodesHtml(ctx, j) {
+  const f = ctx.f;
+  const head = [th('i', false), th('x'), th('y'), th('α')];
+  const rows = j.nodes.map((p, k) => {
+    const q = j.nodes[k + 1];
+    const a = q ? (Math.atan2(q.y - p.y, q.x - p.x) * 180) / Math.PI : null;
+    return `<tr data-free-node="${k + 1}">${[td(k + 1, false), td(htmlNum(f.len(p.x))), td(htmlNum(f.len(p.y))), td(a === null ? '' : htmlNum(f.alpha(a)))].join('')}</tr>`;
+  });
+  const table = tableHtml('gb-sol-free-nodes', head, rows);
+  const units = unitsLine(tx(
+    'x, y in m; α in °: Neigung des Abschnitts bis zum nächsten Knoten (nimmt zum Eintritt hin nie ab)',
+    'x, y in m; α in °: inclination of the segment up to the next node (never decreases towards the entry)',
+  ));
+  return boxed(ctx, 'gb-sol-nodes-box', L(`Knoten der Gleitfläche (${j.nodes.length} Knoten)`, `Nodes of the slip surface (${j.nodes.length} nodes)`), table + units);
+}
+
+const S_PHI = (ctx) => (ctx.design ? 'φ_d' : 'φ');
+
+// Grenzwinkel nach Rankine je Schicht, die die Fläche schneidet: α ≤ 45° + φ/2 zum Eintritt, α ≥ −(45° − φ/2) zum
+// Austritt (φ wie in der Rechnung, mit SIA 267 φ_d)
+function rankineText(ctx, sl, j) {
+  const f = ctx.f;
+  const layers = Array.isArray(sl.geometry.layers) ? sl.geometry.layers : [];
+  const used = new Set(j.slices.map((s) => s.nr));
+  const rows = layers.filter((l) => used.has(l.nr) && finite(l.phi));
+  const num = (v) => designNum(v, 2);
+  const one = (l) => `${f.soil(l.phi)}° → ${num(45 + l.phi / 2)}° / −${num(45 - l.phi / 2)}°`;
+  const multi = layers.length > 1;
+  const list = rows.map((l) => (multi ? [`Schicht ${l.nr}: ${S_PHI(ctx)} = ${one(l)}`, `layer ${l.nr}: ${S_PHI(ctx)} = ${one(l)}`] : [`${S_PHI(ctx)} = ${one(l)}`, `${S_PHI(ctx)} = ${one(l)}`]));
+  return [list.map((x) => x[0]).join('; '), list.map((x) => x[1]).join('; ')];
+}
+
+// Schritt 1: die ungünstigste freie Fläche (Suche, Regeln, Ein- und Austritt, Knoten)
+function freeSurfaceStep(ctx, sl) {
+  const j = sl.free;
+  const g = sl.geometry;
+  const f = ctx.f;
+  const pt = (p) => `(${htmlNum(f.len(p.x))} | ${htmlNum(f.len(p.y))})`;
+  let body = note(tx(
+    'Gesucht ist die frei geformte Gleitfläche (ein Polygonzug mit Knickpunkten) mit der kleinsten Sicherheit nach Spencer. Die Suche beginnt bei den besten Kreisen der Kreissuche, bei Flächen entlang der Schichtgrenzen, bei Flächen unter den Grenzwinkeln nach Rankine und bei der ebenen Gleitfuge. Eine schnelle Grobsuche (Janbu vereinfacht, nur zum Vorsortieren) verschiebt Ein- und Austritt und die Knickpunkte; die besten Flächen rechnet die Feinsuche mit Spencer weiter, solange F kleiner wird.',
+    'We look for the freely shaped slip surface (a polyline with kinks) with the smallest factor of safety by Spencer. The search starts from the best circles of the circle search, from surfaces along the layer boundaries, from surfaces at the limit angles by Rankine and from the planar slip surface. A fast rough search (simplified Janbu, only for pre-sorting) moves the entry, the exit and the kinks; the fine search continues the best surfaces with Spencer as long as F decreases.',
+  ));
+  const search = j.search || {};
+  if (finite(search.tested)) {
+    const valid = finite(search.valid) ? search.valid : null;
+    const sp = finite(search.spencerTested) ? search.spencerTested : null;
+    const spOk = finite(search.spencerValid) ? search.spencerValid : null;
+    body += given(tx(
+      `Untersucht: ${search.tested} Flächen in der Grobsuche${valid !== null ? ` (${valid} zulässig)` : ''}${sp !== null ? `, ${sp} mit Spencer${spOk !== null ? ` (${spOk} mit Lösung)` : ''}` : ''}.`,
+      `Examined: ${search.tested} surfaces in the rough search${valid !== null ? ` (${valid} admissible)` : ''}${sp !== null ? `, ${sp} with Spencer${spOk !== null ? ` (${spOk} with a solution)` : ''}` : ''}.`,
+    ));
+  }
+  const bmin = finite(g.minWidth) ? ` = ${f.len(g.minWidth)} m` : '';
+  const tmin = finite(j.minThickness) && j.minThickness > 0 ? ` = b_min / 5 = ${f.len(j.minThickness)} m` : ' = b_min / 5';
+  body += note(tx(
+    `Zulässig ist eine Fläche, wenn ihre Neigung vom Austritt zum Eintritt hin nie abnimmt (keine Kante, die in den Gleitkörper hineinragt), kein Abschnitt steiler als 85° ist, sie ganz unter dem Gelände liegt, der Gleitkörper mindestens b_min${bmin} breit ist wie bei den Kreisen und mindestens t_min${tmin} dick (Dicke t = grösster lotrechter Abstand zwischen Gelände und Gleitfläche). Ein dünnerer Streifen an der Oberfläche ist kein Gleitkörper; das oberflächliche Abrutschen deckt die unendlich lange Böschung ab.`,
+    `A surface is admissible if its inclination never decreases from the exit towards the entry (no edge pointing into the sliding body), no segment is steeper than 85°, it lies entirely below the ground surface, the sliding body is at least b_min${bmin} wide as for the circles and at least t_min${tmin} thick (thickness t = largest vertical distance between the ground surface and the slip surface). A thinner strip at the surface is no sliding body; shallow sliding is covered by the infinite slope.`,
+  ));
+  const rk = rankineText(ctx, sl, j);
+  body += note(tx(
+    `Grenzwinkel nach Rankine: Kein Abschnitt ist steiler als der aktive Bruchkeil, α ≤ 45° + ${S_PHI(ctx)}/2 (zum Eintritt hin), oder steiler als der passive, α ≥ −(45° − ${S_PHI(ctx)}/2) (zum Austritt hin), mit ${S_PHI(ctx)} der Schicht in der Mitte des Abschnitts${rk[0] ? ` (${rk[0]})` : ''}.`,
+    `Limit angles by Rankine: no segment is steeper than the active wedge, α ≤ 45° + ${S_PHI(ctx)}/2 (towards the entry), or steeper than the passive one, α ≥ −(45° − ${S_PHI(ctx)}/2) (towards the exit), with ${S_PHI(ctx)} of the layer in the middle of the segment${rk[1] ? ` (${rk[1]})` : ''}.`,
+  ));
+  const width = finite(j.width) ? j.width : j.entry.x - j.exit.x;
+  const thick = finite(j.thickness) ? [`, Dicke t = ${f.len(j.thickness)} m`, `, thickness t = ${f.len(j.thickness)} m`] : ['', ''];
+  body += given(tx(
+    `Eintritt (rechts, ${freeWhere(g, j.entry)}) bei ${pt(j.entry)} m, Austritt (links, ${freeWhere(g, j.exit)}) bei ${pt(j.exit)} m; Breite des Gleitkörpers ${f.len(width)} m${thick[0]}.`,
+    `Entry (right, ${freeWhere(g, j.entry)}) at ${pt(j.entry)} m, exit (left, ${freeWhere(g, j.exit)}) at ${pt(j.exit)} m; width of the sliding body ${f.len(width)} m${thick[1]}.`,
+  ));
+  body += freeNodesHtml(ctx, j);
+  if (ctx.explain) {
+    const START = {
+      circle: ['dem gesuchten Gleitkreis', 'the searched slip circle'],
+      grid: ['einem anderen guten Kreis der Kreissuche', 'another good circle of the circle search'],
+      layer: ['einer Fläche entlang einer Schichtgrenze', 'a surface along a layer boundary'],
+      rankine: ['einer Fläche unter den Grenzwinkeln nach Rankine', 'a surface at the limit angles by Rankine'],
+      wedge: ['der ebenen Gleitfuge des Starrkörpers', 'the planar slip surface of the rigid body'],
+    };
+    const from = START[j.start];
+    if (from) {
+      body += given(tx(
+        `Die ungünstigste Fläche ging aus ${from[0]} hervor (Startfläche der Suche).`,
+        `The least favourable surface developed from ${from[1]} (starting surface of the search).`,
+      ));
+    }
+    body += why(tx('Warum eine freie Gleitfläche?', 'Why a free slip surface?'), [
+      tx('Ein Kreis ist eine bequeme, aber feste Form. Liegt im Boden eine dünne weiche Schicht oder darunter Fels, läuft die Bruchfläche ein Stück gerade in der weichen Schicht bzw. auf dem Fels. Ein Kreis schneidet eine solche Schicht nur kurz und verpasst diese Fläche; eine freie Fläche kann ihr folgen.',
+        'A circle is a convenient but fixed shape. If there is a thin soft layer in the ground or rock below, the failure surface runs straight for a while in the soft layer or on the rock. A circle cuts such a layer only briefly and misses this surface; a free surface can follow it.'),
+      tx('Spencer stellt das Gleichgewicht der Kräfte und der Momente um einen beliebigen Punkt auf. Darum braucht die Fläche keinen Mittelpunkt und darf jede zulässige Form haben.',
+        'Spencer sets up the equilibrium of forces and of moments about an arbitrary point. The surface therefore needs no centre and may have any admissible shape.'),
+      tx('Die Grenzwinkel nach Rankine sind die Neigungen der Bruchflächen im aktiven und im passiven Erddruck. Steilere Enden würden den Gleitkörper zu einer Form zwingen, für die das Verfahren unsinnige Lösungen geben kann.',
+        'The limit angles by Rankine are the inclinations of the failure surfaces in active and passive earth pressure. Steeper ends would force the sliding body into a shape for which the method can give meaningless solutions.'),
+    ]);
+  }
+  addStep(ctx, L('Ungünstigste freie Gleitfläche', 'Least favourable free slip surface'), body);
+}
+
+// Lamellentabelle der Fläche bei der Lösung F, θ: W (P), u, φ, c, m_θ, R, T, Q; Summe von Q = 0; Übersicht zugeklappt
+function freeTableHtml(ctx, j, hasP, hasU) {
+  const f = ctx.f;
+  const slices = j.slices;
+  const head = [th('i', false), th('b'), th('h'), th('α'), th('W')];
+  if (hasP) head.push(th('P'));
+  if (hasU) head.push(th('u'));
+  head.push(th(ctx.design ? 'φ<sub>d</sub>' : 'φ'), th(ctx.design ? 'c<sub>d</sub>' : 'c'), th('m<sub>θ</sub>'), th('R'), th('T'), th('Q'));
+  const rows = slices.map((s) => {
+    const cells = [td(s.i, false), td(f.len(s.b)), td(f.len(s.h)), td(htmlNum(f.alpha(s.alpha))), td(f.force(s.W))];
+    if (hasP) cells.push(td(f.force(s.P)));
+    if (hasU) cells.push(td(f.force(s.u)));
+    cells.push(td(f.soil(s.phi)), td(f.soil(s.c)), td(f.mAlpha(s.den)), td(htmlNum(f.force(s.resist))), td(htmlNum(f.force(s.drive))), td(htmlNum(f.force(s.Q))));
+    return `<tr data-free-slice="${s.i}">${cells.join('')}</tr>`;
+  });
+  const sums = j.sums || {};
+  const bSum = slices.reduce((t, s) => t + (finite(s.b) ? s.b : 0), 0);
+  const qSum = j.residuals && finite(j.residuals.force) ? j.residuals.force : slices.reduce((t, s) => t + (finite(s.Q) ? s.Q : 0), 0);
+  const footCells = [td('Σ', false), td(f.len(bSum)), td(''), td(''), td(f.force(sums.W))];
+  if (hasP) footCells.push(td(f.force(sums.P)));
+  if (hasU) footCells.push(td(''));
+  footCells.push(td(''), td(''), td(''), td(''), td(''), td(htmlNum(zeroFixed(qSum, ctx.d >= 2 ? ctx.d : 2))));
+  const table = tableHtml('gb-sol-slices gb-sol-free-slices', head, rows, `<tr class="sum">${footCells.join('')}</tr>`);
+  const Ft = ctx.design ? 'F_d' : 'F';
+  const units = unitsLine(tx(
+    `b, h in m; α, ${ctx.S.phiT} in °; ${ctx.S.cT}${hasU ? ', u' : ''} in kN/m²; W${hasP ? ', P' : ''}, R, T, Q in kN/m; m_θ und Q mit ${Ft} = ${f.safe(j.F)} und θ = ${htmlNum(f.theta(j.theta))}°`,
+    `b, h in m; α, ${ctx.S.phiT} in °; ${ctx.S.cT}${hasU ? ', u' : ''} in kN/m²; W${hasP ? ', P' : ''}, R, T, Q in kN/m; m_θ and Q with ${Ft} = ${f.safe(j.F)} and θ = ${htmlNum(f.theta(j.theta))}°`,
+  ));
+  return boxed(ctx, 'gb-sol-slices-box', L(`Lamellentabelle (${slices.length} Lamellen)`, `Table of slices (${slices.length} slices)`), table + units);
+}
+
+// Beispiel-Lamelle der Fläche (grösster Antrieb T): l, V, R, T, m_θ, Q mit F und θ der Lösung
+function freeExampleSlice(ctx, j, s, anyP, anyU) {
+  const f = ctx.f;
+  const i = s.i;
+  const hasP = anyP && finite(s.P) && s.P > EPS;
+  const hasU = anyU && finite(s.u) && s.u > EPS;
+  const b = f.len(s.b);
+  const cc = f.soil(s.c);
+  const phi = f.soil(s.phi);
+  const a = f.alpha(s.alpha);
+  const tht = f.theta(j.theta);
+  const Fs = f.safe(j.F);
+  let out = sub(tx(`Beispiel: Lamelle ${i} (grösster Antrieb T)`, `Example: slice ${i} (largest driving force T)`));
+  const l = f.len(s.l);
+  out += eq(line(`l_{${i}}`, `\\dfrac{b_{${i}}}{\\cos\\alpha_{${i}}}`, `\\dfrac{${b}}{\\cos ${a}^\\circ}`, l, 'm', Number(b) / cosD(a), false));
+  const W = f.force(s.W);
+  let V = W;
+  if (hasP) {
+    const P = f.force(s.P);
+    V = f.force(s.W + s.P);
+    out += eq(line(`V_{${i}}`, `W_{${i}} + P_{${i}}`, `${W} + ${P}`, V, 'kN/m', Number(W) + Number(P), false));
+  }
+  const Vn = Number(V);
+  let Rnum;
+  let Rcalc;
+  if (hasU) {
+    const u = f.force(s.u);
+    Rnum = `${cc} \\cdot ${l} + (${V} \\cdot \\cos ${a}^\\circ - ${u} \\cdot ${l}) \\cdot \\tan ${phi}^\\circ`;
+    Rcalc = Number(cc) * Number(l) + (Vn * cosD(a) - Number(u) * Number(l)) * tanD(phi);
+  } else {
+    Rnum = `${cc} \\cdot ${l} + ${V} \\cdot \\cos ${a}^\\circ \\cdot \\tan ${phi}^\\circ`;
+    Rcalc = Number(cc) * Number(l) + Vn * cosD(a) * tanD(phi);
+  }
+  const R = f.force(s.resist);
+  out += eq(line(`R_{${i}}`, '', Rnum, R, 'kN/m', Rcalc, false));
+  const T = f.force(s.drive);
+  out += eq(line(`T_{${i}}`, '', `${V} \\cdot \\sin ${a}^\\circ`, T, 'kN/m', Vn * sinD(a), false));
+  const m = f.mAlpha(s.den);
+  const d = Number(a) - Number(tht);
+  const thTex = String(tht).startsWith('-') ? `(${tht}^\\circ)` : `${tht}^\\circ`;
+  out += eq(line(`m_{\\theta,${i}}`, '', `\\cos(${a}^\\circ - ${thTex}) \\cdot \\left(1 + \\dfrac{\\tan(${a}^\\circ - ${thTex}) \\cdot \\tan ${phi}^\\circ}{${Fs}}\\right)`,
+    m, '', cosD(d) * (1 + (tanD(d) * tanD(phi)) / Number(Fs)), false));
+  const Q = f.force(s.Q);
+  out += eq(line(`Q_{${i}}`, '', `\\dfrac{${R} / ${Fs} - ${par(T)}}{${m}}`, Q, 'kN/m', (Number(R) / Number(Fs) - Number(T)) / Number(m), false));
+  return out;
+}
+
+// Schritt 2: Lamellen nach Spencer (Formeln, Tabelle bei der Lösung, Beispiel)
+function freeSlicesStep(ctx, sl) {
+  const j = sl.free;
+  const f = ctx.f;
+  const S = ctx.S;
+  const slices = j.slices;
+  const anyP = slices.some((s) => finite(s.P) && s.P > EPS);
+  const anyU = slices.some((s) => finite(s.u) && s.u > EPS);
+  const V = anyP ? 'V_i' : 'W_i';
+  let body = note(tx(
+    `Der Gleitkörper wird in ${slices.length} lotrechte Lamellen geteilt: gleich breite, dazu Grenzen an den Knickpunkten der Fläche, an den Knicken des Geländes${anyP ? ', an den Schichtgrenzen und an den Rändern der Auflast' : ' und an den Schichtgrenzen'}. In jeder Lamelle ist die Basis gerade und liegt in einer Schicht.`,
+    `The sliding body is divided into ${slices.length} vertical slices: equal widths, plus boundaries at the kinks of the surface, at the kinks of the ground surface${anyP ? ', at the layer boundaries and at the edges of the surcharge' : ' and at the layer boundaries'}. In each slice the base is straight and lies in one layer.`,
+  ));
+  body += eq(`Q_i = \\dfrac{R_i / F - T_i}{m_{\\theta,i}},\\qquad m_{\\theta,i} = \\cos(\\alpha_i - \\theta) \\cdot \\left(1 + \\dfrac{\\tan(\\alpha_i - \\theta) \\cdot \\tan${S.phiI}}{F}\\right)`);
+  body += eq(`R_i = ${S.cI} \\cdot l_i + (${V} \\cdot \\cos\\alpha_i${anyU ? ' - u_i \\cdot l_i' : ''}) \\cdot \\tan${S.phiI},\\qquad T_i = ${V} \\cdot \\sin\\alpha_i,\\qquad l_i = \\dfrac{b_i}{\\cos\\alpha_i}${anyP ? ',\\qquad V_i = W_i + P_i' : ''}`);
+  body += given(tx(
+    `Q_i ist die Resultierende der beiden Zwischenkräfte an Lamelle i, um θ gegen die Waagrechte geneigt und positiv in Gleitrichtung. R_i ist der Widerstand auf der Basis (Länge l_i)${anyU ? ' mit dem Porenwasserdruck u_i' : ''}, T_i der Antrieb aus dem Gewicht. α ist die Neigung der Basis, positiv, wo die Fläche zum Eintritt hin ansteigt (dort treibt die Lamelle), negativ nahe dem Austritt (dort hält sie). F und θ sind für alle Lamellen dieselben; sie folgen aus dem nächsten Schritt, die Tabelle ist mit der Lösung gerechnet.`,
+    `Q_i is the resultant of the two interslice forces on slice i, inclined at θ to the horizontal and positive in the sliding direction. R_i is the resistance on the base (length l_i)${anyU ? ' with the pore water pressure u_i' : ''}, T_i the driving force from the weight. α is the inclination of the base, positive where the surface rises towards the entry (there the slice drives), negative near the exit (there it resists). F and θ are the same for all slices; they follow from the next step, and the table is calculated with the solution.`,
+  ));
+  if (ctx.design) {
+    body += given(tx(
+      'Mit Bemessungswerten: c_d und φ_d je Schicht, P_i aus q_d; F ist hier F_d.',
+      'With design values: c_d and φ_d per layer, P_i from q_d; F here is F_d.',
+    ));
+  }
+  body += freeTableHtml(ctx, j, anyP, anyU);
+  const ex = slices.reduce((best, s) => (finite(s.drive) && (!best || s.drive > best.drive) ? s : best), null);
+  if (ex) body += freeExampleSlice(ctx, j, ex, anyP, anyU);
+  if (ctx.explain) {
+    body += why(tx('Warum parallele Zwischenkräfte?', 'Why parallel interslice forces?'), [
+      tx('Zwischen zwei Lamellen wirken eine Normalkraft E und eine Schubkraft X. Bei vielen Lamellen sind das viel mehr Unbekannte, als es Gleichungen gibt. Spencer nimmt an, dass alle Zwischenkräfte dieselbe Neigung θ haben (X = E · tan θ).',
+        'Between two slices act a normal force E and a shear force X. With many slices these are far more unknowns than there are equations. Spencer assumes that all interslice forces have the same inclination θ (X = E · tan θ).'),
+      tx('Dann bleiben für den ganzen Gleitkörper zwei Unbekannte, F und θ – genau so viele wie die beiden Bedingungen: Die Kräfte heben sich auf, und die Momente heben sich auf. Bishop und Janbu setzen dagegen θ = 0 (waagrechte Zwischenkräfte) und erfüllen nur eine der beiden.',
+        'Then two unknowns remain for the whole sliding body, F and θ – exactly as many as the two conditions: the forces cancel out and the moments cancel out. Bishop and Janbu instead set θ = 0 (horizontal interslice forces) and satisfy only one of the two.'),
+    ]);
+  }
+  addStep(ctx, L('Lamellen nach Spencer', 'Slices by Spencer'), body);
+}
+
+// Folge der Iteration (θ, F_f, F_m); lange Folgen gekürzt
+function freeIterationHtml(ctx, j) {
+  const f = ctx.f;
+  const its = Array.isArray(j.iterations) ? j.iterations.filter((r) => r && finite(r.theta) && finite(r.Ff) && finite(r.Fm)) : [];
+  if (!its.length) return '';
+  let body = given(tx(
+    `Start mit θ = ${f.theta(its[0].theta)}°: Bei waagrechten Zwischenkräften ist F_f das F von Janbu vereinfacht (ohne Korrekturfaktor), F_m beim Kreis das F nach Bishop. Danach wird θ verändert (Sekantenverfahren, notfalls Abtasten in Schritten und Einschachteln), bis F_f = F_m.`,
+    `Start with θ = ${f.theta(its[0].theta)}°: with horizontal interslice forces F_f is the F of simplified Janbu (without correction factor), F_m for a circle the F by Bishop. Then θ is changed (secant method, if necessary scanning in steps and bracketing) until F_f = F_m.`,
+  ));
+  const head = [th('k', false), th('θ'), th('F<sub>f</sub>'), th('F<sub>m</sub>')];
+  const row = (r, k) => `<tr data-free-iter="${k}">${[td(k, false), td(htmlNum(fixed(r.theta, 3))), td(f.iter(r.Ff)), td(f.iter(r.Fm))].join('')}</tr>`;
+  let rows;
+  if (its.length <= 12) rows = its.map((r, k) => row(r, k));
+  else {
+    const gap = `<tr class="gap">${[td('…', false), td(''), td(''), td('')].join('')}</tr>`;
+    rows = its.slice(0, 4).map((r, k) => row(r, k)).concat([gap], its.slice(-6).map((r, k) => row(r, its.length - 6 + k)));
+  }
+  body += tableHtml('gb-sol-free-iter', head, rows);
+  body += unitsLine(tx('θ in °; die letzte Zeile ist die Lösung', 'θ in °; the last row is the solution'));
+  const steps = its.length - 1;
+  body += note(tx(`${steps} ${steps === 1 ? 'Schritt' : 'Schritte'} bis F_f = F_m.`, `${steps} ${steps === 1 ? 'step' : 'steps'} to F_f = F_m.`));
+  return body;
+}
+
+// Zwischenkräfte an den Lamellengrenzen: Z (Resultierende), E = Z·cos θ, X = Z·sin θ; Übersicht zugeklappt
+function freeForcesHtml(ctx, j) {
+  const f = ctx.f;
+  const list = Array.isArray(j.interslice) ? j.interslice : [];
+  const n = ctx.d >= 2 ? ctx.d : 2;
+  const head = [th('k', false), th('x'), th('Z'), th('E'), th('X')];
+  const rows = list.map((z, k) => `<tr data-free-z="${k}">${[td(k, false), td(htmlNum(f.len(z.x))), td(htmlNum(zeroFixed(z.Z, n))), td(htmlNum(zeroFixed(z.E, n))), td(htmlNum(zeroFixed(z.X, n)))].join('')}</tr>`);
+  const table = tableHtml('gb-sol-free-forces', head, rows);
+  const units = unitsLine(tx(
+    'x in m (Grenze rechts von Lamelle k; k = 0 ist der Austritt); Z, E, X in kN/m; Z > 0: Druck',
+    'x in m (boundary to the right of slice k; k = 0 is the exit); Z, E, X in kN/m; Z > 0: compression',
+  ));
+  return boxed(ctx, 'gb-sol-forces-box', L(`Zwischenkräfte (${list.length} Grenzen)`, `Interslice forces (${list.length} boundaries)`), table + units);
+}
+
+// Schritt 3: Gleichgewicht der Kräfte und der Momente, Iteration, Lösung θ und F, Kontrolle, Zwischenkräfte, Vergleich
+function freeEquilibriumStep(ctx, sl) {
+  const j = sl.free;
+  const f = ctx.f;
+  const S = ctx.S;
+  const FS = `F_{\\text{Spencer}${S.fd}}`;
+  let body = note(tx(
+    'Für ein festes θ hat jede Bedingung ihr eigenes F: F_f aus dem Gleichgewicht der Kräfte (die Q_i heben sich auf) und F_m aus dem Gleichgewicht der Momente um einen festen Punkt P_0. Gesucht ist das θ, bei dem beide gleich sind; dann ist der Gleitkörper im Gleichgewicht der Kräfte und der Momente.',
+    'For a fixed θ each condition has its own F: F_f from the equilibrium of forces (the Q_i cancel out) and F_m from the equilibrium of moments about a fixed point P_0. We look for the θ at which both are equal; then the sliding body is in equilibrium of forces and of moments.',
+  ));
+  body += eq('\\sum Q_i(F_f, \\theta) = 0,\\qquad \\sum Q_i(F_m, \\theta) \\cdot a_i = 0,\\qquad a_i = (x_i - x_0) \\cdot \\sin\\theta - (y_i - y_0) \\cdot \\cos\\theta');
+  const P0 = j.point && finite(j.point.x) && finite(j.point.y) ? j.point : null;
+  body += given(tx(
+    `(x_i | y_i): Mitte der Basis von Lamelle i${P0 ? `; Bezugspunkt P_0 = (x_0 | y_0) = (${htmlNum(f.len(P0.x))} | ${htmlNum(f.len(P0.y))}) m` : ''}. Sind die Kräfte im Gleichgewicht, ist das Moment um jeden Punkt gleich: Die Wahl von P_0 ändert die Lösung nicht.`,
+    `(x_i | y_i): middle of the base of slice i${P0 ? `; reference point P_0 = (x_0 | y_0) = (${htmlNum(f.len(P0.x))} | ${htmlNum(f.len(P0.y))}) m` : ''}. When the forces are in equilibrium, the moment is the same about every point: the choice of P_0 does not change the solution.`,
+  ));
+  if (ctx.mode !== 'overview') body += freeIterationHtml(ctx, j);
+
+  // Lösung: θ und F; Stellen von F wie im Nachweis, wenn die Fläche massgebend ist, sonst so viele, dass sie sich vom Kreis unterscheidet
+  const Fc = sl.circle && finite(sl.circle.F) ? sl.circle.F : null;
+  const governs = sl.governs === 'free';
+  const nF = governs ? ctx.Fdigits : Fc === null ? ctx.mid : apartDigits(j.F, Fc, ctx.mid);
+  body += eq(`\\theta = ${f.theta(j.theta)}^\\circ`);
+  body += res(`${FS} = F_f = F_m = ${underlined(fixed(j.F, nF))}`);
+
+  // Kontrolle: Restsummen der Kräfte und der Momente
+  const n = ctx.d >= 2 ? ctx.d : 2;
+  const r = j.residuals || {};
+  if (finite(r.force) && finite(r.moment)) {
+    body += given(tx('Kontrolle mit F und θ der Lösung:', 'Check with F and θ of the solution:'));
+    body += eq(`\\sum Q_i = ${zeroFixed(r.force, n)}${unit('kN/m')},\\qquad \\sum Q_i \\cdot a_i = ${zeroFixed(r.moment, n)}${unit('kNm/m')}`);
+  }
+  body += given(tx(
+    'Die Zwischenkräfte entstehen Lamelle für Lamelle vom Austritt her; E ist der waagrechte, X der lotrechte Anteil. Am Eintritt ist Z wieder 0 – das ist das Gleichgewicht der Kräfte.',
+    'The interslice forces build up slice by slice from the exit; E is the horizontal, X the vertical component. At the entry Z is 0 again – this is the equilibrium of forces.',
+  ));
+  body += eq('Z_k = Z_{k-1} + Q_k,\\qquad Z_0 = 0,\\qquad E_k = Z_k \\cdot \\cos\\theta,\\qquad X_k = Z_k \\cdot \\sin\\theta');
+  body += freeForcesHtml(ctx, j);
+
+  if (Fc !== null) {
+    const nc = Math.max(nF, apartDigits(j.F, Fc, ctx.mid));
+    const same = fixed(j.F, nc) === fixed(Fc, nc);
+    const rel = governs ? '<' : same ? '=' : '>';
+    body += eq(`${FS} = ${fixed(j.F, nc)} ${rel} ${fixed(Fc, nc)} = F_{\\text{${S.circle}}${S.fd}}`);
+    body += given(governs
+      ? tx('Die freie Gleitfläche ist ungünstiger als der Gleitkreis: Sie ist massgebend.', 'The free slip surface is less favourable than the slip circle: it governs.')
+      : tx('Der Gleitkreis ist nicht günstiger als die freie Gleitfläche: Er bleibt massgebend.', 'The slip circle is not more favourable than the free slip surface: it remains governing.'));
+  }
+  // Hinweis bei reinem Kohäsionsboden (vom Rechenkern, nur wenn die freie Fläche massgebend ist)
+  const cohesive = (Array.isArray(sl.warnings) ? sl.warnings : []).find((w) => w && w.code === 'slFreeCohesive');
+  if (cohesive) {
+    const text = message(cohesive, { decimals: ctx.d });
+    body += given(tx(text, text));
+  }
+  if (ctx.explain) {
+    body += why(tx('Bishop, Janbu, Spencer – was ist der Unterschied?', 'Bishop, Janbu, Spencer – what is the difference?'), [
+      tx('Alle drei teilen den Gleitkörper in Lamellen. Unbekannt sind die Kräfte zwischen den Lamellen; jedes Verfahren vereinfacht sie anders.',
+        'All three divide the sliding body into slices. The forces between the slices are unknown; each method simplifies them differently.'),
+      tx('Bishop (1955): nur Kreise; Gleichgewicht der Momente um den Mittelpunkt, Zwischenkräfte waagrecht.',
+        'Bishop (1955): circles only; equilibrium of moments about the centre, horizontal interslice forces.'),
+      tx('Janbu: beliebige Form; nur Gleichgewicht der Kräfte, Zwischenkräfte waagrecht. F kommt dadurch meist zu klein heraus; ein Korrekturfaktor f_0 (Faustregel aus Vergleichsrechnungen) gleicht das aus.',
+        'Janbu: any shape; equilibrium of forces only, horizontal interslice forces. F therefore usually comes out too small; a correction factor f_0 (rule of thumb from comparative calculations) makes up for this.'),
+      tx('Spencer (1967): beliebige Form; Gleichgewicht der Kräfte und der Momente, Zwischenkräfte parallel unter dem Winkel θ, der mitgerechnet wird. Ein Korrekturfaktor ist nicht nötig; von Hand ist die Rechnung mit zwei Unbekannten aber mühsam.',
+        'Spencer (1967): any shape; equilibrium of forces and of moments, interslice forces parallel at the angle θ, which is calculated as well. No correction factor is needed; by hand, however, the calculation with two unknowns is laborious.'),
+      tx('Nicht in Kap. 9: Das Skript rechnet mit dem Gleitkreis nach Bishop; ohne den Umschalter zählt nur er.',
+        'Not in chapter 9: the course notes use the slip circle by Bishop; without the switch only it counts.'),
+    ]);
+  }
+  addStep(ctx, L('Kräfte- und Momentengleichgewicht', 'Equilibrium of forces and moments'), body);
+}
+
+// Abschnitt „Freie Gleitfläche nach Spencer“: drei Schritte; ohne zulässige Fläche nur ein Hinweis (slFreeNone)
+function freeSteps(ctx, sl) {
+  if (!freeValid(sl.free)) {
+    const text = message({ code: 'slFreeNone', params: {} }, { decimals: ctx.d });
+    addStep(ctx, L('Freie Gleitfläche nach Spencer', 'Free slip surface by Spencer'), given(tx(text, text)));
+    return;
+  }
+  freeSurfaceStep(ctx, sl);
+  freeSlicesStep(ctx, sl);
+  freeEquilibriumStep(ctx, sl);
 }
 
 // ---------- Nachweis ----------
@@ -1187,6 +1686,11 @@ function proofStep(ctx, sl) {
   }
   const ok = Boolean(v.ok);
   const design = Boolean(ctx.design);
+  // mit dem Umschalter (freie Gleitfläche nach Spencer): massgebend ist die kleinere Sicherheit von Kreis und Fläche (sl.governs)
+  if (freeShown(sl)) {
+    freeProofStep(ctx, sl, title);
+    return;
+  }
   let body = design
     ? note(tx(
       'Massgebend ist der Gleitkreis nach Bishop mit den Bemessungswerten φ_d, c_d und q_d. F_d ist die kleinste Sicherheit aller untersuchten Kreise; sie muss mindestens 1.00 erreichen (SIA 267).',
@@ -1260,6 +1764,101 @@ function proofStep(ctx, sl) {
   addStep(ctx, title, body);
 }
 
+// Nachweis mit dem Umschalter: Kreis nach Bishop und freie Fläche nach Spencer nebeneinander, das kleinere F ist
+// massgebend und wird benannt
+function freeProofStep(ctx, sl, title) {
+  const f = ctx.f;
+  const S = ctx.S;
+  const v = sl.verdict;
+  const ok = Boolean(v.ok);
+  const design = Boolean(ctx.design);
+  const j = freeValid(sl.free) ? sl.free : null;
+  const governs = j && sl.governs === 'free';
+  const Fc = sl.circle && finite(sl.circle.F) ? sl.circle.F : v.F;
+  let body = design
+    ? note(tx(
+      'Massgebend ist die kleinere Sicherheit von Gleitkreis nach Bishop und freier Gleitfläche nach Spencer, beide mit den Bemessungswerten φ_d, c_d und q_d. Sie muss mindestens 1.00 erreichen (SIA 267).',
+      'The smaller factor of safety of the slip circle by Bishop and the free slip surface by Spencer governs, both with the design values φ_d, c_d and q_d. It must reach at least 1.00 (SIA 267).',
+    ))
+    : note(tx(
+      'Massgebend ist die kleinere Sicherheit von Gleitkreis nach Bishop und freier Gleitfläche nach Spencer: Beide berücksichtigen Kohäsion, Schichten, Wasser und Auflast. F_min ist die kleinste Sicherheit aller untersuchten Kreise und Flächen; sie muss mindestens F_erf erreichen.',
+      'The smaller factor of safety of the slip circle by Bishop and the free slip surface by Spencer governs: both account for cohesion, layers, water and surcharge. F_min is the smallest factor of safety of all circles and surfaces examined; it must reach at least F_req.',
+    ));
+  if (!j) {
+    const text = message({ code: 'slFreeNone', params: {} }, { decimals: ctx.d });
+    body += given(tx(text, text));
+  }
+  const inf = sl.infinite && sl.infinite.governing && finite(sl.infinite.governing.F) ? sl.infinite.governing.F : null;
+  const wedge = sl.wedge && finite(sl.wedge.F) ? sl.wedge.F : null;
+  // Kreis und Fläche mit so vielen Stellen, dass sie sich unterscheiden (mindestens wie das Urteil)
+  const n = j ? Math.max(ctx.Fdigits, apartDigits(Fc, j.F, ctx.mid)) : ctx.Fdigits;
+  const compare = [];
+  if (inf !== null) compare.push(`F_{\\infty${S.fd}} = ${f.safe(inf)}`);
+  if (wedge !== null) compare.push(`F_{\\text{${S.wedge}}${S.fd}} = ${f.safe(wedge)}`);
+  compare.push(`F_{\\text{${S.circle}}${S.fd}} = ${fixed(Fc, n)}`);
+  if (j) compare.push(`F_{\\text{Spencer}${S.fd}} = ${fixed(j.F, n)}`);
+  body += eq(compare.join(',\\qquad '));
+  const t = verdictTexts(v.F, v.Freq, ok, ctx.mid, 'ge', 'exact');
+  const govName = governs ? 'Spencer' : S.circle;
+  body += design
+    ? verdictRow(res(`F_{d} = F_{\\text{${govName}},d} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{${t.limit}${checkMark(ok)}}`), ok)
+    : verdictRow(res(`F_{\\min} = F_{\\text{${govName}}} = ${underlined(t.value)} ${ok ? '\\ge' : '<'} \\mathord{F_{\\text{${S.erf}}} = ${t.limit}${checkMark(ok)}}`), ok);
+  body += given(governs
+    ? tx('Massgebend ist die freie Gleitfläche nach Spencer.', 'The free slip surface by Spencer governs.')
+    : tx('Massgebend ist der Gleitkreis nach Bishop.', 'The slip circle by Bishop governs.'));
+  if (design && !ok) {
+    body += given(tx(
+      'F_d < 1.00: Der Nachweis mit Bemessungswerten nach SIA 267 ist nicht erfüllt. Abhilfe: Böschung flacher, Auflast weiter weg oder kleiner, Wasser absenken, Stützkörper am Fuss.',
+      'F_d < 1.00: the check with design values to SIA 267 is not satisfied. Remedies: flatter slope, surcharge further away or smaller, lower the water, berm at the toe.',
+    ));
+  } else if (design) {
+    body += note(tx('Der Nachweis mit Bemessungswerten nach SIA 267 ist erfüllt.', 'The check with design values to SIA 267 is satisfied.'));
+  } else if (v.F < 1) {
+    body += given(tx(
+      'F < 1: Die Böschung ist rechnerisch nicht standsicher – die treibenden Kräfte überwiegen. Sie muss flacher werden, entlastet oder gestützt werden (z. B. Auflast weiter weg, Wasser absenken, Stützkörper am Fuss).',
+      'F < 1: the slope is not stable by calculation – the driving forces prevail. It has to be flattened, unloaded or supported (e.g. surcharge further away, lower the water, berm at the toe).',
+    ));
+  } else if (!ok) {
+    body += given(tx(
+      `Die erforderliche Sicherheit F_${S.erf} = ${plainNum(v.Freq)} ist nicht erreicht. Abhilfe: Böschung flacher, Auflast weiter weg oder kleiner, Wasser absenken.`,
+      `The required factor of safety F_${S.erf} = ${plainNum(v.Freq)} is not reached. Remedies: flatter slope, surcharge further away or smaller, lower the water.`,
+    ));
+  } else {
+    body += note(tx('Die Böschung ist mit der geforderten Sicherheit standsicher.', 'The slope is stable with the required factor of safety.'));
+  }
+  if (inf !== null && inf < v.F - 1e-9) {
+    const gov = sl.infinite.governing;
+    const row = (sl.infinite.rows || []).find((r) => r.nr === gov.nr) || {};
+    const cohesion = finite(row.c) && row.c > 0;
+    const wetLevel = gov.case === 'wet' && sl.geometry.water && sl.geometry.water.kind === 'level';
+    const why1 = [];
+    if (cohesion) why1.push(L('lässt die Kohäsion weg', 'leaves out the cohesion'));
+    if (wetLevel) why1.push(L('rechnet mit Wasser bis OK Gelände', 'assumes water up to ground level'));
+    body += note(tx(
+      `Die unendlich lange Böschung gibt hier ein kleineres F. Sie ist nur ein Überschlag für einen sehr langen, gleichmässigen Hang${why1.length ? ` und ${why1.join(' und ')}` : ''}.${!cohesion ? ' Ohne Kohäsion nähern sich flache Gleitflächen nahe der Oberfläche diesem Wert.' : ''}`,
+      `The infinite slope gives a smaller F here. It is only an estimate for a very long, uniform slope${why1.length ? ` and ${why1.join(' and ')}` : ''}.${!cohesion ? ' Without cohesion shallow slip surfaces close to the surface approach this value.' : ''}`,
+    ));
+  }
+  if (wedge !== null && wedge < v.F - 1e-9) {
+    body += note(tx(
+      'Die ebene Gleitfuge gibt hier ein kleineres F als Kreis und freie Fläche: Auch dieser Bruchmechanismus verdient Beachtung.',
+      'The planar slip surface gives a smaller F than the circle and the free surface here: this failure mechanism also deserves attention.',
+    ));
+  }
+  if (ctx.explain) {
+    body += why(tx('Warum zählt die kleinere Sicherheit?', 'Why does the smaller factor of safety count?'), [
+      tx('Kreis und freie Fläche sind zwei Formen der Bruchfläche, beide Lamelle für Lamelle mit Boden, Wasser und Auflast gerechnet. Der Boden bricht dort, wo er am schwächsten ist: massgebend ist darum die kleinere Sicherheit. Die unendlich lange Böschung und die ebene Gleitfuge bleiben Überschläge.',
+        'The circle and the free surface are two shapes of failure surface, both calculated slice by slice with soil, water and surcharge. The soil fails where it is weakest: the smaller factor of safety therefore governs. The infinite slope and the planar slip surface remain estimates.'),
+      design
+        ? tx('F ist das Verhältnis von haltenden zu treibenden Kräften entlang der Bruchfläche. F_d = 1 heisst: mit den Bemessungswerten gerade noch im Gleichgewicht. Die Reserve steckt schon in φ_d, c_d und q_d.',
+          'F is the ratio of resisting to driving forces along the failure surface. F_d = 1 means: just in equilibrium with the design values. The reserve is already contained in φ_d, c_d and q_d.')
+        : tx('F ist das Verhältnis von haltenden zu treibenden Kräften entlang der Bruchfläche. F = 1 heisst: gerade noch im Gleichgewicht. F_erf verlangt eine Reserve dazu.',
+          'F is the ratio of resisting to driving forces along the failure surface. F = 1 means: just in equilibrium. F_req demands a reserve on top.'),
+    ]);
+  }
+  addStep(ctx, title, body);
+}
+
 // Hinweis oben bei 0/1 Stellen (wie Spundwand und Erddruck)
 function roundingLine(d) {
   const text = d === 1
@@ -1293,6 +1892,9 @@ export function slopeSolution(model, sl, opts = {}) {
     const v = sl.verdict;
     // Stellen der Sicherheit des Kreises: wie im Nachweis (Zahl passt zum Urteil)
     ctx.Fdigits = v && finite(v.F) && finite(v.Freq) ? verdictTexts(v.F, v.Freq, Boolean(v.ok), ctx.mid, 'ge', 'exact').digits : ctx.mid;
+    // Stellen von F_Kreis: wie im Nachweis; ist die freie Fläche massgebend, so viele, dass sich beide unterscheiden
+    ctx.FdigitsCircle = freeShown(sl) && sl.governs === 'free' && freeValid(sl.free) && finite(sl.circle.F)
+      ? apartDigits(sl.circle.F, sl.free.F, ctx.mid) : ctx.Fdigits;
     if (ctx.d < 2) ctx.blocks.push(roundingLine(ctx.d));
 
     ctx.part = 'slopeGeo';
@@ -1307,6 +1909,13 @@ export function slopeSolution(model, sl, opts = {}) {
     circleStep(ctx, sl);
     slicesStep(ctx, sl);
     iterationStep(ctx, sl);
+    // eigener Gleitkreis (nur eingeschaltet): im selben Abschnitt, vor dem Nachweis
+    if (sl.ownCircle && typeof sl.ownCircle === 'object') ownCircleStep(ctx, sl);
+    // freie Gleitfläche nach Spencer (nur mit dem Umschalter): eigener Abschnitt vor dem Nachweis
+    if (freeShown(sl)) {
+      ctx.part = 'slopeFree';
+      freeSteps(ctx, sl);
+    }
     ctx.part = 'slopeProof';
     proofStep(ctx, sl);
     return finish(ctx);

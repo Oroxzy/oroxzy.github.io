@@ -24,6 +24,17 @@
 // tan φ_d = tan φ / 1.2, c_d = c / 1.5 und q_d = 1.3 · q; alle drei Verfahren rechnen damit unverändert weiter
 // (die Suche findet den Kreis neu), die Grenze ist F_d ≥ 1.0 und das Ergebnis trägt sl.design. Ohne diesen Weg
 // entsteht kein neues Feld (sl.design, phiK, cK, qK fehlen), das Ergebnis bleibt wie bisher.
+//
+// Eigener Gleitkreis (model.slope.ownCircle = { x, y, R }, Wunsch vom 08.12.2026): computeSlope rechnet zusätzlich genau
+// diesen Kreis nach Bishop (sl.ownCircle, gleiche Regeln wie die Suche, aber ohne die Mindestbreite b_min). Er ist eine
+// Kontrolle neben der Suche: F_min, Urteil und Kopfzeile bleiben beim gesuchten Kreis. Ohne eigenen Kreis fehlt
+// sl.ownCircle ganz, das Ergebnis bleibt Zeichen für Zeichen wie bisher.
+//
+// Freie Gleitfläche (model.slope.freeSurface = true, Entscheide vom 08.12.2026): computeSlope sucht zusätzlich eine
+// frei geformte Gleitfläche (Polygonzug) und bewertet sie nach Spencer (Kräfte- und Momentengleichgewicht, parallele
+// Zwischenkräfte); massgebend ist dann das kleinere F von Kreis und Fläche (sl.governs = 'free' | 'circle'). Liegt die
+// massgebende freie Fläche ganz in Boden mit φ ≤ 5° (FREE_COHESIVE_PHI; mit SIA 267 φ_d), steht der Hinweis
+// slFreeCohesive dabei. Ohne Umschalter fehlt sl.free ganz und die Fläche wird nicht gesucht.
 import { GAMMA_W } from './model.js';
 
 // Standardwerte von model.slope (Schema); fehlende Felder fallen hierauf zurück
@@ -47,6 +58,11 @@ export const SLICE_ARC = Object.freeze({ maxArcStep: 5, steep: 0.5, minPart: 0.1
 // Erweiterung der Suche, wenn der beste Kreis am Rand liegt: je Runde eine Böschungshöhe tiefer (bis depth·H unter
 // den Fuss) bzw. ein um scaleStep grösserer Bereich der Mittelpunkte (bis scale); höchstens rounds Runden
 export const SEARCH_EXTEND = Object.freeze({ rounds: 5, depth: 4, scaleStep: 0.5, scale: 2 });
+// Eigener Kreis: kleiner als F der Suche heisst um mehr als lower kleiner (darunter Rundung: mit vier Nachkommastellen
+// sind die beiden Zahlen dann sicher verschieden)
+export const OWN_CIRCLE = Object.freeze({ lower: 1e-4 });
+// Gründe, warum ein eigener Kreis keinen gültigen Gleitkörper bildet (Meldung slOwnCircleInvalid, messages-slope.js)
+export const OWN_CIRCLE_REASONS = Object.freeze(['input', 'cuts', 'above', 'empty', 'drive', 'mAlpha', 'water', 'iteration', 'other']);
 
 const SLICES = 30;
 const DEG = Math.PI / 180;
@@ -160,7 +176,8 @@ export function searchBox(geo) {
 }
 
 // Geometrie der einfachen Böschung aus den (geprüften) Eingaben. ext (Erweiterung der Suche, computeSlope):
-// { deeper: zusätzliche Suchtiefe in Böschungshöhen, boxScale: Grösse des Suchbereichs }
+// { deeper: zusätzliche Suchtiefe in Böschungshöhen, boxScale: Grösse des Suchbereichs, span: [x0, x1] – das Bild
+// reicht mindestens von x0 bis x1 (eigener Kreis, der über die Bildgrenzen der Suche hinausreicht) }
 function geometryFromInput(inp, ext = {}) {
   const { H } = inp;
   const beta = inp.angle;
@@ -215,8 +232,14 @@ function geometryFromInput(inp, ext = {}) {
   // (y = H) innerhalb von [xMin, xMax]
   const box = searchBox({ H, L, minWidth, boxScale });
   const a = -yMin;
-  const xMin = Math.floor((box.xMin - Math.sqrt(a * (a + 2 * box.yMax))) / step) * step;
-  const xMax = Math.ceil((box.xMax + Math.sqrt((H - yMin) * (2 * box.yMax - H - yMin))) / step) * step;
+  let xMin = Math.floor((box.xMin - Math.sqrt(a * (a + 2 * box.yMax))) / step) * step;
+  let xMax = Math.ceil((box.xMax + Math.sqrt((H - yMin) * (2 * box.yMax - H - yMin))) / step) * step;
+  // eigener Kreis: Bild bis über seine Enden hinaus (die Enden des Geländes und der Wasserlinie sind waagrecht, im
+  // bisherigen Bild ändert sich nichts)
+  if (Array.isArray(ext.span) && isNum(ext.span[0]) && isNum(ext.span[1])) {
+    xMin = Math.min(xMin, (Math.floor(ext.span[0] / step) - 1) * step);
+    xMax = Math.max(xMax, (Math.ceil(ext.span[1] / step) + 1) * step);
+  }
   const ground = [{ x: xMin, y: 0 }, { x: -L, y: 0 }];
   parts.forEach((p, j) => {
     ground.push({ x: p.x1, y: p.y1 });
@@ -583,11 +606,16 @@ function bishopResist(count, num, sinA, cosA, tanP, F) {
 // zu verwerfen. Massgebend ist die Bogenlänge, nicht die Breite: an einem lotrechten Kreisende ist eine Lamelle sehr
 // schmal, ihr Bogen (Kohäsion) zählt aber.
 const SLIVER = 1e-5;
-function slipBody(geo, xc, yc, R, left, right, cut, detail) {
+// why (nur eigener Kreis, sonst null): { reason } – warum der Gleitkörper ungültig ist (OWN_CIRCLE_REASONS)
+const fail = (why, reason) => {
+  if (why) why.reason = reason;
+  return null;
+};
+function slipBody(geo, xc, yc, R, left, right, cut, detail, why = null) {
   const xs = sliceBounds(geo, xc, yc, R, left.x, right.x, cut);
   const sliver = SLIVER * (right.x - left.x);
   const m = xs.length - 1;
-  if (m < 1) return null;
+  if (m < 1) return fail(why, 'empty');
   const { ground, layers } = geo;
   const line = geo.water && Array.isArray(geo.water.line) && geo.water.line.length >= 2 ? geo.water.line : null;
   const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
@@ -623,14 +651,14 @@ function slipBody(geo, xc, yc, R, left, right, cut, detail) {
     const bL = arcY(xc, yc, R, xa);
     const bM = arcY(xc, yc, R, xM);
     const bR = arcY(xc, yc, R, xb);
-    if (Number.isNaN(gL + gM + gR + bL + bM + bR)) return null;
-    if (gL < bL - 1e-7 || gM <= bM + 1e-9 || gR < bR - 1e-7) return null;
+    if (Number.isNaN(gL + gM + gR + bL + bM + bR)) return fail(why, 'other');
+    if (gL < bL - 1e-7 || gM <= bM + 1e-9 || gR < bR - 1e-7) return fail(why, 'above');
 
     // Bodengewicht mit Gesamtwichte, Simpson über die Lamelle (links, Mitte, rechts)
     const wL = soilColumn(layers, bL, gL, tab);
     const wM = soilColumn(layers, bM, gM, tab);
     const wR = soilColumn(layers, bR, gR, tab);
-    if (Number.isNaN(wL + wM + wR)) return null;
+    if (Number.isNaN(wL + wM + wR)) return fail(why, 'other');
     const W = (b * (wL + 4 * wM + wR)) / 6;
     const P = load ? load.q * Math.max(0, Math.min(xR, load.x2) - Math.max(xL, load.x1)) : 0;
     const V = W + P;
@@ -638,21 +666,21 @@ function slipBody(geo, xc, yc, R, left, right, cut, detail) {
 
     // Basis in genau einer Schicht (Grenzen an den Schnitten Kreis/Schichtgrenze sind eingefügt)
     const k = layerAt(layers, bM + 1e-7, tab);
-    if (k < 0 || !inLayer(layers, k, bL) || !inLayer(layers, k, bR)) return null;
+    if (k < 0 || !inLayer(layers, k, bL) || !inLayer(layers, k, bR)) return fail(why, 'other');
     const s = (xM - xc) / R;
-    if (Math.abs(s) >= 1) return null;
+    if (Math.abs(s) >= 1) return fail(why, 'other');
     const c = Math.sqrt(Math.max(0, 1 - s * s));
 
     // Porenwasserdruck an der Basis, Wasserlinie am Gelände gekappt
     let u = 0;
     if (line) {
       const yw = lineY(line, xM);
-      if (Number.isNaN(yw)) return null;
+      if (Number.isNaN(yw)) return fail(why, 'other');
       u = gw * Math.max(0, Math.min(yw, gM) - bM);
     }
     const U = u * b;
     let eff = V - U;
-    if (eff < -1e-6) return null;
+    if (eff < -1e-6) return fail(why, 'water');
     eff = Math.max(0, eff);
 
     const lay = layers[k];
@@ -678,7 +706,8 @@ function slipBody(geo, xc, yc, R, left, right, cut, detail) {
     }
     count++;
   }
-  if (count < 2 || sumDrive <= 1e-9) return null;
+  if (count < 2) return fail(why, 'empty');
+  if (sumDrive <= 1e-9) return fail(why, 'drive');
 
   // Fixpunktiteration (ohne Scherwiderstand F = 0)
   let F = 0;
@@ -689,9 +718,9 @@ function slipBody(geo, xc, yc, R, left, right, cut, detail) {
     let converged = false;
     for (let it = 1; it <= BISHOP.maxIterations; it++) {
       const res = bishopResist(count, num, sinA, cosA, tanP, F);
-      if (res < 0) return null;
+      if (res < 0) return fail(why, 'mAlpha');
       const raw = res / sumDrive;
-      if (!Number.isFinite(raw) || raw <= 0) return null;
+      if (!Number.isFinite(raw) || raw <= 0) return fail(why, 'iteration');
       if (Math.abs(raw - F) <= BISHOP.tolerance * Math.max(1, raw)) {
         F = raw;
         iterations.push(F);
@@ -701,7 +730,8 @@ function slipBody(geo, xc, yc, R, left, right, cut, detail) {
       F = 0.5 * (F + raw); // gedämpft gegen Zweipunktschwingungen
       iterations.push(F);
     }
-    if (!converged || bishopResist(count, num, sinA, cosA, tanP, F) < 0) return null;
+    if (!converged) return fail(why, 'iteration');
+    if (bishopResist(count, num, sinA, cosA, tanP, F) < 0) return fail(why, 'mAlpha');
   }
   if (!detail) return { F, left, right };
 
@@ -738,30 +768,49 @@ function slipBody(geo, xc, yc, R, left, right, cut, detail) {
 }
 
 // Alle Gleitkörper eines Kreises (aufeinanderfolgende Geländeschnitte, mindestens minWidth breit, Bogen unter
-// dem Gelände); der mit der kleinsten Sicherheit zählt (Desktop BerechneKreisIntern)
-function circleCore(geo, xc, yc, R, cut, detail) {
-  if (!geo || !Array.isArray(geo.ground) || geo.ground.length < 2 || !Array.isArray(geo.layers) || !geo.layers.length) return null;
-  if (!isNum(xc) || !isNum(yc) || !isNum(R) || R <= 0) return null;
+// dem Gelände); der mit der kleinsten Sicherheit zählt (Desktop BerechneKreisIntern).
+// why (nur eigener Kreis, sonst null): ohne Mindestbreite b_min; ist kein Gleitkörper gültig, steht in why.reason der
+// Grund (OWN_CIRCLE_REASONS): ein Grund aus dem Gleitkörper selbst vor „Bogen nicht unter dem Gelände“, sonst der des
+// breitesten Paars von Schnitten. Die Suche gibt why nicht mit und rechnet wie bisher.
+function circleCore(geo, xc, yc, R, cut, detail, why = null) {
+  if (!geo || !Array.isArray(geo.ground) || geo.ground.length < 2 || !Array.isArray(geo.layers) || !geo.layers.length) return fail(why, 'other');
+  if (!isNum(xc) || !isNum(yc) || !isNum(R) || R <= 0) return fail(why, 'input');
   const cuts = circleGroundCuts(geo.ground, xc, yc, R);
-  if (cuts.length < 2) return null;
-  const minWidth = isNum(geo.minWidth) ? geo.minWidth : 0;
+  if (cuts.length < 2) return fail(why, 'cuts');
+  const minWidth = why ? 0 : isNum(geo.minWidth) ? geo.minWidth : 0;
   let best = null;
+  let failed = null; // { reason, width, body } des aussagekräftigsten ungültigen Paars (nur mit why)
+  const note = (reason, width, body) => {
+    if (!failed || (body && !failed.body) || (body === failed.body && width > failed.width)) failed = { reason, width, body };
+  };
   for (let i = 0; i < cuts.length - 1; i++) {
     const left = cuts[i];
     const right = cuts[i + 1];
     if (right.x - left.x < minWidth) continue;
-    if (!arcBelowGround(geo.ground, xc, yc, R, left.x, right.x, cut.n)) continue;
-    const body = slipBody(geo, xc, yc, R, left, right, cut, detail);
+    if (!arcBelowGround(geo.ground, xc, yc, R, left.x, right.x, cut.n)) {
+      if (why) note('above', right.x - left.x, false);
+      continue;
+    }
+    const local = why ? { reason: null } : null;
+    const body = slipBody(geo, xc, yc, R, left, right, cut, detail, local);
+    if (!body && why) note(local.reason || 'other', right.x - left.x, true);
     if (body && (!best || body.F < best.F - 1e-9)) best = body;
   }
+  if (!best && why) why.reason = failed ? failed.reason : 'above';
   return best;
 }
 
 // Einzelner Kreis mit allen Lamellen (Schema Circle, search = null); null, wenn der Kreis keinen gültigen
 // Gleitkörper bildet. options.slices: Anzahl gleich breiter Lamellen (Standard 30); options.maxArcStep:
 // grösster Mittelpunktswinkel je Lamelle in Grad (Standard SLICE_ARC.maxArcStep, 0 = nur Grenzen wie Desktop).
+// options.anyWidth: true = ohne die Mindestbreite geo.minWidth (eigener Kreis); options.why: Objekt, in das bei einem
+// ungültigen Kreis der Grund geschrieben wird ({ reason }, OWN_CIRCLE_REASONS; nur mit anyWidth).
 export function analyseCircle(geo, xc, yc, R, options = {}) {
-  return circleCore(geo, xc, yc, R, slicing(options), true);
+  const o = options && typeof options === 'object' ? options : {};
+  if (!o.anyWidth) return circleCore(geo, xc, yc, R, slicing(o), true);
+  const why = o.why && typeof o.why === 'object' ? o.why : {};
+  why.reason = null;
+  return circleCore(geo, xc, yc, R, slicing(o), true, why);
 }
 
 // Nur die Sicherheit F eines Kreises (schnell, für die Suche); null = ungültig
@@ -800,13 +849,16 @@ const order = (a, b) => (better(a, b) ? -1 : better(b, a) ? 1 : 0);
 //      wieder vergrössern (höchstens auf den Startwert), sonst halbieren, bis sie unter 5e−4·D bzw. 0.01° liegen.
 //      Der Mittelpunkt bleibt im Suchbereich, die Kreisunterkante über geo.yMin.
 // options: { slices, maxArcStep } wie analyseCircle, gridScale (Feinheit des Rasters), seeds: [{ xc, yc, R }]
-// (nur Verfeinerung ab diesen Kreisen, ohne Raster; für die Erweiterung des Suchbereichs in computeSlope).
+// (nur Verfeinerung ab diesen Kreisen, ohne Raster; für die Erweiterung des Suchbereichs in computeSlope), collect:
+// Liste, in die das Ende jeder Verfeinerung { xc, yc, R, F, left, right } geschrieben wird (Startflächen der freien Gleitfläche;
+// ändert die Suche nicht).
 // → Circle (mit search) oder null
 export function searchCircle(geo, options = {}) {
   if (!geo || !isNum(geo.H) || !isNum(geo.L) || !isNum(geo.yMin) || !Array.isArray(geo.ground) || geo.ground.length < 2) return null;
   const cut = slicing(options);
   const scale = options && isNum(options.gridScale) && options.gridScale > 0 ? options.gridScale : 1;
   const seeds = options && Array.isArray(options.seeds) ? options.seeds.filter((p) => p && isNum(p.xc) && isNum(p.yc) && isNum(p.R)) : null;
+  const collect = options && Array.isArray(options.collect) ? options.collect : null;
   const box = searchBox(geo);
   const nx = Math.max(4, Math.round(SEARCH.nx * scale));
   const ny = Math.max(4, Math.round(SEARCH.ny * scale));
@@ -1020,6 +1072,8 @@ export function searchCircle(geo, options = {}) {
       }
     }
     if (better(cur, best)) best = cur;
+    // Kreise am Ende jeder Verfeinerung (lokale Minima) als Startflächen der freien Gleitfläche; nur mit options.collect
+    if (collect) collect.push({ xc: cur.xc, yc: cur.yc, R: cur.R, F: cur.F, left: cur.left, right: cur.right });
   }
 
   const circle = circleCore(geo, best.xc, best.yc, best.R, cut, true);
@@ -1264,6 +1318,1046 @@ export function planarWedge(geo) {
   };
 }
 
+// ---------- Freie Gleitfläche nach Spencer ----------
+//
+// Gleitfläche als Polygonzug (Knoten von links nach rechts: Austritt → Eintritt, beide auf dem Gelände), Lamellen wie
+// bei Bishop (gleiche Regeln für Gewicht, Auflast, Wasser, Schicht an der Basis, Splitter), aber gerade Basis je
+// Lamelle. Bewertet nach Spencer (1967): Kräfte- und Momentengleichgewicht; die Zwischenkräfte aller Lamellen sind
+// parallel und um θ gegen die Waagrechte geneigt. Je Lamelle (V = W + P, l = b / cos α, Gleitrichtung nach links):
+//   Q_i = [c·l/F + (V·cos α − u·l)·tan φ/F − V·sin α] / m_θ,   m_θ = cos(α − θ)·(1 + tan(α − θ)·tan φ/F)
+// Q_i ist die Resultierende der beiden Zwischenkräfte an der Lamelle, wirkt durch die Mitte der Basis (x_i, y_i) und
+// zeigt in Gleitrichtung (−cos θ, −sin θ). Gleichgewicht des ganzen Körpers:
+//   Kräfte:   Σ Q_i = 0                                  → F_f(θ)
+//   Momente:  Σ Q_i·[(x_i − x_0)·sin θ − (y_i − y_0)·cos θ] = 0   → F_m(θ)   (um einen festen Punkt (x_0, y_0))
+// Gesucht ist θ mit F_f(θ) = F_m(θ) (Sekante, sonst Abtasten und Einschachteln); dann ist F = F_f = F_m. Der Punkt
+// (x_0, y_0) ändert die Lösung nicht (mit Σ Q_i = 0 ist das Moment um jeden Punkt gleich); er liegt beim Mittelpunkt des
+// Kreises durch Austritt, tiefsten Punkt unter der Sehne und Eintritt (für eine gute Kondition), bei flachen Flächen
+// eine halbe Sehnenlänge über der Sehnenmitte. Ungültig, wenn ein m_θ ≤ 1e−9 wird (wie m_α bei Bishop), wenn es kein
+// θ mit |θ| ≤ SPENCER.maxTheta gibt oder F ≤ 0. Zwischenkraft an der Grenze rechts der Lamelle k:
+// Z_k = Z_(k−1) + Q_k, Z_0 = 0 am Austritt; am Eintritt ist Z = Σ Q = 0 (Kontrolle). Z > 0: Druck.
+// Quelle der Formel: Spencer, E. (1967), Géotechnique 17(1), 11–26; gleich in USACE EM 1110-2-1902 (2003), Anhang C.
+// Zulässig ist ein Polygonzug, dessen Neigung α vom Austritt zum Eintritt nie abnimmt (kein Knick nach oben in den
+// Gleitkörper), mit |α| ≤ 85°, ganz unter dem Gelände, im Bild (x_min … x_max, y ≥ y_min), mindestens b_min breit,
+// mindestens t_min = b_min / 5 dick (grösster lotrechter Abstand Gelände − Fläche; freeMinThickness) und mit keinem
+// Abschnitt steiler als die Bruchkeile nach Rankine: α ≤ 45° + φ/2 (aktiv, zum Eintritt) und α ≥ −(45° − φ/2) (passiv,
+// zum Austritt), φ der Schicht in der Mitte des Abschnitts. Ohne diese Grenzwinkel fand die Suche in reinem Ton
+// (φ = 0) Flächen mit fast lotrechten Enden, für die Spencer mehrere, teils unsinnige Lösungen hat (fachlich zu
+// bestätigende Annahme, 08.12.2026).
+// Die Suche bewertet grob mit Janbu (vereinfacht, korrigiert mit f0; schnell, nur intern) und verfeinert die besten
+// Flächen mit Spencer als Zielfunktion.
+
+// Regeln der freien Fläche: steilster Abschnitt [°]
+export const FREE_SURFACE = Object.freeze({ maxAlpha: 85 });
+// Hinweis slFreeCohesive: massgebende freie Fläche mit φ (mit SIA 267 φ_d) höchstens so gross [°] an allen
+// Lamellenbasen, d. h. Boden mit fast nur Kohäsion (φ = 0 ist in der App nicht eingebbar, LIMITS.phi ab 0.1°)
+export const FREE_COHESIVE_PHI = 5;
+// Spencer: Toleranz für F_f = F_m (relativ; in der Suche searchTolerance); höchstens maxIterations Schritte für θ;
+// |θ| ≤ maxTheta [°]; Nenner m_θ grösser als minDen; scan: Schrittweite [°] beim Abtasten von θ, wenn die Sekante
+// nicht zum Ziel führt; Zug (nur Suche und analysePolyline ohne anyWidth; Prüfung wie Duncan & Wright, SLOPE/W):
+// Σ negative / Σ positive effektive Basis-Normalkräfte N′ höchstens tensionN, −E_min / E_max höchstens tensionE; bei
+// θ < 0 oder zu viel Zug gilt die zulässige Lösung mit dem kleinsten Zug (spencerSolve). Gemessen an Spencer am
+// Bishop-Kreis (83 Kreise, β 20–60°, c 3–30, φ 0.1–30°): Lösung mit θ > 0 N ≤ 0.036, E ≤ 0.45; mit θ < 0 N ≥ 0.075,
+// E ≥ 0.73 – die Grenzen lassen alle Kreise zu. Fachlich zu bestätigende Annahme (08.12.2026).
+export const SPENCER = Object.freeze({
+  tolerance: 1e-9, searchTolerance: 1e-7, maxIterations: 60, maxTheta: 60, minDen: 1e-9, scan: 5,
+  tensionN: 0.05, tensionE: 0.5,
+});
+// Suche: Abschnitte der Startflächen (segments) und nach der Verfeinerung (refine); Startflächen aus Kreisen (circles:
+// die besten so vielen); Grobsuche mit Janbu ab step·D bis unter roughTol·D; dann mit Spencer: die spencer besten
+// Enden der Grobsuche, dazu der gesuchte Kreis und die Flächen entlang der Schichtgrenzen (als Startflächen), ab
+// spencerStep·D bis unter spencerTol·D; die besten refineBest davon verfeinert (refine Abschnitte) und ab
+// refineStep·D bis unter tol·D weiter; höchstens maxSweeps Durchgänge je Mustersuche
+export const FREE_SEARCH = Object.freeze({
+  segments: 6, refine: 12, circles: 2, refineBest: 2, step: 0.1, roughTol: 0.01, spencer: 2, spencerStep: 0.05,
+  spencerTol: 0.004, refineStep: 0.02, tol: 1e-3, maxSweeps: 300,
+});
+// Grobbewertung nach Janbu (nur in der Suche): Iteration wie Bishop; b1 des Korrekturfaktors f0 (Janbu 1973)
+const JANBU = Object.freeze({ F0: 1.5, tolerance: 1e-6, maxIterations: 100, b1: Object.freeze({ c: 0.69, phi: 0.31, cphi: 0.5 }) });
+const janbuFactor = (r, b1) => 1 + b1 * (r - 1.4 * r * r);
+
+// Höhen aller Schichtgrenzen (zwischengespeichert)
+const levelCache = new WeakMap();
+function layerLevels(layers) {
+  let out = levelCache.get(layers);
+  if (out) return out;
+  out = [];
+  layers.forEach((l, i) => {
+    for (const y of [i > 0 ? l.yTop : null, l.yBottom]) if (isNum(y) && !out.some((v) => Math.abs(v - y) <= 1e-12)) out.push(y);
+  });
+  out.sort((a, b) => a - b);
+  levelCache.set(layers, out);
+  return out;
+}
+
+// Lamellengrenzen der Fläche: n gleich breite, dazu Knoten, Geländeknicke, Schnitte mit den Schichtgrenzen und die
+// Ränder der Auflast (wie sliceBounds; in jeder Lamelle sind Gelände und Basis dann gerade)
+function polyBounds(geo, nodes, n) {
+  const x0 = nodes[0].x;
+  const x1 = nodes[nodes.length - 1].x;
+  const xs = [];
+  for (let i = 0; i <= n; i++) xs.push(x0 + ((x1 - x0) * i) / n);
+  const inner = (x) => {
+    if (isNum(x) && x > x0 + 1e-9 && x < x1 - 1e-9) xs.push(x);
+  };
+  for (const p of nodes) inner(p.x);
+  for (const p of geo.ground) inner(p.x);
+  for (const y of layerLevels(geo.layers)) {
+    for (let j = 0; j < nodes.length - 1; j++) {
+      const a = nodes[j];
+      const b = nodes[j + 1];
+      if ((a.y - y) * (b.y - y) < 0) inner(a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x));
+    }
+  }
+  if (geo.load) {
+    inner(geo.load.x1);
+    inner(geo.load.x2);
+  }
+  xs.sort((a, b) => a - b);
+  const out = [];
+  for (const x of xs) if (!out.length || Math.abs(x - out[out.length - 1]) > 1e-9) out.push(x);
+  return out;
+}
+
+// Mindestdicke des Gleitkörpers einer freien Fläche: t_min = b_min / 5 = max(0.2 m, 10 % der Höhe des niedrigsten
+// Böschungsteils) – analog zu b_min = max(1 m, 50 %). Ohne sie findet die Suche bei c = 0 eine entartete Fläche dicht
+// unter der Oberfläche (F → F_∞); das oberflächliche Abrutschen deckt schon die unendlich lange Böschung ab.
+// Fachlich zu bestätigende Annahme (08.12.2026).
+export const freeMinThickness = (geo) => (geo && isNum(geo.minWidth) && geo.minWidth > 0 ? geo.minWidth / 5 : 0);
+
+// Dicke des Gleitkörpers: grösster lotrechter Abstand Gelände − Fläche (an den Knoten und den Geländeknicken
+// dazwischen; beide sind stückweise gerade, das Maximum liegt an einem dieser Punkte)
+function polyThickness(geo, nodes) {
+  const x0 = nodes[0].x;
+  const x1 = nodes[nodes.length - 1].x;
+  let t = 0;
+  let j = 0;
+  const at = (x) => {
+    while (j < nodes.length - 2 && nodes[j + 1].x < x) j++;
+    const a = nodes[j];
+    const b = nodes[j + 1];
+    return a.y + ((x - a.x) * (b.y - a.y)) / (b.x - a.x);
+  };
+  const xs = [...nodes.map((p) => p.x), ...geo.ground.map((p) => p.x).filter((x) => x > x0 && x < x1)].sort((a, b) => a - b);
+  for (const x of xs) {
+    const g = groundY(geo.ground, x);
+    if (isNum(g)) t = Math.max(t, g - at(x));
+  }
+  return t;
+}
+
+// Regeln der Suche für die freie Fläche: b_min, t_min und die Grenzwinkel nach Rankine
+const searchRules = (geo) => ({ minWidth: geo.minWidth, minThickness: freeMinThickness(geo), rankine: true });
+
+// Ist der Polygonzug zulässig (ohne die Lamellen)? Immer: Enden auf dem Gelände, x streng steigend, |α| ≤ 85°, α nimmt
+// nach rechts nie ab, im Bild. rules (null = nur diese): minWidth (b_min), minThickness (t_min), rankine (jeder
+// Abschnitt zwischen −(45° − φ/2) und 45° + φ/2, φ der Schicht in seiner Mitte: nicht steiler als der passive bzw.
+// aktive Bruchkeil nach Rankine)
+function polyAdmissible(geo, nodes, rules = null) {
+  const k = nodes.length;
+  if (k < 2) return false;
+  const maxT = Math.tan(FREE_SURFACE.maxAlpha * DEG);
+  let prev = -Infinity;
+  for (let i = 0; i < k; i++) {
+    const p = nodes[i];
+    if (!isNum(p.x) || !isNum(p.y) || p.x < geo.xMin - 1e-9 || p.x > geo.xMax + 1e-9 || p.y < geo.yMin - 1e-9) return false;
+    if (i === 0) continue;
+    const a = nodes[i - 1];
+    const dx = p.x - a.x;
+    if (!(dx > 1e-6)) return false;
+    const t = (p.y - a.y) / dx;
+    if (Math.abs(t) > maxT) return false;
+    if (t < prev - 1e-9) return false; // Knick nach oben in den Gleitkörper
+    prev = t;
+  }
+  for (const p of [nodes[0], nodes[k - 1]]) {
+    const g = groundY(geo.ground, p.x);
+    if (!(Math.abs(g - p.y) <= 1e-6)) return false;
+  }
+  if (!rules) return true;
+  if (isNum(rules.minWidth) && nodes[k - 1].x - nodes[0].x < rules.minWidth - 1e-9) return false;
+  if (isNum(rules.minThickness) && rules.minThickness > 0 && polyThickness(geo, nodes) < rules.minThickness - 1e-9) return false;
+  if (rules.rankine && !rankineOk(geo, nodes)) return false;
+  return true;
+}
+
+// Grenzwinkel nach Rankine: kein Abschnitt steiler als der aktive Keil (45° + φ/2, Gleitkörper steigt zum Eintritt)
+// bzw. der passive Keil (45° − φ/2, Gleitkörper fällt zum Austritt); φ der Schicht in der Mitte des Abschnitts
+function rankineOk(geo, nodes) {
+  const tab = layerTable(geo.layers);
+  for (let i = 1; i < nodes.length; i++) {
+    const a = nodes[i - 1];
+    const b = nodes[i];
+    const alpha = Math.atan2(b.y - a.y, b.x - a.x) / DEG;
+    const k = layerAt(geo.layers, (a.y + b.y) / 2 + 1e-7, tab);
+    const phi = k >= 0 ? geo.layers[k].phi : 0;
+    if (alpha > 45 + phi / 2 + 1e-7 || alpha < -(45 - phi / 2) - 1e-7) return false;
+  }
+  return true;
+}
+
+// Lamellen unter dem Polygonzug (gleiche Regeln wie Bishop). → Daten für Janbu und Spencer oder null (why.reason wie
+// OWN_CIRCLE_REASONS). detail: zusätzlich die Zeilen für das Ergebnis.
+function polySlices(geo, nodes, n, detail, why = null) {
+  const xs = polyBounds(geo, nodes, n);
+  const m = xs.length - 1;
+  if (m < 1) return fail(why, 'empty');
+  const exit = nodes[0];
+  const entry = nodes[nodes.length - 1];
+  const sliver = SLIVER * (entry.x - exit.x);
+  const { ground, layers } = geo;
+  const line = geo.water && Array.isArray(geo.water.line) && geo.water.line.length >= 2 ? geo.water.line : null;
+  const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
+  const load = geo.load && isNum(geo.load.q) && geo.load.q > 0 ? geo.load : null;
+  const tab = layerTable(layers);
+
+  const d = {
+    count: 0,
+    b: new Float64Array(m), V: new Float64Array(m), u: new Float64Array(m), num: new Float64Array(m),
+    sinA: new Float64Array(m), cosA: new Float64Array(m), tanP: new Float64Array(m), c: new Float64Array(m),
+    x: new Float64Array(m), y: new Float64Array(m),
+    sumDrive: 0, sumW: 0, sumP: 0, sumU: 0, shear: false, hasC: false, hasPhi: false,
+    rows: detail ? [] : null,
+  };
+  let j = 0;
+  for (let i = 0; i < m; i++) {
+    const xL = xs[i];
+    const xR = xs[i + 1];
+    const b = xR - xL;
+    if (b <= 1e-9) continue;
+    const xM = (xL + xR) / 2;
+    while (j < nodes.length - 2 && nodes[j + 1].x <= xM) j++;
+    const A = nodes[j];
+    const B = nodes[j + 1];
+    const dx = B.x - A.x;
+    const dy = B.y - A.y;
+    const len = Math.hypot(dx, dy);
+    const s = dy / len;
+    const c = dx / len;
+    if (b / c <= sliver) continue;
+    const baseY = (x) => A.y + ((x - A.x) * dy) / dx;
+    const e = Math.min(1e-7, b * 1e-6);
+    const xa = xL + e;
+    const xb = xR - e;
+    const gL = groundY(ground, xa);
+    const gM = groundY(ground, xM);
+    const gR = groundY(ground, xb);
+    const bL = baseY(xa);
+    const bM = baseY(xM);
+    const bR = baseY(xb);
+    if (Number.isNaN(gL + gM + gR + bL + bM + bR)) return fail(why, 'other');
+    if (gL < bL - 1e-7 || gM <= bM + 1e-9 || gR < bR - 1e-7) return fail(why, 'above');
+
+    // Bodengewicht mit Gesamtwichte, Simpson über die Lamelle (wie Bishop)
+    const wL = soilColumn(layers, bL, gL, tab);
+    const wM = soilColumn(layers, bM, gM, tab);
+    const wR = soilColumn(layers, bR, gR, tab);
+    if (Number.isNaN(wL + wM + wR)) return fail(why, 'other');
+    const W = (b * (wL + 4 * wM + wR)) / 6;
+    const P = load ? load.q * Math.max(0, Math.min(xR, load.x2) - Math.max(xL, load.x1)) : 0;
+    const V = W + P;
+    if (V <= 1e-9) continue;
+
+    const k = layerAt(layers, bM + 1e-7, tab);
+    if (k < 0 || !inLayer(layers, k, bL) || !inLayer(layers, k, bR)) return fail(why, 'other');
+
+    let u = 0;
+    if (line) {
+      const yw = lineY(line, xM);
+      if (Number.isNaN(yw)) return fail(why, 'other');
+      u = gw * Math.max(0, Math.min(yw, gM) - bM);
+    }
+    const U = u * b;
+    let eff = V - U;
+    if (eff < -1e-6) return fail(why, 'water');
+    eff = Math.max(0, eff);
+
+    const lay = layers[k];
+    const tp = Math.tan(lay.phi * DEG);
+    const q = d.count;
+    d.b[q] = b;
+    d.V[q] = V;
+    d.u[q] = u;
+    d.num[q] = lay.c * b + eff * tp;
+    d.sinA[q] = s;
+    d.cosA[q] = c;
+    d.tanP[q] = tp;
+    d.c[q] = lay.c;
+    d.x[q] = xM;
+    d.y[q] = bM;
+    d.sumDrive += V * (s / c);
+    d.sumW += W;
+    d.sumP += P;
+    d.sumU += U;
+    if (lay.c > 0 || (lay.phi > 0 && eff > 0)) d.shear = true;
+    if (lay.c > 0) d.hasC = true;
+    if (lay.phi > 0) d.hasPhi = true;
+    if (detail) {
+      d.rows.push({
+        xL, xR, xM, b, yG: gM, yB: bM, h: gM - bM,
+        alpha: Math.atan2(dy, dx) / DEG, sinA: s, cosA: c, tanA: s / c,
+        W, P, u, U,
+        id: lay.id, nr: lay.nr, phi: lay.phi, c: lay.c,
+      });
+    }
+    d.count++;
+  }
+  if (d.count < 2) return fail(why, 'empty');
+  if (d.sumDrive <= 1e-9) return fail(why, 'drive');
+  return d;
+}
+
+// Grobbewertung nach Janbu (vereinfacht, korrigiert mit f0 = 1 + b1·(d/L − 1.4·(d/L)²), d/L höchstens 1/2.8, wo f0
+// am grössten ist) – nur als schnelle Zielfunktion der Grobsuche. → F oder null
+function janbuRough(d, nodes) {
+  if (!d.shear) return 0;
+  const resistAt = (F) => {
+    let sum = 0;
+    for (let i = 0; i < d.count; i++) {
+      const ma = d.cosA[i] + (d.sinA[i] * d.tanP[i]) / F;
+      if (!(ma > 1e-9) || !Number.isFinite(ma)) return -1;
+      sum += d.num[i] / (d.cosA[i] * ma);
+    }
+    return Number.isFinite(sum) && sum >= 0 ? sum : -1;
+  };
+  let F0 = JANBU.F0;
+  let converged = false;
+  for (let it = 1; it <= JANBU.maxIterations; it++) {
+    const res = resistAt(F0);
+    if (res < 0) return null;
+    const raw = res / d.sumDrive;
+    if (!Number.isFinite(raw) || raw <= 0) return null;
+    if (Math.abs(raw - F0) <= JANBU.tolerance * Math.max(1, raw)) {
+      F0 = raw;
+      converged = true;
+      break;
+    }
+    F0 = 0.5 * (F0 + raw);
+  }
+  if (!converged || resistAt(F0) < 0) return null;
+  const exit = nodes[0];
+  const entry = nodes[nodes.length - 1];
+  const cx = entry.x - exit.x;
+  const cy = entry.y - exit.y;
+  const L = Math.hypot(cx, cy);
+  let dist = 0;
+  for (const p of nodes) dist = Math.max(dist, (cy * (p.x - exit.x) - cx * (p.y - exit.y)) / L);
+  const soil = d.hasC && !d.hasPhi ? 'c' : d.hasPhi && !d.hasC ? 'phi' : 'cphi';
+  return janbuFactor(Math.min(dist / L, 1 / 2.8), JANBU.b1[soil]) * F0;
+}
+
+// Bezugspunkt der Momente: Mittelpunkt des Kreises durch Austritt, tiefsten Punkt unter der Sehne und Eintritt; ist
+// die Fläche fast eben (Radius über 10 Sehnenlängen), eine halbe Sehnenlänge über der Sehnenmitte
+function momentPoint(nodes) {
+  const a = nodes[0];
+  const c = nodes[nodes.length - 1];
+  const cx = c.x - a.x;
+  const cy = c.y - a.y;
+  const L = Math.hypot(cx, cy);
+  let dist = 0;
+  let b = null;
+  for (const p of nodes) {
+    const t = (cy * (p.x - a.x) - cx * (p.y - a.y)) / L;
+    if (t > dist) {
+      dist = t;
+      b = p;
+    }
+  }
+  const above = { x: (a.x + c.x) / 2 - (cy / L) * 0.5 * L, y: (a.y + c.y) / 2 + (cx / L) * 0.5 * L };
+  if (!b || dist < 1e-6 * L) return above;
+  const det = 2 * (a.x * (b.y - c.y) + b.x * (c.y - a.y) + c.x * (a.y - b.y));
+  if (Math.abs(det) < 1e-12) return above;
+  const a2 = a.x * a.x + a.y * a.y;
+  const b2 = b.x * b.x + b.y * b.y;
+  const c2 = c.x * c.x + c.y * c.y;
+  const x = (a2 * (b.y - c.y) + b2 * (c.y - a.y) + c2 * (a.y - b.y)) / det;
+  const y = (a2 * (c.x - b.x) + b2 * (a.x - c.x) + c2 * (b.x - a.x)) / det;
+  return Math.hypot(x - a.x, y - a.y) > 10 * L ? above : { x, y };
+}
+
+// Spencer für die Lamellen d: Lösung (F, θ) mit F_f(θ) = F_m(θ) bis auf tolerance (relativ). guess: { F, theta [rad] }
+// als Start (Suche).
+// → { F, theta [rad], Ff, Fm, point, iterations: [{ theta [rad], Ff, Fm }] (in Rechenreihenfolge, die letzte Zeile ist
+// die Lösung), tension: { N, E, ok } } oder null (why.reason 'mAlpha' | 'iteration' | 'tension'). Gibt es mehrere
+// Lösungen, gilt die mit θ am nächsten beim Start (θ0 = 0 bzw. guess.theta); mit check (Zug, tensionAt): verletzt diese die
+// Grenzen oder ist θ < 0, gilt die zulässige mit dem kleinsten Zug, sonst keine ('tension').
+function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.tolerance, check = false) {
+  const n = d.count;
+  const { sinA, cosA, tanP, b, V, u, c } = d;
+  // Zähler ohne 1/F und Antrieb: A_i = c·l + (V·cos α − u·l)·tan φ, D_i = V·sin α (l = b / cos α)
+  const A = new Float64Array(n);
+  const D = new Float64Array(n);
+  for (let i = 0; i < n; i++) {
+    const l = b[i] / cosA[i];
+    A[i] = c[i] * l + (V[i] * cosA[i] - u[i] * l) * tanP[i];
+    D[i] = V[i] * sinA[i];
+  }
+  const point = momentPoint(nodes);
+  const eps = SPENCER.minDen;
+  const C = new Float64Array(n);
+  const T = new Float64Array(n);
+  const arm = new Float64Array(n);
+  let theta = NaN;
+  // Werte für θ: C = cos(α − θ), T = sin(α − θ)·tan φ, arm = (x − x_0)·sin θ − (y − y_0)·cos θ; zulässiger Bereich von
+  // r = 1/F, in dem alle m_θ = C + T·r > eps
+  let rLo = 0;
+  let rHi = Infinity;
+  const setTheta = (th) => {
+    theta = th;
+    const ct = Math.cos(th);
+    const st = Math.sin(th);
+    rLo = 1e-4;
+    rHi = 1e4;
+    for (let i = 0; i < n; i++) {
+      const ci = cosA[i] * ct + sinA[i] * st;
+      const si = sinA[i] * ct - cosA[i] * st;
+      C[i] = ci;
+      T[i] = si * tanP[i];
+      arm[i] = (d.x[i] - point.x) * st - (d.y[i] - point.y) * ct;
+      if (T[i] === 0) {
+        if (!(ci > eps)) return false;
+      } else if (T[i] > 0) {
+        if (!(ci > eps)) rLo = Math.max(rLo, (eps - ci) / T[i]);
+      } else if (ci > eps) {
+        rHi = Math.min(rHi, (ci - eps) / -T[i]);
+      } else {
+        return false;
+      }
+    }
+    return rLo < rHi;
+  };
+  // Σ w_i·Q_i und Ableitung nach r = 1/F; Q_i = (A_i·r − D_i) / (C_i + T_i·r)
+  const sumAt = (r, moment) => {
+    let s = 0;
+    let ds = 0;
+    for (let i = 0; i < n; i++) {
+      const den = C[i] + T[i] * r;
+      const w = moment ? arm[i] : 1;
+      s += (w * (A[i] * r - D[i])) / den;
+      ds += (w * (A[i] * C[i] + D[i] * T[i])) / (den * den);
+    }
+    return [s, ds];
+  };
+  // Nullstelle in r im zulässigen Bereich, nahe bei r0: Vorzeichenwechsel auf einem log. Raster suchen (der nächste zu
+  // r0), dann Newton mit Einschachteln
+  const root = (moment, r0) => {
+    const lo = rLo * (1 + 1e-9) + 1e-12;
+    const hi = Number.isFinite(rHi) ? rHi * (1 - 1e-9) : 1e4;
+    if (!(hi > lo)) return null;
+    let a = null;
+    let bb = null;
+    const start = Math.min(hi, Math.max(lo, r0));
+    const [f0] = sumAt(start, moment);
+    if (!Number.isFinite(f0)) return null;
+    if (f0 === 0) return start;
+    // vom Start aus nach beiden Seiten in Faktoren 1.5 gehen, bis das Vorzeichen wechselt
+    let up = start;
+    let dn = start;
+    let fUp = f0;
+    let fDn = f0;
+    for (let k = 0; k < 60 && a === null; k++) {
+      if (up < hi) {
+        const nx = Math.min(hi, up * 1.5);
+        const [fn] = sumAt(nx, moment);
+        if (Number.isFinite(fn) && fn * fUp <= 0) [a, bb] = [up, nx];
+        up = nx;
+        fUp = fn;
+      }
+      if (a === null && dn > lo) {
+        const nx = Math.max(lo, dn / 1.5);
+        const [fn] = sumAt(nx, moment);
+        if (Number.isFinite(fn) && fn * fDn <= 0) [a, bb] = [nx, dn];
+        dn = nx;
+        fDn = fn;
+      }
+      if (up >= hi && dn <= lo) break;
+    }
+    if (a === null) return null;
+    let [fa] = sumAt(a, moment);
+    let r = (a + bb) / 2;
+    for (let it = 0; it < 100; it++) {
+      const [f, df] = sumAt(r, moment);
+      if (!Number.isFinite(f)) return null;
+      if (f === 0) return r;
+      if (f * fa < 0) bb = r;
+      else {
+        a = r;
+        fa = f;
+      }
+      let next = r - f / df;
+      if (!(next > Math.min(a, bb) && next < Math.max(a, bb)) || !Number.isFinite(next)) next = (a + bb) / 2;
+      if (Math.abs(next - r) <= 1e-14 * Math.max(1, r)) return next;
+      r = next;
+    }
+    return r;
+  };
+  const iterations = [];
+  // F_f und F_m für θ (null, wenn es für dieses θ keine gibt)
+  const at = (th, F0) => {
+    if (!setTheta(th)) return null;
+    const r0 = 1 / F0;
+    const rf = root(false, r0);
+    if (rf === null) return null;
+    const rm = root(true, rf);
+    if (rm === null) return null;
+    const p = { theta: th, Ff: 1 / rf, Fm: 1 / rm };
+    p.g = p.Fm - p.Ff;
+    iterations.push({ theta: th, Ff: p.Ff, Fm: p.Fm });
+    return p;
+  };
+  // Zug in einer Lösung p (Duncan & Wright): N′ = V·cos α − Q·sin(α − θ) − u·l je Basis, E = Z·cos θ an den inneren
+  // Grenzen. N = Σ (negative N′) / Σ (positive N′), E = −E_min / E_max (0 ohne negative E); ok: N ≤ SPENCER.tensionN und
+  // E ≤ SPENCER.tensionE
+  const tensionAt = (p) => {
+    setTheta(p.theta);
+    const r = 1 / p.Ff;
+    const ct = Math.cos(p.theta);
+    const st = Math.sin(p.theta);
+    let Z = 0;
+    let neg = 0;
+    let pos = 0;
+    let Emin = Infinity;
+    let Emax = -Infinity;
+    for (let i = 0; i < n; i++) {
+      const Q = (A[i] * r - D[i]) / (C[i] + T[i] * r);
+      const Ne = V[i] * cosA[i] - Q * (sinA[i] * ct - cosA[i] * st) - (u[i] * b[i]) / cosA[i];
+      if (Ne < 0) neg -= Ne;
+      else pos += Ne;
+      Z += Q;
+      if (i < n - 1) {
+        Emin = Math.min(Emin, Z * ct);
+        Emax = Math.max(Emax, Z * ct);
+      }
+    }
+    const N = pos > 0 ? neg / pos : neg > 0 ? Infinity : 0;
+    const E = !(Emin < 0) ? 0 : Emax > 0 ? -Emin / Emax : Infinity;
+    return { N, E, ok: N <= SPENCER.tensionN && E <= SPENCER.tensionE };
+  };
+  const tMax = SPENCER.maxTheta * DEG;
+  const done = (p) => Math.abs(p.g) <= tolerance * Math.max(1, Math.abs(p.Ff));
+  const F0 = guess && isNum(guess.F) && guess.F > 0 ? guess.F : 1.5;
+  const th0 = guess && isNum(guess.theta) ? Math.max(-tMax, Math.min(tMax, guess.theta)) : 0;
+  // 1. Sekante ab θ0 und θ0 + 2°; Einschachteln, sobald das Vorzeichen von g wechselt
+  let p = at(th0, F0);
+  let found = p && done(p) ? p : null;
+  let q = p && !found ? at(Math.min(tMax, th0 + 2 * DEG) === th0 ? th0 - 2 * DEG : Math.min(tMax, th0 + 2 * DEG), p.Ff) : null;
+  let lo = null;
+  let hi = null;
+  const bracket = (x, y) => {
+    if (x && y && x.g * y.g < 0) [lo, hi] = x.theta < y.theta ? [x, y] : [y, x];
+  };
+  bracket(p, q);
+  for (let it = 0; !found && p && q && it < SPENCER.maxIterations; it++) {
+    if (done(q)) {
+      found = q;
+      break;
+    }
+    let th = q.theta - (q.g * (q.theta - p.theta)) / (q.g - p.g);
+    if (lo && !(th > lo.theta && th < hi.theta)) th = (lo.theta + hi.theta) / 2;
+    if (!Number.isFinite(th) || Math.abs(th) > tMax) break;
+    if (Math.abs(th - q.theta) <= 1e-12) {
+      found = q;
+      break;
+    }
+    const r = at(th, q.Ff);
+    if (!r) break;
+    p = q;
+    q = r;
+    if (lo) {
+      if (r.g * lo.g < 0) hi = r;
+      else lo = r;
+    } else bracket(p, q);
+  }
+  // θ abtasten (Schritt SPENCER.scan): alle Vorzeichenwechsel von F_m − F_f, nach dem Abstand zu θ0 geordnet
+  const scanPairs = () => {
+    const pts = [];
+    for (let th = -SPENCER.maxTheta; th <= SPENCER.maxTheta + 1e-9; th += SPENCER.scan) {
+      const r = at(th * DEG, F0);
+      if (r) pts.push(r);
+    }
+    const pairs = [];
+    for (let k = 1; k < pts.length; k++) {
+      const x = pts[k - 1];
+      const y = pts[k];
+      if (x.g * y.g <= 0 && Math.abs(y.theta - x.theta) <= SPENCER.scan * DEG * 1.01) {
+        pairs.push({ x, y, dist: Math.min(Math.abs(x.theta - th0), Math.abs(y.theta - th0)) });
+      }
+    }
+    return pairs.sort((u1, u2) => u1.dist - u2.dist || u1.x.theta - u2.x.theta);
+  };
+  // Lösung im Intervall eines Vorzeichenwechsels (Illinois-ähnlich: Sekante im Intervall, sonst Mitte)
+  const refine = (pair) => {
+    let a1 = pair.x;
+    let b1 = pair.y;
+    if (done(a1)) return a1;
+    if (done(b1)) return b1;
+    for (let it = 0; it < SPENCER.maxIterations; it++) {
+      let th = a1.theta - (a1.g * (b1.theta - a1.theta)) / (b1.g - a1.g);
+      if (!(th > a1.theta && th < b1.theta)) th = (a1.theta + b1.theta) / 2;
+      const r = at(th, (a1.Ff + b1.Ff) / 2);
+      if (!r) return null;
+      if (done(r) || b1.theta - a1.theta <= 1e-12) return r;
+      if (r.g * a1.g < 0) b1 = r;
+      else a1 = r;
+    }
+    return null;
+  };
+  // 2. sonst den Vorzeichenwechsel nächst θ0 einschachteln
+  let pairs = null;
+  if (!found) {
+    pairs = scanPairs();
+    if (pairs.length) found = refine(pairs[0]);
+  }
+  const usable = (q0) => q0 && q0.Ff > 0 && Number.isFinite(q0.Ff);
+  if (!usable(found)) return fail(why, iterations.length ? 'iteration' : 'mAlpha');
+  // 3. mit Zugprüfung (check): verletzt die Lösung die Grenzen oder ist θ < 0, gilt unter allen Lösungen (Abtasten) die
+  // zulässige mit dem kleinsten Zug (Mass: max(N / tensionN, E / tensionE)), sonst keine. Am Bishop-Kreis hat Spencer oft
+  // zwei Lösungen; die mit θ < 0 hat stets viel Zug (N′ 8–14 %, E 73–134 %), die mit θ > 0 wenig (Messung 08.12.2026).
+  let tension = tensionAt(found);
+  if (check && (!tension.ok || found.theta < 0)) {
+    const measure = (t) => Math.max(t.N / SPENCER.tensionN, t.E / SPENCER.tensionE);
+    let best = tension.ok ? { r: found, t: tension } : null;
+    for (const pair of pairs || scanPairs()) {
+      const r = refine(pair);
+      if (!usable(r) || Math.abs(r.theta - found.theta) <= 1e-6) continue;
+      const t = tensionAt(r);
+      if (t.ok && (!best || measure(t) < measure(best.t))) best = { r, t };
+    }
+    if (!best) return fail(why, 'tension');
+    found = best.r;
+    tension = best.t;
+  }
+  // die letzte Zeile der Iteration ist die Lösung (nach dem Abtasten nicht immer der zuletzt gerechnete Punkt)
+  const lastRow = iterations[iterations.length - 1];
+  if (lastRow.theta !== found.theta) iterations.push({ theta: found.theta, Ff: found.Ff, Fm: found.Fm });
+  // Lösung: θ und F = F_f(θ) (F_m stimmt bis auf die Toleranz überein)
+  setTheta(found.theta);
+  return { F: found.Ff, theta: found.theta, Ff: found.Ff, Fm: found.Fm, point, iterations, A, D, C, T, arm, tension };
+}
+
+// Gleitkörper über dem Polygonzug nach Spencer: Schema Free (ohne start, search und design). null = ungültig
+// (why.reason wie OWN_CIRCLE_REASONS). guess wie spencerSolve.
+function polyBody(geo, nodes, n, detail, guess = null, why = null, check = false) {
+  const d = polySlices(geo, nodes, n, detail, why);
+  if (!d) return null;
+  if (!d.shear) return fail(why, 'drive');
+  const sol = spencerSolve(d, nodes, guess, why, detail ? SPENCER.tolerance : SPENCER.searchTolerance, check);
+  if (!sol) return null;
+  if (!detail) return { F: sol.F, theta: sol.theta };
+  const { F, theta } = sol;
+  const r = 1 / F;
+  const ct = Math.cos(theta);
+  const st = Math.sin(theta);
+  let Z = 0;
+  let sumQ = 0;
+  let sumM = 0;
+  let neg = 0;
+  let pos = 0;
+  const exit = nodes[0];
+  const entry = nodes[nodes.length - 1];
+  const interslice = [{ x: exit.x, Z: 0, E: 0, X: 0 }];
+  const slices = d.rows.map((row, i) => {
+    const den = sol.C[i] + sol.T[i] * r;
+    const Q = (sol.A[i] * r - sol.D[i]) / den;
+    sumQ += Q;
+    sumM += Q * sol.arm[i];
+    Z += Q;
+    interslice.push({ x: row.xR, Z, E: Z * ct, X: Z * st });
+    const l = row.b / row.cosA;
+    // Normalkraft und Schubkraft an der Basis aus dem Gleichgewicht der Lamelle (mit Q)
+    const sinAT = row.sinA * ct - row.cosA * st;
+    const N = d.V[i] * row.cosA - Q * sinAT;
+    const S = d.V[i] * row.sinA + Q * sol.C[i];
+    const Neff = N - row.u * l;
+    if (Neff < 0) neg -= Neff;
+    else pos += Neff;
+    return {
+      i: i + 1, xL: row.xL, xR: row.xR, xM: row.xM, b: row.b, yG: row.yG, yB: row.yB, h: row.h,
+      xB: row.xM,
+      alpha: row.alpha, sinA: row.sinA, cosA: row.cosA, tanA: row.tanA,
+      W: row.W, P: row.P, u: row.u, U: row.U,
+      id: row.id, nr: row.nr, phi: row.phi, c: row.c,
+      l, resist: sol.A[i], drive: sol.D[i], den, Q, N, S, Neff,
+    };
+  });
+  // Zug: Σ negative und positive N′ der Basen, kleinstes und grösstes E an den inneren Grenzen (wie tensionAt)
+  const inner = interslice.slice(1, -1).map((z) => z.E);
+  const Emin = inner.length ? Math.min(...inner) : 0;
+  const Emax = inner.length ? Math.max(...inner) : 0;
+  const tN = pos > 0 ? neg / pos : neg > 0 ? Infinity : 0;
+  const tE = !(Emin < 0) ? 0 : Emax > 0 ? -Emin / Emax : Infinity;
+  const tension = {
+    negN: neg, posN: pos, N: tN, Emin, Emax, E: tE, limitN: SPENCER.tensionN, limitE: SPENCER.tensionE,
+    ok: tN <= SPENCER.tensionN && tE <= SPENCER.tensionE,
+  };
+  // Restsummen: Kräfte Σ Q (= Z am Eintritt) und Momente um den Bezugspunkt
+  return {
+    method: 'spencer', F, theta: theta / DEG,
+    nodes: nodes.map((p) => ({ x: p.x, y: p.y })),
+    entry: { x: entry.x, y: entry.y }, exit: { x: exit.x, y: exit.y }, width: entry.x - exit.x,
+    thickness: polyThickness(geo, nodes), minThickness: freeMinThickness(geo),
+    point: { x: sol.point.x, y: sol.point.y },
+    slices, interslice,
+    iterations: sol.iterations.map((it) => ({ theta: it.theta / DEG, Ff: it.Ff, Fm: it.Fm })),
+    residuals: { force: sumQ, moment: sumM },
+    tension,
+    sums: { W: d.sumW, P: d.sumP, U: d.sumU, V: d.sumW + d.sumP },
+  };
+}
+
+// Spencer für einen gegebenen Polygonzug (Knoten von links nach rechts, Enden auf dem Gelände): Schema Free ohne start,
+// search und design, null wenn unzulässig oder ungültig. options: { slices, anyWidth (ohne die Regeln der Suche: b_min,
+// t_min, Grenzwinkel nach Rankine, Zug), why ({ reason }) }
+export function analysePolyline(geo, nodes, options = {}) {
+  const o = options && typeof options === 'object' ? options : {};
+  if (!geo || !Array.isArray(geo.ground) || !Array.isArray(geo.layers) || !geo.layers.length || !Array.isArray(nodes)) return null;
+  const pts = nodes.map((p) => ({ x: p && p.x, y: p && p.y }));
+  const why = o.why && typeof o.why === 'object' ? o.why : null;
+  if (why) why.reason = null;
+  if (!polyAdmissible(geo, pts, o.anyWidth ? null : searchRules(geo))) return fail(why, 'input');
+  return polyBody(geo, pts, slicing(o).n, true, null, why, !o.anyWidth);
+}
+
+// Kreisbogen (Mittelpunkt, R) zwischen den Geländepunkten left und right als Polygonzug mit segs gleichen Winkelteilen
+function circleNodes(geo, xc, yc, R, left, right, segs) {
+  if (!left || !right || !(right.x > left.x)) return null;
+  const t0 = Math.atan2(left.x - xc, yc - left.y);
+  const t1 = Math.atan2(right.x - xc, yc - right.y);
+  const nodes = [{ x: left.x, y: groundY(geo.ground, left.x) }];
+  for (let k = 1; k < segs; k++) {
+    const t = t0 + ((t1 - t0) * k) / segs;
+    nodes.push({ x: xc + R * Math.sin(t), y: yc - R * Math.cos(t) });
+  }
+  nodes.push({ x: right.x, y: groundY(geo.ground, right.x) });
+  return nodes;
+}
+
+// Jeden Abschnitt in gleiche Teile, zusammen etwa segs Abschnitte (mindestens einer je Abschnitt)
+function resample(nodes, segs) {
+  const lens = [];
+  for (let i = 1; i < nodes.length; i++) lens.push(Math.hypot(nodes[i].x - nodes[i - 1].x, nodes[i].y - nodes[i - 1].y));
+  const total = lens.reduce((a, b) => a + b, 0);
+  const out = [{ x: nodes[0].x, y: nodes[0].y }];
+  lens.forEach((len, i) => {
+    const a = nodes[i];
+    const b = nodes[i + 1];
+    const parts = Math.max(1, Math.round((len / total) * segs));
+    for (let k = 1; k <= parts; k++) {
+      out.push(k === parts ? { x: b.x, y: b.y } : { x: a.x + ((b.x - a.x) * k) / parts, y: a.y + ((b.y - a.y) * k) / parts });
+    }
+  });
+  return out;
+}
+
+// Erster Punkt, an dem die Gerade ab (x0, y0) mit Steigung slope in Richtung dir (+1 nach rechts, −1 nach links)
+// das Gelände erreicht (der Startpunkt liegt im Boden); null, wenn sie es im Bild nicht erreicht
+function rayToGround(geo, x0, y0, slope, dir) {
+  const f = (x) => groundY(geo.ground, x) - (y0 + Math.abs(x - x0) * slope);
+  const xs = geo.ground.map((p) => p.x).filter((x) => (dir > 0 ? x > x0 + 1e-9 : x < x0 - 1e-9));
+  xs.sort((a, b) => (dir > 0 ? a - b : b - a));
+  let xa = x0;
+  let fa = f(x0);
+  if (!(fa > 0)) return null;
+  for (const xb of xs) {
+    const fb = f(xb);
+    if (fb <= 0) {
+      const x = xa + ((xb - xa) * fa) / (fa - fb);
+      return { x, y: groundY(geo.ground, x) };
+    }
+    xa = xb;
+    fa = fb;
+  }
+  return null;
+}
+
+// Kleinster bzw. grösster Reibungswinkel der Schichten zwischen den Höhen y0 und y1
+function phiRange(layers, y0, y1) {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (const l of layers) {
+    const top = isNum(l.yTop) ? l.yTop : Infinity;
+    const bottom = isNum(l.yBottom) ? l.yBottom : -Infinity;
+    if (top > Math.min(y0, y1) + 1e-9 && bottom < Math.max(y0, y1) - 1e-9) {
+      lo = Math.min(lo, l.phi);
+      hi = Math.max(hi, l.phi);
+    }
+  }
+  return Number.isFinite(lo) ? [lo, hi] : [0, 0];
+}
+
+// Zusammengesetzte Startflächen in der Höhe y: hinten unter dem aktiven Winkel 45° + φ/2 von der Krone hinunter,
+// gerade auf y, vorne unter dem passiven Winkel 45° − φ/2 zum Gelände vor dem Fuss bzw. – liegt y über dem Fuss –
+// waagrecht bis zur Böschung (φ: kleinster bzw. grösster Wert der durchquerten Schichten, damit die Grenzwinkel nach
+// Rankine eingehalten sind). Höhen: jede Schichtgrenze unter der Krone (kind 'layer'; Basis in der Schicht darüber,
+// z. B. einer weichen Schicht) und, wo dort keine Grenze liegt, die Höhe des Fusses und die Mitte zwischen Fuss und
+// y_min (kind 'rankine'). Je Höhe einige Lagen der Ecken; die beste gültige zählt.
+function layerStarts(geo, evaluate, segs) {
+  const out = [];
+  const L = geo.L;
+  const levels = [];
+  geo.layers.forEach((lay) => {
+    const y = lay.yBottom;
+    if (isNum(y) && y < geo.H - 1e-6 && y >= geo.yMin + 1e-9) levels.push({ y, kind: 'layer', layer: lay.nr });
+  });
+  for (const y of [geo.toe.y, (geo.toe.y + geo.yMin) / 2]) {
+    if (y >= geo.yMin + 1e-9 && !levels.some((l) => Math.abs(l.y - y) <= 0.05 * geo.H)) levels.push({ y, kind: 'rankine', layer: null });
+  }
+  for (const level of levels) {
+    const { y } = level;
+    const ta = Math.tan(Math.min(80, 45 + phiRange(geo.layers, y, geo.H)[0] / 2) * DEG);
+    const tp = Math.tan(Math.max(10, 45 - phiRange(geo.layers, y, Math.max(y, geo.toe.y))[1] / 2) * DEG);
+    let best = null;
+    const tryNodes = (raw) => {
+      if (!raw) return;
+      const nodes = resample(raw, segs);
+      const c = evaluate(nodes);
+      if (c && (!best || c.F < best.F - 1e-12)) best = c;
+    };
+    const backs = [-0.25 * L, 0, 0.25 * L];
+    if (y < geo.toe.y - 1e-9) {
+      for (const x2 of [-L, -0.75 * L, -0.5 * L]) {
+        const front = rayToGround(geo, x2, y, tp, -1);
+        if (!front) continue;
+        for (const x1 of backs) {
+          if (!(x1 > x2 + 1e-6)) continue;
+          const back = rayToGround(geo, x1, y, ta, 1);
+          if (back) tryNodes([front, { x: x2, y }, { x: x1, y }, back]);
+        }
+      }
+    } else {
+      // Schnitt von y mit der Böschung: vom Fuss nach rechts der erste Geländepunkt auf dieser Höhe, hinter dem das
+      // Gelände steigt (auf Höhe einer Berme deren inneres Ende)
+      let xf = null;
+      const g = geo.ground;
+      for (let k = 0; k < g.length - 1 && xf === null; k++) {
+        const a = g[k];
+        const b = g[k + 1];
+        if (a.x < geo.toe.x - 1e-9 || !(b.y > y + 1e-9 && a.y <= y + 1e-9)) continue;
+        xf = a.y >= y - 1e-9 ? a.x : a.x + ((y - a.y) / (b.y - a.y)) * (b.x - a.x);
+      }
+      if (xf === null) continue;
+      for (const x1 of backs) {
+        if (!(x1 > xf + 0.1)) continue;
+        const back = rayToGround(geo, x1, y, ta, 1);
+        if (back) tryNodes([{ x: xf, y: groundY(geo.ground, xf) }, { x: x1, y }, back]);
+      }
+    }
+    if (best) out.push({ ...best, kind: level.kind, level: y, layer: level.layer });
+  }
+  return out;
+}
+
+// Suche der massgebenden freien Gleitfläche (deterministisch):
+//   1. Startflächen: der gesuchte Bishop-Kreis als Polygonzug (circle), die Enden der übrigen Verfeinerungen der
+//      Kreissuche (grid; von beiden zusammen die besten FREE_SEARCH.circles), je Schichtgrenze eine zusammengesetzte
+//      Fläche (layer, layerStarts), ebenso in der Höhe des Fusses und halb so tief wie y_min, wo dort keine Grenze
+//      liegt (rankine), und die ebene Gleitfuge des Starrkörpers (wedge), je mit FREE_SEARCH.segments Abschnitten;
+//      eine Startfläche dünner als t_min wird mit tiefer gesetzten inneren Knoten auf t_min gebracht. Startflächen,
+//      die eine Regel verletzen (z. B. ein steiler Kreis über die Grenzwinkel nach Rankine), fallen weg.
+//   2. Grobsuche je Startfläche mit Janbu (schnell): Mustersuche – Aus- und Eintritt entlang des Geländes (dazu
+//      probeweise auf den nächsten Geländeknick), innere Knoten lotrecht und waagrecht (dazu probeweise auf eine
+//      Schichtgrenze), alle inneren Knoten zusammen lotrecht; je Schritt ± s (Start step·D), besser → übernehmen, sonst
+//      s halbieren bis unter roughTol·D.
+//   3. Feinsuche mit Spencer: die FREE_SEARCH.spencer besten Enden der Grobsuche, dazu der gesuchte Kreis und die
+//      Flächen entlang der Schichtgrenzen (layer; als Startflächen); Mustersuche wie oben ab spencerStep·D bis unter
+//      spencerTol·D mit F nach Spencer (Toleranz SPENCER.searchTolerance).
+//   4. Die besten FREE_SEARCH.refineBest Flächen verfeinern (jeden Abschnitt halbieren, bis es mindestens refine
+//      Abschnitte sind) und ab refineStep·D bis unter tol·D weiter suchen.
+//   Massgebend ist die kleinste Sicherheit F nach Spencer; gleiche F → die frühere Fläche.
+// options: { slices, circle (Circle der Suche), circles ([{ xc, yc, R, left, right }]), wedge (Wedge), search (Werte
+// von FREE_SEARCH ersetzen, nur für Tests) }
+// → Free mit start und search, oder null
+export function searchFreeSurface(geo, options = {}) {
+  if (!geo || !isNum(geo.H) || !isNum(geo.L) || !isNum(geo.yMin) || !Array.isArray(geo.ground) || geo.ground.length < 2 || !Array.isArray(geo.layers) || !geo.layers.length) return null;
+  const o = options && typeof options === 'object' ? options : {};
+  const cfg = { ...FREE_SEARCH };
+  if (o.search && typeof o.search === 'object') {
+    for (const key of Object.keys(FREE_SEARCH)) if (isNum(o.search[key]) && o.search[key] >= 0) cfg[key] = o.search[key];
+  }
+  const n = slicing(o).n;
+  const D = searchBox(geo).D;
+  const quantum = 1e-7 * D;
+  const segs = Math.max(2, Math.round(cfg.segments));
+  const tMin = freeMinThickness(geo);
+  const rules = searchRules(geo);
+  const keyOf = (nodes) => {
+    let key = '';
+    for (const p of nodes) key += `${Math.round(p.x / quantum)},${Math.round(p.y / quantum)};`;
+    return key;
+  };
+  const count = { tested: 0, valid: 0, spencerTested: 0, spencerValid: 0 };
+  // Grobbewertung nach Janbu
+  const rough = new Map();
+  const evaluate = (nodes) => {
+    const key = keyOf(nodes);
+    if (rough.has(key)) return rough.get(key);
+    count.tested++;
+    let cand = null;
+    if (polyAdmissible(geo, nodes, rules)) {
+      const d = polySlices(geo, nodes, n, false);
+      const F = d ? janbuRough(d, nodes) : null;
+      if (isNum(F)) {
+        count.valid++;
+        cand = { F, nodes };
+      }
+    }
+    rough.set(key, cand);
+    return cand;
+  };
+  // Bewertung nach Spencer (guess: F und θ der Fläche, von der aus gesucht wird)
+  const fine = new Map();
+  const evaluateSpencer = (nodes, guess = null) => {
+    const key = keyOf(nodes);
+    if (fine.has(key)) return fine.get(key);
+    count.spencerTested++;
+    let cand = null;
+    if (polyAdmissible(geo, nodes, rules)) {
+      const body = polyBody(geo, nodes, n, false, guess, null, true);
+      if (body) {
+        count.spencerValid++;
+        cand = { F: body.F, theta: body.theta, nodes };
+      }
+    }
+    fine.set(key, cand);
+    return cand;
+  };
+
+  // 1. Startflächen; zu dünne (z. B. flache Kreise oder die Gleitfuge bei c = 0 an der Grenze θ → β): innere Knoten
+  // lotrecht tiefer setzen, bis die Dicke t_min erreicht (die Neigung nimmt dabei weiter nie ab)
+  const thicken = (nodes) => {
+    let out = nodes;
+    for (let k = 0; k < 4 && out.length > 2; k++) {
+      const t = polyThickness(geo, out);
+      if (!(t < tMin)) break;
+      const dy = (tMin - t) * 1.001 + 1e-6;
+      out = out.map((q, i) => (i === 0 || i === out.length - 1 ? q : { x: q.x, y: q.y - dy }));
+    }
+    return out;
+  };
+  const evaluateStart = (nodes) => evaluate(thicken(nodes));
+  const pool = [];
+  const add = (kind, nodes) => {
+    if (!nodes) return;
+    const c = evaluateStart(nodes);
+    if (c) pool.push({ ...c, kind });
+  };
+  const circle = o.circle && o.circle.center && isNum(o.circle.R) ? o.circle : null;
+  if (circle) add('circle', circleNodes(geo, circle.center.x, circle.center.y, circle.R, circle.exit, circle.entry, segs));
+  for (const k of Array.isArray(o.circles) ? o.circles : []) {
+    if (k && isNum(k.xc) && isNum(k.yc) && isNum(k.R)) add('grid', circleNodes(geo, k.xc, k.yc, k.R, k.left, k.right, segs));
+  }
+  const wedge = o.wedge && o.wedge.exit && isNum(o.wedge.exit.x) ? o.wedge : null;
+  if (wedge) add('wedge', resample([{ x: geo.toe.x, y: geo.toe.y }, { x: wedge.exit.x, y: groundY(geo.ground, wedge.exit.x) }], segs));
+  const fromCircles = pool.filter((p) => p.kind === 'circle' || p.kind === 'grid').map((p, i) => ({ p, i }))
+    .sort((a, b) => a.p.F - b.p.F || a.i - b.i).slice(0, Math.round(cfg.circles)).map((x) => x.p);
+  const layered = layerStarts(geo, evaluateStart, segs);
+  const starts = [...fromCircles, ...layered, ...pool.filter((p) => p.kind === 'wedge')];
+  if (!starts.length) return null;
+
+  // Mustersuche ab start mit Schritt s0 bis unter stop; value(nodes, cur) bewertet eine Fläche (null = unzulässig)
+  const knick = geo.ground.map((p) => p.x);
+  const levels = layerLevels(geo.layers);
+  const onGround = (x) => ({ x, y: groundY(geo.ground, x) });
+  const descend = (start, s0, stop, value) => {
+    let cur = start;
+    let s = s0;
+    let improved = false;
+    const attempt = (nodes) => {
+      const c = value(nodes, cur);
+      if (c && c.F < cur.F - 1e-12) {
+        cur = { ...cur, ...c };
+        improved = true;
+        return true;
+      }
+      return false;
+    };
+    const replace = (i, p) => cur.nodes.map((q, k) => (k === i ? p : q));
+    for (let sweep = 0; sweep < cfg.maxSweeps; sweep++) {
+      improved = false;
+      const last = cur.nodes.length - 1;
+      for (let i = 0; i <= last; i++) {
+        const p = cur.nodes[i];
+        if (i === 0 || i === last) {
+          if (!attempt(replace(i, onGround(p.x + s)))) attempt(replace(i, onGround(p.x - s)));
+          const px = cur.nodes[i].x;
+          let near = null;
+          for (const kx of knick) if (Math.abs(kx - px) <= s && Math.abs(kx - px) > 1e-12 && (near === null || Math.abs(kx - px) < Math.abs(near - px))) near = kx;
+          if (near !== null) attempt(replace(i, onGround(near)));
+          continue;
+        }
+        if (!attempt(replace(i, { x: p.x, y: p.y + s }))) attempt(replace(i, { x: p.x, y: p.y - s }));
+        const q = cur.nodes[i];
+        if (!attempt(replace(i, { x: q.x + s, y: q.y }))) attempt(replace(i, { x: q.x - s, y: q.y }));
+        const r = cur.nodes[i];
+        for (const y of levels) if (Math.abs(y - r.y) <= s && Math.abs(y - r.y) > 1e-12) attempt(replace(i, { x: r.x, y }));
+      }
+      const shift = (dy) => cur.nodes.map((q, k) => (k === 0 || k === cur.nodes.length - 1 ? q : { x: q.x, y: q.y + dy }));
+      if (!attempt(shift(-s))) attempt(shift(s));
+      if (improved) continue;
+      s /= 2;
+      if (s < stop) break;
+    }
+    return cur;
+  };
+  const byJanbu = (nodes) => evaluate(nodes);
+  const bySpencer = (nodes, cur) => evaluateSpencer(nodes, { F: cur.F, theta: cur.theta });
+
+  // 2. Grobsuche mit Janbu
+  const ends = starts.map((start, order) => ({ ...descend(start, cfg.step * D, cfg.roughTol * D, byJanbu), kind: start.kind, order }));
+  ends.sort((a, b) => a.F - b.F || a.order - b.order);
+
+  // 3. Feinsuche mit Spencer: beste Enden der Grobsuche, gesuchter Kreis, Flächen entlang der Schichtgrenzen
+  const candidates = [];
+  const seen = new Set();
+  const take = (c) => {
+    const key = keyOf(c.nodes);
+    if (seen.has(key)) return;
+    seen.add(key);
+    candidates.push(c);
+  };
+  ends.slice(0, Math.round(cfg.spencer)).forEach(take);
+  starts.forEach((s, order) => {
+    if (s.kind === 'circle' || s.kind === 'layer') take({ ...s, order });
+  });
+  const tuned = [];
+  candidates.forEach((c, k) => {
+    const first = evaluateSpencer(c.nodes);
+    if (!first) return;
+    const end = descend({ ...c, ...first }, cfg.spencerStep * D, cfg.spencerTol * D, bySpencer);
+    tuned.push({ ...end, kind: c.kind, order: k });
+  });
+  if (!tuned.length) return null;
+  tuned.sort((a, b) => a.F - b.F || a.order - b.order);
+
+  // 4. Die besten Flächen verfeinern und weiter suchen
+  let best = tuned[0];
+  for (const end of tuned.slice(0, Math.max(1, Math.round(cfg.refineBest)))) {
+    let cur = end;
+    while (cur.nodes.length - 1 < cfg.refine) {
+      const finer = [cur.nodes[0]];
+      for (let k = 1; k < cur.nodes.length; k++) {
+        const a = cur.nodes[k - 1];
+        const b = cur.nodes[k];
+        finer.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, b);
+      }
+      const c = bySpencer(finer, cur);
+      if (!c) break;
+      cur = { ...cur, ...c };
+    }
+    cur = descend(cur, cfg.refineStep * D, cfg.tol * D, bySpencer);
+    if (cur.F < best.F - 1e-12 || (Math.abs(cur.F - best.F) <= 1e-12 && cur.order < best.order)) best = cur;
+  }
+  // Ergebnis mit Iteration ab θ = 0 (für den Lösungsweg); führt das zu einer anderen Lösung, ab θ der Suche
+  let result = polyBody(geo, best.nodes, n, true, { F: best.F, theta: 0 }, null, true);
+  if (!result || Math.abs(result.F - best.F) > 1e-6 * best.F) result = polyBody(geo, best.nodes, n, true, { F: best.F, theta: best.theta }, null, true);
+  if (!result) return null;
+  result.start = best.kind;
+  result.search = {
+    starts: starts.length, kinds: starts.map((p) => p.kind), tested: count.tested, valid: count.valid,
+    candidates: candidates.length, spencerTested: count.spencerTested, spencerValid: count.spencerValid,
+  };
+  return result;
+}
+
 // ---------- Gesamtrechnung ----------
 
 // Liegt der Kreis am Rand der Suche? bottom: Kreisunterkante an der Suchtiefe geo.yMin; side: Mittelpunkt am Rand
@@ -1288,7 +2382,7 @@ export function searchEdge(geo, circle) {
 function searchExtended(input, geo0, options) {
   let geo = geo0;
   let circle = searchCircle(geo, options);
-  if (!circle) return { geo, circle: null, edge: null };
+  if (!circle) return { geo, circle: null, edge: null, ext: {} };
   const first = circle.search;
   let tested = first.tested;
   let valid = first.valid;
@@ -1323,7 +2417,59 @@ function searchExtended(input, geo0, options) {
     edge: edge.bottom ? 'bottom' : edge.side ? 'side' : null,
   };
   const warnEdge = edge.bottom || (edge.side && !frictional(circle));
-  return { geo, circle, edge: warnEdge ? edge : null };
+  // ext: Erweiterung, mit der geo entstand (für ein breiteres Bild desselben Suchbereichs, eigener Kreis)
+  return { geo, circle, edge: warnEdge ? edge : null, ext: { deeper, boxScale } };
+}
+
+// Freie Gleitfläche eingeschaltet? (model.slope.freeSurface === true; fehlt das Feld: aus)
+export function freeSurfaceInput(model) {
+  return !!(model && model.slope && typeof model.slope === 'object' && model.slope.freeSurface === true);
+}
+
+// Eigener Kreis aus model.slope.ownCircle: { x, y, R } (Werte wie eingegeben, ungeprüft) oder null = aus (fehlt, null
+// oder kein Objekt)
+export function ownCircleInput(model) {
+  const s = model && model.slope && typeof model.slope === 'object' ? model.slope : null;
+  const o = s && s.ownCircle && typeof s.ownCircle === 'object' && !Array.isArray(s.ownCircle) ? s.ownCircle : null;
+  return o ? { x: o.x, y: o.y, R: o.R } : null;
+}
+
+// Eigener Kreis nach Bishop (Schema OwnCircle): dieselben Regeln wie die Suche (Lamellen, Schichten, Wasser, Auflast,
+// Bemessungswerte; mehrere Gleitkörper: der ungünstigste), aber ohne die Mindestbreite b_min. Gerechnet im Bild der
+// Suche (geo); reicht der Kreis darüber hinaus, in einem breiteren Bild aus denselben Eingaben (ext wie die Suche, dazu
+// span). Fmin: F des gesuchten Kreises (null ohne Kreis) für den Vergleich.
+function ownCircleResult(input, geo, ext, own, options, Fmin, governs = null) {
+  const entered = { x: own.x, y: own.y, R: own.R };
+  const minWidth = geo.minWidth;
+  const invalid = (reason) => ({
+    valid: false, input: entered, reason,
+    F: null, center: { x: own.x, y: own.y }, R: own.R, entry: null, exit: null,
+    slices: [], iterations: [], sums: null, arc: [], search: null,
+    width: null, minWidth, compare: null,
+  });
+  if (!(isNum(own.x) && isNum(own.y) && isNum(own.R) && own.R > 0)) return invalid('input');
+  const wide = own.x - own.R < geo.xMin || own.x + own.R > geo.xMax;
+  const g = wide ? geometryFromInput(input, { ...ext, span: [own.x - own.R, own.x + own.R] }) : geo;
+  const why = { reason: null };
+  const c = circleCore(g, own.x, own.y, own.R, slicing(options), true, why);
+  if (!c) return invalid(why.reason || 'other');
+  const width = c.entry.x - c.exit.x;
+  let compare = null;
+  if (isNum(Fmin)) {
+    // Gründe, warum die Suche diesen Kreis nicht sieht: schmaler als b_min, Kreisunterkante unter der Suchtiefe,
+    // Mittelpunkt ausserhalb des Suchbereichs (sonst hat die Suche ihn verfehlt)
+    const box = searchBox(geo);
+    compare = {
+      F: Fmin, dF: c.F - Fmin,
+      lower: c.F < Fmin - OWN_CIRCLE.lower,
+      narrow: width < minWidth - 1e-9,
+      deep: own.y - own.R < geo.yMin - 1e-9,
+      outside: own.x < box.xMin - 1e-9 || own.x > box.xMax + 1e-9 || own.y < box.yMin - 1e-9 || own.y > box.yMax + 1e-9,
+    };
+    // mit freier Fläche: womit verglichen wird ('circle' | 'free'); ohne Umschalter fehlt das Feld
+    if (governs) compare.governs = governs;
+  }
+  return Object.assign({ valid: true, input: entered, reason: null }, c, { width, minWidth, compare });
 }
 
 // Böschung nach Schema SL. options: { slices: 30, maxArcStep: 5, gridScale: 1 } (Lamellenzahl, grösster
@@ -1349,7 +2495,12 @@ export function computeSlope(model, options = {}) {
   try {
     // Endet die Suche am Rand, wird der Bereich erweitert (searchExtended); die Geometrie gilt dann mit diesem Bereich
     result.geometry = geometryFromInput(input);
-    const found = searchExtended(input, result.geometry, { slices: opts.slices, maxArcStep: opts.maxArcStep, gridScale: opts.gridScale });
+    // Freie Gleitfläche (nur eingeschaltet): die Enden der Verfeinerungen der Kreissuche dienen als Startflächen
+    const freeOn = freeSurfaceInput(model);
+    const collect = freeOn ? [] : null;
+    const searchOptions = { slices: opts.slices, maxArcStep: opts.maxArcStep, gridScale: opts.gridScale };
+    if (collect) searchOptions.collect = collect;
+    const found = searchExtended(input, result.geometry, searchOptions);
     const geo = found.geo;
     result.geometry = geo;
     result.infinite = infiniteSlope(geo);
@@ -1362,13 +2513,50 @@ export function computeSlope(model, options = {}) {
     if (rows.some((r) => r.c === 0 && r.phi > 0)) warn('slShallowC0', { minWidth: geo.minWidth });
     if (found.edge) warn('slSearchEdge', { bottom: found.edge.bottom, yMin: geo.yMin });
 
+    // Freie Gleitfläche nach Spencer (nur eingeschaltet, nur mit gesuchtem Kreis): massgebend ist das kleinere F von
+    // Kreis und Fläche (gleich → der Kreis). Ohne Umschalter fehlt sl.free ganz und nichts ändert sich.
+    let Fgov = found.circle ? found.circle.F : null;
+    let governs = 'circle';
+    if (freeOn) {
+      result.free = found.circle ? searchFreeSurface(geo, { slices: opts.slices, circle: found.circle, circles: collect, wedge: result.wedge }) : null;
+      if (result.free) result.free.design = design;
+      if (found.circle && !result.free) warn('slFreeNone');
+      if (result.free && found.circle && result.free.F < found.circle.F) {
+        Fgov = result.free.F;
+        governs = 'free';
+        // Hinweis: ganz in Boden mit φ ≤ FREE_COHESIVE_PHI (mit SIA 267 φ_d) – freie Flächen geben dort oft ein zu kleines F
+        // (fachlich zu bestätigende Annahme, Entscheid vom 08.12.2026: massgebend bleibt die freie Fläche)
+        if (result.free.slices.every((x) => !(x.phi > FREE_COHESIVE_PHI + 1e-9))) {
+          warn('slFreeCohesive', { F: result.free.F, Fcircle: found.circle.F, design, phiMax: FREE_COHESIVE_PHI });
+        }
+      }
+    }
+
+    // Eigener Kreis: zusätzlich, unabhängig von der Suche (auch ohne gesuchten Kreis); seine Meldungen stehen am Schluss.
+    // Verglichen wird mit dem massgebenden F (mit dem Umschalter auch mit der freien Fläche, dann mit compare.governs)
+    const ownIn = ownCircleInput(model);
+    if (ownIn) result.ownCircle = ownCircleResult(input, geo, found.ext, ownIn, opts, Fgov, freeOn ? governs : null);
+    const ownWarnings = () => {
+      const oc = result.ownCircle;
+      if (!oc) return;
+      if (!oc.valid) {
+        warn('slOwnCircleInvalid', { reason: oc.reason, x: shown(oc.input.x), y: shown(oc.input.y), R: shown(oc.input.R), field: 'slope.ownCircle.x' });
+      } else if (oc.compare && oc.compare.lower) {
+        const cmp = oc.compare;
+        const params = { F: oc.F, Fmin: cmp.F, narrow: cmp.narrow, deep: cmp.deep, outside: cmp.outside, minWidth: oc.minWidth, design };
+        if (freeOn) params.governs = governs;
+        warn('slOwnCircleLower', params);
+      }
+    };
+
     if (!result.circle) {
       result.errors.push({ code: 'slNoCircle', params: {} });
+      ownWarnings();
       return result;
     }
-    const F = result.circle.F;
+    const F = Fgov;
     result.F = F;
-    result.governs = 'circle';
+    result.governs = governs;
     result.verdict = { F, Freq: input.Freq, ok: F >= input.Freq };
     if (design) {
       // F_d < 1 heisst: Nachweis nicht erfüllt (nicht „instabil“ – mit charakteristischen Werten wäre F grösser)
@@ -1377,6 +2565,9 @@ export function computeSlope(model, options = {}) {
       if (F < 1) warn('slFBelowOne', { F });
       if (F < input.Freq) warn('slFBelowReq', { F, Freq: input.Freq });
     }
+    // Urteil, F_min und Kopfzeile bleiben bei der Suche (Kreis bzw. mit Umschalter die massgebende Fläche); der eigene Kreis
+    // ist eine Kontrolle daneben
+    ownWarnings();
     result.ok = true;
   } catch (error) {
     result.errors.push({ code: 'slComputeFailed', params: { message: String(error && error.message ? error.message : error) } });
