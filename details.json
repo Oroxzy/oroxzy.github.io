@@ -191,11 +191,11 @@
       "Spundwand unverankert oder einfach verankert: Länge, Moment, Ankerkraft, erforderliches Widerstandsmoment und Profilvorschlag je Stahlsorte; die Beiwerte α, β, δ liest Grundbauer selbst aus der Tabelle ab",
       "Nachweis gegen hydraulischen Grundbruch für fein- und grobkörnige Böden",
       "Winkelstützmauer mit Vorschlagswerten aus der Wandhöhe: Kippen um eine wählbare Kippachse, Gleiten, Sohldruck mit Kernweite und Setzung",
-      "Böschung: unendlich lange Böschung, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop mit Suche des massgebenden Kreises – mit Schichten, Grundwasser oder Hangwasser und Auflast",
+      "Böschung: unendlich lange Böschung, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop mit Suche des massgebenden Kreises – mit Schichten, Grundwasser oder Hangwasser, Auflast und bis zu drei Bermen; wahlweise mit Bemessungswerten nach SIA 267",
       "Fundament: Streifen- oder Rechteckfundament mit Sohlpressung (auch ausmittig), Grundbruch nach der erweiterten Tragfähigkeitsformel mit Form-, Tiefen- und Neigungsbeiwerten – drainiert oder undrainiert, mit Grundwasser und Auflast – samt Höchstlast, dazu Setzung über Einflusswerte im geschichteten Boden",
       "Skizze im Massstab mit Schichten, Wand, Grundwasser und Druckflächen – normal, überlagert (aktiv − passiv) oder mit integrierter Kohäsion; bei der Böschung mit Gleitkreis, Lamellen und Gleitfuge, beim Fundament mit Bruchkörper, Sohldruck und Draufsicht",
       "Drei Stufen im Lösungsweg: Übersicht, Prüfung und Erklärt; „Eigene Lösung prüfen“ verdeckt die Ergebnisse",
-      "21 Beispiele von der Kellerwand über die verankerte Spundwand und die Böschung mit Hangwasser bis zum Fundament auf weichem Ton",
+      "22 Beispiele von der Kellerwand über die verankerte Spundwand und die Böschung mit Hangwasser oder Berme bis zum Fundament auf weichem Ton",
       "Aufgaben als Datei speichern und wieder öffnen (.json oder .erdinator), Link teilen, zuletzt bearbeitete Aufgaben, Rückgängig",
       "Deutsch und Englisch, Dark Mode, Druck und PDF"
     ],
@@ -204,7 +204,7 @@
       "Wandhöhe H, Einbindetiefe T, Grundwasserspiegel, Auflast q, Neigungen α und β, Wandreibung δ",
       "Spundwand: Verankerung, Bodenart und Stahlsorte; α, β, δ nur, wenn φ zwischen zwei Tabellenzeilen liegt",
       "Stützmauer: Abmessungen in cm, Kippachse, Partialfaktoren und Steifemodul M_E für die Setzung",
-      "Böschung: Höhe, Neigung als Winkel oder 1 : n, Wasser waagrecht oder hangparallel, Auflast mit Abstand und Breite, erforderliche Sicherheit",
+      "Böschung: Höhe, Neigung als Winkel oder 1 : n, bis zu drei Bermen, Wasser waagrecht oder hangparallel, Auflast mit Abstand und Breite, erforderliche Sicherheit oder Nachweis mit Bemessungswerten nach SIA 267",
       "Fundament: Form, Breite b, Länge l, Einbindetiefe t, ständige und veränderliche Last mit Ausmitte und Lastneigung δ_R, Neigung von Sohle und Gelände, Partialfaktoren; für die Setzung M_E je Schicht und die Grenztiefe z_s"
     ],
     "outputs": [
@@ -224,7 +224,7 @@
     "notes": "Grundbauer ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
     "languages": ["de", "en"],
     "en": {
-      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle –, and calculates bearing pressure, bearing capacity by the extended bearing capacity formula with the maximum load, and settlement for strip and rectangular footings. The sketch shows layers, wall and pressure areas, the slip circle or the failure zone below the footing to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 21 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle –, and calculates bearing pressure, bearing capacity by the extended bearing capacity formula with the maximum load, and settlement for strip and rectangular footings. The sketch shows layers, wall and pressure areas, the slip circle or the failure zone below the footing to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 22 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
       "card": {
         "line": "For earth pressure, sheet piles, retaining walls, slopes and footings with worked solutions",
         "system": [
@@ -242,11 +242,11 @@
         "Sheet pile wall cantilevered or with a single anchor: length, moment, anchor force, required section modulus and profile suggestion for each steel grade; Grundbauer reads the coefficients α, β, δ from the table itself",
         "Check against hydraulic heave for fine- and coarse-grained soils",
         "Cantilever retaining wall with suggested dimensions from the wall height: overturning about a selectable axis, sliding, bearing pressure with core width and settlement",
-        "Slope: infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle – with layers, groundwater or slope water and surcharge",
+        "Slope: infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle – with layers, groundwater or slope water, surcharge and up to three berms; optionally with design values to SIA 267",
         "Footing: strip or rectangular footing with bearing pressure (also eccentric), bearing capacity by the extended bearing capacity formula with shape, depth and inclination factors – drained or undrained, with groundwater and surcharge – including the maximum load, plus settlement from influence values in layered soil",
         "Sketch to scale with layers, wall, groundwater and pressure areas – normal, superimposed (active − passive) or with cohesion integrated; for slopes with slip circle, slices and slip plane, for footings with failure zone, bearing pressure and plan view",
         "Three levels of the worked solution: overview, exam and explained; “check your own solution” hides the results",
-        "21 examples from a basement wall, an anchored sheet pile wall and a slope with slope water to a footing on soft clay",
+        "22 examples from a basement wall, an anchored sheet pile wall and a slope with slope water or a berm to a footing on soft clay",
         "Save tasks as a file and open them again (.json or .erdinator), share link, recently edited tasks, undo",
         "German and English, dark mode, print and PDF"
       ],
@@ -255,7 +255,7 @@
         "Wall height H, embedment T, groundwater level, surcharge q, inclinations α and β, wall friction δ",
         "Sheet pile wall: anchorage, soil type and steel grade; α, β, δ only when φ lies between two table rows",
         "Retaining wall: dimensions in cm, overturning axis, partial factors and constrained modulus M_E for settlement",
-        "Slope: height, inclination as angle or 1 : n, horizontal or slope-parallel water, surcharge with distance and width, required factor of safety",
+        "Slope: height, inclination as angle or 1 : n, up to three berms, horizontal or slope-parallel water, surcharge with distance and width, required factor of safety or a check with design values to SIA 267",
         "Footing: shape, width b, length l, embedment t, permanent and variable load with eccentricity and load inclination δ_R, inclination of base and ground, partial factors; for settlement M_E per layer and the limit depth z_s"
       ],
       "outputs": [
