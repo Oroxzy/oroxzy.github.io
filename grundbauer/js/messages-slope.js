@@ -46,6 +46,9 @@ const LAYER_FIELDS = {
   c: ['die Kohäsion c', 'the cohesion c', 'kN/m²', 'grösser/gleich 0', 'greater than or equal to 0'],
 };
 
+// „Berme 2“ nur mit Nummer
+const bermNr = (p, word) => (Number.isFinite(p.berm) ? `${word} ${p.berm}` : word);
+
 export const MESSAGES = {
   // Eingabe
   slNoLayer: () => L('Für die Böschung fehlt eine Bodenschicht.', 'The slope needs at least one soil layer.'),
@@ -65,6 +68,23 @@ export const MESSAGES = {
     const nr = Number.isFinite(p.layer) ? ` ${p.layer}` : '';
     const [de, en] = given(p.value, field[2] ? ` ${field[2]}` : '');
     return L(`Schicht${nr}: ${field[0]} muss ${field[3]} sein${de}.`, `Layer${nr}: ${field[1]} must be ${field[4]}${en}.`);
+  },
+  slBermInvalid: (p) => {
+    const field = p.name === 'b' ? ['die Breite b', 'the width b'] : ['die Höhe z über dem Fuss', 'the height z above the toe'];
+    const [de, en] = given(p.value, ' m');
+    return L(`${bermNr(p, 'Berme')}: ${field[0]} muss eine Zahl grösser als 0 sein${de}.`, `${bermNr(p, 'Berm')}: ${field[1]} must be a number greater than 0${en}.`);
+  },
+  slBermAboveCrest: (p) => L(
+    `${bermNr(p, 'Berme')}: Sie muss unter der Krone liegen (z = ${fmt(p.z)} m, H = ${fmt(p.H)} m).`,
+    `${bermNr(p, 'Berm')}: it must lie below the crest (z = ${fmt(p.z)} m, H = ${fmt(p.H)} m).`),
+  slBermOrder: (p) => L(
+    `${bermNr(p, 'Berme')}: Sie muss höher liegen als die Berme darunter (z = ${fmt(p.z)} m, darunter ${fmt(p.below)} m).`,
+    `${bermNr(p, 'Berm')}: it must lie higher than the berm below (z = ${fmt(p.z)} m, below ${fmt(p.below)} m).`),
+  slBermAngleInvalid: (p) => {
+    const [de, en] = given(p.value, '°');
+    const lo = Number.isFinite(p.min) ? p.min : 5;
+    const hi = Number.isFinite(p.max) ? p.max : 85;
+    return L(`${bermNr(p, 'Berme')}: Die Neigung der Böschung darüber muss zwischen ${lo}° und ${hi}° liegen${de}.`, `${bermNr(p, 'Berm')}: the slope angle above it must lie between ${lo}° and ${hi}°${en}.`);
   },
   // Rechnung
   slNoCircle: () => L(
@@ -93,4 +113,8 @@ export const MESSAGES = {
   slFBelowReq: (p, opts) => L(
     `F = ${fBelow(p.F, p.Freq, opts)} < F_erf = ${fReq(p.Freq)}: Die erforderliche Sicherheit ist nicht erreicht.`,
     `F = ${fBelow(p.F, p.Freq, opts)} < F_req = ${fReq(p.Freq)}: the required factor of safety is not reached.`),
+  // Nachweis mit Bemessungswerten nach SIA 267 (slope.method = 'sia267'): Grenze 1.00 statt F_erf
+  slFdBelowOne: (p, opts) => L(
+    `F_d = ${fBelow(p.F, 1, opts)} < 1.00: Der Nachweis mit Bemessungswerten nach SIA 267 ist nicht erfüllt.`,
+    `F_d = ${fBelow(p.F, 1, opts)} < 1.00: the check with design values to SIA 267 is not satisfied.`),
 };

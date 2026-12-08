@@ -4,7 +4,7 @@
 // den geschlossenen Formeln (unendliche Böschung, Culmann) nachgerechnet.
 import {
   computeSlope, buildGeometry, analyseCircle, circleSafety, searchCircle, searchBox, groundY,
-  infiniteSlope, planarWedge, slopeInput, SLOPE_DEFAULTS, BISHOP, SLICE_ARC, SEARCH_EXTEND,
+  infiniteSlope, planarWedge, slopeInput, SLOPE_DEFAULTS, BISHOP, SLICE_ARC, SEARCH_EXTEND, SLOPE_SIA267, designInfo,
 } from './slope.js';
 import { MESSAGES } from './messages-slope.js';
 import { MESSAGES as ALL_MESSAGES, message } from './messages.js';
@@ -545,8 +545,10 @@ function errorGroup() {
   const sample = {
     slNoLayer: {}, slAngleInvalid: { value: 90, min: 5, max: 85 }, slValueInvalid: { name: 'qWidth', value: 0 },
     slLayerInvalid: { layer: 2, name: 'phi', value: -1 }, slNoCircle: {}, slComputeFailed: { message: 'x' }, slWaterAboveToe: { depth: 2, H: 6 },
-    slInfiniteNoCohesion: {}, slShallowC0: { minWidth: 3 }, slFBelowOne: { F: 0.85 }, slFBelowReq: { F: 1.21, Freq: 1.3 },
+    slInfiniteNoCohesion: {}, slShallowC0: { minWidth: 3 }, slFBelowOne: { F: 0.85 }, slFBelowReq: { F: 1.21, Freq: 1.3 }, slFdBelowOne: { F: 0.93 },
     slSearchEdge: { bottom: true, yMin: -24 },
+    slBermInvalid: { berm: 1, name: 'b', value: 0 }, slBermAboveCrest: { berm: 1, z: 7, H: 6 }, slBermOrder: { berm: 2, z: 2, below: 3 },
+    slBermAngleInvalid: { berm: 1, value: 90, min: 5, max: 85 },
   };
   const required = ['slNoLayer', 'slAngleInvalid', 'slNoCircle', 'slWaterAboveToe', 'slInfiniteNoCohesion', 'slShallowC0', 'slFBelowOne', 'slFBelowReq'];
   checks.push(check(required.every((code) => typeof MESSAGES[code] === 'function'), 'Meldungen des Schemas vorhanden'));
@@ -563,12 +565,223 @@ function errorGroup() {
   }
   setLanguage('de', { store: false });
   checks.push(check(message({ code: 'slFBelowReq', params: { F: 1.2149, Freq: 1.3 } }, { decimals: 2 }).includes('1.21'), 'F in der Meldung mit den Nachkommastellen der Ergebnisse'));
+  {
+    const fd = message({ code: 'slFdBelowOne', params: { F: 0.9349 } }, { decimals: 2 });
+    checks.push(check(fd.includes('F_d = 0.93') && fd.includes('1.00') && fd.includes('SIA 267'), `slFdBelowOne: F_d mit den Stellen der Ergebnisse gegen 1.00 („${fd}“)`));
+  }
   const side = message({ code: 'slSearchEdge', params: { bottom: false, yMin: -6 } }, { decimals: 2 });
   checks.push(check(message({ code: 'slSearchEdge', params: { bottom: true, yMin: -24 } }, { decimals: 2 }).includes('−24') && side && !side.includes('−6'),
     'slSearchEdge: Suchtiefe nur bei Kreisunterkante am Rand genannt'));
   return { title: 'Böschung: Fehlerfälle und Meldungen', checks };
 }
 
+// ---------- Bermen ----------
+// Böschung mit Berme: H = 6 m, unten 45° bis z = 3 m, Berme 2 m, oben 1 : 1.25 (tan = 0.8)
+const BERM_UP = Math.atan(0.8) / DEG;
+const BERMED = (extra = {}) => slopeModel({
+  H: 6, layers: [layer(0, 2.5, 19, 30, 2), layer(1, 10, 20, 28, 8)],
+  ...extra,
+  slope: { angle: 45, berms: [{ z: 3, b: 2, angle: BERM_UP }], ...(extra.slope || {}) },
+});
+// Fläche eines Polygons (Gausssche Trapezformel)
+const area = (pts) => Math.abs(pts.reduce((sum, p, i) => { const q = pts[(i + 1) % pts.length]; return sum + p.x * q.y - q.x * p.y; }, 0)) / 2;
+
+function bermGroup() {
+  const checks = [];
+  // Ohne Bermen: ein Teil, keine Berme, Gelände wie bisher
+  const plain = buildGeometry(TYPICAL());
+  checks.push(check(plain.parts.length === 1 && plain.berms.length === 0 && plain.ground.length === 4
+    && near(plain.parts[0].x0, -plain.L) && near(plain.parts[0].x1, 0) && near(plain.n, plain.L / plain.H, 1e-12) && near(plain.minWidth, Math.max(1, 0.5 * plain.H)),
+  'ohne Bermen: ein Böschungsteil, Gelände (x_min, 0), (−L, 0), (0, H), (x_max, H), n = L/H, b_min = max(1, H/2)'));
+
+  // Geometrie mit einer Berme
+  const g = buildGeometry(BERMED());
+  const L = 3 / tan(45) + 2 + 3 / 0.8;
+  const pts = g.ground.slice(1, -1).map((q) => [q.x, q.y]);
+  const want = [[-L, 0], [-L + 3, 3], [-3.75, 3], [0, 6]];
+  checks.push(check(near(g.L, L, 1e-9) && pts.length === 4 && pts.every(([x, y], i) => near(x, want[i][0], 1e-9) && near(y, want[i][1], 1e-12)),
+    `eine Berme: L = 3 + 2 + 3.75 = ${f4(g.L)} m, Gelände Fuss → (−5.75 | 3) → (−3.75 | 3) → Kante`));
+  checks.push(check(g.parts.length === 2 && g.berms.length === 1 && near(g.parts[1].beta, BERM_UP) && near(g.parts[1].n, 1.25, 1e-12)
+    && near(g.berms[0].xL, -5.75, 1e-9) && near(g.berms[0].xR, -3.75, 1e-9) && g.berms[0].b === 2 && g.berms[0].y === 3 && near(g.beta, 45) && near(g.n, 1, 1e-12),
+  'Teile und Bermen nach Schema (unten β = 45°, oben 1 : 1.25)'));
+  checks.push(check(near(g.minWidth, 1.5), `Mindestbreite aus dem niedrigsten Teil: max(1, 3/2) = ${f4(g.minWidth)} m`));
+  // Neigung darüber leer = wie β
+  const same = buildGeometry(BERMED({ slope: { berms: [{ z: 3, b: 2, angle: null }] } }));
+  checks.push(check(near(same.parts[1].beta, 45) && near(same.L, 8, 1e-9), 'Neigung über der Berme leer = wie β (L = 3 + 2 + 3)'));
+  // zwei Bermen
+  const two = buildGeometry(BERMED({ slope: { berms: [{ z: 2, b: 1, angle: null }, { z: 4, b: 1.5, angle: 30 }] } }));
+  checks.push(check(two.parts.length === 3 && two.berms.length === 2 && near(two.L, 2 + 1 + 2 + 1.5 + 2 / tan(30), 1e-9) && two.ground.length === 8,
+    `zwei Bermen: drei Teile, L = ${f4(two.L)} m, Gelände mit 8 Punkten`));
+
+  // Waagrechter Wasserspiegel: am Gelände gekappt, auch über die Berme
+  const atBerm = buildGeometry(BERMED({ gws: 3 })).water.line.map((q) => [q.x, q.y]);
+  checks.push(check(atBerm.length === 4 && near(atBerm[1][0], -L) && near(atBerm[2][0], -5.75, 1e-9) && near(atBerm[2][1], 3) && near(atBerm[3][1], 3),
+    'GWS auf Höhe der Berme: Linie Vorland → Fuss → Berme → waagrecht'));
+  const upper = buildGeometry(BERMED({ gws: 1.5 })).water.line.map((q) => [q.x, q.y]);
+  checks.push(check(upper.length === 6 && near(upper[4][0], -3.75 + 1.5 * 1.25, 1e-9) && near(upper[4][1], 4.5),
+    'GWS im oberen Teil: Linie folgt Böschung und Berme, schneidet den oberen Teil bei x = −1.875'));
+  const plainWater = buildGeometry(slopeModel({ H: 6, gws: 2, layers: [layer(0, 9, 19, 30, 4)], slope: { angle: 35 } })).water.line;
+  checks.push(check(plainWater.length === 4 && near(plainWater[2].x, -(6 / tan(35)) + (4 / 6) * (6 / tan(35)), 1e-9),
+    'ohne Bermen: Wasserlinie wie bisher (vier Punkte)'));
+
+  // Unendliche Böschung: je Schicht der steilste Teil, den sie schneidet
+  const geoInf = buildGeometry(slopeModel({ H: 6, layers: [layer(0, 2, 19, 30, 0), layer(1, 10, 20, 28, 0)], slope: { angle: 45, berms: [{ z: 3, b: 2, angle: 30 }] } }));
+  const inf = infiniteSlope(geoInf);
+  checks.push(check(near(inf.rows[0].beta, 30) && near(inf.rows[1].beta, 45) && near(inf.beta, 45)
+    && near(inf.rows[0].Fdry, tan(30) / tan(30), 1e-12) && near(inf.rows[1].Fdry, tan(28) / tan(45), 1e-12),
+  'unendliche Böschung: oberste Schicht nur im oberen Teil (30°), die untere schneidet beide Teile (45°)'));
+
+  // Starrkörper: steiler unterer Teil, die Fuge tritt auf der Berme aus; homogen und trocken nachgerechnet
+  const steep = buildGeometry(slopeModel({ H: 6, layers: [layer(0, 20, 20, 30, 5)], slope: { angle: 60, berms: [{ z: 3, b: 3, angle: 60 }] } }));
+  const w = planarWedge(steep);
+  const exitOk = w && near(w.exit.y, 3, 1e-9) && w.exit.x > steep.berms[0].xL - 1e-9 && w.exit.x < steep.berms[0].xR + 1e-9;
+  let byHand = NaN;
+  if (w) {
+    const toe = { x: -steep.L, y: 0 };
+    const body = [toe, { x: steep.berms[0].xL, y: 3 }, { x: w.exit.x, y: 3 }];
+    const G = 20 * area(body);
+    const th = w.theta * DEG;
+    byHand = (G * Math.cos(th) * tan(30) + (3 / Math.sin(th)) * 5) / (G * Math.sin(th));
+    checks.push(check(near(w.G, G, 1e-6 * G) && near(w.l, 3 / Math.sin(th), 1e-9), `Starrkörper: G = γ·Fläche = ${f4(G)} kN/m, l = y_e / sin θ`));
+  }
+  checks.push(check(exitOk && near(w.F, byHand, 1e-9), `Starrkörper: Austritt auf der Berme (y = 3), F = ${f4(w && w.F)} = Handrechnung ${f4(byHand)}`));
+  checks.push(check(w && w.theta < 60, 'Starrkörper: θ unter der Neigung des untersten Teils'));
+
+  // Ganze Rechnung mit Berme: gültig, Kreis liegt im Gelände, F nicht über dem eines Kreises vom Fuss auf die Berme
+  const t0 = now();
+  const sl = computeSlope(BERMED({ q: 10, slope: { angle: 45, qDist: 1, berms: [{ z: 3, b: 2, angle: BERM_UP }] } }));
+  const ms = now() - t0;
+  const c = sl.circle;
+  const onGround = c && near(groundY(sl.geometry.ground, c.entry.x), c.entry.y, 1e-6) && near(groundY(sl.geometry.ground, c.exit.x), c.exit.y, 1e-6);
+  checks.push(check(sl.ok && onGround && Number.isFinite(sl.F) && sl.F > 0.5 && sl.F < 3, `Rechnung mit Berme: F = ${f4(sl.F)}, Ein- und Austritt auf dem Gelände (${ms.toFixed(0)} ms)`));
+  let viaBerm = Infinity;
+  for (let xc = -12; xc <= -4; xc += 0.5) for (let yc = 3; yc <= 14; yc += 0.5) {
+    const R = Math.hypot(xc - sl.geometry.toe.x, yc);
+    const F = circleSafety(sl.geometry, xc, yc, R);
+    if (F !== null) viaBerm = Math.min(viaBerm, F);
+  }
+  checks.push(check(sl.F <= viaBerm + 1e-6, `Suche nicht schlechter als Kreise durch den Fuss (bestes Raster F = ${f4(viaBerm)})`));
+  // Schmale Berme mit gleicher Neigung: die Suche findet fast dasselbe wie ohne Berme (der massgebende Kreis geht
+  // durch den Fuss, der um die Bermenbreite nach links rückt – darum die Suche vergleichen, nicht einen festen Kreis)
+  const thin = computeSlope(slopeModel({ H: 6, layers: [layer(0, 9, 19, 30, 4)], slope: { angle: 35, berms: [{ z: 3, b: 1e-7, angle: null }] } }));
+  const plain2 = computeSlope(slopeModel({ H: 6, layers: [layer(0, 9, 19, 30, 4)], slope: { angle: 35 } }));
+  checks.push(check(thin.ok && plain2.ok && Math.abs(thin.F - plain2.F) < 1e-4 && Math.abs(thin.wedge.F - plain2.wedge.F) < 1e-6,
+    `Berme der Breite 1e−7 m: Kreis und Starrkörper wie ohne Berme (F = ${f4(thin.F)} / ${f4(plain2.F)})`));
+
+  // Fehler der Eingabe
+  const codes = (berms, H = 6) => slopeInput(slopeModel({ H, layers: [layer(0, 9, 19, 30, 4)], slope: { angle: 35, berms } })).errors.map((e) => e.code);
+  checks.push(check(codes([{ z: 6, b: 2 }]).includes('slBermAboveCrest') && codes([{ z: 0, b: 2 }]).includes('slBermInvalid'), 'Berme auf oder über der Krone bzw. am Fuss: Fehler'));
+  checks.push(check(codes([{ z: 3, b: 2 }, { z: 2, b: 1 }]).includes('slBermOrder') && codes([{ z: 3, b: 0 }]).includes('slBermInvalid'), 'Bermen nicht aufsteigend bzw. ohne Breite: Fehler'));
+  checks.push(check(codes([{ z: 3, b: 2, angle: 90 }]).includes('slBermAngleInvalid') && codes([{ z: 3, b: 2, angle: null }]).length === 0, 'Neigung über der Berme ausserhalb 5 … 85°: Fehler; leer erlaubt'));
+  checks.push(check(slopeInput(slopeModel({ H: 6, layers: [layer(0, 9, 19, 30, 4)], slope: { angle: 35, berms: [1, 2, 3, 4].map((k) => ({ z: k, b: 1 })) } })).input.berms.length === 3,
+    'höchstens drei Bermen'));
+  return { title: 'Böschung: Bermen', checks };
+}
+
+// ---------- Bemessungswerte nach SIA 267 ----------
+// tan φ_d = tan φ / 1.2, c_d = c / 1.5, q_d = 1.3 · q, Nachweis F_d ≥ 1.0. Ohne c und q skaliert jeder Kreis genau
+// mit 1/1.2 (m_α bleibt gleich, wenn F und tan φ beide durch 1.2 geteilt werden): F_d = F/1.2 am selben Kreis.
+const sia = (model) => ({ ...model, slope: { ...model.slope, method: 'sia267' } });
+const phiDesign = (phi) => Math.atan(tan(phi) / 1.2) / DEG;
+// c = 0, q = 0: trocken mit zwei Schichten, GWS, Hangwasser, Berme; frei gewählte Werte
+const SIA_PLAIN = [
+  ['trocken, zwei Schichten', () => slopeModel({ H: 6, layers: [layer(0, 3, 19, 34, 0), layer(1, 8, 20, 31, 0)], slope: { angle: 27 } })],
+  ['waagrechter GWS über dem Fuss', () => slopeModel({ H: 7, gws: 2.5, layers: [layer(0, 10, 20, 33, 0)], slope: { angle: 24 } })],
+  ['Hangwasser', () => slopeModel({ H: 5, gws: 1, layers: [layer(0, 10, 21, 32, 0)], slope: { angle: 22, water: 'parallel' } })],
+  ['Berme', () => slopeModel({ H: 6, layers: [layer(0, 2.5, 19, 33, 0), layer(1, 10, 20, 31, 0)], slope: { angle: 32, berms: [{ z: 3, b: 1.5, angle: 28 }] } })],
+];
+// mit Kohäsion, Auflast und GWS: der Kreis darf sich verschieben
+const SIA_FULL = () => slopeModel({ H: 6, q: 15, gws: 3, layers: [layer(0, 3, 19, 29, 5), layer(1, 8, 20, 27, 12)], slope: { angle: 33, qDist: 1, qWidth: 4 } });
+// homogen, trocken, c = 0: F ≈ 1.09 (≥ 1, < F_erf 1.3), F_d ≈ 0.91 (< 1)
+const SIA_LOW = () => slopeModel({ H: 5, layers: [layer(0, 10, 19, 30, 0)], slope: { angle: 28 } });
+
+function siaGroup() {
+  const checks = [];
+  checks.push(check(SLOPE_SIA267.gammaPhi === 1.2 && SLOPE_SIA267.gammaC === 1.5 && SLOPE_SIA267.gammaQ === 1.3 && SLOPE_SIA267.Freq === 1 && Object.isFrozen(SLOPE_SIA267),
+    'Teilsicherheiten γ_φ = 1.2, γ_c = 1.5, γ_Q = 1.3, Grenze F_d ≥ 1.0'));
+
+  // Eingabe: Bemessungswerte je Schicht und Auflast (TYPICAL: φ 30/26°, c 4/10 kN/m², q = 10 kN/m²)
+  const { input, errors } = slopeInput(sia(TYPICAL()));
+  const d = input && input.design;
+  const [l1, l2] = input ? input.layers : [];
+  checks.push(check(errors.length === 0 && d && d.method === 'sia267' && input.Freq === 1 && d.Freq === 1 && d.layers.length === 2,
+    'slopeInput mit method = sia267: input.design, F_erf fest 1.0'));
+  checks.push(check(near(l1.phi, 25.693380904498554, 1e-9) && near(l1.phi, phiDesign(30), 1e-12) && l1.phiK === 30 && near(l1.c, 4 / 1.5, 1e-12) && l1.cK === 4,
+    `Schicht 1 von Hand: φ_d = arctan(tan 30° / 1.2) = ${f4(l1 && l1.phi)}°, c_d = 4 / 1.5 = ${f4(l1 && l1.c)} kN/m²`));
+  checks.push(check(near(l2.phi, phiDesign(26), 1e-12) && l2.phiK === 26 && near(l2.c, 10 / 1.5, 1e-12) && l2.cK === 10 && l2.gamma === 20 && l2.h === 5,
+    'Schicht 2: φ_d und c_d, γ und Dicke unverändert'));
+  checks.push(check(near(input.q, 13, 1e-12) && input.qK === 10 && near(d.qD, 13, 1e-12) && d.qK === 10 && near(d.layers[0].phiD, l1.phi, 0) && d.layers[1].cK === 10,
+    'Auflast q_d = 1.3 · 10 = 13 kN/m²; sl.design trägt φ/φ_d, c/c_d, q/q_d'));
+  const geoD = buildGeometry(sia(TYPICAL()));
+  const geoK = buildGeometry(TYPICAL());
+  checks.push(check(near(geoD.layers[0].phi, phiDesign(30), 1e-12) && geoD.layers[0].phiK === 30 && geoD.layers[1].cK === 10 && near(geoD.load.q, 13, 1e-12) && geoD.load.qK === 10
+    && geoD.layers[0].gamma === geoK.layers[0].gamma && JSON.stringify(geoD.water) === JSON.stringify(geoK.water) && JSON.stringify(geoD.ground) === JSON.stringify(geoK.ground),
+  'Geometrie: Schichten mit φ_d, c_d (dazu phiK, cK), Auflast q_d (dazu qK); Gelände, Wasser und γ wie charakteristisch'));
+  checks.push(check(!('phiK' in geoK.layers[0]) && !('cK' in geoK.layers[0]) && !('qK' in geoK.load) && !('design' in slopeInput(TYPICAL()).input),
+    'charakteristisch: keine Felder phiK, cK, qK, design (Ergebnis wie bisher)'));
+  checks.push(check(JSON.stringify(designInfo([{ id: 3, nr: 1, phi: 0, c: 0 }], 0)) === JSON.stringify({ method: 'sia267', gammaPhi: 1.2, gammaC: 1.5, gammaQ: 1.3, Freq: 1, layers: [{ id: 3, nr: 1, phiK: 0, phiD: 0, cK: 0, cD: 0 }], qK: 0, qD: 0 }),
+    'designInfo: φ = 0, c = 0, q = 0 bleiben 0'));
+
+  // F_erf zählt nicht: leer oder ungültig ist kein Fehler
+  const badFreq = sia(slopeModel({ H: 6, layers: [layer(0, 9, 19, 30, 4)], slope: { angle: 35, Freq: -2 } }));
+  const ownFreq = slopeModel({ H: 6, layers: [layer(0, 9, 19, 30, 4)], slope: { angle: 35, Freq: -2 } });
+  checks.push(check(slopeInput(badFreq).errors.length === 0 && slopeInput(ownFreq).errors.some((e) => e.code === 'slValueInvalid' && e.params.name === 'Freq'),
+    'F_erf = −2: mit SIA 267 kein Fehler (Grenze fest 1.0), charakteristisch ein Fehler'));
+  // ohne Schicht: kein Ergebnis, aber sl.design mit Grenze 1.0
+  const empty = computeSlope(sia(slopeModel({ H: 6, layers: [] })));
+  checks.push(check(!empty.ok && empty.Freq === 1 && empty.design && empty.design.method === 'sia267' && empty.design.layers.length === 0 && !('design' in computeSlope(slopeModel({ H: 6, layers: [] }))),
+    'ohne Schicht: kein Ergebnis, sl.design mit F_erf 1.0 (charakteristisch ohne sl.design)'));
+
+  // c = 0, q = 0: F_d = F/1.2 am selben Kreis, für alle drei Verfahren
+  for (const [name, mk] of SIA_PLAIN) {
+    const k = computeSlope(mk());
+    const s = computeSlope(sia(mk()));
+    const ok = k.ok && s.ok && k.circle && s.circle;
+    const same = ok && near(s.circle.center.x, k.circle.center.x, 1e-6) && near(s.circle.center.y, k.circle.center.y, 1e-6) && near(s.circle.R, k.circle.R, 1e-6);
+    checks.push(check(ok && same && rel(s.F, k.F / 1.2) < 1e-5,
+      `c = 0, q = 0, ${name}: F_Kreis,d = ${f4(s.F)} = F/1.2 = ${f4(k.F)}/1.2 am selben Kreis`));
+    checks.push(check(ok && rel(s.infinite.governing.F, k.infinite.governing.F / 1.2) < 1e-12 && rel(s.wedge.F, k.wedge.F / 1.2) < 1e-7,
+      `c = 0, q = 0, ${name}: F_∞,d = F_∞/1.2 (${f4(s.infinite.governing.F)}), F_Keil,d = F_Keil/1.2 (${f4(s.wedge.F)})`));
+    checks.push(check(ok && s.verdict.Freq === 1 && s.verdict.ok === (s.F >= 1) && s.design && s.geometry.parts.length === k.geometry.parts.length,
+      `${name}: Urteil F_d ≥ 1.0 (${s.verdict.ok ? 'erfüllt' : 'nicht erfüllt'})`));
+  }
+
+  // von Hand: unendliche Böschung, homogen und trocken, F_∞,d = tan φ_d / tan β = tan 30° / (1.2 · tan 28°)
+  const lowK = computeSlope(SIA_LOW());
+  const lowD = computeSlope(sia(SIA_LOW()));
+  checks.push(check(near(lowD.infinite.governing.F, tan(30) / (1.2 * tan(28)), 1e-12) && near(lowD.infinite.governing.F, 0.9048649425331318, 1e-12),
+    `von Hand: F_∞,d = tan 30° / (1.2 · tan 28°) = ${f4(lowD.infinite.governing.F)}`));
+  // Warnungen: F_d < 1 → slFdBelowOne (nicht „rechnerisch instabil“, nicht F_erf)
+  const codesOf = (sl) => sl.warnings.map((w) => w.code);
+  checks.push(check(lowD.ok && lowD.F < 1 && !lowD.verdict.ok && codesOf(lowD).includes('slFdBelowOne') && !codesOf(lowD).includes('slFBelowOne') && !codesOf(lowD).includes('slFBelowReq'),
+    `F_d = ${f4(lowD.F)} < 1: Warnung slFdBelowOne, keine slFBelowOne/slFBelowReq`));
+  checks.push(check(lowK.ok && lowK.F >= 1 && codesOf(lowK).includes('slFBelowReq') && !codesOf(lowK).includes('slFdBelowOne'),
+    `charakteristisch F = ${f4(lowK.F)} < F_erf 1.3: wie bisher slFBelowReq, kein slFdBelowOne`));
+  const okD = computeSlope(sia(SIA_PLAIN[2][1]()));
+  checks.push(check(okD.ok && okD.F >= 1 && okD.verdict.ok && !codesOf(okD).some((c) => /^slF/.test(c)), `F_d = ${f4(okD.F)} ≥ 1: Nachweis erfüllt, keine Warnung zu F`));
+
+  // mit c und q: am selben Kreis F_d < F, die Suche findet mit Bemessungswerten höchstens dieses F_d
+  const fullK = computeSlope(SIA_FULL());
+  const fullD = computeSlope(sia(SIA_FULL()));
+  if (fullK.ok && fullD.ok) {
+    const c = fullK.circle;
+    const atK = circleSafety(fullD.geometry, c.center.x, c.center.y, c.R);
+    const byHand = analyseCircle(fullD.geometry, c.center.x, c.center.y, c.R);
+    checks.push(check(atK !== null && atK < c.F && fullD.F <= atK + 1e-9 && fullD.F < fullK.F,
+      `c > 0, q > 0: am Kreis von F = ${f4(c.F)} gilt F_d = ${f4(atK)}; die Suche findet F_d = ${f4(fullD.F)} ≤ ${f4(atK)}`));
+    checks.push(check(fullK.F / fullD.F > 1.25, `c > 0, q > 0: F/F_d = ${f4(fullK.F / fullD.F)} deutlich über 1.2 (c wird stärker abgemindert als tan φ, q erhöht)`));
+    // eine Lamelle mit Auflast: P aus q_d = 1.3 · 15
+    const sP = byHand && byHand.slices.find((s) => s.P > 0);
+    checks.push(check(sP && near(sP.P, 1.3 * 15 * sP.b, 1e-9) && (near(sP.phi, phiDesign(29), 1e-12) || near(sP.phi, phiDesign(27), 1e-12)),
+      `Lamelle unter der Auflast: P = q_d · b = 19.5 · ${f4(sP && sP.b)} kN/m, φ = φ_d`));
+    checks.push(check(fullD.wedge.F < fullK.wedge.F && fullD.infinite.governing.F < fullK.infinite.governing.F,
+      `Starrkörper und Überschlag kleiner: F_Keil,d = ${f4(fullD.wedge.F)} < ${f4(fullK.wedge.F)}, F_∞,d = ${f4(fullD.infinite.governing.F)} < ${f4(fullK.infinite.governing.F)}`));
+  } else {
+    checks.push(check(false, 'c > 0, q > 0: computeSlope ohne Kreis'));
+  }
+  return { title: 'Böschung: Bemessungswerte nach SIA 267', checks };
+}
+
 export function testGroups() {
-  return [referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup()];
+  return [referenceGroup(), infiniteGroup(), wedgeGroup(), bishopGroup(), searchGroup(), reviewGroup(), errorGroup(), bermGroup(), siaGroup()];
 }

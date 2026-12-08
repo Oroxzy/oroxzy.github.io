@@ -171,6 +171,17 @@ export const EXAMPLES = [
       layer(1, 'active', 10, 21, 30, 15),
     ], { slope: { angle: 26.565, water: 'parallel', Freq: 1.3 } }),
   },
+  {
+    id: 'boeschung-berme', ...SLOPE,
+    title: 'Baugrube mit Berme, unten 1 : 1, oben 1 : 1.25',
+    titleEn: 'Excavation with a berm, 1 : 1 below, 1 : 1.25 above',
+    // Temporäre Baugrube: Berme auf halber Höhe, 2 m breit; massgebend rutscht der obere Teil allein (ohne Berme,
+    // durchgehend 1 : 1, wäre F deutlich kleiner)
+    model: make({ mode: 'slope', H: 6, q: 10 }, [
+      layer(0, 'active', 2.5, 19, 30, 2),
+      layer(1, 'active', 10, 20, 28, 8),
+    ], { slope: { angle: 45, qDist: 1, Freq: 1.2, berms: [{ z: 3, b: 2, angle: 38.66 }] } }),
+  },
   // Fundamente: frei gewählte Werte
   {
     id: 'fundament-streifen-kies', ...FOOTING,

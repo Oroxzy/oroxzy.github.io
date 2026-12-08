@@ -108,6 +108,11 @@ export function wallAxisName(key) {
   }
 }
 
+// Kurzer Hinweis zur Kippachse „Ferse aussen“ (Editor-Punkt und Auswahlliste der Eingabe)
+export function wallAxisNote() {
+  return L('kein üblicher Nachweis: alle Gewichte wirken kippend, F_K wird sehr klein', 'not a usual check: all weights act as overturning, F_K becomes very small');
+}
+
 // gleich, auch wenn beide gerade keine Zahl sind (leeres Feld beim Tippen)
 const same = (a, b) => Object.is(a, b) || (a === 0 && b === 0);
 // Form vorhanden: Mass nicht 0 (oder gerade keine Zahl – beim Tippen bleibt der Schalter an)
@@ -633,7 +638,8 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
   }
   out.push(`<g class="gb-we-axes" role="radiogroup" aria-label="${esc(L('Kippachse', 'Axis of overturning'))}">${axes.map(({ key, x, y }) => {
     const on = key === chosen;
-    const name = `${L('Kippachse', 'Axis of overturning')}: ${wallAxisName(key)}`;
+    // Ferse aussen bleibt wählbar, mit Hinweis (Entscheid 08.12.2026, Meldung wallAxisHeel)
+    const name = `${L('Kippachse', 'Axis of overturning')}: ${wallAxisName(key)}${key === 'heelR' ? ` – ${wallAxisNote()}` : ''}`;
     return `<g class="gb-we-axis${on ? ' is-on' : ''}" role="radio" aria-checked="${on}" tabindex="${on ? 0 : -1}" data-axis="${key}" aria-label="${esc(name)}"><title>${esc(name)}</title>`
       + `<circle class="gb-we-hit" cx="${px(x)}" cy="${px(y)}" r="10"/><circle class="gb-we-hit gb-we-coarse" cx="${px(x)}" cy="${px(y)}" r="22"/>`
       + `<circle class="gb-we-ring" cx="${px(x)}" cy="${px(y)}" r="9"/><circle class="gb-we-dot" cx="${px(x)}" cy="${px(y)}" r="${on ? 5 : 4}"/></g>`;

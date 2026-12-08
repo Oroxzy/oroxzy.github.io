@@ -535,6 +535,15 @@ export function testGroups() {
         ['alle neuen Formen', (m) => { Object.assign(m.wall, NEW_SHAPES); }],
         ['alle neuen Formen, Wandneigung und Grundwasser', (m) => { Object.assign(m.wall, NEW_SHAPES); m.alpha = 10; m.gws = 2; }],
         ['alle neuen Formen, Kippachse Ferse', (m) => { Object.assign(m.wall, NEW_SHAPES, { axis: 'heelR' }); }],
+        // Entscheide vom 08.12.2026: Sohlwasserdruck (auch Wasser vorn über der Sohle), tiefere Fuge (massgebend in einer
+        // weichen Schicht knapp unter der Sohle), Nocke mit geneigter Sohle und Wasser
+        ['Grundwasser vorn über der Sohle', (m) => { m.gws = 4.5; }],
+        ['Schubnocke, tiefere Fuge massgebend', (m) => {
+          Object.assign(m.wall, { keyX: 300, keyB: 40, keyT: 30 });
+          m.layers.splice(0, 2, { id: 0, side: 'active', h: 5, gamma: 20, phi: 30, c: 0, ME: 30 }, { id: 1, side: 'active', h: 0.05, gamma: 20, phi: 32.5, c: 0, ME: 40 },
+            { id: 3, side: 'active', h: 10, gamma: 20, phi: 10, c: 0, ME: 40 });
+        }],
+        ['Schubnocke, geneigte Sohle und Grundwasser', (m) => { Object.assign(m.wall, { soleAngle: 6, keyX: 200, keyB: 60, keyT: 40 }); m.gws = 2.5; }],
       ];
       const runs = {};
       for (const [name, change] of variants) {
@@ -673,14 +682,15 @@ export function testGroups() {
       // Kippen: die Resultierende des Erddrucks greift auf der Höhe y_K + Hebel an
       const tipAll = figOf('alle neuen Formen', 'tipping');
       checks.push(check(tipAll && svgText(tipAll.svg).includes('GMauer') && svgText(tipAll.svg).includes('GErde'), 'Kippen, alle neuen Formen: G_Mauer und G_Erde beschriftet (Schwerpunkt im Beton)'));
-      // Gleiten in der geneigten Fuge: V, H_d, N′_d, T_d, R_d und das Urteil R_d / T_d
+      // Gleiten in der geneigten Fuge: V, H_d, N′ (mit dem charakteristischen H), T_d, R_d und das Urteil R_d / T_d
       const slAll = figOf('geneigte Sohle', 'sliding');
       const sAll = runs['geneigte Sohle'].wall.sliding;
       const slText = slAll ? svgText(slAll.svg) : '';
-      checks.push(check(sAll.inclined && ['V = ' + sAll.N.toFixed(2), 'Hd = ' + sAll.Hd.toFixed(2), 'N′d = ' + sAll.Nnormal.toFixed(2), 'Rd = ' + sAll.numerator.toFixed(2), 'αs = 8°'].every((s) => slText.includes(s))
+      checks.push(check(sAll.inclined && ['V = ' + sAll.N.toFixed(2), 'Hd = ' + sAll.Hd.toFixed(2), 'N′ = ' + sAll.Nnormal.toFixed(2), 'Rd = ' + sAll.numerator.toFixed(2), 'αs = 8°'].every((s) => slText.includes(s))
         && /Td = [−-]?\d/.test(slText) && ['V', 'H_d', 'N', 'T_d', 'R_d', 'F_G'].every((id) => skIds(slAll.svg).includes(id)),
-      'Gleiten, geneigte Sohle: V, H_d, N′_d, T_d, R_d und α_s im Bild, Gruppen für die Verknüpfung'));
-      checks.push(check(!svgText(figOf('Beispiel', 'sliding').svg).includes('N′d') && !svgText(figOf('Schubnocke', 'sliding').svg).includes('N′d'), 'Gleiten, waagrechte Sohle: keine Zerlegung N′_d / T_d'));
+      'Gleiten, geneigte Sohle: V, H_d, N′, T_d, R_d und α_s im Bild, Gruppen für die Verknüpfung'));
+      checks.push(check(!svgText(figOf('Beispiel', 'sliding').svg).includes('N′ =') && !svgText(figOf('Schubnocke', 'sliding').svg).includes('N′ =') && !svgText(figOf('Beispiel', 'sliding').svg).includes('Td ='),
+        'Gleiten, waagrechte Sohle: keine Zerlegung N′ / T_d'));
       // Sohldruck und Setzung entlang der geneigten Sohle: N′, b′, x′_R; Lot als Hinweis auf die Drehung
       const spI = runs['geneigte Sohle'].wall.soilPressure;
       const baseI = figOf('geneigte Sohle', 'base');
@@ -690,6 +700,32 @@ export function testGroups() {
       const setI = figOf('geneigte Sohle', 'settlement');
       checks.push(check(setI && svgText(setI.svg).includes('B = b′ = ' + runs['geneigte Sohle'].wall.settlement.B.toFixed(3)) && svgText(setI.svg).includes('lotrecht'), 'Setzung, geneigte Sohle: B = b′, Lot'));
       checks.push(check(!svgText(figOf('Beispiel', 'base').svg).includes('lotrecht') && !svgText(figOf('Beispiel', 'base').svg).includes('′'), 'Sohldruck, waagrechte Sohle: unverändert (N, b, x_R)'));
+      // Sohlwasserdruck: eigenes Bild mit u_Sp, u_F, U und s_U (Gruppe U); ohne Wasser an der Sohle kein Bild
+      for (const name of ['Grundwasser, Kohäsion, Gelände 10°', 'Grundwasser vorn über der Sohle', 'Schubnocke, geneigte Sohle und Grundwasser']) {
+        const u = runs[name].wall.uplift;
+        const fg = figOf(name, 'uplift');
+        const text = fg ? svgText(fg.svg) : '';
+        checks.push(check(u && fg && ['U = ' + u.U.toFixed(2), 'uSp = ' + u.uToe.toFixed(2), 'uF = ' + u.uHeel.toFixed(2), 'sU = ' + u.s.toFixed(3)].every((s) => text.includes(s)) && skIds(fg.svg).includes('U'),
+          name + ': Bild „Wasserdruck auf die Sohle“ mit u_Sp, u_F, U und s_U'));
+      }
+      checks.push(check(!figOf('Beispiel', 'uplift') && !figOf('Beispiel', 'deepSliding'), 'ohne Grundwasser und ohne Nocke: kein Bild zu U und zur tieferen Fuge'));
+      // Momente: U als Kraft von unten auf die Sohle, mit Hebel a_U
+      checks.push(check(skIds(figOf('Grundwasser, Kohäsion, Gelände 10°', 'moments').svg).includes('U'), 'Momente mit Grundwasser: U im Bild (Gruppe U)'));
+      // tiefere Fuge: Fuge S–K gestrichelt, ψ, N′, T_d, R_d und das Urteil F_G,N
+      for (const name of ['Schubnocke, tiefere Fuge massgebend', 'Schubnocke, geneigte Sohle und Grundwasser']) {
+        const k = runs[name].wall.sliding.deep;
+        const fg = figOf(name, 'deepSliding');
+        const text = fg ? svgText(fg.svg) : '';
+        checks.push(check(k && !k.skipped && fg && /ψ = \d+(\.\d+)?°/.test(text) && text.includes('N′ = ' + k.N.toFixed(2)) && text.includes('Rd = ' + k.Rd.toFixed(2))
+          && /FG,N = /.test(text) && (k.trivial || text.includes(k.F.toFixed(2))) && /stroke-dasharray="5 2.5"/.test(fg.svg) && skIds(fg.svg).includes('F_G') && skIds(fg.svg).includes('deep'),
+        name + ': Bild der tieferen Fuge mit ψ, N′, R_d, F_G,N und gestrichelter Fuge'));
+      }
+      {
+        const weak = runs['Schubnocke, tiefere Fuge massgebend'].wall.sliding;
+        checks.push(check(weak.governing === 'deep' && weak.deep.F < weak.F && svgText(figOf('Schubnocke, tiefere Fuge massgebend', 'deepSliding').svg).includes(weak.deep.F.toFixed(2) + ' ≥ 1.0 ✓'),
+          `tiefere Fuge massgebend (F_G,N = ${weak.deep.F.toFixed(2)} < Sohle ${weak.F.toFixed(2)}): Urteil im Bild`));
+      }
+      checks.push(check(!figOf('Schubnocke', 'deepSliding'), 'Nocke an der Spornspitze: kein Bild zur tieferen Fuge'));
       // alle Skizzen der neuen Formen: ohne NaN, Beschriftungen im Bild und ohne Überdeckung, in allen Stilen und auf Englisch ohne deutsche Wörter
       {
         const bad = [];

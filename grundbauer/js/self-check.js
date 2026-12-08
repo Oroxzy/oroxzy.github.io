@@ -35,12 +35,14 @@ export function selfCheckTargets(model, ep, extra = {}) {
     const sl = extra && extra.slope;
     if (!sl || !sl.ok) return list;
     const inf = sl.infinite && sl.infinite.governing;
-    if (inf) add('slInf', 'slope', 'F<sub>∞</sub> =', '', inf.F);
+    // mit Bemessungswerten nach SIA 267 (sl.design) sind es F_d: Index d an jeder Sicherheit
+    const di = sl.design ? ',d' : '';
+    if (inf) add('slInf', 'slope', `F<sub>∞${di}</sub> =`, '', inf.F);
     if (sl.wedge) {
       add('slTheta', 'slope', 'θ =', '°', sl.wedge.theta);
-      add('slWedge', 'slope', `F<sub>${L('Keil', 'wedge')}</sub> =`, '', sl.wedge.F);
+      add('slWedge', 'slope', `F<sub>${L('Keil', 'wedge')}${di}</sub> =`, '', sl.wedge.F);
     }
-    if (sl.circle) add('slBishop', 'slope', `F<sub>${L('Kreis', 'circle')}</sub> =`, '', sl.circle.F);
+    if (sl.circle) add('slBishop', 'slope', `F<sub>${L('Kreis', 'circle')}${di}</sub> =`, '', sl.circle.F);
     return list;
   }
   // Fundament (kein Erddruck): σ_f, R_N,d, Höchstlast E_d,max und Setzung s aus computeFooting
@@ -89,7 +91,9 @@ export function selfCheckTargets(model, ep, extra = {}) {
     const tip = wall.tipping;
     if (tip && Number.isFinite(tip.S)) add('mTip', 'wall', 'F<sub>K</sub> =', '', tip.S);
     const sl = wall.sliding;
-    if (sl && !sl.trivial) add('mSlide', 'wall', 'F<sub>G</sub> =', '', sl.F);
+    // mit Schubnocke zählt der kleinere F_G aus Sohle und tieferer Fuge (Entscheid 08.12.2026, sliding.governing)
+    const deepGov = Boolean(sl && sl.governing === 'deep' && sl.deep && Number.isFinite(sl.deep.F));
+    if (sl && (deepGov || !sl.trivial)) add('mSlide', 'wall', 'F<sub>G</sub> =', '', deepGov ? sl.deep.F : sl.F);
     const sp = wall.soilPressure;
     if (sp && sp.valid) {
       add('mE', 'wall', 'e =', 'm', sp.e);

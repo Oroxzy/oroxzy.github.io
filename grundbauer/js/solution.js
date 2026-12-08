@@ -752,30 +752,64 @@ function waterStep(ctx, water) {
   const w = st(ctx, 10 * water.hw);
   const gw = `z_{\\text{${W.gws}}}`;
   const parts = water.parts || [];
-  const embedded = parts.length > 1; // Rechteck in der Einbindung: netto
-  const Ttext = embedded ? lt(ctx, parts[1].bottom - parts[1].top) : '';
+  // Teile: Dreieck GWS bis H, Rechteck in der Einbindung (netto), Stützmauer mit geneigter Sohle: unter der
+  // Spornspitze bis zur Fersenunterkante der volle Wasserdruck von hinten (below)
+  const netRect = parts.find((p) => !p.below && p.top >= ep.H - EPS);
+  const below = parts.find((p) => p.below) || null;
+  const withTri = water.hw > EPS;
+  const embedded = Boolean(netRect); // Rechteck in der Einbindung: netto
+  const Ttext = embedded ? lt(ctx, netRect.bottom - netRect.top) : '';
   let body = note(embedded
     ? L('Hinter der Wand steht Grundwasser. Sein Druck kommt zum Erddruck dazu; unter der Sohle drückt das Wasser von beiden Seiten, dort zählt nur der Unterschied (netto).', 'There is groundwater behind the wall. Its pressure adds to the earth pressure; below excavation level the water presses from both sides and only the difference counts (net).')
     : L('Hinter der Wand steht Grundwasser. Sein Druck kommt zum Erddruck dazu.', 'There is groundwater behind the wall. Its pressure adds to the earth pressure.'));
+  if (below) {
+    body += note(L(
+      'Stützmauer mit geneigter Sohle: Unter der Spornspitze fehlt der Gegendruck von vorn. Bis zur Fersenunterkante wirkt darum der volle Wasserdruck von hinten; den waagrechten Anteil des Wasserdrucks auf die schiefe Sohle enthält der Wasserdruck U auf die Sohle (Schritte der Stützmauer).',
+      'Retaining wall with an inclined base: below the toe tip there is no counter-pressure from the front. Down to the heel underside the full water pressure from behind therefore acts; the horizontal component of the water pressure on the inclined base is contained in the water pressure U on the base (steps of the retaining wall).',
+    ));
+  }
   body += given(`z<sub>${W.gws}</sub> = ${gws} m, H = ${H} m${embedded ? `, T = ${Ttext} m` : ''}, γ<sub>w</sub> = 10 kN/m³`);
-  body += sk('hw', eq(chain('h_{w}', [`H - ${gw}`, `${H} - ${op(gws)}`], nn(H) - nn(gws), hw, U.m())));
-  body += sk('w', eq(chain('w', ['\\gamma_{w} \\cdot h_{w}', `10 \\cdot ${op(hw)}`], 10 * nn(hw), w, U.p())));
+  if (withTri) {
+    body += sk('hw', eq(chain('h_{w}', [`H - ${gw}`, `${H} - ${op(gws)}`], nn(H) - nn(gws), hw, U.m())));
+    body += sk('w', eq(chain('w', ['\\gamma_{w} \\cdot h_{w}', `10 \\cdot ${op(hw)}`], 10 * nn(hw), w, U.p())));
+  }
   const items = [];
+  const final = parts.length === 1;
   parts.forEach((part, i) => {
     const k = i + 1;
-    const final = parts.length === 1;
     const Wt = (final ? vt : st)(ctx, part.E);
     const zt = (final ? vt : st)(ctx, part.z);
     const id = final ? 'W' : `W${k}`;
-    if (i === 0) {
+    const Wsym = final ? 'W' : `W_{${k}}`;
+    const zSym = final ? 'z_{w}' : `z_{w${k}}`;
+    if (part.below) {
+      // Trapez (bzw. Dreieck ab dem GWS) von der Spornspitze bis zur Fersenunterkante, voller Druck γ_w·(z − z_GWS)
+      const zo = lt(ctx, part.top);
+      const zu = lt(ctx, part.bottom);
+      const eo = st(ctx, part.eTop);
+      const eu = st(ctx, part.eBottom);
+      const h = nn(zu) - nn(zo);
+      let html = eq(chain('e_{o}', [`\\gamma_{w} \\cdot (z_{o} - ${gw})`, `10 \\cdot (${zo} - ${op(gws)})`], 10 * (nn(zo) - nn(gws)), eo, U.p()));
+      html += eq(chain('e_{u}', [`\\gamma_{w} \\cdot (z_{u} - ${gw})`, `10 \\cdot (${zu} - ${op(gws)})`], 10 * (nn(zu) - nn(gws)), eu, U.p()));
+      const line = chain(Wsym, ['\\dfrac{e_{o} + e_{u}}{2} \\cdot (z_{u} - z_{o})', `\\dfrac{${eo} + ${eu}}{2} \\cdot (${zu} - ${zo})`], ((nn(eo) + nn(eu)) / 2) * h, Wt, UF, final);
+      const sumE = nn(eo) + nn(eu);
+      const zCalc = sumE > 0 ? nn(zo) + (h * (nn(eo) + 2 * nn(eu))) / (3 * sumE) : nn(zo) + h / 2;
+      const zl = chain(zSym, ['z_{o} + \\dfrac{(z_{u} - z_{o}) \\cdot (e_{o} + 2 e_{u})}{3 \\cdot (e_{o} + e_{u})}', `${zo} + \\dfrac{(${zu} - ${zo}) \\cdot (${eo} + 2 \\cdot ${eu})}{3 \\cdot (${eo} + ${eu})}`], zCalc, zt, U.m(), final);
+      html += final ? res(line) + res(zl) : eq(line) + eq(zl);
+      body += sk(id, html);
+      body += note(L(
+        `z_o = ${zo} m: ${part.top > ep.H + (ep.T || 0) + EPS ? 'Grundwasserspiegel' : 'Tiefe der Spornspitze'}, z_u = ${zu} m: Tiefe der Fersenunterkante.`,
+        `z_o = ${zo} m: ${part.top > ep.H + (ep.T || 0) + EPS ? 'groundwater level' : 'depth of the toe tip'}, z_u = ${zu} m: depth of the heel underside.`,
+      ));
+    } else if (part !== netRect) {
       // Dreieck vom GWS bis zur Sohle
-      const line = chain(final ? 'W' : `W_{${k}}`, ['\\dfrac{w \\cdot h_{w}}{2}', `\\dfrac{${w} \\cdot ${hw}}{2}`], (nn(w) * nn(hw)) / 2, Wt, UF, final);
-      const zl = chain(final ? 'z_{w}' : `z_{w${k}}`, [`${gw} + \\dfrac{2}{3} \\cdot h_{w}`, `${gws} + \\dfrac{2}{3} \\cdot ${hw}`], nn(gws) + (2 / 3) * nn(hw), zt, U.m(), final);
+      const line = chain(Wsym, ['\\dfrac{w \\cdot h_{w}}{2}', `\\dfrac{${w} \\cdot ${hw}}{2}`], (nn(w) * nn(hw)) / 2, Wt, UF, final);
+      const zl = chain(zSym, [`${gw} + \\dfrac{2}{3} \\cdot h_{w}`, `${gws} + \\dfrac{2}{3} \\cdot ${hw}`], nn(gws) + (2 / 3) * nn(hw), zt, U.m(), final);
       body += sk(id, (final ? res(line) : eq(line)) + (final ? res(zl) : eq(zl)));
     } else {
       // Rechteck in der Einbindung: Netto-Druck bleibt w
-      const line = chain(`W_{${k}}`, ['w \\cdot T', `${w} \\cdot ${Ttext}`], nn(w) * nn(Ttext), Wt, UF);
-      body += sk(id, eq(line) + eq(chain(`z_{w${k}}`, ['H + \\dfrac{T}{2}', `${H} + \\dfrac{${Ttext}}{2}`], nn(H) + nn(Ttext) / 2, zt, U.m())));
+      const line = chain(Wsym, ['w \\cdot T', `${w} \\cdot ${Ttext}`], nn(w) * nn(Ttext), Wt, UF);
+      body += sk(id, eq(line) + eq(chain(zSym, ['H + \\dfrac{T}{2}', `${H} + \\dfrac{${Ttext}}{2}`], nn(H) + nn(Ttext) / 2, zt, U.m())));
     }
     items.push({ W: Wt, z: zt, k });
   });
@@ -790,10 +824,12 @@ function waterStep(ctx, water) {
   }
   if (ctx.explain) {
     body += why(embedded ? L('Warum netto?', 'Why net?') : L('Wie wirkt der Wasserdruck?', 'How does the water pressure act?'), [
-      L('In der Baugrube steht das Wasser höchstens bis zur Sohle, hinter der Wand bis zum GWS. Bis zur Sohle wächst der Wasserdruck deshalb dreieckförmig auf w = γ<sub>w</sub>·h<sub>w</sub>.',
-        'In the excavation the water stands at most up to excavation level, behind the wall up to the GWL. Down to excavation level the water pressure therefore grows like a triangle up to w = γ<sub>w</sub>·h<sub>w</sub>.'),
+      withTri ? L('In der Baugrube steht das Wasser höchstens bis zur Sohle, hinter der Wand bis zum GWS. Bis zur Sohle wächst der Wasserdruck deshalb dreieckförmig auf w = γ<sub>w</sub>·h<sub>w</sub>.',
+        'In the excavation the water stands at most up to excavation level, behind the wall up to the GWL. Down to excavation level the water pressure therefore grows like a triangle up to w = γ<sub>w</sub>·h<sub>w</sub>.') : '',
       embedded ? L('Unter der Sohle drückt das Wasser von beiden Seiten. Es bleibt nur der Unterschied der Wasserspiegel: Der Netto-Druck ist dort konstant w.',
         'Below excavation level the water presses from both sides. Only the difference of the water levels remains: the net pressure is constant w there.') : '',
+      below ? L('Unter der Spornspitze liegt vorn keine Wand mehr, gegen die das Wasser drücken könnte: Dort zählt der volle Wasserdruck von hinten.',
+        'Below the toe tip there is no wall at the front for the water to press against: the full water pressure from behind counts there.') : '',
       L('Wasser hat keine Reibung an der Wand: Der Wasserdruck wirkt waagrecht.', 'Water has no friction on the wall: the water pressure acts horizontally.'),
     ]);
   }

@@ -17,6 +17,12 @@
 // Auflast; als Ergebnis der massgebende Gleitkreis (Bogen, Lamellen, Mittelpunkt M, Radius R, getönte Gleitmasse,
 // Bewegungspfeil), die ebene Gleitfuge des Starrkörperverfahrens gestrichelt mit θ und eine Legende der Sicherheiten.
 //
+// Bermen (geo.parts, geo.berms): Das Gelände kommt mit den Absätzen aus geo.ground. Je Böschungsteil ein
+// Neigungsdreieck 1 : n und der Winkel am Fuss des Teils (unten β, über Berme k β_k wie im Formular); je Berme die
+// Breite b_k als Mass über der Berme und die Höhe z_k über dem Fuss als Bezugsmass vom Fuss aus in eigenen Spalten
+// zwischen H und dem Schnitt (aussen H, innen das niedrigste z: keine Hilfslinie kreuzt eine Masslinie). Die
+// Gleitfuge endet am Austritt, auf der Krone oder auf einer Berme. Ohne Bermen bleibt das Bild wie bisher.
+//
 // Ausschnitt: Er umfasst Böschung, Gleitbogen, Gleitfuge und Auflast. Der Mittelpunkt M kommt in den Ausschnitt, wenn
 // der Radius höchstens rund das Doppelte der Sehne Austritt–Eintritt ist und das Bild dadurch höchstens gut doppelt so
 // hoch und der Massstab nicht viel kleiner wird. Sonst (flache Kreise mit weit entferntem Mittelpunkt, typisch bei
@@ -64,7 +70,9 @@ function readGeo(g) {
   if (ground.length < 2 || ground.some((p, i) => i > 0 && p.x < ground[i - 1].x - 1e-9)) return null;
   const layers = (Array.isArray(g.layers) ? g.layers : [])
     .filter((l) => l && typeof l === 'object' && fin(l.yTop) && (l.yBottom === null || l.yBottom === undefined || fin(l.yBottom)))
-    .map((l, i) => ({ id: l.id, nr: fin(l.nr) ? l.nr : i + 1, yTop: l.yTop, yBottom: fin(l.yBottom) ? l.yBottom : null, gamma: l.gamma, phi: l.phi, c: l.c }));
+    // mit Bemessungswerten (SIA 267) rechnet der Kern mit φ_d, c_d: Beschriftung und Signatur zeigen den Boden, wie er
+    // eingegeben ist (phiK, cK)
+    .map((l, i) => ({ id: l.id, nr: fin(l.nr) ? l.nr : i + 1, yTop: l.yTop, yBottom: fin(l.yBottom) ? l.yBottom : null, gamma: l.gamma, phi: fin(l.phiK) ? l.phiK : l.phi, c: fin(l.cK) ? l.cK : l.c }));
   let water = null;
   if (g.water && typeof g.water === 'object' && Array.isArray(g.water.line)) {
     const line = g.water.line.filter(isPt).map((p) => ({ x: p.x, y: p.y }));
@@ -73,11 +81,35 @@ function readGeo(g) {
     }
   }
   const ld = g.load;
-  const load = ld && typeof ld === 'object' && fin(ld.q) && ld.q > 0 && fin(ld.x1) && fin(ld.x2) && ld.x2 > ld.x1 ? { q: ld.q, x1: ld.x1, x2: ld.x2 } : null;
+  // Auflast wie eingegeben (mit Bemessungswerten steht q_d = γ_Q · q in q, der eingegebene Wert in qK)
+  const load = ld && typeof ld === 'object' && fin(ld.q) && ld.q > 0 && fin(ld.x1) && fin(ld.x2) && ld.x2 > ld.x1 ? { q: fin(ld.qK) ? ld.qK : ld.q, x1: ld.x1, x2: ld.x2 } : null;
+  const steps = readBerms(g);
   return {
     H: g.H, beta: g.beta, L: g.L, n: fin(g.n) && g.n > 0 ? g.n : g.L / g.H,
     toe: { x: g.toe.x, y: g.toe.y }, crest: { x: g.crest.x, y: g.crest.y },
     xMax: fin(g.xMax) ? g.xMax : null, ground, layers, water, load,
+    parts: steps ? steps.parts : null, berms: steps ? steps.berms : [],
+  };
+}
+
+// Böschungsteile und Bermen (Schema): nur mit mindestens einer Berme und wenn jeder Teil und jede Berme gültig ist und
+// die Teile von unten nach oben aufeinander folgen; sonst null (dann ein Teil vom Fuss bis zur Kante wie bisher)
+function readBerms(g) {
+  const parts = Array.isArray(g.parts) ? g.parts : [];
+  const berms = Array.isArray(g.berms) ? g.berms : [];
+  if (parts.length < 2 || berms.length !== parts.length - 1) return null;
+  const okPart = (p) => !!p && typeof p === 'object' && [p.x0, p.x1, p.y0, p.y1, p.beta, p.n].every(fin)
+    && p.x1 > p.x0 && p.y1 > p.y0 && p.beta > 0 && p.beta < 90 && p.n > 0;
+  const okBerm = (b) => !!b && typeof b === 'object' && [b.y, b.b, b.xL, b.xR].every(fin) && b.b > 0 && b.xR > b.xL;
+  if (!parts.every(okPart) || !berms.every(okBerm)) return null;
+  // Berme k liegt zwischen Teil k (darunter) und Teil k + 1 (darüber), alles von links unten nach rechts oben
+  const tol = 1e-6;
+  const chained = berms.every((b, i) => Math.abs(b.y - parts[i].y1) <= tol && Math.abs(b.y - parts[i + 1].y0) <= tol
+    && b.xL >= parts[i].x1 - tol && b.xR <= parts[i + 1].x0 + tol);
+  if (!chained) return null;
+  return {
+    parts: parts.map((p, i) => ({ nr: i + 1, x0: p.x0, y0: p.y0, x1: p.x1, y1: p.y1, beta: p.beta, n: p.n })),
+    berms: berms.map((b, i) => ({ nr: i + 1, y: b.y, b: b.b, xL: b.xL, xR: b.xR })),
   };
 }
 
@@ -230,6 +262,9 @@ function build(model, sl, geo, view, width) {
   const governs = circle && sl && sl.governs === 'circle' ? 'circle' : null;
 
   const { H, toe, crest } = geo;
+  // Böschungsteile von unten nach oben (ohne Bermen einer vom Fuss bis zur Kante) und Bermen
+  const slopeParts = geo.parts || [{ nr: 1, x0: toe.x, y0: toe.y, x1: crest.x, y1: crest.y, beta: geo.beta, n: geo.n }];
+  const berms = geo.parts ? geo.berms : [];
   const gY = (x) => polyY(geo.ground, x);
   const water = geo.water;
   const wY = water ? (x) => polyY(water.line, x) : null;
@@ -279,8 +314,9 @@ function build(model, sl, geo, view, width) {
   // ------------------------------------------------------------ Massstab und Ränder in px
   const padX = narrow ? 5 : 8;
   const colL = narrow ? 26 : 32; // Masskette H
+  const colZ = narrow ? 16 : 18; // je Berme eine Spalte für die Höhe z über dem Fuss (zwischen H und dem Schnitt)
   const colR = waterDim ? (narrow ? 24 : 30) : 6; // Masskette Wasserspiegel
-  const left = padX + colL;
+  const left = padX + colL + berms.length * colZ;
   const right = width - padX - colR;
   const topPad = 8;
   const footRoom = fsS + 14;
@@ -597,8 +633,9 @@ function build(model, sl, geo, view, width) {
   hard.push(...segsOf(groundPts));
   if (tb) {
     // Erdkamm: kurze Schrägstriche in Dreiergruppen unter der Geländelinie (wie figure.js); an der Böschung erst
-    // hinter den Winkelbögen am Fuss
+    // hinter den Winkelbögen am Fuss (auch am Fuss jedes Teils über einer Berme)
     const step = narrow ? 24 : 28;
+    const feet = slopeParts.slice(1).map((p) => [X(p.x0), Y(p.y0)]);
     let d = '';
     for (const [x0, y0, x1, y1] of segsOf(groundPts)) {
       const len = Math.hypot(x1 - x0, y1 - y0);
@@ -610,7 +647,8 @@ function build(model, sl, geo, view, width) {
       const tx = r1(5.5 * (nx - ux));
       const ty = r1(5.5 * (ny - uy));
       const fromToe = Math.hypot(x0 - toePx[0], y0 - toePx[1]) < 1 && Math.abs(uy) > 1e-6;
-      for (let g = fromToe ? rT + 14 : 9; g + 10 < len; g += step) {
+      const fromFoot = !fromToe && Math.abs(uy) > 1e-6 && feet.some((f) => Math.hypot(x0 - f[0], y0 - f[1]) < 1);
+      for (let g = fromToe ? rT + 14 : fromFoot ? rB + 14 : 9; g + 10 < len; g += step) {
         for (const o of [0, 4.5, 9]) d += `M${r1(x0 + ux * (g + o) + nx * 0.6)},${r1(y0 + uy * (g + o) + ny * 0.6)}l${tx},${ty}`;
       }
     }
@@ -720,6 +758,9 @@ function build(model, sl, geo, view, width) {
   // ------------------------------------------------------------ Auflast
   let loadInfo = null;
   const notes = [];
+  // Texte für die Legende, die in der Skizze keinen Platz finden: { R, theta, beta: [], n: [], q, water }; schon hier
+  // angelegt, denn q und R kommen vor der Legende an die Reihe
+  const inKey = { beta: [], n: [] };
   if (load) {
     const pa = X(Math.max(load.x1, wx0));
     const pb = loadOpen ? right - 3 : X(Math.min(load.x2, wx1));
@@ -746,10 +787,11 @@ function build(model, sl, geo, view, width) {
 
   // ------------------------------------------------------------ Masse: H links, Wasserspiegel rechts, a und b oben
   const dims = [];
-  const vLabel = (x, ya, yb, options, color = DIM_STYLE.text) => {
+  const vLabel = (x, ya, yb, options, color = DIM_STYLE.text, ceiling = 2) => {
     // gedreht längs der Masslinie (links davon). options: Fassungen von lang (mit Namen) nach kurz, je Text oder
     // { svg, plain }. Jede Fassung der Reihe nach: auf der Masslinie, sonst in ihrer Verlängerung unter dem unteren
-    // bzw. über dem oberen Ende – so behält auch ein kurzes Mass seinen Namen, solange daneben Platz ist.
+    // bzw. über dem oberen Ende (dort nicht höher als ceiling) – so behält auch ein kurzes Mass seinen Namen, solange
+    // daneben Platz ist.
     const opts = options.map((o) => (typeof o === 'string' ? { svg: ital(esc(o)), plain: o } : o));
     const len = Math.abs(yb - ya);
     const lo = Math.max(ya, yb);
@@ -760,7 +802,7 @@ function build(model, sl, geo, view, width) {
       const w = textWidth(o.plain, fsS);
       if (w + 8 <= len) ym = (ya + yb) / 2;
       else if (lo + 6 + w + 2 < heightCore - footRoom + 6) ym = lo + 6 + w / 2;
-      else if (hi - 6 - w > 2) ym = hi - 6 - w / 2;
+      else if (hi - 6 - w > ceiling) ym = hi - 6 - w / 2;
       else continue;
       chosen = o;
       break;
@@ -783,6 +825,58 @@ function build(model, sl, geo, view, width) {
     soft.push([xd - DIM_STYLE.extOver, yH, X(crest.x) - DIM_STYLE.gap, yH]);
     placer.add(xd - 2, yH - DIM_STYLE.lineOver, xd + 2, y0 + DIM_STYLE.lineOver);
     vLabel(xd, yH, y0, [`H = ${fixed(H, 2)}`, fixed(H, 2)]);
+  }
+  // Bermen: Höhe z_k über dem Fuss als Bezugsmass ab der Hilfslinie des Fusses (die von H mitbenutzt wird), je Berme
+  // eine Spalte rechts von H – die höchste Berme aussen, die niedrigste innen, so kreuzt keine Hilfslinie eine Masslinie
+  berms.forEach((bm, i) => {
+    const xd = padX + colL - 11 + (berms.length - i) * colZ;
+    const y0 = Y(toe.y);
+    const yz = Y(bm.y);
+    const xe = X(bm.xL) - DIM_STYLE.gap;
+    dims.push(dimLine(xd, yz - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver));
+    if (xe > xd + DIM_STYLE.extOver) {
+      dims.push(extLine(xd - DIM_STYLE.extOver, yz, xe, yz));
+      soft.push([xd - DIM_STYLE.extOver, yz, xe, yz]);
+    }
+    dims.push(dimSlash(xd, yz, true), dimSlash(xd, y0, true));
+    hard.push([xd, yz - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver]);
+    placer.add(xd - 2, yz - DIM_STYLE.lineOver, xd + 2, y0 + DIM_STYLE.lineOver);
+    // über dem oberen Ende nur bis knapp unter die nächste Hilfslinie (nächste Berme bzw. Krone)
+    const value = fixed(bm.y, 2);
+    vLabel(xd, yz, y0, [sym('z', String(bm.nr), ` = ${value}`), value], DIM_STYLE.text, Y(i + 1 < berms.length ? berms[i + 1].y : H) + 3);
+  });
+  // Bermen: Breite b_k als Mass über der Berme. Rechts endet der Überstand vor dem Böschungsteil darüber.
+  for (const bm of berms) {
+    const above = slopeParts[bm.nr];
+    const off = 15; // Masslinie über der Berme
+    const yb = Y(bm.y);
+    const yC = yb - off;
+    const pa = X(bm.xL);
+    const pb = X(bm.xR);
+    const overR = clamp(off / Math.tan(above.beta * DEG) - 2, 0, DIM_STYLE.lineOver);
+    dims.push(dimLine(pa - DIM_STYLE.lineOver, yC, pb + overR, yC));
+    for (const px of [pa, pb]) {
+      dims.push(extLine(px, yb - DIM_STYLE.gap, px, yC - DIM_STYLE.extOver));
+      soft.push([px, yb - DIM_STYLE.gap, px, yC - DIM_STYLE.extOver]);
+      dims.push(dimSlash(px, yC, false));
+    }
+    // Masszahl mit Namen zwischen den Massstrichen, sonst mit Namen links neben der Masslinie, sonst die blosse Zahl;
+    // zuerst frei von Schrift, wichtigen Linien und Hilfslinien, dann nur von Schrift und wichtigen Linien
+    const value = fixed(bm.b, 2);
+    const named = sym('b', String(bm.nr), ` = ${value}`);
+    const yy = yC - DIM_STYLE.textGap;
+    const fits = (t) => textWidth(t, fsS) + 6 <= pb - pa;
+    const cands = [];
+    if (fits(named.plain)) cands.push({ label: named, ...cand((pa + pb) / 2, yy, named.plain, fsS, 'middle', 0) });
+    cands.push({ label: named, ...cand(pa - DIM_STYLE.lineOver - 3, yC + fsS * 0.35, named.plain, fsS, 'end', 10) });
+    if (fits(value)) cands.push({ label: { svg: esc(value), plain: value }, ...cand((pa + pb) / 2, yy, value, fsS, 'middle', 20) });
+    cands.push({ label: named, ...cand((pa + pb) / 2, yy, named.plain, fsS, 'middle', 30) });
+    const free = (c) => placer.cost(c.box) === 0 && hitCount(hard, c.box) === 0;
+    const spot = cands.find((c) => free(c) && hitCount(soft, c.box) === 0) || cands.find(free) || pick(cands, 60);
+    hard.push([pa - DIM_STYLE.lineOver, yC, pb + overR, yC]);
+    placer.add(pa - DIM_STYLE.lineOver, yC - 4, pb + overR, yC + 4);
+    placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+    dims.push(textSvg(spot.x, spot.y, spot.label.svg, { size: fsS, anchor: spot.anchor, color: DIM_STYLE.text, cls: 'dim-text' }));
   }
   if (waterDim) {
     const xd = right + colR - 9;
@@ -910,16 +1004,25 @@ function build(model, sl, geo, view, width) {
   let legendInfo = null;
   let legendSvg = '';
   let extraHeight = 0;
-  const inKey = {}; // { R, theta, beta, n, q, water }: Texte für die Legende
   const drawLegend = () => {
     const lines = [];
     const gov = !narrow ? L(' · massgebend', ' · governing') : '';
-    if (circle && fin(circle.F)) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle'), ` = ${fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '' });
+    // Bemessungswerte nach SIA 267 (sl.design): die Sicherheiten sind F_d (Index d), dazu eine Zeile mit dem Hinweis
+    const di = sl && sl.design ? ',d' : '';
+    if (circle && fin(circle.F)) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle') + di, ` = ${fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '' });
     if (inKey.R) lines.push({ key: 'radius', label: { svg: ital(esc(inKey.R)), plain: inKey.R }, color: P.active, weight: 400, gov: '' });
-    if (wedge && fin(wedge.F)) lines.push({ key: 'wedge', label: sym('F', L('Keil', 'wedge'), ` = ${fx(wedge.F)}`), color: P.result, weight: 400, gov: inKey.theta ? ` · ${inKey.theta}` : '', govColor: P.result });
-    if (inf) lines.push({ key: 'inf', label: sym('F', '∞', ` = ${fx(inf.F)}`), color: P.ink, weight: 400, gov: '' });
+    if (wedge && fin(wedge.F)) lines.push({ key: 'wedge', label: sym('F', L('Keil', 'wedge') + di, ` = ${fx(wedge.F)}`), color: P.result, weight: 400, gov: inKey.theta ? ` · ${inKey.theta}` : '', govColor: P.result });
+    if (inf) lines.push({ key: 'inf', label: sym('F', `∞${di}`, ` = ${fx(inf.F)}`), color: P.ink, weight: 400, gov: '' });
+    if (di && (circle || wedge || inf)) {
+      const text = L('Bemessungswerte SIA 267', 'design values SIA 267');
+      lines.push({ key: 'design', label: { svg: esc(text), plain: text }, color: P.muted, weight: 400, gov: '' });
+    }
+    // β und 1 : n je Böschungsteil (Listen), Text oder { svg, plain } (β_k mit Index)
     for (const [k, color] of [['beta', P.ink], ['n', P.ink], ['q', P.load], ['water', P.water]]) {
-      if (inKey[k]) lines.push({ key: k, label: { svg: ital(esc(inKey[k])), plain: inKey[k] }, color, weight: k === 'water' || k === 'q' ? 600 : 400, gov: '' });
+      for (const item of Array.isArray(inKey[k]) ? inKey[k] : inKey[k] ? [inKey[k]] : []) {
+        const label = typeof item === 'string' ? { svg: ital(esc(item)), plain: item } : item;
+        lines.push({ key: k, label, color, weight: k === 'water' || k === 'q' ? 600 : 400, gov: '' });
+      }
     }
     if (lines.length) {
       const pad = 6;
@@ -971,21 +1074,27 @@ function build(model, sl, geo, view, width) {
   };
 
   // ------------------------------------------------------------ Neigung 1 : n (Dreieck in der Luft über der Böschung)
-  {
-    const sx = (crest.x - toe.x) * s;
-    const sy = (crest.y - toe.y) * s;
+  // je Böschungsteil eines (ohne Bermen nur über der ganzen Böschung)
+  for (const part of slopeParts) {
+    const footPx = [X(part.x0), Y(part.y0)];
+    const sx = (part.x1 - part.x0) * s;
+    const sy = (part.y1 - part.y0) * s;
     let kk = clamp(0.2 * sy, 12, 26);
-    if (geo.n * kk > 0.42 * sx) kk = Math.max(6, (0.42 * sx) / geo.n);
-    const nText = short2(geo.n);
+    if (part.n * kk > 0.42 * sx) kk = Math.max(6, (0.42 * sx) / part.n);
+    const nText = short2(part.n);
     const cands = [];
     let rank = 0;
     for (const f of [0.6, 0.72, 0.48, 0.82, 0.36, 0.26]) {
       if (f * sy + kk > sy - 2) continue;
-      const A = [toePx[0] + f * sx, toePx[1] - f * sy];
+      const A = [footPx[0] + f * sx, footPx[1] - f * sy];
       const B = [A[0], A[1] - kk];
-      const C = [A[0] + geo.n * kk, B[1]];
-      const one = cand(A[0] - 4, (A[1] + B[1]) / 2 + fsS * 0.35, '1', fsS, 'end');
-      const nn = cand((B[0] + C[0]) / 2, B[1] - 4, nText, fsS, 'middle');
+      const C = [A[0] + part.n * kk, B[1]];
+      // Mit Bermen sind die Teile niedriger und die Schenkel kürzer: „1“ steht dann ganz über A und n endet vor dem
+      // Böschungsteil (sonst träfe die Schrift die Geländelinie links unter A bzw. rechts über C)
+      const oneY = (A[1] + B[1]) / 2 + fsS * 0.35;
+      const one = cand(A[0] - 4, berms.length ? Math.min(oneY, A[1] - fsS * 0.24 - 4) : oneY, '1', fsS, 'end');
+      const nx = berms.length ? Math.min((B[0] + C[0]) / 2, C[0] - textWidth(nText, fsS) / 2 - 3 - 2 * part.n) : (B[0] + C[0]) / 2;
+      const nn = cand(nx, B[1] - 4, nText, fsS, 'middle');
       const legs = [[...A, ...B], [...B, ...C]];
       const frame = { x0: Math.min(one.box.x0, nn.box.x0, A[0]), y0: Math.min(nn.box.y0, B[1]), x1: Math.max(C[0], nn.box.x1), y1: A[1] };
       // Wertung: Schrift und Schenkel frei von Belegtem und von Linien (auch Radius und Hilfslinie von H)
@@ -997,13 +1106,14 @@ function build(model, sl, geo, view, width) {
       cands.push({ A, B, C, one, nn, legs, frame, cost: cost + rank++ * 4 });
     }
     const free = (c) => placer.cost(c.box) === 0 && hitCount(hard, c.box) === 0;
-    const best = cands.filter((c) => free(c.one) && free(c.nn)).reduce((a, b) => (!a || b.cost < a.cost ? b : a), null);
+    const apart = (c) => !berms.length || !(c.one.box.x1 > c.nn.box.x0 && c.one.box.x0 < c.nn.box.x1 && c.one.box.y1 > c.nn.box.y0 && c.one.box.y0 < c.nn.box.y1);
+    const best = cands.filter((c) => free(c.one) && free(c.nn) && apart(c)).reduce((a, b) => (!a || b.cost < a.cost ? b : a), null);
     if (best) {
       put(best.one, '1', { size: fsS, color: P.ink, cls: 'gb-sl-ratio-text' });
       put(best.nn, esc(nText), { size: fsS, color: P.ink, cls: 'gb-sl-ratio-text' });
       mid.push(`<path class="gb-sl-ratio" d="M${r1(best.A[0])},${r1(best.A[1])}V${r1(best.B[1])}H${r1(best.C[0])}" fill="none" stroke="${P.ink}" stroke-width="1"/>`);
       hard.push(...best.legs);
-    } else inKey.n = `${L('Neigung', 'slope')} 1 : ${nText}`;
+    } else inKey.n.push(berms.length ? L(`Neigung 1 : ${nText} (Teil ${part.nr})`, `slope 1 : ${nText} (part ${part.nr})`) : `${L('Neigung', 'slope')} 1 : ${nText}`);
   }
 
   // ------------------------------------------------------------ Winkel β und θ am Fuss
@@ -1013,18 +1123,25 @@ function build(model, sl, geo, view, width) {
     const reach = (hasTheta ? rT : rB) + 10;
     mid.push(lineSvg('gb-angle', toePx[0] + 2, toePx[1], toePx[0] + reach, toePx[1], P.muted, { width: 0.9, dash: '3 3' }));
     soft.push([toePx[0] + 2, toePx[1], toePx[0] + reach, toePx[1]]);
-    const arcPath = (r, deg, color, cls) => {
-      const ex = toePx[0] + r * Math.cos(deg * DEG);
-      const ey = toePx[1] - r * Math.sin(deg * DEG);
+    const arcPath = (r, deg, color, cls, at = toePx) => {
+      const ex = at[0] + r * Math.cos(deg * DEG);
+      const ey = at[1] - r * Math.sin(deg * DEG);
       for (let i = 0; i < 6; i++) {
         const a = (deg * i) / 6;
         const b = (deg * (i + 1)) / 6;
-        soft.push([toePx[0] + r * Math.cos(a * DEG), toePx[1] - r * Math.sin(a * DEG), toePx[0] + r * Math.cos(b * DEG), toePx[1] - r * Math.sin(b * DEG)]);
+        soft.push([at[0] + r * Math.cos(a * DEG), at[1] - r * Math.sin(a * DEG), at[0] + r * Math.cos(b * DEG), at[1] - r * Math.sin(b * DEG)]);
       }
-      return `<path class="${cls}" d="M${r1(toePx[0] + r)},${r1(toePx[1])}A${r},${r} 0 0 0 ${r1(ex)},${r1(ey)}" fill="none" stroke="${color}" stroke-width="0.9"/>`;
+      return `<path class="${cls}" d="M${r1(at[0] + r)},${r1(at[1])}A${r},${r} 0 0 0 ${r1(ex)},${r1(ey)}" fill="none" stroke="${color}" stroke-width="0.9"/>`;
     };
     mid.push(arcPath(rB, beta, P.muted, 'gb-angle'));
     if (hasTheta) mid.push(arcPath(rT, wedge.theta, P.result, 'gb-angle gb-sl-theta-arc'));
+    // Bermen: Winkel β_k am Fuss des Teils über Berme k (Bezugslinie waagrecht in den Boden wie am Fuss)
+    const upper = slopeParts.slice(1).map((part) => ({ part, at: [X(part.x0), Y(part.y0)] }));
+    for (const { part, at } of upper) {
+      mid.push(lineSvg('gb-angle', at[0] + 2, at[1], at[0] + rB + 10, at[1], P.muted, { width: 0.9, dash: '3 3' }));
+      soft.push([at[0] + 2, at[1], at[0] + rB + 10, at[1]]);
+      mid.push(arcPath(rB, part.beta, P.muted, 'gb-angle', at));
+    }
 
     const lb = `β = ${plainText(beta)}°`;
     const ex = toePx[0] + rB * Math.cos(beta * DEG);
@@ -1040,7 +1157,7 @@ function build(model, sl, geo, view, width) {
       const py = toePx[1] - r * Math.sin(mida * DEG);
       bc.push(cand(px, py + fsS * 0.35, lb, fsS, 'start', 20 + r * 0.1));
     }
-    if (!put(pick(bc, 40), ital(esc(lb)), { size: fsS, color: P.ink, cls: 'gb-angle-text' })) inKey.beta = lb;
+    if (!put(pick(bc, 40), ital(esc(lb)), { size: fsS, color: P.ink, cls: 'gb-angle-text' })) inKey.beta.push(lb);
 
     if (hasTheta) {
       const lt = `θ = ${fx(wedge.theta)}°`;
@@ -1060,6 +1177,22 @@ function build(model, sl, geo, view, width) {
         tc.push(cand(px - 4, py - 5, lt, fsS, 'end', 30 + t), cand(px + 5, py + fsS + 3, lt, fsS, 'start', 32 + t));
       }
       if (!put(pick(tc, 40), ital(esc(lt)), { size: fsS, color: P.result, cls: 'gb-angle-text gb-sl-theta' })) inKey.theta = lt;
+    }
+    // β_k über den Bermen: wie β links vom Ende des Winkelbogens (über der Berme), sonst im Boden im Winkel
+    for (const { part, at } of upper) {
+      const lk = sym('β', String(part.nr - 1), ` = ${plainText(part.beta)}°`);
+      const ex2 = at[0] + rB * Math.cos(part.beta * DEG);
+      const ey2 = at[1] - rB * Math.sin(part.beta * DEG);
+      const kc = [
+        cand(ex2 - 6, ey2 + 3, lk.plain, fsS, 'end', 0), cand(ex2 - 6, ey2 - 5, lk.plain, fsS, 'end', 2), cand(ex2 - 6, ey2 + 11, lk.plain, fsS, 'end', 4),
+        cand(ex2 - 6, ey2 - 13, lk.plain, fsS, 'end', 14),
+      ];
+      for (const r of [rB + 8, rB + 24, rB + 42]) {
+        const px = at[0] + r * Math.cos((part.beta / 2) * DEG);
+        const py = at[1] - r * Math.sin((part.beta / 2) * DEG);
+        kc.push(cand(px, py + fsS * 0.35, lk.plain, fsS, 'start', 20 + r * 0.1));
+      }
+      if (!put(pick(kc, 40), lk.svg, { size: fsS, color: P.ink, cls: 'gb-angle-text' })) inKey.beta.push(lk);
     }
   }
 

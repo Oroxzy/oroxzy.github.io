@@ -338,7 +338,8 @@ const fieldBlocks = (issue, model, ctx) => {
 // options.activeBottom / options.passiveBottom (nur Stützmauer mit geneigter Sohle bzw. Schubnocke): Unterkante der
 // aktiven bzw. passiven Druckfigur als Tiefe unter OK Gelände [m] statt H + T – aktiv bis zur Fersenunterkante, passiv
 // bis zur Spornunterkante bzw. Nockenunterkante. ep.T bleibt die Einbindetiefe an der Spornspitze; ep.bottomActive und
-// ep.bottomPassive nennen die verwendeten Tiefen. Der Netto-Wasserdruck reicht bis zur aktiven Unterkante.
+// ep.bottomPassive nennen die verwendeten Tiefen. Der Netto-Wasserdruck reicht bis zur Spornspitze (H + T); darunter
+// wirkt bis zur aktiven Unterkante der volle Wasserdruck von hinten (Teil mit below: true).
 export function computeEarthPressure(model, options = {}) {
   const errors = [];
   const warnings = [];
@@ -359,8 +360,8 @@ export function computeEarthPressure(model, options = {}) {
   const bottomActive = atRest ? H : activeLow !== null ? activeLow : H + T;
   const bottomPassive = passiveLow !== null ? passiveLow : H + T;
   const passiveUsed = !atRest && (passiveLow !== null ? passiveLow - H > EPS : T > EPS);
-  // Höhe des Netto-Wasserdrucks unter der Sohle (ohne die Optionen: T)
-  const waterBelow = activeLow !== null ? activeLow - H : T;
+  // Höhe des Netto-Wasserdrucks unter der Sohle: T (bis zur Spornspitze; darunter bei activeBottom der volle Wasserdruck)
+  const waterBelow = T;
   const planeIn = !atRest && options.plane && typeof options.plane === 'object' && Number.isFinite(options.plane.top) ? options.plane : null;
   const activeTop = planeIn ? Math.min(planeIn.top, bottomActive) : 0;
 
@@ -515,6 +516,20 @@ export function computeEarthPressure(model, options = {}) {
       const e = GAMMA_W * hw;
       parts.push({ top: gws, bottom: H, eTop: 0, eBottom: e, E: 0.5 * e * hw, zRel: (2 * hw) / 3, z: gws + (2 * hw) / 3 });
       if (!atRest && waterBelow > EPS) parts.push({ top: H, bottom: H + waterBelow, eTop: e, eBottom: e, E: e * waterBelow, zRel: waterBelow / 2, z: H + waterBelow / 2 });
+    }
+    // Stützmauer mit geneigter Sohle (activeBottom): unter der Spornspitze (H + T) fehlt der Gegendruck von vorn – dort
+    // wirkt der volle Wasserdruck γ_w·(z − GWS) bis zur Fersenunterkante (Teil below, auch ohne Wasser über H). Den
+    // waagrechten Anteil des Wasserdrucks auf die schiefe Sohle zieht die Stützmauer mit dem Sohlwasserdruck U ab.
+    const toe = H + T;
+    if (!atRest && activeLow !== null && activeLow > toe + EPS) {
+      const top = Math.max(toe, gws);
+      const h = activeLow - top;
+      if (h > EPS) {
+        const eTop = GAMMA_W * (top - gws);
+        const eBottom = GAMMA_W * (activeLow - gws);
+        const zRel = eTop + eBottom > 0 ? (h * (eTop + 2 * eBottom)) / (3 * (eTop + eBottom)) : h / 2;
+        parts.push({ top, bottom: activeLow, eTop, eBottom, E: 0.5 * (eTop + eBottom) * h, zRel, z: top + zRel, below: true });
+      }
     }
     const E = parts.reduce((sum, part) => sum + part.E, 0);
     const moment = parts.reduce((sum, part) => sum + part.E * part.z, 0);

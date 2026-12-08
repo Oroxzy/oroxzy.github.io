@@ -229,6 +229,141 @@ export const HAND_CASES = [
   { name: 'GWS unter dem Ausschnitt', sl: handSl({ water: 'deep' }) },
 ];
 
+// Böschung mit Bermen von Hand (Schema): Teile von der Kante (0, H) aus nach links aufgebaut wie js/slope.js;
+// berms [{ z, b, angle }] von unten nach oben (angle null = wie β)
+export function bermSteps(H, beta, berms) {
+  const levels = [0, ...berms.map((b) => b.z), H];
+  const angles = [beta, ...berms.map((b) => (Number.isFinite(b.angle) ? b.angle : beta))];
+  const parts = [];
+  const list = [];
+  let x = 0;
+  for (let j = angles.length - 1; j >= 0; j--) {
+    const n = 1 / Math.tan(angles[j] * DEG);
+    const x0 = x - (levels[j + 1] - levels[j]) * n;
+    parts[j] = { nr: j + 1, y0: levels[j], y1: levels[j + 1], h: levels[j + 1] - levels[j], beta: angles[j], n, x0, x1: x };
+    x = x0;
+    if (j > 0) {
+      list[j - 1] = { nr: j, y: levels[j], b: berms[j - 1].b, xL: x0 - berms[j - 1].b, xR: x0 };
+      x = x0 - berms[j - 1].b;
+    }
+  }
+  const ground = [{ x: -40, y: 0 }, { x: x, y: 0 }];
+  parts.forEach((p, j) => {
+    ground.push({ x: p.x1, y: p.y1 });
+    if (j + 1 < parts.length) ground.push({ x: parts[j + 1].x0, y: parts[j + 1].y0 });
+  });
+  ground.push({ x: 30, y: H });
+  return { parts, berms: list, L: -x, ground };
+}
+
+// H = 6 m, β = 40°, Berme auf z = 3 m mit b = 4 m, darüber 55°; Kreis durch den Fuss mit Eintritt auf der Krone,
+// Gleitfuge θ = 25° mit Austritt auf der Berme
+export function handBermSl({ wedge = true } = {}) {
+  const H = 6;
+  const beta = 40;
+  const st = bermSteps(H, beta, [{ z: 3, b: 4, angle: 55 }]);
+  const toe = { x: -st.L, y: 0 };
+  const xc = -4;
+  const yc = 12;
+  const R = Math.hypot(toe.x - xc, yc);
+  const xEntry = xc + Math.sqrt(R * R - (yc - H) ** 2);
+  const arc = [];
+  for (let i = 0; i <= 80; i++) {
+    const x = toe.x + ((xEntry - toe.x) * i) / 80;
+    arc.push({ x, y: yc - Math.sqrt(Math.max(0, R * R - (x - xc) ** 2)) });
+  }
+  const slices = [];
+  for (let i = 0; i < 20; i++) {
+    const xL = toe.x + ((xEntry - toe.x) * i) / 20;
+    const xR = toe.x + ((xEntry - toe.x) * (i + 1)) / 20;
+    slices.push({ i, xL, xR, xM: (xL + xR) / 2, b: xR - xL });
+  }
+  const theta = 25;
+  const exit = { x: toe.x + 3 / Math.tan(theta * DEG), y: 3 };
+  return {
+    ok: true, errors: [], warnings: [],
+    geometry: {
+      H, beta, L: st.L, n: st.parts[0].n, toe, crest: { x: 0, y: H }, parts: st.parts, berms: st.berms,
+      xMin: -40, xMax: 30, yMin: -5, ground: st.ground,
+      layers: [{ id: 'a', nr: 1, yTop: H, yBottom: null, gamma: 19, phi: 28, c: 8 }], water: null, load: null, gammaW: 10, minWidth: 1.5,
+    },
+    infinite: { governing: { id: 'a', nr: 1, case: 'dry', F: 0.4567 } },
+    wedge: wedge ? { theta, F: 2.3456, exit, l: Math.hypot(exit.x - toe.x, exit.y) } : null,
+    circle: { F: 1.5432, center: { x: xc, y: yc }, R, entry: { x: xEntry, y: H }, exit: { ...toe }, slices, arc },
+    F: 1.5432, governs: 'circle',
+  };
+}
+
+// Eigene Beispiele mit Bermen für den Rechenkern (Werte frei gewählt)
+const BERM_MODELS = [
+  {
+    name: 'eine Berme (H = 6, β = 40°, z₁ = 3, b₁ = 2, β₁ = 50°)',
+    berms: 1,
+    model: {
+      v: 1, mode: 'slope', H: 6, q: 0, gws: null,
+      layers: [{ id: 0, side: 'active', h: 10, gamma: 19, phi: 28, c: 8, ME: null }],
+      slope: { angle: 40, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, berms: [{ z: 3, b: 2, angle: 50 }] },
+    },
+    want: ['H = 6.00', 'z1 = 3.00', 'b1 = 2.00', 'β = 40°', 'β1 = 50°'],
+  },
+  {
+    name: 'zwei Bermen mit GWS und Auflast (H = 9, β = 35°, z = 3 und 6, β₂ = 45°)',
+    berms: 2,
+    model: {
+      v: 1, mode: 'slope', H: 9, q: 10, gws: 5,
+      layers: [{ id: 0, side: 'active', h: 4, gamma: 19, phi: 30, c: 5, ME: null }, { id: 1, side: 'active', h: 10, gamma: 20, phi: 25, c: 12, ME: null }],
+      slope: { angle: 35, qDist: 1, qWidth: 4, water: 'level', Freq: 1.3, berms: [{ z: 3, b: 2, angle: null }, { z: 6, b: 1.5, angle: 45 }] },
+    },
+    want: ['H = 9.00', 'z1 = 3.00', 'z2 = 6.00', 'b1 = 2.00', 'b2 = 1.50', 'β = 35°', 'β1 = 35°', 'β2 = 45°', 'q = 10 kN/m²', 'GWS'],
+  },
+  {
+    name: 'drei Bermen mit Hangwasser (H = 12, β = 45°)',
+    berms: 3,
+    model: {
+      v: 1, mode: 'slope', H: 12, q: 0, gws: 2,
+      layers: [{ id: 0, side: 'active', h: 4, gamma: 19, phi: 30, c: 5, ME: null }, { id: 1, side: 'active', h: 10, gamma: 20, phi: 25, c: 12, ME: null }],
+      slope: { angle: 45, qDist: 0, qWidth: null, water: 'parallel', Freq: 1.3, berms: [{ z: 3, b: 1.5, angle: 50 }, { z: 6, b: 1.5, angle: 55 }, { z: 9, b: 1, angle: 60 }] },
+    },
+    want: ['H = 12.00', 'z1 = 3.00', 'z2 = 6.00', 'z3 = 9.00', 'Hangwasser'],
+  },
+];
+
+// Prüfungen der Bermen in einem Bild (700 px): Gelände mit dem Absatz, Spalten der Masse z, Mass b, je Teil 1 : n und β
+function bermIssues(out, geo) {
+  const errors = [];
+  const { svg, frame } = out;
+  const texts = textsOf(svg);
+  const all = texts.map((t) => t.text);
+  const [terrain] = polylines(svg, 'gb-terrain');
+  for (const bm of geo.berms) {
+    const y = frame.toY(bm.y);
+    const xa = frame.toX(bm.xL);
+    const xb = frame.toX(bm.xR);
+    const has = terrain && terrain.some((p, i) => i > 0 && Math.abs(terrain[i - 1][0] - xa) < 0.6 && Math.abs(p[0] - xb) < 0.6 && Math.abs(terrain[i - 1][1] - y) < 0.6 && Math.abs(p[1] - y) < 0.6);
+    if (!has) errors.push(`Berme ${bm.nr} fehlt im Gelände`);
+    // Masslinie b über der Berme von xL bis xR (Massstriche an beiden Enden)
+    const ticks = linesOf(svg, /<line class="dim-tick"([^>]*)>/g).map((l) => [(l[0] + l[2]) / 2, (l[1] + l[3]) / 2]);
+    const atB = (px) => ticks.some((t) => Math.abs(t[0] - px) < 0.6 && t[1] < y - 5 && t[1] > y - 30);
+    if (!atB(xa) || !atB(xb)) errors.push(`Massstriche der Breite b${bm.nr} fehlen`);
+    if (!all.some((t) => t === `b${bm.nr} = ${fixed(bm.b, 2)}` || t === fixed(bm.b, 2))) errors.push(`Mass b${bm.nr} fehlt`);
+    if (!all.some((t) => t === `z${bm.nr} = ${fixed(bm.y, 2)}` || t === fixed(bm.y, 2))) errors.push(`Mass z${bm.nr} fehlt`);
+  }
+  // senkrechte Masslinien links vom Fuss: H und je Berme eine, alle in eigenen Spalten
+  const vertical = linesOf(svg, /<line class="dim-line"([^>]*)>/g).filter((l) => Math.abs(l[0] - l[2]) < 0.1 && l[0] < frame.toe.x);
+  const columns = new Set(vertical.map((l) => Math.round(l[0])));
+  if (vertical.length !== 1 + geo.berms.length || columns.size !== vertical.length) errors.push(`${vertical.length} senkrechte Masslinien in ${columns.size} Spalten statt ${1 + geo.berms.length}`);
+  // je Teil Neigung 1 : n (Dreieck in der Skizze oder Zeile der Legende) und β bzw. β_k
+  const triangles = (svg.match(/<path class="gb-sl-ratio"/g) || []).length;
+  const inLegend = texts.filter((t) => /gb-sl-legend-text/.test(t.cls) && /1 : /.test(t.text)).length;
+  if (triangles + inLegend !== geo.parts.length) errors.push(`${triangles} Neigungsdreiecke und ${inLegend} Zeilen 1 : n für ${geo.parts.length} Teile`);
+  geo.parts.forEach((p, j) => {
+    const name = j ? `β${j}` : 'β';
+    if (!all.some((t) => t.startsWith(`${name} = `))) errors.push(`${name} fehlt`);
+  });
+  if ((svg.match(/<path class="gb-angle"/g) || []).length !== geo.parts.length) errors.push('Winkelbogen je Teil fehlt');
+  return errors;
+}
+
 // ---------------------------------------------------------------- Tests
 
 export async function testGroups() {
@@ -327,6 +462,30 @@ export async function testGroups() {
           }
         }
       } else checks.push(check(true, 'Sand c = 0: kein Kreis vom Rechenkern (übersprungen)'));
+      // Bemessungswerte nach SIA 267: Sicherheiten mit Index d und eine Zeile in der Legende; die Schichten zeigen
+      // die Eingabe (φ, c, q charakteristisch)
+      for (const ex of examples) {
+        const model = sanitizeModel({ ...clone(ex.model), slope: { ...clone(ex.model.slope), method: 'sia267' } });
+        const sl = core.computeSlope(model);
+        if (!sl || !sl.ok || !sl.circle || !sl.design) {
+          checks.push(check(false, `${ex.id}, SIA 267: Rechenkern ohne Kreis oder ohne sl.design`));
+          continue;
+        }
+        const colorOf = colorOfFor(model);
+        let errs = [];
+        for (const style of ['hatch', 'simple']) {
+          for (const width of [322, 700]) errs = errs.concat(inspect(drawSlopeFigure(model, sl, { width, decimals: 2, colorOf, style })).map((e) => `${style} ${width}: ${e}`));
+        }
+        const all = textsOf(drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch' }).svg).map((t) => t.text).join(' | ');
+        const soil = activeLayers(model).every((l) => all.includes(`φ = ${l.phi}°`) && (!(l.c > 0) || all.includes(`c = ${l.c}`)));
+        const load = !(model.q > 0) || all.includes(`q = ${model.q} kN/m²`);
+        checks.push(check(!errs.length && all.includes('Bemessungswerte SIA 267') && all.includes(`Kreis,d = ${fixed(sl.circle.F, 2)}`) && soil && load,
+          `${ex.id}, SIA 267: Legende F_Kreis,d und „Bemessungswerte SIA 267“, Schichten und Auflast wie eingegeben${errs.length ? ` – ${errs.slice(0, 3).join('; ')}` : ''}`));
+        withLanguage('en', () => {
+          const en = textsOf(drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch' }).svg).map((t) => t.text).join(' | ');
+          checks.push(check(en.includes('design values SIA 267') && en.includes('circle,d = '), `${ex.id}, SIA 267, Englisch: „design values SIA 267“, F_circle,d`));
+        });
+      }
     }
     groups.push({ title: 'Skizze der Böschung: Beispiele (Stile, Breiten, Druck, Englisch, cover)', checks });
   }
@@ -459,6 +618,141 @@ export async function testGroups() {
       checks.push(check(noRes.svg && !/gb-sl-legend|gb-sl-arc/.test(noRes.svg) && !inspect(noRes, { needArc: false }).length, 'nur geometry (ohne circle, wedge, infinite): Schnitt ohne Legende'));
     }
     groups.push({ title: 'Skizze der Böschung: von Hand gebaute Ergebnisse (Schema)', checks });
+  }
+
+  // ------------------------------------------------------------ Bermen
+  {
+    const checks = [];
+    const colorOf = (id) => (id === 'a' ? 1 : 2);
+    // von Hand: Gleitfuge mit Austritt auf der Berme, Kreis durch den Fuss
+    {
+      const sl = handBermSl();
+      for (const style of STYLES) {
+        for (const width of [322, 700]) {
+          const out = drawSlopeFigure(HAND_MODEL, sl, { width, decimals: 2, style, colorOf });
+          const errors = inspect(out);
+          checks.push(check(!errors.length, `Berme von Hand, ${style}, ${width} px: Bild vollständig, Schrift frei${report(errors)}`));
+        }
+      }
+      const out = drawSlopeFigure(HAND_MODEL, sl, { width: 700, decimals: 2, style: 'hatch', colorOf });
+      const f = out.frame;
+      const [l] = linesOf(out.svg, /<line class="gb-sl-wedge"([^>]*)>/g);
+      const exit = sl.wedge.exit;
+      const onBerm = exit.y < sl.geometry.H && exit.x > sl.geometry.berms[0].xL && exit.x < sl.geometry.berms[0].xR;
+      const okLine = l && Math.abs(l[0] - f.toe.x) < 1 && Math.abs(l[1] - f.toe.y) < 1 && Math.abs(l[2] - f.toX(exit.x)) < 1 && Math.abs(l[3] - f.toY(exit.y)) < 1;
+      checks.push(check(onBerm && okLine && /stroke-dasharray/.test((out.svg.match(/<line class="gb-sl-wedge"[^>]*>/) || [''])[0]) && textsOf(out.svg).some((t) => t.text === 'θ = 25.00°'),
+        'Berme von Hand: Gleitfuge gestrichelt vom Fuss bis zum Austritt auf der Berme, θ = 25.00°'));
+      const issues = bermIssues(out, sl.geometry);
+      checks.push(check(!issues.length, `Berme von Hand: Absatz im Gelände, Masse z₁ und b₁ = 4.00, je Teil 1 : n und β (β₁ = 55°)${issues.length ? ` – ${issues.join('; ')}` : ''}`));
+      const all = textsOf(out.svg).map((t) => t.text);
+      checks.push(check(all.includes('z1 = 3.00') && all.includes('b1 = 4.00') && all.includes('β1 = 55°') && all.includes('H = 6.00'), 'Berme von Hand, 700 px: Masse mit Namen z1 = 3.00, b1 = 4.00, β1 = 55°'));
+      // Schichtfläche und Bodensignatur folgen dem Gelände mit dem Absatz: beide Ecken der Berme sind Ecken der Fläche
+      const bm = sl.geometry.berms[0];
+      const polys = (svg, cls) => [...svg.matchAll(new RegExp(`<polygon class="${cls}" points="([^"]+)"`, 'g'))].map((m) => m[1].trim().split(/\s+/).map((pair) => pair.split(',').map(Number)));
+      const follows = (o, cls) => [[o.frame.toX(bm.xL), o.frame.toY(bm.y)], [o.frame.toX(bm.xR), o.frame.toY(bm.y)]]
+        .every((c) => polys(o.svg, cls).some((pts) => pts.some((p) => Math.abs(p[0] - c[0]) < 0.6 && Math.abs(p[1] - c[1]) < 0.6)));
+      const simple = drawSlopeFigure(HAND_MODEL, sl, { width: 700, decimals: 2, style: 'simple', colorOf });
+      checks.push(check(follows(out, 'gb-soil-sig') && /<pattern id="gbsl-/.test(out.svg) && follows(simple, 'gb-sl-layer'),
+        'Berme von Hand: Schichtfläche und Bodensignatur folgen dem Gelände mit Absatz (Ecken der Berme)'));
+      // ohne Gleitfuge und ohne Ergebnisse (cover)
+      const noWedge = drawSlopeFigure(HAND_MODEL, handBermSl({ wedge: false }), { width: 700, decimals: 2, style: 'simple', colorOf });
+      const cover = drawSlopeFigure(HAND_MODEL, sl, { width: 700, decimals: 2, style: 'hatch', colorOf, cover: true });
+      const eCover = inspect(cover, { needArc: false });
+      checks.push(check(!/gb-sl-wedge/.test(noWedge.svg) && !inspect(noWedge).length && !eCover.length && !bermIssues(cover, sl.geometry).length && !/gb-sl-arc|θ = /.test(cover.svg),
+        `Berme von Hand: ohne Gleitfuge bzw. cover vollständig, Masse der Berme auch im cover${report(eCover)}`));
+      // Englisch
+      withLanguage('en', () => {
+        const en = drawSlopeFigure(HAND_MODEL, sl, { width: 700, decimals: 2, style: 'hatch', colorOf });
+        const allEn = textsOf(en.svg).map((t) => t.text).join(' | ');
+        const german = allEn.match(/[äöüÄÖÜß]|Neigung|Teil\b|Berme|massgebend|Masse\b|\bund\b/);
+        checks.push(check(!german && allEn.includes('lengths in m') && !inspect(en).length, `Berme von Hand, Englisch: ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
+      });
+    }
+    // geometry.parts und berms unvollständig oder ohne Berme: wie die Böschung ohne Bermen
+    {
+      const base = HAND_CASES[0].sl;
+      const plain = drawSlopeFigure(HAND_MODEL, base, { width: 700, decimals: 2, style: 'hatch' }).svg;
+      const g = base.geometry;
+      const one = { ...base, geometry: { ...g, parts: [{ nr: 1, y0: 0, y1: g.H, h: g.H, beta: g.beta, n: g.n, x0: g.toe.x, x1: 0 }], berms: [] } };
+      checks.push(check(drawSlopeFigure(HAND_MODEL, one, { width: 700, decimals: 2, style: 'hatch' }).svg === plain, 'ohne Berme (ein Teil, berms []): Bild genau wie ohne parts und berms'));
+      const hb = handBermSl();
+      const broken = [
+        { ...hb.geometry, berms: [] },
+        { ...hb.geometry, parts: [hb.geometry.parts[0], { ...hb.geometry.parts[1], beta: NaN }] },
+        { ...hb.geometry, berms: [{ ...hb.geometry.berms[0], y: 1.5 }] },
+        { ...hb.geometry, parts: 'x', berms: null },
+      ];
+      const results = broken.map((geometry) => drawSlopeFigure(HAND_MODEL, { ...hb, geometry }, { width: 700, decimals: 2, style: 'hatch', colorOf }));
+      checks.push(check(results.every((out) => out.svg && !BAD.test(out.svg) && !textsOf(out.svg).some((t) => /^[zb]1 = /.test(t.text)) && !inspect(out).length),
+        'Bermen unvollständig (fehlende Berme, NaN, falsche Höhe, kein Feld): Gelände aus ground, Masse ohne Berme, kein NaN'));
+    }
+    // mit dem Rechenkern: eigene Beispiele mit 1, 2 und 3 Bermen
+    if (!core || typeof core.computeSlope !== 'function') {
+      checks.push(check(true, 'Rechenkern js/slope.js fehlt: Beispiele mit Bermen übersprungen'));
+    } else {
+      for (const bm of BERM_MODELS) {
+        const model = sanitizeModel(clone(bm.model));
+        const sl = core.computeSlope(model);
+        const geo = sl && sl.geometry;
+        const okCircle = !!(sl && sl.ok && sl.circle);
+        const okGeo = !!geo && Array.isArray(geo.berms) && geo.berms.length === bm.berms && Array.isArray(geo.parts) && geo.parts.length === bm.berms + 1;
+        checks.push(check(okCircle && okGeo, `${bm.name}: Rechenkern liefert Gleitkreis, ${bm.berms + 1} Teile und ${bm.berms} Bermen`));
+        if (!okGeo) continue;
+        const cOf = colorOfFor(model);
+        for (const style of STYLES) {
+          for (const width of WIDTHS) {
+            const out = drawSlopeFigure(model, sl, { width, decimals: 2, colorOf: cOf, style });
+            const errors = [...inspect(out, { needArc: okCircle }), ...bermIssues(out, geo)];
+            checks.push(check(!errors.length, `${bm.name}, ${style}, ${width} px: Bild vollständig, Schrift frei, Berme und Masse${report(errors)}`));
+          }
+        }
+        for (const style of ['hatch', 'simple']) {
+          const out = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf: cOf, style });
+          const all = textsOf(out.svg).map((t) => t.text).join(' | ');
+          const missing = bm.want.filter((w) => !all.includes(w));
+          checks.push(check(!missing.length && !BAD.test(out.svg), `${bm.name}, ${style}, 700 px: Masse und Winkel mit Namen, kein NaN${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`));
+          checks.push(check(/<path class="gb-sl-ratio"/.test(out.svg), `${bm.name}, ${style}, 700 px: mindestens ein Neigungsdreieck in der Skizze`));
+        }
+        // Gleitfuge bis zum Austritt (Krone oder Berme)
+        if (sl.wedge && sl.wedge.exit && sl.wedge.theta < geo.beta) {
+          const out = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf: cOf, style: 'hatch' });
+          const [l] = linesOf(out.svg, /<line class="gb-sl-wedge"([^>]*)>/g);
+          const f = out.frame;
+          checks.push(check(l && Math.abs(l[2] - f.toX(sl.wedge.exit.x)) < 1 && Math.abs(l[3] - f.toY(sl.wedge.exit.y)) < 1, `${bm.name}: Gleitfuge bis zum Austritt (${fixed(sl.wedge.exit.x, 2)} | ${fixed(sl.wedge.exit.y, 2)})`));
+        }
+        // Druck, Englisch, cover
+        const pr = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf: cOf, style: 'hatch', print: true });
+        const ePr = [...inspect(pr, { needArc: okCircle }), ...bermIssues(pr, geo)];
+        checks.push(check(!ePr.length && !/paint-order/.test(pr.svg), `${bm.name}, Druck: vollständig, ohne Saum${report(ePr)}`));
+        withLanguage('en', () => {
+          const en = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf: cOf, style: 'simple' });
+          const allEn = textsOf(en.svg).map((t) => t.text).join(' | ');
+          const german = allEn.match(/[äöüÄÖÜß]|GWS|Hangwasser|Neigung|Teil\b|massgebend|Masse\b|\bund\b/);
+          const eEn = [...inspect(en, { needArc: okCircle }), ...bermIssues(en, geo)];
+          checks.push(check(!german && !eEn.length, `${bm.name}, Englisch: ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}${report(eEn)}`));
+        });
+        const cv = drawSlopeFigure(model, sl, { width: 322, decimals: 2, colorOf: cOf, style: 'simple', cover: true });
+        const eCv = [...inspect(cv, { needArc: false }), ...bermIssues(cv, geo)];
+        checks.push(check(!eCv.length && !/gb-sl-arc|gb-sl-wedge/.test(cv.svg), `${bm.name}, cover, 322 px: Gelände und Masse der Bermen ohne Ergebnisse${report(eCv)}`));
+      }
+      // Gleitfuge auf der Berme mit dem Rechenkern: breite Berme, der Starrkörper tritt auf ihr aus
+      const wide = sanitizeModel({
+        v: 1, mode: 'slope', H: 6, q: 0, gws: null,
+        layers: [{ id: 0, side: 'active', h: 10, gamma: 19, phi: 28, c: 8, ME: null }],
+        slope: { angle: 40, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, berms: [{ z: 3, b: 8, angle: 50 }] },
+      });
+      const slW = core.computeSlope(wide);
+      const w = slW && slW.wedge;
+      if (w && w.exit && w.exit.y < wide.H - 1e-6 && w.theta < slW.geometry.beta) {
+        const out = drawSlopeFigure(wide, slW, { width: 700, decimals: 2, colorOf: colorOfFor(wide), style: 'hatch' });
+        const [l] = linesOf(out.svg, /<line class="gb-sl-wedge"([^>]*)>/g);
+        const f = out.frame;
+        const errors = [...inspect(out), ...bermIssues(out, slW.geometry)];
+        checks.push(check(l && Math.abs(l[2] - f.toX(w.exit.x)) < 1 && Math.abs(l[3] - f.toY(w.exit.y)) < 1 && !errors.length,
+          `breite Berme (b = 8): Gleitfuge endet auf der Berme (y = ${fixed(w.exit.y, 2)})${report(errors)}`));
+      } else checks.push(check(true, 'breite Berme: Gleitfuge tritt nicht auf der Berme aus (übersprungen, von Hand geprüft)'));
+    }
+    groups.push({ title: 'Skizze der Böschung: Bermen (Gelände, Masse z, b, 1 : n und β je Teil, Gleitfuge)', checks });
   }
   return groups;
 }

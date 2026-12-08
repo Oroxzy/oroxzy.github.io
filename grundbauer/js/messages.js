@@ -30,6 +30,7 @@ const FIELD_NAMES = {
   footing: () => L('Fundament', 'footing'), shape: () => L('Fundamentform', 'footing shape'), b: () => 'b', l: () => 'l', t: () => 't',
   VG: () => 'V_G,k', VQ: () => 'V_Q,k', eb: () => 'e_b', el: () => 'e_l', deltaR: () => 'δ_R', gammaQ: () => 'γ_Q',
   gammaGamma: () => 'γ_γ', gammaR: () => 'γ_R', zs: () => 'z_s', netPressure: () => L('Aushubentlastung', 'excavation unloading'),
+  method: () => L('Nachweis der Böschung', 'slope check'),
 };
 export function fieldPathText(path) {
   const parts = String(path).split('.');
@@ -38,17 +39,30 @@ export function fieldPathText(path) {
     return parts[2] ? `${nr}: ${FIELD_NAMES[parts[2]] ? FIELD_NAMES[parts[2]]() : parts[2]}` : nr;
   }
   if (parts[0] === 'sheetPile' && parts[1] === 'sigma' && parts[2]) return `σ ${parts[2]}`;
+  // Bermen der Böschung: 'slope.berms.0.z' → „Berme 1: z“
+  if (parts[0] === 'slope' && parts[1] === 'berms') {
+    if (!/^\d+$/.test(parts[2] || '')) return L('Bermen', 'berms');
+    const nr = `${L('Berme', 'berm')} ${Number(parts[2]) + 1}`;
+    const names = { z: () => 'z', b: () => 'b', angle: () => 'β' };
+    return parts[3] ? `${nr}: ${names[parts[3]] ? names[parts[3]]() : parts[3]}` : nr;
+  }
   const last = parts[parts.length - 1];
   return FIELD_NAMES[last] ? FIELD_NAMES[last]() : last;
 }
 
 const countWord = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+// Bermen: „Berme 2: “ nur mit Nummer; Zahlen nur, wenn vorhanden („ = 6 m“ bzw. „ (z > 3 m)“)
+const bermNr = (p, word) => (Number.isFinite(p.berm) ? `${word} ${p.berm}: ` : `${word}: `);
+const numIs = (v, unit) => (Number.isFinite(v) ? ` = ${fmt(v)}${unit}` : '');
+const numIn = (v, pre, unit) => (Number.isFinite(v) ? ` (${pre}${fmt(v)}${unit})` : '');
 
 // Eingabeprüfung (model.inputIssues) und Öffnen von Datei oder Link
 export const MODEL_MESSAGES = {
   valueRange: (p) => L(`Wert ausserhalb ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim(), `Value outside ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim()),
   valueNotNumber: (p) => L(`Keine Zahl – erlaubt ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim(), `Not a number – allowed ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim()),
   noActiveLayer: () => L('Noch keine Bodenschicht auf der aktiven Seite.', 'No soil layer on the active side yet.'),
+  bermAboveCrest: (p) => L(`${bermNr(p, 'Berme')}muss unter der Krone liegen (z < H${numIs(p.H, ' m')})`, `${bermNr(p, 'Berm')}must lie below the crest (z < H${numIs(p.H, ' m')})`),
+  bermOrder: (p) => L(`${bermNr(p, 'Berme')}muss höher liegen als die Berme darunter${numIn(p.below, 'z > ', ' m')}`, `${bermNr(p, 'Berm')}must lie higher than the berm below${numIn(p.below, 'z > ', ' m')}`),
   fileValuesReplaced: (p) => {
     const list = (Array.isArray(p.fields) ? p.fields : []).map(fieldPathText);
     const shown = [...new Set(list)];

@@ -81,7 +81,12 @@
 //     qWidth: null,           Breite der Auflast [m]; null = unbegrenzt
 //     water: 'level',         'level' = waagrechter GWS (gws = Tiefe unter der Krone) | 'parallel' = Hangwasser
 //                             parallel zum Gelände (gws = Flurabstand, 0 = Wasser bis OK Gelände)
-//     Freq: 1.3,              erforderliche Sicherheit F_erf (Vorgabe der Norm bzw. des Projekts)
+//     Freq: 1.3,              erforderliche Sicherheit F_erf (Vorgabe der Norm bzw. des Projekts); zählt nur bei method 'char'
+//     method: 'char',         Nachweis: 'char' (Kap. 9: charakteristische Werte, F ≥ F_erf) | 'sia267' (Bemessungswerte
+//                             nach SIA 267: tan φ / 1.2, c / 1.5, Auflast × 1.3, F_d ≥ 1.0). Fehlt in älteren Ständen: 'char'.
+//     berms: [],              Bermen von unten nach oben, höchstens 3: { z: Höhe über dem Fuss [m] (0 < z < H,
+//                             aufsteigend), b: Breite [m], angle: Neigung der Böschung über der Berme [°] (null = wie
+//                             β) }. Fehlt in älteren Ständen: dann keine Berme.
 //   },
 //   footing: {                Fundament (nur Modus footing)
 //     shape: 'rect',          'strip' (Streifen, Lasten je m) | 'rect' (Einzelfundament b × l)
@@ -102,6 +107,8 @@
 
 export const MODES = ['earth', 'atRest', 'sheetPile', 'wall', 'slope', 'footing'];
 export const SLOPE_WATER = ['level', 'parallel'];
+// Nachweis der Böschung: Kap. 9 mit charakteristischen Werten (Standard) oder mit Bemessungswerten nach SIA 267
+export const SLOPE_METHODS = ['char', 'sia267'];
 export const FOOTING_SHAPES = ['strip', 'rect'];
 export const DELTA_RATIOS = ['0', '1/3', '2/3'];
 export const Q_CATEGORIES = ['G', 'GE', 'Q1', 'Q2'];
@@ -132,6 +139,8 @@ export const LIMITS = {
   u: [0, 100], coef: [0.0001, 1000], sigma: [1, 1000], Fmin: [0.1, 10],
   // Böschung: Neigung 5 … 85° (flacher ist keine Böschung, steiler eine Wand), F_erf 0.5 … 5, Auflast bis 1 km
   slopeAngle: [5, 85], Freq: [0.5, 5], qDist: [0, 1000], qWidth: [0.01, 1000],
+  // Bermen: höchstens 3, Höhe über dem Fuss und Breite wie Schichtdicken (0.01 … 100 m)
+  berms: 3, bermZ: [0.01, 100], bermB: [0.01, 100],
   // Fundament (gleich wie FOOTING_LIMITS in footing.js): φ darf 0 sein (undrainiert), Neigungen 0 … 30° wie die
   // Gültigkeit der Neigungsfaktoren, Lastneigung bis 45°
   footB: [0.1, 100], footL: [0.1, 1000], footT: [0, 50], footV: [0, 1e6], footE: [0, 50], deltaR: [0, 45],
@@ -187,7 +196,7 @@ export function defaultSheetPile() {
 }
 
 export function defaultSlope() {
-  return { angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3 };
+  return { angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, berms: [], method: 'char' };
 }
 
 export function defaultFooting() {
@@ -366,7 +375,24 @@ export function sanitizeModel(raw, report = null) {
     qWidth: read(sl.qWidth, null, 'slope.qWidth', true),
     water: choose(sl.water, SLOPE_WATER, 'level', 'slope.water'),
     Freq: read(sl.Freq, slBase.Freq, 'slope.Freq'),
+    berms: [],
+    // Nachweis; fehlt in Ständen vor dem Umschalter: Kap. 9 (charakteristisch), unbekannte Werte ebenso (gemeldet)
+    method: choose(sl.method, SLOPE_METHODS, 'char', 'slope.method'),
   };
+  if (sl.berms !== undefined && !Array.isArray(sl.berms)) bad('slope.berms');
+  (Array.isArray(sl.berms) ? sl.berms : []).forEach((item, index) => {
+    const at = `slope.berms.${index}`;
+    // Unbrauchbare Einträge und alles nach der dritten gültigen Berme fallen weg (gemeldet)
+    if (!isObject(item) || m.slope.berms.length >= LIMITS.berms) {
+      bad(at);
+      return;
+    }
+    m.slope.berms.push({
+      z: read(item.z, null, `${at}.z`),
+      b: read(item.b, null, `${at}.b`),
+      angle: read(item.angle, null, `${at}.angle`, true),
+    });
+  });
 
   // Fundament; fehlt in Ständen vor dem Modus Fundament: dann die Standardwerte
   const ft = part(raw.footing, 'footing');
@@ -433,7 +459,20 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
     range(s.angle, LIMITS.slopeAngle, 'slope.angle', '°');
     if (!blank(s.qDist)) range(s.qDist, LIMITS.qDist, 'slope.qDist', 'm');
     if (!blank(s.qWidth)) range(s.qWidth, LIMITS.qWidth, 'slope.qWidth', 'm');
-    range(s.Freq, LIMITS.Freq, 'slope.Freq', '');
+    // F_erf zählt nur im Nachweis nach Kap. 9; mit Bemessungswerten (SIA 267) gilt fest 1.0 und das Feld ist grau
+    if (s.method !== 'sia267') range(s.Freq, LIMITS.Freq, 'slope.Freq', '');
+    // Bermen: Höhe innerhalb der Böschung und von unten nach oben, Breite, Neigung darüber (leer = wie β)
+    let below = 0;
+    (Array.isArray(s.berms) ? s.berms : []).forEach((berm, i) => {
+      const at = `slope.berms.${i}`;
+      const params = { berm: i + 1 };
+      if (outside(berm.z, LIMITS.bermZ)) range(berm.z, LIMITS.bermZ, `${at}.z`, 'm');
+      else if (Number.isFinite(model.H) && !(berm.z < model.H)) add('bermAboveCrest', `${at}.z`, { ...params, H: model.H });
+      else if (Number.isFinite(below) && !(berm.z > below)) add('bermOrder', `${at}.z`, { ...params, below });
+      below = Number.isFinite(berm.z) ? berm.z : NaN;
+      range(berm.b, LIMITS.bermB, `${at}.b`, 'm');
+      if (!blank(berm.angle)) range(berm.angle, LIMITS.slopeAngle, `${at}.angle`, '°');
+    });
     return issues;
   }
   // Fundament: Auflast, GWS, aktive Schichten (φ ab 0, M_E) und die eigenen Felder

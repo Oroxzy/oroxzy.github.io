@@ -3,17 +3,25 @@
 // NaN/undefined, Schrittzahl und Nummern, alle fünf Abschnitte in der Reihenfolge des Schemas, Lamellenzeilen =
 // circle.slices.length, Urteil ✓/✗ = sl.verdict.ok (nur im Nachweis), F im Nachweis = sl.F gerundet, Σ resist/Σ drive
 // im Text passt zu F, why() nur im Erklärmodus, englisch ohne deutsche Umlaute.
-// Fälle: von Hand gebaute SL-Objekte nach Schema (Form und Randfälle) und die drei Böschungsbeispiele aus
-// examples.js mit dem echten computeSlope (fehlt slope.js, überspringen sich diese Tests mit Hinweis).
+// Fälle: von Hand gebaute SL-Objekte nach Schema (Form und Randfälle), die Böschungsbeispiele aus examples.js und
+// eigene Böschungen mit Bermen mit dem echten computeSlope (fehlt slope.js, überspringen sich diese Tests mit Hinweis).
+// Bermen: Teile (h_i, n_i, L_i) und L als Summe, β je Schicht im Überschlag, Austritt der Fuge auf einer Berme
+// (l = y_e / sin θ), Keilgewicht in Streifen, b_min aus dem niedrigsten Teil; ohne Bermen bleibt das HTML gleich.
+// Bemessungswerte nach SIA 267 (slope.method = 'sia267'): Schritt mit φ_d, c_d, γ_Q als eigene Zeile und q_d, danach
+// überall φ_d, c_d, q_d und Index d an den Sicherheiten, Nachweis F_d ≥ 1.00; Kap. 9 (Standard) bleibt Zeichen für
+// Zeichen gleich, ob method fehlt oder 'char' ist (Rechnung, Lösungsweg, Ergebniskarte, Kopfzeile, Skizze).
 import { setLanguage, lang } from './i18n.js';
 import { EXAMPLES } from './examples.js';
-import { sanitizeModel, clone } from './model.js';
+import { sanitizeModel, clone, emptyModel } from './model.js';
 import { slopeSolution, SLOPE_PARTS } from './solution-slope.js';
 import { partTitle, PART_KEYS } from './solution-parts.js';
 import { verdictOf } from './solution-ui.js';
 import { verdictTexts } from './verdict.js';
-import { unhold } from './solution-sheet.js';
+import { unhold, plainNum } from './solution-sheet.js';
 import { fixed } from '../shared/format.js';
+import { slopeHtml, statusOf } from './app.js';
+import { drawSlopeFigure } from './slope-figure.js';
+import { selfCheckTargets } from './self-check.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const MODES = ['overview', 'exam', 'explain'];
@@ -37,10 +45,11 @@ const sectionsOf = (html) => html.match(/<section class="sol-step">[\s\S]*?<\/se
 const partsOf = (html) => [...html.matchAll(/data-part="([^"]+)"/g)].map((m) => m[1]);
 const digitsOf = (text) => (String(text).split('.')[1] || '').length;
 
-// Wert F im Nachweis: „F_{\min} = F_{\text{…}} = \underline{\underline{X}}“
+// Wert F im Nachweis: „F_{\min} = F_{\text{…}} = \underline{\underline{X}}“, mit Bemessungswerten (SIA 267)
+// „F_{d} = F_{\text{…},d} = …“
 function proofValue(html) {
   for (const { tex } of texLines(html)) {
-    const m = tex.match(/^F_\{\\min\} = F_\{\\text\{[^}]*\}\} = \\underline\{\\underline\{(-?[\d.]+)\}\}/);
+    const m = tex.match(/^F_\{(?:\\min|d)\} = F_\{\\text\{[^}]*\}(?:,d)?\} = \\underline\{\\underline\{(-?[\d.]+)\}\}/);
     if (m) return m[1];
   }
   return null;
@@ -49,7 +58,7 @@ function proofValue(html) {
 // Σ resist / Σ drive im Schritt „Iteration und Sicherheit“: „F_{\text{…}} = \dfrac{\sum …}{\sum …} = \dfrac{a}{b} = X“
 function sumRatio(html) {
   for (const { tex } of texLines(html)) {
-    const m = tex.match(/^F_\{\\text\{[^}]*\}\} = \\dfrac\{\\sum [^]*?\} = \\dfrac\{(-?[\d.]+)\}\{(-?[\d.]+)\} (=|\\approx) \\underline\{\\underline\{(-?[\d.]+)\}\}/);
+    const m = tex.match(/^F_\{\\text\{[^}]*\}(?:,d)?\} = \\dfrac\{\\sum [^]*?\} = \\dfrac\{(-?[\d.]+)\}\{(-?[\d.]+)\} (=|\\approx) \\underline\{\\underline\{(-?[\d.]+)\}\}/);
     if (m) return { a: m[1], b: m[2], rel: m[3], value: m[4] };
   }
   return null;
@@ -401,10 +410,335 @@ function selfChecks() {
   ];
 }
 
+// ---------- Bermen ----------
+
+// Ohne Bermen genau wie bisher: Teile (einer) und leere Bermen sowie row.beta im SL ändern das HTML nicht
+function noBermChecks() {
+  const checks = [];
+  const keep = lang();
+  try {
+    for (const h of HAND) {
+      const g = h.sl.geometry;
+      const plain = {
+        ...h.sl,
+        geometry: { ...g, parts: [{ nr: 1, y0: 0, y1: g.H, h: g.H, beta: g.beta, n: g.n, x0: -g.L, x1: 0 }], berms: [] },
+        infinite: { ...h.sl.infinite, rows: h.sl.infinite.rows.map((r) => ({ ...r, beta: g.beta })) },
+      };
+      let same = true;
+      for (const lng of LANGS) {
+        setLanguage(lng, { store: false });
+        for (const mode of MODES) {
+          const a = slopeSolution(h.model, h.sl, { mode, decimals: 2 }).html;
+          const b = slopeSolution(h.model, plain, { mode, decimals: 2 }).html;
+          if (a !== b) same = false;
+        }
+      }
+      checks.push(check(same, `${h.name}: mit parts = [ein Teil], berms = [] und row.beta dasselbe HTML (DE/EN, alle Stufen)`));
+    }
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return checks;
+}
+
+// Böschungen mit Bermen: eigene, frei gewählte Werte; je Fall, was er zeigen soll (expect)
+const bermLayer = (id, h, gamma, phi, c) => ({ id, side: 'active', h, gamma, phi, c, ME: null });
+function bermModel(base, layers, slope) {
+  const m = emptyModel();
+  Object.assign(m, { mode: 'slope', q: 0, gws: null }, base);
+  m.layers = layers;
+  m.slope = { ...m.slope, ...slope };
+  return sanitizeModel(m);
+}
+const BERM_CASES = [
+  {
+    name: 'Bermen: eine Berme (H = 6 m, β = 40°, z = 3 m, b = 2 m, darüber 50°)',
+    expect: { berms: 1, circleExitBerm: 1 },
+    model: () => bermModel({ H: 6 }, [bermLayer(0, 6, 20, 30, 5)], { angle: 40, Freq: 1.3, berms: [{ z: 3, b: 2, angle: 50 }] }),
+  },
+  {
+    name: 'Bermen: zwei Bermen (eine wie β), GWS, Auflast, zwei Schichten mit eigenem β',
+    expect: { berms: 2, rowBetasDiffer: true },
+    model: () => bermModel({ H: 9, q: 15, gws: 6 }, [bermLayer(0, 4, 19, 32, 3), bermLayer(1, 8, 20, 26, 10)], { angle: 35, qDist: 1, qWidth: 3, water: 'level', Freq: 1.4, berms: [{ z: 3, b: 1.5, angle: null }, { z: 6, b: 2, angle: 45 }] }),
+  },
+  {
+    name: 'Bermen: breite Berme, Fuge tritt auf der Berme aus',
+    expect: { berms: 1, wedgeExitBerm: 1 },
+    model: () => bermModel({ H: 7 }, [bermLayer(0, 3, 19, 34, 4), bermLayer(1, 8, 20, 32, 8)], { angle: 48, Freq: 1.1, berms: [{ z: 5, b: 6, angle: null }] }),
+  },
+  {
+    name: 'Bermen: c = 0, Fuge am Rand θ → β des untersten Teils',
+    expect: { berms: 1, atLimit: true },
+    model: () => bermModel({ H: 6 }, [bermLayer(0, 2, 20, 35, 0), bermLayer(1, 6, 20, 30, 0)], { angle: 30, Freq: 1.3, berms: [{ z: 2, b: 1, angle: 45 }] }),
+  },
+  {
+    name: 'Bermen: zwei Bermen, Hangwasser',
+    expect: { berms: 2 },
+    model: () => bermModel({ H: 8, gws: 1 }, [bermLayer(0, 2.5, 20, 32, 2), bermLayer(1, 10, 21, 30, 12)], { angle: 30, water: 'parallel', Freq: 1.3, berms: [{ z: 2.5, b: 1.5, angle: 35 }, { z: 5.5, b: 2, angle: 40 }] }),
+  },
+];
+
+const nearly = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol;
+const onBerm = (g, p) => (p ? (g.berms || []).find((b) => nearly(p.y, b.y) && p.x >= b.xL - 1e-6 && p.x <= b.xR + 1e-6) || null : null);
+
+// Inhalt der Schritte mit Bermen (deutsch, Erklärt)
+function bermChecks(name, model, sl, expect) {
+  const checks = [];
+  const keep = lang();
+  setLanguage('de', { store: false });
+  try {
+    const g = sl.geometry;
+    const w = sl.wedge;
+    const c = sl.circle;
+    const html = slopeSolution(model, sl, { mode: 'explain', decimals: 2 }).html;
+    const secs = sectionsOf(html);
+    const texOf = (i) => texLines(secs[i] || '').map((l) => l.tex);
+    // der Fall zeigt, was er zeigen soll
+    const parts = Array.isArray(g.parts) ? g.parts : [];
+    const berms = Array.isArray(g.berms) ? g.berms : [];
+    const caseOk = berms.length === expect.berms && parts.length === berms.length + 1
+      && (!expect.wedgeExitBerm || (w && !w.atLimit && onBerm(g, w.exit) && onBerm(g, w.exit).nr === expect.wedgeExitBerm))
+      && (!expect.atLimit || (w && w.atLimit))
+      && (!expect.circleExitBerm || (onBerm(g, c.exit) && onBerm(g, c.exit).nr === expect.circleExitBerm))
+      && (!expect.rowBetasDiffer || new Set(sl.infinite.rows.map((r) => r.beta)).size > 1);
+    checks.push(check(caseOk, `${name}: Fall wie gedacht (${berms.length} Bermen${w ? `, Fuge θ = ${fixed(w.theta, 2)}° bis y = ${fixed(w.exit.y, 2)}` : ''}, Kreis ab ${fixed(c.exit.x, 2)} | ${fixed(c.exit.y, 2)})`));
+
+    // Schritt 1: Eingaben der Bermen, je Teil h_i, n_i, L_i, dann L = Σ
+    const geo = texOf(0);
+    const bermText = berms.every((b) => secs[0].includes(`Berme ${b.nr}: z<sub>${b.nr}</sub> = `) && secs[0].includes(`Berme ${b.nr} liegt auf y = z<sub>${b.nr}</sub> = `));
+    checks.push(check(bermText, `${name}: Bermen mit Höhe z und Breite b in den Eingaben und ihre Lage in den Koordinaten`));
+    const partsOk = parts.every((p, j) => {
+      const i = p.nr;
+      const angle = j === 0 ? '\\beta' : `\\beta_{${j}}`;
+      const nLine = geo.some((t) => t.includes(`n_{${i}} = \\dfrac{1}{\\tan ${angle}} = \\dfrac{1}{\\tan ${plainNum(p.beta)}^\\circ} = ${fixed(p.n, 2)}`));
+      const hLine = geo.map((t) => t.match(new RegExp(`^h_\\{${i}\\} = .*? (?:=|\\\\approx) ([\\d.]+)\\\\,\\\\text\\{m\\}`))).find(Boolean);
+      const LLine = geo.some((t) => t.startsWith(`L_{${i}} = h_{${i}} \\cdot n_{${i}} = `));
+      return nLine && hLine && nearly(Number(hLine[1]), p.h, 0.005) && LLine;
+    });
+    checks.push(check(partsOk, `${name}: je Teil h_i, n_i = 1/tan β und L_i = h_i · n_i (${parts.length} Teile)`));
+    const Lline = geo.map((t) => t.match(/^L = ((?:[Lb]_\{\d+\})(?: \+ [Lb]_\{\d+\})*) = ([\d. +]+?) (=|\\approx) \\underline\{\\underline\{([\d.]+)\\,\\text\{m\}\}\}/)).find(Boolean);
+    let Lok = false;
+    if (Lline) {
+      const syms = Lline[1].split(' + ');
+      const nums = Lline[2].split(' + ').map(Number);
+      const sum = nums.reduce((s, v) => s + v, 0);
+      const exact = parts.reduce((s, p) => s + p.h / Math.tan(p.beta * DEG), 0) + berms.reduce((s, b) => s + b.b, 0);
+      Lok = syms.length === 2 * parts.length - 1 && nums.length === syms.length && nearly(sum, Number(Lline[4]), 0.005 * nums.length + 1e-9)
+        && Lline[4] === fixed(g.L, 2) && nearly(exact, g.L, 1e-9) && (Lline[3] === '=') === (fixed(sum, 2) === Lline[4]);
+    }
+    checks.push(check(Lok, `${name}: L = Σ L_i + Σ b_k = ${Lline ? `${Lline[2]} ${Lline[3]} ${Lline[4]}` : '(fehlt)'} (L = ${fixed(g.L, 3)} m)`));
+
+    // Schritt 3: unendliche Böschung je Zeile mit ihrem β
+    const inf = texOf(2);
+    const rowsOk = sl.infinite.rows.every((r) => inf.some((t) => t.includes(`\\dfrac{\\tan ${plainNum(r.phi)}^\\circ}{\\tan ${plainNum(r.beta)}^\\circ}`)));
+    const ruleText = secs[2].includes('steilste Teil') || secs[2].includes('dieselbe Neigung');
+    checks.push(check(rowsOk && ruleText && secs[2].includes('Warum der steilste Teil?'), `${name}: Überschlag je Schicht mit eigenem β (${sl.infinite.rows.map((r) => `${r.nr}: ${plainNum(r.beta)}°`).join(', ')}) und Regel dazu`));
+
+    // Schritte 4/5: Starrkörper
+    if (w && w.atLimit) {
+      checks.push(check(secs[3].includes('fällt die Fuge mit dem untersten Böschungsteil zusammen') && secs[4].includes('für den untersten Teil'), `${name}: Rand θ → β mit dem untersten Teil erklärt`));
+    } else if (w) {
+      const berm = onBerm(g, w.exit);
+      const wt = texOf(3);
+      let lOk;
+      if (berm) {
+        const re = new RegExp(`^l = \\\\dfrac\\{y_e\\}\\{\\\\sin\\\\theta\\} = \\\\dfrac\\{${fixed(berm.y, 2).replace('.', '\\.')}\\}\\{\\\\sin ${fixed(w.theta, 2).replace('.', '\\.')}\\^\\\\circ\\} (=|\\\\approx) ${fixed(w.l, 2).replace('.', '\\.')}\\\\,`);
+        lOk = wt.some((t) => re.test(t)) && secs[3].includes(`tritt auf der Berme ${berm.nr} aus`) && !secs[3].includes('auf der Krone aus') && !wt.some((t) => t.startsWith('l = \\dfrac{H}'));
+      } else {
+        lOk = wt.some((t) => t.startsWith('l = \\dfrac{H}{\\sin\\theta} = ')) && secs[3].includes('auf der Krone aus');
+      }
+      checks.push(check(lOk, `${name}: Gleitfuge ${berm ? `auf Berme ${berm.nr} mit l = y_e / sin θ` : 'auf der Krone mit l = H / sin θ'} (l = ${fixed(w.l, 2)} m)`));
+      const Gline = wt.map((t) => t.match(/^G = \\sum G_i = ([\d. +]+?) (=|\\approx) ([\d.]+)\\,/)).find(Boolean);
+      let Gok = false;
+      if (Gline) {
+        const nums = Gline[1].split(' + ').map(Number);
+        Gok = nums.length >= 2 && nearly(nums.reduce((s, v) => s + v, 0), Number(Gline[3]), 0.005 * nums.length + 1e-9) && Gline[3] === fixed(w.G, 2) && secs[3].includes('springt an jeder Berme');
+      }
+      checks.push(check(Gok && secs[3].includes('<th class="num">y</th>'), `${name}: Keilgewicht G = Σ G_i aus Streifen zwischen Schichtgrenzen und Bermen (${Gline ? Gline[1] : 'fehlt'})`));
+    }
+
+    // Schritt 6: b_min aus dem niedrigsten Teil, Ein- und Austritt auf Bermen
+    const hMin = Math.min(...parts.map((p) => p.h));
+    const bm = texOf(5).map((t) => t.match(/^b_\{\\min\} = \\max\(1,\\ 0\.5 \\cdot h_\{\\min\}\) = \\max\(1,\\ 0\.5 \\cdot ([\d.]+)\) (=|\\approx) ([\d.]+)\\,/)).find(Boolean);
+    checks.push(check(bm && nearly(Number(bm[1]), hMin, 0.005) && bm[3] === fixed(g.minWidth, 2) && secs[5].includes('niedrigsten Böschungsteils'), `${name}: b_min = max(1, 0.5 · h_min) mit h_min = ${fixed(hMin, 2)} m`));
+    const exitBerm = onBerm(g, c.exit);
+    const entryBerm = onBerm(g, c.entry);
+    const where = (!exitBerm || secs[5].includes(`Austritt (links, auf der Berme ${exitBerm.nr})`)) && (!entryBerm || secs[5].includes(`Eintritt (rechts, auf der Berme ${entryBerm.nr})`));
+    const scope = /Der Kreis tritt|Der Gleitkörper liegt zwischen|Ein- und Austritt liegen/.test(secs[5]);
+    checks.push(check(where && scope, `${name}: Ein-/Austritt des Kreises${exitBerm ? ` (Austritt auf Berme ${exitBerm.nr})` : ''}${entryBerm ? ` (Eintritt auf Berme ${entryBerm.nr})` : ''} und welcher Teil rutscht`));
+    checks.push(check(secs[0].includes('Wozu Bermen?'), `${name}: „Wozu Bermen?“ im Erklärmodus`));
+  } catch (error) {
+    checks.push(check(false, `${name}: Ausnahme ${error && error.stack ? error.stack : error}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return checks;
+}
+
+// ---------- Bemessungswerte nach SIA 267 ----------
+
+// eigene, frei gewählte Böschungen für den Weg mit Bemessungswerten
+const SIA_CASES = [
+  {
+    name: 'SIA 267: zwei Schichten, GWS, Auflast mit Breite',
+    model: () => bermModel({ H: 6, q: 15, gws: 3 }, [bermLayer(0, 3, 19, 29, 5), bermLayer(1, 8, 20, 27, 12)], { angle: 33, qDist: 1, qWidth: 4, water: 'level', method: 'sia267' }),
+  },
+  {
+    name: 'SIA 267: c = 0, q = 0, F_d < 1',
+    model: () => bermModel({ H: 5 }, [bermLayer(0, 10, 19, 30, 0)], { angle: 28, method: 'sia267' }),
+  },
+  {
+    name: 'SIA 267: Berme, Hangwasser, Auflast unbegrenzt',
+    model: () => bermModel({ H: 8, gws: 1, q: 10 }, [bermLayer(0, 2.5, 20, 32, 2), bermLayer(1, 10, 21, 30, 12)], { angle: 30, water: 'parallel', qDist: 2, method: 'sia267', berms: [{ z: 3, b: 2, angle: 35 }] }),
+  },
+];
+const siaModel = (model) => sanitizeModel({ ...clone(model), slope: { ...clone(model.slope), method: 'sia267' } });
+const reNum = (text) => String(text).replace(/[.^$*+?()[\]{}|\\]/g, '\\$&');
+// Abweichung einer gezeigten Zahl vom genauen Wert: höchstens eine halbe Einheit der letzten Stelle
+const shownNear = (shown, value) => Math.abs(Number(shown) - value) <= 0.5 * 10 ** -digitsOf(shown) + 1e-9;
+
+// Inhalt des Lösungswegs mit Bemessungswerten (deutsch und englisch, Erklärt und Prüfung)
+function designChecks(name, model, sl) {
+  const checks = [];
+  const keep = lang();
+  try {
+    setLanguage('de', { store: false });
+    const D = sl.design;
+    const html = slopeSolution(model, sl, { mode: 'explain', decimals: 2 }).html;
+    const exam = slopeSolution(model, sl, { mode: 'exam', decimals: 2 }).html;
+    const secs = sectionsOf(html);
+    const at = secs.findIndex((s) => s.includes('Bemessungswerte nach SIA 267</h3>') || /<h3><span class="sol-num">\d+<\/span>Bemessungswerte nach SIA 267/.test(s));
+    checks.push(check(at === 2 && secs.length === 10 && sectionsOf(exam).length === 10, `${name}: Schritt „Bemessungswerte nach SIA 267“ als dritter Schritt (nach Boden und Wasser), ${secs.length} Schritte`));
+    const sec = secs[at] || '';
+    const dt = texLines(sec).map((l) => l.tex);
+    checks.push(check(dt.includes('\\gamma_\\varphi = 1.2,\\qquad \\gamma_c = 1.5') && dt.includes('\\tan\\varphi_d = \\dfrac{\\tan\\varphi}{\\gamma_\\varphi},\\qquad c_d = \\dfrac{c}{\\gamma_c}'),
+      `${name}: γ_φ = 1.2, γ_c = 1.5 und die Regeln tan φ_d = tan φ / γ_φ, c_d = c / γ_c`));
+    checks.push(check(dt.includes('\\gamma_Q = 1.3') && sec.includes('SIA 260'), `${name}: γ_Q = 1.3 als eigene Zeile (SIA 260, Typ 2)`));
+    // je Schicht φ_d und c_d mit eingesetzten Zahlen, gezeigter Wert passt zum genauen
+    const multi = D.layers.length > 1;
+    let layersOk = D.layers.length === sl.geometry.layers.length;
+    for (const l of D.layers) {
+      const idx = multi ? `,${l.nr}` : '';
+      const pr = new RegExp(`^\\\\varphi_\\{d${reNum(idx)}\\} = \\\\arctan\\\\dfrac\\{\\\\tan ${reNum(plainNum(l.phiK))}\\^\\\\circ\\}\\{1\\.2\\} (=|\\\\approx) \\\\underline\\{\\\\underline\\{([\\d.]+)\\^\\\\circ\\}\\}$`);
+      const cr = new RegExp(`^c_\\{d${reNum(idx)}\\} = \\\\dfrac\\{${reNum(plainNum(l.cK))}\\}\\{1\\.5\\} (=|\\\\approx) \\\\underline\\{\\\\underline\\{([\\d.]+)\\\\,`);
+      const pm = dt.map((t) => t.match(pr)).find(Boolean);
+      const cm = dt.map((t) => t.match(cr)).find(Boolean);
+      // „=“, wenn die Rechnung mit den gezeigten Eingaben gerundet den gezeigten Wert ergibt (wie überall im Lösungsweg)
+      const okP = pm && shownNear(pm[2], l.phiD) && nearly(l.phiD, Math.atan(Math.tan(l.phiK * DEG) / 1.2) / DEG, 1e-12) && (pm[1] === '=') === (fixed(l.phiD, digitsOf(pm[2])) === pm[2]);
+      const okC = cm && shownNear(cm[2], l.cD) && nearly(l.cD, l.cK / 1.5, 1e-12) && (cm[1] === '=') === (fixed(l.cD, digitsOf(cm[2])) === cm[2]);
+      if (!okP || !okC) layersOk = false;
+    }
+    checks.push(check(layersOk, `${name}: je Schicht φ_d = arctan(tan φ / 1.2) und c_d = c / 1.5 mit Zahlen, gerundet wie gezeigt (= bzw. ≈)`));
+    if (D.qK > 0) {
+      const qr = new RegExp(`^q_d = \\\\gamma_Q \\\\cdot q = 1\\.3 \\\\cdot ${reNum(plainNum(D.qK))} (=|\\\\approx) \\\\underline\\{\\\\underline\\{([\\d.]+)\\\\,`);
+      const qm = dt.map((t) => t.match(qr)).find(Boolean);
+      checks.push(check(qm && shownNear(qm[2], D.qD) && nearly(D.qD, 1.3 * D.qK, 1e-12) && nearly(sl.geometry.load.q, D.qD, 1e-12),
+        `${name}: q_d = γ_Q · q = 1.3 · ${plainNum(D.qK)} = ${qm ? qm[2] : '?'} kN/m², die Rechnung nimmt q_d`));
+    } else {
+      checks.push(check(sec.includes('Keine Auflast: q<sub>d</sub> = 0.'), `${name}: ohne Auflast „q_d = 0“`));
+    }
+    // danach überall φ_d, c_d, q_d und der Index d; kein φ ohne d und kein F ohne d in den Formeln
+    const rest = secs.filter((_, i) => i !== at).join('');
+    const rt = texLines(rest).map((l) => l.tex);
+    const plainPhi = rt.find((t) => /\\varphi(?!_d|_\{d)/.test(t));
+    const plainF = rt.find((t) => /F_\{\\infty\}|F_\{\\text\{(Kreis|Keil|tr)\}\}|F_\{\\min\}|F_\{\\text\{erf\}\}/.test(t));
+    checks.push(check(!plainPhi && !plainF, `${name}: nach dem Schritt nur φ_d und F mit Index d${plainPhi ? ` – „${plainPhi}“` : ''}${plainF ? ` – „${plainF}“` : ''}`));
+    checks.push(check(rt.some((t) => t.startsWith('F_{\\text{tr},d} = \\dfrac{\\tan\\varphi_d}{\\tan\\beta}')) && rt.some((t) => t.startsWith('F_{\\infty,d} = ')),
+      `${name}: Überschlag F_tr,d = tan φ_d / tan β, F_∞,d`));
+    checks.push(check(rt.some((t) => t.startsWith('F_{\\text{Keil},d}')) && rt.some((t) => /c_\{d,i\} \\cdot b_i \+ .* \\cdot \\tan\\varphi_\{d,i\}/.test(t))
+      && rest.includes('<th class="num">φ<sub>d</sub></th>') && rest.includes('<th class="num">c<sub>d</sub></th>'),
+    `${name}: Starrkörper F_Keil,d, Lamellen mit c_d,i und tan φ_d,i (Tabelle φ_d, c_d)`));
+    const phiCells = sl.circle.slices.every((s) => rest.includes(`<td class="num">${fixed(s.phi, 2).replace(/\.?0+$/, '')}</td>`) || rest.includes(`<td class="num">${fixed(s.phi, 2)}</td>`));
+    checks.push(check(phiCells, `${name}: Lamellentabelle mit φ_d (z. B. ${fixed(sl.circle.slices[0].phi, 2)}°)`));
+    if (D.qK > 0 && sl.wedge && sl.wedge.P > 0) {
+      const pLine = rt.find((t) => t.startsWith('P = q_d \\cdot b_{\\text{P}} = '));
+      const pNum = pLine && pLine.match(/= (-?[\d.]+) \\cdot ([\d.]+) (?:=|\\approx)/);
+      checks.push(check(pNum && shownNear(pNum[1], D.qD) && !rt.some((t) => t.startsWith('P = q \\cdot')), `${name}: Keil mit P = q_d · b_P (q_d = ${pNum ? pNum[1] : '?'})`));
+    }
+    // Eingaben: q wie eingegeben, F_erf zählt nicht
+    checks.push(check(secs[0].includes('Nachweis mit Bemessungswerten nach SIA 267: F<sub>d</sub> ≥ 1.00') && !secs[0].includes('Erforderliche Sicherheit'),
+      `${name}: Eingaben mit „F_d ≥ 1.00“ statt F_erf`));
+    // Nachweis F_d ≥ 1.00
+    const last = secs[secs.length - 1] || '';
+    const lt = texLines(last).map((l) => l.tex);
+    const ok = sl.verdict.ok;
+    const proof = lt.find((t) => t.startsWith('F_{d} = F_{\\text{Kreis},d} = '));
+    checks.push(check(proof && proof.includes(ok ? '\\ge' : '<') && proof.includes('1.00') && !proof.includes('erf') && verdictOf(last) === (ok ? 'ok' : 'bad')
+      && last.includes(ok ? 'Nachweis mit Bemessungswerten nach SIA 267 ist erfüllt' : 'F<sub>d</sub> &lt; 1.00') && !last.includes('rechnerisch nicht standsicher'),
+    `${name}: Nachweis F_d = F_Kreis,d ${ok ? '≥' : '<'} 1.00 (${ok ? '✓' : '✗'})`));
+    checks.push(check(lt.some((t) => /^F_\{\\infty,d\} = [\d.]+,\\qquad F_\{\\text\{Keil\},d\} = [\d.]+,\\qquad F_\{\\text\{Kreis\},d\} = [\d.]+$/.test(t)),
+      `${name}: Vergleich F_∞,d, F_Keil,d, F_Kreis,d`));
+    checks.push(check(html.includes('Warum genügt F<sub>d</sub> ≥ 1.0?') && !exam.includes('Warum genügt'), `${name}: „Warum genügt F_d ≥ 1.0?“ nur im Erklärmodus`));
+    setLanguage('en', { store: false });
+    const en = slopeSolution(model, sl, { mode: 'explain', decimals: 2 }).html;
+    checks.push(check(en.includes('Design values to SIA 267') && en.includes('Check with design values to SIA 267: F<sub>d</sub> ≥ 1.00') && en.includes('Why is F<sub>d</sub> ≥ 1.0 enough?'),
+      `${name}: englisch „Design values to SIA 267“, F_d ≥ 1.00`));
+  } catch (error) {
+    checks.push(check(false, `${name}: Ausnahme ${error && error.stack ? error.stack : error}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return checks;
+}
+
+// Kap. 9 (Standard) Zeichen für Zeichen gleich: method fehlt (ältere Stände) oder 'char'; ein SL ohne bzw. mit
+// leerem design gibt denselben Lösungsweg. Geprüft werden Rechnung, Lösungsweg, Karte, Kopfzeile, Skizze und die
+// Felder von „Eigene Lösung prüfen“ (die SL von Hand haben kein ganzes Modell: dort nur Lösungsweg und Karte).
+const CHAR_STAGES = [['overview', 2], ['exam', 0], ['exam', 1], ['exam', 2], ['exam', 3], ['exam', 4], ['explain', 2]];
+function sameOutputs(model, slA, slB, modelB = model, full = true) {
+  const diff = [];
+  const keep = lang();
+  try {
+    for (const lng of LANGS) {
+      setLanguage(lng, { store: false });
+      for (const [mode, decimals] of CHAR_STAGES) {
+        if (slopeSolution(model, slA, { mode, decimals }).html !== slopeSolution(modelB, slB, { mode, decimals }).html) diff.push(`Lösungsweg ${lng} ${mode} ${decimals}`);
+      }
+      for (const decimals of [0, 2, 4]) if (slopeHtml(slA, { decimals }) !== slopeHtml(slB, { decimals })) diff.push(`Karte ${lng} ${decimals}`);
+      if (!full) continue;
+      const all = { slope: true };
+      if (JSON.stringify(statusOf(model, { slope: slA }, all)) !== JSON.stringify(statusOf(modelB, { slope: slB }, all))) diff.push(`Kopfzeile ${lng}`);
+      if (JSON.stringify(selfCheckTargets(model, null, { slope: slA })) !== JSON.stringify(selfCheckTargets(modelB, null, { slope: slB }))) diff.push(`Eigene Lösung ${lng}`);
+      const fig = (m, s) => JSON.stringify(drawSlopeFigure(m, s, { width: 700, decimals: 2, colorOf: () => 1, style: 'hatch' }));
+      if (fig(model, slA) !== fig(modelB, slB)) diff.push(`Skizze ${lng}`);
+    }
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return diff;
+}
+
+function charSameChecks(core, examples) {
+  const checks = [];
+  for (const ex of examples) {
+    const withChar = sanitizeModel(clone(ex.model));
+    const without = clone(withChar);
+    delete without.slope.method;
+    const slChar = core.computeSlope(withChar);
+    const slNone = core.computeSlope(without);
+    const sameCore = JSON.stringify(slChar) === JSON.stringify(slNone) && !('design' in slChar) && withChar.slope.method === 'char'
+      && slChar.geometry.layers.every((l) => !('phiK' in l) && !('cK' in l)) && (!slChar.geometry.load || !('qK' in slChar.geometry.load));
+    checks.push(check(sameCore, `${ex.id}: Rechnung mit method = 'char' gleich wie ohne Feld, ohne design, phiK, cK, qK`));
+    const diff = sameOutputs(withChar, slChar, slNone, without);
+    checks.push(check(!diff.length, `${ex.id}: 'char' und ohne Feld – Lösungsweg, Karte, Kopfzeile, Skizze, Eigene Lösung gleich (DE/EN, alle Stufen)${diff.length ? ` – anders: ${diff.join(', ')}` : ''}`));
+  }
+  // SL von Hand: design fehlt, ist null oder ein anderer Weg → derselbe Lösungsweg
+  for (const h of HAND) {
+    const diff = [
+      ...sameOutputs(h.model, h.sl, { ...h.sl, design: null }, h.model, false),
+      ...sameOutputs(h.model, h.sl, { ...h.sl, design: undefined }, h.model, false),
+      ...sameOutputs(h.model, h.sl, { ...h.sl, design: { method: 'char' } }, h.model, false),
+    ];
+    checks.push(check(!diff.length, `${h.name}: design null/undefined/anderer Weg ändert Lösungsweg und Karte nicht${diff.length ? ` – anders: ${diff.join(', ')}` : ''}`));
+    checks.push(check(!slopeSolution(h.model, h.sl, { mode: 'explain', decimals: 2 }).html.includes('SIA 267'), `${h.name}: Kap. 9 ohne „SIA 267“`));
+  }
+  return checks;
+}
+
 export async function testGroups() {
   const groups = [];
   for (const h of HAND) groups.push({ title: `Lösungsweg Böschung – ${h.name}`, checks: caseChecks(h.name, h.model, h.sl) });
-  groups.push({ title: 'Lösungsweg Böschung – Randfälle und Inhalt', checks: contentChecks().concat(selfChecks()) });
+  groups.push({ title: 'Lösungsweg Böschung – Randfälle und Inhalt', checks: contentChecks().concat(selfChecks(), noBermChecks()) });
 
   // echte Rechnung mit den Beispielen
   let core = null;
@@ -418,7 +752,8 @@ export async function testGroups() {
     groups.push({ title: 'Lösungsweg Böschung – Beispiele', checks: [check(true, 'js/slope.js fehlt noch: Tests mit computeSlope übersprungen')] });
     return groups;
   }
-  const checks = [check(examples.length === 3, `${examples.length} Böschungsbeispiele in examples.js`)];
+  const withBerms = examples.filter((ex) => ex.model.slope && Array.isArray(ex.model.slope.berms) && ex.model.slope.berms.length > 0);
+  const checks = [check(examples.length >= 3 && withBerms.length >= 1, `${examples.length} Böschungsbeispiele in examples.js, davon ${withBerms.length} mit Bermen`)];
   for (const ex of examples) {
     const model = sanitizeModel(clone(ex.model));
     const sl = core.computeSlope(model);
@@ -427,7 +762,39 @@ export async function testGroups() {
       continue;
     }
     checks.push(...caseChecks(ex.id, model, sl));
+    const n = sl.geometry && Array.isArray(sl.geometry.berms) ? sl.geometry.berms.length : 0;
+    if (n > 0) checks.push(...bermChecks(ex.id, model, sl, { berms: n }));
   }
   groups.push({ title: 'Lösungsweg Böschung – Beispiele mit computeSlope', checks });
+
+  // eigene Böschungen mit Bermen
+  const bermGroup = [];
+  for (const bc of BERM_CASES) {
+    const model = bc.model();
+    const sl = core.computeSlope(model);
+    if (!sl || !sl.ok || !sl.circle) {
+      bermGroup.push(check(false, `${bc.name}: computeSlope ohne Kreis (${JSON.stringify(sl && sl.errors)})`));
+      continue;
+    }
+    bermGroup.push(...caseChecks(bc.name, model, sl), ...bermChecks(bc.name, model, sl, bc.expect));
+  }
+  groups.push({ title: 'Lösungsweg Böschung – Bermen mit computeSlope', checks: bermGroup });
+
+  // Bemessungswerte nach SIA 267: die Beispiele umgeschaltet und eigene Fälle
+  const siaGroup = [];
+  const siaRuns = examples.map((ex) => ({ name: `${ex.id} (SIA 267)`, model: siaModel(ex.model) })).concat(SIA_CASES.map((c) => ({ name: c.name, model: c.model() })));
+  let below = 0;
+  for (const run of siaRuns) {
+    const sl = core.computeSlope(run.model);
+    if (!sl || !sl.ok || !sl.circle || !sl.design) {
+      siaGroup.push(check(false, `${run.name}: computeSlope ohne Kreis oder ohne sl.design (${JSON.stringify(sl && sl.errors)})`));
+      continue;
+    }
+    if (!sl.verdict.ok) below += 1;
+    siaGroup.push(...caseChecks(run.name, run.model, sl), ...designChecks(run.name, run.model, sl));
+  }
+  siaGroup.push(check(below > 0 && below < siaRuns.length, `SIA 267: Fälle mit F_d ≥ 1 und mit F_d < 1 (${below} von ${siaRuns.length} nicht erfüllt)`));
+  groups.push({ title: 'Lösungsweg Böschung – Bemessungswerte nach SIA 267', checks: siaGroup });
+  groups.push({ title: 'Lösungsweg Böschung – Kap. 9 unverändert (ohne Umschalter)', checks: charSameChecks(core, examples) });
   return groups;
 }

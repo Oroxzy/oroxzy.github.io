@@ -19,11 +19,22 @@
 // Schichten, einer allgemeinen Wasserlinie (geo.water.line) und einer Streifenlast (geo.load); buildGeometry
 // erzeugt daraus die einfache Böschung. Bauwerke (Strukturflächen, Sperren wie in der Desktop-App) lassen sich
 // später in slipBody ergänzen: dort, wo Gewichte, Lamellengrenzen und die Gültigkeit der Lamelle entstehen.
+//
+// Nachweis mit Bemessungswerten nach SIA 267 (model.slope.method = 'sia267'): slopeInput bildet einmal
+// tan φ_d = tan φ / 1.2, c_d = c / 1.5 und q_d = 1.3 · q; alle drei Verfahren rechnen damit unverändert weiter
+// (die Suche findet den Kreis neu), die Grenze ist F_d ≥ 1.0 und das Ergebnis trägt sl.design. Ohne diesen Weg
+// entsteht kein neues Feld (sl.design, phiK, cK, qK fehlen), das Ergebnis bleibt wie bisher.
 import { GAMMA_W } from './model.js';
 
 // Standardwerte von model.slope (Schema); fehlende Felder fallen hierauf zurück
 export const SLOPE_DEFAULTS = Object.freeze({ angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3 });
 export const SLOPE_ANGLE_LIMITS = Object.freeze([5, 85]);
+// Nachweis mit Bemessungswerten nach SIA 267 (model.slope.method = 'sia267'): tan φ_d = tan φ / γ_φ, c_d = c / γ_c je
+// Schicht; Einwirkungen nach SIA 260, Bemessungssituation Typ 2: Bodengewicht und Wasser × 1.0, die veränderliche Auflast
+// q × γ_Q (die Böschung kennt keine Lastkategorie wie die Stützmauer: γ_Q fest). Nachweis F_d ≥ Freq = 1.0.
+export const SLOPE_SIA267 = Object.freeze({ gammaPhi: 1.2, gammaC: 1.5, gammaQ: 1.3, Freq: 1.0 });
+// Bermen: höchstens so viele (weitere stehen im Modell nicht; sanitizeModel kürzt die Liste)
+export const SLOPE_BERMS_MAX = 3;
 // Fixpunktiteration nach Bishop wie Desktop: Start 1.5, gedämpft (F + F_neu)/2, Toleranz relativ, höchstens 100 Schritte
 export const BISHOP = Object.freeze({ F0: 1.5, tolerance: 1e-6, maxIterations: 100 });
 // Grobes Suchraster (je gridScale = 1): Mittelpunkte nx × ny, je Mittelpunkt nr Radien; Startpunkte der Verfeinerung
@@ -70,8 +81,10 @@ export function slopeInput(model) {
   const qWidth = blank(s.qWidth) ? null : s.qWidth;
   if (qWidth !== null && !(isNum(qWidth) && qWidth > 0)) err('slValueInvalid', { name: 'qWidth', value: shown(qWidth) });
   const water = s.water === 'parallel' ? 'parallel' : 'level';
-  const Freq = blank(s.Freq) ? SLOPE_DEFAULTS.Freq : s.Freq;
-  if (!(isNum(Freq) && Freq > 0)) err('slValueInvalid', { name: 'Freq', value: shown(Freq) });
+  // Mit Bemessungswerten (SIA 267) gilt F_d ≥ 1.0: Das Feld F_erf zählt dann nicht (auch kein Fehler, wenn es ungültig ist)
+  const design = s.method === 'sia267';
+  const Freq = design ? SLOPE_SIA267.Freq : blank(s.Freq) ? SLOPE_DEFAULTS.Freq : s.Freq;
+  if (!design && !(isNum(Freq) && Freq > 0)) err('slValueInvalid', { name: 'Freq', value: shown(Freq) });
 
   const raw = Array.isArray(m.layers) ? m.layers.filter((l) => l && typeof l === 'object' && l.side === 'active') : [];
   if (!raw.length) err('slNoLayer');
@@ -85,8 +98,50 @@ export function slopeInput(model) {
     return { id: blank(l.id) ? i : l.id, nr, h: l.h, gamma: l.gamma, phi: l.phi, c };
   });
 
+  // Bermen von unten nach oben: Höhe z über dem Fuss (0 < z < H, aufsteigend), Breite b > 0, Neigung der Böschung
+  // darüber (leer = wie β)
+  const rawBerms = Array.isArray(s.berms) ? s.berms.slice(0, SLOPE_BERMS_MAX) : [];
+  const berms = [];
+  let below = 0;
+  rawBerms.forEach((item, i) => {
+    const nr = i + 1;
+    const o = item && typeof item === 'object' ? item : {};
+    const z = o.z;
+    const b = o.b;
+    const a = blank(o.angle) ? null : o.angle;
+    if (!(isNum(z) && z > 0)) err('slBermInvalid', { berm: nr, name: 'z', value: shown(z) });
+    else if (isNum(H) && H > 0 && !(z < H)) err('slBermAboveCrest', { berm: nr, z, H });
+    else if (isNum(below) && !(z > below)) err('slBermOrder', { berm: nr, z, below });
+    below = isNum(z) ? z : NaN;
+    if (!(isNum(b) && b > 0)) err('slBermInvalid', { berm: nr, name: 'b', value: shown(b) });
+    if (a !== null && !(isNum(a) && a >= SLOPE_ANGLE_LIMITS[0] && a <= SLOPE_ANGLE_LIMITS[1])) {
+      err('slBermAngleInvalid', { berm: nr, value: shown(a), min: SLOPE_ANGLE_LIMITS[0], max: SLOPE_ANGLE_LIMITS[1] });
+    }
+    berms.push({ nr, z, b, angle: a });
+  });
+
   if (errors.length) return { input: null, errors };
-  return { input: { H, q, gws, angle, qDist, qWidth, water, Freq, layers }, errors };
+  if (!design) return { input: { H, q, gws, angle, qDist, qWidth, water, Freq, layers, berms }, errors };
+  // Bemessungswerte einmal hier bilden: Die Rechnung (Überschlag, Starrkörper, Gleitkreis) liest φ, c und q und rechnet
+  // so ohne Weiteres mit φ_d, c_d und q_d; die charakteristischen Werte bleiben als phiK, cK, qK für Anzeige und Skizze
+  const info = designInfo(layers, q);
+  const dLayers = layers.map((l, i) => ({ ...l, phi: info.layers[i].phiD, c: info.layers[i].cD, phiK: l.phi, cK: l.c }));
+  return { input: { H, q: info.qD, qK: q, gws, angle, qDist, qWidth, water, Freq, layers: dLayers, berms, design: info }, errors };
+}
+
+// Bemessungswerte nach SIA 267 (Schema sl.design): je Schicht φ_k → φ_d = arctan(tan φ_k / γ_φ), c_k → c_d = c_k / γ_c;
+// Auflast q_k → q_d = γ_Q · q_k. layers: [{ id, nr, phi, c }] mit charakteristischen Werten.
+export function designInfo(layers, q) {
+  const { gammaPhi, gammaC, gammaQ, Freq } = SLOPE_SIA267;
+  return {
+    method: 'sia267', gammaPhi, gammaC, gammaQ, Freq,
+    layers: (Array.isArray(layers) ? layers : []).map((l) => ({
+      id: l.id, nr: l.nr,
+      phiK: l.phi, phiD: Math.atan(Math.tan(l.phi * DEG) / gammaPhi) / DEG,
+      cK: l.c, cD: l.c / gammaC,
+    })),
+    qK: q, qD: gammaQ * q,
+  };
 }
 
 // ---------- Geometrie ----------
@@ -109,14 +164,38 @@ export function searchBox(geo) {
 function geometryFromInput(inp, ext = {}) {
   const { H } = inp;
   const beta = inp.angle;
-  const L = H / Math.tan(beta * DEG);
+  // Böschungsteile von unten nach oben (ohne Bermen nur einer); von der Kante (0, H) aus nach links aufgebaut:
+  // Teil j reicht von x0 (unten) bis x1 (oben), die Berme unter Teil j von x0 − b bis x0
+  const inBerms = Array.isArray(inp.berms) ? inp.berms : [];
+  const levels = [0, ...inBerms.map((b) => b.z), H];
+  const angles = [beta, ...inBerms.map((b) => (isNum(b.angle) ? b.angle : beta))];
+  const parts = new Array(angles.length);
+  const berms = new Array(inBerms.length);
+  let xRun = 0;
+  for (let j = angles.length - 1; j >= 0; j--) {
+    const y0 = levels[j];
+    const y1 = levels[j + 1];
+    const tb = Math.tan(angles[j] * DEG);
+    const x0 = xRun - (y1 - y0) / tb;
+    parts[j] = { nr: j + 1, y0, y1, h: y1 - y0, beta: angles[j], n: 1 / tb, x0, x1: xRun };
+    xRun = x0;
+    if (j > 0) {
+      const bm = inBerms[j - 1];
+      berms[j - 1] = { nr: j, y: y0, b: bm.b, xL: x0 - bm.b, xR: x0 };
+      xRun = x0 - bm.b;
+    }
+  }
+  const L = -xRun;
   const layers = [];
   let z = 0;
   inp.layers.forEach((l, i) => {
     const yTop = H - z;
     z += l.h;
     const last = i === inp.layers.length - 1;
-    layers.push({ id: l.id, nr: l.nr, yTop, yBottom: last ? null : H - z, gamma: l.gamma, phi: l.phi, c: l.c });
+    const layer = { id: l.id, nr: l.nr, yTop, yBottom: last ? null : H - z, gamma: l.gamma, phi: l.phi, c: l.c };
+    // Bemessungswerte (SIA 267): phi, c sind φ_d, c_d; die charakteristischen Werte für Skizze und Anzeige daneben
+    if (inp.design) Object.assign(layer, { phiK: l.phiK, cK: l.cK });
+    layers.push(layer);
   });
   // Suchtiefe: eine Böschungshöhe unter dem Fuss; liegt eine Schichtgrenze tiefer als der Fuss, bis 0.5·H unter
   // diese Grenze (höchstens 2·H unter den Fuss), damit Kreise die tiefere Schicht erreichen
@@ -129,7 +208,8 @@ function geometryFromInput(inp, ext = {}) {
   yDeep = Math.max(-SEARCH_EXTEND.depth * H, yDeep - deeper * H);
   const step = niceStep(H);
   const yMin = Math.floor(yDeep / step + 1e-9) * step;
-  const minWidth = Math.max(1, 0.5 * H);
+  // Mindestbreite aus dem niedrigsten Böschungsteil (ohne Bermen: H): zwischen Bermen kann ein Teil allein rutschen
+  const minWidth = Math.max(1, 0.5 * Math.min(...parts.map((p) => p.h)));
   const boxScale = isNum(ext.boxScale) && ext.boxScale > 1 ? ext.boxScale : 1;
   // Bildgrenzen: jeder Kreis des Suchbereichs mit Unterkante ≥ yMin schneidet das Vorland (y = 0) und die Krone
   // (y = H) innerhalb von [xMin, xMax]
@@ -137,7 +217,12 @@ function geometryFromInput(inp, ext = {}) {
   const a = -yMin;
   const xMin = Math.floor((box.xMin - Math.sqrt(a * (a + 2 * box.yMax))) / step) * step;
   const xMax = Math.ceil((box.xMax + Math.sqrt((H - yMin) * (2 * box.yMax - H - yMin))) / step) * step;
-  const ground = [{ x: xMin, y: 0 }, { x: -L, y: 0 }, { x: 0, y: H }, { x: xMax, y: H }];
+  const ground = [{ x: xMin, y: 0 }, { x: -L, y: 0 }];
+  parts.forEach((p, j) => {
+    ground.push({ x: p.x1, y: p.y1 });
+    if (j < parts.length - 1) ground.push({ x: parts[j + 1].x0, y: parts[j + 1].y0 });
+  });
+  ground.push({ x: xMax, y: H });
 
   let water = null;
   if (inp.gws !== null) {
@@ -148,23 +233,49 @@ function geometryFromInput(inp, ext = {}) {
       const yw = H - inp.gws;
       let line;
       if (yw >= H) line = ground.map((p) => ({ x: p.x, y: p.y }));
-      else if (yw > 0) line = [{ x: xMin, y: 0 }, { x: -L, y: 0 }, { x: -L + (yw * L) / H, y: yw }, { x: xMax, y: yw }];
+      else if (yw > 0) line = clipAtLevel(ground, yw);
       else line = [{ x: xMin, y: yw }, { x: xMax, y: yw }];
       water = { kind: 'level', depth: inp.gws, line };
     }
   }
   // Auflast ohne Breite bis zum Bildrand (liegt sie ganz dahinter, mit Breite 0)
   const load = inp.q > 0 ? { q: inp.q, x1: inp.qDist, x2: inp.qWidth === null ? Math.max(xMax, inp.qDist) : inp.qDist + inp.qWidth } : null;
+  // Bemessungswerte: q ist q_d = γ_Q · q_k, der eingegebene Wert steht als qK daneben
+  if (load && inp.design) load.qK = inp.qK;
 
   return {
-    H, beta, L, n: L / H,
+    H, beta, L, n: parts[0].n,
     toe: { x: -L, y: 0 }, crest: { x: 0, y: H },
+    parts, berms,
     xMin, xMax, yMin,
     ground, layers, water, load,
     gammaW: GAMMA_W,
     minWidth,
     boxScale,
   };
+}
+
+// Gelände-Polygon, oben bei der Höhe yw gekappt (waagrechter Wasserspiegel unter der Krone): Schnittpunkte mit
+// y = yw einfügen, höhere Punkte auf yw senken, waagrechte Zwischenpunkte auf yw weglassen
+function clipAtLevel(ground, yw) {
+  const pts = [];
+  const push = (x, y) => {
+    const last = pts[pts.length - 1];
+    if (last && Math.abs(last.x - x) <= 1e-12) {
+      last.y = Math.min(last.y, y);
+      return;
+    }
+    pts.push({ x, y });
+  };
+  for (let i = 0; i < ground.length; i++) {
+    const p = ground[i];
+    if (i > 0) {
+      const a = ground[i - 1];
+      if ((a.y - yw) * (p.y - yw) < 0) push(a.x + ((yw - a.y) / (p.y - a.y)) * (p.x - a.x), yw);
+    }
+    push(p.x, Math.min(p.y, yw));
+  }
+  return pts.filter((p, i) => i === 0 || i === pts.length - 1 || !(Math.abs(p.y - yw) <= 1e-12 && Math.abs(pts[i - 1].y - yw) <= 1e-12 && Math.abs(pts[i + 1].y - yw) <= 1e-12));
 }
 
 // Geometrie der Böschung aus dem Modell (Schema Geo); null bei ungültiger Eingabe (Fehler liefert computeSlope)
@@ -928,9 +1039,15 @@ export function searchCircle(geo, options = {}) {
 // m = (h₁ − d)/h₁ (Gleitfläche an ihrer Unterkante). Massgebend ist die kleinste Zeile. Kohäsion bleibt
 // unberücksichtigt (Überschlag). Waagrechter Spiegel: Wasser zählt für eine Schicht, wenn er ihren Teil der
 // Böschungsfläche erreicht (y_w > Unterkante des Teils; bei einer Schicht: y_w > 0 wie im Schema).
+// Mit Bermen gilt je Schicht der steilste Böschungsteil, den sie schneidet (row.beta); Inf.beta ist der steilste Teil.
 export function infiniteSlope(geo) {
   if (!geo || !isNum(geo.beta) || !isNum(geo.H) || !Array.isArray(geo.layers)) return null;
-  const tb = Math.tan(geo.beta * DEG);
+  const parts = Array.isArray(geo.parts) && geo.parts.length ? geo.parts : [{ y0: 0, y1: geo.H, beta: geo.beta }];
+  const steepest = (lo, hi) => {
+    let b = null;
+    for (const p of parts) if (p.y0 < hi - 1e-9 && p.y1 > lo + 1e-9 && (b === null || p.beta > b)) b = p.beta;
+    return b === null ? geo.beta : b;
+  };
   const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
   const water = geo.water || null;
   const kind = water ? water.kind : null;
@@ -940,9 +1057,10 @@ export function infiniteSlope(geo) {
   geo.layers.forEach((l, i) => {
     if (!(i === 0 || l.yTop > 0)) return;
     if (l.yBottom !== null && l.yBottom >= geo.H) return;
-    const base = Math.tan(l.phi * DEG) / tb;
+    const beta = steepest(Math.max(0, l.yBottom === null ? 0 : l.yBottom), i === 0 ? geo.H : Math.min(geo.H, l.yTop));
+    const base = Math.tan(l.phi * DEG) / Math.tan(beta * DEG);
     // γ < γ_w (leichter als Wasser): keine wirksame Normalspannung, F = 0 statt negativ
-    const row = { id: l.id, nr: l.nr, phi: l.phi, gamma: l.gamma, c: l.c, Fdry: base, Fwet: Math.max(0, 1 - gw / l.gamma) * base, m: null, Fm: null };
+    const row = { id: l.id, nr: l.nr, phi: l.phi, gamma: l.gamma, c: l.c, beta, Fdry: base, Fwet: Math.max(0, 1 - gw / l.gamma) * base, m: null, Fm: null };
     if (kind === 'parallel' && i === 0 && geo.layers.length > 1 && l.yBottom !== null && isNum(water.depth)) {
       const h1 = l.yTop - l.yBottom;
       row.m = Math.max(0, Math.min(1, (h1 - water.depth) / h1));
@@ -956,7 +1074,7 @@ export function infiniteSlope(geo) {
     rows.push(row);
     if (!governing || row.F < governing.F - 1e-12) governing = { id: row.id, nr: row.nr, case: use, F: row.F };
   });
-  return { rows, beta: geo.beta, governing };
+  return { rows, beta: Math.max(...parts.map((p) => p.beta)), governing };
 }
 
 // ---------- Starrkörperverfahren ----------
@@ -1010,7 +1128,10 @@ function wedgeAt(geo, thetaDeg) {
   const plane = (x) => (x + L) * tt;
   const col = (x) => soilColumn(layers, plane(x), groundY(ground, x));
   const waterHead = (x) => Math.min(lineY(line, x), groundY(ground, x)) - plane(x);
-  const xe = -L + H / tt;
+  // Austritt: erster Schnitt der Fuge mit dem Gelände rechts vom Fuss (Krone oder Berme)
+  const exit = planeExit(ground, L, tt);
+  if (!exit) return { theta: thetaDeg, F: NaN, exit: null, l: NaN, G: NaN, P: NaN, U: NaN, N: NaN, T: NaN, R: NaN, parts: [] };
+  const ye = Math.min(H, exit.y);
   const parts = [];
   let G = 0;
   let P = 0;
@@ -1018,7 +1139,7 @@ function wedgeAt(geo, thetaDeg) {
   let N = 0;
   let Rsum = 0;
   layers.forEach((lay, i) => {
-    const top = Math.min(H, i === 0 ? H : lay.yTop);
+    const top = Math.min(ye, i === 0 ? H : lay.yTop);
     const bottom = Math.max(0, lay.yBottom === null ? 0 : lay.yBottom);
     if (top - bottom <= 1e-12) return;
     const xa = -L + bottom / tt;
@@ -1056,16 +1177,40 @@ function wedgeAt(geo, thetaDeg) {
   });
   const T = (G + P) * st;
   const F = T > 0 ? Rsum / T : Infinity;
-  return { theta: thetaDeg, F, exit: { x: xe, y: H }, l: H / st, G, P, U, N, T, R: Rsum, parts };
+  return { theta: thetaDeg, F, exit: { x: -L + ye / tt, y: ye }, l: ye / st, G, P, U, N, T, R: Rsum, parts };
 }
 
-// Ebene Gleitfuge durch den Fuss (−L, 0) mit Austritt auf der Krone: θ von der flachsten Fuge (Austritt am
-// Bildrand) bis β im Raster WEDGE_STEP abtasten, um das beste θ mit dem Goldenen Schnitt verfeinern. Liegt das
-// Minimum am Rand θ → β (c = 0: wie unendliche Böschung), gilt der Grenzwert bei θ = β − 1e−5° (atLimit, theta = β).
-// Homogen und trocken gilt genau F = ((G+P)·cos θ·tan φ + l·c) / ((G+P)·sin θ).
+// Erster Schnitt der Ebene y = (x + L)·tan θ mit dem Gelände rechts vom Fuss (−L, 0); null, wenn die Ebene das
+// Gelände im Bild nicht mehr erreicht oder schon am Fuss darüber liegt
+function planeExit(ground, L, tt) {
+  const f = (p) => p.y - (p.x + L) * tt;
+  const start = ground.findIndex((p) => Math.abs(p.x + L) <= 1e-9 && Math.abs(p.y) <= 1e-9);
+  if (start < 0) return null;
+  for (let i = start; i < ground.length - 1; i++) {
+    const a = ground[i];
+    const b = ground[i + 1];
+    const fa = i === start ? 0 : f(a);
+    const fb = f(b);
+    if (i === start) {
+      if (!(fb > 1e-12)) return null; // Fuge steiler als der unterste Böschungsteil
+      continue;
+    }
+    if (fb <= 0) {
+      const t = fa > 0 ? fa / (fa - fb) : 0;
+      return { x: a.x + t * (b.x - a.x), y: a.y + t * (b.y - a.y) };
+    }
+  }
+  return null;
+}
+
+// Ebene Gleitfuge durch den Fuss (−L, 0) mit Austritt auf der Krone oder einer Berme (erster Schnitt mit dem
+// Gelände): θ von der flachsten Fuge (Austritt am Bildrand) bis β im Raster WEDGE_STEP abtasten, um das beste θ mit
+// dem Goldenen Schnitt verfeinern. β ist die Neigung des untersten Böschungsteils (steilere Fugen lägen über dem
+// Gelände). Liegt das Minimum am Rand θ → β (c = 0: wie unendliche Böschung), gilt der Grenzwert bei θ = β − 1e−5°
+// (atLimit, theta = β). Homogen und trocken gilt genau F = ((G+P)·cos θ·tan φ + l·c) / ((G+P)·sin θ).
 export function planarWedge(geo) {
   if (!geo || !isNum(geo.H) || !(geo.H > 0) || !isNum(geo.beta) || !isNum(geo.L) || !isNum(geo.xMax) || !Array.isArray(geo.layers) || !geo.layers.length) return null;
-  const beta = geo.beta;
+  const beta = Array.isArray(geo.parts) && geo.parts.length && isNum(geo.parts[0].beta) ? geo.parts[0].beta : geo.beta;
   const thMin = Math.atan2(geo.H, geo.xMax + geo.L) / DEG;
   const thLim = beta - 1e-5;
   if (!(thLim > thMin)) return null;
@@ -1182,7 +1327,8 @@ function searchExtended(input, geo0, options) {
 }
 
 // Böschung nach Schema SL. options: { slices: 30, maxArcStep: 5, gridScale: 1 } (Lamellenzahl, grösster
-// Mittelpunktswinkel je Lamelle, Feinheit der Suche; für Tests)
+// Mittelpunktswinkel je Lamelle, Feinheit der Suche; für Tests). Mit model.slope.method = 'sia267' zusätzlich
+// sl.design (Bemessungswerte, Schema Design), Freq = 1.0 und die Warnung slFdBelowOne statt slFBelowOne/slFBelowReq.
 export function computeSlope(model, options = {}) {
   const opts = options && typeof options === 'object' ? options : {};
   const result = {
@@ -1193,7 +1339,10 @@ export function computeSlope(model, options = {}) {
   const { input, errors } = slopeInput(model);
   result.errors.push(...errors);
   const rawFreq = model && model.slope && typeof model.slope === 'object' ? model.slope.Freq : undefined;
-  result.Freq = input ? input.Freq : blank(rawFreq) ? SLOPE_DEFAULTS.Freq : shown(rawFreq);
+  // Bemessungswerte nach SIA 267: Grenze 1.0 statt F_erf; sl.design nur in diesem Weg (sonst bleibt SL wie bisher)
+  const design = !!(model && model.slope && typeof model.slope === 'object' && model.slope.method === 'sia267');
+  result.Freq = input ? input.Freq : design ? SLOPE_SIA267.Freq : blank(rawFreq) ? SLOPE_DEFAULTS.Freq : shown(rawFreq);
+  if (design) result.design = input ? input.design : { ...designInfo([], 0), layers: [], qK: null, qD: null };
   if (!input) return result;
   const warn = (code, params = {}) => result.warnings.push({ code, params });
 
@@ -1221,8 +1370,13 @@ export function computeSlope(model, options = {}) {
     result.F = F;
     result.governs = 'circle';
     result.verdict = { F, Freq: input.Freq, ok: F >= input.Freq };
-    if (F < 1) warn('slFBelowOne', { F });
-    if (F < input.Freq) warn('slFBelowReq', { F, Freq: input.Freq });
+    if (design) {
+      // F_d < 1 heisst: Nachweis nicht erfüllt (nicht „instabil“ – mit charakteristischen Werten wäre F grösser)
+      if (F < input.Freq) warn('slFdBelowOne', { F });
+    } else {
+      if (F < 1) warn('slFBelowOne', { F });
+      if (F < input.Freq) warn('slFBelowReq', { F, Freq: input.Freq });
+    }
     result.ok = true;
   } catch (error) {
     result.errors.push({ code: 'slComputeFailed', params: { message: String(error && error.message ? error.message : error) } });

@@ -709,6 +709,14 @@ function wallValues(wall, d = 2) {
       add('G_q', 'G_q', wall.surcharge.G, d);
       add('x_q', 'x_q', wall.surcharge.x, m3);
     }
+    // Sohlwasserdruck (eigener Schritt vor den Momenten): u an Spornspitze und Ferse, U und seine Lage s_U
+    const u = wall.uplift;
+    if (u) {
+      add('u_Sp', 'u_{\\text{Sp}}', u.uToe, d);
+      add('u_F', 'u_{\\text{F}}', u.uHeel, d);
+      add('U', 'U', u.U, d);
+      add('s_U', 's_U', u.s, m3);
+    }
     if (wall.moments) {
       add('ΣM_stb', '\\Sigma M_{\\text{stb}}', wall.moments.sums.stabRaw, d);
       add('ΣM_dst', '\\Sigma M_{\\text{dst}}', wall.moments.sums.driveRaw, d);
@@ -722,37 +730,80 @@ function wallValues(wall, d = 2) {
       if (t.noDrive) list.push(['F_K', result(html, 'F_K'), '\\infty']);
       else list.push(['F_K', result(html, 'F_K'), fixed(t.S, Math.max(m, (result(html, 'F_K') || '').split('.')[1]?.length || 0))]);
     }
+    // Zeilen mit gleichem Zeichen in Gleiten, tieferer Fuge und Sohldruck (mit und ohne q): laufender Zähler je Zeichen
+    const seen = {};
+    const nx = (lhs) => {
+      const i = seen[lhs] || 0;
+      seen[lhs] = i + 1;
+      return i;
+    };
     const s = wall.sliding;
     if (s) {
       if (s.inclined) {
-        add('V (Gleiten)', 'V', s.N, d, 0);
-        add('H_d', 'H_d', s.Hd, d);
-        add("N'_d", "N'_d", s.Nnormal, d);
-        add('T_d', 'T_d', s.Td, d);
+        add('V (Gleiten)', 'V', s.N, d, nx('V'));
+        add('H_d', 'H_d', s.Hd, d, nx('H_d'));
+        add('H (Gleiten)', 'H', s.Hk, d, nx('H'));
+        add("N' (Gleiten)", "N'", s.Nnormal, d, nx("N'"));
+        add('T_d', 'T_d', s.Td, d, nx('T_d'));
       } else {
-        add('N (Gleiten)', 'N', s.N, d, 0);
-        add('H_d', 'H_d', s.denominator, d);
+        add('N (Gleiten)', 'N', s.N, d, nx('N'));
+        if (s.U > 0) add("N' (Gleiten)", "N'", s.Nnormal, d, nx("N'"));
+        add('H_d', 'H_d', s.denominator, d, nx('H_d'));
       }
-      add('R_d', 'R_d', s.numerator, d);
+      // Kohäsion nur auf der gedrückten Breite: e (und x_R, b_c) aus den Lasten des Gleitens
+      const cw = s.cohesionWidth;
+      if (cw && s.cohesionUsed && s.sole.c > 0 && Number.isFinite(cw.e)) {
+        if (cw.full) nx('e');
+        else {
+          add('x_R (Kohäsion)', s.inclined ? "x'_R" : 'x_R', cw.xR, m3, nx(s.inclined ? "x'_R" : 'x_R'));
+          add('e (Kohäsion)', 'e', cw.e, m3, nx('e'));
+          add('b_c', 'b_c', cw.L, m3);
+        }
+      }
+      add('R_d', 'R_d', s.numerator, d, nx('R_d'));
       if (s.trivial) list.push(['F_G', result(html, 'F_G'), '\\infty']);
       else list.push(['F_G', result(html, 'F_G'), fixed(s.F, Math.max(m, (result(html, 'F_G') || '').split('.')[1]?.length || 0))]);
-    }
-    const sp = wall.soilPressure;
-    if (sp && t) {
-      if (sp.inclined) {
-        add('V (Sohldruck)', 'V', sp.V, d, s ? 1 : 0);
-        if (Number.isFinite(sp.M)) {
-          add('H', 'H', sp.H, d);
-          add("N'", "N'", sp.N, d);
-          add("b' (Sohldruck)", "b'", sp.b, m3, 1);
-        }
-      } else add('N (Sohldruck)', 'N', sp.N, d, 1);
-      if (Number.isFinite(sp.M)) {
-        add('M_V', 'M_V', sp.Mv.total, d);
-        add('M_H', 'M_H', sp.Mh, d);
-        add(sp.inclined ? "x'_R" : 'x_R', sp.inclined ? "x'_R" : 'x_R', sp.xR, m3);
-        add('e', 'e', sp.e, m3);
+      // tiefere Fuge unter der Schubnocke
+      const k = s.deep;
+      if (k && !k.skipped) {
+        add('V (Fuge)', 'V', k.V, d, nx('V'));
+        add('H (Fuge)', 'H', k.H, d, nx('H'));
+        add('H_d (Fuge)', 'H_d', k.Hd, d, nx('H_d'));
+        add("N' (Fuge)", "N'", k.N, d, nx("N'"));
+        add('T_d (Fuge)', 'T_d', k.Td, d, nx('T_d'));
+        add('R_d (Fuge)', 'R_d', k.Rd, d, nx('R_d'));
+        add('G_K', 'G_K', k.Gwedge, d);
+        add('l', 'l', k.l, m3);
       }
+    }
+    const top = wall.soilPressure;
+    // ausführlich steht der Fall mit der Auflast (soilPressure.cases.withQ), kurz danach der ohne q
+    const sp = top && top.cases ? top.cases.withQ : top;
+    const spU = sp && sp.U > 0;
+    const spCase = (c, first) => {
+      if (c.inclined) {
+        add('V (Sohldruck)', 'V', c.V, d, nx('V'));
+        if (Number.isFinite(c.M)) {
+          add('H', 'H', c.H, d, nx('H'));
+          add("N'", "N'", c.N, d, nx("N'"));
+          if (first) add("b' (Sohldruck)", "b'", c.b, m3, 1);
+        }
+      } else if (spU) {
+        add('V (Sohldruck)', 'V', c.V, d, nx('V'));
+        add('N (Sohldruck)', 'N', c.N, d, nx('N'));
+      } else add('N (Sohldruck)', 'N', c.N, d, nx('N'));
+      if (Number.isFinite(c.M)) {
+        add('M_V', 'M_V', c.Mv.total, d, nx('M_V'));
+        add('M_H', 'M_H', c.Mh, d, nx('M_H'));
+        if (spU) add('M_U', 'M_U', c.MU, d, nx('M_U'));
+        const xs = c.inclined ? "x'_R" : 'x_R';
+        add(xs, xs, c.xR, m3, nx(xs));
+        add('e', 'e', c.e, m3, nx('e'));
+        if (c.valid) nx('e'); // Urteilszeile e ≤ b/6 bzw. e > b/6
+      }
+    };
+    if (sp && t) {
+      spCase(sp, true);
       if (sp.valid) {
         add('σ_max', '\\sigma_{\\max}', sp.sigmaMax, d);
         if (sp.inCore) {
@@ -761,6 +812,15 @@ function wallValues(wall, d = 2) {
         } else {
           add('a', 'a', sp.a, m3);
           add('b_Druck', 'b_{\\text{Druck}}', sp.bContact, m3);
+        }
+      }
+      // ohne die veränderliche Auflast: dieselben Zeilen kurz (die Zeilen V/N, M_V, x_R, e folgen in derselben Reihenfolge)
+      if (top.cases && Number.isFinite(sp.M)) {
+        const c0 = top.cases.withoutQ;
+        spCase(c0, false);
+        if (c0.valid) {
+          add('σ_max (ohne q)', '\\sigma_{\\max}', c0.sigmaMax, d, 1);
+          if (c0.inCore) add('σ_min (ohne q)', '\\sigma_{\\min}', c0.sigmaMin, d, 1);
         }
       }
     }
@@ -806,12 +866,13 @@ function newShapeGroup(cases) {
       && text.includes('α<sub>s</sub> = 8°') && ['drop', 'D_R'].every((id) => text.includes(`data-sk="${id}"`)), 'geneigte Sohle: Δh_s, D_R und b′ in Schritt 1 hergeleitet'));
     const wedge = (text.match(/<tr[^>]*>(?:(?!<\/tr>)[\s\S])*Sohlkeil, Dreieck[\s\S]*?<\/tr>/) || [''])[0];
     checks.push(check(wedge.includes('−') && text.includes('Der Sohlkeil liegt unter y = 0'), 'geneigte Sohle: Sohlkeil als Dreieck mit negativem y_i'));
-    checks.push(check(s.inclined && !s.trivial && eqs.some((t) => t.startsWith('V = G_{\\text{Mauer}}')) && eqs.some((t) => t.startsWith("N'_d = V \\cdot \\cos \\alpha_s + H_d \\cdot \\sin \\alpha_s"))
-      && eqs.some((t) => t.startsWith('T_d = H_d \\cdot \\cos \\alpha_s - V \\cdot \\sin \\alpha_s')) && eqs.some((t) => t.startsWith("R_d = 0.8 \\cdot N'_d"))
+    checks.push(check(s.inclined && !s.trivial && eqs.some((t) => t.startsWith('V = G_{\\text{Mauer}}')) && eqs.some((t) => t.startsWith("N' = V \\cdot \\cos \\alpha_s + H \\cdot \\sin \\alpha_s"))
+      && eqs.some((t) => t.startsWith('H = H_{\\text{dst}}')) && text.includes('N′ rechnet mit dem charakteristischen H: Der Lastfaktor erhöht nur die treibende Kraft')
+      && eqs.some((t) => t.startsWith('T_d = H_d \\cdot \\cos \\alpha_s - V \\cdot \\sin \\alpha_s')) && eqs.some((t) => t.startsWith("R_d = 0.8 \\cdot N'"))
       && eqs.some((t) => t.startsWith('F_G = \\dfrac{R_d}{T_d}')) && !eqs.some((t) => t.startsWith('N = ')) && ['V', 'T_d', 'N', 'H_d', 'R_d'].every((id) => new RegExp(`data-sk="[^"]*\\b${id}\\b`).test(text)),
-    'geneigte Sohle: Gleiten mit V, H_d → N′_d, T_d und F_G = R_d / T_d'));
-    const order = ['H_d =', "N'_d =", 'T_d =', 'R_d ='].map((p) => eqs.findIndex((t) => t.startsWith(p)));
-    checks.push(check(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), 'geneigte Sohle: Reihenfolge H_d → N′_d → T_d → R_d'));
+    'geneigte Sohle: Gleiten mit V, H → N′ (H charakteristisch, Satz zum Lastfaktor), H_d → T_d und F_G = R_d / T_d'));
+    const order = ['H_d =', 'H =', "N' =", 'T_d =', 'R_d ='].map((p) => eqs.findIndex((t) => t.startsWith(p)));
+    checks.push(check(order.every((i, k) => i >= 0 && (k === 0 || i > order[k - 1])), 'geneigte Sohle: Reihenfolge H_d → H → N′ → T_d → R_d'));
     checks.push(check(eqs.some((t) => t.startsWith("N' = V \\cdot \\cos \\alpha_s + H \\cdot \\sin \\alpha_s")) && eqs.some((t) => t.startsWith("x'_R = \\dfrac{M_V + M_H}{N'}"))
       && eqs.some((t) => t.startsWith("\\sigma_m = \\dfrac{N'}{b'}")) && eqs.some((t) => t.startsWith('H = H_{\\text{dst}}')) && !eqs.some((t) => t.startsWith('x_R = ')),
     'geneigte Sohle: Sohldruck mit N′ auf b′, x′_R entlang der Sohle'));
@@ -896,6 +957,21 @@ function wallGroups() {
   add('Kohäsion ohne Mindesterddruck', wallRun(wallModel({ slidingCohesion: true }, {}, (layers) => { layers[0].c = 5; layers[1].c = 10; }), { options: { minPressure: false } }));
   add('Kohäsion, Sohle nur Reibung', wallRun(wallModel({}, {}, (layers) => { layers[0].c = 5; layers[1].c = 10; }), { options: { minPressure: false } }));
   add('Grundwasser', wallRun(wallModel({}, { gws: 2 })));
+  // Entscheide vom 08.12.2026: Sohlwasserdruck U (auch Wasser vorn über der Sohle, Achse an der Ferse, 4 Dezimalen),
+  // Sohldruck ohne q massgebend, Sohlkohäsion auf b_c bei klaffender Fuge, tiefere Fuge unter der Nocke massgebend
+  // (weiche Schicht φ = 10° knapp unter der Sohle)
+  const WEAK = (layers) => {
+    const passive = layers.filter((l) => l.side === 'passive');
+    layers.splice(0, layers.length, { id: 0, side: 'active', h: 5, gamma: 20, phi: 30, c: 0, ME: 30 }, { id: 1, side: 'active', h: 0.05, gamma: 20, phi: 32.5, c: 0, ME: 40 },
+      { id: 3, side: 'active', h: 10, gamma: 20, phi: 10, c: 0, ME: 40 }, ...passive);
+  };
+  add('Grundwasser vorn über der Sohle', wallRun(wallModel({}, { gws: 4.5 })));
+  add('Grundwasser, Kippachse Ferse', wallRun(wallModel({ axis: 'heelR' }, { gws: 2 })));
+  add('Grundwasser, 4 Dezimalstellen', wallRun(wallModel({ influenceDepth: 3, Js: 0.8 }, { gws: 2 }), { decimals: 4 }), { d: 4 });
+  add('Sohldruck ohne q massgebend', wallRun(wallModel({ hW: 150, bL: 10, bR: 320 }, { H: 2 })));
+  add('Sohlkohäsion, Fuge klafft', wallRun(wallModel({ slidingCohesion: true, bR: 100, bL: 40 }, {}, (layers) => { layers[1].c = 10; }), { options: { minPressure: false } }));
+  add('tiefere Fuge massgebend', wallRun(wallModel({ keyX: 300, keyB: 40, keyT: 30 }, {}, WEAK)));
+  add('tiefere Fuge mit Wasser, 0 Dezimalstellen', wallRun(wallModel({ keyX: 300, keyB: 40, keyT: 30 }, { gws: 3 }, WEAK), { decimals: 0 }), { d: 0 });
   // Wahl „Erddruck auf: Wandrücken“ (wall.pressureOn = 'back'), auch mit geneigter Wand
   add('Wandrücken', wallRun(wallModel({ pressureOn: 'back' }, { beta: 12 })));
   add('Wandrücken, Wandneigung α = 10°', wallRun(wallModel({ pressureOn: 'back' }, { beta: 12, alpha: 10 })));
@@ -992,10 +1068,95 @@ function wallGroups() {
     // Grundwasser: sagen, was vernachlässigt ist; Erdlast-Tabelle nummeriert Teilschichten wie die Erddruck-Schritte (A1)
     const gw = html('Grundwasser', 'explain');
     const faces = wallOf('Grundwasser').earthLoads.faces;
-    content.push(check(/kein Auftrieb der Mauer angesetzt/.test(gw) && /Wasserdruck auf die Sohle \(Auftrieb der Mauer\) ist nicht angesetzt/.test(gw), 'Stützmauer Grundwasser: Beton ohne Auftrieb und kein Sohlwasserdruck im Text genannt'));
+    // Entscheid 08.12.2026: Sohlwasserdruck U als eigene Kraft; Beton und Boden mit vollem Gewicht, der Auftrieb steckt in U
+    content.push(check(wallOf('Grundwasser').uplift && /Den Auftrieb übernimmt der Wasserdruck U auf die Sohle/.test(gw) && /zählt der Boden hier mit seiner vollen Wichte γ/.test(gw)
+      && titles(gw).some((t) => t.title.startsWith('Wasserdruck auf die Sohle')) && !/kein Auftrieb der Mauer angesetzt/.test(gw),
+    'Stützmauer Grundwasser: Beton und Boden mit vollem Gewicht, Auftrieb im eigenen Schritt „Wasserdruck auf die Sohle“'));
     const pieces = faces.filter((f) => f.piece > 0).map((f) => `Schicht ${f.nr}.${f.piece}`);
     content.push(check(pieces.length >= 2 && pieces.every((p) => gw.includes(p)) && !gw.includes(`Schicht ${faces.find((f) => f.piece > 0).nr}.${Math.max(...faces.map((f) => f.piece)) + 1}`),
       `Stützmauer Grundwasser: Erdlast-Tabelle mit den Nummern der Teilschichten (${pieces.join(', ')})`));
+  }
+  {
+    // Entscheide vom 08.12.2026 im Lösungsweg
+    const stepNames = (name, mode = 'exam') => titles(html(name, mode)).map((t) => t.title);
+    const tex = (name, mode = 'exam') => texLines(html(name, mode));
+    const fx = (v, d = 2) => fixed(v, d);
+    // 1 Sohlwasserdruck: eigener Schritt vor den Momenten; U im Kippen (ΣM_w), im Gleiten (N′ = N − γ_U·U) und im Sohldruck
+    for (const name of ['Grundwasser', 'Grundwasser vorn über der Sohle', 'alle neuen Formen, Grundwasser']) {
+      const st = stepNames(name);
+      const iU = st.findIndex((t) => t.startsWith('Wasserdruck auf die Sohle'));
+      const iM = st.findIndex((t) => t.startsWith('Erddruck-Anteile und Momente'));
+      content.push(check(wallOf(name).uplift && iU > 0 && iU < iM, `${name}: Schritt „Wasserdruck auf die Sohle“ vor den Momenten`));
+    }
+    {
+      const w = wallOf('Grundwasser');
+      const eqs = tex('Grundwasser');
+      const MU = fx(w.uplift.U * w.uplift.s);
+      content.push(check(eqs.some((t) => t.startsWith('\\Sigma M_{\\text{w}} = ') && t.includes(fx(-w.uplift.M)))
+        && eqs.some((t) => t.startsWith('M_{\\text{dst},d} = ') && t.includes(`1.05 \\cdot ${fx(w.tipping.waterRaw)}`)),
+      'Grundwasser, Kippen: M_U steht in ΣM_w und zählt × 1.05'));
+      content.push(check(eqs.some((t) => t.startsWith("N' = N - \\gamma_U \\cdot U = ") && t.includes(`1.2 \\cdot ${fx(w.uplift.U)}`)) && eqs.some((t) => t.startsWith("R_d = 0.8 \\cdot N'")),
+        'Grundwasser, Gleiten: N′ = N − γ_U·U, R_d mit N′'));
+      content.push(check(eqs.filter((t) => t.startsWith('N = V - U = ')).length === 2 && eqs.some((t) => t.startsWith('M_U = U \\cdot s_U') && t.includes(MU))
+        && eqs.some((t) => t.startsWith('x_R = \\dfrac{M_V + M_H - M_U}{N}')),
+      'Grundwasser, Sohldruck: N = V − U und M_U (mit und ohne q)'));
+      const front = wallOf('Grundwasser vorn über der Sohle').uplift;
+      content.push(check(front && Math.abs(front.uToe - 5) < 1e-9 && Math.abs(front.uHeel - 5) < 1e-9 && tex('Grundwasser vorn über der Sohle').some((t) => t.startsWith('z_v = \\max(z_{\\text{GWS}},\\ H) = \\max(4.50,\\ 4.00) = 4.50')),
+        'Grundwasser zwischen Gelände vorn und Sohle: z_v = GWS, u_Sp = u_F = 10·(5.0 − 4.5) = 5 kN/m²'));
+    }
+    // 2 Sohldruck mit und ohne q: beide gerechnet, der massgebende genannt
+    for (const [name, gov] of [['Beispiel', 'withQ'], ['Sohldruck ohne q massgebend', 'withoutQ']]) {
+      const w = wallOf(name);
+      const text = html(name);
+      const res = texLines(text, 'sol-res').filter((t) => t.startsWith('\\sigma_{\\max} ='));
+      content.push(check(w.soilPressure.governing === gov && res.length === 2
+        && text.includes(gov === 'withQ' ? 'Massgebend ist der Fall mit q' : 'Massgebend ist der Fall ohne q') && html(name, 'explain').includes('Warum auch ohne q?'),
+      `${name}: Sohldruck mit und ohne q, massgebend ${gov === 'withQ' ? 'mit' : 'ohne'} q`));
+    }
+    content.push(check(!html('ständige Auflast (Kategorie G)').includes('Massgebend ist der Fall') && !html('ohne Auflast').includes('Massgebend ist der Fall'), 'Kategorie G oder q = 0: nur ein Sohldruck-Fall im Text'));
+    // 3 geneigte Sohle: der Satz zum Lastfaktor (siehe newShapeGroup); hier englisch
+    setLanguage('en', { store: false });
+    content.push(check(html('geneigte Sohle').includes('N′ uses the characteristic H: the load factor only increases the driving force'), 'geneigte Sohle EN: Satz zum Lastfaktor'));
+    setLanguage('de', { store: false });
+    // 4 Sohlkohäsion auf b_c: Fuge klafft → x_R, e und b_c = 3·(b/2 − e) im Text, R_d mit b_c
+    {
+      const w = wallOf('Sohlkohäsion, Fuge klafft');
+      const eqs = tex('Sohlkohäsion, Fuge klafft');
+      const cw = w.sliding.cohesionWidth;
+      content.push(check(cw && !cw.full && eqs.some((t) => t.startsWith('b_c = 3 \\cdot \\left(\\dfrac{b}{2} - e\\right)') && t.includes(fx(cw.L, 3)))
+        && eqs.some((t) => t.startsWith('R_d = ') && t.includes('\\dfrac{c}{\\gamma_c} \\cdot b_c')) && html('Sohlkohäsion, Fuge klafft').includes('c zählt nur auf der gedrückten Breite'),
+      `Sohlkohäsion, Fuge klafft: b_c = 3·(b/2 − e) = ${fx(cw ? cw.L : NaN, 3)} m im Gleiten`));
+      const full = wallOf('Kohäsion ohne Mindesterddruck').sliding.cohesionWidth;
+      content.push(check(full && full.full && !tex('Kohäsion ohne Mindesterddruck').some((t) => t.startsWith('b_c =')), 'Sohlkohäsion, e ≤ b/6: ganze Sohle, keine Zeile b_c'));
+    }
+    // 5 Kippachse Ferse: Hinweis im Kippen, DE und EN, auch in der Prüfungsansicht
+    for (const lang of LANGS) {
+      setLanguage(lang, { store: false });
+      const hint = lang === 'de' ? 'Hinweis: Die Kippachse liegt an der hinteren Fundamentkante' : 'Note: the overturning axis lies at the rear edge of the footing';
+      content.push(check(MODES.every((mode) => html('Kippachse Ferse aussen', mode).includes(hint)) && !html('Beispiel').includes(hint) && html('Grundwasser, Kippachse Ferse').includes(hint),
+        `Kippachse Ferse aussen: Hinweis im Kippen (${lang})`));
+    }
+    setLanguage('de', { store: false });
+    // 6 tiefere Fuge: eigener Schritt nach dem Gleiten; massgebend genannt; a_N = 0 ein Satz
+    {
+      const st = stepNames('tiefere Fuge massgebend');
+      const iG = st.findIndex((t) => t === 'Gleiten');
+      const iK = st.findIndex((t) => t.startsWith('Gleiten in der tieferen Fuge'));
+      const w = wallOf('tiefere Fuge massgebend');
+      const eqs = tex('tiefere Fuge massgebend');
+      content.push(check(w.sliding.governing === 'deep' && iK === iG + 1 && eqs.some((t) => t.startsWith('\\psi = \\arctan')) && eqs.some((t) => t.startsWith('F_G = \\min(F_{G,\\text{Sohle}},\\ F_{G,N})'))
+        && html('tiefere Fuge massgebend').includes('Massgebend ist die tiefere Fuge unter der Schubnocke') && eqs.some((t) => t.startsWith("R_d = N' \\cdot \\dfrac{\\tan \\varphi}{\\gamma_{\\varphi}}")),
+      'tiefere Fuge: eigener Schritt nach dem Gleiten, ψ, R_d ohne 0.8, F_G = min(…), massgebend genannt'));
+      content.push(check(wallOf('Schubnocke').sliding.governing === 'sole' && html('Schubnocke').includes('Massgebend bleibt das Gleiten in der Sohle'), 'Schubnocke: Sohle bleibt massgebend (genannt)'));
+      const toe = html('Schubnocke vorn, H = 5');
+      content.push(check(wallOf('Schubnocke vorn, H = 5').sliding.deep.skipped && toe.includes('es gibt keine tiefere Fuge, der Nachweis entfällt') && !texLines(toe).some((t) => t.startsWith('\\psi =')),
+        'Nocke an der Spornspitze: ein Satz, kein Nachweis'));
+      const wet = tex('tiefere Fuge mit Wasser, 0 Dezimalstellen');
+      content.push(check(wet.some((t) => t.startsWith("N' = V \\cdot \\cos \\psi + H \\cdot \\sin \\psi - \\gamma_U \\cdot U")) && wet.some((t) => t.startsWith("G_K = \\gamma' \\cdot A_K")),
+        'tiefere Fuge mit Wasser: U auf der Fuge und Keil mit γ′'));
+      // keine Nocke: kein Schritt
+      content.push(check(!stepNames('Beispiel').some((t) => t.startsWith('Gleiten in der tieferen Fuge')), 'ohne Nocke: kein Schritt „tiefere Fuge“'));
+    }
   }
   const gap = wallOf('klaffende Fuge');
   content.push(check(gap.soilPressure.gaping && gap.soilPressure.valid && html('klaffende Fuge').includes('b_{\\text{Druck}} = 3a'), 'Stützmauer klaffende Fuge: b_Druck = 3a'));

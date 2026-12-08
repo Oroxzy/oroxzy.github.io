@@ -12,7 +12,8 @@ import {
   openErrorText, linkPayload, FORMAT_VERSION, MAX_FILE_BYTES, recentLabels, cleanModeRestore, parseSnapshot, intactExample,
   sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
-  slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES,
+  slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES, resizeBerms, slopeOutline,
+  slopeMethodOptions, SLOPE_FIXED_FREQ,
   footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES,
 } from './app.js';
 import { showsPartBar } from './solution-ui.js';
@@ -569,6 +570,16 @@ function resultGroup() {
     && parts.includes('davon aus der Auflast (× 1.50) E aq 6.40') && parts.includes('davon Wasser (× 1.20) E w 4.20')
     && parts.includes('Kohäsion in der Sohle nicht angesetzt') && parts.includes('Rechteck aus der Auflast') && parts.includes('treibend (Auflast)'),
   'Stützmauer-Karte: Anteile aus Auflast und Wasser mit Faktor, Sohlkohäsion nicht angesetzt'));
+  // Entscheide vom 08.12.2026: Sohlwasserdruck U, gedrückte Breite b_c, tiefere Fuge, Sohldruck mit und ohne q
+  const sp0 = { N: 138.75, e: 0.256, valid: true };
+  const dec = plainText(wallHtml({ ok: true,
+    sliding: { ok: true, F: 1.33, required: 1, N: 151.25, U: 12.5, gammaU: 1.2, Nnormal: 136.25, numerator: 60, denominator: 45, cohesionUsed: true, sole: { phi: 30, c: 10 },
+      cohesionWidth: { full: false, L: 1.55 }, deep: { skipped: false, psi: 5.71, N: 159.87, Rd: 76.92, Td: 30.26, F: 2.54 }, governing: 'sole' },
+    soilPressure: { ...sp0, U: 12.5, kern: 0.42, sigmaMax: 69.69, sigmaMin: 41.31, inCore: true, maxAt: 'left', governing: 'withoutQ', cases: { withQ: { N: 150, e: 0.123, valid: true }, withoutQ: sp0 } } }, { decimals: 2 }));
+  checks.push(check(dec.includes('Wasserdruck auf die Sohle U 12.50') && dec.includes('N′ = N − 1.20·U 136.25') && dec.includes('b c = 3·(b/2 − e) 1.55')
+    && dec.includes('Tiefere Fuge (Schubnocke): Neigung ψ 5.7') && dec.includes('in der tieferen Fuge F G,N = 2.54; massgebend ist die Sohle')
+    && dec.includes('N = V − U 138.75') && dec.includes('massgebend ist der Fall ohne q (anderer Fall: e = 0.123 m)'),
+  'Stützmauer-Karte: U im Gleiten und Sohldruck, b_c, tiefere Fuge mit massgebendem Fall, Sohldruck ohne q massgebend'));
   return { title: 'Oberfläche: Ergebnisse', checks };
 }
 
@@ -736,6 +747,10 @@ function selfCheckGroup() {
   checks.push(check(/aE,az,.*mTip,mSlide,mE,mSmax,mSet$/.test(wKeys) && !wAll.includes('ratio') && new Set(wAll).size === wAll.length, `Stützmauer: Erddruck, Kippen, Gleiten, Sohldruck, Setzung, Schlüssel eindeutig (${wKeys})`));
   const wNone = selfCheckTargets(wm, ep, { wall: { tipping: { S: Infinity }, sliding: { F: 3, trivial: true }, soilPressure: { valid: false, e: 9 }, settlement: null } }).filter((t) => t.key.startsWith('m'));
   checks.push(check(wNone.length === 0, 'Stützmauer: ohne Antrieb, trivial oder ungültig keine Felder'));
+  // Schubnocke: der kleinere F_G zählt – massgebend die tiefere Fuge (Entscheid 08.12.2026)
+  const slideOf = (sliding) => (selfCheckTargets(wm, ep, { wall: { ...wall, sliding } }).find((t) => t.key === 'mSlide') || {}).value;
+  checks.push(check(slideOf({ F: 1.42, trivial: false, governing: 'deep', deep: { F: 0.93 } }) === 0.93 && slideOf({ F: 1.42, trivial: false, governing: 'sole', deep: { F: 2.1 } }) === 1.42
+    && slideOf({ F: Infinity, trivial: true, governing: 'deep', deep: { F: 1.7 } }) === 1.7, 'Stützmauer mit Schubnocke: F_G der massgebenden Fuge'));
   checks.push(check(groupTitle('sheet').includes('Spundwand') && groupTitle('hydraulic').includes('Grundbruch') && groupTitle('wall').includes('Kippen'), 'Überschriften für Spundwand, Grundbruch und Stützmauer'));
   return { title: 'Oberfläche: Eigene Lösung prüfen', checks };
 }
@@ -1080,6 +1095,35 @@ async function slopeUiGroup() {
   checks.push(check(figures.every((svg) => svg.startsWith('<svg') && !/NaN|undefined|Infinity/.test(svg)), 'Böschung: vorläufige Skizze für alle Stile und auch bei ungültigen Werten ohne NaN'));
   checks.push(check(/text-anchor="end">β = /.test(fallbackSlopeFigure(models[0])) && /H = 6 m/.test(fallbackSlopeFigure(models[0])),
     'Böschung: vorläufige Skizze mit H und β (β in der Luft neben der Böschung)'));
+  // Bermen: Anzahl wählen, Umriss der vorläufigen Skizze, Eingabefehler
+  {
+    const one = resizeBerms([], 1, 6);
+    const three = resizeBerms(one, 3, 6);
+    const back = resizeBerms(three, 1, 6);
+    checks.push(check(one.length === 1 && one[0].z === 3 && one[0].b === 1.5 && one[0].angle === null
+      && three.length === 3 && three[0].z === 3 && three[1].z === 4 && three[2].z === 4.5 && back.length === 1 && back[0].z === 3
+      && resizeBerms([], 1, NaN)[0].z === null && resizeBerms(three, 0, 6).length === 0,
+    'Bermen: neue auf H·n/(n+1) über den bisherigen (3 | 4 | 4.5 m bei H = 6), weniger kürzt die Liste'));
+    const outline = slopeOutline(6, 45, [{ z: 3, b: 2, angle: null }]);
+    const plainOutline = slopeOutline(6, 45, [{ z: 7, b: 2, angle: null }]);
+    checks.push(check(outline.length === 4 && near(outline[0].x, -8) && near(outline[1].x, -5) && near(outline[2].x, -3) && outline[3].x === 0
+      && plainOutline.length === 2 && near(plainOutline[0].x, -6),
+    'Bermen: Umriss Fuss → Berme → Kante; ungültige Bermen bleiben in der vorläufigen Skizze weg'));
+    const withBerm = models.find((model) => Array.isArray(model.slope.berms) && model.slope.berms.length);
+    checks.push(check(!!withBerm && /<svg/.test(fallbackSlopeFigure(withBerm)) && !/NaN|undefined/.test(fallbackSlopeFigure(withBerm)),
+      'Böschung mit Berme: Beispiel vorhanden, vorläufige Skizze ohne NaN'));
+    if (withBerm) {
+      const bad = clone(withBerm);
+      bad.slope.berms = [{ z: 7, b: 0, angle: 95 }, { z: 1, b: 1, angle: null }];
+      const issues = inputIssues(bad);
+      const fields = issues.map((issue) => `${issue.code}:${issue.field}`);
+      checks.push(check(fields.includes('bermAboveCrest:slope.berms.0.z') && fields.includes('valueRange:slope.berms.0.b') && fields.includes('valueRange:slope.berms.0.angle')
+        && issues.every((issue) => cardOfField(issue.field) === 'general'),
+      `Bermen: Fehler am Feld (${fields.join(', ')})`));
+      bad.slope.berms = [{ z: 3, b: 1, angle: null }, { z: 2, b: 1, angle: null }];
+      checks.push(check(inputIssues(bad).some((issue) => issue.code === 'bermOrder' && issue.field === 'slope.berms.1.z'), 'Bermen: nicht aufsteigend ist ein Fehler an der oberen Berme'));
+    }
+  }
 
   const slope = await tryImport('./slope.js');
   if (!slope || typeof slope.computeSlope !== 'function') {
@@ -1149,6 +1193,44 @@ async function slopeUiGroup() {
       const hangHtml = slopeHtml(hang, { decimals: 2 });
       const wetCase = hang.infinite.governing.case === 'wet';
       checks.push(check(!hangHtml.includes('Wasser bis OK Gelände') && (!wetCase || hangHtml.includes('Strömung parallel zum Hang')), 'Böschung, Karte: Fall mit Wasser heisst wie im Lösungsweg „Strömung parallel zum Hang“'));
+    }
+    {
+      // Bemessungswerte nach SIA 267 (slope.method): Kopfzeile F_d gegen 1.00, Karte mit den Bemessungswerten
+      const base = byId('boeschung-gws-auflast');
+      const model = clone(base);
+      model.slope.method = 'sia267';
+      model.slope.Freq = 0; // zählt mit SIA 267 nicht
+      const result = compute(model, { slope });
+      const sl = result.slope;
+      const st = statusOf(model, result, all);
+      const html = slopeHtml(sl, { decimals: 2 });
+      const text = plainText(html);
+      checks.push(check(!inputIssues(model).length && sl && sl.ok && sl.design && sl.Freq === 1 && /^F<sub>d<\/sub> = \d\.\d\d (≥|&lt;) 1\.00 · /.test(st.html)
+        && st.html.includes('SIA 267') && !st.html.includes('F<sub>erf</sub>') && (st.level === 'bad') === !sl.verdict.ok,
+      `SIA 267: kein Eingabefehler bei F_erf = 0, Kopfzeile „${plainText(st.html).trim()}“`));
+      checks.push(check(html.includes('Bemessungswerte nach SIA 267') && text.includes('1.2 | 1.5 | 1.3') && text.includes('30 → 25.69') && text.includes('4 → 2.67') && text.includes('20 → 26')
+        && html.includes('F<sub>Kreis,d</sub>') && html.includes('F<sub>Keil,d</sub>') && html.includes('F<sub>∞,d</sub>') && /F<sub>d<\/sub> = [\d.]+ (≥|&lt;) 1\.00 \(SIA 267\)/.test(html),
+      'SIA 267, Karte: γ_φ | γ_c | γ_Q, φ → φ_d, c → c_d, q → q_d, Sicherheiten mit Index d, Urteil gegen 1.00'));
+      const charHtml = slopeHtml(compute(base, { slope }).slope, { decimals: 2 });
+      checks.push(check(!charHtml.includes('SIA 267') && !charHtml.includes(',d</sub>') && /F<sub>min<\/sub> = /.test(statusOf(base, compute(base, { slope }), all).html),
+        'Kap. 9 (Standard): Karte und Kopfzeile ohne Bemessungswerte'));
+      const opts = slopeMethodOptions();
+      checks.push(check(opts.length === 2 && opts[0][0] === 'char' && opts[1][0] === 'sia267' && opts[1][1].includes('SIA 267') && opts[1][1].includes('1.0')
+        && SLOPE_FIXED_FREQ.includes('gb-readonly') && plainText(SLOPE_FIXED_FREQ).trim() === '1.00'
+        && cardOfField('slope.method') === 'general' && fieldPathText('slope.method') === 'Nachweis der Böschung',
+      'Auswahl „Nachweis“: Kap. 9 (Standard) oder SIA 267, F_erf fest 1.00 (grau), Feld auf der Karte „Allgemein“'));
+      checks.push(check(decodeLink(encodeLink(model)).model.slope.method === 'sia267' && decodeLink(encodeLink(base)).model.slope.method === 'char',
+        'Link hin und zurück behält den Nachweis der Böschung'));
+      checks.push(check(fieldPathText('slope.berms.0.z') === 'Berme 1: z' && fieldPathText('slope.berms.2.angle') === 'Berme 3: β' && fieldPathText('slope.berms') === 'Bermen',
+        'Feldnamen der Bermen: „Berme 1: z“, „Berme 3: β“, ohne Nummer „Bermen“'));
+      setLanguage('en', { store: false });
+      const en = slopeHtml(sl, { decimals: 2 });
+      const stEn = statusOf(model, result, all);
+      const enOpts = slopeMethodOptions();
+      const german = /[äöüÄÖÜß]|Bemessung|Schicht|Auflast/.exec(plainText(en) + plainText(stEn.html) + enOpts.map((o) => o[1]).join(' '));
+      checks.push(check(en.includes('Design values to SIA 267') && stEn.html.includes('design values SIA 267') && !german,
+        `SIA 267 auf Englisch ohne deutsche Reste${german ? ` – „${german[0]}“` : ''}`));
+      setLanguage('de', { store: false });
     }
   } finally {
     setLanguage(keepLang, { store: false });

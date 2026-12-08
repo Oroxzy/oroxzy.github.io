@@ -42,6 +42,30 @@ export function testGroups() {
     checks.push(check(s.hW === 400 && s.bW === 80 && s.bWtop === 60 && s.bL === 40 && s.bR === 320 && s.hFM === 100, 'Vorschlagswerte Stützmauer wie Desktop (H 4 m)'));
     checks.push(check(layerNumber(m, 1) === 2 && nextId(m.layers) === 2 && clone(m) !== m, 'layerNumber, nextId, clone'));
     checks.push(check(Math.abs(deltaRatioValue('2/3') - 2 / 3) < 1e-15 && deltaRatioValue('0') === 0, 'δ/φ-Werte'));
+    // Bermen der Böschung: fehlen in älteren Ständen, höchstens drei, unbrauchbare Einträge gemeldet
+    const bermOld = JSON.parse(JSON.stringify(m));
+    delete bermOld.slope.berms;
+    const bermReport = [];
+    const bermRaw = { ...m, slope: { ...m.slope, berms: [{ z: '2,5', b: 2, angle: null }, 'x', { z: 4, b: 1, angle: 30 }, { z: 5, b: 1 }, { z: 5.5, b: 1 }] } };
+    const bermClean = sanitizeModel(bermRaw, bermReport);
+    checks.push(check(Array.isArray(m.slope.berms) && m.slope.berms.length === 0 && sanitizeModel(bermOld).slope.berms.length === 0
+      && bermClean.slope.berms.length === 3 && bermClean.slope.berms[0].z === 2.5 && bermClean.slope.berms[1].angle === 30 && bermClean.slope.berms[2].angle === null
+      && bermReport.includes('slope.berms.1') && bermReport.includes('slope.berms.4'),
+    'Bermen: Standard leer (auch ohne Feld), Komma gelesen, Unsinn und mehr als drei weggelassen und gemeldet'));
+    // Nachweis der Böschung: Kap. 9 (char, Standard, auch ohne Feld) oder Bemessungswerte nach SIA 267
+    const methodOld = JSON.parse(JSON.stringify(m));
+    delete methodOld.slope.method;
+    const methodReport = [];
+    const methodOdd = sanitizeModel({ ...m, slope: { ...m.slope, method: 'eurocode' } }, methodReport);
+    const methodSia = sanitizeModel({ ...m, slope: { ...m.slope, method: 'sia267' } });
+    checks.push(check(m.slope.method === 'char' && sanitizeModel(methodOld).slope.method === 'char' && methodOdd.slope.method === 'char' && methodReport.includes('slope.method')
+      && methodSia.slope.method === 'sia267' && JSON.stringify(sanitizeModel(methodSia)) === JSON.stringify(methodSia),
+    'Böschung: method Standard „char“ (auch ohne Feld), unbekannter Wert → „char“ (gemeldet), „sia267“ bleibt'));
+    // mit SIA 267 zählt F_erf nicht: kein Eingabefehler, auch wenn das Feld ungültig ist
+    const freqBad = { ...m, mode: 'slope', slope: { ...m.slope, Freq: 0 } };
+    const freqField = (model) => inputIssues(model).some((i) => String(i.field).startsWith('slope.Freq'));
+    checks.push(check(freqField(freqBad) && !freqField({ ...freqBad, slope: { ...freqBad.slope, method: 'sia267' } }),
+      'Böschung: F_erf = 0 ist ein Eingabefehler, mit SIA 267 nicht'));
     groups.push({ title: 'Datenmodell', checks });
   }
 

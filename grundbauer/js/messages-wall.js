@@ -95,6 +95,10 @@ export const MESSAGES = {
   wallAxisFallback: (p) => L(
     `Die Kippachse ${axis(p.from)} liegt auf keiner vorhandenen Kante; gerechnet wird mit ${axis(p.to)}.`,
     `The overturning axis ${axis(p.from)} is not on an existing edge; ${axis(p.to)} is used instead.`),
+  // Entscheid 08.12.2026: Achse bleibt wählbar, mit Hinweis
+  wallAxisHeel: () => L(
+    'Kippachse „Ferse aussen“: kein üblicher Nachweis. Eine Winkelstützmauer kippt nach vorn über den Sporn; um die Ferse wirken alle Gewichte kippend, F_K wird darum sehr klein.',
+    'Overturning axis “heel, outer edge”: not a usual check. A cantilever retaining wall overturns forwards over the toe; about the heel all weights act as overturning, so F_K becomes very small.'),
   wallEmbedmentMismatch: (p) => L(
     `Der Erddruck wurde mit T = ${fmt(p.value)} m gerechnet, die Stützmauer verlangt T = ${fmt(p.expected)} m (UK Fundament − H).`,
     `The earth pressure was calculated with T = ${fmt(p.value)} m, the retaining wall needs T = ${fmt(p.expected)} m (footing underside − H).`),
