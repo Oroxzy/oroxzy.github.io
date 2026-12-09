@@ -5,7 +5,7 @@
 // über einer wichtigen Linie (Gleitkreis, Gelände, Wasserlinie, Gleitfuge, Auflast, Masslinien), keiner ausserhalb.
 // Die Textbreiten kommen aus figure.js (ohne Browser geschätzt, im Browser gemessen) wie bei der Platzwahl.
 // Fehlt der Rechenkern (js/slope.js), laufen nur die Fälle mit den von Hand gebauten Ergebnissen.
-import { drawSlopeFigure } from './slope-figure.js';
+import { drawSlopeFigure, SLOPE_TOGGLES } from './slope-figure.js';
 import { textWidth, segmentHitsBox, FIGURE_STYLES } from './figure.js';
 import { EXAMPLES } from './examples.js';
 import { sanitizeModel, clone, activeLayers } from './model.js';
@@ -995,6 +995,151 @@ export async function testGroups() {
       } else checks.push(check(false, `dünne weiche Schicht: freie Fläche nicht massgebend (${slWeak && slWeak.governs})`));
     }
     groups.push({ title: 'Skizze der Böschung: freie Gleitfläche nach Spencer (Linie, Körper an der massgebenden Fläche, Legende, Ausschnitt)', checks });
+  }
+
+  // ------------------------------------------------------------ Legende: Ergebnisse ein- und ausblenden (view.hidden)
+  {
+    const checks = [];
+    if (!core || typeof core.computeSlope !== 'function') {
+      checks.push(check(true, 'Rechenkern js/slope.js fehlt: Ein- und Ausblenden übersprungen'));
+    } else {
+      checks.push(check(JSON.stringify(SLOPE_TOGGLES) === JSON.stringify(['arc', 'free', 'wedge', 'own']), 'SLOPE_TOGGLES: Kreis, freie Fläche, Gleitfuge, eigener Kreis'));
+      // Beispiel „Böschung über einer weichen Schicht“ (freie Fläche massgebend) mit eigenem Kreis; dazu dasselbe mit dem
+      // Kreis massgebend (Lamellen, Tönung und Pfeil gehören dann zum Kreis)
+      const ex = EXAMPLES.find((e) => e.id === 'boeschung-weiche-schicht');
+      const soft = sanitizeModel(clone(ex.model));
+      const slSoft = core.computeSlope(soft);
+      const c = slSoft.circle;
+      const model = sanitizeModel({ ...clone(soft), slope: { ...clone(soft.slope), ownCircle: { x: Math.round(c.center.x * 100) / 100, y: Math.round((c.center.y + 1) * 100) / 100, R: Math.round((c.R + 1.5) * 100) / 100 } } });
+      const sl = core.computeSlope(model);
+      const colorOf = colorOfFor(model);
+      const cases = [['freie Fläche massgebend', sl], ['Kreis massgebend', { ...sl, governs: 'circle', F: sl.circle.F }]];
+      checks.push(check(sl.governs === 'free' && sl.circle && sl.free && sl.wedge && sl.ownCircle && sl.ownCircle.valid,
+        `${ex.id} mit eigenem Kreis: Kreis, freie Fläche (massgebend), Gleitfuge und eigener Kreis`));
+      // Klassen (ganze class-Werte) der Teile je Gruppe: was ausgeblendet fehlen muss
+      const TOKENS = {
+        arc: ['gb-sl-arc', 'gb-sl-radius', 'gb-sl-center', 'gb-sl-center-hint', 'gb-sl-m', 'gb-sl-r'],
+        free: ['gb-sl-free', 'gb-sl-free-mass', 'gb-sl-free-slices', 'gb-sl-free-move'],
+        wedge: ['gb-sl-wedge', 'gb-sl-theta-arc', 'gb-sl-theta'],
+        own: ['gb-sl-own-arc', 'gb-sl-own-radius', 'gb-sl-own-center', 'gb-sl-own-m', 'gb-sl-own-r'],
+      };
+      const groupOf = (cls) => {
+        const tokens = cls.split(/\s+/);
+        if (tokens.includes('gb-sl-key')) return ''; // Zeichen in der Legende: bleiben
+        if (tokens.some((t) => t.startsWith('gb-sl-free'))) return 'free';
+        // Körper, Lamellen und Pfeil des Kreises (ohne gb-sl-free…) gehören zum Kreis
+        if (tokens.some((t) => ['gb-sl-mass', 'gb-sl-slices', 'gb-sl-move'].includes(t))) return 'arc';
+        return Object.keys(TOKENS).find((g) => TOKENS[g].some((t) => tokens.includes(t))) || '';
+      };
+      // Steuerung, Schilder und die Hülle des Gleitkörpers (fehlt, wenn ihr ganzer Inhalt ausgeblendet ist)
+      const CONTROL = /gb-sl-toggle|gb-sl-off|gb-sl-key-off|gb-plate|^gb-sl-body$/;
+      const classCount = (svg) => {
+        const map = new Map();
+        for (const m of svg.matchAll(/\sclass="([^"]+)"/g)) map.set(m[1], (map.get(m[1]) || 0) + 1);
+        return map;
+      };
+      // Steuerung aus dem Bild nehmen: übrig bleibt das Bild ohne Knöpfe
+      const strip = (svg) => svg.replace(/<g class="gb-sl-toggle[^"]*"[^>]*><title>[^<]*<\/title><rect class="gb-sl-toggle-hit"[^>]*\/>((?:(?!<\/g>)[\s\S])*)<\/g>/g, '$1');
+      const buttons = (svg) => [...svg.matchAll(/<g class="(gb-sl-toggle[^"]*)"([^>]*)><title>([^<]*)<\/title>/g)].map((m) => ({
+        cls: m[1], key: attr(m[2], 'data-sl-toggle'), role: attr(m[2], 'role'), tab: attr(m[2], 'tabindex'), pressed: attr(m[2], 'aria-pressed'),
+        label: attr(m[2], 'aria-label'), opacity: attr(m[2], 'opacity'), title: m[3],
+      }));
+      const offRows = (svg) => [...svg.matchAll(/<g class="([^"]*gb-sl-off[^"]*)"[^>]*>((?:(?!<\/g>)[\s\S])*)<\/g>/g)].map((m) => ({ cls: m[1], inner: m[2] }));
+      const otherTexts = (svg, g) => textsOf(svg).filter((t) => !t.cls.includes('gb-sl-legend-text') && groupOf(t.cls) !== g).map((t) => `${t.text}@${t.x},${t.y}`).join(' | ');
+      const legendTexts = (svg) => textsOf(svg).filter((t) => t.cls.includes('gb-sl-legend-text')).map((t) => `${t.text}@${t.x},${t.y}`).join(' | ');
+      for (const [name, s] of cases) {
+        for (const style of ['hatch', 'simple']) {
+          for (const width of [322, 700]) {
+            const tag = `${name}, ${style}, ${width} px`;
+            const view = { width, decimals: 2, colorOf, style };
+            const plain = drawSlopeFigure(model, s, view);
+            const on = drawSlopeFigure(model, s, { ...view, toggles: true });
+            // nichts ausgeblendet: ohne Knöpfe Zeichen für Zeichen das bisherige Bild, mit Knöpfen nur die Steuerung dazu
+            checks.push(check(plain.svg === drawSlopeFigure(model, s, { ...view, hidden: [], toggles: false }).svg && !/data-sl-toggle|gb-sl-off|role=|tabindex|<title>/.test(plain.svg)
+              && strip(on.svg) === plain.svg && JSON.stringify(on.frame.legend) === JSON.stringify(plain.frame.legend),
+            `${tag}: nichts ausgeblendet – Bild wie bisher, mit view.toggles nur die Knöpfe dazu`));
+            const bs = buttons(on.svg);
+            checks.push(check(JSON.stringify(on.frame.toggles) === JSON.stringify(SLOPE_TOGGLES) && JSON.stringify(on.frame.hidden) === '[]'
+              && JSON.stringify(bs.map((b) => b.key).sort()) === JSON.stringify([...SLOPE_TOGGLES].sort())
+              && bs.every((b) => b.cls === 'gb-sl-toggle' && b.role === 'button' && b.tab === '0' && b.pressed === 'true' && b.title === 'Ein- oder ausblenden' && !b.opacity && /, F = \d/.test(b.label || ''))
+              && (on.svg.match(/class="gb-sl-toggle-hit"/g) || []).length === 4,
+            `${tag}: vier Knöpfe (F_Kreis, F_Spencer, F_Keil, F_eigen) mit role, tabindex, aria-pressed, Titel und Trefferfläche; F_∞ ohne`));
+            const full = classCount(plain.svg);
+            // je Gruppe allein ausgeblendet: ihre Teile fehlen, alles andere steht unverändert da
+            for (const g of SLOPE_TOGGLES) {
+              const out = drawSlopeFigure(model, s, { ...view, toggles: true, hidden: [g] });
+              const cnt = classCount(out.svg);
+              const errs = [];
+              for (const [cls, n] of full) {
+                if (CONTROL.test(cls)) continue;
+                const k = groupOf(cls);
+                if (k === g && cnt.has(cls)) errs.push(`${cls} noch da`);
+                if (k !== g && cnt.get(cls) !== n) errs.push(`${cls}: ${cnt.get(cls) || 0} statt ${n}`);
+              }
+              if (![...full.keys()].some((cls) => groupOf(cls) === g)) errs.push('Gruppe im vollen Bild leer');
+              if ((cnt.get('gb-plate') || 0) > (full.get('gb-plate') || 0)) errs.push('mehr Schilder');
+              if (otherTexts(out.svg, g) !== otherTexts(plain.svg, g)) errs.push('übrige Schrift verschoben');
+              if (legendTexts(out.svg) !== legendTexts(plain.svg)) errs.push('Legende verändert');
+              if (JSON.stringify(out.frame.legend) !== JSON.stringify(plain.frame.legend) || rectOf(out.svg, 'gb-sl-legend-box').x1 !== rectOf(plain.svg, 'gb-sl-legend-box').x1) errs.push('Legendenkasten verschoben');
+              if (out.frame.height !== plain.frame.height || out.frame.width !== plain.frame.width) errs.push('Bildgrösse anders');
+              const b = buttons(out.svg);
+              const me = b.find((x) => x.key === g);
+              if (!me || me.pressed !== 'false' || me.cls !== 'gb-sl-toggle gb-sl-off' || me.opacity !== '0.4') errs.push('Knopf nicht blass bzw. aria-pressed nicht false');
+              if (b.some((x) => x.key !== g && (x.pressed !== 'true' || x.opacity))) errs.push('andere Knöpfe verändert');
+              if ((out.svg.match(/class="gb-sl-key-off"/g) || []).length < 1) errs.push('Zeichen nicht durchgestrichen');
+              if (JSON.stringify(out.frame.hidden) !== JSON.stringify([g])) errs.push('frame.hidden');
+              errs.push(...inspect(out, { needArc: g !== 'arc' }));
+              checks.push(check(!errs.length, `${tag}: ${g} ausgeblendet – Teile weg, übrige Linien und Schrift an ihrem Platz, Zeile blass mit aria-pressed="false"${report(errs)}`));
+            }
+            // alle aus: keine Gleitfläche mehr im Bild, die Legende behält alle Zeilen
+            const none = drawSlopeFigure(model, s, { ...view, toggles: true, hidden: new Set(SLOPE_TOGGLES) });
+            const noneErrs = inspect(none, { needArc: false });
+            checks.push(check(!/class="gb-sl-(arc|free|wedge|own-arc|slices|mass|move)/.test(none.svg) && buttons(none.svg).length === 4
+              && buttons(none.svg).every((b) => b.pressed === 'false') && legendTexts(none.svg) === legendTexts(plain.svg) && !noneErrs.length,
+            `${tag}: alles ausgeblendet (auch als Set) – keine Gleitfläche, Legende mit allen Zeilen${report(noneErrs)}`));
+          }
+        }
+      }
+      // blasse Zeilen gehören nur zu ausgeblendeten Gruppen: ihre F-Zeile, dazu R bzw. M_e und R_e, wenn diese mangels
+      // Platz im Bild in der Legende stehen
+      {
+        const out = drawSlopeFigure(model, sl, { width: 322, decimals: 2, colorOf, style: 'hatch', toggles: true, hidden: ['arc', 'own'] });
+        const rows = offRows(out.svg);
+        const texts = rows.map((r) => decode((r.inner.match(/<text[^>]*>(.*?)<\/text>/) || ['', ''])[1]));
+        checks.push(check(rows.length >= 2 && texts.every((t) => /^F(Kreis|eigen) = |^R = |^Me/.test(t)),
+          `blasse Zeilen nur für ausgeblendete Gruppen (${texts.join(', ')})`));
+      }
+      // Druck und Bild: Zustand ja, Steuerung nein
+      for (const [what, extra] of [['Druck', { print: true, toggles: true }], ['Bild speichern (toggles aus)', { toggles: false }]]) {
+        const out = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch', hidden: ['free'], ...extra });
+        const rows = offRows(out.svg);
+        checks.push(check(!/data-sl-toggle|role=|tabindex|aria-pressed|<title>|gb-sl-toggle/.test(out.svg) && !/class="gb-sl-free"/.test(out.svg)
+          && rows.length === 1 && rows[0].cls === 'gb-sl-off' && /opacity="0.4"/.test(out.svg) && /gb-sl-key-off/.test(rows[0].inner) && JSON.stringify(out.frame.hidden) === '["free"]'
+          && !inspect(out).length,
+        `${what}: freie Fläche ausgeblendet, Zeile blass und durchgestrichen, ohne Knöpfe, Titel und Fokus`));
+      }
+      // cover, unbekannte Gruppen und Gruppen ohne Zeile: nichts geschieht
+      const base = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch' });
+      const cv = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch', cover: true });
+      checks.push(check(drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch', cover: true, toggles: true, hidden: [...SLOPE_TOGGLES] }).svg === cv.svg && !/gb-sl-toggle/.test(cv.svg),
+        '„Eigene Lösung prüfen“ (cover): keine Knöpfe, view.hidden ohne Wirkung'));
+      checks.push(check(drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch', hidden: ['inf', 'design', 'water', 'x', 7, null] }).svg === base.svg,
+        'unbekannte Gruppen in view.hidden (auch F_∞) ohne Wirkung'));
+      const slNoOwn = core.computeSlope(soft);
+      const noOwn = drawSlopeFigure(soft, slNoOwn, { width: 700, decimals: 2, colorOf, style: 'hatch', toggles: true, hidden: ['own'] });
+      checks.push(check(strip(noOwn.svg) === drawSlopeFigure(soft, slNoOwn, { width: 700, decimals: 2, colorOf, style: 'hatch' }).svg && JSON.stringify(noOwn.frame.hidden) === '[]'
+        && !buttons(noOwn.svg).some((b) => b.key === 'own'),
+      'gemerkter Zustand einer fehlenden Zeile (kein eigener Kreis): ohne Wirkung, kommt mit der Zeile wieder'));
+      // Englisch: Titel und Name
+      withLanguage('en', () => {
+        const en = drawSlopeFigure(model, sl, { width: 700, decimals: 2, colorOf, style: 'hatch', toggles: true, hidden: ['wedge'] });
+        const bs = buttons(en.svg);
+        const german = bs.map((b) => `${b.title} ${b.label}`).join(' ').match(/[äöüÄÖÜß]|Kreis|Gleit|eigen|ein-/);
+        checks.push(check(bs.length === 4 && bs.every((b) => b.title === 'Show or hide') && bs.some((b) => /^slip circle \(Bishop\), F = /.test(b.label)) && !german,
+          `Englisch: Titel „Show or hide“, Namen englisch${german ? ` – „${german[0]}“` : ''}`));
+      });
+    }
+    groups.push({ title: 'Skizze der Böschung: Legende zum Ein- und Ausblenden (Kreis, freie Fläche, Gleitfuge, eigener Kreis; Druck und Bild)', checks });
   }
   return groups;
 }

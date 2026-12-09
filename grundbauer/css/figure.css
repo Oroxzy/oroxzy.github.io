@@ -172,6 +172,18 @@
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-mass { fill-opacity: 0.18; }
   html[data-theme="dark"] .gb-sketch:not(.print) .gb-sl-slices { stroke-opacity: 0.45; }
 }
+/* Legende: F_Kreis, F_Spencer, F_Keil und F_eigen als Knöpfe zum Ein- und Ausblenden (js/slope-figure.js view.toggles,
+   nur am Bildschirm). Die Skizze nimmt sonst keine Maus an (.gb-sketch oben); Trefferfläche über die ganze Zeile, beim
+   Überfahren leicht getönt; Fokusring als Rahmen der Zeile statt des Umrisses um die Gruppe. Ausgeblendete Zeilen sind
+   blass (opacity am Element, gilt auch im Druck und im Bild). */
+.gb-sketch .gb-sl-toggle { pointer-events: all; cursor: pointer; }
+.gb-sketch .gb-sl-toggle:focus, .gb-sketch .gb-sl-toggle:focus-visible { outline: none; }
+.gb-sketch .gb-sl-toggle:hover .gb-sl-toggle-hit { fill: rgba(100, 116, 139, 0.14); }
+.gb-sketch .gb-sl-toggle:focus-visible .gb-sl-toggle-hit { stroke: var(--accent, #2563eb); stroke-width: 1.5; }
+@media print {
+  .gb-sketch .gb-sl-toggle { cursor: auto; }
+  .gb-sketch .gb-sl-toggle-hit { display: none; }
+}
 
 /* ---------------------------------------------------------------- Fundament (js/footing-figure.js), Wurzel .gb-footing.
    Boden mit den Klassen der Böschung (oben), Farben hell als Attribut; hier nur das dunkle Thema: Bruchkörper wie der

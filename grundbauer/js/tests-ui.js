@@ -14,7 +14,7 @@ import {
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
   slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES, resizeBerms, slopeOutline,
   slopeMethodOptions, SLOPE_FIXED_FREQ, ownCirclePrefill, ownCircleHint, slopeOwnRows, slopeOwnSection,
-  slopeFreeRows, slopeFreeSection, slopeGovernsName,
+  slopeFreeRows, slopeFreeSection, slopeGovernsName, toggleSlopeLayer, slopeHiddenList,
   footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES,
 } from './app.js';
 import { showsPartBar } from './solution-ui.js';
@@ -955,6 +955,44 @@ async function sketchViewGroup() {
   const link = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(encodeLink(zoomed).replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))));
   checks.push(check(!/zoom/i.test(file) && !/zoom/i.test(JSON.stringify(link)) && zoomed.zoom === undefined && zoomed.view.zoom === undefined && zoomed.view.style === 'hatch',
     'Zoom nicht in Datei und Link (sanitizeModel lässt ihn weg)'));
+  // Böschungsskizze: Ergebnisse über die Legende ein- und ausblenden – nur im Speicher der Seite, nicht im Modell
+  {
+    const slopeModel = sanitizeModel(clone(EXAMPLES.find((e) => e.id === 'boeschung-weiche-schicht').model));
+    const fileBefore = modelFileText(slopeModel);
+    const linkBefore = encodeLink(slopeModel);
+    const keyBefore = modelKey(slopeModel);
+    const start = slopeHiddenList();
+    const shownArc = toggleSlopeLayer('arc');
+    const shownFree = toggleSlopeLayer('free');
+    const mid = slopeHiddenList();
+    const backArc = toggleSlopeLayer('arc');
+    const backFree = toggleSlopeLayer('free');
+    checks.push(check(start.length === 0 && shownArc === false && shownFree === false && mid.join() === 'arc,free' && backArc === true && backFree === true
+      && slopeHiddenList().length === 0 && toggleSlopeLayer('') === false && slopeHiddenList().length === 0,
+    'Böschungsskizze: toggleSlopeLayer blendet aus und wieder ein (Zustand nur im Speicher, beim Laden alles eingeblendet)'));
+    checks.push(check(modelFileText(slopeModel) === fileBefore && encodeLink(slopeModel) === linkBefore && modelKey(slopeModel) === keyBefore
+      && !/hidden|slopeHidden|toggle/i.test(fileBefore) && !/hidden|toggle/i.test(JSON.stringify(sanitizeModel({ ...slopeModel, view: { ...slopeModel.view, hidden: ['arc'] } }).view)),
+    'Böschungsskizze: Ein- und Ausblenden nicht in Datei, Link und Modell (sanitizeModel lässt view.hidden weg)'));
+    const slopeCall = (drawBody.match(/drawSlopeFigure\(model, last\.slope, ([^;]+)\);/) || ['', ''])[1];
+    checks.push(check(slopeCall === '{ ...view, hidden: [...slopeHidden], toggles: !printing && !exportWidth }'
+      && /function saveImage[\s\S]*?exportWidth = width;\s*\$\('figure'\)\.__html = null;\s*drawFigure\(\);/.test(appText)
+      && /addEventListener\('beforeprint', \(\) => \{[\s\S]*?printing = true;[\s\S]*?drawFigure\(\);/.test(appText),
+    'Böschungsskizze: Druck und „Bild speichern“ zeichnen neu und tragen den Zustand ohne Knöpfe (toggles nur am Bildschirm)'));
+    const initStart = appText.indexOf('function initSlopeToggles()');
+    const initBody = appText.slice(initStart, appText.indexOf('\n}', initStart));
+    const historyFns = ['function recordHistory', 'function stepHistory', 'function snapshotText', 'function encodeLink', 'function modelFileText']
+      .map((name) => { const at = appText.indexOf(name); return at < 0 ? '' : appText.slice(at, appText.indexOf('\n}', at)); }).join('\n');
+    checks.push(check(initStart > 0 && appText.includes('initSlopeToggles();') && initBody.includes("addEventListener('click'") && initBody.includes("addEventListener('keydown'")
+      && initBody.includes("event.key !== 'Enter' && event.key !== ' '") && initBody.includes('event.preventDefault()') && initBody.includes('.focus(')
+      && /pointerdown[\s\S]{0,260}closest\('\[data-sl-toggle\]'\)\) return;/.test(appText) && !/slopeHidden/.test(historyFns),
+    'Böschungsskizze: Knöpfe mit Klick, Enter und Leertaste, Fokus bleibt nach dem Neuzeichnen, Ziehen im Zoom nicht auf den Knöpfen, nicht im Rückgängig'));
+    checks.push(check(drawBody.includes("box.setAttribute('role', box.querySelector('[data-sl-toggle]') ? 'group' : 'img')"),
+      'Böschungsskizze: mit Knöpfen ist #figure eine Gruppe (Kinder von role="img" wären für Bildschirmleser nur Bild)'));
+    const figureCss = await readWebFile('css/figure.css');
+    checks.push(check(/\.gb-sketch \.gb-sl-toggle \{ pointer-events: all; cursor: pointer; \}/.test(figureCss) && /\.gb-sl-toggle:focus-visible \.gb-sl-toggle-hit \{ stroke:/.test(figureCss)
+      && /@media print \{\s*\.gb-sketch \.gb-sl-toggle \{ cursor: auto; \}\s*\.gb-sketch \.gb-sl-toggle-hit \{ display: none; \}/.test(figureCss),
+    'css/figure.css: Knöpfe der Legende mit Hand-Zeiger und Fokusring nur am Bildschirm'));
+  }
   // index.html: Menü „Stil“ neben „Bild speichern“, Haken „Schraffur“ weg, Zoom-Leiste mit Beschriftungen
   const html = await readIndexHtml();
   if (html) {

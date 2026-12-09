@@ -3205,6 +3205,20 @@ export function imageFont(style, defs = mods.figure && mods.figure.FIGURE_STYLE_
   return typeof font === 'string' && font ? font : "'Segoe UI', Arial, Helvetica, sans-serif";
 }
 
+// Böschungsskizze: Ergebnisse über die Legende ein- und ausblenden (js/slope-figure.js SLOPE_TOGGLES: 'arc', 'free',
+// 'wedge', 'own'). Nur Ansicht und nur im Speicher der Seite – nicht im Modell, nicht in Link oder Datei, nicht im
+// Rückgängig. Der Zustand bleibt beim Neuzeichnen (Eingabe, Breite, Sprache, Stil) stehen; fehlt eine Zeile nach einer
+// Änderung, gilt beim Wiederkommen der gemerkte Zustand. Nach dem Neuladen ist alles eingeblendet. Druck und „Bild
+// speichern“ zeichnen neu (drawFigure) und zeigen den Zustand ohne die Steuerung (view.toggles aus).
+const slopeHidden = new Set();
+export const slopeHiddenList = () => [...slopeHidden];
+export function toggleSlopeLayer(key) {
+  if (typeof key !== 'string' || !key) return false;
+  if (slopeHidden.has(key)) slopeHidden.delete(key);
+  else slopeHidden.add(key);
+  return !slopeHidden.has(key);
+}
+
 let shownFigureWidth = 0;
 function drawFigure() {
   const model = state.model;
@@ -3219,7 +3233,7 @@ function drawFigure() {
   if (model.mode === 'slope') {
     if (mods.slopeFigure && !last.blocked) {
       try {
-        const drawn = mods.slopeFigure.drawSlopeFigure(model, last.slope, view);
+        const drawn = mods.slopeFigure.drawSlopeFigure(model, last.slope, { ...view, hidden: [...slopeHidden], toggles: !printing && !exportWidth });
         svg = drawn && typeof drawn.svg === 'string' ? drawn.svg : '';
       } catch (error) {
         console.error('Grundbauer: Skizze der Böschung fehlgeschlagen', error);
@@ -3248,6 +3262,8 @@ function drawFigure() {
   const fallback = !svg;
   if (fallback) svg = fallbackFigure(model, { T: model.mode === 'wall' ? wallEmbedment() : null, style: figureStyle(model) });
   setHtml(box, svg);
+  // mit Knöpfen in der Legende ist die Skizze eine Gruppe (Kinder von role="img" sind für Bildschirmleser nur Bild)
+  box.setAttribute('role', box.querySelector('[data-sl-toggle]') ? 'group' : 'img');
   $('figureNote').textContent = !fallback ? '' : last.blocked
     ? L('Vorläufige Skizze: Die ganze Skizze erscheint, sobald die rot markierten Felder gültig sind.', 'Preliminary sketch: the full sketch appears as soon as the fields marked red are valid.')
     : model.mode === 'slope'
@@ -3423,6 +3439,7 @@ function initFigureZoom() {
   let pan = null;
   box.addEventListener('pointerdown', (event) => {
     if (!box.classList.contains('gb-zoomed') || event.pointerType !== 'mouse' || event.button !== 0) return;
+    if (event.target && typeof event.target.closest === 'function' && event.target.closest('[data-sl-toggle]')) return; // Knopf der Legende
     const at = local(event);
     if (at.x > box.clientWidth || at.y > box.clientHeight) return; // Rollbalken
     event.preventDefault(); // keine Textauswahl
@@ -3461,6 +3478,36 @@ function initFigureZoom() {
     printQuery.addEventListener('change', () => { if (!printQuery.matches && zoomActive()) layoutFigureZoom(); });
   }
   renderZoomUi();
+}
+
+// Knöpfe der Böschungslegende (data-sl-toggle): Klick, Enter und Leertaste blenden ein oder aus; nach dem Neuzeichnen
+// bekommt derselbe Knopf den Fokus zurück
+function initSlopeToggles() {
+  const box = $('figure');
+  const toggleOf = (event) => {
+    const el = event.target && typeof event.target.closest === 'function' ? event.target.closest('[data-sl-toggle]') : null;
+    return el && box.contains(el) ? el : null;
+  };
+  const flip = (el) => {
+    const key = el.getAttribute('data-sl-toggle');
+    const focused = document.activeElement === el;
+    toggleSlopeLayer(key);
+    drawFigure();
+    const again = focused ? box.querySelector(`[data-sl-toggle="${key}"]`) : null;
+    if (again && typeof again.focus === 'function') again.focus({ preventScroll: true });
+  };
+  box.addEventListener('click', (event) => {
+    const el = toggleOf(event);
+    if (el) flip(el);
+  });
+  box.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return;
+    if (event.ctrlKey || event.metaKey || event.altKey) return;
+    const el = toggleOf(event);
+    if (!el) return;
+    event.preventDefault(); // Leertaste: nicht die Seite rollen
+    if (!event.repeat) flip(el);
+  });
 }
 
 // Skizze als Bild (PNG oder SVG, shared/export-image.js wie in den anderen Apps): immer hell und in der festen Breite.
@@ -4527,6 +4574,7 @@ function init() {
     if (styleByPointer && event.target.closest('.view-menu-panel label')) setTimeout(closeStyleMenu, 0);
   });
   initFigureZoom();
+  initSlopeToggles();
 
   // Kopfzeile
   $('exampleSelect').addEventListener('change', (event) => {

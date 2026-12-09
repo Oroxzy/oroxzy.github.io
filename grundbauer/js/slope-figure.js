@@ -5,7 +5,9 @@
 //   sl     Ergebnis von computeSlope (js/slope.js, Schema docs/web/schema-boeschung.md). Gelände, Schichten, Wasser und
 //          Auflast kommen immer aus sl.geometry – auch wenn sl.ok false ist (dann ohne Gleitkreis). Ohne geometry gibt
 //          die Funktion { svg: '' } zurück; app.js zeigt dann die vorläufige Skizze (fallbackSlopeFigure).
-//   view   { width, decimals, print, cover, lang, colorOf(layerId) → 1…8, style, uid } wie bei figure.js
+//   view   { width, decimals, print, cover, lang, colorOf(layerId) → 1…8, style, uid } wie bei figure.js, dazu
+//          hidden   ausgeblendete Ergebnisse (Liste aus SLOPE_TOGGLES: 'arc', 'free', 'wedge', 'own'), nur Ansicht
+//          toggles  Legendenzeilen F_Kreis, F_Spencer, F_Keil und F_eigen als Knöpfe (nur am Bildschirm, nie im Druck)
 //   frame  { width, height, scale (px/m), toX(x), toY(y), window { x0, x1, y0, y1 } [m], toe, crest [px],
 //            center { x, y, inside, hint } [px] | null, results, legend { x0, y0, x1, y1, below } | null,
 //            own { x, y, inside } [px] – nur mit gültigem eigenem Gleitkreis (sl.ownCircle) }
@@ -29,6 +31,15 @@
 // M_e als Schrägkreuz und Radius R_e zum Austritt nur, wenn M_e ohnehin im Ausschnitt liegt (sonst M_e und R_e als Zeile
 // in der Legende); Legendenzeile F_eigen. Der Ausschnitt umfasst auch diesen Bogen. Ein ungültiger eigener Kreis steht als
 // Hinweis unten links. Ohne eigenen Kreis bleibt das Bild Zeichen für Zeichen wie bisher.
+//
+// Ein- und Ausblenden (view.hidden, Zustand in app.js nur im Speicher der Seite): Eine ausgeblendete Gruppe wird ganz
+// berechnet und platziert, aber nicht gezeichnet – nichts rückt nach, Legende und übrige Beschriftung bleiben stehen.
+// Gruppen: 'arc' Gleitkreis mit M, R und (massgebend) Lamellen, Tönung und Pfeil; 'free' freie Gleitfläche samt Körper;
+// 'wedge' Gleitfuge mit θ (Bogen und Wert); 'own' eigener Kreis mit M_e und R_e. Ihre Legendenzeilen (auch R bzw. R_e
+// in der Legende) bleiben blass (opacity 0.4) mit durchgestrichenem Zeichen. F_∞ hat keine Linie. Mit view.toggles
+// sind die vier F-Zeilen Knöpfe (role="button", tabindex, aria-pressed = eingeblendet, <title> „Ein- oder ausblenden“,
+// Trefferfläche über die ganze Zeile); im Druck und im gespeicherten Bild ohne diese Steuerung. Ohne hidden und ohne
+// toggles bleibt das Bild Zeichen für Zeichen wie bisher.
 //
 // Freie Gleitfläche nach Spencer (sl.free, nur mit dem Umschalter, nicht bei „Eigene Lösung prüfen“): Polygonzug
 // strichpunktiert in der Farbe der Auflast der Palette (Bernstein; in Lehrbuch, Sepia und Tusche Tinte, dort trennt
@@ -64,6 +75,8 @@ import {
 } from './figure.js';
 
 const DEG = Math.PI / 180;
+// Ein- und ausblendbare Ergebnisse (view.hidden): Gleitkreis, freie Gleitfläche, Gleitfuge, eigener Kreis
+export const SLOPE_TOGGLES = ['arc', 'free', 'wedge', 'own'];
 const FOOT_PX = 12.5; // Schriftgrösse von .gb-muted am Bildschirm (Fusszeile, css/grundbauer.css)
 const fin = (v) => typeof v === 'number' && Number.isFinite(v);
 const num = (v, fallback = 0) => (fin(v) ? v : fallback);
@@ -297,6 +310,16 @@ function build(model, sl, geo, view, width) {
   const ownRaw = !cover && sl && sl.ownCircle && typeof sl.ownCircle === 'object' ? sl.ownCircle : null;
   const own = ownRaw && ownRaw.valid ? readCircle(ownRaw) : null;
   const ownBad = !!ownRaw && !ownRaw.valid;
+  // ausgeblendete Gruppen (siehe Kopf): alles wird berechnet und platziert, ihre Teile landen aber im Papierkorb
+  const hiddenList = Array.isArray(view.hidden) ? view.hidden : view.hidden instanceof Set ? [...view.hidden] : [];
+  // nur Gruppen mit Legendenzeile (sonst liesse sich eine ausgeblendete Linie nicht mehr einblenden)
+  const toggleable = {
+    arc: !!circle && fin(circle.F), free: !!freeSurf && fin(freeSurf.F), wedge: !!wedge && fin(wedge.F), own: !!own && fin(own.F),
+  };
+  const hidden = new Set(hiddenList.filter((g) => SLOPE_TOGGLES.includes(g) && toggleable[g]));
+  const toggles = !!view.toggles && !print && !cover;
+  const trash = [];
+  const into = (list, group) => (group && hidden.has(group) ? trash : list);
 
   const { H, toe, crest } = geo;
   // Böschungsteile von unten nach oben (ohne Bermen einer vom Fuss bis zur Kante) und Bermen
@@ -501,15 +524,17 @@ function build(model, sl, geo, view, width) {
   // Beschriftung an einen gewählten Platz setzen: im Boden oder auf einer Linie mit Schild, sonst mit Saum
   // Ohne Platz (jeder Kandidat überdeckt Belegtes, kreuzt eine wichtige Linie oder ragt aus dem Bild) entfällt die
   // Beschriftung (false); die Aufrufer setzen sie dann in die Legende.
-  const put = (spot, content, { size = fsS, color = P.ink, cls = '', weight = 0 } = {}) => {
+  // group: Teil einer ein- und ausblendbaren Gruppe (ausgeblendet: Platz belegt, aber nicht gezeichnet)
+  const put = (spot, content, { size = fsS, color = P.ink, cls = '', weight = 0, group = '' } = {}) => {
     if (!spot || !spot.box || placer.cost(spot.box) > 0 || hitCount(hard, spot.box) > 0) return false;
     const box = spot.box;
     const crossing = hitCount(soft, box) + hitCount(hard, box) > 0;
     const soilHere = boxInSoil(box);
     placer.add(box.x0, box.y0, box.x1, box.y1);
     const plated = soilHere || crossing || PLATE;
-    if (plated) labels.push(plateSvg(box, PLATE ? Math.max(PLATE_OP, soilHere || crossing ? 0.96 : 0) : tb ? 1 : 0.9));
-    labels.push(textSvg(spot.x, spot.y, content, { size, anchor: spot.anchor || 'start', color, cls, weight, halo: !plated }));
+    const out = into(labels, group);
+    if (plated) out.push(plateSvg(box, PLATE ? Math.max(PLATE_OP, soilHere || crossing ? 0.96 : 0) : tb ? 1 : 0.9));
+    out.push(textSvg(spot.x, spot.y, content, { size, anchor: spot.anchor || 'start', color, cls, weight, halo: !plated }));
     return true;
   };
   const cand = (x, y, plain, size, anchor, rank = 0, weight = 0, extra = {}) => ({ x, y, anchor, rank, box: textBox(x, y, textWidth(plain, size, weight), size, anchor, 1.5), ...extra });
@@ -657,7 +682,7 @@ function build(model, sl, geo, view, width) {
     const xa = circle.arc[0].x;
     const xb = circle.arc[circle.arc.length - 1].x;
     const back = geo.ground.filter((p) => p.x > xa + 1e-9 && p.x < xb - 1e-9).sort((p, q) => q.x - p.x).map((p) => [X(p.x), Y(p.y)]);
-    body.push(polySvg('gb-sl-mass', [...arcPx, ...back], { fill: P.active, opacity: tb ? (S.paper ? 0.08 : 0.12) : 0.14 }));
+    into(body, 'arc').push(polySvg('gb-sl-mass', [...arcPx, ...back], { fill: P.active, opacity: tb ? (S.paper ? 0.08 : 0.12) : 0.14 }));
     const cuts = uniqSorted(circle.cuts.length ? circle.cuts : Array.from({ length: 31 }, (_, i) => xa + ((xb - xa) * i) / 30))
       .filter((x) => x > xa + 1e-6 && x < xb - 1e-6);
     let d = '';
@@ -672,7 +697,7 @@ function build(model, sl, geo, view, width) {
       d += `M${r1(px)},${r1(yt)}V${r1(yb)}`;
       soft.push([px, yt, px, yb]);
     }
-    if (d) body.push(`<path class="gb-sl-slices" d="${d}" fill="none" stroke="${P.active}" stroke-width="0.7" stroke-opacity="0.6"/>`);
+    if (d) into(body, 'arc').push(`<path class="gb-sl-slices" d="${d}" fill="none" stroke="${P.active}" stroke-width="0.7" stroke-opacity="0.6"/>`);
   }
   // freie Gleitfläche: Polygonzug in px; massgebend mit Tönung und Lamellen wie der Kreis (in ihrer Farbe)
   const freePx = freeSurf ? freeSurf.nodes.map((p) => [X(p.x), Y(p.y)]) : null;
@@ -681,7 +706,7 @@ function build(model, sl, geo, view, width) {
     const xa = freeSurf.nodes[0].x;
     const xb = freeSurf.nodes[freeSurf.nodes.length - 1].x;
     const back = geo.ground.filter((p) => p.x > xa + 1e-9 && p.x < xb - 1e-9).sort((p, q) => q.x - p.x).map((p) => [X(p.x), Y(p.y)]);
-    body.push(polySvg('gb-sl-mass gb-sl-free-mass', [...freePx, ...back], { fill: P.load, opacity: tb ? (S.paper ? 0.08 : 0.12) : 0.14 }));
+    into(body, 'free').push(polySvg('gb-sl-mass gb-sl-free-mass', [...freePx, ...back], { fill: P.load, opacity: tb ? (S.paper ? 0.08 : 0.12) : 0.14 }));
     const cuts = uniqSorted(freeSurf.cuts.length ? freeSurf.cuts : Array.from({ length: 31 }, (_, i) => xa + ((xb - xa) * i) / 30))
       .filter((x) => x > xa + 1e-6 && x < xb - 1e-6);
     let d = '';
@@ -696,7 +721,7 @@ function build(model, sl, geo, view, width) {
       d += `M${r1(px)},${r1(yt)}V${r1(yb)}`;
       soft.push([px, yt, px, yb]);
     }
-    if (d) body.push(`<path class="gb-sl-slices gb-sl-free-slices" d="${d}" fill="none" stroke="${P.load}" stroke-width="0.7" stroke-opacity="0.6"/>`);
+    if (d) into(body, 'free').push(`<path class="gb-sl-slices gb-sl-free-slices" d="${d}" fill="none" stroke="${P.load}" stroke-width="0.7" stroke-opacity="0.6"/>`);
   }
 
   // ------------------------------------------------------------ Linien: Gelände, Wasser, Gleitfuge, Bogen
@@ -759,23 +784,23 @@ function build(model, sl, geo, view, width) {
   let wedgePx = null;
   if (wedge) {
     wedgePx = [toePx[0], toePx[1], X(wedge.exit.x), Y(wedge.exit.y)];
-    mid.push(lineSvg('gb-sl-wedge', ...wedgePx, P.result, { width: 1.5, dash: '8 4' }));
+    into(mid, 'wedge').push(lineSvg('gb-sl-wedge', ...wedgePx, P.result, { width: 1.5, dash: '8 4' }));
     hard.push(wedgePx);
   }
   // massgebender Gleitkreis (ist die freie Fläche massgebend: etwas dünner, ohne Lamellen und Tönung)
   if (circle) {
-    mid.push(`<polyline class="gb-sl-arc" points="${ptsText(arcPx)}" fill="none" stroke="${P.active}" stroke-width="${circleBody ? (tb ? S.line + 0.6 : 2.2) : (tb ? S.line + 0.2 : 1.7)}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    into(mid, 'arc').push(`<polyline class="gb-sl-arc" points="${ptsText(arcPx)}" fill="none" stroke="${P.active}" stroke-width="${circleBody ? (tb ? S.line + 0.6 : 2.2) : (tb ? S.line + 0.2 : 1.7)}" stroke-linejoin="round" stroke-linecap="round"/>`);
     hard.push(...segsOf(arcPx));
   }
   // freie Gleitfläche nach Spencer: strichpunktiert (in jedem Stil von Gelände, Kreis und Wasserlinie zu unterscheiden)
   if (freeSurf) {
-    mid.push(`<polyline class="gb-sl-free" points="${ptsText(freePx)}" fill="none" stroke="${P.load}" stroke-width="${freeGov ? (tb ? S.line + 0.6 : 2.2) : (tb ? S.line + 0.2 : 1.7)}" stroke-dasharray="10 3 2 3" stroke-linejoin="round" stroke-linecap="butt"/>`);
+    into(mid, 'free').push(`<polyline class="gb-sl-free" points="${ptsText(freePx)}" fill="none" stroke="${P.load}" stroke-width="${freeGov ? (tb ? S.line + 0.6 : 2.2) : (tb ? S.line + 0.2 : 1.7)}" stroke-dasharray="10 3 2 3" stroke-linejoin="round" stroke-linecap="butt"/>`);
     hard.push(...segsOf(freePx));
   }
   // eigener Gleitkreis: über dem massgebenden Bogen, gestrichelt (fällt er mit ihm zusammen, bleiben beide sichtbar)
   if (own) {
     const ownPx = own.arc.map((p) => [X(p.x), Y(p.y)]);
-    mid.push(`<polyline class="gb-sl-own-arc" points="${ptsText(ownPx)}" fill="none" stroke="${P.cohesion}" stroke-width="${tb ? S.line + 0.3 : 1.8}" stroke-dasharray="7 4" stroke-linejoin="round" stroke-linecap="round"/>`);
+    into(mid, 'own').push(`<polyline class="gb-sl-own-arc" points="${ptsText(ownPx)}" fill="none" stroke="${P.cohesion}" stroke-width="${tb ? S.line + 0.3 : 1.8}" stroke-dasharray="7 4" stroke-linejoin="round" stroke-linecap="round"/>`);
     hard.push(...segsOf(ownPx));
   }
 
@@ -788,8 +813,8 @@ function build(model, sl, geo, view, width) {
     const exPx = [X(circle.exit.x), Y(circle.exit.y)];
     if (mIn) {
       radiusSeg = [...mPx, ...exPx];
-      mid.push(lineSvg('gb-sl-radius', ...radiusSeg, P.active, { width: 0.9 }));
-      marks.push(`<g class="gb-sl-center"><path d="M${r1(mPx[0] - 5)},${r1(mPx[1])}h10M${r1(mPx[0])},${r1(mPx[1] - 5)}v10" fill="none" stroke="${P.active}" stroke-width="1.5"/>`
+      into(mid, 'arc').push(lineSvg('gb-sl-radius', ...radiusSeg, P.active, { width: 0.9 }));
+      into(marks, 'arc').push(`<g class="gb-sl-center"><path d="M${r1(mPx[0] - 5)},${r1(mPx[1])}h10M${r1(mPx[0])},${r1(mPx[1] - 5)}v10" fill="none" stroke="${P.active}" stroke-width="1.5"/>`
         + `<circle cx="${r1(mPx[0])}" cy="${r1(mPx[1])}" r="1.7" fill="${P.active}"/></g>`);
       placer.add(mPx[0] - 6, mPx[1] - 6, mPx[0] + 6, mPx[1] + 6);
       centerInfo = { x: mPx[0], y: mPx[1], inside: true, hint: null };
@@ -799,7 +824,7 @@ function build(model, sl, geo, view, width) {
       const t = clipT(exPx, mPx, rect);
       const cPx = [exPx[0] + (mPx[0] - exPx[0]) * t, exPx[1] + (mPx[1] - exPx[1]) * t];
       radiusSeg = [...exPx, ...cPx];
-      marks.push(`<g class="gb-sl-center-hint">${arrowSvg('gb-sl-radius', ...radiusSeg, P.active, { width: 0.9, head: 8 })}</g>`);
+      into(marks, 'arc').push(`<g class="gb-sl-center-hint">${arrowSvg('gb-sl-radius', ...radiusSeg, P.active, { width: 0.9, head: 8 })}</g>`);
       placer.add(cPx[0] - 5, cPx[1] - 5, cPx[0] + 5, cPx[1] + 5);
       centerInfo = { x: mPx[0], y: mPx[1], inside: false, hint: { x: cPx[0], y: cPx[1] } };
     }
@@ -835,7 +860,7 @@ function build(model, sl, geo, view, width) {
       const h = 7;
       const bx = x2 - ux * h;
       const by = y2 - uy * h;
-      marks.push(`<g class="gb-sl-move"><polyline points="${ptsText([...pts.slice(0, -1), [bx, by]])}" fill="none" stroke="${P.active}" stroke-width="1.6" stroke-linecap="round"/>`
+      into(marks, 'arc').push(`<g class="gb-sl-move"><polyline points="${ptsText([...pts.slice(0, -1), [bx, by]])}" fill="none" stroke="${P.active}" stroke-width="1.6" stroke-linecap="round"/>`
         + `<path d="M${r1(x2)},${r1(y2)}L${r1(bx - uy * h * 0.42)},${r1(by + ux * h * 0.42)}L${r1(bx + uy * h * 0.42)},${r1(by - ux * h * 0.42)}Z" fill="${P.active}"/></g>`);
       hard.push(...segsOf(pts));
       placer.add(Math.min(...pts.map((p) => p[0])) - 3, Math.min(...pts.map((p) => p[1])) - 3, Math.max(...pts.map((p) => p[0])) + 3, Math.max(...pts.map((p) => p[1])) + 3);
@@ -876,7 +901,7 @@ function build(model, sl, geo, view, width) {
       const by = y2 + uy * h;
       const vx = -ux;
       const vy = -uy;
-      marks.push(`<g class="gb-sl-move gb-sl-free-move"><polyline points="${ptsText([[x1, y1], [bx, by]])}" fill="none" stroke="${P.load}" stroke-width="1.6" stroke-linecap="round"/>`
+      into(marks, 'free').push(`<g class="gb-sl-move gb-sl-free-move"><polyline points="${ptsText([[x1, y1], [bx, by]])}" fill="none" stroke="${P.load}" stroke-width="1.6" stroke-linecap="round"/>`
         + `<path d="M${r1(x2)},${r1(y2)}L${r1(bx - vy * h * 0.42)},${r1(by + vx * h * 0.42)}L${r1(bx + vy * h * 0.42)},${r1(by - vx * h * 0.42)}Z" fill="${P.load}"/></g>`);
       hard.push([x1, y1, x2, y2]);
       placer.add(Math.min(x1, x2) - 3, Math.min(y1, y2) - 3, Math.max(x1, x2) + 3, Math.max(y1, y2) + 3);
@@ -891,8 +916,8 @@ function build(model, sl, geo, view, width) {
     const inside = mPx[0] >= left + 8 && mPx[0] <= right - 8 && mPx[1] >= 10 && mPx[1] <= yBot - 8;
     if (inside) {
       ownRadius = [...mPx, X(own.exit.x), Y(own.exit.y)];
-      mid.push(lineSvg('gb-sl-own-radius', ...ownRadius, P.cohesion, { width: 0.9, dash: '4 3' }));
-      marks.push(`<g class="gb-sl-own-center"><path d="M${r1(mPx[0] - 4)},${r1(mPx[1] - 4)}l8,8M${r1(mPx[0] - 4)},${r1(mPx[1] + 4)}l8,-8" fill="none" stroke="${P.cohesion}" stroke-width="1.6"/></g>`);
+      into(mid, 'own').push(lineSvg('gb-sl-own-radius', ...ownRadius, P.cohesion, { width: 0.9, dash: '4 3' }));
+      into(marks, 'own').push(`<g class="gb-sl-own-center"><path d="M${r1(mPx[0] - 4)},${r1(mPx[1] - 4)}l8,8M${r1(mPx[0] - 4)},${r1(mPx[1] + 4)}l8,-8" fill="none" stroke="${P.cohesion}" stroke-width="1.6"/></g>`);
       placer.add(mPx[0] - 6, mPx[1] - 6, mPx[0] + 6, mPx[1] + 6);
       soft.push(ownRadius);
     }
@@ -1106,7 +1131,7 @@ function build(model, sl, geo, view, width) {
       cand(c[0], c[1] - g, 'M', fs, 'middle', 8, 700),
       cand(c[0], c[1] + fs + g, 'M', fs, 'middle', 10, 700),
     ], 60);
-    put(spot, italic('M'), { size: fs, color: P.active, cls: 'gb-sl-m', weight: 700 });
+    put(spot, italic('M'), { size: fs, color: P.active, cls: 'gb-sl-m', weight: 700, group: 'arc' });
 
     const label = `R = ${fx(circle.R)}`;
     const [ax, ay, bx, by] = radiusSeg;
@@ -1124,7 +1149,7 @@ function build(model, sl, geo, view, width) {
         cands.push(cand(px, yy, label, fsS, anchor, rank++, 600));
       }
     }
-    if (!put(pick(cands, 60), ital(esc(label)), { size: fsS, color: P.active, cls: 'gb-sl-r', weight: 600 })) inKey.R = label;
+    if (!put(pick(cands, 60), ital(esc(label)), { size: fsS, color: P.active, cls: 'gb-sl-r', weight: 600, group: 'arc' })) inKey.R = label;
   }
   // Eigener Kreis: M_e am Kreuz, R_e an der Radiuslinie; ohne Platz bzw. mit M_e ausserhalb in der Legende
   if (own) {
@@ -1144,7 +1169,7 @@ function build(model, sl, geo, view, width) {
         cand(c[0], c[1] - g, mPlain, fs, 'middle', 8, 700),
         cand(c[0], c[1] + fs + g, mPlain, fs, 'middle', 10, 700),
       ], 60);
-      const mShown = put(spot, sym('M', sub).svg, { size: fs, color: P.cohesion, cls: 'gb-sl-own-m', weight: 700 });
+      const mShown = put(spot, sym('M', sub).svg, { size: fs, color: P.cohesion, cls: 'gb-sl-own-m', weight: 700, group: 'own' });
       const [ax, ay, bx, by] = ownRadius;
       const len = Math.hypot(bx - ax, by - ay) || 1;
       const nx = -(by - ay) / len;
@@ -1160,7 +1185,7 @@ function build(model, sl, geo, view, width) {
           cands.push(cand(px, yy, rLabel.plain, fsS, anchor, rank++, 600));
         }
       }
-      if (!put(pick(cands, 60), rLabel.svg, { size: fsS, color: P.cohesion, cls: 'gb-sl-own-r', weight: 600 })) inKey.own = rLabel;
+      if (!put(pick(cands, 60), rLabel.svg, { size: fsS, color: P.cohesion, cls: 'gb-sl-own-r', weight: 600, group: 'own' })) inKey.own = rLabel;
       if (!mShown) inKey.own = both;
     } else {
       inKey.own = both;
@@ -1195,14 +1220,16 @@ function build(model, sl, geo, view, width) {
     const gov = !narrow ? L(' · massgebend', ' · governing') : '';
     // Bemessungswerte nach SIA 267 (sl.design): die Sicherheiten sind F_d (Index d), dazu eine Zeile mit dem Hinweis
     const di = sl && sl.design ? ',d' : '';
-    if (circle && fin(circle.F)) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle') + di, ` = ${fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '' });
-    if (inKey.R) lines.push({ key: 'radius', label: { svg: ital(esc(inKey.R)), plain: inKey.R }, color: P.active, weight: 400, gov: '' });
+    // group: ein- und ausblendbare Gruppe der Zeile; toggle: die Zeile ist ihr Knopf (name: Name für Bildschirmleser)
+    const say = (what, F) => `${what}, F${di ? ' d' : ''} = ${fx(F)}`;
+    if (toggleable.arc) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle') + di, ` = ${fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '', group: 'arc', toggle: true, name: say(L('Gleitkreis nach Bishop', 'slip circle (Bishop)'), circle.F) });
+    if (inKey.R) lines.push({ key: 'radius', label: { svg: ital(esc(inKey.R)), plain: inKey.R }, color: P.active, weight: 400, gov: '', group: 'arc' });
     // freie Gleitfläche nach Spencer (strichpunktiert); „massgebend“, wenn sie es ist
-    if (freeSurf && fin(freeSurf.F)) lines.push({ key: 'free', label: sym('F', `Spencer${di}`, ` = ${fx(freeSurf.F)}`), color: P.load, weight: freeGov ? 700 : 600, gov: freeGov ? gov : '' });
+    if (toggleable.free) lines.push({ key: 'free', label: sym('F', `Spencer${di}`, ` = ${fx(freeSurf.F)}`), color: P.load, weight: freeGov ? 700 : 600, gov: freeGov ? gov : '', group: 'free', toggle: true, name: say(L('Freie Gleitfläche nach Spencer', 'free slip surface (Spencer)'), freeSurf.F) });
     // eigener Gleitkreis: F_eigen (Bogen gestrichelt violett), dazu M_e und R_e, wenn sie im Bild keinen Platz haben
-    if (own && fin(own.F)) lines.push({ key: 'own', label: sym('F', L('eigen', 'own') + di, ` = ${fx(own.F)}`), color: P.cohesion, weight: 600, gov: '' });
-    if (own && inKey.own) lines.push({ key: 'ownR', label: inKey.own, color: P.cohesion, weight: 400, gov: '' });
-    if (wedge && fin(wedge.F)) lines.push({ key: 'wedge', label: sym('F', L('Keil', 'wedge') + di, ` = ${fx(wedge.F)}`), color: P.result, weight: 400, gov: inKey.theta ? ` · ${inKey.theta}` : '', govColor: P.result });
+    if (toggleable.own) lines.push({ key: 'own', label: sym('F', L('eigen', 'own') + di, ` = ${fx(own.F)}`), color: P.cohesion, weight: 600, gov: '', group: 'own', toggle: true, name: say(L('Eigener Gleitkreis', 'own slip circle'), own.F) });
+    if (own && inKey.own) lines.push({ key: 'ownR', label: inKey.own, color: P.cohesion, weight: 400, gov: '', group: 'own' });
+    if (toggleable.wedge) lines.push({ key: 'wedge', label: sym('F', L('Keil', 'wedge') + di, ` = ${fx(wedge.F)}`), color: P.result, weight: 400, gov: inKey.theta ? ` · ${inKey.theta}` : '', govColor: P.result, group: 'wedge', toggle: true, name: say(L('Gleitfuge (Starrkörper)', 'slip plane (rigid body)'), wedge.F) });
     if (inf) lines.push({ key: 'inf', label: sym('F', `∞${di}`, ` = ${fx(inf.F)}`), color: P.ink, weight: 400, gov: '' });
     if (di && (circle || wedge || inf)) {
       const text = L('Bemessungswerte SIA 267', 'design values SIA 267');
@@ -1244,23 +1271,33 @@ function build(model, sl, geo, view, width) {
       }
       if (!below) placer.add(box.x0, box.y0, box.x1, box.y1);
       const parts = [`<rect class="gb-sl-legend-box" x="${r1(box.x0)}" y="${r1(box.y0)}" width="${w}" height="${h}" rx="3" fill="${P.paper}" fill-opacity="${tb || PLATE ? 1 : 0.94}" stroke="${P.guide}" stroke-width="1"/>`];
+      const tip = esc(L('Ein- oder ausblenden', 'Show or hide'));
       lines.forEach((l, i) => {
         const yy = box.y0 + pad + i * lineH + fsS * 0.82;
         const ky = yy - fsS * 0.32;
         const kx = box.x0 + pad;
-        if (l.key === 'arc') parts.push(`<path class="gb-sl-key" d="M${r1(kx)},${r1(ky - 3)}Q${r1(kx + keyW / 2)},${r1(ky + 4)} ${r1(kx + keyW)},${r1(ky - 3)}" fill="none" stroke="${P.active}" stroke-width="2"/>`);
-        if (l.key === 'wedge') parts.push(lineSvg('gb-sl-key', kx, ky + 2, kx + keyW, ky - 3, P.result, { width: 1.5, dash: '5 3' }));
-        if (l.key === 'radius') parts.push(lineSvg('gb-sl-key', kx + 2, ky + 3, kx + keyW - 2, ky - 4, P.active, { width: 0.9 }));
-        if (l.key === 'free') parts.push(`<polyline class="gb-sl-key gb-sl-free-key" points="${ptsText([[kx, ky - 4], [kx + keyW * 0.4, ky + 3], [kx + keyW, ky + 1]])}" fill="none" stroke="${P.load}" stroke-width="2" stroke-dasharray="5 1.6 1.4 1.6" stroke-linejoin="round"/>`);
-        if (l.key === 'own') parts.push(`<path class="gb-sl-key gb-sl-own-key" d="M${r1(kx)},${r1(ky - 3)}Q${r1(kx + keyW / 2)},${r1(ky + 4)} ${r1(kx + keyW)},${r1(ky - 3)}" fill="none" stroke="${P.cohesion}" stroke-width="1.8" stroke-dasharray="4 2.5"/>`);
-        if (l.key === 'ownR') parts.push(lineSvg('gb-sl-key', kx + 2, ky + 3, kx + keyW - 2, ky - 4, P.cohesion, { width: 0.9, dash: '4 3' }));
+        // Teile der Zeile; ausgeblendet blass mit durchgestrichenem Zeichen, als Knopf mit Trefferfläche über die Zeile
+        const row = [];
+        const off = !!l.group && hidden.has(l.group);
+        if (l.key === 'arc') row.push(`<path class="gb-sl-key" d="M${r1(kx)},${r1(ky - 3)}Q${r1(kx + keyW / 2)},${r1(ky + 4)} ${r1(kx + keyW)},${r1(ky - 3)}" fill="none" stroke="${P.active}" stroke-width="2"/>`);
+        if (l.key === 'wedge') row.push(lineSvg('gb-sl-key', kx, ky + 2, kx + keyW, ky - 3, P.result, { width: 1.5, dash: '5 3' }));
+        if (l.key === 'radius') row.push(lineSvg('gb-sl-key', kx + 2, ky + 3, kx + keyW - 2, ky - 4, P.active, { width: 0.9 }));
+        if (l.key === 'free') row.push(`<polyline class="gb-sl-key gb-sl-free-key" points="${ptsText([[kx, ky - 4], [kx + keyW * 0.4, ky + 3], [kx + keyW, ky + 1]])}" fill="none" stroke="${P.load}" stroke-width="2" stroke-dasharray="5 1.6 1.4 1.6" stroke-linejoin="round"/>`);
+        if (l.key === 'own') row.push(`<path class="gb-sl-key gb-sl-own-key" d="M${r1(kx)},${r1(ky - 3)}Q${r1(kx + keyW / 2)},${r1(ky + 4)} ${r1(kx + keyW)},${r1(ky - 3)}" fill="none" stroke="${P.cohesion}" stroke-width="1.8" stroke-dasharray="4 2.5"/>`);
+        if (l.key === 'ownR') row.push(lineSvg('gb-sl-key', kx + 2, ky + 3, kx + keyW - 2, ky - 4, P.cohesion, { width: 0.9, dash: '4 3' }));
         if (l.key === 'water') {
           const xm = kx + keyW / 2;
-          parts.push(`<path class="gb-sl-key" d="M${r1(xm - 5)},${r1(ky - 5)}h10l-5,8z" fill="${tb ? P.paper : P.water}"${tb ? ` stroke="${P.water}" stroke-width="1.2" stroke-linejoin="round"` : ''}/>`
+          row.push(`<path class="gb-sl-key" d="M${r1(xm - 5)},${r1(ky - 5)}h10l-5,8z" fill="${tb ? P.paper : P.water}"${tb ? ` stroke="${P.water}" stroke-width="1.2" stroke-linejoin="round"` : ''}/>`
             + `<path class="gb-sl-key" d="M${r1(kx)},${r1(ky + 5)}h${keyW}" fill="none" stroke="${P.water}" stroke-width="1.3" stroke-dasharray="5 3"/>`);
         }
         const content = l.label.svg + (l.gov ? `<tspan font-weight="400" fill="${l.govColor || P.muted}">${ital(esc(l.gov))}</tspan>` : '');
-        parts.push(textSvg(kx + keyW + 6, yy, content, { size: fsS, color: l.color, cls: 'gb-sl-legend-text', weight: l.weight }));
+        if (off) row.push(lineSvg('gb-sl-key-off', kx - 1, ky + 5, kx + keyW + 1, ky - 6, P.ink, { width: 1.3 }));
+        row.push(textSvg(kx + keyW + 6, yy, content, { size: fsS, color: l.color, cls: 'gb-sl-legend-text', weight: l.weight }));
+        if (toggles && l.toggle) {
+          const hit = `<rect class="gb-sl-toggle-hit" x="${r1(box.x0 + 2)}" y="${r1(box.y0 + pad / 2 + i * lineH)}" width="${r1(w - 4)}" height="${r1(lineH)}" rx="2" fill="transparent"/>`;
+          parts.push(`<g class="gb-sl-toggle${off ? ' gb-sl-off' : ''}" data-sl-toggle="${l.group}" role="button" tabindex="0" aria-pressed="${off ? 'false' : 'true'}" aria-label="${esc(l.name)}"${off ? ' opacity="0.4"' : ''}><title>${tip}</title>${hit}${row.join('')}</g>`);
+        } else if (off) parts.push(`<g class="gb-sl-off" opacity="0.4">${row.join('')}</g>`);
+        else parts.push(...row);
       });
       legendSvg = `<g class="gb-sl-legend">${parts.join('')}</g>`;
       legendInfo = { ...box, below };
@@ -1328,7 +1365,7 @@ function build(model, sl, geo, view, width) {
       return `<path class="${cls}" d="M${r1(at[0] + r)},${r1(at[1])}A${r},${r} 0 0 0 ${r1(ex)},${r1(ey)}" fill="none" stroke="${color}" stroke-width="0.9"/>`;
     };
     mid.push(arcPath(rB, beta, P.muted, 'gb-angle'));
-    if (hasTheta) mid.push(arcPath(rT, wedge.theta, P.result, 'gb-angle gb-sl-theta-arc'));
+    if (hasTheta) into(mid, 'wedge').push(arcPath(rT, wedge.theta, P.result, 'gb-angle gb-sl-theta-arc'));
     // Bermen: Winkel β_k am Fuss des Teils über Berme k (Bezugslinie waagrecht in den Boden wie am Fuss)
     const upper = slopeParts.slice(1).map((part) => ({ part, at: [X(part.x0), Y(part.y0)] }));
     for (const { part, at } of upper) {
@@ -1370,7 +1407,7 @@ function build(model, sl, geo, view, width) {
         const py = ay + (by2 - ay) * t;
         tc.push(cand(px - 4, py - 5, lt, fsS, 'end', 30 + t), cand(px + 5, py + fsS + 3, lt, fsS, 'start', 32 + t));
       }
-      if (!put(pick(tc, 40), ital(esc(lt)), { size: fsS, color: P.result, cls: 'gb-angle-text gb-sl-theta' })) inKey.theta = lt;
+      if (!put(pick(tc, 40), ital(esc(lt)), { size: fsS, color: P.result, cls: 'gb-angle-text gb-sl-theta', group: 'wedge' })) inKey.theta = lt;
     }
     // β_k über den Bermen: wie β links vom Ende des Winkelbogens (über der Berme), sonst im Boden im Winkel
     for (const { part, at } of upper) {
@@ -1545,6 +1582,8 @@ function build(model, sl, geo, view, width) {
       ...(own ? { own: ownInfo } : {}),
       // freie Gleitfläche nach Spencer (nur gezeichnet): governs = sie ist massgebend
       ...(freeSurf ? { free: { governs: freeGov } } : {}),
+      // ein- und ausblendbar (mit Legendenzeile) und davon ausgeblendet, je in der Reihenfolge von SLOPE_TOGGLES
+      toggles: SLOPE_TOGGLES.filter((g) => toggleable[g]), hidden: SLOPE_TOGGLES.filter((g) => hidden.has(g)),
     },
   };
 }
