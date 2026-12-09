@@ -22,6 +22,7 @@ const MODULES = [
   './tests-solution-ui.js', // Bedienung des Lösungswegs: offene Schritte, Urteile, Leiste, Rechnung ↔ Skizze, grosses Bild, Einheitenzeile
   './tests-wall-editor.js', // Editor der Stützmauer: Schalter, Raster, Rasten, Grenzen, Griffe, Kippachse, Verlauf
   './tests-ui.js', // Oberflächenlogik ohne DOM (Link, Datei, Eigene Lösung …)
+  './tests-suggest.js', // Lösungsvorschläge: Böschung flacher / Grundwasser tiefer, Fundament breiter, Abschnitte der Karten
 ];
 
 const missing = (error) => /Cannot find module|ERR_MODULE_NOT_FOUND|Failed to fetch dynamically imported module|error loading dynamically imported module/i.test(String(error && error.message));

@@ -336,6 +336,8 @@
 .gb-verdict.is-ok { background: color-mix(in srgb, var(--gb-ok) 10%, var(--card)); border: 1px solid color-mix(in srgb, var(--gb-ok) 35%, transparent); color: var(--gb-ok); }
 .gb-verdict.is-bad { background: #fdecec; border: 1px solid #f3b4b4; color: var(--red); }
 .gb-verdict.is-info { background: var(--soft); border: 1px solid var(--line); color: var(--text); font-weight: 500; }
+/* Lösungsvorschläge (Böschung, Fundament): Knöpfe nur am Bildschirm; ohne Ergebnis der Suche druckt der Abschnitt nicht */
+@media print { .gb-suggest button { display: none; } .gb-suggest:not(:has(.gb-verdict)) { display: none; } }
 .gb-empty { margin: 2px 0; color: var(--muted); font-style: italic; }
 .gb-muted { margin: 0; color: var(--muted); font-size: 12.5px; }
 #solution .sol-blocked { font-style: italic; }

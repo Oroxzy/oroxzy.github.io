@@ -27,6 +27,7 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
+import { suggestSlope, suggestFooting } from './suggest.js';
 import {
   createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
   wallDimSymbolHtml, wallAxisName, wallAxisNote, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
@@ -1330,7 +1331,7 @@ export function verdictShown(value, limit, ok, { digits = 2, kind = 'ge', limitD
 
 // Ergebniskarte der Böschung (Schema: docs/web/schema-boeschung.md): drei Verfahren, massgebend der Gleitkreis; mit dem
 // Umschalter slope.freeSurface dazu die freie Gleitfläche nach Spencer, massgebend die Fläche mit dem kleineren F (sl.governs)
-export function slopeHtml(sl, { decimals = 2, available = true } = {}) {
+export function slopeHtml(sl, { decimals = 2, available = true, suggest } = {}) {
   if (!available) return `<p class="gb-empty">${esc(L('Die Standsicherheit erscheint, sobald der Rechenkern der Böschung bereitsteht.', 'The stability result appears as soon as the slope calculation core is available.'))}</p>`;
   if (!sl) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst die Eingaben vervollständigen.', 'No result yet – complete the input first.'))}</p>`;
   const d = decimals;
@@ -1396,7 +1397,85 @@ export function slopeHtml(sl, { decimals = 2, available = true } = {}) {
   }
   if ('free' in sl) parts.push(slopeFreeSection(sl, { decimals: d, design: !!dsg }, section));
   if (sl.ownCircle) parts.push(slopeOwnSection(sl.ownCircle, { decimals: d, design: !!dsg, Fmin: has(sl.F) ? sl.F : c && has(c.F) ? c.F : null, governs: sl.ownCircle.compare && sl.ownCircle.compare.governs }, section));
+  // nicht erfüllt: Lösungsvorschläge (suggest = undefined: ohne Abschnitt, z. B. in Tests der Karte)
+  if (suggest !== undefined) parts.push(slopeSuggestHtml(sl, suggest));
   return parts.join('') || `<p class="gb-empty">${esc(L('Kein Ergebnis – siehe die Meldungen unter der Skizze.', 'No result – see the messages below the sketch.'))}</p>`;
+}
+
+// ---------- Lösungsvorschläge (suggest.js, Wunsch vom 10.12.2026)
+// Abschnitt der Böschung, nur wenn der Nachweis nicht erfüllt ist. Die Suche braucht einige Sekunden (viele Rechnungen
+// mit Kreis- und Flächensuche) und läuft darum erst auf Knopfdruck. run: null (noch nicht gerechnet) |
+// { status: 'running', n } | { status: 'done', result } (result von suggestSlope)
+export function slopeSuggestHtml(sl, run) {
+  const v = sl && sl.verdict;
+  if (!v || v.ok || !Number.isFinite(v.F) || !Number.isFinite(v.Freq)) return '';
+  const design = !!(sl.design && sl.design.method === 'sia267');
+  const Fs = design ? 'F<sub>d</sub>' : 'F<sub>min</sub>';
+  const req = design ? fx(v.Freq, 2) : `${fx(v.Freq, 2)} = F<sub>${esc(L('erf', 'req'))}</sub>`;
+  const head = `<h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}</h3>`;
+  const wrap = (html) => `<section class="gb-suggest" data-suggest="slope">${head}${html}</section>`;
+  if (!run) {
+    return wrap(`<p class="gb-muted">${esc(L(
+      'Der Nachweis ist nicht erfüllt. Grundbauer kann ausrechnen, wie flach die Böschung sein müsste und – mit Grundwasser – wie tief der Wasserspiegel; je nur eine Grösse verändert. Das dauert einige Sekunden.',
+      'The check is not satisfied. Grundbauer can work out how flat the slope would have to be and – with groundwater – how deep the water table; only one quantity changed at a time. This takes a few seconds.'))}</p>`
+      + `<p><button type="button" class="small" data-action="slope-suggest">${esc(L('Lösung vorschlagen', 'Suggest a solution'))}</button></p>`);
+  }
+  if (run.status === 'running') {
+    return wrap(`<p class="gb-muted" aria-live="polite">${esc(L(`Rechnet … (${run.n || 1}. Rechnung)`, `Calculating … (run ${run.n || 1})`))}</p>`);
+  }
+  const r = run.result;
+  const options = r && Array.isArray(r.options) ? r.options : [];
+  const out = [];
+  const reached = (F) => `${Fs} = ${fx(F, 2)} ≥ ${req}`;
+  const missed = (F) => `${Fs} = ${fx(F, 2)} &lt; ${req}`;
+  const button = (kind, text) => `<br><button type="button" class="small" data-action="suggest-apply" data-kind="${kind}">${esc(text)}</button>`;
+  for (const o of options) {
+    if (o.kind === 'flatter' && o.ok) {
+      const parts = o.parts.map((p) => `${p.nr === 1 ? 'β' : `β<sub>${p.nr - 1}</sub>`} = ${pl(p.angle)}° = 1 : ${fx(p.n, 2)} (${esc(L('bisher', 'was'))} 1 : ${fx(p.n0, 2)})`);
+      out.push(`<p class="gb-verdict is-info" data-option="flatter">${esc(L('Flacher', 'Flatter'))}: ${parts.join(', ')} → ${reached(o.F)}`
+        + `${button('flatter', o.parts.length > 1 ? L('Neigungen übernehmen', 'Adopt inclinations') : L('Neigung übernehmen', 'Adopt inclination'))}</p>`);
+    } else if (o.kind === 'flatter') {
+      out.push(`<p class="gb-muted" data-option="flatter">${esc(L('Flacher allein reicht nicht: auch mit 5° nur', 'Flatter alone is not enough: even at 5° only'))} ${missed(o.F)}.</p>`);
+    } else if (o.kind === 'water' && o.ok) {
+      const parallel = !!(sl.geometry && sl.geometry.water && sl.geometry.water.kind === 'parallel');
+      const what = o.gws === null
+        ? esc(L('Ohne Grundwasser (ganz abgesenkt)', 'Without groundwater (fully lowered)'))
+        : parallel
+          ? `${esc(L('Hangwasser tiefer: Flurabstand', 'Slope water lower: depth below the surface'))} ${fx(o.gws, 2)} m (${esc(L('bisher', 'was'))} ${fx(o.gws0, 2)} m)`
+          : `${esc(L('Grundwasser tiefer', 'Groundwater lower'))}: ${fx(o.gws, 2)} m ${esc(L('unter der Krone', 'below the crest'))} (${esc(L('bisher', 'was'))} ${fx(o.gws0, 2)} m)`;
+      out.push(`<p class="gb-verdict is-info" data-option="water">${what} → ${reached(o.F)}${button('water', o.gws === null ? L('Ohne Grundwasser rechnen', 'Calculate without groundwater') : L('Wasserspiegel übernehmen', 'Adopt water level'))}</p>`);
+    } else if (o.kind === 'water') {
+      out.push(`<p class="gb-muted" data-option="water">${esc(L('Grundwasser absenken allein reicht nicht: auch ohne Grundwasser nur', 'Lowering the groundwater alone is not enough: even without groundwater only'))} ${missed(o.F)}.</p>`);
+    }
+  }
+  if (!out.length) out.push(`<p class="gb-muted">${esc(L('Kein Vorschlag gefunden.', 'No suggestion found.'))}</p>`);
+  out.push(`<p class="gb-muted">${esc(L(
+    'Je Vorschlag ist nur eine Grösse verändert, zur sicheren Seite gerundet (1 : n auf 0.05, Wasserspiegel auf 5 cm) und damit nachgerechnet. Andere Wege: Berme, Auflast weiter weg, Boden verbessern oder die Böschung sichern.',
+    'Each suggestion changes only one quantity, rounded to the safe side (1 : n to 0.05, water level to 5 cm) and recalculated with it. Other ways: a berm, the surcharge further away, improving the soil or securing the slope.'))}</p>`);
+  return wrap(out.join(''));
+}
+
+// Abschnitt des Fundaments (suggestFooting, rechnet schnell und darum sofort): kleinste Breite, mit der der Grundbruch
+// erfüllt ist und die klaffende Fuge höchstens bis zur Hälfte reicht
+export function footingSuggestHtml(sug) {
+  if (!sug) return '';
+  const head = `<h3>${esc(L('Lösungsvorschlag', 'Suggested solution'))}</h3>`;
+  const wrap = (html) => `<section class="gb-suggest" data-suggest="footing">${head}${html}</section>`;
+  if (!sug.ok) {
+    return wrap(`<p class="gb-muted">${esc(L(
+      'Auch mit der grössten Breite (100 m) ist der Grundbruch nicht erfüllt – Last, Einbindetiefe oder Boden prüfen.',
+      'Even with the largest width (100 m) the bearing capacity is not satisfied – check the load, the embedment depth or the soil.'))}</p>`);
+  }
+  const dims = sug.strip ? `b = ${fx(sug.b, 2)} m` : `b × l = ${fx(sug.b, 2)} × ${fx(sug.l, 2)} m`;
+  const was = sug.strip ? `${fx(sug.b0, 2)} m` : `${fx(sug.b0, 2)} × ${fx(sug.l0, 2)} m`;
+  // knapp unter 1: eine Stelle mehr, damit nicht „1.00 ≤ 1“ dasteht
+  const etaDigits = Number.isFinite(sug.eta) && sug.eta < 1 && fixed(sug.eta, 2) === '1.00' ? 3 : 2;
+  const eta = Number.isFinite(sug.eta) ? ` → η = E<sub>N,d</sub> / R<sub>N,d</sub> = ${fx(sug.eta, etaDigits)} ≤ 1` : '';
+  return wrap(`<p class="gb-verdict is-info" data-option="width">${esc(L('Breiter', 'Wider'))}: ${dims} (${esc(L('bisher', 'was'))} ${was})${eta}`
+    + `<br><button type="button" class="small" data-action="suggest-apply" data-kind="width">${esc(L(`${dims} übernehmen`, `Adopt ${dims}`))}</button></p>`
+    + `<p class="gb-muted">${esc(L(
+      `Kleinste Breite auf 5 cm, mit der der Grundbruch erfüllt ist und die klaffende Fuge höchstens bis zur Hälfte reicht${sug.strip ? '' : '; b und l im selben Verhältnis wie bisher'}. Gerechnet mit derselben Last: Das grössere Eigengewicht des Fundaments in V_G nachführen und neu prüfen.`,
+      `Smallest width to 5 cm with which the bearing capacity is satisfied and the gaping joint reaches at most half${sug.strip ? '' : '; b and l in the same ratio as before'}. Calculated with the same load: add the larger self-weight of the footing to V_G and check again.`)).replace('V_G', 'V<sub>G</sub>')}</p>`);
 }
 
 // Urteil der Böschung als Leiste (sl.verdict): F_min gegen F_erf bzw. F_d gegen 1.00 (SIA 267)
@@ -1549,7 +1628,7 @@ function slopeDesignSection(dsg, d, section) {
 // Ergebniskarte des Fundaments (Schema: docs/web/schema-fundament.md): Masse, Lasten, Sohldruck, Bruchspannung mit den
 // drei Gliedern, Nachweis mit Höchstlast, Setzung. Zweiachsige Ausmitte ausserhalb des inneren Kerns: keine grösste
 // Eckpressung (nicht gerechnet), auch keine Werte je Richtung, die wie ein Maximum aussähen.
-export function footingHtml(ft, { decimals = 2, available = true } = {}) {
+export function footingHtml(ft, { decimals = 2, available = true, suggest = null } = {}) {
   if (!available) return `<p class="gb-empty">${esc(L('Tragfähigkeit und Setzung erscheinen, sobald der Rechenkern des Fundaments bereitsteht.', 'Bearing capacity and settlement appear as soon as the footing calculation core is available.'))}</p>`;
   if (!ft) return `<p class="gb-empty">${esc(L('Noch kein Ergebnis – zuerst die Eingaben vervollständigen.', 'No result yet – complete the input first.'))}</p>`;
   const d = decimals;
@@ -1663,6 +1742,7 @@ export function footingHtml(ft, { decimals = 2, available = true } = {}) {
       ? L('Nicht gerechnet: Für eine Schicht im Bereich z_s fehlt M_E.', 'Not calculated: M_E is missing for a layer within z_s.')
       : L('Nicht gerechnet: Einflusstiefe z_s leer (oder keine Last).', 'Not calculated: influence depth z_s empty (or no load).'))));
   }
+  if (suggest) parts.push(footingSuggestHtml(suggest));
   return parts.join('') || `<p class="gb-empty">${esc(L('Kein Ergebnis – siehe die Meldungen unter der Skizze.', 'No result – see the messages below the sketch.'))}</p>`;
 }
 
@@ -3609,8 +3689,8 @@ function renderResults() {
   setHtml($('epBody'), earthHtml(last.ep, { decimals: d, colorOf, available: avail.earth }));
   if (model.mode === 'sheetPile') setHtml($('sheetBody'), sheetHtml(last.sheet, { decimals: d, available: avail.sheet, T: model.T }));
   if (model.mode === 'wall') setHtml($('wallBody'), wallHtml(last.wall, { decimals: d, available: avail.wall }));
-  if (model.mode === 'slope') setHtml($('slopeBody'), slopeHtml(last.slope, { decimals: d, available: avail.slope }));
-  if (model.mode === 'footing') setHtml($('footingBody'), footingHtml(last.footing, { decimals: d, available: avail.footing }));
+  if (model.mode === 'slope') setHtml($('slopeBody'), slopeHtml(last.slope, { decimals: d, available: avail.slope, suggest: slopeSuggestRun() }));
+  if (model.mode === 'footing') setHtml($('footingBody'), footingHtml(last.footing, { decimals: d, available: avail.footing, suggest: footingSuggestion() }));
 }
 
 // ---------- Lösungsweg (kurz entprellt: beim Tippen folgen Tabellen sofort, der Lösungsweg nach einer Pause)
@@ -3943,7 +4023,83 @@ function handleAction(action, button) {
     changed();
   } else if (action === 'sheet-adopt') {
     adoptSheetDepth();
+  } else if (action === 'slope-suggest') {
+    runSlopeSuggest();
+  } else if (action === 'suggest-apply') {
+    applySuggestion(button.dataset.kind);
   }
+}
+
+// ---------- Lösungsvorschläge (suggest.js): gelten nur für die Eingabe, mit der sie gerechnet wurden (contentKey)
+
+let slopeSuggest = null; // { key, status: 'running' | 'done', n, result }
+let footingSuggestCache = null; // { key, value }
+
+// Vorschlag der Böschung für die aktuelle Eingabe (sonst null: Knopf „Lösung vorschlagen“)
+function slopeSuggestRun() {
+  return slopeSuggest && slopeSuggest.key === contentKey(state.model) ? slopeSuggest : null;
+}
+
+// Vorschlag des Fundaments: schnell, darum bei jeder Eingabe neu (nur wenn der Grundbruch nicht erfüllt ist)
+function footingSuggestion() {
+  if (!mods.footing || state.model.mode !== 'footing') return null;
+  const ft = state.last && state.last.footing;
+  const outside = ft && Array.isArray(ft.errors) && ft.errors.some((e) => e && e.code === 'ftResultantOutside');
+  const failing = ft && ((ft.verdict && (!ft.verdict.ok || (ft.pressure && !ft.pressure.halfOk))) || outside);
+  if (!failing) return null;
+  const key = contentKey(state.model);
+  if (!footingSuggestCache || footingSuggestCache.key !== key) footingSuggestCache = { key, value: suggestFooting(clone(state.model), mods.footing.computeFooting) };
+  return footingSuggestCache.value;
+}
+
+// Suche der Böschung: zwischen zwei Rechnungen kurz Pause (die Seite bleibt bedienbar); ändert sich die Eingabe,
+// bricht sie ab
+async function runSlopeSuggest() {
+  if (!mods.slope || typeof mods.slope.computeSlope !== 'function' || state.model.mode !== 'slope') return;
+  const key = contentKey(state.model);
+  const run = { key, status: 'running', n: 0, result: null };
+  slopeSuggest = run;
+  renderResults();
+  const stale = () => slopeSuggest !== run || contentKey(state.model) !== key;
+  const pause = () => new Promise((resolve, reject) => setTimeout(() => (stale() ? reject(new Error('stale')) : resolve()), 0));
+  const progress = (n) => {
+    run.n = n;
+    if (!stale()) renderResults();
+  };
+  try {
+    run.result = await suggestSlope(clone(state.model), mods.slope.computeSlope, { pause, progress });
+  } catch (error) {
+    if (slopeSuggest === run) slopeSuggest = null;
+    if (!stale()) renderResults();
+    return;
+  }
+  if (stale()) return;
+  run.status = 'done';
+  renderResults();
+}
+
+// Vorschlag übernehmen: die Werte setzen wie eine Eingabe (↶ nimmt sie zurück)
+function applySuggestion(kind) {
+  let patch = null;
+  let text = '';
+  if (kind === 'width') {
+    const sug = footingSuggestion();
+    if (!sug || !sug.ok) return;
+    patch = sug.patch;
+    text = sug.strip ? L(`Breite b = ${pl(sug.b)} m übernommen`, `Width b = ${pl(sug.b)} m adopted`) : L(`b × l = ${pl(sug.b)} × ${pl(sug.l)} m übernommen`, `b × l = ${pl(sug.b)} × ${pl(sug.l)} m adopted`);
+  } else {
+    const run = slopeSuggestRun();
+    const option = run && run.result && run.result.options.find((o) => o.kind === kind && o.ok && o.patch);
+    if (!option) return;
+    patch = option.patch;
+    text = kind === 'water'
+      ? (option.gws === null ? L('Grundwasser entfernt', 'Groundwater removed') : L(`Wasserspiegel ${pl(option.gws)} m übernommen`, `Water level ${pl(option.gws)} m adopted`))
+      : L('Flachere Neigung übernommen', 'Flatter inclination adopted');
+  }
+  for (const [path, value] of Object.entries(patch)) setPath(state.model, path, value);
+  renderInputs();
+  changed();
+  toast(L(`${text} – ↶ macht es rückgängig.`, `${text} – ↶ undoes this.`), 4000);
 }
 
 // Massgebende Einbindetiefe der Spundwand übernehmen (sheet-pile.js solveSheetPileDepth: rechnet mit der neuen Tiefe
@@ -4532,11 +4688,13 @@ function init() {
     const button = event.target.closest('button[data-action]');
     if (button) handleAction(button.dataset.action, button);
   });
-  // Knöpfe in der Ergebniskarte der Spundwand (Einbindetiefe übernehmen)
-  $('sheetCard').addEventListener('click', (event) => {
-    const button = event.target.closest('button[data-action]');
-    if (button) handleAction(button.dataset.action, button);
-  });
+  // Knöpfe in den Ergebniskarten: Spundwand (Einbindetiefe übernehmen), Böschung und Fundament (Lösungsvorschläge)
+  for (const id of ['sheetCard', 'slopeCard', 'footingCard']) {
+    $(id).addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-action]');
+      if (button) handleAction(button.dataset.action, button);
+    });
+  }
   // Moduswahl mit den Pfeiltasten (Radiogruppe), Pos1/Ende: erste/letzte Berechnung
   $('modeSwitch').addEventListener('keydown', (event) => {
     const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
