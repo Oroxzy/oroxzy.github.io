@@ -193,7 +193,7 @@
       "Winkelstützmauer mit Vorschlagswerten aus der Wandhöhe: Kippen um eine wählbare Kippachse, Gleiten, Sohldruck mit Kernweite und Setzung",
       "Böschung: unendlich lange Böschung, Starrkörper mit ebener Gleitfuge und Gleitkreis nach Bishop mit Suche des massgebenden Kreises – mit Schichten, Grundwasser oder Hangwasser, Auflast und bis zu drei Bermen; wahlweise mit Bemessungswerten nach SIA 267, zusätzlich mit freier Gleitfläche nach Spencer (Kräfte- und Momentengleichgewicht) und mit einem eigenen Gleitkreis zur Kontrolle",
       "Fundament: Streifen- oder Rechteckfundament mit Sohlpressung (auch ausmittig), Grundbruch nach der erweiterten Tragfähigkeitsformel mit Form-, Tiefen- und Neigungsbeiwerten – drainiert oder undrainiert, mit Grundwasser und Auflast – samt Höchstlast, dazu Setzung über Einflusswerte im geschichteten Boden",
-      "Skizze im Massstab mit Schichten, Wand, Grundwasser und Druckflächen – normal, überlagert (aktiv − passiv) oder mit integrierter Kohäsion; bei der Böschung mit Gleitkreis, freier Gleitfläche, Lamellen und Gleitfuge (über die Legende einzeln ein- und ausblendbar), beim Fundament mit Bruchkörper, Sohldruck und Draufsicht",
+      "Skizze im Massstab mit Schichten, Wand, Grundwasser und Druckflächen – normal, überlagert (aktiv − passiv) oder mit integrierter Kohäsion; bei der Böschung mit Gleitkreis, freier Gleitfläche, Lamellen und Gleitfuge (über die Legende einzeln ein- und ausblendbar) und mit Bermen samt Masskette der Teile, Bermen und Schichten, beim Fundament mit Bruchkörper, Sohldruck und Draufsicht",
       "Drei Stufen im Lösungsweg: Übersicht, Prüfung und Erklärt; „Eigene Lösung prüfen“ verdeckt die Ergebnisse",
       "23 Beispiele von der Kellerwand über die verankerte Spundwand und die Böschung mit Hangwasser, Berme oder weicher Schicht bis zum Fundament auf weichem Ton",
       "Aufgaben als Datei speichern und wieder öffnen (.json oder .erdinator), Link teilen, zuletzt bearbeitete Aufgaben, Rückgängig",
@@ -204,7 +204,7 @@
       "Wandhöhe H, Einbindetiefe T, Grundwasserspiegel, Auflast q, Neigungen α und β, Wandreibung δ",
       "Spundwand: Verankerung, Bodenart und Stahlsorte; α, β, δ nur, wenn φ zwischen zwei Tabellenzeilen liegt",
       "Stützmauer: Abmessungen in cm, Kippachse, Partialfaktoren und Steifemodul M_E für die Setzung",
-      "Böschung: Höhe, Neigung als Winkel oder 1 : n, bis zu drei Bermen, Wasser waagrecht oder hangparallel, Auflast mit Abstand und Breite, erforderliche Sicherheit oder Nachweis mit Bemessungswerten nach SIA 267, freie Gleitfläche nach Spencer per Kästchen, eigener Gleitkreis mit Mittelpunkt und Radius",
+      "Böschung: Höhe, Neigung als Winkel oder 1 : n, bis zu drei Bermen (je Teil auch über die waagrechte Länge), Wasser waagrecht oder hangparallel, Auflast mit Abstand und Breite, erforderliche Sicherheit oder Nachweis mit Bemessungswerten nach SIA 267, freie Gleitfläche nach Spencer per Kästchen, eigener Gleitkreis mit Mittelpunkt und Radius",
       "Fundament: Form, Breite b, Länge l, Einbindetiefe t, ständige und veränderliche Last mit Ausmitte und Lastneigung δ_R, Neigung von Sohle und Gelände, Partialfaktoren; für die Setzung M_E je Schicht und die Grenztiefe z_s"
     ],
     "outputs": [
@@ -244,7 +244,7 @@
         "Cantilever retaining wall with suggested dimensions from the wall height: overturning about a selectable axis, sliding, bearing pressure with core width and settlement",
         "Slope: infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle – with layers, groundwater or slope water, surcharge and up to three berms; optionally with design values to SIA 267, additionally with a free slip surface by Spencer (force and moment equilibrium) and with your own slip circle as a check",
         "Footing: strip or rectangular footing with bearing pressure (also eccentric), bearing capacity by the extended bearing capacity formula with shape, depth and inclination factors – drained or undrained, with groundwater and surcharge – including the maximum load, plus settlement from influence values in layered soil",
-        "Sketch to scale with layers, wall, groundwater and pressure areas – normal, superimposed (active − passive) or with cohesion integrated; for slopes with slip circle, free slip surface, slices and slip plane, for footings with failure zone, bearing pressure and plan view",
+        "Sketch to scale with layers, wall, groundwater and pressure areas – normal, superimposed (active − passive) or with cohesion integrated; for slopes with slip circle, free slip surface, slices and slip plane (each can be shown or hidden via the legend) and with berms including a dimension chain of the parts, berms and layers, for footings with failure zone, bearing pressure and plan view",
         "Three levels of the worked solution: overview, exam and explained; “check your own solution” hides the results",
         "23 examples from a basement wall, an anchored sheet pile wall and a slope with slope water, a berm or a soft layer to a footing on soft clay",
         "Save tasks as a file and open them again (.json or .erdinator), share link, recently edited tasks, undo",
@@ -255,7 +255,7 @@
         "Wall height H, embedment T, groundwater level, surcharge q, inclinations α and β, wall friction δ",
         "Sheet pile wall: anchorage, soil type and steel grade; α, β, δ only when φ lies between two table rows",
         "Retaining wall: dimensions in cm, overturning axis, partial factors and constrained modulus M_E for settlement",
-        "Slope: height, inclination as angle or 1 : n, up to three berms, horizontal or slope-parallel water, surcharge with distance and width, required factor of safety or a check with design values to SIA 267, free slip surface by Spencer via a checkbox, your own slip circle with centre and radius",
+        "Slope: height, inclination as angle or 1 : n, up to three berms (each part also by its horizontal length), horizontal or slope-parallel water, surcharge with distance and width, required factor of safety or a check with design values to SIA 267, free slip surface by Spencer via a checkbox, your own slip circle with centre and radius",
         "Footing: shape, width b, length l, embedment t, permanent and variable load with eccentricity and load inclination δ_R, inclination of base and ground, partial factors; for settlement M_E per layer and the limit depth z_s"
       ],
       "outputs": [
