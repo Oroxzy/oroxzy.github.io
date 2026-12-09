@@ -173,7 +173,14 @@ function readFreeSurface(j) {
     if (slice && fin(slice.xL)) cuts.push(slice.xL);
     if (slice && fin(slice.xR)) cuts.push(slice.xR);
   }
-  return { F: fin(j.F) ? j.F : null, nodes, cuts };
+  // Zugriss am oberen Ende (j.crack): lotrecht vom letzten Knoten (Rissgrund) bis zum Gelände (Rissoberkante)
+  const c = j.crack;
+  const end = nodes[nodes.length - 1];
+  const crack = c && typeof c === 'object' && fin(c.x) && fin(c.yTop) && fin(c.yBottom) && c.yTop > c.yBottom + 1e-9
+    && Math.abs(c.x - end.x) < 1e-6 && Math.abs(c.yBottom - end.y) < 1e-6
+    ? { x: c.x, yTop: c.yTop, yBottom: c.yBottom, water: fin(c.water) && c.water > 0 ? Math.min(c.water, c.yTop - c.yBottom) : 0 }
+    : null;
+  return { F: fin(j.F) ? j.F : null, nodes, cuts, crack };
 }
 
 function readWedge(w, geo) {
@@ -714,12 +721,15 @@ function build(model, sl, geo, view, width) {
   }
   // freie Gleitfläche: Polygonzug in px; massgebend mit Tönung und Lamellen wie der Kreis (in ihrer Farbe)
   const freePx = freeSurf ? freeSurf.nodes.map((p) => [X(p.x), Y(p.y)]) : null;
+  // mit Zugriss: Linie und Gleitkörper laufen vom Rissgrund lotrecht bis zum Gelände
+  const freeCrack = freeSurf ? freeSurf.crack : null;
+  const freeLinePx = freeCrack ? [...freePx, [X(freeCrack.x), Y(freeCrack.yTop)]] : freePx;
   const freeY = freeSurf ? (x) => polyY(freeSurf.nodes, x) : null;
   if (freeGov) {
     const xa = freeSurf.nodes[0].x;
     const xb = freeSurf.nodes[freeSurf.nodes.length - 1].x;
     const back = geo.ground.filter((p) => p.x > xa + 1e-9 && p.x < xb - 1e-9).sort((p, q) => q.x - p.x).map((p) => [X(p.x), Y(p.y)]);
-    into(body, 'free').push(polySvg('gb-sl-mass gb-sl-free-mass', [...freePx, ...back], { fill: P.load, opacity: tb ? (S.paper ? 0.08 : 0.12) : 0.14 }));
+    into(body, 'free').push(polySvg('gb-sl-mass gb-sl-free-mass', [...freeLinePx, ...back], { fill: P.load, opacity: tb ? (S.paper ? 0.08 : 0.12) : 0.14 }));
     const cuts = uniqSorted(freeSurf.cuts.length ? freeSurf.cuts : Array.from({ length: 31 }, (_, i) => xa + ((xb - xa) * i) / 30))
       .filter((x) => x > xa + 1e-6 && x < xb - 1e-6);
     let d = '';
@@ -807,8 +817,15 @@ function build(model, sl, geo, view, width) {
   }
   // freie Gleitfläche nach Spencer: strichpunktiert (in jedem Stil von Gelände, Kreis und Wasserlinie zu unterscheiden)
   if (freeSurf) {
-    into(mid, 'free').push(`<polyline class="gb-sl-free" points="${ptsText(freePx)}" fill="none" stroke="${P.load}" stroke-width="${freeGov ? (tb ? S.line + 0.6 : 2.2) : (tb ? S.line + 0.2 : 1.7)}" stroke-dasharray="10 3 2 3" stroke-linejoin="round" stroke-linecap="butt"/>`);
-    hard.push(...segsOf(freePx));
+    into(mid, 'free').push(`<polyline class="gb-sl-free" points="${ptsText(freeLinePx)}" fill="none" stroke="${P.load}" stroke-width="${freeGov ? (tb ? S.line + 0.6 : 2.2) : (tb ? S.line + 0.2 : 1.7)}" stroke-dasharray="10 3 2 3" stroke-linejoin="round" stroke-linecap="butt"/>`);
+    hard.push(...segsOf(freeLinePx));
+    // Wasser im Zugriss: lotrechter Streifen in der Wasserfarbe vom Rissgrund bis zum Wasserspiegel
+    if (freeCrack && freeCrack.water > 0) {
+      const cx = X(freeCrack.x);
+      const yb = Y(freeCrack.yBottom);
+      const yw = Y(freeCrack.yBottom + freeCrack.water);
+      if (yb - yw > 1) into(mid, 'free').push(`<path class="gb-sl-crack-water" d="M${r1(cx)},${r1(yb)}V${r1(yw)}" fill="none" stroke="${P.water}" stroke-width="3.2" stroke-opacity="0.75" stroke-linecap="butt"/>`);
+    }
   }
   // eigener Gleitkreis: über dem massgebenden Bogen, gestrichelt (fällt er mit ihm zusammen, bleiben beide sichtbar)
   if (own) {
@@ -1673,7 +1690,7 @@ function build(model, sl, geo, view, width) {
       // eigener Gleitkreis: Mittelpunkt in px, inside = mit Kreuz und Radius im Bild (nur mit gültigem eigenem Kreis)
       ...(own ? { own: ownInfo } : {}),
       // freie Gleitfläche nach Spencer (nur gezeichnet): governs = sie ist massgebend
-      ...(freeSurf ? { free: { governs: freeGov } } : {}),
+      ...(freeSurf ? { free: { governs: freeGov, crack: !!freeCrack } } : {}),
       // ein- und ausblendbar (mit Legendenzeile) und davon ausgeblendet, je in der Reihenfolge von SLOPE_TOGGLES
       toggles: SLOPE_TOGGLES.filter((g) => toggleable[g]), hidden: SLOPE_TOGGLES.filter((g) => hidden.has(g)),
     },

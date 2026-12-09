@@ -915,7 +915,7 @@ export async function testGroups() {
         const lines = freeLines(out.svg);
         if (lines.length !== 1) e.push(`${lines.length} freie Flächen`);
         else if (!lines[0].every((p) => ptIn(p, out.frame.width, out.frame.height))) e.push('freie Fläche ragt aus dem Bild');
-        else if (lines[0].length !== sl.free.nodes.length) e.push('Knoten der freien Fläche fehlen');
+        else if (lines[0].length !== sl.free.nodes.length + (sl.free.crack ? 1 : 0)) e.push('Knoten der freien Fläche fehlen');
         if (!out.frame.free || out.frame.free.governs !== (sl.governs === 'free')) e.push('frame.free falsch');
         return e;
       };
@@ -1024,6 +1024,38 @@ export async function testGroups() {
         checks.push(check(!errs.length && bodyOf(out.svg).free && out.frame.window.y0 <= yLow,
           `dünne weiche Schicht: freie Fläche massgebend (F_Spencer = ${fixed(slWeak.free.F, 2)} < ${fixed(slWeak.circle.F, 2)} = F_Kreis), im Ausschnitt, alle Stile und Breiten${errs.length ? ` – ${errs.slice(0, 3).join('; ')}` : ''}`));
       } else checks.push(check(false, `dünne weiche Schicht: freie Fläche nicht massgebend (${slWeak && slWeak.governs})`));
+
+      // Zugriss (frei gewählt: β = 50°, c = 15, φ = 25°, GWS 1.5 m unter der Krone): die Linie läuft vom Rissgrund
+      // lotrecht bis zum Gelände, der Gleitkörper ebenso; Wasser im Riss als Streifen in der Wasserfarbe
+      const cracked = sanitizeModel({
+        v: 1, mode: 'slope', H: 5, q: 0, gws: 1.5,
+        layers: [{ id: 0, side: 'active', h: 10, gamma: 18, phi: 25, c: 15, ME: null }],
+        slope: { angle: 50, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, freeSurface: true },
+      });
+      const slCr = core.computeSlope(cracked);
+      const ck = slCr && slCr.free && slCr.free.crack;
+      if (ck) {
+        let errs = [];
+        for (const style of STYLES) {
+          for (const width of WIDTHS) errs = errs.concat(inspectJ(drawSlopeFigure(cracked, slCr, { width, decimals: 2, colorOf: colorOfFor(cracked), style }), slCr).map((e) => `${style} ${width}: ${e}`));
+        }
+        const out = drawSlopeFigure(cracked, slCr, { width: 700, decimals: 2, colorOf: colorOfFor(cracked), style: 'hatch' });
+        const pts = freeLines(out.svg)[0] || [];
+        const [a, b] = pts.slice(-2);
+        const fr = out.frame;
+        const toPx = (p) => [fr.toX(p.x), fr.toY(p.y)];
+        const near1 = (u, v) => Math.abs(u - v) < 0.6;
+        const top = toPx({ x: ck.x, y: ck.yTop });
+        const bot = toPx({ x: ck.x, y: ck.yBottom });
+        const vertical = a && b && near1(a[0], b[0]) && near1(a[0], bot[0]) && near1(a[1], bot[1]) && near1(b[1], top[1]);
+        const wet = /class="gb-sl-crack-water"[^>]*stroke="#[0-9a-f]{6}"/.test(out.svg);
+        checks.push(check(!errs.length && vertical && (slCr.governs !== 'free' || /class="gb-sl-mass gb-sl-free-mass"/.test(out.svg)) && wet === ck.water > 0 && out.frame.free && out.frame.free.crack === true,
+          `Zugriss ${fixed(ck.depth, 2)} m bei x = ${fixed(ck.x, 2)}: Linie lotrecht vom Rissgrund bis zum Gelände${ck.water > 0 ? ', Wasser im Riss' : ''}, alle Stile und Breiten${errs.length ? ` – ${errs.slice(0, 3).join('; ')}` : ''}${vertical ? '' : ` – Ende ${JSON.stringify([a, b])}, erwartet ${JSON.stringify([bot, top])}`}`));
+        const plain = { ...slCr, free: { ...slCr.free, crack: null } };
+        const o2 = drawSlopeFigure(cracked, plain, { width: 700, decimals: 2, colorOf: colorOfFor(cracked), style: 'hatch' });
+        checks.push(check(freeLines(o2.svg)[0].length === slCr.free.nodes.length && !/gb-sl-crack-water/.test(o2.svg) && o2.frame.free.crack === false,
+          'ohne crack: Linie nur über die Knoten, kein Wasser im Riss'));
+      } else checks.push(check(false, `Zugriss: keine Fläche mit Riss (${slCr && slCr.free ? 'ohne Riss' : 'keine Fläche'})`));
     }
     groups.push({ title: 'Skizze der Böschung: freie Gleitfläche nach Spencer (Linie, Körper an der massgebenden Fläche, Legende, Ausschnitt)', checks });
   }

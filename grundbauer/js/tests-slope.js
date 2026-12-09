@@ -6,13 +6,13 @@ import {
   computeSlope, buildGeometry, analyseCircle, circleSafety, searchCircle, searchBox, groundY,
   infiniteSlope, planarWedge, slopeInput, SLOPE_DEFAULTS, BISHOP, SLICE_ARC, SEARCH_EXTEND, SLOPE_SIA267, designInfo,
   OWN_CIRCLE, OWN_CIRCLE_REASONS, ownCircleInput,
-  FREE_SURFACE, SPENCER, FREE_SEARCH, FREE_COHESIVE_PHI, freeMinThickness, freeSurfaceInput, analysePolyline, searchFreeSurface,
+  FREE_SURFACE, SPENCER, CRACK, FREE_SEARCH, FREE_COHESIVE_PHI, freeMinThickness, freeSurfaceInput, analysePolyline, searchFreeSurface,
 } from './slope.js';
 import { MESSAGES } from './messages-slope.js';
 import { MESSAGES as ALL_MESSAGES, message, fieldPathText } from './messages.js';
 import { setLanguage } from './i18n.js';
 import { EXAMPLES } from './examples.js';
-import { sanitizeModel } from './model.js';
+import { sanitizeModel, GAMMA_W } from './model.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const near = (a, b, tol = 1e-9) => typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) <= tol;
@@ -964,12 +964,13 @@ const phiAtY = (geo, y) => {
 };
 // Q einer Lamelle aus F und θ nach der Formel des Auftrags (unabhängig vom Löser):
 // Q = [c·b/(F·cos α) + (V·cos α − u·b/cos α)·tan φ/F − V·sin α] / [cos(α − θ)·(1 + tan(α − θ)·tan φ/F)]
-function spencerQ(s, F, thetaDeg) {
+// H: waagrechte Kraft zum Austritt hin auf die Lamelle (Wasser im Zugriss, nur an der letzten Lamelle)
+function spencerQ(s, F, thetaDeg, H = 0) {
   const a = s.alpha * DEG;
   const t = thetaDeg * DEG;
   const tp = tan(s.phi);
   const V = s.W + s.P;
-  const num = (s.c * s.b) / (F * Math.cos(a)) + ((V * Math.cos(a) - (s.u * s.b) / Math.cos(a)) * tp) / F - V * Math.sin(a);
+  const num = (s.c * s.b) / (F * Math.cos(a)) + ((V * Math.cos(a) - H * Math.sin(a) - (s.u * s.b) / Math.cos(a)) * tp) / F - V * Math.sin(a) - H * Math.cos(a);
   return num / (Math.cos(a - t) * (1 + (Math.tan(a - t) * tp) / F));
 }
 // Prüfungen einer Fläche: Lamellen nach den Formeln, Gleichgewicht von Hand, Zwischenkräfte, Lage, Zulässigkeit
@@ -977,6 +978,10 @@ function freeChecks(f, geo, name) {
   const out = [];
   if (!f) return [check(false, `${name}: keine freie Fläche`)];
   const th = f.theta * DEG;
+  // Zugriss mit Wasser: P_w = ½·γ_w·h_w² waagrecht zum Austritt hin auf die letzte Lamelle, Angriff h_w / 3 über dem Rissgrund
+  const ck = f.crack || null;
+  const Pw = ck ? 0.5 * GAMMA_W * ck.water * ck.water : 0;
+  const lastS = f.slices[f.slices.length - 1];
   let ok = true;
   let width = 0;
   let sumQ = 0;
@@ -986,11 +991,12 @@ function freeChecks(f, geo, name) {
     const tp = tan(s.phi);
     const V = s.W + s.P;
     const l = s.b / s.cosA;
-    const Q = spencerQ(s, f.F, f.theta);
+    const H = s === lastS ? Pw : 0;
+    const Q = spencerQ(s, f.F, f.theta, H);
     const scale = Math.max(1, V);
-    if (!near(s.l, l, 1e-12 * Math.max(1, l)) || !near(s.resist, s.c * l + (V * s.cosA - s.u * l) * tp, 1e-9 * scale) || !near(s.drive, V * s.sinA, 1e-9 * scale)
+    if (!near(s.l, l, 1e-12 * Math.max(1, l)) || !near(s.resist, s.c * l + (V * s.cosA - H * s.sinA - s.u * l) * tp, 1e-9 * scale) || !near(s.drive, V * s.sinA + H * s.cosA, 1e-9 * scale)
       || !near(s.den, Math.cos(a - th) + (Math.sin(a - th) * tp) / f.F, 1e-12) || !near(s.Q, Q, 1e-8 * scale)
-      || !near(s.N, V * s.cosA - s.Q * Math.sin(a - th), 1e-8 * scale) || !near(s.S, V * s.sinA + s.Q * Math.cos(a - th), 1e-8 * scale)
+      || !near(s.N, V * s.cosA - s.Q * Math.sin(a - th) - H * s.sinA, 1e-8 * scale) || !near(s.S, V * s.sinA + s.Q * Math.cos(a - th) + H * s.cosA, 1e-8 * scale)
       || !near(s.S, (s.c * l + (s.N - s.u * l) * tp) / f.F, 1e-7 * scale)
       || !near(s.tanA, s.sinA / s.cosA, 1e-12) || !near(s.alpha, Math.atan(s.tanA) / DEG, 1e-9) || !near(s.U, s.u * s.b, 1e-9) || !(s.h > 0)
       || !near(s.xB, s.xM, 0) || !(s.den > 0)) ok = false;
@@ -998,12 +1004,15 @@ function freeChecks(f, geo, name) {
     sumQ += Q;
     sumM += Q * ((s.xB - f.point.x) * Math.sin(th) - (s.yB - f.point.y) * Math.cos(th));
   }
+  // Wasser im Riss greift am Riss an, nicht an der Basismitte der letzten Lamelle
+  if (Pw > 0) sumM += Pw * (ck.yBottom + ck.water / 3 - lastS.yB);
   const V = f.sums.V;
-  out.push(check(ok, `${name}: Lamellen – Q nach der Formel aus F und θ, N = V·cos α − Q·sin(α − θ), S = V·sin α + Q·cos(α − θ) = (c·l + (N − u·l)·tan φ)/F`));
-  // Gleichgewicht des ganzen Körpers von Hand mit N, S und V (ohne Q): Σ F_x, Σ F_y und Σ M um den Bezugspunkt
-  let Fx = 0;
+  out.push(check(ok, `${name}: Lamellen – Q nach der Formel aus F und θ, N = V·cos α − Q·sin(α − θ), S = V·sin α + Q·cos(α − θ) = (c·l + (N − u·l)·tan φ)/F${Pw > 0 ? `, an der letzten Lamelle mit P_w = ${f4(Pw)} kN/m aus dem Riss` : ''}`));
+  // Gleichgewicht des ganzen Körpers von Hand mit N, S und V (ohne Q) und dem Wasser im Riss: Σ F_x, Σ F_y und Σ M um den
+  // Bezugspunkt
+  let Fx = -Pw;
   let Fy = 0;
-  let M = 0;
+  let M = Pw > 0 ? Pw * (ck.yBottom + ck.water / 3 - f.point.y) : 0;
   for (const s of f.slices) {
     const fx = -s.N * s.sinA + s.S * s.cosA;
     const fy = s.N * s.cosA + s.S * s.sinA - (s.W + s.P);
@@ -1033,7 +1042,11 @@ function freeChecks(f, geo, name) {
   // Lage und Zulässigkeit
   const ex = f.nodes[0];
   const en = f.nodes[f.nodes.length - 1];
-  let shape = f.nodes.length >= 2 && near(ex.y, groundY(geo.ground, ex.x), 1e-6) && near(en.y, groundY(geo.ground, en.x), 1e-6) && near(f.entry.x, en.x, 0) && near(f.exit.x, ex.x, 0);
+  // ohne Riss endet die Fläche oben auf dem Gelände; mit Riss am Rissgrund lotrecht unter dem Eintritt (oben am Riss)
+  const top = ck ? near(en.y, ck.yBottom, 0) && near(en.x, ck.x, 0) && near(f.entry.y, groundY(geo.ground, ck.x), 1e-6) && near(f.entry.y, ck.yTop, 0)
+    && near(ck.depth, ck.yTop - ck.yBottom, 1e-12) && ck.depth > 0 && ck.water >= 0
+    : near(en.y, groundY(geo.ground, en.x), 1e-6);
+  let shape = f.nodes.length >= 2 && near(ex.y, groundY(geo.ground, ex.x), 1e-6) && top && near(f.entry.x, en.x, 0) && near(f.exit.x, ex.x, 0);
   let rankine = true;
   let prev = -Infinity;
   for (let i = 1; i < f.nodes.length; i++) {
@@ -1132,6 +1145,7 @@ function freeGroup() {
     && on.F === Math.min(j.F, on.circle.F) && on.governs === (j.F < on.circle.F ? 'free' : 'circle') && on.verdict.F === on.F && on.verdict.ok === (on.F >= on.Freq) && j.design === false,
   `zwei Schichten, GWS, Auflast: F_Kreis = ${f4(on.circle.F)}, F_Spencer = ${f4(j && j.F)} (θ = ${j && j.theta.toFixed(2)}°) → massgebend ${on.governs}`));
   checks.push(...freeChecks(j, on.geometry, 'zwei Schichten, GWS, Auflast'));
+  checks.push(check(j.crack === null && j.tension.ok, 'ohne zu viel Zug kein Zugriss (crack: null), die Fläche endet oben auf dem Gelände'));
   const KINDS = ['circle', 'grid', 'layer', 'rankine', 'wedge'];
   checks.push(check(j.sums.U > 0 && j.sums.P > 0 && near(j.sums.V, j.sums.W + j.sums.P, 1e-9) && j.slices.some((x) => x.u > 0) && j.slices.some((x) => x.P > 0) && KINDS.includes(j.start)
     && j.search.starts === j.search.kinds.length && j.search.kinds.every((k) => KINDS.includes(k)) && j.search.valid <= j.search.tested && j.search.spencerValid <= j.search.spencerTested
@@ -1179,10 +1193,46 @@ function freeGroup() {
     `Polygonzug ${JSON.stringify(pts)}: ohne Prüfung (anyWidth) ${tz(any)} – ${why}; mit Prüfung die andere Lösung ${tz(chk)}`));
     if (chk) checks.push(...freeChecks(chk, sgeo, `Polygonzug ${JSON.stringify(pts)}`).slice(0, 4));
   }
-  const whyZ = {};
-  const zAny = analysePolyline(sgeo, poly([[-5, null], [-4, 0], [3, null]]), { anyWidth: true });
-  checks.push(check(analysePolyline(sgeo, poly([[-5, null], [-4, 0], [3, null]]), { why: whyZ }) === null && whyZ.reason === "tension" && zAny && !zAny.tension.ok && zAny.tension.E > SPENCER.tensionE,
-    `Polygonzug [[−5, Gelände], [−4, 0], [3, Gelände]]: einzige Lösung ${tz(zAny)} mit zu viel Zug zwischen den Lamellen → null (Grund „tension“), mit anyWidth zugelassen`));
+  // Zugriss (CRACK): Dieselbe Fläche hat ohne Riss nur eine Lösung, mit zu viel Zug zwischen den Lamellen (E < 0 zum
+  // Eintritt hin). Mit Prüfung bekommt sie einen lotrechten Riss am Nulldurchgang von E (aus der Lösung ohne Riss, nächst
+  // θ = 0), höchstens so tief wie die Zugzone nach Rankine (eine Schicht, trocken: z_0 = 2·c / (γ·tan(45° − φ/2))); der
+  // Gleitkörper endet am Riss.
+  checks.push(check(Object.isFrozen(CRACK) && CRACK.rounds === 3 && CRACK.minDepth === 0.01, 'Zugriss: höchstens 3 Runden, Riss ab 1 cm Tiefe'));
+  const z0 = (c, gamma, phi) => (2 * c) / (gamma * Math.tan((45 - phi / 2) * DEG));
+  const zeroE = (f) => {
+    const z = f.interslice.slice(1, -1);
+    let k = z.length - 1;
+    if (!(z[k].E < 0)) return NaN;
+    while (k >= 0 && !(z[k].E > 0)) k--;
+    return k < 0 ? NaN : z[k].x + (z[k].E / (z[k].E - z[k + 1].E)) * (z[k + 1].x - z[k].x);
+  };
+  const zPts = [[-5, null], [-4, 0], [3, null]];
+  const zAny = analysePolyline(sgeo, poly(zPts), { anyWidth: true });
+  const zCr = analysePolyline(sgeo, poly(zPts));
+  const zc = zCr && zCr.crack;
+  checks.push(check(zAny && !zAny.tension.ok && zAny.tension.E > SPENCER.tensionE && !zAny.crack && zc && zc.rounds === 1 && near(zc.x, zeroE(zAny), 1e-6)
+    && zc.depth < z0(20, 18, 5) && zc.water === 0 && zc.Pw === 0 && zCr.tension.ok && near(zCr.entry.x, zc.x, 0) && zCr.width < zAny.width,
+  `Polygonzug [[−5, Gelände], [−4, 0], [3, Gelände]]: ohne Riss ${tz(zAny)} (zu viel Zug); mit Prüfung Zugriss bei x = ${zc ? zc.x.toFixed(3) : '…'} (Nulldurchgang von E), ${zc ? zc.depth.toFixed(3) : '…'} m tief (≤ z_0 = ${z0(20, 18, 5).toFixed(3)} m), trocken → ${tz(zCr)}`));
+  checks.push(...freeChecks(zCr, sgeo, 'Polygonzug mit Zugriss'));
+  // reicht der Nulldurchgang tiefer als z_0, liegt der Riss dort, wo er genau z_0 tief ist (c = 10: z_0 = 1.213 m)
+  const soft = computeSlope(slopeModel({ H: 5, layers: [layer(0, 10, 18, 5, 10)], slope: { angle: 45 } })).geometry;
+  const softPoly = zPts.map(([x, y]) => ({ x, y: y === null ? groundY(soft.ground, x) : y }));
+  const sAny = analysePolyline(soft, softPoly, { anyWidth: true });
+  const sCr = analysePolyline(soft, softPoly);
+  const sc = sCr && sCr.crack;
+  checks.push(check(sAny && !sAny.tension.ok && sc && near(sc.depth, z0(10, 18, 5), 1e-4) && sc.x > zeroE(sAny) + 0.1 && sCr.tension.ok,
+    `c = 10: Nulldurchgang von E bei x = ${sAny ? zeroE(sAny).toFixed(3) : '…'} läge tiefer als die Zugzone – Riss bei x = ${sc ? sc.x.toFixed(3) : '…'}, ${sc ? sc.depth.toFixed(4) : '…'} m = z_0 = ${z0(10, 18, 5).toFixed(4)} m → ${tz(sCr)}`));
+  checks.push(...freeChecks(sCr, soft, 'Zugriss bis z_0'));
+  // Wasser im Riss (β = 50°, c = 15, φ = 25°, GWS 1.5 m unter der Krone): die Suche findet eine Fläche mit Riss bis unter
+  // den Wasserspiegel; P_w = ½·γ_w·h_w², h_w vom Rissgrund bis zum Wasserspiegel, Rissgrund in der Zugzone mit σ′_v
+  const wetSl = computeSlope(withFree(slopeModel({ H: 5, gws: 1.5, layers: [layer(0, 10, 18, 25, 15)], slope: { angle: 50 } })));
+  const wc = wetSl.free && wetSl.free.crack;
+  const hw = wc ? Math.min(5 - 1.5, wc.yTop) - wc.yBottom : NaN;
+  const svEff = wc ? 18 * wc.depth - GAMMA_W * hw : NaN;
+  checks.push(check(wc && hw > 0 && near(wc.water, hw, 1e-9) && near(wc.Pw, 0.5 * GAMMA_W * hw * hw, 1e-9) && near(wc.yH, wc.yBottom + hw / 3, 1e-12)
+    && svEff * Math.tan((45 - 25 / 2) * DEG) <= 2 * 15 + 1e-6 && wetSl.free.tension.ok && wetSl.F === Math.min(wetSl.free.F, wetSl.circle.F),
+  `Wasser im Riss: Riss ${wc ? wc.depth.toFixed(3) : '…'} m tief, h_w = ${f4(hw)} m bis zum Wasserspiegel, P_w = ½·γ_w·h_w² = ${wc ? f4(wc.Pw) : '…'} kN/m; σ′_v·tan(45° − φ/2) = ${f4(svEff * Math.tan(32.5 * DEG))} ≤ 2·c = 30 → F_Spencer = ${f4(wetSl.free && wetSl.free.F)}, F_Kreis = ${f4(wetSl.circle.F)}`));
+  checks.push(...freeChecks(wetSl.free, wetSl.geometry, 'Zugriss mit Wasser'));
   // Suche (Nachrechnung 08.12.2026): vorher F = 1.005 mit θ = −47.9° (N′ −271 kN/m, E −399 kN/m), jetzt zulässig
   const stiffOn = computeSlope(withFree(stiff));
   const stj = stiffOn.free;

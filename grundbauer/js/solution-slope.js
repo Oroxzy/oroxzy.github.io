@@ -1369,6 +1369,36 @@ function rankineText(ctx, sl, j) {
   return [list.map((x) => x[0]).join('; '), list.map((x) => x[1]).join('; ')];
 }
 
+// Zugriss am oberen Ende (j.crack): Ort und Tiefe, Grenze nach Rankine, Wasser im Riss
+const crackOf = (j) => (j && j.crack && finite(j.crack.depth) && finite(j.crack.x) ? j.crack : null);
+const crackWater = (j) => {
+  const ck = crackOf(j);
+  return ck && finite(ck.Pw) && ck.Pw > 0 && finite(ck.water) ? ck : null;
+};
+function freeCrackHtml(ctx, sl, j) {
+  const ck = crackOf(j);
+  if (!ck) return '';
+  const f = ctx.f;
+  const S = S_PHI(ctx);
+  const c = ctx.design ? 'c_d' : 'c';
+  let out = given(tx(
+    `Zugriss: Ohne Riss hätte die Lösung oben Zug zwischen den Lamellen (E < 0) – Boden nimmt aber kaum Zug auf, er reisst dort auf. Der Gleitkörper endet deshalb an einem lotrechten Riss bei x = ${htmlNum(f.len(ck.x))} m, z_c = ${htmlNum(f.len(ck.depth))} m tief (von y = ${htmlNum(f.len(ck.yTop))} bis ${htmlNum(f.len(ck.yBottom))} m). Der Riss liegt dort, wo E zum Eintritt hin negativ wird, höchstens so tief wie die Zugzone nach Rankine.`,
+    `Tension crack: without a crack the solution would have tension between the slices near the top (E < 0) – but soil can hardly take tension, it cracks there. The sliding body therefore ends at a vertical crack at x = ${htmlNum(f.len(ck.x))} m, z_c = ${htmlNum(f.len(ck.depth))} m deep (from y = ${htmlNum(f.len(ck.yTop))} to ${htmlNum(f.len(ck.yBottom))} m). The crack lies where E becomes negative towards the entry, at most as deep as the tension zone by Rankine.`,
+  ));
+  out += eq(`\\sigma'_v \\cdot K_a - 2 \\cdot ${c} \\cdot \\sqrt{K_a} \\le 0,\\qquad K_a = \\tan^2(45^\\circ - ${S}/2),\\qquad \\text{${L('eine Schicht', 'one layer')}: } z_c \\le z_0 = \\dfrac{2 \\cdot ${c}}{\\gamma \\cdot \\tan(45^\\circ - ${S}/2)}`);
+  const w = crackWater(j);
+  if (w) {
+    const gw = sl.geometry && finite(sl.geometry.gammaW) ? sl.geometry.gammaW : 10;
+    const hw = f.len(w.water);
+    out += given(tx(
+      'Im Riss steht Wasser bis zum Wasserspiegel. Es drückt waagrecht zum Austritt hin auf die letzte Lamelle und greift h_w / 3 über dem Rissgrund an.',
+      'Water stands in the crack up to the water table. It pushes horizontally towards the exit on the last slice and acts h_w / 3 above the bottom of the crack.',
+    ));
+    out += eq(line('P_w', '\\tfrac{1}{2} \\cdot \\gamma_w \\cdot h_w^2', `\\tfrac{1}{2} \\cdot ${gw} \\cdot ${hw}^2`, f.force(w.Pw), 'kN/m', 0.5 * gw * Number(hw) * Number(hw), false));
+  }
+  return out;
+}
+
 // Schritt 1: die ungünstigste freie Fläche (Suche, Regeln, Ein- und Austritt, Knoten)
 function freeSurfaceStep(ctx, sl) {
   const j = sl.free;
@@ -1406,6 +1436,7 @@ function freeSurfaceStep(ctx, sl) {
     `Eintritt (rechts, ${freeWhere(g, j.entry)}) bei ${pt(j.entry)} m, Austritt (links, ${freeWhere(g, j.exit)}) bei ${pt(j.exit)} m; Breite des Gleitkörpers ${f.len(width)} m${thick[0]}.`,
     `Entry (right, ${freeWhere(g, j.entry)}) at ${pt(j.entry)} m, exit (left, ${freeWhere(g, j.exit)}) at ${pt(j.exit)} m; width of the sliding body ${f.len(width)} m${thick[1]}.`,
   ));
+  body += freeCrackHtml(ctx, sl, j);
   body += freeNodesHtml(ctx, j);
   if (ctx.explain) {
     const START = {
@@ -1466,7 +1497,7 @@ function freeTableHtml(ctx, j, hasP, hasU) {
 }
 
 // Beispiel-Lamelle der Fläche (grösster Antrieb T): l, V, R, T, m_θ, Q mit F und θ der Lösung
-function freeExampleSlice(ctx, j, s, anyP, anyU) {
+function freeExampleSlice(ctx, j, s, anyP, anyU, Hw = 0) {
   const f = ctx.f;
   const i = s.i;
   const hasP = anyP && finite(s.P) && s.P > EPS;
@@ -1488,12 +1519,19 @@ function freeExampleSlice(ctx, j, s, anyP, anyU) {
     out += eq(line(`V_{${i}}`, `W_{${i}} + P_{${i}}`, `${W} + ${P}`, V, 'kN/m', Number(W) + Number(P), false));
   }
   const Vn = Number(V);
+  // letzte Lamelle mit Wasser im Zugriss: − P_w·sin α im Widerstand, + P_w·cos α im Antrieb
+  const Pw = Hw > 0 ? f.force(Hw) : null;
+  const pwR = Pw ? ` - ${Pw} \\cdot \\sin ${a}^\\circ` : '';
+  const pwRn = Pw ? Number(Pw) * sinD(a) : 0;
   let Rnum;
   let Rcalc;
   if (hasU) {
     const u = f.force(s.u);
-    Rnum = `${cc} \\cdot ${l} + (${V} \\cdot \\cos ${a}^\\circ - ${u} \\cdot ${l}) \\cdot \\tan ${phi}^\\circ`;
-    Rcalc = Number(cc) * Number(l) + (Vn * cosD(a) - Number(u) * Number(l)) * tanD(phi);
+    Rnum = `${cc} \\cdot ${l} + (${V} \\cdot \\cos ${a}^\\circ${pwR} - ${u} \\cdot ${l}) \\cdot \\tan ${phi}^\\circ`;
+    Rcalc = Number(cc) * Number(l) + (Vn * cosD(a) - pwRn - Number(u) * Number(l)) * tanD(phi);
+  } else if (Pw) {
+    Rnum = `${cc} \\cdot ${l} + (${V} \\cdot \\cos ${a}^\\circ${pwR}) \\cdot \\tan ${phi}^\\circ`;
+    Rcalc = Number(cc) * Number(l) + (Vn * cosD(a) - pwRn) * tanD(phi);
   } else {
     Rnum = `${cc} \\cdot ${l} + ${V} \\cdot \\cos ${a}^\\circ \\cdot \\tan ${phi}^\\circ`;
     Rcalc = Number(cc) * Number(l) + Vn * cosD(a) * tanD(phi);
@@ -1501,7 +1539,7 @@ function freeExampleSlice(ctx, j, s, anyP, anyU) {
   const R = f.force(s.resist);
   out += eq(line(`R_{${i}}`, '', Rnum, R, 'kN/m', Rcalc, false));
   const T = f.force(s.drive);
-  out += eq(line(`T_{${i}}`, '', `${V} \\cdot \\sin ${a}^\\circ`, T, 'kN/m', Vn * sinD(a), false));
+  out += eq(line(`T_{${i}}`, '', `${V} \\cdot \\sin ${a}^\\circ${Pw ? ` + ${Pw} \\cdot \\cos ${a}^\\circ` : ''}`, T, 'kN/m', Vn * sinD(a) + (Pw ? Number(Pw) * cosD(a) : 0), false));
   const m = f.mAlpha(s.den);
   const d = Number(a) - Number(tht);
   const thTex = String(tht).startsWith('-') ? `(${tht}^\\circ)` : `${tht}^\\circ`;
@@ -1537,9 +1575,18 @@ function freeSlicesStep(ctx, sl) {
       'With design values: c_d and φ_d per layer, P_i from q_d; F here is F_d.',
     ));
   }
+  const wet = crackWater(j);
+  if (wet) {
+    body += given(tx(
+      `An der letzten Lamelle (${slices.length}) am Riss wirkt zusätzlich das Wasser im Riss P_w waagrecht zum Austritt hin; dort gilt:`,
+      `On the last slice (${slices.length}) at the crack the water in the crack P_w acts in addition, horizontally towards the exit; there:`,
+    ));
+    const toN = (sym) => sym.replace(/,i}$/, ',n}').replace(/_i$/, '_n');
+    body += eq(`R_n = ${toN(S.cI)} \\cdot l_n + (${anyP ? 'V_n' : 'W_n'} \\cdot \\cos\\alpha_n - P_w \\cdot \\sin\\alpha_n${anyU ? ' - u_n \\cdot l_n' : ''}) \\cdot \\tan${toN(S.phiI)},\\qquad T_n = ${anyP ? 'V_n' : 'W_n'} \\cdot \\sin\\alpha_n + P_w \\cdot \\cos\\alpha_n`);
+  }
   body += freeTableHtml(ctx, j, anyP, anyU);
   const ex = slices.reduce((best, s) => (finite(s.drive) && (!best || s.drive > best.drive) ? s : best), null);
-  if (ex) body += freeExampleSlice(ctx, j, ex, anyP, anyU);
+  if (ex) body += freeExampleSlice(ctx, j, ex, anyP, anyU, wet && ex === slices[slices.length - 1] ? wet.Pw : 0);
   if (ctx.explain) {
     body += why(tx('Warum parallele Zwischenkräfte?', 'Why parallel interslice forces?'), [
       tx('Zwischen zwei Lamellen wirken eine Normalkraft E und eine Schubkraft X. Bei vielen Lamellen sind das viel mehr Unbekannte, als es Gleichungen gibt. Spencer nimmt an, dass alle Zwischenkräfte dieselbe Neigung θ haben (X = E · tan θ).',
@@ -1600,7 +1647,17 @@ function freeEquilibriumStep(ctx, sl) {
     'Für ein festes θ hat jede Bedingung ihr eigenes F: F_f aus dem Gleichgewicht der Kräfte (die Q_i heben sich auf) und F_m aus dem Gleichgewicht der Momente um einen festen Punkt P_0. Gesucht ist das θ, bei dem beide gleich sind; dann ist der Gleitkörper im Gleichgewicht der Kräfte und der Momente.',
     'For a fixed θ each condition has its own F: F_f from the equilibrium of forces (the Q_i cancel out) and F_m from the equilibrium of moments about a fixed point P_0. We look for the θ at which both are equal; then the sliding body is in equilibrium of forces and of moments.',
   ));
-  body += eq('\\sum Q_i(F_f, \\theta) = 0,\\qquad \\sum Q_i(F_m, \\theta) \\cdot a_i = 0,\\qquad a_i = (x_i - x_0) \\cdot \\sin\\theta - (y_i - y_0) \\cdot \\cos\\theta');
+  // Wasser im Zugriss: greift am Riss an (Höhe y_w), nicht in der Mitte der letzten Basis (y_n) – Zusatzglied im Moment
+  const wet = crackWater(j);
+  const pwM = wet ? ' + P_w \\cdot (y_w - y_n)' : '';
+  body += eq(`\\sum Q_i(F_f, \\theta) = 0,\\qquad \\sum Q_i(F_m, \\theta) \\cdot a_i${pwM} = 0,\\qquad a_i = (x_i - x_0) \\cdot \\sin\\theta - (y_i - y_0) \\cdot \\cos\\theta`);
+  if (wet) {
+    const last = j.slices[j.slices.length - 1];
+    body += given(tx(
+      `Das Wasser im Riss ist in R_n und T_n der letzten Lamelle enthalten; es greift aber am Riss an, auf y_w = ${htmlNum(ctx.f.len(wet.yH))} m (h_w / 3 über dem Rissgrund), nicht in der Mitte der Basis (y_n = ${htmlNum(ctx.f.len(last.yB))} m). Das Glied P_w · (y_w − y_n) gleicht das im Moment aus.`,
+      `The water in the crack is contained in R_n and T_n of the last slice; but it acts at the crack, at y_w = ${htmlNum(ctx.f.len(wet.yH))} m (h_w / 3 above the bottom of the crack), not at the middle of the base (y_n = ${htmlNum(ctx.f.len(last.yB))} m). The term P_w · (y_w − y_n) corrects this in the moment.`,
+    ));
+  }
   const P0 = j.point && finite(j.point.x) && finite(j.point.y) ? j.point : null;
   body += given(tx(
     `(x_i | y_i): Mitte der Basis von Lamelle i${P0 ? `; Bezugspunkt P_0 = (x_0 | y_0) = (${htmlNum(f.len(P0.x))} | ${htmlNum(f.len(P0.y))}) m` : ''}. Sind die Kräfte im Gleichgewicht, ist das Moment um jeden Punkt gleich: Die Wahl von P_0 ändert die Lösung nicht.`,
@@ -1620,9 +1677,12 @@ function freeEquilibriumStep(ctx, sl) {
   const r = j.residuals || {};
   if (finite(r.force) && finite(r.moment)) {
     body += given(tx('Kontrolle mit F und θ der Lösung:', 'Check with F and θ of the solution:'));
-    body += eq(`\\sum Q_i = ${zeroFixed(r.force, n)}${unit('kN/m')},\\qquad \\sum Q_i \\cdot a_i = ${zeroFixed(r.moment, n)}${unit('kNm/m')}`);
+    body += eq(`\\sum Q_i = ${zeroFixed(r.force, n)}${unit('kN/m')},\\qquad \\sum Q_i \\cdot a_i${pwM} = ${zeroFixed(r.moment, n)}${unit('kNm/m')}`);
   }
-  body += given(tx(
+  body += given(crackOf(j) ? tx(
+    'Die Zwischenkräfte entstehen Lamelle für Lamelle vom Austritt her; E ist der waagrechte, X der lotrechte Anteil. Am Riss ist Z wieder 0 – das ist das Gleichgewicht der Kräfte (der Riss ist offen und überträgt nichts).',
+    'The interslice forces build up slice by slice from the exit; E is the horizontal, X the vertical component. At the crack Z is 0 again – this is the equilibrium of forces (the crack is open and transfers nothing).',
+  ) : tx(
     'Die Zwischenkräfte entstehen Lamelle für Lamelle vom Austritt her; E ist der waagrechte, X der lotrechte Anteil. Am Eintritt ist Z wieder 0 – das ist das Gleichgewicht der Kräfte.',
     'The interslice forces build up slice by slice from the exit; E is the horizontal, X the vertical component. At the entry Z is 0 again – this is the equilibrium of forces.',
   ));

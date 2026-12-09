@@ -1362,6 +1362,15 @@ export const SPENCER = Object.freeze({
   tolerance: 1e-9, searchTolerance: 1e-7, maxIterations: 60, maxTheta: 60, minDen: 1e-9, scan: 5,
   tensionN: 0.05, tensionE: 0.5,
 });
+// Zugriss (Duncan & Wright): Hat eine freie Fläche zu viel Zug (Grenzen oben), entsteht am oberen Ende ein lotrechter
+// Riss, statt dass die Fläche sofort wegfällt. Er liegt dort, wo die Zwischenkraft E der Lösung (nächst θ0, ohne
+// Prüfung) zum Eintritt hin negativ wird (Nulldurchgang), höchstens aber so tief, wie die Zugzone nach Rankine reicht
+// (σ′_v·K_a − 2·c·√K_a ≤ 0 bis zum Rissgrund, bei einer Schicht z ≤ z_0 = 2·c / (γ·tan(45° − φ/2))); der Gleitkörper
+// endet am Riss und wird neu gerechnet, mit derselben Zugprüfung, höchstens rounds Mal (der Riss wandert dabei nur zum
+// Austritt hin). Ein Riss flacher als minDepth [m] zählt nicht. Wasser im Riss bis zum Wasserspiegel: waagrechte Kraft
+// P_w = ½·γ_w·h_w² auf die letzte Lamelle, Angriff h_w / 3 über dem Rissgrund. Fachlich zu bestätigende Annahme
+// (09.12.2026).
+export const CRACK = Object.freeze({ rounds: 3, minDepth: 0.01 });
 // Suche: Abschnitte der Startflächen (segments) und nach der Verfeinerung (refine); Startflächen aus Kreisen (circles:
 // die besten so vielen); Grobsuche mit Janbu ab step·D bis unter roughTol·D; dann mit Spencer: die spencer besten
 // Enden der Grobsuche, dazu der gesuchte Kreis und die Flächen entlang der Schichtgrenzen (als Startflächen), ab
@@ -1471,7 +1480,8 @@ function polyAdmissible(geo, nodes, rules = null) {
   }
   for (const p of [nodes[0], nodes[k - 1]]) {
     const g = groundY(geo.ground, p.x);
-    if (!(Math.abs(g - p.y) <= 1e-6)) return false;
+    // mit Zugriss (rules.crack) endet der Gleitkörper am Riss: das obere Ende liegt unter dem Gelände
+    if (p === nodes[k - 1] && rules && rules.crack ? !(g > p.y + 1e-6) : !(Math.abs(g - p.y) <= 1e-6)) return false;
   }
   if (!rules) return true;
   if (isNum(rules.minWidth) && nodes[k - 1].x - nodes[0].x < rules.minWidth - 1e-9) return false;
@@ -1691,6 +1701,16 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     A[i] = c[i] * l + (V[i] * cosA[i] - u[i] * l) * tanP[i];
     D[i] = V[i] * sinA[i];
   }
+  // Wasser im Zugriss (d.ext): waagrechte Kraft H zum Austritt hin auf die letzte Lamelle. In ihrem Gleichgewicht
+  // N = V·cos α − Q·sin(α − θ) − H·sin α, S = V·sin α + Q·cos(α − θ) + H·cos α → A − H·sin α·tan φ, D + H·cos α. Sie greift
+  // am Riss an (Höhe yH), nicht an der Basismitte: im Momentengleichgewicht Σ Q·arm + H·(yH − y_Basis) = 0.
+  const ext = d.ext && isNum(d.ext.H) && d.ext.H > 0 && d.ext.i >= 0 && d.ext.i < n ? d.ext : null;
+  const hExt = (i) => (ext && i === ext.i ? ext.H : 0);
+  if (ext) {
+    A[ext.i] -= ext.H * sinA[ext.i] * tanP[ext.i];
+    D[ext.i] += ext.H * cosA[ext.i];
+  }
+  const M0 = ext ? ext.H * (ext.yH - d.y[ext.i]) : 0;
   const point = momentPoint(nodes);
   const eps = SPENCER.minDen;
   const C = new Float64Array(n);
@@ -1735,7 +1755,7 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
       s += (w * (A[i] * r - D[i])) / den;
       ds += (w * (A[i] * C[i] + D[i] * T[i])) / (den * den);
     }
-    return [s, ds];
+    return [moment ? s + M0 : s, ds];
   };
   // Nullstelle in r im zulässigen Bereich, nahe bei r0: Vorzeichenwechsel auf einem log. Raster suchen (der nächste zu
   // r0), dann Newton mit Einschachteln
@@ -1819,7 +1839,7 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
     let Emax = -Infinity;
     for (let i = 0; i < n; i++) {
       const Q = (A[i] * r - D[i]) / (C[i] + T[i] * r);
-      const Ne = V[i] * cosA[i] - Q * (sinA[i] * ct - cosA[i] * st) - (u[i] * b[i]) / cosA[i];
+      const Ne = V[i] * cosA[i] - Q * (sinA[i] * ct - cosA[i] * st) - hExt(i) * sinA[i] - (u[i] * b[i]) / cosA[i];
       if (Ne < 0) neg -= Ne;
       else pos += Ne;
       Z += Q;
@@ -1931,19 +1951,150 @@ function spencerSolve(d, nodes, guess = null, why = null, tolerance = SPENCER.to
   if (lastRow.theta !== found.theta) iterations.push({ theta: found.theta, Ff: found.Ff, Fm: found.Fm });
   // Lösung: θ und F = F_f(θ) (F_m stimmt bis auf die Toleranz überein)
   setTheta(found.theta);
-  return { F: found.Ff, theta: found.theta, Ff: found.Ff, Fm: found.Fm, point, iterations, A, D, C, T, arm, tension };
+  return { F: found.Ff, theta: found.theta, Ff: found.Ff, Fm: found.Fm, point, iterations, A, D, C, T, arm, tension, M0 };
+}
+
+// Ort des Zugrisses aus einer Lösung sol (ohne Prüfung) auf den Lamellen d: Nulldurchgang von E an den Grenzen, ab dem E
+// bis zum Eintritt nicht mehr positiv wird. null, wenn E oben nicht negativ ist oder nirgends positiv.
+function crackX(d, sol) {
+  const n = d.count;
+  const r = 1 / sol.F;
+  const ct = Math.cos(sol.theta);
+  let Z = 0;
+  const E = [];
+  const X = [];
+  for (let i = 0; i < n - 1; i++) {
+    Z += (sol.A[i] * r - sol.D[i]) / (sol.C[i] + sol.T[i] * r);
+    E.push(Z * ct);
+    X.push(d.x[i] + d.b[i] / 2);
+  }
+  let k = E.length - 1;
+  if (k < 0 || !(E[k] < 0)) return null;
+  while (k >= 0 && !(E[k] > 0)) k--;
+  if (k < 0) return null;
+  return X[k] + (E[k] / (E[k] - E[k + 1])) * (X[k + 1] - X[k]);
+}
+
+// Polygonzug bis x (lotrecht darunter auf dem Zug geschnitten); null, wenn weniger als zwei Knoten bleiben
+function cutNodes(nodes, x) {
+  const out = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const p = nodes[i];
+    if (p.x < x - 1e-6) {
+      out.push({ x: p.x, y: p.y });
+      continue;
+    }
+    if (!out.length) return null;
+    const a = nodes[i - 1];
+    out.push({ x, y: a.y + ((x - a.x) * (p.y - a.y)) / (p.x - a.x) });
+    return out.length >= 2 ? out : null;
+  }
+  return null;
+}
+
+// Liegt der Riss bei x von yTop (Gelände) bis yBottom ganz in der Zugzone nach Rankine? σ′_v·K_a − 2·c·√K_a ≤ 0 am
+// Rissgrund und an jeder Schichtgrenze dazwischen (je mit der Schicht darüber; σ′_v = Bodengewicht + Auflast − u).
+function crackInTension(geo, x, yTop, yBottom) {
+  const tab = layerTable(geo.layers);
+  const load = geo.load && isNum(geo.load.q) && geo.load.q > 0 && x >= geo.load.x1 - 1e-9 && x <= geo.load.x2 + 1e-9 ? geo.load.q : 0;
+  const line = geo.water && Array.isArray(geo.water.line) && geo.water.line.length >= 2 ? geo.water.line : null;
+  const yw = line ? lineY(line, x) : NaN;
+  const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
+  const ys = [yBottom, ...layerLevels(geo.layers).filter((y) => y > yBottom + 1e-9 && y < yTop - 1e-9)];
+  for (const y of ys) {
+    const k = layerAt(geo.layers, y + 1e-7, tab);
+    if (k < 0) return false;
+    const lay = geo.layers[k];
+    const sv = soilColumn(geo.layers, y, yTop, tab) + load - (isNum(yw) ? gw * Math.max(0, Math.min(yw, yTop) - y) : 0);
+    if (!Number.isFinite(sv)) return false;
+    if (sv * Math.tan((45 - lay.phi / 2) * DEG) > 2 * lay.c + 1e-9) return false;
+  }
+  return true;
+}
+
+// Gleitkörper mit Zugriss (polyBody mit Prüfung, die Fläche hat zu viel Zug): Riss nach crackX, Körper bis zum Riss,
+// neu nach Spencer mit Prüfung, höchstens CRACK.rounds Mal. → { d, nodes, sol, crack } oder null
+function withCrack(geo, nodes, n, detail, d0, guess, tolerance) {
+  const rules = { ...searchRules(geo), crack: true };
+  const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
+  const line = geo.water && Array.isArray(geo.water.line) && geo.water.line.length >= 2 ? geo.water.line : null;
+  let d = d0;
+  let cur = nodes;
+  let g = guess;
+  let last = Infinity;
+  const entryX = nodes[nodes.length - 1].x;
+  const surfaceY = (x) => {
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1];
+      const b = nodes[i];
+      if (x <= b.x + 1e-12) return a.y + ((x - a.x) * (b.y - a.y)) / (b.x - a.x);
+    }
+    return nodes[nodes.length - 1].y;
+  };
+  const inZone = (x) => crackInTension(geo, x, groundY(geo.ground, x), surfaceY(x));
+  for (let round = 1; round <= CRACK.rounds; round++) {
+    const free = spencerSolve(d, cur, g, null, tolerance, false);
+    if (!free) return null;
+    let x = crackX(d, free);
+    if (!isNum(x)) return null;
+    // reicht der Riss bis zum Nulldurchgang tiefer als die Zugzone nach Rankine: nur so tief, wie sie reicht
+    if (!inZone(x)) {
+      let lo = x;
+      let hi = Math.min(last, entryX) - 1e-6;
+      if (!(hi > lo) || !inZone(hi)) return null;
+      for (let it = 0; it < 40 && hi - lo > 1e-6; it++) {
+        const mid = (lo + hi) / 2;
+        if (inZone(mid)) hi = mid;
+        else lo = mid;
+      }
+      x = hi;
+    }
+    if (!(x < last - 1e-6)) return null;
+    const cut = cutNodes(nodes, x);
+    if (!cut || !polyAdmissible(geo, cut, rules)) return null;
+    const bottom = cut[cut.length - 1].y;
+    const top = groundY(geo.ground, x);
+    if (!(top - bottom > CRACK.minDepth) || !crackInTension(geo, x, top, bottom)) return null;
+    const dc = polySlices(geo, cut, n, detail);
+    if (!dc || !dc.shear) return null;
+    const yw = line ? lineY(line, x) : NaN;
+    const hw = isNum(yw) ? Math.max(0, Math.min(yw, top) - bottom) : 0;
+    const Pw = 0.5 * gw * hw * hw;
+    if (Pw > 0) dc.ext = { i: dc.count - 1, H: Pw, yH: bottom + hw / 3 };
+    // Start wie bei der Fläche ohne Riss (θ0 = 0 bzw. guess.theta): die Iteration im Lösungsweg beginnt dort
+    g = { F: free.F, theta: guess && isNum(guess.theta) ? guess.theta : 0 };
+    const why = { reason: null };
+    const sol = spencerSolve(dc, cut, g, why, tolerance, true);
+    const crack = { x, yTop: top, yBottom: bottom, depth: top - bottom, water: hw, Pw, yH: bottom + hw / 3, rounds: round };
+    if (sol) return { d: dc, nodes: cut, sol, crack };
+    if (why.reason !== 'tension') return null;
+    d = dc;
+    cur = cut;
+    last = x;
+  }
+  return null;
 }
 
 // Gleitkörper über dem Polygonzug nach Spencer: Schema Free (ohne start, search und design). null = ungültig
 // (why.reason wie OWN_CIRCLE_REASONS). guess wie spencerSolve.
-function polyBody(geo, nodes, n, detail, guess = null, why = null, check = false) {
-  const d = polySlices(geo, nodes, n, detail, why);
+function polyBody(geo, nodes0, n, detail, guess = null, why = null, check = false) {
+  let d = polySlices(geo, nodes0, n, detail, why);
   if (!d) return null;
   if (!d.shear) return fail(why, 'drive');
-  const sol = spencerSolve(d, nodes, guess, why, detail ? SPENCER.tolerance : SPENCER.searchTolerance, check);
-  if (!sol) return null;
-  if (!detail) return { F: sol.F, theta: sol.theta };
+  const tolerance = detail ? SPENCER.tolerance : SPENCER.searchTolerance;
+  const whySol = { reason: null };
+  let sol = spencerSolve(d, nodes0, guess, whySol, tolerance, check);
+  let nodes = nodes0;
+  let crack = null;
+  // zu viel Zug (mit Prüfung): mit Zugriss am oberen Ende statt verwerfen
+  if (!sol && check && whySol.reason === 'tension') {
+    const cracked = withCrack(geo, nodes0, n, detail, d, guess, tolerance);
+    if (cracked) ({ d, nodes, sol, crack } = cracked);
+  }
+  if (!sol) return fail(why, whySol.reason);
+  if (!detail) return { F: sol.F, theta: sol.theta, crack };
   const { F, theta } = sol;
+  const hLast = crack && crack.Pw > 0 ? crack.Pw : 0;
   const r = 1 / F;
   const ct = Math.cos(theta);
   const st = Math.sin(theta);
@@ -1953,8 +2104,10 @@ function polyBody(geo, nodes, n, detail, guess = null, why = null, check = false
   let neg = 0;
   let pos = 0;
   const exit = nodes[0];
-  const entry = nodes[nodes.length - 1];
+  // Eintritt: oberes Ende auf dem Gelände (mit Zugriss oben am Riss; die Knoten enden dann am Rissgrund)
+  const entry = crack ? { x: crack.x, y: crack.yTop } : nodes[nodes.length - 1];
   const interslice = [{ x: exit.x, Z: 0, E: 0, X: 0 }];
+  const lastRow = d.rows.length - 1;
   const slices = d.rows.map((row, i) => {
     const den = sol.C[i] + sol.T[i] * r;
     const Q = (sol.A[i] * r - sol.D[i]) / den;
@@ -1963,10 +2116,12 @@ function polyBody(geo, nodes, n, detail, guess = null, why = null, check = false
     Z += Q;
     interslice.push({ x: row.xR, Z, E: Z * ct, X: Z * st });
     const l = row.b / row.cosA;
-    // Normalkraft und Schubkraft an der Basis aus dem Gleichgewicht der Lamelle (mit Q)
+    // Normalkraft und Schubkraft an der Basis aus dem Gleichgewicht der Lamelle (mit Q; an der letzten Lamelle mit dem
+    // Wasser im Zugriss H)
+    const H = i === lastRow ? hLast : 0;
     const sinAT = row.sinA * ct - row.cosA * st;
-    const N = d.V[i] * row.cosA - Q * sinAT;
-    const S = d.V[i] * row.sinA + Q * sol.C[i];
+    const N = d.V[i] * row.cosA - Q * sinAT - H * row.sinA;
+    const S = d.V[i] * row.sinA + Q * sol.C[i] + H * row.cosA;
     const Neff = N - row.u * l;
     if (Neff < 0) neg -= Neff;
     else pos += Neff;
@@ -1989,7 +2144,7 @@ function polyBody(geo, nodes, n, detail, guess = null, why = null, check = false
     negN: neg, posN: pos, N: tN, Emin, Emax, E: tE, limitN: SPENCER.tensionN, limitE: SPENCER.tensionE,
     ok: tN <= SPENCER.tensionN && tE <= SPENCER.tensionE,
   };
-  // Restsummen: Kräfte Σ Q (= Z am Eintritt) und Momente um den Bezugspunkt
+  // Restsummen: Kräfte Σ Q (= Z am Eintritt bzw. am Riss) und Momente um den Bezugspunkt (mit dem Wasser im Riss)
   return {
     method: 'spencer', F, theta: theta / DEG,
     nodes: nodes.map((p) => ({ x: p.x, y: p.y })),
@@ -1998,9 +2153,10 @@ function polyBody(geo, nodes, n, detail, guess = null, why = null, check = false
     point: { x: sol.point.x, y: sol.point.y },
     slices, interslice,
     iterations: sol.iterations.map((it) => ({ theta: it.theta / DEG, Ff: it.Ff, Fm: it.Fm })),
-    residuals: { force: sumQ, moment: sumM },
+    residuals: { force: sumQ, moment: sumM + sol.M0 },
     tension,
     sums: { W: d.sumW, P: d.sumP, U: d.sumU, V: d.sumW + d.sumP },
+    crack: crack ? { ...crack } : null,
   };
 }
 

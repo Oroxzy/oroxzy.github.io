@@ -995,6 +995,17 @@ const FREE_SOL_CASES = [
   { name: 'Spencer: Sand ohne Kohäsion (nur Reibung)', model: () => freeModel(looseSand()), expect: { governs: 'circle', cohesive: false } },
   { name: 'Spencer: Ton mit φ = 0 (H 5, c 26, γ 18, β 30°)', model: () => clayModel(30), expect: { governs: 'free', cohesive: true } },
   { name: 'Spencer mit eigenem Kreis: boeschung-lehm (−3 | 9 | 11)', model: () => freeModel(exampleModel('boeschung-lehm'), { ownCircle: { x: -3, y: 9, R: 11 } }), expect: { own: true } },
+  // Zugriss (frei gewählt, GWS 1.5 m unter der Krone): trocken bis z_0 (Kreis massgebend) bzw. mit Wasser im Riss (frei massgebend)
+  {
+    name: 'Spencer mit Zugriss, trocken (H 5, c 6, φ 20°, γ 18, β 60°, GWS 1.5)',
+    model: () => bermModel({ H: 5, gws: 1.5 }, [bermLayer(0, 10, 18, 20, 6)], { angle: 60, freeSurface: true }),
+    expect: { governs: 'circle', crack: true, water: false },
+  },
+  {
+    name: 'Spencer mit Zugriss und Wasser im Riss (H 5, c 15, φ 25°, γ 18, β 50°, GWS 1.5)',
+    model: () => bermModel({ H: 5, gws: 1.5 }, [bermLayer(0, 10, 18, 25, 15)], { angle: 50, freeSurface: true }),
+    expect: { governs: 'free', crack: true, water: true },
+  },
 ];
 // Zellen einer Tabellenzeile (Text)
 const cellsOf = (row) => [...row.matchAll(/<td[^>]*>([^<]*)<\/td>/g)].map((m) => m[1]);
@@ -1018,6 +1029,13 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
     && (!expect.governs || sl.governs === expect.governs) && (expect.cohesive === undefined || cohesive === expect.cohesive) && (!cohesive || governs),
   `${name}: F_Spencer = ${j ? fixed(j.F, 4) : '?'} (θ = ${j ? fixed(j.theta, 2) : '?'}°), F_Kreis = ${fixed(sl.circle.F, 4)}, massgebend ${sl.governs}${cohesive ? ', Hinweis φ = 0' : ''}`));
   if (!j) return checks;
+  const ck = j.crack || null;
+  const wet = ck && ck.Pw > 0 ? ck : null;
+  if (expect.crack !== undefined) {
+    checks.push(check(Boolean(ck) === expect.crack && (expect.water === undefined || Boolean(wet) === expect.water)
+      && (!ck || (nearly(j.entry.x, ck.x, 1e-12) && nearly(j.entry.y, ck.yTop, 1e-12) && nearly(j.nodes[j.nodes.length - 1].y, ck.yBottom, 1e-9))),
+    `${name}: ${ck ? `Zugriss ${fixed(ck.depth, 3)} m bei x = ${fixed(ck.x, 3)}${wet ? `, Wasser h_w = ${fixed(ck.water, 3)} m, P_w = ${fixed(ck.Pw, 3)} kN/m` : ', trocken'}` : 'kein Zugriss'} (erwartet ${expect.crack ? 'Riss' : 'kein Riss'})`));
+  }
   // Lösung im Gleichgewicht: Restsummen klein, Zwischenkräfte vom Austritt bis zum Eintritt, Z = 0 an beiden Enden
   const zs = j.interslice || [];
   checks.push(check(Math.abs(j.residuals.force) < 1e-3 && Math.abs(j.residuals.moment) < 1e-2 && zs.length === j.slices.length + 1
@@ -1096,8 +1114,19 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
             && s1.includes(de ? 'Grobsuche (Janbu vereinfacht, nur zum Vorsortieren)' : 'rough search (simplified Janbu, only for pre-sorting)'),
           `${tag}: „Warum eine freie Gleitfläche?“ und Herkunft der Startfläche nur in Erklärt, Suche grob mit Janbu, fein mit Spencer`));
 
+          // Zugriss: Ort und Tiefe im Text, Grenze nach Rankine, Wasser im Riss mit P_w
+          const t1 = texLines(s1).map((l) => l.tex);
+          const crm = s1.match(de ? /Zugriss: [^<]*?bei x = (−?[\d.]+) m, z<sub>c<\/sub> = ([\d.]+) m tief/ : /Tension crack: [^<]*?at x = (−?[\d.]+) m, z<sub>c<\/sub> = ([\d.]+) m deep/);
+          const pwm = t1.map((x) => x.match(/^P_w = \\tfrac\{1\}\{2\} \\cdot \\gamma_w \\cdot h_w\^2 = .* (=|\\approx) ([\d.]+)\\,\\text\{kN\/m\}$/)).find(Boolean);
+          const z0Line = t1.some((x) => x.includes('z_c \\le z_0 = \\dfrac{2 \\cdot'));
+          checks.push(check(ck ? crm && shownNear(signed(crm[1]), ck.x) && shownNear(crm[2], ck.depth) && z0Line && (wet ? pwm && shownNear(pwm[2], wet.Pw) : !pwm)
+            : !crm && !z0Line && !pwm && !s1.includes(de ? 'Zugriss' : 'Tension crack'),
+          `${tag}: ${ck ? `Zugriss bei x = ${crm ? crm[1] : '?'} m, z_c = ${crm ? crm[2] : '?'} m, Grenze z_0${wet ? `, P_w = ${pwm ? pwm[2] : '?'} kN/m` : ''}` : 'kein Zugriss im Text'}`));
+
           // Schritt 2: Formel, Lamellentabelle bei der Lösung F und θ, Beispiel-Lamelle
           const t2 = texLines(s2).map((l) => l.tex);
+          checks.push(check(t2.some((x) => x.startsWith('R_n = ') && x.includes('P_w \\cdot \\sin\\alpha_n') && x.includes('T_n = ') && x.endsWith('P_w \\cdot \\cos\\alpha_n')) === Boolean(wet),
+            `${tag}: ${wet ? 'R_n und T_n der letzten Lamelle mit P_w' : 'keine Formel mit P_w'}`));
           const phiI = design ? '\\varphi_{d,i}' : '\\varphi_i';
           const formula = `Q_i = \\dfrac{R_i / F - T_i}{m_{\\theta,i}},\\qquad m_{\\theta,i} = \\cos(\\alpha_i - \\theta) \\cdot \\left(1 + \\dfrac{\\tan(\\alpha_i - \\theta) \\cdot \\tan${phiI}}{F}\\right)`;
           checks.push(check(t2.includes(formula) && t2.some((t) => t.startsWith(`R_i = ${design ? 'c_{d,i}' : 'c_i'} \\cdot l_i + `) && t.includes('T_i = ')),
@@ -1146,10 +1175,21 @@ function freeSolutionChecks(name, model, sl, baseModel, base, expect) {
           checks.push(check(thm && thm[1] === fixed(j.theta, 2) && Fm && shownNear(Fm[1], j.F) && digitsOf(Fm[1]) >= mid && (!governs || Fm[1] === pv),
             `${tag}: θ = ${thm ? thm[1] : '?'}°, F_Spencer${idx} = ${Fm ? Fm[1] : '?'}${governs ? ` = F im Nachweis (${pv})` : ''}`));
           const p0 = s3.match(/P<sub>0<\/sub> = \(x<sub>0<\/sub> \| y<sub>0<\/sub>\) = \((−?[\d.]+) \| (−?[\d.]+)\) m/);
-          const rm = find(/^\\sum Q_i = (-?[\d.]+)\\,\\text\{kN\/m\},\\qquad \\sum Q_i \\cdot a_i = (-?[\d.]+)\\,\\text\{kNm\/m\}$/);
-          checks.push(check(p0 && shownNear(signed(p0[1]), j.point.x) && shownNear(signed(p0[2]), j.point.y) && rm && zeroShown(rm[1]) && zeroShown(rm[2])
-            && t3.some((t) => t.startsWith('\\sum Q_i(F_f, \\theta) = 0,\\qquad \\sum Q_i(F_m, \\theta) \\cdot a_i = 0')),
-          `${tag}: Bezugspunkt P_0 = (${p0 ? `${p0[1]} | ${p0[2]}` : '?'}), Kontrolle ΣQ = ${rm ? rm[1] : '?'}, ΣQ·a = ${rm ? rm[2] : '?'}`));
+          // mit Wasser im Riss: Zusatzglied P_w · (y_w − y_n) im Moment
+          const pwTerm = wet ? ' + P_w \\cdot (y_w - y_n)' : '';
+          const rm = t3.map((t) => {
+            const pre = `\\sum Q_i = `;
+            const mid = `\\,\\text{kN/m},\\qquad \\sum Q_i \\cdot a_i${pwTerm} = `;
+            const end = '\\,\\text{kNm/m}';
+            if (!t.startsWith(pre) || !t.includes(mid) || !t.endsWith(end)) return null;
+            const [a, b] = t.slice(pre.length, -end.length).split(mid);
+            return /^-?[\d.]+$/.test(a) && /^-?[\d.]+$/.test(b) ? [t, a, b] : null;
+          }).find(Boolean);
+          const zText = s3.includes(ck ? (de ? 'Am Riss ist Z wieder 0' : 'At the crack Z is 0 again') : (de ? 'Am Eintritt ist Z wieder 0' : 'At the entry Z is 0 again'));
+          const yw = s3.includes(de ? 'auf y<sub>w</sub> = ' : 'at y<sub>w</sub> = ') === Boolean(wet);
+          checks.push(check(p0 && shownNear(signed(p0[1]), j.point.x) && shownNear(signed(p0[2]), j.point.y) && rm && zeroShown(rm[1]) && zeroShown(rm[2]) && zText && yw
+            && t3.some((t) => t.startsWith(`\\sum Q_i(F_f, \\theta) = 0,\\qquad \\sum Q_i(F_m, \\theta) \\cdot a_i${pwTerm} = 0`)),
+          `${tag}: Bezugspunkt P_0 = (${p0 ? `${p0[1]} | ${p0[2]}` : '?'}), Kontrolle ΣQ = ${rm ? rm[1] : '?'}, ΣQ·a${wet ? ' + P_w·(y_w − y_n)' : ''} = ${rm ? rm[2] : '?'}, Z = 0 ${ck ? 'am Riss' : 'am Eintritt'}`));
           const zr = rowsOf(s3, 'data-free-z');
           const zBoxed = /<details class="sol-details gb-sol-forces-box">[\s\S]*?<tr data-free-z=/.test(s3);
           const zOk = zr.length === zs.length && zeroShown(zr[0].cells[2]) && zeroShown(zr[zr.length - 1].cells[2])

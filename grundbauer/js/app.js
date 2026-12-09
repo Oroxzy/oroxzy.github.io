@@ -1431,6 +1431,12 @@ export function slopeFreeSection(sl, { decimals = 2, design = false } = {}, sect
   ];
   if (has(fr.width)) rows.push(kvRow(`${esc(L('Breite des Gleitkörpers', 'Width of the sliding body'))} b`, fx(fr.width, d), 'm'));
   if (has(fr.thickness)) rows.push(kvRow(`${esc(L('Dicke des Gleitkörpers', 'Thickness of the sliding body'))} t`, fx(fr.thickness, d), 'm'));
+  // Zugriss am oberen Ende (zu viel Zug ohne Riss): Tiefe, Ort und Wasser im Riss
+  const ck = fr.crack;
+  if (ck && has(ck.depth) && has(ck.x)) {
+    rows.push(kvRow(`${esc(L('Zugriss', 'Tension crack'))} z<sub>c</sub>`, `${fx(ck.depth, d)} <span class="gb-muted">(${esc(L('bei', 'at'))} x = ${fx(ck.x, d)})</span>`, 'm'));
+    if (has(ck.water) && ck.water > 0 && has(ck.Pw)) rows.push(kvRow(`${esc(L('Wasser im Riss', 'Water in the crack'))} h<sub>w</sub> · P<sub>w</sub> = ½·γ<sub>w</sub>·h<sub>w</sub>²`, `${fx(ck.water, d)} m · ${fx(ck.Pw, d)}`, 'kN/m'));
+  }
   rows.push(kvRow(esc(L('Lamellen', 'Slices')), String(list(fr.slices).length), ''));
   if (has(fr.theta)) rows.push(kvRow(`${esc(L('Neigung der Zwischenkräfte', 'Inclination of the interslice forces'))} θ`, fx(fr.theta, 2), '°'));
   rows.push(kvRow(`${esc(L('Sicherheit', 'Factor of safety'))} F<sub>Spencer${di}</sub>`, fx(fr.F, d), ''));
@@ -1446,6 +1452,11 @@ export function slopeFreeSection(sl, { decimals = 2, design = false } = {}, sect
   // massgebende freie Fläche ganz in Boden mit φ = 0: Hinweis des Rechenkerns (slFreeCohesive), der Kreis ist dort zuverlässiger
   const cohesive = list(sl.warnings).find((w) => w && w.code === 'slFreeCohesive');
   if (cohesive) notes.push(`<p class="gb-muted" data-note="slFreeCohesive">${escSub(message(cohesive, { decimals: d }))}</p>`);
+  if (ck && has(ck.depth)) {
+    notes.push(`<p class="gb-muted" data-note="crack">${esc(L(
+      'Ohne Riss hätte die Fläche oben Zug zwischen den Lamellen. Der Gleitkörper endet deshalb an einem lotrechten Zugriss, höchstens so tief wie die Zugzone nach Rankine; Wasser im Riss reicht bis zum Wasserspiegel.',
+      'Without a crack the surface would have tension between the slices near the top. The sliding body therefore ends at a vertical tension crack, at most as deep as the Rankine tension zone; water in the crack reaches up to the water table.'))}</p>`);
+  }
   notes.push(`<p class="gb-muted">${about}</p>`);
   return box(title, rows, (governs ? slopeVerdictHtml(sl, design ? sl.design : null) : '') + notes.join(''));
 }
