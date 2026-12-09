@@ -213,6 +213,7 @@
       "Stützmauer: Sicherheit gegen Kippen und Gleiten, Sohldruck σ_max und σ_min, Setzung",
       "Böschung: Sicherheit nach drei Verfahren, wahlweise mit der freien Gleitfläche nach Spencer; massgebende Gleitfläche mit Lamellentabelle und Iteration",
       "Fundament: Sohlpressung und reduzierte Fläche, Tragfähigkeitsbeiwerte mit allen Faktoren, Grundbruchwiderstand mit Nachweis und Höchstlast, Setzung mit Tabelle je Schicht",
+      "Lösungsvorschlag, wenn ein Nachweis nicht erfüllt ist: Böschung flacher oder Grundwasser tiefer, Fundament breiter – nachgerechnet und per Knopf übernommen",
       "Lösungsweg Schritt für Schritt mit allen Zwischenwerten"
     ],
     "useCases": [
@@ -264,6 +265,7 @@
         "Retaining wall: safety against overturning and sliding, bearing pressure σ_max and σ_min, settlement",
         "Slope: factor of safety by three methods, optionally with the free slip surface by Spencer; critical slip surface with table of slices and iteration",
         "Footing: bearing pressure and reduced area, bearing capacity factors with all correction factors, bearing resistance with check and maximum load, settlement with a table per layer",
+        "Suggested solution when a check is not satisfied: a flatter slope or lower groundwater, a wider footing – recalculated and adopted with one click",
         "Worked solution step by step with all intermediate values"
       ],
       "useCases": [
