@@ -22,9 +22,16 @@
 //
 // Bermen (geo.parts, geo.berms): Das Gelände kommt mit den Absätzen aus geo.ground. Je Böschungsteil ein
 // Neigungsdreieck 1 : n und der Winkel am Fuss des Teils (unten β, über Berme k β_k wie im Formular); je Berme die
-// Breite b_k als Mass über der Berme und die Höhe z_k über dem Fuss als Bezugsmass vom Fuss aus in eigenen Spalten
-// zwischen H und dem Schnitt (aussen H, innen das niedrigste z: keine Hilfslinie kreuzt eine Masslinie). Die
+// Höhe z_k über dem Fuss als Bezugsmass vom Fuss aus in eigenen Spalten zwischen H und dem Schnitt (aussen H, innen
+// das niedrigste z: keine Hilfslinie kreuzt eine Masslinie), in derselben Spalte als Kette darüber die Höhe des Teils
+// über der Berme (bis zur nächsten Berme bzw. zur Krone, nur die Zahl). Unter dem Schnitt eine waagrechte Masskette
+// mit den Längen der Teile (l unten, l_k über Berme k, wie im Formular) und den Breiten b_k der Bermen, darunter das
+// Gesamtmass L vom Fuss bis zur Kante; die Hilfslinien kommen von Fuss, Bermenecken und Kante herunter. Die
 // Gleitfuge endet am Austritt, auf der Krone oder auf einer Berme. Ohne Bermen bleibt das Bild wie bisher.
+//
+// Schichten: Liegt mindestens eine Schichtgrenze im Ausschnitt, steht die Dicke der Schichten ab der Krone als Kette im
+// Boden am rechten Rand des Schnitts (Enden auf dem Gelände und den Schichtgrenzen, ohne Hilfslinien; die Zahl
+// waagrecht links daneben, im Boden mit Schild).
 //
 // Eigener Gleitkreis (sl.ownCircle, nur wenn gültig und nicht bei „Eigene Lösung prüfen“): Bogen gestrichelt in Violett
 // (Farbe der Kohäsion, in allen Stilen deutlich anders als der massgebende Bogen), ohne Lamellen und Tönung; Mittelpunkt
@@ -394,12 +401,18 @@ function build(model, sl, geo, view, width) {
   const right = width - padX - colR;
   const topPad = 8;
   const footRoom = fsS + 14;
+  // mit Bermen: waagrechte Masskette unter dem Schnitt (Teile und Bermen, darunter das Gesamtmass L)
+  const chainRow = 17; // Masslinie der Kette unter dem Schnitt
+  // Abstand Kette – Gesamtmass: Platz für eine Reihe Masszahlen unter der Kette (für Teile, deren Zahl nicht zwischen
+  // die Striche passt) und darunter die Zahl des Gesamtmasses
+  const chainGapPx = 30;
+  const chainRoom = berms.length ? chainRow + chainGapPx + 4 : 0;
   const lenA = 20; // Lastpfeile
   const loadRoom = load ? 3 + lenA + 5 + fs + 4 + (ab.length ? 10 + fsS + 8 : 0) : 0;
   let topRoom = Math.max(loadRoom, 18);
   const heightTarget = print ? 430 : clamp(width * 0.58, 230, 520);
   const heightMax = print ? 600 : clamp(width * 0.82, 300, 700);
-  const fit = () => Math.min((right - left) / (wx1 - wx0), (heightTarget - topPad - topRoom - footRoom) / (H - wy0), 160);
+  const fit = () => Math.min((right - left) / (wx1 - wx0), (heightTarget - topPad - topRoom - footRoom - chainRoom) / (H - wy0), 160);
   let s = fit();
 
   // Platz für die Schichtbeschriftung im ruhigen Boden rechts von Gleitkörper und Gleitfuge
@@ -440,7 +453,7 @@ function build(model, sl, geo, view, width) {
     let sM = s;
     for (let k = 0; k < 4; k++) {
       const b = box(sM);
-      sM = Math.min(s, (right - left) / (b.x1 - b.x0), (heightMax - topPad - footRoom) / (b.yTop - wy0));
+      sM = Math.min(s, (right - left) / (b.x1 - b.x0), (heightMax - topPad - footRoom - chainRoom) / (b.yTop - wy0));
     }
     const b = box(sM);
     const chord = Math.hypot(circle.entry.x - circle.exit.x, circle.entry.y - circle.exit.y);
@@ -471,7 +484,7 @@ function build(model, sl, geo, view, width) {
   const Y = (y) => yTopPx + (H - y) * s;
   const Wx = (px) => wx0 + (px - left) / s;
   const yBot = Y(wy0);
-  const heightCore = Math.round(yBot + footRoom);
+  const heightCore = Math.round(yBot + chainRoom + footRoom);
   const P2 = (p) => [X(p[0]), Y(p[1])];
 
   // ------------------------------------------------------------ Belegung für die Beschriftungen
@@ -958,11 +971,11 @@ function build(model, sl, geo, view, width) {
 
   // ------------------------------------------------------------ Masse: H links, Wasserspiegel rechts, a und b oben
   const dims = [];
-  const vLabel = (x, ya, yb, options, color = DIM_STYLE.text, ceiling = 2) => {
+  const vLabel = (x, ya, yb, options, color = DIM_STYLE.text, ceiling = 2, { below = true } = {}) => {
     // gedreht längs der Masslinie (links davon). options: Fassungen von lang (mit Namen) nach kurz, je Text oder
     // { svg, plain }. Jede Fassung der Reihe nach: auf der Masslinie, sonst in ihrer Verlängerung unter dem unteren
-    // bzw. über dem oberen Ende (dort nicht höher als ceiling) – so behält auch ein kurzes Mass seinen Namen, solange
-    // daneben Platz ist.
+    // (below: false = nicht dort, z. B. weil darunter das nächste Mass der Kette steht) bzw. über dem oberen Ende (dort
+    // nicht höher als ceiling) – so behält auch ein kurzes Mass seinen Namen, solange daneben Platz ist.
     const opts = options.map((o) => (typeof o === 'string' ? { svg: ital(esc(o)), plain: o } : o));
     const len = Math.abs(yb - ya);
     const lo = Math.max(ya, yb);
@@ -972,7 +985,7 @@ function build(model, sl, geo, view, width) {
     for (const o of opts) {
       const w = textWidth(o.plain, fsS);
       if (w + 8 <= len) ym = (ya + yb) / 2;
-      else if (lo + 6 + w + 2 < heightCore - footRoom + 6) ym = lo + 6 + w / 2;
+      else if (below && lo + 6 + w + 2 < yBot + 6) ym = lo + 6 + w / 2;
       else if (hi - 6 - w > ceiling) ym = hi - 6 - w / 2;
       else continue;
       chosen = o;
@@ -998,56 +1011,135 @@ function build(model, sl, geo, view, width) {
     vLabel(xd, yH, y0, [`H = ${fixed(H, 2)}`, fixed(H, 2)]);
   }
   // Bermen: Höhe z_k über dem Fuss als Bezugsmass ab der Hilfslinie des Fusses (die von H mitbenutzt wird), je Berme
-  // eine Spalte rechts von H – die höchste Berme aussen, die niedrigste innen, so kreuzt keine Hilfslinie eine Masslinie
+  // eine Spalte rechts von H – die höchste Berme aussen, die niedrigste innen, so kreuzt keine Hilfslinie eine
+  // Masslinie. In derselben Spalte als Kette darüber die Höhe des Böschungsteils über der Berme (bis zur nächsten
+  // Berme bzw. zur Krone): Ihr oberes Ende liegt auf der Hilfslinie der nächsten Berme bzw. der Krone, die von aussen
+  // kommt – so sind alle Teilhöhen vermasst, ohne dass eine Hilfslinie eine Masslinie kreuzt.
   berms.forEach((bm, i) => {
     const xd = padX + colL - 11 + (berms.length - i) * colZ;
     const y0 = Y(toe.y);
     const yz = Y(bm.y);
+    const yNext = i + 1 < berms.length ? berms[i + 1].y : H;
+    const yN = Y(yNext);
     const xe = X(bm.xL) - DIM_STYLE.gap;
-    dims.push(dimLine(xd, yz - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver));
+    dims.push(dimLine(xd, yN - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver));
     if (xe > xd + DIM_STYLE.extOver) {
       dims.push(extLine(xd - DIM_STYLE.extOver, yz, xe, yz));
       soft.push([xd - DIM_STYLE.extOver, yz, xe, yz]);
     }
-    dims.push(dimSlash(xd, yz, true), dimSlash(xd, y0, true));
-    hard.push([xd, yz - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver]);
-    placer.add(xd - 2, yz - DIM_STYLE.lineOver, xd + 2, y0 + DIM_STYLE.lineOver);
-    // über dem oberen Ende nur bis knapp unter die nächste Hilfslinie (nächste Berme bzw. Krone)
+    dims.push(dimSlash(xd, yN, true), dimSlash(xd, yz, true), dimSlash(xd, y0, true));
+    hard.push([xd, yN - DIM_STYLE.lineOver, xd, y0 + DIM_STYLE.lineOver]);
+    placer.add(xd - 2, yN - DIM_STYLE.lineOver, xd + 2, y0 + DIM_STYLE.lineOver);
     const value = fixed(bm.y, 2);
-    vLabel(xd, yz, y0, [sym('z', String(bm.nr), ` = ${value}`), value], DIM_STYLE.text, Y(i + 1 < berms.length ? berms[i + 1].y : H) + 3);
+    vLabel(xd, yz, y0, [sym('z', String(bm.nr), ` = ${value}`), value], DIM_STYLE.text, yz);
+    // Teilhöhe darüber: nur die Zahl; reicht der Platz nicht, über dem oberen Ende (bis knapp unter die übernächste
+    // Hilfslinie bzw. den Bildrand)
+    const ceiling = i + 2 < berms.length ? Y(berms[i + 2].y) + 3 : i + 1 < berms.length ? Y(H) + 3 : 2;
+    vLabel(xd, yN, yz, [fixed(yNext - bm.y, 2)], DIM_STYLE.text, ceiling, { below: false });
   });
-  // Bermen: Breite b_k als Mass über der Berme. Rechts endet der Überstand vor dem Böschungsteil darüber.
-  for (const bm of berms) {
-    const above = slopeParts[bm.nr];
-    const off = 15; // Masslinie über der Berme
-    const yb = Y(bm.y);
-    const yC = yb - off;
-    const pa = X(bm.xL);
-    const pb = X(bm.xR);
-    const overR = clamp(off / Math.tan(above.beta * DEG) - 2, 0, DIM_STYLE.lineOver);
-    dims.push(dimLine(pa - DIM_STYLE.lineOver, yC, pb + overR, yC));
-    for (const px of [pa, pb]) {
-      dims.push(extLine(px, yb - DIM_STYLE.gap, px, yC - DIM_STYLE.extOver));
-      soft.push([px, yb - DIM_STYLE.gap, px, yC - DIM_STYLE.extOver]);
-      dims.push(dimSlash(px, yC, false));
+  // Bermen: waagrechte Masskette unter dem Schnitt (siehe Kopf) – je Böschungsteil die Länge l (unterster Teil) bzw.
+  // l_k (Teil über Berme k), dazwischen die Breiten b_k der Bermen; darunter das Gesamtmass L vom Fuss bis zur Kante.
+  // Die Hilfslinien kommen von Fuss, Bermenecken und Kante senkrecht herunter.
+  if (berms.length) {
+    const yC1 = yBot + chainRow;
+    const yC2 = yC1 + chainGapPx;
+    const segs = [];
+    slopeParts.forEach((p, j) => {
+      segs.push({ x0: p.x0, x1: p.x1, base: 'l', sub: j ? String(j) : '' });
+      if (berms[j]) segs.push({ x0: berms[j].xL, x1: berms[j].xR, base: 'b', sub: String(berms[j].nr) });
+    });
+    const xs = uniqSorted(segs.flatMap((sg) => [sg.x0, sg.x1]));
+    const xFirst = X(xs[0]);
+    const xLast = X(xs[xs.length - 1]);
+    const ends = [toe.x, crest.x];
+    for (const x of xs) {
+      const px = X(x);
+      const isEnd = ends.some((e) => Math.abs(e - x) < 1e-9);
+      const yTo = (isEnd ? yC2 : yC1) + DIM_STYLE.extOver;
+      dims.push(extLine(px, Y(gY(x)) + DIM_STYLE.gap, px, yTo));
+      soft.push([px, Y(gY(x)) + DIM_STYLE.gap, px, yTo]);
+      dims.push(dimSlash(px, yC1, false));
     }
-    // Masszahl mit Namen zwischen den Massstrichen, sonst mit Namen links neben der Masslinie, sonst die blosse Zahl;
-    // zuerst frei von Schrift, wichtigen Linien und Hilfslinien, dann nur von Schrift und wichtigen Linien
-    const value = fixed(bm.b, 2);
-    const named = sym('b', String(bm.nr), ` = ${value}`);
-    const yy = yC - DIM_STYLE.textGap;
-    const fits = (t) => textWidth(t, fsS) + 6 <= pb - pa;
-    const cands = [];
-    if (fits(named.plain)) cands.push({ label: named, ...cand((pa + pb) / 2, yy, named.plain, fsS, 'middle', 0) });
-    cands.push({ label: named, ...cand(pa - DIM_STYLE.lineOver - 3, yC + fsS * 0.35, named.plain, fsS, 'end', 10) });
-    if (fits(value)) cands.push({ label: { svg: esc(value), plain: value }, ...cand((pa + pb) / 2, yy, value, fsS, 'middle', 20) });
-    cands.push({ label: named, ...cand((pa + pb) / 2, yy, named.plain, fsS, 'middle', 30) });
+    dims.push(dimLine(xFirst - DIM_STYLE.lineOver, yC1, xLast + DIM_STYLE.lineOver, yC1));
+    const pT = X(toe.x);
+    const pC = X(crest.x);
+    dims.push(dimLine(pT - DIM_STYLE.lineOver, yC2, pC + DIM_STYLE.lineOver, yC2));
+    dims.push(dimSlash(pT, yC2, false), dimSlash(pC, yC2, false));
+    // Masszahlen: zuerst das Gesamtmass L (immer breit genug), dann die Kette – mit Namen zwischen den Massstrichen,
+    // sonst die blosse Zahl; was zwischen den Strichen keinen Platz hat, steht unter der Kette (zwischen den Reihen)
+    // bzw. beim ersten und letzten Teil neben der Kette. Die eigene Masslinie wird erst nach ihren Zahlen belegt (die
+    // Zahl steht knapp darüber), die des Gesamtmasses vor den Zahlen der Kette.
     const free = (c) => placer.cost(c.box) === 0 && hitCount(hard, c.box) === 0;
-    const spot = cands.find((c) => free(c) && hitCount(soft, c.box) === 0) || cands.find(free) || pick(cands, 60);
-    hard.push([pa - DIM_STYLE.lineOver, yC, pb + overR, yC]);
-    placer.add(pa - DIM_STYLE.lineOver, yC - 4, pb + overR, yC + 4);
-    placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
-    dims.push(textSvg(spot.x, spot.y, spot.label.svg, { size: fsS, anchor: spot.anchor, color: DIM_STYLE.text, cls: 'dim-text' }));
+    const placeDim = (cands) => {
+      const spot = cands.find((c) => free(c) && hitCount(soft, c.box) === 0) || cands.find(free) || pick(cands, 60);
+      placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+      dims.push(textSvg(spot.x, spot.y, spot.label.svg, { size: fsS, anchor: spot.anchor, color: DIM_STYLE.text, cls: 'dim-text' }));
+    };
+    {
+      const value = fixed(crest.x - toe.x, 2);
+      const named = sym('L', '', ` = ${value}`);
+      placeDim([
+        { label: named, ...cand((pT + pC) / 2, yC2 - DIM_STYLE.textGap, named.plain, fsS, 'middle', 0) },
+        { label: { svg: esc(value), plain: value }, ...cand((pT + pC) / 2, yC2 - DIM_STYLE.textGap, value, fsS, 'middle', 20) },
+      ]);
+    }
+    hard.push([pT - DIM_STYLE.lineOver, yC2, pC + DIM_STYLE.lineOver, yC2]);
+    placer.add(pT - DIM_STYLE.lineOver, yC2 - 4, pC + DIM_STYLE.lineOver, yC2 + 4);
+    segs.forEach((sg, k) => {
+      const pa = X(sg.x0);
+      const pb = X(sg.x1);
+      const value = fixed(sg.x1 - sg.x0, 2);
+      const named = sym(sg.base, sg.sub, ` = ${value}`);
+      const plainV = { svg: esc(value), plain: value };
+      const yy = yC1 - DIM_STYLE.textGap;
+      const yUnder = yC1 + fsS + 1;
+      const fits = (t) => textWidth(t, fsS) + 6 <= pb - pa;
+      const cands = [];
+      if (fits(named.plain)) cands.push({ label: named, ...cand((pa + pb) / 2, yy, named.plain, fsS, 'middle', 0) });
+      if (fits(value)) cands.push({ label: plainV, ...cand((pa + pb) / 2, yy, value, fsS, 'middle', 10) });
+      if (k === 0) cands.push({ label: named, ...cand(pa - DIM_STYLE.lineOver - 3, yC1 + fsS * 0.35, named.plain, fsS, 'end', 20) });
+      if (k === segs.length - 1) cands.push({ label: named, ...cand(pb + DIM_STYLE.lineOver + 3, yC1 + fsS * 0.35, named.plain, fsS, 'start', 20) });
+      // sehr enge Kette (kleiner Massstab): unter bzw. über der Linie auch nach links oder rechts verschoben
+      for (const [yv, rank] of [[yUnder, 30], [yy, 40]]) {
+        cands.push({ label: plainV, ...cand((pa + pb) / 2, yv, value, fsS, 'middle', rank) });
+        cands.push({ label: plainV, ...cand(pa, yv, value, fsS, 'start', rank + 2) });
+        cands.push({ label: plainV, ...cand(pb, yv, value, fsS, 'end', rank + 4) });
+      }
+      placeDim(cands);
+    });
+    hard.push([xFirst - DIM_STYLE.lineOver, yC1, xLast + DIM_STYLE.lineOver, yC1]);
+    placer.add(xFirst - DIM_STYLE.lineOver, yC1 - 4, xLast + DIM_STYLE.lineOver, yC1 + 4);
+  }
+  // Schichten: Dicke ab der Krone als Kette im Boden am rechten Rand des Schnitts – die Enden liegen auf dem Gelände
+  // und auf den Schichtgrenzen (ohne Hilfslinien); nur Grenzen im Ausschnitt. Masszahl waagrecht links daneben.
+  {
+    const xr = wx1;
+    const yG = gY(xr);
+    const levels = geo.layers.map((l) => l.yBottom).filter((y) => y !== null && fin(y) && y < yG - 1e-6 && y > wy0 + 1e-6).sort((a, b) => b - a);
+    if (levels.length) {
+      const xd = right - 12;
+      const ysM = [yG, ...levels];
+      const ysP = ysM.map(Y);
+      const yTop = ysP[0];
+      const yLow = ysP[ysP.length - 1];
+      dims.push(dimLine(xd, yTop - DIM_STYLE.lineOver, xd, yLow + DIM_STYLE.lineOver));
+      for (const yp of ysP) dims.push(dimSlash(xd, yp, true));
+      hard.push([xd, yTop - DIM_STYLE.lineOver, xd, yLow + DIM_STYLE.lineOver]);
+      placer.add(xd - 2, yTop - DIM_STYLE.lineOver, xd + 2, yLow + DIM_STYLE.lineOver);
+      for (let i = 0; i + 1 < ysM.length; i++) {
+        const value = fixed(ysM[i] - ysM[i + 1], 2);
+        const ya = ysP[i];
+        const yb = ysP[i + 1];
+        const cands = [0.5, 0.3, 0.7, 0.15, 0.85].map((f, fi) => cand(xd - 5, ya + (yb - ya) * f + fsS * 0.35, value, fsS, 'end', fi * 3));
+        const spot = pick(cands, 30);
+        if (!put(spot, esc(value), { size: fsS, color: DIM_STYLE.text, cls: 'dim-text' }) && spot) {
+          // kein freier Platz: trotzdem an die Linie, mit Schild
+          placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
+          labels.push(plateSvg(spot.box, Math.max(PLATE_OP, 0.96)));
+          labels.push(textSvg(spot.x, spot.y, esc(value), { size: fsS, anchor: 'end', color: DIM_STYLE.text, cls: 'dim-text' }));
+        }
+      }
+    }
   }
   if (waterDim) {
     const xd = right + colR - 9;
@@ -1194,7 +1286,7 @@ function build(model, sl, geo, view, width) {
 
   // Platz unter dem Schnitt für das, was in der Skizze keinen ruhigen Platz findet (Legende, Schichtangaben):
   // Blöcke von links nach rechts, bei Bedarf in weiteren Reihen
-  const belowFlow = { x: left, y: yBot + 8, rowH: 0, bottom: 0, used: false };
+  const belowFlow = { x: left, y: yBot + chainRoom + 8, rowH: 0, bottom: 0, used: false };
   const reserveBelow = (w, h) => {
     if (belowFlow.x > left && belowFlow.x + w > right) {
       belowFlow.y += belowFlow.rowH + 6;

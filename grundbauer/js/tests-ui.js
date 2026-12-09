@@ -13,6 +13,7 @@ import {
   sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
   slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES, resizeBerms, slopeOutline,
+  slopePartHeight, slopeLengthShown, slopeAngleOfLength,
   slopeMethodOptions, SLOPE_FIXED_FREQ, ownCirclePrefill, ownCircleHint, slopeOwnRows, slopeOwnSection,
   slopeFreeRows, slopeFreeSection, slopeGovernsName, toggleSlopeLayer, slopeHiddenList,
   footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES,
@@ -1102,6 +1103,16 @@ async function slopeUiGroup() {
   checks.push(check(near(slopeRatioOf(slopeAngleOf(1.5)), 1.5, 1e-4) && slopeAngleOf(2) === 26.565 && slopeAngleOf(1) === 45
     && Number.isNaN(slopeAngleOf(0)) && Number.isNaN(slopeAngleOf(-1)) && Number.isNaN(slopeRatioOf(90)) && Number.isNaN(slopeRatioOf(NaN)),
   'Neigung: Winkel ↔ 1 : n (auf 0.001° gerundet), ungültige Werte ergeben NaN'));
+  // Bermen: Teilhöhen aus H und z, waagrechte Länge ↔ Neigung (l = h · n), z. B. oben 2.41 hoch und 1.60 lang
+  {
+    const bm = { H: 5.16, slope: { angle: 45, berms: [{ z: 2.75, b: 2, angle: null }] } };
+    const a1 = slopeAngleOfLength(1.6, slopePartHeight(bm, 1));
+    checks.push(check(near(slopePartHeight(bm, 0), 2.75, 1e-12) && near(slopePartHeight(bm, 1), 2.41, 1e-12) && Number.isNaN(slopePartHeight(bm, 2))
+      && slopeLengthShown(45, 2.75) === '2.75' && a1 === 56.42 && a1 === slopeAngleOf(1.6 / 2.41) && slopeLengthShown(a1, 2.41) === '1.6'
+      && Number.isNaN(slopeAngleOfLength(0, 2)) && Number.isNaN(slopeAngleOfLength(1, NaN)) && slopeLengthShown(null, 2) === ''
+      && Number.isNaN(slopePartHeight({ H: 5, slope: { berms: [{ z: 6, b: 1, angle: null }] } }, 1)),
+    'Bermen: Höhe je Teil aus H und z, waagrechte Länge ↔ Neigung (1.60 bei 2.41 m Höhe → 56.42°, zurück 1.6)'));
+  }
 
   const slopes = EXAMPLES.filter((e) => e.model.mode === 'slope');
   checks.push(check(slopes.length >= 3, `Beispiele der Böschung vorhanden (${slopes.length})`));

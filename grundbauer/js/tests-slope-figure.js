@@ -316,7 +316,8 @@ const BERM_MODELS = [
       layers: [{ id: 0, side: 'active', h: 4, gamma: 19, phi: 30, c: 5, ME: null }, { id: 1, side: 'active', h: 10, gamma: 20, phi: 25, c: 12, ME: null }],
       slope: { angle: 35, qDist: 1, qWidth: 4, water: 'level', Freq: 1.3, berms: [{ z: 3, b: 2, angle: null }, { z: 6, b: 1.5, angle: 45 }] },
     },
-    want: ['H = 9.00', 'z1 = 3.00', 'z2 = 6.00', 'b1 = 2.00', 'b2 = 1.50', 'β = 35°', 'β1 = 35°', 'β2 = 45°', 'q = 10 kN/m²', 'GWS'],
+    // b1 und b2 in der Kette unter dem Schnitt (bei 700 px ohne Namen, die passen nicht zwischen die Striche)
+    want: ['H = 9.00', 'z1 = 3.00', 'z2 = 6.00', '2.00', '1.50', 'β = 35°', 'β1 = 35°', 'β2 = 45°', 'q = 10 kN/m²', 'GWS'],
   },
   {
     name: 'drei Bermen mit Hangwasser (H = 12, β = 45°)',
@@ -343,9 +344,9 @@ function bermIssues(out, geo) {
     const xb = frame.toX(bm.xR);
     const has = terrain && terrain.some((p, i) => i > 0 && Math.abs(terrain[i - 1][0] - xa) < 0.6 && Math.abs(p[0] - xb) < 0.6 && Math.abs(terrain[i - 1][1] - y) < 0.6 && Math.abs(p[1] - y) < 0.6);
     if (!has) errors.push(`Berme ${bm.nr} fehlt im Gelände`);
-    // Masslinie b über der Berme von xL bis xR (Massstriche an beiden Enden)
+    // Breite b in der Masskette unter dem Schnitt: Massstriche bei xL und xR unter dem Fuss
     const ticks = linesOf(svg, /<line class="dim-tick"([^>]*)>/g).map((l) => [(l[0] + l[2]) / 2, (l[1] + l[3]) / 2]);
-    const atB = (px) => ticks.some((t) => Math.abs(t[0] - px) < 0.6 && t[1] < y - 5 && t[1] > y - 30);
+    const atB = (px) => ticks.some((t) => Math.abs(t[0] - px) < 0.6 && t[1] > frame.toe.y + 5);
     if (!atB(xa) || !atB(xb)) errors.push(`Massstriche der Breite b${bm.nr} fehlen`);
     if (!all.some((t) => t === `b${bm.nr} = ${fixed(bm.b, 2)}` || t === fixed(bm.b, 2))) errors.push(`Mass b${bm.nr} fehlt`);
     if (!all.some((t) => t === `z${bm.nr} = ${fixed(bm.y, 2)}` || t === fixed(bm.y, 2))) errors.push(`Mass z${bm.nr} fehlt`);
@@ -651,6 +652,21 @@ export async function testGroups() {
       checks.push(check(!issues.length, `Berme von Hand: Absatz im Gelände, Masse z₁ und b₁ = 4.00, je Teil 1 : n und β (β₁ = 55°)${issues.length ? ` – ${issues.join('; ')}` : ''}`));
       const all = textsOf(out.svg).map((t) => t.text);
       checks.push(check(all.includes('z1 = 3.00') && all.includes('b1 = 4.00') && all.includes('β1 = 55°') && all.includes('H = 6.00'), 'Berme von Hand, 700 px: Masse mit Namen z1 = 3.00, b1 = 4.00, β1 = 55°'));
+      // Masskette unter dem Schnitt: l (unterster Teil), b1, l1 (Teil über der Berme) und darunter L; Teilhöhe über
+      // der Berme (H − z1 = 3.00) als Kette in der Spalte von z1
+      {
+        const g = sl.geometry;
+        const want = [`l = ${fixed(g.parts[0].x1 - g.parts[0].x0, 2)}`, `b1 = ${fixed(g.berms[0].b, 2)}`, `l1 = ${fixed(g.parts[1].x1 - g.parts[1].x0, 2)}`, `L = ${fixed(g.crest.x - g.toe.x, 2)}`];
+        const missing = want.filter((w) => !all.includes(w));
+        const rows = linesOf(out.svg, /<line class="dim-line"([^>]*)>/g).filter((l) => Math.abs(l[1] - l[3]) < 0.1 && l[1] > f.toe.y + 5);
+        const ticksBelow = linesOf(out.svg, /<line class="dim-tick"([^>]*)>/g).map((l) => [(l[0] + l[2]) / 2, (l[1] + l[3]) / 2]).filter((t) => t[1] > f.toe.y + 5);
+        const xsWant = [g.toe.x, g.berms[0].xL, g.berms[0].xR, g.crest.x].map(f.toX);
+        const allTicks = xsWant.every((px) => ticksBelow.some((t) => Math.abs(t[0] - px) < 0.6));
+        const zCol = linesOf(out.svg, /<line class="dim-line"([^>]*)>/g).filter((l) => Math.abs(l[0] - l[2]) < 0.1 && l[0] < f.toe.x);
+        const zLine = zCol.find((l) => Math.abs(Math.max(l[1], l[3]) - (f.toY(0) + 7)) < 0.6 && Math.abs(Math.min(l[1], l[3]) - (f.toY(g.H) - 7)) < 0.6 && Math.abs(l[0] - zCol[0][0]) > 1);
+        checks.push(check(!missing.length && rows.length === 2 && allTicks && all.includes('3.00') && !!zLine,
+          `Berme von Hand, 700 px: Masskette unter dem Schnitt mit ${want.join(', ')}, Teilhöhe über der Berme 3.00 in der Spalte von z1${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}${rows.length !== 2 ? ` – ${rows.length} Reihen` : ''}`));
+      }
       // Schichtfläche und Bodensignatur folgen dem Gelände mit dem Absatz: beide Ecken der Berme sind Ecken der Fläche
       const bm = sl.geometry.berms[0];
       const polys = (svg, cls) => [...svg.matchAll(new RegExp(`<polygon class="${cls}" points="([^"]+)"`, 'g'))].map((m) => m[1].trim().split(/\s+/).map((pair) => pair.split(',').map(Number)));
@@ -672,6 +688,21 @@ export async function testGroups() {
         const german = allEn.match(/[äöüÄÖÜß]|Neigung|Teil\b|Berme|massgebend|Masse\b|\bund\b/);
         checks.push(check(!german && allEn.includes('lengths in m') && !inspect(en).length, `Berme von Hand, Englisch: ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
       });
+    }
+    // Schichtdicke ab der Krone als Masskette im Boden am rechten Rand (zwei Schichten, Grenze 3.5 m über dem Fuss)
+    {
+      const sl = handSl();
+      for (const style of ['hatch', 'simple', 'book']) {
+        const out = drawSlopeFigure(HAND_MODEL, sl, { width: 700, decimals: 2, style, colorOf });
+        const f = out.frame;
+        const right = linesOf(out.svg, /<line class="dim-line"([^>]*)>/g).filter((l) => Math.abs(l[0] - l[2]) < 0.1 && l[0] > f.crest.x);
+        const line = right.find((l) => Math.abs(Math.min(l[1], l[3]) - (f.toY(6) - 7)) < 0.6 && Math.abs(Math.max(l[1], l[3]) - (f.toY(3.5) + 7)) < 0.6);
+        const texts = textsOf(out.svg).filter((t) => t.text === '2.50');
+        checks.push(check(!!line && texts.length === 1 && !inspect(out).length, `Schichtdicke, ${style}: Mass 2.50 von der Krone bis zur Schichtgrenze im Boden rechts${report(inspect(out))}`));
+      }
+      const one = drawSlopeFigure(HAND_MODEL, handSl({ layers: 1 }), { width: 700, decimals: 2, style: 'hatch', colorOf });
+      const f1 = one.frame;
+      checks.push(check(!linesOf(one.svg, /<line class="dim-line"([^>]*)>/g).some((l) => Math.abs(l[0] - l[2]) < 0.1 && l[0] > f1.crest.x), 'Schichtdicke: eine Schicht ohne Grenze im Ausschnitt – kein Mass'));
     }
     // geometry.parts und berms unvollständig oder ohne Berme: wie die Böschung ohne Bermen
     {

@@ -2336,6 +2336,22 @@ const ratioShown = (angle) => {
   return Number.isFinite(n) ? plain(Math.round(n * 100) / 100) : '';
 };
 
+// Böschung mit Bermen: Höhe des Böschungsteils j (0 = unterster, Fuss bis Berme 1; j = Teil über Berme j) aus H und
+// den Bermenhöhen z; ohne gültige Höhe NaN
+export const slopePartHeight = (model, j) => {
+  const berms = model && model.slope && Array.isArray(model.slope.berms) ? model.slope.berms : [];
+  const lo = j === 0 ? 0 : berms[j - 1] && berms[j - 1].z;
+  const hi = j < berms.length ? berms[j] && berms[j].z : model && model.H;
+  return Number.isFinite(lo) && Number.isFinite(hi) && hi - lo > 0 ? hi - lo : NaN;
+};
+// Waagrechte Länge eines Teils l = h · n zu seiner Neigung (Anzeige, auf cm gerundet; ohne Neigung oder Höhe leer)
+export const slopeLengthShown = (angle, h) => {
+  const n = slopeRatioOf(angle);
+  return Number.isFinite(n) && Number.isFinite(h) ? plain(Math.round(n * h * 100) / 100) : '';
+};
+// Neigung aus der waagrechten Länge l und der Höhe h des Teils: n = l / h (wie das Feld 1 : n)
+export const slopeAngleOfLength = (l, h) => (Number.isFinite(l) && l > 0 && Number.isFinite(h) && h > 0 ? slopeAngleOf(l / h) : NaN);
+
 // Formularzeile, deren Feld auch den Platz der Beschreibung nimmt (Auswahl mit langen Texten)
 export const slopeWideRow = (sym, control, path = '') => `<tr data-row="${path}"><td class="gb-sym">${sym}</td><td class="gb-val gb-val-wide" colspan="2">${control}</td></tr>`;
 
@@ -2355,6 +2371,15 @@ function renderSlopeGeneral() {
   const ratioDesc = L('Neigung als Verhältnis Höhe : Länge = 1 : n', 'Inclination as ratio height : length = 1 : n');
   const ratio = `<label class="cell gb-ratio"><span class="gb-ratio-pre">1 :</span><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="slope.angle" data-kind="ratio" id="slopeRatio" value="${esc(ratioShown(sl.angle))}" aria-label="${esc(ratioDesc)}"></label>`;
   rows.push(formRow('β', `${desc} · ${L('oder als 1 : n', 'or as 1 : n')}`, `<div class="gb-pair">${numInput('slope.angle', '°', desc)}${ratio}</div>`, { path: 'slope.angle' }));
+  // mit Bermen je Teil auch die waagrechte Länge l (statt Winkel oder 1 : n): sie schreibt die Neigung des Teils
+  const lengthInput = (path, kind, j, d, placeholder = '') => {
+    const angle = getPath(m, path);
+    return `<label class="cell"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="${path}" data-kind="${kind}" data-part="${j}" id="slopeLen${j}" value="${esc(slopeLengthShown(angle, slopePartHeight(m, j)))}" placeholder="${esc(placeholder)}" aria-label="${esc(`${d} (m)`)}"><span>m</span></label>`;
+  };
+  if (berms.length) {
+    desc = L('Waagrechte Länge des untersten Teils (Fuss bis Berme 1)', 'Horizontal length of the lowest part (toe to berm 1)');
+    rows.push(formRow('l', `${desc} · ${L('statt der Neigung', 'instead of the inclination')}`, lengthInput('slope.angle', 'partlen', 0, desc), { path: 'slope.angle' }));
+  }
   // Bermen: Anzahl wählen; je Berme Höhe über dem Fuss, Breite und Neigung des Teils darüber (leer = wie β)
   desc = L('Bermen: waagrechte Absätze in der Böschung', 'Berms: horizontal steps in the slope');
   const countOptions = [0, 1, 2, 3].map((n) => `<option value="${n}"${n === berms.length ? ' selected' : ''}>${esc(n === 0 ? L('keine Berme', 'no berm') : n === 1 ? L('1 Berme', '1 berm') : L(`${n} Bermen`, `${n} berms`))}</option>`).join('');
@@ -2369,6 +2394,8 @@ function renderSlopeGeneral() {
     desc = L(`Neigung über Berme ${k}`, `Inclination above berm ${k}`);
     const bermRatio = `<label class="cell gb-ratio"><span class="gb-ratio-pre">1 :</span><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="${at}.angle" data-kind="rationull" id="slopeRatio${k}" value="${esc(ratioShown(berm.angle))}" placeholder="${esc(L('wie β', 'as β'))}" aria-label="${esc(`${desc}: ${ratioDesc}`)}"></label>`;
     rows.push(formRow(`β<sub>${k}</sub>`, `${desc} · ${L('leer = wie β', 'empty = as β')}`, `<div class="gb-pair">${numInput(`${at}.angle`, '°', desc, { kind: 'numnull', placeholder: L('wie β', 'as β') })}${bermRatio}</div>`, { path: `${at}.angle` }));
+    desc = L(`Waagrechte Länge des Teils über Berme ${k}`, `Horizontal length of the part above berm ${k}`);
+    rows.push(formRow(`l<sub>${k}</sub>`, `${desc} · ${L('statt der Neigung, leer = wie β', 'instead of the inclination, empty = as β')}`, lengthInput(`${at}.angle`, 'partlennull', k, desc, L('wie β', 'as β')), { path: `${at}.angle` }));
   });
   desc = L('Auflast auf der Krone', 'Surcharge on the crest');
   rows.push(formRow('q', desc, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
@@ -2486,6 +2513,7 @@ export const SLOPE_FIXED_FREQ = '<span class="gb-readonly" id="slopeFreqFixed">1
 function syncSlopeFields() {
   if (state.model.mode !== 'slope') return;
   const angle = state.model.slope.angle;
+  const angle0 = angle;
   const ratio = $('slopeRatio');
   const deg = document.querySelector('#generalTable input[data-path="slope.angle"][data-kind="num"]');
   if (ratio && document.activeElement !== ratio) ratio.value = ratioShown(angle);
@@ -2497,6 +2525,12 @@ function syncSlopeFields() {
     if (r && document.activeElement !== r) r.value = ratioShown(berm.angle);
     if (a && document.activeElement !== a) a.value = slopeAngleText(berm.angle);
   });
+  // waagrechte Längen der Teile: folgen Neigung, H und den Bermenhöhen (ausser im Feld, in dem man gerade tippt)
+  for (let j = 0; j <= berms.length; j++) {
+    const len = $(`slopeLen${j}`);
+    const angle = j === 0 ? angle0 : berms[j - 1].angle;
+    if (len && document.activeElement !== len) len.value = slopeLengthShown(angle, slopePartHeight(state.model, j));
+  }
   // Eigener Gleitkreis: Lage von Fuss und Kante folgt H, β und den Bermen
   const hint = $('slopeOwnHint');
   if (hint && hint.textContent !== ownCircleHint(state.model)) hint.textContent = ownCircleHint(state.model);
@@ -3039,6 +3073,10 @@ function applyField(target) {
   else if (kind === 'rationull') {
     const n = parseNumber(target.value);
     value = n === null ? null : slopeAngleOf(n);
+  } else if (kind === 'partlen' || kind === 'partlennull') {
+    // waagrechte Länge eines Böschungsteils → seine Neigung (Höhe aus H und den Bermen); leer = wie β (nur über Bermen)
+    const l = parseNumber(target.value);
+    value = l === null && kind === 'partlennull' ? null : slopeAngleOfLength(l ?? NaN, slopePartHeight(state.model, Number(target.dataset.part)));
   } else if (kind === 'bermcount') value = resizeBerms(getPath(state.model, path), Number(target.value), state.model.H);
   else if (kind === 'owncircle') value = target.checked ? ownCirclePrefill(state.last && state.last.slope, state.model) : null;
   else {
