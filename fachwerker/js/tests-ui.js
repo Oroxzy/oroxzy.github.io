@@ -29,6 +29,8 @@ import { renderSolution, supportChips, APPROX_NOTE } from './solution.js';
 import { lang as sharedLang, t as sharedT, tr as sharedTr, pickLang, LANG_KEY } from '../shared/i18n.js';
 import { step, roundingNoteHtml, pivotSwitch } from '../shared/steps.js';
 import { parseNumber, numberIssue, grouped, THIN } from '../shared/format.js';
+import { PHOTO_APP, isPhotoTask, photoTaskModel, photoLoadAngle, photoGridStep } from './photo-task.js';
+import { WORKER_ERRORS } from '../shared/photo-import.js';
 
 const near = (a, b, tol = 1e-9) => Number.isFinite(a) && Number.isFinite(b) && Math.abs(a - b) <= tol;
 const example = (id) => clone(EXAMPLES.find((e) => e.id === id).model);
@@ -737,6 +739,134 @@ function roundTwoGroup() {
 
 export function testGroups() {
   setLanguage('de', { store: false });
-  return [largeGroup(), limitGroup(), textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), sharedGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup(), roundTwoGroup()];
+  return [largeGroup(), limitGroup(), textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), sharedGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup(), roundTwoGroup(), photoGroup()];
 }
 
+
+// ---------------------------------------------------------------- Aus Foto (js/photo-task.js)
+
+// Antwort des Foto-Workers (Auftrag „fachwerker“, Repo StatiCulator worker/src/prompt.js) aus einem Beispiel gebaut:
+// Knoten mit ihrem Namen als Kennung, Stäbe von Knoten zu Knoten, Lasten mit Richtung und α wie auf dem Blatt
+const PHOTO_DIRS = { 270: 'down', 90: 'up', 0: 'right', 180: 'left' };
+function photoAnswer(model) {
+  const key = (id) => { const n = model.nodes.find((node) => node.id === id); return n.name || `K${n.id}`; };
+  const quadrant = (angle) => (angle < 90 ? 'up_right' : angle < 180 ? 'up_left' : angle < 270 ? 'down_left' : 'down_right');
+  return {
+    fachwerk: true,
+    title: model.title,
+    knoten: model.nodes.map((n) => ({ id: key(n.id), name: n.name, x: n.x, z: n.z })),
+    staebe: model.bars.map((b) => ({ name: b.name, von: key(b.a), bis: key(b.b) })),
+    lager: model.supports.map((s) => ({ knoten: key(s.node), art: s.kind, seite: s.side })),
+    lasten: model.loads.map((l) => (PHOTO_DIRS[l.angle] !== undefined
+      ? { knoten: key(l.node), name: l.name, wert: l.F, richtung: PHOTO_DIRS[l.angle], alpha: 0, zieht: !!l.pull }
+      : { knoten: key(l.node), name: l.name, wert: l.F, richtung: quadrant(l.angle), alpha: alphaOf(l.angle), zieht: !!l.pull })),
+    schnitt: [],
+    nicht_uebertragen: [],
+    hinweise: [],
+  };
+}
+
+function photoGroup() {
+  const checks = [];
+  const throwsText = (fn) => { try { fn(); return ''; } catch (error) { return error.message; } };
+  checks.push({ ok: PHOTO_APP === 'fachwerker' && isPhotoTask({}) && isPhotoTask({ fachwerk: false }) && !isPhotoTask(null) && !isPhotoTask('x'), text: 'Foto: Auftrag „fachwerker“; jede Antwort gilt als Aufgabe (Fachwerker meldet „kein Fachwerk“ selbst)' });
+
+  // alle Beispiele: Antwort wie vom Worker → gleiches Fachwerk, gleiche Stabkräfte
+  let same = 0;
+  const wrong = [];
+  for (const e of EXAMPLES) {
+    const original = clone(e.model);
+    if (original.nodes.some((n) => !n.name) || new Set(original.nodes.map((n) => n.name)).size !== original.nodes.length) continue;
+    // Koordinaten kommen auf µm gerundet an (die KI liefert mm): Stabkräfte gleich auf 1e-4 kN
+    const { model: raw, lost, cut } = photoTaskModel(photoAnswer(original));
+    const model = sanitizeModel(raw);
+    const a = solveTruss(original);
+    const b = solveTruss(model);
+    const forcesSame = a.ok === b.ok && (!a.ok || (a.N.every((value, i) => near(value, b.N[i], 1e-4)) && a.reactions.every((r, i) => ['rx', 'rz'].every((k) => (r[k] === null ? b.reactions[i][k] === null : near(r[k], b.reactions[i][k], 1e-4))))));
+    const shapeSame = model.nodes.length === original.nodes.length && model.bars.length === original.bars.length && model.supports.length === original.supports.length && model.loads.length === original.loads.length
+      && model.loads.every((l, i) => near(l.angle, original.loads[i].angle, 1e-9) && near(l.F, original.loads[i].F) && !!l.pull === !!original.loads[i].pull);
+    if (forcesSame && shapeSame && !lost.length && !cut.length && !inputIssues(model).length) same++;
+    else wrong.push(e.id);
+  }
+  checks.push({ ok: same >= 5 && !wrong.length, text: `Foto: ${same} Beispiele als Antwort des Workers übernommen – Knoten, Stäbe, Lager, Lasten mit Richtung und Stabkräfte gleich${wrong.length ? ` – anders: ${wrong.join(', ')}` : ''}` });
+
+  // Richtungen wie die Eingabe (angleFrom): ↓ ↑ → ← und schräg mit α zur Horizontalen
+  const pairs = [['down_right', 'se'], ['down_left', 'sw'], ['up_right', 'ne'], ['up_left', 'nw']];
+  const dirsOk = photoLoadAngle('down', 0) === 270 && photoLoadAngle('up', 0) === 90 && photoLoadAngle('right', 0) === 0 && photoLoadAngle('left', 33) === 180
+    && pairs.every(([photo, own]) => [0, 30, 45, 60, 90].every((a) => near(photoLoadAngle(photo, a), angleFrom(own, a))))
+    && photoLoadAngle('down_right', 30) === 330 && photoLoadAngle('up_left', 120) === 90 && photoLoadAngle('schräg', 30) === null;
+  checks.push({ ok: dirsOk, text: 'Foto: Lastrichtungen ↓ ↑ → ← und ↘ ↙ ↗ ↖ mit α wie die Eingabe (↘ 30° = 330°, α über 90° wird 90°)' });
+
+  // kein Fachwerk, keine Stäbe
+  const none = throwsText(() => photoTaskModel({ fachwerk: false, knoten: [], staebe: [], hinweise: ['Auf dem Foto ist ein Durchlaufträger zu sehen.'] }));
+  checks.push({ ok: none === 'Auf dem Foto wurde kein Fachwerk erkannt. Auf dem Foto ist ein Durchlaufträger zu sehen.', text: `Foto: „fachwerk“: false → eigene Meldung mit dem Hinweis der KI – ${none}` });
+  const empty = throwsText(() => photoTaskModel({ fachwerk: true, knoten: [{ id: '1', name: '1', x: 0, z: 0 }, { id: '2', name: '2', x: 4, z: 0 }], staebe: [{ name: 'S1', von: '1', bis: '9' }] }));
+  checks.push({ ok: /kein Fachwerk übernehmen: keine Stäbe/.test(empty), text: 'Foto: ohne gültigen Stab wirft die Übernahme (das bisherige Fachwerk bleibt)' });
+
+  // Fehler der KI: doppelte und ungültige Knoten, Knoten am selben Ort, fehlende Verweise, Gurt durch Knoten
+  const messy = {
+    fachwerk: true,
+    title: '  Aufgabe 3 – Dachbinder  ',
+    knoten: [
+      { id: '1', name: '1', x: 0, z: 0 }, { id: '2', name: '2', x: 3, z: 0 }, { id: '3', name: '3', x: 6, z: 0 },
+      { id: '4', name: '4', x: 3, z: 2.5 }, { id: '2', name: '2', x: 9, z: 9 }, { id: 'A', name: 'A', x: 0.0002, z: 0 },
+      { id: '5', name: '5', x: 'drei', z: 1 },
+    ],
+    staebe: [
+      { name: 'U', von: '1', bis: '3' }, { name: 'U2', von: '2', bis: '3' }, { name: 'O1', von: 'A', bis: '4' }, { name: 'O2', von: '4', bis: '3' },
+      { name: 'V1', von: '2', bis: '4' }, { name: 'V1b', von: '4', bis: '2' }, { name: 'X', von: '4', bis: '7' }, { name: 'Y', von: '3', bis: '3' },
+    ],
+    lager: [{ knoten: 'A', art: 'fest', seite: 'unten' }, { knoten: '3', art: 'los', seite: 'unten' }, { knoten: '3', art: 'fest', seite: 'links' }, { knoten: '9', art: 'los', seite: 'oben' }],
+    lasten: [
+      { knoten: '4', name: 'F1', wert: 12, richtung: 'down', alpha: 0, zieht: false },
+      { knoten: '4', name: 'W', wert: -5, richtung: 'right', alpha: 0, zieht: true },
+      { knoten: '2', name: 'F0', wert: 0, richtung: 'down', alpha: 0, zieht: false },
+      { knoten: '8', name: 'F9', wert: 3, richtung: 'down', alpha: 0, zieht: false },
+    ],
+    schnitt: ['O2', 'V1', 'U2'],
+    nicht_uebertragen: ['Einzelmoment M = 4 kNm am Knoten 4.'],
+    hinweise: [],
+  };
+  const { model: raw, lost, cut } = photoTaskModel(messy);
+  const model = sanitizeModel(raw);
+  const lostText = lost.join(' | ');
+  checks.push({ ok: model.title === 'Aufgabe 3 – Dachbinder' && model.nodes.length === 4 && model.nodes.map((n) => n.name).join() === '1,2,3,4', text: `Foto: Titel ohne Rand, Knoten 1–4 (doppelte Kennung, „A“ am selben Ort wie 1, ungültige Lage weg) – ${model.nodes.map((n) => n.name).join(', ')}` });
+  checks.push({ ok: /Knoten weggelassen: „2“ doppelt, „5“ ohne gültige Lage/.test(lostText) && /Knoten am selben Ort zusammengelegt: „A“ → „1“/.test(lostText), text: 'Foto: weggelassene und zusammengelegte Knoten werden genannt' });
+  const names = model.bars.map((b) => `${b.name || '·'}:${model.nodes[b.a].name}-${model.nodes[b.b].name}`).join(' ');
+  checks.push({ ok: names === '·:1-2 U2:2-3 O1:1-4 O2:4-3 V1:2-4', text: `Foto: Gurt 1–3 durch Knoten 2 geteilt, Teil 2–3 nur einmal (der gegebene U2 bleibt), V1 doppelt nur einmal – ${names}` });
+  checks.push({ ok: /Stab durch einen Knoten gezeichnet, dort geteilt \(die Teile ohne Namen\): „U“ bei 2/.test(lostText) && /Stäbe weggelassen: „V1b“ \(doppelt\), „X“ \(Knoten fehlt\), „Y“ \(beide Enden am selben Knoten\)/.test(lostText), text: 'Foto: geteilte und weggelassene Stäbe werden genannt' });
+  checks.push({ ok: model.supports.length === 2 && model.supports[0].node === 0 && model.supports[0].kind === 'fest' && model.supports[1].kind === 'los' && /Lager weggelassen: zweites Lager am Knoten „3“, am Knoten „9“ \(Knoten fehlt\)/.test(lostText), text: 'Foto: Lager am zusammengelegten Knoten, zweites Lager am selben Knoten und unbekannter Knoten genannt' });
+  const w = model.loads.find((l) => l.name === 'W');
+  checks.push({ ok: model.loads.length === 2 && w && w.angle === 180 && w.F === 5 && w.pull === true && /Lasten weggelassen: F0 \(Betrag ungültig\), F9 \(Knoten fehlt\)/.test(lostText), text: 'Foto: negativer Betrag dreht den Pfeil (→ −5 = ← 5), „zieht“ bleibt, Last 0 und Last am fehlenden Knoten genannt' });
+  checks.push({ ok: cut.join() === '3,4,1' && lost[0] === 'Einzelmoment M = 4 kNm am Knoten 4.', text: `Foto: verlangter Ritterschnitt O2, V1, U2 gesetzt (Stab-IDs ${cut.join(', ')}); nicht Übertragbares der KI zuerst` });
+  checks.push({ ok: !inputIssues(model).length && solveTruss(model).ok, text: 'Foto: das übernommene Fachwerk hat keine Eingabefehler und rechnet' });
+  const badCut = photoTaskModel({ ...messy, schnitt: ['O2', 'Z9'] });
+  checks.push({ ok: !badCut.cut.length && badCut.lost.some((text) => /Ritterschnitt durch O2, Z9 nicht gesetzt/.test(text)), text: 'Foto: Ritterschnitt mit unbekanntem Stab wird nicht gesetzt, aber genannt' });
+  const bare = photoTaskModel({ fachwerk: true, title: '', knoten: [{ id: 'K1', name: '', x: 0, z: 0 }, { id: 'K2', name: '', x: 2, z: 0 }], staebe: [{ name: '', von: 'K1', bis: 'K2' }], lager: [], lasten: [] });
+  checks.push({ ok: bare.model.title === 'Fachwerk aus Foto' && bare.model.nodes.every((n) => n.name === '') && bare.lost.join(' ').includes('Keine Lager erkannt') && bare.lost.join(' ').includes('Keine Lasten erkannt'), text: 'Foto: ohne Titel „Fachwerk aus Foto“, Knoten ohne Namen nummeriert Fachwerker selbst, fehlende Lager und Lasten genannt' });
+
+  // Grenzen und Raster
+  const many = { fachwerk: true, knoten: Array.from({ length: 230 }, (_, i) => ({ id: `K${i}`, name: '', x: i, z: 0 })), staebe: Array.from({ length: 229 }, (_, i) => ({ name: '', von: `K${i}`, bis: `K${i + 1}` })) };
+  const big = photoTaskModel(many);
+  checks.push({ ok: big.model.nodes.length === LIMITS.nodes && big.model.bars.length === LIMITS.nodes - 1 && big.lost.some((text) => text.includes(`Nur die ersten ${LIMITS.nodes} Knoten`)), text: `Foto: höchstens ${LIMITS.nodes} Knoten, Stäbe zu weiteren Knoten fallen weg und werden genannt` });
+  const steps = [0.05, 0.1, 0.2, 0.25, 0.5, 1];
+  const grid = (xs) => photoGridStep({ nodes: xs.map((x) => ({ x, z: 0 })) }, steps);
+  checks.push({ ok: grid([0, 3, 6]) === 1 && grid([0, 2.5, 7.5]) === 0.5 && grid([0, 1.25]) === 0.25 && grid([0, 1.3]) === 0.1 && grid([0, 2.598]) === null, text: 'Foto: Rasterweite folgt den Knoten (1 m, 0.50, 0.25, 0.10; 2.598 m auf keinem Raster)' });
+
+  // Englisch: eigene Meldungen ohne deutsche Wörter, gemeinsame Texte des Dialogs übersetzt
+  setLanguage('en', { store: false });
+  try {
+    const en = photoTaskModel({ ...messy, nicht_uebertragen: [] });
+    const enNone = throwsText(() => photoTaskModel({ fachwerk: false }));
+    const found = germanIn([...en.lost, enNone, photoTaskModel({ fachwerk: true, knoten: [{ id: 'K1', name: '', x: 0, z: 0 }, { id: 'K2', name: '', x: 2, z: 0 }], staebe: [{ name: '', von: 'K1', bis: 'K2' }], lager: [{ knoten: 'K1', art: 'x', seite: 'y' }] }).lost].join(' '));
+    checks.push({ ok: !found.length && enNone === 'No truss was recognised in the photo.' && en.model.title === 'Aufgabe 3 – Dachbinder', text: `Foto auf Englisch: Meldungen ohne deutsche Wörter (Titel bleibt wie auf dem Blatt)${found.length ? ` – ${found.join(', ')}` : ''}` });
+    const shared = [sharedT('Aus Foto braucht eine Internetverbindung.'), sharedT(WORKER_ERRORS[1]), sharedTr`Heute noch ${3} Fotos möglich.`];
+    checks.push({ ok: shared.join(' | ') === 'Importing from a photo needs an internet connection. | Invalid request. | 3 more photos possible today.', text: `Foto auf Englisch: Texte des gemeinsamen Dialogs übersetzt – ${shared.join(' | ')}` });
+  } finally {
+    setLanguage('de', { store: false });
+  }
+  const keys = ['photo', 'photoTip', 'photoTitle', 'photoHelp', 'photoPick', 'photoPreviewAlt', 'photoHint', 'photoHintPlaceholder', 'photoCancel', 'photoRun', 'importTitle', 'importText', 'importLost', 'importClose', 'importCloseTip', 'photoRef', 'photoRefHint', 'photoRefClose', 'photoRefAlt'];
+  const missing = keys.filter((k) => !UI_TEXTS[k]);
+  checks.push({ ok: !missing.length && UI_TEXTS.photo.join('|') === 'Aus Foto|From photo' && /Knoten, Stäbe, Lager und Knotenlasten/.test(UI_TEXTS.photoHelp[0]), text: `Foto: alle Texte des Dialogs, Hinweises und Originalfotos zweisprachig wie in den anderen Apps${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}` });
+  return { title: 'Oberfläche: Aus Foto', checks };
+}

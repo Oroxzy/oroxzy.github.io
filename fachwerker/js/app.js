@@ -32,6 +32,8 @@ import { flash, flashFigure, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 import { drawLever, removeLever, peekRegion, fadePeek } from './lever.js';
 import { createEditor, fallbackFigure, displayAngle, deleteRefs, nodesOfRefs, moveNodes, overlappingNode, barsCrossingSegment, roundMm, TOOLS } from './editor.js';
+import { initPhotoImport, resetImport } from '../shared/photo-import.js';
+import { PHOTO_APP, isPhotoTask, photoTaskModel, photoGridStep } from './photo-task.js';
 
 export const STORAGE_KEY = 'fachwerker-web-model-v1';
 export const RECENT_KEY = 'fachwerker-recent';
@@ -70,6 +72,28 @@ export const UI_TEXTS = {
   open: ['Öffnen', 'Open'],
   openTip: ['Gespeicherte Datei öffnen (.json)', 'Open a saved file (.json)'],
   print: ['Drucken', 'Print'],
+  // Foto-Import (shared/photo-import.js, js/photo-task.js); Texte wie in StatiCulator, BeamSmith und Grundbauer
+  photo: ['Aus Foto', 'From photo'],
+  photoTip: ['Aufgabe von einem Foto übernehmen (KI)', 'Import a task from a photo (AI)'],
+  photoTitle: ['Aufgabe aus Foto', 'Task from photo'],
+  photoHelp: ['Foto der Fachwerk-Aufgabe wählen, aufnehmen, hineinziehen oder einen Bildschirmausschnitt mit Strg+V einfügen. Die KI (Claude) überträgt Knoten, Stäbe, Lager und Knotenlasten in die Eingabe; danach bitte alle Masse und Werte prüfen.',
+    'Choose, take or drag in a photo of the truss task, or paste a screenshot with Ctrl+V. The AI (Claude) transfers nodes, bars, supports and node loads to the input; please check all dimensions and values afterwards.'],
+  photoPick: ['Foto wählen, hineinziehen oder mit Strg+V einfügen …', 'Choose a photo, drag it here or paste it with Ctrl+V …'],
+  photoPreviewAlt: ['Gewähltes Foto', 'Selected photo'],
+  photoHint: ['Hinweis an die KI (optional)', 'Note to the AI (optional)'],
+  photoHintPlaceholder: ['z. B. nur Aufgabe 2, Masse in cm', 'e.g. only task 2, dimensions in cm'],
+  photoCancel: ['Abbrechen', 'Cancel'],
+  photoRun: ['Auswerten', 'Analyse'],
+  importTitle: ['Aus Foto übernommen – bitte prüfen', 'Imported from photo – please check'],
+  importText: ['Knoten, Stäbe, Lager und Lasten mit dem Blatt vergleichen und Fehler direkt in den Tabellen oder in der Skizze korrigieren. ↶ holt den vorherigen Stand zurück.',
+    'Compare nodes, bars, supports and loads with the sheet and correct mistakes directly in the tables or in the sketch. ↶ brings back the previous state.'],
+  importLost: ['Nicht übernommen oder ergänzt', 'Not adopted or added'],
+  importClose: ['Hinweis schliessen', 'Close note'],
+  importCloseTip: ['Schliessen', 'Close'],
+  photoRef: ['Originalfoto', 'Original photo'],
+  photoRefHint: ['zum Vergleichen mit der Skizze · Klick aufs Bild vergrössert', 'for comparison with the sketch · click the image to enlarge'],
+  photoRefClose: ['Foto ausblenden', 'Hide photo'],
+  photoRefAlt: ['Originalfoto der Aufgabe', 'Original photo of the task'],
   themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
   wide: ['Breitbild', 'Wide view'],
   wideTip: ['Breitbild: Stabkräfte, Krafteck und Lösungsweg rechts neben der Skizze – Eingabe, Skizze und Ergebnisse nebeneinander (für breite Bildschirme)', 'Wide view: bar forces, force polygon and worked solution to the right of the sketch – input, sketch and results side by side (for wide screens)'],
@@ -2552,6 +2576,11 @@ function stepHistory(back) {
   update();
   updateHistoryButtons();
   flashChanges(before, { figure: true });
+  // ↶ vor den Foto-Import zurück: Hinweis „Aus Foto übernommen“ und Originalfoto gehören nicht mehr zum Fachwerk
+  if (importDepth !== null && undoStack.undoList.length < importDepth) {
+    resetImport();
+    importDepth = null;
+  }
   toast(back ? L('Rückgängig gemacht', 'Undone') : L('Wiederholt', 'Redone'));
 }
 
@@ -2927,6 +2956,9 @@ function loadModel(model, { exampleId = '', cut = [], remember = true, message =
   }
   closeLoadEditor(false);
   if (remember) rememberCurrent();
+  // Hinweis „Aus Foto übernommen“ und Originalfoto gehören zum bisherigen Fachwerk (applyPhotoTask zeigt sie danach neu)
+  resetImport();
+  importDepth = null;
   state.model = model;
   state.exampleId = exampleId;
   state.cut = { bars: cut, line: null, side: [], number: cutReady(cut) ? 1 : 0 };
@@ -2953,6 +2985,25 @@ function revealFigure() {
   const card = $('figureCard');
   const calm = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   requestAnimationFrame(() => card.scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' }));
+}
+
+// ---------- Foto-Import (Dialog: shared/photo-import.js, Übertragung: js/photo-task.js)
+
+// Länge des Rückgängig-Stapels direkt nach dem Import: ↶ dahinter zurück blendet Hinweis und Originalfoto aus (stepHistory)
+let importDepth = null;
+
+// Vom Foto-Worker erkanntes Fachwerk übernehmen (wirft, wenn es kein Fachwerk ist). Die Rasterweite folgt den Knoten,
+// wenn alle auf einem der Raster liegen; ein verlangter Ritterschnitt wird gesetzt. Gibt zurück, was Fachwerker nicht
+// darstellen kann oder ergänzt hat: der Hinweis nennt es eigens. Das bisherige Fachwerk kommt unter „Zuletzt“.
+function applyPhotoTask(task) {
+  const { model: raw, lost, cut } = photoTaskModel(task);
+  const model = sanitizeModel(raw);
+  if (!model || !model.bars.length) throw new Error(L('Aus dem Foto liess sich kein Fachwerk übernehmen.', 'No truss could be adopted from the photo.'));
+  const step = photoGridStep(model, GRID_STEPS);
+  if (step) state.view.gridStep = step;
+  loadModel(model, { cut, reveal: true });
+  importDepth = undoStack.undoList.length;
+  return lost;
 }
 
 function loadExample(id) {
@@ -3771,6 +3822,8 @@ function init() {
     event.target.value = '';
   });
   $('printButton').addEventListener('click', () => window.print());
+  // „Aus Foto“: Foto an den Foto-Worker (Repo StatiCulator, worker/), Antwort über js/photo-task.js ins Fachwerk
+  initPhotoImport({ app: PHOTO_APP, isTask: isPhotoTask, apply: applyPhotoTask });
   renderRecent();
   $('recentSelect').addEventListener('change', (event) => {
     if (event.target.value !== '') restoreRecent(Number(event.target.value));
