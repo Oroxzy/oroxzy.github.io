@@ -47,7 +47,6 @@ export default {
   "Kein Festlager, aber Horizontalkräfte (ΣH = ${0} kN): Ein Loslager nimmt nur senkrechte Kräfte auf. Ein Lager muss ein Festlager sein.": "No pinned support, but horizontal forces (ΣH = ${0} kN): a roller support only takes vertical forces. One support must be pinned.",
   "Zwei Loslager: Das System ist horizontal verschieblich (labil). Üblich ist ein Festlager und ein Loslager.": "Two roller supports: the system is horizontally unstable (a mechanism). Normally one support is pinned and the other is a roller.",
   "Zwei Festlager mit Horizontalkraft: horizontal statisch unbestimmt. Die Horizontalkraft wird vereinfachend ganz einem Lager zugewiesen.": "Two pinned supports with a horizontal force: statically indeterminate horizontally. For simplicity, the horizontal force is assigned entirely to one support.",
-  "${0}: Anfang und Ende zeigen in verschiedene Richtungen: Die Last wechselt dazwischen die Richtung und wird an der Nullstelle in zwei Dreieckslasten geteilt.": "${0}: start and end point in different directions: the load changes direction in between and is split into two triangular loads at the zero point.",
   "${0} beginnt ausserhalb der Trägerachse.": "${0} starts outside the beam axis.",
   "${0} endet ausserhalb der Trägerachse.": "${0} ends outside the beam axis.",
   "${0} liegt ausserhalb der Trägerachse (${1} bis ${2} m).": "${0} is outside the beam axis (${1} to ${2} m).",
@@ -196,7 +195,6 @@ export default {
   "Übungsaufgabe – Einfeldträger mit zwei Trapezlasten und Einzellast": "Exercise – Simply supported beam with two trapezoidal loads and a point load",
   "Handrechnung: q1 = 20 → 10 kN/m als Rechteck 40 kN (bei 2.00 m) und Dreieck 20 kN (bei 1.33 m), q2 = 0 → 15 kN/m als Dreieck 30 kN (bei 6.67 m)": "Hand calculation: q1 = 20 → 10 kN/m as a rectangle 40 kN (at 2.00 m) and a triangle 20 kN (at 1.33 m), q2 = 0 → 15 kN/m as a triangle 30 kN (at 6.67 m)",
   // js/file-check.js
-  "Die Datei stammt aus der BeamSmith-Desktop-App (.bmxj). Bitte in BeamSmith Web oder in der Desktop-App öffnen.": "The file comes from the BeamSmith desktop app (.bmxj). Please open it in BeamSmith Web or in the desktop app.",
   "mit Einspannung": "with a fixed support",
   "mit ${0} Lager": "with ${0} support",
   "mit ${0} Lagern": "with ${0} supports",

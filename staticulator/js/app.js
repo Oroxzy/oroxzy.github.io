@@ -1,6 +1,6 @@
 // StatiCulator Web – Oberfläche
 import { solve, internalForces, resolveModel, axisZAt } from './statik.js';
-import { parseFileText, looksLikeModel, beamSmithFile, droppedText } from './file-check.js';
+import { parseFileText, looksLikeModel, beamSmithFile, isForeignFormat, droppedText } from './file-check.js';
 import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams } from '../shared/diagrams.js';
@@ -2349,8 +2349,10 @@ function openFile(file) {
     try {
       // Byte-Order-Mark und Leerraum vorne erlaubt (wie in BeamSmith Web)
       const data = parseFileText(reader.result);
-      // Datei aus BeamSmith (.bmxj): übernehmen, wenn es ein Träger auf zwei Lagern ohne Einspannung ist; sonst sagen,
-      // woher sie stammt, statt Unsinn zu laden (Lager und Lasten der Desktop-Form kennt StatiCulator nicht)
+      // Datei in einem fremden Format (z. B. .bmxj): kein StatiCulator-System, statt Unsinn zu laden
+      if (isForeignFormat(data)) throw new Error('Fremdes Format.');
+      // Datei aus BeamSmith Web (.json): übernehmen, wenn es ein Träger auf zwei Lagern ohne Einspannung ist; sonst
+      // sagen, woher sie stammt (StatiCulator rechnet nur Träger auf zwei Lagern ohne Einspannung)
       const fromBeamSmith = beamSmithFile(data);
       if (fromBeamSmith && fromBeamSmith.message) {
         toast(fromBeamSmith.message, 8000);
@@ -2364,7 +2366,7 @@ function openFile(file) {
       cancelDrag();
       rememberCurrent();
       state.model = model;
-      if (!state.model.title) state.model.title = file.name.replace(/\.(json|bmxj)$/i, '');
+      if (!state.model.title) state.model.title = file.name.replace(/\.json$/i, '');
       resetSteps();
       state.exampleId = '';
       clearSelection();

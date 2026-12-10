@@ -16,18 +16,20 @@ export function looksLikeModel(raw) {
   return !!raw && typeof raw === 'object' && !Array.isArray(raw) && ['axis', 'supports', 'loads'].some((key) => key in raw);
 }
 
-// Datei aus BeamSmith (Web: Desktop-Format mit dem Modell unter web.model; Desktop-App: Format „BeamSmithXojo“)?
+// Datei in einem fremden Format (eigenes Feld „format“, z. B. das ältere BeamSmith-Format .bmxj)? StatiCulator Web
+// und BeamSmith Web speichern { app, v, model }; so eine Datei ist kein StatiCulator-System und wird abgelehnt, statt
+// Unsinn zu laden.
+export function isForeignFormat(data) {
+  return !!data && typeof data === 'object' && !Array.isArray(data) && 'format' in data;
+}
+
+// Datei aus BeamSmith Web (.json: { app: 'BeamSmith Web', v: 1, model, … })?
 // null: keine BeamSmith-Datei. { model, notes }: ein Träger auf zwei Lagern ohne Einspannung, den StatiCulator
 // darstellen kann (notes: was nicht mitkommt). { message }: in StatiCulator nicht darstellbar, bitte in BeamSmith öffnen.
 export function beamSmithFile(data) {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const web = data.web && typeof data.web === 'object' && data.web.model && typeof data.web.model === 'object' ? data.web.model : null;
-  const desktop = data.format === 'BeamSmithXojo'
-    || (isNum(data.length) && Array.isArray(data.supports) && data.supports.some((s) => s && isNum(s.kind)));
-  if (!web && !desktop) return null;
-  if (!web) {
-    return { message: t('Die Datei stammt aus der BeamSmith-Desktop-App (.bmxj). Bitte in BeamSmith Web oder in der Desktop-App öffnen.') };
-  }
+  if (!data || typeof data !== 'object' || Array.isArray(data) || data.app !== 'BeamSmith Web') return null;
+  const web = data.model && typeof data.model === 'object' && !Array.isArray(data.model) ? data.model : null;
+  if (!web) return null;
   const supports = Array.isArray(web.supports) ? web.supports : [];
   const fixed = supports.some((s) => s && s.type === 'einspannung');
   if (supports.length !== 2 || fixed) {
