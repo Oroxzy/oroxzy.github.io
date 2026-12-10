@@ -71,8 +71,8 @@ export const MESSAGES = {
   ftComputeFailed: () => L('Das Fundament liess sich nicht berechnen (interner Fehler).', 'The footing could not be computed (internal error).'),
   // Hinweise
   ftSidesSwapped: (p) => L(
-    `Die Länge war kürzer als die Breite: gerechnet mit b = ${fmt(p.b)} m (kürzere Seite) und l = ${fmt(p.l)} m; die Ausmitten sind mitgetauscht.`,
-    `The length was shorter than the width: computed with b = ${fmt(p.b)} m (shorter side) and l = ${fmt(p.l)} m; the eccentricities are swapped as well.`),
+    `Die Länge war kürzer als die Breite: gerechnet mit b = ${fmt(p.b)} m (kürzere Seite) und l = ${fmt(p.l)} m; die Ausmitten sind mitgetauscht.${p.inclined ? ' Die Lastneigung δ_R wirkt damit in Richtung l; die Skizze zeigt sie im Schnitt b.' : ''}`,
+    `The length was shorter than the width: computed with b = ${fmt(p.b)} m (shorter side) and l = ${fmt(p.l)} m; the eccentricities are swapped as well.${p.inclined ? ' The load inclination δ_R thus acts in direction l; the sketch shows it in section b.' : ''}`),
   ftEffSwapped: (p) => L(
     `Die reduzierte Länge ist kürzer als die reduzierte Breite: Die Formel rechnet mit b′ = ${fmt(p.bEff)} m und l′ = ${fmt(p.lEff)} m.`,
     `The reduced length is shorter than the reduced width: the formula uses b′ = ${fmt(p.bEff)} m and l′ = ${fmt(p.lEff)} m.`),

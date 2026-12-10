@@ -90,17 +90,22 @@ function readMech(m) {
 }
 
 // Sohldruck im Schnitt (Richtung b): von xa bis b, links sL, rechts sR (charakteristisch). biaxialOut: zweiachsig
-// ausserhalb des inneren Kerns (keine Figur, nur Hinweis)
+// ausserhalb des inneren Kerns (keine Figur, nur Hinweis). Mit Ausmitte in Richtung l (Prüfrunde 10.12.2026): klafft
+// die Fuge in l, ist die Pressung im Schnitt nicht σ (lOut: keine Figur, Hinweis); sonst zeigt die Figur den Schnitt
+// durch die Mitte (mid: Hinweis, die Eckwerte stehen in der Karte)
 function readPressure(pr, b) {
   if (!pr || typeof pr !== 'object' || !fin(pr.sigma) || !(pr.sigma > 0)) return null;
   if (pr.biaxial && typeof pr.biaxial === 'object' && pr.biaxial.inCore === false) return { biaxialOut: true };
+  const dirL = Array.isArray(pr.dirs) ? pr.dirs.find((x) => x && x.dir === 'l' && num(x.e) > 0) : null;
+  if (dirL && dirL.gaping) return { lOut: true };
+  const mid = Boolean(dirL);
   const dirB = Array.isArray(pr.dirs) ? pr.dirs.find((x) => x && x.dir === 'b') : null;
-  if (!dirB) return { kind: 'uniform', xa: 0, sL: pr.sigma, sR: pr.sigma };
+  if (!dirB) return { kind: 'uniform', xa: 0, sL: pr.sigma, sR: pr.sigma, mid };
   if (!fin(dirB.sigma1) || !(dirB.sigma1 > 0)) return null;
-  if (!dirB.gaping) return { kind: 'trapez', xa: 0, sL: Math.max(0, num(dirB.sigma2)), sR: dirB.sigma1, s1: dirB.sigma1, s2: Math.max(0, num(dirB.sigma2)) };
+  if (!dirB.gaping) return { kind: 'trapez', xa: 0, sL: Math.max(0, num(dirB.sigma2)), sR: dirB.sigma1, s1: dirB.sigma1, s2: Math.max(0, num(dirB.sigma2)), mid };
   const contact = clamp(num(dirB.contact, b), 0, b);
   if (!(contact > 1e-9)) return null;
-  return { kind: 'gap', xa: b - contact, sL: 0, sR: dirB.sigma1, s1: dirB.sigma1, contact };
+  return { kind: 'gap', xa: b - contact, sL: 0, sR: dirB.sigma1, s1: dirB.sigma1, contact, mid };
 }
 
 // ---------------------------------------------------------------- Geometrie in Metern
@@ -279,7 +284,7 @@ function build(inp, ft, view, width) {
 
   const mech = results ? readMech(ft.mechanism) : null;
   const pres = results && hasV ? readPressure(ft.pressure, b) : null;
-  const presFig = pres && !pres.biaxialOut ? pres : null;
+  const presFig = pres && !pres.biaxialOut && !pres.lOut ? pres : null;
   const settle = results && ft.settlement && typeof ft.settlement === 'object' && fin(ft.settlement.sCm) ? ft.settlement : null;
   const verdict = results && ft.verdict && fin(ft.verdict.E) && fin(ft.verdict.R) && fin(ft.verdict.eta) ? ft.verdict : null;
   const sigmaF = results && fin(ft.sigmaF) ? ft.sigmaF : null;
@@ -1088,6 +1093,8 @@ function build(inp, ft, view, width) {
     if (failed.length) inKey.sigma = rich(failed.join(' · '));
   }
   if (pres && pres.biaxialOut) notes.push(L('Sohldruck zweiachsig ausserhalb des Kerns: grösste Eckpressung nicht gerechnet', 'biaxial base pressure outside the core: largest corner pressure not computed'));
+  if (pres && pres.lOut) notes.push(L('Sohldruck: klaffende Fuge in Richtung l, quer zum Schnitt – Werte in der Ergebniskarte', 'base pressure: gaping joint in direction l, across the section – values in the results card'));
+  if (presFig && presFig.mid) notes.push(L('Sohldruck im Schnitt durch die Mitte; mit e_l stehen die Eckwerte in der Ergebniskarte', 'base pressure in the section through the centre; with e_l the corner values are in the results card'));
 
   // Wasser: Zeichen ▽ und Name
   if (water) {

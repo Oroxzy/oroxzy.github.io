@@ -75,6 +75,7 @@
 // tragen Stil, Druck-Kennung und view.uid.
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
+import { verdictDigits } from './verdict.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
 import {
   COLORS, FIGURE_STYLE_DEFS, LAYER_HEX, FONT, soilKind, plainText, textWidth, textBox, segmentHitsBox, createPlacer,
@@ -1330,11 +1331,14 @@ function build(model, sl, geo, view, width) {
     // Bemessungswerte nach SIA 267 (sl.design): die Sicherheiten sind F_d (Index d), dazu eine Zeile mit dem Hinweis
     const di = sl && sl.design ? ',d' : '';
     // group: ein- und ausblendbare Gruppe der Zeile; toggle: die Zeile ist ihr Knopf (name: Name für Bildschirmleser)
-    const say = (what, F) => `${what}, F${di ? ' d' : ''} = ${fx(F)}`;
-    if (toggleable.arc) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle') + di, ` = ${fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '', group: 'arc', toggle: true, name: say(L('Gleitkreis nach Bishop', 'slip circle (Bishop)'), circle.F) });
+    // die massgebende Zeile mit den Stellen des Urteils (1.297 statt 1.30 bei F_erf = 1.30; Prüfrunde 10.12.2026)
+    const v = sl && sl.verdict;
+    const fxGov = (F) => (v && Number.isFinite(v.Freq) && Number.isFinite(F) ? fixed(F, verdictDigits(F, v.Freq, v.ok, decimals, 'ge', 'exact')) : fx(F));
+    const say = (what, F, gv = false) => `${what}, F${di ? ' d' : ''} = ${gv ? fxGov(F) : fx(F)}`;
+    if (toggleable.arc) lines.push({ key: 'arc', label: sym('F', L('Kreis', 'circle') + di, ` = ${governs ? fxGov(circle.F) : fx(circle.F)}`), color: P.active, weight: governs ? 700 : 400, gov: governs ? gov : '', group: 'arc', toggle: true, name: say(L('Gleitkreis nach Bishop', 'slip circle (Bishop)'), circle.F, governs) });
     if (inKey.R) lines.push({ key: 'radius', label: { svg: ital(esc(inKey.R)), plain: inKey.R }, color: P.active, weight: 400, gov: '', group: 'arc' });
     // freie Gleitfläche nach Spencer (strichpunktiert); „massgebend“, wenn sie es ist
-    if (toggleable.free) lines.push({ key: 'free', label: sym('F', `Spencer${di}`, ` = ${fx(freeSurf.F)}`), color: P.load, weight: freeGov ? 700 : 600, gov: freeGov ? gov : '', group: 'free', toggle: true, name: say(L('Freie Gleitfläche nach Spencer', 'free slip surface (Spencer)'), freeSurf.F) });
+    if (toggleable.free) lines.push({ key: 'free', label: sym('F', `Spencer${di}`, ` = ${freeGov ? fxGov(freeSurf.F) : fx(freeSurf.F)}`), color: P.load, weight: freeGov ? 700 : 600, gov: freeGov ? gov : '', group: 'free', toggle: true, name: say(L('Freie Gleitfläche nach Spencer', 'free slip surface (Spencer)'), freeSurf.F, freeGov) });
     // eigener Gleitkreis: F_eigen (Bogen gestrichelt violett), dazu M_e und R_e, wenn sie im Bild keinen Platz haben
     if (toggleable.own) lines.push({ key: 'own', label: sym('F', L('eigen', 'own') + di, ` = ${fx(own.F)}`), color: P.cohesion, weight: 600, gov: '', group: 'own', toggle: true, name: say(L('Eigener Gleitkreis', 'own slip circle'), own.F) });
     if (own && inKey.own) lines.push({ key: 'ownR', label: inKey.own, color: P.cohesion, weight: 400, gov: '', group: 'own' });

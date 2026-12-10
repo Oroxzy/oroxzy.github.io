@@ -274,9 +274,13 @@ function drawingGroup() {
   const noToe = drawWallEditor(wallModel({ ...RECT, bL: 0, axis: 'wallL' }));
   const noToeStale = drawWallEditor(wallModel({ ...RECT, bL: 0, axis: 'toeL' }));
   const noHeel = drawWallEditor(wallModel({ ...RECT, bR: 0 }));
-  checks.push(check(noToe.axes.map((a) => a.key).join() === 'wallL,wallR,heelR' && noToeStale.axes.map((a) => a.key).join() === 'toeL,wallR,heelR' && noHeel.axes.map((a) => a.key).join() === 'toeL,wallL,wallR'
+  checks.push(check(noToe.axes.map((a) => a.key).join() === 'wallL,wallR,heelR' && noToeStale.axes.map((a) => a.key).join() === 'wallL,wallR,heelR' && noHeel.axes.map((a) => a.key).join() === 'toeL,wallL,wallR'
     && !wallAxisValid({ ...RECT, bL: 0 }, 'toeL') && wallAxisValid(RECT, 'heelR'),
-  'Ohne Sporn bzw. ohne Ferse: je Stelle nur ein Punkt, die gewählte Achse bleibt sichtbar'));
+  'Ohne Sporn bzw. ohne Ferse: je Stelle nur ein Punkt'));
+  const heelGone = drawWallEditor(wallModel({ ...RECT, bR: 0, axis: 'heelR' }));
+  const heelGoneOn = elements(heelGone.html, 'role="radio"').filter((a) => a['aria-checked'] === 'true').map((a) => a['data-axis']);
+  checks.push(check(heelGoneOn.join() === 'toeL' && !heelGone.axes.some((a) => a.key === 'heelR'),
+    'Gewählte Achse ohne Kante (Ferse aussen ohne Ferse): markiert ist die gerechnete Ersatzachse an der Spornspitze'));
   // ungültige Masse rot
   const bad = drawWallEditor(wallModel({ ...wallSuggestion(4), bWtop: 120 }), { bad: ['bWtop'] });
   const badOnes = elements(bad.html, 'data-key="bWtop"');
@@ -352,6 +356,12 @@ function shapesGroup() {
   checks.push(check(wallRange(shaped, 'keyX').join() === `0,${b - 80}` && wallRange(shaped, 'keyB')[1] === b - 40 && wallRange(shaped, 'keyB')[0] === 1 && wallRange(shaped, 'keyT')[0] === 1
     && snapWallValue(shaped, 'keyX', 1e6) === b - 80 && snapWallValue(shaped, 'keyB', 0) === 5 && wallRange(shaped, 'crownDrop')[1] < base.hW + base.crown && wallRange(shaped, 'crownDrop')[0] < 0,
   'Nocke bleibt unter der Sohle (Abstand + Breite ≤ b), Breite und Tiefe > 0; Krone: Gefälle kleiner als die Wandhöhe, auch negativ'));
+  // Gegenrichtung: Breiten nicht unter die Nocke, Wandhöhe nicht unter das Kronengefälle (Prüfrunde 10.12.2026)
+  const keyWide = { ...base, keyX: b - 30, keyB: 30, keyT: 40 };
+  const tallDrop = { ...base, crown: 0, crownDrop: base.hW - 50 };
+  checks.push(check(wallRange(keyWide, 'bR')[0] === base.bR && wallRange(keyWide, 'bL')[0] === base.bL && snapWallValue(keyWide, 'bR', 0) === base.bR
+    && wallRange(tallDrop, 'hW')[0] === base.hW - 45 && snapWallValue(tallDrop, 'hW', 0) === base.hW - 45 && wallRange({ ...keyWide, keyT: 0 }, 'bR')[0] === LIMITS.cm[0],
+  'Ziehen hält an der Nocke (b ≥ Abstand + Breite) und am Kronengefälle (h_W + ü > Gefälle): kein roter Fehler'));
   // Zeichnung
   const model = wallModel(shaped, { alpha: 5 });
   const links = wallLinks(shaped);

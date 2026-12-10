@@ -1327,8 +1327,7 @@ function freeGroup() {
   checks.push(...freeChecks(sj0, sandOn.geometry, 'Sand (c = 0)'));
 
   // Ton φ = 0 (β = 30°, 45°, 60°), Stand 08.12.2026: β = 30° und 45° liefern tiefe Flächen mit fast waagrechten
-  // Zwischenkräften unter dem Kreis (Eigenheit des Grenzgleichgewichts bei φ = 0, offen); bei β = 60° hat Spencer für
-  // keine zulässige Fläche eine Lösung → keine freie Fläche, Meldung slFreeNone, massgebend der Kreis
+  // Zwischenkräften unter dem Kreis (Eigenheit des Grenzgleichgewichts bei φ = 0, offen); β = 60° siehe unten
   for (const angle of [30, 45]) {
     const cs = computeSlope(withFree(clay(angle)));
     const cj = cs.free;
@@ -1342,10 +1341,23 @@ function freeGroup() {
       `Ton φ = 0, β = ${angle}°, SIA 267 (φ_d = 0): F_d = ${f4(csD.F)} der freien Fläche, Hinweis slFreeCohesive mit design`));
     checks.push(...freeChecks(cj, cs.geometry, `Ton φ = 0, β = ${angle}°`));
   }
+  // Prüfrunde 10.12.2026: mit den Startflächen nach Rankine und der ebenen Gleitfuge in der Feinsuche findet Spencer hier
+  // eine Fläche mit Zugriss z₀ = 2c/γ (unabhängig im Gleichgewicht nachgerechnet); vorher slFreeNone und F_Kreis massgebend
   const c60 = computeSlope(withFree(clay(60)));
-  checks.push(check(c60.ok && c60.free === null && c60.governs === 'circle' && c60.F === c60.circle.F && c60.warnings.some((w) => w.code === 'slFreeNone')
-    && !c60.warnings.some((w) => w.code === 'slFreeCohesive'),
-  `Ton φ = 0, β = 60°: keine freie Fläche mit Lösung nach Spencer → slFreeNone, massgebend der Kreis (F = ${f4(c60.F)}), kein Hinweis slFreeCohesive`));
+  checks.push(check(c60.ok && c60.free && c60.governs === 'free' && c60.free.F < 0.9 * c60.circle.F && c60.free.crack && Math.abs(c60.free.crack.depth - (2 * 26) / 18) < 0.02
+    && !c60.warnings.some((w) => w.code === 'slFreeNone') && c60.warnings.some((w) => w.code === 'slFreeCohesive'),
+  `Ton φ = 0, β = 60°: freie Fläche mit Zugriss ${f4(c60.free && c60.free.crack && c60.free.crack.depth)} m ≈ 2c/γ, F_Spencer = ${f4(c60.free && c60.free.F)} < F_Kreis = ${f4(c60.circle.F)}, Hinweis slFreeCohesive`));
+  // γ = γ_w unter Wasser: Kreise fallen nicht mehr als „Auftrieb grösser als Gewicht“ weg, F stetig gegenüber γ = 10.05
+  // (Prüfrunde 10.12.2026: vorher F = 4.08 „erfüllt“ bzw. slNoCircle)
+  const wet = (gamma, gws) => computeSlope(slopeModel({ H: 6, gws, layers: [layer(0, 30, gamma, 30, 8)], slope: { angle: 30 } }));
+  const w10 = wet(10, 2);
+  const w1005 = wet(10.05, 2);
+  const w0 = wet(10, 0);
+  checks.push(check(w10.ok && w1005.ok && Math.abs(w10.F - w1005.F) < 0.01 && w10.F < 1.05 && w0.ok && w0.F < 1 && !w0.warnings.some((w) => w.code === 'slNoCircle'),
+    `γ = 10 unter Wasser (GWS 2 m): F = ${f4(w10.F)}, mit γ = 10.05: ${f4(w1005.F)}; GWS 0: F = ${f4(w0.F)} statt slNoCircle`));
+  // steile bindige Böschung: die Feinsuche beginnt auch bei der ebenen Gleitfuge (Gegenfläche des Prüfers: F = 1.2077)
+  const steepC = computeSlope(slopeModel({ H: 8, layers: [layer(0, 50, 20, 32, 15)], slope: { angle: 60, freeSurface: true } }));
+  checks.push(check(steepC.free && steepC.free.F <= 1.21 && steepC.F === steepC.free.F, `H 8, β 60°, φ 32°, c 15: F_Spencer = ${f4(steepC.free && steepC.free.F)} ≤ 1.21 (vorher 1.241)`));
   // Grenze des Hinweises φ ≤ 5° (in der App ist φ = 0 nicht eingebbar): β = 30°, H = 5 m; mit SIA 267 zählt φ_d
   for (const [c, phi, want] of [[26, 0.1, true], [20, 5, true], [15, 10, false]]) {
     const m = slopeModel({ H: 5, layers: [layer(0, 10, 18, phi, c)], slope: { angle: 30 } });

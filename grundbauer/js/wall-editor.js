@@ -259,6 +259,15 @@ export function wallRange(wall, key, links = {}) {
     const b = Math.max(0, or(w.bL, 0)) + Math.max(0, or(w.bW, 0)) + Math.max(0, or(w.bR, 0));
     max = Math.max(min, b - Math.max(0, or(key === 'keyX' ? w.keyB : w.keyX, 0)));
   }
+  // Gegenrichtung (Prüfrunde 10.12.2026): Wandhöhe und Überstand nicht unter das Kronengefälle, die Fundamentbreite
+  // nicht unter die Nocke – sonst endete das Ziehen in einem roten Fehler ohne Rechnung
+  const drop = Math.max(0, or(w.crownDrop, 0));
+  if (key === 'hW' && drop > 0) min = Math.max(min, drop - Math.max(0, or(w.crown, 0)) + WALL_SNAP);
+  if (key === 'crown' && drop > 0) min = Math.max(min, drop - Math.max(0, or(w.hW, 0)) + WALL_SNAP);
+  if ((key === 'bL' || key === 'bW' || key === 'bR') && or(w.keyT, 0) > 0 && or(w.keyB, 0) > 0) {
+    const others = ['bL', 'bW', 'bR'].filter((k) => k !== key).reduce((sum, k) => sum + Math.max(0, or(w[k], 0)), 0);
+    min = Math.max(min, Math.max(0, or(w.keyX, 0)) + w.keyB - others);
+  }
   min = clamp(min, lo, hi);
   max = clamp(max, lo, hi);
   return min <= max ? [min, max] : [lo, hi];
@@ -332,7 +341,8 @@ export function wallShape(wall, alphaDeg = 0) {
   const lowL = P(xML, hFM);
   const lowR = P(xMR, hFM);
   const topR = P(lowR.x + Math.tan(alpha) * hTotal, hFM + hTotal);
-  const topL = P(topR.x - bWtop, topR.y - crownDrop);
+  // b_Wo waagrecht ab der Wandrückseite auf der Höhe der vorderen Ecke (wie retaining-wall.js buildGeometry)
+  const topL = P(topR.x - Math.tan(alpha) * crownDrop - bWtop, topR.y - crownDrop);
   const t = hTotal > 0 ? crown / hTotal : 0;
   const terrainR = P(topR.x + t * (lowR.x - topR.x), topR.y + t * (lowR.y - topR.y));
   let terrainL = P(topL.x + t * (lowL.x - topL.x), topL.y + t * (lowL.y - topL.y));
@@ -622,8 +632,12 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
       + `<text x="${px(d.x)}" y="${px(d.y)}" text-anchor="${d.anchor}">${label}</text></g>`);
   }
 
-  // --- Kippachse: Punkte auf der Sohle, je Stelle einer (der gewählte geht vor)
-  const chosen = WALL_AXES.includes(wall.axis) ? wall.axis : 'toeL';
+  // --- Kippachse: Punkte auf der Sohle, je Stelle einer (der markierte geht vor). Markiert ist die Achse, mit der
+  // gerechnet wird: die gewählte, wenn sie auf einer Kante liegt, sonst die erste gültige wie retaining-wall.js
+  // wallAxisWithFallback (Prüfrunde 10.12.2026: vorher war „Ferse aussen“ ohne Ferse an der Wandrückseite markiert,
+  // gerechnet wurde um die Spornspitze)
+  const picked = WALL_AXES.includes(wall.axis) ? wall.axis : 'toeL';
+  const chosen = wallAxisValid(wall, picked) ? picked : WALL_AXES.find((key) => wallAxisValid(wall, key)) || 'toeL';
   const axes = [];
   for (const key of WALL_AXES) {
     if (key !== chosen && !wallAxisValid(wall, key)) continue;

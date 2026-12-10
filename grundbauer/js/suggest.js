@@ -244,10 +244,12 @@ export function suggestFooting(model, computeFooting) {
     }
     return { model: m, b, l };
   };
+  // auf die grösste Breite begrenzt: 0.71·(100/0.71) ergibt 100.00000000000001 und damit einen Eingabefehler
+  // (Prüfrunde 10.12.2026: „auch mit 100 m nicht erfüllt“, obwohl 66.15 m reichten)
   const exact = (k) => {
     const m = clone(model);
-    m.footing.b = b0 * k;
-    if (!strip) m.footing.l = l0 * k;
+    m.footing.b = Math.min(bMax, b0 * k);
+    if (!strip) m.footing.l = Math.min(lMax, l0 * k);
     return footingCheck(computeFooting, m);
   };
   let lo = 1;
@@ -267,8 +269,11 @@ export function suggestFooting(model, computeFooting) {
     if (r && r.ok) hi = mid;
     else lo = mid;
   }
-  for (let extra = 0; extra <= SUGGEST.bumps; extra++) {
+  // ab einer Stufe unter dem aufgerundeten Wert: liegt die Grenze genau auf dem Raster (e = b/3 bei b = 2.40), endet
+  // die Halbierung knapp darüber und das Aufrunden gäbe eine Stufe zu viel (Prüfrunde 10.12.2026)
+  for (let extra = -1; extra <= SUGGEST.bumps; extra++) {
     const cand = sized(hi, extra);
+    if (extra < 0 && !(cand.b > b0 + 1e-9)) continue;
     const r = footingCheck(computeFooting, cand.model);
     if (r && r.ok) {
       const v = r.ft.verdict;

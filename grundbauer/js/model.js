@@ -320,7 +320,12 @@ export function sanitizeModel(raw, report = null) {
   m.continueLast = flag(raw.continueLast, true, 'continueLast');
   m.passiveFromActive = flag(raw.passiveFromActive, false, 'passiveFromActive');
   m.minPressure = flag(raw.minPressure, true, 'minPressure');
-  m.ratioRequired = read(raw.ratioRequired, 1.35, 'ratioRequired');
+  // ohne eigenes Feld in der App (Datei, Link): ungültig oder ausserhalb 1 … 10 gilt 1.35, die Meldung beim Öffnen nennt
+  // es (Prüfrunde 10.12.2026: 0, −1 oder NaN wurden still zu 1.35, 0.5 und 50 galten ungeprüft)
+  const ratio = read(raw.ratioRequired, 1.35, 'ratioRequired');
+  const ratioOk = Number.isFinite(ratio) && ratio >= 1 && ratio <= 10;
+  m.ratioRequired = ratioOk ? ratio : 1.35;
+  if (!ratioOk) bad('ratioRequired');
 
   if (raw.layers !== undefined && !Array.isArray(raw.layers)) bad('layers');
   const layers = Array.isArray(raw.layers) ? raw.layers.slice(0, LIMITS.layers) : [];
@@ -480,7 +485,7 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
   // sind ausgeblendet und zählen nicht (ein alter ungültiger Wert darin darf nichts melden)
   if (model.mode === 'slope') {
     const s = model.slope && typeof model.slope === 'object' ? model.slope : {};
-    if (!activeLayers(model).length) add('noActiveLayer', 'layers');
+    if (!activeLayers(model).length) add('noActiveLayer', 'layers', { sideless: true });
     for (const layer of activeLayers(model)) {
       range(layer.h, LIMITS.h, 'layer.h', 'm', layer.id);
       range(layer.gamma, LIMITS.gamma, 'layer.gamma', 'kN/m³', layer.id);
@@ -517,7 +522,7 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
   // Fundament: Auflast, GWS, aktive Schichten (φ ab 0, M_E) und die eigenen Felder
   if (model.mode === 'footing') {
     const f = model.footing && typeof model.footing === 'object' ? model.footing : {};
-    if (!activeLayers(model).length) add('noActiveLayer', 'layers');
+    if (!activeLayers(model).length) add('noActiveLayer', 'layers', { sideless: true });
     for (const layer of activeLayers(model)) {
       range(layer.h, LIMITS.h, 'layer.h', 'm', layer.id);
       range(layer.gamma, LIMITS.gamma, 'layer.gamma', 'kN/m³', layer.id);

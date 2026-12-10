@@ -405,8 +405,10 @@ function buildGeometry(w, alphaDeg) {
   const lowR = P(xMR, -w.hFM);
   const length = hTotal / Math.cos(alpha); // WandHoehenVektor
   const topR = P(lowR.x + Math.sin(alpha) * length, lowR.y - Math.cos(alpha) * length);
-  // schräge Krone: die vordere obere Ecke liegt um crownDrop tiefer (y nach unten); der Überstand gilt an der Erdseite
-  const topL = P(topR.x - w.bWtop, topR.y + crownDrop);
+  // schräge Krone: die vordere obere Ecke liegt um crownDrop tiefer (y nach unten); der Überstand gilt an der Erdseite.
+  // b_Wo gilt waagrecht ab der Wandrückseite auf der Höhe der Ecke: bei geneigter Wand verschiebt sich die Ecke um
+  // crownDrop·tan α (Prüfrunde 10.12.2026: ab der oberen Ecke gemessen kreuzten sich die Kanten, das Gewicht war falsch)
+  const topL = P(topR.x - crownDrop * Math.tan(alpha) - w.bWtop, topR.y + crownDrop);
   const t = hTotal > 0 ? crown / hTotal : 0; // SetzeGelaendeStartpunkt
   const terrainR = P(topR.x + t * (lowR.x - topR.x), topR.y + t * (lowR.y - topR.y));
   let terrainL = P(topL.x + t * (lowL.x - topL.x), topL.y + t * (lowL.y - topL.y));
@@ -416,7 +418,9 @@ function buildGeometry(w, alphaDeg) {
     const tF = span > 1e-9 ? Math.max(0, Math.min(1, (terrainR.y - topL.y) / span)) : 0;
     terrainL = P(topL.x + tF * (lowL.x - topL.x), topL.y + tF * (lowL.y - topL.y));
   }
-  const wall = topR.x >= topL.x ? [lowL, lowR, topR, topL] : [lowL, lowR, topL, topR];
+  // Umlauf immer Sohle → Rückseite → Krone → Vorderseite; bei Wandneigung zur Luftseite und schräger Krone kann die
+  // vordere Ecke rechts der hinteren liegen, ein Tausch der Ecken würde die Wand falsch umfahren
+  const wall = [lowL, lowR, topR, topL];
   return { w, alphaDeg, crown, crownDrop, xML, xMR, xR, hTotal, footing, wall, lowL, lowR, topL, topR, terrainL, terrainR, ...extras };
 }
 

@@ -35,11 +35,12 @@ const field = (key) => {
   return entry ? L(entry[0], entry[1]) : L('Der Wert', 'The value');
 };
 
+// Namen wie in der Auswahl und der Zeichnung (wall-editor.js wallAxisName), dazu der Name im Desktop-Fenster
 const AXES = {
-  toeL: ['Kipp L (Spornkante links)', 'tilt L (toe edge, left)'],
-  wallL: ['Wand L (Wandvorderkante)', 'wall L (front of wall)'],
-  wallR: ['Wand R (Wandrückseite)', 'wall R (back of wall)'],
-  heelR: ['Kipp R (Fersenkante rechts)', 'tilt R (heel edge, right)'],
+  toeL: ['„Sporn aussen“ (Kipp L)', '“toe, outer edge” (tilt L)'],
+  wallL: ['„Wand links“ (Wand L)', '“wall, left face” (wall L)'],
+  wallR: ['„Wand rechts“ (Wand R)', '“wall, right face” (wall R)'],
+  heelR: ['„Ferse aussen“ (Kipp R)', '“heel, outer edge” (tilt R)'],
 };
 const axis = (key) => {
   const entry = AXES[key];

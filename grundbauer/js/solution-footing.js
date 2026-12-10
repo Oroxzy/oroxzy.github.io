@@ -368,7 +368,7 @@ function biaxialHtml(ctx, ft, sigma) {
     ));
     const corners = bx.corners || {};
     out += res(line('\\sigma_{\\max}', `\\sigma \\cdot \\left(1 + ${formula}\\right)`, `${sigma} \\cdot (1 + ${uS})`, f.force(corners.max), 'kN/m^2', num(sigma) * (1 + num(uS))));
-    out += res(line('\\sigma_{\\min}', `\\sigma \\cdot \\left(1 - ${formula}\\right)`, `${sigma} \\cdot (1 - ${uS})`, f.force(corners.min), 'kN/m^2', Math.max(0, num(sigma) * (1 - num(uS)))));
+    out += res(line('\\sigma_{\\min}', `\\sigma \\cdot \\left(1 - \\left(${formula}\\right)\\right)`, `${sigma} \\cdot (1 - ${uS})`, f.force(corners.min), 'kN/m^2', Math.max(0, num(sigma) * (1 - num(uS)))));
     return out;
   }
   out += res(`${line(formula, '', numbers, uS, '', calc)} > 1`);

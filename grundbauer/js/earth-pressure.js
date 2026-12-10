@@ -408,7 +408,7 @@ export function computeEarthPressure(model, options = {}) {
         return ep;
       }
       passivePieces = splitAtGws(pas.items, gws);
-      if (model.passiveFromActive && mode !== 'sheetPile') warnings.push({ code: 'epPassiveFromActiveIgnored', params: {} });
+      if (model.passiveFromActive) warnings.push({ code: 'epPassiveFromActiveIgnored', params: {} });
     } else if (mode === 'sheetPile' || model.passiveFromActive) {
       passiveSource = 'active';
       // Schubnocke der Stützmauer: die passive Figur reicht tiefer als die aktive – das Profil bis dorthin stapeln

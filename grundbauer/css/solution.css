@@ -94,6 +94,8 @@
 .gb-partbar .gb-pb-item { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 0; padding: 3px 11px; border: 1px solid var(--line); border-radius: 999px; background: var(--card, #fff); color: var(--text); font-size: 12.5px; font-weight: 500; line-height: 1.5; white-space: nowrap; }
 .gb-partbar .gb-pb-item:hover { border-color: var(--accent); color: var(--accent); }
 .gb-partbar .gb-pb-item.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+/* hell: #2563eb auf #e8efff gibt 4.48 : 1, eine Stufe dunkler für ≥ 4.5 : 1 (Prüfrunde 10.12.2026) */
+html:not([data-theme="dark"]) .gb-partbar .gb-pb-item.on { color: #1d4ed8; }
 .gb-partbar .gb-pb-marks { display: inline-flex; gap: 2px; }
 .gb-partbar .gb-pb-marks > b { font-weight: 700; color: var(--gb-ok); }
 .gb-partbar .gb-pb-marks > b.is-bad { color: var(--red); }

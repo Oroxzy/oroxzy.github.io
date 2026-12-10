@@ -148,11 +148,23 @@ function footingGroup() {
   const fo = computeFooting(mo);
   checks.push(check(fo.errors.some((e) => e.code === 'ftResultantOutside') && so && so.ok && so.b > 2 * 0.7 && footOk(patched(mo, so.patch)).ok,
     `Streifen mit e_b = 0.70 m > b/2: Vorschlag b = ${so && so.b} m (Resultierende wieder in der Sohle, Grundbruch erfüllt)`));
-  // zu grosse Last: auch mit b = 100 m nicht
+  // zu grosse Last: auch mit b = 100 m nicht (weicher Ton; im Kies reichen 100 m für 10⁶ kN/m, η ≈ 0.71 – der Test
+  // hing bis zur Prüfrunde 10.12.2026 an 1.2·(100/1.2) > 100)
   const huge = clone(base);
   huge.footing.VG = 1e6;
+  huge.layers = [{ id: 0, side: 'active', h: 9, gamma: 18, phi: 0, c: 20, ME: null }];
   const sh = suggestFooting(sanitizeModel(huge), computeFooting);
-  checks.push(check(sh && !sh.ok && sh.patch === null, 'V_G = 10⁶ kN/m: auch mit b = 100 m nicht – kein Wert zum Übernehmen'));
+  const kies = clone(base);
+  kies.footing.VG = 1e6;
+  const sk = suggestFooting(sanitizeModel(kies), computeFooting);
+  checks.push(check(sh && !sh.ok && sh.patch === null && sk && sk.ok && sk.b < 100, `V_G = 10⁶ kN/m: im weichen Ton auch mit b = 100 m nicht (kein Wert zum Übernehmen), im Kies b = ${sk && sk.b} m`));
+  // Prüfrunde 10.12.2026: b0·(100/b0) darf nicht über 100 m rutschen; an der Grenze e = b/3 keine Stufe zu viel
+  const wide = sanitizeModel({ ...clone(base), layers: [{ id: 0, side: 'active', h: 2, gamma: 19, phi: 0, c: 30, ME: null }], gws: null, footing: { ...base.footing, shape: 'strip', b: 0.71, t: 1, VG: 6000, VQ: 0, eb: 0, el: 0, deltaR: 0, alpha: 0, beta: 0 } });
+  const sw = suggestFooting(wide, computeFooting);
+  checks.push(check(sw && sw.ok && sw.b > 60 && sw.b < 70, `b₀ = 0.71 m, nötig mehr als das 40-Fache: Vorschlag b = ${sw && sw.b} m (nicht „auch mit 100 m nicht“)`));
+  const edge = sanitizeModel({ ...clone(base), layers: [{ id: 0, side: 'active', h: 5, gamma: 20, phi: 35, c: 0, ME: 40 }], gws: null, footing: { ...base.footing, shape: 'strip', b: 2, t: 1, VG: 100, VQ: 0, eb: 0.8, el: 0, deltaR: 0, alpha: 0, beta: 0 } });
+  const se = suggestFooting(edge, computeFooting);
+  checks.push(check(se && se.ok && se.b === 2.4, `e_b = 0.80 m: Fuge bis zur Hälfte ab b = 3·e_b = 2.40 m (Vorschlag ${se && se.b} m)`));
   return { title: 'Lösungsvorschläge: Fundament breiter (suggestFooting)', checks };
 }
 

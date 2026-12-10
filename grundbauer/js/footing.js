@@ -88,7 +88,7 @@ export function footingInput(model) {
     [b, l] = [l, b];
     [eb, el] = [el, eb];
     swapped = true;
-    warnings.push({ code: 'ftSidesSwapped', params: { b, l } });
+    warnings.push({ code: 'ftSidesSwapped', params: { b, l, inclined: deltaR > 0 } });
   }
   return {
     input: { shape, strip, b, l, t, VG, VQ, eb, el, deltaR, alpha, beta, ...factors, zs, netPressure, q, gws, layers, swapped },
@@ -233,7 +233,7 @@ export function influenceK(a, b, z, k = K_POINT) {
 
 // Gauss-Legendre mit 10 Punkten
 const GL_X = [0.1488743389816312, 0.4333953941292472, 0.6794095682990244, 0.8650633666889845, 0.9739065285171717];
-const GL_W = [0.2955242247147529, 0.2692667143212650, 0.2190863625159820, 0.1494513491505806, 0.0666713443086881];
+const GL_W = [0.2955242247147529, 0.2692667193099963, 0.2190863625159820, 0.1494513491505806, 0.0666713443086881];
 function gauss(f, lo, hi) {
   const m = (lo + hi) / 2;
   const h = (hi - lo) / 2;
@@ -431,7 +431,8 @@ export function computeFooting(model) {
 
     // Gelände geneigt
     if (input.beta > 0) {
-      if (input.beta >= phiD - 1e-9) warn('ftSlopeSteep', { beta: input.beta, phiD });
+      // undrainiert (φ_d = 0) gilt g_c = 1 − β/147: kein „zu steil“ (Prüfrunde 10.12.2026)
+      if (phiD > 1e-9 && input.beta >= phiD - 1e-9) warn('ftSlopeSteep', { beta: input.beta, phiD });
       else warn('ftSlopeCheck', { beta: input.beta });
     }
 

@@ -832,6 +832,30 @@ export async function testGroups() {
       const cdCrown = make({ crownDrop: 20, crown: 30 });
       checks.push(check(cdCrown.r.ok && near(cdCrown.r.geometry.wallTop.right.y, 3.8, 1e-9) && near(cdCrown.r.geometry.terrainAtWall.right.y, 3.5, 1e-9) && near(cdCrown.r.geometry.terrainAtWall.left.y, 3.5, 1e-9),
         'Schräge Krone mit Überstand: ü gilt an der Erdseite, das Gelände bleibt auf h_W'));
+      // Wandneigung und schräge Krone: b_Wo gilt ab der Rückseite auf der Höhe der vorderen Ecke. Gleich dick bleibt ein
+      // Parallelogramm, die Kanten kreuzen sich nie (Prüfrunde 10.12.2026: vorher G_W bis 4.6-fach zu klein, ohne Meldung)
+      const leanSame = make({ bW: 30, bWtop: 30, crownDrop: 100 }, { alpha: 10 });
+      const hW = leanSame.m.wall.hW / 100;
+      checks.push(check(leanSame.r.ok && near(leanSame.r.bodies.wall.A, 0.3 * (hW - 1) + 0.5 * 0.3 * 1, 1e-9),
+        `Geneigte Wand, b_W = b_Wo, vorn 1 m tiefer: A_W = 0.30·${(hW - 1).toFixed(2)} + ½·0.30·1.00 m² (Parallelogramm + Kronendreieck)`));
+      const crossing = (P) => {
+        const o = (p, q, r) => { const v = (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x); return Math.abs(v) < 1e-9 ? 0 : Math.sign(v); };
+        const cut = (a1, a2, b1, b2) => o(a1, a2, b1) * o(a1, a2, b2) < 0 && o(b1, b2, a1) * o(b1, b2, a2) < 0;
+        return cut(P[0], P[1], P[2], P[3]) || cut(P[1], P[2], P[3], P[0]);
+      };
+      let shapes = 0;
+      let crossed = 0;
+      for (const alpha of [-30, -10, 0, 10, 30]) {
+        for (const bWtop of [0, 10, 30, 60]) {
+          for (const crownDrop of [-300, -100, -20, 20, 100, 250]) {
+            const s = make({ bW: 60, bWtop, crownDrop }, { alpha });
+            if (!s.r.ok) continue;
+            shapes += 1;
+            if (crossing(s.r.geometry.wall)) crossed += 1;
+          }
+        }
+      }
+      checks.push(check(shapes > 100 && crossed === 0, `Wandneigung × b_Wo × Kronengefälle: ${shapes} Wandformen, keine schneidet sich selbst`));
 
       // --- Prüfungen
       const bad = (wall, code, field) => {
@@ -1051,7 +1075,7 @@ export async function testGroups() {
     const en = ALL_MESSAGES.wallAxisFallback({ from: 'toeL', to: 'wallL' });
     setLanguage('de', { store: false });
     const de = ALL_MESSAGES.wallAxisFallback({ from: 'toeL', to: 'wallL' });
-    checks.push(check(/Kipp L/.test(de) && /Wand L/.test(de) && /tilt L/.test(en), 'Kippachsen-Namen wie im Desktop-Fenster (Kipp L, Wand L …)'));
+    checks.push(check(/Sporn aussen“ \(Kipp L\)/.test(de) && /Wand links“ \(Wand L\)/.test(de) && /toe, outer edge” \(tilt L\)/.test(en), 'Kippachsen-Namen wie in der Auswahl, dazu der Desktop-Name (Kipp L, Wand L …)'));
     groups.push({ title: 'Stützmauer: Meldungen DE/EN', checks });
   }
 

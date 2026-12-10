@@ -174,7 +174,7 @@ function hydraulicGroup() {
   h = hyd(sheetModel({ H: 5, gws: 3, T: 0 }, {}, [layer(0, 'active', 5, 20, 31)]));
   checks.push(check(near(h.treq, 3.56) && h.F === 0 && !h.ok, `Start mit T = 0: t_erf = 1.78·20/10 = 3.56 m (${f(h.treq)})`));
   h = hyd(sheetModel({ H: 5, gws: 3, T: 3 }, {}, [layer(0, 'active', 5, 10, 31)]));
-  checks.push(check(h.treqInfinite && h.treq === Infinity && h.length === Infinity && hasCode(h.warnings, 'spHydTreqInfinite') && hasCode(h.warnings, 'spHydWeightNonPositive'), 'γ = 10 → γ\' = 0: t_erf unendlich mit Hinweis'));
+  checks.push(check(h.treqInfinite && h.treq === Infinity && h.length === Infinity && hasCode(h.warnings, 'spHydTreqInfinite') && !hasCode(h.warnings, 'spHydWeightNonPositive') && !hasCode(h.warnings, 'spHydInsufficient'), 'γ = 10 → γ\' = 0: t_erf unendlich, nur ein Hinweis (kein „mindestens ∞ m“)'));
   h = hyd(sheetModel({ H: 5, gws: null }));
   checks.push(check(!h.needed && h.reason === 'noGroundwater' && h.ok, 'Kein Grundwasser: kein Nachweis nötig'));
   h = hyd(sheetModel({ H: 5, gws: 5 }));
@@ -232,7 +232,11 @@ function soilGroup() {
   const soil = kap8Soil(model, 7);
   checks.push(check(!soil.ok && soil.error.code === 'spLayered' && soil.error.params.side === 'passive', 'Passive Schicht mit anderem φ: abgelehnt'));
   model.passiveFromActive = true;
-  checks.push(check(kap8Soil(model, 7).ok, '„Passivprofil aus Aktivprofil“: aktives Profil gilt unter der Sohle'));
+  const kept = kap8Soil(model, 7);
+  checks.push(check(!kept.ok && kept.error.code === 'spLayered' && soilProfile(model, 7).layers[1].side === 'passive',
+    '„Passivprofil aus Aktivprofil“ mit eigenen passiven Schichten: die eigenen gelten weiter (wie Erddruck und Skizze)'));
+  model.layers = model.layers.filter((layer) => layer.side !== 'passive');
+  checks.push(check(kap8Soil(model, 7).ok && soilProfile(model, 7).layers.every((layer) => layer.side === 'active'), 'Ohne eigene passive Schichten: aktives Profil gilt unter der Sohle'));
   return { title: 'Spundwand Kap. 8: Boden und Voraussetzungen', checks };
 }
 
@@ -420,7 +424,9 @@ function fileGroup() {
   r = read(desktopFileText({ ...many, schicht_count: 32 }));
   checks.push(check(r.ok && r.model.layers.length === 30 && r.warnings.some((w) => w.code === 'spFileLayersTruncated' && w.params.count === 32 && w.params.max === 30), 'Mehr als 30 Schichten: gekürzt mit Hinweis'));
   r = read(desktopFileText({ stuetzwand_sohlenneigung: 5 }));
-  checks.push(check(r.ok && hasCode(r.warnings, 'spFileBaseInclinationIgnored'), 'Sohlneigung ausserhalb Stützmauer: Hinweis'));
+  checks.push(check(r.ok && r.model.wall.soleAngle === 5 && !hasCode(r.warnings, 'spFileBaseInclinationIgnored'), 'Sohlneigung ausserhalb Stützmauer, 0 … 20°: still für die verdeckte Mauer übernommen'));
+  r = read(desktopFileText({ stuetzwand_sohlenneigung: -3 }));
+  checks.push(check(r.ok && r.model.wall.soleAngle === 0 && hasCode(r.warnings, 'spFileBaseInclinationIgnored'), 'Sohlneigung ausserhalb Stützmauer, negativ: Hinweis'));
   // Stützmauer mit geneigter Sohle: 0 … 20° übernimmt das Web (mit Hinweis), negative und steilere Werte nicht
   const inclinedWall = (angle, more = {}) => read(desktopFileText({ stuetzmauer: true, stuetzwand_b_wand: 50, stuetzwand_b_wand_oben: 30, stuetzwand_h_wand: 300, stuetzwand_h_fundament_mitte: 60, stuetzwand_sohlenneigung: angle, ...more }));
   r = inclinedWall(5);
@@ -544,7 +550,7 @@ function messageGroup() {
     spCoefNeed: { anchored: false, case: 1, phi: 27.5, names: ['alpha', 'beta'] }, spCoefInvalid: { name: 'delta' },
     spCoefStale: { expected: 'verankert|Fall 3|phi 30', given: 'unverankert|Fall 1|phi 30' }, spCoefUnconfirmed: { expected: 'unverankert|Fall 2|phi 32.5' },
     spTargetInvalid: { depth: 7.488, reason: 'spLayered', layer: 2, side: 'active' }, spCaseChangesAtTgov: { case: 1, caseNew: 2, depth: 3.888 },
-    spTBelowGov: { T: 1, Tgov: 3.888 }, spDepthCaseChanged: { case: 1, caseNew: 2 },
+    spTBelowGov: { T: 1, Tgov: 3.888 }, spDepthCaseChanged: { case: 1, caseNew: 2, T: 3.89 },
     spHydInsufficient: { F: 1.375, Fmin: 1.78, T: 2.5, treq: 3.2364 }, spHydFminInvalid: { value: null },
     spFileMissingField: { name: 'wandhoehe' }, spFileLayersTruncated: { count: 32, max: 30 }, spFileBaseInclinationIgnored: { value: -3 }, spFileWallSoleTaken: { value: 5 }, spFileBaseInclinationRange: { value: -3, min: 0, max: 20 },
     spFileDesktopDefaults: { names: ['beta', 'delta'] }, spExportRejected: { reason: 'spFileRange', name: 'schicht_0_gamma' },

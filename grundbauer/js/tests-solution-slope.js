@@ -975,9 +975,11 @@ const FREE_TITLES = {
 // Schritte, die mit der freien Fläche anders sein dürfen: Iteration des Kreises (Stellen) und eigener Kreis (Vergleich)
 const FREE_OPEN = ['Iteration und Sicherheit', 'Iteration and factor of safety', 'Eigener Gleitkreis (Kontrolle)', 'Own slip circle (check)'];
 const minus = (text) => String(text).replace(/^-/, '−');
-// Ton mit φ = 0 (nur Kohäsion), frei gewählt: β = 30° gibt eine massgebende freie Fläche mit Hinweis slFreeCohesive,
-// β = 60° keine zulässige Fläche (sl.free = null, slFreeNone)
+// Ton mit φ = 0 (nur Kohäsion), frei gewählt: β = 30° gibt eine massgebende freie Fläche mit Hinweis slFreeCohesive.
+// Ohne zulässige Fläche (sl.free = null, slFreeNone): sehr steile Böschung β = 80°, φ 10°, c 40 (bis zur Prüfrunde
+// 10.12.2026 Ton β = 60° – mit den Startflächen nach Rankine und der ebenen Gleitfuge hat er jetzt eine Fläche)
 const clayModel = (angle) => bermModel({ H: 5 }, [bermLayer(0, 10, 18, 0, 26)], { angle, freeSurface: true });
+const noFreeModel = () => bermModel({ H: 6 }, [bermLayer(0, 50, 19, 10, 40)], { angle: 80, freeSurface: true });
 // expect: governs ('free' | 'circle'), cohesive (Hinweis slFreeCohesive), own (eigener Kreis dabei)
 const FREE_SOL_CASES = [
   { name: 'Spencer: boeschung-lehm', model: () => freeModel(exampleModel('boeschung-lehm')), expect: { cohesive: false } },
@@ -1416,12 +1418,12 @@ export async function testGroups() {
       handDone = true;
     }
   }
-  // echte Rechnung ohne zulässige Fläche: Ton mit φ = 0 unter β = 60°
-  const noneModel = clayModel(60);
+  // echte Rechnung ohne zulässige Fläche: β = 80°, φ 10°, c 40
+  const noneModel = noFreeModel();
   const noneSl = core.computeSlope(noneModel);
   const noneReal = Boolean(noneSl && noneSl.ok && noneSl.circle && noneSl.free === null);
-  freeGroup.push(check(noneReal, `Spencer: Ton mit φ = 0 unter β = 60° – keine zulässige freie Fläche (sl.free = ${noneSl ? JSON.stringify(noneSl.free === null ? null : typeof noneSl.free) : '?'})`));
-  if (noneReal) freeGroup.push(...freeNoneChecks('Spencer: Ton mit φ = 0 (H 5, c 26, γ 18, β 60°)', noneModel, noneSl));
+  freeGroup.push(check(noneReal, `Spencer: β = 80°, φ 10°, c 40 – keine zulässige freie Fläche (sl.free = ${noneSl ? JSON.stringify(noneSl.free === null ? null : typeof noneSl.free) : '?'})`));
+  if (noneReal) freeGroup.push(...freeNoneChecks('Spencer: β = 80° (H 6, φ 10°, c 40, γ 19)', noneModel, noneSl));
   freeGroup.push(check(governsSeen.has('free') && governsSeen.has('circle') && cohesiveSeen && handDone && noneReal,
     `Spencer: Fälle mit massgebender Fläche und massgebendem Kreis (${[...governsSeen].join(', ')}), mit Hinweis φ = 0, ohne Fläche (von Hand und gerechnet)`));
   groups.push({ title: 'Lösungsweg Böschung – freie Gleitfläche nach Spencer', checks: freeGroup });

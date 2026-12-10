@@ -67,7 +67,8 @@ const numIn = (v, pre, unit) => (Number.isFinite(v) ? ` (${pre}${fmt(v)}${unit})
 export const MODEL_MESSAGES = {
   valueRange: (p) => L(`Wert ausserhalb ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim(), `Value outside ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim()),
   valueNotNumber: (p) => L(`Keine Zahl – erlaubt ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim(), `Not a number – allowed ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim()),
-  noActiveLayer: () => L('Noch keine Bodenschicht auf der aktiven Seite.', 'No soil layer on the active side yet.'),
+  // Böschung und Fundament haben keine Seiten (sideless)
+  noActiveLayer: (p) => (p && p.sideless ? L('Noch keine Bodenschicht.', 'No soil layer yet.') : L('Noch keine Bodenschicht auf der aktiven Seite.', 'No soil layer on the active side yet.')),
   bermAboveCrest: (p) => L(`${bermNr(p, 'Berme')}muss unter der Krone liegen (z < H${numIs(p.H, ' m')})`, `${bermNr(p, 'Berm')}must lie below the crest (z < H${numIs(p.H, ' m')})`),
   bermOrder: (p) => L(`${bermNr(p, 'Berme')}muss höher liegen als die Berme darunter${numIn(p.below, 'z > ', ' m')}`, `${bermNr(p, 'Berm')}must lie higher than the berm below${numIn(p.below, 'z > ', ' m')}`),
   fileValuesReplaced: (p) => {

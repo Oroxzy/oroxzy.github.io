@@ -75,14 +75,15 @@ export function sheetPileCaseNear(H, T, gws) {
 
 // ---------- Bodenprofil bis zum Spundwandfuss ----------
 
-// Wie Desktop SpundwandBodenprofil: Aktive Schichten ab OK Gelände übereinander. Gibt es eigene passive Schichten (und
-// ist „Passivprofil aus Aktivprofil“ aus), enden die aktiven an der Sohle H und die passiven folgen ab H; sonst gilt
-// das aktive Profil auch unter der Sohle. Mit continueLast reicht die unterste Schicht bis zur verlangten Tiefe.
+// Wie Desktop SpundwandBodenprofil: Aktive Schichten ab OK Gelände übereinander. Gibt es eigene passive Schichten,
+// enden die aktiven an der Sohle H und die passiven folgen ab H; sonst gilt das aktive Profil auch unter der Sohle.
+// Eigene passive Schichten gehen auch mit „Passivprofil aus Aktivprofil“ vor, wie im Erddruck und in der Skizze
+// (Prüfrunde 10.12.2026: die Desktop-Regel liess Bemessung und Grundbruch mit anderem Boden rechnen als gezeichnet). Mit continueLast reicht die unterste Schicht bis zur verlangten Tiefe.
 // Liefert { layers: [ProfileLayer], ok, covered, depth }.
 export function soilProfile(model, depth) {
   const H = model.H;
   const active = activeLayers(model);
-  const passive = model.passiveFromActive ? [] : passiveLayers(model).filter((layer) => finite(layer.h) && layer.h > 0);
+  const passive = passiveLayers(model).filter((layer) => finite(layer.h) && layer.h > 0);
   const explicitPassive = passive.length > 0;
   const layers = [];
   const item = (layer, side, nr, top, bottom, enteredBottom) => ({
@@ -356,7 +357,10 @@ export function hydraulicFailure(model, ep = null) { // eslint-disable-line no-u
     }
   }
   res.length = res.treqInfinite ? Infinity : u + H + res.treq;
-  if (!res.ok) res.warnings.push({ code: 'spHydInsufficient', params: { F: res.F, Fmin: res.Fmin, T, treq: res.treq } });
+  // Ohne Boden mit γ′ > 0 unter der Sohle sagt spHydTreqInfinite alles: kein „mindestens ∞ m“ und kein zweiter Hinweis
+  // zur selben Ursache (Prüfrunde 10.12.2026)
+  if (res.treqInfinite) res.warnings = res.warnings.filter((w) => w.code !== 'spHydWeightNonPositive');
+  else if (!res.ok) res.warnings.push({ code: 'spHydInsufficient', params: { F: res.F, Fmin: res.Fmin, T, treq: res.treq } });
   return res;
 }
 
@@ -437,7 +441,6 @@ export function computeSheetPile(model, ep = null, opts = {}) { // eslint-disabl
   for (const layer of layers) {
     const side = layer.side === 'passive' ? 'passive' : 'active';
     counters[side] += 1;
-    if (side === 'passive' && model.passiveFromActive) continue;
     const bad = !(finite(layer.h) && layer.h > 0) || !(finite(layer.gamma) && layer.gamma > 0) || !(finite(layer.phi) && layer.phi > 0)
       || !(isEmpty(layer.c) || (finite(layer.c) && layer.c >= 0));
     if (bad) err('spLayerInvalid', { side, layer: counters[side] });

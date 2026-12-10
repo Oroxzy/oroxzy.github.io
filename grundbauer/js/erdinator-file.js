@@ -460,9 +460,14 @@ function modelFromProject(p, count) {
   wall.gammaC = num('gamma_c', 1.5);
   wall.influenceDepth = num('setzung_einflusstiefe', null);
   wall.Js = num('setzung_js', null);
+  // In anderen Modi gehört die Sohlneigung zur verdeckten Stützmauer: 0 … 20° still übernehmen wie schräge Krone und
+  // Schubnocke, damit die eigene Datei nichts verliert (Prüfrunde 10.12.2026); andere Werte mit Hinweis weglassen
   if (mode !== 'wall' && has(p, 'stuetzwand_sohlenneigung')) {
     const incline = doubleValue(p.stuetzwand_sohlenneigung);
-    if (incline !== null && Math.abs(incline) > 1e-6) warn('spFileBaseInclinationIgnored', { value: incline });
+    if (incline !== null && Math.abs(incline) > 1e-6) {
+      if (incline >= LIMITS.soleAngle[0] && incline <= LIMITS.soleAngle[1]) wall.soleAngle = incline;
+      else warn('spFileBaseInclinationIgnored', { value: incline });
+    }
   }
 
   let soil = soilOf(p);

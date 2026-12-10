@@ -138,7 +138,7 @@ async function textGroup() {
     const used = new Set([...html.matchAll(/data-l10n(?:-title|-aria|-placeholder|-alt)?="([^"]+)"/g)].map((m) => m[1]));
     const missing = [...used].filter((key) => !table[key]);
     checks.push(check(used.size > 60 && !missing.length, `index.html: alle ${used.size} data-l10n-Schlüssel stehen in UI_TEXTS${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`));
-    const unused = keys.filter((key) => !used.has(key) && !['pageTitle', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplitReset', 'epTitle', 'selfCheckHelpSlope', 'selfCheckHelpFooting'].includes(key));
+    const unused = keys.filter((key) => !used.has(key) && !['pageTitle', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplitReset', 'epTitle', 'selfCheckHelpSlope', 'selfCheckHelpFooting', 'figureAriaSlope', 'figureAriaFooting'].includes(key));
     checks.push(check(!unused.length, `UI_TEXTS: kein Text ohne Platz in index.html${unused.length ? ` – ${unused.join(', ')}` : ''}`));
     const head = html.slice(0, html.indexOf('</head>'));
     const at = (text) => head.indexOf(text);

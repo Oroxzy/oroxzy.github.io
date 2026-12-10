@@ -105,6 +105,12 @@
 .gb-form td.gb-val:has(> .gb-pair > .gb-ratio) { width: 160px; }
 .gb-form td.gb-val .gb-pair:has(> .gb-ratio) > label.cell span { min-width: 0; }
 @container gbin (max-width: 330px) { .gb-form td.gb-val:has(> .gb-pair > .gb-ratio) { width: auto; } }
+/* Prüfrunde 10.12.2026: Feld mit Auswahl daneben (q mit Kategorie Q1 …): am Handy blieben 28 px, „12.5“ war
+   abgeschnitten. Spalte wie bei der Neigung breiter, die Einheit nur so breit wie sie selbst. */
+.gb-form td.gb-val:has(> .gb-pair > select) { width: 160px; }
+.gb-form td.gb-val .gb-pair:has(> select) > label.cell { flex: 1 1 0; min-width: 0; }
+.gb-form td.gb-val .gb-pair:has(> select) > label.cell span { min-width: 0; }
+@container gbin (max-width: 330px) { .gb-form td.gb-val:has(> .gb-pair > select) { width: auto; } }
 /* … und die Zeile „Wasser“: Das Wort ist breiter als die 40 px der Symbolspalte */
 @container gbin (max-width: 330px) { .gb-form tr:has(> td.gb-val-wide) { grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; } }
 .gb-form tr + tr td { border-top: 1px solid var(--soft); }
@@ -114,11 +120,17 @@
 .inputs input[type="checkbox"] { accent-color: var(--accent); }
 /* K3: Häkchen in den Formularzeilen so gross wie in „Bodenschichten“, Text daneben ohne Umbruch, solange Platz ist */
 .gb-form td.gb-val label.check { white-space: nowrap; }
+/* … aber nicht, wenn die Karte schmal ist (Handy 375 px: „Kohäsion in der Sohle beim Gleiten ansetzen“ schob die
+   Tabelle über den Kartenrand, die Seite rollte quer; Prüfrunde 10.12.2026) */
+@container gbin (max-width: 420px) { .gb-form td.gb-val label.check { white-space: normal; } }
 .gb-form td.gb-val label.check input[type="checkbox"] { width: 18px; height: 18px; margin: 0; flex: none; }
 /* K2: Auswahllisten zeigen ihren Text ganz („Sporn aussen (Kipp L)“, „fine-grained (1.78)“): so breit wie nötig, höchstens
    die Karte; die Zeile gibt dafür der Beschreibung weniger Platz */
 .gb-form td.gb-val:has(> select) { width: auto; min-width: 138px; }
 .gb-form td.gb-val > select { width: auto; min-width: 100%; max-width: min(240px, 100%); }
+/* … aber höchstens gut die Hälfte der Eingabekarte (cqi: Breite von .inputs): am Handy (375 px, Karte 320 px) machten
+   „Kippachse“ und „Erddruck auf“ mit 240 px die Tabelle breiter als die Karte (Prüfrunde 10.12.2026) */
+.gb-form td.gb-val > select { max-width: min(240px, 55cqi); }
 /* Böschung „Wasser“: Auswahl über Beschreibung und Feld hinweg (td colspan=2). width 0 + min-width 100 %: Der längste
    Text bestimmt die Spaltenbreite nicht mehr – sonst würden die Beschreibungen daneben vierzeilig, und die Karte
    rollte bei 375 px quer. */

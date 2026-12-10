@@ -219,6 +219,8 @@ export const EDGE_CASES = [
   { name: 't = 0, tiefe Einflusstiefe', model: () => footingModel({ t: 0, b: 1, l: 1.2, zs: 25 }) },
   { name: 'langes Rechteck l/b = 8, Ausmitte in l', model: () => footingModel({ b: 1.5, l: 12, el: 1, zs: 4 }) },
   { name: 'steiler Sand φ = 42°, viel Platz rechts', model: () => footingModel({ shape: 'strip', layers: [layer(0, 20, 20, 42, 0, 80)], b: 1, t: 0.5 }) },
+  { name: 'Ausmitte nur in l, klaffende Fuge in l', model: () => footingModel({ b: 2, l: 3, el: 0.8, VG: 600, VQ: 0, zs: 4 }) },
+  { name: 'zweiachsig im Kern', model: () => footingModel({ b: 2.4, l: 3.2, eb: 0.2, el: 0.15, VG: 1400, VQ: 300 }) },
 ];
 
 // ---------------------------------------------------------------- Tests
@@ -387,6 +389,17 @@ export async function testGroups() {
       const { out, ft } = run(11);
       const all = allText(out);
       checks.push(check(ft.pressure.biaxial && !ft.pressure.biaxial.inCore && !/σ₁|σ₂|σ =|σmax/.test(all.replace(/σf = /, '')) && /Eckpressung nicht gerechnet/.test(all), 'zweiachsig ausserhalb des Kerns: keine Randpressung beschriftet, Hinweis'));
+    }
+    // Ausmitte in l (Prüfrunde 10.12.2026): klafft die Fuge in l, keine Figur im Schnitt b, Hinweis; im Kern zeigt
+    // die Figur den Schnitt durch die Mitte, mit Hinweis auf die Eckwerte der Karte
+    {
+      const gap = run(15);
+      const gapText = allText(gap.out);
+      const core = run(16);
+      const coreText = allText(core.out);
+      checks.push(check(gap.ft.ok && !/gb-ft-pressure/.test(gap.out.svg) && !/σ = 100/.test(gapText) && /klaffende Fuge in Richtung l/.test(gapText)
+        && core.ft.ok && /gb-ft-pressure/.test(core.out.svg) && /Schnitt durch die Mitte/.test(coreText),
+      'Ausmitte in l: mit klaffender Fuge keine Figur „σ = …“ im Schnitt b; im Kern Schnitt durch die Mitte mit Hinweis'));
     }
     // tiefe Einflusstiefe: Mass offen am unteren Rand
     {

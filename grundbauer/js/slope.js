@@ -621,6 +621,10 @@ function slipBody(geo, xc, yc, R, left, right, cut, detail, why = null) {
   const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
   const load = geo.load && isNum(geo.load.q) && geo.load.q > 0 ? geo.load : null;
   const tab = layerTable(layers);
+  // Auftrieb grösser als Gewicht geht nur mit Boden leichter als Wasser. Sonst ist U > W allein die Diskretisierung
+  // (W nach Simpson, u in der Mitte; unter dem Kreisbogen W − U ≈ −γ_w·b³/(24R)): kappen statt den Kreis verwerfen
+  // (Prüfrunde 10.12.2026: mit γ = 10 fiel fast jeder Kreis unter Wasser weg, F zu hoch oder kein Kreis)
+  const lighter = line !== null && layers.some((l) => isNum(l.gamma) && l.gamma < gw - 1e-9);
 
   const num = new Float64Array(m);
   const sinA = new Float64Array(m);
@@ -680,7 +684,7 @@ function slipBody(geo, xc, yc, R, left, right, cut, detail, why = null) {
     }
     const U = u * b;
     let eff = V - U;
-    if (eff < -1e-6) return fail(why, 'water');
+    if (lighter && eff < -1e-6) return fail(why, 'water');
     eff = Math.max(0, eff);
 
     const lay = layers[k];
@@ -1519,6 +1523,10 @@ function polySlices(geo, nodes, n, detail, why = null) {
   const gw = isNum(geo.gammaW) && geo.gammaW > 0 ? geo.gammaW : GAMMA_W;
   const load = geo.load && isNum(geo.load.q) && geo.load.q > 0 ? geo.load : null;
   const tab = layerTable(layers);
+  // Auftrieb grösser als Gewicht geht nur mit Boden leichter als Wasser. Sonst ist U > W allein die Diskretisierung
+  // (W nach Simpson, u in der Mitte; unter dem Kreisbogen W − U ≈ −γ_w·b³/(24R)): kappen statt den Kreis verwerfen
+  // (Prüfrunde 10.12.2026: mit γ = 10 fiel fast jeder Kreis unter Wasser weg, F zu hoch oder kein Kreis)
+  const lighter = line !== null && layers.some((l) => isNum(l.gamma) && l.gamma < gw - 1e-9);
 
   const d = {
     count: 0,
@@ -1578,7 +1586,7 @@ function polySlices(geo, nodes, n, detail, why = null) {
     }
     const U = u * b;
     let eff = V - U;
-    if (eff < -1e-6) return fail(why, 'water');
+    if (lighter && eff < -1e-6) return fail(why, 'water');
     eff = Math.max(0, eff);
 
     const lay = layers[k];
@@ -2461,7 +2469,10 @@ export function searchFreeSurface(geo, options = {}) {
   const ends = starts.map((start, order) => ({ ...descend(start, cfg.step * D, cfg.roughTol * D, byJanbu), kind: start.kind, order }));
   ends.sort((a, b) => a.F - b.F || a.order - b.order);
 
-  // 3. Feinsuche mit Spencer: beste Enden der Grobsuche, gesuchter Kreis, Flächen entlang der Schichtgrenzen
+  // 3. Feinsuche mit Spencer: beste Enden der Grobsuche und die Startflächen ausser weiteren Kreisen des Rasters
+  // (gesuchter Kreis, Schichtgrenzen, Rankine-Grenzwinkel, ebene Gleitfuge). Prüfrunde 10.12.2026: ohne Rankine und Keil fand die Feinsuche bei steilen
+  // bindigen Böschungen oft keine Fläche (slFreeNone) oder ein bis 16 % zu hohes F; kostet im Mittel etwa die Hälfte
+  // mehr Rechenzeit
   const candidates = [];
   const seen = new Set();
   const take = (c) => {
@@ -2472,7 +2483,7 @@ export function searchFreeSurface(geo, options = {}) {
   };
   ends.slice(0, Math.round(cfg.spencer)).forEach(take);
   starts.forEach((s, order) => {
-    if (s.kind === 'circle' || s.kind === 'layer') take({ ...s, order });
+    if (s.kind !== 'grid') take({ ...s, order });
   });
   const tuned = [];
   candidates.forEach((c, k) => {

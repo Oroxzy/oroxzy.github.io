@@ -263,6 +263,10 @@ function computeGroup() {
   const m4 = SAND_STRIP();
   m4.footing.beta = 28;
   checks.push(check(computeFooting(m4).warnings.some((w) => w.code === 'ftSlopeSteep'), 'β ≥ φ_d: Hinweis ftSlopeSteep'));
+  // undrainiert gilt g_c = 1 − β/147: Böschung prüfen, nicht „zu steil“ (Prüfrunde 10.12.2026)
+  const m5 = footingModel({ layers: [layer(0, 6, 18, 0, 40, 6)], footing: { shape: 'strip', b: 1.6, t: 0.8, VG: 220, VQ: 0, deltaR: 6, beta: 10 } });
+  const w5 = computeFooting(m5).warnings;
+  checks.push(check(w5.some((w) => w.code === 'ftSlopeCheck') && !w5.some((w) => w.code === 'ftSlopeSteep'), 'φ_d = 0 mit β = 10°: Hinweis Böschung prüfen, kein ftSlopeSteep'));
 
   // Undrainiert φ = 0
   const clay = footingModel({ layers: [layer(0, 8, 18, 0, 45, 6)], footing: { shape: 'rect', b: 1.5, l: 1.5, t: 1, VG: 300, VQ: 0 } });

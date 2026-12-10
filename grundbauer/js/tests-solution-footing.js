@@ -275,6 +275,7 @@ function contentChecks(runs) {
     checks.push(check(/^E_\{d,\\max\} = R_\{N,d\} = /m.test(tex('strip')) && !ft.strip.maxLoad.iterated, 'Höchstlast ohne Lastabhängigkeit: E_d,max = R_N,d'));
     // Sohldruck
     checks.push(check(/^\\sigma_\{\\max\} = /m.test(tex('biaxCore')) && /^\\sigma_\{\\min\} = /m.test(tex('biaxCore')) && !/^\\sigma_1 = /m.test(tex('biaxCore')), 'zweiachsig im Kern: Eckpressungen σ_max, σ_min, keine Randpressungen je Richtung'));
+    checks.push(check(/^\\sigma_\{\\min\} = \\sigma \\cdot \\left\(1 - \\left\(/m.test(tex('biaxCore')), 'σ_min zweiachsig: die Summe der Ausmitten steht in Klammern (Prüfrunde 10.12.2026)'));
     checks.push(check(!/\\sigma_\{\\max\}|\\sigma_1 = /.test(tex('biaxGap')) && /\\dfrac\{1\}\{9\}/.test(tex('biaxGap')) && verdictOf(stepOf('biaxGap', 'Sohlpressung')) === 'bad' && html.biaxGap.includes('kein Maximum'),
       'zweiachsig ausserhalb des Kerns: kein σ_max, Prüfung (e_b/b)² + (e_l/l)² ≤ 1/9 ✗, gekennzeichnet'));
     checks.push(check(/^a = \\dfrac\{b\}\{2\} - e_b = /m.test(tex('gapOk')) && /^b_\{\\text\{Druck\}\} = 3a = /m.test(tex('gapOk')) && /^\\sigma_2 = \\underline\{\\underline\{0/m.test(tex('gapOk')) && verdictOf(stepOf('gapOk', 'Sohlpressung')) === 'ok',

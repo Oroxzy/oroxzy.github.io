@@ -178,9 +178,13 @@ export const MESSAGES = {
   spCoefInvalid: (p) => L(
     `Der Beiwert ${GREEK[p.name] || s(p.name)} muss eine Zahl grösser als 0 sein (δ als Zahl bis 10 oder als Tausenderwert, z. B. 111).`,
     `Coefficient ${GREEK[p.name] || s(p.name)} must be a number greater than 0 (δ as a number up to 10 or as a per-mille value, e.g. 111).`),
-  spCoefStale: (p) => L(
-    `Die Beiwerte wurden für „${situationText(p.given)}“ eingegeben, jetzt gilt „${situationText(p.expected)}“. Bitte α, β (und δ) neu aus der Tabelle lesen und bestätigen.`,
-    `The coefficients were entered for “${situationText(p.given)}”, now “${situationText(p.expected)}” applies. Please read α, β (and δ) again from the table and confirm.`),
+  spCoefStale: (p) => {
+    const names = String(p.expected || '').startsWith('verankert') ? 'α, β und δ' : 'α und β';
+    const namesEn = String(p.expected || '').startsWith('verankert') ? 'α, β and δ' : 'α and β';
+    return L(
+      `Die Beiwerte wurden für „${situationText(p.given)}“ eingegeben, jetzt gilt „${situationText(p.expected)}“. Bitte ${names} für diese Situation prüfen oder neu eingeben und bestätigen.`,
+      `The coefficients were entered for “${situationText(p.given)}”, now “${situationText(p.expected)}” applies. Please check or re-enter ${namesEn} for this situation and confirm.`);
+  },
   spCoefUnconfirmed: (p) => L(
     `Bitte bestätigen, dass die eingegebenen Beiwerte für „${situationText(p.expected)}“ gelten.`,
     `Please confirm that the entered coefficients apply to “${situationText(p.expected)}”.`),
@@ -242,9 +246,11 @@ export const MESSAGES = {
   spDepthConvergence: () => L(
     'Die Einbindetiefe wurde nicht automatisch übernommen, weil sie sich nicht eindeutig einpendelt. Bitte Eingaben und Beiwerte prüfen.',
     'The embedment depth was not adopted automatically because it does not settle to a unique value. Please check the inputs and coefficients.'),
-  spDepthCaseChanged: (p) => L(
-    `Die Einbindetiefe wurde nicht übernommen: Mit der grösseren Tiefe gilt Fall ${s(p.caseNew)} statt Fall ${s(p.case)}. Bitte die Beiwerte für Fall ${s(p.caseNew)} eingeben.`,
-    `The embedment depth was not adopted: with the greater depth case ${s(p.caseNew)} applies instead of case ${s(p.case)}. Please enter the coefficients for case ${s(p.caseNew)}.`),
+  // Mit eingegebenen Beiwerten übernimmt der Knopf T_massg (aufgerundet) ohne Weiterrechnen; die Beiwerte des neuen
+  // Falls gibt der Nutzer danach ein (Prüfrunde 10.12.2026: vorher bot der Knopf die Tiefe an und lehnte dann ab)
+  spDepthCaseChanged: (p, o) => L(
+    `Einbindetiefe T = ${r(p.T, o)} m übernommen. Damit gilt Fall ${s(p.caseNew)} statt Fall ${s(p.case)}: bitte die Beiwerte für Fall ${s(p.caseNew)} eingeben.`,
+    `Embedment depth T = ${r(p.T, o)} m adopted. Case ${s(p.caseNew)} now applies instead of case ${s(p.case)}: please enter the coefficients for case ${s(p.caseNew)}.`),
   spDepthValidation: () => L(
     'Mit der grösseren Einbindetiefe ergibt sich keine gültige Bemessung; die Eingabe bleibt unverändert.',
     'The greater embedment depth does not give a valid design; the input remains unchanged.'),
