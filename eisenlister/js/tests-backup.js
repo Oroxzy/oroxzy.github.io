@@ -12,7 +12,6 @@ const project = (objekt, extra = {}) => {
   Object.assign(m.projekt, extra);
   return sanitizeModel(m);
 };
-const BPRO = ['BENDERPROLIST=1', 'Projekt=Alt', 'Count=1', '[Item]', 'Pos=1', 'Stk=2', 'Ds_mm=10', 'SegmentCount=1', 'Segment.0.L=1000', 'Segment.0.A=0', '[/Item]'].join('\r\n');
 
 export async function testGroups() {
   const checks = [];
@@ -47,7 +46,7 @@ export async function testGroups() {
   checks.push({ ok: marks[b.projekt.id].archiviert && marks[c.projekt.id].angeheftet && !marks[a.projekt.id] && Object.keys(backupMarks('kaputt')).length === 0, text: 'Sicherung: Archiv- und Anheft-Marken kommen mit' });
   checks.push({ ok: parseFile(text(back.get('Profil.eisenprofil')), 'Profil.eisenprofil').profile.verfasser === 'Ingenieurbüro', text: 'Sicherung: Profil dabei' });
   checks.push({ ok: backupName(new Date(2026, 11, 5, 9).getTime()) === 'Eisenlister-Sicherung 2026-12-05.zip', text: 'Sicherung: Dateiname mit Datum' });
-  checks.push({ ok: importKind('X.ZIP') === 'zip' && importKind('a.eisenliste') === 'datei' && importKind('a.bprolist') === 'datei' && importKind('bild.png') === '', text: 'Hineinziehen: .zip ist eine Sicherung, Bilder gehören nicht dazu' });
+  checks.push({ ok: importKind('X.ZIP') === 'zip' && importKind('a.eisenliste') === 'datei' && importKind('a.bprolist') === '' && importKind('bild.png') === '', text: 'Hineinziehen: .zip ist eine Sicherung, Bilder und fremde Formate (.bprolist) gehören nicht dazu' });
 
   // ---------- Import planen ----------
   const known = new Map();
@@ -78,17 +77,16 @@ export async function testGroups() {
     { name: 'ohne-datum.eisenliste', text: serializeModel(noDateOther) },
     { name: 'Profil.eisenprofil', text: serializeProfile(prof) },
     { name: 'kaputt.eisenliste', text: '{ kaputt' },
-    { name: 'alt.bprolist', text: BPRO },
     { name: 'neu-nochmals.eisenliste', text: serializeModel(brandNew, at('2026-12-02T00:00:00.000Z')) },
     { name: 'neu-spaeter.eisenliste', text: serializeModel(brandNewer, at('2026-12-03T00:00:00.000Z')) },
   ];
   const steps = await planImport(files, async (id) => known.get(id));
   const act = steps.map((s) => s.action).join(',');
-  checks.push({ ok: act === 'neu,gleich,ersetzen,ersetzen,aelter,kopie,profil,fehler,neu,gleich,ersetzen', text: `Import: neu, gleich, neuer, älter, ohne Datum, Profil, kaputt, BenderPro, doppelt (${act})` });
+  checks.push({ ok: act === 'neu,gleich,ersetzen,ersetzen,aelter,kopie,profil,fehler,gleich,ersetzen', text: `Import: neu, gleich, neuer, älter, ohne Datum, Profil, kaputt, doppelt (${act})` });
   checks.push({ ok: !steps[2].keepCopy && steps[3].keepCopy, text: 'Import: neuere Datei ersetzt; ein Browser-Stand, der in keiner Datei liegt, bleibt als Kopie' });
-  checks.push({ ok: steps[8].pruefen && !steps[0].pruefen && steps[7].error.length > 0 && steps[10].keepCopy === false, text: 'Import: BenderPro «bitte prüfen», Fehlertext bei kaputter Datei; derselbe Import zweimal: der spätere Stand gewinnt ohne Kopie' });
+  checks.push({ ok: steps[7].error.length > 0 && steps[9].keepCopy === false, text: 'Import: Fehlertext bei kaputter Datei; derselbe Import zweimal: der spätere Stand gewinnt ohne Kopie' });
   checks.push({
-    ok: importSummary(steps) === '2 importiert · 3 aktualisiert · 2 schon vorhanden · 1 im Browser neuer · 1 als Kopie · 1 Profil übersprungen · 1 nicht lesbar · 1 Browser-Stand als Kopie behalten',
+    ok: importSummary(steps) === '1 importiert · 3 aktualisiert · 2 schon vorhanden · 1 im Browser neuer · 1 als Kopie · 1 Profil übersprungen · 1 nicht lesbar · 1 Browser-Stand als Kopie behalten',
     text: `Import: ein Bericht in einer Zeile («${importSummary(steps)}»)`,
   });
   checks.push({ ok: importSummary([]) === 'nichts importiert', text: 'Import: leer' });

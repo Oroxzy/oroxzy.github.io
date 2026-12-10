@@ -14,7 +14,7 @@ const MODULES = [
   './tests-pruefrunde.js', // Fälle aus der Prüfrunde vom 05.12.2026
   './tests-share.js', // Teilen per Link
   './tests-sketch.js', // Skizzen (SVG)
-  './tests-files.js', // .eisenliste, .eisenprofil, Import .bprolist
+  './tests-files.js', // .eisenliste, .eisenprofil
   './tests-zip.js', // ZIP lesen/schreiben
   './tests-xlsx.js', // Excel aus Vorlage
   './tests-bvbs.js', // ABS-Datei (BVBS BF2D) und CSV

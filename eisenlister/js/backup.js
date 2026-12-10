@@ -104,16 +104,16 @@ export function backupTrashDates(text) {
 // liegt der Eintrag einer ZIP im Unterordner «Papierkorb/»? (auch eine Ebene tiefer, falls neu gepackt)
 export const inTrashDir = (path) => String(path).split('/').slice(0, -1).some((part) => part.toLowerCase() === TRASH_DIR.toLowerCase());
 
-// gehört die Datei zum Import? (.eisenliste, .eisenprofil, .bprolist, Sicherung .zip)
+// gehört die Datei zum Import? (.eisenliste, .eisenprofil, Sicherung .zip)
 export const importKind = (name) => {
   const n = String(name || '').toLowerCase();
   if (n.endsWith('.zip')) return 'zip';
-  if (n.endsWith(EXT_LIST) || n.endsWith(EXT_PROFILE) || n.endsWith('.bprolist') || n.endsWith('.json')) return 'datei';
+  if (n.endsWith(EXT_LIST) || n.endsWith(EXT_PROFILE) || n.endsWith('.json')) return 'datei';
   return '';
 };
 
 // Import planen. files: [{ name, text, handle? }] in der gewählten Reihenfolge; lookup(id) → Satz der Bibliothek
-// (oder undefined). Je Datei ein Schritt { name, action, model?, meta?, notes, error, handle, keepCopy, pruefen }:
+// (oder undefined). Je Datei ein Schritt { name, action, model?, meta?, notes, error, handle, keepCopy }:
 //   neu       Projekt gibt es hier nicht
 //   gleich    derselbe Inhalt ist schon da (überspringen)
 //   ersetzen  die Datei ist neuer als der Stand im Browser; keepCopy: der Browser-Stand liegt in keiner Datei und
@@ -128,7 +128,6 @@ export const importKind = (name) => {
 //   profil    ein Profil (.eisenprofil): nicht hier, sondern unter «Profil» laden
 //   fehler    nicht lesbar
 // Beim Ausführen kommen dazu: offen (in einem Tab offen, nicht ersetzt) und abgebrochen.
-// .bprolist (BenderPro) wird immer neu angelegt und bekommt pruefen = true («bitte prüfen»: Haken, Rollen).
 // contentKnown(key): gibt es ein Projekt mit diesem Inhalt (contentKey)? trashLookup(id): Eintrag im Papierkorb.
 // folderLookup(id): Projekt in einer Datei im Team-Ordner → { json (bereinigtes Modell), t (ms) } oder null
 export async function planImport(files, lookup, { contentKnown = null, trashLookup = null, folderLookup = null } = {}) {
@@ -138,7 +137,7 @@ export async function planImport(files, lookup, { contentKnown = null, trashLook
     try { return folderLookup ? await folderLookup(id) : null; } catch { return null; }
   };
   // zip: aus einer Sicherung – der Stand steht in keiner verknüpften Datei
-  const steps = files.map((f) => ({ name: f.name, action: 'fehler', model: null, meta: null, notes: [], error: '', handle: f.handle || null, keepCopy: false, pruefen: false, zip: Boolean(f.zip), trash: Boolean(f.trash) }));
+  const steps = files.map((f) => ({ name: f.name, action: 'fehler', model: null, meta: null, notes: [], error: '', handle: f.handle || null, keepCopy: false, zip: Boolean(f.zip), trash: Boolean(f.trash) }));
   // erst alle lebenden Projekte, danach der Papierkorb: ein Papierkorb-Eintrag ist nie der Vergleichsstand für ein
   // lebendes Projekt (steps[i] gehört weiter zu files[i])
   const order = [...files.keys()].sort((i, j) => steps[i].trash - steps[j].trash);
@@ -164,7 +163,6 @@ export async function planImport(files, lookup, { contentKnown = null, trashLook
     const model = result.model;
     step.model = model;
     step.meta = result.meta || null;
-    step.pruefen = /\.bprolist$/i.test(f.name) || /^\uFEFF?BENDERPROLIST=1/.test(String(f.text));
     const id = model.projekt.id;
     const json = JSON.stringify(model);
     const t = (result.meta && Date.parse(result.meta.gespeichert)) || 0;

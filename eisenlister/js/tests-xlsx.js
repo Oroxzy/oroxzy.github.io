@@ -117,7 +117,7 @@ export async function testGroups() {
   const lg = await fillTemplate(legacy, { header: {}, loops: { ROW: [{ POS: 7 }, { POS: 8 }] }, legacy: { fix: new Map([[12, { m: 24, kg: 21.31 }]]), bearb: new Map([[30, { m: 1, kg: 5.55 }]]) } });
   const lx = text(lg.files.get('xl/worksheets/sheet1.xml'));
   checks.push({ ok: cell(lx, 'B1') === 24 && cell(lx, 'C1') === 21.31, text: 'alte Vorlage: Ø 12 in Spalte A → Länge und Gewicht daneben' });
-  checks.push({ ok: cell(lx, 'H1') === '' && cell(lx, 'I1') === 'STAHL', text: 'Datum 30.11. ist kein Ø 30 mehr (Fehler aus BenderPro)' });
+  checks.push({ ok: cell(lx, 'H1') === '' && cell(lx, 'I1') === 'STAHL', text: 'Datum 30.11. in der Vorlage ist kein Ø 30' });
   checks.push({ ok: cell(lx, 'A2') === 7 && cell(lx, 'A3') === 8 && /<f>SUM\(B1:B1\)<\/f>/.test(lx) && /<c r="A4"><f>/.test(lx), text: 'geteilter Text mit {{#ROW}}: Schleife; Formel darunter verschoben, Inhalt unverändert' });
   const prefixed = book('<x:worksheet xmlns:x="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><x:sheetData><x:row r="1"><x:c r="A1" t="inlineStr"><x:is><x:t>{{#ROW}}{{STK}} Stk {{UNBEKANNT}}</x:t></x:is></x:c></x:row></x:sheetData></x:worksheet>');
   const px = await fillTemplate(prefixed, { header: {}, loops: { ROW: [{ STK: 4 }] } });

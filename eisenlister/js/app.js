@@ -3845,7 +3845,7 @@ async function openPicked() {
   try {
     [handle] = await window.showOpenFilePicker({
       id: 'eisenlister',
-      types: [{ description: 'Eisenliste, Profil, BenderPro-Liste', accept: { 'application/json': [EXT_LIST, EXT_PROFILE, '.json'], 'text/plain': ['.bprolist'] } }],
+      types: [{ description: 'Eisenliste, Profil', accept: { 'application/json': [EXT_LIST, EXT_PROFILE, '.json'] } }],
     });
   } catch (error) {
     if (error && error.name === 'AbortError') return;
@@ -4014,14 +4014,13 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
       return;
     }
     if (!(await confirmDraft())) return;
-    const fromBpro = file.name.toLowerCase().endsWith('.bprolist');
     const opened = sanitizeModel(result.model);
     const id = opened.projekt.id;
     const json = JSON.stringify(opened);
     // eine .eisenliste aus dem Dateidialog: Strg+S speichert danach in dieselbe Datei
-    const linked = handle && !fromBpro && file.name.toLowerCase().endsWith(EXT_LIST) ? handle : null;
+    const linked = handle && file.name.toLowerCase().endsWith(EXT_LIST) ? handle : null;
     // dasselbe Projekt liegt schon im Browser?
-    const known = fromBpro ? null : await kvGet(pKey(id));
+    const known = await kvGet(pKey(id));
     if (known && known.model) {
       // gleiche Projekt-id, aber im Browser mit einer anderen Datei verknüpft (Variante, Konfliktkopie)?
       let otherFile = null;
@@ -4073,13 +4072,9 @@ async function openFile(file, handle = null, { profileOnly = false, team: inTeam
     }
     // geändert: wann die Datei gespeichert wurde (meta) – die Änderungszeit der Datei ist oft die des Herunterladens
     const savedAt = (result.meta && Date.parse(result.meta.gespeichert)) || 0;
-    loadModel(opened, { saved: fromBpro ? null : json, file: linked, fileId: id, basis: linked ? json : null, geaendert: savedAt || file.lastModified || 0 });
-    if (fromBpro && result.notes.length) {
-      await askChoice({ title: 'BenderPro-Liste eingelesen – bitte prüfen', text: result.notes.join(' '), choices: [{ value: 'ok', label: 'OK', primary: true }] });
-    } else {
-      const by = inTeam && result.meta && result.meta.von ? ` (zuletzt gespeichert von ${result.meta.von}${result.meta.gespeichert ? `, ${timeText(result.meta.gespeichert)}` : ''})` : '';
-      toast([fromBpro ? 'BenderPro-Liste eingelesen.' : `Projekt geöffnet${by}.`, ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
-    }
+    loadModel(opened, { saved: json, file: linked, fileId: id, basis: linked ? json : null, geaendert: savedAt || file.lastModified || 0 });
+    const by = inTeam && result.meta && result.meta.von ? ` (zuletzt gespeichert von ${result.meta.von}${result.meta.gespeichert ? `, ${timeText(result.meta.gespeichert)}` : ''})` : '';
+    toast([`Projekt geöffnet${by}.`, ...result.notes].join(' '), result.notes.length ? 9000 : 3200);
   } catch (error) {
     toast(error && error.message ? error.message : 'Datei konnte nicht gelesen werden.', 6000);
   }
@@ -4986,7 +4981,7 @@ async function pickFiles() {
     handles = await window.showOpenFilePicker({
       id: 'eisenlister',
       multiple: true,
-      types: [{ description: 'Eisenliste, Sicherung, Profil, BenderPro-Liste', accept: { 'application/json': [EXT_LIST, EXT_PROFILE, '.json'], 'application/zip': ['.zip'], 'text/plain': ['.bprolist'] } }],
+      types: [{ description: 'Eisenliste, Sicherung, Profil', accept: { 'application/json': [EXT_LIST, EXT_PROFILE, '.json'], 'application/zip': ['.zip'] } }],
     });
   } catch (error) {
     if (error && error.name === 'AbortError') return null;

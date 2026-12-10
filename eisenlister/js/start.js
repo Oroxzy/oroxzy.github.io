@@ -709,10 +709,9 @@ export function createStartUi(d) {
           const t = (s.meta && Date.parse(s.meta.gespeichert)) || s.lastModified || Date.now();
           const asCopy = s.action === 'kopie';
           const model = asCopy ? copyModel(s.model, 'aus Import') : s.model;
-          // als Datei gesichert gilt nur, was aus einer Datei kommt: BenderPro-Listen sind keine .eisenliste, und ein Stand
-          // aus der Sicherung steht in keiner verknüpften Datei (ersetzt er einen Satz, bleiben dessen Datei-Angaben –
-          // dann heisst er «Änderungen im Browser»)
-          const inFile = !asCopy && !s.pruefen && !s.zip;
+          // als Datei gesichert gilt nur, was aus einer Datei kommt: ein Stand aus der Sicherung steht in keiner
+          // verknüpften Datei (ersetzt er einen Satz, bleiben dessen Datei-Angaben – dann heisst er «Änderungen im Browser»)
+          const inFile = !asCopy && !s.zip;
           const rec = makeRecord({ model, saved: inFile ? json : null, basis: inFile && s.handle ? json : null, geaendert: t, quelle: inFile ? 'datei' : 'browser' });
           const r = await d.putProject(model.projekt.id, rec, { replace: s.action === 'ersetzen', keepCopy: s.keepCopy, handle: inFile ? s.handle : null, fromBackup: s.zip });
           if (r === 'offen') s.action = 'offen';
@@ -746,7 +745,6 @@ export function createStartUi(d) {
     const lines = [];
     for (const s of steps) {
       if (WHY[s.action]) lines.push(`${s.name}: ${WHY[s.action](s)}`);
-      else if (s.pruefen) lines.push(`${s.name}: BenderPro-Liste – bitte prüfen (Haken, Biegerollen)`);
       if (s.kopieDa) lines.push(`${s.name}: ohne Datum und schon als Kopie «… (aus Import)» da – übersprungen`);
       if (s.action === 'papierkorb') lines.push(`${s.name}: lag beim Sichern im Papierkorb – wieder dort`);
       if (s.papierkorbDa) lines.push(`${s.name}: lag beim Sichern im Papierkorb; das Projekt gibt es hier schon – nicht übernommen`);

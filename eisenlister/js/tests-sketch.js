@@ -245,7 +245,7 @@ export function testGroups() {
     checks.push({ ok: lengthFromDrag(1234, { x: 1, y: 0 }, o, at(0.5)) === 1234 && lengthFromDrag(1234, { x: 1, y: 0 }, o, at(-2)) === 1230 && lengthFromDrag(1234, { x: 1, y: 0 }, o, at(10)) === 1240, text: 'Ziehen Länge: 1234 mm springt nie gegen die Zugrichtung (kleiner Zug vorwärts bleibt 1234, nicht 1230)' });
     const ray = (deg) => ({ x: Math.cos(-deg * Math.PI / 180), y: Math.sin(-deg * Math.PI / 180) });
     checks.push({ ok: angleFromDrag(o, { x: 1, y: 0 }, ray(51), { from: 50 }) === 50 && angleFromDrag(o, { x: 1, y: 0 }, ray(58), { from: 50 }) === 60 && angleFromDrag(o, { x: 1, y: 0 }, ray(51)) === 45, text: 'Ziehen Winkel: 50° wird beim Weiterdrehen 60°, nie 45° (ohne «from» wie bisher aufs Raster)' });
-    checks.push({ ok: angleFromDrag(o, { x: 1, y: 0 }, ray(158), { from: 160 }) === 160 && angleFromDrag(o, { x: 1, y: 0 }, ray(154), { from: 160 }) === 150, text: 'Ziehen Winkel: BenderPro-Haken 160° bleibt bei kleiner Gegendrehung, weiter gedreht 150°' });
+    checks.push({ ok: angleFromDrag(o, { x: 1, y: 0 }, ray(158), { from: 160 }) === 160 && angleFromDrag(o, { x: 1, y: 0 }, ray(154), { from: 160 }) === 150, text: 'Ziehen Winkel: Haken 160° (nicht auf dem Raster) bleibt bei kleiner Gegendrehung, weiter gedreht 150°' });
   }
   checks.push({ ok: lengthFromDrag(600, legDir, grabTip, grabTip) === 600 && lengthFromDrag(600, legDir, grabTip, { x: grabTip.x + legDir.x * 70 + 33, y: grabTip.y + legDir.y * 70 }) === 670 && lengthFromDrag(600, legDir, grabTip, { x: grabTip.x - legDir.x * 148, y: grabTip.y - legDir.y * 148 }) === 450, text: 'Ziehen Länge: am Griff vor dem Stabende angefasst bleibt die Länge stehen, 70 mm ziehen gibt 67 cm (quer zählt nicht)' });
   // Beschriftungen und Griffe überdecken sich auch bei den Formen mit Überdeckung nie
@@ -350,7 +350,7 @@ export function testGroups() {
   checks.push({ ok: c.includes('width="420"') && c.includes('>350<') && c.includes('>15<'), text: 'kompakt: 420 × 150, Masse in cm' });
   checks.push({ ok: compressLen(3800) === 1800 + 2000 * 0.18 && compressLen(50) === 120 && compressLen(900) === 900, text: 'lange Schenkel gestaucht, kurze verlängert' });
   const hk = compactSvg(toSchenkel(TEMPLATES.find((t) => t.id === 'haken1'), { A: 2000, H: 150, α: 135 }), 12, 'd3');
-  checks.push({ ok: (hk.match(/>135°</g) || []).length === 1, text: 'Hakenwinkel nur einmal beschriftet (Fehler aus BenderPro)' });
+  checks.push({ ok: (hk.match(/>135°</g) || []).length === 1, text: 'Hakenwinkel nur einmal beschriftet' });
   checks.push({ ok: compactSvg([{ L: 600, A: 90 }, { L: 600, A: 0 }], 20, 'd1').includes('>d1<'), text: 'Rolle ≠ d3 steht an der Form' });
   const bg = compactSvg(toSchenkel(TEMPLATES.find((x) => x.id === 'buegel135'), { A: 400, B: 250, H: 80 }), 8, 'd3');
   checks.push({ ok: (bg.match(/>135°</g) || []).length === 1 && (bg.match(/>8</g) || []).length === 1 && (bg.match(/>40</g) || []).length === 2, text: 'Bügel: Haken an derselben Ecke nur einmal beschriftet, Breite oben und unten' });
@@ -361,7 +361,7 @@ export function testGroups() {
   }
   checks.push({ ok: cmText(4250) === '425' && cmText(125) === '12.5' && cmText(0) === '0', text: 'Masszahlen in cm' });
   checks.push({ ok: readableAngle(170) === -10 && readableAngle(-100) === 80 && readableAngle(90) === 90, text: 'Text nie auf dem Kopf' });
-  checks.push({ ok: formText([{ L: 450, A: 90 }, { L: 150, A: 45 }, { L: 540, A: -90 }, { L: 500, A: 0 }]) === '45-15-54-50', text: 'Form als Text wie BenderPro: 45-15-54-50' });
+  checks.push({ ok: formText([{ L: 450, A: 90 }, { L: 150, A: 45 }, { L: 540, A: -90 }, { L: 500, A: 0 }]) === '45-15-54-50', text: 'Form als Text: 45-15-54-50' });
   const fv = fitView({ minX: 0, maxX: 100, minY: 0, maxY: 50 }, 200, 100, 0);
   checks.push({ ok: fv.k === 2, text: 'Einpassen: Massstab aus der knapperen Richtung' });
   {
