@@ -9,7 +9,7 @@ import { maxPressure, dinK1, dinTemperatureFactor, esK, riseRate, pressureProfil
 import { solveBeam } from './beam.js';
 import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES } from './formwork.js';
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
-import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, BRACE_FRAMES, refLoad, refLever } from './catalog.js';
+import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, BRACE_FRAMES, refLoad, refLever, frameEmax } from './catalog.js';
 import { defaultModel, normalizeModel, validate, toFile, fromFile, merge, syncCatalog } from './model.js';
 import { EXAMPLES, exampleModel } from './examples.js';
 import { computeAll, summaryHtml, sourcesHtml, messages } from './results.js';
@@ -374,10 +374,50 @@ export function coreGroups() {
       fm.system.brace.frame = 'doka-variabel-a';
       check(validate(fm).some((x) => x.path === 'system.brace.frame'), 'Variabel Typ A nur bis 3.25 m: Fehler bei H = 4.00 m');
       fm.system.brace.frame = 'peri-sb-ab';
+      check(validate(fm).some((x) => x.path === 'system.brace.frame' && /zu hoch/.test(x.text)), 'PERI SB-A + SB-B (h_d 4.89 m) bei H = 4.00 m: Bock zu hoch');
+      fm.system.brace.frame = 'peri-sb-bc';
       fm.pressure.method = 'hydro';
       const all = computeAll(fm);
       check(messages(fm, all).some((x) => /60 kN\/m²/.test(x.text)), 'PERI SB: Warnung über 60 kN/m²');
-      check(pressureSolution(fm, all.fw).includes('PERI SB-A + SB-B'), 'Lösungsweg nennt den Bock');
+      check(pressureSolution(fm, all.fw).includes('PERI SB-B + SB-C'), 'Lösungsweg nennt den Bock');
+      // PERI nach der Aufbauanleitung nachgezeichnet: Stapel wie Bild B2.01 (Oberkante 8.154 m), b aus der Zeichnung
+      {
+        const top = (id) => Math.max(...BRACE_FRAMES[id].shape.boxes.map((x) => x[3]));
+        eqv(top('peri-sb-a0abc'), 8.154, 'PERI SB-A0 + A + B + C: Oberkante wie Bild B2.01 (±5 mm)', 5e-3 / 8.154);
+        for (const [id, fr] of Object.entries(BRACE_FRAMES)) if (fr.shape) check(fr.shape.hd < fr.Hmax && fr.shape.rear > 0.5 && fr.shape.boxes.every((x) => x[0] < x[1] && x[2] < x[3]), `${id}: Umriss plausibel, h_d unter H_max`);
+        const fp = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+        fp.system.brace.frame = 'peri-sb-b';
+        syncCatalog(fp, 'system.brace.frame');
+        fp.system.brace.anchor = 'cast20';
+        const rp = computeAll(fp).fw;
+        check(fp.system.brace.b === 2.14 && rp.brace.hd === 2.902 && rp.brace.emax === null, 'PERI SB-B: b = 2.14 m und h_d = 2.902 m aus der Zeichnung, keine Tabellengrenze');
+        const sp = pressureSolution(fp, rp);
+        check(sp.includes('Abstand 35 cm') && sp.includes('TRIO/MAXIMO/DOMINO, X = 17 cm') && sp.includes('nicht frei zugänglich'), 'PERI: Lösungsweg mit Ankerabstand 35 cm (DW 20), Zeichnung und fehlender Tabelle');
+        const svgP = pressureFigure(fp, rp);
+        check(svgP.includes('sk-brace-shape') && !svgP.includes('NaN') && svgP.includes('X = 0.17'), 'Skizze PERI SB-B nach Zeichnung, X = 0.17');
+        check((frontFigure(fp, rp).match(/class="sk-anchor"/g) || []).length === 2 * rp.braceRow.n, 'Ansicht PERI: je Bock zwei Anker');
+        // MEVA STB 450: höher als die Schalung, gilt laut Tabelle ab 3.70 m; die Skizze zeigt ihn ganz
+        const fmv = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+        fmv.system.brace.frame = 'meva-stb450';
+        syncCatalog(fmv, 'system.brace.frame');
+        check(validate(fmv).length === 0, 'MEVA STB 450 bei H = 4.00 m (h_d 4.42 m über der Schalung): zulässig');
+        const rmv = computeAll(fmv).fw;
+        const svgM = pressureFigure(fmv, rmv);
+        const hM = +svgM.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/)[1];
+        const yMin = Math.min(...[...svgM.matchAll(/class="sk-post" x="[\d.]+" y="([\d.-]+)"/g)].map((x) => +x[1]));
+        check(yMin >= 0 && hM > 400 && rmv.brace.emax === 1.35, 'Skizze MEVA STB 450: Bock ganz im Bild, e höchstens 1.35 m');
+        fmv.pressure.H = 3.5;
+        check(validate(fmv).some((x) => x.path === 'system.brace.frame' && /ab H = 3.70/.test(x.text)), 'MEVA STB 450 bei H = 3.50 m: erst ab 3.70 m');
+        // MEVA STB 300: H = 3.30 m mit 50 kN/m² steht nicht in der Tabelle → kleinster Wert und Warnung
+        fmv.pressure.H = 3.3;
+        fmv.pressure.rate.v = 2;
+        fmv.system.gurts = [0.3, 1.3, 2.3, 3.0];
+        fmv.system.brace.frame = 'meva-stb300';
+        syncCatalog(fmv, 'system.brace.frame');
+        const allM = computeAll(fmv);
+        check(allM.fw && allM.fw.brace.outside && allM.fw.brace.emax === 1.25 && allM.fw.pressure.sigma > 50 && messages(fmv, allM).some((x) => /nicht in der Belastungstabelle/.test(x.text)), 'MEVA STB 300 bei H = 3.30 m und σ = 53 kN/m²: nicht in der Tabelle, e ≤ 1.25 m und Warnung');
+        check(frameEmax(BRACE_FRAMES['meva-stb300'], 3.0, 45) === 1.25 && frameEmax(BRACE_FRAMES['meva-stb300'], 2.75, 55) === 1.35 && frameEmax(BRACE_FRAMES['hb-sb325'], 3.0, 45) === 1.27, 'Tabellenzeilen: erste passende Zeile (MEVA 1.25/1.35, Hünnebeck 1.27)');
+      }
       // Doka-Bock mit Systemmassen: Skizze bemasst X und a ab der Betonfläche, Anker tritt in X aus
       const fd = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
       fd.system.brace.frame = 'doka-variabel-b';

@@ -2,7 +2,7 @@
 // Bauteilnachweise (Schalhaut, Träger, Gurt). Rechenkern ohne DOM.
 import { maxPressure, pressureProfile, profileResultants, riseRate, isFlowing, DIN_V_MAX, DIN_H_MAX } from './pressure.js';
 import { solveBeam } from './beam.js';
-import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES, frameEmax } from './catalog.js';
+import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow } from './catalog.js';
 
 // Ankerstäbe, Träger, Gurtprofile, Stützböcke und Dübel stehen im Herstellerkatalog (catalog.js)
 export { TIES };
@@ -186,6 +186,7 @@ export function computeFormwork(model) {
     const brace = resolveBrace(sys.brace);
     // Einflussbreite je Bock höchstens wie in der Belastungstabelle des Herstellers
     brace.emax = frameEmax(brace.frameData, H, out.pressure.sigma);
+    brace.outside = !!brace.emax && !frameRow(brace.frameData, H, out.pressure.sigma);
     out.brace = braceDesign(out.reactions, brace);
     if (out.brace.e < MIN_SPACING) return tooClose(out, sys.brace.anchor === 'custom' ? 'system.brace.anchorF' : 'system.brace.anchor', out.brace);
     out.braceRow = spreadPoints(out.length, out.brace.e);
@@ -288,7 +289,7 @@ export function braceDesign(reactions, brace) {
   if (anchor.U !== undefined) Object.assign(per, { U: anchor.U * e, UV: anchor.UV * e, UH: anchor.UH * e });
   if (anchor.press !== undefined) per.press = anchor.press * e;
   const above = reactions.filter((r) => r.s > hd + 1e-9).map((r) => r.name);
-  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, eCalc, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null, emax, limited: brace.spacingMode !== 'given' && !!emax && eCalc > emax + 1e-9 };
+  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, eCalc, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null, emax, outside: !!brace.outside, limited: brace.spacingMode !== 'given' && !!emax && eCalc > emax + 1e-9 };
 }
 
 // Bauteilnachweise. Einwirkung: σ mal γ_F (Bemessung), Durchbiegung mit dem charakteristischen Druck.

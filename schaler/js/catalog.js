@@ -28,6 +28,7 @@ export const DOCS = {
   hbH20: { name: 'Hünnebeck H 20 Grossflächenschalung, Aufbau- und Verwendungsanleitung', stand: '12/2018', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/H_20_wall_formwork/DE_H20_aufbauanleitung.pdf' },
   ulmaBeams: { name: 'ULMA Beams and Plywood (Katalog 10J092ENM)', stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://www.ulmaconstruction.com/en/ulma/media/products-catalogues/beams-and-plywood-catalogue/cat_beams-and-plywood_en.pdf/@@download/file_file/CAT_BEAMS%20and%20PLYWOOD_EN.pdf' },
   mevaSTB: { name: 'MEVA Stützbock STB – Belastungstabellen', stand: '11/2019', url: 'https://kenobi.meva.net/de-ch/wp-content/uploads/sites/29/2022/05/STB-Belastungstabelle-dt.pdf' },
+  mevaSTBauv: { name: 'MEVA Stützbock STB, Aufbau- und Verwendungsanleitung', stand: '11/2019', url: 'https://kenobi.meva.net/de-de/wp-content/uploads/sites/8/2022/01/stb-ava.pdf' },
   efcoFels: { name: 'EFCO/TILCA Felsanker mit Schalungsankergewinde, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/spreizdubel-dywidag-felsanker.html' },
   efcoIG15: { name: 'EFCO/TILCA IG 15 Betonankerhülse A2, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/tilca-dywidag-innengewindehulse-ig-15.html' },
   efcoED15: { name: 'EFCO/TILCA ED-DW15 Einschlaganker, Produktdatenblatt', stand: '04/2025', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/tilca-ed-dw-15-mit-dywidag-innengewindehulse-galvanisch-verzinkt.html' },
@@ -131,12 +132,14 @@ export function anchorCapacity(baseId, tie = null) {
 // Z_k und Abstützkraft V_k je Bock). Aus der Zeile rechnet die App den Hebelarm b = M/V_k zurück (Druckbild
 // hydrostatisch bis p, darüber konstant, γ = 25 kN/m³); h_d (Strebenanschluss) steht nur in den Zeichnungen.
 // geo: Systemmasse aus der Zeichnung des Herstellers [m], gemessen ab der Betonfläche: X = Austritt des Ankers aus
-// der Bodenplatte, a = Abstützung hinten. Nur für die Skizze; gerechnet wird mit dem Hebelarm b.
+// der Bodenplatte, a = Abstützung hinten, doc: Unterlage der Zeichnung, falls nicht die des Bocks. Nur für die Skizze;
+// gerechnet wird mit dem Hebelarm b.
 // emax: grösste Einflussbreite je Bock laut Belastungstabelle, erste passende Zeile { H, p (optional), e }.
 // shape: Umriss nachgezeichnet aus der Vektorzeichnung des Herstellers (Seite geo.page, massstäblich über das Mass a),
 // in m ab dem Austritt des Ankers aus der Platte: x nach hinten, z nach oben. Boxen [x vorn, x hinten, z unten,
 // z oben]; bars: Stäbe als Mittellinie Bolzen–Bolzen [x1, z1, x2, z2, Breite]; hd: Anschluss der (oberen) Strebe;
 // rear: Abstützung hinten; plate/rod: Superplatte und Stabende längs des Ankers ab dem Austritt.
+// gap: Abstand der beiden Anker je Bock [m], als Zahl oder je Stabdurchmesser (fehlt: nicht bemasst).
 const VARIABEL_A = {
   boxes: [[0.039, 0.17, 0, 2.512], [0.17, 2.181, 0.022, 0.122]],
   bars: [[0.211, 1.865, 1.645, 0.206, 0.07]],
@@ -152,38 +155,132 @@ const AL = {
   bars: [[-0.04, 1.884, 1.161, 0.342, 0.1], [0.274, 0.084, 1.1, 0.2, 0.1], [1.316, 0.25, 1.316, 0.03, 0.04]],
   hd: 1.884, rear: 1.316, plate: 0.4, rod: 0.64,
 };
+// PERI SB: Rahmen nach den Produktzeichnungen der Aufbauanleitung V2.0 (S. 85–86), je Rahmen in m ab Vorderkante
+// Pfosten (u) und Unterkante Untergurt (v; SB-C ab Fuss des Pfostens). Lage zum Anker nach Bild A3.05a (S. 24,
+// Rahmenschalung TRIO/MAXIMO/DOMINO: x = 17 cm, y = 31.5 cm bis Unterkante Untergurt; Pfosten 8 cm hinter dem
+// Austritt). Gestapelt wie in Bild B2.01 (S. 31, SB-A0 + A + B + C nachgemessen): je Ebene 1.99 m höher, SB-C auf
+// SB-B 2.666 m über dessen Untergurt. SB-C auf SB-A (1.867 m) aus den Bohrungen von SB-A, ohne Seitenansicht.
+// hd: oberer Anschluss der Hauptstrebe des obersten Rahmens. Hinten steht jeder Bock auf der Fussspindel TR 60 (S. 85).
+const PERI_EL = {
+  A0: { boxes: [[0, 0.121, -0.121, 1.856], [0.121, 3.172, 1.729, 1.85], [0.121, 4.112, 0, 0.095]], bars: [[3.064, 1.79, 4.061, 0.048, 0.097], [0.612, 0.048, 2.062, 1.79, 0.102], [2.062, 0.048, 3.066, 1.79, 0.103]], hd: 1.79, rear: 4.061 },
+  A: { boxes: [[0, 0.122, -0.122, 1.86], [0.122, 2.171, 1.728, 1.85], [0.122, 3.187, 0, 0.096]], bars: [[3.06, 0.048, 2.059, 1.789, 0.102], [0.606, 0.048, 2.064, 1.789, 0.101], [0.122, 0.615, 2.048, 1.728, 0.079]], hd: 1.789, rear: 3.06 },
+  B: { boxes: [[0, 0.117, -0.122, 2.659], [0.117, 0.661, 2.587, 2.75], [0.117, 2.12, 0, 0.097], [0.117, 1.454, 0.991, 1.073]], bars: [[2.061, 0.048, 0.599, 2.587, 0.105], [1.436, 1.032, 0.581, 0.048, 0.08], [0.645, 2.669, 0.117, 1.216, 0.079]], hd: 2.587, rear: 2.061 },
+  C: { boxes: [[0, 0.119, 0, 1.191]], bars: [[0.519, 0.047, 0.119, 0.737, 0.101]], hd: 0.737 },
+};
+const PERI_STEP = 1.99;
+const PERI_C = { A: 1.867, B: 2.666 };
+function periStack(names) {
+  const r3 = (x) => Math.round(x * 1000) / 1000;
+  const boxes = [];
+  const bars = [];
+  let v0 = 0;
+  let hd = 0;
+  names.forEach((n, i) => {
+    if (n === 'C') v0 += PERI_C[names[i - 1]] - PERI_STEP;
+    const el = PERI_EL[n];
+    const dz = 0.315 + v0;
+    for (const [a, b, c, d] of el.boxes) boxes.push([r3(a + 0.08), r3(b + 0.08), r3(c + dz), r3(d + dz)]);
+    for (const [x1, z1, x2, z2, w] of el.bars) bars.push([r3(x1 + 0.08), r3(z1 + dz), r3(x2 + 0.08), r3(z2 + dz), w]);
+    hd = r3(el.hd + dz);
+    v0 += PERI_STEP;
+  });
+  const rear = r3(PERI_EL[names[0]].rear + 0.08);
+  bars.push([rear, 0.315, rear, 0, 0.06]); // hintere Fussspindel TR 60 bis auf die Platte
+  return { boxes, bars, hd, rear, plate: 0.874, rod: 1.1 };
+}
+// PERI SB-2 nach Bild A3.06a (S. 24): x = 16 cm, y = 21 cm, Pfosten 20.8 cm hinter dem Austritt
+const PERI_SB2 = {
+  boxes: [[0.208, 0.335, 0.189, 4.864], [0.335, 2.878, 0.21, 0.328]],
+  bars: [[2.824, 0.269, 0.335, 4.645, 0.119], [0.335, 1.661, 1.829, 1.874, 0.101], [2.824, 0.21, 2.824, 0, 0.06]],
+  hd: 4.645, rear: 2.824, plate: 0.839, rod: 1.105,
+};
+const PERI_GEO = { X: 0.17, page: '24, 85', drawn: ['Rahmenschalung TRIO/MAXIMO/DOMINO, X = 17 cm', 'frame formwork TRIO/MAXIMO/DOMINO, X = 17 cm'] };
+// Anker je Bock beidseits der Bockachse: Abstand der beiden Anker [m] (PERI je nach Stab, S. 22–23)
+const PERI_GAP = { 15: 0.23, 20: 0.35, 26.5: 0.35 };
+// Hünnebeck: Umriss nach der Aufbauanleitung 02/2019 (325: S. 15, 500 und Unterteil 200: S. 14, zusammengesetzt S. 19),
+// Lage zum Anker nach S. 21/23 (Austritt des Ankers B = 4 bzw. 5 cm vor dem Pfosten, Spindel 8 bzw. 19 cm). Geschweisst: h_d, wo die
+// Achse der Aussenstrebe die Rückseite des Pfostens trifft. Mit Innendiagonalen, Knagge (Auflager des Ankerbarrens),
+// Spindeln und Fussplatten. X ist bei Hünnebeck nicht bemasst: gemessen in den massstäblichen Einsatzbildern (S. 16, 17, 19).
+const HB_325 = {
+  boxes: [[0.04, 0.139, 0.08, 2.806], [0.139, 1.515, 0.17, 0.35], [0.139, 0.304, 2.172, 2.329], [0.211, 0.329, 0, 0.012], [1.341, 1.459, 0, 0.012]],
+  bars: [[0.139, 2.327, 1.279, 0.35, 0.12], [0.27, 0.17, 0.27, 0, 0.04], [1.4, 0.17, 1.4, 0, 0.04], [0.139, 0.661, 0.451, 0.35, 0.1]],
+  hd: 2.327, rear: 1.4, plate: 0.786, rod: 1,
+};
+const HB_500 = {
+  boxes: [[0.05, 0.171, 0.19, 3.993], [0.171, 1.909, 0.211, 0.311], [0.171, 0.68, 2.382, 2.447], [0.171, 1.288, 1.306, 1.372], [0.05, 0.17, 0, 0.012], [1.878, 2.078, 0, 0.015]],
+  bars: [[0.171, 3.395, 1.973, 0.21, 0.091], [0.11, 0.19, 0.11, 0, 0.05], [1.978, 0.19, 1.978, 0, 0.05], [0.171, 1.413, 0.696, 2.355, 0.043], [1.304, 1.279, 0.512, 0.311, 0.042], [0.171, 0.542, 0.402, 0.311, 0.1]],
+  hd: 3.395, rear: 1.978, plate: 0.844, rod: 1,
+};
+const HB_500U = {
+  boxes: [[0.05, 0.209, 0.19, 2.189], [0.209, 3.023, 0.21, 0.35], [0.209, 1.966, 2.09, 2.189], [0.05, 0.171, 2.19, 5.993], [0.171, 1.909, 2.211, 2.311], [0.171, 0.68, 4.382, 4.447], [0.171, 1.288, 3.306, 3.372], [0.05, 0.17, 0, 0.012], [3.01, 3.21, 0, 0.015]],
+  bars: [[0.171, 5.395, 3.098, 0.21, 0.1], [0.11, 0.19, 0.11, 0, 0.05], [3.11, 0.19, 3.11, 0, 0.05], [1.967, 2.078, 0.609, 0.35, 0.034], [0.209, 0.579, 0.438, 0.35, 0.1], [0.171, 3.413, 0.696, 4.355, 0.043], [1.304, 3.279, 0.512, 2.311, 0.042], [0.171, 2.542, 0.402, 2.311, 0.1]],
+  hd: 5.395, rear: 3.11, plate: 0.898, rod: 1,
+};
+// MEVA STB: Umriss nach der Aufbau- und Verwendungsanleitung 11/2019 (STB 300: Abb. 23.1, STB 450: Abb. 25.1, beide
+// über Elementbreiten massstäblich und an Abb. 35.1/38.1 nachgeprüft; STB 300 plus: Abb. 18.2, Massstab aus Abb. 18.1,
+// Lage zum Anker aus Abb. 24.2, etwa ±2 %). STB 450 mit Riegeln und Innendiagonalen. Zwei Anker je Bock im Abstand
+// 23 cm (STB 300, 300 plus: M-Querausrichter 44, Abb. 34.1/34.2), beim STB 450 nicht bemasst.
+const MEVA_300 = {
+  boxes: [[-0.055, 0.022, 0, 3.07], [0.022, 1.817, 0.07, 0.15], [1.707, 1.807, 0.06, 0.211], [1.733, 1.782, 0, 0.06]],
+  bars: [[0.03, 2.049, 1.616, 0.158, 0.1], [0.022, 1.196, 0.746, 1.196, 0.045], [0.022, 0.324, 0.196, 0.15, 0.061]],
+  hd: 2.049, rear: 1.757, plate: 0.377, rod: 0.546,
+};
+const MEVA_300P = {
+  boxes: [[-0.02, 0.099, 0, 3.043], [0.099, 1.63, 0.153, 0.272], [1.652, 1.744, 0, 0.528]],
+  bars: [[0.114, 2.33, 1.545, 0.287, 0.1], [0.099, 0.754, 1.218, 0.754, 0.092], [0.099, 0.697, 0.525, 0.272, 0.109]],
+  hd: 2.33, rear: 1.698, plate: 0.72, rod: 0.85,
+};
+const MEVA_450 = {
+  boxes: [[-0.088, 0.008, 0, 4.55], [0.008, 1.021, 4.417, 4.55], [0.189, 2.255, 0.149, 0.27], [2.111, 2.22, 0, 0.737]],
+  bars: [[2.002, 0.279, 0.865, 4.417, 0.17], [0.008, 0.666, 0.404, 0.27, 0.12], [0.008, 2.55, 1.378, 2.55, 0.09], [0.008, 1.55, 1.653, 1.55, 0.09], [0.008, 3.55, 1.103, 3.55, 0.09], [0.055, 0.705, 1.595, 1.432, 0.09], [0.617, 0.271, 1.631, 1.299, 0.09]],
+  hd: 4.417, rear: 2.166, plate: 0.777, rod: 1.063,
+};
 export const BRACE_FRAMES = {
-  'doka-variabel-a': { name: ['Doka Abstützbock Variabel, Typ A', 'Doka brace frame Variabel, type A'], Hmax: 3.25, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', pmax: 50, emax: [{ H: 3.25, e: 1.25 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_A, ref: { p: 40, H: 3.25, e: 1.0, Z: 139, V: 69 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
-  'doka-variabel-b': { name: ['Doka Abstützbock Variabel, Typ B (aufgestockt)', 'Doka brace frame Variabel, type B (extended)'], Hmax: 4.0, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', pmax: 50, emax: [{ H: 3.5, p: 40, e: 1.25 }, { H: 3.25, e: 1.25 }, { H: 4.0, e: 1.0 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_B, ref: { p: 40, H: 4.0, e: 1.0, Z: 181, V: 116 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
-  'doka-universal-a': { name: ['Doka Abstützbock Universal F 4,50m, Typ A', 'Doka brace frame Universal F 4.50m, type A'], Hmax: 4.5, count: 2, angle: 45, doc: 'dokaUniversal', page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 4.5, e: 1.0, Z: 209, V: 150 } },
-  'doka-universal-b': { name: ['Doka Abstützbock Universal F 4,50m + F 1,50m, Typ B', 'Doka brace frame Universal F 4.50m + F 1.50m, type B'], Hmax: 6.0, count: 2, angle: 45, doc: 'dokaUniversal', page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 6.0, e: 1.0, Z: 294, V: 206 } },
-  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (frame formwork only)'], Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', page: 26, pmax: 40, emax: [{ H: 3.0, e: 0.9 }], geo: { X: 0.2, a: 1.57, page: 9, drawn: 'Frami Xlife, X = 17 cm, a = 154 cm' }, shape: AL, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
-  // MEVA STB: Belastungstabellen 11/2019, V = V2 (Auflager hinten); V1 (vorn) = H − V2 bei 45°
-  'meva-stb300': { name: 'MEVA STB 300', Hmax: 3.3, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-88', ref: { p: 60, H: 2.5, e: 1.25, Z: 137.89, V: 45.2, V1: 52.3 } },
-  'meva-stb300plus': { name: 'MEVA STB 300 plus', Hmax: 3.25, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-91', ref: { p: 60, H: 3.25, e: 1.25, Z: 217.44, V: 113.59, V1: 40.16 } },
-  'meva-stb450': { name: 'MEVA STB 450', Hmax: 5.2, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-98', ref: { p: 60, H: 5.2, e: 1.25, Z: 424.26, V: 287.71, V1: 12.29 } },
+  'doka-variabel-a': { name: ['Doka Abstützbock Variabel, Typ A', 'Doka brace frame Variabel, type A'], Hmax: 3.25, count: 2, angle: 45, doc: 'dokaVariabel', gap: 0.3, page: '12, 14', pmax: 50, emax: [{ H: 3.25, e: 1.25 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_A, ref: { p: 40, H: 3.25, e: 1.0, Z: 139, V: 69 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
+  'doka-variabel-b': { name: ['Doka Abstützbock Variabel, Typ B (aufgestockt)', 'Doka brace frame Variabel, type B (extended)'], Hmax: 4.0, count: 2, angle: 45, doc: 'dokaVariabel', gap: 0.3, page: '12, 14', pmax: 50, emax: [{ H: 3.5, p: 40, e: 1.25 }, { H: 3.25, e: 1.25 }, { H: 4.0, e: 1.0 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_B, ref: { p: 40, H: 4.0, e: 1.0, Z: 181, V: 116 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
+  'doka-universal-a': { name: ['Doka Abstützbock Universal F 4,50m, Typ A', 'Doka brace frame Universal F 4.50m, type A'], Hmax: 4.5, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 4.5, e: 1.0, Z: 209, V: 150 } },
+  'doka-universal-b': { name: ['Doka Abstützbock Universal F 4,50m + F 1,50m, Typ B', 'Doka brace frame Universal F 4.50m + F 1.50m, type B'], Hmax: 6.0, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 6.0, e: 1.0, Z: 294, V: 206 } },
+  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (frame formwork only)'], Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', gap: 0.3, page: 26, pmax: 40, emax: [{ H: 3.0, e: 0.9 }], geo: { X: 0.2, a: 1.57, page: 9, drawn: 'Frami Xlife, X = 17 cm, a = 154 cm' }, shape: AL, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
+  // MEVA STB: Belastungstabellen 11/2019, V = V2 (Auflager hinten); V1 (vorn) = H − V2 bei 45°. emax: Zeilen der Tabellen
+  // für e = 1.35 / 1.25 m (STB-88 … 100); Hmin: die Tabelle des STB 450 beginnt bei 3.70 m (er ist höher als die Schalung)
+  'meva-stb300': { name: 'MEVA STB 300', Hmax: 3.3, pmax: 68.75, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-88', gap: 0.23, emax: [{ H: 2.5, p: 62.5, e: 1.35 }, { H: 2.75, p: 60, e: 1.35 }, { H: 3, p: 40, e: 1.35 }, { H: 3.3, p: 30, e: 1.35 }, { H: 2.75, p: 68.75, e: 1.25 }, { H: 3, p: 50, e: 1.25 }, { H: 3.3, p: 40, e: 1.25 }], geo: { X: 0.15, doc: 'mevaSTBauv', page: 23, drawn: ['liegender Schalung (Rahmentiefe 12 cm), X = 15 cm', 'horizontal panels (frame depth 12 cm), X = 15 cm'] }, shape: MEVA_300, ref: { p: 60, H: 2.5, e: 1.25, Z: 137.89, V: 45.2, V1: 52.3 } },
+  'meva-stb300plus': { name: 'MEVA STB 300 plus', Hmax: 3.25, pmax: 60, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-91', gap: 0.23, emax: [{ H: 3.25, p: 60, e: 1.35 }], geo: { X: 0.15, doc: 'mevaSTBauv', page: '18, 24', drawn: ['liegender Schalung (Rahmentiefe 12 cm), X = 15 cm', 'horizontal panels (frame depth 12 cm), X = 15 cm'] }, shape: MEVA_300P, ref: { p: 60, H: 3.25, e: 1.25, Z: 217.44, V: 113.59, V1: 40.16 } },
+  'meva-stb450': { name: 'MEVA STB 450', Hmin: 3.7, Hmax: 5.2, pmax: 75, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-98', emax: [{ H: 4.9, p: 75, e: 1.35 }, { H: 5.2, p: 60, e: 1.35 }, { H: 5.2, p: 75, e: 1.25 }], geo: { X: 0.2, doc: 'mevaSTBauv', page: 25, drawn: ['liegender Schalung, X = 20 cm', 'horizontal panels, X = 20 cm'] }, shape: MEVA_450, ref: { p: 60, H: 5.2, e: 1.25, Z: 424.26, V: 287.71, V1: 12.29 } },
   // Hünnebeck: Lastangaben je m Wand (Z gesamt, V1 vorn, V2 hinten), Verankerungsaustritt unter 45°, bis 60 kN/m²
-  'hb-sb325': { name: 'Hünnebeck Stützbock 325', Hmax: 3.25, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 36, ref: { p: 40, H: 3.25, e: 1.0, Z: 138, V: 84, V1: 14 } },
-  'hb-sb500': { name: 'Hünnebeck Stützbock 500', Hmax: 5.0, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 37, ref: { p: 60, H: 5.0, e: 1.0, Z: 322, V: 226, V1: 2 } },
-  'hb-sb500u': { name: 'Hünnebeck Stützbock 500 mit SB-Unterteil 200', Hmax: 6.6, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 37, ref: { p: 40, H: 6.6, e: 1.0, Z: 328, V: 200, V1: 31 } },
+  'hb-sb325': { name: 'Hünnebeck Stützbock 325', Hmax: 3.25, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 36, emax: [{ H: 2.5, p: 40, e: 1.87 }, { H: 2.5, p: 50, e: 1.7 }, { H: 2.5, p: 60, e: 1.63 }, { H: 2.75, p: 40, e: 1.63 }, { H: 2.75, p: 50, e: 1.45 }, { H: 2.75, p: 60, e: 1.37 }, { H: 3, p: 40, e: 1.45 }, { H: 3, p: 50, e: 1.27 }, { H: 3, p: 60, e: 1.18 }, { H: 3.25, p: 40, e: 1.24 }, { H: 3.25, p: 50, e: 1.13 }, { H: 3.25, p: 60, e: 1.03 }], geo: { X: 0.1, page: '15, 16', drawn: ['MANTO liegend, X = 10 cm im Bild gemessen, da nicht bemasst', 'MANTO lying, X = 10 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_325, ref: { p: 40, H: 3.25, e: 1.0, Z: 138, V: 84, V1: 14 } },
+  'hb-sb500': { name: 'Hünnebeck Stützbock 500', Hmax: 5.0, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 37, emax: [{ H: 3.5, p: 40, e: 2.16 }, { H: 3.5, p: 50, e: 1.88 }, { H: 3.5, p: 60, e: 1.72 }, { H: 4, p: 40, e: 1.8 }, { H: 4, p: 50, e: 1.55 }, { H: 4, p: 60, e: 1.39 }, { H: 4.5, p: 40, e: 1.55 }, { H: 4.5, p: 50, e: 1.31 }, { H: 4.5, p: 60, e: 1.16 }, { H: 5, p: 40, e: 0.97 }, { H: 5, p: 50, e: 0.97 }, { H: 5, p: 60, e: 0.97 }], geo: { X: 0.29, page: '14, 17', drawn: ['Holzträgerschalung H 20, X = 29 cm im Bild gemessen, da nicht bemasst', 'H 20 timber beam formwork, X = 29 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_500, ref: { p: 60, H: 5.0, e: 1.0, Z: 322, V: 226, V1: 2 } },
+  'hb-sb500u': { name: 'Hünnebeck Stützbock 500 mit SB-Unterteil 200', Hmax: 6.6, pmax: 60, count: 2, angle: 45, doc: 'hbSB', page: 37, emax: [{ H: 5.5, p: 40, e: 1.74 }, { H: 5.5, p: 50, e: 1.45 }, { H: 5.5, p: 60, e: 1.27 }, { H: 6, p: 40, e: 1.56 }, { H: 6, p: 50, e: 1.3 }, { H: 6, p: 60, e: 1.13 }, { H: 6.6, p: 40, e: 0.97 }, { H: 6.6, p: 50, e: 0.97 }, { H: 6.6, p: 60, e: 0.97 }], geo: { X: 0.23, page: '14, 19', drawn: ['MANTO mit SB-Gurt 240, X = 23 cm im Bild gemessen, da nicht bemasst', 'MANTO with SB waler 240, X = 23 cm measured in the drawing, as it is not dimensioned'] }, shape: HB_500U, ref: { p: 40, H: 6.6, e: 1.0, Z: 328, V: 200, V1: 31 } },
   // PERI: Höhen nach der Montageanleitung V2.0 (S. 6), 60 kN/m² nach der Broschüre 09/2018 (S. 5); die
   // Belastungstabellen stehen in der „PERI Design Information Brace Frame SB“, die nicht frei abrufbar ist
-  'peri-sb-a': { name: 'PERI SB-A', Hmax: 3.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6 },
-  'peri-sb-b': { name: 'PERI SB-B', Hmax: 4.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6 },
-  'peri-sb-ac': { name: 'PERI SB-A + SB-C', Hmax: 4.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6 },
-  'peri-sb-bc': { name: 'PERI SB-B + SB-C', Hmax: 5.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6 },
-  'peri-sb-ab': { name: 'PERI SB-A + SB-B', Hmax: 6.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6 },
-  'peri-sb-abc': { name: 'PERI SB-A + SB-B + SB-C', Hmax: 6.75, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6 },
-  'peri-sb-a0abc': { name: 'PERI SB-A0 + SB-A + SB-B + SB-C', Hmax: 8.75, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6 },
-  'peri-sb-2': { name: 'PERI SB-2', Hmax: 6.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6 },
+  'peri-sb-a': { name: 'PERI SB-A', Hmax: 3.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['A']) },
+  'peri-sb-b': { name: 'PERI SB-B', Hmax: 4.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['B']) },
+  'peri-sb-ac': { name: 'PERI SB-A + SB-C', Hmax: 4.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['A', 'C']) },
+  'peri-sb-bc': { name: 'PERI SB-B + SB-C', Hmax: 5.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['B', 'C']) },
+  'peri-sb-ab': { name: 'PERI SB-A + SB-B', Hmax: 6.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['A', 'B']) },
+  'peri-sb-abc': { name: 'PERI SB-A + SB-B + SB-C', Hmax: 6.75, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['A', 'B', 'C']) },
+  'peri-sb-a0abc': { name: 'PERI SB-A0 + SB-A + SB-B + SB-C', Hmax: 8.75, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: PERI_GEO, shape: periStack(['A0', 'A', 'B', 'C']) },
+  'peri-sb-2': { name: 'PERI SB-2', Hmax: 6.0, pmax: 60, count: 2, angle: 45, doc: 'periSBauv', page: 6, gap: PERI_GAP, geo: { X: 0.16, page: 24, drawn: ['Rahmenschalung TRIO/MAXIMO/DOMINO, X = 16 cm', 'frame formwork TRIO/MAXIMO/DOMINO, X = 16 cm'] }, shape: PERI_SB2 },
 };
+
+// Abstand der beiden Anker je Bock [m]: eine Zahl oder je Stabdurchmesser d (null: keine Angabe)
+export function frameGap(frame, d) {
+  const g = frame && frame.gap;
+  if (typeof g === 'number') return g;
+  return g && d && g[d] ? g[d] : null;
+}
 
 // Druckbild der Belastungstabelle (hydrostatisch bis p, darüber konstant) je m: Resultierende F und Moment M um den Fuss
 // Grösste Einflussbreite je Bock laut Belastungstabelle bei Betonierhöhe H und Druck p (null: keine Angabe)
 export function frameEmax(frame, H, p) {
   if (!frame || !frame.emax) return null;
-  const row = frame.emax.find((x) => H <= x.H + 1e-9 && (x.p === undefined || p <= x.p + 1e-9));
-  return row ? row.e : frame.emax[frame.emax.length - 1].e;
+  const row = frameRow(frame, H, p);
+  return row ? row.e : Math.min(...frame.emax.map((x) => x.e));
+}
+
+// Zeile der Belastungstabelle für H und p (null: diese Kombination steht nicht in der Tabelle)
+export function frameRow(frame, H, p) {
+  if (!frame || !frame.emax) return null;
+  return frame.emax.find((x) => H <= x.H + 1e-9 && (x.p === undefined || p <= x.p + 1e-9)) || null;
 }
 
 export function refLoad({ p, H }, gamma = 25) {

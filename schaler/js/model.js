@@ -118,6 +118,8 @@ export function syncCatalog(m, changed = '') {
     br.count = frame.count;
     const lever = refLever(frame.ref);
     if (lever) br.b = Math.round(lever * 100) / 100;
+    // ohne Belastungstabelle (PERI): Abstand vom Austritt des Ankers bis zur Abstützung hinten aus der Zeichnung
+    else if (frame.shape) br.b = Math.round(frame.shape.rear * 100) / 100;
     if (frame.shape) br.hd = frame.shape.hd;
   }
   const base = ANCHOR_BASES[m.system.back.base];
@@ -229,8 +231,9 @@ export function validate(model) {
   } else {
     const frame = BRACE_FRAMES[s.brace.frame];
     if (frame && pos(p.H)) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax} m Betonierhöhe`, `According to the manufacturer this frame is for pour heights up to H = ${frame.Hmax} m`);
+    if (frame && frame.Hmin && pos(p.H)) need(p.H >= frame.Hmin - 1e-9, 'system.brace.frame', `Dieser Bock gilt laut Belastungstabelle erst ab H = ${frame.Hmin.toFixed(2)} m Betonierhöhe. Kleineren oder eigenen Bock wählen`, `According to the load table this frame applies from H = ${frame.Hmin.toFixed(2)} m pour height. Choose a smaller frame or your own`);
     if (!(frame && frame.shape)) need(pos(s.brace.hd) && s.brace.hd <= top + 1e-9, 'system.brace.hd', 'Strebenanschluss > 0 und höchstens die Schalungshöhe', 'Strut connection > 0 and at most the formwork height');
-    else if (pos(top)) need(frame.shape.hd <= top + 1e-9, 'system.brace.frame', `Bock zu hoch für diese Schalung: Die Strebe greift bei h_d = ${frame.shape.hd.toFixed(2)} m an, die Schalung ist ${top.toFixed(2)} m hoch. Kleineren oder eigenen Bock wählen`, `Frame too tall for this formwork: the strut connects at h_d = ${frame.shape.hd.toFixed(2)} m, the formwork is ${top.toFixed(2)} m high. Choose a smaller frame or your own`);
+    else if (pos(top) && !frame.Hmin) need(frame.shape.hd <= top + 1e-9, 'system.brace.frame', `Bock zu hoch für diese Schalung: Die Strebe greift bei h_d = ${frame.shape.hd.toFixed(2)} m an, die Schalung ist ${top.toFixed(2)} m hoch. Kleineren oder eigenen Bock wählen`, `Frame too tall for this formwork: the strut connects at h_d = ${frame.shape.hd.toFixed(2)} m, the formwork is ${top.toFixed(2)} m high. Choose a smaller frame or your own`);
     need(pos(s.brace.b), 'system.brace.b', 'Fussabstand > 0 eingeben', 'Enter a base length > 0');
     if (s.brace.anchor === 'custom') need(pos(s.brace.anchorF), 'system.brace.anchorF', 'Tragkraft des Ankers > 0 eingeben', 'Enter an anchor capacity > 0');
     else need(Number.isInteger(s.brace.count) && s.brace.count >= 1 && s.brace.count <= 8, 'system.brace.count', 'Anzahl Anker: ganze Zahl von 1 bis 8', 'Number of anchors: whole number from 1 to 8');

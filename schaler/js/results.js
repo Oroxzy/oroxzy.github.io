@@ -114,6 +114,8 @@ export function messages(model, all) {
     const src = fr ? ` (${nm(fr.name)}, Belastungstabelle S. ${fr.page})` : '';
     const srcEn = fr ? ` (${nm(fr.name)}, load table p. ${fr.page})` : '';
     if (bd.limited) out.push({ kind: 'note', text: L(`Bockabstand auf e = ${f(bd.e)} m begrenzt: grösste Einflussbreite in der Tabelle des Herstellers${src}. Die Anker hätten e = ${f(bd.eReq)} m erlaubt.`, `Frame spacing limited to e = ${f(bd.e)} m: largest influence width in the manufacturer’s table${srcEn}. The anchors would allow e = ${f(bd.eReq)} m.`) });
+    const overP = fr && fr.pmax && all.fw.pressure.sigma > fr.pmax + 1e-9;
+    if (bd.outside && !overP) out.push({ kind: 'warn', text: L(`H = ${f(all.fw.H)} m mit σ_max = ${f(all.fw.pressure.sigma)} kN/m² steht nicht in der Belastungstabelle${src}. Die Einflussbreite ist auf den kleinsten Wert der Tabelle begrenzt (e ≤ ${f(bd.emax)} m); den Einsatz mit dem Hersteller klären.`, `H = ${f(all.fw.H)} m with σ_max = ${f(all.fw.pressure.sigma)} kN/m² is not in the load table${srcEn}. The influence width is limited to the smallest value in the table (e ≤ ${f(bd.emax)} m); check the use with the manufacturer.`) });
     if (bd.emax && bd.mode === 'given' && bd.e > bd.emax + 1e-9) out.push({ kind: 'warn', text: L(`e = ${f(bd.e)} m > ${f(bd.emax)} m: Der Hersteller gibt für diesen Bock höchstens ${f(bd.emax)} m Einflussbreite an${src}.`, `e = ${f(bd.e)} m > ${f(bd.emax)} m: the manufacturer allows at most ${f(bd.emax)} m influence width for this frame${srcEn}.`) });
     if (bd.mode === 'calc' && bd.e < 0.75 - 1e-9) {
       const per = bd.anchor.FA * 1.0;

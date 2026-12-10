@@ -13,7 +13,7 @@ import { dimLine, dimSlash, extLine, DIM_STYLE } from '../shared/dimension.js';
 import { L } from './i18n.js';
 import { pressureAt } from './pressure.js';
 import { COLUMN_TIE_CLEAR, spreadPoints } from './formwork.js';
-import { BEAMS, TIES, walerSection, nm } from './catalog.js';
+import { BEAMS, TIES, walerSection, nm, frameGap } from './catalog.js';
 
 const C = {
   beam: '#1f2933',
@@ -237,13 +237,15 @@ export function pressureFigure(model, r) {
   const column = plan.kind === 'column';
   const br = single ? r.brace : null;
   const Hpx = 360;
-  const top = 44;
-  // Massstab: Schalungshöhe auf 360 px, bei niedrigen Wänden höchstens 240 px/m (sonst wüchsen Anker und Bock aus dem Bild)
-  const scaleY = Math.min(Hpx / r.top, 240);
   // Bock aus dem Katalog mit Systemmassen (X, a ab Betonfläche): zwei Masslinien unter der Bodenplatte; mit Umriss
   // aus der Zeichnung des Herstellers (shape) massstäblich nachgezeichnet
   const geoF = br && br.frame && br.frame.geo ? br.frame.geo : null;
   const shp = br && br.frame && br.frame.shape && geoF && geoF.X !== undefined ? br.frame.shape : null;
+  // Bock höher als die Schalung (MEVA STB 450 ab 3.70 m): ganz zeigen, das Bild wächst nach oben
+  const zDraw = Math.max(r.top, shp ? Math.max(...shp.boxes.map((b) => b[3]), ...shp.bars.flatMap((b) => [b[1], b[3]])) : 0);
+  // Massstab: Schalungshöhe auf 360 px, bei niedrigen Wänden höchstens 240 px/m (sonst wüchsen Anker und Bock aus dem Bild)
+  const scaleY = Math.min(Hpx / zDraw, 240);
+  const top = 44 + (zDraw - r.top) * scaleY;
   // Bodenplatte so dick, dass der schräge Anker darin Platz hat
   const embed = br && br.anchor && br.anchor.inclined ? anchorKind(br.cap ? br.cap.base : null) : null;
   const SLAB = Math.max(26, embed ? Math.ceil(embed.len * Math.sin((br.anchor.phi * Math.PI) / 180) * scaleY + 10) : 26);
@@ -352,8 +354,7 @@ export function pressureFigure(model, r) {
       // Bock nach der Zeichnung des Herstellers, massstäblich: Austritt des Ankers in X ab der Betonfläche
       xE = xc1 + geoF.X * scaleY;
       const PX = (x) => xE + x * scaleY;
-      const zCap = r.top + 10 / scaleY; // höher als die Schalung: oben knapp über dem Bildrand abgeschnitten
-      const PZ = (z) => Y(Math.min(z, zCap));
+      const PZ = (z) => Y(z);
       s += `<g class="sk-brace-h sk-brace-shape">${shapeSvg(shp, PX, PZ, scaleY)}</g>`;
       const xMaxM = Math.max(...shp.boxes.map((b) => b[1]), ...shp.bars.flatMap((b) => [b[0], b[2]]));
       xBack = PX(xMaxM);
@@ -756,12 +757,13 @@ export function frontFigure(model, r) {
   // Stützböcke vor den Gurten: von aussen gesehen Schalhaut, Träger, Gurt (Longarine), aussen daran der Bock
   if (single && r.braceRow) {
     // Bock so hoch wie in der Zeichnung des Herstellers (höchstens bis zur Oberkante der Schalung); Anker je Bock
-    // im Abstand 0.30 m (Doka: 15 cm beidseits der Bockachse)
+    // im Abstand nach dem Hersteller (Doka 0.30 m, PERI je nach Stab), sonst 0.30 m
     const br = r.brace;
     const shp = br && br.frame && br.frame.shape ? br.frame.shape : null;
     const zTop = shp ? Math.min(Ht, Math.max(...shp.boxes.map((b) => b[3]))) : Ht;
     const nA = br && br.count ? br.count : 1;
-    const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * 0.3);
+    const gapA = frameGap(br && br.frame, br && br.cap && br.cap.base ? br.cap.base.d : null) || 0.3;
+    const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * gapA);
     for (const x of r.braceRow.xs) {
       if (X(x) === null) continue;
       s += `<rect class="sk-post" x="${r1(X(x) - 4)}" y="${r1(Y(zTop))}" width="8" height="${r1(y0 - Y(zTop))}" fill="${C.brace}" stroke="${HC.steelLine}" stroke-width="1"/>`;
