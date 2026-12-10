@@ -19,7 +19,7 @@
       "Spundwandnachweis je Meter Wand: Larssen- und Z-Profile von Hirnböck und Hoesch, dazu Kanaldielen und Leichtprofile",
       "Stützennachweis auf Knicken in Stahl (Knicklinien, Seiten der SZS C4 zum Nachschlagen) und Holz",
       "Vermassung wie im Bauplan, Zeichnen im Massstab, Bild speichern",
-      "Deutsch und Englisch, Dark Mode, Druck und PDF, Link teilen, Speichern und Öffnen (.bmxj)"
+      "Deutsch und Englisch, Dark Mode, Druck und PDF, Link teilen, Speichern und Öffnen (.json)"
     ],
     "inputs": [
       "Trägerlänge, E, I und A oder ein Profil",
@@ -62,7 +62,7 @@
         "Sheet pile wall design per metre of wall: Larssen and Z-profiles from Hirnböck and Hoesch, plus trench sheets and lightweight profiles",
         "Column buckling check in steel (buckling curves, pages of SZS C4 for reference) and timber",
         "Dimensioning like in a construction drawing, drawing to scale, save as image",
-        "German and English, dark mode, print and PDF, share link, save and open (.bmxj)"
+        "German and English, dark mode, print and PDF, share link, save and open (.json)"
       ],
       "inputs": [
         "Beam length, E, I and A or a profile",
@@ -106,7 +106,7 @@
       "Krafteck je Knoten und Cremonaplan für das ganze Fachwerk im Kräftemassstab",
       "Drei Stufen: Übersicht, Prüfung und Erklärt mit „Warum?“-Hinweisen; „Eigene Lösung prüfen“ verdeckt die Lösung",
       "22 Beispiele: Fachwerkträger (Trapez, Sichel, Parallelgurt), einfache Systeme, kleine Fachwerke und Kragfachwerke an der Wand",
-      "Fachwerke als Datei speichern und wieder öffnen (.bb2d oder .json)",
+      "Fachwerke als Datei speichern und wieder öffnen (.json)",
       "Deutsch und Englisch, Dark Mode, Druck und PDF, Bild als PNG oder SVG, Link teilen"
     ],
     "inputs": [
@@ -129,7 +129,7 @@
     "notes": "Fachwerker ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
     "languages": ["de", "en"],
     "en": {
-      "description": "Plane trusses right in the browser: enter nodes, bars, supports and loads in tables or draw them in the sketch. Fachwerker calculates support reactions and bar forces (tension and compression), detects zero-force bars, unstable and statically indeterminate systems and shows the solution step by step as in a hand calculation – with substitution, with Cramer’s rule or with the method of sections. Plus a force polygon for each node and a Cremona diagram to scale, “check your own solution”, 22 examples, saving as a file (.bb2d or .json), German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "description": "Plane trusses right in the browser: enter nodes, bars, supports and loads in tables or draw them in the sketch. Fachwerker calculates support reactions and bar forces (tension and compression), detects zero-force bars, unstable and statically indeterminate systems and shows the solution step by step as in a hand calculation – with substitution, with Cramer’s rule or with the method of sections. Plus a force polygon for each node and a Cremona diagram to scale, “check your own solution”, 22 examples, saving as a file (.json), German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
       "card": {
         "line": "For plane trusses with worked solutions",
         "system": [
@@ -150,7 +150,7 @@
         "Force polygon for each node and Cremona diagram for the whole truss to a force scale",
         "Three levels: overview, exam and explained with “Why?” hints; “check your own solution” hides the solution",
         "22 examples: truss girders (trapezoidal, crescent, parallel chord), simple systems, small trusses and cantilever trusses on a wall",
-        "Save trusses as a file and open them again (.bb2d or .json)",
+        "Save trusses as a file and open them again (.json)",
         "German and English, dark mode, print and PDF, image as PNG or SVG, share link"
       ],
       "inputs": [
@@ -197,7 +197,7 @@
       "Drei Stufen im Lösungsweg: Übersicht, Prüfung und Erklärt; „Eigene Lösung prüfen“ verdeckt die Ergebnisse",
       "23 Beispiele von der Kellerwand über die verankerte Spundwand und die Böschung mit Hangwasser, Berme oder weicher Schicht bis zum Fundament auf weichem Ton",
       "Aufgabe aus Foto: Aufgabenblatt oder Skizze fotografieren, Berechnung, Schichten, Masse und Lasten werden übernommen",
-      "Aufgaben als Datei speichern und wieder öffnen (.json oder .erdinator), Link teilen, zuletzt bearbeitete Aufgaben, Rückgängig",
+      "Aufgaben als Datei speichern und wieder öffnen (.json), Link teilen, zuletzt bearbeitete Aufgaben, Rückgängig",
       "Deutsch und Englisch, Dark Mode, Druck und PDF"
     ],
     "inputs": [
@@ -226,7 +226,7 @@
     "notes": "Grundbauer ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline (ausser Foto-Import).",
     "languages": ["de", "en"],
     "en": {
-      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle, optionally also a free slip surface by Spencer –, and calculates bearing pressure, bearing capacity by the extended bearing capacity formula with the maximum load, and settlement for strip and rectangular footings. The sketch shows layers, wall and pressure areas, the slip circle or the failure zone below the footing to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 23 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
+      "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle, optionally also a free slip surface by Spencer –, and calculates bearing pressure, bearing capacity by the extended bearing capacity formula with the maximum load, and settlement for strip and rectangular footings. The sketch shows layers, wall and pressure areas, the slip circle or the failure zone below the footing to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 23 examples, saving as a file (.json), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
       "card": {
         "line": "For earth pressure, sheet piles, retaining walls, slopes and footings with worked solutions",
         "system": [
@@ -250,7 +250,7 @@
         "Three levels of the worked solution: overview, exam and explained; “check your own solution” hides the results",
         "23 examples from a basement wall, an anchored sheet pile wall and a slope with slope water, a berm or a soft layer to a footing on soft clay",
         "Task from photo: photograph a worksheet or sketch and the calculation, layers, dimensions and loads are taken over",
-        "Save tasks as a file and open them again (.json or .erdinator), share link, recently edited tasks, undo",
+        "Save tasks as a file and open them again (.json), share link, recently edited tasks, undo",
         "German and English, dark mode, print and PDF"
       ],
       "inputs": [
