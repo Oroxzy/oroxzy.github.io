@@ -1168,5 +1168,31 @@ export function testGroups() {
     groups.push({ title: 'Skizze: freie Fensterhöhe (view.height) auf grossen Bildschirmen', checks });
   }
 
+  // Prüfrunde 10.12.2026 (Erddruck F1): α_p ≠ 0 bei kleiner Einbindung – keine Stelle für die Beschriftung im Bild,
+  // vorher „Reduce of empty array“ und Notbild. Jetzt fehlt höchstens die Beschriftung α_p.
+  {
+    const checks = [];
+    const start = EXAMPLES.find((e) => e.id === 'start');
+    const fails = [];
+    for (const T of [0, 0.1, 0.2, 0.3, 0.5]) {
+      for (const alphaP of [-10, 10]) {
+        for (const width of [700, 1400]) {
+          try {
+            const { svg } = draw(solve({ ...clone(start.model), T, alphaP }), { width });
+            if (!svg.includes('<svg') || /NaN/.test(svg)) fails.push(`T ${T}, α_p ${alphaP}, ${width} px: kein Bild`);
+          } catch (error) {
+            fails.push(`T ${T}, α_p ${alphaP}, ${width} px: ${error.message}`);
+          }
+        }
+      }
+    }
+    checks.push(check(!fails.length, `Erddruck mit α_p = ±10° und T = 0 … 0.5 m: Skizze ohne Absturz${fails.length ? ` – ${fails.slice(0, 3).join('; ')}` : ''}`));
+    const minimal = solve({ ...clone(start.model), mode: 'earth', H: 4, T: 0, q: 10, alphaP: -10, passiveFromActive: true });
+    let ok = false;
+    try { ok = draw(minimal).svg.includes('<svg'); } catch { ok = false; }
+    checks.push(check(ok, 'Minimalfall des Prüfberichts (H 4, T 0, α_p −10°) zeichnet'));
+    groups.push({ title: 'Skizze: α_p bei kleiner Einbindung (Prüfrunde 5)', checks });
+  }
+
   return groups;
 }

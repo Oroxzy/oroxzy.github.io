@@ -52,8 +52,20 @@ function mappingGroup() {
   'Erddruck: Schichten aktiv/passiv, c übernommen, M_E 0 → ohne'));
   checks.push(check(em.footing.b === emptyModel().footing.b && em.footing.shape === emptyModel().footing.shape,
     'Angaben einer anderen Aufgabe (Fundament) bleiben weg'));
-  checks.push(check(!ep.issues.length && !ep.lost.length && ep.given.includes('delta') && ep.given.includes('alpha'),
-    `Erddruck: ohne Eingabefehler, nichts zu melden, δ/φ und α vom Foto${ep.issues.length ? ` – ${ep.issues.map((i) => i.code).join(', ')}` : ''}`));
+  // Prüfrunde 10.12.2026: Fremdes bleibt weg, wird aber mit Wert genannt (vorher still verworfen)
+  checks.push(check(!ep.issues.length && ep.lost.length === 1 && ep.lost[0].includes('b = 3 m') && ep.lost[0].includes('shape = rect') && ep.given.includes('delta') && ep.given.includes('alpha'),
+    `Erddruck: ohne Eingabefehler, nur die fremden Angaben genannt (${ep.lost.join(' | ')}), δ/φ und α vom Foto${ep.issues.length ? ` – ${ep.issues.map((i) => i.code).join(', ')}` : ''}`));
+  {
+    // Ruhedruck: β, α, δ und c wirken nicht – genannt statt still verworfen
+    const r0 = run(answer('ruhedruck', { layers: [layer('aktiv', 5, 19, 30, 10)], werte: [w('H', 3), w('beta', 15), w('alpha', 5)], optionen: [w('delta', '1/3')] }));
+    const text = r0.lost.join(' | ');
+    checks.push(check(r0.model.beta === 0 && text.includes('Geländeneigung β = 15°') && text.includes('Wandneigung α = 5°') && text.includes('Wandreibung δ = 1/3') && text.includes('Ruhedruck nicht') && text.includes('Kohäsion c'),
+      `Ruhedruck: β, α, δ und c im Hinweis genannt (${text})`));
+    // Stützmauer: Nocke ohne Lage vorn bündig, genannt; β_p und p_Sohle kommen an
+    const r1 = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 30)], werte: [w('H', 4), w('wall.hW', 400), w('wall.bL', 40), w('wall.keyT', 40), w('wall.keyB', 40), w('betaP', -10), w('pSole', 5)] }));
+    checks.push(check(r1.model.wall.keyX === 40 && r1.lost.some((t) => t.includes('Schubnocke') && t.includes('40 cm')) && r1.model.betaP === -10 && r1.model.pSole === 5,
+      `Stützmauer: Nocke ohne Lage bei x = b_L, genannt; β_p und p_Sohle übernommen (keyX ${r1.model.wall.keyX})`));
+  }
 
   // Ruhedruck: passive Schicht fällt weg und wird genannt
   const ar = run(answer('ruhedruck', { layers: [layer('aktiv', 3.5, 18, 28), layer('passiv', 1, 18, 28)], werte: [w('H', 3.2), w('q', 5)] }));
@@ -108,7 +120,7 @@ function mappingGroup() {
   `Böschung: 1 : 1.5 → β = ${ss.angle}°, SIA 267, Auflast mit Abstand, GWS; Angabe der Stützmauer bleibt weg`));
   checks.push(check(ss.berms.length === 2 && ss.berms[0].z === 4 && near(ss.berms[0].angle, slopeAngleOf(1.25)) && ss.berms[1].z === 6 && ss.berms[1].angle === null,
     'Böschung: Bermen nach der Höhe geordnet, 1 : 1.25 → Grad, ohne Neigung „wie β“'));
-  checks.push(check(sl.model.layers.length === 1 && sl.lost.some((t) => t.includes('passive Seite')) && !sl.issues.length,
+  checks.push(check(sl.model.layers.length === 1 && sl.lost.some((t) => t.includes('passiven Seite') && !t.includes('Wand')) && !sl.issues.length,
     'Böschung: Schicht vor der Wand weggelassen und genannt, ohne Eingabefehler'));
   const sl4 = run(answer('boeschung', {
     layers: [layer('aktiv', 3, 19, 30, 5)], werte: [w('H', 12), w('slope.angle', 40)],
@@ -139,7 +151,7 @@ function mappingGroup() {
   checks.push(check(ft.model.mode === 'footing' && ff.shape === 'rect' && ff.b === 2 && ff.l === 2 && ff.t === 1.2 && ff.VG === 800 && ff.VQ === 200
     && ff.eb === 0.1 && ff.zs === 4 && ft.model.H === emptyModel().H && ft.model.layers[0].ME === 40,
   'Fundament: b, t, V_G, V_Q, e_b, z_s, M_E; quadratisch ohne Länge; H gehört nicht zum Fundament'));
-  checks.push(check(ft.lost.some((t) => t.includes('quadratisch')) && ft.lost.some((t) => t.includes('passive Seite')) && !ft.issues.length,
+  checks.push(check(ft.lost.some((t) => t.includes('quadratisch')) && ft.lost.some((t) => t.includes('passiven Seite')) && !ft.issues.length,
     'Fundament: quadratisch und weggelassene Schicht genannt, ohne Eingabefehler'));
   const fs = run(answer('fundament', { layers: [layer('aktiv', 2, 19, 32)], werte: [w('footing.b', 1.2), w('footing.t', 0.8), w('footing.VQ', 50)] }));
   checks.push(check(fs.model.footing.shape === 'strip' && fs.model.footing.VG === 0 && fs.model.footing.VQ === 50 && !fs.lost.length,

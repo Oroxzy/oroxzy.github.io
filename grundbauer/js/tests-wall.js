@@ -546,6 +546,34 @@ export async function testGroups() {
     groups.push({ title: 'Stützmauer mit echtem Erddruck-Modul', checks });
   }
 
+  // ---------- Fallendes Gelände vor der Mauer (β_p < 0): Erdwiderstand ab dem Gelände an der Spornspitze ----------
+  // Prüfrunde 10.12.2026 (Fund 1): vorher begann E_ph auf der Höhe des Geländes an der Wand – Gleiten „erfüllt“ statt
+  // „nicht erfüllt“. Handrechnung (eigene Werte): D = 4.50, T = 1.50; Gelände an der Spornspitze 1.50·tan 20° = 0.546 m
+  // tiefer, h′ = 0.954 m; K_ph = 1.760 → E_ph = ½·1.760·20·0.954² = 16.02 kN/m; F_G = 48.90/(72.45 − 0.7·16.02) = 0.798.
+  {
+    const checks = [];
+    const mod = await import('./earth-pressure.js');
+    const model = defaultModel();
+    Object.assign(model, { mode: 'wall', H: 3, q: 0, beta: 0, alpha: 0, delta: '2/3', betaP: -20, gws: null, pSole: 0,
+      layers: [{ id: 0, side: 'active', h: 10, gamma: 19, phi: 30, c: 0 }, { id: 1, side: 'passive', h: 3, gamma: 20, phi: 30, c: 0 }] });
+    Object.assign(model.wall, { hW: 400, bWtop: 30, bW: 30, bL: 150, bR: 60, hFL: 40, hFM: 50, hFR: 50, axis: 'toeL', pressureOn: 'heel', crown: 0, crownDrop: 0, soleAngle: 0, keyB: 0, keyT: 0 });
+    const options = wallEarthPressureOptions(model);
+    const ep = mod.computeEarthPressure(model, options);
+    const r = collect(computeWall(model, ep));
+    checks.push(check(near(options.passiveTop, 3 + 1.5 * Math.tan((20 * Math.PI) / 180), 1e-9) && near(ep.passive.top, options.passiveTop, 1e-9),
+      `Gelände an der Spornspitze: z = H + b_L·tan 20° = ${options.passiveTop.toFixed(3)} m`));
+    checks.push(check(near(ep.passive.E, 0.5 * 1.76 * 20 * (4.5 - options.passiveTop) ** 2, 0.02), `E_ph = ½·K_ph·γ·h′² = ${ep.passive.E.toFixed(2)} kN/m (Hand 16.02)`));
+    checks.push(check(near(r.earthLoads.total.G, 68.91, 0.01) && near(r.earthLoads.passive.G, 23.31, 0.01), 'Erde über dem Sporn unverändert mit dem wirklichen Gelände (23.31 kN/m)'));
+    checks.push(check(near(r.sliding.F, 0.798, 0.001) && r.sliding.F < 1 && near(r.tipping.S, 1.685, 0.001), `Gleiten F_G = ${r.sliding.F.toFixed(3)} < 1 (nicht erfüllt), Kippen S = ${r.tipping.S.toFixed(3)}`));
+    checks.push(check(r.geometry.passiveDrop && near(r.geometry.passiveDrop.dh, 0.546, 0.001) && near(r.geometry.passiveDrop.x, 1.5, 1e-6), 'Ergebnis nennt Δh_p und x_W für den Lösungsweg'));
+    const flat = { ...model, betaP: 0 };
+    checks.push(check(wallEarthPressureOptions(flat).passiveTop === undefined && wallEarthPressureOptions({ ...model, betaP: 10 }).passiveTop === undefined, 'waagrechtes und steigendes Gelände: Erdwiderstand ab H wie bisher'));
+    const deep = { ...model, betaP: -45, wall: { ...model.wall, bL: 300 } };
+    const dep = mod.computeEarthPressure(deep, wallEarthPressureOptions(deep));
+    checks.push(check(dep.passive && dep.passive.E === 0 && collect(computeWall(deep, dep)).ok, 'Gelände an der Spornspitze unter der Sohle: kein Erdwiderstand, Rechnung läuft'));
+    groups.push({ title: 'Stützmauer: fallendes Gelände vor der Mauer (β_p < 0)', checks });
+  }
+
   // ---------- Ebene durch das Fersenende gegen eine Handrechnung (eigene Werte) ----------
   {
     const checks = [];

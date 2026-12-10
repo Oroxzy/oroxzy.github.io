@@ -1138,8 +1138,13 @@ function build(inp, ft, view, width) {
 
   // ------------------------------------------------------------ Draufsicht (Rechteck)
   const belowFlow = { x: secLeft, y: yBotSec + 8, rowH: 0, bottom: 0, used: false };
+  // Spalte rechts (Draufsicht, Legende) im breiten Bild: reicht sie tiefer als der Schnitt, endet die Zeile unter dem
+  // Schnitt vor ihr (Prüfrunde 10.12.2026: Hinweis lief bei 640–700 px in die Legende)
+  let sideCol = null;
+  const rightAt = (y) => (sideCol && y < sideCol.y1 + 4 ? sideCol.x0 - 12 : width - padX);
   const reserveBelow = (w, h) => {
-    if (belowFlow.x > secLeft && belowFlow.x + w > width - padX) {
+    if (belowFlow.x === secLeft && sideCol && secLeft + w > rightAt(belowFlow.y)) belowFlow.y = Math.max(belowFlow.y, sideCol.y1 + 8);
+    if (belowFlow.x > secLeft && belowFlow.x + w > rightAt(belowFlow.y)) {
       belowFlow.y += belowFlow.rowH + 8;
       belowFlow.x = secLeft;
       belowFlow.rowH = 0;
@@ -1231,7 +1236,15 @@ function build(inp, ft, view, width) {
         const wt = color ? 600 : 0;
         const w = textWidth(tt.plain, fsS, wt);
         const above = yy - DIM_STYLE.textGap;
-        const x = w + 6 <= xb - xa ? (xa + xb) / 2 : xb + DIM_STYLE.lineOver + 3 + w / 2;
+        // passt die Zahl nicht zwischen die Hilfslinien: zuerst links daneben (über dem nicht wirksamen Streifen 2e_b),
+        // sonst rechts – nie über den Bildrand (Prüfrunde 10.12.2026: „b′“ halb abgeschnitten bzw. in der Legende)
+        const xLeft = xa - DIM_STYLE.lineOver - 3 - w / 2;
+        const xRight = xb + DIM_STYLE.lineOver + 3 + w / 2;
+        const boxAt = (xc) => ({ x0: xc - w / 2 - 1.5, y0: above - fsS * 0.82 - 1.5, x1: xc + w / 2 + 1.5, y1: yy + 4 });
+        const costAt = (xc) => 1000 * (Math.max(0, x0 + 1 - (xc - w / 2)) + Math.max(0, xc + w / 2 - (x0 + dim.w - 1))) + placer.cost(boxAt(xc));
+        // etwas breiter als die Masslinie: mittig, solange das in der Draufsicht frei ist (ragt nur wenig über)
+        const xMid = (xa + xb) / 2;
+        const x = w + 6 <= xb - xa || costAt(xMid) === 0 ? xMid : [xLeft, xRight, xMid].reduce((p, c) => (costAt(c) < costAt(p) ? c : p));
         out.push(textSvg(x, above, tt.svg, { size: fsS, color: color || DIM_STYLE.text, cls: 'dim-text', anchor: 'middle', weight: wt }));
         placer.add(x - w / 2 - 1.5, above - fsS * 0.82 - 1.5, x + w / 2 + 1.5, yy + 4);
       };
@@ -1245,15 +1258,23 @@ function build(inp, ft, view, width) {
         const wt = color ? 600 : 0;
         const w = textWidth(tt.plain, fsS, wt);
         const tx = leftSide ? xx - DIM_STYLE.textGap : xx + DIM_STYLE.textGap + fsS * 0.82;
-        const ym = w + 6 <= yb - ya ? (ya + yb) / 2 : ya - DIM_STYLE.lineOver - 3 - w / 2;
+        // passt die Zahl nicht: zuerst darunter (über dem nicht wirksamen Streifen 2e_l), sonst darüber – im Bild
+        const yBelow = yb + DIM_STYLE.lineOver + 3 + w / 2;
+        const yAbove = ya - DIM_STYLE.lineOver - 3 - w / 2;
+        // unten bis knapp über die Zahl des Masses b (sie kann rechts über die Draufsicht hinausragen)
+        const boxAt = (yc) => ({ x0: tx - fsS * 0.82 - 1.5, y0: yc - w / 2 - 1.5, x1: tx + fsS * 0.24 + 1.5, y1: yc + w / 2 + 1.5 });
+        const costAt = (yc) => 1000 * (Math.max(0, yc + w / 2 - (y0 + dim.h - 1)) + Math.max(0, y0 + 1 - (yc - w / 2))) + placer.cost(boxAt(yc));
+        const yMid = (ya + yb) / 2;
+        const ym = w + 6 <= yb - ya || costAt(yMid) === 0 ? yMid : [yBelow, yAbove, yMid].reduce((p, c) => (costAt(c) < costAt(p) ? c : p));
         out.push(textSvg(tx, ym, tt.svg, { size: fsS, color: color || DIM_STYLE.text, cls: 'dim-text', anchor: 'middle', weight: wt, rot: -90 }));
         placer.add(tx - fsS * 0.82 - 1.5, ym - w / 2 - 1.5, tx + fsS * 0.24 + 1.5, ym + w / 2 + 1.5);
       };
-      hD(PX(0), PX(b), ry1 + 20, `b = ${fixed(b, 2)}`, null, ry1 + 3);
-      vD(rx0 - 13, PY(l), PY(0), `l = ${fixed(l, 2)}`, null, rx0 - 3, true);
+      // Rechteck zuerst als belegt; dann b′ und l′, danach b und l – jede Zahl sucht den freien Platz (Prüfrunde 10.12.2026)
+      placer.add(rx0 - 2, PY(l) - 2, PX(b) + 2, PY(0) + 2);
       if (showBE) hD(PX(2 * eb), PX(b), PY(l) - 12, `b′ = ${fixed(bEff, 2)}`, P.result, PY(l) - 3);
       if (showLE) vD(PX(b) + 13, PY(l), PY(2 * el), `l′ = ${fixed(l - 2 * el, 2)}`, P.result, PX(b) + 3, false);
-      placer.add(rx0 - 2, PY(l) - 2, PX(b) + 2, PY(0) + 2);
+      hD(PX(0), PX(b), ry1 + 20, `b = ${fixed(b, 2)}`, null, ry1 + 3);
+      vD(rx0 - 13, PY(l), PY(0), `l = ${fixed(l, 2)}`, null, rx0 - 3, true);
       planParts.push(`<g class="gb-ft-plan-view">${out.join('')}</g>`);
       planBox = { x0, y0, x1: x0 + dim.w, y1: y0 + dim.h };
     };
@@ -1319,6 +1340,7 @@ function build(inp, ft, view, width) {
       const dim = plan.size(colW, Math.max(150, Math.min(260, (yBotSec - topPad) * 0.62)));
       plan.draw(cx, cy, dim);
       cy += dim.h + 12;
+      sideCol = { x0: cx, y1: cy - 12 };
     }
     if (legDim) {
       if (legDim.w <= colW) {
@@ -1326,6 +1348,7 @@ function build(inp, ft, view, width) {
         drawLegend(lines, box, legDim, false);
         placer.add(box.x0, box.y0, box.x0 + legDim.w, box.y0 + legDim.h);
         cy += legDim.h;
+        sideCol = { x0: cx, y1: cy };
       } else drawLegend(lines, reserveBelow(legDim.w, legDim.h), legDim, true);
     }
     heightCore = Math.max(heightCore, Math.round(cy + 4 + footRoom));
@@ -1458,7 +1481,8 @@ function build(inp, ft, view, width) {
     const spot = cand(secLeft + 4, yy, text, fsS, 'start');
     if (placer.cost(spot.box) === 0 && hitCount(hard, spot.box) === 0 && spot.box.x1 <= secRight) put(spot, esc(text), { size: fsS, color: P.muted, cls: 'gb-ft-note' });
     else {
-      const lines2 = wrap(text, width - padX - secLeft);
+      const room = rightAt(belowFlow.y) - secLeft;
+      const lines2 = wrap(text, room >= 160 ? room : width - padX - secLeft);
       const box = reserveBelow(Math.ceil(Math.max(...lines2.map((x) => textWidth(x, fsS)))), lines2.length * (fsS + 4) - 1);
       lines2.forEach((x, k) => labels.push(textSvg(box.x0, box.y0 + k * (fsS + 4) + fsS * 0.82 + 1, esc(x), { size: fsS, color: P.muted, cls: 'gb-ft-note' })));
     }
@@ -1476,6 +1500,9 @@ function build(inp, ft, view, width) {
   if (print) classes.push('print');
   if (cover) classes.push('gb-cover');
   if (narrow) classes.push('gb-narrow');
+  // Draufsicht bzw. Legende unter dem Schnitt: das Bild darf wie die gestapelte Mauer höher als 62vh werden
+  // (Prüfrunde 10.12.2026: am Handy auf 72–94 % verkleinert, Schrift bis 6.5 px)
+  if (!sideMode && belowFlow.used) classes.push('gb-stacked');
   if (tb) classes.push('gb-textbook', `gb-style-${view.style}`);
   const paperBg = tb && S.bg ? `<rect class="gb-paper-bg" width="${width}" height="${height}" fill="${P.paper}"/>` : '';
   const defs = pats.size ? `<defs>${[...pats.values()].join('')}</defs>` : '';

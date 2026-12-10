@@ -231,7 +231,7 @@ function drawingGroup() {
   'Zehn Griffe als Schieber (role="slider"): die neun Masse und die Wandneigung α, per Tab erreichbar, in der Reihenfolge der Felder'));
   const hW = sliders.find((s) => s['data-handle'] === 'hW');
   checks.push(check(hW['aria-valuenow'] === '400' && hW['aria-valuemin'] === '1' && hW['aria-valuemax'] === String(LIMITS.cm[1]) && hW['aria-valuetext'] === '400 cm'
-    && hW['aria-label'] === 'Wandhöhe h_W' && hW['aria-orientation'] === 'vertical' && sliders.find((s) => s['data-handle'] === 'bL')['aria-orientation'] === 'horizontal',
+    && hW['aria-label'] === 'Wandhöhe hW' && hW['aria-orientation'] === 'vertical' && sliders.find((s) => s['data-handle'] === 'bL')['aria-orientation'] === 'horizontal',
   'Schieber mit Namen, aria-valuenow, -min, -max, -valuetext und Richtung'));
   const top = sliders.find((s) => s['data-handle'] === 'bWtop');
   checks.push(check(top['aria-valuemax'] === '80' && sliders.find((s) => s['data-handle'] === 'hFL')['aria-valuemax'] === '100' && sliders.find((s) => s['data-handle'] === 'hFM')['aria-valuemin'] === '90',
@@ -307,7 +307,7 @@ function drawingGroup() {
     ...WALL_DIMENSIONS.map((key) => wallDimName(key)), wallDimName('hFM', { flat: true }), wallDimName('bW', { uniform: true }), ...[...en.html.matchAll(/<title>([^<]*)<\/title>/g)].map((m) => m[1])].join(' | ');
   setLanguage(before, { store: false });
   const german = enText.replace(/(^|[ >])ü(?=[ :|]|$)/g, '$1').match(/[äöüÄÖÜß]|\b(?:Wand|Fundament|Kippachse|Raster|Ziehen|Sporn|Ferse|und|der|mit|oder)\b/g);
-  checks.push(check(!german && /Wall height h_W/.test(enText) && /Axis of overturning: toe, outer edge/.test(enText) && /Flat footing/.test(enText) && /Wall of uniform thickness/.test(enText),
+  checks.push(check(!german && /Wall height hW/.test(enText) && /Axis of overturning: toe, outer edge/.test(enText) && /Flat footing/.test(enText) && /Wall of uniform thickness/.test(enText),
     `Englisch: Namen, Schieber, Kippachse und Schalter ohne deutsche Reste${german ? ` – ${[...new Set(german)].join(', ')}` : ''}`));
   checks.push(check(TOUCH_HOLD_MS >= 200 && TOUCH_HOLD_MS <= 500 && /class="gb-we-hit gb-we-coarse"[^>]* r="22"/.test(full.html),
     'Handy: Griffe mit 44 px Trefferfläche (Kreis r = 22), Ziehen erst nach kurzem Halten'));

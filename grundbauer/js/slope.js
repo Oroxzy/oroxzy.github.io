@@ -2677,7 +2677,9 @@ export function computeSlope(model, options = {}) {
     if (geo.water && geo.water.kind === 'level' && geo.H - geo.water.depth > 0) warn('slWaterAboveToe', { depth: geo.water.depth, H: geo.H });
     const rows = result.infinite ? result.infinite.rows : [];
     if (rows.some((r) => r.c > 0)) warn('slInfiniteNoCohesion');
-    if (rows.some((r) => r.c === 0 && r.phi > 0)) warn('slShallowC0', { minWidth: geo.minWidth });
+    // Hangwasser: die Lamellen setzen u mit der lotrechten Wasserhöhe an (sichere Seite), flache Kreise gehen darum unter
+    // den Überschlag F∞ mit γ′/γ (Prüfrunde 10.12.2026) – der Hinweis sagt das
+    if (rows.some((r) => r.c === 0 && r.phi > 0)) warn('slShallowC0', { minWidth: geo.minWidth, parallel: Boolean(geo.water && geo.water.kind === 'parallel') });
     if (found.edge) warn('slSearchEdge', { bottom: found.edge.bottom, yMin: geo.yMin });
 
     // Freie Gleitfläche nach Spencer (nur eingeschaltet, nur mit gesuchtem Kreis): massgebend ist das kleinere F von

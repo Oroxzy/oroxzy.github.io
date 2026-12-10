@@ -29,6 +29,15 @@ export function verdictDigits(value, limit, ok, digits = 2, kind = 'ge', limitDi
   return VERDICT_MAX_DIGITS;
 }
 
+// Mindestmass (erforderliche Einbindetiefe, Profillänge) auf d Stellen aufgerundet: Die gezeigte Zahl reicht immer
+// (T_erf = 2.573 → „2.58“, mit 0 Stellen 4.38 → „5“). Prüfrunde 10.12.2026: vorher stand „T = 2.57 m ist kleiner als die
+// massgebende Einbindetiefe 2.57 m“. Reste unter 10⁻⁶ der letzten Stelle zählen nicht (2.57000001 → „2.57“).
+export function fixedUp(value, d = 2) {
+  if (!Number.isFinite(value)) return fixed(value, d);
+  const k = 10 ** d;
+  return fixed(Math.ceil(value * k - 1e-6) / k, d);
+}
+
 // { value, limit, digits }: Texte der Zahl und des Grenzwerts (fixed, Minus als „-“)
 export function verdictTexts(value, limit, ok, digits = 2, kind = 'ge', limitDigits = null) {
   const d = verdictDigits(value, limit, ok, digits, kind, limitDigits);

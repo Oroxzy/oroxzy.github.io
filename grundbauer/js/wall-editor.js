@@ -706,7 +706,8 @@ export function drawWallEditor(model, { width = WALL_EDITOR_WIDTH, links = {}, b
     'Dragging snaps to 1°, with Shift to 0.5°. Arrow keys: ±1°, with Shift ±0.5°. Enter: type a number.');
   out.push(`<g class="gb-we-handles">${handles.map((h) => {
     const [base, sub] = wallDimSymbol(h.key, links);
-    const name = `${wallDimName(h.key, links)} ${base}${sub ? `_${sub}` : ''}`;
+    // ohne Unterstrich: Bildschirmleser sagten „b Unterstrich R“ (Prüfrunde 10.12.2026)
+    const name = `${wallDimName(h.key, links)} ${base}${sub || ''}`;
     const text = wallValueText(h.key, valueOf(h.key));
     const cls = `gb-we-handle gb-we-${h.axis}${isBad(h.key) ? ' is-bad' : ''}${h.key === hot || h.key === active ? ' is-hot' : ''}${h.key === active ? ' is-active' : ''}`;
     // Führungslinie vom Ankerpunkt zum versetzten Griff

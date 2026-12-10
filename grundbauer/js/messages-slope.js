@@ -124,9 +124,13 @@ export const MESSAGES = {
   slInfiniteNoCohesion: () => L(
     'Unendlich lange Böschung: Der Überschlag gilt für Reibungsböden, die Kohäsion bleibt dort unberücksichtigt.',
     'Infinite slope: the estimate applies to frictional soils; cohesion is not taken into account there.'),
-  slShallowC0: (p) => L(
-    `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche dem Wert der unendlich langen Böschung; gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m.`,
-    `Without cohesion (c = 0), shallow slip circles just below the surface approach the value of the infinite slope; the search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m.`),
+  slShallowC0: (p) => (p.parallel
+    ? L(
+      `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche einem Grenzwert unter F∞ der unendlich langen Böschung: Die Lamellen setzen den Porenwasserdruck mit der lotrechten Wasserhöhe an (sichere Seite), F∞ rechnet mit γ′/γ. Gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m.`,
+      `Without cohesion (c = 0), shallow slip circles just below the surface approach a limit below F∞ of the infinite slope: the slices take the pore water pressure from the vertical water height (safe side), F∞ uses γ′/γ. The search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m.`)
+    : L(
+      `Ohne Kohäsion (c = 0) nähern sich flache Gleitkreise dicht unter der Oberfläche dem Wert der unendlich langen Böschung; gesucht wird ab einer Breite des Gleitkörpers von b_min = ${fmt(p.minWidth, 2)} m.`,
+      `Without cohesion (c = 0), shallow slip circles just below the surface approach the value of the infinite slope; the search starts at a sliding body width of b_min = ${fmt(p.minWidth, 2)} m.`)),
   slSearchEdge: (p) => (p.bottom
     ? L(
       `Der kritische Kreis liegt am Rand des Suchbereichs (Kreisunterkante an der Suchtiefe y = ${fmt(p.yMin, 2)} m); tiefere Kreise können ungünstiger sein.`,

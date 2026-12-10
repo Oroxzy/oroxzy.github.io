@@ -272,7 +272,10 @@ export function suggestFooting(model, computeFooting) {
     }
     lo = k;
   }
-  if (hi === null) return { ok: false, strip, b0, l0, b: null, l: null, patch: null };
+  // grösste geprüfte Breite (beim Rechteck kann l = 1000 m vor b = 100 m die Grenze sein – Prüfrunde 10.12.2026)
+  const bTried = Math.min(bMax, b0 * kMax);
+  const lTried = strip ? null : Math.min(lMax, l0 * kMax);
+  if (hi === null) return { ok: false, strip, b0, l0, b: null, l: null, bMax: bTried, lMax: lTried, patch: null };
   for (let it = 0; it < 50 && hi - lo > 1e-6; it++) {
     const mid = (lo + hi) / 2;
     const r = exact(mid);
@@ -291,7 +294,7 @@ export function suggestFooting(model, computeFooting) {
       return { ok: true, strip, b0, l0, b: cand.b, l: strip ? null : cand.l, eta: v.eta, E: v.E, R: v.R, patch };
     }
   }
-  return { ok: false, strip, b0, l0, b: null, l: null, patch: null };
+  return { ok: false, strip, b0, l0, b: null, l: null, bMax: bTried, lMax: lTried, patch: null };
 }
 
 // ---------------------------------------------------------------- Raster-Suche (Stützmauer, Fundament, Erddruck)
@@ -299,12 +302,31 @@ export function suggestFooting(model, computeFooting) {
 // Kleinster Wert v auf dem Raster step mit v0 < v ≤ max, für den test(v).ok gilt; angenommen wird, dass ein erfüllter
 // Nachweis mit grösserem v erfüllt bleibt. Abtasten mit wachsenden Sprüngen (1, 2, 4, … Schritte), dann halbieren auf
 // dem Raster. Das Ergebnis ist mit test geprüft: { value, result } (result = Rückgabe von test), null = auch mit max nicht.
-export function gridSearch(v0, step, max, test) {
+// Wo die Annahme nicht gilt (Prüfrunde 10.12.2026):
+// - breaks: Werte, an denen sie bricht (Fundament: Schichtgrenzen und GWS – unter einer festen Schicht kann eine
+//   weichere folgen). Gesucht wird dann Abschnitt für Abschnitt, im ersten mit einem Treffer der kleinste.
+// - linear: nach dem Treffer alle kleineren Rasterwerte der Reihe nach prüfen (Stützmauer: eine tiefere Nocke oder ein
+//   längerer Sporn kann Kippen bzw. Gleiten auch verschlechtern). Kostet höchstens so viele Rechnungen wie der Treffer weit weg ist.
+export function gridSearch(v0, step, max, test, { breaks = [], linear = false } = {}) {
   if (!fin(v0) || !(step > 0) || !fin(max) || typeof test !== 'function') return null;
   const first = round6(Math.floor(v0 / step + 1e-9) * step + step);
   if (first > max + 1e-9) return null;
   const iMax = Math.max(0, Math.ceil((max - first) / step - 1e-9));
   const at = (i) => Math.min(max, round6(first + i * step));
+  // Abschnitte: ab einem Bruch b beginnt ein neuer mit dem ersten Rasterwert ≥ b
+  const cuts = [...new Set((Array.isArray(breaks) ? breaks : []).filter(fin)
+    .map((b) => Math.ceil(round6((b - first) / step) - 1e-9))
+    .filter((i) => i > 0 && i <= iMax))].sort((a, b) => a - b);
+  if (cuts.length) {
+    const bounds = [0, ...cuts, iMax + 1];
+    for (let k = 0; k + 1 < bounds.length; k++) {
+      const lo = bounds[k];
+      const hi = bounds[k + 1] - 1;
+      const hit = gridSearch(at(lo) - step, step, at(hi), test, { linear });
+      if (hit) return hit;
+    }
+    return null;
+  }
   const run = (i) => {
     let r = null;
     try {
@@ -317,6 +339,7 @@ export function gridSearch(v0, step, max, test) {
   let bad = -1;
   let good = null;
   let goodR = null;
+  const failed = new Set();
   for (let i = 0; ; i = Math.min(iMax, 2 * i + 1)) {
     const r = run(i);
     if (r) {
@@ -324,10 +347,19 @@ export function gridSearch(v0, step, max, test) {
       goodR = r;
       break;
     }
+    failed.add(i);
     bad = i;
     if (i >= iMax) break;
   }
   if (good === null) return null;
+  if (linear) {
+    for (let i = 0; i < good; i++) {
+      if (failed.has(i)) continue;
+      const r = run(i);
+      if (r) return { value: at(i), result: r };
+    }
+    return { value: at(good), result: goodR };
+  }
   while (good - bad > 1) {
     const mid = Math.floor((bad + good) / 2);
     const r = run(mid);
@@ -373,7 +405,7 @@ export function suggestWall(model, evaluate) {
       return m;
     };
     const max = Math.min(cmMax, Math.max(v0 + 100, 3 * hW));
-    const hit = gridSearch(v0, WALL_STEP, max, (v) => evaluate(make(v)));
+    const hit = gridSearch(v0, WALL_STEP, max, (v) => evaluate(make(v)), { linear: true });
     if (!hit) {
       push({ kind, ok: false, field, value: max, value0: v0, patch: null, check: null });
       return;
@@ -399,7 +431,7 @@ export function suggestWall(model, evaluate) {
       return m;
     };
     const max = Math.min(cmMax, t0 + 150);
-    const hit = gridSearch(from, WALL_STEP, max, (t) => evaluate(make(t)));
+    const hit = gridSearch(from, WALL_STEP, max, (t) => evaluate(make(t)), { linear: true });
     if (!hit) push({ kind: 'key', ok: false, value: max, value0: t0, keyB, keyX, patch: null, check: null });
     else push({ kind: 'key', ok: true, value: hit.value, value0: t0, keyB, keyX, patch: { 'wall.keyT': hit.value, 'wall.keyB': keyB, 'wall.keyX': keyX }, check: hit.result });
   }
@@ -417,11 +449,20 @@ export function suggestFootingDepth(model, computeFooting) {
   if (!base || base.ok || !base.ft.verdict) return null;
   const t0 = f.t;
   const max = Math.min(LIMITS.footT[1], t0 + Math.max(3, 2 * f.b));
+  // Schichtgrenzen und GWS: dort kann die Tragfähigkeit mit grösserer Tiefe wieder sinken (feste über weicher Schicht)
+  const breaks = [];
+  let z = 0;
+  for (const layer of Array.isArray(model.layers) ? model.layers : []) {
+    if (!layer || layer.side === 'passive' || !fin(layer.h)) continue;
+    z += layer.h;
+    breaks.push(z);
+  }
+  if (fin(model.gws)) breaks.push(model.gws);
   const hit = gridSearch(t0, SUGGEST.step, max, (t) => {
     const m = clone(model);
     m.footing.t = t;
     return footingCheck(computeFooting, m);
-  });
+  }, { breaks });
   if (!hit) return { ok: false, t: null, t0, max, patch: null };
   const v = hit.result.ft.verdict;
   return { ok: true, t: hit.value, t0, eta: v.eta, E: v.E, R: v.R, patch: { 'footing.t': hit.value } };
@@ -446,6 +487,7 @@ export function suggestEmbedment(model, evaluate) {
     m.T = T;
     return evaluate(m);
   });
-  if (!hit) return { ok: false, T: null, T0, max, required: base.required, patch: null };
-  return { ok: true, T: hit.value, T0, value: hit.result.value, required: hit.result.required, patch: { T: hit.value } };
+  // withWater: Verhältnis mit Wasserdruck (E_ph / E_ah,ges), wie Kopf und Karte es bezeichnen
+  if (!hit) return { ok: false, T: null, T0, max, required: base.required, withWater: Boolean(base.withWater), patch: null };
+  return { ok: true, T: hit.value, T0, value: hit.result.value, required: hit.result.required, withWater: Boolean(hit.result.withWater), patch: { T: hit.value } };
 }

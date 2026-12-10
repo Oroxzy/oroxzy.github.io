@@ -268,9 +268,12 @@ function activeCoefBody(ctx, part, side) {
     const raise = Math.abs(plane.raise) > EPS;
     const dh = htmlNum(lt(ctx, plane.raise));
     const z0 = htmlNum(lt(ctx, -plane.raise));
+    // mit geneigter Sohle heisst die Geländestrecke b_β (b′ ist dann die schiefe Sohlenlänge) – wie Skizze und Abmessungen
+    const sole = ctx.model && ctx.model.wall && Number(ctx.model.wall.soleAngle) > 0;
+    const run = sole ? 'b<sub>β</sub>' : 'b′';
     body += given(raise
-      ? L(`Stützmauer: Der Erddruck wirkt auf die lotrechte Ebene durch das Fersenende (α = 0°). Sie reicht bis zum Gelände, Δh = b′·tan β = ${dh} m über OK Gelände an der Wand; Schicht ${nr} beginnt deshalb bei z = ${z0} m.`,
-        `Retaining wall: the earth pressure acts on the vertical plane through the heel end (α = 0°). It reaches up to the ground surface, Δh = b′·tan β = ${dh} m above ground level at the wall; layer ${nr} therefore starts at z = ${z0} m.`)
+      ? L(`Stützmauer: Der Erddruck wirkt auf die lotrechte Ebene durch das Fersenende (α = 0°). Sie reicht bis zum Gelände, Δh = ${run}·tan β = ${dh} m über OK Gelände an der Wand; Schicht ${nr} beginnt deshalb bei z = ${z0} m.`,
+        `Retaining wall: the earth pressure acts on the vertical plane through the heel end (α = 0°). It reaches up to the ground surface, Δh = ${run}·tan β = ${dh} m above ground level at the wall; layer ${nr} therefore starts at z = ${z0} m.`)
       : L('Stützmauer: Der Erddruck wirkt auf die lotrechte Ebene durch das Fersenende (α = 0°).', 'Retaining wall: the earth pressure acts on the vertical plane through the heel end (α = 0°).'));
   }
   // Wahl „Wandrücken“ (wall.pressureOn = 'back'): Erddruck auf den Wandrücken mit seiner Neigung α

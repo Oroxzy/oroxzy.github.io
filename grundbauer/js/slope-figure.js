@@ -1136,6 +1136,13 @@ function build(model, sl, geo, view, width) {
         cands.push({ label: plainV, ...cand(pa, yv, value, fsS, 'start', rank + 2) });
         cands.push({ label: plainV, ...cand(pb, yv, value, fsS, 'end', rank + 4) });
       }
+      // drei schmale Bermen im schmalen Bild: noch eine Zahlbreite weiter weg, ehe zwei Zahlen sich decken
+      // (Prüfrunde 10.12.2026: „1.00“ über „1.00“ bei 375 px)
+      const wv = textWidth(value, fsS) + 3;
+      for (const [yv, rank] of [[yUnder, 50], [yy, 54]]) {
+        cands.push({ label: plainV, ...cand(pb + wv * 0.5, yv, value, fsS, 'start', rank) });
+        cands.push({ label: plainV, ...cand(pa - wv * 0.5, yv, value, fsS, 'end', rank + 1) });
+      }
       placeDim(cands);
     });
     hard.push([xFirst - DIM_STYLE.lineOver, yC1, xLast + DIM_STYLE.lineOver, yC1]);

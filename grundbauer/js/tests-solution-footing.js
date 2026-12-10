@@ -93,6 +93,9 @@ const CASES = [
   { key: 'strip', name: 'Streifen mittig, Sand, Setzung', model: footingModel({ layers: SAND, footing: { shape: 'strip', b: 1.4, t: 0.9, VG: 300, VQ: 100, zs: 4 } }) },
   { key: 'undrained', name: 'Streifen undrainiert (φ = 0) mit Lastneigung', model: footingModel({ layers: [layer(0, 8, 18, 0, 45)], footing: { shape: 'strip', b: 1.5, t: 1, VG: 100, deltaR: 5 } }) },
   { key: 'slides', name: 'undrainiert, Gleiten (u > 1)', model: footingModel({ layers: [layer(0, 8, 18, 0, 10)], footing: { shape: 'rect', b: 1.5, l: 2, t: 1, VG: 200, deltaR: 40 } }), warnings: ['ftUndrainedSliding'] },
+  // Prüfrunde 10.12.2026 (Fundament F1): Höchstlast = Gleitgrenze A′·c_d/tan δ_R (kein Fixpunkt) bzw. Fixpunkt im Gleitbereich
+  { key: 'slideLimit', name: 'undrainiert, Höchstlast an der Gleitgrenze', model: footingModel({ layers: [layer(0, 1, 19, 30, 0, 30), layer(1, 20, 18, 0, 60, 8)], footing: { shape: 'rect', b: 2, l: 2, t: 1, VG: 200, VQ: 50, deltaR: 20 } }) },
+  { key: 'slideFix', name: 'undrainiert, Höchstlast im Gleitbereich', model: footingModel({ layers: [layer(0, 1, 19, 30, 0, 30), layer(1, 20, 18, 0, 15, 8)], footing: { shape: 'rect', b: 2, l: 2, t: 2.5, VG: 100, deltaR: 15 } }) },
   { key: 'clipped', name: 'kleines φ mit Kohäsion, starke Lastneigung (i_c gekappt)', model: footingModel({ layers: [layer(0, 8, 18, 5, 1)], footing: { shape: 'rect', b: 1.5, l: 2, t: 1, VG: 100, deltaR: 30 } }), warnings: ['ftIcClipped'] },
   { key: 'biaxCore', name: 'Rechteck, zweiachsige Ausmitte im Kern, Lastneigung mit Adhäsion, GWS, Auflast', model: footingModel({ q: 12, gws: 2, layers: [layer(0, 0.8, 18, 27, 0, 20), layer(1, 10, 19.5, 24, 12, 15)], footing: { shape: 'rect', b: 2.4, l: 3.6, t: 1.4, VG: 1500, VQ: 500, eb: 0.15, el: 0.1, deltaR: 6, zs: 6 } }), warnings: ['ftSettlementEccentric'] },
   { key: 'biaxGap', name: 'Rechteck, zweiachsig ausserhalb des Kerns, Fuge über den Schwerpunkt', model: footingModel({ layers: SAND, footing: { shape: 'rect', b: 2, l: 3, t: 1, VG: 400, eb: 0.5, el: 0.8 } }), warnings: ['ftGapOverHalf'] },
@@ -243,6 +246,18 @@ function contentChecks(runs) {
     // Vorbedingungen: der Rechenkern liefert die Hinweise, für die der Fall gebaut ist
     for (const c of CASES) {
       for (const code of c.warnings || []) checks.push(check((ft[c.key].warnings || []).some((w) => w.code === code), `Vorbedingung ${c.name}: Rechenkern meldet ${code}`));
+    }
+    // Höchstlast undrainiert: Gleitgrenze statt „E_d,max = R_N,d(E_d,max)“ (Prüfrunde 10.12.2026)
+    {
+      const lim = ft.slideLimit.maxLoad;
+      const fix = ft.slideFix.maxLoad;
+      checks.push(check(lim.limit === 'sliding' && Math.abs(lim.Ed - 439.6) < 0.01 && Math.abs(lim.slide.Rbelow - 673.23) < 0.01 && Math.abs(lim.slide.Rabove - 90.78) < 0.01
+        && /^E_\{d,\\max\} = \\dfrac\{A' \\cdot c_d\}\{\\tan\\delta_R\}/m.test(tex('slideLimit')) && !tex('slideLimit').includes('R_{N,d}(E_{d,\\max})')
+        && html.slideLimit.includes('Gleitgrenze'),
+        `Höchstlast an der Gleitgrenze: E_d,max = A′·c_d/tan δ_R = ${lim.Ed.toFixed(2)} kN (R_N,d ${lim.slide && lim.slide.Rbelow.toFixed(2)} → ${lim.slide && lim.slide.Rabove.toFixed(2)})`));
+      checks.push(check(fix.limit === 'slides' && Math.abs(fix.Ed - 219.79) < 0.01 && Math.abs(fix.slide.V1 - 149.28) < 0.01 && html.slideFix.includes('Gleiten selbst ist hier nicht nachgewiesen')
+        && ft.undrained.maxLoad.limit === 'fixpoint' && ft.strip.maxLoad.limit === 'resistance',
+        `Fixpunkt im Gleitbereich: E_d,max = ${fix.Ed.toFixed(2)} kN, gleitet ab ${fix.slide && fix.slide.V1.toFixed(2)} kN – im Text genannt`));
     }
     // andere Namen je einmal, keine Quellenverweise
     checks.push(check(CASES.every((c) => count(html[c.key], 'b̄ und l̄') === 1 && count(html[c.key], 'b′<sub>c</sub>, b′<sub>q</sub>, b′<sub>γ</sub>') === 1),

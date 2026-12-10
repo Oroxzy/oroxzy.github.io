@@ -275,6 +275,9 @@
 .gb-sbar-list .gb-tag { margin-left: 0; }
 .gb-sbar-list button.primary { border-color: var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; }
 html[data-theme="dark"] .gb-sbar-list button.primary { color: #0f141b; }
+/* beim Darüberfahren lesbar bleiben (shared/app.css färbt button:hover im dunklen Schema dunkel – Prüfrunde 10.12.2026) */
+.gb-sbar-list button.primary:hover { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 88%, #000000); color: #ffffff; }
+html[data-theme="dark"] .gb-sbar-list button.primary:hover { background: color-mix(in srgb, var(--accent) 85%, #ffffff); color: #0f141b; }
 .gb-sbar-result { color: var(--muted); }
 .gb-sbar-result sub, .gb-sbar button sub { font-size: 0.75em; }
 .gb-sbar .gb-muted { margin: 6px 0 0; }

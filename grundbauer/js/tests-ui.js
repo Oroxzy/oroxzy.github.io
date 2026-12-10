@@ -13,7 +13,7 @@ import {
   sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
   slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES, resizeBerms, slopeOutline,
-  slopePartHeight, slopeLengthShown, slopeAngleOfLength, applySlopeLevel, slopeLevels, slopeLevelShown, slopeLevelsOn,
+  slopePartHeight, slopeLengthShown, slopeAngleOfLength, applySlopeLevel, slopeLevels, slopeLevelShown, slopeLevelsOn, typeSlopeLevel,
   slopeMethodOptions, SLOPE_FIXED_FREQ, ownCirclePrefill, ownCircleHint, slopeOwnRows, slopeOwnSection,
   slopeFreeRows, slopeFreeSection, slopeGovernsName, toggleSlopeLayer, slopeHiddenList,
   footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES, figureFitFor,
@@ -665,6 +665,13 @@ function statusGroup() {
   const emptyRun = compute(emptyModel(), mocks);
   const emptyMsg = resultMessages({ ...emptyRun, ep: { ok: false, errors: [{ code: 'epInputInvalid', params: { count: 1 } }], warnings: [] } });
   checks.push(check(emptyRun.noLayers && emptyMsg.errors.length === 0, 'Leere Aufgabe: kein roter Kasten „Eine Eingabe ist ungültig“, nur der Hinweis'));
+  {
+    // Prüfrunde 10.12.2026: Spundwand mit ungültiger allgemeiner Eingabe (H = 150 m) rechnet nicht weiter
+    const sp = sanitizeModel(clone(EXAMPLES.find((e) => e.model.mode === 'sheetPile').model));
+    const okRun = compute(sp, mocks);
+    const bad = compute({ ...clone(sp), H: 150 }, mocks);
+    checks.push(check(!okRun.blocked && bad.blocked && bad.sheet === null, `Spundwand: H = 150 m hält die Bemessung an (blocked ${bad.blocked}, sheet ${bad.sheet === null ? 'null' : 'gerechnet'})`));
+  }
   const emptyWall = { ...emptyModel(), mode: 'wall' };
   order1.length = 0;
   checks.push(check(compute(emptyWall, mocks).wall === null && !order1.includes('w'), 'Ohne aktive Schicht wird das Bauwerk nicht gerechnet (keine Folgefehler)'));
@@ -675,7 +682,17 @@ function statusGroup() {
   const gap = { ep: { ok: true, errors: [], warnings: [] }, sheet: { ok: false, errors: [{ code: 'spHydInsufficient', params: { F: 1, Fmin: 1.78, T: 4, treq: 32.0449 } }], warnings: [] }, crashed: [] };
   const d0 = resultMessages(gap, { decimals: 0 }).errors[0] || '';
   const d2 = resultMessages(gap, { decimals: 2 }).errors[0] || '';
-  checks.push(check(d0.includes('32 m') && d2.includes('32.04 m') && d2.includes('1.00') && d2.includes('1.78'), `Meldungen folgen der Stellenwahl (${d2})`));
+  // Mindestmass aufgerundet (Prüfrunde 10.12.2026): 32.0449 → „32.05“, mit 0 Stellen „33“
+  checks.push(check(d0.includes('33 m') && d2.includes('32.05 m') && d2.includes('1.00') && d2.includes('1.78'), `Meldungen folgen der Stellenwahl, Mindestmass aufgerundet (${d2})`));
+  {
+    const gov = { ep: { ok: true, errors: [], warnings: [] }, sheet: { ok: true, errors: [], warnings: [{ code: 'spTBelowGov', params: { T: 2.57, Tgov: 2.573 } }] }, crashed: [] };
+    const own = { ep: { ok: true, errors: [], warnings: [] }, sheet: { ok: false, errors: [{ code: 'spHydInsufficient', params: { F: 1.7805, Fmin: 1.781, T: 1.7805, treq: 1.781 } }], warnings: [] }, crashed: [] };
+    const all = (r) => [...r.errors, ...r.warnings, ...(r.notes || [])].join(' ');
+    const g2 = all(resultMessages(gov, { decimals: 2 }));
+    const o2 = all(resultMessages(own, { decimals: 2 }));
+    checks.push(check(g2.includes('2.58 m') && !g2.includes('2.57 m.') && o2.includes('F = 1.78 < F_min = 1.781'),
+      `Spundwand: T_massg aufgerundet („${g2.slice(0, 120)}“), eigenes F_min mit seinen Stellen („${o2.slice(0, 90)}“)`));
+  }
   // Gerundete Zahl und Grenzwert widersprechen sich nie (keine „1.35 < 1.35 ✗“): eine Stelle mehr, bis es passt
   const tight = statusOf(m, { ep: { ...ep, ratio: { ...ep.ratio, value: 1.3497, ok: false } }, crashed: [] }, all);
   checks.push(check(tight.level === 'bad' && tight.html.includes('1.3497 < 1.35') && !tight.html.includes('1.35 < 1.35'), `Kopf E_ph/E_ah knapp unter der Grenze: ${plainText(tight.html)}`));
@@ -881,7 +898,7 @@ async function familyGroup() {
   const [css, figCss, appJs] = await Promise.all(['css/grundbauer.css', 'css/figure.css', 'js/app.js'].map(readWebFile));
   if (css && figCss && appJs) {
     checks.push(check(css.includes('.inputs { max-height: calc(100vh / var(--gb-zoom, 1) - var(--topbar-h, 62px) - 24px); }')
-      && figCss.includes('max-height: calc(100vh / var(--gb-zoom, 1) - 150px)') && appJs.includes("setProperty('--gb-zoom', String(z))"),
+      && figCss.includes('max-height: calc(100vh / var(--gb-zoom, 1) - 150px - var(--gb-sbar-h, 0px))') && appJs.includes("setProperty('--gb-zoom', String(z))"),
     'Schrift-Zoom: Eingabespalte und stehende Skizze reichen auch bei 90 % und 125 % bis an den Fensterrand (vh durch --gb-zoom)'));
   }
   return { title: 'Oberfläche: gemeinsamer Stand der App-Familie', checks };
@@ -1842,6 +1859,31 @@ async function slopeLevelsGroup() {
     checks.push(check(near(m.H, 6.1) && near(m.gws, 1.85) && slopeLevels(m).gws === 436.25 && slopeLevels(m).berms[0] === 434.75
       && p.H === 7 && p.gws === 1.5,
     'Koten: BOK neu → H neu, GWS-Kote und Bermen-Kote bleiben; Hangwasser behält den Flurabstand'));
+  }
+  {
+    // Prüfrunde 10.12.2026 (Böschung Fund 1 und 2): BOK beim Ändern kurz leer – die GWS-Kote bleibt stehen; eine
+    // GWS-Kote, die bei leerer BOK eingetippt wird, gilt, sobald die BOK wieder da ist. Taste für Taste wie applyField.
+    const typing = (m, which, values, anchors) => values.forEach((v) => typeSlopeLevel(m, which, v, anchors));
+    const setup = (toe, crest, gws) => {
+      const m = base();
+      m.slope.berms = [];
+      const anchors = { toe: 0, gws: NaN };
+      typing(m, 'toe', [toe], anchors);
+      typing(m, 'crest', [crest], anchors);
+      typing(m, 'gws', [gws], anchors);
+      return { m, anchors };
+    };
+    const a = setup(0, 8, 6);
+    typing(a.m, 'crest', [8, NaN, 1, 10], a.anchors); // Rücktaste bis leer, dann „1“, „0“
+    const b = setup(490, 498, 496);
+    typing(b.m, 'crest', [49, 4, NaN, 5, 50, 503], b.anchors);
+    const c = setup(400, 408, 406);
+    typing(c.m, 'crest', [NaN], c.anchors); // BOK leer
+    typing(c.m, 'gws', [4, 40, 405], c.anchors); // GWS-Kote neu
+    typing(c.m, 'crest', [4, 40, 408], c.anchors); // BOK wieder da
+    checks.push(check(a.m.H === 10 && a.m.gws === 4 && slopeLevels(a.m).gws === 6 && b.m.H === 13 && slopeLevels(b.m).gws === 496
+      && c.m.H === 8 && c.m.gws === 3 && slopeLevels(c.m).gws === 405 && !inputIssues(c.m).length,
+    `Koten: BOK kurz leer → GWS-Kote bleibt (${slopeLevels(a.m).gws}, ${slopeLevels(b.m).gws}); GWS bei leerer BOK getippt gilt danach (gws ${c.m.gws} m)`));
   }
   {
     // BUK leer (beim Tippen) und danach neu: H und z beziehen sich auf die letzte gültige BUK

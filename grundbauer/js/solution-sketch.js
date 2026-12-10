@@ -43,6 +43,7 @@ import { fixed, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
 import { COLORS, FIGURE_STYLE_DEFS, soilKind } from './figure.js';
 import { KAP8 } from './kap8-table.js';
+import { fixedUp } from './verdict.js';
 
 export const SKETCH_KINDS = ['coef', 'layer', 'total', 'dimensions', 'bodies', 'weight', 'soilLoad', 'surcharge', 'moments', 'tipping', 'sliding', 'base', 'settlement', 'sheetHeight', 'anchor', 'heave', 'embedment',
   // Prüfung 06.12.2026: Wasserdruck, Krafteck, Nachweis Erdwiderstand; Spundwand System, Grundwasserfälle, Tabellenschema, Moment, Profil, t_erf
@@ -62,6 +63,7 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const esc = escapeHtml;
 const minus = (t) => String(t).replace(/^-/, '−');
 const nf = (v, d) => minus(fixed(v, d)); // Zahl mit d Stellen, echtes Minus
+const nfUp = (v, d) => minus(fixedUp(v, d)); // Mindestmass (T_massg, L_Profil, t_erf) aufgerundet wie Kopf und Karte
 // Winkel und Eingaben ohne überflüssige Nullen (25, 32.5, 16.67)
 const ang = (v) => {
   const t = fixed(v, 2);
@@ -3591,7 +3593,7 @@ function embedmentSketch(d) {
     };
     // zuerst die Marken (ihr Platz hängt an ihrer Linie; die tiefere zuerst), dann T_massg
     for (let i = marks.length - 1; i >= 0; i--) markLabel(marks[i], i);
-    const tgText = `T_{${L('massg', 'gov')}} = ${nf(Tgov, dd)}`;
+    const tgText = `T_{${L('massg', 'gov')}} = ${nfUp(Tgov, dd)}`;
     // gedreht rechts der Masslinie; passt das nicht, aufrecht links daneben, sonst ganz unter dem Boden – nicht mehr quer
     // über der Bodenunterkante (B1)
     labIn(lab, 'Tg', () => dimVLabel(lab, x, yH, yGov, tgText, { color: HL(), size, side: 'right' })
@@ -3602,7 +3604,7 @@ function embedmentSketch(d) {
     const x = xl2;
     body += skg('Lp', dimV(x, F.Y(-u), F.Y(H + Tgov), { color: HL(), ext: [[F.xp - 3, F.Y(-u)], [F.xp - 3, F.Y(H + Tgov)]] }));
     lab.block(x - 2, F.Y(-u), x + 2, F.Y(H + Tgov));
-    labIn(lab, 'Lp', () => dimVLabel(lab, x, F.Y(-u), F.Y(H + Tgov), `L_{${L('Profil', 'section')}} = ${nf(sh.length, dd)}`, { color: HL(), size, side: 'left' }));
+    labIn(lab, 'Lp', () => dimVLabel(lab, x, F.Y(-u), F.Y(H + Tgov), `L_{${L('Profil', 'section')}} = ${nfUp(sh.length, dd)}`, { color: HL(), size, side: 'left' }));
   }
   if (u > EPS) lab.put([{ x: F.xp + 5, y: F.Y(-u) + 3 }, { x: F.xp + 5, y: yG - 5 }, { x: F.xp - 5, y: F.Y(-u) + 1, anchor: 'end' }, { x: F.xp + 5, y: F.Y(-u) - 5 }], `u = ${nf(u, m)}`, { size: size - 0.5, color: P.muted });
   // Legende zur gestrichelten Wandverlängerung
@@ -3614,7 +3616,7 @@ function embedmentSketch(d) {
 
   const aria = which === 'length'
     ? `${L('Skizze zur Länge und Einbindetiefe', 'Sketch of the length and embedment depth')}: L_${L('erf', 'req')} = ${nf(Lh, dd)} m ${L('ab OK Gelände', 'from ground level')}, H = ${nf(H, m)} m, T_${L('erf', 'req')} = ${nf(Treq, dd)} m, ${L('eingegeben', 'entered')} T = ${nf(T, m)} m.`
-    : `${L('Skizze zur massgebenden Einbindetiefe', 'Sketch of the governing embedment depth')}: T_${L('massg', 'gov')} = ${nf(Tgov, dd)} m${Treq !== null ? `, T_${L('erf', 'req')} = ${nf(Treq, dd)} m` : ''}${treq !== null ? `, t_${L('erf', 'req')} = ${nf(treq, dd)} m` : ''}, H = ${nf(H, m)} m, ${L('eingegeben', 'entered')} T = ${nf(T, m)} m${fin(sh.length) ? `, ${L('Profillänge', 'section length')} ${nf(sh.length, dd)} m` : ''}.`;
+    : `${L('Skizze zur massgebenden Einbindetiefe', 'Sketch of the governing embedment depth')}: T_${L('massg', 'gov')} = ${nfUp(Tgov, dd)} m${Treq !== null ? `, T_${L('erf', 'req')} = ${nf(Treq, dd)} m` : ''}${treq !== null ? `, t_${L('erf', 'req')} = ${nfUp(treq, dd)} m` : ''}, H = ${nf(H, m)} m, ${L('eingegeben', 'entered')} T = ${nf(T, m)} m${fin(sh.length) ? `, ${L('Profillänge', 'section length')} ${nfUp(sh.length, dd)} m` : ''}.`;
   return svgRoot(W, Math.max(F.yBot + 6, lab.bottom + 3), body + lab.svg, aria);
 }
 

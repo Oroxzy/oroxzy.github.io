@@ -15,6 +15,7 @@ import { sheetSolution, unhold, mergeByWeight, sheetRoundingNote, coefNum } from
 import { wallSolution } from './solution-wall.js';
 import { sheetHtml, statusOf, atLeast } from './app.js';
 import { fixed } from '../shared/format.js';
+import { fixedUp } from './verdict.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
 const MODES = ['overview', 'exam', 'explain'];
@@ -300,8 +301,8 @@ function sheetRun(model, opts = {}) {
 function sheetValues(sheet, d = 2) {
   return (html) => {
     const list = [];
-    const add = (label, lhs, value, digits = d) => {
-      if (typeof value === 'number' && Number.isFinite(value)) list.push([label, result(html, lhs), fixed(value, digits)]);
+    const add = (label, lhs, value, digits = d, up = false) => {
+      if (typeof value === 'number' && Number.isFinite(value)) list.push([label, result(html, lhs), up ? fixedUp(value, digits) : fixed(value, digits)]);
     };
     add("H'", "H'", sheet.Hfict);
     add('L_erf', 'L_{\\text{erf}}', sheet.L);
@@ -313,11 +314,11 @@ function sheetValues(sheet, d = 2) {
     if (hyd && hyd.needed && hyd.valid) {
       add('h_w', 'h_w', hyd.hw, Math.max(2, d));
       add('F', 'F', hyd.F, Math.max(2, d));
-      if (!hyd.treqInfinite) add('t_erf', 't_{\\text{erf}}', hyd.treq);
+      if (!hyd.treqInfinite) add('t_erf', 't_{\\text{erf}}', hyd.treq, d, true); // Mindestmasse aufgerundet (Prüfrunde 10.12.2026)
     }
     if (Number.isFinite(sheet.Tgov)) {
-      add('T_massg', 'T_{\\text{massg}}', sheet.Tgov);
-      add('L_Profil', 'L_{\\text{Profil}}', sheet.length);
+      add('T_massg', 'T_{\\text{massg}}', sheet.Tgov, d, true);
+      add('L_Profil', 'L_{\\text{Profil}}', sheet.length, d, true);
     }
     if (sheet.Tgov === Infinity) list.push(['T_massg ∞', result(html, 'T_{\\text{massg}}'), '\\infty']);
     return list;

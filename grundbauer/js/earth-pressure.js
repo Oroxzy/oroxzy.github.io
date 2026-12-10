@@ -340,6 +340,10 @@ const fieldBlocks = (issue, model, ctx) => {
 // bis zur Spornunterkante bzw. Nockenunterkante. ep.T bleibt die Einbindetiefe an der Spornspitze; ep.bottomActive und
 // ep.bottomPassive nennen die verwendeten Tiefen. Der Netto-Wasserdruck reicht bis zur Spornspitze (H + T); darunter
 // wirkt bis zur aktiven Unterkante der volle Wasserdruck von hinten (Teil mit below: true).
+// options.passiveTop (nur Stützmauer, fallendes Gelände vor der Mauer, β_p < 0): Tiefe des Geländes an der Spornspitze
+// unter OK Gelände an der Wand [m], ≥ H. Der Erdwiderstand beginnt erst dort (darüber ist Luft, ohne Vorlast aus Boden);
+// die Schichten bleiben ab H gestapelt. ep.passive.top nennt den Beginn, ep.passive.pieces die Teilschichten ab H (für
+// das Gewicht der Erde über dem Sporn). Prüfrunde 10.12.2026: vorher begann E_ph auf der Höhe des Geländes an der Wand.
 export function computeEarthPressure(model, options = {}) {
   const errors = [];
   const warnings = [];
@@ -360,6 +364,8 @@ export function computeEarthPressure(model, options = {}) {
   const bottomActive = atRest ? H : activeLow !== null ? activeLow : H + T;
   const bottomPassive = passiveLow !== null ? passiveLow : H + T;
   const passiveUsed = !atRest && (passiveLow !== null ? passiveLow - H > EPS : T > EPS);
+  const passiveTopIn = depthOption(options.passiveTop);
+  const passiveTop = passiveTopIn !== null ? Math.min(passiveTopIn, bottomPassive) : H;
   // Höhe des Netto-Wasserdrucks unter der Sohle: T (bis zur Spornspitze; darunter bei activeBottom der volle Wasserdruck)
   const waterBelow = T;
   const planeIn = !atRest && options.plane && typeof options.plane === 'object' && Number.isFinite(options.plane.top) ? options.plane : null;
@@ -497,15 +503,23 @@ export function computeEarthPressure(model, options = {}) {
     const parts = [];
     let sv = pSole;
     for (const piece of passivePieces) {
-      const h = overlap(piece.top, piece.bottom, H, bottomPassive);
+      const h = overlap(piece.top, piece.bottom, passiveTop, bottomPassive);
       if (h > EPS) {
         const coef = coefFor('passive', piece);
-        if (coef) parts.push(makePart('passive', piece, H, bottomPassive, sv, coef, model));
+        if (coef) parts.push(makePart('passive', piece, passiveTop, bottomPassive, sv, coef, model));
         sv += piece.gammaEff * h;
       }
     }
-    ep.passive = finishSide('passive', parts, H, bottomPassive);
+    ep.passive = finishSide('passive', parts, passiveTop, bottomPassive);
     ep.passive.source = passiveSource;
+    // Teilschichten ab H (ohne den Beginn passiveTop): Grundlage für das Erdgewicht über dem Sporn
+    ep.passive.pieces = passivePieces
+      .map((piece) => ({ piece, h: overlap(piece.top, piece.bottom, H, bottomPassive) }))
+      .filter((item) => item.h > EPS)
+      .map(({ piece, h }) => ({
+        layerId: piece.layer.id, nr: piece.nr, piece: piece.piece, top: Math.max(piece.top, H), h,
+        gamma: piece.layer.gamma, gammaEff: piece.gammaEff, wet: piece.wet,
+      }));
   }
 
   // Netto-Wasserdruck (γ_w = 10)

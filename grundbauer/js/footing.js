@@ -413,7 +413,23 @@ export function computeFooting(model) {
       }
       Vmax = lo;
     }
-    result.maxLoad = { Ed: Vmax, Ek: Vmax / gammaF, iterated: dependsOnLoad };
+    // Undrainiert springt i_c bei u = H_d/(A′·c_d) = 1 von 0.5 auf 0 (Gleiten). Liegt die Gleitgrenze
+    // V1 = A′·c_d/tan δ_R zwischen den Ästen, gibt es kein E = R_N,d(E): die Höchstlast ist V1 (limit 'sliding',
+    // Prüfrunde 10.12.2026). Liegt der Fixpunkt im Gleitbereich, trägt nur noch σ′_t- und γ-Glied (limit 'slides').
+    let limit = dependsOnLoad ? 'fixpoint' : 'resistance';
+    let slide = null;
+    if (dependsOnLoad && undrained) {
+      const V1 = (AEff * cD) / tanD;
+      const below = evaluate(Vmax);
+      if (below.R - Vmax > 1e-6 * Math.max(1, Vmax) && Math.abs(Vmax - V1) <= 1e-6 * Math.max(1, V1)) {
+        limit = 'sliding';
+        slide = { V1, Rbelow: below.R, Rabove: evaluate(V1 * (1 + 1e-9)).R };
+      } else if (below.factors.slides) {
+        limit = 'slides';
+        slide = { V1, Rbelow: null, Rabove: below.R };
+      }
+    }
+    result.maxLoad = { Ed: Vmax, Ek: Vmax / gammaF, iterated: dependsOnLoad, limit, slide };
     // Faktoren und Widerstand bei der Bemessungslast; ohne Last bei der Höchstlast
     const at = evaluate(Vk > 0 ? Vd : Vmax);
     result.factors = at.factors;

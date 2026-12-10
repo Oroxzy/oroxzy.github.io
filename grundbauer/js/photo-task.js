@@ -22,14 +22,15 @@ export const PHOTO_MODES = {
   erddruck: 'earth', ruhedruck: 'atRest', spundwand: 'sheetPile', stuetzmauer: 'wall', boeschung: 'slope', fundament: 'footing',
 };
 
-// Felder je Aufgabe (Pfade im Modell); andere Angaben der Antwort gehören nicht zur Aufgabe und bleiben weg
+// Felder je Aufgabe (Pfade im Modell); andere Angaben der Antwort gehören nicht zur Aufgabe und bleiben weg – der
+// Hinweis nennt sie mit ihrem Wert (Prüfrunde 10.12.2026: β, α, δ beim Ruhedruck wurden still verworfen)
 const COMMON = ['H', 'q', 'gws'];
 const WALL_FIELDS = WALL_CM_FIELDS.map((key) => `wall.${key}`).concat(['wall.soleAngle', 'wall.keyX', 'wall.keyB', 'wall.keyT']);
 const NUMBER_FIELDS = {
   earth: [...COMMON, 'alpha', 'beta', 'T', 'alphaP', 'betaP', 'pSole'],
   atRest: COMMON,
   sheetPile: [...COMMON, 'alpha', 'beta', 'alphaP', 'betaP', 'pSole', 'sheetPile.u'],
-  wall: [...COMMON, 'alpha', 'beta', ...WALL_FIELDS],
+  wall: [...COMMON, 'alpha', 'beta', 'alphaP', 'betaP', 'pSole', ...WALL_FIELDS],
   slope: [...COMMON, 'slope.angle', 'slope.n', 'slope.Freq', 'slope.qDist', 'slope.qWidth', 'slope.toeLevel'],
   footing: ['q', 'gws', 'footing.b', 'footing.l', 'footing.t', 'footing.VG', 'footing.VQ', 'footing.eb', 'footing.el',
     'footing.deltaR', 'footing.alpha', 'footing.beta', 'footing.zs'],
@@ -85,6 +86,8 @@ function setPath(object, path, value) {
 function fieldName(path) {
   const names = {
     H: ['Höhe H', 'height H'], q: ['Auflast q', 'surcharge q'], 'slope.angle': ['Neigung β', 'inclination β'],
+    alpha: ['Wandneigung α', 'wall inclination α'], beta: ['Geländeneigung β', 'ground inclination β'], delta: ['Wandreibung δ', 'wall friction δ'],
+    alphaP: ['α_p', 'α_p'], betaP: ['β_p', 'β_p'], pSole: ['Sohlauflast p_Sohle', 'base surcharge p_sole'], T: ['Einbindetiefe T', 'embedment T'],
     'footing.b': ['Breite b', 'width b'], 'footing.l': ['Länge l', 'length l'], 'footing.t': ['Einbindetiefe t', 'embedment t'],
     'footing.VG': ['ständige Last V_G', 'permanent load V_G'],
   };
@@ -93,8 +96,10 @@ function fieldName(path) {
 }
 
 function unitOf(path) {
-  if (path === 'q') return ' kN/m²';
-  if (path === 'slope.angle') return '°';
+  if (path === 'q' || path === 'pSole') return ' kN/m²';
+  if (['slope.angle', 'alpha', 'beta', 'alphaP', 'betaP', 'footing.alpha', 'footing.beta', 'footing.deltaR', 'wall.soleAngle'].includes(path)) return '°';
+  if (path.startsWith('wall.')) return ' cm';
+  if (['footing.VG', 'footing.VQ', 'slope.Freq', 'slope.n'].includes(path)) return '';
   if (path === 'footing.VG') return '';
   return ' m';
 }
@@ -129,7 +134,9 @@ export function photoTaskModel(task, base = null) {
   }));
   if (['slope', 'footing', 'atRest'].includes(mode) && layers.some((layer) => layer.side === 'passive')) {
     layers = layers.filter((layer) => layer.side === 'active');
-    lost.push(L('Schichten vor der Wand (passive Seite): Diese Aufgabe rechnet nur mit den Schichten ab OK Gelände.', 'Layers in front of the wall (passive side): this task only uses the layers from ground level.'));
+    lost.push(mode === 'atRest'
+      ? L('Schichten vor der Wand (passive Seite): Der Ruhedruck rechnet nur mit den Schichten ab OK Gelände.', 'Layers in front of the wall (passive side): at-rest pressure only uses the layers from ground level.')
+      : L('Schichten der passiven Seite: Diese Aufgabe rechnet nur mit den Schichten ab OK Gelände.', 'Layers of the passive side: this task only uses the layers from ground level.'));
   }
   if (layers.length > LIMITS.layers) {
     lost.push(L(`Nur die ersten ${LIMITS.layers} Schichten übernommen.`, `Only the first ${LIMITS.layers} layers adopted.`));
@@ -142,7 +149,10 @@ export function photoTaskModel(task, base = null) {
 
   // Zahlen
   const numbers = new Set(NUMBER_FIELDS[mode]);
+  const unused = [];
+  const named = (feld) => (typeof feld === 'string' && feld ? feld.slice(0, 40) : '?');
   for (const item of list(task.werte)) {
+    if (!numbers.has(item.feld) && isNum(item.wert)) unused.push(`${fieldName(named(item.feld))} = ${num(item.wert)}${unitOf(named(item.feld))}`);
     if (!numbers.has(item.feld) || !isNum(item.wert)) continue;
     if (item.feld === 'slope.n') {
       const angle = angleOfN(item.wert);
@@ -159,11 +169,21 @@ export function photoTaskModel(task, base = null) {
   // Auswahlen
   const choices = new Set(CHOICE_FIELDS[mode]);
   for (const item of list(task.optionen)) {
-    if (!choices.has(item.feld) || !Object.hasOwn(CHOICES[item.feld], item.wert)) continue;
+    if (!choices.has(item.feld) && (typeof item.wert === 'string' || isNum(item.wert))) unused.push(`${fieldName(named(item.feld))} = ${String(item.wert).slice(0, 20)}`);
+    if (!choices.has(item.feld) || !CHOICES[item.feld] || !Object.hasOwn(CHOICES[item.feld], item.wert)) continue;
     setPath(model, item.feld, CHOICES[item.feld][item.wert]);
     given.add(item.feld);
   }
 
+  if (unused.length) {
+    const why = mode === 'atRest'
+      ? L('wirkt beim Ruhedruck nicht (gerechnet mit waagrechtem Gelände, lotrechter Wand und ohne Wandreibung)', 'has no effect for at-rest pressure (calculated with level ground, vertical wall and no wall friction)')
+      : L('gehört nicht zu dieser Aufgabe', 'is not part of this task');
+    lost.push(L(`Nicht übernommen, ${why}: ${unused.join(', ')}.`, `Not adopted, ${why}: ${unused.join(', ')}.`));
+  }
+  if (mode === 'atRest' && model.layers.some((layer) => isNum(layer.c) && layer.c > 0)) {
+    lost.push(L('Kohäsion c: wirkt beim Ruhedruck nicht (E_0 ohne c).', 'Cohesion c: has no effect for at-rest pressure (E_0 without c).'));
+  }
   if (mode === 'slope') slopeBerms(model, task, lost);
   if (mode === 'wall') wallDimensions(model, given, lost);
   if (mode === 'footing') footingShape(model, given, lost);
@@ -219,6 +239,11 @@ function wallDimensions(model, given, lost) {
   }
   if (filled.length) {
     lost.push(L(`Masse der Mauer ohne Angabe auf dem Foto, aus dem Vorschlag zur Wandhöhe: ${filled.join(', ')}.`, `Wall dimensions not given in the photo, from the suggestion for the wall height: ${filled.join(', ')}.`));
+  }
+  // Nocke ohne Lage: vorn bündig mit der Wand (wie die neue Nocke im Lösungsvorschlag), im Hinweis genannt
+  if (has('keyT') && has('keyB') && !has('keyX') && isNum(wall.keyT) && wall.keyT > 0) {
+    wall.keyX = isNum(wall.bL) ? wall.bL : 0;
+    lost.push(L(`Lage der Schubnocke ohne Angabe: vorn bündig mit der Wand gesetzt, x = b_L = ${num(wall.keyX)} cm.`, `Position of the shear key not given: set flush with the front of the wall, x = b_L = ${num(wall.keyX)} cm.`));
   }
 }
 

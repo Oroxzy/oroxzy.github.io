@@ -17,7 +17,7 @@ import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
 import './shared-lang.js';
 import { initLangSwitch } from '../shared/i18n.js';
 import { message } from './messages.js';
-import { verdictTexts } from './verdict.js';
+import { verdictTexts, fixedUp } from './verdict.js';
 import { parseNumber, readNumber, plain, escapeHtml, fixed } from '../shared/format.js';
 import { enhanceSteps } from '../shared/step-list.js';
 import { beforeRender, afterRender, forgetSteps } from './solution-ui.js';
@@ -251,6 +251,8 @@ const esc = escapeHtml;
 export const escSub = (text) => esc(text).replace(/([A-Za-z\u0370-\u03FF])_([A-Za-z0-9]+)/g, '$1<sub>$2</sub>');
 // Zahl für die Ausgabe: feste Dezimalstellen, echtes Minus, „–“ wenn nicht berechenbar
 export const fx = (value, decimals = 2) => (Number.isFinite(value) ? fixed(value, decimals).replace('-', '−') : '–');
+// Mindestmass aufgerundet (verdict.js fixedUp): erforderliche Tiefen und Längen der Spundwand
+export const fxUp = (value, decimals = 2) => (Number.isFinite(value) ? fixedUp(value, decimals).replace('-', '−') : '–');
 // Zahl wie eingegeben (ohne überflüssige Nullen), echtes Minus
 const pl = (value) => (Number.isFinite(value) ? plain(value).replace('-', '−') : '–');
 // mindestens n Nachkommastellen (Beiwerte wie in der Tabelle Kap. 8: „2.10“, nicht „2.1“), längere Eingaben ungerundet
@@ -858,6 +860,9 @@ export function compute(model, modules = {}) {
   const noActive = issues.some((issue) => issue.code === 'noActiveLayer');
   out.blocked = issues.some(blocksStructure);
   out.noLayers = noActive && issues.every((issue) => issue.code === 'noActiveLayer');
+  // Spundwand: jede ungültige Eingabe hält die Bemessung an (Prüfrunde 10.12.2026: H = 150 m gab „Eingabe prüfen“ im
+  // Kopf und zugleich L_erf = 243 m in der Karte) – wie Böschung und Fundament
+  if (model.mode === 'sheetPile' && issues.length && !out.noLayers) out.blocked = true;
   if (out.blocked && model.mode === 'wall') return out;
   // Böschung: kein Erddruck; ungültige Eingaben halten die Rechnung an (vorläufige Skizze), wie bei der Stützmauer
   if (model.mode === 'slope') {
@@ -1019,8 +1024,8 @@ export function statusOf(model, result, available = {}) {
       return hydFails ? bad(`${L('Hydraulischer Grundbruch nicht erfüllt.', 'Hydraulic heave check not satisfied.')} ${text}`) : hint(text);
     }
     const parts = [];
-    if (Number.isFinite(sheet.length)) parts.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fx(sheet.length, d)} m`);
-    if (Number.isFinite(sheet.Tgov)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fx(sheet.Tgov, d)} m`);
+    if (Number.isFinite(sheet.length)) parts.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(sheet.length, d)} m`);
+    if (Number.isFinite(sheet.Tgov)) parts.push(`${esc(L('Einbindetiefe', 'Embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fxUp(sheet.Tgov, d)} m`);
     if (Number.isFinite(sheet.M)) parts.push(`M<sub>max</sub> = ${fx(sheet.M, d)} kNm/m`);
     const hydBad = sheet.hydraulic && sheet.hydraulic.needed && sheet.hydraulic.ok === false;
     // Profile: reicht für keine Stahlsorte eines, ist die Bemessung nicht erfüllt; fehlt es nur für einzelne, ein Hinweis
@@ -1304,8 +1309,8 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
       const hRows = [];
       if (has(hyd.hw)) hRows.push(kvRow(`${esc(L('Wasserspiegeldifferenz', 'Head difference'))} h<sub>w</sub>`, fx(hyd.hw, d), 'm'));
       if (has(hyd.Gp)) hRows.push(kvRow(`${esc(L('Gewicht unter Auftrieb', 'Buoyant weight'))} G′`, fx(hyd.Gp, d), 'kN/m²'));
-      if (has(hyd.treq)) hRows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} t<sub>${esc(L('erf', 'req'))}</sub>`, fx(hyd.treq, d), 'm'));
-      if (has(hyd.treq) && has(hyd.length)) hRows.push(kvRow(`${esc(L('Länge allein aus dem Grundbruch', 'Length from heave alone'))} L<sub>hyd</sub> = ${has(sheet.u) && sheet.u > 0 ? 'u + ' : ''}H + t<sub>${esc(L('erf', 'req'))}</sub>`, fx(hyd.length, d), 'm'));
+      if (has(hyd.treq)) hRows.push(kvRow(`${esc(L('Erforderliche Einbindetiefe', 'Required embedment'))} t<sub>${esc(L('erf', 'req'))}</sub>`, fxUp(hyd.treq, d), 'm'));
+      if (has(hyd.treq) && has(hyd.length)) hRows.push(kvRow(`${esc(L('Länge allein aus dem Grundbruch', 'Length from heave alone'))} L<sub>hyd</sub> = ${has(sheet.u) && sheet.u > 0 ? 'u + ' : ''}H + t<sub>${esc(L('erf', 'req'))}</sub>`, fxUp(hyd.length, d), 'm'));
       const hydShown = verdictShown(hyd.F, hyd.Fmin, hyd.ok);
       const verdict = has(hyd.F) ? `<p class="gb-verdict ${hyd.ok ? 'is-ok' : 'is-bad'}">F = ${hydShown.value} ${hyd.ok ? '≥' : '&lt;'} F<sub>min</sub> = ${hydShown.limit} ${hyd.ok ? '✓' : '✗'}</p>` : '';
       parts.push(`<section><h3>${esc(L('Hydraulischer Grundbruch', 'Hydraulic heave'))}</h3><table class="gb-kv"><tbody>${hRows.join('')}</tbody></table>${verdict}</section>`);
@@ -1313,8 +1318,8 @@ export function sheetHtml(sheet, { decimals = 2, available = true, T = null } = 
   }
   if (has(sheet.Tgov) || has(sheet.length)) {
     const bits = [];
-    if (has(sheet.Tgov)) bits.push(`${esc(L('Massgebende Einbindetiefe', 'Governing embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fx(sheet.Tgov, d)} m`);
-    if (has(sheet.length)) bits.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fx(sheet.length, d)} m`);
+    if (has(sheet.Tgov)) bits.push(`${esc(L('Massgebende Einbindetiefe', 'Governing embedment'))} T<sub>${esc(L('massg', 'gov'))}</sub> = ${fxUp(sheet.Tgov, d)} m`);
+    if (has(sheet.length)) bits.push(`${esc(L('Profillänge', 'Section length'))} L<sub>${esc(L('Profil', 'section'))}</sub> = ${fxUp(sheet.length, d)} m`);
     const Tnew = sheetDepthOffer(sheet);
     const offer = has(Tnew) && has(T) && Math.abs(T - Tnew) > 0.005
       ? `<br><button type="button" class="small" data-action="sheet-adopt">${esc(L(`Einbindetiefe T = ${fx(Tnew, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(Tnew, 2)} m`))}</button>`
@@ -1521,7 +1526,18 @@ export function footingSuggestHtml(sug) {
 const cmText = (v) => `${pl(v)} cm`;
 const wasText = (text) => `${esc(L('bisher', 'was'))} ${text}`;
 
-export function slopeSuggestItems(sl, run, H) {
+// crest: Kote der Krone im Koten-Modus (sonst NaN) – dann nennt der Wasser-Vorschlag die Kote wie das Feld
+// Meldung nach „Übernehmen“: Tiefe unter der Krone bzw. Flurabstand, im Koten-Modus mit der Kote
+function waterAdoptedText(gws) {
+  const m = state.model;
+  if (m.slope && m.slope.water === 'parallel') return L(`Flurabstand des Hangwassers ${pl(gws)} m übernommen`, `Slope water depth ${pl(gws)} m adopted`);
+  const crest = slopeLevelsOn(m) ? slopeLevels(m, slopeToeAnchor).crest : NaN;
+  return Number.isFinite(crest)
+    ? L(`Wasserspiegel auf Kote ${fx(crest - gws, 2)} (${pl(gws)} m unter der Krone) übernommen`, `Water level at elevation ${fx(crest - gws, 2)} (${pl(gws)} m below the crest) adopted`)
+    : L(`Wasserspiegel ${pl(gws)} m unter der Krone übernommen`, `Water level ${pl(gws)} m below the crest adopted`);
+}
+
+export function slopeSuggestItems(sl, run, H, crest = NaN) {
   const v = sl && sl.verdict;
   const r = run && run.status === 'done' ? run.result : null;
   if (!v || v.ok || !Number.isFinite(v.F) || !Number.isFinite(v.Freq) || !r || !Array.isArray(r.options)) return [];
@@ -1543,9 +1559,12 @@ export function slopeSuggestItems(sl, run, H) {
         ? L('Ohne Grundwasser rechnen', 'Calculate without groundwater')
         : parallel
           ? L(`Flurabstand des Hangwassers ${pl(o.gws)} m übernehmen`, `Adopt slope water depth ${pl(o.gws)} m`)
-          : L(`Wasserspiegel ${pl(o.gws)} m unter der Krone übernehmen`, `Adopt water level ${pl(o.gws)} m below the crest`);
+          : Number.isFinite(crest)
+            ? L(`Wasserspiegel auf Kote ${fx(crest - o.gws, 2)} (${pl(o.gws)} m unter der Krone) übernehmen`, `Adopt water level at elevation ${fx(crest - o.gws, 2)} (${pl(o.gws)} m below the crest)`)
+            : L(`Wasserspiegel ${pl(o.gws)} m unter der Krone übernehmen`, `Adopt water level ${pl(o.gws)} m below the crest`);
       const cost = o.gws === null ? 10 : (o.gws - o.gws0) / Math.max(Number.isFinite(H) ? H : 1, 0.01);
-      items.push({ kind: 'water', ok: true, cost, button: esc(button), result: `${wasText(`${pl(o.gws0)} m`)} → ${reached(o.F)}` });
+      const was = !parallel && Number.isFinite(crest) && Number.isFinite(o.gws0) ? fx(crest - o.gws0, 2) : `${pl(o.gws0)} m`;
+      items.push({ kind: 'water', ok: true, cost, button: esc(button), result: `${wasText(was)} → ${reached(o.F)}` });
     } else if (o.kind === 'water') {
       items.push({ kind: 'water', ok: false, text: `${esc(L('Grundwasser absenken allein reicht nicht: auch ohne Grundwasser nur', 'Lowering the groundwater alone is not enough: even without groundwater only'))} ${missed(o.F)}.` });
     }
@@ -1560,19 +1579,29 @@ function etaText(eta) {
   return `η = E<sub>N,d</sub> / R<sub>N,d</sub> = ${fx(eta, digits)} ≤ 1`;
 }
 
+// Breiter und tiefer sind mit derselben Last gerechnet (Schema Fundament); das Mehrgewicht gehört in V_G
+// (Prüfrunde 10.12.2026: t 0.80 → 2.15 m gab η 0.995, mit nachgeführtem V_G 1.025)
+const FOOTING_WEIGHT_NOTE = () => esc(L(
+  'Breiter und tiefer sind mit derselben Last gerechnet: Das Mehrgewicht von Fundament und Überschüttung (etwa Δb · t · γ bzw. Δt · b · γ) in V_G nachführen und neu prüfen.',
+  'Wider and deeper are calculated with the same load: add the extra weight of footing and backfill (about Δb · t · γ or Δt · b · γ) to V_G and check again.',
+));
+
 export function footingSuggestItems(width, depth) {
   const items = [];
   if (width && width.ok) {
     const dims = width.strip ? `b = ${fx(width.b, 2)} m` : `b × l = ${fx(width.b, 2)} × ${fx(width.l, 2)} m`;
     const was = width.strip ? `${fx(width.b0, 2)} m` : `${fx(width.b0, 2)} × ${fx(width.l0, 2)} m`;
-    items.push({ kind: 'width', ok: true, cost: width.b / width.b0 - 1, button: esc(L(`${dims} übernehmen`, `Adopt ${dims}`)), result: `${wasText(was)} → ${etaText(width.eta)}` });
+    items.push({ kind: 'width', ok: true, cost: width.b / width.b0 - 1, button: esc(L(`${dims} übernehmen`, `Adopt ${dims}`)), result: `${wasText(was)} → ${etaText(width.eta)}`, note: FOOTING_WEIGHT_NOTE });
   } else if (width) {
-    items.push({ kind: 'width', ok: false, text: esc(L('Breiter allein reicht nicht: auch mit b = 100 m nicht erfüllt.', 'Wider alone is not enough: not satisfied even with b = 100 m.')) });
+    // die wirklich geprüfte grösste Fläche nennen (Rechteck: l = 1000 m kann vor b = 100 m die Grenze sein)
+    const bM = Number.isFinite(width.bMax) ? width.bMax : 100;
+    const most = !width.strip && Number.isFinite(width.lMax) ? `b × l = ${fx(bM, 2)} × ${fx(width.lMax, 2)} m` : `b = ${fx(bM, 2)} m`;
+    items.push({ kind: 'width', ok: false, text: esc(L(`Breiter allein reicht nicht: auch mit ${most} nicht erfüllt.`, `Wider alone is not enough: not satisfied even with ${most}.`)) });
   }
   if (depth && depth.ok) {
     // tiefer gegen breiter: Änderung im Verhältnis zur Breite (1 m tiefer bei b = 2 m zählt wie 50 % breiter)
     const b = width && Number.isFinite(width.b0) ? width.b0 : 1;
-    items.push({ kind: 'depth', ok: true, cost: (depth.t - depth.t0) / Math.max(b, 0.1), button: esc(L(`Einbindetiefe t = ${fx(depth.t, 2)} m übernehmen`, `Adopt embedment t = ${fx(depth.t, 2)} m`)), result: `${wasText(`${fx(depth.t0, 2)} m`)} → ${etaText(depth.eta)}` });
+    items.push({ kind: 'depth', ok: true, cost: (depth.t - depth.t0) / Math.max(b, 0.1), button: esc(L(`Einbindetiefe t = ${fx(depth.t, 2)} m übernehmen`, `Adopt embedment t = ${fx(depth.t, 2)} m`)), result: `${wasText(`${fx(depth.t0, 2)} m`)} → ${etaText(depth.eta)}`, note: FOOTING_WEIGHT_NOTE });
   } else if (depth) {
     items.push({ kind: 'depth', ok: false, text: esc(L(`Tiefer allein reicht nicht: auch mit t = ${fx(depth.max, 2)} m nicht erfüllt.`, `Deeper alone is not enough: not satisfied even with t = ${fx(depth.max, 2)} m.`)) });
   }
@@ -1621,12 +1650,14 @@ export function wallSuggestItems(sug) {
   return items;
 }
 
+// Mit Wasserdruck heisst das Verhältnis E_ph / E_ah,ges wie in Kopf und Karte (Prüfrunde 10.12.2026)
 export function earthSuggestItems(sug) {
   if (!sug) return [];
-  if (!sug.ok) return [{ kind: 'embedment', ok: false, text: esc(L(`Tiefer allein reicht nicht: auch mit T = ${fx(sug.max, 2)} m ist E_ph / E_ah zu klein.`, `Deeper alone is not enough: even with T = ${fx(sug.max, 2)} m E_ph / E_ah is too small.`)) }];
+  const ratio = `E<sub>ph</sub> / E<sub>ah${sug.withWater ? `,${esc(L('ges', 'tot'))}` : ''}</sub>`;
+  if (!sug.ok) return [{ kind: 'embedment', ok: false, text: `${esc(L(`Tiefer allein reicht nicht: auch mit T = ${fx(sug.max, 2)} m ist`, `Deeper alone is not enough: even with T = ${fx(sug.max, 2)} m`))} ${ratio} ${esc(L('zu klein.', 'is too small.'))}` }];
   const shown = verdictShown(sug.value, sug.required, true);
   return [{ kind: 'embedment', ok: true, cost: 0, button: esc(L(`Einbindetiefe T = ${fx(sug.T, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(sug.T, 2)} m`)),
-    result: `${wasText(`${fx(sug.T0, 2)} m`)} → E<sub>ph</sub> / E<sub>ah</sub> = ${shown.value} ≥ ${shown.limit}` }];
+    result: `${wasText(`${fx(sug.T0, 2)} m`)} → ${ratio} = ${shown.value} ≥ ${shown.limit}` }];
 }
 
 // Spundwand: die Einbindetiefe reicht nicht (T < T_massg) – derselbe Weg wie der Knopf in der Karte (sheet-adopt)
@@ -1651,6 +1682,9 @@ export function suggestBarHtml(items, { running = false, n = 0, concrete = false
   if (rows.length) parts.push(`<ol class="gb-sbar-list">${rows.join('')}</ol>`);
   if (running) parts.push(`<p class="gb-muted">${esc(L(`Sucht Lösungen … (${n || 1}. Rechnung)`, `Searching for solutions … (run ${n || 1})`))}</p>`);
   for (const item of no) parts.push(`<p class="gb-muted">${item.text}</p>`);
+  // Hinweise der Knöpfe (je Text einmal), z. B. Mehrgewicht des Fundaments
+  const notes = [...new Set(ok.map((item) => (typeof item.note === 'function' ? item.note() : item.note)).filter(Boolean))];
+  for (const text of notes) parts.push(`<p class="gb-muted gb-sbar-note">${text}</p>`);
   if (rows.length) parts.push(`<p class="gb-muted gb-sbar-note">${esc(L('Je Vorschlag ist nur eine Grösse verändert und damit nachgerechnet; ↶ macht ihn rückgängig.', 'Each suggestion changes only one quantity and was recalculated with it; ↶ undoes it.'))}</p>`);
   return `<section class="gb-sbar" aria-label="${esc(L('Lösungsvorschläge', 'Suggested solutions'))}">${parts.join('')}</section>`;
 }
@@ -1903,7 +1937,9 @@ export function footingHtml(ft, { decimals = 2, available = true, suggest = null
     let extra = '';
     if (v && has(v.E)) extra += `<p class="gb-verdict ${v.ok ? 'is-ok' : 'is-bad'}">${footingVerdictHtml(ft, d)} ${v.ok ? '✓' : '✗'}</p>`;
     else extra += muted(L('Ohne Last: σ_f und R_N,d gelten bei der Höchstlast.', 'Without load: σ_f and R_N,d apply at the maximum load.'));
-    if (ml && ml.iterated) extra += muted(L('Mit Lastneigung und Kohäsion hängt R_N,d vom Betrag der Last ab: Die Höchstlast erfüllt E_d,max = R_N,d(E_d,max).', 'With load inclination and cohesion R_N,d depends on the magnitude of the load: the maximum load satisfies E_d,max = R_N,d(E_d,max).'));
+    if (ml && ml.iterated && ml.limit === 'sliding') extra += muted(L('Undrainiert mit Lastneigung: Die Höchstlast ist die Gleitgrenze E_d,max = A′ · c_d / tan δ_R; darüber gleitet das Fundament (i_c = 0).', 'Undrained with load inclination: the maximum load is the sliding limit E_d,max = A′ · c_d / tan δ_R; beyond it the footing slides (i_c = 0).'));
+    else if (ml && ml.iterated) extra += muted(L('Mit Lastneigung und Kohäsion hängt R_N,d vom Betrag der Last ab: Die Höchstlast erfüllt E_d,max = R_N,d(E_d,max).', 'With load inclination and cohesion R_N,d depends on the magnitude of the load: the maximum load satisfies E_d,max = R_N,d(E_d,max).'))
+      + (ml.limit === 'slides' && ml.slide ? muted(L(`Bei der Höchstlast gleitet das Fundament schon (u > 1, ab ${fx(ml.slide.V1, d)} ${unit}); Gleiten ist nicht nachgewiesen.`, `At the maximum load the footing already slides (u > 1, from ${fx(ml.slide.V1, d)} ${unit}); sliding is not checked.`)) : '');
     parts.push(section(L('Tragfähigkeit', 'Bearing capacity'), rows, extra));
   }
   const st = ft.settlement;
@@ -2641,6 +2677,8 @@ export const slopeAngleText = (angle) => (Number.isFinite(angle) ? plain(angle) 
 //   BUK   → BUK, dazu H und alle z (BOK und Bermen behalten ihre Koten)
 //   Berme → z = Kote − BUK;  GWS → gws = BOK − Kote (leer = kein Grundwasser)
 // anchor: BUK, auf die sich H und z beziehen, solange das Feld BUK leer oder ungültig ist (die letzte gültige)
+// gwsLevel: GWS-Kote, die stehen bleibt, solange H fehlt (Feld BOK leer oder ungültig, die letzte gültige bzw. eben
+// eingetippte); Prüfrunde 10.12.2026: vorher sprang die GWS-Kote, wenn die BOK beim Ändern kurz leer war
 const round6 = (v) => Math.round(v * 1e6) / 1e6;
 export const slopeLevelsOn = (model) => !!model && model.mode === 'slope' && !!model.slope && model.slope.heights === 'levels';
 export const slopeToeBase = (model, anchor = NaN) => (Number.isFinite(model.slope.toeLevel) ? model.slope.toeLevel : anchor);
@@ -2662,7 +2700,7 @@ export function slopeLevels(model, anchor = NaN) {
     gws: model.gws === null ? null : at(model.H - model.gws),
   };
 }
-export function applySlopeLevel(model, which, value, { index = 0, anchor = NaN } = {}) {
+export function applySlopeLevel(model, which, value, { index = 0, anchor = NaN, gwsLevel = NaN } = {}) {
   const sl = model.slope;
   const base = slopeToeBase(model, anchor);
   const ok = Number.isFinite(value);
@@ -2675,7 +2713,10 @@ export function applySlopeLevel(model, which, value, { index = 0, anchor = NaN }
   } else if (which === 'crest') {
     const before = model.H;
     model.H = ok && Number.isFinite(base) ? round6(value - base) : NaN;
-    if (sl.water === 'level' && Number.isFinite(model.gws) && Number.isFinite(before) && Number.isFinite(model.H)) model.gws = round6(model.gws + model.H - before);
+    if (sl.water === 'level' && model.gws !== null && Number.isFinite(model.H)) {
+      if (Number.isFinite(model.gws) && Number.isFinite(before)) model.gws = round6(model.gws + model.H - before);
+      else if (Number.isFinite(gwsLevel) && Number.isFinite(base)) model.gws = round6(base + model.H - gwsLevel);
+    }
   } else if (which === 'berm') {
     const b = sl.berms[index];
     if (b) b.z = ok && Number.isFinite(base) ? round6(value - base) : NaN;
@@ -2683,8 +2724,18 @@ export function applySlopeLevel(model, which, value, { index = 0, anchor = NaN }
     model.gws = value === null ? null : ok && Number.isFinite(base) && Number.isFinite(model.H) ? round6(base + model.H - value) : NaN;
   }
 }
+// Eine Eingabe in ein Kotenfeld wie applyField (Taste für Taste): führt die letzte gültige BUK und GWS-Kote in
+// anchors nach, damit leere Zwischenstände nichts verschieben; eine eingetippte GWS-Kote gilt, sobald H gültig ist
+export function typeSlopeLevel(model, which, value, anchors, index = 0) {
+  if (Number.isFinite(model.slope.toeLevel)) anchors.toe = model.slope.toeLevel;
+  const gwsNow = slopeLevels(model, anchors.toe).gws;
+  if (Number.isFinite(gwsNow)) anchors.gws = gwsNow;
+  if (which === 'gws') anchors.gws = Number.isFinite(value) ? value : NaN;
+  applySlopeLevel(model, which, value, { index, anchor: anchors.toe, gwsLevel: anchors.gws });
+}
 const LEVEL_KINDS = { lvcrest: 'crest', lvtoe: 'toe', lvberm: 'berm', lvgws: 'gws' };
 let slopeToeAnchor = 0;
+let slopeGwsAnchor = NaN; // letzte gültige bzw. eingetippte GWS-Kote (applySlopeLevel gwsLevel)
 // gerechnete Werte hinter den Kotenfeldern („· H = 5.75 m“, „· 2.75 m über dem Fuss“, „· 1.50 m unter der Krone“)
 const slopeHint = {
   H: (m) => (Number.isFinite(m.H) ? `· H = ${fixed(m.H, 2)} m` : ''),
@@ -2728,7 +2779,7 @@ function renderSlopeGeneral() {
   const ratioDesc = L('Neigung als Verhältnis Höhe : Länge = 1 : n', 'Inclination as ratio height : length = 1 : n');
   const lengthInput = (path, kind, j, d, placeholder = '') => {
     const angle = getPath(m, path);
-    return `<label class="cell"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="${path}" data-kind="${kind}" data-part="${j}" id="slopeLen${j}" value="${esc(slopeLengthShown(angle, slopePartHeight(m, j)))}" placeholder="${esc(placeholder)}" aria-label="${esc(`${d} (m)`)}"><span>m</span></label>`;
+    return `<label class="cell"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="${path}" data-kind="${kind}" data-part="${j}" data-unit="m" id="slopeLen${j}" value="${esc(slopeLengthShown(angle, slopePartHeight(m, j)))}" placeholder="${esc(placeholder)}" aria-label="${esc(`${d} (m)`)}"><span>m</span></label>`;
   };
   const partName = (j) => {
     const from = j === 0 ? L('Fuss', 'toe') : L(`Berme ${j}`, `berm ${j}`);
@@ -3119,7 +3170,7 @@ function renderLayers() {
         const kind = field === 'c' ? 'numzero' : field === 'ME' ? 'numnull' : 'num';
         const value = layer[field];
         const shown = Number.isFinite(value) && !(field === 'c' && value === 0) ? plain(value) : '';
-        return `<td><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="layer.${field}" data-id="${layer.id}" data-kind="${kind}" value="${esc(shown)}" placeholder="${field === 'c' ? '0' : field === 'ME' ? '–' : ''}" aria-label="${esc(`${LAYER_FIELD_NAME[field]()} (${unit}), ${`${L('Schicht', 'layer')} ${nr} ${sideText}`.trim()}`)}"></td>`;
+        return `<td><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="layer.${field}" data-id="${layer.id}" data-kind="${kind}" data-unit="${esc(unit)}" value="${esc(shown)}" placeholder="${field === 'c' ? '0' : field === 'ME' ? '–' : ''}" aria-label="${esc(`${LAYER_FIELD_NAME[field]()} (${unit}), ${`${L('Schicht', 'layer')} ${nr} ${sideText}`.trim()}`)}"></td>`;
       }).join('');
       const label = `${L('Schicht', 'Layer')} ${nr} ${sideText}`.trim();
       return `<tr data-layer="${layer.id}"><td class="gb-nr">${swatch(layerColorIndex(m, layer.id))}${nr}</td>${cells}<td class="tools">`
@@ -3463,11 +3514,12 @@ function applyField(target) {
   if (!path) return false;
   // Koten der Böschung: schreiben H, BUK, z bzw. gws (applySlopeLevel; leer = kein GWS, sonst „Keine Zahl“)
   if (LEVEL_KINDS[kind]) {
-    const model = state.model;
-    if (Number.isFinite(model.slope.toeLevel)) slopeToeAnchor = model.slope.toeLevel;
     const n = readNumber(target.value, 'm').value;
     const index = Number((path.match(/^slope\.berms\.(\d+)\./) || [])[1] || 0);
-    applySlopeLevel(model, LEVEL_KINDS[kind], n === null ? (kind === 'lvgws' ? null : NaN) : n, { index, anchor: slopeToeAnchor });
+    const anchors = { toe: slopeToeAnchor, gws: slopeGwsAnchor };
+    typeSlopeLevel(state.model, LEVEL_KINDS[kind], n === null ? (kind === 'lvgws' ? null : NaN) : n, anchors, index);
+    slopeToeAnchor = anchors.toe;
+    slopeGwsAnchor = anchors.gws;
     historyKey = `${path}:`;
     return true;
   }
@@ -3481,7 +3533,8 @@ function applyField(target) {
     value = n === null ? null : slopeAngleOf(n);
   } else if (kind === 'partlen' || kind === 'partlennull') {
     // waagrechte Länge eines Böschungsteils → seine Neigung (Höhe aus H und den Bermen); leer = wie β (nur über Bermen)
-    const l = parseNumber(target.value);
+    // „3.75 m“ gilt wie in den übrigen Längenfeldern (Prüfrunde 10.12.2026)
+    const l = readNumber(target.value, 'm').value;
     value = l === null && kind === 'partlennull' ? null : slopeAngleOfLength(l ?? NaN, slopePartHeight(state.model, Number(target.dataset.part)));
   } else if (kind === 'bermcount') value = resizeBerms(getPath(state.model, path), Number(target.value), state.model.H);
   else if (kind === 'owncircle') value = target.checked ? ownCirclePrefill(state.last && state.last.slope, state.model) : null;
@@ -3632,8 +3685,8 @@ function renderResultHead() {
   const exampleValue = example ? example.id : '';
   if ($('exampleSelect').value !== exampleValue) $('exampleSelect').value = exampleValue;
   const { errors, warnings } = resultMessages(state.last, { decimals: model.view.decimals });
-  setHtml($('summary'), errors.map((text) => `<div class="sol-error">${esc(text)}</div>`).join(''));
-  setHtml($('messages'), warnings.length ? `<ul class="messages">${warnings.map((text) => `<li class="warn">${esc(text)}</li>`).join('')}</ul>` : '');
+  setHtml($('summary'), errors.map((text) => `<div class="sol-error">${escSub(text)}</div>`).join(''));
+  setHtml($('messages'), warnings.length ? `<ul class="messages">${warnings.map((text) => `<li class="warn">${escSub(text)}</li>`).join('')}</ul>` : '');
 }
 
 // „Bild speichern“: immer in der festen Breite von shared/export-image.js (EXPORT_WIDTH, 860 wie in allen Apps), auch
@@ -4250,7 +4303,7 @@ function showIssues() {
   // Listen zuerst: das Feld verweist mit aria-describedby auf seine Meldung(en), ein Bildschirmleser liest sie beim Feld
   for (const [card, listId] of Object.entries(ISSUE_LISTS)) {
     const items = issues.map((issue, index) => ({ issue, index })).filter(({ issue }) => issue.card === card)
-      .map(({ issue, index }) => `<li class="${issue.level}" id="${issueDomId(issue, index)}"><button type="button" data-goto="${esc(`${issue.field}|${issue.id ?? ''}`)}">${esc(issue.text)}</button></li>`);
+      .map(({ issue, index }) => `<li class="${issue.level}" id="${issueDomId(issue, index)}"><button type="button" data-goto="${esc(`${issue.field}|${issue.id ?? ''}`)}">${escSub(issue.text)}</button></li>`);
     setHtml($(listId), items.join(''));
   }
   const described = new Map();
@@ -4492,7 +4545,8 @@ function embedmentSuggestion() {
   return cachedSuggestion('embedment', () => suggestEmbedment(clone(state.model), (model) => {
     const r = compute(model, mods);
     const ratio = r.ep && r.ep.ratio;
-    return r.blocked || !ratio ? null : { ok: ratio.ok, value: ratio.value, required: ratio.required };
+    const withWater = Boolean(r.ep.polygon && r.ep.polygon.active && r.ep.polygon.active.withWater);
+    return r.blocked || !ratio ? null : { ok: ratio.ok, value: ratio.value, required: ratio.required, withWater };
   }));
 }
 
@@ -4500,11 +4554,24 @@ function embedmentSuggestion() {
 export const SLOPE_SUGGEST_DELAY = 700;
 let slopeAutoTimer = 0;
 let slopeAutoKey = '';
+export function slopeSearchManual(model) {
+  return !!(model && model.mode === 'slope' && model.slope && model.slope.freeSurface === true);
+}
+
+// Leiste mit dem Knopf „Lösungen suchen“ (freie Gleitfläche: keine Suche von selbst)
+export function slopeSearchBarHtml() {
+  return `<section class="gb-sbar" aria-label="${esc(L('Lösungsvorschläge', 'Suggested solutions'))}"><h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}</h3>`
+    + `<p class="gb-muted">${esc(L('Mit freier Gleitfläche dauert die Suche einige Sekunden; sie startet darum erst auf Knopfdruck.', 'With a free slip surface the search takes a few seconds; it therefore only starts on request.'))}</p>`
+    + `<p><button type="button" class="small" data-action="slope-suggest">${esc(L('Lösungen suchen', 'Search for solutions'))}</button></p></section>`;
+}
+
 function scheduleSlopeSuggest() {
   const model = state.model;
   const v = state.last && state.last.slope && state.last.slope.verdict;
   const key = contentKey(model);
-  const wanted = model.mode === 'slope' && !printing && !isCovered() && !slopeSuggestRun() && v && !v.ok && Number.isFinite(v.F) && Number.isFinite(v.Freq);
+  // mit freier Gleitfläche nur auf Knopfdruck: je Rechnung bis 0.7 s im Hauptfaden (Prüfrunde 10.12.2026, 9 Rechnungen ≈ 5 s)
+  const wanted = model.mode === 'slope' && !printing && !isCovered() && !slopeSuggestRun() && v && !v.ok && Number.isFinite(v.F) && Number.isFinite(v.Freq)
+    && !slopeSearchManual(model);
   if (!wanted) {
     clearTimeout(slopeAutoTimer);
     slopeAutoKey = '';
@@ -4527,14 +4594,18 @@ function renderSuggestBar() {
   const last = state.last || {};
   let items = [];
   let running = false;
+  let manual = false;
   let n = 0;
   if (!isCovered() && !last.blocked) {
     if (model.mode === 'slope') {
-      const pending = scheduleSlopeSuggest();
+      // während der Tipp-Pause noch nichts zeigen (die Leiste blinkte sonst bei jedem Zwischenwert – Prüfrunde 10.12.2026)
+      scheduleSlopeSuggest();
       const run = slopeSuggestRun();
-      running = pending || !!(run && run.status === 'running');
+      running = !!(run && run.status === 'running');
+      const v = last.slope && last.slope.verdict;
+      manual = !run && slopeSearchManual(model) && !!(v && !v.ok && Number.isFinite(v.F) && Number.isFinite(v.Freq));
       n = run ? run.n : 0;
-      items = slopeSuggestItems(last.slope, run, model.H);
+      items = slopeSuggestItems(last.slope, run, model.H, slopeLevelsOn(model) ? slopeLevels(model, slopeToeAnchor).crest : NaN);
     } else if (model.mode === 'footing') {
       items = footingSuggestItems(footingSuggestion(), footingDepthSuggestion());
     } else if (model.mode === 'wall') {
@@ -4545,7 +4616,13 @@ function renderSuggestBar() {
       items = sheetSuggestItems(model.T, sheetDepthOffer(last.sheet));
     }
   } else scheduleSlopeSuggest();
-  setHtml(bar, suggestBarHtml(items, { running, n, concrete: model.mode === 'wall' }));
+  const before = bar.offsetHeight;
+  setHtml(bar, manual ? slopeSearchBarHtml() : suggestBarHtml(items, { running, n, concrete: model.mode === 'wall' }));
+  // die Skizze misst ihren Platz mit der Leiste: wächst oder schrumpft sie, neu zeichnen (Prüfrunde 10.12.2026: die
+  // Karte lief auf grossen Bildschirmen bis 176 px über das Fenster, bis sich die Fenstergrösse änderte)
+  const h = bar.offsetHeight;
+  document.documentElement.style.setProperty('--gb-sbar-h', `${h ? h + 8 : 0}px`);
+  if (h !== before) checkFigureWidth();
 }
 
 // Suche der Böschung: zwischen zwei Rechnungen kurz Pause (die Seite bleibt bedienbar); ändert sich die Eingabe,
@@ -4582,17 +4659,18 @@ function applySuggestion(kind) {
     const sug = footingSuggestion();
     if (!sug || !sug.ok) return;
     patch = sug.patch;
-    text = sug.strip ? L(`Breite b = ${pl(sug.b)} m übernommen`, `Width b = ${pl(sug.b)} m adopted`) : L(`b × l = ${pl(sug.b)} × ${pl(sug.l)} m übernommen`, `b × l = ${pl(sug.b)} × ${pl(sug.l)} m adopted`);
+    // Zahlen wie auf dem Knopf (fx, 2 Stellen), Zeichen ohne Unterstrich (Prüfrunde 10.12.2026)
+    text = sug.strip ? L(`Breite b = ${fx(sug.b, 2)} m übernommen`, `Width b = ${fx(sug.b, 2)} m adopted`) : L(`b × l = ${fx(sug.b, 2)} × ${fx(sug.l, 2)} m übernommen`, `b × l = ${fx(sug.b, 2)} × ${fx(sug.l, 2)} m adopted`);
   } else if (kind === 'depth') {
     const sug = footingDepthSuggestion();
     if (!sug || !sug.ok) return;
     patch = sug.patch;
-    text = L(`Einbindetiefe t = ${pl(sug.t)} m übernommen`, `Embedment t = ${pl(sug.t)} m adopted`);
+    text = L(`Einbindetiefe t = ${fx(sug.t, 2)} m übernommen`, `Embedment t = ${fx(sug.t, 2)} m adopted`);
   } else if (kind === 'embedment') {
     const sug = embedmentSuggestion();
     if (!sug || !sug.ok) return;
     patch = sug.patch;
-    text = L(`Einbindetiefe T = ${pl(sug.T)} m übernommen`, `Embedment depth T = ${pl(sug.T)} m adopted`);
+    text = L(`Einbindetiefe T = ${fx(sug.T, 2)} m übernommen`, `Embedment depth T = ${fx(sug.T, 2)} m adopted`);
   } else if (kind === 'heel' || kind === 'toe' || kind === 'key') {
     const sug = wallSuggestionNow();
     const option = sug && sug.options.find((o) => o.kind === kind && o.ok && o.patch);
@@ -4601,22 +4679,43 @@ function applySuggestion(kind) {
     text = kind === 'key'
       ? L(`Schubnocke ${pl(option.keyB)} × ${pl(option.value)} cm übernommen`, `Shear key ${pl(option.keyB)} × ${pl(option.value)} cm adopted`)
       : kind === 'heel'
-        ? L(`Ferse b_R = ${pl(option.value)} cm übernommen`, `Heel b_R = ${pl(option.value)} cm adopted`)
-        : L(`Sporn b_L = ${pl(option.value)} cm übernommen`, `Toe b_L = ${pl(option.value)} cm adopted`);
+        ? L(`Ferse bR = ${pl(option.value)} cm übernommen`, `Heel bR = ${pl(option.value)} cm adopted`)
+        : L(`Sporn bL = ${pl(option.value)} cm übernommen`, `Toe bL = ${pl(option.value)} cm adopted`);
   } else {
     const run = slopeSuggestRun();
     const option = run && run.result && run.result.options.find((o) => o.kind === kind && o.ok && o.patch);
     if (!option) return;
     patch = option.patch;
     text = kind === 'water'
-      ? (option.gws === null ? L('Grundwasser entfernt', 'Groundwater removed') : L(`Wasserspiegel ${pl(option.gws)} m übernommen`, `Water level ${pl(option.gws)} m adopted`))
+      ? (option.gws === null ? L('Grundwasser entfernt', 'Groundwater removed') : waterAdoptedText(option.gws))
       : L('Flachere Neigung übernommen', 'Flatter inclination adopted');
   }
   for (const [path, value] of Object.entries(patch)) setPath(state.model, path, value);
   renderInputs();
   changed();
-  flash(Object.keys(patch).map((path) => fieldElement(path)).filter(Boolean));
+  const fields = Object.keys(patch).map((path) => fieldElement(path)).filter(Boolean);
+  flash(fields);
+  focusChanged(fields[0]);
   toast(L(`${text} – ↶ macht es rückgängig.`, `${text} – ↶ undoes this.`), 4000);
+}
+
+// Nach „Übernehmen“: Der Knopf verschwindet mit der Leiste – der Fokus geht auf das geänderte Feld (Prüfrunde
+// 10.12.2026: er lag auf <body>, am Handy sprang die Seite). Am Touch-Bildschirm nur ins Bild holen, ohne Tastatur;
+// der Fokus bleibt dann bei der Leiste.
+function focusChanged(field) {
+  const bar = $('suggestBar');
+  const touch = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+  if (field && !touch) {
+    field.focus({ preventScroll: true });
+    const r = field.getBoundingClientRect();
+    if (r.top < 0 || r.bottom > window.innerHeight) field.scrollIntoView({ block: 'center' });
+    return;
+  }
+  if (field) field.scrollIntoView({ block: 'center' });
+  if (bar) {
+    if (!bar.hasAttribute('tabindex')) bar.setAttribute('tabindex', '-1');
+    bar.focus({ preventScroll: true });
+  }
 }
 
 // Massgebende Einbindetiefe der Spundwand übernehmen (sheet-pile.js solveSheetPileDepth: rechnet mit der neuen Tiefe
@@ -4638,6 +4737,7 @@ function setSheetDepth(T, text) {
   renderInputs();
   changed();
   flash(fieldElement('T'));
+  focusChanged(fieldElement('T'));
   toast(text, 7000);
 }
 
@@ -4645,7 +4745,7 @@ function adoptSheetDepth() {
   if (!mods.sheet || typeof mods.sheet.solveSheetPileDepth !== 'function') return;
   const adopt = mods.sheet.solveSheetPileDepth(state.model);
   if (adopt.ok && adopt.changed && Number.isFinite(adopt.T)) {
-    setSheetDepth(adopt.T, L(`Einbindetiefe T = ${pl(adopt.T)} m übernommen – ↶ macht es rückgängig.`, `Embedment depth T = ${pl(adopt.T)} m adopted – ↶ undoes this.`));
+    setSheetDepth(adopt.T, L(`Einbindetiefe T = ${fx(adopt.T, 2)} m übernommen – ↶ macht es rückgängig.`, `Embedment depth T = ${fx(adopt.T, 2)} m adopted – ↶ undoes this.`));
     return;
   }
   // Mit eingegebenen Beiwerten und Fallwechsel: T_massg übernehmen, wie Meldung und Knopf sagen; die Beiwerte des
@@ -5409,10 +5509,15 @@ function init() {
   });
 
   // .json oder .erdinator auf die Seite ziehen öffnet sie
+  // nicht in einem offenen Dialog (Foto-Dialog: das Fotofeld nimmt das Bild selbst) und nicht, wenn schon behandelt –
+  // sonst kam zum übernommenen Foto der Toast „keine Grundbauer-Aufgabe“ (Prüfrunde 10.12.2026)
+  const inDialog = (event) => event.defaultPrevented || !!(event.target && event.target.closest && event.target.closest('dialog[open]'));
   document.addEventListener('dragover', (event) => {
+    if (inDialog(event)) return;
     if (event.dataTransfer && [...event.dataTransfer.types].includes('Files')) event.preventDefault();
   });
   document.addEventListener('drop', (event) => {
+    if (inDialog(event)) return;
     const file = event.dataTransfer && event.dataTransfer.files && event.dataTransfer.files[0];
     if (!file) return;
     event.preventDefault();

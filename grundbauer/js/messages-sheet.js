@@ -3,7 +3,7 @@
 // Die Texte vertragen fehlende Parameter (dann „–“), damit nie „undefined“ oder „NaN“ erscheint.
 import { L } from './i18n.js';
 import { fixed } from '../shared/format.js';
-import { verdictDigits } from './verdict.js';
+import { verdictDigits, fixedUp, exactDigits } from './verdict.js';
 
 // Zahl für den Text: höchstens d Nachkommastellen, Minus als „−“, ∞ für unendlich, „–“ wenn keine Zahl (Eingaben)
 const n = (value, d = 2) => {
@@ -20,10 +20,19 @@ const r = (value, o = {}) => {
 };
 // Sicherheit wie in der Karte: immer 2 Stellen („1.00“, nicht „1“)
 const f2 = (value) => r(value, { decimals: 2 });
+// Mindestmass aufgerundet (erforderliche Tiefe): die gezeigte Zahl reicht immer (Prüfrunde 10.12.2026)
+const rUp = (value, o = {}) => {
+  if (value === Infinity) return '∞';
+  if (typeof value !== 'number' || !Number.isFinite(value)) return '–';
+  const d = o && Number.isInteger(o.decimals) ? Math.min(4, Math.max(0, o.decimals)) : 2;
+  return fixedUp(value, d).replace('-', '−');
+};
+// F_min mit seinen eigenen Stellen (1.78, 1.781), mindestens 2 – wie Karte und Lösungsweg
+const fMin = (value) => (typeof value === 'number' && Number.isFinite(value) ? fixed(value, exactDigits(value)).replace('-', '−') : f2(value));
 const s = (value) => (value === null || value === undefined || value === '' ? '–' : String(value));
 // F unter F_min: so viele Stellen, dass die Zahl sichtbar kleiner ist (keine „F = 1.78 < F_min = 1.78“)
 const fBelow = (F, Fmin) => (typeof F === 'number' && Number.isFinite(F) && typeof Fmin === 'number' && Number.isFinite(Fmin)
-  ? fixed(F, verdictDigits(F, Fmin, false, 2, 'ge', 2)).replace('-', '−') : f2(F));
+  ? fixed(F, verdictDigits(F, Fmin, false, 2, 'ge', 'exact')).replace('-', '−') : f2(F));
 
 const GREEK = { alpha: 'α', beta: 'β', delta: 'δ' };
 const coefList = (names, fallback = ['alpha', 'beta']) => {
@@ -241,8 +250,8 @@ export const MESSAGES = {
       `Auflast q = ${n(p.q, 2)} kN/m² statt 10 kN/m²: Die Beiwerte aus Kap. 8 gelten für 10 kN/m². Die App rechnet mit der fiktiven Höhe H′ = H − 0.5 + q/γ = ${r(p.Hfict, o)} m.${typeof p.H === 'number' && p.Hfict < p.H - 1e-9 ? ' H′ ist damit kleiner als H: Länge und Moment fallen kleiner aus als mit 10 kN/m².' : ''}`,
       `Surcharge q = ${n(p.q, 2)} kN/m² instead of 10 kN/m²: the coefficients from chapter 8 apply to 10 kN/m². The app uses the fictitious height H′ = H − 0.5 + q/γ = ${r(p.Hfict, o)} m.${typeof p.H === 'number' && p.Hfict < p.H - 1e-9 ? ' H′ is therefore smaller than H: length and moment come out smaller than with 10 kN/m².' : ''}`)),
   spTBelowGov: (p, o) => L(
-    `Die eingegebene Einbindetiefe T = ${n(p.T, 3)} m ist kleiner als die massgebende Einbindetiefe ${r(p.Tgov, o)} m.`,
-    `The entered embedment depth T = ${n(p.T, 3)} m is smaller than the governing embedment depth of ${r(p.Tgov, o)} m.`),
+    `Die eingegebene Einbindetiefe T = ${n(p.T, 3)} m ist kleiner als die massgebende Einbindetiefe ${rUp(p.Tgov, o)} m.`,
+    `The entered embedment depth T = ${n(p.T, 3)} m is smaller than the governing embedment depth of ${rUp(p.Tgov, o)} m.`),
   spDepthConvergence: () => L(
     'Die Einbindetiefe wurde nicht automatisch übernommen, weil sie sich nicht eindeutig einpendelt. Bitte Eingaben und Beiwerte prüfen.',
     'The embedment depth was not adopted automatically because it does not settle to a unique value. Please check the inputs and coefficients.'),
@@ -258,8 +267,8 @@ export const MESSAGES = {
   // ---------- Hydraulischer Grundbruch ----------
   spHydFminInvalid: () => L('Der eigene Wert F_min muss grösser als 0 sein.', 'The custom value F_min must be greater than 0.'),
   spHydInsufficient: (p, o) => L(
-    `Hydraulischer Grundbruch: F = ${fBelow(p.F, p.Fmin)} < F_min = ${f2(p.Fmin)} mit T = ${n(p.T, 3)} m – die Einbindetiefe muss mindestens ${r(p.treq, o)} m sein.`,
-    `Hydraulic heave: F = ${fBelow(p.F, p.Fmin)} < F_min = ${f2(p.Fmin)} with T = ${n(p.T, 3)} m – the embedment depth must be at least ${r(p.treq, o)} m.`),
+    `Hydraulischer Grundbruch: F = ${fBelow(p.F, p.Fmin)} < F_min = ${fMin(p.Fmin)} mit T = ${n(p.T, 3)} m – die Einbindetiefe muss mindestens ${rUp(p.treq, o)} m sein.`,
+    `Hydraulic heave: F = ${fBelow(p.F, p.Fmin)} < F_min = ${fMin(p.Fmin)} with T = ${n(p.T, 3)} m – the embedment depth must be at least ${rUp(p.treq, o)} m.`),
   spHydTreqInfinite: () => L(
     'Unter der Sohle fehlt Boden mit γ′ > 0: Keine Einbindetiefe sichert gegen hydraulischen Grundbruch.',
     'There is no soil with γ′ > 0 below the base: no embedment depth secures against hydraulic heave.'),

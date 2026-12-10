@@ -61,6 +61,8 @@ const sinD = (value) => Math.sin(Number(value) * RAD);
 const cosD = (value) => Math.cos(Number(value) * RAD);
 // Zahl in HTML (Tabellen, Fliesstext): Minus als „−“
 const htmlNum = (text) => String(text).replace(/^-/, '−');
+// negativer Subtrahend in Klammern: 6.50 − (−12.50) statt 6.50 − −12.50 (Prüfrunde 10.12.2026)
+const par = (text) => (String(text).startsWith('-') ? `(${text})` : String(text));
 const sub = (html) => `<p class="sol-sub">${html}</p>`;
 // Zeile mit Urteil (Leiste und Ergebnisspalte, js/solution-ui.js)
 const verdictRow = (html, ok) => `<div data-verdict="${ok ? 'ok' : 'bad'}">${html}</div>`;
@@ -198,16 +200,16 @@ function levelsHtml(ctx, g, toe) {
   const berms = bermsOf(g);
   const crest = koteNum(toe + g.H);
   const foot = koteNum(toe);
-  const list = berms.map((b) => L(`, Berme ${b.nr} auf ${koteNum(toe + b.y)}`, `, berm ${b.nr} at ${koteNum(toe + b.y)}`)).join('');
+  const list = berms.map((b) => L(`, Berme ${b.nr} auf ${htmlNum(koteNum(toe + b.y))}`, `, berm ${b.nr} at ${htmlNum(koteNum(toe + b.y))}`)).join('');
   let out = given(tx(
-    `Koten: Böschungsoberkante BOK = ${crest}, Böschungsunterkante BUK = ${foot}${list} (m ü. M.).`,
-    `Levels: top of the slope = ${crest}, toe of the slope = ${foot}${list} (m a.s.l.).`,
+    `Koten: Böschungsoberkante BOK = ${htmlNum(crest)}, Böschungsunterkante BUK = ${htmlNum(foot)}${list} (m ü. M.).`,
+    `Levels: top of the slope = ${htmlNum(crest)}, toe of the slope = ${htmlNum(foot)}${list} (m a.s.l.).`,
   ));
   out += note(tx('Gerechnet wird mit Höhen über dem Fuss: Kote minus BUK.', 'The calculation uses heights above the toe: level minus toe level.'));
-  out += res(line('H', `${BOK()} - ${BUK()}`, `${crest} - ${foot}`, f.input(g.H), 'm', Number(crest) - Number(foot), false));
+  out += res(line('H', `${BOK()} - ${BUK()}`, `${crest} - ${par(foot)}`, f.input(g.H), 'm', Number(crest) - Number(foot), false));
   berms.forEach((b) => {
     const at = koteNum(toe + b.y);
-    out += res(line(`z_{${b.nr}}`, `${L('\\text{Kote}', '\\text{level}')}_{${b.nr}} - ${BUK()}`, `${at} - ${foot}`, f.input(b.y), 'm', Number(at) - Number(foot), false));
+    out += res(line(`z_{${b.nr}}`, `${L('\\text{Kote}', '\\text{level}')}_{${b.nr}} - ${BUK()}`, `${at} - ${par(foot)}`, f.input(b.y), 'm', Number(at) - Number(foot), false));
   });
   return out;
 }
@@ -385,8 +387,8 @@ function soilStep(ctx, sl, model) {
     if (toeLevel !== null) {
       const crest = koteNum(toeLevel + g.H);
       const level = koteNum(toeLevel + yw);
-      body += given(tx(`Grundwasserspiegel auf Kote ${level} (m ü. M.).`, `Groundwater table at level ${level} (m a.s.l.).`));
-      body += res(line(S.zw, `${BOK()} - ${L('\\text{Kote}_{\\text{GWS}}', '\\text{level}_{\\text{GWL}}')}`, `${crest} - ${level}`, z, 'm', Number(crest) - Number(level), false));
+      body += given(tx(`Grundwasserspiegel auf Kote ${htmlNum(level)} (m ü. M.).`, `Groundwater table at level ${htmlNum(level)} (m a.s.l.).`));
+      body += res(line(S.zw, `${BOK()} - ${L('\\text{Kote}_{\\text{GWS}}', '\\text{level}_{\\text{GWL}}')}`, `${crest} - ${par(level)}`, z, 'm', Number(crest) - Number(level), false));
     }
     body += given(tx(`Waagrechter Grundwasserspiegel ${S.zwt} = ${z} m unter der Krone.`, `Horizontal groundwater level ${S.zwt} = ${z} m below the crest.`));
     body += eq(line('y_w', `H - ${S.zw}`, `${f.input(g.H)} - ${z}`, f.len(yw), 'm', Number(f.input(g.H)) - Number(z), false));
@@ -1355,7 +1357,6 @@ const freeShown = (sl) => Boolean(sl) && sl.free !== undefined;
 const freeValid = (j) => Boolean(j && typeof j === 'object' && Array.isArray(j.slices) && j.slices.length && Array.isArray(j.nodes)
   && j.nodes.length >= 2 && j.entry && j.exit && finite(j.F) && j.F > 0 && finite(j.theta));
 // negative Zahl in TeX in Klammern: (-9.00)
-const par = (text) => (String(text).startsWith('-') ? `(${text})` : String(text));
 // Restwert, der gerundet 0 ist, ohne Vorzeichen („0.00“ statt „-0.00“)
 const zeroFixed = (v, n) => {
   const s = fixed(v, n);

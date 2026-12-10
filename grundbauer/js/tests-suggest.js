@@ -242,6 +242,16 @@ function gridGroup() {
   checks.push(check(a && Math.abs(a.value - 4.35) < 1e-9 && b && Math.abs(b.value - 3.25) < 1e-9, `kleinster Rasterwert über v₀: 4.31 → ${a && a.value}, ab 3.23 → ${b && b.value}`));
   checks.push(check(c && c.value === 100 && d === null && gridSearch(100, 5, 100, () => ({ ok: true })) === null, 'Grenze max erreichbar; nie erfüllt bzw. kein Platz über v₀: null'));
   checks.push(check(e && e.value === 50 && e.result.v === 50, 'Absturz der Rechnung zählt als nicht erfüllt'));
+  // Prüfrunde 10.12.2026: nicht monotone Nachweise. Fenster 1.75–1.95 vor einem Bruch bei 2.00 (feste über weicher
+  // Schicht), danach erst wieder ab 5.80; bzw. erfüllt bei 40 und ab 80, dazwischen nicht
+  const win = (v) => ({ ok: (v >= 1.75 - 1e-9 && v < 2 - 1e-9) || v >= 5.8 - 1e-9 });
+  const plain = gridSearch(0.8, 0.05, 5.8, win);
+  const split = gridSearch(0.8, 0.05, 5.8, win, { breaks: [2] });
+  const dip = (v) => ({ ok: v === 40 || v === 45 || v === 50 || v >= 80 });
+  const lin = gridSearch(15, 5, 165, dip, { linear: true });
+  checks.push(check(plain && plain.value === 5.8 && split && Math.abs(split.value - 1.75) < 1e-9 && gridSearch(0.8, 0.05, 5.8, () => ({ ok: false }), { breaks: [2] }) === null,
+    `Bruch an einer Schichtgrenze: Fenster vor dem Bruch gefunden (${split && split.value} statt ${plain && plain.value})`));
+  checks.push(check(lin && lin.value === 40 && gridSearch(15, 5, 165, dip).value === 80, `linear: kleinster erfüllter Wert 40 statt 80 (${lin && lin.value})`));
   return { title: 'Lösungsvorschläge: Suche auf dem Raster (gridSearch)', checks };
 }
 
@@ -279,6 +289,17 @@ function wallGroup() {
       checks.push(check(toe.patch['wall.keyX'] === model.wall.keyX + (toe.value - model.wall.bL), `${name}: längerer Sporn schiebt die Nocke mit (keyX ${model.wall.keyX} → ${toe.patch['wall.keyX']} cm)`));
     }
   }
+  {
+    // Prüfrunde 10.12.2026 (Vorschläge F3): Kippen sinkt mit tieferer Nocke – kleinste erfüllte Nocke 40 statt 80 cm
+    const m = exampleModel('stuetzmauer');
+    Object.assign(m, { H: 4.15, q: 40, gws: null, beta: 0, qCategory: 'Q1' });
+    m.layers = [{ id: 0, side: 'active', h: 4.65, gamma: 20.2, phi: 28.15, c: 4.8, ME: 30 }, { id: 1, side: 'active', h: 10, gamma: 20, phi: 30.15, c: 4.8, ME: 30 },
+      { id: 2, side: 'passive', h: 1, gamma: 20, phi: 28.15, c: 0 }];
+    Object.assign(m.wall, { hW: 415, bWtop: 60, bW: 85, bL: 0, bR: 175, hFL: 90, hFM: 105, hFR: 85, keyB: 0, keyT: 0, keyX: 0 });
+    const sug = suggestWall(m, wallEvaluate);
+    const key = sug && sug.options.find((o) => o.kind === 'key');
+    checks.push(check(key && key.ok && key.value <= 45, `nicht monotone Nocke: kleinste erfüllte Tiefe ${key && key.value} cm (vorher 80 cm)`));
+  }
   return { title: 'Lösungsvorschläge: Stützmauer (Ferse, Sporn, Schubnocke)', checks };
 }
 
@@ -298,17 +319,67 @@ function depthGroup() {
     checks.push(check(sug && sug.ok && onGrid(sug.t) && okAt(r) && !okAt(rl) && sug.patch['footing.t'] === sug.t, `${id}, V_G · 3: tiefer t = ${sug && sug.t} m (bisher ${model.footing.t} m), 5 cm weniger nicht`));
   }
   checks.push(check(suggestFootingDepth(exampleModel('fundament-streifen-kies'), computeFooting) === null, 'Fundament erfüllt: kein Vorschlag'));
+  {
+    // Prüfrunde 10.12.2026 (Fundament F2): feste Schicht über weicher – erfüllt nur knapp über der Schichtgrenze
+    const m = exampleModel('fundament-einzel-ausmitte');
+    m.gws = null;
+    m.q = 0;
+    m.layers = [{ id: 0, side: 'active', h: 2, gamma: 19, phi: 35, c: 0, ME: 40 }, { id: 1, side: 'active', h: 20, gamma: 19, phi: 22, c: 10, ME: 15 }];
+    Object.assign(m.footing, { shape: 'rect', b: 2.5, l: 3.5, t: 0.8, VG: 4500, VQ: 600, eb: 0, el: 0, deltaR: 10, alpha: 0, beta: 0, zs: null });
+    const a = suggestFootingDepth(m, computeFooting);
+    const m2 = clone(m);
+    m2.footing.VG = 4700;
+    const b = suggestFootingDepth(m2, computeFooting);
+    checks.push(check(a && a.ok && Math.abs(a.t - 1.7) < 1e-9 && b && b.ok && Math.abs(b.t - 1.75) < 1e-9,
+      `Fundament über weicher Schicht: tiefer t = ${a && a.t} m bzw. ${b && b.t} m (vorher 5.70 m bzw. „reicht nicht“)`));
+  }
   const ev = (m) => {
     const ep = earthModule.computeEarthPressure(m);
     return ep && ep.ratio ? { ok: ep.ratio.ok, value: ep.ratio.value, required: ep.ratio.required } : null;
   };
   const p = exampleModel('passiv');
   checks.push(check(suggestEmbedment(p, ev) === null, 'Erddruck mit E_ph / E_ah erfüllt: kein Vorschlag'));
+  {
+    // Prüfrunde 10.12.2026: mit Wasserdruck heisst das Verhältnis E_ph / E_ah,ges wie in Kopf und Karte
+    const withLanguage = (code, fn) => {
+      const keep = lang();
+      setLanguage(code, { store: false });
+      try { return fn(); } finally { setLanguage(keep, { store: false }); }
+    };
+    const wet = withLanguage('de', () => earthSuggestItems({ ok: true, T: 4, T0: 1, value: 1.363, required: 1.35, withWater: true })[0].result);
+    const dry = withLanguage('de', () => earthSuggestItems({ ok: true, T: 4, T0: 1, value: 1.363, required: 1.35, withWater: false })[0].result);
+    const no = withLanguage('en', () => earthSuggestItems({ ok: false, max: 5, withWater: true })[0].text);
+    checks.push(check(wet.includes('E<sub>ah,ges</sub>') && !dry.includes(',ges') && no.includes('E<sub>ah,tot</sub>'), 'Vorschlag Einbindetiefe: E_ph / E_ah,ges mit Wasser, E_ph / E_ah ohne'));
+  }
   p.T = 1.25;
   const se = suggestEmbedment(p, ev);
   const pl = clone(p);
   pl.T = se && se.T - 0.05;
   checks.push(check(se && se.ok && onGrid(se.T) && se.value >= se.required && !ev(pl).ok && se.patch.T === se.T, `Erddruck, T = 1.25 m: Vorschlag T = ${se && se.T} m (E_ph / E_ah = ${se && se.value.toFixed(3)}), 5 cm weniger nicht`));
+  {
+    // Prüfrunde 10.12.2026: Hinweis zum Mehrgewicht (F1), grösste geprüfte Fläche (F5), Kote beim Wasser (F7)
+    const keep = lang();
+    setLanguage('de', { store: false });
+    try {
+      const bar = suggestBarHtml(footingSuggestItems({ ok: true, strip: true, b0: 1.2, b: 1.5, eta: 0.9 }, { ok: true, t0: 0.8, t: 1.2, eta: 0.95 }));
+      checks.push(check(bar.split('Mehrgewicht').length === 2 && bar.includes('V<sub>G</sub>') === false && bar.includes('V_G nachführen'), 'Fundament: Hinweis „Mehrgewicht in V_G nachführen“ einmal unter den Knöpfen'));
+      const m = exampleModel('fundament-einzel-ausmitte');
+      m.layers = [{ id: 0, side: 'active', h: 20, gamma: 18, phi: 0, c: 5, ME: 10 }];
+      Object.assign(m.footing, { shape: 'rect', b: 1, l: 200, t: 0.5, VG: 200000, VQ: 0, eb: 0, el: 0, deltaR: 0, alpha: 0, beta: 0 });
+      const wide = suggestFooting(m, computeFooting);
+      const text = footingSuggestItems(wide, null)[0].text;
+      checks.push(check(wide && !wide.ok && wide.bMax === 5 && wide.lMax === 1000 && text.includes('b × l = 5.00 × 1000.00 m') && !text.includes('100 m'),
+        `Fundament breiter: Text nennt die grösste geprüfte Fläche (${text})`));
+      const sl = { verdict: { ok: false, F: 1.2, Freq: 1.3 }, geometry: { water: { kind: 'level' } } };
+      const run = { status: 'done', result: { options: [{ kind: 'water', ok: true, gws: 5.4, gws0: 1.5, F: 1.31, patch: { gws: 5.4 } }] } };
+      const lv = slopeSuggestItems(sl, run, 6, 438.5)[0];
+      const plain = slopeSuggestItems(sl, run, 6)[0];
+      checks.push(check(lv.button.includes('Kote 433.10') && lv.button.includes('5.4 m unter der Krone') && lv.result.includes('437.00') && plain.button.includes('5.4 m unter der Krone') && !plain.button.includes('Kote'),
+        `Böschung mit Koten: Wasser-Vorschlag nennt die Kote (${lv.button} · ${lv.result})`));
+    } finally {
+      setLanguage(keep, { store: false });
+    }
+  }
   return { title: 'Lösungsvorschläge: Fundament tiefer, Einbindetiefe beim Erddruck', checks };
 }
 

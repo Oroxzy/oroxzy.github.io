@@ -16,7 +16,7 @@ import { L } from './i18n.js';
 import { STEELS } from './model.js';
 import { message } from './messages.js';
 import { situationText } from './messages-sheet.js';
-import { verdictDigits } from './verdict.js';
+import { verdictDigits, fixedUp } from './verdict.js';
 import { fixed, escapeHtml, length } from '../shared/format.js';
 import { step, eq, res, tex, note, given, why, underlined, unit, relation, checkMark, subReq } from '../shared/steps.js';
 import { sketchOptions, sketchLast } from './solution-sketch.js';
@@ -139,7 +139,15 @@ const mv = (ctx, value) => stepText(value, ctx.d);
 
 // Ergebniszeile der Spundwand: Rechnung als untrennbares Stück (hold); weicht der Zwischenwert vom Ergebnis mit den
 // gewählten Stellen ab (0/1 Stellen), steht beides da: „… = 3.5 m ≈ 4 m“. Weitergerechnet wird mit mv().
-function finalTex(ctx, lhs, middle, value, u, calc) {
+// up: Mindestmass (T_massg, t_erf, L_Profil) – auf die gewählten Stellen aufgerundet; liegt das über der gewöhnlichen
+// Rundung, steht der genaue Wert davor: „… = 2.573 m ⇒ 2.58 m (aufgerundet)“ (Prüfrunde 10.12.2026)
+function finalTex(ctx, lhs, middle, value, u, calc, { up = false } = {}) {
+  if (up && Number.isFinite(value) && fixedUp(value, ctx.d) !== fixed(value, ctx.d)) {
+    const exact = String(Number(fixed(value, Math.min(4, ctx.d + 2))));
+    const un = u ? unit(u) : '';
+    const word = L('aufgerundet', 'rounded up');
+    return `${lhs} = ${middle ? `${hold(middle)} ${relation(calc, exact)} ` : ''}${exact}${un} \;\\Rightarrow\; ${underlined(`${fixedUp(value, ctx.d)}${un}`)}\\ \\text{(${word})}`;
+  }
   const shown = fixed(value, ctx.d);
   const mid = mv(ctx, value);
   const un = u ? unit(u) : '';
@@ -385,8 +393,9 @@ function coefficientStep(ctx, sheet) {
   if (invalid.length) body += given(htmlList(invalid, ctx.d));
   if (coef.stale && coef.forKey && sheet.situation && coef.forKey !== sheet.situation.key) {
     body += given(escapeHtml(L(
-      `Achtung: Die Beiwerte wurden für ${situationText(coef.forKey)} eingegeben, gerechnet wird jetzt für ${situation}. Bitte in der Tabelle nachsehen.`,
-      `Note: the coefficients were entered for ${situationText(coef.forKey)}, the calculation now is for ${situation}. Please check the table.`,
+      // wie die Meldung spCoefStale (Prüfrunde 10.12.2026: vorher „Bitte in der Tabelle nachsehen“ auch bei eigenen Beiwerten)
+      `Achtung: Die Beiwerte wurden für ${situationText(coef.forKey)} eingegeben, gerechnet wird jetzt für ${situation}. Bitte ${String(sheet.situation.key).startsWith('verankert') ? 'α, β und δ' : 'α und β'} für diese Situation prüfen oder neu eingeben.`,
+      `Note: the coefficients were entered for ${situationText(coef.forKey)}, the calculation now is for ${situation}. Please check or re-enter ${String(sheet.situation.key).startsWith('verankert') ? 'α, β and δ' : 'α and β'} for this situation.`,
     )));
   }
   if (ctx.explain) {
@@ -736,7 +745,7 @@ function hydraulicSteps(ctx, sheet) {
     if (pieces.length === 1 && last && last.gammaEff > 0 && Math.abs(last.top - hyd.H) < 1e-9) {
       // ein Boden unter der Sohle (auch in mehreren Schichten eingegeben oder nach unten fortgesetzt): einfache Formel
       const ge = plainNum(last.gammaEff);
-      body2 += sk('t', res(finalTex(ctx, `t_{\\text{${erf}}} = \\dfrac{G'_{\\text{${erf}}}}{\\gamma'}`, `\\dfrac{${Greq}}{${ge}}`, hyd.treq, 'm', Number(Greq) / Number(ge))));
+      body2 += sk('t', res(finalTex(ctx, `t_{\\text{${erf}}} = \\dfrac{G'_{\\text{${erf}}}}{\\gamma'}`, `\\dfrac{${Greq}}{${ge}}`, hyd.treq, 'm', Number(Greq) / Number(ge), { up: true })));
     } else if (last) {
       summed = true;
       const full = length(last.top - hyd.H, d);
@@ -756,7 +765,7 @@ function hydraulicSteps(ctx, sheet) {
       const head = `<tr><th>${escapeHtml(L('Stück', 'Part'))}</th><th class="num">${escapeHtml(L('Tiefe unter Sohle [m]', 'Depth below base [m]'))}</th><th class="num">γ′ [kN/m³]</th><th class="num">Δz [m]</th><th class="num">γ′ · Δz [kN/m²]</th><th class="num">Σ [kN/m²]</th></tr>`;
       body2 += `<table class="sol-table gb-sol-heave"><thead>${head}</thead><tbody>${rows}</tbody></table>`;
       body2 += eq(`t_{\\text{${erf}}} = \\sum \\Delta z_{\\text{${voll}}} + \\dfrac{G'_{\\text{${erf}}} - \\sum G'_{\\text{${voll}}}}{\\gamma'_n}`);
-      body2 += sk('t', res(finalTex(ctx, `t_{\\text{${erf}}}`, `${full} + \\dfrac{${Greq} - ${before}}{${ge}}`, hyd.treq, 'm', calc)));
+      body2 += sk('t', res(finalTex(ctx, `t_{\\text{${erf}}}`, `${full} + \\dfrac{${Greq} - ${before}}{${ge}}`, hyd.treq, 'm', calc, { up: true })));
       body2 += note(tx(
         `Die Stücke bis ${full} m unter der Sohle reichen noch nicht (Σ G′ = ${before} kN/m²); der Rest kommt aus dem Boden darunter${last.continued ? ', der nach unten weiter gilt' : ''}.`,
         `The parts down to ${full} m below the base are not enough yet (Σ G′ = ${before} kN/m²); the rest comes from the soil below${last.continued ? ', which continues downward' : ''}.`,
@@ -824,19 +833,21 @@ function governingStep(ctx, sheet) {
   }
   if (hydUsed) {
     const t = mv(ctx, hyd.treq);
-    body += sk('Tg', res(finalTex(ctx, `T_{\\text{${gov}}} = \\max(T_{\\text{${erf}}},\\ t_{\\text{${erf}}})`, `\\max(${Ttext},\\ ${t})`, sheet.Tgov, 'm', Math.max(Number(Ttext), Number(t)))));
+    body += sk('Tg', res(finalTex(ctx, `T_{\\text{${gov}}} = \\max(T_{\\text{${erf}}},\\ t_{\\text{${erf}}})`, `\\max(${Ttext},\\ ${t})`, sheet.Tgov, 'm', Math.max(Number(Ttext), Number(t)), { up: true })));
   } else {
-    body += sk('Tg', res(finalTex(ctx, `T_{\\text{${gov}}} = T_{\\text{${erf}}}`, '', sheet.Tgov, 'm', NaN)));
+    body += sk('Tg', res(finalTex(ctx, `T_{\\text{${gov}}} = T_{\\text{${erf}}}`, '', sheet.Tgov, 'm', NaN, { up: true })));
   }
-  const Tg = mv(ctx, sheet.Tgov);
+  // L_Profil mit dem aufgerundeten T_massg (sonst mit dem Zwischenwert wie bisher)
+  const TgUp = fixedUp(sheet.Tgov, ctx.d) !== fixed(sheet.Tgov, ctx.d);
+  const Tg = TgUp ? fixedUp(sheet.Tgov, ctx.d) : mv(ctx, sheet.Tgov);
   const H = length(sheet.H, d);
   const u = finite(sheet.u) ? sheet.u : 0;
   const sec = L('Profil', 'section');
   if (u > 0) {
     const ut = length(u, d);
-    body += sk('Lp', res(finalTex(ctx, `L_{\\text{${sec}}} = u + H + T_{\\text{${gov}}}`, `${ut} + ${H} + ${Tg}`, sheet.length, 'm', Number(ut) + Number(H) + Number(Tg))));
+    body += sk('Lp', res(finalTex(ctx, `L_{\\text{${sec}}} = u + H + T_{\\text{${gov}}}`, `${ut} + ${H} + ${Tg}`, TgUp ? Number(ut) + Number(H) + Number(Tg) : sheet.length, 'm', Number(ut) + Number(H) + Number(Tg), { up: true })));
   } else {
-    body += sk('Lp', res(finalTex(ctx, `L_{\\text{${sec}}} = H + T_{\\text{${gov}}}`, `${H} + ${Tg}`, sheet.length, 'm', Number(H) + Number(Tg))));
+    body += sk('Lp', res(finalTex(ctx, `L_{\\text{${sec}}} = H + T_{\\text{${gov}}}`, `${H} + ${Tg}`, TgUp ? Number(H) + Number(Tg) : sheet.length, 'm', Number(H) + Number(Tg), { up: true })));
   }
   body += note(sheet.TgovBy === 'hydraulic'
     ? tx('Massgebend ist der hydraulische Grundbruch.', 'Hydraulic heave governs.')

@@ -71,16 +71,23 @@ function formats(ctx) {
   const d = ctx.d;
   const m = ctx.mid;
   const m3 = Math.max(3, d);
+  const force = (v) => (d >= 2 ? fixed(v, d) : stepText(v, d));
+  // Setzung in m: zwei Stellen mehr als der cm-Wert, mindestens 4 – nie gröber (Prüfrunde 10.12.2026: „0.0081 m = 0.806 cm“)
+  const meter = (v) => {
+    const cm = force(v * 100);
+    const dot = cm.indexOf('.');
+    return fixed(v, Math.max(4, d + 2, (dot < 0 ? 0 : cm.length - dot - 1) + 2));
+  };
   return {
     input: (v) => length(v, d), // b, l, t, e, z (Eingaben)
     len: (v) => length(v, d), // gerechnete Längen b′, l′, A′, a (ohne Informationsverlust bis 3 Stellen)
     len3: (v) => fixed(v, m3), // Kern, Vergleiche der Ausmitte
-    force: (v) => (d >= 2 ? fixed(v, d) : stepText(v, d)), // Lasten [kN, kN/m], Spannungen [kN/m²], Wichten, s [cm]
+    force, // Lasten [kN, kN/m], Spannungen [kN/m²], Wichten, s [cm]
     coef: (v) => fixed(v, m), // N_q, N_c, N_γ
     fac: (v) => fixed(v, m3), // Korrekturfaktoren, arctan, J_s, γ_F, Produkte Π
     angle: (v) => fixed(v, 2), // φ_d
     incl: (v) => fixed(v, Math.max(4, d)), // Neigungsmass m, u
-    meter: (v) => fixed(v, Math.max(4, d + 2)), // Setzung in m
+    meter, // Setzung in m
   };
 }
 
@@ -895,12 +902,34 @@ function resistanceStep(ctx, ft, inp) {
   }
   body += sub(tx('Höchstlast', 'Maximum load'));
   const Ed = f.force(ft.maxLoad.Ed);
-  if (iterated) {
+  const limit = ft.maxLoad.limit;
+  const sl = ft.maxLoad.slide;
+  if (iterated && limit === 'sliding' && sl) {
+    // undrainiert: kein E = R_N,d(E) – die Höchstlast ist die Gleitgrenze u = 1 (Prüfrunde 10.12.2026)
+    const A = f.len(ft.dims.AEff);
+    const cD = f.force(ft.soil.cD);
+    const dR = plainNum(ld.deltaR);
+    body += given(tx(
+      `Undrainiert hängt i_c von u = H_d / (A′ · c_d) ab. Sobald H_d = E_d · tan δ_R die Haftung A′ · c_d übersteigt (u > 1), gleitet das Fundament: i_c = 0. R_N,d springt dort von ${f.force(sl.Rbelow)} auf ${f.force(sl.Rabove)} ${fU} – eine Last, die ihren eigenen Widerstand gerade erreicht, gibt es nicht. Die Höchstlast ist darum die Gleitgrenze:`,
+      `Undrained, i_c depends on u = H_d / (A′ · c_d). As soon as H_d = E_d · tan δ_R exceeds the adhesion A′ · c_d (u > 1), the footing slides: i_c = 0. R_N,d jumps there from ${f.force(sl.Rbelow)} to ${f.force(sl.Rabove)} ${fU} – there is no load that just reaches its own resistance. The maximum load is therefore the sliding limit:`,
+    ));
+    body += res(line('E_{d,\\max}', "\\dfrac{A' \\cdot c_d}{\\tan\\delta_R}", `\\dfrac{${A} \\cdot ${cD}}{\\tan ${dR}^\\circ}`, Ed, fU, (num(A) * num(cD)) / tanD(dR)));
+    body += note(tx(
+      `Bis zur Gleitgrenze ist R_N,d grösser als die Last (${f.force(sl.Rbelow)} ${fU} knapp darunter); darüber gleitet das Fundament.`,
+      `Up to the sliding limit R_N,d is larger than the load (${f.force(sl.Rbelow)} ${fU} just below it); beyond it the footing slides.`,
+    ));
+  } else if (iterated) {
     body += given(tx(
       'Mit Kohäsion und Lastneigung hängt der Widerstand von der Last ab: Mit der Last wächst H_d, die i-Faktoren und R_N,d werden kleiner. Die Höchstlast ist darum die Bemessungslast, die ihren eigenen Widerstand gerade erreicht – E_d = R_N,d(E_d), gefunden durch Halbieren.',
       'With cohesion and load inclination the resistance depends on the load: with the load H_d grows, the i factors and R_N,d decrease. The maximum load is therefore the design load that just reaches its own resistance – E_d = R_N,d(E_d), found by bisection.',
     ));
     body += res(`E_{d,\\max} = R_{N,d}(E_{d,\\max}) = ${underlined(`${Ed}${unit(fU)}`)}`);
+    if (limit === 'slides' && sl) {
+      body += note(tx(
+        `Bei dieser Last ist u > 1: Das Fundament gleitet schon ab E_d = A′ · c_d / tan δ_R = ${f.force(sl.V1)} ${fU} (i_c = 0, es tragen nur noch das Tiefen- und das Breitenglied). Gleiten selbst ist hier nicht nachgewiesen.`,
+        `At this load u > 1: the footing already slides from E_d = A′ · c_d / tan δ_R = ${f.force(sl.V1)} ${fU} (i_c = 0, only the depth and width terms carry). Sliding itself is not checked here.`,
+      ));
+    }
   } else {
     body += res(`E_{d,\\max} = R_{N,d} = ${underlined(`${Ed}${unit(fU)}`)}`);
   }

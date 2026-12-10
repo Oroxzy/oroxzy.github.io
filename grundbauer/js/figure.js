@@ -43,6 +43,7 @@
 import { L } from './i18n.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { DIM_STYLE, dimSlash, dimLine, extLine } from '../shared/dimension.js';
+import { fixedUp } from './verdict.js';
 
 // Helle Zeichenfarben (Attribute); die dunklen Gegenstücke stehen in css/figure.css
 export const COLORS = {
@@ -425,6 +426,7 @@ function build(rawModel, ep, extraIn, viewIn) {
   const fs = narrow ? 10 : 11.5; // Beschriftung
   const fsS = narrow ? 9.5 : 10.5; // Nebentexte
   const fx = (v) => fixed(v, decimals).replace('-', '−');
+  const fxUp = (v) => fixedUp(v, decimals).replace('-', '−');
   const S = STYLES[view.style] || null; // Stil „Schraffur“ bzw. „Tusche“ oder null (einfache Skizze)
   const tb = !!S;
   const COLORS = PAL; // Palette des Stils (drawFigure)
@@ -1404,7 +1406,7 @@ function build(rawModel, ep, extraIn, viewIn) {
   // Neigungen der Passivseite: nach den Schichtschildern, im freien Platz (sonst breit dort, wo am wenigsten verdeckt ist)
   for (const item of pAngles) {
     let spot = placer.take(item.cands);
-    if (!spot && narrow) continue; // Handy: kein freier Platz – Winkel weglassen (steht in der Eingabe), statt Kippachse oder Koten zu verdecken
+    if (!spot && (narrow || !item.cands.length)) continue; // Handy bzw. keine Stelle im Bild (α_p bei kleiner Einbindung, Prüfrunde 10.12.2026): kein freier Platz – Winkel weglassen (steht in der Eingabe), statt Kippachse oder Koten zu verdecken
     if (!spot) {
       spot = item.cands.reduce((best, c) => (placer.cost(c.box) < placer.cost(best.box) ? c : best));
       placer.add(spot.box.x0, spot.box.y0, spot.box.x1, spot.box.y1);
@@ -1473,10 +1475,11 @@ function build(rawModel, ep, extraIn, viewIn) {
     if (sheetGov) {
       // Bemessungswerte der Spundwand mit den Zeichen des Lösungswegs: Profillänge L_Profil = u + H + T_massg und
       // massgebende Einbindetiefe T_massg (nicht „L“ und „T_erf“ – die heissen im Lösungsweg anders; Prüfung 06.12.2026, A1)
-      const full = sym('L', L('Profil', 'section'), ` = ${fx(sheetGov.L)} m · `);
-      const tReq = sym('T', L('massg', 'gov'), ` = ${fx(sheetGov.T)} m`);
+      // Mindestmasse aufgerundet wie Kopf und Karte (verdict.js fixedUp)
+      const full = sym('L', L('Profil', 'section'), ` = ${fxUp(sheetGov.L)} m · `);
+      const tReq = sym('T', L('massg', 'gov'), ` = ${fxUp(sheetGov.T)} m`);
       const both = { svg: full.svg + tReq.svg, plain: full.plain + tReq.plain };
-      const short = sym('L', L('Profil', 'section'), ` = ${fx(sheetGov.L)} m`);
+      const short = sym('L', L('Profil', 'section'), ` = ${fxUp(sheetGov.L)} m`);
       const g0 = out.length;
       vChain(narrow ? xD1 : xD1 - 24, [-u, H + sheetGov.T], [[both, short]], COLORS.result, true);
       const group = out.splice(g0).join('');

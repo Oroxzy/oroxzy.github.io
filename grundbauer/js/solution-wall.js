@@ -354,6 +354,21 @@ function dimensionStep(ctx, wall, sym) {
     body += sk('key', note(tx('Schubnocke: Sie ragt unter die Sohle; ihr Gewicht zählt zur Mauer.', 'Shear key: it projects below the base; its weight counts with the wall.')));
   }
 
+  // Fallendes Gelände vor der Mauer: Der Erdwiderstand beginnt erst am Gelände an der Spornspitze (Prüfrunde 10.12.2026)
+  const pDrop = g.passiveDrop;
+  if (pDrop && finite(pDrop.dh) && finite(g.H)) {
+    const xT = fixed(pDrop.x, m3);
+    const bP = plainNum(Math.abs(pDrop.betaP));
+    const dhT = fixed(pDrop.dh, m3);
+    body += sk('passive drop', eq(`\\Delta h_p = x_W \\cdot \\tan |\\beta_p| = ${xT} \\cdot \\tan ${bP}^{\\circ} ${relation(Number(xT) * Math.tan((Math.abs(pDrop.betaP) * Math.PI) / 180), dhT)} ${dhT}${unit('m')}`));
+    const Ht = fixed(g.H, m3);
+    body += sk('passive drop', res(resultTex('z_p', `H + \\Delta h_p = ${Ht} + ${dhT}`, pDrop.top, m3, 'm', Number(Ht) + Number(dhT))));
+    body += note(tx(
+      `Das Gelände vor der Mauer fällt mit β_p = ${plainNum(pDrop.betaP).replace('-', '−')}° von der Wand weg. An der Spornspitze liegt es um Δh_p tiefer als an der Wand (x_W = ${xT} m: Spornspitze bis Wandvorderseite auf Geländehöhe). Der Erdwiderstand beginnt erst dort, in der Tiefe z_p; darüber ist kein Boden.`,
+      `The ground in front of the wall falls away from the wall with β_p = ${plainNum(pDrop.betaP).replace('-', '−')}°. At the toe tip it lies Δh_p lower than at the wall (x_W = ${xT} m: toe tip to the wall front at ground level). The passive resistance only starts there, at depth z_p; above it there is no soil.`,
+    ));
+  }
+
   // Wo der Erddruck angreift (die Erddruck-Schritte danach rechnen auf dieser Ebene)
   const plane = wall.pressurePlane;
   if (plane && plane.heel) {
@@ -367,10 +382,13 @@ function dimensionStep(ctx, wall, sym) {
       const beta = plainNum(plane.beta);
       const dh = fixed(Math.abs(plane.raise), m3);
       const up = plane.raise > 0;
-      body += sk('raise', eq(`\\Delta h = b' \\cdot \\tan \\beta = ${run} \\cdot \\tan ${beta.replace('-', '')}^{\\circ} ${relation(Number(run) * Math.tan((Math.abs(plane.beta) * Math.PI) / 180), dh)} ${dh}${unit('m')}`));
+      // mit geneigter Sohle ist b′ die schiefe Sohlenlänge – die Geländestrecke heisst dann b_β wie in der Skizze
+      const runTex = inclined ? 'b_{\\beta}' : "b'";
+      const runTxt = inclined ? 'b_β' : 'b′';
+      body += sk('raise', eq(`\\Delta h = ${runTex} \\cdot \\tan \\beta = ${run} \\cdot \\tan ${beta.replace('-', '')}^{\\circ} ${relation(Number(run) * Math.tan((Math.abs(plane.beta) * Math.PI) / 180), dh)} ${dh}${unit('m')}`));
       body += sk('raise', given(tx(
-        `Das Gelände ist geneigt (β = ${beta}°): Über die Strecke b′ = ${run} m von der Wand bis zum Fersenende ${up ? 'steigt' : 'fällt'} es um Δh. Die Ebene ist darum D ${up ? '+' : '−'} Δh = ${fixed(plane.topY, m3)} m hoch. z zählt ab OK Gelände an der Wand; die oberste Schicht beginnt an der Ebene deshalb bei z = ${fixed(-plane.raise, m3)} m.`,
-        `The ground is inclined (β = ${beta}°): over the distance b′ = ${run} m from the wall to the heel end it ${up ? 'rises' : 'falls'} by Δh. The plane is therefore D ${up ? '+' : '−'} Δh = ${fixed(plane.topY, m3)} m high. z is measured from ground level at the wall; at the plane the top layer therefore starts at z = ${fixed(-plane.raise, m3)} m.`,
+        `Das Gelände ist geneigt (β = ${beta}°): Über die Strecke ${runTxt} = ${run} m von der Wand bis zum Fersenende ${up ? 'steigt' : 'fällt'} es um Δh. Die Ebene ist darum D ${up ? '+' : '−'} Δh = ${fixed(plane.topY, m3)} m hoch. z zählt ab OK Gelände an der Wand; die oberste Schicht beginnt an der Ebene deshalb bei z = ${fixed(-plane.raise, m3)} m.`,
+        `The ground is inclined (β = ${beta}°): over the distance ${runTxt} = ${run} m from the wall to the heel end it ${up ? 'rises' : 'falls'} by Δh. The plane is therefore D ${up ? '+' : '−'} Δh = ${fixed(plane.topY, m3)} m high. z is measured from ground level at the wall; at the plane the top layer therefore starts at z = ${fixed(-plane.raise, m3)} m.`,
       ).replace(/-(\d)/g, '−$1')));
     }
   } else if (plane && plane.route === 'back' && plane.heelPossible) {

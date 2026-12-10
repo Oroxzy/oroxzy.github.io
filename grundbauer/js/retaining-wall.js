@@ -142,8 +142,24 @@ export function wallEarthPressureOptions(model) {
     const low = wallLowPoints(model);
     if (low.drop > 0) options.activeBottom = Math.max(model.H, D + low.drop);
     if (low.key > 0) options.passiveBottom = Math.max(model.H, D + low.key);
+    const top = wallPassiveTop(model);
+    if (top > model.H + 1e-9) options.passiveTop = top;
   }
   return options;
+}
+
+// Gelände an der Spornspitze als Tiefe unter OK Gelände an der Wand [m]: fällt das Gelände vor der Mauer (β_p < 0),
+// liegt es dort um x_Wand·tan|β_p| tiefer als an der Wand (x_Wand = Wandvorderseite auf Geländehöhe ab der Spornspitze).
+// Dort beginnt der Erdwiderstand, wie das Gewicht der Erde über dem Sporn (passiveClip). Steigendes Gelände (β_p > 0)
+// zählt weder als Gewicht noch als Erdwiderstand (sichere Seite). Ohne gültige Masse: H.
+export function wallPassiveTop(model) {
+  const w = model && model.wall;
+  const betaP = Number(model && model.betaP) || 0;
+  if (!w || !(betaP < 0) || !finite(model.H) || !['bL', 'bW', 'bR', 'hW', 'hFL', 'hFM', 'hFR'].every((key) => finite(w[key]))) return finite(model && model.H) ? model.H : 0;
+  const g = buildGeometry(w, Number(model.alpha) || 0);
+  const ySurface = g.terrainR.y + model.H * 100;
+  const xWall = Math.max(0, wallEdgeXAtY(g, ySurface, false));
+  return Math.round((model.H + (xWall * Math.tan(-betaP * RAD)) / 100) * 1e9) / 1e9;
 }
 
 // ---------- Kippachse (:77-158) ----------
@@ -560,7 +576,9 @@ function computeEarthLoads(g, model, ep, total = false) {
   const betaPassive = -(model.betaP || 0);
   const yTerrain = g.terrainR.y;
   const activeParts = ((ep && ep.active && ep.active.parts) || []).filter((part) => part.h > 0);
-  const passiveParts = ((ep && ep.passive && ep.passive.parts) || []).filter((part) => part.h > 0);
+  // Erdgewicht über dem Sporn: Teilschichten ab dem Gelände an der Wand (H), auch wenn der Erdwiderstand erst am Gelände
+  // an der Spornspitze beginnt (ep.passive.pieces, fallendes Gelände vor der Mauer)
+  const passiveParts = ((ep && ep.passive && (ep.passive.pieces || ep.passive.parts)) || []).filter((part) => part.h > 0);
 
   const clipA = activeClip(g, betaActive);
   let faces = [];
@@ -1060,6 +1078,12 @@ export function computeWall(model, ep, options = {}) {
     key: g.key ? { x: g.key.x1 / 100, b: (g.key.x2 - g.key.x1) / 100, t: g.key.t / 100, low: g.key.low / 100, points: polyM(g.key.poly) } : null,
     special: g.soleAngle > 0 || Boolean(g.key) || g.crownDrop !== 0,
   };
+  // fallendes Gelände vor der Mauer: der Erdwiderstand beginnt am Gelände an der Spornspitze (wallPassiveTop)
+  {
+    const top = wallPassiveTop(model);
+    const dh = finite(model.H) ? top - model.H : 0;
+    result.geometry.passiveDrop = dh > 1e-9 ? { dh, x: dh / Math.tan(-(model.betaP || 0) * RAD), betaP: model.betaP, top } : null;
+  }
   result.geometry.y.heelBase = clean(-g.drop / 100);
   result.geometry.y.keyBase = g.key ? clean(-g.key.low / 100) : null;
   result.geometry.y.wallTopFront = clean(-g.topL.y / 100);
