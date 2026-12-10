@@ -31,6 +31,7 @@ export const COLUMN_TIE_CLEAR = 0.2;
 // s = L/n auf 5 cm abgerundet; wird dadurch der Rand zu breit (r + s/2 > amax), auf 1 cm, sonst genau L/n.
 // Einflussbreite: innen s, am Rand r + s/2 (beides ≤ amax).
 export function spreadPoints(L, amax) {
+  if (!(amax > 0) || !Number.isFinite(amax)) throw new RangeError(`spreadPoints: Einflussbreite ${amax}`);
   const n = Math.max(1, Math.ceil(L / amax - 1e-9));
   if (n === 1) return { n, s: 0, r: round6(L / 2), xs: [round6(L / 2)], edge: L, width: L, step: 0, L, amax };
   let s = L / n;
@@ -108,6 +109,13 @@ export function autoGurts(profile, top, { n, bottom, top: below }) {
 }
 
 // Ganze Rechnung „Schalungsdruck“. model: siehe model.js. Liefert { ok, errors, warnings, ... }
+// Kleinster sinnvoller Anker- bzw. Bockabstand: darunter meldet computeAll einen Eingabefehler (zu schwacher Anker)
+export const MIN_SPACING = 0.05;
+function tooClose(out, path, design) {
+  out.tooClose = { path, design };
+  return out;
+}
+
 export function computeFormwork(model) {
   const p = model.pressure;
   const H = p.H;
@@ -161,6 +169,7 @@ export function computeFormwork(model) {
     // einhäuptig, rückverankert: Anker durch Schalung und Frischbeton in einen Dübel im Fels oder Bestand
     out.back = anchorCapacity(sys.back.base, tieBar(sys.tie));
     out.ties = tieDesign(out.reactions, sys.tie, out.back.F);
+    if (out.ties.a < MIN_SPACING) return tooClose(out, 'system.back.base', out.ties);
     out.tieRow = spreadPoints(out.length, out.ties.a);
     out.tieCount = out.tieRow.n * gurts.length;
   } else if (sys.kind === 'double') {
@@ -169,6 +178,7 @@ export function computeFormwork(model) {
       out.tieRow = { n: 2, xs: [-COLUMN_TIE_CLEAR, out.length + COLUMN_TIE_CLEAR], column: true, L: out.length };
     } else {
       out.ties = tieDesign(out.reactions, sys.tie);
+      if (out.ties.a < MIN_SPACING) return tooClose(out, sys.tie.type === 'custom' ? 'system.tie.F' : 'system.tie.type', out.ties);
       out.tieRow = spreadPoints(out.length, out.ties.a);
     }
     out.tieCount = (out.column ? 4 : out.tieRow.n) * gurts.length; // Stütze: je Gurtlage zwei Anker in jeder Richtung
@@ -177,6 +187,7 @@ export function computeFormwork(model) {
     // Einflussbreite je Bock höchstens wie in der Belastungstabelle des Herstellers
     brace.emax = frameEmax(brace.frameData, H, out.pressure.sigma);
     out.brace = braceDesign(out.reactions, brace);
+    if (out.brace.e < MIN_SPACING) return tooClose(out, sys.brace.anchor === 'custom' ? 'system.brace.anchorF' : 'system.brace.anchor', out.brace);
     out.braceRow = spreadPoints(out.length, out.brace.e);
   }
   const aT = model.members && model.members.beam.spacing > 0 ? model.members.beam.spacing : 0.4;
@@ -277,7 +288,7 @@ export function braceDesign(reactions, brace) {
   if (anchor.U !== undefined) Object.assign(per, { U: anchor.U * e, UV: anchor.UV * e, UH: anchor.UH * e });
   if (anchor.press !== undefined) per.press = anchor.press * e;
   const above = reactions.filter((r) => r.s > hd + 1e-9).map((r) => r.name);
-  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null, emax, limited: brace.spacingMode !== 'given' && !!emax && eCalc > emax + 1e-9 };
+  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, eCalc, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null, emax, limited: brace.spacingMode !== 'given' && !!emax && eCalc > emax + 1e-9 };
 }
 
 // Bauteilnachweise. Einwirkung: σ mal γ_F (Bemessung), Durchbiegung mit dem charakteristischen Druck.

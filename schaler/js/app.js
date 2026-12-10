@@ -9,7 +9,7 @@ import { initZoom, initModeSwitch, initJumpBar, initTheme } from '../shared/ui-p
 import { initHeader } from '../shared/header.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { toast } from '../shared/flash.js';
-import { defaultModel, normalizeModel, setPath, syncCatalog, toFile, fromFile, MEDIA } from './model.js';
+import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, MEDIA } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml } from './inputs.js';
 import { computeAll, summaryHtml, messages, sourcesHtml } from './results.js';
@@ -59,11 +59,6 @@ export const UI_TEXTS = {
   modePressure: ['Schalungsdruck', 'Formwork pressure'],
   modeBuoyancy: ['Auftrieb', 'Uplift'],
   figureTitle: ['Skizze', 'Sketch'],
-  styleGroup: ['Zeichenstil der Skizze', 'Drawing style of the sketch'],
-  styleSimple: ['Einfach', 'Simple'],
-  styleSimpleTip: ['Farbflächen', 'Colour areas'],
-  styleHatch: ['Schraffur', 'Hatched'],
-  styleHatchTip: ['Beton schraffiert, Schalung in Holz und Stahl wie im Lehrbuch', 'Hatched concrete, formwork in timber and steel as in a textbook'],
   resultTitle: ['Ergebnis', 'Result'],
   solutionTitle: ['Lösungsweg', 'Worked solution'],
   sourcesTitle: ['Quellen', 'Sources'],
@@ -225,7 +220,10 @@ function onFieldChange(event) {
   if (el.type === 'checkbox' || el.tagName === 'SELECT') {
     setPath(state.model, r.path, r.value);
     if (r.path === 'buoyancy.medium' && MEDIA[r.value]) state.model.buoyancy.gamma = MEDIA[r.value];
+    const before = Object.keys(state.raw).map((path) => [path, getPath(state.model, path)]);
     syncCatalog(state.model, r.path); // Katalog: Profil zur Reihe, Gewinde von Stab und Dübel
+    // Werte, die der Katalog eben gesetzt hat (Bock: b, h_d, Anzahl Anker), ersetzen einen ungültigen Feldtext
+    for (const [path, value] of before) if (!Object.is(getPath(state.model, path), value)) delete state.raw[path];
     // von „automatisch“ zurück auf „Höhen eingeben“: die zuletzt gelegten Gurte als Startwerte übernehmen
     if (r.path === 'system.gurtMode' && r.value === 'manual' && state.fw && state.fw.gurtAuto) state.model.system.gurts = [...state.fw.gurts];
     renderInputs();
@@ -301,7 +299,6 @@ function update() {
     return;
   }
   state.fw = all.fw || null;
-  renderStyleSwitch();
   const cap = (text, svg) => `<figure class="sch-fig"><figcaption>${escapeHtml(text)}</figcaption>${svg}</figure>`;
   $('figure').innerHTML = all.buoy
     ? buoyancyFigure(m, all.buoy)
@@ -315,14 +312,6 @@ function update() {
   const box2 = $('solution');
   box2.innerHTML = solution;
   enhanceSteps(box2, { explain });
-}
-
-function renderStyleSwitch() {
-  for (const b of $('styleSwitch').querySelectorAll('button')) {
-    const on = b.dataset.style === state.model.view.style;
-    b.classList.toggle('on', on);
-    b.setAttribute('aria-checked', on ? 'true' : 'false');
-  }
 }
 
 function renderAll() {
@@ -434,13 +423,6 @@ function start() {
   cards.addEventListener('input', onFieldInput);
   cards.addEventListener('change', onFieldChange);
   cards.addEventListener('click', onCardClick);
-  $('styleSwitch').addEventListener('click', (event) => {
-    const b = event.target.closest('[data-style]');
-    if (!b || b.dataset.style === state.model.view.style) return;
-    state.model.view.style = b.dataset.style;
-    update();
-    commit();
-  });
   $('modeSwitch').addEventListener('click', (event) => {
     const b = event.target.closest('[data-mode]');
     if (!b || b.dataset.mode === state.model.mode) return;

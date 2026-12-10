@@ -40,7 +40,6 @@ export function defaultModel() {
       waler: { family: 'UPN', profile: 'UPN 120', count: 2, fyk: 235, gammaM: 1.1 },
       wLimit: 4,
     },
-    view: { style: 'simple' }, // Zeichenstil der Skizze: 'simple' (Farbflächen) oder 'hatch' (Schraffur)
     buoyancy: {
       medium: 'concrete',
       gamma: 25,
@@ -90,7 +89,6 @@ export function normalizeModel(src) {
   if (!['pressure', 'buoyancy'].includes(m.mode)) m.mode = 'pressure';
   if (typeof m.pressure.top !== 'number' || !Number.isFinite(m.pressure.top)) m.pressure.top = null;
   if (!['manual', 'auto'].includes(m.system.gurtMode)) m.system.gurtMode = 'manual';
-  if (!['simple', 'hatch'].includes(m.view.style)) m.view.style = 'simple';
   if (!['inclined', 'vertical'].includes(m.system.brace.anchorMode)) m.system.brace.anchorMode = 'inclined';
   if (!['double', 'single', 'back'].includes(m.system.kind)) m.system.kind = 'double';
   return m;
@@ -125,10 +123,11 @@ export function syncCatalog(m, changed = '') {
   const base = ANCHOR_BASES[m.system.back.base];
   const bar = TIES[m.system.tie.type];
   if (m.system.kind === 'back' && base && bar && base.d !== bar.d) {
-    if (changed === 'system.tie.type') {
-      const fit = Object.keys(ANCHOR_BASES).find((id) => ANCHOR_BASES[id].d === bar.d && ANCHOR_BASES[id].kind !== 'cast');
-      if (fit) m.system.back.base = fit;
-    } else {
+    // Stab gewählt oder auf „rückverankert“ gewechselt: der Dübel folgt dem Stab (der Stab der Wand bleibt); sonst
+    // (Dübel gewählt, Datei geladen) folgt der Stab dem Dübel
+    const fit = ['system.tie.type', 'system.kind'].includes(changed) ? Object.keys(ANCHOR_BASES).find((id) => ANCHOR_BASES[id].d === bar.d && ANCHOR_BASES[id].kind !== 'cast') : null;
+    if (fit) m.system.back.base = fit;
+    else {
       const fit = Object.keys(TIES).find((id) => TIES[id].d === base.d);
       if (fit) m.system.tie.type = fit;
     }
@@ -229,8 +228,9 @@ export function validate(model) {
     if (s.tie.spacingMode === 'given') need(pos(s.tie.spacing), 'system.tie.spacing', 'Ankerabstand > 0 eingeben', 'Enter a tie spacing > 0');
   } else {
     const frame = BRACE_FRAMES[s.brace.frame];
-    if (frame) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax} m Betonierhöhe`, `According to the manufacturer this frame is for pour heights up to H = ${frame.Hmax} m`);
+    if (frame && pos(p.H)) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax} m Betonierhöhe`, `According to the manufacturer this frame is for pour heights up to H = ${frame.Hmax} m`);
     if (!(frame && frame.shape)) need(pos(s.brace.hd) && s.brace.hd <= top + 1e-9, 'system.brace.hd', 'Strebenanschluss > 0 und höchstens die Schalungshöhe', 'Strut connection > 0 and at most the formwork height');
+    else if (pos(top)) need(frame.shape.hd <= top + 1e-9, 'system.brace.frame', `Bock zu hoch für diese Schalung: Die Strebe greift bei h_d = ${frame.shape.hd.toFixed(2)} m an, die Schalung ist ${top.toFixed(2)} m hoch. Kleineren oder eigenen Bock wählen`, `Frame too tall for this formwork: the strut connects at h_d = ${frame.shape.hd.toFixed(2)} m, the formwork is ${top.toFixed(2)} m high. Choose a smaller frame or your own`);
     need(pos(s.brace.b), 'system.brace.b', 'Fussabstand > 0 eingeben', 'Enter a base length > 0');
     if (s.brace.anchor === 'custom') need(pos(s.brace.anchorF), 'system.brace.anchorF', 'Tragkraft des Ankers > 0 eingeben', 'Enter an anchor capacity > 0');
     else need(Number.isInteger(s.brace.count) && s.brace.count >= 1 && s.brace.count <= 8, 'system.brace.count', 'Anzahl Anker: ganze Zahl von 1 bis 8', 'Number of anchors: whole number from 1 to 8');

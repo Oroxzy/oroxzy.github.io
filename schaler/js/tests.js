@@ -350,10 +350,9 @@ export function coreGroups() {
     // Lösungsweg, Skizze, Eingabe
     const sol = pressureSolution(m, r);
     check(sol.includes('min') && sol.includes('Rückverankerung'), 'Lösungsweg: F_zul = min(Stab; Dübel)');
-    const fig = pressureFigure(m, r, { style: 'hatch' });
+    const fig = pressureFigure(m, r);
     check(fig.includes('sk-rock') && fig.includes('sk-hatch-rock'), 'Schraffur: Fels mit eigenem Muster');
     check((fig.match(/class="sk-tie-rod"/g) || []).length === r.gurts.length, 'Schraffur: ein Anker je Gurt bis in den Dübel');
-    check(pressureFigure(m, r, { style: 'simple' }).includes('sk-rock'), 'einfach: Fels hinter dem Beton');
     check(cardsHtml(m).includes('data-path="system.back.base"'), 'Eingabe: Auswahl des Dübels');
     // Stützböcke der Hersteller: die Ankerkraft der Belastungstabelle folgt aus F_A = F·e/cos 45° (Druckbild
     // hydrostatisch bis p, darüber konstant); b = M/V_k
@@ -384,17 +383,16 @@ export function coreGroups() {
       fd.system.brace.frame = 'doka-variabel-b';
       syncCatalog(fd, 'system.brace.frame');
       const fwd = computeAll(fd).fw;
-      const svgD = pressureFigure(fd, fwd, { style: 'hatch' });
+      const svgD = pressureFigure(fd, fwd);
       check(!svgD.includes('NaN') && svgD.includes('a = 2.47') && svgD.includes('X = 0.29') && svgD.includes('Doka Abstützbock Variabel'), 'Skizze Doka Variabel: a = 2.47 und X = 0.29 bemasst');
       check(pressureSolution(fd, fwd).includes('X = 0.29 m, a = 2.47 m'), 'Lösungsweg nennt die Systemmasse');
       // nachgezeichneter Bock: Umriss aus der Doka-Zeichnung, h_d aus der Zeichnung, Abstand höchstens wie in der Tabelle
       check(fd.system.brace.hd === 2.98 && fwd.brace.hd === 2.98, 'Variabel Typ B: h_d = 2.98 m aus der Zeichnung');
       check(svgD.includes('sk-brace-shape') && (svgD.match(/class="sk-brace-in"/g) || []).length === 2 && svgD.includes('sk-anchor-set'), 'Skizze: Bock nach Zeichnung mit zwei Streben, Ankerstab mit Platte');
       check(fwd.brace.emax === 1.0 && fwd.brace.e === 1.0 && fwd.brace.limited, 'Variabel Typ B bei H = 4.00 m: e höchstens 1.00 m (Tabelle S. 14)');
-      const frontD = frontFigure(fd, fwd, { style: 'hatch' });
+      const frontD = frontFigure(fd, fwd);
       check((frontD.match(/class="sk-anchor"/g) || []).length === 2 * fwd.braceRow.n, 'Ansicht: je Bock zwei Anker');
       check(frontD.indexOf('class="sk-post"') > frontD.lastIndexOf('class="sk-steel"'), 'Ansicht von aussen: Bock vor der Longarine (Gurt zwischen Träger und Bock)');
-      check(pressureFigure(fd, fwd, { style: 'simple' }).includes('Doka Abstützbock Variabel'), 'Stil Einfach: Bock nach Zeichnung mit Namen');
       check(pressureSolution(fd, fwd).includes('Vektorzeichnung des Herstellers'), 'Lösungsweg: Bock nachgezeichnet');
       // eigener Bock mit schwachem Anker: enge Bockstellung wird gemeldet; Anker nach Art in der Platte
       const fw1 = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
@@ -402,28 +400,90 @@ export function coreGroups() {
       fw1.system.brace.count = 1;
       const all1 = computeAll(fw1);
       check(all1.fw.brace.e < 0.75 && messages(fw1, all1).some((x) => /Sehr enge Bockstellung/.test(x.text)), 'Enger Bockabstand (1 × IG 15): Warnung mit Rat');
-      check(pressureFigure(fw1, all1.fw, { style: 'hatch' }).includes('sk-mortar'), 'Hülse eingeklebt: Bohrloch mit Mörtel gezeichnet');
+      check(pressureFigure(fw1, all1.fw).includes('sk-mortar'), 'Hülse eingeklebt: Bohrloch mit Mörtel gezeichnet');
       fw1.system.brace.anchor = 'loop15';
-      check(pressureFigure(fw1, computeAll(fw1).fw, { style: 'hatch' }).includes('<ellipse class="sk-tie-rod"'), 'Ankerschlaufe gezeichnet');
+      check(pressureFigure(fw1, computeAll(fw1).fw).includes('<ellipse class="sk-tie-rod"'), 'Ankerschlaufe gezeichnet');
       const fa = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
       fa.pressure.H = 3;
       fa.system.gurts = [0.3, 1.3, 2.4];
       fa.system.brace.frame = 'doka-al';
       syncCatalog(fa, 'system.brace.frame');
       const fwa = computeAll(fa).fw;
-      check(validate(fa).length === 0 && fwa.brace.e === 0.9 && fwa.brace.hd === 1.884 && !pressureFigure(fa, fwa, { style: 'hatch' }).includes('NaN'), 'Doka AL: e = 0.90 m, h_d = 1.884 m, Skizze ohne Fehler');
+      check(validate(fa).length === 0 && fwa.brace.e === 0.9 && fwa.brace.hd === 1.884 && !pressureFigure(fa, fwa).includes('NaN'), 'Doka AL: e = 0.90 m, h_d = 1.884 m, Skizze ohne Fehler');
+      // Prüfrunde: Funde aus dem Review
+      const ex = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
+      const pz = ex('single-brace');
+      pz.pressure.H = 8;
+      pz.system.gurts = [0.3, 2, 4, 6, 7.8];
+      pz.system.brace.frame = 'peri-sb-a0abc';
+      syncCatalog(pz, 'system.brace.frame');
+      pz.system.brace.anchor = 'ed15';
+      pz.system.brace.count = 1;
+      let crash = false;
+      let az;
+      try { az = computeAll(pz); } catch { crash = true; }
+      check(!crash && az.issues.some((x) => x.path === 'system.brace.anchor' && /unter 5 cm/.test(x.text)), 'Bockabstand unter 5 cm (PERI H = 8 m, 1 × ED 15): Eingabefehler statt Absturz');
+      const wz = ex('wall-din');
+      wz.system.tie.type = 'custom';
+      wz.system.tie.F = 1;
+      check(computeAll(wz).issues.some((x) => x.path === 'system.tie.F'), 'Ankerabstand unter 5 cm (eigene Tragkraft 1 kN): Eingabefehler');
+      const bz = ex('back-rock');
+      bz.system.back.base = 'ed15';
+      syncCatalog(bz, 'system.back.base');
+      const solB = pressureSolution(bz, computeAll(bz).fw);
+      check(solB.includes('Tragkraft F<sub>zul</sub> = 90 kN') && solB.includes('\\min(90.0;\\ 18.3) = 18.3'), 'Rückverankerung: Lösungsweg nennt den Stab mit 90 kN, nicht min(Stab, Dübel)');
+      const va = ex('single-brace');
+      va.pressure.H = 3;
+      va.system.gurts = [0.3, 1.3, 2.4];
+      va.system.brace.frame = 'doka-variabel-a';
+      syncCatalog(va, 'system.brace.frame');
+      check(pressureSolution(va, computeAll(va).fw).includes('\\min(1.50;\\ e_{max})'), 'Variabel A, H = 3 m: Lösungsweg zeigt e = min(e_erf; e_max)');
+      va.system.brace.spacingMode = 'given';
+      va.system.brace.spacing = 0.6;
+      check(!messages(va, computeAll(va)).some((x) => /Sehr enge/.test(x.text)), 'vorgegebener Abstand 0.60 m: keine Warnung „sehr enge Bockstellung“');
+      const vb = ex('single-brace');
+      vb.pressure.H = 2;
+      vb.system.gurts = [0.3, 1.5];
+      vb.system.brace.frame = 'doka-variabel-b';
+      syncCatalog(vb, 'system.brace.frame');
+      check(validate(vb).some((x) => x.path === 'system.brace.frame' && /zu hoch/.test(x.text)), 'Variabel B bei H = 2 m: Bock zu hoch für die Schalung');
+      vb.pressure.H = NaN;
+      check(!validate(vb).some((x) => x.path === 'system.brace.frame' && /bis H =/.test(x.text)), 'leere Höhe: keine zusätzliche Meldung zur Höhengrenze des Bocks');
+      const kz = ex('wall-din');
+      kz.system.tie.type = 'dw20';
+      kz.system.kind = 'back';
+      syncCatalog(kz, 'system.kind');
+      kz.system.kind = 'double';
+      syncCatalog(kz, 'system.kind');
+      check(kz.system.tie.type === 'dw20' && kz.system.back.base === 'fels20', 'zweihäuptig → rückverankert → zurück: Ankerstab DW 20 bleibt, Dübel folgt dem Stab');
+      const mz = ex('wall-members');
+      mz.members.beam.type = 'hb-h20';
+      const svgM = memberSectionFigure(mz, computeAll(mz).fw);
+      const hM = +svgM.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/)[1];
+      check(Math.max(...[...svgM.matchAll(/<text[^>]* y="([\d.]+)"/g)].map((x) => +x[1])) < hM - 4, 'Querschnitt Hünnebeck H 20: Hinweis ganz im Bild');
+      const lz = ex('single-brace');
+      lz.pressure.H = 0.3;
+      lz.system.gurts = [0.05, 0.25];
+      lz.system.brace.hd = 0.27;
+      const svgL = pressureFigure(lz, computeAll(lz).fw);
+      check(Math.min(...[...svgL.matchAll(/ (?:x|x1|x2|cx)="(-?[\d.]+)"/g)].map((x) => +x[1])) > -10, 'Wand 0.30 m hoch: Anker bleibt im Bild');
+      setLanguage('en', { store: false });
+      const ez = ex('wall-din');
+      ez.system.tie.type = 'dw26';
+      check(pressureSolution(ez, computeAll(ez).fw).includes('nuts/couplers 26 E'), 'DW 26 englisch: Hinweis zu Muttern übersetzt');
+      setLanguage('de', { store: false });
     }
     // Querschnitte Träger und Gurt aus den Datenblättern
     {
       const mm = exampleModel(EXAMPLES.find((e) => e.id === 'wall-members'));
       const svg = memberSectionFigure(mm, computeAll(mm).fw);
       check(!svg.includes('NaN') && svg.includes('UPN 120') && svg.includes('h = 200'), 'Querschnittsskizze: H 20 und 2 × UPN 120 mit Massen');
-      check((svg.match(/class="sk-waler"/g) || []).length === 2, 'Querschnittsskizze: zwei Gurtprofile');
+      check((svg.match(/class="sk-steel" d=/g) || []).length === 2, 'Querschnittsskizze: zwei Gurtprofile');
       mm.members.beam.type = 'peri-gt24';
       mm.members.waler.family = 'HEB';
       mm.members.waler.profile = 'HEB 160';
       mm.members.waler.count = 1;
-      const svg2 = memberSectionFigure(mm, computeAll(mm).fw, { style: 'hatch' });
+      const svg2 = memberSectionFigure(mm, computeAll(mm).fw);
       check(!svg2.includes('NaN') && svg2.includes('h = 240') && svg2.includes('HEB 160') && (svg2.match(/class="sk-steel" d=/g) || []).length === 1, 'Querschnittsskizze: GT 24 und ein HEB 160');
     }
     // Stützbock mit Ankern aus dem Katalog
@@ -461,6 +521,8 @@ export function coreGroups() {
     check(validate(out).length > 0, 'Gurt über der Schalung: Fehler');
     const n = normalizeModel({ pressure: { method: 'xyz', din: { cls: 'F9' } } });
     check(n.pressure.method === 'din' && n.pressure.din.cls === 'F3', 'unbekannte Werte: Vorgabe');
+    const old = normalizeModel({ view: { style: 'simple' }, pressure: { H: 3 } });
+    check(old.pressure.H === 3 && old.view === undefined && validate(old).length === 0, 'alte Datei mit Zeichenstil „Einfach“: lädt, Stil entfällt');
     let threw = false;
     try { fromFile('{"kind":"other"}'); } catch { threw = true; }
     check(threw, 'fremde Datei abgelehnt');
@@ -475,15 +537,10 @@ export function coreGroups() {
         check(all.issues.length === 0, `${ex.id} (${lang}): ohne Eingabefehler`);
         if (all.issues.length) continue;
         const sol = all.buoy ? buoyancySolution(m, all.buoy) : pressureSolution(m, all.fw);
-        const figs = [];
-        for (const style of ['simple', 'hatch']) {
-          if (all.buoy) figs.push(buoyancyFigure(m, all.buoy, { style }));
-          else figs.push(pressureFigure(m, all.fw, { style }), frontFigure(m, all.fw, { style }));
-        }
+        const figs = all.buoy ? [buoyancyFigure(m, all.buoy)] : [pressureFigure(m, all.fw), frontFigure(m, all.fw)];
         const fig = figs.join('');
-        check(figs.every((x) => /^<svg[\s\S]*<\/svg>$/.test(x)), `${ex.id} (${lang}): Schnitt${all.buoy ? '' : ' und Ansicht'} als SVG, einfach und schraffiert`);
-        const hatched = figs.filter((x) => /sk-hatched/.test(x));
-        check(hatched.length === figs.length / 2 && hatched.every((x) => /<pattern id="sk[sfbp]-/.test(x)), `${ex.id} (${lang}): Stil „Schraffur“ mit Mustern`);
+        check(figs.every((x) => /^<svg[\s\S]*<\/svg>$/.test(x)), `${ex.id} (${lang}): Schnitt${all.buoy ? '' : ' und Ansicht'} als SVG`);
+        check(figs.every((x) => /sk-hatched/.test(x) && /<pattern id="sk[sfbp]-/.test(x)), `${ex.id} (${lang}): Stil „Schraffur“ mit Mustern`);
         if (!all.buoy) {
           const front = frontFigure(m, all.fw);
           const ties = (front.match(/class="sk-tie"/g) || []).length;
@@ -491,17 +548,17 @@ export function coreGroups() {
           check(all.fw.brace ? posts > 0 : ties > 0, `${ex.id} (${lang}): Ansicht zeigt ${all.fw.brace ? 'Stützböcke' : `${ties} Anker`}`);
           check(/class="dim-text"/.test(front), `${ex.id} (${lang}): Ansicht vermasst`);
           {
-            const sec = pressureFigure(m, all.fw, { style: 'hatch' });
+            const sec = pressureFigure(m, all.fw);
             check(/sk-shear-hatch/.test(sec) && (sec.match(/class="sk-break"/g) || []).length === (m.system.kind === 'back' ? 1 : 2), `${ex.id} (${lang}): Schraffur mit Querkraftfläche und Platte mit Bruchlinien (rückverankert: links Fels)`);
-            if (all.fw.brace) check(/sk-brace-h/.test(sec) && !/sk-brace-h/.test(pressureFigure(m, all.fw, { style: 'simple' })), `${ex.id} (${lang}): Stützbock in der Schraffur direkt an der Schalung`);
+            if (all.fw.brace) check(/sk-brace-h/.test(sec), `${ex.id} (${lang}): Stützbock in der Schraffur direkt an der Schalung`);
           }
           if (all.fw.ties && all.fw.ties.column) {
             check(/sk-plan/.test(front) && ties === 4, `${ex.id} (${lang}): Stütze als Grundriss mit 4 Ankern an den Ecken`);
-            const sec = pressureFigure(m, all.fw, { style: 'hatch' });
+            const sec = pressureFigure(m, all.fw);
             check(/sk-tie-hidden/.test(sec) && !/class="sk-tie-rod"/.test(sec), `${ex.id} (${lang}): Schnitt der Stütze zeigt die Anker aussen (verdeckt)`);
           }
           if (all.fw.brace && all.fw.brace.anchor.inclined) {
-            const sec = pressureFigure(m, all.fw, { style: 'hatch' });
+            const sec = pressureFigure(m, all.fw);
             check(/>F<tspan[^>]*>A<\/tspan>/.test(sec) && /sk-slab/.test(sec), `${ex.id} (${lang}): schräger Anker mit Bodenplatte im Schnitt`);
             check(/\\varphi/.test(sol), `${ex.id} (${lang}): Lösungsweg rechnet den schrägen Anker`);
           }
@@ -615,13 +672,9 @@ async function uiGroup() {
     win.schaler.update();
     check(!doc.getElementById('solution').classList.contains('is-stale'), 'gültige Höhe: wieder aktuell');
     check(win.schaler.state.model.pressure.H === 3.2, 'Höhe im Modell übernommen');
-    // Skizze: Schnitt und Ansicht, Umschalter Einfach | Schraffur
+    // Skizze: Schnitt und Ansicht, nur noch im Stil „Schraffur“ (kein Umschalter)
     check(doc.querySelectorAll('#figure svg').length === 2 && doc.querySelector('#figure svg.sk-front') !== null, 'Skizze: Schnitt und Ansicht');
-    doc.querySelector('#styleSwitch [data-style="hatch"]').click();
-    check(win.schaler.state.model.view.style === 'hatch' && doc.querySelectorAll('#figure svg.sk-hatched').length === 2, 'Schraffur: beide Skizzen schraffiert');
-    check(doc.querySelector('#styleSwitch [data-style="hatch"]').getAttribute('aria-checked') === 'true', 'Schraffur: Knopf aktiv');
-    doc.querySelector('#styleSwitch [data-style="simple"]').click();
-    check(doc.querySelector('#figure svg.sk-hatched') === null, 'Einfach: ohne Schraffur');
+    check(doc.querySelectorAll('#figure svg.sk-hatched').length === 2 && doc.getElementById('styleSwitch') === null, 'Skizze: beide schraffiert, ohne Umschalter');
     // Gurte automatisch legen und zurück auf Eingabe
     const mode = doc.querySelector('[data-path="system.gurtMode"]');
     mode.value = 'auto';

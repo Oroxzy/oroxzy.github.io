@@ -43,9 +43,6 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
   html[data-theme="dark"] .sk .sk-text, html[data-theme="dark"] .sk .dim-text { fill: #e5e7eb; }
   html[data-theme="dark"] .sk .sk-muted { fill: #94a3b8; }
   html[data-theme="dark"] .sk .sk-beam, html[data-theme="dark"] .sk .sk-support path, html[data-theme="dark"] .sk .sk-support line { stroke: #e5e7eb; }
-  html[data-theme="dark"] .sk .sk-load-fill { fill: rgba(96, 165, 250, 0.18); stroke: #60a5fa; }
-  html[data-theme="dark"] .sk .sk-load line { stroke: #60a5fa; }
-  html[data-theme="dark"] .sk .sk-load path { fill: #60a5fa; }
   html[data-theme="dark"] .sk .sk-load-text { fill: #93c5fd; }
   html[data-theme="dark"] .sk .sk-react line { stroke: #f87171; }
   html[data-theme="dark"] .sk .sk-react path { fill: #f87171; }
@@ -54,7 +51,6 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
   html[data-theme="dark"] .sk .sk-up path { fill: #4ade80; }
   html[data-theme="dark"] .sk .sk-up-text { fill: #86efac; }
   html[data-theme="dark"] .sk .sk-part { fill: #171d26; stroke: #e5e7eb; }
-  html[data-theme="dark"] .sk .sk-brace line { stroke: #a78bfa; }
   html[data-theme="dark"] .sk .sk-brace-text { fill: #c4b5fd; }
   html[data-theme="dark"] .sk .dim-line, html[data-theme="dark"] .sk .dim-tick { stroke: #94a3b8; }
   html[data-theme="dark"] .sk .dim-ext { stroke: #64748b; }
@@ -83,18 +79,21 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
 .sch-fig + .sch-fig { margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); }
 .sch-fig figcaption { font-size: var(--fs-s); font-weight: 600; color: var(--muted); margin-bottom: 4px; }
 .figure-box svg.sk-front { max-height: 460px; }
-.sch-style button { padding: 4px 12px; }
+/* Schmale Bildschirme: Skizzen nicht kleiner als lesbar, dafür seitlich verschiebbar (die gemeinsame .figure-box
+   lässt auf Touch nur senkrecht schieben, darum hier auch waagrecht) */
+@container app (max-width: 640px) {
+  .sch-fig { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
+  .sch-fig svg.sk-section { min-width: 720px; }
+  .sch-fig svg.sk-front, .sch-fig svg.sk-members { min-width: 520px; }
+}
 @media print {
-  .sch-style { display: none; }
-  .sch-fig { break-inside: avoid; }
+  .sch-fig { break-inside: avoid; overflow: visible; }
+  .sch-fig svg.sk { min-width: 0 !important; }
 }
 
-/* Ansicht und Stil „Schraffur“ im dunklen Thema (hell stehen die Farben als Attribut) */
+/* Skizzen im dunklen Thema (hell stehen die Farben als Attribut) */
 @media screen {
   html[data-theme="dark"] .sk .sk-paper { fill: #171d26; }
-  html[data-theme="dark"] .sk .sk-panel { fill: rgba(148, 163, 184, 0.08); stroke: #64748b; }
-  html[data-theme="dark"] .sk .sk-timber { fill: #475569; stroke: #94a3b8; }
-  html[data-theme="dark"] .sk .sk-waler { fill: #94a3b8; stroke: #cbd5e1; }
   html[data-theme="dark"] .sk .sk-tie circle { fill: #171d26; stroke: #f87171; }
   html[data-theme="dark"] .sk .sk-tie path, html[data-theme="dark"] .sk .sk-tie-rod { stroke: #f87171; }
   html[data-theme="dark"] .sk .sk-anchor { fill: #f87171; }

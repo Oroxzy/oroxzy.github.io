@@ -16,6 +16,13 @@ export function computeAll(model) {
   if (issues.length) return { issues };
   if (model.mode === 'buoyancy') return { issues, buoy: computeBuoyancy(model.buoyancy) };
   const fw = computeFormwork(model);
+  if (fw.tooClose) {
+    const d = fw.tooClose.design;
+    const text = fw.brace
+      ? L(`Anker zu schwach: Bockabstand e = ${f(d.anchorF)} / ${f(d.anchor.FA)} = ${f(d.eReq, 3)} m, also unter 5 cm. Stärkeren Anker oder mehr Anker je Bock wählen.`, `Anchor too weak: frame spacing e = ${f(d.anchorF)} / ${f(d.anchor.FA)} = ${f(d.eReq, 3)} m, i.e. below 5 cm. Choose a stronger anchor or more anchors per frame.`)
+      : L(`Anker zu schwach: Abstand a = ${f(d.F)} / ${f(d.governing.R)} = ${f(d.aReq, 3)} m, also unter 5 cm. Stärkeren Anker wählen.`, `Tie too weak: spacing a = ${f(d.F)} / ${f(d.governing.R)} = ${f(d.aReq, 3)} m, i.e. below 5 cm. Choose a stronger tie.`);
+    return { issues: [{ path: fw.tooClose.path, text }] };
+  }
   if (!fw.ok) return { issues: [{ path: 'system.gurts', text: L('Das System ist nicht stabil: mindestens zwei verschiedene Gurte nötig.', 'The system is not stable: at least two different walers are needed.') }] };
   return { issues, fw };
 }
@@ -108,7 +115,7 @@ export function messages(model, all) {
     const srcEn = fr ? ` (${nm(fr.name)}, load table p. ${fr.page})` : '';
     if (bd.limited) out.push({ kind: 'note', text: L(`Bockabstand auf e = ${f(bd.e)} m begrenzt: grösste Einflussbreite in der Tabelle des Herstellers${src}. Die Anker hätten e = ${f(bd.eReq)} m erlaubt.`, `Frame spacing limited to e = ${f(bd.e)} m: largest influence width in the manufacturer’s table${srcEn}. The anchors would allow e = ${f(bd.eReq)} m.`) });
     if (bd.emax && bd.mode === 'given' && bd.e > bd.emax + 1e-9) out.push({ kind: 'warn', text: L(`e = ${f(bd.e)} m > ${f(bd.emax)} m: Der Hersteller gibt für diesen Bock höchstens ${f(bd.emax)} m Einflussbreite an${src}.`, `e = ${f(bd.e)} m > ${f(bd.emax)} m: the manufacturer allows at most ${f(bd.emax)} m influence width for this frame${srcEn}.`) });
-    if (bd.e < 0.75 - 1e-9) {
+    if (bd.mode === 'calc' && bd.e < 0.75 - 1e-9) {
       const per = bd.anchor.FA * 1.0;
       out.push({ kind: 'warn', text: L(`Sehr enge Bockstellung: e = ${f(bd.e)} m, das sind ${row ? row.n : '?'} Böcke. Der Abstand kommt aus der Ankerkraft: e = Tragkraft der Anker je Bock / F_A = ${f(bd.anchorF)} / ${f(bd.anchor.FA)} kN/m. Die Doka-Tabellen rechnen mit 0.75 m bis 1.25 m je Bock (Variabel S. 14, AL S. 26). Mehr oder stärkere Anker je Bock wählen: Für e = 1.00 m muss ein Bock F_A = ${f(per)} kN verankern.`, `Very close frame spacing: e = ${f(bd.e)} m, i.e. ${row ? row.n : '?'} frames. The spacing follows from the anchor force: e = anchor capacity per frame / F_A = ${f(bd.anchorF)} / ${f(bd.anchor.FA)} kN/m. The Doka tables use 0.75 m to 1.25 m per frame (Variabel p. 14, AL p. 26). Choose more or stronger anchors per frame: for e = 1.00 m one frame must anchor F_A = ${f(per)} kN.`) });
     }

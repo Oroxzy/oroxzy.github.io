@@ -3,7 +3,7 @@
 //                   einhäuptigen Wand der Stützbock
 //   frontFigure:    Ansicht der Schalung von aussen – Schalhaut, Träger, Gurte, Anker bzw. Stützböcke, vermasst
 //   buoyancyFigure: Auftrieb – Querschnitt mit Auftrieb und Eigengewicht
-// Zeichenstil (model.view.style): 'simple' = Farbflächen (Vorgabe); 'hatch' = „Schraffur“ wie bei Grundbauer:
+// Zeichenstil „Schraffur“ wie bei Grundbauer (einziger Stil; „Einfach“ mit Farbflächen ist entfallen):
 // Beton mit Kreuzschraffur (SIA 400), Schnitt mit Stützbock, Querkraftfläche, Druckbild mit kräftigem Umriss und Schraffur senkrecht zur Wand, Schalhaut und Träger in
 // Holz, Gurte als Doppel-U aus Stahl, Anker mit Platte und Mutter, Boden mit Erdkamm, Zahlen auf Schildern.
 // Farben stehen als Attribut am Element (Export, Druck); Klassen sk-* passen sie im Dark Mode an (css/schaler.css).
@@ -18,7 +18,6 @@ import { BEAMS, TIES, walerSection, nm } from './catalog.js';
 const C = {
   beam: '#1f2933',
   load: '#2563eb',
-  loadFill: 'rgba(37, 99, 235, 0.13)',
   react: '#b91c1c',
   concrete: '#94a3b8',
   water: 'rgba(56, 152, 236, 0.22)',
@@ -180,16 +179,16 @@ function anchorSvg({ xE, yE, phi, k, t1, t2, base, waler }) {
 
 // Bock nach der Zeichnung des Herstellers (shape im Katalog): Boxen (Pfosten, Aufstockung, Schwelle, Fuss) mit
 // Lochreihe, Stäbe (Streben, Zugstab, Spindel) mit Bolzen. PX, PZ: m → px; k px/m.
-function shapeSvg(shp, PX, PZ, k, { hatch = true } = {}) {
+function shapeSvg(shp, PX, PZ, k) {
   let s = '';
   for (const [xa, xb, za, zb] of shp.boxes) {
     const y = PZ(zb);
     const h = PZ(za) - y;
     if (h < 0.8) continue;
     const w = (xb - xa) * k;
-    s += `<rect class="sk-post" x="${r1(PX(xa))}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="${C.brace}" fill-opacity="${hatch ? 0.9 : 0.75}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
+    s += `<rect class="sk-post" x="${r1(PX(xa))}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="${C.brace}" fill-opacity="0.9" stroke="${HC.steelLine}" stroke-width="1"/>`;
     // Lochreihe in Pfosten und Aufstockung (hohe Boxen), wie in der Zeichnung
-    if (hatch && h > 1.0 * k && w >= 6) {
+    if (h > 1.0 * k && w >= 6) {
       const cx = PX((xa + xb) / 2);
       for (let z = za + 0.15; z < zb - 0.08; z += 0.25) {
         if (PZ(z) < y + 3) break;
@@ -200,7 +199,7 @@ function shapeSvg(shp, PX, PZ, k, { hatch = true } = {}) {
   for (const [x1, z1, x2, z2, w] of shp.bars) {
     const wp = Math.max(3, w * k);
     const d = `x1="${r1(PX(x1))}" y1="${r1(PZ(z1))}" x2="${r1(PX(x2))}" y2="${r1(PZ(z2))}"`;
-    if (hatch) s += `<line class="sk-brace-out" ${d} stroke="${HC.steelLine}" stroke-width="${r1(wp + 2)}" stroke-linecap="round"/>`;
+    s += `<line class="sk-brace-out" ${d} stroke="${HC.steelLine}" stroke-width="${r1(wp + 2)}" stroke-linecap="round"/>`;
     s += `<line class="sk-brace-in" ${d} stroke="${C.brace}" stroke-width="${r1(wp)}" stroke-linecap="round"/>`;
   }
   for (const [x1, z1, x2, z2] of shp.bars) {
@@ -225,11 +224,11 @@ function shapeBackAt(shp, z) {
 // Strebe mit dem höchsten Anschluss (Beschriftung S, Mass h_d)
 const topBar = (shp) => shp.bars.reduce((a, b) => (Math.max(b[1], b[3]) > Math.max(a[1], a[3]) ? b : a));
 
-// ---------- Schalungsdruck: Stil „Schraffur“ ----------
+// ---------- Schalungsdruck: Schnitt ----------
 // Drei Felder auf gleicher Höhe wie im Lehrbuch: links der Schnitt (Beton, Schalhaut, Träger, Gurte, Anker bzw.
 // Stützbock direkt an der Schalung, Bodenplatte mit Bruchlinien), in der Mitte das Druckbild am Träger mit Lagern
 // und Lagerkräften, rechts die Querkraftfläche V. Punktierte Höhenlinien verbinden Spiegel und Gurte.
-function hatchPressureFigure(model, r) {
+export function pressureFigure(model, r) {
   const P = patterns('sks');
   const single = model.system.kind === 'single';
   const back = model.system.kind === 'back' && r.back ? r.back : null; // rückverankert in Fels oder Bestand
@@ -239,7 +238,8 @@ function hatchPressureFigure(model, r) {
   const br = single ? r.brace : null;
   const Hpx = 360;
   const top = 44;
-  const scaleY = Hpx / r.top;
+  // Massstab: Schalungshöhe auf 360 px, bei niedrigen Wänden höchstens 240 px/m (sonst wüchsen Anker und Bock aus dem Bild)
+  const scaleY = Math.min(Hpx / r.top, 240);
   // Bock aus dem Katalog mit Systemmassen (X, a ab Betonfläche): zwei Masslinien unter der Bodenplatte; mit Umriss
   // aus der Zeichnung des Herstellers (shape) massstäblich nachgezeichnet
   const geoF = br && br.frame && br.frame.geo ? br.frame.geo : null;
@@ -248,7 +248,7 @@ function hatchPressureFigure(model, r) {
   const embed = br && br.anchor && br.anchor.inclined ? anchorKind(br.cap ? br.cap.base : null) : null;
   const SLAB = Math.max(26, embed ? Math.ceil(embed.len * Math.sin((br.anchor.phi * Math.PI) / 180) * scaleY + 10) : 26);
   const bottom = SLAB + 44 + (geoF ? 34 : 0);
-  const total = Hpx + top + bottom;
+  const total = r.top * scaleY + top + bottom;
   const Y = (y) => top + (r.top - y) * scaleY;
   const surface = liquid ? r.pressure.level : r.H;
   const yS = Y(surface);
@@ -289,7 +289,10 @@ function hatchPressureFigure(model, r) {
     }).join('');
     return { wood, steel };
   };
-  const right = side(xc1, 1, !single && !column, shp ? Math.min(36, Math.max(10, (geoF.X + shp.boxes[0][0]) * scaleY)) : 36);
+  // Bock mit Systemmass X, aber ohne nachgezeichneten Umriss (Doka Universal): Schalung und Pfosten so tief, dass der
+  // Anker bei X aus der Platte tritt
+  const geoX = !shp && geoF && geoF.X !== undefined ? geoF.X * scaleY : null;
+  const right = side(xc1, 1, !single && !column, shp ? Math.min(36, Math.max(10, (geoF.X + shp.boxes[0][0]) * scaleY)) : geoX !== null ? Math.min(36, Math.max(10, geoX - 6)) : 36);
   const left = single || back ? null : side(xc0, -1, !column);
   s += right.wood + (left ? left.wood : '');
   if (single) {
@@ -364,13 +367,13 @@ function hatchPressureFigure(model, r) {
       hdTop = PZ(shp.hd);
     } else {
       // eigene Geometrie: Pfosten, Strebe in h_d, Schwelle bis b; Anker am Fuss des Pfostens
-      const xp = xc1 + 40;
+      const xp = xc1 + (geoX !== null ? Math.min(40, Math.max(14, geoX - 2)) : 40);
       const bx = Math.min(240, Math.max(70, br.b * scaleY));
       const yd = Y(br.hd);
       strutX = (y) => (y < br.hd ? xp + bx * (1 - y / br.hd) : xp + 3) + 7;
       const bar = (x1, y1, x2, y2, w) => `<line class="sk-brace-out" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${HC.steelLine}" stroke-width="${w + 2}" stroke-linecap="square"/><line class="sk-brace-in" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${C.brace}" stroke-width="${w}" stroke-linecap="square"/>`;
       s += `<g class="sk-brace-h">${bar(xp, yT, xp, y0 - 2, 5)}${bar(xp, yd, xp + bx, y0 - 2, 4)}${bar(xp, y0 - 2, xp + bx, y0 - 2, 3)}</g>`;
-      xE = xp;
+      xE = geoX !== null ? xc1 + geoX : xp;
       xRear = xp + bx;
       xBack = xp + bx;
       sMid = [xp + bx * 0.55, yd + (y0 - yd) * 0.55];
@@ -526,155 +529,6 @@ function hatchPressureFigure(model, r) {
   return `${svgOpen('sk-section sk-hatched', W, total, label)}${P.svg()}${s}${over}</svg>`;
 }
 
-// ---------- Schalungsdruck: Schnitt (Stil „einfach“; „Schraffur“ siehe oben) ----------
-export function pressureFigure(model, r, { style = model.view ? model.view.style : 'simple' } = {}) {
-  if (style === 'hatch') return hatchPressureFigure(model, r);
-  const single = model.system.kind === 'single';
-  const liquid = model.pressure.method === 'liquid';
-  const W = single ? 820 : 640;
-  const Hpx = 360;
-  const top = 34;
-  const bottom = single ? 46 : 34;
-  const total = Hpx + top + bottom;
-  const scaleY = Hpx / r.top;
-  const Y = (y) => top + (r.top - y) * scaleY;
-  const XB = 330; // Träger im Druckbild (Schalhaut-Ebene)
-  const sigmaMax = Math.max(...r.profile.map((p) => p.p), 1e-9);
-  const scaleX = 190 / sigmaMax;
-  const X = (p) => XB - p * scaleX;
-  let s = '';
-  let over = ''; // Beschriftungen über allem
-
-  const surface = liquid ? r.pressure.level : r.H;
-  const yS = Y(surface);
-  const y0 = Y(0);
-  const yT = Y(r.top);
-  s += `<rect class="${liquid ? 'sk-water' : 'sk-concrete'}" x="${r1(XB - 230)}" y="${r1(yS)}" width="230" height="${r1(y0 - yS)}" fill="${liquid ? C.water : 'rgba(148, 163, 184, 0.16)'}"/>`;
-  if (model.system.kind === 'back' && r.back) {
-    // rückverankert: Fels oder Bestand hinter dem Beton, Anker bis in den Dübel
-    const rock = r.back.base.kind === 'rock';
-    const xb = XB - 230;
-    s += `<rect class="${rock ? 'sk-rock' : 'sk-old'}" x="${r1(xb - 28)}" y="${r1(yT - 6)}" width="28" height="${r1(y0 - yT + 6)}" fill="${rock ? HC.rock : HC.old}" stroke="${rock ? HC.rockLine : HC.concreteLine}" stroke-width="1"/>`;
-    for (const g of r.reactions) {
-      const y = Y(g.s);
-      s += `<line class="sk-tie-rod" x1="${r1(xb - 18)}" y1="${r1(y)}" x2="${r1(XB + 18)}" y2="${r1(y)}" stroke="${C.react}" stroke-width="1.4" stroke-dasharray="6 3" stroke-opacity="0.7"/>`;
-      s += `<rect class="sk-steel" x="${r1(xb - 20)}" y="${r1(y - 3)}" width="19" height="6" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
-    }
-    over += txt(xb - 26, yT - 10, rock ? L('Fels', 'Rock') : L('Bestand', 'Existing'), { size: 10.5, color: C.muted, cls: 'sk-muted', weight: '600' });
-  }
-  const sx = XB - 215;
-  s += `<path class="sk-surface" d="M${r1(sx - 6)},${r1(yS - 9)} L${r1(sx + 6)},${r1(yS - 9)} L${r1(sx)},${r1(yS - 1)} Z" fill="none" stroke="${C.muted}" stroke-width="1.2"/>`;
-
-  // Druckbild
-  const pts = r.profile.map((p) => `${r1(X(p.p))},${r1(Y(p.y))}`);
-  const poly = `${r1(XB)},${r1(Y(r.profile[0].y))} ${pts.join(' ')} ${r1(XB)},${r1(Y(r.profile[r.profile.length - 1].y))}`;
-  s += `<polygon class="sk-load-fill" points="${poly}" fill="${C.loadFill}" stroke="${C.load}" stroke-width="1.6"/>`;
-  const nArrows = Math.max(4, Math.round(Hpx / 34));
-  for (let i = 0; i <= nArrows; i++) {
-    const y = (surface * i) / nArrows;
-    const p = pressureAt(r.profile, y);
-    if (p * scaleX < 9) continue;
-    s += arrow(X(p), Y(y), XB - 1, Y(y), C.load, { width: 1, head: 6, cls: 'sk-load' });
-  }
-  // σ am Druckbild
-  const knee = r.profile.find((p, i) => i > 0 && p.p === sigmaMax && r.profile[i + 1] && r.profile[i + 1].p < p.p) || r.profile[0];
-  const lowKnee = knee.y < 0.12 * r.top;
-  const sxT = X(sigmaMax) + 6;
-  const syT = lowKnee ? Y(0) - 8 : Y(knee.y) + 17;
-  over += `<text class="sk-load-text" x="${r1(sxT)}" y="${r1(syT)}" font-size="12" fill="${C.load}" font-weight="600">σ<tspan dy="3" font-size="9">max</tspan><tspan dy="-3"> = ${f(sigmaMax)} kN/m²</tspan></text>`;
-  // h_s am Druckbild, H links
-  const xd1 = XB - 250;
-  const xdH = xd1 - 34;
-  if (knee.y > 1e-6 && model.pressure.method !== 'hydro') {
-    s += vDim(xd1, yS, Y(knee.y), `h<tspan dy="3" font-size="9">s</tspan><tspan dy="-3"> = ${f(surface - knee.y)} m</tspan>`, X(sigmaMax), { html: true });
-  }
-  s += vDim(xdH, yS, y0, liquid ? `h<tspan dy="3" font-size="9">F</tspan><tspan dy="-3"> = ${f(surface)} m</tspan>` : `H = ${f(r.H)} m`, xd1, { html: true });
-  if (r.top > surface + 1e-6) s += vDim(xdH, yT, yS, `${f(r.top - surface)} m`, XB);
-
-  // Träger mit Lagern
-  s += `<line class="sk-beam" x1="${XB}" y1="${r1(yT)}" x2="${XB}" y2="${r1(y0)}" stroke="${C.beam}" stroke-width="4" stroke-linecap="square"/>`;
-  r.reactions.forEach((g) => {
-    const y = Y(g.s);
-    s += `<g class="sk-support"><path d="M${XB + 2},${r1(y)} L${XB + 14},${r1(y - 7)} L${XB + 14},${r1(y + 7)} Z" fill="none" stroke="${C.beam}" stroke-width="1.4"/><line x1="${XB + 17}" y1="${r1(y - 9)}" x2="${XB + 17}" y2="${r1(y + 9)}" stroke="${C.beam}" stroke-width="1.4"/></g>`;
-  });
-  const xr = XB + 22; // Beginn der Lagerkraft-Pfeile
-  r.reactions.forEach((g) => {
-    const y = Y(g.s);
-    s += arrow(xr + 80, y, xr, y, C.react, { width: 2, head: 8, cls: 'sk-react' });
-    over += txt(xr + 86, y + 4, `${g.name} = ${f(g.R)} kN/m`, { color: C.react, cls: 'sk-react-text', weight: '600' });
-  });
-  // Lage der Gurte rechts als Masskette
-  const xd2 = single ? XB + 236 : W - 26;
-  const ys = [0, ...r.reactions.map((g) => g.s), r.top];
-  for (let i = 0; i < ys.length - 1; i++) {
-    if (ys[i + 1] - ys[i] < 1e-6) continue;
-    s += vDim(xd2, Y(ys[i + 1]), Y(ys[i]), f(ys[i + 1] - ys[i]), null);
-  }
-  for (const y of ys) s += extLine(XB + 22, Y(y), xd2 + DIM_STYLE.extOver, Y(y));
-  // Boden
-  const gx1 = single ? W - 20 : XB + 60;
-  s += `<line class="sk-ground" x1="${r1(XB - 240)}" y1="${r1(y0)}" x2="${gx1}" y2="${r1(y0)}" stroke="${C.muted}" stroke-width="1.2"/>`;
-
-  // Stützbock (einhäuptig)
-  const shpS = single && r.brace && r.brace.frame && r.brace.frame.shape ? r.brace.frame.shape : null;
-  if (shpS) {
-    // Bock nach der Zeichnung des Herstellers, eigener Massstab (passt neben das Druckbild)
-    const b = r.brace;
-    const xMaxM = Math.max(...shpS.boxes.map((q) => q[1]), ...shpS.bars.flatMap((q) => [q[0], q[2]]));
-    const ks = Math.min(scaleY, 165 / (xMaxM + 0.15));
-    const xE0 = XB + 300;
-    const PX = (x) => xE0 + x * ks;
-    const PZ = (z) => y0 - Math.min(z, r.top + 8 / scaleY) * ks;
-    s += `<g class="sk-brace">${shapeSvg(shpS, PX, PZ, ks, { hatch: false })}</g>`;
-    const an = b.anchor;
-    if (an && an.inclined) {
-      const ph = (an.phi * Math.PI) / 180;
-      s += `<line class="sk-tie-rod" x1="${r1(xE0 - 22 * Math.cos(ph))}" y1="${r1(y0 + 22 * Math.sin(ph))}" x2="${r1(PX(shpS.rod * Math.cos(ph)))}" y2="${r1(PZ(shpS.rod * Math.sin(ph)))}" stroke="${C.react}" stroke-width="1.8"/>`;
-      const ex = xE0 - 30 * Math.cos(ph);
-      const ey = y0 + 4 + 30 * Math.sin(ph);
-      s += arrow(xE0 + 6, y0 + 6, ex + 6, ey, C.react, { width: 2, head: 7, cls: 'sk-react' });
-      over += txt(ex - 3, ey + 10, `F_A = ${f(an.FA)}`, { anchor: 'end', color: C.react, cls: 'sk-react-text', size: 11 });
-    } else {
-      s += arrow(xE0, y0 + 2, xE0, y0 + 26, C.react, { width: 2, head: 7, cls: 'sk-react' });
-      over += txt(xE0 - 4, y0 + 26, `Z = ${f(b.Z)}`, { anchor: 'end', color: C.react, cls: 'sk-react-text', size: 11 });
-    }
-    const xr = PX(shpS.rear);
-    s += arrow(xr, y0 + 26, xr, y0 + 2, C.up, { width: 2, head: 7, cls: 'sk-up' });
-    over += txt(xr - 5, y0 + 24, `D = ${f(b.D)}`, { anchor: 'end', color: C.up, cls: 'sk-up-text', size: 11 });
-    const tb = topBar(shpS);
-    over += txt((PX(tb[0]) + PX(tb[2])) / 2 + 8, (PZ(tb[1]) + PZ(tb[3])) / 2, `S = ${f(b.S)}`, { color: C.brace, cls: 'sk-brace-text', size: 11 });
-    over += txt(W - 6, 14, `${nm(b.frame.name)}: ${L('je m Wand, kN', 'per m wall, kN')}`, { anchor: 'end', color: C.muted, size: 10.5, cls: 'sk-muted' });
-    s += vDim(PX(xMaxM) + 16, PZ(shpS.hd), y0, `h<tspan dy="3" font-size="9">d</tspan><tspan dy="-3"> = ${f(b.hd)}</tspan>`, null, { html: true });
-  } else if (single && r.brace) {
-    const b = r.brace;
-    const x0 = XB + 300;
-    const bx = Math.min(150, b.b * scaleY);
-    const yd = Y(b.hd);
-    s += `<g class="sk-brace"><line x1="${x0}" y1="${r1(yT)}" x2="${x0}" y2="${r1(y0)}" stroke="${C.brace}" stroke-width="3"/>`;
-    s += `<line x1="${x0}" y1="${r1(yd)}" x2="${r1(x0 + bx)}" y2="${r1(y0)}" stroke="${C.brace}" stroke-width="2.4"/>`;
-    s += `<line x1="${x0}" y1="${r1(y0)}" x2="${r1(x0 + bx)}" y2="${r1(y0)}" stroke="${C.brace}" stroke-width="2"/></g>`;
-    // Anker am Fuss (senkrecht: Z; schräg: Kraft F_A in Richtung des Ankers), Druck hinten
-    const an = b.anchor;
-    if (an && an.inclined) {
-      const ph = (an.phi * Math.PI) / 180;
-      const ex = x0 - 28 * Math.cos(ph);
-      const ey = y0 + 2 + 28 * Math.sin(ph);
-      s += arrow(x0, y0 + 2, ex, ey, C.react, { width: 2, head: 7, cls: 'sk-react' });
-      over += txt(ex - 3, ey + 10, `F_A = ${f(an.FA)}`, { anchor: 'end', color: C.react, cls: 'sk-react-text', size: 11 });
-    } else {
-      s += arrow(x0, y0 + 2, x0, y0 + 26, C.react, { width: 2, head: 7, cls: 'sk-react' });
-      over += txt(x0 - 4, y0 + 26, `Z = ${f(b.Z)}`, { anchor: 'end', color: C.react, cls: 'sk-react-text', size: 11 });
-    }
-    s += arrow(x0 + bx, y0 + 26, x0 + bx, y0 + 2, C.up, { width: 2, head: 7, cls: 'sk-up' });
-    over += txt(x0 + bx - 5, y0 + 24, `D = ${f(b.D)}`, { anchor: 'end', color: C.up, cls: 'sk-up-text', size: 11 });
-    over += txt(x0 + bx / 2 + 8, (yd + y0) / 2, `S = ${f(b.S)}`, { color: C.brace, cls: 'sk-brace-text', size: 11 });
-    over += txt(x0 + 6, yT + 4, L('je m Wand, kN', 'per m wall, kN'), { color: C.muted, size: 10.5, cls: 'sk-muted' });
-    s += vDim(x0 - 18, yd, y0, `h<tspan dy="3" font-size="9">d</tspan><tspan dy="-3"> = ${f(b.hd)}</tspan>`, null, { html: true });
-  }
-  const label = L('Schnitt: Druckbild und Lagerkräfte je m Wandlänge', 'Section: pressure diagram and reactions per m of wall');
-  return `${svgOpen('sk-section', W, total, label)}${s}${over}</svg>`;
-}
-
 // ---------- Schalungsdruck: Ansicht von aussen ----------
 
 // Masskette auf einer waagrechten Linie bei y: Punkte xs (m), Felder mit Beschriftung; gleiche innere Felder als
@@ -724,8 +578,7 @@ function hChain(y, points, X, from, { group = true } = {}) {
 // Wie Bild 2 der Musterlösung Aufgabe 4.1: Beton a × b, ringsum Schalhaut und senkrechte Träger (geschnitten), aussen
 // die Gurte (Säulenriegel) als Rahmen, die vier Anker an den Ecken, wo sich die Gurte kreuzen. Spannweite des Gurts
 // ℓ = Seite + 2·c mit c = COLUMN_TIE_CLEAR. Tiefen von Schalhaut und Träger schematisch, damit die Gurtachse bei c liegt.
-export function columnPlanFigure(model, r, { style = model.view ? model.view.style : 'simple' } = {}) {
-  const hatch = style === 'hatch';
+export function columnPlanFigure(model, r) {
   const P = patterns('skp');
   const { a, b } = model.pressure.plan;
   const c = COLUMN_TIE_CLEAR;
@@ -745,12 +598,12 @@ export function columnPlanFigure(model, r, { style = model.view ? model.view.sty
   let lab = '';
   const rect = (xa, ya, xb, yb, cls, fill, stroke, sw = 0.9) => `<rect class="${cls}" x="${r1(Math.min(X(xa), X(xb)))}" y="${r1(Math.min(Y(ya), Y(yb)))}" width="${r1(Math.abs(X(xb) - X(xa)))}" height="${r1(Math.abs(Y(yb) - Y(ya)))}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
   // Beton
-  s += rect(0, 0, a, b, hatch ? 'sk-conc' : 'sk-concrete', hatch ? HC.concrete : 'rgba(148, 163, 184, 0.22)', hatch ? HC.concreteLine : C.muted, 1.2);
-  if (hatch) s += `<rect x="${r1(X(0))}" y="${r1(Y(0))}" width="${r1(a * sc)}" height="${r1(b * sc)}" fill="${P.concrete()}"/>`;
+  s += rect(0, 0, a, b, 'sk-conc', HC.concrete, HC.concreteLine, 1.2);
+  s += `<rect x="${r1(X(0))}" y="${r1(Y(0))}" width="${r1(a * sc)}" height="${r1(b * sc)}" fill="${P.concrete()}"/>`;
   // Schalhaut und Träger je Seite; Träger nach spreadPoints über die Seite verteilt
   const aT = model.members && model.members.beam.spacing > 0 ? model.members.beam.spacing : 0.4;
-  const woodFill = hatch ? HC.wood : '#cbd5e1';
-  const woodLine = hatch ? HC.woodLine : C.muted;
+  const woodFill = HC.wood;
+  const woodLine = HC.woodLine;
   const bw = 0.08; // Trägerbreite
   const faces = [
     { len: a, at: (t, d) => [t, -d], horiz: true }, // oben
@@ -760,18 +613,18 @@ export function columnPlanFigure(model, r, { style = model.view ? model.view.sty
   ];
   for (const fc of faces) {
     const [p1, p2] = [fc.at(-0.0, 0), fc.at(fc.len, tS)];
-    s += rect(p1[0], p1[1], p2[0], p2[1], hatch ? 'sk-wood' : 'sk-timber', woodFill, woodLine, 0.8);
+    s += rect(p1[0], p1[1], p2[0], p2[1], 'sk-wood', woodFill, woodLine, 0.8);
     for (const t of spreadPoints(fc.len, aT).xs) {
       const q1 = fc.horiz ? fc.at(t - bw / 2, tS) : fc.at(t - bw / 2, tS);
       const q2 = fc.horiz ? fc.at(t + bw / 2, tS + dB) : fc.at(t + bw / 2, tS + dB);
-      s += rect(q1[0], q1[1], q2[0], q2[1], hatch ? 'sk-wood-face' : 'sk-timber', hatch ? HC.woodFace : '#e2e8f0', woodLine, 0.8);
+      s += rect(q1[0], q1[1], q2[0], q2[1], 'sk-wood-face', HC.woodFace, woodLine, 0.8);
     }
   }
   // Gurte (Säulenriegel, 2 U) als Rahmen; Achse im Abstand c von der Betonkante, etwas über die Anker hinaus
   const over = 0.07;
-  const steelFill = hatch ? HC.steel : '#64748b';
-  const steelLine = hatch ? HC.steelLine : '#334155';
-  const wal = (xa, ya, xb, yb) => rect(xa, ya, xb, yb, hatch ? 'sk-steel' : 'sk-waler', steelFill, steelLine, 0.9);
+  const steelFill = HC.steel;
+  const steelLine = HC.steelLine;
+  const wal = (xa, ya, xb, yb) => rect(xa, ya, xb, yb, 'sk-steel', steelFill, steelLine, 0.9);
   s += wal(-c - over, -c - hG, a + c + over, -c + hG);
   s += wal(-c - over, b + c - hG, a + c + over, b + c + hG);
   s += wal(-c - hG, -c - over, -c + hG, b + c + over);
@@ -811,12 +664,11 @@ export function columnPlanFigure(model, r, { style = model.view ? model.view.sty
   s += extLine(xR + DIM_STYLE.extOver, Y(-c), xR2 + DIM_STYLE.extOver, Y(-c)) + extLine(xR + DIM_STYLE.extOver, Y(b + c), xR2 + DIM_STYLE.extOver, Y(b + c));
   s += `<text class="dim-text" x="${r1(xR2 - DIM_STYLE.textGap)}" y="${r1((Y(-c) + Y(b + c)) / 2)}" font-size="${DIM_STYLE.size}" text-anchor="middle" fill="${DIM_STYLE.text}" transform="rotate(-90 ${r1(xR2 - DIM_STYLE.textGap)} ${r1((Y(-c) + Y(b + c)) / 2)})">${escapeHtml(`ℓ = ${f(b + 2 * c)}`)}</text>`;
   const label = L('Grundriss der Stützenschalung mit Gurten und Ankern', 'Plan of the column formwork with walers and ties');
-  return `${svgOpen(`sk-front sk-plan${hatch ? ' sk-hatched' : ''}`, W, H, label)}${P.svg()}${s}${lab}</svg>`;
+  return `${svgOpen('sk-front sk-plan sk-hatched', W, H, label)}${P.svg()}${s}${lab}</svg>`;
 }
 
-export function frontFigure(model, r, { style = model.view ? model.view.style : 'simple' } = {}) {
-  if (r.column) return columnPlanFigure(model, r, { style });
-  const hatch = style === 'hatch';
+export function frontFigure(model, r) {
+  if (r.column) return columnPlanFigure(model, r);
   const P = patterns('skf');
   const single = model.system.kind === 'single';
   const col = !!r.column;
@@ -875,8 +727,8 @@ export function frontFigure(model, r, { style = model.view ? model.view.style : 
 
   // Schalhaut
   for (const [a, b] of pieces(0, Lw)) {
-    s += `<rect class="${hatch ? 'sk-wood-face' : 'sk-panel'}" x="${r1(X(a))}" y="${r1(yT)}" width="${r1(X(b) - X(a))}" height="${r1(y0 - yT)}" fill="${hatch ? HC.woodFace : 'rgba(148, 163, 184, 0.12)'}" stroke="${hatch ? HC.woodLine : C.muted}" stroke-width="1"/>`;
-    if (hatch) s += `<rect x="${r1(X(a))}" y="${r1(yT)}" width="${r1(X(b) - X(a))}" height="${r1(y0 - yT)}" fill="${P.grain()}"/>`;
+    s += `<rect class="sk-wood-face" x="${r1(X(a))}" y="${r1(yT)}" width="${r1(X(b) - X(a))}" height="${r1(y0 - yT)}" fill="${HC.woodFace}" stroke="${HC.woodLine}" stroke-width="1"/>`;
+    s += `<rect x="${r1(X(a))}" y="${r1(yT)}" width="${r1(X(b) - X(a))}" height="${r1(y0 - yT)}" fill="${P.grain()}"/>`;
   }
   // Betonspiegel bzw. Füllhöhe
   const liquid = model.pressure.method === 'liquid';
@@ -888,19 +740,15 @@ export function frontFigure(model, r, { style = model.view ? model.view.style : 
   const bw = Math.max(3, 0.08 * sc);
   for (const x of r.beamRow.xs) {
     if (X(x) === null) continue;
-    s += `<rect class="${hatch ? 'sk-wood' : 'sk-timber'}" x="${r1(X(x) - bw / 2)}" y="${r1(yT)}" width="${r1(bw)}" height="${r1(y0 - yT)}" fill="${hatch ? HC.wood : '#cbd5e1'}" stroke="${hatch ? HC.woodLine : C.muted}" stroke-width="0.8"/>`;
+    s += `<rect class="sk-wood" x="${r1(X(x) - bw / 2)}" y="${r1(yT)}" width="${r1(bw)}" height="${r1(y0 - yT)}" fill="${HC.wood}" stroke="${HC.woodLine}" stroke-width="0.8"/>`;
   }
   // Gurte
   const hg = Math.max(7, 0.14 * sc);
   r.gurts.forEach((g, i) => {
     const y = Y(g);
     for (const [a, b] of pieces(xMin, xMax)) {
-      if (hatch) {
-        s += `<rect class="sk-steel" x="${r1(X(a))}" y="${r1(y - hg / 2)}" width="${r1(X(b) - X(a))}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
-        s += `<rect class="sk-steel" x="${r1(X(a))}" y="${r1(y + 1)}" width="${r1(X(b) - X(a))}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
-      } else {
-        s += `<rect class="sk-waler" x="${r1(X(a))}" y="${r1(y - hg / 2)}" width="${r1(X(b) - X(a))}" height="${r1(hg)}" fill="#64748b" stroke="#334155" stroke-width="0.8"/>`;
-      }
+      s += `<rect class="sk-steel" x="${r1(X(a))}" y="${r1(y - hg / 2)}" width="${r1(X(b) - X(a))}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
+      s += `<rect class="sk-steel" x="${r1(X(a))}" y="${r1(y + 1)}" width="${r1(X(b) - X(a))}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
     }
     const name = r.reactions[i] ? r.reactions[i].name : '';
     lab += txt(X(xMax) + 8, y + 4, name, { weight: '700', size: 12 });
@@ -916,8 +764,8 @@ export function frontFigure(model, r, { style = model.view ? model.view.style : 
     const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * 0.3);
     for (const x of r.braceRow.xs) {
       if (X(x) === null) continue;
-      s += `<rect class="sk-post" x="${r1(X(x) - 4)}" y="${r1(Y(zTop))}" width="8" height="${r1(y0 - Y(zTop))}" fill="${C.brace}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
-      s += `<rect class="sk-post" x="${r1(X(x) - 11)}" y="${r1(y0 - 5)}" width="22" height="5" fill="${C.brace}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
+      s += `<rect class="sk-post" x="${r1(X(x) - 4)}" y="${r1(Y(zTop))}" width="8" height="${r1(y0 - Y(zTop))}" fill="${C.brace}" stroke="${HC.steelLine}" stroke-width="1"/>`;
+      s += `<rect class="sk-post" x="${r1(X(x) - 11)}" y="${r1(y0 - 5)}" width="22" height="5" fill="${C.brace}" stroke="${HC.steelLine}" stroke-width="1"/>`;
       for (const o of offs) {
         const xx = X(x + o);
         if (xx === null) continue;
@@ -944,8 +792,8 @@ export function frontFigure(model, r, { style = model.view ? model.view.style : 
   }
   // Boden
   for (const [a, b] of pieces(xMin - 0.1, xMax + 0.1)) {
-    s += `<line class="sk-ground" x1="${r1(X(a))}" y1="${r1(y0)}" x2="${r1(X(b))}" y2="${r1(y0)}" stroke="${hatch ? HC.ground : C.muted}" stroke-width="${hatch ? 1.4 : 1.2}"/>`;
-    if (hatch) s += comb(X(a), X(b), y0);
+    s += `<line class="sk-ground" x1="${r1(X(a))}" y1="${r1(y0)}" x2="${r1(X(b))}" y2="${r1(y0)}" stroke="${HC.ground}" stroke-width="1.4"/>`;
+    s += comb(X(a), X(b), y0);
   }
 
   // Masse unten: Anker- bzw. Bockstellen, darunter die Länge
@@ -982,13 +830,12 @@ export function frontFigure(model, r, { style = model.view ? model.view.style : 
   s += vDim(xl, yT, y0, `${f(Ht)}`, X(xMin));
 
   const label = L('Ansicht der Schalung mit Trägern, Gurten und Ankerstellen', 'Elevation of the formwork with beams, walers and tie positions');
-  return `${svgOpen(`sk-front${hatch ? ' sk-hatched' : ''}`, W, total, label)}${P.svg()}${s}${lab}</svg>`;
+  return `${svgOpen('sk-front sk-hatched', W, total, label)}${P.svg()}${s}${lab}</svg>`;
 }
 
 // ---------- Auftrieb ----------
 
-export function buoyancyFigure(model, r, { style = model.view ? model.view.style : 'simple' } = {}) {
-  const hatch = style === 'hatch';
+export function buoyancyFigure(model, r) {
   const P = patterns('skb');
   const b = model.buoyancy;
   const W = 640;
@@ -996,8 +843,8 @@ export function buoyancyFigure(model, r, { style = model.view ? model.view.style
   let s = '';
   let over = '';
   const water = b.medium === 'water';
-  s += `<rect class="${water ? 'sk-water' : hatch ? 'sk-conc' : 'sk-concrete'}" x="20" y="60" width="${W - 40}" height="${H - 90}" fill="${water ? C.water : hatch ? HC.concrete : 'rgba(148, 163, 184, 0.22)'}" stroke="${C.muted}" stroke-width="1"/>`;
-  if (hatch) s += `<rect x="20" y="60" width="${W - 40}" height="${H - 90}" fill="${water ? P.water() : P.concrete()}"/>`;
+  s += `<rect class="${water ? 'sk-water' : 'sk-conc'}" x="20" y="60" width="${W - 40}" height="${H - 90}" fill="${water ? C.water : HC.concrete}" stroke="${C.muted}" stroke-width="1"/>`;
+  s += `<rect x="20" y="60" width="${W - 40}" height="${H - 90}" fill="${water ? P.water() : P.concrete()}"/>`;
   s += txt(28, 54, water ? L(`Wasser γ = ${f(b.gamma, 1)} kN/m³`, `Water γ = ${f(b.gamma, 1)} kN/m³`) : L(`Frischbeton γ = ${f(b.gamma, 1)} kN/m³`, `Fresh concrete γ = ${f(b.gamma, 1)} kN/m³`), { color: C.muted, cls: 'sk-muted' });
   // Teile nebeneinander (Querschnitt, höchstens 12 Symbole)
   const shapes = [];
@@ -1023,15 +870,15 @@ export function buoyancyFigure(model, r, { style = model.view ? model.view.style
   const xa = W / 2;
   s += arrow(xa - 60, 250, xa - 60, 80, C.up, { width: 2.4, head: 9, cls: 'sk-up' });
   const faText = `F_A = ${f(r.FA, 3)} kN`;
-  if (hatch) over += plate(xa - 66, 96, faText, 12, 'end');
+  over += plate(xa - 66, 96, faText, 12, 'end');
   over += txt(xa - 66, 96, faText, { anchor: 'end', color: C.up, cls: 'sk-up-text', weight: '600' });
   s += arrow(xa + 60, 80, xa + 60, 250, C.react, { width: 2.4, head: 9, cls: 'sk-react' });
   const gText = `G = ${f(r.G, 3)} kN`;
-  if (hatch) over += plate(xa + 66, 246, gText, 12);
+  over += plate(xa + 66, 246, gText, 12);
   over += txt(xa + 66, 246, gText, { color: C.react, cls: 'sk-react-text', weight: '600' });
   over += txt(W / 2, 22, r.floats ? L(`F_res = ${f(r.res, 3)} kN nach oben – halten`, `F_res = ${f(r.res, 3)} kN upwards – hold down`) : L(`F_res = ${f(r.res, 3)} kN – Eigengewicht hält`, `F_res = ${f(r.res, 3)} kN – self-weight holds`), { anchor: 'middle', size: 14, weight: '700', color: r.floats ? C.react : C.up, cls: r.floats ? 'sk-react-text' : 'sk-up-text' });
   const label = L('Auftrieb und Eigengewicht', 'Uplift and self-weight');
-  return `${svgOpen(`sk-buoy${hatch ? ' sk-hatched' : ''}`, W, H, label)}${P.svg()}${s}${over}</svg>`;
+  return `${svgOpen('sk-buoy sk-hatched', W, H, label)}${P.svg()}${s}${over}</svg>`;
 }
 
 // ---------- Querschnitte Träger und Gurt (Masse aus den Datenblättern) ----------
@@ -1039,8 +886,7 @@ export function buoyancyFigure(model, r, { style = model.view ? model.view.style
 // rechts der Gurt im senkrechten Schnitt: n Profile übereinander, Steg waagrecht (Biegung um die starke Achse),
 // bei zwei Profilen Rücken an Rücken mit Spalt für den Ankerstab. Massstäblich in mm, vereinfacht ohne Radien und
 // Flanschneigung; der Spalt zwischen den Profilen ist schematisch.
-export function memberSectionFigure(model, r, { style = model.view ? model.view.style : 'simple' } = {}) {
-  const hatch = style === 'hatch';
+export function memberSectionFigure(model, r) {
   const P = patterns('skm');
   const m = model.members;
   const t = Math.max(m.sheet.t || 21, 1);
@@ -1065,14 +911,15 @@ export function memberSectionFigure(model, r, { style = model.view ? model.view.
   const R = (x, y, w, h, cls, fill, stroke, sw = 0.9, extra = '') => `<rect class="${cls}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${extra}/>`;
   const hDim = (x1, x2, y, label) => dimLine(Math.min(x1, x2) - DIM_STYLE.lineOver, y, Math.max(x1, x2) + DIM_STYLE.lineOver, y) + dimSlash(x1, y) + dimSlash(x2, y) + hText((x1 + x2) / 2, y, label);
   const title = (x, s2) => txt(x, 16, s2, { size: 11.5, color: C.muted, cls: 'sk-muted', weight: '600' });
-  const steelCls = hatch ? 'sk-steel' : 'sk-waler';
-  const steelFill = hatch ? HC.steel : '#94a3b8';
+  const steelCls = 'sk-steel';
+  const steelFill = HC.steel;
   const steelLine = HC.steelLine;
 
   // --- Träger: Schalhaut oben (Betonseite), Träger darunter ---
   const cx = 120;
   const yA = top + 26;
   let x1 = 250;
+  let textBottom = 0; // tiefste Schriftzeile unter dem Träger (Höhe der Skizze)
   over += title(16, L('Träger – Schnitt waagrecht', 'Beam – horizontal section'));
   if (beam) {
     const bf = beam.bf * k;
@@ -1104,6 +951,7 @@ export function memberSectionFigure(model, r, { style = model.view ? model.view.
     const note = beam.lattice ? L('Gitterträger: Gurte und Streben', 'lattice girder: chords and struts') : !beam.rect && !beam.tw ? L('Stegdicke im Datenblatt nicht angegeben', 'web thickness not given in the data sheet') : '';
     over += txt(16, yb + h + 40, beam.name, { size: 10.5, color: C.text, cls: 'sk-text', weight: '600' });
     if (note) over += txt(16, yb + h + 54, note, { size: 10, color: C.muted, cls: 'sk-muted' });
+    textBottom = yb + h + (note ? 54 : 40);
     x1 = Math.max(250, cx + ww / 2 + 100);
   } else {
     over += txt(16, yA + 20, L('eigene Werte: kein Querschnitt', 'custom values: no cross-section'), { size: 10.5, color: C.muted, cls: 'sk-muted' });
@@ -1113,7 +961,7 @@ export function memberSectionFigure(model, r, { style = model.view ? model.view.
   const x0 = x1 + 20;
   over += txt(x0, 16, L('Gurt – Schnitt senkrecht', 'Waler – vertical section'), { size: 11.5, color: C.muted, cls: 'sk-muted', weight: '600' });
   let W = x0 + 200;
-  let Hh = yA + bh * k + 70;
+  let Hh = Math.max(yA + bh * k + 70, textBottom + 8);
   if (wl) {
     const hw = wl.h * k;
     const span = Math.max(wlStack * k + 50, 120);
@@ -1179,5 +1027,5 @@ export function memberSectionFigure(model, r, { style = model.view ? model.view.
     over += txt(x0, yA + 20, L('Profil nicht gefunden', 'profile not found'), { size: 10.5, color: C.muted, cls: 'sk-muted' });
   }
   const label = L('Querschnitte von Träger und Gurt mit Massen aus den Datenblättern', 'Cross-sections of beam and waler with dimensions from the data sheets');
-  return `${svgOpen(`sk-members${hatch ? ' sk-hatched' : ''}`, Math.ceil(W), Hh, label)}${P.svg()}${s}${over}</svg>`;
+  return `${svgOpen('sk-members sk-hatched', Math.ceil(W), Hh, label)}${P.svg()}${s}${over}</svg>`;
 }

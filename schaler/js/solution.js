@@ -191,14 +191,14 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     const tie = r.ties;
     const sys = model.system.tie;
     let body = '';
+    const rodF = r.back ? r.back.barF : tie.F; // rückverankert: tie.F ist schon min(Stab, Dübel)
     body += given(sys.type === 'custom'
-      ? L(`Anker: eigene Tragkraft F_zul = ${f(tie.F, 1)} kN`, `Tie: own capacity F_perm = ${f(tie.F, 1)} kN`)
-      : L(`Anker ${TIES[sys.type].name}: Tragkraft F_zul = ${f(tie.F, 0)} kN${TIES[sys.type].note ? ` (${TIES[sys.type].note})` : ''}`, `Tie ${TIES[sys.type].name}: capacity F_perm = ${f(tie.F, 0)} kN${TIES[sys.type].note ? ` (${TIES[sys.type].note.replace('Muttern/Muffen', 'nuts/couplers')})` : ''}`));
+      ? L(`Anker: eigene Tragkraft F_zul = ${f(rodF, 1)} kN`, `Tie: own capacity F_perm = ${f(rodF, 1)} kN`)
+      : L(`Anker ${TIES[sys.type].name}: Tragkraft F_zul = ${f(rodF, 0)} kN${TIES[sys.type].note ? ` (${nm(TIES[sys.type].note)})` : ''}`, `Tie ${TIES[sys.type].name}: capacity F_perm = ${f(rodF, 0)} kN${TIES[sys.type].note ? ` (${nm(TIES[sys.type].note)})` : ''}`));
     if (r.back) {
       const bk = r.back;
-      const barF = sys.type === 'custom' ? tie.F : TIES[sys.type].F;
       body += given(L(`Einhäuptig, rückverankert: Der Anker geht durch Schalung und Frischbeton in den Dübel „${nm(bk.base.name)}“ (Richtwert des Herstellers N = ${f(bk.N, 1)} kN).`, `Single-sided, anchored back: the tie passes through formwork and fresh concrete into the anchor “${nm(bk.base.name)}” (manufacturer’s recommended load N = ${f(bk.N, 1)} kN).`));
-      body += eq(`F_{zul} = \\min(F_{\\text{${L('Stab', 'rod')}}};\\ N_{\\text{${L('Dübel', 'anchor')}}}) = \\min(${f(barF, 1)};\\ ${f(bk.N, 1)}) = ${f(bk.F, 1)}${u('kN')}`);
+      body += eq(`F_{zul} = \\min(F_{\\text{${L('Stab', 'rod')}}};\\ N_{\\text{${L('Dübel', 'anchor')}}}) = \\min(${f(bk.barF, 1)};\\ ${f(bk.N, 1)}) = ${f(bk.F, 1)}${u('kN')}`);
     }
     const g = tie.governing;
     if (tie.column) {
@@ -230,7 +230,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       const g = b.frame.geo;
       const parts = [g.X !== undefined ? `X = ${f(g.X)} m` : '', g.a ? `a = ${f(g.a)} m` : ''].filter(Boolean).join(', ');
       body += note(L(`Skizze nach der Zeichnung des Herstellers (S. ${g.page}), ab der Betonfläche: ${parts} (X Austritt des Ankers aus der Platte${g.a ? ', a Abstützung hinten' : ''}). Gerechnet wird mit dem Hebelarm b = ${f(b.b)} m.`, `Sketch after the manufacturer’s drawing (p. ${g.page}), from the concrete face: ${parts} (X where the anchor leaves the slab${g.a ? ', a rear support' : ''}). The calculation uses the lever arm b = ${f(b.b)} m.`));
-      if (b.frame.shape) body += note(L(`Der Bock ist massstäblich nach der Vektorzeichnung des Herstellers nachgezeichnet (S. ${g.page}, gezeichnet mit ${g.drawn}; der Bock selbst ist für jede Schalung gleich, nur X und a ändern sich). Daraus stammt auch h_d = ${f(b.hd)} m (Anschluss der oberen Strebe). Je Bock zwei Anker 15 cm beidseits der Bockachse, die Kraft geht über den Ankerriegel in die Anker.`, `The frame is redrawn to scale from the manufacturer’s vector drawing (p. ${g.page}, drawn with ${g.drawn}; the frame itself is the same for every formwork, only X and a change). h_d = ${f(b.hd)} m (connection of the upper strut) also comes from it. Two anchors per frame 15 cm either side of the frame axis, loaded through the anchor waler.`));
+      if (b.frame.shape) body += note(L(`Der Bock ist massstäblich nach der Vektorzeichnung des Herstellers nachgezeichnet (S. ${g.page}, gezeichnet mit ${g.drawn}; der Bock selbst ist für jede Schalung gleich, nur X und a ändern sich). Daraus stammt auch h_d = ${f(b.hd)} m (Anschluss der oberen Strebe). Der Hersteller sieht je Bock zwei Anker 15 cm beidseits der Bockachse vor, die Kraft geht über den Ankerriegel in die Anker${b.count === 2 ? '' : b.count ? `; gerechnet ist mit ${b.count} Anker${b.count === 1 ? '' : 'n'} je Bock` : '; gerechnet ist mit der eingegebenen Tragkraft je Bock'}.`, `The frame is redrawn to scale from the manufacturer’s vector drawing (p. ${g.page}, drawn with ${g.drawn}; the frame itself is the same for every formwork, only X and a change). h_d = ${f(b.hd)} m (connection of the upper strut) also comes from it. The manufacturer specifies two anchors per frame 15 cm either side of the frame axis, loaded through the anchor waler${b.count === 2 ? '' : b.count ? `; the calculation uses ${b.count} anchor${b.count === 1 ? '' : 's'} per frame` : '; the calculation uses the entered capacity per frame'}.`));
       if (b.emax) body += note(L(`Einflussbreite je Bock laut Belastungstabelle höchstens ${f(b.emax)} m (S. ${b.frame.page}); gewählt e = ${f(b.e)} m.`, `Influence width per frame according to the load table at most ${f(b.emax)} m (p. ${b.frame.page}); chosen e = ${f(b.e)} m.`));
     }
     if (b.frame && b.frame.ref) {
@@ -271,7 +271,8 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     } else {
       body += eq(`e_{erf} = \\dfrac{F_{zul}}{Z} = \\dfrac{${f(b.anchorF, 1)}}{${f(b.Z)}} = ${f(b.eReq, 3)}${u('m')}`);
     }
-    if (b.mode === 'calc') body += res(`e = ${underlined(`${f(b.e)}${u('m')}`)}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
+    if (b.mode === 'calc' && b.limited) body += res(`e = \\min(${f(b.eCalc)};\\ e_{max}) = \\min(${f(b.eCalc)};\\ ${f(b.emax)}) = ${underlined(`${f(b.e)}${u('m')}`)}\\quad \\text{${L('(auf 5 cm abgerundet, höchstens wie in der Belastungstabelle)', '(rounded down to 5 cm, at most as in the load table)')}}`);
+    else if (b.mode === 'calc') body += res(`e = ${underlined(`${f(b.e)}${u('m')}`)}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
     else body += given(L(`Abstand der Stützböcke höchstens e = ${f(b.e)} m (vorgegeben)`, `brace spacing at most e = ${f(b.e)} m (given)`));
     body += eq(`\\text{${L('je Stützbock', 'per frame')}:}\\quad S = ${f(b.per.S)}${u('kN')},\\quad Z = ${f(b.per.Z)}${u('kN')},\\quad H = ${f(b.per.H)}${u('kN')}${an.inclined ? `,\\quad F_A = ${f(b.per.FA)}${u('kN')}` : ''}${b.per.U !== undefined ? `,\\quad U = ${f(b.per.U)}${u('kN')}` : ''}`);
     body += proofLine({ label: L('Anker', 'Anchor'), num: b.per.FA, den: b.anchorF, numName: an.inclined ? 'F_A \\cdot e' : 'Z \\cdot e', denName: 'F_{zul}' });

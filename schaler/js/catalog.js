@@ -40,7 +40,7 @@ export const DOCS = {
 export const TIES = {
   dw15: { name: 'DYWIDAG 15 FA (Ø 15 mm)', d: 15, F: 90, doc: 'dywidag', page: 3, quote: '15 FA 0105 … Bruchlast 190 kN, Tragkraft 90 kN' },
   dw20: { name: 'DYWIDAG 20 FA (Ø 20 mm)', d: 20, F: 160, doc: 'dywidag', page: 3, quote: '20 FA 0105 … Bruchlast 345 kN, Tragkraft 160 kN' },
-  dw26: { name: 'DYWIDAG 26 FA (Ø 26.5 mm)', d: 26.5, F: 250, note: 'Muttern/Muffen 26 E: 250 kN (Stab 283 kN)', doc: 'dywidag', page: '3, 7', quote: '26 FA 0105 … Tragkraft 283 kN; Nutzlasten von Muttern und Muffen … 26 E…: 250 kN' },
+  dw26: { name: 'DYWIDAG 26 FA (Ø 26.5 mm)', d: 26.5, F: 250, note: ['Muttern/Muffen 26 E: 250 kN (Stab 283 kN)', 'nuts/couplers 26 E: 250 kN (rod 283 kN)'], doc: 'dywidag', page: '3, 7', quote: '26 FA 0105 … Tragkraft 283 kN; Nutzlasten von Muttern und Muffen … 26 E…: 250 kN' },
   doka15: { name: 'Doka Ankerstab 15,0', d: 15, F: 90, doc: 'dokaTop50', page: 15, quote: 'Zul. Tragkraft nach DIN 18216: 90 kN' },
   doka20: { name: 'Doka Ankerstab 20,0', d: 20, F: 160, doc: 'dokaTop50', page: 16, quote: 'Zul. Tragkraft nach DIN 18216: 160 kN (Ausgabe 11/2017: 150 kN)' },
   peri15: { name: 'PERI Tie Rod DW 15', d: 15, F: 90, doc: 'periTies', page: 28, quote: 'Permissible tension force 90 kN' },
