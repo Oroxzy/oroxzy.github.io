@@ -274,8 +274,10 @@ td.flash::after { content: ""; position: absolute; inset: 0; border-radius: 7px;
   padding: 16px 20px 8px;
   align-items: start;
 }
-/* --topbar-h: gemessene Höhe der Kopfzeile (shared/ui-prefs.js), sie bricht je nach Breite zweizeilig um */
-.inputs { display: flex; flex-direction: column; gap: 12px; position: sticky; top: calc(var(--topbar-h, 62px) + 12px); max-height: calc(100vh - var(--topbar-h, 62px) - 24px); overflow: auto; padding-right: 2px; }
+/* --topbar-h: Höhe des stehenden Teils der Kopfzeile (shared/header.js), sie bricht je nach Breite zweizeilig um.
+   Zweizeilig steht die Spalte oben auf der Seite um --topbar-hide tiefer als beim Kleben: ohne diesen Abzug ragte
+   ihr Ende unter den Bildschirmrand und liess sich in der Spalte selbst nicht erreichen (einzeilig ist er 0). */
+.inputs { display: flex; flex-direction: column; gap: 12px; position: sticky; top: calc(var(--topbar-h, 62px) + 12px); max-height: calc(100vh - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 24px); overflow: auto; padding-right: 2px; }
 .results { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 
 .card {

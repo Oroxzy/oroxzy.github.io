@@ -226,6 +226,11 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     const b = r.brace;
     let body = '';
     const frameText = b.frame ? `${nm(b.frame.name)}: ` : '';
+    if (b.frame && b.frame.geo) {
+      const g = b.frame.geo;
+      const parts = [g.X !== undefined ? `X = ${f(g.X)} m` : '', g.a ? `a = ${f(g.a)} m` : ''].filter(Boolean).join(', ');
+      body += note(L(`Skizze nach der Zeichnung des Herstellers (S. ${g.page}), ab der Betonfläche: ${parts} (X Austritt des Ankers aus der Platte${g.a ? ', a Abstützung hinten' : ''}). Gerechnet wird mit dem Hebelarm b = ${f(b.b)} m.`, `Sketch after the manufacturer’s drawing (p. ${g.page}), from the concrete face: ${parts} (X where the anchor leaves the slab${g.a ? ', a rear support' : ''}). The calculation uses the lever arm b = ${f(b.b)} m.`));
+    }
     if (b.frame && b.frame.ref) {
       const rf = b.frame.ref;
       const ld = refLoad(rf);

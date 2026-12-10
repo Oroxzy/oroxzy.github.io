@@ -379,6 +379,14 @@ export function coreGroups() {
       const all = computeAll(fm);
       check(messages(fm, all).some((x) => /60 kN\/m²/.test(x.text)), 'PERI SB: Warnung über 60 kN/m²');
       check(pressureSolution(fm, all.fw).includes('PERI SB-A + SB-B'), 'Lösungsweg nennt den Bock');
+      // Doka-Bock mit Systemmassen: Skizze bemasst X und a ab der Betonfläche, Anker tritt in X aus
+      const fd = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+      fd.system.brace.frame = 'doka-variabel-b';
+      syncCatalog(fd, 'system.brace.frame');
+      const fwd = computeAll(fd).fw;
+      const svgD = pressureFigure(fd, fwd, { style: 'hatch' });
+      check(!svgD.includes('NaN') && svgD.includes('a = 2.47') && svgD.includes('X = 0.29') && svgD.includes('Doka Abstützbock Variabel'), 'Skizze Doka Variabel: a = 2.47 und X = 0.29 bemasst');
+      check(pressureSolution(fd, fwd).includes('X = 0.29 m, a = 2.47 m'), 'Lösungsweg nennt die Systemmasse');
     }
     // Querschnitte Träger und Gurt aus den Datenblättern
     {

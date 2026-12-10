@@ -134,7 +134,9 @@ function hatchPressureFigure(model, r) {
   const Hpx = 360;
   const top = 44;
   const SLAB = 26;
-  const bottom = SLAB + 44;
+  // Bock aus dem Katalog mit Systemmassen (X, a ab Betonfläche): zwei Masslinien unter der Bodenplatte
+  const geoF = br && br.frame && br.frame.geo ? br.frame.geo : null;
+  const bottom = SLAB + 44 + (geoF ? 34 : 0);
   const total = Hpx + top + bottom;
   const scaleY = Hpx / r.top;
   const Y = (y) => top + (r.top - y) * scaleY;
@@ -223,7 +225,8 @@ function hatchPressureFigure(model, r) {
   let hdDim = null; // Mass h_d: Höhenlinien lassen dort eine Lücke
   if (br) {
     const xp = xc1 + 40;
-    const bx = Math.min(240, Math.max(70, br.b * scaleY));
+    // Abstützung hinten: bei Systemmassen des Herstellers massstäblich in a ab der Betonfläche, sonst im Hebelarm b
+    const bx = geoF && geoF.a ? Math.min(320, Math.max(70, geoF.a * scaleY - (xp - xc1))) : Math.min(240, Math.max(70, br.b * scaleY));
     const yd = Y(br.hd);
     strutX = (y) => (y < br.hd ? xp + bx * (1 - y / br.hd) : xp + 3) + 7;
     const bar = (x1, y1, x2, y2, w) => `<line class="sk-brace-out" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${HC.steelLine}" stroke-width="${w + 2}" stroke-linecap="square"/><line class="sk-brace-in" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${C.brace}" stroke-width="${w}" stroke-linecap="square"/>`;
@@ -234,13 +237,19 @@ function hatchPressureFigure(model, r) {
       const ph = (an.phi * Math.PI) / 180;
       const dx = -Math.cos(ph);
       const dy = Math.sin(ph);
-      const lr = (SLAB - 4) / dy;
-      const p = (t) => `${r1(xp + dx * t)},${r1(y0 + dy * t)}`;
-      s += `<path class="sk-steel-dark" d="M${p(5)}L${p(lr)}" stroke="${HC.steelLine}" stroke-width="6" stroke-opacity="0.35" stroke-linecap="round"/>`;
+      // Austritt aus der Platte: bei Systemmassen in X ab der Betonfläche, der Stab greift dann tiefer am Bock an
+      const xEx = geoF && geoF.X !== undefined ? Math.min(xp, xc1 + geoF.X * scaleY) : xp;
+      const ox = xp;
+      const oy = y0 - (xp - xEx) * Math.tan(ph);
+      const t0 = (xp - xEx) / Math.cos(ph);
+      const lr = (y0 + SLAB - 4 - oy) / dy;
+      const p = (t) => `${r1(ox + dx * t)},${r1(oy + dy * t)}`;
+      if (oy < y0 - 1) s += `<rect class="sk-steel-dark" x="${r1(xp - 3)}" y="${r1(oy - 3)}" width="7" height="6" fill="${HC.steelLine}" stroke="${HC.steelLine}" stroke-width="0.8"/>`;
+      s += `<path class="sk-steel-dark" d="M${p(t0 + 5)}L${p(lr)}" stroke="${HC.steelLine}" stroke-width="6" stroke-opacity="0.35" stroke-linecap="round"/>`;
       s += `<path class="sk-tie-rod" d="M${p(-3)}L${p(lr)}" stroke="${C.react}" stroke-width="2"/>`;
       // Kraft auf den Fuss: parallel zum Stab, seitlich versetzt
-      const sx = xp + Math.sin(ph) * 9;
-      const sy = y0 + Math.cos(ph) * 9;
+      const sx = ox + Math.sin(ph) * 9;
+      const sy = oy + Math.cos(ph) * 9;
       s += arrow(sx, sy, sx + dx * 30, sy + dy * 30, C.react, { width: 2, head: 7, cls: 'sk-react' });
       const fl = `F_A = ${f(an.FA)}`;
       const ly = y0 + SLAB + 20;
@@ -261,6 +270,25 @@ function hatchPressureFigure(model, r) {
     const frName = br.frame ? nm(br.frame.name) : L('Stützbock', 'Brace frame');
     over += txt(xp + 8, 32, L(`${frName}: Kräfte je m Wand in kN`, `${frName}: forces per m of wall in kN`), { size: 10.5, color: C.muted, cls: 'sk-muted' });
     hdDim = { x: xp + bx + 22, y: br.hd };
+    if (geoF) {
+      // Systemmasse des Herstellers ab der Betonfläche: X (Ankeraustritt), a (Abstützung hinten)
+      const yd1 = y0 + SLAB + 40;
+      const yd2 = y0 + SLAB + 62;
+      const ext = (x, y2) => extLine(x, y0 + SLAB + 3, x, y2 + DIM_STYLE.extOver);
+      const xR = xp + bx;
+      if (geoF.a) {
+        s += ext(xc1, yd2) + ext(xR, yd2);
+        s += dimLine(xc1 - DIM_STYLE.lineOver, yd2, xR + DIM_STYLE.lineOver, yd2) + dimSlash(xc1, yd2) + dimSlash(xR, yd2);
+        s += hText((xc1 + xR) / 2, yd2, `a = ${f(geoF.a)}`);
+      }
+      if (geoF.X !== undefined) {
+        const xE = xc1 + geoF.X * scaleY;
+        if (!geoF.a) s += ext(xc1, yd1);
+        s += ext(xE, yd1);
+        s += dimLine(xc1 - DIM_STYLE.lineOver, yd1, xE + DIM_STYLE.lineOver, yd1) + dimSlash(xc1, yd1) + dimSlash(xE, yd1);
+        s += `<text class="dim-text" x="${r1(xE + 10)}" y="${r1(yd1 + 3.5)}" font-size="${DIM_STYLE.size}" fill="${DIM_STYLE.text}">X = ${f(geoF.X)}</text>`;
+      }
+    }
     xSecR = xp + bx + 44;
   }
   // H links am Schnitt

@@ -130,12 +130,14 @@ export function anchorCapacity(baseId, tie = null) {
 // 2 Anker je Bock unter 45°. ref: eine Zeile der Belastungstabelle (Druck p, Höhe H, Einflussbreite e → Ankerkraft
 // Z_k und Abstützkraft V_k je Bock). Aus der Zeile rechnet die App den Hebelarm b = M/V_k zurück (Druckbild
 // hydrostatisch bis p, darüber konstant, γ = 25 kN/m³); h_d (Strebenanschluss) steht nur in den Zeichnungen.
+// geo: Systemmasse aus der Zeichnung des Herstellers [m], gemessen ab der Betonfläche: X = Austritt des Ankers aus
+// der Bodenplatte, a = Abstützung hinten. Nur für die Skizze; gerechnet wird mit dem Hebelarm b.
 export const BRACE_FRAMES = {
-  'doka-variabel-a': { name: ['Doka Abstützbock Variabel, Typ A', 'Doka brace frame Variabel, type A'], Hmax: 3.25, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', ref: { p: 40, H: 3.25, e: 1.0, Z: 139, V: 69 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
-  'doka-variabel-b': { name: ['Doka Abstützbock Variabel, Typ B (aufgestockt)', 'Doka brace frame Variabel, type B (extended)'], Hmax: 4.0, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', ref: { p: 40, H: 4.0, e: 1.0, Z: 181, V: 116 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
-  'doka-universal-a': { name: ['Doka Abstützbock Universal F 4,50m, Typ A', 'Doka brace frame Universal F 4.50m, type A'], Hmax: 4.5, count: 2, angle: 45, doc: 'dokaUniversal', page: 14, ref: { p: 40, H: 4.5, e: 1.0, Z: 209, V: 150 } },
-  'doka-universal-b': { name: ['Doka Abstützbock Universal F 4,50m + F 1,50m, Typ B', 'Doka brace frame Universal F 4.50m + F 1.50m, type B'], Hmax: 6.0, count: 2, angle: 45, doc: 'dokaUniversal', page: 14, ref: { p: 40, H: 6.0, e: 1.0, Z: 294, V: 206 } },
-  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (frame formwork only)'], Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', page: 26, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
+  'doka-variabel-a': { name: ['Doka Abstützbock Variabel, Typ A', 'Doka brace frame Variabel, type A'], Hmax: 3.25, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', geo: { X: 0.29, a: 2.47, page: 12 }, ref: { p: 40, H: 3.25, e: 1.0, Z: 139, V: 69 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
+  'doka-variabel-b': { name: ['Doka Abstützbock Variabel, Typ B (aufgestockt)', 'Doka brace frame Variabel, type B (extended)'], Hmax: 4.0, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', geo: { X: 0.29, a: 2.47, page: 12 }, ref: { p: 40, H: 4.0, e: 1.0, Z: 181, V: 116 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
+  'doka-universal-a': { name: ['Doka Abstützbock Universal F 4,50m, Typ A', 'Doka brace frame Universal F 4.50m, type A'], Hmax: 4.5, count: 2, angle: 45, doc: 'dokaUniversal', page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 4.5, e: 1.0, Z: 209, V: 150 } },
+  'doka-universal-b': { name: ['Doka Abstützbock Universal F 4,50m + F 1,50m, Typ B', 'Doka brace frame Universal F 4.50m + F 1.50m, type B'], Hmax: 6.0, count: 2, angle: 45, doc: 'dokaUniversal', page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 6.0, e: 1.0, Z: 294, V: 206 } },
+  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (frame formwork only)'], Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', page: 26, geo: { X: 0.2, a: 1.57, page: 9 }, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
   // MEVA STB: Belastungstabellen 11/2019, V = V2 (Auflager hinten); V1 (vorn) = H − V2 bei 45°
   'meva-stb300': { name: 'MEVA STB 300', Hmax: 3.3, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-88', ref: { p: 60, H: 2.5, e: 1.25, Z: 137.89, V: 45.2, V1: 52.3 } },
   'meva-stb300plus': { name: 'MEVA STB 300 plus', Hmax: 3.25, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-91', ref: { p: 60, H: 3.25, e: 1.25, Z: 217.44, V: 113.59, V1: 40.16 } },
