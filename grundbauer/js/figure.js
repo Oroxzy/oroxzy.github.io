@@ -564,9 +564,13 @@ function build(rawModel, ep, extraIn, viewIn) {
   const zCalc = Math.max(zFoot, zLow, sheetGov ? H + sheetGov.T : 0);
 
   // ------------------------------------------------------------ Massstab und Breiten
-  const heightTarget = view.print ? 430 : clamp(width * 0.58, 250, 500);
-  // höchstens 130 px/m; eine sehr niedrige Wand (H = 0.5 m) bekommt trotzdem genug Höhe für Fläche, Kraft und Hebelarm
-  let scale = Math.min(heightTarget / zCalc, Math.max(130, (showPressure ? 150 : 90) / zCalc));
+  // view.height (App: freie Fensterhöhe): auf grossen Bildschirmen darf die Skizze höher werden als 500 px
+  const room = !view.print && num(view.height, 0) > 500 ? num(view.height, 0) : 500;
+  const heightTarget = view.print ? 430 : clamp(width * 0.58, 250, room);
+  const grow = Math.max(1, heightTarget / 500);
+  // höchstens 130 px/m (mit mehr Höhe entsprechend mehr); eine sehr niedrige Wand (H = 0.5 m) bekommt trotzdem genug
+  // Höhe für Fläche, Kraft und Hebelarm
+  let scale = Math.min(heightTarget / zCalc, grow * Math.max(130, (showPressure ? 150 : 90) / zCalc));
   const padL = narrow ? 4 : 8;
   const padR = narrow ? 6 : 10;
   // Handy mit Bemessungswerten: nur die grüne Kette (L_Profil · T_massg) – die graue hätte dort keine Zahlen, die Koten

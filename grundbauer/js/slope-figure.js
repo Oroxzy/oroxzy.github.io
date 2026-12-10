@@ -427,9 +427,12 @@ function build(model, sl, geo, view, width) {
   const lenA = 20; // Lastpfeile
   const loadRoom = load ? 3 + lenA + 5 + fs + 4 + (ab.length ? 10 + fsS + 8 : 0) : 0;
   let topRoom = Math.max(loadRoom, 18);
-  const heightTarget = print ? 430 : clamp(width * 0.58, 230, 520);
-  const heightMax = print ? 600 : clamp(width * 0.82, 300, 700);
-  const fit = () => Math.min((right - left) / (wx1 - wx0), (heightTarget - topPad - topRoom - footRoom - chainRoom) / (H - wy0), 160);
+  // view.height (App: freie Fensterhöhe): auf grossen Bildschirmen darf die Skizze höher werden als 520 bzw. 700 px
+  const room = !print && num(view.height, 0) > 520 ? num(view.height, 0) : 0;
+  const heightTarget = print ? 430 : clamp(width * 0.58, 230, Math.max(520, room));
+  const heightMax = print ? 600 : clamp(width * 0.82, 300, Math.max(700, room));
+  const grow = Math.max(1, heightTarget / 520);
+  const fit = () => Math.min((right - left) / (wx1 - wx0), (heightTarget - topPad - topRoom - footRoom - chainRoom) / (H - wy0), 160 * grow);
   let s = fit();
 
   // Platz für die Schichtbeschriftung im ruhigen Boden rechts von Gleitkörper und Gleitfuge

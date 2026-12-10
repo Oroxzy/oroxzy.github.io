@@ -6,6 +6,7 @@
 //     layers: [{ seite: 'aktiv' | 'passiv', h, gamma, phi, c, ME (0 = ohne) }],
 //     werte: [{ feld, wert }], optionen: [{ feld, wert }],          Pfade im Modell (model.js), nur was auf dem Blatt steht
 //     bermen: [{ z, b, neigung, n }],                               neigung bzw. n 0 = wie der unterste Teil
+//     Böschung mit Koten: H und z bleiben Höhen über dem Fuss, dazu "slope.toeLevel" (Kote des Fusses) → Koten-Eingabe
 //     nicht_uebertragen: [Text], hinweise: [Text] }
 // Zahlen und Auswahlen kommen als Paare, weil strukturierte Ausgaben höchstens 16 Felder „Zahl oder null“ erlauben.
 // Statt "erkannt" meldet "aufgabe": "keine", dass nichts erkannt wurde: Die gemeinsame Meldung des Dialogs spricht
@@ -29,7 +30,7 @@ const NUMBER_FIELDS = {
   atRest: COMMON,
   sheetPile: [...COMMON, 'alpha', 'beta', 'alphaP', 'betaP', 'pSole', 'sheetPile.u'],
   wall: [...COMMON, 'alpha', 'beta', ...WALL_FIELDS],
-  slope: [...COMMON, 'slope.angle', 'slope.n', 'slope.Freq', 'slope.qDist', 'slope.qWidth'],
+  slope: [...COMMON, 'slope.angle', 'slope.n', 'slope.Freq', 'slope.qDist', 'slope.qWidth', 'slope.toeLevel'],
   footing: ['q', 'gws', 'footing.b', 'footing.l', 'footing.t', 'footing.VG', 'footing.VQ', 'footing.eb', 'footing.el',
     'footing.deltaR', 'footing.alpha', 'footing.beta', 'footing.zs'],
 };
@@ -152,6 +153,8 @@ export function photoTaskModel(task, base = null) {
     }
     setPath(model, item.feld, item.wert);
     given.add(item.feld);
+    // Kote des Böschungsfusses auf dem Blatt (Worker seit 10.12.2026): die Höhen als Koten zeigen wie auf dem Blatt
+    if (item.feld === 'slope.toeLevel') setPath(model, 'slope.heights', 'levels');
   }
   // Auswahlen
   const choices = new Set(CHOICE_FIELDS[mode]);

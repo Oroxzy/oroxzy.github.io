@@ -1,12 +1,17 @@
 // Tests der Lösungsvorschläge (suggest.js) und ihrer Abschnitte in den Ergebniskarten (app.js): Böschung flacher bzw.
 // Grundwasser tiefer, Fundament breiter. Modelle frei gewählt; jeder Vorschlag wird mit dem Rechenkern nachgeprüft
 // (erfüllt, ein Schritt weniger nicht).
-import { suggestSlope, suggestFooting, SUGGEST } from './suggest.js';
+import { suggestSlope, suggestFooting, SUGGEST, gridSearch, suggestWall, suggestFootingDepth, suggestEmbedment, WALL_KEY_MIN } from './suggest.js';
+import * as earthModule from './earth-pressure.js';
+import * as wallModule from './retaining-wall.js';
 import { computeSlope } from './slope.js';
 import { computeFooting } from './footing.js';
 import { sanitizeModel, clone } from './model.js';
 import { EXAMPLES } from './examples.js';
-import { slopeSuggestHtml, footingSuggestHtml, setPath } from './app.js';
+import {
+  slopeSuggestHtml, footingSuggestHtml, setPath, compute, wallChecks, suggestBarHtml, slopeSuggestItems, footingSuggestItems, wallSuggestItems,
+  earthSuggestItems, sheetSuggestItems,
+} from './app.js';
 import { setLanguage, lang } from './i18n.js';
 
 const check = (ok, text) => ({ ok: Boolean(ok), text });
@@ -209,6 +214,158 @@ async function htmlGroup() {
   return { title: 'Lösungsvorschläge in den Ergebniskarten (Böschung, Fundament)', checks };
 }
 
+
+// ---------------------------------------------------------------- Vorschläge in der ganzen App (10.12.2026)
+
+const earthCore = { earth: earthModule, wall: wallModule };
+// Stützmauer wie in der App: compute und wallChecks (app.js wallEvaluate)
+function wallEvaluate(model) {
+  const r = compute(model, earthCore);
+  if (r.blocked || !r.wall || !r.wall.ok) return null;
+  const failed = wallChecks(r.wall).filter((item) => item.ok === false).map((item) => item.key);
+  const G = r.wall.bodies && r.wall.bodies.total ? r.wall.bodies.total.G : NaN;
+  const sliding = r.wall.sliding || {};
+  return { ok: failed.length === 0, failed, concrete: G / 25, S: r.wall.tipping ? r.wall.tipping.S : NaN, F: Number.isFinite(sliding.Fgoverning) ? sliding.Fgoverning : sliding.F };
+}
+const exampleModel = (id) => sanitizeModel(clone(EXAMPLES.find((e) => e.id === id).model));
+
+function gridGroup() {
+  const checks = [];
+  const a = gridSearch(3.2, 0.05, 10, (v) => ({ ok: v >= 4.31 }));
+  const b = gridSearch(3.23, 0.05, 10, () => ({ ok: true }));
+  const c = gridSearch(0, 5, 100, (v) => ({ ok: v >= 100 }));
+  const d = gridSearch(0, 5, 100, () => ({ ok: false }));
+  const e = gridSearch(0, 5, 100, (v) => {
+    if (v < 50) throw new Error('kaputt');
+    return { ok: true, v };
+  });
+  checks.push(check(a && Math.abs(a.value - 4.35) < 1e-9 && b && Math.abs(b.value - 3.25) < 1e-9, `kleinster Rasterwert über v₀: 4.31 → ${a && a.value}, ab 3.23 → ${b && b.value}`));
+  checks.push(check(c && c.value === 100 && d === null && gridSearch(100, 5, 100, () => ({ ok: true })) === null, 'Grenze max erreichbar; nie erfüllt bzw. kein Platz über v₀: null'));
+  checks.push(check(e && e.value === 50 && e.result.v === 50, 'Absturz der Rechnung zählt als nicht erfüllt'));
+  return { title: 'Lösungsvorschläge: Suche auf dem Raster (gridSearch)', checks };
+}
+
+function wallGroup() {
+  const checks = [];
+  const ok = exampleModel('stuetzmauer');
+  checks.push(check(suggestWall(ok, wallEvaluate) === null, 'Stützmauer erfüllt: kein Vorschlag'));
+  const cases = [
+    ['Gleiten', 'stuetzmauer-boeschung', { bR: 100 }, ['heel', 'toe', 'key']],
+    ['Kippen und Gleiten', 'stuetzmauer', { bR: 60, bL: 0 }, ['heel', 'toe']],
+    ['Kippen, mit Nocke', 'stuetzmauer-sohle-nocke', { bR: 60, bL: 0 }, ['heel', 'toe']],
+  ];
+  for (const [name, id, tweak, kinds] of cases) {
+    const model = exampleModel(id);
+    Object.assign(model.wall, tweak);
+    const base = wallEvaluate(model);
+    const sug = suggestWall(model, wallEvaluate);
+    const good = sug ? sug.options.filter((o) => o.ok) : [];
+    checks.push(check(base && !base.ok && sug && kinds.every((k) => good.some((o) => o.kind === k)), `${name} (${id}, ${JSON.stringify(tweak)}): Vorschläge ${good.map((o) => `${o.kind} ${o.value} cm`).join(', ')}`));
+    checks.push(check(good.every((o, i) => i === 0 || good[i - 1].cost <= o.cost) && good.every((o) => o.concrete > 0), `${name}: nach zusätzlichem Beton geordnet (${good.map((o) => o.concrete.toFixed(3)).join(' ≤ ')} m²/m)`));
+    for (const o of good) {
+      const m = clone(model);
+      for (const [path, value] of Object.entries(o.patch)) setPath(m, path, value);
+      const r = wallEvaluate(m);
+      const less = clone(m);
+      const field = o.kind === 'key' ? 'keyT' : o.field;
+      less.wall[field] = o.value - 5;
+      const rl = wallEvaluate(less);
+      const keyMin = o.kind !== 'key' || o.value0 > 0 || o.value >= WALL_KEY_MIN;
+      const minimal = o.kind === 'key' && !(o.value0 > 0) && o.value === WALL_KEY_MIN ? true : !(rl && rl.ok);
+      checks.push(check(r && r.ok && o.value % 5 === 0 && minimal && keyMin, `${name}, ${o.kind} = ${o.value} cm: erfüllt, auf 5 cm, 5 cm weniger nicht${o.kind === 'key' ? ' (neue Nocke mindestens 20 cm)' : ''}`));
+    }
+    if (good.some((o) => o.kind === 'toe') && model.wall.keyT > 0) {
+      const toe = good.find((o) => o.kind === 'toe');
+      checks.push(check(toe.patch['wall.keyX'] === model.wall.keyX + (toe.value - model.wall.bL), `${name}: längerer Sporn schiebt die Nocke mit (keyX ${model.wall.keyX} → ${toe.patch['wall.keyX']} cm)`));
+    }
+  }
+  return { title: 'Lösungsvorschläge: Stützmauer (Ferse, Sporn, Schubnocke)', checks };
+}
+
+function depthGroup() {
+  const checks = [];
+  for (const id of ['fundament-streifen-kies', 'fundament-einzel-ausmitte']) {
+    const model = exampleModel(id);
+    model.footing.VG *= 3;
+    const sug = suggestFootingDepth(model, computeFooting);
+    const m = clone(model);
+    m.footing.t = sug && sug.t;
+    const less = clone(model);
+    less.footing.t = sug && sug.t - 0.05;
+    const r = computeFooting(m);
+    const rl = computeFooting(less);
+    const okAt = (ft) => !!(ft && ft.ok && ft.verdict && ft.verdict.ok && (!ft.pressure || ft.pressure.halfOk));
+    checks.push(check(sug && sug.ok && onGrid(sug.t) && okAt(r) && !okAt(rl) && sug.patch['footing.t'] === sug.t, `${id}, V_G · 3: tiefer t = ${sug && sug.t} m (bisher ${model.footing.t} m), 5 cm weniger nicht`));
+  }
+  checks.push(check(suggestFootingDepth(exampleModel('fundament-streifen-kies'), computeFooting) === null, 'Fundament erfüllt: kein Vorschlag'));
+  const ev = (m) => {
+    const ep = earthModule.computeEarthPressure(m);
+    return ep && ep.ratio ? { ok: ep.ratio.ok, value: ep.ratio.value, required: ep.ratio.required } : null;
+  };
+  const p = exampleModel('passiv');
+  checks.push(check(suggestEmbedment(p, ev) === null, 'Erddruck mit E_ph / E_ah erfüllt: kein Vorschlag'));
+  p.T = 1.25;
+  const se = suggestEmbedment(p, ev);
+  const pl = clone(p);
+  pl.T = se && se.T - 0.05;
+  checks.push(check(se && se.ok && onGrid(se.T) && se.value >= se.required && !ev(pl).ok && se.patch.T === se.T, `Erddruck, T = 1.25 m: Vorschlag T = ${se && se.T} m (E_ph / E_ah = ${se && se.value.toFixed(3)}), 5 cm weniger nicht`));
+  return { title: 'Lösungsvorschläge: Fundament tiefer, Einbindetiefe beim Erddruck', checks };
+}
+
+async function barGroup() {
+  const checks = [];
+  const keep = lang();
+  try {
+    setLanguage('de', { store: false });
+    const items = [
+      { kind: 'b', ok: true, cost: 0.4, button: 'B übernehmen', result: 'rb' },
+      { kind: 'a', ok: true, cost: 0.1, button: 'A übernehmen', result: 'ra' },
+      { kind: 'c', ok: false, text: 'C reicht nicht.' },
+    ];
+    const html = suggestBarHtml(items);
+    const order = [...html.matchAll(/data-kind="(\w+)"/g)].map((m) => m[1]).join('');
+    checks.push(check(order === 'ab' && html.indexOf('empfohlen') > html.indexOf('data-kind="a"') && html.indexOf('empfohlen') < html.indexOf('data-kind="b"')
+      && /class="small primary" data-action="suggest-apply" data-kind="a"/.test(html) && html.includes('beste zuerst: kleinste Änderung') && html.includes('C reicht nicht.'),
+    'Leiste: kleinste Änderung zuerst, erster Knopf hervorgehoben und „empfohlen“, nicht reichende Wege grau darunter'));
+    const one = suggestBarHtml([items[0]]);
+    checks.push(check(!one.includes('empfohlen') && !one.includes('beste zuerst') && suggestBarHtml([]) === '' && suggestBarHtml(null) === ''
+      && suggestBarHtml([], { running: true, n: 3 }).includes('Sucht Lösungen … (3. Rechnung)') && suggestBarHtml(items, { concrete: true }).includes('am wenigsten zusätzlicher Beton'),
+    'ein Vorschlag ohne „empfohlen“; leer ohne Leiste; während der Suche „Sucht Lösungen …“; Stützmauer nach Beton'));
+    // Bausteine je Berechnung
+    const wm = exampleModel('stuetzmauer-boeschung');
+    wm.wall.bR = 100;
+    const wallItems = wallSuggestItems(suggestWall(wm, wallEvaluate));
+    const wallHtml = suggestBarHtml(wallItems, { concrete: true });
+    checks.push(check(wallItems.length === 3 && wallHtml.includes('Ferse b<sub>R</sub> = 105 cm übernehmen') && wallHtml.includes('Schubnocke 40 × 20 cm übernehmen') && wallHtml.includes('Sporn b<sub>L</sub>')
+      && wallHtml.includes('Gleiten F = ') && wallHtml.includes('m² Beton je m') && !/NaN|undefined|Infinity/.test(wallHtml),
+    'Stützmauer: Ferse, Schubnocke und Sporn mit Kippen, Gleiten und zusätzlichem Beton'));
+    const fm = exampleModel('fundament-streifen-kies');
+    fm.footing.VG *= 3;
+    const fItems = footingSuggestItems(suggestFooting(fm, computeFooting), suggestFootingDepth(fm, computeFooting));
+    const fHtml = suggestBarHtml(fItems);
+    checks.push(check(fItems.length === 2 && fHtml.indexOf('data-kind="width"') < fHtml.indexOf('data-kind="depth"') && fHtml.includes('Einbindetiefe t = ') && fHtml.includes('η = E<sub>N,d</sub>'),
+      'Fundament: breiter vor tiefer (kleinere Änderung), beide mit η'));
+    const sheet = sheetSuggestItems(1, 3.71);
+    checks.push(check(sheet.length === 1 && sheet[0].action === 'sheet-adopt' && suggestBarHtml(sheet).includes('data-action="sheet-adopt"') && sheetSuggestItems(3.71, 3.71).length === 0 && sheetSuggestItems(4, 3.71).length === 0,
+      'Spundwand: Knopf nur, wenn T unter T_massg liegt (derselbe Weg wie in der Karte)'));
+    const model = slopeModel(SLOPE_CASES[0].o);
+    const sl = computeSlope(model);
+    const result = await suggestSlope(model, computeSlope);
+    const sItems = slopeSuggestItems(sl, { status: 'done', result }, model.H);
+    checks.push(check(sItems.length === 2 && sItems.every((i) => i.ok && Number.isFinite(i.cost)) && slopeSuggestItems(sl, { status: 'running', n: 2 }, model.H).length === 0 && slopeSuggestItems(sl, null, model.H).length === 0,
+      'Böschung: flacher und Grundwasser als Knöpfe, erst wenn die Suche fertig ist'));
+    setLanguage('en', { store: false });
+    const en = suggestBarHtml([...wallSuggestItems(suggestWall(wm, wallEvaluate)), ...earthSuggestItems({ ok: false, max: 5 })], { concrete: true })
+      + suggestBarHtml(footingSuggestItems(suggestFooting(fm, computeFooting), suggestFootingDepth(fm, computeFooting)))
+      + suggestBarHtml(slopeSuggestItems(sl, { status: 'done', result }, model.H)) + suggestBarHtml(sheetSuggestItems(1, 3.71)) + suggestBarHtml([], { running: true });
+    const german = en.replace(/<[^>]+>/g, ' ').match(/[äöüÄÖÜß]|\b(bisher|Ferse|Sporn|Nocke|übernehmen|Beton|Neigung|Grundwasser|Sucht|empfohlen|Kippen|Gleiten)\b/);
+    checks.push(check(!german && en.includes('Adopt heel') && en.includes('least additional concrete') && en.includes('Searching for solutions'), `Englisch ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return { title: 'Lösungsvorschläge: Leiste unter der Skizze (Reihenfolge, Knöpfe, Englisch)', checks };
+}
+
 export async function testGroups() {
-  return [await slopeGroup(), footingGroup(), await htmlGroup()];
+  return [await slopeGroup(), footingGroup(), await htmlGroup(), gridGroup(), wallGroup(), depthGroup(), await barGroup()];
 }

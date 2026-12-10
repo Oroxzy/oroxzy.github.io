@@ -12,6 +12,16 @@
 //                gws = null: erst ganz ohne Grundwasser erfüllt; ok = false: auch ohne Grundwasser nicht (F ohne)
 //       patch:   { 'slope.angle': …, 'slope.berms.0.angle': …, gws: … } – nur bei ok, zum Übernehmen
 //     pause: async-Funktion zwischen zwei Rechnungen (die Oberfläche bleibt bedienbar), progress(k): k-te Rechnung
+//   suggestWall(model, evaluate) → WallSuggest | null (Wunsch vom 10.12.2026: Vorschläge in der ganzen App)
+//     evaluate(model) → { ok, failed: ['tipping' | 'sliding' | …], concrete, S, F } | null (app.js: compute und
+//     wallChecks). null: kein Ergebnis oder alle Nachweise erfüllt. Sonst { failed, options: [Option] } mit
+//       heel: Ferse länger (wall.bR), toe: Sporn länger (wall.bL, eine Nocke bleibt an ihrer Stelle), key: Schubnocke
+//       (wall.keyT tiefer; ohne Nocke eine neue unter der Wand, Breite 0.6 · b_W) – nur wenn Gleiten nicht erfüllt ist.
+//       Option = { kind, ok, value, value0, patch, concrete (zusätzlicher Beton in m²/m), cost, check }; Masse in cm auf 5 cm
+//   suggestFootingDepth(model, computeFooting) → { ok, t, t0, eta, patch } | null: kleinste Einbindetiefe auf 5 cm
+//   suggestEmbedment(model, evaluate) → { ok, T, T0, value, required, patch } | null: Erddruck mit passiver Seite,
+//     kleinste Einbindetiefe T auf 5 cm mit E_ph / E_ah ≥ erforderlich; evaluate(model) → { ok, value, required } | null
+//   gridSearch(v0, step, max, test) → { value, result } | null: kleinster Wert auf dem Raster über v0 (siehe unten)
 //   suggestFooting(model, computeFooting) → FootingSuggest | null
 //     null: kein Ergebnis, ohne Last oder der Grundbruch ist erfüllt. Sonst { ok, b, l, strip, b0, l0, eta, E, R,
 //     patch }: kleinste Breite (Einzelfundament: b und l im selben Verhältnis), mit der E_N,d ≤ R_N,d und die klaffende
@@ -282,4 +292,160 @@ export function suggestFooting(model, computeFooting) {
     }
   }
   return { ok: false, strip, b0, l0, b: null, l: null, patch: null };
+}
+
+// ---------------------------------------------------------------- Raster-Suche (Stützmauer, Fundament, Erddruck)
+
+// Kleinster Wert v auf dem Raster step mit v0 < v ≤ max, für den test(v).ok gilt; angenommen wird, dass ein erfüllter
+// Nachweis mit grösserem v erfüllt bleibt. Abtasten mit wachsenden Sprüngen (1, 2, 4, … Schritte), dann halbieren auf
+// dem Raster. Das Ergebnis ist mit test geprüft: { value, result } (result = Rückgabe von test), null = auch mit max nicht.
+export function gridSearch(v0, step, max, test) {
+  if (!fin(v0) || !(step > 0) || !fin(max) || typeof test !== 'function') return null;
+  const first = round6(Math.floor(v0 / step + 1e-9) * step + step);
+  if (first > max + 1e-9) return null;
+  const iMax = Math.max(0, Math.ceil((max - first) / step - 1e-9));
+  const at = (i) => Math.min(max, round6(first + i * step));
+  const run = (i) => {
+    let r = null;
+    try {
+      r = test(at(i));
+    } catch (error) {
+      r = null;
+    }
+    return r && r.ok ? r : null;
+  };
+  let bad = -1;
+  let good = null;
+  let goodR = null;
+  for (let i = 0; ; i = Math.min(iMax, 2 * i + 1)) {
+    const r = run(i);
+    if (r) {
+      good = i;
+      goodR = r;
+      break;
+    }
+    bad = i;
+    if (i >= iMax) break;
+  }
+  if (good === null) return null;
+  while (good - bad > 1) {
+    const mid = Math.floor((bad + good) / 2);
+    const r = run(mid);
+    if (r) {
+      good = mid;
+      goodR = r;
+    } else bad = mid;
+  }
+  return { value: at(good), result: goodR };
+}
+
+// ---------------------------------------------------------------- Stützmauer
+
+export const WALL_STEP = 5; // cm
+export const WALL_KEY_MIN = 20; // cm, kleinste Tiefe einer neuen Schubnocke
+
+export function suggestWall(model, evaluate) {
+  if (!model || model.mode !== 'wall' || !model.wall || typeof evaluate !== 'function') return null;
+  let base = null;
+  try {
+    base = evaluate(model);
+  } catch (error) {
+    base = null;
+  }
+  if (!base || base.ok || !Array.isArray(base.failed) || !base.failed.length) return null;
+  const w = model.wall;
+  const num = (v) => (fin(v) ? v : 0);
+  const hW = num(w.hW);
+  const cmMax = LIMITS.cm[1];
+  const added = (r) => (r && fin(r.concrete) && fin(base.concrete) ? Math.max(0, r.concrete - base.concrete) : null);
+  const options = [];
+  const push = (option) => {
+    const concrete = option.ok ? added(option.check) : null;
+    options.push({ ...option, concrete, cost: option.ok ? (concrete ?? Math.abs(option.value - option.value0) / 100) : Infinity });
+  };
+  // Ferse bzw. Sporn länger: bis 3 · h_W (mindestens 1 m mehr)
+  const longer = (kind, field, shift) => {
+    const v0 = num(w[field]);
+    const make = (v) => {
+      const m = clone(model);
+      m.wall[field] = v;
+      if (shift && num(m.wall.keyT) > 0) m.wall.keyX = round6(num(m.wall.keyX) + (v - v0));
+      return m;
+    };
+    const max = Math.min(cmMax, Math.max(v0 + 100, 3 * hW));
+    const hit = gridSearch(v0, WALL_STEP, max, (v) => evaluate(make(v)));
+    if (!hit) {
+      push({ kind, ok: false, field, value: max, value0: v0, patch: null, check: null });
+      return;
+    }
+    const m = make(hit.value);
+    const patch = { [`wall.${field}`]: hit.value };
+    if (m.wall.keyX !== w.keyX) patch['wall.keyX'] = m.wall.keyX;
+    push({ kind, ok: true, field, value: hit.value, value0: v0, patch, check: hit.result });
+  };
+  longer('heel', 'bR', false);
+  longer('toe', 'bL', true);
+  // Schubnocke gegen Gleiten: vorhandene tiefer, sonst eine neue unter der Wand (vorn bündig mit der Wand)
+  if (base.failed.includes('sliding')) {
+    const has = num(w.keyT) > 0 && num(w.keyB) > 0;
+    const keyB = has ? num(w.keyB) : Math.max(30, Math.round((0.6 * num(w.bW)) / WALL_STEP) * WALL_STEP);
+    const keyX = has ? num(w.keyX) : num(w.bL);
+    const t0 = has ? num(w.keyT) : 0;
+    // eine neue Nocke mindestens WALL_KEY_MIN tief (5 cm unter der Sohle wären keine Nocke)
+    const from = has ? t0 : WALL_KEY_MIN - WALL_STEP;
+    const make = (t) => {
+      const m = clone(model);
+      Object.assign(m.wall, { keyT: t, keyB, keyX });
+      return m;
+    };
+    const max = Math.min(cmMax, t0 + 150);
+    const hit = gridSearch(from, WALL_STEP, max, (t) => evaluate(make(t)));
+    if (!hit) push({ kind: 'key', ok: false, value: max, value0: t0, keyB, keyX, patch: null, check: null });
+    else push({ kind: 'key', ok: true, value: hit.value, value0: t0, keyB, keyX, patch: { 'wall.keyT': hit.value, 'wall.keyB': keyB, 'wall.keyX': keyX }, check: hit.result });
+  }
+  options.sort((a, c) => a.cost - c.cost);
+  return { failed: base.failed, S: base.S, F: base.F, options };
+}
+
+// ---------------------------------------------------------------- Fundament tiefer
+
+export function suggestFootingDepth(model, computeFooting) {
+  if (!model || model.mode !== 'footing' || !model.footing || typeof computeFooting !== 'function') return null;
+  const f = model.footing;
+  if (!fin(f.t) || !fin(f.b)) return null;
+  const base = footingCheck(computeFooting, model);
+  if (!base || base.ok || !base.ft.verdict) return null;
+  const t0 = f.t;
+  const max = Math.min(LIMITS.footT[1], t0 + Math.max(3, 2 * f.b));
+  const hit = gridSearch(t0, SUGGEST.step, max, (t) => {
+    const m = clone(model);
+    m.footing.t = t;
+    return footingCheck(computeFooting, m);
+  });
+  if (!hit) return { ok: false, t: null, t0, max, patch: null };
+  const v = hit.result.ft.verdict;
+  return { ok: true, t: hit.value, t0, eta: v.eta, E: v.E, R: v.R, patch: { 'footing.t': hit.value } };
+}
+
+// ---------------------------------------------------------------- Erddruck: Einbindetiefe für E_ph / E_ah
+
+export function suggestEmbedment(model, evaluate) {
+  if (!model || model.mode !== 'earth' || !fin(model.T) || typeof evaluate !== 'function') return null;
+  let base = null;
+  try {
+    base = evaluate(model);
+  } catch (error) {
+    base = null;
+  }
+  if (!base || base.ok) return null;
+  const T0 = model.T;
+  const H = fin(model.H) ? model.H : 1;
+  const max = Math.min(LIMITS.depth[1], T0 + Math.max(3, 2 * H));
+  const hit = gridSearch(T0, SUGGEST.step, max, (T) => {
+    const m = clone(model);
+    m.T = T;
+    return evaluate(m);
+  });
+  if (!hit) return { ok: false, T: null, T0, max, required: base.required, patch: null };
+  return { ok: true, T: hit.value, T0, value: hit.result.value, required: hit.result.required, patch: { T: hit.value } };
 }

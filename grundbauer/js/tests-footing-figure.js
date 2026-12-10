@@ -493,5 +493,25 @@ export async function testGroups() {
     }
     groups.push({ title: 'Skizze des Fundaments: Randfälle (Streifen, φ = 0, klaffende Fuge, β, α, GWS, ohne Last, ft.ok false)', checks });
   }
+  // ------------------------------------------------------------ freie Höhe auf grossen Bildschirmen (10.12.2026)
+  {
+    const checks = [];
+    const ex = EXAMPLES.find((e) => e.id === 'fundament-einzel-ausmitte');
+    const model = sanitizeModel(clone(ex.model));
+    const ft = computeFooting(model);
+    const colorOf = colorOfFor(model);
+    const view = { width: 1600, decimals: 2, colorOf, style: 'hatch' };
+    const base = drawFootingFigure(model, ft, view);
+    const small = drawFootingFigure(model, ft, { ...view, height: 700 });
+    const tall = drawFootingFigure(model, ft, { ...view, height: 900 });
+    const print = drawFootingFigure(model, ft, { ...view, width: 700, print: true });
+    const printTall = drawFootingFigure(model, ft, { ...view, width: 700, print: true, height: 1300 });
+    const errors = inspect(tall, { needMech: true });
+    checks.push(check(small.svg === base.svg, 'ohne oder mit wenig freier Höhe (≤ 760 px) genau wie bisher'));
+    checks.push(check(tall.frame.height > base.frame.height * 1.2 && tall.frame.height <= 900 + 2 && !errors.length,
+      `900 px frei: Skizze höher, höchstens so hoch wie der Platz (${base.frame.height} → ${tall.frame.height} px), Bild vollständig, Schrift frei${report(errors)}`));
+    checks.push(check(printTall.svg === print.svg, 'Druck: freie Höhe ohne Wirkung'));
+    groups.push({ title: 'Skizze des Fundaments: freie Fensterhöhe (view.height) auf grossen Bildschirmen', checks });
+  }
   return groups;
 }

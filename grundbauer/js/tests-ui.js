@@ -16,7 +16,7 @@ import {
   slopePartHeight, slopeLengthShown, slopeAngleOfLength, applySlopeLevel, slopeLevels, slopeLevelShown, slopeLevelsOn,
   slopeMethodOptions, SLOPE_FIXED_FREQ, ownCirclePrefill, ownCircleHint, slopeOwnRows, slopeOwnSection,
   slopeFreeRows, slopeFreeSection, slopeGovernsName, toggleSlopeLayer, slopeHiddenList,
-  footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES,
+  footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES, figureFitFor,
 } from './app.js';
 import { showsPartBar } from './solution-ui.js';
 import { message, fieldPathText } from './messages.js';
@@ -764,6 +764,15 @@ function wideGroup() {
   checks.push(check(stepSplit(null, 1) === 0.53 && stepSplit(0.74, 1) === SPLIT_MAX && stepSplit(0.26, -1) === SPLIT_MIN, 'Pfeiltasten in 3-%-Schritten'));
   checks.push(check(splitColumns(null) === null && splitColumns(0.4).sketch === '40.0fr' && splitColumns(0.4).result === '60.0fr', 'Spalten fürs CSS'));
   checks.push(check(stickyTop(900, 500, 62) === 74 && stickyTop(600, 700, 62) === -112, 'Stehenbleibende Skizze: Abstand oben'));
+  // Grösse der Skizze auf grossen Bildschirmen (figureFitFor, 10.12.2026)
+  const laptop = figureFitFor(700, 900);
+  const ultra = figureFitFor(1900, 1100);
+  const big = figureFitFor(1200, 900);
+  const low = figureFitFor(2500, 450);
+  checks.push(check(laptop.k === 1 && laptop.draw === 700 && laptop.room === 0, 'Skizze im schmalen Feld (700 px): wie bisher, ohne Vergrösserung'));
+  checks.push(check(low.k === 1 && low.room === 0, 'Skizze im niedrigen Fenster (450 px frei): wie bisher'));
+  checks.push(check(near(ultra.k, 1.3) && ultra.draw === Math.round(1900 / 1.3) && ultra.room === Math.floor(1100 / 1.3), 'Skizze auf dem Breitbild: Schrift höchstens 1.3-fach, Zeichnung schmaler, Höhe in eigenen Einheiten'));
+  checks.push(check(big.k > 1 && big.k < 1.3 && big.draw < 1200, `Skizze mittlerer Grösse: Schrift wächst mit (k = ${big.k.toFixed(3)})`));
   return { title: 'Oberfläche: Breitbild', checks };
 }
 
@@ -944,8 +953,9 @@ async function sketchViewGroup() {
   'Zoom: Rahmen wächst nach unten, solange die Karte ins Fenster passt (sonst Höhe der eingepassten Skizze)'));
   const appText = await readWebFile('js/app.js');
   const drawStart = appText.indexOf('function drawFigure()');
-  const drawEnd = appText.indexOf('\n}', drawStart);
-  const drawBody = appText.slice(drawStart, drawEnd);
+  // drawFigure zeichnet mit drawFigureSvg und zeigt mit showFigureSvg (seit 10.12.2026 aufgeteilt): alle drei zusammen
+  const drawBody = ['function drawFigure()', 'function drawFigureSvg(', 'function showFigureSvg(']
+    .map((name) => { const at = appText.indexOf(name); return at < 0 ? '' : appText.slice(at, appText.indexOf('\n}', at)); }).join('\n');
   checks.push(check(appText.includes('zoomFrameHeight({ fit: fit.rh, need, card: cardHeight, viewport, topbar })') && drawStart > 0
     && drawBody.indexOf("$('figureNote').textContent") > 0 && drawBody.indexOf("$('figureNote').textContent") < drawBody.lastIndexOf('layoutFigureZoom();'),
   'app.js: Rahmenhöhe aus zoomFrameHeight, der Hinweis unter der Skizze steht vor dem Einpassen fest'));

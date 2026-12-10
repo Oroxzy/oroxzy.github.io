@@ -361,7 +361,8 @@ function build(inp, ft, view, width) {
   const cx0 = mechM ? -Math.max(0.3 * b, 0.2) : -Math.max(0.6 * b, 0.4);
   const cx1 = mechM ? Math.max(b, Math.min(mechM.xMax, capR)) + Math.max(0.15 * b, 0.15) : b + Math.max(0.9 * b, 0.6);
   const mechLow = mechM ? Math.max(mechM.yMin, capD) : 0;
-  const heightMax = print ? 640 : clamp(width * (narrow ? 1.2 : 0.8), 340, 760);
+  // view.height (App: freie Fensterhöhe): auf grossen Bildschirmen darf die Skizze höher werden als 760 px
+  const heightMax = print ? 640 : clamp(width * (narrow ? 1.2 : 0.8), 340, Math.max(760, num(view.height, 0)));
 
   const layoutOf = (s, withZs, withWater) => {
     const tail = hasV ? arrowLenOf(s) * Math.sin(delta * DEG) + 10 : 0;

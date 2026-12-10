@@ -1145,5 +1145,28 @@ export function testGroups() {
     groups.push({ title: 'Skizze: Spundwand – Sichtprüfung der Hauptskizze (Schilder, GWS-Zeichen, Anker, T = 0, lotrechte Bohle, Handy)', checks });
   }
 
+  // ---------------------------------------------------------------- freie Höhe auf grossen Bildschirmen (10.12.2026)
+  {
+    const checks = [];
+    // Erddruck mit zwei Schichten: bei 1600 px Breite begrenzt die Höhe (Stützmauer und Spundwand füllen eher die Breite)
+    const ex = EXAMPLES.find((e) => e.id === 'start');
+    const solved = solve(ex.model);
+    const base = draw(solved, { width: 1600 });
+    const same = draw(solved, { width: 1600, height: undefined });
+    const small = draw(solved, { width: 1600, height: 400 });
+    const mid = draw(solved, { width: 1600, height: 700 });
+    const tall = draw(solved, { width: 1600, height: 900 });
+    const print = draw(solved, { width: 700, print: true });
+    const printTall = draw(solved, { width: 700, print: true, height: 1000 });
+    checks.push(check(same.svg === base.svg && small.svg === base.svg, 'ohne oder mit wenig freier Höhe (≤ 500 px) genau wie bisher'));
+    checks.push(check(tall.frame.height > base.frame.height * 1.3 && !BAD.test(tall.svg) && count(tall.svg, '<g') === count(tall.svg, '</g>'),
+      `900 px frei: Skizze höher (${base.frame.height} → ${tall.frame.height} px), gültiges SVG`));
+    // app.js gibt bei zu hohem Bild um den Überstand weniger Höhe vor: Das Bild muss dann auch niedriger werden
+    checks.push(check(base.frame.height < mid.frame.height && mid.frame.height < tall.frame.height,
+      `weniger freie Höhe, niedrigeres Bild (${base.frame.height} < ${mid.frame.height} < ${tall.frame.height} px)`));
+    checks.push(check(printTall.svg === print.svg, 'Druck: freie Höhe ohne Wirkung'));
+    groups.push({ title: 'Skizze: freie Fensterhöhe (view.height) auf grossen Bildschirmen', checks });
+  }
+
   return groups;
 }

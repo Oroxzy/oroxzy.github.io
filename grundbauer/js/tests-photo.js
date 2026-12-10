@@ -116,6 +116,16 @@ function mappingGroup() {
   }));
   checks.push(check(sl4.model.slope.berms.length === 3 && sl4.model.slope.angle === 40 && sl4.lost.some((t) => t.includes('3 Bermen')),
     'Böschung mit 4 Bermen: die untersten 3 übernommen und genannt'));
+  // Koten auf dem Blatt (Worker seit 10.12.2026): Kote des Fusses → Koten-Eingabe, H und z bleiben über dem Fuss
+  const slk = run(answer('boeschung', {
+    layers: [layer('aktiv', 8, 20, 30, 5)], werte: [w('H', 6), w('slope.n', 1), w('slope.toeLevel', 399.12)],
+    bermen: [{ z: 2.75, b: 2, neigung: 0, n: 0.7 }],
+  }));
+  const sk = slk.model.slope;
+  checks.push(check(sk.heights === 'levels' && sk.toeLevel === 399.12 && slk.model.H === 6 && sk.berms.length === 1 && sk.berms[0].z === 2.75 && !slk.issues.length,
+    'Böschung mit Koten: Kote des Fusses übernommen, Eingabe als Koten, H und Berme über dem Fuss, ohne Eingabefehler'));
+  const slr = run(answer('boeschung', { layers: [layer('aktiv', 8, 20, 30, 5)], werte: [w('H', 6), w('slope.n', 1)] }));
+  checks.push(check(slr.model.slope.heights === 'relative', 'Böschung ohne Kote: Höhen über dem Fuss wie bisher'));
   const sl0 = run(answer('boeschung', { layers: [layer('aktiv', 3, 19, 30, 5)], werte: [w('H', 5)] }));
   checks.push(check(sl0.lost.some((t) => t.includes('Neigung β = 33.7°')), 'Böschung ohne Neigung: Vorgabe 33.7° genannt'));
 

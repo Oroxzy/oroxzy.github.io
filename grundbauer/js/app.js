@@ -27,7 +27,7 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
-import { suggestSlope, suggestFooting } from './suggest.js';
+import { suggestSlope, suggestFooting, suggestWall, suggestFootingDepth, suggestEmbedment } from './suggest.js';
 import { initPhotoImport, resetImport } from '../shared/photo-import.js';
 import { PHOTO_APP, isPhotoTask, photoTaskModel } from './photo-task.js';
 import {
@@ -1431,12 +1431,22 @@ export function slopeHtml(sl, { decimals = 2, available = true, suggest } = {}) 
 // Abschnitt der Böschung, nur wenn der Nachweis nicht erfüllt ist. Die Suche braucht einige Sekunden (viele Rechnungen
 // mit Kreis- und Flächensuche) und läuft darum erst auf Knopfdruck. run: null (noch nicht gerechnet) |
 // { status: 'running', n } | { status: 'done', result } (result von suggestSlope)
-export function slopeSuggestHtml(sl, run) {
-  const v = sl && sl.verdict;
-  if (!v || v.ok || !Number.isFinite(v.F) || !Number.isFinite(v.Freq)) return '';
+// F gegen F_erf als Text (Vorschläge der Böschung): reached(F) „F_min = … ≥ F_erf“, missed(F) mit „<“
+function slopeFTexts(sl) {
+  const v = sl.verdict;
   const design = !!(sl.design && sl.design.method === 'sia267');
   const Fs = design ? 'F<sub>d</sub>' : 'F<sub>min</sub>';
   const req = design ? fx(v.Freq, 2) : `${fx(v.Freq, 2)} = F<sub>${esc(L('erf', 'req'))}</sub>`;
+  // Stellen wie im Urteil: knapp darunter „1.299 &lt; 1.30“ statt „1.30 &lt; 1.30“ (Prüfrunde 10.12.2026)
+  return {
+    reached: (F) => `${Fs} = ${verdictShown(F, v.Freq, true).value} ≥ ${req}`,
+    missed: (F) => `${Fs} = ${verdictShown(F, v.Freq, false).value} &lt; ${req}`,
+  };
+}
+
+export function slopeSuggestHtml(sl, run) {
+  const v = sl && sl.verdict;
+  if (!v || v.ok || !Number.isFinite(v.F) || !Number.isFinite(v.Freq)) return '';
   const head = `<h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}</h3>`;
   const wrap = (html) => `<section class="gb-suggest" data-suggest="slope">${head}${html}</section>`;
   if (!run) {
@@ -1451,9 +1461,7 @@ export function slopeSuggestHtml(sl, run) {
   const r = run.result;
   const options = r && Array.isArray(r.options) ? r.options : [];
   const out = [];
-  // Stellen wie im Urteil: knapp darunter „1.299 &lt; 1.30“ statt „1.30 &lt; 1.30“ (Prüfrunde 10.12.2026)
-  const reached = (F) => `${Fs} = ${verdictShown(F, v.Freq, true).value} ≥ ${req}`;
-  const missed = (F) => `${Fs} = ${verdictShown(F, v.Freq, false).value} &lt; ${req}`;
+  const { reached, missed } = slopeFTexts(sl);
   const button = (kind, text) => `<br><button type="button" class="small" data-action="suggest-apply" data-kind="${kind}">${esc(text)}</button>`;
   for (const o of options) {
     if (o.kind === 'flatter' && o.ok) {
@@ -1502,6 +1510,149 @@ export function footingSuggestHtml(sug) {
     + `<p class="gb-muted">${esc(L(
       `Kleinste Breite auf 5 cm, mit der der Grundbruch erfüllt ist und die klaffende Fuge höchstens bis zur Hälfte reicht${sug.strip ? '' : '; b und l im selben Verhältnis wie bisher'}. Gerechnet mit derselben Last: Das grössere Eigengewicht des Fundaments in V_G nachführen und neu prüfen.`,
       `Smallest width to 5 cm with which the bearing capacity is satisfied and the gaping joint reaches at most half${sug.strip ? '' : '; b and l in the same ratio as before'}. Calculated with the same load: add the larger self-weight of the footing to V_G and check again.`)).replace('V_G', 'V<sub>G</sub>')}</p>`);
+}
+
+// ---------- Leiste „Lösungsvorschläge“ unter der Skizze (Wunsch vom 10.12.2026: „Vorschläge, die man per Knopf einfach
+// drücken kann, die besten Optionen zuerst“). Jede Berechnung liefert Einträge { kind, ok, cost, button, result, action };
+// suggestBarHtml ordnet die erfüllten nach cost – kleinste Änderung zuerst (Verhältnis zum bisherigen Wert), bei der
+// Stützmauer am wenigsten zusätzlicher Beton – und markiert den ersten als „empfohlen“. Wege, die allein nicht reichen,
+// stehen grau darunter (ok false, text).
+
+const cmText = (v) => `${pl(v)} cm`;
+const wasText = (text) => `${esc(L('bisher', 'was'))} ${text}`;
+
+export function slopeSuggestItems(sl, run, H) {
+  const v = sl && sl.verdict;
+  const r = run && run.status === 'done' ? run.result : null;
+  if (!v || v.ok || !Number.isFinite(v.F) || !Number.isFinite(v.Freq) || !r || !Array.isArray(r.options)) return [];
+  const { reached, missed } = slopeFTexts(sl);
+  const parallel = !!(sl.geometry && sl.geometry.water && sl.geometry.water.kind === 'parallel');
+  const items = [];
+  for (const o of r.options) {
+    if (o.kind === 'flatter' && o.ok) {
+      const ratios = o.parts.map((p) => `1 : ${fx(p.n, 2)}`).join(', ');
+      const button = o.parts.length === 1
+        ? L(`Neigung 1 : ${fx(o.parts[0].n, 2)} (β = ${pl(o.parts[0].angle)}°) übernehmen`, `Adopt inclination 1 : ${fx(o.parts[0].n, 2)} (β = ${pl(o.parts[0].angle)}°)`)
+        : L(`Neigungen ${ratios} übernehmen`, `Adopt inclinations ${ratios}`);
+      const was = o.parts.map((p) => `1 : ${fx(p.n0, 2)}`).join(', ');
+      items.push({ kind: 'flatter', ok: true, cost: Math.max(...o.parts.map((p) => p.n / p.n0 - 1)), button: esc(button), result: `${wasText(was)} → ${reached(o.F)}` });
+    } else if (o.kind === 'flatter') {
+      items.push({ kind: 'flatter', ok: false, text: `${esc(L('Flacher allein reicht nicht: auch mit 5° nur', 'Flatter alone is not enough: even at 5° only'))} ${missed(o.F)}.` });
+    } else if (o.kind === 'water' && o.ok) {
+      const button = o.gws === null
+        ? L('Ohne Grundwasser rechnen', 'Calculate without groundwater')
+        : parallel
+          ? L(`Flurabstand des Hangwassers ${pl(o.gws)} m übernehmen`, `Adopt slope water depth ${pl(o.gws)} m`)
+          : L(`Wasserspiegel ${pl(o.gws)} m unter der Krone übernehmen`, `Adopt water level ${pl(o.gws)} m below the crest`);
+      const cost = o.gws === null ? 10 : (o.gws - o.gws0) / Math.max(Number.isFinite(H) ? H : 1, 0.01);
+      items.push({ kind: 'water', ok: true, cost, button: esc(button), result: `${wasText(`${pl(o.gws0)} m`)} → ${reached(o.F)}` });
+    } else if (o.kind === 'water') {
+      items.push({ kind: 'water', ok: false, text: `${esc(L('Grundwasser absenken allein reicht nicht: auch ohne Grundwasser nur', 'Lowering the groundwater alone is not enough: even without groundwater only'))} ${missed(o.F)}.` });
+    }
+  }
+  return items;
+}
+
+// η des Fundaments; knapp unter 1 eine Stelle mehr, damit nicht „1.00 ≤ 1“ dasteht
+function etaText(eta) {
+  if (!Number.isFinite(eta)) return '';
+  const digits = eta < 1 && fixed(eta, 2) === '1.00' ? 3 : 2;
+  return `η = E<sub>N,d</sub> / R<sub>N,d</sub> = ${fx(eta, digits)} ≤ 1`;
+}
+
+export function footingSuggestItems(width, depth) {
+  const items = [];
+  if (width && width.ok) {
+    const dims = width.strip ? `b = ${fx(width.b, 2)} m` : `b × l = ${fx(width.b, 2)} × ${fx(width.l, 2)} m`;
+    const was = width.strip ? `${fx(width.b0, 2)} m` : `${fx(width.b0, 2)} × ${fx(width.l0, 2)} m`;
+    items.push({ kind: 'width', ok: true, cost: width.b / width.b0 - 1, button: esc(L(`${dims} übernehmen`, `Adopt ${dims}`)), result: `${wasText(was)} → ${etaText(width.eta)}` });
+  } else if (width) {
+    items.push({ kind: 'width', ok: false, text: esc(L('Breiter allein reicht nicht: auch mit b = 100 m nicht erfüllt.', 'Wider alone is not enough: not satisfied even with b = 100 m.')) });
+  }
+  if (depth && depth.ok) {
+    // tiefer gegen breiter: Änderung im Verhältnis zur Breite (1 m tiefer bei b = 2 m zählt wie 50 % breiter)
+    const b = width && Number.isFinite(width.b0) ? width.b0 : 1;
+    items.push({ kind: 'depth', ok: true, cost: (depth.t - depth.t0) / Math.max(b, 0.1), button: esc(L(`Einbindetiefe t = ${fx(depth.t, 2)} m übernehmen`, `Adopt embedment t = ${fx(depth.t, 2)} m`)), result: `${wasText(`${fx(depth.t0, 2)} m`)} → ${etaText(depth.eta)}` });
+  } else if (depth) {
+    items.push({ kind: 'depth', ok: false, text: esc(L(`Tiefer allein reicht nicht: auch mit t = ${fx(depth.max, 2)} m nicht erfüllt.`, `Deeper alone is not enough: not satisfied even with t = ${fx(depth.max, 2)} m.`)) });
+  }
+  return items;
+}
+
+function concreteText(a) {
+  return Number.isFinite(a) && a > 0 ? ` · +${fx(a, 2)} m² ${esc(L('Beton je m', 'concrete per m'))}` : '';
+}
+
+const WALL_PART_NAMES = { heel: ['Ferse', 'heel', 'b<sub>R</sub>'], toe: ['Sporn', 'toe', 'b<sub>L</sub>'] };
+
+export function wallSuggestItems(sug) {
+  if (!sug || !Array.isArray(sug.options)) return [];
+  const has = (v) => Number.isFinite(v);
+  const checkText = (c) => [
+    c && has(c.S) ? `${esc(L('Kippen', 'overturning'))} S = ${fx(c.S, 2)} ≥ 1` : '',
+    c && has(c.F) ? `${esc(L('Gleiten', 'sliding'))} F = ${fx(c.F, 2)} ≥ 1` : '',
+  ].filter(Boolean).join(', ');
+  const reached = (o) => `${checkText(o.check)}${concreteText(o.concrete)}`;
+  const items = [];
+  for (const o of sug.options) {
+    if (o.kind === 'key') {
+      const newKey = !(o.value0 > 0);
+      if (o.ok) {
+        const button = newKey
+          ? L(`Schubnocke ${pl(o.keyB)} × ${pl(o.value)} cm übernehmen`, `Adopt shear key ${pl(o.keyB)} × ${pl(o.value)} cm`)
+          : L(`Schubnocke ${pl(o.value)} cm tief übernehmen`, `Adopt shear key ${pl(o.value)} cm deep`);
+        const was = newKey ? esc(L('bisher ohne Nocke', 'no key so far')) : wasText(cmText(o.value0));
+        items.push({ kind: 'key', ok: true, cost: o.cost, button: esc(button), result: `${was} → ${reached(o)}` });
+      } else {
+        items.push({ kind: 'key', ok: false, text: esc(L(`Schubnocke allein reicht nicht: auch ${pl(o.value)} cm tief nicht erfüllt.`, `A shear key alone is not enough: not satisfied even ${pl(o.value)} cm deep.`)) });
+      }
+      continue;
+    }
+    const part = WALL_PART_NAMES[o.kind];
+    if (!part) continue;
+    const [de, en, symbol] = part;
+    if (o.ok) {
+      items.push({ kind: o.kind, ok: true, cost: o.cost, button: `${esc(L(de, `Adopt ${en}`))} ${symbol} = ${esc(cmText(o.value))}${esc(L(' übernehmen', ''))}`,
+        result: `${wasText(cmText(o.value0))} → ${reached(o)}` });
+    } else {
+      items.push({ kind: o.kind, ok: false, text: `${esc(L(`${de} allein reicht nicht: auch mit`, `A longer ${en} alone is not enough: not satisfied even with`))} ${symbol} = ${esc(cmText(o.value))}${esc(L(' nicht erfüllt.', '.'))}` });
+    }
+  }
+  return items;
+}
+
+export function earthSuggestItems(sug) {
+  if (!sug) return [];
+  if (!sug.ok) return [{ kind: 'embedment', ok: false, text: esc(L(`Tiefer allein reicht nicht: auch mit T = ${fx(sug.max, 2)} m ist E_ph / E_ah zu klein.`, `Deeper alone is not enough: even with T = ${fx(sug.max, 2)} m E_ph / E_ah is too small.`)) }];
+  const shown = verdictShown(sug.value, sug.required, true);
+  return [{ kind: 'embedment', ok: true, cost: 0, button: esc(L(`Einbindetiefe T = ${fx(sug.T, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(sug.T, 2)} m`)),
+    result: `${wasText(`${fx(sug.T0, 2)} m`)} → E<sub>ph</sub> / E<sub>ah</sub> = ${shown.value} ≥ ${shown.limit}` }];
+}
+
+// Spundwand: die Einbindetiefe reicht nicht (T < T_massg) – derselbe Weg wie der Knopf in der Karte (sheet-adopt)
+export function sheetSuggestItems(T, Tnew) {
+  if (!Number.isFinite(T) || !Number.isFinite(Tnew) || !(Tnew > T + 0.005)) return [];
+  return [{ kind: 'sheetDepth', action: 'sheet-adopt', ok: true, cost: 0, button: esc(L(`Einbindetiefe T = ${fx(Tnew, 2)} m übernehmen`, `Adopt embedment depth T = ${fx(Tnew, 2)} m`)),
+    result: `${wasText(`${fx(T, 2)} m`)} → T ≥ T<sub>${esc(L('massg', 'gov'))}</sub>` }];
+}
+
+export function suggestBarHtml(items, { running = false, n = 0, concrete = false } = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const ok = list.filter((item) => item.ok).sort((a, c) => a.cost - c.cost);
+  const no = list.filter((item) => !item.ok && item.text);
+  if (!ok.length && !no.length && !running) return '';
+  const order = ok.length > 1
+    ? ` <span class="gb-sbar-order">${esc(concrete ? L('beste zuerst: am wenigsten zusätzlicher Beton', 'best first: least additional concrete') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
+    : '';
+  const rows = ok.map((item, i) => `<li><button type="button" class="small${i === 0 ? ' primary' : ''}" data-action="${item.action || 'suggest-apply'}" data-kind="${esc(item.kind)}">${item.button}</button>`
+    + `${i === 0 && ok.length > 1 ? ` <span class="gb-tag is-accent">${esc(L('empfohlen', 'recommended'))}</span>` : ''}`
+    + ` <span class="gb-sbar-result">${item.result}</span></li>`);
+  const parts = [`<h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}${order}</h3>`];
+  if (rows.length) parts.push(`<ol class="gb-sbar-list">${rows.join('')}</ol>`);
+  if (running) parts.push(`<p class="gb-muted">${esc(L(`Sucht Lösungen … (${n || 1}. Rechnung)`, `Searching for solutions … (run ${n || 1})`))}</p>`);
+  for (const item of no) parts.push(`<p class="gb-muted">${item.text}</p>`);
+  if (rows.length) parts.push(`<p class="gb-muted gb-sbar-note">${esc(L('Je Vorschlag ist nur eine Grösse verändert und damit nachgerechnet; ↶ macht ihn rückgängig.', 'Each suggestion changes only one quantity and was recalculated with it; ↶ undoes it.'))}</p>`);
+  return `<section class="gb-sbar" aria-label="${esc(L('Lösungsvorschläge', 'Suggested solutions'))}">${parts.join('')}</section>`;
 }
 
 // Urteil der Böschung als Leiste (sl.verdict): F_min gegen F_erf bzw. F_d gegen 1.00 (SIA 267)
@@ -3522,17 +3673,77 @@ export function toggleSlopeLayer(key) {
   return !slopeHidden.has(key);
 }
 
+// ---------- Grösse der Skizze (Wunsch vom 10.12.2026)
+// Die Skizzen zeichnen so breit wie ihr Feld, ihre Höhe hatte aber feste Grenzen (Erddruck 500 px, Böschung 520 bzw.
+// 700 px, Fundament 760 px): Auf einem breiten Bildschirm ging die Skizze darum nur in die Breite. Jetzt bekommen sie die
+// freie Fensterhöhe (view.height, ohne Kopfzeile und den Rest der Karte) und dürfen bis dahin wachsen. Wächst die
+// Zeichnung über die alte Höhe hinaus, zeichnet die App sie etwas schmaler und vergrössert das Bild als Ganzes: So wächst
+// auch die Schrift mit, um 30 % des Zuwachses und höchstens 1.3-fach. Druck, Bild speichern und schmale Felder
+// (Breite × 0.58 unter 500 px) bleiben wie bisher.
+const FIGURE_BASE_HEIGHT = 500;
+const FIGURE_TEXT_GROWTH = 0.3;
+const FIGURE_TEXT_MAX = 1.3;
+
+// Vergrösserung k und Zeichenbreite aus Feldbreite und freier Höhe (in CSS-Pixeln); room: Höhe für die Zeichnung
+// in ihren eigenen Einheiten (0 = keine, die Skizze rechnet wie bisher)
+export function figureFitFor(width, free) {
+  const grow = Math.min(free, width * 0.58) / FIGURE_BASE_HEIGHT;
+  if (!(grow > 1)) return { width, draw: width, room: 0, k: 1 };
+  const k = Math.min(FIGURE_TEXT_MAX, 1 + FIGURE_TEXT_GROWTH * (grow - 1));
+  return { width, draw: Math.round(width / k), room: Math.floor(free / k), k };
+}
+
+// freie Höhe für das Bild der Skizze: Fenster ohne Kopfzeile, Abstände und den Rest der Karte (Kopf, Hinweise)
+function figureFree() {
+  const box = $('figure');
+  const card = box.closest('.card');
+  if (!card) return 0;
+  const style = getComputedStyle(box);
+  // Innenabstand und Rand, ohne Bildlaufleiste: Die vergrösserte Skizze (Zoom) soll kein Neuzeichnen auslösen
+  const pad = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomWidth'].reduce((sum, key) => sum + (parseFloat(style[key]) || 0), 0);
+  const rest = card.offsetHeight - box.offsetHeight + pad;
+  const topbar = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--topbar-h')) || 62;
+  return Math.max(0, Math.floor(window.innerHeight / pageZoom() - (topbar + 12) - 12 - rest));
+}
+
+function figureFit() {
+  const width = figureWidth();
+  if (printing || exportWidth) return { width, draw: width, room: 0, k: 1 };
+  return figureFitFor(width, figureFree());
+}
+
 let shownFigureWidth = 0;
+let shownFigureFree = 0;
 function drawFigure() {
-  const model = state.model;
-  const last = state.last || {};
   const box = $('figure');
   // vergrösserte Skizze: Mitte des Ausschnitts merken, sie bleibt nach dem Neuzeichnen stehen
   if (box.classList.contains('gb-zoomed')) rememberZoomCenter();
-  shownFigureWidth = figureWidth();
+  const fit = figureFit();
+  shownFigureWidth = fit.width;
+  shownFigureFree = printing || exportWidth ? 0 : figureFree();
+  let room = fit.room;
+  let svg = drawFigureSvg(fit.draw, room);
+  // zu hoch geraten (Masse, Legende und Fusszeile brauchen je nach Aufgabe festen Platz dazu): um den Überstand
+  // weniger Höhe vorgeben und noch einmal zeichnen
+  for (let i = 0; i < 2 && room > 0 && svg; i++) {
+    const height = Number((svg.match(/^<svg[^>]*?\sheight="([\d.]+)"/) || [])[1]);
+    if (!(height > fit.room + 2)) break;
+    room = Math.max(1, Math.floor(room - (height - fit.room)));
+    svg = drawFigureSvg(fit.draw, room);
+  }
+  // das Bild darf so hoch werden wie der freie Platz (sonst gälte nur max(62vh, 420px))
+  if (fit.room > 0) box.style.setProperty('--gb-figure-room', `${Math.floor(fit.room * fit.k)}px`);
+  else box.style.removeProperty('--gb-figure-room');
+  showFigureSvg(svg);
+}
+
+// SVG der Skizze für die aktuelle Aufgabe ('' = keine, dann die vorläufige Skizze)
+function drawFigureSvg(width, room) {
+  const model = state.model;
+  const last = state.last || {};
   let svg = '';
   // ungültige Masse (z. B. b_R = 1e9 cm): nicht zeichnen, nur die vorläufige Skizze
-  const view = { width: shownFigureWidth, decimals: model.view.decimals, print: printing, cover: isCovered(), lang: lang(), colorOf, style: figureStyle(model) };
+  const view = { width, height: room || undefined, decimals: model.view.decimals, print: printing, cover: isCovered(), lang: lang(), colorOf, style: figureStyle(model) };
   if (model.mode === 'slope') {
     if (mods.slopeFigure && !last.blocked) {
       try {
@@ -3554,14 +3765,20 @@ function drawFigure() {
     }
   } else if (mods.figure && !last.blocked) {
     try {
-      const drawn = mods.figure.drawFigure(model, last.ep, { sheetPile: last.sheet, wall: last.wall }, {
-        width: shownFigureWidth, decimals: model.view.decimals, pressure: model.view.pressure, print: printing, cover: isCovered(), lang: lang(), colorOf, style: figureStyle(model),
-      });
+      const drawn = mods.figure.drawFigure(model, last.ep, { sheetPile: last.sheet, wall: last.wall }, { ...view, pressure: model.view.pressure });
       svg = drawn && typeof drawn.svg === 'string' ? drawn.svg : '';
     } catch (error) {
       console.error('Grundbauer: Skizze fehlgeschlagen', error);
     }
   }
+  return svg;
+}
+
+function showFigureSvg(drawnSvg) {
+  const model = state.model;
+  const last = state.last || {};
+  const box = $('figure');
+  let svg = drawnSvg;
   const fallback = !svg;
   if (fallback) svg = fallbackFigure(model, { T: model.mode === 'wall' ? wallEmbedment() : null, style: figureStyle(model) });
   setHtml(box, svg);
@@ -3865,6 +4082,7 @@ function renderResults() {
   if (model.mode === 'wall') setHtml($('wallBody'), wallHtml(last.wall, { decimals: d, available: avail.wall }));
   if (model.mode === 'slope') setHtml($('slopeBody'), slopeHtml(last.slope, { decimals: d, available: avail.slope, suggest: slopeSuggestRun() }));
   if (model.mode === 'footing') setHtml($('footingBody'), footingHtml(last.footing, { decimals: d, available: avail.footing, suggest: footingSuggestion() }));
+  renderSuggestBar();
 }
 
 // ---------- Lösungsweg (kurz entprellt: beim Tippen folgen Tabellen sofort, der Lösungsweg nach einer Pause)
@@ -4231,6 +4449,105 @@ function footingSuggestion() {
   return footingSuggestCache.value;
 }
 
+// Vorschläge von Stützmauer, Fundament (tiefer) und Erddruck: schnell (Millisekunden), darum bei jeder Eingabe neu, je
+// Eingabe einmal gerechnet (contentKey)
+const suggestCache = {};
+function cachedSuggestion(slot, make) {
+  const key = contentKey(state.model);
+  if (!suggestCache[slot] || suggestCache[slot].key !== key) suggestCache[slot] = { key, value: make() };
+  return suggestCache[slot].value;
+}
+
+// Stützmauer mit der ganzen Rechnung der App (Erddruck auf die Ebene durch das Fersenende, dann die Nachweise)
+function wallEvaluate(model) {
+  const r = compute(model, mods);
+  if (r.blocked || !r.wall || !r.wall.ok) return null;
+  const failed = wallChecks(r.wall).filter((item) => item.ok === false).map((item) => item.key);
+  const G = r.wall.bodies && r.wall.bodies.total ? r.wall.bodies.total.G : NaN;
+  const sliding = r.wall.sliding || {};
+  return {
+    ok: failed.length === 0, failed, concrete: Number.isFinite(G) ? G / (mods.wall.WALL_GAMMA_CONCRETE || 25) : null,
+    S: r.wall.tipping ? r.wall.tipping.S : NaN, F: Number.isFinite(sliding.Fgoverning) ? sliding.Fgoverning : sliding.F,
+  };
+}
+
+function wallSuggestionNow() {
+  if (state.model.mode !== 'wall' || !mods.wall || !mods.earth) return null;
+  const wall = state.last && state.last.wall;
+  if (!wall || !wall.ok || !wallChecks(wall).some((item) => item.ok === false)) return null;
+  return cachedSuggestion('wall', () => suggestWall(clone(state.model), wallEvaluate));
+}
+
+function footingDepthSuggestion() {
+  if (!mods.footing || state.model.mode !== 'footing') return null;
+  const ft = state.last && state.last.footing;
+  if (!ft || !ft.verdict || (ft.verdict.ok && (!ft.pressure || ft.pressure.halfOk))) return null;
+  return cachedSuggestion('footingDepth', () => suggestFootingDepth(clone(state.model), mods.footing.computeFooting));
+}
+
+function embedmentSuggestion() {
+  if (state.model.mode !== 'earth' || !mods.earth) return null;
+  const ep = state.last && state.last.ep;
+  if (!ep || !ep.ratio || ep.ratio.ok) return null;
+  return cachedSuggestion('embedment', () => suggestEmbedment(clone(state.model), (model) => {
+    const r = compute(model, mods);
+    const ratio = r.ep && r.ep.ratio;
+    return r.blocked || !ratio ? null : { ok: ratio.ok, value: ratio.value, required: ratio.required };
+  }));
+}
+
+// Böschung: die Suche startet von selbst, sobald die Eingabe kurz ruht (beim Tippen nicht bei jeder Taste)
+export const SLOPE_SUGGEST_DELAY = 700;
+let slopeAutoTimer = 0;
+let slopeAutoKey = '';
+function scheduleSlopeSuggest() {
+  const model = state.model;
+  const v = state.last && state.last.slope && state.last.slope.verdict;
+  const key = contentKey(model);
+  const wanted = model.mode === 'slope' && !printing && !isCovered() && !slopeSuggestRun() && v && !v.ok && Number.isFinite(v.F) && Number.isFinite(v.Freq);
+  if (!wanted) {
+    clearTimeout(slopeAutoTimer);
+    slopeAutoKey = '';
+    return false;
+  }
+  if (slopeAutoKey === key) return true;
+  clearTimeout(slopeAutoTimer);
+  slopeAutoKey = key;
+  slopeAutoTimer = setTimeout(() => {
+    slopeAutoKey = '';
+    if (contentKey(state.model) === key && !slopeSuggestRun()) runSlopeSuggest();
+  }, SLOPE_SUGGEST_DELAY);
+  return true;
+}
+
+function renderSuggestBar() {
+  const bar = $('suggestBar');
+  if (!bar) return;
+  const model = state.model;
+  const last = state.last || {};
+  let items = [];
+  let running = false;
+  let n = 0;
+  if (!isCovered() && !last.blocked) {
+    if (model.mode === 'slope') {
+      const pending = scheduleSlopeSuggest();
+      const run = slopeSuggestRun();
+      running = pending || !!(run && run.status === 'running');
+      n = run ? run.n : 0;
+      items = slopeSuggestItems(last.slope, run, model.H);
+    } else if (model.mode === 'footing') {
+      items = footingSuggestItems(footingSuggestion(), footingDepthSuggestion());
+    } else if (model.mode === 'wall') {
+      items = wallSuggestItems(wallSuggestionNow());
+    } else if (model.mode === 'earth') {
+      items = earthSuggestItems(embedmentSuggestion());
+    } else if (model.mode === 'sheetPile' && last.sheet) {
+      items = sheetSuggestItems(model.T, sheetDepthOffer(last.sheet));
+    }
+  } else scheduleSlopeSuggest();
+  setHtml(bar, suggestBarHtml(items, { running, n, concrete: model.mode === 'wall' }));
+}
+
 // Suche der Böschung: zwischen zwei Rechnungen kurz Pause (die Seite bleibt bedienbar); ändert sich die Eingabe,
 // bricht sie ab
 async function runSlopeSuggest() {
@@ -4266,6 +4583,26 @@ function applySuggestion(kind) {
     if (!sug || !sug.ok) return;
     patch = sug.patch;
     text = sug.strip ? L(`Breite b = ${pl(sug.b)} m übernommen`, `Width b = ${pl(sug.b)} m adopted`) : L(`b × l = ${pl(sug.b)} × ${pl(sug.l)} m übernommen`, `b × l = ${pl(sug.b)} × ${pl(sug.l)} m adopted`);
+  } else if (kind === 'depth') {
+    const sug = footingDepthSuggestion();
+    if (!sug || !sug.ok) return;
+    patch = sug.patch;
+    text = L(`Einbindetiefe t = ${pl(sug.t)} m übernommen`, `Embedment t = ${pl(sug.t)} m adopted`);
+  } else if (kind === 'embedment') {
+    const sug = embedmentSuggestion();
+    if (!sug || !sug.ok) return;
+    patch = sug.patch;
+    text = L(`Einbindetiefe T = ${pl(sug.T)} m übernommen`, `Embedment depth T = ${pl(sug.T)} m adopted`);
+  } else if (kind === 'heel' || kind === 'toe' || kind === 'key') {
+    const sug = wallSuggestionNow();
+    const option = sug && sug.options.find((o) => o.kind === kind && o.ok && o.patch);
+    if (!option) return;
+    patch = option.patch;
+    text = kind === 'key'
+      ? L(`Schubnocke ${pl(option.keyB)} × ${pl(option.value)} cm übernommen`, `Shear key ${pl(option.keyB)} × ${pl(option.value)} cm adopted`)
+      : kind === 'heel'
+        ? L(`Ferse b_R = ${pl(option.value)} cm übernommen`, `Heel b_R = ${pl(option.value)} cm adopted`)
+        : L(`Sporn b_L = ${pl(option.value)} cm übernommen`, `Toe b_L = ${pl(option.value)} cm adopted`);
   } else {
     const run = slopeSuggestRun();
     const option = run && run.result && run.result.options.find((o) => o.kind === kind && o.ok && o.patch);
@@ -4278,6 +4615,7 @@ function applySuggestion(kind) {
   for (const [path, value] of Object.entries(patch)) setPath(state.model, path, value);
   renderInputs();
   changed();
+  flash(Object.keys(patch).map((path) => fieldElement(path)).filter(Boolean));
   toast(L(`${text} – ↶ macht es rückgängig.`, `${text} – ↶ undoes this.`), 4000);
 }
 
@@ -4678,9 +5016,11 @@ function updateStickyTop() {
   card.style.setProperty('--gb-sketch-top', `${stickyTop(window.innerHeight / z, card.getBoundingClientRect().height / z, topbar)}px`);
 }
 
+// neu zeichnen, wenn das Feld breiter oder schmaler wurde oder die freie Höhe sich deutlich geändert hat (Fenster)
 function checkFigureWidth() {
-  if (!state.last || printing) return;
-  if (mods.figure && Math.abs(figureWidth() - shownFigureWidth) > 1) drawFigure();
+  if (!state.last || printing || exportWidth) return;
+  if (!mods.figure) return;
+  if (Math.abs(figureWidth() - shownFigureWidth) > 1 || Math.abs(figureFree() - shownFigureFree) > 8) drawFigure();
 }
 
 function wideChanged() {
@@ -4767,6 +5107,7 @@ function initWide() {
   window.addEventListener('resize', () => {
     updateStickyTop();
     updateSplitAria();
+    checkFigureWidth(); // freie Höhe für die Skizze
   });
   updateStickyTop();
   updateSplitAria();
@@ -4917,7 +5258,7 @@ function init() {
     if (button) handleAction(button.dataset.action, button);
   });
   // Knöpfe in den Ergebniskarten: Spundwand (Einbindetiefe übernehmen), Böschung und Fundament (Lösungsvorschläge)
-  for (const id of ['sheetCard', 'slopeCard', 'footingCard']) {
+  for (const id of ['sheetCard', 'slopeCard', 'footingCard', 'suggestBar']) {
     $(id).addEventListener('click', (event) => {
       const button = event.target.closest('button[data-action]');
       if (button) handleAction(button.dataset.action, button);
@@ -5154,6 +5495,7 @@ function init() {
       if (state.last) {
         renderResultHead();
         drawFigure();
+        renderSuggestBar(); // Vorschläge verraten die Lösung: verdeckt weg, danach wieder da
       }
     },
   });

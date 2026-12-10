@@ -263,9 +263,23 @@
   .result-head .task-title > strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; overflow-wrap: anywhere; }
 }
 .gb-figure-notes { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
-.gb-figure-notes:has(#summary:empty):has(#messages:empty) { display: none; }
+.gb-figure-notes:has(#summary:empty):has(#messages:empty):has(#suggestBar:empty) { display: none; }
 .gb-figure-notes #summary { display: flex; flex-direction: column; gap: 6px; }
-.gb-figure-notes #summary:empty, .gb-figure-notes #messages:empty { display: none; }
+.gb-figure-notes #summary:empty, .gb-figure-notes #messages:empty, .gb-figure-notes #suggestBar:empty { display: none; }
+/* Leiste „Lösungsvorschläge“ unter den Meldungen (app.js suggestBarHtml, 10.12.2026): Knöpfe, beste zuerst */
+.gb-sbar { padding: 8px 10px; border-radius: 8px; border: 1px solid color-mix(in srgb, var(--accent) 35%, transparent); background: var(--accent-soft); font-size: 13px; }
+.gb-sbar h3 { margin: 0 0 6px; font-size: 13.5px; }
+.gb-sbar-order { margin-left: 6px; color: var(--muted); font-size: 12px; font-weight: 400; }
+.gb-sbar-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.gb-sbar-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.gb-sbar-list .gb-tag { margin-left: 0; }
+.gb-sbar-list button.primary { border-color: var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; }
+html[data-theme="dark"] .gb-sbar-list button.primary { color: #0f141b; }
+.gb-sbar-result { color: var(--muted); }
+.gb-sbar-result sub, .gb-sbar button sub { font-size: 0.75em; }
+.gb-sbar .gb-muted { margin: 6px 0 0; }
+.gb-sbar-note { font-size: 12px; }
+@media print { #suggestBar { display: none; } }
 .messages li.note { border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .gb-note { margin: 4px 0 0; color: var(--muted); font-size: 12.5px; }
 .gb-note:empty { display: none; }
@@ -273,7 +287,8 @@
 /* ---------- Skizze ---------- */
 /* Höchstens 62 % der Fensterhöhe, damit die ganze Skizze im Bild ist – aber nie unter 420 px: Am Handy quer
    (812 × 375) war sie sonst nur 233 px hoch und die Beschriftung 4–5 px klein (Prüfrunde 3, H2) */
-.gb-figure-box svg { max-height: max(62vh, 420px); }
+/* Auf grossen Bildschirmen nutzt die Skizze die freie Fensterhöhe (app.js figureFit, --gb-figure-room, 10.12.2026) */
+.gb-figure-box svg { max-height: max(62vh, 420px, var(--gb-figure-room, 0px)); }
 /* position: relative – auf schmalen Bildschirmen (shared/app.css: .view-menu static, Tafel left/right 0) richten sich die Tafeln
    von „Stil“ und „Bild speichern“ an dieser Leiste aus; ohne sprang „Bild speichern“ am Handy an den Seitenanfang */
 .gb-figure-tools { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; }
@@ -386,6 +401,7 @@
 }
 @media screen {
   html.sc-cover :is(#epBody, #sheetBody, #wallBody, #slopeBody, #footingBody) { filter: blur(7px); pointer-events: none; user-select: none; }
+  html.sc-cover #suggestBar { display: none; }
 }
 
 /* ---------- Schrift-Zoom und Fensterhöhe ----------

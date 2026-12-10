@@ -1204,5 +1204,25 @@ export async function testGroups() {
     }
     groups.push({ title: 'Skizze der Böschung: Legende zum Ein- und Ausblenden (Kreis, freie Fläche, Gleitfuge, eigener Kreis; Druck und Bild)', checks });
   }
+  // ------------------------------------------------------------ freie Höhe auf grossen Bildschirmen (10.12.2026)
+  if (core && typeof core.computeSlope === 'function') {
+    const checks = [];
+    const ex = EXAMPLES.find((e) => e.id === 'boeschung-berme');
+    const model = sanitizeModel(clone(ex.model));
+    const sl = core.computeSlope(model);
+    const colorOf = colorOfFor(model);
+    const view = { width: 1600, decimals: 2, colorOf, style: 'hatch' };
+    const base = drawSlopeFigure(model, sl, view);
+    const small = drawSlopeFigure(model, sl, { ...view, height: 500 });
+    const tall = drawSlopeFigure(model, sl, { ...view, height: 900 });
+    const print = drawSlopeFigure(model, sl, { ...view, width: 700, print: true });
+    const printTall = drawSlopeFigure(model, sl, { ...view, width: 700, print: true, height: 1000 });
+    const errors = inspect(tall, { needArc: true });
+    checks.push(check(small.svg === base.svg, 'ohne oder mit wenig freier Höhe (≤ 520 px) genau wie bisher'));
+    checks.push(check(tall.frame.height > base.frame.height * 1.3 && tall.frame.height <= 900 + 2 && !errors.length,
+      `900 px frei: Skizze höher (${base.frame.height} → ${tall.frame.height} px), Bild vollständig, Schrift frei${report(errors)}`));
+    checks.push(check(printTall.svg === print.svg, 'Druck: freie Höhe ohne Wirkung'));
+    groups.push({ title: 'Skizze der Böschung: freie Fensterhöhe (view.height) auf grossen Bildschirmen', checks });
+  }
   return groups;
 }
