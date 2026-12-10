@@ -72,6 +72,7 @@ export const UI_TEXTS = {
   open: ['Öffnen', 'Open'],
   openTip: ['Gespeicherte Datei öffnen (.json)', 'Open a saved file (.json)'],
   print: ['Drucken', 'Print'],
+  printTip: ['Drucken oder als PDF speichern', 'Print or save as PDF'],
   // Foto-Import (shared/photo-import.js, js/photo-task.js); Texte wie in StatiCulator, BeamSmith und Grundbauer
   photo: ['Aus Foto', 'From photo'],
   photoTip: ['Aufgabe von einem Foto übernehmen (KI)', 'Import a task from a photo (AI)'],

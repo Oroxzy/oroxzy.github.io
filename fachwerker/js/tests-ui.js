@@ -737,9 +737,34 @@ function roundTwoGroup() {
   return { title: 'Oberfläche: Prüfrunde 2', checks };
 }
 
-export function testGroups() {
+// Jeder Text-Schlüssel in index.html (data-l10n, -title, -aria, -placeholder, -alt) steht in UI_TEXTS – sonst bleibt der
+// deutsche Text auch auf Englisch stehen (10.12.2026: Tooltip „Drucken oder als PDF speichern“ hatte keinen Eintrag)
+async function readWebFile(path) {
+  try {
+    if (typeof process !== 'undefined' && process.versions && process.versions.node) {
+      const fs = await import('node:fs');
+      return fs.readFileSync(new URL(path, import.meta.url), 'utf8');
+    }
+    const response = await fetch(new URL(path, import.meta.url));
+    return response.ok ? await response.text() : '';
+  } catch {
+    return '';
+  }
+}
+
+async function pageKeysGroup() {
+  const checks = [];
+  const page = await readWebFile('../index.html');
+  const keys = [...new Set([...page.matchAll(/data-l10n(?:-[a-z]+)?="([^"]+)"/g)].map((m) => m[1]))];
+  const missingKeys = keys.filter((key) => !Array.isArray(UI_TEXTS[key]) || UI_TEXTS[key].length !== 2 || !UI_TEXTS[key][1]);
+  checks.push({ ok: keys.length > 100 && !missingKeys.length, text: `index.html: alle ${keys.length} Text-Schlüssel haben Deutsch und Englisch in UI_TEXTS${missingKeys.length ? ` – fehlen: ${missingKeys.join(', ')}` : ''}` });
+  checks.push({ ok: UI_TEXTS.printTip[0] === 'Drucken oder als PDF speichern' && UI_TEXTS.printTip[1] === 'Print or save as PDF' && page.includes('data-l10n-title="printTip"'), text: 'Tooltip „Drucken“ auf Englisch „Print or save as PDF“ (wie StatiCulator)' });
+  return { title: 'Oberfläche: Text-Schlüssel in index.html', checks };
+}
+
+export async function testGroups() {
   setLanguage('de', { store: false });
-  return [largeGroup(), limitGroup(), textGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), sharedGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup(), roundTwoGroup(), photoGroup()];
+  return [largeGroup(), limitGroup(), textGroup(), await pageKeysGroup(), linkGroup(), methodGroup(), fileGroup(), historyGroup(), loadGroup(), menuGroup(), wideGroup(), sharedGroup(), editorGroup(), figureGroup(), selfCheckGroup(), resultGroup(), englishGroup(), roundTwoGroup(), photoGroup()];
 }
 
 
