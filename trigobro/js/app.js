@@ -1947,8 +1947,8 @@ const UI_TEXTS = {
   helpTouch3: ['Ein Element der Skizze oder einen Schritt antippen: Die zugehörigen Teile leuchten auf', 'Tap an element of the sketch or a step: the related parts light up'],
   solutionPath: ['Lösungsweg', 'Worked solution'],
   footerText: [
-    'Dreiecksberechnung mit Sinussatz, Kosinussatz, Winkelsumme, Höhen-, Flächen- und Kreisformeln – derselbe Rechenkern wie die Desktop-App TrigoBro 15.3. Lernhilfe ohne Gewähr.',
-    'Triangle calculation with the laws of sines and cosines, the angle sum, height, area and circle formulas – the same solver as the TrigoBro 15.3 desktop app. Learning aid, no warranty.',
+    'Dreiecksberechnung mit Sinussatz, Kosinussatz, Winkelsumme, Höhen-, Flächen- und Kreisformeln. Lernhilfe ohne Gewähr.',
+    'Triangle calculation with the laws of sines and cosines, the angle sum, height, area and circle formulas. Learning aid, no warranty.',
   ],
   // Prüfrunde 2 (X-23): Fusszeile wie in den anderen Apps – „Selbsttest“, die Erklärung im Tooltip
   footerTests: ['Selbsttest', 'Self-test'],

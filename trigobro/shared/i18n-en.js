@@ -123,6 +123,7 @@ export default {
   "Abbrechen": "Cancel",
   "Auswerten": "Analyse",
   // beide Apps: js/app.js
+  "${0}: Anfang und Ende zeigen in verschiedene Richtungen: Die Last wechselt dazwischen die Richtung und wird an der Nullstelle in zwei Dreieckslasten geteilt.": "${0}: start and end point in different directions: the load changes direction in between and is split into two triangular loads at the zero point.",
   "Festlager": "Pinned support",
   "Loslager": "Roller support",
   "Verlauf …": "History …",

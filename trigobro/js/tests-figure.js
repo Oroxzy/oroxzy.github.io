@@ -256,7 +256,7 @@ export async function testGroups() {
       check(!missing.length, `Hover „${hoverKey}“: ${wanted.join(', ')}${missing.length ? ` – fehlt ${missing.join(', ')}` : ''}`);
     }
     const plain = keysIn(renderTriangleSvg({ ...BASE, solution }));
-    check(!plain.has('heightA') && !plain.has('perimeter') && !plain.has('incircleDiameter'), 'ohne Hover: keine Höhen, keine Ergänzungs-Badges (wie Desktop)');
+    check(!plain.has('heightA') && !plain.has('perimeter') && !plain.has('incircleDiameter'), 'ohne Hover: keine Höhen, keine Ergänzungs-Badges');
     const all = keysIn(renderTriangleSvg({ ...BASE, solution, showConstruction: true }));
     check(['heightA', 'heightB', 'heightC'].every((k) => all.has(k)), 'showConstruction = true: alle drei Höhen');
     const core = renderTriangleSvg({ ...BASE, solution, coreOnly: true, hoverKey: 'incircle' });
@@ -320,7 +320,7 @@ export async function testGroups() {
     const viaSource = renderTriangleSvg({ ...BASE, solution, hoverKey: 'perimeter', hoverSourceName: 'InputSemiperimeter' });
     check((groupClasses(viaSource, 'tri-badge', 'perimeter') || []).includes('c-semiperimeter'), 'hoverSourceName InputSemiperimeter: Badge in der Farbe von s');
     const coreArea = renderTriangleSvg({ ...BASE, solution, coreOnly: true, hoverKey: 'area' });
-    check(!coreArea.includes('is-dim'), 'nur Kerndreieck, Hover Fläche: kein Fokus (Desktop: nur a–γ)');
+    check(!coreArea.includes('is-dim'), 'nur Kerndreieck, Hover Fläche: kein Fokus (Fokus nur bei a–γ)');
     check(!renderTriangleSvg({ ...BASE, solution, hoverKey: 'triangleKind' }).includes('is-dim'), 'unbekannter Schlüssel: kein Fokus');
     const hoverH = renderTriangleSvg({ ...BASE, solution, hoverKey: 'heightB' });
     check((groupClasses(hoverH, 'tri-height', 'heightB') || []).includes('is-focus') && (groupClasses(hoverH, 'tri-side', 'b') || []).includes('is-focus') && (groupClasses(hoverH, 'tri-side', 'a') || []).includes('is-dim'), 'Hover h_b: Höhe und Seite b hervorgehoben, a abgeblendet');
@@ -343,13 +343,13 @@ export async function testGroups() {
     check(p0 && p0 !== points(renderTriangleSvg({ ...BASE, solution, mirror: true })) && p0 !== points(renderTriangleSvg({ ...BASE, solution, rotationDegrees: 30 })), 'SVG: Spiegeln und Drehen verändern die Lage');
     const shifted = computeTriangleLayout({ ...BASE, solution, offsetX: 25, offsetY: -12 });
     check(close(shifted.A, { x: base.A.x + 25, y: base.A.y - 12 }), 'Verschieben: Versatz in Pixeln');
-    check(Math.abs(base.scale - (360 / 5) * 0.9) < 1e-9, `Massstab wie Desktop: min(Breite, Höhe − 60) / längste Seite · Zoom (${base.scale})`);
+    check(Math.abs(base.scale - (360 / 5) * 0.9) < 1e-9, `Massstab: min(Breite, Höhe − 60) / längste Seite · Zoom (${base.scale})`);
     const anchor = base.A;
     const next = zoomAt({ zoom: 0.9, offsetX: 0, offsetY: 0, width: 640, height: 420 }, 1.5, anchor.x, anchor.y);
     const zoomed = computeTriangleLayout({ ...BASE, solution, ...next });
     check(Math.abs(next.zoom - 1.35) < 1e-12 && close(zoomed.A, anchor, 1e-6), 'zoomAt: Punkt unter dem Zeiger bleibt stehen');
-    check(zoomAt({ zoom: 2.9, width: 640, height: 420 }, 2).zoom === 3 && zoomAt({ zoom: 0.35, width: 640, height: 420 }, 0.5).zoom === 0.3, 'zoomAt: Zoom 0.3 … 3 (Desktop)');
-    check(stepFontSize(14, 1) === 15 && stepFontSize(30, 1) === 30 && stepFontSize(10, -1) === 10, 'stepFontSize: 10 … 30 (Desktop)');
+    check(zoomAt({ zoom: 2.9, width: 640, height: 420 }, 2).zoom === 3 && zoomAt({ zoom: 0.35, width: 640, height: 420 }, 0.5).zoom === 0.3, 'zoomAt: Zoom 0.3 … 3');
+    check(stepFontSize(14, 1) === 15 && stepFontSize(30, 1) === 30 && stepFontSize(10, -1) === 10, 'stepFontSize: 10 … 30');
     const turnedSvg = renderTriangleSvg({ ...BASE, solution, rotationDegrees: 30 });
     check(/data-key="a"[^>]*><line class="tri-line"(?![^>]*crispEdges)/.test(turnedSvg) && /data-key="a"[^>]*><line class="tri-line"[^>]*crispEdges/.test(renderTriangleSvg({ ...BASE, solution })), 'waagrechte Seite scharf (crispEdges), schräg geglättet');
 
@@ -368,12 +368,12 @@ export async function testGroups() {
     const plain = computeTriangleLayout({ ...BASE, solution: equilateral, showCircles: false });
     const steep = computeTriangleLayout({ ...BASE, solution: obtuse(160) });
     check(Math.abs(plain.scale - (360 / 5) * 0.9) < 1e-9 && Math.abs(steep.scale - (360 / steep.cOrig) * 0.9) < 1e-9 && base.scale === computeTriangleLayout({ ...BASE, solution, showCircles: false }).scale,
-      'TB-9: ohne Kreise und ab 150° Massstab wie Desktop; 3-4-5 (Umkreis = Hypotenuse) unverändert');
+      'TB-9: ohne Kreise und ab 150° gewöhnlicher Massstab; 3-4-5 (Umkreis = Hypotenuse) unverändert');
     const blunt = computeTriangleLayout({ ...BASE, solution: obtuse(150) });
     const bluntSvg = renderTriangleSvg({ ...BASE, solution: obtuse(150), texts: { circleCut: 'Umkreis angeschnitten' } });
     check(Math.abs(blunt.scale - (360 / blunt.cOrig) * 0.9) < 1e-9 && !blunt.circleFitted && bluntSvg.includes('class="tri-circle-cut"') && bluntSvg.includes('>Umkreis angeschnitten<')
       && !renderTriangleSvg({ ...BASE, solution, texts: { circleCut: 'Umkreis angeschnitten' } }).includes('tri-circle-cut'),
-    'TB2-5: γ = 150°: Dreieck im Desktop-Massstab, Umkreis angeschnitten und vermerkt (3-4-5 ohne Vermerk)');
+    'TB2-5: γ = 150°: Dreieck im gewöhnlichen Massstab, Umkreis angeschnitten und vermerkt (3-4-5 ohne Vermerk)');
     // Prüfrunde 2 (TB2-1): Verschieben begrenzt, ein Drittel des Dreiecks bleibt sichtbar
     const far = clampOffset({ ...BASE, solution, offsetX: 5000, offsetY: -5000 });
     const farLayout = computeTriangleLayout({ ...BASE, solution, ...far });
@@ -396,7 +396,7 @@ export async function testGroups() {
     check(svg.includes(`α = ${expectedNumber(alphaDeg, 2)}°`), `Winkel in Grad (α = ${expectedNumber(alphaDeg, 2)}°)`);
     const gon = renderTriangleSvg({ ...BASE, solution: solutionFromSides(3, 4, 5), angleUnits: { gamma: { name: 'Gon', symbol: 'gon' } } });
     check(gon.includes('γ = 100 gon'), 'Winkel in Gon (γ = 100 gon), rechter Winkel');
-    check(/class="tri-arc-dot"/.test(gon), 'rechter Winkel: Punkt im Bogen (Desktop)');
+    check(/class="tri-arc-dot"/.test(gon), 'rechter Winkel: Punkt im Bogen');
     const rad = renderTriangleSvg({ ...BASE, solution: solutionFromSides(3, 4, 5), angleUnits: { gamma: { name: 'Radiant' } } });
     check(rad.includes(`γ = ${expectedNumber(Math.PI / 2, 3)} rad`), 'Winkel in Radiant mit Symbol aus angle.js');
     const heightSvg = renderTriangleSvg({ ...BASE, solution: solutionFromSides(3, 4, 5), hoverKey: 'heightC' });
@@ -404,7 +404,7 @@ export async function testGroups() {
     const inSvg = renderTriangleSvg({ ...BASE, solution: solutionFromSides(3, 4, 5), hoverKey: 'incircle', texts: { incircle: 'Inkreis' } });
     check(inSvg.includes('>Inkreis<') && inSvg.includes(`r = ${expectedNumber(1, 3)}`) && inSvg.includes(`= ${expectedNumber(2 * Math.PI, 3)}`), 'Inkreis-Badge: Titel, r, U_i = 2πr');
     check(/>A<\/text>/.test(svg) && />B<\/text>/.test(svg) && />C<\/text>/.test(svg), 'Ecken A, B, C beschriftet');
-    check(!/class="dim-(tick|ext|line)"/.test(svg) && !svg.includes('tri-dim'), 'keine Masslinien: Seiten tragen ihre Beschriftung direkt (wie Desktop)');
+    check(!/class="dim-(tick|ext|line)"/.test(svg) && !svg.includes('tri-dim'), 'keine Masslinien: Seiten tragen ihre Beschriftung direkt');
     const hints = renderTriangleSvg({ ...BASE, solution, showHints: true, offsetX: -3, rotationDegrees: 12.5 });
     check(hints.includes('Lage −3 / 0 · Drehung 13°') || hints.includes('Lage −3 / 0 · Drehung 12°'), 'showHints: Lageangabe deutsch und ganzzahlig („Lage −3 / 0 · Drehung 13°“, TB2-9)');
     // Lageangabe als belegtes Rechteck: auf schmalen Skizzen (375 px) liegt kein Badge darüber

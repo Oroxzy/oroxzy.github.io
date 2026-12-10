@@ -353,7 +353,7 @@ function autoFieldChecks() {
   const first = win.currentSolution;
   const fullC = win.fieldText('InputSideC');
   check(first && win.isAutoFilledInputField('InputSideC') && fullC === inputNumberText(first.c) && fullC.length > 8,
-    `Modell behält den vollen Wert: c = ${fullC} (14 Stellen wie Desktop)`);
+    `Modell behält den vollen Wert: c = ${fullC} (14 Stellen)`);
   check(view.shown.InputSideC === '11.4' && view.shown.InputAngleBeta === '41.81' && view.shown.InputSideA === '6',
     `Anzeige: c = ${view.shown.InputSideC}, β = ${view.shown.InputAngleBeta} (gerundet), a = ${view.shown.InputSideA} (getippt, unverändert)`);
   const read = win.readCalculationInputs();
@@ -587,7 +587,7 @@ function logicChecks() {
     'Zustand: nur a, b, c (grau Ergänztes nicht), gerechnet');
   const clean = sanitizeModel({ fields: { InputSideA: '3', Unsinn: '5' }, units: { alpha: 'Parsec' }, decimals: 99 });
   check(!clean.fields.Unsinn && clean.units.alpha === 'Grad' && clean.decimals === 3, 'Zustand aus Datei/Link: unbekannte Felder und Werte verworfen');
-  check(FIELDS.length === 20, '20 Eingabefelder wie Desktop');
+  check(FIELDS.length === 20, '20 Eingabefelder');
 
   // Schlüssel und Quellen (TriangleOutputHtml, ResultSourceForLabel)
   check(keysForText('Seite c', 'c=\\sqrt{a^2+b^2}', '').includes('c'), 'KeysForText: Seite c → c');
@@ -1286,6 +1286,10 @@ async function reviewRound2Checks() {
   check(texts.linkOpenedKept[0] === 'Link geöffnet. Dein bisheriges Dreieck liegt unter „Zuletzt“.' && texts.otherTab[0].startsWith('In einem anderen Tab geändert.')
     && texts.footerTests[0] === 'Selbsttest' && texts.footerText[0].endsWith('Lernhilfe ohne Gewähr.') && texts.footerText[1].endsWith('no warranty.')
     && sharedEnglish['Schriftgrösse zurück auf 100 %'] === 'Reset text size to 100 %', 'X-23/X-24/X-12: Link-Meldung, zwei Tabs, Fusszeile „Selbsttest“ und „Lernhilfe ohne Gewähr“');
+  // 10.12.2026: keine Anbindung an eine Desktop-App mehr – auch kein Hinweis darauf in Oberfläche, Tooltips und Fusszeile (DE/EN)
+  const desktopTexts = Object.entries(texts).filter(([, pair]) => [].concat(pair).some((text) => /desktop|xojo|15\.3/i.test(String(text)))).map(([key]) => key);
+  check(!desktopTexts.length && !/desktop|xojo|15\.3/i.test(page.replace(/<!--[\s\S]*?-->/g, '')) && texts.footerText[0].startsWith('Dreiecksberechnung mit Sinussatz'),
+    `Oberfläche und Fusszeile ohne Bezug auf eine andere App (DE/EN)${desktopTexts.length ? ` – noch in: ${desktopTexts.join(', ')}` : ''}`);
   // TB2-21: offline nur die App selbst, sonst eine Offline-Seite; Hinweis „Neue Version da“
   const sw = await readWebFile('../sw.js');
   check(sw.includes('url.pathname === SCOPE || url.pathname === `${SCOPE}index.html`') && sw.includes('function offlinePage(url)')
@@ -1381,7 +1385,7 @@ export async function testGroups() {
     setLanguage('de');
     groups.push({ title: 'Oberfläche: Beispiele lösen', checks: exampleChecks() });
     setLanguage('de');
-    groups.push({ title: 'Oberfläche: Eingabelogik wie Desktop', checks: logicChecks() });
+    groups.push({ title: 'Oberfläche: Eingabelogik', checks: logicChecks() });
     groups.push({ title: 'Oberfläche: Lösungsweg-HTML (de/en)', checks: htmlChecks() });
     setLanguage('de');
     groups.push({ title: 'Oberfläche: grau ergänzte Felder gerundet, gerechnet mit vollen Werten', checks: autoFieldChecks() });

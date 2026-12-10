@@ -57,7 +57,7 @@ function rejected(g, name, angleText, unitName, expectedError = '') {
 }
 
 function desktopAngleChecks() {
-  const g = group('Winkel: Selbsttest Desktop (Umrechnung, π, DMS, Gon)');
+  const g = group('Winkel: Selbsttest (Umrechnung, π, DMS, Gon)');
   const kPi = piValue();
 
   const converted = convert('1', 'Umdrehung', 'Gon', 6);
@@ -203,8 +203,8 @@ function ownFormatChecks() {
   g.equal('Kein -0 bei -0', formatNumber(-0, 3), '0');
   g.equal('Keine überflüssigen Nullen', formatNumber(2.5, 4), '2.5');
   g.equal('Ganzzahl mit Stellen', formatNumber(3, 4), '3');
-  g.equal('Floor(x·100+0.5) wie Desktop (2.675 → 2.68)', formatNumber(2.675, 2), '2.68');
-  g.equal('Floor(x·100+0.5) wie Desktop (1.005·100 = 100.49999… → 1)', formatNumber(1.005, 2), '1');
+  g.equal('Floor(x·100+0.5) (2.675 → 2.68)', formatNumber(2.675, 2), '2.68');
+  g.equal('Floor(x·100+0.5) (1.005·100 = 100.49999… → 1)', formatNumber(1.005, 2), '1');
   g.equal('Negative Zahl', formatNumber(-1234.5678, 2), "-1'234.57");
   g.equal('Kleine Zahl', formatNumber(0.000123, 6), '0.000123');
   g.equal('Grosse Zahl ab 1e15 ohne Vorrundung', formatNumber(1e22, 2), "10'000'000'000'000'000'000'000");
@@ -229,7 +229,7 @@ function ownFormatChecks() {
 
   const dms = convert('30.5041666666667', 'Grad', 'Grad, Minute, Sekunde', 0);
   g.equal('Convert Grad → DMS', dms.result, '30° 30′ 15″');
-  g.check(textContains(dms.steps, 'Normalisierte Umrechnung:') && textContains(dms.steps, '  • Ausgabe in Grad, Minute, Sekunde = '), 'Convert liefert den Berechnungsweg wie Desktop');
+  g.check(textContains(dms.steps, 'Normalisierte Umrechnung:') && textContains(dms.steps, '  • Ausgabe in Grad, Minute, Sekunde = '), 'Convert liefert den Berechnungsweg');
   const mil = convert('3200', 'NATO Mil', 'Grad', 4);
   g.check(mil.ok && mil.result === '180', 'NATO Mil 3200 = 180 Grad');
   const turn = convert("1'600", 'NATO Mil', 'Umdrehung', 4);
@@ -325,7 +325,7 @@ function reviewRoundAngleChecks() {
 }
 
 function xojoHelperChecks() {
-  const g = group('Xojo-Hilfen und TrigoMath (CStr, Vergleiche, Kreis)');
+  const g = group('Hilfen und TrigoMath (CStr, Vergleiche, Kreis)');
   g.equal('CStr 6.785714285', cstr(6.785714285), '6.785714');
   g.equal('CStr 12345678', cstr(12345678), '1.234568e+7');
   g.equal('CStr 1234567', cstr(1234567), '1234567');

@@ -26,7 +26,7 @@ function comparePairs(checks, label, pairs, fn) {
     if (bad <= MAX_LISTED) check(checks, false, `${label}(${show(de)}) → ${show(got)}, erwartet ${show(en)}`);
   }
   if (bad > MAX_LISTED) check(checks, false, `${label}: ${bad - MAX_LISTED} weitere Abweichungen`);
-  check(checks, bad === 0, `${label}: ${pairs.length - bad}/${pairs.length} Paare wie der Python-Port der Desktop-Übersetzung`);
+  check(checks, bad === 0, `${label}: ${pairs.length - bad}/${pairs.length} Paare wie die Referenz-Übersetzung`);
 }
 
 // FNV-1a (32 Bit) über UTF-8, wie im Generator der Fixture.
@@ -70,7 +70,7 @@ function groupKeys() {
   check(checks, t('toolbar.solution') === 'Lösung' && t('section.extra_values') === 'Zusatzwerte', 'de: toolbar.solution, section.extra_values');
   check(checks, t('MENU.About') === 'Über TrigoBro', 'Schlüssel ohne Gross-/Kleinschreibung (Select Case)');
   check(checks, t('gibt.es.nicht') === 'gibt.es.nicht', 'unbekannter Schlüssel kommt unverändert zurück');
-  check(checks, t('app.window_title') === 'TrigoBro 15.3.0 - Jeremy Meile', `app.window_title: ${show(t('app.window_title'))}`);
+  check(checks, t('app.window_title') === 'TrigoBro 15.3.0 - Jeremy Meile', 'app.window_title: Fenstertitel mit Versionsnummer');
   check(checks, t('ui.core_only_tip_long').split('\n').length === 2, 'EndOfLine als Zeilenumbruch');
   setLanguage('en');
   check(checks, t('menu.about') === 'About TrigoBro' && t('menu.cut') === 'Cut', 'en: menu.about „About TrigoBro“, menu.cut „Cut“');
@@ -152,9 +152,9 @@ function groupTables() {
   for (const [name, list] of Object.entries(rows)) {
     const want = TABLE_FINGERPRINTS[name];
     const ok = list.length === want.count && fingerprint(list) === want.hash;
-    check(checks, ok, `${names[name]}: ${list.length} Einträge (erwartet ${want.count}), Inhalt und Reihenfolge wie L10n.xojo_code`);
+    check(checks, ok, `${names[name]}: ${list.length} Einträge (erwartet ${want.count}), Inhalt und Reihenfolge wie die Vorlage`);
   }
-  return { title: 'i18n: Tabellen wie L10n.xojo_code', checks };
+  return { title: 'i18n: Übersetzungstabellen vollständig', checks };
 }
 
 function groupAuto() {
@@ -205,7 +205,7 @@ function groupSemantics() {
   ];
   for (const [de, en] of swiss) check(checks, auto(de) === en, `ss statt ß: auto(${show(de)}) → ${show(auto(de))}`);
   check(checks, formula('\\text{Fehlermass }E') === '\\text{error measure }E', `ss statt ß: formula(„\\text{Fehlermass }E“) → ${show(formula('\\text{Fehlermass }E'))}`);
-  return { title: 'i18n: Xojo-Semantik', checks };
+  return { title: 'i18n: Textvergleiche (Gross-/Kleinschreibung, ss statt ß)', checks };
 }
 
 export function testGroups() {

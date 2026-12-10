@@ -183,7 +183,7 @@ function report(g, title, out) {
 // ---------------------------------------------------------------------------------------------
 
 function runSelfTestCore() {
-  const g = group('Kern: Selbsttest Desktop – Run (Extremwerte, Regressionen)');
+  const g = group('Kern: Selbsttest – Run (Extremwerte, Regressionen)');
   let out;
 
   out = unit();
@@ -510,7 +510,7 @@ function runSelfTestCore() {
 // ---------------------------------------------------------------------------------------------
 
 function runCombinationMatrix() {
-  const g = group('Kern: Selbsttest Desktop – Kombi-Matrix');
+  const g = group('Kern: Selbsttest – Kombi-Matrix');
   const alpha345 = Math.asin(3 / 5);
   const beta345 = Math.asin(4 / 5);
   const gamma345 = kPi / 2;
@@ -594,7 +594,7 @@ function runCombinationMatrix() {
 // ---------------------------------------------------------------------------------------------
 
 function runStructuredTraceMatrix() {
-  const g = group('Kern: Selbsttest Desktop – Struktur-Trace-Matrix');
+  const g = group('Kern: Selbsttest – Struktur-Trace-Matrix');
   const alpha345 = Math.asin(3 / 5);
   const beta345 = Math.asin(4 / 5);
   const gamma345 = kPi / 2;
@@ -771,7 +771,7 @@ function runStructuredTraceMatrix() {
 // ---------------------------------------------------------------------------------------------
 
 function runSolverFormulaProviderMatrix() {
-  const g = group('Kern: Selbsttest Desktop – Formel-Lieferanten');
+  const g = group('Kern: Selbsttest – Formel-Lieferanten');
   const solution = solveTriangle(3, 4, 5, 0, 0, 0, false, 4, 0, 0, 0, 0, 0, 0, 0, 0);
   const listCheck = (name, steps) => {
     const out = unit();
@@ -809,11 +809,11 @@ function runSolverFormulaProviderMatrix() {
   const result = resultFormulaSteps(solution, 2, '36.87 °', '53.13 °', '90 °', true);
   g.check(result[3].substitutedFormula === '\\alpha=\\text{36.87 °}' && result[result.length - 1].substitutedFormula === '\\text{ungleichseitig, rechtwinklig}', 'Ergebnisformeln mit Winkeltexten und Dreiecksart');
   const escaped = resultFormulaSteps(solution, 2, 'a_{1}^2 50% #1 & $~\\', '', '', true);
-  g.check(escaped[3].substitutedFormula === '\\alpha=\\text{a\\_\\{1\\}\\textasciicircum{}2 50\\% \\#1 \\& \\$\\textasciitilde{}\\textbackslash{}}', 'TraceTextTex maskiert Sonderzeichen wie Desktop');
+  g.check(escaped[3].substitutedFormula === '\\alpha=\\text{a\\_\\{1\\}\\textasciicircum{}2 50\\% \\#1 \\& \\$\\textasciitilde{}\\textbackslash{}}', 'TraceTextTex maskiert Sonderzeichen');
   const ineq = failureFormulaSteps('Fehler: Die Seitenlängen verletzen die Dreiecksungleichung.', 4, 0, 0, 0, 0, 0, 0.1, 1.3, 1.4);
   g.check(ineq.length === 1 && ineq[0].substitutedFormula === '\\begin{aligned}\\text{0.1}+\\text{1.3}&\\le\\text{1.4}\\\\\\text{0.1}+\\text{1.4}&>\\text{1.3}\\\\\\text{1.3}+\\text{1.4}&>\\text{0.1}\\end{aligned}', 'Fehlerformel Dreiecksungleichung 0.1/1.3/1.4 (\\le bei a+b)');
   const ciFail = failureFormulaSteps('FEHLER: SEITE B IST ZU GROSS. JEDE SEITE MUSS HÖCHSTENS 2R SEIN.', 4, 0, 2.5, 0, 0, 0, 0, 6, 0);
-  g.check(ciFail.length === 1 && ciFail[0].symbolicFormula === 'b\\le 2R', 'FailureFormulaSteps vergleicht wie Xojo ohne Gross-/Kleinschreibung');
+  g.check(ciFail.length === 1 && ciFail[0].symbolicFormula === 'b\\le 2R', 'FailureFormulaSteps vergleicht ohne Gross-/Kleinschreibung');
   return g;
 }
 
@@ -1352,7 +1352,7 @@ export function runRandomFuzz(caseCount = 250, seedValue = 20260511) {
 }
 
 function runRandomFuzzChecks() {
-  const g = group('Kern: Selbsttest Desktop – Random-Fuzz (RunRandomFuzz, Seed 20260511)');
+  const g = group('Kern: Selbsttest – Random-Fuzz (RunRandomFuzz, Seed 20260511)');
 
   // Kleinlauf wie in TrigoSelfTest.Run
   const smallFuzzReport = runRandomFuzz(1, 20260511);
@@ -1385,7 +1385,7 @@ function runRandomFuzzChecks() {
 // ---------------------------------------------------------------------------------------------
 
 function runReviewScenarios() {
-  const g = group('Kern: Review-Szenarien Desktop 15.3.0');
+  const g = group('Kern: Review-Szenarien (24.11.2026)');
   const D = kPi / 180;
 
   let s = solve({ a: 5, b: 5, alpha: 28 * D });
@@ -2491,8 +2491,8 @@ function runApiChecks() {
   g.check(fields.every((field) => field in s), 'TriangleSolution hat alle Felder aus README');
   const stepFields = ['title', 'detail', 'symbolicFormula', 'substitutedFormula', 'themeClass', 'keyAttributes'];
   g.check(s.traceSteps.length === 3 && stepFields.every((field) => field in s.traceSteps[0]), 'TriangleCalculationStep hat alle Felder aus README');
-  g.check(s.triangleKind === 'ungleichseitig, rechtwinklig', 'Dreiecksart deutsch wie Desktop: ' + s.triangleKind);
-  g.check(s.steps === '  • α mit Kosinussatz aus drei Seiten berechnet.\n  • β mit Kosinussatz aus drei Seiten berechnet.\n  • γ mit Kosinussatz aus drei Seiten berechnet.', 'Textlösungsweg (steps) wie Desktop mit LF');
+  g.check(s.triangleKind === 'ungleichseitig, rechtwinklig', 'Dreiecksart deutsch: ' + s.triangleKind);
+  g.check(s.steps === '  • α mit Kosinussatz aus drei Seiten berechnet.\n  • β mit Kosinussatz aus drei Seiten berechnet.\n  • γ mit Kosinussatz aus drei Seiten berechnet.', 'Textlösungsweg (steps) mit LF');
   g.check(s.traceSteps[0].substitutedFormula === '\\alpha=\\arccos\\left(\\frac{\\text{4}^2+\\text{5}^2-\\text{3}^2}{2\\cdot \\text{4}\\cdot \\text{5}}\\right)=36.87^{\\circ}', 'Eingesetzte Formel mit decimals=2');
   const big = solve({ a: 3000, b: 4000, c: 5000, decimals: 1 });
   g.check(big.traceSteps[0].substitutedFormula.includes("\\text{4'000}^2"), "Tausendertrenner ' in eingesetzten Formeln");
