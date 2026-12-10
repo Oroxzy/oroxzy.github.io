@@ -890,26 +890,6 @@ export function frontFigure(model, r, { style = model.view ? model.view.style : 
     if (X(x) === null) continue;
     s += `<rect class="${hatch ? 'sk-wood' : 'sk-timber'}" x="${r1(X(x) - bw / 2)}" y="${r1(yT)}" width="${r1(bw)}" height="${r1(y0 - yT)}" fill="${hatch ? HC.wood : '#cbd5e1'}" stroke="${hatch ? HC.woodLine : C.muted}" stroke-width="0.8"/>`;
   }
-  // Stützböcke hinter den Gurten
-  if (single && r.braceRow) {
-    // Bock so hoch wie in der Zeichnung des Herstellers (höchstens bis zur Oberkante der Schalung); Anker je Bock
-    // im Abstand 0.30 m (Doka: 15 cm beidseits der Bockachse)
-    const br = r.brace;
-    const shp = br && br.frame && br.frame.shape ? br.frame.shape : null;
-    const zTop = shp ? Math.min(Ht, Math.max(...shp.boxes.map((b) => b[3]))) : Ht;
-    const nA = br && br.count ? br.count : 1;
-    const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * 0.3);
-    for (const x of r.braceRow.xs) {
-      if (X(x) === null) continue;
-      s += `<rect class="sk-post" x="${r1(X(x) - 4)}" y="${r1(Y(zTop))}" width="8" height="${r1(y0 - Y(zTop))}" fill="${C.brace}" fill-opacity="${hatch ? 0.85 : 0.7}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
-      s += `<rect class="sk-post" x="${r1(X(x) - 11)}" y="${r1(y0 - 5)}" width="22" height="5" fill="${C.brace}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
-      for (const o of offs) {
-        const xx = X(x + o);
-        if (xx === null) continue;
-        s += `<circle class="sk-anchor" cx="${r1(xx)}" cy="${r1(y0 - 2.5)}" r="2.2" fill="${C.react}"/>`;
-      }
-    }
-  }
   // Gurte
   const hg = Math.max(7, 0.14 * sc);
   r.gurts.forEach((g, i) => {
@@ -925,6 +905,26 @@ export function frontFigure(model, r, { style = model.view ? model.view.style : 
     const name = r.reactions[i] ? r.reactions[i].name : '';
     lab += txt(X(xMax) + 8, y + 4, name, { weight: '700', size: 12 });
   });
+  // Stützböcke vor den Gurten: von aussen gesehen Schalhaut, Träger, Gurt (Longarine), aussen daran der Bock
+  if (single && r.braceRow) {
+    // Bock so hoch wie in der Zeichnung des Herstellers (höchstens bis zur Oberkante der Schalung); Anker je Bock
+    // im Abstand 0.30 m (Doka: 15 cm beidseits der Bockachse)
+    const br = r.brace;
+    const shp = br && br.frame && br.frame.shape ? br.frame.shape : null;
+    const zTop = shp ? Math.min(Ht, Math.max(...shp.boxes.map((b) => b[3]))) : Ht;
+    const nA = br && br.count ? br.count : 1;
+    const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * 0.3);
+    for (const x of r.braceRow.xs) {
+      if (X(x) === null) continue;
+      s += `<rect class="sk-post" x="${r1(X(x) - 4)}" y="${r1(Y(zTop))}" width="8" height="${r1(y0 - Y(zTop))}" fill="${C.brace}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
+      s += `<rect class="sk-post" x="${r1(X(x) - 11)}" y="${r1(y0 - 5)}" width="22" height="5" fill="${C.brace}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
+      for (const o of offs) {
+        const xx = X(x + o);
+        if (xx === null) continue;
+        s += `<circle class="sk-anchor" cx="${r1(xx)}" cy="${r1(y0 - 2.5)}" r="2.2" fill="${C.react}"/>`;
+      }
+    }
+  }
   // Anker
   if (!single && r.tieRow) {
     for (const g of r.gurts) {

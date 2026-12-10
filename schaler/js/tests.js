@@ -393,6 +393,7 @@ export function coreGroups() {
       check(fwd.brace.emax === 1.0 && fwd.brace.e === 1.0 && fwd.brace.limited, 'Variabel Typ B bei H = 4.00 m: e höchstens 1.00 m (Tabelle S. 14)');
       const frontD = frontFigure(fd, fwd, { style: 'hatch' });
       check((frontD.match(/class="sk-anchor"/g) || []).length === 2 * fwd.braceRow.n, 'Ansicht: je Bock zwei Anker');
+      check(frontD.indexOf('class="sk-post"') > frontD.lastIndexOf('class="sk-steel"'), 'Ansicht von aussen: Bock vor der Longarine (Gurt zwischen Träger und Bock)');
       check(pressureFigure(fd, fwd, { style: 'simple' }).includes('Doka Abstützbock Variabel'), 'Stil Einfach: Bock nach Zeichnung mit Namen');
       check(pressureSolution(fd, fwd).includes('Vektorzeichnung des Herstellers'), 'Lösungsweg: Bock nachgezeichnet');
       // eigener Bock mit schwachem Anker: enge Bockstellung wird gemeldet; Anker nach Art in der Platte
