@@ -1621,7 +1621,10 @@ export function wallSuggestItems(sug) {
     c && has(c.S) ? `${esc(L('Kippen', 'overturning'))} S = ${fx(c.S, 2)} ≥ 1` : '',
     c && has(c.F) ? `${esc(L('Gleiten', 'sliding'))} F = ${fx(c.F, 2)} ≥ 1` : '',
   ].filter(Boolean).join(', ');
-  const reached = (o) => `${checkText(o.check)}${concreteText(o.concrete)}`;
+  const gapText = (o) => (o.gaping && o.check && has(o.check.e) && has(o.check.kern)
+    ? ` · <strong>${esc(L('Sohlfuge klafft', 'base joint opens'))}</strong>: e = ${fx(o.check.e, 2)} m > b/6 = ${fx(o.check.kern, 2)} m`
+    : '');
+  const reached = (o) => `${checkText(o.check)}${concreteText(o.concrete)}${gapText(o)}`;
   const items = [];
   for (const o of sug.options) {
     if (o.kind === 'key') {
@@ -1631,9 +1634,12 @@ export function wallSuggestItems(sug) {
           ? L(`Schubnocke ${pl(o.keyB)} × ${pl(o.value)} cm übernehmen`, `Adopt shear key ${pl(o.keyB)} × ${pl(o.value)} cm`)
           : L(`Schubnocke ${pl(o.value)} cm tief übernehmen`, `Adopt shear key ${pl(o.value)} cm deep`);
         const was = newKey ? esc(L('bisher ohne Nocke', 'no key so far')) : wasText(cmText(o.value0));
-        items.push({ kind: 'key', ok: true, cost: o.cost, button: esc(button), result: `${was} → ${reached(o)}` });
+        items.push({ kind: 'key', ok: true, cost: o.cost, caution: o.gaping, button: esc(button), result: `${was} → ${reached(o)}` });
       } else {
-        items.push({ kind: 'key', ok: false, text: esc(L(`Schubnocke allein reicht nicht: auch ${pl(o.value)} cm tief nicht erfüllt.`, `A shear key alone is not enough: not satisfied even ${pl(o.value)} cm deep.`)) });
+        const why = o.noPassive
+          ? L(' Vor der Mauer ist keine Schicht eingegeben; die Nocke hält nur über den Erdwiderstand.', ' No layer is entered in front of the wall; the key only holds through the passive resistance.')
+          : '';
+        items.push({ kind: 'key', ok: false, text: esc(L(`Schubnocke allein reicht nicht: auch ${pl(o.value)} cm tief nicht erfüllt.`, `A shear key alone is not enough: not satisfied even ${pl(o.value)} cm deep.`) + why) });
       }
       continue;
     }
@@ -1641,7 +1647,7 @@ export function wallSuggestItems(sug) {
     if (!part) continue;
     const [de, en, symbol] = part;
     if (o.ok) {
-      items.push({ kind: o.kind, ok: true, cost: o.cost, button: `${esc(L(de, `Adopt ${en}`))} ${symbol} = ${esc(cmText(o.value))}${esc(L(' übernehmen', ''))}`,
+      items.push({ kind: o.kind, ok: true, cost: o.cost, caution: o.gaping, button: `${esc(L(de, `Adopt ${en}`))} ${symbol} = ${esc(cmText(o.value))}${esc(L(' übernehmen', ''))}`,
         result: `${wasText(cmText(o.value0))} → ${reached(o)}` });
     } else {
       items.push({ kind: o.kind, ok: false, text: `${esc(L(`${de} allein reicht nicht: auch mit`, `A longer ${en} alone is not enough: not satisfied even with`))} ${symbol} = ${esc(cmText(o.value))}${esc(L(' nicht erfüllt.', '.'))}` });
@@ -1676,7 +1682,7 @@ export function suggestBarHtml(items, { running = false, n = 0, concrete = false
     ? ` <span class="gb-sbar-order">${esc(concrete ? L('beste zuerst: am wenigsten zusätzlicher Beton', 'best first: least additional concrete') : L('beste zuerst: kleinste Änderung', 'best first: smallest change'))}</span>`
     : '';
   const rows = ok.map((item, i) => `<li><button type="button" class="small${i === 0 ? ' primary' : ''}" data-action="${item.action || 'suggest-apply'}" data-kind="${esc(item.kind)}">${item.button}</button>`
-    + `${i === 0 && ok.length > 1 ? ` <span class="gb-tag is-accent">${esc(L('empfohlen', 'recommended'))}</span>` : ''}`
+    + `${i === 0 && ok.length > 1 && !item.caution ? ` <span class="gb-tag is-accent">${esc(L('empfohlen', 'recommended'))}</span>` : ''}`
     + ` <span class="gb-sbar-result">${item.result}</span></li>`);
   const parts = [`<h3>${esc(L('Lösungsvorschläge', 'Suggested solutions'))}${order}</h3>`];
   if (rows.length) parts.push(`<ol class="gb-sbar-list">${rows.join('')}</ol>`);
@@ -2103,8 +2109,10 @@ export function wallHtml(wall, { decimals = 2, available = true } = {}) {
     // veränderliche Auflast: mit und ohne q gerechnet, gezeigt ist der massgebende Fall
     if (sp.cases) {
       const other = sp.governing === 'withoutQ' ? sp.cases.withQ : sp.cases.withoutQ;
-      const eOther = other && has(other.e) && other.valid ? ` (${L('anderer Fall', 'other case')}: e = ${fx(other.e, Math.max(3, d))} m)` : '';
-      note += `<p class="gb-muted">${esc(sp.governing === 'withoutQ'
+      // anderer Fall mit e und σ_max (Prüfrunde 5, O2: vorher nur e)
+      const sOther = other && has(other.sigmaMax) ? `, σ_max = ${fx(other.sigmaMax, d)} kN/m²` : '';
+      const eOther = other && has(other.e) && other.valid ? ` (${L('anderer Fall', 'other case')}: e = ${fx(other.e, Math.max(3, d))} m${sOther})` : '';
+      note += `<p class="gb-muted">${escSub(sp.governing === 'withoutQ'
         ? L(`Mit und ohne veränderliche Auflast q gerechnet; massgebend ist der Fall ohne q${eOther}.`, `Calculated with and without the variable surcharge q; the case without q governs${eOther}.`)
         : L(`Mit und ohne veränderliche Auflast q gerechnet; massgebend ist der Fall mit q${eOther}.`, `Calculated with and without the variable surcharge q; the case with q governs${eOther}.`))}</p>`;
     }
@@ -2822,7 +2830,7 @@ function renderSlopeGeneral() {
     desc = L('Abstand der Auflast von der Böschungskante', 'Distance of the surcharge from the top edge of the slope');
     rows.push(formRow('a', desc, numInput('slope.qDist', 'm', desc, { kind: 'numzero', placeholder: '0' }), { path: 'slope.qDist' }));
     desc = L('Breite der Auflast', 'Width of the surcharge');
-    rows.push(formRow('b', `${desc} · ${L('leer = unbegrenzt', 'empty = unlimited')}`, numInput('slope.qWidth', 'm', desc, { kind: 'numnull', placeholder: L('unbegrenzt', 'unlimited') }), { path: 'slope.qWidth' }));
+    rows.push(formRow('b', `${desc} · ${L('leer = unbegrenzt', 'empty = unlimited')}`, numInput('slope.qWidth', 'm', desc, { kind: 'numnull', placeholder: '∞' }), { path: 'slope.qWidth' }));
   }
   // Auswahl über Beschreibung und Feld hinweg: Ihr längster Text („Hangwasser parallel zum Gelände“) machte sonst die
   // Feldspalte so breit, dass die Beschreibungen vierzeilig wurden und die Karte am Handy quer rollte
@@ -3136,7 +3144,10 @@ function renderPassive() {
   desc = L('Geländeneigung der passiven Seite (Böschungsfuss)', 'Ground slope on the passive side (toe of slope)');
   rows.push(formRow('β<sub>p</sub>', desc, numInput('betaP', '°', desc, { kind: 'numzero', signed: true, placeholder: '0' }), { path: 'betaP' }));
   desc = L('Auflast auf der Sohle', 'Surcharge at excavation level');
-  rows.push(formRow(`p<sub>${esc(L('Sohle', 'exc'))}</sub>`, desc, numInput('pSole', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'pSole' }));
+  const pSoleDesc = m.mode === 'wall'
+    ? `${desc} · ${L('wirkt vor der Mauer haltend: nur ständige Lasten', 'holds in front of the wall: permanent loads only')}`
+    : desc;
+  rows.push(formRow(`p<sub>${esc(L('Sohle', 'exc'))}</sub>`, pSoleDesc, numInput('pSole', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'pSole' }));
   $('passiveTable').innerHTML = `<tbody>${rows.join('')}</tbody>`;
   $('passiveHelp').innerHTML = escSub(m.mode === 'wall'
     ? L('Der Erdwiderstand vor dem Sporn wirkt haltend. Wandreibung passiv fest δ_p = −φ/3.', 'The passive resistance in front of the toe is stabilising. Passive wall friction fixed at δ_p = −φ/3.')
@@ -3736,6 +3747,11 @@ export function toggleSlopeLayer(key) {
 const FIGURE_BASE_HEIGHT = 500;
 const FIGURE_TEXT_GROWTH = 0.3;
 const FIGURE_TEXT_MAX = 1.3;
+// Grundhöhe je Aufgabe: darunter zeichnet die Skizze ohne view.height (figure.js 500, slope-figure.js 520,
+// footing-figure.js 760)
+const FIGURE_ROOM_FLOOR = { slope: 520, footing: 760 };
+// … und darüber höchstens so hoch wie Breite × Faktor (figure.js und slope-figure.js 0.58, footing-figure.js 0.8)
+const FIGURE_ROOM_CAP = { footing: 0.8 };
 
 // Vergrösserung k und Zeichenbreite aus Feldbreite und freier Höhe (in CSS-Pixeln); room: Höhe für die Zeichnung
 // in ihren eigenen Einheiten (0 = keine, die Skizze rechnet wie bisher)
@@ -3777,11 +3793,15 @@ function drawFigure() {
   let room = fit.room;
   let svg = drawFigureSvg(fit.draw, room);
   // zu hoch geraten (Masse, Legende und Fusszeile brauchen je nach Aufgabe festen Platz dazu): um den Überstand
-  // weniger Höhe vorgeben und noch einmal zeichnen
-  for (let i = 0; i < 2 && room > 0 && svg; i++) {
+  // weniger Höhe vorgeben und noch einmal zeichnen, bis zu dreimal (Prüfrunde 5: mit zwei Runden blieben bis 5 % zu
+  // viel; über Breite × Faktor wächst die Skizze nicht, abgezogen wird darum von dort). Unter ihrer Grundhöhe (Erddruck 500, Böschung 520, Fundament 760 px) beachten die Skizzen view.height nicht:
+  // dort nicht umsonst neu zeichnen.
+  const floor = FIGURE_ROOM_FLOOR[state.model.mode] || FIGURE_BASE_HEIGHT;
+  const cap = Math.floor(fit.draw * (FIGURE_ROOM_CAP[state.model.mode] || 0.58));
+  for (let i = 0; i < 3 && room > floor && svg; i++) {
     const height = Number((svg.match(/^<svg[^>]*?\sheight="([\d.]+)"/) || [])[1]);
     if (!(height > fit.room + 2)) break;
-    room = Math.max(1, Math.floor(room - (height - fit.room)));
+    room = Math.max(floor, Math.floor(Math.min(room, cap) - (height - fit.room)));
     svg = drawFigureSvg(fit.draw, room);
   }
   // das Bild darf so hoch werden wie der freie Platz (sonst gälte nur max(62vh, 420px))
@@ -4521,7 +4541,14 @@ function wallEvaluate(model) {
   return {
     ok: failed.length === 0, failed, concrete: Number.isFinite(G) ? G / (mods.wall.WALL_GAMMA_CONCRETE || 25) : null,
     S: r.wall.tipping ? r.wall.tipping.S : NaN, F: Number.isFinite(sliding.Fgoverning) ? sliding.Fgoverning : sliding.F,
+    ...wallGap(r.wall.soilPressure),
   };
+}
+
+// Klaffende Sohlfuge für die Vorschläge: e > b/6 oder Resultierende ausserhalb der Sohle
+function wallGap(sp) {
+  if (!sp || !(sp.N > 0) || !Number.isFinite(sp.e)) return { gaping: false };
+  return { gaping: !sp.valid || sp.gaping === true, e: sp.e, kern: sp.kern };
 }
 
 function wallSuggestionNow() {

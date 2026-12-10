@@ -83,7 +83,8 @@ function formats(ctx) {
     len: (v) => length(v, d), // gerechnete Längen b′, l′, A′, a (ohne Informationsverlust bis 3 Stellen)
     len3: (v) => fixed(v, m3), // Kern, Vergleiche der Ausmitte
     force, // Lasten [kN, kN/m], Spannungen [kN/m²], Wichten, s [cm]
-    coef: (v) => fixed(v, m), // N_q, N_c, N_γ
+    // N_q, N_c, N_γ; kleine Werte (N_γ bei kleinem φ_d) mit zwei gültigen Stellen (Prüfrunde 5, O1: „0.01“ statt 0.0085)
+    coef: (v) => fixed(v, Number.isFinite(v) && v > 0 && v < 0.1 ? Math.max(m, Math.ceil(-Math.log10(v)) + 1) : m),
     fac: (v) => fixed(v, m3), // Korrekturfaktoren, arctan, J_s, γ_F, Produkte Π
     angle: (v) => fixed(v, 2), // φ_d
     incl: (v) => fixed(v, Math.max(4, d)), // Neigungsmass m, u
@@ -942,7 +943,12 @@ function resistanceStep(ctx, ft, inp) {
     gF = factorText(ld.gammaF);
     body += given(tx(`Ohne Last: γ_F = γ_G = ${gF}.`, `Without load: γ_F = γ_G = ${gF}.`));
   }
-  body += res(line('E_{k,\\max}', '\\dfrac{E_{d,\\max}}{\\gamma_F}', `\\dfrac{${Ed}}{${gF}}`, f.force(ft.maxLoad.Ek), fU, num(Ed) / num(gF)));
+  // mit Lasten als E_d,max · V_k / V_d: geht mit den gezeigten Zahlen auf (Prüfrunde 5, O3: γ_F mit 3 Stellen lag daneben)
+  if (ld.Vk > 0) {
+    body += res(line('E_{k,\\max}', '\\dfrac{E_{d,\\max}}{\\gamma_F} = E_{d,\\max} \\cdot \\dfrac{V_k}{V_d}', `${Ed} \\cdot \\dfrac{${plainNum(ld.Vk)}}{${f.force(ld.Vd)}}`, f.force(ft.maxLoad.Ek), fU, (num(Ed) * num(plainNum(ld.Vk))) / num(f.force(ld.Vd))));
+  } else {
+    body += res(line('E_{k,\\max}', '\\dfrac{E_{d,\\max}}{\\gamma_F}', `\\dfrac{${Ed}}{${gF}}`, f.force(ft.maxLoad.Ek), fU, num(Ed) / num(gF)));
+  }
   body += note(iterated
     ? tx('E_k,max ist die grösste charakteristische Last mit derselben Aufteilung V_Q/V_G, Ausmitte und Neigung δ_R.', 'E_k,max is the largest characteristic load with the same split V_Q/V_G, eccentricity and inclination δ_R.')
     : tx('E_k,max ist die grösste charakteristische Last mit derselben Aufteilung V_Q/V_G, Ausmitte und Neigung δ_R. Die Korrekturfaktoren hängen hier nicht vom Betrag der Last ab, darum ist E_d,max = R_N,d.',

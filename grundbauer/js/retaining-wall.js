@@ -1145,11 +1145,16 @@ export function computeWall(model, ep, options = {}) {
     active: soilOut(loads.active), passive: soilOut(loads.passive), total: soilOut(soilTotal),
   };
 
-  // Auflast (SetzeAuflastUndSohle :1140, SetzeGueltigenAuflastWiderstandsanteil :1258)
+  // Auflast (SetzeAuflastUndSohle :1140, SetzeGueltigenAuflastWiderstandsanteil :1258) auf dem Geländestreifen über der
+  // Ferse: vom Wandrücken auf Geländehöhe x_tR = b_L + b_W + h_W·tan α bis zum Fersenende, wie der Erdkörper darüber.
+  // Abweichung vom Desktop (q·b_R): bei geneigter Wand ist der Streifen schmaler (α > 0) bzw. breiter (α < 0) als b_R
+  // (Prüfrunde 5, O1: mit q·b_R lag die Mauer bei α > 0 und ständiger Auflast auf der unsicheren Seite).
   const q = model.q;
   const bR = w.bR / 100;
-  const Gq = q * bR;
-  const xq = (w.bL + w.bW + w.bR / 2) / 100;
+  const qFrom = Math.max(0, Math.min(g.xR, g.terrainR.x));
+  const qWidth = Math.max(0, g.xR - qFrom) / 100;
+  const Gq = q * qWidth;
+  const xq = (qFrom + g.xR) / 200;
   const leverQ = xq - xAxisCm / 100;
   const Mq = Gq * leverQ;
   const category = model.qCategory;
@@ -1158,7 +1163,8 @@ export function computeWall(model, ep, options = {}) {
   // Faktor auf den Erddruck aus der Auflast: veränderlich γ_Q, ständig γ_G (Abweichung vom Desktop: dort γ_E)
   const gammaQ = favourable ? WALL_GAMMA_G_SURCHARGE : WALL_GAMMA_Q;
   result.surcharge = {
-    q, category, favourable, width: bR, G: Gq, x: xq, lever: leverQ, M: Mq,
+    q, category, favourable, width: qWidth, from: qFrom / 100, to: g.xR / 100, bR, tilted: Math.abs(qWidth - bR) > 1e-9,
+    G: Gq, x: xq, lever: leverQ, M: Mq,
     resisting: resistingQ, driving: Mq < 0, Gresisting: resistingQ ? Gq : 0, Mresisting: resistingQ ? Mq : 0, gammaQ,
   };
 
@@ -1245,13 +1251,18 @@ export function computeWall(model, ep, options = {}) {
 
   // Gleiten
   const Nweights = weights.reduce((s, row) => s + Math.abs(row.F), 0);
-  const N = Nweights + (resistingQ ? Gq : 0);
+  // Gleiten: G_q zählt in N bei ständiger Auflast (G/GE) unabhängig von der Kippachse (Prüfrunde 5, O6: vorher nur
+  // mit M_q > 0, bei der Achse an der Ferse fiel G_q aus N heraus, obwohl Gleiten nicht von der Kippachse abhängt)
+  const slideQ = favourable && Gq > 0;
+  const N = Nweights + (slideQ ? Gq : 0);
   const forceOf = (list) => list.reduce((s, item) => s + Math.abs(item.F), 0);
   const driving = pressures.filter((item) => !item.resisting);
   const EAct = forceOf(driving);
   const ESurcharge = forceOf(driving.filter((item) => item.type === 'surcharge'));
   const EWater = forceOf(driving.filter((item) => item.side === 'water'));
   const EPass = forceOf(pressures.filter((item) => item.resisting && !isActiveCohesion(item)));
+  // p_Sohle vor der Mauer erhöht E_ph und hält damit; das darf nur eine ständige Last (Prüfrunde 5, O7)
+  if (finite(model.pSole) && model.pSole > 0 && EPass > 0) warnings.push({ code: 'wallPSoleHolding', params: { value: model.pSole } });
   const ECoh = forceOf(pressures.filter(isActiveCohesion));
   const L = result.geometry.bSlope; // Länge der Sohle (geneigt: b′ = b / cos α_s)
   // Kohäsion in der Sohle nur mit dem Haken (Standard aus: Widerstand nur aus Reibung wie im Skript)
@@ -1283,7 +1294,7 @@ export function computeWall(model, ep, options = {}) {
   // mit geneigter Sohle entlang der Sohle (b′).
   let cohesionWidth = null;
   if (cohesionUsed) {
-    const Mv = MvOf(resistingQ);
+    const Mv = MvOf(slideQ);
     const Mh = pressures.reduce((s, item) => s + momentToe(item), 0);
     const Nk = (inclinedSole ? N * cosS + Hk * sinS : N) - Uk;
     const Mk = Mv.total + Mh - MU;
@@ -1307,7 +1318,7 @@ export function computeWall(model, ep, options = {}) {
     sole: { layerId: sole.layerId, nr: sole.nr, phi: sole.phi, c: Math.max(0, sole.c), depth: Dsole },
     key: g.key ? { depth: D + g.key.low / 100 } : null, // Erdwiderstand reicht bis zur Nockenunterkante
     friction: WALL_FRICTION_FACTOR, gammaPhi: w.gammaPhi, gammaC: w.gammaC, gammaE: w.gammaE, gammaEInf: WALL_GAMMA_E_INF, gammaQ, gammaW: gammaWSlide,
-    cohesionUsed, Nweights, Nsurcharge: resistingQ ? Gq : 0, N, L, cDotL, EAct, ESurcharge, EWater, ECoh, EPass, ...sliding,
+    cohesionUsed, Nweights, Nsurcharge: slideQ ? Gq : 0, N, L, cDotL, EAct, ESurcharge, EWater, ECoh, EPass, ...sliding,
     required: WALL_REQUIRED, ok: soleOk,
   };
   if (cohesionWidth) result.sliding.cohesionWidth = cohesionWidth;

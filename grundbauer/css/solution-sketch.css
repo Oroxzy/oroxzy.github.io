@@ -249,6 +249,11 @@ dialog.gb-sk-zoom::backdrop { background: rgba(15, 23, 42, 0.6); }
   #solution .sol-body:has(> .gb-table-wrap, > .sol-table) > .sol-sk { width: min(100%, calc(var(--sk-w) * 1.5)); }
   #solution .sol-sk > svg > :is(.sk-veil, .sk-lift) { display: none !important; }
   #solution .sol-sk > svg .sk-detail { display: none !important; }
+  /* Muster (<pattern>) legt Chrome im PDF als je ein Rasterbild ab: Stützmauer „Erklärt“ 20–25 MB (Prüfrunde 4, M3).
+     Die Schritt-Skizzen drucken darum ohne Bodensignatur und Betonschraffur, Druckflächen als helle Farbfläche
+     (--gb-pf: Farbe der Fläche); die grosse Skizze behält ihre Schraffur. */
+  #solution .sol-sk > svg :is(.gb-soil-sig, .gb-concrete-hatch) { display: none; }
+  #solution .sol-sk > svg :is(.gb-hatched, .gb-area-cohesion) { fill: var(--gb-pf, none); fill-opacity: 0.2; }
 }
 
 /* Nummer einer Teilfläche bzw. eines Erdkörpers in der Tabelle – dieselbe Nummer steht im Kreis in der Skizze */

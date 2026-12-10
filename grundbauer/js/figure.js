@@ -1829,11 +1829,22 @@ function build(rawModel, ep, extraIn, viewIn) {
       if (!band) continue;
       const label = sym('K', pas ? 'ph' : 'ah', ` ${L('nicht definiert', 'not defined')}`);
       const ax = fin(axisX) ? axisX : zoneL + labL;
-      const yy = (yD(band.z0) + yD(band.z1)) / 2 + fsS / 2;
       const tw = textWidth(label.plain, fsS, 600);
-      const x = pas ? Math.max(zoneL + tw, ax - 6) : Math.min(zoneR - tw, ax + 6);
-      res.push(textSvg(x, yy, label.svg, { size: fsS, color: COLORS.active, cls: 'gb-res-text gb-k-missing', anchor: pas ? 'end' : 'start', weight: 600, halo: true }));
-      placer.add(pas ? x - tw - 2 : x - 2, yy - fsS, pas ? x + 2 : x + tw + 2, yy + 3);
+      // freie Stelle in der Nähe der Schicht suchen (Prüfrunde 5, O4: fest gesetzt überdeckte der Hinweis in
+      // Fehlerfällen Kopfzeile, Kräfte und Ordinaten); bevorzugt mittig in der Schicht nahe der Achse
+      const yMid = (yD(band.z0) + yD(band.z1)) / 2 + fsS / 2;
+      let best = null;
+      for (let k = 0; k <= 12; k++) {
+        const yy = yMid + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * (fsS + 2);
+        for (const off of [6, 24, 48, 80]) {
+          const x = pas ? Math.max(zoneL + tw, ax - off) : Math.min(zoneR - tw, ax + off);
+          const box = { x0: pas ? x - tw - 2 : x - 2, y0: yy - fsS, x1: pas ? x + 2 : x + tw + 2, y1: yy + 3 };
+          const score = placer.cost(box) * 10 + Math.abs(yy - yMid) + off * 0.5;
+          if (!best || score < best.score) best = { x, yy, box, score };
+        }
+      }
+      res.push(textSvg(best.x, best.yy, label.svg, { size: fsS, color: COLORS.active, cls: 'gb-res-text gb-k-missing', anchor: pas ? 'end' : 'start', weight: 600, halo: true }));
+      placer.add(best.box.x0, best.box.y0, best.box.x1, best.box.y1);
     }
   }
 

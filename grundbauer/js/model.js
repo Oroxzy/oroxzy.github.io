@@ -110,7 +110,7 @@
 //     deltaR: 0, alpha: 0, beta: 0,   Lastneigung δ_R, Sohlneigung α, Geländeneigung β [°]
 //     gammaG: 1.35, gammaQ: 1.5, gammaPhi: 1.2, gammaC: 1.5, gammaGamma: 1.0, gammaR: 1.0,
 //     zs: null,               Einflusstiefe unter der Sohle für die Setzung [m]; null = keine Setzung
-//     netPressure: false,     Setzung aus p − γ·t (Aushubentlastung)
+//     netPressure: false,     Setzung aus p − Σγ′·h bis zur Sohle (Aushubentlastung, unter dem GWS mit γ′)
 //   },
 //   view: { decimals: 2, pressure: 'normal' | 'overlay' | 'cohesion', style: 'simple' | 'hatch' | 'book' | 'sepia' | 'accent' },
 //          style: Zeichenstil der Skizze (Menü „Stil“: Einfach, Schraffur, Lehrbuch, Sepia, Tusche). Ältere Stände

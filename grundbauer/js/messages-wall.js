@@ -109,6 +109,9 @@ export const MESSAGES = {
   wallBaseAboveSole: (p) => L(
     `Die Fundamentunterkante (${fmt(p.depth)} m) liegt höher als die Sohle H = ${fmt(p.H)} m. Erddruck unter der Fundamentunterkante wirkt mit umgekehrtem Hebel.`,
     `The footing underside (${fmt(p.depth)} m) is higher than the base level H = ${fmt(p.H)} m. Earth pressure below the footing underside acts with a reversed lever arm.`),
+  wallPSoleHolding: (p) => L(
+    `p_Sohle = ${fmt(p.value)} kN/m² vor der Mauer erhöht den Erdwiderstand E_ph und wirkt beim Kippen und Gleiten haltend. Das gilt nur für eine ständige Last; eine Verkehrslast vor der Mauer nicht ansetzen (p_Sohle = 0).`,
+    `p_exc = ${fmt(p.value)} kN/m² in front of the wall increases the passive resistance E_ph and holds the wall against overturning and sliding. This only applies to a permanent load; do not apply a live load in front of the wall (p_exc = 0).`),
   wallMinPressureGoverns: (p) => L(
     `In Schicht${layer(p)} ist der Mindesterddruck massgebend; Kippen und Gleiten rechnen mit ihm (ohne Kohäsionsabzug).`,
     `In layer${layer(p)} the minimum earth pressure governs; overturning and sliding use it (without cohesion deduction).`),

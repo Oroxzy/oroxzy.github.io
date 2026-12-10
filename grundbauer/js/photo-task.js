@@ -132,6 +132,22 @@ export function photoTaskModel(task, base = null) {
     h: layer.h, gamma: layer.gamma, phi: layer.phi, c: isNum(layer.c) ? layer.c : 0,
     ME: isNum(layer.ME) && layer.ME > 0 ? layer.ME : null,
   }));
+  // φ = 0 (undrainiert) kennt nur das Fundament; die anderen Aufgaben verlangen φ ≥ 0.1° (Prüfrunde 5, O2: das Feld
+  // wurde rot). Mit 0.1° rechnen und es sagen.
+  const phiMin = LIMITS.phi[0];
+  if (mode !== 'footing') {
+    const zero = [];
+    layers.forEach((layer, i) => {
+      if (isNum(layer.phi) && layer.phi >= 0 && layer.phi < phiMin) {
+        layer.phi = phiMin;
+        zero.push(i + 1);
+      }
+    });
+    if (zero.length) {
+      lost.push(L(`φ = 0 (undrainiert) rechnet hier nicht: Schicht ${zero.join(', ')} mit φ = ${num(phiMin)}° übernommen.`,
+        `φ = 0 (undrained) cannot be calculated here: layer ${zero.join(', ')} adopted with φ = ${num(phiMin)}°.`));
+    }
+  }
   if (['slope', 'footing', 'atRest'].includes(mode) && layers.some((layer) => layer.side === 'passive')) {
     layers = layers.filter((layer) => layer.side === 'active');
     lost.push(mode === 'atRest'
@@ -212,12 +228,28 @@ function slopeBerms(model, task, lost) {
   model.slope.berms = berms;
 }
 
+function wallDimText(key, value) {
+  if (key === 'keyX' || key === 'keyB' || key === 'keyT') return `${key} = ${num(value)} cm`;
+  const [base, sub] = wallDimSymbol(key);
+  return `${sub ? `${base}_${sub}` : base} = ${num(value)} cm`;
+}
+
 // Masse der Stützmauer: Fehlendes aus dem Vorschlag zur Wandhöhe (wie die Desktop-App), mit zwei Ausnahmen, die der
 // Form auf dem Blatt näher sind: ohne Dicke oben ist die Wand gleich dick, ohne Dicke am Sporn- bzw. Fersenende ist
 // das Fundament gleich dick wie unter der Wand. Ohne H gilt der Geländesprung gleich der Wandhöhe.
 function wallDimensions(model, given, lost) {
   const wall = model.wall;
   const has = (key) => given.has(`wall.${key}`);
+  // Masse in Metern statt cm (Prüfrunde 5, O1: h_W 4, b_W 0.4 … ergab eine 4 cm hohe Mauer ohne Eingabefehler): sind
+  // alle gelieferten Masse kleiner als 20 und ist h_W dabei (sonst alle kleiner als 5: eine Nocke von 15 cm allein
+  // bleibt cm), sind es Meter – mal 100 und im Hinweis sagen
+  const cmKeys = [...WALL_CM_FIELDS, 'keyX', 'keyB', 'keyT'].filter((key) => has(key) && isNum(wall[key]) && wall[key] > 0);
+  const below = (limit) => cmKeys.every((key) => wall[key] < limit);
+  if (cmKeys.length && below(20) && (cmKeys.includes('hW') || below(5))) {
+    for (const key of cmKeys) wall[key] = round(wall[key] * 100, 4);
+    lost.push(L(`Masse der Mauer in Metern erkannt und in cm umgerechnet (z. B. ${wallDimText(cmKeys[0], wall[cmKeys[0]])}) – bitte prüfen.`,
+      `Wall dimensions recognised in metres and converted to cm (e.g. ${wallDimText(cmKeys[0], wall[cmKeys[0]])}) – please check.`));
+  }
   if (!given.has('H') && has('hW') && isNum(wall.hW) && wall.hW > 0) {
     model.H = round(wall.hW / 100, 4);
     given.add('H');

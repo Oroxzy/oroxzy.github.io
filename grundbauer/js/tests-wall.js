@@ -248,7 +248,8 @@ export async function testGroups() {
     const vForce = (r) => r.moments.rows.filter((row) => row.kind !== 'pressure').reduce((s, row) => s + row.F, 0);
     checks.push(check(Object.values(res).every((r) => near(vSum(r), vSum(res.toeL) - vForce(res.toeL) * r.axis.x, 1e-9)), 'Σ M der Vertikallasten(Achse) = Σ M(Kipp L) − ΣV·x_Achse'));
     checks.push(check(Object.values(res).every((r) => r.pressures.every((p, i) => near(p.M, res.toeL.pressures[i].M, 1e-12))), 'Druckmomente sind für alle Achsen gleich (Achse in der Sohle)'));
-    checks.push(check(res.heelR.surcharge.M < 0 && !res.heelR.surcharge.resisting && res.heelR.surcharge.driving && res.heelR.sliding.Nsurcharge === 0, 'Kipp R: Auflast links der Achse wirkt kippend, auch bei Kategorie G (wie Desktop)'));
+    checks.push(check(res.heelR.surcharge.M < 0 && !res.heelR.surcharge.resisting && res.heelR.surcharge.driving, 'Kipp R: Auflast links der Achse wirkt kippend, auch bei Kategorie G (wie Desktop)'));
+    checks.push(check(Object.values(res).every((r) => near(r.sliding.Nsurcharge, r.surcharge.G, 1e-12) && near(r.sliding.N, res.toeL.sliding.N, 1e-9)), 'Gleiten: G_q (Kategorie G) zählt in N bei jeder Kippachse, N gleich (Prüfrunde 5, O6)'));
     checks.push(check(res.toeL.tipping.S > res.wallL.tipping.S && res.wallL.tipping.S > res.heelR.tipping.S, 'S_K nimmt von Kipp L nach Kipp R ab'));
     // Auflast vor der Achse (Entscheid 08.12.2026): treibend in der Gruppe Auflast – × γ_Q = 1.5 bei Q1, × γ_G = 1.35
     // bei G (nicht × γ_E); ΣM_q = |M_q| + kippende Momente der Druckanteile aus der Auflast
@@ -572,6 +573,32 @@ export async function testGroups() {
     const dep = mod.computeEarthPressure(deep, wallEarthPressureOptions(deep));
     checks.push(check(dep.passive && dep.passive.E === 0 && collect(computeWall(deep, dep)).ok, 'Gelände an der Spornspitze unter der Sohle: kein Erdwiderstand, Rechnung läuft'));
     groups.push({ title: 'Stützmauer: fallendes Gelände vor der Mauer (β_p < 0)', checks });
+  }
+
+  // ---------- Auflast bei geneigter Wand: Geländestreifen vom Wandrücken bis zum Fersenende (Prüfrunde 5, O1) ----------
+  {
+    const checks = [];
+    const wall = { hW: 400, bW: 60, bWtop: 30, bL: 50, bR: 150, hFL: 50, hFM: 50, hFR: 50 };
+    const mod = await import('./earth-pressure.js');
+    const at = (alpha) => {
+      const { model } = wallCase({ H: 4, q: 20, qCategory: 'G', alpha, layers: [{ h: 10, gamma: 19, phi: 30 }], passive: [{ h: 3, gamma: 19, phi: 30 }], wall });
+      model.delta = '2/3';
+      return run({ model, ep: mod.computeEarthPressure(model, wallEarthPressureOptions(model)) });
+    };
+    const r15 = at(15);
+    const xt = 1.1 + 4 * Math.tan((15 * Math.PI) / 180);
+    checks.push(check(near(r15.surcharge.from, xt, 1e-9) && near(r15.surcharge.width, 2.6 - xt, 1e-9) && near(r15.surcharge.width, 0.428, 1e-3)
+      && near(r15.surcharge.G, 20 * (2.6 - xt), 1e-9) && near(r15.surcharge.x, (xt + 2.6) / 2, 1e-9) && r15.surcharge.tilted,
+    `α = 15°: b_q = b − x_tR = 2.60 − ${xt.toFixed(3)} = ${r15.surcharge.width.toFixed(3)} m, G_q = ${r15.surcharge.G.toFixed(2)} kN/m (statt q·b_R = 30)`));
+    const r0 = at(0);
+    checks.push(check(near(r0.surcharge.width, 1.5, 1e-12) && near(r0.surcharge.G, 30, 1e-12) && near(r0.surcharge.x, 1.85, 1e-12) && !r0.surcharge.tilted, 'α = 0: b_q = b_R, G_q = q·b_R wie bisher'));
+    const rm8 = at(-8);
+    checks.push(check(rm8.surcharge.width > 1.5 && near(rm8.surcharge.width, 2.6 - (1.1 - 4 * Math.tan((8 * Math.PI) / 180)), 1e-9), 'α = −8°: Streifen breiter als b_R'));
+    const tr = r15.geometry.terrainAtWall.right;
+    const soilFrom = Array.isArray(tr) ? tr[0] : tr.x;
+    checks.push(check(near(soilFrom, r15.surcharge.from, 1e-9), `Streifen beginnt am Wandrücken auf Geländehöhe wie der Erdkörper (x ${Number(soilFrom).toFixed(3)})`));
+    checks.push(check(r15.sliding.F < r0.sliding.F, 'α = 15°: weniger haltende Auflast, F_G kleiner'));
+    groups.push({ title: 'Stützmauer: Auflast bei geneigter Wand (Geländestreifen)', checks });
   }
 
   // ---------- Ebene durch das Fersenende gegen eine Handrechnung (eigene Werte) ----------

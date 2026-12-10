@@ -65,6 +65,19 @@ function mappingGroup() {
     const r1 = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 30)], werte: [w('H', 4), w('wall.hW', 400), w('wall.bL', 40), w('wall.keyT', 40), w('wall.keyB', 40), w('betaP', -10), w('pSole', 5)] }));
     checks.push(check(r1.model.wall.keyX === 40 && r1.lost.some((t) => t.includes('Schubnocke') && t.includes('40 cm')) && r1.model.betaP === -10 && r1.model.pSole === 5,
       `Stützmauer: Nocke ohne Lage bei x = b_L, genannt; β_p und p_Sohle übernommen (keyX ${r1.model.wall.keyX})`));
+    // Prüfrunde 5, O1: Mauermasse in Metern → cm, genannt; ohne H gilt dann H = h_W = 4 m
+    const r2 = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 30)], werte: [w('wall.hW', 4), w('wall.bW', 0.4), w('wall.bL', 0.6), w('wall.bR', 1.8), w('wall.hFM', 0.5)] }));
+    checks.push(check(r2.model.wall.hW === 400 && r2.model.wall.bW === 40 && r2.model.wall.bR === 180 && r2.model.wall.hFM === 50 && r2.model.H === 4 && r2.lost.some((t) => t.includes('Metern') && t.includes('400 cm')),
+      `Stützmauer: Masse in m erkannt und in cm umgerechnet (h_W ${r2.model.wall.hW}, H ${r2.model.H}; ${r2.lost.join(' | ')})`));
+    const r3 = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 30)], werte: [w('H', 4), w('wall.hW', 400), w('wall.bW', 15), w('wall.keyT', 15), w('wall.keyB', 10)] }));
+    const r4 = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 30)], werte: [w('H', 4), w('wall.keyT', 15), w('wall.keyB', 10)] }));
+    checks.push(check(r3.model.wall.bW === 15 && r3.model.wall.keyT === 15 && r4.model.wall.keyT === 15 && !r3.lost.concat(r4.lost).some((t) => t.includes('Metern')),
+      'Stützmauer: Masse in cm bleiben (b_W 15 cm mit h_W 400; Nocke 15 cm allein)'));
+    // Prüfrunde 5, O2: φ = 0 ausserhalb des Fundaments → 0.1°, genannt; beim Fundament bleibt 0
+    const s0 = run(answer('boeschung', { layers: [layer('aktiv', 10, 19, 0, 25)], werte: [w('H', 4), w('slope.angle', 30)] }));
+    const f0 = run(answer('fundament', { layers: [layer('aktiv', 10, 19, 0, 25)], werte: [w('footing.b', 2), w('footing.t', 1), w('footing.VG', 300)] }));
+    checks.push(check(s0.model.layers[0].phi === 0.1 && s0.lost.some((t) => t.includes('φ = 0') && t.includes('0.1°')) && !s0.issues.some((i) => i.field && i.field.includes('phi')) && f0.model.layers[0].phi === 0,
+      `φ = 0: Böschung mit 0.1° und genannt, Fundament bleibt 0 (${s0.lost.join(' | ')})`));
   }
 
   // Ruhedruck: passive Schicht fällt weg und wird genannt

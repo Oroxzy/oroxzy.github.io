@@ -225,7 +225,9 @@ function wallEvaluate(model) {
   const failed = wallChecks(r.wall).filter((item) => item.ok === false).map((item) => item.key);
   const G = r.wall.bodies && r.wall.bodies.total ? r.wall.bodies.total.G : NaN;
   const sliding = r.wall.sliding || {};
-  return { ok: failed.length === 0, failed, concrete: G / 25, S: r.wall.tipping ? r.wall.tipping.S : NaN, F: Number.isFinite(sliding.Fgoverning) ? sliding.Fgoverning : sliding.F };
+  const sp = r.wall.soilPressure;
+  const gap = sp && sp.N > 0 && Number.isFinite(sp.e) ? { gaping: !sp.valid || sp.gaping === true, e: sp.e, kern: sp.kern } : { gaping: false };
+  return { ok: failed.length === 0, failed, concrete: G / 25, S: r.wall.tipping ? r.wall.tipping.S : NaN, F: Number.isFinite(sliding.Fgoverning) ? sliding.Fgoverning : sliding.F, ...gap };
 }
 const exampleModel = (id) => sanitizeModel(clone(EXAMPLES.find((e) => e.id === id).model));
 
@@ -259,6 +261,36 @@ function wallGroup() {
   const checks = [];
   const ok = exampleModel('stuetzmauer');
   checks.push(check(suggestWall(ok, wallEvaluate) === null, 'Stützmauer erfüllt: kein Vorschlag'));
+  // Prüfrunde 5, O3: ein langer Sporn erfüllt Kippen und Gleiten, die Sohlfuge klafft dann (e > b/6) – hinten, mit Hinweis
+  {
+    const m = sanitizeModel(clone({ ...ok, H: 4, q: 10, qCategory: 'Q1', alpha: 8, beta: 10, gws: null, delta: '2/3',
+      layers: [{ id: 0, side: 'active', h: 10, gamma: 19, phi: 30, c: 0, ME: 30 }, { id: 1, side: 'passive', h: 3, gamma: 19, phi: 30, c: 0 }],
+      wall: { ...ok.wall, hW: 400, bWtop: 30, bW: 45, bL: 50, bR: 150, hFL: 50, hFM: 50, hFR: 50, crown: 20, crownDrop: 0, pressureOn: 'back', keyT: 0, keyB: 0, keyX: 0, soleAngle: 0 } }));
+    const base = wallEvaluate(m);
+    const sug = suggestWall(m, wallEvaluate);
+    const okOpts = sug ? sug.options.filter((o) => o.ok) : [];
+    const gap = okOpts.filter((o) => o.gaping);
+    const firstGap = okOpts.findIndex((o) => o.gaping);
+    checks.push(check(base && !base.gaping && gap.length >= 1 && gap.every((o) => o.check.e > o.check.kern)
+      && firstGap >= 0 && okOpts.slice(firstGap).every((o) => o.gaping) && okOpts.some((o) => !o.gaping),
+    `Vorschlag mit klaffender Sohlfuge steht hinter den anderen (${okOpts.map((o) => `${o.kind}${o.gaping ? '*' : ''}`).join(', ')})`));
+    const html = suggestBarHtml(wallSuggestItems(sug), { concrete: true });
+    const lis = html.split('<li>').slice(1);
+    const gapLi = lis.filter((li) => li.includes('Sohlfuge klafft') || li.includes('base joint opens'));
+    checks.push(check(gapLi.length === gap.length && gapLi.every((li) => /e = \d+\.\d\d m &gt; b\/6 = \d+\.\d\d m|e = \d+\.\d\d m > b\/6 = \d+\.\d\d m/.test(li)) && !gapLi.some((li) => li.includes('is-accent')),
+      'Knopf nennt „Sohlfuge klafft: e > b/6“ und ist nicht „empfohlen“'));
+  }
+  // Prüfrunde 5, O4: Nocke ohne Schicht vor der Mauer – der Grund steht im Text
+  {
+    const m = clone(ok);
+    m.layers = m.layers.filter((layer) => layer.side !== 'passive');
+    Object.assign(m.wall, { bR: 60 });
+    const sug = suggestWall(sanitizeModel(m), wallEvaluate);
+    const key = sug && sug.options.find((o) => o.kind === 'key');
+    const items = wallSuggestItems(sug);
+    const keyText = items.find((item) => item.kind === 'key' && !item.ok);
+    checks.push(check(!key || key.ok || (key.noPassive && keyText && /keine Schicht|No layer/.test(keyText.text)), `Nocke ohne passive Schicht nennt den Grund (${key ? (key.ok ? 'erfüllt' : keyText && keyText.text) : 'keine Nocke'})`));
+  }
   const cases = [
     ['Gleiten', 'stuetzmauer-boeschung', { bR: 100 }, ['heel', 'toe', 'key']],
     ['Kippen und Gleiten', 'stuetzmauer', { bR: 60, bL: 0 }, ['heel', 'toe']],

@@ -716,12 +716,29 @@ function surchargeStep(ctx, wall) {
   const m = ctx.mid;
   const m3 = ctx.m3;
   const d = ctx.d;
-  let body = note(tx('Die Auflast q wirkt auf dem Gelände über der Ferse, also auf der Breite b_R.', 'The surcharge q acts on the ground above the heel, i.e. on the width b_R.'));
-  const bR = fixed(g.bR, inputDigits([g.bR], m));
-  body += sk('G_q', res(resultTex('G_q', `q \\cdot b_R = ${plainNum(s.q)} \\cdot ${bR}`, s.G, d, 'kN/m', s.q * Number(bR))));
+  let body = '';
   const bL = fixed(g.bL, inputDigits([g.bL], m));
   const bW = fixed(g.bW, inputDigits([g.bW], m));
-  body += sk('G_q', res(resultTex('x_q', `b_L + b_W + \\dfrac{b_R}{2} = ${bL} + ${bW} + \\dfrac{${bR}}{2}`, s.x, m3, 'm', Number(bL) + Number(bW) + Number(bR) / 2)));
+  if (s.tilted && Number.isFinite(s.from) && Number.isFinite(s.to)) {
+    // geneigte Wand (Prüfrunde 5, O1): Streifen vom Wandrücken auf Geländehöhe bis zum Fersenende, wie der Erdkörper
+    body += note(tx('Die Auflast q wirkt auf dem Gelände über der Ferse: vom Wandrücken auf Geländehöhe (x_tR) bis zum Fersenende. Die Wand ist geneigt, darum ist dieser Streifen nicht b_R breit.',
+      'The surcharge q acts on the ground above the heel: from the wall back at ground level (x_tR) to the end of the heel. The wall is inclined, so this strip is not b_R wide.'));
+    const hW = fixed(g.hW, inputDigits([g.hW], m));
+    const a = plainNum(g.alpha);
+    const aT = g.alpha < 0 ? `(${a})^{\\circ}` : `${a}^{\\circ}`;
+    const xt = fixed(s.from, m3);
+    body += sk('G_q', res(resultTex('x_{tR}', `b_L + b_W + h_W \\cdot \\tan \\alpha = ${bL} + ${bW} + ${hW} \\cdot \\tan ${aT}`, s.from, m3, 'm', Number(bL) + Number(bW) + Number(hW) * Math.tan((g.alpha * Math.PI) / 180))));
+    const bT = fixed(s.to, inputDigits([s.to], m));
+    const bq = fixed(s.width, m3);
+    body += sk('G_q', res(resultTex('b_q', `b - x_{tR} = ${bT} - ${xt}`, s.width, m3, 'm', Number(bT) - Number(xt))));
+    body += sk('G_q', res(resultTex('G_q', `q \\cdot b_q = ${plainNum(s.q)} \\cdot ${bq}`, s.G, d, 'kN/m', s.q * Number(bq))));
+    body += sk('G_q', res(resultTex('x_q', `\\dfrac{x_{tR} + b}{2} = \\dfrac{${xt} + ${bT}}{2}`, s.x, m3, 'm', (Number(xt) + Number(bT)) / 2)));
+  } else {
+    body += note(tx('Die Auflast q wirkt auf dem Gelände über der Ferse, also auf der Breite b_R.', 'The surcharge q acts on the ground above the heel, i.e. on the width b_R.'));
+    const bR = fixed(g.bR, inputDigits([g.bR], m));
+    body += sk('G_q', res(resultTex('G_q', `q \\cdot b_R = ${plainNum(s.q)} \\cdot ${bR}`, s.G, d, 'kN/m', s.q * Number(bR))));
+    body += sk('G_q', res(resultTex('x_q', `b_L + b_W + \\dfrac{b_R}{2} = ${bL} + ${bW} + \\dfrac{${bR}}{2}`, s.x, m3, 'm', Number(bL) + Number(bW) + Number(bR) / 2)));
+  }
   body += leverLine(ctx, wall, 'a_q', 'x_q', s.x, s.lever, 'G_q');
   const cat = escapeHtml(s.category || '–');
   if (s.resisting) {

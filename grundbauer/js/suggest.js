@@ -376,6 +376,8 @@ export function gridSearch(v0, step, max, test, { breaks = [], linear = false } 
 export const WALL_STEP = 5; // cm
 export const WALL_KEY_MIN = 20; // cm, kleinste Tiefe einer neuen Schubnocke
 
+const GAPING_PENALTY = 1e6;
+
 export function suggestWall(model, evaluate) {
   if (!model || model.mode !== 'wall' || !model.wall || typeof evaluate !== 'function') return null;
   let base = null;
@@ -391,9 +393,13 @@ export function suggestWall(model, evaluate) {
   const cmMax = LIMITS.cm[1];
   const added = (r) => (r && fin(r.concrete) && fin(base.concrete) ? Math.max(0, r.concrete - base.concrete) : null);
   const options = [];
+  // Klafft die Sohlfuge erst mit der Änderung (e > b/6), kommt die Option nach allen anderen erfüllten und sagt es
+  // (Prüfrunde 5, O3: ein langer Sporn erfüllte Kippen und Gleiten, die Resultierende lag dann ausserhalb des Kerns)
   const push = (option) => {
     const concrete = option.ok ? added(option.check) : null;
-    options.push({ ...option, concrete, cost: option.ok ? (concrete ?? Math.abs(option.value - option.value0) / 100) : Infinity });
+    const gaping = Boolean(option.ok && option.check && option.check.gaping === true && base.gaping !== true);
+    const cost = option.ok ? (gaping ? GAPING_PENALTY : 0) + (concrete ?? Math.abs(option.value - option.value0) / 100) : Infinity;
+    options.push({ ...option, concrete, gaping, cost });
   };
   // Ferse bzw. Sporn länger: bis 3 · h_W (mindestens 1 m mehr)
   const longer = (kind, field, shift) => {
@@ -432,7 +438,9 @@ export function suggestWall(model, evaluate) {
     };
     const max = Math.min(cmMax, t0 + 150);
     const hit = gridSearch(from, WALL_STEP, max, (t) => evaluate(make(t)), { linear: true });
-    if (!hit) push({ kind: 'key', ok: false, value: max, value0: t0, keyB, keyX, patch: null, check: null });
+    // ohne Schicht vor der Mauer gibt es keinen Erdwiderstand, über den die Nocke hält (Prüfrunde 5, O4)
+    const noPassive = !(Array.isArray(model.layers) && model.layers.some((layer) => layer && layer.side === 'passive'));
+    if (!hit) push({ kind: 'key', ok: false, value: max, value0: t0, keyB, keyX, noPassive, patch: null, check: null });
     else push({ kind: 'key', ok: true, value: hit.value, value0: t0, keyB, keyX, patch: { 'wall.keyT': hit.value, 'wall.keyB': keyB, 'wall.keyX': keyX }, check: hit.result });
   }
   options.sort((a, c) => a.cost - c.cost);

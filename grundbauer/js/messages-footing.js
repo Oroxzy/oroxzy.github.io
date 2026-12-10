@@ -38,7 +38,7 @@ const NAMES = {
 };
 const LAYER_FIELDS = {
   h: ['die Mächtigkeit h', 'the thickness h', 'm', 'grösser als 0', 'greater than 0'],
-  gamma: ['die Wichte γ', 'the unit weight γ', 'kN/m³', 'grösser als 0', 'greater than 0'],
+  gamma: ['die Wichte γ', 'the unit weight γ', 'kN/m³', 'zwischen 10 und 30 kN/m³', 'between 10 and 30 kN/m³'],
   phi: ['der Reibungswinkel φ', 'the friction angle φ', '°', 'zwischen 0° und 60°', 'between 0° and 60°'],
   c: ['die Kohäsion c', 'the cohesion c', 'kN/m²', 'grösser/gleich 0', 'greater than or equal to 0'],
   ME: ['der Steifemodul M_E', 'the constrained modulus M_E', 'MN/m²', 'grösser als 0 (oder leer)', 'greater than 0 (or empty)'],

@@ -429,7 +429,7 @@ const concreteFill = (points) => (S
 function areaFill(points, color, { angle = 0, op = 0.22 } = {}) {
   if (!S) return pg(points, { fill: color, op, stroke: color, w: 1.2, cls: 'gb-area' });
   return (S.tint ? pg(points, { fill: color, op: S.tint, cls: 'gb-area gb-tint' }) : '')
-    + pg(points, { fill: lineHatch(`h${angle}`, color, S.gap * 0.8, S.hatchW, angle), stroke: color, w: S.line * 0.8, cls: 'gb-hatched' });
+    + pg(points, { fill: lineHatch(`h${angle}`, color, S.gap * 0.8, S.hatchW, angle), stroke: color, w: S.line * 0.8, cls: 'gb-hatched', style: `--gb-pf:${color}` });
 }
 // Wasser im Boden: in „Schraffur“ und „Tusche“ leicht getönt
 const waterTint = (points) => (S ? pg(points, { fill: P.water, op: S.waterTint, cls: 'gb-water-tint' }) : '');
@@ -801,7 +801,7 @@ function layerSketch(d) {
       if (t < 0 && b < 0) zone = [[mx(axX), ya], [ex(t), ya], [ex(b), yb], [mx(axX), yb]];
       else if (t < 0) { const yc = ya + (-t / (b - t)) * (yb - ya); zone = [[mx(axX), ya], [ex(t), ya], [mx(axX), yc]]; }
       else { const yc = ya + (t / (t - b)) * (yb - ya); zone = [[mx(axX), yc], [ex(b), yb], [mx(axX), yb]]; }
-      body += pg(zone, { fill: lineHatch('zug', P.cohesion, 4, 0.9, 45), stroke: P.cohesion, w: 1, cls: 'gb-area gb-area-cohesion' });
+      body += pg(zone, { fill: lineHatch('zug', P.cohesion, 4, 0.9, 45), stroke: P.cohesion, w: 1, cls: 'gb-area gb-area-cohesion', style: `--gb-pf:${P.cohesion}` });
       if (t < 0 && b > 0) {
         const yc = ya + (-t / (b - t)) * (yb - ya);
         // Druckbeginn: t_0 ab Oberkante, darunter h_Druck (Masskette neben der Achse, Prüfung E2)
@@ -2723,8 +2723,11 @@ function surchargeSketch(d) {
   const base = wallBase(shape, F, { soilOp: 0.5 });
   let body = '';
   blockWall(lab, shape, F);
-  const x1 = num(g.bL) + num(g.bW);
-  const x2 = shape.b;
+  // Streifen über der Ferse: bei geneigter Wand vom Wandrücken auf Geländehöhe (x_tR) bis zum Fersenende (b_q)
+  const tilted = Boolean(s.tilted) && fin(s.from) && fin(s.to);
+  const x1 = tilted ? s.from : num(g.bL) + num(g.bW);
+  const x2 = tilted ? s.to : shape.b;
+  const wName = tilted ? 'b_q' : 'b_R';
   const ty = (x) => shape.terrain.y0 + shape.terrain.slope * (x - shape.terrain.x0);
   // Flächenlast q auf dem Gelände über der Ferse
   const len = 13;
@@ -2751,7 +2754,7 @@ function surchargeSketch(d) {
   const xa = wall.axis && fin(wall.axis.x) ? wall.axis.x : 0;
   let y = Math.max(F.yb, F.yLow) + 16;
   const m3 = Math.max(3, dd);
-  body += dimRow(lab, F.X(x1), F.X(x2), y, [[F.X(x1), F.yb + 2], [F.X(x2), F.yb + 2]], `b_R = ${nf(x2 - x1, m)}`, P.load, size);
+  body += dimRow(lab, F.X(x1), F.X(x2), y, [[F.X(x1), F.yb + 2], [F.X(x2), F.yb + 2]], `${wName} = ${nf(x2 - x1, m)}`, P.load, size);
   y += 15;
   // Hilfslinie von x_q erst unter der Kette von b_R (lief sonst durch deren Zahl)
   body += dimRow(lab, F.X(0), xq, y, [[F.X(0), F.yb + 2]], `x_q = ${nf(s.x, m3)}`, P.load, size);
@@ -2765,7 +2768,7 @@ function surchargeSketch(d) {
   const use = s.resisting
     ? L('ständig, zählt beim Kippen und Gleiten als haltendes Gewicht', 'permanent, counts as a holding weight for overturning and sliding')
     : L('veränderlich, zählt beim Kippen und Gleiten nicht als haltendes Gewicht', 'variable, does not count as a holding weight for overturning and sliding');
-  const aria = `${L('Skizze der Auflast', 'Sketch of the surcharge')}: q = ${ang(s.q)} kN/m² ${L('auf der Breite', 'on the width')} b_R = ${nf(x2 - x1, m)} m ${L('über der Ferse', 'above the heel')}; `
+  const aria = `${L('Skizze der Auflast', 'Sketch of the surcharge')}: q = ${ang(s.q)} kN/m² ${L('auf der Breite', 'on the width')} ${wName} = ${nf(x2 - x1, m)} m ${L('über der Ferse', 'above the heel')}; `
     + `G_q = ${nf(s.G, dd)} kN/m ${L('in der Mitte', 'in the middle')}, x_q = ${nf(s.x, m)} m${Math.abs(xa) > EPS ? `, a_q = ${nf(Math.abs(lever), m)} m` : ''}; ${use}.`;
   const own = body + lab.svg;
   return svgRoot(W, Math.max(yText + 6, lab.bottom + 3), base + axisSvg + skG('G_q', own), aria);
