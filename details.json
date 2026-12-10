@@ -196,6 +196,7 @@
       "Skizze im Massstab mit Schichten, Wand, Grundwasser und Druckflächen – normal, überlagert (aktiv − passiv) oder mit integrierter Kohäsion; bei der Böschung mit Gleitkreis, freier Gleitfläche, Lamellen und Gleitfuge (über die Legende einzeln ein- und ausblendbar) und mit Bermen samt Masskette der Teile, Bermen und Schichten, beim Fundament mit Bruchkörper, Sohldruck und Draufsicht",
       "Drei Stufen im Lösungsweg: Übersicht, Prüfung und Erklärt; „Eigene Lösung prüfen“ verdeckt die Ergebnisse",
       "23 Beispiele von der Kellerwand über die verankerte Spundwand und die Böschung mit Hangwasser, Berme oder weicher Schicht bis zum Fundament auf weichem Ton",
+      "Aufgabe aus Foto: Aufgabenblatt oder Skizze fotografieren, Berechnung, Schichten, Masse und Lasten werden übernommen",
       "Aufgaben als Datei speichern und wieder öffnen (.json oder .erdinator), Link teilen, zuletzt bearbeitete Aufgaben, Rückgängig",
       "Deutsch und Englisch, Dark Mode, Druck und PDF"
     ],
@@ -222,7 +223,7 @@
       "Für die Prüfung üben mit verdeckter Lösung",
       "Varianten schnell durchrechnen, etwa eine andere Einbindetiefe oder Fundamentbreite"
     ],
-    "notes": "Grundbauer ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline.",
+    "notes": "Grundbauer ist eine Lernhilfe und ersetzt keine fachkundige Prüfung. Läuft ohne Installation in jedem aktuellen Browser und lässt sich als App auf Handy oder PC installieren, danach auch offline (ausser Foto-Import).",
     "languages": ["de", "en"],
     "en": {
       "description": "Geotechnics right in the browser: active and passive earth pressure after Coulomb for several layers – with an inclined wall and sloping ground, wall friction, cohesion, groundwater and surcharge –, plus earth pressure at rest. Grundbauer designs sheet pile walls, cantilevered or with a single anchor, with a profile suggestion and a check against hydraulic heave, checks cantilever retaining walls for overturning, sliding, bearing pressure and settlement, checks the stability of slopes – infinite slope, rigid body on a planar slip surface and slip circle by Bishop with a search for the critical circle, optionally also a free slip surface by Spencer –, and calculates bearing pressure, bearing capacity by the extended bearing capacity formula with the maximum load, and settlement for strip and rectangular footings. The sketch shows layers, wall and pressure areas, the slip circle or the failure zone below the footing to scale, and the worked solution appears step by step at three levels. Plus “check your own solution”, 23 examples, saving as a file (.json or .erdinator), share link, German and English, dark mode and printing to PDF. No installation, also on tablet and phone, and usable offline as an app.",
@@ -248,6 +249,7 @@
         "Sketch to scale with layers, wall, groundwater and pressure areas – normal, superimposed (active − passive) or with cohesion integrated; for slopes with slip circle, free slip surface, slices and slip plane (each can be shown or hidden via the legend) and with berms including a dimension chain of the parts, berms and layers, for footings with failure zone, bearing pressure and plan view",
         "Three levels of the worked solution: overview, exam and explained; “check your own solution” hides the results",
         "23 examples from a basement wall, an anchored sheet pile wall and a slope with slope water, a berm or a soft layer to a footing on soft clay",
+        "Task from photo: photograph a worksheet or sketch and the calculation, layers, dimensions and loads are taken over",
         "Save tasks as a file and open them again (.json or .erdinator), share link, recently edited tasks, undo",
         "German and English, dark mode, print and PDF"
       ],
@@ -274,7 +276,7 @@
         "Practise for exams with the solution hidden",
         "Quickly try variants, such as a different embedment or footing width"
       ],
-      "notes": "Grundbauer is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline."
+      "notes": "Grundbauer is a learning aid and does not replace a professional review. Runs without installation in any current browser and can be installed as an app on phone or PC, then also works offline (except photo import)."
     }
   },
   "TrigoBro": {
