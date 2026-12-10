@@ -179,6 +179,39 @@ const partAngleTex = (j) => (j === 0 ? '\\beta' : `\\beta_{${j}}`);
 
 // ---------- Böschung und Boden ----------
 
+// Eingabe als Koten (model.slope.heights 'levels'): Kote der BUK in m ü. M., sonst null. Gerechnet wird mit den Höhen
+// über dem Fuss; der Lösungsweg zeigt, wie sie aus den Koten folgen.
+function toeLevelOf(model) {
+  const s = model && model.slope;
+  return s && s.heights === 'levels' && finite(s.toeLevel) ? s.toeLevel : null;
+}
+// Kote wie im Plan mit zwei Stellen (432.00), feinere Eingaben ungekürzt
+function koteNum(v) {
+  const t = Math.round(v * 1e6) / 1e6;
+  return Math.abs(t * 100 - Math.round(t * 100)) < 1e-6 ? t.toFixed(2) : String(t);
+}
+const BOK = () => L('\\text{BOK}', '\\text{top}');
+const BUK = () => L('\\text{BUK}', '\\text{toe}');
+
+function levelsHtml(ctx, g, toe) {
+  const f = ctx.f;
+  const berms = bermsOf(g);
+  const crest = koteNum(toe + g.H);
+  const foot = koteNum(toe);
+  const list = berms.map((b) => L(`, Berme ${b.nr} auf ${koteNum(toe + b.y)}`, `, berm ${b.nr} at ${koteNum(toe + b.y)}`)).join('');
+  let out = given(tx(
+    `Koten: Böschungsoberkante BOK = ${crest}, Böschungsunterkante BUK = ${foot}${list} (m ü. M.).`,
+    `Levels: top of the slope = ${crest}, toe of the slope = ${foot}${list} (m a.s.l.).`,
+  ));
+  out += note(tx('Gerechnet wird mit Höhen über dem Fuss: Kote minus BUK.', 'The calculation uses heights above the toe: level minus toe level.'));
+  out += res(line('H', `${BOK()} - ${BUK()}`, `${crest} - ${foot}`, f.input(g.H), 'm', Number(crest) - Number(foot), false));
+  berms.forEach((b) => {
+    const at = koteNum(toe + b.y);
+    out += res(line(`z_{${b.nr}}`, `${L('\\text{Kote}', '\\text{level}')}_{${b.nr}} - ${BUK()}`, `${at} - ${foot}`, f.input(b.y), 'm', Number(at) - Number(foot), false));
+  });
+  return out;
+}
+
 function slopeStep(ctx, sl, model) {
   const g = sl.geometry;
   const f = ctx.f;
@@ -190,6 +223,8 @@ function slopeStep(ctx, sl, model) {
     'Die Böschung steigt vom Fuss links zur Krone rechts an. Ihre Neigung β zählt gegen die Waagrechte; oft schreibt man sie als Verhältnis Höhe : Länge = 1 : n.',
     'The slope rises from the toe on the left to the crest on the right. Its inclination β is measured from the horizontal; it is often written as the ratio height : length = 1 : n.',
   ));
+  const toeLevel = toeLevelOf(model);
+  if (toeLevel !== null) body += levelsHtml(ctx, g, toeLevel);
   let n = '';
   if (berms.length) {
     body += bermPartsHtml(ctx, g, model);
@@ -320,7 +355,7 @@ function bermPartsHtml(ctx, g, model) {
   return out;
 }
 
-function soilStep(ctx, sl) {
+function soilStep(ctx, sl, model) {
   const g = sl.geometry;
   const f = ctx.f;
   const S = ctx.S;
@@ -345,6 +380,14 @@ function soilStep(ctx, sl) {
   if (w && w.kind === 'level' && finite(w.depth)) {
     const z = f.input(w.depth);
     const yw = g.H - w.depth;
+    // Eingabe als Koten: Tiefe unter der Krone aus BOK und der Kote des GWS
+    const toeLevel = toeLevelOf(model);
+    if (toeLevel !== null) {
+      const crest = koteNum(toeLevel + g.H);
+      const level = koteNum(toeLevel + yw);
+      body += given(tx(`Grundwasserspiegel auf Kote ${level} (m ü. M.).`, `Groundwater table at level ${level} (m a.s.l.).`));
+      body += res(line(S.zw, `${BOK()} - ${L('\\text{Kote}_{\\text{GWS}}', '\\text{level}_{\\text{GWL}}')}`, `${crest} - ${level}`, z, 'm', Number(crest) - Number(level), false));
+    }
     body += given(tx(`Waagrechter Grundwasserspiegel ${S.zwt} = ${z} m unter der Krone.`, `Horizontal groundwater level ${S.zwt} = ${z} m below the crest.`));
     body += eq(line('y_w', `H - ${S.zw}`, `${f.input(g.H)} - ${z}`, f.len(yw), 'm', Number(f.input(g.H)) - Number(z), false));
     if (yw > EPS) {
@@ -1959,7 +2002,7 @@ export function slopeSolution(model, sl, opts = {}) {
 
     ctx.part = 'slopeGeo';
     slopeStep(ctx, sl, model);
-    soilStep(ctx, sl);
+    soilStep(ctx, sl, model);
     if (ctx.design) designStep(ctx, sl);
     ctx.part = 'slopeInf';
     infiniteStep(ctx, sl);

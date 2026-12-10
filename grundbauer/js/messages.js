@@ -32,6 +32,7 @@ const FIELD_NAMES = {
   gammaGamma: () => 'γ_γ', gammaR: () => 'γ_R', zs: () => 'z_s', netPressure: () => L('Aushubentlastung', 'excavation unloading'),
   method: () => L('Nachweis der Böschung', 'slope check'),
   freeSurface: () => L('Freie Gleitfläche (Spencer)', 'Free slip surface (Spencer)'),
+  heights: () => L('Eingabe der Höhen', 'height input'), toeLevel: () => L('BUK', 'toe level'),
 };
 export function fieldPathText(path) {
   const parts = String(path).split('.');
@@ -62,15 +63,36 @@ const countWord = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const bermNr = (p, word) => (Number.isFinite(p.berm) ? `${word} ${p.berm}: ` : `${word}: `);
 const numIs = (v, unit) => (Number.isFinite(v) ? ` = ${fmt(v)}${unit}` : '');
 const numIn = (v, pre, unit) => (Number.isFinite(v) ? ` (${pre}${fmt(v)}${unit})` : '');
+// Kote wie im Plan mit zwei Stellen (432.00), feinere Eingaben ungekürzt (437.755)
+export const koteText = (v) => {
+  if (!Number.isFinite(v)) return '';
+  const t = Math.round(v * 1e6) / 1e6;
+  return fmt(Math.abs(t * 100 - Math.round(t * 100)) < 1e-6 ? t.toFixed(2) : String(t));
+};
+const koteIn = (v, pre) => (Number.isFinite(v) ? ` (${pre}${koteText(v)})` : '');
+const unitText = (u) => (u === 'm ü. M.' ? L('m ü. M.', 'm a.s.l.') : u ?? '');
 
 // Eingabeprüfung (model.inputIssues) und Öffnen von Datei oder Link
 export const MODEL_MESSAGES = {
-  valueRange: (p) => L(`Wert ausserhalb ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim(), `Value outside ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim()),
-  valueNotNumber: (p) => L(`Keine Zahl – erlaubt ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim(), `Not a number – allowed ${fmt(p.min)} … ${fmt(p.max)} ${p.unit ?? ''}`.trim()),
+  valueRange: (p) => L(`Wert ausserhalb ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim(), `Value outside ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim()),
+  valueNotNumber: (p) => L(`Keine Zahl – erlaubt ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim(), `Not a number – allowed ${fmt(p.min)} … ${fmt(p.max)} ${unitText(p.unit)}`.trim()),
   // Böschung und Fundament haben keine Seiten (sideless)
   noActiveLayer: (p) => (p && p.sideless ? L('Noch keine Bodenschicht.', 'No soil layer yet.') : L('Noch keine Bodenschicht auf der aktiven Seite.', 'No soil layer on the active side yet.')),
-  bermAboveCrest: (p) => L(`${bermNr(p, 'Berme')}muss unter der Krone liegen (z < H${numIs(p.H, ' m')})`, `${bermNr(p, 'Berm')}must lie below the crest (z < H${numIs(p.H, ' m')})`),
-  bermOrder: (p) => L(`${bermNr(p, 'Berme')}muss höher liegen als die Berme darunter${numIn(p.below, 'z > ', ' m')}`, `${bermNr(p, 'Berm')}must lie higher than the berm below${numIn(p.below, 'z > ', ' m')}`),
+  // mit Koten (p.crest, p.belowLevel): die Koten statt z und H
+  bermAboveCrest: (p) => (Number.isFinite(p.crest)
+    ? L(`${bermNr(p, 'Berme')}Kote muss unter der BOK liegen (< ${koteText(p.crest)})`, `${bermNr(p, 'Berm')}level must lie below the top of the slope (< ${koteText(p.crest)})`)
+    : L(`${bermNr(p, 'Berme')}muss unter der Krone liegen (z < H${numIs(p.H, ' m')})`, `${bermNr(p, 'Berm')}must lie below the crest (z < H${numIs(p.H, ' m')})`)),
+  bermOrder: (p) => (Number.isFinite(p.belowLevel)
+    ? L(`${bermNr(p, 'Berme')}Kote muss über der Berme darunter liegen (> ${koteText(p.belowLevel)})`, `${bermNr(p, 'Berm')}level must lie above the berm below (> ${koteText(p.belowLevel)})`)
+    : L(`${bermNr(p, 'Berme')}muss höher liegen als die Berme darunter${numIn(p.below, 'z > ', ' m')}`, `${bermNr(p, 'Berm')}must lie higher than the berm below${numIn(p.below, 'z > ', ' m')}`)),
+  bermBelowToe: (p) => L(`${bermNr(p, 'Berme')}Kote muss über der BUK liegen${koteIn(p.toe, '> ')}`, `${bermNr(p, 'Berm')}level must lie above the toe of the slope${koteIn(p.toe, '> ')}`),
+  // Böschung mit Koten: H = BOK − BUK (Zahlen nur, wenn vorhanden)
+  slopeCrestLevel: (p) => (Number.isFinite(p.H) && p.H < p.min
+    ? L(`BOK muss über der BUK liegen (BOK − BUK = ${fmt(p.H)} m)`, `The top of the slope must lie above its toe (top − toe = ${fmt(p.H)} m)`)
+    : L(`Böschungshöhe BOK − BUK${numIs(p.H, ' m')}: erlaubt ${fmt(p.min)} … ${fmt(p.max)} m`, `Slope height top − toe${numIs(p.H, ' m')}: allowed ${fmt(p.min)} … ${fmt(p.max)} m`)),
+  slopeGwsLevel: (p) => (Number.isFinite(p.gws) && p.gws < 0
+    ? L(`Kote GWS muss unter der BOK liegen${koteIn(p.crest, '≤ ')}`, `Groundwater level must lie below the top of the slope${koteIn(p.crest, '≤ ')}`)
+    : L(`GWS höchstens ${fmt(p.max)} m unter der BOK`, `Groundwater at most ${fmt(p.max)} m below the top of the slope`)),
   fileValuesReplaced: (p) => {
     const list = (Array.isArray(p.fields) ? p.fields : []).map(fieldPathText);
     const shown = [...new Set(list)];

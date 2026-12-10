@@ -95,6 +95,12 @@
 //     freeSurface: false,     Umschalter „Freie Gleitfläche (Spencer)“: true = zusätzlich frei geformte Gleitflächen
 //                             suchen und nach Spencer bewerten; massgebend ist dann das kleinere F von Kreis und Fläche.
 //                             Fehlt in älteren Ständen: false (nur Bishop wie Kap. 9).
+//     heights: 'relative',    Eingabe der Höhen: 'relative' (H und z über dem Fuss, GWS unter der Krone) | 'levels' (Koten
+//                             in m ü. M.: Böschungsoberkante BOK, -unterkante BUK, Bermen, waagrechter GWS). Gerechnet
+//                             wird immer mit H, z und gws; Kote = toeLevel + Höhe über dem Fuss. Fehlt in älteren
+//                             Ständen: 'relative'.
+//     toeLevel: 0,            Kote der Böschungsunterkante BUK [m ü. M.], −500 … 9000; zählt nur mit heights 'levels'.
+//                             Fehlt in älteren Ständen: 0.
 //   },
 //   footing: {                Fundament (nur Modus footing)
 //     shape: 'rect',          'strip' (Streifen, Lasten je m) | 'rect' (Einzelfundament b × l)
@@ -117,6 +123,8 @@ export const MODES = ['earth', 'atRest', 'sheetPile', 'wall', 'slope', 'footing'
 export const SLOPE_WATER = ['level', 'parallel'];
 // Nachweis der Böschung: Kap. 9 mit charakteristischen Werten (Standard) oder mit Bemessungswerten nach SIA 267
 export const SLOPE_METHODS = ['char', 'sia267'];
+// Eingabe der Höhen der Böschung: über dem Fuss (Standard) oder als Koten in m ü. M.
+export const SLOPE_HEIGHTS = ['relative', 'levels'];
 export const FOOTING_SHAPES = ['strip', 'rect'];
 export const DELTA_RATIOS = ['0', '1/3', '2/3'];
 export const Q_CATEGORIES = ['G', 'GE', 'Q1', 'Q2'];
@@ -149,6 +157,8 @@ export const LIMITS = {
   slopeAngle: [5, 85], Freq: [0.5, 5], qDist: [0, 1000], qWidth: [0.01, 1000],
   // Bermen: höchstens 3, Höhe über dem Fuss und Breite wie Schichtdicken (0.01 … 100 m)
   berms: 3, bermZ: [0.01, 100], bermB: [0.01, 100],
+  // Koten der Böschung (m ü. M.): vom Toten Meer bis über die höchsten Gipfel
+  level: [-500, 9000],
   // Eigener Gleitkreis: Mittelpunkt ±1 km wie die Auflast, Radius 0.01 m … 1 km
   ownXY: [-1000, 1000], ownR: [0.01, 1000],
   // Fundament (gleich wie FOOTING_LIMITS in footing.js): φ darf 0 sein (undrainiert), Neigungen 0 … 30° wie die
@@ -206,7 +216,7 @@ export function defaultSheetPile() {
 }
 
 export function defaultSlope() {
-  return { angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, berms: [], method: 'char', ownCircle: null, freeSurface: false };
+  return { angle: 33.7, qDist: 0, qWidth: null, water: 'level', Freq: 1.3, berms: [], method: 'char', ownCircle: null, freeSurface: false, heights: 'relative', toeLevel: 0 };
 }
 
 export function defaultFooting() {
@@ -397,6 +407,9 @@ export function sanitizeModel(raw, report = null) {
     ownCircle: null,
     // Freie Gleitfläche (Spencer); fehlt in älteren Ständen: aus, kein Wahrheitswert → aus (gemeldet)
     freeSurface: flag(sl.freeSurface, false, 'slope.freeSurface'),
+    // Höhen als Koten; fehlt in älteren Ständen: Höhen über dem Fuss, BUK 0
+    heights: choose(sl.heights, SLOPE_HEIGHTS, 'relative', 'slope.heights'),
+    toeLevel: read(sl.toeLevel, 0, 'slope.toeLevel'),
   };
   // Eigener Gleitkreis: null bzw. fehlend = aus; kein Objekt oder ein Objekt ohne x, y und R ist Unsinn → aus (gemeldet).
   // Ein Objekt mit Angaben bleibt; unlesbare Zahlen werden null (gemeldet) und meldet dann inputIssues am Feld.
@@ -477,10 +490,14 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
     if (!outside(value, limits)) return;
     add(Number.isFinite(value) ? 'valueRange' : 'valueNotNumber', field, { min: limits[0], max: limits[1], unit }, id);
   };
+  // Böschung mit Koten: H, z und der waagrechte GWS kommen aus den Koten (BOK, BUK, Berme, GWS) – die Meldungen dazu
+  // stehen unten im Block der Böschung und nennen die Koten
+  const levels = model.mode === 'slope' && !!model.slope && model.slope.heights === 'levels';
+  const gwsLevel = levels && model.slope.water === 'level';
   // H zählt im Modus Fundament nicht (das Feld ist dort ausgeblendet; ein alter Wert darf nichts sperren)
-  if (model.mode !== 'footing') range(model.H, LIMITS.H, 'H', 'm');
+  if (model.mode !== 'footing' && !levels) range(model.H, LIMITS.H, 'H', 'm');
   range(model.q, LIMITS.q, 'q', 'kN/m²');
-  if (model.gws !== null) range(model.gws, LIMITS.depth, 'gws', 'm');
+  if (model.gws !== null && !gwsLevel) range(model.gws, LIMITS.depth, 'gws', 'm');
   // Böschung: nur Höhe, Auflast, Wasser, aktive Schichten und die eigenen Felder – Wand, passive Seite und Bauteile
   // sind ausgeblendet und zählen nicht (ein alter ungültiger Wert darin darf nichts melden)
   if (model.mode === 'slope') {
@@ -497,14 +514,36 @@ export function inputIssues(model, { coefFromTable = false } = {}) {
     if (!blank(s.qWidth)) range(s.qWidth, LIMITS.qWidth, 'slope.qWidth', 'm');
     // F_erf zählt nur im Nachweis nach Kap. 9; mit Bemessungswerten (SIA 267) gilt fest 1.0 und das Feld ist grau
     if (s.method !== 'sia267') range(s.Freq, LIMITS.Freq, 'slope.Freq', '');
-    // Bermen: Höhe innerhalb der Böschung und von unten nach oben, Breite, Neigung darüber (leer = wie β)
+    // Koten: BUK im Bereich; BOK über der BUK (H = BOK − BUK im Bereich von H); GWS unter der BOK. Ohne gültige BUK
+    // meldet nur die BUK (die übrigen Koten hängen an ihr).
+    const toe = levels ? s.toeLevel : NaN;
+    const toeOk = Number.isFinite(toe);
+    const kote = (h) => Math.round((toe + h) * 1e6) / 1e6;
+    const levelLimits = { min: LIMITS.level[0], max: LIMITS.level[1], unit: 'm ü. M.' };
+    if (levels) {
+      range(toe, LIMITS.level, 'slope.toeLevel', 'm ü. M.');
+      if (!Number.isFinite(model.H)) add('valueNotNumber', 'H', levelLimits);
+      else if (toeOk && outside(model.H, LIMITS.H)) add('slopeCrestLevel', 'H', { H: model.H, min: LIMITS.H[0], max: LIMITS.H[1] });
+      if (gwsLevel && model.gws !== null) {
+        if (!Number.isFinite(model.gws)) add('valueNotNumber', 'gws', levelLimits);
+        else if (toeOk && Number.isFinite(model.H) && outside(model.gws, LIMITS.depth)) add('slopeGwsLevel', 'gws', { crest: kote(model.H), gws: model.gws, max: LIMITS.depth[1] });
+      }
+    }
+    // Bermen: Höhe innerhalb der Böschung und von unten nach oben, Breite, Neigung darüber (leer = wie β); mit Koten
+    // nennen die Meldungen die Koten statt z
     let below = 0;
     (Array.isArray(s.berms) ? s.berms : []).forEach((berm, i) => {
       const at = `slope.berms.${i}`;
       const params = { berm: i + 1 };
-      if (outside(berm.z, LIMITS.bermZ)) range(berm.z, LIMITS.bermZ, `${at}.z`, 'm');
-      else if (Number.isFinite(model.H) && !(berm.z < model.H)) add('bermAboveCrest', `${at}.z`, { ...params, H: model.H });
-      else if (Number.isFinite(below) && !(berm.z > below)) add('bermOrder', `${at}.z`, { ...params, below });
+      const named = levels && toeOk;
+      if (levels && !Number.isFinite(berm.z)) add('valueNotNumber', `${at}.z`, levelLimits);
+      else if (levels && !toeOk) {
+        // ohne gültige BUK keine Lage der Berme: es meldet die BUK
+      } else if (named && berm.z < LIMITS.bermZ[0]) add('bermBelowToe', `${at}.z`, { ...params, toe: kote(0) });
+      else if (!levels && outside(berm.z, LIMITS.bermZ)) range(berm.z, LIMITS.bermZ, `${at}.z`, 'm');
+      else if (Number.isFinite(model.H) && !(berm.z < model.H)) add('bermAboveCrest', `${at}.z`, { ...params, H: model.H, ...(named ? { crest: kote(model.H) } : {}) });
+      else if (berm.z > LIMITS.bermZ[1]) range(berm.z, LIMITS.bermZ, `${at}.z`, 'm');
+      else if (Number.isFinite(below) && !(berm.z > below)) add('bermOrder', `${at}.z`, { ...params, below, ...(named ? { belowLevel: kote(below) } : {}) });
       below = Number.isFinite(berm.z) ? berm.z : NaN;
       range(berm.b, LIMITS.bermB, `${at}.b`, 'm');
       if (!blank(berm.angle)) range(berm.angle, LIMITS.slopeAngle, `${at}.angle`, '°');

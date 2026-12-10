@@ -1,7 +1,9 @@
 // Skizze der Böschung (Modus „Böschung“) als SVG-String – ohne DOM, in Node testbar.
 //
 // drawSlopeFigure(model, sl, view) → { svg, frame }
-//   model  Datenmodell (model.js, mode 'slope'); gelesen wird nur model.slope.qWidth (Auflast ohne Breite)
+//   model  Datenmodell (model.js, mode 'slope'); gelesen werden nur model.slope.qWidth (Auflast ohne Breite) und für die
+//          Koten model.slope.heights / toeLevel: Mit heights 'levels' stehen BOK, BUK und die Bermen als Kote im Bild
+//          (offenes Dreieck auf dem Gelände, Zahl daneben), der waagrechte GWS mit seiner Kote („GWS 436.25“)
 //   sl     Ergebnis von computeSlope (js/slope.js, Schema docs/web/schema-boeschung.md). Gelände, Schichten, Wasser und
 //          Auflast kommen immer aus sl.geometry – auch wenn sl.ok false ist (dann ohne Gleitkreis). Ohne geometry gibt
 //          die Funktion { svg: '' } zurück; app.js zeigt dann die vorläufige Skizze (fallbackSlopeFigure).
@@ -337,6 +339,13 @@ function build(model, sl, geo, view, width) {
   const into = (list, group) => (group && hidden.has(group) ? trash : list);
 
   const { H, toe, crest } = geo;
+  // Eingabe als Koten (model.slope.heights 'levels'): Kote = BUK + Höhe über dem Fuss, wie im Plan mit zwei Stellen
+  const toeLevel = model && model.slope && typeof model.slope === 'object' ? model.slope.toeLevel : null;
+  const levelsOn = !!model && !!model.slope && model.slope.heights === 'levels' && fin(toeLevel);
+  const koteOf = (y) => {
+    const t = Math.round((toeLevel + y - toe.y) * 1e6) / 1e6;
+    return (Math.abs(t * 100 - Math.round(t * 100)) < 1e-6 ? t.toFixed(2) : String(t)).replace('-', '−');
+  };
   // Böschungsteile von unten nach oben (ohne Bermen einer vom Fuss bis zur Kante) und Bermen
   const slopeParts = geo.parts || [{ nr: 1, x0: toe.x, y0: toe.y, x1: crest.x, y1: crest.y, beta: geo.beta, n: geo.n }];
   const berms = geo.parts ? geo.berms : [];
@@ -755,7 +764,8 @@ function build(model, sl, geo, view, width) {
   const rB = narrow ? 28 : 38; // Winkelbogen β am Fuss
   const rT = rB + (narrow ? 18 : 24); // Winkelbogen θ
   mid.push(`<polyline class="gb-terrain" points="${ptsText(groundPts)}" fill="none" stroke="${P.layerLine}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`);
-  hard.push(...segsOf(groundPts));
+  const groundSegs = segsOf(groundPts);
+  hard.push(...groundSegs);
   if (tb) {
     // Erdkamm: kurze Schrägstriche in Dreiergruppen unter der Geländelinie (wie figure.js); an der Böschung erst
     // hinter den Winkelbögen am Fuss (auch am Fuss jedes Teils über einer Berme)
@@ -1542,7 +1552,9 @@ function build(model, sl, geo, view, width) {
 
   // ------------------------------------------------------------ Wasser: Zeichen ▽ und Name
   if (water) {
-    const name = water.kind === 'parallel' ? L('Hangwasser', 'slope water') : L('GWS', 'GWL');
+    // mit Koten (siehe Kopf) steht beim waagrechten GWS seine Kote: „GWS 436.25“
+    const gwsKote = levelsOn && water.kind === 'level' && fin(water.depth) ? ` ${koteOf(H - water.depth)}` : '';
+    const name = water.kind === 'parallel' ? L('Hangwasser', 'slope water') : L('GWS', 'GWL') + gwsKote;
     if (waterSegs.length) {
       const cands = [];
       let rank = 0;
@@ -1576,10 +1588,64 @@ function build(model, sl, geo, view, width) {
         if (!textFree(best) || !put(best, esc(name), { size: fsS, color: P.water, cls: 'gb-water-text', weight: 600 })) inKey.water = name;
       } else inKey.water = name;
     } else if (water.kind === 'level' && fin(water.depth) && H - water.depth < wy0) {
-      notes.push(L(`GWS ${fixed(water.depth, 2)} m unter der Krone (unter dem Ausschnitt)`, `GWL ${fixed(water.depth, 2)} m below the crest (below the view)`));
+      notes.push(gwsKote
+        ? L(`GWS auf Kote${gwsKote} (unter dem Ausschnitt)`, `GWL at level${gwsKote} (below the view)`)
+        : L(`GWS ${fixed(water.depth, 2)} m unter der Krone (unter dem Ausschnitt)`, `GWL ${fixed(water.depth, 2)} m below the crest (below the view)`));
     } else {
       notes.push(L('Wasser bis OK Gelände', 'water up to ground level'));
     }
+  }
+
+  // ------------------------------------------------------------ Koten (Eingabe als Koten, siehe Kopf)
+  // Wie im Plan: offenes Dreieck mit der Spitze auf dem Gelände, die Kote daneben über der Linie – BOK auf der Krone
+  // (nahe der Kante), BUK im Vorland (nahe dem Fuss), je Berme auf ihrer Fläche. Das Dreieck sitzt auf der
+  // Geländelinie: für das Dreieck zählen nur die übrigen harten Linien. Ist dort kein Platz (Lastpfeile, Masse,
+  // Gleitkörper, schmales Bild), sitzt die Kote von BOK bzw. Berme auf der waagrechten Hilfslinie ihres Höhenmasses
+  // links über dem Vorland; sonst steht sie in den Hinweisen.
+  if (levelsOn) {
+    const run = (xa, xb, from, rank = 0) => ({ pa: Math.max(xa, left) + 9, pb: Math.min(xb, right) - 9, from, rank });
+    const spots = [
+      { name: L('BOK', 'top'), y: crest.y, runs: [run(X(crest.x), X(wx1), 'a'), run(left, X(crest.x) - 12, 'a', 200)] },
+      ...berms.map((bm) => ({ name: L(`Berme ${bm.nr}`, `berm ${bm.nr}`), y: bm.y, runs: [run(X(bm.xL), X(bm.xR), 'mid'), run(left, X(bm.xL) - 12, 'a', 200)] })),
+      { name: L('BUK', 'toe'), y: toe.y, runs: [run(X(wx0), X(toe.x), 'b')] },
+    ];
+    const dry = hard.filter((seg) => !groundSegs.includes(seg));
+    const missing = [];
+    for (const sp of spots) {
+      const text = koteOf(sp.y);
+      const yg = Y(sp.y);
+      // die Zahl neben dem Dreieck über der Linie (zuerst auf der Seite weg vom Böschungsfuss bzw. von der Kante), wenn
+      // dort Lastpfeile, Masse oder der Gleitkörper stehen, unter der Linie (im Boden mit Schild)
+      const cands = [];
+      for (const { pa, pb, from, rank } of sp.runs) {
+        const xs = [];
+        for (let xg = pa; xg <= pb + 1e-9; xg += 6) xs.push(xg);
+        if (from === 'b') xs.reverse();
+        if (from === 'mid') xs.sort((u, v) => Math.abs(u - (pa + pb) / 2) - Math.abs(v - (pa + pb) / 2));
+        xs.forEach((xg, i) => {
+          for (const right2 of [true, false]) {
+            for (const below of [false, true]) {
+              const ty = below ? yg + fsS + 2 : yg - 6;
+              const t = right2 ? cand(xg + 7, ty, text, fsS, 'start') : cand(xg - 7, ty, text, fsS, 'end');
+              cands.push({ ...t, xg, yg, mark: { x0: xg - 5, y0: yg - 8, x1: xg + 5, y1: yg - 0.5 }, rank: rank + i + (right2 === (from !== 'b') ? 0 : 4) + (below ? 12 : 0) });
+            }
+          }
+        });
+      }
+      cands.sort((u, v) => u.rank - v.rank);
+      const markFree = (c) => placer.cost(c.mark) === 0 && hitCount(dry, c.mark) === 0;
+      const textFree = (c) => placer.cost(c.box) === 0 && hitCount(hard, c.box) === 0;
+      const best = cands.find((c) => markFree(c) && textFree(c) && hitCount(soft, c.box) === 0) || cands.find((c) => markFree(c) && textFree(c));
+      if (!best) {
+        missing.push(`${sp.name} ${text}`);
+        continue;
+      }
+      const { xg } = best;
+      marks.push(`<path class="gb-level-mark" d="M${r1(xg - 4.5)},${r1(yg - 7.5)}h9l-4.5,7.5z" fill="${P.paper}" stroke="${P.ink}" stroke-width="1" stroke-linejoin="round"/>`);
+      placer.add(best.mark.x0, best.mark.y0, best.mark.x1, best.mark.y1);
+      if (!put(best, esc(text), { size: fsS, color: P.ink, cls: 'gb-level-text' })) missing.push(`${sp.name} ${text}`);
+    }
+    if (missing.length) notes.push(L(`Koten: ${missing.join(' · ')}`, `Levels: ${missing.join(' · ')}`));
   }
 
   // ------------------------------------------------------------ Schichtbeschriftung (γ, φ, c)

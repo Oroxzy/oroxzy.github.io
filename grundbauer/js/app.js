@@ -2101,6 +2101,9 @@ export function fallbackSlopeFigure(model, { style = null } = {}) {
   let z = 0;
   const bands = [];
   act.forEach((layer, index) => {
+    // Schichten unter dem Bildrand fallen weg: Mit kleinem H (z. B. BOK unter der BUK beim Eintippen der Koten, H dann
+    // 0.1) lagen sie tiefer als der Ausschnitt, und das Rechteck bekam eine negative Höhe (Fehler in der Konsole)
+    if (z >= H - yMin) return;
     const z1 = index === act.length - 1 ? H - yMin : z + layer.h;
     bands.push(`<rect class="gb-fig-layer" x="${X(xMin)}" y="${Y(H - z)}" width="${((xMax - xMin) * s).toFixed(1)}" height="${((Math.min(z1, H - yMin) - z) * s).toFixed(1)}" style="fill: var(--gb-layer-${layerColorIndex(model, layer.id)})"/>`);
     z += layer.h;
@@ -2431,7 +2434,9 @@ function initialModel() {
 
 // ---------- Eingabetabellen
 
-const formRow = (sym, desc, control, { path = '', tip = '' } = {}) => `<tr data-row="${path}"${tip ? ` title="${esc(tip)}"` : ''}><td class="gb-sym">${sym}</td><td class="gb-desc">${esc(desc)}</td><td class="gb-val">${control}</td></tr>`;
+// cls: Klasse der Zeile (Böschung: 'gb-in' = eingerückt unter einem Zwischentitel); hint: { id, text } – gerechneter
+// Wert hinter der Beschreibung („· H = 5.75 m“, leer ohne Wert), den syncSlopeFields beim Tippen nachführt
+const formRow = (sym, desc, control, { path = '', tip = '', cls = '', hint = null } = {}) => `<tr data-row="${path}"${cls ? ` class="${cls}"` : ''}${tip ? ` title="${esc(tip)}"` : ''}><td class="gb-sym">${sym}</td><td class="gb-desc">${esc(desc)}${hint ? ` <span class="gb-calc" id="${hint.id}">${esc(hint.text)}</span>` : ''}</td><td class="gb-val">${control}</td></tr>`;
 
 // kind: 'num' (Pflicht, leer = Fehler), 'numzero' (leer = 0), 'numnull' (leer = keine Angabe)
 // model: Modell, aus dem der Wert kommt (Standard: das offene; für Tests ein eigenes)
@@ -2478,44 +2483,136 @@ export const slopeWideRow = (sym, control, path = '') => `<tr data-row="${path}"
 // Text des Winkelfelds zum Modell: ohne gültigen Winkel leer (nicht der Wert von vorhin, wenn 1 : n ungültig wird)
 export const slopeAngleText = (angle) => (Number.isFinite(angle) ? plain(angle) : '');
 
+// ---------- Böschung mit Koten (slope.heights 'levels'): Kote = BUK + Höhe über dem Fuss
+// Gerechnet wird weiter mit H, z und gws; die Kotenfelder schreiben diese Werte. Jedes Feld ändert nur, was zu ihm
+// gehört – alle anderen gezeigten Koten bleiben stehen, in welcher Reihenfolge man sie auch eintippt:
+//   BOK   → H = BOK − BUK (der waagrechte GWS behält seine Kote: gws wächst mit H)
+//   BUK   → BUK, dazu H und alle z (BOK und Bermen behalten ihre Koten)
+//   Berme → z = Kote − BUK;  GWS → gws = BOK − Kote (leer = kein Grundwasser)
+// anchor: BUK, auf die sich H und z beziehen, solange das Feld BUK leer oder ungültig ist (die letzte gültige)
+const round6 = (v) => Math.round(v * 1e6) / 1e6;
+export const slopeLevelsOn = (model) => !!model && model.mode === 'slope' && !!model.slope && model.slope.heights === 'levels';
+export const slopeToeBase = (model, anchor = NaN) => (Number.isFinite(model.slope.toeLevel) ? model.slope.toeLevel : anchor);
+// Kote im Feld: wie im Plan mit zwei Stellen (432.00), feinere Eingaben ungekürzt; ohne Wert leer
+export const slopeLevelShown = (v) => {
+  if (!Number.isFinite(v)) return '';
+  const t = round6(v);
+  return Math.abs(t * 100 - Math.round(t * 100)) < 1e-6 ? t.toFixed(2) : String(t);
+};
+// Koten zum Modell: BOK, BUK, Bermen (über dem Fuss) und waagrechter GWS (null = keiner, NaN = ohne Lage)
+export function slopeLevels(model, anchor = NaN) {
+  const toe = slopeToeBase(model, anchor);
+  const at = (h) => (Number.isFinite(toe) && Number.isFinite(h) ? round6(toe + h) : NaN);
+  const berms = Array.isArray(model.slope.berms) ? model.slope.berms : [];
+  return {
+    toe,
+    crest: at(model.H),
+    berms: berms.map((b) => at(b && b.z)),
+    gws: model.gws === null ? null : at(model.H - model.gws),
+  };
+}
+export function applySlopeLevel(model, which, value, { index = 0, anchor = NaN } = {}) {
+  const sl = model.slope;
+  const base = slopeToeBase(model, anchor);
+  const ok = Number.isFinite(value);
+  if (which === 'toe') {
+    sl.toeLevel = ok ? value : NaN;
+    if (!ok || !Number.isFinite(base)) return;
+    const shift = base - value;
+    if (Number.isFinite(model.H)) model.H = round6(model.H + shift);
+    for (const b of sl.berms) if (b && Number.isFinite(b.z)) b.z = round6(b.z + shift);
+  } else if (which === 'crest') {
+    const before = model.H;
+    model.H = ok && Number.isFinite(base) ? round6(value - base) : NaN;
+    if (sl.water === 'level' && Number.isFinite(model.gws) && Number.isFinite(before) && Number.isFinite(model.H)) model.gws = round6(model.gws + model.H - before);
+  } else if (which === 'berm') {
+    const b = sl.berms[index];
+    if (b) b.z = ok && Number.isFinite(base) ? round6(value - base) : NaN;
+  } else if (which === 'gws') {
+    model.gws = value === null ? null : ok && Number.isFinite(base) && Number.isFinite(model.H) ? round6(base + model.H - value) : NaN;
+  }
+}
+const LEVEL_KINDS = { lvcrest: 'crest', lvtoe: 'toe', lvberm: 'berm', lvgws: 'gws' };
+let slopeToeAnchor = 0;
+// gerechnete Werte hinter den Kotenfeldern („· H = 5.75 m“, „· 2.75 m über dem Fuss“, „· 1.50 m unter der Krone“)
+const slopeHint = {
+  H: (m) => (Number.isFinite(m.H) ? `· H = ${fixed(m.H, 2)} m` : ''),
+  z: (z) => (Number.isFinite(z) ? L(`· ${fixed(z, 2)} m über dem Fuss`, `· ${fixed(z, 2)} m above the toe`) : ''),
+  gws: (m) => (Number.isFinite(m.gws) ? L(`· ${fixed(m.gws, 2)} m unter der Krone`, `· ${fixed(m.gws, 2)} m below the crest`) : ''),
+};
+const LEVEL_UNIT = () => L('m ü. M.', 'm a.s.l.');
+// Feld einer Kote; data-unit m: „437.75 m“ gilt
+const levelInput = (path, kind, value, desc, { placeholder = '', id = '' } = {}) => `<label class="cell gb-level"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="${path}" data-kind="${kind}" data-unit="m"${id ? ` id="${id}"` : ''} value="${esc(slopeLevelShown(value))}" placeholder="${esc(placeholder)}" aria-label="${esc(`${desc} (${LEVEL_UNIT()})`)}"><span>${esc(LEVEL_UNIT())}</span></label>`;
+// Zwischentitel einer Gruppe (Teil, Berme) in der Karte „Allgemein“ der Böschung
+const groupRow = (text) => `<tr class="gb-grp"><td colspan="3">${esc(text)}</td></tr>`;
+
 function renderSlopeGeneral() {
   const m = state.model;
   const sl = m.slope;
   const rows = [];
-  let desc = L('Böschungshöhe: Krone über dem Fuss', 'Slope height: crest above the toe');
-  rows.push(formRow('H', desc, numInput('H', 'm', desc), { path: 'H' }));
+  const levels = sl.heights === 'levels';
+  if (Number.isFinite(sl.toeLevel)) slopeToeAnchor = sl.toeLevel;
+  const lv = slopeLevels(m, slopeToeAnchor);
+  // Höhen: über dem Fuss (H, z) oder als Koten (BOK, BUK, Bermen, GWS)
+  let desc = L('Eingabe der Höhen', 'Height input');
+  rows.push(slopeWideRow(esc(L('Höhen', 'Heights')), selectInput('slope.heights', desc, [['relative', L('über dem Fuss (H, z)', 'above the toe (H, z)')], ['levels', L('als Koten (m ü. M.)', 'as levels (m a.s.l.)')]]), 'slope.heights'));
+  if (levels) {
+    desc = L('Kote Böschungsoberkante (Krone)', 'Level of the top of the slope (crest)');
+    rows.push(formRow(esc(L('BOK', 'Top')), desc, levelInput('H', 'lvcrest', lv.crest, desc, { id: 'slopeLvCrest' }), { path: 'H' }));
+    desc = L('Kote Böschungsunterkante (Fuss)', 'Level of the toe of the slope');
+    rows.push(formRow(esc(L('BUK', 'Toe')), desc, levelInput('slope.toeLevel', 'lvtoe', lv.toe, desc, { id: 'slopeLvToe' }), { path: 'slope.toeLevel', hint: { id: 'slopeHintH', text: slopeHint.H(m) } }));
+  } else {
+    desc = L('Böschungshöhe: Krone über dem Fuss', 'Slope height: crest above the toe');
+    rows.push(formRow('H', desc, numInput('H', 'm', desc), { path: 'H' }));
+  }
   const berms = Array.isArray(sl.berms) ? sl.berms : [];
-  desc = berms.length
-    ? L('Neigung des untersten Teils (Fuss bis Berme 1)', 'Inclination of the lowest part (toe to berm 1)')
-    : L('Neigung gegen die Waagrechte', 'Inclination from the horizontal');
+  // Bermen: Anzahl wählen; je Berme Höhe über dem Fuss bzw. Kote, Breite und Neigung des Teils darüber (leer = wie β)
+  desc = L('Bermen: waagrechte Absätze in der Böschung', 'Berms: horizontal steps in the slope');
+  const countOptions = [0, 1, 2, 3].map((n) => `<option value="${n}"${n === berms.length ? ' selected' : ''}>${esc(n === 0 ? L('keine Berme', 'no berm') : n === 1 ? L('1 Berme', '1 berm') : L(`${n} Bermen`, `${n} berms`))}</option>`).join('');
+  rows.push(slopeWideRow(esc(L('Bermen', 'Berms')), `<select data-path="slope.berms" data-kind="bermcount" aria-label="${esc(desc)}">${countOptions}</select>`, 'slope.berms'));
+  // Teile der Böschung: Neigung als Winkel, als 1 : n oder als waagrechte Länge l (sie schreibt die Neigung des Teils).
+  // Mit Bermen steht jeder Teil und jede Berme eingerückt unter einem Zwischentitel, vom Fuss nach oben wie die
+  // Masskette der Skizze und der Lösungsweg (Teil 1 = Fuss bis Berme 1).
+  const cls = berms.length ? 'gb-in' : '';
   const ratioDesc = L('Neigung als Verhältnis Höhe : Länge = 1 : n', 'Inclination as ratio height : length = 1 : n');
-  const ratio = `<label class="cell gb-ratio"><span class="gb-ratio-pre">1 :</span><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="slope.angle" data-kind="ratio" id="slopeRatio" value="${esc(ratioShown(sl.angle))}" aria-label="${esc(ratioDesc)}"></label>`;
-  rows.push(formRow('β', `${desc} · ${L('oder als 1 : n', 'or as 1 : n')}`, `<div class="gb-pair">${numInput('slope.angle', '°', desc)}${ratio}</div>`, { path: 'slope.angle' }));
-  // mit Bermen je Teil auch die waagrechte Länge l (statt Winkel oder 1 : n): sie schreibt die Neigung des Teils
   const lengthInput = (path, kind, j, d, placeholder = '') => {
     const angle = getPath(m, path);
     return `<label class="cell"><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="${path}" data-kind="${kind}" data-part="${j}" id="slopeLen${j}" value="${esc(slopeLengthShown(angle, slopePartHeight(m, j)))}" placeholder="${esc(placeholder)}" aria-label="${esc(`${d} (m)`)}"><span>m</span></label>`;
   };
-  if (berms.length) {
-    desc = L('Waagrechte Länge des untersten Teils (Fuss bis Berme 1)', 'Horizontal length of the lowest part (toe to berm 1)');
-    rows.push(formRow('l', `${desc} · ${L('statt der Neigung', 'instead of the inclination')}`, lengthInput('slope.angle', 'partlen', 0, desc), { path: 'slope.angle' }));
-  }
-  // Bermen: Anzahl wählen; je Berme Höhe über dem Fuss, Breite und Neigung des Teils darüber (leer = wie β)
-  desc = L('Bermen: waagrechte Absätze in der Böschung', 'Berms: horizontal steps in the slope');
-  const countOptions = [0, 1, 2, 3].map((n) => `<option value="${n}"${n === berms.length ? ' selected' : ''}>${esc(n === 0 ? L('keine Berme', 'no berm') : n === 1 ? L('1 Berme', '1 berm') : L(`${n} Bermen`, `${n} berms`))}</option>`).join('');
-  rows.push(slopeWideRow(esc(L('Bermen', 'Berms')), `<select data-path="slope.berms" data-kind="bermcount" aria-label="${esc(desc)}">${countOptions}</select>`, 'slope.berms'));
+  const partName = (j) => {
+    const from = j === 0 ? L('Fuss', 'toe') : L(`Berme ${j}`, `berm ${j}`);
+    const to = j < berms.length ? L(`Berme ${j + 1}`, `berm ${j + 1}`) : L('Krone', 'crest');
+    return L(`Teil ${j + 1} · ${from} bis ${to}`, `Part ${j + 1} · ${from} to ${to}`);
+  };
+  if (berms.length) rows.push(groupRow(partName(0)));
+  desc = berms.length
+    ? L('Neigung des untersten Teils (Fuss bis Berme 1)', 'Inclination of the lowest part (toe to berm 1)')
+    : L('Neigung gegen die Waagrechte', 'Inclination from the horizontal');
+  const ratio = `<label class="cell gb-ratio"><span class="gb-ratio-pre">1 :</span><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="slope.angle" data-kind="ratio" id="slopeRatio" value="${esc(ratioShown(sl.angle))}" aria-label="${esc(ratioDesc)}"></label>`;
+  rows.push(formRow('β', berms.length ? L('Neigung · oder als 1 : n', 'Inclination · or as 1 : n') : `${desc} · ${L('oder als 1 : n', 'or as 1 : n')}`, `<div class="gb-pair">${numInput('slope.angle', '°', desc)}${ratio}</div>`, { path: 'slope.angle', cls }));
+  desc = berms.length
+    ? L('Waagrechte Länge des untersten Teils (Fuss bis Berme 1)', 'Horizontal length of the lowest part (toe to berm 1)')
+    : L('Waagrechte Länge vom Fuss bis zur Krone', 'Horizontal length from the toe to the crest');
+  rows.push(formRow('l', `${berms.length ? L('Waagrechte Länge', 'Horizontal length') : desc} · ${L('statt der Neigung', 'instead of the inclination')}`, lengthInput('slope.angle', 'partlen', 0, desc), { path: 'slope.angle', cls }));
   berms.forEach((berm, i) => {
     const k = i + 1;
     const at = `slope.berms.${i}`;
-    desc = L(`Berme ${k}: Höhe über dem Fuss`, `Berm ${k}: height above the toe`);
-    rows.push(formRow(`z<sub>${k}</sub>`, desc, numInput(`${at}.z`, 'm', desc), { path: `${at}.z` }));
+    rows.push(groupRow(L(`Berme ${k}`, `Berm ${k}`)));
+    if (levels) {
+      desc = L(`Berme ${k}: Kote`, `Berm ${k}: level`);
+      rows.push(formRow(`z<sub>${k}</sub>`, L('Kote der Berme', 'Level of the berm'), levelInput(`${at}.z`, 'lvberm', lv.berms[i], desc, { id: `slopeLvBerm${i}` }), { path: `${at}.z`, cls, hint: { id: `slopeHintZ${i}`, text: slopeHint.z(berm.z) } }));
+    } else {
+      desc = L(`Berme ${k}: Höhe über dem Fuss`, `Berm ${k}: height above the toe`);
+      rows.push(formRow(`z<sub>${k}</sub>`, L('Höhe über dem Fuss', 'Height above the toe'), numInput(`${at}.z`, 'm', desc), { path: `${at}.z`, cls }));
+    }
     desc = L(`Berme ${k}: Breite`, `Berm ${k}: width`);
-    rows.push(formRow(`b<sub>${k}</sub>`, desc, numInput(`${at}.b`, 'm', desc), { path: `${at}.b` }));
+    rows.push(formRow(`b<sub>${k}</sub>`, L('Breite', 'Width'), numInput(`${at}.b`, 'm', desc), { path: `${at}.b`, cls }));
+    rows.push(groupRow(partName(k)));
     desc = L(`Neigung über Berme ${k}`, `Inclination above berm ${k}`);
     const bermRatio = `<label class="cell gb-ratio"><span class="gb-ratio-pre">1 :</span><input type="text" inputmode="decimal" autocomplete="off" spellcheck="false" data-path="${at}.angle" data-kind="rationull" id="slopeRatio${k}" value="${esc(ratioShown(berm.angle))}" placeholder="${esc(L('wie β', 'as β'))}" aria-label="${esc(`${desc}: ${ratioDesc}`)}"></label>`;
-    rows.push(formRow(`β<sub>${k}</sub>`, `${desc} · ${L('leer = wie β', 'empty = as β')}`, `<div class="gb-pair">${numInput(`${at}.angle`, '°', desc, { kind: 'numnull', placeholder: L('wie β', 'as β') })}${bermRatio}</div>`, { path: `${at}.angle` }));
+    rows.push(formRow(`β<sub>${k}</sub>`, L('Neigung · oder als 1 : n, leer = wie β', 'Inclination · or as 1 : n, empty = as β'), `<div class="gb-pair">${numInput(`${at}.angle`, '°', desc, { kind: 'numnull', placeholder: L('wie β', 'as β') })}${bermRatio}</div>`, { path: `${at}.angle`, cls }));
     desc = L(`Waagrechte Länge des Teils über Berme ${k}`, `Horizontal length of the part above berm ${k}`);
-    rows.push(formRow(`l<sub>${k}</sub>`, `${desc} · ${L('statt der Neigung, leer = wie β', 'instead of the inclination, empty = as β')}`, lengthInput(`${at}.angle`, 'partlennull', k, desc, L('wie β', 'as β')), { path: `${at}.angle` }));
+    rows.push(formRow(`l<sub>${k}</sub>`, L('Waagrechte Länge · statt der Neigung, leer = wie β', 'Horizontal length · instead of the inclination, empty = as β'), lengthInput(`${at}.angle`, 'partlennull', k, desc, L('wie β', 'as β')), { path: `${at}.angle`, cls }));
   });
   desc = L('Auflast auf der Krone', 'Surcharge on the crest');
   rows.push(formRow('q', desc, numInput('q', 'kN/m²', desc, { kind: 'numzero', placeholder: '0' }), { path: 'q' }));
@@ -2532,6 +2629,9 @@ function renderSlopeGeneral() {
   if (sl.water === 'parallel') {
     desc = L('Flurabstand: Tiefe des Wasserspiegels unter dem Gelände (0 = bis OK Gelände)', 'Depth of the water table below the ground surface (0 = up to ground level)');
     rows.push(formRow('d', desc, numInput('gws', 'm', desc, { kind: 'numnull', placeholder: L('kein Wasser', 'no water') }), { path: 'gws' }));
+  } else if (levels) {
+    desc = L('Kote des Grundwasserspiegels', 'Level of the groundwater table');
+    rows.push(formRow(esc(L('GWS', 'GWL')), `${desc} · ${L('leer = keines', 'empty = none')}`, levelInput('gws', 'lvgws', lv.gws, desc, { placeholder: L('keines', 'none'), id: 'slopeLvGws' }), { path: 'gws', hint: { id: 'slopeHintGws', text: slopeHint.gws(m) } }));
   } else {
     desc = L('Grundwasserspiegel: Tiefe unter der Krone', 'Groundwater level: depth below the crest');
     rows.push(formRow(esc(L('GWS', 'GWL')), desc, numInput('gws', 'm', desc, { kind: 'numnull', placeholder: L('keines', 'none') }), { path: 'gws' }));
@@ -2650,6 +2750,31 @@ function syncSlopeFields() {
     const len = $(`slopeLen${j}`);
     const angle = j === 0 ? angle0 : berms[j - 1].angle;
     if (len && document.activeElement !== len) len.value = slopeLengthShown(angle, slopePartHeight(state.model, j));
+  }
+  // Koten: gerechnete Werte dahinter (H, Höhe der Berme über dem Fuss, GWS unter der Krone) folgen beim Tippen; ein
+  // Kotenfeld selbst nur, wenn sich sein Wert von aussen geändert hat (z. B. „Grundwasser tiefer“ übernommen) – eine
+  // ungültige Eingabe bleibt stehen, damit man sie sieht
+  if (slopeLevelsOn(state.model)) {
+    const m = state.model;
+    const lv = slopeLevels(m, slopeToeAnchor);
+    const setText = (id, text) => {
+      const el = $(id);
+      if (el && el.textContent !== text) el.textContent = text;
+    };
+    setText('slopeHintH', slopeHint.H(m));
+    berms.forEach((berm, i) => setText(`slopeHintZ${i}`, slopeHint.z(berm.z)));
+    setText('slopeHintGws', slopeHint.gws(m));
+    const follow = (id, value) => {
+      const el = $(id);
+      if (!el || document.activeElement === el) return;
+      const typed = readNumber(el.value, 'm').value;
+      const stale = typed === null ? Number.isFinite(value) : Number.isFinite(typed) && Number.isFinite(value) && Math.abs(typed - value) > 1e-7;
+      if (stale || (typed !== null && value === null)) el.value = slopeLevelShown(value);
+    };
+    follow('slopeLvCrest', lv.crest);
+    follow('slopeLvToe', m.slope.toeLevel);
+    lv.berms.forEach((v, i) => follow(`slopeLvBerm${i}`, v));
+    follow('slopeLvGws', lv.gws);
   }
   // Eigener Gleitkreis: Lage von Fuss und Kante folgt H, β und den Bermen
   const hint = $('slopeOwnHint');
@@ -3185,6 +3310,16 @@ function rerender(fn) {
 function applyField(target) {
   const { kind, path } = target.dataset;
   if (!path) return false;
+  // Koten der Böschung: schreiben H, BUK, z bzw. gws (applySlopeLevel; leer = kein GWS, sonst „Keine Zahl“)
+  if (LEVEL_KINDS[kind]) {
+    const model = state.model;
+    if (Number.isFinite(model.slope.toeLevel)) slopeToeAnchor = model.slope.toeLevel;
+    const n = readNumber(target.value, 'm').value;
+    const index = Number((path.match(/^slope\.berms\.(\d+)\./) || [])[1] || 0);
+    applySlopeLevel(model, LEVEL_KINDS[kind], n === null ? (kind === 'lvgws' ? null : NaN) : n, { index, anchor: slopeToeAnchor });
+    historyKey = `${path}:`;
+    return true;
+  }
   let value;
   if (kind === 'check') value = target.checked;
   else if (kind === 'sel') value = target.value;
@@ -4752,7 +4887,7 @@ function init() {
     const path = target.dataset.path;
     // Felder, die von dieser Wahl abhängen
     if (path === 'sheetPile.anchored' || path === 'sheetPile.soil') rerender(renderSheetInputs);
-    if (path === 'slope.water' || path === 'slope.berms' || path === 'slope.method' || path === 'slope.freeSurface' || path === 'slope.ownCircle' || path === 'footing.shape') rerender(renderGeneral);
+    if (path === 'slope.water' || path === 'slope.berms' || path === 'slope.heights' || path === 'slope.method' || path === 'slope.freeSurface' || path === 'slope.ownCircle' || path === 'footing.shape') rerender(renderGeneral);
     changed();
   });
   // Stützmauer: Fokus oder Zeigen auf ein Feld hebt das Mass in der Zeichnung hervor

@@ -138,6 +138,16 @@
 .gb-form td.gb-val.gb-val-wide > select { width: 0; min-width: 100%; max-width: 100%; }
 /* Fundament „Aushubentlastung“: Häkchen mit langem Text über Beschreibung und Feld – darf umbrechen (375 px) */
 .gb-form td.gb-val.gb-val-wide label.check { white-space: normal; }
+/* Böschung mit Bermen: je Teil und Berme ein Zwischentitel („Teil 1 · Fuss bis Berme 1“, „Berme 1“), die Zeilen darunter
+   eingerückt mit einer Linie links – so sieht man, welche Neigung zu welchem Teil gehört. Nach der letzten Gruppe
+   bekommt die nächste Zeile (q) etwas Abstand. */
+.gb-form tr.gb-grp > td { padding: 9px 3px 2px 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
+.gb-form tr.gb-in > td.gb-sym { padding-left: 17px; background: linear-gradient(var(--line), var(--line)) 7px 0 / 2px 100% no-repeat; }
+.gb-form tr.gb-in > td { border-top-color: transparent; }
+.gb-form tr.gb-in + tr:not(.gb-in):not(.gb-grp) > td { padding-top: 10px; }
+/* Koten: Einheit „m ü. M.“ breiter als „m“; gerechneter Wert hinter der Beschreibung („· H = 5.75 m“) in der Akzentfarbe */
+.gb-form td.gb-val label.cell.gb-level span { min-width: 50px; white-space: nowrap; }
+.gb-form td.gb-desc .gb-calc { color: var(--accent); white-space: nowrap; }
 /* M4: Platzhalter („Titel (optional)“, „keines“, „0“, „–“) mit dem Kontrast der grauen Hinweise statt Browser-Grau */
 .inputs input::placeholder, .self-check input::placeholder { color: var(--muted); opacity: 1; }
 /* H3, M2: Schmale Eingabespalte (320 px, oder Schrift 150 % am Handy): Beschreibung über dem Feld statt daneben, Symbol
@@ -158,6 +168,11 @@
   .gb-form td.gb-val:has(> .gb-pair) { width: auto; }
   .gb-form td.gb-val .gb-pair > label.cell { flex: 0 1 124px; }
   #wallInputCard .gb-form td.gb-sym { width: auto; }
+  /* Böschung: Zwischentitel über die ganze Zeile, eingerückte Zeilen mit breiterer Symbolspalte für die Linie */
+  .gb-form tr.gb-grp { display: block; }
+  .gb-form tr.gb-in { grid-template-columns: 50px minmax(0, 1fr); }
+  .gb-form tr.gb-in > td.gb-sym { padding-left: 15px; background-position: 6px 0; }
+  .gb-form td.gb-val label.cell.gb-level span { min-width: 44px; }
   /* Bodenschichten: Felder etwas schmaler, damit die Zeile samt ✕ in die Karte passt (320 px, Stützmauer mit M_E) */
   .inputs .gb-layers td.gb-nr { width: 28px; }
   .inputs .gb-layers input[type="text"] { min-width: 34px; padding-inline: 3px; }

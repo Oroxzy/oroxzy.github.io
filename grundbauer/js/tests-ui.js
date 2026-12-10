@@ -13,7 +13,7 @@ import {
   sheetProfileGaps, issueDomId, keepStyle, newModel, figureStyle, imageFont, verdictShown,
   ZOOM_MIN, ZOOM_MAX, ZOOM_STEPS, clampZoom, stepZoom, wheelZoom, zoomText, zoomFrameHeight,
   slopeHtml, fallbackSlopeFigure, slopeRatioOf, slopeAngleOf, slopeAngleText, slopeWideRow, SLOPE_NOTES, resizeBerms, slopeOutline,
-  slopePartHeight, slopeLengthShown, slopeAngleOfLength,
+  slopePartHeight, slopeLengthShown, slopeAngleOfLength, applySlopeLevel, slopeLevels, slopeLevelShown, slopeLevelsOn,
   slopeMethodOptions, SLOPE_FIXED_FREQ, ownCirclePrefill, ownCircleHint, slopeOwnRows, slopeOwnSection,
   slopeFreeRows, slopeFreeSection, slopeGovernsName, toggleSlopeLayer, slopeHiddenList,
   footingHtml, fallbackFootingFigure, footingVerdictHtml, FOOTING_NOTES,
@@ -1778,10 +1778,153 @@ async function footingUiGroup() {
   return { title, checks };
 }
 
+// Böschung mit Koten (Wunsch vom 10.12.2026): Höhen als BOK, BUK, Bermen- und GWS-Kote statt H, z und Tiefe. Jedes
+// Kotenfeld ändert nur, was zu ihm gehört; die übrigen Koten bleiben stehen, in jeder Reihenfolge der Eingabe.
+async function slopeLevelsGroup() {
+  const checks = [];
+  const before = lang();
+  setLanguage('de');
+  const base = () => sanitizeModel({
+    v: 1, mode: 'slope', H: 5.75, gws: 1.5, layers: [{ id: 0, side: 'active', h: 3, gamma: 20, phi: 30, c: 5 }],
+    slope: { angle: 45, water: 'level', heights: 'levels', toeLevel: 0, berms: [{ z: 2.75, b: 2, angle: null }] },
+  });
+  {
+    const old = sanitizeModel({ v: 1, mode: 'slope', H: 6, slope: { angle: 30 } });
+    const report = [];
+    const bad = sanitizeModel({ v: 1, mode: 'slope', H: 6, slope: { angle: 30, heights: 'koten', toeLevel: 'abc' } }, report);
+    const m = base();
+    checks.push(check(old.slope.heights === 'relative' && old.slope.toeLevel === 0 && !slopeLevelsOn(old) && slopeLevelsOn(m)
+      && bad.slope.heights === 'relative' && bad.slope.toeLevel === 0 && report.includes('slope.heights') && report.includes('slope.toeLevel')
+      && modelKey(decodeLink(encodeLink(m)).model) === modelKey(m) && decodeLink(encodeLink(m)).model.slope.heights === 'levels',
+    'Koten: ältere Stände rechnen mit Höhen über dem Fuss (BUK 0), Unsinn wird gemeldet, der Link behält Umschalter und BUK'));
+  }
+  {
+    // Reihenfolge 1: BUK zuerst (Ziffer für Ziffer), dann BOK, Berme, GWS
+    const a = base();
+    for (const t of [4, 43, 432, 432.0]) applySlopeLevel(a, 'toe', t);
+    const mid = slopeLevels(a);
+    for (const t of [4, 43, 437, 437.7, 437.75]) applySlopeLevel(a, 'crest', t);
+    applySlopeLevel(a, 'berm', 434.75, { index: 0 });
+    applySlopeLevel(a, 'gws', 436.25);
+    // Reihenfolge 2: GWS, Berme, BOK zuerst, BUK zuletzt
+    const b = base();
+    applySlopeLevel(b, 'gws', 436.25);
+    applySlopeLevel(b, 'berm', 434.75, { index: 0 });
+    applySlopeLevel(b, 'crest', 437.75);
+    applySlopeLevel(b, 'toe', 432);
+    const same = (m) => m.H === 5.75 && m.slope.berms[0].z === 2.75 && m.gws === 1.5 && m.slope.toeLevel === 432;
+    const lv = slopeLevels(a);
+    checks.push(check(mid.crest === 5.75 && mid.berms[0] === 2.75 && same(a) && same(b)
+      && lv.crest === 437.75 && lv.toe === 432 && lv.berms[0] === 434.75 && lv.gws === 436.25 && !inputIssues(a).length && !inputIssues(b).length,
+    `Koten: BUK ändert H und z, BOK und Bermen bleiben stehen; jede Reihenfolge ergibt H 5.75, z 2.75, GWS 1.50 unter der Krone (a: ${a.H}/${a.slope.berms[0].z}/${a.gws}, b: ${b.H}/${b.slope.berms[0].z}/${b.gws})`));
+  }
+  {
+    // BOK nachträglich: der waagrechte GWS behält seine Kote; Hangwasser (Flurabstand) bleibt, wie es ist
+    const m = base();
+    applySlopeLevel(m, 'toe', 432);
+    applySlopeLevel(m, 'crest', 437.75);
+    applySlopeLevel(m, 'gws', 436.25);
+    applySlopeLevel(m, 'berm', 434.75, { index: 0 });
+    applySlopeLevel(m, 'crest', 438.1);
+    const p = base();
+    p.slope.water = 'parallel';
+    applySlopeLevel(p, 'crest', 7);
+    checks.push(check(near(m.H, 6.1) && near(m.gws, 1.85) && slopeLevels(m).gws === 436.25 && slopeLevels(m).berms[0] === 434.75
+      && p.H === 7 && p.gws === 1.5,
+    'Koten: BOK neu → H neu, GWS-Kote und Bermen-Kote bleiben; Hangwasser behält den Flurabstand'));
+  }
+  {
+    // BUK leer (beim Tippen) und danach neu: H und z beziehen sich auf die letzte gültige BUK
+    const m = base();
+    applySlopeLevel(m, 'toe', 432);
+    applySlopeLevel(m, 'crest', 437.75);
+    applySlopeLevel(m, 'berm', 434.75, { index: 0 });
+    applySlopeLevel(m, 'toe', NaN, { anchor: 432 });
+    const blank = inputIssues(m).map((i) => `${i.code}:${i.field}`);
+    applySlopeLevel(m, 'toe', 431.9, { anchor: 432 });
+    const g = base();
+    applySlopeLevel(g, 'gws', null);
+    const noWater = g.gws === null;
+    applySlopeLevel(g, 'toe', 431.9);
+    applySlopeLevel(g, 'crest', 437.3);
+    checks.push(check(blank.join() === 'valueNotNumber:slope.toeLevel' && m.H === 5.85 && m.slope.berms[0].z === 2.85 && slopeLevels(m).crest === 437.75
+      && noWater && g.H === 5.4 && slopeLevelShown(432) === '432.00' && slopeLevelShown(437.755) === '437.755' && slopeLevelShown(431.9 + 5.4) === '437.30' && slopeLevelShown(NaN) === '',
+    `Koten: leere BUK meldet nur die BUK (${blank.join(', ')}), danach gilt die letzte gültige; leerer GWS = keiner; 437.3 − 431.9 = 5.4 ohne Rundungsrest; Anzeige 432.00`));
+  }
+  {
+    const codes = (m) => inputIssues(m).map((i) => `${i.code}:${i.field}`);
+    const text = (m, code) => message(inputIssues(m).find((i) => i.code === code) || { code: 'x' });
+    const low = base();
+    applySlopeLevel(low, 'toe', 432);
+    const crest = base();
+    crest.slope.toeLevel = 432;
+    applySlopeLevel(crest, 'crest', 640);
+    const wet = base();
+    applySlopeLevel(wet, 'gws', 7);
+    const berm = base();
+    applySlopeLevel(berm, 'berm', -1, { index: 0 });
+    const top = base();
+    applySlopeLevel(top, 'berm', 6, { index: 0 });
+    const rel = base();
+    rel.slope.heights = 'relative';
+    rel.H = -1;
+    checks.push(check(codes(low).includes('slopeCrestLevel:H') && !codes(low).some((c) => c.startsWith('valueRange:H')) && /BOK muss über der BUK liegen/.test(text(low, 'slopeCrestLevel'))
+      && /BOK − BUK = 208 m: erlaubt 0\.01 … 100 m/.test(text(crest, 'slopeCrestLevel'))
+      && codes(wet).includes('slopeGwsLevel:gws') && /Kote GWS muss unter der BOK liegen \(≤ 5\.75\)/.test(text(wet, 'slopeGwsLevel'))
+      && codes(berm).includes('bermBelowToe:slope.berms.0.z') && /Kote muss über der BUK liegen \(> 0\.00\)/.test(text(berm, 'bermBelowToe'))
+      && /Berme 1: Kote muss unter der BOK liegen \(< 5\.75\)/.test(text(top, 'bermAboveCrest'))
+      && codes(rel).includes('valueRange:H') && inputIssues([low, crest, wet, berm, top][0]).every((i) => cardOfField(i.field) === 'general'),
+    `Koten: Meldungen nennen BOK, BUK und Koten statt H und z (${[codes(low), codes(wet), codes(berm)].flat().join(', ')}); ohne Koten wie bisher`));
+    setLanguage('en');
+    const en = [text(low, 'slopeCrestLevel'), text(wet, 'slopeGwsLevel'), text(berm, 'bermBelowToe'), text(top, 'bermAboveCrest'), message({ code: 'valueNotNumber', params: { min: -500, max: 9000, unit: 'm ü. M.' } })];
+    setLanguage('de');
+    checks.push(check(en.every((t) => t && !/Kote|BOK|BUK|muss|ü\. M\./.test(t)) && /m a\.s\.l\./.test(en[4]), `Koten: Meldungen auf Englisch ohne deutsche Reste (${en.join(' | ')})`));
+  }
+  {
+    const slope = await tryImport('./slope.js');
+    const figure = await tryImport('./slope-figure.js');
+    const solution = await tryImport('./solution-slope.js');
+    if (slope && figure && solution) {
+      const ex = EXAMPLES.find((e) => e.id === 'boeschung-berme');
+      const plainM = sanitizeModel(clone(ex.model));
+      const m = sanitizeModel(clone(ex.model));
+      m.slope.heights = 'levels';
+      m.slope.toeLevel = 432;
+      m.gws = 4.6;
+      const sl = slope.computeSlope(m);
+      const svg = figure.drawSlopeFigure(m, sl, { width: 760, decimals: 2, style: 'hatch' }).svg;
+      const narrow = figure.drawSlopeFigure(m, sl, { width: 360, decimals: 2, style: 'hatch' }).svg;
+      const plainSvg = figure.drawSlopeFigure(plainM, slope.computeSlope(plainM), { width: 760, decimals: 2, style: 'hatch' }).svg;
+      const koten = (s) => [...s.matchAll(/gb-level-text[^>]*>([^<]*)</g)].map((x) => x[1]).sort();
+      const shown = (s) => [...koten(s), ...[...s.matchAll(/Koten: ([^<]*)/g)].map((x) => x[1])].join(' ');
+      checks.push(check(koten(svg).join() === '432.00,435.00,438.00' && /GWS 433\.40/.test(svg) && ['432.00', '435.00', '438.00'].every((k) => shown(narrow).includes(k))
+        && !plainSvg.includes('gb-level-mark') && !/GWS \d/.test(plainSvg),
+      `Koten in der Skizze: BOK, Berme, BUK als Dreieck mit Zahl, GWS mit Kote; schmal notfalls in den Hinweisen (${shown(narrow)}); ohne Koten nichts davon`));
+      const html = plainText(solution.slopeSolution(m, sl, {}).html);
+      const plainHtml = plainText(solution.slopeSolution(plainM, slope.computeSlope(plainM), {}).html);
+      checks.push(check(/Koten: Böschungsoberkante BOK = 438\.00, Böschungsunterkante BUK = 432\.00, Berme 1 auf 435\.00/.test(html)
+        && html.includes('438.00 - 432.00') && html.includes('435.00 - 432.00') && /Grundwasserspiegel auf Kote 433\.40/.test(html) && html.includes('438.00 - 433.40')
+        && !plainHtml.includes('Koten:') && !plainHtml.includes('BOK'),
+      'Koten im Lösungsweg: H = BOK − BUK, z_1 = Kote − BUK, z_GWS = BOK − Kote_GWS; ohne Koten nichts davon'));
+    }
+  }
+  {
+    // Beim Eintippen der Koten ist H kurz negativ (BOK unter der BUK): Die vorläufige Skizze rechnet dann mit H = 0.1,
+    // und Schichten unter dem Bildrand bekamen eine negative Höhe (Fehler „<rect> attribute height“ in der Konsole)
+    const m = base();
+    m.H = -426.25;
+    m.layers = [{ id: 0, side: 'active', h: 3, gamma: 20, phi: 30, c: 5 }, { id: 1, side: 'active', h: 3, gamma: 19, phi: 28, c: 0 }];
+    const svg = fallbackSlopeFigure(m);
+    checks.push(check(svg.includes('<svg') && !/height="-/.test(svg), 'Vorläufige Skizze der Böschung mit H ≤ 0 (beim Tippen): kein Rechteck mit negativer Höhe'));
+  }
+  setLanguage(before);
+  return { title: 'Oberfläche: Böschung mit Koten', checks };
+}
+
 export async function testGroups() {
   return [
     await textGroup(), linkGroup(), await fileGroup(), await exampleGroup(), modeGroup(), sheetSituationGroup(), historyGroup(),
     resultGroup(), statusGroup(), sheetUiGroup(), selfCheckGroup(), wideGroup(), englishGroup(), await familyGroup(), await sketchViewGroup(),
-    await serviceWorkerGroup(), await slopeUiGroup(), await footingUiGroup(),
+    await serviceWorkerGroup(), await slopeUiGroup(), await slopeLevelsGroup(), await footingUiGroup(),
   ];
 }
