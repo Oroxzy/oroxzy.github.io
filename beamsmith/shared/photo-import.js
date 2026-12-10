@@ -149,6 +149,17 @@ export function initPhotoImport({ app, isTask, apply }) {
     dialog.close();
   });
   dialog.addEventListener('close', stop);
+  // Fokus nach dem Schliessen: Der Browser gibt ihn an „Aus Foto“ zurück. Liegt der Knopf im zugeklappten Menü (Handy),
+  // ist er unsichtbar und der Fokus landet auf der Seite – dann auf den Menüknopf (Prüfrunde Grundbauer 10.12.2026)
+  dialog.addEventListener('close', () => {
+    setTimeout(() => {
+      const visible = (el) => !!el && el.getClientRects().length > 0;
+      const active = document.activeElement;
+      if (active && active !== document.body && visible(active)) return;
+      const menu = document.getElementById('menuButton');
+      if (!visible(button) && visible(menu)) menu.focus();
+    }, 0);
+  });
   $('importClose').addEventListener('click', hideImportNotice);
   $('photoRefToggle').addEventListener('click', () => setReferenceOpen($('photoRef').classList.contains('collapsed')));
   $('photoRefClose').addEventListener('click', hidePhotoReference);
@@ -207,6 +218,9 @@ function render() {
     : images.length >= MAX_IMAGES ? tr`Höchstens ${MAX_IMAGES} Fotos pro Aufgabe. Zum Ersetzen zuerst eines mit ✕ entfernen.`
       : tr`Weiteres Foto dazu (${images.length} von ${MAX_IMAGES}): wählen, hineinziehen oder einfügen …`;
   const box = thumbBox();
+  // Vorschaubild mit Fokus (Tastatur oder Klick): nach dem Neuaufbau denselben Platz wieder fokussieren, sonst fiele
+  // der Fokus auf die Seite (Prüfrunde Grundbauer 10.12.2026)
+  const focusedAt = [...box.querySelectorAll('.photo-thumb-view')].indexOf(document.activeElement);
   box.hidden = !images.length;
   box.replaceChildren(...images.map((item, index) => {
     const cell = document.createElement('div');
@@ -238,6 +252,10 @@ function render() {
     cell.append(view, remove);
     return cell;
   }));
+  if (focusedAt >= 0) {
+    const again = box.querySelectorAll('.photo-thumb-view')[focusedAt];
+    if (again) again.focus();
+  }
   updateRun();
 }
 
