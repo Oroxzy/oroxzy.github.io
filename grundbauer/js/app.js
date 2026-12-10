@@ -1,5 +1,5 @@
 // Oberfläche von Grundbauer Web: Eingaben links, Ergebnisse rechts. Rechnet bei jeder Eingabe neu.
-// Die Fachmodule (earth-pressure.js, sheet-pile.js, retaining-wall.js, erdinator-file.js, figure.js, solution.js)
+// Die Fachmodule (earth-pressure.js, sheet-pile.js, retaining-wall.js, figure.js, solution.js …)
 // werden dynamisch geladen; fehlt eines, zeigt die Seite an seiner Stelle einen Platzhalter.
 // Alles, was ohne DOM auskommt (Link, Datei, Verlauf, Moduswechsel, Ergebnis-HTML, Meldungen), ist exportiert und wird
 // in js/tests-ui.js geprüft. Die Seite selbst startet erst ganz unten (init), und nur im Browser.
@@ -45,7 +45,7 @@ export const SPLIT_KEY = 'grundbauer-web-wide-split';
 export const RECENT_MAX = 6;
 export const APP_NAME = 'Grundbauer';
 export const FORMAT_VERSION = 1; // Version von Datei (.json) und Link; neuere lehnt die App ab
-export const MAX_FILE_BYTES = 2097152; // wie .erdinator (erdinator-file.js MAX_BYTES)
+export const MAX_FILE_BYTES = 2097152; // 2 MB: grössere Dateien sind keine Aufgabe
 export const LAYER_COLORS = 8; // CSS --gb-layer-1 … --gb-layer-8
 const TEXT_INPUT_TYPES = ['text', 'search', 'number', 'email', 'url', 'tel', 'password'];
 // Feld der Aufgabe (Titel oder Eingabe mit data-path in den Eingabekarten): Rückgängig gehört dem Verlauf der App
@@ -77,11 +77,9 @@ export const UI_TEXTS = {
   shareShort: ['Link', 'Link'],
   shareTip: ['Link mit der ganzen Aufgabe in die Zwischenablage kopieren', 'Copy a link containing the whole task to the clipboard'],
   save: ['Speichern', 'Save'],
-  saveTip: ['Als Datei speichern (.json mit allen Angaben, oder .erdinator für die Desktop-App Erdinator)', 'Save as a file (.json with all details, or .erdinator for the Erdinator desktop app)'],
-  saveJson: ['.json – mit allen Angaben von Grundbauer', '.json – with all Grundbauer details'],
-  saveErdinator: ['.erdinator – für die Desktop-App Erdinator', '.erdinator – for the Erdinator desktop app'],
+  saveTip: ['Als Datei speichern (.json, Strg+S)', 'Save as a file (.json, Ctrl+S)'],
   open: ['Öffnen', 'Open'],
-  openTip: ['Gespeicherte Datei öffnen (.json oder .erdinator)', 'Open a saved file (.json or .erdinator)'],
+  openTip: ['Gespeicherte Datei öffnen (.json)', 'Open a saved file (.json)'],
   // Foto-Import (shared/photo-import.js, js/photo-task.js); Texte wie in StatiCulator und BeamSmith
   photo: ['Aus Foto', 'From photo'],
   photoTip: ['Aufgabe von einem Foto übernehmen (KI)', 'Take the task from a photo (AI)'],
@@ -200,7 +198,7 @@ export const UI_TEXTS = {
   // Bedienhinweise (X-21): drei Gruppen Maus · Tastatur · Handy, gemeinsame Zeilen gleich wie in den anderen Apps
   helpSummary: ['Bedienung: Tasten, Datei, Breitbild', 'How to use: keys, file, wide view'],
   helpMouse: ['Maus', 'Mouse'],
-  helpMouseDrop: ['Gespeicherte Datei (.json oder .erdinator) auf die Seite ziehen: öffnet sie', 'Drag a saved file (.json or .erdinator) onto the page: opens it'],
+  helpMouseDrop: ['Gespeicherte Datei (.json) auf die Seite ziehen: öffnet sie', 'Drag a saved file (.json) onto the page: opens it'],
   helpMouseSplit: ['Breitbild: Grenze zwischen Skizze und Ergebnissen ziehen, Doppelklick setzt sie zurück', 'Wide view: drag the border between sketch and results, double-click resets it'],
   helpMouseStep: ['Titel eines Schritts im Lösungsweg anklicken: klappt ihn auf oder zu', 'Click the title of a step in the worked solution: expands or collapses it'],
   helpMouseZoom: ['Skizze: Strg + Mausrad zoomt, vergrössert mit gedrückter Maustaste verschieben', 'Sketch: Ctrl + mouse wheel zooms, drag with the mouse button held down when zoomed in'],
@@ -530,9 +528,8 @@ function readModelData(data) {
 }
 
 // Meldung, wenn eine Datei oder ein Link nicht geöffnet werden kann (source: 'file' | 'link')
-export function openErrorText(code, source = 'file', detail = '') {
+export function openErrorText(code, source = 'file') {
   const link = source === 'link';
-  if (code === 'erdinator' && detail) return L(`Die Datei .erdinator lässt sich nicht öffnen: ${detail}`, `The .erdinator file cannot be opened: ${detail}`);
   if (code === 'newerVersion') {
     return link
       ? L('Der Link stammt aus einer neueren Version von Grundbauer und lässt sich hier nicht öffnen.', 'The link comes from a newer version of Grundbauer and cannot be opened here.')
@@ -542,10 +539,9 @@ export function openErrorText(code, source = 'file', detail = '') {
     return L(`Die Datei ist grösser als ${MAX_FILE_BYTES / 1048576} MB und damit keine Grundbauer-Aufgabe.`, `The file is larger than ${MAX_FILE_BYTES / 1048576} MB, so it is not a Grundbauer task.`);
   }
   if (code === 'readError') return L('Die Datei liess sich nicht lesen.', 'The file could not be read.');
-  if (code === 'noErdinator') return L('Dateien der Desktop-App (.erdinator) lassen sich noch nicht öffnen.', 'Files of the desktop app (.erdinator) cannot be opened yet.');
   if (link) return L('Der Link enthält keine Grundbauer-Aufgabe.', 'The link does not contain a Grundbauer task.');
   if (code === 'notJson') {
-    return L('Die Datei ist keine Grundbauer-Aufgabe – erwartet wird eine .json- oder .erdinator-Datei.', 'The file is not a Grundbauer task – expected a .json or .erdinator file.');
+    return L('Die Datei ist keine Grundbauer-Aufgabe – erwartet wird eine .json-Datei.', 'The file is not a Grundbauer task – expected a .json file.');
   }
   return L('Die Datei ist keine Grundbauer-Aufgabe.', 'The file is not a Grundbauer task.');
 }
@@ -554,7 +550,6 @@ export function openErrorText(code, source = 'file', detail = '') {
 
 export function fileKind(name) {
   const lower = String(name || '').toLowerCase();
-  if (lower.endsWith('.erdinator')) return 'erdinator';
   if (lower.endsWith('.json')) return 'json';
   return '';
 }
@@ -563,32 +558,18 @@ export function modelFileText(model) {
   return JSON.stringify({ app: APP_NAME, v: FORMAT_VERSION, model }, null, 1);
 }
 
-// Text einer Datei lesen: .json von Grundbauer Web oder .erdinator der Desktop-App (erkannt am Inhalt; gelesen von
-// js/erdinator-file.js, hier als erdinator übergeben). Liefert { model, kind, warnings: [{ code, params }] };
-// wirft Error('tooLarge' | 'notJson' | 'notModel' | 'newerVersion' | 'noErdinator' | 'erdinator' mit
-// detail = { code, params } des Lesefehlers).
-export function parseModelFile(text, { erdinator = null } = {}) {
+// Text einer Datei lesen (.json von Grundbauer Web). Liefert { model, kind: 'json', warnings: [{ code, params }] };
+// wirft Error('tooLarge' | 'notJson' | 'notModel' | 'newerVersion'). Dateien der früheren Desktop-App (.erdinator)
+// öffnet die App nicht mehr (Entscheid des Nutzers vom 10.12.2026): sie sind kein JSON bzw. kein Grundbauer-Modell.
+export function parseModelFile(text) {
   const source = String(text).replace(/^\uFEFF/, '');
   // Zeichen ≤ Bytes: was schon als Text zu lang ist, ist es als Datei erst recht (openFile prüft vorher file.size)
   if (source.length > MAX_FILE_BYTES) throw new Error('tooLarge');
-  const desktop = /^\s*ERDINATOR-PROJEKT/.test(source);
   let data = null;
-  if (!desktop) {
-    try {
-      data = JSON.parse(source.trim());
-    } catch {
-      throw new Error('notJson');
-    }
-  }
-  if (desktop || (data && typeof data === 'object' && data.format === 'ErdinatorProject')) {
-    if (!erdinator || typeof erdinator.parseErdinatorFile !== 'function') throw new Error('noErdinator');
-    const read = erdinator.parseErdinatorFile(source);
-    if (!read || !read.ok || !read.model) {
-      const error = new Error('erdinator');
-      error.detail = read && read.error ? read.error : null; // { code, params } für message()
-      throw error;
-    }
-    return { model: sanitizeModel(read.model), kind: 'erdinator', warnings: Array.isArray(read.warnings) ? read.warnings : [] };
+  try {
+    data = JSON.parse(source.trim());
+  } catch {
+    throw new Error('notJson');
   }
   const { model, warnings } = readModelData(data);
   return { model, kind: 'json', warnings };
@@ -2468,7 +2449,7 @@ const state = {
   last: null, // { ep, sheet, wall, crashed }
 };
 
-const mods = { earth: null, sheet: null, wall: null, erdinator: null, figure: null, solution: null, slope: null, slopeFigure: null, slopeSolution: null, footing: null, footingFigure: null, footingSolution: null };
+const mods = { earth: null, sheet: null, wall: null, figure: null, solution: null, slope: null, slopeFigure: null, slopeSolution: null, footing: null, footingFigure: null, footingSolution: null };
 const undoStack = new HistoryStack();
 const wallGesture = gestureStep(undoStack);
 let historyKey = null;
@@ -2496,16 +2477,15 @@ async function tryImport(path) {
 }
 
 async function loadModules() {
-  const [earth, sheet, wall, erdinator, figure, solution, slope, slopeFigure, slopeSolution, footing, footingFigure, footingSolution] = await Promise.all([
+  const [earth, sheet, wall, figure, solution, slope, slopeFigure, slopeSolution, footing, footingFigure, footingSolution] = await Promise.all([
     tryImport('./earth-pressure.js'), tryImport('./sheet-pile.js'), tryImport('./retaining-wall.js'),
-    tryImport('./erdinator-file.js'), tryImport('./figure.js'), tryImport('./solution.js'),
+    tryImport('./figure.js'), tryImport('./solution.js'),
     tryImport('./slope.js'), tryImport('./slope-figure.js'), tryImport('./solution-slope.js'),
     tryImport('./footing.js'), tryImport('./footing-figure.js'), tryImport('./solution-footing.js'),
   ]);
   mods.earth = earth && typeof earth.computeEarthPressure === 'function' ? earth : null;
   mods.sheet = sheet && typeof sheet.computeSheetPile === 'function' ? sheet : null;
   mods.wall = wall && typeof wall.computeWall === 'function' ? wall : null;
-  mods.erdinator = erdinator && typeof erdinator.parseErdinatorFile === 'function' ? erdinator : null;
   mods.figure = figure && typeof figure.drawFigure === 'function' ? figure : null;
   mods.solution = solution && typeof solution.renderSolution === 'function' ? solution : null;
   mods.slope = slope && typeof slope.computeSlope === 'function' ? slope : null;
@@ -3226,8 +3206,8 @@ function renderLayers() {
   }
   if (m.mode === 'earth' || m.mode === 'wall') {
     options.push(checkInput('betaAllLayers', L('Geländeneigung β auch in tieferen Schichten', 'Ground slope β in deeper layers too'),
-      L('An: β geht in K_ah aller aktiven Schichten ein (wie im Skript, Kap. 10). Aus: nur in der obersten Schicht, darunter β = 0 (wie die Desktop-App).',
-        'On: β enters K_ah of all active layers (as in the course notes, chapter 10). Off: only in the top layer, below it β = 0 (like the desktop app).')));
+      L('An: β geht in K_ah aller aktiven Schichten ein (wie im Skript, Kap. 10). Aus: nur in der obersten Schicht, darunter β = 0.',
+        'On: β enters K_ah of all active layers (as in the course notes, chapter 10). Off: only in the top layer, below it β = 0.')));
   }
   $('layerOptions').innerHTML = options.join('');
 }
@@ -3349,7 +3329,7 @@ function renderCoefNotice() {
   setHtml($('coefNotice'), html);
 }
 
-// Schalter „Wand gleich dick“ und „Fundament eben“: Oberflächenzustand, nicht im Modell (Datei, Link, .erdinator und
+// Schalter „Wand gleich dick“ und „Fundament eben“: Oberflächenzustand, nicht im Modell (Datei, Link und
 // „unverändert“ kennen nur die neun Masse). Beim Laden einer Aufgabe an, wenn die Werte gleich sind; danach bleiben
 // sie an, solange die Werte gleich bleiben (Rückgängig oder Vorschlagswerte mit ungleichen Werten schalten sie aus).
 // Dazu die drei Formen „Krone schräg“, „Sohle geneigt“ und „Schubnocke“: an, wenn ihr Mass nicht 0 ist.
@@ -4973,37 +4953,11 @@ export function savedText(fileName) {
   return L(`Als „${fileName}“ gespeichert.`, `Saved as “${fileName}”.`);
 }
 
-// kind: 'json' (Web-Format mit allen Angaben) oder 'erdinator' (Desktop-App, über js/erdinator-file.js)
-function saveFile(kind = 'json') {
+// Datei .json mit allen Angaben (Knopf „Speichern“, Strg+S)
+function saveFile() {
   const model = state.model;
   if (blockingIssues(model)) {
     toast(L('Zuerst die rot markierten Felder korrigieren.', 'Correct the fields marked red first.'), 4000);
-    return;
-  }
-  if (kind === 'erdinator') {
-    // Die Desktop-App kennt keine Böschung als eigene Aufgabe (dort ist die Gesamtstabilität ein Zusatz zur Wand)
-    if (model.mode === 'slope') {
-      toast(L('Die Desktop-App Erdinator kennt keine Böschung als eigene Aufgabe – bitte als .json speichern.', 'The Erdinator desktop app has no slope task – please save as .json.'), 5000);
-      return;
-    }
-    // ebenso kein Fundament (Grundbruch und Setzung eines Einzel- oder Streifenfundaments)
-    if (model.mode === 'footing') {
-      toast(L('Die Desktop-App Erdinator kennt kein Fundament als eigene Aufgabe – bitte als .json speichern.', 'The Erdinator desktop app has no footing task – please save as .json.'), 5000);
-      return;
-    }
-    if (!mods.erdinator || typeof mods.erdinator.writeErdinatorFile !== 'function') {
-      toast(L('Das Desktop-Format steht noch nicht bereit – bitte als .json speichern.', 'The desktop format is not available yet – please save as .json.'), 4000);
-      return;
-    }
-    try {
-      const name = `${fileBaseName(model.title)}.erdinator`;
-      download(new Blob([mods.erdinator.writeErdinatorFile(model)], { type: 'application/json' }), name);
-      const notes = typeof mods.erdinator.erdinatorExportWarnings === 'function' ? mods.erdinator.erdinatorExportWarnings(model).map((item) => message(item)).filter(Boolean) : [];
-      toast([savedText(name), ...notes, L('Alle Angaben von Grundbauer behält „Speichern ▸ .json“.', 'All Grundbauer details are kept by “Save ▸ .json”.')].join(' '), notes.length ? 9000 : 5000);
-    } catch (error) {
-      console.error('Grundbauer: .erdinator fehlgeschlagen', error);
-      toast(L('Die Datei .erdinator liess sich nicht erstellen – bitte als .json speichern.', 'The .erdinator file could not be created – please save as .json.'), 5000);
-    }
     return;
   }
   const name = `${fileBaseName(model.title)}.json`;
@@ -5022,17 +4976,15 @@ function openFile(file) {
   reader.onload = () => {
     let read;
     try {
-      read = parseModelFile(reader.result, { erdinator: mods.erdinator });
+      read = parseModelFile(reader.result);
     } catch (error) {
-      const code = error && error.message;
-      const detail = code === 'erdinator' && error.detail ? message(error.detail) : '';
-      toast(openErrorText(code, 'file', detail), 5000);
+      toast(openErrorText(error && error.message, 'file'), 5000);
       return;
     }
     const model = read.model;
-    if (!model.title) model.title = file.name.replace(/\.(erdinator|json)$/i, '').slice(0, LIMITS.title);
+    if (!model.title) model.title = file.name.replace(/\.json$/i, '').slice(0, LIMITS.title);
     const notes = read.warnings.map((item) => message(item)).filter(Boolean);
-    const base = read.kind === 'erdinator' ? L('Aufgabe geöffnet (.erdinator).', 'Task opened (.erdinator).') : L('Aufgabe geöffnet.', 'Task opened.');
+    const base = L('Aufgabe geöffnet.', 'Task opened.');
     loadModel(model, { touched: MODE_FIELDS, text: [base, ...notes].join(' '), textMs: notes.length ? 9000 : 4000 });
   };
   reader.readAsText(file);
@@ -5323,7 +5275,6 @@ function init() {
   if (!window.katex) window.addEventListener('load', () => { if (state.last) renderSolution(); }, { once: true });
   // Module der anderen Beteiligten nachladen und neu rechnen
   loadModules().then(() => {
-    $('saveErdinator').hidden = !(mods.erdinator && typeof mods.erdinator.writeErdinatorFile === 'function');
     $('figure').__html = null;
     // dasselbe Modell: kein neuer Schritt im Verlauf
     update();
@@ -5422,9 +5373,8 @@ function init() {
     }
   });
 
-  // Menüs „Speichern“, „Stil“ und „Bild speichern“: schliessen bei Klick daneben und mit Esc
-  const saveMenu = $('saveMenu');
-  for (const menu of [saveMenu, $('styleMenu'), $('exportMenu')]) {
+  // Menüs „Stil“ und „Bild speichern“: schliessen bei Klick daneben und mit Esc
+  for (const menu of [$('styleMenu'), $('exportMenu')]) {
     document.addEventListener('pointerdown', (event) => {
       if (menu.open && !menu.contains(event.target)) menu.open = false;
     });
@@ -5500,12 +5450,7 @@ function init() {
   $('undoButton').addEventListener('click', () => stepHistory(true));
   $('redoButton').addEventListener('click', () => stepHistory(false));
   $('shareButton').addEventListener('click', copyShareLink);
-  saveMenu.addEventListener('click', (event) => {
-    const button = event.target.closest('[data-save]');
-    if (!button) return;
-    saveMenu.open = false;
-    saveFile(button.dataset.save);
-  });
+  $('saveButton').addEventListener('click', () => saveFile());
   $('openButton').addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', (event) => {
     openFile(event.target.files[0]);
@@ -5535,7 +5480,7 @@ function init() {
     toast(L('Der Selbsttest braucht eine Internetverbindung – Grundbauer selbst läuft auch offline.', 'The self-test needs an internet connection – Grundbauer itself also works offline.'), 5000);
   });
 
-  // .json oder .erdinator auf die Seite ziehen öffnet sie
+  // .json auf die Seite ziehen öffnet sie
   // nicht in einem offenen Dialog (Foto-Dialog: das Fotofeld nimmt das Bild selbst) und nicht, wenn schon behandelt –
   // sonst kam zum übernommenen Foto der Toast „keine Grundbauer-Aufgabe“ (Prüfrunde 10.12.2026)
   const inDialog = (event) => event.defaultPrevented || !!(event.target && event.target.closest && event.target.closest('dialog[open]'));
@@ -5565,7 +5510,7 @@ function init() {
     const key = String(event.key || '').toLowerCase();
     if ((event.ctrlKey || event.metaKey) && !event.altKey && key === 's') {
       event.preventDefault();
-      saveFile('json');
+      saveFile();
       return;
     }
     if ((event.ctrlKey || event.metaKey) && !event.altKey && (key === 'z' || key === 'y') && ownsHistory(event.target)) {

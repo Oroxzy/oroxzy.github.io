@@ -26,28 +26,12 @@
 
 /* ---------- Kopfzeile ---------- */
 /* Aufbau, Menü am Handy, Höhen und Breitenstufen: shared/header.js und shared/app.css („Kopfzeile“), gleich in allen
-   Apps (Muster Fachwerker). Hier nur, was Grundbauer dazu hat: „Speichern“ als kleines Menü (.json / .erdinator) und
-   „▥ Breitbild“ (Abschnitt Breitbild). */
-/* „Speichern“ sieht aus wie die übrigen Knöpfe: Die Regeln der Kopfzeile in shared/app.css gelten für <button>, der
-   <summary> bekommt hier dieselbe Höhe und bei mittlerer Breite dieselben engeren Ränder (wie fw-save-menu) */
-.topbar .gb-save-menu > summary { box-sizing: border-box; padding: 6px 11px; border-radius: var(--r-ctl); background: var(--card); }
-.topbar .gb-save-menu > summary:hover { border-color: #b8c2cc; }
-.topbar .gb-save-menu .view-menu-panel { min-width: 260px; }
-.topbar .gb-save-menu .view-menu-panel button { height: auto; }
-@container app (min-width: 981px) {
-  .topbar .actions .gb-save-menu > summary { height: var(--ctl-h); }
-}
-@container app (min-width: 981px) and (max-width: 1100px) {
-  .topbar .actions .gb-save-menu > summary { padding-left: 8px; padding-right: 8px; }
-}
-@container app (min-width: 1101px) and (max-width: 1279px) {
-  .topbar .actions:has(#recentPicker:not([hidden])) .gb-save-menu > summary { padding-left: 8px; padding-right: 8px; }
-}
+   Apps (Muster Fachwerker). Hier nur, was Grundbauer dazu hat: „▥ Breitbild“ (Abschnitt Breitbild). „Speichern“ ist
+   seit dem 10.12.2026 ein einfacher Knopf (.json); das kleine Menü mit .erdinator für die Desktop-App ist weg. */
 @container app (max-width: 980px) {
-  .topbar .gb-save-menu > summary { min-height: var(--ctl-h-touch); }
   /* H1: Die Kopfzeile ist hier nicht klebend, bildet aber (backdrop-filter) einen eigenen Stapel. Ohne diese Regel liegt
-     die klebende Sprungleiste (z-index 6) über dem Menü „Speichern“ und verdeckt die Zeile „.json“. Die Kopfzeile
-     rollt mit, darum stört der höhere Stapel beim Blättern nicht. */
+     die klebende Sprungleiste (z-index 6) über aufgeklappten Tafeln der Kopfzeile. Die Kopfzeile rollt mit, darum stört
+     der höhere Stapel beim Blättern nicht. */
   .topbar { position: relative; z-index: 7; }
 }
 @container app (max-width: 640px) {

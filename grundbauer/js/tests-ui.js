@@ -220,30 +220,11 @@ async function fileGroup() {
   checks.push(check(parseModelFile(JSON.stringify(models[2])).model.T === 2.5, 'Datei mit dem blossen Modell wird gelesen'));
   checks.push(check(throws(() => parseModelFile('kein json')) === 'notJson' && throws(() => parseModelFile('')) === 'notJson', 'Datei ohne JSON: Fehler notJson'));
   checks.push(check(throws(() => parseModelFile('[]')) === 'notModel' && throws(() => parseModelFile('{"a":1}')) === 'notModel' && throws(() => parseModelFile('42')) === 'notModel', 'Datei ohne Modell: Fehler notModel'));
-  const desktop = JSON.stringify({ format: 'ErdinatorProject', version: 1 });
-  checks.push(check(throws(() => parseModelFile(desktop)) === 'noErdinator', 'Desktop-Datei ohne js/erdinator-file.js: Fehler noErdinator (klare Meldung statt falschem Modell)'));
-  const fake = { parseErdinatorFile: () => ({ ok: true, model: { ...defaultModel(), H: 9 }, warnings: [{ code: 'x', params: {} }] }) };
-  const read = parseModelFile(desktop, { erdinator: fake });
-  checks.push(check(read.kind === 'erdinator' && read.model.H === 9 && read.warnings.length === 1, 'Desktop-Datei wird über js/erdinator-file.js gelesen (Modell durch sanitizeModel, Hinweise weitergereicht)'));
-  checks.push(check(throws(() => parseModelFile(desktop, { erdinator: { parseErdinatorFile: () => ({ ok: false, model: null, warnings: [] }) } })) === 'erdinator', 'Desktop-Datei, die sich nicht lesen lässt: Fehler erdinator'));
-  const real = await tryImport('./erdinator-file.js');
-  if (real && typeof real.writeErdinatorFile === 'function') {
-    // Böschungen und Fundamente speichert die App nicht als .erdinator (die Desktop-App kennt die Aufgaben nicht)
-    const desktopModels = models.filter((model) => !['slope', 'footing'].includes(model.mode));
-    const kept = desktopModels.every((model) => {
-      const back = parseModelFile(real.writeErdinatorFile(model), { erdinator: real });
-      return back.kind === 'erdinator' && back.model.mode === model.mode && back.model.H === model.H && back.model.layers.length === model.layers.length;
-    });
-    checks.push(check(kept, `Datei .erdinator (mit Kopfzeilen): alle ${desktopModels.length} Beispiele speichern und wieder öffnen – Modus, H und Schichten bleiben`));
-    let detail = null;
-    try {
-      parseModelFile('ERDINATOR-PROJEKT\nFormat-Version: 1\nPayload: JSON\n\n{ kaputt', { erdinator: real });
-    } catch (error) {
-      detail = error.message === 'erdinator' ? error.detail : null;
-    }
-    checks.push(check(!!detail && typeof detail.code === 'string', 'Kaputte .erdinator-Datei: Fehler mit Code für die Meldung'));
-  }
-  checks.push(check(fileKind('a.JSON') === 'json' && fileKind('Übung.erdinator') === 'erdinator' && fileKind('x.txt') === '', 'Dateiart aus der Endung'));
+  // Dateien der früheren Desktop-App (.erdinator) öffnet die App nicht mehr (Entscheid vom 10.12.2026)
+  const desktopJson = JSON.stringify({ format: 'ErdinatorProject', version: 1 });
+  checks.push(check(throws(() => parseModelFile(desktopJson)) === 'notModel' && throws(() => parseModelFile('ERDINATOR-PROJEKT\nFormat-Version: 1\nPayload: JSON\n\n{}')) === 'notJson'
+    && !/erdinator|desktop/i.test(openErrorText('notJson') + openErrorText('notModel')), 'Datei der früheren Desktop-App: abgelehnt wie jede fremde Datei, Meldung ohne .erdinator'));
+  checks.push(check(fileKind('a.JSON') === 'json' && fileKind('Übung.erdinator') === '' && fileKind('x.txt') === '', 'Dateiart aus der Endung'));
   checks.push(check(fileBaseName('  Übung 3: Stützmauer/Süd ') === 'Übung_3_Stützmauer_Süd' && fileBaseName('') === 'grundbauer', 'Dateiname aus dem Titel'));
   // Befund 9: Buchstaben aller Sprachen, keine führenden Punkte, keine reservierten Windows-Namen
   checks.push(check(fileBaseName('Ελληνικά τοίχος') === 'Ελληνικά_τοίχος' && fileBaseName('擁壁 3') === '擁壁_3' && fileBaseName('Łódź Ørsted') === 'Łódź_Ørsted',

@@ -7,7 +7,7 @@ import './shared-lang.js';
 const MODULES = [
   './tests-model.js', // Datenmodell, Eingabeprüfung, sanitizeModel, Meldungen zweisprachig
   './tests-earth.js', // Erddruck: Beiwerte (Coulomb), Teilschichten, Kohäsion, Wasser, Kräfteparallelogramm
-  './tests-sheet.js', // Spundwand Kap. 8, hydraulischer Grundbruch, Profilwahl, .erdinator-Datei
+  './tests-sheet.js', // Spundwand Kap. 8, hydraulischer Grundbruch, Profilwahl
   './tests-wall.js', // Stützmauer: Geometrie, Kippen, Gleiten, Sohldruck, Setzung
   './tests-slope.js', // Böschung: unendliche Böschung, Starrkörper, Bishop mit Suche (Referenzfälle, Brute-Force)
   './tests-footing.js', // Fundament: Beiwerte, Faktoren, Sohldruck, Tragfähigkeit, J_s, Setzung, Wasser, Modell

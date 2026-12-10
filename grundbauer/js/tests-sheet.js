@@ -1,5 +1,5 @@
-// Tests für die Spundwand Kap. 8 (sheet-pile.js), die Profile (profiles.js), die Desktop-Datei (erdinator-file.js) und
-// die Meldungen des Bereichs „sheet“ (messages-sheet.js).
+// Tests für die Spundwand Kap. 8 (sheet-pile.js), die Profile (profiles.js) und die Meldungen des Bereichs „sheet“
+// (messages-sheet.js).
 // Die meisten Tests rechnen mit frei gewählten, eingegebenen Beiwerten α, β, δ bei einem φ zwischen den Zeilen der
 // Tabelle Kap. 8 (dann gilt die Eingabe); die Sollwerte folgen aus L = γ_G·α·H', M = γ_G·β·γ·H'³/6, A = γ_G·δ·γ·H'².
 // Das Nachschlagen in der Tabelle (js/kap8-table.js, seit 07.12.2026 im Web) prüft tableGroup mit den Werten aus dem
@@ -10,10 +10,6 @@ import {
 } from './sheet-pile.js';
 import { KAP8 } from './kap8-table.js';
 import { PROFILES, PROFILE_SERIES, PROFILE_UNIT, profileKey, findProfile } from './profiles.js';
-import {
-  parseErdinatorFile, writeErdinatorFile, erdinatorProject, erdinatorExportWarnings, isErdinatorFile,
-  parseDesktopNumber, desktopNumberText, ERDINATOR_HEADER,
-} from './erdinator-file.js';
 import { emptyModel, sanitizeModel, defaultModel, inputIssues } from './model.js';
 import { MESSAGES } from './messages-sheet.js';
 import { message } from './messages.js';
@@ -320,226 +316,6 @@ function solveGroup() {
   return { title: 'Spundwand: Einbindetiefe übernehmen', checks };
 }
 
-// ---------- Desktop-Datei .erdinator ----------
-
-function sampleModels() {
-  const base = () => {
-    const m = emptyModel();
-    m.title = 'Übung Ö – Baugrube «Nord»';
-    m.layers = [
-      { id: 0, side: 'active', h: 3, gamma: 19, phi: 31, c: 0, ME: 12.5 },
-      { id: 1, side: 'active', h: 4.5, gamma: 21, phi: 33.5, c: 5, ME: null },
-      { id: 2, side: 'passive', h: 2, gamma: 20, phi: 36, c: 0, ME: null },
-    ];
-    m.view = { decimals: 3, pressure: 'overlay' };
-    m.minPressure = false;
-    m.ratioRequired = 1.5;
-    return m;
-  };
-  const earth = base();
-  Object.assign(earth, { mode: 'earth', H: 6, q: 15, qCategory: 'Q2', gws: 4.25, alpha: -10, beta: 15, delta: '2/3', T: 2, alphaP: -10, betaP: -20, pSole: 5, continueLast: false, passiveFromActive: true });
-  const atRest = base();
-  Object.assign(atRest, { mode: 'atRest', H: 3, q: 0, qCategory: 'G', gws: null, delta: '2/3', T: 0 });
-  const sheet = base();
-  Object.assign(sheet, { mode: 'sheetPile', H: 4, q: 10, qCategory: 'Q1', gws: 2.5, delta: '1/3', T: 3 });
-  Object.assign(sheet.sheetPile, {
-    anchored: true, u: 0.5, gammaG: 1.35, coefAlpha: 1.4, coefBeta: 0.09, coefDelta: 112, coefFor: 'verankert|Fall 3|phi 30',
-    sigma: { S240: 150, S270: 180, S355: 235 }, soil: 'custom', Fmin: 1.6,
-  });
-  const wall = base();
-  Object.assign(wall, { mode: 'wall', H: 4, q: 10, qCategory: 'GE', gws: null, beta: 10, delta: '1/3', T: 0.8 });
-  Object.assign(wall.wall, { hW: 400, bWtop: 30, bW: 60, bL: 40, bR: 200, hFL: 70, hFM: 80, hFR: 60, crown: 20, axis: 'wallR', terrainWedge: true, gammaStab: 0.95, gammaPhi: 1.25, gammaE: 1.4, gammaC: 1.45, influenceDepth: 6, Js: 0.85 });
-  return { earth, atRest, sheet, wall };
-}
-
-// Projekt wie von der Desktop-App gespeichert (kompaktes JSON, CRLF, BOM, Altfeld passiv, Komma, leeres c)
-function desktopFileText(changes = {}, drop = []) {
-  const p = {
-    format: 'ErdinatorProject', version: 1, wandhoehe: '4,5', auflast: '10', auflast_kategorie: 'G,E Erddruck',
-    grundwasser: '', einbindtiefe: '2.0', auflast_sohle: '', wandneigung: '0', gelaendeneigung: "1'0", stuetzwand_gelaendedreieck: false,
-    wandreibung: '2/3', boeschungsfuss: '0', einbindneigung: '-10', grundbruchbeiwert: '', grundbruchbeiwert_index: -1,
-    spundwand_verankert: false, spundwand_kopfueberstand: '', spundwand_gamma_g: '1.00', gamma_stabil: '0.9', gamma_phi: '1.2',
-    gamma_erddruck: '1.35', gamma_c: '1.5', gesamtstabilitaet_erforderlich: '1.30', setzung_einflusstiefe: '', setzung_js: '1.0',
-    wandneigung_aktiv: true, gelaendeneigung_aktiv: true, wandreibung_aktiv: true, einbindtiefe_aktiv: true, verankert_aktiv: false,
-    grundbruchbeiwert_aktiv: false, boeschungsfuss_aktiv: true, einbindneigung_aktiv: true, auflast_sohle_aktiv: true,
-    ruhedruck: false, spundwand: false, stuetzmauer: false, loesungsweg_modus: 0, kompakt: false, druck_modus: 2, dezimalstellen: 2,
-    schichten_unterste_fortsetzen: true, passivprofil_aus_aktivprofil: false,
-    stuetzwand_b_fundament_links: 0, stuetzwand_b_fundament_rechts: 0, stuetzwand_b_wand: 0, stuetzwand_b_wand_oben: 0,
-    stuetzwand_h_wand: 0, stuetzwand_h_fundament_links: 0, stuetzwand_h_fundament_mitte: 0, stuetzwand_h_fundament_rechts: 0,
-    stuetzwand_h_krone_ueberstand: 0, stuetzwand_sohlenneigung: 0, stuetzwand_kippachse_modus: 1,
-    schicht_0_nr: '1', schicht_0_h: '3,5', schicht_0_gamma: '20', schicht_0_phi: '27,5', schicht_0_c: '', schicht_0_me: '', schicht_0_seite: 'aktiv', schicht_0_r: 205, schicht_0_g: 133, schicht_0_b: 63,
-    schicht_1_nr: '1', schicht_1_h: '4', schicht_1_gamma: '21', schicht_1_phi: '30', schicht_1_c: '0', schicht_1_passiv: true, schicht_1_r: 222, schicht_1_g: 184, schicht_1_b: 135,
-    schicht_2_nr: '2', schicht_2_h: '2', schicht_2_gamma: '19', schicht_2_phi: '35', schicht_2_c: '2', schicht_2_me: '8', schicht_2_seite: 'auto', schicht_2_r: 1, schicht_2_g: 2, schicht_2_b: 3,
-    schicht_count: 3,
-  };
-  Object.assign(p, changes);
-  for (const key of drop) delete p[key];
-  return `﻿ERDINATOR-PROJEKT\r\nFormat-Version: 1\r\nPayload: JSON\r\n\r\n${JSON.stringify(p)}`;
-}
-
-function fileGroup() {
-  const checks = [];
-  const read = (text) => remember(parseErdinatorFile(text));
-  for (const [name, model] of Object.entries(sampleModels())) {
-    const expected = sanitizeModel(model);
-    const text = writeErdinatorFile(model);
-    const back = read(text);
-    const same = back.ok && JSON.stringify(back.model) === JSON.stringify(expected);
-    checks.push(check(same && back.warnings.length === 0, `Roundtrip .erdinator, Modus ${name}: Modell unverändert, keine Hinweise${same ? '' : ` (${back.ok ? JSON.stringify(back.warnings) : back.error.code})`}`));
-  }
-  const { sheet, earth } = sampleModels();
-  const text = writeErdinatorFile(sheet);
-  checks.push(check(text.startsWith(`${ERDINATOR_HEADER.join('\n')}\n\n{`) && /^[\x00-\x7f]*$/.test(text), 'Kopfzeilen wie Desktop, Datei nur ASCII (Umlaute als \\uXXXX)'));
-  const p = erdinatorProject(sheet);
-  const keys = Object.keys(p);
-  checks.push(check(keys.slice(0, 5).join() === 'format,version,wandhoehe,auflast,auflast_kategorie' && keys.indexOf('schicht_count') > keys.indexOf('schicht_2_b') && keys.indexOf('web_titel') > keys.indexOf('schicht_count'), 'Feldreihenfolge wie Desktop, Felder des Webs am Schluss'));
-  checks.push(check(p.spundwand && !p.ruhedruck && !p.stuetzmauer && p.loesungsweg_modus === 2 && p.verankert_aktiv && p.grundbruchbeiwert_aktiv && !p.wandneigung_aktiv && p.auflast_sohle_aktiv && !p.boeschungsfuss_aktiv, 'Spundwand: Modusfelder und *_aktiv wie Desktop'));
-  checks.push(check(p.wandreibung === '1/3' && p.grundbruchbeiwert_index === 0 && p.web_grundbruch_boden === 'custom' && p.web_grundbruch_fmin === '1.6' && p.web_spundwand_delta === '112', 'Spundwand: δ/φ = 1/3, eigener F_min und Beiwerte in web_-Feldern'));
-  checks.push(check(p.schicht_0_seite === 'aktiv' && p.schicht_2_seite === 'passiv' && p.schicht_2_nr === '1' && p.schicht_1_me === '' && p.schicht_0_me === '12.5' && p.schicht_0_r === 205 && p.schicht_count === 3, 'Schichten: Seite, Nummer je Seite, leeres M_E, Farbe'));
-  const pe = erdinatorProject(earth);
-  checks.push(check(pe.einbindtiefe === '2' && pe.auflast_sohle === '5' && pe.boeschungsfuss === '-20' && pe.einbindneigung === '-10' && pe.loesungsweg_modus === 0 && pe.druck_modus === 1 && pe.auflast_kategorie.startsWith('Q,2'), 'Erddruck: T, Sohlauflast, β_p/α_p, Anzeige'));
-  const pa = erdinatorProject(sampleModels().atRest);
-  checks.push(check(pa.einbindtiefe === '' && pa.auflast_sohle === '' && pa.grundwasser === '' && !pa.einbindtiefe_aktiv && pa.ruhedruck, 'Ruhedruck: T leer, kein GWS als leerer Text'));
-
-  // Datei wie von der Desktop-App
-  let r = read(desktopFileText());
-  const m = r.model;
-  checks.push(check(r.ok && m.mode === 'earth' && m.H === 4.5 && m.q === 10 && m.qCategory === 'GE' && m.gws === null && m.T === 2 && m.beta === 10 && m.alphaP === -10, `Desktop-Datei (BOM, CRLF, Komma, Tausenderzeichen) gelesen${r.ok ? '' : ` (${r.error.code})`}`));
-  checks.push(check(r.ok && m.layers.length === 3 && m.layers[0].side === 'active' && m.layers[0].h === 3.5 && m.layers[0].phi === 27.5 && m.layers[0].c === 0 && m.layers[0].ME === null, 'Schicht mit leerem c und leerem M_E'));
-  checks.push(check(r.ok && m.layers[1].side === 'passive' && m.layers[2].side === 'passive' && m.layers[2].ME === 8 && m.layers[2].c === 2, 'Altfeld passiv = true und Seite „auto“ → passiv'));
-  checks.push(check(r.ok && m.view.pressure === 'cohesion' && m.wall.axis === 'wallL' && m.wall.Js === 1 && m.wall.influenceDepth === null && m.sheetPile.soil === 'fine' && m.title === '', 'Anzeige, Kippachse, Setzung, Boden aus Desktop-Feldern'));
-  r = read(JSON.stringify({ ...JSON.parse(desktopFileText().split('\r\n\r\n')[1]), wandhoehe: 3 }));
-  checks.push(check(r.ok && r.model.H === 3, 'Reines JSON ohne Kopfzeilen wird gelesen'));
-  r = read(desktopFileText({ spundwand: true, gelaendeneigung: '10', wandreibung: '2/3', einbindneigung: '-10', grundbruchbeiwert: 'Grobkörnig (kiesig) 1.56', grundbruchbeiwert_index: 1, spundwand_verankert: true }));
-  const defaults = r.ok && r.warnings.find((w) => w.code === 'spFileDesktopDefaults');
-  checks.push(check(r.ok && r.model.mode === 'sheetPile' && r.model.beta === 0 && r.model.delta === '1/3' && r.model.alphaP === 0 && r.model.sheetPile.soil === 'coarse' && r.model.sheetPile.anchored && defaults && defaults.params.names.join() === 'beta,delta,alphaP', 'Spundwand-Datei: α, β, δ, α_p wie Desktop gesetzt, mit Hinweis'));
-  r = read(desktopFileText({ ruhedruck: true, auflast_sohle: '7' }));
-  checks.push(check(r.ok && r.model.mode === 'atRest' && r.model.T === 0 && r.model.pSole === 0 && r.model.alphaP === 0, 'Ruhedruck-Datei: T und Sohlauflast fallen weg'));
-  r = read(desktopFileText({ einbindtiefe: '', auflast_sohle: '4' }));
-  checks.push(check(r.ok && r.model.T === 0 && r.model.pSole === 0 && r.model.alphaP === 0 && hasCode(r.warnings, 'spFileDesktopDefaults'), 'Erddruck ohne T: Sohlwerte fallen weg'));
-  r = read(desktopFileText({ wandreibung: '0,6667' }));
-  checks.push(check(r.ok && r.model.delta === '2/3' && read(desktopFileText({ wandreibung: '1/3 rau' })).model.delta === '1/3' && read(desktopFileText({ wandreibung: '0 frei' })).model.delta === '0', 'Wandreibung als Zahl oder Anzeigetext'));
-  const many = {};
-  for (let i = 3; i < 32; i += 1) Object.assign(many, { [`schicht_${i}_h`]: '1', [`schicht_${i}_gamma`]: '20', [`schicht_${i}_phi`]: '30', [`schicht_${i}_c`]: '', [`schicht_${i}_seite`]: 'aktiv', [`schicht_${i}_r`]: 1, [`schicht_${i}_g`]: 1, [`schicht_${i}_b`]: 1 });
-  r = read(desktopFileText({ ...many, schicht_count: 32 }));
-  checks.push(check(r.ok && r.model.layers.length === 30 && r.warnings.some((w) => w.code === 'spFileLayersTruncated' && w.params.count === 32 && w.params.max === 30), 'Mehr als 30 Schichten: gekürzt mit Hinweis'));
-  r = read(desktopFileText({ stuetzwand_sohlenneigung: 5 }));
-  checks.push(check(r.ok && r.model.wall.soleAngle === 5 && !hasCode(r.warnings, 'spFileBaseInclinationIgnored'), 'Sohlneigung ausserhalb Stützmauer, 0 … 20°: still für die verdeckte Mauer übernommen'));
-  r = read(desktopFileText({ stuetzwand_sohlenneigung: -3 }));
-  checks.push(check(r.ok && r.model.wall.soleAngle === 0 && hasCode(r.warnings, 'spFileBaseInclinationIgnored'), 'Sohlneigung ausserhalb Stützmauer, negativ: Hinweis'));
-  // Stützmauer mit geneigter Sohle: 0 … 20° übernimmt das Web (mit Hinweis), negative und steilere Werte nicht
-  const inclinedWall = (angle, more = {}) => read(desktopFileText({ stuetzmauer: true, stuetzwand_b_wand: 50, stuetzwand_b_wand_oben: 30, stuetzwand_h_wand: 300, stuetzwand_h_fundament_mitte: 60, stuetzwand_sohlenneigung: angle, ...more }));
-  r = inclinedWall(5);
-  checks.push(check(r.ok && r.model.mode === 'wall' && r.model.wall.soleAngle === 5 && r.warnings.some((w) => w.code === 'spFileWallSoleTaken' && w.params.value === 5) && !hasCode(r.warnings, 'spFileBaseInclinationRange'),
-    'Stützmauer mit Sohlneigung 5°: übernommen (wall.soleAngle), mit Hinweis'));
-  const neg = inclinedWall(-3);
-  const steep = inclinedWall('25,5');
-  checks.push(check(neg.ok && neg.model.wall.soleAngle === 0 && neg.warnings.some((w) => w.code === 'spFileBaseInclinationRange' && w.params.value === -3 && w.params.max === 20)
-    && steep.ok && steep.model.wall.soleAngle === 0 && hasCode(steep.warnings, 'spFileBaseInclinationRange') && inclinedWall(0).model.wall.soleAngle === 0 && !inclinedWall(0).warnings.some((w) => /Inclination|Sole/.test(w.code)),
-  'Sohlneigung negativ oder über 20°: Sohle waagrecht, mit Hinweis; 0 ohne Hinweis'));
-  {
-    const shaped = inclinedWall(8, { web_stuetzmauer_krone_gefaelle: '-12', web_stuetzmauer_nocke_abstand: 10, web_stuetzmauer_nocke_breite: 40, web_stuetzmauer_nocke_tiefe: 35 });
-    const w = shaped.ok ? shaped.model.wall : {};
-    const back = shaped.ok ? read(writeErdinatorFile(shaped.model)) : { ok: false };
-    const hints = shaped.ok ? erdinatorExportWarnings(shaped.model) : [];
-    checks.push(check(shaped.ok && w.crownDrop === -12 && w.keyX === 10 && w.keyB === 40 && w.keyT === 35 && back.ok && ['soleAngle', 'crownDrop', 'keyX', 'keyB', 'keyT'].every((key) => back.model.wall[key] === w[key]),
-      'Schräge Krone und Schubnocke in web_-Feldern, Sohlneigung im Feld der Desktop-App: hin und zurück gleich'));
-    const ignores = hints.find((h) => h.code === 'spExportDesktopIgnores');
-    checks.push(check(hints.some((h) => h.code === 'spExportRejected' && h.params.reason === 'spFileWallInclined') && ignores && ignores.params.names.includes('crownDrop') && ignores.params.names.includes('shearKey'),
-      'Speichern als .erdinator: Hinweis, dass die Desktop-App die geneigte Sohle ablehnt und Krone und Nocke nicht kennt'));
-    const bad = inclinedWall(0, { web_stuetzmauer_nocke_tiefe: 'x', web_stuetzmauer_krone_gefaelle: 99999 });
-    checks.push(check(bad.ok && bad.model.wall.keyT === 0 && bad.model.wall.crownDrop === 0 && bad.warnings.filter((w) => w.code === 'spFileWebFieldIgnored').length === 2
-      && !erdinatorExportWarnings(inclinedWall(0).model).some((h) => h.code === 'spExportRejected' || (h.code === 'spExportDesktopIgnores' && h.params.names.some((name) => ['crownDrop', 'shearKey'].includes(name)))),
-    'Unbrauchbare Formfelder fallen mit Hinweis auf 0; ohne neue Form kein zusätzlicher Hinweis beim Speichern'));
-  }
-  r = read(desktopFileText({ web_spundwand_alpha: 'abc', web_titel: 'T' }));
-  checks.push(check(r.ok && r.model.sheetPile.coefAlpha === null && r.model.title === 'T' && hasCode(r.warnings, 'spFileWebFieldIgnored'), 'Unbrauchbares web_-Feld: übergangen mit Hinweis'));
-  // Wahlen nur des Webs (β in tieferen Schichten, Sohlkohäsion, Ebene des Erddrucks): in web_-Feldern hin und zurück;
-  // eine Desktop-Datei ohne diese Felder öffnet mit den Standards
-  {
-    const wallModel = sanitizeModel({ ...sampleModels().wall, betaAllLayers: false, wall: { ...sampleModels().wall.wall, slidingCohesion: true, pressureOn: 'back' } });
-    const pw = erdinatorProject(wallModel);
-    const rw = read(writeErdinatorFile(wallModel));
-    checks.push(check(pw.web_beta_alle_schichten === false && pw.web_stuetzmauer_kohaesion_gleiten === true && pw.web_stuetzmauer_erddruck_auf === 'back'
-      && rw.ok && rw.model.betaAllLayers === false && rw.model.wall.slidingCohesion === true && rw.model.wall.pressureOn === 'back',
-    'Stützmauer: β-Haken, Sohlkohäsion und „Erddruck auf“ in web_-Feldern hin und zurück'));
-    const plain = read(desktopFileText());
-    checks.push(check(plain.ok && plain.model.betaAllLayers === true && plain.model.wall.slidingCohesion === false && plain.model.wall.pressureOn === 'heel',
-      'Desktop-Datei ohne web_-Felder: β in allen Schichten, ohne Sohlkohäsion, Ebene durch das Fersenende'));
-    const odd = read(desktopFileText({ web_stuetzmauer_erddruck_auf: 'mitte' }));
-    checks.push(check(odd.ok && odd.model.wall.pressureOn === 'heel' && odd.warnings.some((w) => w.code === 'spFileWebFieldIgnored' && w.params.name === 'web_stuetzmauer_erddruck_auf'),
-      'Unbekannter Wert für „Erddruck auf“: Standard mit Hinweis'));
-  }
-  return { title: 'Desktop-Datei .erdinator: schreiben und lesen', checks };
-}
-
-function fileRejectGroup() {
-  const checks = [];
-  const rejects = (text, code, name) => {
-    const r = remember(parseErdinatorFile(text));
-    return !r.ok && r.model === null && r.error.code === code && (name === undefined || r.error.params.name === name);
-  };
-  const cases = [
-    ['keine Projektdatei', 'Hallo', 'spFileNotProject'],
-    ['leere Datei', '', 'spFileTooLarge'],
-    ['grösser als 2 MiB', `{${' '.repeat(2097152)}}`, 'spFileTooLarge'],
-    ['falsche Kopfzeile', 'ERDINATOR-PROJEKT\nFormat-Version: 2\nPayload: JSON\n\n{}', 'spFileNotProject'],
-    ['kaputtes JSON', 'ERDINATOR-PROJEKT\nFormat-Version: 1\nPayload: JSON\n\n{"format": ', 'spFileJson'],
-    ['falsches format', desktopFileText({ format: 'Anderes' }), 'spFileNotProject'],
-    ['Version 2', desktopFileText({ version: 2 }), 'spFileVersion'],
-    ['Feldname zu lang', desktopFileText({ ['x'.repeat(97)]: 1 }), 'spFileStructure'],
-    ['wandhoehe fehlt', desktopFileText({}, ['wandhoehe']), 'spFileMissingField', 'wandhoehe'],
-    ['wandhoehe leer', desktopFileText({ wandhoehe: '' }), 'spFileEmptyField', 'wandhoehe'],
-    ['wandhoehe kein Zahl', desktopFileText({ wandhoehe: 'abc' }), 'spFileBadNumber', 'wandhoehe'],
-    ['wandhoehe 0', desktopFileText({ wandhoehe: '0' }), 'spFileRange', 'wandhoehe'],
-    ['auflast negativ', desktopFileText({ auflast: '-1' }), 'spFileRange', 'auflast'],
-    ['Winkel 90°', desktopFileText({ wandneigung: '90' }), 'spFileRange', 'wandneigung'],
-    ['schicht_count 0', desktopFileText({ schicht_count: 0 }), 'spFileLayerCount'],
-    ['schicht_count 501', desktopFileText({ schicht_count: 501 }), 'spFileLayerCount'],
-    ['Wandreibung beliebig', desktopFileText({ wandreibung: 'beliebig' }), 'spFileBadValue', 'wandreibung'],
-    ['Grundbruch-Index 2', desktopFileText({ grundbruchbeiwert_index: 2 }), 'spFileBadValue', 'grundbruchbeiwert_index'],
-    ['Wahrheitswert als Text', desktopFileText({ spundwand: 'true' }), 'spFileBadValue', 'spundwand'],
-    ['zwei Rechenmodi', desktopFileText({ ruhedruck: true, spundwand: true }), 'spFileModeConflict'],
-    ['Stützmauer ohne Geometrie', desktopFileText({ stuetzmauer: true }), 'spFileWallGeometry'],
-    ['φ = 0', desktopFileText({ schicht_0_phi: '0' }), 'spFileRange', 'schicht_0_phi'],
-    ['φ = 90', desktopFileText({ schicht_0_phi: '90' }), 'spFileRange', 'schicht_0_phi'],
-    ['γ = 9', desktopFileText({ schicht_1_gamma: '9' }), 'spFileRange', 'schicht_1_gamma'],
-    ['c = 201', desktopFileText({ schicht_2_c: '201' }), 'spFileRange', 'schicht_2_c'],
-    ['Schichthöhe fehlt', desktopFileText({}, ['schicht_2_h']), 'spFileMissingField', 'schicht_2_h'],
-    ['Seite unbekannt', desktopFileText({ schicht_0_seite: 'links' }), 'spFileBadValue', 'schicht_0_seite'],
-    ['ohne Seite und ohne passiv', desktopFileText({}, ['schicht_1_passiv']), 'spFileMissingField', 'schicht_1_passiv'],
-    ['Farbe 256', desktopFileText({ schicht_0_r: 256 }), 'spFileBadValue', 'schicht_0_r'],
-    ['Text mit Zeilenumbruch', desktopFileText({ auflast_kategorie: 'Q\n1' }), 'spFileBadValue', 'auflast_kategorie'],
-  ];
-  for (const [label, text, code, name] of cases) checks.push(check(rejects(text, code, name), `Abgelehnt wie Desktop: ${label} → ${code}`));
-  const ok = (text) => parseErdinatorFile(text).ok;
-  checks.push(check(ok(desktopFileText({ schicht_0_phi: '89.9', schicht_2_c: '', grundbruchbeiwert_index: -1 })), 'Grenzen: φ 89.9, c leer, Index −1 zulässig'));
-  checks.push(check(ok(desktopFileText()) && ok(desktopFileText({ stuetzmauer: false })), 'Stützmauer-Geometrie 0 im Erddruck-Projekt zulässig (Desktop-Roundtrip)'));
-  checks.push(check(ok(desktopFileText({ stuetzmauer: true, stuetzwand_b_wand: 50, stuetzwand_b_wand_oben: 30, stuetzwand_h_wand: 300, stuetzwand_h_fundament_mitte: 60 })), 'Stützmauer mit gültiger Geometrie'));
-  checks.push(check(ok(desktopFileText({}, ['schicht_0_me', 'schicht_2_me'])), 'M_E darf fehlen (alte Dateien)'));
-  checks.push(check(isErdinatorFile(desktopFileText()) && isErdinatorFile('{"format":"ErdinatorProject"}') && !isErdinatorFile('{"v":1}') && !isErdinatorFile(null), 'isErdinatorFile erkennt Desktop-Dateien'));
-  checks.push(check(parseDesktopNumber("1'234,5") === 1234.5 && parseDesktopNumber(' ') === null && Number.isNaN(parseDesktopNumber('0x10')) && Number.isNaN(parseDesktopNumber('1,2,3')), 'Zahlen wie ZahlEingabe.ParseDouble'));
-  checks.push(check(desktopNumberText(1e-7) === '0.0000001' && desktopNumberText(0.1 + 0.2) === '0.3' && desktopNumberText(null) === '' && desktopNumberText(-0) === '0' && desktopNumberText(-2.5) === '-2.5', 'Zahlen für die Desktop-App ohne Exponent'));
-
-  // Hinweise beim Speichern
-  const empty = emptyModel();
-  let w = erdinatorExportWarnings(empty);
-  checks.push(check(w.some((x) => x.code === 'spExportRejected' && x.params.reason === 'spFileLayerCount'), 'Speichern ohne Schicht: Desktop würde ablehnen'));
-  const steep = defaultModel();
-  steep.layers[0].gamma = 35;
-  w = erdinatorExportWarnings(steep);
-  checks.push(check(w.some((x) => x.code === 'spExportRejected' && x.params.reason === 'spFileRange' && x.params.name === 'schicht_0_gamma'), 'γ = 35: Desktop würde ablehnen (Feld genannt)'));
-  w = erdinatorExportWarnings(defaultModel());
-  checks.push(check(w.length === 0, `Startbeispiel: keine Hinweise (${JSON.stringify(w)})`));
-  const { sheet } = sampleModels();
-  sheet.beta = 5;
-  w = erdinatorExportWarnings(sheet);
-  const ignores = w.find((x) => x.code === 'spExportDesktopIgnores');
-  checks.push(check(ignores && ignores.params.names.join() === 'coef,sigma,Fmin,minPressure,ratioRequired' && w.some((x) => x.code === 'spFileDesktopDefaults' && x.params.names.join() === 'beta'), 'Spundwand: Angaben nur des Webs und abweichende Vorgaben werden genannt'));
-  for (const item of w) seenCodes.add(item.code);
-  return { title: 'Desktop-Datei .erdinator: Prüfungen wie Desktop', checks };
-}
-
 function messageGroup() {
   const checks = [];
   const realistic = {
@@ -552,9 +328,6 @@ function messageGroup() {
     spTargetInvalid: { depth: 7.488, reason: 'spLayered', layer: 2, side: 'active' }, spCaseChangesAtTgov: { case: 1, caseNew: 2, depth: 3.888 },
     spTBelowGov: { T: 1, Tgov: 3.888 }, spDepthCaseChanged: { case: 1, caseNew: 2, T: 3.89 },
     spHydInsufficient: { F: 1.375, Fmin: 1.78, T: 2.5, treq: 3.2364 }, spHydFminInvalid: { value: null },
-    spFileMissingField: { name: 'wandhoehe' }, spFileLayersTruncated: { count: 32, max: 30 }, spFileBaseInclinationIgnored: { value: -3 }, spFileWallSoleTaken: { value: 5 }, spFileBaseInclinationRange: { value: -3, min: 0, max: 20 },
-    spFileDesktopDefaults: { names: ['beta', 'delta'] }, spExportRejected: { reason: 'spFileRange', name: 'schicht_0_gamma' },
-    spExportDesktopIgnores: { names: ['coef', 'sigma'] },
     spCaseNearBoundary: { gws: 2.86, boundary: 'H/2', depth: 2.9, case: 4, caseOther: 3 }, spQNotStandard: { q: 0, Hfict: 3.7, field: 'q' },
     spCoefImplausible: { name: 'alpha', value: 2.4, lo: 1.83, hi: 2.06, phiLo: 30, phiHi: 32.5, between: true, perMille: false },
     spCantileverHigh: { H: 6.5, max: 5 }, spGammaOutside: { gamma: 17, min: 19, max: 21 },
@@ -583,11 +356,9 @@ function messageGroup() {
     && texts.spCoefMissing.de.includes('den Beiwert δ selbst eingeben') && texts.spCoefMissing.de.includes('fehlt die Ankerkraft') && !texts.spCoefMissing.de.includes('α')
     && texts.spCoefMissing.en.includes('the coefficient δ yourself') && betaMissing.includes('den Beiwert β') && betaMissing.includes('fehlen Moment und Profil'),
   `Fehlende Beiwerte als Liste, nur die fehlenden (${texts.spCoefMissing.de})`));
-  checks.push(check(texts.spExportRejected.de.includes('schicht_0_gamma') && texts.spExportRejected.de.includes('ausserhalb'), 'Ablehnung beim Speichern nennt Feld und Grund'));
-  checks.push(check(MESSAGES.spFileBaseInclinationIgnored({ value: -3 }).includes('−3'), 'Minus als „−“'));
   checks.push(check(MESSAGES.spHydInsufficient({ F: 1, Fmin: 1.78, T: 1, treq: Infinity }).includes('∞'), 'Unendlich als ∞'));
   checks.push(check(message({ code: 'spCase2' }).startsWith('Fall 2'), 'Meldung über messages.js erreichbar'));
-  return { title: 'Meldungen Spundwand und Datei (DE/EN)', checks };
+  return { title: 'Meldungen Spundwand (DE/EN)', checks };
 }
 
 // Beiwerte aus der Tabelle Kap. 8: genaue Zeilen φ, Spalte Grundwasserfall, keine Interpolation; eingegebene Werte
@@ -709,7 +480,7 @@ function hintGroup() {
 }
 
 export function testGroups() {
-  const groups = [caseGroup(), cantileverGroup(), anchoredGroup(), hydraulicGroup(), soilGroup(), coefGroup(), tableGroup(), hintGroup(), profileGroup(), solveGroup(), fileGroup(), fileRejectGroup()];
+  const groups = [caseGroup(), cantileverGroup(), anchoredGroup(), hydraulicGroup(), soilGroup(), coefGroup(), tableGroup(), hintGroup(), profileGroup(), solveGroup()];
   groups.push(messageGroup());
   return groups;
 }

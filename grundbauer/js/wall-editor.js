@@ -15,7 +15,7 @@
 // keyB, keyT, cm).
 //
 // Die Schalter sind Oberflächenzustand ({ uniform, flat, crownSlope, soleSlope, key }) und stehen nicht im Modell:
-// Datei, Link und .erdinator kennen nur die Masse. „Wand gleich dick“ / „Fundament eben“ fassen Masse zusammen; die
+// Datei und Link kennen nur die Masse. „Wand gleich dick“ / „Fundament eben“ fassen Masse zusammen; die
 // drei Formen zeigen ihre Felder und Griffe erst, wenn sie eingeschaltet sind (aus = Mass 0).
 import { LIMITS, WALL_AXES } from './model.js';
 import { L } from './i18n.js';

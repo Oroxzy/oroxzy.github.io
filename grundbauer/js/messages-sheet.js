@@ -1,5 +1,5 @@
 // Meldungen des Bereichs "sheet" (siehe messages.js): code: (params) => L('Deutsch', 'English')
-// Spundwand Kap. 8, hydraulischer Grundbruch, Profilwahl und Desktop-Datei .erdinator. Alle Codes beginnen mit "sp".
+// Spundwand Kap. 8, hydraulischer Grundbruch und Profilwahl. Alle Codes beginnen mit "sp".
 // Die Texte vertragen fehlende Parameter (dann „–“), damit nie „undefined“ oder „NaN“ erscheint.
 import { L } from './i18n.js';
 import { fixed } from '../shared/format.js';
@@ -75,31 +75,6 @@ const caseRule = (kase) => ({
 }[kase] || (() => '–'))();
 
 const anchoredText = (anchored) => (anchored ? L('einfach verankerte', 'single-anchored') : L('unverankerte', 'cantilever'));
-
-// Feldnamen der Desktop-Datei für Meldungen
-const fileField = (p) => s(p.name);
-
-const WEB_ONLY = {
-  coef: () => L('eingegebene Beiwerte α, β, δ (die Desktop-App bemisst nur mit Zeilen φ der Tabelle Kap. 8)', 'entered coefficients α, β, δ (the desktop app only designs with φ rows of the chapter-8 table)'),
-  sigma: () => L('zulässige Spannungen σ_zul', 'allowable stresses σ_lim'),
-  Fmin: () => L('eigener Wert F_min', 'custom F_min'),
-  minPressure: () => L('Mindesterddruck aus', 'minimum earth pressure off'),
-  ratioRequired: () => L('erforderliches E_ph/E_ah', 'required E_ph/E_ah'),
-  crownDrop: () => L('schräge Mauerkrone', 'sloping wall crest'),
-  shearKey: () => L('Schubnocke', 'shear key'),
-};
-const DEFAULT_FIELDS = {
-  alpha: () => L('Wandneigung α', 'wall inclination α'),
-  beta: () => L('Geländeneigung β', 'terrain inclination β'),
-  delta: () => L('Wandreibung δ', 'wall friction δ'),
-  alphaP: () => L('Einbindneigung α_p', 'embedment inclination α_p'),
-  betaP: () => L('Böschungsfuss β_p', 'slope toe β_p'),
-  pSole: () => L('Auflast an der Sohle', 'surcharge at the base'),
-  T: () => L('Einbindetiefe', 'embedment depth'),
-};
-const nameList = (names, table) => (Array.isArray(names) && names.length
-  ? names.map((name) => (table[name] ? table[name]() : String(name))).join(', ')
-  : '–');
 
 const REASONS = {
   spLayered: () => L('anderer Boden', 'different soil'),
@@ -276,37 +251,4 @@ export const MESSAGES = {
     'Der Boden unter der Sohle hat unter Auftrieb kein positives Gewicht (γ′ ≤ 0).',
     'The soil below the base has no positive weight under buoyancy (γ′ ≤ 0).'),
 
-  // ---------- Desktop-Datei .erdinator ----------
-  spFileNotProject: () => L('Das ist keine Erdinator-Projektdatei.', 'This is not an Erdinator project file.'),
-  spFileTooLarge: () => L('Die Projektdatei ist leer oder grösser als 2 MB.', 'The project file is empty or larger than 2 MB.'),
-  spFileJson: () => L('Die Projektdatei enthält kein gültiges JSON.', 'The project file does not contain valid JSON.'),
-  spFileStructure: () => L('Die Projektstruktur ist leer, zu gross oder hat einen ungültigen Feldnamen.', 'The project structure is empty, too large or has an invalid field name.'),
-  spFileVersion: () => L('Diese Projektversion wird nicht unterstützt.', 'This project version is not supported.'),
-  spFileMissingField: (p) => L(`Erforderliches Projektfeld fehlt: ${fileField(p)}.`, `Required project field is missing: ${fileField(p)}.`),
-  spFileBadNumber: (p) => L(`Ungültige Zahl im Projektfeld ${fileField(p)}.`, `Invalid number in project field ${fileField(p)}.`),
-  spFileBadValue: (p) => L(`Ungültiger Wert im Projektfeld ${fileField(p)}.`, `Invalid value in project field ${fileField(p)}.`),
-  spFileEmptyField: (p) => L(`Leeres Pflichtfeld im Projekt: ${fileField(p)}.`, `Empty required project field: ${fileField(p)}.`),
-  spFileWebFieldIgnored: (p) => L(`Das Feld ${fileField(p)} ist unbrauchbar und wird übergangen (Standardwert).`, `Field ${fileField(p)} is unusable and is skipped (default value).`),
-  spFileRange: (p) => L(`Projektwert ausserhalb des erlaubten Bereichs: ${fileField(p)}.`, `Project value outside the permitted range: ${fileField(p)}.`),
-  spFileLayerCount: () => L('Die Anzahl der Bodenschichten muss zwischen 1 und 500 liegen.', 'The number of soil layers must be between 1 and 500.'),
-  spFileModeConflict: () => L('Das Projekt enthält widersprüchliche Rechenmodi.', 'The project contains conflicting calculation modes.'),
-  spFileWallGeometry: () => L('Die Stützmauer-Geometrie fehlt oder ist widersprüchlich.', 'The retaining-wall geometry is missing or inconsistent.'),
-  spFileWallInclined: () => L('Stützmauern mit geneigter Sohle sind noch nicht für Nachweise freigegeben.', 'Retaining walls with an inclined base are not yet approved for checks.'),
-  spFileLayersTruncated: (p) => L(`Die Datei hat ${s(p.count)} Bodenschichten; übernommen werden die ersten ${s(p.max)}.`, `The file has ${s(p.count)} soil layers; the first ${s(p.max)} are used.`),
-  spFileBaseInclinationIgnored: (p) => L(`Die Sohlneigung der Stützmauer (${n(p.value)}°) wird nicht übernommen.`, `The base inclination of the retaining wall (${n(p.value)}°) is not used.`),
-  spFileWallSoleTaken: (p) => L(
-    `Sohlneigung der Stützmauer (${n(p.value)}°) übernommen: Das Web neigt die Unterkante des Fundaments um die Spornspitze und rechnet das Gleiten in der schiefen Fuge. Die Desktop-App gibt solche Mauern nicht für Nachweise frei.`,
-    `Base inclination of the retaining wall (${n(p.value)}°) taken over: the web app inclines the underside of the footing about the toe and checks sliding in the inclined joint. The desktop app does not approve such walls for checks.`),
-  spFileBaseInclinationRange: (p) => L(
-    `Die Sohlneigung der Stützmauer (${n(p.value)}°) liegt ausserhalb ${n(p.min)} … ${n(p.max)}° und wird nicht übernommen: Die Sohle ist waagrecht.`,
-    `The base inclination of the retaining wall (${n(p.value)}°) is outside ${n(p.min)} … ${n(p.max)}° and is not used: the base is horizontal.`),
-  spFileDesktopDefaults: (p) => L(
-    `Wie in der Desktop-App auf die Vorgabe des Rechenmodus gesetzt: ${nameList(p.names, DEFAULT_FIELDS)}.`,
-    `Set to the defaults of the calculation mode as in the desktop app: ${nameList(p.names, DEFAULT_FIELDS)}.`),
-  spExportRejected: (p) => L(
-    `Die Desktop-App wird diese Datei nicht öffnen (${p.reason && MESSAGES[p.reason] && p.reason !== 'spExportRejected' ? MESSAGES[p.reason]({ name: p.name }) : '–'}).`,
-    `The desktop app will not open this file (${p.reason && MESSAGES[p.reason] && p.reason !== 'spExportRejected' ? MESSAGES[p.reason]({ name: p.name }) : '–'}).`),
-  spExportDesktopIgnores: (p) => L(
-    `Die Desktop-App kennt diese Eingaben nicht und rechnet mit ihren eigenen Werten: ${nameList(p.names, WEB_ONLY)}.`,
-    `The desktop app does not know these inputs and uses its own values: ${nameList(p.names, WEB_ONLY)}.`),
 };
