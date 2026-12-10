@@ -13,17 +13,18 @@ import { escapeHtml } from '../shared/format.js';
 import { defaultCatalog, dimensionText, groupsOf, isLintel, isStone, numberOrFallback, positiveNumber } from './catalog.js';
 import {
   applyWallThicknessSelection, buildRequestData, defaultSettings, effectiveFine, FINE_KEYS, isOpeningKind, isWallKind, joints,
-  materialAllowedByWallThickness, PROFILE_NAMES, validateFine, WALL_THICKNESS_MM,
+  materialAllowedByWallThickness, PROFILE_NAMES, validateFine, WALL_THICKNESS_MM, WALL_THICKNESS_TEXT,
 } from './settings.js';
 import { buildWall, cellText, clampToWall, commitDrag, prepareDrag, previewDrag, snapOpeningToPlanEdges, wallRowForOpening } from './snap.js';
 import { requiredRows } from './required.js';
 import { PlanView } from './plan-svg.js';
-import { projectFromJson, projectToJson, WALL_THICKNESS_TEXT } from './project-file.js';
+import { projectFromJson, projectFromOldStore, projectToJson } from './project-file.js';
 import { EXAMPLES, exampleProject } from './examples.js';
 
-const STORE_KEY = 'mauerwerker-project';
+const STORE_KEY = 'mauerwerker-web-project'; // { file, project: Text der Projektdatei .json }
+const OLD_STORE_KEY = 'mauerwerker-project'; // bis Version 202612051811, früheres Format: einmal übernommen, dann gelöscht
 const THEME_KEY = 'mauerwerker-theme';
-const WORKER_URL = './engine/calc-worker.js?v=202612051811';
+const WORKER_URL = './engine/calc-worker.js?v=202612101720';
 const HARD_LIMIT_MS = 45000; // Sicherheitsnetz, falls die Engine die 30-s-Frist nicht selbst einhält
 const HISTORY_MAX = 60;
 const $ = (id) => document.getElementById(id);
@@ -119,16 +120,39 @@ function scheduleAutosave() {
 function loadAutosave() {
   try {
     const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return false;
+    if (!raw) return migrateOldStore();
     const stored = JSON.parse(raw);
-    const loaded = projectFromJson(stored.project);
-    if (!loaded.hadMaterials || !loaded.project.materials.length) loaded.project.materials = defaultCatalog();
-    state.project = loaded.project;
-    state.fileName = stored.file || '';
+    state.project = projectFromJson(stored.project).project;
+    state.fileName = typeof stored.file === 'string' ? stored.file : '';
     return true;
   } catch {
     return false;
   }
+}
+
+/** Browser-Speicher älterer Fassungen (früheres Format) einmal ins neue Format übernehmen, danach löschen */
+function migrateOldStore() {
+  const raw = localStorage.getItem(OLD_STORE_KEY);
+  if (raw === null) return false;
+  let loaded = null;
+  let file = '';
+  try {
+    const stored = JSON.parse(raw);
+    loaded = projectFromOldStore(stored.project);
+    if (typeof stored.file === 'string') file = stored.file;
+  } catch { /* unlesbar: nichts zu übernehmen */ }
+  if (!loaded) {
+    localStorage.removeItem(OLD_STORE_KEY);
+    return false;
+  }
+  state.project = loaded.project;
+  // gespeichert wird künftig als .json
+  state.fileName = file.replace(/\.mwjson$/i, '.json');
+  try {
+    localStorage.setItem(STORE_KEY, JSON.stringify({ file: state.fileName, project: projectToJson(state.project) }));
+    localStorage.removeItem(OLD_STORE_KEY);
+  } catch { /* Speicher voll: beim nächsten Start nochmals */ }
+  return true;
 }
 
 // ---------------------------------------------------------------- Berechnung im Worker
@@ -707,7 +731,7 @@ function renderResults() {
     parts.push(`<div class="no-plan"><strong>${escapeHtml(t('Kein gültiger Plan'))}</strong><p>${escapeHtml(t('Die Berechnung ist mit einem Fehler abgebrochen:'))} <code>${escapeHtml(r.error)}</code></p></div>`);
   } else if (r && current && r.req && !r.req.valid) {
     const reasons = r.req.problems.map((p) => `<li><b>${escapeHtml(typeText(p.type))}</b>${p.name ? ` ${escapeHtml(p.name)}` : ''}${p.info ? `: ${escapeHtml(p.info)}` : ''}</li>`);
-    if (r.cancelled) reasons.unshift(`<li>${escapeHtml(t('Die Berechnung wurde nach 30 s abgebrochen (Frist der Desktop-App). Wand oder Öffnungen ändern, ein anderes Berechnungsprofil wählen oder weniger Material zulassen.'))}</li>`);
+    if (r.cancelled) reasons.unshift(`<li>${escapeHtml(t('Die Berechnung wurde nach 30 s abgebrochen. Wand oder Öffnungen ändern, ein anderes Berechnungsprofil wählen oder weniger Material zulassen.'))}</li>`);
     parts.push(`<div class="no-plan"><strong>${escapeHtml(t('Kein gültiger Plan'))}</strong><p>${escapeHtml(t('Die Wand lässt sich mit diesen Eingaben nicht regelkonform mauern. Darum zeigt die App keinen Teilplan und keine Bedarfsliste. Gründe:'))}</p><ul>${reasons.join('')}</ul>`
       + `<p class="help">${escapeHtml(t('Tipp: Öffnung im Wandbild ziehen – Kanten rasten an Steinkanten und gültigen Sturzlagen ein.'))}</p></div>`);
   }
@@ -767,21 +791,21 @@ function renderList() {
   table.innerHTML = `${head}<tbody>${rows.join('')}</tbody>`;
   table.classList.toggle('stale', r.sig !== projectSig());
   $('listSummary').textContent = tr`${r.req.rows.length} Positionen`;
-  $('listFoot').textContent = t('Säcke: Webermur 950 bzw. 920 à 25 kg ergeben je ca. 15.5 l Frischmörtel. Länge und Höhe der Zuschnitte in cm, wie die Desktop-App.')
-    + (isEnglish() ? ` ${t('Hinweise der Berechnung stehen auf Deutsch (Rechenkern der Desktop-App).')}` : '');
+  $('listFoot').textContent = t('Säcke: Webermur 950 bzw. 920 à 25 kg ergeben je ca. 15.5 l Frischmörtel. Länge und Höhe der Zuschnitte in cm.')
+    + (isEnglish() ? ` ${t('Hinweise der Berechnung stehen auf Deutsch.')}` : '');
 }
 
 // ---------------------------------------------------------------- Dateien, Drucken
 
 function fileBaseName() {
   const title = String(state.project.title || '').trim();
-  if (state.fileName) return state.fileName.replace(/\.(mwjson|json)$/i, '');
+  if (state.fileName) return state.fileName.replace(/\.json$/i, '');
   if (!title) return 'Mauerwerker-Projekt';
   return title.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Mauerwerker-Projekt';
 }
 
 function saveFile() {
-  const name = `${fileBaseName()}.mwjson`;
+  const name = `${fileBaseName()}.json`;
   const blob = new Blob([projectToJson(state.project)], { type: 'application/json' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -794,19 +818,17 @@ function saveFile() {
   state.fileName = name;
   renderProject();
   scheduleAutosave();
-  toast(tr`Gespeichert als ${name} – lässt sich auch in der Desktop-App öffnen.`);
+  toast(tr`Gespeichert als ${name}.`);
 }
 
+/** Nur Projektdateien von Mauerwerker Web (.json); .mwjson lehnt projectFromJson mit einer Meldung ab */
 async function openFile(file) {
   if (!file) return;
   try {
-    const text = await file.text();
-    const loaded = projectFromJson(text);
-    if (!loaded.hadMaterials || !loaded.project.materials.length) loaded.project.materials = defaultCatalog();
+    const loaded = projectFromJson(await file.text(), file.name);
     remember();
-    const message = loaded.corrections.length
-      ? `${t('Die Fugenwerte im Projekt waren widersprüchlich und wurden korrigiert:')} ${loaded.corrections.join(' · ')}`
-      : tr`Projekt ${file.name} geöffnet.`;
+    const opened = tr`Projekt ${file.name} geöffnet.`;
+    const message = loaded.fineReset ? `${opened} ${t('Die Fugenwerte der Datei waren ungültig, es gelten die Standardwerte.')}` : opened;
     setProject(loaded.project, { fileName: file.name, message });
   } catch (error) {
     toast(`${t('Projekt konnte nicht geöffnet werden:')} ${t(error.message || String(error))}`, 8000);

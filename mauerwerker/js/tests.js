@@ -2,7 +2,7 @@
 // testGroups(): [{ title, checks: [{ ok, text }] }]. Die Rechnungen laufen synchron mit dem übersetzten Rechenkern.
 //
 // Was geprüft wird:
-//   Katalog, Einstellungen und Anfrage wie Window1 (UiState/RequestBuilder der .NET-Tests), Projektdatei .mwjson,
+//   Katalog, Einstellungen und Anfrage wie Window1 (UiState/RequestBuilder der .NET-Tests), Projektdatei .json,
 //   Bedarfsliste (Spalten, Säcke), Beispiele (gültiger Plan), Regeln des README an den Ergebnissen
 //   (Steine in der Wand, keine Überlappung, keine Steine in Öffnungen, Sturzauflager ≥ 12 cm, kein Teilplan),
 //   Einrasten: Vorschau = Übernahme (wie DragSim jsVsXojoDiff), erneutes Einrasten ändert nichts (notIdempotent),
@@ -13,7 +13,7 @@ import { defaultCatalog, positiveNumber } from './catalog.js';
 import { applyWallThicknessSelection, buildRequestData, defaultSettings, effectiveFine, joints, validateFine } from './settings.js';
 import { BEARING, cellText, commitDrag, prepareDrag, previewDrag } from './snap.js';
 import { mortarBags, requiredRows, typeColumns } from './required.js';
-import { projectFromJson, projectToJson } from './project-file.js';
+import { projectFromJson, projectFromOldStore, projectToJson } from './project-file.js';
 import { EXAMPLES, exampleProject } from './examples.js';
 
 const check = (ok, text) => ({ ok: !!ok, text });
@@ -91,32 +91,42 @@ function fileGroup() {
   project.settings.fine.normalJointMaxMm = 18;
   const text = projectToJson(project);
   const root = JSON.parse(text);
-  const back = projectFromJson(text).project;
-  // Datei, wie sie die Desktop-App schreibt (Version 1 mit alten Standardwerten 8/10/12)
-  const desktop = {
-    format: 'mauerwerker-project', version: 1,
+  const back = projectFromJson(`﻿${text}`, 'Wand A.json');
+  const fails = (source, name) => { try { projectFromJson(source, name); return ''; } catch (e) { return e.message; } };
+  const unsupported = 'Das Format .mwjson wird nicht unterstützt – nur Projekte, die hier als .json gespeichert wurden.';
+  // früheres Format (.mwjson): als Datei abgelehnt; so lag das Projekt bis Version 202612051811 im Browser-Speicher
+  const oldText = JSON.stringify({
+    format: 'mauerwerker-project', version: 2,
     materials: [{ group: 'Kalksandstein', active: true, type: 'Stein', article: '', name: 'Kalksandstein K 12 12x19x25cm Modul', lengthMm: '250', heightMm: '190', widthMm: '120', jointMm: '10', massKg: '9' }],
     geometry: [{ kind: 'Wand', material: 'Auto', x: '0.00', y: '0.00', width: '3.00', height: '2.00' }],
-    options: { wallThicknessIndex: 4, wallThicknessText: '12 cm', wallThicknessStrict: true, calculationProfileIndex: 2, calculationProfileName: 'Schöne Fugen', firstCourseHalf: true, firstCourseHalfSideIndex: 1, firstCourseHalfSideText: 'rechts', perfectBond: false, compensationBottom: true, boundaryJointLeft: false, boundaryJointRight: true, boundaryJointTop: false, boundaryJointBottom: true, topFillJoint: false, topFillJointText: '', pdfHeaderText: 'Kopf', normalJointMinMm: 8, normalJointTargetMm: 10, normalJointMaxMm: 12 },
-  };
-  const old = projectFromJson(JSON.stringify(desktop));
-  const bad = projectFromJson(JSON.stringify({ ...desktop, version: 2, options: { ...desktop.options, normalJointMinMm: 20, normalJointMaxMm: 12, lintelJointMaxMm: 40 } }));
-  let wrongFormat = '';
-  try { projectFromJson('{"format":"andere-app"}'); } catch (e) { wrongFormat = e.message; }
+    options: {
+      wallThicknessIndex: 4, wallThicknessText: '12 cm', wallThicknessStrict: true, calculationProfileIndex: 2, calculationProfileName: 'Schöne Fugen', firstCourseHalf: true, firstCourseHalfSideIndex: 1, firstCourseHalfSideText: 'rechts',
+      perfectBond: false, compensationBottom: true, boundaryJointLeft: false, boundaryJointRight: true, boundaryJointTop: false, boundaryJointBottom: true, topFillJoint: false, topFillJointText: '', pdfHeaderText: 'Kopf',
+      normalJointMinMm: 8, normalJointTargetMm: 10, normalJointMaxMm: 12, boundaryJointLeftMaxMm: 20, boundaryJointRightMaxMm: 20, boundaryJointBottomMaxMm: 20, boundaryJointTopMaxMm: 30,
+      topFillJointMinMm: 15, topFillJointTargetMm: 20, topFillJointMaxMm: 30, lintelJointMaxMm: 30,
+    },
+  });
+  const migrated = projectFromOldStore(oldText);
+  const m = migrated && migrated.project;
+  // eigene Datei mit unpassenden Werten: Standardwerte statt Absturz
+  const odd = projectFromJson(JSON.stringify({ app: 'Mauerwerker Web', v: 1, model: { title: 7, settings: { profile: 'Quatsch', wallThicknessMm: 123, firstCourseHalfSide: 'oben', topFill: 'ja', fine: { ...effectiveFine(defaultSettings()), normalJointMinMm: 20, normalJointMaxMm: 12 } }, geometry: [{ kind: 'Wand', x: 0, y: 0, width: 3, height: null }, 'Zeile'] } }));
   return {
-    title: 'Projektdatei .mwjson (wie Window1.ProjectJsonText / LoadProjectJsonText)',
+    title: 'Projektdatei .json (eigenes Format von Mauerwerker Web)',
     checks: [
-      check(root.format === 'mauerwerker-project' && root.version === 2, 'Format und Version 2'),
-      check(root.options.wallThicknessText === '18 cm' && root.options.wallThicknessIndex === 9, `Wandstärke als Text und Index (${root.options.wallThicknessText}, ${root.options.wallThicknessIndex})`),
-      check(root.options.normalJointMaxMm === 18 && root.options.lintelJointMaxMm === 30 && root.options.boundaryJointTop === true && root.options.topFillJoint === true, 'wirksame Fugenwerte und Deckenfuge'),
-      check(root.options.pdfHeaderText === 'Test «Wand A»', 'Titel als pdfHeaderText'),
-      check(JSON.stringify(back.geometry) === JSON.stringify(project.geometry) && JSON.stringify(back.materials) === JSON.stringify(project.materials), 'Geometrie und Material unverändert zurück'),
-      check(projectToJson(back) === text, 'Speichern → Öffnen → Speichern gibt dieselbe Datei'),
-      check(old.project.settings.profile === 'Schöne Fugen' && old.project.settings.wallThicknessMm === 120 && old.project.settings.firstCourseHalfSide === 'rechts' && old.project.settings.compensationBottom && !old.project.settings.boundaryLeft, 'Desktop-Datei: Optionen übernommen'),
-      check(old.project.settings.fine.normalJointMaxMm === 15 && old.project.settings.fine.lintelJointMaxMm === 30, 'Version 1: alte Standardfugen 8/10/12 → 8/10/15, Sturzfuge ohne Wert → 30'),
-      check(old.project.title === 'Kopf' && old.project.materials.length === 1 && old.project.materials[0].id === 'M1', 'Titel und Material der Datei'),
-      check(bad.corrections.length === 2 && bad.project.settings.fine.normalJointMinMm === 8 && bad.project.settings.fine.lintelJointMaxMm === 30, `widersprüchliche Fugen werden korrigiert und gemeldet (${bad.corrections.length} Meldungen)`),
-      check(wrongFormat === 'Die Datei ist kein Mauerwerker-Projekt.', 'fremdes Format wird abgelehnt'),
+      check(root.app === 'Mauerwerker Web' && root.v === 1 && Object.keys(root).join() === 'app,v,model', `Kennung app «Mauerwerker Web», v 1 (${root.app}, ${root.v})`),
+      check(Object.keys(root.model).join() === 'title,settings,materials,geometry' && root.model.title === 'Test «Wand A»', 'Modell: Titel, Einstellungen, Material, Wände und Öffnungen'),
+      check(root.model.settings.wallThicknessMm === 180 && root.model.settings.topFill === true && root.model.settings.fine.normalJointMaxMm === 18, 'Einstellungen wie auf der Seite (Wandstärke in mm, Deckenfuge, Fugen)'),
+      check(JSON.stringify(back.project) === JSON.stringify(project) && !back.fineReset, 'Speichern → Öffnen gibt dasselbe Projekt (auch mit Byte-Order-Mark)'),
+      check(projectToJson(back.project) === text, 'Speichern → Öffnen → Speichern gibt dieselbe Datei'),
+      check(fails(oldText, 'Projekt.json') === unsupported && fails(text, 'Projekt.mwjson') === unsupported, 'früheres Format .mwjson wird abgelehnt (am Inhalt und an der Endung)'),
+      check(fails('{"app":"StatiCulator Web","v":1,"model":{}}') === 'Die Datei ist kein Mauerwerker-Projekt.' && fails('{"model":{}}') === 'Die Datei ist kein Mauerwerker-Projekt.', 'Datei einer anderen App oder ohne Kennung wird abgelehnt'),
+      check(fails(text.replace('"v": 1', '"v": 2')).includes('neueren Version'), 'neuere Version wird abgelehnt'),
+      check(fails('kein JSON') === 'Die Datei ist kein gültiges Mauerwerker-Projekt.' && fails('[1, 2]') === 'Die Datei ist kein gültiges Mauerwerker-Projekt.', 'kein JSON-Objekt wird abgelehnt'),
+      check(odd.fineReset && odd.project.settings.fine.normalJointMinMm === 0 && odd.project.settings.profile === 'Ausgewogen' && odd.project.settings.wallThicknessMm === 0 && odd.project.settings.firstCourseHalfSide === 'links' && odd.project.settings.topFill === false, 'unpassende Einstellungen und ungültige Fugen → Standardwerte (gemeldet)'),
+      check(odd.project.title === '7' && odd.project.materials.length === 241 && odd.project.geometry.length === 1 && odd.project.geometry[0].width === '3' && odd.project.geometry[0].height === '2.50', 'ohne Material der Katalog, Zahlen als Text, fehlende Werte Standard'),
+      check(m && m.title === 'Kopf' && m.settings.profile === 'Schöne Fugen' && m.settings.wallThicknessMm === 120 && m.settings.firstCourseHalf && m.settings.firstCourseHalfSide === 'rechts' && m.settings.compensationBottom && !m.settings.boundaryLeft && m.settings.boundaryRight, 'alter Browser-Speicher: Titel und Einstellungen übernommen'),
+      check(m && m.settings.fine.normalJointMaxMm === 12 && m.settings.fine.lintelJointMaxMm === 30 && !migrated.fineReset && m.materials.length === 1 && m.materials[0].id === 'M1' && m.geometry[0].width === '3.00', 'alter Browser-Speicher: Fugen, Material und Wand übernommen'),
+      check(m && JSON.stringify(projectFromJson(projectToJson(m)).project) === JSON.stringify(m) && projectFromOldStore(text) === null, 'alter Browser-Speicher → neues Format; nur das frühere Format wird übernommen'),
     ],
   };
 }

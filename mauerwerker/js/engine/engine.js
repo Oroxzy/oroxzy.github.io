@@ -25,7 +25,7 @@
 //   Do not edit by hand; fix the transpiler (tests/harness/Transpiler/Js) or the runtime instead.
 // </auto-generated>
 /* eslint-disable */
-import { XRt, XArray, XDictionary, XFormat, XSystem, FolderItem, TextOutputStream, XRuntimeException, XOutOfBoundsException, XNilObjectException, XKeyNotFoundException, XIllegalCastException, XUnsupportedOperationException } from "./xrt.js?v=202612051811";
+import { XRt, XArray, XDictionary, XFormat, XSystem, FolderItem, TextOutputStream, XRuntimeException, XOutOfBoundsException, XNilObjectException, XKeyNotFoundException, XIllegalCastException, XUnsupportedOperationException } from "./xrt.js?v=202612101720";
 
 class MasonryCalculationOptions {
     AdjustJoints = false;

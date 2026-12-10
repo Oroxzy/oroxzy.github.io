@@ -7,7 +7,7 @@
 //   plan     = Plan des Ergebnisses als einfache Daten { pieces, layouts } (Quelle der Einrast-Kanten)
 //   freePlan = nur auf Wunsch und nur bei ungültigem Ergebnis: Plan derselben Wände ohne Öffnungen (Ersatzquelle,
 //              R-P4-SNA-005, höchstens 3 s); fehlt der Schlüssel, gab es nichts zu rechnen
-import { calculateWithPlan, DEFAULT_DEADLINE_US } from './api.js?v=202612051811';
+import { calculateWithPlan, DEFAULT_DEADLINE_US } from './api.js?v=202612101720';
 
 const OPENING = ['öffnung', 'oeffnung', 'offnung', 'opening'];
 const isBad = (r) => r.Items.some((it) => ['fehler', 'konflikt'].includes(String(it[1]).trim().toLowerCase()));

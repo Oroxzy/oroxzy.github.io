@@ -6,6 +6,8 @@ import { materialSnapshot, numberOrFallback, positiveNumber, typeMatches } from 
 export const PROFILE_NAMES = ['Ausgewogen', 'Wenig Zuschnitt', 'Schöne Fugen', 'Bester Verband'];
 /** Window1.WallThicknessPopup: 0 = Auto */
 export const WALL_THICKNESS_MM = [0, 75, 100, 115, 120, 125, 145, 150, 175, 180, 200, 250];
+/** Anzeige dazu (Window1.WallThicknessPopup, InitialValue) */
+export const WALL_THICKNESS_TEXT = ['Auto', '7.5 cm', '10 cm', '11.5 cm', '12 cm', '12.5 cm', '14.5 cm', '15 cm', '17.5 cm', '18 cm', '20 cm', '25 cm'];
 
 export const FINE_KEYS = [
   'normalJointMinMm', 'normalJointTargetMm', 'normalJointMaxMm',
