@@ -1277,6 +1277,18 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .photo-pick:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
 .photo-pick img { display: block; max-width: 100%; max-height: 38vh; border-radius: 6px; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.18); }
 .photo-pick img[hidden] { display: none; }
+/* mehrere Fotos (bis 5): Vorschaubilder unter dem Fotofeld, gross steht das gewählte; ✕ entfernt eines */
+.photo-thumbs { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; }
+.photo-thumbs[hidden], .photo-ref-pages[hidden] { display: none; }
+.photo-thumb { position: relative; }
+.photo-thumb-view { position: relative; display: block; min-height: 0; padding: 0; border: 2px solid var(--line); border-radius: 8px; background: var(--card); overflow: hidden; }
+.photo-thumb.active .photo-thumb-view { border-color: var(--accent); }
+.photo-thumb-view img { display: block; width: 56px; height: 56px; object-fit: cover; }
+.photo-thumb-nr { position: absolute; left: 3px; bottom: 3px; min-width: 16px; padding: 0 4px; border-radius: 4px; background: rgba(15, 23, 42, 0.72); color: #ffffff; font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; }
+/* klein gezeichnet, aber mit grosser Klickfläche (::after), auch wo Knöpfe sonst die Touch-Höhe bekommen */
+.photo-thumb-remove { position: absolute; top: -8px; right: -8px; width: 22px; height: 22px; min-height: 0; min-width: 0; padding: 0; border-radius: 50%; font-size: 10px; line-height: 1; box-shadow: 0 1px 3px rgba(15, 23, 42, 0.25); }
+.photo-thumb-remove::after { content: ""; position: absolute; inset: -11px; }
+.photo-thumb-remove:hover:not(:disabled) { color: var(--red); border-color: var(--red); }
 .photo-hint { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; color: var(--muted); font-size: 13px; }
 .photo-hint input[type="text"] { width: 100%; }
 .photo-turnstile:not(:empty) { margin-top: 10px; }
@@ -1300,6 +1312,7 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
   html[data-theme="dark"] .import-notice .import-lost { border-top-color: #7c5a1d; }
   html[data-theme="dark"] .photo-pick { border-color: #3b4656; }
   html[data-theme="dark"] .photo-actions .primary { color: #0f141b; }
+  html[data-theme="dark"] .photo-ref-pages button[aria-pressed="true"] { color: #0f141b; }
 }
 @media print { .import-notice, .photo-dialog { display: none !important; } }
 
@@ -1332,6 +1345,10 @@ button:disabled, button:disabled:hover { cursor: default; opacity: 0.45; border-
 .photo-ref-toggle:hover { background: var(--card); }
 .photo-ref.collapsed .photo-ref-toggle span { display: inline-block; transform: rotate(-90deg); }
 .photo-ref-hint { flex: 1; color: var(--muted); font-size: 12px; }
+/* mehrere Fotos: Knöpfe 1 … n neben „Originalfoto“ */
+.photo-ref-pages { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.photo-ref-pages button { min-width: 28px; min-height: 0; padding: 2px 8px; font-size: 12px; }
+.photo-ref-pages button[aria-pressed="true"] { border-color: var(--accent); background: var(--accent); color: #ffffff; font-weight: 600; }
 .photo-ref img { display: block; max-width: 100%; max-height: 300px; margin: 8px auto 0; border-radius: 6px; box-shadow: 0 1px 4px rgba(15, 23, 42, 0.15); cursor: zoom-in; }
 .photo-ref img.large { max-height: none; cursor: zoom-out; }
 .photo-ref.collapsed img { display: none; }

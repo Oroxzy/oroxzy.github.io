@@ -1,5 +1,7 @@
 // Aufgabe aus Foto (StatiCulator Web und BeamSmith Web): Bild verkleinern, an den Foto-Worker schicken (der
 // Claude fragt) und das erkannte System übernehmen. Ohne eingerichteten Worker bleibt der Knopf ausgeblendet.
+// Bis zu MAX_IMAGES Bilder einer Aufgabe (seit 10.12.2026), z. B. Aufgabentext und Skizze auf getrennten Fotos:
+// Ein Bild geht wie bisher als "image", mehrere als Liste "images" (Worker: src/images.js).
 // Was je App anders ist, steht in ihrem js/photo-task.js: Auftrag an den Worker ("app"), wann die Antwort eine
 // Trägeraufgabe ist, und wie sie ins System kommt.
 import { t, t_, tr, lang } from './i18n.js';
@@ -17,12 +19,12 @@ const TURNSTILE_TEST_SITEKEY = '1x00000000000000000000AA';
 const SITEKEY_KEY = '-turnstile-sitekey';
 const TURNSTILE_SCRIPT = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=photoTurnstileReady';
 const TOKEN_WAIT_MS = 120000;
+const MAX_IMAGES = 5;
 const MAX_EDGE = 1568; // längere Bildseite in px: reicht für Massketten, spart Zeit und Kosten
 const JPEG_QUALITY = 0.86;
 const TIMEOUT_MS = 180000;
 
 const $ = (id) => document.getElementById(id);
-const PICK_TEXT = t_('Foto wählen, hineinziehen oder mit Strg+V einfügen …');
 const OFFLINE_TEXT = t_('Aus Foto braucht eine Internetverbindung.');
 // ohne Netz (Browser meldet offline): Hinweis gleich beim Öffnen, „Auswerten“ bleibt gesperrt
 const offline = () => typeof navigator !== 'undefined' && navigator.onLine === false;
@@ -37,6 +39,7 @@ export const WORKER_ERRORS = [
   t_('Der Foto-Import ist im Moment nicht verfügbar. Bitte die Aufgabe von Hand eingeben.'),
   t_('Kein Bild erhalten (JPG, PNG oder WebP).'),
   t_('Das Bild ist zu gross.'),
+  t_('Die Bilder sind zusammen zu gross.'),
   t_('Die KI hat die Auswertung dieses Fotos abgelehnt.'),
   t_('Die Auswertung wurde nicht fertig. Bitte noch einmal versuchen.'),
   t_('Die KI hat keine brauchbare Antwort geliefert. Bitte noch einmal versuchen.'),
@@ -72,7 +75,9 @@ function turnstileSitekey() {
   return stored(config.app + SITEKEY_KEY) || (local ? TURNSTILE_TEST_SITEKEY : TURNSTILE_SITEKEY);
 }
 
-let image = null; // { base64, mediaType, url }
+let images = []; // [{ base64, mediaType, url }], höchstens MAX_IMAGES
+let shown = 0; // Bild, das gross im Fotofeld steht
+let preparing = false; // Bilder werden gerade verkleinert
 let running = null; // { controller, timer, timeout, started }
 const turnstile = { loading: null, widget: null, token: null, waiters: [] };
 
@@ -88,6 +93,7 @@ export function initPhotoImport({ app, isTask, apply }) {
   const dialog = $('photoDialog');
   const open = () => {
     if (dialog.open) return;
+    render(); // Texte in der Sprache der App (die Seite kann seit dem letzten Mal umgeschaltet haben)
     showOnline();
     dialog.showModal();
     // Bot-Schutz schon beim Öffnen starten: bis das Foto gewählt ist, liegt der Nachweis meist vor
@@ -102,21 +108,23 @@ export function initPhotoImport({ app, isTask, apply }) {
   window.addEventListener('online', onlineChanged);
   window.addEventListener('offline', onlineChanged);
   button.addEventListener('click', open);
-  $('photoInput').addEventListener('change', (event) => {
-    const file = event.target.files[0];
+  const input = $('photoInput');
+  input.multiple = true; // mehrere Bilder auf einmal wählen
+  input.addEventListener('change', (event) => {
+    const files = [...event.target.files];
     event.target.value = '';
-    useFile(file);
+    useFiles(files);
   });
   // Bild aus der Zwischenablage (Strg+V): im Dialog direkt, sonst öffnet es den Dialog –
   // ausser beim Tippen in einem Eingabefeld der Seite
   document.addEventListener('paste', (event) => {
     if (button.hidden || running) return;
-    const file = clipboardImage(event.clipboardData);
-    if (!file) return;
+    const files = clipboardImages(event.clipboardData);
+    if (!files.length) return;
     if (!dialog.open && event.target.closest && event.target.closest('input, textarea, select, [contenteditable="true"]')) return;
     event.preventDefault();
     open();
-    useFile(file);
+    useFiles(files);
   });
   // Bild ins Fotofeld ziehen (z. B. aus dem Explorer)
   const pick = $('photoPick');
@@ -131,8 +139,8 @@ export function initPhotoImport({ app, isTask, apply }) {
     pick.classList.remove('dragging');
     if (running || !event.dataTransfer) return;
     event.preventDefault();
-    const file = [...event.dataTransfer.files].find((f) => f.type.startsWith('image/'));
-    if (file) useFile(file);
+    const files = [...event.dataTransfer.files].filter((f) => f.type.startsWith('image/'));
+    if (files.length) useFiles(files);
     else setStatus(t('Bitte eine Bilddatei hineinziehen (JPG oder PNG).'), 'error');
   });
   $('photoRun').addEventListener('click', () => run(apply));
@@ -145,46 +153,122 @@ export function initPhotoImport({ app, isTask, apply }) {
   $('photoRefToggle').addEventListener('click', () => setReferenceOpen($('photoRef').classList.contains('collapsed')));
   $('photoRefClose').addEventListener('click', hidePhotoReference);
   $('photoRefImg').addEventListener('click', () => $('photoRefImg').classList.toggle('large'));
+  render();
 }
 
-async function useFile(file) {
-  if (!file || running) return;
-  if (file.type && !file.type.startsWith('image/')) {
+// Bilder dazunehmen (gewählt, hineingezogen oder eingefügt), bis MAX_IMAGES; jedes wird verkleinert
+async function useFiles(files) {
+  if (running || preparing || !files.length) return;
+  const pictures = files.filter((file) => !file.type || file.type.startsWith('image/'));
+  if (!pictures.length) {
     setStatus(t('Das ist kein Bild. Bitte ein Foto oder einen Bildschirmausschnitt (JPG oder PNG) verwenden.'), 'error');
     return;
   }
-  setStatus(t('Foto wird vorbereitet …'));
-  try {
-    setImage(await prepareImage(file));
-    showOnline();
-  } catch (error) {
-    setImage(null);
-    setStatus(t('Dieses Bild kann der Browser nicht lesen. Bitte als JPG oder PNG versuchen.'), 'error');
+  const room = MAX_IMAGES - images.length;
+  if (room <= 0) {
+    setStatus(tr`Höchstens ${MAX_IMAGES} Fotos pro Aufgabe. Zum Ersetzen zuerst eines mit ✕ entfernen.`, 'error');
+    return;
   }
+  preparing = true;
+  updateRun();
+  setStatus(t('Foto wird vorbereitet …'));
+  let unreadable = 0;
+  for (const file of pictures.slice(0, room)) {
+    try {
+      images.push(await prepareImage(file));
+      shown = images.length - 1;
+    } catch (error) {
+      unreadable++;
+    }
+  }
+  preparing = false;
+  render();
+  showOnline();
+  if (unreadable) setStatus(t('Dieses Bild kann der Browser nicht lesen. Bitte als JPG oder PNG versuchen.'), 'error');
+  else if (pictures.length > room) setStatus(tr`Höchstens ${MAX_IMAGES} Fotos pro Aufgabe – die übrigen wurden weggelassen.`, 'error');
 }
 
-function clipboardImage(data) {
-  if (!data) return null;
-  const item = [...(data.items || [])].find((entry) => entry.kind === 'file' && entry.type.startsWith('image/'));
-  if (item) return item.getAsFile();
-  return [...(data.files || [])].find((file) => file.type.startsWith('image/')) || null;
+function clipboardImages(data) {
+  if (!data) return [];
+  const items = [...(data.items || [])].filter((entry) => entry.kind === 'file' && entry.type.startsWith('image/'));
+  if (items.length) return items.map((entry) => entry.getAsFile()).filter(Boolean);
+  return [...(data.files || [])].filter((file) => file.type.startsWith('image/'));
 }
 
-function setImage(next) {
-  if (image && image.url) URL.revokeObjectURL(image.url);
-  image = next;
+// Fotofeld: gross das gewählte Bild, darunter alle als Vorschaubilder (Klick zeigt es gross, ✕ entfernt es)
+function render() {
+  if (shown >= images.length) shown = Math.max(0, images.length - 1);
+  const current = images[shown];
   const preview = $('photoPreview');
-  preview.hidden = !image;
-  if (image) preview.src = image.url;
+  preview.hidden = !current;
+  if (current) preview.src = current.url;
   else preview.removeAttribute('src');
-  $('photoPickText').textContent = image ? t('Anderes Foto wählen, hineinziehen oder einfügen …') : t(PICK_TEXT);
+  $('photoPickText').textContent = !images.length ? tr`Fotos wählen (bis ${MAX_IMAGES}), hineinziehen oder mit Strg+V einfügen …`
+    : images.length >= MAX_IMAGES ? tr`Höchstens ${MAX_IMAGES} Fotos pro Aufgabe. Zum Ersetzen zuerst eines mit ✕ entfernen.`
+      : tr`Weiteres Foto dazu (${images.length} von ${MAX_IMAGES}): wählen, hineinziehen oder einfügen …`;
+  const box = thumbBox();
+  box.hidden = !images.length;
+  box.replaceChildren(...images.map((item, index) => {
+    const cell = document.createElement('div');
+    cell.className = `photo-thumb${index === shown ? ' active' : ''}`;
+    const view = document.createElement('button');
+    view.type = 'button';
+    view.className = 'photo-thumb-view';
+    view.setAttribute('aria-label', tr`Foto ${index + 1} anzeigen`);
+    view.setAttribute('aria-pressed', String(index === shown));
+    const picture = document.createElement('img');
+    picture.src = item.url;
+    picture.alt = '';
+    const number = document.createElement('span');
+    number.className = 'photo-thumb-nr';
+    number.setAttribute('aria-hidden', 'true');
+    number.textContent = String(index + 1);
+    view.append(picture, number);
+    view.addEventListener('click', () => {
+      shown = index;
+      render();
+    });
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'photo-thumb-remove';
+    remove.textContent = '✕';
+    remove.title = tr`Foto ${index + 1} entfernen`;
+    remove.setAttribute('aria-label', remove.title);
+    remove.addEventListener('click', () => removeImage(index));
+    cell.append(view, remove);
+    return cell;
+  }));
   updateRun();
 }
 
+// Platz für die Vorschaubilder unter dem Fotofeld (die Seiten haben ihn nicht, er entsteht hier)
+function thumbBox() {
+  let box = $('photoThumbs');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'photoThumbs';
+    box.className = 'photo-thumbs';
+    $('photoPick').after(box);
+  }
+  return box;
+}
+
+function removeImage(index) {
+  if (running || preparing || !images[index]) return;
+  const [gone] = images.splice(index, 1);
+  if (gone.url) URL.revokeObjectURL(gone.url);
+  if (index < shown) shown--;
+  render();
+  showOnline();
+  $('photoInput').focus(); // der Knopf ist weg: Fokus zurück ins Fotofeld
+}
+
 function updateRun() {
-  $('photoRun').disabled = !image || !!running || offline();
+  const busy = !!running || preparing;
+  $('photoRun').disabled = !images.length || busy || offline();
   $('photoHint').disabled = !!running;
-  $('photoInput').disabled = !!running;
+  $('photoInput').disabled = busy || images.length >= MAX_IMAGES;
+  thumbBox().querySelectorAll('button').forEach((button) => { button.disabled = busy; });
 }
 
 // Status leeren bzw. ohne Netz den Hinweis zeigen; Knopf „Auswerten“ danach
@@ -236,7 +320,7 @@ async function prepareImage(file) {
 
 async function run(apply) {
   const endpoint = photoEndpoint();
-  if (!image || running || !endpoint) return;
+  if (!images.length || running || preparing || !endpoint) return;
   if (offline()) {
     showOnline();
     return;
@@ -265,7 +349,15 @@ async function run(apply) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       // lang ('de' | 'en'): Sprache der App, damit der Worker die Hinweise der KI in dieser Sprache liefern kann
-      body: JSON.stringify({ app: config.app, image: image.base64, mediaType: image.mediaType, hint: $('photoHint').value.trim(), turnstile: token, lang: lang() }),
+      // ein Bild wie bisher (versteht auch ein älterer Worker), mehrere als Liste "images"
+      body: JSON.stringify({
+        app: config.app,
+        ...(images.length === 1 ? { image: images[0].base64, mediaType: images[0].mediaType }
+          : { images: images.map((item) => ({ data: item.base64, mediaType: item.mediaType })) }),
+        hint: $('photoHint').value.trim(),
+        turnstile: token,
+        lang: lang(),
+      }),
       signal: controller.signal,
     });
     // jeder Nachweis gilt nur einmal: für den nächsten Versuch gleich einen neuen holen
@@ -288,11 +380,12 @@ async function run(apply) {
     const lost = textList(apply(task));
     finish();
     $('photoDialog').close();
-    // das Foto bleibt über der Skizze zum Vergleichen (die Vorschau gibt ihre Bildadresse dorthin ab)
-    const url = image.url;
-    image = null;
-    setImage(null);
-    showPhotoReference(url);
+    // die Fotos bleiben über der Skizze zum Vergleichen (die Vorschau gibt ihre Bildadressen dorthin ab)
+    const urls = images.map((item) => item.url);
+    images = [];
+    shown = 0;
+    render();
+    showPhotoReference(urls);
     $('photoHint').value = '';
     showImportNotice(notes, data.remaining, lost);
   } catch (error) {
@@ -417,16 +510,42 @@ export function hideImportNotice() {
   if (notice) notice.hidden = true;
 }
 
-// Originalfoto über der Skizze: auf- und zuklappbar, Klick aufs Bild vergrössert; weg mit ✕ oder beim nächsten System
-let referenceUrl = null;
+// Originalfoto über der Skizze: auf- und zuklappbar, Klick aufs Bild vergrössert; weg mit ✕ oder beim nächsten System.
+// Mehrere Fotos: Knöpfe 1 … n neben „Originalfoto“ schalten um.
+let referenceUrls = [];
 
-function showPhotoReference(url) {
-  if (referenceUrl && referenceUrl !== url) URL.revokeObjectURL(referenceUrl);
-  referenceUrl = url;
-  $('photoRefImg').src = url;
-  $('photoRefImg').classList.remove('large');
+function showPhotoReference(urls) {
+  referenceUrls.filter((url) => !urls.includes(url)).forEach((url) => URL.revokeObjectURL(url));
+  referenceUrls = urls;
+  let pages = $('photoRefPages');
+  if (!pages) {
+    pages = document.createElement('span');
+    pages.id = 'photoRefPages';
+    pages.className = 'photo-ref-pages';
+    $('photoRefToggle').after(pages);
+  }
+  pages.hidden = urls.length < 2;
+  pages.replaceChildren(...(urls.length < 2 ? [] : urls.map((url, index) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = String(index + 1);
+    button.setAttribute('aria-label', tr`Foto ${index + 1} von ${urls.length}`);
+    button.addEventListener('click', () => {
+      showReferencePage(index);
+      setReferenceOpen(true);
+    });
+    return button;
+  })));
+  showReferencePage(0);
   $('photoRef').hidden = false;
   setReferenceOpen(true);
+}
+
+function showReferencePage(index) {
+  $('photoRefImg').src = referenceUrls[index];
+  $('photoRefImg').classList.remove('large');
+  const pages = $('photoRefPages');
+  if (pages) [...pages.children].forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
 }
 
 function setReferenceOpen(open) {
@@ -439,8 +558,13 @@ export function hidePhotoReference() {
   if (!box) return;
   box.hidden = true;
   $('photoRefImg').removeAttribute('src');
-  if (referenceUrl) URL.revokeObjectURL(referenceUrl);
-  referenceUrl = null;
+  referenceUrls.forEach((url) => URL.revokeObjectURL(url));
+  referenceUrls = [];
+  const pages = $('photoRefPages');
+  if (pages) {
+    pages.replaceChildren();
+    pages.hidden = true;
+  }
 }
 
 // anderes System geladen: Hinweis und Foto gehören nicht mehr dazu
