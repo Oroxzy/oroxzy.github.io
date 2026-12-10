@@ -120,6 +120,7 @@ export function syncCatalog(m, changed = '') {
     br.count = frame.count;
     const lever = refLever(frame.ref);
     if (lever) br.b = Math.round(lever * 100) / 100;
+    if (frame.shape) br.hd = frame.shape.hd;
   }
   const base = ANCHOR_BASES[m.system.back.base];
   const bar = TIES[m.system.tie.type];
@@ -229,7 +230,7 @@ export function validate(model) {
   } else {
     const frame = BRACE_FRAMES[s.brace.frame];
     if (frame) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax} m Betonierhöhe`, `According to the manufacturer this frame is for pour heights up to H = ${frame.Hmax} m`);
-    need(pos(s.brace.hd) && s.brace.hd <= top + 1e-9, 'system.brace.hd', 'Strebenanschluss > 0 und höchstens die Schalungshöhe', 'Strut connection > 0 and at most the formwork height');
+    if (!(frame && frame.shape)) need(pos(s.brace.hd) && s.brace.hd <= top + 1e-9, 'system.brace.hd', 'Strebenanschluss > 0 und höchstens die Schalungshöhe', 'Strut connection > 0 and at most the formwork height');
     need(pos(s.brace.b), 'system.brace.b', 'Fussabstand > 0 eingeben', 'Enter a base length > 0');
     if (s.brace.anchor === 'custom') need(pos(s.brace.anchorF), 'system.brace.anchorF', 'Tragkraft des Ankers > 0 eingeben', 'Enter an anchor capacity > 0');
     else need(Number.isInteger(s.brace.count) && s.brace.count >= 1 && s.brace.count <= 8, 'system.brace.count', 'Anzahl Anker: ganze Zahl von 1 bis 8', 'Number of anchors: whole number from 1 to 8');

@@ -387,6 +387,30 @@ export function coreGroups() {
       const svgD = pressureFigure(fd, fwd, { style: 'hatch' });
       check(!svgD.includes('NaN') && svgD.includes('a = 2.47') && svgD.includes('X = 0.29') && svgD.includes('Doka Abstützbock Variabel'), 'Skizze Doka Variabel: a = 2.47 und X = 0.29 bemasst');
       check(pressureSolution(fd, fwd).includes('X = 0.29 m, a = 2.47 m'), 'Lösungsweg nennt die Systemmasse');
+      // nachgezeichneter Bock: Umriss aus der Doka-Zeichnung, h_d aus der Zeichnung, Abstand höchstens wie in der Tabelle
+      check(fd.system.brace.hd === 2.98 && fwd.brace.hd === 2.98, 'Variabel Typ B: h_d = 2.98 m aus der Zeichnung');
+      check(svgD.includes('sk-brace-shape') && (svgD.match(/class="sk-brace-in"/g) || []).length === 2 && svgD.includes('sk-anchor-set'), 'Skizze: Bock nach Zeichnung mit zwei Streben, Ankerstab mit Platte');
+      check(fwd.brace.emax === 1.0 && fwd.brace.e === 1.0 && fwd.brace.limited, 'Variabel Typ B bei H = 4.00 m: e höchstens 1.00 m (Tabelle S. 14)');
+      const frontD = frontFigure(fd, fwd, { style: 'hatch' });
+      check((frontD.match(/class="sk-anchor"/g) || []).length === 2 * fwd.braceRow.n, 'Ansicht: je Bock zwei Anker');
+      check(pressureFigure(fd, fwd, { style: 'simple' }).includes('Doka Abstützbock Variabel'), 'Stil Einfach: Bock nach Zeichnung mit Namen');
+      check(pressureSolution(fd, fwd).includes('Vektorzeichnung des Herstellers'), 'Lösungsweg: Bock nachgezeichnet');
+      // eigener Bock mit schwachem Anker: enge Bockstellung wird gemeldet; Anker nach Art in der Platte
+      const fw1 = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+      fw1.system.brace.anchor = 'ig15';
+      fw1.system.brace.count = 1;
+      const all1 = computeAll(fw1);
+      check(all1.fw.brace.e < 0.75 && messages(fw1, all1).some((x) => /Sehr enge Bockstellung/.test(x.text)), 'Enger Bockabstand (1 × IG 15): Warnung mit Rat');
+      check(pressureFigure(fw1, all1.fw, { style: 'hatch' }).includes('sk-mortar'), 'Hülse eingeklebt: Bohrloch mit Mörtel gezeichnet');
+      fw1.system.brace.anchor = 'loop15';
+      check(pressureFigure(fw1, computeAll(fw1).fw, { style: 'hatch' }).includes('<ellipse class="sk-tie-rod"'), 'Ankerschlaufe gezeichnet');
+      const fa = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+      fa.pressure.H = 3;
+      fa.system.gurts = [0.3, 1.3, 2.4];
+      fa.system.brace.frame = 'doka-al';
+      syncCatalog(fa, 'system.brace.frame');
+      const fwa = computeAll(fa).fw;
+      check(validate(fa).length === 0 && fwa.brace.e === 0.9 && fwa.brace.hd === 1.884 && !pressureFigure(fa, fwa, { style: 'hatch' }).includes('NaN'), 'Doka AL: e = 0.90 m, h_d = 1.884 m, Skizze ohne Fehler');
     }
     // Querschnitte Träger und Gurt aus den Datenblättern
     {

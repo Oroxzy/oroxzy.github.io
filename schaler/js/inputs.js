@@ -112,7 +112,7 @@ export function cardSpecs() {
         sel('system.tie.spacingMode', L('Ankerabstand', 'Tie spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (m) => hasTies(m) && isWall(m) }),
         num('system.tie.spacing', L('Ankerabstand höchstens', 'Tie spacing at most'), 'a', 'm', { show: (m) => hasTies(m) && isWall(m) && m.system.tie.spacingMode === 'given' }),
         sel('system.brace.frame', L('Stützbock', 'Brace frame'), [['custom', L('eigene Geometrie', 'own geometry')], ...Object.entries(BRACE_FRAMES).map(([id, fr]) => [id, L(`${nm(fr.name)} – bis ${fr.Hmax} m`, `${nm(fr.name)} – up to ${fr.Hmax} m`)])], { show: isBrace }),
-        num('system.brace.hd', L('Strebe greift an in Höhe', 'Strut connects at height'), 'h<sub>d</sub>', 'm', { show: isBrace }),
+        num('system.brace.hd', L('Strebe greift an in Höhe', 'Strut connects at height'), 'h<sub>d</sub>', 'm', { show: (m) => isBrace(m) && !(BRACE_FRAMES[m.system.brace.frame] && BRACE_FRAMES[m.system.brace.frame].shape) }),
         num('system.brace.b', L('Fusspunkt der Strebe hinter der Schalung (Hebelarm zur Abstützung)', 'Strut base behind the formwork (lever arm to the rear support)'), 'b', 'm', { show: isBrace }),
         sel('system.brace.anchorMode', L('Verankerung am Fuss', 'Anchorage at the foot'), [['inclined', L('schräg (Anker in der Bodenplatte)', 'inclined (anchor in the base slab)')], ['vertical', L('senkrecht (nur Zug)', 'vertical (tension only)')]], { show: isBrace }),
         num('system.brace.anchorAngle', L('Neigung des Ankers', 'Anchor inclination'), 'φ', '°', { show: (m) => isBrace(m) && m.system.brace.anchorMode === 'inclined' }),

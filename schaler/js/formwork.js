@@ -2,7 +2,7 @@
 // Bauteilnachweise (Schalhaut, Träger, Gurt). Rechenkern ohne DOM.
 import { maxPressure, pressureProfile, profileResultants, riseRate, isFlowing, DIN_V_MAX, DIN_H_MAX } from './pressure.js';
 import { solveBeam } from './beam.js';
-import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES } from './catalog.js';
+import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES, frameEmax } from './catalog.js';
 
 // Ankerstäbe, Träger, Gurtprofile, Stützböcke und Dübel stehen im Herstellerkatalog (catalog.js)
 export { TIES };
@@ -173,7 +173,10 @@ export function computeFormwork(model) {
     }
     out.tieCount = (out.column ? 4 : out.tieRow.n) * gurts.length; // Stütze: je Gurtlage zwei Anker in jeder Richtung
   } else {
-    out.brace = braceDesign(out.reactions, resolveBrace(sys.brace));
+    const brace = resolveBrace(sys.brace);
+    // Einflussbreite je Bock höchstens wie in der Belastungstabelle des Herstellers
+    brace.emax = frameEmax(brace.frameData, H, out.pressure.sigma);
+    out.brace = braceDesign(out.reactions, brace);
     out.braceRow = spreadPoints(out.length, out.brace.e);
   }
   const aT = model.members && model.members.beam.spacing > 0 ? model.members.beam.spacing : 0.4;
@@ -196,6 +199,8 @@ export function resolveBrace(brace) {
   const out = { ...brace };
   const frame = BRACE_FRAMES[brace.frame];
   if (frame) out.frameData = frame;
+  // nachgezeichneter Bock: Strebenanschluss h_d aus der Zeichnung des Herstellers
+  if (frame && frame.shape) out.hd = frame.shape.hd;
   const cap = anchorCapacity(brace.anchor);
   if (cap) Object.assign(out, { anchorF: brace.count * cap.F, anchorCap: cap, count: brace.count });
   return out;
@@ -265,12 +270,14 @@ export function braceDesign(reactions, brace) {
     anchor.UH = anchor.U * Math.cos(rad(anchor.gamma));
   }
   const eReq = anchor.FA > 1e-9 ? brace.anchorF / anchor.FA : Infinity;
-  const e = brace.spacingMode === 'given' ? brace.spacing : roundDown(eReq, 0.05);
+  const eCalc = roundDown(eReq, 0.05);
+  const emax = brace.emax || null;
+  const e = brace.spacingMode === 'given' ? brace.spacing : emax ? Math.min(eCalc, emax) : eCalc;
   const per = { M: M * e, H: H * e, Sh: Sh * e, S: S * e, Z: Z * e, D: D * e, FA: anchor.FA * e };
   if (anchor.U !== undefined) Object.assign(per, { U: anchor.U * e, UV: anchor.UV * e, UH: anchor.UH * e });
   if (anchor.press !== undefined) per.press = anchor.press * e;
   const above = reactions.filter((r) => r.s > hd + 1e-9).map((r) => r.name);
-  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null };
+  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null, emax, limited: brace.spacingMode !== 'given' && !!emax && eCalc > emax + 1e-9 };
 }
 
 // Bauteilnachweise. Einwirkung: σ mal γ_F (Bemessung), Durchbiegung mit dem charakteristischen Druck.

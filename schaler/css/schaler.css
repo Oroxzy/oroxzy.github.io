@@ -122,6 +122,7 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
   html[data-theme="dark"] .sk .sk-steel-dark { fill: #cbd5e1; stroke: #cbd5e1; }
   html[data-theme="dark"] .sk .sk-brace-out { stroke: #cbd5e1; }
   html[data-theme="dark"] .sk .sk-brace-in { stroke: #a78bfa; }
+  html[data-theme="dark"] .sk .sk-pin { fill: #171d26; stroke: #cbd5e1; }
   html[data-theme="dark"] .sk .sk-comb { stroke: #b3a17a; }
   html[data-theme="dark"] .sk .sk-hatch-water { stroke: #60a5fa; }
 }

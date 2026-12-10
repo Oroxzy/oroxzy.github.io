@@ -119,6 +119,112 @@ function comb(x0, x1, y) {
 
 const svgOpen = (cls, W, H, label) => `<svg class="diagram sk ${cls}" viewBox="0 0 ${W} ${r1(H)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(label)}" font-family="${FONT}">`;
 
+// ---------- Stützbock: Anker in der Bodenplatte, nachgezeichneter Bock ----------
+// Anker je Art (Katalog): gerade einbetoniert, Schlaufe, Betonanker mit Innengewinde, Hülse eingeklebt,
+// Einschlaganker, Felsanker. len: Einbindung längs des Stabs [m] – Setztiefe h_ef aus dem Katalog, bei
+// einbetonierten Stäben Richtmass für die Skizze.
+function anchorKind(base) {
+  if (!base) return { kind: 'cast', len: 0.4 };
+  const de = Array.isArray(base.name) ? base.name[0] : String(base.name || '');
+  if (base.kind === 'cast') {
+    if (/schlaufe/i.test(de)) return { kind: 'loop', len: 0.36 };
+    if (/Betonanker/.test(de)) return { kind: 'sleeve', len: 0.12 };
+    return { kind: 'cast', len: 0.4 };
+  }
+  if (base.kind === 'bonded') return { kind: 'bonded', len: (base.hef || 160) / 1000 };
+  if (base.kind === 'dropin') return { kind: 'dropin', len: (base.hef || 80) / 1000 };
+  if (base.kind === 'rock') return { kind: 'rock', len: (base.hef || 200) / 1000 };
+  return { kind: 'cast', len: 0.4 };
+}
+
+// Ankerstab schräg unter φ: Austritt aus der Platte bei (xE, yE), k px/m. Über der Platte bis t2 [m] längs des Stabs,
+// bei t1 Superplatte und Mutter, darunter auf Wunsch der Ankerriegel; in der Platte der Anker nach Art.
+function anchorSvg({ xE, yE, phi, k, t1, t2, base, waler }) {
+  const ph = (phi * Math.PI) / 180;
+  const ux = Math.cos(ph);
+  const uy = -Math.sin(ph); // längs des Stabs nach oben (zur Bockseite hin)
+  const nx = Math.sin(ph);
+  const ny = Math.cos(ph); // quer zum Stab
+  const pt = (t, n = 0) => [xE + ux * t * k + nx * n, yE + uy * t * k + ny * n];
+  const P = (t, n = 0) => pt(t, n).map(r1).join(',');
+  // Rechteck längs des Stabs von ta bis tb [m], halbe Breite hw [px]
+  const box = (ta, tb, hw, cls, fill, stroke, sw = 0.9) => `<path class="${cls}" d="M${P(ta, -hw)} L${P(tb, -hw)} L${P(tb, hw)} L${P(ta, hw)} Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+  const a = anchorKind(base);
+  const te = -a.len; // Ende in der Platte
+  let s = '';
+  // in der Platte: Bohrloch bzw. Mörtel, dann Hülse oder Stab
+  if (a.kind === 'bonded' || a.kind === 'rock' || a.kind === 'dropin') s += box(te - 0.01, 0, 4.2, 'sk-mortar', HC.paper, HC.concreteLine, 0.7);
+  if (a.kind === 'bonded' || a.kind === 'dropin' || a.kind === 'sleeve') {
+    s += box(te, 0, 2.8, 'sk-steel', HC.steel, HC.steelLine, 0.9);
+    if (a.kind === 'sleeve') s += box(te, te + 0.02, 5.5, 'sk-steel-dark', HC.steelLine, HC.steelLine, 0.8); // Ankerteller
+  } else if (a.kind === 'rock') {
+    s += `<path class="sk-tie-rod" d="M${P(te)} L${P(0)}" stroke="${C.react}" stroke-width="2"/>`;
+    s += box(te, te + Math.min(0.08, a.len * 0.4), 3.6, 'sk-steel', HC.steel, HC.steelLine, 0.9); // Spreizhülse
+  } else {
+    s += `<path class="sk-tie-rod" d="M${P(te)} L${P(0)}" stroke="${C.react}" stroke-width="2"/>`;
+    if (a.kind === 'loop') {
+      // Schlaufe am Ende
+      const [cx, cy] = pt(te - 0.035);
+      s += `<ellipse class="sk-tie-rod" cx="${r1(cx)}" cy="${r1(cy)}" rx="${r1(0.035 * k + 1)}" ry="4" transform="rotate(${r1(-phi)} ${r1(cx)} ${r1(cy)})" fill="none" stroke="${C.react}" stroke-width="1.6"/>`;
+    } else {
+      s += box(te, te + 0.015, 3.2, 'sk-steel-dark', HC.steelLine, HC.steelLine, 0.8); // Mutter am Ende
+    }
+  }
+  // über der Platte: Stab, Ankerriegel, Superplatte, Mutter
+  s += `<path class="sk-tie-rod" d="M${P(0)} L${P(t2)}" stroke="${C.react}" stroke-width="2.2"/>`;
+  if (waler) s += box(t1 - 0.075, t1 - 0.005, 0.075 * k, 'sk-steel', HC.steel, HC.steelLine, 1);
+  s += box(t1, t1 + 0.02, Math.max(5, 0.06 * k), 'sk-steel-dark', HC.steelLine, HC.steelLine, 0.8);
+  s += box(t1 + 0.02, t1 + 0.055, 3.2, 'sk-steel-dark', HC.steelLine, HC.steelLine, 0.8);
+  return { s, depth: a.len * Math.sin(ph) * k, kind: a.kind };
+}
+
+// Bock nach der Zeichnung des Herstellers (shape im Katalog): Boxen (Pfosten, Aufstockung, Schwelle, Fuss) mit
+// Lochreihe, Stäbe (Streben, Zugstab, Spindel) mit Bolzen. PX, PZ: m → px; k px/m.
+function shapeSvg(shp, PX, PZ, k, { hatch = true } = {}) {
+  let s = '';
+  for (const [xa, xb, za, zb] of shp.boxes) {
+    const y = PZ(zb);
+    const h = PZ(za) - y;
+    if (h < 0.8) continue;
+    const w = (xb - xa) * k;
+    s += `<rect class="sk-post" x="${r1(PX(xa))}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="${C.brace}" fill-opacity="${hatch ? 0.9 : 0.75}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
+    // Lochreihe in Pfosten und Aufstockung (hohe Boxen), wie in der Zeichnung
+    if (hatch && h > 1.0 * k && w >= 6) {
+      const cx = PX((xa + xb) / 2);
+      for (let z = za + 0.15; z < zb - 0.08; z += 0.25) {
+        if (PZ(z) < y + 3) break;
+        s += `<circle class="sk-pin" cx="${r1(cx)}" cy="${r1(PZ(z))}" r="1.3" fill="${HC.paper}" stroke="${HC.steelLine}" stroke-width="0.6"/>`;
+      }
+    }
+  }
+  for (const [x1, z1, x2, z2, w] of shp.bars) {
+    const wp = Math.max(3, w * k);
+    const d = `x1="${r1(PX(x1))}" y1="${r1(PZ(z1))}" x2="${r1(PX(x2))}" y2="${r1(PZ(z2))}"`;
+    if (hatch) s += `<line class="sk-brace-out" ${d} stroke="${HC.steelLine}" stroke-width="${r1(wp + 2)}" stroke-linecap="round"/>`;
+    s += `<line class="sk-brace-in" ${d} stroke="${C.brace}" stroke-width="${r1(wp)}" stroke-linecap="round"/>`;
+  }
+  for (const [x1, z1, x2, z2] of shp.bars) {
+    for (const [x, z] of [[x1, z1], [x2, z2]]) s += `<circle class="sk-pin" cx="${r1(PX(x))}" cy="${r1(PZ(z))}" r="2.3" fill="${HC.paper}" stroke="${HC.steelLine}" stroke-width="1"/>`;
+  }
+  return s;
+}
+
+// Hinterkante des Bocks in Höhe z [m] (für Höhenlinien rechts davon)
+function shapeBackAt(shp, z) {
+  let x = -Infinity;
+  for (const [xa, xb, za, zb] of shp.boxes) if (z >= za - 1e-9 && z <= zb + 1e-9) x = Math.max(x, xb);
+  for (const [x1, z1, x2, z2] of shp.bars) {
+    const lo = Math.min(z1, z2);
+    const hi = Math.max(z1, z2);
+    if (z < lo - 1e-9 || z > hi + 1e-9 || hi - lo < 1e-9) continue;
+    x = Math.max(x, x1 + ((z - z1) / (z2 - z1)) * (x2 - x1));
+  }
+  return x;
+}
+
+// Strebe mit dem höchsten Anschluss (Beschriftung S, Mass h_d)
+const topBar = (shp) => shp.bars.reduce((a, b) => (Math.max(b[1], b[3]) > Math.max(a[1], a[3]) ? b : a));
+
 // ---------- Schalungsdruck: Stil „Schraffur“ ----------
 // Drei Felder auf gleicher Höhe wie im Lehrbuch: links der Schnitt (Beton, Schalhaut, Träger, Gurte, Anker bzw.
 // Stützbock direkt an der Schalung, Bodenplatte mit Bruchlinien), in der Mitte das Druckbild am Träger mit Lagern
@@ -133,12 +239,16 @@ function hatchPressureFigure(model, r) {
   const br = single ? r.brace : null;
   const Hpx = 360;
   const top = 44;
-  const SLAB = 26;
-  // Bock aus dem Katalog mit Systemmassen (X, a ab Betonfläche): zwei Masslinien unter der Bodenplatte
+  const scaleY = Hpx / r.top;
+  // Bock aus dem Katalog mit Systemmassen (X, a ab Betonfläche): zwei Masslinien unter der Bodenplatte; mit Umriss
+  // aus der Zeichnung des Herstellers (shape) massstäblich nachgezeichnet
   const geoF = br && br.frame && br.frame.geo ? br.frame.geo : null;
+  const shp = br && br.frame && br.frame.shape && geoF && geoF.X !== undefined ? br.frame.shape : null;
+  // Bodenplatte so dick, dass der schräge Anker darin Platz hat
+  const embed = br && br.anchor && br.anchor.inclined ? anchorKind(br.cap ? br.cap.base : null) : null;
+  const SLAB = Math.max(26, embed ? Math.ceil(embed.len * Math.sin((br.anchor.phi * Math.PI) / 180) * scaleY + 10) : 26);
   const bottom = SLAB + 44 + (geoF ? 34 : 0);
   const total = Hpx + top + bottom;
-  const scaleY = Hpx / r.top;
   const Y = (y) => top + (r.top - y) * scaleY;
   const surface = liquid ? r.pressure.level : r.H;
   const yS = Y(surface);
@@ -161,14 +271,16 @@ function hatchPressureFigure(model, r) {
   const sxm = (xc0 + xc1) / 2;
   s += `<path class="sk-surface" d="M${r1(sxm - 6)},${r1(yS - 9)} L${r1(sxm + 6)},${r1(yS - 9)} L${r1(sxm)},${r1(yS - 1)} Z" fill="none" stroke="${C.muted}" stroke-width="1.2"/>`;
   // Schalung je Seite: Schalhaut, Träger, Gurt (2 U), Ankerplatte und Mutter; dir = +1 rechts, −1 links
-  const side = (face, dir, ties) => {
-    let wood = rect(face, face + dir * 5, yT, y0 - yT, 'sk-wood', HC.wood, HC.woodLine);
-    wood += rect(face + dir * 5, face + dir * 22, yT, y0 - yT, 'sk-wood-face', HC.woodFace, HC.woodLine);
-    wood += `<path class="sk-wood-line" d="M${r1(face + dir * 9)},${r1(yT)} V${r1(y0)} M${r1(face + dir * 18)},${r1(yT)} V${r1(y0)}" stroke="${HC.woodLine}" stroke-width="0.6"/>`;
-    const steel = r.reactions.map((q) => {
-      const y = Y(q.s);
-      let h = rect(face + dir * 22, face + dir * 36, y - 8.5, 6, 'sk-steel', HC.steel, HC.steelLine, 1);
-      h += rect(face + dir * 22, face + dir * 36, y + 2.5, 6, 'sk-steel', HC.steel, HC.steelLine, 1);
+  // depth: Dicke bis zur Hinterkante der Gurte (Vorgabe 36 px; beim nachgezeichneten Bock bis zu dessen Pfosten)
+  const side = (face, dir, ties, depth = 36) => {
+    const q = depth / 36;
+    let wood = rect(face, face + dir * 5 * q, yT, y0 - yT, 'sk-wood', HC.wood, HC.woodLine);
+    wood += rect(face + dir * 5 * q, face + dir * 22 * q, yT, y0 - yT, 'sk-wood-face', HC.woodFace, HC.woodLine);
+    wood += `<path class="sk-wood-line" d="M${r1(face + dir * 9 * q)},${r1(yT)} V${r1(y0)} M${r1(face + dir * 18 * q)},${r1(yT)} V${r1(y0)}" stroke="${HC.woodLine}" stroke-width="0.6"/>`;
+    const steel = r.reactions.map((q2) => {
+      const y = Y(q2.s);
+      let h = rect(face + dir * 22 * q, face + dir * depth, y - 8.5, 6, 'sk-steel', HC.steel, HC.steelLine, 1);
+      h += rect(face + dir * 22 * q, face + dir * depth, y + 2.5, 6, 'sk-steel', HC.steel, HC.steelLine, 1);
       if (ties) {
         h += rect(face + dir * 36, face + dir * 39, y - 10, 20, 'sk-steel', HC.steel, HC.steelLine, 1);
         h += rect(face + dir * 39, face + dir * 45, y - 5, 10, 'sk-steel-dark', HC.steelLine, HC.steelLine, 1);
@@ -177,7 +289,7 @@ function hatchPressureFigure(model, r) {
     }).join('');
     return { wood, steel };
   };
-  const right = side(xc1, 1, !single && !column);
+  const right = side(xc1, 1, !single && !column, shp ? Math.min(36, Math.max(10, (geoF.X + shp.boxes[0][0]) * scaleY)) : 36);
   const left = single || back ? null : side(xc0, -1, !column);
   s += right.wood + (left ? left.wood : '');
   if (single) {
@@ -224,72 +336,93 @@ function hatchPressureFigure(model, r) {
   let strutX = () => xc1 + 47;
   let hdDim = null; // Mass h_d: Höhenlinien lassen dort eine Lücke
   if (br) {
-    const xp = xc1 + 40;
-    // Abstützung hinten: bei Systemmassen des Herstellers massstäblich in a ab der Betonfläche, sonst im Hebelarm b
-    const bx = geoF && geoF.a ? Math.min(320, Math.max(70, geoF.a * scaleY - (xp - xc1))) : Math.min(240, Math.max(70, br.b * scaleY));
-    const yd = Y(br.hd);
-    strutX = (y) => (y < br.hd ? xp + bx * (1 - y / br.hd) : xp + 3) + 7;
-    const bar = (x1, y1, x2, y2, w) => `<line class="sk-brace-out" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${HC.steelLine}" stroke-width="${w + 2}" stroke-linecap="square"/><line class="sk-brace-in" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${C.brace}" stroke-width="${w}" stroke-linecap="square"/>`;
-    s += `<g class="sk-brace-h">${bar(xp, yT, xp, y0 - 2, 5)}${bar(xp, yd, xp + bx, y0 - 2, 4)}${bar(xp, y0 - 2, xp + bx, y0 - 2, 3)}</g>`;
     const an = br.anchor;
+    const base = br.cap ? br.cap.base : null;
+    const frName = br.frame ? nm(br.frame.name) : L('Stützbock', 'Brace frame');
+    over += txt(xc1 + 48, 32, L(`${frName}: Kräfte je m Wand in kN`, `${frName}: forces per m of wall in kN`), { size: 10.5, color: C.muted, cls: 'sk-muted' });
+    let xRear; // Abstützung hinten (Kraft D)
+    let xBack; // hinterste Kante des Bocks
+    let xE; // Austritt des Ankers aus der Platte
+    let sMid; // Ort der Beschriftung S
+    let hdTop; // Höhe des Strebenanschlusses im Bild
+    if (shp) {
+      // Bock nach der Zeichnung des Herstellers, massstäblich: Austritt des Ankers in X ab der Betonfläche
+      xE = xc1 + geoF.X * scaleY;
+      const PX = (x) => xE + x * scaleY;
+      const zCap = r.top + 10 / scaleY; // höher als die Schalung: oben knapp über dem Bildrand abgeschnitten
+      const PZ = (z) => Y(Math.min(z, zCap));
+      s += `<g class="sk-brace-h sk-brace-shape">${shapeSvg(shp, PX, PZ, scaleY)}</g>`;
+      const xMaxM = Math.max(...shp.boxes.map((b) => b[1]), ...shp.bars.flatMap((b) => [b[0], b[2]]));
+      xBack = PX(xMaxM);
+      xRear = PX(shp.rear);
+      strutX = (y) => {
+        const x = shapeBackAt(shp, y);
+        return (Number.isFinite(x) ? PX(x) : xc1 + 40) + 7;
+      };
+      const tb = topBar(shp);
+      sMid = [(PX(tb[0]) + PX(tb[2])) / 2, (PZ(tb[1]) + PZ(tb[3])) / 2];
+      hdTop = PZ(shp.hd);
+    } else {
+      // eigene Geometrie: Pfosten, Strebe in h_d, Schwelle bis b; Anker am Fuss des Pfostens
+      const xp = xc1 + 40;
+      const bx = Math.min(240, Math.max(70, br.b * scaleY));
+      const yd = Y(br.hd);
+      strutX = (y) => (y < br.hd ? xp + bx * (1 - y / br.hd) : xp + 3) + 7;
+      const bar = (x1, y1, x2, y2, w) => `<line class="sk-brace-out" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${HC.steelLine}" stroke-width="${w + 2}" stroke-linecap="square"/><line class="sk-brace-in" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${C.brace}" stroke-width="${w}" stroke-linecap="square"/>`;
+      s += `<g class="sk-brace-h">${bar(xp, yT, xp, y0 - 2, 5)}${bar(xp, yd, xp + bx, y0 - 2, 4)}${bar(xp, y0 - 2, xp + bx, y0 - 2, 3)}</g>`;
+      xE = xp;
+      xRear = xp + bx;
+      xBack = xp + bx;
+      sMid = [xp + bx * 0.55, yd + (y0 - yd) * 0.55];
+      hdTop = yd;
+    }
     if (an && an.inclined) {
-      // Ankerstab mit Ankerhülse schräg in die Bodenplatte, zur Wand hin geneigt
+      // Ankerstab mit Superplatte und Mutter, beim Bock aus dem Katalog durch den Ankerriegel am Fuss; in der Platte
+      // der gewählte Anker (gerade, Schlaufe, Hülse eingeklebt, Einschlaganker, Felsanker)
+      const ax = anchorSvg({ xE, yE: y0, phi: an.phi, k: scaleY, t1: shp ? shp.plate : 0.03, t2: shp ? shp.rod : 0.11, base, waler: !!shp });
+      s += `<g class="sk-anchor-set">${ax.s}</g>`;
+      // Kraft auf den Fuss: parallel zum Stab, seitlich versetzt, in die Platte hinein
       const ph = (an.phi * Math.PI) / 180;
-      const dx = -Math.cos(ph);
-      const dy = Math.sin(ph);
-      // Austritt aus der Platte: bei Systemmassen in X ab der Betonfläche, der Stab greift dann tiefer am Bock an
-      const xEx = geoF && geoF.X !== undefined ? Math.min(xp, xc1 + geoF.X * scaleY) : xp;
-      const ox = xp;
-      const oy = y0 - (xp - xEx) * Math.tan(ph);
-      const t0 = (xp - xEx) / Math.cos(ph);
-      const lr = (y0 + SLAB - 4 - oy) / dy;
-      const p = (t) => `${r1(ox + dx * t)},${r1(oy + dy * t)}`;
-      if (oy < y0 - 1) s += `<rect class="sk-steel-dark" x="${r1(xp - 3)}" y="${r1(oy - 3)}" width="7" height="6" fill="${HC.steelLine}" stroke="${HC.steelLine}" stroke-width="0.8"/>`;
-      s += `<path class="sk-steel-dark" d="M${p(t0 + 5)}L${p(lr)}" stroke="${HC.steelLine}" stroke-width="6" stroke-opacity="0.35" stroke-linecap="round"/>`;
-      s += `<path class="sk-tie-rod" d="M${p(-3)}L${p(lr)}" stroke="${C.react}" stroke-width="2"/>`;
-      // Kraft auf den Fuss: parallel zum Stab, seitlich versetzt
-      const sx = ox + Math.sin(ph) * 9;
-      const sy = oy + Math.cos(ph) * 9;
-      s += arrow(sx, sy, sx + dx * 30, sy + dy * 30, C.react, { width: 2, head: 7, cls: 'sk-react' });
+      const sx = xE + Math.sin(ph) * 10;
+      const sy = y0 + Math.cos(ph) * 10;
+      s += arrow(sx, sy, sx - Math.cos(ph) * 26, sy + Math.sin(ph) * 26, C.react, { width: 2, head: 7, cls: 'sk-react' });
       const fl = `F_A = ${f(an.FA)}`;
       const ly = y0 + SLAB + 20;
-      over += plate(xp + 6, ly, fl, 11) + txt(xp + 6, ly, fl, { color: C.react, cls: 'sk-react-text', size: 11 });
+      over += plate(xE + 8, ly, fl, 11) + txt(xE + 8, ly, fl, { color: C.react, cls: 'sk-react-text', size: 11 });
     } else {
-      s += arrow(xp, y0 + 2, xp, y0 + SLAB + 8, C.react, { width: 2, head: 7, cls: 'sk-react' });
+      s += arrow(xE, y0 + 2, xE, y0 + SLAB + 8, C.react, { width: 2, head: 7, cls: 'sk-react' });
       const zl = `Z = ${f(br.Z)}`;
-      over += plate(xp + 6, y0 + SLAB + 20, zl, 11) + txt(xp + 6, y0 + SLAB + 20, zl, { color: C.react, cls: 'sk-react-text', size: 11 });
+      over += plate(xE + 6, y0 + SLAB + 20, zl, 11) + txt(xE + 6, y0 + SLAB + 20, zl, { color: C.react, cls: 'sk-react-text', size: 11 });
     }
-    s += arrow(xp + bx, y0 + SLAB + 10, xp + bx, y0 + 1, C.up, { width: 2, head: 7, cls: 'sk-up' });
+    s += arrow(xRear, y0 + SLAB + 10, xRear, y0 + 1, C.up, { width: 2, head: 7, cls: 'sk-up' });
     const dl = `D = ${f(br.D)}`;
-    over += plate(xp + bx + 6, y0 + SLAB + 20, dl, 11) + txt(xp + bx + 6, y0 + SLAB + 20, dl, { color: C.up, cls: 'sk-up-text', size: 11 });
+    const dx = Math.max(xRear + 6, xE + 8 + textWidth(`F_A = ${f(an && an.inclined ? an.FA : br.Z)}`, 11) + 14);
+    over += plate(dx, y0 + SLAB + 20, dl, 11) + txt(dx, y0 + SLAB + 20, dl, { color: C.up, cls: 'sk-up-text', size: 11 });
     const sl = `S = ${f(br.S)}`;
-    const smx = xp + bx * 0.55 + 8;
-    const smy = yd + (y0 - yd) * 0.55;
-    over += plate(smx, smy, sl, 11) + txt(smx, smy, sl, { color: C.brace, cls: 'sk-brace-text', size: 11 });
-    s += vDim(xp + bx + 22, yd, y0, `h<tspan dy="3" font-size="9">d</tspan><tspan dy="-3"> = ${f(br.hd)}</tspan>`, xp + 4, { html: true });
-    const frName = br.frame ? nm(br.frame.name) : L('Stützbock', 'Brace frame');
-    over += txt(xp + 8, 32, L(`${frName}: Kräfte je m Wand in kN`, `${frName}: forces per m of wall in kN`), { size: 10.5, color: C.muted, cls: 'sk-muted' });
-    hdDim = { x: xp + bx + 22, y: br.hd };
+    over += plate(sMid[0] + 8, sMid[1], sl, 11) + txt(sMid[0] + 8, sMid[1], sl, { color: C.brace, cls: 'sk-brace-text', size: 11 });
+    const xh = xBack + 22;
+    s += vDim(xh, hdTop, y0, `h<tspan dy="3" font-size="9">d</tspan><tspan dy="-3"> = ${f(br.hd)}</tspan>`, shp ? xBack - 30 : xE + 4, { html: true });
+    hdDim = { x: xh, y: br.hd };
     if (geoF) {
       // Systemmasse des Herstellers ab der Betonfläche: X (Ankeraustritt), a (Abstützung hinten)
       const yd1 = y0 + SLAB + 40;
       const yd2 = y0 + SLAB + 62;
       const ext = (x, y2) => extLine(x, y0 + SLAB + 3, x, y2 + DIM_STYLE.extOver);
-      const xR = xp + bx;
+      const xR = geoF.a ? xc1 + geoF.a * scaleY : xRear;
       if (geoF.a) {
         s += ext(xc1, yd2) + ext(xR, yd2);
         s += dimLine(xc1 - DIM_STYLE.lineOver, yd2, xR + DIM_STYLE.lineOver, yd2) + dimSlash(xc1, yd2) + dimSlash(xR, yd2);
         s += hText((xc1 + xR) / 2, yd2, `a = ${f(geoF.a)}`);
       }
       if (geoF.X !== undefined) {
-        const xE = xc1 + geoF.X * scaleY;
+        const xX = xc1 + geoF.X * scaleY;
         if (!geoF.a) s += ext(xc1, yd1);
-        s += ext(xE, yd1);
-        s += dimLine(xc1 - DIM_STYLE.lineOver, yd1, xE + DIM_STYLE.lineOver, yd1) + dimSlash(xc1, yd1) + dimSlash(xE, yd1);
-        s += `<text class="dim-text" x="${r1(xE + 10)}" y="${r1(yd1 + 3.5)}" font-size="${DIM_STYLE.size}" fill="${DIM_STYLE.text}">X = ${f(geoF.X)}</text>`;
+        s += ext(xX, yd1);
+        s += dimLine(xc1 - DIM_STYLE.lineOver, yd1, xX + DIM_STYLE.lineOver, yd1) + dimSlash(xc1, yd1) + dimSlash(xX, yd1);
+        s += `<text class="dim-text" x="${r1(xX + 10)}" y="${r1(yd1 + 3.5)}" font-size="${DIM_STYLE.size}" fill="${DIM_STYLE.text}">X = ${f(geoF.X)}</text>`;
       }
     }
-    xSecR = xp + bx + 44;
+    xSecR = Math.max(xBack, xRear) + 44 + (shp ? 8 : 0);
   }
   // H links am Schnitt
   s += vDim(26, yS, y0, liquid ? `h<tspan dy="3" font-size="9">F</tspan><tspan dy="-3"> = ${f(surface)} m</tspan>` : `H = ${f(r.H)} m`, xSecL, { html: true });
@@ -483,7 +616,36 @@ export function pressureFigure(model, r, { style = model.view ? model.view.style
   s += `<line class="sk-ground" x1="${r1(XB - 240)}" y1="${r1(y0)}" x2="${gx1}" y2="${r1(y0)}" stroke="${C.muted}" stroke-width="1.2"/>`;
 
   // Stützbock (einhäuptig)
-  if (single && r.brace) {
+  const shpS = single && r.brace && r.brace.frame && r.brace.frame.shape ? r.brace.frame.shape : null;
+  if (shpS) {
+    // Bock nach der Zeichnung des Herstellers, eigener Massstab (passt neben das Druckbild)
+    const b = r.brace;
+    const xMaxM = Math.max(...shpS.boxes.map((q) => q[1]), ...shpS.bars.flatMap((q) => [q[0], q[2]]));
+    const ks = Math.min(scaleY, 165 / (xMaxM + 0.15));
+    const xE0 = XB + 300;
+    const PX = (x) => xE0 + x * ks;
+    const PZ = (z) => y0 - Math.min(z, r.top + 8 / scaleY) * ks;
+    s += `<g class="sk-brace">${shapeSvg(shpS, PX, PZ, ks, { hatch: false })}</g>`;
+    const an = b.anchor;
+    if (an && an.inclined) {
+      const ph = (an.phi * Math.PI) / 180;
+      s += `<line class="sk-tie-rod" x1="${r1(xE0 - 22 * Math.cos(ph))}" y1="${r1(y0 + 22 * Math.sin(ph))}" x2="${r1(PX(shpS.rod * Math.cos(ph)))}" y2="${r1(PZ(shpS.rod * Math.sin(ph)))}" stroke="${C.react}" stroke-width="1.8"/>`;
+      const ex = xE0 - 30 * Math.cos(ph);
+      const ey = y0 + 4 + 30 * Math.sin(ph);
+      s += arrow(xE0 + 6, y0 + 6, ex + 6, ey, C.react, { width: 2, head: 7, cls: 'sk-react' });
+      over += txt(ex - 3, ey + 10, `F_A = ${f(an.FA)}`, { anchor: 'end', color: C.react, cls: 'sk-react-text', size: 11 });
+    } else {
+      s += arrow(xE0, y0 + 2, xE0, y0 + 26, C.react, { width: 2, head: 7, cls: 'sk-react' });
+      over += txt(xE0 - 4, y0 + 26, `Z = ${f(b.Z)}`, { anchor: 'end', color: C.react, cls: 'sk-react-text', size: 11 });
+    }
+    const xr = PX(shpS.rear);
+    s += arrow(xr, y0 + 26, xr, y0 + 2, C.up, { width: 2, head: 7, cls: 'sk-up' });
+    over += txt(xr - 5, y0 + 24, `D = ${f(b.D)}`, { anchor: 'end', color: C.up, cls: 'sk-up-text', size: 11 });
+    const tb = topBar(shpS);
+    over += txt((PX(tb[0]) + PX(tb[2])) / 2 + 8, (PZ(tb[1]) + PZ(tb[3])) / 2, `S = ${f(b.S)}`, { color: C.brace, cls: 'sk-brace-text', size: 11 });
+    over += txt(W - 6, 14, `${nm(b.frame.name)}: ${L('je m Wand, kN', 'per m wall, kN')}`, { anchor: 'end', color: C.muted, size: 10.5, cls: 'sk-muted' });
+    s += vDim(PX(xMaxM) + 16, PZ(shpS.hd), y0, `h<tspan dy="3" font-size="9">d</tspan><tspan dy="-3"> = ${f(b.hd)}</tspan>`, null, { html: true });
+  } else if (single && r.brace) {
     const b = r.brace;
     const x0 = XB + 300;
     const bx = Math.min(150, b.b * scaleY);
@@ -730,11 +892,22 @@ export function frontFigure(model, r, { style = model.view ? model.view.style : 
   }
   // Stützböcke hinter den Gurten
   if (single && r.braceRow) {
+    // Bock so hoch wie in der Zeichnung des Herstellers (höchstens bis zur Oberkante der Schalung); Anker je Bock
+    // im Abstand 0.30 m (Doka: 15 cm beidseits der Bockachse)
+    const br = r.brace;
+    const shp = br && br.frame && br.frame.shape ? br.frame.shape : null;
+    const zTop = shp ? Math.min(Ht, Math.max(...shp.boxes.map((b) => b[3]))) : Ht;
+    const nA = br && br.count ? br.count : 1;
+    const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * 0.3);
     for (const x of r.braceRow.xs) {
       if (X(x) === null) continue;
-      s += `<rect class="sk-post" x="${r1(X(x) - 4)}" y="${r1(yT)}" width="8" height="${r1(y0 - yT)}" fill="${C.brace}" fill-opacity="${hatch ? 0.85 : 0.7}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
+      s += `<rect class="sk-post" x="${r1(X(x) - 4)}" y="${r1(Y(zTop))}" width="8" height="${r1(y0 - Y(zTop))}" fill="${C.brace}" fill-opacity="${hatch ? 0.85 : 0.7}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
       s += `<rect class="sk-post" x="${r1(X(x) - 11)}" y="${r1(y0 - 5)}" width="22" height="5" fill="${C.brace}" stroke="${hatch ? HC.steelLine : C.brace}" stroke-width="1"/>`;
-      s += `<circle class="sk-anchor" cx="${r1(X(x))}" cy="${r1(y0 - 2.5)}" r="2.2" fill="${C.react}"/>`;
+      for (const o of offs) {
+        const xx = X(x + o);
+        if (xx === null) continue;
+        s += `<circle class="sk-anchor" cx="${r1(xx)}" cy="${r1(y0 - 2.5)}" r="2.2" fill="${C.react}"/>`;
+      }
     }
   }
   // Gurte

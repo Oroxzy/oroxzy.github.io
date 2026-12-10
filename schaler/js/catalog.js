@@ -132,12 +132,32 @@ export function anchorCapacity(baseId, tie = null) {
 // hydrostatisch bis p, darüber konstant, γ = 25 kN/m³); h_d (Strebenanschluss) steht nur in den Zeichnungen.
 // geo: Systemmasse aus der Zeichnung des Herstellers [m], gemessen ab der Betonfläche: X = Austritt des Ankers aus
 // der Bodenplatte, a = Abstützung hinten. Nur für die Skizze; gerechnet wird mit dem Hebelarm b.
+// emax: grösste Einflussbreite je Bock laut Belastungstabelle, erste passende Zeile { H, p (optional), e }.
+// shape: Umriss nachgezeichnet aus der Vektorzeichnung des Herstellers (Seite geo.page, massstäblich über das Mass a),
+// in m ab dem Austritt des Ankers aus der Platte: x nach hinten, z nach oben. Boxen [x vorn, x hinten, z unten,
+// z oben]; bars: Stäbe als Mittellinie Bolzen–Bolzen [x1, z1, x2, z2, Breite]; hd: Anschluss der (oberen) Strebe;
+// rear: Abstützung hinten; plate/rod: Superplatte und Stabende längs des Ankers ab dem Austritt.
+const VARIABEL_A = {
+  boxes: [[0.039, 0.17, 0, 2.512], [0.17, 2.181, 0.022, 0.122]],
+  bars: [[0.211, 1.865, 1.645, 0.206, 0.07]],
+  hd: 1.865, rear: 2.13, plate: 0.44, rod: 0.64,
+};
+const VARIABEL_B = {
+  boxes: [...VARIABEL_A.boxes, [0.035, 0.134, 2.512, 3.511]],
+  bars: [...VARIABEL_A.bars, [0.078, 2.98, 1.921, 0.08, 0.07]],
+  hd: 2.98, rear: 2.13, plate: 0.44, rod: 0.64,
+};
+const AL = {
+  boxes: [[-0.071, 0.023, 0, 2.444], [0.023, 0.274, 0.006, 0.194], [1.1, 1.33, 0.14, 0.36], [1.256, 1.372, 0, 0.03]],
+  bars: [[-0.04, 1.884, 1.161, 0.342, 0.1], [0.274, 0.084, 1.1, 0.2, 0.1], [1.316, 0.25, 1.316, 0.03, 0.04]],
+  hd: 1.884, rear: 1.316, plate: 0.4, rod: 0.64,
+};
 export const BRACE_FRAMES = {
-  'doka-variabel-a': { name: ['Doka Abstützbock Variabel, Typ A', 'Doka brace frame Variabel, type A'], Hmax: 3.25, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', geo: { X: 0.29, a: 2.47, page: 12 }, ref: { p: 40, H: 3.25, e: 1.0, Z: 139, V: 69 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
-  'doka-variabel-b': { name: ['Doka Abstützbock Variabel, Typ B (aufgestockt)', 'Doka brace frame Variabel, type B (extended)'], Hmax: 4.0, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', geo: { X: 0.29, a: 2.47, page: 12 }, ref: { p: 40, H: 4.0, e: 1.0, Z: 181, V: 116 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
+  'doka-variabel-a': { name: ['Doka Abstützbock Variabel, Typ A', 'Doka brace frame Variabel, type A'], Hmax: 3.25, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', pmax: 50, emax: [{ H: 3.25, e: 1.25 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_A, ref: { p: 40, H: 3.25, e: 1.0, Z: 139, V: 69 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
+  'doka-variabel-b': { name: ['Doka Abstützbock Variabel, Typ B (aufgestockt)', 'Doka brace frame Variabel, type B (extended)'], Hmax: 4.0, count: 2, angle: 45, doc: 'dokaVariabel', page: '12, 14', pmax: 50, emax: [{ H: 3.5, p: 40, e: 1.25 }, { H: 3.25, e: 1.25 }, { H: 4.0, e: 1.0 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_B, ref: { p: 40, H: 4.0, e: 1.0, Z: 181, V: 116 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
   'doka-universal-a': { name: ['Doka Abstützbock Universal F 4,50m, Typ A', 'Doka brace frame Universal F 4.50m, type A'], Hmax: 4.5, count: 2, angle: 45, doc: 'dokaUniversal', page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 4.5, e: 1.0, Z: 209, V: 150 } },
   'doka-universal-b': { name: ['Doka Abstützbock Universal F 4,50m + F 1,50m, Typ B', 'Doka brace frame Universal F 4.50m + F 1.50m, type B'], Hmax: 6.0, count: 2, angle: 45, doc: 'dokaUniversal', page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 6.0, e: 1.0, Z: 294, V: 206 } },
-  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (frame formwork only)'], Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', page: 26, geo: { X: 0.2, a: 1.57, page: 9 }, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
+  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (frame formwork only)'], Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', page: 26, pmax: 40, emax: [{ H: 3.0, e: 0.9 }], geo: { X: 0.2, a: 1.57, page: 9, drawn: 'Frami Xlife, X = 17 cm, a = 154 cm' }, shape: AL, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
   // MEVA STB: Belastungstabellen 11/2019, V = V2 (Auflager hinten); V1 (vorn) = H − V2 bei 45°
   'meva-stb300': { name: 'MEVA STB 300', Hmax: 3.3, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-88', ref: { p: 60, H: 2.5, e: 1.25, Z: 137.89, V: 45.2, V1: 52.3 } },
   'meva-stb300plus': { name: 'MEVA STB 300 plus', Hmax: 3.25, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-91', ref: { p: 60, H: 3.25, e: 1.25, Z: 217.44, V: 113.59, V1: 40.16 } },
@@ -159,6 +179,13 @@ export const BRACE_FRAMES = {
 };
 
 // Druckbild der Belastungstabelle (hydrostatisch bis p, darüber konstant) je m: Resultierende F und Moment M um den Fuss
+// Grösste Einflussbreite je Bock laut Belastungstabelle bei Betonierhöhe H und Druck p (null: keine Angabe)
+export function frameEmax(frame, H, p) {
+  if (!frame || !frame.emax) return null;
+  const row = frame.emax.find((x) => H <= x.H + 1e-9 && (x.p === undefined || p <= x.p + 1e-9));
+  return row ? row.e : frame.emax[frame.emax.length - 1].e;
+}
+
 export function refLoad({ p, H }, gamma = 25) {
   const hs = Math.min(H, p / gamma);
   const pm = Math.min(p, gamma * H);

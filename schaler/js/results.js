@@ -100,6 +100,19 @@ export function messages(model, all) {
   }
   const fr = all.fw.brace && all.fw.brace.frame;
   if (fr && fr.pmax && all.fw.pressure.sigma > fr.pmax + 1e-9) out.push({ kind: 'warn', text: L(`σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: Der Stützbock ist laut Hersteller nur bis ${fr.pmax} kN/m² bemessen.`, `σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: according to the manufacturer the frame is designed for up to ${fr.pmax} kN/m² only.`) });
+  // Bockabstand: aus der Ankerkraft gerechnet; zu eng ist unpraktisch, über der Tabelle des Herstellers nicht zulässig
+  const bd = all.fw.brace;
+  if (bd) {
+    const row = all.fw.braceRow;
+    const src = fr ? ` (${nm(fr.name)}, Belastungstabelle S. ${fr.page})` : '';
+    const srcEn = fr ? ` (${nm(fr.name)}, load table p. ${fr.page})` : '';
+    if (bd.limited) out.push({ kind: 'note', text: L(`Bockabstand auf e = ${f(bd.e)} m begrenzt: grösste Einflussbreite in der Tabelle des Herstellers${src}. Die Anker hätten e = ${f(bd.eReq)} m erlaubt.`, `Frame spacing limited to e = ${f(bd.e)} m: largest influence width in the manufacturer’s table${srcEn}. The anchors would allow e = ${f(bd.eReq)} m.`) });
+    if (bd.emax && bd.mode === 'given' && bd.e > bd.emax + 1e-9) out.push({ kind: 'warn', text: L(`e = ${f(bd.e)} m > ${f(bd.emax)} m: Der Hersteller gibt für diesen Bock höchstens ${f(bd.emax)} m Einflussbreite an${src}.`, `e = ${f(bd.e)} m > ${f(bd.emax)} m: the manufacturer allows at most ${f(bd.emax)} m influence width for this frame${srcEn}.`) });
+    if (bd.e < 0.75 - 1e-9) {
+      const per = bd.anchor.FA * 1.0;
+      out.push({ kind: 'warn', text: L(`Sehr enge Bockstellung: e = ${f(bd.e)} m, das sind ${row ? row.n : '?'} Böcke. Der Abstand kommt aus der Ankerkraft: e = Tragkraft der Anker je Bock / F_A = ${f(bd.anchorF)} / ${f(bd.anchor.FA)} kN/m. Die Doka-Tabellen rechnen mit 0.75 m bis 1.25 m je Bock (Variabel S. 14, AL S. 26). Mehr oder stärkere Anker je Bock wählen: Für e = 1.00 m muss ein Bock F_A = ${f(per)} kN verankern.`, `Very close frame spacing: e = ${f(bd.e)} m, i.e. ${row ? row.n : '?'} frames. The spacing follows from the anchor force: e = anchor capacity per frame / F_A = ${f(bd.anchorF)} / ${f(bd.anchor.FA)} kN/m. The Doka tables use 0.75 m to 1.25 m per frame (Variabel p. 14, AL p. 26). Choose more or stronger anchors per frame: for e = 1.00 m one frame must anchor F_A = ${f(per)} kN.`) });
+    }
+  }
   if (model.pressure.method === 'din' && model.pressure.din.cls === 'SVB') out.push({ kind: 'note', text: L('SVB von unten gepumpt: mindestens hydrostatisch rechnen (Verfahren „voll hydrostatisch“).', 'SCC pumped from below: use at least hydrostatic pressure (method “fully hydrostatic”).') });
   return out;
 }
