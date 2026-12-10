@@ -1,7 +1,6 @@
-// Tests: Modell, Rechenkern (truss-core.js), Desktop-Dateien (bb2d.js) und die Unterrichtsbeispiele.
+// Tests: Modell, Rechenkern (truss-core.js) und die Unterrichtsbeispiele.
 import { solveTruss, nodeBalance } from './truss-core.js';
 import { sanitizeModel, inputIssues, loadComponents, normAngle, roman, romanName, nodeLabel, supportLetters, texLabel, clone } from './model.js';
-import { fromBb2d, toBb2d, chooseRaster } from './bb2d.js';
 import { EXAMPLES } from './examples.js';
 import { messageText } from './messages.js';
 
@@ -238,44 +237,6 @@ function randomGroup() {
   return { title: 'Zufallsfachwerke: Gleichgewicht, Verschieben, Linearität', checks };
 }
 
-function fileGroup() {
-  const checks = [];
-  for (const ex of EXAMPLES.filter((e) => !e.expected.mechanism)) {
-    const { text } = toBb2d(ex.model, { rasterCm: ex.gridCm });
-    const back = fromBb2d(JSON.parse(text)).model;
-    let geo = 0;
-    ex.model.nodes.forEach((node, i) => {
-      geo = Math.max(geo, Math.abs(back.nodes[i].x - node.x), Math.abs(back.nodes[i].z - node.z));
-    });
-    const r1 = solveTruss(ex.model);
-    const r2 = solveTruss(back);
-    let diff = 0;
-    r1.N.forEach((value, i) => { diff = Math.max(diff, Math.abs(value - r2.N[i])); });
-    checks.push({ ok: geo < 1e-8 && diff < 1e-8 && back.loads.length === ex.model.loads.length, text: `${ex.title}: .bb2d schreiben und wieder lesen ändert nichts` });
-  }
-  const desk = '{"format":"BeamBro2DProjekt","version":1,"name":"t","rasterCm":100.0,"knoten":[{"id":0,"x":40.0,"z":80.0,"name":"","hatAnzeigeFarbe":false}],"staebe":[],"kraefte":[{"id":0,"knotenID":0,"betrag":80.0,"winkelGrad":90.0,"name":""}],"lager":[],"reaktionen":[]}';
-  const one = fromBb2d(JSON.parse(desk)).model;
-  checks.push({ ok: one.loads[0].angle === 270 && loadComponents(one.loads[0]).fz === -80, text: '.bb2d-Datei: Winkel 90° (Herkunft oben) → Last wirkt nach unten (270°)' });
-  const neg = fromBb2d(JSON.parse(desk.replace('"betrag":80.0', '"betrag":-80.0'))).model;
-  checks.push({ ok: neg.loads[0].F === 80 && neg.loads[0].angle === 90, text: 'negativer Betrag in der .bb2d-Datei kehrt die Richtung um' });
-  const written = toBb2d(EXAMPLES[0].model, { rasterCm: 50 }).text;
-  checks.push({ ok: /"rasterCm":50\.0/.test(written) && /"x":\d+\.0,/.test(written) && !/null/.test(written), text: 'Schreiben im .bb2d-Format (ganze Zahlen mit „.0“, kein null)' });
-  const rasterModel = makeModel({ nodes: [[0, 0], [1.5, 0], [0.75, 2.25]], bars: [], supports: [], loads: [] });
-  checks.push({ ok: chooseRaster(rasterModel).rasterCm === 25 && chooseRaster(rasterModel, 75).rasterCm === 75 && chooseRaster(rasterModel, 50).rasterCm === 25, text: 'Raster für die .bb2d-Datei: grösstes übliches Raster, auf dem alle Knoten liegen (25 cm; bevorzugt 75 cm, wenn es passt)' });
-  const shifted = makeModel({ nodes: [[0.13, 0.07], [4.13, 0.07], [2.13, 2.57]], bars: [], supports: [], loads: [] });
-  checks.push({ ok: chooseRaster(shifted).rasterCm === 50, text: 'Raster relativ zum linken/unteren Knoten (verschobenes Fachwerk 4.00 × 2.50 → 50 cm)' });
-  const spaced = { ...EXAMPLES[0].model, nodes: EXAMPLES[0].model.nodes.map((n) => ({ ...n, name: n.name ? ` ${n.name} ` : '' })) };
-  checks.push({ ok: (toBb2d(spaced).text.match(/"name":"[^"]*"/g) || []).every((m) => !/^"name":" |s"$/.test(m)), text: '.bb2d: Namen ohne Leerzeichen am Rand' });
-  let broken = true;
-  try {
-    fromBb2d({ format: 'BeamBro2DProjekt', version: 1, rasterCm: 100, knoten: [null, { id: 0, x: 0, z: 0 }], staebe: 5, kraefte: [null], lager: [null], reaktionen: [] });
-  } catch {
-    broken = false;
-  }
-  checks.push({ ok: broken, text: '.bb2d: beschädigte Listen (null, Zahl statt Liste) werden übersprungen statt abzustürzen' });
-  return { title: '.bb2d-Dateien', checks };
-}
-
 function modelGroup() {
   const checks = [];
   checks.push({ ok: roman(4) === 'IV' && roman(9) === 'IX' && roman(14) === 'XIV', text: 'römische Zahlen' });
@@ -301,5 +262,5 @@ function modelGroup() {
 }
 
 export function testGroups() {
-  return [modelGroup(), exampleGroup(), statusGroup(), randomGroup(), fileGroup()];
+  return [modelGroup(), exampleGroup(), statusGroup(), randomGroup()];
 }

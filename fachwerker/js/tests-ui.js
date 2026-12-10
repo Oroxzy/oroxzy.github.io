@@ -1,12 +1,12 @@
 // Tests der Oberfläche von Fachwerker Web ohne Browser (node tools/run-web-tests.mjs und tests.html): Link #m=,
-// Dateien (.bb2d/.json), Rückgängig-Stapel, Lastrichtung, Zeichnen in der Skizze (Einrasten, Knoten/Stab/Lager/Last,
+// Dateien (.json), Rückgängig-Stapel, Lastrichtung, Zeichnen in der Skizze (Einrasten, Knoten/Stab/Lager/Last,
 // Löschen, Rahmen, Schnittlinie, Zoom), Eigene Lösung prüfen, Ergebnis-HTML und alle Texte der Oberfläche in Deutsch
 // und Englisch (deutsche Reste in der englischen Ausgabe sind Fehler).
 import {
   UI_TEXTS, uiTextTable, encodeLink, decodeLink, parseModelFile, fileKind, fileBaseName, HistoryStack, reviveSnapshot,
   directionOf, angleFrom, alphaOf, parseAlpha, isOblique, positiveLoad, forcesHtml, resultTexts, issueEntries, agoText, changedRefs,
   isZeroShown, exampleMenu, barGroup, sortedBars, ritterHtml, miniArrow, slopeText, countsText, plural, cutReady, cutNumber,
-  htmlBarName, normalizeMethod, solutionOptions, restoreView, methodName, systemKey, bb2dSavedText, choosePeekCorner, PEEK_MAX_W, PEEK_MAX_H,
+  htmlBarName, normalizeMethod, solutionOptions, restoreView, methodName, systemKey, choosePeekCorner, PEEK_MAX_W, PEEK_MAX_H,
   geometryKey, solutionDelay, SOLUTION_DELAY, rangeCode,
   editKey, EDIT_SCOPE, nudgeText, recentWith, RECENT_MAX, EXPORT_WIDTH, savedText, helpHtml, headErrorText, radioTarget, RADIO_GROUPS, named as namedTitle, FIELD_UNITS,
   WIDE_KEY, SPLIT_KEY, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_STEP, clampSplit, splitAt, stepSplit, splitColumns, stickyTop,
@@ -22,7 +22,6 @@ import { barColor, barColorDark, barColorIndex, barColorRules } from './colors.j
 import { emptyModel, clone, modelKey, inputIssues, sanitizeModel, LIMITS } from './model.js';
 import { messageText } from './messages.js';
 import { solveTruss } from './truss-core.js';
-import { toBb2d } from './bb2d.js';
 import { setLanguage, lang, LANGUAGE_KEY } from './i18n.js';
 import { ritterCut } from './ritter.js';
 import { planSolution } from './truss-plan.js';
@@ -68,8 +67,9 @@ function textGroup() {
   checks.push({ ok: UI_TEXTS.skipFigure.join('|') === 'Zur Skizze|Skip to sketch' && UI_TEXTS.skipResult.join('|') === 'Zum Ergebnis|Skip to result', text: 'Sprunglinks „Zur Skizze“ und „Zum Ergebnis“ wie StatiCulator (DE/EN)' });
   // FW-19: Skizze per Tab erreichbar, ihr Name erklärt die Tasten
   checks.push({ ok: /Pfeiltasten/.test(UI_TEXTS.figureAria[0]) && /Arrow keys/.test(UI_TEXTS.figureAria[1]) && /1 bis 6/.test(UI_TEXTS.figureAria[0]), text: 'Skizze: zugänglicher Name mit Pfeiltasten, Entf, Esc und Werkzeugtasten (DE/EN)' });
-  // FW-12: Speichern als Menü mit beiden Formaten statt versteckter Umschalt+Klick-Variante
-  checks.push({ ok: /\.bb2d/.test(UI_TEXTS.saveBb2d[0]) && /\.json/.test(UI_TEXTS.saveJson[0]) && /\.json/.test(UI_TEXTS.saveJson[1]) && !/Umschalt|Shift/.test(UI_TEXTS.saveTip.join(' ')), text: 'Speichern-Menü: .bb2d und .json als eigene Einträge, Tipp ohne Umschalt+Klick' });
+  // 10.12.2026: keine Anbindung an eine Desktop-App mehr – Speichern und Öffnen nur .json, kein Wort von .bb2d oder Desktop
+  const desktopTexts = Object.entries(UI_TEXTS).filter(([, pair]) => pair.some((text) => /desktop|\.bb2d|BeamBro/i.test(String(text)))).map(([key]) => key);
+  checks.push({ ok: !desktopTexts.length && !('saveBb2d' in UI_TEXTS) && /\.json/.test(UI_TEXTS.saveTip[0]) && /\.json/.test(UI_TEXTS.saveTip[1]) && /\.json/.test(UI_TEXTS.openTip[1]) && /Strg\+S: speichern \(\.json\)/.test(UI_TEXTS.helpKeysList[0]), text: `Speichern, Öffnen und Strg+S nennen nur .json, kein anderes Dateiformat und keine andere App${desktopTexts.length ? ` – noch in: ${desktopTexts.join(', ')}` : ''}` });
   return { title: 'Oberfläche: Texte DE/EN', checks };
 }
 
@@ -121,44 +121,37 @@ function methodGroup() {
 
 function fileGroup() {
   const checks = [];
-  checks.push({ ok: fileKind('a.BB2D') === 'bb2d' && fileKind('x.json') === 'json' && fileKind('bild.png') === '', text: 'Dateiart an der Endung (.bb2d, .json)' });
+  checks.push({ ok: fileKind('x.JSON') === 'json' && fileKind('a.bb2d') === '' && fileKind('bild.png') === '', text: 'Dateiart an der Endung (nur .json)' });
   for (const id of ['trapez', 'sichel', 'kap4-b9', 'pruefung2-a2']) {
     const model = example(id);
-    const { text } = toBb2d(model, { name: model.title });
-    const read = parseModelFile(text);
+    const read = parseModelFile(JSON.stringify({ app: 'Fachwerker Web', v: 1, model }, null, 1));
     const a = solveTruss(model);
     const b = solveTruss(read.model);
     const same = a.ok && b.ok && a.N.every((n, i) => near(n, b.N[i], 1e-6 * Math.max(1, Math.abs(n))));
-    checks.push({ ok: read.kind === 'bb2d' && read.model.nodes.length === model.nodes.length && same, text: `.bb2d speichern und wieder öffnen (${EXAMPLES.find((e) => e.id === id).title}): gleiche Stabkräfte` });
+    checks.push({ ok: read.model.nodes.length === model.nodes.length && read.model.title === model.title && same, text: `.json speichern und wieder öffnen (${EXAMPLES.find((e) => e.id === id).title}): gleiche Stabkräfte` });
   }
   const json = JSON.stringify({ app: 'Fachwerker Web', v: 1, model: example('la1-a5') });
-  checks.push({ ok: parseModelFile(`\uFEFF  ${json}`).kind === 'json', text: '.json-Datei mit Byte-Order-Mark und Leerraum' });
+  checks.push({ ok: parseModelFile(`\uFEFF  ${json}`).model.nodes.length === example('la1-a5').nodes.length, text: '.json-Datei mit Byte-Order-Mark und Leerraum' });
   const errorOf = (text) => { try { parseModelFile(text); return ''; } catch (e) { return e.message; } };
   checks.push({ ok: errorOf('{nicht json') === 'notJson', text: 'kein JSON → notJson' });
   checks.push({ ok: errorOf('{}') === 'notModel' && errorOf('[]') === 'notModel' && errorOf('{"format":"Anderes"}') === 'notModel', text: 'JSON ohne Fachwerk → notModel' });
-  const desktop = { format: 'BeamBro2DProjekt', version: 1, name: 'D', rasterCm: 100, knoten: [{ id: 0, x: 40, z: 80, name: '' }, { id: 1, x: 120, z: 80, name: '' }, { id: 2, x: 80, z: 40, name: '' }], staebe: [{ id: 0, startKnotenID: 0, endKnotenID: 1 }, { id: 1, startKnotenID: 1, endKnotenID: 2 }, { id: 2, startKnotenID: 2, endKnotenID: 0 }], kraefte: [{ id: 0, knotenID: 2, betrag: 10, winkelGrad: 90, name: '' }], lager: [{ knotenID: 0, lagerTyp: 'festlager_unten', istDrehpunkt: true }, { knotenID: 1, lagerTyp: 'loslager_unten', istDrehpunkt: false }], reaktionen: [{ a: 1 }] };
-  const read = parseModelFile(JSON.stringify(desktop));
-  checks.push({ ok: read.kind === 'bb2d' && read.model.loads[0].angle === 270 && read.notes.some((n) => n.code === 'bb2dPivotIgnored') && read.notes.some((n) => n.code === 'bb2dResultsIgnored'), text: '.bb2d-Datei: Winkel 90° (Herkunft) → Wirkrichtung ↓, Hinweise zu Drehpunkt und alten Ergebnissen' });
+  // Projektdateien der früheren Desktop-App öffnen nicht mehr (gewollt, 10.12.2026): JSON ohne Fachwerk → notModel
+  const desktop = { format: 'BeamBro2DProjekt', version: 1, name: 'D', rasterCm: 100, knoten: [{ id: 0, x: 40, z: 80, name: '' }, { id: 1, x: 120, z: 80, name: '' }], staebe: [{ id: 0, startKnotenID: 0, endKnotenID: 1 }], kraefte: [], lager: [], reaktionen: [] };
+  checks.push({ ok: errorOf(JSON.stringify(desktop)) === 'notModel', text: 'Projektdatei in einem anderen Format öffnet nicht: „kein gültiges Fachwerk“' });
   checks.push({ ok: fileBaseName('Trapez: Übung 1/2') === 'Trapez_Übung_1_2' && fileBaseName('') === 'fachwerk', text: 'Dateiname aus dem Titel' });
   // FW-11: „Knoten römisch“ ändert nur die Anzeige – Datei und Link behalten Zahlennamen
   const numbered = example('trapez');
   numbered.nodes.forEach((n, i) => { n.name = String(i + 1); });
   const names = numbered.nodes.map((n) => n.name).join(',');
-  const viaFile = parseModelFile(toBb2d(numbered, { name: 'x' }).text).model.nodes.map((n) => n.name).join(',');
+  const viaFile = parseModelFile(JSON.stringify({ app: 'Fachwerker Web', v: 1, model: numbered })).model.nodes.map((n) => n.name).join(',');
   const viaLink = decodeLink(encodeLink(numbered)).model.nodes.map((n) => n.name).join(',');
-  checks.push({ ok: viaFile === names && viaLink === names, text: 'Zahlen als Knotennamen bleiben in .bb2d und Link Zahlen (römisch nur in der Anzeige)' });
-  // FW-13: .bb2d kennt keinen Ursprung – Hinweis nach dem Speichern, Winkel exakt, „Zuletzt“ erkennt das Fachwerk wieder
+  checks.push({ ok: viaFile === names && viaLink === names, text: 'Zahlen als Knotennamen bleiben in Datei und Link Zahlen (römisch nur in der Anzeige)' });
+  // „Zuletzt“ erkennt ein nur verschobenes Fachwerk wieder (kein zweiter Eintrag)
   const shifted = { title: 'T', nodes: [{ id: 0, x: -3.333, z: 1.2345, name: '' }, { id: 5, x: 2, z: 0, name: '' }, { id: 9, x: 0, z: 3, name: '' }], bars: [{ id: 0, a: 0, b: 5, name: '' }, { id: 1, a: 5, b: 9, name: '' }, { id: 2, a: 9, b: 0, name: '' }], supports: [{ node: 0, kind: 'fest', side: 'links' }, { node: 5, kind: 'los', side: 'rechts' }], loads: [{ id: 0, node: 9, F: 12.345, angle: 33.3, name: 'Wind' }] };
-  const saved = toBb2d(shifted, { name: 'T' });
-  const reread = parseModelFile(saved.text).model;
-  checks.push({ ok: reread.loads[0].angle === 33.3 && reread.nodes.map((n) => n.x).join(',') === '0,5.333,3.333', text: `.bb2d: Winkel 33.3° kommt exakt zurück, linker Knoten bei x = 0 (${reread.nodes.map((n) => n.x).join(', ')})` });
-  checks.push({ ok: systemKey(reread) === systemKey(shifted) && systemKey(example('trapez')) !== systemKey(shifted), text: '„Zuletzt“: dasselbe Fachwerk, nur verschoben, ist kein zweiter Eintrag' });
-  const noteDe = bb2dSavedText(shifted, saved);
-  const noteFlat = bb2dSavedText(example('trapez'), toBb2d(example('trapez')));
-  setLanguage('en', { store: false });
-  const noteEn = bb2dSavedText(shifted, saved);
-  setLanguage('de', { store: false });
-  checks.push({ ok: /keinen Ursprung/.test(noteDe) && noteDe.includes('Δx = +3.333 m') && !noteDe.includes('Δz') && /„Speichern ▸ \.json“/.test(noteDe) && /no origin/.test(noteEn) && !germanIn(noteEn).length && !/Ursprung|Speichern ▸/.test(noteFlat), text: `Hinweis nach dem Speichern nennt die Verschiebung nur, wenn es eine gibt (${(noteDe.match(/Δ[^)]*/) || [''])[0]})` });
+  const moved = { ...shifted, nodes: shifted.nodes.map((n) => ({ ...n, x: n.x + 3.333, z: n.z + 0.5 })) };
+  checks.push({ ok: systemKey(moved) === systemKey(shifted) && systemKey(example('trapez')) !== systemKey(shifted), text: '„Zuletzt“: dasselbe Fachwerk, nur verschoben, ist kein zweiter Eintrag' });
+  const reread = parseModelFile(JSON.stringify({ app: 'Fachwerker Web', v: 1, model: shifted })).model;
+  checks.push({ ok: reread.loads[0].angle === 33.3 && reread.loads[0].name === 'Wind' && reread.nodes.map((n) => n.x).join(',') === '-3.333,2,0', text: '.json behält Ursprung, Lastwinkel und Namen genau' });
   return { title: 'Oberfläche: Speichern und Öffnen', checks };
 }
 

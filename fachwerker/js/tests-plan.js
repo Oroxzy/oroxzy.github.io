@@ -1,14 +1,13 @@
 // Tests: Lösungsweg-Planer (truss-plan.js) gegen den Kern (truss-core.js) und gegen den Desktop-Ablauf.
 // Referenz für die Reihenfolge: docs/web/desktop-kern.md Anhang A.2 und ein unabhängiger Nachbau des Desktop-Ablaufs
 // (docs/web/analyse/desktopsim.js, hier als desktopSim auf das Web-Modell übertragen). Zufallsfachwerke aus
-// tests-core.js (randomTruss) und dem Desktop-Generator (docs/web/analyse/gen.js, hier als genProject).
+// tests-core.js (randomTruss) und dem Generator aus docs/web/analyse/gen.js (hier als genTruss).
 import { solveTruss } from './truss-core.js';
 import { planSolution, nodeStep } from './truss-plan.js';
 import { EXAMPLES } from './examples.js';
 import { makeModel, randomTruss, rng } from './tests-core.js';
 import { nodeSequence } from './cremona.js';
-import { fromBb2d } from './bb2d.js';
-import { loadComponents } from './model.js';
+import { loadComponents, emptyModel, normAngle } from './model.js';
 import { MESSAGES, messageText } from './messages.js';
 import { setLanguage, lang } from './i18n.js';
 
@@ -234,9 +233,12 @@ export function desktopSim(model, nullstab = true) {
   return { zero: zero.join('; '), order: reihen.join(' '), open: offen() };
 }
 
-// ---------------------------------------------------------------- Desktop-Zufallsgenerator (gen.js, MINSTD)
+// ---------------------------------------------------------------- Zufallsgenerator (gen.js, MINSTD)
 
-export function genProject(seed) {
+// Fachwerk zum Startwert seed: Streben zwischen zwei Gurten, Fest- und Loslager an den Enden, jedes zweite gedreht als
+// Wandfachwerk (rot), 1–4 Lasten in festen Winkeln. Gerechnet wie gen.js in Pixeln (40 px = 1 Rasterfeld, z nach unten);
+// daraus das Web-Modell in m (linker Knoten bei x = 0, unterster bei z = 0, z nach oben, Lastwinkel = Wirkrichtung).
+export function genTruss(seed) {
   const M = 2147483647;
   const norm = (s) => {
     const h = 2147483646;
@@ -259,8 +261,8 @@ export function genProject(seed) {
     if (v < 0) v += 360;
     return v;
   };
-  const p = { format: 'BeamBro2DProjekt', version: 1, name: `Debug-Seed-${seed}`, knoten: [], staebe: [], kraefte: [], lager: [], reaktionen: [] };
-  p.rasterCm = zi(0, 1) === 0 ? 50 : 100;
+  const p = { knoten: [], staebe: [], kraefte: [] };
+  const rasterCm = zi(0, 1) === 0 ? 50 : 100;
   const rot = zi(0, 1) === 1;
   const stufe = zi(1, 5);
   const n = 2 * stufe + 1;
@@ -292,9 +294,7 @@ export function genProject(seed) {
     p.staebe.push({ id: sid, startKnotenID: i - 2, endKnotenID: i, name: `S${sid + 1}` });
     sid++;
   }
-  const pivFest = zi(0, 1) === 0;
-  p.lager.push({ knotenID: 0, lagerTyp: rot ? 'festlager_links' : 'festlager_unten', istDrehpunkt: pivFest });
-  p.lager.push({ knotenID: n - 1, lagerTyp: rot ? 'loslager_links' : 'loslager_unten', istDrehpunkt: !pivFest });
+  zi(0, 1); // Drehpunkt in gen.js – hier ohne Bedeutung, gezogen nur für dieselbe Zahlenfolge
   const maxF = Math.min(4, n - 2);
   const cnt = zi(1, maxF);
   const used = new Set();
@@ -320,7 +320,23 @@ export function genProject(seed) {
     if (rot) w = nw(w + 90);
     p.kraefte.push({ id: k, knotenID: kid, betrag: b, winkelGrad: w, name: `F${k + 1}` });
   }
-  return { project: p, rot };
+  // Pixel → m wie beim Öffnen: linker Knoten bei x = 0, unterster bei z = 0 (auf 1e-12 gerundet)
+  const metre = rasterCm / 100 / 40;
+  const minX = Math.min(...p.knoten.map((k) => k.x));
+  const maxZ = Math.max(...p.knoten.map((k) => k.z));
+  const round = (v) => {
+    const r = Math.round(v * 1e12) / 1e12;
+    return Object.is(r, -0) ? 0 : r;
+  };
+  const model = emptyModel();
+  model.title = `Zufall ${seed}`;
+  for (const k of p.knoten) model.nodes.push({ id: k.id, x: round((k.x - minX) * metre), z: round((maxZ - k.z) * metre), name: k.name });
+  for (const s of p.staebe) model.bars.push({ id: s.id, a: s.startKnotenID, b: s.endKnotenID, name: s.name });
+  const side = rot ? 'links' : 'unten';
+  model.supports.push({ node: 0, kind: 'fest', side }, { node: n - 1, kind: 'los', side });
+  // gen.js gibt die Herkunftsrichtung an (90° drückt nach unten); im Modell zählt die Wirkrichtung
+  for (const f of p.kraefte) model.loads.push({ id: f.id, node: f.knotenID, F: f.betrag, angle: normAngle(f.winkelGrad + 180), name: f.name });
+  return { model, rot };
 }
 
 // ---------------------------------------------------------------- Prüfungen eines Plans
@@ -801,8 +817,7 @@ function generatorGroup() {
   let walls = 0;
   let zeroHits = 0;
   for (let i = 1; i <= 300; i++) {
-    const { project, rot } = genProject(i * 7919);
-    const model = fromBb2d(project).model;
+    const { model, rot } = genTruss(i * 7919);
     const result = solveTruss(model);
     if (!result.ok) continue;
     solved++;
@@ -817,11 +832,11 @@ function generatorGroup() {
       if (sim.order !== planOrder(plan) || sim.zero !== planZero(plan)) orderDiff++;
     }
   }
-  checks.push({ ok: solved === 300 && bad === 0, text: `300 zufällige .bb2d-Projekte (Startwerte 7919·i) × mit/ohne Nullstab-Prüfung: Planer vollständig, kein mismatch (${bad} Fehler)` });
+  checks.push({ ok: solved === 300 && bad === 0, text: `300 Fachwerke aus dem Zufallsgenerator (Startwerte 7919·i) × mit/ohne Nullstab-Prüfung: Planer vollständig, kein mismatch (${bad} Fehler)` });
   checks.push({ ok: worst < 1e-9, text: `Planer = Kern, grösste Abweichung ${worst.toExponential(1)} · F` });
   checks.push({ ok: orderDiff === 0, text: `Reihenfolge und Nullstäbe wie die Vergleichsrechnung (${orderDiff} Abweichungen, ${zeroHits} Nullstab-Treffer)` });
   checks.push({ ok: walls > 50, text: `darunter ${walls} gedrehte Fachwerke mit Wandlager (Fest links + Los links)` });
-  return { title: 'Lösungsweg-Planer: zufällige .bb2d-Projekte', checks };
+  return { title: 'Lösungsweg-Planer: Fachwerke aus dem Zufallsgenerator', checks };
 }
 
 function messageGroup() {

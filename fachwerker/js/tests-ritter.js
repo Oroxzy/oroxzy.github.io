@@ -5,8 +5,7 @@ import { ritterCut, barsCrossingLine, suggestCuts, ritterForBar } from './ritter
 import { supportLetters } from './model.js';
 import { EXAMPLES } from './examples.js';
 import { makeModel, randomTruss } from './tests-core.js';
-import { fromBb2d } from './bb2d.js';
-import { genProject } from './tests-plan.js';
+import { genTruss } from './tests-plan.js';
 import { MESSAGES, messageText } from './messages.js';
 import { setLanguage, lang } from './i18n.js';
 
@@ -268,7 +267,7 @@ function randomGroup() {
     }
   }
   for (let i = 1; i <= 60; i++) {
-    const model = fromBb2d(genProject(i * 7919).project).model;
+    const model = genTruss(i * 7919).model;
     const result = solveTruss(model);
     if (!result.ok) continue;
     trusses++;
@@ -279,7 +278,7 @@ function randomGroup() {
       if (!cutOk(model, result, ritterCut(model, result, s.bars))) bad++;
     }
   }
-  checks.push({ ok: trusses === 160 && cuts > 300 && bad === 0, text: `${trusses} Zufallsfachwerke (randomTruss und zufällige .bb2d-Projekte): ${cuts} Schnitte, alle = Kern (${bad} Fehler)` });
+  checks.push({ ok: trusses === 160 && cuts > 300 && bad === 0, text: `${trusses} Zufallsfachwerke (randomTruss und Zufallsgenerator): ${cuts} Schnitte, alle = Kern (${bad} Fehler)` });
   checks.push({ ok: withLine === withCuts && withCuts + triangles === trusses, text: `jedes Zufallsfachwerk mit Ritterschnitt hat einen geraden (${withLine}/${withCuts}); ${triangles} Dreiecke ohne 3er-Schnitt` });
   return { title: 'Ritterschnitt: Zufallsfachwerke gegen den Kern', checks };
 }

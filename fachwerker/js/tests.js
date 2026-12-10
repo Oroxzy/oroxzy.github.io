@@ -2,7 +2,7 @@
 // Jedes Modul tests-*.js exportiert testGroups(): [{ title, checks: [{ ok, text }] }] (auch async erlaubt).
 // Ein Modul, das es noch nicht gibt, wird übersprungen und als Hinweis gemeldet.
 const MODULES = [
-  './tests-core.js', // Kern, Modell, .bb2d, Beispiele gegen Sollwerte, Zufallsfachwerke
+  './tests-core.js', // Kern, Modell, Beispiele gegen Sollwerte, Zufallsfachwerke
   './tests-plan.js', // Lösungsweg-Planer (Nullstäbe, Lagerreaktionen, Knotenverfahren) gegen den Kern
   './tests-ritter.js', // Ritterschnitt
   './tests-cremona.js', // Krafteck und Cremonaplan

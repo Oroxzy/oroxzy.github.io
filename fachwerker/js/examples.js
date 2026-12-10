@@ -1,5 +1,6 @@
-// Beispiele für Fachwerker – erzeugt von tools/vorlagen-to-web.mjs. Nicht von Hand ändern, sondern die Quelle
-// ändern und das Skript neu laufen lassen.
+// Beispiele für Fachwerker. Bis 10.12.2026 erzeugt von tools/vorlagen-to-web.mjs aus den Unterrichtsvorlagen und
+// tools/kurs-beispiele.json (Herkunft der Kursbeispiele steht dort); das Skript ist mit der Desktop-Anbindung entfallen
+// (Git-Verlauf). Seither von Hand gepflegt.
 // expected: Sollwerte eines unabhängigen Gauss-Lösers – N je Stab-ID (Zug +), R je Lagerknoten-ID
 // [Rx nach rechts, Rz nach oben] in kN; { mechanism: true } bei labilem System.
 // course: Vergleichswerte einer Handlösung (teils grafisch abgelesen). hidden: nicht im Auswahlmenü.

@@ -1,5 +1,5 @@
 // Fachwerker Web – Oberfläche: Zustand, Eingabetabellen, Live-Rechnung, Ergebniskarten, Auswahl Tabelle ↔ Skizze,
-// Rückgängig/Wiederholen, Zuletzt, Link, Speichern/Öffnen (.bb2d der Desktop-App), Drucken, Bild, Sprache, Farbschema.
+// Rückgängig/Wiederholen, Zuletzt, Link, Speichern/Öffnen (.json), Drucken, Bild, Sprache, Farbschema.
 // Vorlage: StatiCulator Web js/app.js (abgeschrieben und angepasst, nicht kopiert), Zweisprachigkeit wie TrigoBro Web.
 // Kopfzeile, DE | EN, Farbschema, Toast und „Neue Version da“ kommen aus shared/ (gleich in allen Apps).
 //
@@ -17,7 +17,6 @@ import {
 import { barColor, barColorDark, barColorRules } from './colors.js';
 import { step, eq, res, underlined, unit } from '../shared/steps.js';
 import { solveTruss } from './truss-core.js';
-import { isBb2d, fromBb2d, toBb2d } from './bb2d.js';
 import { EXAMPLES } from './examples.js';
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
 import './shared-lang.js';
@@ -67,11 +66,9 @@ export const UI_TEXTS = {
   shareShort: ['Link', 'Link'],
   shareTip: ['Link mit dem ganzen Fachwerk in die Zwischenablage kopieren', 'Copy a link containing the whole truss to the clipboard'],
   save: ['Speichern', 'Save'],
-  saveTip: ['Als Datei speichern (.bb2d, auch für die Desktop-App, oder .json mit allen Angaben)', 'Save as a file (.bb2d, also for the desktop app, or .json with all details)'],
-  saveBb2d: ['Fachwerk-Datei .bb2d – auch für die Desktop-App', 'Truss file .bb2d – also for the desktop app'],
-  saveJson: ['.json – mit allen Angaben (z. B. „zieht am Knoten“)', '.json – with all details (e.g. “pulls on the node”)'],
+  saveTip: ['Als Datei speichern (.json mit allen Angaben)', 'Save as a file (.json with all details)'],
   open: ['Öffnen', 'Open'],
-  openTip: ['Gespeicherte Datei öffnen (.bb2d oder .json)', 'Open a saved file (.bb2d or .json)'],
+  openTip: ['Gespeicherte Datei öffnen (.json)', 'Open a saved file (.json)'],
   print: ['Drucken', 'Print'],
   themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
   wide: ['Breitbild', 'Wide view'],
@@ -185,8 +182,8 @@ export const UI_TEXTS = {
   helpMouseList: ['Knoten: Klick ins Raster setzt einen Knoten\nStab: von Knoten zu Knoten ziehen oder nacheinander anklicken; im Leeren entsteht ein Knoten\nLager: Knoten anklicken – nochmals: Fest/Los, Alt+Klick: Seite drehen\nLast: am Knoten in Wirkrichtung ziehen, dann den Betrag eintippen\nSchnitt: 2 oder 3 Stäbe anklicken oder eine Linie quer durchs Fachwerk ziehen\nAuswählen: Klick wählt, Strg+Klick oder Strg+Ziehen wählt mehrere, Knoten ziehen verschiebt\nAlt: frei ziehen ohne Einrasten · Umschalttaste: nur waagrecht oder senkrecht\nMausrad: zoomen · leere Fläche oder mittlere Maustaste ziehen: Ansicht verschieben',
     'Node: a click on the grid places a node\nBar: drag from node to node or click them one after another; a node appears in empty space\nSupport: click a node – again: pinned/roller, Alt+click: turn side\nLoad: drag from a node in the direction of action, then type the magnitude\nSection: click 2 or 3 bars or drag a line across the truss\nSelect: a click selects, Ctrl+click or Ctrl+drag selects several, dragging a node moves it\nAlt: drag freely without snapping · Shift: only horizontally or vertically\nMouse wheel: zoom · drag empty space or with the middle button: pan the view'],
   helpKeys: ['Tastatur', 'Keyboard'],
-  helpKeysList: ['1 bis 6: Werkzeug wählen\nStrg+Z / Strg+Y: rückgängig / wiederholen\nEsc: Auswahl aufheben\nEntf: Auswahl löschen (Fokus in der Skizze)\nPfeiltasten: Auswahl verschieben, mit Umschalttaste in grossen Schritten\nStrg+S: als .bb2d speichern',
-    '1 to 6: choose the tool\nCtrl+Z / Ctrl+Y: undo / redo\nEsc: clear the selection\nDel: delete the selection (focus in the sketch)\nArrow keys: move the selection, with Shift in large steps\nCtrl+S: save as .bb2d'],
+  helpKeysList: ['1 bis 6: Werkzeug wählen\nStrg+Z / Strg+Y: rückgängig / wiederholen\nEsc: Auswahl aufheben\nEntf: Auswahl löschen (Fokus in der Skizze)\nPfeiltasten: Auswahl verschieben, mit Umschalttaste in grossen Schritten\nStrg+S: speichern (.json)',
+    '1 to 6: choose the tool\nCtrl+Z / Ctrl+Y: undo / redo\nEsc: clear the selection\nDel: delete the selection (focus in the sketch)\nArrow keys: move the selection, with Shift in large steps\nCtrl+S: save (.json)'],
   helpTouch: ['Handy', 'Phone'],
   helpTouchList: ['Werkzeug oben wählen, dann in die Skizze tippen oder ziehen\nZwei Finger: zoomen und verschieben · + − Einpassen: Ansicht\n☰ Menü: Neu, Link, Speichern, Öffnen, Drucken',
     'Choose a tool above, then tap or drag in the sketch\nTwo fingers: zoom and pan · + − Fit: view\n☰ Menu: new, link, save, open, print'],
@@ -357,7 +354,7 @@ function fromBase64Url(text) {
   return new TextDecoder().decode(bytes);
 }
 
-// Link-Inhalt: { v: 1, model, cut? } – cut sind die Stäbe des gewählten Ritterschnitts (Web-eigen, nicht in .bb2d)
+// Link-Inhalt: { v: 1, model, cut? } – cut sind die Stäbe des gewählten Ritterschnitts
 export function encodeLink(model, { cut = [], method = 'joints' } = {}) {
   const payload = { v: 1, model };
   if (cut && cut.length) payload.cut = cut;
@@ -379,13 +376,12 @@ export function decodeLink(text) {
 
 export function fileKind(name) {
   const lower = String(name || '').toLowerCase();
-  if (lower.endsWith('.bb2d')) return 'bb2d';
   if (lower.endsWith('.json')) return 'json';
   return '';
 }
 
-// Text einer Datei lesen: .bb2d der Desktop-App (auch unter anderem Namen, erkannt am Inhalt) oder .json von
-// Fachwerker Web. Liefert { model, notes: [{ code, params }], kind }; wirft Error('notJson' | 'notModel').
+// Text einer Datei lesen: .json von Fachwerker Web ({ app, v, model } oder nur das Modell). Liefert { model };
+// wirft Error('notJson' | 'notModel'). Dateien anderer Programme (z. B. .bb2d) haben kein Modell → notModel.
 export function parseModelFile(text) {
   let data;
   try {
@@ -393,16 +389,10 @@ export function parseModelFile(text) {
   } catch {
     throw new Error('notJson');
   }
-  if (isBb2d(data)) {
-    const read = fromBb2d(data);
-    const model = sanitizeModel(read.model);
-    if (!model) throw new Error('notModel');
-    return { model, notes: read.notes, kind: 'bb2d', rasterCm: read.rasterCm };
-  }
   const raw = data && typeof data === 'object' && data.model ? data.model : data;
   const model = sanitizeModel(raw);
   if (!model) throw new Error('notModel');
-  return { model, notes: [], kind: 'json' };
+  return { model };
 }
 
 export function fileBaseName(title) {
@@ -493,8 +483,7 @@ export function reviveSnapshot(text) {
 
 // ---------------------------------------------------------------- Zuletzt
 
-// Schlüssel für „Zuletzt“: dasselbe Fachwerk, nur als Ganzes verschoben (z. B. nach .bb2d, das keinen Ursprung kennt),
-// gilt als dasselbe Fachwerk
+// Schlüssel für „Zuletzt“: dasselbe Fachwerk, nur als Ganzes verschoben, gilt als dasselbe Fachwerk
 export function systemKey(model) {
   const xs = model.nodes.map((n) => n.x);
   const zs = model.nodes.map((n) => n.z);
@@ -507,25 +496,6 @@ export function systemKey(model) {
 // Rückmeldung nach dem Speichern wie in den anderen Apps (X-11): „Als „Name.json“ gespeichert.“
 export function savedText(fileName) {
   return L(`Als „${fileName}“ gespeichert.`, `Saved as “${fileName}”.`);
-}
-
-// Hinweis nach dem Speichern als .bb2d: Raster und was das Format nicht kennt („zieht am Knoten“, Ursprung,
-// Knoten neben ganzen Zentimetern)
-export function bb2dSavedText(model, { rasterCm, offGrid = false, fileName = '' } = {}) {
-  const parts = [fileName ? L(`Als „${fileName}“ gespeichert (Raster ${rasterCm} cm).`, `Saved as “${fileName}” (grid ${rasterCm} cm).`)
-    : L(`Als .bb2d gespeichert (Raster ${rasterCm} cm).`, `Saved as .bb2d (grid ${rasterCm} cm).`)];
-  if (model.loads.some((l) => l.pull)) parts.push(L('Das .bb2d-Format kennt „zieht am Knoten“ nicht: Diese Lasten werden mit gleicher Richtung und Grösse als drückend gespeichert.', 'The .bb2d format has no “pulls on the node”: these loads are saved as pushing with the same direction and magnitude.'));
-  if (model.nodes.length) {
-    const minX = Math.min(...model.nodes.map((n) => n.x));
-    const minZ = Math.min(...model.nodes.map((n) => n.z));
-    // Verschiebung wie in den Eingabefeldern (ohne überflüssige Nullen); unter 1 µm gilt als keine
-    const shift = [['x', -minX], ['z', -minZ]].filter(([, d]) => Math.abs(d) >= 1e-6)
-      .map(([axis, d]) => `Δ${axis} = ${d < 0 ? '−' : '+'}${plain(Math.abs(d))} m`).join(', ');
-    if (shift) parts.push(L(`Das .bb2d-Format kennt keinen Ursprung: Beim Öffnen liegt der linke Knoten bei x = 0 und der unterste bei z = 0 (${shift}). Die Kräfte bleiben gleich.`, `The .bb2d format has no origin: when opened, the leftmost node lies at x = 0 and the lowest at z = 0 (${shift}). The forces stay the same.`));
-  }
-  if (offGrid) parts.push(L('Nicht alle Knoten liegen auf ganzen Zentimetern – Programme, die beim Öffnen auf ein Raster einrasten, verschieben sie leicht.', 'Not all nodes lie on whole centimetres – programs that snap to a grid when opening will move them slightly.'));
-  if (parts.length > 1) parts.push(L('„Speichern ▸ .json“ behält alles.', '“Save ▸ .json” keeps everything.'));
-  return parts.join(' ');
 }
 
 export function agoText(time, now = Date.now()) {
@@ -3026,9 +2996,8 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 
-// Speichern im Desktop-Format .bb2d (öffnet sich in BeamBro2D und hier)
-// kind: 'bb2d' (Standard, auch für die Desktop-App) oder 'json' (Web-Format mit allen Angaben)
-function saveFile(kind = 'bb2d') {
+// Speichern als .json: Web-Format mit allen Angaben (Fachwerk mit Titel und Namen)
+function saveFile() {
   const model = state.model;
   if (!model.nodes.length) {
     toast(L('Noch nichts zu speichern.', 'Nothing to save yet.'));
@@ -3039,22 +3008,9 @@ function saveFile(kind = 'bb2d') {
     toast(L('Zuerst die rot markierten Felder korrigieren.', 'Correct the fields marked red first.'), 4000);
     return;
   }
-  // .json: Web-Format mit allen Angaben (die Desktop-App kennt z. B. „zieht“ bei Lasten nicht)
-  if (kind === 'json') {
-    const json = JSON.stringify({ app: APP_NAME, v: 1, model }, null, 1);
-    download(new Blob([json], { type: 'application/json' }), `${fileBaseName(model.title)}.json`);
-    toast(savedText(`${fileBaseName(model.title)}.json`), 3500);
-    return;
-  }
-  // Der Desktop-Leser ist streng: doppelte Stäbe, Knoten aufeinander usw. machen die ganze Datei unlesbar
-  if (inputIssues(model).length) {
-    toast(L('Zuerst die Eingabefehler korrigieren (rot markiert), dann als .bb2d speichern. „Speichern ▸ .json“ sichert den aktuellen Stand trotzdem.', 'Correct the input errors first (marked red), then save as .bb2d. “Save ▸ .json” still saves the current state.'), 6000);
-    return;
-  }
-  const { text, rasterCm, offGrid } = toBb2d(model, { name: model.title || '', prefer: Math.round((state.view.gridStep || 1) * 100) });
-  download(new Blob([text], { type: 'application/json' }), `${fileBaseName(model.title)}.bb2d`);
-  const note = bb2dSavedText(model, { rasterCm, offGrid, fileName: `${fileBaseName(model.title)}.bb2d` });
-  toast(note, note.length > 60 ? 8000 : 3500);
+  const json = JSON.stringify({ app: APP_NAME, v: 1, model }, null, 1);
+  download(new Blob([json], { type: 'application/json' }), `${fileBaseName(model.title)}.json`);
+  toast(savedText(`${fileBaseName(model.title)}.json`), 3500);
 }
 
 function openFile(file) {
@@ -3066,19 +3022,13 @@ function openFile(file) {
       read = parseModelFile(reader.result);
     } catch (error) {
       toast(error.message === 'notJson'
-        ? L('Die Datei ist kein gespeichertes Fachwerk – erwartet wird eine .bb2d- oder .json-Datei.', 'The file is not a saved truss – expected a .bb2d or .json file.')
+        ? L('Die Datei ist kein gespeichertes Fachwerk – erwartet wird eine .json-Datei.', 'The file is not a saved truss – expected a .json file.')
         : L('Die Datei enthält kein gültiges Fachwerk.', 'The file does not contain a valid truss.'), 5000);
       return;
     }
     const model = read.model;
-    if (!model.title) model.title = file.name.replace(/\.(bb2d|json)$/i, '');
-    const notes = read.notes.map((note) => messageText(note));
-    if (read.kind === 'bb2d' && read.rasterCm) {
-      const step = read.rasterCm / 100;
-      if (GRID_STEPS.includes(step)) state.view.gridStep = step;
-    }
-    const base = read.kind === 'bb2d' ? L('Fachwerk geöffnet (.bb2d).', 'Truss opened (.bb2d).') : L('Fachwerk geöffnet.', 'Truss opened.');
-    loadModel(model, { message: [base, ...notes].join(' ') });
+    if (!model.title) model.title = file.name.replace(/\.json$/i, '');
+    loadModel(model, { message: L('Fachwerk geöffnet.', 'Truss opened.') });
   };
   reader.readAsText(file);
 }
@@ -3775,7 +3725,7 @@ function init() {
   document.querySelector('#figureCard .figure-tools').addEventListener('change', onViewChange);
 
   // Menüs „Ansicht“ und „Bild speichern“: schliessen bei Klick daneben und mit Esc
-  for (const menu of [$('viewMenu'), $('exportMenu'), $('saveMenu')]) {
+  for (const menu of [$('viewMenu'), $('exportMenu')]) {
     document.addEventListener('pointerdown', (event) => {
       if (menu.open && !menu.contains(event.target)) menu.open = false;
     });
@@ -3814,17 +3764,7 @@ function init() {
   $('undoButton').addEventListener('click', () => stepHistory(true));
   $('redoButton').addEventListener('click', () => stepHistory(false));
   $('shareButton').addEventListener('click', copyShareLink);
-  // Speichern ▸ .bb2d / .json; Umschalt+Klick auf „Speichern“ speichert wie früher gleich als .json
-  $('saveMenu').addEventListener('click', (event) => {
-    const button = event.target.closest('[data-save]');
-    if (button) {
-      $('saveMenu').open = false;
-      saveFile(button.dataset.save);
-    } else if (event.target.closest('summary') && event.shiftKey) {
-      event.preventDefault();
-      saveFile('json');
-    }
-  });
+  $('saveButton').addEventListener('click', () => saveFile());
   $('openButton').addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', (event) => {
     openFile(event.target.files[0]);
@@ -3844,7 +3784,7 @@ function init() {
       lastWritten = event.newValue;
     } else if (event.key === RECENT_KEY && document.activeElement !== $('recentSelect')) renderRecent();
   });
-  // .bb2d oder .json auf die Seite ziehen öffnet sie
+  // .json auf die Seite ziehen öffnet sie
   document.addEventListener('dragover', (event) => {
     if (event.dataTransfer && [...event.dataTransfer.types].includes('Files')) event.preventDefault();
   });
@@ -3857,7 +3797,7 @@ function init() {
 
   // Tastatur
   document.addEventListener('keydown', (event) => {
-    // Strg+S speichert als .bb2d (statt die Seite zu speichern)
+    // Strg+S speichert als .json (statt die Seite zu speichern)
     if ((event.ctrlKey || event.metaKey) && !event.altKey && String(event.key).toLowerCase() === 's') {
       event.preventDefault();
       saveFile();

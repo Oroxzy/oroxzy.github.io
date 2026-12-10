@@ -392,25 +392,6 @@ table.fw-grid td.fw-node select { min-width: 52px; }
 @container figcard (max-width: 620px) {
   .fw-toolbar .fw-seg button { font-size: 12px; padding: 6px 3px; overflow-wrap: anywhere; line-height: 1.2; }
 }
-/* Prüfrunde 05.12. (FW-12): „Speichern“ als kleines Menü (.bb2d oder .json), sieht aus wie die übrigen Knöpfe. Die
-   Regeln der Kopfzeile in shared/app.css gelten für <button>; der <summary> bekommt hier dieselbe Höhe und bei
-   mittlerer Breite dieselben engeren Ränder. */
-.topbar .fw-save-menu > summary { box-sizing: border-box; padding: 6px 11px; border-radius: var(--r-ctl); background: var(--card); }
-.topbar .fw-save-menu > summary:hover { border-color: #b8c2cc; }
-.topbar .fw-save-menu .view-menu-panel { min-width: 250px; }
-.topbar .fw-save-menu .view-menu-panel button { height: auto; }
-@container app (min-width: 981px) {
-  .topbar .actions .fw-save-menu > summary { height: var(--ctl-h); }
-}
-@container app (min-width: 981px) and (max-width: 1100px) {
-  .topbar .actions .fw-save-menu > summary { padding-left: 8px; padding-right: 8px; }
-}
-@container app (min-width: 1101px) and (max-width: 1279px) {
-  .topbar .actions:has(#recentPicker:not([hidden])) .fw-save-menu > summary { padding-left: 8px; padding-right: 8px; }
-}
-@container app (max-width: 980px) {
-  .topbar .fw-save-menu > summary { min-height: var(--ctl-h-touch); }
-}
 @container app (max-width: 640px) {
   .topbar .actions { position: relative; }
 }

@@ -80,12 +80,6 @@ export const MESSAGES = {
   cremonaLoadInward: (p) => L(`Cremonaplan nicht möglich: ${p.name ?? ''} am Knoten ${p.node ?? ''} lässt sich nicht aussen am Fachwerk ansetzen – ihre Wirkungslinie führt auf beiden Seiten ins Fachwerk hinein.`, `Cremona diagram not possible: ${p.name ?? ''} at node ${p.node ?? ''} cannot be drawn outside the truss – its line of action enters the truss on both sides.`),
   cremonaNoForces: () => L('Cremonaplan: Keine äusseren Kräfte – alle Stabkräfte sind 0.', 'Cremona diagram: no external forces – all bar forces are 0.'),
   cremonaCheck: () => L('Der Cremonaplan schliesst nicht genau (Rundung) – bitte melden.', 'The Cremona diagram does not close exactly (rounding) – please report this.'),
-
-  // Datei (bb2d.js)
-  bb2dVersion: (p) => L(`Unbekannte Dateiversion ${p.version} – gelesen wie Version 1.`, `Unknown file version ${p.version} – read as version 1.`),
-  bb2dSupportType: (p) => L(`Unbekannter Lagertyp „${p.type}“ übersprungen.`, `Unknown support type “${p.type}” skipped.`),
-  bb2dPivotIgnored: () => L('Der in der Datei gespeicherte Drehpunkt wird nicht übernommen – den Drehpunkt (DP) für ΣM wählst du unter „Darstellung und Rechnung“.', 'The pivot saved in the file is not used – choose the pivot (DP) for ΣM under “Display”.'),
-  bb2dResultsIgnored: () => L('In der Datei gespeicherte Ergebnisse werden nicht übernommen, sondern neu gerechnet.', 'Results saved in the file are not used but recalculated.'),
 };
 
 export function messageText(message) {
