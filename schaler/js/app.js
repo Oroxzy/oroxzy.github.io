@@ -1,0 +1,504 @@
+// Schaler Web – Oberfläche: Eingabe, Rückgängig, Beispiele, Datei, Druck, Sprache; Ausgabe von Skizze,
+// Ergebnis und Lösungsweg. Der Rechenkern steht in pressure.js, beam.js, formwork.js und buoyancy.js.
+import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
+import './shared-lang.js';
+import { initLangSwitch } from '../shared/i18n.js';
+import { readNumber, escapeHtml } from '../shared/format.js';
+import { enhanceSteps } from '../shared/step-list.js';
+import { initZoom, initModeSwitch, initJumpBar, initTheme } from '../shared/ui-prefs.js';
+import { initHeader } from '../shared/header.js';
+import { initServiceWorker } from '../shared/sw-update.js';
+import { toast } from '../shared/flash.js';
+import { defaultModel, normalizeModel, setPath, toFile, fromFile, MEDIA } from './model.js';
+import { EXAMPLES, exampleById, exampleModel } from './examples.js';
+import { cardsHtml } from './inputs.js';
+import { computeAll, summaryHtml, messages, sourcesHtml } from './results.js';
+import { pressureSolution, buoyancySolution, subs } from './solution.js';
+import { pressureFigure, frontFigure, buoyancyFigure } from './figure.js';
+
+const $ = (id) => document.getElementById(id);
+const STORE_KEY = 'schaler-model';
+
+// Texte der festen Seite: data-l10n="schlüssel" → [de, en]
+export const UI_TEXTS = {
+  skipFigure: ['Zur Skizze', 'To the sketch'],
+  skipResult: ['Zum Ergebnis', 'To the result'],
+  homeLink: ['← Alle Tools', '← All tools'],
+  homeLinkTip: ['Zur Übersicht aller Tools', 'Overview of all tools'],
+  subtitle: ['Schalungsdruck · Frischbeton, Flüssigkeit, Gurte, Anker und Auftrieb mit Lösungsweg', 'Formwork pressure · fresh concrete, liquids, walers, ties and uplift with worked solution'],
+  navLabel: ['Datei und Ansicht', 'File and view'],
+  menu: ['Menü', 'Menu'],
+  menuTip: ['Neu, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', 'New, save, open, print, font size, language and colour scheme'],
+  example: ['Beispiel', 'Example'],
+  new: ['Neu', 'New'],
+  newTip: ['Neu: mit den Vorgabewerten beginnen – ↶ holt den bisherigen Stand zurück', 'New: start with the default values – ↶ brings the previous state back'],
+  undoTip: ['Rückgängig (Strg+Z)', 'Undo (Ctrl+Z)'],
+  undo: ['Rückgängig', 'Undo'],
+  redoTip: ['Wiederholen (Strg+Y)', 'Redo (Ctrl+Y)'],
+  redo: ['Wiederholen', 'Redo'],
+  save: ['Speichern', 'Save'],
+  saveTip: ['Als Datei speichern (.json)', 'Save as file (.json)'],
+  open: ['Öffnen', 'Open'],
+  openTip: ['Gespeicherte Datei öffnen (.json)', 'Open a saved file (.json)'],
+  print: ['Drucken', 'Print'],
+  printTip: ['Drucken oder als PDF speichern', 'Print or save as PDF'],
+  themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
+  jumpTo: ['Springen zu', 'Jump to'],
+  jumpInputs: ['Eingabe', 'Input'],
+  jumpFigure: ['Skizze', 'Sketch'],
+  jumpResult: ['Ergebnis', 'Result'],
+  jumpSolution: ['Lösung', 'Solution'],
+  printTask: ['Aufgabe', 'Task'],
+  printName: ['Name', 'Name'],
+  printDate: ['Datum', 'Date'],
+  inputs: ['Eingabe', 'Input'],
+  task: ['Aufgabe', 'Task'],
+  titlePlaceholder: ['Titel (optional)', 'Title (optional)'],
+  namePlaceholder: ['Dein Name (steht im Ausdruck)', 'Your name (appears in the printout)'],
+  modeLabel: ['Berechnung', 'Calculation'],
+  modePressure: ['Schalungsdruck', 'Formwork pressure'],
+  modeBuoyancy: ['Auftrieb', 'Uplift'],
+  figureTitle: ['Skizze', 'Sketch'],
+  styleGroup: ['Zeichenstil der Skizze', 'Drawing style of the sketch'],
+  styleSimple: ['Einfach', 'Simple'],
+  styleSimpleTip: ['Farbflächen', 'Colour areas'],
+  styleHatch: ['Schraffur', 'Hatched'],
+  styleHatchTip: ['Beton schraffiert, Schalung in Holz und Stahl wie im Lehrbuch', 'Hatched concrete, formwork in timber and steel as in a textbook'],
+  resultTitle: ['Ergebnis', 'Result'],
+  solutionTitle: ['Lösungsweg', 'Worked solution'],
+  sourcesTitle: ['Quellen', 'Sources'],
+  footerText: ['Frischbetondruck auf lotrechte Schalungen und hydrostatischer Druck, Lagerkräfte am senkrechten Träger, Anker, Stützbock, Bauteilnachweise und Auftrieb. Lernhilfe ohne Gewähr – ersetzt keine Prüfung durch eine Fachperson.', 'Fresh concrete pressure on vertical formwork and hydrostatic pressure, reactions on the vertical beam, ties, brace frames, member checks and uplift. Learning aid without warranty – does not replace a check by a qualified engineer.'],
+  footerTests: ['Selbsttest', 'Self-test'],
+  footerKatex: ['Formeln mit', 'Formulas with'],
+  footerLicense: ['(MIT-Lizenz)', '(MIT licence)'],
+};
+
+const state = {
+  model: null,
+  exampleId: '',
+  undo: [],
+  redo: [],
+  raw: {}, // Pfad → Rohtext ungültiger Felder
+  last: null, // Stand für Rückgängig (JSON)
+  fw: null, // letzte Rechnung Schalungsdruck (für „Gurte: Höhen eingeben“ nach der automatischen Lage)
+};
+
+// ---------- Speichern im Browser ----------
+
+function storage() {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function store() {
+  const s = storage();
+  if (!s) return;
+  try {
+    s.setItem(STORE_KEY, JSON.stringify({ model: state.model, exampleId: state.exampleId }));
+  } catch {
+    // voll oder gesperrt: ohne Speichern weiter
+  }
+}
+
+function restore() {
+  const s = storage();
+  if (!s) return null;
+  try {
+    const data = JSON.parse(s.getItem(STORE_KEY) || 'null');
+    if (data && data.model) return { model: normalizeModel(data.model), exampleId: data.exampleId || '' };
+  } catch {
+    // kaputt: Beispiel laden
+  }
+  return null;
+}
+
+// ---------- Rückgängig ----------
+
+const snapshot = () => JSON.stringify({ model: state.model, exampleId: state.exampleId });
+
+function commit() {
+  const now = snapshot();
+  if (now === state.last) return;
+  if (state.last) state.undo.push(state.last);
+  if (state.undo.length > 200) state.undo.shift();
+  state.redo = [];
+  state.last = now;
+  updateHistoryButtons();
+  store();
+}
+
+function restoreSnapshot(text) {
+  const data = JSON.parse(text);
+  state.model = normalizeModel(data.model);
+  state.exampleId = data.exampleId || '';
+  state.raw = {};
+  state.last = text;
+  renderAll();
+  store();
+}
+
+function undo() {
+  if (!state.undo.length) return;
+  state.redo.push(snapshot());
+  restoreSnapshot(state.undo.pop());
+  updateHistoryButtons();
+}
+
+function redo() {
+  if (!state.redo.length) return;
+  state.undo.push(snapshot());
+  restoreSnapshot(state.redo.pop());
+  updateHistoryButtons();
+}
+
+function updateHistoryButtons() {
+  $('undoButton').disabled = !state.undo.length;
+  $('redoButton').disabled = !state.redo.length;
+}
+
+let commitTimer = 0;
+const commitSoon = () => {
+  clearTimeout(commitTimer);
+  commitTimer = setTimeout(commit, 600);
+};
+
+// ---------- Eingabe ----------
+
+function renderInputs() {
+  const box = $('inputCards');
+  const focus = document.activeElement && box.contains(document.activeElement) ? document.activeElement.getAttribute('data-path') : null;
+  box.innerHTML = cardsHtml(state.model, state.raw);
+  for (const [path] of Object.entries(state.raw)) {
+    const el = box.querySelector(`[data-path="${path}"]`);
+    if (el) el.setAttribute('aria-invalid', 'true');
+  }
+  if (focus) {
+    const el = box.querySelector(`[data-path="${focus}"]`);
+    if (el) el.focus();
+  }
+  $('titleInput').value = state.model.title || '';
+  $('nameInput').value = state.model.name || '';
+  for (const b of $('modeSwitch').querySelectorAll('button')) {
+    const on = b.dataset.mode === state.model.mode;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+}
+
+function readField(el) {
+  const path = el.dataset.path;
+  if (el.type === 'checkbox') return { path, value: el.checked };
+  if (el.tagName === 'SELECT' || el.dataset.text) return { path, value: el.value };
+  const text = el.value;
+  if (text.trim() === '' && el.dataset.nullable) return { path, value: null, ok: true };
+  const read = readNumber(text, el.dataset.unit ? [el.dataset.unit] : undefined);
+  let value = read.value;
+  if (value === null) value = NaN;
+  if (el.dataset.int && Number.isFinite(value)) value = Math.round(value) === value ? value : NaN;
+  return { path, value, ok: Number.isFinite(value), text };
+}
+
+function onFieldInput(event) {
+  const el = event.target;
+  if (!el.dataset || !el.dataset.path || el.type === 'checkbox' || el.tagName === 'SELECT') return;
+  const r = readField(el);
+  setPath(state.model, r.path, r.value);
+  if (r.ok === false) {
+    state.raw[r.path] = r.text;
+    el.setAttribute('aria-invalid', 'true');
+  } else {
+    delete state.raw[r.path];
+    el.removeAttribute('aria-invalid');
+  }
+  if (!el.dataset.text) state.exampleId = state.exampleId; // Beispiel bleibt gewählt, Werte geändert
+  scheduleUpdate();
+  commitSoon();
+}
+
+function onFieldChange(event) {
+  const el = event.target;
+  if (!el.dataset || !el.dataset.path) return;
+  const r = readField(el);
+  if (el.type === 'checkbox' || el.tagName === 'SELECT') {
+    setPath(state.model, r.path, r.value);
+    if (r.path === 'buoyancy.medium' && MEDIA[r.value]) state.model.buoyancy.gamma = MEDIA[r.value];
+    // von „automatisch“ zurück auf „Höhen eingeben“: die zuletzt gelegten Gurte als Startwerte übernehmen
+    if (r.path === 'system.gurtMode' && r.value === 'manual' && state.fw && state.fw.gurtAuto) state.model.system.gurts = [...state.fw.gurts];
+    renderInputs();
+    update();
+    commit();
+    return;
+  }
+  // Gurte nach der Eingabe der Höhe ordnen
+  if (r.path.startsWith('system.gurts.') && r.ok) {
+    state.model.system.gurts.sort((a, b) => a - b);
+    renderInputs();
+    update();
+  }
+  commit();
+}
+
+function onCardClick(event) {
+  const btn = event.target.closest('[data-action]');
+  if (!btn) return;
+  const m = state.model;
+  const i = Number(btn.dataset.index);
+  switch (btn.dataset.action) {
+    case 'add-gurt': {
+      const g = m.system.gurts;
+      const top = m.pressure.top === null ? m.pressure.H : m.pressure.top;
+      const last = g.length ? Math.max(...g.filter(Number.isFinite)) : 0;
+      g.push(Math.round(Math.min(top, last + 0.6) * 100) / 100);
+      g.sort((a, b) => a - b);
+      break;
+    }
+    case 'del-gurt':
+      m.system.gurts.splice(i, 1);
+      break;
+    case 'add-item':
+      m.buoyancy.items.push({ ...defaultModel().buoyancy.items[0] });
+      break;
+    case 'del-item':
+      m.buoyancy.items.splice(i, 1);
+      break;
+    default:
+      return;
+  }
+  state.raw = {};
+  renderInputs();
+  update();
+  commit();
+}
+
+// ---------- Ausgabe ----------
+
+let updateTimer = 0;
+function scheduleUpdate() {
+  clearTimeout(updateTimer);
+  updateTimer = setTimeout(update, 120);
+}
+
+function update() {
+  clearTimeout(updateTimer);
+  const m = state.model;
+  const all = computeAll(m);
+  const issues = $('inputIssues');
+  issues.innerHTML = all.issues.map((x) => `<li class="error"><button type="button" data-path="${escapeHtml(x.path)}">${escapeHtml(x.text)}</button></li>`).join('');
+  const box = $('inputCards');
+  for (const el of box.querySelectorAll('[data-path]')) {
+    const bad = all.issues.some((x) => x.path === el.dataset.path) || state.raw[el.dataset.path] !== undefined;
+    if (bad) el.setAttribute('aria-invalid', 'true');
+    else el.removeAttribute('aria-invalid');
+  }
+  const stale = all.issues.length > 0;
+  for (const id of ['figure', 'summary', 'solution']) $(id).classList.toggle('is-stale', stale);
+  if (stale) {
+    $('messages').innerHTML = '';
+    return;
+  }
+  state.fw = all.fw || null;
+  renderStyleSwitch();
+  const cap = (text, svg) => `<figure class="sch-fig"><figcaption>${escapeHtml(text)}</figcaption>${svg}</figure>`;
+  $('figure').innerHTML = all.buoy
+    ? buoyancyFigure(m, all.buoy)
+    : cap(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'), pressureFigure(m, all.fw))
+      + cap(m.pressure.plan.kind === 'column' ? L('Ansicht einer Seite – Gurte und Anker aussen', 'Elevation of one side – walers and ties outside') : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw));
+  $('summary').innerHTML = summaryHtml(m, all);
+  $('messages').innerHTML = messages(m, all).map((x) => `<li class="${x.kind === 'warn' ? 'warn' : 'note'}"><button type="button">${subs(escapeHtml(x.text))}</button></li>`).join('');
+  const explain = document.documentElement.dataset.solMode === 'explain';
+  const solution = all.buoy ? buoyancySolution(m, all.buoy) : pressureSolution(m, all.fw, { explain });
+  const box2 = $('solution');
+  box2.innerHTML = solution;
+  enhanceSteps(box2, { explain });
+}
+
+function renderStyleSwitch() {
+  for (const b of $('styleSwitch').querySelectorAll('button')) {
+    const on = b.dataset.style === state.model.view.style;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+}
+
+function renderAll() {
+  renderInputs();
+  update();
+  renderExampleSelect();
+}
+
+// ---------- Beispiele, Datei, Druck ----------
+
+function renderExampleSelect() {
+  const sel = $('exampleSelect');
+  const en = lang() === 'en';
+  sel.innerHTML = `<option value="">${escapeHtml(L('– eigene Eingabe –', '– own input –'))}</option>`
+    + EXAMPLES.map((e) => `<option value="${e.id}"${e.id === state.exampleId ? ' selected' : ''}>${escapeHtml(en ? e.titleEn : e.title)}</option>`).join('');
+}
+
+function loadExample(id) {
+  const ex = exampleById(id);
+  if (!ex) return;
+  state.model = exampleModel(ex, lang() === 'en');
+  state.exampleId = id;
+  state.raw = {};
+  renderAll();
+  commit();
+}
+
+function newModel() {
+  state.model = defaultModel();
+  state.exampleId = '';
+  state.raw = {};
+  renderAll();
+  commit();
+  toast(L('Neu begonnen – ↶ holt den bisherigen Stand zurück.', 'Started anew – ↶ brings the previous state back.'));
+}
+
+function saveFile() {
+  const blob = new Blob([toFile(state.model)], { type: 'application/json' });
+  const name = (state.model.title || 'schaler').replace(/[^\w\-äöüÄÖÜ ]+/g, '').trim().replace(/\s+/g, '-') || 'schaler';
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${name}.json`;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(a.href);
+    a.remove();
+  }, 1000);
+}
+
+function openFile(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      state.model = fromFile(String(reader.result));
+      state.exampleId = '';
+      state.raw = {};
+      renderAll();
+      commit();
+      toast(L(`Geöffnet: ${file.name}`, `Opened: ${file.name}`));
+    } catch (error) {
+      toast(L(`Datei lässt sich nicht öffnen: ${error.message}`, `Cannot open the file: ${error.message}`));
+    }
+  };
+  reader.readAsText(file);
+}
+
+function printPage() {
+  $('printTitle').textContent = state.model.title || (state.model.mode === 'buoyancy' ? L('Auftrieb', 'Uplift') : L('Schalungsdruck', 'Formwork pressure'));
+  $('printName').textContent = state.model.name || '';
+  $('printName').classList.toggle('blank', !state.model.name);
+  $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH');
+  window.print();
+}
+
+function applyLocalization() {
+  applyTexts(document, UI_TEXTS);
+  document.title = L('Schaler – Schalungsdruck mit Lösungsweg', 'Schaler – formwork pressure with worked solution');
+  $('sources').innerHTML = sourcesHtml();
+  if (state.exampleId) {
+    const ex = exampleById(state.exampleId);
+    if (ex && [ex.title, ex.titleEn].includes(state.model.title)) state.model.title = lang() === 'en' ? ex.titleEn : ex.title;
+  }
+  renderAll();
+}
+
+// ---------- Start ----------
+
+function start() {
+  const saved = restore();
+  if (saved) {
+    state.model = saved.model;
+    state.exampleId = saved.exampleId;
+  } else {
+    state.model = exampleModel(EXAMPLES[0], lang() === 'en');
+    state.exampleId = EXAMPLES[0].id;
+  }
+  state.last = snapshot();
+
+  onLanguageChange(() => applyLocalization());
+  initHeader();
+  initModeSwitch($('solMode'), () => update());
+  initZoom($('zoomControl'), () => update());
+  initJumpBar();
+  initLangSwitch($('langControl'), { onChange: (code) => setLanguage(code, { store: false }) });
+  initTheme($('themeButton'));
+
+  const cards = $('inputCards');
+  cards.addEventListener('input', onFieldInput);
+  cards.addEventListener('change', onFieldChange);
+  cards.addEventListener('click', onCardClick);
+  $('styleSwitch').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-style]');
+    if (!b || b.dataset.style === state.model.view.style) return;
+    state.model.view.style = b.dataset.style;
+    update();
+    commit();
+  });
+  $('modeSwitch').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-mode]');
+    if (!b || b.dataset.mode === state.model.mode) return;
+    state.model.mode = b.dataset.mode;
+    renderAll();
+    commit();
+  });
+  $('titleInput').addEventListener('input', (event) => { state.model.title = event.target.value; commitSoon(); });
+  $('nameInput').addEventListener('input', (event) => { state.model.name = event.target.value; commitSoon(); });
+  $('inputIssues').addEventListener('click', (event) => {
+    const b = event.target.closest('[data-path]');
+    if (!b) return;
+    const el = $('inputCards').querySelector(`[data-path="${b.dataset.path}"]`) || $('inputCards').querySelector(`[data-path^="${b.dataset.path}"]`);
+    if (el) el.focus();
+  });
+  $('exampleSelect').addEventListener('change', (event) => {
+    if (event.target.value) loadExample(event.target.value);
+    else {
+      state.exampleId = '';
+      commit();
+    }
+  });
+  $('newButton').addEventListener('click', newModel);
+  $('undoButton').addEventListener('click', undo);
+  $('redoButton').addEventListener('click', redo);
+  $('saveButton').addEventListener('click', saveFile);
+  $('openButton').addEventListener('click', () => $('fileInput').click());
+  $('fileInput').addEventListener('change', (event) => {
+    const file = event.target.files && event.target.files[0];
+    if (file) openFile(file);
+    event.target.value = '';
+  });
+  $('printButton').addEventListener('click', printPage);
+  document.addEventListener('keydown', (event) => {
+    const mod = event.ctrlKey || event.metaKey;
+    if (!mod) return;
+    const inText = event.target && event.target.tagName === 'INPUT' && event.target.type === 'text';
+    const key = event.key.toLowerCase();
+    if (key === 's') {
+      event.preventDefault();
+      saveFile();
+    } else if (!inText && key === 'z' && !event.shiftKey) {
+      event.preventDefault();
+      undo();
+    } else if (!inText && (key === 'y' || (key === 'z' && event.shiftKey))) {
+      event.preventDefault();
+      redo();
+    }
+  });
+  window.addEventListener('beforeprint', () => {
+    if (!$('printDate').textContent) $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH');
+  });
+
+  applyLocalization();
+  updateHistoryButtons();
+  document.documentElement.classList.remove('i18n-wait');
+  initServiceWorker();
+  // für den Selbsttest der Oberfläche
+  window.schaler = { state, update, loadExample, renderAll };
+}
+
+// KaTeX wird mit defer geladen: Module laufen danach, katex steht also bereit
+start();

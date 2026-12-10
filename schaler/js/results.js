@@ -1,0 +1,118 @@
+// Schaler – Rechnen und Ergebnis zusammenfassen: computeAll (Prüfen + Rechnen), Kurzergebnis (Chips und
+// Nachweisköpfe), Hinweise zum Gültigkeitsbereich, Quellenliste. Ohne DOM (Strings), damit die Tests sie prüfen.
+import { designHead } from '../shared/steps.js';
+import { fixed, escapeHtml } from '../shared/format.js';
+import { L } from './i18n.js';
+import { validate } from './model.js';
+import { computeFormwork, TIES } from './formwork.js';
+import { computeBuoyancy } from './buoyancy.js';
+import { methodName } from './solution.js';
+
+const f = (v, d = 2) => fixed(v, d);
+
+export function computeAll(model) {
+  const issues = validate(model);
+  if (issues.length) return { issues };
+  if (model.mode === 'buoyancy') return { issues, buoy: computeBuoyancy(model.buoyancy) };
+  const fw = computeFormwork(model);
+  if (!fw.ok) return { issues: [{ path: 'system.gurts', text: L('Das System ist nicht stabil: mindestens zwei verschiedene Gurte nötig.', 'The system is not stable: at least two different walers are needed.') }] };
+  return { issues, fw };
+}
+
+const chip = (name, value, sub = '') => `<div class="chip"><span class="chip-name">${name}</span><strong>${value}</strong>${sub ? `<span>${sub}</span>` : ''}</div>`;
+
+export function summaryHtml(model, all) {
+  if (all.buoy) {
+    const r = all.buoy;
+    let s = '<div class="sol-summary">';
+    s += chip('F<sub>A</sub>', `${f(r.FA, 3)} kN`, L('Auftrieb', 'Uplift'));
+    s += chip('G', `${f(r.G, 3)} kN`, L('Eigengewicht', 'Self-weight'));
+    s += chip('F<sub>res</sub>', `${f(r.res, 3)} kN`, r.floats ? L('nach oben – halten', 'upwards – hold down') : L('Eigengewicht hält', 'self-weight holds'));
+    if (r.holder) s += chip(L('Halterungen', 'Holders'), `${r.holder.count} × ${f(r.holder.F)} kN`, r.holder.e ? L(`Abstand ${f(r.holder.e)} m`, `spacing ${f(r.holder.e)} m`) : '');
+    s += '</div>';
+    s += designHead({ title: L('Auftrieb', 'Uplift'), bar: false, state: r.floats ? 'warn' : 'good', warn: L('Teil schwimmt auf: Halterung nötig', 'Part floats: hold-down needed'), verdict: r.floats ? '' : L('✓ Eigengewicht hält das Teil', '✓ Self-weight holds the part') });
+    return s;
+  }
+  const r = all.fw;
+  const pr = r.pressure;
+  let s = '<div class="sol-summary">';
+  s += chip('σ<sub>max</sub>', `${f(pr.sigma)} kN/m²`, `${methodName(model.pressure.method)}${model.pressure.method === 'din' || model.pressure.method === 'es' ? `, h<sub>s</sub> = ${f(pr.hs)} m` : ''}`);
+  if (r.rate && r.rate.v) s += chip('v', `${f(r.rate.v)} m/h`, L('Steiggeschwindigkeit', 'Rate of rise'));
+  s += chip('F', `${f(r.resultants.F)} kN/m`, L('Resultierende je m Wand', 'Resultant per m of wall'));
+  s += chip(L('Lagerkräfte', 'Reactions'), r.reactions.map((x) => `${x.name} = ${f(x.R)}`).join(' · '), L('kN/m je m Wand', 'kN/m per m of wall'));
+  if (r.gurtAuto) s += chip(L('Gurte', 'Walers'), r.gurts.map((y) => f(y)).join(' · '), L('m über der Unterkante, automatisch gelegt', 'm above the base, placed automatically'));
+  if (r.ties && r.ties.column) {
+    const t = r.ties;
+    s += chip(L('Anker', 'Ties'), `${r.tieCount} ${L('Stück', 'pcs')}`, L(`4 je Gurt, aussen · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${t.F} kN je Anker`, `4 per waler, outside · Z<sub>max</sub> = ${f(t.governing.Z)} kN · ${t.F} kN per tie`));
+  } else if (r.ties) {
+    const t = r.ties;
+    const row = r.tieRow;
+    s += chip(L('Ankerabstand', 'Tie spacing'), `a = ${f(t.a)} m`, L(`erf. ${f(t.aReq)} m · ${t.F} kN je Anker`, `req. ${f(t.aReq)} m · ${t.F} kN per tie`));
+    s += chip(L('Ankerstellen', 'Tie positions'), `${row.n} ${L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
+  }
+  if (r.brace) {
+    const b = r.brace;
+    const row = r.braceRow;
+    s += chip(L('Stützbock', 'Brace frame'), `e = ${f(b.e)} m`, L(`je Bock: S = ${f(b.per.S)} kN, Z = ${f(b.per.Z)} kN`, `per frame: S = ${f(b.per.S)} kN, Z = ${f(b.per.Z)} kN`));
+    s += chip(L('Bockstellen', 'Frame positions'), `${row.n} ${L('Böcke', 'frames')}`, row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
+  }
+  s += '</div>';
+  if (r.ties) {
+    const t = r.ties;
+    s += designHead({ title: L('Anker', 'Ties'), eta: t.etaMax, state: t.etaMax > 1 + 1e-9 ? 'bad' : 'good', govern: L(`Gurt ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`, `waler ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`) });
+  }
+  if (r.brace) s += designHead({ title: L('Anker des Stützbocks', 'Brace anchor'), eta: r.brace.eta, state: r.brace.eta > 1 + 1e-9 ? 'bad' : 'good' });
+  if (r.members) {
+    const m = r.members;
+    const head = (title, eta) => designHead({ title, eta, state: eta > 1 + 1e-9 ? 'bad' : 'good' });
+    s += head(L('Schalhaut', 'Sheathing'), Math.max(m.sheet.etaM, m.sheet.etaV));
+    if (m.beam.ok) s += head(L('Träger', 'Beam'), Math.max(m.beam.etaM, m.beam.etaV));
+    s += head(L('Gurt', 'Waler'), Math.max(m.waler.etaM, m.waler.etaV, m.waler.etaVM));
+    s += head(L('Ebenheit (Σ w)', 'Flatness (Σ w)'), m.flatness.eta);
+  }
+  return s;
+}
+
+// Länge mit 2 Stellen, mit 3 nur wenn nötig (Randabstand 0.685 m)
+const fm = (v) => (Math.abs(v * 100 - Math.round(v * 100)) < 1e-6 ? f(v, 2) : f(v, 3));
+
+// Hinweise zum Gültigkeitsbereich: [{ kind: 'warn' | 'note', text }]
+export function messages(model, all) {
+  const out = [];
+  if (!all.fw) return out;
+  for (const w of all.fw.warnings) {
+    const v = (x, d = 2) => f(x, d);
+    switch (w.key) {
+      case 'vMax': out.push({ kind: 'warn', text: L(`v = ${v(w.v)} m/h > 7 m/h: Die Formeln für F1–F4 gelten nur bis 7 m/h.`, `v = ${v(w.v)} m/h > 7 m/h: the formulas for F1–F4 apply only up to 7 m/h.`) }); break;
+      case 'hMax': out.push({ kind: 'warn', text: L(`H = ${v(w.H)} m > 10 m: Die Werte für F1–F4 gelten bis 10 m Höhe.`, `H = ${v(w.H)} m > 10 m: the values for F1–F4 apply up to 10 m height.`) }); break;
+      case 'tEBelow': out.push({ kind: 'note', text: L(`t_E = ${v(w.tE, 1)} h < 5 h: gerechnet mit K₁ für 5 h (sichere Seite).`, `t_E = ${v(w.tE, 1)} h < 5 h: K₁ for 5 h used (safe side).`) }); break;
+      case 'tEAbove': out.push({ kind: 'warn', text: L(`t_E = ${v(w.tE, 1)} h > 20 h: Die Formel für K₁ gilt bis 20 h (hier verlängert).`, `t_E = ${v(w.tE, 1)} h > 20 h: the K₁ formula applies up to 20 h (extended here).`) }); break;
+      case 'wander': out.push({ kind: 'note', text: L(`h_E = ${v(w.hE)} m < H: Der Beton erstarrt unten, bevor oben fertig betoniert ist – gerechnet mit der Umhüllenden.`, `h_E = ${v(w.hE)} m < H: the concrete sets at the bottom before placing ends at the top – envelope used.`) }); break;
+      case 'tempCap': out.push({ kind: 'note', text: L('Temperatur-Abschlag auf 30 % begrenzt.', 'Temperature reduction limited to 30 %.') }); break;
+      case 'esTemp': out.push({ kind: 'warn', text: L(`Betontemperatur ${v(w.temp, 1)} °C ausserhalb der Tabelle (5 … 30 °C): Randwert verwendet.`, `Concrete temperature ${v(w.temp, 1)} °C outside the table (5 … 30 °C): edge value used.`) }); break;
+      case 'capped': out.push({ kind: 'note', text: L('Der Rechenwert liegt über dem hydrostatischen Druck: Es gilt γ·H.', 'The computed value exceeds the hydrostatic pressure: γ·H governs.') }); break;
+      case 'negativeReaction': out.push({ kind: 'warn', text: L('Eine Lagerkraft ist negativ (Gurt zieht zum Beton hin): Gurte anders verteilen.', 'A reaction is negative (waler pulls towards the concrete): rearrange the walers.') }); break;
+      default: break;
+    }
+  }
+  if (model.pressure.method === 'din' && model.pressure.din.cls === 'SVB') out.push({ kind: 'note', text: L('SVB von unten gepumpt: mindestens hydrostatisch rechnen (Verfahren „voll hydrostatisch“).', 'SCC pumped from below: use at least hydrostatic pressure (method “fully hydrostatic”).') });
+  return out;
+}
+
+// Quellen (frei zugänglich) – erscheinen in der App und im Ausdruck
+export function sourcesHtml() {
+  const items = [
+    L('<strong>DIN 18218:2010-01</strong> Frischbetondruck auf lotrechte Schalungen – Formeln, Faktor K₁, Wichte, Temperatur und Grenzen nach der frei zugänglichen Leseprobe <em>Schalungsplanung – Ein Lehr- und Übungsbuch</em>, Kap. 2.4 Frischbetondruck (Carl Hanser Verlag): <a href="http://www.schalungsplanung.de/handout/Kapitel_2-4.pdf" rel="noopener">schalungsplanung.de/handout/Kapitel_2-4.pdf</a>',
+      '<strong>DIN 18218:2010-01</strong> Fresh concrete pressure on vertical formwork – formulas, factor K₁, unit weight, temperature and limits after the freely available sample chapter <em>Schalungsplanung – Ein Lehr- und Übungsbuch</em>, ch. 2.4 (Carl Hanser Verlag): <a href="http://www.schalungsplanung.de/handout/Kapitel_2-4.pdf" rel="noopener">schalungsplanung.de/handout/Kapitel_2-4.pdf</a>'),
+    L('Bemessung von Schalhaut, Träger und Gurt, γ_F = 1.5, Kennwerte Mehrschichtenplatte 21 mm und Holzschalungsträger H 20: Musterlösung Aufgabe 4.1 (Stützenschalung) zum selben Buch: <a href="http://www.schalungsplanung.de/handout/Aufgabe_4-1.pdf" rel="noopener">schalungsplanung.de/handout/Aufgabe_4-1.pdf</a>',
+      'Design of sheathing, beam and waler, γ_F = 1.5, values of 21 mm plywood and timber beam H 20: worked solution 4.1 (column formwork) of the same book: <a href="http://www.schalungsplanung.de/handout/Aufgabe_4-1.pdf" rel="noopener">schalungsplanung.de/handout/Aufgabe_4-1.pdf</a>'),
+    L('Tragkraft der Ankerstäbe (15 FA: 90 kN, 20 FA: 160 kN, 26 FA: 283 kN, Muttern und Muffen 26 E: 250 kN): Prospekt <em>DYWIDAG Schalungsankersysteme</em>, Stand 12/2025: <a href="https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure" rel="noopener">concrete.dywidag.com</a>',
+      'Capacity of tie rods (15 FA: 90 kN, 20 FA: 160 kN, 26 FA: 283 kN, nuts and couplers 26 E: 250 kN): brochure <em>DYWIDAG Schalungsankersysteme</em>, 12/2025: <a href="https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure" rel="noopener">concrete.dywidag.com</a>'),
+    L('Verfahren nach Ertingshausen/Specht: P = (7.5·v + 21)·K mit Beiwert K nach Konsistenz und Betontemperatur (Unterrichtsunterlage, vom Autor der App freigegeben). Grundlage: H. Ertingshausen, <em>Über den Schalungsdruck von Frischbeton</em>, Heft 5, Institut für Baustoffkunde und Stahlbetonbau, TH Braunschweig 1965: <a href="http://www.digibib.tu-bs.de/?docid=00063531" rel="noopener">digibib.tu-bs.de</a>',
+      'Method after Ertingshausen/Specht: P = (7.5·v + 21)·K with factor K by consistency and concrete temperature (course material, released by the app’s author). Background: H. Ertingshausen, <em>Über den Schalungsdruck von Frischbeton</em>, issue 5, Institut für Baustoffkunde und Stahlbetonbau, TH Braunschweig 1965: <a href="http://www.digibib.tu-bs.de/?docid=00063531" rel="noopener">digibib.tu-bs.de</a>'),
+    L('Querschnittswerte der U-Profile nach DIN 1026-1 (Profiltabellen).', 'Section properties of U channels to DIN 1026-1 (section tables).'),
+  ];
+  return `<ol class="sch-sources">${items.map((x) => `<li>${x}</li>`).join('')}</ol><p class="help">${escapeHtml(L('Alle Beispiele haben eigene Zahlen. Werte aus Normen und Herstellerunterlagen vor Gebrauch selbst prüfen.', 'All examples use their own numbers. Check values from standards and manufacturer documents before use.'))}</p>`;
+}
+
+export const tieName = (type) => (TIES[type] ? TIES[type].name : L('eigene Tragkraft', 'own capacity'));

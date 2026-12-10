@@ -1,0 +1,110 @@
+// Schaler – Beispiele mit eigenen Zahlen (keine Kurs- oder Klausurwerte).
+// Jedes Beispiel ist eine Teilangabe; was fehlt, kommt aus defaultModel().
+import { normalizeModel, defaultModel, merge } from './model.js';
+
+export const EXAMPLES = [
+  {
+    id: 'wall-din',
+    title: 'Wand, DIN 18218 F3, drei Gurte',
+    titleEn: 'Wall, DIN 18218 F3, three walers',
+    model: {
+      mode: 'pressure',
+      pressure: { method: 'din', H: 3.6, top: null, gamma: 25, plan: { kind: 'wall', L: 16, d: 0.3 }, rate: { mode: 'output', Q: 12 }, din: { cls: 'F3', tE: 5, useTemp: false } },
+      system: { kind: 'double', gurts: [0.35, 1.55, 2.85], tie: { type: 'dw15', spacingMode: 'calc' } },
+    },
+  },
+  {
+    id: 'wall-members',
+    title: 'Wand mit Nachweis Schalhaut, Träger, Gurt',
+    titleEn: 'Wall with checks of sheathing, beam, waler',
+    model: {
+      mode: 'pressure',
+      pressure: { method: 'din', H: 3.0, top: 3.3, gamma: 25, plan: { kind: 'wall', L: 12, d: 0.25 }, rate: { mode: 'output', Q: 6 }, din: { cls: 'F3', tE: 5, useTemp: false } },
+      system: { kind: 'double', gurts: [0.3, 1.5, 2.7], tie: { type: 'dw15', spacingMode: 'given', spacing: 1.2 } },
+      members: { on: true, gammaF: 1.5, beam: { type: 'h20', spacing: 0.35 }, waler: { profile: 'U120', count: 2, fyk: 235, gammaM: 1.1 }, wLimit: 4 },
+    },
+  },
+  {
+    id: 'column-bucket',
+    title: 'Stütze mit Kübel: Druck bis hydrostatisch',
+    titleEn: 'Column with bucket: pressure up to hydrostatic',
+    model: {
+      mode: 'pressure',
+      pressure: { method: 'din', H: 3.2, top: null, gamma: 25, plan: { kind: 'column', a: 0.45, b: 0.45 }, rate: { mode: 'bucket', bucketVolume: 0.75, bucketMinutes: 15 }, din: { cls: 'F5', tE: 5, useTemp: false } },
+      system: { kind: 'double', gurts: [0.25, 0.95, 1.65, 2.35, 3.0], tie: { type: 'dw15', spacingMode: 'given', spacing: 0.75 } },
+    },
+  },
+  {
+    id: 'wall-es',
+    title: 'Wand nach Ertingshausen/Specht',
+    titleEn: 'Wall after Ertingshausen/Specht',
+    model: {
+      mode: 'pressure',
+      pressure: { method: 'es', H: 2.8, top: null, gamma: 25, rate: { mode: 'direct', v: 1.5 }, es: { consistency: 'plastic', temp: 15 } },
+      system: { kind: 'double', gurts: [0.35, 2.25], tie: { type: 'dw15', spacingMode: 'calc' } },
+    },
+  },
+  {
+    id: 'single-brace',
+    title: 'Einhäuptige Wand mit Stützbock',
+    titleEn: 'Single-sided wall with brace frame',
+    model: {
+      mode: 'pressure',
+      pressure: { method: 'din', H: 4.0, top: null, gamma: 25, rate: { mode: 'direct', v: 1.0 }, din: { cls: 'F3', tE: 7, useTemp: false } },
+      system: { kind: 'single', gurts: [0.3, 1.4, 2.5, 3.6], brace: { hd: 3.0, b: 2.0, anchorF: 100, spacingMode: 'calc' } },
+    },
+  },
+  {
+    id: 'water-tank',
+    title: 'Wasser in der Schalung (Dichtheitsprobe)',
+    titleEn: 'Water in the formwork (tightness test)',
+    model: {
+      mode: 'pressure',
+      pressure: { method: 'liquid', H: 3.0, top: null, liquid: { gamma: 10, level: 2.6 } },
+      system: { kind: 'double', gurts: [0.3, 1.3, 2.3], tie: { type: 'dw15', spacingMode: 'calc' } },
+    },
+  },
+  {
+    id: 'buoy-pipes',
+    title: 'Auftrieb: Leerrohre und Kasten im Frischbeton',
+    titleEn: 'Uplift: ducts and box in fresh concrete',
+    model: {
+      mode: 'buoyancy',
+      buoyancy: {
+        medium: 'concrete', gamma: 25, gammaA: 1.0, gammaG: 1.0,
+        items: [
+          { kind: 'pipe', name: 'Leerrohr', nameEn: 'Duct', n: 4, l: 1.0, D: 0.125, g: 1.8, gUnit: 'kg' },
+          { kind: 'rect', name: 'Kasten', nameEn: 'Box', n: 1, l: 1.0, b: 0.4, h: 0.3, g: 0.08, gUnit: 'kN' },
+        ],
+        holder: { on: true, F: 2.0 },
+      },
+    },
+  },
+  {
+    id: 'buoy-water',
+    title: 'Auftrieb: Rohr im gefluteten Graben',
+    titleEn: 'Uplift: pipe in a flooded trench',
+    model: {
+      mode: 'buoyancy',
+      buoyancy: {
+        medium: 'water', gamma: 10, gammaA: 1.0, gammaG: 1.0,
+        items: [{ kind: 'pipe', name: 'Rohr DN 600', nameEn: 'Pipe DN 600', n: 1, l: 6.0, D: 0.6, g: 180, gUnit: 'kg' }],
+        holder: { on: false, F: 10 },
+      },
+    },
+  },
+];
+
+export const exampleById = (id) => EXAMPLES.find((e) => e.id === id) || null;
+
+// Beispiel als vollständiges Modell (Vorgaben + Angabe), Titel in der gewählten Sprache
+export function exampleModel(example, english = false) {
+  const base = defaultModel();
+  const src = JSON.parse(JSON.stringify(example.model));
+  // Namen der Teile in der gewählten Sprache
+  if (src.buoyancy && src.buoyancy.items) for (const it of src.buoyancy.items) if (english && it.nameEn) it.name = it.nameEn;
+  const m = normalizeModel(merge(base, src));
+  // merge ersetzt Listen ganz; Teile der Auftriebsliste bekommen ihre Vorgaben in normalizeModel
+  m.title = english ? example.titleEn : example.title;
+  return m;
+}

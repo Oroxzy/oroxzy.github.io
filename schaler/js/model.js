@@ -1,0 +1,208 @@
+// Schaler – Datenmodell: Vorgaben, Zusammenführen, Prüfen der Eingaben, Speichern als JSON (ohne DOM).
+import { L } from './i18n.js';
+import { DIN_CLASSES, ES_CONSISTENCY } from './pressure.js';
+import { TIES, U_PROFILES } from './formwork.js';
+
+export const FILE_KIND = 'schaler';
+export const FILE_VERSION = 1;
+
+export function defaultModel() {
+  return {
+    title: '',
+    name: '',
+    mode: 'pressure',
+    pressure: {
+      method: 'din',
+      H: 3.0,
+      top: null, // Schalungshöhe, leer = Betonierhöhe
+      gamma: 25,
+      plan: { kind: 'wall', L: 10, d: 0.25, a: 0.4, b: 0.4 },
+      rate: { mode: 'output', v: 2.0, Q: 10, bucketVolume: 1.0, bucketMinutes: 10 },
+      din: { cls: 'F3', tE: 5, useTemp: false, tPlace: 15, tRef: 15 },
+      es: { consistency: 'plastic', temp: 15 },
+      liquid: { gamma: 10, level: 3.0 },
+    },
+    system: {
+      kind: 'double',
+      gurtMode: 'manual', // 'manual': Höhen eingeben, 'auto': n Gurte, unterster u über UK, oberster o unter OK
+      auto: { n: 3, bottom: 0.3, top: 0.4 },
+      gurts: [0.4, 1.6, 2.7],
+      tie: { type: 'dw15', F: 90, spacingMode: 'calc', spacing: 1.0 },
+      brace: { hd: 2.4, b: 1.6, anchorF: 50, spacingMode: 'calc', spacing: 1.0 },
+    },
+    members: {
+      on: false,
+      gammaF: 1.5,
+      sheet: { t: 21, fm: 18.47, fv: 5.12, E: 6610 },
+      beam: { type: 'h20', spacing: 0.4, b: 100, h: 120, fm: 12.9, fv: 2.15, E: 11000, MRd: 7.5, VRd: 16.5, EI: 450 },
+      waler: { profile: 'U120', count: 2, fyk: 235, gammaM: 1.1 },
+      wLimit: 4,
+    },
+    view: { style: 'simple' }, // Zeichenstil der Skizze: 'simple' (Farbflächen) oder 'hatch' (Schraffur)
+    buoyancy: {
+      medium: 'concrete',
+      gamma: 25,
+      gammaA: 1.0,
+      gammaG: 1.0,
+      items: [{ kind: 'pipe', name: '', n: 1, l: 1.0, D: 0.16, b: 0.3, h: 0.3, V: 0.1, g: 3.0, gUnit: 'kg' }],
+      holder: { on: false, F: 1.0 },
+    },
+  };
+}
+
+export const MEDIA = { concrete: 25, water: 10 };
+
+const isObj = (v) => v && typeof v === 'object' && !Array.isArray(v);
+
+// Werte aus src in eine Kopie von base übernehmen (nur bekannte Schlüssel, Typ wie in base; Listen ganz)
+export function merge(base, src) {
+  if (!isObj(src)) return base;
+  const out = Array.isArray(base) ? [...base] : { ...base };
+  for (const key of Object.keys(base)) {
+    if (!(key in src)) continue;
+    const b = base[key];
+    const s = src[key];
+    if (isObj(b)) out[key] = merge(b, s);
+    else if (Array.isArray(b)) out[key] = Array.isArray(s) ? JSON.parse(JSON.stringify(s)) : b;
+    else if (b === null || typeof b === typeof s) out[key] = s;
+  }
+  return out;
+}
+
+export const cloneModel = (m) => JSON.parse(JSON.stringify(m));
+
+// Buoyancy-Teil mit Vorgaben je Teil
+export function normalizeModel(src) {
+  const m = merge(defaultModel(), src || {});
+  const itemBase = defaultModel().buoyancy.items[0];
+  m.buoyancy.items = (Array.isArray(m.buoyancy.items) ? m.buoyancy.items : []).map((it) => merge(itemBase, it));
+  m.system.gurts = (m.system.gurts || []).filter((v) => typeof v === 'number');
+  if (!['din', 'es', 'hydro', 'liquid'].includes(m.pressure.method)) m.pressure.method = 'din';
+  if (!DIN_CLASSES[m.pressure.din.cls]) m.pressure.din.cls = 'F3';
+  if (!ES_CONSISTENCY[m.pressure.es.consistency]) m.pressure.es.consistency = 'plastic';
+  if (!TIES[m.system.tie.type] && m.system.tie.type !== 'custom') m.system.tie.type = 'dw15';
+  if (!U_PROFILES[m.members.waler.profile]) m.members.waler.profile = 'U120';
+  if (!['pressure', 'buoyancy'].includes(m.mode)) m.mode = 'pressure';
+  if (typeof m.pressure.top !== 'number' || !Number.isFinite(m.pressure.top)) m.pressure.top = null;
+  if (!['manual', 'auto'].includes(m.system.gurtMode)) m.system.gurtMode = 'manual';
+  if (!['simple', 'hatch'].includes(m.view.style)) m.view.style = 'simple';
+  return m;
+}
+
+export function toFile(model) {
+  return JSON.stringify({ kind: FILE_KIND, version: FILE_VERSION, model }, null, 2);
+}
+
+export function fromFile(text) {
+  const data = JSON.parse(text);
+  if (!data || data.kind !== FILE_KIND || !data.model) throw new Error(L('Keine Schaler-Datei', 'Not a Schaler file'));
+  return normalizeModel(data.model);
+}
+
+// Prüfen: Liste von { path, text }. Leer = rechenbar.
+export function validate(model) {
+  const issues = [];
+  const need = (ok, path, de, en) => { if (!ok) issues.push({ path, text: L(de, en) }); };
+  const pos = (v) => Number.isFinite(v) && v > 0;
+  if (model.mode === 'buoyancy') {
+    const b = model.buoyancy;
+    need(pos(b.gamma), 'buoyancy.gamma', 'Wichte des Mediums > 0 eingeben', 'Enter a unit weight > 0');
+    need(Number.isFinite(b.gammaA) && b.gammaA >= 0, 'buoyancy.gammaA', 'Lastfaktor ≥ 0 eingeben', 'Enter a load factor ≥ 0');
+    need(Number.isFinite(b.gammaG) && b.gammaG >= 0, 'buoyancy.gammaG', 'Lastfaktor ≥ 0 eingeben', 'Enter a load factor ≥ 0');
+    need(b.items.length > 0, 'buoyancy.items', 'Mindestens ein Teil eingeben', 'Enter at least one part');
+    b.items.forEach((it, i) => {
+      const p = `buoyancy.items.${i}`;
+      need(Number.isInteger(it.n) && it.n >= 1, `${p}.n`, 'Anzahl: ganze Zahl ≥ 1', 'Count: whole number ≥ 1');
+      if (it.kind === 'pipe') need(pos(it.D), `${p}.D`, 'Durchmesser > 0 eingeben', 'Enter a diameter > 0');
+      if (it.kind === 'rect') { need(pos(it.b), `${p}.b`, 'Breite > 0 eingeben', 'Enter a width > 0'); need(pos(it.h), `${p}.h`, 'Höhe > 0 eingeben', 'Enter a height > 0'); }
+      if (it.kind === 'volume') need(pos(it.V), `${p}.V`, 'Volumen > 0 eingeben', 'Enter a volume > 0');
+      if (it.kind !== 'volume') need(pos(it.l), `${p}.l`, 'Länge > 0 eingeben', 'Enter a length > 0');
+      need(Number.isFinite(it.g) && it.g >= 0, `${p}.g`, 'Eigengewicht ≥ 0 eingeben', 'Enter a self-weight ≥ 0');
+    });
+    if (b.holder.on) need(pos(b.holder.F), 'buoyancy.holder.F', 'Tragkraft > 0 eingeben', 'Enter a capacity > 0');
+    return issues;
+  }
+  const p = model.pressure;
+  need(pos(p.H), 'pressure.H', 'Höhe > 0 eingeben', 'Enter a height > 0');
+  const top = p.top === null ? p.H : p.top;
+  if (p.top !== null) need(Number.isFinite(p.top) && p.top >= p.H - 1e-9, 'pressure.top', 'Schalungshöhe mindestens so gross wie die Betonierhöhe', 'Formwork height at least the pour height');
+  if (p.method === 'liquid') {
+    need(pos(p.liquid.gamma), 'pressure.liquid.gamma', 'Wichte > 0 eingeben', 'Enter a unit weight > 0');
+    need(pos(p.liquid.level) && p.liquid.level <= top + 1e-9, 'pressure.liquid.level', 'Füllhöhe > 0 und höchstens die Schalungshöhe', 'Fill height > 0 and at most the formwork height');
+  } else {
+    need(pos(p.gamma), 'pressure.gamma', 'Wichte > 0 eingeben', 'Enter a unit weight > 0');
+  }
+  if (p.method === 'din' || p.method === 'es') {
+    const r = p.rate;
+    if (r.mode === 'direct') need(pos(r.v), 'pressure.rate.v', 'Steiggeschwindigkeit > 0 eingeben', 'Enter a rate of rise > 0');
+    else {
+      if (p.plan.kind !== 'column') need(pos(p.plan.d), 'pressure.plan.d', 'Dicke > 0 eingeben', 'Enter a thickness > 0');
+      if (r.mode === 'output') need(pos(r.Q), 'pressure.rate.Q', 'Betonierleistung > 0 eingeben', 'Enter a placing rate > 0');
+      else { need(pos(r.bucketVolume), 'pressure.rate.bucketVolume', 'Kübelinhalt > 0 eingeben', 'Enter a bucket volume > 0'); need(pos(r.bucketMinutes), 'pressure.rate.bucketMinutes', 'Zeit je Kübel > 0 eingeben', 'Enter a time per bucket > 0'); }
+    }
+  }
+  if (p.method === 'din') {
+    need(pos(p.din.tE), 'pressure.din.tE', 'Erstarrungsende > 0 eingeben', 'Enter a final setting time > 0');
+    if (p.din.useTemp) {
+      need(Number.isFinite(p.din.tPlace), 'pressure.din.tPlace', 'Einbautemperatur eingeben', 'Enter the placing temperature');
+      need(Number.isFinite(p.din.tRef), 'pressure.din.tRef', 'Referenztemperatur eingeben', 'Enter the reference temperature');
+    }
+  }
+  if (p.method === 'es') need(Number.isFinite(p.es.temp), 'pressure.es.temp', 'Betontemperatur eingeben', 'Enter the concrete temperature');
+  // Grundriss: Länge der Schalung (Ansicht, Anker- und Bockstellen)
+  if (p.plan.kind === 'column') { need(pos(p.plan.a), 'pressure.plan.a', 'Seite a > 0 eingeben', 'Enter side a > 0'); need(pos(p.plan.b), 'pressure.plan.b', 'Seite b > 0 eingeben', 'Enter side b > 0'); }
+  else need(pos(p.plan.L), 'pressure.plan.L', 'Länge > 0 eingeben', 'Enter a length > 0');
+  const s = model.system;
+  if (s.gurtMode === 'auto') {
+    const a = s.auto;
+    const nOk = Number.isInteger(a.n) && a.n >= 2 && a.n <= 12;
+    need(nOk, 'system.auto.n', 'Anzahl Gurte: ganze Zahl von 2 bis 12', 'Number of walers: whole number from 2 to 12');
+    need(Number.isFinite(a.bottom) && a.bottom >= 0, 'system.auto.bottom', 'Abstand ≥ 0 eingeben', 'Enter a distance ≥ 0');
+    need(Number.isFinite(a.top) && a.top >= 0, 'system.auto.top', 'Abstand ≥ 0 eingeben', 'Enter a distance ≥ 0');
+    if (nOk && Number.isFinite(a.bottom) && Number.isFinite(a.top) && pos(top)) {
+      need(top - a.top - a.bottom >= 0.2 * (a.n - 1) - 1e-9, 'system.auto.n', `Zu viele Gurte für die Höhe: zwischen u und o braucht jeder Gurt mindestens 0.2 m`, `Too many walers for the height: each waler needs at least 0.2 m between u and o`);
+    }
+  } else {
+    const gurts = [...s.gurts].sort((a, b) => a - b);
+    need(gurts.length >= 2, 'system.gurts', 'Mindestens zwei Gurte eingeben', 'Enter at least two walers');
+    gurts.forEach((y, i) => {
+      need(Number.isFinite(y) && y >= -1e-9 && y <= top + 1e-9, `system.gurts.${s.gurts.indexOf(y)}`, 'Gurt innerhalb der Schalungshöhe (0 … Oberkante)', 'Waler within the formwork height (0 … top)');
+      if (i > 0) need(y - gurts[i - 1] > 0.005, `system.gurts.${s.gurts.indexOf(y)}`, 'Zwei Gurte auf gleicher Höhe', 'Two walers at the same height');
+    });
+  }
+  if (s.kind === 'single' && p.plan.kind === 'column') need(false, 'system.kind', 'Stützbock nur bei Wänden: Stützen zweihäuptig rechnen', 'Brace frames only for walls: calculate columns as double-sided');
+  if (s.kind === 'double') {
+    if (s.tie.type === 'custom') need(pos(s.tie.F), 'system.tie.F', 'Tragkraft > 0 eingeben', 'Enter a capacity > 0');
+    if (s.tie.spacingMode === 'given') need(pos(s.tie.spacing), 'system.tie.spacing', 'Ankerabstand > 0 eingeben', 'Enter a tie spacing > 0');
+  } else {
+    need(pos(s.brace.hd) && s.brace.hd <= top + 1e-9, 'system.brace.hd', 'Strebenanschluss > 0 und höchstens die Schalungshöhe', 'Strut connection > 0 and at most the formwork height');
+    need(pos(s.brace.b), 'system.brace.b', 'Fussabstand > 0 eingeben', 'Enter a base length > 0');
+    need(pos(s.brace.anchorF), 'system.brace.anchorF', 'Tragkraft des Ankers > 0 eingeben', 'Enter an anchor capacity > 0');
+    if (s.brace.spacingMode === 'given') need(pos(s.brace.spacing), 'system.brace.spacing', 'Abstand > 0 eingeben', 'Enter a spacing > 0');
+  }
+  const m = model.members;
+  if (m.on) {
+    need(pos(m.gammaF), 'members.gammaF', 'Teilsicherheitsbeiwert > 0 eingeben', 'Enter a partial factor > 0');
+    for (const key of ['t', 'fm', 'fv', 'E']) need(pos(m.sheet[key]), `members.sheet.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
+    need(pos(m.beam.spacing), 'members.beam.spacing', 'Trägerabstand > 0 eingeben', 'Enter a beam spacing > 0');
+    if (m.beam.type === 'timber') for (const key of ['b', 'h', 'fm', 'fv', 'E']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
+    if (m.beam.type === 'custom') for (const key of ['MRd', 'VRd', 'EI']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
+    need(Number.isInteger(m.waler.count) && m.waler.count >= 1, 'members.waler.count', 'Anzahl: ganze Zahl ≥ 1', 'Count: whole number ≥ 1');
+    need(pos(m.waler.fyk), 'members.waler.fyk', 'Streckgrenze > 0 eingeben', 'Enter a yield strength > 0');
+    need(pos(m.waler.gammaM), 'members.waler.gammaM', 'Teilsicherheitsbeiwert > 0 eingeben', 'Enter a partial factor > 0');
+    need(pos(m.wLimit), 'members.wLimit', 'Zulässiges Stichmass > 0 eingeben', 'Enter a permissible deviation > 0');
+  }
+  return issues;
+}
+
+// Wert unter einem Pfad wie 'pressure.din.tE' oder 'system.gurts.2'
+export function getPath(obj, path) {
+  return path.split('.').reduce((o, k) => (o === undefined || o === null ? undefined : o[k]), obj);
+}
+
+export function setPath(obj, path, value) {
+  const keys = path.split('.');
+  let o = obj;
+  for (let i = 0; i < keys.length - 1; i++) o = o[keys[i]];
+  o[keys[keys.length - 1]] = value;
+}

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Schaler – Selbsttest</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<style>
+  body { font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; margin: 24px; color: #18212b; }
+  h1 { font-size: 20px; }
+  h2 { font-size: 15px; margin: 18px 0 2px; }
+  ul { margin: 4px 0; padding-left: 18px; }
+  .ok { color: #15803d; }
+  .bad { color: #b91c1c; font-weight: 600; }
+  #summary { font-size: 16px; font-weight: 700; }
+</style>
+</head>
+<body>
+<h1>Schaler – Selbsttest</h1>
+<p><a href="./">← zurück zu Schaler</a></p>
+<div id="out">Läuft …</div>
+<script type="module">
+  // Die Testdateien stehen nicht im Offline-Speicher. Lassen sie sich nicht laden, steht hier ein Satz
+  // statt „Läuft …“ ohne Ende (ein statischer import würde das ganze Skript still abbrechen).
+  const out = document.getElementById('out');
+  (async () => {
+    let tests;
+    try {
+      tests = await import('./js/tests.js');
+    } catch (error) {
+      out.textContent = navigator.onLine === false
+        ? 'Der Selbsttest braucht eine Internetverbindung – seine Dateien sind nicht im Offline-Speicher. Schaler selbst läuft auch offline.'
+        : 'Der Selbsttest liess sich nicht laden: ' + (error && error.message ? error.message : error);
+      return;
+    }
+    await tests.renderTests(out);
+  })().catch((error) => {
+    out.textContent = 'Absturz: ' + (error && error.stack ? error.stack : error);
+  });
+</script>
+</body>
+</html>
