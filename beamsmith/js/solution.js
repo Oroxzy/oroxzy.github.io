@@ -425,7 +425,7 @@ function deflectionBlock(result, decimals, explain, basis = null) {
       ? tr`Mit dem gewählten Profil der Bemessung (${escapeHtml(profile.name)}) samt Eigengewicht g = ${fixed(profile.selfWeight, 3)} kN/m, wie die Biegelinie im Bild.`
       : tr`Mit dem gewählten Profil der Bemessung (${escapeHtml(profile.name)}), wie die Biegelinie im Bild.`;
   body += `<p class="sol-note">${source}</p>`;
-  body += `<p class="sol-note">${t('Gerechnet mit dem Übertragungsverfahren der BeamSmith-Desktop-App (EI · w″ = −M, w = 0 an jedem Lager, an einer Einspannung auch w′ = 0).')}</p>`;
+  body += `<p class="sol-note">${t('Gerechnet mit dem Übertragungsverfahren (EI · w″ = −M, w = 0 an jedem Lager, an einer Einspannung auch w′ = 0).')}</p>`;
   if (explain) {
     body += why(t('Wie entsteht die Biegelinie?'), [
       t('Die Krümmung des Trägers ist M / (E · I): Wo das Moment gross ist, biegt er sich stark. Zweimal integriert ergibt das die Biegelinie w(x).'),

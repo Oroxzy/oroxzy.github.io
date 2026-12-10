@@ -76,7 +76,7 @@ function ownBucklingTests() {
 function dataTests() {
   const checks = [];
   const families = [...new Set(PROFILES.map((p) => p.f))];
-  checks.push({ ok: families.join(',') === 'CR,FLP,HEA,HEB,HEM,HOESCH,IPE,KD,L,LARSSEN,ROR,RRK,RRW,SLP,UPE,UPN,VL,ZP,ZZ', text: `Familien in profiles.js wie in der Desktop-Datenbank: ${families.join(', ')}` });
+  checks.push({ ok: families.join(',') === 'CR,FLP,HEA,HEB,HEM,HOESCH,IPE,KD,L,LARSSEN,ROR,RRK,RRW,SLP,UPE,UPN,VL,ZP,ZZ', text: `Profilfamilien in profiles.js: ${families.join(', ')}` });
   const count = (category) => PROFILES.filter((p) => p.c === category).length;
   const catalogs = SOURCES.filter((s) => /hirnb|hoesch/i.test(`${s.doc} ${s.table}`)).map((s) => s.doc);
   checks.push({ ok: count('Larssen') === 53 && count('Spundwand-Z-Profil') === 66 && count('Kanaldiele') === 16 && count('Leichtprofil') === 30 && PROFILES.filter((p) => p.f === 'ROR').length === 286 && catalogs.some((d) => /Hirnb/.test(d)) && catalogs.some((d) => /Hoesch/.test(d)),
@@ -610,7 +610,7 @@ function sheetWallTests() {
     text: 'Werte je Meter Wand: Larssen und Z-Spundbohlen ja; Kanaldielen, Leichtprofile, IPE, ROR nein (SteelProfile.IsPerMetreWallBasis)' });
   checks.push({ ok: [larssen, hoesch, kd, light, flp].every((p) => presetAllows(p, 'sheet')) && ![ipe, ror, find('120 x 240', 'C24')].some((p) => presetAllows(p, 'sheet')) && !presetAllows(larssen, 'beam') && presetAllows(ror, 'hollow') && !presetAllows(larssen, 'hollow') && presetAllows(larssen, 'all'),
     text: 'Verwendung: Spundwand = Larssen, Z-Profile, Kanaldielen, Leichtprofile; nicht Unterzug oder Rohre; ROR bei Rohre/Hohlprofile' });
-  checks.push({ ok: BEAM_PRESETS.map((p) => p.text).join(',') === 'Unterzug,Spundwand,Rohre/Hohlprofile,Alle Profile', text: `Verwendungen wie in der Desktop-App: ${BEAM_PRESETS.map((p) => p.text).join(', ')}` });
+  checks.push({ ok: BEAM_PRESETS.map((p) => p.text).join(',') === 'Unterzug,Spundwand,Rohre/Hohlprofile,Alle Profile', text: `Verwendungen der Profilliste: ${BEAM_PRESETS.map((p) => p.text).join(', ')}` });
   const ctxSheet = beamFilterContext({ preset: 'sheet' });
   const ctxKd = beamFilterContext({ preset: 'sheet', family: 'KD' });
   checks.push({ ok: !ctxSheet.mayIncludeTimber && ctxSheet.mayIncludeWall && !ctxKd.mayIncludeWall && !beamFilterContext({ preset: 'beam' }).mayIncludeWall,
@@ -734,7 +734,7 @@ function solutionFormTests() {
   const result = solve(model);
   const last = { result, forces: internalForces(result) };
   const tables = { library: lib() };
-  // weitere Systeme für den Träger: Durchlaufträger (Desktop-Startmodell), Kragarm, Träger mit Kragarm
+  // weitere Systeme für den Träger: Durchlaufträger (Startbeispiel „demo“), Kragarm, Träger mit Kragarm
   const ex = (id) => ({ pivot: 'B', ...EXAMPLES.find((e) => e.id === id).model });
   const holz = (d) => { d.beam.material = 'timber'; d.beam.category = 'Holz'; d.beam.family = ''; d.beam.grade = 'GL24h'; };
   const cases = [
@@ -833,10 +833,10 @@ function solutionFormTests() {
     }
     checks.push({ ok, text: `Stahlstütze von Hand, leichtere Profile zu schlank (HEM, 131.4 kN, 5.21 m, Eulerfall 1): ${text}` });
   }
-  // Formelzeichen wie im Unterricht: keine Desktop-Namen mehr im Lösungsweg
+  // Formelzeichen wie im Unterricht: keine alten Namen mehr im Lösungsweg
   const all = cases.map(([, edit, , own]) => { const x = defaultDesign(); edit(x); return renderDesignHtml(x, own ? lastOf(own) : last, { tables, model: own || model }).steps; }).join('');
   const old = ['N_{Ed}', 'M_{Ed}', 'N_{Rd}', 'N_{b,Rd', 'L_{cr}', 'W_{req', '\\gamma_M ', '\\gamma_M}', 'Ausnutzung', 'M_R ', 'M_{R}', 'M_{R,', 'M_{max,p}', 'f_{m,d,eff}', 'k_h', 'k_{sys}'].filter((s) => all.includes(s));
-  checks.push({ ok: old.length === 0 && all.includes('N_{K,Rd}') && all.includes('\\chi_{K') && all.includes('V_{Rd}') && all.includes('w_{zul}'), text: `Formelzeichen wie im Unterricht (M_d, M_Rd, V_Rd, w_zul, N_K,Rd, χ_K, γ_M1), keine Desktop-Namen (M_R, M_Ed, N_Rd, L_cr, k_h …)${old.length ? ` – noch da: ${old.join(', ')}` : ''}` });
+  checks.push({ ok: old.length === 0 && all.includes('N_{K,Rd}') && all.includes('\\chi_{K') && all.includes('V_{Rd}') && all.includes('w_{zul}'), text: `Formelzeichen wie im Unterricht (M_d, M_Rd, V_Rd, w_zul, N_K,Rd, χ_K, γ_M1), keine alten Formelzeichen (M_R, M_Ed, N_Rd, L_cr, k_h …)${old.length ? ` – noch da: ${old.join(', ')}` : ''}` });
   return { title: 'Lösungsweg der Bemessung: Form', source: 'shared/steps.js (stepOutline, outlineErrors), design-ui.js (renderDesignHtml)', checks };
 }
 

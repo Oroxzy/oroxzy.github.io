@@ -1,8 +1,7 @@
 // Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
 // (js/photo-task.js), Breitbild (js/wide.js)
-import { parseFileText, looksLikeModel, staticulatorLosses, replacedEntries, supportHeight, encodeShare, decodeShare, shareSettings } from './file-check.js';
+import { parseFileText, looksLikeModel, staticulatorLosses, replacedEntries, supportHeight, encodeShare, decodeShare, shareSettings, fileContent, isOwnFile, isOldFileFormat, FILE_APP } from './file-check.js';
 import { emptyModel, EXAMPLES, deletionPlan } from './examples.js';
-import { toDesktopFile } from './desktop-file.js';
 import { isPhotoTask, photoTaskModel } from './photo-task.js';
 import { solve, internalForces, resolveModel, DEFAULT_BEAM } from './statik.js';
 import { computeLayout } from './figure.js';
@@ -18,16 +17,28 @@ export function uiFileChecks() {
   const checks = [];
   const add = (ok, text) => checks.push({ ok: !!ok, text });
 
-  // Byte-Order-Mark und Leerraum vorne (Desktop-App, Windows-Editoren)
+  // Byte-Order-Mark und Leerraum vorne (Windows-Editoren)
   let parsed = null;
-  try { parsed = parseFileText('﻿  \n{"format":"BeamSmithXojo","version":1}'); } catch (error) { parsed = null; }
-  add(parsed && parsed.format === 'BeamSmithXojo', 'Datei mit Byte-Order-Mark und Leerraum vorne wird gelesen');
+  try { parsed = parseFileText('﻿  \n{"app":"BeamSmith Web","v":1}'); } catch (error) { parsed = null; }
+  add(parsed && parsed.app === 'BeamSmith Web', 'Datei mit Byte-Order-Mark und Leerraum vorne wird gelesen');
 
   // kein System: {} , [] , {"v":1} (Link ohne Modell), null, Text – werden abgelehnt statt als leeres System geöffnet
   add(!looksLikeModel({}) && !looksLikeModel([]) && !looksLikeModel({ v: 1 }) && !looksLikeModel(null) && !looksLikeModel('x'),
     'Kein System: {}, [], {"v":1}, null und Text werden abgelehnt');
   add(looksLikeModel(emptyModel()) && EXAMPLES.every((e) => looksLikeModel(e.model)), 'Neu und alle Beispiele gelten als System');
-  add(looksLikeModel(toDesktopFile({ ...emptyModel(), beam: { E: 210000, I: 8360, A: 53.8 } })), 'Desktop-Datei (.bmxj) gilt als System');
+
+  // Datei (.json): { app: 'BeamSmith Web', v: 1, model, decimals, design } – eigene Datei mit Einstellungen
+  const own = fileContent(EXAMPLES[0].model, { decimals: 3, design: false, view: 'x' });
+  add(own.app === FILE_APP && FILE_APP === 'BeamSmith Web' && own.v === 1 && own.model === EXAMPLES[0].model && own.decimals === 3 && own.design === false && !('view' in own),
+    'Datei: app „BeamSmith Web“, v 1, Modell, Dezimalstellen und „Bemessung an“ (nichts sonst)');
+  add(isOwnFile(own) && EXAMPLES.every((e) => isOwnFile(parseFileText(JSON.stringify(fileContent(e.model))))), 'Eigene Datei wird erkannt (auch nach dem Speichern als Text)');
+  add(!isOwnFile({ app: 'StatiCulator Web', v: 1, model: EXAMPLES[0].model }) && !isOwnFile({ app: 'BeamSmith Web', v: 1 }) && !isOwnFile({ app: 'BeamSmith Web', model: [] }) && !isOwnFile(null),
+    'Keine eigene Datei: StatiCulator-Datei, Datei ohne Modell oder mit Liste statt Modell');
+  // älteres Format .bmxj („BeamSmithXojo“, auch mit dem Modell unter web.model): öffnet nicht mehr
+  const oldFile = { format: 'BeamSmithXojo', version: 1, length: 6, supports: [{ kind: 1, position: 0 }, { kind: 2, position: 6 }], loads: [], web: { app: 'BeamSmith Web', v: 1, model: EXAMPLES[0].model } };
+  add(isOldFileFormat(oldFile) && isOldFileFormat({ length: 6, supports: [{ kind: 1, position: 0 }], loads: [] }), 'Älteres Format .bmxj (auch ohne „format“, nur kind/position) wird erkannt und abgelehnt');
+  add(!isOldFileFormat(own) && !isOldFileFormat({ app: 'StatiCulator Web', v: 1, model: EXAMPLES[0].model }) && EXAMPLES.every((e) => !isOldFileFormat(e.model)) && !isOldFileFormat(null) && !isOldFileFormat([]),
+    'Eigene Dateien, StatiCulator-Dateien und Beispiele gelten nicht als älteres Format');
 
   // Datei aus StatiCulator Web: was wegfällt, wird genannt
   const sc = {

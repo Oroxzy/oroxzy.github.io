@@ -1,6 +1,6 @@
-// Selbsttest der BeamSmith-Web-Version: Rechenkern gegen die Referenzfälle der Desktop-App, Beispiele mit
+// Selbsttest der BeamSmith-Web-Version: Rechenkern gegen Referenzfälle mit Lehrbuchformeln, Beispiele mit
 // Sollwerten, unabhängige Gegenrechnung (Weggrössenverfahren), Lösungsweg (Dreimomentengleichung), Herleitung
-// am Cursor, Desktop-Dateiformat und Bemessung. Läuft im Browser (tests.html) und mit tools/run-web-tests.mjs.
+// am Cursor, Dateiformat (.json) und Bemessung. Läuft im Browser (tests.html) und mit tools/run-web-tests.mjs.
 import { EXAMPLES, EXAMPLE_GROUPS } from './examples.js';
 import { solve, internalForces, resolveModel } from './statik.js';
 import { renderFigure } from './figure.js';
@@ -10,7 +10,7 @@ import { tableGroups } from './tests-tables.js';
 import { crossCheck, stiffnessSolve } from './tests-crosscheck.js';
 import { cutForces, shearAreas, deflectionParts, tableDeflection, momentDerivation, shearDerivation } from './cursor-derive.js';
 import { buildBeamLine } from './beam-line.js';
-import { toDesktopFile, fromDesktopFile } from './desktop-file.js';
+import { fileContent, isOwnFile, parseFileText, shareSettings } from './file-check.js';
 import { renderSolution } from './solution.js';
 import { uiFileChecks, photoTaskChecks, wideChecks, deflectionStepChecks, deleteChecks, diagramChecks } from './tests-ui.js';
 import { englishGroups } from './tests-english.js';
@@ -98,10 +98,12 @@ function consistencyChecks(model, result, forces) {
     checks.push(deriveCheck(result, forces));
     checks.push(deflectionSumCheck(model, result, forces));
   }
-  // Desktop-Datei: speichern und wieder öffnen ergibt dasselbe System
-  const again = solve({ ...fromDesktopFile(toDesktopFile(model)), pivot: model.pivot });
+  // Datei (.json): speichern und wieder öffnen ergibt dasselbe System mit denselben Einstellungen
+  const data = parseFileText(JSON.stringify(fileContent(model, { decimals: 3, design: true }), null, 2));
+  const again = isOwnFile(data) ? solve(data.model) : { ok: false };
   const worstFile = again.ok ? Math.max(...result.reactions.map((r, i) => Math.abs(r.Rz - again.reactions[i].Rz))) : Infinity;
-  checks.push({ ok: worstFile < 1e-9, text: `Desktop-Datei (.bmxj) speichern und öffnen: gleiche Lagerkräfte (${Number.isFinite(worstFile) ? worstFile.toExponential(1) : 'Fehler'})` });
+  const settings = shareSettings(data);
+  checks.push({ ok: worstFile < 1e-9 && settings.decimals === 3 && settings.design === true, text: `Datei (.json) speichern und öffnen: gleiche Lagerkräfte (${Number.isFinite(worstFile) ? worstFile.toExponential(1) : 'Fehler'}), Dezimalstellen und „Bemessung an“` });
   return checks;
 }
 
@@ -273,8 +275,8 @@ function deriveRelationCheck() {
   ];
 }
 
-// Sonderfälle aus der Prüfrunde: Trapezlast mit Vorzeichenwechsel (wie der Desktop-Kern), Lösungsweg ohne
-// doppeltes Minus bei Lasten nach oben, Desktop-Datei mit Lastfaktor und Profilnachweis
+// Sonderfälle aus der Prüfrunde: Trapezlast mit Vorzeichenwechsel (geteilt gleich wie ungeteilt), Lösungsweg ohne
+// doppeltes Minus bei Lasten nach oben
 export function specialChecks() {
   const checks = [];
   const L6 = [{ x: 0, z: 0 }, { x: 6, z: 0 }];
@@ -288,7 +290,7 @@ export function specialChecks() {
     const model = { axis: L6, supports: c.supports.map(([type, x], i) => ({ name: 'ABC'[i], type, x })), loads: [{ kind: 'q', dir: 'down', value: v1, value2: v2, x1, x2 }], pivot: 'B' };
     const result = solve(model);
     const core = result.ok ? result.core : null;
-    // Desktop-Kern mit der ungeteilten Last (Vorzeichenwechsel erlaubt)
+    // Weggrössenverfahren mit der ungeteilten Last (Vorzeichenwechsel erlaubt)
     const reference = core ? stiffnessSolve({ ...core.model, loads: [{ kind: 'distributed', position: x1, value: v1, valueEnd: v2, length: x2 - x1 }] }) : null;
     const worst = reference ? Math.max(...reference.supports.map((s) => Math.abs(core.supportReactions.get(s.position) - s.R))) : Infinity;
     checks.push({ ok: worst < 1e-8, text: `Vorzeichenwechsel – ${c.title}: Lagerkräfte wie die ungeteilte Last (${Number.isFinite(worst) ? worst.toExponential(1) : 'Fehler'} kN)` });
@@ -300,20 +302,6 @@ export function specialChecks() {
   const sources = [...html.matchAll(/<code>([^<]*)<\/code>/g)].map((m) => m[1]).join(' ');
   checks.push({ ok: upResult.ok && !/(-|−)\s*(-|−)/.test(sources), text: 'Lösungsweg mit Lasten nach oben: kein doppeltes Minus in den Gleichungen' });
   checks.push({ ok: sources.includes('M_{B} = -10.00 \\cdot 2.00 + 4.00 \\cdot 1.00 = -16.00'), text: 'Kragmoment mit Vorzeichen je Glied: M_B = −10.00 · 2.00 + 4.00 · 1.00 = −16.00 kNm' });
-  // Desktop-Datei: Lastfaktor und Profilnachweis bleiben beim Speichern erhalten
-  const desktopFile = {
-    format: 'BeamSmithXojo', version: 1, length: 6, modulusOfElasticity: 2.1e8, momentOfInertia: 2.772e-5, axialArea: 2.85e-3,
-    supports: [{ kind: 1, position: 0 }, { kind: 2, position: 6 }],
-    loads: [{ kind: 1, position: 0, value: 0.224, valueEnd: 0.224, length: 6, isSelfWeight: true, selfWeightLabel: 'Eigengewicht IPE 220' }, { kind: 0, position: 3, value: 20, valueEnd: 20, length: 0, isSelfWeight: false }],
-    integration: { schema: 1, sourceApp: 'Erdinator', profileDemandFactor: 1.35 },
-    profileProof: { hasProfile: true, axis: 'y', count: 1, profile: { profileName: 'IPE 220' } },
-  };
-  const imported = fromDesktopFile(desktopFile);
-  const again = toDesktopFile(imported);
-  checks.push({ ok: imported.profileFactor === 1.35 && again.integration && again.integration.profileDemandFactor === 1.35 && again.integration.sourceApp === 'Erdinator', text: 'Desktop-Datei: Lastfaktor 1.35 (integration) wird gelesen und wieder geschrieben' });
-  checks.push({ ok: !!again.profileProof && again.loads[0].selfWeightLabel === 'Eigengewicht IPE 220', text: 'Desktop-Datei: Profilnachweis und Bezeichnung des Eigengewichts bleiben erhalten' });
-  const changed = toDesktopFile({ ...imported, beam: { ...imported.beam, profile: '' } });
-  checks.push({ ok: !changed.profileProof, text: 'Desktop-Datei: ohne Profil (Werte von Hand geändert) kein veralteter Profilnachweis' });
   return checks;
 }
 
@@ -349,10 +337,10 @@ function exampleGroupChecks() {
 // Alle Gruppen für tests.html und tools/run-web-tests.mjs
 export function allTestGroups() {
   const groups = runTests().map(({ example, checks }) => ({ title: example.title, source: example.source, checks }));
-  for (const group of runCoreTests()) groups.push({ title: `Rechenkern: ${group.title}`, source: 'BeamSmith Desktop: Selbsttest (BeamAnalysisSelfTest), Lehrbuchformeln', checks: group.checks });
-  groups.push({ title: 'Gegenrechnung: 300 Zufallsmodelle', source: 'wie „Beispiel erzeugen“ der Desktop-App, dazu Einspannungen und Kragarme; Weggrössenverfahren', checks: crossCheck(300, 1) });
+  for (const group of runCoreTests()) groups.push({ title: `Rechenkern: ${group.title}`, source: 'Lehrbuchformeln (Einfeldträger, Kragarm, Durchlaufträger, Einspannungen)', checks: group.checks });
+  groups.push({ title: 'Gegenrechnung: 300 Zufallsmodelle', source: 'zufällige Lager und Lasten, dazu Einspannungen und Kragarme; Weggrössenverfahren', checks: crossCheck(300, 1) });
   groups.push({ title: 'Herleitung am Cursor: Tabellenformeln der Biegelinie', source: 'Einfeldträger, Bautabellen', checks: tableDeflectionChecks() });
-  groups.push({ title: 'Sonderfälle aus der Prüfrunde', source: 'Vorzeichenwechsel wie der Desktop-Kern, Lösungsweg, Desktop-Datei', checks: [...specialChecks(), ...deriveRelationCheck()] });
+  groups.push({ title: 'Sonderfälle aus der Prüfrunde', source: 'Vorzeichenwechsel (ungeteilte Last im Weggrössenverfahren), Lösungsweg', checks: [...specialChecks(), ...deriveRelationCheck()] });
   groups.push({ title: 'Trapez- und Dreieckslasten (Stichproben)', source: 'Sollwerte aus unabhängiger numerischer Integration (StatiCulator)', checks: trapezChecks() });
   for (const group of runDesignTests()) groups.push({ title: `Bemessung: ${group.title}`, source: group.source || '', checks: group.checks });
   groups.push(...tableGroups());

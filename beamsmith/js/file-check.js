@@ -5,9 +5,31 @@ import { t, tr } from '../shared/i18n.js';
 
 const isNum = (value) => typeof value === 'number' && Number.isFinite(value);
 
-// Text einer Datei als JSON: Byte-Order-Mark und Leerraum vorne erlaubt (wie in der Desktop-App)
+// Text einer Datei als JSON: Byte-Order-Mark und Leerraum vorne erlaubt (Windows-Editoren)
 export function parseFileText(text) {
   return JSON.parse(String(text).replace(/^﻿/, '').trim());
+}
+
+// ---------- Datei (.json) ----------
+// Inhalt: { app: 'BeamSmith Web', v: 1, model, decimals, design } – das ganze Modell der Web-Version wie im Link
+// (Titel, Namen, Eingaben der Bemessung), dazu die Dezimalstellen und „Bemessung an“. Daran erkennt auch
+// StatiCulator Web eine BeamSmith-Datei (dort js/file-check.js beamSmithFile).
+export const FILE_APP = 'BeamSmith Web';
+
+export function fileContent(model, settings = {}) {
+  return { app: FILE_APP, v: 1, model, ...shareSettings(settings) };
+}
+
+// Eigene Datei (gespeichert von BeamSmith Web)? Dann gelten ihre Einstellungen und ihre Eingaben der Bemessung.
+export function isOwnFile(data) {
+  return !!data && typeof data === 'object' && data.app === FILE_APP && !!data.model && typeof data.model === 'object' && !Array.isArray(data.model);
+}
+
+// Älteres Dateiformat .bmxj (JSON „BeamSmithXojo“, Lager mit kind/position statt type/x): öffnet nicht mehr.
+// app.js sagt das, statt die Datei als leeres oder falsches System zu übernehmen.
+export function isOldFileFormat(data) {
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+  return data.format === 'BeamSmithXojo' || (Array.isArray(data.supports) && data.supports.some((s) => s && isNum(s.kind)));
 }
 
 // Sieht das wie ein System aus? Ein Objekt (kein Array) mit Achse, Länge, Lagern oder Lasten; {} , [] oder {"v":1}
@@ -65,8 +87,8 @@ export function staticulatorLosses(raw, { maxSupports = 128, maxLoads = 512 } = 
 
 // Was das Öffnen (sanitizeModel in app.js) still ersetzen würde: unbekannte Lagerart (→ Festlager), unbekannte
 // Richtung bzw. Lastart (→ ↓ bzw. Einzellast), Werte und Lagen, die keine Zahl sind (Feld bleibt leer, z. B. "12"
-// als Text). Kurze Texte für den Hinweis beim Öffnen einer eigenen oder fremden JSON-Datei (nicht für Desktop-Dateien,
-// die prüft desktop-file.js). Horizontallasten nennt schon staticulatorLosses.
+// als Text). Kurze Texte für den Hinweis beim Öffnen einer eigenen oder fremden JSON-Datei. Horizontallasten nennt
+// schon staticulatorLosses.
 const SUPPORT_KINDS = ['fest', 'rolle', 'einspannung'];
 const LOAD_DIRS = ['down', 'up', 'left', 'right'];
 export function replacedEntries(raw, { maxSupports = 128, maxLoads = 512 } = {}) {
@@ -127,7 +149,7 @@ export function decodeShare(text) {
 }
 
 // Nur gültige Einstellungen: decimals 0 … 5 (ganze Zahl), design true/false; was fehlt, bleibt weg (= unverändert).
-// Gilt auch für die Datei (Abschnitt „web“, app.js saveFile)
+// Gilt auch für die Datei (fileContent)
 export function shareSettings(raw) {
   const out = {};
   if (!raw || typeof raw !== 'object') return out;

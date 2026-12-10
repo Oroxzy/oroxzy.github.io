@@ -1,7 +1,6 @@
 // BeamSmith Web – Oberfläche (Aufbau und Darstellung wie StatiCulator Web)
 import { solve, internalForces, resolveModel, axisZAt, SUPPORT_TYPES, SUPPORT_TEXT, DEFAULT_BEAM, indeterminacy } from './statik.js';
-import { fromDesktopFile, toDesktopFile, isDesktopFile } from './desktop-file.js';
-import { parseFileText, looksLikeModel, staticulatorLosses, replacedEntries, supportHeight, encodeShare, decodeShare, shareSettings } from './file-check.js';
+import { parseFileText, looksLikeModel, staticulatorLosses, replacedEntries, supportHeight, encodeShare, decodeShare, shareSettings, fileContent, isOwnFile, isOldFileFormat } from './file-check.js';
 import { renderFigure, arrowHeadPath } from './figure.js';
 import { DIM_STYLE, dimSlash, dimLine } from '../shared/dimension.js';
 import { renderDiagrams, renderDeflection } from '../shared/diagrams.js';
@@ -114,7 +113,6 @@ function numberOrNull(value) {
 function sanitizeModel(raw) {
   // {} , [] oder ein Link ohne Modell ({"v":1}) sind kein System (js/file-check.js), statt sie als leeres zu übernehmen
   if (!looksLikeModel(raw)) throw new Error('Kein gültiges Modell.');
-  if (isDesktopFile(raw)) raw = fromDesktopFile(raw);
   const axisXs = Array.isArray(raw.axis) ? raw.axis.map((p) => numberOrNull(p && p.x)).filter((x) => x !== null) : [];
   let length = numberOrNull(raw.length);
   if (length === null && axisXs.length >= 2) length = Math.max(...axisXs) - Math.min(...axisXs);
@@ -158,27 +156,6 @@ function sanitizeModel(raw) {
     loads,
     pivot: names.includes(raw.pivot) ? raw.pivot : names[1] || 'A',
     design: sanitizeDesign(raw.design),
-    // aus einer Desktop-Datei: Lastfaktor des Trägernachweises und Abschnitte, die nur die Desktop-App auswertet
-    profileFactor: numberOrNull(raw.profileFactor) !== null && raw.profileFactor > 0 && raw.profileFactor <= 10 ? raw.profileFactor : null,
-    desktop: sanitizeDesktop(raw.desktop),
-  };
-}
-
-function sanitizeDesktop(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const object = (value) => {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-    try {
-      return JSON.stringify(value).length <= 200000 ? JSON.parse(JSON.stringify(value)) : null;
-    } catch (error) {
-      return null;
-    }
-  };
-  return {
-    integration: object(raw.integration),
-    profileProof: object(raw.profileProof),
-    profileName: typeof raw.profileName === 'string' ? raw.profileName.slice(0, 120) : '',
-    selfWeightLabel: typeof raw.selfWeightLabel === 'string' ? raw.selfWeightLabel.slice(0, 120) : '',
   };
 }
 
@@ -853,7 +830,7 @@ function checkInputs(model) {
     // Trapez-/Dreieckslast: Wert am Ende (leer = gleichmässig); 0 am Anfang ist dann eine Dreieckslast
     const hasEnd = l.kind === 'q' && l.value2 !== null && l.value2 !== undefined;
     if (hasEnd && !num(l.value2)) add('error', 'load', i, 'value2', tr`${name}: Wert am Ende ist keine Zahl (leer lassen = gleichmässig).`);
-    else if (hasEnd && num(l.value) && l.value * l.value2 < 0) add('warn', 'load', i, 'value2', tr`${name}: Anfang und Ende zeigen in verschiedene Richtungen: Die Last wechselt dazwischen die Richtung und wird wie in der Desktop-App an der Nullstelle in zwei Dreieckslasten geteilt.`);
+    else if (hasEnd && num(l.value) && l.value * l.value2 < 0) add('warn', 'load', i, 'value2', tr`${name}: Anfang und Ende zeigen in verschiedene Richtungen: Die Last wechselt dazwischen die Richtung und wird an der Nullstelle in zwei Dreieckslasten geteilt.`);
     if (!num(l.value)) add('error', 'load', i, 'value', tr`${name}: Wert ${missing(l.value)}.`);
     else if (l.value === 0 && !(hasEnd && num(l.value2) && l.value2 !== 0)) add('warn', 'load', i, 'value', tr`${name}: Der Wert ist 0, die Last wirkt nicht.`);
     if (l.kind === 'q') {
@@ -2595,13 +2572,11 @@ async function copyShareLink() {
   }
 }
 
-// Gespeichert wird im Format der Desktop-App (.bmxj): Die Datei öffnet sich auch in BeamSmith. Titel, Namen und
-// Einstellungen der Web-Version stehen zusätzlich unter „web“ (die Desktop-App übergeht sie), dazu wie im Link die
-// Dezimalstellen und „Bemessung an“.
+// Gespeichert wird als .json (Inhalt: js/file-check.js fileContent): das ganze Modell der Web-Version mit Titel,
+// Namen und Eingaben der Bemessung, dazu wie im Link die Dezimalstellen und „Bemessung an“.
 function saveFile() {
-  const data = { ...toDesktopFile(state.model), web: { app: 'BeamSmith Web', v: 1, model: state.model, ...currentSettings() } };
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-  const name = ((state.model.title || 'beamsmith').replace(/[^\wäöüÄÖÜ.-]+/g, '_').slice(0, 60) || 'beamsmith') + '.bmxj';
+  const blob = new Blob([JSON.stringify(fileContent(state.model, currentSettings()), null, 2)], { type: 'application/json' });
+  const name = ((state.model.title || 'beamsmith').replace(/[^\wäöüÄÖÜ.-]+/g, '_').slice(0, 60) || 'beamsmith') + '.json';
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
   link.download = name;
@@ -2609,11 +2584,8 @@ function saveFile() {
   link.click();
   link.remove();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
-  // Die Desktop-App öffnet nur gültige Systeme (BeamModel.FromJSONItem): sonst darauf hinweisen
-  const result = state.last && state.last.result;
-  if (result && !result.ok) toast(tr`Gespeichert. Die Desktop-App öffnet die Datei erst, wenn das System gültig ist: ${result.error}`, 7000);
-  // sonst wie in allen Apps: sagen, unter welchem Namen (X-11)
-  else toast(tr`Als „${name}“ gespeichert.`, 4000);
+  // wie in allen Apps: sagen, unter welchem Namen (X-11)
+  toast(tr`Als „${name}“ gespeichert.`, 4000);
 }
 
 // Skizze (und Flächen) als Bild: ohne Auswahl, Hebelarm und Mauszeiger, immer im hellen Farbschema
@@ -2665,46 +2637,36 @@ function openFile(file) {
   const reader = new FileReader();
   reader.onload = () => {
     try {
-      // Byte-Order-Mark und Leerraum vorne erlaubt (wie in der Desktop-App)
+      // Byte-Order-Mark und Leerraum vorne erlaubt (Windows-Editoren)
       const data = parseFileText(reader.result);
-      const webModel = data && data.web && data.web.model ? data.web.model : null;
-      const fromDesktop = !webModel && isDesktopFile(data);
-      const raw = webModel || (data && data.model) || data;
+      // älteres Format .bmxj: öffnet nicht mehr (gespeichert wird nur noch .json), statt Unsinn zu laden
+      if (isOldFileFormat(data)) {
+        toast(t('Die Datei hat das ältere Format .bmxj, das BeamSmith Web nicht mehr öffnet (nur noch .json).'), 6000);
+        return;
+      }
+      // eigene Datei ({ app: 'BeamSmith Web', model, … }), Datei aus StatiCulator Web ({ model }) oder ein Modell allein
+      const own = isOwnFile(data);
+      const raw = (data && data.model) || data;
       // Datei aus StatiCulator Web: Horizontallasten und den Knick der Achse gibt es hier nicht \u2013 beim \u00D6ffnen sagen,
       // was wegf\u00E4llt, statt es still zu verwerfen (die H\u00F6he eines Lagers bleibt: St\u00FCtze bzw. H\u00E4nger)
-      const lost = fromDesktop ? [] : staticulatorLosses(raw, { maxSupports: MAX_SUPPORTS, maxLoads: MAX_LOADS });
+      const lost = staticulatorLosses(raw, { maxSupports: MAX_SUPPORTS, maxLoads: MAX_LOADS });
       // eigene oder fremde JSON-Datei: was beim Einlesen ersetzt wird (unbekannte Lagerart, Text statt Zahl …) nennen
-      const replaced = fromDesktop ? [] : replacedEntries(raw, { maxSupports: MAX_SUPPORTS, maxLoads: MAX_LOADS });
+      const replaced = replacedEntries(raw, { maxSupports: MAX_SUPPORTS, maxLoads: MAX_LOADS });
       const model = sanitizeModel(raw);
       cancelDrag();
       rememberCurrent();
-      // Datei der Web-Version: Dezimalstellen und „Bemessung an“ wie beim Speichern (ältere Dateien ohne sie: wie bisher)
-      if (webModel) applySettings(shareSettings(data.web));
-      // Datei aus der Web-Version: mit ihren Einstellungen der Bemessung; Desktop-Datei: Bemessung bleibt, nur ihr
-      // Lastfaktor des Trägernachweises (integration.profileDemandFactor) wird zum Lastbeiwert γ_F
-      state.model = webModel && webModel.design ? model : { ...model, design: state.model.design };
-      // Ohne Lastfaktor in der Datei rechnet die Desktop-App mit 1.5 (BeamModel.DefaultProfileDemandFactor):
-      // dann auch hier, damit beide Apps dasselbe M_d zeigen
-      const desktopGamma = fromDesktop ? (Number.isFinite(model.profileFactor) ? model.profileFactor : 1.5) : null;
-      if (desktopGamma !== null) {
-        state.model.design = { ...state.model.design, beam: { ...state.model.design.beam, gamma: desktopGamma } };
-      }
-      // Kopplung mit einem Fachmodell (z. B. Erdinator-Spundwand): profilePreset wählt die Verwendung der
-      // Bemessung, wie die Profilbibliothek der Desktop-App (BeamModel.ProfilePreset)
-      const integration = fromDesktop && data.integration && data.integration.schema === 1 ? data.integration : null;
-      const preset = integration ? String(integration.profilePreset || '').trim().toLowerCase() : '';
-      if (['beam', 'sheet', 'hollow', 'all'].includes(preset) && state.model.design && state.model.design.beam) {
-        state.model.design = { ...state.model.design, beam: { ...state.model.design.beam, preset, category: '', family: '', profile: '' } };
-      }
-      if (!state.model.title) state.model.title = file.name.replace(/\.(bmxj|json)$/i, '');
+      // eigene Datei: Dezimalstellen und „Bemessung an“ wie beim Speichern
+      if (own) applySettings(shareSettings(data));
+      // eigene Datei: mit ihren Eingaben der Bemessung; andere Dateien (StatiCulator Web): die Bemessung bleibt
+      state.model = own && raw.design ? model : { ...model, design: state.model.design };
+      if (!state.model.title) state.model.title = file.name.replace(/\.json$/i, '');
       resetSteps();
       state.exampleId = '';
       clearSelection();
       resetImport();
       renderInputs();
       update();
-      if (fromDesktop) toast(tr`Datei der Desktop-App geöffnet (Lastbeiwert γF = ${plain(desktopGamma)} wie dort).`);
-      else if (lost.length || replaced.length) {
+      if (lost.length || replaced.length) {
         const parts = [
           lost.length ? tr`Nicht übernommen, weil es das in BeamSmith nicht gibt: ${lost.join('; ')}.` : '',
           replaced.length ? tr`Angepasst: ${[...replaced.slice(0, 6), ...(replaced.length > 6 ? [tr`${replaced.length - 6} weitere`] : [])].join('; ')}.` : '',
@@ -2712,10 +2674,8 @@ function openFile(file) {
         toast(`${t('System geöffnet.')} ${parts.join(' ')}`, 9000);
       } else toast(t('System geöffnet.'));
     } catch (error) {
-      // genaue Meldung der Desktop-Datei (z. B. „Diese Dateiversion wird nicht unterstützt.“), sonst allgemein.
-      // 'Kein gültiges Modell.' (sanitizeModel) bleibt deutsch: nur Kennung für diesen Vergleich, nie angezeigt
-      const detail = error && !(error instanceof SyntaxError) && error.message && error.message !== 'Kein gültiges Modell.' ? ` ${error.message}` : '';
-      toast(tr`Die Datei enthält kein gültiges BeamSmith-System (.bmxj).${detail}`, detail ? 5000 : 2600);
+      // kein JSON oder kein System ('Kein gültiges Modell.' aus sanitizeModel wird nie angezeigt)
+      toast(t('Die Datei enthält kein gültiges BeamSmith-System.'));
     }
   };
   reader.readAsText(file);

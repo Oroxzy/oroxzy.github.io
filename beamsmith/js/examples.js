@@ -1,5 +1,5 @@
-// Beispiele mit Sollwerten für die Tests: die Referenzfälle aus dem Selbsttest der Desktop-App
-// (BeamAnalysisSelfTest, Lehrbuchformeln), Tabellenwerte für Durchlaufträger und die Beispiele der Desktop-App.
+// Beispiele mit Sollwerten für die Tests: Referenzfälle mit Lehrbuchformeln (aus BeamAnalysisSelfTest übernommen),
+// Tabellenwerte für Durchlaufträger und zwei Beispielsysteme ohne Sollwerte.
 // Längen in m, Kräfte in kN bzw. kN/m, Querschnitt E in N/mm², I in cm⁴, A in cm².
 // expect: Lagerkräfte (nach oben positiv), Einspannmomente als inneres Moment am Trägerende (Zug unten positiv),
 // Momente und Durchbiegungen (mm, nach unten positiv) an einzelnen Stellen.
@@ -17,13 +17,13 @@ const mm = (metres) => metres * 1000;
 
 // Titel und Quellen nur markiert (Modulebene): app.js gibt sie mit t() aus. Quellen mit Formel als ganzer Text
 // (nicht aus SELFTEST zusammengesetzt), damit t() sie als Ganzes findet.
-const SELFTEST = t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel)');
+const SELFTEST = t_('Lehrbuchformel');
 
 export const EXAMPLES = [
   {
     id: 'demo',
-    title: t_('Desktop-Startmodell: Zweifeldträger'),
-    source: t_('BeamSmith Desktop: Startmodell beim Programmstart'),
+    title: t_('Zweifeldträger mit Einzel- und Trapezlast'),
+    source: t_('Startbeispiel von BeamSmith'),
     model: {
       axis: beam(6),
       beam: { E: 210000, I: 8360, A: 53.8 },
@@ -34,21 +34,21 @@ export const EXAMPLES = [
   {
     id: 'einfeld-q',
     title: t_('Einfeldträger mit Gleichlast'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): M = qL²/8, w = 5qL⁴/(384 EI)'),
+    source: t_('Lehrbuchformel: M = qL²/8, w = 5qL⁴/(384 EI)'),
     model: { axis: beam(6), beam: IPE300, supports: [S('fest', 0), S('rolle', 6)], loads: [Q('down', 10, 0, 6)], pivot: 'B' },
     expect: { reactions: { A: 30, B: 30 }, mMax: 45, moments: [[3, 45]], w: [[3, mm((5 * 10 * 6 ** 4) / (384 * EI))]] },
   },
   {
     id: 'einfeld-f',
     title: t_('Einfeldträger mit Einzellast'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): M = F·a·b/L'),
+    source: t_('Lehrbuchformel: M = F·a·b/L'),
     model: { axis: beam(6), beam: IPE300, supports: [S('fest', 0), S('rolle', 6)], loads: [F('down', 20, 2)], pivot: 'B' },
     expect: { reactions: { A: 40 / 3, B: 20 / 3 }, mMax: 80 / 3, moments: [[2, 80 / 3]], w: [[6 - Math.sqrt(32 / 3), mm((20 * 2 * 32 ** 1.5) / (9 * Math.sqrt(3) * 6 * EI))]] },
   },
   {
     id: 'dreieck',
     title: t_('Einfeldträger mit Dreieckslast'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): Mmax = q·L²/(9√3) bei L/√3'),
+    source: t_('Lehrbuchformel: Mmax = q·L²/(9√3) bei L/√3'),
     model: { axis: beam(6), beam: IPE300, supports: [S('fest', 0), S('rolle', 6)], loads: [{ ...Q('down', 0, 0, 6), value2: 10 }], pivot: 'B' },
     expect: { reactions: { A: 10, B: 20 }, mMax: 360 / (9 * Math.sqrt(3)), moments: [[6 / Math.sqrt(3), 360 / (9 * Math.sqrt(3))]] },
   },
@@ -62,21 +62,21 @@ export const EXAMPLES = [
   {
     id: 'ueberstand',
     title: t_('Träger mit Kragarm'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): w = F·a²·(L + a)/(3 EI)'),
+    source: t_('Lehrbuchformel: w = F·a²·(L + a)/(3 EI)'),
     model: { axis: beam(6), beam: IPE300, supports: [S('fest', 0), S('rolle', 4)], loads: [F('down', 20, 6)], pivot: 'B' },
     expect: { reactions: { A: -10, B: 30 }, mMin: -40, moments: [[4, -40]], w: [[6, mm((20 * 4 * 6) / (3 * EI))], [4 / Math.sqrt(3), mm((-20 * 2 * 16) / (9 * Math.sqrt(3) * EI))]] },
   },
   {
     id: 'kragarm',
     title: t_('Kragarm mit Einzellast'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): M = −F·L, w = F·L³/(3 EI)'),
+    source: t_('Lehrbuchformel: M = −F·L, w = F·L³/(3 EI)'),
     model: { axis: beam(6), beam: IPE300, supports: [S('einspannung', 0)], loads: [F('down', 20, 6)] },
     expect: { reactions: { A: 20 }, clamp: { A: -120 }, mMin: -120, w: [[6, mm((20 * 6 ** 3) / (3 * EI))]] },
   },
   {
     id: 'kragarm-q',
     title: t_('Kragarm mit Gleichlast'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): M = −q·L²/2, w = q·L⁴/(8 EI)'),
+    source: t_('Lehrbuchformel: M = −q·L²/2, w = q·L⁴/(8 EI)'),
     model: { axis: beam(6), beam: IPE300, supports: [S('einspannung', 0)], loads: [Q('down', 10, 0, 6)] },
     expect: { reactions: { A: 60 }, clamp: { A: -180 }, w: [[6, mm((10 * 6 ** 4) / (8 * EI))]] },
   },
@@ -90,28 +90,28 @@ export const EXAMPLES = [
   {
     id: 'einspannung-rolle',
     title: t_('Einspannung und Loslager'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): Einspannmoment −q·L²/8'),
+    source: t_('Lehrbuchformel: Einspannmoment −q·L²/8'),
     model: { axis: beam(6), beam: IPE300, supports: [S('einspannung', 0), S('rolle', 6)], loads: [Q('down', 10, 0, 6)] },
     expect: { reactions: { A: 37.5, B: 22.5 }, clamp: { A: -45 }, moments: [[3.75, 25.3125]] },
   },
   {
     id: 'beidseitig',
     title: t_('Beidseitig eingespannt'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): −q·L²/12, q·L²/24, w = q·L⁴/(384 EI)'),
+    source: t_('Lehrbuchformel: −q·L²/12, q·L²/24, w = q·L⁴/(384 EI)'),
     model: { axis: beam(6), beam: IPE300, supports: [S('einspannung', 0), S('einspannung', 6)], loads: [Q('down', 10, 0, 6)] },
     expect: { reactions: { A: 30, B: 30 }, clamp: { A: -30, B: -30 }, moments: [[3, 15]], w: [[3, mm((10 * 6 ** 4) / (384 * EI))]] },
   },
   {
     id: 'zweifeld',
     title: t_('Zweifeldträger mit Gleichlast'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): 3qL/8, 10qL/8, Stützmoment −q·L²/8'),
+    source: t_('Lehrbuchformel: 3qL/8, 10qL/8, Stützmoment −q·L²/8'),
     model: { axis: beam(12), beam: IPE300, supports: [S('fest', 0), S('rolle', 6), S('rolle', 12)], loads: [Q('down', 10, 0, 12)] },
     expect: { reactions: { A: 22.5, B: 75, C: 22.5 }, mMin: -45, moments: [[6, -45], [2.25, 25.3125]] },
   },
   {
     id: 'zweifeld-1',
     title: t_('Zweifeldträger, ein Feld belastet'),
-    source: t_('BeamSmith Desktop: Selbsttest (Lehrbuchformel): Stützmoment −q·L²/16'),
+    source: t_('Lehrbuchformel: Stützmoment −q·L²/16'),
     model: { axis: beam(12), beam: IPE300, supports: [S('fest', 0), S('rolle', 6), S('rolle', 12)], loads: [Q('down', 10, 0, 6)] },
     expect: { reactions: { A: 26.25, B: 37.5, C: -3.75 }, mMax: 34.453125, moments: [[6, -22.5], [2.625, 34.453125]] },
   },
@@ -124,8 +124,8 @@ export const EXAMPLES = [
   },
   {
     id: 'desktop-beispiel',
-    title: t_('Desktop-Beispiel: Einspannung, Kragarm'),
-    source: t_('BeamSmith Desktop: legacy-cpp/Samples/Example.bcb'),
+    title: t_('Einspannung, Festlager und Kragarm'),
+    source: t_('Beispielsystem von BeamSmith'),
     model: {
       axis: beam(10),
       beam: { E: 210000, I: 8360, A: 53.8 },

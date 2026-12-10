@@ -945,7 +945,7 @@ function beamResult(d, last) {
     warn: slsOnly ? deflectionOnlyText(sls) : '',
     govern: governingText(slsOnly ? strength : r.parts),
     detail: `${detail}${r.gk > 0 ? ` · g<sub>k</sub> = ${fixed(r.gk, 3)} ${isPerMetreWall(p) ? 'kN/m²' : 'kN/m'}` : ''}`
-      + ` <button type="button" class="small" data-apply title="${b.selfWeight ? t('E, I und A dieses Profils und sein Eigengewicht in die Karte „Träger“ übernehmen (wie in der Desktop-App)') : t('E, I und A dieses Profils in die Karte „Träger“ übernehmen (wie in der Desktop-App)')}">${t('Profil übernehmen')}</button>`
+      + ` <button type="button" class="small" data-apply title="${b.selfWeight ? t('E, I und A dieses Profils und sein Eigengewicht in die Karte „Träger“ übernehmen') : t('E, I und A dieses Profils in die Karte „Träger“ übernehmen')}">${t('Profil übernehmen')}</button>`
       + `${lines}${cautions.length ? `<br><span class="d-caution">${cautions.join(' · ')}</span>` : ''}`
       + (slsOnly ? deflectionChoice(other && other !== r ? `${other.label}${other.profile.timber ? ` ${other.profile.grade}` : ''}` : '') : failText(fails)),
   });

@@ -362,8 +362,8 @@ export function continuousBlocks(result, decimals, explain) {
     const loadText = fixed(Math.abs(s.loadTotal), decimals);
     const deviation = s.coreDeviation < 1e-9 ? t('unter 10⁻⁹') : s.coreDeviation.toExponential(1);
     body += `<p class="sol-note">${s.loadTotal >= 0
-      ? tr`Summe aller Lasten: ${loadText} kN nach unten. Die Lagerkräfte stimmen mit dem Rechenkern der Desktop-App überein (Abweichung ${deviation} kN).`
-      : tr`Summe aller Lasten: ${loadText} kN nach oben. Die Lagerkräfte stimmen mit dem Rechenkern der Desktop-App überein (Abweichung ${deviation} kN).`}</p>`;
+      ? tr`Summe aller Lasten: ${loadText} kN nach unten. Die Lagerkräfte stimmen mit dem Übertragungsverfahren überein (Abweichung ${deviation} kN).`
+      : tr`Summe aller Lasten: ${loadText} kN nach oben. Die Lagerkräfte stimmen mit dem Übertragungsverfahren überein (Abweichung ${deviation} kN).`}</p>`;
     if (explain) body += why(t('Wozu die Kontrolle?'), [t('ΣV = 0 wurde zum Rechnen nicht benutzt: Die Lagerkräfte kommen aus den Feldern. Tragen sie zusammen genau die Lasten, sind Stützmomente und Lagerkräfte stimmig.')]);
     blocks.push(step(number++, t_('Kontrolle: ΣV = 0'), '', body));
   }
