@@ -924,6 +924,7 @@ export function memberSectionFigure(model, r, { style = model.view ? model.view.
     const yc = yTop + span / 2;
     const y0w = yc - (wlStack * k) / 2;
     const isU = /^U/.test(wl.name);
+    let tieLabel = null;
     for (let i = 0; i < n; i++) {
       const ya = y0w + i * (wl.b + gap) * k;
       const b = wl.b * k;
@@ -955,16 +956,23 @@ export function memberSectionFigure(model, r, { style = model.view ? model.view.
       s += `<line class="sk-tie-rod" x1="${r1(xw)}" y1="${r1(yt)}" x2="${r1(xe + 34)}" y2="${r1(yt)}" stroke="${C.react}" stroke-width="${sw}"/>`;
       s += R(xe, yt - 22, 5, 44, 'sk-steel', HC.steel, steelLine, 1);
       s += R(xe + 5, yt - 9, 12, 18, 'sk-steel-dark', steelLine, steelLine, 1);
-      over += txt(xe + 22, yt - 14, tie ? nm(tie.name) : L('Ankerstab', 'tie rod'), { size: 10, color: C.react, cls: 'sk-react-text' });
+      tieLabel = { y: yt + 4, text: tie ? nm(tie.name) : L('Ankerstab', 'tie rod') };
     }
     s += hDim(xw, xw + hw, y0w - 14, f(wl.h, 0));
     const ya0 = y0w;
-    s += vDim(xw + hw + (tied ? 68 : 18), ya0, ya0 + wl.b * k, f(wl.b, 0), xw + hw);
+    const xd = xw + hw + (tied ? 52 : 18);
+    s += vDim(xd, ya0, ya0 + wl.b * k, f(wl.b, 0), xw + hw);
+    // Name des Ankerstabs rechts vom Mass, damit nichts überlappt
+    let xr = xd + 8;
+    if (tieLabel) {
+      over += txt(xd + 10, tieLabel.y, tieLabel.text, { size: 10, color: C.react, cls: 'sk-react-text' });
+      xr = xd + 14 + textWidth(tieLabel.text, 10);
+    }
     const lab = `${n > 1 ? `${n} × ` : ''}${wl.name}: h = ${f(wl.h, 0)}, b = ${f(wl.b, 0)}, t_w = ${f(wl.tw, 1).replace(/\.0$/, '')}, t_f = ${f(wl.tf, 1).replace(/\.0$/, '')} mm`;
     over += txt(x0, yTop + span + 22, lab, { size: 10.5, color: C.text, cls: 'sk-text', weight: '600' });
     const simp = L('vereinfacht: ohne Radien und Flanschneigung, Spalt schematisch', 'simplified: no radii or flange taper, gap schematic');
     over += txt(x0, yTop + span + 36, simp, { size: 10, color: C.muted, cls: 'sk-muted' });
-    W = Math.max(xw + hw + 150, x0 + textWidth(lab, 10.5) + 10, x0 + textWidth(simp, 10) + 10);
+    W = Math.max(xr + 12, x0 + textWidth(lab, 10.5) + 10, x0 + textWidth(simp, 10) + 10);
     Hh = Math.max(Hh, yTop + span + 46);
   } else {
     over += txt(x0, yA + 20, L('Profil nicht gefunden', 'profile not found'), { size: 10.5, color: C.muted, cls: 'sk-muted' });

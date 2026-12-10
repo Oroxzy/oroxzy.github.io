@@ -125,3 +125,10 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
   html[data-theme="dark"] .sk .sk-comb { stroke: #b3a17a; }
   html[data-theme="dark"] .sk .sk-hatch-water { stroke: #60a5fa; }
 }
+
+/* Eingabespalte (zweispaltig): Bricht die Kopfzeile bei schmalem Fenster oder grosser Schrift zweizeilig um, steht
+   die Spalte oben auf der Seite um --topbar-hide tiefer als beim Kleben. Ohne diesen Abzug ragte ihr Ende unter den
+   Bildschirmrand und liess sich in der Spalte selbst nicht erreichen. shared/app.css bleibt byte-gleich. */
+@container app (min-width: 981px) {
+  .inputs { max-height: calc(100vh - var(--topbar-h, 62px) - var(--topbar-hide, 0px) - 24px); }
+}
