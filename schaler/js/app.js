@@ -9,12 +9,12 @@ import { initZoom, initModeSwitch, initJumpBar, initTheme } from '../shared/ui-p
 import { initHeader } from '../shared/header.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { toast } from '../shared/flash.js';
-import { defaultModel, normalizeModel, setPath, toFile, fromFile, MEDIA } from './model.js';
+import { defaultModel, normalizeModel, setPath, syncCatalog, toFile, fromFile, MEDIA } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml } from './inputs.js';
 import { computeAll, summaryHtml, messages, sourcesHtml } from './results.js';
 import { pressureSolution, buoyancySolution, subs } from './solution.js';
-import { pressureFigure, frontFigure, buoyancyFigure } from './figure.js';
+import { pressureFigure, frontFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = 'schaler-model';
@@ -225,6 +225,7 @@ function onFieldChange(event) {
   if (el.type === 'checkbox' || el.tagName === 'SELECT') {
     setPath(state.model, r.path, r.value);
     if (r.path === 'buoyancy.medium' && MEDIA[r.value]) state.model.buoyancy.gamma = MEDIA[r.value];
+    syncCatalog(state.model, r.path); // Katalog: Profil zur Reihe, Gewinde von Stab und Dübel
     // von „automatisch“ zurück auf „Höhen eingeben“: die zuletzt gelegten Gurte als Startwerte übernehmen
     if (r.path === 'system.gurtMode' && r.value === 'manual' && state.fw && state.fw.gurtAuto) state.model.system.gurts = [...state.fw.gurts];
     renderInputs();
@@ -305,7 +306,8 @@ function update() {
   $('figure').innerHTML = all.buoy
     ? buoyancyFigure(m, all.buoy)
     : cap(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'), pressureFigure(m, all.fw))
-      + cap(m.pressure.plan.kind === 'column' ? L('Ansicht einer Seite – Gurte und Anker aussen', 'Elevation of one side – walers and ties outside') : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw));
+      + cap(m.pressure.plan.kind === 'column' ? L('Grundriss auf Höhe eines Gurts – Gurte als Rahmen, Anker aussen an den Ecken', 'Plan at waler level – walers as a frame, ties outside at the corners') : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw))
+      + (all.fw.members ? cap(L('Querschnitte Träger und Gurt – Masse in mm aus den Datenblättern', 'Cross-sections of beam and waler – dimensions in mm from the data sheets'), memberSectionFigure(m, all.fw)) : '');
   $('summary').innerHTML = summaryHtml(m, all);
   $('messages').innerHTML = messages(m, all).map((x) => `<li class="${x.kind === 'warn' ? 'warn' : 'note'}"><button type="button">${subs(escapeHtml(x.text))}</button></li>`).join('');
   const explain = document.documentElement.dataset.solMode === 'explain';

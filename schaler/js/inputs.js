@@ -4,7 +4,8 @@ import { plain, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 import { getPath } from './model.js';
 import { DIN_CLASS_IDS } from './pressure.js';
-import { TIES, U_PROFILES, gurtName } from './formwork.js';
+import { gurtName } from './formwork.js';
+import { TIES, BEAMS, ANCHOR_BASES, BRACE_FRAMES, WALER_FAMILIES, walerNames, nm } from './catalog.js';
 import { consistencyName } from './solution.js';
 
 const num = (path, label, sym, unit, extra = {}) => ({ type: 'num', path, label, sym, unit, ...extra });
@@ -17,6 +18,11 @@ const usesRate = (m) => isPressure(m) && (m.pressure.method === 'din' || m.press
 const planInRate = (m) => usesRate(m) && m.pressure.rate.mode !== 'direct';
 const isWall = (m) => m.pressure.plan.kind !== 'column';
 const isDouble = (m) => m.system.kind === 'double';
+const hasTies = (m) => m.system.kind === 'double' || m.system.kind === 'back';
+const isBrace = (m) => m.system.kind === 'single';
+// Dübel für die Rückverankerung in Fels oder Bestand (ohne die Anker der Bodenplatte aus den Stützbock-Tabellen)
+const BACK_BASES = ['fels15', 'fels20', 'ig15', 'ed15', 'ba15', 'ba15gfk'];
+const baseText = (id) => `${nm(ANCHOR_BASES[id].name)} – ${ANCHOR_BASES[id].N} kN`;
 
 // Karten: { id, title, show, help?, fields, extra? }
 export function cardSpecs() {
@@ -88,7 +94,7 @@ export function cardSpecs() {
       show: isPressure,
       help: L('Gurte: Höhe über der Unterkante der Schalung. Sie sind die Lager des senkrechten Trägers. Anker- und Bockstellen verteilt die App gleichmässig über die Länge der Schalung.', 'Walers: height above the formwork base. They support the vertical beam. The app spreads ties and brace frames evenly over the formwork length.'),
       fields: [
-        sel('system.kind', L('Bauart', 'Type'), [['double', L('zweihäuptig (Anker durch die Wand)', 'double-sided (ties through the wall)')], ['single', L('einhäuptig (Stützbock)', 'single-sided (brace frame)')]]),
+        sel('system.kind', L('Bauart', 'Type'), [['double', L('zweihäuptig (Anker durch die Wand)', 'double-sided (ties through the wall)')], ['single', L('einhäuptig mit Stützbock', 'single-sided with brace frames')], ['back', L('einhäuptig, rückverankert in Fels oder Bestand', 'single-sided, anchored back into rock or existing concrete')]]),
         sel('pressure.plan.kind', L('Bauteil', 'Member'), [['wall', L('Wand', 'Wall')], ['column', L('Stütze', 'Column')]], { show: (m) => !planInRate(m), key: 'plan-kind-system' }),
         num('pressure.plan.L', L('Länge der Schalung', 'Formwork length'), 'L', 'm', { show: (m) => !planInRate(m) && isWall(m), key: 'plan-L-system' }),
         num('pressure.plan.a', L('Seite', 'Side'), 'a', 'm', { show: (m) => !planInRate(m) && !isWall(m), key: 'plan-a-system' }),
@@ -100,15 +106,21 @@ export function cardSpecs() {
       ],
       extra: 'gurts',
       after: [
-        sel('system.tie.type', L('Anker', 'Tie'), [...Object.entries(TIES).map(([id, t]) => [id, `${t.name} – ${t.F} kN`]), ['custom', L('eigene Tragkraft', 'own capacity')]], { show: isDouble }),
-        num('system.tie.F', L('Tragkraft je Anker', 'Capacity per tie'), 'F<sub>zul</sub>', 'kN', { show: (m) => isDouble(m) && m.system.tie.type === 'custom' }),
-        sel('system.tie.spacingMode', L('Ankerabstand', 'Tie spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (m) => isDouble(m) && isWall(m) }),
-        num('system.tie.spacing', L('Ankerabstand höchstens', 'Tie spacing at most'), 'a', 'm', { show: (m) => isDouble(m) && isWall(m) && m.system.tie.spacingMode === 'given' }),
-        num('system.brace.hd', L('Strebe greift an in Höhe', 'Strut connects at height'), 'h<sub>d</sub>', 'm', { show: (m) => m.system.kind === 'single' }),
-        num('system.brace.b', L('Fusspunkt der Strebe hinter der Schalung', 'Strut base behind the formwork'), 'b', 'm', { show: (m) => m.system.kind === 'single' }),
-        num('system.brace.anchorF', L('Tragkraft des Ankers am Fuss', 'Capacity of the foot anchor'), 'F<sub>zul</sub>', 'kN', { show: (m) => m.system.kind === 'single' }),
-        sel('system.brace.spacingMode', L('Abstand der Stützböcke', 'Brace spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (m) => m.system.kind === 'single' }),
-        num('system.brace.spacing', L('Abstand der Stützböcke höchstens', 'Brace spacing at most'), 'e', 'm', { show: (m) => m.system.kind === 'single' && m.system.brace.spacingMode === 'given' }),
+        sel('system.tie.type', L('Ankerstab', 'Tie rod'), [...Object.entries(TIES).map(([id, t]) => [id, `${t.name} – ${t.F} kN`]), ['custom', L('eigene Tragkraft', 'own capacity')]], { show: hasTies }),
+        num('system.tie.F', L('Tragkraft je Anker', 'Capacity per tie'), 'F<sub>zul</sub>', 'kN', { show: (m) => hasTies(m) && m.system.tie.type === 'custom' }),
+        sel('system.back.base', L('Dübel im Fels oder Bestand', 'Anchor in rock or existing concrete'), BACK_BASES.map((id) => [id, baseText(id)]), { show: (m) => m.system.kind === 'back' }),
+        sel('system.tie.spacingMode', L('Ankerabstand', 'Tie spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (m) => hasTies(m) && isWall(m) }),
+        num('system.tie.spacing', L('Ankerabstand höchstens', 'Tie spacing at most'), 'a', 'm', { show: (m) => hasTies(m) && isWall(m) && m.system.tie.spacingMode === 'given' }),
+        sel('system.brace.frame', L('Stützbock', 'Brace frame'), [['custom', L('eigene Geometrie', 'own geometry')], ...Object.entries(BRACE_FRAMES).map(([id, fr]) => [id, L(`${nm(fr.name)} – bis ${fr.Hmax} m`, `${nm(fr.name)} – up to ${fr.Hmax} m`)])], { show: isBrace }),
+        num('system.brace.hd', L('Strebe greift an in Höhe', 'Strut connects at height'), 'h<sub>d</sub>', 'm', { show: isBrace }),
+        num('system.brace.b', L('Fusspunkt der Strebe hinter der Schalung (Hebelarm zur Abstützung)', 'Strut base behind the formwork (lever arm to the rear support)'), 'b', 'm', { show: isBrace }),
+        sel('system.brace.anchorMode', L('Verankerung am Fuss', 'Anchorage at the foot'), [['inclined', L('schräg (Anker in der Bodenplatte)', 'inclined (anchor in the base slab)')], ['vertical', L('senkrecht (nur Zug)', 'vertical (tension only)')]], { show: isBrace }),
+        num('system.brace.anchorAngle', L('Neigung des Ankers', 'Anchor inclination'), 'φ', '°', { show: (m) => isBrace(m) && m.system.brace.anchorMode === 'inclined' }),
+        sel('system.brace.anchor', L('Anker in der Bodenplatte', 'Anchor in the base slab'), [...Object.keys(ANCHOR_BASES).map((id) => [id, baseText(id)]), ['custom', L('eigene Tragkraft je Bock', 'own capacity per frame')]], { show: isBrace }),
+        num('system.brace.count', L('Anker je Bock', 'Anchors per frame'), 'n<sub>A</sub>', '', { show: (m) => isBrace(m) && m.system.brace.anchor !== 'custom', int: true }),
+        num('system.brace.anchorF', L('Tragkraft der Verankerung je Bock', 'Anchorage capacity per frame'), 'F<sub>zul</sub>', 'kN', { show: (m) => isBrace(m) && m.system.brace.anchor === 'custom' }),
+        sel('system.brace.spacingMode', L('Abstand der Stützböcke', 'Brace spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: isBrace }),
+        num('system.brace.spacing', L('Abstand der Stützböcke höchstens', 'Brace spacing at most'), 'e', 'm', { show: (m) => isBrace(m) && m.system.brace.spacingMode === 'given' }),
       ],
     },
     {
@@ -124,7 +136,7 @@ export function cardSpecs() {
         num('members.sheet.fv', L('Schubfestigkeit (Bemessung)', 'Shear strength (design)'), 'f<sub>v,d</sub>', 'N/mm²', { show: (m) => m.members.on }),
         num('members.sheet.E', L('E-Modul', 'Modulus of elasticity'), 'E', 'N/mm²', { show: (m) => m.members.on }),
         { type: 'heading', label: L('Senkrechte Träger', 'Vertical beams'), show: (m) => m.members.on },
-        sel('members.beam.type', L('Träger', 'Beam'), [['h20', L('Holzschalungsträger H 20', 'Timber formwork beam H 20')], ['timber', L('Kantholz', 'Squared timber')], ['custom', L('eigene Werte', 'own values')]], { show: (m) => m.members.on }),
+        sel('members.beam.type', L('Träger', 'Beam'), [...Object.entries(BEAMS).map(([id, b]) => [id, `${nm(b.name)} – zul M = ${b.M} kNm, zul Q = ${b.Q} kN`]), ['timber', L('Kantholz', 'Squared timber')], ['custom', L('eigene Werte', 'own values')]], { show: (m) => m.members.on }),
         num('members.beam.spacing', L('Trägerabstand', 'Beam spacing'), 'a<sub>T</sub>', 'm', { show: (m) => m.members.on }),
         num('members.beam.b', L('Breite', 'Width'), 'b', 'mm', { show: (m) => m.members.on && m.members.beam.type === 'timber' }),
         num('members.beam.h', L('Höhe', 'Depth'), 'h', 'mm', { show: (m) => m.members.on && m.members.beam.type === 'timber' }),
@@ -135,7 +147,8 @@ export function cardSpecs() {
         num('members.beam.VRd', L('Querkraftwiderstand', 'Shear resistance'), 'V<sub>Rd</sub>', 'kN', { show: (m) => m.members.on && m.members.beam.type === 'custom' }),
         num('members.beam.EI', L('Biegesteifigkeit', 'Bending stiffness'), 'EI', 'kNm²', { show: (m) => m.members.on && m.members.beam.type === 'custom' }),
         { type: 'heading', label: L('Gurt (Stahl)', 'Waler (steel)'), show: (m) => m.members.on },
-        sel('members.waler.profile', L('Profil', 'Section'), Object.keys(U_PROFILES).map((p) => [p, p]), { show: (m) => m.members.on }),
+        sel('members.waler.family', L('Profilreihe', 'Section series'), WALER_FAMILIES.map((f) => [f, f]), { show: (m) => m.members.on }),
+        { type: 'select', path: 'members.waler.profile', label: L('Profil', 'Section'), options: [], optionsOf: (m) => walerNames(m.members.waler.family).map((p) => [p, p]), show: (m) => m.members.on },
         num('members.waler.count', L('Anzahl Profile', 'Number of sections'), 'n', '', { show: (m) => m.members.on, int: true }),
         num('members.waler.fyk', L('Streckgrenze', 'Yield strength'), 'f<sub>y,k</sub>', 'N/mm²', { show: (m) => m.members.on }),
         num('members.waler.gammaM', L('Teilsicherheitsbeiwert Stahl', 'Partial factor steel'), 'γ<sub>M</sub>', '', { show: (m) => m.members.on }),
@@ -172,7 +185,7 @@ function fieldHtml(field, model, raw) {
   }
   const label = `<span class="sch-label">${escapeHtml(field.label)}${field.sym ? ` <span class="sch-sym">${field.sym}</span>` : ''}</span>`;
   if (field.type === 'select') {
-    const opts = field.options.map(([v, text]) => `<option value="${escapeHtml(v)}"${v === value ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('');
+    const opts = (field.optionsOf ? field.optionsOf(model) : field.options).map(([v, text]) => `<option value="${escapeHtml(v)}"${v === value ? ' selected' : ''}>${escapeHtml(text)}</option>`).join('');
     return `<label class="sch-field" for="${id}">${label}<span class="sch-input"><select id="${id}" data-path="${field.path}">${opts}</select></span></label>`;
   }
   const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined ? '' : plain(value);

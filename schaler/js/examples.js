@@ -21,7 +21,7 @@ export const EXAMPLES = [
       mode: 'pressure',
       pressure: { method: 'din', H: 3.0, top: 3.3, gamma: 25, plan: { kind: 'wall', L: 12, d: 0.25 }, rate: { mode: 'output', Q: 6 }, din: { cls: 'F3', tE: 5, useTemp: false } },
       system: { kind: 'double', gurts: [0.3, 1.5, 2.7], tie: { type: 'dw15', spacingMode: 'given', spacing: 1.2 } },
-      members: { on: true, gammaF: 1.5, beam: { type: 'h20', spacing: 0.35 }, waler: { profile: 'U120', count: 2, fyk: 235, gammaM: 1.1 }, wLimit: 4 },
+      members: { on: true, gammaF: 1.5, beam: { type: 'h20', spacing: 0.35 }, waler: { family: 'UPN', profile: 'UPN 120', count: 2, fyk: 235, gammaM: 1.1 }, wLimit: 4 },
     },
   },
   {
@@ -51,7 +51,17 @@ export const EXAMPLES = [
     model: {
       mode: 'pressure',
       pressure: { method: 'din', H: 4.0, top: null, gamma: 25, rate: { mode: 'direct', v: 1.0 }, din: { cls: 'F3', tE: 7, useTemp: false } },
-      system: { kind: 'single', gurts: [0.3, 1.4, 2.5, 3.6], brace: { hd: 3.0, b: 2.0, anchorF: 100, spacingMode: 'calc' } },
+      system: { kind: 'single', gurts: [0.3, 1.4, 2.5, 3.6], brace: { frame: 'custom', hd: 3.0, b: 2.0, anchor: 'cast15', count: 2, anchorMode: 'inclined', anchorAngle: 45, spacingMode: 'calc' } },
+    },
+  },
+  {
+    id: 'back-rock',
+    title: 'Einhäuptige Wand gegen Fels, rückverankert',
+    titleEn: 'Single-sided wall against rock, anchored back',
+    model: {
+      mode: 'pressure',
+      pressure: { method: 'din', H: 3.4, top: 3.6, gamma: 25, plan: { kind: 'wall', L: 9, d: 0.35 }, rate: { mode: 'direct', v: 1.2 }, din: { cls: 'F3', tE: 6, useTemp: false } },
+      system: { kind: 'back', gurts: [0.3, 1.25, 2.25, 3.25], tie: { type: 'dw15', spacingMode: 'calc' }, back: { base: 'fels15' } },
     },
   },
   {

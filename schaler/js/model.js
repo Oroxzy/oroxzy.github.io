@@ -1,7 +1,7 @@
 // Schaler – Datenmodell: Vorgaben, Zusammenführen, Prüfen der Eingaben, Speichern als JSON (ohne DOM).
 import { L } from './i18n.js';
 import { DIN_CLASSES, ES_CONSISTENCY } from './pressure.js';
-import { TIES, U_PROFILES } from './formwork.js';
+import { TIES, BEAMS, ANCHOR_BASES, BRACE_FRAMES, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever } from './catalog.js';
 
 export const FILE_KIND = 'schaler';
 export const FILE_VERSION = 1;
@@ -28,14 +28,16 @@ export function defaultModel() {
       auto: { n: 3, bottom: 0.3, top: 0.4 },
       gurts: [0.4, 1.6, 2.7],
       tie: { type: 'dw15', F: 90, spacingMode: 'calc', spacing: 1.0 },
-      brace: { hd: 2.4, b: 1.6, anchorF: 50, spacingMode: 'calc', spacing: 1.0 },
+      back: { base: 'ig15' }, // einhäuptig rückverankert: Dübel im Fels oder Bestand (Katalog)
+      // Stützbock: frame = Katalog oder 'custom' (h_d, b eingeben); anchor = Katalog (count Stück je Bock) oder 'custom' (anchorF)
+      brace: { frame: 'custom', hd: 2.4, b: 1.6, anchor: 'cast15', count: 2, anchorF: 180, anchorMode: 'inclined', anchorAngle: 45, spacingMode: 'calc', spacing: 1.0 },
     },
     members: {
       on: false,
       gammaF: 1.5,
       sheet: { t: 21, fm: 18.47, fv: 5.12, E: 6610 },
       beam: { type: 'h20', spacing: 0.4, b: 100, h: 120, fm: 12.9, fv: 2.15, E: 11000, MRd: 7.5, VRd: 16.5, EI: 450 },
-      waler: { profile: 'U120', count: 2, fyk: 235, gammaM: 1.1 },
+      waler: { family: 'UPN', profile: 'UPN 120', count: 2, fyk: 235, gammaM: 1.1 },
       wLimit: 4,
     },
     view: { style: 'simple' }, // Zeichenstil der Skizze: 'simple' (Farbflächen) oder 'hatch' (Schraffur)
@@ -81,11 +83,55 @@ export function normalizeModel(src) {
   if (!DIN_CLASSES[m.pressure.din.cls]) m.pressure.din.cls = 'F3';
   if (!ES_CONSISTENCY[m.pressure.es.consistency]) m.pressure.es.consistency = 'plastic';
   if (!TIES[m.system.tie.type] && m.system.tie.type !== 'custom') m.system.tie.type = 'dw15';
-  if (!U_PROFILES[m.members.waler.profile]) m.members.waler.profile = 'U120';
+  // Stützbock aus alten Dateien: eingegebene Tragkraft behalten
+  const srcBrace = src && src.system && src.system.brace;
+  if (srcBrace && srcBrace.anchorF !== undefined && srcBrace.anchor === undefined) m.system.brace.anchor = 'custom';
+  syncCatalog(m);
   if (!['pressure', 'buoyancy'].includes(m.mode)) m.mode = 'pressure';
   if (typeof m.pressure.top !== 'number' || !Number.isFinite(m.pressure.top)) m.pressure.top = null;
   if (!['manual', 'auto'].includes(m.system.gurtMode)) m.system.gurtMode = 'manual';
   if (!['simple', 'hatch'].includes(m.view.style)) m.view.style = 'simple';
+  if (!['inclined', 'vertical'].includes(m.system.brace.anchorMode)) m.system.brace.anchorMode = 'inclined';
+  if (!['double', 'single', 'back'].includes(m.system.kind)) m.system.kind = 'double';
+  return m;
+}
+
+// Katalogauswahl stimmig halten (beim Laden und nach jeder Auswahl): unbekannte Schlüssel auf Vorgaben, Gurtprofil
+// passend zur Reihe (alte Dateien: „U120“ → „UPN 120“). changed: Pfad der eben geänderten Auswahl – bei der
+// Rückverankerung folgt dann Stab oder Dübel, damit das Gewinde passt.
+export function syncCatalog(m, changed = '') {
+  const w = m.members.waler;
+  w.profile = legacyWaler(w.profile);
+  if (!WALER_FAMILIES.includes(w.family)) w.family = familyOfName(w.profile) || 'UPN';
+  if (familyOfName(w.profile) !== w.family || !walerSection(w.profile)) {
+    const names = walerNames(w.family);
+    w.profile = names.includes(`${w.family} 120`) ? `${w.family} 120` : names[Math.floor(names.length / 3)];
+  }
+  if (!BEAMS[m.members.beam.type] && !['timber', 'custom'].includes(m.members.beam.type)) m.members.beam.type = 'h20';
+  if (!ANCHOR_BASES[m.system.back.base]) m.system.back.base = 'ig15';
+  const br = m.system.brace;
+  if (!ANCHOR_BASES[br.anchor] && br.anchor !== 'custom') br.anchor = 'cast15';
+  if (!BRACE_FRAMES[br.frame] && br.frame !== 'custom') br.frame = 'custom';
+  // Bock aus dem Katalog gewählt: Anker wie beim Hersteller (2 Stück unter 45°), Hebelarm b aus der Tabelle
+  const frame = BRACE_FRAMES[br.frame];
+  if (frame && changed === 'system.brace.frame') {
+    br.anchorMode = 'inclined';
+    br.anchorAngle = frame.angle;
+    br.count = frame.count;
+    const lever = refLever(frame.ref);
+    if (lever) br.b = Math.round(lever * 100) / 100;
+  }
+  const base = ANCHOR_BASES[m.system.back.base];
+  const bar = TIES[m.system.tie.type];
+  if (m.system.kind === 'back' && base && bar && base.d !== bar.d) {
+    if (changed === 'system.tie.type') {
+      const fit = Object.keys(ANCHOR_BASES).find((id) => ANCHOR_BASES[id].d === bar.d && ANCHOR_BASES[id].kind !== 'cast');
+      if (fit) m.system.back.base = fit;
+    } else {
+      const fit = Object.keys(TIES).find((id) => TIES[id].d === base.d);
+      if (fit) m.system.tie.type = fit;
+    }
+  }
   return m;
 }
 
@@ -171,13 +217,23 @@ export function validate(model) {
     });
   }
   if (s.kind === 'single' && p.plan.kind === 'column') need(false, 'system.kind', 'Stützbock nur bei Wänden: Stützen zweihäuptig rechnen', 'Brace frames only for walls: calculate columns as double-sided');
-  if (s.kind === 'double') {
+  if (s.kind === 'back' && p.plan.kind === 'column') need(false, 'system.kind', 'Rückverankerung nur bei Wänden: Stützen zweihäuptig rechnen', 'Back-anchoring only for walls: calculate columns as double-sided');
+  if (s.kind === 'back') {
+    const base = ANCHOR_BASES[s.back.base];
+    const bar = TIES[s.tie.type];
+    if (base && bar) need(bar.d === base.d, 'system.back.base', `Dübel mit Gewinde DW ${base.d}, Ankerstab Ø ${bar.d} mm: passenden Stab wählen`, `Anchor with thread DW ${base.d}, tie rod Ø ${bar.d} mm: choose a matching rod`);
+  }
+  if (s.kind === 'double' || s.kind === 'back') {
     if (s.tie.type === 'custom') need(pos(s.tie.F), 'system.tie.F', 'Tragkraft > 0 eingeben', 'Enter a capacity > 0');
     if (s.tie.spacingMode === 'given') need(pos(s.tie.spacing), 'system.tie.spacing', 'Ankerabstand > 0 eingeben', 'Enter a tie spacing > 0');
   } else {
+    const frame = BRACE_FRAMES[s.brace.frame];
+    if (frame) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax} m Betonierhöhe`, `According to the manufacturer this frame is for pour heights up to H = ${frame.Hmax} m`);
     need(pos(s.brace.hd) && s.brace.hd <= top + 1e-9, 'system.brace.hd', 'Strebenanschluss > 0 und höchstens die Schalungshöhe', 'Strut connection > 0 and at most the formwork height');
     need(pos(s.brace.b), 'system.brace.b', 'Fussabstand > 0 eingeben', 'Enter a base length > 0');
-    need(pos(s.brace.anchorF), 'system.brace.anchorF', 'Tragkraft des Ankers > 0 eingeben', 'Enter an anchor capacity > 0');
+    if (s.brace.anchor === 'custom') need(pos(s.brace.anchorF), 'system.brace.anchorF', 'Tragkraft des Ankers > 0 eingeben', 'Enter an anchor capacity > 0');
+    else need(Number.isInteger(s.brace.count) && s.brace.count >= 1 && s.brace.count <= 8, 'system.brace.count', 'Anzahl Anker: ganze Zahl von 1 bis 8', 'Number of anchors: whole number from 1 to 8');
+    if (s.brace.anchorMode === 'inclined') need(Number.isFinite(s.brace.anchorAngle) && s.brace.anchorAngle >= 20 && s.brace.anchorAngle <= 70, 'system.brace.anchorAngle', 'Ankerwinkel zwischen 20° und 70° eingeben', 'Enter an anchor angle between 20° and 70°');
     if (s.brace.spacingMode === 'given') need(pos(s.brace.spacing), 'system.brace.spacing', 'Abstand > 0 eingeben', 'Enter a spacing > 0');
   }
   const m = model.members;
@@ -187,6 +243,7 @@ export function validate(model) {
     need(pos(m.beam.spacing), 'members.beam.spacing', 'Trägerabstand > 0 eingeben', 'Enter a beam spacing > 0');
     if (m.beam.type === 'timber') for (const key of ['b', 'h', 'fm', 'fv', 'E']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
     if (m.beam.type === 'custom') for (const key of ['MRd', 'VRd', 'EI']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
+    need(!!walerSection(m.waler.profile), 'members.waler.profile', 'Profil aus der Liste wählen', 'Choose a section from the list');
     need(Number.isInteger(m.waler.count) && m.waler.count >= 1, 'members.waler.count', 'Anzahl: ganze Zahl ≥ 1', 'Count: whole number ≥ 1');
     need(pos(m.waler.fyk), 'members.waler.fyk', 'Streckgrenze > 0 eingeben', 'Enter a yield strength > 0');
     need(pos(m.waler.gammaM), 'members.waler.gammaM', 'Teilsicherheitsbeiwert > 0 eingeben', 'Enter a partial factor > 0');

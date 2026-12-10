@@ -2,26 +2,13 @@
 // Bauteilnachweise (Schalhaut, Träger, Gurt). Rechenkern ohne DOM.
 import { maxPressure, pressureProfile, profileResultants, riseRate, isFlowing, DIN_V_MAX, DIN_H_MAX } from './pressure.js';
 import { solveBeam } from './beam.js';
+import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES } from './catalog.js';
 
-// Ankerstäbe (frei zugängliche Herstellerangabe: DYWIDAG Schalungsankersysteme, Stand 12/2025). Tragkraft = zulässige
-// Gebrauchslast; beim 26.5-mm-Stab begrenzen Muttern und Muffen (26 E …) auf 250 kN.
-export const TIES = {
-  dw15: { name: 'DYWIDAG 15 FA (Ø 15 mm)', F: 90 },
-  dw20: { name: 'DYWIDAG 20 FA (Ø 20 mm)', F: 160 },
-  dw26: { name: 'DYWIDAG 26 FA (Ø 26.5 mm)', F: 250, note: 'Muttern/Muffen 26 E: 250 kN (Stab 283 kN)' },
-};
+// Ankerstäbe, Träger, Gurtprofile, Stützböcke und Dübel stehen im Herstellerkatalog (catalog.js)
+export { TIES };
 
-// Holzschalungsträger H 20: Bemessungswerte wie in der frei zugänglichen Musterlösung 4.1 (schalungsplanung.de),
-// dort aus zul M = 5 kNm und zul Q = 11 kN mal 1.5
+// Holzschalungsträger H 20 wie in der Musterlösung 4.1: zul M = 5 kNm und zul Q = 11 kN mal 1.5
 export const H20 = { MRd: 7.5, VRd: 16.5, EI: 450 };
-
-// U-Profile (Profiltabellen DIN 1026-1): h, Steg s [mm], I_y [cm⁴], W_y [cm³], S_y [cm³] je Profil
-export const U_PROFILES = {
-  U100: { h: 100, s: 6, I: 206, W: 41.2, S: 24.5 },
-  U120: { h: 120, s: 7, I: 364, W: 60.7, S: 36.3 },
-  U140: { h: 140, s: 7, I: 605, W: 86.4, S: 51.4 },
-  U160: { h: 160, s: 7.5, I: 925, W: 116, S: 68.8 },
-};
 export const E_STEEL = 210000; // N/mm²
 
 const roundDown = (value, step) => Math.round(Math.floor(value / step + 1e-9) * step * 1e6) / 1e6;
@@ -35,8 +22,9 @@ export function planArea(plan) {
 // Länge der Schalung in der Ansicht: Wand L, Stütze die breitere Seite
 export const planLength = (plan) => (plan.kind === 'column' ? Math.max(plan.a, plan.b) : plan.L);
 
-// Abstand der Ankerstäbe von der Stützenkante (nur Zeichnung und Spannweite des Gurts)
-export const COLUMN_TIE_CLEAR = 0.1;
+// Abstand der Ankerstäbe von der Stützenkante: Spannweite des Gurts ℓ = w + 2·0.20 m wie in der Musterlösung
+// Aufgabe 4.1 (Stütze 50 cm, Säulenriegel ℓ = 90 cm); die Anker sitzen aussen an den Ecken, wo sich die Gurte kreuzen
+export const COLUMN_TIE_CLEAR = 0.2;
 
 // Stellen gleichmässig über eine Länge L verteilen (Anker je Gurt, Stützböcke, Träger), jede Stelle mit höchstens
 // amax Einflussbreite: n = ⌈L/amax⌉ Stellen im Abstand s, Randabstand r = (L − (n − 1)·s)/2 auf beiden Seiten.
@@ -169,7 +157,13 @@ export function computeFormwork(model) {
   const plan = model.pressure.plan;
   out.column = plan.kind === 'column';
   out.length = planLength(plan);
-  if (sys.kind === 'double') {
+  if (sys.kind === 'back') {
+    // einhäuptig, rückverankert: Anker durch Schalung und Frischbeton in einen Dübel im Fels oder Bestand
+    out.back = anchorCapacity(sys.back.base, tieBar(sys.tie));
+    out.ties = tieDesign(out.reactions, sys.tie, out.back.F);
+    out.tieRow = spreadPoints(out.length, out.ties.a);
+    out.tieCount = out.tieRow.n * gurts.length;
+  } else if (sys.kind === 'double') {
     if (out.column) {
       out.ties = columnTieDesign(out.reactions, sys.tie, out.length);
       out.tieRow = { n: 2, xs: [-COLUMN_TIE_CLEAR, out.length + COLUMN_TIE_CLEAR], column: true, L: out.length };
@@ -179,7 +173,7 @@ export function computeFormwork(model) {
     }
     out.tieCount = (out.column ? 4 : out.tieRow.n) * gurts.length; // Stütze: je Gurtlage zwei Anker in jeder Richtung
   } else {
-    out.brace = braceDesign(out.reactions, sys.brace);
+    out.brace = braceDesign(out.reactions, resolveBrace(sys.brace));
     out.braceRow = spreadPoints(out.length, out.brace.e);
   }
   const aT = model.members && model.members.beam.spacing > 0 ? model.members.beam.spacing : 0.4;
@@ -192,10 +186,25 @@ export function computeFormwork(model) {
 
 export const gurtName = (i) => String.fromCharCode(65 + i); // A, B, C …
 
+// Ankerstab aus der Eingabe: Katalog oder eigene Tragkraft
+export const tieBar = (tie) => (tie.type === 'custom' ? { name: null, F: tie.F, d: null } : TIES[tie.type]);
+
+// Stützbock aus der Eingabe: Geometrie h_d, b eingegeben (bei einem Bock aus dem Katalog mit b aus dessen
+// Belastungstabelle vorbelegt), Tragkraft der Verankerung je Bock aus Anzahl × Tragkraft je Anker (anchor) oder
+// eingegeben (anchor = 'custom')
+export function resolveBrace(brace) {
+  const out = { ...brace };
+  const frame = BRACE_FRAMES[brace.frame];
+  if (frame) out.frameData = frame;
+  const cap = anchorCapacity(brace.anchor);
+  if (cap) Object.assign(out, { anchorF: brace.count * cap.F, anchorCap: cap, count: brace.count });
+  return out;
+}
+
 // Anker der zweihäuptigen Wand: Abstand aus der Tragkraft (Gebrauchslast, charakteristisch verglichen) oder Kräfte
 // bei vorgegebenem Abstand. tie: { type, F (eigene), spacingMode: 'calc' | 'given', spacing }
-export function tieDesign(reactions, tie) {
-  const F = tie.type === 'custom' ? tie.F : TIES[tie.type].F;
+export function tieDesign(reactions, tie, Fcap = null) {
+  const F = Fcap !== null ? Fcap : tieBar(tie).F;
   const rows = reactions.map((r) => {
     const aReq = r.R > 1e-9 ? F / r.R : Infinity;
     return { name: r.name, R: r.R, aReq };
@@ -212,7 +221,7 @@ export function tieDesign(reactions, tie) {
 // Anker einer Stützenschalung: je Gurt und Richtung zwei Anker aussen neben dem Beton; die Gurtkraft R (je m) wirkt
 // auf der Breite w der Stütze (breitere Seite), jeder Anker trägt die Hälfte: Z = R·w/2.
 export function columnTieDesign(reactions, tie, w) {
-  const F = tie.type === 'custom' ? tie.F : TIES[tie.type].F;
+  const F = tieBar(tie).F;
   const rows = reactions.map((r) => ({ name: r.name, R: r.R, Z: (r.R * w) / 2, eta: (r.R * w) / 2 / F }));
   const governing = rows.reduce((g, r) => (r.eta > g.eta ? r : g), rows[0]);
   return { F, rows, governing, column: true, w, mode: 'column', etaMax: governing.eta };
@@ -232,11 +241,36 @@ export function braceDesign(reactions, brace) {
   const S = (Sh * len) / b;
   const Z = M / b;
   const D = Z;
-  const eReq = Z > 1e-9 ? brace.anchorF / Z : Infinity;
+  // Verankerung am Fuss je m Wand: senkrecht nur der Zug Z; schräg (Ankerhülse in der Bodenplatte, Winkel φ) nimmt
+  // der Anker H und Z gemeinsam auf (MEVA STB, Vorbemerkungen „Umlenkkräfte“):
+  //   Kraftwinkel α = arctan(Z/H); α ≤ φ: F_A = H/cos φ (Rest von Z drückt den Fuss auf die Platte)
+  //   α > φ: F_A = √(H² + Z²), der Stab knickt an der Plattenoberkante um β = α − φ → Umlenkkraft U = 2·F_A·sin(β/2)
+  const inclined = brace.anchorMode === 'inclined';
+  const phi = inclined ? brace.anchorAngle : 90;
+  const rad = (x) => (x * Math.PI) / 180;
+  const alphaF = (Math.atan2(Z, H) * 180) / Math.PI; // Kraftwinkel der Fussresultierenden
+  const anchor = { inclined, phi, alphaF };
+  if (!inclined) {
+    anchor.FA = Z;
+  } else if (alphaF <= phi + 1e-9) {
+    anchor.FA = H / Math.cos(rad(phi));
+    anchor.flat = true;
+    anchor.press = H * Math.tan(rad(phi)) - Z; // zusätzlicher Druck des Fusses auf die Platte
+  } else {
+    anchor.FA = Math.hypot(H, Z);
+    anchor.beta = alphaF - phi;
+    anchor.U = 2 * anchor.FA * Math.sin(rad(anchor.beta) / 2);
+    anchor.gamma = 90 - (alphaF + phi) / 2; // Richtung von U über der Waagrechten
+    anchor.UV = anchor.U * Math.sin(rad(anchor.gamma));
+    anchor.UH = anchor.U * Math.cos(rad(anchor.gamma));
+  }
+  const eReq = anchor.FA > 1e-9 ? brace.anchorF / anchor.FA : Infinity;
   const e = brace.spacingMode === 'given' ? brace.spacing : roundDown(eReq, 0.05);
-  const per = { M: M * e, H: H * e, Sh: Sh * e, S: S * e, Z: Z * e, D: D * e };
+  const per = { M: M * e, H: H * e, Sh: Sh * e, S: S * e, Z: Z * e, D: D * e, FA: anchor.FA * e };
+  if (anchor.U !== undefined) Object.assign(per, { U: anchor.U * e, UV: anchor.UV * e, UH: anchor.UH * e });
+  if (anchor.press !== undefined) per.press = anchor.press * e;
   const above = reactions.filter((r) => r.s > hd + 1e-9).map((r) => r.name);
-  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, eReq, e, mode: brace.spacingMode, per, eta: per.Z / brace.anchorF, anchorF: brace.anchorF, above };
+  return { M, H, hd, b, len, alpha: (Math.atan2(hd, b) * 180) / Math.PI, Sh, S, Z, D, anchor, eReq, e, mode: brace.spacingMode, per, eta: per.FA / brace.anchorF, anchorF: brace.anchorF, above, frame: brace.frameData || null, cap: brace.anchorCap || null, count: brace.anchorCap ? brace.count : null };
 }
 
 // Bauteilnachweise. Einwirkung: σ mal γ_F (Bemessung), Durchbiegung mit dem charakteristischen Druck.
@@ -271,7 +305,8 @@ export function memberChecks(fw, m, sys) {
   let MRd;
   let VRd;
   let EI;
-  if (bm.type === 'h20') ({ MRd, VRd, EI } = H20);
+  const cat = beamValues(bm.type);
+  if (cat) ({ MRd, VRd, EI } = cat);
   else if (bm.type === 'timber') {
     const b = bm.b / 1000;
     const h = bm.h / 1000;
@@ -281,7 +316,7 @@ export function memberChecks(fw, m, sys) {
   } else ({ MRd, VRd, EI } = bm);
   const load = fw.profile.map((pt) => ({ s: pt.y, q: pt.p * l1 }));
   const bk = solveBeam({ length: fw.top, supports: fw.gurts, load, EI });
-  const beam = { a: l1, MRd, VRd, EI, ok: bk.ok };
+  const beam = { a: l1, MRd, VRd, EI, ok: bk.ok, cat };
   if (bk.ok) {
     beam.Mk = Math.max(bk.Mmax.value, -bk.Mmin.value);
     beam.MkAt = bk.Mmax.value >= -bk.Mmin.value ? bk.Mmax : bk.Mmin;
@@ -303,8 +338,8 @@ export function memberChecks(fw, m, sys) {
   // Gurt: Spannweite = Ankerabstand (zweihäuptig) bzw. Stützbockabstand (einhäuptig); Last = grösste Gurtkraft je m
   const wl = m.waler;
   // Stütze: Spannweite zwischen den Ankern aussen (w + 2·Randabstand), Last vereinfacht auf der ganzen Länge
-  const span = sys.kind === 'double' ? (fw.ties.column ? fw.length + 2 * COLUMN_TIE_CLEAR : fw.ties.a) : fw.brace.e;
-  const prof = U_PROFILES[wl.profile];
+  const span = fw.ties ? (fw.ties.column ? fw.length + 2 * COLUMN_TIE_CLEAR : fw.ties.a) : fw.brace.e;
+  const prof = walerSection(wl.profile);
   const n = wl.count;
   const qk = fw.Rmax;
   const qdW = gF * qk;

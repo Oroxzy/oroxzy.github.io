@@ -9,11 +9,12 @@ import { maxPressure, dinK1, dinTemperatureFactor, esK, riseRate, pressureProfil
 import { solveBeam } from './beam.js';
 import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES } from './formwork.js';
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
-import { defaultModel, normalizeModel, validate, toFile, fromFile, merge } from './model.js';
+import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, BRACE_FRAMES, refLoad, refLever } from './catalog.js';
+import { defaultModel, normalizeModel, validate, toFile, fromFile, merge, syncCatalog } from './model.js';
 import { EXAMPLES, exampleModel } from './examples.js';
-import { computeAll, summaryHtml, sourcesHtml } from './results.js';
+import { computeAll, summaryHtml, sourcesHtml, messages } from './results.js';
 import { pressureSolution, buoyancySolution } from './solution.js';
-import { pressureFigure, frontFigure, buoyancyFigure } from './figure.js';
+import { pressureFigure, frontFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
 import { cardsHtml } from './inputs.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
@@ -189,6 +190,26 @@ export function coreGroups() {
     eqv(b.e, 0.7, 'e = 50/70 = 0.714 → 0.70 m');
     // Gleichgewicht am Pfosten: ΣM um den Fuss mit S_h
     eqv(b.Sh * b.hd, b.M, 'Pfosten: S_h·h_d = M');
+    check(!b.anchor.inclined && Math.abs(b.anchor.FA - b.Z) < 1e-9, 'ohne Angabe: senkrechter Anker, F_A = Z');
+    // Schräger Anker 45° (MEVA STB): Resultierende flacher → F_A = H/cos φ, Rest drückt auf die Platte
+    const bi = braceDesign(reactions, { hd: 2.5, b: 2.0, anchorF: 170, anchorMode: 'inclined', anchorAngle: 45, spacingMode: 'calc' });
+    eqv(bi.anchor.alphaF, (Math.atan(70 / 100) * 180) / Math.PI, 'α = arctan(Z/H) = 35.0°');
+    eqv(bi.anchor.FA, 100 / Math.cos(Math.PI / 4), 'α ≤ 45°: F_A = H/cos 45° = 141.4');
+    eqv(bi.anchor.press, 30, 'Druck auf die Platte H·tan 45° − Z = 30');
+    check(bi.anchor.U === undefined, 'keine Umlenkkraft, wenn die Resultierende flacher ist');
+    eqv(bi.e, 1.2, 'e = 170/141.4 = 1.202 → 1.20 m');
+    eqv(bi.per.FA, 141.421 * 1.2, 'je Bock F_A·e', 0.01);
+    // Resultierende steiler → F_A = √(H²+Z²), Umlenkkraft U = 2·F_A·sin(β/2) mit Richtung γ
+    const bs = braceDesign(reactions, { hd: 2.5, b: 1.0, anchorF: 180, anchorMode: 'inclined', anchorAngle: 45, spacingMode: 'calc' });
+    eqv(bs.Z, 140, 'Z = M/b = 140');
+    eqv(bs.anchor.FA, Math.hypot(100, 140), 'α > 45°: F_A = √(100² + 140²)');
+    eqv(bs.anchor.U, 2 * Math.hypot(100, 140) * Math.sin(((Math.atan(1.4) * 180) / Math.PI - 45) * Math.PI / 360), 'U = 2·F_A·sin(β/2)');
+    eqv(bs.anchor.gamma, (90 - bs.anchor.beta) / 2, 'φ = 45°: γ = (90° − β)/2 wie bei MEVA');
+    // unabhängige Probe: Umlenkkraft = F_A · (Richtung oben − Richtung unten), komponentenweise
+    const al = Math.atan(1.4);
+    eqv(bs.anchor.UH, bs.anchor.FA * (Math.cos(Math.PI / 4) - Math.cos(al)), 'U_H = F_A·(cos φ − cos α)');
+    eqv(bs.anchor.UV, bs.anchor.FA * (Math.sin(al) - Math.sin(Math.PI / 4)), 'U_V = F_A·(sin α − sin φ)');
+    eqv(bs.eta, bs.per.FA / 180, 'Ausnutzung F_A·e / F_zul');
     // Stütze: Anker aussen, je Anker die halbe Gurtkraft über die breitere Seite
     const c = columnTieDesign(reactions, { type: 'dw15' }, 0.6);
     eqv(c.rows[1].Z, 18, 'Stütze: Z = R·w/2 = 60·0.6/2');
@@ -279,9 +300,106 @@ export function coreGroups() {
     eqv(b.R.reduce((x, y) => x + y.R, 0), r.resultants.F * 0.35, 'Träger: ΣR = F·a_T', 1e-6);
     const w = r.members.waler;
     eqv(w.M, (1.5 * r.Rmax * 1.2 ** 2) / 8, 'Gurt: M = q·l²/8 mit l = Ankerabstand');
-    eqv(w.tau, (w.V * 1e3 * 2 * 36.3e3) / (2 * 364e4 * 14), 'Gurt: τ = V·S/(I·t), 2 U120, Steg 2 × 7 mm');
+    const u120 = walerSection('UPN 120');
+    eqv(w.tau, (w.V * 1e3 * 2 * u120.S * 1e3) / (2 * u120.I * 1e4 * 14), 'Gurt: τ = V·S/(I·t), 2 UPN 120, Steg 2 × 7 mm');
+    eqv(u120.I, 364, 'UPN 120 aus der Profiltabelle: I_y ≈ 364 cm⁴ (DIN 1026-1)', 2e-3);
+    eqv(u120.W, 60.7, 'UPN 120: W_y ≈ 60.7 cm³', 2e-3);
+    eqv(u120.S, 36.3, 'UPN 120: S_y = W_pl/2 ≈ 36.3 cm³', 2e-3);
+    check(u120.s === 7, 'UPN 120: Steg 7 mm');
     eqv(w.sigmaV, Math.hypot(w.sigma, Math.sqrt(3) * w.tau), 'Gurt: σ_v = √(σ² + 3τ²)');
     check(r.members.etaMax < 1, 'Beispiel mit Nachweisen: alles erfüllt');
+  }));
+
+  groups.push(group('Herstellerkatalog und Rückverankerung', (check, eqv) => {
+    // Ankerstäbe und Dübel: massgebend die kleinere Tragkraft
+    const f15 = anchorCapacity('fels15');
+    check(f15.N === 95 && f15.F === 90 && f15.governs === 'bar', 'Felsanker DW 15: 95 kN, Stab 15 FA begrenzt auf 90 kN');
+    const ig = anchorCapacity('ig15');
+    check(ig.F === 60 && ig.governs === 'base', 'IG 15 eingeklebt: 60 kN massgebend (Dübel)');
+    check(anchorCapacity('fels20').F === 120, 'Felsanker DW 20: 120 kN (Stab 20 FA 160 kN)');
+    check(anchorCapacity('loop15').F === 85 && anchorCapacity('cast26').F === 250, 'MEVA STB: Schlaufe DW 15 85 kN, gerade DW 26.5 250 kN je Stab');
+    check(TIES.doka15.F === 90 && TIES.doka20.F === 160, 'Doka Ankerstab 15,0 / 20,0: 90 / 160 kN nach DIN 18216 (Ausgabe 03/2022)');
+    check(beamValues('doka-xt20').MRd === 10.5 && beamValues('doka-xt20').EI === 585, 'Doka XT20: M_Rd = 1.5 · 7 = 10.5 kNm, EI = 585 kNm²');
+    // Träger: Bemessungswert = 1.5 · zulässig
+    const vt = beamValues('peri-vt20');
+    check(vt.MRd === 7.5 && vt.VRd === 16.5 && vt.EI === 460, 'PERI VT 20: M_Rd = 1.5 · 5 = 7.5 kNm, V_Rd = 16.5 kN, EI = 460 kNm²');
+    check(Object.values(BEAMS).every((b) => b.M > 0 && b.Q > 0 && b.EI > 0 && b.h > 0), 'Katalogträger: alle Werte vorhanden');
+    // Alte Dateien
+    const old = normalizeModel({ members: { waler: { profile: 'U140' } }, system: { brace: { anchorF: 250 } } });
+    check(old.members.waler.profile === 'UPN 140' && old.members.waler.family === 'UPN', 'alte Datei: U140 → UPN 140');
+    check(old.system.brace.anchor === 'custom', 'alte Datei: eingegebene Tragkraft des Stützbocks bleibt');
+    const fam = normalizeModel({ members: { waler: { family: 'HEB', profile: 'UPN 120' } } });
+    check(fam.members.waler.profile === 'HEB 120', 'Profil passt sich der Reihe an');
+    // Rückverankerung: Ankerabstand aus min(Stab, Dübel)
+    const m = exampleModel(EXAMPLES.find((e) => e.id === 'back-rock'));
+    check(validate(m).length === 0, 'Beispiel Fels: gültig');
+    const r = computeFormwork(m);
+    check(r.ok && r.back && r.ties && !r.brace, 'Fels: Anker statt Stützbock');
+    eqv(r.ties.F, 90, 'Fels: F_zul = min(90; 95) = 90 kN');
+    eqv(r.ties.aReq, 90 / r.Rmax, 'Fels: a_erf = F_zul / R_max');
+    check(r.tieCount === r.tieRow.n * r.gurts.length, 'Fels: Anzahl Anker = Stellen × Gurte');
+    // Gewinde: passender Stab wird gewählt, sonst Fehler
+    const mm = exampleModel(EXAMPLES.find((e) => e.id === 'back-rock'));
+    mm.system.back.base = 'fels20';
+    syncCatalog(mm, 'system.back.base');
+    check(mm.system.tie.type === 'dw20', 'Dübel DW 20 gewählt: Stab 20 FA folgt');
+    mm.system.tie.type = 'dw15';
+    check(validate(mm).some((x) => x.path === 'system.back.base'), 'Stab Ø 15 im Dübel DW 20: Fehler');
+    const col = merge(defaultModel(), { pressure: { plan: { kind: 'column', a: 0.4, b: 0.4 } }, system: { kind: 'back' } });
+    check(validate(col).some((x) => x.path === 'system.kind'), 'Rückverankerung bei der Stütze: Fehler');
+    // Lösungsweg, Skizze, Eingabe
+    const sol = pressureSolution(m, r);
+    check(sol.includes('min') && sol.includes('Rückverankerung'), 'Lösungsweg: F_zul = min(Stab; Dübel)');
+    const fig = pressureFigure(m, r, { style: 'hatch' });
+    check(fig.includes('sk-rock') && fig.includes('sk-hatch-rock'), 'Schraffur: Fels mit eigenem Muster');
+    check((fig.match(/class="sk-tie-rod"/g) || []).length === r.gurts.length, 'Schraffur: ein Anker je Gurt bis in den Dübel');
+    check(pressureFigure(m, r, { style: 'simple' }).includes('sk-rock'), 'einfach: Fels hinter dem Beton');
+    check(cardsHtml(m).includes('data-path="system.back.base"'), 'Eingabe: Auswahl des Dübels');
+    // Stützböcke der Hersteller: die Ankerkraft der Belastungstabelle folgt aus F_A = F·e/cos 45° (Druckbild
+    // hydrostatisch bis p, darüber konstant); b = M/V_k
+    for (const [id, fr] of Object.entries(BRACE_FRAMES)) {
+      check(fr.Hmax > 0 && fr.count === 2 && fr.angle === 45, `${id}: Höhe, 2 Anker unter 45°`);
+      if (!fr.ref) continue;
+      const ld = refLoad(fr.ref);
+      eqv((ld.F * fr.ref.e) / Math.cos(Math.PI / 4), fr.ref.Z, `${id}: Ankerkraft der Tabelle ${fr.ref.Z} kN nachgerechnet`, 5e-3);
+      check(refLever(fr.ref) > 1 && refLever(fr.ref) < 4, `${id}: Hebelarm b = M/V_k plausibel`);
+      // Druck am vorderen Fuss: bei 45° V1 = H − V_k (MEVA, Hünnebeck nennen V1)
+      if (fr.ref.V1 !== undefined) check(Math.abs(ld.F * fr.ref.e - fr.ref.V - fr.ref.V1) <= 1.01, `${id}: V1 = H − V_k = ${fr.ref.V1} kN nachgerechnet (±1 kN)`);
+    }
+    {
+      const fm = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+      fm.system.brace.frame = 'doka-variabel-b';
+      syncCatalog(fm, 'system.brace.frame');
+      check(fm.system.brace.b === 1.8 && fm.system.brace.anchorAngle === 45 && fm.system.brace.count === 2, 'Bock gewählt: b = 1.80 m, 2 Anker unter 45°');
+      check(validate(fm).length === 0, 'Variabel Typ B bis 4.00 m: H = 4.00 m zulässig');
+      fm.system.brace.frame = 'doka-variabel-a';
+      check(validate(fm).some((x) => x.path === 'system.brace.frame'), 'Variabel Typ A nur bis 3.25 m: Fehler bei H = 4.00 m');
+      fm.system.brace.frame = 'peri-sb-ab';
+      fm.pressure.method = 'hydro';
+      const all = computeAll(fm);
+      check(messages(fm, all).some((x) => /60 kN\/m²/.test(x.text)), 'PERI SB: Warnung über 60 kN/m²');
+      check(pressureSolution(fm, all.fw).includes('PERI SB-A + SB-B'), 'Lösungsweg nennt den Bock');
+    }
+    // Querschnitte Träger und Gurt aus den Datenblättern
+    {
+      const mm = exampleModel(EXAMPLES.find((e) => e.id === 'wall-members'));
+      const svg = memberSectionFigure(mm, computeAll(mm).fw);
+      check(!svg.includes('NaN') && svg.includes('UPN 120') && svg.includes('h = 200'), 'Querschnittsskizze: H 20 und 2 × UPN 120 mit Massen');
+      check((svg.match(/class="sk-waler"/g) || []).length === 2, 'Querschnittsskizze: zwei Gurtprofile');
+      mm.members.beam.type = 'peri-gt24';
+      mm.members.waler.family = 'HEB';
+      mm.members.waler.profile = 'HEB 160';
+      mm.members.waler.count = 1;
+      const svg2 = memberSectionFigure(mm, computeAll(mm).fw, { style: 'hatch' });
+      check(!svg2.includes('NaN') && svg2.includes('h = 240') && svg2.includes('HEB 160') && (svg2.match(/class="sk-steel" d=/g) || []).length === 1, 'Querschnittsskizze: GT 24 und ein HEB 160');
+    }
+    // Stützbock mit Ankern aus dem Katalog
+    const sb = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+    const rb = computeFormwork(sb);
+    check(rb.brace.anchorF === 180 && rb.brace.count === 2, 'Stützbock: 2 × 90 kN aus dem Katalog');
+    sb.system.brace.anchor = 'ig15';
+    sb.system.brace.count = 3;
+    check(computeFormwork(sb).brace.anchorF === 180, 'Stützbock: 3 × IG 15 eingeklebt = 180 kN');
   }));
 
   groups.push(group('Auftrieb', (check, eqv) => {
@@ -332,13 +450,28 @@ export function coreGroups() {
         const fig = figs.join('');
         check(figs.every((x) => /^<svg[\s\S]*<\/svg>$/.test(x)), `${ex.id} (${lang}): Schnitt${all.buoy ? '' : ' und Ansicht'} als SVG, einfach und schraffiert`);
         const hatched = figs.filter((x) => /sk-hatched/.test(x));
-        check(hatched.length === figs.length / 2 && hatched.every((x) => /<pattern id="sk[sfb]-/.test(x)), `${ex.id} (${lang}): Stil „Schraffur“ mit Mustern`);
+        check(hatched.length === figs.length / 2 && hatched.every((x) => /<pattern id="sk[sfbp]-/.test(x)), `${ex.id} (${lang}): Stil „Schraffur“ mit Mustern`);
         if (!all.buoy) {
           const front = frontFigure(m, all.fw);
           const ties = (front.match(/class="sk-tie"/g) || []).length;
           const posts = (front.match(/class="sk-post"/g) || []).length;
           check(all.fw.brace ? posts > 0 : ties > 0, `${ex.id} (${lang}): Ansicht zeigt ${all.fw.brace ? 'Stützböcke' : `${ties} Anker`}`);
           check(/class="dim-text"/.test(front), `${ex.id} (${lang}): Ansicht vermasst`);
+          {
+            const sec = pressureFigure(m, all.fw, { style: 'hatch' });
+            check(/sk-shear-hatch/.test(sec) && (sec.match(/class="sk-break"/g) || []).length === (m.system.kind === 'back' ? 1 : 2), `${ex.id} (${lang}): Schraffur mit Querkraftfläche und Platte mit Bruchlinien (rückverankert: links Fels)`);
+            if (all.fw.brace) check(/sk-brace-h/.test(sec) && !/sk-brace-h/.test(pressureFigure(m, all.fw, { style: 'simple' })), `${ex.id} (${lang}): Stützbock in der Schraffur direkt an der Schalung`);
+          }
+          if (all.fw.ties && all.fw.ties.column) {
+            check(/sk-plan/.test(front) && ties === 4, `${ex.id} (${lang}): Stütze als Grundriss mit 4 Ankern an den Ecken`);
+            const sec = pressureFigure(m, all.fw, { style: 'hatch' });
+            check(/sk-tie-hidden/.test(sec) && !/class="sk-tie-rod"/.test(sec), `${ex.id} (${lang}): Schnitt der Stütze zeigt die Anker aussen (verdeckt)`);
+          }
+          if (all.fw.brace && all.fw.brace.anchor.inclined) {
+            const sec = pressureFigure(m, all.fw, { style: 'hatch' });
+            check(/>F<tspan[^>]*>A<\/tspan>/.test(sec) && /sk-slab/.test(sec), `${ex.id} (${lang}): schräger Anker mit Bodenplatte im Schnitt`);
+            check(/\\varphi/.test(sol), `${ex.id} (${lang}): Lösungsweg rechnet den schrägen Anker`);
+          }
         }
         const sum = summaryHtml(m, all);
         const steps = (sol.match(/class="sol-step/g) || []).length;

@@ -7,6 +7,7 @@ import { validate } from './model.js';
 import { computeFormwork, TIES } from './formwork.js';
 import { computeBuoyancy } from './buoyancy.js';
 import { methodName } from './solution.js';
+import { catalogSourcesHtml, nm } from './catalog.js';
 
 const f = (v, d = 2) => fixed(v, d);
 
@@ -47,21 +48,23 @@ export function summaryHtml(model, all) {
   } else if (r.ties) {
     const t = r.ties;
     const row = r.tieRow;
-    s += chip(L('Ankerabstand', 'Tie spacing'), `a = ${f(t.a)} m`, L(`erf. ${f(t.aReq)} m · ${t.F} kN je Anker`, `req. ${f(t.aReq)} m · ${t.F} kN per tie`));
+    const capText = r.back ? L(`${f(t.F, t.F % 1 ? 1 : 0)} kN je Anker (${r.back.governs === 'base' ? 'Dübel' : 'Stab'})`, `${f(t.F, t.F % 1 ? 1 : 0)} kN per tie (${r.back.governs === 'base' ? 'anchor' : 'rod'})`) : L(`${t.F} kN je Anker`, `${t.F} kN per tie`);
+    s += chip(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Ankerabstand', 'Tie spacing'), `a = ${f(t.a)} m`, L(`erf. ${f(t.aReq)} m · `, `req. ${f(t.aReq)} m · `) + capText);
     s += chip(L('Ankerstellen', 'Tie positions'), `${row.n} ${L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
   }
   if (r.brace) {
     const b = r.brace;
     const row = r.braceRow;
-    s += chip(L('Stützbock', 'Brace frame'), `e = ${f(b.e)} m`, L(`je Bock: S = ${f(b.per.S)} kN, Z = ${f(b.per.Z)} kN`, `per frame: S = ${f(b.per.S)} kN, Z = ${f(b.per.Z)} kN`));
+    const fa = b.anchor.inclined ? `F<sub>A</sub> = ${f(b.per.FA)} kN (${f(b.anchor.phi, 0)}°)` : `Z = ${f(b.per.Z)} kN`;
+    s += chip(b.frame ? nm(b.frame.name) : L('Stützbock', 'Brace frame'), `e = ${f(b.e)} m`, L(`je Bock: S = ${f(b.per.S)} kN, Anker ${fa}`, `per frame: S = ${f(b.per.S)} kN, anchor ${fa}`));
     s += chip(L('Bockstellen', 'Frame positions'), `${row.n} ${L('Böcke', 'frames')}`, row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
   }
   s += '</div>';
   if (r.ties) {
     const t = r.ties;
-    s += designHead({ title: L('Anker', 'Ties'), eta: t.etaMax, state: t.etaMax > 1 + 1e-9 ? 'bad' : 'good', govern: L(`Gurt ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`, `waler ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`) });
+    s += designHead({ title: r.back ? L('Rückverankerung', 'Back-anchoring') : L('Anker', 'Ties'), eta: t.etaMax, state: t.etaMax > 1 + 1e-9 ? 'bad' : 'good', govern: L(`Gurt ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`, `waler ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`) });
   }
-  if (r.brace) s += designHead({ title: L('Anker des Stützbocks', 'Brace anchor'), eta: r.brace.eta, state: r.brace.eta > 1 + 1e-9 ? 'bad' : 'good' });
+  if (r.brace) s += designHead({ title: r.brace.cap ? L(`Anker des Stützbocks (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`, `Brace anchor (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`) : L('Anker des Stützbocks', 'Brace anchor'), eta: r.brace.eta, state: r.brace.eta > 1 + 1e-9 ? 'bad' : 'good' });
   if (r.members) {
     const m = r.members;
     const head = (title, eta) => designHead({ title, eta, state: eta > 1 + 1e-9 ? 'bad' : 'good' });
@@ -95,6 +98,8 @@ export function messages(model, all) {
       default: break;
     }
   }
+  const fr = all.fw.brace && all.fw.brace.frame;
+  if (fr && fr.pmax && all.fw.pressure.sigma > fr.pmax + 1e-9) out.push({ kind: 'warn', text: L(`σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: Der Stützbock ist laut Hersteller nur bis ${fr.pmax} kN/m² bemessen.`, `σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: according to the manufacturer the frame is designed for up to ${fr.pmax} kN/m² only.`) });
   if (model.pressure.method === 'din' && model.pressure.din.cls === 'SVB') out.push({ kind: 'note', text: L('SVB von unten gepumpt: mindestens hydrostatisch rechnen (Verfahren „voll hydrostatisch“).', 'SCC pumped from below: use at least hydrostatic pressure (method “fully hydrostatic”).') });
   return out;
 }
@@ -104,15 +109,18 @@ export function sourcesHtml() {
   const items = [
     L('<strong>DIN 18218:2010-01</strong> Frischbetondruck auf lotrechte Schalungen – Formeln, Faktor K₁, Wichte, Temperatur und Grenzen nach der frei zugänglichen Leseprobe <em>Schalungsplanung – Ein Lehr- und Übungsbuch</em>, Kap. 2.4 Frischbetondruck (Carl Hanser Verlag): <a href="http://www.schalungsplanung.de/handout/Kapitel_2-4.pdf" rel="noopener">schalungsplanung.de/handout/Kapitel_2-4.pdf</a>',
       '<strong>DIN 18218:2010-01</strong> Fresh concrete pressure on vertical formwork – formulas, factor K₁, unit weight, temperature and limits after the freely available sample chapter <em>Schalungsplanung – Ein Lehr- und Übungsbuch</em>, ch. 2.4 (Carl Hanser Verlag): <a href="http://www.schalungsplanung.de/handout/Kapitel_2-4.pdf" rel="noopener">schalungsplanung.de/handout/Kapitel_2-4.pdf</a>'),
-    L('Bemessung von Schalhaut, Träger und Gurt, γ_F = 1.5, Kennwerte Mehrschichtenplatte 21 mm und Holzschalungsträger H 20: Musterlösung Aufgabe 4.1 (Stützenschalung) zum selben Buch: <a href="http://www.schalungsplanung.de/handout/Aufgabe_4-1.pdf" rel="noopener">schalungsplanung.de/handout/Aufgabe_4-1.pdf</a>',
-      'Design of sheathing, beam and waler, γ_F = 1.5, values of 21 mm plywood and timber beam H 20: worked solution 4.1 (column formwork) of the same book: <a href="http://www.schalungsplanung.de/handout/Aufgabe_4-1.pdf" rel="noopener">schalungsplanung.de/handout/Aufgabe_4-1.pdf</a>'),
+    L('Bemessung von Schalhaut, Träger und Gurt, γ_F = 1.5, Kennwerte Mehrschichtenplatte 21 mm und Holzschalungsträger H 20: Musterlösung Aufgabe 4.1 (Stützenschalung) zum selben Buch, dort auch die Spannweite des Säulenriegels ℓ = Stützenseite + 2 · 0.20 m und die Anker aussen an den Ecken: <a href="http://www.schalungsplanung.de/handout/Aufgabe_4-1.pdf" rel="noopener">schalungsplanung.de/handout/Aufgabe_4-1.pdf</a>',
+      'Design of sheathing, beam and waler, γ_F = 1.5, values of 21 mm plywood and timber beam H 20: worked solution 4.1 (column formwork) of the same book, also the span of the column waler ℓ = column side + 2 · 0.20 m with the ties outside at the corners: <a href="http://www.schalungsplanung.de/handout/Aufgabe_4-1.pdf" rel="noopener">schalungsplanung.de/handout/Aufgabe_4-1.pdf</a>'),
     L('Tragkraft der Ankerstäbe (15 FA: 90 kN, 20 FA: 160 kN, 26 FA: 283 kN, Muttern und Muffen 26 E: 250 kN): Prospekt <em>DYWIDAG Schalungsankersysteme</em>, Stand 12/2025: <a href="https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure" rel="noopener">concrete.dywidag.com</a>',
       'Capacity of tie rods (15 FA: 90 kN, 20 FA: 160 kN, 26 FA: 283 kN, nuts and couplers 26 E: 250 kN): brochure <em>DYWIDAG Schalungsankersysteme</em>, 12/2025: <a href="https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure" rel="noopener">concrete.dywidag.com</a>'),
     L('Verfahren nach Ertingshausen/Specht: P = (7.5·v + 21)·K mit Beiwert K nach Konsistenz und Betontemperatur (Unterrichtsunterlage, vom Autor der App freigegeben). Grundlage: H. Ertingshausen, <em>Über den Schalungsdruck von Frischbeton</em>, Heft 5, Institut für Baustoffkunde und Stahlbetonbau, TH Braunschweig 1965: <a href="http://www.digibib.tu-bs.de/?docid=00063531" rel="noopener">digibib.tu-bs.de</a>',
       'Method after Ertingshausen/Specht: P = (7.5·v + 21)·K with factor K by consistency and concrete temperature (course material, released by the app’s author). Background: H. Ertingshausen, <em>Über den Schalungsdruck von Frischbeton</em>, issue 5, Institut für Baustoffkunde und Stahlbetonbau, TH Braunschweig 1965: <a href="http://www.digibib.tu-bs.de/?docid=00063531" rel="noopener">digibib.tu-bs.de</a>'),
-    L('Querschnittswerte der U-Profile nach DIN 1026-1 (Profiltabellen).', 'Section properties of U channels to DIN 1026-1 (section tables).'),
+    L('Querschnittswerte der Gurtprofile (UPN, UPE, IPE, HEA, HEB): gemeinsame Profiltabelle von StatiCulator und BeamSmith, aus der Geometrie gerechnet (Abmessungen nach EN 10365 und DIN 1026-1, ArcelorMittal <em>Sections and Merchant Bars</em>).', 'Section properties of the waler sections (UPN, UPE, IPE, HEA, HEB): shared section table of StatiCulator and BeamSmith, computed from the geometry (dimensions to EN 10365 and DIN 1026-1, ArcelorMittal <em>Sections and Merchant Bars</em>).'),
+    L('Schräge Verankerung des Stützbocks (Anker unter 45° in der Bodenplatte, Ankerzugkraft F_A = √(H² + V²), Umlenkkraft U = 2·F_A·sin(β/2) mit β = α − 45°): <em>Stützbock STB – Belastungstabellen</em>, Vorbemerkungen, MEVA: <a href="https://kenobi.meva.net/de-ch/wp-content/uploads/sites/29/2022/05/STB-Belastungstabelle-dt.pdf" rel="noopener">meva.net</a>',
+      'Inclined anchorage of the brace frame (anchor at 45° in the base slab, anchor force F_A = √(H² + V²), deviation force U = 2·F_A·sin(β/2) with β = α − 45°): <em>Stützbock STB – Belastungstabellen</em>, preliminary notes, MEVA: <a href="https://kenobi.meva.net/de-ch/wp-content/uploads/sites/29/2022/05/STB-Belastungstabelle-dt.pdf" rel="noopener">meva.net</a>'),
   ];
-  return `<ol class="sch-sources">${items.map((x) => `<li>${x}</li>`).join('')}</ol><p class="help">${escapeHtml(L('Alle Beispiele haben eigene Zahlen. Werte aus Normen und Herstellerunterlagen vor Gebrauch selbst prüfen.', 'All examples use their own numbers. Check values from standards and manufacturer documents before use.'))}</p>`;
+  const cat = catalogSourcesHtml();
+  return `<ol class="sch-sources">${items.map((x) => `<li>${x}</li>`).join('')}</ol><h3 class="sch-sub">${escapeHtml(L('Herstellerkatalog (Ankerstäbe, Träger, Stützböcke, Dübel)', 'Manufacturer catalogue (tie rods, beams, brace frames, anchors)'))}</h3><ul class="sch-sources">${cat.map((x) => `<li>${x}</li>`).join('')}</ul><p class="help">${escapeHtml(L('Werte der Hersteller: zulässige Lasten bzw. Richtwerte wie in den Unterlagen; Bemessungswerte der Träger = 1.5 × zulässig. Die Unterlagen und die Typenstatik des Herstellers gehen immer vor.', 'Manufacturer values: permissible loads or recommended values as in the documents; design values of the beams = 1.5 × permissible. The manufacturer’s documents and type calculations always take precedence.'))}</p><p class="help">${escapeHtml(L('Alle Beispiele haben eigene Zahlen. Werte aus Normen und Herstellerunterlagen vor Gebrauch selbst prüfen.', 'All examples use their own numbers. Check values from standards and manufacturer documents before use.'))}</p>`;
 }
 
 export const tieName = (type) => (TIES[type] ? TIES[type].name : L('eigene Tragkraft', 'own capacity'));

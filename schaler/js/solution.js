@@ -6,6 +6,7 @@ import { L } from './i18n.js';
 import './shared-lang.js';
 import { DIN_CLASSES, isFlowing } from './pressure.js';
 import { TIES, gurtName } from './formwork.js';
+import { nm, DESIGN_FACTOR, DOCS, refLoad, refLever } from './catalog.js';
 import { G_ACC } from './buoyancy.js';
 
 const f = (v, d = 2) => fixed(v, d);
@@ -193,6 +194,12 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     body += given(sys.type === 'custom'
       ? L(`Anker: eigene Tragkraft F_zul = ${f(tie.F, 1)} kN`, `Tie: own capacity F_perm = ${f(tie.F, 1)} kN`)
       : L(`Anker ${TIES[sys.type].name}: Tragkraft F_zul = ${f(tie.F, 0)} kN${TIES[sys.type].note ? ` (${TIES[sys.type].note})` : ''}`, `Tie ${TIES[sys.type].name}: capacity F_perm = ${f(tie.F, 0)} kN${TIES[sys.type].note ? ` (${TIES[sys.type].note.replace('Muttern/Muffen', 'nuts/couplers')})` : ''}`));
+    if (r.back) {
+      const bk = r.back;
+      const barF = sys.type === 'custom' ? tie.F : TIES[sys.type].F;
+      body += given(L(`Einhäuptig, rückverankert: Der Anker geht durch Schalung und Frischbeton in den Dübel „${nm(bk.base.name)}“ (Richtwert des Herstellers N = ${f(bk.N, 1)} kN).`, `Single-sided, anchored back: the tie passes through formwork and fresh concrete into the anchor “${nm(bk.base.name)}” (manufacturer’s recommended load N = ${f(bk.N, 1)} kN).`));
+      body += eq(`F_{zul} = \\min(F_{\\text{${L('Stab', 'rod')}}};\\ N_{\\text{${L('Dübel', 'anchor')}}}) = \\min(${f(barF, 1)};\\ ${f(bk.N, 1)}) = ${f(bk.F, 1)}${u('kN')}`);
+    }
     const g = tie.governing;
     if (tie.column) {
       const w = r.length;
@@ -211,24 +218,57 @@ export function pressureSolution(model, r, { explain = false } = {}) {
         body += proofLine({ label: L(`Anker ${row.name}`, `Tie ${row.name}`), num: row.Z, den: tie.F, numName: `${row.name} \\cdot a`, denName: 'F_{zul}' });
       }
       body += note(L('Tragkraft = zulässige Gebrauchslast des Herstellers; verglichen wird mit der charakteristischen Ankerkraft.', 'Capacity = manufacturer’s permissible working load; compared with the characteristic tie force.'));
-      add(L('Anker (zweihäuptige Schalung)', 'Ties (double-sided formwork)'), L('Ankerabstand und Ankerkraft', 'Tie spacing and tie force'), body);
+      if (r.back) body += note(L('Dübel nach Datenblatt setzen: Bohrloch, Setztiefe, Rand- und Achsabstände, Betonfestigkeit bzw. Fels. Die Werte sind Richtwerte des Herstellers; im Fels die Tragfähigkeit vor Ort prüfen (Probebelastung). Der Anker nimmt nur Zug auf: Die Schalung muss oben und seitlich gegen Abheben und Verschieben gesichert sein.', 'Set the anchors to the datasheet: drill hole, embedment, edge and axis distances, concrete strength or rock. The values are the manufacturer’s recommendations; in rock verify the capacity on site (proof load). The tie takes tension only: secure the formwork against lifting and sliding.'));
+      add(r.back ? L('Rückverankerung (einhäuptige Schalung)', 'Back-anchoring (single-sided formwork)') : L('Anker (zweihäuptige Schalung)', 'Ties (double-sided formwork)'), L('Ankerabstand und Ankerkraft', 'Tie spacing and tie force'), body);
       add(L('Ankerstellen entlang der Wand', 'Tie positions along the wall'), L('Anzahl, Abstand, Randabstand', 'Number, spacing, edge distance'), spreadBody(r.tieRow, 'a', r.gurts.length, L('Anker', 'ties')));
     }
   } else if (r.brace) {
     const b = r.brace;
     let body = '';
-    body += given(L(`Stützbock: Strebe in h_d = ${f(b.hd)} m, Fussabstand b = ${f(b.b)} m, Anker F_zul = ${f(b.anchorF, 1)} kN`, `Brace frame: strut at h_d = ${f(b.hd)} m, base b = ${f(b.b)} m, anchor F_perm = ${f(b.anchorF, 1)} kN`));
+    const frameText = b.frame ? `${nm(b.frame.name)}: ` : '';
+    if (b.frame && b.frame.ref) {
+      const rf = b.frame.ref;
+      const ld = refLoad(rf);
+      const fa = (ld.F * rf.e) / Math.cos(Math.PI / 4);
+      const doc = DOCS[b.frame.doc];
+      body += note(L(`Belastungstabelle des Herstellers (${nm(doc.name)}, ${nm(doc.stand)}, S. ${b.frame.page}): σ = ${f(rf.p, 0)} kN/m², H = ${f(rf.H)} m, e = ${f(rf.e)} m → Ankerkraft Z_k = ${f(rf.Z, 0)} kN, Abstützkraft V_k = ${f(rf.V, 0)} kN je Bock. Mit demselben Druckbild (hydrostatisch bis σ, darüber konstant) gibt die Formel unten F_A = F · e / cos 45° = ${f(ld.F, 1)} · ${f(rf.e)} / 0.707 = ${f(fa, 1)} kN; der Hebelarm zur Abstützung folgt aus b = M / V_k = ${f(ld.M * rf.e, 1)} / ${f(rf.V, 0)} = ${f(refLever(rf))} m.${rf.V1 !== undefined ? ` Kontrolle vorderer Fuss: V_1 = F · e − V_k = ${f(ld.F * rf.e, 1)} − ${f(rf.V, 1)} = ${f(ld.F * rf.e - rf.V, 1)} kN (Tabelle: ${f(rf.V1, 1)} kN).` : ''}`, `Manufacturer’s load table (${nm(doc.name)}, ${nm(doc.stand)}, p. ${b.frame.page}): σ = ${f(rf.p, 0)} kN/m², H = ${f(rf.H)} m, e = ${f(rf.e)} m → anchor force Z_k = ${f(rf.Z, 0)} kN, support force V_k = ${f(rf.V, 0)} kN per frame. With the same pressure diagram (hydrostatic up to σ, constant above) the formula below gives F_A = F · e / cos 45° = ${f(ld.F, 1)} · ${f(rf.e)} / 0.707 = ${f(fa, 1)} kN; the lever arm to the rear support follows from b = M / V_k = ${f(ld.M * rf.e, 1)} / ${f(rf.V, 0)} = ${f(refLever(rf))} m.${rf.V1 !== undefined ? ` Check at the front foot: V_1 = F · e − V_k = ${f(ld.F * rf.e, 1)} − ${f(rf.V, 1)} = ${f(ld.F * rf.e - rf.V, 1)} kN (table: ${f(rf.V1, 1)} kN).` : ''}`));
+    } else if (b.frame) {
+      const doc = DOCS[b.frame.doc];
+      body += note(L(`${nm(b.frame.name)} nach ${nm(doc.name)} (${nm(doc.stand)}, S. ${b.frame.page}): bis H = ${f(b.frame.Hmax)} m${b.frame.pmax ? `, Frischbetondruck bis ${f(b.frame.pmax, 0)} kN/m² (Broschüre 09/2018, S. 5)` : ''}, 2 Anker je Bock unter 45°. Die Belastungstabellen stehen in einer eigenen Bemessungsunterlage des Herstellers; h_d und b nach dessen Zeichnung eingeben.`, `${nm(b.frame.name)} after ${nm(doc.name)} (${nm(doc.stand)}, p. ${b.frame.page}): up to H = ${f(b.frame.Hmax)} m${b.frame.pmax ? `, fresh concrete pressure up to ${f(b.frame.pmax, 0)} kN/m² (brochure 09/2018, p. 5)` : ''}, 2 anchors per frame at 45°. The load tables are in a separate design document of the manufacturer; enter h_d and b from its drawing.`));
+    }
+    body += given(L(`Stützbock ${frameText}Strebe in h_d = ${f(b.hd)} m, Fussabstand b = ${f(b.b)} m`, `Brace frame ${frameText}strut at h_d = ${f(b.hd)} m, base b = ${f(b.b)} m`));
+    if (b.cap) {
+      const c = b.cap;
+      body += given(L(`Verankerung: ${b.count} × ${nm(c.base.name)}, je Anker ${f(c.N, 1)} kN${c.bar && c.barF < c.N ? `, Stab ${c.bar.name} ${f(c.barF, 0)} kN` : ''}`, `Anchorage: ${b.count} × ${nm(c.base.name)}, ${f(c.N, 1)} kN each${c.bar && c.barF < c.N ? `, rod ${c.bar.name} ${f(c.barF, 0)} kN` : ''}`));
+      body += eq(`F_{zul} = n_A \\cdot \\min(N;\\ F_{\\text{${L('Stab', 'rod')}}}) = ${b.count} \\cdot ${f(c.F, 1)} = ${f(b.anchorF, 1)}${u('kN')}`);
+    } else body += given(L(`Tragkraft der Verankerung je Bock F_zul = ${f(b.anchorF, 1)} kN (eingegeben)`, `Anchorage capacity per frame F_perm = ${f(b.anchorF, 1)} kN (entered)`));
     const R = r.reactions;
     body += eq(`M = \\Sigma R_i \\cdot y_i = ${R.map((x) => `${f(x.R)} \\cdot ${f(x.s)}`).join(' + ')} = ${f(b.M)}${u('kNm/m')}`);
     body += eq(`S_h = \\dfrac{M}{h_d} = \\dfrac{${f(b.M)}}{${f(b.hd)}} = ${f(b.Sh)}${u('kN/m')}`);
     body += eq(`S = S_h \\cdot \\dfrac{\\sqrt{b^2 + h_d^2}}{b} = ${f(b.Sh)} \\cdot \\dfrac{${f(b.len, 3)}}{${f(b.b)}} = ${f(b.S)}${u('kN/m')}`);
     body += eq(`Z = \\dfrac{M}{b} = \\dfrac{${f(b.M)}}{${f(b.b)}} = ${f(b.Z)}${u('kN/m')},\\qquad H = \\Sigma R_i = ${f(b.H)}${u('kN/m')}`);
-    body += eq(`e_{erf} = \\dfrac{F_{zul}}{Z} = \\dfrac{${f(b.anchorF, 1)}}{${f(b.Z)}} = ${f(b.eReq, 3)}${u('m')}`);
+    const an = b.anchor;
+    if (an.inclined) {
+      body += given(L(`Verankerung schräg: Ankerstab mit Ankerhülse in der Bodenplatte, Neigung φ = ${f(an.phi, 0)}°. Der Anker nimmt die Fussresultierende aus H und Z auf.`, `Inclined anchorage: anchor rod with anchor sleeve in the base slab, inclination φ = ${f(an.phi, 0)}°. The anchor takes the resultant of H and Z at the foot.`));
+      body += eq(`\\alpha = \\arctan\\dfrac{Z}{H} = \\arctan\\dfrac{${f(b.Z)}}{${f(b.H)}} = ${f(an.alphaF, 1)}^\\circ`);
+      if (an.flat) {
+        body += eq(`\\alpha \\le \\varphi:\\quad F_A = \\dfrac{H}{\\cos\\varphi} = \\dfrac{${f(b.H)}}{\\cos ${f(an.phi, 0)}^\\circ} = ${f(an.FA)}${u('kN/m')}`);
+        body += note(L(`Die Resultierende ist flacher als der Anker. Der Anker zieht den Fuss mit H · tan φ = ${f(b.H * Math.tan((an.phi * Math.PI) / 180))} kN/m nach unten, mehr als Z. Der Rest von ${f(an.press)} kN/m drückt den Fuss auf die Platte.`, `The resultant is flatter than the anchor. The anchor pulls the foot down with H · tan φ = ${f(b.H * Math.tan((an.phi * Math.PI) / 180))} kN/m, more than Z. The remaining ${f(an.press)} kN/m presses the foot onto the slab.`));
+      } else {
+        body += eq(`\\alpha > \\varphi:\\quad F_A = \\sqrt{H^2 + Z^2} = \\sqrt{${f(b.H)}^2 + ${f(b.Z)}^2} = ${f(an.FA)}${u('kN/m')}`);
+        body += eq(`\\beta = \\alpha - \\varphi = ${f(an.beta, 1)}^\\circ,\\qquad U = 2 \\cdot F_A \\cdot \\sin\\dfrac{\\beta}{2} = ${f(an.U)}${u('kN/m')}`);
+        body += eq(`\\gamma = 90^\\circ - \\dfrac{\\alpha + \\varphi}{2} = ${f(an.gamma, 1)}^\\circ:\\quad U_V = U \\cdot \\sin\\gamma = ${f(an.UV)}${u('kN/m')},\\quad U_H = U \\cdot \\cos\\gamma = ${f(an.UH)}${u('kN/m')}`);
+        body += note(L('Die Resultierende steht steiler als der Anker. Der Stab knickt an der Plattenoberkante, die Umlenkkraft U geht in die Bodenplatte. Bewehrung der Platte für U_V und U_H prüfen.', 'The resultant is steeper than the anchor. The rod bends at the top of the slab and the deviation force U goes into the base slab. Check the slab reinforcement for U_V and U_H.'));
+      }
+      body += eq(`e_{erf} = \\dfrac{F_{zul}}{F_A} = \\dfrac{${f(b.anchorF, 1)}}{${f(an.FA)}} = ${f(b.eReq, 3)}${u('m')}`);
+    } else {
+      body += eq(`e_{erf} = \\dfrac{F_{zul}}{Z} = \\dfrac{${f(b.anchorF, 1)}}{${f(b.Z)}} = ${f(b.eReq, 3)}${u('m')}`);
+    }
     if (b.mode === 'calc') body += res(`e = ${underlined(`${f(b.e)}${u('m')}`)}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
     else body += given(L(`Abstand der Stützböcke höchstens e = ${f(b.e)} m (vorgegeben)`, `brace spacing at most e = ${f(b.e)} m (given)`));
-    body += eq(`\\text{${L('je Stützbock', 'per frame')}:}\\quad S = ${f(b.per.S)}${u('kN')},\\quad Z = ${f(b.per.Z)}${u('kN')},\\quad H = ${f(b.per.H)}${u('kN')}`);
-    body += proofLine({ label: L('Anker', 'Anchor'), num: b.per.Z, den: b.anchorF, numName: 'Z \\cdot e', denName: 'F_{zul}' });
-    body += note(L('Modell: Pfosten am Fuss gelenkig verankert (Zug Z und Schub H), Strebe von h_d zum hinteren Fusspunkt im Abstand b; hinten drückt der Stützbock mit Z auf die Platte. Gurtkräfte als Einzellasten am Pfosten.', 'Model: post pinned and anchored at its foot (tension Z and shear H), strut from h_d to the rear base point at distance b; at the rear the frame presses on the slab with Z. Waler forces act as point loads on the post.'));
+    body += eq(`\\text{${L('je Stützbock', 'per frame')}:}\\quad S = ${f(b.per.S)}${u('kN')},\\quad Z = ${f(b.per.Z)}${u('kN')},\\quad H = ${f(b.per.H)}${u('kN')}${an.inclined ? `,\\quad F_A = ${f(b.per.FA)}${u('kN')}` : ''}${b.per.U !== undefined ? `,\\quad U = ${f(b.per.U)}${u('kN')}` : ''}`);
+    body += proofLine({ label: L('Anker', 'Anchor'), num: b.per.FA, den: b.anchorF, numName: an.inclined ? 'F_A \\cdot e' : 'Z \\cdot e', denName: 'F_{zul}' });
+    body += note(L('Modell: Pfosten am Fuss gelenkig verankert (Zug Z und Schub H), Strebe von h_d zum hinteren Fusspunkt im Abstand b; hinten drückt der Stützbock mit Z auf die Platte. Gurtkräfte als Einzellasten am Pfosten. Die Bodenplatte muss Zug, Druck und Umlenkkraft aufnehmen; die Werte des Herstellers (Belastungstabellen des Stützbocks) gehen vor.', 'Model: post pinned and anchored at its foot (tension Z and shear H), strut from h_d to the rear base point at distance b; at the rear the frame presses on the slab with Z. Waler forces act as point loads on the post. The base slab must take tension, compression and the deviation force; the manufacturer’s values (load tables of the brace frame) take precedence.'));
     if (b.above.length) body += note(L(`Gurt ${b.above.join(', ')} liegt über dem Strebenanschluss: Der Pfosten kragt dort aus (Biegung im Pfosten prüfen).`, `Waler ${b.above.join(', ')} lies above the strut connection: the post cantilevers there (check bending in the post).`));
     add(L('Stützbock (einhäuptige Schalung)', 'Brace frame (single-sided formwork)'), L('Kippmoment, Strebe, Anker', 'Overturning moment, strut, anchor'), body);
     add(L('Stellen der Stützböcke', 'Positions of the brace frames'), L('Anzahl, Abstand, Randabstand', 'Number, spacing, edge distance'), spreadBody(r.braceRow, 'e', 1, L('Stützböcke', 'brace frames')));
@@ -256,7 +296,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     {
       const b = m.beam;
       let body = '';
-      const typeText = mm.beam.type === 'h20' ? L('Holzschalungsträger H 20', 'Timber formwork beam H 20') : mm.beam.type === 'timber' ? L(`Kantholz ${f(mm.beam.b, 0)}/${f(mm.beam.h, 0)} mm`, `Timber ${f(mm.beam.b, 0)}/${f(mm.beam.h, 0)} mm`) : L('Träger mit eigenen Werten', 'Beam with own values');
+      const typeText = b.cat ? `${b.cat.name} (${L('zul', 'perm.')} M = ${f(b.cat.Mzul, 1)} kNm, ${L('zul', 'perm.')} Q = ${f(b.cat.Qzul, 1)} kN; ${L('Bemessungswerte', 'design values')} × ${f(DESIGN_FACTOR, 1)})` : mm.beam.type === 'timber' ? L(`Kantholz ${f(mm.beam.b, 0)}/${f(mm.beam.h, 0)} mm`, `Timber ${f(mm.beam.b, 0)}/${f(mm.beam.h, 0)} mm`) : L('Träger mit eigenen Werten', 'Beam with own values');
       body += given(`${typeText}: M_Rd = ${f(b.MRd)} kNm, V_Rd = ${f(b.VRd)} kN, EI = ${f(b.EI, 1)} kNm²; ${L('Abstand', 'spacing')} a = ${f(b.a)} m`);
       if (b.ok) {
         body += eq(`q_k(y) = \\sigma(y) \\cdot a,\\qquad q_{k,\\max} = ${f(m.sigma)} \\cdot ${f(b.a)} = ${f(m.sigma * b.a)}${u('kN/m')}`);
@@ -273,8 +313,8 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     {
       const w = m.waler;
       let body = '';
-      const spanName = model.system.kind === 'double' ? L('Ankerabstand', 'tie spacing') : L('Abstand der Stützböcke', 'brace spacing');
-      body += given(`${w.n} ${w.profile}: I = ${f(w.I, 0)} cm⁴, W = ${f(w.W, 1)} cm³, S = ${f(w.S, 1)} cm³, t = ${f(w.t, 1)} mm; f_y,d = ${f(mm.waler.fyk, 0)}/${f(mm.waler.gammaM, 2)} = ${f(w.fyd, 1)} N/mm²; ${spanName} l = ${f(w.l)} m`);
+      const spanName = r.ties ? L('Ankerabstand', 'tie spacing') : L('Abstand der Stützböcke', 'brace spacing');
+      body += given(`${w.n} × ${w.profile}: I = ${f(w.I, 0)} cm⁴, W = ${f(w.W, 1)} cm³, S = ${f(w.S, 1)} cm³, t = ${f(w.t, 1)} mm; f_y,d = ${f(mm.waler.fyk, 0)}/${f(mm.waler.gammaM, 2)} = ${f(w.fyd, 1)} N/mm²; ${spanName} l = ${f(w.l)} m`);
       body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
       body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
       body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
