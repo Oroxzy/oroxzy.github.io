@@ -135,7 +135,7 @@ async function textGroup() {
   checks.push(check(!sharp.length, `UI_TEXTS: Schweizer Schreibweise ohne ß${sharp.length ? ` – ${sharp.join(', ')}` : ''}`));
   const html = await readIndexHtml();
   if (html) {
-    const used = new Set([...html.matchAll(/data-l10n(?:-title|-aria|-placeholder)?="([^"]+)"/g)].map((m) => m[1]));
+    const used = new Set([...html.matchAll(/data-l10n(?:-title|-aria|-placeholder|-alt)?="([^"]+)"/g)].map((m) => m[1]));
     const missing = [...used].filter((key) => !table[key]);
     checks.push(check(used.size > 60 && !missing.length, `index.html: alle ${used.size} data-l10n-Schlüssel stehen in UI_TEXTS${missing.length ? ` – fehlt: ${missing.join(', ')}` : ''}`));
     const unused = keys.filter((key) => !used.has(key) && !['pageTitle', 'wideTip', 'wideTipOff', 'wideOn', 'wideOff', 'wideSplitReset', 'epTitle', 'selfCheckHelpSlope', 'selfCheckHelpFooting'].includes(key));

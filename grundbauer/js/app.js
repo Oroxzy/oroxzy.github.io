@@ -28,6 +28,8 @@ import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { flash, toast } from '../shared/flash.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck, isCovered } from './self-check.js';
 import { suggestSlope, suggestFooting } from './suggest.js';
+import { initPhotoImport, resetImport } from '../shared/photo-import.js';
+import { PHOTO_APP, isPhotoTask, photoTaskModel } from './photo-task.js';
 import {
   createWallEditor, wallLinks, keepWallLinks, applyWallValue, equalizeWall, wallFieldGroups, wallDimName,
   wallDimSymbolHtml, wallAxisName, wallAxisNote, wallVisibleKeys, wallPath, wallKeyOfPath, wallUnit, setWallShape, WALL_SHAPES,
@@ -80,6 +82,28 @@ export const UI_TEXTS = {
   saveErdinator: ['.erdinator – für die Desktop-App Erdinator', '.erdinator – for the Erdinator desktop app'],
   open: ['Öffnen', 'Open'],
   openTip: ['Gespeicherte Datei öffnen (.json oder .erdinator)', 'Open a saved file (.json or .erdinator)'],
+  // Foto-Import (shared/photo-import.js, js/photo-task.js); Texte wie in StatiCulator und BeamSmith
+  photo: ['Aus Foto', 'From photo'],
+  photoTip: ['Aufgabe von einem Foto übernehmen (KI)', 'Take the task from a photo (AI)'],
+  photoTitle: ['Aufgabe aus Foto', 'Task from photo'],
+  photoHelp: ['Foto der Grundbau-Aufgabe wählen, aufnehmen, hineinziehen oder einen Bildschirmausschnitt mit Strg+V einfügen. Die KI (Claude) erkennt die Aufgabe und überträgt Schichten, Masse und Lasten in die Eingabe; danach bitte alle Werte prüfen.',
+    'Choose, take or drag in a photo of the geotechnical task, or paste a screenshot with Ctrl+V. The AI (Claude) recognises the task and transfers layers, dimensions and loads into the input; please check all values afterwards.'],
+  photoPick: ['Foto wählen, hineinziehen oder mit Strg+V einfügen …', 'Choose a photo, drag it here or paste it with Ctrl+V …'],
+  photoPreviewAlt: ['Gewähltes Foto', 'Chosen photo'],
+  photoHint: ['Hinweis an die KI (optional)', 'Note to the AI (optional)'],
+  photoHintPlaceholder: ['z. B. nur Aufgabe 2, Bemessung nach SIA 267', 'e.g. only task 2, design to SIA 267'],
+  photoCancel: ['Abbrechen', 'Cancel'],
+  photoRun: ['Auswerten', 'Analyse'],
+  importTitle: ['Aus Foto übernommen – bitte prüfen', 'Imported from photo – please check'],
+  importText: ['Aufgabe, Schichten und Werte mit dem Blatt vergleichen und Fehler direkt in der Eingabe korrigieren. ↶ holt den vorherigen Stand zurück.',
+    'Compare the task, layers and values with the sheet and correct mistakes directly in the input. ↶ brings back the previous state.'],
+  importLost: ['Nicht übernommen oder ergänzt', 'Not adopted or added'],
+  importClose: ['Hinweis schliessen', 'Close note'],
+  importCloseTip: ['Schliessen', 'Close'],
+  photoRef: ['Originalfoto', 'Original photo'],
+  photoRefHint: ['zum Vergleichen mit der Skizze · Klick aufs Bild vergrössert', 'for comparison with the sketch · click the image to enlarge'],
+  photoRefClose: ['Foto ausblenden', 'Hide photo'],
+  photoRefAlt: ['Originalfoto der Aufgabe', 'Original photo of the task'],
   print: ['Drucken', 'Print'],
   printTip: ['Drucken oder als PDF speichern', 'Print or save as PDF'],
   wide: ['Breitbild', 'Wide view'],
@@ -3933,6 +3957,11 @@ function stepHistory(back) {
   // Offene Schritte bleiben (Rückgängig nach einer Fehleingabe: der Schritt, den man liest, klappte sonst zu) – ausser
   // der Schritt im Verlauf wechselt die Aufgabe
   if (restored.model.mode !== modeBefore) forgetSteps();
+  // ↶ vor den Foto-Import zurück: Hinweis und Originalfoto gehören nicht mehr zur Aufgabe
+  if (importDepth !== null && undoStack.undoList.length < importDepth) {
+    resetImport();
+    importDepth = null;
+  }
   rerender(renderInputs);
   update();
   updateHistoryButtons();
@@ -4199,6 +4228,9 @@ function loadModel(model, { exampleId = '', remember = true, text = '', textMs =
     remembered = contentKey(state.model) !== contentKey(model) && rememberModel(state.model, state.exampleId);
   }
   const sameMode = !!state.model && state.model.mode === model.mode;
+  // Hinweis „Aus Foto übernommen“ und Originalfoto gehören zur bisherigen Aufgabe (applyPhotoTask zeigt sie danach neu)
+  resetImport();
+  importDepth = null;
   state.model = model;
   state.exampleId = exampleId;
   state.touched = cleanTouched(touched);
@@ -4215,6 +4247,28 @@ function loadModel(model, { exampleId = '', remember = true, text = '', textMs =
     requestAnimationFrame(() => $('figureCard').scrollIntoView({ behavior: calm ? 'auto' : 'smooth', block: 'start' }));
   }
   return remembered;
+}
+
+// ---------- Foto-Import (Dialog: shared/photo-import.js, Übertragung: js/photo-task.js)
+
+// Länge des Verlaufs direkt nach dem Import: ↶ dahinter zurück blendet Hinweis und Originalfoto aus (stepHistory)
+let importDepth = null;
+
+// Ausgangsmodell einer Aufgabe aus dem Foto: wie „Neu“ in diesem Modus (Stil der Skizze bleibt, Spundwand q = 10) und
+// mit den Vorgaben des Modus (Spundwand δ/φ = 1/3, α = β = 0); das Foto überschreibt, was auf dem Blatt steht
+function photoBase(mode) {
+  const base = newModel({ ...state.model, mode });
+  for (const item of modeAssumptions(mode)) setPath(base, item.path, item.value);
+  return base;
+}
+
+// Vom Foto-Worker erkannte Aufgabe übernehmen (wirft, wenn es keine Grundbau-Aufgabe ist). Gibt zurück, was Grundbauer
+// nicht darstellen kann oder ergänzt hat: der Hinweis nennt es eigens. Die bisherige Aufgabe kommt unter „Zuletzt“.
+function applyPhotoTask(task) {
+  const { model, lost, given } = photoTaskModel(task, photoBase);
+  loadModel(sanitizeModel(model), { touched: MODE_FIELDS.filter((path) => given.includes(path)), reveal: true });
+  importDepth = undoStack.undoList.length;
+  return lost;
 }
 
 function loadExample(id) {
@@ -4616,6 +4670,8 @@ function init() {
   // Rückgängig bleibt
   initLangSwitch($('langControl'), { onChange: (code) => setLanguage(code, { store: false }) });
   initThemeButton();
+  // „Aus Foto“: Foto an den Foto-Worker (Repo StatiCulator, worker/), Antwort über js/photo-task.js ins Modell
+  initPhotoImport({ app: PHOTO_APP, isTask: isPhotoTask, apply: applyPhotoTask });
 
   applyTexts(document, UI_TEXTS);
   document.title = T('pageTitle');

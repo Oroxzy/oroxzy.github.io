@@ -1,0 +1,197 @@
+// Tests des Foto-Imports ohne Netz: Antworten im Format des Foto-Workers (Repo StatiCulator, worker/src/prompt.js,
+// Auftrag „grundbauer“) gehen durch js/photo-task.js ins Modell. Die Antworten sind frei gewählte Aufgaben (keine
+// Kursunterlagen); geprüft wird, dass jede Grösse am richtigen Ort landet, das Modell ohne Eingabefehler rechnet und
+// der Hinweis nennt, was fehlt, ergänzt oder weggelassen wurde.
+import { PHOTO_APP, PHOTO_MODES, isPhotoTask, photoTaskModel } from './photo-task.js';
+import { sanitizeModel, inputIssues, emptyModel, wallSuggestion } from './model.js';
+import { newModel, modeAssumptions, setPath, slopeAngleOf } from './app.js';
+import { setLanguage, lang } from './i18n.js';
+
+const check = (ok, text) => ({ ok: Boolean(ok), text });
+const near = (a, b, tol = 1e-9) => Number.isFinite(a) && Math.abs(a - b) <= tol;
+
+// Ausgangsmodell wie in app.js (photoBase): „Neu“ im Modus samt dessen Vorgaben
+function base(mode) {
+  const model = newModel({ ...emptyModel(), mode });
+  for (const item of modeAssumptions(mode)) setPath(model, item.path, item.value);
+  return model;
+}
+
+const answer = (aufgabe, parts = {}) => ({
+  aufgabe, title: parts.title ?? '', layers: parts.layers ?? [], werte: parts.werte ?? [], optionen: parts.optionen ?? [],
+  bermen: parts.bermen ?? [], nicht_uebertragen: parts.nicht_uebertragen ?? [], hinweise: parts.hinweise ?? [],
+});
+const layer = (seite, h, gamma, phi, c = 0, ME = 0) => ({ seite, h, gamma, phi, c, ME });
+const w = (feld, wert) => ({ feld, wert });
+
+function run(task) {
+  const result = photoTaskModel(task, base);
+  const model = sanitizeModel(result.model);
+  return { ...result, model, issues: inputIssues(model, { coefFromTable: true }) };
+}
+
+function mappingGroup() {
+  const checks = [];
+  checks.push(check(PHOTO_APP === 'grundbauer' && Object.keys(PHOTO_MODES).length === 6, 'Auftrag „grundbauer“ und sechs Aufgaben'));
+  checks.push(check(isPhotoTask({ aufgabe: 'keine' }) && !isPhotoTask(null) && !isPhotoTask('x'),
+    'jede Antwort geht an photoTaskModel (eigene Meldung statt „keine Trägeraufgabe“ des gemeinsamen Dialogs)'));
+
+  // Erddruck mit Einbindung: aktive und passive Schichten, Neigungen, Wandreibung
+  const ep = run(answer('erddruck', {
+    title: 'Aufgabe 1 – Wand mit Einbindung',
+    layers: [layer('aktiv', 3, 19, 30), layer('aktiv', 4, 20, 27.5, 5, 0), layer('passiv', 3, 20, 32.5)],
+    werte: [w('H', 6), w('q', 10), w('gws', 4), w('beta', 15), w('alpha', -5), w('T', 2), w('betaP', -10), w('footing.b', 3)],
+    optionen: [w('delta', '1/3'), w('footing.shape', 'rect')],
+  }));
+  const em = ep.model;
+  checks.push(check(em.mode === 'earth' && em.title === 'Aufgabe 1 – Wand mit Einbindung' && em.H === 6 && em.q === 10 && em.gws === 4
+    && em.beta === 15 && em.alpha === -5 && em.T === 2 && em.betaP === -10 && em.delta === '1/3',
+  'Erddruck: Titel, H, q, GWS, β, α, T, β_p und δ/φ am richtigen Ort'));
+  checks.push(check(em.layers.length === 3 && em.layers.filter((l) => l.side === 'active').length === 2 && em.layers[2].side === 'passive'
+    && em.layers[1].c === 5 && em.layers[1].ME === null && em.layers.map((l) => l.id).join() === '0,1,2',
+  'Erddruck: Schichten aktiv/passiv, c übernommen, M_E 0 → ohne'));
+  checks.push(check(em.footing.b === emptyModel().footing.b && em.footing.shape === emptyModel().footing.shape,
+    'Angaben einer anderen Aufgabe (Fundament) bleiben weg'));
+  checks.push(check(!ep.issues.length && !ep.lost.length && ep.given.includes('delta') && ep.given.includes('alpha'),
+    `Erddruck: ohne Eingabefehler, nichts zu melden, δ/φ und α vom Foto${ep.issues.length ? ` – ${ep.issues.map((i) => i.code).join(', ')}` : ''}`));
+
+  // Ruhedruck: passive Schicht fällt weg und wird genannt
+  const ar = run(answer('ruhedruck', { layers: [layer('aktiv', 3.5, 18, 28), layer('passiv', 1, 18, 28)], werte: [w('H', 3.2), w('q', 5)] }));
+  checks.push(check(ar.model.mode === 'atRest' && ar.model.layers.length === 1 && ar.lost.some((t) => t.includes('passive Seite')) && !ar.issues.length,
+    'Ruhedruck: Schicht vor der Wand weggelassen und im Hinweis genannt'));
+  checks.push(check(ar.model.title === 'Aufgabe aus Foto', 'ohne Titel: „Aufgabe aus Foto“'));
+
+  // Spundwand: verankert, grobkörnig, Kopfüberstand; ohne q die Vorgabe 10 kN/m² (Kap. 8) mit Hinweis, δ/φ = 1/3 aus dem Modus
+  const sp = run(answer('spundwand', {
+    layers: [layer('aktiv', 10, 19, 30)], werte: [w('H', 4.5), w('sheetPile.u', 0.5), w('T', 3)],
+    optionen: [w('sheetPile.anchored', 'ja'), w('sheetPile.soil', 'coarse')],
+  }));
+  const sm = sp.model;
+  checks.push(check(sm.mode === 'sheetPile' && sm.sheetPile.anchored === true && sm.sheetPile.soil === 'coarse' && sm.sheetPile.u === 0.5
+    && sm.H === 4.5 && sm.T === 0 && sm.delta === '1/3' && sm.q === 10,
+  'Spundwand: verankert, grobkörnig, u, H; T ist Ergebnis und bleibt weg; δ/φ = 1/3 aus dem Modus'));
+  checks.push(check(sp.lost.some((t) => t.includes('Auflast q = 10 kN/m²')) && !sp.issues.length,
+    'Spundwand ohne q: Vorgabe 10 kN/m² im Hinweis genannt'));
+  const sp2 = run(answer('spundwand', { layers: [layer('aktiv', 10, 19, 30)], werte: [w('H', 4), w('q', 0)], optionen: [w('sheetPile.anchored', 'nein')] }));
+  checks.push(check(sp2.model.q === 0 && sp2.model.sheetPile.anchored === false && !sp2.lost.length, 'Spundwand mit q = 0 vom Blatt: kein Hinweis'));
+
+  // Stützmauer vollständig: konstante Wanddicke und gleich dickes Fundament aus wenigen Massen
+  const wa = run(answer('stuetzmauer', {
+    layers: [layer('aktiv', 6, 19, 32)],
+    werte: [w('H', 4), w('wall.hW', 400), w('wall.bW', 40), w('wall.bL', 60), w('wall.bR', 180), w('wall.hFM', 50), w('wall.keyT', 30), w('wall.keyB', 40), w('wall.keyX', 50)],
+    optionen: [w('qCategory', 'G'), w('delta', '2/3')],
+  }));
+  const ww = wa.model.wall;
+  checks.push(check(wa.model.mode === 'wall' && ww.hW === 400 && ww.bW === 40 && ww.bWtop === 40 && ww.hFL === 50 && ww.hFR === 50 && ww.hFM === 50
+    && ww.bL === 60 && ww.bR === 180 && ww.crown === 0 && ww.keyT === 30 && wa.model.qCategory === 'G' && !wa.lost.length && !wa.issues.length,
+  'Stützmauer: Wand gleich dick (b_W oben = unten), Fundament gleich dick (h_FL = h_FR = h_FM), Nocke, Kategorie G – nichts zu melden'));
+  // Stützmauer nur mit H: Masse aus dem Vorschlag, im Hinweis genannt
+  const wb = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 32)], werte: [w('H', 3)] }));
+  const sug = wallSuggestion(3);
+  checks.push(check(['hW', 'bWtop', 'bW', 'bL', 'bR', 'hFL', 'hFM', 'hFR'].every((k) => wb.model.wall[k] === sug[k]) && wb.model.wall.crown === 0
+    && wb.lost.some((t) => t.includes('aus dem Vorschlag zur Wandhöhe') && t.includes(`h_W = ${sug.hW} cm, b_Wo = ${sug.bWtop} cm`)),
+  `Stützmauer nur mit H = 3 m: Masse aus dem Vorschlag (h_W ${sug.hW} cm …) und genannt`));
+  // nur h_W: H = Wandhöhe
+  const wc = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 32)], werte: [w('wall.hW', 350)] }));
+  checks.push(check(wc.model.H === 3.5 && wc.lost.some((t) => t.includes('gleich der Wandhöhe')), 'Stützmauer ohne H: H = h_W / 100 mit Hinweis'));
+
+  // Böschung: 1 : n in Grad, Berme mit eigener Neigung, SIA 267, Auflast mit Abstand
+  const sl = run(answer('boeschung', {
+    layers: [layer('aktiv', 3, 19, 30, 5), layer('passiv', 2, 19, 30)],
+    werte: [w('H', 8), w('slope.n', 1.5), w('q', 20), w('slope.qDist', 2), w('gws', 3), w('wall.hW', 300)],
+    optionen: [w('slope.water', 'level'), w('slope.method', 'sia267')],
+    bermen: [{ z: 6, b: 1.5, neigung: 0, n: 0 }, { z: 4, b: 2, neigung: 0, n: 1.25 }],
+  }));
+  const ss = sl.model.slope;
+  checks.push(check(sl.model.mode === 'slope' && near(ss.angle, slopeAngleOf(1.5)) && ss.method === 'sia267' && ss.water === 'level' && ss.qDist === 2
+    && sl.model.q === 20 && sl.model.gws === 3 && sl.model.wall.hW === emptyModel().wall.hW,
+  `Böschung: 1 : 1.5 → β = ${ss.angle}°, SIA 267, Auflast mit Abstand, GWS; Angabe der Stützmauer bleibt weg`));
+  checks.push(check(ss.berms.length === 2 && ss.berms[0].z === 4 && near(ss.berms[0].angle, slopeAngleOf(1.25)) && ss.berms[1].z === 6 && ss.berms[1].angle === null,
+    'Böschung: Bermen nach der Höhe geordnet, 1 : 1.25 → Grad, ohne Neigung „wie β“'));
+  checks.push(check(sl.model.layers.length === 1 && sl.lost.some((t) => t.includes('passive Seite')) && !sl.issues.length,
+    'Böschung: Schicht vor der Wand weggelassen und genannt, ohne Eingabefehler'));
+  const sl4 = run(answer('boeschung', {
+    layers: [layer('aktiv', 3, 19, 30, 5)], werte: [w('H', 12), w('slope.angle', 40)],
+    bermen: [1, 2, 3, 4].map((i) => ({ z: i * 2.5, b: 1, neigung: 0, n: 0 })),
+  }));
+  checks.push(check(sl4.model.slope.berms.length === 3 && sl4.model.slope.angle === 40 && sl4.lost.some((t) => t.includes('3 Bermen')),
+    'Böschung mit 4 Bermen: die untersten 3 übernommen und genannt'));
+  const sl0 = run(answer('boeschung', { layers: [layer('aktiv', 3, 19, 30, 5)], werte: [w('H', 5)] }));
+  checks.push(check(sl0.lost.some((t) => t.includes('Neigung β = 33.7°')), 'Böschung ohne Neigung: Vorgabe 33.7° genannt'));
+
+  // Fundament: Einzelfundament ohne Länge → quadratisch; Streifen aus fehlender Länge
+  const ft = run(answer('fundament', {
+    layers: [layer('aktiv', 2, 19, 32, 0, 40), layer('passiv', 1, 19, 32)],
+    werte: [w('footing.b', 2), w('footing.t', 1.2), w('footing.VG', 800), w('footing.VQ', 200), w('footing.eb', 0.1), w('footing.zs', 4), w('H', 9)],
+    optionen: [w('footing.shape', 'rect')],
+  }));
+  const ff = ft.model.footing;
+  checks.push(check(ft.model.mode === 'footing' && ff.shape === 'rect' && ff.b === 2 && ff.l === 2 && ff.t === 1.2 && ff.VG === 800 && ff.VQ === 200
+    && ff.eb === 0.1 && ff.zs === 4 && ft.model.H === emptyModel().H && ft.model.layers[0].ME === 40,
+  'Fundament: b, t, V_G, V_Q, e_b, z_s, M_E; quadratisch ohne Länge; H gehört nicht zum Fundament'));
+  checks.push(check(ft.lost.some((t) => t.includes('quadratisch')) && ft.lost.some((t) => t.includes('passive Seite')) && !ft.issues.length,
+    'Fundament: quadratisch und weggelassene Schicht genannt, ohne Eingabefehler'));
+  const fs = run(answer('fundament', { layers: [layer('aktiv', 2, 19, 32)], werte: [w('footing.b', 1.2), w('footing.t', 0.8), w('footing.VQ', 50)] }));
+  checks.push(check(fs.model.footing.shape === 'strip' && fs.model.footing.VG === 0 && fs.model.footing.VQ === 50 && !fs.lost.length,
+    'Fundament ohne Form und Länge: Streifen; nur V_Q gegeben: V_G = 0 statt der Vorgabe 1000'));
+  const fn = run(answer('fundament', { layers: [layer('aktiv', 2, 19, 32)], werte: [w('footing.b', 1.2)] }));
+  checks.push(check(fn.model.footing.VG === 0 && fn.lost.some((t) => t.includes('Keine Last')) && fn.lost.some((t) => t.includes('Einbindetiefe t = 1 m')),
+    'Fundament ohne Last und ohne t: Last 0 und Vorgabe t = 1 m genannt'));
+
+  // keine Aufgabe: eigene Meldung mit den Hinweisen der KI
+  let message = '';
+  try {
+    photoTaskModel(answer('keine', { hinweise: ['Auf dem Foto ist ein Fachwerk zu sehen.'] }), base);
+  } catch (error) {
+    message = error.message;
+  }
+  checks.push(check(message === 'Auf dem Foto wurde keine Grundbau-Aufgabe erkannt. Auf dem Foto ist ein Fachwerk zu sehen.',
+    '„keine“: Meldung „keine Grundbau-Aufgabe erkannt“ samt Hinweis der KI'));
+  let unknown = '';
+  try {
+    photoTaskModel({ aufgabe: 'fachwerk' });
+  } catch (error) {
+    unknown = error.message;
+  }
+  checks.push(check(unknown.startsWith('Auf dem Foto wurde keine Grundbau-Aufgabe erkannt.'), 'unbekannte Aufgabe ebenso'));
+
+  // ohne Schichten, unbrauchbare Werte, Hinweise der KI im Abschnitt „nicht übertragen“
+  const empty = run(answer('erddruck', {
+    werte: [w('H', 5), w('beta', 'steil'), w('nichtDa', 3)], optionen: [w('delta', '1/2')],
+    nicht_uebertragen: ['Linienlast 50 kN/m im Abstand 2 m'],
+  }));
+  checks.push(check(empty.model.layers.length === 0 && empty.model.beta === emptyModel().beta && empty.model.delta === emptyModel().delta
+    && empty.lost[0] === 'Linienlast 50 kN/m im Abstand 2 m' && empty.lost.some((t) => t.includes('Keine Bodenschicht')),
+  'ohne Schichten: Hinweis; unbrauchbare Zahl, unbekanntes Feld und unbekannte Auswahl bleiben weg; „nicht übertragen“ der KI zuerst'));
+  // ohne Ausgangsmodell (Aufruf ohne base): leeres Modell im Modus
+  const bare = photoTaskModel(answer('erddruck', { layers: [layer('aktiv', 3, 19, 30)], werte: [w('H', 3)] }));
+  checks.push(check(bare.model.mode === 'earth' && bare.model.H === 3, 'ohne base: emptyModel im Modus'));
+  return { title: 'Foto-Import: Antwort des Foto-Workers ins Modell (photo-task.js)', checks };
+}
+
+function languageGroup() {
+  const checks = [];
+  const keep = lang();
+  try {
+    setLanguage('en', { store: false });
+    const fn = run(answer('fundament', { layers: [layer('aktiv', 2, 19, 32), layer('passiv', 1, 19, 32)], werte: [w('footing.b', 1.2)], optionen: [w('footing.shape', 'rect')] }));
+    const wb = run(answer('stuetzmauer', { layers: [layer('aktiv', 6, 19, 32)], werte: [w('H', 3)] }));
+    const texts = [...fn.lost, ...wb.lost, fn.model.title];
+    let message = '';
+    try {
+      photoTaskModel(answer('keine'));
+    } catch (error) {
+      message = error.message;
+    }
+    const german = [...texts, message].join(' ').match(/[äöüÄÖÜß]|\b(Ohne|Angabe|Vorgabe|Schicht|Länge|quadratisch|Masse|Keine)\b/);
+    checks.push(check(!german && fn.model.title === 'Task from photo' && message === 'No geotechnical task was recognised in the photo.',
+      `Englisch: Hinweise, Titel und Meldung ohne deutsche Wörter${german ? ` – „${german[0]}“` : ''}`));
+  } finally {
+    setLanguage(keep, { store: false });
+  }
+  return { title: 'Foto-Import: Hinweise auf Englisch', checks };
+}
+
+export function testGroups() {
+  return [mappingGroup(), languageGroup()];
+}

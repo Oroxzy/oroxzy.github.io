@@ -1,0 +1,240 @@
+// Foto-Import (Dialog: shared/photo-import.js, gemeinsam mit StatiCulator und BeamSmith): Antwort des Foto-Workers in
+// ein Modell von Grundbauer übertragen. Ohne Seite und ohne Netz, damit die Tests es prüfen (js/tests-photo.js).
+// Auftrag und Antwortformat stehen im Worker (Repo StatiCulator, worker/src/prompt.js, Auftrag „grundbauer“:
+// GRUNDBAUER_PROMPT, GRUNDBAUER_SCHEMA):
+//   { aufgabe: 'erddruck' | 'ruhedruck' | 'spundwand' | 'stuetzmauer' | 'boeschung' | 'fundament' | 'keine', title,
+//     layers: [{ seite: 'aktiv' | 'passiv', h, gamma, phi, c, ME (0 = ohne) }],
+//     werte: [{ feld, wert }], optionen: [{ feld, wert }],          Pfade im Modell (model.js), nur was auf dem Blatt steht
+//     bermen: [{ z, b, neigung, n }],                               neigung bzw. n 0 = wie der unterste Teil
+//     nicht_uebertragen: [Text], hinweise: [Text] }
+// Zahlen und Auswahlen kommen als Paare, weil strukturierte Ausgaben höchstens 16 Felder „Zahl oder null“ erlauben.
+// Statt "erkannt" meldet "aufgabe": "keine", dass nichts erkannt wurde: Die gemeinsame Meldung des Dialogs spricht
+// von einer Trägeraufgabe, darum nimmt isPhotoTask jede Antwort an und photoTaskModel wirft eine eigene Meldung.
+import { L } from './i18n.js';
+import { emptyModel, wallSuggestion, clone, LIMITS, WALL_CM_FIELDS } from './model.js';
+import { wallDimSymbol } from './wall-editor.js';
+
+// Auftrag an den Worker
+export const PHOTO_APP = 'grundbauer';
+
+export const PHOTO_MODES = {
+  erddruck: 'earth', ruhedruck: 'atRest', spundwand: 'sheetPile', stuetzmauer: 'wall', boeschung: 'slope', fundament: 'footing',
+};
+
+// Felder je Aufgabe (Pfade im Modell); andere Angaben der Antwort gehören nicht zur Aufgabe und bleiben weg
+const COMMON = ['H', 'q', 'gws'];
+const WALL_FIELDS = WALL_CM_FIELDS.map((key) => `wall.${key}`).concat(['wall.soleAngle', 'wall.keyX', 'wall.keyB', 'wall.keyT']);
+const NUMBER_FIELDS = {
+  earth: [...COMMON, 'alpha', 'beta', 'T', 'alphaP', 'betaP', 'pSole'],
+  atRest: COMMON,
+  sheetPile: [...COMMON, 'alpha', 'beta', 'alphaP', 'betaP', 'pSole', 'sheetPile.u'],
+  wall: [...COMMON, 'alpha', 'beta', ...WALL_FIELDS],
+  slope: [...COMMON, 'slope.angle', 'slope.n', 'slope.Freq', 'slope.qDist', 'slope.qWidth'],
+  footing: ['q', 'gws', 'footing.b', 'footing.l', 'footing.t', 'footing.VG', 'footing.VQ', 'footing.eb', 'footing.el',
+    'footing.deltaR', 'footing.alpha', 'footing.beta', 'footing.zs'],
+};
+// Auswahlen: Feld → { Wert der Antwort: Wert im Modell }
+const CHOICES = {
+  delta: { 0: '0', '1/3': '1/3', '2/3': '2/3' },
+  qCategory: { G: 'G', GE: 'GE', Q1: 'Q1', Q2: 'Q2' },
+  'sheetPile.anchored': { ja: true, nein: false },
+  'sheetPile.soil': { fine: 'fine', coarse: 'coarse' },
+  'slope.water': { level: 'level', parallel: 'parallel' },
+  'slope.method': { char: 'char', sia267: 'sia267' },
+  'footing.shape': { strip: 'strip', rect: 'rect' },
+};
+const CHOICE_FIELDS = {
+  earth: ['delta'],
+  atRest: [],
+  sheetPile: ['delta', 'sheetPile.anchored', 'sheetPile.soil'],
+  wall: ['delta', 'qCategory'],
+  slope: ['slope.water', 'slope.method'],
+  footing: ['footing.shape'],
+};
+// Grössen, ohne die die Aufgabe nicht vollständig ist: fehlen sie auf dem Foto, gilt die Vorgabe der App, und der
+// Hinweis nennt sie (die Stützmauer ergänzt ihre Masse eigens aus dem Vorschlag zur Wandhöhe)
+const KEY_FIELDS = {
+  earth: ['H'], atRest: ['H'], sheetPile: ['H', 'q'], wall: ['H'], slope: ['H', 'slope.angle'],
+  footing: ['footing.b', 'footing.t', 'footing.VG'],
+};
+
+const isNum = (value) => typeof value === 'number' && Number.isFinite(value);
+const texts = (value) => (Array.isArray(value) ? value.filter((text) => typeof text === 'string' && text.trim()).map((text) => text.trim()) : []);
+const list = (value) => (Array.isArray(value) ? value.filter((item) => item && typeof item === 'object') : []);
+const round = (value, digits = 3) => Math.round(value * 10 ** digits) / 10 ** digits;
+const num = (value) => String(round(value, 3));
+// Neigung 1 : n in Grad (auf 0.001° wie die Eingabe „1 : n“ der Böschung)
+const angleOfN = (n) => (isNum(n) && n > 0 ? round(Math.atan(1 / n) * 180 / Math.PI, 3) : NaN);
+
+function getPath(object, path) {
+  return path.split('.').reduce((target, key) => (target && typeof target === 'object' ? target[key] : undefined), object);
+}
+
+function setPath(object, path, value) {
+  const keys = path.split('.');
+  let target = object;
+  for (const key of keys.slice(0, -1)) {
+    if (!target[key] || typeof target[key] !== 'object') target[key] = {};
+    target = target[key];
+  }
+  target[keys[keys.length - 1]] = value;
+}
+
+// Name einer Grösse für die Hinweise
+function fieldName(path) {
+  const names = {
+    H: ['Höhe H', 'height H'], q: ['Auflast q', 'surcharge q'], 'slope.angle': ['Neigung β', 'inclination β'],
+    'footing.b': ['Breite b', 'width b'], 'footing.l': ['Länge l', 'length l'], 'footing.t': ['Einbindetiefe t', 'embedment t'],
+    'footing.VG': ['ständige Last V_G', 'permanent load V_G'],
+  };
+  const entry = names[path];
+  return entry ? L(entry[0], entry[1]) : path.replace(/^\w+\./, '');
+}
+
+function unitOf(path) {
+  if (path === 'q') return ' kN/m²';
+  if (path === 'slope.angle') return '°';
+  if (path === 'footing.VG') return '';
+  return ' m';
+}
+
+// Ist die Antwort eine Aufgabe? Grundbauer nimmt jede Antwort an und meldet „nichts erkannt“ selbst (photoTaskModel)
+export function isPhotoTask(task) {
+  return !!task && typeof task === 'object';
+}
+
+// { model, lost, given }: model ist roh (app.js gibt es an sanitizeModel), lost sind kurze Texte für den Abschnitt
+// „Nicht übernommen oder ergänzt“ des Hinweises, given die Pfade, die vom Foto stammen. base(mode) liefert das
+// Ausgangsmodell der Aufgabe (app.js: wie „Neu“ mit den Vorgaben des Modus; ohne: emptyModel). Wirft, wenn die
+// Antwort keine Grundbau-Aufgabe ist.
+export function photoTaskModel(task, base = null) {
+  const notes = texts(task && task.hinweise);
+  const mode = task && Object.hasOwn(PHOTO_MODES, task.aufgabe) ? PHOTO_MODES[task.aufgabe] : null;
+  if (!mode) {
+    throw new Error(`${L('Auf dem Foto wurde keine Grundbau-Aufgabe erkannt.', 'No geotechnical task was recognised in the photo.')}${notes.length ? ` ${notes.join(' ')}` : ''}`);
+  }
+  const start = typeof base === 'function' ? base(mode) : null;
+  const model = start ? clone(start) : emptyModel();
+  model.mode = mode;
+  model.title = typeof task.title === 'string' && task.title.trim() ? task.title.trim().slice(0, LIMITS.title) : L('Aufgabe aus Foto', 'Task from photo');
+  const lost = texts(task.nicht_uebertragen);
+  const given = new Set();
+
+  // Schichten: Böschung, Fundament und Ruhedruck kennen nur die Erdseite
+  let layers = list(task.layers).map((layer) => ({
+    side: layer.seite === 'passiv' ? 'passive' : 'active',
+    h: layer.h, gamma: layer.gamma, phi: layer.phi, c: isNum(layer.c) ? layer.c : 0,
+    ME: isNum(layer.ME) && layer.ME > 0 ? layer.ME : null,
+  }));
+  if (['slope', 'footing', 'atRest'].includes(mode) && layers.some((layer) => layer.side === 'passive')) {
+    layers = layers.filter((layer) => layer.side === 'active');
+    lost.push(L('Schichten vor der Wand (passive Seite): Diese Aufgabe rechnet nur mit den Schichten ab OK Gelände.', 'Layers in front of the wall (passive side): this task only uses the layers from ground level.'));
+  }
+  if (layers.length > LIMITS.layers) {
+    lost.push(L(`Nur die ersten ${LIMITS.layers} Schichten übernommen.`, `Only the first ${LIMITS.layers} layers adopted.`));
+    layers = layers.slice(0, LIMITS.layers);
+  }
+  model.layers = layers.map((layer, id) => ({ id, ...layer }));
+  if (!model.layers.some((layer) => layer.side === 'active')) {
+    lost.push(L('Keine Bodenschicht erkannt – bitte die Schichten mit γ, φ und c eingeben.', 'No soil layer recognised – please enter the layers with γ, φ and c.'));
+  }
+
+  // Zahlen
+  const numbers = new Set(NUMBER_FIELDS[mode]);
+  for (const item of list(task.werte)) {
+    if (!numbers.has(item.feld) || !isNum(item.wert)) continue;
+    if (item.feld === 'slope.n') {
+      const angle = angleOfN(item.wert);
+      if (!Number.isFinite(angle) || given.has('slope.angle')) continue;
+      setPath(model, 'slope.angle', angle);
+      given.add('slope.angle');
+      continue;
+    }
+    setPath(model, item.feld, item.wert);
+    given.add(item.feld);
+  }
+  // Auswahlen
+  const choices = new Set(CHOICE_FIELDS[mode]);
+  for (const item of list(task.optionen)) {
+    if (!choices.has(item.feld) || !Object.hasOwn(CHOICES[item.feld], item.wert)) continue;
+    setPath(model, item.feld, CHOICES[item.feld][item.wert]);
+    given.add(item.feld);
+  }
+
+  if (mode === 'slope') slopeBerms(model, task, lost);
+  if (mode === 'wall') wallDimensions(model, given, lost);
+  if (mode === 'footing') footingShape(model, given, lost);
+
+  // fehlende Hauptgrössen: Vorgabe der App, im Hinweis genannt
+  const missing = KEY_FIELDS[mode].filter((path) => !given.has(path) && isNum(getPath(model, path)));
+  if (missing.length) {
+    const items = missing.map((path) => `${fieldName(path)} = ${num(getPath(model, path))}${unitOf(path)}`).join(', ');
+    lost.push(L(`Ohne Angabe auf dem Foto, Vorgabe übernommen: ${items}.`, `Not given in the photo, default used: ${items}.`));
+  }
+  return { model, lost, given: [...given] };
+}
+
+// Bermen der Böschung (höchstens 3, aufsteigend; Neigung darüber in Grad oder 1 : n, 0 = wie der unterste Teil)
+function slopeBerms(model, task, lost) {
+  let berms = list(task.bermen).filter((berm) => isNum(berm.z) && isNum(berm.b))
+    .map((berm) => {
+      const angle = isNum(berm.neigung) && berm.neigung > 0 ? berm.neigung : angleOfN(berm.n);
+      return { z: berm.z, b: berm.b, angle: Number.isFinite(angle) ? angle : null };
+    })
+    .sort((a, b) => a.z - b.z);
+  if (berms.length > LIMITS.berms) {
+    lost.push(L(`Nur die untersten ${LIMITS.berms} Bermen übernommen.`, `Only the lowest ${LIMITS.berms} berms adopted.`));
+    berms = berms.slice(0, LIMITS.berms);
+  }
+  model.slope.berms = berms;
+}
+
+// Masse der Stützmauer: Fehlendes aus dem Vorschlag zur Wandhöhe (wie die Desktop-App), mit zwei Ausnahmen, die der
+// Form auf dem Blatt näher sind: ohne Dicke oben ist die Wand gleich dick, ohne Dicke am Sporn- bzw. Fersenende ist
+// das Fundament gleich dick wie unter der Wand. Ohne H gilt der Geländesprung gleich der Wandhöhe.
+function wallDimensions(model, given, lost) {
+  const wall = model.wall;
+  const has = (key) => given.has(`wall.${key}`);
+  if (!given.has('H') && has('hW') && isNum(wall.hW) && wall.hW > 0) {
+    model.H = round(wall.hW / 100, 4);
+    given.add('H');
+    lost.push(L(`Höhe des Geländesprungs H ohne Angabe: gleich der Wandhöhe h_W gesetzt (${num(model.H)} m).`, `Height of the ground step H not given: set equal to the wall height h_W (${num(model.H)} m).`));
+  }
+  const suggestion = wallSuggestion(has('hW') && isNum(wall.hW) && wall.hW > 0 ? wall.hW / 100 : model.H);
+  const filled = [];
+  for (const key of WALL_CM_FIELDS) {
+    if (has(key)) continue;
+    let value = suggestion[key];
+    if (key === 'bWtop' && has('bW')) value = wall.bW;
+    else if ((key === 'hFL' || key === 'hFR') && has('hFM')) value = wall.hFM;
+    else if (key === 'crown') value = 0;
+    else {
+      const [base, sub] = wallDimSymbol(key);
+      filled.push(`${sub ? `${base}_${sub}` : base} = ${num(value)} cm`);
+    }
+    wall[key] = value;
+  }
+  if (filled.length) {
+    lost.push(L(`Masse der Mauer ohne Angabe auf dem Foto, aus dem Vorschlag zur Wandhöhe: ${filled.join(', ')}.`, `Wall dimensions not given in the photo, from the suggestion for the wall height: ${filled.join(', ')}.`));
+  }
+}
+
+// Fundament: ohne Form ein Einzelfundament, wenn eine Länge da ist, sonst ein Streifen; ein Einzelfundament ohne
+// Länge ist quadratisch; ohne Lasten V_G = V_Q = 0 statt der Vorgabe 1000 kN
+function footingShape(model, given, lost) {
+  const ft = model.footing;
+  if (!given.has('footing.shape')) ft.shape = given.has('footing.l') ? 'rect' : 'strip';
+  if (ft.shape === 'rect' && !given.has('footing.l') && isNum(ft.b)) {
+    ft.l = ft.b;
+    lost.push(L(`Länge l ohne Angabe: quadratisch gesetzt, l = b = ${num(ft.b)} m.`, `Length l not given: set square, l = b = ${num(ft.b)} m.`));
+  }
+  if (!given.has('footing.VG') && !given.has('footing.VQ')) {
+    ft.VG = 0;
+    ft.VQ = 0;
+    given.add('footing.VG');
+    lost.push(L('Keine Last erkannt: V_G und V_Q sind 0 – bitte die Lasten eingeben.', 'No load recognised: V_G and V_Q are 0 – please enter the loads.'));
+  } else if (!given.has('footing.VG')) {
+    ft.VG = 0;
+    given.add('footing.VG');
+  }
+}

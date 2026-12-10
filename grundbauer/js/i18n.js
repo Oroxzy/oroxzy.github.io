@@ -1,6 +1,6 @@
 // Sprache von Grundbauer Web: Deutsch oder Englisch.
 // Jeder Text steht an seiner Stelle zweisprachig: L('Knoten', 'Node'). Oberflächentexte in index.html tragen
-// data-l10n="schlüssel" (Text), data-l10n-title, data-l10n-aria, data-l10n-placeholder; die Tabelle dazu
+// data-l10n="schlüssel" (Text), data-l10n-title, data-l10n-aria, data-l10n-placeholder, data-l10n-alt; die Tabelle dazu
 // (UI_TEXTS in app.js) gibt je Schlüssel [de, en]. Ohne Browser (Node-Tests) gilt Deutsch, setLanguage() schaltet um.
 //
 // Welche Sprache gilt, entscheidet beim Laden dasselbe wie in allen Apps (shared/i18n.js chooseLang): ?lang=de|en in
@@ -89,7 +89,7 @@ export function applyTexts(root, table) {
     const text = pick(el.getAttribute('data-l10n'));
     if (text !== null) el.textContent = text;
   }
-  for (const [attr, target] of [['data-l10n-title', 'title'], ['data-l10n-aria', 'aria-label'], ['data-l10n-placeholder', 'placeholder']]) {
+  for (const [attr, target] of [['data-l10n-title', 'title'], ['data-l10n-aria', 'aria-label'], ['data-l10n-placeholder', 'placeholder'], ['data-l10n-alt', 'alt']]) {
     for (const el of root.querySelectorAll(`[${attr}]`)) {
       const text = pick(el.getAttribute(attr));
       if (text !== null) el.setAttribute(target, text);

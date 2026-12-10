@@ -80,113 +80,117 @@
   })();
 </script>
 <link rel="stylesheet" href="vendor/katex/katex.min.css">
-<link rel="stylesheet" href="shared/app.css?v=202612092344">
-<link rel="stylesheet" href="css/grundbauer.css?v=202612092344">
-<link rel="stylesheet" href="css/figure.css?v=202612092344">
-<link rel="stylesheet" href="css/solution.css?v=202612092344">
-<link rel="stylesheet" href="css/solution-sketch.css?v=202612092344">
-<link rel="stylesheet" href="css/wall-editor.css?v=202612092344">
+<link rel="stylesheet" href="shared/app.css?v=202612100703">
+<link rel="stylesheet" href="css/grundbauer.css?v=202612100703">
+<link rel="stylesheet" href="css/figure.css?v=202612100703">
+<link rel="stylesheet" href="css/solution.css?v=202612100703">
+<link rel="stylesheet" href="css/solution-sketch.css?v=202612100703">
+<link rel="stylesheet" href="css/wall-editor.css?v=202612100703">
 <script defer src="vendor/katex/katex.min.js"></script>
 <!-- version:start (tools/stamp-web-version.mjs) -->
 <script type="importmap">
 {
   "imports": {
-    "./js/app.js": "./js/app.js?v=202612092344",
-    "./js/earth-pressure.js": "./js/earth-pressure.js?v=202612092344",
-    "./js/erdinator-file.js": "./js/erdinator-file.js?v=202612092344",
-    "./js/examples.js": "./js/examples.js?v=202612092344",
-    "./js/figure.js": "./js/figure.js?v=202612092344",
-    "./js/footing-figure.js": "./js/footing-figure.js?v=202612092344",
-    "./js/footing.js": "./js/footing.js?v=202612092344",
-    "./js/i18n.js": "./js/i18n.js?v=202612092344",
-    "./js/kap8-table.js": "./js/kap8-table.js?v=202612092344",
-    "./js/messages-earth.js": "./js/messages-earth.js?v=202612092344",
-    "./js/messages-footing.js": "./js/messages-footing.js?v=202612092344",
-    "./js/messages-sheet.js": "./js/messages-sheet.js?v=202612092344",
-    "./js/messages-slope.js": "./js/messages-slope.js?v=202612092344",
-    "./js/messages-wall.js": "./js/messages-wall.js?v=202612092344",
-    "./js/messages.js": "./js/messages.js?v=202612092344",
-    "./js/model.js": "./js/model.js?v=202612092344",
-    "./js/profiles.js": "./js/profiles.js?v=202612092344",
-    "./js/retaining-wall.js": "./js/retaining-wall.js?v=202612092344",
-    "./js/self-check.js": "./js/self-check.js?v=202612092344",
-    "./js/shared-lang.js": "./js/shared-lang.js?v=202612092344",
-    "./js/sheet-pile.js": "./js/sheet-pile.js?v=202612092344",
-    "./js/slope-figure.js": "./js/slope-figure.js?v=202612092344",
-    "./js/slope.js": "./js/slope.js?v=202612092344",
-    "./js/solution-footing.js": "./js/solution-footing.js?v=202612092344",
-    "./js/solution-parts.js": "./js/solution-parts.js?v=202612092344",
-    "./js/solution-sheet.js": "./js/solution-sheet.js?v=202612092344",
-    "./js/solution-sketch.js": "./js/solution-sketch.js?v=202612092344",
-    "./js/solution-slope.js": "./js/solution-slope.js?v=202612092344",
-    "./js/solution-ui.js": "./js/solution-ui.js?v=202612092344",
-    "./js/solution-wall.js": "./js/solution-wall.js?v=202612092344",
-    "./js/solution.js": "./js/solution.js?v=202612092344",
-    "./js/suggest.js": "./js/suggest.js?v=202612092344",
-    "./js/verdict.js": "./js/verdict.js?v=202612092344",
-    "./js/wall-editor.js": "./js/wall-editor.js?v=202612092344",
-    "./shared/dimension.js": "./shared/dimension.js?v=202612092344",
-    "./shared/export-image.js": "./shared/export-image.js?v=202612092344",
-    "./shared/flash.js": "./shared/flash.js?v=202612092344",
-    "./shared/format.js": "./shared/format.js?v=202612092344",
-    "./shared/header.js": "./shared/header.js?v=202612092344",
-    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612092344",
-    "./shared/i18n.js": "./shared/i18n.js?v=202612092344",
-    "./shared/sources.js": "./shared/sources.js?v=202612092344",
-    "./shared/step-list.js": "./shared/step-list.js?v=202612092344",
-    "./shared/steps.js": "./shared/steps.js?v=202612092344",
-    "./shared/sw-update.js": "./shared/sw-update.js?v=202612092344",
-    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612092344"
+    "./js/app.js": "./js/app.js?v=202612100703",
+    "./js/earth-pressure.js": "./js/earth-pressure.js?v=202612100703",
+    "./js/erdinator-file.js": "./js/erdinator-file.js?v=202612100703",
+    "./js/examples.js": "./js/examples.js?v=202612100703",
+    "./js/figure.js": "./js/figure.js?v=202612100703",
+    "./js/footing-figure.js": "./js/footing-figure.js?v=202612100703",
+    "./js/footing.js": "./js/footing.js?v=202612100703",
+    "./js/i18n.js": "./js/i18n.js?v=202612100703",
+    "./js/kap8-table.js": "./js/kap8-table.js?v=202612100703",
+    "./js/messages-earth.js": "./js/messages-earth.js?v=202612100703",
+    "./js/messages-footing.js": "./js/messages-footing.js?v=202612100703",
+    "./js/messages-sheet.js": "./js/messages-sheet.js?v=202612100703",
+    "./js/messages-slope.js": "./js/messages-slope.js?v=202612100703",
+    "./js/messages-wall.js": "./js/messages-wall.js?v=202612100703",
+    "./js/messages.js": "./js/messages.js?v=202612100703",
+    "./js/model.js": "./js/model.js?v=202612100703",
+    "./js/photo-task.js": "./js/photo-task.js?v=202612100703",
+    "./js/profiles.js": "./js/profiles.js?v=202612100703",
+    "./js/retaining-wall.js": "./js/retaining-wall.js?v=202612100703",
+    "./js/self-check.js": "./js/self-check.js?v=202612100703",
+    "./js/shared-lang.js": "./js/shared-lang.js?v=202612100703",
+    "./js/sheet-pile.js": "./js/sheet-pile.js?v=202612100703",
+    "./js/slope-figure.js": "./js/slope-figure.js?v=202612100703",
+    "./js/slope.js": "./js/slope.js?v=202612100703",
+    "./js/solution-footing.js": "./js/solution-footing.js?v=202612100703",
+    "./js/solution-parts.js": "./js/solution-parts.js?v=202612100703",
+    "./js/solution-sheet.js": "./js/solution-sheet.js?v=202612100703",
+    "./js/solution-sketch.js": "./js/solution-sketch.js?v=202612100703",
+    "./js/solution-slope.js": "./js/solution-slope.js?v=202612100703",
+    "./js/solution-ui.js": "./js/solution-ui.js?v=202612100703",
+    "./js/solution-wall.js": "./js/solution-wall.js?v=202612100703",
+    "./js/solution.js": "./js/solution.js?v=202612100703",
+    "./js/suggest.js": "./js/suggest.js?v=202612100703",
+    "./js/verdict.js": "./js/verdict.js?v=202612100703",
+    "./js/wall-editor.js": "./js/wall-editor.js?v=202612100703",
+    "./shared/dimension.js": "./shared/dimension.js?v=202612100703",
+    "./shared/export-image.js": "./shared/export-image.js?v=202612100703",
+    "./shared/flash.js": "./shared/flash.js?v=202612100703",
+    "./shared/format.js": "./shared/format.js?v=202612100703",
+    "./shared/header.js": "./shared/header.js?v=202612100703",
+    "./shared/i18n-en.js": "./shared/i18n-en.js?v=202612100703",
+    "./shared/i18n.js": "./shared/i18n.js?v=202612100703",
+    "./shared/photo-import.js": "./shared/photo-import.js?v=202612100703",
+    "./shared/sources.js": "./shared/sources.js?v=202612100703",
+    "./shared/step-list.js": "./shared/step-list.js?v=202612100703",
+    "./shared/steps.js": "./shared/steps.js?v=202612100703",
+    "./shared/sw-update.js": "./shared/sw-update.js?v=202612100703",
+    "./shared/ui-prefs.js": "./shared/ui-prefs.js?v=202612100703"
   }
 }
 </script>
-<link rel="modulepreload" href="./js/earth-pressure.js?v=202612092344">
-<link rel="modulepreload" href="./js/erdinator-file.js?v=202612092344">
-<link rel="modulepreload" href="./js/examples.js?v=202612092344">
-<link rel="modulepreload" href="./js/figure.js?v=202612092344">
-<link rel="modulepreload" href="./js/footing-figure.js?v=202612092344">
-<link rel="modulepreload" href="./js/footing.js?v=202612092344">
-<link rel="modulepreload" href="./js/i18n.js?v=202612092344">
-<link rel="modulepreload" href="./js/kap8-table.js?v=202612092344">
-<link rel="modulepreload" href="./js/messages-earth.js?v=202612092344">
-<link rel="modulepreload" href="./js/messages-footing.js?v=202612092344">
-<link rel="modulepreload" href="./js/messages-sheet.js?v=202612092344">
-<link rel="modulepreload" href="./js/messages-slope.js?v=202612092344">
-<link rel="modulepreload" href="./js/messages-wall.js?v=202612092344">
-<link rel="modulepreload" href="./js/messages.js?v=202612092344">
-<link rel="modulepreload" href="./js/model.js?v=202612092344">
-<link rel="modulepreload" href="./js/profiles.js?v=202612092344">
-<link rel="modulepreload" href="./js/retaining-wall.js?v=202612092344">
-<link rel="modulepreload" href="./js/self-check.js?v=202612092344">
-<link rel="modulepreload" href="./js/shared-lang.js?v=202612092344">
-<link rel="modulepreload" href="./js/sheet-pile.js?v=202612092344">
-<link rel="modulepreload" href="./js/slope-figure.js?v=202612092344">
-<link rel="modulepreload" href="./js/slope.js?v=202612092344">
-<link rel="modulepreload" href="./js/solution-footing.js?v=202612092344">
-<link rel="modulepreload" href="./js/solution-parts.js?v=202612092344">
-<link rel="modulepreload" href="./js/solution-sheet.js?v=202612092344">
-<link rel="modulepreload" href="./js/solution-sketch.js?v=202612092344">
-<link rel="modulepreload" href="./js/solution-slope.js?v=202612092344">
-<link rel="modulepreload" href="./js/solution-ui.js?v=202612092344">
-<link rel="modulepreload" href="./js/solution-wall.js?v=202612092344">
-<link rel="modulepreload" href="./js/solution.js?v=202612092344">
-<link rel="modulepreload" href="./js/suggest.js?v=202612092344">
-<link rel="modulepreload" href="./js/verdict.js?v=202612092344">
-<link rel="modulepreload" href="./js/wall-editor.js?v=202612092344">
-<link rel="modulepreload" href="./shared/dimension.js?v=202612092344">
-<link rel="modulepreload" href="./shared/export-image.js?v=202612092344">
-<link rel="modulepreload" href="./shared/flash.js?v=202612092344">
-<link rel="modulepreload" href="./shared/format.js?v=202612092344">
-<link rel="modulepreload" href="./shared/header.js?v=202612092344">
-<link rel="modulepreload" href="./shared/i18n-en.js?v=202612092344">
-<link rel="modulepreload" href="./shared/i18n.js?v=202612092344">
-<link rel="modulepreload" href="./shared/sources.js?v=202612092344">
-<link rel="modulepreload" href="./shared/step-list.js?v=202612092344">
-<link rel="modulepreload" href="./shared/steps.js?v=202612092344">
-<link rel="modulepreload" href="./shared/sw-update.js?v=202612092344">
-<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612092344">
+<link rel="modulepreload" href="./js/earth-pressure.js?v=202612100703">
+<link rel="modulepreload" href="./js/erdinator-file.js?v=202612100703">
+<link rel="modulepreload" href="./js/examples.js?v=202612100703">
+<link rel="modulepreload" href="./js/figure.js?v=202612100703">
+<link rel="modulepreload" href="./js/footing-figure.js?v=202612100703">
+<link rel="modulepreload" href="./js/footing.js?v=202612100703">
+<link rel="modulepreload" href="./js/i18n.js?v=202612100703">
+<link rel="modulepreload" href="./js/kap8-table.js?v=202612100703">
+<link rel="modulepreload" href="./js/messages-earth.js?v=202612100703">
+<link rel="modulepreload" href="./js/messages-footing.js?v=202612100703">
+<link rel="modulepreload" href="./js/messages-sheet.js?v=202612100703">
+<link rel="modulepreload" href="./js/messages-slope.js?v=202612100703">
+<link rel="modulepreload" href="./js/messages-wall.js?v=202612100703">
+<link rel="modulepreload" href="./js/messages.js?v=202612100703">
+<link rel="modulepreload" href="./js/model.js?v=202612100703">
+<link rel="modulepreload" href="./js/photo-task.js?v=202612100703">
+<link rel="modulepreload" href="./js/profiles.js?v=202612100703">
+<link rel="modulepreload" href="./js/retaining-wall.js?v=202612100703">
+<link rel="modulepreload" href="./js/self-check.js?v=202612100703">
+<link rel="modulepreload" href="./js/shared-lang.js?v=202612100703">
+<link rel="modulepreload" href="./js/sheet-pile.js?v=202612100703">
+<link rel="modulepreload" href="./js/slope-figure.js?v=202612100703">
+<link rel="modulepreload" href="./js/slope.js?v=202612100703">
+<link rel="modulepreload" href="./js/solution-footing.js?v=202612100703">
+<link rel="modulepreload" href="./js/solution-parts.js?v=202612100703">
+<link rel="modulepreload" href="./js/solution-sheet.js?v=202612100703">
+<link rel="modulepreload" href="./js/solution-sketch.js?v=202612100703">
+<link rel="modulepreload" href="./js/solution-slope.js?v=202612100703">
+<link rel="modulepreload" href="./js/solution-ui.js?v=202612100703">
+<link rel="modulepreload" href="./js/solution-wall.js?v=202612100703">
+<link rel="modulepreload" href="./js/solution.js?v=202612100703">
+<link rel="modulepreload" href="./js/suggest.js?v=202612100703">
+<link rel="modulepreload" href="./js/verdict.js?v=202612100703">
+<link rel="modulepreload" href="./js/wall-editor.js?v=202612100703">
+<link rel="modulepreload" href="./shared/dimension.js?v=202612100703">
+<link rel="modulepreload" href="./shared/export-image.js?v=202612100703">
+<link rel="modulepreload" href="./shared/flash.js?v=202612100703">
+<link rel="modulepreload" href="./shared/format.js?v=202612100703">
+<link rel="modulepreload" href="./shared/header.js?v=202612100703">
+<link rel="modulepreload" href="./shared/i18n-en.js?v=202612100703">
+<link rel="modulepreload" href="./shared/i18n.js?v=202612100703">
+<link rel="modulepreload" href="./shared/photo-import.js?v=202612100703">
+<link rel="modulepreload" href="./shared/sources.js?v=202612100703">
+<link rel="modulepreload" href="./shared/step-list.js?v=202612100703">
+<link rel="modulepreload" href="./shared/steps.js?v=202612100703">
+<link rel="modulepreload" href="./shared/sw-update.js?v=202612100703">
+<link rel="modulepreload" href="./shared/ui-prefs.js?v=202612100703">
 <!-- version:end -->
-<script type="module" src="js/app.js?v=202612092344"></script>
+<script type="module" src="js/app.js?v=202612100703"></script>
 </head>
 <body>
 <!-- Sprunglinks wie in den anderen Apps (erste Elemente der Seite, nur mit Tab sichtbar, shared/app.css .skip-link) -->
@@ -203,7 +207,7 @@
     </div>
   </div>
   <nav class="actions" aria-label="Datei und Ansicht" data-l10n-aria="navLabel">
-    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="recentPicker newButton shareButton saveMenu openButton printButton zoomControl langControl themeButton" title="Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema" data-l10n-title="menuTip"><span aria-hidden="true">☰</span> <span data-l10n="menu">Menü</span></button>
+    <button type="button" id="menuButton" class="hdr-menu-button" aria-expanded="false" aria-controls="recentPicker newButton shareButton saveMenu openButton photoButton printButton zoomControl langControl themeButton" title="Zuletzt, Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema" data-l10n-title="menuTip"><span aria-hidden="true">☰</span> <span data-l10n="menu">Menü</span></button>
     <label class="example-picker"><span data-l10n="example">Beispiel</span><select id="exampleSelect"></select></label>
     <label class="example-picker recent-picker" id="recentPicker" hidden title="Zuletzt bearbeitete Aufgaben (im Browser gespeichert)" data-l10n-title="recentTip"><span data-l10n="recent">Zuletzt</span><select id="recentSelect"></select></label>
     <button type="button" id="newButton" class="hdr-menu-item" data-l10n="new" title="Neu: leere Aufgabe beginnen – ↶ holt den bisherigen Stand zurück" data-l10n-title="newTip">Neu</button>
@@ -219,6 +223,7 @@
     </details>
     <button type="button" id="openButton" class="hdr-menu-item" data-l10n="open" title="Gespeicherte Datei öffnen (.json oder .erdinator)" data-l10n-title="openTip">Öffnen</button>
     <input type="file" id="fileInput" accept=".json,.erdinator,application/json" hidden>
+    <button type="button" id="photoButton" class="hdr-menu-item" data-l10n="photo" title="Aufgabe von einem Foto übernehmen (KI)" data-l10n-title="photoTip" hidden>Aus Foto</button>
     <button type="button" id="printButton" class="hdr-menu-item" title="Drucken oder als PDF speichern" data-l10n-title="printTip"><span data-l10n="print">Drucken</span><span class="hdr-wide"> / PDF</span></button>
     <!-- Breitbild (app.js initWide): nur ab 1400 px Breite sichtbar, immer mit Beschriftung wie in den anderen Apps;
          Titel je nach Zustand setzt applyWide -->
@@ -251,6 +256,18 @@
 
 <main class="layout">
   <aside class="inputs" id="inputs" aria-label="Eingabe" data-l10n-aria="inputs">
+    <!-- Foto-Import (shared/photo-import.js, js/photo-task.js): bleibt, bis er geschlossen oder eine andere Aufgabe geladen wird -->
+    <div id="importNotice" class="import-notice" role="status" hidden>
+      <button type="button" class="icon import-close" id="importClose" aria-label="Hinweis schliessen" title="Schliessen" data-l10n-aria="importClose" data-l10n-title="importCloseTip">✕</button>
+      <strong data-l10n="importTitle">Aus Foto übernommen – bitte prüfen</strong>
+      <p data-l10n="importText">Aufgabe, Schichten und Werte mit dem Blatt vergleichen und Fehler direkt in der Eingabe korrigieren. ↶ holt den vorherigen Stand zurück.</p>
+      <ul id="importNotes" hidden></ul>
+      <div id="importLost" class="import-lost" hidden>
+        <strong data-l10n="importLost">Nicht übernommen oder ergänzt</strong>
+        <ul id="importLostList"></ul>
+      </div>
+      <p id="importRemaining" class="import-remaining" hidden></p>
+    </div>
     <section class="card" id="taskCard">
       <div class="card-head">
         <h2 data-l10n="task">Aufgabe</h2>
@@ -383,6 +400,14 @@
           </details>
         </div>
       </div>
+      <div id="photoRef" class="photo-ref" hidden>
+        <div class="photo-ref-head">
+          <button type="button" class="photo-ref-toggle" id="photoRefToggle" aria-expanded="true" aria-controls="photoRefImg"><span data-l10n="photoRef">Originalfoto</span> <span aria-hidden="true">▾</span></button>
+          <span class="photo-ref-hint" data-l10n="photoRefHint">zum Vergleichen mit der Skizze · Klick aufs Bild vergrössert</span>
+          <button type="button" class="icon photo-ref-close" id="photoRefClose" aria-label="Foto ausblenden" title="Foto ausblenden" data-l10n-aria="photoRefClose" data-l10n-title="photoRefClose">✕</button>
+        </div>
+        <img id="photoRefImg" alt="Originalfoto der Aufgabe" data-l10n-alt="photoRefAlt">
+      </div>
       <div id="figure" class="figure-box gb-figure-box" role="img" aria-label="Skizze: Geländeschnitt mit Bodenschichten, Wand und Grundwasserspiegel" data-l10n-aria="figureAria"></div>
       <p class="gb-note" id="figureNote"></p>
       <!-- Meldungen unter der Skizze -->
@@ -476,6 +501,24 @@
   <p><a href="tests.html" id="testsLink" data-l10n="footerTests" data-l10n-title="footerTestsTip" title="Selbsttest: Rechenkern, Beispiele und Oberfläche nachgerechnet">Selbsttest</a> · <span data-l10n="footerKatex">Formeln mit</span> <a href="https://katex.org" rel="noopener">KaTeX</a> <span data-l10n="footerLicense">(MIT-Lizenz)</span> · <span data-l10n="footerStats">Anonyme Besucherstatistik mit Cloudflare Web Analytics, ohne Cookies</span></p>
 </footer>
 <div id="toast" class="toast" role="status" hidden></div>
+<dialog id="photoDialog" class="photo-dialog" aria-labelledby="photoTitle">
+  <h2 id="photoTitle" data-l10n="photoTitle">Aufgabe aus Foto</h2>
+  <p class="help" data-l10n="photoHelp">Foto der Grundbau-Aufgabe wählen, aufnehmen, hineinziehen oder einen Bildschirmausschnitt mit Strg+V einfügen. Die KI (Claude) erkennt die Aufgabe und überträgt Schichten, Masse und Lasten in die Eingabe; danach bitte alle Werte prüfen.</p>
+  <label class="photo-pick" id="photoPick">
+    <input type="file" id="photoInput" accept="image/*" class="visually-hidden">
+    <img id="photoPreview" alt="Gewähltes Foto" data-l10n-alt="photoPreviewAlt" hidden>
+    <span id="photoPickText" data-l10n="photoPick">Foto wählen, hineinziehen oder mit Strg+V einfügen …</span>
+  </label>
+  <label class="photo-hint"><span data-l10n="photoHint">Hinweis an die KI (optional)</span>
+    <input type="text" id="photoHint" maxlength="300" placeholder="z. B. nur Aufgabe 2, Bemessung nach SIA 267" data-l10n-placeholder="photoHintPlaceholder">
+  </label>
+  <div id="photoTurnstile" class="photo-turnstile"></div>
+  <p id="photoStatus" class="photo-status" role="status" hidden></p>
+  <div class="photo-actions">
+    <button type="button" id="photoCancel" data-l10n="photoCancel">Abbrechen</button>
+    <button type="button" id="photoRun" class="primary" data-l10n="photoRun" disabled>Auswerten</button>
+  </div>
+</dialog>
 <!-- Nur auf der Website: Cloudflare Web Analytics (anonyme Besucherstatistik ohne Cookies); den Offline-Speicher
      (sw.js) meldet js/app.js über shared/sw-update.js an, ebenfalls nur auf der Website -->
 <script>
