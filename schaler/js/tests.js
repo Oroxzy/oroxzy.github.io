@@ -10,7 +10,7 @@ import { solveBeam } from './beam.js';
 import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES, walerElement, elementTieRow } from './formwork.js';
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
 import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap, MAKER_WALERS, DOKA_WALER_ROWS, dokaWalerRows, layoutTies, evenTies, walerCross, walerByElement } from './catalog.js';
-import { defaultModel, normalizeModel, validate, toFile, fromFile, merge, syncCatalog, cloneModel } from './model.js';
+import { defaultModel, normalizeModel, validate, toFile, fromFile, toLink, fromLink, merge, syncCatalog, cloneModel } from './model.js';
 import { EXAMPLES, exampleModel } from './examples.js';
 import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
 import { pressureSolution, buoyancySolution } from './solution.js';
@@ -20,7 +20,7 @@ import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay
 import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN } from './trench.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { trenchSolution, trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
-import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure } from './trench-figure.js';
+import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure, trenchFrame } from './trench-figure.js';
 import { setSketchStyle as setTrenchStyle, sketchStyle as trenchStyleNow, SKETCH_STYLES as TRENCH_STYLES } from './sketch-style.js';
 import { setSketchStyle as setFwStyle, sketchStyle as fwStyleNow, SKETCH_STYLES as FW_STYLES } from './sketch-style.js';
 import { bucklingResistance } from '../shared/steel-buckling.js';
@@ -1028,6 +1028,13 @@ export function coreGroups() {
     let threw = false;
     try { fromFile('{"kind":"other"}'); } catch { threw = true; }
     check(threw, 'fremde Datei abgelehnt');
+    // Link kopieren: #m= mit der ganzen Eingabe, auch Umlaute und Graben
+    const ex = merge(defaultModel(), { mode: 'trench', title: 'Grabenwand Süd – Lage ä/ö/ü', name: 'Zoë' });
+    const code = toLink(ex);
+    check(/^[A-Za-z0-9_-]+$/.test(code) && JSON.stringify(fromLink(code)) === JSON.stringify(normalizeModel(ex)), 'Link: Kopieren und Öffnen ergeben dasselbe (Base64url, Umlaute)');
+    let badLink = false;
+    try { fromLink('kaputt!!'); } catch { badLink = true; }
+    check(badLink, 'Link ohne gültige Eingabe abgelehnt');
   }));
 
   // Skizzen des Schalungsdrucks im Stil der Wahl (sketch-style.js, figure.js): alle fünf Stile, Bauteile im Schnitt
@@ -1538,6 +1545,22 @@ function trenchGroups() {
     }
     setLanguage('de', { store: false });
     setTrenchStyle('hatch', { store: false });
+    // Schnitt und Wand stehen nebeneinander: gleiche Bildhöhe und gleicher Höhenmassstab, Lagen auf einer Linie
+    {
+      const vbH = (svg) => Number(/viewBox="0 0 [\d.]+ ([\d.]+)"/.exec(svg)[1]);
+      const levelY = (svg) => [...svg.matchAll(/class="sk-level"[^>]*?y1="([\d.]+)"|y1="([\d.]+)"[^>]*?class="sk-level"/g)].map((x) => Number(x[1] || x[2]));
+      let same = true;
+      for (const [, extra] of cases) {
+        const [m, r] = build(extra);
+        const fr = trenchFrame(m.trench);
+        const sec = trenchSectionFigure(m, r);
+        const wall = trenchWallFigure(m, r);
+        const ys = levelY(wall);
+        same = same && vbH(sec) === vbH(wall) && Math.abs(vbH(sec) - fr.H) < 0.2 && ys.length > 0
+          && r.wall.levels.every((lv) => ys.some((y) => Math.abs(y - (fr.yTop + lv.s * fr.k)) < 0.2));
+      }
+      check(same, `Schnitt und Wand nebeneinander: gleiche Bildhöhe, Lagen auf gleicher Höhe (${cases.length} Fälle)`);
+    }
     // Schnitt: Zahlen der Rechnung, Bodensignatur aus φ, Bauteile
     {
       const [m, r] = build({});

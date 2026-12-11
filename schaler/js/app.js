@@ -11,7 +11,7 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { toast } from '../shared/flash.js';
 import { initWide, refreshWideTexts } from './wide.js';
 import { loadSketchStyle, setSketchStyle, sketchStyle, SKETCH_STYLES } from './sketch-style.js';
-import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, MEDIA, topInput } from './model.js';
+import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, toLink, fromLink, MEDIA, topInput } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml, partsHtml } from './inputs.js';
 import { computeAll, summaryHtml, messages, sourcesHtml, partsResults } from './results.js';
@@ -33,7 +33,7 @@ export const UI_TEXTS = {
   subtitle: ['Schalungsdruck · Frischbeton, Flüssigkeit, Gurte, Anker, Auftrieb und Grabenspriessung mit Lösungsweg', 'Formwork pressure · fresh concrete, liquids, walers, ties, uplift and trench shoring with worked solution'],
   navLabel: ['Datei und Ansicht', 'File and view'],
   menu: ['Menü', 'Menu'],
-  menuTip: ['Neu, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', 'New, save, open, print, font size, language and colour scheme'],
+  menuTip: ['Neu, Link, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', 'New, link, save, open, print, font size, language and colour scheme'],
   example: ['Beispiel', 'Example'],
   new: ['Neu', 'New'],
   newTip: ['Neu: mit den Vorgabewerten beginnen – ↶ holt den bisherigen Stand zurück', 'New: start with the default values – ↶ brings the previous state back'],
@@ -41,6 +41,9 @@ export const UI_TEXTS = {
   undo: ['Rückgängig', 'Undo'],
   redoTip: ['Wiederholen (Strg+Y)', 'Redo (Ctrl+Y)'],
   redo: ['Wiederholen', 'Redo'],
+  share: ['Link kopieren', 'Copy link'],
+  shareShort: ['Link', 'Link'],
+  shareTip: ['Link mit der ganzen Eingabe in die Zwischenablage kopieren', 'Copy a link with all inputs to the clipboard'],
   save: ['Speichern', 'Save'],
   saveTip: ['Als Datei speichern (.json)', 'Save as file (.json)'],
   open: ['Öffnen', 'Open'],
@@ -435,6 +438,33 @@ function saveFile() {
   }, 1000);
 }
 
+// Link kopieren: nur in die Zwischenablage, nicht in die Adresszeile – sonst lädt F5 später diesen Stand und
+// überschreibt die inzwischen weitergeführte Arbeit
+async function copyShareLink() {
+  const url = `${location.origin}${location.pathname}#m=${toLink(state.model)}`;
+  try {
+    await navigator.clipboard.writeText(url);
+    toast(L('Link kopiert – er enthält die ganze Eingabe.', 'Link copied – it contains all inputs.'));
+  } catch {
+    window.prompt(L('Link zum Kopieren:', 'Link to copy:'), url);
+  }
+}
+
+// Eingabe aus einem Link (#m=) lesen und den Link gleich aus der Adresse nehmen (sonst lädt F5 ihn wieder)
+function linkedModel() {
+  const hash = location.hash.replace(/^#/, '');
+  if (!hash.startsWith('m=')) return null;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    return fromLink(hash.slice(2));
+  } catch {
+    toast(L('Der Link enthält keine gültige Eingabe.', 'The link does not contain valid inputs.'));
+    return null;
+  }
+}
+
+const LINK_OPENED = () => L('Link geöffnet – ↶ holt deinen bisherigen Stand zurück.', 'Link opened – ↶ brings your previous state back.');
+
 function openFile(file) {
   const reader = new FileReader();
   reader.onload = () => {
@@ -505,6 +535,15 @@ function start() {
     state.exampleId = EXAMPLES[0].id;
   }
   state.last = snapshot();
+  // Link in einem neuen Tab: der bisher gespeicherte Stand bleibt über ↶ erreichbar
+  const linked = linkedModel();
+  if (linked) {
+    state.undo.push(state.last);
+    state.model = linked;
+    state.exampleId = '';
+    state.last = snapshot();
+    store();
+  }
 
   onLanguageChange(() => applyLocalization());
   initHeader();
@@ -551,6 +590,7 @@ function start() {
   $('newButton').addEventListener('click', newModel);
   $('undoButton').addEventListener('click', undo);
   $('redoButton').addEventListener('click', redo);
+  $('shareButton').addEventListener('click', copyShareLink);
   $('saveButton').addEventListener('click', saveFile);
   $('openButton').addEventListener('click', () => $('fileInput').click());
   $('fileInput').addEventListener('change', (event) => {
@@ -579,8 +619,21 @@ function start() {
     if (!$('printDate').textContent) $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH');
   });
 
+  // Link im offenen Tab (Adresszeile, Lesezeichen): wie Öffnen einer Datei, ↶ holt den Stand davor zurück
+  window.addEventListener('hashchange', () => {
+    const m = linkedModel();
+    if (!m) return;
+    state.model = m;
+    state.exampleId = '';
+    state.raw = {};
+    renderAll();
+    commit();
+    toast(LINK_OPENED());
+  });
+
   applyLocalization();
   updateHistoryButtons();
+  if (linked) toast(LINK_OPENED(), 5000);
   document.documentElement.classList.remove('i18n-wait');
   initServiceWorker();
   // für den Selbsttest der Oberfläche

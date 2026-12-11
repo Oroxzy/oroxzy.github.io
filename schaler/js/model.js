@@ -199,6 +199,20 @@ export function fromFile(text) {
   return normalizeModel(data.model);
 }
 
+// Link mit der ganzen Eingabe (wie StatiCulator): #m= und dieselben Daten wie die Datei, als UTF-8 in Base64url
+export function toLink(model) {
+  const bytes = new TextEncoder().encode(JSON.stringify({ kind: FILE_KIND, version: FILE_VERSION, model }));
+  let bin = '';
+  bytes.forEach((b) => { bin += String.fromCharCode(b); });
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+export function fromLink(text) {
+  const b64 = String(text).replace(/-/g, '+').replace(/_/g, '/');
+  const bin = atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4));
+  return fromFile(new TextDecoder().decode(Uint8Array.from(bin, (c) => c.charCodeAt(0))));
+}
+
 // Prüfen: Liste von { path, text }. Leer = rechenbar.
 // Grenzen der Eingabe (Prüfrunde 11.12.): Wand höchstens 500 m lang, Stütze und Wanddicke höchstens 20 m, Höhe
 // höchstens 30 m; vorgegebene Abstände (Anker, Bock, Träger) mindestens 5 cm wie die berechneten

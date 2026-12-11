@@ -16,6 +16,15 @@ export { trenchFrontFigure } from './trench-figure-front.js';
 const RAD = Math.PI / 180;
 
 // ---------- Schnitt quer zum Graben ----------
+// Gemeinsamer Höhenmassstab von Schnitt und Wand (stehen nebeneinander): gleiche px je m, gleiche Lage des
+// Wandkopfs und gleiche Bildhöhe, damit Lagen, Gelände und Sohle in beiden Bildern auf einer Linie liegen
+export function trenchFrame(t) {
+  const D = t.top + t.h;
+  const k = Math.min(340 / D, 130);
+  const yTop = 62;
+  return { D, k, yTop, H: yTop + D * k + 84 };
+}
+
 export function trenchSectionFigure(model, r) {
   const t = model.trench;
   const K = trenchKit('ts');
@@ -23,10 +32,8 @@ export function trenchSectionFigure(model, r) {
   const U = unitsOf(r);
   const G = memberGeo(t);
   const kind = soilKindOf(t);
-  const D = t.top + t.h;
-  const k = Math.min(340 / D, 130);
+  const { D, k, yTop } = trenchFrame(t);
   const mm = (v, lo, hi) => clamp((v / 1000) * k * 2.1, lo, hi);
-  const yTop = 62;
   const Y = (s) => yTop + s * k; // s ab Wandkopf
   const y0 = Y(t.top);
   const yS = Y(D);
@@ -250,9 +257,9 @@ export function trenchWallFigure(model, r) {
   const U = unitsOf(r);
   const K = trenchKit('tw');
   const { pal, lw, T } = K;
-  const Hpx = 320;
-  const k = Hpx / w.L;
-  const top = 52;
+  const frame = trenchFrame(t); // wie der Schnitt daneben (w.L = t.top + t.h)
+  const k = frame.k;
+  const top = frame.yTop;
   const Y = (s) => top + s * k;
   const HALF = 60;
   const GAP = 96;
@@ -266,7 +273,7 @@ export function trenchWallFigure(model, r) {
     { key: 'M', title: L(`Moment M, ${U.M}`, `Moment M, ${U.M}`), pts: sm.map((q) => ({ s: q.s, v: -q.M })), kind: 'moment', cls: 'sk-moment', sign: -1 },
   ];
   const W = X0 + panels.length * (2 * HALF + GAP) - GAP + 58;
-  const H = top + Hpx + 34;
+  const H = frame.H;
   let s = '';
   let over = '';
   const placed = [];
