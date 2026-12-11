@@ -107,6 +107,36 @@ export const EXAMPLES = [
       },
     },
   },
+  {
+    id: 'trench-sheets',
+    title: 'Grabenspriessung: Kanaldielen, zwei Lagen',
+    titleEn: 'Trench shoring: trench sheets, two levels',
+    model: {
+      mode: 'trench',
+      trench: {
+        wall: 'sheet', h: 4.2, top: 0.1, width: 1.8, gamma: 20, kMode: 'phi', phi: 32, p: 15, levels: [0.8, 2.8], foot: 'free',
+        sheet: { family: 'KD', profile: 'KD 600-6', grade: 'S355' },
+        waler: { family: 'HEB', profile: 'HEB 120', count: 1, a: 2.0, n: 3, cL: 0, cR: 0 },
+        strut: { family: 'ROR', profile: 'ROR 159x4', alpha: 0, lk: null, buckling: true },
+        grade: 'S355', gammaF: 1.5, gammaM: 1.05,
+      },
+    },
+  },
+  {
+    id: 'trench-soldier',
+    title: 'Grabenspriessung: Rühlwand, Fuss eingespannt',
+    titleEn: 'Trench shoring: soldier pile wall, fixed toe',
+    model: {
+      mode: 'trench',
+      trench: {
+        wall: 'soldier', h: 5.0, top: 0.3, width: 2.4, gamma: 19, kMode: 'phi', phi: 30, p: 10, levels: [0.6, 2.9], foot: 'fixed',
+        post: { family: 'HEB', profile: 'HEB 140', spacing: 2.0 },
+        waler: { family: 'HEB', profile: 'HEB 220', count: 1, a: 4.0, n: 2, cL: 0, cR: 0 },
+        strut: { family: 'ROR', profile: 'ROR 168.3x6.3', alpha: 0, lk: null, buckling: true },
+        grade: 'S355', gammaF: 1.5, gammaM: 1.05,
+      },
+    },
+  },
 ];
 
 export const exampleById = (id) => EXAMPLES.find((e) => e.id === id) || null;

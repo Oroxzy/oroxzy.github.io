@@ -8,6 +8,7 @@ import { DIN_CLASS_IDS } from './pressure.js';
 import { gurtName } from './formwork.js';
 import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, stackText, usesPanel, MAKER_WALERS, WALER_MAKERS, makerWalerNames, isDokaWaler, dokaWalerRows, walerByElement } from './catalog.js';
 import { consistencyName } from './solution.js';
+import { trenchCards } from './trench-inputs.js';
 
 const num = (path, label, sym, unit, extra = {}) => ({ type: 'num', path, label, sym, unit, ...extra });
 const sel = (path, label, options, extra = {}) => ({ type: 'select', path, label, options, ...extra });
@@ -114,6 +115,8 @@ export function cardSpecs() {
         num('buoyancy.holder.F', L('Tragkraft je Halterung', 'Capacity per holder'), 'F<sub>zul</sub>', 'kN', { show: (m) => m.buoyancy.holder.on }),
       ],
     },
+    // Grabenspriessung (trench-inputs.js)
+    ...trenchCards(),
   ];
 }
 
@@ -170,6 +173,7 @@ export function cardsHtml(model, raw = {}) {
     let body = fields(c.fields);
     if (c.extra === 'gurts' && model.system.gurtMode !== 'auto' && !usesPanel(model)) body += gurtsHtml(model, raw);
     if (c.extra === 'items') body += itemsHtml(model, raw);
+    if (typeof c.extra === 'function') body += c.extra(model, raw);
     if (c.after) body += fields(c.after);
     return `<section class="card sch-card" id="${c.id}"><div class="card-head"><h2>${escapeHtml(typeof c.title === 'function' ? c.title(model) : c.title)}</h2></div>${c.help ? `<p class="help">${escapeHtml(typeof c.help === 'function' ? c.help(model) : c.help)}</p>` : ''}<div class="sch-fields">${body}</div></section>`;
   }).join('');

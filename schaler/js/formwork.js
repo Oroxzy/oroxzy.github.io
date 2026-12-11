@@ -122,7 +122,8 @@ export function computeFormwork(model) {
   // Rahmenschalung: Höhe und Ankerlagen aus den Elementen des Herstellers
   const panelData = usesPanel(model) ? PANELS[model.system.panel.type] : null;
   const stack = panelData ? panelStack(panelData, model.system.panel.stack, H) : null;
-  const top = stack ? stack.h : Math.max(H, p.top || H);
+  // H_S nur aus dem sichtbaren Feld (Frischbeton, Trägerschalung); Flüssigkeit: H ist die Schalungshöhe
+  const top = stack ? stack.h : Math.max(H, (p.method !== 'liquid' && p.top) || H);
   const out = { H, top, warnings: [] };
   const needsRate = p.method === 'din' || p.method === 'es';
   if (needsRate) {
@@ -493,6 +494,22 @@ export function memberChecks(fw, m, sys) {
       waler.M = (qdW * span * span) / 8;
       waler.V = (1.25 * qdW * span) / 2;
       waler.w = (5 * qk * span ** 4) / (384 * waler.EI);
+      // Kragarm am Wandende: Randabstand c der äussersten Anker- bzw. Bockstelle (bis a − s/2, also mehr als a/2
+      // möglich); grösserer Wert gilt (Prüfrunde 11.12.: vorher nur das Feld l = a)
+      const row = fw.ties ? (fw.ties.column ? null : fw.tieRow) : fw.braceRow;
+      const c = row && Number.isFinite(row.r) ? row.r : 0;
+      if (c > 0) {
+        waler.c = c;
+        waler.Mc = (qdW * c * c) / 2;
+        waler.Vc = qdW * c;
+        waler.wc = (qk * c ** 4) / (8 * waler.EI);
+        waler.cantM = waler.Mc > waler.M + 1e-12;
+        waler.cantV = waler.Vc > waler.V + 1e-12;
+        waler.cantW = waler.wc > waler.w + 1e-15;
+        waler.M = Math.max(waler.M, waler.Mc);
+        waler.V = Math.max(waler.V, waler.Vc);
+        waler.w = Math.max(waler.w, waler.wc);
+      }
     }
     waler.fyd = wl.fyk / wl.gammaM;
     waler.tauRd = waler.fyd / Math.sqrt(3);

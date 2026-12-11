@@ -1,6 +1,7 @@
 // Schaler – Datenmodell: Vorgaben, Zusammenführen, Prüfen der Eingaben, Speichern als JSON (ohne DOM).
 import { L } from './i18n.js';
 import { DIN_CLASSES, ES_CONSISTENCY } from './pressure.js';
+import { defaultTrench, normalizeTrench, validateTrench } from './trench.js';
 import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel, MAKER_WALERS, isDokaWaler, dokaWalerRows, walerCross, walerByElement } from './catalog.js';
 
 export const FILE_KIND = 'schaler';
@@ -55,6 +56,7 @@ export function defaultModel() {
       items: [{ kind: 'pipe', name: '', n: 1, l: 1.0, D: 0.16, b: 0.3, h: 0.3, V: 0.1, g: 3.0, gUnit: 'kg' }],
       holder: { on: false, F: 1.0 },
     },
+    trench: defaultTrench(),
   };
 }
 
@@ -99,7 +101,8 @@ export function normalizeModel(src) {
     if (['t', 'fm', 'fv', 'E'].some((k) => srcSheet[k] !== undefined && srcSheet[k] !== ref[k])) m.members.sheet.type = 'custom';
   }
   syncCatalog(m);
-  if (!['pressure', 'buoyancy'].includes(m.mode)) m.mode = 'pressure';
+  if (!['pressure', 'buoyancy', 'trench'].includes(m.mode)) m.mode = 'pressure';
+  normalizeTrench(m.trench);
   if (typeof m.pressure.top !== 'number' || !Number.isFinite(m.pressure.top)) m.pressure.top = null;
   if (!['manual', 'auto'].includes(m.system.gurtMode)) m.system.gurtMode = 'manual';
   if (!['inclined', 'vertical'].includes(m.system.brace.anchorMode)) m.system.brace.anchorMode = 'inclined';
@@ -197,10 +200,24 @@ export function fromFile(text) {
 }
 
 // Prüfen: Liste von { path, text }. Leer = rechenbar.
+// Grenzen der Eingabe (Prüfrunde 11.12.): Wand höchstens 500 m lang, Stütze und Wanddicke höchstens 20 m, Höhe
+// höchstens 30 m; vorgegebene Abstände (Anker, Bock, Träger) mindestens 5 cm wie die berechneten
+export const WALL_MAX = 500;
+export const COLUMN_MAX = 20;
+export const H_MAX = 30;
+export const MIN_GIVEN = 0.05;
+
+// Schalungshöhe H_S aus der Eingabe, nur wenn das Feld sichtbar ist (Frischbeton mit Trägerschalung); sonst null
+export const topInput = (m) => (m.pressure.method !== 'liquid' && !usesPanel(m) && m.pressure.top !== null ? m.pressure.top : null);
+
 export function validate(model) {
   const issues = [];
   const need = (ok, path, de, en) => { if (!ok) issues.push({ path, text: L(de, en) }); };
   const pos = (v) => Number.isFinite(v) && v > 0;
+  if (model.mode === 'trench') {
+    validateTrench(model.trench, need);
+    return issues;
+  }
   if (model.mode === 'buoyancy') {
     const b = model.buoyancy;
     need(pos(b.gamma), 'buoyancy.gamma', 'Wichte des Mediums > 0 eingeben', 'Enter a unit weight > 0');
@@ -220,12 +237,15 @@ export function validate(model) {
     return issues;
   }
   const p = model.pressure;
-  need(pos(p.H), 'pressure.H', 'Höhe > 0 eingeben', 'Enter a height > 0');
-  const top = p.top === null ? p.H : p.top;
-  if (p.top !== null) need(Number.isFinite(p.top) && p.top >= p.H - 1e-9, 'pressure.top', 'Schalungshöhe mindestens so gross wie die Betonierhöhe', 'Formwork height at least the pour height');
+  need(pos(p.H) && p.H <= H_MAX, 'pressure.H', `Höhe > 0 und höchstens ${H_MAX} m eingeben`, `Enter a height > 0 and at most ${H_MAX} m`);
+  // Schalungshöhe H_S nur, wo das Feld sichtbar ist (nicht bei Flüssigkeit, dort ist H die Schalungshöhe, und nicht
+  // bei Rahmenschalung, dort bestimmen die Elemente die Höhe); ein verdeckter alter Wert zählt nicht (Prüfrunde 11.12.)
+  const topShown = topInput(model);
+  const top = topShown === null ? p.H : topShown;
+  if (topShown !== null) need(Number.isFinite(p.top) && p.top >= p.H - 1e-9 && p.top <= H_MAX, 'pressure.top', `Schalungshöhe mindestens so gross wie die Betonierhöhe und höchstens ${H_MAX} m`, `Formwork height at least the pour height and at most ${H_MAX} m`);
   if (p.method === 'liquid') {
     need(pos(p.liquid.gamma), 'pressure.liquid.gamma', 'Wichte > 0 eingeben', 'Enter a unit weight > 0');
-    need(pos(p.liquid.level) && p.liquid.level <= top + 1e-9, 'pressure.liquid.level', 'Füllhöhe > 0 und höchstens die Schalungshöhe', 'Fill height > 0 and at most the formwork height');
+    need(pos(p.liquid.level) && p.liquid.level <= p.H + 1e-9, 'pressure.liquid.level', 'Füllhöhe > 0 und höchstens die Schalungshöhe', 'Fill height > 0 and at most the formwork height');
   } else {
     need(pos(p.gamma), 'pressure.gamma', 'Wichte > 0 eingeben', 'Enter a unit weight > 0');
   }
@@ -246,10 +266,11 @@ export function validate(model) {
   }
   if (p.method === 'es') need(Number.isFinite(p.es.temp), 'pressure.es.temp', 'Betontemperatur eingeben', 'Enter the concrete temperature');
   // Grundriss: Länge der Schalung (Ansicht, Anker- und Bockstellen)
-  if (p.plan.kind === 'column') { need(pos(p.plan.a), 'pressure.plan.a', 'Seite a > 0 eingeben', 'Enter side a > 0'); need(pos(p.plan.b), 'pressure.plan.b', 'Seite b > 0 eingeben', 'Enter side b > 0'); }
+  // Obergrenzen: Die Ansicht legt jede Anker-, Bock- und Trägerstelle an; riesige Werte brachten die App zum Absturz
+  if (p.plan.kind === 'column') { need(pos(p.plan.a) && p.plan.a <= COLUMN_MAX, 'pressure.plan.a', `Seite a > 0 und höchstens ${COLUMN_MAX} m eingeben`, `Enter side a > 0 and at most ${COLUMN_MAX} m`); need(pos(p.plan.b) && p.plan.b <= COLUMN_MAX, 'pressure.plan.b', `Seite b > 0 und höchstens ${COLUMN_MAX} m eingeben`, `Enter side b > 0 and at most ${COLUMN_MAX} m`); }
   else {
-    need(pos(p.plan.L), 'pressure.plan.L', 'Länge > 0 eingeben', 'Enter a length > 0');
-    need(pos(p.plan.d), 'pressure.plan.d', 'Dicke > 0 eingeben', 'Enter a thickness > 0');
+    need(pos(p.plan.L) && p.plan.L <= WALL_MAX, 'pressure.plan.L', `Länge > 0 und höchstens ${WALL_MAX} m eingeben`, `Enter a length > 0 and at most ${WALL_MAX} m`);
+    need(pos(p.plan.d) && p.plan.d <= COLUMN_MAX, 'pressure.plan.d', `Dicke > 0 und höchstens ${COLUMN_MAX} m eingeben`, `Enter a thickness > 0 and at most ${COLUMN_MAX} m`);
   }
   const s = model.system;
   const panel = usesPanel(model);
@@ -285,7 +306,7 @@ export function validate(model) {
   }
   if (s.kind === 'double' || s.kind === 'back') {
     if (s.tie.type === 'custom') need(pos(s.tie.F), 'system.tie.F', 'Tragkraft > 0 eingeben', 'Enter a capacity > 0');
-    if (s.tie.spacingMode === 'given' && !walerByElement(model)) need(pos(s.tie.spacing), 'system.tie.spacing', 'Ankerabstand > 0 eingeben', 'Enter a tie spacing > 0');
+    if (s.tie.spacingMode === 'given' && !walerByElement(model) && !panel) need(Number.isFinite(s.tie.spacing) && s.tie.spacing >= MIN_GIVEN - 1e-9, 'system.tie.spacing', 'Ankerabstand mindestens 0.05 m eingeben', 'Enter a tie spacing of at least 0.05 m');
   } else {
     const frame = BRACE_FRAMES[s.brace.frame];
     if (frame && pos(p.H)) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax} m Betonierhöhe`, `According to the manufacturer this frame is for pour heights up to H = ${frame.Hmax} m`);
@@ -296,7 +317,7 @@ export function validate(model) {
     if (s.brace.anchor === 'custom') need(pos(s.brace.anchorF), 'system.brace.anchorF', 'Tragkraft des Ankers > 0 eingeben', 'Enter an anchor capacity > 0');
     else need(Number.isInteger(s.brace.count) && s.brace.count >= 1 && s.brace.count <= 8, 'system.brace.count', 'Anzahl Anker: ganze Zahl von 1 bis 8', 'Number of anchors: whole number from 1 to 8');
     if (s.brace.anchorMode === 'inclined') need(Number.isFinite(s.brace.anchorAngle) && s.brace.anchorAngle >= 20 && s.brace.anchorAngle <= 70, 'system.brace.anchorAngle', 'Ankerwinkel zwischen 20° und 70° eingeben', 'Enter an anchor angle between 20° and 70°');
-    if (s.brace.spacingMode === 'given') need(pos(s.brace.spacing), 'system.brace.spacing', 'Abstand > 0 eingeben', 'Enter a spacing > 0');
+    if (s.brace.spacingMode === 'given') need(Number.isFinite(s.brace.spacing) && s.brace.spacing >= MIN_GIVEN - 1e-9, 'system.brace.spacing', 'Abstand mindestens 0.05 m eingeben', 'Enter a spacing of at least 0.05 m');
   }
   // Schalungsteile (unter der Skizze): immer nachgewiesen
   const m = model.members;
@@ -304,13 +325,13 @@ export function validate(model) {
     need(pos(m.gammaF), 'members.gammaF', 'Teilsicherheitsbeiwert > 0 eingeben', 'Enter a partial factor > 0');
     // Schalhaut aus dem Katalog: Werte aus der Unterlage (Schub fehlt dort teils: nicht nachgewiesen)
     if (m.sheet.type === 'custom') for (const key of ['t', 'fm', 'fv', 'E']) need(pos(m.sheet[key]), `members.sheet.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
-    need(pos(m.beam.spacing), 'members.beam.spacing', 'Trägerabstand > 0 eingeben', 'Enter a beam spacing > 0');
+    need(Number.isFinite(m.beam.spacing) && m.beam.spacing >= MIN_GIVEN - 1e-9, 'members.beam.spacing', 'Trägerabstand mindestens 0.05 m eingeben', 'Enter a beam spacing of at least 0.05 m');
     if (m.beam.type === 'timber') for (const key of ['b', 'h', 'fm', 'fv', 'E']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
     if (m.beam.type === 'custom') for (const key of ['MRd', 'VRd', 'EI']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
     const wl = m.waler;
     const doka = isDokaWaler(wl.profile);
     need(doka || !!walerCross(wl.profile, wl.count), 'members.waler.profile', 'Profil aus der Liste wählen', 'Choose a section from the list');
-    if (!MAKER_WALERS[wl.profile]) need(Number.isInteger(wl.count) && wl.count >= 1, 'members.waler.count', 'Anzahl: ganze Zahl ≥ 1', 'Count: whole number ≥ 1');
+    if (!MAKER_WALERS[wl.profile]) need(Number.isInteger(wl.count) && wl.count >= 1 && wl.count <= 4, 'members.waler.count', 'Anzahl: ganze Zahl von 1 bis 4', 'Count: whole number from 1 to 4');
     if (!doka) {
       need(pos(wl.fyk), 'members.waler.fyk', 'Streckgrenze > 0 eingeben', 'Enter a yield strength > 0');
       need(pos(wl.gammaM), 'members.waler.gammaM', 'Teilsicherheitsbeiwert > 0 eingeben', 'Enter a partial factor > 0');

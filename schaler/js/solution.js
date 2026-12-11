@@ -1,6 +1,6 @@
 // Schaler – Lösungsweg (HTML mit KaTeX über shared/steps.js). Titel und Texte kommen schon übersetzt (L), die
 // gemeinsamen Bausteine schlagen sie nur nach.
-import { step, eq, res, note as noteRaw, given as givenRaw, underlined, unit, proofLine, why } from '../shared/steps.js';
+import { step, eq, res, note as noteRaw, given as givenRaw, underlined, unit, proofLine, why, relation, approxMark, roundingNote } from '../shared/steps.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 import './shared-lang.js';
@@ -10,6 +10,10 @@ import { nm, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, re
 import { G_ACC } from './buoyancy.js';
 
 const f = (v, d = 2) => fixed(v, d);
+// Zahl als Glied einer Summe oder eines Produkts: negativ in Klammern („+ (−1.74)“ statt „+ -1.74“)
+const fp = (v, d = 2) => (fixed(v, d).startsWith('-') ? `(${fixed(v, d)})` : fixed(v, d));
+// Zeit mit vier gültigen Ziffern (T_b kann sehr klein sein: 0.05783 h statt 0.058 h)
+const sig4 = (v) => fixed(v, Math.min(6, Math.max(3, 3 - Math.floor(Math.log10(Math.abs(v) || 1)))));
 
 // Indizes im Fliesstext: „t_E“, „F_zul“, „f_m,d“ → t<sub>E</sub> … (nur in Texten der App, nicht in Namen)
 export const subs = (html) => String(html).replace(/([A-Za-zσγτλΣ])_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)?)/g, '$1<sub>$2</sub>');
@@ -37,6 +41,7 @@ export const methodName = (id) => L(...(METHOD_NAMES[id] || [id, id]));
 // ---------- Schalungsdruck ----------
 
 export function pressureSolution(model, r, { explain = false } = {}) {
+  const approx = approxMark();
   const parts = [];
   let n = 0;
   const add = (title, hint, body) => parts.push(step(++n, title, hint, body));
@@ -57,8 +62,8 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       ? eq(`A = a \\cdot b = ${f(plan.a)} \\cdot ${f(plan.b)} = ${f(plan.A, 4)}${u('m^2')}`)
       : eq(`A = L \\cdot d = ${f(plan.L)} \\cdot ${f(plan.d)} = ${f(plan.A, 3)}${u('m^2')}`);
     body += eq(`V_b = A \\cdot H = ${f(plan.A, plan.kind === 'column' ? 4 : 3)} \\cdot ${f(r.H)} = ${f(r.rate.V, 3)}${u('m^3')}`);
-    body += eq(`T_b = \\dfrac{V_b}{Q_b} = \\dfrac{${f(r.rate.V, 3)}}{${f(r.rate.Q)}} = ${f(r.rate.T, 3)}${u('h')}`);
-    body += res(`v = \\dfrac{H}{T_b} = \\dfrac{${f(r.H)}}{${f(r.rate.T, 3)}} = ${underlined(`${f(r.rate.v)}${u('m/h')}`)}`);
+    body += eq(`T_b = \\dfrac{V_b}{Q_b} = \\dfrac{${f(r.rate.V, 3)}}{${f(r.rate.Q)}} ${relation(Number(f(r.rate.V, 3)) / Number(f(r.rate.Q)), sig4(r.rate.T))} ${sig4(r.rate.T)}${u('h')}`);
+    body += res(`v = \\dfrac{H}{T_b} = \\dfrac{${f(r.H)}}{${sig4(r.rate.T)}} ${relation(Number(f(r.H)) / Number(sig4(r.rate.T)), f(r.rate.v))} ${underlined(`${f(r.rate.v)}${u('m/h')}`)}`);
     add(L('Steiggeschwindigkeit', 'Rate of rise'), L('Betonmenge, Betonierdauer, v = H/T', 'Concrete volume, placing time, v = H/T'), body);
   }
 
@@ -183,17 +188,17 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       const [A, B] = R;
       const parts2 = r.resultants.parts;
       const terms = parts2.map((pt, i) => `F_{${i + 1}} \\cdot (${f(pt.y, 3)} - ${f(A.s)})`).join(' + ');
-      const nums = parts2.map((pt) => `${f(pt.F)} \\cdot ${f(pt.y - A.s, 3)}`).join(' + ');
+      const nums = parts2.map((pt) => `${f(pt.F)} \\cdot ${fp(pt.y - A.s, 3)}`).join(' + ');
       body += eq(`\\Sigma M_{A} = 0:\\quad ${B.name} \\cdot (${f(B.s)} - ${f(A.s)}) = ${terms}`);
       body += eq(`${B.name} = \\dfrac{${nums}}{${f(B.s - A.s, 3)}} = ${f(B.R)}${u('kN/m')}`);
-      body += eq(`\\Sigma H = 0:\\quad ${A.name} = F - ${B.name} = ${f(r.resultants.F)} - ${f(B.R)} = ${f(A.R)}${u('kN/m')}`);
+      body += eq(`\\Sigma H = 0:\\quad ${A.name} = F - ${B.name} = ${f(r.resultants.F)} - ${fp(B.R)} = ${f(A.R)}${u('kN/m')}`);
       body += res(`${A.name} = ${underlined(`${f(A.R)}${u('kN/m')}`)},\\qquad ${B.name} = ${underlined(`${f(B.R)}${u('kN/m')}`)}`);
     } else {
       body += r.panel
         ? note(L(`Mit ${R.length} Ankerlagen wirkt der Rahmen des Elements wie ein Durchlaufträger über die Anker (vereinfacht: Biegesteifigkeit konstant, Druckbild als Last, Weggrössenverfahren).`, `With ${R.length} tie levels the panel frame acts like a continuous beam over the ties (simplified: constant bending stiffness, pressure diagram as load, stiffness method).`))
         : note(L(`Mit ${R.length} Gurten ist der senkrechte Träger ein Durchlaufträger (statisch unbestimmt). Die Lagerkräfte kommen aus dem Weggrössenverfahren (Biegesteifigkeit konstant, Druckbild als Last).`, `With ${R.length} walers the vertical beam is a continuous beam (statically indeterminate). The reactions come from the stiffness method (constant bending stiffness, pressure diagram as load).`));
       body += res(R.map((x) => `${x.name} = ${underlined(`${f(x.R)}${u('kN/m')}`)}`).join(',\\qquad '));
-      body += eq(`\\Sigma R = ${R.map((x) => f(x.R)).join(' + ')} = ${f(R.reduce((s, x) => s + x.R, 0))}${u('kN/m')} = F`);
+      body += eq(`\\Sigma R = ${R.map((x) => fp(x.R)).join(' + ')} = ${f(R.reduce((s, x) => s + x.R, 0))}${u('kN/m')} = F`);
     }
     if (r.panel) body += note(L('Gelagert nur an den Ankerlagen, unten ohne Auflager: Das liegt auf der sicheren Seite. Die Typenstatik des Herstellers darf günstiger rechnen und geht vor.', 'Supported only at the tie levels, no support at the bottom: this is on the safe side. The manufacturer’s type calculation may be more favourable and takes precedence.'));
     if (r.Rmin < -1e-9) body += r.panel && R.filter((x) => x.R < -1e-9).every((x) => x.s > r.H - 1e-9)
@@ -226,12 +231,12 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       if (cat && cat.fmk) {
         // Bemessungswerte aus den charakteristischen Werten der Unterlage
         body += eq(`f_{m,d} = \\dfrac{k_{mod} \\cdot f_{m,k}}{\\gamma_M} = \\dfrac{${f(SHEET_KMOD, 1)} \\cdot ${f(cat.fmk, 1)}}{${f(SHEET_GAMMA_M, 1)}} = ${f(cat.fm)}${u('N/mm^2')}${cat.fvk ? `,\\qquad f_{v,d} = \\dfrac{${f(SHEET_KMOD, 1)} \\cdot ${f(cat.fvk, 1)}}{${f(SHEET_GAMMA_M, 1)}} = ${f(cat.fv)}${u('N/mm^2')}` : ''}`);
-        if (cat.EI) body += eq(`E = \\dfrac{EI}{t^3/12} = \\dfrac{${f(cat.EI, 1)}}{${f(cat.t / 1000, 3)}^3/12} = ${f(cat.E, 0)}${u('N/mm^2')}`);
+        if (cat.EI) body += eq(`E = \\dfrac{EI}{t^3/12} = \\dfrac{${f(cat.EI, 1)}}{${f(cat.t / 1000, 3)}^3/12} \\cdot 10^{-3} = ${f(cat.E, 0)}${u('N/mm^2')}`);
       }
       body += eq(`q_d = \\gamma_F \\cdot \\sigma_{\\max} = ${f(m.gammaF)} \\cdot ${f(m.sigma)} = ${f(s.qd)}${u('kN/m^2')}`);
-      body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = \\dfrac{${f(s.qd)} \\cdot ${f(s.l)}^2}{8} = ${f(s.M, 3)}${u('kNm/m')},\\qquad \\sigma_m = \\dfrac{M_d}{W} = \\dfrac{${f(s.M, 3)}}{${f(s.W * 1e6, 2)} \\cdot 10^{-6}} = ${f(s.sigmaM)}${u('N/mm^2')}`);
-      body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(s.V, 3)}${u('kN/m')},\\qquad \\tau = 1.5 \\cdot \\dfrac{V_d}{A} = 1.5 \\cdot \\dfrac{${f(s.V, 3)}}{${f(s.A, 3)}} = ${f(s.tau, 3)}${u('N/mm^2')}`);
-      body += eq(`w = \\dfrac{5 \\cdot \\sigma_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(m.sigma)} \\cdot ${f(s.l)}^4}{384 \\cdot ${f(s.EI, 3)}} = ${f(s.w * 1000)}${u('mm')}`);
+      body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = \\dfrac{${f(s.qd)} \\cdot ${f(s.l)}^2}{8} = ${f(s.M, 3)}${u('kNm/m')},\\qquad \\sigma_m = \\dfrac{M_d}{W} = \\dfrac{${f(s.M, 3)}}{${f(s.W * 1e6, 2)} \\cdot 10^{-6}} \\cdot 10^{-3} = ${f(s.sigmaM)}${u('N/mm^2')}`);
+      body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(s.V, 3)}${u('kN/m')},\\qquad \\tau = 1.5 \\cdot \\dfrac{V_d}{A} = 1.5 \\cdot \\dfrac{${f(s.V, 3)}}{${f(s.A, 3)}} \\cdot 10^{-3} = ${f(s.tau, 3)}${u('N/mm^2')}`);
+      body += eq(`w = \\dfrac{5 \\cdot \\sigma_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(m.sigma)} \\cdot ${f(s.l)}^4}{384 \\cdot ${f(s.EI, 3)}} \\cdot 10^3 = ${f(s.w * 1000)}${u('mm')}`);
       body += proofLine({ label: L('Biegung', 'Bending'), num: s.sigmaM, den: mm.sheet.fm, numName: '\\sigma_m', denName: 'f_{m,d}', digits: 2 });
       if (s.etaV !== null) body += proofLine({ label: L('Schub', 'Shear'), num: s.tau, den: mm.sheet.fv, numName: '\\tau', denName: 'f_{v,d}', digits: 3 });
       else body += note(L('Schub: Die freie Unterlage des Herstellers nennt keine Schubfestigkeit – hier nicht nachgewiesen (bei Bedarf eigene Werte eingeben).', 'Shear: the manufacturer’s free document gives no shear strength – not checked here (enter own values if needed).'));
@@ -279,7 +284,8 @@ export function pressureSolution(model, r, { explain = false } = {}) {
         const head = mk ? `${w.profile} (${w.n} × ${w.prof.name}; W, I ${L('nach', 'per')} ${src})` : `${w.n} × ${w.profile}`;
         body += given(`${head}: I = ${f(w.I, 0)} cm⁴, W = ${f(w.W, 1)} cm³, S = ${f(w.S, 1)} cm³, t = ${f(w.t, 1)} mm; f_y,d = ${f(mm.waler.fyk, 0)}/${f(mm.waler.gammaM, 2)} = ${f(w.fyd, 1)} N/mm²${w.element ? '' : `; ${spanName} l = ${f(w.l)} m`}`);
         if (w.element) {
-          const uw = w.lastGoverns ? w.last.unit : w.unit;
+          // je Grösse der massgebende Riegel (Standard oder Ausgleich), wie in der Rechnung (Prüfrunde 11.12.)
+          const uw = w.last ? { M: Math.max(w.unit.M, w.last.unit.M), V: Math.max(w.unit.V, w.last.unit.V), w: Math.max(w.unit.w, w.last.unit.w) } : w.unit;
           const fields = w.xs.slice(1).map((x, i) => f(x - w.xs[i]));
           body += given(L(`Riegel je Element: ℓ = ${f(w.len)} m, ${w.ties} Anker, Kragarm c = ${f(w.c)} m${fields.length ? `, Feld${fields.length > 1 ? 'er' : ''} ${fields.join(' / ')} m` : ''}. Stabrechnung mit q = 1 kN/m (Durchlaufträger über die Anker): \\hat M, \\hat V, \\hat w je kN/m.`, `Waler per panel: ℓ = ${f(w.len)} m, ${w.ties} ties, cantilever c = ${f(w.c)} m${fields.length ? `, span${fields.length > 1 ? 's' : ''} ${fields.join(' / ')} m` : ''}. Beam analysis with q = 1 kN/m (continuous over the ties): \\hat M, \\hat V, \\hat w per kN/m.`));
           if (w.last) body += given(lastTxt(w.last) + (w.lastGoverns ? L(' – massgebend (grösseres Moment).', ' – governs (larger moment).') : L(' – kleineres Moment als der Standardriegel.', ' – smaller moment than the standard waler.')));
@@ -290,10 +296,15 @@ export function pressureSolution(model, r, { explain = false } = {}) {
           body += eq(`w = R_{\\max} \\cdot \\hat w = ${f(w.qk)} \\cdot ${f(uw.w * 1000, 4)}${u('mm/(kN/m)')} = ${f(w.w * 1000)}${u('mm')}`);
         } else {
           body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
-          body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
-          body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
+          const cM = w.cantM ? `\\dfrac{q_d \\cdot c^2}{2} = ${f(w.qd)} \\cdot \\dfrac{${f(w.c, 3)}^2}{2}` : `\\dfrac{q_d \\cdot l^2}{8}`;
+          const cV = w.cantV ? `q_d \\cdot c = ${f(w.qd)} \\cdot ${f(w.c, 3)}` : `1.25 \\cdot \\dfrac{q_d \\cdot l}{2}`;
+          if (w.c > 0) body += given(L(`Kragarm am Wandende: Randabstand der äussersten ${r.ties ? 'Anker' : 'Stützböcke'} c = ${f(w.c, 3)} m. ${w.cantM || w.cantV || w.cantW ? 'Er ist massgebend, wo c steht.' : 'Er ist nicht massgebend (c ≤ l/2).'}`, `Cantilever at the wall end: edge distance of the outermost ${r.ties ? 'ties' : 'brace frames'} c = ${f(w.c, 3)} m. ${w.cantM || w.cantV || w.cantW ? 'It governs where c appears.' : 'It does not govern (c ≤ l/2).'}`));
+          body += eq(`M_d = ${cM} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
+          body += eq(`V_d = ${cV} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
           body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
-          body += eq(`w = \\dfrac{5 \\cdot R_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(w.qk)} \\cdot ${f(w.l)}^4}{384 \\cdot ${f(w.EI, 1)}} = ${f(w.w * 1000)}${u('mm')}`);
+          body += w.cantW
+            ? eq(`w = \\dfrac{R_{\\max} \\cdot c^4}{8 \\cdot E I} = \\dfrac{${f(w.qk)} \\cdot ${f(w.c, 3)}^4}{8 \\cdot ${f(w.EI, 1)}} \\cdot 10^3 = ${f(w.w * 1000)}${u('mm')}`)
+            : eq(`w = \\dfrac{5 \\cdot R_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(w.qk)} \\cdot ${f(w.l)}^4}{384 \\cdot ${f(w.EI, 1)}} \\cdot 10^3 = ${f(w.w * 1000)}${u('mm')}`);
         }
         body += proofLine({ label: L('Biegung', 'Bending'), num: w.sigma, den: w.fyd, numName: '\\sigma', denName: 'f_{y,d}', digits: 1 });
         body += proofLine({ label: L('Schub', 'Shear'), num: w.tau, den: w.tauRd, numName: '\\tau', denName: 'f_{y,d}/\\sqrt{3}', digits: 1 });
@@ -355,7 +366,8 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       if (lyRows.length) {
         const gl = tie.lying.governing;
         body += given(L(`Ankerlage${lyRows.length > 1 ? 'n' : ''} ${lyRows.map((x) => x.name).join(', ')} im liegenden Element: zwei Anker je Element der Länge ℓ = ${f(r.lyingRow.len)} m, Einflussbreite a_L = ℓ/2 = ${f(tie.lying.a)} m`, `Tie level${lyRows.length > 1 ? 's' : ''} ${lyRows.map((x) => x.name).join(', ')} in the lying panel: two ties per panel of length ℓ = ${f(r.lyingRow.len)} m, tributary width a_L = ℓ/2 = ${f(tie.lying.a)} m`));
-        body += eq(`a_{L,erf} = \\dfrac{F_{zul}}{${gl.name}} = \\dfrac{${f(tie.F, 1)}}{${f(gl.R)}} = ${f(tie.lying.aReq, 3)}${u('m')}`);
+        if (gl.R > 0) body += eq(`a_{L,erf} = \\dfrac{F_{zul}}{${gl.name}} = \\dfrac{${f(tie.F, 1)}}{${f(gl.R)}} = ${f(tie.lying.aReq, 3)}${u('m')}`);
+        else body += note(L(`Lage ${gl.name} erhält keine Druckkraft (${gl.name} = ${f(gl.R)} kN/m, z. B. über dem Beton): kein Abstand nötig.`, `Level ${gl.name} receives no pressure (${gl.name} = ${f(gl.R)} kN/m, e.g. above the concrete): no spacing needed.`));
       }
       for (const row of tie.rows) {
         body += proofLine({ label: r.panel ? L(`Ankerlage ${row.name}`, `Tie level ${row.name}`) : L(`Anker ${row.name}`, `Tie ${row.name}`), num: row.Z, den: tie.F, numName: `${row.name} \\cdot ${lyRows.includes(row) ? 'a_L' : 'a'}`, denName: 'F_{zul}' });
@@ -425,7 +437,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       body += eq(`F_{zul} = n_A \\cdot \\min(N;\\ F_{\\text{${L('Stab', 'rod')}}}) = ${b.count} \\cdot ${f(c.F, 1)} = ${f(b.anchorF, 1)}${u('kN')}`);
     } else body += given(L(`Tragkraft der Verankerung je Bock F_zul = ${f(b.anchorF, 1)} kN (eingegeben)`, `Anchorage capacity per frame F_perm = ${f(b.anchorF, 1)} kN (entered)`));
     const R = r.reactions;
-    body += eq(`M = \\Sigma R_i \\cdot y_i = ${R.map((x) => `${f(x.R)} \\cdot ${f(x.s)}`).join(' + ')} = ${f(b.M)}${u('kNm/m')}`);
+    body += eq(`M = \\Sigma R_i \\cdot y_i = ${R.map((x) => `${fp(x.R)} \\cdot ${f(x.s)}`).join(' + ')} = ${f(b.M)}${u('kNm/m')}`);
     body += eq(`S_h = \\dfrac{M}{h_d} = \\dfrac{${f(b.M)}}{${f(b.hd)}} = ${f(b.Sh)}${u('kN/m')}`);
     body += eq(`S = S_h \\cdot \\dfrac{\\sqrt{b^2 + h_d^2}}{b} = ${f(b.Sh)} \\cdot \\dfrac{${f(b.len, 3)}}{${f(b.b)}} = ${f(b.S)}${u('kN/m')}`);
     body += eq(`Z = \\dfrac{M}{b} = \\dfrac{${f(b.M)}}{${f(b.b)}} = ${f(b.Z)}${u('kN/m')},\\qquad H = \\Sigma R_i = ${f(b.H)}${u('kN/m')}`);
@@ -473,7 +485,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       add(L('Nachweis Ebenheit', 'Check flatness'), L('Summe der Durchbiegungen', 'Sum of deflections'), body);
     }
   }
-  return parts.join('');
+  return roundingNote(approx) + parts.join('');
 }
 
 // Stellen über die Länge L verteilen (formwork.js spreadPoints): Rechnung für den Lösungsweg
@@ -488,7 +500,9 @@ function spreadBody(row, sym, rows, what) {
     const how = row.step === 0.05 ? L('s auf 5 cm abgerundet.', 's rounded down to 5 cm.') : row.step === 0.01 ? L('s auf 1 cm abgerundet: Mit 5 cm würde der Rand zu breit.', 's rounded down to 1 cm: with 5 cm the edge would get too wide.') : L('s genau L/n: Abgerundet würde der Rand zu breit.', 's exactly L/n: rounded down, the edge would get too wide.');
     body += eq(`s = \\dfrac{L}{n} = \\dfrac{${f(Lw)}}{${row.n}} = ${f(Lw / row.n, 3)} \\;\\rightarrow\\; s = ${fm(row.s)}${u('m')}`);
     body += note(how);
-    body += eq(`r = \\dfrac{L - (n - 1) \\cdot s}{2} = \\dfrac{${f(Lw)} - ${row.n - 1} \\cdot ${fm(row.s)}}{2} = ${fm(row.r)}${u('m')}`);
+    body += row.step === 0
+      ? eq(`r = \\dfrac{L - (n - 1) \\cdot s}{2} = \\dfrac{L}{2n} = \\dfrac{${f(Lw)}}{2 \\cdot ${row.n}} = ${fm(row.r)}${u('m')}`)
+      : eq(`r = \\dfrac{L - (n - 1) \\cdot s}{2} = \\dfrac{${f(Lw)} - ${row.n - 1} \\cdot ${fm(row.s)}}{2} = ${fm(row.r)}${u('m')}`);
     body += eq(`\\text{${L('Einflussbreite am Rand', 'tributary width at the edge')}:}\\quad r + \\dfrac{s}{2} = ${fm(row.edge)}${u('m')} \\le ${sym} = ${f(row.amax)}${u('m')}\\;\\checkmark`);
   }
   body += res(rows > 1 ? `${row.n} \\cdot ${rows} = ${underlined(`${row.n * rows}`)}\\;\\text{${what}}` : `${underlined(`${row.n}`)}\\;\\text{${what}}`);
@@ -500,6 +514,7 @@ function spreadBody(row, sym, rows, what) {
 
 export function buoyancySolution(model, r) {
   const b = model.buoyancy;
+  const approx = approxMark();
   const parts = [];
   let n = 0;
   const add = (title, hint, body) => parts.push(step(++n, title, hint, body));
@@ -548,10 +563,10 @@ export function buoyancySolution(model, r) {
     let body = '';
     body += given(L(`Tragkraft je Halterung F_zul = ${f(h.F)} kN`, `Capacity per holder F_perm = ${f(h.F)} kN`));
     body += eq(`n_{erf} = \\dfrac{F_{res}}{F_{zul}} = \\dfrac{${f(r.res, 3)}}{${f(h.F)}} = ${f(r.res / h.F)} \\rightarrow ${h.count}`);
-    if (h.e) body += res(`e = \\dfrac{F_{zul}}{F_{res}/l} = \\dfrac{${f(h.F)}}{${f(h.perM, 3)}} = ${underlined(`${f(h.e)}${u('m')}`)}`);
+    if (h.e) body += res(`e = \\dfrac{F_{zul}}{F_{res}/l} = \\dfrac{${f(h.F)}}{${sig4(h.perM)}} ${relation(Number(f(h.F)) / Number(sig4(h.perM)), f(h.e))} ${underlined(`${f(h.e)}${u('m')}`)}`);
     add(L('Halterungen', 'Holders'), L('Anzahl und Abstand', 'Number and spacing'), body);
   }
-  return parts.join('');
+  return roundingNote(approx) + parts.join('');
 }
 
 // „Warum?“-Box zum Verfahren (nur im Erklärmodus sichtbar)

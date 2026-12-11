@@ -6,6 +6,8 @@ import { L } from './i18n.js';
 import { validate } from './model.js';
 import { computeFormwork, TIES } from './formwork.js';
 import { computeBuoyancy } from './buoyancy.js';
+import { computeTrench } from './trench.js';
+import { trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
 import { methodName } from './solution.js';
 import { catalogSourcesHtml, nm, stackText } from './catalog.js';
 
@@ -15,6 +17,10 @@ export function computeAll(model) {
   const issues = validate(model);
   if (issues.length) return { issues };
   if (model.mode === 'buoyancy') return { issues, buoy: computeBuoyancy(model.buoyancy) };
+  if (model.mode === 'trench') {
+    const trench = computeTrench(model.trench);
+    return trench.ok ? { issues, trench } : { issues: [{ path: 'trench.levels', text: L('Die Wand ist nicht stabil gelagert: Lagen und Fuss prüfen.', 'The wall is not supported in a stable way: check the levels and the toe.') }] };
+  }
   const fw = computeFormwork(model);
   if (fw.tooClose) {
     const d = fw.tooClose.design;
@@ -30,6 +36,7 @@ export function computeAll(model) {
 const chip = (name, value, sub = '') => `<div class="chip"><span class="chip-name">${name}</span><strong>${value}</strong>${sub ? `<span>${sub}</span>` : ''}</div>`;
 
 export function summaryHtml(model, all) {
+  if (all.trench) return trenchSummaryHtml(model, all.trench);
   if (all.buoy) {
     const r = all.buoy;
     let s = '<div class="sol-summary">';
@@ -155,6 +162,7 @@ const fm = (v) => (Math.abs(v * 100 - Math.round(v * 100)) < 1e-6 ? f(v, 2) : f(
 // Hinweise zum Gültigkeitsbereich: [{ kind: 'warn' | 'note', text }]
 export function messages(model, all) {
   const out = [];
+  if (all.trench) return trenchMessages(model, all.trench);
   if (!all.fw) return out;
   for (const w of all.fw.warnings) {
     const v = (x, d = 2) => f(x, d);
@@ -225,6 +233,7 @@ export function sourcesHtml() {
     L('Schräge Verankerung des Stützbocks (Anker unter 45° in der Bodenplatte, Ankerzugkraft F_A = √(H² + V²), Umlenkkraft U = 2·F_A·sin(β/2) mit β = α − 45°): <em>Stützbock STB – Belastungstabellen</em>, Vorbemerkungen, MEVA: <a href="https://kenobi.meva.net/de-ch/wp-content/uploads/sites/29/2022/05/STB-Belastungstabelle-dt.pdf" rel="noopener">meva.net</a>',
       'Inclined anchorage of the brace frame (anchor at 45° in the base slab, anchor force F_A = √(H² + V²), deviation force U = 2·F_A·sin(β/2) with β = α − 45°): <em>Stützbock STB – Belastungstabellen</em>, preliminary notes, MEVA: <a href="https://kenobi.meva.net/de-ch/wp-content/uploads/sites/29/2022/05/STB-Belastungstabelle-dt.pdf" rel="noopener">meva.net</a>'),
   ];
+  items.push(...trenchSourceItems());
   const cat = catalogSourcesHtml();
   return `<ol class="sch-sources">${items.map((x) => `<li>${x}</li>`).join('')}</ol><h3 class="sch-sub">${escapeHtml(L('Herstellerkatalog (Ankerstäbe, Schalungsplatten, Träger, Rahmenschalungen, Stützböcke, Dübel)', 'Manufacturer catalogue (tie rods, formwork sheets, beams, panel formwork, brace frames, anchors)'))}</h3><ul class="sch-sources">${cat.map((x) => `<li>${x}</li>`).join('')}</ul><p class="help">${escapeHtml(L('Werte der Hersteller: zulässige Lasten bzw. Richtwerte wie in den Unterlagen; Bemessungswerte der Träger = 1.5 × zulässig, der Schalungsplatten f_d = 0.9 · f_k / 1.3 (wie Doka, Formwork sheets S. 6). Die Unterlagen und die Typenstatik des Herstellers gehen immer vor.', 'Manufacturer values: permissible loads or recommended values as in the documents; design values of the beams = 1.5 × permissible, of the formwork sheets f_d = 0.9 · f_k / 1.3 (as Doka, Formwork sheets p. 6). The manufacturer’s documents and type calculations always take precedence.'))}</p><p class="help">${escapeHtml(L('Alle Beispiele haben eigene Zahlen. Werte aus Normen und Herstellerunterlagen vor Gebrauch selbst prüfen.', 'All examples use their own numbers. Check values from standards and manufacturer documents before use.'))}</p>`;
 }

@@ -9,6 +9,9 @@
 //   V(s) = Σ R_i (s_i < s) − ∫₀ˢ q dt,   M(s) = Σ R_i·(s − s_i) − ∫₀ˢ q(t)·(s − t) dt
 // Vorzeichen: Last q in Richtung +w (vom Beton weg), Lagerkräfte R positiv entgegen der Last. M > 0: Feldmoment,
 // M < 0: Stützmoment (auch an den Kragarmen).
+// Dazu (Grabenspriessung, trench.js): Einzellasten points [{ s, P }] wie q in Richtung +w und eine Einspannung am
+// Ende s = L (fixedEnd, dort ein Lager). Das Gleichgewicht vom freien oberen Ende her bleibt gültig, weil das
+// Einspannmoment erst am Ende angreift; M(L) ist dann das Einspannmoment.
 
 const EPS = 1e-9;
 
@@ -72,21 +75,24 @@ function solveLinear(A, b) {
   return x;
 }
 
-// beam: { length, supports: [s], load: [{ s, q }], EI (kNm², für w; ohne: 1), maxElement, reactionsOnly }
+// beam: { length, supports: [s], load: [{ s, q }], points: [{ s, P }], fixedEnd, EI (kNm², für w; ohne: 1), maxElement,
+//         reactionsOnly }
 // reactionsOnly: nur die Lagerkräfte (für die automatische Gurtlage; mit maxElement = length genügen die Knoten an
 // Enden, Stützen und Knicken der Last – die Knotenwerte sind exakt)
 // Liefert { ok, error, reactions: [{ s, R }], F, nodes: [{ s, w }], samples: [{ s, V, M }], Mmax, Mmin, Vmax, wmax }
-export function solveBeam({ length, supports, load, EI = 1, maxElement = null, reactionsOnly = false }) {
+export function solveBeam({ length, supports, load, points = [], fixedEnd = false, EI = 1, maxElement = null, reactionsOnly = false }) {
   const L = length;
   if (!(L > 0)) return { ok: false, error: 'length' };
   const sup = [...supports].sort((a, b) => a - b);
-  if (sup.length < 2) return { ok: false, error: 'supports' };
+  if (fixedEnd && !sup.some((s) => Math.abs(s - L) < 1e-6)) sup.push(L);
+  if (sup.length < (fixedEnd ? 1 : 2)) return { ok: false, error: 'supports' };
+  const pts = points.filter((p) => p.s >= -EPS && p.s <= L + EPS && p.P);
   if (sup.some((s) => s < -EPS || s > L + EPS)) return { ok: false, error: 'outside' };
   for (let i = 1; i < sup.length; i++) if (sup[i] - sup[i - 1] < 1e-6) return { ok: false, error: 'duplicate' };
   const segs = segmentsOf(load);
 
   // Knoten: Enden, Stützen, Knicke der Last; dazwischen fein unterteilt (für die Biegelinie)
-  const keys = [0, L, ...sup, ...load.map((p) => p.s).filter((s) => s > EPS && s < L - EPS)].sort((a, b) => a - b);
+  const keys = [0, L, ...sup, ...[...load, ...pts].map((p) => p.s).filter((s) => s > EPS && s < L - EPS)].sort((a, b) => a - b);
   const base = keys.filter((s, i) => i === 0 || s - keys[i - 1] > 1e-7);
   const hMax = maxElement || L / 120;
   const xs = [];
@@ -125,7 +131,9 @@ export function solveBeam({ length, supports, load, EI = 1, maxElement = null, r
     for (let i = 1; i < nn; i++) if (Math.abs(xs[i] - s) < Math.abs(xs[best] - s)) best = i;
     return best;
   };
+  for (const p of pts) F[2 * nodeOf(p.s)] += p.P;
   const fixed = new Set(sup.map((s) => 2 * nodeOf(s)));
+  if (fixedEnd) fixed.add(nd - 1);
   const free = [];
   for (let d = 0; d < nd; d++) if (!fixed.has(d)) free.push(d);
   const A = free.map((r) => free.map((c) => K[r][c]));
@@ -141,13 +149,17 @@ export function solveBeam({ length, supports, load, EI = 1, maxElement = null, r
     return { s, R: -(ku - F[d]) };
   });
   if (reactionsOnly) return { ok: true, reactions };
-  const total = loadIntegrals(segs, L + 1).Q;
+  const total = loadIntegrals(segs, L + 1).Q + pts.reduce((sum, p) => sum + p.P, 0);
 
   // Schnittgrössen aus dem Gleichgewicht
   const at = (s, side = 'right') => {
     const { Q, Mq } = loadIntegrals(segs, s);
     let V = -Q;
     let M = -Mq;
+    for (const p of pts) {
+      if (p.s < s - EPS || (side === 'right' && Math.abs(p.s - s) <= EPS)) V -= p.P;
+      if (p.s < s - EPS) M -= p.P * (s - p.s);
+    }
     for (const r of reactions) {
       if (r.s < s - EPS || (side === 'right' && Math.abs(r.s - s) <= EPS)) V += r.R;
       if (r.s < s - EPS) M += r.R * (s - r.s);
@@ -157,7 +169,7 @@ export function solveBeam({ length, supports, load, EI = 1, maxElement = null, r
   const samples = [];
   for (let i = 0; i < nn; i++) {
     const s = xs[i];
-    const isSup = reactions.some((r) => Math.abs(r.s - s) <= 1e-7);
+    const isSup = reactions.some((r) => Math.abs(r.s - s) <= 1e-7) || pts.some((p) => Math.abs(p.s - s) <= 1e-7);
     if (isSup) samples.push({ s, ...at(s, 'left') });
     samples.push({ s, ...at(s, 'right') });
   }

@@ -17,6 +17,13 @@ import { pressureSolution, buoyancySolution } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
 import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN, WIDE_KEY, SPLIT_KEY } from './wide.js';
+import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN } from './trench.js';
+import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
+import { trenchSolution, trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
+import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure } from './trench-figure.js';
+import { bucklingResistance } from '../shared/steel-buckling.js';
+import { fixed } from '../shared/format.js';
+import { profileRecord } from '../shared/steel-sections.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const fmt = (v) => (Number.isFinite(v) ? Number(v.toPrecision(6)) : String(v));
@@ -1029,12 +1036,12 @@ export function coreGroups() {
         const all = computeAll(m);
         check(all.issues.length === 0, `${ex.id} (${lang}): ohne Eingabefehler`);
         if (all.issues.length) continue;
-        const sol = all.buoy ? buoyancySolution(m, all.buoy) : pressureSolution(m, all.fw);
-        const figs = all.buoy ? [buoyancyFigure(m, all.buoy)] : [pressureFigure(m, all.fw), beamFigure(m, all.fw), frontFigure(m, all.fw)];
+        const sol = all.trench ? trenchSolution(m, all.trench, { explain: true }) : all.buoy ? buoyancySolution(m, all.buoy) : pressureSolution(m, all.fw);
+        const figs = all.trench ? [trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench), trenchWalerFigure(m, all.trench)] : all.buoy ? [buoyancyFigure(m, all.buoy)] : [pressureFigure(m, all.fw), beamFigure(m, all.fw), frontFigure(m, all.fw)];
         const fig = figs.join('');
         check(figs.every((x) => /^<svg[\s\S]*<\/svg>$/.test(x)), `${ex.id} (${lang}): Schnitt${all.buoy ? '' : ' und Ansicht'} als SVG`);
-        check(figs.every((x) => /sk-hatched/.test(x) && /<pattern id="sk[sfbp]-/.test(x)), `${ex.id} (${lang}): Stil „Schraffur“ mit Mustern`);
-        if (!all.buoy) {
+        check(figs.every((x) => /sk-hatched/.test(x) && /<pattern id="sk[sfbptwl]-/.test(x)), `${ex.id} (${lang}): Stil „Schraffur“ mit Mustern`);
+        if (all.fw) {
           const front = frontFigure(m, all.fw);
           const ties = (front.match(/class="sk-tie"/g) || []).length;
           const posts = (front.match(/class="sk-post"/g) || []).length;
@@ -1086,6 +1093,296 @@ export function coreGroups() {
     check(/Kapitel_2-4\.pdf/.test(src) && /Aufgabe_4-1\.pdf/.test(src) && /dywidag/i.test(src) && /digibib/.test(src), 'Quellen: Leseprobe, Musterlösung, DYWIDAG, Ertingshausen');
   }));
 
+  groups.push(group('Prüfrunde 11.12.: Eingabe, Gurt-Kragarm, Lösungsweg', (check, eqv) => {
+    const D = (fn) => { const m = normalizeModel(defaultModel()); fn(m); return m; };
+    const f2 = (v) => fixed(v, 2);
+    const f3 = (v) => fixed(v, 3);
+    const paths = (m) => validate(m).map((x) => x.path);
+    // verdeckte Schalungshöhe zählt nicht
+    check(paths(D((m) => { m.pressure.top = 3.45; m.pressure.method = 'liquid'; m.pressure.H = 3.0; m.pressure.liquid.level = 3.3; })).includes('pressure.liquid.level'), 'Flüssigkeit: Füllhöhe über H ist ein Fehler, auch mit altem H_S = 3.45');
+    check(!paths(D((m) => { m.pressure.top = 3.45; m.pressure.method = 'liquid'; m.pressure.H = 4.0; m.pressure.liquid.level = 3.0; })).includes('pressure.top'), 'Flüssigkeit: kein Fehler auf dem verdeckten Feld H_S');
+    const pl = D((m) => { m.system.form = 'panel'; syncCatalog(m, 'system.form'); m.pressure.top = 3.45; m.pressure.method = 'liquid'; m.pressure.H = 2.65; m.pressure.liquid.level = 3.25; });
+    check(paths(pl).includes('pressure.liquid.level'), 'Rahmenschalung: Füllhöhe über H ist ein Fehler');
+    const pd = D((m) => { m.system.form = 'panel'; syncCatalog(m, 'system.form'); m.pressure.top = 3.45; m.pressure.H = 2.65; });
+    const fwp = computeFormwork(pd);
+    check(fwp.top === fwp.panel.stack.h, `Rahmenschalung: Höhe aus den Elementen (${fwp.top} m), nicht aus H_S`);
+    const tl = D((m) => { m.pressure.method = 'liquid'; m.pressure.top = 3.45; m.pressure.H = 3.0; m.pressure.liquid.level = 2.5; });
+    eqv(computeFormwork(tl).top, 3.0, 'Flüssigkeit: Schalungshöhe = H');
+    // Grenzen statt Absturz
+    for (const [path, fn] of [['pressure.plan.L', (m) => { m.pressure.plan.L = 1e9; }], ['pressure.plan.d', (m) => { m.pressure.plan.d = 1e9; }], ['pressure.H', (m) => { m.pressure.H = 1e9; }], ['members.beam.spacing', (m) => { m.members.beam.spacing = 1e-6; }], ['members.waler.count', (m) => { m.members.waler.count = 1e9; }], ['system.tie.spacing', (m) => { m.system.tie.spacingMode = 'given'; m.system.tie.spacing = 0.01; }]]) {
+      check(paths(D(fn)).includes(path), `${path} ausserhalb der Grenzen: Eingabefehler`);
+    }
+    const br = D((m) => { m.system.kind = 'single'; syncCatalog(m, 'system.kind'); m.system.brace.spacingMode = 'given'; m.system.brace.spacing = 0.01; });
+    check(paths(br).includes('system.brace.spacing'), 'Bockabstand unter 5 cm: Fehler am Abstandsfeld');
+    const col = D((m) => { m.pressure.plan.kind = 'column'; m.pressure.plan.a = 1e9; m.pressure.plan.b = 0.5; });
+    check(paths(col).includes('pressure.plan.a'), 'Stützenseite riesig: Eingabefehler');
+    check(paths(D((m) => { m.pressure.plan.L = 500; })).length === 0, 'Wand 500 m: zulässig');
+    // Gurt: Kragarm am Wandende
+    const ca = D((m) => { m.pressure.plan.L = 12.8; m.system.tie.spacingMode = 'given'; m.system.tie.spacing = 1.4; });
+    const fc = computeFormwork(ca);
+    const wc = fc.members.waler;
+    eqv(wc.c, fc.tieRow.r, 'Kragarm c = Randabstand der Ankerreihe');
+    check(Math.abs(wc.c - 0.775) < 1e-9 && wc.cantM, `L = 12.80 m, a ≤ 1.40 m: c = ${wc.c} m > l/2, Kragarm massgebend`);
+    eqv(wc.M, (wc.qd * wc.c ** 2) / 2, 'M_d = q_d · c² / 2');
+    check(wc.M >= (wc.qd * wc.l ** 2) / 8 - 1e-9 && wc.V >= (1.25 * wc.qd * wc.l) / 2 - 1e-9, 'Kragarm nie kleiner als das Feld');
+    const solc = pressureSolution(ca, fc);
+    check(solc.includes('c^2}{2}') && solc.includes(f3(wc.c)), 'Lösungsweg zeigt den Kragarm');
+    // Gurt je Element: Faktoren des massgebenden Riegels je Grösse
+    const el = D((m) => { m.pressure.plan.L = 4.9; m.members.waler.mode = 'element'; m.members.waler.length = 2.0; m.members.waler.ties = 2; m.members.waler.edge = 0.4; });
+    const fe = computeFormwork(el);
+    const we = fe.members.waler;
+    const sole = pressureSolution(el, fe);
+    for (const [k, d] of [['M', 4], ['V', 4]]) {
+      const u = Math.max(we.unit[k], we.last ? we.last.unit[k] : 0);
+      check(sole.includes(`\\hat ${k} = ${f2(we.qd)} \\cdot ${u.toFixed(d)}`), `Gurt je Element: \\hat ${k} = ${u.toFixed(d)} (massgebender Riegel)`);
+    }
+    // Vorzeichen, Einheiten-Faktoren, liegende Ankerlage über dem Beton
+    let bad = 0;
+    for (const ex of EXAMPLES.filter((e) => !e.id.startsWith('trench') && !e.id.startsWith('buoy'))) {
+      const m = exampleModel(ex, false);
+      const all = computeAll(m);
+      const sol = pressureSolution(m, all.fw);
+      if (/[+\-] -\d|\\cdot -\d/.test(sol)) bad++;
+    }
+    check(bad === 0, 'Beispiele: negative Zahlen in Summen und Produkten in Klammern');
+    const ly = D((m) => { m.system.form = 'panel'; m.system.panel.type = 'doka-framax'; syncCatalog(m, 'system.form'); m.system.panel.stack = '2.70+L0.90'; m.pressure.H = 2.75; });
+    const fl = computeFormwork(ly);
+    const soll = pressureSolution(ly, fl);
+    check(fl.ties.lying && fl.ties.lying.governing.R < 0 && !/a_\{L,erf\}/.test(soll) && /erhält keine Druckkraft|receives no pressure/.test(soll), 'Liegende Ankerlage ohne Druck: Hinweis statt a_L,erf = 90/−1.23');
+    const solw = pressureSolution(normalizeModel(defaultModel()), computeFormwork(normalizeModel(defaultModel())));
+    check(/\\cdot 10\^\{-6\}\} \\cdot 10\^\{-3\}/.test(solw) && /\\cdot 10\^3 = /.test(solw), 'Einheiten: σ_m mit · 10⁻³, w mit · 10³');
+  }));
+  groups.push(...trenchGroups());
+  return groups;
+}
+
+// ---------- Grabenspriessung (trench.js) – eigene Zahlen, Kontrollen gegen geschlossene Formeln ----------
+
+function trenchGroups() {
+  const groups = [];
+  const T = (extra = {}) => {
+    const t = defaultTrench();
+    for (const [k, v] of Object.entries(extra)) t[k] = v && typeof v === 'object' && !Array.isArray(v) ? { ...t[k], ...v } : v;
+    normalizeTrench(t);
+    return t;
+  };
+  const issuesOf = (t) => {
+    const out = [];
+    validateTrench(t, (ok, path) => { if (!ok) out.push(path); });
+    return out;
+  };
+
+  groups.push(group('Graben: Erddruck nach Lehmann', (check, eqv) => {
+    eqv(kahOf(30), 1 / 3, 'K_ah(30°) = 1/3');
+    eqv(kahOf(32), Math.tan((29 * Math.PI) / 180) ** 2, 'K_ah(32°) = tan²(29°)');
+    check(LEHMANN.soil === 0.65 && LEHMANN.load === 1.3, 'Beiwerte 0.65 (Boden) und 1.3 (Auflast)');
+    const e = lehmann({ gamma: 20, h: 4.2, p: 15, Kah: 0.3 });
+    eqv(e.e1, 0.65 * 20 * 4.2 * 0.3, 'Bodenanteil 0.65 · γ · h · K_ah');
+    eqv(e.e2, 1.3 * 15 * 0.3, 'Auflastanteil 1.3 · p · K_ah');
+    eqv(e.eah, 16.38 + 5.85, 'e_ah = 22.23 kN/m²');
+    // Rechteck: Fläche = 1.3-fache klassische Resultierende (ohne Auflast)
+    eqv(e.e1 * 4.2, 1.3 * 0.5 * 20 * 4.2 ** 2 * 0.3, 'Bodenanteil · h = 1.3 · ½ · γ · h² · K_ah');
+    const r = computeTrench(T({ kMode: 'k', kah: 0.3 }));
+    eqv(r.eah, 22.23, 'Rechnung nimmt K_ah direkt');
+    const s = computeTrench(T({ wall: 'soldier', kMode: 'k', kah: 0.3, foot: 'fixed', post: { spacing: 2.5 } }));
+    eqv(s.q, 22.23 * 2.5, 'Rühlwand: q = e_ah · b_T');
+  }));
+
+  groups.push(group('Graben: Wand als Durchlaufträger', (check, eqv) => {
+    const q = (r) => r.q;
+    // beam.js: Einzellasten und eingespanntes Ende
+    const pc = solveBeam({ length: 1, supports: [0], load: [{ s: 0, q: 1 }, { s: 1, q: 1 }], fixedEnd: true });
+    eqv(pc.reactions[0].R, 0.375, 'solveBeam fixedEnd: R_A = 3/8 · q · l');
+    eqv(pc.reactions[1].R, 0.625, 'solveBeam fixedEnd: R_B = 5/8 · q · l');
+    const pp = solveBeam({ length: 2, supports: [0, 2], load: [], points: [{ s: 1, P: 1 }] });
+    eqv(Math.max(...pp.samples.map((x) => Math.abs(x.M))), 0.5, 'solveBeam Einzellast in Feldmitte: M = P · l / 4');
+    eqv(pp.reactions[0].R + pp.reactions[1].R, 1, 'solveBeam Einzellast: Σ R = P');
+    // Einfeldträger: Lagen am Kopf und an der Sohle, Fuss frei
+    const a = computeTrench(T({ h: 4, top: 0, levels: [0, 4], kMode: 'k', kah: 0.3, p: 10, gamma: 20 }));
+    eqv(a.wall.levels[0].R, q(a) * 2, 'Einfeldträger: R_A = q · h / 2');
+    eqv(a.wall.M, q(a) * 16 / 8, 'Einfeldträger: M = q · h² / 8');
+    // Kragarm unten: Lage am Kopf und eine in der Mitte (Fuss frei)
+    const b = computeTrench(T({ h: 4, top: 0, levels: [0, 2], kMode: 'k', kah: 0.3, p: 10, gamma: 20 }));
+    eqv(b.wall.levels[0].R + b.wall.levels[1].R, q(b) * 4, 'Gleichgewicht: Σ R = q · h');
+    eqv(b.wall.levels[0].R, 0, 'Kragarm so lang wie das Feld: R_A = 0', 1e-6);
+    eqv(b.wall.M, q(b) * 4 / 2, 'Kragmoment q · l² / 2');
+    // Fuss eingespannt: Kragarm oben gestützt, unten eingespannt
+    const c = computeTrench(T({ wall: 'soldier', h: 4, top: 0, levels: [0], foot: 'fixed', kMode: 'k', kah: 0.3, p: 10, gamma: 20 }));
+    eqv(c.wall.levels[0].R, (3 / 8) * q(c) * 4, 'eingespannt: R_A = 3/8 · q · h');
+    eqv(c.wall.foot.R, (5 / 8) * q(c) * 4, 'eingespannt: R_F = 5/8 · q · h');
+    eqv(Math.abs(c.wall.foot.M), q(c) * 16 / 8, 'Einspannmoment q · h² / 8');
+    eqv(c.wall.M, q(c) * 16 / 8, 'M_max = Einspannmoment');
+    // Fuss gelenkig
+    const d = computeTrench(T({ h: 4, top: 0, levels: [0], foot: 'pinned', kMode: 'k', kah: 0.3, p: 10, gamma: 20 }));
+    eqv(d.wall.levels[0].R, q(d) * 2, 'gelenkig an der Sohle: Einfeldträger');
+    // Wand über Gelände ist unbelastet
+    const e = computeTrench(T({ h: 4, top: 1, levels: [-1, 3] }));
+    eqv(e.wall.levels.reduce((s, x) => s + x.R, 0), e.q * 4, 'Wandkopf über Gelände: Last erst ab Gelände');
+    check(e.wall.levels[0].name === 'A' && e.wall.levels[1].name === 'B', 'Lagen von oben A, B');
+    // Bemessung: W_erf = γ_M · γ_F · M / f_y
+    const f = computeTrench(T());
+    eqv(f.wall.Wreq, (1.05 * 1.5 * f.wall.M * 1e6) / 355, 'W_erf = γ_M · γ_F · M / f_y (mm³/m)');
+    eqv(f.wall.eta, f.wall.Wreq / f.wall.W, 'Ausnutzung W_erf / W');
+    check(f.wall.best && f.wall.best.W >= f.wall.Wreq && WALL_PROFILES.some((p) => p.n === f.wall.best.name && p.f === 'KD'), `leichtestes Profil der Reihe passt: ${f.wall.best && f.wall.best.name}`);
+    check(f.wall.bestAll && f.wall.bestAll.g <= f.wall.best.g + 1e-9, 'leichtestes Wandprofil überhaupt nicht schwerer');
+  }));
+
+  groups.push(group('Graben: Profile der Wand (aus BeamSmith)', (check, eqv) => {
+    check(WALL_PROFILES.length > 100, `${WALL_PROFILES.length} Wandprofile`);
+    for (const fam of ['KD', 'LARSSEN', 'HOESCH']) check(WALL_PROFILES.some((p) => p.f === fam), `Reihe ${fam} vorhanden`);
+    const single = WALL_PROFILES.find((p) => p.mb === 'single_profile');
+    const v = wallValues(single.n);
+    eqv(v.W, (single.W * 1000) / single.b, `${single.n}: W je m = W / b`);
+    eqv(v.g, (single.g * 1000) / single.b, `${single.n}: Gewicht je m = g / b`);
+    const wall = WALL_PROFILES.find((p) => p.mb !== 'single_profile');
+    eqv(wallValues(wall.n).W, wall.W, `${wall.n}: Spundbohle schon je m`);
+    check(ROR_NAMES.length > 50 && ROR_NAMES.every((n) => profileRecord(n)), 'alle Rundrohre im gemeinsamen Querschnittsmodul');
+    const t = T();
+    t.sheet.family = 'LARSSEN';
+    normalizeTrench(t);
+    check(WALL_PROFILES.some((p) => p.n === t.sheet.profile && p.f === 'LARSSEN'), 'Reihe gewechselt: Profil der neuen Reihe');
+    const u = T();
+    u.waler.family = 'HEA';
+    normalizeTrench(u);
+    check(u.waler.profile === 'HEA 120', 'Reihe der Longarine gewechselt: gleiche Grösse (HEB 120 → HEA 120)');
+  }));
+
+  groups.push(group('Graben: Longarine und Spriess', (check, eqv) => {
+    // Einfeldträger: M = q a² / 8, R = q a / 2
+    const a = computeTrench(T({ levels: [0.5, 2.5], waler: { a: 3, n: 1, cL: 0, cR: 0 } }));
+    const g = a.waler.gov;
+    eqv(g.waler.M, (g.R * 9) / 8, 'Longarine Einfeldträger: M = q · a² / 8');
+    eqv(g.waler.Rmax, (g.R * 3) / 2, 'Longarine Einfeldträger: R = q · a / 2');
+    eqv(g.strut.N, g.waler.Rmax, 'Spriess N = grösste Lagerkraft');
+    eqv(g.strut.Nd, 1.5 * g.waler.Rmax, 'N_d = γ_F · N');
+    // Durchlaufträger 3 Felder: R_innen = 1.1 · q · a, M_Stütze = 0.1 · q · a²
+    const b = computeTrench(T({ waler: { a: 2, n: 3, cL: 0, cR: 0 } }));
+    eqv(b.waler.gov.waler.Rmax, 1.1 * b.waler.gov.R * 2, 'Durchlaufträger 3 Felder: R = 1.1 · q · a');
+    eqv(b.waler.gov.waler.M, 0.1 * b.waler.gov.R * 4, 'Durchlaufträger 3 Felder: M = 0.1 · q · a²');
+    // schräger Spriess
+    const c = computeTrench(T({ waler: { a: 3, n: 1 }, strut: { alpha: 30 } }));
+    eqv(c.waler.gov.strut.N, c.waler.gov.waler.Rmax / Math.cos(Math.PI / 6), 'schräg: N = R / cos α');
+    eqv(c.strut.Lk, 1.8 / Math.cos(Math.PI / 6), 'schräg: l_K = b / cos α');
+    // Rühlwand: Einzellasten alle b_T
+    const d = computeTrench(T({ wall: 'soldier', foot: 'fixed', levels: [0.6, 2.8], post: { spacing: 2 }, waler: { a: 4, n: 1, cL: 0, cR: 0 } }));
+    const F = d.waler.gov.R;
+    // Lage der Träger zu den Spriessen offen: ungünstigste gerechnet (Prüfrunde 11.12.: vorher fest am linken Ende,
+    // bei b_T = a stand jeder Träger auf einem Spriess und die Longarine hatte kein Moment)
+    // zwei Lasten im Abstand c = 2 m auf dem Feld L = 4 m: M_max = F · (L − c/2)² / (2 · L) = 1.125 · F bei δ = 0.5 m
+    check(d.waler.posts.length === 2 && Math.abs(d.waler.offsetM - 0.5) < 1e-9, `Rühlwand: ungünstigste Lage, Träger bei 0.5 und 2.5 m (${d.waler.posts.join(', ')})`);
+    eqv(d.waler.gov.waler.M, F * (4 - 1) ** 2 / 8, 'Rühlwand: zwei Einzellasten, ungünstigste Stellung M = F · (L − c/2)² / (2L)');
+    eqv(d.waler.gov.waler.Rmax, 1.5 * F, 'Rühlwand: grösste Spriesskraft mit Träger am Spriess = F + F / 2');
+    const d2 = computeTrench(T({ wall: 'soldier', foot: 'fixed', levels: [0.6, 2.8], post: { spacing: 2 }, waler: { a: 2, n: 3, cL: 0, cR: 0 } }));
+    check(d2.waler.gov.waler.M > 0.3 * d2.waler.gov.R, `Rühlwand b_T = a: Longarine hat Moment (${(d2.waler.gov.waler.M / d2.waler.gov.R).toFixed(3)} · F)`);
+    // Knicken: gleiches Ergebnis wie das gemeinsame Modul
+    const res = strutResistance('ROR 159x4', { grade: 'S355', Lk: 1.8, gammaM: 1.05, buckling: true });
+    const rr = profileRecord('ROR 159x4');
+    const ref = bucklingResistance('ROR 159x4', { grade: 'S355', axis: 'z', Lk: 1.8, gammaM1: 1.05, section: { A: rr.A, Iy: rr.Iy, Iz: rr.Iz } });
+    eqv(res.NRd, ref.NRd, 'N_K,Rd wie steel-buckling.js');
+    check(res.chi > 0 && res.chi < 1 && res.curve === ref.curve, `Rohr: Knickkurve ${res.curve}, χ = ${res.chi.toFixed(3)}`);
+    const rec = profileRecord('ROR 159x4');
+    eqv(strutResistance('ROR 159x4', { grade: 'S355', Lk: 1.8, gammaM: 1.05, buckling: false }).NRd, (rec.A * 355) / 1.05 / 1000, 'ohne Knicken: N_Rd = A · f_y / γ_M');
+    const e = computeTrench(T());
+    check(e.strut.best && e.strut.best.NRd >= e.strut.Nd && e.strut.best.name.startsWith('ROR'), `leichtester Spriess der Reihe: ${e.strut.best && e.strut.best.name}`);
+    // Rundrohr der Klasse 4 (d/t > 90 ε²): nicht rechenbar, auch ohne Knicken; nie „erfüllt“ (Prüfrunde 11.12.)
+    for (const buckling of [true, false]) {
+      const c4 = computeTrench(T({ strut: { family: 'ROR', profile: 'ROR 273x4', buckling } }));
+      const head = trenchSummaryHtml({ trench: T({ strut: { family: 'ROR', profile: 'ROR 273x4', buckling } }) }, c4);
+      check(c4.strut.res.unsupported && !Number.isFinite(c4.strut.eta) && c4.warnings.some((w) => w.kind === 'strutUnsupported') && /Spriess[^<]*<\/div><div class="d-head-eta">.*nicht nachweisbar/.test(head.replace(/\n/g, ' ')), `ROR 273x4 S355 ${buckling ? 'mit' : 'ohne'} Knicken: nicht nachweisbar, Hinweis`);
+      check(!c4.strut.best || c4.strut.best.name !== 'ROR 273x4', 'Klasse-4-Rohr nie als leichtestes passendes Profil');
+    }
+    // Walzprofil der Klasse 4: Lösungsweg mit A_eff wie die Rechnung
+    const m4 = { trench: T({ strut: { family: 'HEA', profile: 'HEA 1000', lk: 4, buckling: true } }) };
+    const r4 = computeTrench(m4.trench);
+    const sol4 = trenchSolution(m4, r4);
+    check(r4.strut.res.cls === 4 && sol4.includes('A_{eff}') && sol4.includes(r4.strut.res.Aeff.toFixed(0)), `HEA 1000: Klasse 4, Lösungsweg mit A_eff = ${Math.round(r4.strut.res.Aeff)} mm²`);
+    const n4 = strutResistance('HEA 1000', { grade: 'S355', Lk: 4, gammaM: 1.05, buckling: false });
+    eqv(n4.NRd, (n4.Aeff * 355) / 1.05 / 1000, 'HEA 1000 ohne Knicken: N_Rd = A_eff · f_y / γ_M');
+    // W_erf in cm³: γ_M · M_d · 10³ / f_y
+    check(/10\^3\}\{/.test(trenchSolution({ trench: T() }, computeTrench(T()))) && !/10\^6\}\{/.test(trenchSolution({ trench: T() }, computeTrench(T()))), 'W_erf = γ_M · M_d · 10³ / f_y in cm³');
+  }));
+
+  groups.push(group('Graben: Grundbruch nach Skempton', (check, eqv) => {
+    eqv(skemptonNc(0, 2), 5, 'N_c(0) = 5');
+    eqv(skemptonNc(2, 2), 6, 'N_c(t/b = 1) = 6');
+    eqv(skemptonNc(5, 2), 7.5, 'N_c(t/b = 2.5) = 7.5');
+    eqv(skemptonNc(20, 2), 7.5, 'N_c höchstens 7.5');
+    const t = T({ h: 3, width: 2, gamma: 18, p: 10, heave: { on: true, c: 25, q: 0, ncMode: 'skempton', Freq: 1.3 } });
+    const r = computeTrench(t);
+    eqv(r.heave.Nc, 5 * (1 + 0.2 * 1.5), 'N_c = 5 · (1 + 0.2 · t / b)');
+    eqv(r.heave.F, (6.5 * 25) / (18 * 3 + 10), 'F = N_c · c / (γ · t + p − q)');
+    check(r.heave.ok === r.heave.F >= 1.3, 'Nachweis F ≥ F_erf');
+    const u = computeTrench(T({ heave: { on: true, c: 25, q: 0, ncMode: 'input', nc: 5.7, Freq: 1.3 } }));
+    eqv(u.heave.Nc, 5.7, 'N_c eingegeben');
+    check(computeTrench(T()).heave === null, 'ohne Häkchen kein Grundbruchnachweis');
+  }));
+
+  groups.push(group('Graben: Eingabe prüfen und Lagen', (check) => {
+    check(issuesOf(T()).length === 0, 'Vorgabe ohne Fehler');
+    check(issuesOf(T({ levels: [1] })).includes('trench.levels'), 'Fuss frei mit einer Lage: Fehler');
+    check(issuesOf(T({ levels: [1], foot: 'fixed', wall: 'soldier' })).length === 0, 'Fuss eingespannt mit einer Lage: zulässig');
+    check(issuesOf(T({ levels: [1, 5] })).some((p) => p.startsWith('trench.levels')), 'Lage unter der Sohle: Fehler');
+    check(issuesOf(T({ levels: [1, 1.005] })).some((p) => p.startsWith('trench.levels')), 'zwei Lagen auf gleicher Höhe: Fehler');
+    check(issuesOf(T({ levels: [1, 1] })).some((p) => p.startsWith('trench.levels')) && issuesOf(T({ levels: [1, 1, 3] })).some((p) => p.startsWith('trench.levels')), 'genau gleiche Lagen [1, 1] und [1, 1, 3]: Fehler');
+    check(JSON.stringify(T({ levels: [2.8, 0.8] }).levels) === '[0.8,2.8]', 'Lagen nach dem Laden geordnet');
+    for (const [path, extra] of [['trench.waler.a', { waler: { a: 1e9 } }], ['trench.waler.cL', { waler: { cL: 1e9 } }], ['trench.waler.cR', { waler: { cR: 1e9 } }], ['trench.h', { h: 1e9 }], ['trench.width', { width: 1e9 }], ['trench.post.spacing', { wall: 'soldier', post: { spacing: 0.01 } }]]) {
+      check(issuesOf(T(extra)).includes(path), `${path} riesig bzw. winzig: Fehler statt Absturz`);
+    }
+    check(issuesOf(T({ levels: [-0.5, 2] })).some((p) => p.startsWith('trench.levels')), 'Lage über dem Wandkopf: Fehler');
+    check(issuesOf(T({ strut: { alpha: 70 } })).includes('trench.strut.alpha'), 'Neigung über 60°: Fehler');
+    check(issuesOf(T({ heave: { on: true, c: -1, q: 0, ncMode: 'skempton', Freq: 1.3 } })).includes('trench.heave.c'), 'Grundbruch: c ≤ 0 ist ein Fehler');
+    check(issuesOf(T({ waler: { n: 2.5 } })).includes('trench.waler.n'), 'Felder der Longarine: ganze Zahl');
+    const m = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+    check(m.mode === 'trench' && validate(m).length === 0, 'Modus Grabenspriessung im Modell, Vorgabe gültig');
+    const mm = cloneModel(m);
+    trenchAction(mm, 'add-level', 0);
+    check(mm.trench.levels.length === 3 && mm.trench.levels[2] > mm.trench.levels[1] && mm.trench.levels[2] < mm.trench.h, `Lage hinzu: ${mm.trench.levels.join(', ')}`);
+    for (let k = 0; k < 4; k++) trenchAction(mm, 'add-level', 0);
+    check(mm.trench.levels.every((z) => z < mm.trench.h) && new Set(mm.trench.levels).size === mm.trench.levels.length, `+ Lage nie unter der Sohle und nie doppelt: ${mm.trench.levels.join(', ')}`);
+    mm.trench.levels.splice(2);
+    trenchAction(mm, 'del-level', 0);
+    check(mm.trench.levels.length === 1, 'Lage entfernt');
+    const back = fromFile(toFile(m));
+    check(back.mode === 'trench' && JSON.stringify(back.trench) === JSON.stringify(m.trench), 'Datei speichern und laden');
+    // Zug in einer Lage wird gemeldet
+    const z = computeTrench(T({ h: 4, top: 0, levels: [0.5, 0.8, 2.6], p: 0 }));
+    const tension = z.wall.levels.filter((x) => x.R < 0);
+    check(tension.length > 0 && z.warnings.some((w) => w.kind === 'tension'), `Zug in einer Lage erkannt (${z.wall.levels.map((x) => x.R.toFixed(1)).join(' / ')})`);
+    const ft = computeTrench(T({ wall: 'soldier', foot: 'fixed', levels: [0.5, 4.0] }));
+    check(ft.wall.foot.R < 0 && ft.warnings.some((w) => w.kind === 'footTension'), `Zug am Fuss erkannt (R_F = ${ft.wall.foot.R.toFixed(1)})`);
+  }));
+
+  groups.push(group('Graben: Lösungsweg, Skizze, Quellen', (check) => {
+    for (const lang of ['de', 'en']) {
+      setLanguage(lang, { store: false });
+      for (const extra of [{}, { wall: 'soldier', foot: 'fixed', post: { family: 'HEB', profile: 'HEB 160', spacing: 2.5 } }, { heave: { on: true, c: 20, q: 0, ncMode: 'skempton', Freq: 1.3 }, phi: 22, strut: { buckling: false, alpha: 20 } }, { foot: 'pinned', levels: [0.5, 2.0, 3.5] }]) {
+        const m = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+        m.trench = T(extra);
+        const all = computeAll(m);
+        const tag = `${extra.wall || 'sheet'}${extra.heave ? ' + Grundbruch' : ''}${extra.foot ? ` (Fuss ${extra.foot})` : ''} (${lang})`;
+        check(all.issues.length === 0 && all.trench, `${tag}: gerechnet`);
+        if (!all.trench) continue;
+        const sol = trenchSolution(m, all.trench, { explain: true });
+        const steps = (sol.match(/class="sol-step/g) || []).length;
+        check(steps >= (m.trench.kMode === 'phi' ? 6 : 5) + (all.trench.heave ? 1 : 0), `${tag}: ${steps} Schritte`);
+        const figs = [trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench), trenchWalerFigure(m, all.trench)];
+        check(figs.every((x) => /^<svg[\s\S]*<\/svg>$/.test(x) && /sk-hatched/.test(x)), `${tag}: drei Skizzen als SVG`);
+        check(/sk-shear-hatch/.test(figs[1]) && /sk-moment-hatch/.test(figs[1]) && /sk-moment-hatch/.test(figs[2]), `${tag}: Querkraft und Moment für Wand und Longarine`);
+        const sum = trenchSummaryHtml(m, all.trench);
+        const msg = trenchMessages(m, all.trench);
+        check(!/NaN|undefined|Infinity/.test(sol + figs.join('') + sum + msg.map((x) => x.text).join('')), `${tag}: keine leeren Werte`);
+        check(!/NaN|undefined/.test(cardsHtml(m)) && /data-action="add-level"/.test(cardsHtml(m)), `${tag}: Eingabekarten mit Lagenliste`);
+        if (all.trench.heave) check(/Skempton/.test(sol) && msg.some((x) => /Grundbruch|heave/i.test(x.text)) === !all.trench.heave.ok || all.trench.heave.ok, `${tag}: Grundbruch im Lösungsweg`);
+      }
+    }
+    setLanguage('de', { store: false });
+    const src = sourcesHtml();
+    check(/Lehmann/.test(src) && /Bautechnik 20 \(1942\)/.test(src), 'Quelle: Lehmann 1942');
+    check(/umwelt-online\.de\/recht\/bau\/din\/4124b\.htm/.test(src), 'Quelle: DIN 4124:1981 auf umwelt-online');
+    check(/archive\.nptel\.ac\.in/.test(src) && /dot\.ca\.gov/.test(src), 'Quellen: N_c nach Skempton (NPTEL), Grundbruch (Caltrans)');
+    check(trenchSourceItems().length >= 5 && /BeamSmith/.test(src), 'Quellen: Profile aus BeamSmith, Knicken');
+  }));
+
   return groups;
 }
 
@@ -1111,6 +1408,14 @@ export function compareCases(data) {
         got.F = all.fw.resultants.F;
         got.reactions = all.fw.reactions.map((x) => x.R);
         got.aReq = all.fw.ties ? all.fw.ties.aReq : undefined;
+      } else if (all.trench) {
+        const r = all.trench;
+        got.eah = r.eah;
+        got.R = r.wall.levels.map((x) => x.R);
+        got.M = r.wall.M;
+        got.Mw = r.waler.gov.waler.M;
+        got.N = r.strut.gov.strut.N;
+        got.Nd = r.strut.Nd;
       } else {
         got.FA = all.buoy.FA;
         got.G = all.buoy.G;
@@ -1119,7 +1424,7 @@ export function compareCases(data) {
       for (const [key, want] of Object.entries(c.expect)) {
         const have = got[key];
         if (Array.isArray(want)) {
-          want.forEach((w, i) => check(have && rel(have[i], w) <= tol, `${c.id}: ${key}[${i}] = ${fmt(have && have[i])} (Kurs ${w})`));
+          want.forEach((w, i) => w !== null && check(have && rel(have[i], w) <= tol, `${c.id}: ${key}[${i}] = ${fmt(have && have[i])} (Kurs ${w})`));
         } else {
           check(Number.isFinite(have) && rel(have, want) <= tol, `${c.id}: ${key} = ${fmt(have)} (Kurs ${want})`);
         }
@@ -1257,6 +1562,18 @@ async function uiGroup() {
     doc.querySelector('#langControl button[data-lang="de"], #langControl button:first-child').click();
     await new Promise((r) => setTimeout(r, 50));
     check(doc.querySelector('[data-l10n="solutionTitle"]').textContent === 'Lösungsweg', 'zurück auf Deutsch');
+    // Grabenspriessung: Modus wählen, Lage hinzufügen, Lage über die Eingabe verschieben
+    doc.querySelector('#modeSwitch [data-mode="trench"]').click();
+    check(win.schaler.state.model.mode === 'trench' && doc.querySelector('[data-path="trench.levels.0"]') !== null && /Lehmann/.test(doc.getElementById('figure').innerHTML), 'Grabenspriessung: Lagen, Schnitt mit Erddruck nach Lehmann');
+    doc.querySelector('[data-action="add-level"]').click();
+    check(win.schaler.state.model.trench.levels.length === 3 && /class="sk-brace-text"[^>]*>C</.test(doc.getElementById('figure').innerHTML), 'Grabenspriessung: dritte Lage C im Schnitt');
+    const lv = doc.querySelector('[data-path="trench.levels.2"]');
+    lv.value = '0.3';
+    lv.dispatchEvent(new win.Event('input', { bubbles: true }));
+    lv.dispatchEvent(new win.Event('change', { bubbles: true }));
+    check(win.schaler.state.model.trench.levels[0] === 0.3, 'Grabenspriessung: Lagen nach der Tiefe geordnet');
+    doc.querySelector('#modeSwitch [data-mode="pressure"]').click();
+    check(win.schaler.state.model.mode === 'pressure', 'zurück auf Schalungsdruck');
     check(doc.querySelector('meta[name="robots"]').content.includes('noindex'), 'Seite: noindex (heimlich)');
     // Breitbild: unter 1400 px kein Knopf; bei 1600 px drei Spalten, Griff mit Tasten; Speicher danach wie vorher
     const keep = [WIDE_KEY, SPLIT_KEY].map((key) => [key, win.localStorage.getItem(key)]);
@@ -1283,6 +1600,19 @@ async function uiGroup() {
     check(doc.documentElement.classList.contains('wide') && wideButton.getAttribute('aria-pressed') === 'true' && win.localStorage.getItem(WIDE_KEY) === '1', 'Breitbild ein: Klasse, Knopf gedrückt, gemerkt');
     check(inp.right <= fig.left && fig.right <= res.left && Math.abs(fig.top - res.top) < 2 && fig.width >= 480 && res.width >= 400, `Breitbild: Eingabe | Skizze | Ergebnis nebeneinander (${Math.round(fig.width)} und ${Math.round(res.width)} px)`);
     check(doc.querySelector('.wide-figures > #figureCard') !== null && doc.querySelector('.wide-results > #resultCard') !== null && doc.querySelector('.wide-results > #solutionCard') !== null, 'Breitbild: Skizze links, Ergebnis und Lösungsweg rechts');
+    // Skizzen-Spalte so hoch wie die Eingabe, auch mit Schrift-Zoom (Nutzer 11.12.: bei A− endete sie oberhalb des
+    // Fensterrands, die Eingabe nicht)
+    const maxH = (sel) => win.getComputedStyle(doc.querySelector(sel)).maxHeight;
+    const zoomKept2 = win.localStorage.getItem('baustatik-web-zoom');
+    const sameHeight = [];
+    for (const step of ['-1', '0']) {
+      doc.querySelector(`#zoomControl [data-zoom="${step}"]`).click();
+      await new Promise((r) => setTimeout(r, 50));
+      sameHeight.push(`${maxH('.wide-figures')} = ${maxH('.inputs')}`);
+    }
+    if (zoomKept2 === null) win.localStorage.removeItem('baustatik-web-zoom');
+    else win.localStorage.setItem('baustatik-web-zoom', zoomKept2);
+    check(sameHeight.every((pair) => { const [x, y] = pair.split(' = '); return x === y && x !== 'none'; }), `Breitbild: Skizzen-Spalte so hoch wie die Eingabe bei 90 % und 100 % Schrift (${sameHeight.join(', ')})`);
     split.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
     await new Promise((r) => setTimeout(r, 50));
     const grown = boxOf('.wide-figures').width;

@@ -1,5 +1,5 @@
 // Schaler Web – Oberfläche: Eingabe, Rückgängig, Beispiele, Datei, Druck, Sprache; Ausgabe von Skizze,
-// Ergebnis und Lösungsweg. Der Rechenkern steht in pressure.js, beam.js, formwork.js und buoyancy.js.
+// Ergebnis und Lösungsweg. Der Rechenkern steht in pressure.js, beam.js, formwork.js, buoyancy.js und trench.js.
 import { L, lang, setLanguage, onLanguageChange, applyTexts } from './i18n.js';
 import './shared-lang.js';
 import { initLangSwitch } from '../shared/i18n.js';
@@ -10,12 +10,15 @@ import { initHeader } from '../shared/header.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { toast } from '../shared/flash.js';
 import { initWide, refreshWideTexts } from './wide.js';
-import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, MEDIA } from './model.js';
+import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, MEDIA, topInput } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml, partsHtml } from './inputs.js';
 import { computeAll, summaryHtml, messages, sourcesHtml, partsResults } from './results.js';
 import { pressureSolution, buoyancySolution, subs } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
+import { normalizeTrench, trenchAction } from './trench.js';
+import { trenchSolution } from './trench-solution.js';
+import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure } from './trench-figure.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = 'schaler-model';
@@ -26,7 +29,7 @@ export const UI_TEXTS = {
   skipResult: ['Zum Ergebnis', 'To the result'],
   homeLink: ['← Alle Tools', '← All tools'],
   homeLinkTip: ['Zur Übersicht aller Tools', 'Overview of all tools'],
-  subtitle: ['Schalungsdruck · Frischbeton, Flüssigkeit, Gurte, Anker und Auftrieb mit Lösungsweg', 'Formwork pressure · fresh concrete, liquids, walers, ties and uplift with worked solution'],
+  subtitle: ['Schalungsdruck · Frischbeton, Flüssigkeit, Gurte, Anker, Auftrieb und Grabenspriessung mit Lösungsweg', 'Formwork pressure · fresh concrete, liquids, walers, ties, uplift and trench shoring with worked solution'],
   navLabel: ['Datei und Ansicht', 'File and view'],
   menu: ['Menü', 'Menu'],
   menuTip: ['Neu, Speichern, Öffnen, Drucken, Schriftgrösse, Sprache und Farbschema', 'New, save, open, print, font size, language and colour scheme'],
@@ -60,6 +63,7 @@ export const UI_TEXTS = {
   modeLabel: ['Berechnung', 'Calculation'],
   modePressure: ['Schalungsdruck', 'Formwork pressure'],
   modeBuoyancy: ['Auftrieb', 'Uplift'],
+  modeTrench: ['Grabenspriessung', 'Trench shoring'],
   figureTitle: ['Skizze', 'Sketch'],
   partsLabel: ['Schalungsteile', 'Formwork parts'],
   resultTitle: ['Ergebnis', 'Result'],
@@ -238,6 +242,7 @@ function onFieldChange(event) {
   if (el.type === 'checkbox' || el.tagName === 'SELECT') {
     setPath(state.model, r.path, r.value);
     if (r.path === 'buoyancy.medium' && MEDIA[r.value]) state.model.buoyancy.gamma = MEDIA[r.value];
+    if (r.path.startsWith('trench.')) normalizeTrench(state.model.trench); // Profil zur gewählten Reihe
     const before = Object.keys(state.raw).map((path) => [path, getPath(state.model, path)]);
     syncCatalog(state.model, r.path); // Katalog: Profil zur Reihe, Gewinde von Stab und Dübel
     // Werte, die der Katalog eben gesetzt hat (Bock: b, h_d, Anzahl Anker), ersetzen einen ungültigen Feldtext
@@ -249,9 +254,10 @@ function onFieldChange(event) {
     commit();
     return;
   }
-  // Gurte nach der Eingabe der Höhe ordnen
-  if (r.path.startsWith('system.gurts.') && r.ok) {
+  // Gurte und Lagen nach der Eingabe der Höhe ordnen
+  if ((r.path.startsWith('system.gurts.') || r.path.startsWith('trench.levels.')) && r.ok) {
     state.model.system.gurts.sort((a, b) => a - b);
+    state.model.trench.levels.sort((a, b) => a - b);
     renderInputs();
     update();
   }
@@ -266,7 +272,7 @@ function onCardClick(event) {
   switch (btn.dataset.action) {
     case 'add-gurt': {
       const g = m.system.gurts;
-      const top = m.pressure.top === null ? m.pressure.H : m.pressure.top;
+      const top = topInput(m) === null ? m.pressure.H : topInput(m);
       const last = g.length ? Math.max(...g.filter(Number.isFinite)) : 0;
       g.push(Math.round(Math.min(top, last + 0.6) * 100) / 100);
       g.sort((a, b) => a - b);
@@ -282,7 +288,7 @@ function onCardClick(event) {
       m.buoyancy.items.splice(i, 1);
       break;
     default:
-      return;
+      if (!trenchAction(m, btn.dataset.action, i)) return;
   }
   state.raw = {};
   renderInputs();
@@ -325,10 +331,14 @@ function update() {
   const cap = (text, svg) => `<figure class="sch-fig"><figcaption>${escapeHtml(text)}</figcaption>${svg}</figure>`;
   // Schnitt oben, rechts daneben Querkraft und Moment (gleicher Höhenmassstab, schmal untereinander); darunter die
   // Schalungsteile (#parts), dann Ansicht bzw. Grundriss und Querschnitte
-  $('figure').innerHTML = all.buoy
+  $('figure').innerHTML = all.trench
+    ? `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt quer zum Graben – Erddruck nach Lehmann und Lagerkräfte', 'Section across the trench – earth pressure after Lehmann and reactions'))} · ${escapeHtml(all.trench.soldier ? L('Rühlwandträger – Querkraft und Moment je Träger', 'Soldier pile – shear and moment per pile') : L('Dielen – Querkraft und Moment je m Wand', 'Sheets – shear and moment per m of wall'))}</figcaption>${figRow([trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench)])}</figure>`
+    : all.buoy
     ? buoyancyFigure(m, all.buoy)
     : `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'))} · ${escapeHtml(beamCaption(m, all.fw))}</figcaption>${figRow([pressureFigure(m, all.fw), beamFigure(m, all.fw)])}</figure>`;
-  $('figureMore').innerHTML = all.buoy
+  $('figureMore').innerHTML = all.trench
+    ? cap(L(`Longarine der Lage ${all.trench.waler.gov.name} im Grundriss – Last, Spriesse, Querkraft und Moment`, `Waler of level ${all.trench.waler.gov.name} in plan – load, struts, shear and moment`), trenchWalerFigure(m, all.trench))
+    : all.buoy
     ? ''
     : cap(m.pressure.plan.kind === 'column' ? L('Grundriss auf Höhe eines Gurts – Gurte als Rahmen, Anker aussen an den Ecken', 'Plan at waler level – walers as a frame, ties outside at the corners') : all.fw.panel ? L('Ansicht von aussen – Rahmenelemente und Ankerstellen', 'Elevation from outside – panels and tie positions') : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw))
       + (all.fw.brace ? cap(L('Grundriss der Bodenplatte – Stützböcke und Anker in der Platte, Masse in m', 'Plan of the base slab – brace frames and anchors in the slab, dimensions in m'), slabPlanFigure(m, all.fw)) : '')
@@ -336,7 +346,7 @@ function update() {
   $('summary').innerHTML = summaryHtml(m, all);
   $('messages').innerHTML = messages(m, all).map((x) => `<li class="${x.kind === 'warn' ? 'warn' : 'note'}"><button type="button">${subs(escapeHtml(x.text))}</button></li>`).join('');
   const explain = document.documentElement.dataset.solMode === 'explain';
-  const solution = all.buoy ? buoyancySolution(m, all.buoy) : pressureSolution(m, all.fw, { explain });
+  const solution = all.trench ? trenchSolution(m, all.trench, { explain }) : all.buoy ? buoyancySolution(m, all.buoy) : pressureSolution(m, all.fw, { explain });
   const box2 = $('solution');
   box2.innerHTML = solution;
   enhanceSteps(box2, { explain });
@@ -428,7 +438,7 @@ function openFile(file) {
 }
 
 function printPage() {
-  $('printTitle').textContent = state.model.title || (state.model.mode === 'buoyancy' ? L('Auftrieb', 'Uplift') : L('Schalungsdruck', 'Formwork pressure'));
+  $('printTitle').textContent = state.model.title || (state.model.mode === 'trench' ? L('Grabenspriessung', 'Trench shoring') : state.model.mode === 'buoyancy' ? L('Auftrieb', 'Uplift') : L('Schalungsdruck', 'Formwork pressure'));
   $('printName').textContent = state.model.name || '';
   $('printName').classList.toggle('blank', !state.model.name);
   $('printDate').textContent = new Date().toLocaleDateString(lang() === 'en' ? 'en-GB' : 'de-CH');
