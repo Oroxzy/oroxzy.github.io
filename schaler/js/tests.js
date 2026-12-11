@@ -15,6 +15,7 @@ import { EXAMPLES, exampleModel } from './examples.js';
 import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
 import { pressureSolution, buoyancySolution } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
+import { braceJoints, anchorSeat, genericFrame, insideFrame } from './figure-brace.js';
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
 import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN, WIDE_KEY, SPLIT_KEY } from './wide.js';
 import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN } from './trench.js';
@@ -381,6 +382,11 @@ export function coreGroups() {
     // alle Beispiele: Teile erfüllt (eigene Zahlen, sinnvoll gewählt)
     for (const ex of EXAMPLES.filter((e) => e.model.mode === 'pressure')) {
       const a = computeAll(exampleModel(ex));
+      if (a.fw && a.fw.panel) {
+        // Rahmenschalung (mit Stützböcken): Element gegen p_zul, Riegel erfüllt
+        check(a.fw.panel.eta <= 1 && (!a.fw.panelWaler || Math.max(a.fw.panelWaler.etaM, a.fw.panelWaler.etaV, a.fw.panelWaler.etaVM) <= 1), `${ex.id}: Rahmenelement und Riegel erfüllt`);
+        continue;
+      }
       check(a.fw && a.fw.members.etaMax <= 1, `${ex.id}: Schalhaut, Träger, Gurt und Ebenheit erfüllt (η = ${a.fw ? a.fw.members.etaMax.toFixed(2) : '–'})`);
     }
     // Grundriss der Bodenplatte: je Bock die Anker, Mass X beim Bock des Herstellers, Bruch bei langen Wänden
@@ -573,7 +579,7 @@ export function coreGroups() {
     ms.system.kind = 'single';
     const mc = cloneModel(m);
     mc.pressure.plan.kind = 'column';
-    check(!usesPanel(ms) && !usesPanel(mc), 'Stützbock und Stütze: immer Trägerschalung');
+    check(usesPanel(ms) && !usesPanel(mc), 'Stützbock: Rahmenschalung möglich (Riegel auf Höhe der Ankerlagen); Stütze: immer Trägerschalung');
     const unk = cloneModel(m);
     unk.system.panel.type = 'gibt-es-nicht';
     unk.system.panel.stack = '9.99';
@@ -713,11 +719,14 @@ export function coreGroups() {
       return [...pressureSolution(m, a.fw).matchAll(/<span class="sol-num">\d+<\/span>([^<]*)/g)].map((x) => x[1]);
     };
     const pos = (titles, re) => titles.findIndex((x) => re.test(x));
-    for (const ex of EXAMPLES.filter((e) => e.model.mode === 'pressure')) {
+    for (const ex of EXAMPLES.filter((e) => e.model.mode === 'pressure' && !usesPanel(exampleModel(e)))) {
       const t = order(exampleModel(ex));
       const seq = [/Lagerkräfte/, /Schalhaut/, /Träger/, /Gurt$/, /^(Anker|Rückverankerung|Stützbock)/, /Ebenheit/].map((re) => pos(t, re));
       check(seq.every((x, i) => x >= 0 && (i === 0 || x > seq[i - 1])) && seq[5] === t.length - 1, `${ex.id}: Druck → Lagerkräfte → Schalhaut → Träger → Gurt → Anker/Bock → Ebenheit (${t.length} Schritte)`);
     }
+    // Rahmenschalung mit Stützböcken: Lagerkräfte → Rahmenelemente → Riegel → Stützbock
+    const tb = order(exampleModel(EXAMPLES.find((e) => e.id === 'single-panel')));
+    check(pos(tb, /Lagerkräfte/) < pos(tb, /^Rahmenschalung/) && pos(tb, /^Rahmenschalung/) < pos(tb, /^Nachweis Riegel/) && pos(tb, /^Nachweis Riegel/) < pos(tb, /^Stützbock/) && pos(tb, /Schalhaut|Ebenheit/) < 0, `Rahmenschalung mit Stützböcken: Lagerkräfte → Rahmenelemente → Riegel → Stützbock (${tb.join(' · ')})`);
     const tp = order(pn);
     check(pos(tp, /Lagerkräfte/) < pos(tp, /^Rahmenschalung/) && pos(tp, /^Rahmenschalung/) < pos(tp, /^Anker/) && pos(tp, /Schalhaut|Ebenheit/) < 0, 'Rahmenschalung: Lagerkräfte → Rahmenelemente → Anker');
   }));
@@ -949,6 +958,56 @@ export function coreGroups() {
     check(computeFormwork(sb).brace.anchorF === 180, 'Stützbock: 3 × IG 15 eingeklebt = 180 kN');
   }));
 
+  // Rahmenschalung mit Stützböcken: Element an seinen Ankerlagen gelagert, dort Riegel statt Anker, Riegel über den
+  // Bockabstand e. Gleiche Lagen wie eine Trägerschalung mit Gurten auf denselben Höhen → gleiche Kräfte
+  groups.push(group('Rahmenschalung mit Stützböcken', (check, eqv) => {
+    const ex = EXAMPLES.find((e) => e.id === 'single-panel');
+    const m = exampleModel(ex, false);
+    check(validate(m).length === 0 && usesPanel(m), 'Beispiel „Einhäuptige Rahmenschalung mit Stützbock“ rechenbar');
+    const all = computeAll(m);
+    const r = all.fw;
+    check(!!(r.panel && r.brace && r.panelWaler) && !r.ties && r.members === null, 'Element, Bock und Riegel; keine Anker, keine Schalhaut-/Trägernachweise');
+    check(JSON.stringify(r.gurts) === JSON.stringify(r.panel.stack.z), `Riegel auf Höhe der Ankerlagen: ${r.gurts.join(' · ')} m`);
+    eqv(r.reactions.reduce((s, q) => s + q.R, 0), r.resultants.F, 'Σ R = Resultierende F', 1e-6);
+    check(r.brace.emax && r.brace.e <= r.brace.emax + 1e-9, `Bockabstand e = ${r.brace.e} m ≤ Tabelle ${r.brace.emax} m`);
+    eqv(r.panelWaler.l, r.brace.e, 'Riegel gespannt über den Bockabstand');
+    // Gegenprobe: Trägerschalung mit Gurten auf denselben Höhen und gleichem Riegelprofil
+    const g = cloneModel(m);
+    g.system.form = 'girder';
+    g.system.gurtMode = 'manual';
+    g.system.gurts = [...r.gurts];
+    const rg = computeAll(g).fw;
+    eqv(rg.brace.M, r.brace.M, 'Kippmoment wie bei Gurten auf gleicher Höhe');
+    eqv(rg.brace.e, r.brace.e, 'Bockabstand wie bei Gurten auf gleicher Höhe');
+    eqv(rg.members.waler.M, r.panelWaler.M, 'Riegelmoment wie der Gurt der Trägerschalung');
+    eqv(rg.members.waler.etaVM, r.panelWaler.etaVM, 'Vergleichsspannung wie der Gurt der Trägerschalung');
+    // Eingabe, Ergebnis, Lösungsweg
+    const keys = partSpecs(m).map((x) => x.key);
+    check(keys.join(',') === 'panel,waler,frame,slab', `Schalungsteile: ${keys.join(', ')}`);
+    check(/Schalungsart/.test(partsHtml(m)) && /γ<sub>F<\/sub>/.test(partsHtml(m)), 'Schalungsart wählbar, γ_F beim Riegel');
+    const pr = partsResults(m, all);
+    check(!!(pr.panel && pr.waler && pr.frame && pr.slab), 'Ergebnis je Zeile: Element, Riegel, Bock, Anker');
+    for (const lg of ['de', 'en']) {
+      setLanguage(lg, { store: false });
+      const sol = pressureSolution(m, r, {});
+      const sum = summaryHtml(m, all);
+      check(!/NaN|undefined/.test(sol + sum) && (lg === 'de' ? /Nachweis Riegel/.test(sol) && /Riegel auf Höhe der Ankerlagen/.test(sol) : /walers at the tie levels/i.test(sol)), `Lösungsweg und Ergebnis (${lg}): Riegelnachweis, keine leeren Werte`);
+    }
+    setLanguage('de', { store: false });
+    // Doka Abstützbock AL nur für Rahmenschalung: an der Trägerschalung ein Hinweis
+    const al = cloneModel(m);
+    al.system.brace.frame = 'doka-al';
+    syncCatalog(al, 'system.brace.frame');
+    const alG = cloneModel(al);
+    alG.system.form = 'girder';
+    const warnAL = (x) => messages(x, computeAll(x)).some((q) => /nur für Rahmenschalung/.test(q.text));
+    check(!warnAL(al) && warnAL(alG), 'Doka AL: Hinweis nur an der Trägerschalung');
+    // ohne gültiges Riegelprofil: Eingabefehler statt Absturz
+    const bad = cloneModel(m);
+    bad.members.waler.profile = 'gibt-es-nicht';
+    check(validate(bad).some((x) => x.path === 'members.waler.profile'), 'Riegelprofil geprüft');
+  }));
+
   groups.push(group('Breitbild (wie StatiCulator Web)', (check) => {
     const near = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 1e-9;
     const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
@@ -1124,6 +1183,102 @@ export function coreGroups() {
       check((slab.match(/class="sk-axis"/g) || []).length === (slab.match(/class="sk-post"/g) || []).length, 'Grundriss: Achse je Bock');
     }
     {
+      // Stützböcke ohne lose Teile: jedes Stabende sitzt im Profil, auf einem Stab, auf der Platte oder in einem
+      // Knotenblech; alle Teile hängen bis zum Boden zusammen; die Ankerplatte liegt auf einer Konsole am Bock
+      const shapes = Object.entries(BRACE_FRAMES).filter(([, fr]) => fr.shape).map(([id, fr]) => [id, fr.shape, 45, 0, true]);
+      shapes.push(['Dreiecksrahmen 45°', genericFrame(4, 2.9, 2.2, 1, 45), 45, 0.06, false], ['Dreiecksrahmen senkrecht', genericFrame(4, 2.9, 2.2, 1, 90), 90, 0.21, false], ['Dreiecksrahmen niedrig', genericFrame(1.2, 0.8, 0.8, 0.6, 45), 45, 0.036, false], ['Dreiecksrahmen 60°', genericFrame(3, 2, 1.5, 0.8, 60), 60, 0.05, false]);
+      let ends = true;
+      let whole = true;
+      let seats = true;
+      let feet = true;
+      const bad = [];
+      for (const [id, shp, phi, x0, waler] of shapes) {
+        const J = braceJoints(shp);
+        const okEnds = J.ends.length === 2 * shp.bars.length && J.ends.every((e) => ['box', 'bar', 'ground'].includes(e.on) || (e.on === 'gusset' && e.dist < 0.3 && insideFrame(shp, e.q[0], e.q[1], 0.005)));
+        const okFeet = J.feet.some((q) => Math.abs(q.x - shp.rear) < 0.13) || shp.boxes.some((b) => b[2] <= 0.005 && b[1] >= shp.rear - 0.13 && b[0] <= shp.rear + 0.13);
+        const st = anchorSeat(shp, phi, { x0, waler });
+        // Konsole: Auflagefläche (zwei Punkte) senkrecht zum Stab bei ts ≤ plate, die übrigen Ecken auf dem Bock
+        const ph = (phi * Math.PI) / 180;
+        const face = st.pts.length >= 3 ? Math.abs((st.pts[1][0] - st.pts[0][0]) * Math.cos(ph) + (st.pts[1][1] - st.pts[0][1]) * Math.sin(ph)) : 1;
+        const okSeat = st.fixed && face < 1e-9 && st.ts <= shp.plate + 1e-9 && st.ts > 0 && st.pts.slice(2).every((p) => insideFrame(shp, p[0], p[1], 0.004));
+        if (!okEnds) ends = false;
+        if (J.loose.length) whole = false;
+        if (!okSeat) seats = false;
+        if (!okFeet) feet = false;
+        if (!okEnds || J.loose.length || !okSeat || !okFeet) bad.push(id);
+      }
+      check(ends, `Böcke: jedes Stabende im Profil, auf einem Stab, auf der Platte oder im Knotenblech (${shapes.length} Böcke)${bad.length ? ` – ${bad.join(', ')}` : ''}`);
+      check(whole, 'Böcke: alle Profile und Stäbe hängen bis zur Bodenplatte zusammen (kein loses Teil)');
+      check(seats, 'Böcke: Ankerplatte auf einer Konsole am Bock, Auflagefläche senkrecht zum Stab');
+      check(feet, 'Böcke: Abstützung hinten steht auf der Bodenplatte');
+      const jv = braceJoints(BRACE_FRAMES['doka-variabel-b'].shape);
+      check(jv.ends.filter((e) => e.on === 'gusset').length === 2 && jv.splices.length === 1 && jv.feet.length === 1, 'Doka Variabel B: Strebe mit zwei Knotenblechen, Aufstockung gestossen, Fuss hinten');
+      const jp = braceJoints(BRACE_FRAMES['peri-sb-ab'].shape);
+      check(jp.splices.length === 1 && jp.couplers.length >= 1 && jp.feet.length === 2, 'PERI SB-A + SB-B: Stiele gestossen, Riegel gekoppelt, Spindel vorn und hinten');
+      // gezeichnet: jeder Bock mit Träger- und mit Rahmenschalung, alle Stile, beide Sprachen
+      let drawn = 0;
+      let clean = true;
+      let parts = true;
+      let front = true;
+      const badFig = new Set();
+      for (const ex of ['single-brace', 'single-panel']) {
+        for (const id of [...Object.keys(BRACE_FRAMES), 'custom']) {
+          const m = exm(ex);
+          m.system.brace.frame = id;
+          syncCatalog(m, 'system.brace.frame');
+          const cf = BRACE_FRAMES[id];
+          if (cf) {
+            let H = Math.max(cf.Hmin || 0, Math.min(m.pressure.H, cf.Hmax));
+            if (cf.shape && cf.shape.hd > H - 0.05) H = cf.Hmax;
+            if (ex === 'single-brace') {
+              m.pressure.H = H;
+              m.system.gurts = [0.075, 0.35, 0.625, 0.9].map((q) => Math.round(q * H * 100) / 100);
+            } else if (H !== m.pressure.H) continue;
+          }
+          let fw = null;
+          try {
+            fw = computeAll(m).fw;
+          } catch (e) {
+            fw = null;
+          }
+          if (!fw || !fw.brace) continue;
+          drawn++;
+          const nG = cf && cf.shape ? braceJoints(cf.shape).ends.filter((e) => e.on === 'gusset').length : 0;
+          for (const lang of ['de', 'en']) {
+            setLanguage(lang, { store: false });
+            for (const style of FW_STYLES) {
+              setFwStyle(style, { store: false });
+              const sec = pressureFigure(m, fw);
+              const fro = frontFigure(m, fw);
+              const slab = slabPlanFigure(m, fw);
+              if ([sec, fro, slab].some((svg) => !/^<svg[\s\S]*<\/svg>$/.test(svg) || /NaN|undefined|Infinity/.test(svg))) {
+                clean = false;
+                badFig.add(`${id} (${ex})`);
+              }
+              const cnt = (svg, re) => (svg.match(re) || []).length;
+              const conns = cnt(sec, /sk-brace-conn"/g);
+              if (!/class="sk-brace-seat"/.test(sec) || cnt(sec, /sk-anchor-plate"/g) !== 1 || !/class="sk-anchor-hid"/.test(sec) || cnt(sec, /class="sk-brace-gusset"/g) !== nG || conns < 1 || conns !== cnt(sec, /class="sk-bolt"/g) || sec.indexOf('sk-anchor-under') > sec.indexOf('sk-brace-h') || sec.indexOf('sk-anchor-over') < sec.indexOf('sk-brace-h')) {
+                parts = false;
+                badFig.add(`${id} (${ex})`);
+              }
+              const posts = cnt(fro, /class="sk-post"/g);
+              if (posts < 1 || cnt(fro, /class="sk-brace-foot"/g) !== posts || cnt(fro, /sk-anchor-plate"/g) < posts || cnt(fro, /sk-brace-conn"/g) < posts) {
+                front = false;
+                badFig.add(`${id} (${ex})`);
+              }
+            }
+          }
+        }
+      }
+      setLanguage('de', { store: false });
+      setFwStyle('hatch', { store: false });
+      const badTxt = badFig.size ? ` – ${[...badFig].join(', ')}` : '';
+      check(drawn >= Object.keys(BRACE_FRAMES).length + 3, `Böcke gezeichnet: mit Trägerschalung alle, mit Rahmenschalung die passenden (${drawn})`);
+      check(clean, `Böcke: Schnitt, Ansicht und Grundriss in allen Stilen und Sprachen ohne leere Werte${badTxt}`);
+      check(parts, `Bock im Schnitt: Konsole, eine Ankerplatte, Stab im Fuss verdeckt (unter und über dem Bock gezeichnet), Knotenbleche, je Lasche am Gurt ein Bolzen im Stiel${badTxt}`);
+      check(front, `Bock in der Ansicht: Fussplatte, Ankerplatten und Laschen an den Gurten je Bock${badTxt}`);
+    }
+    {
       // Rahmenschalung aufgestockt: Elementstoss im Schnitt; Stütze: vier Ankerplatten, verdeckte Gurtkanten
       const m = exm('wall-din');
       m.system.form = 'panel';
@@ -1136,6 +1291,114 @@ export function coreGroups() {
       const mc = exm('column-bucket');
       const plan = frontFigure(mc, computeAll(mc).fw);
       check((plan.match(/class="sk-tie"/g) || []).length === 4 && (plan.match(/class="sk-hidden"/g) || []).length === 8 && /skp-hatch-pln-holzq/.test(plan), 'Stütze im Grundriss: vier Anker, verdeckte Kanten an den Kreuzungen, Träger als I im Schnitt');
+    }
+    {
+      // Rahmenschalung je System (figure-panel.js): zweihäuptig und mit Stützböcken, mit und ohne Aufstockung, in
+      // allen Stilen und beiden Sprachen; jedes System an eigenen Merkmalen erkennbar
+      const n = (svg, re) => (svg.match(re) || []).length;
+      const mk = (type, kind, H) => {
+        const m = exm(kind === 'single' ? 'single-panel' : 'wall-din');
+        m.system.form = 'panel';
+        syncCatalog(m, 'system.form');
+        m.system.kind = kind;
+        m.system.panel.type = type;
+        m.system.panel.stack = 'auto';
+        m.pressure.H = H;
+        return m;
+      };
+      const cases = [];
+      for (const type of Object.keys(PANELS)) for (const kind of ['double', 'single']) for (const H of kind === 'single' ? [2.5] : [2.5, 3.6]) cases.push([type, kind, H]);
+      let clean = true;
+      let drawn = 0;
+      for (const lang of ['de', 'en']) {
+        setLanguage(lang, { store: false });
+        for (const style of FW_STYLES) {
+          setFwStyle(style, { store: false });
+          for (const [type, kind, H] of cases) {
+            const m = mk(type, kind, H);
+            const fw = computeAll(m).fw;
+            if (!fw || !fw.panel) { clean = false; continue; }
+            const svg = pressureFigure(m, fw) + frontFigure(m, fw);
+            if (/NaN|undefined|Infinity/.test(svg) || !/class="sk-panel-clamp"/.test(svg) || !/class="sk-panel-rib"/.test(svg)) clean = false;
+            // Papierstile ohne Systemfarben, „Einfach“ ohne Muster
+            if (['book', 'sepia', 'accent'].includes(style) && /#ecd27a|#f1df94|#d9857a|#7b5b45/.test(svg)) clean = false;
+            if (style === 'simple' && /<pattern /.test(svg)) clean = false;
+            drawn++;
+          }
+        }
+      }
+      setLanguage('de', { store: false });
+      setFwStyle('hatch', { store: false });
+      check(clean && drawn === 2 * FW_STYLES.length * cases.length, `Rahmenschalung: ${cases.length} Fälle (4 Elementtypen, zweihäuptig mit und ohne Aufstockung, mit Stützböcken) × 5 Stile × DE/EN ohne leere Werte, mit Querprofilen und Klemmen`);
+      for (const [type, key] of [['doka-framax', 'framax'], ['doka-frami', 'frami'], ['peri-domino', 'domino']]) {
+        const m = mk(type, 'double', 3.6);
+        const fw = computeAll(m).fw;
+        const sec = pressureFigure(m, fw);
+        const front = frontFigure(m, fw);
+        const marks = { holes: /sk-panel-holes/.test(front), groove: /sk-panel-groove/.test(sec), pocket: /sk-panel-pocket/.test(front) && /sk-panel-pocket/.test(sec), sleeve: /sk-panel-sleeve/.test(front) };
+        const want = key === 'framax' ? marks.holes && marks.groove && marks.sleeve && !marks.pocket : key === 'frami' ? !marks.holes && !marks.groove && marks.sleeve && !marks.pocket : !marks.holes && !marks.groove && marks.pocket;
+        check(want && new RegExp(`sk-panel sk-panel-${key}`).test(front) && new RegExp(`sk-panel-frame sk-panel-${key}`).test(sec), `${type}: eigene Merkmale in Ansicht und Schnitt (${key === 'framax' ? 'Lochreihe, Nut, Ankerhülse' : key === 'frami' ? 'schlanker Rahmen ohne Lochreihe, Ankerhülse' : 'Ankertaschen im Rahmen'})`);
+        check(n(front, /class="sk-tie" data-sys="/g) === n(front, new RegExp(`class="sk-tie" data-sys="${key}"`, 'g')) && n(front, /class="sk-tie"/g) > 0 && n(sec, /class="sk-steel-wing"/g) === 2 * fw.reactions.length, `${type}: Ankerplatte des Systems an jeder Ankerstelle, im Schnitt Platte und Mutter beidseits`);
+        check(fw.panel.stack.lying.some(Boolean) === /sk-panel-lying/.test(front) && n(sec, /class="sk-panel-joint"/g) === 2 * (fw.panel.stack.parts.length - 1), `${type}: Aufstockung ${fw.panel.stack.parts.join(' + ')} m – liegende Elemente mit gedrehten Querprofilen, Stoss im Schnitt`);
+      }
+      {
+        // Rahmenschalung mit Stützböcken: Riegel auf jeder Ankerlage im Schnitt (mit Klemme am Element) und in der Ansicht
+        const m = exm('single-panel');
+        const fw = computeAll(m).fw;
+        const sec = pressureFigure(m, fw);
+        const front = frontFigure(m, fw);
+        const k = fw.reactions.length;
+        check(n(sec, /class="sk-panel-waler"/g) === k && n(sec, /class="sk-waler-clamp"/g) === k && !/class="sk-tie-hid"/.test(sec), `Rahmenschalung mit Bock im Schnitt: ${k} Riegel hinter dem Element, am Randprofil geklemmt, keine Anker durch die Wand`);
+        check(n(front, /class="sk-steel"/g) === 2 * k && !/class="sk-tie"/.test(front) && /class="sk-post"/.test(front) && /class="sk-panel-clamp"/.test(front), `Rahmenschalung mit Bock in der Ansicht: ${k} Riegel aus zwei Profilen durchlaufend, davor die Böcke`);
+      }
+      {
+        // Aufbau im wahren Massstab, der Bock steht an den Riegeln: alle Rahmentypen × alle Böcke (Katalog und eigener
+        // Bock), je mit der ersten Betonierhöhe, für die die Rechnung ein Ergebnis liefert. Riegel liegt an der
+        // Rahmenrückseite an, ist so tief wie sein Profil hoch, und die Stielvorderkante liegt an seiner Rückseite.
+        let touch = true;
+        let deep = true;
+        let clean = true;
+        let cases = 0;
+        const none = [];
+        const bad = [];
+        for (const type of Object.keys(PANELS)) for (const fid of [...Object.keys(BRACE_FRAMES), 'custom']) {
+          let found = false;
+          for (const H of [2.5, 3.0, 3.5, 4.0, 2.0]) {
+            const m = exm('single-panel');
+            m.system.panel.type = type;
+            m.system.brace.frame = fid;
+            syncCatalog(m, 'system.brace.frame');
+            m.pressure.H = H;
+            const fw = computeAll(m).fw;
+            if (!fw || !fw.panel || !fw.brace) continue;
+            found = true;
+            cases++;
+            const sec = pressureFigure(m, fw);
+            if (/NaN|undefined|Infinity/.test(sec + frontFigure(m, fw) + slabPlanFigure(m, fw))) { clean = false; bad.push(`${type}/${fid}: leer`); }
+            const frames = [...sec.matchAll(/<rect class="sk-panel-frame sk-panel-\w+" x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="([\d.]+)"/g)].map((x) => x.slice(1).map(Number));
+            const scale = frames.reduce((a, q) => a + q[2], 0) / fw.top; // px/m
+            const back = frames.length ? frames[0][0] + frames[0][1] : NaN; // Rahmenrückseite
+            const wl = (/<g class="sk-panel-waler"><path class="sk-steel" d="M([\d.]+),[\d.]+ H([\d.]+)/.exec(sec) || []).slice(1).map(Number);
+            const post = Math.min(...[...sec.matchAll(/<rect class="sk-post" x="([\d.]+)"/g)].map((x) => Number(x[1])));
+            const prof = walerCross(m.members.waler.profile, m.members.waler.count);
+            const hW = prof ? prof.prof.h / 1000 : 0.12;
+            if (!(wl.length === 2 && Math.abs(wl[0] - back) <= 0.2 && Math.abs(post - wl[1]) <= 0.5)) { touch = false; bad.push(`${type}/${fid}: Stiel ${post}, Riegel ${wl.join('–')}, Rahmen ${back}`); }
+            if (!(wl.length === 2 && Math.abs((wl[1] - wl[0]) / scale - hW) <= 0.004)) { deep = false; bad.push(`${type}/${fid}: Riegeltiefe ${((wl[1] - wl[0]) / scale).toFixed(3)} statt ${hW}`); }
+            break;
+          }
+          if (!found) none.push(`${type}/${fid}`);
+        }
+        const badTxt = bad.length ? ` – ${bad.slice(0, 3).join('; ')}` : '';
+        check(clean && cases >= 4 * 12, `Rahmenschalung mit Bock: ${cases} Paarungen Rahmentyp × Bock ohne leere Werte in Schnitt, Ansicht und Grundriss (${none.length} ohne zulässige Höhe)${badTxt}`);
+        check(touch, `Rahmenschalung mit Bock: Riegel an der Rahmenrückseite, Stielvorderkante auf ±0.5 px an der Riegelrückseite${badTxt}`);
+        check(deep, `Rahmenschalung mit Bock: Riegeltiefe = Profilhöhe im Massstab des Schnitts${badTxt}`);
+        // Masse X und a zeigen die gezeichnete Lage: Framax 12.3 + UPN 120 − Stiel 3.9 cm ≈ X = 0.20 bei Variabel A
+        const mv = exm('single-panel');
+        const sv = pressureFigure(mv, computeAll(mv).fw);
+        const xTxt = Number((/>X = ([\d.]+)</.exec(sv) || [])[1]);
+        const plan = slabPlanFigure(mv, computeAll(mv).fw);
+        check(Math.abs(xTxt - 0.2) < 0.011 && new RegExp(`>X = ${xTxt.toFixed(2)}<`).test(plan) && /sk-panel-framax/.test(plan), `Framax mit Variabel A: X = ${xTxt} im Schnitt und im Grundriss (gezeichnete Lage), Grundriss mit Rahmenelementen`);
+      }
     }
     setFwStyle(before, { store: false });
   }));

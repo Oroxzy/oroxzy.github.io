@@ -54,7 +54,7 @@ export function summaryHtml(model, all) {
   s += chip('σ<sub>max</sub>', `${f(pr.sigma)} kN/m²`, `${methodName(model.pressure.method)}${model.pressure.method === 'din' || model.pressure.method === 'es' ? `, h<sub>s</sub> = ${f(pr.hs)} m` : ''}`);
   if (r.rate && r.rate.v) s += chip('v', `${f(r.rate.v)} m/h`, L('Steiggeschwindigkeit', 'Rate of rise'));
   s += chip('F', `${f(r.resultants.F)} kN/m`, L('Resultierende je m Wand', 'Resultant per m of wall'));
-  s += chip(L('Lagerkräfte', 'Reactions'), r.reactions.map((x) => `${x.name} = ${f(x.R)}`).join(' · '), r.panel ? L('kN/m je m Wand an den Ankerlagen', 'kN/m per m of wall at the tie levels') : L('kN/m je m Wand', 'kN/m per m of wall'));
+  s += chip(L('Lagerkräfte', 'Reactions'), r.reactions.map((x) => `${x.name} = ${f(x.R)}`).join(' · '), r.panel ? (r.brace ? L('kN/m je m Wand an den Riegeln (Höhe der Ankerlagen)', 'kN/m per m of wall at the walers (tie levels)') : L('kN/m je m Wand an den Ankerlagen', 'kN/m per m of wall at the tie levels')) : L('kN/m je m Wand', 'kN/m per m of wall'));
   if (r.panel) s += chip(nm(r.panel.name), stackText(r.panel.stack), L(`Ankerlagen ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>zul</sub> = ${r.panel.pzul} kN/m²`, `tie levels ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>perm</sub> = ${r.panel.pzul} kN/m²`));
   if (r.gurtAuto) s += chip(L('Gurte', 'Walers'), r.gurts.map((y) => f(y)).join(' · '), L('m über der Unterkante, automatisch gelegt', 'm above the base, placed automatically'));
   if (r.ties && r.ties.column) {
@@ -91,6 +91,13 @@ export function summaryHtml(model, all) {
     const t = r.ties;
     if (r.panel) s += designHead({ title: L(`Rahmenschalung ${nm(r.panel.name)} (σ_max ≤ p_zul)`, `Panel formwork ${nm(r.panel.name)} (σ_max ≤ p_perm)`), eta: r.panel.eta, state: r.panel.eta > 1 + 1e-9 ? 'bad' : 'good' });
     s += designHead({ title: r.back ? L('Rückverankerung', 'Back-anchoring') : L('Anker', 'Ties'), eta: t.etaMax, state: t.etaMax > 1 + 1e-9 ? 'bad' : 'good', govern: L(`${r.panel ? 'Ankerlage' : 'Gurt'} ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`, `${r.panel ? 'tie level' : 'waler'} ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`) });
+  }
+  if (r.panel && !r.ties) s += designHead({ title: L(`Rahmenschalung ${nm(r.panel.name)} (σ_max ≤ p_zul)`, `Panel formwork ${nm(r.panel.name)} (σ_max ≤ p_perm)`), eta: r.panel.eta, state: r.panel.eta > 1 + 1e-9 ? 'bad' : 'good' });
+  if (r.panelWaler) {
+    const pw = r.panelWaler;
+    const eta = Math.max(pw.etaM, pw.etaV, pw.etaVM);
+    const name = pw.maker || !(pw.n > 1) ? pw.profile : `${pw.n} × ${pw.profile}`;
+    s += designHead({ title: L(`Riegel ${name}`, `Waler ${name}`), eta, state: eta > 1 + 1e-9 ? 'bad' : 'good' });
   }
   if (r.brace) s += designHead({ title: r.brace.cap ? L(`Anker des Stützbocks (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`, `Brace anchor (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`) : L('Anker des Stützbocks', 'Brace anchor'), eta: r.brace.eta, state: r.brace.eta > 1 + 1e-9 ? 'bad' : 'good' });
   if (r.members) {
@@ -133,6 +140,12 @@ export function partsResults(model, all) {
     const mmw = (v) => f((v || 0) * 1000);
     out.flat = pill(m.flatness.eta, `Σ w = ${mmw(m.flatness.wSum)} mm`)
       + `<span class="sch-part-sub sch-wsum">${L('Schalhaut', 'sheathing')} ${mmw(m.sheet.w)} + ${L('Träger', 'beam')} ${mmw(m.beam.ok ? m.beam.w : 0)} + ${m.waler.doka ? L('Gurt ohne Wert (Doka)', 'waler no value (Doka)') : `${L('Gurt', 'waler')} ${mmw(m.waler.w)}`}</span>`;
+  }
+  if (r.panelWaler) {
+    // Rahmenschalung mit Stützböcken: Riegel über den Bockabstand
+    const pw = r.panelWaler;
+    const wl = gov([[L('Biegung', 'bending'), pw.etaM], [L('Schub', 'shear'), pw.etaV], [L('Vergleich', 'combined'), pw.etaVM]]);
+    out.waler = pill(wl[1], `${wl[0]} · ℓ = ${f(pw.l)} m · w = ${f(pw.w * 1000)} mm`);
   }
   if (r.panel) {
     const rel = r.panel.eta > 1 + 1e-9 ? '>' : '≤';
@@ -198,6 +211,8 @@ export function messages(model, all) {
     out.push({ kind: 'warn', text: L(`Anker überlastet: Z = ${f(g.Z)} kN > ${f(tp.F)} kN in Ankerlage ${g.name} bei a = ${f(g.a)} m (${lyG ? 'liegendes Element, zwei Anker je Element' : 'Elementbreite'}). Stärkeren Ankerstab wählen, langsamer betonieren oder schmalere Elemente nach der Unterlage.`, `Tie overloaded: Z = ${f(g.Z)} kN > ${f(tp.F)} kN at tie level ${g.name} with a = ${f(g.a)} m (${lyG ? 'lying panel, two ties per panel' : 'panel width'}). Choose a stronger tie rod, place more slowly or use narrower panels per the document.`) });
   }
   const fr = all.fw.brace && all.fw.brace.frame;
+  // Bock nur für Rahmenschalung (Doka AL) an einer Trägerschalung
+  if (fr && fr.panelOnly && !all.fw.panel) out.push({ kind: 'warn', text: L(`${nm(fr.name)}: Der Hersteller sieht diesen Bock nur für Rahmenschalung vor. Unter der Skizze Schalungsart „Rahmenschalung“ wählen.`, `${nm(fr.name)}: the manufacturer intends this frame for frame formwork only. Choose formwork type “Panel formwork” below the sketch.`) });
   if (fr && fr.pmax && all.fw.pressure.sigma > fr.pmax + 1e-9) out.push({ kind: 'warn', text: L(`σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: Der Stützbock ist laut Hersteller nur bis ${fr.pmax} kN/m² bemessen.`, `σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: according to the manufacturer the frame is designed for up to ${fr.pmax} kN/m² only.`) });
   // Bockabstand: aus der Ankerkraft gerechnet; zu eng ist unpraktisch, über der Tabelle des Herstellers nicht zulässig
   const bd = all.fw.brace;

@@ -204,7 +204,7 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     if (r.Rmin < -1e-9) body += r.panel && R.filter((x) => x.R < -1e-9).every((x) => x.s > r.H - 1e-9)
       ? note(L('Die Ankerlage über dem Betonspiegel bekommt rechnerisch einen kleinen Zug zur Wand: Anker trotzdem einbauen, die übrigen Kräfte gelten.', 'The tie level above the concrete surface gets a small pull towards the wall: install the ties anyway, the other forces apply.'))
       : note(L('Eine Lagerkraft ist negativ: Der Gurt zieht die Schalung zum Beton hin. Gurte anders verteilen.', 'One reaction is negative: the waler pulls the formwork towards the concrete. Rearrange the walers.'));
-    add(r.panel ? L('Lagerkräfte an den Ankerlagen', 'Reactions at the tie levels') : L('Lagerkräfte an den Gurten', 'Reactions at the walers'), L('je m Wandlänge', 'per m of wall length'), body);
+    add(r.panel ? (r.brace ? L('Lagerkräfte an den Riegeln (Höhe der Ankerlagen)', 'Reactions at the walers (tie levels)') : L('Lagerkräfte an den Ankerlagen', 'Reactions at the tie levels')) : L('Lagerkräfte an den Gurten', 'Reactions at the walers'), L('je m Wandlänge', 'per m of wall length'), body);
   }
 
   // Rahmenschalung: Druck gegen den zulässigen Frischbetondruck des Systems
@@ -213,9 +213,69 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     let body = '';
     body += given(L(`${nm(pn.name)}: zulässiger Frischbetondruck p_zul = ${pn.pzul} kN/m²${pn.cond ? ` (${nm(pn.cond)})` : ''}`, `${nm(pn.name)}: permissible fresh concrete pressure p_perm = ${pn.pzul} kN/m²${pn.cond ? ` (${nm(pn.cond)})` : ''}`));
     body += proofLine({ label: L('Rahmenschalung', 'Panel formwork'), num: r.pressure.sigma, den: pn.pzul, numName: '\\sigma_{\\max}', denName: 'p_{zul}', digits: 2 });
-    body += note(L('Schalhaut und Rahmen sind vom Hersteller für p_zul bemessen, mit seiner Ankerung und Ebenheit. Darum hier keine Nachweise von Schalhaut, Träger und Gurt; nachgewiesen werden der Druck und die Anker.', 'Sheathing and frame are designed by the manufacturer for p_perm, with his tie arrangement and flatness. Hence no checks of sheathing, beam and waler here; the pressure and the ties are checked.'));
+    body += r.brace
+      ? note(L('Schalhaut und Rahmen sind vom Hersteller für p_zul bemessen, gelagert an den Ankerlagen. Mit Stützböcken liegen dort Riegel statt Anker: Das Element ist an denselben Stellen gelagert. Nachgewiesen werden der Druck, die Riegel und die Stützböcke.', 'Sheathing and frame are designed by the manufacturer for p_perm, supported at the tie levels. With brace frames, walers sit there instead of ties, so the panel is supported at the same places. The pressure, the walers and the brace frames are checked.'))
+      : note(L('Schalhaut und Rahmen sind vom Hersteller für p_zul bemessen, mit seiner Ankerung und Ebenheit. Darum hier keine Nachweise von Schalhaut, Träger und Gurt; nachgewiesen werden der Druck und die Anker.', 'Sheathing and frame are designed by the manufacturer for p_perm, with his tie arrangement and flatness. Hence no checks of sheathing, beam and waler here; the pressure and the ties are checked.'));
     add(L('Rahmenschalung', 'Panel formwork'), L('Druck gegen p_zul des Systems', 'Pressure against the system’s p_perm'), body);
   }
+
+  // Nachweis Gurt (Trägerschalung) bzw. Riegel (Rahmenschalung mit Stützböcken): m = { waler, gammaF }
+  const walerStep = (m, riegel = false) => {
+    const mm = model.members;
+    const w = m.waler;
+    const mk = MAKER_WALERS[w.profile];
+    const src = mk ? `${nm(DOCS[mk.doc].name)}, ${nm(DOCS[mk.doc].stand)}, ${L('S.', 'p.')} ${mk.page}` : '';
+    const lastTxt = (ls) => L(`Ausgleich am Wandende: Riegel ℓ_A = ${f(ls.len)} m mit ${ls.n} Anker${ls.n > 1 ? 'n' : ''}`, `Filler at the wall end: waler ℓ_A = ${f(ls.len)} m with ${ls.n} tie${ls.n > 1 ? 's' : ''}`);
+    let body = '';
+    if (w.doka) {
+      body += given(L(`${w.profile} je Element: Riegellänge ℓ = ${f(w.len)} m, Ankeraufteilung ${w.layout} mm (${w.n} Anker); zulässige Riegellast q_R,k = ${f(w.qR, 0)} kN/m, Ankerkraft N_R,k = ${f(w.NR, 0)} kN (${src})`, `${w.profile} per panel: waler length ℓ = ${f(w.len)} m, tie layout ${w.layout} mm (${w.n} ties); permissible waler load q_R,k = ${f(w.qR, 0)} kN/m, tie force N_R,k = ${f(w.NR, 0)} kN (${src})`));
+      body += proofLine({ label: L('Riegellast', 'Waler load'), num: w.qk, den: w.qR, numName: 'R_{\\max}', denName: 'q_{R,k}', digits: 1 });
+      if (w.last) {
+        if (w.etaLast) {
+          body += given(lastTxt(w.last) + L(' – nicht in der Tabelle; sein Moment je kN/m ist grösser als im Standardriegel, die Riegellast im Verhältnis der Momente abgemindert:', ' – not in the table; its moment per kN/m exceeds the standard waler, so the waler load is reduced in the ratio of the moments:'));
+          body += eq(`\\eta_A = \\dfrac{R_{\\max}}{q_{R,k}} \\cdot \\dfrac{\\hat M_A}{\\hat M} = ${f(w.eta0, 3)} \\cdot ${f(w.ratio, 3)} = ${f(w.etaLast, 3)}`);
+        } else body += note(lastTxt(w.last) + L(' – nicht in der Tabelle; sein Moment je kN/m ist nicht grösser als im Standardriegel.', ' – not in the table; its moment per kN/m does not exceed the standard waler.'));
+      }
+      body += note(L('Die Tabelle des Herstellers gilt für ein einzelnes Element mit zwei Kragarmen; Durchlaufwirkung mit anderen Elementen, Elementkombinationen, Ausgleiche und Abschalungen deckt sie nicht ab. Verglichen wird die charakteristische Gurtkraft. Doka veröffentlicht für die Riegel keine Querschnittswerte, darum fehlt die Durchbiegung des Riegels in Σ w.', 'The manufacturer’s table applies to a single panel with two cantilevers; continuity with other panels, panel combinations, fillers and stop-ends are not covered. The characteristic waler force is compared. Doka publishes no section values for the walers, so the waler deflection is missing in Σ w.'));
+      add(L('Nachweis Gurt', 'Check waler'), L('Riegellast nach der Tabelle des Herstellers', 'Waler load from the manufacturer’s table'), body);
+    } else {
+      const spanName = r.ties ? L('Ankerabstand', 'tie spacing') : L('Abstand der Stützböcke', 'brace spacing');
+      if (riegel) body += given(L(`Riegel auf Höhe der Ankerlagen von ${nm(r.panel.name)}: Dort ist das Element nach der Unterlage gelagert, die Riegel nehmen die Lagerkräfte statt der Anker auf und tragen sie zu den Stützböcken.`, `Walers at the tie levels of ${nm(r.panel.name)}: the panel is supported there per the document; the walers take the reactions instead of the ties and carry them to the brace frames.`));
+      const head = mk ? `${w.profile} (${w.n} × ${w.prof.name}; W, I ${L('nach', 'per')} ${src})` : `${w.n} × ${w.profile}`;
+      body += given(`${head}: I = ${f(w.I, 0)} cm⁴, W = ${f(w.W, 1)} cm³, S = ${f(w.S, 1)} cm³, t = ${f(w.t, 1)} mm; f_y,d = ${f(mm.waler.fyk, 0)}/${f(mm.waler.gammaM, 2)} = ${f(w.fyd, 1)} N/mm²${w.element ? '' : `; ${spanName} l = ${f(w.l)} m`}`);
+      if (w.element) {
+        // je Grösse der massgebende Riegel (Standard oder Ausgleich), wie in der Rechnung (Prüfrunde 11.12.)
+        const uw = w.last ? { M: Math.max(w.unit.M, w.last.unit.M), V: Math.max(w.unit.V, w.last.unit.V), w: Math.max(w.unit.w, w.last.unit.w) } : w.unit;
+        const fields = w.xs.slice(1).map((x, i) => f(x - w.xs[i]));
+        body += given(L(`Riegel je Element: ℓ = ${f(w.len)} m, ${w.ties} Anker, Kragarm c = ${f(w.c)} m${fields.length ? `, Feld${fields.length > 1 ? 'er' : ''} ${fields.join(' / ')} m` : ''}. Stabrechnung mit q = 1 kN/m (Durchlaufträger über die Anker): \\hat M, \\hat V, \\hat w je kN/m.`, `Waler per panel: ℓ = ${f(w.len)} m, ${w.ties} ties, cantilever c = ${f(w.c)} m${fields.length ? `, span${fields.length > 1 ? 's' : ''} ${fields.join(' / ')} m` : ''}. Beam analysis with q = 1 kN/m (continuous over the ties): \\hat M, \\hat V, \\hat w per kN/m.`));
+        if (w.last) body += given(lastTxt(w.last) + (w.lastGoverns ? L(' – massgebend (grösseres Moment).', ' – governs (larger moment).') : L(' – kleineres Moment als der Standardriegel.', ' – smaller moment than the standard waler.')));
+        body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
+        body += eq(`M_d = q_d \\cdot \\hat M = ${f(w.qd)} \\cdot ${f(uw.M, 4)} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
+        body += eq(`V_d = q_d \\cdot \\hat V = ${f(w.qd)} \\cdot ${f(uw.V, 4)} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
+        body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
+        body += eq(`w = R_{\\max} \\cdot \\hat w = ${f(w.qk)} \\cdot ${f(uw.w * 1000, 4)}${u('mm/(kN/m)')} = ${f(w.w * 1000)}${u('mm')}`);
+      } else {
+        body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
+        const cM = w.cantM ? `\\dfrac{q_d \\cdot c^2}{2} = ${f(w.qd)} \\cdot \\dfrac{${f(w.c, 3)}^2}{2}` : `\\dfrac{q_d \\cdot l^2}{8}`;
+        const cV = w.cantV ? `q_d \\cdot c = ${f(w.qd)} \\cdot ${f(w.c, 3)}` : `1.25 \\cdot \\dfrac{q_d \\cdot l}{2}`;
+        if (w.c > 0) body += given(L(`Kragarm am Wandende: Randabstand der äussersten ${r.ties ? 'Anker' : 'Stützböcke'} c = ${f(w.c, 3)} m. ${w.cantM || w.cantV || w.cantW ? 'Er ist massgebend, wo c steht.' : 'Er ist nicht massgebend (c ≤ l/2).'}`, `Cantilever at the wall end: edge distance of the outermost ${r.ties ? 'ties' : 'brace frames'} c = ${f(w.c, 3)} m. ${w.cantM || w.cantV || w.cantW ? 'It governs where c appears.' : 'It does not govern (c ≤ l/2).'}`));
+        body += eq(`M_d = ${cM} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
+        body += eq(`V_d = ${cV} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
+        body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
+        body += w.cantW
+          ? eq(`w = \\dfrac{R_{\\max} \\cdot c^4}{8 \\cdot E I} = \\dfrac{${f(w.qk)} \\cdot ${f(w.c, 3)}^4}{8 \\cdot ${f(w.EI, 1)}} \\cdot 10^3 = ${f(w.w * 1000)}${u('mm')}`)
+          : eq(`w = \\dfrac{5 \\cdot R_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(w.qk)} \\cdot ${f(w.l)}^4}{384 \\cdot ${f(w.EI, 1)}} \\cdot 10^3 = ${f(w.w * 1000)}${u('mm')}`);
+      }
+      body += proofLine({ label: L('Biegung', 'Bending'), num: w.sigma, den: w.fyd, numName: '\\sigma', denName: 'f_{y,d}', digits: 1 });
+      body += proofLine({ label: L('Schub', 'Shear'), num: w.tau, den: w.tauRd, numName: '\\tau', denName: 'f_{y,d}/\\sqrt{3}', digits: 1 });
+      body += proofLine({ label: L('Vergleichsspannung', 'Equivalent stress'), num: w.sigmaV, den: w.fyd, numName: '\\sigma_v', denName: 'f_{y,d}', digits: 1 });
+      if (w.element) body += note(L('Gurtkraft als gleichmässige Last (Träger dicht nebeneinander). Jeder Riegel trägt für sich (keine Durchlaufwirkung über den Elementstoss).', 'Waler force as a uniform load (beams closely spaced). Each waler acts on its own (no continuity across the panel joint).'));
+      else if (riegel) body += note(L('Lagerkraft als gleichmässige Last, vereinfacht: Die Elemente geben sie über ihre Rahmenprofile an die Riegel ab. Biegung als Einfeldträger, Schub als Zweifeldträger. Anschluss der Riegel an die Elemente und an die Böcke nach der Unterlage des Herstellers.', 'Reaction as a uniform load, simplified: the panels pass it to the walers through their frame profiles. Bending as single span, shear as two-span beam. Connection of the walers to the panels and to the frames per the manufacturer’s document.'));
+      else body += note(L('Gurtkraft als gleichmässige Last (Träger dicht nebeneinander). Biegung als Einfeldträger, Schub als Zweifeldträger.', 'Waler force as a uniform load (beams closely spaced). Bending as single span, shear as two-span beam.'));
+      if (mk) body += note(L('PERI veröffentlicht zulässige Werte der Riegel nur in seinen Bemessungstabellen; hier Nachweis mit W und I nach PERI und f_y,k, γ_M aus der Eingabe. Die Lochung der Riegel ist nicht abgezogen.', 'PERI publishes permissible values for the walers only in its design tables; here checked with W and I per PERI and f_y,k, γ_M from the input. The holes in the walers are not deducted.'));
+      add(riegel ? L('Nachweis Riegel', 'Check waler') : L('Nachweis Gurt', 'Check waler'), L('Biegung, Schub, Durchbiegung', 'Bending, shear, deflection'), body);
+    }
+  };
 
   // 5. Teile entlang des Lastwegs wie unter der Skizze: Schalhaut, Träger, Gurte (Trägerschalung)
   if (r.members) {
@@ -262,60 +322,10 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       add(L('Nachweis Träger', 'Check beam'), L('Durchlaufträger über die Gurte', 'Continuous beam over the walers'), body);
     }
     // Gurt
-    {
-      const w = m.waler;
-      const mk = MAKER_WALERS[w.profile];
-      const src = mk ? `${nm(DOCS[mk.doc].name)}, ${nm(DOCS[mk.doc].stand)}, ${L('S.', 'p.')} ${mk.page}` : '';
-      const lastTxt = (ls) => L(`Ausgleich am Wandende: Riegel ℓ_A = ${f(ls.len)} m mit ${ls.n} Anker${ls.n > 1 ? 'n' : ''}`, `Filler at the wall end: waler ℓ_A = ${f(ls.len)} m with ${ls.n} tie${ls.n > 1 ? 's' : ''}`);
-      let body = '';
-      if (w.doka) {
-        body += given(L(`${w.profile} je Element: Riegellänge ℓ = ${f(w.len)} m, Ankeraufteilung ${w.layout} mm (${w.n} Anker); zulässige Riegellast q_R,k = ${f(w.qR, 0)} kN/m, Ankerkraft N_R,k = ${f(w.NR, 0)} kN (${src})`, `${w.profile} per panel: waler length ℓ = ${f(w.len)} m, tie layout ${w.layout} mm (${w.n} ties); permissible waler load q_R,k = ${f(w.qR, 0)} kN/m, tie force N_R,k = ${f(w.NR, 0)} kN (${src})`));
-        body += proofLine({ label: L('Riegellast', 'Waler load'), num: w.qk, den: w.qR, numName: 'R_{\\max}', denName: 'q_{R,k}', digits: 1 });
-        if (w.last) {
-          if (w.etaLast) {
-            body += given(lastTxt(w.last) + L(' – nicht in der Tabelle; sein Moment je kN/m ist grösser als im Standardriegel, die Riegellast im Verhältnis der Momente abgemindert:', ' – not in the table; its moment per kN/m exceeds the standard waler, so the waler load is reduced in the ratio of the moments:'));
-            body += eq(`\\eta_A = \\dfrac{R_{\\max}}{q_{R,k}} \\cdot \\dfrac{\\hat M_A}{\\hat M} = ${f(w.eta0, 3)} \\cdot ${f(w.ratio, 3)} = ${f(w.etaLast, 3)}`);
-          } else body += note(lastTxt(w.last) + L(' – nicht in der Tabelle; sein Moment je kN/m ist nicht grösser als im Standardriegel.', ' – not in the table; its moment per kN/m does not exceed the standard waler.'));
-        }
-        body += note(L('Die Tabelle des Herstellers gilt für ein einzelnes Element mit zwei Kragarmen; Durchlaufwirkung mit anderen Elementen, Elementkombinationen, Ausgleiche und Abschalungen deckt sie nicht ab. Verglichen wird die charakteristische Gurtkraft. Doka veröffentlicht für die Riegel keine Querschnittswerte, darum fehlt die Durchbiegung des Riegels in Σ w.', 'The manufacturer’s table applies to a single panel with two cantilevers; continuity with other panels, panel combinations, fillers and stop-ends are not covered. The characteristic waler force is compared. Doka publishes no section values for the walers, so the waler deflection is missing in Σ w.'));
-        add(L('Nachweis Gurt', 'Check waler'), L('Riegellast nach der Tabelle des Herstellers', 'Waler load from the manufacturer’s table'), body);
-      } else {
-        const spanName = r.ties ? L('Ankerabstand', 'tie spacing') : L('Abstand der Stützböcke', 'brace spacing');
-        const head = mk ? `${w.profile} (${w.n} × ${w.prof.name}; W, I ${L('nach', 'per')} ${src})` : `${w.n} × ${w.profile}`;
-        body += given(`${head}: I = ${f(w.I, 0)} cm⁴, W = ${f(w.W, 1)} cm³, S = ${f(w.S, 1)} cm³, t = ${f(w.t, 1)} mm; f_y,d = ${f(mm.waler.fyk, 0)}/${f(mm.waler.gammaM, 2)} = ${f(w.fyd, 1)} N/mm²${w.element ? '' : `; ${spanName} l = ${f(w.l)} m`}`);
-        if (w.element) {
-          // je Grösse der massgebende Riegel (Standard oder Ausgleich), wie in der Rechnung (Prüfrunde 11.12.)
-          const uw = w.last ? { M: Math.max(w.unit.M, w.last.unit.M), V: Math.max(w.unit.V, w.last.unit.V), w: Math.max(w.unit.w, w.last.unit.w) } : w.unit;
-          const fields = w.xs.slice(1).map((x, i) => f(x - w.xs[i]));
-          body += given(L(`Riegel je Element: ℓ = ${f(w.len)} m, ${w.ties} Anker, Kragarm c = ${f(w.c)} m${fields.length ? `, Feld${fields.length > 1 ? 'er' : ''} ${fields.join(' / ')} m` : ''}. Stabrechnung mit q = 1 kN/m (Durchlaufträger über die Anker): \\hat M, \\hat V, \\hat w je kN/m.`, `Waler per panel: ℓ = ${f(w.len)} m, ${w.ties} ties, cantilever c = ${f(w.c)} m${fields.length ? `, span${fields.length > 1 ? 's' : ''} ${fields.join(' / ')} m` : ''}. Beam analysis with q = 1 kN/m (continuous over the ties): \\hat M, \\hat V, \\hat w per kN/m.`));
-          if (w.last) body += given(lastTxt(w.last) + (w.lastGoverns ? L(' – massgebend (grösseres Moment).', ' – governs (larger moment).') : L(' – kleineres Moment als der Standardriegel.', ' – smaller moment than the standard waler.')));
-          body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
-          body += eq(`M_d = q_d \\cdot \\hat M = ${f(w.qd)} \\cdot ${f(uw.M, 4)} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
-          body += eq(`V_d = q_d \\cdot \\hat V = ${f(w.qd)} \\cdot ${f(uw.V, 4)} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
-          body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
-          body += eq(`w = R_{\\max} \\cdot \\hat w = ${f(w.qk)} \\cdot ${f(uw.w * 1000, 4)}${u('mm/(kN/m)')} = ${f(w.w * 1000)}${u('mm')}`);
-        } else {
-          body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
-          const cM = w.cantM ? `\\dfrac{q_d \\cdot c^2}{2} = ${f(w.qd)} \\cdot \\dfrac{${f(w.c, 3)}^2}{2}` : `\\dfrac{q_d \\cdot l^2}{8}`;
-          const cV = w.cantV ? `q_d \\cdot c = ${f(w.qd)} \\cdot ${f(w.c, 3)}` : `1.25 \\cdot \\dfrac{q_d \\cdot l}{2}`;
-          if (w.c > 0) body += given(L(`Kragarm am Wandende: Randabstand der äussersten ${r.ties ? 'Anker' : 'Stützböcke'} c = ${f(w.c, 3)} m. ${w.cantM || w.cantV || w.cantW ? 'Er ist massgebend, wo c steht.' : 'Er ist nicht massgebend (c ≤ l/2).'}`, `Cantilever at the wall end: edge distance of the outermost ${r.ties ? 'ties' : 'brace frames'} c = ${f(w.c, 3)} m. ${w.cantM || w.cantV || w.cantW ? 'It governs where c appears.' : 'It does not govern (c ≤ l/2).'}`));
-          body += eq(`M_d = ${cM} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
-          body += eq(`V_d = ${cV} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
-          body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
-          body += w.cantW
-            ? eq(`w = \\dfrac{R_{\\max} \\cdot c^4}{8 \\cdot E I} = \\dfrac{${f(w.qk)} \\cdot ${f(w.c, 3)}^4}{8 \\cdot ${f(w.EI, 1)}} \\cdot 10^3 = ${f(w.w * 1000)}${u('mm')}`)
-            : eq(`w = \\dfrac{5 \\cdot R_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(w.qk)} \\cdot ${f(w.l)}^4}{384 \\cdot ${f(w.EI, 1)}} \\cdot 10^3 = ${f(w.w * 1000)}${u('mm')}`);
-        }
-        body += proofLine({ label: L('Biegung', 'Bending'), num: w.sigma, den: w.fyd, numName: '\\sigma', denName: 'f_{y,d}', digits: 1 });
-        body += proofLine({ label: L('Schub', 'Shear'), num: w.tau, den: w.tauRd, numName: '\\tau', denName: 'f_{y,d}/\\sqrt{3}', digits: 1 });
-        body += proofLine({ label: L('Vergleichsspannung', 'Equivalent stress'), num: w.sigmaV, den: w.fyd, numName: '\\sigma_v', denName: 'f_{y,d}', digits: 1 });
-        if (w.element) body += note(L('Gurtkraft als gleichmässige Last (Träger dicht nebeneinander). Jeder Riegel trägt für sich (keine Durchlaufwirkung über den Elementstoss).', 'Waler force as a uniform load (beams closely spaced). Each waler acts on its own (no continuity across the panel joint).'));
-        else body += note(L('Gurtkraft als gleichmässige Last (Träger dicht nebeneinander). Biegung als Einfeldträger, Schub als Zweifeldträger.', 'Waler force as a uniform load (beams closely spaced). Bending as single span, shear as two-span beam.'));
-        if (mk) body += note(L('PERI veröffentlicht zulässige Werte der Riegel nur in seinen Bemessungstabellen; hier Nachweis mit W und I nach PERI und f_y,k, γ_M aus der Eingabe. Die Lochung der Riegel ist nicht abgezogen.', 'PERI publishes permissible values for the walers only in its design tables; here checked with W and I per PERI and f_y,k, γ_M from the input. The holes in the walers are not deducted.'));
-        add(L('Nachweis Gurt', 'Check waler'), L('Biegung, Schub, Durchbiegung', 'Bending, shear, deflection'), body);
-      }
-    }
+    walerStep(m);
   }
+  // Rahmenschalung mit Stützböcken: Riegel zwischen den Böcken
+  if (r.panelWaler) walerStep({ waler: r.panelWaler, gammaF: model.members.gammaF }, true);
 
   // 6. Anker oder Stützbock
   if (r.ties) {

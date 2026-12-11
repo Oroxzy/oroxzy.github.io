@@ -321,6 +321,16 @@ html.split-dragging, html.split-dragging * { cursor: col-resize !important; user
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#0f766e"] { stroke: #2dd4bf; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#c2410c"] { fill: #fb923c; }
   html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#c2410c"] { stroke: #fb923c; }
+  /* Rahmenschalung (js/figure-panel.js): Rahmen und Plattenrückseite je System – Framax grau/gelb, Frami
+     silbrig/gelb, DOMINO rot/dunkelbraun */
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#b3bac4"] { fill: #56606c; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#ecd27a"] { fill: #8d7524; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#e6ebf0"] { fill: #97a3b0; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#f1df94"] { fill: #9a8430; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#d9857a"] { fill: #a8453b; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#7b5b45"] { fill: #4a3528; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#7a2a23"] { stroke: #f0a79e; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#3b2a1f"] { stroke: #8a6a55; }
 }
 /* Papierstile: Masse in ruhigen Zahlen, auch im dunklen Farbschema dunkel auf Papier */
 .sk-fw .skd-text { font-variant-numeric: tabular-nums; }

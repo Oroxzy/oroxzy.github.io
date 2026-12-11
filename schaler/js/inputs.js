@@ -46,7 +46,9 @@ export function cardSpecs() {
         num('pressure.H', L('Betonierhöhe', 'Pour height'), 'H', 'm', { show: (m) => m.pressure.method !== 'liquid' }),
         num('pressure.H', L('Schalungshöhe', 'Formwork height'), 'H', 'm', { show: (m) => m.pressure.method === 'liquid', key: 'H-liquid' }),
         num('pressure.top', L('Schalungshöhe (leer = H)', 'Formwork height (empty = H)'), 'H<sub>S</sub>', 'm', { nullable: true, placeholder: '= H', show: (m) => m.pressure.method !== 'liquid' && !usesPanel(m) }),
-        { type: 'note', show: usesPanel, text: (m) => L(`Rahmenschalung ${nm(PANELS[m.system.panel.type].name)}: Die Anker sitzen an festen Stellen im Element, darum keine Gurte. System und Aufbau wählst du unter der Skizze.`, `Panel formwork ${nm(PANELS[m.system.panel.type].name)}: the ties sit at fixed positions in the panel, so there are no walers. Choose the system and arrangement below the sketch.`) },
+        { type: 'note', show: usesPanel, text: (m) => (isBrace(m)
+          ? L(`Rahmenschalung ${nm(PANELS[m.system.panel.type].name)} mit Stützböcken: Riegel auf Höhe der Ankerlagen der Elemente tragen den Druck zu den Böcken. System, Aufbau, Riegel und Bock wählst du unter der Skizze.`, `Panel formwork ${nm(PANELS[m.system.panel.type].name)} with brace frames: walers at the tie levels of the panels carry the pressure to the frames. Choose system, arrangement, waler and frame below the sketch.`)
+          : L(`Rahmenschalung ${nm(PANELS[m.system.panel.type].name)}: Die Anker sitzen an festen Stellen im Element, darum keine Gurte. System und Aufbau wählst du unter der Skizze.`, `Panel formwork ${nm(PANELS[m.system.panel.type].name)}: the ties sit at fixed positions in the panel, so there are no walers. Choose the system and arrangement below the sketch.`)) },
       ],
     },
     // 2. Frischbeton: Verfahren, dann wie im Lösungsweg erst die Steiggeschwindigkeit, dann die Kennwerte des Betons
@@ -237,9 +239,11 @@ export function partSpecs(model) {
   const byElement = (x) => canElement(x) && (wDoka(x) || x.members.waler.mode === 'element');
   const periList = (x) => byElement(x) && !wDoka(x) && wMaker(x) && wMaker(x).lengths;
   const lenText = (v) => `${plain(v)} m`;
-  if (!usesPanel(m)) rows.push({
+  // Rahmenschalung mit Stützböcken: Riegel auf Höhe der Ankerlagen, gespannt zwischen den Böcken
+  const panelBrace = usesPanel(m) && isBrace(m);
+  if (!usesPanel(m) || panelBrace) rows.push({
     key: 'waler',
-    title: L('Gurte', 'Walers'),
+    title: panelBrace ? L('Riegel', 'Walers') : L('Gurte', 'Walers'),
     main: [
       { type: 'select', path: 'members.waler.profile', label: L('Gurtprofil', 'Waler section'), groups: () => [...WALER_FAMILIES.map((fam) => [fam, walerNames(fam)]), ...WALER_MAKERS.map((mk) => [L(`Riegel ${mk}`, `${mk} walers`), makerWalerNames(mk)])], hideLabel: true },
       num('members.waler.count', L('nebeneinander', 'side by side'), 'n', L('Stück', 'pcs'), { int: true, show: (x) => !wMaker(x) }),
@@ -254,6 +258,7 @@ export function partSpecs(model) {
     more: [
       num('members.waler.fyk', L('Streckgrenze', 'Yield strength'), 'f<sub>y,k</sub>', 'N/mm²', { show: (x) => !wDoka(x) }),
       num('members.waler.gammaM', L('Teilsicherheitsbeiwert Stahl', 'Partial factor steel'), 'γ<sub>M</sub>', '', { show: (x) => !wDoka(x) }),
+      num('members.gammaF', L('Teilsicherheitsbeiwert der Einwirkung', 'Partial factor on the action'), 'γ<sub>F</sub>', '', { show: usesPanel, key: 'waler-gammaF' }),
     ],
   });
   if (hasTies(m)) {
@@ -343,7 +348,7 @@ export function partsHtml(model, raw = {}, open = []) {
       + (more ? `<details class="sch-part-more" data-more="${row.key}"${isOpen ? ' open' : ''}><summary>${escapeHtml(L('Weitere Werte', 'More values'))}</summary><div class="sch-part-ctl">${more}</div></details>` : '')
       + '</div>';
   }).join('');
-  const canPanel = model.system.kind !== 'single' && model.pressure.plan.kind !== 'column';
+  const canPanel = model.pressure.plan.kind !== 'column';
   const form = canPanel ? partFieldHtml(sel('system.form', L('Schalungsart', 'Formwork type'), [['girder', L('Trägerschalung', 'Girder formwork')], ['panel', L('Rahmenschalung', 'Panel formwork')]], { key: 'form-head' }), model, raw) : '';
   return `<div class="sch-parts-head"><h3>${escapeHtml(L('Schalungsteile', 'Formwork parts'))}</h3><span>${escapeHtml(L('entlang des Lastwegs – von der Schalhaut bis zur Verankerung', 'along the load path – from the sheathing to the anchorage'))}</span>${form ? `<div class="sch-parts-form">${form}</div>` : ''}</div>${rows}`;
 }

@@ -212,6 +212,9 @@ export function computeFormwork(model) {
     out.panelRow = { w: tr.w, n: tr.nE, xs: tr.joints };
     out.beamRow = { n: 0, xs: [] };
     out.members = null; // Rahmenschalung: Schalhaut und Rahmen nach Unterlage des Herstellers (p ≤ p_zul)
+    // mit Stützböcken: Riegel auf Höhe der Ankerlagen der Elemente (dort ist das Element nach der Unterlage gelagert)
+    // tragen die Lagerkräfte zu den Böcken; nachgewiesen wie der Gurt der Trägerschalung über den Bockabstand e
+    if (out.brace) out.panelWaler = walerCheck(out, model.members);
   } else {
     const aT = model.members && model.members.beam.spacing > 0 ? model.members.beam.spacing : 0.4;
     out.beamRow = spreadPoints(out.length, aT);
@@ -456,7 +459,20 @@ export function memberChecks(fw, m, sys) {
   }
   out.beam = beam;
 
-  // Gurt: Spannweite = Ankerabstand (zweihäuptig) bzw. Stützbockabstand (einhäuptig); Last = grösste Gurtkraft je m
+  const waler = walerCheck(fw, m);
+  out.waler = waler;
+
+  // Ebenheit: Summe der Durchbiegungen gegen das zulässige Stichmass
+  const wSum = sheet.w + (beam.ok ? beam.w : 0) + waler.w;
+  out.flatness = { wSum, limit: m.wLimit / 1000, eta: wSum / (m.wLimit / 1000) };
+  out.etaMax = Math.max(sheet.etaM, sheet.etaV || 0, beam.etaM || 0, beam.etaV || 0, waler.etaM, waler.etaV, waler.etaVM, out.flatness.eta);
+  return out;
+}
+
+// Gurt bzw. Riegel: Spannweite = Ankerabstand (zweihäuptig) bzw. Stützbockabstand (einhäuptig, auch die Riegel der
+// Rahmenschalung auf Höhe ihrer Ankerlagen); Last = grösste Gurtkraft je m. m: Eingabe members (gammaF, waler)
+export function walerCheck(fw, m) {
+  const gF = m.gammaF;
   const wl = m.waler;
   // Stütze: Spannweite zwischen den Ankern aussen (w + 2·Randabstand), Last vereinfacht auf der ganzen Länge
   const span = fw.ties ? (fw.ties.column ? fw.length + 2 * COLUMN_TIE_CLEAR : fw.ties.a) : fw.brace.e;
@@ -520,11 +536,5 @@ export function memberChecks(fw, m, sys) {
     waler.etaV = waler.tau / waler.tauRd;
     waler.etaVM = waler.sigmaV / waler.fyd;
   }
-  out.waler = waler;
-
-  // Ebenheit: Summe der Durchbiegungen gegen das zulässige Stichmass
-  const wSum = sheet.w + (beam.ok ? beam.w : 0) + waler.w;
-  out.flatness = { wSum, limit: m.wLimit / 1000, eta: wSum / (m.wLimit / 1000) };
-  out.etaMax = Math.max(sheet.etaM, sheet.etaV || 0, beam.etaM || 0, beam.etaV || 0, waler.etaM, waler.etaV, waler.etaVM, out.flatness.eta);
-  return out;
+  return waler;
 }

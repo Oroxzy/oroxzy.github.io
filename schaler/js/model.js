@@ -335,13 +335,16 @@ export function validate(model) {
   }
   // Schalungsteile (unter der Skizze): immer nachgewiesen
   const m = model.members;
-  if (!panel) {
+  // Rahmenschalung mit Stützböcken: Riegel (Gurt) wie bei der Trägerschalung nachgewiesen, Schalhaut und Träger nicht
+  if (!panel || s.kind === 'single') {
     need(pos(m.gammaF), 'members.gammaF', 'Teilsicherheitsbeiwert > 0 eingeben', 'Enter a partial factor > 0');
-    // Schalhaut aus dem Katalog: Werte aus der Unterlage (Schub fehlt dort teils: nicht nachgewiesen)
-    if (m.sheet.type === 'custom') for (const key of ['t', 'fm', 'fv', 'E']) need(pos(m.sheet[key]), `members.sheet.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
-    need(Number.isFinite(m.beam.spacing) && m.beam.spacing >= MIN_GIVEN - 1e-9, 'members.beam.spacing', 'Trägerabstand mindestens 0.05 m eingeben', 'Enter a beam spacing of at least 0.05 m');
-    if (m.beam.type === 'timber') for (const key of ['b', 'h', 'fm', 'fv', 'E']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
-    if (m.beam.type === 'custom') for (const key of ['MRd', 'VRd', 'EI']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
+    if (!panel) {
+      // Schalhaut aus dem Katalog: Werte aus der Unterlage (Schub fehlt dort teils: nicht nachgewiesen)
+      if (m.sheet.type === 'custom') for (const key of ['t', 'fm', 'fv', 'E']) need(pos(m.sheet[key]), `members.sheet.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
+      need(Number.isFinite(m.beam.spacing) && m.beam.spacing >= MIN_GIVEN - 1e-9, 'members.beam.spacing', 'Trägerabstand mindestens 0.05 m eingeben', 'Enter a beam spacing of at least 0.05 m');
+      if (m.beam.type === 'timber') for (const key of ['b', 'h', 'fm', 'fv', 'E']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
+      if (m.beam.type === 'custom') for (const key of ['MRd', 'VRd', 'EI']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
+    }
     const wl = m.waler;
     const doka = isDokaWaler(wl.profile);
     need(doka || !!walerCross(wl.profile, wl.count), 'members.waler.profile', 'Profil aus der Liste wählen', 'Choose a section from the list');

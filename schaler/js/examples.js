@@ -58,6 +58,16 @@ export const EXAMPLES = [
     },
   },
   {
+    id: 'single-panel',
+    title: 'Einhäuptige Rahmenschalung mit Stützbock',
+    titleEn: 'Single-sided panel formwork with brace frame',
+    model: {
+      mode: 'pressure',
+      pressure: { method: 'din', H: 2.7, top: null, gamma: 25, rate: { mode: 'direct', v: 1.0 }, din: { cls: 'F3', tE: 7, useTemp: false }, plan: { kind: 'wall', L: 8.0, d: 0.3 } },
+      system: { kind: 'single', form: 'panel', panel: { type: 'doka-framax', stack: 'auto' }, brace: { frame: 'doka-variabel-a', anchor: 'cast15', spacingMode: 'calc' } },
+    },
+  },
+  {
     id: 'back-rock',
     title: 'Einhäuptige Wand gegen Fels, rückverankert',
     titleEn: 'Single-sided wall against rock, anchored back',

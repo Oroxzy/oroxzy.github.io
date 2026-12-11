@@ -18,11 +18,14 @@ import { COLUMN_TIE_CLEAR, spreadPoints } from './formwork.js';
 import { BEAMS, TIES, nm, frameGap, walerCross } from './catalog.js';
 import { drawKit, lengthAxis, textWidth, r1, f, clamp, DIM_STYLE } from './figure-kit.js';
 import { dimLine, dimSlash, extLine } from '../shared/dimension.js';
-import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, panelSection, anchorKind, slabAnchor, genericFrame, braceShape, shapeBackAt, topBar, beamCross, steelCross } from './figure-parts.js';
+import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, beamCross, steelCross } from './figure-parts.js';
+import { panelSystem, panelDepthPx, panelInsetPx, panelSection, panelWaler, panelFront, panelTie, panelPlan } from './figure-panel.js';
+import { anchorKind, slabAnchor, genericFrame, braceShape, shapeBackAt, topBar, anchorSeat } from './figure-brace.js';
 
 // Tiefe der Trägerschalung im Schnitt [px]: Schalhaut 4, Träger 22, Gurt 14
 const DEPTH = 40;
-const PANEL_DEPTH = 20;
+// Rahmenschalung: Rahmentiefe je System aus figure-panel.js (panelDepthPx); mit Stützböcken dahinter der Riegel im
+// wahren Massstab (panelBraceGeo)
 
 // Träger der Eingabe: Art für den Längsschnitt und Masse für den Querschnitt
 function beamOf(model) {
@@ -37,7 +40,25 @@ function beamOf(model) {
 function walerOf(model) {
   const m = model.members;
   const wc = m && m.waler ? walerCross(m.waler.profile, m.waler.count) : null;
-  return wc ? { b: wc.prof.b, t: wc.prof.tw, n: wc.n, isU: /^U/.test(wc.prof.name) } : { b: 55, t: 6, n: 2, isU: true };
+  return wc ? { b: wc.prof.b, h: wc.prof.h || 120, t: wc.prof.tw, n: wc.n, isU: /^U/.test(wc.prof.name) } : { b: 55, h: 120, t: 6, n: 2, isU: true };
+}
+// Rahmenschalung mit Stützböcken: Aufbau quer zur Wand im wahren Massstab [m] ab der Betonfläche – Rahmentiefe des
+// Systems (dP), dahinter der Riegel in der Höhe seines Profils (dW); an seiner Rückseite (zF) steht die Vorderkante
+// des Stiels. Daraus folgt die Lage des Bocks: zE = Austritt des Ankers (X ab der Betonfläche), dX = Verschiebung
+// gegenüber dem X des Katalogs. Das X im Katalog gilt für die Zeichnung des Herstellers mit dessen Schalungsaufbau;
+// gerechnet wird mit dem Hebelarm b, nicht mit X – die Skizze zeigt darum X und a der gezeichneten Lage.
+// Schnitt (pressureFigure) und Grundriss (slabPlanFigure) nehmen dieselben Werte.
+function panelBraceGeo(model, r) {
+  if (!r.panel || !r.brace || model.system.kind !== 'single') return null;
+  const sys = panelSystem(r.panel.id);
+  const dW = walerOf(model).h / 1000;
+  const zF = sys.depth + dW;
+  const fr = r.brace.frame;
+  const geo = fr && fr.geo && fr.geo.X !== undefined ? fr.geo : null;
+  const shp = geo && fr.shape ? fr.shape : null;
+  // Bock nach Zeichnung: Vorderkante aller Kästen an zF; nur mit X: Austritt 5 cm hinter der Stielvorderkante
+  const zE = shp ? zF - Math.min(...shp.boxes.map((b) => b[0])) : geo ? zF + 0.05 : null;
+  return { sys, dP: sys.depth, dW, zF, zE, dX: zE !== null ? zE - geo.X : 0 };
 }
 const polyPts = (pts) => pts.map((p) => p.map(r1).join(',')).join(' ');
 
@@ -96,17 +117,42 @@ export function pressureFigure(model, r) {
   const wc = Math.min(90, Math.max(46, (thick || 0.25) * scaleY));
   // Bock mit Systemmass X: Schalung so tief, dass der Anker bei X aus der Platte tritt (Stiel direkt am Gurt)
   const geoX = !shp && geoF && geoF.X !== undefined ? geoF.X * scaleY : null;
-  const depthR = shp ? Math.min(DEPTH, Math.max(10, (geoF.X + shp.boxes[0][0]) * scaleY)) : geoX !== null ? Math.min(DEPTH, Math.max(10, geoX - 6)) : DEPTH;
-  const outL = single || back ? 0 : (r.panel ? PANEL_DEPTH : DEPTH) + (column ? 6 : HEAD);
+  // Rahmenschalung: Rahmentiefe des Systems. Mit Stützböcken liegt hinter dem Element an jeder Ankerlage ein Riegel,
+  // beides im wahren Massstab (panelBraceGeo); depthR = Betonfläche bis Rückseite der Riegel. Der Bock rückt an die
+  // Riegel: Vorderkante des Stiels genau bei xc1 + depthR (Block „Stützbock“ unten).
+  const pSys = r.panel ? panelSystem(r.panel.id) : null;
+  const pbg = br ? panelBraceGeo(model, r) : null;
+  let pDepth = pSys ? panelDepthPx(pSys, scaleY) : 0;
+  let depthR;
+  if (pbg) {
+    pDepth = pbg.dP * scaleY;
+    depthR = pbg.zF * scaleY;
+  } else {
+    depthR = shp ? Math.min(DEPTH, Math.max(10, (geoF.X + shp.boxes[0][0]) * scaleY)) : geoX !== null ? Math.min(DEPTH, Math.max(10, geoX - 6)) : DEPTH;
+  }
+  const pInset = pSys && !single ? panelInsetPx(pSys, pDepth) : 0;
+  const outL = single || back ? 0 : (pSys ? pDepth - pInset : DEPTH) + (column ? 6 : HEAD);
   const xc0 = single ? 74 : back ? 110 : 60 + outL; // linke Betonseite
   const xc1 = xc0 + wc; // rechte Betonseite
   const xSecL = single ? xc0 - 12 : back ? xc0 - 45 : xc0 - outL - 5;
   // Schalung je Seite: Schalhaut, Träger längs geschnitten, Gurte (zwei U), Ankerplatte und Flügelmutter;
   // Rahmenschalung: Element mit Hohlprofilen. dir = +1 rechts, −1 links
   const side = (face, dir, ties, depth) => {
-    if (r.panel) {
-      const ps = panelSection(K, face, dir, yT, y0, PANEL_DEPTH, r.panel.stack.parts, Y, scaleY);
-      return { wood: ps.wood + ps.steel, steel: '', heads: ties ? levels.map((y) => tieHead(K, face + dir * PANEL_DEPTH, y, dir, 16)).join('') : '', body: PANEL_DEPTH, out: PANEL_DEPTH };
+    if (pSys) {
+      const ps = panelSection(K, pSys, { pn: r.panel, face, dir, yT, y0, depth: pDepth, Y, sc: scaleY, pockets: ties ? levels : [] });
+      const xr = face + dir * pDepth; // Rahmenrückseite
+      if (br) {
+        // mit Stützböcken: Riegel auf jeder Ankerlage zwischen Rahmenrückseite und Stiel
+        const bU = clamp((wal.b / 1000) * scaleY, 7, 10);
+        const gap = clamp(0.05 * scaleY, 5, 7);
+        const t = clamp((wal.t / 1000) * scaleY, 1.8, 2.4);
+        const one = wal.n === 1 ? clamp((wal.b / 1000) * scaleY, 8, 18) : 0;
+        const steel = levels.map((y) => panelWaler(K, xr, face + dir * depth, y, { bU, gap, t, one, isU: wal.isU })).join('');
+        return { wood: ps.wood + ps.steel, steel, heads: '', body: pDepth, out: depth };
+      }
+      // Ankerplatte an der Rahmenrückseite bzw. am Grund der Ankertasche
+      const out = pDepth - ps.inset;
+      return { wood: ps.wood + ps.steel, steel: '', heads: ties ? levels.map((y) => tieHead(K, face + dir * out, y, dir, pSys.plateH)).join('') : '', body: out, out };
     }
     const q = depth / DEPTH;
     const tS = clamp(4 * q, 1.2, 4.5);
@@ -196,17 +242,20 @@ export function pressureFigure(model, r) {
     let PX;
     if (shp) {
       fr = shp;
-      xE = xc1 + geoF.X * scaleY;
+      // Rahmenschalung: Bock an die Riegel gerückt (Austritt des Ankers bei zE statt beim X des Katalogs)
+      xE = xc1 + (pbg ? pbg.zE : geoF.X) * scaleY;
       PX = (x) => xE + x * scaleY;
     } else {
       const fz = clamp(0.12 * scaleY, 7, 13) / (0.12 * scaleY); // Profile nicht dicker als 13 px
       const bM = Math.min(240, Math.max(70, br.b * scaleY)) / scaleY;
       fr = genericFrame(r.top, br.hd, bM, fz, phi);
       PX = (x) => xPost + x * scaleY;
-      xE = geoX !== null ? xc1 + geoX : PX(fr.boxes[0][1] / 2);
+      // schräger Anker: Austritt bei X bzw. in der Stielachse; senkrechter Anker: hinter dem Stiel durch den Fussträger
+      xE = geoX !== null ? xc1 + (pbg ? pbg.zE * scaleY : geoX) : PX(fr.boxes[0][1] * (phi > 89 ? 1.75 : 0.5));
     }
     const PZ = (z) => Y(z);
-    // Anschluss an die Gurte: Riegelanschluss zwischen Gurt und Stiel, Bolzen im Stiel
+    // Anschluss an die Gurte bzw. Riegel: Lasche, die in den Gurt greift und auf dem Stiel liegt, je ein Bolzen im
+    // Gurt und im Stiel (auf der Höhe jeder Lage, die der Stiel erreicht)
     const xFront = PX(Math.min(...fr.boxes.map((b) => b[0])));
     const zPost = Math.max(...fr.boxes.map((b) => b[3]));
     const pw = (fr.boxes[0][1] - fr.boxes[0][0]) * scaleY;
@@ -214,10 +263,21 @@ export function pressureFigure(model, r) {
     for (const q of r.reactions) {
       if (q.s > zPost + 1e-9) continue;
       const y = Y(q.s);
-      if (xFront - xPost > 1.5) conn += K.rect(xPost, y - 3, xFront - xPost, 6, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view' });
-      conn += K.circle(xFront + Math.min(4, pw / 2), y, 1.7, { fill: pal.steelLine, stroke: 'none', cls: 'sk-bolt' });
+      const xa = Math.min(xPost, xFront) - 4.5;
+      const xb = Math.max(xPost, xFront) + Math.min(7, pw * 0.7);
+      conn += K.rect(xa, y - 3.6, xb - xa, 7.2, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view sk-brace-conn', rx: 1.2 });
+      conn += K.circle(xa + 2.3, y, 1.3, { fill: pal.steelLine, stroke: 'none', cls: 'sk-bolt-waler' });
+      conn += K.circle(xb - Math.min(3.2, pw * 0.35), y, 1.7, { fill: pal.steelLine, stroke: 'none', cls: 'sk-bolt' });
     }
-    s += `<g class="sk-brace-h${shp ? ' sk-brace-shape' : ''}">${braceShape(K, fr, PX, PZ, scaleY)}${conn}</g>`;
+    // Auflage der Ankerplatte am Bock (Konsole, Fläche senkrecht zum Stab)
+    const seat = anchorSeat(fr, phi, { x0: (xE - PX(0)) / scaleY, waler: !!shp });
+    // Ankerstab mit Ankerplatte und Mutter, beim Bock aus dem Katalog mit dem Ankerriegel auf der Konsole; in der
+    // Platte der gewählte Anker (gerade, Schlaufe, Hülse eingeklebt, Einschlaganker, Felsanker). Der Stab läuft durch
+    // den Fuss: unter dem Bock gezeichnet, im Fuss als verdeckte Kante darüber
+    const ax = slabAnchor(K, { xE, yE: y0, phi, k: scaleY, t1: fr.plate, t2: fr.rod, base, waler: !!shp, seat });
+    s += `<g class="sk-anchor-set sk-anchor-under">${ax.under}</g>`;
+    s += `<g class="sk-brace-h${shp ? ' sk-brace-shape' : ''}">${braceShape(K, fr, PX, PZ, scaleY, { seat })}${conn}</g>`;
+    s += `<g class="sk-anchor-set sk-anchor-over">${ax.over}</g>`;
     const xBack = PX(Math.max(...fr.boxes.map((b) => b[1]), ...fr.bars.flatMap((b) => [b[0], b[2]])));
     const xRear = PX(fr.rear);
     strutX = (y) => {
@@ -227,10 +287,6 @@ export function pressureFigure(model, r) {
     const tb = topBar(fr);
     const sMid = [(PX(tb[0]) + PX(tb[2])) / 2, (PZ(tb[1]) + PZ(tb[3])) / 2];
     const hdTop = PZ(fr.hd);
-    // Ankerstab mit Ankerplatte und Mutter, beim Bock aus dem Katalog durch den Ankerriegel am Fuss; in der Platte
-    // der gewählte Anker (gerade, Schlaufe, Hülse eingeklebt, Einschlaganker, Felsanker)
-    const ax = slabAnchor(K, { xE, yE: y0, phi, k: scaleY, t1: fr.plate, t2: fr.rod, base, waler: !!shp });
-    s += `<g class="sk-anchor-set">${ax.s}</g>`;
     if (an && an.inclined) {
       // Kraft auf den Fuss: parallel zum Stab, seitlich versetzt, in die Platte hinein
       const ph = (an.phi * Math.PI) / 180;
@@ -250,18 +306,20 @@ export function pressureFigure(model, r) {
     s += K.vDim(xh, hdTop, y0, `h_d = ${f(br.hd)}`, xBack - 30);
     hdDim = { x: xh, y: br.hd };
     if (geoF) {
-      // Systemmasse des Herstellers ab der Betonfläche: X (Ankeraustritt), a (Abstützung hinten)
+      // Systemmasse des Herstellers ab der Betonfläche: X (Ankeraustritt), a (Abstützung hinten). Rahmenschalung:
+      // die gezeichnete Lage (Bock an den Riegeln, um dX gegenüber dem Katalog verschoben; siehe panelBraceGeo)
       const yd1 = y0 + SLAB + 40;
       const yd2 = y0 + SLAB + 62;
       const ext = (x, y2) => extLine(x, y0 + SLAB + 3, x, y2 + DIM_STYLE.extOver);
-      const xR = geoF.a ? xc1 + geoF.a * scaleY : xRear;
-      if (geoF.a) s += ext(xc1, yd2) + ext(xR, yd2) + K.hDim(xc1, xR, yd2, `a = ${f(geoF.a)}`);
+      const dX = pbg ? pbg.dX : 0;
+      const xR = geoF.a ? xc1 + (geoF.a + dX) * scaleY : xRear;
+      if (geoF.a) s += ext(xc1, yd2) + ext(xR, yd2) + K.hDim(xc1, xR, yd2, `a = ${f(geoF.a + dX)}`);
       if (geoF.X !== undefined) {
-        const xX = xc1 + geoF.X * scaleY;
+        const xX = xc1 + (geoF.X + dX) * scaleY;
         if (!geoF.a) s += ext(xc1, yd1);
         s += ext(xX, yd1);
         s += dimLine(xc1 - DIM_STYLE.lineOver, yd1, xX + DIM_STYLE.lineOver, yd1) + dimSlash(xc1, yd1) + dimSlash(xX, yd1);
-        s += K.dimText(xX + 10, yd1 + 3.5, `X = ${f(geoF.X)}`, { anchor: 'start' });
+        s += K.dimText(xX + 10, yd1 + 3.5, `X = ${f(geoF.X + dX)}`, { anchor: 'start' });
       }
     }
     xSecR = Math.max(xBack, xRear) + 44 + (shp ? 8 : 0);
@@ -552,54 +610,12 @@ export function frontFigure(model, r) {
   let s = '';
   let lab = '';
 
-  // Schalhaut (Rückseite) bzw. Rahmenelemente (Rahmen mit Randprofil und Querprofilen, Stösse im Raster)
+  // Schalhaut (Rückseite) bzw. Rahmenelemente je System (figure-panel.js: Randprofile, Querprofile, Plattenrückseite,
+  // Lochreihe, Klemmen an den Stössen; liegende Aufstockung mit gedrehten Querprofilen)
   const pn = r.panel;
-  for (const [a, b] of pieces(0, Lw)) s += S.area('timberLong', { x: X(a), y: yT, w: X(b) - X(a), h: y0 - yT }, { cls: 'sk-wood-face', width: w.edge });
-  if (pn) {
-    const xsStand = [0, ...r.panelRow.xs, Lw];
-    // liegende Elemente: Stösse im Raster ihrer Länge (so lang wie ein stehendes hoch)
-    const lyLen = pn.lying ? pn.lying.len : Lw;
-    const xsLying = [0, ...Array.from({ length: Math.max(0, Math.ceil(Lw / lyLen - 1e-9) - 1) }, (_, k) => (k + 1) * lyLen), Lw];
-    const zs = [0];
-    for (const h of pn.stack.parts) zs.push(zs[zs.length - 1] + h);
-    const fw = clamp(0.06 * sc, 3, 6); // Randprofil
-    const rw = clamp(0.04 * sc, 2, 4); // Querprofil
-    for (let j = 0; j < zs.length - 1; j++) {
-      const lying = pn.stack.lying[j];
-      const xs = lying ? xsLying : xsStand;
-      for (let i = 0; i < xs.length - 1; i++) {
-        for (const [a, b] of pieces(xs[i], xs[i + 1])) {
-          const cutL = a !== xs[i];
-          const cutR = b !== xs[i + 1];
-          const xa = X(a);
-          const xb = X(b);
-          const ya = Y(zs[j + 1]);
-          const yb = Y(zs[j]);
-          // Rahmen (Stahl in Ansicht), innen die Schalhaut mit Querprofilen
-          s += K.rect(xa, ya, xb - xa, yb - ya, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: `sk-panel-frame${lying ? ' sk-panel-lying' : ''}` });
-          const ix = xa + (cutL ? 0 : fw);
-          const iw = xb - (cutR ? 0 : fw) - ix;
-          const ih = yb - ya - 2 * fw;
-          if (iw > 3 && ih > 3) {
-            s += S.area('timberLong', { x: ix, y: ya + fw, w: iw, h: ih }, { cls: 'sk-wood-face', width: w.thin + 0.2, stroke: pal.steelLine });
-            if (lying) {
-              const n = Math.max(1, Math.round((xs[i + 1] - xs[i]) / 0.35));
-              for (let q = 1; q < n; q++) {
-                const xr = X(xs[i] + ((xs[i + 1] - xs[i]) * q) / n);
-                if (xr !== null && xr > ix + rw && xr < ix + iw - rw) s += K.rect(xr - rw / 2, ya + fw, rw, ih, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-view' });
-              }
-            } else {
-              const n = Math.max(1, Math.round((zs[j + 1] - zs[j]) / 0.35));
-              for (let q = 1; q < n; q++) {
-                const yr = Y(zs[j] + ((zs[j + 1] - zs[j]) * q) / n);
-                s += K.rect(ix, yr - rw / 2, iw, rw, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-view' });
-              }
-            }
-          }
-        }
-      }
-    }
-  }
+  const pSys = pn ? panelSystem(pn.id) : null;
+  if (pn) s += panelFront(K, { pn, r, Lw, X, Y, sc, pieces });
+  else for (const [a, b] of pieces(0, Lw)) s += S.area('timberLong', { x: X(a), y: yT, w: X(b) - X(a), h: y0 - yT }, { cls: 'sk-wood-face', width: w.edge });
   // Betonspiegel bzw. Füllhöhe (hinter der Schalung)
   const liquid = model.pressure.method === 'liquid';
   const surface = liquid ? r.pressure.level : r.H;
@@ -611,7 +627,9 @@ export function frontFigure(model, r) {
   const bw = Math.max(3, ((beam ? beam.bf : 80) / 1000) * sc);
   const xsB = r.beamRow.xs.filter((x) => X(x) !== null);
   for (const x of xsB) s += K.rect(X(x) - bw / 2, yT, bw, y0 - yT, { fill: pal.wood, stroke: pal.woodLine, width: w.thin + 0.35, cls: 'sk-wood' });
-  // Gurte (Rahmenschalung: keine, nur die Namen der Ankerlagen); je Element: ein Riegel je Element, Stoss mit Fuge
+  // Gurte (Rahmenschalung mit Ankern: keine, nur die Namen der Ankerlagen; Rahmenschalung mit Stützböcken: Riegel
+  // durchlaufend auf den Ankerlagen der Elemente); je Element: ein Riegel je Element, Stoss mit Fuge
+  const panelWalers = !!pn && single && !!r.brace;
   const wal = walerOf(model);
   const bU = clamp((wal.b / 1000) * sc, 4.5, 8);
   const gap = clamp(0.05 * sc, 2.5, 5);
@@ -620,7 +638,7 @@ export function frontFigure(model, r) {
   const pitch = xsB.length > 1 ? Math.min(...xsB.slice(1).map((x, i) => X(x) - X(xsB[i])).filter((v) => v > 0)) : 99;
   r.gurts.forEach((g, i) => {
     const y = Y(g);
-    if (!pn) for (const [p0, p1] of walerParts) for (const [a, b] of pieces(p0, p1)) {
+    if (!pn || panelWalers) for (const [p0, p1] of walerParts) for (const [a, b] of pieces(p0, p1)) {
       const xa = X(a) + (a === p0 && p0 > xMin + 1e-9 ? jointGap : 0);
       const xb = X(b) - (b === p1 && p1 < xMax - 1e-9 ? jointGap : 0);
       if (xb - xa < 1) continue; // Rest am Bruch: zu kurz zum Zeichnen
@@ -652,20 +670,46 @@ export function frontFigure(model, r) {
     const gapA = frameGap(br && br.frame, br && br.cap && br.cap.base ? br.cap.base.d : null) || 0.3;
     const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * gapA);
     const pw = clamp(0.1 * sc, 6, 9);
+    // Höhe der Ankerplatte über der Bodenplatte (längs des Stabs bis zur Platte, wie im Schnitt)
+    const phiA = br && br.anchor && br.anchor.inclined ? br.anchor.phi : 90;
+    const sinA = Math.sin((phiA * Math.PI) / 180);
+    const zPlate = (shp ? shp.plate : (0.17 + 0.095 * Math.cos((phiA * Math.PI) / 180)) / sinA + 0.02) * sinA;
+    const ps = clamp(0.09 * sc, 5, 8); // Ankerplatte
     for (const x of r.braceRow.xs) {
       if (X(x) === null) continue;
       const cx = X(x);
       s += K.axis(cx, Y(zTop) - 9, cx, y0 + 9);
       s += `<rect class="sk-post" x="${r1(cx - pw / 2)}" y="${r1(Y(zTop))}" width="${r1(pw)}" height="${r1(y0 - Y(zTop))}" fill="${K.braceFill}" stroke="${pal.brace}" stroke-width="${w.edge}"/>`;
       s += K.path(`M${r1(cx - pw / 2 + 1.6)},${r1(Y(zTop))} V${r1(y0)} M${r1(cx + pw / 2 - 1.6)},${r1(Y(zTop))} V${r1(y0)}`, { stroke: pal.brace, width: w.thin, cls: 'sk-brace-line' });
-      // Anschluss an die Gurte (Bolzen), Ankerriegel am Fuss mit den Ankern
-      for (const g of r.gurts) if (g <= zTop + 1e-9) s += K.circle(cx, Y(g), 1.6, { fill: pal.brace, stroke: 'none', cls: 'sk-bolt-brace' });
-      const half = Math.max(pw / 2 + 4, ((nA - 1) / 2) * gapA * sc + 5);
-      s += K.rect(cx - half, y0 - 6, 2 * half, 6, { fill: K.braceFill, stroke: pal.brace, width: w.edge, cls: 'sk-brace-foot' });
-      for (const o of offs) {
-        const xx = X(x + o);
-        if (xx === null) continue;
-        s += `<circle class="sk-anchor" cx="${r1(xx)}" cy="${r1(y0 - 3)}" r="2.2" fill="${pal.react}"/>`;
+      // Anschluss an die Gurte bzw. Riegel: Lasche quer über den Stiel, beidseits ein Bolzen im Gurt
+      for (const g of r.gurts) {
+        if (g > zTop + 1e-9) continue;
+        s += K.rect(cx - pw / 2 - 4, Y(g) - 3.6, pw + 8, 7.2, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view sk-brace-conn', rx: 1.2 });
+        for (const sg of [-1, 1]) s += K.circle(cx + sg * (pw / 2 + 1.9), Y(g), 1.2, { fill: pal.steelLine, stroke: 'none', cls: 'sk-bolt-brace' });
+      }
+      // Fuss: Fussplatte auf der Bodenplatte; darüber der Ankerriegel quer vor dem Stiel (auf der Konsole des Bocks),
+      // die Anker beidseits des Stiels: Stab von der Bodenplatte herauf, Ankerplatte mit Mutter auf dem Riegel
+      const yP = Math.min(y0 - 7, Y(zPlate));
+      const half = Math.max(pw / 2 + 4, ((nA - 1) / 2) * gapA * sc + ps / 2 + 2.5);
+      s += K.rect(cx - pw / 2 - 3, y0 - 2.5, pw + 6, 2.5, { fill: K.braceFill, stroke: pal.brace, width: w.edge, cls: 'sk-brace-foot' });
+      const xsA = offs.map((o) => X(x + o)).filter((xx) => xx !== null);
+      for (const xx of xsA) s += K.line(xx, yP, xx, y0, pal.react, 1.7, { cls: 'sk-tie-rod sk-anchor-rod' });
+      if (nA > 1) {
+        const hR = clamp(0.1 * sc, 4.5, 8);
+        s += K.rect(cx - half, yP - hR / 2, 2 * half, hR, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-view sk-anchor-waler' });
+        // Gurt bzw. Riegel auf fast gleicher Höhe liegt hinter dem Ankerriegel: seine Kanten laufen dort verdeckt
+        // (gestrichelt) durch, darüber und darunter bleibt er sichtbar; sonst die Fuge der zwei U des Ankerriegels
+        let hid = '';
+        for (const g of r.gurts) for (const e of [-gap / 2 - bU, -gap / 2, gap / 2, gap / 2 + bU]) {
+          const ye = Y(g) + e;
+          if (ye > yP - hR / 2 + 0.6 && ye < yP + hR / 2 - 0.6) hid += `M${r1(cx - half + 0.8)},${r1(ye)} H${r1(cx + half - 0.8)}`;
+        }
+        if (hid) s += K.path(hid, { stroke: pal.steelLine, width: w.thin, dash: '2 1.6', cls: 'sk-hidden sk-waler-hid' });
+        else if (hR >= 6) s += K.line(cx - half, yP, cx + half, yP, pal.steelLine, w.thin, { cls: 'sk-steel-line' });
+      }
+      for (const xx of xsA) {
+        s += K.rect(xx - ps / 2, yP - ps / 2, ps, ps, { fill: S.base('steel'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel sk-anchor-plate' });
+        s += `<circle class="sk-anchor" cx="${r1(xx)}" cy="${r1(yP)}" r="${r1(Math.min(2.2, ps / 2 - 0.8))}" fill="${pal.react}"/>`;
       }
     }
   }
@@ -678,7 +722,8 @@ export function frontFigure(model, r) {
       const lying = r.panel && r.panel.stack.levels[i] && r.panel.stack.levels[i].lying;
       for (const x of lying ? lyRow.xs : r.tieRow.xs) {
         if (X(x) === null) continue;
-        s += tieMark(K, X(x), Y(g), ps);
+        // Rahmenschalung: Ankerplatte und Mutter des Systems im Elementstoss
+        s += pSys ? panelTie(K, pSys, X(x), Y(g), ps) : tieMark(K, X(x), Y(g), ps);
       }
     });
   }
@@ -725,7 +770,7 @@ export function frontFigure(model, r) {
   // links: Höhe
   s += K.vDim(X(xMin) - 30, yT, y0, `${f(Ht)}`, X(xMin));
 
-  const aria = pn ? L('Ansicht der Rahmenschalung mit Elementen und Ankerstellen', 'Elevation of the panel formwork with panels and tie positions') : L('Ansicht der Schalung mit Trägern, Gurten und Ankerstellen', 'Elevation of the formwork with beams, walers and tie positions');
+  const aria = panelWalers ? L('Ansicht der Rahmenschalung mit Elementen, Riegeln und Stützböcken', 'Elevation of the panel formwork with panels, walers and brace frames') : pn ? L('Ansicht der Rahmenschalung mit Elementen und Ankerstellen', 'Elevation of the panel formwork with panels and tie positions') : L('Ansicht der Schalung mit Trägern, Gurten und Ankerstellen', 'Elevation of the formwork with beams, walers and tie positions');
   return K.open('sk-front sk-hatched', W, total, aria) + K.close(s + lab);
 }
 
@@ -752,7 +797,14 @@ export function slabPlanFigure(model, r) {
   let zE;
   let zR;
   let zB;
-  if (shp) {
+  // Rahmenschalung: Element und Riegel im wahren Massstab, der Bock steht an den Riegeln (wie im Schnitt)
+  const pbg = panelBraceGeo(model, r);
+  if (pbg) {
+    zF = pbg.zF;
+    zE = pbg.zE !== null ? pbg.zE : zF + 0.05;
+    zR = shp ? zE + shp.rear : zE + br.b;
+    zB = shp ? zE + Math.max(...shp.boxes.map((b) => b[1]), ...shp.bars.flatMap((b) => [b[0], b[2]])) : zR + 0.05;
+  } else if (shp) {
     zE = geo.X;
     zF = Math.max(0.06, geo.X + Math.min(...shp.boxes.map((b) => b[0])));
     zR = geo.X + shp.rear;
@@ -794,8 +846,10 @@ export function slabPlanFigure(model, r) {
   // Schalung: Schalhaut und Träger im Schnitt, Gurt in Ansicht – in der Tiefe bis zF wie im Schnitt
   const k = zF / DEPTH;
   const zS = 4 * k;
-  const zG = 26 * k;
-  for (const [a, b] of pieces(0, Lw)) s += K.patRect(X(a), y0, X(b) - X(a), zS * sc, pal.plywood, K.pats.plyH(), 'sk-wood') + K.rect(X(a), y0, X(b) - X(a), zS * sc, { fill: 'none', stroke: pal.woodLine, width: zS * sc < 3 ? w.thin + 0.2 : w.edge });
+  const zG = pbg ? pbg.dP : 26 * k;
+  // Rahmenschalung: Elemente im Schnitt (Randprofile an den Stössen), dahinter der Riegel statt des Gurts
+  if (pbg) s += panelPlan(K, pbg.sys, { xs: [0, ...r.panelRow.xs, Lw], X, pieces, y0, sc });
+  else for (const [a, b] of pieces(0, Lw)) s += K.patRect(X(a), y0, X(b) - X(a), zS * sc, pal.plywood, K.pats.plyH(), 'sk-wood') + K.rect(X(a), y0, X(b) - X(a), zS * sc, { fill: 'none', stroke: pal.woodLine, width: zS * sc < 3 ? w.thin + 0.2 : w.edge });
   const beam = beamOf(model) || { h: 200, bf: 80, tf: 40, tw: 25 };
   const kB = ((zG - zS) * sc) / beam.h;
   for (const x of r.beamRow.xs) {
@@ -815,7 +869,9 @@ export function slabPlanFigure(model, r) {
   const an = br.anchor;
   const ph = ((an && an.inclined ? an.phi : 90) * Math.PI) / 180;
   const embed = anchorKind(br.cap ? br.cap.base : null).len * Math.cos(ph);
-  const above = (shp ? shp.rod : 0.11) * Math.cos(ph);
+  // Ankerplatte und Stabende über der Platte, im Grundriss ab dem Austritt (wie im Schnitt: plate, rod längs des Stabs)
+  const above = (shp ? shp.plate : 0.11) * Math.cos(ph);
+  const rodEnd = (shp ? shp.rod : 0.16) * Math.cos(ph);
   const half = Math.max(0.05, 2.8 / sc);
   const foot = Math.max(7, 0.12 * sc);
   const ps = clamp(0.1 * sc, 6, 10);
@@ -840,7 +896,7 @@ export function slabPlanFigure(model, r) {
       if (ox === null) continue;
       if (an && an.inclined) {
         s += K.line(ox, Y(zE), ox, Y(zE - embed), pal.react, 1.3, { dash: '4 3', cls: 'sk-tie-hidden' });
-        s += K.line(ox, Y(zE), ox, Y(zE + above), pal.react, 2, { cls: 'sk-tie-rod' });
+        s += K.line(ox, Y(zE), ox, Y(zE + rodEnd), pal.react, 2, { cls: 'sk-tie-rod' });
         s += K.rect(ox - ps / 2, Y(zE + above) - ps / 2, ps, ps, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view' });
       }
       s += `<circle class="sk-anchor" cx="${r1(ox)}" cy="${r1(Y(zE))}" r="3.2" fill="${pal.react}"/>`;

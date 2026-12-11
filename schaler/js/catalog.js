@@ -200,7 +200,8 @@ export function panelStack(panel, id, H) {
 }
 
 // Rahmenschalung nur bei Wänden mit Ankern durch die Wand oder rückverankert (nicht mit Stützbock, nicht bei Stützen)
-export const usesPanel = (m) => m.system.form === 'panel' && m.system.kind !== 'single' && m.pressure.plan.kind !== 'column' && !!PANELS[m.system.panel.type];
+// Rahmenschalung an der Wand: zweihäuptig, rückverankert oder mit Stützböcken (dann Riegel auf Höhe der Ankerlagen)
+export const usesPanel = (m) => m.system.form === 'panel' && m.pressure.plan.kind !== 'column' && !!PANELS[m.system.panel.type];
 
 // Werte eines Katalogträgers für die Bemessung
 export function beamValues(type) {
@@ -462,7 +463,7 @@ export const BRACE_FRAMES = {
   'doka-variabel-b': { name: ['Doka Abstützbock Variabel, Typ B (aufgestockt)', 'Doka brace frame Variabel, type B (extended)'], Hmax: 4.0, count: 2, angle: 45, doc: 'dokaVariabel', gap: 0.3, page: '12, 14', pmax: 50, emax: [{ H: 3.5, p: 40, e: 1.25 }, { H: 3.25, e: 1.25 }, { H: 4.0, e: 1.0 }], geo: { X: 0.29, a: 2.47, page: 12, drawn: 'Framax Xlife plus, X = 22 cm, a = 240 cm' }, shape: VARIABEL_B, ref: { p: 40, H: 4.0, e: 1.0, Z: 181, V: 116 }, note: ['mit Trägerschalung', 'with timber-beam formwork'] },
   'doka-universal-a': { name: ['Doka Abstützbock Universal F 4,50m, Typ A', 'Doka brace frame Universal F 4.50m, type A'], Hmax: 4.5, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 4.5, e: 1.0, Z: 209, V: 150 } },
   'doka-universal-b': { name: ['Doka Abstützbock Universal F 4,50m + F 1,50m, Typ B', 'Doka brace frame Universal F 4.50m + F 1.50m, type B'], Hmax: 6.0, count: 2, angle: 45, doc: 'dokaUniversal', gap: 0.3, page: 14, geo: { X: 0.29, page: 12 }, ref: { p: 40, H: 6.0, e: 1.0, Z: 294, V: 206 } },
-  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (frame formwork only)'], Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', gap: 0.3, page: 26, pmax: 40, emax: [{ H: 3.0, e: 0.9 }], geo: { X: 0.2, a: 1.57, page: 9, drawn: 'Frami Xlife, X = 17 cm, a = 154 cm' }, shape: AL, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
+  'doka-al': { name: ['Doka Abstützbock AL (nur Rahmenschalung)', 'Doka brace frame AL (frame formwork only)'], panelOnly: true, Hmax: 3.0, count: 2, angle: 45, doc: 'dokaAL', gap: 0.3, page: 26, pmax: 40, emax: [{ H: 3.0, e: 0.9 }], geo: { X: 0.2, a: 1.57, page: 9, drawn: 'Frami Xlife, X = 17 cm, a = 154 cm' }, shape: AL, ref: { p: 40, H: 3.0, e: 0.9, Z: 112, V: 68 } },
   // MEVA STB: Belastungstabellen 11/2019, V = V2 (Auflager hinten); V1 (vorn) = H − V2 bei 45°. emax: Zeilen der Tabellen
   // für e = 1.35 / 1.25 m (STB-88 … 100); Hmin: die Tabelle des STB 450 beginnt bei 3.70 m (er ist höher als die Schalung)
   'meva-stb300': { name: 'MEVA STB 300', Hmax: 3.3, pmax: 68.75, count: 2, angle: 45, doc: 'mevaSTB', page: 'STB-88', gap: 0.23, emax: [{ H: 2.5, p: 62.5, e: 1.35 }, { H: 2.75, p: 60, e: 1.35 }, { H: 3, p: 40, e: 1.35 }, { H: 3.3, p: 30, e: 1.35 }, { H: 2.75, p: 68.75, e: 1.25 }, { H: 3, p: 50, e: 1.25 }, { H: 3.3, p: 40, e: 1.25 }], geo: { X: 0.15, doc: 'mevaSTBauv', page: 23, drawn: ['liegender Schalung (Rahmentiefe 12 cm), X = 15 cm', 'horizontal panels (frame depth 12 cm), X = 15 cm'] }, shape: MEVA_300, ref: { p: 60, H: 2.5, e: 1.25, Z: 137.89, V: 45.2, V1: 52.3 } },
