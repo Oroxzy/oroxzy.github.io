@@ -1,5 +1,5 @@
 // Schaler – Eingabe als Beschreibung (Felder mit Pfad im Modell, Einheit, Sichtbarkeit) und ihr HTML: links die
-// Karten zu Beton, Druck und Gurtlage, unter der Skizze die Schalungsteile entlang des Lastwegs (partsHtml).
+// Karten Bauteil, Frischbeton (Steiggeschwindigkeit, Kennwerte) und Gurte in der Reihenfolge des Lösungswegs, unter der Skizze die Schalungsteile entlang des Lastwegs (partsHtml).
 // app.js baut beides neu, wenn sich Aufbau oder Sprache ändern; beim Tippen bleiben die Felder stehen.
 import { plain, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
@@ -12,11 +12,12 @@ import { consistencyName } from './solution.js';
 const num = (path, label, sym, unit, extra = {}) => ({ type: 'num', path, label, sym, unit, ...extra });
 const sel = (path, label, options, extra = {}) => ({ type: 'select', path, label, options, ...extra });
 const check = (path, label, extra = {}) => ({ type: 'check', path, label, ...extra });
+const heading = (label, extra = {}) => ({ type: 'heading', label, ...extra });
 
 const isPressure = (m) => m.mode === 'pressure';
 const usesRate = (m) => isPressure(m) && (m.pressure.method === 'din' || m.pressure.method === 'es');
-// Grundriss steht in der Karte „Steiggeschwindigkeit“, solange er dort gebraucht wird, sonst bei der Schalung
-const planInRate = (m) => usesRate(m) && m.pressure.rate.mode !== 'direct';
+const isDin = (m) => m.pressure.method === 'din';
+const isEs = (m) => m.pressure.method === 'es';
 const isWall = (m) => m.pressure.plan.kind !== 'column';
 const isDouble = (m) => m.system.kind === 'double';
 const hasTies = (m) => m.system.kind === 'double' || m.system.kind === 'back';
@@ -28,9 +29,29 @@ const baseText = (id) => `${nm(ANCHOR_BASES[id].name)} – ${ANCHOR_BASES[id].N}
 // Karten: { id, title, show, help?, fields, extra? }
 export function cardSpecs() {
   return [
+    // 1. Bauteil: was geschalt wird (Grundriss, Höhe, Bauart) – gilt für Druck, Skizze, Anker und Ansicht
     {
-      id: 'pressureCard',
-      title: L('Druck', 'Pressure'),
+      id: 'memberCard',
+      title: L('Bauteil', 'Member'),
+      show: isPressure,
+      help: L('Die Teile der Schalung (Schalhaut, Träger, Gurte, Anker, Stützbock) wählst du unter der Skizze.', 'Choose the formwork parts (sheathing, beams, walers, ties, brace frame) below the sketch.'),
+      fields: [
+        sel('pressure.plan.kind', L('Bauteil', 'Member'), [['wall', L('Wand', 'Wall')], ['column', L('Stütze', 'Column')]]),
+        sel('system.kind', L('Bauart', 'Type'), [['double', L('zweihäuptig (Anker durch die Wand)', 'double-sided (ties through the wall)')], ['single', L('einhäuptig mit Stützbock', 'single-sided with brace frames')], ['back', L('einhäuptig, rückverankert in Fels oder Bestand', 'single-sided, anchored back into rock or existing concrete')]]),
+        num('pressure.plan.L', L('Länge des Betonierabschnitts', 'Length of the pour section'), 'L', 'm', { show: isWall }),
+        num('pressure.plan.d', L('Wanddicke', 'Wall thickness'), 'd', 'm', { show: isWall }),
+        num('pressure.plan.a', L('Seite', 'Side'), 'a', 'm', { show: (m) => !isWall(m) }),
+        num('pressure.plan.b', L('Seite', 'Side'), 'b', 'm', { show: (m) => !isWall(m) }),
+        num('pressure.H', L('Betonierhöhe', 'Pour height'), 'H', 'm', { show: (m) => m.pressure.method !== 'liquid' }),
+        num('pressure.H', L('Schalungshöhe', 'Formwork height'), 'H', 'm', { show: (m) => m.pressure.method === 'liquid', key: 'H-liquid' }),
+        num('pressure.top', L('Schalungshöhe (leer = H)', 'Formwork height (empty = H)'), 'H<sub>S</sub>', 'm', { nullable: true, placeholder: '= H', show: (m) => m.pressure.method !== 'liquid' && !usesPanel(m) }),
+        { type: 'note', show: usesPanel, text: (m) => L(`Rahmenschalung ${nm(PANELS[m.system.panel.type].name)}: Die Anker sitzen an festen Stellen im Element, darum keine Gurte. System und Aufbau wählst du unter der Skizze.`, `Panel formwork ${nm(PANELS[m.system.panel.type].name)}: the ties sit at fixed positions in the panel, so there are no walers. Choose the system and arrangement below the sketch.`) },
+      ],
+    },
+    // 2. Frischbeton: Verfahren, dann wie im Lösungsweg erst die Steiggeschwindigkeit, dann die Kennwerte des Betons
+    {
+      id: 'concreteCard',
+      title: (m) => (m.pressure.method === 'liquid' ? L('Flüssigkeit', 'Liquid') : L('Frischbeton', 'Fresh concrete')),
       show: isPressure,
       fields: [
         sel('pressure.method', L('Verfahren', 'Method'), [
@@ -39,72 +60,40 @@ export function cardSpecs() {
           ['hydro', L('Frischbeton voll hydrostatisch', 'Fresh concrete fully hydrostatic')],
           ['liquid', L('Flüssigkeit (Wasser …)', 'Liquid (water …)')],
         ]),
-        num('pressure.H', L('Betonierhöhe', 'Pour height'), 'H', 'm', { show: (m) => m.pressure.method !== 'liquid' }),
-        num('pressure.H', L('Schalungshöhe', 'Formwork height'), 'H', 'm', { show: (m) => m.pressure.method === 'liquid', key: 'H-liquid' }),
-        num('pressure.top', L('Schalungshöhe (leer = H)', 'Formwork height (empty = H)'), 'H<sub>S</sub>', 'm', { nullable: true, placeholder: '= H', show: (m) => m.pressure.method !== 'liquid' && !usesPanel(m) }),
+        heading(L('Steiggeschwindigkeit', 'Rate of rise'), { show: usesRate }),
+        sel('pressure.rate.mode', L('Angabe', 'Input'), [
+          ['direct', L('v direkt', 'v directly')],
+          ['output', L('aus Betonierleistung', 'from placing rate')],
+          ['bucket', L('aus Kübel und Takt', 'from bucket and cycle')],
+        ], { show: usesRate }),
+        num('pressure.rate.v', L('Steiggeschwindigkeit', 'Rate of rise'), 'v', 'm/h', { show: (m) => usesRate(m) && m.pressure.rate.mode === 'direct' }),
+        num('pressure.rate.Q', L('Betonierleistung', 'Placing rate'), 'Q<sub>b</sub>', 'm³/h', { show: (m) => usesRate(m) && m.pressure.rate.mode === 'output' }),
+        num('pressure.rate.bucketVolume', L('Kübelinhalt', 'Bucket volume'), 'V<sub>K</sub>', 'm³', { show: (m) => usesRate(m) && m.pressure.rate.mode === 'bucket' }),
+        num('pressure.rate.bucketMinutes', L('ein Kübel alle', 'one bucket every'), 't<sub>K</sub>', 'min', { show: (m) => usesRate(m) && m.pressure.rate.mode === 'bucket' }),
+        heading(L('Beton', 'Concrete'), { show: usesRate }),
+        sel('pressure.din.cls', L('Konsistenzklasse', 'Consistency class'), DIN_CLASS_IDS.map((c) => [c, c === 'SVB' ? L('SVB (selbstverdichtend)', 'SCC (self-compacting)') : c]), { show: isDin }),
+        num('pressure.din.tE', L('Erstarrungsende', 'Final setting time'), 't<sub>E</sub>', 'h', { show: isDin }),
+        check('pressure.din.useTemp', L('Einbautemperatur berücksichtigen', 'Consider placing temperature'), { show: isDin }),
+        num('pressure.din.tPlace', L('Frischbetontemperatur beim Einbau', 'Concrete temperature at placing'), 'T<sub>c</sub>', '°C', { show: (m) => isDin(m) && m.pressure.din.useTemp }),
+        num('pressure.din.tRef', L('Referenztemperatur zu t_E', 'Reference temperature for t_E'), 'T<sub>ref</sub>', '°C', { show: (m) => isDin(m) && m.pressure.din.useTemp }),
+        sel('pressure.es.consistency', L('Konsistenz', 'Consistency'), ['stiff', 'stiffPlastic', 'plastic', 'softPlastic', 'fluid'].map((id) => [id, consistencyName(id)]), { show: isEs }),
+        num('pressure.es.temp', L('Betontemperatur', 'Concrete temperature'), 'T', '°C', { show: isEs }),
         num('pressure.gamma', L('Wichte Frischbeton', 'Unit weight of fresh concrete'), 'γ<sub>c</sub>', 'kN/m³', { show: (m) => m.pressure.method !== 'liquid' }),
         num('pressure.liquid.gamma', L('Wichte der Flüssigkeit', 'Unit weight of the liquid'), 'γ', 'kN/m³', { show: (m) => m.pressure.method === 'liquid' }),
         num('pressure.liquid.level', L('Füllhöhe ab Unterkante', 'Fill height above the base'), 'h<sub>F</sub>', 'm', { show: (m) => m.pressure.method === 'liquid' }),
       ],
     },
+    // 3. Gurte (nur Trägerschalung): Lager des senkrechten Trägers
     {
-      id: 'rateCard',
-      title: L('Steiggeschwindigkeit', 'Rate of rise'),
-      show: usesRate,
+      id: 'gurtCard',
+      title: L('Gurte', 'Walers'),
+      show: (m) => isPressure(m) && !usesPanel(m),
+      help: L('Höhe über der Unterkante der Schalung. Die Gurte sind die Lager des senkrechten Trägers; das Profil wählst du unter der Skizze.', 'Height above the formwork base. The walers support the vertical beam; choose the section below the sketch.'),
       fields: [
-        sel('pressure.rate.mode', L('Angabe', 'Input'), [
-          ['direct', L('v direkt', 'v directly')],
-          ['output', L('aus Betonierleistung', 'from placing rate')],
-          ['bucket', L('aus Kübel und Takt', 'from bucket and cycle')],
-        ]),
-        num('pressure.rate.v', L('Steiggeschwindigkeit', 'Rate of rise'), 'v', 'm/h', { show: (m) => m.pressure.rate.mode === 'direct' }),
-        sel('pressure.plan.kind', L('Bauteil', 'Member'), [['wall', L('Wand', 'Wall')], ['column', L('Stütze', 'Column')]], { show: (m) => m.pressure.rate.mode !== 'direct' }),
-        num('pressure.plan.L', L('Länge des Abschnitts', 'Length of the section'), 'L', 'm', { show: (m) => m.pressure.rate.mode !== 'direct' && m.pressure.plan.kind === 'wall' }),
-        num('pressure.plan.d', L('Wanddicke', 'Wall thickness'), 'd', 'm', { show: (m) => m.pressure.rate.mode !== 'direct' && m.pressure.plan.kind === 'wall' }),
-        num('pressure.plan.a', L('Seite', 'Side'), 'a', 'm', { show: (m) => m.pressure.rate.mode !== 'direct' && m.pressure.plan.kind === 'column' }),
-        num('pressure.plan.b', L('Seite', 'Side'), 'b', 'm', { show: (m) => m.pressure.rate.mode !== 'direct' && m.pressure.plan.kind === 'column' }),
-        num('pressure.rate.Q', L('Betonierleistung', 'Placing rate'), 'Q<sub>b</sub>', 'm³/h', { show: (m) => m.pressure.rate.mode === 'output' }),
-        num('pressure.rate.bucketVolume', L('Kübelinhalt', 'Bucket volume'), 'V<sub>K</sub>', 'm³', { show: (m) => m.pressure.rate.mode === 'bucket' }),
-        num('pressure.rate.bucketMinutes', L('ein Kübel alle', 'one bucket every'), 't<sub>K</sub>', 'min', { show: (m) => m.pressure.rate.mode === 'bucket' }),
-      ],
-    },
-    {
-      id: 'dinCard',
-      title: 'DIN 18218',
-      show: (m) => isPressure(m) && m.pressure.method === 'din',
-      fields: [
-        sel('pressure.din.cls', L('Konsistenzklasse', 'Consistency class'), DIN_CLASS_IDS.map((c) => [c, c === 'SVB' ? L('SVB (selbstverdichtend)', 'SCC (self-compacting)') : c])),
-        num('pressure.din.tE', L('Erstarrungsende', 'Final setting time'), 't<sub>E</sub>', 'h'),
-        check('pressure.din.useTemp', L('Einbautemperatur berücksichtigen', 'Consider placing temperature')),
-        num('pressure.din.tPlace', L('Frischbetontemperatur beim Einbau', 'Concrete temperature at placing'), 'T<sub>c</sub>', '°C', { show: (m) => m.pressure.din.useTemp }),
-        num('pressure.din.tRef', L('Referenztemperatur zu t_E', 'Reference temperature for t_E'), 'T<sub>ref</sub>', '°C', { show: (m) => m.pressure.din.useTemp }),
-      ],
-    },
-    {
-      id: 'esCard',
-      title: 'Ertingshausen/Specht',
-      show: (m) => isPressure(m) && m.pressure.method === 'es',
-      fields: [
-        sel('pressure.es.consistency', L('Konsistenz', 'Consistency'), ['stiff', 'stiffPlastic', 'plastic', 'softPlastic', 'fluid'].map((id) => [id, consistencyName(id)])),
-        num('pressure.es.temp', L('Betontemperatur', 'Concrete temperature'), 'T', '°C'),
-      ],
-    },
-    {
-      id: 'systemCard',
-      title: (m) => (usesPanel(m) ? L('Bauart', 'Type') : L('Bauart und Gurte', 'Type and walers')),
-      show: isPressure,
-      help: (m) => usesPanel(m) ? L('Bauart und Bauteil. Die Teile der Schalung (Rahmenelemente, Anker) wählst du unter der Skizze.', 'Type and member. Choose the formwork parts (panels, ties) below the sketch.') : L('Gurte: Höhe über der Unterkante der Schalung. Sie sind die Lager des senkrechten Trägers. Die Teile der Schalung (Schalhaut, Träger, Gurtprofil, Anker, Stützbock) wählst du unter der Skizze.', 'Walers: height above the formwork base. They support the vertical beam. Choose the formwork parts (sheathing, beams, waler section, ties, brace frame) below the sketch.'),
-      fields: [
-        sel('system.kind', L('Bauart', 'Type'), [['double', L('zweihäuptig (Anker durch die Wand)', 'double-sided (ties through the wall)')], ['single', L('einhäuptig mit Stützbock', 'single-sided with brace frames')], ['back', L('einhäuptig, rückverankert in Fels oder Bestand', 'single-sided, anchored back into rock or existing concrete')]]),
-        sel('pressure.plan.kind', L('Bauteil', 'Member'), [['wall', L('Wand', 'Wall')], ['column', L('Stütze', 'Column')]], { show: (m) => !planInRate(m), key: 'plan-kind-system' }),
-        num('pressure.plan.L', L('Länge der Schalung', 'Formwork length'), 'L', 'm', { show: (m) => !planInRate(m) && isWall(m), key: 'plan-L-system' }),
-        num('pressure.plan.a', L('Seite', 'Side'), 'a', 'm', { show: (m) => !planInRate(m) && !isWall(m), key: 'plan-a-system' }),
-        num('pressure.plan.b', L('Seite', 'Side'), 'b', 'm', { show: (m) => !planInRate(m) && !isWall(m), key: 'plan-b-system' }),
-        sel('system.gurtMode', L('Lage der Gurte', 'Waler positions'), [['manual', L('Höhen eingeben', 'enter heights')], ['auto', L('automatisch legen', 'place automatically')]], { show: (m) => !usesPanel(m) }),
-        num('system.auto.n', L('Anzahl Gurte', 'Number of walers'), 'n', '', { show: (m) => !usesPanel(m) && m.system.gurtMode === 'auto', int: true }),
-        num('system.auto.bottom', L('Unterster Gurt über der Unterkante', 'Lowest waler above the base'), 'u', 'm', { show: (m) => !usesPanel(m) && m.system.gurtMode === 'auto' }),
-        num('system.auto.top', L('Oberster Gurt unter der Oberkante', 'Top waler below the top'), 'o', 'm', { show: (m) => !usesPanel(m) && m.system.gurtMode === 'auto' }),
-        { type: 'note', show: usesPanel, text: (m) => L(`Rahmenschalung ${nm(PANELS[m.system.panel.type].name)}: Die Anker sitzen an festen Stellen im Element, darum keine Gurte. System und Aufbau wählst du unter der Skizze.`, `Panel formwork ${nm(PANELS[m.system.panel.type].name)}: the ties sit at fixed positions in the panel, so there are no walers. Choose the system and arrangement below the sketch.`) },
+        sel('system.gurtMode', L('Lage der Gurte', 'Waler positions'), [['manual', L('Höhen eingeben', 'enter heights')], ['auto', L('automatisch legen', 'place automatically')]]),
+        num('system.auto.n', L('Anzahl Gurte', 'Number of walers'), 'n', '', { show: (m) => m.system.gurtMode === 'auto', int: true }),
+        num('system.auto.bottom', L('Unterster Gurt über der Unterkante', 'Lowest waler above the base'), 'u', 'm', { show: (m) => m.system.gurtMode === 'auto' }),
+        num('system.auto.top', L('Oberster Gurt unter der Oberkante', 'Top waler below the top'), 'o', 'm', { show: (m) => m.system.gurtMode === 'auto' }),
       ],
       extra: 'gurts',
     },

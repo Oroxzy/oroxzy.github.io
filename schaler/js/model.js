@@ -208,7 +208,6 @@ export function validate(model) {
     const r = p.rate;
     if (r.mode === 'direct') need(pos(r.v), 'pressure.rate.v', 'Steiggeschwindigkeit > 0 eingeben', 'Enter a rate of rise > 0');
     else {
-      if (p.plan.kind !== 'column') need(pos(p.plan.d), 'pressure.plan.d', 'Dicke > 0 eingeben', 'Enter a thickness > 0');
       if (r.mode === 'output') need(pos(r.Q), 'pressure.rate.Q', 'Betonierleistung > 0 eingeben', 'Enter a placing rate > 0');
       else { need(pos(r.bucketVolume), 'pressure.rate.bucketVolume', 'Kübelinhalt > 0 eingeben', 'Enter a bucket volume > 0'); need(pos(r.bucketMinutes), 'pressure.rate.bucketMinutes', 'Zeit je Kübel > 0 eingeben', 'Enter a time per bucket > 0'); }
     }
@@ -223,7 +222,10 @@ export function validate(model) {
   if (p.method === 'es') need(Number.isFinite(p.es.temp), 'pressure.es.temp', 'Betontemperatur eingeben', 'Enter the concrete temperature');
   // Grundriss: Länge der Schalung (Ansicht, Anker- und Bockstellen)
   if (p.plan.kind === 'column') { need(pos(p.plan.a), 'pressure.plan.a', 'Seite a > 0 eingeben', 'Enter side a > 0'); need(pos(p.plan.b), 'pressure.plan.b', 'Seite b > 0 eingeben', 'Enter side b > 0'); }
-  else need(pos(p.plan.L), 'pressure.plan.L', 'Länge > 0 eingeben', 'Enter a length > 0');
+  else {
+    need(pos(p.plan.L), 'pressure.plan.L', 'Länge > 0 eingeben', 'Enter a length > 0');
+    need(pos(p.plan.d), 'pressure.plan.d', 'Dicke > 0 eingeben', 'Enter a thickness > 0');
+  }
   const s = model.system;
   const panel = usesPanel(model);
   if (panel) {

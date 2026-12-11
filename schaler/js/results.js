@@ -108,7 +108,9 @@ export function partsResults(model, all) {
     }
     const wl = gov([[L('Biegung', 'bending'), m.waler.etaM], [L('Schub', 'shear'), m.waler.etaV], [L('Vergleich', 'combined'), m.waler.etaVM]]);
     out.waler = pill(wl[1], `${wl[0]} · ℓ = ${f(m.waler.l)} m`);
-    out.flat = pill(m.flatness.eta, `Σ w = ${f(m.flatness.wSum * 1000)} mm`);
+    const mmw = (v) => f((v || 0) * 1000);
+    out.flat = pill(m.flatness.eta, `Σ w = ${mmw(m.flatness.wSum)} mm`)
+      + `<span class="sch-part-sub sch-wsum">${L('Schalhaut', 'sheathing')} ${mmw(m.sheet.w)} + ${L('Träger', 'beam')} ${mmw(m.beam.ok ? m.beam.w : 0)} + ${L('Gurt', 'waler')} ${mmw(m.waler.w)}</span>`;
   }
   if (r.panel) {
     const rel = r.panel.eta > 1 + 1e-9 ? '>' : '≤';

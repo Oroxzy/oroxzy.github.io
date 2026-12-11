@@ -4,7 +4,7 @@
 // Kursabgleich: Vergleichsfälle aus Kurs und Klausuren liegen nur lokal in data/abgleich/ (von git ignoriert, nie im
 // Web). Node liest sie direkt, der Browser nur auf localhost über /__abgleich/ (tools/serve-web.ps1); sonst fehlt
 // die Gruppe.
-import { setLanguage } from './i18n.js';
+import { setLanguage, lang, LANGUAGE_KEY } from './i18n.js';
 import { maxPressure, dinK1, dinTemperatureFactor, esK, riseRate, pressureProfile, profileResultants, pressureAt, DIN_CLASSES } from './pressure.js';
 import { solveBeam } from './beam.js';
 import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES } from './formwork.js';
@@ -14,7 +14,7 @@ import { defaultModel, normalizeModel, validate, toFile, fromFile, merge, syncCa
 import { EXAMPLES, exampleModel } from './examples.js';
 import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
 import { pressureSolution, buoyancySolution } from './solution.js';
-import { pressureFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
+import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
@@ -329,6 +329,7 @@ export function coreGroups() {
     check(!!(all.fw && all.fw.members), 'Vorgabe: Schalhaut, Träger und Gurt immer nachgewiesen');
     const res = partsResults(defaultModel(), all);
     check(['sheet', 'beam', 'waler', 'tie', 'flat'].every((k) => /sch-pill/.test(res[k] || '')), 'Ergebnis je Teil mit Ausnutzung');
+    check(/Schalhaut [\d.]+ \+ Träger [\d.]+ \+ Gurt [\d.]+/.test(res.flat), 'Ebenheit: Anteile von Schalhaut, Träger und Gurt angeschrieben');
     check(Object.keys(partsResults(defaultModel(), { issues: [{}] })).length === 0, 'Eingabefehler: keine Ergebnisse');
     // Schalhaut: Katalog setzt die Werte; alte Dateien mit anderen Werten → eigene Werte
     eqv(d.members.sheet.fm, SHEETS.muster21.fm, 'Schalhaut aus dem Katalog: f_m,d');
@@ -479,6 +480,8 @@ export function coreGroups() {
     check(sol.includes('Rahmenschalung') && sol.includes('Elementstoss') && !sol.includes('Biegung der Schalhaut') && !/f_{m,d}/.test(sol), 'Lösungsweg: Rahmenschalung, Anker in den Stössen, kein Schalhautnachweis');
     const fig = pressureFigure(m, fw) + frontFigure(m, fw);
     check(/sk-panel-frame/.test(fig) && !/NaN|undefined|Infinity/.test(fig), 'Skizzen: Rahmenprofil und Elementraster, ohne leere Werte');
+    const bfp = beamFigure(m, fw);
+    check(/sk-moment-hatch/.test(bfp) && !/sk-defl-line/.test(bfp) && !/NaN|undefined|Infinity/.test(bfp), 'Rahmen: Querkraft und Moment je m, keine Biegelinie (kein EI vom Hersteller)');
     check(!/NaN|undefined/.test(summaryHtml(m, a) + ph + Object.values(pr).join('')), 'Zusammenfassung und Teile ohne leere Werte');
     // zu hoher Druck: Warnung; aufgestockt mit Ankerlage über dem Beton: nur Hinweis
     const hp = cloneModel(m);
@@ -501,6 +504,57 @@ export function coreGroups() {
     bk.system.kind = 'back';
     const ab = computeAll(bk);
     check(usesPanel(bk) && ab.issues.length === 0 && ab.fw.tieRow.panel && near(ab.fw.ties.a, 1.35), 'Rückverankerung: Ankerstellen in den Elementstössen');
+  }));
+
+  groups.push(group('Eingabe und Lösungsweg in einer Reihenfolge', (check) => {
+    // links: Bauteil → Frischbeton (Verfahren, Steiggeschwindigkeit, Kennwerte) → Gurte
+    const ids = (m) => [...cardsHtml(m).matchAll(/<section class="card sch-card" id="([^"]+)"/g)].map((x) => x[1]).join(',');
+    const paths = (m, id) => {
+      const html = cardsHtml(m);
+      const i = html.indexOf(`id="${id}"`);
+      const part = i < 0 ? '' : html.slice(i, html.indexOf('</section>', i));
+      return [...part.matchAll(/data-path="([^"]+)"|<h3 class="sch-sub">([^<]+)/g)].map((x) => x[1] || `#${x[2]}`);
+    };
+    const d = defaultModel();
+    check(ids(d) === 'memberCard,concreteCard,gurtCard', `Karten: Bauteil, Frischbeton, Gurte (${ids(d)})`);
+    const mp = paths(d, 'memberCard');
+    check(['pressure.plan.kind', 'system.kind', 'pressure.plan.L', 'pressure.plan.d', 'pressure.H', 'pressure.top'].every((x, i) => mp[i] === x), `Bauteil: Bauteil, Bauart, L, d, H, H_S (${mp.join(', ')})`);
+    const ow = cloneModel(d);
+    ow.pressure.rate.mode = 'output';
+    const cp = paths(ow, 'concreteCard');
+    const at = (x) => cp.indexOf(x);
+    check(at('pressure.method') === 0 && at('#Steiggeschwindigkeit') < at('pressure.rate.Q') && at('pressure.rate.Q') < at('#Beton') && at('#Beton') < at('pressure.din.cls') && at('pressure.din.cls') < at('pressure.gamma'), `Frischbeton: Verfahren, dann Steiggeschwindigkeit, dann Kennwerte wie im Lösungsweg (${cp.join(', ')})`);
+    check(paths(ow, 'memberCard').includes('pressure.plan.d') && !cp.includes('pressure.plan.L'), 'Länge und Dicke nur im Bauteil, nicht bei der Steiggeschwindigkeit');
+    const hy = cloneModel(d);
+    hy.pressure.method = 'hydro';
+    check(!paths(hy, 'concreteCard').some((x) => x.startsWith('#')) && paths(hy, 'concreteCard').includes('pressure.gamma'), 'voll hydrostatisch: nur Verfahren und Wichte, keine Zwischentitel');
+    const lq = cloneModel(d);
+    lq.pressure.method = 'liquid';
+    check(/<h2>Flüssigkeit<\/h2>/.test(cardsHtml(lq)) && paths(lq, 'concreteCard').join(',') === 'pressure.method,pressure.liquid.gamma,pressure.liquid.level' && !paths(lq, 'memberCard').includes('pressure.top'), 'Flüssigkeit: Karte „Flüssigkeit“ mit Wichte und Füllhöhe, H ist die Schalungshöhe');
+    const co = cloneModel(d);
+    co.pressure.plan.kind = 'column';
+    check(paths(co, 'memberCard').includes('pressure.plan.a') && !paths(co, 'memberCard').includes('pressure.plan.d'), 'Stütze: Seiten a und b statt L und d');
+    const pn = cloneModel(d);
+    pn.system.form = 'panel';
+    syncCatalog(pn, 'system.form');
+    check(ids(pn) === 'memberCard,concreteCard' && /sch-note/.test(cardsHtml(pn)), 'Rahmenschalung: keine Karte Gurte, Hinweis im Bauteil');
+    const dz = cloneModel(d);
+    dz.pressure.rate.mode = 'direct';
+    dz.pressure.plan.d = 0;
+    check(validate(dz).some((x) => x.path === 'pressure.plan.d'), 'Wanddicke wird immer geprüft (Skizze zeichnet die Wand)');
+    // Lösungsweg: dieselbe Reihenfolge wie die Schalungsteile unter der Skizze
+    const order = (m) => {
+      const a = computeAll(m);
+      return [...pressureSolution(m, a.fw).matchAll(/<span class="sol-num">\d+<\/span>([^<]*)/g)].map((x) => x[1]);
+    };
+    const pos = (titles, re) => titles.findIndex((x) => re.test(x));
+    for (const ex of EXAMPLES.filter((e) => e.model.mode === 'pressure')) {
+      const t = order(exampleModel(ex));
+      const seq = [/Lagerkräfte/, /Schalhaut/, /Träger/, /Gurt$/, /^(Anker|Rückverankerung|Stützbock)/, /Ebenheit/].map((re) => pos(t, re));
+      check(seq.every((x, i) => x >= 0 && (i === 0 || x > seq[i - 1])) && seq[5] === t.length - 1, `${ex.id}: Druck → Lagerkräfte → Schalhaut → Träger → Gurt → Anker/Bock → Ebenheit (${t.length} Schritte)`);
+    }
+    const tp = order(pn);
+    check(pos(tp, /Lagerkräfte/) < pos(tp, /^Rahmenschalung/) && pos(tp, /^Rahmenschalung/) < pos(tp, /^Anker/) && pos(tp, /Schalhaut|Ebenheit/) < 0, 'Rahmenschalung: Lagerkräfte → Rahmenelemente → Anker');
   }));
 
   groups.push(group('Herstellerkatalog und Rückverankerung', (check, eqv) => {
@@ -772,7 +826,7 @@ export function coreGroups() {
         check(all.issues.length === 0, `${ex.id} (${lang}): ohne Eingabefehler`);
         if (all.issues.length) continue;
         const sol = all.buoy ? buoyancySolution(m, all.buoy) : pressureSolution(m, all.fw);
-        const figs = all.buoy ? [buoyancyFigure(m, all.buoy)] : [pressureFigure(m, all.fw), frontFigure(m, all.fw)];
+        const figs = all.buoy ? [buoyancyFigure(m, all.buoy)] : [pressureFigure(m, all.fw), beamFigure(m, all.fw), frontFigure(m, all.fw)];
         const fig = figs.join('');
         check(figs.every((x) => /^<svg[\s\S]*<\/svg>$/.test(x)), `${ex.id} (${lang}): Schnitt${all.buoy ? '' : ' und Ansicht'} als SVG`);
         check(figs.every((x) => /sk-hatched/.test(x) && /<pattern id="sk[sfbp]-/.test(x)), `${ex.id} (${lang}): Stil „Schraffur“ mit Mustern`);
@@ -784,7 +838,17 @@ export function coreGroups() {
           check(/class="dim-text"/.test(front), `${ex.id} (${lang}): Ansicht vermasst`);
           {
             const sec = pressureFigure(m, all.fw);
-            check(/sk-shear-hatch/.test(sec) && (sec.match(/class="sk-break"/g) || []).length === (m.system.kind === 'back' ? 1 : 2), `${ex.id} (${lang}): Schraffur mit Querkraftfläche und Platte mit Bruchlinien (rückverankert: links Fels)`);
+            check(!/sk-shear-hatch/.test(sec) && (sec.match(/class="sk-break"/g) || []).length === (m.system.kind === 'back' ? 1 : 2), `${ex.id} (${lang}): Schnitt ohne Querkraft (steht darunter), Platte mit Bruchlinien (rückverankert: links Fels)`);
+            const bf = beamFigure(m, all.fw);
+            const bm = all.fw.members && all.fw.members.beam;
+            check(/sk-shear-hatch/.test(bf) && /sk-moment-hatch/.test(bf), `${ex.id} (${lang}): Trägerskizze mit Querkraft- und Momentenfläche`);
+            check(/sk-defl-line/.test(bf) === Boolean(bm && bm.ok), `${ex.id} (${lang}): Biegelinie genau dann, wenn ein Träger gerechnet ist`);
+            if (bm && bm.ok) {
+              const ws = [...bf.matchAll(/class="sk-defl-text"[^>]*>(-?[\d.]+)</g)].map((x) => Math.abs(Number(x[1])));
+              check(ws.length > 0 && Math.abs(Math.max(...ws) - bm.w * 1000) < 0.006, `${ex.id} (${lang}): grösste Zahl an der Biegelinie = w des Trägers (${ws.join(', ')} / ${(bm.w * 1000).toFixed(2)} mm)`);
+              const ms = [...bf.matchAll(/class="sk-moment-text"[^>]*>(-?[\d.]+)</g)].map((x) => Math.abs(Number(x[1])));
+              check(ms.length > 0 && Math.abs(Math.max(...ms) - Math.max(all.fw.beam.Mmax.value, -all.fw.beam.Mmin.value)) < 0.006, `${ex.id} (${lang}): grösstes Moment angeschrieben (${ms.join(', ')})`);
+            }
             if (all.fw.brace) check(/sk-brace-h/.test(sec), `${ex.id} (${lang}): Stützbock in der Schraffur direkt an der Schalung`);
           }
           if (all.fw.ties && all.fw.ties.column) {
@@ -908,7 +972,7 @@ async function uiGroup() {
     check(!doc.getElementById('solution').classList.contains('is-stale'), 'gültige Höhe: wieder aktuell');
     check(win.schaler.state.model.pressure.H === 3.2, 'Höhe im Modell übernommen');
     // Skizze: Schnitt und Ansicht, nur noch im Stil „Schraffur“ (kein Umschalter)
-    check(doc.querySelectorAll('#figure svg').length === 1 && doc.querySelector('#figureMore svg.sk-front') !== null, 'Skizze: Schnitt oben, Ansicht unter den Schalungsteilen');
+    check(doc.querySelectorAll('#figure svg').length === 2 && doc.querySelector('#figure svg.sk-section') !== null && doc.querySelector('#figure svg.sk-beamfig') !== null && doc.querySelector('#figureMore svg.sk-front') !== null, 'Skizze: Schnitt und Träger (V, M, w) oben, Ansicht unter den Schalungsteilen');
     check(doc.querySelectorAll('#figureCard svg.sk-hatched').length >= 2 && doc.getElementById('styleSwitch') === null, 'Skizze: schraffiert, ohne Umschalter');
     // Schalungsteile unter dem Schnitt: Auswahl wirkt, Ergebnis je Teil
     const parts = doc.getElementById('parts');
@@ -958,6 +1022,14 @@ async function uiGroup() {
     mode2.value = 'manual';
     mode2.dispatchEvent(new win.Event('change', { bubbles: true }));
     check(doc.querySelector('.sch-gurts') !== null && JSON.stringify(win.schaler.state.model.system.gurts) === JSON.stringify(auto), 'zurück auf Eingabe: gelegte Höhen übernommen');
+    // Schrift-Zoom: Eingabespalte rechnet die Fensterhöhe zurück (CSS zoom rechnet vh mit)
+    const zoomBtn = (step) => doc.querySelector(`#zoomControl [data-zoom="${step}"]`);
+    zoomBtn('-1').click();
+    const zr = doc.documentElement;
+    check(zr.style.getPropertyValue('--ui-zoom') === zr.style.zoom && zr.style.zoom === '0.9', 'Schrift 90 %: --ui-zoom (gemeinsamer Teil) für die Höhe der Eingabespalte');
+    zoomBtn('0').click();
+    check(zr.style.getPropertyValue('--ui-zoom') === '1', 'Schrift 100 %: --ui-zoom = 1');
+    check(!/sch-zoom/.test([...doc.styleSheets].flatMap((sh) => { try { return [...sh.cssRules].map((r) => r.cssText); } catch { return []; } }).join(' ')), 'keine eigene Zoom-Regel mehr neben der gemeinsamen');
     // Rückgängig
     win.schaler.state.last = null;
     doc.getElementById('newButton').click();
@@ -966,7 +1038,7 @@ async function uiGroup() {
     doc.querySelector('#langControl button[data-lang="en"], #langControl button:last-child').click();
     await new Promise((r) => setTimeout(r, 50));
     check(doc.querySelector('[data-l10n="solutionTitle"]').textContent === 'Worked solution', 'Englisch: Titel übersetzt');
-    check(/Pressure|pressure/.test(doc.getElementById('inputCards').textContent), 'Englisch: Eingabe übersetzt');
+    check(/Member/.test(doc.getElementById('inputCards').textContent) && /Fresh concrete/.test(doc.getElementById('inputCards').textContent), 'Englisch: Eingabe übersetzt (Member, Fresh concrete)');
     doc.querySelector('#langControl button[data-lang="de"], #langControl button:first-child').click();
     await new Promise((r) => setTimeout(r, 50));
     check(doc.querySelector('[data-l10n="solutionTitle"]').textContent === 'Lösungsweg', 'zurück auf Deutsch');
@@ -975,12 +1047,34 @@ async function uiGroup() {
   });
 }
 
+// Die Prüfungen vergleichen deutsche Texte: immer auf Deutsch rechnen, auch wenn im Browser Englisch gewählt ist.
+// Danach Sprache und gespeicherte Wahl wie vorher (die Oberflächenprüfung klickt DE | EN, das speichert die Wahl).
 export async function allTestGroups() {
-  const groups = coreGroups();
-  const cases = await loadCases();
-  if (cases) groups.push(compareCases(cases));
-  if (typeof window !== 'undefined' && typeof document !== 'undefined') groups.push(await uiGroup());
-  return groups;
+  const before = lang();
+  let stored = null;
+  try {
+    stored = typeof localStorage !== 'undefined' ? localStorage.getItem(LANGUAGE_KEY) : null;
+  } catch {
+    stored = null;
+  }
+  setLanguage('de', { store: false });
+  try {
+    const groups = coreGroups();
+    const cases = await loadCases();
+    if (cases) groups.push(compareCases(cases));
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') groups.push(await uiGroup());
+    return groups;
+  } finally {
+    setLanguage(before, { store: false });
+    try {
+      if (typeof localStorage !== 'undefined') {
+        if (stored === null) localStorage.removeItem(LANGUAGE_KEY);
+        else localStorage.setItem(LANGUAGE_KEY, stored);
+      }
+    } catch {
+      // ohne Speicher: nichts zurückzusetzen
+    }
+  }
 }
 
 export async function renderTests(out) {

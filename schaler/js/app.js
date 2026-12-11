@@ -14,7 +14,7 @@ import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml, partsHtml } from './inputs.js';
 import { computeAll, summaryHtml, messages, sourcesHtml, partsResults } from './results.js';
 import { pressureSolution, buoyancySolution, subs } from './solution.js';
-import { pressureFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
+import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = 'schaler-model';
@@ -324,7 +324,8 @@ function update() {
   // Schnitt oben, darunter die Schalungsteile (#parts), dann Ansicht bzw. Grundriss und Querschnitte
   $('figure').innerHTML = all.buoy
     ? buoyancyFigure(m, all.buoy)
-    : cap(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'), pressureFigure(m, all.fw));
+    : cap(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'), pressureFigure(m, all.fw))
+      + cap(beamCaption(m, all.fw), beamFigure(m, all.fw));
   $('figureMore').innerHTML = all.buoy
     ? ''
     : cap(m.pressure.plan.kind === 'column' ? L('Grundriss auf Höhe eines Gurts – Gurte als Rahmen, Anker aussen an den Ecken', 'Plan at waler level – walers as a frame, ties outside at the corners') : all.fw.panel ? L('Ansicht von aussen – Rahmenelemente und Ankerstellen', 'Elevation from outside – panels and tie positions') : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw))
@@ -337,6 +338,14 @@ function update() {
   const box2 = $('solution');
   box2.innerHTML = solution;
   enhanceSteps(box2, { explain });
+}
+
+// Überschrift der Skizze mit Querkraft, Moment und Biegelinie
+function beamCaption(m, fw) {
+  const perM = m.pressure.plan.kind === 'column' ? L('je m Seitenbreite', 'per m of side width') : L('je m Wand', 'per m of wall');
+  if (fw.panel) return L(`Rahmenelement – Querkraft und Moment ${perM}, gelagert an den Ankerlagen`, `Panel – shear and moment ${perM}, supported at the tie levels`);
+  const w = fw.members && fw.members.beam.ok ? L(', Biegelinie eines Trägers', ', deflection of one beam') : '';
+  return L(`Senkrechter Träger – Querkraft und Moment ${perM}${w}`, `Vertical beam – shear and moment ${perM}${w}`);
 }
 
 function renderAll() {
@@ -439,6 +448,7 @@ function start() {
   onLanguageChange(() => applyLocalization());
   initHeader();
   initModeSwitch($('solMode'), () => update());
+  // Schrift-Zoom: CSS zoom auf <html>; die Höhe der Eingabespalte rechnet shared/app.css mit --ui-zoom zurück
   initZoom($('zoomControl'), () => update());
   initJumpBar();
   initLangSwitch($('langControl'), { onChange: (code) => setLanguage(code, { store: false }) });

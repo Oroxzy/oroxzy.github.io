@@ -26,6 +26,8 @@ const C = {
   brace: '#7c3aed',
   up: '#15803d',
   shear: '#0f766e',
+  moment: '#c2410c',
+  defl: '#7c3aed',
 };
 // Farben des Stils „Schraffur“ (hell; dunkel in css/schaler.css)
 const HC = {
@@ -101,6 +103,7 @@ function patterns(prefix) {
     concrete: () => use('beton', 10, 10, `<path class="sk-hatch-concrete" d="M-1,5H11M5,-1V11" fill="none" stroke="${HC.concreteLine}" stroke-width="0.7"/>`, 'rotate(45)'),
     load: () => lines('druck', C.load, 5, 0.8, 0, 'sk-hatch-load'),
     shear: () => lines('querkraft', C.shear, 5, 0.7, 0, 'sk-hatch-shear'),
+    moment: () => lines('moment', C.moment, 5, 0.7, 0, 'sk-hatch-moment'),
     grain: () => use('holz', 40, 7, `<line class="sk-hatch-wood" x1="0" y1="3.5" x2="26" y2="3.5" stroke="${HC.woodLine}" stroke-width="0.5" stroke-opacity="0.45"/>`),
     // Fels: kurze Striche in wechselnder Richtung; Bestand: Beton-Kreuzschraffur auf dunklerem Grund
     rock: () => use('fels', 30, 24, `<path class="sk-hatch-rock" d="M3,6l7,-3M15,10l5,5M24,3l2,7M5,17l8,2M19,20l7,-3M11,1l-2,4" fill="none" stroke="${HC.rockLine}" stroke-width="0.8" stroke-linecap="round"/>`),
@@ -517,36 +520,118 @@ export function pressureFigure(model, r) {
   for (const y of ys) s += extLine(XB + 22, Y(y), xd2 + DIM_STYLE.extOver, Y(y));
   over += title(XB - 180, L('Druck und Lager', 'Pressure and supports'));
 
-  // ----- Feld 3: Querkraftfläche V (kN/m) -----
-  const sm = (r.beam && r.beam.samples) || [];
-  const vMax = Math.max(...sm.map((p) => Math.abs(p.V)), 1e-9);
-  const sv = 70 / vMax;
-  const XV = xd2 + 112;
-  const XVv = (v) => XV + v * sv;
-  if (sm.length) {
-    const vpts = sm.map((p) => `${r1(XVv(p.V))},${r1(Y(p.s))}`).join(' ');
-    const vpoly = `${r1(XV)},${r1(Y(sm[0].s))} ${vpts} ${r1(XV)},${r1(Y(sm[sm.length - 1].s))}`;
-    s += `<polygon class="sk-paper" points="${vpoly}" fill="${HC.paper}"/>`;
-    s += `<polygon class="sk-shear-hatch" points="${vpoly}" fill="${P.shear()}" stroke="${C.shear}" stroke-width="1.4"/>`;
-    // Werte links und rechts der Sprünge an den Lagern
-    for (const g of r.reactions) {
-      const at = sm.filter((p) => Math.abs(p.s - g.s) < 1e-9);
-      if (at.length < 2) continue;
-      const [below, above] = at;
-      for (const [p, dy] of [[below, 12], [above, -5]]) {
-        if (Math.abs(p.V) < 0.005 * vMax) continue;
-        const t = f(p.V);
-        const x = XVv(p.V) + (p.V >= 0 ? 4 : -4);
-        over += plate(x, Y(g.s) + dy, t, 10, p.V >= 0 ? 'start' : 'end') + txt(x, Y(g.s) + dy, t, { anchor: p.V >= 0 ? 'start' : 'end', size: 10, color: C.shear, cls: 'sk-shear-text' });
-      }
-    }
-  }
-  s += `<line class="sk-beam" x1="${XV}" y1="${r1(yT)}" x2="${XV}" y2="${r1(y0)}" stroke="${C.beam}" stroke-width="1.6"/>`;
-  over += title(XV, L('Querkraft V, kN/m', 'Shear V, kN/m'), 'middle');
-  const W = XV + 70 + 58;
+  const W = xd2 + 24;
 
-  const label = L('Schnitt mit Schalung, Druckbild mit Lagerkräften und Querkraftfläche je m Wandlänge', 'Section with formwork, pressure diagram with reactions and shear diagram per m of wall');
+  const label = L('Schnitt mit Schalung, Druckbild mit Lagerkräften je m Wandlänge', 'Section with formwork, pressure diagram with reactions per m of wall');
   return `${svgOpen('sk-section sk-hatched', W, total, label)}${P.svg()}${s}${over}</svg>`;
+}
+
+// ---------- Träger je m: Querkraft, Moment, Biegelinie ----------
+// Derselbe Durchlaufträger wie im Schnitt (Last = Druckbild, Lager = Gurte bzw. Ankerlagen): V und M je m Wand. Die
+// Biegelinie gilt für einen senkrechten Träger (Last = Druck · Trägerabstand, EI des gewählten Trägers, Lösung aus
+// memberChecks). Schalhaut und Gurt spannen waagrecht, quer zum Schnitt: ihre Durchbiegung steht bei der Ebenheit.
+// Rahmenschalung: ohne Biegelinie (der Hersteller nennt kein EI, die Ebenheit sichert er selbst zu).
+export function beamFigure(model, r) {
+  const sm = (r && r.beam && r.beam.samples) || [];
+  if (!sm.length) return '';
+  const P = patterns('skb');
+  const bs = r.members && r.members.beam && r.members.beam.ok ? r.members.beam : null;
+  const nodes = bs && bs.solution ? bs.solution.nodes : null;
+  const Hpx = 300;
+  const scaleY = Hpx / r.top;
+  const top = 50;
+  const total = top + Hpx + 26;
+  const Y = (y) => top + (r.top - y) * scaleY;
+  const yT = Y(r.top);
+  const y0 = Y(0);
+  const HALF = 56;
+  const GAP = 92; // Platz zwischen zwei Flächen für die Zahlen rechts der einen und links der nächsten
+  const PITCH = 2 * HALF + GAP;
+  const xd = 30;
+  let s = '';
+  let over = '';
+  const keys = [0, ...r.reactions.map((g) => g.s), r.top];
+  // Lage der Lager als Masskette links, Namen und gestrichelte Linien über alle Felder
+  for (let i = 0; i < keys.length - 1; i++) if (keys[i + 1] - keys[i] > 1e-6) s += vDim(xd, Y(keys[i + 1]), Y(keys[i]), f(keys[i + 1] - keys[i]), null);
+  const panels = [
+    { key: 'V', title: L('Querkraft V, kN/m', 'Shear V, kN/m'), pts: sm.map((q) => ({ s: q.s, v: q.V })), color: C.shear, fill: P.shear(), cls: 'sk-shear' },
+    { key: 'M', title: L('Moment M, kNm/m', 'Moment M, kNm/m'), pts: sm.map((q) => ({ s: q.s, v: q.M })), color: C.moment, fill: P.moment(), cls: 'sk-moment' },
+  ];
+  if (nodes) panels.push({ key: 'w', title: L('Biegelinie Träger w, mm', 'Deflection of a beam w, mm'), sub: `a_T = ${f(bs.a)} m, EI = ${f(bs.EI, 0)} kNm²`, pts: nodes.map((q) => ({ s: q.s, v: q.w * 1000 })), color: C.defl, fill: 'none', cls: 'sk-defl' });
+  const X0 = xd + 80;
+  const placed = []; // belegte Schilder [x, y, b, h]
+  const W = X0 + panels.length * PITCH - GAP + 52;
+  for (const g of r.reactions) {
+    const y = Y(g.s);
+    s += `<line class="sk-level" x1="${r1(xd + 8)}" y1="${r1(y)}" x2="${r1(W - 8)}" y2="${r1(y)}" stroke="${C.muted}" stroke-width="0.8" stroke-dasharray="2 3"/>`;
+    over += plate(xd + 10, y - 4, g.name, 11) + txt(xd + 10, y - 4, g.name, { size: 11, color: C.react, cls: 'sk-react-text', weight: '600' });
+    placed.push([xd + 7, y - 14.5, textWidth(g.name, 11) + 6, 14.3]);
+  }
+  // Zahlen: die grössten zuerst; eine Zahl, die eine schon gesetzte überdecken würde, entfällt
+  const label = (x, y, v, color, cls) => {
+    const t = f(v);
+    const xx = x + (v >= 0 ? 4 : -4);
+    const anchor = v >= 0 ? 'start' : 'end';
+    const w = textWidth(t, 10) + 6;
+    const box = [anchor === 'end' ? xx - w + 3 : xx - 3, y - 9.5, w, 13];
+    if (placed.some((b) => box[0] < b[0] + b[2] && b[0] < box[0] + box[2] && box[1] < b[1] + b[3] && b[1] < box[1] + box[3])) return '';
+    placed.push(box);
+    return plate(xx, y, t, 10, anchor) + txt(xx, y, t, { anchor, size: 10, color, cls: `${cls}-text` });
+  };
+  panels.forEach((pn, i) => {
+    const xc = X0 + HALF + i * PITCH;
+    const vmax = Math.max(...pn.pts.map((q) => Math.abs(q.v)), 1e-9);
+    const sc = HALF / vmax;
+    const Xv = (v) => xc + v * sc;
+    const line = pn.pts.map((q) => `${r1(Xv(q.v))},${r1(Y(q.s))}`).join(' ');
+    if (pn.key === 'w') {
+      s += `<polygon class="sk-paper" points="${r1(xc)},${r1(Y(pn.pts[0].s))} ${line} ${r1(xc)},${r1(Y(pn.pts[pn.pts.length - 1].s))}" fill="${HC.paper}"/>`;
+      s += `<polyline class="sk-defl-line" points="${line}" fill="none" stroke="${pn.color}" stroke-width="1.8" stroke-linejoin="round"/>`;
+    } else {
+      const poly = `${r1(xc)},${r1(Y(pn.pts[0].s))} ${line} ${r1(xc)},${r1(Y(pn.pts[pn.pts.length - 1].s))}`;
+      s += `<polygon class="sk-paper" points="${poly}" fill="${HC.paper}"/>`;
+      s += `<polygon class="${pn.cls}-hatch" points="${poly}" fill="${pn.fill}" stroke="${pn.color}" stroke-width="1.4"/>`;
+    }
+    s += `<line class="sk-beam" x1="${r1(xc)}" y1="${r1(yT)}" x2="${r1(xc)}" y2="${r1(y0)}" stroke="${C.beam}" stroke-width="1.6"/>`;
+    for (const g of r.reactions) s += `<circle class="sk-node" cx="${r1(xc)}" cy="${r1(Y(g.s))}" r="2.4" fill="${C.beam}"/>`;
+    over += txt(xc, 16, pn.title, { anchor: 'middle', size: 11.5, color: C.muted, cls: 'sk-muted', weight: '600' });
+    if (pn.sub) over += txt(xc, 31, pn.sub, { anchor: 'middle', size: 10, color: C.muted, cls: 'sk-muted' });
+    const small = (v) => Math.abs(v) < 0.03 * vmax;
+    const cand = [];
+    if (pn.key === 'V') {
+      // Werte unter und über den Sprüngen an den Lagern
+      for (const g of r.reactions) {
+        const at = pn.pts.filter((q) => Math.abs(q.s - g.s) < 1e-9);
+        if (at.length < 2) continue;
+        for (const [q, dy] of [[at[0], 12], [at[1], -5]]) if (!small(q.v)) cand.push({ q, dy });
+      }
+    } else {
+      // Werte an den Lagern und das grösste Moment bzw. die grösste Durchbiegung je Feld
+      const found = [];
+      if (pn.key === 'M') for (const g of r.reactions) {
+        const q = pn.pts.find((x) => Math.abs(x.s - g.s) < 1e-9);
+        if (q && !small(q.v)) found.push(q);
+      }
+      for (let k = 0; k < keys.length - 1; k++) {
+        const inside = pn.pts.filter((q) => q.s > keys[k] + 1e-6 && q.s < keys[k + 1] - 1e-6);
+        if (!inside.length) continue;
+        // Extremwert im Feld: grösster bzw. kleinster Wert, der über beide Feldenden hinausgeht (echter Buckel)
+        const ends = pn.pts.filter((q) => Math.abs(q.s - keys[k]) < 1e-9 || Math.abs(q.s - keys[k + 1]) < 1e-9).map((q) => q.v);
+        const hi = inside.reduce((m, q) => (q.v > m.v ? q : m));
+        const lo = inside.reduce((m, q) => (q.v < m.v ? q : m));
+        const tol = 0.02 * vmax;
+        if (!small(hi.v) && hi.v > Math.max(...ends) + tol) found.push(hi);
+        if (!small(lo.v) && lo.v < Math.min(...ends) - tol) found.push(lo);
+      }
+      // freie Enden (Kragarm oben und unten) bei der Biegelinie
+      if (pn.key === 'w') for (const q of [pn.pts[0], pn.pts[pn.pts.length - 1]]) if (!small(q.v) && !found.includes(q)) found.push(q);
+      for (const q of found) cand.push({ q, dy: 4 });
+    }
+    cand.sort((a, b) => Math.abs(b.q.v) - Math.abs(a.q.v));
+    for (const { q, dy } of cand) over += label(Xv(q.v), Y(q.s) + dy, q.v, pn.color, pn.cls);
+  });
+  const aria = nodes ? L('Querkraft und Moment je m Wand, Biegelinie eines senkrechten Trägers', 'Shear and moment per m of wall, deflection of one vertical beam') : L('Querkraft und Moment je m Wand', 'Shear and moment per m of wall');
+  return `${svgOpen('sk-beamfig sk-hatched', W, total, aria)}${P.svg()}${s}${over}</svg>`;
 }
 
 // ---------- Schalungsdruck: Ansicht von aussen ----------

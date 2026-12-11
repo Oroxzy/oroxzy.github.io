@@ -206,7 +206,70 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     add(L('Rahmenschalung', 'Panel formwork'), L('Druck gegen p_zul des Systems', 'Pressure against the system’s p_perm'), body);
   }
 
-  // 5. Anker oder Stützbock
+  // 5. Teile entlang des Lastwegs wie unter der Skizze: Schalhaut, Träger, Gurte (Trägerschalung)
+  if (r.members) {
+    const m = r.members;
+    const mm = model.members;
+    // Schalhaut
+    {
+      const s = m.sheet;
+      let body = '';
+      const cat = SHEETS[mm.sheet.type];
+      const fvTxt = mm.sheet.fv > 0 ? `${f(mm.sheet.fv)} N/mm²` : '–';
+      body += given(L(`Schalhaut ${cat ? `${nm(cat.name)}: ` : ''}t = ${f(mm.sheet.t, 0)} mm, f_m,d = ${f(mm.sheet.fm)} N/mm², f_v,d = ${fvTxt}, E = ${f(mm.sheet.E, 0)} N/mm²; Spannweite = Trägerabstand l = ${f(s.l)} m`, `Sheathing ${cat ? `${nm(cat.name)}: ` : ''}t = ${f(mm.sheet.t, 0)} mm, f_m,d = ${f(mm.sheet.fm)} N/mm², f_v,d = ${fvTxt}, E = ${f(mm.sheet.E, 0)} N/mm²; span = beam spacing l = ${f(s.l)} m`));
+      if (cat && cat.fmk) {
+        // Bemessungswerte aus den charakteristischen Werten der Unterlage
+        body += eq(`f_{m,d} = \\dfrac{k_{mod} \\cdot f_{m,k}}{\\gamma_M} = \\dfrac{${f(SHEET_KMOD, 1)} \\cdot ${f(cat.fmk, 1)}}{${f(SHEET_GAMMA_M, 1)}} = ${f(cat.fm)}${u('N/mm^2')}${cat.fvk ? `,\\qquad f_{v,d} = \\dfrac{${f(SHEET_KMOD, 1)} \\cdot ${f(cat.fvk, 1)}}{${f(SHEET_GAMMA_M, 1)}} = ${f(cat.fv)}${u('N/mm^2')}` : ''}`);
+        if (cat.EI) body += eq(`E = \\dfrac{EI}{t^3/12} = \\dfrac{${f(cat.EI, 1)}}{${f(cat.t / 1000, 3)}^3/12} = ${f(cat.E, 0)}${u('N/mm^2')}`);
+      }
+      body += eq(`q_d = \\gamma_F \\cdot \\sigma_{\\max} = ${f(m.gammaF)} \\cdot ${f(m.sigma)} = ${f(s.qd)}${u('kN/m^2')}`);
+      body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = \\dfrac{${f(s.qd)} \\cdot ${f(s.l)}^2}{8} = ${f(s.M, 3)}${u('kNm/m')},\\qquad \\sigma_m = \\dfrac{M_d}{W} = \\dfrac{${f(s.M, 3)}}{${f(s.W * 1e6, 2)} \\cdot 10^{-6}} = ${f(s.sigmaM)}${u('N/mm^2')}`);
+      body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(s.V, 3)}${u('kN/m')},\\qquad \\tau = 1.5 \\cdot \\dfrac{V_d}{A} = 1.5 \\cdot \\dfrac{${f(s.V, 3)}}{${f(s.A, 3)}} = ${f(s.tau, 3)}${u('N/mm^2')}`);
+      body += eq(`w = \\dfrac{5 \\cdot \\sigma_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(m.sigma)} \\cdot ${f(s.l)}^4}{384 \\cdot ${f(s.EI, 3)}} = ${f(s.w * 1000)}${u('mm')}`);
+      body += proofLine({ label: L('Biegung', 'Bending'), num: s.sigmaM, den: mm.sheet.fm, numName: '\\sigma_m', denName: 'f_{m,d}', digits: 2 });
+      if (s.etaV !== null) body += proofLine({ label: L('Schub', 'Shear'), num: s.tau, den: mm.sheet.fv, numName: '\\tau', denName: 'f_{v,d}', digits: 3 });
+      else body += note(L('Schub: Die freie Unterlage des Herstellers nennt keine Schubfestigkeit – hier nicht nachgewiesen (bei Bedarf eigene Werte eingeben).', 'Shear: the manufacturer’s free document gives no shear strength – not checked here (enter own values if needed).'));
+      if (cat && cat.fmk) body += note(L(`k_mod = ${f(SHEET_KMOD, 1)} und γ_M = ${f(SHEET_GAMMA_M, 1)} wie in den zulässigen Werten von Doka (Formwork sheets, S. 6); Decklage quer zu den Trägern (Werte parallel zur Faser).`, `k_mod = ${f(SHEET_KMOD, 1)} and γ_M = ${f(SHEET_GAMMA_M, 1)} as in Doka’s permissible values (Formwork sheets, p. 6); face layer across the beams (values parallel to the grain).`));
+      body += note(L('Streifen 1 m breit. Biegung als Einfeldträger, Schub als Zweifeldträger (1.25·q·l/2), Durchbiegung mit dem charakteristischen Druck.', 'Strip 1 m wide. Bending as single span, shear as two-span beam (1.25·q·l/2), deflection with the characteristic pressure.'));
+      add(L('Nachweis Schalhaut', 'Check sheathing'), L('Biegung, Schub, Durchbiegung', 'Bending, shear, deflection'), body);
+    }
+    // Träger
+    {
+      const b = m.beam;
+      let body = '';
+      const typeText = b.cat ? `${b.cat.name} (${L('zul', 'perm.')} M = ${f(b.cat.Mzul, 1)} kNm, ${L('zul', 'perm.')} Q = ${f(b.cat.Qzul, 1)} kN; ${L('Bemessungswerte', 'design values')} × ${f(DESIGN_FACTOR, 1)})` : mm.beam.type === 'timber' ? L(`Kantholz ${f(mm.beam.b, 0)}/${f(mm.beam.h, 0)} mm`, `Timber ${f(mm.beam.b, 0)}/${f(mm.beam.h, 0)} mm`) : L('Träger mit eigenen Werten', 'Beam with own values');
+      body += given(`${typeText}: M_Rd = ${f(b.MRd)} kNm, V_Rd = ${f(b.VRd)} kN, EI = ${f(b.EI, 1)} kNm²; ${L('Abstand', 'spacing')} a = ${f(b.a)} m`);
+      if (b.ok) {
+        body += eq(`q_k(y) = \\sigma(y) \\cdot a,\\qquad q_{k,\\max} = ${f(m.sigma)} \\cdot ${f(b.a)} = ${f(m.sigma * b.a)}${u('kN/m')}`);
+        body += eq(`M_k = ${f(b.Mk, 3)}${u('kNm')}\\quad (y = ${f(b.MkAt.s)}${u('m')}),\\qquad V_k = ${f(b.Vk, 3)}${u('kN')}\\quad (y = ${f(b.VAt)}${u('m')})`);
+        body += eq(`M_d = ${f(m.gammaF)} \\cdot ${f(b.Mk, 3)} = ${f(b.Md, 3)}${u('kNm')},\\qquad V_d = ${f(m.gammaF)} \\cdot ${f(b.Vk, 3)} = ${f(b.Vd, 3)}${u('kN')}`);
+        body += eq(`w_{\\max} = ${f(b.w * 1000)}${u('mm')}\\quad (y = ${f(b.wAt)}${u('m')})`);
+        body += proofLine({ label: L('Biegung', 'Bending'), num: b.Md, den: b.MRd, numName: 'M_d', denName: 'M_{Rd}', digits: 2 });
+        body += proofLine({ label: L('Querkraft', 'Shear'), num: b.Vd, den: b.VRd, numName: 'V_d', denName: 'V_{Rd}', digits: 2 });
+        body += note(L('Durchlaufträger über die Gurte mit dem Druckbild als Last (Kragarme oben und unten eingeschlossen); grösste Werte aus der Stabrechnung.', 'Continuous beam over the walers with the pressure diagram as load (cantilevers at top and bottom included); largest values from the beam analysis.'));
+      }
+      add(L('Nachweis Träger', 'Check beam'), L('Durchlaufträger über die Gurte', 'Continuous beam over the walers'), body);
+    }
+    // Gurt
+    {
+      const w = m.waler;
+      let body = '';
+      const spanName = r.ties ? L('Ankerabstand', 'tie spacing') : L('Abstand der Stützböcke', 'brace spacing');
+      body += given(`${w.n} × ${w.profile}: I = ${f(w.I, 0)} cm⁴, W = ${f(w.W, 1)} cm³, S = ${f(w.S, 1)} cm³, t = ${f(w.t, 1)} mm; f_y,d = ${f(mm.waler.fyk, 0)}/${f(mm.waler.gammaM, 2)} = ${f(w.fyd, 1)} N/mm²; ${spanName} l = ${f(w.l)} m`);
+      body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
+      body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
+      body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
+      body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
+      body += eq(`w = \\dfrac{5 \\cdot R_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(w.qk)} \\cdot ${f(w.l)}^4}{384 \\cdot ${f(w.EI, 1)}} = ${f(w.w * 1000)}${u('mm')}`);
+      body += proofLine({ label: L('Biegung', 'Bending'), num: w.sigma, den: w.fyd, numName: '\\sigma', denName: 'f_{y,d}', digits: 1 });
+      body += proofLine({ label: L('Schub', 'Shear'), num: w.tau, den: w.tauRd, numName: '\\tau', denName: 'f_{y,d}/\\sqrt{3}', digits: 1 });
+      body += proofLine({ label: L('Vergleichsspannung', 'Equivalent stress'), num: w.sigmaV, den: w.fyd, numName: '\\sigma_v', denName: 'f_{y,d}', digits: 1 });
+      body += note(L('Gurtkraft als gleichmässige Last (Träger dicht nebeneinander). Biegung als Einfeldträger, Schub als Zweifeldträger.', 'Waler force as a uniform load (beams closely spaced). Bending as single span, shear as two-span beam.'));
+      add(L('Nachweis Gurt', 'Check waler'), L('Biegung, Schub, Durchbiegung', 'Bending, shear, deflection'), body);
+    }
+  }
+
+  // 6. Anker oder Stützbock
   if (r.ties) {
     const tie = r.ties;
     const sys = model.system.tie;
@@ -312,72 +375,17 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     add(L('Stellen der Stützböcke', 'Positions of the brace frames'), L('Anzahl, Abstand, Randabstand', 'Number, spacing, edge distance'), spreadBody(r.braceRow, 'e', 1, L('Stützböcke', 'brace frames')));
   }
 
-  // 6. Bauteilnachweise
+  // 7. Ebenheit (letzte Zeile der Schalungsteile)
   if (r.members) {
     const m = r.members;
     const mm = model.members;
-    // Schalhaut
-    {
-      const s = m.sheet;
-      let body = '';
-      const cat = SHEETS[mm.sheet.type];
-      const fvTxt = mm.sheet.fv > 0 ? `${f(mm.sheet.fv)} N/mm²` : '–';
-      body += given(L(`Schalhaut ${cat ? `${nm(cat.name)}: ` : ''}t = ${f(mm.sheet.t, 0)} mm, f_m,d = ${f(mm.sheet.fm)} N/mm², f_v,d = ${fvTxt}, E = ${f(mm.sheet.E, 0)} N/mm²; Spannweite = Trägerabstand l = ${f(s.l)} m`, `Sheathing ${cat ? `${nm(cat.name)}: ` : ''}t = ${f(mm.sheet.t, 0)} mm, f_m,d = ${f(mm.sheet.fm)} N/mm², f_v,d = ${fvTxt}, E = ${f(mm.sheet.E, 0)} N/mm²; span = beam spacing l = ${f(s.l)} m`));
-      if (cat && cat.fmk) {
-        // Bemessungswerte aus den charakteristischen Werten der Unterlage
-        body += eq(`f_{m,d} = \\dfrac{k_{mod} \\cdot f_{m,k}}{\\gamma_M} = \\dfrac{${f(SHEET_KMOD, 1)} \\cdot ${f(cat.fmk, 1)}}{${f(SHEET_GAMMA_M, 1)}} = ${f(cat.fm)}${u('N/mm^2')}${cat.fvk ? `,\\qquad f_{v,d} = \\dfrac{${f(SHEET_KMOD, 1)} \\cdot ${f(cat.fvk, 1)}}{${f(SHEET_GAMMA_M, 1)}} = ${f(cat.fv)}${u('N/mm^2')}` : ''}`);
-        if (cat.EI) body += eq(`E = \\dfrac{EI}{t^3/12} = \\dfrac{${f(cat.EI, 1)}}{${f(cat.t / 1000, 3)}^3/12} = ${f(cat.E, 0)}${u('N/mm^2')}`);
-      }
-      body += eq(`q_d = \\gamma_F \\cdot \\sigma_{\\max} = ${f(m.gammaF)} \\cdot ${f(m.sigma)} = ${f(s.qd)}${u('kN/m^2')}`);
-      body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = \\dfrac{${f(s.qd)} \\cdot ${f(s.l)}^2}{8} = ${f(s.M, 3)}${u('kNm/m')},\\qquad \\sigma_m = \\dfrac{M_d}{W} = \\dfrac{${f(s.M, 3)}}{${f(s.W * 1e6, 2)} \\cdot 10^{-6}} = ${f(s.sigmaM)}${u('N/mm^2')}`);
-      body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(s.V, 3)}${u('kN/m')},\\qquad \\tau = 1.5 \\cdot \\dfrac{V_d}{A} = 1.5 \\cdot \\dfrac{${f(s.V, 3)}}{${f(s.A, 3)}} = ${f(s.tau, 3)}${u('N/mm^2')}`);
-      body += eq(`w = \\dfrac{5 \\cdot \\sigma_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(m.sigma)} \\cdot ${f(s.l)}^4}{384 \\cdot ${f(s.EI, 3)}} = ${f(s.w * 1000)}${u('mm')}`);
-      body += proofLine({ label: L('Biegung', 'Bending'), num: s.sigmaM, den: mm.sheet.fm, numName: '\\sigma_m', denName: 'f_{m,d}', digits: 2 });
-      if (s.etaV !== null) body += proofLine({ label: L('Schub', 'Shear'), num: s.tau, den: mm.sheet.fv, numName: '\\tau', denName: 'f_{v,d}', digits: 3 });
-      else body += note(L('Schub: Die freie Unterlage des Herstellers nennt keine Schubfestigkeit – hier nicht nachgewiesen (bei Bedarf eigene Werte eingeben).', 'Shear: the manufacturer’s free document gives no shear strength – not checked here (enter own values if needed).'));
-      if (cat && cat.fmk) body += note(L(`k_mod = ${f(SHEET_KMOD, 1)} und γ_M = ${f(SHEET_GAMMA_M, 1)} wie in den zulässigen Werten von Doka (Formwork sheets, S. 6); Decklage quer zu den Trägern (Werte parallel zur Faser).`, `k_mod = ${f(SHEET_KMOD, 1)} and γ_M = ${f(SHEET_GAMMA_M, 1)} as in Doka’s permissible values (Formwork sheets, p. 6); face layer across the beams (values parallel to the grain).`));
-      body += note(L('Streifen 1 m breit. Biegung als Einfeldträger, Schub als Zweifeldträger (1.25·q·l/2), Durchbiegung mit dem charakteristischen Druck.', 'Strip 1 m wide. Bending as single span, shear as two-span beam (1.25·q·l/2), deflection with the characteristic pressure.'));
-      add(L('Nachweis Schalhaut', 'Check sheathing'), L('Biegung, Schub, Durchbiegung', 'Bending, shear, deflection'), body);
-    }
-    // Träger
-    {
-      const b = m.beam;
-      let body = '';
-      const typeText = b.cat ? `${b.cat.name} (${L('zul', 'perm.')} M = ${f(b.cat.Mzul, 1)} kNm, ${L('zul', 'perm.')} Q = ${f(b.cat.Qzul, 1)} kN; ${L('Bemessungswerte', 'design values')} × ${f(DESIGN_FACTOR, 1)})` : mm.beam.type === 'timber' ? L(`Kantholz ${f(mm.beam.b, 0)}/${f(mm.beam.h, 0)} mm`, `Timber ${f(mm.beam.b, 0)}/${f(mm.beam.h, 0)} mm`) : L('Träger mit eigenen Werten', 'Beam with own values');
-      body += given(`${typeText}: M_Rd = ${f(b.MRd)} kNm, V_Rd = ${f(b.VRd)} kN, EI = ${f(b.EI, 1)} kNm²; ${L('Abstand', 'spacing')} a = ${f(b.a)} m`);
-      if (b.ok) {
-        body += eq(`q_k(y) = \\sigma(y) \\cdot a,\\qquad q_{k,\\max} = ${f(m.sigma)} \\cdot ${f(b.a)} = ${f(m.sigma * b.a)}${u('kN/m')}`);
-        body += eq(`M_k = ${f(b.Mk, 3)}${u('kNm')}\\quad (y = ${f(b.MkAt.s)}${u('m')}),\\qquad V_k = ${f(b.Vk, 3)}${u('kN')}\\quad (y = ${f(b.VAt)}${u('m')})`);
-        body += eq(`M_d = ${f(m.gammaF)} \\cdot ${f(b.Mk, 3)} = ${f(b.Md, 3)}${u('kNm')},\\qquad V_d = ${f(m.gammaF)} \\cdot ${f(b.Vk, 3)} = ${f(b.Vd, 3)}${u('kN')}`);
-        body += eq(`w_{\\max} = ${f(b.w * 1000)}${u('mm')}\\quad (y = ${f(b.wAt)}${u('m')})`);
-        body += proofLine({ label: L('Biegung', 'Bending'), num: b.Md, den: b.MRd, numName: 'M_d', denName: 'M_{Rd}', digits: 2 });
-        body += proofLine({ label: L('Querkraft', 'Shear'), num: b.Vd, den: b.VRd, numName: 'V_d', denName: 'V_{Rd}', digits: 2 });
-        body += note(L('Durchlaufträger über die Gurte mit dem Druckbild als Last (Kragarme oben und unten eingeschlossen); grösste Werte aus der Stabrechnung.', 'Continuous beam over the walers with the pressure diagram as load (cantilevers at top and bottom included); largest values from the beam analysis.'));
-      }
-      add(L('Nachweis Träger', 'Check beam'), L('Durchlaufträger über die Gurte', 'Continuous beam over the walers'), body);
-    }
-    // Gurt
-    {
-      const w = m.waler;
-      let body = '';
-      const spanName = r.ties ? L('Ankerabstand', 'tie spacing') : L('Abstand der Stützböcke', 'brace spacing');
-      body += given(`${w.n} × ${w.profile}: I = ${f(w.I, 0)} cm⁴, W = ${f(w.W, 1)} cm³, S = ${f(w.S, 1)} cm³, t = ${f(w.t, 1)} mm; f_y,d = ${f(mm.waler.fyk, 0)}/${f(mm.waler.gammaM, 2)} = ${f(w.fyd, 1)} N/mm²; ${spanName} l = ${f(w.l)} m`);
-      body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
-      body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
-      body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
-      body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
-      body += eq(`w = \\dfrac{5 \\cdot R_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(w.qk)} \\cdot ${f(w.l)}^4}{384 \\cdot ${f(w.EI, 1)}} = ${f(w.w * 1000)}${u('mm')}`);
-      body += proofLine({ label: L('Biegung', 'Bending'), num: w.sigma, den: w.fyd, numName: '\\sigma', denName: 'f_{y,d}', digits: 1 });
-      body += proofLine({ label: L('Schub', 'Shear'), num: w.tau, den: w.tauRd, numName: '\\tau', denName: 'f_{y,d}/\\sqrt{3}', digits: 1 });
-      body += proofLine({ label: L('Vergleichsspannung', 'Equivalent stress'), num: w.sigmaV, den: w.fyd, numName: '\\sigma_v', denName: 'f_{y,d}', digits: 1 });
-      body += note(L('Gurtkraft als gleichmässige Last (Träger dicht nebeneinander). Biegung als Einfeldträger, Schub als Zweifeldträger.', 'Waler force as a uniform load (beams closely spaced). Bending as single span, shear as two-span beam.'));
-      add(L('Nachweis Gurt', 'Check waler'), L('Biegung, Schub, Durchbiegung', 'Bending, shear, deflection'), body);
-    }
     // Ebenheit
     {
       const fl = m.flatness;
       let body = '';
-      body += eq(`\\Sigma w = ${f(m.sheet.w * 1000)} + ${f((m.beam.w || 0) * 1000)} + ${f(m.waler.w * 1000)} = ${f(fl.wSum * 1000)}${u('mm')}`);
+      const wt = (de, en) => `w_{\\text{${L(de, en)}}}`;
+      body += eq(`\\Sigma w = ${wt('Schalhaut', 'sheathing')} + ${wt('Träger', 'beam')} + ${wt('Gurt', 'waler')} = ${f(m.sheet.w * 1000)} + ${f((m.beam.w || 0) * 1000)} + ${f(m.waler.w * 1000)} = ${f(fl.wSum * 1000)}${u('mm')}`);
+      body += note(L('Jedes Teil biegt sich zwischen seinen Auflagern durch: die Schalhaut waagrecht zwischen den Trägern, der Träger senkrecht zwischen den Gurten (Biegelinie unter dem Schnitt), der Gurt waagrecht zwischen den Ankern bzw. Stützböcken. Die grössten Werte liegen nicht an derselben Stelle; die Summe liegt auf der sicheren Seite.', 'Each part deflects between its supports: the sheathing horizontally between the beams, the beam vertically between the walers (deflection line below the section), the waler horizontally between the ties or brace frames. The maxima do not occur at the same point; the sum is on the safe side.'));
       body += proofLine({ label: L('Ebenheit', 'Flatness'), num: fl.wSum * 1000, den: mm.wLimit, numName: '\\Sigma w', denName: 's_{zul}', digits: 2 });
       body += note(L('Zulässiges Stichmass s_zul nach der verlangten Ebenheit wählen (DIN 18202).', 'Choose the permissible deviation s_perm from the required flatness (DIN 18202).'));
       add(L('Nachweis Ebenheit', 'Check flatness'), L('Summe der Durchbiegungen', 'Sum of deflections'), body);

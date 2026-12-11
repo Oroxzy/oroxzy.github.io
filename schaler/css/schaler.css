@@ -83,7 +83,8 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
    lässt auf Touch nur senkrecht schieben, darum hier auch waagrecht) */
 @container app (max-width: 640px) {
   .sch-fig { overflow-x: auto; touch-action: pan-x pan-y; overscroll-behavior-x: contain; }
-  .sch-fig svg.sk-section { min-width: 720px; }
+  .sch-fig svg.sk-section { min-width: 560px; }
+  .sch-fig svg.sk-beamfig { min-width: 520px; }
   .sch-fig svg.sk-front, .sch-fig svg.sk-members { min-width: 520px; }
 }
 @media print {
@@ -105,6 +106,12 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
   html[data-theme="dark"] .sk .sk-shear-hatch { stroke: #2dd4bf; }
   html[data-theme="dark"] .sk .sk-hatch-shear { stroke: #2dd4bf; }
   html[data-theme="dark"] .sk .sk-shear-text { fill: #5eead4; }
+  html[data-theme="dark"] .sk .sk-moment-hatch { stroke: #fb923c; }
+  html[data-theme="dark"] .sk .sk-hatch-moment { stroke: #fb923c; }
+  html[data-theme="dark"] .sk .sk-moment-text { fill: #fdba74; }
+  html[data-theme="dark"] .sk .sk-defl-line { stroke: #a78bfa; }
+  html[data-theme="dark"] .sk .sk-defl-text { fill: #c4b5fd; }
+  html[data-theme="dark"] .sk .sk-node { fill: #cbd5e1; }
   html[data-theme="dark"] .sk .sk-tie-hidden { stroke: #f87171; }
   html[data-theme="dark"] .sk .sk-rock { fill: #3a3326; stroke: #b8a47e; }
   html[data-theme="dark"] .sk .sk-old { fill: #323a46; }
