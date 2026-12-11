@@ -16,6 +16,7 @@ import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './
 import { pressureSolution, buoyancySolution } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
+import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN, WIDE_KEY, SPLIT_KEY } from './wide.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const fmt = (v) => (Number.isFinite(v) ? Number(v.toPrecision(6)) : String(v));
@@ -939,6 +940,54 @@ export function coreGroups() {
     check(computeFormwork(sb).brace.anchorF === 180, 'Stützbock: 3 × IG 15 eingeklebt = 180 kN');
   }));
 
+  groups.push(group('Breitbild (wie StatiCulator Web)', (check) => {
+    const near = (a, b) => Number.isFinite(a) && Math.abs(a - b) < 1e-9;
+    const same = (x, y) => JSON.stringify(x) === JSON.stringify(y);
+    check(WIDE_KEY === 'schaler-wide' && SPLIT_KEY === 'schaler-wide-split', 'Eigene Schlüssel im Speicher (gleich wie im Skript im Kopf von index.html)');
+  check(SPLIT_MIN === 0.25 && SPLIT_MAX === 0.75 && SPLIT_DEFAULT === 0.5, 'Grenzen 25 % und 75 %, Standard halb und halb (gleich wie im Skript im Kopf von index.html)');
+  check([null, undefined, '', 'abc', true, NaN, Infinity, 0, 0.2499, 0.7501, 1, -0.5].every((v) => splitValue(v) === null),
+    'Ungültige gespeicherte Anteile (leer, Text, ausserhalb 25–75 %) gelten als Standard');
+  check(splitValue('0.25') === 0.25 && splitValue(0.75) === 0.75 && splitValue('0.412') === 0.412, 'Gültige Anteile, auch als Text aus dem Speicher, bleiben genau');
+  check(clampSplit(0.1) === SPLIT_MIN && clampSplit(0.9) === SPLIT_MAX && clampSplit(0.4) === 0.4 && clampSplit(-Infinity) === SPLIT_MIN,
+    'Begrenzen auf 25–75 %');
+  const shares = splitShares(0.4);
+  check(shares && shares.sketch === '40.0fr' && shares.results === '60.0fr' && splitShares('x') === null && splitShares(0.8) === null,
+    'Spaltenanteile 40.0fr / 60.0fr (Summe über 1fr), ungültig: keine');
+  // Raster 1000 CSS-px ab x = 500: Griff mittig unter dem Zeiger, Platz für die Spalten 1000 − 20 − 2·6
+  check(SPLIT_GRIP === 20 && SPLIT_GAP === 6, 'Griff 20 px, Abstände je 6 px (wie StatiCulator und css/schaler.css)');
+  check(splitRatioAt(500 + 16 + 484, { left: 500, width: 1000, cssWidth: 1000 }) === 0.5, 'Griffmitte 16 px nach dem Ende der Skizze, Platz 968 px: halb und halb');
+  const avail = 1000 - SPLIT_GRIP - 2 * SPLIT_GAP;
+  const at = (r, zoom = 1) => 500 + (SPLIT_GRIP / 2 + SPLIT_GAP + r * avail) * zoom;
+  check(near(splitRatioAt(at(0.5), { left: 500, width: 1000, cssWidth: 1000 }), 0.5)
+    && near(splitRatioAt(at(0.62), { left: 500, width: 1000, cssWidth: 1000 }), 0.62),
+    'Zeiger auf dem Griff: Anteil 50 % bzw. 62 %');
+  check(near(splitRatioAt(at(0.4, 1.2), { left: 500, width: 1200, cssWidth: 1000 }), 0.4), 'Mit Schrift-Zoom 120 %: Anteil aus CSS-Pixeln (40 %)');
+  check(splitRatioAt(0, { left: 500, width: 1000, cssWidth: 1000 }) === SPLIT_MIN && splitRatioAt(5000, { left: 500, width: 1000, cssWidth: 1000 }) === SPLIT_MAX,
+    'Zeiger weit links oder rechts: 25 % bzw. 75 %');
+  check(splitRatioAt(700, { left: 500, width: 0, cssWidth: 0 }) === SPLIT_DEFAULT, 'Raster ohne Breite (ausgeblendet): Standard');
+  check(stepSplit(null, 1) === 0.53 && stepSplit(null, -1) === 0.47 && stepSplit('0.6', 1) === 0.63, 'Pfeiltasten: 3 % je Schritt, ohne gespeicherten Anteil ab 50 %');
+  let r = SPLIT_DEFAULT;
+  for (let i = 0; i < 3; i++) r = stepSplit(r, 1);
+  check(r === 0.59, `Drei Schritte nach rechts: genau 0.59 (ohne Rundungsreste, ${r})`);
+  check(stepSplit(0.74, 1) === SPLIT_MAX && stepSplit(0.26, -1) === SPLIT_MIN && stepSplit(SPLIT_MAX, 1) === SPLIT_MAX, 'Pfeiltasten bleiben in 25–75 %');
+  // Spielraum (Prüfrunde: bei 1400 px bewegte der Griff die Skizze nur von 480 auf 482 px)
+  check(SKETCH_MIN === 480 && RESULTS_MIN === 400 && SPLIT_PLAY_MIN === 60, 'Mindestbreiten 480 und 400 px (wie css/schaler.css), Griff erst ab 60 px Spielraum');
+  check(splitPlay(480 + 402 + SPLIT_GRIP + 2 * SPLIT_GAP) === 2 && splitPlay(1014) === 102 && splitPlay(800) === 0 && splitPlay(NaN) === 0,
+    'Spielraum: 1400 px Fenster (Raster 914 px) 2 px – gesperrt; 1500 px (1014 px) 102 px');
+  check(shownSplit(480, 402) === 0.544 && shownSplit(582, 400) === 0.593 && shownSplit(100, 900) === SPLIT_MIN && shownSplit(0, 400) === null && shownSplit(500, undefined) === null,
+    'Anteil für aria-valuenow aus den gezeigten Spaltenbreiten (480/402: 54 %), begrenzt auf 25–75 %');
+  check(stepSplit(shownSplit(582, 400), -1) === 0.563, 'Pfeiltaste vom gezeigten Anteil aus: steht die Skizze an der Grenze (59 %), wirkt schon der erste Schritt zurück');
+  // Grenzen für Griff und Tasten aus den Mindestbreiten (Prüfrunde 2: Ende und Pfeiltasten liefen ins Leere)
+  const b1014 = splitBounds(1014);
+  check(b1014.min === 0.489 && b1014.max === 0.593, `Raster 1014 px: Griff zwischen 48.9 und 59.3 % (${b1014.min}–${b1014.max}), wie die Mindestbreiten 480 und 400 px`);
+  const b2000 = splitBounds(2000);
+  check(b2000.min === SPLIT_MIN && b2000.max === SPLIT_MAX, `Breites Raster (2000 px): die festen Grenzen 25–75 % (${b2000.min}–${b2000.max})`);
+  const b800 = splitBounds(800);
+  check(b800.min === b800.max && b800.min === 0.552, `Zu schmal für beide Mindestbreiten (800 px): beide Grenzen in der Mitte (${b800.min})`);
+  check(same(splitBounds(0), { min: SPLIT_MIN, max: SPLIT_MAX }) && same(splitBounds(NaN), { min: SPLIT_MIN, max: SPLIT_MAX }), 'Raster ohne Breite: feste Grenzen');
+  check(clampToBounds(0.3, b1014) === 0.489 && clampToBounds(0.7, b1014) === 0.593 && clampToBounds(0.55, b1014) === 0.55, 'Pfeiltasten und Ende bleiben in den Grenzen des Rasters');
+  }));
+
   groups.push(group('Auftrieb', (check, eqv) => {
     eqv(itemVolume({ kind: 'pipe', D: 0.2, l: 2, n: 3 }).V, ((Math.PI * 0.04) / 4) * 6, 'Rohr: V = π·D²/4·l·n');
     eqv(itemVolume({ kind: 'rect', b: 0.5, h: 0.4, l: 2, n: 1 }).V, 0.4, 'Rechteck: V = b·h·l');
@@ -993,8 +1042,14 @@ export function coreGroups() {
           check(/class="dim-text"/.test(front), `${ex.id} (${lang}): Ansicht vermasst`);
           {
             const sec = pressureFigure(m, all.fw);
-            check(!/sk-shear-hatch/.test(sec) && (sec.match(/class="sk-break"/g) || []).length === (m.system.kind === 'back' ? 1 : 2), `${ex.id} (${lang}): Schnitt ohne Querkraft (steht darunter), Platte mit Bruchlinien (rückverankert: links Fels)`);
+            check(!/sk-shear-hatch/.test(sec) && (sec.match(/class="sk-break"/g) || []).length === (m.system.kind === 'back' ? 1 : 2), `${ex.id} (${lang}): Schnitt ohne Querkraft (steht daneben), Platte mit Bruchlinien (rückverankert: links Fels)`);
             const bf = beamFigure(m, all.fw);
+            // daneben im gleichen Höhenmassstab: gleiche Bildhöhe, Lagerlinien auf denselben Höhen
+            const vbH = (svg) => Number((/viewBox="0 0 [\d.]+ ([\d.]+)"/.exec(svg) || [])[1]);
+            const levels = (svg, cls) => [...svg.matchAll(new RegExp(`<line class="${cls}" x1="[\\d.]+" y1="([\\d.]+)"`, 'g'))].map((x) => Number(x[1]));
+            const lv = levels(bf, 'sk-level');
+            const ls = levels(sec, 'sk-level');
+            check(vbH(bf) === vbH(sec) && lv.length === all.fw.reactions.length && lv.every((y) => ls.some((z) => Math.abs(z - y) < 0.06)), `${ex.id} (${lang}): Querkraft und Moment im Massstab des Schnitts, Lager auf gleicher Höhe`);
             const bm = all.fw.members && all.fw.members.beam;
             check(/sk-shear-hatch/.test(bf) && /sk-moment-hatch/.test(bf), `${ex.id} (${lang}): Trägerskizze mit Querkraft- und Momentenfläche`);
             check(/sk-defl-line/.test(bf) === Boolean(bm && bm.ok), `${ex.id} (${lang}): Biegelinie genau dann, wenn ein Träger gerechnet ist`);
@@ -1127,7 +1182,7 @@ async function uiGroup() {
     check(!doc.getElementById('solution').classList.contains('is-stale'), 'gültige Höhe: wieder aktuell');
     check(win.schaler.state.model.pressure.H === 3.2, 'Höhe im Modell übernommen');
     // Skizze: Schnitt und Ansicht, nur noch im Stil „Schraffur“ (kein Umschalter)
-    check(doc.querySelectorAll('#figure svg').length === 2 && doc.querySelector('#figure svg.sk-section') !== null && doc.querySelector('#figure svg.sk-beamfig') !== null && doc.querySelector('#figureMore svg.sk-front') !== null, 'Skizze: Schnitt und Träger (V, M, w) oben, Ansicht unter den Schalungsteilen');
+    check(doc.querySelectorAll('#figure .sch-fig-row > .sch-fig-cell > svg').length === 2 && doc.querySelector('#figure .sch-fig-cell svg.sk-section') !== null && doc.querySelector('#figure .sch-fig-cell svg.sk-beamfig') !== null && doc.querySelector('#figureMore svg.sk-front') !== null, 'Skizze: Schnitt und daneben Träger (V, M, w) in einer Reihe, Ansicht unter den Schalungsteilen');
     check(doc.querySelectorAll('#figureCard svg.sk-hatched').length >= 2 && doc.getElementById('styleSwitch') === null, 'Skizze: schraffiert, ohne Umschalter');
     // Schalungsteile unter dem Schnitt: Auswahl wirkt, Ergebnis je Teil
     const parts = doc.getElementById('parts');
@@ -1178,12 +1233,17 @@ async function uiGroup() {
     mode2.dispatchEvent(new win.Event('change', { bubbles: true }));
     check(doc.querySelector('.sch-gurts') !== null && JSON.stringify(win.schaler.state.model.system.gurts) === JSON.stringify(auto), 'zurück auf Eingabe: gelegte Höhen übernommen');
     // Schrift-Zoom: Eingabespalte rechnet die Fensterhöhe zurück (CSS zoom rechnet vh mit)
+    // vom gemerkten Zoom unabhängig: erst 100 %, danach den gemerkten Wert zurück
     const zoomBtn = (step) => doc.querySelector(`#zoomControl [data-zoom="${step}"]`);
+    const zoomKept = win.localStorage.getItem('baustatik-web-zoom');
+    zoomBtn('0').click();
     zoomBtn('-1').click();
     const zr = doc.documentElement;
     check(zr.style.getPropertyValue('--ui-zoom') === zr.style.zoom && zr.style.zoom === '0.9', 'Schrift 90 %: --ui-zoom (gemeinsamer Teil) für die Höhe der Eingabespalte');
     zoomBtn('0').click();
     check(zr.style.getPropertyValue('--ui-zoom') === '1', 'Schrift 100 %: --ui-zoom = 1');
+    if (zoomKept === null) win.localStorage.removeItem('baustatik-web-zoom');
+    else win.localStorage.setItem('baustatik-web-zoom', zoomKept);
     check(!/sch-zoom/.test([...doc.styleSheets].flatMap((sh) => { try { return [...sh.cssRules].map((r) => r.cssText); } catch { return []; } }).join(' ')), 'keine eigene Zoom-Regel mehr neben der gemeinsamen');
     // Rückgängig
     win.schaler.state.last = null;
@@ -1198,6 +1258,45 @@ async function uiGroup() {
     await new Promise((r) => setTimeout(r, 50));
     check(doc.querySelector('[data-l10n="solutionTitle"]').textContent === 'Lösungsweg', 'zurück auf Deutsch');
     check(doc.querySelector('meta[name="robots"]').content.includes('noindex'), 'Seite: noindex (heimlich)');
+    // Breitbild: unter 1400 px kein Knopf; bei 1600 px drei Spalten, Griff mit Tasten; Speicher danach wie vorher
+    const keep = [WIDE_KEY, SPLIT_KEY].map((key) => [key, win.localStorage.getItem(key)]);
+    const wideButton = doc.getElementById('wideButton');
+    check(wideButton && win.getComputedStyle(wideButton).display === 'none', 'Breitbild: Knopf unter 1400 px verborgen');
+    // Rahmen breit genug auch mit gemerktem Schrift-Zoom (A+ macht die App in CSS-Pixeln schmaler) und oben,
+    // sonst steht die klebende Skizzen-Spalte nicht auf gleicher Höhe wie die Ergebnisse
+    const zoom = Number(win.getComputedStyle(doc.documentElement).getPropertyValue('--ui-zoom')) || 1;
+    frame.style.width = `${Math.ceil(1600 * Math.max(1, zoom))}px`;
+    await new Promise((r) => setTimeout(r, 100));
+    check(win.getComputedStyle(wideButton).display !== 'none', 'Breitbild: Knopf ab 1400 px sichtbar');
+    // vom gemerkten Zustand unabhängig: erst aus, dann ein und Anteil auf halb und halb
+    if (wideButton.getAttribute('aria-pressed') === 'true') wideButton.click();
+    check(wideButton.getAttribute('aria-pressed') === 'false' && !doc.documentElement.classList.contains('wide'), 'Breitbild aus: Knopf nicht gedrückt');
+    wideButton.click();
+    const split = doc.getElementById('wideSplit');
+    split.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    win.scrollTo(0, 0);
+    await new Promise((r) => setTimeout(r, 100));
+    const boxOf = (sel) => doc.querySelector(sel).getBoundingClientRect();
+    const fig = boxOf('.wide-figures');
+    const res = boxOf('.wide-results');
+    const inp = boxOf('.inputs');
+    check(doc.documentElement.classList.contains('wide') && wideButton.getAttribute('aria-pressed') === 'true' && win.localStorage.getItem(WIDE_KEY) === '1', 'Breitbild ein: Klasse, Knopf gedrückt, gemerkt');
+    check(inp.right <= fig.left && fig.right <= res.left && Math.abs(fig.top - res.top) < 2 && fig.width >= 480 && res.width >= 400, `Breitbild: Eingabe | Skizze | Ergebnis nebeneinander (${Math.round(fig.width)} und ${Math.round(res.width)} px)`);
+    check(doc.querySelector('.wide-figures > #figureCard') !== null && doc.querySelector('.wide-results > #resultCard') !== null && doc.querySelector('.wide-results > #solutionCard') !== null, 'Breitbild: Skizze links, Ergebnis und Lösungsweg rechts');
+    split.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    const grown = boxOf('.wide-figures').width;
+    check(grown > fig.width + 20 && Number(win.localStorage.getItem(SPLIT_KEY)) > 0.5, `Griff: Ende macht die Skizze breiter (${Math.round(fig.width)} → ${Math.round(grown)} px)`);
+    split.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    check(win.localStorage.getItem(SPLIT_KEY) === null && Math.abs(boxOf('.wide-figures').width - fig.width) < 2, 'Griff: Pos1 setzt zurück auf halb und halb');
+    wideButton.click();
+    await new Promise((r) => setTimeout(r, 100));
+    check(!doc.documentElement.classList.contains('wide') && boxOf('#resultCard').top > boxOf('#figureCard').bottom - 1, 'Breitbild aus: wieder untereinander');
+    for (const [key, value] of keep) {
+      if (value === null) win.localStorage.removeItem(key);
+      else win.localStorage.setItem(key, value);
+    }
     frame.remove();
   });
 }

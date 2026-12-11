@@ -231,13 +231,10 @@ const topBar = (shp) => shp.bars.reduce((a, b) => (Math.max(b[1], b[3]) > Math.m
 // Drei Felder auf gleicher Höhe wie im Lehrbuch: links der Schnitt (Beton, Schalhaut, Träger, Gurte, Anker bzw.
 // Stützbock direkt an der Schalung, Bodenplatte mit Bruchlinien), in der Mitte das Druckbild am Träger mit Lagern
 // und Lagerkräften, rechts die Querkraftfläche V. Punktierte Höhenlinien verbinden Spiegel und Gurte.
-export function pressureFigure(model, r) {
-  const P = patterns('sks');
+// Höhenmassstab des Schnitts: Querkraft und Moment daneben (beamFigure) nehmen denselben, damit die Lager auf
+// einer Höhe liegen
+export function sectionFrame(model, r) {
   const single = model.system.kind === 'single';
-  const back = model.system.kind === 'back' && r.back ? r.back : null; // rückverankert in Fels oder Bestand
-  const liquid = model.pressure.method === 'liquid';
-  const plan = model.pressure.plan;
-  const column = plan.kind === 'column';
   const br = single ? r.brace : null;
   const Hpx = 360;
   // Bock aus dem Katalog mit Systemmassen (X, a ab Betonfläche): zwei Masslinien unter der Bodenplatte; mit Umriss
@@ -254,6 +251,17 @@ export function pressureFigure(model, r) {
   const SLAB = Math.max(26, embed ? Math.ceil(embed.len * Math.sin((br.anchor.phi * Math.PI) / 180) * scaleY + 10) : 26);
   const bottom = SLAB + 44 + (geoF ? 34 : 0);
   const total = r.top * scaleY + top + bottom;
+  return { br, geoF, shp, scaleY, top, embed, SLAB, total };
+}
+
+export function pressureFigure(model, r) {
+  const P = patterns('sks');
+  const single = model.system.kind === 'single';
+  const back = model.system.kind === 'back' && r.back ? r.back : null; // rückverankert in Fels oder Bestand
+  const liquid = model.pressure.method === 'liquid';
+  const plan = model.pressure.plan;
+  const column = plan.kind === 'column';
+  const { br, geoF, shp, scaleY, top, embed, SLAB, total } = sectionFrame(model, r);
   const Y = (y) => top + (r.top - y) * scaleY;
   const surface = liquid ? r.pressure.level : r.H;
   const yS = Y(surface);
@@ -537,28 +545,25 @@ export function beamFigure(model, r) {
   const P = patterns('skb');
   const bs = r.members && r.members.beam && r.members.beam.ok ? r.members.beam : null;
   const nodes = bs && bs.solution ? bs.solution.nodes : null;
-  const Hpx = 300;
-  const scaleY = Hpx / r.top;
-  const top = 50;
-  const total = top + Hpx + 26;
+  // gleicher Höhenmassstab wie der Schnitt: neben ihm liegen die Lager auf einer Höhe
+  const { scaleY, top, total } = sectionFrame(model, r);
   const Y = (y) => top + (r.top - y) * scaleY;
   const yT = Y(r.top);
   const y0 = Y(0);
-  const HALF = 56;
-  const GAP = 92; // Platz zwischen zwei Flächen für die Zahlen rechts der einen und links der nächsten
+  const HALF = 48;
+  const GAP = 80; // Platz zwischen zwei Flächen für die Zahlen rechts der einen und links der nächsten
   const PITCH = 2 * HALF + GAP;
-  const xd = 30;
+  const xd = 4;
   let s = '';
   let over = '';
   const keys = [0, ...r.reactions.map((g) => g.s), r.top];
-  // Lage der Lager als Masskette links, Namen und gestrichelte Linien über alle Felder
-  for (let i = 0; i < keys.length - 1; i++) if (keys[i + 1] - keys[i] > 1e-6) s += vDim(xd, Y(keys[i + 1]), Y(keys[i]), f(keys[i + 1] - keys[i]), null);
+  // Namen der Lager und gestrichelte Linien über alle Felder (die Masskette steht im Schnitt daneben)
   const panels = [
     { key: 'V', title: L('Querkraft V, kN/m', 'Shear V, kN/m'), pts: sm.map((q) => ({ s: q.s, v: q.V })), color: C.shear, fill: P.shear(), cls: 'sk-shear' },
     { key: 'M', title: L('Moment M, kNm/m', 'Moment M, kNm/m'), pts: sm.map((q) => ({ s: q.s, v: q.M })), color: C.moment, fill: P.moment(), cls: 'sk-moment' },
   ];
   if (nodes) panels.push({ key: 'w', title: L('Biegelinie Träger w, mm', 'Deflection of a beam w, mm'), sub: `a_T = ${f(bs.a)} m, EI = ${f(bs.EI, 0)} kNm²`, pts: nodes.map((q) => ({ s: q.s, v: q.w * 1000 })), color: C.defl, fill: 'none', cls: 'sk-defl' });
-  const X0 = xd + 80;
+  const X0 = xd + 64;
   const placed = []; // belegte Schilder [x, y, b, h]
   const W = X0 + panels.length * PITCH - GAP + 52;
   for (const g of r.reactions) {

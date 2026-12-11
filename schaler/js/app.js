@@ -9,6 +9,7 @@ import { initZoom, initModeSwitch, initJumpBar, initTheme } from '../shared/ui-p
 import { initHeader } from '../shared/header.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { toast } from '../shared/flash.js';
+import { initWide, refreshWideTexts } from './wide.js';
 import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, MEDIA } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml, partsHtml } from './inputs.js';
@@ -42,6 +43,7 @@ export const UI_TEXTS = {
   openTip: ['Gespeicherte Datei öffnen (.json)', 'Open a saved file (.json)'],
   print: ['Drucken', 'Print'],
   printTip: ['Drucken oder als PDF speichern', 'Print or save as PDF'],
+  wide: ['Breitbild', 'Widescreen'],
   themeTip: ['Farbschema: automatisch, hell oder dunkel', 'Colour scheme: automatic, light or dark'],
   jumpTo: ['Springen zu', 'Jump to'],
   jumpInputs: ['Eingabe', 'Input'],
@@ -321,11 +323,11 @@ function update() {
   }
   state.fw = all.fw || null;
   const cap = (text, svg) => `<figure class="sch-fig"><figcaption>${escapeHtml(text)}</figcaption>${svg}</figure>`;
-  // Schnitt oben, darunter die Schalungsteile (#parts), dann Ansicht bzw. Grundriss und Querschnitte
+  // Schnitt oben, rechts daneben Querkraft und Moment (gleicher Höhenmassstab, schmal untereinander); darunter die
+  // Schalungsteile (#parts), dann Ansicht bzw. Grundriss und Querschnitte
   $('figure').innerHTML = all.buoy
     ? buoyancyFigure(m, all.buoy)
-    : cap(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'), pressureFigure(m, all.fw))
-      + cap(beamCaption(m, all.fw), beamFigure(m, all.fw));
+    : `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'))} · ${escapeHtml(beamCaption(m, all.fw))}</figcaption>${figRow([pressureFigure(m, all.fw), beamFigure(m, all.fw)])}</figure>`;
   $('figureMore').innerHTML = all.buoy
     ? ''
     : cap(m.pressure.plan.kind === 'column' ? L('Grundriss auf Höhe eines Gurts – Gurte als Rahmen, Anker aussen an den Ecken', 'Plan at waler level – walers as a frame, ties outside at the corners') : all.fw.panel ? L('Ansicht von aussen – Rahmenelemente und Ankerstellen', 'Elevation from outside – panels and tie positions') : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw))
@@ -340,12 +342,24 @@ function update() {
   enhanceSteps(box2, { explain });
 }
 
+// Skizzen nebeneinander mit gleicher Höhe: jede so breit, wie ihr Bild im gleichen Massstab ist (flex-grow = Breite
+// der viewBox, gleiche Höhe); unter drei Vierteln der Grösse brechen sie um und stehen untereinander
+function figRow(svgs) {
+  const cells = svgs.filter(Boolean).map((svg) => {
+    const vb = /viewBox="0 0 ([\d.]+) ([\d.]+)"/.exec(svg);
+    const w = vb ? Number(vb[1]) : 600;
+    const h = vb ? Number(vb[2]) : 400;
+    return `<div class="sch-fig-cell" style="flex: ${w} 1 0px; min-width: ${Math.round(0.75 * w)}px; max-width: ${Math.round((w * 560) / h)}px">${svg}</div>`;
+  });
+  return `<div class="sch-fig-row">${cells.join('')}</div>`;
+}
+
 // Überschrift der Skizze mit Querkraft, Moment und Biegelinie
 function beamCaption(m, fw) {
   const perM = m.pressure.plan.kind === 'column' ? L('je m Seitenbreite', 'per m of side width') : L('je m Wand', 'per m of wall');
-  if (fw.panel) return L(`Rahmenelement – Querkraft und Moment ${perM}, gelagert an den Ankerlagen`, `Panel – shear and moment ${perM}, supported at the tie levels`);
+  if (fw.panel) return L(`Rahmenelement: Querkraft und Moment ${perM}, gelagert an den Ankerlagen`, `Panel: shear and moment ${perM}, supported at the tie levels`);
   const w = fw.members && fw.members.beam.ok ? L(', Biegelinie eines Trägers', ', deflection of one beam') : '';
-  return L(`Senkrechter Träger – Querkraft und Moment ${perM}${w}`, `Vertical beam – shear and moment ${perM}${w}`);
+  return L(`senkrechter Träger: Querkraft und Moment ${perM}${w}`, `vertical beam: shear and moment ${perM}${w}`);
 }
 
 function renderAll() {
@@ -425,6 +439,7 @@ function applyLocalization() {
   applyTexts(document, UI_TEXTS);
   document.title = L('Schaler – Schalungsdruck mit Lösungsweg', 'Schaler – formwork pressure with worked solution');
   $('sources').innerHTML = sourcesHtml();
+  refreshWideTexts();
   if (state.exampleId) {
     const ex = exampleById(state.exampleId);
     if (ex && [ex.title, ex.titleEn].includes(state.model.title)) state.model.title = lang() === 'en' ? ex.titleEn : ex.title;
@@ -453,6 +468,8 @@ function start() {
   initJumpBar();
   initLangSwitch($('langControl'), { onChange: (code) => setLanguage(code, { store: false }) });
   initTheme($('themeButton'));
+  // Breitbild: Skizzen sind SVG mit viewBox und passen sich der Spalte ohne Neuzeichnen an
+  initWide({ onLayout: () => {}, toast });
 
   for (const box of inputBoxes()) {
     box.addEventListener('input', onFieldInput);
