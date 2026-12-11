@@ -61,9 +61,16 @@ export function summaryHtml(model, all) {
     const lyOwnA = t.lying && Math.abs(t.lying.a - t.a) > 1e-9;
     const aTxt = lyOwnA ? `${f(t.a)} / ${f(t.lying.a)}` : f(t.a);
     const reqTxt = lyOwnA ? `${f(t.aReq)} / ${f(t.lying.aReq)}` : f(t.lying ? Math.min(t.aReq, t.lying.aReq) : t.aReq);
-    s += chip(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Ankerabstand', 'Tie spacing'), `a = ${aTxt} m`, L(`erf. ${reqTxt} m · `, `req. ${reqTxt} m · `) + capText);
+    if (row.element) {
+      // Gurt je Element: Ankerstellen aus dem Riegel, Ankerkraft aus seiner grössten Lagerkraft je kN/m
+      const we = r.walerElement;
+      s += chip(L('Gurt je Element', 'Waler per panel'), `ℓ = ${f(we.len)} m · ${we.n} ${L('Anker', 'ties')}`, L(`Einflussbreite a = ${f(t.a, 3)} m · `, `tributary width a = ${f(t.a, 3)} m · `) + capText);
+    } else s += chip(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Ankerabstand', 'Tie spacing'), `a = ${aTxt} m`, L(`erf. ${reqTxt} m · `, `req. ${reqTxt} m · `) + capText);
     const ly = r.lyingRow;
-    s += chip(L('Ankerstellen', 'Tie positions'), `${row.n}${ly ? ` / ${ly.n}` : ''} ${r.panel ? L('je Ankerlage', 'per tie level') : L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, row.panel ? L(`in jedem Elementstoss (w = ${f(row.w)} m) und an den Enden${ly ? `; liegend ${ly.n}: zwei je Element (ℓ = ${f(ly.len)} m)` : ''}`, `at every panel joint (w = ${f(row.w)} m) and at the ends${ly ? `; lying ${ly.n}: two per panel (ℓ = ${f(ly.len)} m)` : ''}`) : row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
+    if (row.element) {
+      const last = row.last;
+      s += chip(L('Ankerstellen', 'Tie positions'), `${row.n} ${L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, L(`${row.nE} Riegel${last ? `, der letzte als Ausgleich ℓ = ${f(last.len)} m mit ${last.n} Anker${last.n > 1 ? 'n' : ''}` : ''}`, `${row.nE} walers${last ? `, the last as filler ℓ = ${f(last.len)} m with ${last.n} tie${last.n > 1 ? 's' : ''}` : ''}`));
+    } else s += chip(L('Ankerstellen', 'Tie positions'), `${row.n}${ly ? ` / ${ly.n}` : ''} ${r.panel ? L('je Ankerlage', 'per tie level') : L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, row.panel ? L(`in jedem Elementstoss (w = ${f(row.w)} m) und an den Enden${ly ? `; liegend ${ly.n}: zwei je Element (ℓ = ${f(ly.len)} m)` : ''}`, `at every panel joint (w = ${f(row.w)} m) and at the ends${ly ? `; lying ${ly.n}: two per panel (ℓ = ${f(ly.len)} m)` : ''}`) : row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
   }
   if (r.brace) {
     const b = r.brace;
@@ -112,10 +119,13 @@ export function partsResults(model, all) {
       out.beam = pill(bm[1], `${bm[0]} · ${r.beamRow.n} ${r.column ? L('je Seite', 'per side') : L('Stück', 'pcs')}`);
     }
     const wl = gov([[L('Biegung', 'bending'), m.waler.etaM], [L('Schub', 'shear'), m.waler.etaV], [L('Vergleich', 'combined'), m.waler.etaVM]]);
-    out.waler = pill(wl[1], `${wl[0]} · ℓ = ${f(m.waler.l)} m`);
+    const mw = m.waler;
+    if (mw.doka) out.waler = pill(mw.eta, `q<sub>k</sub>/q<sub>R,k</sub> · ${L('Riegel', 'waler')} ℓ = ${f(mw.len)} m · ${mw.layout}`);
+    else if (mw.element) out.waler = pill(wl[1], `${wl[0]} · ${L('Riegel', 'waler')} ℓ = ${f(mw.len)} m, ${mw.ties} ${L('Anker', 'ties')}`);
+    else out.waler = pill(wl[1], `${wl[0]} · ℓ = ${f(mw.l)} m`);
     const mmw = (v) => f((v || 0) * 1000);
     out.flat = pill(m.flatness.eta, `Σ w = ${mmw(m.flatness.wSum)} mm`)
-      + `<span class="sch-part-sub sch-wsum">${L('Schalhaut', 'sheathing')} ${mmw(m.sheet.w)} + ${L('Träger', 'beam')} ${mmw(m.beam.ok ? m.beam.w : 0)} + ${L('Gurt', 'waler')} ${mmw(m.waler.w)}</span>`;
+      + `<span class="sch-part-sub sch-wsum">${L('Schalhaut', 'sheathing')} ${mmw(m.sheet.w)} + ${L('Träger', 'beam')} ${mmw(m.beam.ok ? m.beam.w : 0)} + ${m.waler.doka ? L('Gurt ohne Wert (Doka)', 'waler no value (Doka)') : `${L('Gurt', 'waler')} ${mmw(m.waler.w)}`}</span>`;
   }
   if (r.panel) {
     const rel = r.panel.eta > 1 + 1e-9 ? '>' : '≤';

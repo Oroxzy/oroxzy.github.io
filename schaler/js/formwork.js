@@ -2,7 +2,7 @@
 // Bauteilnachweise (Schalhaut, Träger, Gurt). Rechenkern ohne DOM.
 import { maxPressure, pressureProfile, profileResultants, riseRate, isFlowing, DIN_V_MAX, DIN_H_MAX } from './pressure.js';
 import { solveBeam } from './beam.js';
-import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow, PANELS, panelStack, usesPanel, panelTieRow, lyingTieRow } from './catalog.js';
+import { TIES, beamValues, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow, PANELS, panelStack, usesPanel, panelTieRow, lyingTieRow, walerCross, isDokaWaler, dokaWalerRows, layoutTies, evenTies, walerByElement } from './catalog.js';
 
 // Ankerstäbe, Träger, Gurtprofile, Stützböcke und Dübel stehen im Herstellerkatalog (catalog.js)
 export { TIES };
@@ -175,21 +175,25 @@ export function computeFormwork(model) {
   out.length = planLength(plan);
   // Rahmenschalung mit liegender Aufstockung: deren Anker sitzen an den Stellen der liegenden Elemente
   if (out.panel && out.panel.stack.levels.some((l) => l.lying)) out.lyingRow = lyingTieRow(out.length, out.panel.lying);
+  // Gurt je Element (Riegel mit festen Ankerstellen): Anker an den Stellen der Riegel, Ankerkraft aus dem Riegel
+  if (walerByElement(model)) out.walerElement = walerElement(model.members.waler, out.length);
+  const tieIn = out.walerElement ? { ...sys.tie, spacingMode: 'given', spacing: out.walerElement.aEff } : panelTie(sys.tie, out.panel);
+  const rowOf = (a) => (out.panel ? panelTieRow(out.length, out.panel.w) : out.walerElement ? elementTieRow(out.length, out.walerElement) : spreadPoints(out.length, a));
   if (sys.kind === 'back') {
     // einhäuptig, rückverankert: Anker durch Schalung und Frischbeton in einen Dübel im Fels oder Bestand
     out.back = anchorCapacity(sys.back.base, tieBar(sys.tie));
-    out.ties = tieDesign(out.reactions, panelTie(sys.tie, out.panel), out.back.F);
+    out.ties = tieDesign(out.reactions, tieIn, out.back.F);
     if (out.ties.a < MIN_SPACING) return tooClose(out, 'system.back.base', out.ties);
-    out.tieRow = out.panel ? panelTieRow(out.length, out.panel.w) : spreadPoints(out.length, out.ties.a);
+    out.tieRow = rowOf(out.ties.a);
     out.tieCount = tieCount(out, gurts);
   } else if (sys.kind === 'double') {
     if (out.column) {
       out.ties = columnTieDesign(out.reactions, sys.tie, out.length);
       out.tieRow = { n: 2, xs: [-COLUMN_TIE_CLEAR, out.length + COLUMN_TIE_CLEAR], column: true, L: out.length };
     } else {
-      out.ties = tieDesign(out.reactions, panelTie(sys.tie, out.panel));
+      out.ties = tieDesign(out.reactions, tieIn);
       if (out.ties.a < MIN_SPACING) return tooClose(out, sys.tie.type === 'custom' ? 'system.tie.F' : 'system.tie.type', out.ties);
-      out.tieRow = out.panel ? panelTieRow(out.length, out.panel.w) : spreadPoints(out.length, out.ties.a);
+      out.tieRow = rowOf(out.ties.a);
     }
     out.tieCount = out.column ? 4 * gurts.length : tieCount(out, gurts); // Stütze: je Gurtlage zwei Anker in jeder Richtung
   } else {
@@ -217,6 +221,68 @@ export function computeFormwork(model) {
 }
 
 export const gurtName = (i) => String.fromCharCode(65 + i); // A, B, C …
+
+// Stabrechnung eines Riegels mit q = 1 kN/m über seine Anker (Kragarme an beiden Enden): Lagerkräfte je kN/m,
+// grösstes Moment, Querkraft und Durchbiegung (diese mit EI [kNm²])
+function walerUnit(len, xs, EI) {
+  if (xs.length === 1) {
+    // ein Anker in der Mitte: zwei Kragarme
+    const c = len / 2;
+    return { R: [len], M: (c * c) / 2, V: c, w: c ** 4 / (8 * EI), Mfield: 0, Msupport: (c * c) / 2 };
+  }
+  const bk = solveBeam({ length: len, supports: xs, load: [{ s: 0, q: 1 }, { s: len, q: 1 }], EI });
+  return { R: bk.reactions.map((r) => r.R), M: Math.max(bk.Mmax.value, -bk.Mmin.value), Mfield: bk.Mmax.value, Msupport: -bk.Mmin.value, V: bk.Vmax.value, w: bk.wmax.value };
+}
+
+// Gurt je Element entlang der Wand der Länge L: Riegel der Länge ℓ ab dem linken Ende, der letzte als Ausgleich
+// kürzer. Doka: Riegel nach der Zeile layout der Tabelle (Ankerkraft je kN/m: N_R,k / q_R,k). Sonst ties Anker je
+// Riegel mit dem Kragarm c, die Felder gleich. Ausgleich ab ℓ/2 mit allen Ankern anteilig, darunter mit so vielen
+// Ankern in gleichem Abstand (Rand halber Abstand), dass jeder höchstens so viel Riegel trägt wie im Standardriegel
+// im Mittel. aEff: grösste Ankerkraft je kN/m Gurtkraft aus Standardriegel und Ausgleich.
+export function walerElement(w, L) {
+  let std;
+  if (isDokaWaler(w.profile)) {
+    const row = dokaWalerRows(w.profile).find((r) => Math.abs(r.len - w.length) < 1e-9 && r.layout === w.layout);
+    if (!row) return null;
+    const { xs, len } = layoutTies(row.layout);
+    std = { doka: true, len, xs, n: xs.length, layout: row.layout, qR: row.qR, NR: row.NR, a: row.NR / row.qR, unit: walerUnit(len, xs, 1) };
+  } else {
+    const cross = walerCross(w.profile, w.count);
+    const EI = E_STEEL * 1000 * cross.I * 1e-8; // kNm²
+    const xs = evenTies(w.length, w.ties, w.edge);
+    std = { doka: false, len: w.length, xs, n: xs.length, c: w.edge, EI, unit: walerUnit(w.length, xs, EI) };
+    std.a = Math.max(...std.unit.R);
+  }
+  const nE = Math.max(1, Math.ceil(L / std.len - 1e-9));
+  const lastLen = round6(L - (nE - 1) * std.len);
+  let last = null;
+  if (lastLen < std.len - 1e-6) {
+    let xs;
+    if (lastLen >= std.len / 2 - 1e-9) xs = std.xs.map((x) => round6((x * lastLen) / std.len));
+    else {
+      const k = Math.max(1, Math.min(std.n, Math.ceil((std.n * lastLen) / std.len - 1e-9)));
+      xs = Array.from({ length: k }, (_, i) => round6(((i + 0.5) * lastLen) / k));
+    }
+    const unit = walerUnit(lastLen, xs, std.doka ? 1 : std.EI);
+    last = { len: lastLen, xs, n: xs.length, unit, a: Math.max(...unit.R) };
+  }
+  const aEff = Math.max(std.a, last ? last.a : 0);
+  return { ...std, nE, last, aEff, L };
+}
+
+// Ankerstellen der Wand bei Gurten je Element: Riegel der Länge ℓ ab dem linken Ende, je Riegel seine Anker
+export function elementTieRow(L, we) {
+  const xs = [];
+  const parts = [];
+  for (let k = 0; k < we.nE; k++) {
+    const x0 = k * we.len;
+    const isLast = k === we.nE - 1 && we.last;
+    const len = isLast ? we.last.len : we.len;
+    parts.push([round6(x0), round6(x0 + len)]);
+    for (const x of isLast ? we.last.xs : we.xs) xs.push(round6(x0 + x));
+  }
+  return { n: xs.length, nE: we.nE, len: we.len, perElement: we.n, xs, parts, joints: parts.slice(1).map((q) => q[0]), L, element: true, last: we.last };
+}
 
 // Rahmenschalung: Ankerabstand fest = Elementbreite nach Unterlage (die Ankerkraft wird geprüft, nicht der Abstand
 // gesucht); Ankerlagen in liegenden Elementen mit Einflussbreite len/2 (zwei Anker je liegendem Element)
@@ -393,27 +459,50 @@ export function memberChecks(fw, m, sys) {
   const wl = m.waler;
   // Stütze: Spannweite zwischen den Ankern aussen (w + 2·Randabstand), Last vereinfacht auf der ganzen Länge
   const span = fw.ties ? (fw.ties.column ? fw.length + 2 * COLUMN_TIE_CLEAR : fw.ties.a) : fw.brace.e;
-  const prof = walerSection(wl.profile);
-  const n = wl.count;
   const qk = fw.Rmax;
   const qdW = gF * qk;
-  const waler = { l: span, qk, qd: qdW, profile: wl.profile, n, prof };
-  waler.M = (qdW * span * span) / 8;
-  waler.V = (1.25 * qdW * span) / 2;
-  waler.I = n * prof.I; // cm⁴
-  waler.W = n * prof.W; // cm³
-  waler.S = n * prof.S; // cm³
-  waler.t = n * prof.s; // mm
-  waler.fyd = wl.fyk / wl.gammaM;
-  waler.tauRd = waler.fyd / Math.sqrt(3);
-  waler.sigma = (waler.M * 1e6) / (waler.W * 1e3); // N/mm²: kNm → Nmm, cm³ → mm³
-  waler.tau = (waler.V * 1e3 * waler.S * 1e3) / (waler.I * 1e4 * waler.t); // N/mm²
-  waler.sigmaV = Math.sqrt(waler.sigma ** 2 + 3 * waler.tau ** 2);
-  waler.EI = (E_STEEL * 1000 * waler.I * 1e-8); // kNm²
-  waler.w = (5 * qk * span ** 4) / (384 * waler.EI);
-  waler.etaM = waler.sigma / waler.fyd;
-  waler.etaV = waler.tau / waler.tauRd;
-  waler.etaVM = waler.sigmaV / waler.fyd;
+  const we = fw.walerElement;
+  let waler;
+  if (we && we.doka) {
+    // Doka-Riegel: charakteristische Gurtkraft gegen die zulässige Riegellast der Tabelle; keine Steifigkeit
+    // veröffentlicht, darum keine Durchbiegung des Riegels in Σ w
+    // Ausgleich am Wandende (nicht in der Tabelle): nur wenn sein Moment je kN/m grösser ist, die Riegellast im
+    // Verhältnis der Momente abgemindert
+    const eta0 = qk / we.qR;
+    const ratio = we.last ? we.last.unit.M / we.unit.M : 0;
+    const etaLast = ratio > 1 + 1e-9 ? eta0 * ratio : null;
+    const eta = Math.max(eta0, etaLast || 0);
+    waler = { element: true, doka: true, l: we.len, len: we.len, layout: we.layout, n: we.n, xs: we.xs, last: we.last, qk, qR: we.qR, NR: we.NR, profile: wl.profile, eta0, ratio, etaLast, eta, etaM: eta, etaV: 0, etaVM: 0, w: 0 };
+  } else {
+    const cross = walerCross(wl.profile, wl.count);
+    waler = { l: we ? we.len : span, qk, qd: qdW, profile: wl.profile, n: cross.n, prof: cross.prof, maker: cross.maker };
+    waler.I = cross.I; // cm⁴
+    waler.W = cross.W; // cm³
+    waler.S = cross.S; // cm³
+    waler.t = cross.t; // mm
+    waler.EI = (E_STEEL * 1000 * waler.I * 1e-8); // kNm²
+    if (we) {
+      // je Element: Stabrechnung des Riegels (Kragarme, Felder) mit q_d bzw. q_k; Ausgleichsriegel ebenso, der
+      // grössere Wert gilt
+      const u = we.last ? { M: Math.max(we.unit.M, we.last.unit.M), V: Math.max(we.unit.V, we.last.unit.V), w: Math.max(we.unit.w, we.last.unit.w) } : we.unit;
+      Object.assign(waler, { element: true, len: we.len, c: we.c, ties: we.n, xs: we.xs, unit: we.unit, last: we.last, lastGoverns: !!(we.last && we.last.unit.M > we.unit.M + 1e-12) });
+      waler.M = qdW * u.M;
+      waler.V = qdW * u.V;
+      waler.w = qk * u.w;
+    } else {
+      waler.M = (qdW * span * span) / 8;
+      waler.V = (1.25 * qdW * span) / 2;
+      waler.w = (5 * qk * span ** 4) / (384 * waler.EI);
+    }
+    waler.fyd = wl.fyk / wl.gammaM;
+    waler.tauRd = waler.fyd / Math.sqrt(3);
+    waler.sigma = (waler.M * 1e6) / (waler.W * 1e3); // N/mm²: kNm → Nmm, cm³ → mm³
+    waler.tau = (waler.V * 1e3 * waler.S * 1e3) / (waler.I * 1e4 * waler.t); // N/mm²
+    waler.sigmaV = Math.sqrt(waler.sigma ** 2 + 3 * waler.tau ** 2);
+    waler.etaM = waler.sigma / waler.fyd;
+    waler.etaV = waler.tau / waler.tauRd;
+    waler.etaVM = waler.sigmaV / waler.fyd;
+  }
   out.waler = waler;
 
   // Ebenheit: Summe der Durchbiegungen gegen das zulässige Stichmass

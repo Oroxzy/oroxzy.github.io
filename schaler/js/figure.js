@@ -13,7 +13,7 @@ import { dimLine, dimSlash, extLine, DIM_STYLE } from '../shared/dimension.js';
 import { L } from './i18n.js';
 import { pressureAt } from './pressure.js';
 import { COLUMN_TIE_CLEAR, spreadPoints } from './formwork.js';
-import { BEAMS, TIES, walerSection, nm, frameGap } from './catalog.js';
+import { BEAMS, TIES, nm, frameGap, walerCross } from './catalog.js';
 
 const C = {
   beam: '#1f2933',
@@ -832,7 +832,8 @@ export function frontFigure(model, r) {
   const padR = 104;
   const lyRow = r.panel && r.lyingRow ? r.lyingRow : null; // Anker in liegenden Elementen: eigene Kette oben
   const padT = lyRow ? 52 + DIM_STYLE.chainGap : 52;
-  const padB = 92;
+  const elRow = !r.panel && r.tieRow && r.tieRow.element && r.tieRow.nE > 1 ? r.tieRow : null; // Riegel je Element: eigene Kette
+  const padB = elRow ? 92 + DIM_STYLE.chainGap : 92;
   const availW = W - padL - padR;
   const over = col ? COLUMN_TIE_CLEAR + 0.12 : 0.06; // Gurte stehen etwas über
   // Reihe für Bruch und Kette: Anker (Wand) oder Stützböcke; lange Wände mit Bruch, Ansicht nicht flacher als 170 px
@@ -884,13 +885,18 @@ export function frontFigure(model, r) {
     if (X(x) === null) continue;
     s += `<rect class="sk-wood" x="${r1(X(x) - bw / 2)}" y="${r1(yT)}" width="${r1(bw)}" height="${r1(y0 - yT)}" fill="${HC.wood}" stroke="${HC.woodLine}" stroke-width="0.8"/>`;
   }
-  // Gurte (Rahmenschalung: keine, nur die Namen der Ankerlagen)
+  // Gurte (Rahmenschalung: keine, nur die Namen der Ankerlagen); je Element: ein Riegel je Element, Stoss mit Fuge
   const hg = Math.max(7, 0.14 * sc);
+  const walerParts = !pn && r.tieRow && r.tieRow.element ? r.tieRow.parts : [[xMin, xMax]];
+  const jointGap = walerParts.length > 1 ? 1.5 : 0; // halbe Fuge in px
   r.gurts.forEach((g, i) => {
     const y = Y(g);
-    if (!pn) for (const [a, b] of pieces(xMin, xMax)) {
-      s += `<rect class="sk-steel" x="${r1(X(a))}" y="${r1(y - hg / 2)}" width="${r1(X(b) - X(a))}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
-      s += `<rect class="sk-steel" x="${r1(X(a))}" y="${r1(y + 1)}" width="${r1(X(b) - X(a))}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
+    if (!pn) for (const [p0, p1] of walerParts) for (const [a, b] of pieces(p0, p1)) {
+      const xa = X(a) + (a === p0 && p0 > xMin + 1e-9 ? jointGap : 0);
+      const xb = X(b) - (b === p1 && p1 < xMax - 1e-9 ? jointGap : 0);
+      if (xb - xa < 1) continue; // Rest am Bruch: zu kurz zum Zeichnen
+      s += `<rect class="sk-steel" x="${r1(xa)}" y="${r1(y - hg / 2)}" width="${r1(xb - xa)}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
+      s += `<rect class="sk-steel" x="${r1(xa)}" y="${r1(y + 1)}" width="${r1(xb - xa)}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
     }
     const name = r.reactions[i] ? r.reactions[i].name : '';
     lab += txt(X(xMax) + 8, y + 4, name, { weight: '700', size: 12 });
@@ -949,9 +955,12 @@ export function frontFigure(model, r) {
     s += hChain(yB, [-c, Lw + c], X, null, { group: false });
   } else if (row) {
     s += hChain(yA, row.panel ? row.xs : [0, ...row.xs, Lw], X, y0);
-    s += dimLine(X(0) - DIM_STYLE.lineOver, yB, X(Lw) + DIM_STYLE.lineOver, yB) + dimSlash(X(0), yB) + dimSlash(X(Lw), yB);
-    s += extLine(X(0), yA + DIM_STYLE.extOver, X(0), yB + DIM_STYLE.extOver) + extLine(X(Lw), yA + DIM_STYLE.extOver, X(Lw), yB + DIM_STYLE.extOver);
-    s += hText((X(0) + X(Lw)) / 2, yB, `L = ${f(Lw)}`);
+    // Riegel je Element: Stösse der Riegel als zweite Kette, die Länge darunter
+    const yL = elRow ? yB + DIM_STYLE.chainGap : yB;
+    if (elRow) s += hChain(yB, [0, ...elRow.joints, Lw], X, null);
+    s += dimLine(X(0) - DIM_STYLE.lineOver, yL, X(Lw) + DIM_STYLE.lineOver, yL) + dimSlash(X(0), yL) + dimSlash(X(Lw), yL);
+    s += extLine(X(0), yA + DIM_STYLE.extOver, X(0), yL + DIM_STYLE.extOver) + extLine(X(Lw), yA + DIM_STYLE.extOver, X(Lw), yL + DIM_STYLE.extOver);
+    s += hText((X(0) + X(Lw)) / 2, yL, `L = ${f(Lw)}`);
   }
   // Masse oben: Träger (bei der schmalen Stütze weggelassen)
   const yTop = yT - 22;
@@ -966,6 +975,7 @@ export function frontFigure(model, r) {
     }
   }
   lab += txt(xLab, yA + 4, single ? L('Böcke', 'Frames') : L('Anker', 'Ties'), { size: 11, color: C.muted, cls: 'sk-muted' });
+  if (elRow) lab += txt(xLab, yB + 4, L('Riegel', 'Walers'), { size: 11, color: C.muted, cls: 'sk-muted' });
   // rechts: Lage der Gurte
   const xd = X(xMax) + 48;
   const ys = [0, ...r.gurts, Ht];
@@ -1182,8 +1192,10 @@ export function memberSectionFigure(model, r) {
     : m.beam.type === 'timber'
       ? { name: L('Kantholz', 'Timber'), h: m.beam.h, bf: m.beam.b, rect: true }
       : null;
-  const wl = walerSection(m.waler.profile);
-  const n = Math.max(1, Math.round(m.waler.count || 1));
+  // Gurt: Walzprofil oder PERI-Riegel (2 × UPN); Doka-Riegel ohne veröffentlichten Querschnitt: nicht gezeichnet
+  const wc = walerCross(m.waler.profile, m.waler.count);
+  const wl = wc ? wc.prof : null;
+  const n = wc ? wc.n : 1;
   const tied = model.system.kind !== 'single';
   const tie = TIES[model.system.tie && model.system.tie.type];
   const d = tie ? tie.d : 15;
@@ -1303,14 +1315,15 @@ export function memberSectionFigure(model, r) {
       over += txt(xd + 10, tieLabel.y, tieLabel.text, { size: 10, color: C.react, cls: 'sk-react-text' });
       xr = xd + 14 + textWidth(tieLabel.text, 10);
     }
-    const lab = `${n > 1 ? `${n} × ` : ''}${wl.name}: h = ${f(wl.h, 0)}, b = ${f(wl.b, 0)}, t_w = ${f(wl.tw, 1).replace(/\.0$/, '')}, t_f = ${f(wl.tf, 1).replace(/\.0$/, '')} mm`;
+    const lab = `${wc.maker ? `${m.waler.profile} = ` : ''}${n > 1 ? `${n} × ` : ''}${wl.name}: h = ${f(wl.h, 0)}, b = ${f(wl.b, 0)}, t_w = ${f(wl.tw, 1).replace(/\.0$/, '')}, t_f = ${f(wl.tf, 1).replace(/\.0$/, '')} mm`;
     over += txt(x0, yTop + span + 22, lab, { size: 10.5, color: C.text, cls: 'sk-text', weight: '600' });
     const simp = L('vereinfacht: ohne Radien und Flanschneigung, Spalt schematisch', 'simplified: no radii or flange taper, gap schematic');
     over += txt(x0, yTop + span + 36, simp, { size: 10, color: C.muted, cls: 'sk-muted' });
     W = Math.max(xr + 12, x0 + textWidth(lab, 10.5) + 10, x0 + textWidth(simp, 10) + 10);
     Hh = Math.max(Hh, yTop + span + 46);
   } else {
-    over += txt(x0, yA + 20, L('Profil nicht gefunden', 'profile not found'), { size: 10.5, color: C.muted, cls: 'sk-muted' });
+    const doka = /^Doka /.test(m.waler.profile);
+    over += txt(x0, yA + 20, doka ? L(`${m.waler.profile}: kein Querschnitt veröffentlicht`, `${m.waler.profile}: no section published`) : L('Profil nicht gefunden', 'profile not found'), { size: 10.5, color: C.muted, cls: 'sk-muted' });
   }
   const label = L('Querschnitte von Träger und Gurt mit Massen aus den Datenblättern', 'Cross-sections of beam and waler with dimensions from the data sheets');
   return `${svgOpen('sk-members sk-hatched', Math.ceil(W), Hh, label)}${P.svg()}${s}${over}</svg>`;

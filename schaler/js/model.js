@@ -1,7 +1,7 @@
 // Schaler – Datenmodell: Vorgaben, Zusammenführen, Prüfen der Eingaben, Speichern als JSON (ohne DOM).
 import { L } from './i18n.js';
 import { DIN_CLASSES, ES_CONSISTENCY } from './pressure.js';
-import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel } from './catalog.js';
+import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel, MAKER_WALERS, isDokaWaler, dokaWalerRows, walerCross, walerByElement } from './catalog.js';
 
 export const FILE_KIND = 'schaler';
 export const FILE_VERSION = 1;
@@ -41,7 +41,10 @@ export function defaultModel() {
       gammaF: 1.5,
       sheet: { type: 'muster21', t: 21, fm: 18.47, fv: 5.12, E: 6610 },
       beam: { type: 'h20', spacing: 0.4, b: 100, h: 120, fm: 12.9, fv: 2.15, E: 11000, MRd: 7.5, VRd: 16.5, EI: 450 },
-      waler: { family: 'UPN', profile: 'UPN 120', count: 2, fyk: 235, gammaM: 1.1 },
+      // Gurt: Walzprofil (family, profile, count) oder Riegel eines Herstellers (profile = Name in MAKER_WALERS).
+      // mode 'span': zwischen den Ankern als Einfeldträger; 'element': je Element ein Riegel der Länge length mit
+      // ties Ankern und Kragarm edge (Doka: Zeile layout der Tabelle, immer je Element)
+      waler: { family: 'UPN', profile: 'UPN 120', count: 2, fyk: 235, gammaM: 1.1, mode: 'span', length: 2.0, ties: 2, edge: 0.4, layout: '400-1200-400' },
       wLimit: 4,
     },
     buoyancy: {
@@ -111,12 +114,34 @@ export function normalizeModel(src) {
 export function syncCatalog(m, changed = '') {
   const w = m.members.waler;
   w.profile = legacyWaler(w.profile);
-  // Profil aus der Liste gewählt (alle Reihen in einer Liste): die Reihe folgt dem Profil
-  if (changed === 'members.waler.profile' && familyOfName(w.profile) && walerSection(w.profile)) w.family = familyOfName(w.profile);
-  if (!WALER_FAMILIES.includes(w.family)) w.family = familyOfName(w.profile) || 'UPN';
-  if (familyOfName(w.profile) !== w.family || !walerSection(w.profile)) {
-    const names = walerNames(w.family);
-    w.profile = names.includes(`${w.family} 120`) ? `${w.family} 120` : names[Math.floor(names.length / 3)];
+  const mk = MAKER_WALERS[w.profile];
+  if (mk) {
+    // Riegel eines Herstellers: PERI immer 2 × U, Doka nach Tabelle; eben gewählt: je Element (kurze Riegel)
+    w.family = mk.maker;
+    if (mk.count) w.count = mk.count;
+    if (changed === 'members.waler.profile') w.mode = 'element';
+  } else {
+    // Profil aus der Liste gewählt (alle Reihen in einer Liste): die Reihe folgt dem Profil
+    if (changed === 'members.waler.profile' && familyOfName(w.profile) && walerSection(w.profile)) w.family = familyOfName(w.profile);
+    if (!WALER_FAMILIES.includes(w.family)) w.family = familyOfName(w.profile) || 'UPN';
+    if (familyOfName(w.profile) !== w.family || !walerSection(w.profile)) {
+      const names = walerNames(w.family);
+      w.profile = names.includes(`${w.family} 120`) ? `${w.family} 120` : names[Math.floor(names.length / 3)];
+    }
+  }
+  if (!['span', 'element'].includes(w.mode)) w.mode = 'span';
+  // Auswahllisten liefern Text: Zahlen daraus
+  for (const k of ['length', 'ties', 'edge']) if (typeof w[k] === 'string' && w[k].trim() !== '' && Number.isFinite(Number(w[k]))) w[k] = Number(w[k]);
+  if (isDokaWaler(w.profile)) {
+    // Doka: Länge und Ankeraufteilung aus der Tabelle (sonst 2.00 m bzw. die erste Zeile)
+    const rows = dokaWalerRows(w.profile);
+    const lens = [...new Set(rows.map((r) => r.len))];
+    if (!lens.some((x) => Math.abs(x - w.length) < 1e-9)) w.length = lens.includes(2) ? 2 : lens[0];
+    const mine = rows.filter((r) => Math.abs(r.len - w.length) < 1e-9);
+    if (!mine.some((r) => r.layout === w.layout)) w.layout = mine[0].layout;
+  } else if (mk && mk.lengths && Number.isFinite(w.length) && !mk.lengths.some((x) => Math.abs(x - w.length) < 1e-9)) {
+    // PERI mit Standardlängen: nächste Länge der Liste
+    w.length = mk.lengths.reduce((a, b) => (Math.abs(b - w.length) < Math.abs(a - w.length) ? b : a));
   }
   if (!BEAMS[m.members.beam.type] && !['timber', 'custom'].includes(m.members.beam.type)) m.members.beam.type = 'h20';
   // Schalhaut aus dem Katalog: Werte übernehmen (bei „eigene Werte“ stehen sie dann als Startwerte da)
@@ -260,7 +285,7 @@ export function validate(model) {
   }
   if (s.kind === 'double' || s.kind === 'back') {
     if (s.tie.type === 'custom') need(pos(s.tie.F), 'system.tie.F', 'Tragkraft > 0 eingeben', 'Enter a capacity > 0');
-    if (s.tie.spacingMode === 'given') need(pos(s.tie.spacing), 'system.tie.spacing', 'Ankerabstand > 0 eingeben', 'Enter a tie spacing > 0');
+    if (s.tie.spacingMode === 'given' && !walerByElement(model)) need(pos(s.tie.spacing), 'system.tie.spacing', 'Ankerabstand > 0 eingeben', 'Enter a tie spacing > 0');
   } else {
     const frame = BRACE_FRAMES[s.brace.frame];
     if (frame && pos(p.H)) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax} m Betonierhöhe`, `According to the manufacturer this frame is for pour heights up to H = ${frame.Hmax} m`);
@@ -282,10 +307,24 @@ export function validate(model) {
     need(pos(m.beam.spacing), 'members.beam.spacing', 'Trägerabstand > 0 eingeben', 'Enter a beam spacing > 0');
     if (m.beam.type === 'timber') for (const key of ['b', 'h', 'fm', 'fv', 'E']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
     if (m.beam.type === 'custom') for (const key of ['MRd', 'VRd', 'EI']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
-    need(!!walerSection(m.waler.profile), 'members.waler.profile', 'Profil aus der Liste wählen', 'Choose a section from the list');
-    need(Number.isInteger(m.waler.count) && m.waler.count >= 1, 'members.waler.count', 'Anzahl: ganze Zahl ≥ 1', 'Count: whole number ≥ 1');
-    need(pos(m.waler.fyk), 'members.waler.fyk', 'Streckgrenze > 0 eingeben', 'Enter a yield strength > 0');
-    need(pos(m.waler.gammaM), 'members.waler.gammaM', 'Teilsicherheitsbeiwert > 0 eingeben', 'Enter a partial factor > 0');
+    const wl = m.waler;
+    const doka = isDokaWaler(wl.profile);
+    need(doka || !!walerCross(wl.profile, wl.count), 'members.waler.profile', 'Profil aus der Liste wählen', 'Choose a section from the list');
+    if (!MAKER_WALERS[wl.profile]) need(Number.isInteger(wl.count) && wl.count >= 1, 'members.waler.count', 'Anzahl: ganze Zahl ≥ 1', 'Count: whole number ≥ 1');
+    if (!doka) {
+      need(pos(wl.fyk), 'members.waler.fyk', 'Streckgrenze > 0 eingeben', 'Enter a yield strength > 0');
+      need(pos(wl.gammaM), 'members.waler.gammaM', 'Teilsicherheitsbeiwert > 0 eingeben', 'Enter a partial factor > 0');
+    }
+    // Doka-Riegel: Tabelle je Element, nur bei der Wand mit Ankern
+    const Lw = model.pressure.plan.L;
+    if (walerByElement(model) && pos(wl.length) && Number.isFinite(Lw)) need(wl.length <= Lw + 1e-9, 'members.waler.length', `Riegel länger als die Wand (L = ${Lw} m): kürzeren Riegel wählen`, `Waler longer than the wall (L = ${Lw} m): choose a shorter waler`);
+    if (doka) need(dokaWalerRows(wl.profile).some((r) => Math.abs(r.len - wl.length) < 1e-9 && r.layout === wl.layout), 'members.waler.layout', 'Riegellänge und Ankeraufteilung aus der Tabelle wählen', 'Choose waler length and tie layout from the table');
+    if (doka) need(walerByElement(model), 'members.waler.profile', 'Doka-Riegel: Die Tabelle gilt je Element an einer Wand mit Ankern. Für Stützböcke oder Stützen ein Walzprofil oder PERI-Riegel wählen', 'Doka walers: the table applies per panel on a wall with ties. For brace frames or columns choose a rolled section or PERI waler');
+    else if (walerByElement(model)) {
+      need(pos(wl.length) && wl.length <= 12, 'members.waler.length', 'Riegellänge > 0 und höchstens 12 m eingeben', 'Enter a waler length > 0 and at most 12 m');
+      need(Number.isInteger(wl.ties) && wl.ties >= 2 && wl.ties <= 8, 'members.waler.ties', 'Anker je Riegel: ganze Zahl von 2 bis 8', 'Ties per waler: whole number from 2 to 8');
+      need(Number.isFinite(wl.edge) && wl.edge >= 0.05 - 1e-9 && (!pos(wl.length) || wl.length - 2 * wl.edge >= 0.1 * Math.max(1, (wl.ties || 2) - 1) - 1e-9), 'members.waler.edge', 'Kragarm mindestens 0.05 m (Anker im Riegel, nicht am Stoss) und so klein, dass zwischen den Ankern Platz bleibt (je Feld mindestens 0.10 m)', 'Cantilever at least 0.05 m (ties within the waler, not at the joint) and small enough to leave room between the ties (at least 0.10 m per span)');
+    }
     need(pos(m.wLimit), 'members.wLimit', 'Zulässiges Stichmass > 0 eingeben', 'Enter a permissible deviation > 0');
   }
   return issues;

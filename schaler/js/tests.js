@@ -7,9 +7,9 @@
 import { setLanguage, lang, LANGUAGE_KEY } from './i18n.js';
 import { maxPressure, dinK1, dinTemperatureFactor, esK, riseRate, pressureProfile, profileResultants, pressureAt, DIN_CLASSES } from './pressure.js';
 import { solveBeam } from './beam.js';
-import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES } from './formwork.js';
+import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES, walerElement, elementTieRow } from './formwork.js';
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
-import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap } from './catalog.js';
+import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap, MAKER_WALERS, DOKA_WALER_ROWS, dokaWalerRows, layoutTies, evenTies, walerCross, walerByElement } from './catalog.js';
 import { defaultModel, normalizeModel, validate, toFile, fromFile, merge, syncCatalog, cloneModel } from './model.js';
 import { EXAMPLES, exampleModel } from './examples.js';
 import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
@@ -403,6 +403,102 @@ export function coreGroups() {
     const p3 = slabPlanFigure(short, fs3);
     check(!/sk-break/.test(p3) && (p3.match(/class="sk-anchor"/g) || []).length === 2 * fs3.braceRow.n, 'kurze Wand: ohne Bruch, alle Anker');
     check(!/NaN|undefined|Infinity/.test(plan + pp + p3), 'Grundriss ohne leere Werte');
+  }));
+
+  groups.push(group('Gurt je Element und Riegel der Hersteller', (check, eqv) => {
+    // Doka-Tabelle (Top 50 S. 90–91): Aufteilung ergibt die Riegellänge; Ankerkraft je kN/m wie die Stabrechnung
+    check(DOKA_WALER_ROWS.length === 49 && DOKA_WALER_ROWS.every((r) => Math.abs(layoutTies(r[1]).len - r[0]) < 1e-9), 'Doka-Riegel: 49 Zeilen, Summe der Ankeraufteilung = Riegellänge');
+    check(dokaWalerRows('Doka WS10 Top50').length === 49 && dokaWalerRows('Doka WU12 Top50').length === 27, 'WS10: 49 Zeilen mit Werten, WU12: 27 (ab 4.50 m und bei 2.25/2.75 m ohne Wert)');
+    let worst = 0;
+    for (const r of dokaWalerRows('Doka WU12 Top50').concat(dokaWalerRows('Doka WS10 Top50'))) {
+      const { xs, len } = layoutTies(r.layout);
+      const a = xs.length === 1 ? len : Math.max(...solveBeam({ length: len, supports: xs, load: [{ s: 0, q: 1 }, { s: len, q: 1 }] }).reactions.map((x) => x.R));
+      worst = Math.max(worst, Math.abs(r.NR / r.qR / a - 1));
+    }
+    check(worst < 0.02, `Doka N_R,k / q_R,k = grösste Lagerkraft je kN/m der Stabrechnung (grösste Abweichung ${(worst * 100).toFixed(1)} %)`);
+    // PERI SRZ: Wy, Iy nach PERI = 2 × UPN der gemeinsamen Profiltabelle
+    for (const [name, prof] of [['PERI SRZ U100', 'UPN 100'], ['PERI SRZ U120', 'UPN 120'], ['PERI SRZ U140', 'UPN 140']]) {
+      const c = walerCross(name);
+      const u = walerSection(prof);
+      check(c && c.n === 2 && near(c.W, 2 * u.W, 0.01) && near(c.I, 2 * u.I, 0.01), `${name}: W = ${c && c.W} cm³, I = ${c && c.I} cm⁴ ≈ 2 × ${prof}`);
+    }
+    check(walerCross('Doka WS10 Top50') === null, 'Doka-Riegel: keine Querschnittswerte');
+    check(evenTies(2.0, 3, 0.25).join('/') === '0.25/1/1.75' && evenTies(1.2, 1, 0.3).join('/') === '0.6', 'Ankerstellen im Riegel: Kragarm c, Felder gleich; ein Anker in der Mitte');
+    // Riegel mit zwei Ankern: Kragarm c, Feld s → R = ℓ/2, M = max(c²/2, s²/8 − c²/2), V = max(c, s/2)
+    const E = 210000 * 1000 * 728e-8;
+    const we = walerElement({ profile: 'UPN 120', count: 2, length: 2.0, ties: 2, edge: 0.3 }, 6.0);
+    eqv(we.unit.R[0], 1.0, 'Riegel 2.00 m, c = 0.30: Lagerkraft je kN/m', 1e-6);
+    eqv(we.unit.M, 1.4 ** 2 / 8 - 0.3 ** 2 / 2, 'Feldmoment s²/8 − c²/2', 1e-4);
+    eqv(we.unit.V, 0.7, 'Querkraft s/2', 1e-6);
+    eqv(we.unit.w, (5 * 1.4 ** 4) / (384 * E) - (0.3 ** 2 / 2) * 1.4 ** 2 / (8 * E), 'Durchbiegung in Feldmitte', 1e-3);
+    check(we.nE === 3 && we.last === null && near(we.aEff, 1), 'L = 6.00 = 3 × 2.00: kein Ausgleich, a = 1.00 m');
+    // Ausgleich: ab ℓ/2 anteilig mit allen Ankern, darunter weniger Anker in gleichem Abstand; keiner trägt mehr als aEff
+    const w1 = walerElement({ profile: 'UPN 120', count: 2, length: 2.0, ties: 3, edge: 0.25 }, 7.5);
+    check(w1.last && near(w1.last.len, 1.5) && w1.last.n === 3 && w1.last.xs.join('/') === '0.1875/0.75/1.3125', 'Ausgleich 1.50 m ≥ ℓ/2: alle drei Anker anteilig');
+    const w2 = walerElement({ profile: 'UPN 120', count: 2, length: 2.0, ties: 3, edge: 0.25 }, 6.5);
+    check(w2.last && near(w2.last.len, 0.5) && w2.last.n === 1 && w2.last.xs[0] === 0.25, 'Ausgleich 0.50 m < ℓ/2: ein Anker in der Mitte');
+    const row2 = elementTieRow(6.5, w2);
+    check(row2.n === 10 && row2.nE === 4 && row2.xs.every((x) => x > 0 && x < 6.5) && row2.joints.join('/') === '2/4/6', 'Ankerstellen: 3 × 3 + 1 = 10, Riegelstösse 2/4/6 m');
+    check(w2.aEff >= w2.last.a - 1e-12 && w2.aEff >= Math.max(...w2.unit.R) - 1e-12, 'aEff: grösste Lagerkraft aus Standardriegel und Ausgleich');
+    // Rechnung über das Modell: Doka-Riegel
+    const md = defaultModel();
+    md.system.form = 'girder';
+    md.pressure.plan.L = 10;
+    md.members.waler.profile = 'Doka WS10 Top50';
+    md.members.waler.length = '2.5';
+    md.members.waler.layout = '360-890-890-360';
+    syncCatalog(md, 'members.waler.profile');
+    check(md.members.waler.length === 2.5 && md.members.waler.layout === '360-890-890-360' && md.members.waler.mode === 'element', 'Doka gewählt: Länge als Zahl, Aufteilung bleibt, je Element');
+    const ad = computeAll(md);
+    check(!ad.issues.length && ad.fw && ad.fw.walerElement && ad.fw.walerElement.doka, 'Doka WS10: rechnet je Element');
+    if (ad.fw) {
+      const fw = ad.fw;
+      eqv(fw.ties.a, 140 / 157, 'Doka: Einflussbreite a = N_R,k / q_R,k', 1e-9);
+      eqv(fw.members.waler.eta, fw.Rmax / 157, 'Doka: η = R_max / q_R,k', 1e-9);
+      check(fw.tieRow.n === 12 && fw.tieCount === 12 * fw.gurts.length && fw.members.waler.w === 0, 'Doka 4 × 2.50 m mit je 3 Ankern: 12 je Gurt, ohne Riegel-Durchbiegung');
+      const sol = pressureSolution(md, fw);
+      check(sol.includes('q_{R,k}') && sol.includes('N_{R,k}') && sol.includes('keine Querschnittswerte'), 'Lösungsweg Doka: Riegellast, Ankerkraft, Hinweis ohne Querschnittswerte');
+      const pr = partsResults(md, ad);
+      check(/q<sub>k<\/sub>\/q<sub>R,k<\/sub>/.test(pr.waler) && /Gurt ohne Wert/.test(pr.flat), 'Ergebnis Doka: Riegellast, Σ w ohne Gurt');
+    }
+    // Doka nur an der Wand mit Ankern; Riegel nicht länger als die Wand
+    const ms = defaultModel();
+    ms.system.kind = 'single';
+    ms.members.waler.profile = 'Doka WU12 Top50';
+    syncCatalog(ms, 'members.waler.profile');
+    check(validate(ms).some((i) => i.path === 'members.waler.profile' && /Wand mit Ankern/.test(i.text)), 'Doka-Riegel am Stützbock: Meldung');
+    const ml = defaultModel();
+    ml.system.form = 'girder';
+    ml.pressure.plan.L = 1.5;
+    ml.members.waler.mode = 'element';
+    check(validate(ml).some((i) => i.path === 'members.waler.length' && /länger als die Wand/.test(i.text)), 'Riegel 2.00 m an 1.50 m Wand: Meldung');
+    // PERI: Standardlänge, Rechnung mit W und I nach PERI
+    const mp = defaultModel();
+    mp.system.form = 'girder';
+    mp.members.waler.profile = 'PERI SRZ U100';
+    mp.members.waler.mode = 'span';
+    syncCatalog(mp, 'members.waler.profile');
+    check(mp.members.waler.mode === 'element' && mp.members.waler.length === 1.95 && mp.members.waler.count === 2, 'PERI SRZ U100 gewählt: je Element, nächste Standardlänge 1.95 m, 2 × U');
+    const ap = computeAll(mp);
+    check(ap.fw && near(ap.fw.members.waler.W, 82.4) && near(ap.fw.members.waler.I, 412), 'PERI: W = 82.4 cm³, I = 412 cm⁴ nach PERI');
+    if (ap.fw) {
+      const w = ap.fw.members.waler;
+      const uw = w.lastGoverns ? w.last.unit : w.unit;
+      eqv(w.M, 1.5 * ap.fw.Rmax * uw.M, 'PERI: M_d = γ_F · R_max · M̂', 1e-9);
+      const fh = frontFigure(mp, ap.fw);
+      check(/Riegel/.test(fh) && !/NaN/.test(fh), 'Ansicht: Kette der Riegel, ohne NaN');
+      const sol = pressureSolution(mp, ap.fw);
+      check(sol.includes('PERI') && sol.includes('\\hat M') && !sol.includes('NaN'), 'Lösungsweg PERI: Stabrechnung je kN/m');
+    }
+    // Eingabe: Hersteller in der Liste, Felder je Fall
+    const ph = partsHtml(md);
+    check(/<optgroup label="Riegel Doka">/.test(ph) && /<optgroup label="Riegel PERI">/.test(ph), 'Gurtprofil: Riegel von PERI und Doka in der Liste');
+    check(ph.includes('data-path="members.waler.layout"') && !ph.includes('data-path="members.waler.count"') && !ph.includes('data-path="members.waler.fyk"'), 'Doka: Ankeraufteilung, ohne Anzahl und Stahlwerte');
+    const pu = defaultModel();
+    pu.system.form = 'girder';
+    check(partsHtml(pu).includes('data-path="members.waler.mode"') && !partsHtml(pu).includes('data-path="members.waler.ties"'), 'Walzprofil: Wahl durchgehend / je Element, Anker je Riegel erst je Element');
+    pu.system.kind = 'single';
+    check(!partsHtml(pu).includes('data-path="members.waler.mode"') && !walerByElement(pu), 'Stützbock: Gurt durchgehend');
   }));
 
   groups.push(group('Rahmenschalung', (check, eqv) => {

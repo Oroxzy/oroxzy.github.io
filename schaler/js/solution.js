@@ -6,7 +6,7 @@ import { L } from './i18n.js';
 import './shared-lang.js';
 import { DIN_CLASSES, isFlowing } from './pressure.js';
 import { TIES, gurtName } from './formwork.js';
-import { nm, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, refLever, frameGap, stackText } from './catalog.js';
+import { nm, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, refLever, frameGap, stackText, MAKER_WALERS } from './catalog.js';
 import { G_ACC } from './buoyancy.js';
 
 const f = (v, d = 2) => fixed(v, d);
@@ -259,19 +259,50 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     // Gurt
     {
       const w = m.waler;
+      const mk = MAKER_WALERS[w.profile];
+      const src = mk ? `${nm(DOCS[mk.doc].name)}, ${nm(DOCS[mk.doc].stand)}, ${L('S.', 'p.')} ${mk.page}` : '';
+      const lastTxt = (ls) => L(`Ausgleich am Wandende: Riegel ℓ_A = ${f(ls.len)} m mit ${ls.n} Anker${ls.n > 1 ? 'n' : ''}`, `Filler at the wall end: waler ℓ_A = ${f(ls.len)} m with ${ls.n} tie${ls.n > 1 ? 's' : ''}`);
       let body = '';
-      const spanName = r.ties ? L('Ankerabstand', 'tie spacing') : L('Abstand der Stützböcke', 'brace spacing');
-      body += given(`${w.n} × ${w.profile}: I = ${f(w.I, 0)} cm⁴, W = ${f(w.W, 1)} cm³, S = ${f(w.S, 1)} cm³, t = ${f(w.t, 1)} mm; f_y,d = ${f(mm.waler.fyk, 0)}/${f(mm.waler.gammaM, 2)} = ${f(w.fyd, 1)} N/mm²; ${spanName} l = ${f(w.l)} m`);
-      body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
-      body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
-      body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
-      body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
-      body += eq(`w = \\dfrac{5 \\cdot R_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(w.qk)} \\cdot ${f(w.l)}^4}{384 \\cdot ${f(w.EI, 1)}} = ${f(w.w * 1000)}${u('mm')}`);
-      body += proofLine({ label: L('Biegung', 'Bending'), num: w.sigma, den: w.fyd, numName: '\\sigma', denName: 'f_{y,d}', digits: 1 });
-      body += proofLine({ label: L('Schub', 'Shear'), num: w.tau, den: w.tauRd, numName: '\\tau', denName: 'f_{y,d}/\\sqrt{3}', digits: 1 });
-      body += proofLine({ label: L('Vergleichsspannung', 'Equivalent stress'), num: w.sigmaV, den: w.fyd, numName: '\\sigma_v', denName: 'f_{y,d}', digits: 1 });
-      body += note(L('Gurtkraft als gleichmässige Last (Träger dicht nebeneinander). Biegung als Einfeldträger, Schub als Zweifeldträger.', 'Waler force as a uniform load (beams closely spaced). Bending as single span, shear as two-span beam.'));
-      add(L('Nachweis Gurt', 'Check waler'), L('Biegung, Schub, Durchbiegung', 'Bending, shear, deflection'), body);
+      if (w.doka) {
+        body += given(L(`${w.profile} je Element: Riegellänge ℓ = ${f(w.len)} m, Ankeraufteilung ${w.layout} mm (${w.n} Anker); zulässige Riegellast q_R,k = ${f(w.qR, 0)} kN/m, Ankerkraft N_R,k = ${f(w.NR, 0)} kN (${src})`, `${w.profile} per panel: waler length ℓ = ${f(w.len)} m, tie layout ${w.layout} mm (${w.n} ties); permissible waler load q_R,k = ${f(w.qR, 0)} kN/m, tie force N_R,k = ${f(w.NR, 0)} kN (${src})`));
+        body += proofLine({ label: L('Riegellast', 'Waler load'), num: w.qk, den: w.qR, numName: 'R_{\\max}', denName: 'q_{R,k}', digits: 1 });
+        if (w.last) {
+          if (w.etaLast) {
+            body += given(lastTxt(w.last) + L(' – nicht in der Tabelle; sein Moment je kN/m ist grösser als im Standardriegel, die Riegellast im Verhältnis der Momente abgemindert:', ' – not in the table; its moment per kN/m exceeds the standard waler, so the waler load is reduced in the ratio of the moments:'));
+            body += eq(`\\eta_A = \\dfrac{R_{\\max}}{q_{R,k}} \\cdot \\dfrac{\\hat M_A}{\\hat M} = ${f(w.eta0, 3)} \\cdot ${f(w.ratio, 3)} = ${f(w.etaLast, 3)}`);
+          } else body += note(lastTxt(w.last) + L(' – nicht in der Tabelle; sein Moment je kN/m ist nicht grösser als im Standardriegel.', ' – not in the table; its moment per kN/m does not exceed the standard waler.'));
+        }
+        body += note(L('Die Tabelle des Herstellers gilt für ein einzelnes Element mit zwei Kragarmen; Durchlaufwirkung mit anderen Elementen, Elementkombinationen, Ausgleiche und Abschalungen deckt sie nicht ab. Verglichen wird die charakteristische Gurtkraft. Doka veröffentlicht für die Riegel keine Querschnittswerte, darum fehlt die Durchbiegung des Riegels in Σ w.', 'The manufacturer’s table applies to a single panel with two cantilevers; continuity with other panels, panel combinations, fillers and stop-ends are not covered. The characteristic waler force is compared. Doka publishes no section values for the walers, so the waler deflection is missing in Σ w.'));
+        add(L('Nachweis Gurt', 'Check waler'), L('Riegellast nach der Tabelle des Herstellers', 'Waler load from the manufacturer’s table'), body);
+      } else {
+        const spanName = r.ties ? L('Ankerabstand', 'tie spacing') : L('Abstand der Stützböcke', 'brace spacing');
+        const head = mk ? `${w.profile} (${w.n} × ${w.prof.name}; W, I ${L('nach', 'per')} ${src})` : `${w.n} × ${w.profile}`;
+        body += given(`${head}: I = ${f(w.I, 0)} cm⁴, W = ${f(w.W, 1)} cm³, S = ${f(w.S, 1)} cm³, t = ${f(w.t, 1)} mm; f_y,d = ${f(mm.waler.fyk, 0)}/${f(mm.waler.gammaM, 2)} = ${f(w.fyd, 1)} N/mm²${w.element ? '' : `; ${spanName} l = ${f(w.l)} m`}`);
+        if (w.element) {
+          const uw = w.lastGoverns ? w.last.unit : w.unit;
+          const fields = w.xs.slice(1).map((x, i) => f(x - w.xs[i]));
+          body += given(L(`Riegel je Element: ℓ = ${f(w.len)} m, ${w.ties} Anker, Kragarm c = ${f(w.c)} m${fields.length ? `, Feld${fields.length > 1 ? 'er' : ''} ${fields.join(' / ')} m` : ''}. Stabrechnung mit q = 1 kN/m (Durchlaufträger über die Anker): \\hat M, \\hat V, \\hat w je kN/m.`, `Waler per panel: ℓ = ${f(w.len)} m, ${w.ties} ties, cantilever c = ${f(w.c)} m${fields.length ? `, span${fields.length > 1 ? 's' : ''} ${fields.join(' / ')} m` : ''}. Beam analysis with q = 1 kN/m (continuous over the ties): \\hat M, \\hat V, \\hat w per kN/m.`));
+          if (w.last) body += given(lastTxt(w.last) + (w.lastGoverns ? L(' – massgebend (grösseres Moment).', ' – governs (larger moment).') : L(' – kleineres Moment als der Standardriegel.', ' – smaller moment than the standard waler.')));
+          body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
+          body += eq(`M_d = q_d \\cdot \\hat M = ${f(w.qd)} \\cdot ${f(uw.M, 4)} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
+          body += eq(`V_d = q_d \\cdot \\hat V = ${f(w.qd)} \\cdot ${f(uw.V, 4)} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
+          body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
+          body += eq(`w = R_{\\max} \\cdot \\hat w = ${f(w.qk)} \\cdot ${f(uw.w * 1000, 4)}${u('mm/(kN/m)')} = ${f(w.w * 1000)}${u('mm')}`);
+        } else {
+          body += eq(`q_d = \\gamma_F \\cdot R_{\\max} = ${f(m.gammaF)} \\cdot ${f(w.qk)} = ${f(w.qd)}${u('kN/m')}`);
+          body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = ${f(w.M, 3)}${u('kNm')},\\qquad \\sigma = \\dfrac{M_d}{W} = ${f(w.sigma, 1)}${u('N/mm^2')}`);
+          body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(w.V, 3)}${u('kN')},\\qquad \\tau = \\dfrac{V_d \\cdot S}{I \\cdot t} = ${f(w.tau, 1)}${u('N/mm^2')}`);
+          body += eq(`\\sigma_v = \\sqrt{\\sigma^2 + 3\\tau^2} = ${f(w.sigmaV, 1)}${u('N/mm^2')}`);
+          body += eq(`w = \\dfrac{5 \\cdot R_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(w.qk)} \\cdot ${f(w.l)}^4}{384 \\cdot ${f(w.EI, 1)}} = ${f(w.w * 1000)}${u('mm')}`);
+        }
+        body += proofLine({ label: L('Biegung', 'Bending'), num: w.sigma, den: w.fyd, numName: '\\sigma', denName: 'f_{y,d}', digits: 1 });
+        body += proofLine({ label: L('Schub', 'Shear'), num: w.tau, den: w.tauRd, numName: '\\tau', denName: 'f_{y,d}/\\sqrt{3}', digits: 1 });
+        body += proofLine({ label: L('Vergleichsspannung', 'Equivalent stress'), num: w.sigmaV, den: w.fyd, numName: '\\sigma_v', denName: 'f_{y,d}', digits: 1 });
+        if (w.element) body += note(L('Gurtkraft als gleichmässige Last (Träger dicht nebeneinander). Jeder Riegel trägt für sich (keine Durchlaufwirkung über den Elementstoss).', 'Waler force as a uniform load (beams closely spaced). Each waler acts on its own (no continuity across the panel joint).'));
+        else body += note(L('Gurtkraft als gleichmässige Last (Träger dicht nebeneinander). Biegung als Einfeldträger, Schub als Zweifeldträger.', 'Waler force as a uniform load (beams closely spaced). Bending as single span, shear as two-span beam.'));
+        if (mk) body += note(L('PERI veröffentlicht zulässige Werte der Riegel nur in seinen Bemessungstabellen; hier Nachweis mit W und I nach PERI und f_y,k, γ_M aus der Eingabe. Die Lochung der Riegel ist nicht abgezogen.', 'PERI publishes permissible values for the walers only in its design tables; here checked with W and I per PERI and f_y,k, γ_M from the input. The holes in the walers are not deducted.'));
+        add(L('Nachweis Gurt', 'Check waler'), L('Biegung, Schub, Durchbiegung', 'Bending, shear, deflection'), body);
+      }
     }
   }
 
@@ -300,8 +331,24 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       body += res(`${L('Anker', 'Ties')}: 4 \\cdot ${r.gurts.length} = ${underlined(`${r.tieCount}`)}`);
       add(L('Anker der Stützenschalung', 'Ties of the column formwork'), L('Anker aussen, Ankerkraft', 'Ties outside, tie force'), body);
     } else {
-      body += eq(`a_{erf} = \\dfrac{F_{zul}}{${g.name}} = \\dfrac{${f(tie.F, 1)}}{${f(g.R)}} = ${f(tie.aReq, 3)}${u('m')}`);
-      if (tie.mode === 'calc') body += res(`a = ${underlined(`${f(tie.a)}${u('m')}`)}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
+      const we = r.tieRow && r.tieRow.element ? r.walerElement : null;
+      if (we) {
+        // Gurt je Element: Ankerstellen fest im Riegel, Einflussbreite = grösste Ankerkraft je kN/m Gurtkraft
+        if (we.doka) {
+          body += given(L(`Gurt je Element (${model.members.waler.profile}, ℓ = ${f(we.len)} m, ${we.layout} mm): Ankerkraft je kN/m Gurtkraft aus der Tabelle des Herstellers`, `Waler per panel (${model.members.waler.profile}, ℓ = ${f(we.len)} m, ${we.layout} mm): tie force per kN/m of waler force from the manufacturer’s table`));
+          body += eq(`a = \\dfrac{N_{R,k}}{q_{R,k}} = \\dfrac{${f(we.NR, 0)}}{${f(we.qR, 0)}} = ${f(we.a, 3)}${u('m')}`);
+        } else {
+          body += given(L(`Gurt je Element (ℓ = ${f(we.len)} m, ${we.n} Anker): Lagerkräfte des Riegels für q = 1 kN/m: ${we.unit.R.map((x) => f(x, 3)).join(' · ')} kN`, `Waler per panel (ℓ = ${f(we.len)} m, ${we.n} ties): support reactions of the waler for q = 1 kN/m: ${we.unit.R.map((x) => f(x, 3)).join(' · ')} kN`));
+          body += eq(`a = \\max R_i / q = ${f(we.a, 3)}${u('m')}`);
+        }
+        if (we.last && we.last.a > we.a + 1e-9) {
+          body += given(L(`Ausgleich ℓ_A = ${f(we.last.len)} m mit ${we.last.n} Anker${we.last.n > 1 ? 'n' : ''}: grösste Lagerkraft je kN/m ${f(we.last.a, 3)} m – massgebend`, `Filler ℓ_A = ${f(we.last.len)} m with ${we.last.n} tie${we.last.n > 1 ? 's' : ''}: largest reaction per kN/m ${f(we.last.a, 3)} m – governs`));
+        }
+        body += res(`a = ${underlined(`${f(tie.a, 3)}${u('m')}`)}`);
+      } else body += eq(`a_{erf} = \\dfrac{F_{zul}}{${g.name}} = \\dfrac{${f(tie.F, 1)}}{${f(g.R)}} = ${f(tie.aReq, 3)}${u('m')}`);
+      if (we) {
+        // Abstand aus dem Riegel (oben)
+      } else if (tie.mode === 'calc') body += res(`a = ${underlined(`${f(tie.a)}${u('m')}`)}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
       else if (r.panel && Math.abs(tie.a - r.panel.a) < 1e-9) body += given(L(`Ankerabstand a = ${f(tie.a)} m nach der Unterlage von ${nm(r.panel.name)}`, `tie spacing a = ${f(tie.a)} m per the ${nm(r.panel.name)} document`));
       else body += given(L(`Ankerabstand höchstens a = ${f(tie.a)} m (vorgegeben)`, `tie spacing at most a = ${f(tie.a)} m (given)`));
       const lyRows = tie.lying ? tie.rows.filter((row) => row.own) : [];
@@ -327,9 +374,25 @@ export function pressureSolution(model, r, { explain = false } = {}) {
         if (ly) {
           pb += given(L(`Liegende Elemente (ℓ = ${f(ly.len)} m) ab dem Wandende, je Element zwei Anker an seinen Ankerstellen; hinter dem letzten Anker höchstens der Randabstand ${f(ly.xa[0], 3)} m, sonst einer mehr.`, `Lying panels (ℓ = ${f(ly.len)} m) from the wall end, two ties per panel at its tie positions; behind the last tie at most the edge distance ${f(ly.xa[0], 3)} m, otherwise one more.`));
           pb += eq(`n_L = ${ly.n}`);
-          pb += res(`${tr.n} \\cdot ${kS} + ${ly.n} \\cdot ${kL} = ${underlined(`${r.tieCount}`)}\;\\text{${L('Anker', 'ties')}}`);
-        } else pb += res(`${tr.n} \\cdot ${r.gurts.length} = ${underlined(`${tr.n * r.gurts.length}`)}\;\\text{${L('Anker', 'ties')}}`);
+          pb += res(`${tr.n} \\cdot ${kS} + ${ly.n} \\cdot ${kL} = ${underlined(`${r.tieCount}`)}\\;\\text{${L('Anker', 'ties')}}`);
+        } else pb += res(`${tr.n} \\cdot ${r.gurts.length} = ${underlined(`${tr.n * r.gurts.length}`)}\\;\\text{${L('Anker', 'ties')}}`);
         add(L('Ankerstellen entlang der Wand', 'Tie positions along the wall'), L('Elementstösse und Enden', 'Panel joints and ends'), pb);
+      } else if (r.tieRow.element) {
+        const tr = r.tieRow;
+        const we = r.walerElement;
+        let pb = '';
+        pb += given(L(`Riegel der Länge ℓ = ${f(tr.len)} m ab dem Wandende, je Riegel ${we.n} Anker an den Stellen ${we.xs.map((x) => f(x, 3)).join(' · ')} m; der letzte Riegel als Ausgleich kürzer.`, `Walers of length ℓ = ${f(tr.len)} m from the wall end, ${we.n} ties per waler at ${we.xs.map((x) => f(x, 3)).join(' · ')} m; the last waler shorter as a filler.`));
+        pb += eq(`n_E = \\left\\lceil \\dfrac{L}{\\ell} \\right\\rceil = \\left\\lceil \\dfrac{${f(tr.L)}}{${f(tr.len)}} \\right\\rceil = ${tr.nE}`);
+        if (tr.last) {
+          const prop = tr.last.n === we.n && tr.last.len >= tr.len / 2 - 1e-9;
+          pb += eq(`\\ell_A = L - (n_E - 1) \\cdot \\ell = ${f(tr.L)} - ${tr.nE - 1} \\cdot ${f(tr.len)} = ${f(tr.last.len)}${u('m')}`);
+          pb += given(prop
+            ? L(`Ausgleich mit allen ${we.n} Ankern an den anteiligen Stellen.`, `Filler with all ${we.n} ties at the proportional positions.`)
+            : L(`Ausgleich kürzer als ℓ/2: ${tr.last.n} Anker in gleichem Abstand, am Rand der halbe Abstand.`, `Filler shorter than ℓ/2: ${tr.last.n} ties at equal spacing, half the spacing at the edge.`));
+        }
+        pb += eq(`n = ${tr.last ? `(n_E - 1) \\cdot ${we.n} + ${tr.last.n}` : `n_E \\cdot ${we.n}`} = ${tr.n}`);
+        pb += res(`${tr.n} \\cdot ${r.gurts.length} = ${underlined(`${r.tieCount}`)}\\;\\text{${L('Anker', 'ties')}}`);
+        add(L('Ankerstellen entlang der Wand', 'Tie positions along the wall'), L('Riegel je Element', 'Walers per panel'), pb);
       } else add(L('Ankerstellen entlang der Wand', 'Tie positions along the wall'), L('Anzahl, Abstand, Randabstand', 'Number, spacing, edge distance'), spreadBody(r.tieRow, 'a', r.gurts.length, L('Anker', 'ties')));
     }
   } else if (r.brace) {

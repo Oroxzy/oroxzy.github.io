@@ -14,6 +14,8 @@ export const nm = (text) => (Array.isArray(text) ? L(text[0], text[1]) : text);
 export const DOCS = {
   dywidag: { name: 'DYWIDAG FormTies, Schalungsankersysteme (Broschüre)', stand: '05/2026', url: 'https://concrete.dywidag.com/de/dateien/dywidag-formties-brochure' },
   dokaTop50: { name: 'Doka Anwenderinformation Trägerschalung Top 50 CH (999813801)', stand: '03/2022', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999813801_2022_03_online.pdf' },
+  dokaTop50w: { name: 'Doka Anwenderinformation Trägerschalung Top 50 (999732001)', stand: '02/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999732001_2026_02_online.pdf' },
+  periVarioList: { name: 'PERI VARIO GT 24, Product Brochure mit Teileliste', stand: '11/2017', url: 'https://www.peri.sg/dam/jcr:81897cfd-3d86-4968-8c6a-8ebfc52d4d1e/brochure_vario-gt-24_v2017-11.pdf' },
   dokaBeams: { name: 'Doka User Information Timber formwork beams (999791002)', stand: '12/2024', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999791002_2024_12_online.pdf' },
   periVT20: { name: 'PERI VT 20 Alpha 3S Träger, Datenblatt', stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://shop.peri.de/media/51/af/9d/1747230308/VT%2020%20Alpha%203S%20Trger%20Datenblatt.pdf' },
   dokaVariabel: { name: 'Doka Anwenderinformation Abstützbock Variabel (999814001)', stand: '11/2019', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999814001_2019_11_online.pdf' },
@@ -224,6 +226,95 @@ export function walerSection(name) {
   }
   if (!r || !Number.isFinite(r.Iy)) return null;
   return { name, h: r.h, b: r.b, tw: r.tw, tf: r.tf, s: r.tw, I: r.Iy / 1e4, W: r.Wy / 1e3, S: r.Wply / 2e3, A: r.A / 100 };
+}
+
+// Gurte der Hersteller (Stahlriegel aus zwei U-Profilen mit Lochung, je Element ein Riegel):
+// - PERI SRZ (VARIO GT 24): Wy und Iy nach PERI (= 2 × UPN), Schub mit S und Stegdicke des UPN-Profils; zulässige
+//   Werte veröffentlicht PERI nur in nicht öffentlichen Tabellen, darum Nachweis mit f_y,k und γ_M aus der Eingabe.
+// - Doka Mehrzweckriegel WS10 und WU12 (Top 50): Tabelle „Doka-Riegel“ je Riegellänge und Ankeraufteilung mit
+//   zulässiger Riegellast q_R,k und charakteristischer Ankerkraft N_R,k (einzelnes Element mit zwei Kragarmen).
+export const MAKER_WALERS = {
+  'PERI SRZ U100': { maker: 'PERI', profile: 'UPN 100', count: 2, W: 82.4, I: 412, lengths: [0.95, 1.2, 1.45, 1.825, 1.95, 2.45, 2.95], doc: 'periVarioList', page: 48, quote: 'Steel Waler SRZ U100, l = 0.95 … 2.95 m; U100: Wy = 82.4 cm³, Iy = 412 cm⁴' },
+  'PERI SRZ U120': { maker: 'PERI', profile: 'UPN 120', count: 2, W: 121.4, I: 728, lengths: null, doc: 'periVarioList', page: 48, quote: 'Steel Walers SRZ spec. length; U120: Wy = 121.4 cm³, Iy = 728 cm⁴' },
+  'PERI SRZ U140': { maker: 'PERI', profile: 'UPN 140', count: 2, W: 172.8, I: 1210, lengths: null, doc: 'periVarioList', page: 48, quote: 'Steel Walers SRZ spec. length; U140: Wy = 172.8 cm³, Iy = 1210 cm⁴' },
+  'Doka WS10 Top50': { maker: 'Doka', table: 0, doc: 'dokaTop50w', page: '90, 91', quote: 'Doka-Riegel: Riegellänge, Ankeraufteilung bei Normelementen, zul. Riegellast q_R,k, charakteristische Ankerkraft N_R,k' },
+  'Doka WU12 Top50': { maker: 'Doka', table: 1, doc: 'dokaTop50w', page: '90, 91', quote: 'Doka-Riegel: Riegellänge, Ankeraufteilung bei Normelementen, zul. Riegellast q_R,k, charakteristische Ankerkraft N_R,k' },
+};
+export const WALER_MAKERS = ['PERI', 'Doka'];
+export const makerWalerNames = (maker) => Object.keys(MAKER_WALERS).filter((k) => MAKER_WALERS[k].maker === maker);
+export const isDokaWaler = (name) => !!(MAKER_WALERS[name] && MAKER_WALERS[name].maker === 'Doka');
+
+// Doka Top 50 S. 90–91 „Doka-Riegel“: [Riegellänge m, Ankeraufteilung mm, WS10 q_R,k kN/m, WS10 N_R,k kN,
+// WU12 q_R,k, WU12 N_R,k] (null: in der Tabelle „-“). Gilt für ein einzelnes Element mit zwei Kragarmen; nicht
+// berücksichtigt sind Durchlaufwirkungen, Elementkombinationen, Ausgleiche, Abschalungen.
+export const DOKA_WALER_ROWS = [
+  [0.5, '250-250', 307, 154, null, null],
+  [0.75, '200-350-200', 376, 141, null, null], [0.75, '375-375', 163, 122, null, null],
+  [1.0, '250-500-250', 271, 136, 395, 198], [1.0, '500-500', 97, 97, 144, 144],
+  [1.25, '250-750-250', 214, 134, 306, 191], [1.25, '625-625', 63, 79, 94, 118],
+  [1.5, '300-900-300', 182, 137, 260, 195], [1.5, '750-750', 43, 65, 65, 98],
+  [1.75, '300-1150-300', 102, 89, 152, 133],
+  [2.0, '400-1200-400', 123, 123, 177, 177], [2.0, '450-1100-450', 112, 112, 163, 163], [2.0, '500-1000-500', 97, 97, 144, 144],
+  [2.0, '525-950-525', 89, 89, 131, 131], [2.0, '275-725-725-275', 205, 154, 292, 219],
+  [2.25, '450-1350-450', 97, 109, null, null], [2.25, '500-1250-500', 93, 105, null, null], [2.25, '550-1150-550', 81, 91, null, null],
+  [2.25, '330-795-795-330', 184, 145, null, null],
+  [2.5, '450-1600-450', 56, 70, 83, 104], [2.5, '500-1500-500', 79, 99, 117, 146], [2.5, '550-1400-550', 79, 99, 115, 144],
+  [2.5, '625-1250-625', 63, 79, 94, 118], [2.5, '360-890-890-360', 157, 140, 226, 202],
+  [2.75, '450-925-925-450', 115, 111, null, null], [2.75, '500-875-875-500', 96, 100, null, null], [2.75, '550-825-825-550', 81, 92, null, null],
+  [3.0, '450-1050-1050-450', 113, 116, 165, 169], [3.0, '500-1000-1000-500', 96, 102, 140, 149], [3.0, '550-950-950-550', 81, 93, 119, 136],
+  [3.0, '625-1750-625', 61, 92, 90, 135],
+  [3.5, '450-1300-1300-450', 62, 86, 94, 131], [3.5, '500-1250-1250-500', 74, 93, 112, 141], [3.5, '550-1200-1200-550', 80, 95, 118, 140],
+  [4.0, '450-1030-1040-1030-450', 109, 111, 162, 165], [4.0, '500-1000-1000-1000-500', 96, 101, 141, 148], [4.0, '550-1000-900-1000-550', 81, 92, 119, 136],
+  [4.5, '450-1200-1200-1200-450', 94, 115, null, null], [4.5, '500-1150-1200-1150-500', 95, 111, null, null], [4.5, '550-1120-1160-1120-550', 80, 92, null, null],
+  [5.0, '450-1400-1300-1400-450', 73, 102, null, null], [5.0, '500-1340-1320-1340-500', 78, 105, null, null], [5.0, '550-1325-1250-1325-550', 79, 101, null, null],
+  [5.5, '450-1150-1150-1150-1150-450', 90, 105, null, null], [5.5, '500-1150-1100-1100-1150-500', 94, 104, null, null], [5.5, '550-1050-1150-1150-1050-550', 80, 98, null, null],
+  [6.0, '450-1250-1300-1300-1250-450', 71, 93, null, null], [6.0, '500-1250-1250-1250-1250-500', 76, 96, null, null], [6.0, '550-1250-1200-1200-1250-550', 80, 96, null, null],
+];
+
+// Gurt je Element: bei der Wand mit Ankern (zwei- oder einhäuptig rückverankert), Trägerschalung; Doka-Riegel immer
+// (deren Tabelle gilt je Element), sonst wenn gewählt
+export function walerByElement(model) {
+  const w = model.members && model.members.waler;
+  if (!w || usesPanel(model) || model.pressure.plan.kind === 'column') return false;
+  if (model.system.kind !== 'double' && model.system.kind !== 'back') return false;
+  return isDokaWaler(w.profile) || w.mode === 'element';
+}
+
+// Zeilen der Doka-Tabelle für einen Riegel (nur mit Werten): { len, layout, qR, NR }
+export function dokaWalerRows(name) {
+  const w = MAKER_WALERS[name];
+  if (!w || w.maker !== 'Doka') return [];
+  return DOKA_WALER_ROWS.filter((r) => r[2 + 2 * w.table] !== null).map((r) => ({ len: r[0], layout: r[1], qR: r[2 + 2 * w.table], NR: r[3 + 2 * w.table] }));
+}
+
+// Ankeraufteilung „400-1200-400“ (mm) → Ankerstellen im Riegel [m ab dem Riegelende]
+export function layoutTies(layout) {
+  const seg = String(layout).split('-').map((x) => Number(x) / 1000);
+  const xs = [];
+  let x = 0;
+  for (let i = 0; i < seg.length - 1; i++) {
+    x += seg[i];
+    xs.push(Math.round(x * 1e6) / 1e6);
+  }
+  return { xs, len: Math.round(seg.reduce((a, b) => a + b, 0) * 1e6) / 1e6 };
+}
+
+// Ankerstellen eines Riegels mit n Ankern, Kragarm c an beiden Enden, Felder dazwischen gleich
+export function evenTies(len, n, c) {
+  if (n === 1) return [len / 2];
+  const sp = (len - 2 * c) / (n - 1);
+  return Array.from({ length: n }, (_, i) => Math.round((c + i * sp) * 1e6) / 1e6);
+}
+
+// Querschnitt eines Gurts: Walzprofil (n Stück) oder PERI-Riegel (W, I nach PERI; S, t aus dem UPN-Profil). Doka:
+// keine Querschnittswerte veröffentlicht (Nachweis über die Tabelle).
+export function walerCross(name, count) {
+  const mk = MAKER_WALERS[name];
+  if (mk && mk.maker === 'Doka') return null;
+  const prof = walerSection(mk ? mk.profile : name);
+  if (!prof) return null;
+  const n = mk ? mk.count : count;
+  return { prof, n, I: mk ? mk.I : n * prof.I, W: mk ? mk.W : n * prof.W, S: n * prof.S, t: n * prof.s, maker: mk ? mk.maker : null };
 }
 
 // Alte Dateien: „U120“ → „UPN 120“

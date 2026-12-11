@@ -6,7 +6,7 @@ import { L } from './i18n.js';
 import { getPath } from './model.js';
 import { DIN_CLASS_IDS } from './pressure.js';
 import { gurtName } from './formwork.js';
-import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, stackText, usesPanel } from './catalog.js';
+import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, stackText, usesPanel, MAKER_WALERS, WALER_MAKERS, makerWalerNames, isDokaWaler, dokaWalerRows, walerByElement } from './catalog.js';
 import { consistencyName } from './solution.js';
 
 const num = (path, label, sym, unit, extra = {}) => ({ type: 'num', path, label, sym, unit, ...extra });
@@ -226,16 +226,30 @@ export function partSpecs(model) {
       num('members.beam.EI', L('Biegesteifigkeit', 'Bending stiffness'), 'EI', 'kNm²', { show: ownBeam }),
     ],
   });
+  // Gurt: Walzprofil oder Riegel eines Herstellers; an der Wand mit Ankern wahlweise je Element (Doka immer)
+  const wMaker = (x) => MAKER_WALERS[x.members.waler.profile];
+  const wDoka = (x) => isDokaWaler(x.members.waler.profile);
+  const canElement = (x) => hasTies(x) && isWall(x) && !usesPanel(x);
+  const byElement = (x) => canElement(x) && (wDoka(x) || x.members.waler.mode === 'element');
+  const periList = (x) => byElement(x) && !wDoka(x) && wMaker(x) && wMaker(x).lengths;
+  const lenText = (v) => `${plain(v)} m`;
   if (!usesPanel(m)) rows.push({
     key: 'waler',
     title: L('Gurte', 'Walers'),
     main: [
-      { type: 'select', path: 'members.waler.profile', label: L('Gurtprofil', 'Waler section'), groups: () => WALER_FAMILIES.map((fam) => [fam, walerNames(fam)]), hideLabel: true },
-      num('members.waler.count', L('nebeneinander', 'side by side'), 'n', L('Stück', 'pcs'), { int: true }),
+      { type: 'select', path: 'members.waler.profile', label: L('Gurtprofil', 'Waler section'), groups: () => [...WALER_FAMILIES.map((fam) => [fam, walerNames(fam)]), ...WALER_MAKERS.map((mk) => [L(`Riegel ${mk}`, `${mk} walers`), makerWalerNames(mk)])], hideLabel: true },
+      num('members.waler.count', L('nebeneinander', 'side by side'), 'n', L('Stück', 'pcs'), { int: true, show: (x) => !wMaker(x) }),
+      sel('members.waler.mode', L('Gurt', 'Waler'), [['span', L('durchgehend', 'continuous')], ['element', L('je Element', 'per panel')]], { show: (x) => canElement(x) && !wDoka(x) }),
+      sel('members.waler.length', L('Riegellänge', 'Waler length'), [], { key: 'waler-len-doka', show: wDoka, optionsOf: (x) => [...new Set(dokaWalerRows(x.members.waler.profile).map((r) => r.len))].map((v) => [String(v), lenText(v)]) }),
+      sel('members.waler.layout', L('Ankeraufteilung', 'Tie layout'), [], { show: wDoka, optionsOf: (x) => dokaWalerRows(x.members.waler.profile).filter((r) => Math.abs(r.len - x.members.waler.length) < 1e-9).map((r) => [r.layout, L(`${r.layout} mm · ${r.layout.split('-').length - 1} Anker · q_R,k = ${r.qR} kN/m`, `${r.layout} mm · ${r.layout.split('-').length - 1} ties · q_R,k = ${r.qR} kN/m`)]) }),
+      sel('members.waler.length', L('Riegellänge', 'Waler length'), [], { key: 'waler-len-list', show: periList, optionsOf: (x) => wMaker(x).lengths.map((v) => [String(v), lenText(v)]) }),
+      num('members.waler.length', L('Riegellänge', 'Waler length'), 'ℓ', 'm', { show: (x) => byElement(x) && !wDoka(x) && !periList(x) }),
+      num('members.waler.ties', L('Anker je Riegel', 'Ties per waler'), 'n', L('Stück', 'pcs'), { int: true, show: (x) => byElement(x) && !wDoka(x) }),
+      num('members.waler.edge', L('Kragarm', 'Cantilever'), 'c', 'm', { show: (x) => byElement(x) && !wDoka(x) }),
     ],
     more: [
-      num('members.waler.fyk', L('Streckgrenze', 'Yield strength'), 'f<sub>y,k</sub>', 'N/mm²'),
-      num('members.waler.gammaM', L('Teilsicherheitsbeiwert Stahl', 'Partial factor steel'), 'γ<sub>M</sub>', ''),
+      num('members.waler.fyk', L('Streckgrenze', 'Yield strength'), 'f<sub>y,k</sub>', 'N/mm²', { show: (x) => !wDoka(x) }),
+      num('members.waler.gammaM', L('Teilsicherheitsbeiwert Stahl', 'Partial factor steel'), 'γ<sub>M</sub>', '', { show: (x) => !wDoka(x) }),
     ],
   });
   if (hasTies(m)) {
@@ -246,8 +260,9 @@ export function partSpecs(model) {
       main: [
         sel('system.tie.type', L('Ankerstab', 'Tie rod'), [...Object.entries(TIES).map(([id, t]) => [id, `${t.name} – ${t.F} kN`]), ['custom', L('eigene Tragkraft', 'own capacity')]], hidden),
         sel('system.back.base', L('Dübel im Fels oder Bestand', 'Anchor in rock or existing concrete'), BACK_BASES.map((id) => [id, baseText(id)]), { hideLabel: true, show: () => back }),
-        sel('system.tie.spacingMode', L('Abstand', 'Spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (x) => isWall(x) && !usesPanel(x) }),
-        num('system.tie.spacing', L('höchstens', 'at most'), 'a', 'm', { show: (x) => isWall(x) && !usesPanel(x) && x.system.tie.spacingMode === 'given' }),
+        // Gurt je Element: Ankerstellen aus dem Riegel, kein Abstand einzugeben
+        sel('system.tie.spacingMode', L('Abstand', 'Spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (x) => isWall(x) && !usesPanel(x) && !walerByElement(x) }),
+        num('system.tie.spacing', L('höchstens', 'at most'), 'a', 'm', { show: (x) => isWall(x) && !usesPanel(x) && !walerByElement(x) && x.system.tie.spacingMode === 'given' }),
       ],
       extra: [num('system.tie.F', L('Tragkraft je Anker', 'Capacity per tie'), 'F<sub>zul</sub>', 'kN', { show: (x) => x.system.tie.type === 'custom' })],
     });
@@ -299,10 +314,10 @@ function partFieldHtml(field, model, raw) {
   const label = field.hideLabel ? '' : `<span class="sch-pf-label">${lab}</span>`;
   const aria = field.hideLabel ? ` aria-label="${escapeHtml(field.label)}"` : '';
   if (field.type === 'select') {
-    const option = ([v, text]) => `<option value="${escapeHtml(v)}"${v === value ? ' selected' : ''}>${escapeHtml(text)}</option>`;
+    const option = ([v, text]) => `<option value="${escapeHtml(v)}"${String(v) === String(value) ? ' selected' : ''}>${escapeHtml(text)}</option>`;
     const opts = field.groups
       ? field.groups(model).map(([g, names]) => `<optgroup label="${escapeHtml(g)}">${names.map((n) => option([n, n])).join('')}</optgroup>`).join('')
-      : field.options.map(option).join('');
+      : (field.optionsOf ? field.optionsOf(model) : field.options).map(option).join('');
     return `<label class="sch-pf sch-pf-sel${field.hideLabel ? ' sch-pf-main' : ''}" for="${id}">${label}<select id="${id}" data-path="${field.path}"${aria}>${opts}</select></label>`;
   }
   const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined ? '' : plain(value);
