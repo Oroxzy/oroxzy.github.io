@@ -6,7 +6,7 @@ import { L } from './i18n.js';
 import './shared-lang.js';
 import { DIN_CLASSES, isFlowing } from './pressure.js';
 import { TIES, gurtName } from './formwork.js';
-import { nm, DESIGN_FACTOR, DOCS, refLoad, refLever, frameGap } from './catalog.js';
+import { nm, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, refLever, frameGap } from './catalog.js';
 import { G_ACC } from './buoyancy.js';
 
 const f = (v, d = 2) => fixed(v, d);
@@ -166,6 +166,11 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       body += given(L(`Gurte automatisch gelegt: n = ${a.n}, unterster Gurt u = ${f(a.bottom)} m über der Unterkante, oberster o = ${f(a.top)} m unter der Oberkante (y = ${f(r.top)} − ${f(a.top)} = ${f(r.top - a.top)} m)`, `Walers placed automatically: n = ${a.n}, lowest waler u = ${f(a.bottom)} m above the base, top waler o = ${f(a.top)} m below the top (y = ${f(r.top)} − ${f(a.top)} = ${f(r.top - a.top)} m)`));
       if (a.n > 2) body += note(L('Die Gurte dazwischen: Abstände nach oben gleich oder grösser (unten ist der Druck am grössten), auf 5 cm gerundet und so gewählt, dass die grösste Gurtkraft möglichst klein wird.', 'The walers in between: spacings equal or growing upwards (the pressure is largest at the bottom), rounded to 5 cm and chosen so that the largest waler force is as small as possible.'));
     }
+    if (r.panel) {
+      const pn = r.panel;
+      const doc = DOCS[pn.doc];
+      body += given(L(`Rahmenschalung ${nm(pn.name)}, Aufbau ${pn.stack.parts.map((h) => f(h)).join(' + ')} m${pn.auto ? ' (niedrigster Aufbau ≥ H)' : ''}: Die Anker sitzen an festen Stellen im Element (${doc ? `${nm(doc.name)}${pn.page ? `, S. ${pn.page}` : ''}` : 'Unterlage des Herstellers'}).`, `Panel formwork ${nm(pn.name)}, arrangement ${pn.stack.parts.map((h) => f(h)).join(' + ')} m${pn.auto ? ' (lowest arrangement ≥ H)' : ''}: the ties sit at fixed positions in the panel (${doc ? `${nm(doc.name)}${pn.page ? `, p. ${pn.page}` : ''}` : 'manufacturer’s document'}).`));
+    }
     const gTxt = R.map((x) => `y_{${x.name}} = ${f(x.s)}`).join(',\\quad ');
     body += eq(`${gTxt}${u('m')}`);
     if (R.length === 2) {
@@ -178,12 +183,27 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       body += eq(`\\Sigma H = 0:\\quad ${A.name} = F - ${B.name} = ${f(r.resultants.F)} - ${f(B.R)} = ${f(A.R)}${u('kN/m')}`);
       body += res(`${A.name} = ${underlined(`${f(A.R)}${u('kN/m')}`)},\\qquad ${B.name} = ${underlined(`${f(B.R)}${u('kN/m')}`)}`);
     } else {
-      body += note(L(`Mit ${R.length} Gurten ist der senkrechte Träger ein Durchlaufträger (statisch unbestimmt). Die Lagerkräfte kommen aus dem Weggrössenverfahren (Biegesteifigkeit konstant, Druckbild als Last).`, `With ${R.length} walers the vertical beam is a continuous beam (statically indeterminate). The reactions come from the stiffness method (constant bending stiffness, pressure diagram as load).`));
+      body += r.panel
+        ? note(L(`Mit ${R.length} Ankerlagen wirkt der Rahmen des Elements wie ein Durchlaufträger über die Anker (vereinfacht: Biegesteifigkeit konstant, Druckbild als Last, Weggrössenverfahren).`, `With ${R.length} tie levels the panel frame acts like a continuous beam over the ties (simplified: constant bending stiffness, pressure diagram as load, stiffness method).`))
+        : note(L(`Mit ${R.length} Gurten ist der senkrechte Träger ein Durchlaufträger (statisch unbestimmt). Die Lagerkräfte kommen aus dem Weggrössenverfahren (Biegesteifigkeit konstant, Druckbild als Last).`, `With ${R.length} walers the vertical beam is a continuous beam (statically indeterminate). The reactions come from the stiffness method (constant bending stiffness, pressure diagram as load).`));
       body += res(R.map((x) => `${x.name} = ${underlined(`${f(x.R)}${u('kN/m')}`)}`).join(',\\qquad '));
       body += eq(`\\Sigma R = ${R.map((x) => f(x.R)).join(' + ')} = ${f(R.reduce((s, x) => s + x.R, 0))}${u('kN/m')} = F`);
     }
-    if (r.Rmin < -1e-9) body += note(L('Eine Lagerkraft ist negativ: Der Gurt zieht die Schalung zum Beton hin. Gurte anders verteilen.', 'One reaction is negative: the waler pulls the formwork towards the concrete. Rearrange the walers.'));
-    add(L('Lagerkräfte an den Gurten', 'Reactions at the walers'), L('je m Wandlänge', 'per m of wall length'), body);
+    if (r.panel) body += note(L('Gelagert nur an den Ankerlagen, unten ohne Auflager: Das liegt auf der sicheren Seite. Die Typenstatik des Herstellers darf günstiger rechnen und geht vor.', 'Supported only at the tie levels, no support at the bottom: this is on the safe side. The manufacturer’s type calculation may be more favourable and takes precedence.'));
+    if (r.Rmin < -1e-9) body += r.panel && R.filter((x) => x.R < -1e-9).every((x) => x.s > r.H - 1e-9)
+      ? note(L('Die Ankerlage über dem Betonspiegel bekommt rechnerisch einen kleinen Zug zur Wand: Anker trotzdem einbauen, die übrigen Kräfte gelten.', 'The tie level above the concrete surface gets a small pull towards the wall: install the ties anyway, the other forces apply.'))
+      : note(L('Eine Lagerkraft ist negativ: Der Gurt zieht die Schalung zum Beton hin. Gurte anders verteilen.', 'One reaction is negative: the waler pulls the formwork towards the concrete. Rearrange the walers.'));
+    add(r.panel ? L('Lagerkräfte an den Ankerlagen', 'Reactions at the tie levels') : L('Lagerkräfte an den Gurten', 'Reactions at the walers'), L('je m Wandlänge', 'per m of wall length'), body);
+  }
+
+  // Rahmenschalung: Druck gegen den zulässigen Frischbetondruck des Systems
+  if (r.panel) {
+    const pn = r.panel;
+    let body = '';
+    body += given(L(`${nm(pn.name)}: zulässiger Frischbetondruck p_zul = ${pn.pzul} kN/m²${pn.cond ? ` (${nm(pn.cond)})` : ''}`, `${nm(pn.name)}: permissible fresh concrete pressure p_perm = ${pn.pzul} kN/m²${pn.cond ? ` (${nm(pn.cond)})` : ''}`));
+    body += proofLine({ label: L('Rahmenschalung', 'Panel formwork'), num: r.pressure.sigma, den: pn.pzul, numName: '\\sigma_{\\max}', denName: 'p_{zul}', digits: 2 });
+    body += note(L('Schalhaut und Rahmen sind vom Hersteller für p_zul bemessen, mit seiner Ankerung und Ebenheit. Darum hier keine Nachweise von Schalhaut, Träger und Gurt; nachgewiesen werden der Druck und die Anker.', 'Sheathing and frame are designed by the manufacturer for p_perm, with his tie arrangement and flatness. Hence no checks of sheathing, beam and waler here; the pressure and the ties are checked.'));
+    add(L('Rahmenschalung', 'Panel formwork'), L('Druck gegen p_zul des Systems', 'Pressure against the system’s p_perm'), body);
   }
 
   // 5. Anker oder Stützbock
@@ -213,14 +233,22 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     } else {
       body += eq(`a_{erf} = \\dfrac{F_{zul}}{${g.name}} = \\dfrac{${f(tie.F, 1)}}{${f(g.R)}} = ${f(tie.aReq, 3)}${u('m')}`);
       if (tie.mode === 'calc') body += res(`a = ${underlined(`${f(tie.a)}${u('m')}`)}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
+      else if (r.panel && Math.abs(tie.a - r.panel.a) < 1e-9) body += given(L(`Ankerabstand a = ${f(tie.a)} m nach der Unterlage von ${nm(r.panel.name)}`, `tie spacing a = ${f(tie.a)} m per the ${nm(r.panel.name)} document`));
       else body += given(L(`Ankerabstand höchstens a = ${f(tie.a)} m (vorgegeben)`, `tie spacing at most a = ${f(tie.a)} m (given)`));
       for (const row of tie.rows) {
-        body += proofLine({ label: L(`Anker ${row.name}`, `Tie ${row.name}`), num: row.Z, den: tie.F, numName: `${row.name} \\cdot a`, denName: 'F_{zul}' });
+        body += proofLine({ label: r.panel ? L(`Ankerlage ${row.name}`, `Tie level ${row.name}`) : L(`Anker ${row.name}`, `Tie ${row.name}`), num: row.Z, den: tie.F, numName: `${row.name} \\cdot a`, denName: 'F_{zul}' });
       }
       body += note(L('Tragkraft = zulässige Gebrauchslast des Herstellers; verglichen wird mit der charakteristischen Ankerkraft.', 'Capacity = manufacturer’s permissible working load; compared with the characteristic tie force.'));
       if (r.back) body += note(L('Dübel nach Datenblatt setzen: Bohrloch, Setztiefe, Rand- und Achsabstände, Betonfestigkeit bzw. Fels. Die Werte sind Richtwerte des Herstellers; im Fels die Tragfähigkeit vor Ort prüfen (Probebelastung). Der Anker nimmt nur Zug auf: Die Schalung muss oben und seitlich gegen Abheben und Verschieben gesichert sein.', 'Set the anchors to the datasheet: drill hole, embedment, edge and axis distances, concrete strength or rock. The values are the manufacturer’s recommendations; in rock verify the capacity on site (proof load). The tie takes tension only: secure the formwork against lifting and sliding.'));
       add(r.back ? L('Rückverankerung (einhäuptige Schalung)', 'Back-anchoring (single-sided formwork)') : L('Anker (zweihäuptige Schalung)', 'Ties (double-sided formwork)'), L('Ankerabstand und Ankerkraft', 'Tie spacing and tie force'), body);
-      add(L('Ankerstellen entlang der Wand', 'Tie positions along the wall'), L('Anzahl, Abstand, Randabstand', 'Number, spacing, edge distance'), spreadBody(r.tieRow, 'a', r.gurts.length, L('Anker', 'ties')));
+      if (r.tieRow.panel) {
+        const tr = r.tieRow;
+        let pb = '';
+        pb += given(L(`Anker im Rahmenprofil an jedem Elementstoss und an beiden Enden der Wand; Standardelement w = ${f(tr.w)} m, das letzte Element als Ausgleich.`, `Ties in the frame profile at every panel joint and at both ends of the wall; standard panel w = ${f(tr.w)} m, the last panel as a filler.`));
+        pb += eq(`n_E = \\left\\lceil \\dfrac{L}{w} \\right\\rceil = \\left\\lceil \\dfrac{${f(tr.L)}}{${f(tr.w)}} \\right\\rceil = ${tr.nE},\\qquad n = n_E + 1 = ${tr.n}`);
+        pb += res(`${tr.n} \\cdot ${r.gurts.length} = ${underlined(`${tr.n * r.gurts.length}`)}\;\\text{${L('Anker', 'ties')}}`);
+        add(L('Ankerstellen entlang der Wand', 'Tie positions along the wall'), L('Elementstösse und Enden', 'Panel joints and ends'), pb);
+      } else add(L('Ankerstellen entlang der Wand', 'Tie positions along the wall'), L('Anzahl, Abstand, Randabstand', 'Number, spacing, edge distance'), spreadBody(r.tieRow, 'a', r.gurts.length, L('Anker', 'ties')));
     }
   } else if (r.brace) {
     const b = r.brace;
@@ -292,13 +320,22 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     {
       const s = m.sheet;
       let body = '';
-      body += given(L(`Schalhaut t = ${f(mm.sheet.t, 0)} mm, f_m,d = ${f(mm.sheet.fm)} N/mm², f_v,d = ${f(mm.sheet.fv)} N/mm², E = ${f(mm.sheet.E, 0)} N/mm²; Spannweite = Trägerabstand l = ${f(s.l)} m`, `Sheathing t = ${f(mm.sheet.t, 0)} mm, f_m,d = ${f(mm.sheet.fm)} N/mm², f_v,d = ${f(mm.sheet.fv)} N/mm², E = ${f(mm.sheet.E, 0)} N/mm²; span = beam spacing l = ${f(s.l)} m`));
+      const cat = SHEETS[mm.sheet.type];
+      const fvTxt = mm.sheet.fv > 0 ? `${f(mm.sheet.fv)} N/mm²` : '–';
+      body += given(L(`Schalhaut ${cat ? `${nm(cat.name)}: ` : ''}t = ${f(mm.sheet.t, 0)} mm, f_m,d = ${f(mm.sheet.fm)} N/mm², f_v,d = ${fvTxt}, E = ${f(mm.sheet.E, 0)} N/mm²; Spannweite = Trägerabstand l = ${f(s.l)} m`, `Sheathing ${cat ? `${nm(cat.name)}: ` : ''}t = ${f(mm.sheet.t, 0)} mm, f_m,d = ${f(mm.sheet.fm)} N/mm², f_v,d = ${fvTxt}, E = ${f(mm.sheet.E, 0)} N/mm²; span = beam spacing l = ${f(s.l)} m`));
+      if (cat && cat.fmk) {
+        // Bemessungswerte aus den charakteristischen Werten der Unterlage
+        body += eq(`f_{m,d} = \\dfrac{k_{mod} \\cdot f_{m,k}}{\\gamma_M} = \\dfrac{${f(SHEET_KMOD, 1)} \\cdot ${f(cat.fmk, 1)}}{${f(SHEET_GAMMA_M, 1)}} = ${f(cat.fm)}${u('N/mm^2')}${cat.fvk ? `,\\qquad f_{v,d} = \\dfrac{${f(SHEET_KMOD, 1)} \\cdot ${f(cat.fvk, 1)}}{${f(SHEET_GAMMA_M, 1)}} = ${f(cat.fv)}${u('N/mm^2')}` : ''}`);
+        if (cat.EI) body += eq(`E = \\dfrac{EI}{t^3/12} = \\dfrac{${f(cat.EI, 1)}}{${f(cat.t / 1000, 3)}^3/12} = ${f(cat.E, 0)}${u('N/mm^2')}`);
+      }
       body += eq(`q_d = \\gamma_F \\cdot \\sigma_{\\max} = ${f(m.gammaF)} \\cdot ${f(m.sigma)} = ${f(s.qd)}${u('kN/m^2')}`);
       body += eq(`M_d = \\dfrac{q_d \\cdot l^2}{8} = \\dfrac{${f(s.qd)} \\cdot ${f(s.l)}^2}{8} = ${f(s.M, 3)}${u('kNm/m')},\\qquad \\sigma_m = \\dfrac{M_d}{W} = \\dfrac{${f(s.M, 3)}}{${f(s.W * 1e6, 2)} \\cdot 10^{-6}} = ${f(s.sigmaM)}${u('N/mm^2')}`);
       body += eq(`V_d = 1.25 \\cdot \\dfrac{q_d \\cdot l}{2} = ${f(s.V, 3)}${u('kN/m')},\\qquad \\tau = 1.5 \\cdot \\dfrac{V_d}{A} = 1.5 \\cdot \\dfrac{${f(s.V, 3)}}{${f(s.A, 3)}} = ${f(s.tau, 3)}${u('N/mm^2')}`);
       body += eq(`w = \\dfrac{5 \\cdot \\sigma_{\\max} \\cdot l^4}{384 \\cdot E I} = \\dfrac{5 \\cdot ${f(m.sigma)} \\cdot ${f(s.l)}^4}{384 \\cdot ${f(s.EI, 3)}} = ${f(s.w * 1000)}${u('mm')}`);
       body += proofLine({ label: L('Biegung', 'Bending'), num: s.sigmaM, den: mm.sheet.fm, numName: '\\sigma_m', denName: 'f_{m,d}', digits: 2 });
-      body += proofLine({ label: L('Schub', 'Shear'), num: s.tau, den: mm.sheet.fv, numName: '\\tau', denName: 'f_{v,d}', digits: 3 });
+      if (s.etaV !== null) body += proofLine({ label: L('Schub', 'Shear'), num: s.tau, den: mm.sheet.fv, numName: '\\tau', denName: 'f_{v,d}', digits: 3 });
+      else body += note(L('Schub: Die freie Unterlage des Herstellers nennt keine Schubfestigkeit – hier nicht nachgewiesen (bei Bedarf eigene Werte eingeben).', 'Shear: the manufacturer’s free document gives no shear strength – not checked here (enter own values if needed).'));
+      if (cat && cat.fmk) body += note(L(`k_mod = ${f(SHEET_KMOD, 1)} und γ_M = ${f(SHEET_GAMMA_M, 1)} wie in den zulässigen Werten von Doka (Formwork sheets, S. 6); Decklage quer zu den Trägern (Werte parallel zur Faser).`, `k_mod = ${f(SHEET_KMOD, 1)} and γ_M = ${f(SHEET_GAMMA_M, 1)} as in Doka’s permissible values (Formwork sheets, p. 6); face layer across the beams (values parallel to the grain).`));
       body += note(L('Streifen 1 m breit. Biegung als Einfeldträger, Schub als Zweifeldträger (1.25·q·l/2), Durchbiegung mit dem charakteristischen Druck.', 'Strip 1 m wide. Bending as single span, shear as two-span beam (1.25·q·l/2), deflection with the characteristic pressure.'));
       add(L('Nachweis Schalhaut', 'Check sheathing'), L('Biegung, Schub, Durchbiegung', 'Bending, shear, deflection'), body);
     }

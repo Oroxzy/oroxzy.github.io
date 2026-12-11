@@ -2,7 +2,7 @@
 // Bauteilnachweise (Schalhaut, Träger, Gurt). Rechenkern ohne DOM.
 import { maxPressure, pressureProfile, profileResultants, riseRate, isFlowing, DIN_V_MAX, DIN_H_MAX } from './pressure.js';
 import { solveBeam } from './beam.js';
-import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow } from './catalog.js';
+import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow, PANELS, panelStack, usesPanel, panelTieRow } from './catalog.js';
 
 // Ankerstäbe, Träger, Gurtprofile, Stützböcke und Dübel stehen im Herstellerkatalog (catalog.js)
 export { TIES };
@@ -119,7 +119,10 @@ function tooClose(out, path, design) {
 export function computeFormwork(model) {
   const p = model.pressure;
   const H = p.H;
-  const top = Math.max(H, p.top || H);
+  // Rahmenschalung: Höhe und Ankerlagen aus den Elementen des Herstellers
+  const panelData = usesPanel(model) ? PANELS[model.system.panel.type] : null;
+  const stack = panelData ? panelStack(panelData, model.system.panel.stack, H) : null;
+  const top = stack ? stack.h : Math.max(H, p.top || H);
   const out = { H, top, warnings: [] };
   const needsRate = p.method === 'din' || p.method === 'es';
   if (needsRate) {
@@ -147,9 +150,14 @@ export function computeFormwork(model) {
 
   // Durchlaufträger je m Wandlänge: Last = Druckbild, Stützen = Gurte (eingegeben oder automatisch gelegt)
   const sys = model.system;
-  const gurts = sys.gurtMode === 'auto' ? autoGurts(out.profile, top, sys.auto) : [...sys.gurts].sort((a, b) => a - b);
+  const gurts = stack ? [...stack.z] : sys.gurtMode === 'auto' ? autoGurts(out.profile, top, sys.auto) : [...sys.gurts].sort((a, b) => a - b);
   out.gurts = gurts;
-  if (sys.gurtMode === 'auto') out.gurtAuto = { ...sys.auto };
+  if (!stack && sys.gurtMode === 'auto') out.gurtAuto = { ...sys.auto };
+  if (stack) {
+    // Rahmenschalung: der Druck darf den zulässigen Frischbetondruck des Systems nicht überschreiten; das Element
+    // trägt ihn zu den Ankerlagen (vereinfacht als Durchlaufträger über die Ankerlagen)
+    out.panel = { ...panelData, id: sys.panel.type, stack, auto: sys.panel.stack === 'auto', eta: out.pressure.sigma / panelData.pzul };
+  }
   const load = out.profile.map((pt) => ({ s: pt.y, q: pt.p }));
   const beam = solveBeam({ length: top, supports: gurts, load });
   out.beam = beam;
@@ -168,18 +176,18 @@ export function computeFormwork(model) {
   if (sys.kind === 'back') {
     // einhäuptig, rückverankert: Anker durch Schalung und Frischbeton in einen Dübel im Fels oder Bestand
     out.back = anchorCapacity(sys.back.base, tieBar(sys.tie));
-    out.ties = tieDesign(out.reactions, sys.tie, out.back.F);
+    out.ties = tieDesign(out.reactions, panelTie(sys.tie, out.panel), out.back.F);
     if (out.ties.a < MIN_SPACING) return tooClose(out, 'system.back.base', out.ties);
-    out.tieRow = spreadPoints(out.length, out.ties.a);
+    out.tieRow = out.panel ? panelTieRow(out.length, out.panel.w) : spreadPoints(out.length, out.ties.a);
     out.tieCount = out.tieRow.n * gurts.length;
   } else if (sys.kind === 'double') {
     if (out.column) {
       out.ties = columnTieDesign(out.reactions, sys.tie, out.length);
       out.tieRow = { n: 2, xs: [-COLUMN_TIE_CLEAR, out.length + COLUMN_TIE_CLEAR], column: true, L: out.length };
     } else {
-      out.ties = tieDesign(out.reactions, sys.tie);
+      out.ties = tieDesign(out.reactions, panelTie(sys.tie, out.panel));
       if (out.ties.a < MIN_SPACING) return tooClose(out, sys.tie.type === 'custom' ? 'system.tie.F' : 'system.tie.type', out.ties);
-      out.tieRow = spreadPoints(out.length, out.ties.a);
+      out.tieRow = out.panel ? panelTieRow(out.length, out.panel.w) : spreadPoints(out.length, out.ties.a);
     }
     out.tieCount = (out.column ? 4 : out.tieRow.n) * gurts.length; // Stütze: je Gurtlage zwei Anker in jeder Richtung
   } else {
@@ -191,15 +199,25 @@ export function computeFormwork(model) {
     if (out.brace.e < MIN_SPACING) return tooClose(out, sys.brace.anchor === 'custom' ? 'system.brace.anchorF' : 'system.brace.anchor', out.brace);
     out.braceRow = spreadPoints(out.length, out.brace.e);
   }
-  const aT = model.members && model.members.beam.spacing > 0 ? model.members.beam.spacing : 0.4;
-  out.beamRow = spreadPoints(out.length, aT);
-
-  if (model.members && model.members.on) out.members = memberChecks(out, model.members, sys);
+  // Ansicht: Träger im Abstand a_T bzw. Elementstösse der Rahmenschalung (Standardbreite, Rest am Ende)
+  if (out.panel) {
+    const tr = panelTieRow(out.length, out.panel.w);
+    out.panelRow = { w: tr.w, n: tr.nE, xs: tr.joints };
+    out.beamRow = { n: 0, xs: [] };
+    out.members = null; // Rahmenschalung: Schalhaut und Rahmen nach Unterlage des Herstellers (p ≤ p_zul)
+  } else {
+    const aT = model.members && model.members.beam.spacing > 0 ? model.members.beam.spacing : 0.4;
+    out.beamRow = spreadPoints(out.length, aT);
+    out.members = memberChecks(out, model.members, sys); // Schalungsteile unter der Skizze: immer nachgewiesen
+  }
   out.ok = true;
   return out;
 }
 
 export const gurtName = (i) => String.fromCharCode(65 + i); // A, B, C …
+
+// Rahmenschalung: Ankerabstand fest = Elementbreite nach Unterlage (die Ankerkraft wird geprüft, nicht der Abstand gesucht)
+const panelTie = (tie, panel) => (panel ? { ...tie, spacingMode: 'given', spacing: panel.a } : tie);
 
 // Ankerstab aus der Eingabe: Katalog oder eigene Tragkraft
 export const tieBar = (tie) => (tie.type === 'custom' ? { name: null, F: tie.F, d: null } : TIES[tie.type]);
@@ -316,7 +334,7 @@ export function memberChecks(fw, m, sys) {
   sheet.EI = sh.E * 1000 * sheet.I; // kNm²
   sheet.w = (5 * sigma * l1 ** 4) / (384 * sheet.EI); // m
   sheet.etaM = sheet.sigmaM / sh.fm;
-  sheet.etaV = sheet.tau / sh.fv;
+  sheet.etaV = sh.fv > 0 ? sheet.tau / sh.fv : null; // ohne freien Schubwert nicht nachgewiesen
   out.sheet = sheet;
 
   // Träger: Durchlaufträger über die Gurte mit dem echten Druckbild, Last σ·a
@@ -384,6 +402,6 @@ export function memberChecks(fw, m, sys) {
   // Ebenheit: Summe der Durchbiegungen gegen das zulässige Stichmass
   const wSum = sheet.w + (beam.ok ? beam.w : 0) + waler.w;
   out.flatness = { wSum, limit: m.wLimit / 1000, eta: wSum / (m.wLimit / 1000) };
-  out.etaMax = Math.max(sheet.etaM, sheet.etaV, beam.etaM || 0, beam.etaV || 0, waler.etaM, waler.etaV, waler.etaVM, out.flatness.eta);
+  out.etaMax = Math.max(sheet.etaM, sheet.etaV || 0, beam.etaM || 0, beam.etaV || 0, waler.etaM, waler.etaV, waler.etaVM, out.flatness.eta);
   return out;
 }

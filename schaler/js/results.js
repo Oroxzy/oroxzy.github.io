@@ -47,7 +47,8 @@ export function summaryHtml(model, all) {
   s += chip('σ<sub>max</sub>', `${f(pr.sigma)} kN/m²`, `${methodName(model.pressure.method)}${model.pressure.method === 'din' || model.pressure.method === 'es' ? `, h<sub>s</sub> = ${f(pr.hs)} m` : ''}`);
   if (r.rate && r.rate.v) s += chip('v', `${f(r.rate.v)} m/h`, L('Steiggeschwindigkeit', 'Rate of rise'));
   s += chip('F', `${f(r.resultants.F)} kN/m`, L('Resultierende je m Wand', 'Resultant per m of wall'));
-  s += chip(L('Lagerkräfte', 'Reactions'), r.reactions.map((x) => `${x.name} = ${f(x.R)}`).join(' · '), L('kN/m je m Wand', 'kN/m per m of wall'));
+  s += chip(L('Lagerkräfte', 'Reactions'), r.reactions.map((x) => `${x.name} = ${f(x.R)}`).join(' · '), r.panel ? L('kN/m je m Wand an den Ankerlagen', 'kN/m per m of wall at the tie levels') : L('kN/m je m Wand', 'kN/m per m of wall'));
+  if (r.panel) s += chip(nm(r.panel.name), `${r.panel.stack.parts.map((h) => f(h)).join(' + ')} m`, L(`Ankerlagen ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>zul</sub> = ${r.panel.pzul} kN/m²`, `tie levels ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>perm</sub> = ${r.panel.pzul} kN/m²`));
   if (r.gurtAuto) s += chip(L('Gurte', 'Walers'), r.gurts.map((y) => f(y)).join(' · '), L('m über der Unterkante, automatisch gelegt', 'm above the base, placed automatically'));
   if (r.ties && r.ties.column) {
     const t = r.ties;
@@ -57,7 +58,7 @@ export function summaryHtml(model, all) {
     const row = r.tieRow;
     const capText = r.back ? L(`${f(t.F, t.F % 1 ? 1 : 0)} kN je Anker (${r.back.governs === 'base' ? 'Dübel' : 'Stab'})`, `${f(t.F, t.F % 1 ? 1 : 0)} kN per tie (${r.back.governs === 'base' ? 'anchor' : 'rod'})`) : L(`${t.F} kN je Anker`, `${t.F} kN per tie`);
     s += chip(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Ankerabstand', 'Tie spacing'), `a = ${f(t.a)} m`, L(`erf. ${f(t.aReq)} m · `, `req. ${f(t.aReq)} m · `) + capText);
-    s += chip(L('Ankerstellen', 'Tie positions'), `${row.n} ${L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
+    s += chip(L('Ankerstellen', 'Tie positions'), `${row.n} ${r.panel ? L('je Ankerlage', 'per tie level') : L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, row.panel ? L(`in jedem Elementstoss (w = ${f(row.w)} m) und an den Enden`, `at every panel joint (w = ${f(row.w)} m) and at the ends`) : row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
   }
   if (r.brace) {
     const b = r.brace;
@@ -69,18 +70,65 @@ export function summaryHtml(model, all) {
   s += '</div>';
   if (r.ties) {
     const t = r.ties;
-    s += designHead({ title: r.back ? L('Rückverankerung', 'Back-anchoring') : L('Anker', 'Ties'), eta: t.etaMax, state: t.etaMax > 1 + 1e-9 ? 'bad' : 'good', govern: L(`Gurt ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`, `waler ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`) });
+    if (r.panel) s += designHead({ title: L(`Rahmenschalung ${nm(r.panel.name)} (σ_max ≤ p_zul)`, `Panel formwork ${nm(r.panel.name)} (σ_max ≤ p_perm)`), eta: r.panel.eta, state: r.panel.eta > 1 + 1e-9 ? 'bad' : 'good' });
+    s += designHead({ title: r.back ? L('Rückverankerung', 'Back-anchoring') : L('Anker', 'Ties'), eta: t.etaMax, state: t.etaMax > 1 + 1e-9 ? 'bad' : 'good', govern: L(`${r.panel ? 'Ankerlage' : 'Gurt'} ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`, `${r.panel ? 'tie level' : 'waler'} ${t.rows.reduce((g, x) => (x.eta > g.eta ? x : g)).name}`) });
   }
   if (r.brace) s += designHead({ title: r.brace.cap ? L(`Anker des Stützbocks (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`, `Brace anchor (${r.brace.count} × ${f(r.brace.cap.F, 1)} kN)`) : L('Anker des Stützbocks', 'Brace anchor'), eta: r.brace.eta, state: r.brace.eta > 1 + 1e-9 ? 'bad' : 'good' });
   if (r.members) {
     const m = r.members;
     const head = (title, eta) => designHead({ title, eta, state: eta > 1 + 1e-9 ? 'bad' : 'good' });
-    s += head(L('Schalhaut', 'Sheathing'), Math.max(m.sheet.etaM, m.sheet.etaV));
+    s += head(L('Schalhaut', 'Sheathing'), Math.max(m.sheet.etaM, m.sheet.etaV || 0));
     if (m.beam.ok) s += head(L('Träger', 'Beam'), Math.max(m.beam.etaM, m.beam.etaV));
     s += head(L('Gurt', 'Waler'), Math.max(m.waler.etaM, m.waler.etaV, m.waler.etaVM));
     s += head(L('Ebenheit (Σ w)', 'Flatness (Σ w)'), m.flatness.eta);
   }
   return s;
+}
+
+// Ergebnis je Zeile der Schalungsteile unter der Skizze: { schlüssel: HTML } mit Ausnutzung und dem massgebenden
+// Wert (Abstand, Anzahl). Ohne Rechnung (Eingabefehler) bleibt die Spalte leer.
+export function partsResults(model, all) {
+  const out = {};
+  const r = all && all.fw;
+  if (!r) return out;
+  const pill = (eta, sub) => {
+    const state = eta > 1 + 1e-9 ? 'bad' : 'good';
+    // über 1 nie als „100 %“ zeigen (rot, aber gerundet wie erfüllt)
+    const pct = state === 'bad' ? Math.max(101, Math.round(eta * 100)) : Math.round(eta * 100);
+    return `<span class="sch-pill ${state}">${pct} %</span>${sub ? `<span class="sch-part-sub">${sub}</span>` : ''}`;
+  };
+  const gov = (pairs) => pairs.reduce((g, p) => (p[1] > g[1] ? p : g));
+  const m = r.members;
+  if (m) {
+    const sh = gov([[L('Biegung', 'bending'), m.sheet.etaM], [L('Schub', 'shear'), m.sheet.etaV || 0]]);
+    out.sheet = pill(sh[1], `${sh[0]} · l = ${f(m.sheet.l)} m${m.sheet.etaV === null ? L(' · ohne Schubwert', ' · no shear value') : ''}`);
+    if (m.beam.ok) {
+      const bm = gov([[L('Biegung', 'bending'), m.beam.etaM], [L('Querkraft', 'shear'), m.beam.etaV]]);
+      out.beam = pill(bm[1], `${bm[0]} · ${r.beamRow.n} ${r.column ? L('je Seite', 'per side') : L('Stück', 'pcs')}`);
+    }
+    const wl = gov([[L('Biegung', 'bending'), m.waler.etaM], [L('Schub', 'shear'), m.waler.etaV], [L('Vergleich', 'combined'), m.waler.etaVM]]);
+    out.waler = pill(wl[1], `${wl[0]} · ℓ = ${f(m.waler.l)} m`);
+    out.flat = pill(m.flatness.eta, `Σ w = ${f(m.flatness.wSum * 1000)} mm`);
+  }
+  if (r.panel) {
+    const rel = r.panel.eta > 1 + 1e-9 ? '>' : '≤';
+    out.panel = pill(r.panel.eta, L(`σ_max = ${f(r.pressure.sigma)} ${rel} p_zul = ${r.panel.pzul} kN/m²`, `σ_max = ${f(r.pressure.sigma)} ${rel} p_perm = ${r.panel.pzul} kN/m²`));
+  }
+  if (r.ties) {
+    const t = r.ties;
+    const sub = t.column ? L(`${r.tieCount} Stück, aussen an den Ecken`, `${r.tieCount} pcs, outside at the corners`) : L(`a = ${f(t.a)} m · ${r.tieCount} Stück`, `a = ${f(t.a)} m · ${r.tieCount} pcs`);
+    out.tie = pill(t.etaMax, sub);
+  }
+  if (r.brace) {
+    const b = r.brace;
+    const fr = b.frame;
+    const warn = fr && ((fr.pmax && r.pressure.sigma > fr.pmax + 1e-9) || b.outside || (b.emax && b.mode === 'given' && b.e > b.emax + 1e-9));
+    const sub = `e = ${f(b.e)} m · ${r.braceRow.n} ${L('Böcke', 'frames')}`;
+    out.frame = fr ? `<span class="sch-pill ${warn ? 'warn' : 'good'}">${warn ? L('prüfen', 'check') : L('Tabelle', 'table')}</span><span class="sch-part-sub">${sub}</span>` : `<span class="sch-part-sub">${sub}</span>`;
+    const n = b.count ? L(`${b.count} je Bock · ${b.count * r.braceRow.n} Stück`, `${b.count} per frame · ${b.count * r.braceRow.n} pcs`) : L(`${f(b.anchorF)} kN je Bock`, `${f(b.anchorF)} kN per frame`);
+    out.slab = pill(b.eta, n);
+  }
+  return out;
 }
 
 // Länge mit 2 Stellen, mit 3 nur wenn nötig (Randabstand 0.685 m)
@@ -101,9 +149,26 @@ export function messages(model, all) {
       case 'tempCap': out.push({ kind: 'note', text: L('Temperatur-Abschlag auf 30 % begrenzt.', 'Temperature reduction limited to 30 %.') }); break;
       case 'esTemp': out.push({ kind: 'warn', text: L(`Betontemperatur ${v(w.temp, 1)} °C ausserhalb der Tabelle (5 … 30 °C): Randwert verwendet.`, `Concrete temperature ${v(w.temp, 1)} °C outside the table (5 … 30 °C): edge value used.`) }); break;
       case 'capped': out.push({ kind: 'note', text: L('Der Rechenwert liegt über dem hydrostatischen Druck: Es gilt γ·H.', 'The computed value exceeds the hydrostatic pressure: γ·H governs.') }); break;
-      case 'negativeReaction': out.push({ kind: 'warn', text: L('Eine Lagerkraft ist negativ (Gurt zieht zum Beton hin): Gurte anders verteilen.', 'A reaction is negative (waler pulls towards the concrete): rearrange the walers.') }); break;
+      case 'negativeReaction': {
+        // Rahmenschalung: Ankerlage über dem Betonspiegel bekommt rechnerisch nur einen kleinen Zug zur Wand – Hinweis
+        const neg = all.fw.reactions.filter((q) => q.R < -1e-9);
+        if (all.fw.panel && neg.every((q) => q.s > all.fw.H - 1e-9)) {
+          out.push({ kind: 'note', text: L(`Ankerlage ${neg.map((q) => q.name).join(', ')} liegt über dem Betonspiegel und bekommt rechnerisch kaum Last (${neg.map((q) => f(q.R)).join(', ')} kN/m). Anker trotzdem einbauen; die übrigen Ankerkräfte gelten.`, `Tie level ${neg.map((q) => q.name).join(', ')} lies above the concrete surface and gets hardly any load in the calculation (${neg.map((q) => f(q.R)).join(', ')} kN/m). Install the ties anyway; the other tie forces apply.`) });
+          break;
+        }
+        out.push({ kind: 'warn', text: all.fw.panel ? L('Eine Ankerlage bekommt rechnerisch eine negative Kraft: Die Rechnung als Durchlaufträger über die Ankerlagen ist hier zu grob. Aufbau und Ankerung nach der Unterlage des Herstellers prüfen.', 'A tie level gets a negative force in the calculation: the continuous-beam model over the tie levels is too coarse here. Check the arrangement and tie layout in the manufacturer’s document.') : L('Eine Lagerkraft ist negativ (Gurt zieht zum Beton hin): Gurte anders verteilen.', 'A reaction is negative (waler pulls towards the concrete): rearrange the walers.') });
+        break;
+      }
       default: break;
     }
+  }
+  const pn = all.fw.panel;
+  if (pn && pn.eta > 1 + 1e-9) out.push({ kind: 'warn', text: L(`σ_max = ${f(all.fw.pressure.sigma)} kN/m² > p_zul = ${pn.pzul} kN/m²: Die Rahmenschalung ${nm(pn.name)} ist dafür nicht ausgelegt. Langsamer betonieren (kleineres v), Konsistenz oder Abbinden ändern oder eine Trägerschalung bemessen.`, `σ_max = ${f(all.fw.pressure.sigma)} kN/m² > p_perm = ${pn.pzul} kN/m²: the panel formwork ${nm(pn.name)} is not designed for it. Place more slowly (smaller v), change consistency or setting, or design a girder formwork.`) });
+  // Rahmenschalung: Abstand fest (Elementbreite) – zu schwacher Anker ist ein Fehler der Wahl, nicht des Abstands
+  const tp = all.fw.ties;
+  if (pn && tp && tp.etaMax > 1 + 1e-9) {
+    const g = tp.rows.reduce((x, y) => (y.eta > x.eta ? y : x));
+    out.push({ kind: 'warn', text: L(`Anker überlastet: Z = ${f(g.Z)} kN > ${f(tp.F)} kN in Ankerlage ${g.name} bei a = ${f(tp.a)} m (Elementbreite). Stärkeren Ankerstab wählen, langsamer betonieren oder schmalere Elemente nach der Unterlage.`, `Tie overloaded: Z = ${f(g.Z)} kN > ${f(tp.F)} kN at tie level ${g.name} with a = ${f(tp.a)} m (panel width). Choose a stronger tie rod, place more slowly or use narrower panels per the document.`) });
   }
   const fr = all.fw.brace && all.fw.brace.frame;
   if (fr && fr.pmax && all.fw.pressure.sigma > fr.pmax + 1e-9) out.push({ kind: 'warn', text: L(`σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: Der Stützbock ist laut Hersteller nur bis ${fr.pmax} kN/m² bemessen.`, `σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: according to the manufacturer the frame is designed for up to ${fr.pmax} kN/m² only.`) });
@@ -142,7 +207,7 @@ export function sourcesHtml() {
       'Inclined anchorage of the brace frame (anchor at 45° in the base slab, anchor force F_A = √(H² + V²), deviation force U = 2·F_A·sin(β/2) with β = α − 45°): <em>Stützbock STB – Belastungstabellen</em>, preliminary notes, MEVA: <a href="https://kenobi.meva.net/de-ch/wp-content/uploads/sites/29/2022/05/STB-Belastungstabelle-dt.pdf" rel="noopener">meva.net</a>'),
   ];
   const cat = catalogSourcesHtml();
-  return `<ol class="sch-sources">${items.map((x) => `<li>${x}</li>`).join('')}</ol><h3 class="sch-sub">${escapeHtml(L('Herstellerkatalog (Ankerstäbe, Träger, Stützböcke, Dübel)', 'Manufacturer catalogue (tie rods, beams, brace frames, anchors)'))}</h3><ul class="sch-sources">${cat.map((x) => `<li>${x}</li>`).join('')}</ul><p class="help">${escapeHtml(L('Werte der Hersteller: zulässige Lasten bzw. Richtwerte wie in den Unterlagen; Bemessungswerte der Träger = 1.5 × zulässig. Die Unterlagen und die Typenstatik des Herstellers gehen immer vor.', 'Manufacturer values: permissible loads or recommended values as in the documents; design values of the beams = 1.5 × permissible. The manufacturer’s documents and type calculations always take precedence.'))}</p><p class="help">${escapeHtml(L('Alle Beispiele haben eigene Zahlen. Werte aus Normen und Herstellerunterlagen vor Gebrauch selbst prüfen.', 'All examples use their own numbers. Check values from standards and manufacturer documents before use.'))}</p>`;
+  return `<ol class="sch-sources">${items.map((x) => `<li>${x}</li>`).join('')}</ol><h3 class="sch-sub">${escapeHtml(L('Herstellerkatalog (Ankerstäbe, Schalungsplatten, Träger, Rahmenschalungen, Stützböcke, Dübel)', 'Manufacturer catalogue (tie rods, formwork sheets, beams, panel formwork, brace frames, anchors)'))}</h3><ul class="sch-sources">${cat.map((x) => `<li>${x}</li>`).join('')}</ul><p class="help">${escapeHtml(L('Werte der Hersteller: zulässige Lasten bzw. Richtwerte wie in den Unterlagen; Bemessungswerte der Träger = 1.5 × zulässig, der Schalungsplatten f_d = 0.9 · f_k / 1.3 (wie Doka, Formwork sheets S. 6). Die Unterlagen und die Typenstatik des Herstellers gehen immer vor.', 'Manufacturer values: permissible loads or recommended values as in the documents; design values of the beams = 1.5 × permissible, of the formwork sheets f_d = 0.9 · f_k / 1.3 (as Doka, Formwork sheets p. 6). The manufacturer’s documents and type calculations always take precedence.'))}</p><p class="help">${escapeHtml(L('Alle Beispiele haben eigene Zahlen. Werte aus Normen und Herstellerunterlagen vor Gebrauch selbst prüfen.', 'All examples use their own numbers. Check values from standards and manufacturer documents before use.'))}</p>`;
 }
 
 export const tieName = (type) => (TIES[type] ? TIES[type].name : L('eigene Tragkraft', 'own capacity'));

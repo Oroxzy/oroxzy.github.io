@@ -1,11 +1,12 @@
-// Schaler – Eingabekarten als Beschreibung (Felder mit Pfad im Modell, Einheit, Sichtbarkeit) und ihr HTML.
-// app.js baut daraus die Karten neu, wenn sich Aufbau oder Sprache ändern; beim Tippen bleiben die Felder stehen.
+// Schaler – Eingabe als Beschreibung (Felder mit Pfad im Modell, Einheit, Sichtbarkeit) und ihr HTML: links die
+// Karten zu Beton, Druck und Gurtlage, unter der Skizze die Schalungsteile entlang des Lastwegs (partsHtml).
+// app.js baut beides neu, wenn sich Aufbau oder Sprache ändern; beim Tippen bleiben die Felder stehen.
 import { plain, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 import { getPath } from './model.js';
 import { DIN_CLASS_IDS } from './pressure.js';
 import { gurtName } from './formwork.js';
-import { TIES, BEAMS, ANCHOR_BASES, BRACE_FRAMES, WALER_FAMILIES, walerNames, nm } from './catalog.js';
+import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, usesPanel } from './catalog.js';
 import { consistencyName } from './solution.js';
 
 const num = (path, label, sym, unit, extra = {}) => ({ type: 'num', path, label, sym, unit, ...extra });
@@ -40,7 +41,7 @@ export function cardSpecs() {
         ]),
         num('pressure.H', L('Betonierhöhe', 'Pour height'), 'H', 'm', { show: (m) => m.pressure.method !== 'liquid' }),
         num('pressure.H', L('Schalungshöhe', 'Formwork height'), 'H', 'm', { show: (m) => m.pressure.method === 'liquid', key: 'H-liquid' }),
-        num('pressure.top', L('Schalungshöhe (leer = H)', 'Formwork height (empty = H)'), 'H<sub>S</sub>', 'm', { nullable: true, placeholder: '= H', show: (m) => m.pressure.method !== 'liquid' }),
+        num('pressure.top', L('Schalungshöhe (leer = H)', 'Formwork height (empty = H)'), 'H<sub>S</sub>', 'm', { nullable: true, placeholder: '= H', show: (m) => m.pressure.method !== 'liquid' && !usesPanel(m) }),
         num('pressure.gamma', L('Wichte Frischbeton', 'Unit weight of fresh concrete'), 'γ<sub>c</sub>', 'kN/m³', { show: (m) => m.pressure.method !== 'liquid' }),
         num('pressure.liquid.gamma', L('Wichte der Flüssigkeit', 'Unit weight of the liquid'), 'γ', 'kN/m³', { show: (m) => m.pressure.method === 'liquid' }),
         num('pressure.liquid.level', L('Füllhöhe ab Unterkante', 'Fill height above the base'), 'h<sub>F</sub>', 'm', { show: (m) => m.pressure.method === 'liquid' }),
@@ -90,70 +91,22 @@ export function cardSpecs() {
     },
     {
       id: 'systemCard',
-      title: L('Schalung und Gurte', 'Formwork and walers'),
+      title: (m) => (usesPanel(m) ? L('Bauart', 'Type') : L('Bauart und Gurte', 'Type and walers')),
       show: isPressure,
-      help: L('Gurte: Höhe über der Unterkante der Schalung. Sie sind die Lager des senkrechten Trägers. Anker- und Bockstellen verteilt die App gleichmässig über die Länge der Schalung.', 'Walers: height above the formwork base. They support the vertical beam. The app spreads ties and brace frames evenly over the formwork length.'),
+      help: (m) => usesPanel(m) ? L('Bauart und Bauteil. Die Teile der Schalung (Rahmenelemente, Anker) wählst du unter der Skizze.', 'Type and member. Choose the formwork parts (panels, ties) below the sketch.') : L('Gurte: Höhe über der Unterkante der Schalung. Sie sind die Lager des senkrechten Trägers. Die Teile der Schalung (Schalhaut, Träger, Gurtprofil, Anker, Stützbock) wählst du unter der Skizze.', 'Walers: height above the formwork base. They support the vertical beam. Choose the formwork parts (sheathing, beams, waler section, ties, brace frame) below the sketch.'),
       fields: [
         sel('system.kind', L('Bauart', 'Type'), [['double', L('zweihäuptig (Anker durch die Wand)', 'double-sided (ties through the wall)')], ['single', L('einhäuptig mit Stützbock', 'single-sided with brace frames')], ['back', L('einhäuptig, rückverankert in Fels oder Bestand', 'single-sided, anchored back into rock or existing concrete')]]),
         sel('pressure.plan.kind', L('Bauteil', 'Member'), [['wall', L('Wand', 'Wall')], ['column', L('Stütze', 'Column')]], { show: (m) => !planInRate(m), key: 'plan-kind-system' }),
         num('pressure.plan.L', L('Länge der Schalung', 'Formwork length'), 'L', 'm', { show: (m) => !planInRate(m) && isWall(m), key: 'plan-L-system' }),
         num('pressure.plan.a', L('Seite', 'Side'), 'a', 'm', { show: (m) => !planInRate(m) && !isWall(m), key: 'plan-a-system' }),
         num('pressure.plan.b', L('Seite', 'Side'), 'b', 'm', { show: (m) => !planInRate(m) && !isWall(m), key: 'plan-b-system' }),
-        sel('system.gurtMode', L('Lage der Gurte', 'Waler positions'), [['manual', L('Höhen eingeben', 'enter heights')], ['auto', L('automatisch legen', 'place automatically')]]),
-        num('system.auto.n', L('Anzahl Gurte', 'Number of walers'), 'n', '', { show: (m) => m.system.gurtMode === 'auto', int: true }),
-        num('system.auto.bottom', L('Unterster Gurt über der Unterkante', 'Lowest waler above the base'), 'u', 'm', { show: (m) => m.system.gurtMode === 'auto' }),
-        num('system.auto.top', L('Oberster Gurt unter der Oberkante', 'Top waler below the top'), 'o', 'm', { show: (m) => m.system.gurtMode === 'auto' }),
+        sel('system.gurtMode', L('Lage der Gurte', 'Waler positions'), [['manual', L('Höhen eingeben', 'enter heights')], ['auto', L('automatisch legen', 'place automatically')]], { show: (m) => !usesPanel(m) }),
+        num('system.auto.n', L('Anzahl Gurte', 'Number of walers'), 'n', '', { show: (m) => !usesPanel(m) && m.system.gurtMode === 'auto', int: true }),
+        num('system.auto.bottom', L('Unterster Gurt über der Unterkante', 'Lowest waler above the base'), 'u', 'm', { show: (m) => !usesPanel(m) && m.system.gurtMode === 'auto' }),
+        num('system.auto.top', L('Oberster Gurt unter der Oberkante', 'Top waler below the top'), 'o', 'm', { show: (m) => !usesPanel(m) && m.system.gurtMode === 'auto' }),
+        { type: 'note', show: usesPanel, text: (m) => L(`Rahmenschalung ${nm(PANELS[m.system.panel.type].name)}: Die Anker sitzen an festen Stellen im Element, darum keine Gurte. System und Aufbau wählst du unter der Skizze.`, `Panel formwork ${nm(PANELS[m.system.panel.type].name)}: the ties sit at fixed positions in the panel, so there are no walers. Choose the system and arrangement below the sketch.`) },
       ],
       extra: 'gurts',
-      after: [
-        sel('system.tie.type', L('Ankerstab', 'Tie rod'), [...Object.entries(TIES).map(([id, t]) => [id, `${t.name} – ${t.F} kN`]), ['custom', L('eigene Tragkraft', 'own capacity')]], { show: hasTies }),
-        num('system.tie.F', L('Tragkraft je Anker', 'Capacity per tie'), 'F<sub>zul</sub>', 'kN', { show: (m) => hasTies(m) && m.system.tie.type === 'custom' }),
-        sel('system.back.base', L('Dübel im Fels oder Bestand', 'Anchor in rock or existing concrete'), BACK_BASES.map((id) => [id, baseText(id)]), { show: (m) => m.system.kind === 'back' }),
-        sel('system.tie.spacingMode', L('Ankerabstand', 'Tie spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (m) => hasTies(m) && isWall(m) }),
-        num('system.tie.spacing', L('Ankerabstand höchstens', 'Tie spacing at most'), 'a', 'm', { show: (m) => hasTies(m) && isWall(m) && m.system.tie.spacingMode === 'given' }),
-        sel('system.brace.frame', L('Stützbock', 'Brace frame'), [['custom', L('eigene Geometrie', 'own geometry')], ...Object.entries(BRACE_FRAMES).map(([id, fr]) => [id, L(`${nm(fr.name)} – bis ${fr.Hmax} m`, `${nm(fr.name)} – up to ${fr.Hmax} m`)])], { show: isBrace }),
-        num('system.brace.hd', L('Strebe greift an in Höhe', 'Strut connects at height'), 'h<sub>d</sub>', 'm', { show: (m) => isBrace(m) && !(BRACE_FRAMES[m.system.brace.frame] && BRACE_FRAMES[m.system.brace.frame].shape) }),
-        num('system.brace.b', L('Fusspunkt der Strebe hinter der Schalung (Hebelarm zur Abstützung)', 'Strut base behind the formwork (lever arm to the rear support)'), 'b', 'm', { show: isBrace }),
-        sel('system.brace.anchorMode', L('Verankerung am Fuss', 'Anchorage at the foot'), [['inclined', L('schräg (Anker in der Bodenplatte)', 'inclined (anchor in the base slab)')], ['vertical', L('senkrecht (nur Zug)', 'vertical (tension only)')]], { show: isBrace }),
-        num('system.brace.anchorAngle', L('Neigung des Ankers', 'Anchor inclination'), 'φ', '°', { show: (m) => isBrace(m) && m.system.brace.anchorMode === 'inclined' }),
-        sel('system.brace.anchor', L('Anker in der Bodenplatte', 'Anchor in the base slab'), [...Object.keys(ANCHOR_BASES).map((id) => [id, baseText(id)]), ['custom', L('eigene Tragkraft je Bock', 'own capacity per frame')]], { show: isBrace }),
-        num('system.brace.count', L('Anker je Bock', 'Anchors per frame'), 'n<sub>A</sub>', '', { show: (m) => isBrace(m) && m.system.brace.anchor !== 'custom', int: true }),
-        num('system.brace.anchorF', L('Tragkraft der Verankerung je Bock', 'Anchorage capacity per frame'), 'F<sub>zul</sub>', 'kN', { show: (m) => isBrace(m) && m.system.brace.anchor === 'custom' }),
-        sel('system.brace.spacingMode', L('Abstand der Stützböcke', 'Brace spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: isBrace }),
-        num('system.brace.spacing', L('Abstand der Stützböcke höchstens', 'Brace spacing at most'), 'e', 'm', { show: (m) => isBrace(m) && m.system.brace.spacingMode === 'given' }),
-      ],
-    },
-    {
-      id: 'membersCard',
-      title: L('Bauteilnachweise', 'Member checks'),
-      show: isPressure,
-      fields: [
-        check('members.on', L('Schalhaut, Träger und Gurt nachweisen', 'Check sheathing, beam and waler')),
-        num('members.gammaF', L('Teilsicherheitsbeiwert Einwirkung', 'Partial factor on the action'), 'γ<sub>F</sub>', '', { show: (m) => m.members.on }),
-        { type: 'heading', label: L('Schalhaut (Streifen 1 m)', 'Sheathing (1 m strip)'), show: (m) => m.members.on },
-        num('members.sheet.t', L('Dicke', 'Thickness'), 't', 'mm', { show: (m) => m.members.on }),
-        num('members.sheet.fm', L('Biegefestigkeit (Bemessung)', 'Bending strength (design)'), 'f<sub>m,d</sub>', 'N/mm²', { show: (m) => m.members.on }),
-        num('members.sheet.fv', L('Schubfestigkeit (Bemessung)', 'Shear strength (design)'), 'f<sub>v,d</sub>', 'N/mm²', { show: (m) => m.members.on }),
-        num('members.sheet.E', L('E-Modul', 'Modulus of elasticity'), 'E', 'N/mm²', { show: (m) => m.members.on }),
-        { type: 'heading', label: L('Senkrechte Träger', 'Vertical beams'), show: (m) => m.members.on },
-        sel('members.beam.type', L('Träger', 'Beam'), [...Object.entries(BEAMS).map(([id, b]) => [id, `${nm(b.name)} – zul M = ${b.M} kNm, zul Q = ${b.Q} kN`]), ['timber', L('Kantholz', 'Squared timber')], ['custom', L('eigene Werte', 'own values')]], { show: (m) => m.members.on }),
-        num('members.beam.spacing', L('Trägerabstand', 'Beam spacing'), 'a<sub>T</sub>', 'm', { show: (m) => m.members.on }),
-        num('members.beam.b', L('Breite', 'Width'), 'b', 'mm', { show: (m) => m.members.on && m.members.beam.type === 'timber' }),
-        num('members.beam.h', L('Höhe', 'Depth'), 'h', 'mm', { show: (m) => m.members.on && m.members.beam.type === 'timber' }),
-        num('members.beam.fm', L('Biegefestigkeit (Bemessung)', 'Bending strength (design)'), 'f<sub>m,d</sub>', 'N/mm²', { show: (m) => m.members.on && m.members.beam.type === 'timber' }),
-        num('members.beam.fv', L('Schubfestigkeit (Bemessung)', 'Shear strength (design)'), 'f<sub>v,d</sub>', 'N/mm²', { show: (m) => m.members.on && m.members.beam.type === 'timber' }),
-        num('members.beam.E', L('E-Modul', 'Modulus of elasticity'), 'E', 'N/mm²', { show: (m) => m.members.on && m.members.beam.type === 'timber' }),
-        num('members.beam.MRd', L('Biegewiderstand', 'Bending resistance'), 'M<sub>Rd</sub>', 'kNm', { show: (m) => m.members.on && m.members.beam.type === 'custom' }),
-        num('members.beam.VRd', L('Querkraftwiderstand', 'Shear resistance'), 'V<sub>Rd</sub>', 'kN', { show: (m) => m.members.on && m.members.beam.type === 'custom' }),
-        num('members.beam.EI', L('Biegesteifigkeit', 'Bending stiffness'), 'EI', 'kNm²', { show: (m) => m.members.on && m.members.beam.type === 'custom' }),
-        { type: 'heading', label: L('Gurt (Stahl)', 'Waler (steel)'), show: (m) => m.members.on },
-        sel('members.waler.family', L('Profilreihe', 'Section series'), WALER_FAMILIES.map((f) => [f, f]), { show: (m) => m.members.on }),
-        { type: 'select', path: 'members.waler.profile', label: L('Profil', 'Section'), options: [], optionsOf: (m) => walerNames(m.members.waler.family).map((p) => [p, p]), show: (m) => m.members.on },
-        num('members.waler.count', L('Anzahl Profile', 'Number of sections'), 'n', '', { show: (m) => m.members.on, int: true }),
-        num('members.waler.fyk', L('Streckgrenze', 'Yield strength'), 'f<sub>y,k</sub>', 'N/mm²', { show: (m) => m.members.on }),
-        num('members.waler.gammaM', L('Teilsicherheitsbeiwert Stahl', 'Partial factor steel'), 'γ<sub>M</sub>', '', { show: (m) => m.members.on }),
-        num('members.wLimit', L('Zulässiges Stichmass (Ebenheit)', 'Permissible deviation (flatness)'), 's<sub>zul</sub>', 'mm', { show: (m) => m.members.on }),
-      ],
     },
     {
       id: 'buoyCard',
@@ -178,6 +131,7 @@ export function cardSpecs() {
 // Eingabefeld-HTML (Wert aus dem Modell; text: Rohtext, falls ein Feld gerade ungültig ist)
 function fieldHtml(field, model, raw) {
   if (field.type === 'heading') return `<h3 class="sch-sub">${escapeHtml(field.label)}</h3>`;
+  if (field.type === 'note') return `<p class="help sch-note">${escapeHtml(field.text(model))}</p>`;
   const value = getPath(model, field.path);
   const id = `f-${(field.key || field.path).replace(/\./g, '-')}`;
   if (field.type === 'check') {
@@ -225,9 +179,164 @@ export function cardsHtml(model, raw = {}) {
   return cardSpecs().filter((c) => c.show(model)).map((c) => {
     const fields = (list) => list.filter((fl) => !fl.show || fl.show(model)).map((fl) => fieldHtml(fl, model, raw)).join('');
     let body = fields(c.fields);
-    if (c.extra === 'gurts' && model.system.gurtMode !== 'auto') body += gurtsHtml(model, raw);
+    if (c.extra === 'gurts' && model.system.gurtMode !== 'auto' && !usesPanel(model)) body += gurtsHtml(model, raw);
     if (c.extra === 'items') body += itemsHtml(model, raw);
     if (c.after) body += fields(c.after);
-    return `<section class="card sch-card" id="${c.id}"><div class="card-head"><h2>${escapeHtml(c.title)}</h2></div>${c.help ? `<p class="help">${escapeHtml(c.help)}</p>` : ''}<div class="sch-fields">${body}</div></section>`;
+    return `<section class="card sch-card" id="${c.id}"><div class="card-head"><h2>${escapeHtml(typeof c.title === 'function' ? c.title(model) : c.title)}</h2></div>${c.help ? `<p class="help">${escapeHtml(typeof c.help === 'function' ? c.help(model) : c.help)}</p>` : ''}<div class="sch-fields">${body}</div></section>`;
   }).join('');
+}
+
+// ---------- Schalungsteile unter der Skizze ----------
+// Zeilen entlang des Lastwegs: Schalhaut → Träger → Gurte → Anker bzw. Stützbock → Verankerung in der Platte →
+// Ebenheit. Je Zeile die Auswahl aus dem Katalog, die wenigen nötigen Zahlen und rechts das Ergebnis (app.js füllt
+// [data-result] nach jeder Rechnung). Selten Gebrauchtes steht zugeklappt unter „Weitere Werte“.
+const frameOf = (m) => BRACE_FRAMES[m.system.brace.frame] || null;
+const hidden = { hideLabel: true };
+
+export function partSpecs(model) {
+  const m = model;
+  const rows = [];
+  if (usesPanel(m)) {
+    const pd = PANELS[m.system.panel.type];
+    const stackText = (st) => `${st.parts.map((h) => h.toFixed(2)).join(' + ')} m`;
+    rows.push({
+      key: 'panel',
+      title: L('Rahmenelemente', 'Panels'),
+      main: [
+        sel('system.panel.type', L('Rahmenschalung', 'Panel formwork'), Object.entries(PANELS).map(([id, x]) => [id, L(`${nm(x.name)} – p_zul = ${x.pzul} kN/m²`, `${nm(x.name)} – p_perm = ${x.pzul} kN/m²`)]), hidden),
+        sel('system.panel.stack', L('Aufbau', 'Arrangement'), [['auto', L('passend zu H', 'to suit H')], ...panelStacks(pd).map((st) => [st.id, stackText(st)])]),
+      ],
+    });
+  } else rows.push({
+    key: 'sheet',
+    title: L('Schalhaut', 'Sheathing'),
+    main: [sel('members.sheet.type', L('Schalhaut', 'Sheathing'), [...Object.entries(SHEETS).map(([id, sh]) => [id, nm(sh.name)]), ['custom', L('eigene Werte', 'own values')]], hidden)],
+    extra: [
+      num('members.sheet.t', L('Dicke', 'Thickness'), 't', 'mm'),
+      num('members.sheet.fm', L('Biegefestigkeit', 'Bending strength'), 'f<sub>m,d</sub>', 'N/mm²'),
+      num('members.sheet.fv', L('Schubfestigkeit', 'Shear strength'), 'f<sub>v,d</sub>', 'N/mm²'),
+      num('members.sheet.E', L('E-Modul', 'Modulus'), 'E', 'N/mm²'),
+    ].map((fl) => ({ ...fl, show: (x) => x.members.sheet.type === 'custom' })),
+  });
+  const timber = (x) => x.members.beam.type === 'timber';
+  const ownBeam = (x) => x.members.beam.type === 'custom';
+  if (!usesPanel(m)) rows.push({
+    key: 'beam',
+    title: L('Träger', 'Beams'),
+    main: [
+      sel('members.beam.type', L('Träger', 'Beam'), [...Object.entries(BEAMS).map(([id, b]) => [id, `${nm(b.name)} – zul M = ${b.M} kNm, zul Q = ${b.Q} kN`]), ['timber', L('Kantholz', 'Squared timber')], ['custom', L('eigene Werte', 'own values')]], hidden),
+      num('members.beam.spacing', L('Abstand', 'Spacing'), 'a<sub>T</sub>', 'm'),
+    ],
+    extra: [
+      num('members.beam.b', L('Breite', 'Width'), 'b', 'mm', { show: timber }),
+      num('members.beam.h', L('Höhe', 'Depth'), 'h', 'mm', { show: timber }),
+      num('members.beam.fm', L('Biegefestigkeit', 'Bending strength'), 'f<sub>m,d</sub>', 'N/mm²', { show: timber }),
+      num('members.beam.fv', L('Schubfestigkeit', 'Shear strength'), 'f<sub>v,d</sub>', 'N/mm²', { show: timber }),
+      num('members.beam.E', L('E-Modul', 'Modulus'), 'E', 'N/mm²', { show: timber }),
+      num('members.beam.MRd', L('Biegewiderstand', 'Bending resistance'), 'M<sub>Rd</sub>', 'kNm', { show: ownBeam }),
+      num('members.beam.VRd', L('Querkraftwiderstand', 'Shear resistance'), 'V<sub>Rd</sub>', 'kN', { show: ownBeam }),
+      num('members.beam.EI', L('Biegesteifigkeit', 'Bending stiffness'), 'EI', 'kNm²', { show: ownBeam }),
+    ],
+  });
+  if (!usesPanel(m)) rows.push({
+    key: 'waler',
+    title: L('Gurte', 'Walers'),
+    main: [
+      { type: 'select', path: 'members.waler.profile', label: L('Gurtprofil', 'Waler section'), groups: () => WALER_FAMILIES.map((fam) => [fam, walerNames(fam)]), hideLabel: true },
+      num('members.waler.count', L('nebeneinander', 'side by side'), 'n', L('Stück', 'pcs'), { int: true }),
+    ],
+    more: [
+      num('members.waler.fyk', L('Streckgrenze', 'Yield strength'), 'f<sub>y,k</sub>', 'N/mm²'),
+      num('members.waler.gammaM', L('Teilsicherheitsbeiwert Stahl', 'Partial factor steel'), 'γ<sub>M</sub>', ''),
+    ],
+  });
+  if (hasTies(m)) {
+    const back = m.system.kind === 'back';
+    rows.push({
+      key: 'tie',
+      title: back ? L('Anker und Dübel', 'Ties and anchors') : L('Anker', 'Ties'),
+      main: [
+        sel('system.tie.type', L('Ankerstab', 'Tie rod'), [...Object.entries(TIES).map(([id, t]) => [id, `${t.name} – ${t.F} kN`]), ['custom', L('eigene Tragkraft', 'own capacity')]], hidden),
+        sel('system.back.base', L('Dübel im Fels oder Bestand', 'Anchor in rock or existing concrete'), BACK_BASES.map((id) => [id, baseText(id)]), { hideLabel: true, show: () => back }),
+        sel('system.tie.spacingMode', L('Abstand', 'Spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (x) => isWall(x) && !usesPanel(x) }),
+        num('system.tie.spacing', L('höchstens', 'at most'), 'a', 'm', { show: (x) => isWall(x) && !usesPanel(x) && x.system.tie.spacingMode === 'given' }),
+      ],
+      extra: [num('system.tie.F', L('Tragkraft je Anker', 'Capacity per tie'), 'F<sub>zul</sub>', 'kN', { show: (x) => x.system.tie.type === 'custom' })],
+    });
+  }
+  if (isBrace(m)) {
+    const own = (x) => !frameOf(x);
+    rows.push({
+      key: 'frame',
+      title: L('Stützbock', 'Brace frame'),
+      main: [
+        sel('system.brace.frame', L('Stützbock', 'Brace frame'), [['custom', L('eigene Geometrie', 'own geometry')], ...Object.entries(BRACE_FRAMES).map(([id, fr]) => [id, L(`${nm(fr.name)} – bis ${fr.Hmax} m`, `${nm(fr.name)} – up to ${fr.Hmax} m`)])], hidden),
+        sel('system.brace.spacingMode', L('Abstand', 'Spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]]),
+        num('system.brace.spacing', L('höchstens', 'at most'), 'e', 'm', { show: (x) => x.system.brace.spacingMode === 'given' }),
+      ],
+      extra: [
+        num('system.brace.hd', L('Strebe greift an in Höhe', 'Strut connects at height'), 'h<sub>d</sub>', 'm', { show: (x) => !(frameOf(x) && frameOf(x).shape) }),
+        num('system.brace.b', L('Hebelarm bis zur Abstützung hinten', 'Lever arm to the rear support'), 'b', 'm', { show: own, key: 'brace-b-own' }),
+      ],
+      more: [num('system.brace.b', L('Hebelarm bis zur Abstützung hinten (aus der Unterlage vorbelegt)', 'Lever arm to the rear support (preset from the document)'), 'b', 'm', { show: (x) => !own(x) })],
+    });
+    rows.push({
+      key: 'slab',
+      title: L('Anker in der Bodenplatte', 'Anchors in the base slab'),
+      main: [
+        sel('system.brace.anchor', L('Anker in der Bodenplatte', 'Anchor in the base slab'), [...Object.keys(ANCHOR_BASES).map((id) => [id, baseText(id)]), ['custom', L('eigene Tragkraft je Bock', 'own capacity per frame')]], hidden),
+        num('system.brace.count', L('je Bock', 'per frame'), 'n<sub>A</sub>', L('Stück', 'pcs'), { show: (x) => x.system.brace.anchor !== 'custom', int: true }),
+        num('system.brace.anchorF', L('Tragkraft je Bock', 'Capacity per frame'), 'F<sub>zul</sub>', 'kN', { show: (x) => x.system.brace.anchor === 'custom' }),
+      ],
+      more: [
+        sel('system.brace.anchorMode', L('Verankerung am Fuss', 'Anchorage at the foot'), [['inclined', L('schräg (Anker in der Bodenplatte)', 'inclined (anchor in the base slab)')], ['vertical', L('senkrecht (nur Zug)', 'vertical (tension only)')]]),
+        num('system.brace.anchorAngle', L('Neigung des Ankers', 'Anchor inclination'), 'φ', '°', { show: (x) => x.system.brace.anchorMode === 'inclined' }),
+      ],
+    });
+  }
+  if (!usesPanel(m)) rows.push({
+    key: 'flat',
+    title: L('Ebenheit', 'Flatness'),
+    main: [num('members.wLimit', L('zulässiges Stichmass', 'permissible deviation'), 's<sub>zul</sub>', 'mm')],
+    more: [num('members.gammaF', L('Teilsicherheitsbeiwert der Einwirkung (alle Nachweise)', 'Partial factor on the action (all checks)'), 'γ<sub>F</sub>', '')],
+  });
+  return rows;
+}
+
+// Feld in einer Zeile der Schalungsteile: Beschriftung über bzw. vor dem Wert, kompakt
+function partFieldHtml(field, model, raw) {
+  const value = getPath(model, field.path);
+  const id = `p-${(field.key || field.path).replace(/\./g, '-')}`;
+  const lab = `${escapeHtml(field.label)}${field.sym ? ` <span class="sch-sym">${field.sym}</span>` : ''}`;
+  const label = field.hideLabel ? '' : `<span class="sch-pf-label">${lab}</span>`;
+  const aria = field.hideLabel ? ` aria-label="${escapeHtml(field.label)}"` : '';
+  if (field.type === 'select') {
+    const option = ([v, text]) => `<option value="${escapeHtml(v)}"${v === value ? ' selected' : ''}>${escapeHtml(text)}</option>`;
+    const opts = field.groups
+      ? field.groups(model).map(([g, names]) => `<optgroup label="${escapeHtml(g)}">${names.map((n) => option([n, n])).join('')}</optgroup>`).join('')
+      : field.options.map(option).join('');
+    return `<label class="sch-pf sch-pf-sel${field.hideLabel ? ' sch-pf-main' : ''}" for="${id}">${label}<select id="${id}" data-path="${field.path}"${aria}>${opts}</select></label>`;
+  }
+  const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined ? '' : plain(value);
+  return `<label class="sch-pf" for="${id}">${label}<span class="sch-input"><input type="text" id="${id}" inputmode="decimal" autocomplete="off" data-path="${field.path}" data-unit="${escapeHtml(field.unit || '')}"${field.int ? ' data-int="1"' : ''} value="${escapeHtml(text)}"><span class="sch-unit">${escapeHtml(field.unit || '')}</span></span></label>`;
+}
+
+// Liste der Schalungsteile (nur Schalungsdruck). open: Schlüssel der aufgeklappten „Weitere Werte“
+export function partsHtml(model, raw = {}, open = []) {
+  if (model.mode !== 'pressure') return '';
+  const list = (fields) => (fields || []).filter((fl) => !fl.show || fl.show(model)).map((fl) => partFieldHtml(fl, model, raw)).join('');
+  const rows = partSpecs(model).map((row, i) => {
+    const extra = list(row.extra);
+    const more = list(row.more);
+    const isOpen = open.includes(row.key);
+    return `<div class="sch-part" id="part-${row.key}" data-part="${row.key}">`
+      + `<div class="sch-part-name"><span class="sch-part-num" aria-hidden="true">${i + 1}</span><span>${escapeHtml(row.title)}</span></div>`
+      + `<div class="sch-part-ctl">${list(row.main)}${extra}</div>`
+      + `<div class="sch-part-res" data-result="${row.key}"></div>`
+      + (more ? `<details class="sch-part-more" data-more="${row.key}"${isOpen ? ' open' : ''}><summary>${escapeHtml(L('Weitere Werte', 'More values'))}</summary><div class="sch-part-ctl">${more}</div></details>` : '')
+      + '</div>';
+  }).join('');
+  const canPanel = model.system.kind !== 'single' && model.pressure.plan.kind !== 'column';
+  const form = canPanel ? partFieldHtml(sel('system.form', L('Schalungsart', 'Formwork type'), [['girder', L('Trägerschalung', 'Girder formwork')], ['panel', L('Rahmenschalung', 'Panel formwork')]], { key: 'form-head' }), model, raw) : '';
+  return `<div class="sch-parts-head"><h3>${escapeHtml(L('Schalungsteile', 'Formwork parts'))}</h3><span>${escapeHtml(L('entlang des Lastwegs – von der Schalhaut bis zur Verankerung', 'along the load path – from the sheathing to the anchorage'))}</span>${form ? `<div class="sch-parts-form">${form}</div>` : ''}</div>${rows}`;
 }

@@ -125,3 +125,55 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
   html[data-theme="dark"] .sk .sk-comb { stroke: #b3a17a; }
   html[data-theme="dark"] .sk .sk-hatch-water { stroke: #60a5fa; }
 }
+
+/* Schalungsteile unter dem Schnitt: eine Zeile je Teil entlang des Lastwegs – Name, Auswahl und Werte, Ergebnis */
+.sch-parts { margin: 12px 0 4px; padding-top: 10px; border-top: 1px solid var(--line); container: parts / inline-size; }
+.sch-parts[hidden] { display: none; }
+.sch-parts-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-bottom: 4px; }
+.sch-parts-head h3 { margin: 0; font-size: 15px; }
+.sch-parts-head span { color: var(--muted); font-size: var(--fs-s); }
+.sch-part { display: grid; grid-template-columns: minmax(130px, 170px) minmax(0, 1fr) minmax(120px, 170px); column-gap: 14px; row-gap: 4px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.sch-part-name { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; }
+.sch-part-num { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%; background: var(--soft); color: var(--accent); font-size: 12px; font-weight: 700; }
+.sch-part-ctl { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+.sch-pf { display: inline-flex; align-items: center; gap: 6px; font-size: var(--fs-s); }
+.sch-pf-label { color: var(--muted); white-space: nowrap; }
+.sch-pf input[type="text"] { width: 72px; text-align: right; }
+.sch-pf .sch-unit { min-width: 0; }
+.sch-pf-main { flex: 1 1 240px; min-width: 0; }
+.sch-pf-main select { width: 100%; }
+.sch-pf-sel:not(.sch-pf-main) select { max-width: 130px; }
+.sch-part-res { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; font-size: var(--fs-s); }
+.sch-part-sub { color: var(--muted); font-size: 12px; line-height: 1.3; }
+.sch-pill { display: inline-block; padding: 1px 9px; border-radius: 999px; font-weight: 700; font-size: 13px; font-variant-numeric: tabular-nums; }
+.sch-pill.good { background: #e7f6ec; color: #166534; }
+.sch-pill.bad { background: #fdeaea; color: #b91c1c; }
+.sch-pill.warn { background: #fef3c7; color: #92400e; }
+.sch-part-more { grid-column: 2 / -1; font-size: var(--fs-s); }
+.sch-part-more summary { cursor: pointer; color: var(--accent); width: max-content; }
+.sch-part-more[open] summary { margin-bottom: 6px; }
+@media screen {
+  html[data-theme="dark"] .sch-pill.good { background: #12301e; color: #86efac; }
+  html[data-theme="dark"] .sch-pill.bad { background: #3a1d1d; color: #fca5a5; }
+  html[data-theme="dark"] .sch-pill.warn { background: #3a2f12; color: #fcd34d; }
+  html[data-theme="dark"] .sk .sk-slab-top { fill: #232a34; stroke: #64748b; }
+}
+#figureMore:not(:empty) { margin-top: 12px; }
+/* zweizeilig, sobald der Block der Schalungsteile schmal ist (auch neben der Eingabe) */
+@container parts (max-width: 600px) {
+  .sch-part { grid-template-columns: minmax(0, 1fr) auto; }
+  .sch-part-ctl { grid-column: 1 / -1; grid-row: 2; }
+  .sch-part-res { grid-column: 2; grid-row: 1; align-items: flex-end; text-align: right; }
+  .sch-part-more { grid-column: 1 / -1; }
+}
+@media print {
+  .sch-parts { break-inside: avoid; }
+  .sch-part-more:not([open]) { display: none; }
+  .sch-part select, .sch-part input[type="text"] { appearance: none; -webkit-appearance: none; border: none; background: none; padding: 0; height: auto; width: auto; max-width: none; color: inherit; }
+  .sch-part-more summary { display: none; }
+}
+/* Schalungsart (Träger- oder Rahmenschalung) rechts im Kopf der Schalungsteile */
+.sch-parts-form { margin-left: auto; }
+.sch-parts-form .sch-pf select { min-width: 160px; }
+.sch-fields .sch-note { margin: 4px 0 0; }
+@media print { .sch-parts-form select { appearance: none; -webkit-appearance: none; border: none; background: none; padding: 0; font-weight: 600; } }

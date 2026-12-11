@@ -1,6 +1,6 @@
 // Schaler – Beispiele mit eigenen Zahlen (keine Kurs- oder Klausurwerte).
 // Jedes Beispiel ist eine Teilangabe; was fehlt, kommt aus defaultModel().
-import { normalizeModel, defaultModel, merge } from './model.js';
+import { normalizeModel, defaultModel, merge, syncCatalog } from './model.js';
 
 export const EXAMPLES = [
   {
@@ -11,6 +11,7 @@ export const EXAMPLES = [
       mode: 'pressure',
       pressure: { method: 'din', H: 3.6, top: null, gamma: 25, plan: { kind: 'wall', L: 16, d: 0.3 }, rate: { mode: 'output', Q: 12 }, din: { cls: 'F3', tE: 5, useTemp: false } },
       system: { kind: 'double', gurts: [0.35, 1.55, 2.85], tie: { type: 'dw15', spacingMode: 'calc' } },
+      members: { beam: { type: 'doka-h20top', spacing: 0.25 }, waler: { family: 'UPN', profile: 'UPN 140', count: 2 } },
     },
   },
   {
@@ -21,7 +22,7 @@ export const EXAMPLES = [
       mode: 'pressure',
       pressure: { method: 'din', H: 3.0, top: 3.3, gamma: 25, plan: { kind: 'wall', L: 12, d: 0.25 }, rate: { mode: 'output', Q: 6 }, din: { cls: 'F3', tE: 5, useTemp: false } },
       system: { kind: 'double', gurts: [0.3, 1.5, 2.7], tie: { type: 'dw15', spacingMode: 'given', spacing: 1.2 } },
-      members: { on: true, gammaF: 1.5, beam: { type: 'h20', spacing: 0.35 }, waler: { family: 'UPN', profile: 'UPN 120', count: 2, fyk: 235, gammaM: 1.1 }, wLimit: 4 },
+      members: { gammaF: 1.5, beam: { type: 'h20', spacing: 0.35 }, waler: { family: 'UPN', profile: 'UPN 120', count: 2, fyk: 235, gammaM: 1.1 }, wLimit: 4 },
     },
   },
   {
@@ -32,6 +33,7 @@ export const EXAMPLES = [
       mode: 'pressure',
       pressure: { method: 'din', H: 3.2, top: null, gamma: 25, plan: { kind: 'column', a: 0.45, b: 0.45 }, rate: { mode: 'bucket', bucketVolume: 0.75, bucketMinutes: 15 }, din: { cls: 'F5', tE: 5, useTemp: false } },
       system: { kind: 'double', gurts: [0.25, 0.95, 1.65, 2.35, 3.0], tie: { type: 'dw15', spacingMode: 'given', spacing: 0.75 } },
+      members: { beam: { spacing: 0.25 } },
     },
   },
   {
@@ -42,6 +44,7 @@ export const EXAMPLES = [
       mode: 'pressure',
       pressure: { method: 'es', H: 2.8, top: null, gamma: 25, rate: { mode: 'direct', v: 1.5 }, es: { consistency: 'plastic', temp: 15 } },
       system: { kind: 'double', gurts: [0.35, 2.25], tie: { type: 'dw15', spacingMode: 'calc' } },
+      members: { beam: { type: 'peri-gt24', spacing: 0.3 }, waler: { family: 'UPN', profile: 'UPN 200', count: 2 } },
     },
   },
   {
@@ -51,7 +54,7 @@ export const EXAMPLES = [
     model: {
       mode: 'pressure',
       pressure: { method: 'din', H: 4.0, top: null, gamma: 25, rate: { mode: 'direct', v: 1.0 }, din: { cls: 'F3', tE: 7, useTemp: false } },
-      system: { kind: 'single', gurts: [0.3, 1.4, 2.5, 3.6], brace: { frame: 'custom', hd: 3.0, b: 2.0, anchor: 'cast15', count: 2, anchorMode: 'inclined', anchorAngle: 45, spacingMode: 'calc' } },
+      system: { kind: 'single', gurts: [0.3, 1.4, 2.5, 3.6], brace: { frame: 'doka-variabel-b', anchor: 'cast15', spacingMode: 'calc' } },
     },
   },
   {
@@ -62,6 +65,7 @@ export const EXAMPLES = [
       mode: 'pressure',
       pressure: { method: 'din', H: 3.4, top: 3.6, gamma: 25, plan: { kind: 'wall', L: 9, d: 0.35 }, rate: { mode: 'direct', v: 1.2 }, din: { cls: 'F3', tE: 6, useTemp: false } },
       system: { kind: 'back', gurts: [0.3, 1.25, 2.25, 3.25], tie: { type: 'dw15', spacingMode: 'calc' }, back: { base: 'fels15' } },
+      members: { beam: { spacing: 0.35 }, waler: { family: 'UPN', profile: 'UPN 200', count: 2 } },
     },
   },
   {
@@ -71,7 +75,7 @@ export const EXAMPLES = [
     model: {
       mode: 'pressure',
       pressure: { method: 'liquid', H: 3.0, top: null, liquid: { gamma: 10, level: 2.6 } },
-      system: { kind: 'double', gurts: [0.3, 1.3, 2.3], tie: { type: 'dw15', spacingMode: 'calc' } },
+      system: { kind: 'double', gurts: [0.3, 1.3, 2.3], tie: { type: 'dw15', spacingMode: 'given', spacing: 1.5 } },
     },
   },
   {
@@ -114,6 +118,8 @@ export function exampleModel(example, english = false) {
   // Namen der Teile in der gewählten Sprache
   if (src.buoyancy && src.buoyancy.items) for (const it of src.buoyancy.items) if (english && it.nameEn) it.name = it.nameEn;
   const m = normalizeModel(merge(base, src));
+  // Bock aus dem Katalog: h_d, b, Anzahl und Winkel der Anker wie beim Hersteller
+  if (src.system && src.system.brace && src.system.brace.frame && src.system.brace.frame !== 'custom') syncCatalog(m, 'system.brace.frame');
   // merge ersetzt Listen ganz; Teile der Auftriebsliste bekommen ihre Vorgaben in normalizeModel
   m.title = english ? example.titleEn : example.title;
   return m;

@@ -33,6 +33,12 @@ export const DOCS = {
   efcoIG15: { name: 'EFCO/TILCA IG 15 Betonankerhülse A2, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/tilca-dywidag-innengewindehulse-ig-15.html' },
   efcoED15: { name: 'EFCO/TILCA ED-DW15 Einschlaganker, Produktdatenblatt', stand: '04/2025', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/tilca-ed-dw-15-mit-dywidag-innengewindehulse-galvanisch-verzinkt.html' },
   efcoBA15: { name: 'EFCO BA IG 15 Betonanker A2, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/ig-15-a2.html' },
+  dokaFramax: { name: 'Doka Anwenderinformation Rahmenschalung Framax Xlife (999764001)', stand: '02/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999764001_2026_02_online.pdf' },
+  dokaFrami: { name: 'Doka Anwenderinformation Rahmenschalung Frami Xlife (999803001)', stand: '08/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999803001_2025_08_online.pdf' },
+  periDomino: { name: 'PERI DOMINO Panel Formwork, Instructions for Assembly and Use (PERI UK)', stand: ['ohne Datum, abgerufen 12/2026', 'undated, retrieved 12/2026'], url: 'https://www.peri.ltd.uk/dam/jcr:4cc2d403-d990-4eab-a47a-c9a70b952243/domino-panel-formwork-instructions-for-assembly-and-use.pdf' },
+  doka3SO: { name: 'Doka-Schalungsplatte 3-SO, Datenblatt (999640001)', stand: '04/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999640001_2025_04_online.pdf' },
+  dokaSheets: { name: 'Doka User Information Formwork sheets (999792002)', stand: '07/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999792002_2025_07_online.pdf' },
+  upmWisa: { name: 'UPM Leistungserklärung WISA Birkensperrholz (UPM007CPR)', stand: '01/2026', url: 'https://www.wisa.com/siteassets/documents/dop/upm007cpr-2026-01-01-de.pdf' },
   efcoBA15GFK: { name: 'EFCO BA IG 15x70 Betonanker GFK, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/ig-15-x-70.html' },
 };
 
@@ -68,6 +74,76 @@ export const BEAMS = {
   'peri-vt20': { name: 'PERI VT 20 Alpha 3S', M: 5, Q: 11, EI: 460, A: 22, h: 200, bf: 80, tf: 40, tw: 27, doc: 'periVT20', quote: 'zul. M = 5,0 kNm, zul. Q = 11 kN, EIx = 460 kNm2, Masse 80 × 40/120/40, Steg 27' },
 };
 export const DESIGN_FACTOR = 1.5; // Bemessungswert = 1.5 · zulässiger Wert
+
+// Schalhaut als Streifen 1 m: Dicke t [mm], Bemessungswerte f_m,d und f_v,d [N/mm²], E-Modul [N/mm²].
+// „muster21“ = Mehrschichtenplatte 21 mm der Musterlösung 4.1 (wie bisher); eigene Werte unter „custom“.
+// Platten der Hersteller: charakteristische Festigkeit f_m,k (parallel zur Faser der Decklage, Decklage quer zu den
+// Trägern) und Rollschub f_r,k; Bemessungswert f_d = k_mod · f_k / γ_M mit k_mod = 0.9 und γ_M = 1.3 wie in den
+// zulässigen Werten von Doka (Formwork sheets, S. 6). fv = null: kein freier Schubwert, Schub nicht nachgewiesen.
+// E = mittlerer Biege-E-Modul; bei Doka 3-SO aus EI je m: E = EI / (t³/12).
+export const SHEET_KMOD = 0.9;
+export const SHEET_GAMMA_M = 1.3;
+const sheetD = (fk) => (fk === null ? null : Math.round(((SHEET_KMOD * fk) / SHEET_GAMMA_M) * 100) / 100);
+const eFromEI = (EI, t) => Math.round(EI / ((t / 1000) ** 3 / 12) / 1000);
+export const SHEETS = {
+  muster21: { name: ['Mehrschichtenplatte 21 mm (Musterlösung 4.1)', 'Multi-ply board 21 mm (worked solution 4.1)'], t: 21, fm: 18.47, fv: 5.12, E: 6610, doc: 'muster' },
+  'doka-3so21': { name: 'Doka-Schalungsplatte 3-SO 21 mm', t: 21, fmk: 30, fvk: null, EI: 7.2, fm: sheetD(30), fv: null, E: eFromEI(7.2, 21), doc: 'doka3SO', page: 1, quote: 'fm 30 (charakteristische Biegefestigkeit), EI 7,2 kNm²/m, parallel zur Faserrichtung' },
+  'doka-3so27': { name: 'Doka-Schalungsplatte 3-SO 27 mm', t: 27, fmk: 25, fvk: null, EI: 14.0, fm: sheetD(25), fv: null, E: eFromEI(14.0, 27), doc: 'doka3SO', page: 1, quote: 'fm 25 (charakteristische Biegefestigkeit), EI 14,0 kNm²/m, parallel zur Faserrichtung' },
+  'upm-birch21': { name: ['Birke-Filmsperrholz 21 mm (UPM WISA-Form Birch)', 'Birch film-faced plywood 21 mm (UPM WISA-Form Birch)'], t: 21, fmk: 39.4, fvk: 2.6, fm: sheetD(39.4), fv: sheetD(2.6), E: 9858, doc: 'upmWisa', page: 3, quote: 'fm ∥ 39,4, Rollschub fr ∥ 2,6 (charakteristisch), Em ∥ 9858 (Mittelwert), 15 Furniere', note: ['gleicher Wertesatz bei Doka Dokaplex und Xface 21 mm (f_m, E nach Handbuch für finnisches Sperrholz)', 'same set of values for Doka Dokaplex and Xface 21 mm (f_m, E per the Handbook of Finnish Plywood)'] },
+};
+
+// Rahmenschalung (Wand): Elemente des Herstellers mit festen Ankerstellen, ohne Träger und Gurte.
+// pzul = zulässiger Frischbetondruck [kN/m²] nach Unterlage (gilt mit der dort genannten Ankerung und Ebenheit),
+// heights: Elementhöhe h [m] mit den Ankerlagen z [m ab Unterkante des Elements], stack: Höhen, die aufgestockt
+// werden dürfen (oben auf ein anderes Element), a = waagrechter Ankerabstand [m] bei Ankerung im Elementstoss bzw.
+// im Raster der Unterlage, w = Breite des Standardelements [m] für die Ansicht, tie = Ankerstab nach Unterlage.
+// Ankerlagen aus den bemassten Zeichnungen der Elementhöhen; Anker im Rahmenprofil am Elementstoss (Doka: „immer
+// im grösseren Element ankern“), darum waagrecht a = Breite des Standardelements. Systeme ohne frei bemasste
+// Ankerlagen (PERI TRIO, MEVA StarTec) fehlen bewusst.
+const FRAMAX_GEO = { a: 1.35, w: 1.35, heights: [{ h: 2.7, z: [0.575, 2.125] }, { h: 1.35, z: [0.575] }], stack: [1.35], doc: 'dokaFramax' };
+export const PANELS = {
+  'doka-framax': { ...FRAMAX_GEO, name: 'Doka Framax Xlife', pzul: 60, tie: 'doka15', page: '16, 18, 38', cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 7', 'with flatness to DIN 18202 table 3 line 7'], quote: '60 kN/m² vollflächiger Frischbetondruck … DIN 18202 Tabelle 3 Zeile 7; Elementhöhe 270: 57,5 / 155,0 / 57,5 cm' },
+  'doka-framax80': { ...FRAMAX_GEO, name: ['Doka Framax Xlife, Ankersystem 20,0', 'Doka Framax Xlife, tie system 20.0'], pzul: 80, tie: 'doka20', page: '16, 18, 38', cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 6, Ankersystem 20,0', 'with flatness to DIN 18202 table 3 line 6, tie system 20.0'], quote: '80 kN/m² vollflächiger Frischbetondruck … Tabelle 3 Zeile 6 (Ankersystem 20,0 verwenden)' },
+  'doka-frami': { name: 'Doka Frami Xlife', pzul: 40, tie: 'doka15', a: 0.9, w: 0.9, heights: [{ h: 2.7, z: [0.45, 1.75] }, { h: 1.2, z: [0.385] }], stack: [1.2], doc: 'dokaFrami', page: '14, 16', cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 6, auch aufgestockt; schmalere Elemente laut Unterlage bis 70 kN/m²', 'with flatness to DIN 18202 table 3 line 6, also stacked; narrower panels up to 70 kN/m² per the document'], quote: 'σhk,max = 40 kN/m² … Ebenheitstoleranzen nach DIN 18202 Tabelle 3 Zeile 6; Elementhöhe 270: 45,0 / 130,0 cm' },
+  'peri-domino': { name: 'PERI DOMINO D 250', pzul: 60, tie: 'peri15', a: 1.0, w: 1.0, heights: [{ h: 2.5, z: [0.53, 1.97] }], stack: [], doc: 'periDomino', page: '7, 56', cond: ['Stahlelement, konstanter Druck', 'steel panel, constant pressure'], quote: 'DOMINO D 250 Steel … Constant pressure 60.0 kN/m²; Panel D 250 × 100: 530 / 1440 / 530' },
+};
+
+// Ankerstellen der Rahmenschalung längs der Wand: in jedem Elementstoss und an beiden Enden (Elemente der
+// Standardbreite w, das letzte als Ausgleich kürzer)
+export function panelTieRow(L, w) {
+  const nE = Math.max(1, Math.ceil(L / w - 1e-9));
+  const joints = Array.from({ length: nE - 1 }, (_, i) => Math.round((i + 1) * w * 1e6) / 1e6);
+  return { n: nE + 1, nE, w, xs: [0, ...joints, L], joints, L, panel: true, s: w, r: 0, edge: Math.min(w, L) / 2 };
+}
+
+// Mögliche Aufbauten eines Systems: ein Element oder zwei übereinander (unten das höhere). Je Aufbau Gesamthöhe h
+// und alle Ankerlagen z ab Unterkante.
+export function panelStacks(panel) {
+  if (!panel) return [];
+  const hs = panel.heights;
+  const out = hs.map((e) => ({ id: e.h.toFixed(2), parts: [e.h], h: e.h, z: [...e.z] }));
+  for (const lo of hs) {
+    for (const up of hs) {
+      if (up.h > lo.h + 1e-9 || !(panel.stack || []).includes(up.h)) continue;
+      const r3 = (v) => Math.round(v * 1000) / 1000;
+      out.push({ id: `${lo.h.toFixed(2)}+${up.h.toFixed(2)}`, parts: [lo.h, up.h], h: r3(lo.h + up.h), z: [...lo.z, ...up.z.map((z) => r3(lo.h + z))] });
+    }
+  }
+  // nur Aufbauten mit mindestens zwei Ankerlagen: mit einer allein ist die Schalung in der Rechnung nicht gehalten
+  // (der Fuss liegt frei); ein einzelnes niedriges Element braucht die Fussverankerung nach der Unterlage
+  return out.filter((x) => x.z.length >= 2).sort((x, y) => x.h - y.h || x.parts.length - y.parts.length);
+}
+
+// Aufbau aus der Eingabe: 'auto' = niedrigstes einzelnes Element, das die Betonierhöhe H erreicht, sonst der
+// niedrigste aufgestockte Aufbau; sonst der gewählte (null: nicht vorhanden)
+export function panelStack(panel, id, H) {
+  const all = panelStacks(panel);
+  if (id !== 'auto') return all.find((x) => x.id === id) || null;
+  return all.find((x) => x.parts.length === 1 && x.h >= H - 1e-9) || all.find((x) => x.h >= H - 1e-9) || null;
+}
+
+// Rahmenschalung nur bei Wänden mit Ankern durch die Wand oder rückverankert (nicht mit Stützbock, nicht bei Stützen)
+export const usesPanel = (m) => m.system.form === 'panel' && m.system.kind !== 'single' && m.pressure.plan.kind !== 'column' && !!PANELS[m.system.panel.type];
 
 // Werte eines Katalogträgers für die Bemessung
 export function beamValues(type) {

@@ -9,13 +9,13 @@ import { maxPressure, dinK1, dinTemperatureFactor, esK, riseRate, pressureProfil
 import { solveBeam } from './beam.js';
 import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES } from './formwork.js';
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
-import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, BRACE_FRAMES, refLoad, refLever, frameEmax } from './catalog.js';
-import { defaultModel, normalizeModel, validate, toFile, fromFile, merge, syncCatalog } from './model.js';
+import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, usesPanel, refLoad, refLever, frameEmax, frameGap } from './catalog.js';
+import { defaultModel, normalizeModel, validate, toFile, fromFile, merge, syncCatalog, cloneModel } from './model.js';
 import { EXAMPLES, exampleModel } from './examples.js';
-import { computeAll, summaryHtml, sourcesHtml, messages } from './results.js';
+import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
 import { pressureSolution, buoyancySolution } from './solution.js';
-import { pressureFigure, frontFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
-import { cardsHtml } from './inputs.js';
+import { pressureFigure, frontFigure, slabPlanFigure, buoyancyFigure, memberSectionFigure } from './figure.js';
+import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
 const fmt = (v) => (Number.isFinite(v) ? Number(v.toPrecision(6)) : String(v));
@@ -310,6 +310,199 @@ export function coreGroups() {
     check(r.members.etaMax < 1, 'Beispiel mit Nachweisen: alles erfüllt');
   }));
 
+  groups.push(group('Schalungsteile unter der Skizze und Grundriss der Bodenplatte', (check, eqv) => {
+    // Teile entlang des Lastwegs; Nachweise immer (kein Schalter mehr), links nur Beton, Druck und Gurtlage
+    const d = defaultModel();
+    const keys = (m) => partSpecs(m).map((x) => x.key).join(',');
+    check(keys(d) === 'sheet,beam,waler,tie,flat', `zweihäuptig: Schalhaut, Träger, Gurte, Anker, Ebenheit (${keys(d)})`);
+    const ds = cloneModel(d);
+    ds.system.kind = 'single';
+    check(keys(ds) === 'sheet,beam,waler,frame,slab,flat', `Stützbock: … Stützbock, Anker in der Bodenplatte … (${keys(ds)})`);
+    const cards = cardsHtml(ds);
+    check(!/membersCard|members\.|system\.brace\.|system\.tie\./.test(cards), 'links keine Teile mehr (Karte Bauteilnachweise entfällt)');
+    const ph = partsHtml(ds);
+    for (const path of ['members.sheet.type', 'members.beam.type', 'members.beam.spacing', 'members.waler.profile', 'members.waler.count', 'system.brace.frame', 'system.brace.anchor', 'system.brace.count', 'members.wLimit']) check(ph.includes(`data-path="${path}"`), `Teile: Feld ${path}`);
+    check(/<optgroup label="HEB">/.test(ph) && /<optgroup label="UPN">/.test(ph), 'Gurtprofil: alle Reihen in einer Liste (optgroup)');
+    check(!/NaN|undefined/.test(ph), 'Teile ohne leere Werte');
+    check(partsHtml({ ...ds, mode: 'buoyancy' }) === '', 'Auftrieb: keine Schalungsteile');
+    const all = computeAll(defaultModel());
+    check(!!(all.fw && all.fw.members), 'Vorgabe: Schalhaut, Träger und Gurt immer nachgewiesen');
+    const res = partsResults(defaultModel(), all);
+    check(['sheet', 'beam', 'waler', 'tie', 'flat'].every((k) => /sch-pill/.test(res[k] || '')), 'Ergebnis je Teil mit Ausnutzung');
+    check(Object.keys(partsResults(defaultModel(), { issues: [{}] })).length === 0, 'Eingabefehler: keine Ergebnisse');
+    // Schalhaut: Katalog setzt die Werte; alte Dateien mit anderen Werten → eigene Werte
+    eqv(d.members.sheet.fm, SHEETS.muster21.fm, 'Schalhaut aus dem Katalog: f_m,d');
+    const own = normalizeModel({ members: { sheet: { t: 27, fm: 20, fv: 5, E: 7000 } } });
+    check(own.members.sheet.type === 'custom' && own.members.sheet.t === 27, 'alte Datei mit eigener Platte: eigene Werte bleiben');
+    const same = normalizeModel({ members: { sheet: { t: 21, fm: 18.47, fv: 5.12, E: 6610 } } });
+    check(same.members.sheet.type === 'muster21', 'alte Datei mit der Platte der Musterlösung: Katalog');
+    const sw = cloneModel(d);
+    sw.members.sheet.type = 'custom';
+    sw.members.sheet.t = 27;
+    syncCatalog(sw, 'members.sheet.type');
+    check(sw.members.sheet.t === 27, 'eigene Werte: Dicke bleibt');
+    sw.members.sheet.type = 'muster21';
+    syncCatalog(sw, 'members.sheet.type');
+    check(sw.members.sheet.t === 21, 'zurück auf den Katalog: Werte aus dem Katalog');
+    // Platten der Hersteller: f_d = k_mod · f_k / γ_M (0.9, 1.3 wie Doka), E bei 3-SO aus EI
+    eqv(SHEETS['doka-3so21'].fm, 20.77, 'Doka 3-SO 21: f_m,d = 0.9 · 30 / 1.3 = 20.77', 1e-3);
+    eqv(SHEETS['doka-3so21'].E, 9329, 'Doka 3-SO 21: E = 7.2 / (0.021³/12) = 9329 N/mm²', 1e-3);
+    eqv(SHEETS['doka-3so27'].fm, 17.31, 'Doka 3-SO 27: f_m,d = 0.9 · 25 / 1.3 = 17.31', 1e-3);
+    eqv(SHEETS['doka-3so27'].E, 8535, 'Doka 3-SO 27: E = 14.0 / (0.027³/12) = 8535 N/mm²', 1e-3);
+    eqv(SHEETS['upm-birch21'].fm, 27.28, 'Birke 21: f_m,d = 0.9 · 39.4 / 1.3 = 27.28', 1e-3);
+    eqv(SHEETS['upm-birch21'].fv, 1.8, 'Birke 21: Rollschub f_v,d = 0.9 · 2.6 / 1.3 = 1.80', 1e-3);
+    const s3 = cloneModel(d);
+    s3.members.sheet.type = 'doka-3so21';
+    syncCatalog(s3, 'members.sheet.type');
+    const a3 = computeAll(s3);
+    check(validate(s3).length === 0 && a3.fw.members.sheet.etaV === null && a3.fw.members.sheet.etaM > 0, '3-SO ohne Schubwert: rechenbar, Schub nicht nachgewiesen');
+    const sol3 = pressureSolution(s3, a3.fw);
+    check(sol3.includes('nicht nachgewiesen') && sol3.includes('k_{mod}'), 'Lösungsweg 3-SO: f_m,d aus f_m,k, Hinweis zum Schub');
+    check(/ohne Schubwert/.test(partsResults(s3, a3).sheet), 'Teile: Schalhaut ohne Schubwert gekennzeichnet');
+    s3.members.sheet.type = 'custom';
+    syncCatalog(s3, 'members.sheet.type');
+    check(validate(s3).some((x) => x.path === 'members.sheet.fv'), 'eigene Werte ohne Schubfestigkeit: Eingabe verlangt');
+    // Gurtprofil aus der gemeinsamen Liste: Reihe folgt dem Profil
+    const wp = cloneModel(d);
+    wp.members.waler.profile = 'HEB 140';
+    syncCatalog(wp, 'members.waler.profile');
+    check(wp.members.waler.family === 'HEB' && wp.members.waler.profile === 'HEB 140', 'Gurtprofil HEB 140 gewählt: Reihe HEB');
+    // alle Beispiele: Teile erfüllt (eigene Zahlen, sinnvoll gewählt)
+    for (const ex of EXAMPLES.filter((e) => e.model.mode === 'pressure')) {
+      const a = computeAll(exampleModel(ex));
+      check(a.fw && a.fw.members.etaMax <= 1, `${ex.id}: Schalhaut, Träger, Gurt und Ebenheit erfüllt (η = ${a.fw ? a.fw.members.etaMax.toFixed(2) : '–'})`);
+    }
+    // Grundriss der Bodenplatte: je Bock die Anker, Mass X beim Bock des Herstellers, Bruch bei langen Wänden
+    // Beispiel mit Doka Variabel Typ B: Austritt X aus der Zeichnung
+    const md = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+    check(md.system.brace.frame === 'doka-variabel-b' && md.system.brace.hd === 2.98 && md.system.brace.b === 1.8, 'Beispiel Stützbock: Doka Variabel Typ B mit h_d und b des Herstellers');
+    check(/X = /.test(slabPlanFigure(md, computeAll(md).fw)), 'Bock des Herstellers: Mass X im Grundriss');
+    const mb = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+    Object.assign(mb.system.brace, { frame: 'custom', hd: 3.0, b: 2.0 });
+    const fb = computeAll(mb).fw;
+    const plan = slabPlanFigure(mb, fb);
+    const posts = (plan.match(/class="sk-post"/g) || []).length;
+    check(posts > 0 && (plan.match(/class="sk-anchor"/g) || []).length === posts * mb.system.brace.count, `Grundriss: je gezeichnetem Bock ${mb.system.brace.count} Anker (${posts} von ${fb.braceRow.n} Böcken, Rest im Bruch)`);
+    check(!/X = /.test(plan) && /schematisch/.test(plan), 'eigener Bock: Lage des Ankers schematisch, ohne X');
+    check(/L = 10\.00/.test(plan) && /9 × 1\.00 = 9\.00/.test(plan), 'Grundriss: Masskette der Böcke und Länge');
+    check(slabPlanFigure(defaultModel(), computeAll(defaultModel()).fw) === '', 'zweihäuptig: kein Grundriss der Bodenplatte');
+    const mp = cloneModel(mb);
+    mp.system.brace.frame = 'peri-sb-b';
+    syncCatalog(mp, 'system.brace.frame');
+    const fp = computeAll(mp).fw;
+    const pp = slabPlanFigure(mp, fp);
+    check(/X = 0\.17/.test(pp) && /s = 0\.23 m/.test(pp), `PERI SB-B: X = 0.17 und Ankerabstand 0.23 m (DW 15) im Grundriss`);
+    check((pp.match(/class="sk-break"/g) || []).length === 1, 'Grundriss: lange Wand mit Bruch');
+    const visible = (pp.match(/class="sk-post"/g) || []).length;
+    check((pp.match(/class="sk-anchor"/g) || []).length === 2 * visible && visible < fp.braceRow.n, `Bruch: je sichtbarem Bock 2 Anker (${visible} von ${fp.braceRow.n})`);
+    eqv(frameGap(BRACE_FRAMES['peri-sb-b'], 15), 0.23, 'PERI: Ankerabstand für DW 15');
+    const short = cloneModel(mp);
+    short.pressure.plan.L = 3;
+    const fs3 = computeAll(short).fw;
+    const p3 = slabPlanFigure(short, fs3);
+    check(!/sk-break/.test(p3) && (p3.match(/class="sk-anchor"/g) || []).length === 2 * fs3.braceRow.n, 'kurze Wand: ohne Bruch, alle Anker');
+    check(!/NaN|undefined|Infinity/.test(plan + pp + p3), 'Grundriss ohne leere Werte');
+  }));
+
+  groups.push(group('Rahmenschalung', (check, eqv) => {
+    // Katalog: Werte aus den Unterlagen (Ankerlagen aus den bemassten Elementhöhen)
+    for (const [id, pn] of Object.entries(PANELS)) {
+      check(DOCS[pn.doc] && /^https:\/\//.test(DOCS[pn.doc].url) && pn.page && pn.quote, `${id}: Unterlage mit Adresse, Seite und Zitat`);
+      check(pn.pzul > 0 && pn.a > 0 && pn.w > 0 && pn.heights.every((x) => x.z.every((z) => z > 0 && z < x.h)), `${id}: p_zul, Abstand und Ankerlagen innerhalb der Elemente`);
+    }
+    eqv(PANELS['doka-framax'].pzul, 60, 'Framax Xlife: p_zul = 60 kN/m² (DIN 18202 Tab. 3 Z. 7)');
+    eqv(PANELS['doka-framax80'].pzul, 80, 'Framax Xlife mit Anker 20,0: p_zul = 80 kN/m² (Z. 6)');
+    eqv(PANELS['doka-frami'].pzul, 40, 'Frami Xlife: p_zul = 40 kN/m²');
+    eqv(PANELS['peri-domino'].pzul, 60, 'DOMINO D 250 Stahl: p_zul = 60 kN/m²');
+    const fx = panelStacks(PANELS['doka-framax']);
+    const s405 = fx.find((x) => x.id === '2.70+1.35');
+    check(s405 && near(s405.h, 4.05) && s405.z.join('/') === '0.575/2.125/3.275', `Framax 2.70 + 1.35 aufgestockt: h = 4.05, Ankerlagen 0.575/2.125/3.275 (${s405 && s405.z.join('/')})`);
+    check(!fx.some((x) => x.id === '1.35+2.70'), 'aufgestockt: oben nie das höhere Element');
+    check(!fx.some((x) => x.id === '1.35') && fx.every((x) => x.z.length >= 2), 'nur Aufbauten mit mindestens zwei Ankerlagen (1.35 allein fehlt)');
+    check(panelStack(PANELS['doka-frami'], 'auto', 1.0).id === '2.70', 'niedrige Wand H = 1.00: Element 2.70 (1.20 allein hat nur eine Ankerlage)');
+    check(panelStack(PANELS['doka-framax'], 'auto', 2.4).id === '2.70', 'passend zu H = 2.40: ein Element 2.70');
+    check(panelStack(PANELS['doka-frami'], 'auto', 2.4).id === '2.70', 'Frami H = 2.40: lieber ein Element 2.70 als 1.20 + 1.20');
+    check(panelStack(PANELS['doka-framax'], 'auto', 3.0).id === '2.70+1.35', 'passend zu H = 3.00: 2.70 + 1.35');
+    check(panelStack(PANELS['doka-framax'], 'auto', 5) === null && panelStack(PANELS['doka-framax'], 'x', 2) === null, 'zu hoch oder unbekannt: kein Aufbau');
+    const tr = panelTieRow(10, 1.35);
+    check(tr.n === 9 && tr.xs[0] === 0 && tr.xs[tr.xs.length - 1] === 10 && near(tr.xs[1], 1.35), `Ankerstellen: in jedem Stoss und an beiden Enden (L = 10, w = 1.35: ${tr.n})`);
+    check(panelTieRow(1.0, 1.35).n === 2, 'kurze Wand: ein Element, zwei Ankerstellen');
+    // Modell: Wahl Träger- oder Rahmenschalung, Anker aus der Unterlage
+    const d = defaultModel();
+    check(d.system.form === 'girder' && !usesPanel(d), 'Vorgabe: Trägerschalung');
+    const m = cloneModel(d);
+    m.system.form = 'panel';
+    syncCatalog(m, 'system.form');
+    check(usesPanel(m) && m.system.tie.type === 'doka15', `Rahmenschalung gewählt: Ankerstab aus der Unterlage (${m.system.tie.type})`);
+    m.system.panel.type = 'doka-framax80';
+    syncCatalog(m, 'system.panel.type');
+    check(m.system.tie.type === 'doka20', 'Framax mit 80 kN/m²: Ankerstab 20,0');
+    m.system.panel.type = 'doka-framax';
+    syncCatalog(m, 'system.panel.type');
+    const ms = cloneModel(m);
+    ms.system.kind = 'single';
+    const mc = cloneModel(m);
+    mc.pressure.plan.kind = 'column';
+    check(!usesPanel(ms) && !usesPanel(mc), 'Stützbock und Stütze: immer Trägerschalung');
+    const unk = cloneModel(m);
+    unk.system.panel.type = 'gibt-es-nicht';
+    unk.system.panel.stack = '9.99';
+    syncCatalog(unk, 'system.panel.type');
+    check(PANELS[unk.system.panel.type] && unk.system.panel.stack === 'auto', 'unbekanntes System oder Aufbau: erstes System, passend zu H');
+    const hi = cloneModel(m);
+    hi.pressure.H = 4.5;
+    check(validate(hi).some((x) => x.path === 'system.panel.stack'), 'Aufbau niedriger als H: Eingabefehler');
+    const lo = cloneModel(m);
+    lo.system.panel.stack = '1.35+1.35';
+    check(validate(lo).some((x) => x.path === 'system.panel.stack'), 'gewählter Aufbau 1.35 + 1.35 bei H = 3.00: Eingabefehler');
+    // Rechnung: Ankerlagen = Auflager, kein Nachweis von Schalhaut, Träger, Gurt
+    m.pressure.H = 2.7;
+    m.pressure.rate = { ...m.pressure.rate, mode: 'direct', v: 1.0 };
+    const a = computeAll(m);
+    const fw = a.fw;
+    check(a.issues.length === 0 && fw.panel && fw.members === null, 'Rahmenschalung: rechenbar, ohne Bauteilnachweise');
+    check(fw.gurts.join('/') === '0.575/2.125' && fw.panel.stack.id === '2.70', `Ankerlagen aus dem Element 2.70 (${fw.gurts.join('/')})`);
+    eqv(fw.panel.eta, fw.pressure.sigma / 60, 'Ausnutzung = σ_max / p_zul');
+    check(fw.panel.eta <= 1 && !messages(m, a).some((x) => x.kind === 'warn'), `σ_max = ${fw.pressure.sigma.toFixed(1)} ≤ 60: keine Warnung`);
+    eqv(fw.ties.a, 1.35, 'Ankerabstand = Elementbreite 1.35 m');
+    eqv(fw.ties.rows[0].Z, fw.reactions[0].R * 1.35, 'Ankerkraft Z = R · 1.35');
+    eqv(fw.reactions.reduce((s, r) => s + r.R, 0), fw.resultants.F, 'Summe der Lagerkräfte = Resultierende', 1e-6);
+    check(fw.tieCount === fw.tieRow.n * 2, `Anzahl Anker = Stellen × Ankerlagen (${fw.tieCount})`);
+    const keys = partSpecs(m).map((x) => x.key).join(',');
+    check(keys === 'panel,tie', `Teile: nur Rahmenelemente und Anker (${keys})`);
+    const ph = partsHtml(m);
+    check(ph.includes('data-path="system.form"') && ph.includes('data-path="system.panel.type"') && ph.includes('data-path="system.panel.stack"') && !ph.includes('data-path="system.tie.spacing"'), 'Teile: Bauart, System und Aufbau; Ankerabstand nach System');
+    check(!/data-path="system\.gurts|data-path="pressure\.top"/.test(cardsHtml(m)), 'links: keine Gurtlage und keine Schalungshöhe');
+    const pr = partsResults(m, a);
+    check(/sch-pill good/.test(pr.panel) && /≤ p_zul = 60/.test(pr.panel) && !pr.sheet && !pr.beam && !pr.waler, 'Ergebnis: Rahmenelemente mit σ_max ≤ p_zul, keine Schalhaut, Träger, Gurte');
+    const sol = pressureSolution(m, fw);
+    check(sol.includes('Rahmenschalung') && sol.includes('Elementstoss') && !sol.includes('Biegung der Schalhaut') && !/f_{m,d}/.test(sol), 'Lösungsweg: Rahmenschalung, Anker in den Stössen, kein Schalhautnachweis');
+    const fig = pressureFigure(m, fw) + frontFigure(m, fw);
+    check(/sk-panel-frame/.test(fig) && !/NaN|undefined|Infinity/.test(fig), 'Skizzen: Rahmenprofil und Elementraster, ohne leere Werte');
+    check(!/NaN|undefined/.test(summaryHtml(m, a) + ph + Object.values(pr).join('')), 'Zusammenfassung und Teile ohne leere Werte');
+    // zu hoher Druck: Warnung; aufgestockt mit Ankerlage über dem Beton: nur Hinweis
+    const hp = cloneModel(m);
+    hp.system.panel.type = 'doka-frami';
+    syncCatalog(hp, 'system.panel.type');
+    hp.pressure.rate.v = 3;
+    const ah = computeAll(hp);
+    check(ah.fw.panel.eta > 1 && messages(hp, ah).some((x) => x.kind === 'warn' && /p_zul = 40/.test(x.text)) && /sch-pill bad/.test(partsResults(hp, ah).panel) && /> p_zul/.test(partsResults(hp, ah).panel), `Frami bei σ_max = ${ah.fw.pressure.sigma.toFixed(0)} > 40: Warnung`);
+    const st = cloneModel(m);
+    st.pressure.H = 3.0;
+    const as = computeAll(st);
+    check(as.fw.gurts.length === 3 && as.fw.reactions[2].R < 0 && messages(st, as).some((x) => x.kind === 'note' && /über dem Betonspiegel/.test(x.text)) && !messages(st, as).some((x) => /negativ/.test(x.text)), 'Ankerlage über dem Beton mit kleinem Zug: Hinweis statt Fehler');
+    const ov = cloneModel(m);
+    ov.pressure.rate.v = 2.5;
+    const ao = computeAll(ov);
+    check(ao.fw.ties.etaMax > 1 && messages(ov, ao).some((x) => x.kind === 'warn' && /Anker überlastet/.test(x.text)) && /sch-pill bad">1\d\d %/.test(partsResults(ov, ao).tie), `Anker bei fester Elementbreite überlastet (η = ${ao.fw.ties.etaMax.toFixed(3)}): Warnung, nie „100 %“`);
+    check(/sicheren Seite/.test(pressureSolution(m, fw)), 'Lösungsweg: unten ohne Auflager, sichere Seite');
+    // Rückverankerung mit Rahmenschalung
+    const bk = cloneModel(m);
+    bk.system.kind = 'back';
+    const ab = computeAll(bk);
+    check(usesPanel(bk) && ab.issues.length === 0 && ab.fw.tieRow.panel && near(ab.fw.ties.a, 1.35), 'Rückverankerung: Ankerstellen in den Elementstössen');
+  }));
+
   groups.push(group('Herstellerkatalog und Rückverankerung', (check, eqv) => {
     // Ankerstäbe und Dübel: massgebend die kleinere Tragkraft
     const f15 = anchorCapacity('fels15');
@@ -353,7 +546,7 @@ export function coreGroups() {
     const fig = pressureFigure(m, r);
     check(fig.includes('sk-rock') && fig.includes('sk-hatch-rock'), 'Schraffur: Fels mit eigenem Muster');
     check((fig.match(/class="sk-tie-rod"/g) || []).length === r.gurts.length, 'Schraffur: ein Anker je Gurt bis in den Dübel');
-    check(cardsHtml(m).includes('data-path="system.back.base"'), 'Eingabe: Auswahl des Dübels');
+    check(partsHtml(m).includes('data-path="system.back.base"') && !cardsHtml(m).includes('data-path="system.back.base"'), 'Eingabe: Auswahl des Dübels unter der Skizze (Schalungsteile)');
     // Stützböcke der Hersteller: die Ankerkraft der Belastungstabelle folgt aus F_A = F·e/cos 45° (Druckbild
     // hydrostatisch bis p, darüber konstant); b = M/V_k
     for (const [id, fr] of Object.entries(BRACE_FRAMES)) {
@@ -436,6 +629,7 @@ export function coreGroups() {
       check(pressureSolution(fd, fwd).includes('Vektorzeichnung des Herstellers'), 'Lösungsweg: Bock nachgezeichnet');
       // eigener Bock mit schwachem Anker: enge Bockstellung wird gemeldet; Anker nach Art in der Platte
       const fw1 = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+      Object.assign(fw1.system.brace, { frame: 'custom', hd: 3.0, b: 2.0 });
       fw1.system.brace.anchor = 'ig15';
       fw1.system.brace.count = 1;
       const all1 = computeAll(fw1);
@@ -502,6 +696,7 @@ export function coreGroups() {
       const hM = +svgM.match(/viewBox="0 0 [\d.]+ ([\d.]+)"/)[1];
       check(Math.max(...[...svgM.matchAll(/<text[^>]* y="([\d.]+)"/g)].map((x) => +x[1])) < hM - 4, 'Querschnitt Hünnebeck H 20: Hinweis ganz im Bild');
       const lz = ex('single-brace');
+      lz.system.brace.frame = 'custom';
       lz.pressure.H = 0.3;
       lz.system.gurts = [0.05, 0.25];
       lz.system.brace.hd = 0.27;
@@ -713,8 +908,45 @@ async function uiGroup() {
     check(!doc.getElementById('solution').classList.contains('is-stale'), 'gültige Höhe: wieder aktuell');
     check(win.schaler.state.model.pressure.H === 3.2, 'Höhe im Modell übernommen');
     // Skizze: Schnitt und Ansicht, nur noch im Stil „Schraffur“ (kein Umschalter)
-    check(doc.querySelectorAll('#figure svg').length === 2 && doc.querySelector('#figure svg.sk-front') !== null, 'Skizze: Schnitt und Ansicht');
-    check(doc.querySelectorAll('#figure svg.sk-hatched').length === 2 && doc.getElementById('styleSwitch') === null, 'Skizze: beide schraffiert, ohne Umschalter');
+    check(doc.querySelectorAll('#figure svg').length === 1 && doc.querySelector('#figureMore svg.sk-front') !== null, 'Skizze: Schnitt oben, Ansicht unter den Schalungsteilen');
+    check(doc.querySelectorAll('#figureCard svg.sk-hatched').length >= 2 && doc.getElementById('styleSwitch') === null, 'Skizze: schraffiert, ohne Umschalter');
+    // Schalungsteile unter dem Schnitt: Auswahl wirkt, Ergebnis je Teil
+    const parts = doc.getElementById('parts');
+    check(parts.querySelectorAll('.sch-part').length === 5 && parts.querySelector('[data-result="sheet"] .sch-pill') !== null, 'Schalungsteile: 5 Zeilen mit Ausnutzung');
+    const prof = parts.querySelector('[data-path="members.waler.profile"]');
+    prof.value = 'HEB 120';
+    prof.dispatchEvent(new win.Event('change', { bubbles: true }));
+    check(win.schaler.state.model.members.waler.family === 'HEB' && /HEB 120/.test(doc.getElementById('figureMore').innerHTML), 'Gurtprofil gewählt: Reihe und Querschnitt folgen');
+    const spacing = doc.querySelector('#parts [data-path="members.beam.spacing"]');
+    spacing.value = 'x';
+    spacing.dispatchEvent(new win.Event('input', { bubbles: true }));
+    win.schaler.update();
+    check(spacing.getAttribute('aria-invalid') === 'true' && doc.getElementById('solution').classList.contains('is-stale'), 'Trägerabstand ungültig: Feld rot, Ergebnis veraltet');
+    spacing.value = '0.3';
+    spacing.dispatchEvent(new win.Event('input', { bubbles: true }));
+    win.schaler.update();
+    check(win.schaler.state.model.members.beam.spacing === 0.3 && !doc.getElementById('solution').classList.contains('is-stale'), 'Trägerabstand 0.3 übernommen');
+    win.schaler.loadExample('single-brace');
+    check(doc.querySelector('#figureMore svg.sk-slabplan') !== null && doc.querySelectorAll('#parts .sch-part').length === 6, 'Stützbock: Grundriss der Bodenplatte und Zeile „Anker in der Bodenplatte“');
+    win.schaler.loadExample('wall-din');
+    // Bauart: Rahmenschalung im Kopf der Schalungsteile → Zeilen Rahmenelemente und Anker, Gurtlage links weg
+    const form = doc.querySelector('#parts [data-path="system.form"]');
+    check(form !== null, 'Schalungsteile: Wahl Träger- oder Rahmenschalung');
+    form.value = 'panel';
+    form.dispatchEvent(new win.Event('change', { bubbles: true }));
+    const st = win.schaler.state;
+    check(st.model.system.form === 'panel' && !!st.fw.panel && doc.querySelectorAll('#parts .sch-part').length === 2 && doc.querySelector('#parts [data-result="panel"] .sch-pill') !== null, 'Rahmenschalung: Zeilen Rahmenelemente und Anker mit Ausnutzung');
+    check(doc.querySelector('.sch-gurts') === null && doc.querySelector('[data-path="system.gurtMode"]') === null, 'Rahmenschalung: Gurtlage links ausgeblendet');
+    check(/sk-panel-frame/.test(doc.getElementById('figureMore').innerHTML), 'Rahmenschalung: Ansicht mit Elementraster');
+    const ptype = doc.querySelector('#parts [data-path="system.panel.type"]');
+    ptype.value = 'doka-frami';
+    ptype.dispatchEvent(new win.Event('change', { bubbles: true }));
+    check(st.model.system.panel.type === 'doka-frami' && /Frami/.test(doc.getElementById('solution').textContent), 'anderes System gewählt: Lösungsweg folgt');
+    const form2 = doc.querySelector('#parts [data-path="system.form"]');
+    form2.value = 'girder';
+    form2.dispatchEvent(new win.Event('change', { bubbles: true }));
+    check(doc.querySelectorAll('#parts .sch-part').length === 5 && doc.querySelector('.sch-gurts') !== null, 'zurück auf Trägerschalung: alle Teile und Gurtlage');
+    win.schaler.loadExample('wall-din');
     // Gurte automatisch legen und zurück auf Eingabe
     const mode = doc.querySelector('[data-path="system.gurtMode"]');
     mode.value = 'auto';

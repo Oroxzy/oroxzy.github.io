@@ -11,10 +11,10 @@ import { initServiceWorker } from '../shared/sw-update.js';
 import { toast } from '../shared/flash.js';
 import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, MEDIA } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
-import { cardsHtml } from './inputs.js';
-import { computeAll, summaryHtml, messages, sourcesHtml } from './results.js';
+import { cardsHtml, partsHtml } from './inputs.js';
+import { computeAll, summaryHtml, messages, sourcesHtml, partsResults } from './results.js';
 import { pressureSolution, buoyancySolution, subs } from './solution.js';
-import { pressureFigure, frontFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
+import { pressureFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = 'schaler-model';
@@ -59,6 +59,7 @@ export const UI_TEXTS = {
   modePressure: ['Schalungsdruck', 'Formwork pressure'],
   modeBuoyancy: ['Auftrieb', 'Uplift'],
   figureTitle: ['Skizze', 'Sketch'],
+  partsLabel: ['Schalungsteile', 'Formwork parts'],
   resultTitle: ['Ergebnis', 'Result'],
   solutionTitle: ['Lösungsweg', 'Worked solution'],
   sourcesTitle: ['Quellen', 'Sources'],
@@ -162,16 +163,31 @@ const commitSoon = () => {
 
 // ---------- Eingabe ----------
 
+// Eingabe steht an zwei Stellen: Karten links, Schalungsteile unter der Skizze
+const inputBoxes = () => [$('inputCards'), $('parts')];
+const findField = (path) => {
+  for (const box of inputBoxes()) {
+    const el = box.querySelector(`[data-path="${path}"]`) || box.querySelector(`[data-path^="${path}"]`);
+    if (el) return el;
+  }
+  return null;
+};
+
 function renderInputs() {
-  const box = $('inputCards');
-  const focus = document.activeElement && box.contains(document.activeElement) ? document.activeElement.getAttribute('data-path') : null;
-  box.innerHTML = cardsHtml(state.model, state.raw);
+  const active = document.activeElement;
+  const focusBox = inputBoxes().find((b) => active && b.contains(active));
+  const focus = focusBox ? active.getAttribute('data-path') : null;
+  $('inputCards').innerHTML = cardsHtml(state.model, state.raw);
+  // aufgeklappte „Weitere Werte“ bleiben offen
+  const open = [...$('parts').querySelectorAll('details[data-more][open]')].map((d) => d.dataset.more);
+  $('parts').innerHTML = partsHtml(state.model, state.raw, open);
+  $('parts').hidden = state.model.mode !== 'pressure';
   for (const [path] of Object.entries(state.raw)) {
-    const el = box.querySelector(`[data-path="${path}"]`);
+    const el = findField(path);
     if (el) el.setAttribute('aria-invalid', 'true');
   }
   if (focus) {
-    const el = box.querySelector(`[data-path="${focus}"]`);
+    const el = focusBox.querySelector(`[data-path="${focus}"]`);
     if (el) el.focus();
   }
   $('titleInput').value = state.model.title || '';
@@ -286,24 +302,33 @@ function update() {
   const all = computeAll(m);
   const issues = $('inputIssues');
   issues.innerHTML = all.issues.map((x) => `<li class="error"><button type="button" data-path="${escapeHtml(x.path)}">${escapeHtml(x.text)}</button></li>`).join('');
-  const box = $('inputCards');
-  for (const el of box.querySelectorAll('[data-path]')) {
-    const bad = all.issues.some((x) => x.path === el.dataset.path) || state.raw[el.dataset.path] !== undefined;
-    if (bad) el.setAttribute('aria-invalid', 'true');
-    else el.removeAttribute('aria-invalid');
+  for (const box of inputBoxes()) {
+    for (const el of box.querySelectorAll('[data-path]')) {
+      const bad = all.issues.some((x) => x.path === el.dataset.path) || state.raw[el.dataset.path] !== undefined;
+      if (bad) el.setAttribute('aria-invalid', 'true');
+      else el.removeAttribute('aria-invalid');
+    }
   }
+  // ungültiger Wert in zugeklappten „Weiteren Werten“: aufklappen, damit man ihn sieht
+  for (const el of $('parts').querySelectorAll('details[data-more] [aria-invalid="true"]')) el.closest('details').open = true;
   const stale = all.issues.length > 0;
-  for (const id of ['figure', 'summary', 'solution']) $(id).classList.toggle('is-stale', stale);
+  for (const id of ['figure', 'figureMore', 'summary', 'solution']) $(id).classList.toggle('is-stale', stale);
+  const res = partsResults(m, all);
+  for (const el of $('parts').querySelectorAll('[data-result]')) el.innerHTML = stale ? '<span class="sch-part-sub">–</span>' : res[el.dataset.result] || '';
   if (stale) {
     $('messages').innerHTML = '';
     return;
   }
   state.fw = all.fw || null;
   const cap = (text, svg) => `<figure class="sch-fig"><figcaption>${escapeHtml(text)}</figcaption>${svg}</figure>`;
+  // Schnitt oben, darunter die Schalungsteile (#parts), dann Ansicht bzw. Grundriss und Querschnitte
   $('figure').innerHTML = all.buoy
     ? buoyancyFigure(m, all.buoy)
-    : cap(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'), pressureFigure(m, all.fw))
-      + cap(m.pressure.plan.kind === 'column' ? L('Grundriss auf Höhe eines Gurts – Gurte als Rahmen, Anker aussen an den Ecken', 'Plan at waler level – walers as a frame, ties outside at the corners') : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw))
+    : cap(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'), pressureFigure(m, all.fw));
+  $('figureMore').innerHTML = all.buoy
+    ? ''
+    : cap(m.pressure.plan.kind === 'column' ? L('Grundriss auf Höhe eines Gurts – Gurte als Rahmen, Anker aussen an den Ecken', 'Plan at waler level – walers as a frame, ties outside at the corners') : all.fw.panel ? L('Ansicht von aussen – Rahmenelemente und Ankerstellen', 'Elevation from outside – panels and tie positions') : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw))
+      + (all.fw.brace ? cap(L('Grundriss der Bodenplatte – Stützböcke und Anker in der Platte, Masse in m', 'Plan of the base slab – brace frames and anchors in the slab, dimensions in m'), slabPlanFigure(m, all.fw)) : '')
       + (all.fw.members ? cap(L('Querschnitte Träger und Gurt – Masse in mm aus den Datenblättern', 'Cross-sections of beam and waler – dimensions in mm from the data sheets'), memberSectionFigure(m, all.fw)) : '');
   $('summary').innerHTML = summaryHtml(m, all);
   $('messages').innerHTML = messages(m, all).map((x) => `<li class="${x.kind === 'warn' ? 'warn' : 'note'}"><button type="button">${subs(escapeHtml(x.text))}</button></li>`).join('');
@@ -419,10 +444,11 @@ function start() {
   initLangSwitch($('langControl'), { onChange: (code) => setLanguage(code, { store: false }) });
   initTheme($('themeButton'));
 
-  const cards = $('inputCards');
-  cards.addEventListener('input', onFieldInput);
-  cards.addEventListener('change', onFieldChange);
-  cards.addEventListener('click', onCardClick);
+  for (const box of inputBoxes()) {
+    box.addEventListener('input', onFieldInput);
+    box.addEventListener('change', onFieldChange);
+    box.addEventListener('click', onCardClick);
+  }
   $('modeSwitch').addEventListener('click', (event) => {
     const b = event.target.closest('[data-mode]');
     if (!b || b.dataset.mode === state.model.mode) return;
@@ -435,8 +461,11 @@ function start() {
   $('inputIssues').addEventListener('click', (event) => {
     const b = event.target.closest('[data-path]');
     if (!b) return;
-    const el = $('inputCards').querySelector(`[data-path="${b.dataset.path}"]`) || $('inputCards').querySelector(`[data-path^="${b.dataset.path}"]`);
-    if (el) el.focus();
+    const el = findField(b.dataset.path);
+    if (!el) return;
+    const more = el.closest('details');
+    if (more) more.open = true;
+    el.focus();
   });
   $('exampleSelect').addEventListener('change', (event) => {
     if (event.target.value) loadExample(event.target.value);

@@ -1,7 +1,7 @@
 // Schaler – Datenmodell: Vorgaben, Zusammenführen, Prüfen der Eingaben, Speichern als JSON (ohne DOM).
 import { L } from './i18n.js';
 import { DIN_CLASSES, ES_CONSISTENCY } from './pressure.js';
-import { TIES, BEAMS, ANCHOR_BASES, BRACE_FRAMES, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever } from './catalog.js';
+import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel } from './catalog.js';
 
 export const FILE_KIND = 'schaler';
 export const FILE_VERSION = 1;
@@ -24,6 +24,10 @@ export function defaultModel() {
     },
     system: {
       kind: 'double',
+      // Schalungsart: 'girder' = Trägerschalung (Schalhaut, Träger, Gurte), 'panel' = Rahmenschalung des Herstellers
+      // (Ankerlagen aus dem Element, Aufbau stack = 'auto' oder z. B. '2.70+1.35')
+      form: 'girder',
+      panel: { type: 'doka-framax', stack: 'auto' },
       gurtMode: 'manual', // 'manual': Höhen eingeben, 'auto': n Gurte, unterster u über UK, oberster o unter OK
       auto: { n: 3, bottom: 0.3, top: 0.4 },
       gurts: [0.4, 1.6, 2.7],
@@ -32,10 +36,10 @@ export function defaultModel() {
       // Stützbock: frame = Katalog oder 'custom' (h_d, b eingeben); anchor = Katalog (count Stück je Bock) oder 'custom' (anchorF)
       brace: { frame: 'custom', hd: 2.4, b: 1.6, anchor: 'cast15', count: 2, anchorF: 180, anchorMode: 'inclined', anchorAngle: 45, spacingMode: 'calc', spacing: 1.0 },
     },
+    // Schalungsteile unter der Skizze: immer nachgewiesen. sheet.type = Katalog (Werte daraus) oder 'custom'
     members: {
-      on: false,
       gammaF: 1.5,
-      sheet: { t: 21, fm: 18.47, fv: 5.12, E: 6610 },
+      sheet: { type: 'muster21', t: 21, fm: 18.47, fv: 5.12, E: 6610 },
       beam: { type: 'h20', spacing: 0.4, b: 100, h: 120, fm: 12.9, fv: 2.15, E: 11000, MRd: 7.5, VRd: 16.5, EI: 450 },
       waler: { family: 'UPN', profile: 'UPN 120', count: 2, fyk: 235, gammaM: 1.1 },
       wLimit: 4,
@@ -85,12 +89,19 @@ export function normalizeModel(src) {
   // Stützbock aus alten Dateien: eingegebene Tragkraft behalten
   const srcBrace = src && src.system && src.system.brace;
   if (srcBrace && srcBrace.anchorF !== undefined && srcBrace.anchor === undefined) m.system.brace.anchor = 'custom';
+  // Schalhaut aus alten Dateien (ohne Typ): andere Werte als die Platte der Musterlösung bleiben als eigene Werte
+  const srcSheet = src && src.members && src.members.sheet;
+  if (srcSheet && srcSheet.type === undefined) {
+    const ref = SHEETS.muster21;
+    if (['t', 'fm', 'fv', 'E'].some((k) => srcSheet[k] !== undefined && srcSheet[k] !== ref[k])) m.members.sheet.type = 'custom';
+  }
   syncCatalog(m);
   if (!['pressure', 'buoyancy'].includes(m.mode)) m.mode = 'pressure';
   if (typeof m.pressure.top !== 'number' || !Number.isFinite(m.pressure.top)) m.pressure.top = null;
   if (!['manual', 'auto'].includes(m.system.gurtMode)) m.system.gurtMode = 'manual';
   if (!['inclined', 'vertical'].includes(m.system.brace.anchorMode)) m.system.brace.anchorMode = 'inclined';
   if (!['double', 'single', 'back'].includes(m.system.kind)) m.system.kind = 'double';
+  if (!['girder', 'panel'].includes(m.system.form)) m.system.form = 'girder';
   return m;
 }
 
@@ -100,12 +111,18 @@ export function normalizeModel(src) {
 export function syncCatalog(m, changed = '') {
   const w = m.members.waler;
   w.profile = legacyWaler(w.profile);
+  // Profil aus der Liste gewählt (alle Reihen in einer Liste): die Reihe folgt dem Profil
+  if (changed === 'members.waler.profile' && familyOfName(w.profile) && walerSection(w.profile)) w.family = familyOfName(w.profile);
   if (!WALER_FAMILIES.includes(w.family)) w.family = familyOfName(w.profile) || 'UPN';
   if (familyOfName(w.profile) !== w.family || !walerSection(w.profile)) {
     const names = walerNames(w.family);
     w.profile = names.includes(`${w.family} 120`) ? `${w.family} 120` : names[Math.floor(names.length / 3)];
   }
   if (!BEAMS[m.members.beam.type] && !['timber', 'custom'].includes(m.members.beam.type)) m.members.beam.type = 'h20';
+  // Schalhaut aus dem Katalog: Werte übernehmen (bei „eigene Werte“ stehen sie dann als Startwerte da)
+  const sh = m.members.sheet;
+  if (!SHEETS[sh.type] && sh.type !== 'custom') sh.type = 'muster21';
+  if (SHEETS[sh.type]) for (const k of ['t', 'fm', 'fv', 'E']) sh[k] = SHEETS[sh.type][k];
   if (!ANCHOR_BASES[m.system.back.base]) m.system.back.base = 'ig15';
   const br = m.system.brace;
   if (!ANCHOR_BASES[br.anchor] && br.anchor !== 'custom') br.anchor = 'cast15';
@@ -122,6 +139,13 @@ export function syncCatalog(m, changed = '') {
     else if (frame.shape) br.b = Math.round(frame.shape.rear * 100) / 100;
     if (frame.shape) br.hd = frame.shape.hd;
   }
+  // Rahmenschalung: unbekanntes System → erstes im Katalog; System gewählt → Ankerstab aus der Unterlage (der
+  // waagrechte Abstand folgt aus der Elementbreite, die App prüft die Ankerkraft)
+  const pn = m.system.panel;
+  if (!PANELS[pn.type]) pn.type = Object.keys(PANELS)[0] || pn.type;
+  const pdata = PANELS[pn.type];
+  if (pdata && pn.stack !== 'auto' && !panelStacks(pdata).some((x) => x.id === pn.stack)) pn.stack = 'auto';
+  if (pdata && ['system.panel.type', 'system.form'].includes(changed) && m.system.form === 'panel' && m.system.kind !== 'back' && TIES[pdata.tie]) m.system.tie.type = pdata.tie;
   const base = ANCHOR_BASES[m.system.back.base];
   const bar = TIES[m.system.tie.type];
   if (m.system.kind === 'back' && base && bar && base.d !== bar.d) {
@@ -201,7 +225,14 @@ export function validate(model) {
   if (p.plan.kind === 'column') { need(pos(p.plan.a), 'pressure.plan.a', 'Seite a > 0 eingeben', 'Enter side a > 0'); need(pos(p.plan.b), 'pressure.plan.b', 'Seite b > 0 eingeben', 'Enter side b > 0'); }
   else need(pos(p.plan.L), 'pressure.plan.L', 'Länge > 0 eingeben', 'Enter a length > 0');
   const s = model.system;
-  if (s.gurtMode === 'auto') {
+  const panel = usesPanel(model);
+  if (panel) {
+    const pd = PANELS[s.panel.type];
+    const st = panelStack(pd, s.panel.stack, p.H);
+    const hmax = Math.max(...panelStacks(pd).map((x) => x.h));
+    if (s.panel.stack === 'auto') need(!!st, 'system.panel.stack', `Elemente zu niedrig: höchstens ${hmax.toFixed(2)} m Aufbau in der App, Betonierhöhe verkleinern`, `Panels too low: at most ${hmax.toFixed(2)} m in the app, reduce the pour height`);
+    else need(!!st && st.h >= p.H - 1e-9, 'system.panel.stack', `Aufbau ${st ? st.h.toFixed(2) : ''} m niedriger als die Betonierhöhe: höheren Aufbau wählen`, `Panel arrangement ${st ? st.h.toFixed(2) : ''} m lower than the pour height: choose a taller one`);
+  } else if (s.gurtMode === 'auto') {
     const a = s.auto;
     const nOk = Number.isInteger(a.n) && a.n >= 2 && a.n <= 12;
     need(nOk, 'system.auto.n', 'Anzahl Gurte: ganze Zahl von 2 bis 12', 'Number of walers: whole number from 2 to 12');
@@ -240,10 +271,12 @@ export function validate(model) {
     if (s.brace.anchorMode === 'inclined') need(Number.isFinite(s.brace.anchorAngle) && s.brace.anchorAngle >= 20 && s.brace.anchorAngle <= 70, 'system.brace.anchorAngle', 'Ankerwinkel zwischen 20° und 70° eingeben', 'Enter an anchor angle between 20° and 70°');
     if (s.brace.spacingMode === 'given') need(pos(s.brace.spacing), 'system.brace.spacing', 'Abstand > 0 eingeben', 'Enter a spacing > 0');
   }
+  // Schalungsteile (unter der Skizze): immer nachgewiesen
   const m = model.members;
-  if (m.on) {
+  if (!panel) {
     need(pos(m.gammaF), 'members.gammaF', 'Teilsicherheitsbeiwert > 0 eingeben', 'Enter a partial factor > 0');
-    for (const key of ['t', 'fm', 'fv', 'E']) need(pos(m.sheet[key]), `members.sheet.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
+    // Schalhaut aus dem Katalog: Werte aus der Unterlage (Schub fehlt dort teils: nicht nachgewiesen)
+    if (m.sheet.type === 'custom') for (const key of ['t', 'fm', 'fv', 'E']) need(pos(m.sheet[key]), `members.sheet.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
     need(pos(m.beam.spacing), 'members.beam.spacing', 'Trägerabstand > 0 eingeben', 'Enter a beam spacing > 0');
     if (m.beam.type === 'timber') for (const key of ['b', 'h', 'fm', 'fv', 'E']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
     if (m.beam.type === 'custom') for (const key of ['MRd', 'VRd', 'EI']) need(pos(m.beam[key]), `members.beam.${key}`, 'Wert > 0 eingeben', 'Enter a value > 0');
