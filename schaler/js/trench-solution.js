@@ -1,5 +1,5 @@
 // Schaler – Grabenspriessung: Lösungsweg, Kurzergebnis, Hinweise und Quellen (HTML-Strings, ohne DOM).
-// Rechnung in trench.js; Reihenfolge wie im Kurs: Erddruck → Wand → Longarine → Spriess → Grundbruch.
+// Rechnung in trench.js; Reihenfolge: Erddruck → Wand → Longarine → Spriess → Grundbruch.
 import { step, eq, res, note as noteRaw, given as givenRaw, underlined, unit, proofLine, designHead, why } from '../shared/steps.js';
 import { fixed, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
@@ -141,7 +141,7 @@ export function trenchSolution(model, r, { explain = false } = {}) {
     } else {
       body += res(`N_{Rd} = \\dfrac{${c4 ? 'A_{eff}' : 'A'} \\cdot f_y}{\\gamma_M} = \\dfrac{${f(c4 ? res0.Aeff : res0.A, 0)} \\cdot ${f(res0.fy, 0)}}{${f(t.gammaM)} \\cdot 1000} = ${underlined(`${f(res0.NRd, 1)}${u('kN')}`)}`);
       body += proofLine({ label: L('Druck', 'Compression'), num: g.strut.Nd, den: res0.NRd, numName: 'N_d', denName: 'N_{Rd}', digits: 1 });
-      body += note(L('Ohne Knicknachweis gerechnet (wie meist im Kurs).', 'Calculated without a buckling check (as mostly in the course).'));
+      body += note(L('Ohne Knicknachweis gerechnet (abgeschaltet).', 'Calculated without a buckling check (switched off).'));
     }
     if (s.best && s.best.name !== s.name) body += note(L(`Leichtestes passendes Profil dieser Reihe: ${escapeHtml(s.best.name)} (N_Rd = ${f(s.best.NRd, 1)} kN).`, `Lightest suitable section of this series: ${escapeHtml(s.best.name)} (N_Rd = ${f(s.best.NRd, 1)} kN).`));
     else if (!s.best && g.strut.Nd > 0) body += note(L('Kein Profil dieser Reihe reicht – eine andere Reihe wählen oder die Spriesse enger setzen.', 'No section of this series is sufficient – choose another series or place the struts closer together.'));
@@ -204,7 +204,7 @@ export function trenchMessages(model, r) {
   if (r.heave && !r.heave.ok) out.push({ kind: 'warn', text: L(`Grundbruch: F = ${f(r.heave.F)} < ${f(r.heave.Freq)}. Wand tiefer einbinden, Sohle belasten oder Boden verbessern.`, `Base heave: F = ${f(r.heave.F)} < ${f(r.heave.Freq)}. Embed the wall deeper, load the base or improve the soil.`) });
   if (r.heave && t.kMode === 'phi' && t.phi >= 25) out.push({ kind: 'note', text: L(`φ = ${f(t.phi, 1)}° ≥ 25°: Der Grundbruchnachweis nach Skempton ist nur bei weichen bindigen Böden nötig.`, `φ = ${f(t.phi, 1)}° ≥ 25°: the base heave check after Skempton is only needed for soft cohesive soils.`) });
   if (!r.heave && t.kMode === 'phi' && t.phi < 25) out.push({ kind: 'note', text: L(`φ = ${f(t.phi, 1)}° < 25°: weicher bindiger Boden – Grundbruch nach Skempton nachweisen.`, `φ = ${f(t.phi, 1)}° < 25°: soft cohesive soil – check base heave after Skempton.`) });
-  if (t.wall === 'sheet' && t.foot === 'free') out.push({ kind: 'note', text: L('Fuss frei: Die Dielen kragen unter der untersten Lage bis zur Sohle aus (wie im Kurs). Eine Einbindung unter die Sohle ist nicht gerechnet.', 'Free toe: the sheets cantilever below the lowest level down to the base (as in the course). Embedment below the base is not calculated.') });
+  if (t.wall === 'sheet' && t.foot === 'free') out.push({ kind: 'note', text: L('Fuss frei: Die Dielen kragen unter der untersten Lage bis zur Sohle aus. Eine Einbindung unter die Sohle ist nicht gerechnet.', 'Free toe: the sheets cantilever below the lowest level down to the base. Embedment below the base is not calculated.') });
   if (t.foot !== 'free') out.push({ kind: 'note', text: L(`Fuss ${t.foot === 'fixed' ? 'eingespannt' : 'gestützt'}: Die Kraft am Fuss (R_F${t.foot === 'fixed' ? ', M_F' : ''}) muss der Boden unter der Sohle aufnehmen – Einbindetiefe nicht nachgewiesen.`, `Toe ${t.foot === 'fixed' ? 'fixed' : 'supported'}: the force at the toe (R_F${t.foot === 'fixed' ? ', M_F' : ''}) must be carried by the soil below the base – embedment depth not checked.`) });
   if (t.wall === 'soldier') out.push({ kind: 'note', text: L('Rühlwand: Die Ausfachung zwischen den Trägern (Holzbohlen, Kanaldielen, Spritzbeton) ist nicht nachgewiesen.', 'Soldier pile wall: the lagging between the piles (timber planks, trench sheets, shotcrete) is not checked.') });
   out.push({ kind: 'note', text: L('Nicht nachgewiesen: Querkraft, Durchbiegung, Anschlüsse von Longarine und Spriess, Eigengewicht des Spriesses. Grundwasser ist nicht berücksichtigt.', 'Not checked: shear, deflection, connections of waler and strut, self-weight of the strut. Groundwater is not considered.') });

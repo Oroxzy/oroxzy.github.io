@@ -7,7 +7,7 @@
 //                  Resultierenden (0.5 · γ · h² · K_ah bzw. p · h · K_ah), gleichmässig über h verteilt.
 //   2. Wand        Durchlaufträger über die Lagen der Longarinen (Lagen ab Gelände, auch darüber am Wandkopf), Last
 //                  e_ah · b_w ab Gelände bis zur Sohle (b_w = 1 m bei Dielen und Spundwand, Trägerabstand bei der
-//                  Rühlwand). Fuss an der Sohle frei (Kragarm, wie im Kurs bei den Dielen), gelenkig gestützt oder
+//                  Rühlwand). Fuss an der Sohle frei (Kragarm), gelenkig gestützt oder
 //                  eingespannt (Rühlwandträger). Lagerkräfte R je m Wand bzw. je Träger.
 //   3. Bemessung   M_d = γ_F · M, W_erf = γ_M · M_d / f_y (elastisch), Nachweis W_erf ≤ W des gewählten Profils.
 //   4. Longarine   je Lage ein Durchlaufträger über die Spriesse (n Felder à a, Kragarme c_l, c_r), Last = Lagerkraft

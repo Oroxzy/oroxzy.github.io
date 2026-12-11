@@ -28,7 +28,7 @@ export function trenchCards() {
         num('trench.h', L('Grabentiefe ab Gelände', 'Trench depth below ground'), 'h', 'm'),
         num('trench.top', L('Wand über Gelände', 'Wall above ground'), '', 'm'),
         num('trench.width', L('Lichte Grabenbreite', 'Clear trench width'), 'b', 'm'),
-        sel('trench.foot', L('Fuss der Wand an der Sohle', 'Toe of the wall at the base'), [['free', L('frei (Kragarm, wie im Kurs bei Dielen)', 'free (cantilever, as for sheets in the course)')], ['pinned', L('gelenkig gestützt', 'pinned')], ['fixed', L('eingespannt (Rühlwandträger)', 'fixed (soldier pile)')]]),
+        sel('trench.foot', L('Fuss der Wand an der Sohle', 'Toe of the wall at the base'), [['free', L('frei (Kragarm unter der untersten Lage)', 'free (cantilever below the lowest level)')], ['pinned', L('gelenkig gestützt', 'pinned')], ['fixed', L('eingespannt (Rühlwandträger)', 'fixed (soldier pile)')]]),
       ],
     },
     {
