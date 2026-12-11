@@ -232,7 +232,7 @@ export function validate(model) {
     const pd = PANELS[s.panel.type];
     const st = panelStack(pd, s.panel.stack, p.H);
     const hmax = Math.max(...panelStacks(pd).map((x) => x.h));
-    if (s.panel.stack === 'auto') need(!!st, 'system.panel.stack', `Elemente zu niedrig: höchstens ${hmax.toFixed(2)} m Aufbau in der App, Betonierhöhe verkleinern`, `Panels too low: at most ${hmax.toFixed(2)} m in the app, reduce the pour height`);
+    if (s.panel.stack === 'auto') need(!!st, 'system.panel.stack', `Elemente zu niedrig: Der höchste Aufbau nach der Unterlage ist ${hmax.toFixed(2)} m. Betonierhöhe verkleinern oder Trägerschalung wählen`, `Panels too low: the tallest arrangement per the document is ${hmax.toFixed(2)} m. Reduce the pour height or choose girder formwork`);
     else need(!!st && st.h >= p.H - 1e-9, 'system.panel.stack', `Aufbau ${st ? st.h.toFixed(2) : ''} m niedriger als die Betonierhöhe: höheren Aufbau wählen`, `Panel arrangement ${st ? st.h.toFixed(2) : ''} m lower than the pour height: choose a taller one`);
   } else if (s.gurtMode === 'auto') {
     const a = s.auto;

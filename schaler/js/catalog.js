@@ -100,12 +100,32 @@ export const SHEETS = {
 // Ankerlagen aus den bemassten Zeichnungen der Elementhöhen; Anker im Rahmenprofil am Elementstoss (Doka: „immer
 // im grösseren Element ankern“), darum waagrecht a = Breite des Standardelements. Systeme ohne frei bemasste
 // Ankerlagen (PERI TRIO, MEVA StarTec) fehlen bewusst.
-const FRAMAX_GEO = { a: 1.35, w: 1.35, heights: [{ h: 2.7, z: [0.575, 2.125] }, { h: 1.35, z: [0.575] }], stack: [1.35], doc: 'dokaFramax' };
+// lying = liegende Aufstockung: auf das stehende Element der Höhe on kommen liegende Elemente (Höhen b von unten nach
+// oben). Ein liegendes Element ist so lang wie ein stehendes hoch (len) und hat seine Anker dort, wo das stehende sie
+// in der Höhe hat: waagrecht xa ab dem Elementende, zwei je Element, darum Einflussbreite je Anker len/2. Ankerlage
+// z ab Oberkante des stehenden Elements (leer: liegendes Element ohne Anker). Nur Aufbauten, die die Unterlage zeigt.
+const FRAMAX_GEO = {
+  a: 1.35, w: 1.35, heights: [{ h: 2.7, z: [0.575, 2.125] }, { h: 1.35, z: [0.575] }], stack: [1.35], doc: 'dokaFramax',
+  // Doka S. 25 „Framax Xlife-Element 2,70m“: Schalungshöhe 300 cm (liegend 30, ohne Anker), 315, 330 und 360 cm
+  // (liegend 45 bis 90, Anker an der Oberkante des liegenden Elements, waagrecht an seinen Ankerstellen 57,5/155)
+  lying: {
+    on: 2.7, len: 2.7, xa: [0.575, 2.125],
+    sets: [{ b: [0.3], z: [] }, { b: [0.45], z: [0.45] }, { b: [0.6], z: [0.6] }, { b: [0.9], z: [0.9] }],
+    quote: 'Schalungshöhe: 300 cm (30 / 270); Schalungshöhe: 315, 330 und 360 cm (45 – 90 / 270)',
+  },
+};
 export const PANELS = {
-  'doka-framax': { ...FRAMAX_GEO, name: 'Doka Framax Xlife', pzul: 60, tie: 'doka15', page: '16, 18, 38', cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 7', 'with flatness to DIN 18202 table 3 line 7'], quote: '60 kN/m² vollflächiger Frischbetondruck … DIN 18202 Tabelle 3 Zeile 7; Elementhöhe 270: 57,5 / 155,0 / 57,5 cm' },
-  'doka-framax80': { ...FRAMAX_GEO, name: ['Doka Framax Xlife, Ankersystem 20,0', 'Doka Framax Xlife, tie system 20.0'], pzul: 80, tie: 'doka20', page: '16, 18, 38', cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 6, Ankersystem 20,0', 'with flatness to DIN 18202 table 3 line 6, tie system 20.0'], quote: '80 kN/m² vollflächiger Frischbetondruck … Tabelle 3 Zeile 6 (Ankersystem 20,0 verwenden)' },
+  'doka-framax': { ...FRAMAX_GEO, name: 'Doka Framax Xlife', pzul: 60, tie: 'doka15', page: '16, 18, 25, 38', cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 7', 'with flatness to DIN 18202 table 3 line 7'], quote: '60 kN/m² vollflächiger Frischbetondruck … DIN 18202 Tabelle 3 Zeile 7; Elementhöhe 270: 57,5 / 155,0 / 57,5 cm' },
+  'doka-framax80': { ...FRAMAX_GEO, name: ['Doka Framax Xlife, Ankersystem 20,0', 'Doka Framax Xlife, tie system 20.0'], pzul: 80, tie: 'doka20', page: '16, 18, 25, 38', cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 6, Ankersystem 20,0', 'with flatness to DIN 18202 table 3 line 6, tie system 20.0'], quote: '80 kN/m² vollflächiger Frischbetondruck … Tabelle 3 Zeile 6 (Ankersystem 20,0 verwenden)' },
   'doka-frami': { name: 'Doka Frami Xlife', pzul: 40, tie: 'doka15', a: 0.9, w: 0.9, heights: [{ h: 2.7, z: [0.45, 1.75] }, { h: 1.2, z: [0.385] }], stack: [1.2], doc: 'dokaFrami', page: '14, 16', cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 6, auch aufgestockt; schmalere Elemente laut Unterlage bis 70 kN/m²', 'with flatness to DIN 18202 table 3 line 6, also stacked; narrower panels up to 70 kN/m² per the document'], quote: 'σhk,max = 40 kN/m² … Ebenheitstoleranzen nach DIN 18202 Tabelle 3 Zeile 6; Elementhöhe 270: 45,0 / 130,0 cm' },
-  'peri-domino': { name: 'PERI DOMINO D 250', pzul: 60, tie: 'peri15', a: 1.0, w: 1.0, heights: [{ h: 2.5, z: [0.53, 1.97] }], stack: [], doc: 'periDomino', page: '7, 56', cond: ['Stahlelement, konstanter Druck', 'steel panel, constant pressure'], quote: 'DOMINO D 250 Steel … Constant pressure 60.0 kN/m²; Panel D 250 × 100: 530 / 1440 / 530' },
+  'peri-domino': {
+    name: 'PERI DOMINO D 250', pzul: 60, tie: 'peri15', a: 1.0, w: 1.0, heights: [{ h: 2.5, z: [0.53, 1.97] }], stack: [2.5], doc: 'periDomino', page: '7, 33, 56',
+    // Anleitung A13 „Height Extensions“ (PDF-Seite 33, bis h = 5.00 m): Bild A13.01–A13.03 zwei stehende D 250
+    // übereinander, jedes mit seinen Ankerstellen; Bild A13.05 2.50 m + liegend 100 cm + 25 cm = 3.75 m, Anker im
+    // unteren Randprofil jedes liegenden Elements (am waagrechten Stoss), waagrecht 530/1970 mm ab Elementende
+    // (Bild ohne Höhenmass: Lage am Stoss angenommen), Oberkante ohne Anker
+    lying: { on: 2.5, len: 2.5, xa: [0.53, 1.97], sets: [{ b: [1.0, 0.25], z: [0, 1.0] }], quote: 'Extension guidelines for horizontal pre-assembly up to h = 5.00 m; Fig. A13.05: 2.50 m + 100 cm + 25 = 3.75 m' }, cond: ['Stahlelement, konstanter Druck', 'steel panel, constant pressure'], quote: 'DOMINO D 250 Steel … Constant pressure 60.0 kN/m²; Panel D 250 × 100: 530 / 1440 / 530',
+  },
 };
 
 // Ankerstellen der Rahmenschalung längs der Wand: in jedem Elementstoss und an beiden Enden (Elemente der
@@ -116,22 +136,57 @@ export function panelTieRow(L, w) {
   return { n: nE + 1, nE, w, xs: [0, ...joints, L], joints, L, panel: true, s: w, r: 0, edge: Math.min(w, L) / 2 };
 }
 
-// Mögliche Aufbauten eines Systems: ein Element oder zwei übereinander (unten das höhere). Je Aufbau Gesamthöhe h
-// und alle Ankerlagen z ab Unterkante.
+// Ankerstellen liegender Elemente längs der Wand: Elemente der Länge len ab dem linken Ende, je Element zwei Anker
+// an den Stellen xa (soweit mindestens 0.10 m vor dem Wandende). Das letzte Element ist als Ausgleich kürzer: Bleibt
+// hinter dem letzten Anker mehr als der Randabstand xa[0], kommt einer im Randabstand vor dem Ende dazu. So trägt
+// kein Anker mehr als die Einflussbreite len/2.
+export function lyingTieRow(L, ly) {
+  const nE = Math.max(1, Math.ceil(L / ly.len - 1e-9));
+  const r6 = (v) => Math.round(v * 1e6) / 1e6;
+  const xs = [];
+  for (let k = 0; k < nE; k++) for (const x of ly.xa) if (k * ly.len + x <= L - 0.1 + 1e-9) xs.push(r6(k * ly.len + x));
+  if (!xs.length) xs.push(r6(L / 2));
+  else if (L - xs[xs.length - 1] > ly.xa[0] + 1e-9) xs.push(r6(L - ly.xa[0]));
+  const joints = Array.from({ length: nE - 1 }, (_, i) => Math.round((i + 1) * ly.len * 1e6) / 1e6);
+  return { n: xs.length, nE, len: ly.len, xa: ly.xa, xs, joints, L, a: ly.len / 2 };
+}
+
+// Mögliche Aufbauten eines Systems: ein Element, zwei stehende übereinander (unten das höhere) oder ein stehendes mit
+// liegender Aufstockung (panel.lying). Je Aufbau Gesamthöhe h, Teilhöhen parts (lying: welche liegen) und alle
+// Ankerlagen z ab Unterkante; levels je Ankerlage: liegend (Anker an den Stellen des liegenden Elements) oder nicht.
+// Liegende Teile haben im Schlüssel ein L: '2.70+L0.45'.
 export function panelStacks(panel) {
   if (!panel) return [];
   const hs = panel.heights;
-  const out = hs.map((e) => ({ id: e.h.toFixed(2), parts: [e.h], h: e.h, z: [...e.z] }));
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const make = (id, parts, lying, z, lyingZ = []) => {
+    const levels = [...z.map((x) => ({ z: x, lying: false })), ...lyingZ.map((x) => ({ z: x, lying: true }))].sort((p, q) => p.z - q.z);
+    return { id, parts, lying, h: r3(parts.reduce((s2, x) => s2 + x, 0)), z: levels.map((l) => l.z), levels };
+  };
+  const out = hs.map((e) => make(e.h.toFixed(2), [e.h], [false], [...e.z]));
   for (const lo of hs) {
     for (const up of hs) {
       if (up.h > lo.h + 1e-9 || !(panel.stack || []).includes(up.h)) continue;
-      const r3 = (v) => Math.round(v * 1000) / 1000;
-      out.push({ id: `${lo.h.toFixed(2)}+${up.h.toFixed(2)}`, parts: [lo.h, up.h], h: r3(lo.h + up.h), z: [...lo.z, ...up.z.map((z) => r3(lo.h + z))] });
+      out.push(make(`${lo.h.toFixed(2)}+${up.h.toFixed(2)}`, [lo.h, up.h], [false, false], [...lo.z, ...up.z.map((z) => r3(lo.h + z))]));
+    }
+  }
+  const ly = panel.lying;
+  const base = ly ? hs.find((e) => Math.abs(e.h - ly.on) < 1e-9) : null;
+  if (base) {
+    for (const set of ly.sets) {
+      out.push(make(`${base.h.toFixed(2)}+${set.b.map((b) => `L${b.toFixed(2)}`).join('+')}`, [base.h, ...set.b], [false, ...set.b.map(() => true)], [...base.z], set.z.map((z) => r3(base.h + z))));
     }
   }
   // nur Aufbauten mit mindestens zwei Ankerlagen: mit einer allein ist die Schalung in der Rechnung nicht gehalten
   // (der Fuss liegt frei); ein einzelnes niedriges Element braucht die Fussverankerung nach der Unterlage
   return out.filter((x) => x.z.length >= 2).sort((x, y) => x.h - y.h || x.parts.length - y.parts.length);
+}
+
+// Aufbau als Text: „2.70 + 1.35 m“, liegende Teile mit „liegend“
+export function stackText(st) {
+  const stand = st.parts.filter((_, i) => !st.lying[i]).map((h) => h.toFixed(2));
+  const lie = st.parts.filter((_, i) => st.lying[i]).map((h) => h.toFixed(2));
+  return `${stand.join(' + ')} m${lie.length ? ` + ${lie.join(' + ')} m ${L('liegend', 'lying')}` : ''}`;
 }
 
 // Aufbau aus der Eingabe: 'auto' = niedrigstes einzelnes Element, das die Betonierhöhe H erreicht, sonst der

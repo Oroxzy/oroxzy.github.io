@@ -830,7 +830,8 @@ export function frontFigure(model, r) {
   const W = 760;
   const padL = 74;
   const padR = 104;
-  const padT = 52;
+  const lyRow = r.panel && r.lyingRow ? r.lyingRow : null; // Anker in liegenden Elementen: eigene Kette oben
+  const padT = lyRow ? 52 + DIM_STYLE.chainGap : 52;
   const padB = 92;
   const availW = W - padL - padR;
   const over = col ? COLUMN_TIE_CLEAR + 0.12 : 0.06; // Gurte stehen etwas über
@@ -851,18 +852,22 @@ export function frontFigure(model, r) {
     if (!pn) s += `<rect x="${r1(X(a))}" y="${r1(yT)}" width="${r1(X(b) - X(a))}" height="${r1(y0 - yT)}" fill="${P.grain()}"/>`;
   }
   if (pn) {
-    const xs = [0, ...r.panelRow.xs, Lw];
+    const xsStand = [0, ...r.panelRow.xs, Lw];
+    // liegende Elemente: Stösse im Raster ihrer Länge (so lang wie ein stehendes hoch)
+    const lyLen = pn.lying ? pn.lying.len : Lw;
+    const xsLying = [0, ...Array.from({ length: Math.max(0, Math.ceil(Lw / lyLen - 1e-9) - 1) }, (_, k) => (k + 1) * lyLen), Lw];
     const zs = [0];
     for (const h of pn.stack.parts) zs.push(zs[zs.length - 1] + h);
     const fw = Math.max(3, 0.06 * sc); // Randprofil
-    for (let i = 0; i < xs.length - 1; i++) {
-      for (let j = 0; j < zs.length - 1; j++) {
+    for (let j = 0; j < zs.length - 1; j++) {
+      const xs = pn.stack.lying[j] ? xsLying : xsStand;
+      for (let i = 0; i < xs.length - 1; i++) {
         for (const [a, b] of pieces(xs[i], xs[i + 1])) {
           const xa = X(a) + (a === xs[i] ? fw / 2 : 0);
           const xb = X(b) - (b === xs[i + 1] ? fw / 2 : 0);
           const ya = Y(zs[j + 1]) + fw / 2;
           const yb = Y(zs[j]) - fw / 2;
-          s += `<rect class="sk-panel-frame" x="${r1(xa)}" y="${r1(ya)}" width="${r1(xb - xa)}" height="${r1(yb - ya)}" fill="none" stroke="${HC.steelLine}" stroke-width="${r1(fw)}"/>`;
+          s += `<rect class="sk-panel-frame${pn.stack.lying[j] ? ' sk-panel-lying' : ''}" x="${r1(xa)}" y="${r1(ya)}" width="${r1(xb - xa)}" height="${r1(yb - ya)}" fill="none" stroke="${HC.steelLine}" stroke-width="${r1(fw)}"/>`;
         }
       }
     }
@@ -913,14 +918,15 @@ export function frontFigure(model, r) {
   }
   // Anker
   if (!single && r.tieRow) {
-    for (const g of r.gurts) {
-      for (const x of r.tieRow.xs) {
+    r.gurts.forEach((g, i) => {
+      const lying = r.panel && r.panel.stack.levels[i] && r.panel.stack.levels[i].lying;
+      for (const x of lying ? lyRow.xs : r.tieRow.xs) {
         if (X(x) === null) continue;
         const cx = X(x);
         const cy = Y(g);
         s += `<g class="sk-tie"><circle cx="${r1(cx)}" cy="${r1(cy)}" r="4.6" fill="${HC.paper}" stroke="${C.react}" stroke-width="1.8"/><path d="M${r1(cx - 2.6)},${r1(cy - 2.6)} L${r1(cx + 2.6)},${r1(cy + 2.6)} M${r1(cx - 2.6)},${r1(cy + 2.6)} L${r1(cx + 2.6)},${r1(cy - 2.6)}" stroke="${C.react}" stroke-width="1.2"/></g>`;
       }
-    }
+    });
   }
   // Bruch
   if (brk) {
@@ -953,6 +959,11 @@ export function frontFigure(model, r) {
   if (!col) {
     s += hChain(yTop, [0, ...(pn ? r.panelRow.xs : r.beamRow.xs), Lw], X, yT - 2 * DIM_STYLE.gap);
     lab += txt(xLab, yTop + 4, pn ? L('Elemente', 'Panels') : L('Träger', 'Beams'), { size: 11, color: C.muted, cls: 'sk-muted' });
+    if (lyRow) {
+      const yLy = yTop - DIM_STYLE.chainGap;
+      s += hChain(yLy, [0, ...lyRow.xs, Lw], X, null);
+      lab += txt(xLab, yLy + 4, L('Anker liegend', 'Ties lying'), { size: 11, color: C.muted, cls: 'sk-muted' });
+    }
   }
   lab += txt(xLab, yA + 4, single ? L('Böcke', 'Frames') : L('Anker', 'Ties'), { size: 11, color: C.muted, cls: 'sk-muted' });
   // rechts: Lage der Gurte

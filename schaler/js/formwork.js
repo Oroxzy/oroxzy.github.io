@@ -2,7 +2,7 @@
 // Bauteilnachweise (Schalhaut, Träger, Gurt). Rechenkern ohne DOM.
 import { maxPressure, pressureProfile, profileResultants, riseRate, isFlowing, DIN_V_MAX, DIN_H_MAX } from './pressure.js';
 import { solveBeam } from './beam.js';
-import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow, PANELS, panelStack, usesPanel, panelTieRow } from './catalog.js';
+import { TIES, beamValues, walerSection, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow, PANELS, panelStack, usesPanel, panelTieRow, lyingTieRow } from './catalog.js';
 
 // Ankerstäbe, Träger, Gurtprofile, Stützböcke und Dübel stehen im Herstellerkatalog (catalog.js)
 export { TIES };
@@ -173,13 +173,15 @@ export function computeFormwork(model) {
   const plan = model.pressure.plan;
   out.column = plan.kind === 'column';
   out.length = planLength(plan);
+  // Rahmenschalung mit liegender Aufstockung: deren Anker sitzen an den Stellen der liegenden Elemente
+  if (out.panel && out.panel.stack.levels.some((l) => l.lying)) out.lyingRow = lyingTieRow(out.length, out.panel.lying);
   if (sys.kind === 'back') {
     // einhäuptig, rückverankert: Anker durch Schalung und Frischbeton in einen Dübel im Fels oder Bestand
     out.back = anchorCapacity(sys.back.base, tieBar(sys.tie));
     out.ties = tieDesign(out.reactions, panelTie(sys.tie, out.panel), out.back.F);
     if (out.ties.a < MIN_SPACING) return tooClose(out, 'system.back.base', out.ties);
     out.tieRow = out.panel ? panelTieRow(out.length, out.panel.w) : spreadPoints(out.length, out.ties.a);
-    out.tieCount = out.tieRow.n * gurts.length;
+    out.tieCount = tieCount(out, gurts);
   } else if (sys.kind === 'double') {
     if (out.column) {
       out.ties = columnTieDesign(out.reactions, sys.tie, out.length);
@@ -189,7 +191,7 @@ export function computeFormwork(model) {
       if (out.ties.a < MIN_SPACING) return tooClose(out, sys.tie.type === 'custom' ? 'system.tie.F' : 'system.tie.type', out.ties);
       out.tieRow = out.panel ? panelTieRow(out.length, out.panel.w) : spreadPoints(out.length, out.ties.a);
     }
-    out.tieCount = (out.column ? 4 : out.tieRow.n) * gurts.length; // Stütze: je Gurtlage zwei Anker in jeder Richtung
+    out.tieCount = out.column ? 4 * gurts.length : tieCount(out, gurts); // Stütze: je Gurtlage zwei Anker in jeder Richtung
   } else {
     const brace = resolveBrace(sys.brace);
     // Einflussbreite je Bock höchstens wie in der Belastungstabelle des Herstellers
@@ -216,8 +218,15 @@ export function computeFormwork(model) {
 
 export const gurtName = (i) => String.fromCharCode(65 + i); // A, B, C …
 
-// Rahmenschalung: Ankerabstand fest = Elementbreite nach Unterlage (die Ankerkraft wird geprüft, nicht der Abstand gesucht)
-const panelTie = (tie, panel) => (panel ? { ...tie, spacingMode: 'given', spacing: panel.a } : tie);
+// Rahmenschalung: Ankerabstand fest = Elementbreite nach Unterlage (die Ankerkraft wird geprüft, nicht der Abstand
+// gesucht); Ankerlagen in liegenden Elementen mit Einflussbreite len/2 (zwei Anker je liegendem Element)
+const panelTie = (tie, panel) => (panel ? { ...tie, spacingMode: 'given', spacing: panel.a, levelA: panel.stack.levels.map((l) => (l.lying ? panel.lying.len / 2 : panel.a)), levelOwn: panel.stack.levels.map((l) => l.lying) } : tie);
+
+// Anzahl Anker der Wand: je Lage die Stellen der Reihe (liegende Lagen: Reihe der liegenden Elemente)
+function tieCount(out, gurts) {
+  const levels = out.panel ? out.panel.stack.levels : null;
+  return gurts.reduce((n, _, i) => n + (levels && levels[i] && levels[i].lying ? out.lyingRow.n : out.tieRow.n), 0);
+}
 
 // Ankerstab aus der Eingabe: Katalog oder eigene Tragkraft
 export const tieBar = (tie) => (tie.type === 'custom' ? { name: null, F: tie.F, d: null } : TIES[tie.type]);
@@ -244,13 +253,21 @@ export function tieDesign(reactions, tie, Fcap = null) {
     const aReq = r.R > 1e-9 ? F / r.R : Infinity;
     return { name: r.name, R: r.R, aReq };
   });
-  const governing = rows.reduce((g, r) => (r.aReq < g.aReq ? r : g), rows[0]);
+  // Lagen mit eigenem Abstand (liegende Elemente der Rahmenschalung) für sich: a_L,erf gegen a_L
+  const own = rows.map((_, i) => !!(tie.levelOwn && tie.levelOwn[i]));
+  const minA = (list) => list.reduce((g, r) => (r.aReq < g.aReq ? r : g), list[0]);
+  const std = rows.filter((_, i) => !own[i]);
+  const governing = minA(std.length ? std : rows);
   const aChosen = tie.spacingMode === 'given' ? tie.spacing : roundDown(governing.aReq, 0.05);
-  for (const r of rows) {
-    r.Z = r.R * aChosen;
+  rows.forEach((r, i) => {
+    r.own = own[i];
+    r.a = own[i] ? tie.levelA[i] : aChosen;
+    r.Z = r.R * r.a;
     r.eta = r.Z / F;
-  }
-  return { F, rows, governing, aReq: governing.aReq, a: aChosen, mode: tie.spacingMode, etaMax: Math.max(...rows.map((r) => r.eta)) };
+  });
+  const lyRows = rows.filter((_, i) => own[i]);
+  const lying = lyRows.length ? { governing: minA(lyRows), aReq: minA(lyRows).aReq, a: lyRows[0].a } : null;
+  return { F, rows, governing, aReq: governing.aReq, a: aChosen, lying, mode: tie.spacingMode, etaMax: Math.max(...rows.map((r) => r.eta)) };
 }
 
 // Anker einer Stützenschalung: je Gurt und Richtung zwei Anker aussen neben dem Beton; die Gurtkraft R (je m) wirkt

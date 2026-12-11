@@ -6,7 +6,7 @@ import { L } from './i18n.js';
 import './shared-lang.js';
 import { DIN_CLASSES, isFlowing } from './pressure.js';
 import { TIES, gurtName } from './formwork.js';
-import { nm, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, refLever, frameGap } from './catalog.js';
+import { nm, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, refLever, frameGap, stackText } from './catalog.js';
 import { G_ACC } from './buoyancy.js';
 
 const f = (v, d = 2) => fixed(v, d);
@@ -169,7 +169,13 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     if (r.panel) {
       const pn = r.panel;
       const doc = DOCS[pn.doc];
-      body += given(L(`Rahmenschalung ${nm(pn.name)}, Aufbau ${pn.stack.parts.map((h) => f(h)).join(' + ')} m${pn.auto ? ' (niedrigster Aufbau ≥ H)' : ''}: Die Anker sitzen an festen Stellen im Element (${doc ? `${nm(doc.name)}${pn.page ? `, S. ${pn.page}` : ''}` : 'Unterlage des Herstellers'}).`, `Panel formwork ${nm(pn.name)}, arrangement ${pn.stack.parts.map((h) => f(h)).join(' + ')} m${pn.auto ? ' (lowest arrangement ≥ H)' : ''}: the ties sit at fixed positions in the panel (${doc ? `${nm(doc.name)}${pn.page ? `, p. ${pn.page}` : ''}` : 'manufacturer’s document'}).`));
+      body += given(L(`Rahmenschalung ${nm(pn.name)}, Aufbau ${stackText(pn.stack)}${pn.auto ? ' (niedrigster Aufbau ≥ H)' : ''}: Die Anker sitzen an festen Stellen im Element (${doc ? `${nm(doc.name)}${pn.page ? `, S. ${pn.page}` : ''}` : 'Unterlage des Herstellers'}).`, `Panel formwork ${nm(pn.name)}, arrangement ${stackText(pn.stack)}${pn.auto ? ' (lowest arrangement ≥ H)' : ''}: the ties sit at fixed positions in the panel (${doc ? `${nm(doc.name)}${pn.page ? `, p. ${pn.page}` : ''}` : 'manufacturer’s document'}).`));
+      if (pn.stack.lying.some((x) => x)) {
+        const lyL = pn.stack.levels.filter((l) => l.lying);
+        body += note(lyL.length
+          ? L(`Liegend aufgestockt: Das liegende Element ist ein Element der Höhe ${f(pn.lying.len)} m, quer gelegt. Seine Anker sitzen dort, wo das stehende sie in der Höhe hat (${pn.lying.xa.map((x) => f(x, 3)).join(' / ')} m ab dem Elementende), in der Höhe an ${lyL.length === 1 ? 'der Lage' : 'den Lagen'} ${lyL.map((l) => f(l.z)).join(' und ')} m.`, `Lying extension: the lying panel is a panel of height ${f(pn.lying.len)} m laid crosswise. Its ties sit where the standing panel has them in height (${pn.lying.xa.map((x) => f(x, 3)).join(' / ')} m from the panel end), in height at the level${lyL.length === 1 ? '' : 's'} ${lyL.map((l) => f(l.z)).join(' and ')} m.`)
+          : L('Liegend aufgestockt ohne eigene Anker (nach der Unterlage): Das liegende Element kragt über die oberste Ankerlage aus.', 'Lying extension without its own ties (per the document): the lying panel cantilevers above the top tie level.'));
+      }
     }
     const gTxt = R.map((x) => `y_{${x.name}} = ${f(x.s)}`).join(',\\quad ');
     body += eq(`${gTxt}${u('m')}`);
@@ -298,8 +304,14 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       if (tie.mode === 'calc') body += res(`a = ${underlined(`${f(tie.a)}${u('m')}`)}\\quad \\text{${L('(abgerundet auf 5 cm)', '(rounded down to 5 cm)')}}`);
       else if (r.panel && Math.abs(tie.a - r.panel.a) < 1e-9) body += given(L(`Ankerabstand a = ${f(tie.a)} m nach der Unterlage von ${nm(r.panel.name)}`, `tie spacing a = ${f(tie.a)} m per the ${nm(r.panel.name)} document`));
       else body += given(L(`Ankerabstand höchstens a = ${f(tie.a)} m (vorgegeben)`, `tie spacing at most a = ${f(tie.a)} m (given)`));
+      const lyRows = tie.lying ? tie.rows.filter((row) => row.own) : [];
+      if (lyRows.length) {
+        const gl = tie.lying.governing;
+        body += given(L(`Ankerlage${lyRows.length > 1 ? 'n' : ''} ${lyRows.map((x) => x.name).join(', ')} im liegenden Element: zwei Anker je Element der Länge ℓ = ${f(r.lyingRow.len)} m, Einflussbreite a_L = ℓ/2 = ${f(tie.lying.a)} m`, `Tie level${lyRows.length > 1 ? 's' : ''} ${lyRows.map((x) => x.name).join(', ')} in the lying panel: two ties per panel of length ℓ = ${f(r.lyingRow.len)} m, tributary width a_L = ℓ/2 = ${f(tie.lying.a)} m`));
+        body += eq(`a_{L,erf} = \\dfrac{F_{zul}}{${gl.name}} = \\dfrac{${f(tie.F, 1)}}{${f(gl.R)}} = ${f(tie.lying.aReq, 3)}${u('m')}`);
+      }
       for (const row of tie.rows) {
-        body += proofLine({ label: r.panel ? L(`Ankerlage ${row.name}`, `Tie level ${row.name}`) : L(`Anker ${row.name}`, `Tie ${row.name}`), num: row.Z, den: tie.F, numName: `${row.name} \\cdot a`, denName: 'F_{zul}' });
+        body += proofLine({ label: r.panel ? L(`Ankerlage ${row.name}`, `Tie level ${row.name}`) : L(`Anker ${row.name}`, `Tie ${row.name}`), num: row.Z, den: tie.F, numName: `${row.name} \\cdot ${lyRows.includes(row) ? 'a_L' : 'a'}`, denName: 'F_{zul}' });
       }
       body += note(L('Tragkraft = zulässige Gebrauchslast des Herstellers; verglichen wird mit der charakteristischen Ankerkraft.', 'Capacity = manufacturer’s permissible working load; compared with the characteristic tie force.'));
       if (r.back) body += note(L('Dübel nach Datenblatt setzen: Bohrloch, Setztiefe, Rand- und Achsabstände, Betonfestigkeit bzw. Fels. Die Werte sind Richtwerte des Herstellers; im Fels die Tragfähigkeit vor Ort prüfen (Probebelastung). Der Anker nimmt nur Zug auf: Die Schalung muss oben und seitlich gegen Abheben und Verschieben gesichert sein.', 'Set the anchors to the datasheet: drill hole, embedment, edge and axis distances, concrete strength or rock. The values are the manufacturer’s recommendations; in rock verify the capacity on site (proof load). The tie takes tension only: secure the formwork against lifting and sliding.'));
@@ -309,7 +321,14 @@ export function pressureSolution(model, r, { explain = false } = {}) {
         let pb = '';
         pb += given(L(`Anker im Rahmenprofil an jedem Elementstoss und an beiden Enden der Wand; Standardelement w = ${f(tr.w)} m, das letzte Element als Ausgleich.`, `Ties in the frame profile at every panel joint and at both ends of the wall; standard panel w = ${f(tr.w)} m, the last panel as a filler.`));
         pb += eq(`n_E = \\left\\lceil \\dfrac{L}{w} \\right\\rceil = \\left\\lceil \\dfrac{${f(tr.L)}}{${f(tr.w)}} \\right\\rceil = ${tr.nE},\\qquad n = n_E + 1 = ${tr.n}`);
-        pb += res(`${tr.n} \\cdot ${r.gurts.length} = ${underlined(`${tr.n * r.gurts.length}`)}\;\\text{${L('Anker', 'ties')}}`);
+        const ly = r.lyingRow;
+        const kL = ly ? r.panel.stack.levels.filter((l) => l.lying).length : 0;
+        const kS = r.gurts.length - kL;
+        if (ly) {
+          pb += given(L(`Liegende Elemente (ℓ = ${f(ly.len)} m) ab dem Wandende, je Element zwei Anker an seinen Ankerstellen; hinter dem letzten Anker höchstens der Randabstand ${f(ly.xa[0], 3)} m, sonst einer mehr.`, `Lying panels (ℓ = ${f(ly.len)} m) from the wall end, two ties per panel at its tie positions; behind the last tie at most the edge distance ${f(ly.xa[0], 3)} m, otherwise one more.`));
+          pb += eq(`n_L = ${ly.n}`);
+          pb += res(`${tr.n} \\cdot ${kS} + ${ly.n} \\cdot ${kL} = ${underlined(`${r.tieCount}`)}\;\\text{${L('Anker', 'ties')}}`);
+        } else pb += res(`${tr.n} \\cdot ${r.gurts.length} = ${underlined(`${tr.n * r.gurts.length}`)}\;\\text{${L('Anker', 'ties')}}`);
         add(L('Ankerstellen entlang der Wand', 'Tie positions along the wall'), L('Elementstösse und Enden', 'Panel joints and ends'), pb);
       } else add(L('Ankerstellen entlang der Wand', 'Tie positions along the wall'), L('Anzahl, Abstand, Randabstand', 'Number, spacing, edge distance'), spreadBody(r.tieRow, 'a', r.gurts.length, L('Anker', 'ties')));
     }

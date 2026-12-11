@@ -7,7 +7,7 @@ import { validate } from './model.js';
 import { computeFormwork, TIES } from './formwork.js';
 import { computeBuoyancy } from './buoyancy.js';
 import { methodName } from './solution.js';
-import { catalogSourcesHtml, nm } from './catalog.js';
+import { catalogSourcesHtml, nm, stackText } from './catalog.js';
 
 const f = (v, d = 2) => fixed(v, d);
 
@@ -48,7 +48,7 @@ export function summaryHtml(model, all) {
   if (r.rate && r.rate.v) s += chip('v', `${f(r.rate.v)} m/h`, L('Steiggeschwindigkeit', 'Rate of rise'));
   s += chip('F', `${f(r.resultants.F)} kN/m`, L('Resultierende je m Wand', 'Resultant per m of wall'));
   s += chip(L('Lagerkräfte', 'Reactions'), r.reactions.map((x) => `${x.name} = ${f(x.R)}`).join(' · '), r.panel ? L('kN/m je m Wand an den Ankerlagen', 'kN/m per m of wall at the tie levels') : L('kN/m je m Wand', 'kN/m per m of wall'));
-  if (r.panel) s += chip(nm(r.panel.name), `${r.panel.stack.parts.map((h) => f(h)).join(' + ')} m`, L(`Ankerlagen ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>zul</sub> = ${r.panel.pzul} kN/m²`, `tie levels ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>perm</sub> = ${r.panel.pzul} kN/m²`));
+  if (r.panel) s += chip(nm(r.panel.name), stackText(r.panel.stack), L(`Ankerlagen ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>zul</sub> = ${r.panel.pzul} kN/m²`, `tie levels ${r.gurts.map((y) => f(y)).join(' · ')} m · p<sub>perm</sub> = ${r.panel.pzul} kN/m²`));
   if (r.gurtAuto) s += chip(L('Gurte', 'Walers'), r.gurts.map((y) => f(y)).join(' · '), L('m über der Unterkante, automatisch gelegt', 'm above the base, placed automatically'));
   if (r.ties && r.ties.column) {
     const t = r.ties;
@@ -57,8 +57,13 @@ export function summaryHtml(model, all) {
     const t = r.ties;
     const row = r.tieRow;
     const capText = r.back ? L(`${f(t.F, t.F % 1 ? 1 : 0)} kN je Anker (${r.back.governs === 'base' ? 'Dübel' : 'Stab'})`, `${f(t.F, t.F % 1 ? 1 : 0)} kN per tie (${r.back.governs === 'base' ? 'anchor' : 'rod'})`) : L(`${t.F} kN je Anker`, `${t.F} kN per tie`);
-    s += chip(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Ankerabstand', 'Tie spacing'), `a = ${f(t.a)} m`, L(`erf. ${f(t.aReq)} m · `, `req. ${f(t.aReq)} m · `) + capText);
-    s += chip(L('Ankerstellen', 'Tie positions'), `${row.n} ${r.panel ? L('je Ankerlage', 'per tie level') : L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, row.panel ? L(`in jedem Elementstoss (w = ${f(row.w)} m) und an den Enden`, `at every panel joint (w = ${f(row.w)} m) and at the ends`) : row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
+    // liegende Lagen mit eigenem Abstand: „a / a_L“; bei gleichem Abstand (Framax) ein Wert, erf. aus allen Lagen
+    const lyOwnA = t.lying && Math.abs(t.lying.a - t.a) > 1e-9;
+    const aTxt = lyOwnA ? `${f(t.a)} / ${f(t.lying.a)}` : f(t.a);
+    const reqTxt = lyOwnA ? `${f(t.aReq)} / ${f(t.lying.aReq)}` : f(t.lying ? Math.min(t.aReq, t.lying.aReq) : t.aReq);
+    s += chip(r.back ? L('Rückverankerung', 'Back-anchoring') : L('Ankerabstand', 'Tie spacing'), `a = ${aTxt} m`, L(`erf. ${reqTxt} m · `, `req. ${reqTxt} m · `) + capText);
+    const ly = r.lyingRow;
+    s += chip(L('Ankerstellen', 'Tie positions'), `${row.n}${ly ? ` / ${ly.n}` : ''} ${r.panel ? L('je Ankerlage', 'per tie level') : L('je Gurt', 'per waler')} · ${r.tieCount} ${L('Stück', 'pcs')}`, row.panel ? L(`in jedem Elementstoss (w = ${f(row.w)} m) und an den Enden${ly ? `; liegend ${ly.n}: zwei je Element (ℓ = ${f(ly.len)} m)` : ''}`, `at every panel joint (w = ${f(row.w)} m) and at the ends${ly ? `; lying ${ly.n}: two per panel (ℓ = ${f(ly.len)} m)` : ''}`) : row.n > 1 ? L(`s = ${fm(row.s)} m · Rand r = ${fm(row.r)} m`, `s = ${fm(row.s)} m · edge r = ${fm(row.r)} m`) : L(`in der Mitte, r = ${fm(row.r)} m`, `in the middle, r = ${fm(row.r)} m`));
   }
   if (r.brace) {
     const b = r.brace;
@@ -118,7 +123,8 @@ export function partsResults(model, all) {
   }
   if (r.ties) {
     const t = r.ties;
-    const sub = t.column ? L(`${r.tieCount} Stück, aussen an den Ecken`, `${r.tieCount} pcs, outside at the corners`) : L(`a = ${f(t.a)} m · ${r.tieCount} Stück`, `a = ${f(t.a)} m · ${r.tieCount} pcs`);
+    const aL = t.lying && Math.abs(t.lying.a - t.a) > 1e-9 ? L(` / liegend ${f(t.lying.a)}`, ` / lying ${f(t.lying.a)}`) : '';
+    const sub = t.column ? L(`${r.tieCount} Stück, aussen an den Ecken`, `${r.tieCount} pcs, outside at the corners`) : L(`a = ${f(t.a)}${aL} m · ${r.tieCount} Stück`, `a = ${f(t.a)}${aL} m · ${r.tieCount} pcs`);
     out.tie = pill(t.etaMax, sub);
   }
   if (r.brace) {
@@ -170,7 +176,8 @@ export function messages(model, all) {
   const tp = all.fw.ties;
   if (pn && tp && tp.etaMax > 1 + 1e-9) {
     const g = tp.rows.reduce((x, y) => (y.eta > x.eta ? y : x));
-    out.push({ kind: 'warn', text: L(`Anker überlastet: Z = ${f(g.Z)} kN > ${f(tp.F)} kN in Ankerlage ${g.name} bei a = ${f(tp.a)} m (Elementbreite). Stärkeren Ankerstab wählen, langsamer betonieren oder schmalere Elemente nach der Unterlage.`, `Tie overloaded: Z = ${f(g.Z)} kN > ${f(tp.F)} kN at tie level ${g.name} with a = ${f(tp.a)} m (panel width). Choose a stronger tie rod, place more slowly or use narrower panels per the document.`) });
+    const lyG = !!g.own;
+    out.push({ kind: 'warn', text: L(`Anker überlastet: Z = ${f(g.Z)} kN > ${f(tp.F)} kN in Ankerlage ${g.name} bei a = ${f(g.a)} m (${lyG ? 'liegendes Element, zwei Anker je Element' : 'Elementbreite'}). Stärkeren Ankerstab wählen, langsamer betonieren oder schmalere Elemente nach der Unterlage.`, `Tie overloaded: Z = ${f(g.Z)} kN > ${f(tp.F)} kN at tie level ${g.name} with a = ${f(g.a)} m (${lyG ? 'lying panel, two ties per panel' : 'panel width'}). Choose a stronger tie rod, place more slowly or use narrower panels per the document.`) });
   }
   const fr = all.fw.brace && all.fw.brace.frame;
   if (fr && fr.pmax && all.fw.pressure.sigma > fr.pmax + 1e-9) out.push({ kind: 'warn', text: L(`σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: Der Stützbock ist laut Hersteller nur bis ${fr.pmax} kN/m² bemessen.`, `σ_max = ${f(all.fw.pressure.sigma)} kN/m² > ${fr.pmax} kN/m²: according to the manufacturer the frame is designed for up to ${fr.pmax} kN/m² only.`) });

@@ -9,7 +9,7 @@ import { maxPressure, dinK1, dinTemperatureFactor, esK, riseRate, pressureProfil
 import { solveBeam } from './beam.js';
 import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES } from './formwork.js';
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
-import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, usesPanel, refLoad, refLever, frameEmax, frameGap } from './catalog.js';
+import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap } from './catalog.js';
 import { defaultModel, normalizeModel, validate, toFile, fromFile, merge, syncCatalog, cloneModel } from './model.js';
 import { EXAMPLES, exampleModel } from './examples.js';
 import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
@@ -423,7 +423,30 @@ export function coreGroups() {
     check(panelStack(PANELS['doka-frami'], 'auto', 1.0).id === '2.70', 'niedrige Wand H = 1.00: Element 2.70 (1.20 allein hat nur eine Ankerlage)');
     check(panelStack(PANELS['doka-framax'], 'auto', 2.4).id === '2.70', 'passend zu H = 2.40: ein Element 2.70');
     check(panelStack(PANELS['doka-frami'], 'auto', 2.4).id === '2.70', 'Frami H = 2.40: lieber ein Element 2.70 als 1.20 + 1.20');
-    check(panelStack(PANELS['doka-framax'], 'auto', 3.0).id === '2.70+1.35', 'passend zu H = 3.00: 2.70 + 1.35');
+    check(panelStack(PANELS['doka-framax'], 'auto', 3.0).id === '2.70+L0.30', 'passend zu H = 3.00: 2.70 + 0.30 liegend (Doka S. 25)');
+    check(panelStack(PANELS['doka-framax'], 'auto', 3.6).id === '2.70+L0.90' && panelStack(PANELS['doka-framax'], 'auto', 3.7).id === '2.70+1.35', 'H = 3.60: 2.70 + 0.90 liegend; H = 3.70: 2.70 + 1.35 stehend');
+    // liegende Aufstockung: Ankerlagen und Stellen nach den Zeichnungen der Hersteller
+    const l30 = fx.find((x) => x.id === '2.70+L0.30');
+    const l90 = fx.find((x) => x.id === '2.70+L0.90');
+    check(l30 && l30.z.join('/') === '0.575/2.125' && l30.levels.every((l) => !l.lying), 'Framax 2.70 + 0.30 liegend: liegendes Element ohne Anker (Doka S. 25, 300 cm)');
+    check(l90 && near(l90.h, 3.6) && l90.z.join('/') === '0.575/2.125/3.6' && l90.levels.map((l) => l.lying).join() === 'false,false,true', 'Framax 2.70 + 0.90 liegend: Anker an der Oberkante des liegenden Elements (315 bis 360 cm)');
+    check(['2.70+L0.45', '2.70+L0.60'].every((id) => fx.some((x) => x.id === id)) && !fx.some((x) => /^1\.35\+L/.test(x.id)), 'Framax: liegend 0.45 und 0.60 auch, nur auf dem Element 2.70');
+    const dm = panelStacks(PANELS['peri-domino']);
+    const d375 = dm.find((x) => x.id === '2.50+L1.00+L0.25');
+    const d500 = dm.find((x) => x.id === '2.50+2.50');
+    check(d375 && near(d375.h, 3.75) && d375.z.join('/') === '0.53/1.97/2.5/3.5' && d375.levels.filter((l) => l.lying).length === 2, `DOMINO 2.50 + 1.00 + 0.25 liegend = 3.75 (Bild A13.05): Anker am unteren Rand jedes liegenden Elements (${d375 && d375.z.join('/')})`);
+    check(d500 && d500.z.join('/') === '0.53/1.97/3.03/4.47', 'DOMINO 2 × 2.50 = 5.00 (Bild A13.01): jedes Element mit seinen Ankerstellen');
+    check(panelStack(PANELS['peri-domino'], 'auto', 3.6).id === '2.50+L1.00+L0.25' && panelStack(PANELS['peri-domino'], 'auto', 4.2).id === '2.50+2.50' && panelStack(PANELS['peri-domino'], 'auto', 5.1) === null, 'DOMINO passend zu H: 3.60 → 3.75, 4.20 → 5.00, 5.10 → keiner');
+    check(stackText(l90) === '2.70 m + 0.90 m liegend' && stackText(s405) === '2.70 + 1.35 m', `Aufbau als Text (${stackText(l90)})`);
+    const lr = lyingTieRow(10, PANELS['doka-framax'].lying);
+    check(lr.xs.slice(0, 4).join('/') === '0.575/2.125/3.275/4.825' && near(lr.a, 1.35), `liegend: zwei Anker je Element an 0.575/2.125, a = 1.35 (${lr.xs.join(', ')})`);
+    for (const [id, Lw] of [['doka-framax', 10], ['doka-framax', 6.2], ['peri-domino', 7.3], ['peri-domino', 1.2]]) {
+      const ly = PANELS[id].lying;
+      const row = lyingTieRow(Lw, ly);
+      const cuts = row.xs.map((x, i) => (i < row.xs.length - 1 ? (x + row.xs[i + 1]) / 2 : Lw));
+      const trib = Math.max(...row.xs.map((x, i) => cuts[i] - (i ? cuts[i - 1] : 0)));
+      check(trib <= ly.len / 2 + 1e-9 && row.xs.every((x, i) => x > 0 && x < Lw && (!i || x > row.xs[i - 1])), `${id}, L = ${Lw}: kein Anker trägt mehr als len/2 (${trib.toFixed(3)} m)`);
+    }
     check(panelStack(PANELS['doka-framax'], 'auto', 5) === null && panelStack(PANELS['doka-framax'], 'x', 2) === null, 'zu hoch oder unbekannt: kein Aufbau');
     const tr = panelTieRow(10, 1.35);
     check(tr.n === 9 && tr.xs[0] === 0 && tr.xs[tr.xs.length - 1] === 10 && near(tr.xs[1], 1.35), `Ankerstellen: in jedem Stoss und an beiden Enden (L = 10, w = 1.35: ${tr.n})`);
@@ -492,6 +515,7 @@ export function coreGroups() {
     check(ah.fw.panel.eta > 1 && messages(hp, ah).some((x) => x.kind === 'warn' && /p_zul = 40/.test(x.text)) && /sch-pill bad/.test(partsResults(hp, ah).panel) && /> p_zul/.test(partsResults(hp, ah).panel), `Frami bei σ_max = ${ah.fw.pressure.sigma.toFixed(0)} > 40: Warnung`);
     const st = cloneModel(m);
     st.pressure.H = 3.0;
+    st.system.panel.stack = '2.70+1.35';
     const as = computeAll(st);
     check(as.fw.gurts.length === 3 && as.fw.reactions[2].R < 0 && messages(st, as).some((x) => x.kind === 'note' && /über dem Betonspiegel/.test(x.text)) && !messages(st, as).some((x) => /negativ/.test(x.text)), 'Ankerlage über dem Beton mit kleinem Zug: Hinweis statt Fehler');
     const ov = cloneModel(m);
@@ -504,6 +528,41 @@ export function coreGroups() {
     bk.system.kind = 'back';
     const ab = computeAll(bk);
     check(usesPanel(bk) && ab.issues.length === 0 && ab.fw.tieRow.panel && near(ab.fw.ties.a, 1.35), 'Rückverankerung: Ankerstellen in den Elementstössen');
+    // liegende Aufstockung: eigene Ankerstellen und Einflussbreite ℓ/2 in den liegenden Lagen
+    const lf = cloneModel(m);
+    lf.pressure.H = 3.3;
+    lf.pressure.plan.L = 6;
+    lf.pressure.rate.v = 0.6;
+    const al = computeAll(lf);
+    const fl = al.fw;
+    check(al.issues.length === 0 && fl.panel.stack.id === '2.70+L0.60' && fl.gurts.join('/') === '0.575/2.125/3.3', `Framax H = 3.30: 2.70 + 0.60 liegend, Ankerlagen ${fl.gurts.join('/')}`);
+    check(fl.lyingRow && fl.lyingRow.n === 5 && fl.tieRow.n === 6 && fl.tieCount === 6 * 2 + 5, `L = 6: stehend 6 je Lage, liegend 5 (0.575/2.125/3.275/4.825/5.425) = ${fl.tieCount} Anker`);
+    check(fl.ties.rows[2].own && !fl.ties.rows[0].own && near(fl.ties.rows[2].a, 1.35) && near(fl.ties.rows[2].Z, fl.reactions[2].R * 1.35), 'Framax liegend: a_L = 2.70/2 = 1.35, Z = R · a_L');
+    const sl = summaryHtml(lf, al) + pressureSolution(lf, fl);
+    check(/0\.60 m liegend/.test(sl) && /a_L/.test(sl) && /n_L = 5/.test(sl) && /6 \\cdot 2 \+ 5 \\cdot 1/.test(sl), 'Ergebnis und Lösungsweg nennen liegendes Element, a_L und n_L');
+    const fl3 = frontFigure(lf, fl);
+    check((fl3.match(/class="sk-tie"/g) || []).length === 17 && (fl3.match(/sk-panel-lying/g) || []).length === 3 && /Anker liegend/.test(fl3), 'Ansicht: 17 Anker, drei liegende Elemente (6 / 2.70), Kette der liegenden Anker');
+    const m30 = cloneModel(lf);
+    m30.pressure.H = 3.0;
+    const a30 = computeAll(m30);
+    check(a30.fw.panel.stack.id === '2.70+L0.30' && a30.fw.gurts.length === 2 && !a30.fw.lyingRow && a30.fw.tieCount === 12 && /ohne eigene Anker/.test(pressureSolution(m30, a30.fw)), 'Framax 2.70 + 0.30 liegend: keine Anker im liegenden Element, Hinweis im Lösungsweg');
+    const dl = cloneModel(lf);
+    dl.system.panel.type = 'peri-domino';
+    syncCatalog(dl, 'system.panel.type');
+    dl.pressure.H = 3.7;
+    dl.pressure.plan.L = 5;
+    const ad = computeAll(dl);
+    const fd = ad.fw;
+    check(ad.issues.length === 0 && fd.panel.stack.id === '2.50+L1.00+L0.25' && fd.gurts.join('/') === '0.53/1.97/2.5/3.5', `DOMINO H = 3.70: 2.50 + 1.00 + 0.25 liegend (${fd.gurts.join('/')})`);
+    check(near(fd.ties.a, 1.0) && near(fd.ties.lying.a, 1.25) && fd.ties.rows.map((x) => x.a).join('/') === '1/1/1.25/1.25', `DOMINO: stehend a = 1.00, liegend a_L = 2.50/2 = 1.25 (${fd.ties.rows.map((x) => x.a).join('/')})`);
+    check(fd.lyingRow.n === 4 && fd.tieRow.n === 6 && fd.tieCount === 6 * 2 + 4 * 2, `L = 5: stehend 6, liegend 4 je Lage = ${fd.tieCount} Anker`);
+    check(/a = 1\.00 \/ 1\.25 m/.test(summaryHtml(dl, ad)) && /a_\{L,erf\}/.test(pressureSolution(dl, fd)), 'DOMINO: Ankerabstand „1.00 / 1.25“, a_L,erf im Lösungsweg');
+    // Lage mit eigenem Abstand für sich: a_L,erf aus der eigenen Lage, Ausnutzung mit a_L
+    const td = tieDesign([{ name: 'A', R: 50 }, { name: 'C', R: 80 }], { spacingMode: 'given', spacing: 1.0, levelA: [1.0, 1.25], levelOwn: [false, true] }, 90);
+    check(td.governing.name === 'A' && near(td.aReq, 1.8) && td.lying && near(td.lying.aReq, 90 / 80) && near(td.rows[1].Z, 100) && near(td.etaMax, 100 / 90), `eigene Lage: a_erf = 1.80 (A), a_L,erf = 1.125 (C), Z_C = 80 · 1.25 = 100 > 90 (η = ${td.etaMax.toFixed(3)})`);
+    const d5 = cloneModel(dl);
+    d5.pressure.H = 4.8;
+    check(computeAll(d5).fw.panel.stack.id === '2.50+2.50' && validate(Object.assign(cloneModel(d5), { pressure: { ...d5.pressure, H: 5.2 } })).some((x) => x.path === 'system.panel.stack' && /höchste Aufbau nach der Unterlage ist 5\.00 m/.test(x.text || x.msg || x.de || JSON.stringify(x))), 'DOMINO bis 5.00 m (2 × 2.50), darüber Eingabefehler mit dem höchsten Aufbau');
   }));
 
   groups.push(group('Eingabe und Lösungsweg in einer Reihenfolge', (check) => {

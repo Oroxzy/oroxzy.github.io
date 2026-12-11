@@ -6,7 +6,7 @@ import { L } from './i18n.js';
 import { getPath } from './model.js';
 import { DIN_CLASS_IDS } from './pressure.js';
 import { gurtName } from './formwork.js';
-import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, usesPanel } from './catalog.js';
+import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, stackText, usesPanel } from './catalog.js';
 import { consistencyName } from './solution.js';
 
 const num = (path, label, sym, unit, extra = {}) => ({ type: 'num', path, label, sym, unit, ...extra });
@@ -187,7 +187,6 @@ export function partSpecs(model) {
   const rows = [];
   if (usesPanel(m)) {
     const pd = PANELS[m.system.panel.type];
-    const stackText = (st) => `${st.parts.map((h) => h.toFixed(2)).join(' + ')} m`;
     rows.push({
       key: 'panel',
       title: L('Rahmenelemente', 'Panels'),
