@@ -20,7 +20,9 @@ import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay
 import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN } from './trench.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { trenchSolution, trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
-import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure } from './trench-figure.js';
+import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure } from './trench-figure.js';
+import { setSketchStyle as setTrenchStyle, sketchStyle as trenchStyleNow, SKETCH_STYLES as TRENCH_STYLES } from './sketch-style.js';
+import { setSketchStyle as setFwStyle, sketchStyle as fwStyleNow, SKETCH_STYLES as FW_STYLES } from './sketch-style.js';
 import { bucklingResistance } from '../shared/steel-buckling.js';
 import { fixed } from '../shared/format.js';
 import { profileRecord } from '../shared/steel-sections.js';
@@ -761,7 +763,7 @@ export function coreGroups() {
     const sol = pressureSolution(m, r);
     check(sol.includes('min') && sol.includes('Rückverankerung'), 'Lösungsweg: F_zul = min(Stab; Dübel)');
     const fig = pressureFigure(m, r);
-    check(fig.includes('sk-rock') && fig.includes('sk-hatch-rock'), 'Schraffur: Fels mit eigenem Muster');
+    check(fig.includes('class="sk-rock"') && /<pattern id="skp-hatch-sec-fels"/.test(fig) && fig.includes('class="sk-rock-hatch"'), 'Schraffur: Fels mit eigenem Muster');
     check((fig.match(/class="sk-tie-rod"/g) || []).length === r.gurts.length, 'Schraffur: ein Anker je Gurt bis in den Dübel');
     check(partsHtml(m).includes('data-path="system.back.base"') && !cardsHtml(m).includes('data-path="system.back.base"'), 'Eingabe: Auswahl des Dübels unter der Skizze (Schalungsteile)');
     // Stützböcke der Hersteller: die Ankerkraft der Belastungstabelle folgt aus F_A = F·e/cos 45° (Druckbild
@@ -1028,6 +1030,109 @@ export function coreGroups() {
     check(threw, 'fremde Datei abgelehnt');
   }));
 
+  // Skizzen des Schalungsdrucks im Stil der Wahl (sketch-style.js, figure.js): alle fünf Stile, Bauteile im Schnitt
+  groups.push(group('Schalungsdruck: Skizzen in allen Stilen', (check) => {
+    const before = fwStyleNow();
+    const exm = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
+    const figsOf = (m) => {
+      const all = computeAll(m);
+      if (all.buoy) return { buoy: buoyancyFigure(m, all.buoy) };
+      return { sec: pressureFigure(m, all.fw), beam: beamFigure(m, all.fw), front: frontFigure(m, all.fw), slab: all.fw.brace ? slabPlanFigure(m, all.fw) : '', mem: all.fw.members ? memberSectionFigure(m, all.fw) : '' };
+    };
+    const plain = (svg) => [...svg.matchAll(/<text[^>]*>([\s\S]*?)<\/text>/g)].map((x) => x[1].replace(/<[^>]+>/g, '').replace(/​/g, '')).join('|');
+    const ids = EXAMPLES.filter((e) => !/^trench/.test(e.id)).map((e) => e.id);
+    for (const lang of ['de', 'en']) {
+      setLanguage(lang, { store: false });
+      const base = {};
+      for (const style of FW_STYLES) {
+        setFwStyle(style, { store: false });
+        const paper = ['book', 'sepia', 'accent'].includes(style);
+        let ok = true;
+        let same = true;
+        let cls = true;
+        let dims = true;
+        let pats = true;
+        for (const id of ids) {
+          for (const [k, svg] of Object.entries(figsOf(exm(id)))) {
+            if (!svg) continue;
+            if (!/^<svg[\s\S]*<\/svg>$/.test(svg) || /NaN|undefined|Infinity/.test(svg)) ok = false;
+            const key = `${id} ${k}`;
+            if (base[key] === undefined) base[key] = plain(svg);
+            else if (base[key] !== plain(svg)) same = false;
+            if (!svg.includes(`sk-fw sk-st-${style} `) || /sk-paperstyle/.test(svg) !== paper || /class="sk-paper-bg"/.test(svg) !== paper) cls = false;
+            // Papierstile: Masse mit eigenen Klassen (bleiben im dunklen Farbschema dunkel auf Papier)
+            if (/class="(?:dim|skd)-text"/.test(svg) !== (k !== 'buoy' && k !== 'beam') || new RegExp(`class="${paper ? 'dim' : 'skd'}-`).test(svg)) dims = false;
+            if (/<pattern /.test(svg) === (style === 'simple')) pats = false;
+          }
+        }
+        check(ok, `${style} (${lang}): alle Skizzen der Beispiele ohne leere Werte`);
+        check(same, `${style} (${lang}): Texte und Zahlen wie im ersten Stil (der Stil ändert nur die Zeichnung)`);
+        check(cls && dims, `${style} (${lang}): Klassen des Stils, ${paper ? 'Papier mit eigenen Massklassen' : 'Masse mit dim-*'}`);
+        check(pats, `${style} (${lang}): ${style === 'simple' ? 'Farbflächen ohne Muster' : 'Materialschraffuren als Muster'}`);
+      }
+    }
+    setLanguage('de', { store: false });
+    setFwStyle('hatch', { store: false });
+    {
+      // Schnitt der Trägerschalung: je Gurt und Seite zwei U, Anker im Hüllrohr mit Platte und Flügelmutter
+      const m = exm('wall-din');
+      const fw = computeAll(m).fw;
+      const sec = pressureFigure(m, fw);
+      const n = fw.reactions.length;
+      check((sec.match(/<path class="sk-steel" d=/g) || []).length === 4 * n, `Schnitt: je Gurt und Seite zwei U-Profile (${4 * n})`);
+      check((sec.match(/class="sk-steel-wing"/g) || []).length === 2 * n && (sec.match(/class="sk-tie-hid"/g) || []).length === 2 * n, 'Schnitt: Flügelmutter beidseits, Ankerstab hinter dem Träger verdeckt');
+      check((sec.match(/class="sk-mortar"/g) || []).length === 3 * n && /class="sk-conc-edge"/.test(sec), 'Schnitt: Hüllrohr mit zwei Konen je Anker, Betonkante als Schnittkante');
+      check(/skp-hatch-sec-beton/.test(sec) && /skp-hatch-sec-bestand/.test(sec) && /skp-hatch-sec-holzv/.test(sec) && /skp-hatch-sec-f-load-0/.test(sec), 'Schnitt: Frischbeton, Bodenplatte (Bestand), Holz längs und Druckbild mit eigenem Muster');
+      const front = frontFigure(m, fw);
+      check((front.match(/class="sk-axis"/g) || []).length >= n + 2 && (front.match(/class="sk-steel"/g) || []).length % (2 * n) === 0, 'Ansicht: Achsen der Ankerlagen und Ankerstellen, je Gurt zwei U');
+      m.members.beam.spacing = 0.5;
+      check(/class="sk-hidden"/.test(frontFigure(m, computeAll(m).fw)), 'Ansicht: Träger hinter dem Gurt als verdeckte Kanten');
+    }
+    {
+      // Gitterträger im Längsschnitt, Einzelprofil als Gurt
+      const m = exm('wall-es');
+      const sec = pressureFigure(m, computeAll(m).fw);
+      check(/class="sk-wood-in"/.test(sec), 'Schnitt GT 24: Gitterstreben zwischen den Gurten');
+      const mh = exm('wall-members');
+      mh.members.waler.family = 'HEB';
+      mh.members.waler.profile = 'HEB 160';
+      mh.members.waler.count = 1;
+      const fh = computeAll(mh).fw;
+      check((pressureFigure(mh, fh).match(/<path class="sk-steel" d=/g) || []).length === 2 * fh.reactions.length, 'Schnitt: ein HEB je Gurt und Seite');
+      // Querschnitt: U mit Flanschneigung und Rundungen (viele Stützpunkte), Holzgurte mit Jahresringen
+      const mem = memberSectionFigure(exm('wall-members'), computeAll(exm('wall-members')).fw);
+      const dU = (/<path class="sk-steel" d="([^"]+)"/.exec(mem) || [])[1] || '';
+      check(dU.split('L').length > 20 && /skp-hatch-mem-holzq/.test(mem) && /class="sk-steel-wing"/.test(mem), 'Querschnitt: U mit Rundungen, Holz mit Jahresringen, Flügelmutter');
+    }
+    {
+      // Stützbock: Dreiecksrahmen ohne Zeichnung des Herstellers, senkrechter Anker in der Platte
+      const m = exm('single-brace');
+      m.system.brace.frame = 'custom';
+      syncCatalog(m, 'system.brace.frame');
+      const fw = computeAll(m).fw;
+      const sec = pressureFigure(m, fw);
+      check(/class="sk-brace-h"/.test(sec) && !/sk-brace-shape/.test(sec) && (sec.match(/class="sk-brace-in"/g) || []).length >= 3 && (sec.match(/class="sk-post"/g) || []).length === 3, 'eigener Bock: Stiel, Fussträger, Fussplatte, Strebe mit Füllstäben und Spindel');
+      check(/sk-anchor-set/.test(sec) && (sec.match(/class="sk-bolt"/g) || []).length === fw.reactions.length, 'eigener Bock: Anker in der Platte, Anschluss an jeden Gurt');
+      const slab = slabPlanFigure(m, fw);
+      check((slab.match(/class="sk-axis"/g) || []).length === (slab.match(/class="sk-post"/g) || []).length, 'Grundriss: Achse je Bock');
+    }
+    {
+      // Rahmenschalung aufgestockt: Elementstoss im Schnitt; Stütze: vier Ankerplatten, verdeckte Gurtkanten
+      const m = exm('wall-din');
+      m.system.form = 'panel';
+      syncCatalog(m, 'system.form');
+      const fw = computeAll(m).fw;
+      if (fw && fw.panel) {
+        const sec = pressureFigure(m, fw);
+        check((sec.match(/class="sk-panel-joint"/g) || []).length === 2 * (fw.panel.stack.parts.length - 1) && !/sk-wood-in|class="sk-tie-hid"[^>]*x2="NaN/.test(sec), 'Rahmenschalung im Schnitt: Elementstoss je Seite, Hohlprofile');
+      }
+      const mc = exm('column-bucket');
+      const plan = frontFigure(mc, computeAll(mc).fw);
+      check((plan.match(/class="sk-tie"/g) || []).length === 4 && (plan.match(/class="sk-hidden"/g) || []).length === 8 && /skp-hatch-pln-holzq/.test(plan), 'Stütze im Grundriss: vier Anker, verdeckte Kanten an den Kreuzungen, Träger als I im Schnitt');
+    }
+    setFwStyle(before, { store: false });
+  }));
+
   groups.push(group('Beispiele, Lösungsweg und Skizze', (check) => {
     for (const lang of ['de', 'en']) {
       setLanguage(lang, { store: false });
@@ -1075,7 +1180,7 @@ export function coreGroups() {
           }
           if (all.fw.brace && all.fw.brace.anchor.inclined) {
             const sec = pressureFigure(m, all.fw);
-            check(/>F<tspan[^>]*>A<\/tspan>/.test(sec) && /sk-slab/.test(sec), `${ex.id} (${lang}): schräger Anker mit Bodenplatte im Schnitt`);
+            check(/>F(?:<\/tspan>)?<tspan[^>]*>A<\/tspan>/.test(sec) && /sk-slab/.test(sec),`${ex.id} (${lang}): schräger Anker mit Bodenplatte im Schnitt`);
             check(/\\varphi/.test(sol), `${ex.id} (${lang}): Lösungsweg rechnet den schrägen Anker`);
           }
         }
@@ -1365,8 +1470,8 @@ function trenchGroups() {
         const sol = trenchSolution(m, all.trench, { explain: true });
         const steps = (sol.match(/class="sol-step/g) || []).length;
         check(steps >= (m.trench.kMode === 'phi' ? 6 : 5) + (all.trench.heave ? 1 : 0), `${tag}: ${steps} Schritte`);
-        const figs = [trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench), trenchWalerFigure(m, all.trench)];
-        check(figs.every((x) => /^<svg[\s\S]*<\/svg>$/.test(x) && /sk-hatched/.test(x)), `${tag}: drei Skizzen als SVG`);
+        const figs = [trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench), trenchWalerFigure(m, all.trench), trenchFrontFigure(m, all.trench)];
+        check(figs.every((x) => /^<svg[\s\S]*<\/svg>$/.test(x) && /sk-hatched/.test(x)), `${tag}: vier Skizzen als SVG`);
         check(/sk-shear-hatch/.test(figs[1]) && /sk-moment-hatch/.test(figs[1]) && /sk-moment-hatch/.test(figs[2]), `${tag}: Querkraft und Moment für Wand und Longarine`);
         const sum = trenchSummaryHtml(m, all.trench);
         const msg = trenchMessages(m, all.trench);
@@ -1381,6 +1486,98 @@ function trenchGroups() {
     check(/umwelt-online\.de\/recht\/bau\/din\/4124b\.htm/.test(src), 'Quelle: DIN 4124:1981 auf umwelt-online');
     check(/archive\.nptel\.ac\.in/.test(src) && /dot\.ca\.gov/.test(src), 'Quellen: N_c nach Skempton (NPTEL), Grundbruch (Caltrans)');
     check(trenchSourceItems().length >= 5 && /BeamSmith/.test(src), 'Quellen: Profile aus BeamSmith, Knicken');
+  }));
+
+  // Skizzen im Stil der Wahl (sketch-style.js): Schnitt, Wand, Longarine und die Ansicht der Grabenwand
+  groups.push(group('Graben: Skizzen in allen Stilen, Ansicht der Grabenwand', (check) => {
+    const before = trenchStyleNow();
+    const fx = (v, d = 2) => fixed(v, d);
+    const cases = [
+      ['Dielen', {}],
+      ['Rühlwand', { wall: 'soldier', foot: 'fixed', top: 0.3, post: { family: 'HEB', profile: 'HEB 160', spacing: 2.0 }, waler: { a: 4.0, n: 2 } }],
+      ['Spundwand, drei Lagen, Spriesse geneigt', { foot: 'pinned', levels: [0.5, 2.0, 3.3], phi: 36, sheet: { family: 'LARSSEN' }, strut: { alpha: 15, family: 'HEB', profile: 'HEB 160' }, waler: { count: 2, family: 'UPN', profile: 'UPN 200', cL: 0.5, cR: 0.8 } }],
+      ['lange Longarine', { top: 0, levels: [0.6, 2.2], kMode: 'k', kah: 0.3, waler: { n: 12, a: 2.5, cL: 1, cR: 1 } }],
+      ['tiefer Graben, Lage über Gelände', { h: 12, width: 6, top: 0.5, levels: [-0.3, 3, 6, 9], phi: 25, heave: { on: true, c: 40, q: 0, ncMode: 'skempton', Freq: 1.3 } }],
+      ['kleiner Graben, eine Lage', { h: 1.5, width: 0.8, levels: [0.4], foot: 'pinned', waler: { n: 1, a: 1.2 } }],
+    ];
+    const build = (extra) => {
+      const m = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+      m.trench = T(extra);
+      return [m, computeAll(m).trench];
+    };
+    const all4 = (m, r) => [trenchSectionFigure(m, r), trenchWallFigure(m, r), trenchWalerFigure(m, r), trenchFrontFigure(m, r)];
+    const wellFormed = (svg) => {
+      // jedes Muster, auf das eine Fläche verweist, steht in <defs>; Zahlen der Geometrie sind endlich
+      const ids = new Set([...svg.matchAll(/<pattern id="([^"]+)"/g)].map((x) => x[1]));
+      const refs = [...svg.matchAll(/url\(#([^)]+)\)/g)].map((x) => x[1]);
+      return /^<svg[\s\S]*<\/svg>$/.test(svg) && !/NaN|undefined|Infinity|null/.test(svg) && refs.every((id) => ids.has(id)) && (svg.match(/<svg/g) || []).length === 1;
+    };
+    for (const style of TRENCH_STYLES) {
+      setTrenchStyle(style, { store: false });
+      const paper = ['book', 'sepia', 'accent'].includes(style);
+      for (const lang of ['de', 'en']) {
+        setLanguage(lang, { store: false });
+        let ok = true;
+        let styled = true;
+        for (const [, extra] of cases) {
+          const [m, r] = build(extra);
+          if (!r) { ok = false; continue; }
+          for (const svg of all4(m, r)) {
+            ok = ok && wellFormed(svg) && svg.includes(`data-style="${style}"`);
+            // Papierstile: Klasse sk-paperstyle, Papier als Hintergrund, Farben gross geschrieben und Masse mit eigenen
+            // Klassen (die gemeinsame app.css färbt im dunklen Farbschema sonst um); Stile ohne Papier: Klassen sk-* und dim-*
+            styled = styled && (paper
+              ? /class="[^"]*sk-paperstyle/.test(svg) && /class="sk-paper-bg"/.test(svg) && !/="#[0-9a-f]*[a-f][0-9a-f]*"/.test(svg) && !/class="dim-/.test(svg)
+              : !/sk-paperstyle|sk-paper-bg/.test(svg) && /class="dim-line"/.test(svg));
+            styled = styled && (style === 'simple' ? !/<pattern/.test(svg) : /<pattern/.test(svg));
+          }
+        }
+        check(ok, `Stil ${style} (${lang}): alle Skizzen von ${cases.length} Fällen ohne leere Werte, Muster vorhanden`);
+        check(styled, `Stil ${style} (${lang}): ${paper ? 'Papierstil bleibt im dunklen Farbschema hell' : 'Klassen für das dunkle Farbschema'}`);
+      }
+    }
+    setLanguage('de', { store: false });
+    setTrenchStyle('hatch', { store: false });
+    // Schnitt: Zahlen der Rechnung, Bodensignatur aus φ, Bauteile
+    {
+      const [m, r] = build({});
+      const sec = trenchSectionFigure(m, r);
+      check(r.wall.levels.every((lv) => sec.includes(`= ${fx(lv.R)} kN/m`)) && sec.includes(`= ${fx(r.eah)} kN/m²`) && sec.includes(`b = ${fx(m.trench.width)}`) && sec.includes(`h = ${fx(m.trench.h)}`), 'Schnitt: Lagerkräfte, Erddruck und Masse wie gerechnet');
+      check(/class="sk-brace-text"[^>]*>A</.test(sec) && /class="sk-brace-text"[^>]*>B</.test(sec) && sec.includes(m.trench.strut.profile) && sec.includes(m.trench.waler.profile) && sec.includes(m.trench.sheet.profile), 'Schnitt: Lagen A und B, Profile von Spriess, Longarine und Wand beschriftet');
+      check(/-sand"/.test(sec) && /class="sk-rock"/.test(sec) && /class="sk-comb"/.test(sec), 'Schnitt: Boden mit Signatur (φ = 32°: Sand), Gelände mit Erdkamm');
+      const kinds = [[36, 'kies"'], [33, 'kiessand"'], [30, 'sand"'], [25, 'schluff"'], [18, 'ton"']].map(([phi, pat]) => { const [m2, r2] = build({ phi }); return trenchSectionFigure(m2, r2).includes(`-${pat}`); });
+      check(kinds.every(Boolean), 'Schnitt: Bodensignatur nach φ (Kies, kiesiger Sand, Sand, Schluff, Ton)');
+      const [ms, rs] = build({ wall: 'soldier', foot: 'fixed' });
+      const secS = trenchSectionFigure(ms, rs);
+      check(/-holzq"/.test(secS) && /stroke-dasharray="5 3"/.test(secS) && />F<\/tspan>/.test(secS) && secS.includes(`= ${fx(rs.wall.foot.R)} kN<`),'Schnitt Rühlwand: Holzbohlen im Schnitt (Jahresringe), Träger im Boden gestrichelt, Fusskraft');
+      const [mi, ri] = build({ strut: { alpha: 20 } });
+      check(/transform="rotate\(-?\d/.test(trenchSectionFigure(mi, ri)) && /α<\/tspan> = 20\.0°/.test(trenchSectionFigure(mi, ri)),'Schnitt: geneigter Spriess mit Winkel');
+    }
+    // Ansicht der Grabenwand
+    {
+      const [m, r] = build({});
+      const front = trenchFrontFigure(m, r);
+      const t = m.trench;
+      check(/Ansicht/.test(front) && /Grundriss/.test(front) && /class="sk-break"/.test(front), 'Ansicht: Ansicht und Grundriss mit Bruchlinien');
+      check(front.includes(`>${fx(t.waler.a)}<`) && front.includes(`L = ${fx(r.waler.L)}`) && front.includes(`>${fx(0.6)}<`), `Ansicht: Spriessabstand ${fx(t.waler.a)}, Länge ${fx(r.waler.L)} und Dielenbreite 0.60 vermasst`);
+      check((front.match(/class="sk-brace-text"[^>]*>S\d+</g) || []).length === t.waler.n + 1 && /class="sk-brace-text"[^>]*>A</.test(front) && /class="sk-brace-text"[^>]*>B</.test(front), 'Ansicht: Spriesse S1 … S4 im Grundriss, Lagen A und B');
+      const [ms, rs] = build({ wall: 'soldier', foot: 'fixed', post: { family: 'HEB', profile: 'HEB 160', spacing: 2.0 }, waler: { a: 4.0, n: 2 } });
+      const frontS = trenchFrontFigure(ms, rs);
+      check(/-holzl"/.test(frontS) && frontS.includes(`>${fx(2.0)}<`) && /Holzbohlen/.test(frontS) && /HEB 160/.test(frontS), 'Ansicht Rühlwand: Holzbohlen, Trägerabstand vermasst, Legende');
+      const [ml, rl] = build({ waler: { n: 12, a: 2.5, cL: 1, cR: 1 } });
+      const frontL = trenchFrontFigure(ml, rl);
+      const wide = Number(/viewBox="0 0 ([\d.]+) /.exec(frontL)[1]);
+      check(/dargestellt sind die ersten/.test(frontL) && wide <= 860 && !frontL.includes(`L = ${fx(rl.waler.L)}<`), `Ansicht: lange Longarine (${fx(rl.waler.L)} m) nur am Anfang gezeigt, Breite ${wide.toFixed(0)}`);
+      check(trenchFrontFigure(m, { ...r, waler: null }) === '', 'Ansicht: ohne Longarine keine Skizze');
+    }
+    // Longarine im Grundriss
+    {
+      const [m, r] = build({});
+      const wal = trenchWalerFigure(m, r);
+      const sol = r.waler.gov.waler.sol;
+      check(sol.reactions.every((re) => wal.includes(`>${fx(re.R, 1)}<`)) && wal.includes(`= ${fx(r.waler.gov.R)} kN/m`), 'Longarine: Lagerkräfte und Last wie gerechnet');
+    }
+    setTrenchStyle(before, { store: false });
   }));
 
   return groups;

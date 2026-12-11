@@ -1,0 +1,335 @@
+// Schaler – Werkzeug der Skizzen zur Grabenspriessung (trench-figure.js, trench-figure-front.js):
+// Zeichenstil aus sketch-style.js (Farben, Linienstärken, Schraffuren, Papier), dazu
+//   Text mit Schild in Papierfarbe, Pfeile, Massketten, Bruchlinien
+//   Bauteile mit Klassen sk-* (dunkles Farbschema der Stile „Einfach“ und „Schraffur“, css/schaler.css)
+//   Bodensignatur aus φ (wie bei Grundbauer: Ton, Schluff, Sand, kiesiger Sand, Kies)
+//   Verbau im Grundriss (waagrechter Schnitt): Dielen bzw. Spundbohlen als gekantetes Profil, Rühlwandträger mit
+//   Holzbohlen, Longarine in Draufsicht, Spriesse abgebrochen
+// Linienstärken wie im Plan: geschnitten breit (lw.cut), Ansicht mittel (lw.edge), Masse und Hilfslinien fein.
+// Die Profile sind überhöht gezeichnet (sonst wären sie im Massstab des Grabens nur Striche).
+import { fixed, escapeHtml } from '../shared/format.js';
+import { dimLine, dimSlash, extLine, DIM_STYLE } from '../shared/dimension.js';
+import { profileGeometry } from '../shared/steel-sections.js';
+import { sketchKit } from './sketch-style.js';
+import { wallValues } from './trench.js';
+import { L } from './i18n.js';
+
+export const r1 = (v) => Math.round(v * 10) / 10;
+export const f = (v, d = 2) => fixed(v, d);
+export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+export const textWidth = (s, size) => String(s).replace(/_/g, '').length * size * 0.56;
+export const unitsOf = (r) => (r.soldier ? { R: 'kN', M: 'kNm', per: L('je Träger', 'per pile') } : { R: 'kN/m', M: 'kNm/m', per: L('je m Wand', 'per m of wall') });
+
+// Bodenart für die Signatur: weicher bindiger Boden (Grundbruch gerechnet) als Ton, sonst nach dem Reibungswinkel
+export function soilKindOf(t) {
+  if (t.heave && t.heave.on) return 'clay';
+  if (t.kMode !== 'phi' || !Number.isFinite(t.phi)) return 'sand';
+  return t.phi >= 35 ? 'gravel' : t.phi >= 32.5 ? 'gsand' : t.phi < 20 ? 'clay' : t.phi < 27.5 ? 'silt' : 'sand';
+}
+
+// Abmessungen der Bauteile in mm (mit Ersatzwerten, falls ein Profil fehlt)
+export function memberGeo(t) {
+  const w = profileGeometry(t.waler.profile) || { kind: 'I', h: 160, b: 160, tw: 8, tf: 13 };
+  const s = profileGeometry(t.strut.profile) || { kind: 'CHS', h: 160, b: 160, D: 160, t: 5 };
+  const p = profileGeometry(t.post.profile) || { kind: 'I', h: 200, b: 200, tw: 9, tf: 15 };
+  const v = wallValues(t.sheet.profile) || { h: 80, b: 600, t: 6, family: 'KD' };
+  // Kanaldielen und Leichtprofile: Tröge gleich gerichtet; Spundbohlen (U, Z): Wellen abwechselnd
+  return { waler: w, strut: s, post: p, sheet: { h: v.h, b: v.b, t: v.t, wave: ['LARSSEN', 'HOESCH', 'VL', 'ZZ'].includes(v.family) } };
+}
+
+// Zahlenschilder ohne Überdeckung: gesetzte Kästen merken
+export function overlaps(placed, box) {
+  return placed.some((b) => box[0] < b[0] + b[2] && b[0] < box[0] + box[2] && box[1] < b[1] + b[3] && b[1] < box[1] + box[3]);
+}
+
+// Extremwerte je Feld (Buckel) und Werte an den Stützen
+export function keyValues(pts, keys, vmax, atSupports) {
+  const small = (v) => Math.abs(v) < 0.03 * vmax;
+  const found = [];
+  if (atSupports) for (const k of keys) {
+    const q = pts.find((x) => Math.abs(x.s - k) < 1e-9);
+    if (q && !small(q.v)) found.push(q);
+  }
+  for (let i = 0; i < keys.length - 1; i++) {
+    const inside = pts.filter((q) => q.s > keys[i] + 1e-6 && q.s < keys[i + 1] - 1e-6);
+    if (!inside.length) continue;
+    const ends = pts.filter((q) => Math.abs(q.s - keys[i]) < 1e-9 || Math.abs(q.s - keys[i + 1]) < 1e-9).map((q) => q.v);
+    const hi = inside.reduce((m, q) => (q.v > m.v ? q : m));
+    const lo = inside.reduce((m, q) => (q.v < m.v ? q : m));
+    const tol = 0.02 * vmax;
+    if (!small(hi.v) && hi.v > Math.max(...ends) + tol) found.push(hi);
+    if (!small(lo.v) && lo.v < Math.min(...ends) - tol) found.push(lo);
+  }
+  return found;
+}
+
+export function trenchKit(id) {
+  const S = sketchKit(id);
+  const { pal, lw } = S;
+  const sig = S.def.sig;
+  const sigOp = S.def.sigOp;
+
+  // ---------- Text ----------
+  const ital = (a) => (S.italic ? `<tspan font-style="italic">${a}</tspan>` : a);
+  // Index nach „_“ tiefgestellt, Formelzeichen kursiv (auch ein einzelnes Zeichen vor „ = “)
+  const rich = (s) => escapeHtml(s)
+    .replace(/([A-Za-zσγ])_([A-Za-z0-9]+)/g, (m, a, b) => `${ital(a)}<tspan dy="3" font-size="0.75em">${b}</tspan><tspan dy="-3">​</tspan>`)
+    .replace(/(^|[ (])([A-Za-zαℓ])(?= = )/g, (m, a, b) => `${a}${ital(b)}`);
+  const txt = (x, y, s, { anchor = 'start', size = 11, color = pal.ink, cls = 'sk-text', weight = '' } = {}) => `<text class="${cls}" x="${r1(x)}" y="${r1(y)}" font-size="${size}" text-anchor="${anchor}" fill="${color}"${weight ? ` font-weight="${weight}"` : ''}>${rich(s)}</text>`;
+  const boxOf = (x, y, s, size, anchor) => {
+    const w = textWidth(s, size) + 6;
+    return [anchor === 'end' ? x - w + 3 : anchor === 'middle' ? x - w / 2 : x - 3, y - size * 0.95, w, size * 1.3];
+  };
+  const plate = (x, y, s, size = 11, anchor = 'start') => {
+    const b = boxOf(x, y, s, size, anchor);
+    return `<rect class="sk-paper" x="${r1(b[0])}" y="${r1(b[1])}" width="${r1(b[2])}" height="${r1(b[3])}" rx="2" fill="${pal.paper}" fill-opacity="0.92"/>`;
+  };
+  const label = (x, y, s, opts = {}) => plate(x, y, s, opts.size || 11, opts.anchor || 'start') + txt(x, y, s, opts);
+  // Schild nur, wenn der Platz frei ist (placed: Liste der gesetzten Kästen)
+  const labelFree = (placed, x, y, s, opts = {}) => {
+    const b = boxOf(x, y, s, opts.size || 11, opts.anchor || 'start');
+    if (overlaps(placed, b)) return '';
+    placed.push(b);
+    return label(x, y, s, opts);
+  };
+  // Farben und Klassen der Beschriftung je Grösse
+  const T = {
+    ink: { color: pal.ink, cls: 'sk-text' },
+    muted: { color: pal.muted, cls: 'sk-muted' },
+    load: { color: pal.load, cls: 'sk-load-text' },
+    earth: { color: pal.earth, cls: 'sk-moment-text' },
+    react: { color: pal.react, cls: 'sk-react-text' },
+    brace: { color: pal.brace, cls: 'sk-brace-text' },
+    shear: { color: pal.shear, cls: 'sk-shear-text' },
+    moment: { color: pal.moment, cls: 'sk-moment-text' },
+  };
+
+  // ---------- Linien, Pfeile ----------
+  const line = (x1, y1, x2, y2, { color = pal.ink, width = lw.thin, cls = 'sk-beam', dash = '', cap = '' } = {}) => `<line class="${cls}" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${color}" stroke-width="${width}"${dash ? ` stroke-dasharray="${dash}"` : ''}${cap ? ` stroke-linecap="${cap}"` : ''}/>`;
+  function arrow(x1, y1, x2, y2, color, { width = 1.5, head = 7, cls = '' } = {}) {
+    const a = Math.atan2(y2 - y1, x2 - x1);
+    const hx1 = x2 - head * Math.cos(a - 0.4);
+    const hy1 = y2 - head * Math.sin(a - 0.4);
+    const hx2 = x2 - head * Math.cos(a + 0.4);
+    const hy2 = y2 - head * Math.sin(a + 0.4);
+    return `<g class="${cls}"><line x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2 - 0.6 * head * Math.cos(a))}" y2="${r1(y2 - 0.6 * head * Math.sin(a))}" stroke="${color}" stroke-width="${width}"/><path d="M${r1(x2)},${r1(y2)} L${r1(hx1)},${r1(hy1)} L${r1(hx2)},${r1(hy2)} Z" fill="${color}"/></g>`;
+  }
+  // Wellenlinie von (xa, y) nach (xb, y) als Fortsetzung eines Pfads (Bruchkante, Unterkante des Bodens)
+  const wavy = (xa, xb, y, amp = 2.6, step = 16) => {
+    const n = Math.max(2, Math.round(Math.abs(xb - xa) / step));
+    const dx = (xb - xa) / n;
+    let d = '';
+    for (let i = 0; i < n; i++) d += ` Q${r1(xa + (i + 0.5) * dx)},${r1(y + (i % 2 ? -amp : amp) * 2)} ${r1(xa + (i + 1) * dx)},${r1(y)}`;
+    return d;
+  };
+  // Bruchlinie (Bauteil läuft weiter): feine Linie mit Zacke
+  const breakV = (x, y1, y2) => {
+    const ym = (y1 + y2) / 2;
+    return `<path class="sk-break" d="M${r1(x)},${r1(y1 - 7)} V${r1(ym - 7)} l-4.5,4 l9,6 l-4.5,4 V${r1(y2 + 7)}" fill="none" stroke="${pal.muted}" stroke-width="${lw.thin + 0.2}" stroke-linejoin="round"/>`;
+  };
+  // Gelände bzw. Sohle: Linie mit Erdkamm
+  const comb = (x0, x1, y) => {
+    let d = '';
+    for (let x = x0 + 5; x <= x1 - 2; x += 9) d += `M${r1(x)},${r1(y + 1)} l-5.5,5.5`;
+    return d ? `<path class="sk-comb" d="${d}" fill="none" stroke="${pal.ground}" stroke-width="${r1(lw.hatch + 0.3)}" stroke-opacity="0.8"/>` : '';
+  };
+  const ground = (x0, x1, y, withComb = true) => `<line class="sk-ground" x1="${r1(x0)}" y1="${r1(y)}" x2="${r1(x1)}" y2="${r1(y)}" stroke="${pal.ground}" stroke-width="${lw.edge + 0.2}"/>${withComb ? comb(x0, x1, y) : ''}`;
+
+  // ---------- Flächen ----------
+  const geom = (shape) => (shape.d !== undefined ? ['path', `d="${shape.d}"`]
+    : shape.points ? ['polygon', `points="${shape.points.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' ')}"`]
+      : shape.r !== undefined ? ['circle', `cx="${r1(shape.cx)}" cy="${r1(shape.cy)}" r="${r1(shape.r)}"`]
+        : ['rect', `x="${r1(shape.x)}" y="${r1(shape.y)}" width="${r1(Math.max(0, shape.w))}" height="${r1(Math.max(0, shape.h))}"`]);
+  // Bauteile: Material (Grundfarbe, Schraffur), Klassen für Fläche und Umriss, Linie
+  const MAT = {
+    steel: { mat: 'steel', fill: 'sk-steel', edge: 'sk-brace-out', stroke: pal.steelLine, w: lw.cut },
+    steelView: { mat: 'steelView', fill: 'sk-old', edge: 'sk-brace-out', stroke: pal.steelLine, w: lw.edge },
+    timber: { mat: 'timber', fill: 'sk-wood', edge: 'sk-wood-line', stroke: pal.woodLine, w: lw.cut },
+    timberLong: { mat: 'timberLong', fill: 'sk-wood-face', edge: 'sk-wood-line', stroke: pal.woodLine, w: lw.edge },
+    strut: { mat: 'steelView', fill: 'sk-old', edge: 'sk-brace-in', stroke: pal.brace, w: lw.edge + 0.2 },
+    strutCut: { mat: 'steel', fill: 'sk-steel', edge: 'sk-brace-in', stroke: pal.brace, w: lw.edge + 0.2 },
+  };
+  function part(kind, shape, { width = null, hatch = true } = {}) {
+    const m = MAT[kind];
+    const [tag, a] = geom(shape);
+    const h = hatch ? S.hatch(m.mat) : null;
+    const sw = width === null ? m.w : width;
+    return `<${tag} class="${m.fill}" ${a} fill="${S.base(m.mat)}" stroke-width="0"/>`
+      + (h ? `<${tag} ${a} fill="${h}"/>` : '')
+      + (sw ? `<${tag} class="${m.edge}" ${a} fill="none" stroke="${m.stroke}" stroke-width="${r1(sw)}" stroke-linejoin="round"/>` : '');
+  }
+  // Bodensignatur (eigene Muster für kiesigen Sand und Schluff, sonst die des Stils)
+  const dot = (x, y, r = 0.85) => `<circle cx="${r1(x)}" cy="${r1(y)}" r="${r}" fill="${sig}" fill-opacity="${sigOp}"/>`;
+  const ring = (x, y, r) => `<circle cx="${r1(x)}" cy="${r1(y)}" r="${r}" fill="none" stroke="${sig}" stroke-width="${r1(lw.hatch + 0.25)}" stroke-opacity="${sigOp}"/>`;
+  const dash = (x1, y1, x2, y2) => `<line x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${sig}" stroke-width="${r1(lw.hatch + 0.25)}" stroke-opacity="${sigOp}" stroke-linecap="round"/>`;
+  function soilHatch(kind) {
+    if (!S.hatched) return null;
+    if (kind === 'gravel') return S.hatch('gravel');
+    if (kind === 'clay') return S.hatch('clay');
+    if (kind === 'gsand') {
+      const t = 30;
+      return S.pattern('kiessand', t, t, [[0.3, 0.3, 2.1], [0.76, 0.74, 1.8]].map(([x, y, r]) => ring(x * t, y * t, r)).join('')
+        + [[0.1, 0.12], [0.62, 0.1], [0.86, 0.36], [0.5, 0.48], [0.1, 0.62], [0.34, 0.8], [0.6, 0.92], [0.9, 0.9]].map(([x, y]) => dot(x * t, y * t)).join(''));
+    }
+    if (kind === 'silt') {
+      const u = 20;
+      const v = 13;
+      return S.pattern('schluff', u, v, dash(1.5, v * 0.25, u * 0.5 - 2, v * 0.25) + dash(u * 0.5 + 1.5, v * 0.75, u - 2, v * 0.75), 'rotate(-45)');
+    }
+    return S.hatch('soil');
+  }
+  function soil(kind, shape) {
+    const [tag, a] = geom(shape);
+    const h = soilHatch(kind);
+    return `<${tag} class="sk-rock" ${a} fill="${S.base('soil')}" stroke-width="0"/>` + (h ? `<${tag} ${a} fill="${h}"/>` : '');
+  }
+  // Kraftfläche auf Papier (darunterliegende Signatur abgedeckt)
+  const force = (kind, points, cls, angle = 0) => `<polygon class="sk-paper" points="${points.map(([x, y]) => `${r1(x)},${r1(y)}`).join(' ')}" fill="${pal.paper}"/>` + S.force(kind, { points }, { cls, angle });
+
+  // ---------- Masse ----------
+  const dimText = (x, y, text, rot = false) => `<text class="dim-text" x="${r1(x)}" y="${r1(y)}" font-size="${DIM_STYLE.size}" text-anchor="middle" fill="${DIM_STYLE.text}"${rot ? ` transform="rotate(-90 ${r1(x)} ${r1(y)})"` : ''}>${escapeHtml(text)}</text>`;
+  // senkrechte Masskette an x über die Stellen ys (px), Texte je Abschnitt; xFrom: Hilfslinien von dort
+  function vChain(x, ys, texts, xFrom = null) {
+    let s = dimLine(x, ys[0] - DIM_STYLE.lineOver, x, ys[ys.length - 1] + DIM_STYLE.lineOver);
+    ys.forEach((y) => {
+      s += dimSlash(x, y, true);
+      if (xFrom !== null) s += extLine(xFrom - DIM_STYLE.gap, y, x - DIM_STYLE.extOver, y);
+    });
+    for (let i = 0; i < ys.length - 1; i++) if (ys[i + 1] - ys[i] >= 15) s += dimText(x - DIM_STYLE.textGap, (ys[i] + ys[i + 1]) / 2, texts[i], true);
+    return s;
+  }
+  // waagrechte Masskette an y über die Stellen xs (px); yFrom: Hilfslinien von dort (Zahl oder Funktion von x)
+  function hChain(y, xs, texts, yFrom = null) {
+    let s = dimLine(xs[0] - DIM_STYLE.lineOver, y, xs[xs.length - 1] + DIM_STYLE.lineOver, y);
+    xs.forEach((x) => {
+      s += dimSlash(x, y);
+      if (yFrom !== null) {
+        const y0 = typeof yFrom === 'function' ? yFrom(x) : yFrom;
+        s += y0 < y ? extLine(x, y0 + DIM_STYLE.gap, x, y + DIM_STYLE.extOver) : extLine(x, y0 - DIM_STYLE.gap, x, y - DIM_STYLE.extOver);
+      }
+    });
+    for (let i = 0; i < xs.length - 1; i++) if (xs[i + 1] - xs[i] >= textWidth(texts[i], DIM_STYLE.size) + 4) s += dimText((xs[i] + xs[i + 1]) / 2, y - DIM_STYLE.textGap, texts[i]);
+    return s;
+  }
+
+  // ---------- Verbau im Grundriss (waagrechter Schnitt), Boden oben, Graben unten ----------
+  // Linienzug bei x > xMax abschneiden
+  const clipX = (pts, xMax) => {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (p[0] <= xMax + 1e-6) { out.push(p); continue; }
+      const q = pts[i - 1];
+      if (q && q[0] < xMax - 1e-6) out.push([xMax, q[1] + ((p[1] - q[1]) * (xMax - q[0])) / (p[0] - q[0])]);
+      break;
+    }
+    return out;
+  };
+  // Dielen bzw. Bohlen: Linienzüge je Profil zwischen yA (Bodenseite) und yB (Grabenseite), Breite bPx, ab xa
+  function sheetRuns(xa, xb, bPx, yA, yB, wave) {
+    const runs = [];
+    const ym = (yA + yB) / 2;
+    for (let i = 0, x = xa; x < xb - 0.5 && i < 400; i++, x += bPx) {
+      const pts = wave
+        ? (i % 2 ? [[0, ym], [0.2, yB], [0.8, yB], [1, ym]] : [[0, ym], [0.2, yA], [0.8, yA], [1, ym]])
+        : [[0.02, yB], [0.1, yB], [0.24, yA], [0.76, yA], [0.9, yB], [0.98, yB]];
+      const run = clipX(pts.map(([u, y]) => [x + u * bPx, y]), xb);
+      if (run.length > 1) runs.push(run);
+    }
+    return runs;
+  }
+  // opts: X (m → px), x0, x1 dargestellter Bereich der Wand [m], y oben, soilH, t (Eingaben), r (Ergebnis), G (Profile),
+  // k (px/m), posts (Lage der Träger [m]), struts (Lage der Spriesse [m]), wal [von, bis] Longarine [m], stub
+  function planStrip({ X, x0, x1, y, soilH, t, r, G, k, posts, struts, wal, stub = 26 }) {
+    const kind = soilKindOf(t);
+    const xa = X(x0);
+    const xb = X(x1);
+    const yW = y + soilH; // Bodenseite der Wand
+    let s = '';
+    let yFace;
+    const wallParts = [];
+    if (r.soldier) {
+      const hp = clamp((G.post.h / 1000) * k * 1.6, 16, 22);
+      const bp = clamp((G.post.b / 1000) * k * 1.6, 14, 22);
+      const tf = clamp(hp * 0.16, 2.2, 3.4);
+      const tw = Math.max(1.8, tf * 0.7);
+      const bt = clamp(hp * 0.3, 3.5, 6);
+      yFace = yW + hp;
+      const yBoard = yFace - tf - bt;
+      s += soil(kind, { x: xa, y, w: xb - xa, h: yBoard - y });
+      // Holzbohlen der Ausfachung (längs geschnitten), hinter den grabenseitigen Flanschen
+      const px = posts.map(X);
+      const edges = [xa, ...px, xb];
+      for (let i = 0; i < edges.length - 1; i++) {
+        const a = edges[i] + (i === 0 ? 0 : tw / 2);
+        const b = edges[i + 1] - (i === edges.length - 2 ? 0 : tw / 2);
+        if (b - a > 1) wallParts.push(part('timberLong', { x: a, y: yBoard, w: b - a, h: bt }, { width: lw.edge }));
+      }
+      for (const xc of px) {
+        const H = [[-bp / 2, 0], [bp / 2, 0], [bp / 2, tf], [tw / 2, tf], [tw / 2, hp - tf], [bp / 2, hp - tf], [bp / 2, hp], [-bp / 2, hp], [-bp / 2, hp - tf], [-tw / 2, hp - tf], [-tw / 2, tf], [-bp / 2, tf]];
+        wallParts.push(part('steel', { points: H.map(([u, v]) => [xc + u, yW + v]) }, { width: lw.edge, hatch: false }));
+      }
+    } else {
+      const dW = clamp((G.sheet.h / 1000) * k * 1.5, 7, 13);
+      const bPx = Math.max(14, (G.sheet.b / 1000) * k);
+      yFace = yW + dW + 1;
+      const runs = sheetRuns(xa, xb, bPx, yW, yW + dW, G.sheet.wave);
+      // Boden bis an die Wand: Unterkante folgt den Profilen
+      const lower = runs.flat();
+      s += soil(kind, { points: [[xa, y], [xb, y], [xb, lower.length ? lower[lower.length - 1][1] : yW], ...lower.slice().reverse(), [xa, lower.length ? lower[0][1] : yW]] });
+      for (const run of runs) wallParts.push(`<polyline class="sk-brace-out" points="${run.map(([px, py]) => `${r1(px)},${r1(py)}`).join(' ')}" fill="none" stroke="${pal.steelLine}" stroke-width="${r1(lw.cut + 0.5)}" stroke-linejoin="round" stroke-linecap="round"/>`);
+    }
+    s += wallParts.join('');
+    // Longarine in Draufsicht: Flansche als Kanten
+    const hw = clamp((G.waler.h / 1000) * k * 1.5, 10, 16);
+    const tfw = clamp(hw * 0.14, 1.8, 3);
+    const wa = X(Math.max(wal[0], x0));
+    const wb = X(Math.min(wal[1], x1));
+    s += part('steelView', { x: wa, y: yFace, w: wb - wa, h: hw });
+    if (G.waler.kind !== 'U') s += line(wa, yFace + tfw, wb, yFace + tfw, { color: pal.steelLine, cls: 'sk-brace-out' });
+    s += line(wa, yFace + hw - tfw, wb, yFace + hw - tfw, { color: pal.steelLine, cls: 'sk-brace-out' });
+    // Spriesse: Kopfplatte, Rohr bzw. Profil, abgebrochen
+    const ds = clamp((G.strut.h / 1000) * k * 1.5, 8, 14);
+    const yP = yFace + hw;
+    const yEnd = yP + 3 + stub;
+    for (const xs of struts) {
+      const xc = X(xs);
+      s += part('strut', { d: `M${r1(xc - ds / 2)},${r1(yP + 3)} V${r1(yEnd)}${wavy(xc - ds / 2, xc + ds / 2, yEnd, 1.6, ds / 2)} V${r1(yP + 3)} Z` });
+      if (G.strut.kind !== 'CHS') {
+        const tfs = clamp(ds * 0.16, 1.6, 2.6);
+        s += line(xc - ds / 2 + tfs, yP + 3, xc - ds / 2 + tfs, yEnd, { color: pal.brace, cls: 'sk-brace-in' }) + line(xc + ds / 2 - tfs, yP + 3, xc + ds / 2 - tfs, yEnd, { color: pal.brace, cls: 'sk-brace-in' });
+      }
+      s += part('steel', { x: xc - ds / 2 - 3.5, y: yP, w: ds + 7, h: 3 }, { width: lw.thin, hatch: false });
+      s += line(xc, yFace - 3, xc, yEnd + 6, { color: pal.muted, cls: 'sk-level', dash: lw.axis });
+    }
+    return { svg: s, yWall: yW, yFace, yWaler: yFace + hw / 2, yPlate: yP, yEnd, hw, ds };
+  }
+
+  // ---------- <svg> ----------
+  // Muster mit Klassen versehen (dunkles Farbschema der Stile ohne Papier: css/schaler.css färbt Linien um)
+  function defs() {
+    let d = S.defs();
+    if (S.paper || !d) return d;
+    const tag = (attr, color, cls) => { d = d.split(` ${attr}="${color}"`).join(` class="${cls}" ${attr}="${color}"`); };
+    tag('stroke', pal.woodLine, 'sk-wood-line');
+    tag('stroke', pal.steelLine, 'sk-brace-out');
+    tag('stroke', pal.shear, 'sk-hatch-shear');
+    tag('stroke', pal.moment, 'sk-hatch-moment');
+    tag('stroke', pal.load, 'sk-hatch-load');
+    if (sig !== pal.woodLine) {
+      tag('stroke', sig, 'sk-comb');
+      tag('fill', sig, 'sk-muted');
+    }
+    return d;
+  }
+  const open = (cls, W, H, aria) => `<svg class="diagram sk ${cls} sk-hatched${S.svgClass ? ` ${S.svgClass}` : ''}" data-style="${S.style}" viewBox="0 0 ${r1(W)} ${r1(H)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(aria)}" ${S.svgAttrs()}>${S.background(W, H)}`;
+  // Papierstile bleiben im dunklen Farbschema hell: Die gemeinsame app.css färbt in .figure-box Elemente nach dem
+  // Wert des Attributs um ([fill="#ffffff"] usw.) und hellt die Masse auf (line.dim-line, text.dim-text …). Gross
+  // geschriebene Farbwerte und eigene Klassennamen der Masse (pdim-*) treffen diese Regeln nicht.
+  const svg = (cls, W, H, aria, body) => {
+    const out = `${open(cls, W, H, aria)}${body}${defs()}</svg>`;
+    return S.paper ? out.replace(/="(#[0-9a-f]{6})"/g, (m, c) => `="${c.toUpperCase()}"`).replace(/class="dim-(line|tick|ext|text)"/g, 'class="pdim-$1"') : out;
+  };
+
+  return { S, pal, lw, T, txt, label, labelFree, plate, boxOf, line, arrow, wavy, breakV, comb, ground, part, soil, force, dimText, vChain, hChain, planStrip, svg };
+}

@@ -40,20 +40,20 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
 /* Skizze */
 .figure-box svg.sk { max-height: 560px; }
 @media screen {
-  html[data-theme="dark"] .sk .sk-text, html[data-theme="dark"] .sk .dim-text { fill: #e5e7eb; }
-  html[data-theme="dark"] .sk .sk-muted { fill: #94a3b8; }
-  html[data-theme="dark"] .sk .sk-beam, html[data-theme="dark"] .sk .sk-support path, html[data-theme="dark"] .sk .sk-support line { stroke: #e5e7eb; }
-  html[data-theme="dark"] .sk .sk-load-text { fill: #93c5fd; }
-  html[data-theme="dark"] .sk .sk-react line { stroke: #f87171; }
-  html[data-theme="dark"] .sk .sk-react path { fill: #f87171; }
-  html[data-theme="dark"] .sk .sk-react-text { fill: #fca5a5; }
-  html[data-theme="dark"] .sk .sk-up line { stroke: #4ade80; }
-  html[data-theme="dark"] .sk .sk-up path { fill: #4ade80; }
-  html[data-theme="dark"] .sk .sk-up-text { fill: #86efac; }
-  html[data-theme="dark"] .sk .sk-part { fill: #171d26; stroke: #e5e7eb; }
-  html[data-theme="dark"] .sk .sk-brace-text { fill: #c4b5fd; }
-  html[data-theme="dark"] .sk .dim-line, html[data-theme="dark"] .sk .dim-tick { stroke: #94a3b8; }
-  html[data-theme="dark"] .sk .dim-ext { stroke: #64748b; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-text, html[data-theme="dark"] .sk:not(.sk-paperstyle) .dim-text { fill: #e5e7eb; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-muted { fill: #94a3b8; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-beam, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-support path, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-support line { stroke: #e5e7eb; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-load-text { fill: #93c5fd; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-react line { stroke: #f87171; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-react path { fill: #f87171; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-react-text { fill: #fca5a5; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-up line { stroke: #4ade80; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-up path { fill: #4ade80; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-up-text { fill: #86efac; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-part { fill: #171d26; stroke: #e5e7eb; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-brace-text { fill: #c4b5fd; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .dim-line, html[data-theme="dark"] .sk:not(.sk-paperstyle) .dim-tick { stroke: #94a3b8; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .dim-ext { stroke: #64748b; }
 }
 
 /* Ergebnis: Nachweisköpfe untereinander */
@@ -100,43 +100,43 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
 
 /* Skizzen im dunklen Thema (hell stehen die Farben als Attribut) */
 @media screen {
-  html[data-theme="dark"] .sk .sk-paper { fill: #171d26; }
-  html[data-theme="dark"] .sk .sk-tie circle { fill: #171d26; stroke: #f87171; }
-  html[data-theme="dark"] .sk .sk-tie path, html[data-theme="dark"] .sk .sk-tie-rod { stroke: #f87171; }
-  html[data-theme="dark"] .sk .sk-anchor { fill: #f87171; }
-  html[data-theme="dark"] .sk .sk-post { fill: #a78bfa; stroke: #c4b5fd; }
-  html[data-theme="dark"] .sk .sk-level, html[data-theme="dark"] .sk .sk-break, html[data-theme="dark"] .sk .sk-ground, html[data-theme="dark"] .sk .sk-surface { stroke: #94a3b8; }
-  html[data-theme="dark"] .sk .sk-conc { fill: #2a313c; }
-  html[data-theme="dark"] .sk .sk-hatch-concrete { stroke: #8291a5; }
-  html[data-theme="dark"] .sk .sk-slab { stroke: #64748b; }
-  html[data-theme="dark"] .sk .sk-shear-hatch { stroke: #2dd4bf; }
-  html[data-theme="dark"] .sk .sk-hatch-shear { stroke: #2dd4bf; }
-  html[data-theme="dark"] .sk .sk-shear-text { fill: #5eead4; }
-  html[data-theme="dark"] .sk .sk-moment-hatch { stroke: #fb923c; }
-  html[data-theme="dark"] .sk .sk-hatch-moment { stroke: #fb923c; }
-  html[data-theme="dark"] .sk .sk-moment-text { fill: #fdba74; }
-  html[data-theme="dark"] .sk .sk-defl-line { stroke: #a78bfa; }
-  html[data-theme="dark"] .sk .sk-defl-text { fill: #c4b5fd; }
-  html[data-theme="dark"] .sk .sk-node { fill: #cbd5e1; }
-  html[data-theme="dark"] .sk .sk-tie-hidden { stroke: #f87171; }
-  html[data-theme="dark"] .sk .sk-rock { fill: #3a3326; stroke: #b8a47e; }
-  html[data-theme="dark"] .sk .sk-old { fill: #323a46; }
-  html[data-theme="dark"] .sk .sk-hatch-rock { stroke: #b8a47e; }
-  html[data-theme="dark"] .sk .sk-mortar { fill: #171d26; stroke: #8291a5; }
-  html[data-theme="dark"] .sk .sk-plan-label { fill: #cbd5e1; }
-  html[data-theme="dark"] .sk .sk-hatch-load { stroke: #60a5fa; }
-  html[data-theme="dark"] .sk .sk-load-hatch { stroke: #60a5fa; }
-  html[data-theme="dark"] .sk .sk-load-tint { fill: #60a5fa; }
-  html[data-theme="dark"] .sk .sk-wood { fill: #6b5332; stroke: #c9a56a; }
-  html[data-theme="dark"] .sk .sk-wood-face { fill: #3d3222; stroke: #c9a56a; }
-  html[data-theme="dark"] .sk .sk-wood-line, html[data-theme="dark"] .sk .sk-hatch-wood { stroke: #c9a56a; }
-  html[data-theme="dark"] .sk .sk-steel { fill: #64748b; stroke: #cbd5e1; }
-  html[data-theme="dark"] .sk .sk-steel-dark { fill: #cbd5e1; stroke: #cbd5e1; }
-  html[data-theme="dark"] .sk .sk-brace-out { stroke: #cbd5e1; }
-  html[data-theme="dark"] .sk .sk-brace-in { stroke: #a78bfa; }
-  html[data-theme="dark"] .sk .sk-pin { fill: #171d26; stroke: #cbd5e1; }
-  html[data-theme="dark"] .sk .sk-comb { stroke: #b3a17a; }
-  html[data-theme="dark"] .sk .sk-hatch-water { stroke: #60a5fa; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-paper { fill: #171d26; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie circle { fill: #171d26; stroke: #f87171; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie path, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie-rod { stroke: #f87171; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-anchor { fill: #f87171; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-post { fill: #a78bfa; stroke: #c4b5fd; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-level, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-break, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-ground, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-surface { stroke: #94a3b8; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-conc { fill: #2a313c; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-hatch-concrete { stroke: #8291a5; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-slab { stroke: #64748b; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-shear-hatch { stroke: #2dd4bf; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-hatch-shear { stroke: #2dd4bf; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-shear-text { fill: #5eead4; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-moment-hatch { stroke: #fb923c; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-hatch-moment { stroke: #fb923c; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-moment-text { fill: #fdba74; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-defl-line { stroke: #a78bfa; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-defl-text { fill: #c4b5fd; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-node { fill: #cbd5e1; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-tie-hidden { stroke: #f87171; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-rock { fill: #3a3326; stroke: #b8a47e; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-old { fill: #323a46; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-hatch-rock { stroke: #b8a47e; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-mortar { fill: #171d26; stroke: #8291a5; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-plan-label { fill: #cbd5e1; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-hatch-load { stroke: #60a5fa; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-load-hatch { stroke: #60a5fa; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-load-tint { fill: #60a5fa; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-wood { fill: #6b5332; stroke: #c9a56a; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-wood-face { fill: #3d3222; stroke: #c9a56a; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-wood-line, html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-hatch-wood { stroke: #c9a56a; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-steel { fill: #64748b; stroke: #cbd5e1; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-steel-dark { fill: #cbd5e1; stroke: #cbd5e1; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-brace-out { stroke: #cbd5e1; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-brace-in { stroke: #a78bfa; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-pin { fill: #171d26; stroke: #cbd5e1; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-comb { stroke: #b3a17a; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-hatch-water { stroke: #60a5fa; }
 }
 
 /* Schalungsteile unter dem Schnitt: eine Zeile je Teil entlang des Lastwegs – Name, Auswahl und Werte, Ergebnis */
@@ -169,7 +169,7 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
   html[data-theme="dark"] .sch-pill.good { background: #12301e; color: #86efac; }
   html[data-theme="dark"] .sch-pill.bad { background: #3a1d1d; color: #fca5a5; }
   html[data-theme="dark"] .sch-pill.warn { background: #3a2f12; color: #fcd34d; }
-  html[data-theme="dark"] .sk .sk-slab-top { fill: #232a34; stroke: #64748b; }
+  html[data-theme="dark"] .sk:not(.sk-paperstyle) .sk-slab-top { fill: #232a34; stroke: #64748b; }
 }
 #figureMore:not(:empty) { margin-top: 12px; }
 /* zweizeilig, sobald der Block der Schalungsteile schmal ist (auch neben der Eingabe) */
@@ -266,3 +266,92 @@ input[aria-invalid="true"] { border-color: var(--red) !important; background: #f
 }
 html.split-dragging, html.split-dragging * { cursor: col-resize !important; user-select: none !important; }
 @media print { .wide-split, #wideButton { display: none !important; } }
+
+/* Stil der Skizze (js/sketch-style.js): Menü wie bei Grundbauer; Papierstile (Lehrbuch, Sepia, Tusche) bleiben im
+   dunklen Farbschema hell auf ihrem Papier (dunkle Anpassungen oben gelten nur ohne .sk-paperstyle) */
+.sch-style-menu .view-menu-panel { min-width: 270px; gap: 4px; right: 0; left: auto; }
+.sch-style-menu .view-menu-panel label.check { display: flex; align-items: flex-start; gap: 8px; padding: 3px 2px; color: var(--text); font-size: 13px; cursor: pointer; }
+.sch-style-menu .view-menu-panel input { margin: 2px 0 0; accent-color: var(--accent); }
+.sch-style-name small { display: block; color: var(--muted); font-size: 11.5px; }
+.sch-style-menu label.check:has(input:checked) .sch-style-name > span { font-weight: 600; }
+.figure-box svg.sk-paperstyle { border-radius: 6px; }
+@media print { .sch-style-menu { display: none; } }
+.card-head > .card-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+
+/* Skizzen des Schalungsdrucks (js/figure.js, Klasse sk-fw am <svg>) im dunklen Farbschema: Die Stile „Einfach“ und
+   „Schraffur“ zeichnen mit den Grundfarben aus sketch-style.js (BASE). Hier wird jede Grundfarbe auf ihr dunkles
+   Gegenstück gesetzt – über den Farbwert im Attribut, damit auch die Muster in <defs> mitkommen. Die Papierstile
+   (sk-paperstyle) bleiben hell; ihre Masse tragen die Klassen skd-* statt dim-*. */
+@media screen {
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) rect.sk-slab { stroke: none; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#1f2933"] { fill: #e5e7eb; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#1f2933"] { stroke: #e5e7eb; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#526071"] { fill: #94a3b8; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#526071"] { stroke: #94a3b8; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#ffffff"] { fill: #171d26; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#ffffff"] { stroke: #171d26; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#e4e7eb"] { fill: #2a313c; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#d3d8de"] { fill: #343d4a; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#4b5563"] { stroke: #8f9db0; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#ecd3a3"] { fill: #6b5332; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#ecd3a3"] { stroke: #6b5332; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#f6ead0"] { fill: #3d3222; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#e9c98f"] { fill: #7a5f38; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#8a6a3a"] { stroke: #c9a56a; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#9aa7b8"] { fill: #64748b; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#dbe1e8"] { fill: #334155; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#334155"] { fill: #cbd5e1; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#334155"] { stroke: #cbd5e1; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#e9dfcc"] { fill: #3a3326; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#6b5a3e"] { stroke: #b8a47e; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#5c4708"] { stroke: #b3a17a; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#1d6fb8"] { fill: #60a5fa; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#1d6fb8"] { stroke: #60a5fa; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#2563eb"] { fill: #60a5fa; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#2563eb"] { stroke: #60a5fa; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#b91c1c"] { fill: #f87171; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#b91c1c"] { stroke: #f87171; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#7c3aed"] { fill: #a78bfa; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#7c3aed"] { stroke: #a78bfa; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#e9ddfd"] { fill: #352a57; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#e9ddfd"] { stroke: #352a57; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#15803d"] { fill: #4ade80; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#15803d"] { stroke: #4ade80; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#0f766e"] { fill: #2dd4bf; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#0f766e"] { stroke: #2dd4bf; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [fill="#c2410c"] { fill: #fb923c; }
+  html[data-theme="dark"] .sk-fw:not(.sk-paperstyle) [stroke="#c2410c"] { stroke: #fb923c; }
+}
+/* Papierstile: Masse in ruhigen Zahlen, auch im dunklen Farbschema dunkel auf Papier */
+.sk-fw .skd-text { font-variant-numeric: tabular-nums; }
+
+/* Papierstile (Lehrbuch, Sepia, Tusche) im dunklen Farbschema: shared/app.css bildet feste Zeichenfarben in
+   .figure-box auf dunkle Gegenstücke ab und hellt die Masse auf. Auf dem Papier der Skizze bleiben die Farben wie
+   gezeichnet (Attributwert = Farbe). */
+@media screen {
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#1f2933"] { stroke: #1f2933; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#1f2933"] { fill: #1f2933; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#334155"] { stroke: #334155; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#334155"] { fill: #334155; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#52606d"] { stroke: #52606d; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#52606d"] { fill: #52606d; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#7b8794"] { stroke: #7b8794; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#7b8794"] { fill: #7b8794; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#ffffff"] { fill: #ffffff; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#ffffff"] { stroke: #ffffff; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#d0312d"] { stroke: #d0312d; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#d0312d"] { fill: #d0312d; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#15803d"] { stroke: #15803d; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#15803d"] { fill: #15803d; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#2563eb"] { stroke: #2563eb; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#2563eb"] { fill: #2563eb; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#1d4ed8"] { fill: #1d4ed8; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#be123c"] { fill: #be123c; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#e7ebf0"] { stroke: #e7ebf0; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [stroke="#64748b"] { stroke: #64748b; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle [fill="#64748b"] { fill: #64748b; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle line.dim-line { stroke: #64748b; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle line.dim-ext { stroke: #94a3b8; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle line.dim-tick { stroke: #475569; }
+  html[data-theme="dark"] .figure-box svg.sk-paperstyle text.dim-text { fill: #334155; }
+}

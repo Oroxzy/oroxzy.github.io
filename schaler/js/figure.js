@@ -1,236 +1,47 @@
-// Schaler – Skizzen als SVG.
-//   pressureFigure: Schnitt – Druckbild am senkrechten Träger, Gurte (Lager) mit Lagerkräften, Masse; bei der
-//                   einhäuptigen Wand der Stützbock
-//   frontFigure:    Ansicht der Schalung von aussen – Schalhaut, Träger, Gurte, Anker bzw. Stützböcke, vermasst
-//   buoyancyFigure: Auftrieb – Querschnitt mit Auftrieb und Eigengewicht
-// Zeichenstil „Schraffur“ wie bei Grundbauer (einziger Stil; „Einfach“ mit Farbflächen ist entfallen):
-// Beton mit Kreuzschraffur (SIA 400), Schnitt mit Stützbock, Querkraftfläche, Druckbild mit kräftigem Umriss und Schraffur senkrecht zur Wand, Schalhaut und Träger in
-// Holz, Gurte als Doppel-U aus Stahl, Anker mit Platte und Mutter, Boden mit Erdkamm, Zahlen auf Schildern.
-// Farben stehen als Attribut am Element (Export, Druck); Klassen sk-* passen sie im Dark Mode an (css/schaler.css).
-// Muster stehen in <defs>; ihre IDs tragen eine Kennung je Skizze (zwei Skizzen auf einer Seite).
-import { fixed, escapeHtml } from '../shared/format.js';
-import { dimLine, dimSlash, extLine, DIM_STYLE } from '../shared/dimension.js';
+// Schaler – Skizzen des Schalungsdrucks als SVG, gezeichnet wie ein Werkplan in den Stilen aus sketch-style.js
+// (Einfach, Schraffur, Lehrbuch, Sepia, Tusche; Menü „Stil“ an der Skizze):
+//   pressureFigure       Schnitt senkrecht zur Wand – Frischbeton, Schalhaut, Träger längs geschnitten, Gurte aus zwei U,
+//                        Anker mit Platte und Flügelmutter bzw. Stützbock mit Anker in der Platte; daneben das
+//                        Druckbild am Träger mit Lagern und Lagerkräften
+//   beamFigure           Querkraft, Moment und Biegelinie im Höhenmassstab des Schnitts
+//   frontFigure          Ansicht von aussen – Träger, Gurte, Ankerstellen bzw. Stützböcke, vermasst
+//   columnPlanFigure     Stütze: Grundriss auf Höhe eines Gurts
+//   slabPlanFigure       einhäuptig: Grundriss der Bodenplatte mit Böcken und Ankern
+//   memberSectionFigure  Querschnitte von Träger und Gurt aus den Datenblättern
+//   buoyancyFigure       Auftrieb – Querschnitt mit Auftrieb und Eigengewicht
+// Linienstärken wie im Plan: Geschnittenes breit umrandet und schraffiert, Teile in Ansicht mittel, Masse und Achsen
+// fein; verdeckte Kanten gestrichelt, Achsen strichpunktiert. Zahlen stehen auf Schildern in Papierfarbe.
+// Helfer in figure-kit.js, Bauteile in figure-parts.js. Lage, Koten und Zahlen kommen aus der Rechnung.
 import { L } from './i18n.js';
 import { pressureAt } from './pressure.js';
 import { COLUMN_TIE_CLEAR, spreadPoints } from './formwork.js';
 import { BEAMS, TIES, nm, frameGap, walerCross } from './catalog.js';
+import { drawKit, lengthAxis, textWidth, r1, f, clamp, DIM_STYLE } from './figure-kit.js';
+import { dimLine, dimSlash, extLine } from '../shared/dimension.js';
+import { sheathingV, beamLong, walerU, walerSingle, tieSleeve, tieHead, panelSection, anchorKind, slabAnchor, genericFrame, braceShape, shapeBackAt, topBar, beamCross, steelCross } from './figure-parts.js';
 
-const C = {
-  beam: '#1f2933',
-  load: '#2563eb',
-  react: '#b91c1c',
-  concrete: '#94a3b8',
-  water: 'rgba(56, 152, 236, 0.22)',
-  text: '#1f2933',
-  muted: '#526071',
-  brace: '#7c3aed',
-  up: '#15803d',
-  shear: '#0f766e',
-  moment: '#c2410c',
-  defl: '#7c3aed',
-};
-// Farben des Stils „Schraffur“ (hell; dunkel in css/schaler.css)
-const HC = {
-  concrete: '#e4e7eb',
-  concreteLine: '#4b5563',
-  wood: '#ecd3a3',
-  woodFace: '#f6ead0',
-  woodLine: '#8a6a3a',
-  steel: '#cbd5e1',
-  steelLine: '#334155',
-  paper: '#ffffff',
-  ground: '#5c4708',
-  water: '#1d6fb8',
-  rock: '#e9dfcc',
-  rockLine: '#6b5a3e',
-  old: '#d3d8de',
-};
-const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif";
-const r1 = (v) => Math.round(v * 10) / 10;
-const f = (v, d = 2) => fixed(v, d);
-// Text; Indizes als „F_A“ oder „F_res“ werden tiefgestellt (tspan)
-const subTspan = (s) => escapeHtml(s).replace(/([A-Za-zσγ])_([A-Za-z0-9]+)/g, '$1<tspan dy="3" font-size="0.75em">$2</tspan><tspan dy="-3">​</tspan>');
-const txt = (x, y, s, { anchor = 'start', size = 12, color = C.text, cls = 'sk-text', weight = '' } = {}) => `<text class="${cls}" x="${r1(x)}" y="${r1(y)}" font-size="${size}" text-anchor="${anchor}" fill="${color}"${weight ? ` font-weight="${weight}"` : ''}>${subTspan(s)}</text>`;
-// geschätzte Breite eines Texts (für Schilder)
-const textWidth = (s, size) => String(s).replace(/_/g, '').length * size * 0.56;
-// Schild in Papierfarbe hinter einem Text (Stil „Schraffur“: Linien laufen sonst durch die Schrift)
-function plate(x, y, s, size, anchor = 'start') {
-  const w = textWidth(s, size) + 6;
-  const x0 = anchor === 'end' ? x - w + 3 : anchor === 'middle' ? x - w / 2 : x - 3;
-  return `<rect class="sk-paper" x="${r1(x0)}" y="${r1(y - size * 0.95)}" width="${r1(w)}" height="${r1(size * 1.3)}" rx="2" fill="${HC.paper}" fill-opacity="0.92"/>`;
+// Tiefe der Trägerschalung im Schnitt [px]: Schalhaut 4, Träger 22, Gurt 14
+const DEPTH = 40;
+const PANEL_DEPTH = 20;
+
+// Träger der Eingabe: Art für den Längsschnitt und Masse für den Querschnitt
+function beamOf(model) {
+  const m = model.members;
+  const type = m && m.beam ? m.beam.type : null;
+  const cat = BEAMS[type];
+  if (cat) return { name: nm(cat.name), h: cat.h, bf: cat.bf, tf: cat.tf, tw: cat.tw, lattice: !!cat.lattice };
+  if (type === 'timber') return { name: L('Kantholz', 'Timber'), h: m.beam.h, bf: m.beam.b, rect: true };
+  return null;
 }
-
-// Pfeil von (x1, y1) nach (x2, y2) mit Spitze am Ende
-function arrow(x1, y1, x2, y2, color, { width = 1.6, head = 7, cls = '' } = {}) {
-  const a = Math.atan2(y2 - y1, x2 - x1);
-  const hx1 = x2 - head * Math.cos(a - 0.4);
-  const hy1 = y2 - head * Math.sin(a - 0.4);
-  const hx2 = x2 - head * Math.cos(a + 0.4);
-  const hy2 = y2 - head * Math.sin(a + 0.4);
-  return `<g class="${cls}"><line x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2 - 0.6 * head * Math.cos(a))}" y2="${r1(y2 - 0.6 * head * Math.sin(a))}" stroke="${color}" stroke-width="${width}"/><path d="M${r1(x2)},${r1(y2)} L${r1(hx1)},${r1(hy1)} L${r1(hx2)},${r1(hy2)} Z" fill="${color}"/></g>`;
+// Gurt der Eingabe: Flanschlänge b und Blechdicke [mm], Anzahl Profile
+function walerOf(model) {
+  const m = model.members;
+  const wc = m && m.waler ? walerCross(m.waler.profile, m.waler.count) : null;
+  return wc ? { b: wc.prof.b, t: wc.prof.tw, n: wc.n, isU: /^U/.test(wc.prof.name) } : { b: 55, t: 6, n: 2, isU: true };
 }
-
-// senkrechtes Mass zwischen y1 und y2 (Bildkoordinaten) bei x, Hilfslinien ab xFrom
-function vDim(x, y1, y2, label, xFrom = null, { html = false } = {}) {
-  let s = '';
-  if (xFrom !== null) {
-    const dir = Math.sign(x - xFrom) || 1;
-    s += extLine(xFrom + dir * DIM_STYLE.gap, y1, x + dir * DIM_STYLE.extOver, y1);
-    s += extLine(xFrom + dir * DIM_STYLE.gap, y2, x + dir * DIM_STYLE.extOver, y2);
-  }
-  s += dimLine(x, Math.min(y1, y2) - DIM_STYLE.lineOver, x, Math.max(y1, y2) + DIM_STYLE.lineOver);
-  s += dimSlash(x, y1, true) + dimSlash(x, y2, true);
-  const ym = (y1 + y2) / 2;
-  s += `<text class="dim-text" x="${r1(x - DIM_STYLE.textGap)}" y="${r1(ym)}" font-size="${DIM_STYLE.size}" text-anchor="middle" fill="${DIM_STYLE.text}" transform="rotate(-90 ${r1(x - DIM_STYLE.textGap)} ${r1(ym)})">${html ? label : escapeHtml(label)}</text>`;
-  return s;
-}
-
-// Masszahl über einer waagrechten Masslinie
-const hText = (x, y, label) => `<text class="dim-text" x="${r1(x)}" y="${r1(y - DIM_STYLE.textGap)}" font-size="${DIM_STYLE.size}" text-anchor="middle" fill="${DIM_STYLE.text}">${escapeHtml(label)}</text>`;
-
-// Muster je Skizze (IDs mit Kennung), Farben als Attribut
-function patterns(prefix) {
-  const defs = new Map();
-  const use = (key, w, h, body, transform = '') => {
-    const id = `${prefix}-${key}`;
-    if (!defs.has(id)) defs.set(id, `<pattern id="${id}" width="${w}" height="${h}" patternUnits="userSpaceOnUse"${transform ? ` patternTransform="${transform}"` : ''}>${body}</pattern>`);
-    return `url(#${id})`;
-  };
-  const lines = (key, color, gap, width, angle, cls) => use(key, gap, gap, `<line class="${cls}" x1="-1" y1="${gap / 2}" x2="${gap + 1}" y2="${gap / 2}" stroke="${color}" stroke-width="${width}"/>`, angle ? `rotate(${angle})` : '');
-  return {
-    // Beton (bewehrt und unbewehrt) im Schnitt: weite Kreuzschraffur ±45° wie in Schweizer Plänen nach SIA 400;
-    // einfache 45°-Linien stehen für Mauerwerk, enge Kreuzschraffur für Estrich
-    concrete: () => use('beton', 10, 10, `<path class="sk-hatch-concrete" d="M-1,5H11M5,-1V11" fill="none" stroke="${HC.concreteLine}" stroke-width="0.7"/>`, 'rotate(45)'),
-    load: () => lines('druck', C.load, 5, 0.8, 0, 'sk-hatch-load'),
-    shear: () => lines('querkraft', C.shear, 5, 0.7, 0, 'sk-hatch-shear'),
-    moment: () => lines('moment', C.moment, 5, 0.7, 0, 'sk-hatch-moment'),
-    grain: () => use('holz', 40, 7, `<line class="sk-hatch-wood" x1="0" y1="3.5" x2="26" y2="3.5" stroke="${HC.woodLine}" stroke-width="0.5" stroke-opacity="0.45"/>`),
-    // Fels: kurze Striche in wechselnder Richtung; Bestand: Beton-Kreuzschraffur auf dunklerem Grund
-    rock: () => use('fels', 30, 24, `<path class="sk-hatch-rock" d="M3,6l7,-3M15,10l5,5M24,3l2,7M5,17l8,2M19,20l7,-3M11,1l-2,4" fill="none" stroke="${HC.rockLine}" stroke-width="0.8" stroke-linecap="round"/>`),
-    water: () => use('wasser', 64, 18, `<path class="sk-hatch-water" d="M4,4.5h13M38,13.5h10" fill="none" stroke="${HC.water}" stroke-width="0.8" stroke-opacity="0.55" stroke-linecap="round"/>`),
-    svg: () => (defs.size ? `<defs>${[...defs.values()].join('')}</defs>` : ''),
-  };
-}
-
-// Erdkamm: kurze Schrägstriche unter einer waagrechten Linie (Stil „Schraffur“)
-function comb(x0, x1, y) {
-  let d = '';
-  for (let x = x0 + 4; x <= x1 - 4; x += 9) d += `M${r1(x)},${r1(y + 1)} l-5.5,5.5`;
-  return `<path class="sk-comb" d="${d}" fill="none" stroke="${HC.ground}" stroke-width="0.9" stroke-opacity="0.75"/>`;
-}
-
-const svgOpen = (cls, W, H, label) => `<svg class="diagram sk ${cls}" viewBox="0 0 ${W} ${r1(H)}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="${escapeHtml(label)}" font-family="${FONT}">`;
-
-// ---------- Stützbock: Anker in der Bodenplatte, nachgezeichneter Bock ----------
-// Anker je Art (Katalog): gerade einbetoniert, Schlaufe, Betonanker mit Innengewinde, Hülse eingeklebt,
-// Einschlaganker, Felsanker. len: Einbindung längs des Stabs [m] – Setztiefe h_ef aus dem Katalog, bei
-// einbetonierten Stäben Richtmass für die Skizze.
-function anchorKind(base) {
-  if (!base) return { kind: 'cast', len: 0.4 };
-  const de = Array.isArray(base.name) ? base.name[0] : String(base.name || '');
-  if (base.kind === 'cast') {
-    if (/schlaufe/i.test(de)) return { kind: 'loop', len: 0.36 };
-    if (/Betonanker/.test(de)) return { kind: 'sleeve', len: 0.12 };
-    return { kind: 'cast', len: 0.4 };
-  }
-  if (base.kind === 'bonded') return { kind: 'bonded', len: (base.hef || 160) / 1000 };
-  if (base.kind === 'dropin') return { kind: 'dropin', len: (base.hef || 80) / 1000 };
-  if (base.kind === 'rock') return { kind: 'rock', len: (base.hef || 200) / 1000 };
-  return { kind: 'cast', len: 0.4 };
-}
-
-// Ankerstab schräg unter φ: Austritt aus der Platte bei (xE, yE), k px/m. Über der Platte bis t2 [m] längs des Stabs,
-// bei t1 Superplatte und Mutter, darunter auf Wunsch der Ankerriegel; in der Platte der Anker nach Art.
-function anchorSvg({ xE, yE, phi, k, t1, t2, base, waler }) {
-  const ph = (phi * Math.PI) / 180;
-  const ux = Math.cos(ph);
-  const uy = -Math.sin(ph); // längs des Stabs nach oben (zur Bockseite hin)
-  const nx = Math.sin(ph);
-  const ny = Math.cos(ph); // quer zum Stab
-  const pt = (t, n = 0) => [xE + ux * t * k + nx * n, yE + uy * t * k + ny * n];
-  const P = (t, n = 0) => pt(t, n).map(r1).join(',');
-  // Rechteck längs des Stabs von ta bis tb [m], halbe Breite hw [px]
-  const box = (ta, tb, hw, cls, fill, stroke, sw = 0.9) => `<path class="${cls}" d="M${P(ta, -hw)} L${P(tb, -hw)} L${P(tb, hw)} L${P(ta, hw)} Z" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
-  const a = anchorKind(base);
-  const te = -a.len; // Ende in der Platte
-  let s = '';
-  // in der Platte: Bohrloch bzw. Mörtel, dann Hülse oder Stab
-  if (a.kind === 'bonded' || a.kind === 'rock' || a.kind === 'dropin') s += box(te - 0.01, 0, 4.2, 'sk-mortar', HC.paper, HC.concreteLine, 0.7);
-  if (a.kind === 'bonded' || a.kind === 'dropin' || a.kind === 'sleeve') {
-    s += box(te, 0, 2.8, 'sk-steel', HC.steel, HC.steelLine, 0.9);
-    if (a.kind === 'sleeve') s += box(te, te + 0.02, 5.5, 'sk-steel-dark', HC.steelLine, HC.steelLine, 0.8); // Ankerteller
-  } else if (a.kind === 'rock') {
-    s += `<path class="sk-tie-rod" d="M${P(te)} L${P(0)}" stroke="${C.react}" stroke-width="2"/>`;
-    s += box(te, te + Math.min(0.08, a.len * 0.4), 3.6, 'sk-steel', HC.steel, HC.steelLine, 0.9); // Spreizhülse
-  } else {
-    s += `<path class="sk-tie-rod" d="M${P(te)} L${P(0)}" stroke="${C.react}" stroke-width="2"/>`;
-    if (a.kind === 'loop') {
-      // Schlaufe am Ende
-      const [cx, cy] = pt(te - 0.035);
-      s += `<ellipse class="sk-tie-rod" cx="${r1(cx)}" cy="${r1(cy)}" rx="${r1(0.035 * k + 1)}" ry="4" transform="rotate(${r1(-phi)} ${r1(cx)} ${r1(cy)})" fill="none" stroke="${C.react}" stroke-width="1.6"/>`;
-    } else {
-      s += box(te, te + 0.015, 3.2, 'sk-steel-dark', HC.steelLine, HC.steelLine, 0.8); // Mutter am Ende
-    }
-  }
-  // über der Platte: Stab, Ankerriegel, Superplatte, Mutter
-  s += `<path class="sk-tie-rod" d="M${P(0)} L${P(t2)}" stroke="${C.react}" stroke-width="2.2"/>`;
-  if (waler) s += box(t1 - 0.075, t1 - 0.005, 0.075 * k, 'sk-steel', HC.steel, HC.steelLine, 1);
-  s += box(t1, t1 + 0.02, Math.max(5, 0.06 * k), 'sk-steel-dark', HC.steelLine, HC.steelLine, 0.8);
-  s += box(t1 + 0.02, t1 + 0.055, 3.2, 'sk-steel-dark', HC.steelLine, HC.steelLine, 0.8);
-  return { s, depth: a.len * Math.sin(ph) * k, kind: a.kind };
-}
-
-// Bock nach der Zeichnung des Herstellers (shape im Katalog): Boxen (Pfosten, Aufstockung, Schwelle, Fuss) mit
-// Lochreihe, Stäbe (Streben, Zugstab, Spindel) mit Bolzen. PX, PZ: m → px; k px/m.
-function shapeSvg(shp, PX, PZ, k) {
-  let s = '';
-  for (const [xa, xb, za, zb] of shp.boxes) {
-    const y = PZ(zb);
-    const h = PZ(za) - y;
-    if (h < 0.8) continue;
-    const w = (xb - xa) * k;
-    s += `<rect class="sk-post" x="${r1(PX(xa))}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="${C.brace}" fill-opacity="0.9" stroke="${HC.steelLine}" stroke-width="1"/>`;
-    // Lochreihe in Pfosten und Aufstockung (hohe Boxen), wie in der Zeichnung
-    if (h > 1.0 * k && w >= 6) {
-      const cx = PX((xa + xb) / 2);
-      for (let z = za + 0.15; z < zb - 0.08; z += 0.25) {
-        if (PZ(z) < y + 3) break;
-        s += `<circle class="sk-pin" cx="${r1(cx)}" cy="${r1(PZ(z))}" r="1.3" fill="${HC.paper}" stroke="${HC.steelLine}" stroke-width="0.6"/>`;
-      }
-    }
-  }
-  for (const [x1, z1, x2, z2, w] of shp.bars) {
-    const wp = Math.max(3, w * k);
-    const d = `x1="${r1(PX(x1))}" y1="${r1(PZ(z1))}" x2="${r1(PX(x2))}" y2="${r1(PZ(z2))}"`;
-    s += `<line class="sk-brace-out" ${d} stroke="${HC.steelLine}" stroke-width="${r1(wp + 2)}" stroke-linecap="round"/>`;
-    s += `<line class="sk-brace-in" ${d} stroke="${C.brace}" stroke-width="${r1(wp)}" stroke-linecap="round"/>`;
-  }
-  for (const [x1, z1, x2, z2] of shp.bars) {
-    for (const [x, z] of [[x1, z1], [x2, z2]]) s += `<circle class="sk-pin" cx="${r1(PX(x))}" cy="${r1(PZ(z))}" r="2.3" fill="${HC.paper}" stroke="${HC.steelLine}" stroke-width="1"/>`;
-  }
-  return s;
-}
-
-// Hinterkante des Bocks in Höhe z [m] (für Höhenlinien rechts davon)
-function shapeBackAt(shp, z) {
-  let x = -Infinity;
-  for (const [xa, xb, za, zb] of shp.boxes) if (z >= za - 1e-9 && z <= zb + 1e-9) x = Math.max(x, xb);
-  for (const [x1, z1, x2, z2] of shp.bars) {
-    const lo = Math.min(z1, z2);
-    const hi = Math.max(z1, z2);
-    if (z < lo - 1e-9 || z > hi + 1e-9 || hi - lo < 1e-9) continue;
-    x = Math.max(x, x1 + ((z - z1) / (z2 - z1)) * (x2 - x1));
-  }
-  return x;
-}
-
-// Strebe mit dem höchsten Anschluss (Beschriftung S, Mass h_d)
-const topBar = (shp) => shp.bars.reduce((a, b) => (Math.max(b[1], b[3]) > Math.max(a[1], a[3]) ? b : a));
+const polyPts = (pts) => pts.map((p) => p.map(r1).join(',')).join(' ');
 
 // ---------- Schalungsdruck: Schnitt ----------
-// Drei Felder auf gleicher Höhe wie im Lehrbuch: links der Schnitt (Beton, Schalhaut, Träger, Gurte, Anker bzw.
-// Stützbock direkt an der Schalung, Bodenplatte mit Bruchlinien), in der Mitte das Druckbild am Träger mit Lagern
-// und Lagerkräften, rechts die Querkraftfläche V. Punktierte Höhenlinien verbinden Spiegel und Gurte.
 // Höhenmassstab des Schnitts: Querkraft und Moment daneben (beamFigure) nehmen denselben, damit die Lager auf
 // einer Höhe liegen
 export function sectionFrame(model, r) {
@@ -246,196 +57,197 @@ export function sectionFrame(model, r) {
   // Massstab: Schalungshöhe auf 360 px, bei niedrigen Wänden höchstens 240 px/m (sonst wüchsen Anker und Bock aus dem Bild)
   const scaleY = Math.min(Hpx / zDraw, 240);
   const top = 44 + (zDraw - r.top) * scaleY;
-  // Bodenplatte so dick, dass der schräge Anker darin Platz hat
-  const embed = br && br.anchor && br.anchor.inclined ? anchorKind(br.cap ? br.cap.base : null) : null;
-  const SLAB = Math.max(26, embed ? Math.ceil(embed.len * Math.sin((br.anchor.phi * Math.PI) / 180) * scaleY + 10) : 26);
+  // Bodenplatte so dick, dass der Anker (schräg unter φ oder senkrecht) darin Platz hat
+  const embed = br && br.anchor ? anchorKind(br.cap ? br.cap.base : null) : null;
+  const phi = br && br.anchor && br.anchor.inclined ? br.anchor.phi : 90;
+  const SLAB = Math.max(26, embed ? Math.ceil(embed.len * Math.sin((phi * Math.PI) / 180) * scaleY + 10) : 26);
   const bottom = SLAB + 44 + (geoF ? 34 : 0);
   const total = r.top * scaleY + top + bottom;
   return { br, geoF, shp, scaleY, top, embed, SLAB, total };
 }
 
+// Zwei Felder auf gleicher Höhe wie im Lehrbuch: links der Schnitt, rechts das Druckbild am Träger mit Lagern und
+// Lagerkräften. Punktierte Höhenlinien verbinden Spiegel und Gurte.
 export function pressureFigure(model, r) {
-  const P = patterns('sks');
+  const K = drawKit('sec');
+  const { S, pal, w } = K;
   const single = model.system.kind === 'single';
   const back = model.system.kind === 'back' && r.back ? r.back : null; // rückverankert in Fels oder Bestand
   const liquid = model.pressure.method === 'liquid';
   const plan = model.pressure.plan;
   const column = plan.kind === 'column';
-  const { br, geoF, shp, scaleY, top, embed, SLAB, total } = sectionFrame(model, r);
+  const { br, geoF, shp, scaleY, top, SLAB, total } = sectionFrame(model, r);
   const Y = (y) => top + (r.top - y) * scaleY;
   const surface = liquid ? r.pressure.level : r.H;
   const yS = Y(surface);
   const y0 = Y(0);
   const yT = Y(r.top);
-  let s = '';
-  let over = '';
-  const title = (x, t, anchor = 'start') => txt(x, 16, t, { anchor, size: 11.5, color: C.muted, cls: 'sk-muted', weight: '600' });
-  const rect = (xa, xb, y, h, cls, fill, stroke, sw = 0.9) => `<rect class="${cls}" x="${r1(Math.min(xa, xb))}" y="${r1(y)}" width="${r1(Math.abs(xb - xa))}" height="${r1(h)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
+  const levels = r.reactions.map((q) => Y(q.s));
+  let s = ''; // Schnitt
+  let over = ''; // Beschriftung zuoberst
 
   // ----- Feld 1: Schnitt -----
+  const beam = beamOf(model);
+  const wal = walerOf(model);
+  const tie = TIES[model.system.tie && model.system.tie.type];
+  const rodW = clamp(((tie ? tie.d : 15) / 1000) * scaleY, 1.6, 2.4);
+  const HEAD = 13; // Ankerplatte, Mutter und Stabüberstand
   const thick = column ? plan.a : plan.d;
   const wc = Math.min(90, Math.max(46, (thick || 0.25) * scaleY));
-  const xc0 = single ? 74 : 110; // linke Betonseite
-  const xc1 = xc0 + wc; // rechte Betonseite
-  const xSecL = single ? xc0 - 12 : xc0 - 45;
-  s += rect(xc0, xc1, yS, y0 - yS, liquid ? 'sk-water' : 'sk-conc', liquid ? C.water : HC.concrete, 'none', 0);
-  s += `<rect x="${r1(xc0)}" y="${r1(yS)}" width="${r1(wc)}" height="${r1(y0 - yS)}" fill="${liquid ? P.water() : P.concrete()}"/>`;
-  s += `<line class="sk-surface" x1="${r1(xc0)}" y1="${r1(yS)}" x2="${r1(xc1)}" y2="${r1(yS)}" stroke="${C.muted}" stroke-width="1"/>`;
-  const sxm = (xc0 + xc1) / 2;
-  s += `<path class="sk-surface" d="M${r1(sxm - 6)},${r1(yS - 9)} L${r1(sxm + 6)},${r1(yS - 9)} L${r1(sxm)},${r1(yS - 1)} Z" fill="none" stroke="${C.muted}" stroke-width="1.2"/>`;
-  // Schalung je Seite: Schalhaut, Träger, Gurt (2 U), Ankerplatte und Mutter; dir = +1 rechts, −1 links
-  // depth: Dicke bis zur Hinterkante der Gurte (Vorgabe 36 px; beim nachgezeichneten Bock bis zu dessen Pfosten)
-  const side = (face, dir, ties, depth = 36) => {
-    const q = depth / 36;
-    if (r.panel) {
-      // Rahmenschalung, geschnitten im Elementstoss: Schalhaut, Randprofil des Rahmens über die ganze Höhe, an den
-      // Ankerlagen Ankerplatte und Mutter direkt am Rahmen (keine Träger, keine Gurte)
-      let wood = rect(face, face + dir * 5, yT, y0 - yT, 'sk-wood', HC.wood, HC.woodLine);
-      wood += rect(face + dir * 5, face + dir * 20, yT, y0 - yT, 'sk-steel sk-panel-frame', HC.steel, HC.steelLine, 1);
-      wood += `<path class="sk-steel-line" d="M${r1(face + dir * 8)},${r1(yT)} V${r1(y0)}" stroke="${HC.steelLine}" stroke-width="0.6"/>`;
-      // Elementstoss bei aufgestockten Elementen
-      let zj = 0;
-      for (const h of r.panel.stack.parts.slice(0, -1)) {
-        zj += h;
-        wood += `<line class="sk-panel-joint" x1="${r1(face + dir * 5)}" y1="${r1(Y(zj))}" x2="${r1(face + dir * 20)}" y2="${r1(Y(zj))}" stroke="${HC.steelLine}" stroke-width="1.6"/>`;
-      }
-      const steel = !ties ? '' : r.reactions.map((q2) => {
-        const y = Y(q2.s);
-        return rect(face + dir * 20, face + dir * 23, y - 10, 20, 'sk-steel', HC.steel, HC.steelLine, 1) + rect(face + dir * 23, face + dir * 29, y - 5, 10, 'sk-steel-dark', HC.steelLine, HC.steelLine, 1);
-      }).join('');
-      return { wood, steel };
-    }
-    let wood = rect(face, face + dir * 5 * q, yT, y0 - yT, 'sk-wood', HC.wood, HC.woodLine);
-    wood += rect(face + dir * 5 * q, face + dir * 22 * q, yT, y0 - yT, 'sk-wood-face', HC.woodFace, HC.woodLine);
-    wood += `<path class="sk-wood-line" d="M${r1(face + dir * 9 * q)},${r1(yT)} V${r1(y0)} M${r1(face + dir * 18 * q)},${r1(yT)} V${r1(y0)}" stroke="${HC.woodLine}" stroke-width="0.6"/>`;
-    const steel = r.reactions.map((q2) => {
-      const y = Y(q2.s);
-      let h = rect(face + dir * 22 * q, face + dir * depth, y - 8.5, 6, 'sk-steel', HC.steel, HC.steelLine, 1);
-      h += rect(face + dir * 22 * q, face + dir * depth, y + 2.5, 6, 'sk-steel', HC.steel, HC.steelLine, 1);
-      if (ties) {
-        h += rect(face + dir * 36, face + dir * 39, y - 10, 20, 'sk-steel', HC.steel, HC.steelLine, 1);
-        h += rect(face + dir * 39, face + dir * 45, y - 5, 10, 'sk-steel-dark', HC.steelLine, HC.steelLine, 1);
-      }
-      return h;
-    }).join('');
-    return { wood, steel };
-  };
-  // Bock mit Systemmass X, aber ohne nachgezeichneten Umriss (Doka Universal): Schalung und Pfosten so tief, dass der
-  // Anker bei X aus der Platte tritt
+  // Bock mit Systemmass X: Schalung so tief, dass der Anker bei X aus der Platte tritt (Stiel direkt am Gurt)
   const geoX = !shp && geoF && geoF.X !== undefined ? geoF.X * scaleY : null;
-  const right = side(xc1, 1, !single && !column, shp ? Math.min(36, Math.max(10, (geoF.X + shp.boxes[0][0]) * scaleY)) : geoX !== null ? Math.min(36, Math.max(10, geoX - 6)) : 36);
-  const left = single || back ? null : side(xc0, -1, !column);
-  s += right.wood + (left ? left.wood : '');
+  const depthR = shp ? Math.min(DEPTH, Math.max(10, (geoF.X + shp.boxes[0][0]) * scaleY)) : geoX !== null ? Math.min(DEPTH, Math.max(10, geoX - 6)) : DEPTH;
+  const outL = single || back ? 0 : (r.panel ? PANEL_DEPTH : DEPTH) + (column ? 6 : HEAD);
+  const xc0 = single ? 74 : back ? 110 : 60 + outL; // linke Betonseite
+  const xc1 = xc0 + wc; // rechte Betonseite
+  const xSecL = single ? xc0 - 12 : back ? xc0 - 45 : xc0 - outL - 5;
+  // Schalung je Seite: Schalhaut, Träger längs geschnitten, Gurte (zwei U), Ankerplatte und Flügelmutter;
+  // Rahmenschalung: Element mit Hohlprofilen. dir = +1 rechts, −1 links
+  const side = (face, dir, ties, depth) => {
+    if (r.panel) {
+      const ps = panelSection(K, face, dir, yT, y0, PANEL_DEPTH, r.panel.stack.parts, Y, scaleY);
+      return { wood: ps.wood + ps.steel, steel: '', heads: ties ? levels.map((y) => tieHead(K, face + dir * PANEL_DEPTH, y, dir, 16)).join('') : '', body: PANEL_DEPTH, out: PANEL_DEPTH };
+    }
+    const q = depth / DEPTH;
+    const tS = clamp(4 * q, 1.2, 4.5);
+    const hB = 22 * q;
+    const bU = clamp((wal.b / 1000) * scaleY, 7, 10) * Math.max(q, 0.6);
+    const gap = clamp(0.05 * scaleY, 5, 7) * Math.max(q, 0.6);
+    const t = clamp((wal.t / 1000) * scaleY, 1.8, 2.4);
+    const xa = face + dir * (tS + hB);
+    const xb = face + dir * depth;
+    const wood = sheathingV(K, face, face + dir * tS, yT, y0) + beamLong(K, face + dir * tS, xa, yT, y0, beam || {});
+    // ein einzelnes Profil (z. B. HEB): der Anker läuft daneben vorbei
+    const one = wal.n === 1 ? clamp((wal.b / 1000) * scaleY, 8, 18) * Math.max(q, 0.6) : 0;
+    const steel = levels.map((y) => (one ? walerSingle(K, xa, xb, y, { bU: one, t, isU: wal.isU }) : walerU(K, xa, xb, y, { bU, gap, t }))).join('');
+    const heads = ties ? levels.map((y) => tieHead(K, xb, y, dir, one ? one + 4 : 2 * bU + gap - 1)).join('') : '';
+    return { wood, steel, heads, body: tS + hB, out: depth };
+  };
+  const right = side(xc1, 1, !single && !column, depthR);
+  const left = single || back ? null : side(xc0, -1, !column, DEPTH);
+  const outR = right.out + (single ? 0 : column ? 6 : HEAD);
+
+  // Frischbeton bzw. Wasser im Schnitt, Spiegel
+  s += liquid
+    ? S.area('water', { x: xc0, y: yS, w: wc, h: y0 - yS }, { cls: 'sk-water', width: 0, opacity: 0.14 })
+    : S.area('concrete', { x: xc0, y: yS, w: wc, h: y0 - yS }, { cls: 'sk-conc', width: 0 });
+  s += K.line(xc0, yS, xc1, yS, liquid ? pal.water : pal.concreteLine, w.edge, { cls: 'sk-surface' });
+  // Betonflächen an der Schalhaut: Schnittkante breit
+  if (!liquid) s += K.path(`M${r1(xc0)},${r1(yS)} V${r1(y0)} M${r1(xc1)},${r1(yS)} V${r1(y0)}`, { stroke: pal.concreteLine, width: w.cut, cls: 'sk-conc-edge', join: 'miter' });
+  s += K.levelMark((xc0 + xc1) / 2, yS, liquid ? pal.water : pal.muted);
+
   if (single) {
     // einhäuptig: Beton gegen Bestand (Erdkamm senkrecht)
-    s += `<line class="sk-ground" x1="${r1(xc0)}" y1="${r1(yT)}" x2="${r1(xc0)}" y2="${r1(y0)}" stroke="${HC.ground}" stroke-width="1.4"/>`;
-    let d = '';
-    for (let y = yT + 4; y <= y0 - 4; y += 9) d += `M${r1(xc0 - 1)},${r1(y)} l-5.5,5.5`;
-    s += `<path class="sk-comb" d="${d}" fill="none" stroke="${HC.ground}" stroke-width="0.9" stroke-opacity="0.75"/>`;
+    s += K.groundV(xc0, yT, y0);
   } else if (back) {
     // Fels oder Bestand hinter dem Beton (oben abgebrochen), Anker durch die Wand bis in den Dübel
     const rock = back.base.kind === 'rock';
     const xb0 = xc0 - 40;
     const yb = yT - 4;
     const band = `M${r1(xc0)},${r1(y0 + SLAB)} V${r1(yb)} H${r1(xb0 + 22)} L${r1(xb0 + 17)},${r1(yb - 4)} L${r1(xb0 + 9)},${r1(yb + 4)} L${r1(xb0 + 4)},${r1(yb)} H${r1(xb0)} V${r1(y0 + SLAB)} Z`;
-    s += `<path class="${rock ? 'sk-rock' : 'sk-old'}" d="${band}" fill="${rock ? HC.rock : HC.old}"/>`;
-    s += `<path d="${band}" fill="${rock ? P.rock() : P.concrete()}" stroke="${rock ? HC.rockLine : HC.concreteLine}" stroke-width="0.9"/>`;
-    s += `<line class="sk-ground" x1="${r1(xc0)}" y1="${r1(yb)}" x2="${r1(xc0)}" y2="${r1(y0 + SLAB)}" stroke="${rock ? HC.rockLine : HC.concreteLine}" stroke-width="1.6"/>`;
-    for (const q of r.reactions) {
-      const y = Y(q.s);
-      s += `<line class="sk-tie-rod" x1="${r1(xc0 - 27)}" y1="${r1(y)}" x2="${r1(xc1 + (r.panel ? 26 : 42))}" y2="${r1(y)}" stroke="${C.react}" stroke-width="2"/>`;
+    s += S.area(rock ? 'rock' : 'concreteOld', { d: band }, { cls: rock ? 'sk-rock' : 'sk-old', width: w.thin + 0.3 });
+    s += K.line(xc0, yb, xc0, y0 + SLAB, rock ? pal.rockLine : pal.concreteLine, w.cut, { cls: 'sk-contact' });
+    for (const y of levels) {
       // Dübel: Spreizhülse (Fels), Hülse im Mörtel (eingeklebt) oder Hülse (eingeschlagen, einbetoniert)
-      if (back.base.kind === 'bonded') s += rect(xc0 - 33, xc0, y - 5.5, 11, 'sk-mortar', HC.paper, HC.concreteLine, 0.7);
-      s += rect(xc0 - 30, xc0 - 1, y - 3.5, 7, 'sk-steel', HC.steel, HC.steelLine, 1);
-      if (rock) s += `<path class="sk-steel-dark" d="M${r1(xc0 - 30)},${r1(y - 3.5)} l-4,-2 v11 l4,-2" fill="${HC.steelLine}" stroke="none"/>`;
+      if (back.base.kind === 'bonded') s += K.rect(xc0 - 33, y - 5.5, 33, 11, { fill: pal.paper, stroke: pal.concreteLine, width: w.thin + 0.1, cls: 'sk-mortar' });
+      s += tieSleeve(K, xc0, xc1, y);
+      s += K.line(xc0 - 27, y, xc1 + outR - 1, y, pal.react, rodW, { cls: 'sk-tie-rod' });
+      s += K.rect(xc0 - 30, y - 3.5, 29, 7, { fill: S.base('steel'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel' });
+      if (rock) s += K.path(`M${r1(xc0 - 30)},${r1(y - 3.5)} l-4,-2 v11 l4,-2 Z`, { fill: pal.steelLine, stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-dark' });
     }
     const bl = rock ? L('Fels', 'Rock') : L('Bestand', 'Existing');
     // Name senkrecht im Band, zwischen den zwei untersten Gurten
-    const ys = r.reactions.map((q) => Y(q.s));
-    const ly = ys.length > 1 ? (ys[0] + ys[1]) / 2 : (yb + y0) / 2;
-    const lx = xb0 + 24;
-    const lw = textWidth(bl, 10.5) + 6;
-    over += `<rect class="sk-paper" x="${r1(lx - 11)}" y="${r1(ly - lw / 2)}" width="14" height="${r1(lw)}" rx="2" fill="${HC.paper}" fill-opacity="0.92"/>`;
-    over += `<text class="sk-muted" x="${r1(lx)}" y="${r1(ly)}" font-size="10.5" font-weight="600" text-anchor="middle" fill="${C.muted}" transform="rotate(-90 ${r1(lx)} ${r1(ly)})">${escapeHtml(bl)}</text>`;
-    const nt = L(`Rückverankert: ${back.base.kind === 'rock' ? 'Felsanker' : back.base.kind === 'bonded' ? 'Hülse eingeklebt' : back.base.kind === 'dropin' ? 'Einschlaganker' : 'Betonanker einbetoniert'}, ${f(back.F, back.F % 1 ? 1 : 0)} kN je Anker`, `Anchored back: ${back.base.kind === 'rock' ? 'rock anchor' : back.base.kind === 'bonded' ? 'bonded sleeve' : back.base.kind === 'dropin' ? 'drop-in anchor' : 'cast-in anchor'}, ${f(back.F, back.F % 1 ? 1 : 0)} kN per tie`);
-    over += txt(xb0, 32, nt, { size: 10.5, color: C.muted, cls: 'sk-muted' });
+    over += K.vLabel(xb0 + 24, levels.length > 1 ? (levels[0] + levels[1]) / 2 : (yb + y0) / 2, bl);
+    const kindDe = back.base.kind === 'rock' ? 'Felsanker' : back.base.kind === 'bonded' ? 'Hülse eingeklebt' : back.base.kind === 'dropin' ? 'Einschlaganker' : 'Betonanker einbetoniert';
+    const kindEn = back.base.kind === 'rock' ? 'rock anchor' : back.base.kind === 'bonded' ? 'bonded sleeve' : back.base.kind === 'dropin' ? 'drop-in anchor' : 'cast-in anchor';
+    const fB = f(back.F, back.F % 1 ? 1 : 0);
+    over += K.txt(xb0, 32, L(`Rückverankert: ${kindDe}, ${fB} kN je Anker`, `Anchored back: ${kindEn}, ${fB} kN per tie`), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
+  } else if (column) {
+    // Stütze: Anker aussen an den Ecken (hinter dem Schnitt, verdeckt)
+    for (const y of levels) s += K.line(xc0 - outL, y, xc1 + outR, y, pal.react, 1.4, { dash: K.lw.hidden, cls: 'sk-tie-hidden' });
   } else {
-    // Ankerstäbe durch die Wand; bei der Stütze aussen an den Ecken (verdeckt, gestrichelt)
-    const tieOut = r.panel ? 26 : 42;
-    for (const q of r.reactions) s += `<line class="${column ? 'sk-tie-hidden' : 'sk-tie-rod'}" x1="${r1(xc0 - tieOut)}" y1="${r1(Y(q.s))}" x2="${r1(xc1 + tieOut)}" y2="${r1(Y(q.s))}" stroke="${C.react}" stroke-width="${column ? 1.4 : 2}"${column ? ' stroke-dasharray="5 3"' : ''}/>`;
+    // Ankerstäbe im Hüllrohr durch die Wand
+    for (const y of levels) s += tieSleeve(K, xc0, xc1, y) + K.line(xc0 - outL + 1, y, xc1 + outR - 1, y, pal.react, rodW, { cls: 'sk-tie-rod' });
   }
-  s += right.steel + (left ? left.steel : '');
+  s += right.wood + (left ? left.wood : '');
+  // Ankerstab hinter dem geschnittenen Träger: verdeckt
+  if (!single && !column) {
+    for (const y of levels) for (const [face, dir, sd] of [[xc1, 1, right], ...(left ? [[xc0, -1, left]] : [])]) {
+      s += K.line(face, y, face + dir * sd.body, y, pal.react, 1.1, { dash: '3 2.2', cls: 'sk-tie-hid' });
+    }
+  }
+  s += right.steel + (left ? left.steel : '') + right.heads + (left ? left.heads : '');
 
-  // Stützbock direkt hinter den Gurten: Pfosten, Strebe, Schwelle; Kräfte je m Wand
-  let xSecR = xc1 + 64;
-  let strutX = () => xc1 + 47;
+  // Stützbock direkt hinter den Gurten: Stiel, Strebe, Fussträger; Kräfte je m Wand
+  let xSecR = xc1 + outR + 20;
+  let strutX = () => xc1 + outR + 4;
   let hdDim = null; // Mass h_d: Höhenlinien lassen dort eine Lücke
   if (br) {
     const an = br.anchor;
     const base = br.cap ? br.cap.base : null;
+    const phi = an && an.inclined ? an.phi : 90;
     const frName = br.frame ? nm(br.frame.name) : L('Stützbock', 'Brace frame');
-    over += txt(xc1 + 48, 32, L(`${frName}: Kräfte je m Wand in kN`, `${frName}: forces per m of wall in kN`), { size: 10.5, color: C.muted, cls: 'sk-muted' });
-    let xRear; // Abstützung hinten (Kraft D)
-    let xBack; // hinterste Kante des Bocks
+    over += K.txt(xc1 + 48, 32, L(`${frName}: Kräfte je m Wand in kN`, `${frName}: forces per m of wall in kN`), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
+    // Bock nach der Zeichnung des Herstellers (massstäblich, Austritt des Ankers in X ab der Betonfläche) oder als
+    // Dreiecksrahmen: Stiel direkt hinter den Gurten, Strebe in h_d, Fussträger bis b, Fussspindel hinten
+    const xPost = xc1 + depthR; // Hinterkante der Gurte
+    let fr;
     let xE; // Austritt des Ankers aus der Platte
-    let sMid; // Ort der Beschriftung S
-    let hdTop; // Höhe des Strebenanschlusses im Bild
+    let PX;
     if (shp) {
-      // Bock nach der Zeichnung des Herstellers, massstäblich: Austritt des Ankers in X ab der Betonfläche
+      fr = shp;
       xE = xc1 + geoF.X * scaleY;
-      const PX = (x) => xE + x * scaleY;
-      const PZ = (z) => Y(z);
-      s += `<g class="sk-brace-h sk-brace-shape">${shapeSvg(shp, PX, PZ, scaleY)}</g>`;
-      const xMaxM = Math.max(...shp.boxes.map((b) => b[1]), ...shp.bars.flatMap((b) => [b[0], b[2]]));
-      xBack = PX(xMaxM);
-      xRear = PX(shp.rear);
-      strutX = (y) => {
-        const x = shapeBackAt(shp, y);
-        return (Number.isFinite(x) ? PX(x) : xc1 + 40) + 7;
-      };
-      const tb = topBar(shp);
-      sMid = [(PX(tb[0]) + PX(tb[2])) / 2, (PZ(tb[1]) + PZ(tb[3])) / 2];
-      hdTop = PZ(shp.hd);
+      PX = (x) => xE + x * scaleY;
     } else {
-      // eigene Geometrie: Pfosten, Strebe in h_d, Schwelle bis b; Anker am Fuss des Pfostens
-      const xp = xc1 + (geoX !== null ? Math.min(40, Math.max(14, geoX - 2)) : 40);
-      const bx = Math.min(240, Math.max(70, br.b * scaleY));
-      const yd = Y(br.hd);
-      strutX = (y) => (y < br.hd ? xp + bx * (1 - y / br.hd) : xp + 3) + 7;
-      const bar = (x1, y1, x2, y2, w) => `<line class="sk-brace-out" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${HC.steelLine}" stroke-width="${w + 2}" stroke-linecap="square"/><line class="sk-brace-in" x1="${r1(x1)}" y1="${r1(y1)}" x2="${r1(x2)}" y2="${r1(y2)}" stroke="${C.brace}" stroke-width="${w}" stroke-linecap="square"/>`;
-      s += `<g class="sk-brace-h">${bar(xp, yT, xp, y0 - 2, 5)}${bar(xp, yd, xp + bx, y0 - 2, 4)}${bar(xp, y0 - 2, xp + bx, y0 - 2, 3)}</g>`;
-      xE = geoX !== null ? xc1 + geoX : xp;
-      xRear = xp + bx;
-      xBack = xp + bx;
-      sMid = [xp + bx * 0.55, yd + (y0 - yd) * 0.55];
-      hdTop = yd;
+      const fz = clamp(0.12 * scaleY, 7, 13) / (0.12 * scaleY); // Profile nicht dicker als 13 px
+      const bM = Math.min(240, Math.max(70, br.b * scaleY)) / scaleY;
+      fr = genericFrame(r.top, br.hd, bM, fz, phi);
+      PX = (x) => xPost + x * scaleY;
+      xE = geoX !== null ? xc1 + geoX : PX(fr.boxes[0][1] / 2);
     }
+    const PZ = (z) => Y(z);
+    // Anschluss an die Gurte: Riegelanschluss zwischen Gurt und Stiel, Bolzen im Stiel
+    const xFront = PX(Math.min(...fr.boxes.map((b) => b[0])));
+    const zPost = Math.max(...fr.boxes.map((b) => b[3]));
+    const pw = (fr.boxes[0][1] - fr.boxes[0][0]) * scaleY;
+    let conn = '';
+    for (const q of r.reactions) {
+      if (q.s > zPost + 1e-9) continue;
+      const y = Y(q.s);
+      if (xFront - xPost > 1.5) conn += K.rect(xPost, y - 3, xFront - xPost, 6, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view' });
+      conn += K.circle(xFront + Math.min(4, pw / 2), y, 1.7, { fill: pal.steelLine, stroke: 'none', cls: 'sk-bolt' });
+    }
+    s += `<g class="sk-brace-h${shp ? ' sk-brace-shape' : ''}">${braceShape(K, fr, PX, PZ, scaleY)}${conn}</g>`;
+    const xBack = PX(Math.max(...fr.boxes.map((b) => b[1]), ...fr.bars.flatMap((b) => [b[0], b[2]])));
+    const xRear = PX(fr.rear);
+    strutX = (y) => {
+      const x = shapeBackAt(fr, y);
+      return (Number.isFinite(x) ? PX(x) : xPost) + 7;
+    };
+    const tb = topBar(fr);
+    const sMid = [(PX(tb[0]) + PX(tb[2])) / 2, (PZ(tb[1]) + PZ(tb[3])) / 2];
+    const hdTop = PZ(fr.hd);
+    // Ankerstab mit Ankerplatte und Mutter, beim Bock aus dem Katalog durch den Ankerriegel am Fuss; in der Platte
+    // der gewählte Anker (gerade, Schlaufe, Hülse eingeklebt, Einschlaganker, Felsanker)
+    const ax = slabAnchor(K, { xE, yE: y0, phi, k: scaleY, t1: fr.plate, t2: fr.rod, base, waler: !!shp });
+    s += `<g class="sk-anchor-set">${ax.s}</g>`;
     if (an && an.inclined) {
-      // Ankerstab mit Superplatte und Mutter, beim Bock aus dem Katalog durch den Ankerriegel am Fuss; in der Platte
-      // der gewählte Anker (gerade, Schlaufe, Hülse eingeklebt, Einschlaganker, Felsanker)
-      const ax = anchorSvg({ xE, yE: y0, phi: an.phi, k: scaleY, t1: shp ? shp.plate : 0.03, t2: shp ? shp.rod : 0.11, base, waler: !!shp });
-      s += `<g class="sk-anchor-set">${ax.s}</g>`;
       // Kraft auf den Fuss: parallel zum Stab, seitlich versetzt, in die Platte hinein
       const ph = (an.phi * Math.PI) / 180;
       const sx = xE + Math.sin(ph) * 10;
       const sy = y0 + Math.cos(ph) * 10;
-      s += arrow(sx, sy, sx - Math.cos(ph) * 26, sy + Math.sin(ph) * 26, C.react, { width: 2, head: 7, cls: 'sk-react' });
-      const fl = `F_A = ${f(an.FA)}`;
-      const ly = y0 + SLAB + 20;
-      over += plate(xE + 8, ly, fl, 11) + txt(xE + 8, ly, fl, { color: C.react, cls: 'sk-react-text', size: 11 });
+      s += K.arrow(sx, sy, sx - Math.cos(ph) * 26, sy + Math.sin(ph) * 26, pal.react, { width: 2, head: 7, cls: 'sk-react' });
+      over += K.label(xE + 8, y0 + SLAB + 20, `F_A = ${f(an.FA)}`, { color: pal.react, cls: 'sk-react-text', size: 11 });
     } else {
-      s += arrow(xE, y0 + 2, xE, y0 + SLAB + 8, C.react, { width: 2, head: 7, cls: 'sk-react' });
-      const zl = `Z = ${f(br.Z)}`;
-      over += plate(xE + 6, y0 + SLAB + 20, zl, 11) + txt(xE + 6, y0 + SLAB + 20, zl, { color: C.react, cls: 'sk-react-text', size: 11 });
+      s += K.arrow(xE + 8, y0 + 3, xE + 8, y0 + SLAB + 8, pal.react, { width: 2, head: 7, cls: 'sk-react' });
+      over += K.label(xE + 6, y0 + SLAB + 20, `Z = ${f(br.Z)}`, { color: pal.react, cls: 'sk-react-text', size: 11 });
     }
-    s += arrow(xRear, y0 + SLAB + 10, xRear, y0 + 1, C.up, { width: 2, head: 7, cls: 'sk-up' });
-    const dl = `D = ${f(br.D)}`;
+    s += K.arrow(xRear, y0 + SLAB + 10, xRear, y0 + 1, pal.up, { width: 2, head: 7, cls: 'sk-up' });
     const dx = Math.max(xRear + 6, xE + 8 + textWidth(`F_A = ${f(an && an.inclined ? an.FA : br.Z)}`, 11) + 14);
-    over += plate(dx, y0 + SLAB + 20, dl, 11) + txt(dx, y0 + SLAB + 20, dl, { color: C.up, cls: 'sk-up-text', size: 11 });
-    const sl = `S = ${f(br.S)}`;
-    over += plate(sMid[0] + 8, sMid[1], sl, 11) + txt(sMid[0] + 8, sMid[1], sl, { color: C.brace, cls: 'sk-brace-text', size: 11 });
+    over += K.label(dx, y0 + SLAB + 20, `D = ${f(br.D)}`, { color: pal.up, cls: 'sk-up-text', size: 11 });
+    over += K.label(sMid[0] + 10, sMid[1], `S = ${f(br.S)}`, { color: pal.brace, cls: 'sk-brace-text', size: 11 });
     const xh = xBack + 22;
-    s += vDim(xh, hdTop, y0, `h<tspan dy="3" font-size="9">d</tspan><tspan dy="-3"> = ${f(br.hd)}</tspan>`, shp ? xBack - 30 : xE + 4, { html: true });
+    s += K.vDim(xh, hdTop, y0, `h_d = ${f(br.hd)}`, xBack - 30);
     hdDim = { x: xh, y: br.hd };
     if (geoF) {
       // Systemmasse des Herstellers ab der Betonfläche: X (Ankeraustritt), a (Abstützung hinten)
@@ -443,40 +255,30 @@ export function pressureFigure(model, r) {
       const yd2 = y0 + SLAB + 62;
       const ext = (x, y2) => extLine(x, y0 + SLAB + 3, x, y2 + DIM_STYLE.extOver);
       const xR = geoF.a ? xc1 + geoF.a * scaleY : xRear;
-      if (geoF.a) {
-        s += ext(xc1, yd2) + ext(xR, yd2);
-        s += dimLine(xc1 - DIM_STYLE.lineOver, yd2, xR + DIM_STYLE.lineOver, yd2) + dimSlash(xc1, yd2) + dimSlash(xR, yd2);
-        s += hText((xc1 + xR) / 2, yd2, `a = ${f(geoF.a)}`);
-      }
+      if (geoF.a) s += ext(xc1, yd2) + ext(xR, yd2) + K.hDim(xc1, xR, yd2, `a = ${f(geoF.a)}`);
       if (geoF.X !== undefined) {
         const xX = xc1 + geoF.X * scaleY;
         if (!geoF.a) s += ext(xc1, yd1);
         s += ext(xX, yd1);
         s += dimLine(xc1 - DIM_STYLE.lineOver, yd1, xX + DIM_STYLE.lineOver, yd1) + dimSlash(xc1, yd1) + dimSlash(xX, yd1);
-        s += `<text class="dim-text" x="${r1(xX + 10)}" y="${r1(yd1 + 3.5)}" font-size="${DIM_STYLE.size}" fill="${DIM_STYLE.text}">X = ${f(geoF.X)}</text>`;
+        s += K.dimText(xX + 10, yd1 + 3.5, `X = ${f(geoF.X)}`, { anchor: 'start' });
       }
     }
     xSecR = Math.max(xBack, xRear) + 44 + (shp ? 8 : 0);
   }
   // H links am Schnitt
-  s += vDim(26, yS, y0, liquid ? `h<tspan dy="3" font-size="9">F</tspan><tspan dy="-3"> = ${f(surface)} m</tspan>` : `H = ${f(r.H)} m`, xSecL, { html: true });
-  if (r.top > surface + 1e-6) s += vDim(26, yT, yS, `${f(r.top - surface)} m`, xSecL);
-  // Bodenplatte unter dem Schnitt, an beiden Enden abgebrochen (Bruchlinie), darunter Erdkamm – zuunterst gezeichnet
+  s += K.vDim(26, yS, y0, liquid ? `h_F = ${f(surface)} m` : `H = ${f(r.H)} m`, xSecL);
+  if (r.top > surface + 1e-6) s += K.vDim(26, yT, yS, `${f(r.top - surface)} m`, xSecL);
+  // Bodenplatte unter dem Schnitt (Bestand: engere Kreuzschraffur), an den Enden abgebrochen, darunter Erdkamm –
+  // zuunterst gezeichnet; die Oberkante ist die Arbeitsfuge
   const gx0 = back ? xc0 : xSecL - 16;
   const gx1 = xSecR - 8;
-  const s0 = s;
-  s = '';
-  s += `<rect class="sk-conc" x="${r1(gx0)}" y="${r1(y0)}" width="${r1(gx1 - gx0)}" height="${SLAB}" fill="${HC.concrete}"/>`;
-  s += `<rect x="${r1(gx0)}" y="${r1(y0)}" width="${r1(gx1 - gx0)}" height="${SLAB}" fill="${P.concrete()}"/>`;
-  s += `<path class="sk-slab" d="M${r1(gx0)},${r1(y0)} H${r1(gx1)} M${r1(gx0)},${r1(y0 + SLAB)} H${r1(gx1)}" stroke="${HC.concreteLine}" stroke-width="1"/>`;
-  const brk = (x) => {
-    const ym = y0 + SLAB / 2;
-    return `<path class="sk-break" d="M${r1(x)},${r1(y0 - 5)} V${r1(ym - 6)} L${r1(x + 4)},${r1(ym - 3)} L${r1(x - 4)},${r1(ym + 3)} L${r1(x)},${r1(ym + 6)} V${r1(y0 + SLAB + 5)}" fill="none" stroke="${C.muted}" stroke-width="1"/>`;
-  };
-  s += (back ? '' : brk(gx0)) + brk(gx1);
-  s += comb(gx0 + 4, gx1 - 4, y0 + SLAB);
-  s += s0;
-  over += title(xSecL, L('Schnitt', 'Section'));
+  let slab = S.area('concreteOld', { x: gx0, y: y0, w: gx1 - gx0, h: SLAB }, { cls: 'sk-slab', width: 0 });
+  slab += K.path(`M${r1(gx0)},${r1(y0)} H${r1(gx1)} M${r1(gx0)},${r1(y0 + SLAB)} H${r1(gx1)}`, { stroke: pal.concreteLine, width: w.cut, cls: 'sk-slab-line', join: 'miter' });
+  slab += (back ? '' : K.brk(gx0, y0 - 5, y0 + SLAB + 5)) + K.brk(gx1, y0 - 5, y0 + SLAB + 5);
+  slab += S.comb(gx0 + 4, gx1 - 4, y0 + SLAB);
+  s = slab + s;
+  over += K.title(xSecL, L('Schnitt', 'Section'));
 
   // ----- Feld 2: Druckbild am Träger, Lager und Lagerkräfte -----
   const XB = xSecR + 214;
@@ -485,53 +287,41 @@ export function pressureFigure(model, r) {
   const X = (p) => XB - p * scaleX;
   // Höhenlinien vom Schnitt zum Druckbild (Spiegel und Gurte)
   for (const y of [surface, ...r.reactions.map((q) => q.s)]) {
-    const xa = Math.max(xc1 + 47, strutX(y));
+    const xa = Math.max(xc1 + outR + 4, strutX(y));
     const xe = X(pressureAt(r.profile, y)) - 4;
     const segs = hdDim && y <= hdDim.y + 1e-9 && xa < hdDim.x - 14 ? [[xa, hdDim.x - 14], [hdDim.x + 4, xe]] : [[xa, xe]];
-    for (const [x1, x2] of segs) if (x2 > x1 + 6) s += `<line class="sk-level" x1="${r1(x1)}" y1="${r1(Y(y))}" x2="${r1(x2)}" y2="${r1(Y(y))}" stroke="${C.muted}" stroke-width="0.8" stroke-dasharray="2 3"/>`;
+    for (const [x1, x2] of segs) if (x2 > x1 + 6) s += K.line(x1, Y(y), x2, Y(y), pal.muted, w.thin + 0.2, { dash: '2 3', cls: 'sk-level' });
   }
-  const pts = r.profile.map((p) => `${r1(X(p.p))},${r1(Y(p.y))}`);
-  const poly = `${r1(XB)},${r1(Y(r.profile[0].y))} ${pts.join(' ')} ${r1(XB)},${r1(Y(r.profile[r.profile.length - 1].y))}`;
-  s += `<polygon class="sk-paper" points="${poly}" fill="${HC.paper}"/>`;
-  s += `<polygon class="sk-load-tint" points="${poly}" fill="${C.load}" fill-opacity="0.07"/>`;
-  s += `<polygon class="sk-load-hatch" points="${poly}" fill="${P.load()}" stroke="${C.load}" stroke-width="1.5"/>`;
+  const pts = [[XB, Y(r.profile[0].y)], ...r.profile.map((p) => [X(p.p), Y(p.y)]), [XB, Y(r.profile[r.profile.length - 1].y)]];
+  s += `<polygon class="sk-paper" points="${polyPts(pts)}" fill="${pal.paper}"/>`;
+  s += S.force(liquid ? 'water' : 'load', { points: pts }, { cls: 'sk-load-hatch' });
   const knee = r.profile.find((p, i) => i > 0 && p.p === sigmaMax && r.profile[i + 1] && r.profile[i + 1].p < p.p) || r.profile[0];
   const lowKnee = knee.y < 0.12 * r.top;
-  const sxT = X(sigmaMax) + 6;
-  const syT = lowKnee ? y0 - 8 : Y(knee.y) + 17;
-  over += plate(sxT, syT, `σmax = ${f(sigmaMax)} kN/m²`, 12);
-  over += `<text class="sk-load-text" x="${r1(sxT)}" y="${r1(syT)}" font-size="12" fill="${C.load}" font-weight="600">σ<tspan dy="3" font-size="9">max</tspan><tspan dy="-3"> = ${f(sigmaMax)} kN/m²</tspan></text>`;
-  if (knee.y > 1e-6 && model.pressure.method !== 'hydro') {
-    s += vDim(XB - 196, yS, Y(knee.y), `h<tspan dy="3" font-size="9">s</tspan><tspan dy="-3"> = ${f(surface - knee.y)} m</tspan>`, X(sigmaMax), { html: true });
-  }
+  over += K.label(X(sigmaMax) + 6, lowKnee ? y0 - 8 : Y(knee.y) + 17, `σ_max = ${f(sigmaMax)} kN/m²`, { color: liquid ? pal.water : pal.load, cls: 'sk-load-text', weight: '600' });
+  if (knee.y > 1e-6 && model.pressure.method !== 'hydro') s += K.vDim(XB - 196, yS, Y(knee.y), `h_s = ${f(surface - knee.y)} m`, X(sigmaMax));
   // Träger mit Lagern (Gurte) und Lagerkräften
-  s += `<line class="sk-beam" x1="${XB}" y1="${r1(yT)}" x2="${XB}" y2="${r1(y0)}" stroke="${C.beam}" stroke-width="3" stroke-linecap="square"/>`;
-  r.reactions.forEach((g) => {
-    const y = Y(g.s);
-    s += `<g class="sk-support"><path d="M${XB + 2},${r1(y)} L${XB + 14},${r1(y - 7)} L${XB + 14},${r1(y + 7)} Z" fill="${HC.paper}" stroke="${C.beam}" stroke-width="1.4"/><line x1="${XB + 17}" y1="${r1(y - 9)}" x2="${XB + 17}" y2="${r1(y + 9)}" stroke="${C.beam}" stroke-width="1.4"/></g>`;
-  });
+  s += K.line(XB, yT, XB, y0, pal.ink, 3, { cls: 'sk-beam', cap: 'square' });
+  for (const y of levels) s += `<g class="sk-support"><path d="M${XB + 2},${r1(y)} L${XB + 14},${r1(y - 7)} L${XB + 14},${r1(y + 7)} Z" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}" stroke-linejoin="round"/><line x1="${XB + 17}" y1="${r1(y - 9)}" x2="${XB + 17}" y2="${r1(y + 9)}" stroke="${pal.ink}" stroke-width="${r1(w.edge + 0.2)}"/></g>`;
   const xr = XB + 22;
   r.reactions.forEach((g) => {
     const y = Y(g.s);
-    s += arrow(xr + 56, y, xr, y, C.react, { width: 2, head: 8, cls: 'sk-react' });
-    const label = `${g.name} = ${f(g.R)}`;
-    over += plate(xr + 62, y + 4, label, 12) + txt(xr + 62, y + 4, label, { color: C.react, cls: 'sk-react-text', weight: '600' });
+    s += K.arrow(xr + 56, y, xr, y, pal.react, { width: 2, head: 8, cls: 'sk-react' });
+    over += K.label(xr + 62, y + 4, `${g.name} = ${f(g.R)}`, { color: pal.react, cls: 'sk-react-text', weight: '600' });
   });
-  over += txt(xr + 62, yT - 6, L('Lager, kN/m', 'Supports, kN/m'), { size: 10.5, color: C.muted, cls: 'sk-muted' });
+  over += K.txt(xr + 62, yT - 6, L('Lager, kN/m', 'Supports, kN/m'), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
   // Lage der Gurte als Masskette
   const xd2 = XB + 176;
   const ys = [0, ...r.reactions.map((g) => g.s), r.top];
   for (let i = 0; i < ys.length - 1; i++) {
     if (ys[i + 1] - ys[i] < 1e-6) continue;
-    s += vDim(xd2, Y(ys[i + 1]), Y(ys[i]), f(ys[i + 1] - ys[i]), null);
+    s += K.vDim(xd2, Y(ys[i + 1]), Y(ys[i]), f(ys[i + 1] - ys[i]), null);
   }
   for (const y of ys) s += extLine(XB + 22, Y(y), xd2 + DIM_STYLE.extOver, Y(y));
-  over += title(XB - 180, L('Druck und Lager', 'Pressure and supports'));
+  over += K.title(XB - 180, L('Druck und Lager', 'Pressure and supports'));
 
   const W = xd2 + 24;
-
-  const label = L('Schnitt mit Schalung, Druckbild mit Lagerkräften je m Wandlänge', 'Section with formwork, pressure diagram with reactions per m of wall');
-  return `${svgOpen('sk-section sk-hatched', W, total, label)}${P.svg()}${s}${over}</svg>`;
+  const aria = L('Schnitt mit Schalung, Druckbild mit Lagerkräften je m Wandlänge', 'Section with formwork, pressure diagram with reactions per m of wall');
+  return K.open('sk-section sk-hatched', W, total, aria) + K.close(s + over);
 }
 
 // ---------- Träger je m: Querkraft, Moment, Biegelinie ----------
@@ -542,7 +332,8 @@ export function pressureFigure(model, r) {
 export function beamFigure(model, r) {
   const sm = (r && r.beam && r.beam.samples) || [];
   if (!sm.length) return '';
-  const P = patterns('skb');
+  const K = drawKit('bm');
+  const { S, pal, w } = K;
   const bs = r.members && r.members.beam && r.members.beam.ok ? r.members.beam : null;
   const nodes = bs && bs.solution ? bs.solution.nodes : null;
   // gleicher Höhenmassstab wie der Schnitt: neben ihm liegen die Lager auf einer Höhe
@@ -557,50 +348,46 @@ export function beamFigure(model, r) {
   let s = '';
   let over = '';
   const keys = [0, ...r.reactions.map((g) => g.s), r.top];
-  // Namen der Lager und gestrichelte Linien über alle Felder (die Masskette steht im Schnitt daneben)
   const panels = [
-    { key: 'V', title: L('Querkraft V, kN/m', 'Shear V, kN/m'), pts: sm.map((q) => ({ s: q.s, v: q.V })), color: C.shear, fill: P.shear(), cls: 'sk-shear' },
-    { key: 'M', title: L('Moment M, kNm/m', 'Moment M, kNm/m'), pts: sm.map((q) => ({ s: q.s, v: q.M })), color: C.moment, fill: P.moment(), cls: 'sk-moment' },
+    { key: 'V', kind: 'shear', title: L('Querkraft V, kN/m', 'Shear V, kN/m'), pts: sm.map((q) => ({ s: q.s, v: q.V })), color: pal.shear, cls: 'sk-shear' },
+    { key: 'M', kind: 'moment', title: L('Moment M, kNm/m', 'Moment M, kNm/m'), pts: sm.map((q) => ({ s: q.s, v: q.M })), color: pal.moment, cls: 'sk-moment' },
   ];
-  if (nodes) panels.push({ key: 'w', title: L('Biegelinie Träger w, mm', 'Deflection of a beam w, mm'), sub: `a_T = ${f(bs.a)} m, EI = ${f(bs.EI, 0)} kNm²`, pts: nodes.map((q) => ({ s: q.s, v: q.w * 1000 })), color: C.defl, fill: 'none', cls: 'sk-defl' });
+  if (nodes) panels.push({ key: 'w', title: L('Biegelinie Träger w, mm', 'Deflection of a beam w, mm'), sub: `a_T = ${f(bs.a)} m, EI = ${f(bs.EI, 0)} kNm²`, pts: nodes.map((q) => ({ s: q.s, v: q.w * 1000 })), color: pal.defl, cls: 'sk-defl' });
   const X0 = xd + 64;
   const placed = []; // belegte Schilder [x, y, b, h]
   const W = X0 + panels.length * PITCH - GAP + 52;
+  // Namen der Lager und punktierte Linien über alle Felder (die Masskette steht im Schnitt daneben)
   for (const g of r.reactions) {
     const y = Y(g.s);
-    s += `<line class="sk-level" x1="${r1(xd + 8)}" y1="${r1(y)}" x2="${r1(W - 8)}" y2="${r1(y)}" stroke="${C.muted}" stroke-width="0.8" stroke-dasharray="2 3"/>`;
-    over += plate(xd + 10, y - 4, g.name, 11) + txt(xd + 10, y - 4, g.name, { size: 11, color: C.react, cls: 'sk-react-text', weight: '600' });
+    s += K.line(xd + 8, y, W - 8, y, pal.muted, w.thin + 0.2, { dash: '2 3', cls: 'sk-level' });
+    over += K.label(xd + 10, y - 4, g.name, { size: 11, color: pal.react, cls: 'sk-react-text', weight: '600' });
     placed.push([xd + 7, y - 14.5, textWidth(g.name, 11) + 6, 14.3]);
   }
   // Zahlen: die grössten zuerst; eine Zahl, die eine schon gesetzte überdecken würde, entfällt
-  const label = (x, y, v, color, cls) => {
+  const number = (x, y, v, color, cls) => {
     const t = f(v);
     const xx = x + (v >= 0 ? 4 : -4);
     const anchor = v >= 0 ? 'start' : 'end';
-    const w = textWidth(t, 10) + 6;
-    const box = [anchor === 'end' ? xx - w + 3 : xx - 3, y - 9.5, w, 13];
-    if (placed.some((b) => box[0] < b[0] + b[2] && b[0] < box[0] + box[2] && box[1] < b[1] + b[3] && b[1] < box[1] + box[3])) return '';
-    placed.push(box);
-    return plate(xx, y, t, 10, anchor) + txt(xx, y, t, { anchor, size: 10, color, cls: `${cls}-text` });
+    const tw = textWidth(t, 10) + 6;
+    const bx = [anchor === 'end' ? xx - tw + 3 : xx - 3, y - 9.5, tw, 13];
+    if (placed.some((b) => bx[0] < b[0] + b[2] && b[0] < bx[0] + bx[2] && bx[1] < b[1] + b[3] && b[1] < bx[1] + bx[3])) return '';
+    placed.push(bx);
+    return K.label(xx, y, t, { anchor, size: 10, color, cls: `${cls}-text`, ital: false });
   };
   panels.forEach((pn, i) => {
     const xc = X0 + HALF + i * PITCH;
     const vmax = Math.max(...pn.pts.map((q) => Math.abs(q.v)), 1e-9);
     const sc = HALF / vmax;
     const Xv = (v) => xc + v * sc;
-    const line = pn.pts.map((q) => `${r1(Xv(q.v))},${r1(Y(q.s))}`).join(' ');
-    if (pn.key === 'w') {
-      s += `<polygon class="sk-paper" points="${r1(xc)},${r1(Y(pn.pts[0].s))} ${line} ${r1(xc)},${r1(Y(pn.pts[pn.pts.length - 1].s))}" fill="${HC.paper}"/>`;
-      s += `<polyline class="sk-defl-line" points="${line}" fill="none" stroke="${pn.color}" stroke-width="1.8" stroke-linejoin="round"/>`;
-    } else {
-      const poly = `${r1(xc)},${r1(Y(pn.pts[0].s))} ${line} ${r1(xc)},${r1(Y(pn.pts[pn.pts.length - 1].s))}`;
-      s += `<polygon class="sk-paper" points="${poly}" fill="${HC.paper}"/>`;
-      s += `<polygon class="${pn.cls}-hatch" points="${poly}" fill="${pn.fill}" stroke="${pn.color}" stroke-width="1.4"/>`;
-    }
-    s += `<line class="sk-beam" x1="${r1(xc)}" y1="${r1(yT)}" x2="${r1(xc)}" y2="${r1(y0)}" stroke="${C.beam}" stroke-width="1.6"/>`;
-    for (const g of r.reactions) s += `<circle class="sk-node" cx="${r1(xc)}" cy="${r1(Y(g.s))}" r="2.4" fill="${C.beam}"/>`;
-    over += txt(xc, 16, pn.title, { anchor: 'middle', size: 11.5, color: C.muted, cls: 'sk-muted', weight: '600' });
-    if (pn.sub) over += txt(xc, 31, pn.sub, { anchor: 'middle', size: 10, color: C.muted, cls: 'sk-muted' });
+    const linePts = pn.pts.map((q) => [Xv(q.v), Y(q.s)]);
+    const poly = [[xc, Y(pn.pts[0].s)], ...linePts, [xc, Y(pn.pts[pn.pts.length - 1].s)]];
+    s += `<polygon class="sk-paper" points="${polyPts(poly)}" fill="${pal.paper}"/>`;
+    if (pn.key === 'w') s += `<polyline class="sk-defl-line" points="${polyPts(linePts)}" fill="none" stroke="${pn.color}" stroke-width="${r1(w.edge + 0.7)}" stroke-linejoin="round"/>`;
+    else s += S.force(pn.kind, { points: poly }, { cls: `${pn.cls}-hatch` });
+    s += K.line(xc, yT, xc, y0, pal.ink, w.cut, { cls: 'sk-beam' });
+    for (const g of r.reactions) s += `<circle class="sk-node" cx="${r1(xc)}" cy="${r1(Y(g.s))}" r="2.6" fill="${pal.ink}"/>`;
+    over += K.txt(xc, 16, pn.title, { anchor: 'middle', size: 11.5, color: pal.muted, cls: 'sk-muted', weight: '600', ital: false });
+    if (pn.sub) over += K.txt(xc, 31, pn.sub, { anchor: 'middle', size: 10, color: pal.muted, cls: 'sk-muted' });
     const small = (v) => Math.abs(v) < 0.03 * vmax;
     const cand = [];
     if (pn.key === 'V') {
@@ -633,63 +420,28 @@ export function beamFigure(model, r) {
       for (const q of found) cand.push({ q, dy: 4 });
     }
     cand.sort((a, b) => Math.abs(b.q.v) - Math.abs(a.q.v));
-    for (const { q, dy } of cand) over += label(Xv(q.v), Y(q.s) + dy, q.v, pn.color, pn.cls);
+    for (const { q, dy } of cand) over += number(Xv(q.v), Y(q.s) + dy, q.v, pn.color, pn.cls);
   });
   const aria = nodes ? L('Querkraft und Moment je m Wand, Biegelinie eines senkrechten Trägers', 'Shear and moment per m of wall, deflection of one vertical beam') : L('Querkraft und Moment je m Wand', 'Shear and moment per m of wall');
-  return `${svgOpen('sk-beamfig sk-hatched', W, total, aria)}${P.svg()}${s}${over}</svg>`;
+  return K.open('sk-beamfig sk-hatched', W, total, aria) + K.close(s + over);
 }
 
-// ---------- Schalungsdruck: Ansicht von aussen ----------
-
-// Masskette auf einer waagrechten Linie bei y: Punkte xs (m), Felder mit Beschriftung; gleiche innere Felder als
-// „n × s = Summe“ zusammengefasst. X: Abbildung m → px (null = im Bruch), from: Hilfslinien ab dieser Höhe
-function hChain(y, points, X, from, { group = true } = {}) {
-  let s = '';
-  const vis = points.filter((x) => X(x) !== null);
-  if (vis.length < 2) return s;
-  const xa = X(vis[0]);
-  const xb = X(vis[vis.length - 1]);
-  s += dimLine(xa - DIM_STYLE.lineOver, y, xb + DIM_STYLE.lineOver, y);
-  // Hilfslinien nur, wenn die Stellen nicht zu dicht stehen (sonst nur an den Enden)
-  const dense = vis.some((x, i) => i > 0 && X(x) - X(vis[i - 1]) < 14 && X(x) - X(vis[i - 1]) > 0);
-  vis.forEach((x, i) => {
-    s += dimSlash(X(x), y);
-    if (from !== null && (!dense || i === 0 || i === vis.length - 1)) s += extLine(X(x), from + DIM_STYLE.gap, X(x), y + DIM_STYLE.extOver);
-  });
-  // Felder
-  const fields = [];
-  for (let i = 0; i < points.length - 1; i++) fields.push({ a: points[i], b: points[i + 1], d: points[i + 1] - points[i] });
-  const n = fields.length;
-  const mid = (a, b) => {
-    const pa = X(a);
-    const pb = X(b);
-    if (pa !== null && pb !== null) return (pa + pb) / 2;
-    return pa !== null ? pa + 30 : pb !== null ? pb - 30 : null;
-  };
-  if (group && n >= 4 && fields.slice(1, -1).every((g) => Math.abs(g.d - fields[1].d) < 1e-6)) {
-    const k = n - 2;
-    const inner = fields[1].d;
-    for (const g of [fields[0], fields[n - 1]]) {
-      const m = mid(g.a, g.b);
-      if (m !== null) s += hText(m, y, f(g.d));
-    }
-    const m = mid(fields[1].a, fields[n - 2].b);
-    if (m !== null) s += hText(m, y, k > 1 ? `${k} × ${f(inner)} = ${f(k * inner)}` : f(inner));
-  } else {
-    for (const g of fields) {
-      const m = mid(g.a, g.b);
-      if (m !== null && (X(g.a) === null || X(g.b) === null || Math.abs(X(g.b) - X(g.a)) > 22)) s += hText(m, y, f(g.d));
-    }
-  }
-  return s;
+// Ankerstelle von aussen: Ankerplatte, Flügelmutter, Stabende (Ansicht und Grundriss der Stütze)
+function tieMark(K, cx, cy, ps) {
+  const { S, pal, w } = K;
+  return `<g class="sk-tie">${K.rect(cx - ps / 2, cy - ps / 2, ps, ps, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, rx: 1 })}`
+    + `<circle cx="${r1(cx)}" cy="${r1(cy)}" r="3.6" fill="${pal.paper}" stroke="${pal.react}" stroke-width="1.7"/>`
+    + `<path d="M${r1(cx - 6.6)},${r1(cy)} H${r1(cx - 3.6)} M${r1(cx + 3.6)},${r1(cy)} H${r1(cx + 6.6)}" fill="none" stroke="${pal.react}" stroke-width="2.2" stroke-linecap="round"/>`
+    + `<path d="M${r1(cx)},${r1(cy)} h0.01" fill="none" stroke="${pal.react}" stroke-width="2.8" stroke-linecap="round"/></g>`;
 }
 
 // ---------- Stütze: Grundriss auf Höhe eines Gurts ----------
-// Wie Bild 2 der Musterlösung Aufgabe 4.1: Beton a × b, ringsum Schalhaut und senkrechte Träger (geschnitten), aussen
-// die Gurte (Säulenriegel) als Rahmen, die vier Anker an den Ecken, wo sich die Gurte kreuzen. Spannweite des Gurts
+// Beton a × b im Schnitt, ringsum Schalhaut und senkrechte Träger (geschnitten, als I), aussen die Gurte
+// (Säulenriegel) als Rahmen in Ansicht, die vier Anker an den Ecken, wo sich die Gurte kreuzen. Spannweite des Gurts
 // ℓ = Seite + 2·c mit c = COLUMN_TIE_CLEAR. Tiefen von Schalhaut und Träger schematisch, damit die Gurtachse bei c liegt.
 export function columnPlanFigure(model, r) {
-  const P = patterns('skp');
+  const K = drawKit('pln');
+  const { S, pal, w } = K;
   const { a, b } = model.pressure.plan;
   const c = COLUMN_TIE_CLEAR;
   const W = 640;
@@ -706,130 +458,79 @@ export function columnPlanFigure(model, r) {
   const hG = 0.05; // halbe Gurtbreite im Grundriss
   let s = '';
   let lab = '';
-  const rect = (xa, ya, xb, yb, cls, fill, stroke, sw = 0.9) => `<rect class="${cls}" x="${r1(Math.min(X(xa), X(xb)))}" y="${r1(Math.min(Y(ya), Y(yb)))}" width="${r1(Math.abs(X(xb) - X(xa)))}" height="${r1(Math.abs(Y(yb) - Y(ya)))}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`;
-  // Beton
-  s += rect(0, 0, a, b, 'sk-conc', HC.concrete, HC.concreteLine, 1.2);
-  s += `<rect x="${r1(X(0))}" y="${r1(Y(0))}" width="${r1(a * sc)}" height="${r1(b * sc)}" fill="${P.concrete()}"/>`;
+  // Beton im Schnitt
+  s += S.area('concrete', { x: X(0), y: Y(0), w: a * sc, h: b * sc }, { cls: 'sk-conc' });
   // Schalhaut und Träger je Seite; Träger nach spreadPoints über die Seite verteilt
   const aT = model.members && model.members.beam.spacing > 0 ? model.members.beam.spacing : 0.4;
-  const woodFill = HC.wood;
-  const woodLine = HC.woodLine;
-  const bw = 0.08; // Trägerbreite
+  const beam = beamOf(model) || { h: 200, bf: 80, tf: 40, tw: 25 };
+  const kB = (dB * sc) / beam.h; // px/mm so, dass der Träger die schematische Tiefe füllt
   const faces = [
-    { len: a, at: (t, d) => [t, -d], horiz: true }, // oben
-    { len: a, at: (t, d) => [t, b + d], horiz: true }, // unten
-    { len: b, at: (t, d) => [-d, t], horiz: false }, // links
-    { len: b, at: (t, d) => [a + d, t], horiz: false }, // rechts
+    { len: a, o: (t) => ({ x: X(t), y: Y(-tS), ux: 1, uy: 0, vx: 0, vy: -1 }), sh: [X(0), Y(-tS), a * sc, tS * sc], horiz: true }, // oben
+    { len: a, o: (t) => ({ x: X(t), y: Y(b + tS), ux: 1, uy: 0, vx: 0, vy: 1 }), sh: [X(0), Y(b), a * sc, tS * sc], horiz: true }, // unten
+    { len: b, o: (t) => ({ x: X(-tS), y: Y(t), ux: 0, uy: 1, vx: -1, vy: 0 }), sh: [X(-tS), Y(0), tS * sc, b * sc], horiz: false }, // links
+    { len: b, o: (t) => ({ x: X(a + tS), y: Y(t), ux: 0, uy: 1, vx: 1, vy: 0 }), sh: [X(a), Y(0), tS * sc, b * sc], horiz: false }, // rechts
   ];
   for (const fc of faces) {
-    const [p1, p2] = [fc.at(-0.0, 0), fc.at(fc.len, tS)];
-    s += rect(p1[0], p1[1], p2[0], p2[1], 'sk-wood', woodFill, woodLine, 0.8);
-    for (const t of spreadPoints(fc.len, aT).xs) {
-      const q1 = fc.horiz ? fc.at(t - bw / 2, tS) : fc.at(t - bw / 2, tS);
-      const q2 = fc.horiz ? fc.at(t + bw / 2, tS + dB) : fc.at(t + bw / 2, tS + dB);
-      s += rect(q1[0], q1[1], q2[0], q2[1], 'sk-wood-face', HC.woodFace, woodLine, 0.8);
-    }
+    const [sx, sy, sw, sh] = fc.sh;
+    s += K.patRect(sx, sy, sw, sh, pal.plywood, fc.horiz ? K.pats.plyH() : S.hatch('plywood'), 'sk-wood') + K.rect(sx, sy, sw, sh, { fill: 'none', stroke: pal.woodLine, width: w.edge });
+    for (const t of spreadPoints(fc.len, aT).xs) s += beamCross(K, fc.o(t), kB, { ...beam, bf: Math.min(beam.bf, (0.09 * sc) / kB) }, { fine: kB * beam.bf >= 14 });
   }
-  // Gurte (Säulenriegel, 2 U) als Rahmen; Achse im Abstand c von der Betonkante, etwas über die Anker hinaus
-  const over = 0.07;
-  const steelFill = HC.steel;
-  const steelLine = HC.steelLine;
-  const wal = (xa, ya, xb, yb) => rect(xa, ya, xb, yb, 'sk-steel', steelFill, steelLine, 0.9);
-  s += wal(-c - over, -c - hG, a + c + over, -c + hG);
-  s += wal(-c - over, b + c - hG, a + c + over, b + c + hG);
-  s += wal(-c - hG, -c - over, -c + hG, b + c + over);
-  s += wal(a + c - hG, -c - over, a + c + hG, b + c + over);
-  // Anker an den Ecken: Kreis mit Kreuz (Stab von oben gesehen), Platte und Mutter angedeutet
-  for (const [tx, ty] of [[-c, -c], [a + c, -c], [-c, b + c], [a + c, b + c]]) {
-    const cx = X(tx);
-    const cy = Y(ty);
-    s += `<rect class="sk-steel-dark" x="${r1(cx - 7)}" y="${r1(cy - 7)}" width="14" height="14" fill="${HC.steelLine}" fill-opacity="0.25" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
-    s += `<g class="sk-tie"><circle cx="${r1(cx)}" cy="${r1(cy)}" r="4.6" fill="${HC.paper}" stroke="${C.react}" stroke-width="1.8"/><path d="M${r1(cx - 2.6)},${r1(cy - 2.6)} L${r1(cx + 2.6)},${r1(cy + 2.6)} M${r1(cx - 2.6)},${r1(cy + 2.6)} L${r1(cx + 2.6)},${r1(cy - 2.6)}" stroke="${C.react}" stroke-width="1.2"/></g>`;
+  // Gurte (Säulenriegel, 2 U) als Rahmen in Ansicht; Achse im Abstand c von der Betonkante, etwas über die Anker
+  // hinaus. Das Paar links/rechts liegt unter dem Paar oben/unten: seine Kanten sind an den Kreuzungen verdeckt
+  const ov = 0.07;
+  const wal = (xa, ya, xb, yb, horiz) => {
+    const [px, py, pw, ph] = [X(xa), Y(ya), (xb - xa) * sc, (yb - ya) * sc];
+    let g = K.rect(px, py, pw, ph, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-view' });
+    // Spalt zwischen den beiden U
+    const gp = Math.max(1.2, 0.012 * sc);
+    g += horiz ? K.path(`M${r1(px)},${r1(py + ph / 2 - gp)} H${r1(px + pw)} M${r1(px)},${r1(py + ph / 2 + gp)} H${r1(px + pw)}`, { stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-line' })
+      : K.path(`M${r1(px + pw / 2 - gp)},${r1(py)} V${r1(py + ph)} M${r1(px + pw / 2 + gp)},${r1(py)} V${r1(py + ph)}`, { stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-line' });
+    return g;
+  };
+  s += wal(-c - hG, -c - ov, -c + hG, b + c + ov, false) + wal(a + c - hG, -c - ov, a + c + hG, b + c + ov, false);
+  s += wal(-c - ov, -c - hG, a + c + ov, -c + hG, true) + wal(-c - ov, b + c - hG, a + c + ov, b + c + hG, true);
+  for (const xg of [-c, a + c]) for (const yg of [-c, b + c]) {
+    s += K.hidden(X(xg - hG), Y(yg - hG), X(xg - hG), Y(yg + hG), pal.steelLine) + K.hidden(X(xg + hG), Y(yg - hG), X(xg + hG), Y(yg + hG), pal.steelLine);
   }
+  // Achsen: Stütze und Gurte
+  s += K.axis(X(a / 2), Y(-c - ov) - 12, X(a / 2), Y(b + c + ov) + 12) + K.axis(X(-c - ov) - 12, Y(b / 2), X(a + c + ov) + 12, Y(b / 2));
+  for (const yg of [-c, b + c]) s += K.axis(X(-c - ov) - 12, Y(yg), X(a + c + ov) + 12, Y(yg));
+  for (const xg of [-c, a + c]) s += K.axis(X(xg), Y(-c - ov) - 12, X(xg), Y(b + c + ov) + 12);
+  // Anker an den Ecken: Ankerplatte mit Flügelmutter
+  for (const [tx, ty] of [[-c, -c], [a + c, -c], [-c, b + c], [a + c, b + c]]) s += tieMark(K, X(tx), Y(ty), clamp(0.12 * sc, 12, 18));
   // Beschriftung
-  const sl = `${L('Stütze', 'Column')} ${f(a)} × ${f(b)}`;
-  lab += plate(X(a / 2), Y(b / 2) + 4, sl, 12, 'middle') + txt(X(a / 2), Y(b / 2) + 4, sl, { anchor: 'middle', weight: '600', cls: 'sk-plan-label' });
-  const tl = L('Anker', 'Tie');
-  lab += txt(X(a + c) + 6, Y(-c - hG) - 6, tl, { size: 11, color: C.react, cls: 'sk-react-text' });
-  const gl = L('Gurt (2 U)', 'Waler (2 U)');
-  lab += txt(X(a / 2), Y(-c - hG) - 6, gl, { anchor: 'middle', size: 11, color: C.muted, cls: 'sk-muted' });
+  lab += K.label(X(a / 2), Y(b / 2) + 4, `${L('Stütze', 'Column')} ${f(a)} × ${f(b)}`, { anchor: 'middle', weight: '600', cls: 'sk-plan-label', ital: false });
+  lab += K.txt(X(a + c) + 14, Y(-c - hG) - 10, L('Anker', 'Tie'), { size: 11, color: pal.react, cls: 'sk-react-text' });
+  lab += K.label(X(a / 2), Y(-c - hG) - 6, L('Gurt (2 U)', 'Waler (2 U)'), { anchor: 'middle', size: 11, color: pal.muted, cls: 'sk-muted' });
   // Masse: unten c | a | c und ℓ, rechts c | b | c und ℓ
   const yA = Y(b + c) + 30;
   const yB = yA + DIM_STYLE.chainGap;
-  const xs = [-c, 0, a, a + c];
   s += dimLine(X(-c) - DIM_STYLE.lineOver, yA, X(a + c) + DIM_STYLE.lineOver, yA);
-  for (const x of xs) s += dimSlash(X(x), yA) + extLine(X(x), (x === -c || x === a + c ? Y(b + c) : Y(b)) + DIM_STYLE.gap, X(x), yA + DIM_STYLE.extOver);
-  s += hText((X(-c) + X(0)) / 2, yA, f(c)) + hText((X(0) + X(a)) / 2, yA, `a = ${f(a)}`) + hText((X(a) + X(a + c)) / 2, yA, f(c));
-  s += dimLine(X(-c) - DIM_STYLE.lineOver, yB, X(a + c) + DIM_STYLE.lineOver, yB) + dimSlash(X(-c), yB) + dimSlash(X(a + c), yB);
+  for (const x of [-c, 0, a, a + c]) s += dimSlash(X(x), yA) + extLine(X(x), (x === -c || x === a + c ? Y(b + c) : Y(b)) + DIM_STYLE.gap, X(x), yA + DIM_STYLE.extOver);
+  s += K.hText((X(-c) + X(0)) / 2, yA, f(c)) + K.hText((X(0) + X(a)) / 2, yA, `a = ${f(a)}`) + K.hText((X(a) + X(a + c)) / 2, yA, f(c));
+  s += K.hDim(X(-c), X(a + c), yB, `ℓ = ${f(a + 2 * c)}`);
   s += extLine(X(-c), yA + DIM_STYLE.extOver, X(-c), yB + DIM_STYLE.extOver) + extLine(X(a + c), yA + DIM_STYLE.extOver, X(a + c), yB + DIM_STYLE.extOver);
-  s += hText((X(-c) + X(a + c)) / 2, yB, `ℓ = ${f(a + 2 * c)}`);
   const xR = X(a + c) + 34;
-  const ysR = [-c, 0, b, b + c];
   s += dimLine(xR, Y(-c) - DIM_STYLE.lineOver, xR, Y(b + c) + DIM_STYLE.lineOver);
-  for (const y of ysR) s += dimSlash(xR, Y(y), true) + extLine((y === -c || y === b + c ? X(a + c) : X(a)) + DIM_STYLE.gap, Y(y), xR + DIM_STYLE.extOver, Y(y));
-  const vt = (y1, y2, t) => `<text class="dim-text" x="${r1(xR - DIM_STYLE.textGap)}" y="${r1((Y(y1) + Y(y2)) / 2)}" font-size="${DIM_STYLE.size}" text-anchor="middle" fill="${DIM_STYLE.text}" transform="rotate(-90 ${r1(xR - DIM_STYLE.textGap)} ${r1((Y(y1) + Y(y2)) / 2)})">${escapeHtml(t)}</text>`;
+  for (const y of [-c, 0, b, b + c]) s += dimSlash(xR, Y(y), true) + extLine((y === -c || y === b + c ? X(a + c) : X(a)) + DIM_STYLE.gap, Y(y), xR + DIM_STYLE.extOver, Y(y));
+  const vt = (y1, y2, t, x = xR) => K.dimText(x - DIM_STYLE.textGap, (Y(y1) + Y(y2)) / 2, t, { rot: -90 });
   s += vt(-c, 0, f(c)) + vt(0, b, `b = ${f(b)}`) + vt(b, b + c, f(c));
   const xR2 = xR + DIM_STYLE.chainGap;
   s += dimLine(xR2, Y(-c) - DIM_STYLE.lineOver, xR2, Y(b + c) + DIM_STYLE.lineOver) + dimSlash(xR2, Y(-c), true) + dimSlash(xR2, Y(b + c), true);
   s += extLine(xR + DIM_STYLE.extOver, Y(-c), xR2 + DIM_STYLE.extOver, Y(-c)) + extLine(xR + DIM_STYLE.extOver, Y(b + c), xR2 + DIM_STYLE.extOver, Y(b + c));
-  s += `<text class="dim-text" x="${r1(xR2 - DIM_STYLE.textGap)}" y="${r1((Y(-c) + Y(b + c)) / 2)}" font-size="${DIM_STYLE.size}" text-anchor="middle" fill="${DIM_STYLE.text}" transform="rotate(-90 ${r1(xR2 - DIM_STYLE.textGap)} ${r1((Y(-c) + Y(b + c)) / 2)})">${escapeHtml(`ℓ = ${f(b + 2 * c)}`)}</text>`;
-  const label = L('Grundriss der Stützenschalung mit Gurten und Ankern', 'Plan of the column formwork with walers and ties');
-  return `${svgOpen('sk-front sk-plan sk-hatched', W, H, label)}${P.svg()}${s}${lab}</svg>`;
+  s += vt(-c, b + c, `ℓ = ${f(b + 2 * c)}`, xR2);
+  const aria = L('Grundriss der Stützenschalung mit Gurten und Ankern', 'Plan of the column formwork with walers and ties');
+  return K.open('sk-front sk-plan sk-hatched', W, H, aria) + K.close(s + lab);
 }
 
-// Achse längs der Wand (Ansicht, Grundriss): Massstab höchstens maxSc. Reicht der Platz für minSc nicht und stehen
-// mindestens 5 Stellen in der Reihe, fällt die Mitte weg (Bruch jeweils in der Mitte zwischen zwei Stellen).
-// X(x): m → px (null im Bruch); pieces(a, b): sichtbare Teilstücke von a bis b
-function lengthAxis({ Lw, over, availW, padL, row, minSc, maxSc, allowBreak = true }) {
-  const xMin = -over;
-  const xMax = Lw + over;
-  const fit = Math.min(availW / (xMax - xMin), maxSc);
-  let sc = fit;
-  let brk = null;
-  if (allowBreak && sc < minSc && row && row.n >= 5) {
-    const gapPx = 30;
-    const visible = (availW - gapPx) / minSc;
-    const mids = row.xs.slice(0, -1).map((x, i) => (x + row.xs[i + 1]) / 2);
-    const left = mids.filter((m) => m <= visible * 0.64);
-    const xa = left.length ? left[left.length - 1] : mids[0];
-    const right = mids.filter((m) => m >= Lw - (visible - xa) && m > xa + 1e-9);
-    const xb = right.length ? right[0] : mids[mids.length - 1];
-    if (xb > xa + 1e-9) {
-      sc = Math.min((availW - gapPx) / (xa + over + (Lw - xb) + over), maxSc);
-      brk = { xa, xb, gapPx };
-    }
-  }
-  const drawnW = brk ? (brk.xa - xMin + xMax - brk.xb) * sc + brk.gapPx : (xMax - xMin) * sc;
-  const x0 = padL + Math.max(0, (availW - drawnW) / 2);
-  const X = (x) => {
-    if (!brk) return x0 + (x - xMin) * sc;
-    if (x <= brk.xa + 1e-9) return x0 + (x - xMin) * sc;
-    if (x >= brk.xb - 1e-9) return x0 + (brk.xa - xMin) * sc + brk.gapPx + (x - brk.xb) * sc;
-    return null;
-  };
-  const pieces = (a, b) => {
-    if (!brk) return [[a, b]];
-    const out = [];
-    if (a < brk.xa) out.push([a, Math.min(b, brk.xa)]);
-    if (b > brk.xb) out.push([Math.max(a, brk.xb), b]);
-    return out;
-  };
-  return { sc, brk, X, pieces, xMin, xMax };
-}
-
-// Bruch (Zickzack) quer über die Zeichnung zwischen y1 und y2
-function breakLine(ax, y1, y2) {
-  const xm = ax.X(ax.brk.xa) + ax.brk.gapPx / 2;
-  const ym = (y1 + y2) / 2;
-  const zig = `M${r1(xm - 3)},${r1(y1)} L${r1(xm - 3)},${r1(ym - 8)} L${r1(xm + 4)},${r1(ym - 3)} L${r1(xm - 4)},${r1(ym + 3)} L${r1(xm + 3)},${r1(ym + 8)} L${r1(xm + 3)},${r1(y2)}`;
-  return `<path class="sk-break" d="${zig}" fill="none" stroke="${C.muted}" stroke-width="1.2"/>`;
-}
-
+// ---------- Schalungsdruck: Ansicht von aussen ----------
+// Von aussen gesehen liegen hintereinander: Schalhaut, senkrechte Träger, Gurte (zwei U mit Spalt), Ankerplatten
+// bzw. Stützböcke. Träger hinter den Gurten verdeckt (gestrichelt), Achsen der Ankerlagen und Böcke strichpunktiert.
 export function frontFigure(model, r) {
   if (r.column) return columnPlanFigure(model, r);
-  const P = patterns('skf');
+  const K = drawKit('frt');
+  const { S, pal, w } = K;
   const single = model.system.kind === 'single';
-  const col = !!r.column;
   const Lw = r.length;
   const Ht = r.top;
   const W = 760;
@@ -840,10 +541,10 @@ export function frontFigure(model, r) {
   const elRow = !r.panel && r.tieRow && r.tieRow.element && r.tieRow.nE > 1 ? r.tieRow : null; // Riegel je Element: eigene Kette
   const padB = elRow ? 92 + DIM_STYLE.chainGap : 92;
   const availW = W - padL - padR;
-  const over = col ? COLUMN_TIE_CLEAR + 0.12 : 0.06; // Gurte stehen etwas über
+  const over = 0.06; // Gurte stehen etwas über
   // Reihe für Bruch und Kette: Anker (Wand) oder Stützböcke; lange Wände mit Bruch, Ansicht nicht flacher als 170 px
   const row = single ? r.braceRow : r.tieRow;
-  const { sc, brk, X, pieces, xMin, xMax } = lengthAxis({ Lw, over, availW, padL, row, minSc: 170 / Ht, maxSc: 300 / Ht, allowBreak: !col });
+  const { sc, brk, X, pieces, xMin, xMax } = lengthAxis({ Lw, over, availW, padL, row, minSc: 170 / Ht, maxSc: 300 / Ht });
   const Y = (y) => padT + (Ht - y) * sc;
   const total = padT + Ht * sc + padB;
   const y0 = Y(0);
@@ -851,12 +552,9 @@ export function frontFigure(model, r) {
   let s = '';
   let lab = '';
 
-  // Schalhaut bzw. Rahmenelemente (von aussen: Rahmen mit Randprofil, Stösse im Raster der Standardbreite)
+  // Schalhaut (Rückseite) bzw. Rahmenelemente (Rahmen mit Randprofil und Querprofilen, Stösse im Raster)
   const pn = r.panel;
-  for (const [a, b] of pieces(0, Lw)) {
-    s += `<rect class="sk-wood-face" x="${r1(X(a))}" y="${r1(yT)}" width="${r1(X(b) - X(a))}" height="${r1(y0 - yT)}" fill="${HC.woodFace}" stroke="${HC.woodLine}" stroke-width="1"/>`;
-    if (!pn) s += `<rect x="${r1(X(a))}" y="${r1(yT)}" width="${r1(X(b) - X(a))}" height="${r1(y0 - yT)}" fill="${P.grain()}"/>`;
-  }
+  for (const [a, b] of pieces(0, Lw)) s += S.area('timberLong', { x: X(a), y: yT, w: X(b) - X(a), h: y0 - yT }, { cls: 'sk-wood-face', width: w.edge });
   if (pn) {
     const xsStand = [0, ...r.panelRow.xs, Lw];
     // liegende Elemente: Stösse im Raster ihrer Länge (so lang wie ein stehendes hoch)
@@ -864,47 +562,84 @@ export function frontFigure(model, r) {
     const xsLying = [0, ...Array.from({ length: Math.max(0, Math.ceil(Lw / lyLen - 1e-9) - 1) }, (_, k) => (k + 1) * lyLen), Lw];
     const zs = [0];
     for (const h of pn.stack.parts) zs.push(zs[zs.length - 1] + h);
-    const fw = Math.max(3, 0.06 * sc); // Randprofil
+    const fw = clamp(0.06 * sc, 3, 6); // Randprofil
+    const rw = clamp(0.04 * sc, 2, 4); // Querprofil
     for (let j = 0; j < zs.length - 1; j++) {
-      const xs = pn.stack.lying[j] ? xsLying : xsStand;
+      const lying = pn.stack.lying[j];
+      const xs = lying ? xsLying : xsStand;
       for (let i = 0; i < xs.length - 1; i++) {
         for (const [a, b] of pieces(xs[i], xs[i + 1])) {
-          const xa = X(a) + (a === xs[i] ? fw / 2 : 0);
-          const xb = X(b) - (b === xs[i + 1] ? fw / 2 : 0);
-          const ya = Y(zs[j + 1]) + fw / 2;
-          const yb = Y(zs[j]) - fw / 2;
-          s += `<rect class="sk-panel-frame${pn.stack.lying[j] ? ' sk-panel-lying' : ''}" x="${r1(xa)}" y="${r1(ya)}" width="${r1(xb - xa)}" height="${r1(yb - ya)}" fill="none" stroke="${HC.steelLine}" stroke-width="${r1(fw)}"/>`;
+          const cutL = a !== xs[i];
+          const cutR = b !== xs[i + 1];
+          const xa = X(a);
+          const xb = X(b);
+          const ya = Y(zs[j + 1]);
+          const yb = Y(zs[j]);
+          // Rahmen (Stahl in Ansicht), innen die Schalhaut mit Querprofilen
+          s += K.rect(xa, ya, xb - xa, yb - ya, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: `sk-panel-frame${lying ? ' sk-panel-lying' : ''}` });
+          const ix = xa + (cutL ? 0 : fw);
+          const iw = xb - (cutR ? 0 : fw) - ix;
+          const ih = yb - ya - 2 * fw;
+          if (iw > 3 && ih > 3) {
+            s += S.area('timberLong', { x: ix, y: ya + fw, w: iw, h: ih }, { cls: 'sk-wood-face', width: w.thin + 0.2, stroke: pal.steelLine });
+            if (lying) {
+              const n = Math.max(1, Math.round((xs[i + 1] - xs[i]) / 0.35));
+              for (let q = 1; q < n; q++) {
+                const xr = X(xs[i] + ((xs[i + 1] - xs[i]) * q) / n);
+                if (xr !== null && xr > ix + rw && xr < ix + iw - rw) s += K.rect(xr - rw / 2, ya + fw, rw, ih, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-view' });
+              }
+            } else {
+              const n = Math.max(1, Math.round((zs[j + 1] - zs[j]) / 0.35));
+              for (let q = 1; q < n; q++) {
+                const yr = Y(zs[j] + ((zs[j + 1] - zs[j]) * q) / n);
+                s += K.rect(ix, yr - rw / 2, iw, rw, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-view' });
+              }
+            }
+          }
         }
       }
     }
   }
-  // Betonspiegel bzw. Füllhöhe
+  // Betonspiegel bzw. Füllhöhe (hinter der Schalung)
   const liquid = model.pressure.method === 'liquid';
   const surface = liquid ? r.pressure.level : r.H;
   if (Ht > surface + 1e-6) {
-    for (const [a, b] of pieces(0, Lw)) s += `<line class="sk-level" x1="${r1(X(a))}" y1="${r1(Y(surface))}" x2="${r1(X(b))}" y2="${r1(Y(surface))}" stroke="${liquid ? HC.water : C.muted}" stroke-width="1" stroke-dasharray="6 4"/>`;
+    for (const [a, b] of pieces(0, Lw)) s += K.line(X(a), Y(surface), X(b), Y(surface), liquid ? pal.water : pal.muted, w.thin + 0.4, { dash: '6 4', cls: 'sk-level' });
   }
-  // Träger
-  const bw = Math.max(3, 0.08 * sc);
-  for (const x of r.beamRow.xs) {
-    if (X(x) === null) continue;
-    s += `<rect class="sk-wood" x="${r1(X(x) - bw / 2)}" y="${r1(yT)}" width="${r1(bw)}" height="${r1(y0 - yT)}" fill="${HC.wood}" stroke="${HC.woodLine}" stroke-width="0.8"/>`;
-  }
+  // Träger in Ansicht (Gurtfläche)
+  const beam = beamOf(model);
+  const bw = Math.max(3, ((beam ? beam.bf : 80) / 1000) * sc);
+  const xsB = r.beamRow.xs.filter((x) => X(x) !== null);
+  for (const x of xsB) s += K.rect(X(x) - bw / 2, yT, bw, y0 - yT, { fill: pal.wood, stroke: pal.woodLine, width: w.thin + 0.35, cls: 'sk-wood' });
   // Gurte (Rahmenschalung: keine, nur die Namen der Ankerlagen); je Element: ein Riegel je Element, Stoss mit Fuge
-  const hg = Math.max(7, 0.14 * sc);
+  const wal = walerOf(model);
+  const bU = clamp((wal.b / 1000) * sc, 4.5, 8);
+  const gap = clamp(0.05 * sc, 2.5, 5);
   const walerParts = !pn && r.tieRow && r.tieRow.element ? r.tieRow.parts : [[xMin, xMax]];
   const jointGap = walerParts.length > 1 ? 1.5 : 0; // halbe Fuge in px
+  const pitch = xsB.length > 1 ? Math.min(...xsB.slice(1).map((x, i) => X(x) - X(xsB[i])).filter((v) => v > 0)) : 99;
   r.gurts.forEach((g, i) => {
     const y = Y(g);
     if (!pn) for (const [p0, p1] of walerParts) for (const [a, b] of pieces(p0, p1)) {
       const xa = X(a) + (a === p0 && p0 > xMin + 1e-9 ? jointGap : 0);
       const xb = X(b) - (b === p1 && p1 < xMax - 1e-9 ? jointGap : 0);
       if (xb - xa < 1) continue; // Rest am Bruch: zu kurz zum Zeichnen
-      s += `<rect class="sk-steel" x="${r1(xa)}" y="${r1(y - hg / 2)}" width="${r1(xb - xa)}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
-      s += `<rect class="sk-steel" x="${r1(xa)}" y="${r1(y + 1)}" width="${r1(xb - xa)}" height="${r1(hg / 2 - 1)}" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
+      for (const yy of [y - gap / 2 - bU, y + gap / 2]) {
+        s += `<rect class="sk-steel" x="${r1(xa)}" y="${r1(yy)}" width="${r1(xb - xa)}" height="${r1(bU)}" fill="${S.base('steelView')}" stroke="${pal.steelLine}" stroke-width="${w.edge}"/>`;
+      }
+      // Träger hinter dem Gurt: verdeckte Kanten
+      if (pitch >= 12 && bU >= 4) {
+        let d = '';
+        for (const x of xsB) {
+          if (X(x) - bw / 2 < xa || X(x) + bw / 2 > xb) continue;
+          for (const xx of [X(x) - bw / 2, X(x) + bw / 2]) d += `M${r1(xx)},${r1(y - gap / 2 - bU + 0.8)} V${r1(y - gap / 2 - 0.8)} M${r1(xx)},${r1(y + gap / 2 + 0.8)} V${r1(y + gap / 2 + bU - 0.8)}`;
+        }
+        if (d) s += K.path(d, { stroke: pal.woodLine, width: w.thin, dash: '2 1.6', cls: 'sk-hidden' });
+      }
     }
-    const name = r.reactions[i] ? r.reactions[i].name : '';
-    lab += txt(X(xMax) + 8, y + 4, name, { weight: '700', size: 12 });
+    // Achse der Ankerlage
+    for (const [a, b] of pieces(xMin, xMax)) s += K.axis(X(a) - (a === xMin ? 10 : 0), y, X(b) + (b === xMax ? 6 : 0), y);
+    lab += K.txt(X(xMax) + 10, y + 4, r.reactions[i] ? r.reactions[i].name : '', { weight: '700', size: 12 });
   });
   // Stützböcke vor den Gurten: von aussen gesehen Schalhaut, Träger, Gurt (Longarine), aussen daran der Bock
   if (single && r.braceRow) {
@@ -916,99 +651,97 @@ export function frontFigure(model, r) {
     const nA = br && br.count ? br.count : 1;
     const gapA = frameGap(br && br.frame, br && br.cap && br.cap.base ? br.cap.base.d : null) || 0.3;
     const offs = Array.from({ length: nA }, (_, i) => (i - (nA - 1) / 2) * gapA);
+    const pw = clamp(0.1 * sc, 6, 9);
     for (const x of r.braceRow.xs) {
       if (X(x) === null) continue;
-      s += `<rect class="sk-post" x="${r1(X(x) - 4)}" y="${r1(Y(zTop))}" width="8" height="${r1(y0 - Y(zTop))}" fill="${C.brace}" stroke="${HC.steelLine}" stroke-width="1"/>`;
-      s += `<rect class="sk-post" x="${r1(X(x) - 11)}" y="${r1(y0 - 5)}" width="22" height="5" fill="${C.brace}" stroke="${HC.steelLine}" stroke-width="1"/>`;
+      const cx = X(x);
+      s += K.axis(cx, Y(zTop) - 9, cx, y0 + 9);
+      s += `<rect class="sk-post" x="${r1(cx - pw / 2)}" y="${r1(Y(zTop))}" width="${r1(pw)}" height="${r1(y0 - Y(zTop))}" fill="${K.braceFill}" stroke="${pal.brace}" stroke-width="${w.edge}"/>`;
+      s += K.path(`M${r1(cx - pw / 2 + 1.6)},${r1(Y(zTop))} V${r1(y0)} M${r1(cx + pw / 2 - 1.6)},${r1(Y(zTop))} V${r1(y0)}`, { stroke: pal.brace, width: w.thin, cls: 'sk-brace-line' });
+      // Anschluss an die Gurte (Bolzen), Ankerriegel am Fuss mit den Ankern
+      for (const g of r.gurts) if (g <= zTop + 1e-9) s += K.circle(cx, Y(g), 1.6, { fill: pal.brace, stroke: 'none', cls: 'sk-bolt-brace' });
+      const half = Math.max(pw / 2 + 4, ((nA - 1) / 2) * gapA * sc + 5);
+      s += K.rect(cx - half, y0 - 6, 2 * half, 6, { fill: K.braceFill, stroke: pal.brace, width: w.edge, cls: 'sk-brace-foot' });
       for (const o of offs) {
         const xx = X(x + o);
         if (xx === null) continue;
-        s += `<circle class="sk-anchor" cx="${r1(xx)}" cy="${r1(y0 - 2.5)}" r="2.2" fill="${C.react}"/>`;
+        s += `<circle class="sk-anchor" cx="${r1(xx)}" cy="${r1(y0 - 3)}" r="2.2" fill="${pal.react}"/>`;
       }
     }
   }
-  // Anker
+  // Anker: Ankerplatte mit Flügelmutter
   if (!single && r.tieRow) {
+    const ps = clamp(0.12 * sc, 10, 13);
+    // Achsen der Ankerstellen (stehende Elemente bzw. Trägerschalung)
+    for (const x of r.tieRow.xs) if (X(x) !== null) s += K.axis(X(x), yT - 7, X(x), y0 + 7);
     r.gurts.forEach((g, i) => {
       const lying = r.panel && r.panel.stack.levels[i] && r.panel.stack.levels[i].lying;
       for (const x of lying ? lyRow.xs : r.tieRow.xs) {
         if (X(x) === null) continue;
-        const cx = X(x);
-        const cy = Y(g);
-        s += `<g class="sk-tie"><circle cx="${r1(cx)}" cy="${r1(cy)}" r="4.6" fill="${HC.paper}" stroke="${C.react}" stroke-width="1.8"/><path d="M${r1(cx - 2.6)},${r1(cy - 2.6)} L${r1(cx + 2.6)},${r1(cy + 2.6)} M${r1(cx - 2.6)},${r1(cy + 2.6)} L${r1(cx + 2.6)},${r1(cy - 2.6)}" stroke="${C.react}" stroke-width="1.2"/></g>`;
+        s += tieMark(K, X(x), Y(g), ps);
       }
     });
   }
   // Bruch
   if (brk) {
     const xm = X(brk.xa) + brk.gapPx / 2;
-    const zig = `M${r1(xm - 3)},${r1(yT - 12)} L${r1(xm - 3)},${r1((yT + y0) / 2 - 8)} L${r1(xm + 4)},${r1((yT + y0) / 2 - 3)} L${r1(xm - 4)},${r1((yT + y0) / 2 + 3)} L${r1(xm + 3)},${r1((yT + y0) / 2 + 8)} L${r1(xm + 3)},${r1(y0 + 12)}`;
-    s += `<path class="sk-break" d="${zig}" fill="none" stroke="${C.muted}" stroke-width="1.2"/>`;
+    const ym = (yT + y0) / 2;
+    s += K.path(`M${r1(xm - 3)},${r1(yT - 12)} L${r1(xm - 3)},${r1(ym - 8)} L${r1(xm + 4)},${r1(ym - 3)} L${r1(xm - 4)},${r1(ym + 3)} L${r1(xm + 3)},${r1(ym + 8)} L${r1(xm + 3)},${r1(y0 + 12)}`, { stroke: pal.muted, width: w.thin + 0.6, cls: 'sk-break', join: 'miter' });
   }
   // Boden
-  for (const [a, b] of pieces(xMin - 0.1, xMax + 0.1)) {
-    s += `<line class="sk-ground" x1="${r1(X(a))}" y1="${r1(y0)}" x2="${r1(X(b))}" y2="${r1(y0)}" stroke="${HC.ground}" stroke-width="1.4"/>`;
-    s += comb(X(a), X(b), y0);
-  }
+  for (const [a, b] of pieces(xMin - 0.1, xMax + 0.1)) s += K.ground(X(a), X(b), y0);
 
   // Masse unten: Anker- bzw. Bockstellen, darunter die Länge
   const yA = y0 + 30;
   const yB = yA + DIM_STYLE.chainGap;
-  if (col) {
-    const c = COLUMN_TIE_CLEAR;
-    s += hChain(yA, [-c, 0, Lw, Lw + c], X, y0, { group: false });
-    s += hChain(yB, [-c, Lw + c], X, null, { group: false });
-  } else if (row) {
-    s += hChain(yA, row.panel ? row.xs : [0, ...row.xs, Lw], X, y0);
+  if (row) {
+    s += K.hChain(yA, row.panel ? row.xs : [0, ...row.xs, Lw], X, y0);
     // Riegel je Element: Stösse der Riegel als zweite Kette, die Länge darunter
     const yL = elRow ? yB + DIM_STYLE.chainGap : yB;
-    if (elRow) s += hChain(yB, [0, ...elRow.joints, Lw], X, null);
-    s += dimLine(X(0) - DIM_STYLE.lineOver, yL, X(Lw) + DIM_STYLE.lineOver, yL) + dimSlash(X(0), yL) + dimSlash(X(Lw), yL);
+    if (elRow) s += K.hChain(yB, [0, ...elRow.joints, Lw], X, null);
+    s += K.hDim(X(0), X(Lw), yL, `L = ${f(Lw)}`);
     s += extLine(X(0), yA + DIM_STYLE.extOver, X(0), yL + DIM_STYLE.extOver) + extLine(X(Lw), yA + DIM_STYLE.extOver, X(Lw), yL + DIM_STYLE.extOver);
-    s += hText((X(0) + X(Lw)) / 2, yL, `L = ${f(Lw)}`);
   }
-  // Masse oben: Träger (bei der schmalen Stütze weggelassen)
+  // Masse oben: Träger bzw. Elemente
   const yTop = yT - 22;
   const xLab = Math.max(6, X(xMin) - 96);
-  if (!col) {
-    s += hChain(yTop, [0, ...(pn ? r.panelRow.xs : r.beamRow.xs), Lw], X, yT - 2 * DIM_STYLE.gap);
-    lab += txt(xLab, yTop + 4, pn ? L('Elemente', 'Panels') : L('Träger', 'Beams'), { size: 11, color: C.muted, cls: 'sk-muted' });
-    if (lyRow) {
-      const yLy = yTop - DIM_STYLE.chainGap;
-      s += hChain(yLy, [0, ...lyRow.xs, Lw], X, null);
-      lab += txt(xLab, yLy + 4, L('Anker liegend', 'Ties lying'), { size: 11, color: C.muted, cls: 'sk-muted' });
-    }
+  s += K.hChain(yTop, [0, ...(pn ? r.panelRow.xs : r.beamRow.xs), Lw], X, yT - 2 * DIM_STYLE.gap);
+  lab += K.txt(xLab, yTop + 4, pn ? L('Elemente', 'Panels') : L('Träger', 'Beams'), { size: 11, color: pal.muted, cls: 'sk-muted' });
+  if (lyRow) {
+    const yLy = yTop - DIM_STYLE.chainGap;
+    s += K.hChain(yLy, [0, ...lyRow.xs, Lw], X, null);
+    lab += K.txt(xLab, yLy + 4, L('Anker liegend', 'Ties lying'), { size: 11, color: pal.muted, cls: 'sk-muted' });
   }
-  lab += txt(xLab, yA + 4, single ? L('Böcke', 'Frames') : L('Anker', 'Ties'), { size: 11, color: C.muted, cls: 'sk-muted' });
-  if (elRow) lab += txt(xLab, yB + 4, L('Riegel', 'Walers'), { size: 11, color: C.muted, cls: 'sk-muted' });
+  lab += K.txt(xLab, yA + 4, single ? L('Böcke', 'Frames') : L('Anker', 'Ties'), { size: 11, color: pal.muted, cls: 'sk-muted' });
+  if (elRow) lab += K.txt(xLab, yB + 4, L('Riegel', 'Walers'), { size: 11, color: pal.muted, cls: 'sk-muted' });
   // rechts: Lage der Gurte
   const xd = X(xMax) + 48;
   const ys = [0, ...r.gurts, Ht];
   for (let i = 0; i < ys.length - 1; i++) {
     if (ys[i + 1] - ys[i] < 1e-6) continue;
-    s += vDim(xd, Y(ys[i + 1]), Y(ys[i]), f(ys[i + 1] - ys[i]), null);
+    s += K.vDim(xd, Y(ys[i + 1]), Y(ys[i]), f(ys[i + 1] - ys[i]), null);
   }
   for (const y of ys) s += extLine(X(xMax) + 24, Y(y), xd + DIM_STYLE.extOver, Y(y));
   // links: Höhe
-  const xl = X(xMin) - 30;
-  s += vDim(xl, yT, y0, `${f(Ht)}`, X(xMin));
+  s += K.vDim(X(xMin) - 30, yT, y0, `${f(Ht)}`, X(xMin));
 
-  const label = pn ? L('Ansicht der Rahmenschalung mit Elementen und Ankerstellen', 'Elevation of the panel formwork with panels and tie positions') : L('Ansicht der Schalung mit Trägern, Gurten und Ankerstellen', 'Elevation of the formwork with beams, walers and tie positions');
-  return `${svgOpen('sk-front sk-hatched', W, total, label)}${P.svg()}${s}${lab}</svg>`;
+  const aria = pn ? L('Ansicht der Rahmenschalung mit Elementen und Ankerstellen', 'Elevation of the panel formwork with panels and tie positions') : L('Ansicht der Schalung mit Trägern, Gurten und Ankerstellen', 'Elevation of the formwork with beams, walers and tie positions');
+  return K.open('sk-front sk-hatched', W, total, aria) + K.close(s + lab);
 }
 
 // ---------- Einhäuptige Wand: Grundriss der Bodenplatte ----------
-// Draufsicht: Wand (Beton, geschnitten) gegen das Erdreich, davor die Schalung (Schalhaut, Träger geschnitten, Gurt),
-// senkrecht dazu die Stützböcke an ihren Stellen, je Bock die Anker in der Bodenplatte und hinten die Abstützung.
-// Quer zur Wand z ab der Betonfläche: Anker bei X (Systemmass des Herstellers), Abstützung hinten bei X + b. Der
-// schräge Anker läuft in der Platte zur Wand hin (verdeckt, gestrichelt), über der Platte zum Bock.
-// Masse: längs der Wand Rand – Bockabstände – Rand und L, quer Wanddicke, X und Abstand bis zur Abstützung.
-// Bock mit eigener Geometrie: Lage des Ankers schematisch (ohne Mass X).
+// Draufsicht: Wand (Beton, geschnitten) gegen das Erdreich, davor die Schalung (Schalhaut und Träger geschnitten,
+// Gurt in Ansicht), senkrecht dazu die Stützböcke an ihren Stellen, je Bock der Ankerriegel mit den Ankern in der
+// Bodenplatte und hinten die Abstützung. Quer zur Wand z ab der Betonfläche: Anker bei X (Systemmass des Herstellers),
+// Abstützung hinten bei X + b. Der schräge Anker läuft in der Platte zur Wand hin (verdeckt, gestrichelt), über der
+// Platte zum Bock. Masse: längs der Wand Rand – Bockabstände – Rand und L, quer Wanddicke, X und Abstand bis zur
+// Abstützung. Bock mit eigener Geometrie: Lage des Ankers schematisch (ohne Mass X).
 export function slabPlanFigure(model, r) {
   const br = r.brace;
   const row = r.braceRow;
   if (!br || !row) return '';
-  const P = patterns('skg');
+  const K = drawKit('slb');
+  const { S, pal, w } = K;
   const Lw = r.length;
   const d = model.pressure.plan.d > 0 ? model.pressure.plan.d : 0.25;
   const fr = br.frame;
@@ -1052,25 +785,29 @@ export function slabPlanFigure(model, r) {
   const ySlab = Y(zB + margin);
   let s = '';
   let lab = '';
-  const box = (xa, xb, za, zb, cls, fill, stroke, sw = 0.9) => pieces(xa, xb).map(([a, b]) => `<rect class="${cls}" x="${r1(X(a))}" y="${r1(Y(za))}" width="${r1(X(b) - X(a))}" height="${r1(Y(zb) - Y(za))}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"/>`).join('');
   // Bodenplatte (Ansicht von oben, ohne Schraffur), Wand im Schnitt, Erdreich dahinter
-  s += box(-margin, Lw + margin, 0, zB + margin, 'sk-slab-top', HC.concrete, HC.concreteLine, 0.8);
+  for (const [a, b] of pieces(-margin, Lw + margin)) s += K.rect(X(a), y0, X(b) - X(a), ySlab - y0, { fill: pal.concrete, stroke: pal.concreteLine, width: w.edge, cls: 'sk-slab-top' });
   for (const [a, b] of pieces(0, Lw)) {
-    s += `<rect class="sk-conc" x="${r1(X(a))}" y="${r1(yW)}" width="${r1(X(b) - X(a))}" height="${r1(y0 - yW)}" fill="${HC.concrete}" stroke="${HC.concreteLine}" stroke-width="1.2"/>`;
-    s += `<rect x="${r1(X(a))}" y="${r1(yW)}" width="${r1(X(b) - X(a))}" height="${r1(y0 - yW)}" fill="${P.concrete()}"/>`;
-    s += `<line class="sk-ground" x1="${r1(X(a))}" y1="${r1(yW)}" x2="${r1(X(b))}" y2="${r1(yW)}" stroke="${HC.ground}" stroke-width="1.4"/>`;
-    let dd = '';
-    for (let x = X(a) + 4; x <= X(b) - 4; x += 9) dd += `M${r1(x)},${r1(yW - 1)} l-5.5,-5.5`;
-    s += `<path class="sk-comb" d="${dd}" fill="none" stroke="${HC.ground}" stroke-width="0.9" stroke-opacity="0.75"/>`;
+    s += S.area('concrete', { x: X(a), y: yW, w: X(b) - X(a), h: y0 - yW }, { cls: 'sk-conc' });
+    s += K.ground(X(a), X(b), yW, false);
   }
-  // Schalung: Schalhaut, Träger (geschnitten), Gurt – schematisch in der Tiefe bis zF wie im Schnitt
-  const k = zF / 36;
-  s += box(0, Lw, 0, 5 * k, 'sk-wood', HC.wood, HC.woodLine, 0.8);
+  // Schalung: Schalhaut und Träger im Schnitt, Gurt in Ansicht – in der Tiefe bis zF wie im Schnitt
+  const k = zF / DEPTH;
+  const zS = 4 * k;
+  const zG = 26 * k;
+  for (const [a, b] of pieces(0, Lw)) s += K.patRect(X(a), y0, X(b) - X(a), zS * sc, pal.plywood, K.pats.plyH(), 'sk-wood') + K.rect(X(a), y0, X(b) - X(a), zS * sc, { fill: 'none', stroke: pal.woodLine, width: zS * sc < 3 ? w.thin + 0.2 : w.edge });
+  const beam = beamOf(model) || { h: 200, bf: 80, tf: 40, tw: 25 };
+  const kB = ((zG - zS) * sc) / beam.h;
   for (const x of r.beamRow.xs) {
     if (X(x) === null) continue;
-    s += box(x - 0.04, x + 0.04, 5 * k, 22 * k, 'sk-wood-face', HC.woodFace, HC.woodLine, 0.7);
+    s += beamCross(K, { x: X(x), y: Y(zS), ux: 1, uy: 0, vx: 0, vy: 1 }, kB, { ...beam, bf: Math.min(beam.bf, (0.09 * sc) / kB) }, { fine: false });
   }
-  s += box(-0.06, Lw + 0.06, 22 * k, zF, 'sk-steel', HC.steel, HC.steelLine, 0.9);
+  for (const [a, b] of pieces(-0.06, Lw + 0.06)) {
+    const yg = Y(zG);
+    const hg = Y(zF) - yg;
+    s += K.rect(X(a), yg, X(b) - X(a), hg, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-view' });
+    if (hg >= 5) s += K.line(X(a), yg + hg * 0.3, X(b), yg + hg * 0.3, pal.steelLine, w.thin, { cls: 'sk-steel-line' });
+  }
   // Böcke, Abstützung hinten, Anker
   const nA = br.count || 1;
   const gapA = frameGap(fr, br.cap && br.cap.base ? br.cap.base.d : null) || 0.3;
@@ -1079,35 +816,47 @@ export function slabPlanFigure(model, r) {
   const ph = ((an && an.inclined ? an.phi : 90) * Math.PI) / 180;
   const embed = anchorKind(br.cap ? br.cap.base : null).len * Math.cos(ph);
   const above = (shp ? shp.rod : 0.11) * Math.cos(ph);
-  const half = Math.max(0.05, 2.5 / sc);
+  const half = Math.max(0.05, 2.8 / sc);
   const foot = Math.max(7, 0.12 * sc);
+  const ps = clamp(0.1 * sc, 6, 10);
   for (const x of row.xs) {
     if (X(x) === null) continue;
-    s += `<rect class="sk-post" x="${r1(X(x - half))}" y="${r1(Y(zF))}" width="${r1(X(x + half) - X(x - half))}" height="${r1(Y(zB) - Y(zF))}" fill="${C.brace}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
-    s += `<rect class="sk-steel" x="${r1(X(x) - foot)}" y="${r1(Y(zR) - 3)}" width="${r1(2 * foot)}" height="6" fill="${HC.steel}" stroke="${HC.steelLine}" stroke-width="0.9"/>`;
+    const cx = X(x);
+    const xa = X(x - half);
+    const pw = X(x + half) - xa;
+    // Achse des Bocks, Bock von oben (zwei Profile nebeneinander), Fussplatte der Spindel hinten
+    s += K.axis(cx, Y(zF) - 4, cx, Y(zB) + 12);
+    s += `<rect class="sk-post" x="${r1(xa)}" y="${r1(Y(zF))}" width="${r1(pw)}" height="${r1(Y(zB) - Y(zF))}" fill="${K.braceFill}" stroke="${pal.brace}" stroke-width="${w.edge}"/>`;
+    if (pw >= 5) s += K.line(cx, Y(zF), cx, Y(zB), pal.brace, w.thin, { cls: 'sk-brace-line' });
+    s += K.rect(cx - foot, Y(zR) - 3.5, 2 * foot, 7, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-view' });
+    // Ankerriegel quer über die Anker des Bocks
+    if (nA > 1 && an && an.inclined) {
+      const xl = X(x + offs[0]);
+      const xr = X(x + offs[nA - 1]);
+      if (xl !== null && xr !== null) s += K.rect(xl - ps / 2 - 3, Y(zE + above) - 3.5, xr - xl + ps + 6, 7, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-view' });
+    }
     for (const o of offs) {
-      const cx = X(x + o);
-      if (cx === null) continue;
+      const ox = X(x + o);
+      if (ox === null) continue;
       if (an && an.inclined) {
-        s += `<line class="sk-tie-hidden" x1="${r1(cx)}" y1="${r1(Y(zE))}" x2="${r1(cx)}" y2="${r1(Y(zE - embed))}" stroke="${C.react}" stroke-width="1.3" stroke-dasharray="4 3"/>`;
-        s += `<line class="sk-tie-rod" x1="${r1(cx)}" y1="${r1(Y(zE))}" x2="${r1(cx)}" y2="${r1(Y(zE + above))}" stroke="${C.react}" stroke-width="2"/>`;
+        s += K.line(ox, Y(zE), ox, Y(zE - embed), pal.react, 1.3, { dash: '4 3', cls: 'sk-tie-hidden' });
+        s += K.line(ox, Y(zE), ox, Y(zE + above), pal.react, 2, { cls: 'sk-tie-rod' });
+        s += K.rect(ox - ps / 2, Y(zE + above) - ps / 2, ps, ps, { fill: S.base('steelView'), stroke: pal.steelLine, width: w.thin + 0.3, cls: 'sk-steel-view' });
       }
-      s += `<circle class="sk-anchor" cx="${r1(cx)}" cy="${r1(Y(zE))}" r="3.4" fill="${C.react}"/>`;
+      s += `<circle class="sk-anchor" cx="${r1(ox)}" cy="${r1(Y(zE))}" r="3.2" fill="${pal.react}"/>`;
     }
   }
-  if (ax.brk) s += breakLine(ax, yW - 10, ySlab + 6);
+  if (ax.brk) s += K.brk(ax.X(ax.brk.xa) + ax.brk.gapPx / 2, yW - 10, ySlab + 6);
   // Beschriftung
-  const wl = L(`Wand d = ${f(d)}`, `Wall d = ${f(d)}`);
-  lab += plate(X(0) + 8, (yW + y0) / 2 + 4, wl, 11) + txt(X(0) + 8, (yW + y0) / 2 + 4, wl, { size: 11, weight: '600', cls: 'sk-plan-label' });
+  lab += K.label(X(0) + 8, (yW + y0) / 2 + 4, L(`Wand d = ${f(d)}`, `Wall d = ${f(d)}`), { size: 11, weight: '600', cls: 'sk-plan-label', ital: false });
   const xEnd = X(Lw + margin);
-  lab += txt(xEnd - 6, ySlab - 6, L('Bodenplatte', 'Base slab'), { anchor: 'end', size: 11, color: C.muted, cls: 'sk-muted' });
+  lab += K.txt(xEnd - 6, ySlab - 6, L('Bodenplatte', 'Base slab'), { anchor: 'end', size: 11, color: pal.muted, cls: 'sk-muted' });
   // Masse längs der Wand: Rand – Böcke – Rand, darunter L
   const yA = ySlab + 28;
   const yB = yA + DIM_STYLE.chainGap;
-  s += hChain(yA, [0, ...row.xs, Lw], X, Y(zB));
-  s += dimLine(X(0) - DIM_STYLE.lineOver, yB, X(Lw) + DIM_STYLE.lineOver, yB) + dimSlash(X(0), yB) + dimSlash(X(Lw), yB);
+  s += K.hChain(yA, [0, ...row.xs, Lw], X, Y(zB));
+  s += K.hDim(X(0), X(Lw), yB, `L = ${f(Lw)}`);
   s += extLine(X(0), y0 + DIM_STYLE.gap, X(0), yB + DIM_STYLE.extOver) + extLine(X(Lw), y0 + DIM_STYLE.gap, X(Lw), yB + DIM_STYLE.extOver);
-  s += hText((X(0) + X(Lw)) / 2, yB, `L = ${f(Lw)}`);
   // Masse quer zur Wand rechts: Wanddicke, X (nur mit Systemmass), Abstand bis zur Abstützung; Zahlen waagrecht daneben
   const xd = xEnd + 26;
   const marks = [[-d, 0, `d = ${f(d)}`], ...(geo ? [[0, zE, `X = ${f(zE)}`]] : []), [zE, zR, L(`bis Abstützung ${f(zR - zE)}`, `to rear support ${f(zR - zE)}`)]];
@@ -1118,7 +867,7 @@ export function slabPlanFigure(model, r) {
   let yPrev = -Infinity;
   for (const [za, zb, t] of marks) {
     const yt = Math.max((Y(za) + Y(zb)) / 2 + 4, yPrev + 13);
-    lab += txt(xd + 8, yt, t, { size: 11.5, color: DIM_STYLE.text, cls: 'dim-text' });
+    lab += K.dimText(xd + 8, yt, t, { anchor: 'start' });
     yPrev = yt;
   }
   // Legende: Anker je Bock, Abstand, Lage
@@ -1127,26 +876,31 @@ export function slabPlanFigure(model, r) {
   const leg1 = L(`${row.n} Böcke, je ${nA} × ${name}${nA > 1 ? ` im Abstand s = ${f(gapA)} m` : ''}`, `${row.n} frames, each ${nA} × ${name}${nA > 1 ? ` at s = ${f(gapA)} m` : ''}`);
   const leg2 = `${where}${an && an.inclined ? L(`, unter ${f(an.phi, 0)}° zur Wand hin (gestrichelt: in der Platte)`, `, at ${f(an.phi, 0)}° towards the wall (dashed: inside the slab)`) : L(', senkrecht', ', vertical')}`;
   const yL = yB + 30;
-  lab += txt(padL, yL, leg1, { size: 11.5, color: C.text, cls: 'sk-text' });
-  lab += txt(padL, yL + 16, leg2, { size: 11, color: C.muted, cls: 'sk-muted' });
-  const total = yL + 26;
-  const label = L('Grundriss der Bodenplatte mit Stützböcken und Ankern', 'Plan of the base slab with brace frames and anchors');
-  return `${svgOpen('sk-front sk-plan sk-slabplan sk-hatched', W, total, label)}${P.svg()}${s}${lab}</svg>`;
+  lab += K.txt(padL, yL, leg1, { size: 11.5, ital: false });
+  lab += K.txt(padL, yL + 16, leg2, { size: 11, color: pal.muted, cls: 'sk-muted', ital: false });
+  const aria = L('Grundriss der Bodenplatte mit Stützböcken und Ankern', 'Plan of the base slab with brace frames and anchors');
+  return K.open('sk-front sk-plan sk-slabplan sk-hatched', W, yL + 26, aria) + K.close(s + lab);
 }
 
 // ---------- Auftrieb ----------
-
+// Querschnitt durch das Medium (Frischbeton im Schnitt bzw. Wasser) in der Schalung, darin die Teile: Rohre als Ring
+// mit Achsenkreuz, Aussparungen und Einbauteile als Körper mit Diagonalkreuz; Auftrieb und Eigengewicht als Pfeile.
 export function buoyancyFigure(model, r) {
-  const P = patterns('skb');
+  const K = drawKit('buo');
+  const { S, pal, w } = K;
   const b = model.buoyancy;
   const W = 640;
   const H = 300;
   let s = '';
   let over = '';
   const water = b.medium === 'water';
-  s += `<rect class="${water ? 'sk-water' : 'sk-conc'}" x="20" y="60" width="${W - 40}" height="${H - 90}" fill="${water ? C.water : HC.concrete}" stroke="${C.muted}" stroke-width="1"/>`;
-  s += `<rect x="20" y="60" width="${W - 40}" height="${H - 90}" fill="${water ? P.water() : P.concrete()}"/>`;
-  s += txt(28, 54, water ? L(`Wasser γ = ${f(b.gamma, 1)} kN/m³`, `Water γ = ${f(b.gamma, 1)} kN/m³`) : L(`Frischbeton γ = ${f(b.gamma, 1)} kN/m³`, `Fresh concrete γ = ${f(b.gamma, 1)} kN/m³`), { color: C.muted, cls: 'sk-muted' });
+  const [bx, by, bw, bh] = [20, 60, W - 40, H - 90];
+  s += water ? S.area('water', { x: bx, y: by, w: bw, h: bh }, { cls: 'sk-water', width: 0, opacity: 0.14 }) : S.area('concrete', { x: bx, y: by, w: bw, h: bh }, { cls: 'sk-conc', width: 0 });
+  // Spiegel oben, Schalhaut seitlich und unten im Schnitt
+  s += K.line(bx, by, bx + bw, by, water ? pal.water : pal.concreteLine, w.edge, { cls: 'sk-surface' }) + K.levelMark(bx + bw - 30, by, water ? pal.water : pal.muted);
+  for (const x of [bx - 5, bx + bw]) s += K.patRect(x, by - 8, 5, bh + 13, pal.plywood, S.hatch('plywood'), 'sk-wood') + K.rect(x, by - 8, 5, bh + 13, { fill: 'none', stroke: pal.woodLine, width: w.edge });
+  s += K.patRect(bx, by + bh, bw, 5, pal.plywood, K.pats.plyH(), 'sk-wood') + K.rect(bx, by + bh, bw, 5, { fill: 'none', stroke: pal.woodLine, width: w.edge });
+  over += K.txt(28, 50, water ? L(`Wasser γ = ${f(b.gamma, 1)} kN/m³`, `Water γ = ${f(b.gamma, 1)} kN/m³`) : L(`Frischbeton γ = ${f(b.gamma, 1)} kN/m³`, `Fresh concrete γ = ${f(b.gamma, 1)} kN/m³`), { color: pal.muted, cls: 'sk-muted' });
   // Teile nebeneinander (Querschnitt, höchstens 12 Symbole)
   const shapes = [];
   r.rows.forEach((row) => {
@@ -1156,47 +910,46 @@ export function buoyancyFigure(model, r) {
   const slot = (W - 80) / Math.max(n, 1);
   const maxDim = Math.max(...r.rows.map((row) => (row.item.kind === 'pipe' ? row.item.D : row.item.kind === 'rect' ? Math.max(row.item.b, row.item.h) : Math.cbrt(row.item.V))), 1e-6);
   const scale = Math.min(slot * 0.7, 110) / maxDim;
-  const cy = 60 + (H - 90) / 2;
+  const cy = by + bh / 2;
   shapes.slice(0, n).forEach((row, i) => {
     const cx = 40 + slot * (i + 0.5);
     const it = row.item;
-    if (it.kind === 'pipe') s += `<circle class="sk-part" cx="${r1(cx)}" cy="${r1(cy)}" r="${r1((it.D * scale) / 2)}" fill="#ffffff" stroke="${C.beam}" stroke-width="2"/>`;
-    else {
-      const w = it.kind === 'rect' ? it.b * scale : Math.cbrt(it.V) * scale;
+    if (it.kind === 'pipe') {
+      const rr = (it.D * scale) / 2;
+      // Rohr: Wand im Schnitt, innen leer; Achsenkreuz
+      s += `<circle class="sk-part" cx="${r1(cx)}" cy="${r1(cy)}" r="${r1(rr)}" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${w.cut}"/>`;
+      if (rr > 9) s += K.circle(cx, cy, rr - Math.max(2.2, rr * 0.1), { fill: 'none', stroke: pal.ink, width: w.thin + 0.2, cls: 'sk-part-line' });
+      s += K.axis(cx - rr - 6, cy, cx + rr + 6, cy) + K.axis(cx, cy - rr - 6, cx, cy + rr + 6);
+    } else {
+      const wd = it.kind === 'rect' ? it.b * scale : Math.cbrt(it.V) * scale;
       const h = it.kind === 'rect' ? it.h * scale : Math.cbrt(it.V) * scale;
-      s += `<rect class="sk-part" x="${r1(cx - w / 2)}" y="${r1(cy - h / 2)}" width="${r1(w)}" height="${r1(h)}" fill="#ffffff" stroke="${C.beam}" stroke-width="2"/>`;
+      // Aussparung bzw. Einbauteil: Körper mit Diagonalkreuz
+      s += `<rect class="sk-part" x="${r1(cx - wd / 2)}" y="${r1(cy - h / 2)}" width="${r1(wd)}" height="${r1(h)}" fill="${pal.paper}" stroke="${pal.ink}" stroke-width="${w.cut}"/>`;
+      s += K.path(`M${r1(cx - wd / 2)},${r1(cy - h / 2)} L${r1(cx + wd / 2)},${r1(cy + h / 2)} M${r1(cx + wd / 2)},${r1(cy - h / 2)} L${r1(cx - wd / 2)},${r1(cy + h / 2)}`, { stroke: pal.ink, width: w.thin, cls: 'sk-part-line' });
     }
   });
   // Kräfte
   const xa = W / 2;
-  s += arrow(xa - 60, 250, xa - 60, 80, C.up, { width: 2.4, head: 9, cls: 'sk-up' });
-  const faText = `F_A = ${f(r.FA, 3)} kN`;
-  over += plate(xa - 66, 96, faText, 12, 'end');
-  over += txt(xa - 66, 96, faText, { anchor: 'end', color: C.up, cls: 'sk-up-text', weight: '600' });
-  s += arrow(xa + 60, 80, xa + 60, 250, C.react, { width: 2.4, head: 9, cls: 'sk-react' });
-  const gText = `G = ${f(r.G, 3)} kN`;
-  over += plate(xa + 66, 246, gText, 12);
-  over += txt(xa + 66, 246, gText, { color: C.react, cls: 'sk-react-text', weight: '600' });
-  over += txt(W / 2, 22, r.floats ? L(`F_res = ${f(r.res, 3)} kN nach oben – halten`, `F_res = ${f(r.res, 3)} kN upwards – hold down`) : L(`F_res = ${f(r.res, 3)} kN – Eigengewicht hält`, `F_res = ${f(r.res, 3)} kN – self-weight holds`), { anchor: 'middle', size: 14, weight: '700', color: r.floats ? C.react : C.up, cls: r.floats ? 'sk-react-text' : 'sk-up-text' });
-  const label = L('Auftrieb und Eigengewicht', 'Uplift and self-weight');
-  return `${svgOpen('sk-buoy sk-hatched', W, H, label)}${P.svg()}${s}${over}</svg>`;
+  s += K.arrow(xa - 60, 250, xa - 60, 80, pal.up, { width: 2.4, head: 9, cls: 'sk-up' });
+  over += K.label(xa - 66, 96, `F_A = ${f(r.FA, 3)} kN`, { anchor: 'end', color: pal.up, cls: 'sk-up-text', weight: '600' });
+  s += K.arrow(xa + 60, 80, xa + 60, 250, pal.react, { width: 2.4, head: 9, cls: 'sk-react' });
+  over += K.label(xa + 66, 246, `G = ${f(r.G, 3)} kN`, { color: pal.react, cls: 'sk-react-text', weight: '600' });
+  over += K.txt(W / 2, 22, r.floats ? L(`F_res = ${f(r.res, 3)} kN nach oben – halten`, `F_res = ${f(r.res, 3)} kN upwards – hold down`) : L(`F_res = ${f(r.res, 3)} kN – Eigengewicht hält`, `F_res = ${f(r.res, 3)} kN – self-weight holds`), { anchor: 'middle', size: 14, weight: '700', color: r.floats ? pal.react : pal.up, cls: r.floats ? 'sk-react-text' : 'sk-up-text' });
+  const aria = L('Auftrieb und Eigengewicht', 'Uplift and self-weight');
+  return K.open('sk-buoy sk-hatched', W, H, aria) + K.close(s + over);
 }
 
 // ---------- Querschnitte Träger und Gurt (Masse aus den Datenblättern) ----------
-// Links der Träger im waagrechten Schnitt hinter der Schalhaut (I-Form, Gitterträger mit zwei Gurten, Kantholz),
-// rechts der Gurt im senkrechten Schnitt: n Profile übereinander, Steg waagrecht (Biegung um die starke Achse),
-// bei zwei Profilen Rücken an Rücken mit Spalt für den Ankerstab. Massstäblich in mm, vereinfacht ohne Radien und
-// Flanschneigung; der Spalt zwischen den Profilen ist schematisch.
+// Links der Träger im waagrechten Schnitt hinter der Schalhaut (I aus zwei Holzgurten und Steg, Gitterträger mit
+// Strebe in Ansicht, Kantholz), rechts der Gurt im senkrechten Schnitt: n Profile übereinander, Steg waagrecht
+// (Biegung um die starke Achse), bei zwei Profilen Rücken an Rücken mit Spalt für den Ankerstab. Massstäblich in mm;
+// Flanschneigung und Rundungen angedeutet, der Spalt zwischen den Profilen ist schematisch.
 export function memberSectionFigure(model, r) {
-  const P = patterns('skm');
+  const K = drawKit('mem');
+  const { S, pal, w } = K;
   const m = model.members;
   const t = Math.max(m.sheet.t || 21, 1);
-  const cat = BEAMS[m.beam.type];
-  const beam = cat
-    ? { name: nm(cat.name), h: cat.h, bf: cat.bf, tf: cat.tf, tw: cat.tw, lattice: !!cat.lattice }
-    : m.beam.type === 'timber'
-      ? { name: L('Kantholz', 'Timber'), h: m.beam.h, bf: m.beam.b, rect: true }
-      : null;
+  const beam = beamOf(model);
   // Gurt: Walzprofil oder PERI-Riegel (2 × UPN); Doka-Riegel ohne veröffentlichten Querschnitt: nicht gezeichnet
   const wc = walerCross(m.waler.profile, m.waler.count);
   const wl = wc ? wc.prof : null;
@@ -1211,58 +964,45 @@ export function memberSectionFigure(model, r) {
   const top = 34;
   let s = '';
   let over = '';
-  const R = (x, y, w, h, cls, fill, stroke, sw = 0.9, extra = '') => `<rect class="${cls}" x="${r1(x)}" y="${r1(y)}" width="${r1(w)}" height="${r1(h)}" fill="${fill}" stroke="${stroke}" stroke-width="${sw}"${extra}/>`;
-  const hDim = (x1, x2, y, label) => dimLine(Math.min(x1, x2) - DIM_STYLE.lineOver, y, Math.max(x1, x2) + DIM_STYLE.lineOver, y) + dimSlash(x1, y) + dimSlash(x2, y) + hText((x1 + x2) / 2, y, label);
-  const title = (x, s2) => txt(x, 16, s2, { size: 11.5, color: C.muted, cls: 'sk-muted', weight: '600' });
-  const steelCls = 'sk-steel';
-  const steelFill = HC.steel;
-  const steelLine = HC.steelLine;
+  const note = (x, y, text, opts = {}) => K.txt(x, y, text, { size: 10, color: pal.muted, cls: 'sk-muted', ...opts });
 
   // --- Träger: Schalhaut oben (Betonseite), Träger darunter ---
   const cx = 120;
   const yA = top + 26;
   let x1 = 250;
   let textBottom = 0; // tiefste Schriftzeile unter dem Träger (Höhe der Skizze)
-  over += title(16, L('Träger – Schnitt waagrecht', 'Beam – horizontal section'));
+  over += K.title(16, L('Träger – Schnitt waagrecht', 'Beam – horizontal section'));
   if (beam) {
     const bf = beam.bf * k;
     const ww = Math.max(bf * 2.4, 150);
-    s += R(cx - ww / 2, yA, ww, t * k, 'sk-wood', HC.wood, HC.woodLine);
-    s += `<rect x="${r1(cx - ww / 2)}" y="${r1(yA)}" width="${r1(ww)}" height="${r1(t * k)}" fill="${P.grain()}"/>`;
-    over += txt(cx + ww / 2 + 4, yA + (t * k) / 2 + 4, L(`Schalhaut ${f(t, 0)} mm`, `sheathing ${f(t, 0)} mm`), { size: 10, color: C.muted, cls: 'sk-muted' });
+    // Beton über der Schalhaut (abgebrochen), Schalhaut im Schnitt
+    s += S.area('concrete', { x: cx - ww / 2, y: yA - 12, w: ww, h: 12 }, { cls: 'sk-conc', width: 0 });
+    s += K.patRect(cx - ww / 2, yA, ww, t * k, pal.plywood, K.pats.plyH(), 'sk-wood') + K.rect(cx - ww / 2, yA, ww, t * k, { fill: 'none', stroke: pal.woodLine, width: w.cut });
+    over += note(cx + ww / 2 + 4, yA + (t * k) / 2 + 4, L(`Schalhaut ${f(t, 0)} mm`, `sheathing ${f(t, 0)} mm`));
     const yb = yA + t * k;
     const h = beam.h * k;
-    if (beam.rect) {
-      s += R(cx - bf / 2, yb, bf, h, 'sk-wood-face', HC.woodFace, HC.woodLine, 1);
-    } else {
+    s += beamCross(K, { x: cx, y: yb, ux: 1, uy: 0, vx: 0, vy: 1 }, k, beam);
+    s += K.axis(cx, yb - 4, cx, yb + h + 8);
+    if (!beam.rect) {
       const tf = beam.tf * k;
       const tw = (beam.tw || 25) * k;
-      s += R(cx - bf / 2, yb, bf, tf, 'sk-wood-face', HC.woodFace, HC.woodLine, 1);
-      s += R(cx - bf / 2, yb + h - tf, bf, tf, 'sk-wood-face', HC.woodFace, HC.woodLine, 1);
-      if (beam.lattice) {
-        // Gitterträger: Streben zwischen den Gurten (im Schnitt nur angedeutet)
-        s += `<path class="sk-wood-line" d="M${r1(cx - tw / 2)},${r1(yb + tf)} V${r1(yb + h - tf)} M${r1(cx + tw / 2)},${r1(yb + tf)} V${r1(yb + h - tf)}" stroke="${HC.woodLine}" stroke-width="0.9" stroke-dasharray="4 3"/>`;
-      } else {
-        s += R(cx - tw / 2, yb + tf, tw, h - 2 * tf, 'sk-wood', HC.wood, HC.woodLine, 1, beam.tw ? '' : ' stroke-dasharray="3 2"');
-      }
-      s += hDim(cx - bf / 2, cx + bf / 2, yb + h + 16, f(beam.bf, 0));
-      if (beam.tw) over += txt(cx + tw / 2 + 4, yb + h / 2 + 4, `t_w = ${f(beam.tw, 1).replace(/\.0$/, '')}`, { size: 10, color: C.muted, cls: 'sk-muted' });
-      over += txt(cx + bf / 2 + 6, yb + tf / 2 + 4, f(beam.tf, 0), { size: 10, color: C.muted, cls: 'sk-muted' });
+      if (beam.tw) over += note(cx + tw / 2 + 5, yb + h / 2 + 4, `t_w = ${f(beam.tw, 1).replace(/\.0$/, '')}`);
+      over += note(cx + bf / 2 + 6, yb + tf / 2 + 4, f(beam.tf, 0));
     }
-    if (beam.rect) s += hDim(cx - bf / 2, cx + bf / 2, yb + h + 16, f(beam.bf, 0));
-    s += vDim(cx - ww / 2 + 2, yb, yb + h, `h = ${f(beam.h, 0)}`, cx - bf / 2);
-    const note = beam.lattice ? L('Gitterträger: Gurte und Streben', 'lattice girder: chords and struts') : !beam.rect && !beam.tw ? L('Stegdicke im Datenblatt nicht angegeben', 'web thickness not given in the data sheet') : '';
-    over += txt(16, yb + h + 40, beam.name, { size: 10.5, color: C.text, cls: 'sk-text', weight: '600' });
-    if (note) over += txt(16, yb + h + 54, note, { size: 10, color: C.muted, cls: 'sk-muted' });
-    textBottom = yb + h + (note ? 54 : 40);
+    s += K.hDim(cx - bf / 2, cx + bf / 2, yb + h + 16, f(beam.bf, 0));
+    s += K.vDim(cx - ww / 2 + 2, yb, yb + h, `h = ${f(beam.h, 0)}`, cx - bf / 2);
+    const hint = beam.lattice ? L('Gitterträger: Gurte im Schnitt, Strebe in Ansicht', 'lattice girder: chords in section, strut in elevation') : !beam.rect && !beam.tw ? L('Stegdicke im Datenblatt nicht angegeben', 'web thickness not given in the data sheet') : '';
+    over += K.txt(16, yb + h + 40, beam.name, { size: 10.5, weight: '600', ital: false });
+    if (hint) over += note(16, yb + h + 54, hint);
+    textBottom = yb + h + (hint ? 54 : 40);
     x1 = Math.max(250, cx + ww / 2 + 100);
   } else {
-    over += txt(16, yA + 20, L('eigene Werte: kein Querschnitt', 'custom values: no cross-section'), { size: 10.5, color: C.muted, cls: 'sk-muted' });
+    over += K.txt(16, yA + 20, L('eigene Werte: kein Querschnitt', 'custom values: no cross-section'), { size: 10.5, color: pal.muted, cls: 'sk-muted' });
   }
 
-  // --- Gurt: Schalhaut und Träger links (senkrecht), Profile rechts davon ---
+  // --- Gurt: Schalhaut und Träger links (senkrecht, Träger längs geschnitten), Profile rechts davon ---
   const x0 = x1 + 20;
-  over += txt(x0, 16, L('Gurt – Schnitt senkrecht', 'Waler – vertical section'), { size: 11.5, color: C.muted, cls: 'sk-muted', weight: '600' });
+  over += K.title(x0, L('Gurt – Schnitt senkrecht', 'Waler – vertical section'));
   let W = x0 + 200;
   let Hh = Math.max(yA + bh * k + 70, textBottom + 8);
   if (wl) {
@@ -1270,66 +1010,62 @@ export function memberSectionFigure(model, r) {
     const span = Math.max(wlStack * k + 50, 120);
     const yTop = yA;
     const xs = x0 + 10;
-    s += R(xs, yTop, t * k, span, 'sk-wood', HC.wood, HC.woodLine);
-    s += R(xs + t * k, yTop, bh * k, span, 'sk-wood-face', HC.woodFace, HC.woodLine);
+    s += sheathingV(K, xs, xs + t * k, yTop, yTop + span);
+    s += beamLong(K, xs + t * k, xs + t * k + bh * k, yTop, yTop + span, beam || {});
     const xw = xs + t * k + bh * k;
     const yc = yTop + span / 2;
     const y0w = yc - (wlStack * k) / 2;
     const isU = /^U/.test(wl.name);
     let tieLabel = null;
+    // Ankerstab: hinter dem Träger verdeckt, im Spalt zwischen den Profilen und dahinter sichtbar
+    const yt = n > 1 ? y0w + wl.b * k + (gap * k) / 2 : yc;
+    const xe = xw + hw;
+    if (tied) {
+      const sw = r1(Math.min(Math.max(2, d * k), gap * k * 0.6 || 6));
+      s += K.line(xs - 14, yt, xw, yt, pal.react, 1.4, { dash: K.lw.hidden, cls: 'sk-tie-hidden' });
+      s += K.line(xw, yt, xe + 36, yt, pal.react, sw, { cls: 'sk-tie-rod' });
+      // Gewinde angedeutet
+      let dd = '';
+      for (let x = xe + 20; x < xe + 35; x += 3) dd += `M${r1(x)},${r1(yt - sw / 2)} l1.6,${r1(sw)}`;
+      s += K.path(dd, { stroke: pal.paper, width: 0.7, cls: 'sk-thread' });
+    }
     for (let i = 0; i < n; i++) {
       const ya = y0w + i * (wl.b + gap) * k;
-      const b = wl.b * k;
-      const tw = wl.tw * k;
-      const tf = wl.tf * k;
-      let d2;
+      const bpx = wl.b * k;
       if (isU) {
         // obere Hälfte: Flansche nach oben, Steg unten am Spalt; untere Hälfte umgekehrt
         const up = i < n / 2 || n === 1;
-        const yw = up ? ya + b - tw : ya;
-        const yf0 = ya;
-        d2 = `M${r1(xw)},${r1(yw)} h${r1(hw)} v${r1(tw)} h${r1(-hw)} Z`;
-        d2 += `M${r1(xw)},${r1(yf0)} h${r1(tf)} v${r1(b)} h${r1(-tf)} Z`;
-        d2 += `M${r1(xw + hw - tf)},${r1(yf0)} h${r1(tf)} v${r1(b)} h${r1(-tf)} Z`;
+        s += steelCross(K, up ? { x: xw, y: ya + bpx, ux: 1, uy: 0, vx: 0, vy: -1 } : { x: xw, y: ya, ux: 1, uy: 0, vx: 0, vy: 1 }, k, wl);
       } else {
-        const yw = ya + b / 2 - tw / 2;
-        d2 = `M${r1(xw + tf)},${r1(yw)} h${r1(hw - 2 * tf)} v${r1(tw)} h${r1(-(hw - 2 * tf))} Z`;
-        d2 += `M${r1(xw)},${r1(ya)} h${r1(tf)} v${r1(b)} h${r1(-tf)} Z`;
-        d2 += `M${r1(xw + hw - tf)},${r1(ya)} h${r1(tf)} v${r1(b)} h${r1(-tf)} Z`;
+        s += steelCross(K, { x: xw, y: ya + bpx / 2, ux: 1, uy: 0, vx: 0, vy: 1 }, k, wl);
       }
-      s += `<path class="${steelCls}" d="${d2}" fill="${steelFill}" stroke="${steelLine}" stroke-width="0.9"/>`;
     }
     if (tied) {
-      const yt = n > 1 ? y0w + (wl.b * k) + (gap * k) / 2 : yc;
-      const xe = xw + hw;
-      // Ankerstab: neben dem Träger (hier verdeckt, gestrichelt), sichtbar im Spalt zwischen den Profilen
-      const sw = r1(Math.min(Math.max(2, d * k), gap * k * 0.6 || 6));
-      s += `<line class="sk-tie-hidden" x1="${r1(xs - 14)}" y1="${r1(yt)}" x2="${r1(xw)}" y2="${r1(yt)}" stroke="${C.react}" stroke-width="1.4" stroke-dasharray="5 3"/>`;
-      s += `<line class="sk-tie-rod" x1="${r1(xw)}" y1="${r1(yt)}" x2="${r1(xe + 34)}" y2="${r1(yt)}" stroke="${C.react}" stroke-width="${sw}"/>`;
-      s += R(xe, yt - 22, 5, 44, 'sk-steel', HC.steel, steelLine, 1);
-      s += R(xe + 5, yt - 9, 12, 18, 'sk-steel-dark', steelLine, steelLine, 1);
+      // Ankerplatte und Flügelmutter
+      s += K.rect(xe, yt - 22, 5, 44, { fill: S.base('steel'), stroke: pal.steelLine, width: w.edge, cls: 'sk-steel-plate' });
+      s += K.path(`M${r1(xe + 5)},${r1(yt - 10)} L${r1(xe + 17)},${r1(yt - 6.5)} V${r1(yt + 6.5)} L${r1(xe + 5)},${r1(yt + 10)} Z`, { fill: pal.steelLine, stroke: pal.steelLine, width: w.thin, cls: 'sk-steel-dark' });
+      s += K.path(`M${r1(xe + 9)},${r1(yt - 9)} L${r1(xe + 14)},${r1(yt - 19)} M${r1(xe + 9)},${r1(yt + 9)} L${r1(xe + 14)},${r1(yt + 19)}`, { stroke: pal.steelLine, width: 3.4, cap: 'round', cls: 'sk-steel-wing' });
       tieLabel = { y: yt + 4, text: tie ? nm(tie.name) : L('Ankerstab', 'tie rod') };
     }
-    s += hDim(xw, xw + hw, y0w - 14, f(wl.h, 0));
-    const ya0 = y0w;
+    s += K.hDim(xw, xw + hw, y0w - 14, f(wl.h, 0));
     const xd = xw + hw + (tied ? 52 : 18);
-    s += vDim(xd, ya0, ya0 + wl.b * k, f(wl.b, 0), xw + hw);
+    s += K.vDim(xd, y0w, y0w + wl.b * k, f(wl.b, 0), xw + hw);
     // Name des Ankerstabs rechts vom Mass, damit nichts überlappt
     let xr = xd + 8;
     if (tieLabel) {
-      over += txt(xd + 10, tieLabel.y, tieLabel.text, { size: 10, color: C.react, cls: 'sk-react-text' });
+      over += K.txt(xd + 10, tieLabel.y, tieLabel.text, { size: 10, color: pal.react, cls: 'sk-react-text', ital: false });
       xr = xd + 14 + textWidth(tieLabel.text, 10);
     }
-    const lab = `${wc.maker ? `${m.waler.profile} = ` : ''}${n > 1 ? `${n} × ` : ''}${wl.name}: h = ${f(wl.h, 0)}, b = ${f(wl.b, 0)}, t_w = ${f(wl.tw, 1).replace(/\.0$/, '')}, t_f = ${f(wl.tf, 1).replace(/\.0$/, '')} mm`;
-    over += txt(x0, yTop + span + 22, lab, { size: 10.5, color: C.text, cls: 'sk-text', weight: '600' });
-    const simp = L('vereinfacht: ohne Radien und Flanschneigung, Spalt schematisch', 'simplified: no radii or flange taper, gap schematic');
-    over += txt(x0, yTop + span + 36, simp, { size: 10, color: C.muted, cls: 'sk-muted' });
-    W = Math.max(xr + 12, x0 + textWidth(lab, 10.5) + 10, x0 + textWidth(simp, 10) + 10);
+    const labT = `${wc.maker ? `${m.waler.profile} = ` : ''}${n > 1 ? `${n} × ` : ''}${wl.name}: h = ${f(wl.h, 0)}, b = ${f(wl.b, 0)}, t_w = ${f(wl.tw, 1).replace(/\.0$/, '')}, t_f = ${f(wl.tf, 1).replace(/\.0$/, '')} mm`;
+    over += K.txt(x0, yTop + span + 22, labT, { size: 10.5, weight: '600', ital: false });
+    const simp = L('Flanschneigung und Rundungen angedeutet, Spalt schematisch', 'flange taper and radii indicated, gap schematic');
+    over += note(x0, yTop + span + 36, simp);
+    W = Math.max(xr + 12, x0 + textWidth(labT, 10.5) + 10, x0 + textWidth(simp, 10) + 10);
     Hh = Math.max(Hh, yTop + span + 46);
   } else {
     const doka = /^Doka /.test(m.waler.profile);
-    over += txt(x0, yA + 20, doka ? L(`${m.waler.profile}: kein Querschnitt veröffentlicht`, `${m.waler.profile}: no section published`) : L('Profil nicht gefunden', 'profile not found'), { size: 10.5, color: C.muted, cls: 'sk-muted' });
+    over += K.txt(x0, yA + 20, doka ? L(`${m.waler.profile}: kein Querschnitt veröffentlicht`, `${m.waler.profile}: no section published`) : L('Profil nicht gefunden', 'profile not found'), { size: 10.5, color: pal.muted, cls: 'sk-muted', ital: false });
   }
-  const label = L('Querschnitte von Träger und Gurt mit Massen aus den Datenblättern', 'Cross-sections of beam and waler with dimensions from the data sheets');
-  return `${svgOpen('sk-members sk-hatched', Math.ceil(W), Hh, label)}${P.svg()}${s}${over}</svg>`;
+  const aria = L('Querschnitte von Träger und Gurt mit Massen aus den Datenblättern', 'Cross-sections of beam and waler with dimensions from the data sheets');
+  return K.open('sk-members sk-hatched', Math.ceil(W), Hh, aria) + K.close(s + over);
 }

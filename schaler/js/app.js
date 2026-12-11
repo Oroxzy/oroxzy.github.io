@@ -10,6 +10,7 @@ import { initHeader } from '../shared/header.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { toast } from '../shared/flash.js';
 import { initWide, refreshWideTexts } from './wide.js';
+import { loadSketchStyle, setSketchStyle, sketchStyle, SKETCH_STYLES } from './sketch-style.js';
 import { defaultModel, normalizeModel, getPath, setPath, syncCatalog, toFile, fromFile, MEDIA, topInput } from './model.js';
 import { EXAMPLES, exampleById, exampleModel } from './examples.js';
 import { cardsHtml, partsHtml } from './inputs.js';
@@ -18,7 +19,7 @@ import { pressureSolution, buoyancySolution, subs } from './solution.js';
 import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, memberSectionFigure, buoyancyFigure } from './figure.js';
 import { normalizeTrench, trenchAction } from './trench.js';
 import { trenchSolution } from './trench-solution.js';
-import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure } from './trench-figure.js';
+import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure } from './trench-figure.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = 'schaler-model';
@@ -65,6 +66,19 @@ export const UI_TEXTS = {
   modeBuoyancy: ['Auftrieb', 'Uplift'],
   modeTrench: ['Grabenspriessung', 'Trench shoring'],
   figureTitle: ['Skizze', 'Sketch'],
+  style: ['Stil', 'Style'],
+  styleTip: ['Zeichenstil der Skizze: einfach, schraffiert, Lehrbuch, Sepia oder Tusche (gilt auch für den Druck)', 'Drawing style of the sketch: simple, hatched, textbook, sepia or ink (also for printing)'],
+  styleGroup: ['Stil der Skizze', 'Sketch style'],
+  styleSimple: ['Einfach', 'Simple'],
+  styleSimpleHint: ['Farbflächen', 'colour fills'],
+  styleHatch: ['Schraffur', 'Hatching'],
+  styleHatchHint: ['farbig, Schraffuren wie im Plan', 'colour, hatching as on drawings'],
+  styleBook: ['Lehrbuch', 'Textbook'],
+  styleBookHint: ['schwarzweiss, Serifenschrift', 'black and white, serif'],
+  styleSepia: ['Sepia', 'Sepia'],
+  styleSepiaHint: ['getöntes Papier, braune Tinte', 'tinted paper, brown ink'],
+  styleAccent: ['Tusche', 'Ink'],
+  styleAccentHint: ['Schnitt schwarzweiss, Kräfte farbig', 'section in ink, forces in colour'],
   partsLabel: ['Schalungsteile', 'Formwork parts'],
   resultTitle: ['Ergebnis', 'Result'],
   solutionTitle: ['Lösungsweg', 'Worked solution'],
@@ -337,7 +351,8 @@ function update() {
     ? buoyancyFigure(m, all.buoy)
     : `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'))} · ${escapeHtml(beamCaption(m, all.fw))}</figcaption>${figRow([pressureFigure(m, all.fw), beamFigure(m, all.fw)])}</figure>`;
   $('figureMore').innerHTML = all.trench
-    ? cap(L(`Longarine der Lage ${all.trench.waler.gov.name} im Grundriss – Last, Spriesse, Querkraft und Moment`, `Waler of level ${all.trench.waler.gov.name} in plan – load, struts, shear and moment`), trenchWalerFigure(m, all.trench))
+    ? (trenchFrontFigure(m, all.trench) ? cap(L('Ansicht der Grabenwand – Verbau, Longarinen und Spriesse', 'Elevation of the trench wall – sheeting, walers and struts'), trenchFrontFigure(m, all.trench)) : '')
+      + cap(L(`Longarine der Lage ${all.trench.waler.gov.name} im Grundriss – Last, Spriesse, Querkraft und Moment`, `Waler of level ${all.trench.waler.gov.name} in plan – load, struts, shear and moment`), trenchWalerFigure(m, all.trench))
     : all.buoy
     ? ''
     : cap(m.pressure.plan.kind === 'column' ? L('Grundriss auf Höhe eines Gurts – Gurte als Rahmen, Anker aussen an den Ecken', 'Plan at waler level – walers as a frame, ties outside at the corners') : all.fw.panel ? L('Ansicht von aussen – Rahmenelemente und Ankerstellen', 'Elevation from outside – panels and tie positions') : m.system.kind === 'single' ? L('Ansicht von aussen – Gurte und Stützböcke', 'Elevation from outside – walers and brace frames') : L('Ansicht von aussen – Gurte und Ankerstellen', 'Elevation from outside – walers and tie positions'), frontFigure(m, all.fw))
@@ -457,6 +472,27 @@ function applyLocalization() {
   renderAll();
 }
 
+// ---------- Stil der Skizze (js/sketch-style.js) ----------
+// Einstellung im Browser, nicht im Modell: gilt für jede Aufgabe, Beispiel und Datei. Menü schliesst nach der Wahl.
+function initStyleMenu() {
+  const menu = $('styleMenu');
+  if (!menu) return;
+  loadSketchStyle();
+  const sync = () => { for (const r of menu.querySelectorAll('input[name="sketchStyle"]')) r.checked = r.value === sketchStyle(); };
+  sync();
+  menu.addEventListener('change', (event) => {
+    const input = event.target;
+    if (!input.matches('input[name="sketchStyle"]') || !input.checked || !SKETCH_STYLES.includes(input.value)) return;
+    setSketchStyle(input.value);
+    update();
+  });
+  menu.addEventListener('click', (event) => {
+    if (event.target.closest('.view-menu-panel label')) setTimeout(() => { menu.open = false; }, 0);
+  });
+  document.addEventListener('click', (event) => { if (menu.open && !menu.contains(event.target)) menu.open = false; });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && menu.open) { menu.open = false; menu.querySelector('summary').focus(); } });
+}
+
 // ---------- Start ----------
 
 function start() {
@@ -480,6 +516,7 @@ function start() {
   initTheme($('themeButton'));
   // Breitbild: Skizzen sind SVG mit viewBox und passen sich der Spalte ohne Neuzeichnen an
   initWide({ onLayout: () => {}, toast });
+  initStyleMenu();
 
   for (const box of inputBoxes()) {
     box.addEventListener('input', onFieldInput);
