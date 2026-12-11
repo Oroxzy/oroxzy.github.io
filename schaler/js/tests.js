@@ -9,7 +9,7 @@ import { maxPressure, dinK1, dinTemperatureFactor, esK, riseRate, pressureProfil
 import { solveBeam } from './beam.js';
 import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES, walerElement, elementTieRow } from './formwork.js';
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
-import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap, MAKER_WALERS, DOKA_WALER_ROWS, dokaWalerRows, layoutTies, evenTies, walerCross, walerByElement } from './catalog.js';
+import { walerSection, beamValues, anchorCapacity, ANCHOR_BASES, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap, frameReach, MAKER_WALERS, DOKA_WALER_ROWS, dokaWalerRows, layoutTies, evenTies, walerCross, walerByElement } from './catalog.js';
 import { defaultModel, normalizeModel, validate, toFile, fromFile, toLink, fromLink, merge, syncCatalog, cloneModel } from './model.js';
 import { EXAMPLES, exampleModel } from './examples.js';
 import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
@@ -26,6 +26,7 @@ import { setSketchStyle as setTrenchStyle, sketchStyle as trenchStyleNow, SKETCH
 import { setSketchStyle as setFwStyle, sketchStyle as fwStyleNow, SKETCH_STYLES as FW_STYLES } from './sketch-style.js';
 import { bucklingResistance } from '../shared/steel-buckling.js';
 import { fixed } from '../shared/format.js';
+import { headerLayout } from '../shared/header.js';
 import { profileRecord } from '../shared/steel-sections.js';
 
 const near = (a, b, tol = 1e-6) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(b));
@@ -406,6 +407,7 @@ export function coreGroups() {
     const mp = cloneModel(mb);
     mp.system.brace.frame = 'peri-sb-b';
     syncCatalog(mp, 'system.brace.frame');
+    mp.system.gurts = [0.3, 1.2, 2.1, 3.0]; // PERI SB-B reicht bis 3.07 m
     const fp = computeAll(mp).fw;
     const pp = slabPlanFigure(mp, fp);
     check(/X = 0\.17/.test(pp) && /s = 0\.23 m/.test(pp), `PERI SB-B: X = 0.17 und Ankerabstand 0.23 m (DW 15) im Grundriss`);
@@ -809,6 +811,7 @@ export function coreGroups() {
         const fp = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
         fp.system.brace.frame = 'peri-sb-b';
         syncCatalog(fp, 'system.brace.frame');
+        fp.system.gurts = [0.3, 1.2, 2.1, 3.0]; // PERI SB-B reicht bis 3.07 m
         fp.system.brace.anchor = 'cast20';
         const rp = computeAll(fp).fw;
         check(fp.system.brace.b === 2.14 && rp.brace.hd === 2.902 && rp.brace.emax === null, 'PERI SB-B: b = 2.14 m und h_d = 2.902 m aus der Zeichnung, keine Tabellengrenze');
@@ -1000,12 +1003,50 @@ export function coreGroups() {
     syncCatalog(al, 'system.brace.frame');
     const alG = cloneModel(al);
     alG.system.form = 'girder';
+    alG.system.gurtMode = 'manual';
+    alG.system.gurts = [...r.gurts];
     const warnAL = (x) => messages(x, computeAll(x)).some((q) => /nur für Rahmenschalung/.test(q.text));
     check(!warnAL(al) && warnAL(alG), 'Doka AL: Hinweis nur an der Trägerschalung');
     // ohne gültiges Riegelprofil: Eingabefehler statt Absturz
     const bad = cloneModel(m);
     bad.members.waler.profile = 'gibt-es-nicht';
     check(validate(bad).some((x) => x.path === 'members.waler.profile'), 'Riegelprofil geprüft');
+    // Gurt bzw. Riegel über dem Bock ist nicht angeschlossen (Fehlerbild 11.12.: DOMINO 5.00 m mit Variabel Typ B,
+    // Riegel D bei 4.47 m, Bock bis 3.51 m): Eingabefehler mit passenden Böcken statt stiller Kraft im Bock
+    eqv(frameReach(BRACE_FRAMES['doka-variabel-b']), 3.511, 'Variabel Typ B: Oberkante 3.51 m');
+    check(frameReach(BRACE_FRAMES['doka-universal-a']) === null, 'Bock ohne Umriss: keine Oberkante, keine Prüfung');
+    const dm = cloneModel(m);
+    dm.pressure.H = 4.0;
+    dm.pressure.plan.L = 10;
+    dm.system.panel.type = 'peri-domino';
+    syncCatalog(dm, 'system.panel.type');
+    dm.system.panel.stack = 'auto';
+    dm.system.brace.frame = 'doka-variabel-b';
+    syncCatalog(dm, 'system.brace.frame');
+    const dIss = validate(dm).filter((x) => x.path === 'system.brace.frame');
+    check(dIss.length === 1 && /4\.47 m/.test(dIss[0].text) && /3\.51 m/.test(dIss[0].text) && /MEVA STB 450/.test(dIss[0].text), `DOMINO 5.00 m an Variabel B: „Bock zu niedrig“ mit passendem Bock (${dIss.length ? dIss[0].text.slice(0, 60) : '–'})`);
+    dm.system.brace.frame = 'meva-stb450';
+    syncCatalog(dm, 'system.brace.frame');
+    const dOk = computeAll(dm);
+    check(validate(dm).length === 0 && Math.max(...dOk.fw.gurts) <= frameReach(BRACE_FRAMES['meva-stb450']), 'DOMINO 5.00 m an MEVA STB 450: alle Riegel am Bock');
+    // Trägerschalung: von Hand gelegter Gurt über dem Bock am Gurt gemeldet, automatisch gelegter an o
+    const gb = exampleModel(EXAMPLES.find((e) => e.id === 'single-brace'));
+    check(validate(gb).length === 0 && Math.max(...gb.system.gurts) <= 3.511, 'Beispiel Stützbock: oberster Gurt 3.50 m unter der Oberkante des Bocks');
+    gb.system.gurts = [0.3, 1.4, 2.5, 3.6];
+    check(validate(gb).some((x) => x.path === 'system.gurts.3' && /über dem Bock/.test(x.text)), 'Gurt bei 3.60 m über Variabel B: Eingabefehler am Gurt');
+    gb.system.gurtMode = 'auto';
+    Object.assign(gb.system.auto, { n: 4, bottom: 0.3, top: 0.2 });
+    check(validate(gb).some((x) => x.path === 'system.auto.top' && /o mindestens 0\.49 m/.test(x.text)), 'Gurte automatisch: oberster über dem Bock → o mindestens 0.49 m');
+    gb.system.auto.top = 0.5;
+    check(validate(gb).length === 0, 'o = 0.50 m: oberster Gurt 3.50 m, angeschlossen');
+    const gs = pressureSolution(gb, computeAll(gb).fw);
+    check(/Oberkante des Bocks 3\.51 m/.test(gs), 'Lösungsweg: oberster Gurt gegen Oberkante des Bocks');
+    // Riegel über dem Betonspiegel mit kleinem Zug: Hinweis für Riegel, nicht für Anker
+    const lo = cloneModel(m);
+    lo.pressure.H = 1.5;
+    const loA = computeAll(lo);
+    const loN = messages(lo, loA).find((x) => /Betonspiegel/.test(x.text));
+    check(loA.fw.reactions.some((q) => q.R < 0) && loN && /Riegel/.test(loN.text) && !/Anker trotzdem/.test(loN.text), 'Riegel über dem Betonspiegel: Hinweis für Riegel und Bock');
   }));
 
   groups.push(group('Breitbild (wie StatiCulator Web)', (check) => {
@@ -1232,7 +1273,9 @@ export function coreGroups() {
             if (cf.shape && cf.shape.hd > H - 0.05) H = cf.Hmax;
             if (ex === 'single-brace') {
               m.pressure.H = H;
-              m.system.gurts = [0.075, 0.35, 0.625, 0.9].map((q) => Math.round(q * H * 100) / 100);
+              // oberster Gurt höchstens an der Oberkante des Bocks
+              const t = Math.min(0.9 * H, frameReach(cf) || Infinity);
+              m.system.gurts = [0.075, 0.35, 0.625, 0.9].map((q) => Math.floor((q / 0.9) * t * 100) / 100);
             } else if (H !== m.pressure.H) continue;
           }
           let fw = null;
@@ -2065,6 +2108,11 @@ async function uiGroup() {
     // Rahmen breit genug auch mit gemerktem Schrift-Zoom (A+ macht die App in CSS-Pixeln schmaler) und oben,
     // sonst steht die klebende Skizzen-Spalte nicht auf gleicher Höhe wie die Ergebnisse
     const zoom = Number(win.getComputedStyle(doc.documentElement).getPropertyValue('--ui-zoom')) || 1;
+    // Zeichnet der Rahmen Bilder? In einem verborgenen Fenster (Tab im Hintergrund, Browser verborgen) nicht: Dann misst
+    // shared/header.js die Kopfzeile nicht nach (ResizeObserver, im nächsten Bild), --topbar-h bleibt auf dem Stand beim
+    // Laden und die klebenden Spalten stehen zu tief (11.12.: live 85 statt 54 px, Eingabe | Skizze | Ergebnis fiel aus).
+    let painted = false;
+    win.requestAnimationFrame(() => { painted = true; });
     frame.style.width = `${Math.ceil(1600 * Math.max(1, zoom))}px`;
     await new Promise((r) => setTimeout(r, 100));
     check(win.getComputedStyle(wideButton).display !== 'none', 'Breitbild: Knopf ab 1400 px sichtbar');
@@ -2076,12 +2124,27 @@ async function uiGroup() {
     split.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
     win.scrollTo(0, 0);
     await new Promise((r) => setTimeout(r, 100));
+    // ohne Bilder von Hand nachmessen wie shared/header.js; zweimal, weil .is-single/.is-wrapped die Abstände ändern
+    const handMeasured = !painted;
+    if (handMeasured) {
+      const bar = doc.querySelector('.topbar');
+      const sticky = win.getComputedStyle(bar).position === 'sticky';
+      for (let pass = 0; pass < 2; pass++) {
+        const brand = bar.querySelector('.brand');
+        const actions = bar.querySelector('.actions');
+        const layout = headerLayout({ brandTop: brand.offsetTop, brandHeight: brand.offsetHeight, actionsTop: actions.offsetTop, height: bar.offsetHeight, sticky });
+        bar.classList.toggle('is-wrapped', layout.wrapped);
+        bar.classList.toggle('is-single', !layout.wrapped);
+        doc.documentElement.style.setProperty('--topbar-hide', `${sticky ? layout.hide : 0}px`);
+        doc.documentElement.style.setProperty('--topbar-h', `${layout.stuck}px`);
+      }
+    }
     const boxOf = (sel) => doc.querySelector(sel).getBoundingClientRect();
     const fig = boxOf('.wide-figures');
     const res = boxOf('.wide-results');
     const inp = boxOf('.inputs');
     check(doc.documentElement.classList.contains('wide') && wideButton.getAttribute('aria-pressed') === 'true' && win.localStorage.getItem(WIDE_KEY) === '1', 'Breitbild ein: Klasse, Knopf gedrückt, gemerkt');
-    check(inp.right <= fig.left && fig.right <= res.left && Math.abs(fig.top - res.top) < 2 && fig.width >= 480 && res.width >= 400, `Breitbild: Eingabe | Skizze | Ergebnis nebeneinander (${Math.round(fig.width)} und ${Math.round(res.width)} px)`);
+    check(inp.right <= fig.left && fig.right <= res.left && Math.abs(fig.top - res.top) < 2 && fig.width >= 480 && res.width >= 400, `Breitbild: Eingabe | Skizze | Ergebnis nebeneinander (${Math.round(fig.width)} und ${Math.round(res.width)} px${handMeasured ? '; Seite verborgen, Kopfzeile von Hand nachgemessen' : ''})`);
     check(doc.querySelector('.wide-figures > #figureCard') !== null && doc.querySelector('.wide-results > #resultCard') !== null && doc.querySelector('.wide-results > #solutionCard') !== null, 'Breitbild: Skizze links, Ergebnis und Lösungsweg rechts');
     // Skizzen-Spalte so hoch wie die Eingabe, auch mit Schrift-Zoom (Nutzer 11.12.: bei A− endete sie oberhalb des
     // Fensterrands, die Eingabe nicht)

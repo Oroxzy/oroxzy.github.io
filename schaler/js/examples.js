@@ -54,7 +54,7 @@ export const EXAMPLES = [
     model: {
       mode: 'pressure',
       pressure: { method: 'din', H: 4.0, top: null, gamma: 25, rate: { mode: 'direct', v: 1.0 }, din: { cls: 'F3', tE: 7, useTemp: false } },
-      system: { kind: 'single', gurts: [0.3, 1.4, 2.5, 3.6], brace: { frame: 'doka-variabel-b', anchor: 'cast15', spacingMode: 'calc' } },
+      system: { kind: 'single', gurts: [0.3, 1.4, 2.5, 3.5], brace: { frame: 'doka-variabel-b', anchor: 'cast15', spacingMode: 'calc' } },
     },
   },
   {

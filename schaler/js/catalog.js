@@ -486,6 +486,10 @@ export const BRACE_FRAMES = {
 };
 
 // Abstand der beiden Anker je Bock [m]: eine Zahl oder je Stabdurchmesser d (null: keine Angabe)
+// Oberkante des nachgezeichneten Bocks [m über der Platte]: höchster Teil des Stiels. Gurte bzw. Riegel darüber
+// sind nicht am Bock angeschlossen (null: Bock ohne Umriss, z. B. eigener Bock)
+export const frameReach = (frame) => (frame && frame.shape ? Math.max(...frame.shape.boxes.map((b) => b[3])) : null);
+
 export function frameGap(frame, d) {
   const g = frame && frame.gap;
   if (typeof g === 'number') return g;

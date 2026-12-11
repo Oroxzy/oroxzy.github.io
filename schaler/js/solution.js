@@ -6,7 +6,7 @@ import { L } from './i18n.js';
 import './shared-lang.js';
 import { DIN_CLASSES, isFlowing } from './pressure.js';
 import { TIES, gurtName } from './formwork.js';
-import { nm, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, refLever, frameGap, stackText, MAKER_WALERS } from './catalog.js';
+import { nm, DESIGN_FACTOR, DOCS, SHEETS, SHEET_KMOD, SHEET_GAMMA_M, refLoad, refLever, frameGap, frameReach, stackText, MAKER_WALERS } from './catalog.js';
 import { G_ACC } from './buoyancy.js';
 
 const f = (v, d = 2) => fixed(v, d);
@@ -202,7 +202,9 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     }
     if (r.panel) body += note(L('Gelagert nur an den Ankerlagen, unten ohne Auflager: Das liegt auf der sicheren Seite. Die Typenstatik des Herstellers darf günstiger rechnen und geht vor.', 'Supported only at the tie levels, no support at the bottom: this is on the safe side. The manufacturer’s type calculation may be more favourable and takes precedence.'));
     if (r.Rmin < -1e-9) body += r.panel && R.filter((x) => x.R < -1e-9).every((x) => x.s > r.H - 1e-9)
-      ? note(L('Die Ankerlage über dem Betonspiegel bekommt rechnerisch einen kleinen Zug zur Wand: Anker trotzdem einbauen, die übrigen Kräfte gelten.', 'The tie level above the concrete surface gets a small pull towards the wall: install the ties anyway, the other forces apply.'))
+      ? (r.brace
+        ? note(L('Der Riegel über dem Betonspiegel bekommt rechnerisch einen kleinen Zug zur Wand: Riegel und Anschluss am Bock trotzdem einbauen. Das Kippmoment ΣR·z ist davon unabhängig gleich F mal Hebelarm der Resultierenden.', 'The waler above the concrete surface gets a small pull towards the wall: install the waler and its connection to the frame anyway. The overturning moment ΣR·z equals F times the lever arm of the resultant regardless.'))
+        : note(L('Die Ankerlage über dem Betonspiegel bekommt rechnerisch einen kleinen Zug zur Wand: Anker trotzdem einbauen, die übrigen Kräfte gelten.', 'The tie level above the concrete surface gets a small pull towards the wall: install the ties anyway, the other forces apply.')))
       : note(L('Eine Lagerkraft ist negativ: Der Gurt zieht die Schalung zum Beton hin. Gurte anders verteilen.', 'One reaction is negative: the waler pulls the formwork towards the concrete. Rearrange the walers.'));
     add(r.panel ? (r.brace ? L('Lagerkräfte an den Riegeln (Höhe der Ankerlagen)', 'Reactions at the walers (tie levels)') : L('Lagerkräfte an den Ankerlagen', 'Reactions at the tie levels')) : L('Lagerkräfte an den Gurten', 'Reactions at the walers'), L('je m Wandlänge', 'per m of wall length'), body);
   }
@@ -474,7 +476,11 @@ export function pressureSolution(model, r, { explain = false } = {}) {
     body += eq(`\\text{${L('je Stützbock', 'per frame')}:}\\quad S = ${f(b.per.S)}${u('kN')},\\quad Z = ${f(b.per.Z)}${u('kN')},\\quad H = ${f(b.per.H)}${u('kN')}${an.inclined ? `,\\quad F_A = ${f(b.per.FA)}${u('kN')}` : ''}${b.per.U !== undefined ? `,\\quad U = ${f(b.per.U)}${u('kN')}` : ''}`);
     body += proofLine({ label: L('Anker', 'Anchor'), num: b.per.FA, den: b.anchorF, numName: an.inclined ? 'F_A \\cdot e' : 'Z \\cdot e', denName: 'F_{zul}' });
     body += note(L('Modell: Pfosten am Fuss gelenkig verankert (Zug Z und Schub H), Strebe von h_d zum hinteren Fusspunkt im Abstand b; hinten drückt der Stützbock mit Z auf die Platte. Gurtkräfte als Einzellasten am Pfosten. Die Bodenplatte muss Zug, Druck und Umlenkkraft aufnehmen; die Werte des Herstellers (Belastungstabellen des Stützbocks) gehen vor.', 'Model: post pinned and anchored at its foot (tension Z and shear H), strut from h_d to the rear base point at distance b; at the rear the frame presses on the slab with Z. Waler forces act as point loads on the post. The base slab must take tension, compression and the deviation force; the manufacturer’s values (load tables of the brace frame) take precedence.'));
-    if (b.above.length) body += note(L(`Gurt ${b.above.join(', ')} liegt über dem Strebenanschluss: Der Pfosten kragt dort aus (Biegung im Pfosten prüfen).`, `Waler ${b.above.join(', ')} lies above the strut connection: the post cantilevers there (check bending in the post).`));
+    const gw = r.panel ? L('Riegel', 'Waler') : L('Gurt', 'Waler');
+    // Gurte bzw. Riegel am Pfosten angeschlossen: keiner über der Oberkante des Bocks (sonst Eingabefehler)
+    const reach = frameReach(b.frame);
+    if (reach) body += given(L(`Oberster ${gw} bei z = ${f(Math.max(...r.gurts))} m ≤ Oberkante des Bocks ${f(reach)} m: alle ${r.panel ? 'Riegel' : 'Gurte'} am Pfosten angeschlossen`, `Top waler at z = ${f(Math.max(...r.gurts))} m ≤ top of the frame ${f(reach)} m: all walers connected to the post`));
+    if (b.above.length) body += note(L(`${gw} ${b.above.join(', ')} liegt über dem Strebenanschluss: Der Pfosten kragt dort aus (Biegung im Pfosten prüfen).`, `Waler ${b.above.join(', ')} lies above the strut connection: the post cantilevers there (check bending in the post).`));
     add(L('Stützbock (einhäuptige Schalung)', 'Brace frame (single-sided formwork)'), L('Kippmoment, Strebe, Anker', 'Overturning moment, strut, anchor'), body);
     add(L('Stellen der Stützböcke', 'Positions of the brace frames'), L('Anzahl, Abstand, Randabstand', 'Number, spacing, edge distance'), spreadBody(r.braceRow, 'e', 1, L('Stützböcke', 'brace frames')));
   }

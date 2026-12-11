@@ -2,7 +2,7 @@
 import { L } from './i18n.js';
 import { DIN_CLASSES, ES_CONSISTENCY } from './pressure.js';
 import { defaultTrench, normalizeTrench, validateTrench } from './trench.js';
-import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel, MAKER_WALERS, isDokaWaler, dokaWalerRows, walerCross, walerByElement } from './catalog.js';
+import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel, frameReach, MAKER_WALERS, isDokaWaler, dokaWalerRows, walerCross, walerByElement } from './catalog.js';
 
 export const FILE_KIND = 'schaler';
 export const FILE_VERSION = 1;
@@ -323,10 +323,32 @@ export function validate(model) {
     if (s.tie.spacingMode === 'given' && !walerByElement(model) && !panel) need(Number.isFinite(s.tie.spacing) && s.tie.spacing >= MIN_GIVEN - 1e-9, 'system.tie.spacing', 'Ankerabstand mindestens 0.05 m eingeben', 'Enter a tie spacing of at least 0.05 m');
   } else {
     const frame = BRACE_FRAMES[s.brace.frame];
+    // Schalungshöhe: bei Rahmenschalung die Höhe des Aufbaus
+    const stB = panel && pos(p.H) ? panelStack(PANELS[s.panel.type], s.panel.stack, p.H) : null;
+    const topF = stB ? stB.h : top;
     if (frame && pos(p.H)) need(p.H <= frame.Hmax + 1e-9, 'system.brace.frame', `Dieser Bock trägt laut Hersteller bis H = ${frame.Hmax} m Betonierhöhe`, `According to the manufacturer this frame is for pour heights up to H = ${frame.Hmax} m`);
     if (frame && frame.Hmin && pos(p.H)) need(p.H >= frame.Hmin - 1e-9, 'system.brace.frame', `Dieser Bock gilt laut Belastungstabelle erst ab H = ${frame.Hmin.toFixed(2)} m Betonierhöhe. Kleineren oder eigenen Bock wählen`, `According to the load table this frame applies from H = ${frame.Hmin.toFixed(2)} m pour height. Choose a smaller frame or your own`);
     if (!(frame && frame.shape)) need(pos(s.brace.hd) && s.brace.hd <= top + 1e-9, 'system.brace.hd', 'Strebenanschluss > 0 und höchstens die Schalungshöhe', 'Strut connection > 0 and at most the formwork height');
-    else if (pos(top) && !frame.Hmin) need(frame.shape.hd <= top + 1e-9, 'system.brace.frame', `Bock zu hoch für diese Schalung: Die Strebe greift bei h_d = ${frame.shape.hd.toFixed(2)} m an, die Schalung ist ${top.toFixed(2)} m hoch. Kleineren oder eigenen Bock wählen`, `Frame too tall for this formwork: the strut connects at h_d = ${frame.shape.hd.toFixed(2)} m, the formwork is ${top.toFixed(2)} m high. Choose a smaller frame or your own`);
+    else if (pos(topF) && !frame.Hmin) need(frame.shape.hd <= topF + 1e-9, 'system.brace.frame', `Bock zu hoch für diese Schalung: Die Strebe greift bei h_d = ${frame.shape.hd.toFixed(2)} m an, die Schalung ist ${topF.toFixed(2)} m hoch. Kleineren oder eigenen Bock wählen`, `Frame too tall for this formwork: the strut connects at h_d = ${frame.shape.hd.toFixed(2)} m, the formwork is ${topF.toFixed(2)} m high. Choose a smaller frame or your own`);
+    // Gurte bzw. Riegel hängen am Stiel des Bocks: keiner über dessen Oberkante, sonst trägt er nichts zum Bock
+    const reach = frameReach(frame);
+    if (reach && pos(topF) && pos(p.H)) {
+      const levels = panel ? (stB ? stB.z : []) : s.gurtMode === 'auto' ? [top - s.auto.top] : s.gurts;
+      const hi = Math.max(...levels.filter(Number.isFinite));
+      if (Number.isFinite(hi) && hi > reach + 1e-9) {
+        // passende Böcke aus dem Katalog: reichen bis zur obersten Lage und gelten für diese Betonierhöhe
+        const fits = Object.values(BRACE_FRAMES)
+          .filter((x) => x !== frame && frameReach(x) >= hi - 1e-9 && p.H <= x.Hmax + 1e-9 && (!x.Hmin || p.H >= x.Hmin - 1e-9) && (x.Hmin || x.shape.hd <= topF + 1e-9) && (panel || !x.panelOnly))
+          .sort((a, b) => frameReach(a) - frameReach(b)).slice(0, 3);
+        const names = (i) => fits.map((x) => (Array.isArray(x.name) ? x.name[i] : x.name)).join(', ').replace(/, ([^,]+)$/, i ? ' or $1' : ' oder $1');
+        const hint = fits.length ? [` Passend wäre z. B. ${names(0)}.`, ` For example ${names(1)} would fit.`] : ['', ''];
+        const H2 = hi.toFixed(2);
+        const R2 = reach.toFixed(2);
+        if (panel) need(false, 'system.brace.frame', `Bock zu niedrig: Die oberste Ankerlage des Elements liegt bei ${H2} m, der Bock reicht nur bis ${R2} m. Der Riegel dort ist nicht am Bock angeschlossen, das Element dort nicht gelagert. Höheren Bock oder niedrigeren Aufbau wählen.${hint[0]}`, `Frame too low: the top tie level of the panel is at ${H2} m, the frame only reaches ${R2} m. The waler there is not connected to the frame and the panel is not supported there. Choose a taller frame or a lower arrangement.${hint[1]}`);
+        else if (s.gurtMode === 'auto') need(false, 'system.auto.top', `Oberster Gurt bei ${H2} m liegt über dem Bock (reicht bis ${R2} m): Dort ist er nicht angeschlossen und trägt nichts. o mindestens ${(top - reach).toFixed(2)} m oder höheren Bock wählen.${hint[0]}`, `Top waler at ${H2} m lies above the frame (reaches ${R2} m): it is not connected there and carries nothing. Make o at least ${(top - reach).toFixed(2)} m or choose a taller frame.${hint[1]}`);
+        else s.gurts.forEach((y, i) => { if (Number.isFinite(y) && y > reach + 1e-9) need(false, `system.gurts.${i}`, `Gurt bei ${y.toFixed(2)} m liegt über dem Bock (reicht bis ${R2} m): Dort ist er nicht angeschlossen und trägt nichts. Gurt tiefer legen (die Träger kragen dann aus) oder höheren Bock wählen.${hint[0]}`, `Waler at ${y.toFixed(2)} m lies above the frame (reaches ${R2} m): it is not connected there and carries nothing. Lower the waler (the beams then cantilever) or choose a taller frame.${hint[1]}`); });
+      }
+    }
     need(pos(s.brace.b), 'system.brace.b', 'Fussabstand > 0 eingeben', 'Enter a base length > 0');
     if (s.brace.anchor === 'custom') need(pos(s.brace.anchorF), 'system.brace.anchorF', 'Tragkraft des Ankers > 0 eingeben', 'Enter an anchor capacity > 0');
     else need(Number.isInteger(s.brace.count) && s.brace.count >= 1 && s.brace.count <= 8, 'system.brace.count', 'Anzahl Anker: ganze Zahl von 1 bis 8', 'Number of anchors: whole number from 1 to 8');
