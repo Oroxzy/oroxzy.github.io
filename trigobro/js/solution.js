@@ -10,8 +10,8 @@
 //     heightB, heightC, area, perimeter, semiperimeter, inradius, circumradius, inradiusSourceKind,
 //     inradiusSourceValue, circumradiusSourceKind, circumradiusSourceValue },
 //     manualPerimeterSourceKind, manualPerimeterSourceValue, explain }
-//   explain: Stufe „Erklärt“ – jeder Schritt bekommt eine „Warum?“-Box (js/explain.js); in „Übersicht“ und
-//   „Prüfung“ keine.
+//   explain: Stufe „Erklärt“ – jeder Schritt bekommt einen Erklärsatz, beim ersten Vorkommen eines Formelzeichens
+//   die Box „Begriffe“ (js/terms.js) und eine „Warum?“-Box (js/explain.js); in „Übersicht“ und „Prüfung“ nichts davon.
 // output: { kind: 'ready' } | { kind: 'preview', groups: [{ title, steps, values }] }
 //       | { kind: 'failure', message, solution|null, rawSteps } | { kind: 'solution', solution, parseLog }
 //
@@ -32,7 +32,9 @@ import {
   formatMeasure, formatExact, formatMeasureForUnit, formatExactForUnit, fromRadians, shortSymbol,
 } from './angle.js';
 import { relativeTolerance } from './trig-math.js';
-import { explainStep } from './explain.js';
+import { explainStep, explainSentence, explainKind } from './explain.js';
+import { termsBox } from '../shared/design-terms.js';
+import { TRIGO_TERMS } from './terms.js';
 
 // ---------- Hilfen mit Xojo-Semantik (Contains, IndexOf = 0 ohne Gross-/Kleinschreibung) ----------
 
@@ -753,6 +755,10 @@ export function stepTitleParts(title) {
   return { keyword, hint: match ? match[2] : '' };
 }
 
+// TeX der Formelzeilen in der Form, in der KaTeX es als Annotation ablegt (Quelle für termsBox)
+const texAnnotations = (sources) => sources.filter(Boolean)
+  .map((source) => `<annotation encoding="application/x-tex">${html(formula(source))}</annotation>`).join('');
+
 // Ein Schritt mit Nummer, Titel (übersetzt), Erklärung (nur Erklärt/aufgeklappt), allgemeiner Formel (nicht im
 // Prüfungsmodus), eingesetzter Formel und Ergebnis (in der Übersicht neben dem Titel). x: Zusammenhang für die
 // „Warum?“-Box (explainContext); ohne x bzw. ausserhalb der Stufe „Erklärt“ keine Box. seenWhy: Titel der Boxen, die
@@ -783,6 +789,12 @@ export function stepHtml(number, item, x = null, seenWhy = null) {
     if (result) body += `<div class="sol-res${final ? ' tb-res-dup' : ''}">${texHtml(`${result.lhs}${result.approx ? '\\approx ' : '='}${underlined(result.value)}`)}</div>`;
   }
   if (x) {
+    // Stufe „Erklärt“: Erklärsatz (sofern der Schritt nicht schon einen Hinweis aus dem Rechenkern hat; das Protokoll
+    // beim Umrechnen der Winkel zählt nicht als Erklärung), dann die Box
+    // „Begriffe“ mit den Formelzeichen, die in diesem Lösungsweg zum ersten Mal vorkommen. Die Box liest das TeX der
+    // Formeln selbst (wie die KaTeX-Annotation), damit sie auch ohne KaTeX (Node, Tests) gleich ausfällt.
+    if (!(trimmed(item.detail) && !item.derived) || explainKind(item, x) === 'units') body += explainSentence(item, x);
+    if (x.terms) body += termsBox(texAnnotations([symbolic, substituted]), x.terms, TRIGO_TERMS);
     let box = explainStep(item, x);
     const boxTitle = (/<summary[^>]*>([\s\S]*?)<\/summary>/.exec(box) || [])[1] || '';
     if (seenWhy && item.derived && boxTitle) {
@@ -820,7 +832,9 @@ function stepsHtml(items, start = 1, x = null) {
   return out;
 }
 
-// Zusammenhang für die „Warum?“-Boxen eines Abschnitts (null ausserhalb der Stufe „Erklärt“)
+// Zusammenhang für die „Warum?“-Boxen eines Abschnitts (null ausserhalb der Stufe „Erklärt“). terms: Formelzeichen,
+// die in diesem Lösungsweg schon in einer Box „Begriffe“ stehen (renderOutput legt die Menge an; extra kann sie für
+// einen eigenen Lösungsweg ersetzen)
 export function explainContext(ctx, section, solution = null, extra = {}) {
   if (!ctx || !ctx.explain) return null;
   return {
@@ -832,6 +846,7 @@ export function explainContext(ctx, section, solution = null, extra = {}) {
     right: Boolean(ctx.right),
     coreOnly: Boolean(ctx.coreOnly),
     manualPerimeterSourceValue: ctx.manualPerimeterSourceValue || 0,
+    terms: ctx.seenTerms || null,
     ...extra,
   };
 }
@@ -973,7 +988,8 @@ function renderSolutionOutput(output, ctx) {
     body += detailsHtml(t('section.extra_formulas'), 'formulas', stepsHtml(extra, 1, explainContext(ctx, 'formulas', solution)));
   }
   if (other) {
-    const otherSteps = stepsHtml(orderedSolutionSteps(other, '', ctx), 1, explainContext(ctx, 'other', other));
+    // eigener Lösungsweg: die Begriffe stehen darin noch einmal beim ersten Vorkommen
+    const otherSteps = stepsHtml(orderedSolutionSteps(other, '', ctx), 1, explainContext(ctx, 'other', other, { terms: new Set() }));
     // Nur Web (Prüfrunde 05.12., TB-7): Ergebnis vor dem Rechenweg wie oben bei Lösung 1; die Skizze setzt app.js vor
     // dem Druck in .tb-print-figure (am Bildschirm leer)
     const otherInner = `<div data-section="other"><div class="tb-print-figure" data-other-figure></div>${resultGridHtml(other, ctx)}${otherSteps}${classificationHtml(other, ctx)}</div>`;
@@ -1040,7 +1056,8 @@ export function renderOutput(output, ctx) {
   // Prüfrunde 2 (X-4, Restpunkte): gemeinsamer Hinweis zu „≈“ (shared/steps.js) wie in den anderen Apps zuoberst im
   // Lösungsweg, unter dessen Kopf – nur wenn beim Aufbau ein „≈“ aus relation() entstand (stepHtml zählt mit)
   const mark = approxMark();
-  const cards = render(output, context);
+  // Stufe „Erklärt“: jedes Formelzeichen nur einmal je Lösungsweg in einer Box „Begriffe“
+  const cards = render(output, context.explain ? { ...context, seenTerms: new Set() } : context);
   cards.solution = roundingNote(mark) + cards.solution;
   return cards;
 }

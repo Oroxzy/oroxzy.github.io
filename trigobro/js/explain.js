@@ -1411,6 +1411,180 @@ function impossibleBox(x, V) {
   ]);
 }
 
+// ---------- Erklärsatz (Stufe „Erklärt“) ----------
+// Ein kurzer Satz je Schritt: was er ausrechnet und woraus. Er steht unter den Formeln, vor der Box „Begriffe“ und
+// der „Warum?“-Box; die Zahlen der Aufgabe stehen in der Formel und in der Box, hier nicht. Die gesuchte Grösse
+// kommt aus der linken Seite der allgemeinen Formel (sonst aus dem Titel, „Seite a aus den drei Höhen“), die Art
+// des Schritts aus classify() wie bei der Box.
+
+// Gesuchte Grösse (Akkusativ: „Dieser Schritt berechnet den Winkel α …“) bzw. englisch
+function targetNoun(item) {
+  const title = plainTitle(item.title);
+  const symbolic = String(item.symbolicFormula ?? '').trim();
+  const lhs = /^(\\alpha|\\beta|\\gamma|[A-Za-z])(?:_\{?([A-Za-z0-9]+)\}?)?\s*=/.exec(symbolic);
+  let base = lhs ? lhs[1].replace('\\', '') : '';
+  let sub = lhs && lhs[2] ? lhs[2] : '';
+  const fromTitle = /^(?:Seite|Kathete|Hypotenuse) ([abc])\b/.exec(title);
+  if ((!base || base === 'm' || base === 'S' || base === 'P' || base === 'x') && fromTitle) {
+    base = fromTitle[1];
+    sub = '';
+  }
+  if (/^[abc]$/.test(base) && !sub) {
+    if (/^Hypotenuse/.test(title)) return [`die Hypotenuse ${base}`, `the hypotenuse ${base}`];
+    if (/^Kathete/.test(title)) return [`die Kathete ${base}`, `leg ${base}`];
+    return [`die Seite ${base}`, `side ${base}`];
+  }
+  if (GREEK[base]) {
+    const sign = sub ? `${GREEK[base]}<sub>${sub}</sub>` : GREEK[base];
+    if (sub === '2') return [`den zweiten möglichen Winkel ${sign}`, `the second possible angle ${sign}`];
+    return [`den Winkel ${sign}`, `angle ${sign}`];
+  }
+  if (base === 'h' && /^[abc]$/.test(sub)) return [`die Höhe h<sub>${sub}</sub>`, `the height h<sub>${sub}</sub>`];
+  if (/^[iu]$/.test(sub) && /^[dUF]$/.test(base)) {
+    const sign = `${base}<sub>${sub}</sub>`;
+    const circle = sub === 'i' ? ['des Inkreises', 'incircle'] : ['des Umkreises', 'circumcircle'];
+    if (base === 'd') return [`den Durchmesser ${sign} ${circle[0]}`, `the ${circle[1]} diameter ${sign}`];
+    if (base === 'U') return [`den Umfang ${sign} ${circle[0]}`, `the ${circle[1]} circumference ${sign}`];
+    return [`die Fläche ${sign} ${circle[0]}`, `the ${circle[1]} area ${sign}`];
+  }
+  if (sub) return null;
+  return {
+    F: ['die Fläche F', 'the area F'],
+    U: ['den Umfang U', 'the perimeter U'],
+    s: ['den Halbumfang s', 'the semiperimeter s'],
+    r: ['den Inkreisradius r', 'the inradius r'],
+    R: ['den Umkreisradius R', 'the circumradius R'],
+  }[base] || null;
+}
+
+const FN = { sin: ['Sinus', 'sine'], cos: ['Kosinus', 'cosine'], tan: ['Tangens', 'tangent'] };
+
+// Woraus die gesuchte Grösse folgt: [de, en], angehängt an „Dieser Schritt berechnet … “
+const HOW = {
+  cosAngle: () => ['aus den drei Seiten mit dem Kosinussatz, umgestellt nach dem Winkel', 'from the three sides with the law of cosines, solved for the angle'],
+  cosSide: (c) => (c.m
+    ? [`aus den Seiten ${c.m[2]} und ${c.m[3]} und dem Winkel ${GREEK[c.m[4]]} dazwischen (Kosinussatz)`, `from sides ${c.m[2]} and ${c.m[3]} and the angle ${GREEK[c.m[4]]} between them (law of cosines)`]
+    : ['aus zwei Seiten und dem Winkel dazwischen (Kosinussatz)', 'from two sides and the angle between them (law of cosines)']),
+  sineSide: (c) => [`aus der Seite ${c.m[2]} und den Winkeln ${GREEK[c.m[3]]} und ${GREEK[c.m[4]]} (Sinussatz: jede Seite gehört zu ihrem Gegenwinkel)`,
+    `from side ${c.m[2]} and the angles ${GREEK[c.m[3]]} and ${GREEK[c.m[4]]} (law of sines: each side belongs to its opposite angle)`],
+  ssa: (c) => [`aus den Seiten ${c.m[2]} und ${c.m[4]} und dem Winkel ${GREEK[c.m[3]]} (Sinussatz, umgestellt nach dem Sinus)`,
+    `from sides ${c.m[2]} and ${c.m[4]} and angle ${GREEK[c.m[3]]} (law of sines, solved for the sine)`],
+  angleSum: () => ['als Rest bis 180°: Die drei Winkel ergeben zusammen 180°', 'as what is left up to 180°: the three angles add up to 180°'],
+  complement: () => ['als Ergänzung zu 90°: Neben dem rechten Winkel ergeben die beiden anderen Winkel zusammen 90°', 'as the complement to 90°: next to the right angle, the other two angles add up to 90°'],
+  pythagoras: (c) => [`aus ${c.m[2]} und ${c.m[3]} mit dem Satz des Pythagoras`, `from ${c.m[2]} and ${c.m[3]} with the Pythagorean theorem`],
+  rightSide: (c) => {
+    const known = c.m[2] === 'c' ? ['der Hypotenuse c', 'the hypotenuse c'] : [`der Kathete ${c.m[2]}`, `leg ${c.m[2]}`];
+    return [`aus ${known[0]} und dem Winkel ${GREEK[c.m[4]]} (${FN[c.m[3]][0]} im rechtwinkligen Dreieck)`, `from ${known[1]} and angle ${GREEK[c.m[4]]} (${FN[c.m[3]][1]} in the right triangle)`];
+  },
+  rightHyp: (c) => [`aus der Kathete ${c.m[1]} und dem Winkel ${GREEK[c.m[3]]} (${FN[c.m[2]][0]}, umgestellt nach der Hypotenuse)`, `from leg ${c.m[1]} and angle ${GREEK[c.m[3]]} (${FN[c.m[2]][1]}, solved for the hypotenuse)`],
+  rightAsin: (c) => [`aus dem Verhältnis der Kathete ${c.m[2]} zur Hypotenuse c (arcsin)`, `from the ratio of leg ${c.m[2]} to the hypotenuse c (arcsin)`],
+  thales: () => ['aus dem Umkreisradius: Im rechtwinkligen Dreieck ist die Hypotenuse ein Durchmesser des Umkreises (c = 2R)', 'from the circumradius: in a right triangle the hypotenuse is a diameter of the circumcircle (c = 2R)'],
+  circumSide: (c) => [`aus dem Umkreisradius R und dem Gegenwinkel ${GREEK[c.m[2]]} (Seite = 2R · sin Gegenwinkel)`, `from the circumradius R and the opposite angle ${GREEK[c.m[2]]} (side = 2R · sin of the opposite angle)`],
+  circumAngle: (c) => [`aus der Gegenseite ${c.m[2]} und dem Umkreisradius R (sin ${GREEK[c.m[1]]} = ${c.m[2]} / 2R)`, `from the opposite side ${c.m[2]} and the circumradius R (sin ${GREEK[c.m[1]]} = ${c.m[2]} / 2R)`],
+  heightFromArea: () => ['aus der Fläche F und der Seite, auf der die Höhe senkrecht steht (h = 2F / Seite)', 'from the area F and the side the height is perpendicular to (h = 2F / side)'],
+  sideFromHeight: () => ['aus der Fläche F und der Höhe auf dieser Seite (Seite = 2F / h)', 'from the area F and the height on this side (side = 2F / h)'],
+  areaFromHeight: () => ['aus einer Seite und der Höhe darauf (F = Seite · Höhe / 2)', 'from a side and the height on it (F = side · height / 2)'],
+  legFromArea: (c) => [`aus der Fläche F und der anderen Kathete ${c.m[2]}: Im rechtwinkligen Dreieck ist F = a · b / 2`, `from the area F and the other leg ${c.m[2]}: in a right triangle F = a · b / 2`],
+  heightSide: (c) => [`aus der Höhe h<sub>${c.m[2]}</sub> und dem Winkel ${GREEK[c.m[3]]} (Sinus im rechtwinkligen Teildreieck, das die Höhe abschneidet)`,
+    `from the height h<sub>${c.m[2]}</sub> and angle ${GREEK[c.m[3]]} (sine in the right-angled part cut off by the height)`],
+  heightAngle: (c) => [`aus der Höhe h<sub>${c.m[2]}</sub> und der Seite ${c.m[3]} (Sinus im rechtwinkligen Teildreieck, das die Höhe abschneidet)`,
+    `from the height h<sub>${c.m[2]}</sub> and side ${c.m[3]} (sine in the right-angled part cut off by the height)`],
+  areaAngle: (c) => [`aus der Fläche F und den Seiten ${c.m[2]} und ${c.m[3]}, die den Winkel einschliessen`, `from the area F and the sides ${c.m[2]} and ${c.m[3]} that enclose the angle`],
+  areaSas: () => ['aus zwei Seiten und dem Winkel dazwischen: halbes Produkt der beiden Seiten mal Sinus des Winkels', 'from two sides and the angle between them: half the product of the two sides times the sine of the angle'],
+  heron: () => ['nur aus den drei Seiten, mit der Formel von Heron über den Halbumfang s', 'from the three sides only, with Heron’s formula via the semiperimeter s'],
+  perimeter: (c, item) => {
+    const symbolic = String(item.symbolicFormula ?? '').trim();
+    if (/^U=2s/.test(symbolic)) return ['aus dem Halbumfang: U = 2s', 'from the semiperimeter: U = 2s'];
+    if (/^s=/.test(symbolic)) return ['als Hälfte des Umfangs', 'as half the perimeter'];
+    return ['als Summe der drei Seiten', 'as the sum of the three sides'];
+  },
+  perimeterSide: (c) => (c.m
+    ? ['aus dem Umfang minus die beiden anderen Seiten', 'from the perimeter minus the other two sides']
+    : ['aus dem Umfang U, einer bekannten Seite und einem Winkel', 'from the perimeter U, a known side and an angle']),
+  rightPerimeterLeg: () => ['aus dem Umfang und einer Kathete, zusammen mit dem Satz des Pythagoras', 'from the perimeter and one leg, together with the Pythagorean theorem'],
+  sumProduct: () => ['aus Summe S und Produkt P der beiden gesuchten Seiten (quadratische Gleichung)', 'from the sum S and the product P of the two unknown sides (quadratic equation)'],
+  rightAreaPerimeter: () => ['aus Halbumfang und Inkreisradius: Im rechtwinkligen Dreieck gilt c = s − r', 'from the semiperimeter and the inradius: in a right triangle c = s − r'],
+  rightInradius: () => ['mit dem Inkreisradius: Im rechtwinkligen Dreieck gilt r = s − c', 'with the inradius: in a right triangle r = s − c'],
+  scale: () => ['aus den Winkeln und einer bekannten Grösse: Die Winkel legen die Form fest, die Grösse den Massstab', 'from the angles and one known measure: the angles fix the shape, the measure fixes the scale'],
+  threeHeights: () => ['aus den drei Höhen: Die Seiten verhalten sich wie die Kehrwerte der Höhen, weil Seite · Höhe = 2F für jede Seite gilt', 'from the three heights: the sides are proportional to the reciprocals of the heights, because side · height = 2F for every side'],
+  inradius: () => ['mit F = r · s: Fläche gleich Inkreisradius mal Halbumfang', 'with F = r · s: area equals inradius times semiperimeter'],
+  circumradius: () => ['aus einer Seite und ihrem Gegenwinkel (Sinussatz: a / sin α = 2R)', 'from a side and its opposite angle (law of sines: a / sin α = 2R)'],
+  circleSize: (c, item) => {
+    const symbolic = String(item.symbolicFormula ?? '').trim();
+    const title = plainTitle(item.title);
+    const outer = /^[dUF]_u/.test(symbolic) || /^Umkreis/i.test(title);
+    const r = outer ? 'R' : 'r';
+    const radius = outer ? ['aus dem Umkreisradius R', 'from the circumradius R'] : ['aus dem Inkreisradius r', 'from the inradius r'];
+    if (/^d_/.test(symbolic) || /durchmesser/i.test(title)) return [`${radius[0]}: Der Durchmesser ist doppelt so lang, d = 2${r}`, `${radius[1]}: the diameter is twice as long, d = 2${r}`];
+    if (/^U_/.test(symbolic) || /umfang/i.test(title)) return [`${radius[0]} mit der Formel für den Kreisumfang, 2π${r}`, `${radius[1]} with the formula for the circumference, 2π${r}`];
+    return [`${radius[0]} mit der Formel für die Kreisfläche, π${r}²`, `${radius[1]} with the formula for the circle area, π${r}²`];
+  },
+  circleNormalize: () => ['aus der eingegebenen Kreisangabe; gerechnet wird mit dem Radius', 'from the entered circle value; the calculation uses the radius'],
+  circleFromSize: () => ['aus der eingegebenen Kreisangabe (Durchmesser, Umfang oder Fläche)', 'from the entered circle value (diameter, circumference or area)'],
+  semiToPerimeter: () => ['aus dem eingegebenen Halbumfang (U = 2s), weil die Formeln mit U rechnen', 'from the entered semiperimeter (U = 2s), because the formulas work with U'],
+  supplement: (c) => [`als 180° minus ${c.m ? GREEK[c.m[2]] : 'den ersten Winkel'}: Ein Winkel und seine Ergänzung zu 180° haben denselben Sinus`,
+    `as 180° minus ${c.m ? GREEK[c.m[2]] : 'the first angle'}: an angle and its supplement to 180° have the same sine`],
+  areaCircumradius: () => ['aus der Fläche F, dem Umkreisradius R und den beiden anderen Seiten (F = a · b · c / 4R)', 'from the area F, the circumradius R and the other two sides (F = a · b · c / 4R)'],
+  generic: () => ['aus den Werten der Schritte davor', 'from the values of the previous steps'],
+};
+
+// Ganze Sätze für Schritte ohne eine einzelne gesuchte Grösse (Prüfungen, Dreiecksart, Formelsammlung): [de, en]
+const STATEMENT = {
+  units: () => ['Die Winkel werden zuerst in Grad umgerechnet, weil alle Formeln im Lösungsweg mit Grad rechnen.', 'The angles are converted to degrees first, because all formulas in the worked solution use degrees.'],
+  rightAngle: () => ['Im rechtwinkligen Dreieck ist γ = 90°; die Hypotenuse c liegt diesem Winkel gegenüber.', 'In the right triangle γ = 90°; the hypotenuse c lies opposite this angle.'],
+  sineRule: () => ['Sinussatz: Jede Seite geteilt durch den Sinus ihres Gegenwinkels ergibt dieselbe Zahl, nämlich 2R.', 'Law of sines: each side divided by the sine of its opposite angle gives the same number, namely 2R.'],
+  cosineRule: () => ['Kosinussatz: Er verbindet die drei Seiten mit einem Winkel; bei 90° wird er zum Satz des Pythagoras.', 'Law of cosines: it links the three sides with one angle; at 90° it becomes the Pythagorean theorem.'],
+  ssaGeneral: () => ['Bei SSW liefert der Sinussatz nur den Sinus des Gegenwinkels. Dazu passen zwei Winkel: ein spitzer und 180° minus diesen; beide werden geprüft.',
+    'For SSA the law of sines only gives the sine of the opposite angle. Two angles fit: an acute one and 180° minus that one; both are checked.'],
+  angleSumAll: () => ['Kontrolle: Die drei Winkel ergeben zusammen 180°.', 'Check: the three angles add up to 180°.'],
+  circleRelation: () => ['Zwei weitere Formeln für die Fläche: mit dem Inkreis (F = r · s) und mit dem Umkreis (F = a · b · c / 4R). Beide geben dieselbe Fläche.',
+    'Two more formulas for the area: with the incircle (F = r · s) and with the circumcircle (F = a · b · c / 4R). Both give the same area.'],
+  equilateralRr: () => ['R = 2r gilt nur im gleichseitigen Dreieck; damit ist die Form festgelegt.', 'R = 2r only holds in an equilateral triangle, so the shape is fixed.'],
+  swapLegs: () => ['Die zweite Lösung ist dasselbe Dreieck mit vertauschten Katheten: a und b sowie α und β tauschen die Plätze.', 'The second solution is the same triangle with the legs swapped: a and b as well as α and β change places.'],
+  numeric: () => ['Hier gibt es keinen direkten Weg: Gesucht sind Seiten, die alle Angaben zugleich erfüllen; das Fehlermass E soll dafür null werden.', 'There is no direct way here: the sides must satisfy all inputs at once; the error measure E should become zero.'],
+  sideKind: () => ['Die Seitenart folgt aus dem Vergleich der drei Seiten: alle gleich, zwei gleich oder alle verschieden.', 'The side type follows from comparing the three sides: all equal, two equal or all different.'],
+  angleKind: (c, item) => (has(item.title, 'Grösster Gegenwinkel')
+    ? ['Der grösste Winkel liegt der längsten Seite gegenüber und entscheidet: genau 90° heisst rechtwinklig, weniger spitzwinklig, mehr stumpfwinklig.', 'The largest angle lies opposite the longest side and decides: exactly 90° means right-angled, less acute, more obtuse.']
+    : ['Das Quadrat der längsten Seite wird mit der Summe der Quadrate der beiden anderen verglichen: gleich heisst rechtwinklig, kleiner spitzwinklig, grösser stumpfwinklig.', 'The square of the longest side is compared with the sum of the squares of the other two: equal means right-angled, smaller acute, larger obtuse.']),
+  complete: () => ['Seiten und Winkel stehen fest; hier sind sie zusammengestellt.', 'The sides and angles are known; here they are listed together.'],
+  triangleInequality: () => ['Jede Seite muss kürzer sein als die beiden anderen zusammen, sonst schliesst sich das Dreieck nicht.', 'Each side must be shorter than the other two together, otherwise the triangle does not close.'],
+  euler: () => ['Der Umkreisradius ist immer mindestens doppelt so gross wie der Inkreisradius (R ≥ 2r).', 'The circumradius is always at least twice the inradius (R ≥ 2r).'],
+  perimeterPair: () => ['Umfang und Halbumfang müssen zusammenpassen: U = 2s.', 'Perimeter and semiperimeter must match: U = 2s.'],
+  sideCircumradius: () => ['Keine Seite kann länger sein als der Durchmesser des Umkreises (2R).', 'No side can be longer than the diameter of the circumcircle (2R).'],
+  sideSemiperimeter: () => ['Jede Seite ist kürzer als der Halbumfang s, weil sie kürzer ist als die beiden anderen zusammen.', 'Each side is shorter than the semiperimeter s, because it is shorter than the other two together.'],
+  maxForPerimeter: () => ['Bei gegebenem Umfang hat das gleichseitige Dreieck die grösste Fläche und den grössten Inkreis.', 'For a given perimeter the equilateral triangle has the largest area and the largest incircle.'],
+  maxForCircumradius: () => ['Im gegebenen Umkreis hat das gleichseitige Dreieck die grösste Fläche.', 'Within a given circumcircle the equilateral triangle has the largest area.'],
+  impossible: () => ['Mit diesen Angaben lässt sich kein vollständiges Dreieck aufbauen.', 'These inputs do not give a complete triangle.'],
+  circleGiven: (c, item) => (has(item.title, 'Inkreis')
+    ? ['Der Inkreisradius r ist eingegeben; aus ihm folgen Durchmesser, Umfang und Fläche des Inkreises.', 'The inradius r is entered; the diameter, circumference and area of the incircle follow from it.']
+    : ['Der Umkreisradius R ist eingegeben; aus ihm folgen Durchmesser, Umfang und Fläche des Umkreises.', 'The circumradius R is entered; the diameter, circumference and area of the circumcircle follow from it.']),
+};
+
+// Erklärsatz als HTML-Absatz (<p class="sol-note">), schon in der gültigen Sprache
+export function explainSentence(item, x = {}) {
+  const step = item || {};
+  const context = x || {};
+  const found = classify(step, context);
+  let pair;
+  if (STATEMENT[found.kind]) {
+    pair = STATEMENT[found.kind](found, step);
+  } else {
+    const noun = targetNoun(step) || ['die gesuchten Werte', 'the unknown values'];
+    let how;
+    try {
+      how = (HOW[found.kind] || HOW.generic)(found, step);
+    } catch {
+      how = HOW.generic(found, step); // Formel ohne die erwarteten Teile (found.m fehlt)
+    }
+    pair = [`Dieser Schritt berechnet ${noun[0]} ${how[0]}.`, `This step calculates ${noun[1]} ${how[1]}.`];
+    // Zusätzliche Formeln: dieselbe Rechnung noch einmal mit den fertigen Werten
+    if (context.section === 'formulas') {
+      pair = [`${pair[0]} Zur Kontrolle: Das Ergebnis muss zum Lösungsweg passen.`, `${pair[1]} As a check: the result must match the worked solution.`];
+    }
+  }
+  return `<p class="sol-note">${L(pair[0], pair[1])}</p>`;
+}
+
 // ---------- öffentlich ----------
 
 export function explainKind(item, x = {}) {

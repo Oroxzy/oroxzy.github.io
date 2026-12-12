@@ -38,6 +38,8 @@ import { initLangSwitch, setLangButtons } from '../shared/i18n.js';
 import { initHeader } from '../shared/header.js';
 import { toast, scrollBehavior } from '../shared/flash.js';
 import { initServiceWorker } from '../shared/sw-update.js';
+import { initTermTips } from '../shared/term-tips.js';
+import { TRIGO_TERMS } from './terms.js';
 import { exportImage, EXPORT_WIDTH } from '../shared/export-image.js';
 import { initSelfCheck, updateSelfCheck, clearSelfCheck } from './self-check.js';
 
@@ -1994,7 +1996,7 @@ export const MESSAGES = {
   wideSplitReset: ['Skizze und Lösungsweg wieder in der Standardbreite.', 'Sketch and worked solution back to the default width.'],
   overviewTip: ['Je Schritt Titel und Ergebnis; die Rechnung klappt per Klick auf', 'Title and result per step; click to show the calculation'],
   examTip: ['Alles offen, ohne Erklärungen: nur Formeln mit Zahlen und Ergebnisse', 'Everything open, without explanations: only formulas with numbers and results'],
-  explainTip: ['Alles offen, mit den Erklärungen zu jedem Schritt', 'Everything open, with the explanation of each step'],
+  explainTip: ['Alles offen, mit Erklärsatz, Begriffen und „Warum?“ zu jedem Schritt; Formelzeichen erklären sich beim Überfahren', 'Everything open, with a note, terms and a “Why?” for every step; symbols explain themselves on hover'],
   solutionSwitch: ['Lösung wählen', 'Choose solution'],
   figureEmpty: ['Die Skizze erscheint nach der Berechnung.', 'The sketch appears after the calculation.'],
 };
@@ -2251,7 +2253,8 @@ function init() {
   }
   window.addEventListener('resize', () => fitResultGrid());
 
-  // Stufe „Erklärt“: „Warum?“-Boxen zu jedem Schritt (js/explain.js); Übersicht und Prüfung ohne
+  // Stufe „Erklärt“: Erklärsatz, Box „Begriffe“ (js/terms.js) und „Warum?“-Box zu jedem Schritt (js/explain.js);
+  // Übersicht und Prüfung ohne
   const explainMode = () => document.documentElement.dataset.solMode === 'explain';
 
   function renderCards(output, ctx) {
@@ -3417,13 +3420,15 @@ function init() {
 
   // Kopfzeile wie in allen Apps (Menü am Handy, gekürzt bei mittlerer Breite, einzeilig breit), vor initZoom
   initHeader();
-  // Stufe gewechselt: neu aufbauen (die „Warum?“-Boxen gibt es nur in „Erklärt“), auf- und zuklappen macht
-  // enhanceSteps nach der Stufe
-  // Pfeiltasten, Pos1 und Ende (TB2-18) kann der gemeinsame Baustein selbst. Die Tooltips sind TrigoBros eigene
-  // (nur Formeln, kein „Warum?“), Knopftexte und Gruppenname aus dem gemeinsamen Wörterbuch.
+  // Stufe gewechselt: neu aufbauen (Erklärsätze, Begriffe und „Warum?“-Boxen gibt es nur in „Erklärt“), auf- und
+  // zuklappen macht enhanceSteps nach der Stufe
+  // Pfeiltasten, Pos1 und Ende (TB2-18) kann der gemeinsame Baustein selbst. Die Tooltips sind TrigoBros eigene,
+  // Knopftexte und Gruppenname aus dem gemeinsamen Wörterbuch.
   initModeSwitch($('solMode'), () => {
     renderCards(win.output, win.outputCtx);
   }, 'overview', { title: (mode) => msg(`${mode}Tip`) });
+  // Stufe „Erklärt“: Formelzeichen in Formeln und Texten erklären sich beim Überfahren und Antippen (Liste js/terms.js)
+  initTermTips({ terms: TRIGO_TERMS });
   initZoom($('zoomControl'), () => scheduleFigure());
   // Farbschema mit dem gemeinsamen Schlüssel baustatik-web-theme (trigobro-theme wird einmal übernommen)
   initTheme($('themeButton'), { own: 'trigobro-theme' });

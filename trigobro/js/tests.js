@@ -10,6 +10,7 @@ const MODULES = [
   './tests-figure.js',
   './tests-ui.js',
   './tests-shared.js',
+  './tests-terms.js',
 ];
 
 export async function allTestGroups() {

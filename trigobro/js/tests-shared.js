@@ -278,13 +278,23 @@ function noDoubleTranslationChecks() {
   // Der Hinweis zu „≈“ (shared/steps.js, roundingNote) ist ein Text der gemeinsamen Module, kein eigener von TrigoBro:
   // Ihn übersetzt das gemeinsame Wörterbuch (unten geprüft); der Vergleich lässt ihn weg
   const roundNote = /<p class="sol-round-note">([^<]*)<\/p>/;
-  const own = (html) => html.replace(roundNote, '');
+  // Ebenso die Box „Begriffe“ der Stufe „Erklärt“ (shared/design-terms.js termsBox): Titel und Sprache der Texte aus
+  // js/terms.js wählt das gemeinsame Modul; geprüft wird sie unten
+  const termsBoxes = /<div class="d-terms">[\s\S]*?<\/dl><\/div>/g;
+  const own = (html) => html.replace(roundNote, '').replace(termsBoxes, '');
   const notes = [];
+  const boxes = [];
   withShared.forEach(([id, html], i) => {
     parts++;
     if (own(html) !== own(withoutShared[i][1])) differing.push(id);
     const note = roundNote.exec(html);
     if (note) notes.push(note[1]);
+    boxes.push(...(html.match(termsBoxes) || []));
+  });
+  const germanBox = boxes.find((box) => !box.includes('Terms</div>') || /Seiten des Dreiecks|Innenwinkel|Fläche des/.test(box));
+  checks.push({
+    ok: boxes.length > 10 && !germanBox,
+    text: `Englisch: Box „Begriffe“ in „Erklärt“ mit Titel „Terms“ und den englischen Texten aus js/terms.js (${boxes.length} Boxen)${germanBox ? ` – deutsch: ${germanBox.slice(0, 160)}` : ''}`,
   });
   checks.push({
     ok: parts > 20 && !differing.length && sharedLang() === 'en',
