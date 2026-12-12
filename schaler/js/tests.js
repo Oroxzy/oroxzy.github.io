@@ -20,7 +20,7 @@ import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, buoyancyFigure
 import { braceJoints, anchorSeat, genericFrame, insideFrame } from './figure-brace.js';
 import { cardsHtml, partsHtml, partSpecs } from './inputs.js';
 import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN, WIDE_KEY, SPLIT_KEY } from './wide.js';
-import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN, walerUnitTrain } from './trench.js';
+import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, lehmann, skemptonNc, wallValues, strutResistance, trenchAction, LEHMANN, walerUnitTrain, rakerGeometry, RAKE_LIMITS } from './trench.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { trenchSolution, trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
 import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure, trenchFrame } from './trench-figure.js';
@@ -2889,6 +2889,115 @@ function trenchGroups() {
     const me = exampleModel(ex);
     const ae = computeAll(me);
     check(ae.issues.length === 0 && ae.trench.box && ae.trench.box.eta < 1, `Beispiel Verbaubox: ohne Eingabefehler, η ${ae.trench.box ? fixed(ae.trench.box.eta, 2) : '–'}`);
+  }));
+
+  // Einseitige Baugrube: eine Wand, Schrägsteifen auf Betonfundamenten (Wunsch des Nutzers vom 12.12.2026)
+  groups.push(group('Baugrube einseitig: Schrägsteifen und Widerlager', (check, eqv) => {
+    const RAD = Math.PI / 180;
+    const P = (extra = {}, abut = {}, rake = {}) => T({ layout: 'pit', h: 3.2, top: 0.2, width: 7.5, gamma: 19, kMode: 'phi', phi: 34, p: 10, levels: [1.1], foot: 'pinned', waler: { a: 1.5, n: 4, cL: 0, cR: 0 }, strut: { family: 'HEB', profile: 'HEB 120', alpha: 0, lk: null, buckling: true }, ...extra, rake: { mode: 'alpha', alpha: 40, dist: 2.5, ...rake }, abut: { l: 2.2, b: 1.3, d: 1.2, emb: 0.7, gc: 24, deltaMode: 'phi', delta: 30, sigR: 350, gRh: 1.1, passive: false, gRe: 1.4, ...abut } });
+    // Geometrie: Fuss an der Oberkante des Fundaments, h_s = d − t
+    const t0 = P();
+    const g = rakerGeometry(t0, [1.1]);
+    eqv(g.hs, 0.5, 'h_s = d_F − t_F = 0.50 m');
+    eqv(g.c, (3.2 - 1.1 - 0.5) / Math.tan(40 * RAD), 'c aus α der untersten Steife');
+    eqv(g.list[0].alpha, 40, 'α der untersten Steife = Eingabe');
+    eqv(g.list[0].L, Math.hypot(g.c, 1.6), 'Steifenlänge √(c² + Δy²)');
+    const g2 = rakerGeometry(P({ levels: [0.6, 1.8] }), [0.6, 1.8]);
+    check(g2.list[0].alpha > g2.list[1].alpha && near(g2.list[1].alpha, 40), 'zwei Lagen: obere Steife steiler, untere mit α = 40°');
+    const gd = rakerGeometry(P({}, {}, { mode: 'dist', dist: 2.0 }), [1.1]);
+    eqv(gd.c, 2.0, 'Abstand c eingegeben');
+    eqv(gd.list[0].alpha, Math.atan2(1.6, 2.0) / RAD, 'α = atan(Δy / c)');
+    // Rechnung
+    const r = computeTrench(t0);
+    const lv = r.levels[0];
+    check(r.pit && r.abut && r.rake && r.wall && r.waler, 'Baugrube: Wand, Longarine, Steifen, Widerlager gerechnet');
+    eqv(lv.strut.N, lv.waler.Rmax / Math.cos(40 * RAD), 'N = R / cos α');
+    eqv(lv.strut.V, lv.waler.Rmax * Math.tan(40 * RAD), 'V = R · tan α');
+    eqv(lv.rake.Lk, lv.rake.L, 'l_K = Steifenlänge (leer)');
+    const res = strutResistance('HEB 120', { grade: 'S355', Lk: lv.rake.L, gammaM: 1.05, buckling: true });
+    eqv(lv.strut.NRd, res.NRd, 'Knickwiderstand mit steel-buckling.js und l_K = Steifenlänge');
+    eqv(computeTrench(P({ strut: { family: 'HEB', profile: 'HEB 120', lk: 1.2, buckling: true } })).levels[0].rake.Lk, 1.2, 'l_K eingegeben');
+    const ab = r.abut;
+    eqv(ab.H, lv.waler.Rmax, 'H = Σ R');
+    eqv(ab.V, lv.strut.V, 'V = Σ R · tan α');
+    eqv(ab.G, 24 * 2.2 * 1.3 * 1.2, 'G = γ_c · l · b · d');
+    eqv(ab.slide.Rhd, ((ab.G + ab.V) * Math.tan(34 * RAD)) / 1.1, 'Gleiten: R_h,d = (G + V) · tan φ / γ_R,h (Ortbeton δ = φ)');
+    eqv(ab.slide.Hd, 1.5 * ab.H, 'H_d = γ_F · H');
+    const M = ab.H * 1.2 - ab.V * 1.1;
+    eqv(ab.bear.e, M / (ab.G + ab.V), 'Ausmitte e = (H · d − V · l/2) / (G + V)');
+    const Nd = 1.5 * (ab.G + ab.V);
+    eqv(ab.bear.sMax, (Nd / (2.2 * 1.3)) * (1 + (6 * Math.abs(ab.bear.e)) / 2.2), 'σ_max als Trapez (e ≤ l/6)');
+    // Erdwiderstand wahlweise
+    const rp = computeTrench(P({}, { passive: true }));
+    const Kp = Math.tan((45 + 17) * RAD) ** 2;
+    eqv(rp.abut.slide.Ep, 0.5 * 19 * 0.7 ** 2 * Kp * 1.3, 'E_p = ½ · γ · t² · K_p · b (Rankine)');
+    eqv(rp.abut.slide.Rhd, ab.slide.Rhd + rp.abut.slide.Ep / 1.4, 'R_h,d mit E_p / γ_R,e');
+    // klaffende Fuge: kurzes, hohes Fundament
+    const rg = computeTrench(P({}, { l: 0.8, d: 1.5, emb: 1.0 }));
+    const bg = rg.abut.bear;
+    check(bg.gap, `kurzes hohes Fundament: Fuge klafft (e = ${fixed(bg.e, 3)} m > l/6)`);
+    if (Number.isFinite(bg.sMax)) eqv(bg.sMax, (2 * bg.Nd) / (3 * 1.3 * (0.4 - Math.abs(bg.e))), 'σ_max als Dreieck bei klaffender Fuge');
+    // Eingabefehler
+    const err = (t) => { const out = []; validateTrench(t, (ok, path, de) => { if (!ok) out.push([path, de]); }); return out; };
+    check(err(t0).length === 0, 'Standardfall ohne Eingabefehler');
+    check(err(P({ width: 2.5 })).some(([pth, de]) => pth === 'trench.width' && /passt nicht in die Baugrube/.test(de)), 'Fundament passt nicht in die Baugrube: Fehler an der Breite');
+    check(err(P({}, {}, { alpha: 80 })).some(([pth]) => pth === 'trench.rake.alpha'), `α 80° > ${RAKE_LIMITS.max}°: Fehler an der Neigung`);
+    check(err(P({}, {}, { alpha: 5 })).some(([pth]) => pth === 'trench.rake.alpha'), `α 5° < ${RAKE_LIMITS.min}°: Fehler an der Neigung`);
+    check(err(P({}, {}, { mode: 'dist', dist: 0.5 })).some(([pth, de]) => pth === 'trench.rake.dist' && /ausserhalb/.test(de)), 'c 0.50 m: Steife steiler als 70°, Fehler am Abstand');
+    check(err(P({ levels: [0.5, 2.0] }, {}, { mode: 'dist', dist: 0.7 })).some(([pth, de]) => pth === 'trench.rake.dist' && /Lage A/.test(de)), 'zwei Lagen, c 0.70 m: obere Steife zu steil, Meldung nennt Lage A');
+    check(err(P({}, { d: 2.4, emb: 0.2 })).some(([pth]) => pth === 'trench.abut.d'), 'Fundament ragt bis zur Lage: Fehler an der Höhe');
+    check(err(P({}, { emb: 1.5 })).some(([pth]) => pth === 'trench.abut.emb'), 'Einbindung grösser als die Höhe: Fehler');
+    check(err(P({}, { b: 2.0 })).some(([pth, de]) => pth === 'trench.abut.b' && /überlappen/.test(de)), 'b_F > a: Fundamente überlappen');
+    check(err(P({ kMode: 'k', kah: 0.3 })).some(([pth]) => pth === 'trench.abut.deltaMode'), 'K_ah direkt, δ aus φ: Fehler an der Sohlreibung');
+    check(err(P({ kMode: 'k', kah: 0.3 }, { deltaMode: 'input', delta: 30 })).length === 0, 'K_ah direkt mit δ eingegeben: ohne Fehler');
+    check(T({ layout: 'pit', wall: 'box' }).wall === 'sheet', 'Baugrube: Verbaubox nicht wählbar (auf Dielen)');
+    check(T({ layout: 'xyz' }).layout === 'trench', 'unbekannter Querschnitt: Graben');
+    // Texte, Ergebnis, Skizzen in beiden Sprachen
+    for (const lng of ['de', 'en']) {
+      setLanguage(lng, { store: false });
+      for (const extra of [{}, { levels: [0.6, 1.9], wall: 'soldier', foot: 'fixed', post: { family: 'HEB', profile: 'HEB 160', spacing: 1.5 } }]) {
+        const m = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+        m.trench = P(extra, { passive: !!extra.wall });
+        const all = computeAll(m);
+        const tag = `${extra.wall || 'sheet'} (${lng})`;
+        check(all.issues.length === 0 && all.trench && all.trench.pit, `${tag}: gerechnet`);
+        if (!all.trench) continue;
+        const sol = trenchSolution(m, all.trench, { explain: true });
+        const sum = trenchSummaryHtml(m, all.trench);
+        const msg = trenchMessages(m, all.trench);
+        const figs = [trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench), trenchWalerFigure(m, all.trench), trenchFrontFigure(m, all.trench)];
+        check(!/NaN|undefined|Infinity/.test(sol + sum + msg.map((x) => x.text).join('') + figs.join('')), `${tag}: keine leeren Werte`);
+        check((lng === 'de' ? /Schrägsteifen/ : /Rakers/).test(sol) && (lng === 'de' ? /Widerlager: Gleiten/ : /Abutment: sliding/).test(sol) && (lng === 'de' ? /Widerlager: Sohldruck/ : /Abutment: bearing pressure/).test(sol), `${tag}: Lösungsweg mit Steifen, Gleiten und Sohldruck`);
+        check(!/Spriess \(|Strut \(/.test(sum) && (lng === 'de' ? /Schrägsteife \(Knicken\)/ : /Raker \(buckling\)/).test(sum) && (lng === 'de' ? /Widerlager \(Gleiten\)/ : /Abutment \(sliding\)/).test(sum), `${tag}: Ergebnis mit Steife und Widerlager, ohne Spriess`);
+        check(msg.some((x) => (lng === 'de' ? /EAB/ : /EAB/).test(x.text)) && msg.some((x) => (lng === 'de' ? /Nicht nachgewiesen/ : /Not checked/).test(x.text)), `${tag}: Hinweis Lastfigur und nicht Nachgewiesenes`);
+        const sec = figs[0];
+        check(/sk-conc/.test(sec) && (sec.match(/<g transform="rotate\(/g) || []).length === all.trench.levels.length && /sk-moment-hatch/.test(sec), `${tag}: Schnitt mit Fundament, ${all.trench.levels.length} Steife(n), Erddruck`);
+        const wN = Number((sec.match(/viewBox="0 0 ([\d.]+)/) || [])[1]);
+        check(wN > 300 && wN < 1100, `${tag}: Breite der Skizze ${wN}`);
+        const cards = cardsHtml(m);
+        check(/data-path="trench\.abut\.l"/.test(cards) && /data-path="trench\.rake\.alpha"/.test(cards) && !/data-path="trench\.strut\.alpha"/.test(cards) && !/value="box"/.test(cards), `${tag}: Eingabe mit Widerlager und Steifenneigung, ohne Spriessneigung und Verbaubox`);
+      }
+    }
+    setLanguage('de', { store: false });
+    // gleicher Höhenmassstab wie die Wand daneben
+    const mf = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+    mf.trench = P();
+    const fr = trenchFrame(mf.trench);
+    const geoF = rakerGeometry(mf.trench, mf.trench.levels);
+    check(fr.k * (geoF.c + 2.2 + 0.3) <= 250 + 1e-6, 'Massstab: Fundament und Abstand passen waagrecht in 250 px');
+    const wPit = Number(/viewBox="0 0 ([\d.]+)/.exec(trenchSectionFigure(mf, computeAll(mf).trench))[1]);
+    check(wPit <= 620, `Schnitt der Baugrube höchstens 620 breit wie der Graben (figRow: 0.75 · Breite muss in die Zelle), hier ${wPit}`);
+    const src = sourcesHtml();
+    check(/help\.autodesk\.com/.test(src) && /help\.scia\.net/.test(src), 'Quellen: Gleiten nach EN 1997-1, 6.5.3 (Autodesk), Erdwiderstand null (SCIA)');
+    // Beispiel mit eigenen Zahlen
+    const ex = EXAMPLES.find((e) => e.id === 'trench-pit');
+    const me = exampleModel(ex);
+    const ae = computeAll(me);
+    const ok = ae.issues.length === 0 && ae.trench && ae.trench.pit;
+    check(ok && ae.trench.abut.slide.eta < 1 && ae.trench.abut.bear.eta < 1 && ae.trench.strut.eta < 1, `Beispiel Baugrube: ohne Eingabefehler, Gleiten η ${ok ? fixed(ae.trench.abut.slide.eta, 2) : '–'}, Sohldruck η ${ok ? fixed(ae.trench.abut.bear.eta, 2) : '–'}`);
+    // Graben bleibt wie vorher
+    const rt = computeTrench(T());
+    check(!rt.pit && rt.abut === undefined, 'Graben: ohne Widerlager');
   }));
   return groups;
 }

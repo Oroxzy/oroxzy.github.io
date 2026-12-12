@@ -148,6 +148,23 @@ export const EXAMPLES = [
     },
   },
   {
+    id: 'trench-pit',
+    title: 'Baugrube einseitig: Spundwand mit Schrägsteifen auf Betonfundamenten',
+    titleEn: 'One-sided pit: sheet pile wall with rakers on concrete footings',
+    model: {
+      mode: 'trench',
+      trench: {
+        layout: 'pit', wall: 'sheet', h: 3.2, top: 0.2, width: 7.5, gamma: 19, kMode: 'phi', phi: 34, p: 10, levels: [1.1], foot: 'pinned',
+        sheet: { family: 'LARSSEN', profile: 'Larssen 600', grade: 'S240GP' },
+        waler: { family: 'HEB', profile: 'HEB 160', count: 1, a: 1.5, n: 4, cL: 0, cR: 0 },
+        strut: { family: 'HEB', profile: 'HEB 120', alpha: 0, lk: null, buckling: true },
+        rake: { mode: 'alpha', alpha: 40, dist: 2.5 },
+        abut: { l: 2.2, b: 1.3, d: 1.2, emb: 0.7, gc: 24, deltaMode: 'phi', delta: 30, sigR: 350, gRh: 1.1, passive: true, gRe: 1.4 },
+        grade: 'S355', gammaF: 1.5, gammaM: 1.05,
+      },
+    },
+  },
+  {
     id: 'trench-box',
     title: 'Graben mit Verbaubox: Grund- und Aufsatzplatte',
     titleEn: 'Trench with a trench box: base and top plate',

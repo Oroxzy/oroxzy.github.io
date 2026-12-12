@@ -17,6 +17,21 @@
 //                  Knicken nach SIA 263 (web/shared/steel-buckling.js) mit l_K (leer: lichte Grabenbreite / cos α).
 //                  Negative Lagerkraft (Spriess auf Zug, hebt ab): Warnung „strutLift“. Geneigt: senkrechte
 //                  Komponente V = R · tan α nur ausgewiesen; beide Wände mit denselben Lagen gerechnet.
+//   Einseitige Baugrube (layout 'pit'): nur eine Wand, gleiche Rechnung 1.–4. Statt der Spriesse Schrägsteifen von
+//                  jeder Lage hinunter zu einem Betonfundament (Widerlager) in der Sohle, ein Fundament je Steifenachse
+//                  (Abstand a). Kopf der Steifen an der Wand (Lage z), Fuss an der wandseitigen Oberkante des Fundaments
+//                  im Abstand c vor der Wand, h_s = d_F − t_F über der Sohle: α_i = atan((h − z_i − h_s) / c),
+//                  Steifenlänge l_i = √(c² + (h − z_i − h_s)²). Eingabe c direkt oder aus α der untersten Steife.
+//                  N_i = R_i / cos α_i, Knicken mit l_K = l_i (Stahl wie beim Spriess). Erddruck wie beim Graben nach
+//                  Lehmann: Die Lastfiguren der EAB sind nicht frei zugänglich, DIN 4124:1981, 9.3.3 nennt das Rechteck
+//                  nur für den Grabenverbau – die App nimmt es für die einseitig gestützte Wand ebenso (gekennzeichnet).
+//                  Widerlager: H = Σ R_i, V = Σ R_i · tan α_i, G = γ_c · l_F · b_F · d_F.
+//                  Gleiten (EN 1997-1, 6.5.3, drainiert, Ortbeton δ = φ): γ_F · H ≤ (G + V) · tan δ / γ_R,h; G und V
+//                  günstig ohne Beiwert. Wahlweise dazu der Erdwiderstand vor dem eingebundenen Teil t_F:
+//                  E_p = ½ · γ · t_F² · K_p · b_F, K_p = tan²(45° + φ/2) (Rankine), geteilt durch γ_R,e.
+//                  Sohldruck: N_d = γ_F · (G + V), Ausmitte e = (H · d_F − V · l_F / 2) / (G + V) um die Mitte der
+//                  Sohlfläche, σ_max nach Trapez (e ≤ l_F/6) bzw. Dreieck mit klaffender Fuge; σ_max ≤ σ_R,d (Eingabe
+//                  aus dem Baugrundgutachten).
 //   6. Grundbruch  (wahlweise, weiche bindige Böden) F = N_c · c / (γ · t + p − q) mit t = h, N_c nach Skempton
 //                  für den langen Graben N_c = 5 · (1 + 0.2 · t/b) ≤ 7.5 (b = Grabenbreite) oder eingegeben.
 import { solveBeam } from './beam.js';
@@ -48,6 +63,7 @@ const RAD = Math.PI / 180;
 
 export function defaultTrench() {
   return {
+    layout: 'trench', // 'trench' Graben mit zwei Wänden, 'pit' einseitige Baugrube mit Schrägsteifen auf Fundamenten
     wall: 'sheet', // 'sheet' Kanaldielen oder Spundwand, 'soldier' Rühlwand, 'box' Verbaubox (trench-boxes.js)
     h: 4.2, // Grabentiefe ab Gelände [m]
     top: 0.1, // Überstand der Wand über Gelände [m]
@@ -63,6 +79,12 @@ export function defaultTrench() {
     post: { family: 'HEB', profile: 'HEB 200', spacing: 2.5 },
     waler: { family: 'HEB', profile: 'HEB 120', count: 1, a: 2.0, n: 3, cL: 0, cR: 0 },
     strut: { family: 'ROR', profile: 'ROR 159x4', alpha: 0, lk: null, buckling: true },
+    // Baugrube: Schrägsteifen ('alpha': Neigung der untersten Steife, 'dist': Abstand c Wand – Fundament)
+    rake: { mode: 'alpha', alpha: 40, dist: 2.5 },
+    // Widerlager (Betonblock je Steifenachse): Länge in Steifenrichtung l, Breite längs der Wand b, Höhe d, Einbindung
+    // unter die Sohle emb [m]; Wichte Beton γ_c, Sohlreibung δ (aus φ oder Eingabe), σ_R,d, Teilbeiwert Gleiten γ_R,h
+    // passive: Erdwiderstand vor dem eingebundenen Teil (Rankine, ohne Wandreibung) mit Teilbeiwert γ_R,e
+    abut: { l: 1.4, b: 1.0, d: 0.8, emb: 0.3, gc: 24, deltaMode: 'phi', delta: 30, sigR: 300, gRh: 1.1, passive: false, gRe: 1.4 },
     // Verbaubox: System, Plattenlänge L, Höhe der Grundplatte H, Aufsatzplatte (0 = keine) [m]
     box: { type: 'sbh-600', L: 3.5, H: 2.4, top: 1.4 },
     grade: 'S355', // Rühlwandträger, Longarinen, Spriesse
@@ -92,6 +114,13 @@ export function wallValues(name) {
 export function normalizeTrench(t) {
   const d = defaultTrench();
   if (!['sheet', 'soldier', 'box'].includes(t.wall)) t.wall = 'sheet';
+  if (!['trench', 'pit'].includes(t.layout)) t.layout = 'trench';
+  if (t.layout === 'pit' && t.wall === 'box') t.wall = 'sheet'; // Verbaubox nur im Graben
+  if (!t.rake || typeof t.rake !== 'object') t.rake = { ...d.rake };
+  if (!['alpha', 'dist'].includes(t.rake.mode)) t.rake.mode = 'alpha';
+  if (!t.abut || typeof t.abut !== 'object') t.abut = { ...d.abut };
+  for (const [k, v] of Object.entries(d.abut)) if (t.abut[k] === undefined) t.abut[k] = v;
+  if (!['phi', 'input'].includes(t.abut.deltaMode)) t.abut.deltaMode = 'phi';
   // Verbaubox: Werte aus den Auswahllisten (Text) als Zahl; unbekannte auf den nächsten Katalogwert
   if (!t.box || typeof t.box !== 'object') t.box = { ...d.box };
   if (!BOXES[t.box.type]) t.box.type = d.box.type;
@@ -133,7 +162,8 @@ export function validateTrench(t, need) {
   if (t.wall !== 'box') need(nonneg(t.top) && upTo(t.top, 5), 'trench.top', 'Überstand über Gelände 0 bis 5 m eingeben', 'Enter a projection above ground from 0 to 5 m');
   // Plausibilitätsgrenzen (keine Normwerte): Breite ab 0.3 m, Wichte bis 60 kN/m³ wie beim Schalungsdruck (fängt
   // z. B. eine Eingabe in kg/m³ ab)
-  need(Number.isFinite(t.width) && t.width >= 0.3 && upTo(t.width, 30), 'trench.width', 'Grabenbreite 0.3 bis 30 m eingeben (schmaler ist nicht plausibel)', 'Enter a trench width from 0.3 to 30 m (narrower is not plausible)');
+  if (t.layout === 'pit') need(Number.isFinite(t.width) && t.width >= 0.3 && upTo(t.width, 100), 'trench.width', 'Breite der Baugrube 0.3 bis 100 m eingeben', 'Enter a pit width from 0.3 to 100 m');
+  else need(Number.isFinite(t.width) && t.width >= 0.3 && upTo(t.width, 30), 'trench.width', 'Grabenbreite 0.3 bis 30 m eingeben (schmaler ist nicht plausibel)', 'Enter a trench width from 0.3 to 30 m (narrower is not plausible)');
   need(pos(t.gamma) && upTo(t.gamma, 60), 'trench.gamma', 'Wichte des Bodens in kN/m³ über 0 bis 60 eingeben', 'Enter a soil unit weight in kN/m³ above 0 up to 60');
   if (t.kMode === 'phi') need(Number.isFinite(t.phi) && t.phi > 0 && t.phi < 60, 'trench.phi', 'Reibungswinkel zwischen 0° und 60° eingeben', 'Enter a friction angle between 0° and 60°');
   else need(Number.isFinite(t.kah) && t.kah > 0 && t.kah <= 1, 'trench.kah', 'Erddruckbeiwert zwischen 0 und 1 eingeben', 'Enter an earth pressure coefficient between 0 and 1');
@@ -180,8 +210,9 @@ export function validateTrench(t, need) {
   need(!!profileRecord(w.profile), 'trench.waler.profile', 'Profil der Longarine wählen', 'Choose a waler section');
   need(Number.isInteger(w.count) && w.count >= 1 && w.count <= 4, 'trench.waler.count', 'Anzahl Profile 1 bis 4 eingeben', 'Enter 1 to 4 sections');
   need(!!profileRecord(t.strut.profile), 'trench.strut.profile', 'Profil des Spriesses wählen', 'Choose a strut section');
-  const alphaOk = Number.isFinite(t.strut.alpha) && t.strut.alpha >= 0 && t.strut.alpha < 60;
-  need(alphaOk, 'trench.strut.alpha', 'Neigung des Spriesses 0° bis 60° eingeben', 'Enter a strut inclination from 0° to 60°');
+  if (t.layout === 'pit') validatePit(t, need);
+  const alphaOk = t.layout !== 'pit' && Number.isFinite(t.strut.alpha) && t.strut.alpha >= 0 && t.strut.alpha < 60;
+  if (t.layout !== 'pit') need(alphaOk, 'trench.strut.alpha', 'Neigung des Spriesses 0° bis 60° eingeben', 'Enter a strut inclination from 0° to 60°');
   // Geneigter Spriess: oberes Ende an der Lage z (z ≥ Wandkopf, oben geprüft), unteres Ende an der Gegenwand um
   // b · tan α tiefer – es muss noch an der Wand liegen, also nicht unter der Sohle
   const zs = t.levels.filter(Number.isFinite);
@@ -193,10 +224,110 @@ export function validateTrench(t, need) {
     need(zLow + drop <= t.h + 1e-9, 'trench.strut.alpha', `Geneigter Spriess: Das untere Ende von Lage ${name} liegt unter der Sohle (z + b · tan α = ${low} m > h = ${t.h} m). Neigung kleiner oder Lage höher setzen`, `Inclined strut: the lower end of level ${name} lies below the base (z + b · tan α = ${low} m > h = ${t.h} m). Reduce the inclination or move the level up`);
   }
   // nur mit Knicknachweis: sonst ist das Feld verborgen und l_K wird nicht gebraucht
-  if (t.strut.buckling && t.strut.lk !== null) need(pos(t.strut.lk), 'trench.strut.lk', 'Knicklänge > 0 eingeben (leer = b / cos α)', 'Enter a buckling length > 0 (empty = b / cos α)');
+  if (t.strut.buckling && t.strut.lk !== null) need(pos(t.strut.lk), 'trench.strut.lk', t.layout === 'pit' ? 'Knicklänge > 0 eingeben (leer = Steifenlänge)' : 'Knicklänge > 0 eingeben (leer = b / cos α)', t.layout === 'pit' ? 'Enter a buckling length > 0 (empty = raker length)' : 'Enter a buckling length > 0 (empty = b / cos α)');
   need(Number.isFinite(t.gammaF) && t.gammaF >= 1, 'trench.gammaF', 'Lastbeiwert ≥ 1 eingeben', 'Enter a load factor ≥ 1');
   need(Number.isFinite(t.gammaM) && t.gammaM >= 1, 'trench.gammaM', 'Widerstandsbeiwert ≥ 1 eingeben', 'Enter a resistance factor ≥ 1');
   validateHeave(t, need);
+}
+
+// Einseitige Baugrube: Schrägsteifen und Widerlager. Grenzen der Neigung 10° … 70° und c ≥ 0.3 m sind
+// Plausibilitätsgrenzen der App (keine Normwerte): flacher drückt die Steife kaum Last ins Fundament, steiler trägt sie
+// kaum waagrecht, und unter 0.3 m ist zwischen Wand und Fundament kein Platz für Longarine und Steifenkopf.
+export const RAKE_LIMITS = { min: 10, max: 70, cMin: 0.3 };
+function validatePit(t, need) {
+  const a = t.abut;
+  const fx = (v) => Number(v).toFixed(2);
+  const ok = (v, lo, hi) => Number.isFinite(v) && v > lo && v <= hi;
+  need(ok(a.l, 0, 10), 'trench.abut.l', 'Länge des Fundaments über 0 bis 10 m eingeben', 'Enter a footing length above 0 up to 10 m');
+  need(ok(a.b, 0, 10), 'trench.abut.b', 'Breite des Fundaments über 0 bis 10 m eingeben', 'Enter a footing width above 0 up to 10 m');
+  need(ok(a.d, 0, 5), 'trench.abut.d', 'Höhe des Fundaments über 0 bis 5 m eingeben', 'Enter a footing height above 0 up to 5 m');
+  need(Number.isFinite(a.emb) && a.emb >= 0 && (!Number.isFinite(a.d) || a.emb <= a.d + 1e-9), 'trench.abut.emb', `Einbindung unter die Sohle 0 bis zur Höhe des Fundaments eingeben${Number.isFinite(a.d) ? ` (${fx(a.d)} m)` : ''}`, `Enter an embedment below the base from 0 up to the footing height${Number.isFinite(a.d) ? ` (${fx(a.d)} m)` : ''}`);
+  need(ok(a.gc, 0, 30), 'trench.abut.gc', 'Wichte des Betons über 0 bis 30 kN/m³ eingeben', 'Enter a concrete unit weight above 0 up to 30 kN/m³');
+  if (a.deltaMode === 'phi') need(t.kMode === 'phi', 'trench.abut.deltaMode', 'Sohlreibung aus φ: Der Erddruckbeiwert ist direkt eingegeben, φ fehlt – δ eingeben', 'Base friction from φ: the earth pressure coefficient is entered directly, φ is missing – enter δ');
+  else need(Number.isFinite(a.delta) && a.delta > 0 && a.delta <= 45, 'trench.abut.delta', 'Reibungswinkel der Sohlfuge über 0° bis 45° eingeben', 'Enter a base friction angle above 0° up to 45°');
+  need(Number.isFinite(a.sigR) && a.sigR > 0 && a.sigR <= 5000, 'trench.abut.sigR', 'Sohlwiderstand über 0 bis 5000 kN/m² eingeben', 'Enter a bearing resistance above 0 up to 5000 kN/m²');
+  need(Number.isFinite(a.gRh) && a.gRh >= 1 && a.gRh <= 3, 'trench.abut.gRh', 'Teilbeiwert Gleiten 1 bis 3 eingeben', 'Enter a sliding resistance factor from 1 to 3');
+  if (a.passive) {
+    need(t.kMode === 'phi', 'trench.abut.passive', 'Erdwiderstand vor dem Fundament braucht φ: Erddruckbeiwert aus dem Reibungswinkel wählen', 'Passive resistance in front of the footing needs φ: choose the earth pressure coefficient from the friction angle');
+    need(Number.isFinite(a.gRe) && a.gRe >= 1 && a.gRe <= 3, 'trench.abut.gRe', 'Teilbeiwert Erdwiderstand 1 bis 3 eingeben', 'Enter a passive resistance factor from 1 to 3');
+  }
+  const r = t.rake;
+  if (r.mode === 'alpha') need(Number.isFinite(r.alpha) && r.alpha >= RAKE_LIMITS.min && r.alpha <= RAKE_LIMITS.max, 'trench.rake.alpha', `Neigung der untersten Steife ${RAKE_LIMITS.min}° bis ${RAKE_LIMITS.max}° eingeben`, `Enter an inclination of the lowest raker from ${RAKE_LIMITS.min}° to ${RAKE_LIMITS.max}°`);
+  else need(Number.isFinite(r.dist) && r.dist >= RAKE_LIMITS.cMin && r.dist <= 30, 'trench.rake.dist', `Abstand Wand – Fundament ${RAKE_LIMITS.cMin} bis 30 m eingeben`, `Enter a wall-to-footing distance from ${RAKE_LIMITS.cMin} to 30 m`);
+  const zs = t.levels.filter(Number.isFinite);
+  const okGeo = zs.length && Number.isFinite(t.h) && t.h > 0 && ok(a.d, 0, 5) && Number.isFinite(a.emb) && a.emb >= 0 && a.emb <= a.d + 1e-9
+    && (r.mode === 'alpha' ? Number.isFinite(r.alpha) && r.alpha >= RAKE_LIMITS.min && r.alpha <= RAKE_LIMITS.max : Number.isFinite(r.dist) && r.dist >= RAKE_LIMITS.cMin);
+  if (!okGeo) return;
+  const hs = a.d - a.emb;
+  const zLow = Math.max(...zs);
+  // Fuss der Steifen mindestens 0.1 m unter der untersten Lage (wie der Abstand zweier Lagen)
+  const room = t.h - zLow - hs >= 0.1 - 1e-9;
+  need(room, 'trench.abut.d', `Das Fundament ragt bis zur untersten Lage: Oberkante ${fx(hs)} m über der Sohle, unterste Lage ${fx(t.h - zLow)} m über der Sohle. Fundament niedriger, tiefer einbinden oder die Lage höher setzen`, `The footing reaches up to the lowest level: top ${fx(hs)} m above the base, lowest level ${fx(t.h - zLow)} m above the base. Make the footing lower, embed it deeper or move the level up`);
+  if (!room) return;
+  const g = rakerGeometry(t, zs);
+  const path = r.mode === 'alpha' ? 'trench.rake.alpha' : 'trench.rake.dist';
+  if (r.mode === 'alpha') need(g.c >= RAKE_LIMITS.cMin - 1e-9, path, `Fundament näher als ${RAKE_LIMITS.cMin} m an der Wand (c = ${fx(g.c)} m): kein Platz für Longarine und Steifenkopf. Neigung kleiner wählen`, `Footing closer than ${RAKE_LIMITS.cMin} m to the wall (c = ${fx(g.c)} m): no room for waler and raker head. Choose a smaller inclination`);
+  const bad = g.list.filter((x) => x.alpha < RAKE_LIMITS.min - 1e-9 || x.alpha > RAKE_LIMITS.max + 1e-9);
+  if (bad.length) {
+    const x = bad[0];
+    const name = levelName([...zs].sort((p, q) => p - q).indexOf(x.z));
+    need(false, path, `Steife der Lage ${name}: Neigung α = ${x.alpha.toFixed(1)}° ausserhalb ${RAKE_LIMITS.min}° … ${RAKE_LIMITS.max}° (c = ${fx(g.c)} m). Fundament weiter weg oder näher an die Wand setzen`, `Raker of level ${name}: inclination α = ${x.alpha.toFixed(1)}° outside ${RAKE_LIMITS.min}° … ${RAKE_LIMITS.max}° (c = ${fx(g.c)} m). Move the footing further away or closer to the wall`);
+  }
+  if (ok(a.l, 0, 10) && Number.isFinite(t.width) && t.width >= 0.3) need(g.c + a.l <= t.width + 1e-9, 'trench.width', `Das Fundament passt nicht in die Baugrube: c + l_F = ${fx(g.c)} + ${fx(a.l)} = ${fx(g.c + a.l)} m > B = ${fx(t.width)} m`, `The footing does not fit into the pit: c + l_F = ${fx(g.c)} + ${fx(a.l)} = ${fx(g.c + a.l)} m > B = ${fx(t.width)} m`);
+  if (ok(a.b, 0, 10) && Number.isFinite(t.waler.a) && t.waler.a >= 0.3) need(a.b <= t.waler.a + 1e-9, 'trench.abut.b', `Fundament breiter als der Steifenabstand (b_F = ${fx(a.b)} m > a = ${fx(t.waler.a)} m): Die Fundamente überlappen. Schmaler wählen oder die Steifen weiter auseinander setzen`, `Footing wider than the raker spacing (b_F = ${fx(a.b)} m > a = ${fx(t.waler.a)} m): the footings overlap. Choose a narrower one or space the rakers further apart`);
+}
+
+// Geometrie der Schrägsteifen: Fuss an der wandseitigen Oberkante des Fundaments, c vor der Wand, h_s über der Sohle.
+// zs: Tiefen der Lagen ab Gelände. α in Grad
+export function rakerGeometry(t, zs) {
+  const hs = t.abut.d - t.abut.emb;
+  const zLow = Math.max(...zs);
+  const c = t.rake.mode === 'alpha' ? (t.h - zLow - hs) / Math.tan(t.rake.alpha * RAD) : t.rake.dist;
+  const list = zs.map((z) => {
+    const dy = t.h - z - hs;
+    return { z, dx: c, dy, alpha: Math.atan2(dy, c) / RAD, L: Math.hypot(c, dy) };
+  });
+  return { c, hs, list };
+}
+
+// Widerlager: Gleiten und Sohldruck (siehe Kopf). levels mit lv.waler.Rmax und lv.rake
+function abutOf(t, levels, gammaF) {
+  const a = t.abut;
+  const loads = levels.map((lv) => ({ name: lv.name, R: Math.max(0, lv.waler.Rmax), tan: Math.tan(lv.rake.alpha * RAD) }));
+  const H = loads.reduce((s, x) => s + x.R, 0);
+  const V = loads.reduce((s, x) => s + x.R * x.tan, 0);
+  const G = a.gc * a.l * a.b * a.d;
+  const delta = a.deltaMode === 'phi' ? t.phi : a.delta;
+  const tanD = Math.tan(delta * RAD);
+  const Hd = gammaF * H;
+  const Rh = (G + V) * tanD;
+  const Kp = a.passive && t.kMode === 'phi' ? Math.tan((45 + t.phi / 2) * RAD) ** 2 : 0;
+  const Ep = 0.5 * t.gamma * a.emb ** 2 * Kp * a.b;
+  const Rhd = Rh / a.gRh + (Ep > 0 ? Ep / a.gRe : 0);
+  const slide = { Hd, Rh, Kp, Ep, Rhd, eta: Rhd > 0 ? Hd / Rhd : Infinity };
+  const Nk = G + V;
+  const M = H * a.d - V * (a.l / 2);
+  const e = Nk > 0 ? M / Nk : 0;
+  const ea = Math.abs(e);
+  const A = a.l * a.b;
+  const Nd = gammaF * Nk;
+  let sMax;
+  let sMin;
+  let lc = a.l;
+  if (ea <= a.l / 6 + 1e-12) {
+    sMax = (Nd / A) * (1 + (6 * ea) / a.l);
+    sMin = (Nd / A) * (1 - (6 * ea) / a.l);
+  } else if (ea < a.l / 2) {
+    lc = 3 * (a.l / 2 - ea);
+    sMax = (2 * Nd) / (a.b * lc);
+    sMin = 0;
+  } else {
+    lc = 0;
+    sMax = Infinity;
+    sMin = 0;
+  }
+  const bear = { Nk, Nd, M, e, A, lc, sMax, sMin, sigR: a.sigR, eta: sMax / a.sigR, gap: ea > a.l / 6 + 1e-12, third: ea > a.l / 3 + 1e-12, back: e >= 0 };
+  return { loads, H, V, G, delta, tanD, slide, bear, hs: a.d - a.emb };
 }
 
 function validateHeave(t, need) {
@@ -445,6 +576,11 @@ export function computeTrench(t) {
   // ohne Knicknachweis zählt eine (verborgene) eingegebene Knicklänge nicht
   const Lk = t.strut.buckling && t.strut.lk !== null ? t.strut.lk : t.width / cosA;
   const strutRes = strutResistance(t.strut.profile, { grade: t.grade, Lk, gammaM: t.gammaM, buckling: t.strut.buckling });
+  // Baugrube: je Lage eine eigene Schrägsteife (Neigung, Länge, Knicklänge)
+  const pit = t.layout === 'pit';
+  const geo = pit ? rakerGeometry(t, levels.map((x) => x.z)) : null;
+  const lkOf = (g) => (t.strut.buckling && t.strut.lk !== null ? t.strut.lk : g.L);
+  if (pit) levels.forEach((lv, i) => { const g = geo.list[i]; lv.rake = { ...g, Lk: lkOf(g), res: strutResistance(t.strut.profile, { grade: t.grade, Lk: lkOf(g), gammaM: t.gammaM, buckling: t.strut.buckling }) }; });
   for (const lv of levels) {
     const R = lv.R;
     const ws = soldier
@@ -458,10 +594,13 @@ export function computeTrench(t) {
     const jMax = idxBy(wsR.reactions, (a, b, tol) => a > b + tol);
     const Rmax = wsR.reactions[jMax];
     lv.waler = { sol: ws, M, Rmax: Rmax.R, RmaxAt: Rmax.s, RmaxIdx: jMax, ...bending(M, t.gammaF, t.gammaM, fy, w.count * wRec.Wy) };
-    const N = Rmax.R / cosA;
+    const cA = pit ? Math.cos(lv.rake.alpha * RAD) : cosA;
+    const tA = pit ? Math.tan(lv.rake.alpha * RAD) : tanA;
+    const res = pit ? lv.rake.res : strutRes;
+    const N = Rmax.R / cA;
     const Nd = t.gammaF * N;
     // V: senkrechte Komponente beim geneigten Spriess (geht in Anschluss und Konsole, nicht nachgewiesen)
-    lv.strut = { N, Nd, V: Rmax.R * tanA, NRd: strutRes.NRd, eta: Nd > 0 ? (Number.isFinite(strutRes.NRd) && strutRes.NRd > 0 ? Nd / strutRes.NRd : Infinity) : 0 };
+    lv.strut = { N, Nd, V: Rmax.R * tA, NRd: res.NRd, eta: Nd > 0 ? (Number.isFinite(res.NRd) && res.NRd > 0 ? Nd / res.NRd : Infinity) : 0 };
     // Zug in einem Spriess (Lagerkraft der Longarine < 0), nur wenn die Lage selbst Druck bekommt (sonst Warnung „tension“);
     // Rühlwand: kleinste Lagerkraft über alle Versätze der Träger
     let lift = null;
@@ -478,9 +617,13 @@ export function computeTrench(t) {
     if (R < -1e-6) warnings.push({ kind: 'tension', level: lv.name, z: lv.z, R });
   }
   const govWaler = levels.reduce((m, x) => (x.waler.M > m.waler.M ? x : m), levels[0]);
-  const govStrut = levels.reduce((m, x) => (x.strut.N > m.strut.N ? x : m), levels[0]);
+  // Baugrube: Die Steifen sind verschieden lang, massgebend ist die grösste Ausnutzung (bei gleicher die grössere Kraft)
+  const govStrut = pit
+    ? levels.reduce((m, x) => (x.strut.eta > m.strut.eta + 1e-9 || (Math.abs(x.strut.eta - m.strut.eta) <= 1e-9 && x.strut.N > m.strut.N) ? x : m), levels[0])
+    : levels.reduce((m, x) => (x.strut.N > m.strut.N ? x : m), levels[0]);
+  const govRes = pit ? govStrut.rake.res : strutRes;
   if (foot && foot.R < -1e-6) warnings.push({ kind: 'footTension', R: foot.R });
-  if (strutRes.unsupported) warnings.push({ kind: 'strutUnsupported', name: t.strut.profile, text: strutRes.unsupported });
+  if (govRes.unsupported) warnings.push({ kind: 'strutUnsupported', name: t.strut.profile, text: govRes.unsupported });
   const waler = {
     L: Lw, supports: wSupports, posts, offsetM, offsetR, rec: wRec, count: w.count, fy, gov: govWaler,
     best: lightest(familyNames('rolled', w.family), (n) => {
@@ -489,15 +632,31 @@ export function computeTrench(t) {
     }),
   };
   const strut = {
-    name: t.strut.profile, Lk, cosA, tanA, res: strutRes, gov: govStrut, Nd: govStrut.strut.Nd, V: govStrut.strut.V, eta: govStrut.strut.eta, buckling: t.strut.buckling,
+    name: t.strut.profile, Lk: pit ? govStrut.rake.Lk : Lk, cosA: pit ? Math.cos(govStrut.rake.alpha * RAD) : cosA, tanA: pit ? Math.tan(govStrut.rake.alpha * RAD) : tanA, res: govRes, gov: govStrut, Nd: govStrut.strut.Nd, V: govStrut.strut.V, eta: govStrut.strut.eta, buckling: t.strut.buckling,
+    // leichtestes Profil: alle Lagen (Baugrube: jede mit ihrer Knicklänge)
     best: govStrut.strut.Nd > 0 ? lightest(familyNames('rolled', t.strut.family), (n) => {
-      const r = strutResistance(n, { grade: t.grade, Lk, gammaM: t.gammaM, buckling: t.strut.buckling });
-      return r && { ok: Number.isFinite(r.NRd) && r.NRd >= govStrut.strut.Nd - 1e-6, g: r.g, NRd: r.NRd };
+      const cases = pit ? levels.map((lv) => ({ Lk: lv.rake.Lk, Nd: lv.strut.Nd })) : [{ Lk, Nd: govStrut.strut.Nd }];
+      let r = null;
+      let ok = true;
+      for (const c of cases) {
+        const x = strutResistance(n, { grade: t.grade, Lk: c.Lk, gammaM: t.gammaM, buckling: t.strut.buckling });
+        if (!x) return null;
+        if (!(Number.isFinite(x.NRd) && x.NRd >= c.Nd - 1e-6)) ok = false;
+        if (!r || x.NRd / Math.max(c.Nd, 1e-9) < r.NRd / Math.max(r.Nd, 1e-9)) r = { ...x, Nd: c.Nd };
+      }
+      return { ok, g: r.g, NRd: r.NRd };
     }) : null,
   };
 
   const heave = heaveOf(t, t.width);
-  return { ok: true, Kah, e1, e2, eah, Eah: eah * t.h, soldier, bw, q, wall, levels, waler, strut, heave, warnings };
+  const out = { ok: true, Kah, e1, e2, eah, Eah: eah * t.h, soldier, bw, q, wall, levels, waler, strut, heave, warnings };
+  if (pit) {
+    out.pit = true;
+    out.rake = geo;
+    out.abut = abutOf(t, levels, t.gammaF);
+    if (out.abut.bear.third) warnings.push({ kind: 'abutGap', e: out.abut.bear.e });
+  }
+  return out;
 }
 
 // ---- Grundbruch nach Skempton (b: Breite des Grabens; bei der Verbaubox die Grabenbreite aussen) ----

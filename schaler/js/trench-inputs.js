@@ -16,6 +16,8 @@ const isTrench = (m) => m.mode === 'trench';
 const isSheet = (m) => m.trench.wall === 'sheet';
 const isBox = (m) => m.trench.wall === 'box';
 const notBox = (m) => isTrench(m) && !isBox(m);
+const isPit = (m) => isTrench(m) && m.trench.layout === 'pit';
+const isDitch = (m) => notBox(m) && m.trench.layout !== 'pit';
 const fm = (v) => v.toFixed(2);
 // Verbaubox: Systeme nach Namen, Plattenlängen mit L_c bzw. R_k, Grundplatten mit h_c, Aufsatzplatten
 const boxSys = (m) => BOXES[m.trench.box.type];
@@ -30,16 +32,21 @@ export function trenchCards() {
   return [
     {
       id: 'trenchCard',
-      title: L('Graben', 'Trench'),
+      title: (m) => (isPit(m) ? L('Baugrube', 'Excavation pit') : L('Graben', 'Trench')),
       show: isTrench,
-      help: (m) => (isBox(m)
+      help: (m) => (isPit(m)
+        ? L('Einseitige Baugrube: eine Verbauwand mit Longarinen, schräg abgestützt mit Steifen auf Betonfundamenten (Widerlager) in der Sohle.', 'One-sided excavation pit: one retaining wall with walers, braced by inclined rakers bearing on concrete footings (abutments) in the base.')
+        : isBox(m)
         ? L('Graben mit Verbaubox: Platten mit eingebauten Streben bzw. Spindeln, von der Sohle bis über das Gelände.', 'Trench with a trench box: plates with built-in struts or spindles, from the base up to above ground.')
         : L('Graben mit senkrechter Spriessung: Wand aus Kanaldielen, Spundbohlen oder als Rühlwand, gehalten von Longarinen (Gurten) und Spriessen.', 'Trench with vertical shoring: wall of trench sheets, sheet piles or a soldier pile wall, held by walers and struts.')),
       fields: [
-        sel('trench.wall', L('Wand', 'Wall'), [['sheet', L('Kanaldielen oder Spundwand', 'Trench sheets or sheet piles')], ['soldier', L('Rühlwand (Träger mit Ausfachung)', 'Soldier pile wall (piles with lagging)')], ['box', L('Verbaubox (Platten mit Streben)', 'Trench box (plates with struts)')]]),
-        num('trench.h', L('Grabentiefe ab Gelände', 'Trench depth below ground'), 'h', 'm'),
+        sel('trench.layout', L('Querschnitt', 'Cross-section'), [['trench', L('Graben: zwei Wände, Spriesse', 'Trench: two walls, struts')], ['pit', L('Baugrube einseitig: Schrägsteifen auf Fundamenten', 'One-sided pit: rakers on footings')]]),
+        sel('trench.wall', L('Wand', 'Wall'), [], { optionsOf: (m) => [['sheet', L('Kanaldielen oder Spundwand', 'Trench sheets or sheet piles')], ['soldier', L('Rühlwand (Träger mit Ausfachung)', 'Soldier pile wall (piles with lagging)')], ...(isPit(m) ? [] : [['box', L('Verbaubox (Platten mit Streben)', 'Trench box (plates with struts)')]])] }),
+        num('trench.h', L('Grabentiefe ab Gelände', 'Trench depth below ground'), 'h', 'm', { show: (m) => !isPit(m) }),
+        num('trench.h', L('Tiefe der Baugrube ab Gelände', 'Pit depth below ground'), 'h', 'm', { key: 'trench.pitDepth', show: isPit }),
         num('trench.top', L('Wand über Gelände', 'Wall above ground'), '', 'm', { show: notBox }),
-        num('trench.width', L('Lichte Grabenbreite', 'Clear trench width'), 'b', 'm', { show: notBox }),
+        num('trench.width', L('Lichte Grabenbreite', 'Clear trench width'), 'b', 'm', { show: isDitch }),
+        num('trench.width', L('Breite der Baugrube vor der Wand', 'Pit width in front of the wall'), 'B', 'm', { key: 'trench.pitWidth', show: isPit }),
         num('trench.width', L('Lichte Breite zwischen den Platten', 'Clear width between the plates'), 'b', 'm', { key: 'trench.boxWidth', show: isBox }),
         sel('trench.foot', L('Fuss der Wand an der Sohle', 'Toe of the wall at the base'), [['free', L('frei (Kragarm unter der untersten Lage)', 'free (cantilever below the lowest level)')], ['pinned', L('gelenkig gestützt', 'pinned')], ['fixed', L('eingespannt (Rühlwandträger)', 'fixed (soldier pile)')]], { show: notBox }),
       ],
@@ -53,7 +60,8 @@ export function trenchCards() {
         sel('trench.kMode', L('Erddruckbeiwert', 'Earth pressure coefficient'), [['phi', L('aus dem Reibungswinkel', 'from the friction angle')], ['k', L('direkt eingeben', 'enter directly')]]),
         num('trench.phi', L('Reibungswinkel', 'Friction angle'), 'φ', '°', { show: (m) => m.trench.kMode === 'phi' }),
         num('trench.kah', L('Erddruckbeiwert', 'Earth pressure coefficient'), 'K<sub>ah</sub>', '', { show: (m) => m.trench.kMode === 'k' }),
-        num('trench.p', L('Auflast neben dem Graben', 'Surcharge beside the trench'), 'p', 'kN/m²'),
+        num('trench.p', L('Auflast neben dem Graben', 'Surcharge beside the trench'), 'p', 'kN/m²', { show: (m) => !isPit(m) }),
+        num('trench.p', L('Auflast hinter der Wand', 'Surcharge behind the wall'), 'p', 'kN/m²', { key: 'trench.pitP', show: isPit }),
         { type: 'note', text: () => L('Erddruck nach Lehmann: e_ah = (0.65 · γ · h + 1.3 · p) · K_ah, als Rechteck von Gelände bis Sohle.', 'Earth pressure after Lehmann: e_ah = (0.65 · γ · h + 1.3 · p) · K_ah, as a rectangle from ground level to the base.') },
       ],
     },
@@ -61,7 +69,7 @@ export function trenchCards() {
       id: 'trenchLevelsCard',
       title: L('Lagen der Longarinen', 'Waler levels'),
       show: notBox,
-      help: L('Tiefe ab Gelände; über Gelände negativ (z. B. −0.10 m am Wandkopf).', 'Depth below ground; negative above ground (e.g. −0.10 m at the top of the wall).'),
+      help: (m) => (isPit(m) ? L('Tiefe ab Gelände; über Gelände negativ. Je Lage eine Schrägsteife zum Fundament.', 'Depth below ground; negative above ground. One raker per level down to the footing.') : L('Tiefe ab Gelände; über Gelände negativ (z. B. −0.10 m am Wandkopf).', 'Depth below ground; negative above ground (e.g. −0.10 m at the top of the wall).')),
       fields: [],
       extra: levelsHtml,
     },
@@ -85,23 +93,49 @@ export function trenchCards() {
     },
     {
       id: 'trenchWalerCard',
-      title: L('Longarine und Spriess', 'Waler and strut'),
+      title: (m) => (isPit(m) ? L('Longarine und Schrägsteife', 'Waler and raker') : L('Longarine und Spriess', 'Waler and strut')),
       show: notBox,
       fields: [
-        num('trench.waler.a', L('Spriessabstand', 'Strut spacing'), 'a', 'm'),
+        num('trench.waler.a', L('Spriessabstand', 'Strut spacing'), 'a', 'm', { show: (m) => !isPit(m) }),
+        num('trench.waler.a', L('Steifenabstand längs der Wand', 'Raker spacing along the wall'), 'a', 'm', { key: 'trench.rakerSpacing', show: isPit }),
         num('trench.waler.n', L('Felder der Longarine', 'Spans of the waler'), 'n', '', { int: true }),
         num('trench.waler.cL', L('Kragarm links', 'Cantilever left'), 'c<sub>l</sub>', 'm'),
         num('trench.waler.cR', L('Kragarm rechts', 'Cantilever right'), 'c<sub>r</sub>', 'm'),
         sel('trench.waler.family', L('Reihe Longarine', 'Waler series'), WALER_FAMILIES.map((x) => [x, x])),
         sel('trench.waler.profile', L('Profil Longarine', 'Waler section'), [], { optionsOf: (m) => names('rolled', m.trench.waler.family) }),
         num('trench.waler.count', L('Profile nebeneinander (z. B. 2 × UPN)', 'Sections side by side (e.g. 2 × UPN)'), 'n', L('Stück', 'pcs'), { int: true }),
-        heading(L('Spriess', 'Strut')),
-        sel('trench.strut.family', L('Reihe Spriess', 'Strut series'), STRUT_FAMILIES.map((x) => [x, x === 'ROR' ? L('ROR Rundrohr', 'ROR circular tube') : x])),
-        sel('trench.strut.profile', L('Profil Spriess', 'Strut section'), [], { optionsOf: (m) => names('rolled', m.trench.strut.family) }),
-        num('trench.strut.alpha', L('Neigung des Spriesses', 'Strut inclination'), 'α', '°'),
+        heading(L('Spriess', 'Strut'), { show: (m) => !isPit(m) }),
+        heading(L('Schrägsteife (Stahlträger oder Rohr)', 'Raker (steel beam or tube)'), { key: 'trench.rakerHead', show: isPit }),
+        sel('trench.strut.family', L('Reihe', 'Series'), STRUT_FAMILIES.map((x) => [x, x === 'ROR' ? L('ROR Rundrohr', 'ROR circular tube') : x])),
+        sel('trench.strut.profile', L('Profil', 'Section'), [], { optionsOf: (m) => names('rolled', m.trench.strut.family) }),
+        num('trench.strut.alpha', L('Neigung des Spriesses', 'Strut inclination'), 'α', '°', { show: (m) => !isPit(m) }),
         check('trench.strut.buckling', L('Knicken nachweisen', 'Check buckling')),
-        num('trench.strut.lk', L('Knicklänge (leer = b / cos α)', 'Buckling length (empty = b / cos α)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: '= b / cos α', show: (m) => m.trench.strut.buckling }),
+        num('trench.strut.lk', L('Knicklänge (leer = b / cos α)', 'Buckling length (empty = b / cos α)'), 'l<sub>K</sub>', 'm', { nullable: true, placeholder: '= b / cos α', show: (m) => m.trench.strut.buckling && !isPit(m) }),
+        num('trench.strut.lk', L('Knicklänge (leer = Steifenlänge)', 'Buckling length (empty = raker length)'), 'l<sub>K</sub>', 'm', { key: 'trench.rakerLk', nullable: true, placeholder: L('= Länge', '= length'), show: (m) => m.trench.strut.buckling && isPit(m) }),
         sel('trench.grade', L('Stahlsorte Träger, Longarine, Spriess', 'Steel grade piles, waler, strut'), grades(STEEL_GRADES)),
+      ],
+    },
+    {
+      id: 'trenchAbutCard',
+      title: L('Schrägsteifen und Widerlager', 'Rakers and abutment'),
+      show: isPit,
+      help: L('Je Steifenachse ein Betonblock in der Sohle. Alle Steifen einer Achse enden an seiner wandseitigen Oberkante.', 'One concrete block in the base per raker axis. All rakers of an axis end at its top edge facing the wall.'),
+      fields: [
+        sel('trench.rake.mode', L('Lage des Fundaments', 'Position of the footing'), [['alpha', L('aus der Neigung der untersten Steife', 'from the inclination of the lowest raker')], ['dist', L('Abstand Wand – Fundament', 'distance wall – footing')]]),
+        num('trench.rake.alpha', L('Neigung der untersten Steife', 'Inclination of the lowest raker'), 'α', '°', { show: (m) => m.trench.rake.mode === 'alpha' }),
+        num('trench.rake.dist', L('Abstand Wand – Vorderkante Fundament', 'Distance wall – front of footing'), 'c', 'm', { show: (m) => m.trench.rake.mode === 'dist' }),
+        heading(L('Betonfundament', 'Concrete footing')),
+        num('trench.abut.l', L('Länge in Steifenrichtung', 'Length in raker direction'), 'l<sub>F</sub>', 'm'),
+        num('trench.abut.b', L('Breite längs der Wand', 'Width along the wall'), 'b<sub>F</sub>', 'm'),
+        num('trench.abut.d', L('Höhe', 'Height'), 'd<sub>F</sub>', 'm'),
+        num('trench.abut.emb', L('davon unter der Sohle', 'of which below the base'), 't<sub>F</sub>', 'm'),
+        num('trench.abut.gc', L('Wichte des Betons', 'Unit weight of concrete'), 'γ<sub>c</sub>', 'kN/m³'),
+        sel('trench.abut.deltaMode', L('Reibung in der Sohlfuge', 'Friction in the base joint'), [['phi', L('δ = φ (Ortbeton)', 'δ = φ (cast in situ)')], ['input', L('δ eingeben', 'enter δ')]]),
+        num('trench.abut.delta', L('Reibungswinkel der Sohlfuge', 'Base friction angle'), 'δ', '°', { show: (m) => m.trench.abut.deltaMode === 'input' }),
+        num('trench.abut.gRh', L('Teilbeiwert Gleiten', 'Partial factor sliding'), 'γ<sub>R,h</sub>', ''),
+        check('trench.abut.passive', L('Erdwiderstand vor dem eingebundenen Teil ansetzen', 'Include passive resistance in front of the embedded part')),
+        num('trench.abut.gRe', L('Teilbeiwert Erdwiderstand', 'Partial factor passive resistance'), 'γ<sub>R,e</sub>', '', { show: (m) => m.trench.abut.passive }),
+        num('trench.abut.sigR', L('Sohlwiderstand (Bemessungswert, aus dem Baugrundgutachten)', 'Bearing resistance (design value, from the geotechnical report)'), 'σ<sub>R,d</sub>', 'kN/m²'),
       ],
     },
     {

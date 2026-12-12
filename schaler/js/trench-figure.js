@@ -9,6 +9,8 @@
 //   trenchFrontFigure    Ansicht der Grabenwand mit Grundriss (trench-figure-front.js)
 // Die Skizzen ändern keine Zahl: Sie zeichnen nur, was trench.js gerechnet hat. Profile sind überhöht gezeichnet.
 import { L } from './i18n.js';
+import { rakerGeometry } from './trench.js';
+import { trenchPitFigure, PIT_MARGIN, PIT_SPAN_PX } from './trench-figure-pit.js';
 import { trenchKit, memberGeo, soilKindOf, unitsOf, keyValues, textWidth, clamp, memberScale, r1, f } from './trench-figure-kit.js';
 
 export { trenchFrontFigure } from './trench-figure-front.js';
@@ -18,15 +20,27 @@ const RAD = Math.PI / 180;
 // ---------- Schnitt quer zum Graben ----------
 // Gemeinsamer Höhenmassstab von Schnitt und Wand (stehen nebeneinander): gleiche px je m, gleiche Lage des
 // Wandkopfs und gleiche Bildhöhe, damit Lagen, Gelände und Sohle in beiden Bildern auf einer Linie liegen
+// Baugrube: auch so, dass Fundament und Abstand zur Wand waagrecht im gleichen Massstab Platz haben (höchstens
+// PIT_SPAN_PX, damit die ganze Skizze nicht breiter wird als der Schnitt des Grabens, etwa 600: figRow in app.js
+// verlangt 0.75 · Breite, sonst wird sie links abgeschnitten)
 export function trenchFrame(t) {
   const D = t.top + t.h;
-  const k = Math.min(340 / D, 130);
+  let k = Math.min(340 / D, 130);
+  if (t.layout === 'pit') {
+    const zs = t.levels.filter(Number.isFinite);
+    if (zs.length) {
+      const g = rakerGeometry(t, zs);
+      const span = g.c + t.abut.l + PIT_MARGIN;
+      if (Number.isFinite(span) && span > 0) k = Math.min(k, PIT_SPAN_PX / span);
+    }
+  }
   const yTop = 62;
   return { D, k, yTop, H: yTop + D * k + 84 };
 }
 
 export function trenchSectionFigure(model, r) {
   const t = model.trench;
+  if (r.pit) return trenchPitFigure(model, r, trenchFrame(t));
   const K = trenchKit('ts');
   const { pal, lw, T } = K;
   const U = unitsOf(r);
