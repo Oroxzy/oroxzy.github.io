@@ -6,6 +6,7 @@ import {
   equationTex, reactionTex, pivotSwitch,
 } from '../shared/steps.js';
 import { t, t_, tr } from '../shared/i18n.js';
+import { termsBox } from '../shared/design-terms.js';
 
 // Bausteine aus shared/steps.js, hier weitergereicht (andere Module holen sie aus solution.js)
 export { tex, unit, step, why };
@@ -163,6 +164,9 @@ function explainForces(forces, zeros, decimals, supportsX = []) {
 // Modulebene: deutsch (nur markiert); renderSolution gibt den Text mit t() aus
 const BLOCKED_TEXT = t_('Noch kein Lösungsweg: zuerst die rote Meldung oben beheben.');
 // Ohne Lasten (SC2-21): eine Zeile mit dem nächsten Schritt statt fünf Schritten mit Nullen
+// Erklärsatz, nur in der Stufe „Erklärt“ (die Stufen „Übersicht“ und „Prüfung“ bleiben, wie sie sind)
+const note = (html) => `<p class="sol-note">${html}</p>`;
+
 const NO_LOADS_TEXT = t_('Noch keine Lasten – unten links „+ Einzellast“ oder „+ Streckenlast“.');
 export const SOLUTION_BLOCKED = `<p class="sol-blocked">${BLOCKED_TEXT}</p>`;
 
@@ -179,6 +183,9 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
   const { steps } = result;
   // Markierung für den Hinweis zu „≈“: zählt jedes „≈“, das relation() ab hier liefert
   const approx = approxMark();
+  // Stufe „Erklärt“: Box „Begriffe“ mit den neuen Formelzeichen jedes Schritts (shared/design-terms.js)
+  const termsSeen = new Set();
+  const terms = (body) => termsBox(body, termsSeen);
 
   // 1) ΣH = 0
   {
@@ -199,7 +206,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
       const calc = -shown.reduce((sum, term) => sum + term.sign * Number(term.text), 0);
       body += `<div class="sol-res">${tex(reactionTex(h.unknown, h.result, decimals, ['right', 'left'], 'kN', relation(calc, n(h.result, decimals))))}</div>`;
     }
-    if (explain) body += explainH(result, decimals);
+    if (explain) body += terms(body) + explainH(result, decimals);
     blocks.push(step(1, sumTitle('H'), AXIS_HINT.H, body));
   }
 
@@ -243,7 +250,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     if (zeroLever.length) {
       body += `<p class="sol-note">${tr`Hebelarm 0 (Wirkungslinie durch den Drehpunkt): ${zeroLever.map((term) => qLabel(term)).join(', ')}.`}</p>`;
     }
-    if (explain) body += explainM(result, decimals);
+    if (explain) body += terms(body) + explainM(result, decimals);
     blocks.push(step(2, sumTitle('M', escapeHtml(m.pivot)), SENSE_HINT, body));
   }
 
@@ -270,7 +277,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     const downCalc = -v.terms.reduce((sum, term) => sum + (Math.sign(term.value) || 1) * shownV(term), 0);
     body += `<div class="sol-eq">${tex(`${texName(v.unknown)} ${relation(downCalc, down)} ${down} ${known >= 0 ? '-' : '+'} ${knownText} ${relation(vCalc, vText)} ${vText}${unit('kN')}`)}</div>`;
     body += `<div class="sol-res">${tex(reactionTex(v.unknown, v.result, decimals))}</div>`;
-    if (explain) body += explainV(result, decimals);
+    if (explain) body += note(tr`Jetzt ist nur noch ${htmlName(v.unknown)} unbekannt: Alle senkrechten Kräfte zusammen ergeben null, nach oben positiv.`) + terms(body) + explainV(result, decimals);
     blocks.push(step(3, sumTitle('V'), AXIS_HINT.V, body));
   }
 
@@ -279,7 +286,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
     const c = steps.check;
     const ok = Math.abs(c.residual) < 1e-6;
     let body = `<div class="sol-eq">${tex(`\\Sigma M_{(${c.pivot})} = ${n(c.residual, Math.max(decimals, 2))}${unit('kNm')}\\ ${ok ? '\\checkmark' : '\\times'}`)}</div><p class="sol-note">${t('Momentensumme aller Kräfte und Lagerkräfte um das andere Lager.')}</p>`;
-    if (explain) body += explainCheck(result, decimals);
+    if (explain) body += terms(body) + explainCheck(result, decimals);
     blocks.push(step(4, checkTitle(escapeHtml(c.pivot)), '', body));
   }
 
@@ -321,7 +328,7 @@ export function renderSolution(result, forces, decimals = 2, options = {}) {
       body += `<p class="sol-note">${tr`Kräfte neben der Trägerachse (Stiel, Konsole, Stütze) wirken auf den Träger als Einzelmoment Kraft · Abstand: ${forces.couples.map((c) => tr`${htmlName(c.label)}: ${label(c.c, decimals)} kNm bei x = ${measure(c.x)} m`).join('; ')}.`}</p>`;
     }
     body += `<details class="sol-details"><summary>${t('Werte an allen Stellen (links / rechts der Stelle)')}</summary><table class="sol-table"><thead><tr><th class="num">x [m]</th><th class="num">V [kN]</th><th class="num">M [kNm]</th></tr></thead><tbody>${rows.join('')}</tbody></table></details>`;
-    if (explain) body += explainForces(forces, zeros, decimals, result.reactions.map((r) => r.x));
+    if (explain) body += note(t('Das grösste Moment liegt dort, wo die Querkraft V durch null geht oder ihr Vorzeichen wechselt. An Lagern und Einzellasten springt V um die Kraft.')) + terms(body) + explainForces(forces, zeros, decimals, result.reactions.map((r) => r.x));
     blocks.push(step(5, t_('Schnittgrössen'), t_('V positiv: Kräfte links vom Schnitt nach oben · M positiv: Zug unten'), body));
   } else if (forces && !forces.ok) {
     // forces.reason ist schon übersetzt (statik.js, internalForces)

@@ -6,9 +6,10 @@ import { tableGroups } from './tests-tables.js';
 import { englishGroups } from './tests-english.js';
 import { cutForces, shearAreas, deflectionParts, lineAt, tableDeflection, shearDerivation, momentDerivation } from './cursor-derive.js';
 import { deflection } from './bemessung.js';
-import { uiFileChecks, photoTaskChecks, wideChecks, deleteChecks, diagramChecks } from './tests-ui.js';
+import { uiFileChecks, photoTaskChecks, wideChecks, deleteChecks, diagramChecks, wideHeightChecks } from './tests-ui.js';
 import { renderSolution } from './solution.js';
 import { segmentOutside } from './figure.js';
+import { termTipChecks } from '../shared/tests-term-tips.js';
 
 const TOLERANCE = 0.02; // kN bzw. kNm, Musterlösungen runden auf 2 Stellen
 
@@ -59,6 +60,7 @@ export function runTests() {
   results.push({ example: { title: 'Foto-Import: Antwort des Workers übernehmen', source: 'js/photo-task.js, Auftrag „staticulator“ im Foto-Worker (worker/)' }, checks: photoTaskChecks() });
   results.push({ example: { title: 'Breitbild: Grenze zwischen Skizze und Lösungsweg', source: 'js/wide.js' }, checks: wideChecks() });
   results.push({ example: { title: 'Bedienung: Entf in der Skizze', source: 'js/examples.js deletionPlan, js/app.js deleteSelection (Rückgängig mit Strg+Z)' }, checks: deleteChecks() });
+  results.push({ example: { title: 'Erklärt: Erklärung beim Überfahren und Antippen der Formelzeichen', source: 'shared/term-tips.js, shared/design-terms.js' }, checks: termTipChecks({ sample: { tex: String.raw`\Sigma M_{(B)} = 0{:}\quad A_{z} \cdot 6.50\,\text{m} - F_{1} \cdot 2.00\,\text{m} = 0`, html: 'mit f<sub>c,0,d</sub> = 1.2', expect: ['ΣM', 'A z', 'F 1', 'f c,0,d'] } }) });
   results.push({ example: { title: 'V- und M-Fläche: Schrift am Handy, „V = 0 bei x“', source: 'shared/diagrams.js (textScale, Papierfläche)' }, checks: diagramChecks() });
   // Ungültiges z (Text statt Zahl): Fehler statt still auf der Achse rechnen; leer heisst weiter „auf der Achse“
   const base = { axis: [{ x: 0, z: 0 }, { x: 6, z: 0 }], loads: [{ kind: 'F', dir: 'down', value: 10, x: 3, z: null, name: '' }], pivot: 'B' };
@@ -288,13 +290,15 @@ function deriveCheck(result, forces) {
   return { ok: worst < 1e-6, text: `Herleitung am Cursor: V aus den Kräften links, M aus den Querkraftflächen und als Momentensumme an ${n + 1} Stellen und links/rechts jeder Last- und Lagerstelle, grösste Abweichung ${worst.toExponential(1)}` };
 }
 
-export function renderTests(target) {
+export async function renderTests(target) {
   const results = runTests();
   for (const group of runDesignTests()) results.push({ example: { title: `Bemessung: ${group.title}`, source: group.source }, checks: group.checks });
   results.push({ example: { title: 'Herleitung am Cursor: Tabellenformeln der Biegelinie', source: 'Einfeldträger, Bautabellen' }, checks: tableDeflectionChecks() });
   results.push({ example: { title: 'Trapez- und Dreieckslasten (Stichproben)', source: 'Sollwerte aus unabhängiger numerischer Integration' }, checks: trapezChecks() });
   for (const group of tableGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
   for (const group of englishGroups()) results.push({ example: { title: group.title, source: group.source }, checks: group.checks });
+  // nur hier im Browser, nicht in tools/run-web-tests.mjs: berechnete Stile von index.html
+  results.push({ example: { title: 'Breitbild: Skizzen-Spalte so hoch wie die Eingabe, auch mit Schrift-Zoom (nur im Browser)', source: 'css/staticulator.css .wide-figures, shared/app.css .inputs' }, checks: await wideHeightChecks() });
   let passed = 0;
   let failed = 0;
   const rows = [];

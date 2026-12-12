@@ -18,10 +18,14 @@
 <body>
 <h1>StatiCulator Web – Rechenkern gegen Musterlösungen</h1>
 <div id="out">Läuft …</div>
+<!-- KaTeX nur für den Test der Erklärung beim Überfahren (shared/tests-term-tips.js); die übrigen Tests lesen die
+     Formeln ohne KaTeX als <code>…</code> -->
+<script src="vendor/katex/katex.min.js"></script>
+<script>window.katexForTests = window.katex; delete window.katex;</script>
 <script type="module">
   import { renderTests } from './js/tests.js';
   try {
-    renderTests(document.getElementById('out'));
+    await renderTests(document.getElementById('out'));
   } catch (error) {
     document.getElementById('out').textContent = 'Absturz: ' + (error && error.stack ? error.stack : error);
   }

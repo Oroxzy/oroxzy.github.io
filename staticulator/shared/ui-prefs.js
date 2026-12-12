@@ -4,8 +4,10 @@
 //
 // Zoom: CSS zoom auf <html> (alles wächst mit, auch Skizzen und Formeln). Die Umbruchpunkte im CSS sind
 // Container-Abfragen auf <body> (nicht @media), damit die Seite mit Zoom wie ein schmaleres Fenster umbricht.
+// CSS zoom rechnet auch vh und vw mit (bei 90 % wären 100vh nur 90 % der Fensterhöhe): Darum steht der Zoom
+// zusätzlich als --ui-zoom auf <html> (1 ohne Zoom), und app.css teilt, was sich nach dem Fenster richtet, durch ihn.
 // Damit beim Laden nichts springt, setzt ein kleines Skript im <head> von index.html den Zoom schon vorher
-// (gleicher Schlüssel wie hier).
+// (gleicher Schlüssel wie hier; am besten auch --ui-zoom).
 //
 // Lösungsweg: drei Stufen statt Häkchen und „Alle aufklappen“
 //   Übersicht – je Schritt Titel und Ergebnis, die Rechnung zum Aufklappen
@@ -162,9 +164,16 @@ export function readZoom() {
 
 let zoomListeners = [];
 
+// Zoom z auf <html> (root): CSS zoom (leer bei 100 %) und --ui-zoom für app.css – 100vh / var(--ui-zoom) ist wieder
+// die ganze Fensterhöhe
+export function setZoomStyle(root, z) {
+  root.style.zoom = z === 1 ? '' : String(z);
+  root.style.setProperty('--ui-zoom', String(z));
+}
+
 export function applyZoom(value) {
   const z = nearestStep(value);
-  document.documentElement.style.zoom = z === 1 ? '' : String(z);
+  setZoomStyle(document.documentElement, z);
   save(ZOOM_KEY, z === 1 ? null : String(z));
   zoomListeners.forEach((fn) => fn(z));
   return z;
@@ -182,6 +191,44 @@ function trackTopbarHeight() {
   const set = () => document.documentElement.style.setProperty('--topbar-h', `${Math.ceil(bar.offsetHeight)}px`);
   new ResizeObserver(set).observe(bar);
   set();
+}
+
+// Klebende Eingabespalte (app.css .inputs): Sie soll auch ganz ins Fenster passen, solange sie noch nicht klebt –
+// oben auf der Seite steht sie tiefer (unter der ganzen Kopfzeile, zweizeilig samt Namenszeile, und unter allem, was
+// die App sonst darüber zeigt). --inputs-drop: wie weit sie gerade tiefer steht als beim Kleben, in Pixeln der Seite;
+// um so viel ist sie kürzer. Beim Blättern rückt sie hoch und wächst mit, bis sie klebt: Unten bleibt immer derselbe
+// Rand, weder ragt sie oben auf der Seite hinaus, noch bleibt beim Kleben eine Lücke. Gesetzt wird nur, wenn sich der
+// Wert ändert, beim Blättern also bloss auf den ersten Pixeln.
+// Aus den Massen der Spalte: top und height aus getBoundingClientRect (Bildschirm-Pixel), offsetHeight und
+// stickyTop (berechnetes top aus app.css) in Pixeln der Seite. Mit Schrift-Zoom unterscheiden sich die beiden um den
+// Zoom; height / offsetHeight rechnet um. Ergebnis in Pixeln der Seite, ganzzahlig, nie unter 0 (klebt die Spalte
+// oder schiebt das Seitenende sie hoch: 0).
+export function inputsDrop({ top = 0, height = 0, offsetHeight = 0, stickyTop = 0, sticky = true }) {
+  if (!sticky) return 0;
+  const scale = height > 0 && offsetHeight > 0 ? height / offsetHeight : 1;
+  return Math.max(0, Math.round(top / scale - stickyTop));
+}
+
+function trackInputsDrop() {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const column = document.querySelector('.inputs');
+  if (!column || column.dropTracked) return;
+  column.dropTracked = true;
+  let drop = null;
+  const follow = () => {
+    const style = getComputedStyle(column);
+    const box = column.getBoundingClientRect();
+    const value = inputsDrop({ top: box.top, height: box.height, offsetHeight: column.offsetHeight, stickyTop: Number.parseFloat(style.top) || 0, sticky: style.position === 'sticky' });
+    if (value === drop) return;
+    drop = value;
+    document.documentElement.style.setProperty('--inputs-drop', `${value}px`);
+  };
+  window.addEventListener('scroll', follow, { passive: true });
+  window.addEventListener('resize', follow);
+  // Kopfzeile bricht um, Schrift-Zoom, Hinweise über der Spalte: die Seite ändert ihre Grösse. Im nächsten Bild
+  // nachmessen, nicht im Beobachter selbst (die kürzere Spalte ändert die Seite noch einmal)
+  if (typeof ResizeObserver !== 'undefined') new ResizeObserver(() => requestAnimationFrame(follow)).observe(document.body);
+  follow();
 }
 
 // Handy und Tablet: Sprungleiste zu den Abschnitten (nav.jump-bar, nur unter 980 px sichtbar). Scrollen ohne
@@ -202,6 +249,7 @@ export function initJumpBar() {
 export function initZoom(container, onChange) {
   if (onChange) zoomListeners.push(onChange);
   trackTopbarHeight();
+  trackInputsDrop();
   if (!container) return;
   container.classList.add('zoom-buttons');
   container.setAttribute('role', 'group');

@@ -1,11 +1,13 @@
 // Tests der Bedienung, soweit ohne Browser prüfbar: Dateien und Links öffnen (js/file-check.js), Foto-Import
-// (js/photo-task.js), Griff des Breitbilds (js/wide.js), Gruppen der Beispielauswahl (js/examples.js)
+// (js/photo-task.js), Griff des Breitbilds (js/wide.js), Gruppen der Beispielauswahl (js/examples.js); dazu nur im
+// Browser die Höhe der Skizzen-Spalte im Breitbild (wideHeightChecks)
 import { parseFileText, looksLikeModel, beamSmithFile, isForeignFormat, droppedText } from './file-check.js';
 import { emptyModel, EXAMPLES, EXAMPLE_GROUPS, deletionPlan } from './examples.js';
 import { isPhotoTask, photoTaskModel } from './photo-task.js';
 import { solve, internalForces, resolveModel } from './statik.js';
 import { computeLayout } from './figure.js';
 import { renderDiagrams } from '../shared/diagrams.js';
+import { setZoomStyle } from '../shared/ui-prefs.js';
 import { splitValue, clampSplit, splitShares, splitRatioAt, stepSplit, splitPlay, shownSplit, splitBounds, clampToBounds, SPLIT_MIN, SPLIT_MAX, SPLIT_DEFAULT, SPLIT_GRIP, SPLIT_GAP, SKETCH_MIN, RESULTS_MIN, SPLIT_PLAY_MIN } from './wide.js';
 
 // Entf in der Skizze (wie BeamSmith Web, Prüfrunde 05.12.): welche Lasten der Auswahl gelöscht werden (examples.js)
@@ -121,6 +123,47 @@ export function wideChecks() {
   add(b800.min === b800.max && b800.min === 0.552, `Zu schmal für beide Mindestbreiten (800 px): beide Grenzen in der Mitte (${b800.min})`);
   add(same(splitBounds(0), { min: SPLIT_MIN, max: SPLIT_MAX }) && same(splitBounds(NaN), { min: SPLIT_MIN, max: SPLIT_MAX }), 'Raster ohne Breite: feste Grenzen');
   add(clampToBounds(0.3, b1014) === 0.489 && clampToBounds(0.7, b1014) === 0.593 && clampToBounds(0.55, b1014) === 0.55, 'Pfeiltasten und Ende bleiben in den Grenzen des Rasters');
+  return checks;
+}
+
+// Breitbild, nur im Browser (tests.html; Node rechnet keine Stile): Die Skizzen-Spalte ist so hoch wie die Eingabe,
+// auch mit Schrift-Zoom (Nutzer 11.12.: bei A− endete sie über dem Fensterrand, bei A+ ragte sie darunter) und oben
+// auf der Seite (--inputs-drop). Markup und Stile von index.html stehen dazu ohne Skripte in einem unsichtbaren Rahmen
+// (die App liest und schreibt dort keinen Speicher), 1700 px breit, mit Breitbild; den Zoom setzt setZoomStyle wie in
+// der App.
+export async function wideHeightChecks() {
+  const checks = [];
+  const add = (ok, text) => checks.push({ ok: !!ok, text });
+  const frame = document.createElement('iframe');
+  frame.setAttribute('sandbox', 'allow-same-origin');
+  frame.setAttribute('aria-hidden', 'true');
+  frame.style.cssText = 'position: absolute; left: -10000px; top: 0; width: 1700px; height: 900px; border: 0;';
+  try {
+    const html = await (await fetch('index.html', { cache: 'no-store' })).text();
+    // ohne <script> und Modul-Vorladen (srcdoc löst Adressen wie tests.html auf, liegt im selben Ordner)
+    frame.srcdoc = html.replace(/<script\b[\s\S]*?<\/script>/gi, '').replace(/<link rel="modulepreload"[^>]*>/gi, '');
+    await new Promise((resolve) => { frame.onload = resolve; document.body.append(frame); });
+    const doc = frame.contentDocument;
+    const root = doc.documentElement;
+    root.classList.add('wide');
+    const maxHeight = (selector) => getComputedStyle(doc.querySelector(selector)).maxHeight;
+    const sketch = {};
+    for (const [label, zoom, drop] of [['90 %', 0.9, ''], ['100 %', 1, ''], ['110 %', 1.1, ''], ['100 %, oben auf der Seite (--inputs-drop 30 px)', 1, '30px']]) {
+      setZoomStyle(root, zoom);
+      if (drop) root.style.setProperty('--inputs-drop', drop);
+      else root.style.removeProperty('--inputs-drop');
+      const fig = maxHeight('.wide-figures');
+      const inputs = maxHeight('.inputs');
+      sketch[label] = parseFloat(fig);
+      add(fig === inputs && fig !== 'none', `${label}: Skizzen-Spalte ${fig}, Eingabe ${inputs}`);
+    }
+    add(sketch['90 %'] > sketch['100 %'] && sketch['100 %'] > sketch['110 %'] && sketch['100 %'] - sketch['100 %, oben auf der Seite (--inputs-drop 30 px)'] === 30,
+      'Höhe in Pixeln der Seite folgt dem Zoom (bei A− höher, bei A+ niedriger) und ist oben auf der Seite kürzer');
+  } catch (error) {
+    add(false, `Rahmen mit index.html: ${error && error.message ? error.message : error}`);
+  } finally {
+    frame.remove();
+  }
   return checks;
 }
 

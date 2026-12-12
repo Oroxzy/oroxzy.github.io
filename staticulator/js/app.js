@@ -11,6 +11,7 @@ import { initDesign, updateDesign, renderDesignForm, sanitizeDesign, deflectionA
 import { enhanceSteps, resetSteps } from '../shared/step-list.js';
 import { initZoom, initModeSwitch, initJumpBar, initTheme, storageWorks } from '../shared/ui-prefs.js';
 import { initHeader } from '../shared/header.js';
+import { initTermTips } from '../shared/term-tips.js';
 import { initServiceWorker } from '../shared/sw-update.js';
 import { fitToSpan, restoreFrom } from '../shared/span.js';
 import { initPhotoImport, resetImport } from '../shared/photo-import.js';
@@ -3628,6 +3629,8 @@ function init() {
     scheduleUpdate();
   }, state.view.explain ? 'explain' : 'overview');
   state.view.explain = solMode === 'explain';
+  // Stufe „Erklärt“: Erklärung beim Überfahren und Antippen der Formelzeichen (shared/term-tips.js)
+  initTermTips();
   // Schriftgrösse (A− 100 % A+): Skizze und Diagramme neu zeichnen, weil sich die Breite ändert
   initZoom($('zoomControl'), () => scheduleUpdate());
   // Sprache: Seite neu laden; speichert der Browser nichts, reist das System in der Adresse mit (BS2-2)
