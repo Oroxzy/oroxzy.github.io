@@ -41,6 +41,15 @@ export const DOCS = {
   doka3SO: { name: 'Doka-Schalungsplatte 3-SO, Datenblatt (999640001)', stand: '04/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999640001_2025_04_online.pdf' },
   dokaSheets: { name: 'Doka User Information Formwork sheets (999792002)', stand: '07/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999792002_2025_07_online.pdf' },
   upmWisa: { name: 'UPM Leistungserklärung WISA Birkensperrholz (UPM007CPR)', stand: '01/2026', url: 'https://www.wisa.com/siteassets/documents/dop/upm007cpr-2026-01-01-de.pdf' },
+  dokaFramaxPlus: { name: 'Doka User Information Framax Xlife plus (999811202)', stand: '05/2026', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999811202_2026_05_online.pdf' },
+  dokaXlight: { name: 'Doka User Information DokaXlight (999816102)', stand: '11/2025', url: 'https://direct.doka.com/_ext/downloads/downloadcenter/999816102_2025_11_online.pdf' },
+  periMaximo: { name: 'PERI MAXIMO MX 15, Instructions for Assembly and Use (PERI UK)', stand: '04/2018', url: 'https://www.peri.ltd.uk/dam/jcr:7307ab61-cbce-437c-8237-13c528d2ca91/maximo-mx-15.pdf' },
+  paschalLogo: { name: 'Paschal LOGO.3 + alu, Technical Information (N953.002.0049)', stand: '06/2021', url: 'https://www.paschal.de/dokumente/english/TechnischeInfos/Technical_information_LOGO.pdf' },
+  paschalLogoHb: { name: 'Paschal Handbuch LOGO.3 Wandschalung', stand: '2020', url: 'https://www.paschal.de/dokumente/deutsch/Handbuch/048-079-LOGO-2020-de.pdf' },
+  noeTop: { name: 'NOE NOEtop, Aufbau- und Verwendungsanleitung', stand: '05/2026', url: 'https://www.noe.eu/wp-content/uploads/2026/08/AuV-NOEtop-DE.pdf' },
+  mevaMammutXT: { name: 'MEVA Mammut XT, Aufbau- und Verwendungsanleitung', stand: '08/2023', url: 'https://www.meva.net/de-de/wp-content/uploads/sites/8/2022/03/MammutXT-TIM-DE.pdf' },
+  mevaMammutXTList: { name: 'MEVA Mammut XT, Produktverzeichnis', stand: '05/2023', url: 'https://www.meva.net/de-de/wp-content/uploads/sites/8/2022/01/MammutXT-Productlist-DE.pdf' },
+  hbManto: { name: 'Hünnebeck MANTO, Aufbau- und Verwendungsanleitung', stand: '01/2024', url: 'https://products.huennebeck.com/fileadmin/redakteur/bilder/produkte/wall_formwork/MANTO_G3/DE_MANTO_G3_aufbauanleitung.pdf' },
   efcoBA15GFK: { name: 'EFCO BA IG 15x70 Betonanker GFK, Produktdatenblatt', stand: '08/2026', url: 'https://efco.swiss/de/produkte-shop/dubeltechnik/schalungsbefestigung-dywidag/ig-15-x-70.html' },
 };
 
@@ -55,9 +64,17 @@ export const TIES = {
   peri15: { name: ['PERI Ankerstab DW 15', 'PERI tie rod DW 15'], d: 15, F: 90, doc: 'periTies', page: 28, quote: 'Permissible tension force 90 kN' },
   peri20: { name: ['PERI Ankerstab DW 20', 'PERI tie rod DW 20'], d: 20, F: 150, doc: 'periTies', page: 29, quote: 'Permissible tension force 150 kN' },
   peri26: { name: ['PERI Ankerstab DW 26', 'PERI tie rod DW 26'], d: 26.5, F: 250, doc: 'periTies', page: 29, quote: 'Permissible tension force 250 kN' },
+  hb20: { name: ['Hünnebeck Ankerstab DW 20', 'Hünnebeck tie rod DW 20'], d: 20, F: 150, doc: 'hbManto', page: 236, quote: 'DW 20 … 150 kN' },
+  // einseitig bedienbare Anker der Rahmenschalung (konisch, durch das Element): nur Wanddicken 15–40 cm, nur mit ihrem
+// System (only) an der zweihäuptigen Wand
+  dokaPlus20: { name: ['Doka Ankerstab 20,0 einseitig (Framax Xlife plus)', 'Doka form tie 20.0 one-sided (Framax Xlife plus)'], d: 20, F: 152, only: ['doka-framax-plus'], doc: 'dokaFramaxPlus', page: 54, quote: 'Permissible load-bearing capacity: 152 kN', note: ['nur Wanddicke 15 bis 40 cm', 'wall thickness 15 to 40 cm only'] },
+  periMX15: { name: ['PERI MX 15 Anker (MAXIMO)', 'PERI MX 15 tie (MAXIMO)'], d: 15, F: 100, only: ['peri-maximo'], doc: 'periMaximo', page: '7, 31', quote: 'MX 15 … permissible tension force 100 kN; wall thickness ≤ 40 cm', note: ['nur Wanddicke bis 40 cm', 'wall thickness up to 40 cm only'] },
 };
 
 // Tragkraft eines DYWIDAG-Stabs zum Gewinde des Dübels (Stützbock: Stab passend zum Dübel)
+// Ankerstab wählbar? Einseitige Anker nur mit ihrer Rahmenschalung an der zweihäuptigen Wand
+export const tieAllowed = (id, m) => { const t = TIES[id]; return !!t && (!t.only || (m.system.form === 'panel' && m.system.kind === 'double' && m.pressure.plan.kind !== 'column' && t.only.includes(m.system.panel.type))); };
+
 export const barForThread = (d) => Object.values(TIES).find((t) => t.doc === 'dywidag' && t.d === d);
 
 // Holzschalungsträger: zulässige Werte M [kNm], Q [kN], Biegesteifigkeit EI [kNm²]; Masse für die Skizze [mm]
@@ -100,8 +117,13 @@ export const SHEETS = {
 // werden dürfen (oben auf ein anderes Element), a = waagrechter Ankerabstand [m] bei Ankerung im Elementstoss bzw.
 // im Raster der Unterlage, w = Breite des Standardelements [m] für die Ansicht, tie = Ankerstab nach Unterlage.
 // Ankerlagen aus den bemassten Zeichnungen der Elementhöhen; Anker im Rahmenprofil am Elementstoss (Doka: „immer
-// im grösseren Element ankern“), darum waagrecht a = Breite des Standardelements. Systeme ohne frei bemasste
-// Ankerlagen (PERI TRIO, MEVA StarTec) fehlen bewusst.
+// im grösseren Element ankern“), darum waagrecht a = Breite des Standardelements. Bewusst nicht aufgenommen (Prüfung
+// 12.12.): PERI TRIO (Element 2.70 ohne bemasste Ankerlagen), Hünnebeck RASTO/TAKKO (Ankerhöhen nicht bemasst),
+// ULMA ORMA/COMAIN und Alsina Alisply (nur Kataloge), RMD Kwikform (Unterlagen nur nach Formular), PERI DUO (p_zul
+// fehlt), MEVA StarTec (gleiche Höhen wie StarTec XT, 60 kN/m² wie Framax).
+// combos = stehende Aufstockungen [unten, oben], wenn die Unterlage nur diese zeigt (sonst jede Höhe aus stack auf
+// ein gleich hohes oder höheres Element). xa = Anker im Element an diesen Stellen ab dem Elementrand (zwei je
+// Element, a = w/2), look = Zeichenstil in der Skizze (figure-panel.js).
 // lying = liegende Aufstockung: auf das stehende Element der Höhe on kommen liegende Elemente (Höhen b von unten nach
 // oben). Ein liegendes Element ist so lang wie ein stehendes hoch (len) und hat seine Anker dort, wo das stehende sie
 // in der Höhe hat: waagrecht xa ab dem Elementende, zwei je Element, darum Einflussbreite je Anker len/2. Ankerlage
@@ -128,6 +150,79 @@ export const PANELS = {
     // (Bild ohne Höhenmass: Lage am Stoss angenommen), Oberkante ohne Anker
     lying: { on: 2.5, len: 2.5, xa: [0.53, 1.97], sets: [{ b: [1.0, 0.25], z: [0, 1.0] }], quote: 'Extension guidelines for horizontal pre-assembly up to h = 5.00 m; Fig. A13.05: 2.50 m + 100 cm + 25 = 3.75 m' }, cond: ['Stahlelement, konstanter Druck', 'steel panel, constant pressure'], quote: 'DOMINO D 250 Steel … Constant pressure 60.0 kN/m²; Panel D 250 × 100: 530 / 1440 / 530',
   },
+  // Framax Xlife plus: grosse Elemente 2.70 breit, Anker im Element (S. 21: 2.70 breit bei 57.5/215.5 cm ab Rand),
+  // einseitig bedienbarer Ankerstab 20,0. Elemente 3.00 hoch nur bis 75 kN/m² und 1.35 hoch nur liegend: nicht
+  // aufgenommen. Stehend aufgestockt nach S. 30, 46, 49, 50: 2.70 + 2.70, 3.30 + 2.70, 3.30 + 3.30.
+  'doka-framax-plus': {
+    name: 'Doka Framax Xlife plus', pzul: 80, tie: 'dokaPlus20', a: 1.35, w: 2.7, xa: [0.575, 2.125], look: 'framax',
+    heights: [{ h: 3.3, z: [0.47, 1.65, 2.83] }, { h: 2.7, z: [0.575, 2.125] }], combos: [[2.7, 2.7], [3.3, 2.7], [3.3, 3.3]], doc: 'dokaFramaxPlus', page: '18, 21, 30, 46, 54',
+    cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 6; Ankerstab 20,0 einseitig, Wanddicke 15 bis 40 cm', 'with flatness to DIN 18202 table 3 line 6; form tie 20.0 one-sided, wall thickness 15 to 40 cm'],
+    quote: '80 kN/m² … DIN 18202 Table 3 line 6 (75 kN/m² in the case of 3.00 m high panels); 2.70 m: 57.5 / 155 / 57.5 cm, 3.30 m: 47 / 118 / 118 / 47 cm; centred form ties',
+  },
+  // MAXIMO MX 15: Anker im Element (S. 188, 195: 2.40 breit bei 54/186 cm ab Rand). 60 kN/m² gilt für gleichmässige
+  // Last (bei Dreieckslast 67.5 bzw. 80) – hier der kleinere Wert. Stehend aufgestockt: 2.70 + 2.70 (S. 137),
+  // 3.30 + 3.30 (S. 182). DW 20 (80 kN/m²) verweist auf die MX-18-Anleitung: nicht aufgenommen.
+  'peri-maximo': {
+    name: 'PERI MAXIMO MX 15', pzul: 60, tie: 'periMX15', a: 1.2, w: 2.4, xa: [0.54, 1.86], look: 'domino',
+    heights: [{ h: 3.3, z: [0.45, 1.65, 2.85] }, { h: 2.7, z: [0.6, 2.1] }], combos: [[2.7, 2.7], [3.3, 3.3]], doc: 'periMaximo', page: '7, 137, 182, 188, 195',
+    cond: ['gleichmässig verteilter Druck, Ebenheit nach DIN 18202 Tabelle 3 Zeile 7; MX 15 nur Wanddicke bis 40 cm', 'uniformly distributed pressure, flatness to DIN 18202 table 3 line 7; MX 15 wall thickness up to 40 cm only'],
+    quote: 'MX 15 / DW 15: 60 kN/m² (constant load), DIN 18202 Table 3 line 7; MX 270×240: 600/1500/600, MX 330×240: 450/1200/1200/450; ties 540/1320/540',
+  },
+  // Paschal LOGO.3: Anker im Element (S. 10: 2.40 breit bei 50/190 cm ab Rand, 2.70 hoch bei 56.5/213.5 cm).
+  // Aufgestockt 2.70 + 2.70 (S. 100, 108); Elemente 1.35 hoch nicht aufgenommen (Anker „links oder rechts vom
+  // Elementstoss“, ohne Mass). Ankerstab DW 15 mit 90 kN nach dem Handbuch (S. 2).
+  'paschal-logo3': {
+    name: 'Paschal LOGO.3', pzul: 70, tie: 'dw15', a: 1.2, w: 2.4, xa: [0.5, 1.9], look: 'framax',
+    heights: [{ h: 2.7, z: [0.565, 2.135] }], combos: [[2.7, 2.7]], doc: 'paschalLogo', page: '6, 10, 100',
+    cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 6; Ankerstab DW 15 (90 kN, Handbuch LOGO.3 S. 2)', 'with flatness to DIN 18202 table 3 line 6; tie rod DW 15 (90 kN, LOGO.3 manual p. 2)'],
+    quote: 'maximum permissible fresh concrete pressure is 70 kN/m²; 270: 56.5 / 157 / 56.5 cm; 240 wide: 50 / 140 / 50 cm',
+  },
+  // NOEtop: Anker im Stoss („Verspannungsplatte muss die Last auf beide Tafelrahmen verteilen“, S. 25), Breite bis
+  // 1.325 (S. 89/90). Ankerlagen S. 90. Aufgestockt 2.65 + 2.65 und 3.31 + 3.31 (S. 40), mit Tafel 1.325 (S. 39).
+  // Eine Ebenheitszeile nennt die Anleitung nicht.
+  'noe-top': {
+    name: ['NOE NOEtop, Anker ø15', 'NOE NOEtop, tie ø15'], pzul: 60, tie: 'dw15', a: 1.325, w: 1.325, look: 'framax',
+    heights: [{ h: 3.31, z: [0.55, 2.1, 3.0825] }, { h: 2.65, z: [0.55, 2.1] }, { h: 1.325, z: [0.2275, 1.0975] }],
+    combos: [[2.65, 2.65], [3.31, 3.31], [2.65, 1.325], [3.31, 1.325]], doc: 'noeTop', page: '18, 25, 39, 40, 90',
+    cond: ['Ankerstab ø15 (91 kN massgebend, hier 90 kN); Ebenheit in der Anleitung nicht genannt', 'tie rod ø15 (91 kN governing, 90 kN used here); flatness not stated in the instructions'],
+    quote: 'Verspannung ø15 mm – zul. Betondruck 60 kN/m² nach DIN 18218; Zul. Belastung des Ankerstabes von 91 kN maßgebend; 2650: 550/1550/550, 3310: 550/1550/982,5/227,5',
+  },
+  'noe-top88': {
+    name: ['NOE NOEtop, Anker ø20', 'NOE NOEtop, tie ø20'], pzul: 88, tie: 'dw20', a: 1.325, w: 1.325, look: 'framax',
+    heights: [{ h: 3.31, z: [0.55, 2.1, 3.0825] }, { h: 2.65, z: [0.55, 2.1] }, { h: 1.325, z: [0.2275, 1.0975] }],
+    combos: [[2.65, 2.65], [3.31, 3.31], [2.65, 1.325], [3.31, 1.325]], doc: 'noeTop', page: '18, 25, 39, 40, 90, 100',
+    cond: ['Ankerstab ø20 (160 kN nach DIN 18216, S. 100); Ebenheit in der Anleitung nicht genannt', 'tie rod ø20 (160 kN to DIN 18216, p. 100); flatness not stated in the instructions'],
+    quote: 'ø20 mm – 88 kN/m² nach DIN 18218; ø20: 160 kN nach DIN 18216',
+  },
+  // MEVA Mammut XT: 100 kN/m² mit Ankerstäben 160 kN (XT-27), Ebenheit Zeile 7 (XT-28). Masse aus dem
+  // Produktverzeichnis (XT-88, XT-90): Anker im Element 55 cm ab jedem Rand. Aufstocken ist erlaubt (XT-12), aber
+  // ohne gezeigte Kombination: nur einzelne Elemente aufgenommen.
+  'meva-mammut-xt': {
+    name: 'MEVA Mammut XT', pzul: 100, tie: 'dw20', a: 1.25, w: 2.5, xa: [0.55, 1.95], look: 'framax',
+    heights: [{ h: 3.5, z: [0.55, 1.75, 2.95] }, { h: 2.5, z: [0.55, 1.95] }], combos: [], doc: 'mevaMammutXT', page: 'XT-27, XT-28; Produktverzeichnis XT-88, XT-90',
+    cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 7, Ankerstäbe mit 160 kN; nur einzelne Elemente (Aufstockung nach der Unterlage)', 'with flatness to DIN 18202 table 3 line 7, tie rods of 160 kN; single panels only (extensions per the document)'],
+    quote: '100 kN/m² (bei Verwendung von Ankerstäben mit einer zulässigen Gebrauchslast von 160 kN); 350: 55/175/295, 250: 55/195; 250 breit: Anker 55 cm ab Rand',
+  },
+  // Hünnebeck MANTO (G3): Anker im Stoss am langen Randprofil; Grosstafel 2.40 mit Ankern auch am Mittelprofil, also
+  // waagrecht etwa alle 1.20 m (S. 49/52, 82). p_zul für konstanten Druck (aufgestockte Tafel) mit DW 20, Zeile 5/6
+  // (S. 236). Oberster Anker der Tafeln 3.30 und 1.20 in der Öffnung an der Oberkante (Kette 24 mm, S. 49/52; ein
+  // Detail nennt 28 mm). Aufgestockt 2.70 + 1.20, 2.70 + 2.70 (S. 84), 3.30 + 1.20 (S. 88).
+  'hb-manto': {
+    name: ['Hünnebeck MANTO, Ankerstab DW 20', 'Hünnebeck MANTO, tie rod DW 20'], pzul: 80, tie: 'hb20', a: 1.2, w: 1.2, look: 'framax',
+    heights: [{ h: 3.3, z: [0.53, 2.17, 3.276] }, { h: 2.7, z: [0.53, 2.17] }, { h: 1.2, z: [0.53, 1.176] }],
+    combos: [[2.7, 1.2], [2.7, 2.7], [3.3, 1.2]], doc: 'hbManto', page: '49, 52, 84, 88, 236',
+    cond: ['konstanter Druck, Ebenheit nach DIN 18202 Tabelle 3 Zeile 5/6 (Zeile 7: 3.30 nur 65, 2.70 nur 63 kN/m²), Ankerstab DW 20', 'constant pressure, flatness to DIN 18202 table 3 line 5/6 (line 7: 3.30 only 65, 2.70 only 63 kN/m²), tie rod DW 20'],
+    quote: 'Konstant (aufgestockte Tafel), DW 20: 80 kN/m² … Tabelle 3 Zeile 5/6; 2700: 530/1640/530, 3300: 530/1640/1106/24',
+  },
+  // DokaXlight: Aluminium, von Hand versetzbar, Anker im Stoss („always tie in the larger panel“), grösste Breite 0.75.
+  // Element 1.00 hoch nicht aufgenommen (obere Ankerstelle in der Zeichnung unsicher). Aufgestockt: 1.50 + 1.50,
+  // 3.00 + 1.50 (S. 43, 44).
+  'doka-xlight': {
+    name: 'DokaXlight', pzul: 50, tie: 'doka15', a: 0.75, w: 0.75, look: 'frami',
+    heights: [{ h: 3.0, z: [0.385, 1.5, 2.615] }, { h: 1.5, z: [0.32, 1.18] }], stack: [1.5], doc: 'dokaXlight', page: '14, 15, 22, 43, 44',
+    cond: ['bei Ebenheit nach DIN 18202 Tabelle 3 Zeile 6', 'with flatness to DIN 18202 table 3 line 6'],
+    quote: '50 kN/m² … DIN 18202 Table 3 line 6; 3.00 m: 38.5 / 111.5 / 111.5 / 38.5 cm, 1.50 m: 32 / 86 / 32 cm; Always tie in the larger (wider) of the two panels',
+  },
 };
 
 // Ankerstellen der Rahmenschalung längs der Wand: in jedem Elementstoss und an beiden Enden (Elemente der
@@ -139,6 +234,13 @@ export function panelTieRow(L, w) {
   const tiny = nE > 1 && L - joints[joints.length - 1] < 0.05 - 1e-9;
   const xs = tiny ? [0, ...joints.slice(0, -1), L] : [0, ...joints, L];
   return { n: xs.length, nE, w, xs, joints, L, panel: true, s: w, r: 0, edge: Math.min(w, L) / 2 };
+}
+
+// Ankerstellen der Rahmenschalung: im Elementstoss (panelTieRow) oder im Element an den Stellen xa ab dem Elementrand
+// (panel.xa; zwei je Element der Standardbreite w, Einflussbreite je Anker w/2 – gleiche Reihe wie liegende Elemente)
+export function panelTies(L, panel) {
+  if (!panel.xa) return panelTieRow(L, panel.w);
+  return { ...lyingTieRow(L, { len: panel.w, xa: panel.xa }), w: panel.w, panel: true, inner: true };
 }
 
 // Ankerstellen liegender Elemente längs der Wand: Elemente der Länge len ab dem linken Ende, je Element zwei Anker
@@ -172,7 +274,7 @@ export function panelStacks(panel) {
   const out = hs.map((e) => make(e.h.toFixed(2), [e.h], [false], [...e.z]));
   for (const lo of hs) {
     for (const up of hs) {
-      if (up.h > lo.h + 1e-9 || !(panel.stack || []).includes(up.h)) continue;
+      if (panel.combos ? !panel.combos.some(([a, b]) => Math.abs(a - lo.h) < 1e-9 && Math.abs(b - up.h) < 1e-9) : up.h > lo.h + 1e-9 || !(panel.stack || []).includes(up.h)) continue;
       out.push(make(`${lo.h.toFixed(2)}+${up.h.toFixed(2)}`, [lo.h, up.h], [false, false], [...lo.z, ...up.z.map((z) => r3(lo.h + z))]));
     }
   }

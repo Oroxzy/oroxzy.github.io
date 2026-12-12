@@ -14,6 +14,7 @@
 // In den Papierstilen (Lehrbuch, Sepia, Tusche) ohne Farbe: das System zeigt sich an Profilen, Abständen, Lochreihe,
 // Taschen und Klemmen; die dunkle Platte von DOMINO ist dicht schraffiert. K = drawKit(…).
 import { r1, clamp } from './figure-kit.js';
+import { PANELS } from './catalog.js';
 import { sheathingV, walerU, walerSingle } from './figure-parts.js';
 
 // Kennwerte je System [m]: depth Rahmentiefe, edge Breite des Randprofils, pitch Abstand der Querprofile, rib deren
@@ -24,7 +25,9 @@ const SYSTEMS = {
   frami: { key: 'frami', depth: 0.092, edge: 0.04, pitch: 0.3, rib: 0.026, tieRib: '', holes: 0, secHoles: 0.3, clampPitch: 0.9, plateH: 12 },
   domino: { key: 'domino', depth: 0.1, edge: 0.055, pitch: 0.48, rib: 0.065, tieRib: 'wide', holes: 0, secHoles: 0, clampPitch: 0.85, plateH: 10 },
 };
-export const panelSystem = (id) => (/frami/.test(id || '') ? SYSTEMS.frami : /domino/.test(id || '') ? SYSTEMS.domino : SYSTEMS.framax);
+// Systeme anderer Hersteller: Zeichenstil nach panel.look ('framax' Stahlrahmen, 'frami' leichter Rahmen, 'domino'
+// flacher Kasten), sonst wie Framax
+export const panelSystem = (id) => SYSTEMS[PANELS[id] && PANELS[id].look] || (/frami/.test(id || '') ? SYSTEMS.frami : /domino/.test(id || '') ? SYSTEMS.domino : SYSTEMS.framax);
 
 // Rahmentiefe im Schnitt [px]: massstäblich, bei kleinem Massstab nicht dünner als 13 px (Framax) im Verhältnis
 export const panelDepthPx = (sys, sc) => Math.max(sys.depth * sc, (sys.depth / 0.123) * 13);

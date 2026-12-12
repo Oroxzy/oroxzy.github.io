@@ -6,7 +6,7 @@ import { L } from './i18n.js';
 import { getPath, BACK_BASES, topInput } from './model.js';
 import { DIN_CLASS_IDS } from './pressure.js';
 import { gurtName } from './formwork.js';
-import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, stackText, usesPanel, MAKER_WALERS, WALER_MAKERS, makerWalerNames, isDokaWaler, dokaWalerRows, walerByElement } from './catalog.js';
+import { TIES, tieAllowed, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, nm, panelStacks, stackText, usesPanel, MAKER_WALERS, WALER_MAKERS, makerWalerNames, isDokaWaler, dokaWalerRows, walerByElement } from './catalog.js';
 import { consistencyName, subs } from './solution.js';
 import { trenchCards } from './trench-inputs.js';
 
@@ -134,7 +134,7 @@ function fieldHtml(field, model, raw) {
   }
   const label = `<span class="sch-label">${escapeHtml(field.label)}${field.sym ? ` <span class="sch-sym">${field.sym}</span>` : ''}</span>`;
   if (field.type === 'select') {
-    const opts = (field.optionsOf ? field.optionsOf(model) : field.options).map(([v, text, off]) => `<option value="${escapeHtml(v)}"${v === value ? ' selected' : ''}${off ? ' disabled' : ''}>${escapeHtml(text)}</option>`).join('');
+    const opts = (field.optionsOf ? field.optionsOf(model) : field.options).map(([v, text, off]) => `<option value="${escapeHtml(v)}"${String(v) === String(value) ? ' selected' : ''}${off ? ' disabled' : ''}>${escapeHtml(text)}</option>`).join('');
     return `<label class="sch-field" for="${id}">${label}<span class="sch-input"><select id="${id}" data-path="${field.path}">${opts}</select></span></label>`;
   }
   const text = raw && raw[field.path] !== undefined ? raw[field.path] : value === null || value === undefined ? '' : plain(value);
@@ -196,7 +196,8 @@ export function cardsHtml(model, raw = {}) {
     if (c.extra === 'items') body += itemsHtml(model, raw);
     if (typeof c.extra === 'function') body += c.extra(model, raw);
     if (c.after) body += fields(c.after);
-    return `<section class="card sch-card" id="${c.id}"><div class="card-head"><h2>${escapeHtml(typeof c.title === 'function' ? c.title(model) : c.title)}</h2></div>${c.help ? `<p class="help">${escapeHtml(typeof c.help === 'function' ? c.help(model) : c.help)}</p>` : ''}<div class="sch-fields">${body}</div></section>`;
+    const help = typeof c.help === 'function' ? c.help(model) : c.help;
+    return `<section class="card sch-card" id="${c.id}"><div class="card-head"><h2>${escapeHtml(typeof c.title === 'function' ? c.title(model) : c.title)}</h2></div>${help ? `<p class="help">${escapeHtml(help)}</p>` : ''}<div class="sch-fields">${body}</div></section>`;
   }).join('');
 }
 
@@ -216,7 +217,7 @@ export function partSpecs(model) {
       key: 'panel',
       title: L('Rahmenelemente', 'Panels'),
       main: [
-        sel('system.panel.type', L('Rahmenschalung', 'Panel formwork'), Object.entries(PANELS).map(([id, x]) => [id, L(`${nm(x.name)} – zulässig ${x.pzul} kN/m²`, `${nm(x.name)} – permissible ${x.pzul} kN/m²`)]), hidden),
+        sel('system.panel.type', L('Rahmenschalung', 'Panel formwork'), Object.entries(PANELS).sort(([, p], [, q]) => nm(p.name).localeCompare(nm(q.name), 'de')).map(([id, x]) => [id, L(`${nm(x.name)} – zulässig ${x.pzul} kN/m²`, `${nm(x.name)} – permissible ${x.pzul} kN/m²`)]), hidden),
         sel('system.panel.stack', L('Aufbau', 'Arrangement'), [['auto', L('passend zu H', 'to suit H')], ...panelStacks(pd).map((st) => [st.id, stackText(st)])]),
       ],
     });
@@ -286,7 +287,7 @@ export function partSpecs(model) {
       key: 'tie',
       title: back ? L('Anker und Dübel', 'Ties and anchors') : L('Anker', 'Ties'),
       main: [
-        sel('system.tie.type', L('Ankerstab', 'Tie rod'), [...Object.entries(TIES).map(([id, t]) => [id, `${nm(t.name)} – ${t.F} kN`]), ['custom', L('eigene Tragkraft', 'own capacity')]], hidden),
+        sel('system.tie.type', L('Ankerstab', 'Tie rod'), [...Object.entries(TIES).filter(([id]) => tieAllowed(id, m)).map(([id, t]) => [id, `${nm(t.name)} – ${t.F} kN`]), ['custom', L('eigene Tragkraft', 'own capacity')]], hidden),
         sel('system.back.base', L('Dübel im Fels oder Bestand', 'Anchor in rock or existing concrete'), BACK_BASES.map((id) => [id, baseText(id)]), { hideLabel: true, show: () => back }),
         // Gurt je Element: Ankerstellen aus dem Riegel, kein Abstand einzugeben
         sel('system.tie.spacingMode', L('Abstand', 'Spacing'), [['calc', L('berechnen', 'calculate')], ['given', L('höchstens', 'at most')]], { show: (x) => isWall(x) && !usesPanel(x) && !walerByElement(x) }),

@@ -9,7 +9,7 @@
 //   trenchFrontFigure    Ansicht der Grabenwand mit Grundriss (trench-figure-front.js)
 // Die Skizzen ändern keine Zahl: Sie zeichnen nur, was trench.js gerechnet hat. Profile sind überhöht gezeichnet.
 import { L } from './i18n.js';
-import { trenchKit, memberGeo, soilKindOf, unitsOf, keyValues, textWidth, clamp, r1, f } from './trench-figure-kit.js';
+import { trenchKit, memberGeo, soilKindOf, unitsOf, keyValues, textWidth, clamp, memberScale, r1, f } from './trench-figure-kit.js';
 
 export { trenchFrontFigure } from './trench-figure-front.js';
 
@@ -33,20 +33,21 @@ export function trenchSectionFigure(model, r) {
   const G = memberGeo(t);
   const kind = soilKindOf(t);
   const { D, k, yTop } = trenchFrame(t);
-  const mm = (v, lo, hi) => clamp((v / 1000) * k * 2.1, lo, hi);
   const Y = (s) => yTop + s * k; // s ab Wandkopf
   const y0 = Y(t.top);
   const yS = Y(D);
   const emb = t.foot === 'fixed' ? 30 : t.foot === 'pinned' ? 10 : 0; // gezeichnete Einbindung unter der Sohle
   const yBot = yS + 46;
-  // Bauteile (px)
-  const tw = r.soldier ? mm(G.post.h, 16, 24) : mm(G.sheet.h, 8, 18);
+  // Bauteile (px): ein Massstab für Wand, Longarine und Spriess (memberScale)
   const count = Math.max(1, t.waler.count || 1);
-  const hw = mm(G.waler.h, 18, 28);
-  const bw = count > 1 ? clamp(mm(G.waler.b, 16, 28) * 0.8, 11, 17) : mm(G.waler.b, 16, 28);
-  const tfw = clamp(hw * 0.16, 2.2, 3.6);
-  const tww = Math.max(1.8, tfw * 0.7);
-  const ds = mm(G.strut.h, 12, 20);
+  const wallH = r.soldier ? G.post.h : G.sheet.h;
+  const px = memberScale([wallH, G.waler.h, count * G.waler.b, G.strut.h], k, { gain: 2.1, minPx: 6, maxPx: 44 });
+  const tw = Math.max(4, px(wallH));
+  const hw = Math.max(6, px(G.waler.h));
+  const bw = Math.max(4, px(G.waler.b));
+  const tfw = clamp(hw * 0.16, 1.2, 3.6);
+  const tww = Math.max(1, tfw * 0.7);
+  const ds = Math.max(5, px(G.strut.h));
   // Lage in x
   const xH = 24;
   const xDim = 50;

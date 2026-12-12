@@ -20,6 +20,7 @@ import { pressureFigure, beamFigure, frontFigure, slabPlanFigure, memberSectionF
 import { normalizeTrench, trenchAction } from './trench.js';
 import { trenchSolution } from './trench-solution.js';
 import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure } from './trench-figure.js';
+import { trenchBoxFigure, trenchBoxFrontFigure } from './trench-figure-box.js';
 
 const $ = (id) => document.getElementById(id);
 const STORE_KEY = 'schaler-model';
@@ -409,12 +410,16 @@ function showOutput() {
   const cap = (text, svg) => `<figure class="sch-fig"><figcaption>${escapeHtml(text)}</figcaption>${svg}</figure>`;
   // Schnitt oben, rechts daneben Querkraft und Moment (gleicher Höhenmassstab, schmal untereinander); darunter die
   // Schalungsteile (#parts), dann Ansicht bzw. Grundriss und Querschnitte
-  $('figure').innerHTML = all.trench
+  $('figure').innerHTML = all.trench && all.trench.box
+    ? `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt quer zum Graben – Verbaubox, Erddruck nach Lehmann und R_k der Platten', 'Section across the trench – trench box, earth pressure after Lehmann and R_k of the plates'))}</figcaption>${figRow([trenchBoxFigure(m, all.trench)])}</figure>`
+    : all.trench
     ? `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt quer zum Graben – Erddruck nach Lehmann und Lagerkräfte', 'Section across the trench – earth pressure after Lehmann and reactions'))} · ${escapeHtml(all.trench.soldier ? L('Rühlwandträger – Querkraft und Moment je Träger', 'Soldier pile – shear and moment per pile') : L('Dielen – Querkraft und Moment je m Wand', 'Sheets – shear and moment per m of wall'))}</figcaption>${figRow([trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench)])}</figure>`
     : all.buoy
     ? buoyancyFigure(m, all.buoy)
     : `<figure class="sch-fig"><figcaption>${escapeHtml(L('Schnitt – Druckbild und Lagerkräfte je m', 'Section – pressure diagram and reactions per m'))} · ${escapeHtml(beamCaption(m, all.fw))}</figcaption>${figRow([pressureFigure(m, all.fw), beamFigure(m, all.fw)])}</figure>`;
-  $('figureMore').innerHTML = all.trench
+  $('figureMore').innerHTML = all.trench && all.trench.box
+    ? cap(L('Ansicht einer Platte von innen – Stützen, Streben und Rohrdurchlass', 'Elevation of a plate from inside – posts, struts and pipe clearance'), trenchBoxFrontFigure(m, all.trench))
+    : all.trench
     ? (trenchFrontFigure(m, all.trench) ? cap(L('Ansicht der Grabenwand – Verbau, Longarinen und Spriesse', 'Elevation of the trench wall – sheeting, walers and struts'), trenchFrontFigure(m, all.trench)) : '')
       + cap(L(`Longarine der Lage ${all.trench.waler.gov.name} im Grundriss – Last, Spriesse, Querkraft und Moment`, `Waler of level ${all.trench.waler.gov.name} in plan – load, struts, shear and moment`), trenchWalerFigure(m, all.trench))
     : all.buoy

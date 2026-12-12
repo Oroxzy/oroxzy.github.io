@@ -9,7 +9,7 @@ import { maxPressure, dinK1, dinTemperatureFactor, esK, riseRate, pressureProfil
 import { solveBeam } from './beam.js';
 import { computeFormwork, tieDesign, braceDesign, columnTieDesign, spreadPoints, autoGurts, TIES, walerElement, elementTieRow } from './formwork.js';
 import { computeBuoyancy, itemVolume } from './buoyancy.js';
-import { walerSection, beamValues, anchorCapacity, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, panelStacks, panelStack, panelTieRow, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap, frameReach, DOKA_WALER_ROWS, dokaWalerRows, layoutTies, evenTies, walerCross, walerByElement } from './catalog.js';
+import { walerSection, beamValues, anchorCapacity, BEAMS, SHEETS, BRACE_FRAMES, PANELS, DOCS, nm, panelStacks, panelStack, panelTieRow, panelTies, lyingTieRow, stackText, usesPanel, refLoad, refLever, frameEmax, frameGap, frameReach, DOKA_WALER_ROWS, dokaWalerRows, layoutTies, evenTies, walerCross, walerByElement } from './catalog.js';
 import { defaultModel, normalizeModel, validate, toFile, fromFile, toLink, fromLink, merge, syncCatalog, cloneModel } from './model.js';
 import { EXAMPLES, exampleModel } from './examples.js';
 import { computeAll, summaryHtml, sourcesHtml, messages, partsResults } from './results.js';
@@ -24,6 +24,9 @@ import { defaultTrench, computeTrench, validateTrench, normalizeTrench, kahOf, l
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
 import { trenchSolution, trenchSummaryHtml, trenchMessages, trenchSourceItems } from './trench-solution.js';
 import { trenchSectionFigure, trenchWallFigure, trenchWalerFigure, trenchFrontFigure, trenchFrame } from './trench-figure.js';
+import { memberScale } from './trench-figure-kit.js';
+import { BOXES, BOX_IDS, BOX_DOCS, BOX_STRUTS, boxLength, boxBase, boxRk, boxStrutsFor } from './trench-boxes.js';
+import { trenchBoxFigure, trenchBoxFrontFigure, boxStrutLevels } from './trench-figure-box.js';
 import { setSketchStyle as setTrenchStyle, sketchStyle as trenchStyleNow, SKETCH_STYLES as TRENCH_STYLES } from './sketch-style.js';
 import { setSketchStyle as setFwStyle, sketchStyle as fwStyleNow, SKETCH_STYLES as FW_STYLES } from './sketch-style.js';
 import { bucklingResistance } from '../shared/steel-buckling.js';
@@ -1364,7 +1367,10 @@ export function coreGroups() {
         return m;
       };
       const cases = [];
-      for (const type of Object.keys(PANELS)) for (const kind of ['double', 'single']) for (const H of kind === 'single' ? [2.5] : [2.5, 3.6]) cases.push([type, kind, H]);
+      // aufgestockt (H = 3.6) nur, wenn das System einen Aufbau so hoch hat (MEVA Mammut XT nur einzelne Elemente bis 3.50);
+      // mit Bock nur, wenn der Bock zur Höhe des Elements passt (DokaXlight 3.00: oberste Ankerlage über dem Bock)
+      const reach = (type) => Math.max(...panelStacks(PANELS[type]).map((x) => x.h));
+      for (const type of Object.keys(PANELS)) for (const kind of ['double', 'single']) for (const H of kind === 'single' ? [2.5] : [2.5, 3.6]) if (H <= reach(type) && !(kind === 'single' && validate(mk(type, kind, H)).some((e) => e.path === 'system.brace.frame'))) cases.push([type, kind, H]);
       let clean = true;
       let drawn = 0;
       for (const lang of ['de', 'en']) {
@@ -1386,7 +1392,7 @@ export function coreGroups() {
       }
       setLanguage('de', { store: false });
       setFwStyle('hatch', { store: false });
-      check(clean && drawn === 2 * FW_STYLES.length * cases.length, `Rahmenschalung: ${cases.length} Fälle (4 Elementtypen, zweihäuptig mit und ohne Aufstockung, mit Stützböcken) × 5 Stile × DE/EN ohne leere Werte, mit Querprofilen und Klemmen`);
+      check(clean && drawn === 2 * FW_STYLES.length * cases.length, `Rahmenschalung: ${cases.length} Fälle (${Object.keys(PANELS).length} Elementtypen, zweihäuptig mit und ohne Aufstockung, mit Stützböcken) × 5 Stile × DE/EN ohne leere Werte, mit Querprofilen und Klemmen`);
       for (const [type, key] of [['doka-framax', 'framax'], ['doka-frami', 'frami'], ['peri-domino', 'domino']]) {
         const m = mk(type, 'double', 3.6);
         const fw = computeAll(m).fw;
@@ -1435,7 +1441,9 @@ export function coreGroups() {
             const frames = [...sec.matchAll(/<rect class="sk-panel-frame sk-panel-\w+" x="([\d.]+)" y="[\d.]+" width="([\d.]+)" height="([\d.]+)"/g)].map((x) => x.slice(1).map(Number));
             const scale = frames.reduce((a, q) => a + q[2], 0) / fw.top; // px/m
             const back = frames.length ? frames[0][0] + frames[0][1] : NaN; // Rahmenrückseite
-            const wl = (/<g class="sk-panel-waler"><path class="sk-steel" d="M([\d.]+),[\d.]+ H([\d.]+)/.exec(sec) || []).slice(1).map(Number);
+            // Riegel als U-Profile (Pfad) oder bei kleinem Massstab als Rechtecke (hoher Aufbau)
+            const wr = /<g class="sk-panel-waler"><rect class="sk-steel" x="([\d.]+)" y="[\d.]+" width="([\d.]+)"/.exec(sec);
+            const wl = wr ? [Number(wr[1]), Number(wr[1]) + Number(wr[2])] : (/<g class="sk-panel-waler"><path class="sk-steel" d="M([\d.]+),[\d.]+ H([\d.]+)/.exec(sec) || []).slice(1).map(Number);
             const post = Math.min(...[...sec.matchAll(/<rect class="sk-post" x="([\d.]+)"/g)].map((x) => Number(x[1])));
             const prof = walerCross(m.members.waler.profile, m.members.waler.count);
             const hW = prof ? prof.prof.h / 1000 : 0.12;
@@ -1469,7 +1477,7 @@ export function coreGroups() {
         check(all.issues.length === 0, `${ex.id} (${lang}): ohne Eingabefehler`);
         if (all.issues.length) continue;
         const sol = all.trench ? trenchSolution(m, all.trench, { explain: true }) : all.buoy ? buoyancySolution(m, all.buoy) : pressureSolution(m, all.fw);
-        const figs = all.trench ? [trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench), trenchWalerFigure(m, all.trench)] : all.buoy ? [buoyancyFigure(m, all.buoy)] : [pressureFigure(m, all.fw), beamFigure(m, all.fw), frontFigure(m, all.fw)];
+        const figs = all.trench && all.trench.box ? [trenchBoxFigure(m, all.trench), trenchBoxFrontFigure(m, all.trench)] : all.trench ? [trenchSectionFigure(m, all.trench), trenchWallFigure(m, all.trench), trenchWalerFigure(m, all.trench)] : all.buoy ? [buoyancyFigure(m, all.buoy)] : [pressureFigure(m, all.fw), beamFigure(m, all.fw), frontFigure(m, all.fw)];
         const fig = figs.join('');
         check(figs.every((x) => /^<svg[\s\S]*<\/svg>$/.test(x)), `${ex.id} (${lang}): Schnitt${all.buoy ? '' : ' und Ansicht'} als SVG`);
         check(figs.every((x) => /sk-hatched/.test(x) && /<pattern id="sk[sfbptwl]-/.test(x)), `${ex.id} (${lang}): Stil „Schraffur“ mit Mustern`);
@@ -1747,6 +1755,7 @@ export function coreGroups() {
     // alle Skizzen eines Modells
     const figs = (m) => {
       const all = computeAll(m);
+      if (all.trench && all.trench.box) return { sec: trenchBoxFigure(m, all.trench), front: trenchBoxFrontFigure(m, all.trench) };
       if (all.trench) return { sec: trenchSectionFigure(m, all.trench), wall: trenchWallFigure(m, all.trench), front: trenchFrontFigure(m, all.trench), waler: trenchWalerFigure(m, all.trench) };
       if (all.buoy) return { buoy: buoyancyFigure(m, all.buoy) };
       return { sec: pressureFigure(m, all.fw), beam: beamFigure(m, all.fw), front: frontFigure(m, all.fw), slab: all.fw.brace ? slabPlanFigure(m, all.fw) : '', mem: all.fw.members ? memberSectionFigure(m, all.fw) : '' };
@@ -1780,7 +1789,7 @@ export function coreGroups() {
           for (const b of texts(svg)) if (b.x0 < -6 || b.y0 < -3 || b.x1 > W + 6 || b.y1 > H + 3) bad.push(`${e.id}/${key} „${b.t}“`);
         }
       }
-      check(bad.length === 0, `${en ? 'EN' : 'DE'}: alle Beschriftungen der 12 Beispiele innerhalb der viewBox${bad.length ? ` – ausserhalb: ${bad.slice(0, 4).join(', ')}` : ''}`);
+      check(bad.length === 0, `${en ? 'EN' : 'DE'}: alle Beschriftungen der ${EXAMPLES.length} Beispiele innerhalb der viewBox${bad.length ? ` – ausserhalb: ${bad.slice(0, 4).join(', ')}` : ''}`);
       check(skw, `${en ? 'EN' : 'DE'}: jede Skizze trägt --sk-w = Breite der viewBox`);
     }
     setLanguage('de', { store: false });
@@ -2119,6 +2128,65 @@ export function coreGroups() {
     check(verdictOf([{ title: 'A', eta: 0.5, state: 'good' }]).tone === 'good' && /Nachweis erfüllt/.test(verdictHead([{ title: 'A', eta: 0.5, state: 'good' }])) && !/Massgebend/.test(verdictHead([{ title: 'A', eta: 0.5, state: 'good' }])), 'ein Nachweis: „Nachweis erfüllt“ ohne „Massgebend“');
   }));
 
+  // Rahmenschalungen weiterer Hersteller (12.12.): Werte aus den Unterlagen, Anker im Stoss oder im Element
+  groups.push(group('Rahmenschalung weiterer Hersteller', (check, eqv) => {
+    const exm = (id) => exampleModel(EXAMPLES.find((e) => e.id === id));
+    const NEW = ['doka-framax-plus', 'peri-maximo', 'doka-xlight', 'paschal-logo3', 'noe-top', 'noe-top88', 'meva-mammut-xt', 'hb-manto'];
+    for (const id of NEW) {
+      const p = PANELS[id];
+      const hs = p.heights.map((e) => e.h);
+      const zOk = p.heights.every((e) => e.z.length && e.z.every((z, i) => z > 0 && z <= e.h + 1e-9 && (i === 0 || z > e.z[i - 1])));
+      const xOk = p.xa ? p.xa.every((x) => x > 0 && x < p.w) && Math.abs(p.a - p.w / 2) < 1e-9 : Math.abs(p.a - p.w) < 1e-9;
+      const cOk = (p.combos || []).every(([lo, up]) => hs.includes(lo) && hs.includes(up));
+      check(!!p && !!DOCS[p.doc] && /^https:\/\//.test(DOCS[p.doc].url) && p.pzul > 0 && zOk && xOk && cOk && !!TIES[p.tie], `${nm(p.name)}: Unterlage, p_zul ${p.pzul} kN/m², Ankerlagen, Ankerstellen, Aufbauten und Ankerstab`);
+    }
+    // Aufbauten nur wie in den Unterlagen gezeigt, Ankerlagen der Elemente aufaddiert
+    const st = (id) => panelStacks(PANELS[id]).map((x) => `${x.id}:${x.z.join('/')}`).join(' ');
+    check(st('doka-framax-plus') === '2.70:0.575/2.125 3.30:0.47/1.65/2.83 2.70+2.70:0.575/2.125/3.275/4.825 3.30+2.70:0.47/1.65/2.83/3.875/5.425 3.30+3.30:0.47/1.65/2.83/3.77/4.95/6.13', 'Framax Xlife plus: 2.70, 3.30, 2.70 + 2.70, 3.30 + 2.70, 3.30 + 3.30 (Doka S. 21, 30, 46)');
+    check(st('peri-maximo') === '2.70:0.6/2.1 3.30:0.45/1.65/2.85 2.70+2.70:0.6/2.1/3.3/4.8 3.30+3.30:0.45/1.65/2.85/3.75/4.95/6.15', 'MAXIMO: 2.70, 3.30, 2.70 + 2.70, 3.30 + 3.30 (PERI S. 137, 182)');
+    check(panelStacks(PANELS['meva-mammut-xt']).every((x) => x.parts.length === 1), 'Mammut XT: nur einzelne Elemente (Aufstockung ohne gezeigte Kombination)');
+    check(st('hb-manto').includes('2.70+1.20:0.53/2.17/3.23/3.876') && !st('hb-manto').includes('1.20+'), 'MANTO: 2.70 + 1.20 mit Ankerlagen 3.23 und 3.876');
+    // Anker im Element: zwei je Element, keiner trägt mehr als w/2
+    const tribMax = (row, L) => Math.max(...row.xs.map((x, i) => ((i ? (x + row.xs[i - 1]) / 2 : 0) - (i < row.xs.length - 1 ? (x + row.xs[i + 1]) / 2 : L)) * -1));
+    for (const id of ['paschal-logo3', 'peri-maximo', 'doka-framax-plus', 'meva-mammut-xt']) {
+      const p = PANELS[id];
+      for (const L of [1.3, 2.4, 5.0, 7.3, 16]) {
+        const row = panelTies(L, p);
+        check(row.inner && tribMax(row, L) <= p.a + 0.3 + 1e-9 && row.xs.every((x) => x > 0 && x < L), `${nm(p.name)}, L = ${L} m: ${row.n} Anker im Element, grösste Breite je Anker ${tribMax(row, L).toFixed(2)} m`);
+      }
+    }
+    const lg = panelTies(10, PANELS['paschal-logo3']);
+    check(lg.xs.join() === '0.5,1.9,2.9,4.3,5.3,6.7,7.7,9.1,9.5', `LOGO.3, L = 10 m: Anker bei ${lg.xs.join(' · ')} (50/140/50 je 2.40-Element, Rand vor dem Ende)`);
+    // Wand mit MAXIMO: Anker MX 15 aus der Unterlage, Kraft je Anker mit a = 1.20 m
+    const m = exm('wall-din');
+    m.system.form = 'panel';
+    syncCatalog(m, 'system.form');
+    m.system.panel.type = 'peri-maximo';
+    syncCatalog(m, 'system.panel.type');
+    m.pressure.H = 2.7;
+    const r = computeAll(m).fw;
+    check(m.system.tie.type === 'periMX15' && r.ties.F === 100 && r.ties.a === 1.2, `MAXIMO: Anker MX 15 (100 kN), a = ${r.ties.a} m`);
+    eqv(r.ties.rows[0].Z, r.reactions[0].R * 1.2, 'Ankerkraft Z = R · w/2');
+    check(r.tieRow.inner && r.tieCount === r.tieRow.n * 2, `Ankerstellen im Element: ${r.tieRow.n} je Lage, ${r.tieCount} Stück`);
+    const sum = summaryHtml(m, computeAll(m));
+    check(/im Element bei x = 0.54 \/ 1.86 m, zwei je Element \(w = 2.40 m\)/.test(sum), 'Ergebnis nennt die Ankerstellen im Element');
+    check(/Anker im Element bei x = 0.54 \/ 1.86 m ab dem Elementrand/.test(pressureSolution(m, r)), 'Lösungsweg erklärt die Ankerstellen im Element');
+    // einseitiger Anker nur mit seinem System
+    const g = cloneModel(m);
+    g.system.form = 'girder';
+    syncCatalog(g, 'system.form');
+    check(g.system.tie.type === 'dw15', `Trägerschalung: Anker MX 15 nicht wählbar, zurück auf ${g.system.tie.type}`);
+    const pl = cloneModel(m);
+    pl.system.panel.type = 'doka-framax-plus';
+    syncCatalog(pl, 'system.panel.type');
+    check(pl.system.tie.type === 'dokaPlus20' && computeAll(pl).fw.ties.F === 152, 'Framax Xlife plus: Ankerstab 20,0 einseitig, 152 kN');
+    // Quellenliste nennt die Unterlage des gewählten Systems
+    check(sourcesHtml(m, computeAll(m)).includes('maximo-mx-15.pdf'), 'Quellen: PERI MAXIMO-Anleitung verlinkt');
+    // Skizze: Ankerkette ab dem Wandende, Anker an den Stellen im Element
+    const fr = frontFigure(m, r);
+    check(!/NaN|undefined/.test(fr) && /0\.54/.test(fr), 'Ansicht: Ankerstellen im Element bemasst');
+  }));
+
   return groups;
 }
 
@@ -2429,6 +2497,21 @@ function trenchGroups() {
       check(/-holzq"/.test(secS) && /stroke-dasharray="5 3"/.test(secS) && />F<\/tspan>/.test(secS) && secS.includes(`= ${fx(rs.wall.foot.R)} kN<`),'Schnitt Rühlwand: Holzbohlen im Schnitt (Jahresringe), Träger im Boden gestrichelt, Fusskraft');
       const [mi, ri] = build({ strut: { alpha: 20 } });
       check(/transform="rotate\(-?\d/.test(trenchSectionFigure(mi, ri)) && /α<\/tspan> = 20\.0°/.test(trenchSectionFigure(mi, ri)),'Schnitt: geneigter Spriess mit Winkel');
+      // Wunsch des Nutzers 12.12.2026: Alle Querschnitte im gleichen Massstab (vorher sahen alle ROR gleich dick aus)
+      const opt = { gain: 2.1, minPx: 6, maxPx: 44 };
+      const a = memberScale([78, 120, 159], 79, opt);
+      const b = memberScale([78, 120, 508], 79, opt);
+      const c = memberScale([78, 120, 159], 20, opt);
+      check(Math.abs(a(159) / a(78) - 159 / 78) < 1e-9 && Math.abs(a(78) - 78 * 0.1659) < 0.01 && a(159) <= 44
+        && Math.abs(b(508) - 44) < 1e-9 && Math.abs(b(78) / b(508) - 78 / 508) < 1e-9 && Math.abs(c(78) - 6) < 1e-9,
+        'Massstab der Querschnitte: Verhältnisse wie in mm, grösstes Bauteil höchstens maxPx, kleinstes mindestens minPx');
+      const tubes = ['ROR 159x6.3', 'ROR 219.1x6.3', 'ROR 323.9x8', 'ROR 508x10'].map((profile) => {
+        const [m2, r2] = build({ strut: { profile } });
+        const tube = /<rect class="sk-brace-in"[^>]*height="([\d.]+)"/.exec(trenchSectionFigure(m2, r2));
+        return tube ? Number(tube[1]) : NaN;
+      });
+      check(tubes[1] > tubes[0] + 5 && tubes.every((v, j) => v <= 44 + 1e-9 && (j === 0 || v >= tubes[j - 1])),
+        `Schnitt: Rohr wächst mit dem Durchmesser, bis es das grösste Bauteil ist (ROR 159 → 508: ${tubes.join(' / ')} px)`);
     }
     // Ansicht der Grabenwand
     {
@@ -2641,6 +2724,172 @@ function trenchGroups() {
     setLanguage('de', { store: false });
   }));
 
+
+  // ---------- Verbaubox (trench-boxes.js): Katalog, R_k, Strebenwahl, Meldungen, Texte, Skizzen ----------
+  groups.push(group('Graben: Verbaubox – Katalog, R_k und Strebenwahl', (check, eqv) => {
+    let docsOk = true;
+    let tableOk = true;
+    let strutOk = true;
+    for (const [id, sys] of Object.entries(BOXES)) {
+      const doc = BOX_DOCS[sys.doc];
+      docsOk = docsOk && doc && /^https:\/\/www\.(robert-aebi|baupowergroup)\.ch\/.+/.test(doc.url) && BOX_DOCS[sys.depth.doc] && sys.depth.quote.length > 10 && /\d{2}\/\d{4}/.test(doc.stand) && !!BOX_STRUTS[sys.struts] && BOX_DOCS[BOX_STRUTS[sys.struts].doc];
+      const Ls = sys.lengths.map((x) => x.L);
+      tableOk = tableOk && Ls.every((L, i) => i === 0 || L > Ls[i - 1]) && sys.base.every((x) => x.hc > 0 && x.hc < x.H) && sys.maxDepth > 0 && sys.d > 0 && sys.gb > 0;
+      // R_k je Grundplatte und Aufsatz vorhanden, positiv und mit der Länge nicht steigend
+      const keys = [...sys.base.map((x) => [x.H, false]), ...(sys.top.length ? [[sys.top[0], true]] : [])];
+      for (const [H, top] of keys) {
+        const rk = sys.lengths.map((len) => boxRk(sys, len, H, top));
+        const fine = rk.every((v, i) => Number.isFinite(v) && v > 0 && (i === 0 || v <= rk[i - 1] + 1e-9));
+        tableOk = tableOk && fine;
+        if (!fine) check(false, `${id}: R_k für H = ${H}${top ? ' (Aufsatz)' : ''} fehlt oder steigt mit L`);
+      }
+      tableOk = tableOk && sys.lengths.every((len) => len.Lc === null || (len.Lc > 0 && len.Lc < len.L));
+    }
+    for (const [key, set] of Object.entries(BOX_STRUTS)) {
+      const ok = set.list.every((s, i) => s.bc[0] < s.bc[1] && (s.F === null || (Array.isArray(s.F) ? s.F.every((v) => v > 0) : s.F > 0)) && (i === 0 || s.bc[0] > set.list[i - 1].bc[0]));
+      strutOk = strutOk && ok;
+      if (!ok) check(false, `Streben ${key}: Bereich oder Kraft ungültig`);
+    }
+    check(docsOk, `${BOX_IDS.length} Systeme: jedes mit Unterlage (https, Stand) und Strebensatz`);
+    check(tableOk, 'Plattenlängen steigend, h_c < H, R_k je Grundplatte und Aufsatz vorhanden und mit L nicht steigend, L_c < L');
+    check(strutOk, 'Streben: Längenbereiche aufsteigend, zulässige Kräfte positiv');
+    // R_k nachschlagen: SBH 300 je Höhe, SBH 600 für alle Höhen, Plattendicke ab 4.50 m
+    const s3 = BOXES['sbh-300'];
+    eqv(boxRk(s3, boxLength(s3, 3.0), 2.4), 39.0, 'SBH 300, L 3.00, Grundplatte 2.40: R_k');
+    eqv(boxRk(s3, boxLength(s3, 3.0), 1.4, true), 47.7, 'SBH 300, L 3.00, Aufsatzplatte: R_k');
+    check(boxRk(s3, boxLength(s3, 3.0), 1.8) === null && boxLength(s3, 2.7) === null && boxBase(s3, 2.2) === null, 'SBH 300: unbekannte Höhe bzw. Länge gibt null');
+    const b3 = BOXES['bpg-300'];
+    check(boxRk(b3, boxLength(b3, 3.0), 2.0) === 32.9 && boxRk(b3, boxLength(b3, 3.0), 2.6) === 32.9 && boxRk(b3, boxLength(b3, 3.0), 1.4, true) === 45.4, 'BPG 300, L 3.00: alle Grundplatten den kleineren Wert 32.9, Aufsatz 45.4');
+    const b6 = BOXES['bpg-600'];
+    check(boxRk(b6, boxLength(b6, 3.5), 2.4) === 56.3 && b6.base.every((x) => x.hc === 1.5), 'BPG 600, L 3.50: R_k 56.3 (*) mit h_c 1.50');
+    const ga = BOXES['gigant-alu'];
+    check(ga.lengths.map((x) => x.Rk.all).join() === '51,51,51,34.5,26.2' && boxLength(ga, 3.0).Lc === 2.78, 'GIGANT: R_k 51.0 / 51.0 / 51.0 / 34.5 / 26.2, RD-Länge 2.78 bei L 3.00');
+    check(BOXES['sbh-600'].maxDepth === 4.0 && BOXES['bpg-300'].maxDepth === 3.8 && BOXES['bpg-600'].maxDepth === 5.2, 'Einbautiefen: SBH 600 4.00 m, BPG 300 3.80 m, BPG 600 5.20 m');
+    const s6 = BOXES['sbh-600'];
+    check(boxRk(s6, boxLength(s6, 4.5), 2.6) === 50.6 && boxLength(s6, 4.5).d === 127 && !boxLength(s6, 4.0).d, 'SBH 600, L 4.50: R_k 50.6, Platte 127 mm (bis 4.00 m: 107 mm)');
+    // Strebenwahl nach der lichten Breite: Lücken, Überlappung (stärkste zuerst), lineare Kraft
+    const sp = (id, b) => boxStrutsFor(BOXES[id], b);
+    check(sp('sbh-600', 1.6).length === 1 && sp('sbh-600', 1.6)[0].Fzul === 403 && sp('sbh-600', 1.26)[0].Fzul === 468, 'Spindel 031/085: b 1.60 → 1 Zwischenrohr, 403 kN; b 1.26 → ohne, 468 kN');
+    check(sp('sbh-600', 1.35).length === 0 && sp('sbh-600', 4.3).length === 0, 'Spindel: b 1.35 (Lücke 1.26–1.48) und b 4.30 (über 4.26) ohne Strebe');
+    const ov = sp('sbh-100', 1.06);
+    check(ov.length === 2 && ov[0].name[0] === 'Leichtbaustrebe B' && ov[1].name[0] === 'Leichtbaustrebe C', 'Leichtbaustrebe b 1.06: B und C passen, B (147 kN) zuerst');
+    const gi = sp('gigant-alu', 0.805);
+    const bl = sp('bpg-100', 2.05);
+    check(bl.length === 2 && bl[0].name[0] === 'Leichtverbaustrebe D' && bl[1].Fzul === null && sp('bpg-100', 2.5)[0].Fzul === null, 'BPG-Strebe b 2.05: D (107 kN) vor E (ohne Kraft, „s.d.“); b 2.50: nur E');
+    check(gi.length === 2 && gi[0].name[0] === 'Gi-A/80-121', 'Gi-A b 0.805: beide kurzen Streben passen, Gi-A/80-121 zuerst');
+    eqv(gi[1].Fzul, 103.5 + ((56.4 - 103.5) * (0.805 - 0.6)) / (0.81 - 0.6), 'Gi-A/60-81 bei 0.805: zulässige Kraft linear zwischen 103.5 und 56.4 kN');
+  }));
+
+  groups.push(group('Graben: Verbaubox – Rechnung, Eingabefehler, Texte und Skizzen', (check, eqv) => {
+    const B = (extra = {}, box = {}) => T({ wall: 'box', h: 3.6, width: 1.6, gamma: 20, kMode: 'phi', phi: 32, p: 15, gammaF: 1.5, ...extra, box: { type: 'sbh-600', L: 3.5, H: 2.4, top: 1.4, ...box } });
+    const r = computeTrench(B());
+    const eah = (0.65 * 20 * 3.6 + 1.3 * 15) * Math.tan((29 * Math.PI) / 180) ** 2;
+    eqv(r.eah, eah, 'e_ah nach Lehmann wie bei der Spriessung');
+    eqv(r.box.ed, 1.5 * eah, 'e_d = γ_F · e_ah');
+    check(r.box.plates.length === 2 && r.box.plates.every((p) => p.loaded && p.Rk === 61.1), 'SBH 600, L 3.50: Grund- und Aufsatzplatte unter Gelände, beide R_k 61.1');
+    eqv(r.box.eta, (1.5 * eah) / 61.1, 'Ausnutzung e_d / R_k');
+    eqv(r.box.gb, 1.82, 'Grabenbreite aussen b + 0.22');
+    eqv(r.box.over, 0.2, 'Platten 0.20 m über Gelände');
+    check(r.box.strut && r.box.strut.Fzul === 403 && r.waler === undefined && r.wall === undefined, 'Strebe gewählt, keine Wand- und Longarinenwerte');
+    // Aufsatzplatte ganz über Gelände: nicht belastet, Hinweis
+    const r2 = computeTrench(B({ h: 2.2 }));
+    check(!r2.box.plates[1].loaded && r2.box.gov.kind === 'base' && r2.warnings.some((w) => w.kind === 'topUnused'), 'h 2.20 mit Grundplatte 2.40: Aufsatzplatte unbelastet, Hinweis topUnused');
+    // Grundbruch mit der Grabenbreite aussen
+    const r3 = computeTrench(B({ kMode: 'phi', phi: 20, heave: { on: true, c: 30, q: 0, ncMode: 'skempton', Freq: 1.3 } }));
+    check(r3.heave && near(r3.heave.b, 1.82), 'Grundbruch: Breite = Grabenbreite aussen 1.82 m');
+    // Eingabefehler
+    check(issuesOf(B()).length === 0, 'Standardfall ohne Eingabefehler');
+    check(issuesOf(B({ h: 4.5 }, { type: 'sbh-300' })).includes('trench.h'), 'SBH 300, h 4.50: Einbautiefe nach Unterlage höchstens 4.00 m');
+    check(issuesOf(B({ h: 4.5 })).includes('trench.h'), 'SBH 600, h 4.50: empfohlene Einbautiefe höchstens 4.00 m');
+    {
+      const err = (t) => { const out = []; validateTrench(t, (ok, path, de) => { if (!ok) out.push([path, de]); }); return out; };
+      const e6 = err(B({ h: 4.5 }, { type: 'bpg-600', L: 3.5 }));
+      check(e6.length === 1 && e6[0][0] === 'trench.h' && /höchstens 4\.00 m/.test(e6[0][1]) && /eine[rn]? Aufsatzplatte/.test(e6[0][1]), 'BPG 600, h 4.50: bis 5.20 m zulässig, mit einer Aufsatzplatte aber nur 4.00 m');
+      const e3 = err(B({ h: 3.9 }, { type: 'bpg-300', L: 3.0, H: 2.6 }));
+      check(e3.length === 1 && e3[0][0] === 'trench.h' && /3\.80 m/.test(e3[0][1]), 'BPG 300, h 3.90: Grabentiefe höchstens 3.80 m');
+    }
+    check(issuesOf(B({ h: 3.0 }, { top: 0 })).includes('trench.box.top'), 'Grundplatte 2.40 ohne Aufsatz bei h 3.00: Fehler an der Aufsatzplatte');
+    check(issuesOf(B({ h: 3.0 }, { type: 'gigant-alu', L: 2.0, H: 2.5 })).includes('trench.box.H'), 'GIGANT ohne Aufsatzplatten, 2.50 bei h 3.00: Fehler an der Grundplatte');
+    const wErr = [];
+    validateTrench(B({ width: 1.35 }), (ok, path, de) => { if (!ok) wErr.push([path, de]); });
+    check(wErr.length === 1 && wErr[0][0] === 'trench.width' && /0\.98–1\.26, 1\.48–1\.76/.test(wErr[0][1]), 'b 1.35: keine Strebe passt, Meldung nennt die einstellbaren Bereiche');
+    check(issuesOf(B({ top: -3 })).length === 0, 'Wandüberstand der Spriessung zählt bei der Box nicht');
+    // Auswahllisten liefern Text: auf Katalogwerte, Aufsatz ohne Katalog auf 0
+    const tn = T({ wall: 'box', box: { type: 'sbh-300', L: '3', H: '2.4', top: '1.4' } });
+    check(tn.box.L === 3 && tn.box.H === 2.4 && tn.box.top === 1.4, 'Text aus Auswahllisten wird Zahl (L 3, H 2.4, Aufsatz 1.4)');
+    const tg = T({ wall: 'box', box: { type: 'gigant-alu', L: '3.5', H: '2.4', top: '1.4' } });
+    check(tg.box.L === 3.0 && tg.box.H === 2.5 && tg.box.top === 0, 'Systemwechsel auf GIGANT: L, H auf nächsten Katalogwert, keine Aufsatzplatte');
+    check(T({ wall: 'box', box: { type: 'xyz' } }).box.type === 'sbh-600', 'unbekanntes System: Vorgabe');
+    // Überlast: Warnung, Urteil nicht erfüllt
+    const mOver = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+    mOver.trench = B({ h: 3.0, phi: 25, p: 20 }, { type: 'sbh-100', L: 3.5, H: 2.0, top: 1.0 });
+    const aOver = computeAll(mOver);
+    const rOver = aOver.trench;
+    check(rOver.box.eta > 1 && messages(mOver, aOver).some((x) => x.kind === 'warn' && /Kürzere Platten/.test(x.text)), `SBH 100, L 3.50 (R_k 23.0), e_d ${fixed(rOver.box.ed, 1)}: Warnung`);
+    check(/nicht erfüllt/i.test(summaryHtml(mOver, aOver)), 'Ergebnis zeigt den nicht erfüllten Nachweis');
+    // Texte: Ergebnis, Meldungen, Lösungsweg, Quellen in beiden Sprachen; Skizzen in allen Stilen
+    const before = trenchStyleNow();
+    let textOk = true;
+    let svgOk = true;
+    const cases = [B({ h: 2.4, width: 2.5 }, { type: 'bpg-100', L: 2.0, H: 2.0, top: 0.6 }), B({ h: 3.6 }, { type: 'bpg-300', L: 2.5, H: 2.4 }), B({ h: 3.9 }, { type: 'bpg-600', L: 4.0, H: 2.6 }), B(), B({ h: 2.2 }), B({ h: 2.8, width: 0.9 }, { type: 'sbh-100', L: 2.5, H: 2.0, top: 1.0 }), B({ h: 2.4, width: 1.0 }, { type: 'gigant-alu', L: 2.55, H: 2.5, top: 0 }), B({ h: 2.4, width: 2.0, phi: 20, heave: { on: true, c: 30, q: 0, ncMode: 'skempton', Freq: 1.3 } }, { type: 'sbh-300', L: 3.0, H: 2.6, top: 0 })];
+    const wellFormed = (svg) => {
+      const ids = new Set([...svg.matchAll(/<pattern id="([^"]+)"/g)].map((x) => x[1]));
+      const refs = [...svg.matchAll(/url\(#([^)]+)\)/g)].map((x) => x[1]);
+      return /^<svg[\s\S]*<\/svg>$/.test(svg) && !/NaN|undefined|Infinity|null/.test(svg) && refs.every((id) => ids.has(id));
+    };
+    for (const lang of ['de', 'en']) {
+      setLanguage(lang, { store: false });
+      for (const t of cases) {
+        const m = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+        m.trench = t;
+        const all = computeAll(m);
+        if (all.issues.length) { textOk = false; check(false, `Fall ${t.box.type} h ${t.h}: Eingabefehler ${all.issues.map((x) => x.path).join(', ')}`); continue; }
+        const texts = [summaryHtml(m, all), trenchSolution(m, all.trench), messages(m, all).map((x) => x.text).join(' ')];
+        textOk = textOk && texts.every((s) => s.length > 100 && !/NaN|undefined|Infinity|null|\[object/.test(s));
+        for (const style of TRENCH_STYLES) {
+          setTrenchStyle(style, { store: false });
+          for (const svg of [trenchBoxFigure(m, all.trench), trenchBoxFrontFigure(m, all.trench)]) svgOk = svgOk && wellFormed(svg) && svg.includes(`data-style="${style}"`);
+        }
+      }
+    }
+    setTrenchStyle(before, { store: false });
+    setLanguage('de', { store: false });
+    check(textOk, `${cases.length} Fälle, de und en: Ergebnis, Lösungsweg und Meldungen ohne leere Werte`);
+    check(svgOk, `${cases.length} Fälle, alle Stile, de und en: Schnitt und Ansicht der Box wohlgeformt`);
+    const m0 = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+    m0.trench = B();
+    const a0 = computeAll(m0);
+    const sol = trenchSolution(m0, a0.trench);
+    check(/Platten der Verbaubox/.test(sol) && /Streben der Verbaubox/.test(sol) && /Strebenkraft nicht nachgewiesen/.test(sol) && sol.includes(BOX_DOCS['sbh600'].name), 'Lösungsweg: Platten, Streben, Hinweis zur Strebenkraft, Unterlage mit Namen');
+    check(!/Longarine|Biegung/.test(sol), 'Lösungsweg der Box ohne Schritte der Spriessung');
+    {
+      const m3 = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+      m3.trench = B({ h: 3.6 }, { type: 'bpg-300', L: 2.5, H: 2.4 });
+      const a3 = computeAll(m3);
+      const s3 = trenchSolution(m3, a3.trench);
+      check(/die App nimmt den kleineren/.test(s3) && /Grabentiefe max\. 3,80 m/.test(s3) && s3.includes(BOX_DOCS.bpg300.name), 'Lösungsweg BPG 300: Lesart der Tabelle, Einbautiefe mit Fundstelle');
+      const m5 = normalizeModel(merge(defaultModel(), { mode: 'trench' }));
+      m5.trench = B({ h: 2.4, width: 2.5 }, { type: 'bpg-100', L: 2.0, H: 2.0, top: 0.6 });
+      const a5 = computeAll(m5);
+      check(messages(m5, a5).some((x) => /keine zulässige Kraft/.test(x.text)) && /keine zulässige Kraft in der Unterlage/.test(summaryHtml(m5, a5)), 'BPG-Strebe E ohne Kraft: Hinweis und Ergebnis sagen es');
+    }
+    const src = sourcesHtml();
+    check(Object.values(BOX_DOCS).every((d) => src.includes(d.url)), 'Quellen nennen alle Unterlagen der Boxen mit Link');
+    // Streben in der Skizze nur in der Grundplatte, unten über h_c
+    const lv = boxStrutLevels(a0.trench.box);
+    const lv6 = boxStrutLevels(computeTrench(B({}, { H: 2.6 })).box);
+    check(lv.length === 1 && lv[0] > a0.trench.box.base.hc && lv6.length === 2 && lv6[1] < 2.6, 'Skizze: Streben nur in der Grundplatte, die untere über h_c; zweite nur bei Platz (SBH 600: H 2.40 eine, H 2.60 zwei)');
+    check(boxStrutLevels(computeTrench(B({ h: 2.4, width: 1.0 }, { type: 'gigant-alu', L: 2.55, H: 1.5, top: 0 })).box).length === 1, 'GIGANT 1.50: nur eine Strebe (kein Platz für zwei)');
+    // Eingabe: Karten der Box, Auswahl zeigt die gewählten Zahlenwerte
+    const cards = cardsHtml(m0);
+    check(/data-path="trench\.box\.type"/.test(cards) && !/id="trenchLevelsCard"|id="trenchWalerCard"/.test(cards) && !/data-path="trench\.foot"|data-path="trench\.top"/.test(cards), 'Eingabe Box: System-Auswahl, keine Lagen-, Longarinen-, Fuss- und Überstandsfelder');
+    check(/<option value="3\.5" selected/.test(cards) && /<option value="2\.4" selected/.test(cards) && /<option value="1\.4" selected/.test(cards), 'Eingabe Box: Plattenlänge, Grundplatte und Aufsatz als gewählt markiert');
+    // Beispiel mit eigenen Zahlen
+    const ex = EXAMPLES.find((e) => e.id === 'trench-box');
+    const me = exampleModel(ex);
+    const ae = computeAll(me);
+    check(ae.issues.length === 0 && ae.trench.box && ae.trench.box.eta < 1, `Beispiel Verbaubox: ohne Eingabefehler, η ${ae.trench.box ? fixed(ae.trench.box.eta, 2) : '–'}`);
+  }));
   return groups;
 }
 

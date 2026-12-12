@@ -5,6 +5,7 @@ import { plain, escapeHtml } from '../shared/format.js';
 import { L } from './i18n.js';
 import { STEEL_GRADES } from '../shared/steel-sections.js';
 import { WALL_GRADES, POST_FAMILIES, WALER_FAMILIES, STRUT_FAMILIES, WALL_FAMILY_NAMES, wallFamilies, familyNames } from './trench.js';
+import { BOXES } from './trench-boxes.js';
 
 const num = (path, label, sym, unit, extra = {}) => ({ type: 'num', path, label, sym, unit, ...extra });
 const sel = (path, label, options, extra = {}) => ({ type: 'select', path, label, options, ...extra });
@@ -13,6 +14,15 @@ const heading = (label, extra = {}) => ({ type: 'heading', label, ...extra });
 
 const isTrench = (m) => m.mode === 'trench';
 const isSheet = (m) => m.trench.wall === 'sheet';
+const isBox = (m) => m.trench.wall === 'box';
+const notBox = (m) => isTrench(m) && !isBox(m);
+const fm = (v) => v.toFixed(2);
+// Verbaubox: Systeme nach Namen, Plattenlängen mit L_c bzw. R_k, Grundplatten mit h_c, Aufsatzplatten
+const boxSys = (m) => BOXES[m.trench.box.type];
+const boxTypeOptions = () => Object.entries(BOXES).sort(([, a], [, b]) => L(...a.name).localeCompare(L(...b.name), 'de')).map(([id, x]) => [id, `${L(...x.name)} (bis ${fm(x.maxDepth)} m)`]);
+const boxLengthOptions = (m) => boxSys(m).lengths.map((x) => [String(x.L), `L = ${fm(x.L)} m${x.Lc ? ` (L_c = ${fm(x.Lc)} m)` : ''}`]);
+const boxBaseOptions = (m) => boxSys(m).base.map((x) => [String(x.H), `H = ${fm(x.H)} m (h_c = ${fm(x.hc)} m)`]);
+const boxTopOptions = (m) => [['0', L('keine', 'none')], ...boxSys(m).top.map((H) => [String(H), `${fm(H)} m`])];
 const names = (kind, family) => familyNames(kind, family).map((n) => [n, n]);
 const grades = (list) => Object.keys(list).map((g) => [g, `${g} (f_y = ${list[g]} N/mm²)`]);
 
@@ -22,13 +32,16 @@ export function trenchCards() {
       id: 'trenchCard',
       title: L('Graben', 'Trench'),
       show: isTrench,
-      help: L('Graben mit senkrechter Spriessung: Wand aus Kanaldielen, Spundbohlen oder als Rühlwand, gehalten von Longarinen (Gurten) und Spriessen.', 'Trench with vertical shoring: wall of trench sheets, sheet piles or a soldier pile wall, held by walers and struts.'),
+      help: (m) => (isBox(m)
+        ? L('Graben mit Verbaubox: Platten mit eingebauten Streben bzw. Spindeln, von der Sohle bis über das Gelände.', 'Trench with a trench box: plates with built-in struts or spindles, from the base up to above ground.')
+        : L('Graben mit senkrechter Spriessung: Wand aus Kanaldielen, Spundbohlen oder als Rühlwand, gehalten von Longarinen (Gurten) und Spriessen.', 'Trench with vertical shoring: wall of trench sheets, sheet piles or a soldier pile wall, held by walers and struts.')),
       fields: [
-        sel('trench.wall', L('Wand', 'Wall'), [['sheet', L('Kanaldielen oder Spundwand', 'Trench sheets or sheet piles')], ['soldier', L('Rühlwand (Träger mit Ausfachung)', 'Soldier pile wall (piles with lagging)')]]),
+        sel('trench.wall', L('Wand', 'Wall'), [['sheet', L('Kanaldielen oder Spundwand', 'Trench sheets or sheet piles')], ['soldier', L('Rühlwand (Träger mit Ausfachung)', 'Soldier pile wall (piles with lagging)')], ['box', L('Verbaubox (Platten mit Streben)', 'Trench box (plates with struts)')]]),
         num('trench.h', L('Grabentiefe ab Gelände', 'Trench depth below ground'), 'h', 'm'),
-        num('trench.top', L('Wand über Gelände', 'Wall above ground'), '', 'm'),
-        num('trench.width', L('Lichte Grabenbreite', 'Clear trench width'), 'b', 'm'),
-        sel('trench.foot', L('Fuss der Wand an der Sohle', 'Toe of the wall at the base'), [['free', L('frei (Kragarm unter der untersten Lage)', 'free (cantilever below the lowest level)')], ['pinned', L('gelenkig gestützt', 'pinned')], ['fixed', L('eingespannt (Rühlwandträger)', 'fixed (soldier pile)')]]),
+        num('trench.top', L('Wand über Gelände', 'Wall above ground'), '', 'm', { show: notBox }),
+        num('trench.width', L('Lichte Grabenbreite', 'Clear trench width'), 'b', 'm', { show: notBox }),
+        num('trench.width', L('Lichte Breite zwischen den Platten', 'Clear width between the plates'), 'b', 'm', { key: 'trench.boxWidth', show: isBox }),
+        sel('trench.foot', L('Fuss der Wand an der Sohle', 'Toe of the wall at the base'), [['free', L('frei (Kragarm unter der untersten Lage)', 'free (cantilever below the lowest level)')], ['pinned', L('gelenkig gestützt', 'pinned')], ['fixed', L('eingespannt (Rühlwandträger)', 'fixed (soldier pile)')]], { show: notBox }),
       ],
     },
     {
@@ -47,28 +60,33 @@ export function trenchCards() {
     {
       id: 'trenchLevelsCard',
       title: L('Lagen der Longarinen', 'Waler levels'),
-      show: isTrench,
+      show: notBox,
       help: L('Tiefe ab Gelände; über Gelände negativ (z. B. −0.10 m am Wandkopf).', 'Depth below ground; negative above ground (e.g. −0.10 m at the top of the wall).'),
       fields: [],
       extra: levelsHtml,
     },
     {
       id: 'trenchWallCard',
-      title: (m) => (isSheet(m) ? L('Dielen / Spundwand', 'Sheets / sheet piles') : L('Rühlwandträger', 'Soldier piles')),
+      title: (m) => (isBox(m) ? L('Verbaubox', 'Trench box') : isSheet(m) ? L('Dielen / Spundwand', 'Sheets / sheet piles') : L('Rühlwandträger', 'Soldier piles')),
       show: isTrench,
+      help: (m) => (isBox(m) ? L('Werte nach den Herstellertabellen (Quellen unten). Die Strebe wählt die App nach der lichten Breite.', 'Values from the manufacturer tables (sources below). The app chooses the strut from the clear width.') : ''),
       fields: [
+        sel('trench.box.type', L('System', 'System'), [], { show: isBox, optionsOf: boxTypeOptions }),
+        sel('trench.box.L', L('Plattenlänge', 'Plate length'), [], { show: isBox, optionsOf: boxLengthOptions }),
+        sel('trench.box.H', L('Grundplatte', 'Base plate'), [], { show: isBox, optionsOf: boxBaseOptions }),
+        sel('trench.box.top', L('Aufsatzplatte', 'Top plate'), [], { show: (m) => isBox(m) && boxSys(m).top.length > 0, optionsOf: boxTopOptions }),
         sel('trench.sheet.family', L('Reihe', 'Series'), wallFamilies().map((fam) => [fam, L(...WALL_FAMILY_NAMES[fam])]), { show: isSheet }),
         sel('trench.sheet.profile', L('Profil', 'Section'), [], { show: isSheet, optionsOf: (m) => names('sheet', m.trench.sheet.family) }),
         sel('trench.sheet.grade', L('Stahlsorte', 'Steel grade'), grades(WALL_GRADES), { show: isSheet }),
-        sel('trench.post.family', L('Reihe', 'Series'), POST_FAMILIES.map((x) => [x, x]), { show: (m) => !isSheet(m) }),
-        sel('trench.post.profile', L('Profil', 'Section'), [], { show: (m) => !isSheet(m), optionsOf: (m) => names('rolled', m.trench.post.family) }),
-        num('trench.post.spacing', L('Trägerabstand (Einflussbreite)', 'Pile spacing (tributary width)'), 'b<sub>T</sub>', 'm', { show: (m) => !isSheet(m) }),
+        sel('trench.post.family', L('Reihe', 'Series'), POST_FAMILIES.map((x) => [x, x]), { show: (m) => m.trench.wall === 'soldier' }),
+        sel('trench.post.profile', L('Profil', 'Section'), [], { show: (m) => m.trench.wall === 'soldier', optionsOf: (m) => names('rolled', m.trench.post.family) }),
+        num('trench.post.spacing', L('Trägerabstand (Einflussbreite)', 'Pile spacing (tributary width)'), 'b<sub>T</sub>', 'm', { show: (m) => m.trench.wall === 'soldier' }),
       ],
     },
     {
       id: 'trenchWalerCard',
       title: L('Longarine und Spriess', 'Waler and strut'),
-      show: isTrench,
+      show: notBox,
       fields: [
         num('trench.waler.a', L('Spriessabstand', 'Strut spacing'), 'a', 'm'),
         num('trench.waler.n', L('Felder der Longarine', 'Spans of the waler'), 'n', '', { int: true }),
@@ -92,7 +110,7 @@ export function trenchCards() {
       show: isTrench,
       fields: [
         num('trench.gammaF', L('Lastbeiwert', 'Load factor'), 'γ<sub>F</sub>', ''),
-        num('trench.gammaM', L('Widerstandsbeiwert Stahl', 'Resistance factor steel'), 'γ<sub>M</sub>', ''),
+        num('trench.gammaM', L('Widerstandsbeiwert Stahl', 'Resistance factor steel'), 'γ<sub>M</sub>', '', { show: notBox }),
       ],
     },
     {

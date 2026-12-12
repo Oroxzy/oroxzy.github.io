@@ -2,7 +2,7 @@
 import { L } from './i18n.js';
 import { DIN_CLASSES, ES_CONSISTENCY } from './pressure.js';
 import { defaultTrench, normalizeTrench, validateTrench } from './trench.js';
-import { TIES, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel, frameReach, MAKER_WALERS, isDokaWaler, dokaWalerRows, walerCross, walerByElement } from './catalog.js';
+import { TIES, tieAllowed, BEAMS, SHEETS, ANCHOR_BASES, BRACE_FRAMES, PANELS, WALER_FAMILIES, walerNames, walerSection, familyOfName, legacyWaler, refLever, panelStack, panelStacks, usesPanel, frameReach, MAKER_WALERS, isDokaWaler, dokaWalerRows, walerCross, walerByElement } from './catalog.js';
 
 export const FILE_KIND = 'schaler';
 export const FILE_VERSION = 1;
@@ -191,6 +191,8 @@ export function syncCatalog(m, changed = '') {
   const pdata = PANELS[pn.type];
   if (pdata && pn.stack !== 'auto' && !panelStacks(pdata).some((x) => x.id === pn.stack)) pn.stack = 'auto';
   if (pdata && ['system.panel.type', 'system.form'].includes(changed) && m.system.form === 'panel' && m.system.kind !== 'back' && TIES[pdata.tie]) m.system.tie.type = pdata.tie;
+  // einseitiger Anker ohne sein System (andere Schalung, rückverankert, Stütze): Anker der Unterlage bzw. DYWIDAG 15
+  if (TIES[m.system.tie.type] && !tieAllowed(m.system.tie.type, m)) m.system.tie.type = pdata && tieAllowed(pdata.tie, m) ? pdata.tie : 'dw15';
   const base = ANCHOR_BASES[m.system.back.base];
   const bar = TIES[m.system.tie.type];
   if (m.system.kind === 'back' && base && bar && base.d !== bar.d) {

@@ -6,6 +6,7 @@ import { L } from './i18n.js';
 import './shared-lang.js';
 import { LEHMANN, WALL_FAMILY_NAMES } from './trench.js';
 import { resultHtml, panel } from './result-kit.js';
+import { BOX_DOCS, BOX_STRUTS } from './trench-boxes.js';
 
 const f = (v, d = 2) => fixed(v, d);
 const subs = (html) => String(html).replace(/([A-Za-zσγτληΣ])_([A-Za-z0-9]+(?:,[A-Za-z0-9]+)?)/g, '$1<sub>$2</sub>');
@@ -67,6 +68,13 @@ export function trenchSolution(model, r, { explain = false } = {}) {
       L(`Beide Anteile sind das ${LEHMANN.load}-fache der klassischen Resultierenden: 0.5 · γ · h² · K_ah · ${LEHMANN.load} = ${LEHMANN.soil} · γ · h² · K_ah aus dem Boden, p · h · K_ah · ${LEHMANN.load} aus der Auflast, gleichmässig über h verteilt.`, `Both parts are ${LEHMANN.load} times the classical resultant: 0.5 · γ · h² · K_ah · ${LEHMANN.load} = ${LEHMANN.soil} · γ · h² · K_ah from the soil, p · h · K_ah · ${LEHMANN.load} from the surcharge, spread evenly over h.`),
     ]);
     add(L('Erddruck nach Lehmann', 'Earth pressure after Lehmann'), L('umgelagert zu einem Rechteck über die Grabentiefe', 'redistributed into a rectangle over the trench depth'), body);
+  }
+
+  // Verbaubox: Platten, Streben, Grundbruch
+  if (r.box) {
+    boxSteps(t, r, add);
+    if (r.heave) add(...heaveStep(t, r));
+    return parts.join('');
   }
 
   // 3. Wand als Durchlaufträger
@@ -173,20 +181,69 @@ export function trenchSolution(model, r, { explain = false } = {}) {
   }
 
   // 7. Grundbruch
-  if (r.heave) {
-    const hv = r.heave;
-    const th = t.heave;
-    let body = given(L(`Scherfestigkeit c = ${f(th.c, 1)} kN/m², t = h = ${f(t.h)} m, b = ${f(t.width)} m, Last auf der Sohle q = ${f(th.q, 1)} kN/m²`, `Shear strength c = ${f(th.c, 1)} kN/m², t = h = ${f(t.h)} m, b = ${f(t.width)} m, load on the base q = ${f(th.q, 1)} kN/m²`));
-    if (th.ncMode === 'skempton') body += eq(hv.ratio < 2.5 ? `N_c = 5 \\cdot \\left(1 + 0.2 \\cdot \\dfrac{t}{b}\\right) = 5 \\cdot \\left(1 + 0.2 \\cdot \\dfrac{${f(t.h)}}{${f(t.width)}}\\right) = ${f(hv.Nc, 2)}` : `\\dfrac{t}{b} = ${f(hv.ratio, 2)} \\ge 2.5:\\quad N_c = 7.5`);
-    else body += given(L(`N_c = ${f(hv.Nc, 2)} (eingegeben)`, `N_c = ${f(hv.Nc, 2)} (entered)`));
-    const Fs = hv.ok ? f(hv.F, 2) : fBelow(hv.F, hv.Freq);
-    body += res(`F = \\dfrac{N_c \\cdot c}{\\gamma \\cdot t + p - q} = \\dfrac{${f(hv.Nc, 2)} \\cdot ${f(th.c, 1)}}{${f(t.gamma, 1)} \\cdot ${f(t.h)} + ${f(t.p, 1)} - ${f(th.q, 1)}} = ${underlined(Number.isFinite(hv.F) ? Fs : '\\infty')}`);
-    if (Number.isFinite(hv.F)) body += proofLine({ label: L('Grundbruch', 'Base heave'), num: hv.Freq, den: Fs, eta: hv.Freq / hv.F, numName: `F_{${ERF()}}`, denName: 'F', digits: 2 });
-    else body += note(L('Die Last auf der Sohle ist mindestens so gross wie γ · t + p: Nichts treibt die Sohle hoch, ein Grundbruch tritt nicht auf.', 'The load on the base is at least γ · t + p: nothing drives the base up, base heave does not occur.'));
-    body += note(L('Nur bei weichen bindigen Böden nötig (Reibungswinkel unter 25°). N_c nach Skempton für einen langen Graben.', 'Only needed for soft cohesive soils (friction angle below 25°). N_c after Skempton for a long trench.'));
-    add(L('Grundbruch nach Skempton', 'Base heave after Skempton'), L('Sohle bricht unter dem Gewicht der seitlichen Erdmassen auf', 'the base heaves under the weight of the soil beside the trench'), body);
-  }
+  if (r.heave) add(...heaveStep(t, r));
   return parts.join('');
+}
+
+// Grundbruch nach Skempton: [Titel, Hinweis, Inhalt]; b = Grabenbreite der Rechnung (Verbaubox: aussen)
+function heaveStep(t, r) {
+  const hv = r.heave;
+  const th = t.heave;
+  const bText = r.box ? L(`b = ${f(hv.b)} m (Grabenbreite aussen)`, `b = ${f(hv.b)} m (trench width outside)`) : `b = ${f(hv.b)} m`;
+  let body = given(L(`Scherfestigkeit c = ${f(th.c, 1)} kN/m², t = h = ${f(t.h)} m, ${bText}, Last auf der Sohle q = ${f(th.q, 1)} kN/m²`, `Shear strength c = ${f(th.c, 1)} kN/m², t = h = ${f(t.h)} m, ${bText}, load on the base q = ${f(th.q, 1)} kN/m²`));
+  if (th.ncMode === 'skempton') body += eq(hv.ratio < 2.5 ? `N_c = 5 \\cdot \\left(1 + 0.2 \\cdot \\dfrac{t}{b}\\right) = 5 \\cdot \\left(1 + 0.2 \\cdot \\dfrac{${f(t.h)}}{${f(hv.b)}}\\right) = ${f(hv.Nc, 2)}` : `\\dfrac{t}{b} = ${f(hv.ratio, 2)} \\ge 2.5:\\quad N_c = 7.5`);
+  else body += given(L(`N_c = ${f(hv.Nc, 2)} (eingegeben)`, `N_c = ${f(hv.Nc, 2)} (entered)`));
+  const Fs = hv.ok ? f(hv.F, 2) : fBelow(hv.F, hv.Freq);
+  body += res(`F = \\dfrac{N_c \\cdot c}{\\gamma \\cdot t + p - q} = \\dfrac{${f(hv.Nc, 2)} \\cdot ${f(th.c, 1)}}{${f(t.gamma, 1)} \\cdot ${f(t.h)} + ${f(t.p, 1)} - ${f(th.q, 1)}} = ${underlined(Number.isFinite(hv.F) ? Fs : '\\infty')}`);
+  if (Number.isFinite(hv.F)) body += proofLine({ label: L('Grundbruch', 'Base heave'), num: hv.Freq, den: Fs, eta: hv.Freq / hv.F, numName: `F_{${ERF()}}`, denName: 'F', digits: 2 });
+  else body += note(L('Die Last auf der Sohle ist mindestens so gross wie γ · t + p: Nichts treibt die Sohle hoch, ein Grundbruch tritt nicht auf.', 'The load on the base is at least γ · t + p: nothing drives the base up, base heave does not occur.'));
+  body += note(L('Nur bei weichen bindigen Böden nötig (Reibungswinkel unter 25°). N_c nach Skempton für einen langen Graben.', 'Only needed for soft cohesive soils (friction angle below 25°). N_c after Skempton for a long trench.'));
+  return [L('Grundbruch nach Skempton', 'Base heave after Skempton'), L('Sohle bricht unter dem Gewicht der seitlichen Erdmassen auf', 'the base heaves under the weight of the soil beside the trench'), body];
+}
+
+// ---------- Verbaubox ----------
+
+const boxName = (sys) => L(...sys.name);
+const plateName = (p) => (p.kind === 'base' ? L('Grundplatte', 'Base plate') : L('Aufsatzplatte', 'Top plate'));
+const strutName = (s) => L(...s.name);
+// Quelle einer Tabelle: „SBH … (04/2020), S. 46–47“
+const docRef = (doc, page) => `${escapeHtml(doc.name)} (${doc.stand})${page ? `, ${L('S.', 'p.')} ${page}` : ''}`;
+
+function boxSteps(t, r, add) {
+  const b = r.box;
+  const sys = b.sys;
+  const doc = BOX_DOCS[sys.doc];
+  // Platten gegen den Erddruck
+  {
+    let body = given(L(`${boxName(sys)}: Plattenlänge L = ${f(b.len.L)} m${b.len.Lc ? ` (Rohrdurchlasslänge L_c = ${f(b.len.Lc)} m)` : ''}, Grundplatte H = ${f(b.base.H)} m (Rohrdurchlasshöhe h_c = ${f(b.base.hc)} m)${t.box.top > 0 ? `, Aufsatzplatte ${f(t.box.top)} m` : ''}, Plattendicke ${b.d} mm`, `${boxName(sys)}: plate length L = ${f(b.len.L)} m${b.len.Lc ? ` (pipe clearance length L_c = ${f(b.len.Lc)} m)` : ''}, base plate H = ${f(b.base.H)} m (pipe clearance height h_c = ${f(b.base.hc)} m)${t.box.top > 0 ? `, top plate ${f(t.box.top)} m` : ''}, plate thickness ${b.d} mm`));
+    body += given(L(`Platten von der Sohle bis ${f(b.stack)} m hoch, ${b.over >= 0 ? `${f(b.over)} m über Gelände` : `${f(-b.over)} m unter Gelände`}; Erddruck e_ah = ${f(r.eah)} kN/m² auf die ganze Plattenfläche unter Gelände`, `Plates from the base up to ${f(b.stack)} m, ${b.over >= 0 ? `${f(b.over)} m above ground` : `${f(-b.over)} m below ground`}; earth pressure e_ah = ${f(r.eah)} kN/m² on the whole plate area below ground`));
+    body += res(`e_d = \\gamma_F \\cdot e_{ah} = ${f(t.gammaF)} \\cdot ${f(r.eah)} = ${underlined(`${f(b.ed)}${u('kN/m^2')}`)}`);
+    for (const p of b.plates) {
+      if (!p.loaded) {
+        body += note(L(`${plateName(p)} ${f(p.H)} m: ganz über Gelände, ohne Erddruck.`, `${plateName(p)} ${f(p.H)} m: entirely above ground, no earth pressure.`));
+        continue;
+      }
+      body += given(L(`${plateName(p)} ${f(p.H)} m: R_k = ${f(p.Rk, 1)} kN/m² nach Tabelle (zulässiger Erddruck R_k / 1.5 = ${f(p.zul, 1)} kN/m²)`, `${plateName(p)} ${f(p.H)} m: R_k = ${f(p.Rk, 1)} kN/m² from the table (permissible earth pressure R_k / 1.5 = ${f(p.zul, 1)} kN/m²)`));
+      body += proofLine({ label: plateName(p), num: b.ed, den: p.Rk, eta: p.eta, numName: 'e_d', denName: 'R_k', digits: 1 });
+    }
+    const perH = sys.base.length > 1 && b.len.Rk.all === undefined && b.len.Rk.base === undefined;
+    body += note(L(`R_k: charakteristischer Systemwiderstand je Plattenlänge${perH ? ' und Plattenhöhe' : ''}, aus ${docRef(doc, sys.page)}.${sys.rkNote ? ` ${sys.rkNote[0]}.` : ''}`, `R_k: characteristic system resistance per plate length${perH ? ' and plate height' : ''}, from ${docRef(doc, sys.page)}.${sys.rkNote ? ` ${sys.rkNote[1]}.` : ''}`));
+    add(L('Platten der Verbaubox', 'Plates of the trench box'), L('Erddruck als Rechteck auf die Platte, Widerstand nach Herstellertabelle', 'earth pressure as a rectangle on the plate, resistance from the manufacturer table'), body);
+  }
+  // Streben bzw. Spindeln
+  {
+    const set = BOX_STRUTS[sys.struts];
+    const sdoc = BOX_DOCS[set.doc];
+    const s = b.strut;
+    const maxStack = Math.max(...sys.base.map((x) => x.H)) + (sys.top.length ? Math.max(...sys.top) : 0);
+    let body = given(L(`Lichte Breite zwischen den Platten (Arbeitsbreite) b = ${f(t.width)} m, Grabenbreite aussen etwa b + ${f(sys.gb)} = ${f(b.gb)} m`, `Clear width between the plates (working width) b = ${f(t.width)} m, trench width outside about b + ${f(sys.gb)} = ${f(b.gb)} m`));
+    body += res(`\\text{${escapeHtml(strutName(s))}}:\\quad ${f(s.bc[0])} \\le b = ${f(t.width)} \\le ${f(s.bc[1])}${u('m')}`);
+    if (s.Fzul !== null) body += given(L(`Zulässige Druckkraft nach Tabelle: F_zul = ${f(s.Fzul, 1)} kN${Array.isArray(s.F) ? ` (zwischen ${f(s.F[0], 1)} kN bei ${f(s.bc[0])} m und ${f(s.F[1], 1)} kN bei ${f(s.bc[1])} m linear)` : ''}`, `Permissible compression from the table: F_perm = ${f(s.Fzul, 1)} kN${Array.isArray(s.F) ? ` (linear between ${f(s.F[0], 1)} kN at ${f(s.bc[0])} m and ${f(s.F[1], 1)} kN at ${f(s.bc[1])} m)` : ''}`));
+    if (b.struts.length > 1) body += note(L(`Passt auch: ${b.struts.slice(1).map((x) => strutName(x)).join(', ')}. Gewählt ist die mit der grössten zulässigen Kraft.`, `Also fits: ${b.struts.slice(1).map((x) => strutName(x)).join(', ')}. The one with the largest permissible force is chosen.`));
+    body += note(L(`Strebenkraft nicht nachgewiesen: Die Unterlagen nennen die zulässige Kraft je Länge, aber nicht, wie sich der Erddruck auf die Streben verteilt und wo sie über die Plattenhöhe sitzen. Streben aus ${docRef(sdoc, set.page)}.`, `Strut force not checked: the documents give the permissible force per length, but not how the earth pressure is shared between the struts or where they sit over the plate height. Struts from ${docRef(sdoc, set.page)}.`));
+    body += note(L(`Einbautiefe: „${escapeHtml(sys.depth.quote)}“ (${docRef(BOX_DOCS[sys.depth.doc], sys.depth.page)}), hier h = ${f(t.h)} m${sys.maxDepth > maxStack + 1e-9 ? `; die App rechnet mit einer Aufsatzplatte, also bis ${f(maxStack)} m` : ''}.`, `Installation depth: “${escapeHtml(sys.depth.quote)}” (${docRef(BOX_DOCS[sys.depth.doc], sys.depth.page)}), here h = ${f(t.h)} m${sys.maxDepth > maxStack + 1e-9 ? `; the app uses one top plate, so up to ${f(maxStack)} m` : ''}.`));
+    add(L('Streben der Verbaubox', 'Struts of the trench box'), L('Typ nach der lichten Breite', 'type from the clear width'), body);
+  }
 }
 
 // ---------- Kurzergebnis ----------
@@ -195,14 +252,12 @@ export function trenchSolution(model, r, { explain = false } = {}) {
 // dann die Nachweiszeilen. warnings: Zahl der Warnungen aus trenchMessages (steht im Kopf)
 export function trenchSummaryHtml(model, r, { warnings = 0 } = {}) {
   const t = model.trench;
+  if (r.box) return boxSummaryHtml(t, r, warnings);
   const U = units(r);
   const w = r.wall;
   const g = r.waler.gov;
+  const soilPanel = soilPanelOf(r);
   const req = L('erf', 'req');
-
-  const soilRows = [{ name: `K<sub>ah</sub> · ${L('Erddruckbeiwert', 'Earth pressure coefficient')}`, value: f(r.Kah, 3) }, { name: `E<sub>ah</sub> = e<sub>ah</sub> · h`, value: `${f(r.Eah)} kN/m` }];
-  if (r.heave) soilRows.push({ name: L('Grundbruch', 'Base heave'), value: `F = ${Number.isFinite(r.heave.F) ? (r.heave.ok ? f(r.heave.F) : fBelow(r.heave.F, r.heave.Freq)) : '∞'}`, sub: `N<sub>c</sub> = ${f(r.heave.Nc)} · F<sub>${req}</sub> = ${f(r.heave.Freq)}` });
-  const soilPanel = panel(L('Boden', 'Soil'), { main: { sym: 'e<sub>ah</sub>', label: L('Erddruck nach Lehmann', 'Earth pressure after Lehmann'), value: f(r.eah), unit: 'kN/m²' }, rows: soilRows });
 
   const forceRows = [{ cap: `${L('Lagerkräfte der Wand', 'Wall reactions')} · ${U.per}` }, ...w.levels.map((lv) => ({ name: `${L('Lage', 'Level')} ${lv.name}`, value: `${f(lv.R)} ${U.R}` }))];
   const forcePanel = panel(L('Kräfte', 'Forces'), { main: { sym: 'N<sub>d</sub>', label: L('Spriesskraft', 'Strut force'), value: f(r.strut.Nd), unit: 'kN', sub: `${L('Lage', 'level')} ${r.strut.gov.name}` }, rows: forceRows });
@@ -218,17 +273,43 @@ export function trenchSummaryHtml(model, r, { warnings = 0 } = {}) {
     { title: L('Longarine (Biegung)', 'Waler (bending)'), eta: g.waler.eta, state: state(g.waler.eta), govern: L(`Lage ${g.name}`, `level ${g.name}`) },
     { title: r.strut.buckling ? L('Spriess (Knicken)', 'Strut (buckling)') : L('Spriess (Druck)', 'Strut (compression)'), eta: r.strut.res.unsupported ? NaN : r.strut.eta, state: state(r.strut.eta), verdict: r.strut.res.unsupported ? L('✕ nicht nachweisbar', '✕ cannot be checked') : '', govern: L(`Lage ${r.strut.gov.name}`, `level ${r.strut.gov.name}`) },
   ];
-  if (r.heave) {
-    const eta = Number.isFinite(r.heave.F) ? r.heave.Freq / r.heave.F : 0;
-    checks.push({ title: L('Grundbruch (F ≥ F_erf)', 'Base heave (F ≥ F_req)').replace('F_erf', 'F<sub>erf</sub>').replace('F_req', 'F<sub>req</sub>'), eta, state: state(eta) });
-  }
+  if (r.heave) checks.push(heaveCheck(r));
   return resultHtml({ checks, head: { warnings }, panels: [soilPanel, forcePanel, partPanel] });
+}
+
+const heaveCheck = (r) => {
+  const eta = Number.isFinite(r.heave.F) ? r.heave.Freq / r.heave.F : 0;
+  return { title: L('Grundbruch (F ≥ F_erf)', 'Base heave (F ≥ F_req)').replace('F_erf', 'F<sub>erf</sub>').replace('F_req', 'F<sub>req</sub>'), eta, state: state(eta) };
+};
+
+function soilPanelOf(r) {
+  const req = L('erf', 'req');
+  const rows = [{ name: `K<sub>ah</sub> · ${L('Erddruckbeiwert', 'Earth pressure coefficient')}`, value: f(r.Kah, 3) }, { name: `E<sub>ah</sub> = e<sub>ah</sub> · h`, value: `${f(r.Eah)} kN/m` }];
+  if (r.heave) rows.push({ name: L('Grundbruch', 'Base heave'), value: `F = ${Number.isFinite(r.heave.F) ? (r.heave.ok ? f(r.heave.F) : fBelow(r.heave.F, r.heave.Freq)) : '∞'}`, sub: `N<sub>c</sub> = ${f(r.heave.Nc)} · F<sub>${req}</sub> = ${f(r.heave.Freq)}` });
+  return panel(L('Boden', 'Soil'), { main: { sym: 'e<sub>ah</sub>', label: L('Erddruck nach Lehmann', 'Earth pressure after Lehmann'), value: f(r.eah), unit: 'kN/m²' }, rows });
+}
+
+// Verbaubox: Boden, Platten (e_d gegen R_k), System (Platten, Strebe, Breiten); Nachweise je belastete Platte
+function boxSummaryHtml(t, r, warnings) {
+  const b = r.box;
+  const plateRows = b.plates.map((p) => ({ name: `${plateName(p)} ${f(p.H)} m`, value: p.loaded ? `R<sub>k</sub> = ${f(p.Rk, 1)} kN/m²` : L('über Gelände', 'above ground'), sub: p.loaded ? `${L('zulässig', 'permissible')} ${f(p.zul, 1)} kN/m²` : '' }));
+  const platePanel = panel(L('Platten', 'Plates'), { main: { sym: 'e<sub>d</sub>', label: L('Bemessungserddruck', 'Design earth pressure'), value: f(b.ed), unit: 'kN/m²', sub: `γ<sub>F</sub> · e<sub>ah</sub> = ${f(t.gammaF)} · ${f(r.eah)}` }, rows: plateRows });
+  const s = b.strut;
+  const sysPanel = panel(L('System', 'System'), { rows: [
+    { name: L('Verbaubox', 'Trench box'), value: escapeHtml(boxName(b.sys)), sub: `L = ${f(b.len.L)} m · H = ${f(b.base.H)}${t.box.top > 0 ? ` + ${f(t.box.top)}` : ''} m · d = ${b.d} mm` },
+    { name: L('Strebe', 'Strut'), value: escapeHtml(strutName(s)), sub: s.Fzul !== null ? `F<sub>${L('zul', 'perm')}</sub> = ${f(s.Fzul, 1)} kN · ${L('nicht nachgewiesen', 'not checked')}` : L('keine zulässige Kraft in der Unterlage', 'no permissible force in the documentation') },
+    { name: L('Breite', 'Width'), value: `b = ${f(t.width)} m`, sub: `${L('Grabenbreite aussen', 'trench width outside')} ≈ ${f(b.gb)} m` },
+  ] });
+  const checks = b.plates.filter((p) => p.loaded).map((p) => ({ title: L(`${plateName(p)} (Erddruck)`, `${plateName(p)} (earth pressure)`), eta: p.eta, state: state(p.eta) }));
+  if (r.heave) checks.push(heaveCheck(r));
+  return resultHtml({ checks, head: { warnings }, panels: [soilPanelOf(r), platePanel, sysPanel] });
 }
 
 // ---------- Hinweise ----------
 
 export function trenchMessages(model, r) {
   const t = model.trench;
+  if (r.box) return boxMessages(t, r);
   const out = [];
   for (const x of r.warnings) {
     if (x.kind === 'footTension') out.push({ kind: 'warn', text: L(`Der Fuss bekommt Zug (R_F = ${f(x.R)}): Die Wand zieht an der Sohle vom Boden weg, das kann er nicht halten. Die unterste Lage höher setzen oder den Fuss anders lagern.`, `The toe gets tension (R_F = ${f(x.R)}): the wall pulls away from the soil at the base, which the soil cannot hold. Move the lowest level up or support the toe differently.`) });
@@ -250,6 +331,20 @@ export function trenchMessages(model, r) {
   return out;
 }
 
+function boxMessages(t, r) {
+  const b = r.box;
+  const out = [];
+  const bad = b.plates.filter((p) => p.loaded && p.eta > 1 + 1e-9);
+  if (bad.length) out.push({ kind: 'warn', text: L(`${bad.map((p) => plateName(p)).join(' und ')}: e_d = ${f(b.ed)} kN/m² > R_k = ${f(bad[0].Rk, 1)} kN/m². Kürzere Platten (grösseres R_k) oder ein stärkeres System wählen.`, `${bad.map((p) => plateName(p)).join(' and ')}: e_d = ${f(b.ed)} kN/m² > R_k = ${f(bad[0].Rk, 1)} kN/m². Choose shorter plates (larger R_k) or a stronger system.`) });
+  if (r.warnings.some((x) => x.kind === 'topUnused')) out.push({ kind: 'note', text: L(`Die Grundplatte reicht allein bis über das Gelände (${f(b.base.H)} m ≥ h = ${f(t.h)} m): Die Aufsatzplatte ist nicht nötig.`, `The base plate alone reaches above ground (${f(b.base.H)} m ≥ h = ${f(t.h)} m): the top plate is not needed.`) });
+  if (b.strut.Fzul === null) out.push({ kind: 'note', text: L(`${strutName(b.strut)}: Die Unterlage nennt keine zulässige Kraft.`, `${strutName(b.strut)}: the documentation gives no permissible force.`) });
+  if (r.heave && !r.heave.ok) out.push({ kind: 'warn', text: L(`Grundbruch: F = ${fBelow(r.heave.F, r.heave.Freq)} < ${f(r.heave.Freq)}. Sohle belasten oder Boden verbessern; eine Verbaubox bindet nicht unter die Sohle ein.`, `Base heave: F = ${fBelow(r.heave.F, r.heave.Freq)} < ${f(r.heave.Freq)}. Load the base or improve the soil; a trench box is not embedded below the base.`) });
+  if (r.heave && t.kMode === 'phi' && t.phi >= 25) out.push({ kind: 'note', text: L(`φ = ${f(t.phi, 1)}° ≥ 25°: Der Grundbruchnachweis nach Skempton ist nur bei weichen bindigen Böden nötig.`, `φ = ${f(t.phi, 1)}° ≥ 25°: the base heave check after Skempton is only needed for soft cohesive soils.`) });
+  if (!r.heave && t.kMode === 'phi' && t.phi < 25) out.push({ kind: 'note', text: L(`φ = ${f(t.phi, 1)}° < 25°: weicher bindiger Boden – Grundbruch nach Skempton nachweisen.`, `φ = ${f(t.phi, 1)}° < 25°: soft cohesive soil – check base heave after Skempton.`) });
+  out.push({ kind: 'note', text: L('Verbaubox: Geprüft sind die Platten gegen den Erddruck nach der Herstellertabelle und ob eine Strebe zur Breite passt. Nicht nachgewiesen: Strebenkräfte, Verformung, Ein- und Ausbau (Einstell- oder Absenkverfahren), Grundwasser. Für den Einsatz gilt die Aufbau- und Verwendungsanleitung des Herstellers.', 'Trench box: the plates are checked against the earth pressure from the manufacturer table, and whether a strut fits the width. Not checked: strut forces, deformation, installation and removal (placing or lowering method), groundwater. The manufacturer’s assembly and operating instructions apply on site.') });
+  return out;
+}
+
 // ---------- Quellen ----------
 
 export function trenchSourceItems() {
@@ -264,5 +359,9 @@ export function trenchSourceItems() {
       'Trench sheets, lightweight sections and sheet piles (W, I, weight, width): manufacturer catalogues <em>Hirnböck Stabau 2022</em> and <em>Hoesch Spundwand 2023</em>, taken from the section list of BeamSmith Web. Trench sheets and lightweight sections: values per section, converted to 1 m of wall with the width b. Yield strength of sheet pile steels S240GP … S430GP = number in the name (EN 10248-1).'),
     L('Knickwiderstand der Spriesse N_K,Rd = χ_K · A · f_y / γ_M mit den Knickspannungskurven nach SIA 263 (EN 1993-1-1, 6.3.1), γ_M = 1.05: gemeinsames Modul von StatiCulator und BeamSmith (steel-buckling.js). Rundrohre ROR nach Hirnböck Stabau 2022 (D nach EN 10220), Querschnittswerte aus der Geometrie gerechnet.',
       'Buckling resistance of the struts N_K,Rd = χ_K · A · f_y / γ_M with the buckling curves to SIA 263 (EN 1993-1-1, 6.3.1), γ_M = 1.05: shared module of StatiCulator and BeamSmith (steel-buckling.js). Circular tubes ROR after Hirnböck Stabau 2022 (D to EN 10220), section properties computed from the geometry.'),
+    L(`Verbauboxen und Alu-Leichtverbau (Plattenmasse, R_k je Platte, Streben mit zulässiger Kraft, Einbautiefe), über die Schweizer Händler Robert Aebi AG und Bau Power Group AG: ${boxDocList()}`,
+      `Trench boxes and aluminium light shoring (plate sizes, R_k per plate, struts with permissible force, installation depth), via the Swiss dealers Robert Aebi AG and Bau Power Group AG: ${boxDocList()}`),
   ];
 }
+
+const boxDocList = () => Object.values(BOX_DOCS).map((d) => `<a href="${d.url}" rel="noopener">${escapeHtml(d.name)}</a> (${d.stand})`).join('; ');

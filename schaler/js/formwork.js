@@ -2,7 +2,7 @@
 // Bauteilnachweise (Schalhaut, Träger, Gurt). Rechenkern ohne DOM.
 import { maxPressure, pressureProfile, profileResultants, riseRate, isFlowing, DIN_V_MAX, DIN_H_MAX } from './pressure.js';
 import { solveBeam } from './beam.js';
-import { TIES, beamValues, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow, PANELS, panelStack, usesPanel, panelTieRow, lyingTieRow, walerCross, isDokaWaler, dokaWalerRows, layoutTies, evenTies, walerByElement } from './catalog.js';
+import { TIES, beamValues, anchorCapacity, BRACE_FRAMES, frameEmax, frameRow, PANELS, panelStack, usesPanel, panelTieRow, panelTies, lyingTieRow, walerCross, isDokaWaler, dokaWalerRows, layoutTies, evenTies, walerByElement } from './catalog.js';
 
 // Ankerstäbe, Träger, Gurtprofile, Stützböcke und Dübel stehen im Herstellerkatalog (catalog.js)
 export { TIES };
@@ -186,7 +186,7 @@ export function computeFormwork(model) {
   // Gurt je Element (Riegel mit festen Ankerstellen): Anker an den Stellen der Riegel, Ankerkraft aus dem Riegel
   if (walerByElement(model)) out.walerElement = walerElement(model.members.waler, out.length);
   const tieIn = out.walerElement ? { ...sys.tie, spacingMode: 'given', spacing: out.walerElement.aEff } : panelTie(sys.tie, out.panel);
-  const rowOf = (a) => (out.panel ? panelTieRow(out.length, out.panel.w) : out.walerElement ? elementTieRow(out.length, out.walerElement) : spreadPoints(out.length, a, 2));
+  const rowOf = (a) => (out.panel ? panelTies(out.length, out.panel) : out.walerElement ? elementTieRow(out.length, out.walerElement) : spreadPoints(out.length, a, 2));
   if (sys.kind === 'back') {
     // einhäuptig, rückverankert: Anker durch Schalung und Frischbeton in einen Dübel im Fels oder Bestand
     out.back = anchorCapacity(sys.back.base, tieBar(sys.tie));

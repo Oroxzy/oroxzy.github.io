@@ -8,7 +8,7 @@
 // Gleicher Massstab in beiden Richtungen. Ist die Longarine sehr lang, wird nur ihr Anfang gezeigt (Bruchlinie).
 // Die Lage der Rühlwandträger zur Longarine ist die massgebende der Rechnung (r.waler.posts).
 import { L } from './i18n.js';
-import { trenchKit, memberGeo, soilKindOf, textWidth, clamp, r1, f } from './trench-figure-kit.js';
+import { trenchKit, memberGeo, soilKindOf, textWidth, clamp, memberScale, r1, f } from './trench-figure-kit.js';
 
 export function trenchFrontFigure(model, r) {
   const t = model.trench;
@@ -40,6 +40,9 @@ export function trenchFrontFigure(model, r) {
   let s = '';
   let over = '';
   const placed = [];
+  // ein Massstab für Träger, Longarine und Spriess (memberScale)
+  const count = Math.max(1, t.waler.count || 1);
+  const px = memberScale([...(r.soldier ? [G.post.b] : []), count * G.waler.b, G.strut.h], k, { gain: 1.3, minPx: 5, maxPx: 30 });
   const dashed = (d) => `<path class="sk-brace-out" d="${d}" fill="none" stroke="${pal.steelLine}" stroke-width="${lw.thin + 0.2}" stroke-dasharray="${lw.hidden}"/>`;
 
   // ---------- Verbau in Ansicht ----------
@@ -51,7 +54,7 @@ export function trenchFrontFigure(model, r) {
     const sp = t.post.spacing;
     const first = wl.posts.length ? wl.posts[0] : 0;
     for (let x = first - Math.ceil((first + e) / sp) * sp; x <= xMax + 1e-9; x += sp) if (x >= -e - 1e-9) posts.push(x);
-    const bp = clamp((G.post.b / 1000) * k * 1.2, 9, 18);
+    const bp = Math.max(5, px(G.post.b));
     // Holzbohlen der Ausfachung (liegend, zwischen den Trägern)
     const yB0 = t.top > 0 ? y0 - Math.min(5, t.top * k) : y0;
     const nB = Math.max(1, Math.round((yS - yB0) / clamp(0.22 * k, 11, 24)));
@@ -109,10 +112,9 @@ export function trenchFrontFigure(model, r) {
   s += K.ground(xB + 3, xB + 12, y0, false) + K.ground(xA - 12, xA - 3, y0, false);
 
   // ---------- Longarinen je Lage, Spriesse geschnitten ----------
-  const count = Math.max(1, t.waler.count || 1);
-  const bw = count > 1 ? clamp((G.waler.b / 1000) * k * 1.3 * 0.8, 7, 14) : clamp((G.waler.b / 1000) * k * 1.3, 9, 20);
+  const bw = Math.max(4, px(G.waler.b));
   const total = count * bw + (count - 1) * 2;
-  const ds = clamp((G.strut.h / 1000) * k * 1.3, 9, 18);
+  const ds = Math.max(4, px(G.strut.h));
   const wa = X(0);
   const wb = X(Math.min(wl.L, xMax));
   const struts = wl.supports.filter((x) => x <= xMax - 22 / k || !cut);

@@ -18,6 +18,16 @@ export const r1 = (v) => Math.round(v * 10) / 10;
 export const f = (v, d = 2) => fixed(v, d);
 export const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 export const textWidth = (s, size) => String(s).replace(/_/g, '').length * size * 0.56;
+// Ein Massstab für alle Querschnitte einer Skizze (Wand, Träger, Longarine, Spriess): gegenüber Tiefe und Breite des
+// Grabens überhöht (gain · k), untereinander aber im richtigen Verhältnis (Wunsch des Nutzers vom 12.12.2026; vorher
+// hatte jedes Bauteil eigene Grenzen, und alle Rundrohre ab ROR 159 sahen gleich aus). Das grösste Bauteil wird
+// höchstens maxPx gross, das kleinste mindestens minPx; geht beides nicht, gilt maxPx. Gibt mm → px zurück.
+export function memberScale(sizes, k, { gain, minPx, maxPx }) {
+  const v = sizes.filter((x) => Number.isFinite(x) && x > 0);
+  const e0 = (k * gain) / 1000;
+  const e = v.length ? Math.min(Math.max(e0, minPx / Math.min(...v)), maxPx / Math.max(...v)) : e0;
+  return (mm) => mm * e;
+}
 export const unitsOf = (r) => (r.soldier ? { R: 'kN', M: 'kNm', per: L('je Träger', 'per pile') } : { R: 'kN/m', M: 'kNm/m', per: L('je m Wand', 'per m of wall') });
 
 // Bodenart für die Signatur: weicher bindiger Boden (Grundbruch gerechnet) als Ton, sonst nach dem Reibungswinkel
@@ -259,10 +269,12 @@ export function trenchKit(id) {
     let s = '';
     let yFace;
     const wallParts = [];
+    // ein Massstab für Wand bzw. Träger, Longarine und Spriess (memberScale)
+    const mp = memberScale([...(r.soldier ? [G.post.h, G.post.b] : [G.sheet.h]), G.waler.h, G.strut.h], k, { gain: 1.5, minPx: 5, maxPx: 24 });
     if (r.soldier) {
-      const hp = clamp((G.post.h / 1000) * k * 1.6, 16, 22);
-      const bp = clamp((G.post.b / 1000) * k * 1.6, 14, 22);
-      const tf = clamp(hp * 0.16, 2.2, 3.4);
+      const hp = Math.max(8, mp(G.post.h));
+      const bp = Math.max(6, mp(G.post.b));
+      const tf = clamp(hp * 0.16, 1.4, 3.4);
       const tw = Math.max(1.8, tf * 0.7);
       const bt = clamp(hp * 0.3, 3.5, 6);
       yFace = yW + hp;
@@ -281,7 +293,7 @@ export function trenchKit(id) {
         wallParts.push(part('steel', { points: H.map(([u, v]) => [xc + u, yW + v]) }, { width: lw.edge, hatch: false }));
       }
     } else {
-      const dW = clamp((G.sheet.h / 1000) * k * 1.5, 7, 13);
+      const dW = Math.max(4, mp(G.sheet.h));
       const bPx = Math.max(14, (G.sheet.b / 1000) * k);
       yFace = yW + dW + 1;
       const runs = sheetRuns(xa, xb, bPx, yW, yW + dW, G.sheet.wave);
@@ -292,15 +304,15 @@ export function trenchKit(id) {
     }
     s += wallParts.join('');
     // Longarine in Draufsicht: Flansche als Kanten
-    const hw = clamp((G.waler.h / 1000) * k * 1.5, 10, 16);
-    const tfw = clamp(hw * 0.14, 1.8, 3);
+    const hw = Math.max(5, mp(G.waler.h));
+    const tfw = clamp(hw * 0.14, 1.2, 3);
     const wa = X(Math.max(wal[0], x0));
     const wb = X(Math.min(wal[1], x1));
     s += part('steelView', { x: wa, y: yFace, w: wb - wa, h: hw });
     if (G.waler.kind !== 'U') s += line(wa, yFace + tfw, wb, yFace + tfw, { color: pal.steelLine, cls: 'sk-brace-out' });
     s += line(wa, yFace + hw - tfw, wb, yFace + hw - tfw, { color: pal.steelLine, cls: 'sk-brace-out' });
     // Spriesse: Kopfplatte, Rohr bzw. Profil, abgebrochen
-    const ds = clamp((G.strut.h / 1000) * k * 1.5, 8, 14);
+    const ds = Math.max(4, mp(G.strut.h));
     const yP = yFace + hw;
     const yEnd = yP + 3 + stub;
     for (const xs of struts) {

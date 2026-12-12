@@ -422,8 +422,15 @@ export function pressureSolution(model, r, { explain = false } = {}) {
       if (r.tieRow.panel) {
         const tr = r.tieRow;
         let pb = '';
-        pb += given(L(`Anker im Rahmenprofil an jedem Elementstoss und an beiden Enden der Wand; Standardelement w = ${f(tr.w)} m, das letzte Element als Ausgleich.`, `Ties in the frame profile at every panel joint and at both ends of the wall; standard panel w = ${f(tr.w)} m, the last panel as a filler.`));
-        pb += eq(`n_E = \\left\\lceil \\dfrac{L}{w} \\right\\rceil = \\left\\lceil \\dfrac{${f(tr.L)}}{${f(tr.w)}} \\right\\rceil = ${tr.nE},\\qquad n = n_E + 1 = ${tr.n}`);
+        if (tr.inner) {
+          // Anker im Element (zwei je Element an den Stellen x ab dem Elementrand), Einflussbreite w/2
+          const xs = tr.xa.map((x) => fm(x)).join(' / ');
+          pb += given(L(`Anker im Element bei x = ${xs} m ab dem Elementrand, zwei je Element; Standardelement w = ${f(tr.w)} m ab dem Wandende, das letzte als Ausgleich: Bleibt hinter dem letzten Anker mehr als der Randabstand ${fm(tr.xa[0])} m, kommt einer im Randabstand vor dem Ende dazu. Jeder Anker trägt die Breite w/2 = ${f(tr.w / 2)} m.`, `Ties in the panel at x = ${xs} m from the panel edge, two per panel; standard panel w = ${f(tr.w)} m from the wall end, the last as a filler: if more than the edge distance ${fm(tr.xa[0])} m remains behind the last tie, one more is added at the edge distance before the end. Each tie carries the width w/2 = ${f(tr.w / 2)} m.`));
+          pb += eq(`n_E = \\left\\lceil \\dfrac{L}{w} \\right\\rceil = \\left\\lceil \\dfrac{${f(tr.L)}}{${f(tr.w)}} \\right\\rceil = ${tr.nE},\\qquad n = ${tr.n}`);
+        } else {
+          pb += given(L(`Anker im Rahmenprofil an jedem Elementstoss und an beiden Enden der Wand; Standardelement w = ${f(tr.w)} m, das letzte Element als Ausgleich.`, `Ties in the frame profile at every panel joint and at both ends of the wall; standard panel w = ${f(tr.w)} m, the last panel as a filler.`));
+          pb += eq(`n_E = \\left\\lceil \\dfrac{L}{w} \\right\\rceil = \\left\\lceil \\dfrac{${f(tr.L)}}{${f(tr.w)}} \\right\\rceil = ${tr.nE},\\qquad n = n_E + 1 = ${tr.n}`);
+        }
         const ly = r.lyingRow;
         const kL = ly ? r.panel.stack.levels.filter((l) => l.lying).length : 0;
         const kS = r.gurts.length - kL;

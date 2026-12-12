@@ -742,7 +742,7 @@ export function frontFigure(model, r) {
   const yA = y0 + 30;
   const yB = yA + DIM_STYLE.chainGap;
   if (row) {
-    s += K.hChain(yA, row.panel ? row.xs : [0, ...row.xs, Lw], X, y0);
+    s += K.hChain(yA, row.panel && !row.inner ? row.xs : [0, ...row.xs, Lw], X, y0);
     // Riegel je Element: Stösse der Riegel als zweite Kette, die Länge darunter
     const yL = elRow ? yB + DIM_STYLE.chainGap : yB;
     if (elRow) s += K.hChain(yB, [0, ...elRow.joints, Lw], X, null);

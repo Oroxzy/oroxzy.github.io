@@ -23,6 +23,7 @@ import { solveBeam } from './beam.js';
 import { profileRecord, rolledNames, STEEL_GRADES } from '../shared/steel-sections.js';
 import { bucklingResistance } from '../shared/steel-buckling.js';
 import { WALL_PROFILES, ROR_NAMES } from './trench-profiles.js';
+import { BOXES, boxLength, boxBase, boxRk, boxStrutsFor, boxStrutRanges } from './trench-boxes.js';
 
 export const LEHMANN = { soil: 0.65, load: 1.3 };
 // Spundwandstahl (EN 10248-1): Streckgrenze = Zahl im Namen; dazu die Baustahlsorten
@@ -47,7 +48,7 @@ const RAD = Math.PI / 180;
 
 export function defaultTrench() {
   return {
-    wall: 'sheet', // 'sheet' Kanaldielen oder Spundwand, 'soldier' Rühlwand
+    wall: 'sheet', // 'sheet' Kanaldielen oder Spundwand, 'soldier' Rühlwand, 'box' Verbaubox (trench-boxes.js)
     h: 4.2, // Grabentiefe ab Gelände [m]
     top: 0.1, // Überstand der Wand über Gelände [m]
     width: 1.8, // lichte Grabenbreite [m] = Länge der Spriesse
@@ -62,6 +63,8 @@ export function defaultTrench() {
     post: { family: 'HEB', profile: 'HEB 200', spacing: 2.5 },
     waler: { family: 'HEB', profile: 'HEB 120', count: 1, a: 2.0, n: 3, cL: 0, cR: 0 },
     strut: { family: 'ROR', profile: 'ROR 159x4', alpha: 0, lk: null, buckling: true },
+    // Verbaubox: System, Plattenlänge L, Höhe der Grundplatte H, Aufsatzplatte (0 = keine) [m]
+    box: { type: 'sbh-600', L: 3.5, H: 2.4, top: 1.4 },
     grade: 'S355', // Rühlwandträger, Longarinen, Spriesse
     gammaF: 1.5,
     gammaM: 1.05,
@@ -88,7 +91,17 @@ export function wallValues(name) {
 // Auswahl stimmig halten: Familie bekannt, Profil zur Familie
 export function normalizeTrench(t) {
   const d = defaultTrench();
-  if (!['sheet', 'soldier'].includes(t.wall)) t.wall = 'sheet';
+  if (!['sheet', 'soldier', 'box'].includes(t.wall)) t.wall = 'sheet';
+  // Verbaubox: Werte aus den Auswahllisten (Text) als Zahl; unbekannte auf den nächsten Katalogwert
+  if (!t.box || typeof t.box !== 'object') t.box = { ...d.box };
+  if (!BOXES[t.box.type]) t.box.type = d.box.type;
+  const sys = BOXES[t.box.type];
+  const nearest = (v, list, fallback) => (list.length ? list.reduce((a, b) => (Math.abs(b - v) < Math.abs(a - v) ? b : a)) : fallback);
+  const num = (v) => (typeof v === 'string' && v.trim() !== '' ? Number(v) : v);
+  t.box.L = nearest(Number.isFinite(num(t.box.L)) ? num(t.box.L) : d.box.L, sys.lengths.map((x) => x.L), d.box.L);
+  t.box.H = nearest(Number.isFinite(num(t.box.H)) ? num(t.box.H) : d.box.H, sys.base.map((x) => x.H), d.box.H);
+  const top = num(t.box.top);
+  t.box.top = Number.isFinite(top) && top > 0 && sys.top.length ? nearest(top, sys.top, 0) : 0;
   if (!['phi', 'k'].includes(t.kMode)) t.kMode = 'phi';
   if (!['free', 'pinned', 'fixed'].includes(t.foot)) t.foot = 'free';
   t.levels = (Array.isArray(t.levels) ? t.levels : []).filter((v) => typeof v === 'number').sort((a, b) => a - b);
@@ -117,7 +130,7 @@ export function validateTrench(t, need) {
   const nonneg = (v) => Number.isFinite(v) && v >= 0;
   const upTo = (v, max) => Number.isFinite(v) && v <= max;
   need(pos(t.h) && upTo(t.h, 30), 'trench.h', 'Grabentiefe über 0 bis 30 m eingeben', 'Enter a trench depth above 0 up to 30 m');
-  need(nonneg(t.top) && upTo(t.top, 5), 'trench.top', 'Überstand über Gelände 0 bis 5 m eingeben', 'Enter a projection above ground from 0 to 5 m');
+  if (t.wall !== 'box') need(nonneg(t.top) && upTo(t.top, 5), 'trench.top', 'Überstand über Gelände 0 bis 5 m eingeben', 'Enter a projection above ground from 0 to 5 m');
   // Plausibilitätsgrenzen (keine Normwerte): Breite ab 0.3 m, Wichte bis 60 kN/m³ wie beim Schalungsdruck (fängt
   // z. B. eine Eingabe in kg/m³ ab)
   need(Number.isFinite(t.width) && t.width >= 0.3 && upTo(t.width, 30), 'trench.width', 'Grabenbreite 0.3 bis 30 m eingeben (schmaler ist nicht plausibel)', 'Enter a trench width from 0.3 to 30 m (narrower is not plausible)');
@@ -125,6 +138,12 @@ export function validateTrench(t, need) {
   if (t.kMode === 'phi') need(Number.isFinite(t.phi) && t.phi > 0 && t.phi < 60, 'trench.phi', 'Reibungswinkel zwischen 0° und 60° eingeben', 'Enter a friction angle between 0° and 60°');
   else need(Number.isFinite(t.kah) && t.kah > 0 && t.kah <= 1, 'trench.kah', 'Erddruckbeiwert zwischen 0 und 1 eingeben', 'Enter an earth pressure coefficient between 0 and 1');
   need(nonneg(t.p), 'trench.p', 'Auflast ≥ 0 eingeben', 'Enter a surcharge ≥ 0');
+  if (t.wall === 'box') {
+    validateBox(t, need);
+    need(Number.isFinite(t.gammaF) && t.gammaF >= 1, 'trench.gammaF', 'Lastbeiwert ≥ 1 eingeben', 'Enter a load factor ≥ 1');
+    validateHeave(t, need);
+    return;
+  }
   need(t.levels.length >= 1, 'trench.levels', 'Mindestens eine Lage eingeben', 'Enter at least one level');
   if (t.foot === 'free') need(t.levels.length >= 2, 'trench.levels', 'Fuss frei: mindestens zwei Lagen eingeben (oder den Fuss an der Sohle stützen)', 'Free toe: enter at least two levels (or support the toe at the base)');
   t.levels.forEach((z, i) => {
@@ -177,13 +196,34 @@ export function validateTrench(t, need) {
   if (t.strut.buckling && t.strut.lk !== null) need(pos(t.strut.lk), 'trench.strut.lk', 'Knicklänge > 0 eingeben (leer = b / cos α)', 'Enter a buckling length > 0 (empty = b / cos α)');
   need(Number.isFinite(t.gammaF) && t.gammaF >= 1, 'trench.gammaF', 'Lastbeiwert ≥ 1 eingeben', 'Enter a load factor ≥ 1');
   need(Number.isFinite(t.gammaM) && t.gammaM >= 1, 'trench.gammaM', 'Widerstandsbeiwert ≥ 1 eingeben', 'Enter a resistance factor ≥ 1');
+  validateHeave(t, need);
+}
+
+function validateHeave(t, need) {
   const hv = t.heave;
-  if (hv.on) {
-    need(pos(hv.c), 'trench.heave.c', 'Scherfestigkeit c > 0 eingeben', 'Enter a shear strength c > 0');
-    need(nonneg(hv.q), 'trench.heave.q', 'Last auf der Sohle ≥ 0 eingeben', 'Enter a load on the base ≥ 0');
-    need(Number.isFinite(hv.Freq) && hv.Freq >= 1, 'trench.heave.Freq', 'Geforderte Sicherheit ≥ 1 eingeben (darunter nicht plausibel)', 'Enter a required safety factor ≥ 1 (below is not plausible)');
-    if (hv.ncMode === 'input') need(pos(hv.nc), 'trench.heave.nc', 'Tragfähigkeitsbeiwert N_c > 0 eingeben', 'Enter a bearing capacity factor N_c > 0');
+  if (!hv.on) return;
+  need(Number.isFinite(hv.c) && hv.c > 0, 'trench.heave.c', 'Scherfestigkeit c > 0 eingeben', 'Enter a shear strength c > 0');
+  need(Number.isFinite(hv.q) && hv.q >= 0, 'trench.heave.q', 'Last auf der Sohle ≥ 0 eingeben', 'Enter a load on the base ≥ 0');
+  need(Number.isFinite(hv.Freq) && hv.Freq >= 1, 'trench.heave.Freq', 'Geforderte Sicherheit ≥ 1 eingeben (darunter nicht plausibel)', 'Enter a required safety factor ≥ 1 (below is not plausible)');
+  if (hv.ncMode === 'input') need(Number.isFinite(hv.nc) && hv.nc > 0, 'trench.heave.nc', 'Tragfähigkeitsbeiwert N_c > 0 eingeben', 'Enter a bearing capacity factor N_c > 0');
+}
+
+// Verbaubox: Einbautiefe nach Unterlage, Platten bis zum Gelände, Strebe für die lichte Breite
+function validateBox(t, need) {
+  const sys = BOXES[t.box.type];
+  const base = boxBase(sys, t.box.H);
+  const name = sys.name[0];
+  const nameEn = sys.name[1];
+  const fx = (v) => Number(v).toFixed(2);
+  if (!(Number.isFinite(t.h) && t.h > 0)) return;
+  need(t.h <= sys.maxDepth + 1e-9, 'trench.h', `${name}: Einbautiefe nach Unterlage höchstens ${fx(sys.maxDepth)} m (h = ${fx(t.h)} m)`, `${nameEn}: installation depth to the documentation at most ${fx(sys.maxDepth)} m (h = ${fx(t.h)} m)`);
+  const maxStack = Math.max(...sys.base.map((x) => x.H)) + (sys.top.length ? Math.max(...sys.top) : 0);
+  const stack = base.H + t.box.top;
+  if (t.h <= sys.maxDepth + 1e-9) {
+    if (t.h > maxStack + 1e-9) need(false, 'trench.h', `${name}: Grund- und Aufsatzplatte reichen höchstens ${fx(maxStack)} m hoch (h = ${fx(t.h)} m). Die App rechnet mit einer Aufsatzplatte`, `${nameEn}: base and top plate reach at most ${fx(maxStack)} m (h = ${fx(t.h)} m). The app uses one top plate`);
+    else need(stack >= t.h - 1e-9, t.box.top > 0 || !sys.top.length ? 'trench.box.H' : 'trench.box.top', `Die Platten reichen nur ${fx(stack)} m hoch, der Graben ist ${fx(t.h)} m tief: höhere Grundplatte${sys.top.length ? ' oder eine Aufsatzplatte' : ''} wählen`, `The plates only reach ${fx(stack)} m, the trench is ${fx(t.h)} m deep: choose a higher base plate${sys.top.length ? ' or a top plate' : ''}`);
   }
+  if (Number.isFinite(t.width) && t.width >= 0.3) need(boxStrutsFor(sys, t.width).length > 0, 'trench.width', `Lichte Breite b = ${fx(t.width)} m: keine Strebe des Systems passt. Einstellbar: ${boxStrutRanges(sys)} m`, `Clear width b = ${fx(t.width)} m: no strut of the system fits. Adjustable: ${boxStrutRanges(sys)} m`);
 }
 
 // Erddruckbeiwert und Erddruck nach Lehmann
@@ -289,6 +329,7 @@ export function strutResistance(name, { grade, Lk, gammaM, buckling }) {
 }
 
 export function computeTrench(t) {
+  if (t.wall === 'box') return computeBox(t);
   const Kah = t.kMode === 'phi' ? kahOf(t.phi) : t.kah;
   const { e1, e2, eah } = lehmann({ gamma: t.gamma, h: t.h, p: t.p, Kah });
   const soldier = t.wall === 'soldier';
@@ -455,18 +496,44 @@ export function computeTrench(t) {
     }) : null,
   };
 
-  // ---- Grundbruch nach Skempton ----
-  let heave = null;
-  if (t.heave.on) {
-    const hv = t.heave;
-    const ratio = t.h / t.width;
-    const Nc = hv.ncMode === 'input' ? hv.nc : skemptonNc(t.h, t.width);
-    const drive = t.gamma * t.h + t.p - hv.q;
-    const F = drive > EPS ? (Nc * hv.c) / drive : Infinity;
-    heave = { ratio, Nc, drive, F, Freq: hv.Freq, ok: F >= hv.Freq - 1e-9 };
-  }
-
+  const heave = heaveOf(t, t.width);
   return { ok: true, Kah, e1, e2, eah, Eah: eah * t.h, soldier, bw, q, wall, levels, waler, strut, heave, warnings };
+}
+
+// ---- Grundbruch nach Skempton (b: Breite des Grabens; bei der Verbaubox die Grabenbreite aussen) ----
+function heaveOf(t, b) {
+  if (!t.heave.on) return null;
+  const hv = t.heave;
+  const ratio = t.h / b;
+  const Nc = hv.ncMode === 'input' ? hv.nc : skemptonNc(t.h, b);
+  const drive = t.gamma * t.h + t.p - hv.q;
+  const F = drive > EPS ? (Nc * hv.c) / drive : Infinity;
+  return { b, ratio, Nc, drive, F, Freq: hv.Freq, ok: F >= hv.Freq - 1e-9 };
+}
+
+// ---- Verbaubox: Platten gegen den Erddruck (e_d = γ_F · e_ah ≤ R_k), Strebe nach der lichten Breite ----
+// Die Grundplatte steht auf der Sohle, die Aufsatzplatte darüber; beide bekommen das Rechteck e_ah nach Lehmann
+// (die Aufsatzplatte nur, wenn sie unter das Gelände reicht). Strebenkraft: nicht gerechnet (trench-boxes.js)
+function computeBox(t) {
+  const Kah = t.kMode === 'phi' ? kahOf(t.phi) : t.kah;
+  const { e1, e2, eah } = lehmann({ gamma: t.gamma, h: t.h, p: t.p, Kah });
+  const sys = BOXES[t.box.type];
+  const len = boxLength(sys, t.box.L);
+  const base = boxBase(sys, t.box.H);
+  const ed = t.gammaF * eah;
+  const plate = (kind, H, top) => {
+    const Rk = boxRk(sys, len, H, top);
+    return { kind, H, Rk, zul: Rk / 1.5, eta: Rk > 0 ? ed / Rk : Infinity };
+  };
+  const plates = [{ ...plate('base', base.H, false), hc: base.hc, loaded: true }];
+  if (t.box.top > 0) plates.push({ ...plate('top', t.box.top, true), loaded: t.h > base.H + 1e-9 });
+  const gov = plates.filter((p) => p.loaded).reduce((a, b) => (b.eta > a.eta ? b : a));
+  const struts = boxStrutsFor(sys, t.width);
+  const warnings = [];
+  if (t.box.top > 0 && !plates[1].loaded) warnings.push({ kind: 'topUnused' });
+  const stack = base.H + t.box.top;
+  const box = { id: t.box.type, sys, len, base, plates, gov, ed, eta: gov.eta, stack, over: stack - t.h, struts, strut: struts[0] || null, d: len.d || sys.d, gb: t.width + sys.gb };
+  return { ok: true, box, Kah, e1, e2, eah, Eah: eah * t.h, soldier: false, heave: heaveOf(t, box.gb), warnings };
 }
 
 // Lagen hinzufügen und entfernen (Knöpfe in der Eingabe); true, wenn die Aktion zur Grabenspriessung gehört

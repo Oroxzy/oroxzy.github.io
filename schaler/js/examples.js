@@ -147,6 +147,19 @@ export const EXAMPLES = [
       },
     },
   },
+  {
+    id: 'trench-box',
+    title: 'Graben mit Verbaubox: Grund- und Aufsatzplatte',
+    titleEn: 'Trench with a trench box: base and top plate',
+    model: {
+      mode: 'trench',
+      trench: {
+        wall: 'box', h: 3.3, width: 1.6, gamma: 19, kMode: 'phi', phi: 30, p: 10,
+        box: { type: 'sbh-300', L: 3.0, H: 2.4, top: 1.4 },
+        gammaF: 1.5,
+      },
+    },
+  },
 ];
 
 export const exampleById = (id) => EXAMPLES.find((e) => e.id === id) || null;
